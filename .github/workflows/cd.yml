@@ -71,7 +71,18 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - name: Backend Test
         if: steps.tags.outputs.build_research == 'true' || steps.tags.outputs.build_auth == 'true' || steps.tags.outputs.build_canvas == 'true'
-        run: chmod +x gradlew && ./gradlew test --no-daemon
+        env:
+          B_RESEARCH: ${{ steps.tags.outputs.build_research }}
+          B_AUTH: ${{ steps.tags.outputs.build_auth }}
+          B_CANVAS: ${{ steps.tags.outputs.build_canvas }}
+        run: |
+          chmod +x gradlew
+          TASKS=""
+          [ "$B_RESEARCH" = true ] && TASKS="$TASKS :research:test"
+          [ "$B_AUTH" = true ] && TASKS="$TASKS :auth:test"
+          [ "$B_CANVAS" = true ] && TASKS="$TASKS :canvas:test"
+          [ -z "$TASKS" ] && TASKS=":research:test :auth:test :canvas:test"
+          ./gradlew $TASKS --no-daemon
 
       - name: Build & push (바뀐 서비스만)
         env:
