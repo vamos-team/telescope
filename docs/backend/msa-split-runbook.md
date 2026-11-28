@@ -1,6 +1,6 @@
 # backend MSA 분리 — 배포·되돌리기 런북
 
-backend를 auth·canvas·analysis 세 서비스로 나누는 전환(#193)의 배포 절차와 되돌리기 절차다.
+backend를 auth·canvas·research 세 서비스로 나누는 전환(#193)의 배포 절차와 되돌리기 절차다.
 밖에서 보는 API(경로·요청·응답·에러 코드·WebSocket 주소)와 JWT는 바뀌지 않는다.
 
 ## 구성 요약
@@ -9,10 +9,10 @@ backend를 auth·canvas·analysis 세 서비스로 나누는 전환(#193)의 배
 |---|---|---|
 | auth | `auth` (users, login_attempt) | `/api/v1/auth`, `/api/v1/users` |
 | canvas | `canvas` (canvas 등 7개) | `/api/v1/canvases`, `/api/v1/ws` |
-| analysis(backend) | `app` (나머지) | `/api` (그 외) |
+| research | `app` (나머지) | `/api` (그 외) |
 
-- 세 서비스는 같은 PostgreSQL을 쓰고, 마이그레이션은 analysis(backend)만 올린다.
-- 서비스를 넘는 쓰기는 없다. 넘는 호출은 읽기 2곳뿐이다: canvas→auth(사람 이름), analysis→canvas(캔버스 권한). 둘 다 내부 키로만 부른다.
+- 세 서비스는 같은 PostgreSQL을 쓰고, 마이그레이션은 research만 올린다.
+- 서비스를 넘는 쓰기는 없다. 넘는 호출은 읽기 2곳뿐이다: canvas→auth(사람 이름), research→canvas(캔버스 권한). 둘 다 내부 키로만 부른다.
 - 서비스를 넘는 외래키 16개는 해제했다. 참조 무결성은 각 서비스가 맡는다.
 
 ## 배포 순서
@@ -21,14 +21,14 @@ backend를 auth·canvas·analysis 세 서비스로 나누는 전환(#193)의 배
 2. **기준 점검**: 전환 전 주요 API 응답을 기록한다(로그인·가입·내 정보·사용자 검색·캔버스 생성/조회/공유/이벤트·WebSocket·업로드·작업 조회).
 3. `develop` → `main` 머지. CD가 이미지(바뀐 서비스만)를 올리고 `kubectl apply -k`로 배포한다.
    - 마이그레이션 V17이 users·캔버스 테이블을 auth·canvas 스키마로 옮기고 FK를 해제한다.
-   - auth는 `auth`, canvas는 `canvas`, analysis는 `app` 스키마를 검증(validate)하며 뜬다.
+   - auth는 `auth`, canvas는 `canvas`, research는 `app` 스키마를 검증(validate)하며 뜬다.
    - Ingress가 `/api/v1/auth`·`/users`는 auth로, `/canvases`·`/ws`는 canvas로 보낸다.
 4. **옛 카나리 Ingress 정리**(한 번만): #196에서 만든 `api-canary`가 남아 있으면 지운다. CD는 더 이상 이 이름을 다루지 않는다.
    ```bash
    kubectl -n p3-1 delete ingress api-canary --ignore-not-found
    ```
 5. **전환 후 기준 점검**: 2번 목록을 다시 돌려 응답이 같은지 비교한다.
-6. **격리 확인**: analysis(backend)를 재배포해도 canvas WebSocket 접속이 끊기지 않는지 본다.
+6. **격리 확인**: research를 재배포해도 canvas WebSocket 접속이 끊기지 않는지 본다.
 
 ## 백업
 
@@ -63,14 +63,14 @@ DB는 그대로이므로 경로·이미지만 되돌리면 된다.
 
 ### V17 적용 후 (분리 전 모놀리식으로 복귀)
 
-옛 analysis 이미지는 기본 스키마가 `app`이고 `ddl-auto: validate`로 뜬다. 테이블이 `auth`·`canvas` 스키마에 있으면
+분리 이전(모놀리식) 이미지는 기본 스키마가 `app`이고 `ddl-auto: validate`로 뜬다. 테이블이 `auth`·`canvas` 스키마에 있으면
 그 이미지는 기동하지 못한다. **그래서 경로·이미지만 되돌려서는 복구되지 않는다. 아래 순서를 모두 밟아야 한다.**
 
 1. **쓰기 중지**: 유지보수로 돌리거나 Ingress에서 `/api`를 막아 그 사이 쓰기를 멈춘다.
 2. **역방향 SQL 실행**(아래): 스키마를 `app`으로 되돌리고 FK를 복원한다. 소속 변경이라 빠르다.
 3. **Flyway 기록 정리**: `DELETE FROM app.flyway_schema_history WHERE version='17';`
    옛 이미지의 Flyway에는 V17 파일이 없어, 이 행이 남아 있으면 검증에 걸린다. (이 행을 지우면 다음 배포 때 V17이 다시 적용되므로, 분리 상태로 되돌아갈 게 아니라 분리 이전으로 갈 때만 지운다.)
-4. **호환 이미지·설정·Ingress 복원**: 분리 이전의 analysis(모든 기능) 이미지로 배포하고, Ingress의 모든 `/api`를 `backend`로 되돌린다.
+4. **호환 이미지·설정·Ingress 복원**: 분리 이전의 모놀리식(모든 기능) 이미지로 배포하고, Ingress의 모든 `/api`를 `backend`로 되돌린다.
 5. 위 단계로도 안 되면 **백업에서 복원**한다.
 
 ### 역방향 SQL (스키마 되돌리기 + FK 복원)
