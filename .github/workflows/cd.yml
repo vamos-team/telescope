@@ -75,7 +75,6 @@ jobs:
           B_RESEARCH: ${{ steps.tags.outputs.build_research }}
           B_AUTH: ${{ steps.tags.outputs.build_auth }}
           B_CANVAS: ${{ steps.tags.outputs.build_canvas }}
-          TESTCONTAINERS_REUSE_ENABLE: "true"
         run: |
           chmod +x gradlew
           TASKS=""

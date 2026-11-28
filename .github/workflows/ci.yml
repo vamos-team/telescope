@@ -70,12 +70,11 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21", cache: gradle }
       - name: Backend Test
-        # 바뀐 모듈 테스트만 실행(공통·루트 바뀌면 be_* 전부 true라 전체). Testcontainers 재사용 켬.
+        # 바뀐 모듈 테스트만 실행(공통·루트 바뀌면 be_* 전부 true라 전체).
         env:
           BE_RESEARCH: ${{ needs.changes.outputs.be_research }}
           BE_AUTH: ${{ needs.changes.outputs.be_auth }}
           BE_CANVAS: ${{ needs.changes.outputs.be_canvas }}
-          TESTCONTAINERS_REUSE_ENABLE: "true"
         run: |
           chmod +x gradlew
           TASKS=""
