@@ -17,6 +17,7 @@ public class TestcontainersConfig {
 	@Bean
 	@ServiceConnection
 	PostgreSQLContainer postgres() {
-		return new PostgreSQLContainer(DockerImageName.parse("postgres:18"));
+		// withReuse는 testcontainers.reuse.enable=true일 때만 효과(그 외엔 무시). 모듈 테스트 간 컨테이너 재사용.
+		return new PostgreSQLContainer(DockerImageName.parse("postgres:18")).withReuse(true);
 	}
 }
