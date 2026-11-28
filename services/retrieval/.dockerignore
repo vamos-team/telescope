@@ -1,0 +1,5 @@
+# 운영 이미지에서 제외: 테스트·개발 전용 파일
+test_*.py
+requirements-dev.txt
+__pycache__/
+*.pyc

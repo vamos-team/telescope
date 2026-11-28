@@ -67,6 +67,20 @@ services:
       - "8082:8080"
     profiles: ["msa"]
 
+  # MCP 조회 서비스(DuckDB·Chroma 읽기 전용). 내부 키로만 호출돼 호스트 포트는 공개하지 않는다.
+  retrieval:
+    build: ./services/retrieval
+    image: ${RETRIEVAL_IMAGE:-telescope-retrieval}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # 운영 비밀과 분리된 로컬 전용 기본값. 호출하는 서비스의 내부 키와 같아야 한다
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
+      # 문서 검색 Chroma 주소(로컬은 비워도 /health는 뜬다)
+      CHROMA_URL: ${CHROMA_URL:-}
+    profiles: ["msa"]
+
   frontend:
     build: ./services/frontend
     image: ${FRONTEND_IMAGE:-telescope-frontend}
