@@ -48,7 +48,7 @@ jobs:
           combined() { for d in "$@"; do git rev-parse "HEAD:$d"; done | sha256sum | cut -c1-12; }
           need_build() { aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$1" >/dev/null 2>&1 && echo false || echo true; }
           # JVM 서비스 태그 = 그 모듈 + 공통(backend-common·gradle 루트)의 내용 해시. 공통이 바뀌면 셋 다, 한 모듈만 바뀌면 그 서비스만
-          BE_SHARED="libs/backend-common build.gradle settings.gradle Dockerfile.jvm Dockerfile.jvm.dockerignore gradlew gradle"
+          BE_SHARED="libs/backend-common build.gradle settings.gradle infra/docker/Dockerfile.jvm infra/docker/Dockerfile.jvm.dockerignore gradlew gradle"
           RESEARCH="research-$(combined services/research $BE_SHARED)"
           AUTH="auth-$(combined services/auth $BE_SHARED)"
           CANVAS="canvas-$(combined services/canvas $BE_SHARED)"
@@ -96,9 +96,9 @@ jobs:
             if [ "$1" != true ]; then echo "$2 는 이미 ECR 에 있음, 빌드/푸시 건너뜀"; return; fi
             docker buildx build --platform linux/amd64 -t "$REGISTRY/$ECR_REPOSITORY:$2" -f "$3" --push "${@:5}" "$4"
           }
-          build "$BUILD_RESEARCH" "$RESEARCH" Dockerfile.jvm . --build-arg MODULE=research
-          build "$BUILD_AUTH" "$AUTH" Dockerfile.jvm . --build-arg MODULE=auth
-          build "$BUILD_CANVAS" "$CANVAS" Dockerfile.jvm . --build-arg MODULE=canvas
+          build "$BUILD_RESEARCH" "$RESEARCH" infra/docker/Dockerfile.jvm . --build-arg MODULE=research
+          build "$BUILD_AUTH" "$AUTH" infra/docker/Dockerfile.jvm . --build-arg MODULE=auth
+          build "$BUILD_CANVAS" "$CANVAS" infra/docker/Dockerfile.jvm . --build-arg MODULE=canvas
           build "$BUILD_FRONTEND" "$FRONTEND" services/frontend/Dockerfile services/frontend
           build "$BUILD_AGENT" "$AGENT" services/agent/Dockerfile .
           if [ "$BUILD_INGESTION" = true ]; then

@@ -42,11 +42,11 @@ jobs:
           }
           # JVM 모듈 이미지: 공통(backend-common·gradle 루트 파일)이 바뀌면 셋 다, 아니면 바뀐 모듈만
           be_module() {
-            if printf '%s\n' "$files" | grep -qE '^\.github/workflows/|^libs/backend-common/|^(settings\.gradle|build\.gradle|gradlew|gradle/|Dockerfile\.jvm)'; then echo true; return; fi
+            if printf '%s\n' "$files" | grep -qE '^\.github/workflows/|^libs/backend-common/|^(settings\.gradle|build\.gradle|gradlew|gradle/|infra/docker/Dockerfile\.jvm)'; then echo true; return; fi
             if printf '%s\n' "$files" | grep -qE "$1"; then echo true; else echo false; fi
           }
           {
-            echo "backend=$(changed '^(services/(auth|canvas|research)/|libs/backend-common/|settings\.gradle|build\.gradle|gradlew|gradle/|Dockerfile\.jvm)')"
+            echo "backend=$(changed '^(services/(auth|canvas|research)/|libs/backend-common/|settings\.gradle|build\.gradle|gradlew|gradle/|infra/docker/Dockerfile\.jvm)')"
             echo "be_research=$(be_module '^services/research/')"
             echo "be_auth=$(be_module '^services/auth/')"
             echo "be_canvas=$(be_module '^services/canvas/')"
@@ -77,7 +77,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.jvm
+          file: infra/docker/Dockerfile.jvm
           platforms: linux/amd64
           push: false
           build-args: MODULE=research
@@ -88,7 +88,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.jvm
+          file: infra/docker/Dockerfile.jvm
           platforms: linux/amd64
           push: false
           build-args: MODULE=auth
@@ -98,7 +98,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.jvm
+          file: infra/docker/Dockerfile.jvm
           platforms: linux/amd64
           push: false
           build-args: MODULE=canvas

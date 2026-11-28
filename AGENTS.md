@@ -26,7 +26,7 @@ MVP 제외: 콜백(작업 상태는 폴링으로 조회), 사내 데이터 연�
 | frontend | `services/frontend/` | Vue 3 + TypeScript |
 | backend | `services/auth/`, `services/canvas/`, `services/research/`, `libs/backend-common/`, `libs/job-shell/` | Spring Boot API 서비스(인증·협업·리서치)와 작업 셸. 세부 규칙은 `services/AGENTS.md` |
 | ai | `services/agent/`, `services/ingestion-worker/`, `services/retrieval/` | 분석·예측 에이전트, 수집·파싱·적재, 읽기 전용 조회 |
-| infra | `infra/`, `.github/workflows/`, `docker-compose.yml`, 루트 빌드 파일(`Dockerfile.jvm`·`settings.gradle`·`gradlew` 등) | CI/CD, 실행 환경 |
+| infra | `infra/`(공통 Dockerfile `infra/docker/` 포함), `.github/workflows/`, `docker-compose.yml`, 루트 빌드 파일(`settings.gradle`·`gradlew` 등) | CI/CD, 실행 환경 |
 
 - `services/ingestion-worker/collectors`: 외부 원본 수집만 (파싱·가공 금지)
 - `services/ingestion-worker/parsers`: 원본 → 구조화 (네트워크·DB 접근 금지)

@@ -4,7 +4,7 @@ services:
   research:
     build:
       context: .
-      dockerfile: Dockerfile.jvm
+      dockerfile: infra/docker/Dockerfile.jvm
       args: { MODULE: research }
     image: ${RESEARCH_IMAGE:-telescope-research}
     env_file:
@@ -28,7 +28,7 @@ services:
   auth:
     build:
       context: .
-      dockerfile: Dockerfile.jvm
+      dockerfile: infra/docker/Dockerfile.jvm
       args: { MODULE: auth }
     image: ${AUTH_IMAGE:-telescope-auth}
     env_file:
@@ -48,7 +48,7 @@ services:
   canvas:
     build:
       context: .
-      dockerfile: Dockerfile.jvm
+      dockerfile: infra/docker/Dockerfile.jvm
       args: { MODULE: canvas }
     image: ${CANVAS_IMAGE:-telescope-canvas}
     env_file:
