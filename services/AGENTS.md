@@ -1,6 +1,6 @@
 # backend 작업 규칙
 
-`backend/`에서 일하는 에이전트가 따르는 규칙이다. 저장소 공용 규칙은 루트 `AGENTS.md`를 따른다. 이 폴더 안에서만 작업한다.
+`services/`의 백엔드 서비스(`auth`·`canvas`·`research`)와 `libs/backend-common`에서 일하는 에이전트가 따르는 규칙이다. 저장소 공용 규칙은 루트 `AGENTS.md`를 따른다. 이 영역 안에서만 작업한다.
 
 ## 1. 기술 스택
 
@@ -11,14 +11,14 @@
 
 ## 2. 모듈과 패키지 구조
 
-루트(`backend/`)에는 공통 빌드 설정만 두고, 코드는 모두 모듈에 둔다.
+Gradle 루트(저장소 루트)에는 공통 빌드 설정만 두고, 코드는 모두 모듈에 둔다.
 
 | 모듈 | 역할 | base 패키지 |
 |---|---|---|
-| `common` | 서비스들이 함께 쓰는 라이브러리(응답 포맷, 예외, 검증, JWT 검증, 보안 설정) | `com.telescope.common` |
+| `backend-common` | 서비스들이 함께 쓰는 라이브러리(응답 포맷, 예외, 검증, JWT 검증, 보안 설정) | `com.telescope.common` |
 | `auth` | auth 서비스 | `com.telescope.auth` |
 | `canvas` | canvas 서비스 | `com.telescope.canvas` |
-| `analysis` | analysis 서비스(문서·작업·적재·분석·예측·채팅). Flyway 마이그레이션도 여기에 둔다 | `com.telescope.analysis` |
+| `research` | research 서비스(문서·작업·적재·분석·예측·채팅). Flyway 마이그레이션도 여기에 둔다 | `com.telescope.research` |
 
 각 서비스는 base 패키지 아래를 기능 단위로 나눈다: `com.telescope.<서비스>.<기능>.<계층>`
 
@@ -26,14 +26,14 @@
 |---|---|---|
 | `global` | 각 서비스 | 그 서비스에만 필요한 설정(WebSocket, 스케줄러 등) |
 | `user` | auth | 로그인 사용자(사번·이름·부서·직무·역할), 로그인과 JWT 발급, 사용자 조회·검색 |
-| `document` | analysis | 문서 업로드, 버전, 발행일·출처, 자료 준비 상태 |
-| `job` | analysis | 비동기 작업 공통 (상태 전이, 폴링 대상) |
-| `datasync` | analysis | 재무 데이터 적재 실행 이력, 활성 데이터 버전 |
-| `analysis` | analysis | 분석 실행, 허용 문서 스냅샷, 근거 점검 결과 |
-| `prediction` | analysis | 예상 질문 실행과 결과, 예측 평가 |
+| `document` | research | 문서 업로드, 버전, 발행일·출처, 자료 준비 상태 |
+| `job` | research | 비동기 작업 공통 (상태 전이, 폴링 대상) |
+| `datasync` | research | 재무 데이터 적재 실행 이력, 활성 데이터 버전 |
+| `analysis` | research | 분석 실행, 허용 문서 스냅샷, 근거 점검 결과 |
+| `prediction` | research | 예상 질문 실행과 결과, 예측 평가 |
 | `canvas` | canvas | 캔버스, 공유 권한(소유자·편집·보기), 카드·연결 상태, 편집 이벤트, 실시간 전달(WebSocket) |
-| `chat` | analysis | 대화와 메시지, Spring AI 오케스트레이션 |
-| `infra` | analysis, canvas | 외부 연동: `python`(ai 서비스 호출), `storage`(파일), `ai`(ChatClient, MCP Client 설정), `auth`(canvas가 auth 서비스 호출), `canvas`(analysis가 canvas 서비스 호출) |
+| `chat` | research | 대화와 메시지, Spring AI 오케스트레이션 |
+| `infra` | research, canvas | 외부 연동: `python`(ai 서비스 호출), `storage`(파일), `ai`(ChatClient, MCP Client 설정), `auth`(canvas가 auth 서비스 호출), `canvas`(research가 canvas 서비스 호출) |
 
 > 예측 평가는 별도 패키지 없이 `prediction`에 포함한다. 패키지가 추가되면 이 표도 갱신한다.
 
@@ -84,7 +84,7 @@
 
 - DB는 PostgreSQL이다(배포 환경: RDS PostgreSQL 18). MySQL이나 H2로 바꾸지 않는다.
 - 스키마 변경은 Flyway로만 한다. `db/migration/V<번호>__<설명>.sql`
-- 운영 앱의 JPA 설정은 `ddl-auto: validate`를 유지한다. `update`, `create`를 쓰지 않는다. 모듈 테스트 슬라이스는 엔티티 기반 생성(`create-drop`)을 쓸 수 있고(마이그레이션은 analysis가 한곳에서 관리), 마이그레이션–엔티티 일치는 배포 시 `validate`로 보장한다.
+- 운영 앱의 JPA 설정은 `ddl-auto: validate`를 유지한다. `update`, `create`를 쓰지 않는다. 모듈 테스트 슬라이스는 엔티티 기반 생성(`create-drop`)을 쓸 수 있고(마이그레이션은 research가 한곳에서 관리), 마이그레이션–엔티티 일치는 배포 시 `validate`로 보장한다.
 - **이미 적용된 마이그레이션 파일은 수정하지 않는다.** 변경은 새 번호의 파일을 추가한다.
 - 마이그레이션 번호가 겹치지 않게 새 파일을 만들기 전에 현재 최신 번호를 확인한다.
 - DB 접속 정보는 환경변수(`SPRING_DATASOURCE_*`)로 주입한다. 기본값에 비밀번호를 넣지 않는다.

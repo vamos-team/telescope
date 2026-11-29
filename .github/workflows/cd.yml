@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -48,7 +48,7 @@ jobs:
           combined() { for d in "$@"; do git rev-parse "HEAD:$d"; done | sha256sum | cut -c1-12; }
           need_build() { aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$1" >/dev/null 2>&1 && echo false || echo true; }
           # JVM 서비스 태그 = 그 모듈 + 공통(backend-common·gradle 루트)의 내용 해시. 공통이 바뀌면 셋 다, 한 모듈만 바뀌면 그 서비스만
-          BE_SHARED="libs/backend-common build.gradle settings.gradle Dockerfile.jvm Dockerfile.jvm.dockerignore gradlew gradle"
+          BE_SHARED="libs/backend-common build.gradle settings.gradle infra/docker/Dockerfile.jvm infra/docker/Dockerfile.jvm.dockerignore gradlew gradle"
           RESEARCH="research-$(combined services/research $BE_SHARED)"
           AUTH="auth-$(combined services/auth $BE_SHARED)"
           CANVAS="canvas-$(combined services/canvas $BE_SHARED)"
@@ -66,22 +66,45 @@ jobs:
             echo "retrieval=$RETRIEVAL"; echo "build_retrieval=$(need_build "$RETRIEVAL")"
           } | tee -a "$GITHUB_OUTPUT"
 
+      - name: 변경 감지(바뀐 백엔드 모듈)
+        id: changes
+        # Backend Test를 바뀐 모듈만 돌리기 위한 감지(이미지 캐시 유무 build_*와 별개).
+        # 배포 rollout은 전체 확인한다(apply가 매번 태그를 세팅해 이전 실패로 뒤처진 경우를 놓치지 않도록).
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # before가 all-zero(최초 push)거나 로컬에 없으면 전체를 바뀐 것으로 본다(조용한 생략 방지)
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=""; ALL=true
+          else
+            files=$(git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD); ALL=false
+          fi
+          printf '변경 파일:\n%s\n' "$files"
+          changed() { if [ "$ALL" = true ]; then echo true; return; fi; printf '%s\n' "$files" | grep -qE "$1" && echo true || echo false; }
+          # JVM 공유(backend-common·gradle 루트·공통 Dockerfile·워크플로)가 바뀌면 셋 다. k8s 매니페스트는 테스트 결과에 영향 없어 제외
+          J='^(libs/backend-common/|build\.gradle|settings\.gradle|gradle/|gradlew|infra/docker/Dockerfile\.jvm|\.github/workflows/)'
+          {
+            echo "changed_research=$(changed "$J|^services/research/")"
+            echo "changed_auth=$(changed "$J|^services/auth/")"
+            echo "changed_canvas=$(changed "$J|^services/canvas/")"
+          } | tee -a "$GITHUB_OUTPUT"
+
       - uses: actions/setup-java@v4
-        if: steps.tags.outputs.build_research == 'true' || steps.tags.outputs.build_auth == 'true' || steps.tags.outputs.build_canvas == 'true'
+        if: steps.changes.outputs.changed_research == 'true' || steps.changes.outputs.changed_auth == 'true' || steps.changes.outputs.changed_canvas == 'true'
         with: { distribution: temurin, java-version: "21" }
       - name: Backend Test
-        if: steps.tags.outputs.build_research == 'true' || steps.tags.outputs.build_auth == 'true' || steps.tags.outputs.build_canvas == 'true'
+        # 바뀐 모듈만 테스트(변경 기준 changed_*; 이미지 캐시 유무와 무관). 아무 모듈도 안 바뀌면 if로 스텝을 건너뜀
+        if: steps.changes.outputs.changed_research == 'true' || steps.changes.outputs.changed_auth == 'true' || steps.changes.outputs.changed_canvas == 'true'
         env:
-          B_RESEARCH: ${{ steps.tags.outputs.build_research }}
-          B_AUTH: ${{ steps.tags.outputs.build_auth }}
-          B_CANVAS: ${{ steps.tags.outputs.build_canvas }}
+          C_RESEARCH: ${{ steps.changes.outputs.changed_research }}
+          C_AUTH: ${{ steps.changes.outputs.changed_auth }}
+          C_CANVAS: ${{ steps.changes.outputs.changed_canvas }}
         run: |
           chmod +x gradlew
           TASKS=""
-          [ "$B_RESEARCH" = true ] && TASKS="$TASKS :research:test"
-          [ "$B_AUTH" = true ] && TASKS="$TASKS :auth:test"
-          [ "$B_CANVAS" = true ] && TASKS="$TASKS :canvas:test"
-          [ -z "$TASKS" ] && TASKS=":research:test :auth:test :canvas:test"
+          [ "$C_RESEARCH" = true ] && TASKS="$TASKS :research:test"
+          [ "$C_AUTH" = true ] && TASKS="$TASKS :auth:test"
+          [ "$C_CANVAS" = true ] && TASKS="$TASKS :canvas:test"
           ./gradlew $TASKS --no-daemon
 
       - name: Build & push (바뀐 서비스만)
@@ -107,9 +130,9 @@ jobs:
             if [ "$1" != true ]; then echo "$2 는 이미 ECR 에 있음, 빌드/푸시 건너뜀"; return; fi
             docker buildx build --platform linux/amd64 -t "$REGISTRY/$ECR_REPOSITORY:$2" -f "$3" --push "${@:5}" "$4"
           }
-          build "$BUILD_RESEARCH" "$RESEARCH" Dockerfile.jvm . --build-arg MODULE=research
-          build "$BUILD_AUTH" "$AUTH" Dockerfile.jvm . --build-arg MODULE=auth
-          build "$BUILD_CANVAS" "$CANVAS" Dockerfile.jvm . --build-arg MODULE=canvas
+          build "$BUILD_RESEARCH" "$RESEARCH" infra/docker/Dockerfile.jvm . --build-arg MODULE=research
+          build "$BUILD_AUTH" "$AUTH" infra/docker/Dockerfile.jvm . --build-arg MODULE=auth
+          build "$BUILD_CANVAS" "$CANVAS" infra/docker/Dockerfile.jvm . --build-arg MODULE=canvas
           build "$BUILD_FRONTEND" "$FRONTEND" services/frontend/Dockerfile services/frontend
           build "$BUILD_AGENT" "$AGENT" services/agent/Dockerfile .
           if [ "$BUILD_INGESTION" = true ]; then
@@ -173,6 +196,9 @@ jobs:
 
       - name: 배포
         working-directory: infra/k8s
+        # 전체 apply(선언적 reconcile) 후 모든 워크로드의 rollout을 확인한다.
+        # apply가 매 실행마다 7개 이미지 태그를 세팅하므로(변경 없으면 no-op), 바뀐 서비스만 확인하면
+        # 이전 배포가 push 후 apply 전에 실패해 클러스터가 뒤처진 경우를 놓칠 수 있다(코드래빗). 최신이면 즉시 끝나 비용이 거의 없다.
         run: |
           kubectl -n "$NAMESPACE" apply -k .
           kubectl -n "$NAMESPACE" rollout status deployment/research --timeout=300s

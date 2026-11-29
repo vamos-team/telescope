@@ -42,11 +42,11 @@ jobs:
           }
           # JVM 모듈 이미지: 공통(backend-common·gradle 루트 파일)이 바뀌면 셋 다, 아니면 바뀐 모듈만
           be_module() {
-            if printf '%s\n' "$files" | grep -qE '^\.github/workflows/|^libs/backend-common/|^(settings\.gradle|build\.gradle|gradlew|gradle/|Dockerfile\.jvm)'; then echo true; return; fi
+            if printf '%s\n' "$files" | grep -qE '^\.github/workflows/|^libs/backend-common/|^(settings\.gradle|build\.gradle|gradlew|gradle/|infra/docker/Dockerfile\.jvm)'; then echo true; return; fi
             if printf '%s\n' "$files" | grep -qE "$1"; then echo true; else echo false; fi
           }
           {
-            echo "backend=$(changed '^(services/(auth|canvas|research)/|libs/backend-common/|settings\.gradle|build\.gradle|gradlew|gradle/|Dockerfile\.jvm)')"
+            echo "backend=$(changed '^(services/(auth|canvas|research)/|libs/backend-common/|settings\.gradle|build\.gradle|gradlew|gradle/|infra/docker/Dockerfile\.jvm)')"
             echo "be_research=$(be_module '^services/research/')"
             echo "be_auth=$(be_module '^services/auth/')"
             echo "be_canvas=$(be_module '^services/canvas/')"
@@ -90,7 +90,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.jvm
+          file: infra/docker/Dockerfile.jvm
           platforms: linux/amd64
           push: false
           build-args: MODULE=research
@@ -101,7 +101,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.jvm
+          file: infra/docker/Dockerfile.jvm
           platforms: linux/amd64
           push: false
           build-args: MODULE=auth
@@ -111,7 +111,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.jvm
+          file: infra/docker/Dockerfile.jvm
           platforms: linux/amd64
           push: false
           build-args: MODULE=canvas
@@ -150,13 +150,26 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12", cache: pip, cache-dependency-path: libs/job-shell/requirements.txt }
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            libs/job-shell/requirements.txt
+            services/retrieval/requirements.txt
+            services/retrieval/requirements-dev.txt
       - name: job-shell Test
-        # 공유 셸(job-shell)·agent·ingestion 중 하나라도 바뀌면 실행. retrieval만 바뀌면 건너뜀
+        # 공유 셸(job-shell)·agent·ingestion 중 하나라도 바뀌면 실행. retrieval은 아래 전용 스텝에서 돈다
         if: ${{ needs.changes.outputs.ai_agent == 'true' || needs.changes.outputs.ai_ingest == 'true' }}
         working-directory: libs/job-shell
         run: |
           pip install -e .
+          python -m pytest -q
+      - name: retrieval Test
+        # retrieval(services/retrieval)이 바뀌면 스모크 테스트. 외부 연결 없이 라우팅·인증·검증만 확인
+        if: ${{ needs.changes.outputs.ai_mcp == 'true' }}
+        working-directory: services/retrieval
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
           python -m pytest -q
       - uses: docker/login-action@v3
         with:

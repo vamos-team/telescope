@@ -1,4 +1,4 @@
-rootProject.name = 'telescope-backend'
+rootProject.name = 'telescope'
 
 include 'backend-common', 'auth', 'canvas', 'research'
 
