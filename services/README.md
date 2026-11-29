@@ -33,6 +33,8 @@ JWT_SECRET=최소-32바이트-이상의-비밀키
 
 이미 로컬에서 5432 포트를 쓰는 PostgreSQL이 있다면 `POSTGRES_PORT`와 `SPRING_DATASOURCE_URL`의 포트를 다른 값으로 맞춘다. 첫 관리자 계정을 시드하려면 `ADMIN_EMPLOYEE_NO`·`ADMIN_PASSWORD`(8자 이상)도 채운다.
 
+> 아래 3장의 `source .env`는 값의 `$`·`${...}` 같은 셸 특수문자를 확장한다. `ADMIN_PASSWORD`나 `JWT_SECRET`에 그런 문자가 들어가면 작은따옴표로 감싸(`JWT_SECRET='a$b{c}'`) 원문 그대로 전달되게 한다.
+
 ## 2. 로컬 PostgreSQL 띄우기
 
 저장소 루트에서:
@@ -52,7 +54,7 @@ set -a; source .env; set +a
 ./gradlew :research:bootRun
 ```
 
-`auth`·`canvas`도 같은 방식으로 `:auth:bootRun`·`:canvas:bootRun`으로 실행한다(`auth`·`canvas`는 `validate`라 `research`가 먼저 마이그레이션을 끝낸 뒤 떠야 한다). 세 서비스를 한꺼번에 띄우려면 컨테이너로:
+`auth`·`canvas`도 같은 방식으로 `:auth:bootRun`·`:canvas:bootRun`으로 실행한다(`auth`·`canvas`는 `validate`라 `research`가 먼저 마이그레이션을 끝낸 뒤 떠야 한다). 세 서비스 모두 기본 포트 8080을 쓰므로, 직접 실행해 둘 이상을 동시에 띄울 때는 서비스마다 다른 포트를 `SERVER_PORT`로 지정한다(예: `SERVER_PORT=8081 ./gradlew :auth:bootRun`, `SERVER_PORT=8082 ./gradlew :canvas:bootRun` — `research`의 8080과도 겹치지 않게). 세 서비스를 한꺼번에 띄우려면 컨테이너로:
 
 ```bash
 docker compose --profile msa up -d
