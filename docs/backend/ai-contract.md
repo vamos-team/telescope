@@ -412,10 +412,22 @@ backend                                   ai
 | C2 | 기준 시점(`asOfDate`) | (가) 캔버스 분기의 마지막 날 (나) 그 분기 실적 공시가 나온 뒤 | **(가)** — 이 서비스는 "그 분기가 끝난 시점까지의 정보로 이후를 예측하고, 이후 자료로 평가"한다. 화면 데모의 기준(발행일의 분기 ≤ 캔버스 분기)과 같다. 화면이 보내지 않고 **서버가 캔버스 분기에서 계산**한다(기준 시점은 서버가 강제, 루트 `AGENTS.md` 4장) | (나): 그 분기 실적을 근거로 쓸 수 있지만, 평가 기준(이후 자료)이 한 분기 밀리고 데모와 달라진다 |
 | C3 | 사용자 컨텍스트 | (a) 화면 입력 (b) 캔버스 메모로 대신 (c) 둘 다 | **(c)** — "지시" 메모는 캔버스 스냅샷으로 가고, 이번 실행에만 쓸 기준은 선택 입력(`userInput`, 없으면 `null`)으로 받는다. 입력칸은 #220. 팀 프로필(`profileSnapshotJson`)은 MVP 제외라 `userInput`으로 바꾼다 | (a)만: 입력이 생기기 전엔 분석을 못 함 / (b)만: `analysis_run.user_input`과 규칙("요청마다 입력")이 따로 논다 |
 | C4 | 활성 재무 데이터 판이 없을 때 | (a) 분석을 막음 (b) `null`로 보냄 | **(b)** — agent는 DuckDB 없이 하고 결과에 그 사실을 남긴다. 운영 적재(#215) 전이나 로컬에서도 분석이 막히지 않게 | (a): 적재가 한 번도 성공하지 않으면 분석 전체가 막힌다 |
-| C5 | 허용 문서가 0개 | (a) 거절(지금 job-shell은 최소 1개) (b) 허용 | **(b)** — 캔버스의 공시 표만으로도 분석할 수 있다. 비었다고 전체 문서로 되돌리지 않는다(루트 `AGENTS.md` 4장) | (a): 업로드 없는 캔버스는 분석을 못 한다 |
+| C5 | 허용 문서가 0개, 예산서(`BUDGET`) | (a) 거절(지금 job-shell은 최소 1개, ERD는 예산서 1개 필수) (b) 허용 | **(b)** — 캔버스의 공시 표만으로도 분석할 수 있다. **예산서는 MVP에서 선택**이다(있으면 최대 1개, `role=BUDGET`). 지금은 업로드 때 예산서로 지정하는 방법이 없고 예산서 파일 형식도 미정(루트 `AGENTS.md` 7장)이라, 필수로 두면 분석을 시작할 수 없다. 형식과 지정 방법이 정해지면 필수로 바꿀지 다시 정한다(ERD 4장 함께 고침). 비었다고 전체 문서로 되돌리지 않는다(루트 `AGENTS.md` 4장) | (a): 업로드 없는 캔버스와 예산서 지정 기능이 없는 지금은 분석을 못 한다 |
 | C6 | 근거가 허용 범위 밖일 때 | (a) 작업 실패 (b) 그 근거만 빼고 저장 | **(b)** — research가 저장할 때 걸러내고 뺀 개수를 결과에 남긴다(2.9 제안 확정) | (a): 근거 하나 때문에 검토 전체를 잃는다 |
 | C7 | 결과 저장 | (a) 항목별 테이블(`analysis_finding`) (b) JSON 통째로 | **(b) JSONB + `schemaVersion`** — 화면이 쓰는 결과(`claims`, `insights` 등)가 커서 지금 `analysis_finding`(지표·공시값·일치 여부) 모양과 맞지 않는다. 자료 준비 결과와 같은 방식. 테이블 변경은 #218 | (a): 결과 모양이 바뀔 때마다 마이그레이션이 필요하다 |
 | C8 | 다시 보내기 | — | 실행 번호(`analysisRunId`, `predictionRunId`)를 멱등 키로 쓴다. 같은 번호로 다시 오면 job-shell은 처음 작업의 `jobId`를 돌려준다(2.13 적재와 같은 방식) | — |
+| C9 | 기준 시점 이후 재무 수치·표 근거 | (a) 읽을 때만 거름 (b) 저장할 때만 거름 (c) 둘 다 | **(c)** — 활성 판(C4)에는 기준 시점 이후에 발행된 공시(예: 5월의 1분기 실적)도 들어 있어서, 판 단위로는 기준 시점을 지킬 수 없다. **읽을 때** retrieval과 근거 줄 만들기가 기준 시점 이전 것만 쓰고, **저장할 때** research가 근거의 발행일을 다시 확인한다(아래 "기준 시점 필터"). 기준 시점은 `JobContext`에서 오고 LLM이 정하지 않는다 | (a): ai 쪽 실수를 서버가 다시 잡지 못한다 / (b): 미래 수치를 본 채 글(`note`·`insights`)을 쓸 수 있다 |
+
+#### 기준 시점 필터 (C9)
+
+- **읽을 때(ai 쪽, 서버가 주는 값으로 강제)**
+  - retrieval은 `dataVersion`의 판을 열되, **공시일(접수일)이 `asOfDate` 이하인 공시의 수치만** 돌려준다. `asOfDate`는 도구 인자가 아니라 `JobContext`에서 읽는다.
+  - 캔버스 표 카드에서 근거 줄을 만들 때도, 그 표를 낸 공시의 공시일과 열의 기간이 `asOfDate` 이하인 값만 쓴다.
+  - 문서는 `allowedDocuments`(이미 기준 시점으로 거른 목록) 안에서만 읽는다.
+- **저장할 때(research)**
+  - 결과의 근거마다 발행일(`publishedDate`, 공시는 공시일, 문서는 발행일)을 받는다.
+  - `publishedDate`가 없거나 `asOfDate`보다 뒤인 근거는 빼고, 뺀 개수를 결과에 남긴다(C6과 같은 방식). `insights[].facts[]`도 같다.
+- 문장(`note`, `insights[].ai`)에 섞인 숫자는 저장 단계에서 검사할 수 없어, 읽을 때 거르는 쪽으로 막는다.
 
 #### 기준 시점 예 (C2)
 
@@ -464,9 +476,9 @@ backend                                   ai
     "overall": { "verdict": "보통", "text": "…" },
     "memos": [{ "key": "…", "kind": "근거", "text": "…", "cardId": "…" }],
     "claims": [{ "id": "c1", "text": "…", "verdict": "충분",
-                 "evidence": [{ "cite": "[SKT_2026Q1_is#r3c1]", "label": "…", "source": "공시", "fit": "…", "ok": true }] }],
+                 "evidence": [{ "cite": "[SKT_2025Q4_is#r3c1]", "label": "…", "source": "공시", "publishedDate": "2026-03-10", "fit": "…", "ok": true }] }],
     "findings": [{ "cardId": "…", "level": "warn", "text": "…", "ref": "…" }],
-    "insights": [{ "id": "moves", "title": "…", "facts": [{ "text": "…", "cite": "…" }], "ai": "…" }],
+    "insights": [{ "id": "moves", "title": "…", "facts": [{ "text": "…", "cite": "…", "publishedDate": "2026-03-10" }], "ai": "…" }],
     "note": "캔버스 정리 글(Markdown)"
   }
 }
@@ -480,7 +492,7 @@ backend                                   ai
 {
   "schemaVersion": 1,
   "questions": [{ "topic": "…", "tags": ["capex"], "q": "…", "why": "…", "level": "높음", "cite": ["…"] }],
-  "assumptions": [{ "tag": "capex", "name": "…", "value": 1234.5, "cite": "…", "period": "2026Q1" }]
+  "assumptions": [{ "tag": "capex", "name": "…", "value": 1234.5, "cite": "…", "period": "2025Q4", "publishedDate": "2026-03-10" }]
 }
 ```
 
@@ -489,6 +501,7 @@ backend                                   ai
 #### research가 저장할 때 하는 일
 
 - 근거 ID(`cite`)가 다음 중 하나가 아니면 그 근거만 빼고 저장하고, 뺀 개수를 결과에 남긴다(C6): 캔버스 스냅샷에 있는 표 카드의 셀, 허용 문서의 `doc:{id}`, 스냅샷에 있는 대시보드 카드의 `dash:`.
+- 근거의 `publishedDate`가 없거나 `asOfDate`보다 뒤면 그 근거도 빼고 개수를 남긴다(C9). 가정(`assumptions`)도 같다.
 - 숫자: `facts`의 숫자·변화율은 DuckDB와 근거 줄에서 **코드로 계산한 값**이어야 한다(루트 `AGENTS.md` 4장). research는 다시 계산하지 않고, 이 조건을 계약으로 둔다.
 - 결과는 고치지 않고 새로 쌓는다. 다시 분석하면 새 `analysis_run`이다.
 
@@ -496,13 +509,16 @@ backend                                   ai
 
 1. 위 결과 모양(`review`, `questions`, `assumptions`)을 파이프라인이 만들어 낼 수 있는지
 2. 요청에 빠진 입력이 있는지(개념 사전, 뉴스 등)
-3. retrieval 도구가 허용 문서 ID 안에서만, `dataVersion`의 판으로 읽을 수 있는지
+3. retrieval 도구가 허용 문서 ID 안에서만, `dataVersion`의 판으로, **공시일이 `asOfDate` 이하인 수치만** 읽을 수 있는지(C9)
+4. 근거·가정마다 발행일(`publishedDate`)을 붙여 돌려줄 수 있는지(C9)
 
 #### 지금 코드에서 바뀌는 것
 
 | 위치 | 변경 | 이슈 |
 |---|---|---|
 | `libs/job-shell` `AnalysisJobRequest` | `profileSnapshotJson` → `userInput`, `dataVersion`·`canvas` 추가, 허용 문서 최소 1개 검사 제거, `analysisRunId` 멱등 | #216 |
+| research 결과 처리기 | 근거 범위(C6)와 발행일(C9) 검증 | #218, #219 |
+| `docs/erd/entities.md` | 예산서 필수 규칙을 MVP 선택으로(C5), 재무 데이터 기준 시점 미정 항목 정리(C9) | #216 |
 | `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 | #216 |
 | research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로 | #216 |
 | research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·결과 JSONB, `prediction_run` 결과 JSONB, `analysis_finding` 정리 | #218, #219 |
@@ -520,6 +536,7 @@ backend                                   ai
 | ~~`PredictionRequest`에 `allowedDocumentVersionIds` 추가 여부~~ | 2.9, 2.14 | 2.14에서 추가로 정함(#216) |
 | ~~허용 목록 밖 근거를 걸러낼 때 분석 전체 실패 여부~~ | 2.9, 2.14 | 2.14 C6: 그 근거만 뺌(#216) |
 | 분석·예측 결과 모양을 파이프라인이 만들 수 있는지 | 2.14 | ai 확인 대기 |
+| retrieval의 기준 시점 필터, 근거별 발행일 | 2.14 C9 | ai 확인 대기 |
 | ai/server K8s 매니페스트와 S3 읽기 권한(IRSA) 구성 | 2.11 | infra 담당 영역과 협의 |
 | 파이프라인 호출 방식(HTTP 최종 확정) | 2.12 | ai 담당자 합의 필요 |
 | 재무 데이터 적재·예측 평가가 이 폴링 패턴을 그대로 쓸지 | 2.4 | 작업별 이슈(datasync, prediction)에서 결정 |
