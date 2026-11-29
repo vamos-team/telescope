@@ -17,6 +17,8 @@ public class TestcontainersConfig {
 	@Bean
 	@ServiceConnection
 	PostgreSQLContainer postgres() {
+		// 모듈마다 자기 컨테이너를 띄운다. 재사용(withReuse)은 설정이 같은 여러 모듈을 한 컨테이너로 묶어
+		// 병렬 실행 시 같은 DB를 공유하게 만들어 제약 위반을 내므로 쓰지 않는다.
 		return new PostgreSQLContainer(DockerImageName.parse("postgres:18"));
 	}
 }
