@@ -43,6 +43,7 @@ erDiagram
         string dept
         string job
         string role
+        string status
     }
 
     DOCUMENT {
@@ -255,7 +256,7 @@ erDiagram
 
 ### 3.1 인증
 
-1. 사용자가 사번(`employeeNo`)과 비밀번호로 로그인하면 서버가 JWT를 발급한다. 계정은 회원가입(역할 `USER`)과 배포 시 첫 관리자 시드로 만든다(#133, `docs/backend/api-spec.md` 3.3·3.4).
+1. 사용자가 사번(`employeeNo`)과 비밀번호로 로그인하면 서버가 JWT를 발급한다. 계정은 회원가입(역할 `USER`)과 배포 시 첫 관리자 시드로 만든다(#133, `docs/backend/api-spec.md` 3.3·3.4). 가입한 계정은 승인 대기이며 관리자가 승인해야 로그인할 수 있다(#228, 같은 문서 3.6).
 2. 같은 사번으로 연속 5회 틀리면 10분 동안 로그인을 막는다. 횟수와 잠금은 `LoginAttempt`에 둔다(#164, `docs/backend/auth.md`).
 3. 이후 요청은 JWT로 사용자와 역할(`role`)을 판별한다. 권한은 서버가 강제한다.
 4. 사내 SSO 연동은 MVP 이후 과제다.
@@ -368,6 +369,7 @@ erDiagram
 | `dept` | string | 부서. 표시용이며 권한에 쓰지 않는다 |
 | `job` | string | 직무. 표시용 |
 | `role` | string | `ADMIN` / `USER` |
+| `status` | string | 가입 승인 상태 `PENDING` / `APPROVED`. 승인 대기면 로그인할 수 없다(`V18__add_users_approval_status.sql`, #228). V18 전에 있던 계정은 모두 `APPROVED` |
 
 - `ADMIN`만 공용 문서(공시 등)를 수집·삭제할 수 있다.
 - 소유자 FK로 참조된다: `DocumentVersion.uploadedBy`, `AnalysisRun.requestedBy`, `PredictionRun.requestedBy`, `ChatSession.userId`, `Canvas.ownerId`.
