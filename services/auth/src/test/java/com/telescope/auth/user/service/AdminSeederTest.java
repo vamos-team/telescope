@@ -50,7 +50,7 @@ class AdminSeederTest {
     }
 
     void seed(String employeeNo, String password, String name) {
-        new AdminSeeder(new AdminProperties(employeeNo, password, name), userRepository, passwordEncoder).run(null);
+        new AdminSeeder(new AdminProperties(employeeNo, password, name, null), userRepository, passwordEncoder).run(null);
     }
 
     @Test
@@ -161,5 +161,59 @@ class AdminSeederTest {
         assertThatThrownBy(() -> seed("A0001", "        ", null)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> seed("A0001", "가".repeat(25), null)).isInstanceOf(IllegalStateException.class);
         verify(userRepository, never()).saveAndFlush(any());
+    }
+
+    // ---- 기존 계정 관리자 지정(#228) ----
+
+    void promote(String... employeeNos) {
+        new AdminSeeder(new AdminProperties(null, null, null, java.util.List.of(employeeNos)), userRepository,
+                passwordEncoder).run(null);
+    }
+
+    @Test
+    void 지정한_사번의_승인된_계정을_관리자로_올린다() {
+        User member = User.create("M1001", "hash", "회원", null, null, UserRole.USER);
+        when(userRepository.findByEmployeeNo("M1001")).thenReturn(Optional.of(member));
+
+        promote(" M1001 ");
+
+        assertThat(member.getRole()).isEqualTo(UserRole.ADMIN);
+        verify(userRepository).saveAndFlush(member);
+    }
+
+    @Test
+    void 이미_관리자면_다시_저장하지_않는다() {
+        User admin = User.create("M1001", "hash", "관리자", null, null, UserRole.ADMIN);
+        when(userRepository.findByEmployeeNo("M1001")).thenReturn(Optional.of(admin));
+
+        promote("M1001");
+
+        verify(userRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 승인_대기_계정은_올리지_않고_경고한다() {
+        // 승인 대기 계정을 올리면 승인 없이 관리자가 생긴다
+        User pending = User.signUp("M1001", "hash", "대기", null, null);
+        when(userRepository.findByEmployeeNo("M1001")).thenReturn(Optional.of(pending));
+
+        promote("M1001");
+
+        assertThat(pending.getRole()).isEqualTo(UserRole.USER);
+        verify(userRepository, never()).saveAndFlush(any());
+        assertThat(logs.list).anySatisfy(e -> {
+            assertThat(e.getLevel()).isEqualTo(Level.WARN);
+            assertThat(e.getFormattedMessage()).contains("승인 대기");
+        });
+    }
+
+    @Test
+    void 없는_사번은_건너뛰고_경고한다() {
+        when(userRepository.findByEmployeeNo("NONE")).thenReturn(Optional.empty());
+
+        promote("NONE");
+
+        verify(userRepository, never()).saveAndFlush(any());
+        assertThat(logs.list).anySatisfy(e -> assertThat(e.getLevel()).isEqualTo(Level.WARN));
     }
 }
