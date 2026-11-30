@@ -1,0 +1,287 @@
+# 분석·질문 Agent 파이프라인 설계 (초안)
+
+> 이슈 #251. **상태: 초안.** 1장(전체 흐름)과 3장(캔버스 컨텍스트)을 썼다. 2·4·5장은 이어서 채운다.
+>
+> 이 문서는 ai 쪽(파이프라인 함수 안쪽)을 다룬다. 요청·결과의 바깥 모양은 backend가 정한
+> `docs/backend/ai-contract.md` 2.14(호출 계약)와 `docs/backend/analysis.md`(research 결정 A1~A12)를 따르고,
+> 다른 점은 5장에 모은다.
+>
+> 지켜야 할 원칙(루트 `AGENTS.md` 4장): 기준 시점 이전 자료만 쓴다. 필터 결과가 비어도 전체로 되돌아가지 않는다.
+> 숫자는 코드로 계산하고 LLM이 새 숫자를 만들지 않는다.
+
+## 1. 전체 흐름
+
+### 1.1 한눈에 보기
+
+구성도(점선은 아직 없거나 경로가 정해지지 않은 것):
+
+```mermaid
+flowchart LR
+  FE["화면<br/>분석하기 · 질문하기"]
+  subgraph RS["research (backend)"]
+    R1["분석 시작<br/>asOfDate · 허용 문서 · 활성 판"]
+    R2["질문 시작<br/>근거 충분 주장만(A10)"]
+    R3["결과 확인·저장<br/>C6 · C9 · C10"]
+  end
+  CV["canvas 스냅샷 API"]
+  subgraph AG["agent 서비스 (ai)"]
+    JS["job-shell<br/>JobContext 고정"]
+    AN["ANALYSIS<br/>펼치기 → 계산 → 근거 찾기 → LLM → 확인"]
+    PR["PREDICTION<br/>입력 조립 → Jupeter → 가정 → LLM → 확인"]
+  end
+  subgraph RT["retrieval (ai, 읽기 전용)"]
+    T1["표 원본 · 재무 수치"]
+    T2["문서 검색"]
+    T3["업로드 자료 결과"]
+  end
+  DK[("DuckDB 판")]
+  CH[("ChromaDB")]
+  FS[("파일 저장소<br/>자료 준비 결과")]
+  IW["ingestion-worker"]
+
+  FE --> R1 & R2
+  CV --> R1
+  R1 -->|jobs/analysis| JS --> AN
+  R2 -->|jobs/prediction| JS --> PR
+  AN & PR -->|result| R3
+  AN --> T1 & T2
+  AN -.-> T3
+  PR --> T1 & T2
+  T1 --> DK
+  T2 --> CH
+  T3 -.-> FS
+  IW --> DK
+  IW -.->|"#144"| CH
+  IW -.->|"#134"| FS
+```
+
+호출 순서:
+
+```
+화면                research(backend)               ai: agent 서비스                         ai: retrieval
+ │                     │                            (job-shell + 파이프라인)                   (읽기 전용)
+ │ 분석하기             │                                    │                                     │
+ │──POST /analyses────▶│ 캔버스 스냅샷(canvas 내부 API)       │                                     │
+ │                     │ asOfDate = 캔버스 분기 말일(C2)     │                                     │
+ │                     │ 허용 문서·활성 판 확정              │                                     │
+ │                     │──POST /internal/v1/jobs/analysis──▶│ ANALYSIS 파이프라인 (1.2)             │
+ │◀─202 jobId──────────│◀─202 jobId─────────────────────────│   ├─ 표·대시보드 값 ─────────────────▶│ DuckDB 판
+ │                     │                                    │   ├─ 문서 조각 ─────────────────────▶│ Chroma
+ │ 폴링                │──GET /internal/v1/jobs/{id}───────▶│   └─ LLM(메모 분류·판정·해석 글)      │
+ │                     │◀─SUCCEEDED + review────────────────│                                     │
+ │                     │ 근거 필터(C6·C9·C10) 후 저장        │                                     │
+ │                     │                                    │                                     │
+ │ 질문 버튼(A9)        │                                    │                                     │
+ │──POST /questions───▶│ 근거 충분한 주장만 고름(A10)        │                                     │
+ │                     │──POST /internal/v1/jobs/prediction▶│ PREDICTION 파이프라인 (1.3)           │
+ │                     │                                    │   ├─ Jupeter 입력 조립 ──────────────▶│ DuckDB·Chroma
+ │                     │                                    │   ├─ Jupeter-v0 추론(중간 신호)        │
+ │                     │                                    │   └─ LLM(질문 문장)                   │
+ │                     │◀─SUCCEEDED + questions·assumptions─│                                     │
+ │                     │ 근거 필터 후 저장(A11)              │                                     │
+```
+
+- 화면은 research만 부른다. agent는 research가 부르고, agent는 retrieval만 부른다.
+- 두 작업은 따로 시작한다(C1, A9). 질문은 사용자가 검토 결과를 보고 버튼으로 시작한다.
+- 기준 시점(`asOfDate`)과 허용 문서 ID는 job-shell이 `JobContext`로 고정해 넘긴다. 파이프라인은 이 값을 바꾸지 않고, retrieval을 부를 때 그대로 싣는다.
+
+### 1.2 `ANALYSIS`(검토) 파이프라인
+
+```
+JobContext(asOfDate, 허용 문서 ID) + payload(canvas, dataVersion, userInput, allowedDocuments)
+  │
+  ▼
+① 컨텍스트 펼치기 ······ 코드 + retrieval
+  │   카드 → 근거 줄(cite·값·기간·발행일·출처). 표 카드는 retrieval로 표 원본을 읽어 rows·cols·vcol 값만 꺼낸다.
+  │   기준 시점 이후 공시·열·문서는 여기서 뺀다(C9 읽을 때).
+  ▼
+② 수치 계산 ··········· 코드
+  │   단위 변환(원 → 십억원), 변화율, 크게 움직인 계정(moves), 연결·별도 섞임, 사용자 수정값 표시
+  │   → insights[].facts, findings 후보
+  ▼
+③ 문서 근거 찾기 ······ retrieval
+  │   주장·메모 문장으로 허용 문서 안에서만 찾는다. 결과에 문서 버전 번호와 발행일이 붙어 온다.
+  │   - 공용 자료(공시·IR 등): Chroma 검색
+  │   - 업로드한 사내 자료: Chroma에 넣지 않으므로(기획서 6.3) 자료 준비 결과(#134)를 읽는다. 읽는 경로는 미정
+  ▼
+④ 판단과 글 ··········· LLM
+  │   메모 문장 분류(지시·근거·의견), 주장 뽑기, 근거별 적합도(fit)와 판정(충분·보통·부족),
+  │   insights[].ai 해석, overall, note. 입력은 ①~③의 근거 줄뿐이고, 근거는 cite로만 가리킨다
+  ▼
+⑤ 결과 확인 ··········· 코드
+  │   cite가 ①·③에서 만든 근거 줄에 없으면 뺀다. publishedDate를 근거 줄에서 붙인다(LLM이 쓰지 않음).
+  │   LLM 글 속 숫자가 근거 줄 값과 다르면 findings에 남긴다(4장에서 정함)
+  ▼
+result = { schemaVersion, review }   →  research가 C6·C9·C10으로 한 번 더 거른다
+```
+
+### 1.3 `PREDICTION`(질문) 파이프라인
+
+```
+JobContext(asOfDate, 허용 문서 ID) + payload(review(고른 주장, A10), dataVersion, allowedDocuments)
+  │
+  ▼
+① Jupeter 입력 조립 ··· 코드 + retrieval
+  │   fin_grid·prelim ← DuckDB 판(공시일 ≤ asOfDate), input_2_chunks ← 고른 주장의 근거 + 허용 문서 조각,
+  │   price_history·prev_report ← 공급원 없음(지금은 생략, 경고)
+  │   조각마다 chunk_id ↔ 근거 ID(doc:·표 셀) 대응표를 함께 만든다(A1)
+  ▼
+② Jupeter-v0 추론 ······ 모델
+  │   surprise, 목표가 방향, 투자의견, evidence_types 확률, 칸·조각 가중치 (중간 신호, 결과에 그대로 내지 않음)
+  ▼
+③ 가정(assumptions) ···· 코드
+  │   대상 회사 기준 분기 공시 원본값. 값·기간·cite·publishedDate 모두 근거 줄에서 가져온다
+  ▼
+④ 질문 문장 ··········· LLM
+  │   입력: 고른 주장 + 중간 신호(높은 evidence_types, 가중치 상위 칸·조각) + 가정.
+  │   쟁점(topic)·질문(q)·이유(why)·중요도(level)를 쓰고 근거는 cite로만 가리킨다
+  ▼
+⑤ 결과 확인 ··········· 코드
+  │   chunk_id를 근거 ID로 바꾸고(모델 내부 ID는 결과에 남기지 않음), 근거 줄에 없는 cite는 뺀다
+  ▼
+result = { schemaVersion, questions, assumptions }   →  research가 한 번 더 거른다
+```
+
+### 1.4 역할 나누기
+
+| 일 | 코드 | LLM | Jupeter | retrieval |
+|---|---|---|---|---|
+| 기준 시점·허용 문서 필터 | ✓ (`JobContext`에서 읽음) | | | ✓ (서버가 강제, 빈 결과 폴백 없음) |
+| 표·대시보드 값, 재무 수치 | | | | ✓ (DuckDB 판) |
+| 단위 변환, 변화율, 가정 값 | ✓ | | | |
+| 문서 조각 검색 | | | | ✓ (공용 자료: Chroma, 업로드 자료: 자료 준비 결과) |
+| 메모 분류, 주장·판정, 해석 글 | | ✓ | | |
+| 서프라이즈·방향·근거 유형 신호 | | | ✓ | |
+| 질문 문장 | | ✓ | | |
+| 근거 ID·발행일 붙이기와 확인 | ✓ | | | |
+
+### 1.5 이 흐름의 결정 (초안, 합의 전)
+
+| # | 결정 | 이유 | 버린 안 |
+|---|---|---|---|
+| F1 | agent는 DuckDB·Chroma를 직접 열지 않고 retrieval만 부른다 | DuckDB 읽기는 retrieval만 한다(루트 `AGENTS.md` 3장). Chroma는 분석 서비스가 직접 읽어도 되지만, 기준 시점·허용 문서 필터를 한 곳(retrieval)에서만 강제하려고 같이 둔다. 화면용 공시 표 조회(research → retrieval)와도 같은 경로를 쓴다 | agent가 Chroma를 직접 읽음: 필터 코드가 두 곳에 생긴다 |
+| F2 | LLM은 근거 줄 밖의 값을 받지 않고, 근거를 cite로만 가리킨다. 발행일·숫자는 코드가 붙인다 | 숫자를 LLM에 맡기지 않는다(루트 `AGENTS.md` 4장). C9의 `publishedDate`를 LLM이 쓰면 틀릴 수 있다 | LLM이 근거를 글로 인용: 서버가 확인할 수 없다 |
+| F3 | agent도 결과를 내기 전에 cite를 확인한다(1.2 ⑤, 1.3 ⑤) | research 필터(C6)는 그대로 둔다. 다만 LLM이 지어낸 cite가 많으면 research에서 대부분 빠져 결과가 비게 되므로, agent에서 먼저 빼고 수를 남긴다 | research만 확인: 원인(LLM)을 ai 쪽 기록에서 볼 수 없다 |
+| F4 | Jupeter는 질문 단계에서만 쓴다 | 모델 출력(서프라이즈·근거 유형)은 "애널리스트가 무엇을 물을지"의 신호다. 검토(근거가 충분한지)에는 쓸 곳이 없다 | 검토에도 사용: 검토 결과가 모델 신뢰도에 기대게 된다 |
+| F5 | 컨텍스트 펼치기(1.2 ①)는 agent가 한다 (후보 비교는 3.2) | 스냅샷에는 카드 ID·행·열 번호만 있고, 값은 DuckDB 판에 있다. backend는 DuckDB를 열지 않는다 | — |
+| F6 | Jupeter는 agent 안에서 함수로 부른다(`Predictor`를 기동할 때 한 번 올려 둠) (제안) | 질문 단계의 정해진 자리에서 한 번 돈다. 입력이 커서 LLM 도구 인자로 넘기면 숫자를 LLM에 맡기게 된다. 별도 서버는 GPU 서빙이 필요할 때 검토한다 | 별도 서버(HTTP): 지금은 호출하는 곳이 하나라 배포만 늘어난다 |
+
+### 1.6 지금 비어 있는 곳
+
+흐름도의 칸 중 아직 코드나 공급원이 없는 것이다. 후속 이슈는 5장에 모은다.
+
+| 칸 | 상태 |
+|---|---|
+| retrieval 표 원본·재무 수치 조회 | 경로 뼈대만 있고 501이다. 판(`dataVersion`) 지정 필드가 없다 |
+| retrieval 문서 검색, Chroma 적재 | 501. 적재는 #144 |
+| 업로드 자료 결과 읽기 | 자료 준비(#134)가 가짜이고, 결과를 retrieval이 읽을지 agent가 읽을지 정하지 않았다 |
+| `price_history`, `prev_report`, 뉴스 조각 | 수집기가 없다. 없으면 Jupeter 예측이 크게 달라진다(`services/agent/prediction/README.md` 7장) |
+| agent 등록 함수, 이미지 | `register(registry)`가 없고 `Dockerfile`이 `prediction/`을 넣지 않는다 |
+
+## 2. 단계별 입출력 (작성 예정)
+
+## 3. 캔버스 컨텍스트 전달 형태
+
+분석 요청의 `canvas`는 canvas 내부 API(`GET /internal/v1/canvases/{id}/snapshot`, #237)의 응답을 그대로 담는다(`docs/backend/api-spec.md` 4.1). 이 장은 그 스냅샷을 누가, 어떤 형태로 펼쳐 검토·질문의 입력으로 만드는지 정한다.
+
+### 3.1 스냅샷에 있는 것과 없는 것
+
+스냅샷에는 카드의 **위치**(어느 표의 몇 행·몇 열)만 있고 **값**은 없다. 메모 글만 그대로 들어 있다.
+
+| 카드 `kind` | 스냅샷에 있는 것 | 펼치려면 더 필요한 것 | 어디서 |
+|---|---|---|---|
+| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`(사용자 수정값), 카드 메모 | 셀 값·단위·계정 이름, 열의 기간, 그 표를 낸 공시의 공시일(C9) | DuckDB 판 (retrieval) |
+| `compare`, `chart` | `sources`(원본 표 카드 ID) | 없음. 원본 표 카드의 값을 쓴다 | — |
+| `doc` | `docId`(문서 번호) | 허용 문서의 버전 번호, 요약·수치·발행일 | 자료 준비 결과, Chroma (retrieval) |
+| `dash` | `panel`(패널 ID) | 패널의 행·열 값 | DuckDB 판 + 비율 계산 |
+| `memo` | `text`, `createdBy`(사용자 ID) | 없음 | — |
+| 연결 | `source`, `target`, 선 메모 | 없음 | — |
+
+- 사람은 사용자 ID 숫자로만 온다(canvas.md S2). 이름이 LLM으로 가지 않는다.
+- `warnings`(원본 카드가 사라진 비교·시각화 카드)는 분석 요청에 싣지 않는다. 펼칠 때 원본을 찾지 못한 카드는 건너뛰고, 건너뛴 카드 ID를 결과에 남긴다.
+
+### 3.2 누가 펼치나
+
+| 후보 | 판단 |
+|---|---|
+| (a) research가 펼쳐 근거 줄을 요청에 싣는다 | backend는 DuckDB를 직접 열 수 없어 retrieval을 불러야 한다. 개념 태그 붙이기는 ai 일(화면 명세의 카드 태그는 "AI동기")이다. 근거 줄 모양이 backend ↔ ai 계약이 되어, 펼치는 규칙을 바꿀 때마다 두 영역을 함께 고쳐야 한다 |
+| **(b) agent가 펼친다** (선택) | 값이 있는 DuckDB·Chroma·자료 준비 결과를 ai 쪽(retrieval)이 읽는다. C9의 "읽을 때 거르기"가 이미 ai 몫이다. 계약은 지금처럼 "스냅샷 그대로"로 두고, 펼치는 규칙은 ai 안에서 바꾼다 |
+| (c) canvas가 펼친 결과를 내부 API로 준다 | canvas는 카드 배치·편집 담당이고 공시 값을 모른다. 담당 영역을 넘는다 |
+
+- 1.5의 F5를 이 선택으로 확정 제안한다.
+
+### 3.3 어떤 형태로
+
+| 후보 | 판단 |
+|---|---|
+| (가) 근거 줄 JSON만 | 코드가 확인·계산하기 좋다. 메모 분류와 연결의 의미(근거·반박)는 줄 목록만으로 LLM에 전하기 어렵다 |
+| (나) 컨텍스트 층(L0~L4) 글만 | LLM에는 좋다. 하지만 코드가 cite·값·발행일을 다시 꺼내려면 글을 파싱해야 한다 |
+| **(다) 근거 줄을 기준 데이터로 만들고, LLM 입력은 그것을 층으로 그린다** (선택) | 근거 줄 하나에 cite·값·기간·발행일이 함께 있어 결과 확인(F3)과 `publishedDate` 붙이기(F2)를 한 곳에서 한다. 층은 근거 줄과 메모·연결을 글로 그린 것이라 앞 층이 같으면 prefix 캐시를 쓴다(화면 명세 7.3) |
+
+흐름:
+
+```
+스냅샷 ──① 펼치기──▶ 근거 줄[] + 메모[] + 연결[] ──② 그리기──▶ L0~L4 글 ──▶ LLM
+                         │
+                         └──────────────▶ 결과 확인(cite 있음? publishedDate는?)
+```
+
+#### 근거 줄 한 개
+
+화면 명세 7.6의 근거 줄에 발행일과 출처 식별자를 더한다.
+
+```json
+{
+  "cite": "[SKT_2025Q4_is#r3c1]",
+  "cardId": "0d9f…",
+  "source": "공시",
+  "company": "SKT",
+  "tag": "op_income",
+  "label": "영업이익",
+  "period": "2025Q4",
+  "basis": "consolidated",
+  "value": 1234.5,
+  "unit": "십억원",
+  "edited": false,
+  "original": null,
+  "publishedDate": "2026-03-10",
+  "origin": { "rceptNo": "20260310000123" }
+}
+```
+
+| 필드 | 설명 |
+|---|---|
+| `cite` | 근거 ID. 결과의 근거는 이 값으로만 가리킨다(F2) |
+| `value`, `unit` | 코드가 단위를 바꾼 값. 문서 요약 줄은 `null` |
+| `edited`, `original` | 사용자 수정값이면 `true`, `original`에 공시 원본값. 가정(assumptions)은 원본값만 쓴다(기획서 3.3) |
+| `publishedDate` | 공시는 공시일(접수일), 문서는 발행일. 결과의 `publishedDate`는 여기서 붙인다(C9) |
+| `origin` | 공시는 `rceptNo`, 문서는 `documentVersionId`. 기준 시점 필터와 디버깅용 |
+
+#### 카드별 펼치는 규칙
+
+화면 데모(`services/frontend/src/local/server.ts` `evidence()`, 화면 명세 7장 기준 시점 필터)와 같게 둔다.
+
+| 카드 | 근거 줄 | 기준 시점 필터(C9 읽을 때) |
+|---|---|---|
+| `table` | 고른 행마다 비교 열(`vcol`) 값 한 줄. 변화율 계산(1.2 ②)은 고른 열 전체를 쓴다 | 공시일 ≤ `asOfDate`이고 열의 기간 ≤ `asOfDate`인 값만. 공시일을 모르면 뺀다 |
+| `compare`, `chart` | 만들지 않는다. 원본 표 카드의 줄을 가리킨다(C10) | 원본 표 카드와 같다 |
+| `doc` | 요약 한 줄(`doc:{documentVersionId}`) + 수치마다 한 줄(`#f{번호}`) | 허용 문서에 있는 것만(이미 기준 시점으로 거른 목록). 수치는 각 기간으로 한 번 더 거른다 |
+| `dash` | 행마다 남은 열 중 마지막 숫자 열 한 줄 | 기간 ≤ `asOfDate`인 열만 |
+| `memo`, 카드 메모, 선 메모 | 근거 줄이 아니다. 메모 목록(작성자 ID, 붙은 카드·연결)으로 따로 넘겨 LLM이 지시·근거·의견으로 가린다 | 해당 없음 |
+
+- 필터 결과가 비어도 다른 자료로 채우지 않는다. 근거 줄이 0개여도 메모만으로 검토를 진행하고, 주장은 "부족"으로 판정된다.
+
+### 3.4 간극 (펼치기 전에 정해야 할 것)
+
+| # | 간극 | 영향 | 제안 | 담당 |
+|---|---|---|---|---|
+| G1 | **`tableId` 체계가 DuckDB에 없다.** 표 카드의 `tableId`(예: `SKT_2026Q1_is`)와 행·열 번호는 화면 데모의 목업 표 기준이다. DuckDB에는 공시(`filing.rcept_no`)와 XBRL 묶음(`role`)·표시 순서(`presentation`)만 있고, `tableId`나 "몇 번째 행"이 정의돼 있지 않다 | 표 카드를 펼칠 수 없다. 근거 ID `[{tableId}#r{행}c{열}]`가 무엇을 가리키는지 정해지지 않아 C10 확인도 데모 데이터에서만 맞는다 | `tableId` = 공시 접수번호 + XBRL 묶음, 행 = 표시 순서, 열 = 기간으로 정의하고, 화면의 공시 표 조회(`GET /api/v1/filings/tables/{tableId}`)와 agent가 retrieval의 같은 함수를 쓴다. 한 번 정한 행 번호는 판이 바뀌어도 유지돼야 한다(근거 ID가 결과에 남으므로) | ai(retrieval) + frontend + backend |
+| G2 | **문서 카드와 허용 문서를 이을 수 없다.** 문서 카드는 문서 번호(`docId`)를, 요청의 `allowedDocuments[]`는 문서 버전 번호(`documentVersionId`)만 갖는다 | 어느 허용 문서가 그 카드인지 모른다. `doc:{documentVersionId}` 근거를 붙일 수 없다 | `AllowedDocument`에 `documentId`를 더한다. agent는 문서 카드의 `docId`로 허용 문서를 찾고, 없으면(기준 시점 이후·자료 준비 전) 그 카드를 건너뛰고 남긴다 | backend(job-shell·research), 계약 2.14 |
+| G3 | **대시보드 패널 값을 agent가 얻을 길이 없다.** 패널은 retrieval의 재무 수치 + backend 코드의 비율 계산으로 만든다(`docs/backend/api-spec.md` 담당표) | 대시보드 카드를 펼칠 수 없다 | MVP는 대시보드 카드를 근거 줄로 만들지 않고 건너뛴다(카드 ID 남김). 패널 계산을 한 곳에 모으는 방법은 후속으로 정한다 | ai + backend |
+| G4 | **표 원본 조회가 retrieval에 없다.** 지금 경로는 재무 수치(`company`, `as_of_date`)와 문서 검색뿐이고, 판(`dataVersion`) 지정도 없다 | G1이 정해져도 읽을 곳이 없다 | retrieval에 표 원본 조회(`tableId`, `dataVersion`, `asOfDate`)를 더한다. 응답에 공시일을 싣는다 | ai(retrieval) |
+
+- G1이 가장 먼저다. 근거 ID 모양이 검토·질문 결과, research의 C10 확인, 화면의 근거 추적(F-11)에 모두 쓰인다.
+
+## 4. Jupeter 입력 조립과 기준 시점 (작성 예정)
+
+## 5. 계약 대조와 후속 작업 (작성 예정)
