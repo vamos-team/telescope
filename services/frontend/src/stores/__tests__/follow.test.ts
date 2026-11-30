@@ -81,16 +81,22 @@ it("따라가는 협업자가 나가면(leave) 따라가기를 안전 종료하�
   expect(cv.followNotice).toContain("나가");
 });
 
-it("접속자 스냅숏 갱신에서 대상 협업자가 빠지거나 연결이 끊어지면 따라가기를 안전 종료한다", () => {
+it("접속자 스냅숏 갱신에서 대상 협업자가 빠지거나 연결이 끊어지면 따라가기를 안전 종료하고 빠진 커서를 제거한다", () => {
   const cv = setupLoggedInCanvas();
   cv.onRemoteCursor({ user: { id: 2, name: "박망" }, x: 10, y: 20 });
+  cv.onRemoteCursor({ user: { id: 3, name: "최예산" }, x: 50, y: 60 });
   expect(cv.startFollowing(2)).toBe(true);
 
   cv.onPresenceSnapshot([{ id: 1, name: "이재무" }, { id: 3, name: "최예산" }]);
   expect(cv.followingUserId).toBeNull();
+  expect(cv.cursors["2"]).toBeUndefined();
+  expect(cv.cursors["3"]).toEqual({ x: 50, y: 60 });
   expect(cv.followNotice).toContain("박망");
 
-  cv.onRemoteCursor({ user: { id: 3, name: "최예산" }, x: 50, y: 60 });
+  // 빠졌던 사용자가 다시 join해도 이전 커서로 바로 따라가지 않는다
+  cv.onPresence({ type: "join", user: { id: 2, name: "박망" } });
+  expect(cv.startFollowing(2)).toBe(false);
+
   expect(cv.startFollowing(3)).toBe(true);
 
   cv.onRealtimeDisconnected();
