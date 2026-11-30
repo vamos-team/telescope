@@ -122,6 +122,21 @@ export function putShares(canvasId: string, members: { userId: number; role: "ed
   return call("PUT", `/canvases/${canvasId}/shares`, { members });
 }
 
+// ---------- 회원 관리 (관리자, backend api-spec 3.6, #228 · #230) ----------
+/** 회원 관리 목록의 한 명. 관리자만 받는다. `createdAt`은 가입 시각 */
+export interface Member { id: number; employeeNo: string; name: string; dept: string | null; job: string | null;
+  role: "ADMIN" | "USER"; status: "PENDING" | "APPROVED"; createdAt: string }
+
+/** 회원 목록(최근 가입순). 상태를 주면 그 상태만. 관리자가 아니면 403 A004. */
+export function fetchMembers(status?: Member["status"]): Promise<Member[]> {
+  return call("GET", `/users/members${status ? `?status=${status}` : ""}`);
+}
+
+/** 가입을 승인한다. 이미 승인됐으면 그대로 돌려준다. 없는 회원은 404 C002. */
+export function approveMember(id: number): Promise<Member> {
+  return call("POST", `/users/${id}/approve`);
+}
+
 /** 사번·이름·부서 일부로 사람을 찾는다(최대 6명). 빈 검색어면 서버가 빈 목록을 준다. */
 export function searchUsers(q: string, signal?: AbortSignal): Promise<PersonResult[]> {
   return call("GET", `/users?q=${encodeURIComponent(q)}`, undefined, signal);
