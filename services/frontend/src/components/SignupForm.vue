@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // 회원가입 폼(로그인 화면 오른쪽). 한 칸씩 단계로 진행: 맞게 입력하면 체크가 뜨고, Enter나 다음 칸으로 넘어가면 아래에 다음 칸이 나타남.
 // 순서: 사원번호 → 이름 → 비밀번호 → 비밀번호 확인 → 부서 → 직무. 부서 · 직무는 목록에서 고르며 고르지 않아도 가입할 수 있음.
-// 역할은 보내지 않음(서버가 항상 USER). 화면 검증은 안내용이고 최종 검증은 서버가 함
+// 역할은 보내지 않음(서버가 항상 USER). 화면 검증은 안내용이고 최종 검증은 서버가 함.
+// 가입은 승인 대기로 저장되고 로그인하지 않음(#228). 성공하면 done으로 사번을 넘겨 로그인 화면이 승인 대기 안내를 보여 줌
 import { computed, nextTick, reactive, ref } from "vue";
 import { DEPTS, JOBS, useCanvas } from "../stores/canvas";
 import { authErrorMessage } from "../sync/http";
 
-const emit = defineEmits<{ back: [] }>();
+const emit = defineEmits<{ back: []; done: [employeeNo: string] }>();
 const cv = useCanvas();
 const f = reactive({ employeeNo: "", name: "", password: "", confirm: "", dept: "", job: "" });
 const err = ref(""), busy = ref(false);
@@ -62,8 +63,9 @@ async function submit() {
   if (!allOk.value) { err.value = "입력 내용을 확인해 주세요"; return; }
   busy.value = true; err.value = "";
   try {
-    await cv.signUp({ employeeNo: f.employeeNo.trim(), password: f.password, name: f.name.trim(),
+    const user = await cv.signUp({ employeeNo: f.employeeNo.trim(), password: f.password, name: f.name.trim(),
       dept: f.dept || undefined, job: f.job || undefined });
+    emit("done", user.employeeNo);
   } catch (e) {
     err.value = authErrorMessage(e);
   } finally {
@@ -75,7 +77,7 @@ async function submit() {
 <template>
   <form ref="form" class="auth-form signup" @submit.prevent="submit" @input="err = ''">
     <h2>회원가입</h2>
-    <p class="auth-sub">가입하면 바로 시작할 수 있어요</p>
+    <p class="auth-sub">가입 신청 후 관리자가 승인하면 로그인할 수 있어요</p>
 
     <TransitionGroup name="su" tag="div" class="su-steps">
       <template v-for="(s, i) in STEPS" :key="s.key">

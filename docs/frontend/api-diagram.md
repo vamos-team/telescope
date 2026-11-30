@@ -158,7 +158,7 @@ sequenceDiagram
   B-->>A: /user/queue/canvases revoked · deleted → 페이지 홈, role_changed → 편집 도구 맞춤
 ```
 
-서버 모드는 로그인 화면이 `POST /auth/login`(또는 회원가입 `POST /auth/signup`, 응답 형식 같음)으로 받은 토큰을 저장해 이후 HTTP와 STOMP `CONNECT`에 붙인다. 새로고침은 `GET /users/me`로 복원한다(API 명세 2.1, 2.2, 2.4).
+서버 모드는 로그인 화면이 `POST /auth/login`으로 받은 토큰을 저장해(회원가입 `POST /auth/signup`은 승인 대기로 저장될 뿐 토큰이 없다, #229) 이후 HTTP와 STOMP `CONNECT`에 붙인다. 새로고침은 `GET /users/me`로 복원한다(API 명세 2.1, 2.2, 2.4).
 
 ## 4. 자료 검색
 
