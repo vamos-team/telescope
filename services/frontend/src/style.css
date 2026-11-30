@@ -712,12 +712,21 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:20px}
 .tiles li{position:relative}
 .tile{width:100%;display:grid;gap:2px;text-align:left;padding:0 0 4px}
-.tile .th{display:grid;place-items:center;aspect-ratio:16/10;margin-bottom:8px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg-grey);color:var(--t-cap);font-size:12.5px;overflow:hidden}
+.tile .th{position:relative;display:grid;place-items:center;aspect-ratio:16/10;margin-bottom:8px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg-grey);color:var(--t-cap);font-size:12.5px;overflow:hidden}
+.tile .th.loading{color:var(--t-ph)}
 .tile:hover .th{border-color:var(--primary-text)}
-.tile .th svg{width:100%;height:100%}
-.tile .th rect{fill:var(--surface);stroke:var(--line-2);stroke-width:6}
-.tile .th rect[data-kind="table"]{stroke:var(--s1)} .tile .th rect[data-kind="doc"]{stroke:var(--green)}
-.tile .th rect[data-kind="memo"]{stroke:var(--yel)} .tile .th rect[data-kind="compare"],.tile .th rect[data-kind="chart"]{stroke:var(--primary-text)}
+.tile .th .th-stage{position:absolute;left:50%;top:50%;transform-origin:center center;pointer-events:none;user-select:none}
+.tile .th .th-edges{position:absolute;inset:0;overflow:visible}
+.tile .th .th-edge{fill:none;stroke:var(--t-cap);stroke-linecap:round;opacity:.6}
+.tile .th .th-edge.src{stroke:var(--line-2);opacity:.85}
+.tile .th .th-edge.hasm{stroke:var(--t-sub);opacity:.9}
+.tile .th .th-edge-dot{fill:var(--c-memo,var(--yel))}
+.tile .th .th-node{position:absolute;overflow:hidden;border-radius:var(--r-lg);box-shadow:var(--shadow)}
+.tile .th .th-node .card{width:100%;min-width:0;box-shadow:none}
+.tile .th .th-node .card>header{cursor:default}
+.tile .th .th-node .tw,.tile .th .th-node .bars{overflow:hidden;resize:none}
+.tile .th .th-node .card .sum{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tile .th .th-node .cmemo .mtext,.tile .th .th-node .medit .mtext{margin:0;font-size:13px;line-height:1.5;color:var(--t-strong);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .tile b{font-size:14px;color:var(--t-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile small{font-size:12px;color:var(--t-cap)}
 .tiles .x{position:absolute;top:8px;right:8px;width:28px;height:28px;border-radius:8px;background:var(--surface);color:var(--t-cap);opacity:0;box-shadow:var(--shadow)}

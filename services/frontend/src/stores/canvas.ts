@@ -14,6 +14,7 @@ import { canvasErrorMessage, createCanvas, deleteCanvas, fetchMe, getActivities,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
 import { fromSnapshot, replayEvents } from "../sync/snapshot";
+import { buildCanvasPreview, type CanvasPreview } from "../components/canvasThumbnail";
 
 // 서버 모드 연동 객체. 반응형 상태(Pinia)에 넣지 않는다(클래스 내부 상태를 프록시로 감싸지 않게).
 let outbox: Outbox | null = null;
@@ -186,6 +187,8 @@ export const useCanvas = defineStore("canvas", {
     serverQuarter: null as string | null,
     myNewMemo: null as string | null,  // 이 화면에서 내가 마지막으로 만든 메모 카드. 그 메모만 쓰는 중 · 자동 포커스로 연다
     serverCanvases: [] as CanvasMeta[],  // 캔버스 홈 목록(GET /canvases)
+    serverPreviews: {} as Record<string, CanvasPreview>,  // 서버 모드 홈 썸네일 캐시(키: canvasId)
+    previewLoading: {} as Record<string, boolean>,  // 서버 모드 홈 썸네일 조회 중 표시
     serverShares: null as CanvasShares | null,  // 지금 캔버스의 공유 명단(GET·PUT /shares). 공유 창을 열 때 읽는다
     people: {} as Record<number, string>,  // 실시간 메시지로 알게 된 사람 이름(커서·접속자 표시), 키는 사용자 ID
     cursors: {} as Record<string, { x: number; y: number }>,  // 다른 사람 커서(캔버스 좌표), 키는 사용자 ID
@@ -197,6 +200,21 @@ export const useCanvas = defineStore("canvas", {
     canvases: (s): CanvasMeta[] => { void s.saved; if (SYNC_MODE === "server") return s.serverCanvases;
       return Object.values(readAll()).map((x) => x.meta).filter((m) => roleOf(m, s.user))
       .sort((a, b) => b.updated.localeCompare(a.updated)); },
+    /** 로컬 모드 홈 썸네일 캐시: 저장본(s.saved)이 바뀔 때만 한 번 파싱한다. */
+    localPreviews: (s): Record<string, CanvasPreview> => {
+      void s.saved;
+      if (SYNC_MODE === "server") return {};
+      const out: Record<string, CanvasPreview> = {};
+      for (const [id, x] of Object.entries(readAll())) {
+        const docOf = (docId: string) => x.uploads?.find((d) => d.id === docId) ?? api.docs.get(docId);
+        out[id] = buildCanvasPreview(x.cards ?? [], x.links ?? [], docOf, x.meta?.updated);
+      }
+      return out;
+    },
+    /** 홈 화면 썸네일 미리보기 조회(로컬 · 서버 공통). */
+    previewOf(): (id: string) => CanvasPreview | null {
+      return (id: string) => (SYNC_MODE === "server" ? this.serverPreviews[id] ?? null : this.localPreviews[id] ?? null);
+    },
     /** 사람 이름(커서 · 접속자). 실시간 메시지로 받은 이름이 없으면 ID로 보인다 */
     nameOf: (s) => (id: number) => s.people[id] ?? `사용자 ${id}`,
     meta(): CanvasMeta | undefined { return this.canvases.find((m) => m.id === this.canvasId); },
@@ -305,6 +323,8 @@ export const useCanvas = defineStore("canvas", {
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
       } else if (result.status === "retry") {
         this.error = "서버에 연결하지 못했습니다. 연결되면 다시 보냅니다.";
+      } else if (result.status === "ok") {
+        this.syncCurrentPreview();
       }
       return (result.status === "ok" || result.status === "idle") && !outbox?.pending;
     },
@@ -335,6 +355,7 @@ export const useCanvas = defineStore("canvas", {
       if (reload !== serverReload) return;
       Object.assign(this, { cards, links, canvasName: snapshot.meta.name, serverRole: snapshot.meta.myRole, serverQuarter: snapshot.meta.quarter, analyses: this.readAnalyses() });
       this.upsertServerCanvas(snapshot.meta);  // 페이지 정보(cv.meta)가 홈을 거치지 않고 열어도 보이게
+      this.syncCurrentPreview(snapshot.meta.updatedAt);
       this.loadActivities(canvasId, reload);
       outbox?.updateVersions(versionsOf(snapshot));
       if (snapshot.warnings.length) this.error = `'${snapshot.meta.name}' 캔버스 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다.`;
@@ -378,6 +399,7 @@ export const useCanvas = defineStore("canvas", {
       }
       if (!changed) return;
       if (local.some((e) => e.type !== "move_card")) this.rev++;
+      this.syncCurrentPreview();
       // 비교·태그 계산용 목업에도 같은 변경을 넣는다
       const sessionId = this.sessionId;
       const docs = this.loadServerDocs(local.flatMap((e) => e.type === "add_doc" ? [String(e.doc_id)] : []), false);
@@ -494,13 +516,14 @@ export const useCanvas = defineStore("canvas", {
       try { this.pendingMembers = (await fetchMembers("PENDING")).length; } catch { this.pendingMembers = null; }
     },
     async goHome() {
-      await this.flush(); this.save(); this.reset(); this.canvasId = ""; this.canvasName = "";
+      await this.flush(); this.syncCurrentPreview(); this.save(); this.reset(); this.canvasId = ""; this.canvasName = "";
       try { sessionStorage.removeItem(KEY + ":canvas"); } catch { /* 무시 */ }
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
+      this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
       if (SYNC_MODE === "server") setAccessToken(null);
       try { sessionStorage.removeItem(KEY + ":user"); sessionStorage.removeItem(KEY + ":canvas"); } catch { /* 무시 */ }
     },
@@ -574,7 +597,7 @@ export const useCanvas = defineStore("canvas", {
     },
     async open(id: string) {
       if (id === this.canvasId) return;
-      await this.flush(); this.save();
+      await this.flush(); this.syncCurrentPreview(); this.save();
       if (SYNC_MODE === "server") { this.reset(); await this.openServer(id); return; }
       const x = readAll()[id]; if (!x) return;
       this.reset();
@@ -617,6 +640,10 @@ export const useCanvas = defineStore("canvas", {
       if (SYNC_MODE === "server") {
         try { await deleteCanvas(id); } catch (err) { this.error = `페이지를 지우지 못했습니다. ${canvasErrorMessage(err)}`; return; }
         this.serverCanvases = this.serverCanvases.filter((m) => m.id !== id);
+        const { [id]: _removedPreview, ...restPreviews } = this.serverPreviews;
+        this.serverPreviews = restPreviews;
+        const { [id]: _removedLoading, ...restLoading } = this.previewLoading;
+        this.previewLoading = restLoading;
         if (id === this.canvasId) await this.goHome();
         return;
       }
@@ -624,7 +651,61 @@ export const useCanvas = defineStore("canvas", {
       delete all[id]; writeAll(all); this.saved++;
       if (id === this.canvasId) { this.reset(); this.canvasId = ""; this.canvasName = ""; }
     },
-    thumb(id: string) { return (readAll()[id]?.cards ?? []).map((c) => ({ kind: c.kind, x: c.x, y: c.y })); },  // 홈 미리보기
+    /** 서버 모드: 현재 열린 캔버스의 카드·연결을 홈 미리보기 캐시에 즉시 반영한다. */
+    syncCurrentPreview(updatedAt?: string) {
+      if (SYNC_MODE !== "server" || !this.canvasId) return;
+      const preview = buildCanvasPreview(this.cards, this.links, (docId) => api.docs.get(docId), updatedAt ?? this.meta?.updated);
+      this.serverPreviews = { ...this.serverPreviews, [this.canvasId]: preview };
+    },
+    /**
+     * 서버 모드: 홈 목록의 캔버스 축소 미리보기를 백그라운드로 채운다.
+     * - 빈 캔버스(count === 0)는 요청하지 않고 빈 미리보기를 기록한다.
+     * - 캐시의 updatedAt이 목록과 같으면 건너뛴다.
+     * - 동시 요청은 최대 3건으로 제한하며, signal 취소나 개별 실패는 에러를 띄우지 않고 무시한다.
+     */
+    async loadHomePreviews(metas: CanvasMeta[], signal?: AbortSignal) {
+      if (SYNC_MODE !== "server" || !this.user) return;
+      const nextPreviews = { ...this.serverPreviews };
+      const targets: CanvasMeta[] = [];
+      let emptyChanged = false;
+      for (const m of metas) {
+        if (m.count === 0) {
+          const prev = nextPreviews[m.id];
+          if (!prev || prev.cards.length > 0 || prev.updatedAt !== m.updated) {
+            nextPreviews[m.id] = { updatedAt: m.updated, cards: [], links: [] };
+            emptyChanged = true;
+          }
+          continue;
+        }
+        const prev = nextPreviews[m.id];
+        if (!prev || prev.updatedAt !== m.updated) targets.push(m);
+      }
+      if (emptyChanged) this.serverPreviews = nextPreviews;
+      if (!targets.length || signal?.aborted) return;
+
+      let idx = 0;
+      const worker = async () => {
+        while (idx < targets.length && !signal?.aborted) {
+          const m = targets[idx++];
+          this.previewLoading = { ...this.previewLoading, [m.id]: true };
+          try {
+            const snap = await openCanvas(m.id, signal);
+            if (signal?.aborted) return;
+            const { cards, links } = fromSnapshot(snap, nameOfUser);
+            const preview = buildCanvasPreview(cards, links, (docId) => api.docs.get(docId), snap.meta.updatedAt || m.updated);
+            this.serverPreviews = { ...this.serverPreviews, [m.id]: preview };
+          } catch {
+            // 개별 미리보기 조회 실패는 홈 화면을 방해하지 않고 기존 폴백(카드 수)으로 둔다
+          } finally {
+            const { [m.id]: _done, ...rest } = this.previewLoading;
+            this.previewLoading = rest;
+          }
+        }
+      };
+      const concurrency = Math.min(3, targets.length);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    },
+    thumb(id: string) { return (this.previewOf(id)?.cards ?? []).map((c) => ({ kind: c.kind, x: c.x, y: c.y })); },  // 홈 미리보기(하위 호환)
     /** 지금 캔버스의 초대 명단(사람별 권한)을 바꾸고 바로 저장한다. 소유자만 바꿀 수 있고, 다른 권한이면 아무것도 하지 않는다. */
     async setShare(patch: { share?: Record<string, "edit" | "view"> }) {
       if (this.role !== "owner") return;
