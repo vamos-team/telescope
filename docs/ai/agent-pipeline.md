@@ -187,6 +187,8 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 
 작업 단위의 요청·결과 모양은 계약 2.14와 job-shell(`libs/job-shell/job_shell/jobs/router.py`)을 따른다. 이 장은 그 안쪽, 단계마다 무엇을 받고 무엇을 내는지 정한다. 계약에 없는 칸을 더하자는 제안은 2.5에 모으고 5장에서 계약과 대조한다.
 
+예시 JSON의 숫자와 문장은 모양을 보이려는 것이다. 근거 ID의 접수번호(`20260318000532`, SKT 2025년 사업보고서)와 공시일만 실제 값이다.
+
 ### 2.1 작업 단위 입출력
 
 | 작업 | 입력 | 출력(`result`) |
@@ -228,10 +230,10 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 ```json
 {
   "claims": [ { "id": "c1", "verdict": "보통", "need": "회수 기간을 보여 줄 IR 자료가 필요합니다",
-                "evidence": [ { "cite": "[SKT_2025Q4_is#r5c1]", "fit": "같은 계정의 공시 값, 직접 근거", "ok": true } ] } ],
+                "evidence": [ { "cite": "[20260318000532:D320000#r5c1]", "fit": "같은 계정의 공시 값, 직접 근거", "ok": true } ] } ],
   "insights": [ { "id": "moves", "ai": "감가상각비가 …" } ],
   "overall": { "verdict": "보통", "text": "…" },
-  "note": "## 정리\n- 감가상각비 … [SKT_2025Q4_is#r5c1]",
+  "note": "## 정리\n- 감가상각비 … [20260318000532:D320000#r5c1]",
   "findings": [ { "cardId": "a12…", "level": "warn", "text": "주장의 근거가 연결되어 있지 않습니다" } ]
 }
 ```
@@ -252,11 +254,11 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
   "memos": [ { "key": "m3.1", "kind": "의견", "text": "…", "where": "memo-card", "cardId": "a12…" } ],
   "claims": [ { "id": "c1", "text": "…", "from": "사용자 주장", "source": "사용자 주장", "cardId": "a12…",
                 "tags": ["da"], "company": "SKT", "verdict": "보통", "need": "…",
-                "evidence": [ { "cite": "[SKT_2025Q4_is#r5c1]", "label": "SKT 감가상각비 590.7십억원", "source": "공시",
-                                "publishedDate": "2026-03-10", "fit": "같은 계정의 공시 값, 직접 근거", "ok": true } ] } ],
+                "evidence": [ { "cite": "[20260318000532:D320000#r5c1]", "label": "SKT 감가상각비 590.7십억원", "source": "공시",
+                                "publishedDate": "2026-03-18", "fit": "같은 계정의 공시 값, 직접 근거", "ok": true } ] } ],
   "findings": [ { "cardId": "a12…", "level": "warn", "text": "…", "ref": "c1" } ],
   "insights": [ { "id": "moves", "title": "크게 움직인 계정",
-                  "facts": [ { "text": "SKT 감가상각비: 4Q24 560.1 → 4Q25 590.7십억원 (+5.5%)", "cite": "[SKT_2025Q4_is#r5c1]", "publishedDate": "2026-03-10" } ],
+                  "facts": [ { "text": "SKT 감가상각비: 4Q24 560.1 → 4Q25 590.7십억원 (+5.5%)", "cite": "[20260318000532:D320000#r5c1]", "publishedDate": "2026-03-18" } ],
                   "ai": "…" } ],
   "note": "…"
 }
@@ -294,7 +296,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 
 ```json
 { "questions": [ { "topic": "AI DC 수익성", "tags": ["da", "capex"], "q": "…", "why": "…", "level": "높음",
-                   "cite": ["[SKT_2025Q4_is#r5c1]", "[doc:41]"] } ] }
+                   "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ] }
 ```
 
 **최종 결과**: 계약 2.14와 화면 명세 7.4의 모양이다.
@@ -303,9 +305,9 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 {
   "schemaVersion": 1,
   "questions": [ { "topic": "AI DC 수익성", "tags": ["da", "capex"], "q": "…", "why": "…", "level": "높음",
-                   "cite": ["[SKT_2025Q4_is#r5c1]", "[doc:41]"] } ],
-  "assumptions": [ { "tag": "da", "name": "감가상각비", "value": 590.7, "cite": "[SKT_2025Q4_is#r5c1]",
-                     "period": "2025Q4", "publishedDate": "2026-03-10" } ],
+                   "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ],
+  "assumptions": [ { "tag": "da", "name": "감가상각비", "value": 590.7, "cite": "[20260318000532:D320000#r5c1]",
+                     "period": "2025Q4", "publishedDate": "2026-03-18" } ],
   "meta": { "…": "2.5" }
 }
 ```
@@ -421,8 +423,8 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
   "unit": "십억원",
   "edited": false,
   "original": null,
-  "publishedDate": "2026-03-10",
-  "origin": { "rceptNo": "20260310000123" }
+  "publishedDate": "2026-03-18",
+  "origin": { "rceptNo": "20260318000532" }
 }
 ```
 
