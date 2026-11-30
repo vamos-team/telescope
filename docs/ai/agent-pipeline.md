@@ -1,6 +1,6 @@
 # 분석·질문 Agent 파이프라인 설계 (초안)
 
-> 이슈 #251. **상태: 초안.** 1~3장을 썼다. 4·5장은 이어서 채운다.
+> 이슈 #251. **상태: 초안(전체).** 합의 전 제안이 섞여 있다. 결정과 제안은 각 표에 구분해 적었다.
 >
 > 이 문서는 ai 쪽(파이프라인 함수 안쪽)을 다룬다. 요청·결과의 바깥 모양은 backend가 정한
 > `docs/backend/ai-contract.md` 2.14(호출 계약)와 `docs/backend/analysis.md`(research 결정 A1~A12)를 따르고,
@@ -180,7 +180,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | retrieval 표 원본·재무 수치 조회 | 경로 뼈대만 있고 501이다. 판(`dataVersion`) 지정 필드가 없다 |
 | retrieval 문서 검색, Chroma 적재 | 501. 적재는 #144 |
 | 업로드 자료 결과 읽기 | 자료 준비(#134)가 가짜이고, 결과를 retrieval이 읽을지 agent가 읽을지 정하지 않았다 |
-| `price_history`, `prev_report`, 뉴스 조각 | 수집기가 없다. 없으면 Jupeter 예측이 크게 달라진다(`services/agent/prediction/README.md` 7장) |
+| `price_history`, `prev_report`, `prelim`, 뉴스 조각 | 수집기가 없다. 없으면 Jupeter 예측이 크게 달라진다(`services/agent/prediction/README.md` 7장) |
 | agent 등록 함수, 이미지 | `register(registry)`가 없고 `Dockerfile`이 `prediction/`을 넣지 않는다 |
 
 ## 2. 단계별 입출력
@@ -354,7 +354,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 
 | # | 항목 | 내용 | 후보 |
 |---|---|---|---|
-| G5 | **대상 회사** — 결정: 설정으로 고정 (2026-11-30) | Jupeter는 종목 하나(`stock_code`)를 받고, 가정도 "대상 회사"의 값이다. 캔버스와 요청에는 대상 회사가 없다 | agent 설정에 대상 회사 하나(종목 코드, 종목 이름, DART 고유번호, 업종 코드)를 둔다. 값은 코드에 쓰지 않는다(기획서 3.3 원칙 7, F-12). 요청 칸을 늘리지 않아 계약은 바뀌지 않는다. 버린 안: 캔버스를 만들 때 입력(canvas·화면 변경이 필요), 주장의 회사로 추론(주장마다 회사가 달라 결과가 흔들린다) |
+| G5 | **대상 회사** — 결정: 설정으로 고정 (2026-11-30). 기본값 SKT(4.1) | Jupeter는 종목 하나(`stock_code`)를 받고, 가정도 "대상 회사"의 값이다. 캔버스와 요청에는 대상 회사가 없다 | agent 설정에 대상 회사 하나(종목 코드, 종목 이름, DART 고유번호, 업종 코드)를 둔다. 값은 코드에 쓰지 않는다(기획서 3.3 원칙 7, F-12). 요청 칸을 늘리지 않아 계약은 바뀌지 않는다. 버린 안: 캔버스를 만들 때 입력(canvas·화면 변경이 필요), 주장의 회사로 추론(주장마다 회사가 달라 결과가 흔들린다) |
 | G6 | **가정 대상 계정** | 어떤 계정을 가정으로 남길지. 데모는 `analysis.json` `deliverables[].assume` 합집합 | 설정으로 둔다(F-12). 위치는 ai 설정 또는 요청 칸 |
 | G7 | **질문 기준 입력** | 기획서 3.2는 질문하기 입력에 "질문 기준 설정"을 두었지만 `PREDICTION` 요청에 `userInput`이 없다 | 요청에 `userInput` 추가(backend) 또는 검토의 `userInput`을 그대로 씀 |
 | G8 | **Jupeter 실패** | 모델을 받지 못하거나 추론이 실패할 때 | (a) 작업 실패 (b) 신호 없이 질문 생성하고 `meta.warnings`에 남김. 제안은 (a): 신호 없는 질문이 같은 결과처럼 저장되는 것을 막는다 |
@@ -489,6 +489,140 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | G1-b | **2021 ~ 2023년 상반기 공시 33건(3사 각 11건)은 묶음이 없다.** 사실(`fact_annotation`)은 있지만 `role_uri`가 모두 비어 있다 | 이 기간은 표 카드로 올릴 수 없다. Jupeter 재무 격자(12분기)는 표가 아니라 계정으로 읽으므로 영향이 없을 수 있다(4장) | 원인(원본 형식 차이, #248과 관련 여부)을 ingestion-worker 담당과 확인한다 |
 | G1-c | **같은 칸에 같은 값이 두 번 있는 경우가 있다.** 표·행·기간·축이 같은 사실이 22만여 건 중 3만여 건 겹친다. 본 것은 모두 값이 같았다 | 셀 하나에 값이 둘 | 값이 같으면 하나로 합치고, 다르면 그 셀을 비우고 경고를 남긴다 |
 
-## 4. Jupeter 입력 조립과 기준 시점 (작성 예정)
+## 4. Jupeter 입력 조립과 기준 시점
 
-## 5. 계약 대조와 후속 작업 (작성 예정)
+질문 단계 ①(1.3, 2.3)에서 Jupeter 입력(`services/agent/prediction/README.md` 2장, 스키마 1.0)을 만드는 규칙이다. 모든 값은 `JobContext.as_of_date`보다 늦게 공시·발행된 것을 쓰지 않는다. 값은 원 단위 그대로 넣는다(Jupeter가 원 단위를 받는다).
+
+### 4.1 입력 칸별 공급원
+
+| 칸 | 어디서 | 지금 | 규칙 |
+|---|---|---|---|
+| `stock_code`, `stock_name`, `induty_code` | agent 설정(2.6 G5) | 가능 | 기본값 SKT: `017670`, `SK텔레콤`, `61220`, DART 고유번호 `00159023` |
+| `as_of_date` | `JobContext` | 가능 | 그대로 |
+| `input_1_dashboard.quarters`, `is_ytd`, `fin_grid` | DuckDB 판(retrieval) | **가능**(4.3) | 공시일 ≤ `as_of_date`인 정기공시에서 최근 12분기. 같은 분기에 정정공시가 있으면 공시일 ≤ `as_of_date`인 것 중 마지막 |
+| `input_1_dashboard.current_price` | 주가 | 없음 | `null`(모델 입력으로 쓰지 않는 칸) |
+| `input_1_dashboard.prelim` | 잠정실적 공시 | **없음** | 수집기가 없다. 4.2와 함께 정한다 |
+| `input_2_chunks` | 고른 주장의 문서 근거 + 허용 문서 검색(retrieval) | 일부(4.4) | 발행일 ≤ `as_of_date`, 최대 96개 |
+| `lever` | 코드 | 가능 | `mode`는 4.2 규칙, `angle_weights`·`broker_code`는 `null` |
+| `price_history` | 주가 | **없음** | 생략하고 경고. 예측이 크게 달라진다(README 7장) |
+| `prev_report` | 애널리스트 리포트 목표가·투자의견 | **없음** | 생략하고 경고 |
+
+### 4.2 기준 시점 규칙 (C2 재정의)
+
+계약 C2는 기준 시점을 캔버스 분기의 마지막 날로 둔다. 예: 2026년 1분기 → 2026-03-31. 이때 그 분기의 실적(잠정실적은 보통 분기 종료 한 달 남짓 뒤, SKT 1분기 분기보고서는 2026-05-15)은 아직 없다. Jupeter 학습 데이터의 54%는 잠정실적 직후 리포트(`EARN_REVIEW`)라 조건이 어긋난다(PR #235).
+
+| 후보 | 기준 시점 | 장점 | 단점 |
+|---|---|---|---|
+| **(가) C2 유지 + 실적 전망 모드** (제안) | 분기 말일. `lever.mode = EARN_PREVIEW`, `prelim` 없음 | 계약·화면·평가 기준이 그대로다. 잠정실적 수집기가 없는 지금은 (나)로 바꿔도 넣을 값이 없다 | 학습 데이터의 다수(실적 리뷰)와 다른 조건이다. `EARN_PREVIEW` 학습 비중과 그 모드의 정확도를 모델 담당에게 확인해야 한다 |
+| (나) 그 분기 잠정실적 공시일 | 예: 4월 말 ~ 5월 초 | 학습 조건(`EARN_REVIEW`)과 맞는다. 잠정실적을 근거로 쓸 수 있다 | 잠정실적 수집이 먼저 필요하다. 회사마다 기준 시점이 달라진다. 평가 기준(이후 자료)이 한 달 밀리고 화면 데모와 달라진다 |
+| (다) 그 분기 분기보고서 공시일 | 예: 2026-05-15(SKT) | 그 분기 확정 실적이 DuckDB에 들어온다 | 애널리스트 리포트 대부분이 이미 나온 뒤라 "질문 예측"의 의미가 약해진다 |
+
+- 제안은 (가)다. 잠정실적 수집기가 생기고 평가에서 (가)의 정확도가 낮게 나오면 (나)를 다시 본다. 기준 시점은 research 한 곳에서 계산하므로(A12) 바꿀 때도 한 곳만 고친다.
+- (가)에서 `as_of_date` = 2026-03-31이면 재무 격자의 마지막 분기는 2025년 4분기다(SKT 사업보고서 공시일 2026-03-18). 1분기 분기보고서(2026-05-15)는 들어가지 않는다.
+- 주가는 기준일 전날까지만 쓴다(README 2.5). 같은 날 발행된 조각은 하루 전 자료로 친다(README 3장). 둘 다 Jupeter 코드가 이미 한다.
+
+### 4.3 재무 격자 확인 (로컬 판)
+
+`data/duckdb/finance-local.duckdb`(공시 96건)에서 표준 계정으로 16계정을 찾았다(2026-11-30).
+
+| 계정 | 표준 계정(XBRL concept) |
+|---|---|
+| `revenue` | `ifrs-full_Revenue` |
+| `op_income` | `dart_OperatingIncomeLoss` |
+| `pretax_income` | `ifrs-full_ProfitLossBeforeTax` |
+| `net_income` | `ifrs-full_ProfitLoss` |
+| `cogs` | `ifrs-full_CostOfSales` |
+| `sga` | `dart_TotalSellingGeneralAdministrativeExpenses`, `ifrs-full_SellingGeneralAndAdministrativeExpense` |
+| `depreciation` | `ifrs-full_DepreciationExpense`, `ifrs-full_DepreciationAndAmortisationExpense`, `ifrs-full_AdjustmentsForDepreciationExpense` |
+| `interest_expense` | `ifrs-full_InterestExpense`, `ifrs-full_FinanceCosts` |
+| `ocf` | `ifrs-full_CashFlowsFromUsedInOperatingActivities` |
+| `capex` | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`, `ifrs-full_PurchaseOfPropertyPlantAndEquipment` |
+| `total_assets`, `total_liabilities`, `total_equity`, `cash`, `ppe` | `ifrs-full_Assets`, `_Liabilities`, `_Equity`, `_CashAndCashEquivalents`, `_PropertyPlantAndEquipment` |
+| `borrowings` | `ifrs-full_Borrowings`, `_ShorttermBorrowings`, `_LongtermBorrowings`, `_CurrentPortionOfLongtermBorrowings` |
+
+- 문맥: 연결(`ConsolidatedAndSeparateFinancialStatementsAxis` = `ConsolidatedMember`)만이고 다른 축이 없는 값. 손익·현금흐름은 누적 기간(연초 ~ 분기 말) 값을 써서 `is_ytd`를 모두 `true`로 둔다. 4분기는 사업보고서의 연간 값이 곧 누적이다. 재무상태표는 분기 말 시점 값이다.
+- **SKT(`00159023`)**: 2023년 4분기 ~ 2026년 3분기는 16계정 중 14개가 채워진다. `cogs`, `sga`는 늘 비는데, SKT 손익계산서가 성격별 분류(`D320000`)라 매출원가·판관비 계정이 없기 때문이다. 2021년 4분기 ~ 2023년 3분기는 `depreciation`, `capex`도 빈다. 빈 칸은 `null`로 넣는다(0이 아니라 "없음", README 3장).
+- 고유번호 `00159023`이 SKT인 것은 2026년 3분기 연결 매출(4조 4,972.8억 원)이 README 샘플의 잠정실적과 맞는 것으로 확인했다.
+- 묶음이 없는 2021 ~ 2023년 상반기 공시(3.5 G1-b)도 수치는 표준 계정으로 들어 있어 재무 격자에는 쓸 수 있다. 표 카드와 달리 재무 격자는 묶음이 필요 없다.
+- 다른 회사는 표준 계정 이름이 다를 수 있다(KT는 `capex`, LGU+는 `borrowings`, SKB는 `borrowings`가 위 이름으로 잡히지 않는다). 원문 XML로 적재한 SKB 2021 ~ 2023년은 표준 계정이 없다. 대상 회사가 SKT로 고정이라(G5) MVP에는 영향이 없고, 대상 회사를 늘릴 때 `concept_match`로 대응표를 넓힌다.
+
+### 4.4 문맥 조각(`input_2_chunks`)
+
+| 출처 | `source_type` | 지금 |
+|---|---|---|
+| 고른 주장의 문서 근거 중 IR | `IR`(문장), `IR_TABLE`(표의 행 + 셀 값) | 자료 준비·Chroma 적재 전이라 없음(#134, #144) |
+| 뉴스 | `NEWS`(제목) | 수집기 없음 |
+| 이전 애널리스트 리포트 문장 | `REPORT_OTHER`(증권사를 모르므로 `REPORT_SAME_BROKER`는 쓰지 않음) | 목록만 수집, 문장 없음 |
+| 업로드한 사내 자료 | 넣지 않음 | Jupeter 학습에 없던 종류다. 질문 LLM(④)에만 근거로 준다 |
+| 공시 표 근거 줄 | 넣지 않음 | 재무 격자에 이미 들어 있다 |
+
+- 조각은 문장 하나다(README 2.3). 문서 근거를 문장으로 나누는 일은 코드가 한다.
+- 조각마다 `chunk_id`를 붙이고 `chunkMap`에 근거 ID(`doc:{documentVersionId}`)와 발행일을 남긴다. 결과에는 근거 ID만 나간다(A1).
+- 지금 공급원으로는 조각이 0개일 수 있다. 그래도 Jupeter는 돈다(README: 생략하면 문맥 없이 예측). 학습 때도 문맥의 기여는 작았다(README 7장).
+
+### 4.5 지금 입력으로 돌렸을 때
+
+지금 공급원만으로 만들 수 있는 입력은 재무 격자, 설정값, 기준 시점, `lever`뿐이다. 주가·직전 리포트·잠정실적이 모두 빠진다. README 7장의 실험(주가·직전 리포트를 빼면 KEEP 0.91 → 0.68, 비매수 확률 0.00 → 0.43)을 보면 **이 상태의 신호는 믿기 어렵다.** 그래서 질문 단계는 다음과 같이 다룬다.
+
+- 신호 요약(2.3)의 `warnings`에 빠진 입력을 모두 싣고, LLM이 신호를 단정하는 이유로 쓰지 않게 한다.
+- `meta.signals`에 빠진 입력 목록을 남겨 평가 때 구분한다.
+- 주가와 리포트 수집(5.3)이 Jupeter 활용의 선행 조건이다.
+
+## 5. 계약 대조와 후속 작업
+
+### 5.1 계약 2.14와 다른 점
+
+| # | 계약 2.14 | 이 설계 | 바꿀 곳 | 담당 |
+|---|---|---|---|---|
+| K1 | C1: "화면 진행 바(검토 → 질문)는 research가 두 작업을 이어 보여 준다" | 두 작업은 따로 시작한다. 질문은 `질문하기` 버튼(#250, A9) | C1 문구 | backend |
+| K2 | `PREDICTION` 요청의 `review`는 "분석 결과 그대로" | research가 고른 `review`(A10). agent는 `claims`와 근거만 쓰고 `note`·`overall`은 쓰지 않는다 | 요청 설명 | backend |
+| K3 | `AllowedDocument`는 `documentVersionId`, `role`, `company`, `publishedDate` | `documentId`가 더 필요하다(3.4 G2) | job-shell `AllowedDocument`, research 요청 | backend |
+| K4 | 결과는 `schemaVersion`과 `review` 또는 `questions`·`assumptions` | `meta`를 더한다(2.5) | 결과 모양, research 저장 | backend + ai |
+| K5 | 표 셀 근거 ID `[{tableId}#r{행}c{열}]`의 `tableId`가 정의되지 않음 | `{rcept_no}:{묶음 키}`, 행·열 번호 규칙(3.5) | C10 설명, 화면 명세 4.2 | ai + frontend + backend |
+| K6 | 대시보드 근거 `dash:`를 허용 | MVP에서 agent는 대시보드 카드를 펼치지 않는다(3.4 G3). `dash:` 근거는 나오지 않는다 | 없음(계약은 허용만 함) | — |
+| K7 | `PREDICTION` 요청에 사용자 입력 없음 | 기획서는 "질문 기준 설정"을 입력으로 둔다(2.6 G7) | 요청에 `userInput` 추가 여부 | backend |
+| K8 | C2: 기준 시점 = 캔버스 분기 말일 | 유지 제안. 다만 Jupeter 조건 때문에 다시 볼 수 있다(4.2) | 없음(제안이 유지) | backend + ai |
+
+### 5.2 "ai에 확인받을 것"에 대한 답
+
+| # | 질문(계약 2.14) | 답 |
+|---|---|---|
+| 1 | 결과 모양(`review`, `questions`, `assumptions`)을 파이프라인이 만들 수 있는가 | **만들 수 있다**(2.2, 2.3). 조건: 표 근거 ID 규칙이 정해져야 한다(K5). 결과에 `meta`를 더하자고 제안한다(K4). 대시보드 카드는 MVP에서 근거로 쓰지 않는다(K6) |
+| 2 | 요청에 빠진 입력이 있는가 | `AllowedDocument.documentId`(K3). 질문 기준 입력은 선택(K7). 대상 회사·가정 대상 계정·개념 사전은 agent 설정이라 요청에 필요 없다(G5, G6). 뉴스는 수집기가 없어 요청에 실을 것이 없다 |
+| 3 | retrieval이 허용 문서 안에서만, `dataVersion` 판으로, 공시일 ≤ `asOfDate`인 수치만 읽을 수 있는가 | **설계상 가능하다.** 공시일은 `filing.rcept_date`로 거른다(4.3에서 확인). 지금 retrieval은 조회가 501이고 요청에 `dataVersion`이 없어 구현이 필요하다(5.3) |
+| 4 | 근거·가정마다 발행일을 붙여 돌려줄 수 있는가 | **가능하다.** 근거 줄에 공시일·발행일이 있고 코드가 붙인다(F2). LLM은 발행일을 쓰지 않는다 |
+
+`docs/backend/analysis.md`의 ai 확인 항목에 대한 답:
+
+- A1 "최종 결과의 근거 ID에 모델 내부 `chunk_id`가 나오지 않는가": 나오지 않는다. 질문 단계 ⑤에서 근거 ID로 바꾸고, LLM에도 `chunk_id`를 주지 않는다(2.3).
+- A10 "정리 글이 빠진 `review`를 받아도 되는가": 된다. 질문 단계는 `claims[]`와 그 근거만 쓴다.
+
+### 5.3 후속 작업 (이슈 초안 목록)
+
+등록은 요청할 때만 한다. 순서는 선행 관계 순이다.
+
+| 순서 | 영역 | 작업 | 근거 |
+|---|---|---|---|
+| 1 | ai(ingestion-worker) + frontend + backend | 표 근거 ID 규칙 확정: `tableId` 묶음 키, 행 순서(원본 층 또는 순서 고정 규칙), 칸 키(`context_dim`) | 3.5 G1-a·c, K5 |
+| 2 | ai(ingestion-worker) | 3사 2021 ~ 2023년 상반기 정기공시를 원문 XML로 적재(#248과 범위 확인) | G1-b |
+| 3 | ai(retrieval) | 표 원본 조회, 재무 수치 조회(`dataVersion`·`asOfDate`), 문서 검색 구현. 화면의 공시 표 조회와 같은 함수 | F1, G4, 5.2-3 |
+| 4 | backend | `AllowedDocument.documentId` 추가, 계약 C1·`review` 문구 수정, 결과 `meta` 저장 | K1~K4 |
+| 5 | ai(agent) | `ANALYSIS` 파이프라인: 펼치기·계산·LLM 2회·확인, 등록 함수, 이미지 | 1.2, 2.2, 3장 |
+| 6 | ai(agent) | `PREDICTION` 파이프라인: Jupeter 입력 조립, 신호 요약, 가정, 질문 LLM, 설정(대상 회사·가정 계정) | 1.3, 2.3, 4장 |
+| 7 | ai(ingestion-worker) | 주가 수집(종목·KOSPI 일별 종가, 외국인 보유 비중) | 4.1, 4.5 |
+| 8 | ai(ingestion-worker) | 애널리스트 리포트 목표가·투자의견·문장 수집(직전 리포트, 리포트 조각, 평가 정답) | 4.1, 4.4 |
+| 9 | ai(ingestion-worker) | 잠정실적 공시 수집. C2를 (나)로 바꿀 때 선행 | 4.2 |
+| 10 | ai | LLM 공급자·모델 선정 | 2.4 |
+| — | ai + backend | 대시보드 패널 계산 위치(MVP 밖) | G3, K6 |
+| — | backend + ai | C2 재검토(평가 결과를 본 뒤) | 4.2, K8 |
+
+- 7·8번은 Jupeter 신호를 믿을 수 있게 하는 선행 조건이다(4.5). 8번은 평가(#219)의 정답 자료이기도 하다.
+- 이미 있는 이슈와 겹치는 것: 문서 조각 적재 #144, 업로드 자료 준비 #134, 질문 생성 #66, 호출 계약 #216, research API #218·#219.
+
+### 5.4 #216에 공유할 내용 (요약)
+
+1. K1·K2: 계약 문구를 A9·A10에 맞춰 고쳐 달라.
+2. K3: `AllowedDocument`에 `documentId`를 더해 달라. 문서 카드와 허용 문서를 잇는 데 필요하다.
+3. K4: 결과에 `meta`(건너뛴 카드, 뺀 근거 수, 판 정보, 모델 신호)를 함께 저장해 달라.
+4. K5: 표 근거 ID 규칙을 ai(ingestion-worker)·frontend와 함께 정하자. 제안은 3.5.
+5. "ai에 확인받을 것" 4개의 답은 5.2.
