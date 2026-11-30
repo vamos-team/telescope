@@ -216,7 +216,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 403 | `K001` | 권한 없음(공유가 풀림 등) | "캔버스를 열지 못했습니다. 권한이 없거나 연결이 끊겼을 수 있습니다." (네트워크 오류와 같은 문구) |
 | 404 | `C002` | 없는 캔버스 | 위와 같음 |
 
-일부 카드를 복원하지 못해도 `409`가 아니라 `200` + `warnings`로 받는다(`docs/backend/api-spec.md` 5.4). 데모(로컬 모드)는 이벤트 재생이 실패하면 "'{이름}' 페이지 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다."를 띄운다.
+일부 카드를 복원하지 못해도 `409`가 아니라 `200` + `warnings`로 받는다(`docs/backend/api-spec.md` 5.4). 원본 표를 찾지 못한 표 카드도 `cards`에서 빼지 않고 저장한 `tableId` · `rows` · `cols` · `edits`를 그대로 돌려준다. 화면은 4.2 조회 결과로 그 카드를 "원본 없음" 상태로 그린다. 데모(로컬 모드)는 이벤트 재생이 실패하면 "'{이름}' 페이지 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다."를 띄운다.
 
 ### 3.5 카드·연결 타입
 
@@ -378,22 +378,53 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 4.2 `GET /api/v1/filings/tables/{tableId}`
 
-공시 표 원본. 표 카드, 원본 보기(행 고르기), 비교 카드가 쓴다. 화면은 같은 표를 한 번만 받아 둔다.
+공시 표 원본. 표 카드, 원본 보기(행 고르기), 비교 카드, 캔버스 복원(3.4)이 쓴다. 화면은 같은 표를 한 번만 받아 둔다.
+원본은 DuckDB 재무 수치 판(XBRL 적재)이고, DuckDB는 `services/retrieval`만 읽는다(루트 `AGENTS.md` 3장). backend가 retrieval을 불러 이 형식으로 내보낸다.
+
+`tableId`는 `{rceptNo}:{roleCode}`(예: `20260515000123:D210000`)다. 같은 접수번호를 다시 적재해도 바뀌지 않아야 한다. 카드는 원본 대신 이 값과 고른 행·열, 수정값만 저장하고 다시 조회한다(3.5).
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
-| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호 | string |
-| `basis`, `period`, `unit` | 연결/별도, 기간, 단위 | string |
+| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(재무제표 본문은 `null`) | string |
+| `rceptDate` | 공시 접수일(발행일). 기준 시점 필터에 씀 | date |
+| `reportCode` | DART 보고서 코드(`11011` 사업, `11012` 반기, `11013` 1분기, `11014` 3분기) | string |
+| `basis`, `period`, `unit` | 연결/별도, 보고 기간 끝(`2026-03-31`), 단위(XBRL 표는 `원`) | string |
 | `caption[]` | 표 위 설명 | string[] |
-| `cols[]` | 열 이름 (`1Q26`, `1Q25` 등) | string[] |
-| `rows[]` | `{ r, label, path, grp, depth, notes, values, acodes }`. `notes`는 이 행이 가리키는 주석 번호 | Row[] |
-| `headerRows`, `labelCols`, `raw` | 원본 표 그리기용 | — |
+| `cols[]` | 열 이름 (`당기`, `전기` 등) | string[] |
+| `colPeriods[]` | 열마다 `{ type: "instant" \| "duration", start, end }`. 회사·기간 비교에 씀 | object[] |
+| `rows[]` | `{ r, label, path, grp, depth, notes, values, acodes, conceptId, stdConceptId }`. `notes`는 이 행이 가리키는 주석 번호 | Row[] |
+| `headerRows`, `labelCols`, `raw` | 원본 표 그리기용. XBRL 표는 원본 셀 위치가 없을 수 있어 `raw: []` 허용 | — |
+| `dataset` | `{ version, loadedAt }`. 이 표를 읽은 적재 판 | object |
+| `supersededBy` | 정정 공시로 바뀐 경우 새 `tableId`, 아니면 `null` | string \| null |
 
-| HTTP | 상황 |
-|---|---|
-| 404 | 없는 표 |
+행 필드:
+- `values[c]`: 원본 단위 숫자. 값이 없는 셀은 `null`이다. 화면은 "—"로 그리고 누락 수를 카드에 표시한다(8장)
+- `acodes[c]`: 셀의 XBRL 개념 ID
+- `conceptId`: 이 행의 XBRL 개념(`ifrs-full_Revenue`, 회사 확장 개념 `entity00159023_…` 포함)
+- `stdConceptId`: 회사가 달라도 같은 계정이면 같은 값(표준 개념). 대응이 없으면 `null`. 비교·시각화는 이 값으로 맞춘다(6.1)
+
+이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)다. 차원이 있는 표(자본변동표 등)는 뺀다(9장).
+
+| HTTP | 코드 | 상황 | 화면 |
+|---|---|---|---|
+| 404 | `C002` | 없는 표 | 표 카드에 "원본을 찾을 수 없습니다"와 저장된 `tableId`를 표시. 카드는 지우지 않음 |
+| 410 | (제안, 9장) | 적재 판이 바뀌어 이 `tableId`를 더 이상 만들 수 없음 | 위와 같은 상태 + "자료가 바뀌었을 수 있습니다". `supersededBy`가 있으면 새 표 열기를 제안 |
 
 행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`.
+
+#### 참고: 적재 필드 대응 (DuckDB → 응답)
+
+| 응답 | DuckDB |
+|---|---|
+| `tableId` | `filing.rcept_no` + `role.role_uri`의 `D\d+` |
+| `title`, `basis` | `role.definition` 한국어 부분, role 코드 끝자리 0=연결 · 5=별도 |
+| `rceptDate`, `reportCode`, `period` | `filing.rcept_date`, `report_code`, `period_end` |
+| `rows[].label`, 순서, `depth` | `fact_annotation.concept_label`, `display_order`, `presentation` 트리 |
+| `values`, `acodes`, `unit` | `fact_numeric.value`, `concept`, `unit.numerator`(`iso4217:KRW` → `원`) |
+| `colPeriods` | `context.period_type`, `start_date`, `end_date` |
+| `stdConceptId` | `ifrs-full_*` · `dart_*`는 그대로, 회사 확장 개념은 `concept_match`(`relation='same'`)의 `match_concept` |
+| `dataset` | `filing.loader_version`, `loaded_at` |
+| `supersededBy` | `filing.replaces` |
 
 ### 4.3 `GET /api/v1/insights`
 
@@ -499,7 +530,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 6.1 `GET /api/v1/canvases/{id}/compares/{cardId}`
 
-비교 카드와 그 시각화 카드가 쓴다. 개념 사전과 사용자가 확정한 대응(`confirm_mapping`)으로 3사 계정을 맞춘다. 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
+비교 카드와 그 시각화 카드가 쓴다. 개념 사전과 사용자가 확정한 대응(`confirm_mapping`)으로 3사 계정을 맞춘다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → 개념 사전 → 같은 계정 이름이다. 비교표 · 차트에는 같은 `stdConceptId`이거나 사용자가 확정한 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
@@ -630,6 +661,10 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 권한 회수·캔버스 삭제 알림 | 페이지 홈으로 가고 "이 캔버스를 볼 권한이 없습니다." 또는 "캔버스가 삭제되었습니다." |
 | 로컬 모드에서 권한이 풀림 | 페이지 정보 창을 닫고 바로 페이지 홈으로 |
 | 비교 조회 실패 | 비교 카드는 이전 결과 유지, 시각화 카드는 "비교 결과를 불러오지 못했습니다." |
+| 표 카드 조회 중 | 카드 안에 "표를 불러오는 중…" |
+| 표 카드 데이터 없음 (행 0개) | 카드 안에 "표에 값이 없습니다." |
+| 표 카드 일부 값 누락 (`values`에 `null`) | 빈 칸은 "—", 카드 머리에 "값 {n}개 없음" |
+| 표 카드 원본 없음 (4.2의 404 · 410) | 카드 안에 "원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 `tableId`. 카드는 지우지 않음 |
 | 카드 태그 조회 실패 | 이전 태그를 유지 |
 | 분석 전 조작 전송 실패 | 분석을 시작하지 않음(안내는 위 이벤트 오류 문구) |
 | 401 | 로그인 화면으로 (서버 로그인 연동 뒤) |
@@ -652,5 +687,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 자료 검색 인사이트 탭에도 기준 시점 필터를 걸지 (지금은 분석에서만)
 - 메모 분류 · 주장 판정을 LLM으로 바꿀 때 판정 기준과 검증
 - 통합 검색을 서버 한 API(`GET /search`)로 합칠지, 화면이 공시 · 문서 검색을 나눠 부를지
+- 적재 판이 바뀌어 표를 만들 수 없을 때의 응답(4.2): `410`을 쓸지와 오류 코드(`docs/backend/api-spec.md` 2장 목록과 맞춤)
+- 정정 공시(`supersededBy`)가 나왔을 때 표 카드를 자동으로 새 표로 바꿀지, 사용자가 고르게 할지
+- 차원이 있는 표(자본변동표 등)를 언제 지원할지
 - 업로드 허용 형식과 업로드 문서 정책 (`AGENTS.md` 7장)
 - 채팅 응답 방식 (`AGENTS.md` 7장). 데모에 채팅 화면이 없어 이 문서에 넣지 않음
