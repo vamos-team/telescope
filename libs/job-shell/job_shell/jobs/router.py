@@ -33,8 +33,10 @@ class DataVersionRef(CamelModel):
 
 
 class AllowedDocument(CamelModel):
-    """research가 기준 시점으로 거른 허용 문서 한 건. 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다."""
+    """research가 기준 시점으로 거른 허용 문서 한 건. 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다.
+    document_id는 캔버스 문서 카드(`docId`)와 이 허용 문서를 잇는 데 쓴다(ai 설계 G2)."""
 
+    document_id: NonEmptyStr
     document_version_id: NonEmptyStr
     role: Literal["BUDGET", "EVIDENCE"]
     company: str | None = None
