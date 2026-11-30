@@ -13,10 +13,26 @@ from job_shell.main import create_app
 API_KEY = "test-key"
 HEADERS = {"X-Internal-Api-Key": API_KEY}
 
+# 계약 ai-contract.md 2.14의 검토 요청. 허용 문서 둘(근거 하나, 예산서 하나), 기준 시점 이전에 발행
 ANALYSIS_BODY = {
     "analysisRunId": "run-1",
-    "allowedDocumentVersionIds": ["v1", "v2"],
     "asOfDate": "2026-06-30",
+    "userInput": "설비투자 위주로",
+    "dataVersion": {"id": 3, "duckdbPath": "duckdb/finance-7.duckdb"},
+    "allowedDocuments": [
+        {"documentVersionId": "v1", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-05-10"},
+        {"documentVersionId": "v2", "role": "BUDGET", "publishedDate": "2026-06-01"},
+    ],
+    "canvas": {"canvasId": 5, "lastSeq": 12, "quarter": "2026년 2분기", "cards": [], "links": []},
+}
+
+PREDICTION_BODY = {
+    "predictionRunId": "pred-1",
+    "analysisRunId": "run-1",
+    "asOfDate": "2026-06-30",
+    "dataVersion": None,
+    "allowedDocuments": [],
+    "review": {"overall": {"verdict": "보통", "text": "…"}},
 }
 
 
