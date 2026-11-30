@@ -13,76 +13,136 @@
 
 ### 1.1 한눈에 보기
 
-구성도(점선은 아직 없거나 경로가 정해지지 않은 것):
+색: 초록 = 구현됨, 노랑 = 뼈대·일부, 빨강 = 없음, 회색 = 외부. 점선은 경로가 정해지지 않은 것.
+
+전체 구성:
 
 ```mermaid
 flowchart LR
-  FE["화면<br/>분석하기 · 질문하기"]
-  subgraph RS["research (backend)"]
-    R1["분석 시작<br/>asOfDate · 허용 문서 · 활성 판"]
-    R2["질문 시작<br/>근거 충분 주장만(A10)"]
-    R3["결과 확인·저장<br/>C6 · C9 · C10"]
-  end
-  CV["canvas 스냅샷 API"]
-  subgraph AG["agent 서비스 (ai)"]
-    JS["job-shell<br/>JobContext 고정"]
-    AN["ANALYSIS<br/>펼치기 → 계산 → LLM 메모 읽기 → 근거 찾기 → LLM 판정 → 확인"]
-    PR["PREDICTION<br/>입력 조립 → Jupeter → 가정 → LLM → 확인"]
-  end
-  subgraph RT["retrieval (ai, 읽기 전용)"]
-    T1["표 원본 · 재무 수치"]
-    T2["문서 검색"]
-    T3["업로드 자료 결과"]
-  end
-  DK[("DuckDB 판")]
-  CH[("ChromaDB")]
-  FS[("파일 저장소<br/>자료 준비 결과")]
-  IW["ingestion-worker"]
-
-  FE --> R1 & R2
-  CV --> R1
-  R1 -->|jobs/analysis| JS --> AN
-  R2 -->|jobs/prediction| JS --> PR
-  AN & PR -->|result| R3
-  AN --> T1 & T2
-  AN -.-> T3
-  PR --> T1 & T2
-  T1 --> DK
-  T2 --> CH
-  T3 -.-> FS
-  IW --> DK
-  IW -.->|"#144"| CH
-  IW -.->|"#134"| FS
+  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef part fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef todo fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111827
+  FE["frontend<br/>분석하기 · 질문하기"]:::part
+  CV["canvas<br/>스냅샷 내부 API"]:::done
+  RS["research<br/>요청 만들기 · 결과 저장"]:::todo
+  JS["job-shell<br/>작업 접수 · JobContext"]:::done
+  AG["agent<br/>ANALYSIS · PREDICTION"]:::todo
+  JP["Jupeter-v0"]:::done
+  LLM["LLM API"]:::ext
+  RT["retrieval<br/>읽기 전용 조회"]:::part
+  ST[("DuckDB · Chroma<br/>파일 저장소")]:::part
+  PG[("PostgreSQL")]:::done
+  IW["ingestion-worker<br/>수집 · 파싱 · 적재"]:::part
+  FE --> RS
+  CV --> RS
+  RS --> JS --> AG
+  AG --> JP
+  AG --> LLM
+  AG --> RT --> ST
+  RS --> PG
+  IW --> ST
 ```
 
-호출 순서:
+#### research (backend, #218·#219)
 
+```mermaid
+flowchart TB
+  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef part fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef todo fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111827
+  A0(["분석 시작<br/>POST /api/v1/analyses"]) --> a1["권한 확인<br/>소유자·편집 (A4)"] --> a2["캔버스 스냅샷 받기<br/>canvas 내부 API (#237)"] --> a3["asOfDate 계산<br/>캔버스 분기 말일 (C2, A12)"] --> a4["허용 문서 · 활성 판<br/>기준 시점 이전·자료 준비 끝 (C5)<br/>판 없으면 null (C4)"] --> a5["Job 생성 → POST<br/>/internal/v1/jobs/analysis"]
+  Q0(["질문 시작<br/>POST /api/v1/analyses/{id}/questions"]) --> q1["근거 충분 + 근거 남은<br/>주장만 고름 (A10)"] --> q2{"하나 이상?"}
+  q2 -->|아니요| q3["409<br/>근거가 충분한 주장이 없습니다"]
+  q2 -->|예| q4["Job 생성 → POST<br/>/internal/v1/jobs/prediction"]
+  R0(["결과 저장<br/>폴링 GET /api/v1/jobs/{id}"]) --> r1["ai 작업 상태 조회"] --> r2["근거 필터<br/>범위 C6·C10, 발행일 C9<br/>뺀 개수 기록"] --> r3["JSONB + schemaVersion<br/>(C7, A11), q1·a1 ID"]
+  class A0,Q0,R0,a1,a3,a4,a5,q1,q2,q3,q4,r1,r2,r3 todo
+  class a2 done
 ```
-화면                research(backend)               ai: agent 서비스                         ai: retrieval
- │                     │                            (job-shell + 파이프라인)                   (읽기 전용)
- │ 분석하기             │                                    │                                     │
- │──POST /analyses────▶│ 캔버스 스냅샷(canvas 내부 API)       │                                     │
- │                     │ asOfDate = 캔버스 분기 말일(C2)     │                                     │
- │                     │ 허용 문서·활성 판 확정              │                                     │
- │                     │──POST /internal/v1/jobs/analysis──▶│ ANALYSIS 파이프라인 (1.2)             │
- │◀─202 jobId──────────│◀─202 jobId─────────────────────────│   ├─ 표·대시보드 값 ─────────────────▶│ DuckDB 판
- │                     │                                    │   ├─ 문서 조각 ─────────────────────▶│ Chroma
- │ 폴링                │──GET /internal/v1/jobs/{id}───────▶│   └─ LLM 2회(메모 읽기, 판정·글)      │
- │                     │◀─SUCCEEDED + review────────────────│                                     │
- │                     │ 근거 필터(C6·C9·C10) 후 저장        │                                     │
- │                     │                                    │                                     │
- │ 질문 버튼(A9)        │                                    │                                     │
- │──POST /questions───▶│ 근거 충분한 주장만 고름(A10)        │                                     │
- │                     │──POST /internal/v1/jobs/prediction▶│ PREDICTION 파이프라인 (1.3)           │
- │                     │                                    │   ├─ Jupeter 입력 조립 ──────────────▶│ DuckDB·Chroma
- │                     │                                    │   ├─ Jupeter-v0 추론(중간 신호)        │
- │                     │                                    │   └─ LLM(질문 문장)                   │
- │                     │◀─SUCCEEDED + questions·assumptions─│                                     │
- │                     │ 근거 필터 후 저장(A11)              │                                     │
+
+#### job-shell (`libs/job-shell`)
+
+```mermaid
+flowchart TB
+  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef part fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef todo fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111827
+  j1["요청 검증<br/>AnalysisJobRequest · PredictionJobRequest"] --> j2["허용 문서 확인<br/>기준 시점 이후·예산서 둘 이상·중복 거절"] --> j3["멱등 키: analysisRunId · predictionRunId (C8)"] --> j4["JobContext 고정<br/>as_of_date · 허용 문서 ID"] --> j5["SQLite 저장 · 워커 큐"] --> j6["registry.get(job_type)<br/>agent register()로 붙음"] --> j7["pipeline(ctx, payload) → result"]
+  j7 --> j8["성공: result 저장"]
+  j7 --> j9["PipelineError: 사용자 문구만 저장"]
+  class j1,j2,j3,j4,j5,j8,j9 done
+  class j6,j7 todo
+```
+
+#### agent (`services/agent`)
+
+```mermaid
+flowchart TB
+  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef part fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef todo fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111827
+  subgraph AN["ANALYSIS 검토"]
+    A1["① 펼치기<br/>카드 → 근거 줄 · 메모 · 연결<br/>건너뛴 카드 기록"] --> A2["② 계산<br/>단위 변환 · 변화율 · moves<br/>연결/별도 섞임 · 수정값 · 연결 없음"] --> A3["③ LLM 1차<br/>메모 분류 · 주장 · 태그 · 회사"] --> A4["④ 근거 찾기<br/>주장 문장 → 문서 조각"] --> A5["⑤ LLM 2차<br/>cite 고르기 · fit · 판정<br/>insights.ai · overall · note"] --> A6["⑥ 확인<br/>없는 cite 제거 · 발행일 부착<br/>근거 잃은 주장 → 부족<br/>글 속 숫자 검사"]
+  end
+  subgraph PR["PREDICTION 질문"]
+    P1["① 입력 조립<br/>fin_grid 12분기 · 조각 · lever<br/>chunkMap"] --> P2["② Jupeter-v0 추론<br/>surprise · 방향 · 근거 유형"] --> P3["③ 가정<br/>대상 회사 공시 원본값"] --> P4["④ 신호 요약 + LLM<br/>topic · q · why · level · cite"] --> P5["⑤ 확인<br/>chunk_id → 근거 ID · 없는 cite 제거<br/>meta.signals"]
+  end
+  RT1["retrieval 표 원본"]:::part
+  RT2["retrieval 문서 검색"]:::part
+  RT3["retrieval 재무 수치"]:::part
+  LLM["LLM API"]:::ext
+  CFG["설정: 대상 회사 SKT · 가정 계정"]:::todo
+  A1 --> RT1
+  A4 --> RT2
+  A3 & A5 & P4 --> LLM
+  P1 --> RT3
+  P1 --> RT2
+  CFG --> P1
+  CFG --> P3
+  class A1,A2,A3,A4,A5,A6,P1,P3,P4,P5 todo
+  class P2 done
+```
+
+#### retrieval (`services/retrieval`)
+
+```mermaid
+flowchart LR
+  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef part fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef todo fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111827
+  T1["표 원본 조회<br/>tableId · dataVersion · asOfDate<br/>→ 행·열·값·공시일"] --> DK[("DuckDB 판<br/>filing.rcept_date ≤ asOfDate")]
+  T2["재무 수치 조회<br/>회사 · 계정 · dataVersion · asOfDate"] --> DK
+  T3["문서 검색<br/>질의 · 허용 문서 · asOfDate<br/>빈 결과 폴백 없음"] --> CH[("ChromaDB")]
+  T4["업로드 자료 결과 읽기"] -.-> FS[("파일 저장소")]
+  class T1 todo
+  class T2,T3 part
+  class T4 todo
+  class DK done
+  class CH todo
+  class FS part
+```
+
+#### ingestion-worker (`services/ingestion-worker`)
+
+```mermaid
+flowchart LR
+  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef part fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef todo fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111827
+  C1["수집<br/>DART XBRL · 원문 XML · IR PDF"] --> P1["파싱 · 표 검산"] --> L1["XBRL → DuckDB 적재"]
+  P1 --> L2["Chroma 적재 (#144)"]
+  N0["아직 없음<br/>업로드 자료 준비 (#134)<br/>주가 · 리포트 목표가·투자의견·문장<br/>잠정실적 공시 · 뉴스"]
+  class C1,P1,L1 done
+  class L2,N0 todo
 ```
 
 - 화면은 research만 부른다. agent는 research가 부르고, agent는 retrieval만 부른다.
-- 두 작업은 따로 시작한다(C1, A9). 질문은 사용자가 검토 결과를 보고 버튼으로 시작한다.
+- 두 작업은 따로 시작한다(C1, A9). 질문은 사용자가 검토 결과를 보고 `질문하기`로 시작한다.
 - 기준 시점(`asOfDate`)과 허용 문서 ID는 job-shell이 `JobContext`로 고정해 넘긴다. 파이프라인은 이 값을 바꾸지 않고, retrieval을 부를 때 그대로 싣는다.
 
 ### 1.2 `ANALYSIS`(검토) 파이프라인
@@ -146,20 +206,7 @@ JobContext(asOfDate, 허용 문서 ID) + payload(review(고른 주장, A10), dat
 result = { schemaVersion, questions, assumptions }   →  research가 한 번 더 거른다
 ```
 
-### 1.4 역할 나누기
-
-| 일 | 코드 | LLM | Jupeter | retrieval |
-|---|---|---|---|---|
-| 기준 시점·허용 문서 필터 | ✓ (`JobContext`에서 읽음) | | | ✓ (서버가 강제, 빈 결과 폴백 없음) |
-| 표·대시보드 값, 재무 수치 | | | | ✓ (DuckDB 판) |
-| 단위 변환, 변화율, 가정 값 | ✓ | | | |
-| 문서 조각 검색 | | | | ✓ (공용 자료: Chroma, 업로드 자료: 자료 준비 결과) |
-| 메모 분류, 주장·판정, 해석 글 | | ✓ | | |
-| 서프라이즈·방향·근거 유형 신호 | | | ✓ | |
-| 질문 문장 | | ✓ | | |
-| 근거 ID·발행일 붙이기와 확인 | ✓ | | | |
-
-### 1.5 이 흐름의 결정 (초안, 합의 전)
+### 1.4 이 흐름의 결정 (초안, 합의 전)
 
 | # | 결정 | 이유 | 버린 안 |
 |---|---|---|---|
@@ -170,18 +217,6 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | F5 | 컨텍스트 펼치기(1.2 ①)는 agent가 한다 (후보 비교는 3.2) | 스냅샷에는 카드 ID·행·열 번호만 있고, 값은 DuckDB 판에 있다. backend는 DuckDB를 열지 않는다 | — |
 | F6 | Jupeter는 agent 안에서 함수로 부른다(`Predictor`를 기동할 때 한 번 올려 둠) (제안) | 질문 단계의 정해진 자리에서 한 번 돈다. 입력이 커서 LLM 도구 인자로 넘기면 숫자를 LLM에 맡기게 된다. 별도 서버는 GPU 서빙이 필요할 때 검토한다 | 별도 서버(HTTP): 지금은 호출하는 곳이 하나라 배포만 늘어난다 |
 | F7 | 검토의 LLM 호출을 둘로 나눈다(메모 읽기 → 근거 찾기 → 판정) | 문서 근거는 주장 문장으로 찾아야 하는데, 주장은 LLM이 메모를 읽어야 나온다. 호출 순서를 코드가 정하므로 결과를 단계마다 확인할 수 있다 | 한 번에 호출: 주장을 모른 채 메모 문장 전체로 검색해야 한다 / LLM이 검색 도구를 직접 부름: 호출 순서와 범위를 코드가 통제하지 못한다 |
-
-### 1.6 지금 비어 있는 곳
-
-흐름도의 칸 중 아직 코드나 공급원이 없는 것이다. 후속 이슈는 5장에 모은다.
-
-| 칸 | 상태 |
-|---|---|
-| retrieval 표 원본·재무 수치 조회 | 경로 뼈대만 있고 501이다. 판(`dataVersion`) 지정 필드가 없다 |
-| retrieval 문서 검색, Chroma 적재 | 501. 적재는 #144 |
-| 업로드 자료 결과 읽기 | 자료 준비(#134)가 가짜이고, 결과를 retrieval이 읽을지 agent가 읽을지 정하지 않았다 |
-| `price_history`, `prev_report`, `prelim`, 뉴스 조각 | 수집기가 없다. 없으면 Jupeter 예측이 크게 달라진다(`services/agent/prediction/README.md` 7장) |
-| agent 등록 함수, 이미지 | `register(registry)`가 없고 `Dockerfile`이 `prediction/`을 넣지 않는다 |
 
 ## 2. 단계별 입출력
 
@@ -387,7 +422,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | **(b) agent가 펼친다** (선택) | 값이 있는 DuckDB·Chroma·자료 준비 결과를 ai 쪽(retrieval)이 읽는다. C9의 "읽을 때 거르기"가 이미 ai 몫이다. 계약은 지금처럼 "스냅샷 그대로"로 두고, 펼치는 규칙은 ai 안에서 바꾼다 |
 | (c) canvas가 펼친 결과를 내부 API로 준다 | canvas는 카드 배치·편집 담당이고 공시 값을 모른다. 담당 영역을 넘는다 |
 
-- 1.5의 F5를 이 선택으로 확정 제안한다.
+- 1.4의 F5를 이 선택으로 확정 제안한다.
 
 ### 3.3 어떤 형태로
 
@@ -618,11 +653,3 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 
 - 7·8번은 Jupeter 신호를 믿을 수 있게 하는 선행 조건이다(4.5). 8번은 평가(#219)의 정답 자료이기도 하다.
 - 이미 있는 이슈와 겹치는 것: 문서 조각 적재 #144, 업로드 자료 준비 #134, 질문 생성 #66, 호출 계약 #216, research API #218·#219.
-
-### 5.4 #216에 공유할 내용 (요약)
-
-1. K1·K2: 계약 문구를 A9·A10에 맞춰 고쳐 달라.
-2. K3: `AllowedDocument`에 `documentId`를 더해 달라. 문서 카드와 허용 문서를 잇는 데 필요하다.
-3. K4: 결과에 `meta`(건너뛴 카드, 뺀 근거 수, 판 정보, 모델 신호)를 함께 저장해 달라.
-4. K5: 표 근거 ID 규칙을 ai(ingestion-worker)·frontend와 함께 정하자. 제안은 3.5.
-5. "ai에 확인받을 것" 4개의 답은 5.2.
