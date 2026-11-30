@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // 분석 화면 (페이지의 두 번째 화면). 캔버스 하단 "분석하기"를 누르면 이 화면으로 바뀌고 분석을 시작
-// 분석 = 검토(검토 내역) → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
+// 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. 세션은 요청한 본인만 봄
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { api, docTitle } from "../api";
-import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, evaluate, reportMd, topicName, claimPrompt, analysisMd,
+import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, reportMd, topicName, claimPrompt, analysisMd,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
@@ -33,7 +33,8 @@ const stale = computed(() => !doing.value && !!cur.value && cur.value.sig !== cv
 
 // 프로세스 바: 검토 → 질문이 한 줄로 끝까지 채워짐. 평가는 다음 분기 자료가 들어와야 하는 별도 단계(점선 뒤)라 바가 중간에 멈추지 않음
 const st = (k: Step) => k === "eval" ? (ev.value && !doing.value ? "done" : "wait")
-  : doing.value === k ? "doing" : doing.value === "questions" && k === "review" ? "done" : doing.value ? "wait" : cur.value ? "done" : "wait";
+  : doing.value === k ? "doing" : doing.value === "questions" && k === "review" ? "done" : doing.value ? "wait"
+  : k === "questions" ? (cur.value?.questions ? "done" : "wait") : cur.value ? "done" : "wait";
 const fill = computed(() => st("questions") === "done" ? 100 : st("questions") === "doing" ? 50 : 0);  // 검토 → 질문 구간
 
 const tick = () => new Promise((ok) => setTimeout(ok, 600));  // ponytail: 목업 AI는 즉시 끝나 진행이 안 보여 단계마다 짧게 쉼. LLM 연결 뒤 삭제
@@ -69,16 +70,28 @@ async function start(mode: "new" | "update" = "new") {
   const r = await makeReview(A, { canvas: cv.canvasName, quarter, cards: cv.cards, links: cv.links, memos: cv.memos, notes: cv.notes,
     sessionId: sid, title: cv.cardTitle, ev: evs, tags });
   if (staleRun()) return;
-  live.value.review = r; doing.value = "questions";
-  await tick();
-  if (staleRun()) return;
-  const q = makeQuestions(A, evs);
-  live.value.questions = q;
+  live.value.review = r;
+  // 질문은 만들지 않고 검토 화면에 머문다. 질문은 사용자가 질문하기를 누를 때 (ask)
   const s: Session = { id: "a" + Date.now().toString(36), base: target ? lineOf(target) : undefined, at: new Date().toISOString(), sig, cards: cv.cards.length, quarter,
-    review: r, questions: q, assume: makeAssumptions(A, evs), eval: null };
+    review: r, questions: null, assume: makeAssumptions(A, evs), eval: null };
   if (staleRun()) return;
   cv.pushAnalysis(s);
   curId.value = s.id; doing.value = null;
+}
+// 질문하기: 근거 충분 판정을 받은 주장의 근거만 컨텍스트로 질문을 만들어 보고 있는 세션에 붙인다
+const canAsk = computed(() => !!rv.value?.claims.some((c) => c.verdict === "충분" && c.evidence.length));
+async function ask() {
+  const s = cur.value;
+  if (!s || s.questions || stale.value || doing.value || !canAsk.value) return;
+  const sid = cv.sessionId;
+  live.value = { review: s.review, questions: null }; doing.value = "questions"; part.value = "questions";
+  await tick();
+  // 기다리는 동안 캔버스 · 세션이 바뀌면 이 검토와 맞지 않는 근거가 섞이므로 멈춤
+  if (!mounted || sid !== cv.sessionId || s.sig !== cv.sig) { analysisInterrupted.value = mounted && sid === cv.sessionId; doing.value = null; part.value = "review"; return; }
+  const q = makeQuestions(A, askContext(s.review, await api.evidence(sid, quarterIndex(s.quarter))));
+  if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
+  cv.attachQuestions(s.id, q);
+  doing.value = null;
 }
 // 캔버스의 분석하기: 세션이 없을 때만 새로 시작. 있으면 분석 화면만 열고, 캔버스가 바뀌었으면 위 막대에서 업데이트 · 새로 분석하기를 고름
 watch(() => props.run, (n, o) => { if (n && n !== o && !cv.analyses.length) start("new"); }, { immediate: true });
@@ -98,7 +111,7 @@ function delSession(key: string) {
   cv.hideAnalysis(key);
   if (was) { curId.value = cv.analyses[0]?.id ?? null; part.value = "review"; }
 }
-function applyNext() { if (cur.value) { cv.attachEval(cur.value.id, evaluate(A, cur.value.questions, cur.value.assume)); part.value = "eval"; } }
+function applyNext() { if (cur.value?.questions) { cv.attachEval(cur.value.id, evaluate(A, cur.value.questions, cur.value.assume)); part.value = "eval"; } }
 
 // ---------- 보기 도우미 ----------
 const when = (iso: string) => new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -146,7 +159,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
         <b>{{ i === 0 ? "최신 분석" : `분석 ${lines.length - i}` }}<span v-if="ln.vers.length > 1" class="ver">v{{ ln.vers.length }}</span><span v-if="ln.vers[ln.vers.length - 1].sig !== cv.sig" class="old">이전 캔버스</span></b>
         <small>{{ when(ln.vers[ln.vers.length - 1].at) }}</small>
-        <span class="st" :data-v="ln.vers[ln.vers.length - 1].review.overall.verdict">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span class="st" :data-v="ln.vers[ln.vers.length - 1].eval ? 'done' : 'wait'">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
+        <span class="st" :data-v="ln.vers[ln.vers.length - 1].review.overall.verdict">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span v-if="!ln.vers[ln.vers.length - 1].questions" class="st" data-v="wait">질문 대기</span><span v-else class="st" :data-v="ln.vers[ln.vers.length - 1].eval ? 'done' : 'wait'">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
       </button>
       <div v-if="ln.vers.length > 1 && ln.key === curKey" class="vers" role="tablist" aria-label="버전">
         <button v-for="(v, k) in ln.vers" :key="v.id" role="tab" :aria-selected="v.id === curId" :title="when(v.at)" @click="curId = v.id; part = 'review'">v{{ k + 1 }}</button></div>
@@ -166,7 +179,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
 
       <div v-if="!cur && !doing" class="aempty">
         <h2>캔버스를 분석합니다</h2>
-        <p>AI가 캔버스의 근거를 검토하고(주장 · 근거 충분/부족 · 인사이트), 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
+        <p>AI가 캔버스의 근거를 검토합니다(주장 · 근거 충분/부족 · 인사이트). 검토 뒤 질문하기를 누르면 근거가 충분한 주장으로 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
         <button class="big" :disabled="!cv.cards.length" @click="emit('analyze')">분석하기</button>
         <small v-if="!cv.cards.length">캔버스에 근거 카드를 먼저 올리세요.</small>
       </div>
@@ -182,7 +195,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <span class="dot">{{ st("review") === "done" ? "✓" : 1 }}</span><span class="nm">검토</span><small v-if="st('review') === 'doing'">진행 중</small></button>
             <button role="tab" :aria-selected="part === 'questions'" :data-st="st('questions')" :disabled="!qs" @click="part = 'questions'">
               <span class="dot">{{ st("questions") === "done" ? "✓" : 2 }}</span><span class="nm">질문</span><small v-if="st('questions') === 'doing'">진행 중</small></button>
-            <button class="evstep" role="tab" :aria-selected="part === 'eval'" :data-st="st('eval')" :disabled="!cur || !!doing" @click="part = 'eval'">
+            <button class="evstep" role="tab" :aria-selected="part === 'eval'" :data-st="st('eval')" :disabled="!cur?.questions || !!doing" @click="part = 'eval'">
               <span class="dot">{{ st("eval") === "done" ? "✓" : 3 }}</span><span class="nm">평가</span></button>
           </div>
           <button class="exp" :disabled="!rv" @click="exportOpen = true">
@@ -193,7 +206,10 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
 
           <!-- 검토 -->
           <article v-if="part === 'review'" class="doc">
-            <div class="dtop"><div class="meta top"><h1>검토 내역</h1><span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span></div></div>
+            <div class="dtop"><div class="meta top"><h1>검토 내역</h1><span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
+              <span v-if="cur && !doing" class="btns"><button v-if="cur.questions" class="btn line" @click="part = 'questions'">질문 보기</button>
+                <button v-else class="btn fill" :disabled="!canAsk || stale" @click="ask">질문하기</button></span></div>
+              <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 4. 보완하면 좋을 근거를 채운 뒤 다시 분석하세요.</p></div>
             <p v-if="!rv" class="loading">캔버스의 카드 · 연결 · 메모를 읽는 중…</p>
             <template v-else>
               <h2 id="r1">1. 총평</h2>
@@ -241,8 +257,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
           <article v-else-if="part === 'questions'" class="doc">
             <div class="dtop"><div class="meta top"><h1>애널리스트 질문</h1>
               <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
-              <span class="btns"><button v-if="cur" class="btn line" @click="download(fileName('애널리스트질문'), reportMd(A, cur, cv.canvasName))">Markdown</button>
-                <button v-if="cur" class="btn fill" @click="part = 'eval'">평가하기</button></span></div></div>
+              <span v-if="cur?.questions && !doing" class="btns"><button class="btn line" @click="download(fileName('애널리스트질문'), reportMd(A, { ...cur, questions: cur.questions }, cv.canvasName))">Markdown</button>
+                <button class="btn fill" @click="part = 'eval'">평가하기</button></span></div></div>
             <p v-if="!qs" class="loading">애널리스트 관점으로 질문을 만드는 중…</p>
             <template v-else>
               <h2 id="p1">1. 총평</h2>
@@ -265,7 +281,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
           </article>
 
           <!-- 예측 평가 -->
-          <article v-else-if="cur" class="doc">
+          <article v-else-if="cur?.questions" class="doc">
             <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ cur.quarter }} 이전 자료로 예측 / 비교 대상 {{ A.next_quarter.label }} 실적 · 리포트 ({{ A.next_quarter.date }} 이후)</span></div></div>
             <div v-if="!ev" class="ewait">
               <b>다음 분기 자료를 기다리는 중이에요</b>

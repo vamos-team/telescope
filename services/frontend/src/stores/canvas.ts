@@ -3,7 +3,7 @@
 import { defineStore } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc } from "../api";
 import { panelOf } from "../local/dashboard";
-import type { Session } from "../local/ai";
+import type { Question, Session } from "../local/ai";
 import { accessToken, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
@@ -858,6 +858,12 @@ export const useCanvas = defineStore("canvas", {
     hideAnalysis(base: string) {
       this.analyses = this.analyses.filter((x) => (x.base ?? x.id) !== base);
       const h = readH(); h[this.akey()] = [...new Set([...(h[this.akey()] ?? []), base])]; writeH(h);
+    },
+    // 질문은 검토 화면에서 질문하기를 눌렀을 때 그 세션에 붙인다 (세션의 검토는 그대로)
+    attachQuestions(id: string, qs: Question[]) {
+      const s = this.analyses.find((x) => x.id === id); if (!s) return;
+      s.questions = qs;
+      const all = readA(); all[this.akey()] = (all[this.akey()] ?? []).map((x) => x.id === id ? { ...x, questions: qs } : x); writeA(all);
     },
     // 평가는 다음 분기 자료가 들어온 뒤 그 세션에 붙인다 (세션의 검토 · 질문은 그대로)
     attachEval(id: string, ev: Session["eval"]) {
