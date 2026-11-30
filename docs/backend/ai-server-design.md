@@ -336,9 +336,9 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `INTERNAL_API_KEY` | ○ | — | backend와 공유하는 비밀키 |
 | `DB_PATH` | ○ | — | SQLite 파일 경로 (`data/` 아래 권장) |
 | `MAX_CONCURRENT_JOBS` | | 2 | 동시 실행 상한 (1 이상) |
-| `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜, 데이터 적재는 늘 실패) / `real`(등록된 작업만, 나머지 `501`) |
+| `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
-| `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). real 모드에서 값이 있으면 적재를 받는다 |
+| `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |
 | `OPENDART_API_KEY` | 적재 시 ○ | — | 수집기가 프로세스 환경변수(또는 저장소 루트 `.env`)에서 직접 읽는다. `ai/server/.env`로는 전달되지 않는다. 배포는 Secret(`datasync.md` 3장) |
 | `S3_BUCKET` | | — | 있으면 자료 준비 원본을 S3에서 받는다 |
 | `AWS_REGION` | `S3_BUCKET`이면 ○ | — | S3 리전 |

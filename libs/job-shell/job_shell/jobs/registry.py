@@ -3,7 +3,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from job_shell.jobs.datasync import make_data_sync_pipeline
+from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_uploader
 from job_shell.jobs.files import FileSource, LocalFileSource, S3FileSource, with_staged_file
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
@@ -104,16 +104,34 @@ def build_real_registry(settings: "Settings", file_source: FileSource | None = N
             JobType.DOCUMENT_PREPARATION,
             with_staged_file(registry.get(JobType.DOCUMENT_PREPARATION), source),
         )
-    # 데이터 적재는 ai 등록 함수가 아니라 ai/server(backend 담당)가 붙인다. 작업 폴더가 있을 때만(#135)
-    if settings.datasync_data_dir:
-        registry.register(JobType.DATA_SYNC, make_data_sync_pipeline(settings.datasync_data_dir))
+    attach_data_sync(registry, settings)
     if not any(registry.supports(t) for t in JobType):
         logger.warning("실제 모드인데 등록된 작업이 없습니다. 모든 시작 요청이 501로 거절됩니다")
     return registry
 
 
+def attach_data_sync(registry: PipelineRegistry, settings: "Settings") -> None:
+    """작업 폴더(`DATASYNC_DATA_DIR`)가 있으면 실제 데이터 적재를 붙인다. `PIPELINE_MODE`와 상관없다(#215).
+
+    가짜 적재는 의미가 없고(가짜 판을 만들지 않으려고 늘 실패), 작업 폴더를 준 것 자체가 실제로 적재하겠다는 뜻이다.
+    그래서 운영은 자료 준비를 가짜로 둔 채(ai 함수가 붙기 전) 적재만 실제로 돌릴 수 있다.
+    데이터 적재는 ai 등록 함수가 아니라 job-shell(backend 담당)이 붙인다. `S3_BUCKET`이 있으면 새 판을 S3에 올린다.
+    """
+    if not settings.datasync_data_dir:
+        return
+    upload = None
+    if settings.s3_bucket:
+        import boto3
+
+        upload = make_s3_uploader(boto3.client("s3", region_name=settings.aws_region), settings.s3_bucket)
+    registry.register(JobType.DATA_SYNC, make_data_sync_pipeline(settings.datasync_data_dir, upload=upload))
+
+
 def build_registry(settings: "Settings") -> PipelineRegistry:
-    """설정(PIPELINE_MODE)에 따라 가짜 또는 실제 파이프라인 등록부를 만든다."""
+    """설정(PIPELINE_MODE)에 따라 가짜 또는 실제 파이프라인 등록부를 만든다.
+    데이터 적재는 두 모드 모두 작업 폴더가 있으면 실제로 붙는다(attach_data_sync)."""
     if settings.pipeline_mode == "real":
         return build_real_registry(settings)
-    return build_fake_registry(settings.fake_pipeline_mode, settings.fake_pipeline_delay_seconds)
+    registry = build_fake_registry(settings.fake_pipeline_mode, settings.fake_pipeline_delay_seconds)
+    attach_data_sync(registry, settings)
+    return registry
