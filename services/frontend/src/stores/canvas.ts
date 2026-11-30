@@ -24,6 +24,8 @@ let serverReload = 0;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
+/** 협업자별 고정 색상(커서 · 접속자 목록 · 따라가기 배너 공통). */
+export const collaboratorColor = (id: number) => `hsl(${(id * 67) % 360} 70% 45%)`;
 /** 시각을 활동 로그 표시(시:분)로. */
 const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
@@ -190,6 +192,8 @@ export const useCanvas = defineStore("canvas", {
     people: {} as Record<number, string>,  // 실시간 메시지로 알게 된 사람 이름(커서·접속자 표시), 키는 사용자 ID
     cursors: {} as Record<string, { x: number; y: number }>,  // 다른 사람 커서(캔버스 좌표), 키는 사용자 ID
     present: [] as number[],  // 지금 이 캔버스에 들어와 있는 사람(사용자 ID)
+    followingUserId: null as number | null,  // 현재 따라가고 있는 협업자 ID(#244)
+    followNotice: "",  // 따라가기 불가 · 자동 종료 안내 문구(#244)
   }),
   getters: {
     // 볼 수 있는 캔버스 전부 (소유 · 초대 · 부서 · 회사 접근)
@@ -199,6 +203,30 @@ export const useCanvas = defineStore("canvas", {
       .sort((a, b) => b.updated.localeCompare(a.updated)); },
     /** 사람 이름(커서 · 접속자). 실시간 메시지로 받은 이름이 없으면 ID로 보인다 */
     nameOf: (s) => (id: number) => s.people[id] ?? `사용자 ${id}`,
+    /** 지금 캔버스에 접속한 협업자 목록(중복 제거, 다른 협업자 먼저 · 본인은 마지막). */
+    onlineCollaborators(s): { id: number; name: string; color: string; isMe: boolean; hasCursor: boolean; isFollowing: boolean }[] {
+      const me = s.user?.id;
+      const unique = [...new Set(s.present)];
+      return unique.map((id) => ({
+        id,
+        name: s.people[id] ?? (id === me && s.user?.name ? s.user.name : `사용자 ${id}`),
+        color: collaboratorColor(id),
+        isMe: id === me,
+        hasCursor: Boolean(s.cursors[String(id)]),
+        isFollowing: s.followingUserId === id,
+      })).sort((a, b) => Number(a.isMe) - Number(b.isMe));
+    },
+    /** 현재 따라가고 있는 협업자 정보와 최신 커서 좌표. */
+    followingUser(s): { id: number; name: string; color: string; cursor: { x: number; y: number } | null } | null {
+      if (s.followingUserId == null) return null;
+      const id = s.followingUserId;
+      return {
+        id,
+        name: s.people[id] ?? `사용자 ${id}`,
+        color: collaboratorColor(id),
+        cursor: s.cursors[String(id)] ?? null,
+      };
+    },
     meta(): CanvasMeta | undefined { return this.canvases.find((m) => m.id === this.canvasId); },
     pageQuarter(): string { return this.serverQuarter || quarterOf(this.meta); },
     // 서버 모드는 서버가 알려 준 권한, 로컬 모드는 저장된 공유 정보로 계산. 메타가 없으면(권한이 풀림 등) 권한 없음
@@ -399,9 +427,51 @@ export const useCanvas = defineStore("canvas", {
       this.present = this.present.filter((id) => id !== m.user.id);
       const { [m.user.id]: _gone, ...rest } = this.cursors;
       this.cursors = rest;
+      if (this.followingUserId === m.user.id) {
+        this.stopFollowing(`${this.nameOf(m.user.id)}님이 캔버스에서 나가 따라가기를 종료했습니다.`);
+      }
     },
     /** 실시간 메시지의 사람 이름을 기억한다(커서 · 접속자 표시). 이름이 없으면(사용자 없음) 기억하지 않는다 */
     rememberPerson(u: UserRef) { if (u.name && this.people[u.id] !== u.name) this.people = { ...this.people, [u.id]: u.name }; },
+    /** 선택한 협업자를 따라가기 시작한다. 본인이거나 접속·커서 정보가 없으면 안전하게 종료하고 안내를 남긴다(#244). */
+    startFollowing(userId: number): boolean {
+      if (userId === this.user?.id) return false;
+      if (!this.present.includes(userId)) {
+        this.stopFollowing("선택한 협업자가 현재 캔버스에 접속해 있지 않습니다.");
+        return false;
+      }
+      if (!this.cursors[String(userId)]) {
+        this.stopFollowing(`${this.nameOf(userId)}님의 커서 위치 정보가 아직 없어 따라갈 수 없습니다.`);
+        return false;
+      }
+      this.followingUserId = userId;
+      this.followNotice = "";
+      return true;
+    },
+    /** 따라가기를 종료한다. 종료 사유가 있으면 화면 안내 문구로 남긴다. */
+    stopFollowing(notice = "") {
+      this.followingUserId = null;
+      if (notice) this.followNotice = notice;
+    },
+    clearFollowNotice() {
+      this.followNotice = "";
+    },
+    /** 실시간 접속자 스냅숏 반영. 재접속 등으로 대상이 사라졌으면 따라가기를 안전 종료한다. */
+    onPresenceSnapshot(users: UserRef[]) {
+      users.forEach((u) => this.rememberPerson(u));
+      const ids = [...new Set(users.map((u) => u.id))];
+      this.present = ids;
+      if (this.followingUserId != null && !ids.includes(this.followingUserId)) {
+        this.stopFollowing(`${this.nameOf(this.followingUserId)}님이 캔버스에서 나가 따라가기를 종료했습니다.`);
+      }
+    },
+    /** 실시간 연결이 끊겼을 때 커서를 비우고, 따라가기 중이었다면 안전 종료한다. */
+    onRealtimeDisconnected() {
+      this.cursors = {};
+      if (this.followingUserId != null) {
+        this.stopFollowing("실시간 연결이 끊어져 따라가기를 종료했습니다.");
+      }
+    },
     /** 권한이 사라지거나 캔버스가 삭제되면 홈으로, 권한이 바뀌면 편집 도구를 맞춘다. */
     async onNotice(n: CanvasNotice) {
       if (String(n.canvasId) !== this.canvasId) return;
@@ -419,10 +489,10 @@ export const useCanvas = defineStore("canvas", {
         onEvents: (m) => this.onRemoteEvents(m),
         onCursor: (m) => this.onRemoteCursor(m),
         onPresence: (m) => this.onPresence(m),
-        onPresenceSnapshot: (users) => { users.forEach((u) => this.rememberPerson(u)); this.present = users.map((u) => u.id); },
+        onPresenceSnapshot: (users) => { this.onPresenceSnapshot(users); },
         onNotice: (n) => { this.onNotice(n); },
         onConnected: () => { this.reloadFromServer(); },  // 재접속하면 놓친 변경이 있을 수 있어 다시 읽음
-        onDisconnected: () => { this.cursors = {}; },
+        onDisconnected: () => { this.onRealtimeDisconnected(); },
       });
       try { sessionStorage.setItem(KEY + ":canvas", id); } catch { /* 무시 */ }
       await this.reloadFromServer();
@@ -434,7 +504,7 @@ export const useCanvas = defineStore("canvas", {
       serverDocIds.clear();
       connection?.close();
       connection = null; outbox = null; tracker = null;
-      Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, present: [] });
+      Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, present: [], followingUserId: null, followNotice: "" });
     },
     /** 서버 모드: 내 커서 위치(캔버스 좌표)를 다른 사람에게 보낸다. */
     sendCursor(x: number, y: number) { connection?.sendCursor(x, y); },
@@ -541,7 +611,7 @@ export const useCanvas = defineStore("canvas", {
     reset() {
       clearTimeout(this.timer); this.queue = []; this.error = "";
       this.closeServer();
-      Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null });
+      Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null, followingUserId: null, followNotice: "" });
       this.overlay = { tableId: null, match: [], cardId: null };
     },
     defaultName() { return `${this.user?.dept ?? ""} 페이지 ${this.canvases.filter((m) => roleOf(m, this.user) === "owner").length + 1}`; },
