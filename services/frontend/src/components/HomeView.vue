@@ -6,6 +6,7 @@ import { SYNC_MODE } from "../sync/config";
 import CanvasThumbnail from "./CanvasThumbnail.vue";
 import Logo from "./Logo.vue";
 import MembersView from "./MembersView.vue";
+import TutorialDialog from "./TutorialDialog.vue";
 
 const cv = useCanvas();
 /** 관리자(server 모드만): 왼쪽 메뉴에 회원 관리(C01)가 보인다(#230) */
@@ -27,6 +28,7 @@ const myJob = computed(() => cv.user?.job ?? memberOf(cv.user!.name)?.job);
 const MENU = { recent: "최근", mine: "내가 만든 페이지", shared: "공유받은 페이지" } as const;
 const menu = ref<keyof typeof MENU>("recent");
 const q = ref("");
+const tut = ref(false);  // 튜토리얼 창(#243)
 const list = computed(() => cv.canvases.filter((m) => {
   const r = roleOf(m, cv.user);
   if (menu.value === "mine" && r !== "owner") return false;
@@ -42,6 +44,7 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
   <div class="bar">
     <h1 class="logo"><button class="home" title="홈" aria-label="홈"><Logo /></button></h1>
     <b class="ctitle">Telescope</b>
+    <div class="acts"><button class="line" @click="tut = true">튜토리얼</button></div>
   </div>
   <div class="home">
     <nav class="hnav" aria-label="페이지 홈 메뉴">
@@ -60,7 +63,12 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
         <input v-model="q" type="search" placeholder="페이지 이름 검색" aria-label="페이지 이름 검색" />
         <button class="primary" @click="cv.creating = true">+ 새 페이지</button>
       </header>
-      <p v-if="!list.length" class="none">{{ q ? "검색어와 맞는 페이지가 없습니다." : "볼 수 있는 페이지가 없습니다." }}</p>
+      <!-- 페이지가 하나도 없으면 가운데에 튜토리얼 보기(#243). 자동으로 열지는 않음 -->
+      <div v-if="!cv.canvases.length" class="first">
+        <p>아직 페이지가 없습니다.</p>
+        <button class="primary" @click="tut = true">튜토리얼 보기</button>
+      </div>
+      <p v-else-if="!list.length" class="none">{{ q ? "검색어와 맞는 페이지가 없습니다." : "볼 수 있는 페이지가 없습니다." }}</p>
       <ul class="tiles">
         <li v-for="m in list" :key="m.id">
           <button class="tile" @click="cv.open(m.id)">
@@ -74,4 +82,5 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
       </ul>
     </main>
   </div>
+  <TutorialDialog v-if="tut" @close="tut = false" />
 </template>
