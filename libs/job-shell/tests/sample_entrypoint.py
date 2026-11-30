@@ -20,4 +20,25 @@ def register(registry):
     registry.register(JobType.DOCUMENT_PREPARATION, prepare)
 
 
+# 검토·질문 생성이 돌려줄 값. 테스트가 정한다
+RESULTS: dict = {}
+
+
+def review(ctx, payload):
+    """테스트가 정한 검토 결과를 그대로 돌려준다."""
+    return RESULTS["analysis"]
+
+
+def generate_questions(ctx, payload):
+    """테스트가 정한 질문 생성 결과를 그대로 돌려준다."""
+    return RESULTS["prediction"]
+
+
+def register_all(registry):
+    """자료 준비·검토·질문 생성을 모두 붙인다."""
+    register(registry)
+    registry.register(JobType.ANALYSIS, review)
+    registry.register(JobType.PREDICTION, generate_questions)
+
+
 NOT_CALLABLE = "등록 함수가 아님"

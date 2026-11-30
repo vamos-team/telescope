@@ -7,6 +7,7 @@ from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_uploader
 from job_shell.jobs.files import FileSource, LocalFileSource, S3FileSource, with_staged_file
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
+from job_shell.jobs.results import REQUIRED_FIELDS, with_result_check
 
 if TYPE_CHECKING:
     from job_shell.config import Settings
@@ -89,6 +90,8 @@ def build_real_registry(settings: "Settings", file_source: FileSource | None = N
     - 등록 함수는 `register(registry)` 모양이고, 구현한 작업 종류만 register한다.
     - 자료 준비는 서버가 원본을 로컬로 준비해 payload의 `file_path`로 넘기도록 감싼다
       (ai 코드는 S3·로컬 구분 없이 경로만 읽는다).
+    - 등록된 자료 준비·검토·질문 생성은 반환 모양을 확인하도록 감싼다(`results.py`, ai-contract 2.15).
+      가짜 모드의 `{"fake": true}`는 감싸지 않는다.
     - 등록되지 않은 작업 종류는 가짜로 채우지 않는다. 시작 요청을 501로 거절한다.
       TODO(#86 후속): 분석·예측 파이프라인(#66 등)이 생기면 ai 등록 함수에 추가되고, 그때 거절이 자연히 풀린다.
       배포에서 가짜 결과가 실제처럼 저장되는 일을 막으려고 섞어 쓰지 않는다.
@@ -104,6 +107,9 @@ def build_real_registry(settings: "Settings", file_source: FileSource | None = N
             JobType.DOCUMENT_PREPARATION,
             with_staged_file(registry.get(JobType.DOCUMENT_PREPARATION), source),
         )
+    for job_type in REQUIRED_FIELDS:
+        if registry.supports(job_type):
+            registry.register(job_type, with_result_check(registry.get(job_type), job_type))
     attach_data_sync(registry, settings)
     if not any(registry.supports(t) for t in JobType):
         logger.warning("실제 모드인데 등록된 작업이 없습니다. 모든 시작 요청이 501로 거절됩니다")
