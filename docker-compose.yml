@@ -17,6 +17,10 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-telescope}
       # 문서의 캔버스 권한 확인(분리 후 canvas 서비스 호출). 전체 스택은 --profile msa
       CANVAS_SERVICE_BASE_URL: http://canvas:8080
+      # 운영 비밀과 분리된 로컬·테스트 전용 기본값(.env·셸 값이 있으면 그 값이 우선). .env 없이도 기동되게 한다.
+      # JWT_SECRET은 auth·canvas·research가 같은 값이어야 토큰 검증이 맞고, INTERNAL_API_KEY는 retrieval과도 같아야 한다
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-insecure-32byte-default}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
     depends_on:
       postgres:
         condition: service_healthy
@@ -38,6 +42,9 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-telescope}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-telescope}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-telescope}
+      # 로컬·테스트 전용 기본값(research 항목 주석 참고)
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-insecure-32byte-default}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
     # 이 depends_on은 호출 방향이 아니라 Flyway 부트스트랩 순서다. Flyway는 research만 올리고 auth는 ddl-auto: validate라,
     # research가 auth 스키마·테이블을 만든 뒤에 떠야 한다. 단 depends_on은 컨테이너 '시작' 순서만 보장할 뿐
     # 마이그레이션 '완료'는 보장하지 않는다 → 아직 준비 전이면 validate 실패를 아래 restart: on-failure로 재시도해 복구한다
@@ -63,6 +70,9 @@ services:
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-telescope}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-telescope}
       AUTH_SERVICE_BASE_URL: http://auth:8080
+      # 로컬·테스트 전용 기본값(research 항목 주석 참고)
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-insecure-32byte-default}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
     # research 의존은 Flyway 부트스트랩 순서(canvas도 validate라 canvas 스키마가 먼저 있어야 한다). auth 의존은 기동 순서 힌트다
     # (canvas→auth 호출은 요청 시점이라 기동에 필수는 아니다). depends_on은 시작 순서만 보장(마이그레이션 완료 보장 아님) →
     # 준비 전이면 restart: on-failure로 재시도해 복구한다.
