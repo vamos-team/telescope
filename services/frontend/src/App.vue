@@ -291,14 +291,9 @@ const remoteCursors = computed(() => {
 });
 // ---- 협업자 따라가기(#244): 대상 커서 기준으로 뷰포트를 이동하고, 직접 조작하면 해제 ----
 let followRaf = 0;
-let programmaticMove = false;
-let programmaticTimer = 0;
 let followNoticeTimer = 0;
 function moveToCursor(x: number, y: number, duration: number) {
-  programmaticMove = true;
-  clearTimeout(programmaticTimer);
   flow.setCenter(x, y, { zoom: flow.viewport.value.zoom, duration });
-  programmaticTimer = window.setTimeout(() => { programmaticMove = false; }, Math.max(120, duration + 60));
 }
 function onFollowStart() {
   const move = () => {
@@ -315,14 +310,25 @@ function onFollowStart() {
 function zoomOutCanvas() { if (cv.followingUserId != null) cv.stopFollowing(); flow.zoomOut({ duration: 150 }); }
 function fitCanvas() { if (cv.followingUserId != null) cv.stopFollowing(); flow.fitView({ padding: 0.1, duration: 300 }); }
 function zoomInCanvas() { if (cv.followingUserId != null) cv.stopFollowing(); flow.zoomIn({ duration: 150 }); }
-// 사용자가 직접 캔버스를 드래그·휠·터치로 움직이면 따라가기를 즉시 해제한다(프로그램적 이동은 event가 없음)
+// 사용자가 직접 캔버스를 드래그·휠·터치로 움직이면 따라가기를 즉시 해제한다(프로그램적 이동은 라이브러리에서 걸러짐)
 flow.onMoveStart(({ event }) => {
-  if (event && !programmaticMove && cv.followingUserId != null) cv.stopFollowing();
+  if (event && cv.followingUserId != null) cv.stopFollowing();
 });
-watch(() => cv.followingUser?.cursor, (pos) => {
-  if (!pos || view.value !== "canvas") return;
+watch([() => cv.followingUser?.cursor, view], ([pos, v], [, prevView]) => {
   cancelAnimationFrame(followRaf);
-  followRaf = requestAnimationFrame(() => moveToCursor(pos.x, pos.y, 80));
+  if (!pos || v !== "canvas") return;
+  if (prevView && prevView !== "canvas") {
+    nextTick(() => {
+      const latest = cv.followingUser?.cursor;
+      if (view.value === "canvas" && latest) moveToCursor(latest.x, latest.y, 200);
+    });
+    return;
+  }
+  followRaf = requestAnimationFrame(() => {
+    const latest = cv.followingUser?.cursor;
+    if (view.value !== "canvas" || !latest) return;
+    moveToCursor(latest.x, latest.y, 80);
+  });
 }, { deep: true });
 watch(() => cv.followNotice, (msg) => {
   clearTimeout(followNoticeTimer);
@@ -364,7 +370,7 @@ watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { info
 onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("keydown", key);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
-onUnmounted(() => { cancelAnimationFrame(followRaf); clearTimeout(programmaticTimer); clearTimeout(followNoticeTimer);
+onUnmounted(() => { cancelAnimationFrame(followRaf); clearTimeout(followNoticeTimer);
   window.removeEventListener("keydown", key); window.removeEventListener("wheel", pinch, { capture: true });
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });
 const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
