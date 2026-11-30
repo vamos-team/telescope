@@ -16,9 +16,15 @@ const view = ref<"login" | "signup">("login");
 const id = ref(local ? "1001" : ""), pw = ref(local ? "demo" : ""), err = ref(""), busy = ref(false);
 /** 가입 신청 뒤 로그인 폼에 띄우는 안내. 입력을 바꾸거나 다시 가입 화면으로 가면 지움 */
 const notice = ref("");
+/**
+ * 로그인 요청 번호. 응답 전에 가입하고 돌아오면 그 요청의 진행 상태를 버린다(스토어도 늦게 온 응답을 버림).
+ * 예전 요청의 finally가 새 요청의 진행 상태를 풀지 않도록 가장 최근 요청만 busy를 끈다
+ */
+let attempt = 0;
 
 function signedUp(employeeNo: string) {
   view.value = "login";
+  attempt++; busy.value = false;
   id.value = employeeNo; pw.value = ""; err.value = "";
   notice.value = "가입 신청이 완료되었습니다. 관리자 승인 후 같은 사번으로 로그인해 주세요.";
 }
@@ -26,8 +32,11 @@ function signedUp(employeeNo: string) {
 async function submit() {
   if (busy.value) return;
   if (!id.value.trim() || !pw.value) { err.value = "사번과 비밀번호를 입력하세요"; return; }
+  const n = ++attempt;
   busy.value = true; notice.value = "";
-  try { await cv.signIn(id.value, pw.value); } catch (e) { err.value = authErrorMessage(e); } finally { busy.value = false; }
+  try { await cv.signIn(id.value, pw.value); }
+  catch (e) { if (n === attempt) err.value = authErrorMessage(e); }
+  finally { if (n === attempt) busy.value = false; }
 }
 </script>
 

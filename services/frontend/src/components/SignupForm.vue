@@ -77,7 +77,7 @@ async function submit() {
 <template>
   <form ref="form" class="auth-form signup" @submit.prevent="submit" @input="err = ''">
     <h2>회원가입</h2>
-    <p class="auth-sub">가입하면 바로 시작할 수 있어요</p>
+    <p class="auth-sub">가입 신청 후 관리자가 승인하면 로그인할 수 있어요</p>
 
     <TransitionGroup name="su" tag="div" class="su-steps">
       <template v-for="(s, i) in STEPS" :key="s.key">
