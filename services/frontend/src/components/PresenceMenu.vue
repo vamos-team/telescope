@@ -8,6 +8,7 @@ const cv = useCanvas();
 
 const open = ref(false);
 const btn = ref<HTMLButtonElement | null>(null);
+const pop = ref<HTMLElement | null>(null);
 const pos = ref({ top: 56, right: 20 });
 
 const collaborators = computed(() => cv.onlineCollaborators);
@@ -21,30 +22,39 @@ function updatePos() {
 }
 
 function toggle() {
-  open.value = !open.value;
-  if (open.value) nextTick(updatePos);
+  if (open.value) {
+    close(true);
+    return;
+  }
+  open.value = true;
+  nextTick(() => {
+    updatePos();
+    pop.value?.querySelector<HTMLElement>('[role="menuitem"], .x')?.focus();
+  });
 }
 
-function close() {
+function close(restoreFocus = false) {
+  if (!open.value) return;
   open.value = false;
+  if (restoreFocus) nextTick(() => btn.value?.focus());
 }
 
 function selectUser(id: number, isMe: boolean) {
   if (isMe) return;
   if (cv.followingUserId === id) {
     cv.stopFollowing();
-    close();
+    close(true);
     return;
   }
   const ok = cv.startFollowing(id);
-  close();
+  close(true);
   if (ok) emit("follow", id);
 }
 
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape" && open.value) {
     e.stopPropagation();
-    close();
+    close(true);
   }
 }
 
@@ -58,7 +68,7 @@ watch(open, (v) => {
   }
 });
 
-watch(() => cv.canvasId, close);
+watch(() => cv.canvasId, () => close(false));
 onUnmounted(() => {
   window.removeEventListener("keydown", onKey, true);
   window.removeEventListener("resize", updatePos);
@@ -87,11 +97,11 @@ onUnmounted(() => {
   </button>
 
   <Teleport to="body">
-    <div v-if="open" class="presence-bg" @click.self="close">
-      <section class="presence-pop" role="menu" aria-label="접속 중인 협업자" :style="{ top: pos.top + 'px', right: pos.right + 'px' }">
+    <div v-if="open" class="presence-bg" @click.self="close(true)">
+      <section ref="pop" class="presence-pop" role="menu" aria-label="접속 중인 협업자" :style="{ top: pos.top + 'px', right: pos.right + 'px' }">
         <header>
           <h2>접속 중인 협업자 <b>{{ collaborators.length }}</b></h2>
-          <button type="button" class="x" aria-label="닫기" @click="close">✕</button>
+          <button type="button" class="x" aria-label="닫기" @click="close(true)">✕</button>
         </header>
         <p v-if="!othersCount" class="pempty">현재 함께 접속한 협업자가 없습니다.</p>
         <ul class="plist">

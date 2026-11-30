@@ -95,7 +95,7 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
       multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
 }));
-const onNodeDragStart = () => { if (cv.followingUserId != null) cv.stopFollowing(); };
+const onNodeDragStart = () => { stopFollowingByUser(); };
 const onDragStop = (e: NodeDragEvent) => { for (const n of e.nodes) cv.move(n.id, n.position.x, n.position.y); };
 flow.onConnect((c) => cv.addLink(c.source, c.target));
 const onEdgeClick = ({ edge }: EdgeMouseEvent) => { if (cv.links.some((l) => l.id === edge.id)) selectLink(edge.id); };
@@ -124,7 +124,7 @@ function makeChart() { const id = cv.addChartFrom(pickedTables.value); if (id) {
 // 왼쪽 메모 목록에서 선 메모를 누르면: 양 끝 카드를 화면에 맞추고 그 선을 선택
 function focusLink(id: string) {
   const l = cv.links.find((x) => x.id === id); if (!l) return;
-  if (cv.followingUserId != null) cv.stopFollowing();
+  stopFollowingByUser();
   view.value = "canvas"; selectLink(id);
   nextTick(() => flow.fitView({ nodes: [l.source, l.target], padding: 0.4, duration: 300, maxZoom: 1.1 }));
 }
@@ -196,7 +196,7 @@ function focusCite(c: string) {
   if (id) focusCard(id);
 }
 function focusCard(id: string) {
-  if (cv.followingUserId != null) cv.stopFollowing();
+  stopFollowingByUser();
   view.value = "canvas";
   cv.focus = id; selectCard(id);
   nextTick(() => flow.fitView({ nodes: [id], padding: 0.6, duration: 300, maxZoom: 1.1 }));
@@ -206,7 +206,7 @@ function focusCard(id: string) {
 // 자동 배치: 문서·메모는 왼쪽 열, 표 카드는 격자, 비교 · 시각화 카드는 오른쪽 열
 const GAP = 60;
 function arrange() {
-  if (cv.followingUserId != null) cv.stopFollowing();
+  stopFollowingByUser();
   const size = (id: string) => flow.findNode(id)?.dimensions ?? { width: 400, height: 300 };
   const side = cv.cards.filter((c) => c.kind === "doc" || c.kind === "memo");
   const tables = cv.cards.filter((c) => c.kind === "table" || c.kind === "dash"), cmps = cv.cards.filter((c) => c.kind === "compare" || (c.kind === "chart" && !c.compareId));
@@ -271,7 +271,7 @@ function pinch(e: WheelEvent) {
   if (!el || !t.closest(".nowheel")) return;
   const { x, y, zoom: z0 } = flow.viewport.value, r = el.getBoundingClientRect();
   const z = Math.min(2, Math.max(0.2, z0 * 2 ** (-e.deltaY * 0.02))), px = e.clientX - r.left, py = e.clientY - r.top;
-  if (cv.followingUserId != null) cv.stopFollowing();
+  stopFollowingByUser();
   flow.setViewport({ x: px - (px - x) * z / z0, y: py - (py - y) * z / z0, zoom: z });
 }
 // Safari 핀치(gesture 이벤트): 캔버스 밖에서만 막음. 캔버스 안은 통과시켜야 Safari 15+가 ctrl+wheel을 보내 위 pinch가 캔버스만 확대
@@ -291,9 +291,31 @@ const remoteCursors = computed(() => {
 });
 // ---- 협업자 따라가기(#244): 대상 커서 기준으로 뷰포트를 이동하고, 직접 조작하면 해제 ----
 let followRaf = 0;
+let followAnimating = false;
+let followAnimTimer = 0;
 let followNoticeTimer = 0;
 function moveToCursor(x: number, y: number, duration: number) {
+  followAnimating = true;
+  clearTimeout(followAnimTimer);
   flow.setCenter(x, y, { zoom: flow.viewport.value.zoom, duration });
+  followAnimTimer = window.setTimeout(() => { followAnimating = false; }, duration + 30);
+}
+/** 실행 중인 따라가기 전환 애니메이션을 즉시 중단한다(사용자 직접 이동은 방해하지 않음). */
+function stopFollowMotion() {
+  cancelAnimationFrame(followRaf);
+  clearTimeout(followAnimTimer);
+  if (followAnimating) {
+    followAnimating = false;
+    flow.setViewport({ ...flow.viewport.value }, { duration: 0 });
+  }
+}
+/** 사용자가 직접 화면 이동/편집을 시작해 따라가기를 해제할 때: 예약 프레임만 취소하고 사용자 이동을 유지한다. */
+function stopFollowingByUser() {
+  if (cv.followingUserId == null) return;
+  cancelAnimationFrame(followRaf);
+  clearTimeout(followAnimTimer);
+  followAnimating = false;
+  cv.stopFollowing();
 }
 function onFollowStart() {
   const move = () => {
@@ -307,12 +329,15 @@ function onFollowStart() {
     move();
   }
 }
-function zoomOutCanvas() { if (cv.followingUserId != null) cv.stopFollowing(); flow.zoomOut({ duration: 150 }); }
-function fitCanvas() { if (cv.followingUserId != null) cv.stopFollowing(); flow.fitView({ padding: 0.1, duration: 300 }); }
-function zoomInCanvas() { if (cv.followingUserId != null) cv.stopFollowing(); flow.zoomIn({ duration: 150 }); }
+function zoomOutCanvas() { stopFollowingByUser(); flow.zoomOut({ duration: 150 }); }
+function fitCanvas() { stopFollowingByUser(); flow.fitView({ padding: 0.1, duration: 300 }); }
+function zoomInCanvas() { stopFollowingByUser(); flow.zoomIn({ duration: 150 }); }
 // 사용자가 직접 캔버스를 드래그·휠·터치로 움직이면 따라가기를 즉시 해제한다(프로그램적 이동은 라이브러리에서 걸러짐)
 flow.onMoveStart(({ event }) => {
-  if (event && cv.followingUserId != null) cv.stopFollowing();
+  if (event && cv.followingUserId != null) stopFollowingByUser();
+});
+watch(() => cv.followingUserId, (id, prev) => {
+  if (prev != null && id == null) stopFollowMotion();
 });
 watch([() => cv.followingUser?.cursor, view], ([pos, v], [, prevView]) => {
   cancelAnimationFrame(followRaf);
@@ -370,7 +395,7 @@ watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { info
 onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("keydown", key);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
-onUnmounted(() => { cancelAnimationFrame(followRaf); clearTimeout(followNoticeTimer);
+onUnmounted(() => { cancelAnimationFrame(followRaf); clearTimeout(followAnimTimer); clearTimeout(followNoticeTimer);
   window.removeEventListener("keydown", key); window.removeEventListener("wheel", pinch, { capture: true });
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });
 const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
@@ -403,6 +428,10 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     </div>
   </div>
   <div class="main">
+    <div v-if="cv.followNotice && !cv.error" class="followbar notice follow-toast" role="status" aria-live="polite">
+      <span>{{ cv.followNotice }}</span>
+      <button type="button" @click="cv.clearFollowNotice()">닫기</button>
+    </div>
 
     <!-- 캔버스 화면 (숨겨도 Vue Flow 상태 유지) -->
     <div v-show="view === 'canvas'" ref="cview" class="cview">
@@ -436,10 +465,6 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
             <i class="fdot" :style="{ background: cv.followingUser.color }" aria-hidden="true" />
             <span><b>{{ cv.followingUser.name }}</b>님을 따라가는 중</span>
             <button type="button" @click="cv.stopFollowing()">종료</button>
-          </Panel>
-          <Panel v-else-if="cv.followNotice" position="top-center" class="followbar notice" role="status" aria-live="polite">
-            <span>{{ cv.followNotice }}</span>
-            <button type="button" @click="cv.clearFollowNotice()">닫기</button>
           </Panel>
           <!-- Shift로 두 장 이상 고르면: 표 생성 · 시각화 생성 -->
           <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">

@@ -478,12 +478,14 @@ export const useCanvas = defineStore("canvas", {
     clearFollowNotice() {
       this.followNotice = "";
     },
-    /** 실시간 접속자 스냅숏 반영. 재접속 등으로 대상이 사라졌으면 따라가기를 안전 종료한다. */
+    /** 실시간 접속자 스냅숏 반영. 스냅숏에 없는 사용자의 커서를 정리하고, 대상이 사라졌으면 따라가기를 안전 종료한다. */
     onPresenceSnapshot(users: UserRef[]) {
       users.forEach((u) => this.rememberPerson(u));
       const ids = [...new Set(users.map((u) => u.id))];
+      const idSet = new Set(ids);
       this.present = ids;
-      if (this.followingUserId != null && !ids.includes(this.followingUserId)) {
+      this.cursors = Object.fromEntries(Object.entries(this.cursors).filter(([id]) => idSet.has(Number(id))));
+      if (this.followingUserId != null && !idSet.has(this.followingUserId)) {
         this.stopFollowing(`${this.nameOf(this.followingUserId)}님이 캔버스에서 나가 따라가기를 종료했습니다.`);
       }
     },
