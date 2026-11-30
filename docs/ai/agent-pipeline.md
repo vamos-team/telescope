@@ -1,6 +1,6 @@
 # 분석·질문 Agent 파이프라인 설계 (초안)
 
-> 이슈 #251. **상태: 초안.** 1장(전체 흐름)과 3장(캔버스 컨텍스트)을 썼다. 2·4·5장은 이어서 채운다.
+> 이슈 #251. **상태: 초안.** 1~3장을 썼다. 4·5장은 이어서 채운다.
 >
 > 이 문서는 ai 쪽(파이프라인 함수 안쪽)을 다룬다. 요청·결과의 바깥 모양은 backend가 정한
 > `docs/backend/ai-contract.md` 2.14(호출 계약)와 `docs/backend/analysis.md`(research 결정 A1~A12)를 따르고,
@@ -26,7 +26,7 @@ flowchart LR
   CV["canvas 스냅샷 API"]
   subgraph AG["agent 서비스 (ai)"]
     JS["job-shell<br/>JobContext 고정"]
-    AN["ANALYSIS<br/>펼치기 → 계산 → 근거 찾기 → LLM → 확인"]
+    AN["ANALYSIS<br/>펼치기 → 계산 → LLM 메모 읽기 → 근거 찾기 → LLM 판정 → 확인"]
     PR["PREDICTION<br/>입력 조립 → Jupeter → 가정 → LLM → 확인"]
   end
   subgraph RT["retrieval (ai, 읽기 전용)"]
@@ -67,7 +67,7 @@ flowchart LR
  │                     │──POST /internal/v1/jobs/analysis──▶│ ANALYSIS 파이프라인 (1.2)             │
  │◀─202 jobId──────────│◀─202 jobId─────────────────────────│   ├─ 표·대시보드 값 ─────────────────▶│ DuckDB 판
  │                     │                                    │   ├─ 문서 조각 ─────────────────────▶│ Chroma
- │ 폴링                │──GET /internal/v1/jobs/{id}───────▶│   └─ LLM(메모 분류·판정·해석 글)      │
+ │ 폴링                │──GET /internal/v1/jobs/{id}───────▶│   └─ LLM 2회(메모 읽기, 판정·글)      │
  │                     │◀─SUCCEEDED + review────────────────│                                     │
  │                     │ 근거 필터(C6·C9·C10) 후 저장        │                                     │
  │                     │                                    │                                     │
@@ -99,18 +99,22 @@ JobContext(asOfDate, 허용 문서 ID) + payload(canvas, dataVersion, userInput,
   │   단위 변환(원 → 십억원), 변화율, 크게 움직인 계정(moves), 연결·별도 섞임, 사용자 수정값 표시
   │   → insights[].facts, findings 후보
   ▼
-③ 문서 근거 찾기 ······ retrieval
-  │   주장·메모 문장으로 허용 문서 안에서만 찾는다. 결과에 문서 버전 번호와 발행일이 붙어 온다.
+③ 메모 읽기 ··········· LLM (1차 호출)
+  │   메모 문장 분류(지시·근거·의견), 주장 뽑기(의견 메모 문장 + 문서 카드 요약), 주장마다 개념 태그·회사.
+  │   근거 판정은 하지 않는다(문서 근거를 아직 찾지 않았으므로)
+  ▼
+④ 문서 근거 찾기 ······ retrieval
+  │   주장 문장으로 허용 문서 안에서만 찾는다. 결과에 문서 버전 번호와 발행일이 붙어 온다.
   │   - 공용 자료(공시·IR 등): Chroma 검색
   │   - 업로드한 사내 자료: Chroma에 넣지 않으므로(기획서 6.3) 자료 준비 결과(#134)를 읽는다. 읽는 경로는 미정
   ▼
-④ 판단과 글 ··········· LLM
-  │   메모 문장 분류(지시·근거·의견), 주장 뽑기, 근거별 적합도(fit)와 판정(충분·보통·부족),
-  │   insights[].ai 해석, overall, note. 입력은 ①~③의 근거 줄뿐이고, 근거는 cite로만 가리킨다
+⑤ 판정과 글 ··········· LLM (2차 호출)
+  │   주장마다 근거 후보(①의 근거 줄 + ④의 문서 조각) 중 맞는 것을 cite로 고르고 적합도(fit)·판정(충분·보통·부족),
+  │   insights[].ai 해석, overall, note. 근거는 cite로만 가리킨다
   ▼
-⑤ 결과 확인 ··········· 코드
-  │   cite가 ①·③에서 만든 근거 줄에 없으면 뺀다. publishedDate를 근거 줄에서 붙인다(LLM이 쓰지 않음).
-  │   LLM 글 속 숫자가 근거 줄 값과 다르면 findings에 남긴다(4장에서 정함)
+⑥ 결과 확인 ··········· 코드
+  │   cite가 ①·④에서 만든 근거 줄에 없으면 뺀다. publishedDate를 근거 줄에서 붙인다(LLM이 쓰지 않음).
+  │   글 속 숫자가 근거 줄 값과 다르면 findings에 남긴다(2.4)
   ▼
 result = { schemaVersion, review }   →  research가 C6·C9·C10으로 한 번 더 거른다
 ```
@@ -161,10 +165,11 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 |---|---|---|---|
 | F1 | agent는 DuckDB·Chroma를 직접 열지 않고 retrieval만 부른다 | DuckDB 읽기는 retrieval만 한다(루트 `AGENTS.md` 3장). Chroma는 분석 서비스가 직접 읽어도 되지만, 기준 시점·허용 문서 필터를 한 곳(retrieval)에서만 강제하려고 같이 둔다. 화면용 공시 표 조회(research → retrieval)와도 같은 경로를 쓴다 | agent가 Chroma를 직접 읽음: 필터 코드가 두 곳에 생긴다 |
 | F2 | LLM은 근거 줄 밖의 값을 받지 않고, 근거를 cite로만 가리킨다. 발행일·숫자는 코드가 붙인다 | 숫자를 LLM에 맡기지 않는다(루트 `AGENTS.md` 4장). C9의 `publishedDate`를 LLM이 쓰면 틀릴 수 있다 | LLM이 근거를 글로 인용: 서버가 확인할 수 없다 |
-| F3 | agent도 결과를 내기 전에 cite를 확인한다(1.2 ⑤, 1.3 ⑤) | research 필터(C6)는 그대로 둔다. 다만 LLM이 지어낸 cite가 많으면 research에서 대부분 빠져 결과가 비게 되므로, agent에서 먼저 빼고 수를 남긴다 | research만 확인: 원인(LLM)을 ai 쪽 기록에서 볼 수 없다 |
+| F3 | agent도 결과를 내기 전에 cite를 확인한다(1.2 ⑥, 1.3 ⑤) | research 필터(C6)는 그대로 둔다. 다만 LLM이 지어낸 cite가 많으면 research에서 대부분 빠져 결과가 비게 되므로, agent에서 먼저 빼고 수를 남긴다 | research만 확인: 원인(LLM)을 ai 쪽 기록에서 볼 수 없다 |
 | F4 | Jupeter는 질문 단계에서만 쓴다 | 모델 출력(서프라이즈·근거 유형)은 "애널리스트가 무엇을 물을지"의 신호다. 검토(근거가 충분한지)에는 쓸 곳이 없다 | 검토에도 사용: 검토 결과가 모델 신뢰도에 기대게 된다 |
 | F5 | 컨텍스트 펼치기(1.2 ①)는 agent가 한다 (후보 비교는 3.2) | 스냅샷에는 카드 ID·행·열 번호만 있고, 값은 DuckDB 판에 있다. backend는 DuckDB를 열지 않는다 | — |
 | F6 | Jupeter는 agent 안에서 함수로 부른다(`Predictor`를 기동할 때 한 번 올려 둠) (제안) | 질문 단계의 정해진 자리에서 한 번 돈다. 입력이 커서 LLM 도구 인자로 넘기면 숫자를 LLM에 맡기게 된다. 별도 서버는 GPU 서빙이 필요할 때 검토한다 | 별도 서버(HTTP): 지금은 호출하는 곳이 하나라 배포만 늘어난다 |
+| F7 | 검토의 LLM 호출을 둘로 나눈다(메모 읽기 → 근거 찾기 → 판정) | 문서 근거는 주장 문장으로 찾아야 하는데, 주장은 LLM이 메모를 읽어야 나온다. 호출 순서를 코드가 정하므로 결과를 단계마다 확인할 수 있다 | 한 번에 호출: 주장을 모른 채 메모 문장 전체로 검색해야 한다 / LLM이 검색 도구를 직접 부름: 호출 순서와 범위를 코드가 통제하지 못한다 |
 
 ### 1.6 지금 비어 있는 곳
 
@@ -178,7 +183,179 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | `price_history`, `prev_report`, 뉴스 조각 | 수집기가 없다. 없으면 Jupeter 예측이 크게 달라진다(`services/agent/prediction/README.md` 7장) |
 | agent 등록 함수, 이미지 | `register(registry)`가 없고 `Dockerfile`이 `prediction/`을 넣지 않는다 |
 
-## 2. 단계별 입출력 (작성 예정)
+## 2. 단계별 입출력
+
+작업 단위의 요청·결과 모양은 계약 2.14와 job-shell(`libs/job-shell/job_shell/jobs/router.py`)을 따른다. 이 장은 그 안쪽, 단계마다 무엇을 받고 무엇을 내는지 정한다. 계약에 없는 칸을 더하자는 제안은 2.5에 모으고 5장에서 계약과 대조한다.
+
+### 2.1 작업 단위 입출력
+
+| 작업 | 입력 | 출력(`result`) |
+|---|---|---|
+| `ANALYSIS` | `JobContext`(`as_of_date`, 허용 문서 ID) + payload(`analysisRunId`, `userInput`, `dataVersion`, `allowedDocuments`, `canvas`) | `{ schemaVersion, review, meta }` |
+| `PREDICTION` | `JobContext` + payload(`predictionRunId`, `analysisRunId`, `dataVersion`, `allowedDocuments`, `review`(고른 주장, A10)) | `{ schemaVersion, questions, assumptions, meta }` |
+
+- `as_of_date`는 payload에 없다. 파이프라인은 `JobContext`에서만 읽는다(job-shell이 payload에서 뺀다).
+- `meta`는 계약에 없는 칸이다(2.5).
+
+### 2.2 `ANALYSIS` 단계별
+
+| 단계 | 입력 | 출력 | 맡는 것 |
+|---|---|---|---|
+| ① 펼치기 | `canvas`, `allowedDocuments`, `dataVersion`, `JobContext` | `lines: EvidenceLine[]`(3.3), `memos: Memo[]`, `links[]`, `skipped: {cardId, reason}[]` | 코드 + retrieval |
+| ② 계산 | `lines`, 표 카드의 고른 열 전체 값 | `facts[]`(`insights[].facts` 후보, `moves` 최대 5개), `codeFindings[]`(연결·별도 섞임, 단위 환산, 사용자 수정값, 연결 없는 카드) | 코드 |
+| ③ 메모 읽기 | `memos`, `links`, 문서 카드 요약 줄, `userInput` | `memoKinds[]`, `claims[]`(근거 없음) | LLM 1차 |
+| ④ 근거 찾기 | `claims[].text`, `JobContext` | `docLines: EvidenceLine[]`(`source`가 IR·AR·뉴스·사내, `value` 없음) | retrieval |
+| ⑤ 판정과 글 | `claims`, 근거 후보(`lines` + `docLines`, cite·라벨·값만), `facts`, `codeFindings`, `userInput` | 주장별 `{evidence: [{cite, fit, ok}], verdict, need}`, `insights[].ai`, `overall`, `note`, `llmFindings[]` | LLM 2차 |
+| ⑥ 확인 | ⑤ 출력, `lines` + `docLines` | `review`, `meta` | 코드 |
+
+**메모(`Memo`)**: 메모 카드·카드 메모·선 메모를 문장 단위로 나눈 것이다. 나누기는 코드가 한다.
+
+```json
+{ "key": "m3.1", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것 같음", "where": "memo-card", "cardId": "a12…", "linkId": null, "author": 7 }
+```
+
+**③ LLM 1차 출력**: 분류와 주장만. 숫자·근거·판정이 없다.
+
+```json
+{
+  "memoKinds": [ { "key": "m3.1", "kind": "의견" }, { "key": "m3.2", "kind": "지시" } ],
+  "claims": [ { "id": "c1", "text": "AI DC 감가상각 증가분은 하반기부터 반영된다", "from": "m3.1", "tags": ["da"], "company": "SKT" } ]
+}
+```
+
+**⑤ LLM 2차 출력**: 근거는 cite로만, 판정과 글.
+
+```json
+{
+  "claims": [ { "id": "c1", "verdict": "보통", "need": "회수 기간을 보여 줄 IR 자료가 필요합니다",
+                "evidence": [ { "cite": "[SKT_2025Q4_is#r5c1]", "fit": "같은 계정의 공시 값, 직접 근거", "ok": true } ] } ],
+  "insights": [ { "id": "moves", "ai": "감가상각비가 …" } ],
+  "overall": { "verdict": "보통", "text": "…" },
+  "note": "## 정리\n- 감가상각비 … [SKT_2025Q4_is#r5c1]",
+  "findings": [ { "cardId": "a12…", "level": "warn", "text": "주장의 근거가 연결되어 있지 않습니다" } ]
+}
+```
+
+**⑥ 확인에서 코드가 하는 일**
+
+1. cite가 근거 후보(`lines` + `docLines`)에 없으면 그 근거를 뺀다. 남은 근거로 `ok`를 다시 본다(사용자 수정값은 `ok: false`).
+2. 근거마다 `label`, `source`, `publishedDate`를 근거 줄에서 붙인다(F2).
+3. 근거를 모두 잃은 주장은 판정을 "부족"으로 바꾼다. LLM 판정이 "충분"이어도 근거가 실제로 없으면 따르지 않는다.
+4. 글(`insights[].ai`, `overall.text`, `note`)의 숫자를 검사한다(2.4).
+5. `findings`는 `codeFindings`와 `llmFindings`를 합친다. `cardId`가 스냅샷에 없으면 뺀다.
+
+**최종 `review`**: 계약 2.14와 화면 명세 7.2의 모양이다.
+
+```json
+{
+  "overall": { "verdict": "보통", "text": "…" },
+  "memos": [ { "key": "m3.1", "kind": "의견", "text": "…", "where": "memo-card", "cardId": "a12…" } ],
+  "claims": [ { "id": "c1", "text": "…", "from": "사용자 주장", "source": "사용자 주장", "cardId": "a12…",
+                "tags": ["da"], "company": "SKT", "verdict": "보통", "need": "…",
+                "evidence": [ { "cite": "[SKT_2025Q4_is#r5c1]", "label": "SKT 감가상각비 590.7십억원", "source": "공시",
+                                "publishedDate": "2026-03-10", "fit": "같은 계정의 공시 값, 직접 근거", "ok": true } ] } ],
+  "findings": [ { "cardId": "a12…", "level": "warn", "text": "…", "ref": "c1" } ],
+  "insights": [ { "id": "moves", "title": "크게 움직인 계정",
+                  "facts": [ { "text": "SKT 감가상각비: 4Q24 560.1 → 4Q25 590.7십억원 (+5.5%)", "cite": "[SKT_2025Q4_is#r5c1]", "publishedDate": "2026-03-10" } ],
+                  "ai": "…" } ],
+  "note": "…"
+}
+```
+
+### 2.3 `PREDICTION` 단계별
+
+| 단계 | 입력 | 출력 | 맡는 것 |
+|---|---|---|---|
+| ① 입력 조립 | `review`(고른 주장), `dataVersion`, `allowedDocuments`, `JobContext`, 대상 회사(2.6 G5) | `PredictionInput`(Jupeter 스키마 1.0), `chunkMap: {chunk_id → cite, publishedDate}`, `lines: EvidenceLine[]` | 코드 + retrieval (4장) |
+| ② 추론 | `PredictionInput` | `PredictionOutput`(README 4장) | Jupeter |
+| ③ 가정 | `lines`(대상 회사·기준 분기·공시·원본값), 가정 대상 계정(2.6 G6) | `assumptions[]` | 코드 |
+| ④ 질문 문장 | 고른 주장, 신호 요약(아래), `assumptions` | `questions[]` 초안 | LLM |
+| ⑤ 확인 | ④ 출력, `lines`, `chunkMap` | `questions`, `assumptions`, `meta` | 코드 |
+
+**④에 주는 신호 요약**: Jupeter 출력을 그대로 주지 않는다. 코드가 이름과 근거로 바꿔 준다.
+
+```json
+{
+  "surprise": { "label": "BEAT", "prob": 0.77 },
+  "targetDirection": { "label": "KEEP", "prob": 0.91 },
+  "evidenceTypes": [ { "type": "vs_expectation", "name": "예상 대비 실적", "prob": 0.82 },
+                     { "type": "volume_price_cost", "name": "물량·가격·비용", "prob": 0.78 } ],
+  "focusCells": [ { "account": "op_income", "name": "영업이익", "table": "prelim", "period": "2026Q3", "cite": "[…]", "weight": 0.30 } ],
+  "focusChunks": [ { "cite": "[doc:41]", "text": "SK브로드밴드 데이터센터 가동률 상승으로 …", "weight": 0.33 } ],
+  "warnings": ["주가 입력이 없다"]
+}
+```
+
+- `evidenceTypes`는 확률이 높은 것부터, 기준값 이상만 준다(기준값은 구현 때 정한다).
+- `focusChunks`의 `cite`는 `chunkMap`으로 바꾼 값이다. 모델 내부 `chunk_id`는 LLM에도 결과에도 나가지 않는다(A1).
+- `warnings`는 README 4.3의 경고다. 입력이 빠진 채 낸 신호임을 LLM이 질문 이유(`why`)에 과장하지 않도록 함께 준다.
+
+**④ LLM 출력**
+
+```json
+{ "questions": [ { "topic": "AI DC 수익성", "tags": ["da", "capex"], "q": "…", "why": "…", "level": "높음",
+                   "cite": ["[SKT_2025Q4_is#r5c1]", "[doc:41]"] } ] }
+```
+
+**최종 결과**: 계약 2.14와 화면 명세 7.4의 모양이다.
+
+```json
+{
+  "schemaVersion": 1,
+  "questions": [ { "topic": "AI DC 수익성", "tags": ["da", "capex"], "q": "…", "why": "…", "level": "높음",
+                   "cite": ["[SKT_2025Q4_is#r5c1]", "[doc:41]"] } ],
+  "assumptions": [ { "tag": "da", "name": "감가상각비", "value": 590.7, "cite": "[SKT_2025Q4_is#r5c1]",
+                     "period": "2025Q4", "publishedDate": "2026-03-10" } ],
+  "meta": { "…": "2.5" }
+}
+```
+
+- 질문의 cite는 고른 주장의 근거, ①에서 읽은 줄, `focusChunks` 안에서만 인정한다. 질문 근거 범위를 고른 주장 안으로 더 좁힐지는 research 미정 항목이다(`analysis.md` 4장).
+- 가정은 LLM을 거치지 않는다. 값·기간·cite·발행일이 모두 근거 줄에서 온다.
+
+### 2.4 LLM 호출 규칙
+
+| 규칙 | 내용 |
+|---|---|
+| 출력 모양 | JSON 스키마를 주고 pydantic으로 검증한다. 맞지 않으면 한 번 다시 부르고, 또 틀리면 `PipelineError("분석 결과를 만들지 못했습니다.")` |
+| 숫자 | 출력 스키마에 숫자 칸을 두지 않는다(`value`, `publishedDate` 없음). 값이 필요한 곳은 cite로 가리키고 코드가 채운다 |
+| 글 속 숫자 | 글(`ai`, `overall.text`, `note`, `why`)에서 숫자를 뽑아 그 글이 인용한 근거 줄의 값·변화율과 다르면 그 칸을 비우고 `meta.blankedTexts`에 남긴다. 글을 고쳐 쓰지 않는다 |
+| 숫자 뽑기 | 새로 만든다. `services/agent/prediction/text.py`의 `extract_text_scalars`는 모델 특징용으로 숫자 3개(변화율·금액·흑적자 전환)만 돌려줘 그대로 쓸 수 없다. 단위(조·억·%) 정규식은 그 파일의 것을 참고한다 |
+| 입력 | 근거 줄과 메모만 준다. 사람 이름 대신 사용자 ID, 문서 원문 대신 요약·조각 |
+| 오류 문구 | 모델명·프롬프트·원문을 `PipelineError`에 넣지 않는다(`pipeline.py`) |
+
+- LLM 공급자와 모델은 정하지 않았다. 지금 agent 설정에는 `OPENAI_API_KEY`만 있다(`services/agent/.env.example`).
+
+### 2.5 결과에 더할 `meta` (제안, 계약에 없음)
+
+```json
+{
+  "meta": {
+    "skippedCards": [ { "cardId": "d4…", "reason": "DASH_NOT_SUPPORTED" }, { "cardId": "e7…", "reason": "DOC_NOT_ALLOWED" } ],
+    "droppedCites": 3,
+    "blankedTexts": ["insights.moves.ai"],
+    "dataVersionId": 3,
+    "warnings": ["재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."],
+    "signals": { "model": { "name": "skala3-telescope/Jupeter-v0", "revision": "735a…" }, "surprise": "BEAT", "direction": "KEEP" }
+  }
+}
+```
+
+| 칸 | 이유 |
+|---|---|
+| `skippedCards` | 펼치지 못한 카드(3.4 G2·G3, 기준 시점 이후, 원본 없음). 사용자는 어떤 카드가 검토에서 빠졌는지 알아야 한다 |
+| `droppedCites`, `blankedTexts` | agent가 뺀 근거 수와 비운 글(F3, 2.4). research가 뺀 개수(C6)와 따로 남겨 원인을 구분한다 |
+| `dataVersionId`, `warnings` | 활성 판이 없을 때(C4) 그 사실을 결과에 남긴다 |
+| `signals` | `PREDICTION`만. 질문을 만들 때 쓴 모델 revision과 신호. 평가 때 모델 신호가 맞았는지 볼 수 있다. 결과는 고치지 않고 쌓으므로 이때 남겨야 한다 |
+
+### 2.6 정해야 할 것
+
+| # | 항목 | 내용 | 후보 |
+|---|---|---|---|
+| G5 | **대상 회사** | Jupeter는 종목 하나(`stock_code`)를 받고, 가정도 "대상 회사"의 값이다. 캔버스와 요청 어디에도 대상 회사가 없다. 데모는 설정값(`analysis.json` `focus`)을 쓴다 | (a) 설정으로 고정(기획서 F-12 "대상 회사"는 설정) (b) 캔버스를 만들 때 입력 (c) 고른 주장의 회사 중 가장 많은 것 |
+| G6 | **가정 대상 계정** | 어떤 계정을 가정으로 남길지. 데모는 `analysis.json` `deliverables[].assume` 합집합 | 설정으로 둔다(F-12). 위치는 ai 설정 또는 요청 칸 |
+| G7 | **질문 기준 입력** | 기획서 3.2는 질문하기 입력에 "질문 기준 설정"을 두었지만 `PREDICTION` 요청에 `userInput`이 없다 | 요청에 `userInput` 추가(backend) 또는 검토의 `userInput`을 그대로 씀 |
+| G8 | **Jupeter 실패** | 모델을 받지 못하거나 추론이 실패할 때 | (a) 작업 실패 (b) 신호 없이 질문 생성하고 `meta.warnings`에 남김. 제안은 (a): 신호 없는 질문이 같은 결과처럼 저장되는 것을 막는다 |
 
 ## 3. 캔버스 컨텍스트 전달 형태
 
@@ -281,6 +458,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | G4 | **표 원본 조회가 retrieval에 없다.** 지금 경로는 재무 수치(`company`, `as_of_date`)와 문서 검색뿐이고, 판(`dataVersion`) 지정도 없다 | G1이 정해져도 읽을 곳이 없다 | retrieval에 표 원본 조회(`tableId`, `dataVersion`, `asOfDate`)를 더한다. 응답에 공시일을 싣는다 | ai(retrieval) |
 
 - G1이 가장 먼저다. 근거 ID 모양이 검토·질문 결과, research의 C10 확인, 화면의 근거 추적(F-11)에 모두 쓰인다.
+
 
 ## 4. Jupeter 입력 조립과 기준 시점 (작성 예정)
 
