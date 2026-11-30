@@ -448,23 +448,50 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 4.4 `GET /api/v1/dashboard`
 
-자료 검색 `회사 재무` · `DART` · `인사이트`(연간 인사이트) 탭의 패널 목록. 화면 탭 `DART`는 `layout.dash`(히트맵 · 자산 계정), `회사 재무`는 맨 위 고정 `layout.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비)과 하위 탭 `fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `layout.insights`(연간 인사이트 3개)다. 데모는 `frontend/src/local/dart.ts`(v01-stella DART 대시보드 값: 사업보고서 2021~2025, `dart.duckdb` 분기 · 배당)와 `local/dashboard.ts`(패널 정의 · 계산). 실제 서비스는 DuckDB 적재 재무 수치를 `mcp-server`로 조회하고 비율 · 합계 · 증감 · 단위 환산은 코드로 계산한다(LLM에 맡기지 않음).
+자료 검색 `회사 재무` · `DART` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. 화면 탭 `DART`는 `layout.dash`(히트맵 · 자산 계정), `회사 재무`는 맨 위 고정 `layout.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비)과 하위 탭 `fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `layout.insights`(연간 인사이트 3개)다.
+
+서버는 차트가 아니라 **지표 값 목록**만 돌려준다. 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
 
 | 쿼리 | 설명 | 타입 |
 |---|---|---|
-| `company` | 기준 회사 (기본 `SKT`). 동종사 패널은 3사 | string? |
-| `tab` | `dash` / `finTop` / `pl` / `bs` / `cf` / `capex` / `peer` / `insights` 중 하나. 없으면 전부 | string? |
-| `period` | `y`(연간) / `q`(분기, 손익만) | string? |
+| `companies` | 회사 목록 (기본 `SKT,KT,LGU+`) | string? |
+| `metrics` | 지표 ID 목록(아래 표). 없으면 전부 | string? |
+| `from`, `to` | 기간 범위. 연간 `2021`, 분기 `2025Q1` | string? |
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
-| `layout` | 탭 → 패널 ID 순서 (`dash`, `finTop`, `fin.{pl,bs,cf,capex,peer}.{y,q}`, `insights`) | object |
-| `panels[]` | 패널 (아래) | Panel[] |
-| `source` | 출처와 조회 시각 | string |
+| `values[]` | `{ metric, company, basis, period, value, unit, conceptId, tableId, member? }` | object[] |
+| `missing[]` | `{ metric, company, basis, period, reason }`. 값이 없는 칸과 이유(`not_loaded` 적재 없음 · `no_concept` 대응 개념 없음 · `not_in_xbrl` XBRL에 없는 지표) | object[] |
+| `dataset` | `{ version, loadedAt }`. 값을 읽은 적재 판 | object |
 
-`Panel`: `{ id, title, sub(기준: SKB 포함 · SKT 단독 · 각 사 자회사 포함 등), span(1~12 열), unit(억원 · % · 배 · 원 · 지수), chart, cap?, ai?, news? }`. `chart.type`은 `bars` · `lines` · `stack` · `waterfall` · `scatter` · `hbars` · `treemap` · `heat` · `table` · `kpis` · `asset`이고, 타입마다 화면이 그대로 그릴 숫자(`labels`, `series[{ name, v[] }]`, `steps`, `points`, `rows` 등)를 담는다. `ai` · `news`는 연간 인사이트 패널의 AI 해석 목업과 근거 뉴스 ID.
+값 필드:
+- `basis`: `consolidated`(연결) / `separate`(별도)
+- `period`: 연간 `2025`, 분기 `2025Q1`. 분기 손익은 그 분기 3개월 값이고, 4분기는 서버가 `연간 − 3분기 누적`으로 계산한다
+- `value`: 원 단위 숫자(`unit: "원"`). 화면이 억원으로 환산한다
+- `conceptId`: 값을 읽은 XBRL 개념. `tableId`(4.2): 그 값이 있는 공시 표. 대시보드 숫자에서 원본 표 카드로 갈 때 쓴다
+- `member`: 차원 값(자산 계정)의 멤버. 자산 계정 지표에만 있음
+- 정정 공시가 있으면 정정본 값을 쓴다(`filing.replaces`)
 
-`asset` 패널은 자산 계정(SKT 별도 분기 장부금액)이다: `{ quarters[], accounts[{ group: t|i, key, name, values[], note? }], evidence{ "key|분기": { lv, n, unx, later } } }`. `evidence`(근거 칸 상태)는 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
+| 지표 ID | 이름 | XBRL 개념 (앞에서부터 있는 것) | 기준 |
+|---|---|---|---|
+| `rev` | 매출(영업수익) | `ifrs-full_Revenue`, `dart_OperatingRevenue`, `ifrs-full_RevenueFromContractsWithCustomers` | 연결 · SKT 별도 |
+| `op` | 영업이익 | `dart_OperatingIncomeLoss` | 연결 · SKT 별도 |
+| `ni` | 당기순이익 | `ifrs-full_ProfitLoss` | 연결 |
+| `fee` · `dep` · `pay` | 지급수수료 · 감가상각비 · 종업원급여 | `dart_Commissions` · `ifrs-full_DepreciationAndAmortisationExpense`(없으면 `DepreciationExpense`) · `ifrs-full_EmployeeBenefitsExpense` | 연결 |
+| `finI` · `finC` · `tax` | 금융수익 · 금융비용 · 법인세비용 | `ifrs-full_FinanceIncome` · `FinanceCosts` · `IncomeTaxExpenseContinuingOperations` | 연결 |
+| `A` · `L` · `E` | 자산 · 부채 · 자본 총계 | `ifrs-full_Assets` · `Liabilities` · `Equity` | 연결 · SKT 별도(`L`, `E`) |
+| `cash` · `curA` · `curL` | 현금및현금성자산 · 유동자산 · 유동부채 | `ifrs-full_CashAndCashEquivalents` · `CurrentAssets` · `CurrentLiabilities` | 연결 |
+| `ppe` · `intg` | 유형자산 · 무형자산 | `ifrs-full_PropertyPlantAndEquipment` · `IntangibleAssetsOtherThanGoodwill` | 연결 |
+| `cfo` · `cfi` · `cff` | 영업 · 투자 · 재무활동 현금흐름 | `ifrs-full_CashFlowsFromUsedIn{Operating,Investing,Financing}Activities` | 연결 |
+| `ppeDep` | 유형자산 감가상각비 | `ifrs-full_DepreciationPropertyPlantAndEquipment` | 연결 |
+| `capex` | CapEx(유형자산 취득, 현금흐름표) | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`. KT 연결은 회사 확장 개념 `유형자산 및 투자부동산의 취득` | 연결 · SKT 별도 |
+| `asset` | 유형 · 무형자산 계정별 장부금액(분기) | `ifrs-full_PropertyPlantAndEquipment`(`ClassesOfPropertyPlantAndEquipmentAxis`) · `IntangibleAssetsOtherThanGoodwill`(무형자산 종류 축), 멤버별 | SKT 별도 |
+| `mob` | 이동전화수익 | 수익 분해 차원 값이라 이번 범위에서 뺌 → `missing`(`not_in_xbrl`) | — |
+| `dps` · `payout` | 주당 배당금 · 배당성향 | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). 화면은 배당 공시에서 옮긴 값을 출처와 함께 따로 표시 | — |
+
+화면 표시: 값이 없는 칸은 차트에서 비우고 표에서 "—"로 그린다. 패널(대시보드 카드) 바닥에 "값 {n}개 없음"을 표시한다. 자료 출처는 패널마다 `DART XBRL`이고, XBRL로 만들 수 없는 패널(배당)은 실제 출처를 적는다.
+
+`asset` 패널(자산 계정)의 `evidence`(근거 칸 상태 `{ lv, n, unx, later }`)는 지표 값이 아니라 분석 결과다. 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
 
 캔버스 대시보드 카드(`dash`)의 컨텍스트 · 근거는 패널의 표 형태(행 이름 × 열)에서 만든다. 근거 ID는 `dash:{panelId}#{인코딩된 행 이름}@{열 인덱스}`다. 정리 글과 근거 검토는 같은 숫자 열을 사용한다. 산점도와 `주요 지표 3사 비교`는 열마다 지표(`metrics[{ tag, unit }]`: 매출 · 영업이익 · 영업이익률 · 부채비율 · CapEx)를 따로 인용하며, 근거 목록의 억원 값은 십억원으로 환산한다.
 
@@ -665,6 +692,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 표 카드 데이터 없음 (행 0개) | 카드 안에 "표에 값이 없습니다." |
 | 표 카드 일부 값 누락 (`values`에 `null`) | 빈 칸은 "—", 카드 머리에 "값 {n}개 없음" |
 | 표 카드 원본 없음 (4.2의 404 · 410) | 카드 안에 "원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 `tableId`. 카드는 지우지 않음 |
+| 대시보드 카드 값 일부 없음 (4.4 `missing`) | 차트는 그 칸을 비우고 표는 "—", 카드 바닥에 "값 {n}개 없음" |
+| 대시보드 카드 패널 없음 (저장한 `panel` ID가 없어짐) | 카드 안에 "패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 패널 ID. 카드는 지우지 않음 |
 | 카드 태그 조회 실패 | 이전 태그를 유지 |
 | 분석 전 조작 전송 실패 | 분석을 시작하지 않음(안내는 위 이벤트 오류 문구) |
 | 401 | 로그인 화면으로 (서버 로그인 연동 뒤) |
@@ -690,5 +719,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 적재 판이 바뀌어 표를 만들 수 없을 때의 응답(4.2): `410`을 쓸지와 오류 코드(`docs/backend/api-spec.md` 2장 목록과 맞춤)
 - 정정 공시(`supersededBy`)가 나왔을 때 표 카드를 자동으로 새 표로 바꿀지, 사용자가 고르게 할지
 - 차원이 있는 표(자본변동표 등)를 언제 지원할지
+- CapEx 정의(4.4): 지금은 현금흐름표 유형자산 취득(KT는 투자부동산 포함 회사 확장 개념). IR 자료의 CapEx와 값이 달라 어느 쪽을 쓸지, 무형자산 취득을 더할지
+- 배당(주당 배당금 · 배당성향)처럼 XBRL에 없는 지표를 어디서 받을지(DART 배당 API 등)
 - 업로드 허용 형식과 업로드 문서 정책 (`AGENTS.md` 7장)
 - 채팅 응답 방식 (`AGENTS.md` 7장). 데모에 채팅 화면이 없어 이 문서에 넣지 않음
