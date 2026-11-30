@@ -156,13 +156,13 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         <button class="pclose" data-tip="세션 목록 접기" aria-label="세션 목록 접기" @click="alOpen = false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button></div>
       <p v-if="!cv.analyses.length" class="none">아직 분석하지 않았습니다.</p>
       <div v-for="(ln, i) in lines" :key="ln.key" class="arow">
-      <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
+      <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" :disabled="!!doing" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
         <b>{{ i === 0 ? "최신 분석" : `분석 ${lines.length - i}` }}<span v-if="ln.vers.length > 1" class="ver">v{{ ln.vers.length }}</span><span v-if="ln.vers[ln.vers.length - 1].sig !== cv.sig" class="old">이전 캔버스</span></b>
         <small>{{ when(ln.vers[ln.vers.length - 1].at) }}</small>
         <span class="st" :data-v="ln.vers[ln.vers.length - 1].review.overall.verdict">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span v-if="!ln.vers[ln.vers.length - 1].questions" class="st" data-v="wait">질문 대기</span><span v-else class="st" :data-v="ln.vers[ln.vers.length - 1].eval ? 'done' : 'wait'">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
       </button>
       <div v-if="ln.vers.length > 1 && ln.key === curKey" class="vers" role="tablist" aria-label="버전">
-        <button v-for="(v, k) in ln.vers" :key="v.id" role="tab" :aria-selected="v.id === curId" :title="when(v.at)" @click="curId = v.id; part = 'review'">v{{ k + 1 }}</button></div>
+        <button v-for="(v, k) in ln.vers" :key="v.id" role="tab" :aria-selected="v.id === curId" :title="when(v.at)" :disabled="!!doing" @click="curId = v.id; part = 'review'">v{{ k + 1 }}</button></div>
       <button class="adel" data-tip="분석 지우기" aria-label="분석 지우기" :disabled="!!doing" @click="delSession(ln.key)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.7 9.5h6.6L14 6" /></svg></button>
       </div>
       <p class="own">분석 결과는 요청한 본인만 봅니다.</p>
@@ -209,7 +209,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
             <div class="dtop"><div class="meta top"><h1>검토 내역</h1><span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
               <span v-if="cur && !doing" class="btns"><button v-if="cur.questions" class="btn line" @click="part = 'questions'">질문 보기</button>
                 <button v-else class="btn fill" :disabled="!canAsk || stale" @click="ask">질문하기</button></span></div>
-              <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 4. 보완하면 좋을 근거를 채운 뒤 다시 분석하세요.</p></div>
+              <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요.</p></div>
             <p v-if="!rv" class="loading">캔버스의 카드 · 연결 · 메모를 읽는 중…</p>
             <template v-else>
               <h2 id="r1">1. 총평</h2>
