@@ -327,6 +327,9 @@ class DocumentServiceTest {
             String r = roles.get(userId);
             if (!"owner".equals(r) && !"edit".equals(r)) throw new BusinessException(ErrorCode.CANVAS_EDIT_DENIED);
         }
+        @Override public com.telescope.research.infra.canvas.CanvasSnapshotResponse snapshot(Long canvasId, Long userId) {
+            throw new UnsupportedOperationException("문서 기능은 캔버스 상태를 읽지 않는다");
+        }
     }
 
     @TestConfiguration

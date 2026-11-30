@@ -69,22 +69,34 @@ public class HttpCanvasClient implements CanvasClient {
         }
     }
 
+    @Override
+    public CanvasSnapshotResponse snapshot(Long canvasId, Long userId) {
+        SnapshotEnvelope body = get("/internal/v1/canvases/{id}/snapshot?userId={userId}", SnapshotEnvelope.class,
+                canvasId, userId);
+        if (body == null || body.data() == null) {
+            throw failClosed(canvasId, new IllegalStateException("캔버스 상태 응답이 비어 있음"));
+        }
+        return body.data();
+    }
+
     private String roleOf(Long canvasId, Long userId) {
-        Access access = fetch(canvasId, userId);
+        AccessEnvelope body = get("/internal/v1/canvases/{id}/access?userId={userId}", AccessEnvelope.class,
+                canvasId, userId);
+        Access access = body == null ? null : body.data();
         return access == null || !access.active() ? null : access.role();
     }
 
-    private Access fetch(Long canvasId, Long userId) {
+    /** canvas 내부 API를 부른다. canvas가 준 권한 없음·없는 캔버스는 그대로 전하고, 그 밖의 실패는 막는다. */
+    private <T> T get(String uri, Class<T> type, Long canvasId, Long userId) {
         try {
-            Envelope body = client.get()
-                    .uri("/internal/v1/canvases/{id}/access?userId={userId}", canvasId, userId)
-                    .retrieve()
-                    .body(Envelope.class);
-            return body == null ? null : body.data();
+            return client.get().uri(uri, canvasId, userId).retrieve().body(type);
         } catch (RestClientResponseException e) {
-            // 캔버스가 없거나 삭제됨(canvas 서비스가 404 C002). 그대로 전한다
-            if (e.getStatusCode().value() == 404) {
+            int status = e.getStatusCode().value();
+            if (status == 404) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+            }
+            if (status == 403) {
+                throw new BusinessException(ErrorCode.CANVAS_ACCESS_DENIED);
             }
             throw failClosed(canvasId, e);
         } catch (RuntimeException e) {
@@ -93,7 +105,7 @@ public class HttpCanvasClient implements CanvasClient {
     }
 
     private BusinessException failClosed(Long canvasId, RuntimeException cause) {
-        log.warn("canvas 권한 확인 실패(canvasId={}): {}", canvasId, cause.toString());
+        log.warn("canvas 호출 실패(canvasId={}): {}", canvasId, cause.toString());
         return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
     }
 
@@ -103,7 +115,11 @@ public class HttpCanvasClient implements CanvasClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Envelope(Access data) {
+    record AccessEnvelope(Access data) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record SnapshotEnvelope(CanvasSnapshotResponse data) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
