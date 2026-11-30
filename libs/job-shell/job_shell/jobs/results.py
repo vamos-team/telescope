@@ -1,0 +1,54 @@
+"""등록된 파이프라인의 반환 모양 확인(ai-contract 2.15).
+
+ai 등록 함수가 붙인 함수를 감싸 반환이 계약 2.14 모양인지 본다. 근거 범위(C6·C10)와 발행일(C9)은
+research가 저장할 때 확인하므로 여기서 보지 않는다.
+"""
+
+import logging
+from typing import Any
+
+from job_shell.jobs.models import JobType
+from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
+
+logger = logging.getLogger(__name__)
+
+INVALID_RESULT_MESSAGE = "결과 형식이 올바르지 않습니다."
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
+
+# 작업 종류별 반환 필수 키와 타입. 자료 준비는 반환 모양이 #134에서 정해질 때까지 객체인지만 본다
+REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
+    JobType.DOCUMENT_PREPARATION: {},
+    JobType.ANALYSIS: {"schemaVersion": int, "review": dict},
+    JobType.PREDICTION: {"schemaVersion": int, "questions": list, "assumptions": list},
+}
+
+
+def check_result(job_type: JobType, result: Any) -> str | None:
+    """반환이 계약 모양이 아니면 그 이유를, 맞으면 None을 돌려준다. 이유에는 키·타입 이름만 담는다(내용 없음)."""
+    if not isinstance(result, dict):
+        return f"객체가 아님({type(result).__name__})"
+    fields = REQUIRED_FIELDS.get(job_type, {})
+    missing = [key for key in fields if key not in result]
+    if missing:
+        return "빠진 키: " + ", ".join(missing)
+    # bool은 int의 하위 타입이라 True가 1로 통과하지 않게 type으로 비교한다
+    wrong = [key for key, expected in fields.items() if type(result[key]) is not expected]
+    if wrong:
+        return "타입이 다른 키: " + ", ".join(wrong)
+    if "schemaVersion" in fields and result["schemaVersion"] not in SUPPORTED_SCHEMA_VERSIONS:
+        return "지원하지 않는 schemaVersion"
+    return None
+
+
+def with_result_check(fn: PipelineFn, job_type: JobType) -> PipelineFn:
+    """파이프라인 뒤에서 반환 모양을 확인한다. 어긋나면 사용자에게는 일반 문구만 보이고 이유는 서버 로그에 남는다."""
+
+    def checked(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+        result = fn(ctx, payload)
+        reason = check_result(job_type, result)
+        if reason is not None:
+            logger.warning("파이프라인 결과 형식 오류: job_id=%s job_type=%s %s", ctx.job_id, job_type.value, reason)
+            raise PipelineError(INVALID_RESULT_MESSAGE)
+        return result
+
+    return checked
