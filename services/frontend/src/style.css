@@ -709,6 +709,10 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .hmain header input{width:min(280px,40vw);height:36px;border:1px solid var(--line);border-radius:var(--r-md);padding:0 12px;background:var(--surface);font-size:13.5px}
 .hmain header .primary{height:36px;padding:0 14px;border-radius:var(--r-md);background:var(--primary);color:var(--on-primary);font-weight:700;font-size:13.5px;white-space:nowrap}
 .hmain .none{color:var(--t-cap);font-size:13.5px}
+.hmain .first{display:grid;justify-items:center;gap:12px;padding:12vh 16px;text-align:center}
+.hmain .first p{margin:0;color:var(--t-cap);font-size:14px}
+.hmain .first .primary{height:40px;padding:0 20px;border-radius:var(--r-md);background:var(--primary);color:var(--on-primary);font-weight:700}
+.hmain .first .primary:hover{background:var(--primary-press)}
 .tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:20px}
 .tiles li{position:relative}
 .tile{width:100%;display:grid;gap:2px;text-align:left;padding:0 0 4px}
@@ -759,6 +763,29 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .newcv .ppl .x{width:24px;height:24px;font-size:10px}
 .newcv footer{gap:8px}
 .newcv footer .line{height:36px;padding:0 16px;border-radius:var(--r-md);border:1px solid var(--line);background:var(--surface);font-weight:700}
+
+/* C02 튜토리얼(#243): 공유 창(.share) 틀 + 실제 화면 캡처(.tm), 강조 상자(.tm-hl)는 캡처 대비 % 위치 */
+.share.tut{width:min(760px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;gap:12px}
+.tut header small{margin-right:auto;font-weight:700}
+.tut h2{white-space:normal}
+.tut-d{margin:0;font-size:13.5px;color:var(--t-sub);line-height:1.6;min-height:4.8em}
+.tut footer{align-items:center;gap:8px}
+.tut footer .skip{margin-right:auto;font-size:13px;color:var(--t-cap);padding:6px 8px;border-radius:8px} .tut footer .skip:hover{background:var(--hover)}
+.tut footer .line{height:36px;padding:0 16px;border-radius:var(--r-md);border:1px solid var(--line);background:var(--surface);font-weight:700}
+.tut .dots{display:flex;gap:6px;list-style:none;margin:0 auto;padding:0}
+.tut .dots button{width:8px;height:8px;border-radius:50%;background:var(--line-2)}
+.tut .dots button[aria-current="step"]{width:20px;border-radius:4px;background:var(--primary)}
+.tm{position:relative;aspect-ratio:16/10;border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;background:var(--bg-grey)}
+.tm img{display:block;width:100%;height:100%}
+.tm-hl{position:absolute;border:2px solid var(--primary);border-radius:8px}
+.tm-hl i{position:absolute;top:50%;left:-26px;transform:translateY(-50%);width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:var(--primary);color:var(--on-primary);font-style:normal;font-size:11.5px;font-weight:700;line-height:1}
+.tm-hl.r i{left:auto;right:-26px}
+.tm-hl.in i{top:6px;left:6px;transform:none}
+.tm-flow{aspect-ratio:16/10;display:grid;grid-template-columns:repeat(3,1fr);align-content:center;gap:32px;list-style:none;margin:0;padding:0 32px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-grey)}
+.tm-flow li{position:relative;display:grid;gap:6px;justify-items:center;padding:28px 12px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);text-align:center}
+.tm-flow li b{font-size:17px;color:var(--t-strong)}
+.tm-flow li small{font-size:12.5px}
+.tm-flow li+li::before{content:"→";position:absolute;left:-24px;top:50%;transform:translateY(-50%);font-size:16px;color:var(--t-cap)}
 
 /* ================= #97 기능 최종 수정 ================= */
 /* 데이터 성격별 색: 공시 회색, IR·AR 초록, 뉴스 주황, 사내 자료 검정. 프롬프트는 보라. 비교·시각화·대시보드는 색 없는 흰 블러 */
