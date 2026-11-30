@@ -9,6 +9,19 @@
 > backend ↔ ai 호출 규약 자체는 `docs/backend/ai-contract.md`를 따른다. 이 문서는 그 규약을
 > `ai/server` 코드로 어떻게 구현했는지를 다룬다.
 
+## 0. MSA 분리 (#194)
+
+ai-server 하나가 맡던 일을 세 서비스로 나눴다. 작업 껍데기(`ai/server`)는 공유하고, 성격이 다른 일을 분리한다.
+
+| 서비스 | 코드 | 맡는 일 | 주소 |
+|---|---|---|---|
+| 에이전트 `ai-server` | `ai/server` + `ai/` | 분석·예측·질문 생성 | `http://ai-server:8000` |
+| 데이터 파이프라인 `ingest-worker` | `ai/server` 껍데기 + `pipelines/` | 문서 파싱·재무 적재(docling·torch·duckdb) | `http://ingest-worker:8000` |
+| MCP `mcp-server` | `mcp-server/` | DuckDB·Chroma 읽기 전용 조회 | `http://mcp-server:8000` |
+
+- 작업 종류 분배: `analysis`·`prediction` → 에이전트, `document-preparation`·`data-sync` → ingest-worker. backend가 `AI_SERVICE_BASE_URL`·`INGEST_SERVICE_BASE_URL`로 나눠 보낸다(상태 조회도 같은 기준).
+- 서비스마다 `PIPELINE_ENTRYPOINT`로 등록할 파이프라인을 다르게 한다. 지금은 모두 `PIPELINE_MODE=fake`.
+
 ## 1. 디렉토리 구조
 
 ```
@@ -323,9 +336,9 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `INTERNAL_API_KEY` | ○ | — | backend와 공유하는 비밀키 |
 | `DB_PATH` | ○ | — | SQLite 파일 경로 (`data/` 아래 권장) |
 | `MAX_CONCURRENT_JOBS` | | 2 | 동시 실행 상한 (1 이상) |
-| `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜, 데이터 적재는 늘 실패) / `real`(등록된 작업만, 나머지 `501`) |
+| `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
-| `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). real 모드에서 값이 있으면 적재를 받는다 |
+| `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |
 | `OPENDART_API_KEY` | 적재 시 ○ | — | 수집기가 프로세스 환경변수(또는 저장소 루트 `.env`)에서 직접 읽는다. `ai/server/.env`로는 전달되지 않는다. 배포는 Secret(`datasync.md` 3장) |
 | `S3_BUCKET` | | — | 있으면 자료 준비 원본을 S3에서 받는다 |
 | `AWS_REGION` | `S3_BUCKET`이면 ○ | — | S3 리전 |

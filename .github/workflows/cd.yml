@@ -14,6 +14,7 @@ env:
 permissions:
   id-token: write
   contents: read
+  packages: write
 
 concurrency:
   group: cd-main
@@ -26,7 +27,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -34,6 +35,11 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
       - uses: aws-actions/amazon-ecr-login@v2
         id: ecr
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 서비스별 이미지 태그 계산
         id: tags
@@ -41,50 +47,100 @@ jobs:
           tree() { git rev-parse "HEAD:$1" | cut -c1-12; }
           combined() { for d in "$@"; do git rev-parse "HEAD:$d"; done | sha256sum | cut -c1-12; }
           need_build() { aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$1" >/dev/null 2>&1 && echo false || echo true; }
-          BACKEND="backend-$(tree backend)"
-          AUTH="auth-$(tree backend)"
-          CANVAS="canvas-$(tree backend)"
-          FRONTEND="frontend-$(tree frontend)"
-          AI_SERVER="ai-server-$(combined ai pipelines)"
+          # JVM 서비스 태그 = 그 모듈 + 공통(backend-common·gradle 루트)의 내용 해시. 공통이 바뀌면 셋 다, 한 모듈만 바뀌면 그 서비스만
+          BE_SHARED="libs/backend-common build.gradle settings.gradle infra/docker/Dockerfile.jvm infra/docker/Dockerfile.jvm.dockerignore gradlew gradle"
+          RESEARCH="research-$(combined services/research $BE_SHARED)"
+          AUTH="auth-$(combined services/auth $BE_SHARED)"
+          CANVAS="canvas-$(combined services/canvas $BE_SHARED)"
+          FRONTEND="frontend-$(tree services/frontend)"
+          AGENT="agent-$(combined services/agent libs/job-shell)"
+          INGESTION="ingestion-worker-$(combined services/ingestion-worker libs/job-shell)"
+          RETRIEVAL="retrieval-$(tree services/retrieval)"
           {
-            echo "backend=$BACKEND"; echo "build_backend=$(need_build "$BACKEND")"
+            echo "research=$RESEARCH"; echo "build_research=$(need_build "$RESEARCH")"
             echo "auth=$AUTH"; echo "build_auth=$(need_build "$AUTH")"
             echo "canvas=$CANVAS"; echo "build_canvas=$(need_build "$CANVAS")"
             echo "frontend=$FRONTEND"; echo "build_frontend=$(need_build "$FRONTEND")"
-            echo "ai_server=$AI_SERVER"; echo "build_ai_server=$(need_build "$AI_SERVER")"
+            echo "agent=$AGENT"; echo "build_agent=$(need_build "$AGENT")"
+            echo "ingestion=$INGESTION"; echo "build_ingestion=$(need_build "$INGESTION")"
+            echo "retrieval=$RETRIEVAL"; echo "build_retrieval=$(need_build "$RETRIEVAL")"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: 변경 감지(바뀐 백엔드 모듈)
+        id: changes
+        # Backend Test를 바뀐 모듈만 돌리기 위한 감지(이미지 캐시 유무 build_*와 별개).
+        # 배포 rollout은 전체 확인한다(apply가 매번 태그를 세팅해 이전 실패로 뒤처진 경우를 놓치지 않도록).
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # before가 all-zero(최초 push)거나 로컬에 없으면 전체를 바뀐 것으로 본다(조용한 생략 방지)
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=""; ALL=true
+          else
+            files=$(git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD); ALL=false
+          fi
+          printf '변경 파일:\n%s\n' "$files"
+          changed() { if [ "$ALL" = true ]; then echo true; return; fi; printf '%s\n' "$files" | grep -qE "$1" && echo true || echo false; }
+          # JVM 공유(backend-common·gradle 루트·공통 Dockerfile·워크플로)가 바뀌면 셋 다. k8s 매니페스트는 테스트 결과에 영향 없어 제외
+          J='^(libs/backend-common/|build\.gradle|settings\.gradle|gradle/|gradlew|infra/docker/Dockerfile\.jvm|\.github/workflows/)'
+          {
+            echo "changed_research=$(changed "$J|^services/research/")"
+            echo "changed_auth=$(changed "$J|^services/auth/")"
+            echo "changed_canvas=$(changed "$J|^services/canvas/")"
           } | tee -a "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
-        if: steps.tags.outputs.build_backend == 'true' || steps.tags.outputs.build_auth == 'true' || steps.tags.outputs.build_canvas == 'true'
+        if: steps.changes.outputs.changed_research == 'true' || steps.changes.outputs.changed_auth == 'true' || steps.changes.outputs.changed_canvas == 'true'
         with: { distribution: temurin, java-version: "21" }
       - name: Backend Test
-        if: steps.tags.outputs.build_backend == 'true' || steps.tags.outputs.build_auth == 'true' || steps.tags.outputs.build_canvas == 'true'
-        working-directory: backend
-        run: chmod +x gradlew && ./gradlew test --no-daemon
+        # 바뀐 모듈만 테스트(변경 기준 changed_*; 이미지 캐시 유무와 무관). 아무 모듈도 안 바뀌면 if로 스텝을 건너뜀
+        if: steps.changes.outputs.changed_research == 'true' || steps.changes.outputs.changed_auth == 'true' || steps.changes.outputs.changed_canvas == 'true'
+        env:
+          C_RESEARCH: ${{ steps.changes.outputs.changed_research }}
+          C_AUTH: ${{ steps.changes.outputs.changed_auth }}
+          C_CANVAS: ${{ steps.changes.outputs.changed_canvas }}
+        run: |
+          chmod +x gradlew
+          TASKS=""
+          [ "$C_RESEARCH" = true ] && TASKS="$TASKS :research:test"
+          [ "$C_AUTH" = true ] && TASKS="$TASKS :auth:test"
+          [ "$C_CANVAS" = true ] && TASKS="$TASKS :canvas:test"
+          ./gradlew $TASKS --no-daemon
 
       - name: Build & push (바뀐 서비스만)
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
-          BACKEND: ${{ steps.tags.outputs.backend }}
+          RESEARCH: ${{ steps.tags.outputs.research }}
           FRONTEND: ${{ steps.tags.outputs.frontend }}
-          AI_SERVER: ${{ steps.tags.outputs.ai_server }}
+          AGENT: ${{ steps.tags.outputs.agent }}
+          INGESTION: ${{ steps.tags.outputs.ingestion }}
+          RETRIEVAL: ${{ steps.tags.outputs.retrieval }}
           AUTH: ${{ steps.tags.outputs.auth }}
           CANVAS: ${{ steps.tags.outputs.canvas }}
-          BUILD_BACKEND: ${{ steps.tags.outputs.build_backend }}
+          BUILD_RESEARCH: ${{ steps.tags.outputs.build_research }}
           BUILD_AUTH: ${{ steps.tags.outputs.build_auth }}
           BUILD_CANVAS: ${{ steps.tags.outputs.build_canvas }}
           BUILD_FRONTEND: ${{ steps.tags.outputs.build_frontend }}
-          BUILD_AI_SERVER: ${{ steps.tags.outputs.build_ai_server }}
+          BUILD_AGENT: ${{ steps.tags.outputs.build_agent }}
+          BUILD_INGESTION: ${{ steps.tags.outputs.build_ingestion }}
+          BUILD_RETRIEVAL: ${{ steps.tags.outputs.build_retrieval }}
+          BASE_IMAGE: ghcr.io/${{ github.repository }}/ingestion-worker-base
         run: |
           build() {
             if [ "$1" != true ]; then echo "$2 는 이미 ECR 에 있음, 빌드/푸시 건너뜀"; return; fi
             docker buildx build --platform linux/amd64 -t "$REGISTRY/$ECR_REPOSITORY:$2" -f "$3" --push "${@:5}" "$4"
           }
-          build "$BUILD_BACKEND" "$BACKEND" backend/Dockerfile backend
-          build "$BUILD_AUTH" "$AUTH" backend/Dockerfile backend --build-arg MODULE=auth
-          build "$BUILD_CANVAS" "$CANVAS" backend/Dockerfile backend --build-arg MODULE=canvas
-          build "$BUILD_FRONTEND" "$FRONTEND" frontend/Dockerfile frontend
-          build "$BUILD_AI_SERVER" "$AI_SERVER" ai/server/Dockerfile .
+          build "$BUILD_RESEARCH" "$RESEARCH" infra/docker/Dockerfile.jvm . --build-arg MODULE=research
+          build "$BUILD_AUTH" "$AUTH" infra/docker/Dockerfile.jvm . --build-arg MODULE=auth
+          build "$BUILD_CANVAS" "$CANVAS" infra/docker/Dockerfile.jvm . --build-arg MODULE=canvas
+          build "$BUILD_FRONTEND" "$FRONTEND" services/frontend/Dockerfile services/frontend
+          build "$BUILD_AGENT" "$AGENT" services/agent/Dockerfile .
+          if [ "$BUILD_INGESTION" = true ]; then
+            BASE_REF="$BASE_IMAGE:$( { git rev-parse HEAD:services/ingestion-worker/requirements.txt; git rev-parse HEAD:services/ingestion-worker/base.Dockerfile; } | sha256sum | cut -c1-12)"
+            docker manifest inspect "$BASE_REF" >/dev/null 2>&1 || docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_REF" --push .
+            build "$BUILD_INGESTION" "$INGESTION" services/ingestion-worker/Dockerfile . --build-arg INGEST_BASE="$BASE_REF"
+          fi
+          build "$BUILD_RETRIEVAL" "$RETRIEVAL" services/retrieval/Dockerfile services/retrieval
           echo "REGISTRY=$REGISTRY" >> "$GITHUB_ENV"
 
       - name: kustomize 설치
@@ -99,11 +155,13 @@ jobs:
         working-directory: infra/k8s
         run: |
           "$RUNNER_TEMP/kustomize" edit set image \
-            "skala-registry.skala-ai.com/p3-1/backend=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.backend }}" \
+            "skala-registry.skala-ai.com/p3-1/research=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.research }}" \
             "skala-registry.skala-ai.com/p3-1/auth=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.auth }}" \
             "skala-registry.skala-ai.com/p3-1/canvas=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.canvas }}" \
             "skala-registry.skala-ai.com/p3-1/frontend=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.frontend }}" \
-            "skala-registry.skala-ai.com/p3-1/ai-server=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.ai_server }}"
+            "skala-registry.skala-ai.com/p3-1/agent=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.agent }}" \
+            "skala-registry.skala-ai.com/p3-1/ingestion-worker=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.ingestion }}" \
+            "skala-registry.skala-ai.com/p3-1/retrieval=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.retrieval }}"
 
       # Ingress 의 허용 IP 는 저장소에 두지 않고 시크릿 ALLOWED_IPS에서 받아 배포 때만 넣는다.
       - name: 허용 IP 주입
@@ -132,25 +190,24 @@ jobs:
             name: api
             annotations:
               nginx.ingress.kubernetes.io/whitelist-source-range: "$ALLOWED_IPS"
-          ---
-          apiVersion: networking.k8s.io/v1
-          kind: Ingress
-          metadata:
-            name: api-canary
-            annotations:
-              nginx.ingress.kubernetes.io/whitelist-source-range: "$ALLOWED_IPS"
           EOF
           printf 'patches:\n  - path: ingress-allowed-ips.yaml\n' >> kustomization.yaml
-          test "$(kubectl kustomize . | grep -c 'whitelist-source-range')" -eq 3 || { echo "허용 IP 가 세 Ingress에 모두 들어가지 않음"; exit 1; }
+          test "$(kubectl kustomize . | grep -c 'whitelist-source-range')" -eq 2 || { echo "허용 IP 가 두 Ingress에 모두 들어가지 않음"; exit 1; }
 
       - name: 배포
         working-directory: infra/k8s
+        # 전체 apply(선언적 reconcile) 후 모든 워크로드의 rollout을 확인한다.
+        # apply가 매 실행마다 7개 이미지 태그를 세팅하므로(변경 없으면 no-op), 바뀐 서비스만 확인하면
+        # 이전 배포가 push 후 apply 전에 실패해 클러스터가 뒤처진 경우를 놓칠 수 있다(코드래빗). 최신이면 즉시 끝나 비용이 거의 없다.
         run: |
           kubectl -n "$NAMESPACE" apply -k .
-          kubectl -n "$NAMESPACE" rollout status deployment/backend --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status deployment/research --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/auth --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/canvas --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/frontend --timeout=300s
           kubectl -n "$NAMESPACE" rollout status statefulset/chroma --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/pg-proxy --timeout=120s
-          kubectl -n "$NAMESPACE" rollout status statefulset/ai-server --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status statefulset/agent --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status statefulset/ingestion-worker --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status deployment/retrieval --timeout=300s

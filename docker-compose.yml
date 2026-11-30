@@ -1,9 +1,12 @@
 name: telescope
 
 services:
-  backend:
-    build: ./backend
-    image: ${BACKEND_IMAGE:-telescope-backend}
+  research:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.jvm
+      args: { MODULE: research }
+    image: ${RESEARCH_IMAGE:-telescope-research}
     env_file:
       - path: .env
         required: false
@@ -12,6 +15,8 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-telescope}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-telescope}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-telescope}
+      # 문서의 캔버스 권한 확인(분리 후 canvas 서비스 호출). 전체 스택은 --profile msa
+      CANVAS_SERVICE_BASE_URL: http://canvas:8080
     depends_on:
       postgres:
         condition: service_healthy
@@ -22,7 +27,8 @@ services:
 
   auth:
     build:
-      context: ./backend
+      context: .
+      dockerfile: infra/docker/Dockerfile.jvm
       args: { MODULE: auth }
     image: ${AUTH_IMAGE:-telescope-auth}
     env_file:
@@ -32,8 +38,12 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-telescope}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-telescope}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-telescope}
+    # 이 depends_on은 호출 방향이 아니라 Flyway 부트스트랩 순서다. Flyway는 research만 올리고 auth는 ddl-auto: validate라,
+    # research가 auth 스키마·테이블을 만든 뒤에 떠야 한다. 단 depends_on은 컨테이너 '시작' 순서만 보장할 뿐
+    # 마이그레이션 '완료'는 보장하지 않는다 → 아직 준비 전이면 validate 실패를 아래 restart: on-failure로 재시도해 복구한다
+    # (restart는 실패 복구 수단이지 마이그레이션 완료 게이트가 아니다).
     depends_on:
-      - backend
+      - research
     restart: on-failure
     ports:
       - "8081:8080"
@@ -41,7 +51,8 @@ services:
 
   canvas:
     build:
-      context: ./backend
+      context: .
+      dockerfile: infra/docker/Dockerfile.jvm
       args: { MODULE: canvas }
     image: ${CANVAS_IMAGE:-telescope-canvas}
     env_file:
@@ -52,25 +63,44 @@ services:
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-telescope}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-telescope}
       AUTH_SERVICE_BASE_URL: http://auth:8080
+    # research 의존은 Flyway 부트스트랩 순서(canvas도 validate라 canvas 스키마가 먼저 있어야 한다). auth 의존은 기동 순서 힌트다
+    # (canvas→auth 호출은 요청 시점이라 기동에 필수는 아니다). depends_on은 시작 순서만 보장(마이그레이션 완료 보장 아님) →
+    # 준비 전이면 restart: on-failure로 재시도해 복구한다.
     depends_on:
-      - backend
+      - research
       - auth
     restart: on-failure
     ports:
       - "8082:8080"
     profiles: ["msa"]
 
+  # MCP 조회 서비스(DuckDB·Chroma 읽기 전용). 내부 키로만 호출돼 호스트 포트는 공개하지 않는다.
+  retrieval:
+    build: ./services/retrieval
+    image: ${RETRIEVAL_IMAGE:-telescope-retrieval}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # 운영 비밀과 분리된 로컬 전용 기본값. 호출하는 서비스의 내부 키와 같아야 한다
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
+      # 문서 검색 Chroma 주소(로컬은 비워도 /health는 뜬다)
+      CHROMA_URL: ${CHROMA_URL:-}
+    profiles: ["msa"]
+
   frontend:
-    build: ./frontend
+    build: ./services/frontend
     image: ${FRONTEND_IMAGE:-telescope-frontend}
     depends_on:
-      - backend
+      - research
     ports:
       - "80:80"
 
-  # 평소엔 뜨지 않음. 실행: docker compose run --rm pipelines <명령>
-  pipelines:
-    build: ./pipelines
+  # 평소엔 뜨지 않음. 실행: docker compose run --rm ingestion-worker <명령>
+  ingestion-worker:
+    build:
+      context: .
+      dockerfile: services/ingestion-worker/Dockerfile
     env_file:
       - path: .env
         required: false
@@ -79,10 +109,6 @@ services:
     profiles: ["batch"]
 
   # 로컬 개발용 PostgreSQL. 배포 환경(RDS PostgreSQL 18)과 같은 메이저 버전.
-  # backend 컨테이너는 서비스명(postgres)으로 접속하고,
-  # 호스트에서 ./gradlew bootRun 할 때는 .env의 SPRING_DATASOURCE_URL(localhost)로 붙여 쓴다.
-  # .env가 없어도(CI 등) 기본값으로 뜰 수 있도록 environment에 기본값을 둔다.
-  # RDS에 붙으려고 pg-proxy를 5432로 port-forward하는 중이면 POSTGRES_PORT를 다른 값으로 바꾼다.
   postgres:
     image: postgres:18
     environment:
@@ -99,6 +125,27 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # 로컬 개발용 Kafka(KRaft 단일 브로커). 호스트에서 localhost:29092, 컨테이너 안에서 kafka:9092
+  kafka:
+    image: apache/kafka:3.9.0
+    ports:
+      - "127.0.0.1:29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: telescope-kafka-local-kraft
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://localhost:29092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
 
 volumes:
   postgres_data:

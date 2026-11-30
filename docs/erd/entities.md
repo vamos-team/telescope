@@ -1,7 +1,8 @@
 # ERD — 엔티티 정리
 
-> 기준은 Flyway 마이그레이션(`backend/analysis/src/main/resources/db/migration`)이다. 이 문서와 마이그레이션이 다르면
-> 마이그레이션이 맞고 이 문서를 고친다. 모든 테이블은 PostgreSQL의 `app` 스키마에 있다(#88).
+> 기준은 Flyway 마이그레이션(`services/research/src/main/resources/db/migration`)이다. 이 문서와 마이그레이션이 다르면
+> 마이그레이션이 맞고 이 문서를 고친다. 테이블은 서비스별 스키마에 있다(#193): `users`·`login_attempt`는 `auth`,
+> 캔버스 테이블 7개는 `canvas`, 나머지는 `app`. 서비스를 넘는 외래키는 두지 않는다.
 > 이 문서는 PostgreSQL(backend가 쓰는 운영 데이터)만 다룬다. DuckDB(재무 수치)와 ChromaDB(문서 검색)는
 > backend가 열지 않으며, 여기에는 "어느 버전을 썼는가" 같은 메타데이터만 남긴다.
 
@@ -310,7 +311,7 @@ erDiagram
 
 분석 입력은 세 가지다: 예산서 파일, 근거자료 파일, 검토 기준에 대한 사용자 컨텍스트(`userInput`).
 
-1. 사용자가 예산서(1개)와 근거자료를 올리고 `userInput`을 적어 분석을 요청한다. 위 3.2의 업로드 흐름이 먼저 돈다.
+1. 사용자가 예산서(MVP에서는 선택, 있으면 1개)와 근거자료를 올리고 `userInput`을 적어 분석을 요청한다. 위 3.2의 업로드 흐름이 먼저 돈다.
 2. 서버가 `AnalysisRun`을 만든다. 이때 `requestedBy`, `asOfDate`, `userInput`, 그 시점에 활성인 `dataVersionId`를 고정한다.
 3. 허용 문서를 정해 `AnalysisRunDocument`로 스냅샷한다. 업로드한 파일과 DuckDB/ChromaDB의 공용 공시를 함께 쓰며, 예산서는 `BUDGET`, 나머지는 `EVIDENCE`로 표시한다.
 4. `Job`을 만들고 ai 서비스에 분석을 요청한다(202와 `jobId`). 허용 문서와 기준 시점은 서버가 강제로 주입한다.
@@ -486,7 +487,7 @@ erDiagram
 | `documentVersionId` | bigint FK | |
 | `role` | string | 이번 분석에서 맡은 역할. 현재 `BUDGET`(점검 대상 예산서) / `EVIDENCE`(근거자료). 이후 늘 수 있도록 열어 둔다 |
 
-- 분석 1건에 `BUDGET`은 반드시 1개다. 서버가 분석 시작 때 검증한다.
+- 분석 1건에 `BUDGET`은 **최대 1개**다(MVP에서는 선택). 서버가 분석 시작 때 검증한다. 예산서 파일 형식과 업로드 때 지정하는 방법이 정해지면 필수로 바꿀지 다시 정한다(`docs/backend/ai-contract.md` 2.14 C5).
 - 근거는 두 곳에서 온다: 사용자가 올린 파일(`uploadedBy` 있음)과 공용 공시(`uploadedBy` 없음). 둘 다 여기에 들어간다.
 - 분석을 시작할 때 허용 문서를 고정하므로, 이후 문서가 추가되어도 이 분석의 범위는 바뀌지 않는다.
 - `(analysisRunId, documentVersionId)`는 유니크다. 같은 분석에 같은 문서 버전이 두 번 들어가지 않는다.
@@ -685,9 +686,9 @@ erDiagram
 | loader 호출 계약 | 적재 실행 방식, 결과 파일 경로·버전 id 수신 방식. `PythonAiClient`에 적재 메서드가 없다 |
 | `DataSyncRun`과 `DataVersion`의 관계 수 | 지금은 1 : N으로 그렸다. 적재 한 번이 여러 버전을 만들지 않는다면 1 : 1이 된다. ai 담당자와 확인이 필요하다 |
 | 분석이 읽을 데이터 버전 전달 | `dataVersionId`를 ai 서비스가 실제로 읽도록 하는 방법 |
-| 예산서 1개 보장 방식 | 지금은 `role` 값을 서버가 검증한다. `AnalysisRun`에 FK로 둘지는 미정 |
+| 예산서 지정 방법·필수 여부 | MVP에서는 선택(최대 1개, `role` 값을 서버가 검증). 업로드 때 예산서로 지정하는 방법과 필수 전환은 예산서 형식이 정해진 뒤(`ai-contract.md` 2.14 C5) |
 | `AnalysisFinding` | 예산서가 주장한 값을 담을 필드가 없다. `evidenceRef` 형식을 ai 담당자와 정해야 한다 |
 | `PredictionRun` | 사용자 입력(`userInput`) 필요 여부 |
-| 재무 데이터의 기준 시점 | `DataVersion`에는 기준 시점이 없다. 분석과 예측이 DuckDB의 재무 수치를 `asOfDate` 이전 것만 쓰도록 거르는 방법을 ai 담당자와 확인해야 한다 |
+| 재무 데이터의 기준 시점 | 방식 결정(`ai-contract.md` 2.14 C9): 판에는 기준 시점이 없으므로, 읽을 때 retrieval이 공시일 ≤ `asOfDate`인 수치만 쓰고, 저장할 때 research가 근거의 발행일을 다시 확인한다. ai 담당자 확인 대기 |
 | 채팅 응답 방식 | 일반 JSON vs SSE |
 | 결과물과 캔버스 연결 | `AnalysisRun`·`PredictionRun`(초안·질문)과 평가를 어느 캔버스에서 만들었는지 잇는 칼럼이 아직 없다. 5장의 조회 범위를 서버가 강제하려면 필요하다. 초안·질문 작업별 이슈에서 정한다 |

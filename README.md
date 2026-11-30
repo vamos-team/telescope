@@ -232,15 +232,18 @@ flowchart LR
 
 ### 디렉토리 구조
 
-- `frontend/` — Vue 3 + TypeScript + Vue Flow 프론트엔드 (브라우저 / Electron)
-- `backend/` — Spring Boot(Gradle, Java 21) 백엔드 API · JWT 인증 · WebSocket(STOMP) 실시간 협업
-- `ai/` — Python FastAPI 기반 비동기 작업 서버(`ai/server/`) 및 분석·예측 서비스
-- `mcp-server/` — FastMCP 기반 DuckDB·ChromaDB 읽기 전용 조회 도구
-- `pipelines/` — 데이터 수집·파싱·적재 파이프라인
-  - `collectors/` — OpenDART XBRL·원문 XML, 애널리스트 리포트 목록 수집
-  - `parsers/` — 범용 문서 파서(11종 포맷, Docling PDF, VLM 라우팅, 표 검산, 마크다운 청킹)
-  - `loaders/` — XBRL 재무 수치 DuckDB 적재 배치
-- `infra/` — Kubernetes 배포 매니페스트 및 실행 환경
+- `services/` — 독립 배포되는 서비스별 코드
+  - `frontend/` — Vue 3 + TypeScript + Vue Flow 프론트엔드 (브라우저 / Electron)
+  - `auth/` — Spring Boot(Gradle, Java 21) 인증 서비스 · 로그인 · 사용자 관리 · JWT 발급
+  - `canvas/` — Spring Boot 협업 캔버스 서비스 · 공유 권한 · WebSocket(STOMP) 실시간 협업
+  - `research/` — Spring Boot 백엔드 API · 문서 · 작업 · 분석 · 예측 · 채팅 · 재무 데이터 적재
+  - `agent/` — Python 분석·예측 AI 에이전트
+  - `ingestion-worker/` — Python 데이터 수집·파싱·적재 (`collectors/` OpenDART XBRL·원문 XML·리포트 목록 수집, `parsers/` 범용 문서 파서, `loaders/` XBRL 재무 수치 DuckDB 적재 배치)
+  - `retrieval/` — FastMCP/FastAPI 기반 DuckDB·ChromaDB 읽기 전용 조회 도구
+- `libs/` — 여러 서비스가 함께 쓰는 라이브러리
+  - `backend-common/` — Java 공통(응답 포맷 · 예외 · JWT 검증 · 보안 설정)
+  - `job-shell/` — Python 비동기 작업 셸(HTTP 서버 · 작업 상태 관리)
+- `infra/` — Kubernetes 배포 매니페스트, Docker 빌드 파일(`docker/`) 및 실행 환경
 - `data/` — 로컬 데이터 저장 경로 (git 제외)
 - `docs/` — 기획·화면설계·API·ERD·브랜드 문서
 
@@ -254,4 +257,4 @@ flowchart LR
 | 백엔드 API 규약 | [docs/backend/api-spec.md](docs/backend/api-spec.md) | 공통 응답·에러 코드, JWT 인증, 캔버스 권한, STOMP 실시간 동기화 규약 |
 | ERD (엔티티 정리) | [docs/erd/entities.md](docs/erd/entities.md) | PostgreSQL 8개 도메인 22개 엔티티 및 업무 흐름 |
 | 브랜드 BI 가이드 | [docs/brand/bi.md](docs/brand/bi.md) | 서비스명 Telescope 의미 및 캐릭터 스텔라(Stella) 가이드 |
-| 프론트엔드 실행 가이드 | [frontend/README.md](frontend/README.md) | 로컬 실행(`npm run dev`, Electron) 및 데모 흐름 확인 방법 |
+| 프론트엔드 실행 가이드 | [services/frontend/README.md](services/frontend/README.md) | 로컬 실행(`npm run dev`, Electron) 및 데모 흐름 확인 방법 |
