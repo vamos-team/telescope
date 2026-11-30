@@ -11,6 +11,9 @@
   실행이 생기는 경우까지 막는다. ai/server는 한 프로세스로 돈다(작업 실행은 스레드). 여러 프로세스가 같은 폴더를
   쓰게 되면 파일 잠금으로 바꿔야 한다.
 - 수집기·적재기는 무거운 의존성(duckdb, lxml, 임베딩 모델)을 쓰므로 실행할 때 불러온다.
+- 운영(S3_BUCKET 설정)에서는 새 판을 S3 `duckdb/finance-<실행번호>.duckdb`에 올리고 그 키를 판 위치로 돌려준다(#215).
+  다 올라간 뒤에만 성공이다. 올린 뒤 파드 안 판 파일은 지운다(S3가 원본, 작업 볼륨이 차지 않게). 원본(raw/)은 남긴다.
+  같은 실행 번호로 다시 돌면 같은 키에 다시 올린다.
 """
 
 import logging
@@ -27,10 +30,16 @@ API_KEY_MISSING_MESSAGE = "DART API 키가 설정되지 않았습니다."
 COLLECT_FAILED_MESSAGE = "DART에서 공시를 받지 못했습니다."
 LOAD_FAILED_MESSAGE = "재무 데이터를 적재하지 못했습니다."
 NOTHING_TO_LOAD_MESSAGE = "적재할 공시가 없습니다."
+UPLOAD_FAILED_MESSAGE = "재무 데이터 판을 저장하지 못했습니다."
+
+# S3에 올리는 판의 위치. 키는 `duckdb/finance-<실행번호>.duckdb`(retrieval이 이 키로 판을 연다)
+DUCKDB_KEY_PREFIX = "duckdb/"
 
 Collector = Callable[[str, str, str, Path], dict]
 TaxonomyCollector = Callable[[Path], dict]
 Loader = Callable[[Path, list[Path], Path], dict]
+# 로컬 판 파일을 저장소 키로 올린다. 실패하면 예외를 던진다
+Uploader = Callable[[Path, str], None]
 
 
 def _default_collect(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
@@ -54,6 +63,22 @@ def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path) -> dict:
     return load(out, zips, taxonomy_dir)
 
 
+def make_s3_uploader(client: Any, bucket: str) -> Uploader:
+    """판 파일을 S3 버킷에 올리는 함수를 만든다. 자격증명은 boto3 기본 체인(배포는 IRSA)이다.
+    `upload_file`은 큰 파일을 나눠 올리고(multipart), 실패하면 예외를 던진다."""
+
+    def upload(path: Path, key: str) -> None:
+        """로컬 판 파일 하나를 키로 올린다."""
+        client.upload_file(str(path), bucket, key)
+
+    return upload
+
+
+def duckdb_key(data_sync_run_id: str) -> str:
+    """실행 번호의 판이 S3에 놓일 키."""
+    return f"{DUCKDB_KEY_PREFIX}finance-{data_sync_run_id}.duckdb"
+
+
 def _is_missing_api_key(error: BaseException) -> bool:
     """수집기가 API 키가 없어 멈췄는지. 키가 없으면 수집기는 메시지에 변수명을 담아 SystemExit를 던진다."""
     return "OPENDART_API_KEY" in str(error)
@@ -64,11 +89,13 @@ def make_data_sync_pipeline(
     collect: Collector = _default_collect,
     collect_taxonomy: TaxonomyCollector = _default_collect_taxonomy,
     load: Loader = _default_load,
+    upload: Uploader | None = None,
 ) -> PipelineFn:
-    """데이터 적재 파이프라인을 만든다. 수집기·적재기는 테스트에서 가짜로 바꿔 끼운다.
+    """데이터 적재 파이프라인을 만든다. 수집기·적재기·업로드는 테스트에서 가짜로 바꿔 끼운다.
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`).
     결과: `{ "duckdbPath", "filings", "replaced", "collected": {고유번호: 수집기 통계} }`.
+    `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
     root = Path(data_dir)
     lock = threading.Lock()
@@ -108,8 +135,20 @@ def make_data_sync_pipeline(
             logger.exception("DuckDB 적재 실패: job_id=%s", ctx.job_id)
             raise PipelineError(LOAD_FAILED_MESSAGE) from e
 
+        location = str(out)
+        if upload is not None:
+            key = duckdb_key(str(payload["data_sync_run_id"]))
+            try:
+                upload(out, key)
+            except Exception as e:
+                # 판은 다 올라간 뒤에만 쓴다. 실패하면 작업이 실패하고 이전 판이 계속 쓰인다. 로컬 파일은 남겨 원인을 볼 수 있게 한다
+                logger.exception("DuckDB 판 업로드 실패: job_id=%s", ctx.job_id)
+                raise PipelineError(UPLOAD_FAILED_MESSAGE) from e
+            out.unlink(missing_ok=True)
+            location = key
+
         return {
-            "duckdbPath": str(out),
+            "duckdbPath": location,
             "filings": stats.get("filings"),
             "replaced": stats.get("replaced"),
             "collected": collected,

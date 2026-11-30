@@ -18,8 +18,8 @@ class Settings(BaseSettings):
     # TODO(#86 후속): 실제 자료 준비 파이프라인(Docling·임베딩 모델 동시 로드)이 붙으면 메모리 기준으로 기본값을 다시 정한다
     max_concurrent_jobs: int = Field(default=2, ge=1)
 
-    # fake: 모든 작업 종류에 가짜 구현(데이터 적재는 가짜로도 하지 않고 실패). real: 등록된 작업만 받고 나머지는 501
-    # (ai 등록 함수 pipeline_entrypoint가 붙인 작업 + datasync_data_dir가 있으면 데이터 적재)
+    # fake: 모든 작업 종류에 가짜 구현. real: ai 등록 함수(pipeline_entrypoint)가 붙인 작업만 받고 나머지는 501.
+    # 데이터 적재는 두 모드 모두 datasync_data_dir가 있으면 실제로 돈다(없으면 fake는 실패, real은 501)
     pipeline_mode: Literal["fake", "real"] = "fake"
     # real 모드에서 불러올 ai 담당 등록 함수. "모듈경로:함수명" (예: "ai.pipelines:register").
     # 함수는 register(registry: PipelineRegistry) -> None 모양이다
@@ -33,7 +33,8 @@ class Settings(BaseSettings):
     file_storage_dir: str | None = None
 
     # 재무 데이터 적재(#135) 작업 폴더. 원본은 <dir>/raw, DuckDB 판 파일은 <dir>/duckdb/finance-<실행번호>.duckdb.
-    # real 모드에서 값이 있을 때만 데이터 적재를 받는다. DART API 키는 수집기가 OPENDART_API_KEY로 직접 읽는다
+    # 값이 있으면 PIPELINE_MODE와 상관없이 실제로 적재한다(#215). S3_BUCKET이 있으면 새 판을 S3 duckdb/에 올리고
+    # 파드 안 판 파일은 지운다. DART API 키는 수집기가 OPENDART_API_KEY로 직접 읽는다
     datasync_data_dir: str | None = None
 
     # 실제 파이프라인이 붙기 전까지 쓰는 가짜 구현의 동작
