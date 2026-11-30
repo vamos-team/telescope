@@ -552,6 +552,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 메시지 브로커: 지금은 canvas 서버 안 메모리 브로커(simple broker). 배포 매니페스트 [`infra/k8s/canvas.yaml`](../../infra/k8s/canvas.yaml)은 `replicas: 1`이며, `infra/k8s/`에 HPA(HorizontalPodAutoscaler)가 없어 접속자 수에 따른 자동 확장은 구성돼 있지 않다. 파드 수 변경은 인프라 담당자가 `replicas`를 수정해 배포하는 수동 작업이다.
 - **다중 파드 전달은 Kafka로 중계한다 (결정: #226).** #201의 Kafka 인프라를 사용하고 #213의 공통 연동 기반 위에 구현한다. Kafka는 canvas 파드 사이 메시지를 중계하고, 화면과의 WebSocket·STOMP 규약(5.5, 5.6)은 유지한다. 선택 이유와 후속 범위는 [`canvas.md` 11장](canvas.md#11-다중-파드-실시간-전달은-kafka로-중계-226)에 기록한다.
 - **현재 canvas의 Kafka 연동은 미구현이다.** Kafka 인프라가 있어도 다른 파드의 구독자에게 메시지가 전달되지는 않는다. 파드 수를 2개 이상으로 늘리기 전에 변경·커서·접속자·권한 회수 전달과 구독·접속자 상태 동기화를 구현하고 검증해야 한다. Kafka 선택은 자동 확장 설정을 포함하지 않는다.
+- **`replicas: 1`이어도 롤링 배포 중에는 두 파드가 함께 실행될 수 있다.** `canvas.yaml`에 `strategy`가 없어 Kubernetes 기본 `RollingUpdate`와 `maxSurge: 25%`가 적용된다(파드 1개에서는 추가 1개로 올림, [공식 문서](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy)). 새 파드가 준비되어 연결을 받기 시작한 뒤 기존 파드와 그 WebSocket 연결이 종료될 때까지 구독자가 두 파드에 나뉠 수 있다. 이 구간에는 한 파드에서 발생한 변경·커서·접속자·권한 회수 알림이 다른 파드의 구독자에게 전달되지 않을 수 있다. 전달 누락을 피하기 위한 배포 전략 변경은 인프라 정책 결정으로, 이번 문서 PR 범위 밖이다.
 - 배포(롤링 업데이트)·재시작 때 연결이 끊긴다. 화면이 다시 연결하고 캔버스를 다시 조회하므로 상태는 잃지 않는다. 커서·접속자는 다시 연결되면 새로 채워진다.
 - Ingress 설정(infra)은 바꾸지 않는다. 하트비트(10초)가 nginx 기본 타임아웃(60초)보다 짧기 때문이다. 하트비트를 늘리려면 Ingress 타임아웃도 같이 늘려야 한다.
 
