@@ -37,4 +37,18 @@ class InternalCanvasApiTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("C002"));
     }
+
+    @Test
+    void 캔버스_상태_조회도_내부_키가_없으면_401() throws Exception {
+        mvc.perform(get("/internal/v1/canvases/1/snapshot").param("userId", "1"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("A002"));
+    }
+
+    @Test
+    void 없는_캔버스의_상태_조회는_404_C002() throws Exception {
+        mvc.perform(get("/internal/v1/canvases/987654321/snapshot").param("userId", "1").header(InternalApiKeyFilter.HEADER, KEY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("C002"));
+    }
 }
