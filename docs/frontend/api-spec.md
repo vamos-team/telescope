@@ -176,7 +176,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 - 화면 메타(`CanvasMeta`)로 바꿀 때(`metaOfServer`): `updatedAt` → `updated`, `cardCount` → `count`, `owner`·`updatedBy`는 이름, `dept`는 소유자 부서, `myRole`은 그대로 둬서 `roleOf`가 이 값을 쓴다.
 - 이름 검색은 화면이 목록에서 거른다(서버 `q` 없음).
-- 홈 미리보기: 목록에 카드 위치가 없어 서버 모드는 그림 대신 "카드 {n}장"을 보여 준다. 데모는 저장본의 카드 위치로 그린다(`thumb`).
+- 홈 미리보기: 로컬 모드는 저장본의 카드·연결 배치로 축소 캔버스를 그린다(`previewOf`). 서버 모드는 목록 응답에 카드 위치가 없어 캔버스를 열거나 수정할 때 캐시를 갱신하고, 홈 진입 시 카드가 있는 페이지 중 캐시가 없거나 수정 시각(`updatedAt`)이 바뀐 항목만 `GET /canvases/{id}`를 백그라운드 조회해 축소 캔버스를 그린다(`loadHomePreviews`). 조회 실패 시에는 "카드 {n}장", 빈 캔버스는 "빈 페이지"를 보여 준다.
 - 데모 메타는 `myRole` 대신 `ownerId`와 초대 명단 `share`로 권한을 계산한다. `quarter`가 없는 예전 저장분은 `2026년 1분기`로 읽는다.
 
 ### 3.2 `POST /api/v1/canvases`
