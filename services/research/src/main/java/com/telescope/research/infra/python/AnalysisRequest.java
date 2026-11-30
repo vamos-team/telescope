@@ -1,32 +1,52 @@
 package com.telescope.research.infra.python;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 /**
- * ai 서비스에 분석(근거 점검) 실행을 요청하는 계약.
+ * ai 서비스에 분석(근거 점검) 실행을 요청하는 계약(ai-contract 2.14 {@code ANALYSIS}).
  *
- * <p>TODO(가칭): {@code analysis}, {@code profile} 패키지가 아직 없어서
- * {@code analysisRunId}, {@code profileSnapshotJson}은 자리만 잡아둔 형태다.
- * profile 패키지가 생기면 {@code profileSnapshotJson}(문자열)을 실제 스냅샷 타입으로 바꾼다.
+ * <p>{@code asOfDate}, {@code allowedDocuments}는 루트 AGENTS.md의 "허용 문서 범위와 기준 시점은 서버가 강제한다"
+ * 원칙에 따라 research가 정해 넘긴다. job-shell이 {@code JobContext}로 고정해 파이프라인이 바꾸지 못한다.
  *
- * <p>{@code allowedDocumentVersionIds}, {@code asOfDate}는 AGENTS.md의
- * "허용 문서 범위와 기준 시점은 서버가 강제한다" 원칙에 따라 서버(backend)가 결정해서
- * 넘기는 값이다. ai 서비스가 임의로 넓히거나 무시할 수 없다.
- *
- * @param analysisRunId 분석 실행 식별자
- * @param allowedDocumentVersionIds 이 분석에서 근거로 허용되는 문서 버전 식별자 목록 (서버가 확정한 스냅샷)
- * @param asOfDate 기준 시점. 이 시점 이후 발행된 자료는 근거로 쓸 수 없다
- * @param profileSnapshotJson 분석 실행 시점의 프로필(추출 항목, 검토 기준 등) 스냅샷. profile 패키지 확정 전까지 JSON 문자열로 전달
+ * @param analysisRunId    분석 실행 번호. 멱등 키(C8)
+ * @param asOfDate         기준 시점. 캔버스 분기의 마지막 날(C2)
+ * @param userInput        이번 실행에만 쓰는 검토 기준. 없으면 {@code null}(C3)
+ * @param dataVersion      활성 재무 데이터 판. 없으면 {@code null}(C4)
+ * @param allowedDocuments 근거로 허용된 문서. 0개 허용(C5)
+ * @param canvas           분석할 캔버스 상태
  */
 public record AnalysisRequest(
         @NotBlank String analysisRunId,
-        @NotEmpty List<String> allowedDocumentVersionIds,
         @NotNull LocalDate asOfDate,
-        String profileSnapshotJson
+        String userInput,
+        @Valid DataVersionRef dataVersion,
+        @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
+        @NotNull @Valid CanvasSnapshot canvas
 ) {
+
+    /**
+     * 분석할 때의 캔버스 상태. 캔버스 열기 응답의 카드·연결을 그대로 싣는다.
+     *
+     * @param canvasId 캔버스 식별자
+     * @param lastSeq  이 상태의 마지막 편집 순번. 어느 상태를 분석했는지 남긴다
+     * @param quarter  캔버스 분기(예: "2026년 1분기")
+     * @param cards    카드 목록(모양은 canvas 서비스가 정함)
+     * @param links    연결 목록(모양은 canvas 서비스가 정함)
+     */
+    public record CanvasSnapshot(
+            @NotNull @Positive Long canvasId,
+            @NotNull @PositiveOrZero Long lastSeq,
+            @NotBlank String quarter,
+            @NotNull List<Map<String, Object>> cards,
+            @NotNull List<Map<String, Object>> links
+    ) {
+    }
 }
