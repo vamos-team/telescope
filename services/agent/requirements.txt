@@ -1,0 +1,10 @@
+# Python 3.12 이상. 예측모델(prediction/) 추론용. 버전은 services/ingestion-worker와 맞춘다
+torch==2.15.0
+numpy==2.5.4
+sentence-transformers==6.3.0
+transformers==5.23.0
+huggingface_hub==2.5.0   # 체크포인트를 revision 고정으로 받는다
+pydantic==2.14.4
+
+# 테스트
+pytest==9.2.0
