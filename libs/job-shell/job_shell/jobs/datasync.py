@@ -144,8 +144,12 @@ def make_data_sync_pipeline(
                 # 판은 다 올라간 뒤에만 쓴다. 실패하면 작업이 실패하고 이전 판이 계속 쓰인다. 로컬 파일은 남겨 원인을 볼 수 있게 한다
                 logger.exception("DuckDB 판 업로드 실패: job_id=%s", ctx.job_id)
                 raise PipelineError(UPLOAD_FAILED_MESSAGE) from e
-            out.unlink(missing_ok=True)
             location = key
+            # 판은 이미 S3에 있으니 파드 안 파일을 못 지워도 작업은 성공이다. 지우지 못한 파일은 로그로 남긴다(다음 적재에 영향 없음)
+            try:
+                out.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("올린 DuckDB 판의 로컬 파일을 지우지 못함: job_id=%s, file=%s", ctx.job_id, out.name, exc_info=True)
 
         return {
             "duckdbPath": location,
