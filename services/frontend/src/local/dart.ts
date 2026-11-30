@@ -3,8 +3,12 @@
 // 실제 서비스: GET /api/v1/dashboard 응답으로 이 파일을 바꾼다. 없는 값은 NaN (차트 빈 칸, 표 "—")
 import FIN from "./financials.json";
 
+// derived: 공시 행을 그대로 읽지 않고 계산한 값(4분기 손익 = 연간 − 3분기 누적). 입력이 사업보고서·3분기보고서 두 공시에 있어
+// tableId 하나로 가리킬 수 없다 → tableId는 null이고 두 원본은 inputs[]에 있다 (api-spec 4.4 계산한 값의 원본)
+export interface DerivedInput { role: "annual" | "ytd_q3"; tableId: string; conceptId: string; period: string; value: number }
+export interface Derived { op: "subtract"; expr: string; inputs: DerivedInput[] }
 export interface MetricValue { metric: string; company: string; basis: string; period: string; value: number; unit: string;
-  conceptId: string; tableId: string | null; member?: string }
+  conceptId: string; tableId: string | null; member?: string; derived?: Derived }
 export const DATASET = FIN.dataset;
 const VALUES = FIN.values as MetricValue[];
 /** 지표 하나를 기간 순서대로 억원(정수, 공시 원 단위에서 반올림)으로. 없는 칸은 NaN */
@@ -24,6 +28,8 @@ export const CONS = { ...C, opex: sub(C.rev, C.op), mob: YEARS.map(() => NaN) } 
 // SKT 별도(SKT 단독)
 export const SEP = of("SKT", ["rev", "op", "L", "E", "capex"], "separate") as Record<string, number[]>;
 // CapEx = 현금흐름표 유형자산 취득. SKT는 연결(자회사 포함) = 단독 + 자회사 등 (api-spec 9장: 정의 미정)
+// KT 값의 개념 이름에는 IntangibleAsset이 들어 있지만 이름표는 `유형자산 및 투자부동산의 취득`이다(KT가 요소 이름을 잘못 지음).
+// 무형자산 취득은 별도 행이고 여기에 넣지 않는다 — 개념 이름만 보고 고치지 말 것 (api-spec 4.4 주의)
 export const CAPEX = { skt: SEP.capex, sub: sub(CONS.capex, SEP.capex), kt: series("capex", "KT", YEARS), lgu: series("capex", "LGU+", YEARS) };
 // 동종사(각 사 자회사 포함)
 export const PEER = { KT: of("KT", ["rev", "op", "L", "E"]), "LGU+": of("LGU+", ["rev", "op", "L", "E"]) } as Record<"KT" | "LGU+", { rev: number[]; op: number[]; L: number[]; E: number[] }>;

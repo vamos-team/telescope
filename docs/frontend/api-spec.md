@@ -226,7 +226,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | `kind` | 필드 | 설명 |
 |---|---|---|
-| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null` |
+| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort`, `rowKeys`, `datasetVersion` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null`. `rowKeys`는 `rows` 순서의 행 식별자(`conceptId`, 차원 행은 `conceptId|멤버`), `datasetVersion`은 그 행 번호를 딴 적재 판이다 — 적재 판이 바뀌어 행 순서가 달라졌을 때 `r`을 다시 맞추는 데 쓴다(4.2 행 위치 안정성). 예전 저장본에는 둘이 없다 |
 | `compare` | `sources` | 비교 카드(표 생성). 원본 표 카드 ID 목록 |
 | `chart` | `sources`, `compareId?` | 시각화 카드(시각화 생성). 서버에는 `create_compare`(`view: chart`)로 등록해 같은 비교 계산을 씀. `compareId`는 비교 카드에서 만들었을 때 |
 | `doc` | `docId` | IR·AR·뉴스·사내 자료 카드 |
@@ -383,6 +383,18 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 `tableId`는 `{rceptNo}:{roleCode}`(예: `20260515000123:D210000`)다. 같은 접수번호를 다시 적재해도 바뀌지 않아야 한다. 카드는 원본 대신 이 값과 고른 행·열, 수정값만 저장하고 다시 조회한다(3.5).
 
+**행 위치 안정성.** 카드의 고른 행(`rows`)과 수정값(`edits`의 `"r,c"` 키)은 행 번호 `r`로 저장하고 조작 이벤트(`add_rows` · `remove_row` · `edit_cell`, 3.6)도 `r`로 보낸다. 그래서 `tableId`만 안정적이면 부족하다: **행 번호도 같아야** 복원한 카드가 같은 계정을 가리킨다. 행 순서가 밀리면 수정값이 다른 계정에 붙는다. 계약은 다음과 같다.
+
+- 서버는 같은 `tableId`를 다시 적재할 때 행 순서를 유지한다. 행은 같은 원본 XBRL의 presentation 트리에서 `display_order`로 뽑으므로, 적재기(`loader_version`)를 바꾸지 않으면 같은 순서가 나온다.
+- 적재기를 바꿔 순서를 유지할 수 없으면 `dataset.version`(= `filing.loader_version`)을 올린다. 화면은 카드에 저장한 `datasetVersion`과 응답의 `dataset.version`을 비교해 복원 방법을 고른다.
+
+| 저장된 `datasetVersion` | 복원 |
+|---|---|
+| 응답과 같음 | `rows` · `edits`의 `r`을 그대로 쓴다 |
+| 응답과 다름 · 없음(예전 저장본) | 저장해 둔 행 식별자 `rowKeys`(3.5)로 행을 다시 찾아 `r`을 옮기고, `edits` 키도 새 `r`로 바꿔 쓴다 |
+
+행 식별자는 행의 `conceptId`이고, 차원이 있는 행은 `conceptId|멤버`다. 옮길 행을 찾지 못하면 그 행과 수정값을 **버리지 않는다**: 카드에 "행 {n}개를 찾지 못했습니다" · "수정한 값 {n}개를 옮기지 못했습니다"를 표시하고, 사용자가 지우거나 다시 고를 때까지 저장된 값을 남긴다(8장). `rowKeys`가 없는 예전 저장본은 행을 옮기지 못하므로 같은 안내만 보인다.
+
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
 | `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(재무제표 본문은 `null`) | string |
@@ -424,7 +436,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `colPeriods` | `context.period_type`, `start_date`, `end_date` |
 | `stdConceptId` | `ifrs-full_*` · `dart_*`는 그대로, 회사 확장 개념은 `concept_match`(`relation='same'`)의 `match_concept` |
 | `dataset` | `filing.loader_version`, `loaded_at` |
-| `supersededBy` | `filing.replaces` |
+| `supersededBy` | 정정 전 접수번호를 `replaces`에 담은 정정본 공시를 찾아 `{그 공시의 rcept_no}:{같은 roleCode}`, 없으면 `null` (아래) |
+
+**`supersededBy`는 역방향으로 찾는다.** `filing.replaces`는 **정정본** 행에 있고 그 정정본이 **교체한 이전** 접수번호 목록이다(적재기 `services/ingestion-worker/loaders/xbrl.py`: 같은 회사 · 보고서 종류 · 기간 말의 zip이 여럿이면 접수번호가 가장 늦은 것만 적재하고 앞 접수번호를 `replaces`에 남긴다). 정정 전 공시는 `filing`에 **적재되지 않는다**. 그래서 정정 전 표의 `supersededBy`를 `filing.replaces`에서 그대로 읽으면 정정본 `tableId`가 나오지 않는다. 정정 전 `rcept_no`를 `replaces`에 담은 공시를 찾아야 한다(`WHERE list_contains(replaces, {정정 전 rcept_no})`). 찾은 정정본에 같은 `roleCode`의 role이 있으면 `{정정본 rcept_no}:{roleCode}`가 `supersededBy`이고, 그 role이 없거나 정정본이 없으면 `null`이다. 정정 전 `tableId`는 적재본에 없으므로 이 조회는 404 · 410(위 표)을 돌려줄 때 함께 한다.
 
 ### 4.3 `GET /api/v1/insights`
 
@@ -460,17 +474,32 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
-| `values[]` | `{ metric, company, basis, period, value, unit, conceptId, tableId, member? }` | object[] |
+| `values[]` | `{ metric, company, basis, period, value, unit, conceptId, tableId, member?, derived? }` | object[] |
 | `missing[]` | `{ metric, company, basis, period, reason }`. 값이 없는 칸과 이유(`not_loaded` 적재 없음 · `no_concept` 대응 개념 없음 · `not_in_xbrl` XBRL에 없는 지표) | object[] |
 | `dataset` | `{ version, loadedAt }`. 값을 읽은 적재 판 | object |
 
 값 필드:
 - `basis`: `consolidated`(연결) / `separate`(별도)
-- `period`: 연간 `2025`, 분기 `2025Q1`. 분기 손익은 그 분기 3개월 값이고, 4분기는 서버가 `연간 − 3분기 누적`으로 계산한다
+- `period`: 연간 `2025`, 분기 `2025Q1`. 분기 손익은 그 분기 3개월 값이고, 4분기는 서버가 `연간 − 3분기 누적`으로 계산한다(`derived`)
 - `value`: 원 단위 숫자(`unit: "원"`). 화면이 억원으로 환산한다
-- `conceptId`: 값을 읽은 XBRL 개념. `tableId`(4.2): 그 값이 있는 공시 표. 대시보드 숫자에서 원본 표 카드로 갈 때 쓴다
+- `conceptId`: 값을 읽은 XBRL 개념. `tableId`(4.2): 그 값이 있는 공시 표. 대시보드 숫자에서 원본 표 카드로 갈 때 쓴다. 계산한 값은 표 하나로 가리킬 수 없어 `tableId`가 `null`이고 원본이 `derived.inputs[]`에 있다
 - `member`: 차원 값(자산 계정)의 멤버. 자산 계정 지표에만 있음
-- 정정 공시가 있으면 정정본 값을 쓴다(`filing.replaces`)
+- `derived`: 공시에서 그대로 읽지 않고 **계산한** 값에만 있다. `{ op, expr, inputs[] }`
+- 정정 공시가 있으면 정정본 값을 쓴다. 적재본에는 정정본만 들어 있고, 그 행의 `replaces`가 교체한 이전 접수번호를 담는다(4.2 `supersededBy`)
+
+**계산한 값의 원본(`derived`).** 4분기 손익은 공시에 행이 없고 `연간 − 3분기 누적`으로 만든다. 입력이 **서로 다른 두 공시**(사업보고서와 3분기보고서)에 있어 `tableId` 하나로는 둘을 가리킬 수 없다. 그래서 계산값은 `tableId`를 `null`로 두고 `derived`로 두 원본과 계산 관계를 함께 돌려준다.
+
+| `derived` | 설명 | 타입 |
+|---|---|---|
+| `op` | 계산 방법. 4분기 손익은 `subtract` | string |
+| `expr` | 화면에 보여 줄 식 (`연간 17,099,213백만원 − 3분기 누적 12,770,541백만원`) | string |
+| `inputs[]` | `{ role, tableId, conceptId, period, value }`. `role`은 `annual`(연간 · 사업보고서) · `ytd_q3`(3분기 누적 · 3분기보고서). `value`는 원 단위 | object[] |
+
+화면은 계산값 칸에서 원본으로 갈 때 `inputs[]`의 표 **둘 다** 표 카드로 열고, 칸의 안내에 `expr`을 함께 보여 준다. 그래서 `17,099,213 − 12,770,541 = 4,328,672`(백만원, SKT 2025년 4분기 매출)을 양쪽 원본에서 확인할 수 있다. 두 입력의 `roleCode`가 다를 수 있다: LGU+는 2024년 3분기보고서에서 손익을 `D310000`(포괄손익계산서)에, 사업보고서에서는 `D320000`(손익계산서)에 공시했다. 그래서 `tableId`는 입력마다 따로 둔다.
+
+재무상태표 지표(`A` · `L` · `E` · `cash` · `ppe` · `asset` 등)의 4분기 값은 그 시점 잔액이라 계산하지 않고 공시 행을 그대로 읽으므로 `derived`가 없고 `tableId`가 있다.
+
+화면 구현 상태: 데모 고정 파일(`financials.json`)에는 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 숫자에서 원본 표로 가는 길은 아직 화면에 없고, 들어올 때 이 필드를 쓴다.
 
 | 지표 ID | 이름 | XBRL 개념 (앞에서부터 있는 것) | 기준 |
 |---|---|---|---|
@@ -484,10 +513,12 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `ppe` · `intg` | 유형자산 · 무형자산 | `ifrs-full_PropertyPlantAndEquipment` · `IntangibleAssetsOtherThanGoodwill` | 연결 |
 | `cfo` · `cfi` · `cff` | 영업 · 투자 · 재무활동 현금흐름 | `ifrs-full_CashFlowsFromUsedIn{Operating,Investing,Financing}Activities` | 연결 |
 | `ppeDep` | 유형자산 감가상각비 | `ifrs-full_DepreciationPropertyPlantAndEquipment` | 연결 |
-| `capex` | CapEx(유형자산 취득, 현금흐름표) | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`. KT 연결은 회사 확장 개념 `유형자산 및 투자부동산의 취득` | 연결 · SKT 별도 |
+| `capex` | CapEx(유형자산 취득, 현금흐름표) | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`. KT 연결은 회사 확장 개념 `entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities`(이름표 `유형자산 및 투자부동산의 취득`, 아래 주의) | 연결 · SKT 별도 |
 | `asset` | 유형 · 무형자산 계정별 장부금액(분기) | `ifrs-full_PropertyPlantAndEquipment`(`ClassesOfPropertyPlantAndEquipmentAxis`) · `IntangibleAssetsOtherThanGoodwill`(무형자산 종류 축), 멤버별 | SKT 별도 |
 | `mob` | 이동전화수익 | 수익 분해 차원 값이라 이번 범위에서 뺌 → `missing`(`not_in_xbrl`) | — |
 | `dps` · `payout` | 주당 배당금 · 배당성향 | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). 화면은 배당 공시에서 옮긴 값을 출처와 함께 따로 표시 | — |
+
+**주의 — KT `capex` 개념 이름은 내용과 다르다.** KT의 회사 확장 개념 이름에는 `IntangibleAsset`이 들어 있지만 **무형자산 취득이 아니다.** KT가 요소 이름을 잘못 지었고(처분 행 `DisposalOfIntangibleAssetAndInvestmentPropertyy`도 같음), 실제 이름표(`label`·`fact_annotation.concept_label`, DART가 그리는 값)는 `유형자산 및 투자부동산의 취득`이다. 무형자산 취득은 `ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities`(`투자활동으로 분류된 무형자산의 취득`)로 **따로 있고 `capex`에 넣지 않는다.** 2025년 적재본으로 확인: 유형자산 및 투자부동산의 취득 3,596,545백만원 · 무형자산의 취득 444,214백만원이 서로 다른 행이고, 투자활동 현금흐름 소계 −4,518,311백만원이 두 행을 각각 한 번씩 더해 맞는다(2023 · 2024도 같다). 그래서 SKT · LGU+의 유형자산 취득과 비교해도 기준이 어긋나지 않는다. 남은 차이는 KT가 투자부동산을 같은 행에 묶어 공시해 떼어낼 수 없다는 점뿐이며, 9장에 정의 미정으로 남겨 두었다. 개념 이름만 보고 이 값을 무형자산으로 바꾸거나 `missing`으로 두면 안 된다.
 
 화면 표시: 값이 없는 칸은 차트에서 비우고 표에서 "—"로 그린다. 패널(대시보드 카드) 바닥에 "값 {n}개 없음"을 표시한다. 자료 출처는 패널마다 `DART XBRL`이고, XBRL로 만들 수 없는 패널(배당)은 실제 출처를 적는다.
 
@@ -557,7 +588,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 6.1 `GET /api/v1/canvases/{id}/compares/{cardId}`
 
-비교 카드와 그 시각화 카드가 쓴다. 개념 사전과 사용자가 확정한 대응(`confirm_mapping`)으로 3사 계정을 맞춘다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → 개념 사전 → 같은 계정 이름이다. 비교표 · 차트에는 같은 `stdConceptId`이거나 사용자가 확정한 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
+비교 카드와 그 시각화 카드가 쓴다. 개념 사전과 사용자가 확정한 대응(`confirm_mapping`)으로 3사 계정을 맞춘다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → 개념 사전 → 같은 계정 이름이다. **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 같은 `stdConceptId`이거나 사용자가 확정한 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
@@ -567,7 +598,9 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `warnings[]` | 연결/별도·단위·기간 차이 안내. 화면은 카드에 목록으로 띄우지 않고 부제 한 줄과 분석 지적(7.2)에만 씀 | string[] |
 | `rejected[]` | 사용자가 거부한 개념 이름 | string[] |
 
-공통 계정이 하나도 없으면(맞춘 줄 0개) 비교를 고집하지 않고, 고른 표의 행을 모두 `lines`에 `why: "표 그대로"`로 넣는다(거부한 대응 행만 `unmatched`에 남음). 화면은 비교 카드 제목을 `표 모음`, 시각화 카드 제목을 `계정별 값`으로 바꾸고 대응 칸을 숨긴다. 거부한 대응 행이 남아 있으면 `되돌리기`를 위해 대응 칸을 보인다.
+**예외 — 표 모음.** 공통 계정이 하나도 없으면(맞춘 줄 0개) 비교를 고집하지 않고, 고른 표의 행을 모두 `lines`에 `why: "표 그대로"`로 넣는다(거부한 대응 행만 `unmatched`에 남음). 화면은 비교 카드 제목을 `표 모음`, 시각화 카드 제목을 `계정별 값`으로 바꾸고 대응 칸을 숨긴다. 거부한 대응 행이 남아 있으면 `되돌리기`를 위해 대응 칸을 보인다.
+
+이때 `lines`에 들어가는 줄은 위 제한(같은 `stdConceptId` 또는 사용자 확정)을 거치지 않지만, 회사를 가로질러 맞춘 줄이 아니다: 줄마다 `values`가 **한 회사 칸에만** 차 있다(두 회사 이상에서 같은 계정 이름이 맞았다면 맞춘 줄이 생겨 이 예외로 오지 않는다). 그래서 표 모음과 `계정별 값` 차트는 회사별 값을 나란히 보여 줄 뿐 서로 다른 계정을 한 줄로 비교하지 않는다. 비교로 읽히는 줄(한 줄에 두 회사 이상 값)은 이 예외에서도 제한을 지킨다.
 
 조회가 실패하면 비교 카드는 이전 결과를 유지한다(처음 조회 전에는 카드를 그리지 않음). 시각화 카드는 받기 전 "비교 결과를 불러오는 중…", 실패하면 "비교 결과를 불러오지 못했습니다."를 보인다.
 
@@ -692,6 +725,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 표 카드 데이터 없음 (행 0개) | 카드 안에 "표에 값이 없습니다." |
 | 표 카드 일부 값 누락 (`values`에 `null`) | 빈 칸은 "—", 카드 머리에 "값 {n}개 없음" |
 | 표 카드 원본 없음 (4.2의 404 · 410) | 카드 안에 "원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 `tableId`. 카드는 지우지 않음 |
+| 적재 판이 바뀌어 고른 행을 못 찾음 (4.2 행 위치 안정성) | 찾은 행만 그리고 카드 머리에 "행 {n}개를 찾지 못했습니다". 저장된 행은 지우지 않음 |
+| 적재 판이 바뀌어 수정값을 옮기지 못함 | 옮긴 수정값만 반영하고 카드 머리에 "수정한 값 {n}개를 옮기지 못했습니다". 옮기지 못한 값은 사용자가 지울 때까지 남김 |
 | 대시보드 카드 값 일부 없음 (4.4 `missing`) | 차트는 그 칸을 비우고 표는 "—", 카드 바닥에 "값 {n}개 없음" |
 | 대시보드 카드 패널 없음 (저장한 `panel` ID가 없어짐) | 카드 안에 "패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 패널 ID. 카드는 지우지 않음 |
 | 카드 태그 조회 실패 | 이전 태그를 유지 |
