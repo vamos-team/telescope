@@ -51,18 +51,30 @@ it("관리자가 아니면 403 A004를 그대로 오류로 받는다", async () 
   expect(authErrorMessage(err)).toBe("권한이 없습니다.");
 });
 
-it("서버 로그인 사용자의 역할을 담고, 회원 관리를 열면 홈 오른쪽이 회원 관리로 바뀐다", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => ok({ accessToken: "jwt-admin", tokenType: "Bearer", expiresIn: 3600,
-    user: { id: 1, employeeNo: "A1", name: "관리자", dept: null, job: null, role: "ADMIN", status: "APPROVED" } })));
+it("서버 로그인 사용자의 역할을 담고, 관리자는 승인 대기 인원을 세며 로그아웃하면 비운다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("/users/members?status=PENDING")
+    ? ok([member, { ...member, id: 10 }])
+    : ok({ accessToken: "jwt-admin", tokenType: "Bearer", expiresIn: 3600,
+        user: { id: 1, employeeNo: "A1", name: "관리자", dept: null, job: null, role: "ADMIN", status: "APPROVED" } })));
   const cv = useCanvas();
 
   await cv.signIn("A1", "password-1");
   expect(cv.user?.role).toBe("ADMIN");
-  expect(cv.homePage).toBe("pages");
+  await cv.loadPendingCount();
+  expect(cv.pendingMembers).toBe(2);
 
-  await cv.openMembers();
-  expect(cv.homePage).toBe("members");
-
+  cv.homePage = "members";
   await cv.logout();
   expect(cv.homePage).toBe("pages");  // 다음 사람이 로그인하면 페이지 목록부터
+  expect(cv.pendingMembers).toBeNull();
+});
+
+it("승인 대기 인원을 세지 못하면(관리자 아님 등) 숫자를 비운다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => fail(403, "A004", "권한이 없습니다.")));
+  const cv = useCanvas();
+  cv.pendingMembers = 3;
+
+  await cv.loadPendingCount();
+
+  expect(cv.pendingMembers).toBeNull();
 });

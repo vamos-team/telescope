@@ -2,8 +2,7 @@
 // 캔버스 왼쪽 사이드바: 근거 데이터(캔버스에 올라간 자료) / 메모(카드 메모 · 메모 카드 · 선 메모). 헤더 아래 플로팅 버튼으로 열고 닫음
 import { ref, computed } from "vue";
 import { api, docTitle, KIND_LABEL } from "../api";
-import { useCanvas } from "../stores/canvas";
-import ProfileMenu from "./ProfileMenu.vue";
+import { useCanvas, memberOf } from "../stores/canvas";
 
 const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: [] }>();
 const cv = useCanvas();
@@ -13,6 +12,7 @@ function fold(g: string) { const s = new Set(folded.value); s.has(g) ? s.delete(
 // 데이터 성격(src): dart 공시 / ir·ar / news / internal / viz(비교·시각화·대시보드). 색은 style.css의 data-src
 const SRC_GROUP: Record<string, string> = { ir: "IR·AR", ar: "IR·AR", news: "뉴스", internal: "사내 자료" };
 const cardTitle = cv.cardTitle;
+const myJob = computed(() => cv.user?.job ?? memberOf(cv.user!.name)?.job);  // 내 직무: 서버 로그인은 응답 값, local은 목업 구성원
 const groups = computed(() => {
   const g: Record<string, { id: string; title: string; sub: string; co?: string; src: string }[]> = { "공시 표": [], "IR·AR": [], "뉴스": [], "사내 자료": [], "비교·시각화": [] };
   for (const c of cv.cards) {
@@ -60,6 +60,8 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
       </div>
     </section>
 
-    <ProfileMenu />
+    <div class="who"><span class="av" data-me="true">{{ cv.user!.name[0] }}</span>
+      <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small><small v-if="myJob">{{ myJob }}</small></div>
+      <button class="lo" @click="cv.logout()">로그아웃</button></div>
   </aside>
 </template>

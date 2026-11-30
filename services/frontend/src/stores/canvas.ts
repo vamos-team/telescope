@@ -11,7 +11,7 @@ import { applyRemote } from "../sync/apply";
 import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
 import { canvasErrorMessage, createCanvas, deleteCanvas, fetchMe, getActivities, getDocument, getShares, listCanvases, login as serverLogin, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
-  type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
+  fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
 import { fromSnapshot, replayEvents } from "../sync/snapshot";
 
@@ -63,7 +63,7 @@ export const ALL_MEMBERS = [
   { id: 9, employeeNo: "4001", name: "서기획", dept: "프로덕트브랜드본부", job: "재무기획" }, { id: 10, employeeNo: "4002", name: "강상품", dept: "프로덕트브랜드본부", job: "상품" }];
 /** 로그인한 사용자. local 목업과 서버 로그인이 같은 모양이다. job은 홈·왼쪽 패널 표시용 */
 export interface CanvasUser { id: number; employeeNo: string; name: string; dept: string; job?: string;
-  /** 서비스 역할(server 모드만). `ADMIN`이면 내 프로필 메뉴에 회원 관리가 보인다(#230) */
+  /** 서비스 역할(server 모드만). `ADMIN`이면 홈 왼쪽 메뉴에 회원 관리가 보인다(#230) */
   role?: "ADMIN" | "USER" }
 /** 사람 찾기 결과·편집할 사람. local은 목업 구성원, server는 GET /users?q= 결과 */
 export interface Person { id: number; employeeNo: string; name: string; dept: string; job: string }
@@ -176,6 +176,7 @@ export const useCanvas = defineStore("canvas", {
     canvasId: "", canvasName: "",
     creating: false,  // 새 캔버스 창
     homePage: "pages" as "pages" | "members",  // 홈 오른쪽에 보일 것: 페이지 목록 또는 회원 관리(관리자, #230)
+    pendingMembers: null as number | null,  // 승인 대기 인원(관리자). 모르면 null
     log: [] as CanvasEvent[],  // 이 캔버스에서 서버로 보낸 이벤트 전체 (저장·재생용)
     saved: 0,  // 저장할 때마다 올려 목록을 다시 읽게 함
     rev: 0,  // 근거에 영향을 주는 조작마다 오름 (결과 패널의 "다시 생성" 안내 기준)
@@ -483,10 +484,9 @@ export const useCanvas = defineStore("canvas", {
         if (id && (SYNC_MODE === "server" ? /^[1-9]\d*$/.test(id) : this.canvases.some((m) => m.id === id))) return this.open(id);
       } catch { /* 무시 */ }
     },
-    /** 회원 관리 화면으로(관리자). 캔버스를 보고 있었으면 남은 조작을 저장하고 홈으로 나간다 */
-    async openMembers() {
-      if (this.canvasId) await this.goHome();
-      this.homePage = "members";
+    /** 관리자: 승인 대기 인원을 다시 센다(홈 왼쪽 메뉴 `회원 관리` 옆 숫자). 실패하면 숫자를 비운다 */
+    async loadPendingCount() {
+      try { this.pendingMembers = (await fetchMembers("PENDING")).length; } catch { this.pendingMembers = null; }
     },
     async goHome() {
       await this.flush(); this.save(); this.reset(); this.canvasId = ""; this.canvasName = "";
@@ -495,7 +495,7 @@ export const useCanvas = defineStore("canvas", {
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       await this.flush(); this.save();
-      this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages";
+      this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       if (SYNC_MODE === "server") setAccessToken(null);
       try { sessionStorage.removeItem(KEY + ":user"); sessionStorage.removeItem(KEY + ":canvas"); } catch { /* 무시 */ }
     },

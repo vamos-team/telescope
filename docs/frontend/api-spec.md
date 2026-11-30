@@ -132,11 +132,12 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 메서드 · 경로 | 화면 | 응답 |
 |---|---|---|
 | `GET /api/v1/users/members` | C01을 열 때, `새로고침` | `200`, 회원 목록(최근 가입순) |
+| `GET /api/v1/users/members?status=PENDING` | 관리자가 C00에 들어올 때(왼쪽 메뉴 `회원 관리` 옆 승인 대기 인원) | `200`, 승인 대기 회원 목록. 실패하면 숫자를 비움 |
 | `POST /api/v1/users/{id}/approve` | `승인` | `200`, 승인한 회원. 이미 승인됐으면 그대로. 없는 회원 `404` `C002` |
 
-회원 한 명: `{ id, employeeNo, name, dept, job, role, status, createdAt }`. `status`는 `PENDING`(승인 대기) / `APPROVED`, `createdAt`은 가입 시각(시간대 표기 없음, 한국 시간). 화면은 전체 목록을 한 번 받아 `승인 대기` · `전체` 탭을 화면에서 거른다(`?status=PENDING`으로 승인 대기만 받을 수도 있음).
+회원 한 명: `{ id, employeeNo, name, dept, job, role, status, createdAt }`. `status`는 `PENDING`(승인 대기) / `APPROVED`, `createdAt`은 가입 시각(시간대 표기 없음, 한국 시간). C01은 전체 목록을 한 번 받아 `승인 대기` · `전체` 탭을 화면에서 거른다.
 
-- 관리자 여부: 로그인 · `GET /users/me` 응답의 `user.role`. `ADMIN`이면 내 프로필 메뉴에 `회원 관리`가 보인다. 역할은 토큰에 담기므로 관리자로 바뀐 사람은 다시 로그인해야 보인다.
+- 관리자 여부: 로그인 · `GET /users/me` 응답의 `user.role`. `ADMIN`이면 C00 왼쪽 메뉴에 `회원 관리`가 보인다. 역할은 토큰에 담기므로 관리자로 바뀐 사람은 다시 로그인해야 보인다.
 
 | HTTP | 코드 | 상황 | 화면 문구 |
 |---|---|---|---|

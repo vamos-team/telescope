@@ -1,15 +1,19 @@
 <script setup lang="ts">
 // 회원 관리(관리자, #230): 승인 대기 회원을 따로 모아 보고 버튼으로 승인한다. 전체 회원 목록도 본다.
 // 규약은 backend api-spec 3.6. 승인 알림은 없으므로 승인한 사람에게는 따로 알려 준다
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
+import { useCanvas } from "../stores/canvas";
 import { approveMember, authErrorMessage, fetchMembers, type Member } from "../sync/http";
 import { SyncError } from "../sync/outbox";
 
+const cv = useCanvas();
 const members = ref<Member[]>([]);
 const loading = ref(true), err = ref(""), done = ref("");
 const approving = ref<number | null>(null);
 const tab = ref<"pending" | "all">("pending");
 const pending = computed(() => members.value.filter((m) => m.status === "PENDING"));
+// 왼쪽 메뉴 `회원 관리` 옆 숫자를 목록과 맞춘다(승인하면 바로 줄어듦)
+watch(pending, (p) => { if (!loading.value) cv.pendingMembers = p.length; });
 const shown = computed(() => (tab.value === "pending" ? pending.value : members.value));
 
 const ROLE = { ADMIN: "관리자", USER: "사용자" } as const;
@@ -26,6 +30,7 @@ async function load() {
   loading.value = true; err.value = "";
   try {
     members.value = await fetchMembers();
+    cv.pendingMembers = pending.value.length;
     if (!pending.value.length && tab.value === "pending") tab.value = "all";
   } catch (e) { err.value = message(e); } finally { loading.value = false; }
 }

@@ -414,15 +414,6 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .who div{display:grid;flex:1;min-width:0;line-height:1.3} .who b{font-size:13.5px;color:var(--t-strong)}
 .who b,.who small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .who small{font-size:12px;color:var(--t-cap)}
 .who .lo{flex:none;font-size:12px;color:var(--t-cap);padding:4px 6px;border-radius:6px} .who .lo:hover{background:var(--hover)}
-/* 내 프로필(#230): 관리자는 이름 영역이 버튼이 되어 위로 메뉴(회원 관리)가 뜬다 */
-.who{position:relative}
-.who .me{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0;background:none;text-align:left;border-radius:var(--r-sm)}
-.who button.me{margin:-4px -6px;padding:4px 6px;cursor:pointer} .who button.me:hover{background:var(--hover)}
-.who .me>div{display:grid;flex:1;min-width:0;line-height:1.3}
-.who-menu{position:absolute;left:10px;right:10px;bottom:calc(100% + 6px);z-index:30;display:grid;padding:6px;border-radius:var(--r-md);
-  background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-pop)}
-.who-menu button{height:36px;padding:0 10px;border-radius:var(--r-sm);text-align:left;font-size:13.5px;color:var(--t-strong)}
-.who-menu button:hover,.who-menu button:focus-visible{background:var(--hover)}
 .lp .lh{display:flex;align-items:center;gap:6px;padding:12px 14px 6px}
 .lp h2{margin:0;font-size:12.5px;font-weight:700;color:var(--t-strong)}
 .lp .lh button{margin-left:auto;width:24px;height:24px;border-radius:6px;font-weight:700;color:var(--t-sub)} .lp .lh button:hover{background:var(--hover)}
@@ -706,6 +697,8 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .hnav>button small{margin-left:auto;color:var(--t-cap)}
 .hnav>button:hover{background:var(--hover)}
 .hnav>button[aria-current="page"]{background:var(--primary-weak);color:var(--primary-text);font-weight:700}
+/* 회원 관리 옆 승인 대기 인원(#230): 있으면 눈에 띄게 */
+.hnav>button small.due{min-width:20px;padding:1px 6px;border-radius:999px;background:var(--yel-weak);color:var(--yel);font-weight:700;text-align:center}
 .hnav .who{margin:auto -10px 0}  /* .hnav 좌우 여백만큼 넓혀 캔버스 왼쪽 패널과 같은 폭 */
 .hmain{flex:1;min-width:0;overflow:auto;padding:24px 32px}
 .hmain header{display:flex;align-items:center;gap:10px;margin-bottom:20px}
