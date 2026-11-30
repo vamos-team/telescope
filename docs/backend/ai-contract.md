@@ -487,7 +487,10 @@ backend                                   ai
 
 #### `PREDICTION` (`POST /internal/v1/jobs/prediction`, agent)
 
-요청은 `predictionRunId`(멱등 키), `analysisRunId`, `asOfDate`, `dataVersion`, `allowedDocuments`(분석과 같은 스냅샷), `review`(분석 결과 그대로)다. 검토 결과를 실어 보내 agent가 따로 찾지 않게 한다. 결과(`result`)는 화면 명세 7.4와 같다.
+요청은 `predictionRunId`(멱등 키), `analysisRunId`, `asOfDate`, `dataVersion`, `allowedDocuments`(분석과 같은 스냅샷), `review`(research가 고른 검토 결과)다. 검토 결과를 실어 보내 agent가 따로 찾지 않게 한다. 결과(`result`)는 화면 명세 7.4와 같다.
+
+- 질문 생성은 검토가 끝나도 자동으로 시작하지 않는다. 사용자가 질문 버튼(`POST /api/v1/analyses/{id}/questions`)을 눌러야 research가 이 요청을 보낸다(`analysis.md` A9).
+- `review`는 분석 결과 그대로가 아니라 research가 고른 것이다(`analysis.md` A10, 2026-11-30 변경): `claims[]` 중 `verdict`가 "충분"이고 저장 때 근거 필터(C6·C10, C9)를 통과한 근거가 1개 이상 남은 것, 같은 필터를 통과한 `insights[].facts[]`만 담는다. 정리 글(`note`)과 전체 평가(`overall.text`)는 빼고, 고른 주장이 하나도 없으면 요청을 보내지 않는다.
 
 ```json
 {
@@ -512,6 +515,8 @@ backend                                   ai
 2. 요청에 빠진 입력이 있는지(개념 사전, 뉴스 등)
 3. retrieval 도구가 허용 문서 ID 안에서만, `dataVersion`의 판으로, **공시일이 `asOfDate` 이하인 수치만** 읽을 수 있는지(C9)
 4. 근거·가정마다 발행일(`publishedDate`)을 붙여 돌려줄 수 있는지(C9)
+5. 질문 생성이 고른 `review`(정리 글·전체 평가 없음, 충분 판정 주장만)를 받아도 되는지(2026-11-30 추가)
+6. 결과의 근거 ID에 예측모델 내부 `chunk_id`(`c_01` 등, PR #235)가 그대로 나오지 않고 C6의 근거 ID로 바뀌어 나오는지(2026-11-30 추가)
 
 #### 지금 코드에서 바뀌는 것
 
