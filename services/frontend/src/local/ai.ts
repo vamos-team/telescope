@@ -22,7 +22,7 @@ export interface Review { memos: MemoLine[]; claims: Claim[]; overall: { verdict
 export type Evaluation = ReturnType<typeof evaluate>;
 // 분석 세션: 분석하기를 누를 때마다 하나씩 쌓임. 평가는 다음 분기 자료가 들어온 뒤 붙음
 // base: 업데이트로 만든 버전이면 처음 세션의 ID (같은 세션의 버전끼리 묶음). 결과는 고치지 않고 버전으로 쌓는다
-export interface Session { id: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review; questions: Question[]; assume: Assumption[]; eval: Evaluation | null }
+export interface Session { id: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review; questions: Question[] | null; assume: Assumption[]; eval: Evaluation | null }
 
 const DEMO_QUARTER = quarterIndex("1Q26");
 const CUR = /^당분기|^제 10 기 1분기/;  // 1Q26 공시 데이터의 상대 기간 표기
@@ -227,9 +227,15 @@ export function questions(a: Analysis, ev: Evidence[]): Question[] {
     .sort((x, y) => +(y.level === "높음") - +(x.level === "높음"));
 }
 
+// 질문 컨텍스트: 근거 충분 판정을 받은 주장이 쓴 근거만 넘긴다 (근거 없는 주장으로 질문을 만들지 않음)
+export function askContext(r: Review, ev: Evidence[]): Evidence[] {
+  const ok = new Set(r.claims.filter((c) => c.verdict === "충분").flatMap((c) => c.evidence.map((e) => e.cite)));
+  return ev.filter((e) => ok.has(e.cite));
+}
+
 export const topicName = (a: Analysis, q: Question) => a.tag_names[q.tags?.[0] ?? ""] ?? q.topic;
 // 애널리스트 리포트 형식 Markdown (예상 질문)
-export function reportMd(a: Analysis, s: Session, canvas: string) {
+export function reportMd(a: Analysis, s: Session & { questions: Question[] }, canvas: string) {
   const hi = s.questions.filter((q) => q.level === "높음");
   return [`# ${a.focus} 애널리스트 질문`, "", `페이지: ${canvas} · 기준 시점 ${s.quarter} · 작성 ${s.at.slice(0, 10)}`, "",
     `**요지** 예상 질문 ${s.questions.length}개, 중요도 높음 ${hi.length}개. ${[...new Set(hi.slice(0, 3).map((q) => topicName(a, q)))].join(" · ")} 쟁점이 먼저 나올 가능성이 큼.`, "",
@@ -313,6 +319,7 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
   if (r.findings.length) L.push("", "### 캔버스에 표시한 지적", ...r.findings.map((f) => `- ${f.cardId}: ${f.text}`));
   if (r.memos.length) L.push("", "### 메모 분류", ...r.memos.map((m) => `- [${m.kind}] ${m.text} (${m.where})`));
   if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), `- AI 해석: ${i.ai}`]));
+  if (!s.questions) return L.join("\n");  // 아직 질문하기 전이면 검토까지만
   L.push("", "## 2. 질문", "");
   L.push(...(s.questions.length ? s.questions.flatMap((q, i) => [`### Q${i + 1}. ${topicName(a, q)} (중요도 ${q.level})`, "", `> ${q.q}`, "", `- 왜 묻나요: ${q.why}`,
     `- 미리 준비할 근거: ${q.cite.map((c) => `[${c}]`).join(" ") || "캔버스에 없음"}`, ""]) : ["질문을 만들 근거가 없습니다.", ""]));

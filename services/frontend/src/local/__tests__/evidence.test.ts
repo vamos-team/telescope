@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { api } from "../../api";
-import { assumptions, contextNote, questions, review } from "../ai";
+import { askContext, assumptions, contextNote, questions, review, type Claim, type Review } from "../ai";
 import { dashColumnIndices, dashEvidence, dashPeriod, panelOf, tableOf } from "../dashboard";
 import { quarterIndex } from "../period";
 import { checkUpload } from "../validate";
@@ -157,4 +157,16 @@ it("로컬에서 파일 헤더를 확인하고 비교 대상 언급으로 회사
   expect(checkUpload("삼성전자 설비.txt", "SKT와 비교").code).toBe("COMPANY_MISMATCH");
   expect(checkUpload("설비.txt", "SKT와 비교").code).toBe("COMPANY_MISMATCH");
   expect(checkUpload("설비.txt", "대상 회사: KT\nSKT와 비교").company).toBe("KT");
+});
+
+it("질문 컨텍스트는 근거 충분 주장이 쓴 근거만 남기고, 없으면 질문을 만들지 않는다", () => {
+  const ev = (cite: string, tag: string) => ({ tag, company: "KT", label: cite, value: 1, unit: "억원", period: "1Q26", cite, card_id: "c", source: "공시" as const });
+  const claim = (verdict: Claim["verdict"], cite: string): Claim => ({ id: cite, text: "", from: "", source: "공시", tags: [], verdict,
+    evidence: [{ cite, label: cite, source: "공시" }] });
+  const evs = [ev("a", "rev"), ev("b", "opm"), ev("c", "capex")];
+  const r = (...claims: Claim[]) => ({ claims } as Review);
+  expect(askContext(r(claim("충분", "a"), claim("보통", "b"), claim("부족", "c")), evs).map((e) => e.cite)).toEqual(["a"]);
+  const none = askContext(r(claim("보통", "b")), evs);
+  expect(none).toEqual([]);
+  expect(questions(api.analysis, none)).toEqual([]);
 });
