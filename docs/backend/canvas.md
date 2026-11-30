@@ -412,3 +412,43 @@ JWT(#34, #133), 캔버스(#82, #83), 화면 연동(#84, #150), 사람 이름(#14
 - **현재 상태**: [`infra/k8s/canvas.yaml`](../../infra/k8s/canvas.yaml)은 `replicas: 1`이며 `infra/k8s/`에 HPA가 없어 자동 확장은 구성돼 있지 않다. 파드 수는 인프라 담당자가 `replicas`를 수정해 배포해야 하며, canvas의 Kafka 연동은 아직 구현되지 않았다. Kafka가 배포돼 있다는 사실만으로 다중 파드 전달이나 자동 확장이 동작하지는 않는다.
 - **롤링 배포 중 제약**: `replicas: 1`이어도 기본 `RollingUpdate`로 기존 파드와 새 파드가 함께 실행될 수 있다. 새 파드가 준비되어 연결을 받기 시작한 뒤 기존 파드와 그 WebSocket 연결이 종료될 때까지, 서로 다른 파드의 구독자 사이에 변경·커서·접속자·권한 회수 알림이 전달되지 않을 수 있다(`api-spec.md` 11.5). 배포 전략 변경은 인프라 정책 결정으로 이번 문서 PR 범위 밖이다.
 - **후속 범위**: 파드 수를 2개 이상으로 늘리기 전에 변경·커서·접속자·권한 회수 메시지가 필요한 파드의 구독자에게 전달되도록 구현하고 검증한다. 토픽·키·소비 방식, 구독 기록·접속자 상태의 동기화 방식, 중복·누락·장애 처리는 후속 구현에서 정한다. Kafka 선택 기록인 이번 이슈에는 코드·인프라 설정 변경을 포함하지 않는다.
+
+## 12. 서비스 간 자동 통합 테스트 설계 (#217)
+
+**배경**: 9장(#85)은 분리 전 단일 jar로 한 손 검증이었다. #205·#211로 backend가 auth·canvas·research로 나뉜 뒤, 같은 흐름을 분리된 세 서비스로 다시 손으로 확인하고(아래 표), 이를 자동 통합 테스트로 만들기 전에 구조를 정한다.
+
+**손 검증 재확인** (2026-11-30, `docker compose --profile msa`, 로컬)
+
+| 항목 | 요청 | 결과 |
+|---|---|---|
+| 회원가입 (auth) | `POST /api/v1/auth/signup` | `201`, 토큰 발급 |
+| 중복 가입 | 같은 사번으로 재가입 | `409` |
+| 로그인 (auth) | `POST /api/v1/auth/login` | `200`, 토큰 재발급 |
+| 캔버스 생성 (canvas) | 소유자가 `POST /api/v1/canvases` | `201`. `owner.name`이 canvas→auth 내부 호출로 채워짐(#149 연동 확인) |
+| 공유 설정 (canvas) | 소유자가 `PUT /shares`로 편집자=EDIT, 보기전용=VIEW 지정 | `200` |
+| 보기 권한 — 편집 시도 | 보기전용 `POST /{id}/events` | `403 K002` "이 캔버스를 수정할 권한이 없습니다." |
+| 편집 권한 — 소유자 전용 작업 | 편집자 `PUT /shares`, `DELETE /{id}` | `403 K002` "소유자만 할 수 있습니다." |
+| 권한 없음 — 조회·목록 | 무관계자 `GET /{id}`, `GET /canvases` | `403 K001` "이 캔버스를 볼 권한이 없습니다.", 목록은 `[]` |
+| 토큰 없음·무효 토큰 | auth·canvas·research 공통 | `401 A002` "인증이 필요합니다." (세 서비스 동일 코드) |
+| 업로드 권한 확인 (research→canvas) | 소유자·편집자 `POST /documents/uploads` | `202`, `jobId` 발급(`requireEdit`) |
+| 업로드 권한 거절 | 보기전용(EDIT 아님) | `403 K002`, research가 canvas의 에러 코드를 그대로 전파 |
+| 업로드 권한 거절 | 무관계자 | `403 K001` |
+| 문서 조회 권한 (research→canvas) | 보기전용 `GET /documents/{id}` | `200`(`requireView`라 VIEW로 충분) |
+| 문서 조회 거절 | 무관계자 | `403 K001` |
+
+**이번 범위에서 제외**: 재전송 멱등키, 같은 메모 동시 수정 409, WebSocket 실시간 — HTTP 요청·응답 흐름 밖이라 1차 자동 테스트에 넣지 않는다. 포함 여부는 구현 후 다시 본다.
+
+**자동 테스트 구조 결정**
+
+| 결정 | 고른 것 | 버린 대안과 이유 |
+|---|---|---|
+| 환경 구성 | Testcontainers `ComposeContainer`로 루트 `docker-compose.yml`을 `--profile msa`로 재사용 | `GenericContainer`로 테스트 모듈이 세 서비스를 직접 조립하는 방법 — compose와 테스트 코드 두 곳에 서비스 간 연동 정보(주소·포트)가 흩어져 드리프트 위험 |
+| 코드 위치 | 새 Gradle 모듈 `services/msa-integration-test` 신설(`settings.gradle`에 추가) | Gradle 밖 bash/Python 스크립트 — 의존성은 가볍지만 기존 JUnit·IDE·Gradle 버전관리(BOM) 체계와 분리돼 서비스 테스트와 유지보수 방식이 달라짐 |
+| HTTP 호출·검증 | 기존에 쓰는 Spring `RestClient` + AssertJ, 새 의존성 추가 없음 | RestAssured 도입 — given/when/then 가독성은 좋지만 새 라이브러리 버전 고정 결정(루트 AGENTS.md 6장)이 먼저 필요해 보류 |
+| 실행 범위 | JUnit5 `@Tag("msa")`로 묶어 기본 `./gradlew test`에서 제외, 별도 태스크(가칭 `msaTest`)로 로컬·CI 동일하게 실행 | — |
+
+**막힌 지점 (infra 협의 필요)**: `docker-compose.yml`의 auth·canvas·research `environment:` 블록에 `JWT_SECRET`·`INTERNAL_API_KEY`가 없다. 지금은 `.env`(실제 파일, git에는 없음)로만 들어가서, `.env` 없이 `docker compose --profile msa up`을 실행하면 세 서비스 모두 "`app.jwt.secret(JWT_SECRET)은 32바이트 이상이어야 합니다`"로 기동에 실패한다. `.env` 자체는 만들지 않으므로(루트 AGENTS.md 6장), 자동 테스트와 CI가 이 값을 받으려면 `docker-compose.yml` 쪽에 로컬·테스트 전용 더미 기본값을 넣는 변경이 필요하다 — `docker-compose.yml`은 infra 담당 영역이라 여기서 직접 고치지 않고 논의부터 한다.
+
+**CI 연결(안)**: `ci.yml`에 `backend` 변경 시에만 도는 job을 추가해 `./gradlew :msa-integration-test:msaTest`를 돌린다. 위 compose 환경변수 건과 함께 infra와 협의한 뒤 진행한다.
+
+**다시 볼 것**: 재전송 멱등키·동시 수정 409·WebSocket 실시간 흐름을 이 모듈에 포함할지는 1차 구현 뒤 재검토.
