@@ -9,7 +9,6 @@ import com.telescope.auth.user.dto.LoginResponse;
 import com.telescope.auth.user.dto.SignupRequest;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.entity.User;
-import com.telescope.auth.user.entity.UserRole;
 import com.telescope.auth.user.repository.UserRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -50,8 +49,12 @@ public class AuthService {
      * <p>트랜잭션을 걸지 않는다. 실패 기록은 {@link LoginAttemptService}가 따로 커밋해야 하고,
      * 이 메서드가 트랜잭션을 잡고 있으면 실패 기록이 커넥션을 하나 더 쓰게 된다.
      *
+     * <p>승인 대기 계정(#228)은 비밀번호가 맞을 때만 {@code A007}로 알린다. 비밀번호가 틀리면 다른 계정과 같은
+     * {@code A001}이라, 비밀번호를 모르는 사람은 승인 대기 여부를 알 수 없다.
+     *
      * @throws BusinessException 사번이 없거나 비밀번호가 틀리면 {@code A001}. 무엇이 틀렸는지 구분하지 않는다.
-     *                           잠겨 있으면 {@code A006}(429, {@code Retry-After})이며 비밀번호를 비교하지 않는다
+     *                           잠겨 있으면 {@code A006}(429, {@code Retry-After})이며 비밀번호를 비교하지 않는다.
+     *                           비밀번호는 맞지만 승인 대기면 {@code A007}(403)
      */
     public LoginResponse login(LoginRequest request) {
         String employeeNo = request.employeeNo().trim();
@@ -67,6 +70,9 @@ public class AuthService {
         }
         loginAttemptService.reset(employeeNo);
         User user = found.get();
+        if (!user.isApproved()) {
+            throw new BusinessException(ErrorCode.ACCOUNT_PENDING_APPROVAL);
+        }
         return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()), UserResponse.from(user));
     }
 
@@ -77,26 +83,27 @@ public class AuthService {
     }
 
     /**
-     * 회원가입하고 바로 로그인한 것처럼 토큰을 발급한다. 역할은 항상 {@code USER}다. 권한: 누구나(인증 전).
+     * 회원가입한다. 역할은 항상 {@code USER}이고 승인 대기로 저장하며 토큰은 주지 않는다(#228).
+     * 관리자가 승인한 뒤 로그인할 수 있다. 권한: 누구나(인증 전).
      *
-     * @throws BusinessException 이미 있는 사번이거나 관리자 사번({@code ADMIN_EMPLOYEE_NO})이면 {@code A005}.
-     *                           관리자 사번인지 드러내지 않으려고 같은 코드를 쓴다
+     * @throws BusinessException 이미 있는 사번이거나 관리자로 정해 둔 사번({@code ADMIN_EMPLOYEE_NO},
+     *                           {@code ADMIN_PROMOTE_EMPLOYEE_NOS})이면 {@code A005}. 관리자 사번인지 드러내지 않으려고 같은 코드를 쓴다
      */
     @Transactional
-    public LoginResponse signup(SignupRequest request) {
+    public UserResponse signup(SignupRequest request) {
         String employeeNo = request.employeeNo().trim();
         if (adminProperties.isAdminEmployeeNo(employeeNo) || userRepository.existsByEmployeeNo(employeeNo)) {
             throw new BusinessException(ErrorCode.EMPLOYEE_NO_DUPLICATED);
         }
-        User user = User.create(employeeNo, passwordEncoder.encode(request.password()), request.name().trim(),
-                blankToNull(request.dept()), blankToNull(request.job()), UserRole.USER);
+        User user = User.signUp(employeeNo, passwordEncoder.encode(request.password()), request.name().trim(),
+                blankToNull(request.dept()), blankToNull(request.job()));
         try {
             // 동시에 같은 사번으로 가입하면 위 확인을 둘 다 통과할 수 있다. 고유 제약 위반을 같은 오류로 바꾼다
             user = userRepository.saveAndFlush(user);
         } catch (DataIntegrityViolationException e) {
             throw new BusinessException(ErrorCode.EMPLOYEE_NO_DUPLICATED);
         }
-        return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()), UserResponse.from(user));
+        return UserResponse.from(user);
     }
 
     private static String blankToNull(String value) {

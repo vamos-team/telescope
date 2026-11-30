@@ -41,6 +41,37 @@ public class AdminSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        seedFirstAdmin();
+        promoteAdmins();
+    }
+
+    /**
+     * 이미 가입·승인된 계정 중 {@code ADMIN_PROMOTE_EMPLOYEE_NOS}의 사번을 관리자로 올린다(#228). 서버가 뜰 때마다 돌아도
+     * 결과가 같다. 목록에서 빠져도 관리자를 내리지 않는다. 없는 사번이나 승인 대기 계정은 올리지 않고 경고만 남긴다
+     * (승인 대기 계정을 올리면 승인 없이 관리자가 생긴다).
+     */
+    void promoteAdmins() {
+        for (String employeeNo : properties.promoteEmployeeNos()) {
+            Optional<User> found = userRepository.findByEmployeeNo(employeeNo);
+            if (found.isEmpty()) {
+                log.warn("관리자로 지정할 사번 {}의 계정이 없어 건너뜁니다.", employeeNo);
+                continue;
+            }
+            User user = found.get();
+            if (user.getRole() == UserRole.ADMIN) {
+                continue;
+            }
+            if (!user.isApproved()) {
+                log.warn("관리자로 지정할 계정(id {})이 승인 대기라 올리지 않았습니다. 먼저 승인해야 합니다.", user.getId());
+                continue;
+            }
+            user.promoteToAdmin();
+            userRepository.saveAndFlush(user);
+            log.info("계정(id {})을 관리자로 지정했습니다.", user.getId());
+        }
+    }
+
+    private void seedFirstAdmin() {
         String employeeNo = properties.employeeNo();
         String password = properties.password();
         boolean hasPassword = password != null && !password.isEmpty();

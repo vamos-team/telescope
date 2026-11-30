@@ -6,6 +6,7 @@ import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserRole;
+import com.telescope.auth.user.entity.UserStatus;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +33,25 @@ class UserRepositoryTest {
 
     @Autowired UserRepository userRepository;
     @Autowired EntityManager em;
+
+    @Test
+    void 승인을_저장해도_그사이_바뀐_역할을_덮어쓰지_않는다() {
+        // 가입 승인과 서버 기동 시 관리자 지정이 같은 계정에 겹치는 경우(#228). 바뀐 컬럼만 UPDATE해야 한다
+        User pending = userRepository.save(User.signUp("R1001", "hash", "경합", null, null));
+        em.flush();
+        em.clear();
+        User loaded = userRepository.findById(pending.getId()).orElseThrow();  // 역할 USER로 읽음
+        em.createNativeQuery("update {h-schema}users set role = 'ADMIN' where id = :id")  // 다른 쪽에서 관리자로 올림
+                .setParameter("id", pending.getId()).executeUpdate();
+
+        loaded.approve();
+        em.flush();
+        em.clear();
+
+        User after = userRepository.findById(pending.getId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(UserStatus.APPROVED);
+        assertThat(after.getRole()).isEqualTo(UserRole.ADMIN);
+    }
 
     @Test
     void 저장한_사용자를_사번으로_찾고_역할은_문자열로_저장된다() {

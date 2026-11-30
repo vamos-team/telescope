@@ -4,6 +4,7 @@ import com.telescope.common.response.ApiResponse;
 import com.telescope.auth.user.dto.LoginRequest;
 import com.telescope.auth.user.dto.LoginResponse;
 import com.telescope.auth.user.dto.SignupRequest;
+import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -28,10 +29,10 @@ public class AuthController {
         return ApiResponse.success(authService.login(request));
     }
 
-    /** 회원가입하고 로그인 응답과 같은 형식으로 토큰을 받는다. 역할은 항상 {@code USER}. 권한: 누구나(인증 전). */
+    /** 회원가입한다. 승인 대기로 저장하고 토큰은 주지 않는다(관리자 승인 후 로그인). 역할은 항상 {@code USER}. 권한: 누구나(인증 전). */
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<LoginResponse> signup(@Valid @RequestBody SignupRequest request) {
+    public ApiResponse<UserResponse> signup(@Valid @RequestBody SignupRequest request) {
         return ApiResponse.success(authService.signup(request));
     }
 }

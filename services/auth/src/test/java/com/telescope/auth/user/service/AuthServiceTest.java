@@ -8,8 +8,10 @@ import com.telescope.common.exception.RetryAfterException;
 import com.telescope.auth.user.dto.LoginRequest;
 import com.telescope.auth.user.dto.LoginResponse;
 import com.telescope.auth.user.dto.SignupRequest;
+import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserRole;
+import com.telescope.auth.user.entity.UserStatus;
 import com.telescope.auth.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,7 +51,7 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         authService = new AuthService(userRepository, passwordEncoder, tokenProvider,
-                new AdminProperties(" A0001 ", "admin-password", null), loginAttemptService);
+                new AdminProperties(" A0001 ", "admin-password", null, null), loginAttemptService);
         kim = User.create("E1001", passwordEncoder.encode("pw-1234"), "김예산", "재무팀", "재무기획", UserRole.ADMIN);
         ReflectionTestUtils.setField(kim, "id", 7L);
         when(userRepository.findByEmployeeNo("E1001")).thenReturn(Optional.of(kim));
@@ -87,14 +89,14 @@ class AuthServiceTest {
     }
 
     @Test
-    void 회원가입하면_USER로_저장하고_바로_쓸_수_있는_토큰을_준다() {
+    void 회원가입하면_USER_승인_대기로_저장하고_토큰은_주지_않는다() {
         when(userRepository.saveAndFlush(any(User.class))).thenAnswer(invocation -> {
             User saved = invocation.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 11L);
             return saved;
         });
 
-        LoginResponse response = authService.signup(
+        UserResponse response = authService.signup(
                 new SignupRequest(" E2001 ", "password-1", " 박신규 ", " ", "재무기획"));
 
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
@@ -105,12 +107,43 @@ class AuthServiceTest {
         assertThat(saved.getDept()).isNull();
         assertThat(saved.getJob()).isEqualTo("재무기획");
         assertThat(saved.getRole()).isEqualTo(UserRole.USER);
+        assertThat(saved.getStatus()).isEqualTo(UserStatus.PENDING);
         assertThat(saved.getPasswordHash()).isNotEqualTo("password-1");
         assertThat(passwordEncoder.matches("password-1", saved.getPasswordHash())).isTrue();
 
-        assertThat(response.user().id()).isEqualTo(11L);
-        assertThat(response.user().role()).isEqualTo("USER");
-        assertThat(tokenProvider.authenticate(response.accessToken()).role()).isEqualTo("USER");
+        assertThat(response.id()).isEqualTo(11L);
+        assertThat(response.role()).isEqualTo("USER");
+        assertThat(response.status()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void 승인_대기_계정은_비밀번호가_맞으면_A007이고_토큰을_주지_않는다() {
+        User pending = User.signUp("P1001", passwordEncoder.encode("pw-1234"), "대기", null, null);
+        when(userRepository.findByEmployeeNo("P1001")).thenReturn(Optional.of(pending));
+
+        assertError(() -> authService.login(new LoginRequest("P1001", "pw-1234")), ErrorCode.ACCOUNT_PENDING_APPROVAL);
+        // 비밀번호는 맞았으므로 실패로 세지 않는다
+        verify(loginAttemptService).reset("P1001");
+        verify(loginAttemptService, never()).recordFailure(anyString());
+    }
+
+    @Test
+    void 승인_대기_계정도_비밀번호가_틀리면_다른_계정과_같은_A001이다() {
+        User pending = User.signUp("P1001", passwordEncoder.encode("pw-1234"), "대기", null, null);
+        when(userRepository.findByEmployeeNo("P1001")).thenReturn(Optional.of(pending));
+
+        // 비밀번호를 모르는 사람은 승인 대기 여부를 알 수 없어야 한다
+        assertLoginFailed(new LoginRequest("P1001", "wrong"));
+    }
+
+    @Test
+    void 관리자로_지정할_사번으로는_가입할_수_없고_A005() {
+        authService = new AuthService(userRepository, passwordEncoder, tokenProvider,
+                new AdminProperties(null, null, null, java.util.List.of(" M2001 ")), loginAttemptService);
+
+        assertError(() -> authService.signup(new SignupRequest("M2001", "password-1", "선점", null, null)),
+                ErrorCode.EMPLOYEE_NO_DUPLICATED);
+        verify(userRepository, never()).saveAndFlush(any());
     }
 
     @Test

@@ -53,6 +53,7 @@ class UserApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.employeeNo").value("T9001"))
                 .andExpect(jsonPath("$.data.role").value("USER"))
+                .andExpect(jsonPath("$.data.status").value("APPROVED"))
                 .andExpect(jsonPath("$.data.passwordHash").doesNotExist());
     }
 
@@ -113,22 +114,32 @@ class UserApiIntegrationTest {
     }
 
     @Test
-    void 회원가입하면_201과_토큰을_받고_그_토큰과_새_비밀번호로_쓸_수_있다() throws Exception {
-        String body = mvc.perform(signupRequest("""
+    void 회원가입하면_201과_승인_대기_사용자를_받고_토큰은_없다() throws Exception {
+        mvc.perform(signupRequest("""
                         {"employeeNo":"S5001","password":"signup-pw-1","name":"신규가입","dept":"재무팀"}"""))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.tokenType").value("Bearer"))
-                .andExpect(jsonPath("$.data.user.employeeNo").value("S5001"))
-                .andExpect(jsonPath("$.data.user.role").value("USER"))
-                .andExpect(jsonPath("$.data.user.job").doesNotExist())
-                .andExpect(jsonPath("$.data.user.passwordHash").doesNotExist())
-                .andReturn().getResponse().getContentAsString();
-        String token = JsonPath.read(body, "$.data.accessToken");
+                .andExpect(jsonPath("$.data.employeeNo").value("S5001"))
+                .andExpect(jsonPath("$.data.role").value("USER"))
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.job").doesNotExist())
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.data.accessToken").doesNotExist());
+    }
 
-        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("신규가입"));
-        login("S5001", "signup-pw-1");
+    @Test
+    void 승인_대기_계정은_맞는_비밀번호로_로그인해도_403_A007() throws Exception {
+        mvc.perform(signupRequest("""
+                        {"employeeNo":"S5004","password":"signup-pw-1","name":"대기중"}"""))
+                .andExpect(status().isCreated());
+
+        mvc.perform(loginRequest("S5004", "signup-pw-1"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("A007"))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        // 비밀번호가 틀리면 승인 대기 여부를 드러내지 않고 A001
+        mvc.perform(loginRequest("S5004", "wrong-password"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("A001"));
     }
 
     @Test
@@ -136,7 +147,7 @@ class UserApiIntegrationTest {
         mvc.perform(signupRequest("""
                         {"employeeNo":"S5002","password":"signup-pw-1","name":"권한시도","role":"ADMIN"}"""))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.user.role").value("USER"));
+                .andExpect(jsonPath("$.data.role").value("USER"));
 
         assertThat(userRepository.findByEmployeeNo("S5002")).get()
                 .extracting(User::getRole).isEqualTo(UserRole.USER);
