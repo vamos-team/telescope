@@ -20,7 +20,7 @@ class PythonAiClientStubTest {
     @Test
     void 작업을_시작하면_바로_조회했을_때_RUNNING이고_충분히_기다리면_SUCCEEDED로_바뀐다() throws InterruptedException {
         JobStartResponse started = client.startPrediction(
-                new PredictionRequest("run-1", LocalDate.now())
+                new PredictionRequest("pred-1", "run-1", LocalDate.now(), null, java.util.List.of(), java.util.Map.of())
         );
         assertThat(started.jobId()).isNotBlank();
 

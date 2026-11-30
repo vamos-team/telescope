@@ -1,9 +1,9 @@
 import json
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from pydantic.alias_generators import to_camel
 
 from job_shell.auth import verify_internal_api_key
@@ -25,16 +25,79 @@ class DocumentPreparationJobRequest(CamelModel):
     file_storage_key: NonEmptyStr
 
 
+class DataVersionRef(CamelModel):
+    """분석에 쓸 재무 데이터 판(research의 그 순간 활성 판). duckdb_path는 판 위치(운영은 S3 키)."""
+
+    id: int = Field(ge=1)
+    duckdb_path: NonEmptyStr
+
+
+class AllowedDocument(CamelModel):
+    """research가 기준 시점으로 거른 허용 문서 한 건. 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다."""
+
+    document_version_id: NonEmptyStr
+    role: Literal["BUDGET", "EVIDENCE"]
+    company: str | None = None
+    published_date: date
+
+
+class CanvasSnapshot(CamelModel):
+    """분석한 캔버스 상태. cards·links는 캔버스 열기 응답 그대로이고, last_seq로 어느 상태를 분석했는지 남긴다."""
+
+    canvas_id: int = Field(ge=1)
+    last_seq: int = Field(ge=0)
+    quarter: NonEmptyStr
+    cards: list[dict[str, Any]] = Field(default_factory=list)
+    links: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _check_allowed_documents(as_of_date: date, documents: list[AllowedDocument]) -> None:
+    """허용 문서를 한 번 더 확인한다(ai-contract 2.14 C5·C9). research가 거르지만 기준 시점은 서버가 강제하는 값이라
+    작업 쪽에서도 막는다: 기준 시점 이후 발행 문서, 예산서 둘 이상, 같은 문서 중복."""
+    if any(d.published_date > as_of_date for d in documents):
+        raise ValueError("기준 시점 이후에 발행된 문서는 허용 문서에 넣을 수 없습니다.")
+    if sum(d.role == "BUDGET" for d in documents) > 1:
+        raise ValueError("예산서(BUDGET)는 하나까지입니다.")
+    ids = [d.document_version_id for d in documents]
+    if len(set(ids)) != len(ids):
+        raise ValueError("같은 문서가 두 번 들어 있습니다.")
+
+
 class AnalysisJobRequest(CamelModel):
+    """검토(ANALYSIS) 요청. 계약은 docs/backend/ai-contract.md 2.14.
+
+    as_of_date와 허용 문서 ID는 JobContext로 고정해 넘긴다(파이프라인이 바꾸지 못함). 허용 문서는 0개여도 된다(C5).
+    """
+
     analysis_run_id: NonEmptyStr
-    allowed_document_version_ids: list[NonEmptyStr] = Field(min_length=1)
     as_of_date: date
-    profile_snapshot_json: str | None = None
+    user_input: str | None = None
+    data_version: DataVersionRef | None = None
+    allowed_documents: list[AllowedDocument] = Field(default_factory=list)
+    canvas: CanvasSnapshot
+
+    @model_validator(mode="after")
+    def _check(self) -> "AnalysisJobRequest":
+        """허용 문서를 기준 시점·예산서 규칙으로 확인한다."""
+        _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        return self
 
 
 class PredictionJobRequest(CamelModel):
+    """예상 질문(PREDICTION) 요청. 분석 결과(review)를 실어 보내 agent가 따로 찾지 않게 한다(ai-contract 2.14)."""
+
+    prediction_run_id: NonEmptyStr
     analysis_run_id: NonEmptyStr
     as_of_date: date
+    data_version: DataVersionRef | None = None
+    allowed_documents: list[AllowedDocument] = Field(default_factory=list)
+    review: dict[str, Any]
+
+    @model_validator(mode="after")
+    def _check(self) -> "PredictionJobRequest":
+        """허용 문서를 기준 시점·예산서 규칙으로 확인한다."""
+        _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        return self
 
 
 class DataSyncJobRequest(CamelModel):
@@ -58,7 +121,8 @@ class JobStatusResponse(CamelModel):
 
 
 # 기준 시점·허용 문서는 payload에서 빼고 JobContext로만 넘긴다(파이프라인이 바꾸지 못하게)
-CONTEXT_FIELDS = {"as_of_date", "allowed_document_version_ids"}
+# 기준 시점은 JobContext로만 넘긴다. 허용 문서는 ID를 JobContext로 고정하고, 역할·발행일 같은 정보는 payload에도 남긴다
+CONTEXT_FIELDS = {"as_of_date"}
 
 router = APIRouter(prefix="/internal/v1/jobs", dependencies=[Depends(verify_internal_api_key)])
 
@@ -82,19 +146,27 @@ def start_document_preparation(body: DocumentPreparationJobRequest, service: Ser
 
 @router.post("/analysis", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
 def start_analysis(body: AnalysisJobRequest, service: ServiceDep) -> JobStartResponse:
+    """검토를 시작한다. 같은 analysisRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
     job_id = service.create_job(
         JobType.ANALYSIS,
         _payload(body),
         as_of_date=body.as_of_date,
-        allowed_document_version_ids=body.allowed_document_version_ids,
+        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
+        idempotency_key=body.analysis_run_id,
     )
     return JobStartResponse(job_id=job_id)
 
 
 @router.post("/prediction", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
 def start_prediction(body: PredictionJobRequest, service: ServiceDep) -> JobStartResponse:
-    # 허용 문서 목록이 아직 계약에 없다(ai-contract 2.9 간극). 추가되면 여기서 넘긴다
-    job_id = service.create_job(JobType.PREDICTION, _payload(body), as_of_date=body.as_of_date)
+    """예상 질문을 시작한다. 같은 predictionRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
+    job_id = service.create_job(
+        JobType.PREDICTION,
+        _payload(body),
+        as_of_date=body.as_of_date,
+        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
+        idempotency_key=body.prediction_run_id,
+    )
     return JobStartResponse(job_id=job_id)
 
 

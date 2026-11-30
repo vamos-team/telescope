@@ -22,6 +22,8 @@ app:
     employee-no: ${ADMIN_EMPLOYEE_NO:}
     password: ${ADMIN_PASSWORD:}
     name: ${ADMIN_NAME:}
+    # 이미 가입·승인된 계정 중 관리자로 올릴 사번(쉼표로 구분, #228). 공개 저장소라 값은 배포 Secret으로만 넣는다
+    promote-employee-nos: ${ADMIN_PROMOTE_EMPLOYEE_NOS:}
 
 logging:
   pattern:

@@ -4,10 +4,14 @@ import { computed, onMounted, ref } from "vue";
 import { useCanvas, memberOf, roleOf, when, ROLE, type CanvasMeta } from "../stores/canvas";
 import { SYNC_MODE } from "../sync/config";
 import Logo from "./Logo.vue";
+import MembersView from "./MembersView.vue";
 
 const cv = useCanvas();
-// server 모드: 홈에 들어올 때마다 서버 목록을 다시 읽는다(다른 사람이 공유·삭제했을 수 있음)
-onMounted(() => { if (SYNC_MODE === "server") cv.loadCanvases(); });
+/** 관리자(server 모드만): 왼쪽 메뉴에 회원 관리(C01)가 보인다(#230) */
+const admin = computed(() => SYNC_MODE === "server" && cv.user?.role === "ADMIN");
+// server 모드: 홈에 들어올 때마다 서버 목록을 다시 읽는다(다른 사람이 공유·삭제했을 수 있음).
+// 관리자는 승인 대기 인원도 다시 세어 메뉴 옆에 보여 준다
+onMounted(() => { if (SYNC_MODE === "server") { cv.loadCanvases(); if (admin.value) cv.loadPendingCount(); } });
 /** 내 직무: 서버 로그인은 응답 값, local은 목업 구성원 */
 const myJob = computed(() => cv.user?.job ?? memberOf(cv.user!.name)?.job);
 const MENU = { recent: "최근", mine: "내가 만든 페이지", shared: "공유받은 페이지" } as const;
@@ -40,12 +44,16 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
   </div>
   <div class="home">
     <nav class="hnav" aria-label="페이지 홈 메뉴">
-      <button v-for="(t, k) in MENU" :key="k" :aria-current="menu === k ? 'page' : undefined" @click="menu = k">{{ t }}<small>{{ count(k) }}</small></button>
+      <button v-for="(t, k) in MENU" :key="k" :aria-current="cv.homePage === 'pages' && menu === k ? 'page' : undefined"
+        @click="menu = k; cv.homePage = 'pages'">{{ t }}<small>{{ count(k) }}</small></button>
+      <button v-if="admin" :aria-current="cv.homePage === 'members' ? 'page' : undefined" title="승인 대기 인원"
+        @click="cv.homePage = 'members'">회원 관리<small :class="{ due: cv.pendingMembers }">{{ cv.pendingMembers ?? "" }}</small></button>
       <div class="who"><span class="av" data-me="true">{{ cv.user!.name[0] }}</span>
         <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small><small v-if="myJob">{{ myJob }}</small></div>
         <button class="lo" @click="cv.logout()">로그아웃</button></div>
     </nav>
-    <main class="hmain">
+    <main v-if="cv.homePage === 'members'" class="hmain"><MembersView /></main>
+    <main v-else class="hmain">
       <header>
         <h1>{{ MENU[menu] }}</h1>
         <input v-model="q" type="search" placeholder="페이지 이름 검색" aria-label="페이지 이름 검색" />

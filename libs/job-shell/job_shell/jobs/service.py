@@ -39,7 +39,8 @@ class JobService:
 
         idempotency_key가 있으면 job_id를 그 키에서 정해서 만든다. 같은 키로 이미 만든 작업이 있으면 새로 만들지 않고
         그 job_id를 돌려준다(요청 내용은 쓰지 않는다). backend가 시작 응답을 못 받았을 때 다시 보내도 두 번 돌지 않게
-        하려는 것이다(데이터 적재, #135).
+        하려는 것이다(데이터 적재 #135, 분석·예측 #216). 이미 있는 작업은 워커가 종료 중이어도 돌려준다. 새로 만들 때만
+        워커가 받을 수 있는지 본다.
         """
         job_id = (
             str(uuid.uuid5(_IDEMPOTENCY_NAMESPACE, f"{job_type.value}:{idempotency_key}"))
@@ -58,6 +59,8 @@ class JobService:
         if not self._worker.supports(job_type):
             # TODO(#86 후속): 분석·예측 파이프라인이 ai 등록 함수에 붙으면 이 거절은 생기지 않는다
             raise UnsupportedJobTypeError(job_type)
+        if idempotency_key is not None and self._repository.get(job_id) is not None:
+            return job_id  # 다시 보낸 요청: 처음 작업의 job_id(C8). 종료 중이어도 새로 만들지 않으니 거절할 이유가 없다
         if not self._worker.is_accepting:
             raise WorkerUnavailableError
         if idempotency_key is None:

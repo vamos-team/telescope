@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from conftest import ANALYSIS_BODY, HEADERS, wait_for, wait_until
+from conftest import ANALYSIS_BODY, HEADERS, PREDICTION_BODY, wait_for, wait_until
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import PipelineError
 from job_shell.jobs.repository import JobRepository
@@ -112,7 +112,9 @@ def test_concurrency_is_limited(make_client):
 
     client = make_client(tracked, max_concurrent_jobs=2)
     job_ids = [
-        client.post(f"{JOBS}/analysis", json=ANALYSIS_BODY, headers=HEADERS).json()["jobId"] for _ in range(3)
+        # 실행 번호가 같으면 같은 작업이 되므로(멱등) 번호를 달리한다
+        client.post(f"{JOBS}/analysis", json={**ANALYSIS_BODY, "analysisRunId": f"run-{i}"}, headers=HEADERS).json()["jobId"]
+        for i in range(3)
     ]
     # 워커 2개가 모두 막혀 있으면 세 번째는 시작될 수 없다
     wait_until(lambda: state["current"] == 2)
@@ -153,9 +155,16 @@ def test_context_is_fixed_and_excluded_from_payload(make_client):
 @pytest.mark.parametrize(
     "body",
     [
-        {**ANALYSIS_BODY, "allowedDocumentVersionIds": []},
-        {**ANALYSIS_BODY, "allowedDocumentVersionIds": [" "]},
         {k: v for k, v in ANALYSIS_BODY.items() if k != "asOfDate"},
+        {k: v for k, v in ANALYSIS_BODY.items() if k != "canvas"},
+        {**ANALYSIS_BODY, "allowedDocuments": [{**ANALYSIS_BODY["allowedDocuments"][0], "documentVersionId": " "}]},
+        # 기준 시점 이후 발행 문서(C9)
+        {**ANALYSIS_BODY, "allowedDocuments": [{**ANALYSIS_BODY["allowedDocuments"][0], "publishedDate": "2026-07-01"}]},
+        # 예산서 둘(C5), 같은 문서 두 번
+        {**ANALYSIS_BODY, "allowedDocuments": [{**ANALYSIS_BODY["allowedDocuments"][1], "documentVersionId": "a"},
+                                               {**ANALYSIS_BODY["allowedDocuments"][1], "documentVersionId": "b"}]},
+        {**ANALYSIS_BODY, "allowedDocuments": [ANALYSIS_BODY["allowedDocuments"][0], ANALYSIS_BODY["allowedDocuments"][0]]},
+        {**ANALYSIS_BODY, "allowedDocuments": [{**ANALYSIS_BODY["allowedDocuments"][0], "role": "OTHER"}]},
     ],
 )
 def test_rejects_missing_scope(make_client, body):
@@ -175,7 +184,7 @@ def test_validation_error_does_not_echo_input(make_client):
     "path, body",
     [
         ("document-preparation", {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k"}),
-        ("prediction", {"analysisRunId": "run-1", "asOfDate": "2026-06-30"}),
+        ("prediction", PREDICTION_BODY),
     ],
 )
 def test_other_job_types_start(make_client, path, body):
@@ -202,3 +211,37 @@ def test_restart_fails_unfinished_jobs_and_keeps_finished(db_path, make_client):
         assert body["errorMessage"] == "서버 재시작으로 작업이 중단되었습니다."
     done = client.get(f"{JOBS}/done", headers=HEADERS).json()
     assert done["status"] == "SUCCEEDED" and done["result"] == {"x": 1}
+
+
+def test_analysis_without_documents_or_data_version_is_accepted(make_client):
+    # 공시 표만으로 분석할 수 있고(C5), 적재가 한 번도 성공하지 않았으면 판이 없다(C4)
+    client = make_client(ok)
+    body = {**ANALYSIS_BODY, "allowedDocuments": [], "dataVersion": None, "userInput": None}
+    assert client.post(f"{JOBS}/analysis", json=body, headers=HEADERS).status_code == 202
+
+
+def test_analysis_payload_keeps_request_fields_and_fixes_scope_in_context(make_client):
+    seen = {}
+    client = make_client(lambda ctx, payload: seen.update(ctx=ctx, payload=payload) or {})
+    job_id = client.post(f"{JOBS}/analysis", json=ANALYSIS_BODY, headers=HEADERS).json()["jobId"]
+    wait_for(client, job_id, {"SUCCEEDED"})
+
+    assert seen["ctx"].allowed_document_version_ids == frozenset({"v1", "v2"})
+    assert seen["payload"]["canvas"]["last_seq"] == 12
+    assert seen["payload"]["data_version"]["duckdb_path"] == "duckdb/finance-7.duckdb"
+    assert seen["payload"]["allowed_documents"][1]["role"] == "BUDGET"
+    assert seen["payload"]["user_input"] == "설비투자 위주로"
+
+
+@pytest.mark.parametrize("path, body, other", [
+    ("analysis", ANALYSIS_BODY, {**ANALYSIS_BODY, "analysisRunId": "run-2"}),
+    ("prediction", PREDICTION_BODY, {**PREDICTION_BODY, "predictionRunId": "pred-2"}),
+])
+def test_same_run_returns_the_same_job(make_client, path, body, other):
+    client = make_client(ok)
+    first = client.post(f"{JOBS}/{path}", json=body, headers=HEADERS).json()["jobId"]
+    again = client.post(f"{JOBS}/{path}", json=body, headers=HEADERS).json()["jobId"]
+    different = client.post(f"{JOBS}/{path}", json=other, headers=HEADERS).json()["jobId"]
+
+    assert first == again
+    assert different != first

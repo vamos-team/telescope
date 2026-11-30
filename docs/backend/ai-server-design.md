@@ -145,8 +145,8 @@ K8s에 올릴 때는 `terminationGracePeriodSeconds`를 `SHUTDOWN_TIMEOUT_SECOND
 | 작업 | 임시 요청 필드 |
 |---|---|
 | 자료 준비 | `documentId`, `documentVersionId`, `fileStorageKey` |
-| 분석 | `analysisRunId`, `allowedDocumentVersionIds`(1개 이상), `asOfDate`, `profileSnapshotJson`(선택) |
-| 예측 | `analysisRunId`, `asOfDate` |
+| 분석 | `analysisRunId`, `asOfDate`, `userInput`(선택), `dataVersion`(없으면 `null`), `allowedDocuments`(0개 이상), `canvas` — 확정(`ai-contract.md` 2.14, #216) |
+| 예측 | `predictionRunId`, `analysisRunId`, `asOfDate`, `dataVersion`, `allowedDocuments`, `review` — 확정(2.14, #216) |
 
 ### 2.4 인증 — 공유 비밀키
 
@@ -319,11 +319,14 @@ class JobContext:
 PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> result
 ```
 
-- 라우터가 요청에서 `asOfDate`, `allowedDocumentVersionIds`를 꺼내 `JobContext`를 만든다.
-  나머지 필드만 `payload`로 넘긴다 — 파이프라인은 이 두 값을 `ctx`로만 받는다.
+- 라우터가 요청의 `asOfDate`와 `allowedDocuments[].documentVersionId`로 `JobContext`를 만든다.
+  `asOfDate`는 `payload`에서 빼고, `allowedDocuments`는 역할·발행일을 읽을 수 있게 `payload`에도 남긴다.
+  기준 시점과 허용 범위는 `ctx` 값이 기준이다(2.14).
 - `JobContext`는 frozen dataclass, 허용 목록은 `frozenset`이라 수정할 수 없다.
-- 분석 요청에서 허용 목록이 비었거나 공백 ID가 있거나 기준 시점이 없으면 `422`로 거절한다.
-  빈 목록을 "전체 허용"으로 해석하는 폴백은 없다.
+- 분석·예측 요청은 다음이면 `422`로 거절한다: 기준 시점이 없음, 공백 문서 ID, 같은 문서 두 번,
+  기준 시점보다 뒤에 발행된 문서, 예산서(`BUDGET`) 2개 이상. 분석은 `canvas`도 필수다.
+- 허용 문서 0개는 받는다(2.14 C5). 빈 목록은 "읽을 문서 없음"이고, "전체 허용"으로 해석하는 폴백은 없다.
+- 같은 실행 번호(`analysisRunId`, `predictionRunId`)로 다시 오면 처음 작업의 `jobId`를 돌려준다(2.14 C8).
 - 예측 요청에는 아직 허용 목록이 없다(`ai-contract.md` 2.9 간극). 계약에 추가되면 라우터에서
   `ctx`로 넘기기만 하면 된다.
 - MCP 클라이언트도 이후 `ctx`의 값으로 범위가 묶인 형태로 파이프라인에 넘길 예정이다. MCP 서버가

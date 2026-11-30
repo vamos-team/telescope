@@ -68,12 +68,18 @@ class PythonAiClientHttpTest {
     void 분석_시작은_기준_시점을_날짜_문자열로_보낸다() {
         server.expect(requestTo(BASE + "/internal/v1/jobs/analysis"))
                 .andExpect(content().json("""
-                        {"analysisRunId":"run-1","allowedDocumentVersionIds":["v1","v2"],"asOfDate":"2026-06-30"}"""))
+                        {"analysisRunId":"run-1","asOfDate":"2026-06-30","userInput":"설비투자 위주로",
+                         "dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},
+                         "allowedDocuments":[
+                           {"documentVersionId":"v1","role":"EVIDENCE","company":"SKT","publishedDate":"2026-05-10"},
+                           {"documentVersionId":"v2","role":"BUDGET","company":null,"publishedDate":"2026-06-01"}],
+                         "canvas":{"canvasId":5,"lastSeq":12,"quarter":"2026년 2분기",
+                                   "cards":[{"id":"c1","type":"memo"}],"links":[]}}""", JsonCompareMode.STRICT))
                 .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"jobId\":\"job-2\"}"));
 
         JobStartResponse started = client.startAnalysis(
-                new AnalysisRequest("run-1", List.of("v1", "v2"), LocalDate.of(2026, 6, 30), null));
+                analysis());
 
         assertThat(started.jobId()).isEqualTo("job-2");
         server.verify();
@@ -82,11 +88,14 @@ class PythonAiClientHttpTest {
     @Test
     void 예측_시작은_예측_경로로_보낸다() {
         server.expect(requestTo(BASE + "/internal/v1/jobs/prediction"))
-                .andExpect(content().json("{\"analysisRunId\":\"run-1\",\"asOfDate\":\"2026-06-30\"}", JsonCompareMode.STRICT))
+                .andExpect(content().json("""
+                        {"predictionRunId":"pred-1","analysisRunId":"run-1","asOfDate":"2026-06-30",
+                         "dataVersion":null,"allowedDocuments":[],
+                         "review":{"overall":{"verdict":"보통"}}}""", JsonCompareMode.STRICT))
                 .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"jobId\":\"job-3\"}"));
 
-        assertThat(client.startPrediction(new PredictionRequest("run-1", LocalDate.of(2026, 6, 30))).jobId())
+        assertThat(client.startPrediction(prediction()).jobId())
                 .isEqualTo("job-3");
     }
 
@@ -97,7 +106,7 @@ class PythonAiClientHttpTest {
                         .body("{\"detail\":\"아직 지원하지 않는 작업입니다.\"}"));
 
         assertThatThrownBy(() -> client.startAnalysis(
-                new AnalysisRequest("run-1", List.of("v1"), LocalDate.of(2026, 6, 30), null)))
+                analysis()))
                 .isInstanceOf(AiCallRejectedException.class)
                 .hasMessage("ai 서비스가 아직 지원하지 않는 작업입니다.");
     }
@@ -108,7 +117,7 @@ class PythonAiClientHttpTest {
                 .andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"detail\":[{\"loc\":[\"body\",\"asOfDate\"]}]}"));
 
-        assertThatThrownBy(() -> client.startPrediction(new PredictionRequest("run-1", LocalDate.of(2026, 6, 30))))
+        assertThatThrownBy(() -> client.startPrediction(prediction()))
                 .isInstanceOf(AiCallRejectedException.class)
                 .hasMessage("ai 서비스가 작업 시작을 거절했습니다.");
     }
@@ -118,7 +127,7 @@ class PythonAiClientHttpTest {
         server.expect(requestTo(BASE + "/internal/v1/jobs/prediction"))
                 .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON).body("{}"));
 
-        assertThatThrownBy(() -> client.startPrediction(new PredictionRequest("run-1", LocalDate.of(2026, 6, 30))))
+        assertThatThrownBy(() -> client.startPrediction(prediction()))
                 .isInstanceOf(AiCallFailedException.class)
                 .isNotInstanceOf(AiCallRejectedException.class);  // 접수됐는지 알 수 없는 실패
     }
@@ -166,5 +175,21 @@ class PythonAiClientHttpTest {
         assertThatThrownBy(() -> client.getJobStatus(com.telescope.research.job.entity.JobType.ANALYSIS, "job-1"))
                 .isInstanceOf(AiCallFailedException.class)
                 .isNotInstanceOf(AiJobNotFoundException.class);
+    }
+
+    /** 계약 2.14 예시 모양의 분석 요청. 예산서·근거자료 각 1개, 활성 판 있음. */
+    private static AnalysisRequest analysis() {
+        return new AnalysisRequest("run-1", LocalDate.of(2026, 6, 30), "설비투자 위주로",
+                new DataVersionRef(3L, "duckdb/finance-7.duckdb"),
+                List.of(new AllowedDocument("v1", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 5, 10)),
+                        new AllowedDocument("v2", AllowedDocument.Role.BUDGET, null, LocalDate.of(2026, 6, 1))),
+                new AnalysisRequest.CanvasSnapshot(5L, 12L, "2026년 2분기",
+                        List.of(Map.of("id", "c1", "type", "memo")), List.of()));
+    }
+
+    /** 활성 판·허용 문서 없이 검토 결과만 싣는 예측 요청. */
+    private static PredictionRequest prediction() {
+        return new PredictionRequest("pred-1", "run-1", LocalDate.of(2026, 6, 30), null, List.of(),
+                Map.of("overall", Map.of("verdict", "보통")));
     }
 }

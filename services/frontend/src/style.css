@@ -365,6 +365,8 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .auth-form input:focus{outline:2px solid var(--primary-text);outline-offset:-1px}
 .auth-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .auth-err{margin:-4px 0 0;font-size:13px;color:var(--red)}
+/* 가입 신청 완료 안내(#229). 오류가 아니라 다음 할 일을 알리는 문구라 초록 계열 */
+.auth-ok{margin:-2px 0 2px;padding:10px 12px;border-radius:10px;background:var(--green-weak);color:var(--green);font-size:13px;line-height:1.5}
 /* 왼쪽 밤하늘과 같은 계열: 짙은 남보라에서 성운 보라로 */
 .auth-submit{height:46px;margin-top:4px;border-radius:10px;color:#fff;font-weight:600;font-size:15px;letter-spacing:.01em;
   background:linear-gradient(120deg,#130F38 0%,#2A1F73 55%,#4A3AB4 100%);box-shadow:0 6px 18px rgba(42,31,115,.28),inset 0 1px 0 rgba(255,255,255,.12);transition:filter .15s,box-shadow .15s}
@@ -697,6 +699,9 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .hnav>button small{margin-left:auto;color:var(--t-cap)}
 .hnav>button:hover{background:var(--hover)}
 .hnav>button[aria-current="page"]{background:var(--primary-weak);color:var(--primary-text);font-weight:700}
+/* 회원 관리 옆 승인 대기 인원(#230): 있으면 포인트 색 배지로(알림 숫자처럼) */
+.hnav>button small.due{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--primary);color:var(--on-primary);
+  font-size:11.5px;font-weight:700;line-height:20px;text-align:center}
 .hnav .who{margin:auto -10px 0}  /* .hnav 좌우 여백만큼 넓혀 캔버스 왼쪽 패널과 같은 폭 */
 .hmain{flex:1;min-width:0;overflow:auto;padding:24px 32px}
 .hmain header{display:flex;align-items:center;gap:10px;margin-bottom:20px}
@@ -1697,3 +1702,31 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .alist .vers{display:flex;flex-wrap:wrap;gap:4px;padding:0 10px 8px}
 .alist .vers button{height:22px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:600;color:var(--t-sub);box-shadow:inset 0 0 0 1px var(--line)}
 .alist .vers button[aria-selected="true"]{color:var(--primary-text);font-weight:700;box-shadow:inset 0 0 0 1.5px var(--primary-text)}
+
+/* 회원 관리(관리자, #230) */
+.members header{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.members h1{margin:0 auto 0 0;font-size:20px;color:var(--t-strong)}
+.members .ghost{height:34px;padding:0 12px;border-radius:var(--r-md);border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--t-sub)}
+.members .seg{margin-bottom:14px}
+.members .seg button{height:30px;padding:0 12px;border-radius:var(--r-sm);background:none;color:var(--t-sub);font-size:13px}
+.members .seg button[aria-selected="true"]{background:var(--surface);color:var(--t-strong);font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.09)}
+.members .seg small{margin-left:4px;color:var(--t-cap)}
+/* 안내 · 오류: 앱 포인트 색(남보라) 안에서 왼쪽 강조선으로 구분 */
+.members .m-ok,.members .m-err{margin:0 0 12px;padding:10px 14px;border-radius:var(--r-md);border-left:3px solid;font-size:13px;line-height:1.5}
+.members .m-ok{background:var(--primary-weak);border-color:var(--primary);color:var(--t-strong)}
+.members .m-err{background:var(--bg-grey);border-color:var(--red);color:var(--red)}
+.members table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;font-size:13.5px}
+.members th,.members td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.members th{background:var(--bg-grey);font-size:12.5px;font-weight:700;color:var(--t-sub)}
+.members tr:last-child td{border-bottom:none}
+.members td b{color:var(--t-strong)}
+/* 상태: 점 + 글자. 승인 대기는 할 일이라 포인트 색, 승인됨은 끝난 상태라 회색으로 차분하게 */
+.members .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;
+  background:var(--bg-grey);color:var(--t-sub)}
+.members .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--t-cap)}
+.members .badge[data-status="PENDING"]{background:var(--primary-weak);color:var(--primary-text)}
+.members .badge[data-status="PENDING"]::before{background:var(--primary)}
+.members td .primary{height:30px;padding:0 14px;border-radius:var(--r-sm);background:var(--primary);color:var(--on-primary);font-weight:700;font-size:13px}
+.members td .primary:hover:not(:disabled){background:var(--primary-press)}
+.members td .primary:disabled{opacity:.55;cursor:default}
+@media (max-width:860px){.members table{display:block;overflow-x:auto}}

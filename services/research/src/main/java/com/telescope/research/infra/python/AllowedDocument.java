@@ -1,0 +1,31 @@
+package com.telescope.research.infra.python;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+import java.time.LocalDate;
+
+/**
+ * 분석·예측에서 근거로 읽어도 되는 문서 하나(ai-contract 2.14).
+ * 서버가 기준 시점 이전에 발행되고 자료 준비가 끝난 것만 골라 싣는다. 내용은 싣지 않는다.
+ *
+ * @param documentVersionId 문서 버전 식별자
+ * @param role              예산서({@code BUDGET}, 최대 1개) 또는 근거자료({@code EVIDENCE})
+ * @param company           회사(공용 문서가 아니면 없을 수 있음)
+ * @param publishedDate     발행일. 기준 시점보다 뒤일 수 없다
+ */
+public record AllowedDocument(
+        @NotBlank String documentVersionId,
+        @NotNull Role role,
+        String company,
+        @NotNull LocalDate publishedDate
+) {
+
+    /** 문서가 분석에서 맡는 역할. */
+    public enum Role {
+        /** 검토 대상 예산서 */
+        BUDGET,
+        /** 근거자료 */
+        EVIDENCE
+    }
+}

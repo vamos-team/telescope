@@ -2,9 +2,12 @@ package com.telescope.auth.user.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.auth.user.dto.MemberResponse;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.dto.UserSearchResponse;
 import com.telescope.auth.user.dto.UserSummary;
+import com.telescope.auth.user.entity.User;
+import com.telescope.auth.user.entity.UserStatus;
 import com.telescope.auth.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
@@ -69,5 +72,30 @@ public class UserService {
         return userRepository.search(keyword, Limit.of(SEARCH_LIMIT)).stream()
                 .map(UserSearchResponse::from)
                 .toList();
+    }
+
+    /**
+     * 회원 관리 목록(#228). 상태를 주면 그 상태의 회원만(예: 승인 대기), 없으면 전체를 최근 가입순으로 돌려준다.
+     * 권한: 관리자({@code ADMIN}). 권한 검사는 컨트롤러가 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<MemberResponse> members(UserStatus status) {
+        List<User> users = status == null
+                ? userRepository.findAllByOrderByIdDesc()
+                : userRepository.findAllByStatusOrderByIdDesc(status);
+        return users.stream().map(MemberResponse::from).toList();
+    }
+
+    /**
+     * 가입을 승인한다(#228). 이미 승인된 회원이면 그대로 돌려준다. 권한: 관리자({@code ADMIN}).
+     *
+     * @throws BusinessException 없는 회원이면 {@code C002}
+     */
+    @Transactional
+    public MemberResponse approve(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "회원을 찾을 수 없습니다."));
+        user.approve();
+        return MemberResponse.from(user);
     }
 }

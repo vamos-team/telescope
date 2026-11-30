@@ -54,7 +54,7 @@ public class PythonAiClientStub implements PythonAiClient {
 
     @Override
     public JobStartResponse startPrediction(PredictionRequest request) {
-        return startJob("prediction", request.analysisRunId());
+        return startJob("prediction", request.predictionRunId());
     }
 
     /**
