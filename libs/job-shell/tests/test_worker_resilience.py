@@ -113,6 +113,22 @@ def test_submit_is_rejected_after_stop(db_path):
     asyncio.run(scenario())
 
 
+
+def test_existing_job_is_returned_even_while_shutting_down(db_path):
+    """같은 실행 번호로 다시 오면 종료 중이어도 처음 jobId를 돌려주고, 새 실행 번호는 거절한다(C8)."""
+    worker = make_worker(db_path)
+    service = JobService(JobRepository(db_path), worker)
+
+    async def scenario():
+        worker.start()
+        first = service.create_job(JobType.ANALYSIS, {}, idempotency_key="run-1")
+        await worker.stop()
+        assert service.create_job(JobType.ANALYSIS, {}, idempotency_key="run-1") == first
+        with pytest.raises(WorkerUnavailableError):
+            service.create_job(JobType.ANALYSIS, {}, idempotency_key="run-2")
+
+    asyncio.run(scenario())
+
 def test_submit_from_another_thread_reaches_worker(db_path):
     worker = make_worker(db_path)
     service = JobService(JobRepository(db_path), worker)
