@@ -104,6 +104,28 @@ def test_fake_mode_never_fakes_a_data_sync(db_path):
         registry.get(JobType.DATA_SYNC)(ctx, {})
 
 
+def test_fake_mode_runs_a_real_data_sync_when_the_data_dir_is_set(db_path, tmp_path):
+    from job_shell.jobs.registry import _fake_data_sync
+
+    registry = build_registry(make_settings(db_path, datasync_data_dir=str(tmp_path / "datasync")))
+
+    # 자료 준비 등 나머지는 가짜 그대로, 적재만 실제(#215)
+    assert registry.get(JobType.DATA_SYNC) is not _fake_data_sync
+    assert registry.supports(JobType.DOCUMENT_PREPARATION)
+
+
+def test_s3_bucket_makes_the_data_sync_upload_with_the_configured_region(db_path, tmp_path, monkeypatch):
+    import boto3
+
+    created = []
+    monkeypatch.setattr(boto3, "client", lambda service, region_name=None: created.append((service, region_name)) or object())
+
+    build_registry(make_settings(db_path, datasync_data_dir=str(tmp_path / "datasync"),
+                                 s3_bucket="telescope-bucket", aws_region="ap-northeast-2"))
+
+    assert created == [("s3", "ap-northeast-2")]
+
+
 @pytest.mark.parametrize("spec", ["no_colon", ":register", "sample_entrypoint:", "sample_entrypoint:missing"])
 def test_bad_entrypoint_spec_is_rejected(spec):
     with pytest.raises(ValueError, match="PIPELINE_ENTRYPOINT"):

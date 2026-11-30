@@ -10,7 +10,9 @@ from job_shell.jobs.datasync import (
     COLLECT_FAILED_MESSAGE,
     LOAD_FAILED_MESSAGE,
     NOTHING_TO_LOAD_MESSAGE,
+    UPLOAD_FAILED_MESSAGE,
     make_data_sync_pipeline,
+    make_s3_uploader,
 )
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
@@ -157,3 +159,57 @@ def test_runs_sharing_the_raw_folder_do_not_overlap(tmp_path):
         t.join()
 
     assert max(overlaps) == 1
+
+
+def test_uploads_the_new_version_to_s3_and_returns_its_key(tmp_path):
+    f = Fakes(tmp_path)
+    uploaded = []
+
+    def upload(path, key):
+        uploaded.append((path.name, path.read_bytes(), key))
+
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=upload)
+    result = run(CTX, PAYLOAD)
+
+    assert uploaded == [("finance-7.duckdb", b"duckdb", "duckdb/finance-7.duckdb")]
+    assert result["duckdbPath"] == "duckdb/finance-7.duckdb"  # 판 위치는 S3 키(retrieval이 이 키로 연다)
+    assert not (tmp_path / "duckdb" / "finance-7.duckdb").exists()  # S3가 원본이라 파드 안 판 파일은 지운다
+    assert (tmp_path / "raw" / "dart_xbrl").exists()  # 원본은 다음 적재를 위해 남긴다
+
+
+def test_upload_failure_fails_the_job_and_keeps_the_local_file(tmp_path):
+    f = Fakes(tmp_path)
+
+    def upload(path, key):
+        raise RuntimeError("AccessDenied s3://secret-bucket/duckdb")
+
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=upload)
+    with pytest.raises(PipelineError) as raised:
+        run(CTX, PAYLOAD)
+
+    assert str(raised.value) == UPLOAD_FAILED_MESSAGE  # 버킷·원문을 드러내지 않는다
+    assert (tmp_path / "duckdb" / "finance-7.duckdb").exists()  # 원인을 볼 수 있게 남긴다
+
+
+def test_rerun_of_the_same_run_uploads_to_the_same_key(tmp_path):
+    f = Fakes(tmp_path)
+    keys = []
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda p, k: keys.append(k))
+
+    run(CTX, PAYLOAD)
+    run(CTX, PAYLOAD)
+
+    assert keys == ["duckdb/finance-7.duckdb", "duckdb/finance-7.duckdb"]
+
+
+def test_s3_uploader_puts_the_file_into_the_bucket(tmp_path):
+    calls = []
+
+    class Client:
+        def upload_file(self, filename, bucket, key):
+            calls.append((filename, bucket, key))
+
+    path = tmp_path / "finance-7.duckdb"
+    make_s3_uploader(Client(), "telescope-bucket")(path, "duckdb/finance-7.duckdb")
+
+    assert calls == [(str(path), "telescope-bucket", "duckdb/finance-7.duckdb")]
