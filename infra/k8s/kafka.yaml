@@ -47,12 +47,6 @@ spec:
           resources:
             requests: { cpu: 250m, memory: 512Mi }
             limits:   { cpu: "1",  memory: 1Gi }
-          # KRaft 첫 기동(스토리지 포맷+부팅)이 느려 liveness가 9092 열리기 전에 죽이는 것을 막는다.
-          # startup이 성공할 때까지(최대 300초) liveness·readiness를 미룬다.
-          startupProbe:
-            tcpSocket: { port: 9092 }
-            periodSeconds: 10
-            failureThreshold: 30
           readinessProbe:
             tcpSocket: { port: 9092 }
             periodSeconds: 10
