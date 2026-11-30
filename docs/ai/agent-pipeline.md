@@ -2,7 +2,7 @@
 
 > 이슈 #251. **상태: 초안(전체).** 합의 전 제안이 섞여 있다. 결정과 제안은 각 표에 구분해 적었다.
 >
-> 이 문서는 ai 쪽(파이프라인 함수 안쪽)을 다룬다. 요청·결과의 바깥 모양은 backend가 정한
+> 이 문서는 ai 쪽(파이프라인 함수 안쪽)을 다룬다. 호출 모양(요청·결과·retrieval 조회)은 [api-spec.md](api-spec.md)에 따로 적는다. 요청·결과의 바깥 모양은 backend가 정한
 > `docs/backend/ai-contract.md` 2.14(호출 계약)와 `docs/backend/analysis.md`(research 결정 A1~A12)를 따르고,
 > 다른 점은 5장에 모은다.
 >
@@ -248,7 +248,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 **메모(`Memo`)**: 메모 카드·카드 메모·선 메모를 문장 단위로 나눈 것이다. 나누기는 코드가 한다.
 
 ```json
-{ "key": "m3.1", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것 같음", "where": "memo-card", "cardId": "a12…", "linkId": null, "author": 7 }
+{ "key": "m3.1", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것 같음", "where": "메모 카드", "cardId": "a12…", "linkId": null, "author": 7 }
 ```
 
 **③ LLM 1차 출력**: 분류와 주장만. 숫자·근거·판정이 없다.
@@ -286,7 +286,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 ```json
 {
   "overall": { "verdict": "보통", "text": "…" },
-  "memos": [ { "key": "m3.1", "kind": "의견", "text": "…", "where": "memo-card", "cardId": "a12…" } ],
+  "memos": [ { "key": "m3.1", "kind": "의견", "text": "…", "where": "메모 카드", "cardId": "a12…" } ],
   "claims": [ { "id": "c1", "text": "…", "from": "사용자 주장", "source": "사용자 주장", "cardId": "a12…",
                 "tags": ["da"], "company": "SKT", "verdict": "보통", "need": "…",
                 "evidence": [ { "cite": "[20260318000532:D320000#r5c1]", "label": "SKT 감가상각비 590.7십억원", "source": "공시",
