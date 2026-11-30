@@ -266,7 +266,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 
 | 단계 | 입력 | 출력 | 맡는 것 |
 |---|---|---|---|
-| ① 입력 조립 | `review`(고른 주장), `dataVersion`, `allowedDocuments`, `JobContext`, 대상 회사(2.6 G5) | `PredictionInput`(Jupeter 스키마 1.0), `chunkMap: {chunk_id → cite, publishedDate}`, `lines: EvidenceLine[]` | 코드 + retrieval (4장) |
+| ① 입력 조립 | `review`(고른 주장), `dataVersion`, `allowedDocuments`, `JobContext`, 대상 회사(설정, 2.6 G5) | `PredictionInput`(Jupeter 스키마 1.0), `chunkMap: {chunk_id → cite, publishedDate}`, `lines: EvidenceLine[]` | 코드 + retrieval (4장) |
 | ② 추론 | `PredictionInput` | `PredictionOutput`(README 4장) | Jupeter |
 | ③ 가정 | `lines`(대상 회사·기준 분기·공시·원본값), 가정 대상 계정(2.6 G6) | `assumptions[]` | 코드 |
 | ④ 질문 문장 | 고른 주장, 신호 요약(아래), `assumptions` | `questions[]` 초안 | LLM |
@@ -352,7 +352,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 
 | # | 항목 | 내용 | 후보 |
 |---|---|---|---|
-| G5 | **대상 회사** | Jupeter는 종목 하나(`stock_code`)를 받고, 가정도 "대상 회사"의 값이다. 캔버스와 요청 어디에도 대상 회사가 없다. 데모는 설정값(`analysis.json` `focus`)을 쓴다 | (a) 설정으로 고정(기획서 F-12 "대상 회사"는 설정) (b) 캔버스를 만들 때 입력 (c) 고른 주장의 회사 중 가장 많은 것 |
+| G5 | **대상 회사** — 결정: 설정으로 고정 (2026-11-30) | Jupeter는 종목 하나(`stock_code`)를 받고, 가정도 "대상 회사"의 값이다. 캔버스와 요청에는 대상 회사가 없다 | agent 설정에 대상 회사 하나(종목 코드, 종목 이름, DART 고유번호, 업종 코드)를 둔다. 값은 코드에 쓰지 않는다(기획서 3.3 원칙 7, F-12). 요청 칸을 늘리지 않아 계약은 바뀌지 않는다. 버린 안: 캔버스를 만들 때 입력(canvas·화면 변경이 필요), 주장의 회사로 추론(주장마다 회사가 달라 결과가 흔들린다) |
 | G6 | **가정 대상 계정** | 어떤 계정을 가정으로 남길지. 데모는 `analysis.json` `deliverables[].assume` 합집합 | 설정으로 둔다(F-12). 위치는 ai 설정 또는 요청 칸 |
 | G7 | **질문 기준 입력** | 기획서 3.2는 질문하기 입력에 "질문 기준 설정"을 두었지만 `PREDICTION` 요청에 `userInput`이 없다 | 요청에 `userInput` 추가(backend) 또는 검토의 `userInput`을 그대로 씀 |
 | G8 | **Jupeter 실패** | 모델을 받지 못하거나 추론이 실패할 때 | (a) 작업 실패 (b) 신호 없이 질문 생성하고 `meta.warnings`에 남김. 제안은 (a): 신호 없는 질문이 같은 결과처럼 저장되는 것을 막는다 |
