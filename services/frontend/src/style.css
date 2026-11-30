@@ -697,8 +697,9 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .hnav>button small{margin-left:auto;color:var(--t-cap)}
 .hnav>button:hover{background:var(--hover)}
 .hnav>button[aria-current="page"]{background:var(--primary-weak);color:var(--primary-text);font-weight:700}
-/* 회원 관리 옆 승인 대기 인원(#230): 있으면 눈에 띄게 */
-.hnav>button small.due{min-width:20px;padding:1px 6px;border-radius:999px;background:var(--yel-weak);color:var(--yel);font-weight:700;text-align:center}
+/* 회원 관리 옆 승인 대기 인원(#230): 있으면 포인트 색 배지로(알림 숫자처럼) */
+.hnav>button small.due{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--primary);color:var(--on-primary);
+  font-size:11.5px;font-weight:700;line-height:20px;text-align:center}
 .hnav .who{margin:auto -10px 0}  /* .hnav 좌우 여백만큼 넓혀 캔버스 왼쪽 패널과 같은 폭 */
 .hmain{flex:1;min-width:0;overflow:auto;padding:24px 32px}
 .hmain header{display:flex;align-items:center;gap:10px;margin-bottom:20px}
@@ -1708,15 +1709,21 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .members .seg button{height:30px;padding:0 12px;border-radius:var(--r-sm);background:none;color:var(--t-sub);font-size:13px}
 .members .seg button[aria-selected="true"]{background:var(--surface);color:var(--t-strong);font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.09)}
 .members .seg small{margin-left:4px;color:var(--t-cap)}
-.members .m-ok,.members .m-err{margin:0 0 12px;padding:10px 12px;border-radius:var(--r-md);font-size:13px}
-.members .m-ok{background:var(--green-weak);color:var(--green)} .members .m-err{background:rgba(210,32,48,.08);color:var(--red)}
+/* 안내 · 오류: 앱 포인트 색(남보라) 안에서 왼쪽 강조선으로 구분 */
+.members .m-ok,.members .m-err{margin:0 0 12px;padding:10px 14px;border-radius:var(--r-md);border-left:3px solid;font-size:13px;line-height:1.5}
+.members .m-ok{background:var(--primary-weak);border-color:var(--primary);color:var(--t-strong)}
+.members .m-err{background:var(--bg-grey);border-color:var(--red);color:var(--red)}
 .members table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;font-size:13.5px}
 .members th,.members td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .members th{background:var(--bg-grey);font-size:12.5px;font-weight:700;color:var(--t-sub)}
 .members tr:last-child td{border-bottom:none}
 .members td b{color:var(--t-strong)}
-.members .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:var(--green-weak);color:var(--green)}
-.members .badge[data-status="PENDING"]{background:var(--yel-weak);color:var(--yel)}
+/* 상태: 점 + 글자. 승인 대기는 할 일이라 포인트 색, 승인됨은 끝난 상태라 회색으로 차분하게 */
+.members .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;
+  background:var(--bg-grey);color:var(--t-sub)}
+.members .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--t-cap)}
+.members .badge[data-status="PENDING"]{background:var(--primary-weak);color:var(--primary-text)}
+.members .badge[data-status="PENDING"]::before{background:var(--primary)}
 .members td .primary{height:30px;padding:0 14px;border-radius:var(--r-sm);background:var(--primary);color:var(--on-primary);font-weight:700;font-size:13px}
 .members td .primary:hover:not(:disabled){background:var(--primary-press)}
 .members td .primary:disabled{opacity:.55;cursor:default}
