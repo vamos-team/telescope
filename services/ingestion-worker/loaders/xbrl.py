@@ -321,8 +321,9 @@ def _fill_labels(con) -> None:
       l AS (SELECT concept, max(text) AS text FROM label WHERE lang = 'ko' AND role = 'label' GROUP BY concept)
       SELECT a.rcept_no, a.seq, l.text, a.candidate_names FROM fact_annotation a JOIN f USING (rcept_no, seq)
       JOIN l USING (concept) WHERE coalesce(a.concept_label, '') = ''""").fetchall()
-    con.executemany("UPDATE fact_annotation SET concept_label = ?, candidate_names = ? WHERE rcept_no = ? AND seq = ?",
-                    [(_strip(t), list(dict.fromkeys([_strip(t)] + (names or []))), r, s) for r, s, t, names in rows])
+    if rows:                     # 채울 행이 없을 수 있다. duckdb의 executemany는 빈 목록이면 오류를 낸다
+        con.executemany("UPDATE fact_annotation SET concept_label = ?, candidate_names = ? WHERE rcept_no = ? AND seq = ?",
+                        [(_strip(t), list(dict.fromkeys([_strip(t)] + (names or []))), r, s) for r, s, t, names in rows])
 
 
 def _insert(con, table: str, rows: list[tuple]) -> None:
