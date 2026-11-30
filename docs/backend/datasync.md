@@ -23,6 +23,8 @@
             ④ 수집기: 회사마다 DART에서 정기공시 XBRL zip 받기(이미 받은 건 건너뜀) + 택소노미
             ⑤ 적재기: 받아 둔 zip 전체로 새 DuckDB 파일 만들기(.tmp로 만들고 검증한 뒤 이름 바꾸기)
                → <DATASYNC_DATA_DIR>/duckdb/finance-<실행번호>.duckdb
+            ⑤' 운영(S3_BUCKET 있음): S3 duckdb/finance-<실행번호>.duckdb로 올리고 파드 안 판 파일은 지움.
+               다 올라간 뒤에만 성공, 판 위치(duckdbPath)는 S3 키(S15)
    ▼
 [backend] ⑥ 결과 확인 스케줄러(1분마다): 접수 번호가 없는 작업은 같은 실행 번호로 다시 보내고(멱등),
              끝나지 않은 적재 작업의 ai 상태를 물음
@@ -52,7 +54,7 @@
 | `corp-codes` | `DATASYNC_CORP_CODES` | 비어 있음 | 대상 회사 DART 고유번호(쉼표). 비어 있으면 시작하지 않음 |
 | `years` | `DATASYNC_YEARS` | 5 | 오늘부터 몇 년 전 공시까지 받을지 |
 
-ai/server: `DATASYNC_DATA_DIR`(작업 폴더, 값이 있을 때만 real 모드에서 적재를 받음), `OPENDART_API_KEY`(DART API 키).
+job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면 `PIPELINE_MODE`와 상관없이 실제로 적재, S16), `S3_BUCKET`·`AWS_REGION`(있으면 새 판을 S3에 올림, S15), `OPENDART_API_KEY`(DART API 키), 적재기의 `PARSER_EMBED_MODEL`.
 
 `OPENDART_API_KEY`는 **ai/server 설정(`ai/server/.env`)으로는 전달되지 않는다.** 수집기(`_api_key()`)가 ① 프로세스 환경변수, ② 저장소 루트 `.env` 순서로만 읽고, ai/server 설정은 이 키를 선언하지 않으며 `.env` 값을 환경변수로 올리지도 않는다.
 
@@ -131,6 +133,7 @@ ai/server: `DATASYNC_DATA_DIR`(작업 폴더, 값이 있을 때만 real 모드�
 
 - backend 가짜 ai(`PythonAiClientStub`)는 적재 시작을 거절하고, ai/server 가짜 모드는 적재 작업을 늘 실패시킨다("가짜 모드에서는 재무 데이터를 적재하지 않습니다.").
 - 이유: 가짜 성공을 내면 파일이 없는 판이 활성화되어, 분석이 존재하지 않는 숫자를 가리키게 된다.
+- #215부터는 `DATASYNC_DATA_DIR`이 있으면 가짜 모드에서도 실제 적재가 붙는다(S16). 작업 폴더가 없을 때만 늘 실패한다.
 
 ### S9. ai/server 실제 모드에서 ai 등록 함수를 필수로 두지 않는다
 
@@ -179,6 +182,27 @@ ai/server: `DATASYNC_DATA_DIR`(작업 폴더, 값이 있을 때만 real 모드�
 - 작업 상태(`Job`)와 판(`DataVersion`)을 두 번에 나눠 읽는다. PostgreSQL 기본(READ COMMITTED)에서는 문장마다 새 스냅샷이라, 그 사이 결과 확인이 성공과 새 판을 커밋하면 "RUNNING인데 판이 켜진" 응답이 나올 수 있다.
 - 선택: `recentRuns`, `describe`를 `REPEATABLE READ` 읽기 전용 트랜잭션으로. 한 쿼리로 합치는 안은 다른 도메인(`job`)의 저장소를 직접 쓰게 돼 버렸다.
 
+### S15. 운영의 판은 S3에 두고, 다 올라간 뒤에만 성공으로 본다 (#215)
+
+- 읽는 쪽 retrieval은 판을 S3에서 받아 연다(`services/retrieval/stores.py`). 그래서 job-shell이 적재를 마치면 새 판을 S3 `duckdb/finance-<실행번호>.duckdb`에 올리고, 결과의 `duckdbPath`를 **S3 키**로 돌려준다. research는 이 값을 그대로 `DataVersion.filePath`에 남긴다(코드 변경 없음).
+- **올리기가 끝난 뒤에만 성공**이다. 올리다 실패하면 "재무 데이터 판을 저장하지 못했습니다."로 작업이 실패하고 이전 판이 계속 쓰인다(없는 판이 켜지지 않게). 원인을 볼 수 있게 파드 안 판 파일은 남긴다.
+- 성공하면 파드 안 판 파일은 지운다. S3가 원본이고, 판이 쌓여 작업 볼륨(PVC)이 차는 걸 막는다. 공시 원본(`raw/`)은 다음 적재 때 다시 받지 않도록 남긴다.
+- 같은 실행 번호로 다시 돌면 같은 키에 다시 올린다(S12 멱등과 맞음).
+- 교체는 파일을 덮어쓰는 게 아니라 새 키에 올린 뒤 활성 판 표시를 옮기는 방식이다(S4). 진행 중인 분석은 시작할 때 받은 판 키를 계속 읽는다.
+- `S3_BUCKET`이 없으면(로컬) 지금처럼 파드 안 파일 경로를 돌려준다.
+- 버린 안: 파드 안 파일만 두고 retrieval이 공유 볼륨으로 읽기(gp3 볼륨은 한 파드만 붙음), 같은 키에 덮어쓰기(읽는 중인 판이 바뀜).
+- 자격증명은 서비스 계정 `s3-access`(IRSA). `duckdb/` 경로 쓰기 권한은 인프라에 확인을 요청했다.
+
+### S16. 작업 폴더가 있으면 모드와 상관없이 실제로 적재한다 (#215)
+
+| 후보 | 판단 |
+|---|---|
+| **(a) `DATASYNC_DATA_DIR`이 있으면 `PIPELINE_MODE`와 상관없이 적재는 실제 (선택)** | 설정 하나로 끝난다. 가짜 적재는 원래 의미가 없고(S8), 작업 폴더를 준 것 자체가 실제로 적재하겠다는 뜻이다. 운영은 자료 준비를 가짜로 둔 채(ai 함수가 붙기 전) 적재만 실제로 돌린다 |
+| (b) 실제로 돌릴 작업 목록(`REAL_JOB_TYPES`) | 명시적이지만 설정이 늘고, 자료 준비가 붙을 때 또 바꿔야 한다 |
+| (c) 실제 모드에서 등록 안 된 작업은 가짜로 | 운영에서 가짜 결과가 진짜처럼 저장될 수 있다(S9에서 일부러 막음) |
+
+- 구현: `registry.attach_data_sync`가 두 모드 모두에서 작업 폴더가 있으면 실제 적재를 붙인다.
+
 ## 5. 관리자 API
 
 | API | 응답 |
@@ -201,11 +225,11 @@ ai/server: `DATASYNC_DATA_DIR`(작업 폴더, 값이 있을 때만 real 모드�
 
 | 문제 | 영향 | 비고 |
 |---|---|---|
-| ai/server 이미지에 수집·적재 의존성이 없다 | 배포에서 실제 적재를 하면 불러오기에서 실패한다 | duckdb, numpy, lxml, 임베딩 모델(sentence-transformers·torch). #109와 함께 |
+| ~~ai/server 이미지에 수집·적재 의존성이 없다~~ | — | #207에서 ingestion-worker 베이스 이미지로 해결 |
 | 적재기는 임베딩 모델(`PARSER_EMBED_MODEL`)이 꼭 필요하다 | 모델이 없으면 적재가 실패한다 | 모델 선택·메모리는 ai 담당과 |
-| DuckDB 파일 위치가 ai/server 작업 폴더다 | 읽는 쪽(mcp-server)이 다른 서버면 볼 수 없다 | S3·공유 저장소 등 ai 담당과(전달함) |
-| 대상 회사 고유번호가 설정에 없다 | 비어 있으면 시작하지 않는다(`400`) | SKT·SKB·KT·LGU+ 고유번호를 확인해 `DATASYNC_CORP_CODES`로 |
+| ~~DuckDB 파일 위치가 ai/server 작업 폴더다~~ | — | #215에서 S3로(S15). `duckdb/` 쓰기 권한은 인프라 확인 대기 |
+| ~~대상 회사 고유번호가 설정에 없다~~ | — | 배포 매니페스트(`research.yaml`)에 SKT·SKB·KT·LGU+ 4곳이 들어감 |
 | 적재가 오래 걸리면 ai/server 작업 자리 하나를 차지한다 | 그동안 업로드 파싱이 기다릴 수 있다 | 새벽에 돌아 겹치는 일이 드물다. 문제가 되면 전용 자리 |
-| 지난 판 파일을 지우지 않는다 | 판마다 파일이 쌓인다 | 보관 기간은 문서 보관 정책과 함께 |
+| 지난 판을 지우지 않는다 | 판마다 S3에 쌓인다 | 보관 기간은 문서 보관 정책과 함께(루트 `AGENTS.md` 7장 미정) |
 | `V14`는 두 테이블이 비어 있다고 본다(`job_id`, `file_path`를 기본값 없이 `NOT NULL`로 추가) | 행이 있으면 마이그레이션이 실패한다 | #135 전에는 이 테이블에 쓰는 코드가 없어(빈 `datasync` 패키지, 배치 없음) 모든 환경에서 비어 있다. 손으로 넣은 행이 있으면 먼저 지운다 |
 | 원문 XML·리포트 수집은 배치에 없다 | `dart_document.py`·`naver_research.py`는 수동 | 필요하면 같은 방식으로 |
