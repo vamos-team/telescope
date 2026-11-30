@@ -259,7 +259,7 @@ backend                                   ai
 
 - 원칙은 이미 세워져 있다(`backend/AGENTS.md` 6번, `entities.md` 5): 허용 문서 범위와
   기준 시점은 서버가 강제하고, LLM이 인자로 정하지 않는다. `AnalysisRequest`가 이미
-  `allowedDocumentVersionIds`(목록)와 `asOfDate`를 갖고 있다.
+  `allowedDocumentVersionIds`(목록)와 `asOfDate`를 갖고 있다(당시 모양. 2.14에서 `allowedDocuments`로 바뀜).
 - **간극**: `PredictionRequest`(현재 초안)에는 `analysisRunId`와 `asOfDate`만 있고
   `allowedDocumentVersionIds`가 없다. 그런데 `entities.md` 3.5는 "ai는 기준 시점 이전에
   발행된 자료만 사용한다. 이후 발행 문서는 서버가 허용 문서에서 제외한다"고 적어, 예측도
@@ -516,11 +516,11 @@ backend                                   ai
 
 | 위치 | 변경 | 이슈 |
 |---|---|---|
-| `libs/job-shell` `AnalysisJobRequest` | `profileSnapshotJson` → `userInput`, `dataVersion`·`canvas` 추가, 허용 문서 최소 1개 검사 제거, `analysisRunId` 멱등 | #216 |
+| `libs/job-shell` `AnalysisJobRequest` | `profileSnapshotJson` → `userInput`, `dataVersion`·`canvas` 추가, 허용 문서 최소 1개 검사 제거, `analysisRunId` 멱등 — **반영** | #216 |
 | research 결과 처리기 | 근거 범위(C6)와 발행일(C9) 검증 | #218, #219 |
 | `docs/erd/entities.md` | 예산서 필수 규칙을 MVP 선택으로(C5), 재무 데이터 기준 시점 미정 항목 정리(C9) | #216 |
-| `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 | #216 |
-| research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로 | #216 |
+| `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 — **반영** | #216 |
+| research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로(`DataVersionRef`, `AllowedDocument` 공용) — **반영**. 요청을 만들어 보내는 서비스 코드는 #218·#219 | #216 |
 | research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·결과 JSONB, `prediction_run` 결과 JSONB, `analysis_finding` 정리 | #218, #219 |
 
 ## 3. 아직 정해지지 않은 것 (요약)
