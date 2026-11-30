@@ -122,7 +122,6 @@ class JobStatusResponse(CamelModel):
     error_message: str | None
 
 
-# 기준 시점·허용 문서는 payload에서 빼고 JobContext로만 넘긴다(파이프라인이 바꾸지 못하게)
 # 기준 시점은 JobContext로만 넘긴다. 허용 문서는 ID를 JobContext로 고정하고, 역할·발행일 같은 정보는 payload에도 남긴다
 CONTEXT_FIELDS = {"as_of_date"}
 
