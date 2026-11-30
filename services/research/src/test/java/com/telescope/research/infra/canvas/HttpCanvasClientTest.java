@@ -16,11 +16,11 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-class HttpCanvasAccessClientTest {
+class HttpCanvasClientTest {
 
     private final RestClient.Builder builder = RestClient.builder().baseUrl("http://canvas");
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-    private final HttpCanvasAccessClient client = new HttpCanvasAccessClient(builder.build());
+    private final HttpCanvasClient client = new HttpCanvasClient(builder.build());
 
     private void respond(String role) {
         String body = role == null

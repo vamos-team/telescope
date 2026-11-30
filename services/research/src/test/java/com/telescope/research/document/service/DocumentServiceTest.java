@@ -12,6 +12,7 @@ import com.telescope.research.document.repository.DocumentVersionRepository;
 import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.python.AiCallFailedException;
 import com.telescope.research.infra.python.AiJobStatus;
 import com.telescope.research.infra.python.AnalysisRequest;
@@ -313,8 +314,8 @@ class DocumentServiceTest {
         return USER_IDS.incrementAndGet();
     }
 
-    /** 문서가 쓰는 캔버스 권한 확인의 테스트 구현. 운영은 canvas 서비스를 HTTP로 부른다(HttpCanvasAccessClient). */
-    static class FakeCanvasAccess implements CanvasAccessClient {
+    /** 문서가 쓰는 캔버스 권한 확인의 테스트 구현. 운영은 canvas 서비스를 HTTP로 부른다(HttpCanvasClient). */
+    static class FakeCanvasAccess implements CanvasClient {
         private final java.util.Map<Long, String> roles = new java.util.HashMap<>();
         void clear() { roles.clear(); }
         void grant(Long userId, String role) { roles.put(userId, role); }

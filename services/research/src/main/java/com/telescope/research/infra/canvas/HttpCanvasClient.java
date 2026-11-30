@@ -1,7 +1,6 @@
 package com.telescope.research.infra.canvas;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.telescope.research.document.service.CanvasAccessClient;
 import com.telescope.common.auth.InternalApiKeyFilter;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
@@ -19,12 +18,12 @@ import java.time.Duration;
 import java.util.Locale;
 
 /**
- * 문서가 캔버스 권한을 canvas 서비스의 내부 API로 확인한다.
+ * canvas 서비스의 내부 API를 HTTP로 부른다.
  * 권한을 확인하지 못하면(응답 없음·오류) 막는다. 모르면 거절한다.
  */
 @Slf4j
 @Component
-public class HttpCanvasAccessClient implements CanvasAccessClient {
+public class HttpCanvasClient implements CanvasClient {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(1);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(2);
@@ -32,8 +31,8 @@ public class HttpCanvasAccessClient implements CanvasAccessClient {
     private final RestClient client;
 
     @Autowired
-    public HttpCanvasAccessClient(@Value("${app.canvas-service.base-url}") String baseUrl,
-                                  @Value("${app.internal-api-key:}") String apiKey) {
+    public HttpCanvasClient(@Value("${app.canvas-service.base-url}") String baseUrl,
+                            @Value("${app.internal-api-key:}") String apiKey) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -48,7 +47,7 @@ public class HttpCanvasAccessClient implements CanvasAccessClient {
                 .build();
     }
 
-    HttpCanvasAccessClient(RestClient client) {
+    HttpCanvasClient(RestClient client) {
         this.client = client;
     }
 
