@@ -16,7 +16,12 @@ const myJob = computed(() => cv.user?.job ?? memberOf(cv.user!.name)?.job);  // 
 const groups = computed(() => {
   const g: Record<string, { id: string; title: string; sub: string; co?: string; src: string }[]> = { "공시 표": [], "IR·AR": [], "뉴스": [], "사내 자료": [], "비교·시각화": [] };
   for (const c of cv.cards) {
-    if (c.kind === "table") { const t = api.tableInfo(c.tableId); g["공시 표"].push({ id: c.id, title: t.title, sub: `${t.period || t.basis} · ${c.rows.length}행`, co: t.company, src: "dart" }); }
+    if (c.kind === "table") {
+      let t: ReturnType<typeof api.tableInfo> | null = null;
+      try { t = api.tableInfo(c.tableId); } catch { /* 원본 없음 (적재 판 변경 등) */ }
+      g["공시 표"].push(t ? { id: c.id, title: t.title, sub: `${t.period || t.basis} · ${c.rows.length}행`, co: t.company, src: "dart" }
+        : { id: c.id, title: "원본 없음", sub: c.tableId, src: "dart" });
+    }
     else if (c.kind === "doc") { const d = api.docs.get(c.docId); if (d) g[SRC_GROUP[d.kind]].push({ id: c.id, title: docTitle(d), sub: `${KIND_LABEL[d.kind]} · ${d.publisher} · ${d.date}`, co: d.company, src: d.kind }); }
     else if (c.kind === "compare") g["비교·시각화"].push({ id: c.id, title: "계정 대응 비교", sub: `표 ${c.sources.length}개`, src: "viz" });
     else if (c.kind === "chart") g["비교·시각화"].push({ id: c.id, title: "시각화", sub: `표 ${c.sources.length}개`, src: "viz" });

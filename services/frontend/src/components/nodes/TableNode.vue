@@ -12,20 +12,26 @@ const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => voi
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as TableCard);
 const t = ref<SourceTable | null>(null);
+const lost = ref(false);  // 원본 없음 (없는 표 · 적재 판 변경). 카드는 지우지 않고 저장한 tableId를 보여 줌
 // 캔버스를 바꾸면 같은 카드 ID에 다른 표가 올 수 있어 tableId를 감시해 다시 읽음. 늦게 온 이전 응답은 버림
 watch(() => card.value?.tableId, async (id) => {
-  t.value = null;
+  t.value = null; lost.value = false;
   if (!id) return;
-  const loaded = await api.table(id);
-  if (card.value?.tableId === id) t.value = loaded;
+  try {
+    const loaded = await api.table(id);
+    if (card.value?.tableId === id) t.value = loaded;
+  } catch {
+    if (card.value?.tableId === id) lost.value = true;
+  }
 }, { immediate: true });
 
 const val = (r: number, c: number) => {
   const k = `${r},${c}`;
   return k in card.value.edits ? card.value.edits[k] : t.value!.rows[r].values[c];
 };
+// 적재 판이 바뀌어 저장한 행이 표에 없을 수 있어 있는 행만 그림
 const rows = computed(() => {
-  const rs = [...card.value.rows]; const s = card.value.sort; if (!s || !t.value) return rs;
+  const rs = card.value.rows.filter((r) => t.value && r < t.value.rows.length); const s = card.value.sort; if (!s || !t.value) return rs;
   const get = (r: number) => (s.key === "label" ? t.value!.rows[r].label : val(r, s.key as number));
   return rs.sort((a, b) => { const x = get(a), y = get(b); const d = typeof x === "string" ? x.localeCompare(y as string, "ko") : (x ?? 0) - ((y as number) ?? 0); return s.desc ? -d : d; });
 });
@@ -38,8 +44,11 @@ function cycleSort(key: string | number) {
 // 표시 단위: 원본 그대로 또는 십억원 환산 (편집은 원본 단위로 되돌려 저장)
 const factor = computed(() => cv.unit === "bil" && t.value ? UNIT_TO_BIL[t.value.unit] ?? 1 : 1);
 const unitLabel = computed(() => cv.unit === "bil" ? "십억원" : t.value?.unit);
+// 일부 값 누락: 고른 셀 중 값이 없는 칸(수정값 반영) + 표에서 사라진 행
+const missing = computed(() => !t.value ? 0 : rows.value.reduce((n, r) => n + card.value.cols.filter((c) => val(r, c) == null).length, 0)
+  + (card.value.rows.length - rows.value.length) * card.value.cols.length);
 const fmt = (v: number | null | undefined) => {
-  if (v == null) return "";
+  if (v == null) return "—";
   const x = Math.abs(v * factor.value), s = cv.unit === "raw" ? x.toLocaleString("ko-KR")
     : x.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   return v < 0 ? `(${s})` : s;
@@ -47,7 +56,7 @@ const fmt = (v: number | null | undefined) => {
 const noteId = (n: string) => api.noteTable(t.value!.rcept_no, n);
 function edit(r: number, c: number, e: Event) {
   const s = (e.target as HTMLElement).innerText.trim();
-  if (s === fmt(val(r, c))) return;  // 포커스만 두었다 벗어나면 저장하지 않음 (표시용 반올림이 원본을 바꾸지 않게)
+  if (s === fmt(val(r, c)) || (!s && val(r, c) == null)) return;  // 포커스만 두었다 벗어나면 저장하지 않음 (표시용 반올림이 원본을 바꾸지 않게)
   const neg = /^\(.*\)$/.test(s) || s.startsWith("-");
   const n = s ? parseFloat(s.replace(/[(),\s-]/g, "")) : null;
   if (n === null || !Number.isNaN(n)) cv.editCell(card.value.id, r, c, n === null ? null : (neg ? -n : n) / factor.value);
@@ -56,13 +65,18 @@ function edit(r: number, c: number, e: Event) {
 
 <template>
   <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="t" class="card" data-src="dart" :class="{ focus: cv.focus === card.id }">
+  <section v-if="card" class="card" data-src="dart" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <span class="co">공시 {{ t.company }}</span><div class="t"><b>{{ t.title }}</b><small>{{ t.basis }} / {{ t.period || t.rcept_no }}</small></div>
-      <button class="nodrag txt" @click="cv.openSource(card.tableId, [], card.id)" title="원본 표에서 행 고르기">원본</button>
+      <template v-if="t"><span class="co">공시 {{ t.company }}</span><div class="t"><b>{{ t.title }}</b><small>{{ t.basis }} / {{ t.period || t.rcept_no }}</small></div>
+        <button class="nodrag txt" @click="cv.openSource(card.tableId, [], card.id)" title="원본 표에서 행 고르기">원본</button></template>
+      <template v-else><span class="co">공시</span><div class="t"><b>{{ lost ? "원본 없음" : "공시 표" }}</b><small>{{ card.tableId }}</small></div></template>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>
     </header>
+    <p v-if="lost" class="empty" role="alert">원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
+    <p v-else-if="!t" class="empty" role="status">표를 불러오는 중…</p>
+    <p v-else-if="!t.rows.length" class="empty">표에 값이 없습니다.</p>
+    <template v-else>
     <div class="tw nodrag nowheel">
       <table class="g"><thead><tr>
         <th @click="cycleSort('label')">계정</th>
@@ -78,9 +92,10 @@ function edit(r: number, c: number, e: Event) {
         </tr>
       </tbody></table>
     </div>
-    <footer>단위 {{ unitLabel }} · {{ card.rows.length }}행
+    <footer>단위 {{ unitLabel }} · {{ rows.length }}행<b v-if="missing" class="miss"> · 값 {{ missing }}개 없음</b>
       <select class="nodrag" :value="card.vcol" @change="cv.setPeriod(card.id, +($event.target as HTMLSelectElement).value)">
         <option v-for="c in card.cols" :key="c" :value="c">비교 열: {{ t.cols[c] }}</option></select></footer>
+    </template>
     <CardMemo :id="card.id" :text="card.memo" />
   </section>
 </template>
