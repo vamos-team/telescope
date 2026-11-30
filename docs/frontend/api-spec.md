@@ -354,7 +354,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 캔버스 열기 | 구독(`/topic/canvases/{id}/events` 등) → `GET /canvases/{id}` → `lastSeq` 뒤 메시지만 반영 |
 | 다른 사람 변경 | `firstSeq`가 내 마지막 번호 + 1이면 반영, 아니면 캔버스를 다시 조회. 내 `requestId`면 번호만 올림 |
 | 커서 | 마우스 위치를 캔버스 좌표로 `/app/canvases/{id}/cursor`에 50ms마다 최대 1번. 받은 커서 중 내 것은 무시 |
-| 접속자 | `/app/canvases/{id}/presence`로 지금 목록을 한 번 받고, `/topic/canvases/{id}/presence`로 들어옴·나감 반영. 헤더에 `접속 {n}명`(마우스를 올리면 이름). 커서 옆에도 이름. 이름은 메시지의 `user.name`을 기억해 쓰고(`rememberPerson`, `nameOf`), 모르면 `사용자 {id}` |
+| 접속자 | `/app/canvases/{id}/presence`로 지금 목록을 한 번 받고, `/topic/canvases/{id}/presence`로 들어옴·나감 반영. 헤더의 `접속 {n}명` 버튼에서 접속자 팝오버를 열어 다른 협업자를 선택해 커서 위치를 따라갈 수 있음(커서 미수신·대상 퇴장·연결 단절 시 안내 후 안전 종료, #244). 커서 옆에도 이름. 이름은 메시지의 `user.name`을 기억해 쓰고(`rememberPerson`, `nameOf`), 모르면 `사용자 {id}` |
 | 권한 알림 | `/user/queue/canvases`: `revoked`·`deleted`면 남은 조작을 보내고 페이지 홈으로("이 캔버스를 볼 권한이 없습니다." · "캔버스가 삭제되었습니다."), `role_changed`면 편집 도구를 권한에 맞춤 |
 | 재접속 | 다시 연결되고 구독을 마치면 보내지 못한 조작을 먼저 보낸 뒤 캔버스를 다시 조회. 끊기면 다른 사람 커서를 지움 |
 
