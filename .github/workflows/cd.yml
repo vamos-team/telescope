@@ -126,9 +126,19 @@ jobs:
           BUILD_RETRIEVAL: ${{ steps.tags.outputs.build_retrieval }}
           BASE_IMAGE: ghcr.io/${{ github.repository }}/ingestion-worker-base
         run: |
+          # 역할이 push(PutImage)는 되나 read(DescribeImages/manifest inspect)는 막혀 있어, 이미 있는 태그를 미리
+          # 가려낼 수 없다. 그래서 그냥 빌드·push하고, ECR이 immutable 태그라 "이미 같은 내용으로 있음"으로 거부하면
+          # 그건 원하는 상태(동일 이미지가 이미 ECR에 있음)이므로 성공으로 처리한다. 그 외 실패만 잡으로 올린다.
           build() {
-            if [ "$1" != true ]; then echo "$2 는 이미 ECR 에 있음, 빌드/푸시 건너뜀"; return; fi
-            docker buildx build --platform linux/amd64 -t "$REGISTRY/$ECR_REPOSITORY:$2" -f "$3" --push "${@:5}" "$4"
+            if [ "$1" != true ]; then echo "$2 는 변경 없어 빌드/푸시 건너뜀"; return; fi
+            if docker buildx build --platform linux/amd64 -t "$REGISTRY/$ECR_REPOSITORY:$2" -f "$3" --push "${@:5}" "$4" >/tmp/build.log 2>&1; then
+              cat /tmp/build.log; return 0
+            fi
+            cat /tmp/build.log
+            if grep -q "cannot be overwritten because the tag is immutable" /tmp/build.log; then
+              echo "$2 는 이미 ECR 에 같은 내용으로 있음(immutable) — 건너뛰고 성공 처리"; return 0
+            fi
+            echo "::error::$2 빌드/푸시 실패"; return 1
           }
           build "$BUILD_RESEARCH" "$RESEARCH" infra/docker/Dockerfile.jvm . --build-arg MODULE=research
           build "$BUILD_AUTH" "$AUTH" infra/docker/Dockerfile.jvm . --build-arg MODULE=auth

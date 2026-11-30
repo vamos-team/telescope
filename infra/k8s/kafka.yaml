@@ -67,6 +67,9 @@ kind: Service
 metadata: { name: kafka }
 spec:
   clusterIP: None            # 헤드리스: kafka-0.kafka 로 브로커를 직접 가리킴(KRaft 쿼럼 주소와 일치)
+  # kafka-0가 Ready 되기 전에도 kafka-0.kafka DNS가 풀려야 한다. 안 그러면 브로커가 기동 중
+  # KRaft 쿼럼(kafka-0.kafka:9093)을 못 찾아 9092를 못 열고, Ready도 영영 안 되는 교착에 빠진다.
+  publishNotReadyAddresses: true
   selector: { app: kafka }
   ports:
     - { name: client, port: 9092, targetPort: 9092 }
