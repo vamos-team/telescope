@@ -50,18 +50,31 @@ it("로그인 실패(401 A001)면 오류를 던지고 들어가지 않는다", a
   expect(token).toBeNull();
 });
 
-it("회원가입은 역할 없이 보내고 응답 토큰으로 바로 들어간다", async () => {
-  const fetch = vi.fn(async (_url: string, _init: RequestInit) => ok(authData, 201));
+it("회원가입은 역할 없이 보내고, 승인 대기라 토큰을 받지 않아 로그인되지 않는다(#228)", async () => {
+  const pending = { ...user, status: "PENDING" };
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => ok(pending, 201));
   vi.stubGlobal("fetch", fetch);
   const cv = useCanvas();
 
-  await cv.signUp({ employeeNo: "E1001", password: "password-1", name: "김예산", job: "재무기획" });
+  const created = await cv.signUp({ employeeNo: "E1001", password: "password-1", name: "김예산", job: "재무기획" });
 
   const [url, init] = fetch.mock.calls[0];
   expect(url).toBe("/api/v1/auth/signup");
   expect(JSON.parse(String(init.body))).toEqual({ employeeNo: "E1001", password: "password-1", name: "김예산", job: "재무기획" });
-  expect(token).toBe("jwt-1");
-  expect(cv.user?.id).toBe(7);
+  expect(created).toMatchObject({ employeeNo: "E1001", status: "PENDING" });
+  expect(token).toBeNull();
+  expect(cv.user).toBeNull();
+});
+
+it("승인 대기 계정이 로그인하면 A007 안내 문구를 보여 주고 들어가지 않는다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => fail(403, "A007", "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다.")));
+  const cv = useCanvas();
+
+  const err = await cv.signIn("E1001", "password-1").catch((e) => e);
+
+  expect(authErrorMessage(err)).toBe("관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다.");
+  expect(token).toBeNull();
+  expect(cv.user).toBeNull();
 });
 
 it("새로고침하면 저장된 토큰으로 본인을 조회해 들어간다", async () => {
@@ -133,11 +146,11 @@ it("복원 응답을 기다리는 동안 새로 로그인하면 늦게 온 401�
   expect(cv.user?.id).toBe(7);
 });
 
-it("로그인 응답 전에 회원가입하면 늦게 온 로그인 응답은 버리고 회원가입 결과로 남는다", async () => {
+it("로그인 응답 전에 회원가입하면 늦게 온 로그인 응답은 버리고 로그인되지 않은 채로 남는다", async () => {
   let answerLogin!: (r: Response) => void;
   vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/v1/auth/login"
     ? new Promise<Response>((r) => { answerLogin = r; })
-    : Promise.resolve(ok({ ...authData, accessToken: "signup-token", user: { ...user, id: 8, employeeNo: "E2002", name: "새사용자" } }, 201))));
+    : Promise.resolve(ok({ ...user, id: 8, employeeNo: "E2002", name: "새사용자", status: "PENDING" }, 201))));
   const cv = useCanvas();
 
   const signingIn = cv.signIn("E1001", "password-1");
@@ -145,15 +158,16 @@ it("로그인 응답 전에 회원가입하면 늦게 온 로그인 응답은 �
   answerLogin(ok(authData));
   await signingIn;
 
-  expect(token).toBe("signup-token");
-  expect(cv.user).toMatchObject({ id: 8, employeeNo: "E2002" });
+  // 화면은 가입 완료 안내로 바뀌었으므로 예전 로그인 응답으로 들어가지 않는다
+  expect(token).toBeNull();
+  expect(cv.user).toBeNull();
 });
 
 it("더 새 요청이 있으면 늦게 실패한 이전 로그인은 오류를 던지지 않는다", async () => {
   let answerLogin!: (r: Response) => void;
   vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/v1/auth/login"
     ? new Promise<Response>((r) => { answerLogin = r; })
-    : Promise.resolve(ok(authData, 201))));
+    : Promise.resolve(ok({ ...user, status: "PENDING" }, 201))));
   const cv = useCanvas();
 
   const signingIn = cv.signIn("E1001", "wrong-password");
@@ -161,8 +175,8 @@ it("더 새 요청이 있으면 늦게 실패한 이전 로그인은 오류를 �
   answerLogin(fail(401, "A001", "사번 또는 비밀번호가 올바르지 않습니다."));
 
   await expect(signingIn).resolves.toBeUndefined();
-  expect(token).toBe("jwt-1");
-  expect(cv.user?.id).toBe(7);
+  expect(token).toBeNull();
+  expect(cv.user).toBeNull();
 });
 
 it("로그인 응답 전에 로그아웃하면 늦게 온 로그인 응답으로 들어가지 않는다", async () => {
