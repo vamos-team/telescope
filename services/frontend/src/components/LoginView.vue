@@ -20,7 +20,7 @@ const notice = ref("");
 function signedUp(employeeNo: string) {
   view.value = "login";
   id.value = employeeNo; pw.value = ""; err.value = "";
-  notice.value = "가입 신청이 완료되었습니다. 관리자 승인 후 로그인할 수 있습니다.";
+  notice.value = "가입 신청이 완료되었습니다. 관리자 승인 후 같은 사번으로 로그인해 주세요.";
 }
 
 async function submit() {
