@@ -12,6 +12,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 /**
  * 로그인 사용자. 다른 테이블은 숫자 {@code id}로 참조한다.
@@ -21,6 +22,9 @@ import lombok.NoArgsConstructor;
  */
 @Getter
 @Entity
+// 바뀐 컬럼만 UPDATE한다. 가입 승인(status)과 서버 기동 시 관리자 지정(role)이 같은 계정에 겹쳐도
+// 한쪽 저장이 다른 쪽 값을 예전 값으로 덮어쓰지 않게 한다(#228)
+@DynamicUpdate
 @Table(name = "users")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class User extends BaseTimeEntity {
