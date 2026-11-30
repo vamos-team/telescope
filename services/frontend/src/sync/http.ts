@@ -165,8 +165,8 @@ export function canvasErrorMessage(err: unknown): string {
 }
 
 /** 캔버스를 연다: 카드·연결·마지막 이벤트 번호. */
-export function openCanvas(canvasId: string): Promise<CanvasSnapshot> {
-  return call("GET", `/canvases/${canvasId}`);
+export function openCanvas(canvasId: string, signal?: AbortSignal): Promise<CanvasSnapshot> {
+  return call("GET", `/canvases/${canvasId}`, undefined, signal);
 }
 
 /** 이벤트 묶음을 저장한다. 같은 묶음을 다시 보내면 서버가 처음 응답을 돌려준다. */
