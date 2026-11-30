@@ -517,6 +517,7 @@ backend                                   ai
 4. 근거·가정마다 발행일(`publishedDate`)을 붙여 돌려줄 수 있는지(C9)
 5. 질문 생성이 고른 `review`(정리 글·전체 평가 없음, 충분 판정 주장만)를 받아도 되는지(2026-11-30 추가)
 6. 결과의 근거 ID에 예측모델 내부 `chunk_id`(`c_01` 등, PR #235)가 그대로 나오지 않고 C6의 근거 ID로 바뀌어 나오는지(2026-11-30 추가)
+7. 파이프라인 구현은 ai, 그 앞뒤 연결은 backend로 나누는 것과 2.15의 진입 함수 입출력 초안(2026-11-30 추가)
 
 #### 지금 코드에서 바뀌는 것
 
@@ -528,6 +529,50 @@ backend                                   ai
 | `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 — **반영** | #216 |
 | research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로(`DataVersionRef`, `AllowedDocument` 공용) — **반영**. 요청을 만들어 보내는 서비스 코드는 #218·#219 | #216 |
 | research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·결과 JSONB, `prediction_run` 결과 JSONB, `analysis_finding` 정리 | #218, #219 |
+
+### 2.15 파이프라인 구현은 ai, 그 앞뒤 연결은 backend (#216) — 초안, ai 확인 대기
+
+담당 구분: 사용자 결정(2026-11-30). ai 담당과 합의한 뒤 "초안"을 지운다.
+
+#### 담당 결정
+
+| 후보 | 판단 |
+|---|---|
+| **(a) ai는 파이프라인을 구현하고, job-shell(backend)이 작업 종류별 연결 코드로 그 앞뒤를 잇는다** (선택) | 파이프라인 안쪽(retrieval, LLM·모델 호출, 근거 찾기와 근거 ID 변환)은 ai가 통째로 맡는다. 앞(요청 검증, 기준 시점·허용 문서를 `JobContext`로 고정, 원본 준비, 호출)과 뒤(결과 모양 확인, 사용자에게 보일 오류 문구, 멱등)는 backend가 한곳에서 쥔다. ai는 job-shell 구조를 몰라도 되고 파이프라인 진입 함수 하나만 정해진 모양으로 내놓는다. 재무 데이터 적재(#135, `jobs/datasync.py`가 ai 수집기·적재기를 부름)와 같은 방식이다 |
+| (b) ai가 등록 함수(`register(registry)`)를 만들고 `PIPELINE_ENTRYPOINT`로 붙인다 | #86(`ai-server-design.md` 2.6.2 A1)에서 고른 방식이다. 하지만 develop에 ai 등록 함수가 하나도 생기지 않아 #216이 막혔고, 연결 규칙(기준 시점 강제, 오류 문구)을 ai 쪽 코드가 다시 지켜야 한다 |
+
+- 이 결정으로 #86 A1(b "ai/server가 ai 모듈을 직접 import해 등록"을 버림)이 바뀐다. A1이 걱정한 "ai가 바뀔 때마다 job-shell도 고쳐야 한다"는 함수 모양을 이 절에서 고정하고, 함수 위치(모듈 경로)만 ai와 맞추는 것으로 줄인다.
+- 연결 코드는 재무 데이터 적재처럼 **실행할 때만 ai 함수를 불러온다**(지연 import). ai 의존성이 없는 가짜 모드·테스트에는 영향이 없다.
+- `PIPELINE_ENTRYPOINT`는 연결 코드로 옮긴 뒤 지운다(옮기는 동안은 둘 다 둘지 #216 구현에서 정한다).
+- 루트 `AGENTS.md` 2장의 "`services/agent`: 분석·예측 에이전트 로직(파이프라인 연결)은 ai 담당"과 맞지 않는다. 합의되면 그 문구를 고치도록 요청한다(루트 파일은 사용자 지시로만 고친다).
+
+#### 나누는 일
+
+| 담당 | 하는 일 |
+|---|---|
+| ai (`services/agent`, `services/ingestion-worker`) | **파이프라인 구현 전체.** 자료 준비·검토·질문 생성의 안쪽 단계, LLM·모델 호출, retrieval로 근거 읽기(허용 문서·기준 시점 안에서만, C9), `chunk_id` → 근거 ID 변환, 근거·가정의 발행일 붙이기. 바깥에는 아래 진입 함수 하나씩만 내놓는다 |
+| backend (`libs/job-shell`, research) | **앞뒤 연결.** 앞: 요청 검증, 기준 시점·허용 문서를 `JobContext`로 고정, 자료 준비 원본을 로컬 경로로 준비(지금과 같음), 진입 함수 호출과 등록. 뒤: 반환 모양 확인, 예외를 사용자 문구로 바꾸기(내부 정보 제거), 멱등, research의 결과 저장·근거 확인(C6·C9·C10) |
+
+#### 파이프라인 진입 함수 입출력 (초안)
+
+진입 함수는 지금의 파이프라인 함수와 같은 `(ctx, payload) -> dict` 모양으로 둔다. `ctx`는 `JobContext`(기준 시점, 허용 문서 ID, 읽기 전용)이고 `payload`는 작업별 요청에서 기준 시점을 뺀 나머지다(`jobs/pipeline.py`). 실패 사유를 사용자에게 보이려면 `PipelineError`를 던진다.
+
+| 작업 | 진입 함수(이름·위치는 ai와 정함) | `payload` | 반환 |
+|---|---|---|---|
+| 자료 준비 | `prepare_document` (`ingestion-worker`) | `documentId`, `documentVersionId`, `filePath`(job-shell이 준비한 로컬 경로) | `{ summary, figures: [{ label, value, unit, period }], tags: [] }`. 화면의 문서 카드(`docs/frontend/api-spec.md` `Doc`)와 같은 필드. 확정은 #134 |
+| 검토 | `review` (`agent`) | 2.14 `ANALYSIS` 요청(`analysisRunId`, `userInput`, `dataVersion`, `allowedDocuments`, `canvas`) | 2.14 `ANALYSIS` 결과(`schemaVersion`, `review`) |
+| 질문 생성 | `generate_questions` (`agent`) | 2.14 `PREDICTION` 요청(`predictionRunId`, `analysisRunId`, `dataVersion`, `allowedDocuments`, 고른 `review`) | 2.14 `PREDICTION` 결과(`schemaVersion`, `questions`, `assumptions`) |
+
+- 진입 함수 안을 몇 단계로 나눌지, 어떤 모델·도구를 쓸지는 ai가 정한다. backend는 진입 함수의 입력과 반환만 본다.
+- 반환의 근거 ID는 C6의 형식이어야 한다. 예측모델 내부 `chunk_id`는 파이프라인 안에서 바꾼다(`analysis.md` A1).
+- job-shell 연결 코드가 반환을 받아 하는 확인: 필수 키, `schemaVersion`. 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
+- 평가(`EVALUATION`)는 계약이 정해지면 같은 방식으로 더한다(`analysis.md` 4장).
+
+#### 열린 것
+
+- 진입 함수의 모듈 경로와 이름
+- 자료 준비 반환 모양(#134), 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번)
+- 각 함수가 필요한 의존성(torch, 임베더 등)을 어느 서비스 이미지에 넣을지(infra와 함께)
 
 ## 3. 아직 정해지지 않은 것 (요약)
 
@@ -542,6 +587,7 @@ backend                                   ai
 | ~~`PredictionRequest`에 `allowedDocumentVersionIds` 추가 여부~~ | 2.9, 2.14 | 2.14에서 추가로 정함(#216) |
 | ~~허용 목록 밖 근거를 걸러낼 때 분석 전체 실패 여부~~ | 2.9, 2.14 | 2.14 C6: 그 근거만 뺌(#216) |
 | 분석·예측 결과 모양을 파이프라인이 만들 수 있는지 | 2.14 | ai 확인 대기 |
+| 파이프라인 구현은 ai, 앞뒤 연결은 backend로 나누는 것과 진입 함수 입출력·위치 | 2.15 | ai 확인 대기(#216) |
 | retrieval의 기준 시점 필터, 근거별 발행일 | 2.14 C9 | ai 확인 대기 |
 | ai/server K8s 매니페스트와 S3 읽기 권한(IRSA) 구성 | 2.11 | infra 담당 영역과 협의 |
 | 파이프라인 호출 방식(HTTP 최종 확정) | 2.12 | ai 담당자 합의 필요 |
