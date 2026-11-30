@@ -451,7 +451,7 @@ backend                                   ai
   "userInput": "설비투자 증가가 비용에 주는 영향 위주로",
   "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb" },
   "allowedDocuments": [
-    { "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10" }
+    { "documentId": "17", "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10" }
   ],
   "canvas": { "canvasId": 5, "lastSeq": 120, "quarter": "2026년 1분기", "cards": [], "links": [] }
 }
@@ -463,7 +463,7 @@ backend                                   ai
 | `asOfDate` | research(캔버스 분기에서 계산) | C2 |
 | `userInput` | 사용자(선택) | C3. 없으면 `null` |
 | `dataVersion` | research(그 순간의 활성 판) | C4. retrieval이 이 판을 연다. 없으면 `null` |
-| `allowedDocuments` | research(서버가 거름) | 그 캔버스에 올린 문서와 공용 문서 중 기준 시점 이전에 발행되고 자료 준비가 끝난 것. 0개 허용(C5). 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다 |
+| `allowedDocuments` | research(서버가 거름) | 그 캔버스에 올린 문서와 공용 문서 중 기준 시점 이전에 발행되고 자료 준비가 끝난 것. 0개 허용(C5). 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다. 문서마다 `documentId`(캔버스 문서 카드의 `docId`와 잇는 문서 번호, #216에서 추가)와 `documentVersionId`(근거 ID `doc:{id}`의 번호, C10)를 함께 싣는다 |
 | `canvas` | research(canvas 서비스에서 받아 실음) | 캔버스 열기 응답의 카드·연결 그대로. `lastSeq`로 어느 상태를 분석했는지 남긴다 |
 
 `asOfDate`·`allowedDocuments`는 job-shell이 `JobContext`로 고정해 넘겨 파이프라인이 바꾸지 못한다(2.9).
@@ -529,6 +529,8 @@ backend                                   ai
 | `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 — **반영** | #216 |
 | research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로(`DataVersionRef`, `AllowedDocument` 공용) — **반영**. 요청을 만들어 보내는 서비스 코드는 #218·#219 | #216 |
 | research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·결과 JSONB, `prediction_run` 결과 JSONB, `analysis_finding` 정리 | #218, #219 |
+| `libs/job-shell` `AllowedDocument`, research `AllowedDocument` | `documentId`(필수) 추가 — **반영**. ai 설계 PR #264 G2·K3 | #216 |
+| `libs/job-shell` 실제 모드 등록 | 등록된 자료 준비·검토·질문 생성의 반환 모양 확인(`jobs/results.py`) — **반영**. 2.15 | #216 |
 
 ### 2.15 파이프라인과 등록은 ai, 그 앞뒤 연결은 backend (#216) — 초안, ai 확인 대기
 
@@ -571,7 +573,9 @@ def register(registry: PipelineRegistry) -> None:
 
 - 함수 안을 몇 단계로 나눌지, 어떤 모델·도구를 쓸지는 ai가 정한다. backend는 함수의 입력과 반환만 본다.
 - 반환의 근거 ID는 C6의 형식이어야 한다. 예측모델 내부 `chunk_id`는 파이프라인 안에서 바꾼다(`analysis.md` A1).
-- job-shell은 등록된 함수를 불러온 뒤 감싸서 반환의 필수 키와 `schemaVersion`을 확인한다(자료 준비의 원본 준비 감싸기와 같은 방식). 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
+- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 반환 모양이 정해질 때까지(#134) 객체인지만 본다. 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다.
+- 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
+- 파이프라인 함수가 받는 `payload`의 키는 snake_case다(`allowed_documents`, `document_id`, `data_version` 등). HTTP 요청은 camelCase이고 job-shell이 바꿔 넘긴다(`jobs/router.py`). 반환 키는 계약대로 camelCase(`schemaVersion` 등)다.
 - 평가(`EVALUATION`)는 계약이 정해지면 같은 방식으로 더한다(`analysis.md` 4장).
 
 #### 열린 것
