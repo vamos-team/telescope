@@ -12,6 +12,8 @@ function ticks(min: number, max: number, n = 4) { const step = niceMax((max - mi
   const out: number[] = []; for (let v = lo; v <= hi + step / 2; v += step) out.push(+v.toFixed(6)); return out; }
 const fmtAx = (v: number) => Math.abs(v) >= 10000 ? (v / 10000).toFixed(Math.abs(v) % 10000 ? 1 : 0) + "만" : Number.isInteger(v) ? com(v) : String(+v.toFixed(2));
 const fill = (c: string, op = 1) => `fill:var(${c});opacity:${op}`;
+// 없는 값(NaN, api-spec 4.4 missing)은 축 범위 계산에서 빼고 그 칸은 그리지 않는다
+const ok = Number.isFinite, finite = (xs: number[]) => xs.filter(ok);
 const text = (x: number, y: number, s: string | number, cls = "", anchor = "start"): El => ({ t: "text", a: { x, y, class: cls, "text-anchor": anchor }, x: s });
 function frame(W: number, pl: number, pr: number, tk: number[], Y: (v: number) => number, ax: (v: number) => string = fmtAx): El[] {
   return [...tk.map((t): El => ({ t: "line", a: { x1: pl, x2: W - pr, y1: Y(t), y2: Y(t), class: "gl" } })), ...tk.map((t) => text(pl - 6, Y(t) + 4, ax(t), "", "end"))];
@@ -21,12 +23,12 @@ const view = computed(() => {
   const c = props.chart, E: El[] = [];
   if (c.type === "bars") {
     const W = c.W ?? 560, H = 220, pl = 44, pr = 8, pt = 18, pb = 26, n = c.labels.length, k = c.series.length, f = c.fmt ?? com;
-    const all = c.series.flatMap((s) => s.v), tk = ticks(Math.min(0, ...all), Math.max(0, ...all)), mn = tk[0], mx = tk[tk.length - 1];
+    const all = finite(c.series.flatMap((s) => s.v)), tk = ticks(Math.min(0, ...all), Math.max(0, ...all)), mn = tk[0], mx = tk[tk.length - 1];
     const Y = (v: number) => pt + (mx - v) / (mx - mn) * (H - pt - pb), gw = (W - pl - pr) / n, bw = Math.min(c.bw ?? 40, (gw - 16) / k - 3);
     E.push(...frame(W, pl, pr, tk, Y));
     c.labels.forEach((L, i) => {
       const gx = pl + i * gw + (gw - (bw * k + 2 * (k - 1))) / 2, lastI = i === n - 1;
-      c.series.forEach((s, j) => { const v = s.v[i], y0 = Y(0), y1 = Y(v);
+      c.series.forEach((s, j) => { const v = s.v[i], y0 = Y(0), y1 = Y(v); if (!ok(v)) return;
         E.push({ t: "rect", a: { x: gx + j * (bw + 3), y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y1 - y0)), rx: 4, style: fill(s.c, s.fade && !lastI ? 0.45 : 1) }, tip: `${L} · ${s.name} ${f(v)}` });
         if ((c.labelLast && lastI && j === 0) || (k === 1 && n <= 6)) E.push(text(gx + j * (bw + 2) + bw / 2, v >= 0 ? y1 - 6 : y1 + 14, f(v), lastI ? "b" : "m", "middle")); });
       if (n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(pl + i * gw + gw / 2, H - 8, L, "", "middle"));
@@ -36,17 +38,19 @@ const view = computed(() => {
   }
   if (c.type === "lines") {
     const W = c.W ?? 560, H = 220, pl = 44, pr = c.pr ?? 96, pt = 18, pb = 26, n = c.labels.length, f = c.fmt ?? com;
-    const all = c.series.flatMap((s) => s.v), tk = ticks(c.min ?? Math.min(...all), c.max ?? Math.max(...all)), mn = tk[0], mx = tk[tk.length - 1];
+    const all = finite(c.series.flatMap((s) => s.v)), tk = ticks(c.min ?? Math.min(...all), c.max ?? Math.max(...all)), mn = tk[0], mx = tk[tk.length - 1];
     const X = (i: number) => pl + (n === 1 ? 0 : i * (W - pl - pr) / (n - 1)), Y = (v: number) => pt + (mx - v) / (mx - mn) * (H - pt - pb);
     E.push(...frame(W, pl, pr, tk, Y, c.axfmt ? (v) => c.axfmt!(+v.toFixed(2)) : fmtAx));
     if (c.ref !== undefined) E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Y(c.ref), y2: Y(c.ref), class: "ref" } }, text(W - pr + 6, Y(c.ref) + 4, c.refLabel ?? c.ref));
     const ends: { y: number; t: string; bold?: boolean }[] = [];
     for (const s of c.series) {
       const pts = s.v.map((v, i) => [X(i), Y(v)]), ps = pts.map((p) => p.join(",")).join(" ");
-      if (s.bold) E.push({ t: "polygon", a: { points: `${X(0)},${Y(mn)} ${ps} ${X(n - 1)},${Y(mn)}`, style: fill(s.c, 0.08) } });
-      E.push({ t: "polyline", a: { points: ps, style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold ? 3 : 2.2};stroke-linejoin:round;stroke-linecap:round` } });
-      pts.forEach((p, i) => E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === n - 1 ? 4.5 : 3, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` }));
-      ends.push({ y: pts[n - 1][1], t: `${s.name ? s.name + " " : ""}${f(s.v[n - 1])}`, bold: s.bold });
+      // 빈 칸에서 선을 끊는다. 면 채우기는 빈 칸이 없을 때만
+      const segs: string[][] = [[]]; s.v.forEach((v, i) => ok(v) ? segs[segs.length - 1].push(pts[i].join(",")) : segs.push([]));
+      if (s.bold && s.v.every(ok)) E.push({ t: "polygon", a: { points: `${X(0)},${Y(mn)} ${ps} ${X(n - 1)},${Y(mn)}`, style: fill(s.c, 0.08) } });
+      for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold ? 3 : 2.2};stroke-linejoin:round;stroke-linecap:round` } });
+      pts.forEach((p, i) => ok(s.v[i]) && E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === n - 1 ? 4.5 : 3, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` }));
+      if (ok(s.v[n - 1])) ends.push({ y: pts[n - 1][1], t: `${s.name ? s.name + " " : ""}${f(s.v[n - 1])}`, bold: s.bold });
     }
     ends.sort((a, b) => a.y - b.y); for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
     for (const e of ends) E.push(text(X(n - 1) + 9, e.y + 4, e.t, e.bold ? "b" : "m"));
@@ -56,14 +60,15 @@ const view = computed(() => {
   if (c.type === "stack") {
     const W = c.W ?? 560, H = 230, pl = 48, pr = 8, pt = 16, pb = 26, n = c.labels.length, gw = (W - pl - pr) / n, bw = Math.min(60, gw - 30);
     const tot = c.labels.map((_, i) => c.series.reduce((a, s) => a + s.v[i], 0));
-    const tk = c.norm ? [0, 25, 50, 75, 100] : ticks(0, niceMax(Math.max(...tot) * 1.05)), mx = tk[tk.length - 1], Y = (v: number) => pt + (mx - v) / mx * (H - pt - pb);
+    const tk = c.norm ? [0, 25, 50, 75, 100] : ticks(0, niceMax(Math.max(...finite(tot)) * 1.05)), mx = tk[tk.length - 1], Y = (v: number) => pt + (mx - v) / mx * (H - pt - pb);
     E.push(...frame(W, pl, pr, tk, Y, c.norm ? (v) => v + "%" : fmtAx));
     c.labels.forEach((L, i) => {
       let acc = 0; const x = pl + i * gw + (gw - bw) / 2;
+      E.push(text(x + bw / 2, H - 8, L, "", "middle"));
+      if (!ok(tot[i])) return;  // 한 칸이라도 없으면 그 해 막대를 비움 (합계·구성비가 틀리지 않게)
       for (const s of c.series) { const v = c.norm ? s.v[i] / tot[i] * 100 : s.v[i], y1 = Y(acc + v), y0 = Y(acc); acc += v;
         E.push({ t: "rect", a: { x, y: y1 + 1, width: bw, height: Math.max(0, y0 - y1 - 2), rx: 2, style: fill(s.c) }, tip: `${L} · ${s.name} ${c.norm ? v.toFixed(1) + "% (" + com(s.v[i]) + ")" : com(v)}` }); }
       if (!c.norm) E.push(text(x + bw / 2, Y(tot[i]) - 6, com(tot[i]), i === n - 1 ? "b" : "m", "middle"));
-      E.push(text(x + bw / 2, H - 8, L, "", "middle"));
     });
     return { W, H, E };
   }

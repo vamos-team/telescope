@@ -72,7 +72,7 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`) 화면�
 | 평가 기준 (다음 분기 실적, 리포트 쟁점) | `data/demo/analysis.json` `next_quarter` | C23 |
 | 개념 태그 이름 | `data/demo/analysis.json` `tag_names` | C10 문서 카드 개념 태그, C11 추천 기준, C21 근거 부족 안내 |
 | 3사 비교 분석 카드 | `data/demo/analysis.json` `insights` (분기), `frontend/src/local/dart.ts` `ANNUAL_INSIGHTS` (연간) | C11 인사이트 탭, C21 AI 인사이트 |
-| 대시보드 · 회사 재무 값 | `frontend/src/local/dart.ts` (v01-stella DART 공시값, 실제 서비스는 DuckDB 조회), 패널 구성은 `local/dashboard.ts` `LAYOUT` | C11 회사 재무 · DART 탭, C10 대시보드 카드 |
+| 대시보드 · 회사 재무 값 | `frontend/src/local/financials.json` (로컬 DuckDB 적재 판에서 뽑은 XBRL 지표 값, API 4.4 응답 모양)을 `local/dart.ts`가 억원으로 읽음. 배당만 배당 공시에서 옮긴 값. 실제 서비스는 API 4.4. 패널 구성은 `local/dashboard.ts` `LAYOUT` | C11 회사 재무 · DART 탭, C10 대시보드 카드 |
 | 뉴스 (썸네일) | `frontend/src/local/news.json` (v01-stella 실제 헤드라인) + `data/demo` 뉴스 | C11 인사이트 탭 · 통합 검색, C10 문서 카드 |
 | 데이터 입력 검증 (형식, 대상 4사) | `frontend/src/local/validate.ts` `FORMATS`, `COMPANIES4`. 서버 모드는 backend 설정 `app.document.upload.companies` | C16 |
 | 기준 시점 목록 · 기본값 | `frontend/src/stores/canvas.ts` `QUARTERS`(`2025년 1분기` ~ `2026년 4분기`), `DEFAULT_QUARTER`(`2026년 1분기`) | C14, 헤더 칩 |
@@ -337,7 +337,7 @@ flowchart LR
 
 선택 칩 · `추가하기` · 길게 누르기는 삭제했다. 패널은 한 줄에 2개 이상(넓으면 3개), 주요 지표 줄만 전체 폭. 3사 비교 인사이트 · 뉴스 카드는 사이드바 폭에 맞춰 늘어난다.
 
-**탭별 (입력 없음).** 값은 v01-stella DART 대시보드와 같은 DART 공시값(억원). 비율 · 합계 · 증감은 코드로 계산한다. 패널 하나가 끌기 단위이고, 캔버스에는 대시보드 카드로 올라간다(API 4.4).
+**탭별 (입력 없음).** 값은 DuckDB 적재 판의 XBRL 지표 값(억원, 연간 2021~2025 · 분기 24.1Q~26.3Q). CapEx는 현금흐름표 유형자산 취득(자회사 포함). 비율 · 합계 · 증감은 코드로 계산한다. 적재 자료에 없거나 계정 대응이 없는 칸은 차트에서 비우고 표는 "—", 패널 바닥에 "값 {n}개 없음". XBRL에 없는 배당 패널은 출처를 `DART 배당 공시 (XBRL 외)`로 표시. 대시보드 카드의 패널 ID가 없어지면 "패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."(카드는 남김). 패널 하나가 끌기 단위이고, 캔버스에는 대시보드 카드로 올라간다(API 4.4).
 
 | 탭 | 패널 | 기준 | 기능 ID |
 |---|---|---|---|
