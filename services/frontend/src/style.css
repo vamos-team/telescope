@@ -365,6 +365,8 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .auth-form input:focus{outline:2px solid var(--primary-text);outline-offset:-1px}
 .auth-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .auth-err{margin:-4px 0 0;font-size:13px;color:var(--red)}
+/* 가입 신청 완료 안내(#229). 오류가 아니라 다음 할 일을 알리는 문구라 초록 계열 */
+.auth-ok{margin:-2px 0 2px;padding:10px 12px;border-radius:10px;background:var(--green-weak);color:var(--green);font-size:13px;line-height:1.5}
 /* 왼쪽 밤하늘과 같은 계열: 짙은 남보라에서 성운 보라로 */
 .auth-submit{height:46px;margin-top:4px;border-radius:10px;color:#fff;font-weight:600;font-size:15px;letter-spacing:.01em;
   background:linear-gradient(120deg,#130F38 0%,#2A1F73 55%,#4A3AB4 100%);box-shadow:0 6px 18px rgba(42,31,115,.28),inset 0 1px 0 rgba(255,255,255,.12);transition:filter .15s,box-shadow .15s}

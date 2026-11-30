@@ -10,15 +10,23 @@ import SignupForm from "./SignupForm.vue";
 
 const cv = useCanvas();
 const local = SYNC_MODE !== "server";
-// 회원가입 링크는 관리자 승인 절차가 생길 때까지 숨김(hotfix). 승인 기능이 들어오면 true로 되돌림. 회원가입 폼 코드는 그대로 둠
-const SIGNUP_OPEN = false;
+// 회원가입 링크. hotfix로 숨겼다가 관리자 승인(#228)이 생겨 다시 엶(#229). 가입하면 승인 대기 안내를 보여 주고 로그인은 승인 뒤에 됨
+const SIGNUP_OPEN = true;
 const view = ref<"login" | "signup">("login");
 const id = ref(local ? "1001" : ""), pw = ref(local ? "demo" : ""), err = ref(""), busy = ref(false);
+/** 가입 신청 뒤 로그인 폼에 띄우는 안내. 입력을 바꾸거나 다시 가입 화면으로 가면 지움 */
+const notice = ref("");
+
+function signedUp(employeeNo: string) {
+  view.value = "login";
+  id.value = employeeNo; pw.value = ""; err.value = "";
+  notice.value = "가입 신청이 완료되었습니다. 관리자 승인 후 로그인할 수 있습니다.";
+}
 
 async function submit() {
   if (busy.value) return;
   if (!id.value.trim() || !pw.value) { err.value = "사번과 비밀번호를 입력하세요"; return; }
-  busy.value = true;
+  busy.value = true; notice.value = "";
   try { await cv.signIn(id.value, pw.value); } catch (e) { err.value = authErrorMessage(e); } finally { busy.value = false; }
 }
 </script>
@@ -53,13 +61,14 @@ async function submit() {
       <form v-if="view === 'login'" class="auth-form" @submit.prevent="submit">
         <h2>로그인</h2>
         <p class="auth-sub">사번과 비밀번호를 입력하세요</p>
+        <p v-if="notice" class="auth-ok" role="status">{{ notice }}</p>
         <label>사번<input v-model="id" autocomplete="username" placeholder="예: 1001" @input="err = ''" /></label>
         <label>비밀번호<input v-model="pw" type="password" autocomplete="current-password" placeholder="비밀번호" @input="err = ''" /></label>
         <p v-if="err" class="auth-err" role="alert">{{ err }}</p>
         <button class="auth-submit" :disabled="busy">{{ busy ? "로그인 중…" : "로그인" }}</button>
-        <p v-if="SIGNUP_OPEN" class="auth-switch">계정이 없으신가요? <button type="button" @click="view = 'signup'; err = ''">회원가입</button></p>
+        <p v-if="SIGNUP_OPEN" class="auth-switch">계정이 없으신가요? <button type="button" @click="view = 'signup'; err = ''; notice = ''">회원가입</button></p>
       </form>
-      <SignupForm v-else @back="view = 'login'" />
+      <SignupForm v-else @back="view = 'login'" @done="signedUp" />
     </section>
   </main>
 </template>

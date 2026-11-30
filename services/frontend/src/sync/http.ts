@@ -55,8 +55,10 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
 
 // ---------- 인증 (docs/backend/api-spec.md 3장) ----------
 /** 로그인한 사용자. `id`는 서버 숫자 ID, 사번은 `employeeNo`. */
-export interface AuthUser { id: number; employeeNo: string; name: string; dept: string | null; job: string | null; role: "ADMIN" | "USER" }
-/** 로그인·회원가입 응답의 data. */
+export interface AuthUser { id: number; employeeNo: string; name: string; dept: string | null; job: string | null; role: "ADMIN" | "USER";
+  /** 가입 승인 상태(#228). 승인 대기면 로그인할 수 없다 */
+  status?: "PENDING" | "APPROVED" }
+/** 로그인 응답의 data. */
 export interface AuthResult { accessToken: string; tokenType: "Bearer"; expiresIn: number; user: AuthUser }
 export interface SignupInput { employeeNo: string; password: string; name: string; dept?: string; job?: string }
 
@@ -65,8 +67,11 @@ export function login(employeeNo: string, password: string): Promise<AuthResult>
   return call("POST", "/auth/login", { employeeNo, password });
 }
 
-/** 회원가입하고 로그인과 같은 형식으로 토큰을 받는다. 역할은 서버가 항상 USER로 정한다. 중복 사번은 409 A005. */
-export function signup(input: SignupInput): Promise<AuthResult> {
+/**
+ * 회원가입한다(#228). 승인 대기(`PENDING`)로 저장되고 토큰은 받지 않는다. 관리자가 승인한 뒤 로그인할 수 있다.
+ * 역할은 서버가 항상 USER로 정한다. 중복 사번은 409 A005.
+ */
+export function signup(input: SignupInput): Promise<AuthUser> {
   return call("POST", "/auth/signup", input);
 }
 
@@ -81,6 +86,7 @@ export function authErrorMessage(err: unknown): string {
   if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
   if (err.code === "A001") return "사번 또는 비밀번호가 올바르지 않습니다.";
   if (err.code === "A005") return "이미 가입된 사번입니다.";
+  if (err.code === "A007") return "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다.";
   return err.message || "요청을 처리하지 못했습니다.";
 }
 

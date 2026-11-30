@@ -442,14 +442,19 @@ export const useCanvas = defineStore("canvas", {
       if (SYNC_MODE !== "server") { if (this.login(employeeNo) === false) throw new Error("사번을 확인하세요"); return; }
       return this.latestAuth(() => serverLogin(employeeNo.trim(), password));
     },
-    /** 회원가입하고 바로 들어감. backend가 필요해 server 모드에서만 됨 */
-    async signUp(input: SignupInput) {
+    /**
+     * 회원가입 신청(#228). 승인 대기로 저장될 뿐 로그인하지 않으며 토큰도 받지 않는다(관리자 승인 후 로그인).
+     * 가입한 사용자를 돌려준다. 그 사이 진행 중이던 로그인 응답은 버린다(화면이 가입 완료 안내로 바뀌었으므로).
+     * backend가 필요해 server 모드에서만 됨
+     */
+    async signUp(input: SignupInput): Promise<AuthUser> {
       if (SYNC_MODE !== "server") throw new Error("회원가입은 서버 연결 모드(VITE_CANVAS_SYNC=server)에서만 할 수 있습니다.");
-      return this.latestAuth(() => serverSignup(input));
+      ++authAttempt;
+      return serverSignup(input);
     },
     /**
-     * 로그인 요청이 끝나기 전에 회원가입으로 넘어가 가입하는 식으로 요청이 겹칠 수 있다.
-     * 그 사이 더 새 요청(또는 로그아웃)이 있었으면 늦게 온 응답은 성공이든 실패든 버린다
+     * 로그인 요청이 끝나기 전에 다시 로그인하거나 회원가입 · 로그아웃하는 식으로 요청이 겹칠 수 있다.
+     * 그 사이 더 새 요청이 있었으면 늦게 온 응답은 성공이든 실패든 버린다
      */
     async latestAuth(request: () => Promise<AuthResult>) {
       const n = ++authAttempt;
