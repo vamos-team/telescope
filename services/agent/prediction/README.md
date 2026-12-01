@@ -1,9 +1,8 @@
 # 예측모델 입출력 명세 (스키마 1.0)
 
-예측모델에 넣는 입력과 받는 출력의 모양이다. 같은 명세를 쓰는 백엔드가 둘이다: **D7**(`d7.py`, 기본)과 **htca**(`predictor.py`, 지금 Jupeter-v0). 고르는 법과 질문 파이프라인은 [docs/ai/prediction.md](../../../docs/ai/prediction.md). 기준은 [schema.py](schema.py)이고, 이 문서와 코드가 다르면 코드가 맞다.
+예측모델 **Jupeter-v1.1**에 넣는 입력과 받는 출력의 모양이다. 질문 파이프라인은 [docs/ai/prediction.md](../../../docs/ai/prediction.md). 기준은 [schema.py](schema.py)이고, 이 문서와 코드가 다르면 코드가 맞다.
 
-- htca 모델: `skala3-telescope/Jupeter-v0` (revision `735a9342751ff64ee4cd30da5bfeeed75fc143f1`)
-- D7 모델: `skala3-telescope/jupeter-kv-injection` `d7/` (revision `8fd5abc29a6626044e18c691146319a2b9a48dcd`)
+- 모델: `skala3-telescope/Jupeter-v1.1` (revision `7d0b3fa1f550b147b6102a10a30c0a605090aa94`). 모델 코드(`jupeter_v1/`)도 같은 커밋에서 받는다
 - 문장 임베더: `skala3-telescope/kf_deberta_ft-finale` (revision `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa`)
 
 ## 1. 범위
@@ -11,10 +10,10 @@
 이 명세는 HTTP 경로가 아니라 파이썬 함수의 입출력이다. HTTP 경로와 작업 관리는 `libs/job-shell`과 `docs/backend/ai-contract.md`가 정한다.
 
 ```python
-from prediction.predictor import Predictor
+from prediction.jupeter import JupeterBackend
 
-predictor = Predictor.from_hub()      # 체크포인트와 임베더를 한 번 받아 둔다
-output = predictor.predict(payload)   # dict 또는 PredictionInput → PredictionOutput
+backend = JupeterBackend.load()       # 코드·체크포인트·임베더를 커밋 고정으로 한 번 받아 둔다
+output = backend.predict(payload)     # dict 또는 PredictionInput → PredictionOutput
 ```
 
 이 출력은 계약 2.14의 예측 결과(`questions`, `assumptions`)가 아니다. 질문 생성 단계가 쓰는 중간 신호다.
@@ -44,7 +43,7 @@ output = predictor.predict(payload)   # dict 또는 PredictionInput → Predicti
 
 | 필드 | 타입 | 필수 | 설명 |
 |---|---|---|---|
-| `current_price` | number | | 모델 입력으로 쓰지 않는다. 출력의 `base_current_price`로 그대로 나간다 |
+| `current_price` | number | | 직전 목표가와의 괴리율과 예상 목표가의 기준. 없으면 `price_history.stock`의 마지막 종가 |
 | `quarters` | string[] | ✓ | `"YYYYQn"`, 1~12개, 중복 불가. 순서는 상관없다 |
 | `is_ytd` | bool[] | ✓ | 분기당 하나. 그 분기의 손익·현금흐름 값이 연초부터의 누계인지 |
 | `fin_grid` | object | ✓ | 아래 16계정이 모두 키로 있어야 한다. 값은 `quarters`와 같은 길이의 배열, 없으면 `null` |
@@ -85,7 +84,7 @@ output = predictor.predict(payload)   # dict 또는 PredictionInput → Predicti
 | `text` | string | ✓ | 문장 하나. `IR_TABLE`이면 행의 항목명 |
 | `values` | string[] | | `IR_TABLE` 행의 셀 값. 숫자 추출에만 쓴다 |
 
-모델에는 96개까지 들어간다. 넘으면 발행일이 최근인 순으로 고르고, `REPORT_OTHER`는 50일 더 오래된 것으로 친다.
+모델에는 상한이 없다. 학습 때 상한이 160개였으므로 파이프라인(`pipeline.select_chunks`)이 160개로 자른다. 넘으면 발행일이 최근인 순으로 고르고, `REPORT_OTHER`는 50일 더 오래된 것으로 친다.
 
 ### 2.4 `lever`
 
@@ -102,7 +101,7 @@ output = predictor.predict(payload)   # dict 또는 PredictionInput → Predicti
 | `stock[]` | `{date, close, foreign_ratio?}` | 일별 종가와 외국인 보유 비중(%) |
 | `kospi[]` | `{date, close}` | KOSPI 일별 종가 |
 
-기준일 전날까지의 값만 쓴다. 기준일 당일 종가는 넣어도 쓰지 않는다. 120일 수익률까지 채우려면 121거래일 이상이 필요하다.
+넣은 값을 모두 쓴다(마지막 값이 최신 종가). 기준일 당일 종가를 넣을지는 호출하는 쪽이 정한다. 120일 수익률까지 채우려면 121거래일 이상이 필요하다.
 
 ### 2.6 `prev_report`
 
@@ -127,47 +126,47 @@ output = predictor.predict(payload)   # dict 또는 PredictionInput → Predicti
 
 ## 3. 변환 규칙
 
-입력을 텐서로 바꾸는 규칙은 [features.py](features.py)에 있다. 결과에 영향을 주는 것만 적는다.
+입력을 텐서로 바꾸는 규칙은 모델 저장소의 `jupeter_v1/inference.py`(`featurize_prediction_input`)에 있다. 결과에 영향을 주는 것만 적는다.
 
-- **누계 변환**: 학습 데이터의 손익·현금흐름 값은 전부 연초부터의 누계다. `is_ytd: false`인 분기는 같은 해 앞 분기를 더해 누계로 바꾼다. 앞 분기가 입력에 없으면 분기 값 그대로 넣고 경고를 남긴다.
-- **같은 날 자료**: 발행일이 기준일과 같으면 하루 전 자료로 친다.
+- **분기**: `quarters`를 시간순으로 정렬해 최근 12개만 쓴다.
+- **누계 여부**: 값을 누계로 바꾸지 않는다. 손익·현금흐름 칸마다 `is_ytd` 표시를 함께 넣는다. 전년 동기 대비는 두 분기의 `is_ytd`가 같을 때만, 전 분기 대비는 두 분기가 모두 분기 값일 때만 계산한다(재무상태표는 항상).
+- **날짜**: 경과일은 `as_of_date − 발행일`이다(당일은 0).
+- **현재가**: `current_price`가 없으면 `price_history.stock`의 마지막 종가를 쓴다.
+- **문장**: 임베딩 전에 `stock_name`을 "동사"로, 숫자를 "0"으로 바꾼다. 퍼센트·금액·흑자/적자 전환은 원문에서 따로 뽑아 넣는다.
 - **없는 값**: `null`이거나 생략한 값은 0이 아니라 "없음"으로 들어간다.
-- **모르는 코드**: `induty_code`와 `broker_code`가 모델 사전에 없으면 "알 수 없음"으로 들어간다.
+- **모르는 코드**: `induty_code`와 `broker_code`가 모델 사전에 없으면 "알 수 없음"으로 들어간다. `broker_code`가 없으면 "미지정"이다.
 
 ## 4. 출력 (`PredictionOutput`)
 
-값이 `null`인 칸은 그 모델에 그 출력을 내는 헤드가 없다는 뜻이다. 0이나 "모름"이 아니다. 아래 표의 v0 열은 htca(Jupeter-v0) 기준이다. D7은 `analysis_type`만 `null`이고 나머지를 모두 채운다(prediction.md 2.2).
+Jupeter-v1.1은 모든 칸을 채운다. `null`은 입력이 없어 계산할 수 없는 칸뿐이다(현재가도 주가도 없을 때 `predicted_price`, `base_current_price`).
 
 ### 4.1 `tuple_prediction`
 
-| 필드 | v0 | 설명 |
-|---|---|---|
-| `opinion.label` | `BUY` \| `NON_BUY` | 비매수 확률이 임계값(체크포인트의 0.9) 이상이면 `NON_BUY` |
-| `opinion.probs` | `BUY`만 | `BUY` = 1 − 비매수 확률. `HOLD`·`SELL`은 `null` |
-| `opinion.non_buy_prob` | 값 | 비매수(HOLD·SELL) 확률 |
-| `target_price.predicted_price` | `null` | |
-| `target_price.predicted_return_pct` | `null` | |
-| `target_price.base_current_price` | 값 | 입력의 `current_price` 그대로 |
-| `target_price.direction` | 값 | 직전 목표가 대비 `DOWN`/`KEEP`/`UP`. `label`과 합이 1인 `probs` |
-| `analysis_type` | `null` | |
-| `agenda_weights` | `null` | |
-| `evidence_types` | 값 | 근거 유형 11개의 확률. 서로 독립이라 합이 1이 아니다 |
-| `surprise` | 값 | `BEAT`/`INLINE`/`MISS`. `label`과 합이 1인 `probs` |
+| 필드 | 설명 |
+|---|---|
+| `opinion.label` | `BUY` \| `HOLD` \| `SELL`. 비매수 확률이 임계값(체크포인트에 저장) 이상이면 `HOLD`·`SELL` 중 큰 쪽 |
+| `opinion.probs` | `BUY`·`HOLD`·`SELL` 3분류 확률, 합이 1 |
+| `opinion.non_buy_prob` | 1 − `BUY` |
+| `target_price.predicted_return_pct` | 현재가 대비 예상 목표가 상승률(%) |
+| `target_price.predicted_price` | 현재가 × (1 + 상승률/100) |
+| `target_price.base_current_price` | 입력의 `current_price`, 없으면 마지막 종가 |
+| `target_price.direction` | 직전 목표가 대비 `DOWN`/`KEEP`/`UP`. `label`과 합이 1인 `probs` |
+| `analysis_type` | `EARN_REVIEW`/`EARN_PREVIEW`/`COMPANY_EVENT`/`INITIATION`/`STRATEGY_OTHER`. `label`과 합이 1인 `probs` |
+| `agenda_weights` | 리포트가 다룰 의제 키워드 상위 8개. 8개 안에서 합이 1 |
+| `evidence_types` | 근거 유형 11개의 확률. 서로 독립이라 합이 1이 아니다 |
+| `surprise` | `BEAT`/`INLINE`/`MISS`. `label`과 합이 1인 `probs` |
 
 `evidence_types`의 키: `vs_expectation`, `segment`, `volume_price_cost`, `one_off`, `estimate`, `valuation`, `shareholder_return`, `orders_guidance_new`, `industry_macro`, `company_event`, `timing`
 
 ### 4.2 `grounding_pointers`
 
-| 필드 | v0 | 설명 |
-|---|---|---|
-| `cell_pointer.top_cells[]` | 값 | 가중치 상위 5칸. `table`은 `fin_grid` 또는 `prelim` |
-| `cell_pointer.top_cells[].period` | 일부 | `prelim` 칸은 잠정실적의 분기, `fin_grid` 칸은 `null`(포인터에 분기 축이 없다) |
-| `cell_pointer.fin_heatmap_2d` | `null` | |
-| `cell_pointer.account_weights` | 값 | 16계정 가중치 |
-| `cell_pointer.prelim_weights` | 값 | 잠정 5지표 가중치. `account_weights`와 합쳐 1 |
-| `context_pointer[]` | 값 | `{chunk_id, weight}`. 가중치 내림차순, 합이 1. 청크가 없으면 빈 배열 |
-
-`context_pointer`에는 모델에 들어간 청크만 나온다. 96개 제한으로 빠진 청크는 없다.
+| 필드 | 설명 |
+|---|---|
+| `cell_pointer.top_cells[]` | 가중치 상위 8칸. `table`은 `fin_grid` 또는 `prelim`, `period`는 그 칸의 분기(`prelim`은 잠정실적의 분기) |
+| `cell_pointer.fin_heatmap_2d` | `{accounts[16], quarters[n], weights[16][n]}`. 계정 × 분기 가중치 |
+| `cell_pointer.account_weights` | 16계정 가중치(히트맵을 분기로 합한 값) |
+| `cell_pointer.prelim_weights` | 잠정 5지표 가중치. `account_weights`와 합쳐 1 |
+| `context_pointer[]` | `{chunk_id, weight}`. 가중치 내림차순, 합이 1. 청크가 없으면 빈 배열 |
 
 ### 4.3 `model`
 
@@ -179,10 +178,8 @@ output = predictor.predict(payload)   # dict 또는 PredictionInput → Predicti
 
 경고가 나오는 경우:
 
-- 누계로 바꿀 앞 분기가 없어 분기 값 그대로 넣었다
 - 주가 입력이 없다
-- 직전 목표가가 없다
-- 청크가 96개를 넘어 일부만 넣었다
+- 청크가 없다
 
 ## 5. 예시
 
@@ -198,7 +195,7 @@ sample 97703(SK텔레콤, 기준일 2026-11-05)을 실제로 돌린 결과다. �
   "as_of_date": "2026-11-05",
   "induty_code": "61220",
   "input_1_dashboard": {
-    "current_price": 78200,
+    "current_price": null,
     "quarters": ["2024Q3", "2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4"],
     "is_ytd": [true, true, true, true, true, true],
     "fin_grid": { "revenue": ["…6개"], "…(16계정)…": [] },
@@ -237,48 +234,57 @@ sample 97703(SK텔레콤, 기준일 2026-11-05)을 실제로 돌린 결과다. �
   "tuple_prediction": {
     "opinion": {
       "label": "BUY",
-      "probs": { "BUY": 1.0, "HOLD": null, "SELL": null },
+      "probs": { "BUY": 1.0, "HOLD": 0.0, "SELL": 0.0 },
       "non_buy_prob": 0.0
     },
     "target_price": {
-      "predicted_price": null,
-      "predicted_return_pct": null,
-      "base_current_price": 78200.0,
-      "direction": { "label": "KEEP", "probs": { "DOWN": 0.079, "KEEP": 0.908, "UP": 0.013 } }
+      "predicted_price": 128901.5,
+      "predicted_return_pct": 65.26,
+      "base_current_price": 78000.0,
+      "direction": { "label": "KEEP", "probs": { "DOWN": 0.034, "KEEP": 0.963, "UP": 0.003 } }
     },
-    "analysis_type": null,
-    "agenda_weights": null,
+    "analysis_type": {
+      "label": "EARN_REVIEW",
+      "probs": { "EARN_REVIEW": 0.961, "EARN_PREVIEW": 0.01, "COMPANY_EVENT": 0.011, "INITIATION": 0.011, "STRATEGY_OTHER": 0.007 }
+    },
+    "agenda_weights": [
+      { "keyword": "감가상각비", "weight": 0.155 }, { "keyword": "B2B", "weight": 0.153 },
+      { "keyword": "비용", "weight": 0.144 }, { "keyword": "컨센서스", "weight": 0.118 },
+      { "keyword": "CAPEX", "weight": 0.118 }, { "keyword": "수익", "weight": 0.11 },
+      { "keyword": "AI", "weight": 0.104 }, { "keyword": "효율화", "weight": 0.098 }
+    ],
     "evidence_types": {
-      "vs_expectation": 0.824, "segment": 0.59, "volume_price_cost": 0.779, "one_off": 0.687,
-      "estimate": 0.132, "valuation": 0.212, "shareholder_return": 0.547, "orders_guidance_new": 0.369,
-      "industry_macro": 0.107, "company_event": 0.164, "timing": 0.318
+      "vs_expectation": 0.476, "segment": 0.691, "volume_price_cost": 0.721, "one_off": 0.508,
+      "estimate": 0.044, "valuation": 0.149, "shareholder_return": 0.609, "orders_guidance_new": 0.366,
+      "industry_macro": 0.162, "company_event": 0.483, "timing": 0.315
     },
-    "surprise": { "label": "BEAT", "probs": { "BEAT": 0.772, "INLINE": 0.164, "MISS": 0.063 } }
+    "surprise": { "label": "BEAT", "probs": { "BEAT": 0.947, "INLINE": 0.044, "MISS": 0.009 } }
   },
   "grounding_pointers": {
     "cell_pointer": {
       "top_cells": [
-        { "table": "prelim", "account": "op_income", "period": "2026Q3", "weight": 0.303 },
-        { "table": "prelim", "account": "revenue", "period": "2026Q3", "weight": 0.265 },
-        { "table": "fin_grid", "account": "op_income", "period": null, "weight": 0.15 },
-        { "table": "fin_grid", "account": "depreciation", "period": null, "weight": 0.135 },
-        { "table": "fin_grid", "account": "revenue", "period": null, "weight": 0.127 }
+        { "table": "prelim", "account": "op_income", "period": "2026Q3", "weight": 0.256 },
+        { "table": "prelim", "account": "revenue", "period": "2026Q3", "weight": 0.235 },
+        { "table": "fin_grid", "account": "revenue", "period": "2025Q4", "weight": 0.076 },
+        { "table": "fin_grid", "account": "op_income", "period": "2025Q4", "weight": 0.074 },
+        { "table": "fin_grid", "account": "depreciation", "period": "2025Q4", "weight": 0.061 },
+        "…(8칸)…"
       ],
-      "fin_heatmap_2d": null,
+      "fin_heatmap_2d": { "accounts": ["revenue", "…16계정…"], "quarters": ["2024Q3", "…", "2025Q4"], "weights": ["…16 × 6…"] },
       "prelim_weights": {
-        "revenue": 0.265, "op_income": 0.303, "pretax_income": 0.0,
-        "net_income": 0.009, "net_income_controlling": 0.0
+        "revenue": 0.235, "op_income": 0.256, "pretax_income": 0.0,
+        "net_income": 0.038, "net_income_controlling": 0.0
       },
-      "account_weights": { "revenue": 0.127, "op_income": 0.15, "depreciation": 0.135, "…(16계정)…": 0.0 }
+      "account_weights": { "revenue": 0.154, "op_income": 0.154, "depreciation": 0.117, "…(16계정)…": 0.0 }
     },
     "context_pointer": [
-      { "chunk_id": "c_01", "weight": 0.671 },
-      { "chunk_id": "c_02", "weight": 0.329 }
+      { "chunk_id": "c_02", "weight": 0.851 },
+      { "chunk_id": "c_01", "weight": 0.149 }
     ]
   },
   "model": {
-    "name": "skala3-telescope/Jupeter-v0",
-    "revision": "735a9342751ff64ee4cd30da5bfeeed75fc143f1",
+    "name": "skala3-telescope/Jupeter-v1.1",
+    "revision": "7d0b3fa1f550b147b6102a10a30c0a605090aa94",
     "embed_model": "skala3-telescope/kf_deberta_ft-finale",
     "embed_revision": "7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa",
     "warnings": []
@@ -290,20 +296,20 @@ sample 97703(SK텔레콤, 기준일 2026-11-05)을 실제로 돌린 결과다. �
 
 | 환경변수 | 기본값 |
 |---|---|
-| `PREDICTION_MODEL_REPO` | `skala3-telescope/Jupeter-v0` |
+| `PREDICTION_MODEL_REPO` | `skala3-telescope/Jupeter-v1.1` |
 | `PREDICTION_MODEL_REVISION` | 코드에 고정된 커밋 해시 |
 | `PREDICTION_EMBED_MODEL` | `skala3-telescope/kf_deberta_ft-finale` |
 | `PREDICTION_EMBED_REVISION` | 코드에 고정된 커밋 해시 |
 
-모델을 바꿀 때는 저장소와 revision을 함께 바꾼다. 출력의 `model`에 실제로 쓴 값이 실린다. 백엔드 선택(`PREDICTION_BACKEND`)과 D7 설정은 prediction.md 6장.
+모델을 바꿀 때는 저장소와 revision을 함께 바꾼다. 모델 코드도 그 커밋에서 받으므로 학습 코드와 서빙 코드가 어긋나지 않는다. 출력의 `model`에 실제로 쓴 값이 실린다. 장치는 cuda → mps → cpu 순으로 고른다.
 
 ## 7. 알려진 한계
 
-- **주가와 직전 리포트가 없으면 예측이 크게 달라진다.** 위 샘플에서 `price_history`와 `prev_report`를 빼고 `lever.mode`를 `AUTO`로 두면 KEEP 0.91 → 0.68, 비매수 확률 0.00 → 0.43이 된다.
-- **기준 시점이 분기 말일이면 그 분기 잠정실적을 넣을 수 없다.** 학습 데이터의 54%는 잠정실적 직후 리포트(`EARN_REVIEW`)다.
-- **문맥의 기여가 작다.** 학습 때 공개한 지표에서 IR이나 뉴스를 빼도 목표가 방향 정확도가 0.727로 거의 같았다.
-- **D7**: 연구용 체크포인트다. 예상 수익률은 상수 예측보다 오차가 크고 목표가 방향 F1이 0.43이다(모델 카드). 의제 키워드는 문장 조각에서 후보를 뽑으므로 조각이 없으면 `null`이다.
-- **정확도(v0)**: holdout 1,538건에서 목표가 방향 0.735(항상 같은 답을 낼 때 0.452), 서프라이즈 0.563(같은 기준 0.442).
+- **주가와 직전 리포트가 없으면 예측이 크게 달라진다.** 위 샘플에서 `price_history`와 `prev_report`를 빼고 `lever.mode`를 `AUTO`로 두면 예상 상승률 65.3% → 36.5%, KEEP 0.96 → 0.85가 된다.
+- **기준 시점이 분기 말일이면 그 분기 잠정실적을 넣을 수 없다.**
+- **문맥의 기여가 작다.** 모델 카드에서 문장을 빼도 목표가 방향 F1이 0.016 내려간다(근거 유형 AUC는 0.058).
+- **정확도(모델 카드)**: 목표가 방향 F1 0.741(test)·0.690(holdout), 예상 상승률 MAE 18.0%p·21.5%p, analysis_type 정확도 73.4%·80.8%.
+- **체크포인트 로드**: 모델 코드가 `torch.load(weights_only=False)`로 읽는다. 팀 저장소의 고정 커밋만 받는다.
 
 ## 8. 버전
 

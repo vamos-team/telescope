@@ -6,7 +6,7 @@
 > `docs/backend/ai-contract.md` 2.14(호출 계약)와 `docs/backend/analysis.md`(research 결정 A1~A12)를 따르고,
 > 다른 점은 5장에 모은다.
 >
-> 질문(`PREDICTION`) 단계의 자세한 설계와 예측모델(D7·Jupeter) 백엔드는 [prediction.md](prediction.md)(#273)에 있다. 이 문서와 다르면 그 문서가 맞다.
+> 질문(`PREDICTION`) 단계의 자세한 설계와 예측모델(Jupeter-v1.1)은 [prediction.md](prediction.md)(#273)에 있다. 이 문서와 다르면 그 문서가 맞다.
 >
 > 지켜야 할 원칙(루트 `AGENTS.md` 4장): 기준 시점 이전 자료만 쓴다. 필터 결과가 비어도 전체로 되돌아가지 않는다.
 > 숫자는 코드로 계산하고 LLM이 새 숫자를 만들지 않는다.
@@ -30,7 +30,7 @@ flowchart LR
   RS["research<br/>요청 만들기 · 결과 저장"]:::todo
   JS["job-shell<br/>작업 접수 · JobContext"]:::done
   AG["agent<br/>ANALYSIS · PREDICTION"]:::todo
-  JP["예측모델<br/>D7 · Jupeter(htca)"]:::done
+  JP["예측모델<br/>Jupeter-v1.1"]:::done
   LLM["LLM API"]:::ext
   RT["retrieval<br/>읽기 전용 조회"]:::part
   ST[("DuckDB · Chroma<br/>파일 저장소")]:::part
@@ -90,7 +90,7 @@ flowchart TB
     A1["① 펼치기<br/>카드 → 근거 줄 · 메모 · 연결<br/>건너뛴 카드 기록"] --> A2["② 계산<br/>단위 변환 · 변화율 · moves<br/>연결/별도 섞임 · 수정값 · 연결 없음"] --> A3["③ LLM 1차<br/>메모 분류 · 주장 · 태그 · 회사"] --> A4["④ 근거 찾기<br/>주장 문장 → 문서 조각"] --> A5["⑤ LLM 2차<br/>cite 고르기 · fit · 판정<br/>insights.ai · overall · note"] --> A6["⑥ 확인<br/>없는 cite 제거 · 발행일 부착<br/>근거 잃은 주장 → 부족<br/>글 속 숫자 검사"]
   end
   subgraph PR["PREDICTION 질문"]
-    P1["① 입력 조립<br/>fin_grid 12분기 · 조각 · lever<br/>chunkMap"] --> P2["② 예측모델 추론(D7 | htca)<br/>surprise · 방향 · 근거 유형 · 의제"] --> P3["③ 가정<br/>대상 회사 공시 원본값"] --> P4["④ 신호 보고서 + LLM<br/>topic · q · why · level · cite"] --> P5["⑤ 확인<br/>chunk_id → 근거 ID · 없는 cite 제거<br/>meta.signals"]
+    P1["① 입력 조립<br/>fin_grid 12분기 · 조각 · lever<br/>chunkMap"] --> P2["② 예측모델 추론(Jupeter-v1.1)<br/>surprise · 방향 · 근거 유형 · 의제"] --> P3["③ 가정<br/>대상 회사 공시 원본값"] --> P4["④ 신호 보고서 + LLM<br/>topic · q · why · level · cite"] --> P5["⑤ 확인<br/>chunk_id → 근거 ID · 없는 cite 제거<br/>meta.signals"]
   end
   RT1["retrieval 표 원본"]:::part
   RT2["retrieval 문서 검색"]:::part
@@ -193,7 +193,7 @@ JobContext(asOfDate, 허용 문서 ID) + payload(review(고른 주장, A10), dat
   │   price_history·prev_report ← 공급원 없음(지금은 생략, 경고)
   │   조각마다 chunk_id ↔ 근거 ID(doc:·표 셀) 대응표를 함께 만든다(A1)
   ▼
-② 예측모델 추론 ········ 모델 (D7 | htca, prediction.md 2장)
+② 예측모델 추론 ········ 모델 (Jupeter-v1.1, prediction.md 2장)
   │   surprise, 목표가 방향, 투자의견, evidence_types 확률, 칸·조각 가중치 (중간 신호, 결과에 그대로 내지 않음)
   ▼
 ③ 가정(assumptions) ···· 코드
@@ -307,7 +307,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | 단계 | 입력 | 출력 | 맡는 것 |
 |---|---|---|---|
 | ① 입력 조립 | `review`(고른 주장), `dataVersion`, `allowedDocuments`, `JobContext`, 대상 회사(설정, 2.6 G5) | `PredictionInput`(Jupeter 스키마 1.0), `chunkMap: {chunk_id → cite, publishedDate}`, `lines: EvidenceLine[]` | 코드 + retrieval (4장) |
-| ② 추론 | `PredictionInput` | `PredictionOutput`(README 4장) | 예측모델(D7 또는 htca, prediction.md 2장) |
+| ② 추론 | `PredictionInput` | `PredictionOutput`(README 4장) | 예측모델(Jupeter-v1.1, prediction.md 2장) |
 | ③ 가정 | `lines`(대상 회사·기준 분기·공시·원본값), 가정 대상 계정(2.6 G6) | `assumptions[]` | 코드 |
 | ④ 질문 문장 | 고른 주장, 신호 요약(아래), `assumptions` | `questions[]` 초안 | LLM |
 | ⑤ 확인 | ④ 출력, `lines`, `chunkMap` | `questions`, `assumptions`, `meta` | 코드 |

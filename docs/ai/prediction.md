@@ -2,7 +2,7 @@
 
 > 전체 흐름과 검토(`ANALYSIS`)는 [agent-pipeline.md](agent-pipeline.md)를 따른다. 이 문서는 질문 단계만 자세히 정한다.
 > 예측모델 입출력 명세(스키마 1.0)는 [services/agent/prediction/README.md](../../services/agent/prediction/README.md)다.
-> 코드: `services/agent/prediction/`(`pipeline.py`, `signals.py`, `questions.py`, `d7.py`, `predictor.py`).
+> 코드: `services/agent/prediction/`(`pipeline.py`, `signals.py`, `questions.py`, `jupeter.py`).
 
 ## 1. 한눈에 보기
 
@@ -24,11 +24,7 @@ flowchart TB
   end
 
   S1["① 입력 조립<br/>기준 시점 이후 제외 · 폴백 없음"]:::code
-  subgraph M["② 예측모델 (PREDICTION_BACKEND)"]
-    direction LR
-    D7["d7 (기본)<br/>Kanana 2.1B + LoRA"]:::model
-    HT["htca<br/>Jupeter-v0, v1.1 예정"]:::model
-  end
+  M["② 예측모델<br/>Jupeter-v1.1"]:::model
   S3["③ 가정<br/>최근 분기 공시값(십억원)"]:::code
   S4["④ 신호 보고서<br/>chunk_id → cite"]:::code
   S5["⑤ 질문<br/>topic · q · why · level · cite"]:::llm
@@ -57,7 +53,7 @@ JobContext(asOfDate, 허용 문서) + payload(review: 고른 주장, dataVersion
   ▼
 ① 입력 조립 ··········· 코드 + retrieval   재무 수치·문서 조각 → PredictionInput(명세 1.0), chunk_id ↔ cite 대응표
   ▼
-② 예측 ················ 모델(D7 | htca)     PredictionOutput(명세 1.0)
+② 예측 ················ 모델(Jupeter-v1.1) PredictionOutput(명세 1.0)
   ▼
 ③ 가정 ················ 코드               대상 회사 최근 분기 공시값(십억원)
   ▼
@@ -78,47 +74,31 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 ## 2. 예측모델(② 단계)
 
-### 2.1 백엔드 두 개
+### 2.1 Jupeter-v1.1
 
-②는 `PredictionInput → PredictionOutput` 함수 하나다. 두 모델이 같은 명세 1.0을 쓰므로 뒤 단계는 어느 모델이 꽂혔는지 모른다. `PREDICTION_BACKEND`로 고른다.
-
-| 값 | 모델 | 상태 |
-|---|---|---|
-| `d7` (기본) | [`skala3-telescope/jupeter-kv-injection`](https://huggingface.co/skala3-telescope/jupeter-kv-injection) `d7/`. Kanana 1.5 2.1B + LoRA + 표·글 KV 주입 | 동작. 코드가 공개돼 있다 |
-| `htca` | `prediction/predictor.py`의 HTCA. 지금은 Jupeter-v0 | [Jupeter-v1.1](https://huggingface.co/skala3-telescope/Jupeter-v1.1)은 소스를 받으면 바꾼다(2.3) |
+②는 `PredictionInput → PredictionOutput` 함수 하나다(`prediction/jupeter.py`). 모델은 [`skala3-telescope/Jupeter-v1.1`](https://huggingface.co/skala3-telescope/Jupeter-v1.1) 하나다. 이전에 쓰던 D7(`jupeter-kv-injection`)과 Jupeter-v0(저장소 안 HTCA 사본)은 지웠다(2026-12-01 결정).
 
 출력의 `model.name`·`model.revision`에 실제로 돈 모델이 남고, 결과 `meta.signals.model`에도 실린다. 평가 때 어느 모델의 신호였는지 구분한다.
 
-### 2.2 D7
-
-- **받는 방법**: 모델 코드(`code/`)는 저장소에 복사하지 않는다. 실행 때 가중치와 **같은 커밋**에서 받아 그대로 import한다(`prediction/d7.py`). 학습 코드와 서빙 코드가 어긋나지 않게 하려는 것이다. 커밋을 고정하므로 받는 코드도 바뀌지 않는다.
+- **모델**: 처음부터 학습한 PyTorch 다중 과제 모델(HTCA v2.0 large, 약 5,250만 파라미터)이다. 재무 격자·잠정실적·주가 입력과 문장 임베딩(768차원, 고정)을 함께 읽는다.
+- **받는 방법**: 모델 코드(`jupeter_v1/`)는 저장소에 복사하지 않는다. 실행 때 가중치와 **같은 커밋**에서 받아 그대로 import한다. 학습 코드와 서빙 코드가 어긋나지 않게 하려는 것이다. 커밋을 고정하므로 받는 코드도 바뀌지 않는다.
 
   | 받는 것 | 저장소 | revision |
   |---|---|---|
-  | 코드·가중치(`code/`, `d7/`) | `skala3-telescope/jupeter-kv-injection` | `8fd5abc29a6626044e18c691146319a2b9a48dcd` |
-  | 베이스 LLM | `kakaocorp/kanana-1.5-2.1b-base` | `83fdd4426138b2becb3b33197126de2e4f5dfcd3` |
-  | 문장 임베더(v2.1) | `skala3-telescope/kf_deberta_ft-finale` | `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa` (htca와 같음) |
+  | 코드·가중치(`jupeter_v1/`, `best_jupeter_v1.pt`) | `skala3-telescope/Jupeter-v1.1` | `7d0b3fa1f550b147b6102a10a30c0a605090aa94` |
+  | 문장 임베더 | `skala3-telescope/kf_deberta_ft-finale` | `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa` |
 
-- **의존성**: D7 코드가 파일 맨 위에서 `pandas`를 import해 `pandas==3.1.1`을 더했다. README는 `transformers==4.57.1`, `numpy<2`를 적었지만 agent의 고정 버전(`transformers==5.23.0`, `numpy==2.5.4`)에서 동작을 확인했다.
-- **transformers 5.x 설정 검사**: 5.x는 "hidden size가 헤드 수로 나눠져야 한다"고 검사해 Kanana(hidden 1792, 헤드 24, `head_dim` 128 명시)를 거절한다. `head_dim`이 설정에 있을 때 그 오류 하나만 넘긴다(`allow_explicit_head_dim`). 다른 검사 오류는 그대로 난다.
-- **실행 비용**: CPU에서 처음 받기 약 4GB, 로드 15~50초, 한 건 추론 약 5초(로컬 확인). GPU가 있으면 bf16으로 돈다. 기동할 때 한 번 올려 둔다(agent-pipeline.md F6).
-- **채우는 출력**: 투자의견 3분류, 목표가 방향, 예상 수익률, 근거 유형 11개, 서프라이즈, 의제 키워드 상위 5개, 재무 칸 히트맵(계정 × 분기), 문장 가중치. `analysis_type`은 `null`이다(라벨 정의 없음).
-- **알려진 한계**(모델 카드): 연구용 체크포인트다. 예상 수익률은 늘 같은 값을 내는 기준보다 오차가 커서 **질문 근거로 쓰지 않는다**(LLM에 주지 않음, 보고서에만 남김). 목표가 방향 F1 0.43. 근거 가리키기(Hit@10 0.93)와 의제 키워드는 안정적이다.
-
-### 2.3 Jupeter-v1.1 (HTCA)
-
-- 저장소에는 `best_jupeter_v1.pt`(가중치)와 `metrics_jupeter_v1.json`만 있다. 체크포인트 설정(`model_cfg`: d_model 384, axial 2, fusion 2, decoder 5, task query 19)이 지금 `prediction/htca/model.py`(v0)와 달라 그대로는 읽히지 않는다.
-- **파라미터만으로는 돌릴 수 없다.** state_dict는 이름 붙은 숫자 배열이고, 층 순서·잔차·정규화 위치·gate 입력·task query와 헤드의 대응·포인터 정규화 같은 계산은 코드에만 있다. 모양에 맞춰 다시 짜면 로드는 되지만 출력이 맞는지 확인할 수 없다.
-- 모델 담당에게 받을 것:
-  1. 모델 클래스(forward). 또는 계산까지 담은 파일(`torch.export`, TorchScript, ONNX). 이 경우 `model.py` 없이 그 파일만 읽는다.
-  2. `atype` 5개 라벨 이름
-  3. 목표가 수익률 정의가 D7(`log(목표가 / 기준일 전날 종가)`)과 같은지
-  4. 같은 입력의 골든 출력 1건(`tests/fixtures/sample_97703.json`)
-- 받으면 `prediction/htca/`와 `predictor.py`의 기본 repo·revision·파일명·헤드 매핑만 바꾼다. 출력 칸 채우는 규칙은 D7(`code/d7/predict.py`의 `assemble`)과 맞춘다: `non_buy_prob` = HOLD + SELL, 의제는 상위 5개를 softmax, 히트맵은 계정 × 분기.
+- **명세**: 모델 저장소의 `jupeter_v1/schema.py`는 우리 `prediction/schema.py`와 같은 명세 1.0이다. 우리 클래스로 검증한 뒤 dict로 넘기고, 출력도 우리 클래스로 다시 읽는다.
+- **의존성**: 모델 코드(`jupeter_v1/dataset.py`)가 `pandas`를 import한다. agent의 고정 버전(`torch==2.15.0`, `sentence-transformers==6.3.0`)에서 동작을 확인했다.
+- **체크포인트 로드**: 모델 코드는 `torch.load(weights_only=False)`로 읽는다. 팀 저장소의 고정 커밋만 받는 것으로 막는다.
+- **실행 비용**: 처음 받기 약 213MB와 임베더. 로드 약 2~4초, 한 건 추론 약 0.1초(로컬 mps 확인). 장치는 cuda → mps → cpu 순으로 고른다. 기동할 때 한 번 올려 둔다(agent-pipeline.md F6).
+- **채우는 출력**: 모든 칸. 투자의견 3분류, 목표가 방향, 예상 상승률·목표가, `analysis_type` 5분류, 의제 키워드 상위 8개(체크포인트의 고정 키워드 사전에서 고른다), 근거 유형 11개, 서프라이즈, 재무 칸 히트맵(계정 × 분기), 상위 8칸, 문장 가중치.
+- **문장 상한**: 모델 코드에는 상한이 없다. 학습 때 상한(160개)에 맞춰 ①이 자른다(3.1).
+- **알려진 한계**(모델 카드): 목표가 방향 F1 0.741(test)·0.690(holdout). 예상 상승률 MAE 18.0%p·21.5%p라 **질문 근거로 쓰지 않는다**(LLM에 주지 않음, 보고서에만 남김). 문장을 빼도 목표가 방향 F1은 0.016만 내려간다.
 
 ## 3. 단계별 입출력
 
-예시의 숫자와 문장은 모양을 보이려는 것이다. ②의 출력만 D7을 실제로 돌린 값이다(SKT sample 97703, 문장 2개).
+예시의 숫자와 문장은 모양을 보이려는 것이다. ②의 출력만 Jupeter-v1.1을 실제로 돌린 값이다(SKT sample 97703, 문장 2개, 주가·직전 리포트 포함).
 
 ### 3.1 ① 입력 조립 (`pipeline.assemble`)
 
@@ -130,6 +110,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 | 대상 회사 | 설정 `PREDICTION_STOCK_*`(기본 SKT) | agent-pipeline.md 2.6 G5 |
 | `lever` | 코드 | `mode = EARN_PREVIEW`(agent-pipeline.md 4.2 (가)) |
 
+- 문장이 160개(학습 때 상한)를 넘으면 최근 순으로 160개만 넣고 `meta.warnings`에 남긴다. 다른 증권사 리포트(`REPORT_OTHER`)는 50일 더 오래된 것으로 친다(`pipeline.select_chunks`, 학습 규칙과 같음).
 - 조각마다 `chunk_id`(`c_001`…)를 붙이고 `chunk_id → {cite, text}`를 남긴다. `chunk_id`는 ②의 입력·출력에만 있다.
 - **기준 시점 이후 자료는 빼고, 빼고 나서 비어도 다른 자료로 채우지 않는다.** 재무 수치가 하나도 남지 않으면 작업을 실패시킨다("기준 시점 이전 재무 수치가 없어 질문을 만들 수 없습니다.").
 - 주가·직전 리포트·잠정실적은 공급원이 없어 늘 빠진다. `meta.signals.missingInputs`에 남긴다(agent-pipeline.md 4.5).
@@ -139,48 +120,48 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 ```json
 {
   "tuple_prediction": {
-    "opinion": { "label": "BUY", "probs": { "BUY": 0.7481, "HOLD": 0.2497, "SELL": 0.0022 }, "non_buy_prob": 0.2519 },
-    "target_price": { "predicted_price": 110998.0, "predicted_return_pct": 41.9409, "base_current_price": null,
-                      "direction": { "label": "KEEP", "probs": { "DOWN": 0.1237, "KEEP": 0.7576, "UP": 0.1187 } } },
-    "analysis_type": null,
-    "agenda_weights": [ { "keyword": "데이터센터", "weight": 0.7501 }, { "keyword": "SK브로드밴드", "weight": 0.1816 },
-                        { "keyword": "배로", "weight": 0.0683 } ],
-    "evidence_types": { "vs_expectation": 0.5185, "volume_price_cost": 0.497, "shareholder_return": 0.3118, "segment": 0.2707, "…": "11개" },
-    "surprise": { "label": "BEAT", "probs": { "BEAT": 0.5075, "INLINE": 0.3432, "MISS": 0.1493 } }
+    "opinion": { "label": "BUY", "probs": { "BUY": 1.0, "HOLD": 0.0, "SELL": 0.0 }, "non_buy_prob": 0.0 },
+    "target_price": { "predicted_price": 128901.5, "predicted_return_pct": 65.26, "base_current_price": 78000.0,
+                      "direction": { "label": "KEEP", "probs": { "DOWN": 0.034, "KEEP": 0.963, "UP": 0.003 } } },
+    "analysis_type": { "label": "EARN_REVIEW", "probs": { "EARN_REVIEW": 0.961, "EARN_PREVIEW": 0.01, "…": "5개" } },
+    "agenda_weights": [ { "keyword": "감가상각비", "weight": 0.155 }, { "keyword": "B2B", "weight": 0.153 },
+                        { "keyword": "비용", "weight": 0.144 }, { "…": "8개" } ],
+    "evidence_types": { "volume_price_cost": 0.721, "segment": 0.691, "shareholder_return": 0.609, "one_off": 0.508, "…": "11개" },
+    "surprise": { "label": "BEAT", "probs": { "BEAT": 0.947, "INLINE": 0.044, "MISS": 0.009 } }
   },
   "grounding_pointers": {
-    "cell_pointer": { "top_cells": [ { "table": "prelim", "account": "op_income", "period": "2026Q3", "weight": 0.6599 },
-                                     { "table": "prelim", "account": "revenue", "period": "2026Q3", "weight": 0.339 } ],
-                      "fin_heatmap_2d": { "accounts": ["…16계정"], "quarters": ["…"], "weights": [["…"]] }, "…": "…" },
-    "context_pointer": [ { "chunk_id": "c_01", "weight": 0.7167 }, { "chunk_id": "c_02", "weight": 0.2833 } ]
+    "cell_pointer": { "top_cells": [ { "table": "prelim", "account": "op_income", "period": "2026Q3", "weight": 0.256 },
+                                     { "table": "prelim", "account": "revenue", "period": "2026Q3", "weight": 0.235 },
+                                     { "table": "fin_grid", "account": "revenue", "period": "2025Q4", "weight": 0.076 } ],
+                      "fin_heatmap_2d": { "accounts": ["…16계정"], "quarters": ["2024Q3", "…", "2025Q4"], "weights": [["…"]] }, "…": "…" },
+    "context_pointer": [ { "chunk_id": "c_02", "weight": 0.851 }, { "chunk_id": "c_01", "weight": 0.149 } ]
   },
-  "model": { "name": "skala3-telescope/jupeter-kv-injection", "revision": "8fd5abc29a6626044e18c691146319a2b9a48dcd",
+  "model": { "name": "skala3-telescope/Jupeter-v1.1", "revision": "7d0b3fa1f550b147b6102a10a30c0a605090aa94",
              "embed_model": "skala3-telescope/kf_deberta_ft-finale", "embed_revision": "7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa",
-             "warnings": ["2024Q3: 누계 값을 분기 값으로 바꿀 앞 분기가 없어 손익·현금흐름 7칸을 쓰지 않았습니다"] }
+             "warnings": [] }
 }
 ```
 
-- 의제 키워드는 문장 조각에서 후보를 뽑는다. 조각이 없으면 `agenda_weights`가 `null`이다. "배로"(← "2배로")처럼 후보 추출의 잡음이 섞일 수 있다.
+- 의제 키워드는 체크포인트의 고정 키워드 사전에서 고른다. 문장 조각이 없어도 채워진다.
 - 모델이 실패하면 작업을 실패시킨다("예측 모델을 실행하지 못했습니다.", agent-pipeline.md G8 (a)). 신호 없는 질문을 같은 결과처럼 저장하지 않는다.
 
 #### 문서 자료(AR·IR·뉴스·리포트)가 없을 때
 
-- **돈다.** 꼭 필요한 입력은 재무 수치 1분기 이상뿐이다. 문장 조각이 0개여도 두 백엔드 모두 결과를 낸다(2026-12-01 로컬 확인).
-  - 확인 조건: SKT 재무 격자, 허용 문서 0개, 주장 근거는 공시뿐(문장 0개), 가짜 LLM.
+- **돈다.** 꼭 필요한 입력은 재무 수치 1분기 이상뿐이다. 문장 조각이 0개여도 결과를 낸다(2026-12-01 로컬 확인).
+  - 확인 조건: sample 97703에서 `input_2_chunks`를 뺐다. 모델 경고 "input_2_chunks가 비어 있어 재무 대시보드만으로 추론했습니다."가 남는다.
 - 문장이 없으면 빠지는 신호:
-  - `agenda`(의제 키워드)가 빈다. D7은 키워드 후보를 문장에서 뽑기 때문이다.
   - `focusChunks`가 빈다.
-  - 신호 보고서는 재무 칸과 분류 확률만으로 만들어진다.
+  - 신호 보고서는 재무 칸·분류 확률·의제로 만들어진다.
 - 그래도 질문은 만들어진다. 근거는 검토 결과의 공시 근거·사실이다.
 - 사업보고서(AR) 같은 공시 문서는 원래 문장으로 넣지 않는다. 공시 수치는 재무 격자로 들어가기 때문이다(3.1).
 
-| 백엔드 | 시간(로드 포함) | 투자의견 | 목표가 방향 | 서프라이즈 | 근거 유형 1위 | 주목 칸 |
+| 문장 | 시간(로드 포함) | 투자의견 | 목표가 방향 | 서프라이즈 | 근거 유형 1위 | 주목 칸 |
 |---|---|---|---|---|---|---|
-| D7 | 16초 | BUY 0.71 | KEEP 0.78 | INLINE 0.45 | 물량·가격·비용 0.37 | 2025Q4 영업이익·매출액 |
-| htca(v0) | 23초 | BUY 0.42 | KEEP 0.73 | BEAT 0.41 | 주주환원 0.75 | 영업이익·매출액·감가상각비(분기 없음) |
+| 2개 | 2.5초 | BUY 1.00 | KEEP 0.96 | BEAT 0.95 | 물량·가격·비용 0.72 | 2026Q3 잠정 영업이익·매출액 |
+| 0개 | 4.3초 | BUY 1.00 | KEEP 0.96 | BEAT 0.95 | 물량·가격·비용 0.70 | 2026Q3 잠정 매출액·영업이익 |
 
 - 실패하는 경우는 기준 시점 이전 재무 수치가 하나도 없을 때뿐이다(3.1).
-- 문장이 없으면 문장 정보가 빠지므로 신호가 약해진다. Jupeter-v1.1 지표로 보면 외부 문장을 뺄 때 근거 유형 AUC가 0.74에서 0.68로 떨어진다. 빠진 사실은 `meta.signals.focusChunks`·`agenda`가 비어 있는 것으로 드러난다.
+- 문장이 없으면 문장 정보가 빠지므로 신호가 약해진다. Jupeter-v1.1 지표로 보면 외부 문장을 뺄 때 근거 유형 AUC가 0.74에서 0.68로 떨어진다. 빠진 사실은 `meta.signals.focusChunks`가 비어 있는 것으로 드러난다.
 
 ### 3.3 ③ 가정 (`pipeline.build_assumptions`)
 
@@ -202,21 +183,22 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 ```json
 {
-  "model": { "backend": "d7", "name": "skala3-telescope/jupeter-kv-injection", "revision": "8fd5abc2…" },
-  "opinion": { "label": "BUY", "prob": 0.748 },
-  "targetDirection": { "label": "KEEP", "prob": 0.758 },
-  "expectedReturnPct": 41.94,
-  "surprise": { "label": "BEAT", "prob": 0.508 },
-  "analysisType": null,
-  "evidenceTypes": [ { "type": "vs_expectation", "name": "기대치 비교", "prob": 0.519 },
-                     { "type": "volume_price_cost", "name": "물량·가격·비용", "prob": 0.497 },
-                     { "type": "shareholder_return", "name": "주주환원", "prob": 0.312 } ],
-  "agenda": [ { "keyword": "데이터센터", "weight": 0.75 }, { "keyword": "SK브로드밴드", "weight": 0.182 } ],
-  "focusCells": [ { "table": "fin_grid", "account": "op_income", "name": "영업이익", "period": "2025Q4",
-                    "cite": "[20260318000532:D310000#r3c1]", "weight": 0.66 } ],
-  "focusChunks": [ { "cite": "[doc:41]", "text": "SK브로드밴드 데이터센터 가동률 상승으로 …", "weight": 0.717 } ],
+  "model": { "backend": "jupeter-v1.1", "name": "skala3-telescope/Jupeter-v1.1", "revision": "7d0b3fa1…" },
+  "opinion": { "label": "BUY", "prob": 1.0 },
+  "targetDirection": { "label": "KEEP", "prob": 0.963 },
+  "expectedReturnPct": 65.26,
+  "surprise": { "label": "BEAT", "prob": 0.947 },
+  "analysisType": { "label": "EARN_REVIEW", "prob": 0.961 },
+  "evidenceTypes": [ { "type": "volume_price_cost", "name": "물량·가격·비용", "prob": 0.721 },
+                     { "type": "segment", "name": "사업부", "prob": 0.691 },
+                     { "type": "shareholder_return", "name": "주주환원", "prob": 0.609 } ],
+  "agenda": [ { "keyword": "감가상각비", "weight": 0.155 }, { "keyword": "B2B", "weight": 0.153 }, { "keyword": "비용", "weight": 0.144 }, "…8개" ],
+  "focusCells": [ { "table": "prelim", "account": "op_income", "name": "영업이익", "period": "2026Q3", "cite": null, "weight": 0.256 },
+                  { "table": "fin_grid", "account": "revenue", "name": "매출액", "period": "2025Q4",
+                    "cite": "[20260318000532:D310000#r3c1]", "weight": 0.076 } ],
+  "focusChunks": [ { "cite": "[doc:41]", "text": "SK브로드밴드 데이터센터 가동률 상승으로 분기 최대 영업이익 달성", "weight": 0.851 } ],
   "missingInputs": ["주가", "직전 리포트", "잠정실적"],
-  "warnings": ["…모델 경고"]
+  "warnings": []
 }
 ```
 
@@ -232,13 +214,22 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 ### 3.5 ⑤ 질문 (`questions.generate_questions`)
 
 - LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. 구현체와 SDK 버전은 등록(5장) 때 정한다.
-- 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label), `signals`(보고서에서 `model`·`expectedReturnPct`를 뺀 것), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
+- 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label), `signals`(`llm_view`: 모델 정보·예상 수익률·확률·가중치·내부 텐서 경고를 모두 빼고 `stanceGuide`, `focusAngles`, `keyThemes`(잡음 정제), `focusMetrics`, `focusEvidence`, `scopeNote`로 변환한 애널리스트 관점 지침), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
 - `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
 - 출력:
 
 ```json
-{ "questions": [ { "topic": "AI DC 수익성", "tags": ["da"], "q": "…", "why": "…", "level": "높음", "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ] }
+{ "report": { "title": "AI 데이터센터 성장에도 비용 부담 지속…매수 의견·목표가 유지",
+              "summary": "2026년 1분기 매출액은 2,905.6십억원, 영업이익은 347.6십억원으로 실적은 시장 기대에 부합한 것으로 판단한다. 투자의견은 매수로 제시하고 목표가는 유지한다. … 주가·직전 리포트 등 일부 자료 없이 공시·IR 기준으로 작성했다.",
+              "sections": [ { "heading": "매출 성장에도 영업이익 감소", "body": "…", "cite": ["[SKT_2026Q1:1:1#r10c1]", "[doc:news-skt-opi]"] } ] },
+  "questions": [ { "topic": "AI DC 수익성", "tags": ["da"], "q": "…", "why": "…", "level": "높음", "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ] }
 ```
+
+- `report`는 **애널리스트 리포트**다: 제목(공백 포함 28자 이내, 분석 화면 한 줄에 들어가는 길이. 넘으면 스키마 오류로 다시 쓰게 한다), 투자 요지(3~4문장), 쟁점별 절(2~4개, 절마다 근거 cite). 기획서는 예측모델 신호를 "화면에 그대로 내지 않음"으로 정했으므로 신호를 나열하지 않고, 리포트의 관점으로 녹인다(2026-12-01 결정).
+  - surprise → 실적 판단(상회·부합·하회), opinion·targetDirection → 투자의견·목표가 방향, evidenceTypes·agenda·focusCells·focusChunks → 절의 쟁점과 비중.
+  - 글에 "모델·신호·확률·가중치"를 쓰지 않는다. 빠진 입력은 요지 끝에 한 구절로만 밝힌다.
+- 질문과 같은 호출에서 쓰므로 호출 수는 그대로다. 출력은 리포트만큼 늘어 질문 포함 약 1,500~2,000토큰이다(luna 1회 약 1~2원).
+- 예시 값은 로컬 개발 브리지로 예시 캔버스를 실제로 돌린 결과다(D7 + `gpt-6-luna`, 모델 교체 전 값).
 
 - 규칙(시스템 프롬프트): 질문 3~6개, `level`은 `높음`·`보통`, cite는 `citable`의 ID만, 글에 새 숫자를 쓰지 않고 모델 확률·가중치도 쓰지 않는다, `missingInputs`가 있으면 신호만으로 단정하지 않는다, `tags`는 주장의 태그 중에서.
 - pydantic으로 검증한다. 틀리면 오류를 알려 한 번 다시 부르고, 또 틀리면 "질문을 만들지 못했습니다."로 실패한다(agent-pipeline.md 2.4).
@@ -249,13 +240,15 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 2. `q`·`why`의 숫자를 인용한 근거 내용의 숫자와 견준다. 기간 표기(`2025년`, `2025Q4`, `4Q25`, `3분기`)는 검사하지 않는다.
    - `why`에 근거에 없는 숫자가 있으면 `why`를 비운다.
    - `q`에 있으면 질문을 뺀다(질문 문장 자체가 틀린 숫자를 전제하므로).
-3. `높음`을 앞에 둔다. 남은 질문이 없으면 "근거가 확인된 질문을 만들지 못했습니다."로 실패한다.
+3. 리포트(`check_report`): 절의 cite는 질문과 같은 규칙으로 거르고, 절 본문의 숫자는 그 절이 인용한 근거에 있어야 한다. 어기거나 근거를 모두 잃은 절은 뺀다. 제목·요지의 숫자는 인용 가능한 근거 어디에든 있어야 하고, 어기면 비운다. 뺀 곳은 `blankedTexts`(`report.summary`, `report.sections[i]` 등)에 남긴다.
+4. `높음`을 앞에 둔다. 남은 질문이 없으면 "근거가 확인된 질문을 만들지 못했습니다."로 실패한다.
 
 ### 3.7 결과
 
 ```json
 {
   "schemaVersion": 1,
+  "report": { "title": "…", "summary": "…", "sections": [ { "heading": "…", "body": "…", "cite": ["…"] } ] },
   "questions": [ { "topic": "AI DC 수익성", "tags": ["da"], "q": "…", "why": "…", "level": "높음",
                    "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ],
   "assumptions": [ { "tag": "da", "name": "감가상각비", "value": 3467.1, "cite": "[20260318000532:D320000#r5c1]",
@@ -269,7 +262,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 }
 ```
 
-- `questions`·`assumptions`는 계약 2.14 모양이다. `meta`는 제안 칸이다(agent-pipeline.md 2.5, K4). `droppedQuestions`를 더했다.
+- `report`·`questions`·`assumptions`가 정식 결과 필드다. `report`는 화면용 애널리스트 리포트(제목·요지·쟁점별 절)로, 기획서의 산출물 "애널리스트 예상 질문 리포트"에 맞춘 정식 필드로 올렸다. `meta`는 제안 칸이다(agent-pipeline.md 2.5, K4).
 - 결과에 모델 내부 `chunk_id`가 나오지 않는다(agent-pipeline.md A1). LLM 입력에도 없다.
 
 ### 3.8 근거(cite) 범위와 발행일
@@ -338,17 +331,13 @@ research는 저장할 때 근거마다 두 가지를 확인하고, 통과하지 
 |---|---|---|
 | job-shell 등록(`register`) | retrieval의 재무 수치·문서 조회가 아직 501이라 ①에 줄 공급원이 없다. 등록하면 모든 요청이 실패한다. 지금은 미등록이라 job-shell이 "아직 지원하지 않는 작업"(501)으로 거절한다 | retrieval 구현(agent-pipeline.md 5.3-3) 뒤 `FinSource`·`DocSource`와 OpenAI 구현체를 붙여 등록 |
 | OpenAI 구현체 | SDK 버전 확인이 필요하다(루트 `AGENTS.md` 6장) | 등록과 함께 |
-| Jupeter-v1.1 | 소스 없음(2.3) | 받으면 `htca` 백엔드 갱신 |
-| D7 이미지 | GPU·4GB 모델 캐시 위치는 infra와 정한다 | infra 이슈 |
+| 모델 캐시 위치 | 이미지에서 체크포인트(약 213MB)·임베더 캐시를 둘 곳은 infra와 정한다 | infra 이슈 |
 
 ## 6. 설정
 
 | 환경변수 | 기본값 |
 |---|---|
-| `PREDICTION_BACKEND` | `d7` |
-| `PREDICTION_D7_REPO`, `PREDICTION_D7_REVISION` | 2.2 표 |
-| `PREDICTION_D7_BASE_MODEL`, `PREDICTION_D7_BASE_REVISION` | 2.2 표 |
-| `PREDICTION_MODEL_REPO`, `PREDICTION_MODEL_REVISION`, `PREDICTION_EMBED_MODEL`, `PREDICTION_EMBED_REVISION` | `htca` 백엔드. 명세 README 6장 |
+| `PREDICTION_MODEL_REPO`, `PREDICTION_MODEL_REVISION`, `PREDICTION_EMBED_MODEL`, `PREDICTION_EMBED_REVISION` | 2.1 표. 명세 README 6장 |
 | `PREDICTION_STOCK_CODE`, `PREDICTION_STOCK_NAME`, `PREDICTION_INDUTY_CODE` | `017670`, `SK텔레콤`, `61220` |
 
 모델을 바꿀 때는 저장소와 revision을 함께 바꾼다.
@@ -358,10 +347,10 @@ research는 저장할 때 근거마다 두 가지를 확인하고, 통과하지 
 ```bash
 cd services/agent
 pytest                                  # 가짜 모델·가짜 LLM. 네트워크 없음
-PREDICTION_D7_TEST=1 pytest tests/test_d7.py   # D7 실제 가중치(약 4GB 받음)
+PREDICTION_JUPETER_TEST=1 pytest tests/test_jupeter.py   # Jupeter-v1.1 실제 가중치(약 213MB 받음)
 ```
 
 | 파일 | 확인하는 것 |
 |---|---|
 | `tests/test_pipeline.py` | 결과 모양, `chunk_id` 비노출, 기준 시점 필터와 폴백 없음, 가정 값·단위, LLM 재시도와 실패, 모델 실패 문구, cite·숫자 확인 |
-| `tests/test_d7.py` | D7이 명세 1.0 출력을 내는지, 의제·문장 가중치가 채워지는지, 모델 revision |
+| `tests/test_jupeter.py` | Jupeter-v1.1이 명세 1.0의 모든 칸(의견 3분류·예상 상승률·analysis_type·의제·히트맵·분기 있는 상위 칸·문장 가중치)을 채우는지, 모델 revision |
