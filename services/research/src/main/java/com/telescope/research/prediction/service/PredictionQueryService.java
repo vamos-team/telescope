@@ -6,6 +6,7 @@ import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.service.JobService;
 import com.telescope.research.prediction.entity.PredictionRun;
+import com.telescope.research.prediction.repository.PredictionRunRef;
 import com.telescope.research.prediction.repository.PredictionRunRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -29,22 +30,22 @@ public class PredictionQueryService implements QuestionResults {
 
     @Override
     public QuestionResult of(Long analysisId) {
-        List<PredictionRun> runs = runRepository.findByAnalysisRunIdOrderByIdDesc(analysisId);
+        List<PredictionRunRef> runs = runRepository.findRefsByAnalysisRunId(analysisId);
         if (runs.isEmpty()) {
             return QuestionResult.NONE;
         }
-        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(PredictionRun::getJobId).toList());
-        for (PredictionRun run : runs) {
-            JobResponse job = jobs.get(run.getJobId());
+        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(PredictionRunRef::jobId).toList());
+        for (PredictionRunRef ref : runs) {
+            JobResponse job = jobs.get(ref.jobId());
             if (job == null || job.status() != JobStatus.SUCCEEDED) {
                 continue;
             }
-            // 작업 상태를 읽은 뒤 실행을 다시 읽는다. 결과 저장과 완료는 한 트랜잭션이라 SUCCEEDED면 결과도 보인다
-            PredictionRun fresh = runRepository.findById(run.getId()).orElse(run);
-            if (fresh.getResult() == null) {
+            // 작업 상태를 읽은 뒤 실행을 읽는다. 결과 저장과 완료는 한 트랜잭션이라 SUCCEEDED면 결과도 보인다
+            PredictionRun run = runRepository.findById(ref.id()).orElse(null);
+            if (run == null || run.getResult() == null) {
                 continue;
             }
-            JsonNode result = PredictionJson.read(fresh.getResult());
+            JsonNode result = PredictionJson.read(run.getResult());
             List<String> missing = texts(result.path("meta").path("signals").path("missingInputs"));
             // 빠진 입력이 없으면 null(화면은 배열이 오면 "반영되지 않았습니다" 줄을 그린다, #219 댓글 8)
             return new QuestionResult(objects(result.path("questions")), objects(result.path("assumptions")),

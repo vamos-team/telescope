@@ -17,6 +17,7 @@ import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.service.JobService;
 import com.telescope.research.prediction.dto.PredictionStartResponse;
 import com.telescope.research.prediction.entity.PredictionRun;
+import com.telescope.research.prediction.repository.PredictionRunRef;
 import com.telescope.research.prediction.repository.PredictionRunRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -95,15 +96,15 @@ public class PredictionService {
 
     /** 분석의 질문 생성 중 끝나지 않은(QUEUED·RUNNING) 가장 최근 실행. 없으면 {@code null}. */
     private PredictionStartResponse unfinished(Long analysisId) {
-        List<PredictionRun> runs = runRepository.findByAnalysisRunIdOrderByIdDesc(analysisId);
+        List<PredictionRunRef> runs = runRepository.findRefsByAnalysisRunId(analysisId);
         if (runs.isEmpty()) {
             return null;
         }
-        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(PredictionRun::getJobId).toList());
+        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(PredictionRunRef::jobId).toList());
         return runs.stream()
-                .filter(r -> jobs.get(r.getJobId()) != null && !isFinished(jobs.get(r.getJobId()).status()))
+                .filter(r -> jobs.get(r.jobId()) != null && !isFinished(jobs.get(r.jobId()).status()))
                 .findFirst()
-                .map(r -> new PredictionStartResponse(r.getJobId(), r.getId()))
+                .map(r -> new PredictionStartResponse(r.jobId(), r.id()))
                 .orElse(null);
     }
 

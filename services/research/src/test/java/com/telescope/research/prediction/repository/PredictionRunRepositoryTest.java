@@ -66,6 +66,17 @@ class PredictionRunRepositoryTest {
                 .extracting(PredictionRun::getId).containsExactly(second, first);
     }
 
+    @Test
+    void 번호와_작업_번호만_최근_것부터_읽는다() {
+        Long analysisId = analysis();
+        PredictionRun first = predictionRepository.save(run(analysisId));
+        PredictionRun second = predictionRepository.save(run(analysisId));
+
+        assertThat(predictionRepository.findRefsByAnalysisRunId(analysisId)).containsExactly(
+                new PredictionRunRef(second.getId(), second.getJobId()),
+                new PredictionRunRef(first.getId(), first.getJobId()));
+    }
+
     private Long analysis() {
         Long jobId = jobRepository.save(Job.create(JobType.ANALYSIS)).getId();
         return analysisRepository.save(AnalysisRun.start(1L, 0L, "{\"cards\": []}", "[]",
