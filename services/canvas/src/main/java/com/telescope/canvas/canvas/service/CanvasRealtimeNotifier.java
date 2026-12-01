@@ -41,6 +41,7 @@ public class CanvasRealtimeNotifier {
     private final RemotePresence remote;
     private final CanvasInstance instance;
     private final ObjectProvider<CanvasRelay> relay;
+    private final CanvasAccessService access;
 
     /** 커밋된 이벤트 묶음을 그 캔버스 구독자에게 보내고 다른 파드로 중계한다. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -135,6 +136,20 @@ public class CanvasRealtimeNotifier {
                 sendPresence(e.canvasId(), LEAVE, e.user());
             }
         }
+    }
+
+    /**
+     * 이 파드 구독자의 캔버스 권한을 DB에서 다시 확인하고, 잃은 사람은 공유 변경과 같은 방식으로 구독을 끊고 알린다(M7).
+     * 권한 회수 중계를 놓쳐도 이 주기 안에 끝나게 한다. 다른 파드에는 중계하지 않는다(각 파드가 자기 구독을 확인한다).
+     */
+    public void recheckAccess() {
+        registry.subscribersByCanvas().forEach((canvasId, userIds) -> {
+            CanvasAccessService.AccessLoss loss = access.lostAccess(canvasId, userIds);
+            if (!loss.userIds().isEmpty()) {
+                log.info("권한을 잃은 구독을 끊는다: canvasId={}, users={}, deleted={}", canvasId, loss.userIds().size(), loss.deleted());
+                applyAccess(new CanvasAccessChanged(canvasId, loss.userIds(), Map.of(), loss.deleted()));
+            }
+        });
     }
 
     private void applyAccess(CanvasAccessChanged changed) {

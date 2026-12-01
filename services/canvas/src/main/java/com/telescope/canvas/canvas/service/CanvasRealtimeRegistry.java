@@ -155,6 +155,17 @@ public class CanvasRealtimeRegistry {
         return presentUsers(canvasId).stream().anyMatch(u -> u.id().equals(userId));
     }
 
+    /** 이 파드에서 캔버스를 구독 중인 사람(캔버스 ID → 사람 ID, 모든 채널). 구독 권한 재확인(canvas.md 11.1 M7)에 쓴다. */
+    public synchronized Map<Long, Set<Long>> subscribersByCanvas() {
+        Map<Long, Set<Long>> byCanvas = new LinkedHashMap<>();
+        for (Map<String, Subscription> subs : sessions.values()) {
+            for (Subscription s : subs.values()) {
+                byCanvas.computeIfAbsent(s.canvasId(), k -> new LinkedHashSet<>()).add(s.userId());
+            }
+        }
+        return byCanvas;
+    }
+
     /** 이 파드의 접속자 전체(캔버스 ID → 사람). 다른 파드에 보내는 전체 목록(canvas.md 11.1 M5)에 쓴다. */
     public synchronized Map<Long, List<UserRef>> presenceByCanvas() {
         Map<Long, Map<Long, UserRef>> byCanvas = new LinkedHashMap<>();

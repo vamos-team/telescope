@@ -25,6 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** 파드 간 중계에서 알림기가 무엇을 자기 파드에 보내고 무엇을 중계하는지(#294, canvas.md 11.1 M1·M5). */
 class CanvasRealtimeNotifierRelayTest {
@@ -37,6 +38,7 @@ class CanvasRealtimeNotifierRelayTest {
     RemotePresence remote = new RemotePresence();
     CanvasInstance instance = new CanvasInstance();
     CanvasRelay relay = mock(CanvasRelay.class);
+    CanvasAccessService access = mock(CanvasAccessService.class);
     CanvasRealtimeNotifier notifier;
 
     UserRef kim = new UserRef(1L, "김", "팀");
@@ -45,7 +47,7 @@ class CanvasRealtimeNotifierRelayTest {
     @BeforeEach
     void setUp() {
         notifier = new CanvasRealtimeNotifier(messaging, registry, remote, instance,
-                new StaticListableBeanFactory(Map.of("relay", relay)).getBeanProvider(CanvasRelay.class));
+                new StaticListableBeanFactory(Map.of("relay", relay)).getBeanProvider(CanvasRelay.class), access);
     }
 
     private void localPresence(String session, UserRef user) {
@@ -164,12 +166,37 @@ class CanvasRealtimeNotifierRelayTest {
     @Test
     void 중계가_꺼져_있으면_자기_파드에만_보낸다() {
         CanvasRealtimeNotifier local = new CanvasRealtimeNotifier(messaging, registry, remote, instance,
-                new StaticListableBeanFactory().getBeanProvider(CanvasRelay.class));
+                new StaticListableBeanFactory().getBeanProvider(CanvasRelay.class), access);
 
         local.cursor(CANVAS, kim, 1, 2);
 
         verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.CURSORS)), any(CursorMessage.class));
         verify(messaging, never()).convertAndSendToUser(anyString(), anyString(), any());
+    }
+
+    @Test
+    void 권한_재확인에서_권한을_잃은_사람의_구독을_끊고_알린다() {
+        localPresence("s1", kim);
+        localPresence("s2", lee);
+        when(access.lostAccess(eq(CANVAS), any())).thenReturn(new CanvasAccessService.AccessLoss(Set.of(kim.id()), false));
+
+        notifier.recheckAccess();
+
+        assertThat(registry.isSubscribed("s1", CANVAS)).isFalse();
+        assertThat(registry.isSubscribed("s2", CANVAS)).isTrue();
+        verify(messaging).convertAndSendToUser("1", "/queue/canvases", new CanvasUserNotice("revoked", CANVAS, null));
+        verify(messaging).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.LEAVE, kim));
+    }
+
+    @Test
+    void 권한_재확인에서_모두_권한이_있으면_아무것도_하지_않는다() {
+        localPresence("s1", kim);
+        when(access.lostAccess(eq(CANVAS), any())).thenReturn(new CanvasAccessService.AccessLoss(Set.of(), false));
+
+        notifier.recheckAccess();
+
+        assertThat(registry.isSubscribed("s1", CANVAS)).isTrue();
+        verifyNoInteractions(messaging);
     }
 
     @Test

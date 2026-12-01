@@ -28,6 +28,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.type.classreading.MetadataReader;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.listener.MessageListenerContainer;
@@ -161,7 +162,9 @@ class CanvasMultiPodRealtimeTest {
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.jpa.hibernate.ddl-auto=" + ddl,
-                        "--spring.kafka.bootstrap-servers=" + KAFKA.getBootstrapServers());
+                        "--spring.kafka.bootstrap-servers=" + KAFKA.getBootstrapServers(),
+                        // 권한 회수 중계를 놓친 경우를 빨리 보려고 재확인 주기를 줄인다(운영 기본 30초)
+                        "--app.realtime.access-recheck-interval=PT1S");
     }
 
     /** 중계 리스너가 파티션을 받을 때까지 기다린다(최신부터 읽으므로 받기 전에 보낸 메시지는 오지 않는다). */
@@ -296,6 +299,27 @@ class CanvasMultiPodRealtimeTest {
         events.clear();
         podA.getBean(CanvasEventService.class).apply(canvasId, owner,
                 batch(event("move_card", "cardId", card.toString(), "x", 30, "y", 40)));
+        assertThat(events.poll(2, TimeUnit.SECONDS)).isNull();
+    }
+
+    @Test
+    void 권한_회수_중계를_놓쳐도_재확인_주기_안에_구독이_끊긴다() throws Exception {
+        StompSession viewerOnB = connect(podB, viewer);
+        BlockingQueue<Map<String, Object>> events = subscribe(viewerOnB, topic("events"));
+        BlockingQueue<Map<String, Object>> notices = subscribe(viewerOnB, "/user/queue/canvases");
+        awaitSubscribers(podB, topic("events"), 1);
+        TimeUnit.MILLISECONDS.sleep(300); // 개인 알림 구독 등록
+
+        // 공유 변경 이벤트 없이 DB에서 공유를 지운다(중계 메시지를 놓친 것과 같다)
+        podA.getBean(JdbcTemplate.class).update("delete from canvas_share where canvas_id = ? and user_id = ?", canvasId, viewer);
+
+        Map<String, Object> notice = notices.poll(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertThat(notice).isNotNull();
+        assertThat(notice.get("type")).isEqualTo("revoked");
+
+        events.clear();
+        podA.getBean(CanvasEventService.class).apply(canvasId, owner,
+                batch(event("move_card", "cardId", card.toString(), "x", 50, "y", 60)));
         assertThat(events.poll(2, TimeUnit.SECONDS)).isNull();
     }
 
