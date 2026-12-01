@@ -223,9 +223,16 @@ class AnalysisServiceTest {
         assertThat(jobRepository.findById(response.jobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.QUEUED);
         AnalysisRequest first = ai.started;
 
+        // 다시 보내기 전에 입력이 바뀌어도(캔버스 분기·허용 문서·재무 데이터 판) 저장한 처음 요청을 그대로 보낸다
+        canvas.quarter = "2026년 2분기";
+        when(documentService.analysisDocuments(any(), any())).thenReturn(List.of());
+        when(dataSyncService.activeVersion()).thenReturn(Optional.of(savedDataVersion("duckdb/finance-9.duckdb")));
         ai.startError = null;
         assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.RUNNING);
         assertThat(ai.started).isEqualTo(first);
+        assertThat(ai.started.asOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));
+        assertThat(ai.started.allowedDocuments()).hasSize(1);
+        assertThat(ai.started.dataVersion()).isNull();
         assertThat(ai.started.analysisRunId()).isEqualTo(response.analysisId().toString());
     }
 
