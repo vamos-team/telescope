@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import { api, UNIT_TO_BIL, type SourceTable } from "../../api";
 import { useCanvas, type TableCard } from "../../stores/canvas";
 import CardMemo from "./CardMemo.vue";
+import { cardStatus } from "../tableCardStatus";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 
@@ -44,9 +45,8 @@ function cycleSort(key: string | number) {
 // 표시 단위: 원본 그대로 또는 십억원 환산 (편집은 원본 단위로 되돌려 저장)
 const factor = computed(() => cv.unit === "bil" && t.value ? UNIT_TO_BIL[t.value.unit] ?? 1 : 1);
 const unitLabel = computed(() => cv.unit === "bil" ? "십억원" : t.value?.unit);
-// 일부 값 누락: 고른 셀 중 값이 없는 칸(수정값 반영) + 표에서 사라진 행
-const missing = computed(() => !t.value ? 0 : rows.value.reduce((n, r) => n + card.value.cols.filter((c) => val(r, c) == null).length, 0)
-  + (card.value.rows.length - rows.value.length) * card.value.cols.length);
+// 값 없는 칸 · 찾지 못한 행 · 옮기지 못한 수정값 (api-spec 8장, 카드 바닥에 따로 표시)
+const status = computed(() => t.value ? cardStatus(t.value, card.value) : { lostRows: 0, lostEdits: 0, missingCells: 0 });
 const fmt = (v: number | null | undefined) => {
   if (v == null) return "—";
   const x = Math.abs(v * factor.value), s = cv.unit === "raw" ? x.toLocaleString("ko-KR")
@@ -92,7 +92,7 @@ function edit(r: number, c: number, e: Event) {
         </tr>
       </tbody></table>
     </div>
-    <footer>단위 {{ unitLabel }} · {{ rows.length }}행<b v-if="missing" class="miss"> · 값 {{ missing }}개 없음</b>
+    <footer>단위 {{ unitLabel }} · {{ rows.length }}행<b v-if="status.missingCells" class="miss"> · 값 {{ status.missingCells }}개 없음</b><b v-if="status.lostRows" class="miss"> · 행 {{ status.lostRows }}개를 찾지 못했습니다</b><b v-if="status.lostEdits" class="miss"> · 수정한 값 {{ status.lostEdits }}개를 옮기지 못했습니다</b>
       <select class="nodrag" :value="card.vcol" @change="cv.setPeriod(card.id, +($event.target as HTMLSelectElement).value)">
         <option v-for="c in card.cols" :key="c" :value="c">비교 열: {{ t.cols[c] }}</option></select></footer>
     </template>
