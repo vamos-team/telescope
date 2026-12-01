@@ -543,7 +543,7 @@ backend                                   ai
 | `docs/erd/entities.md` | 예산서 필수 규칙을 MVP 선택으로(C5), 재무 데이터 기준 시점 미정 항목 정리(C9) | #216 |
 | `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 — **반영** | #216 |
 | research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로(`DataVersionRef`, `AllowedDocument` 공용) — **반영**. 요청을 만들어 보내는 서비스 코드는 #218·#219 | #216 |
-| research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·`canvas_snapshot`·`canvas_warnings`·결과 JSONB·`dropped_cite_count`, `data_version_id` NULL 허용, `analysis_finding` 삭제 — **반영**(V19, #218). `prediction_run` 결과 JSONB는 #219 | #218, #219 |
+| research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·`canvas_snapshot`·`canvas_warnings`·결과 JSONB·`dropped_cite_count`, `data_version_id` NULL 허용, `analysis_finding` 삭제 — **반영**(V20, #218). `prediction_run` 결과 JSONB는 #219 | #218, #219 |
 | `libs/job-shell` `AllowedDocument`, research `AllowedDocument` | `documentId`(필수) 추가 — **반영**. ai 설계 PR #264 G2·K3 | #216 |
 | `libs/job-shell` 실제 모드 등록 | 등록된 자료 준비·검토·질문 생성의 반환 모양 확인(`jobs/results.py`) — **반영**. 2.15 | #216 |
 

@@ -26,6 +26,7 @@ import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.canvas.CanvasSnapshotResponse;
 import com.telescope.research.infra.python.AiCallFailedException;
+import com.telescope.research.infra.python.AiCallRejectedException;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.DataSyncRequest;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
@@ -84,6 +85,7 @@ class AnalysisServiceTest {
     @Autowired AnalysisRunRepository runRepository;
     @Autowired AnalysisRunDocumentRepository runDocumentRepository;
     @Autowired JobRepository jobRepository;
+    @Autowired JobService jobService;
     @Autowired FakeCanvas canvas;
     @Autowired FakeAi ai;
     @Autowired DocumentService documentService;
@@ -201,26 +203,30 @@ class AnalysisServiceTest {
     }
 
     @Test
-    void ai_시작이_실패하면_실행은_남고_작업은_실패로_끝난다() {
-        ai.startError = new AiCallFailedException("ai 서비스가 응답하지 않습니다.");
+    void ai가_거절하면_실행은_남고_작업은_그_사유로_실패한다() {
+        ai.startError = new AiCallRejectedException("요청 형식이 올바르지 않습니다.");
 
         AnalysisStartResponse response = analysisService.start(editor, new AnalysisStartRequest(canvasId, null));
 
         assertThat(runRepository.findById(response.analysisId())).isPresent();
         Job job = jobRepository.findById(response.jobId()).orElseThrow();
         assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
-        assertThat(job.getErrorMessage()).isEqualTo("ai 서비스가 응답하지 않습니다.");
+        assertThat(job.getErrorMessage()).isEqualTo("요청 형식이 올바르지 않습니다.");
     }
 
     @Test
-    void ai_시작에서_예상하지_못한_오류가_나면_일반_문구로_실패시킨다() {
-        ai.startError = new IllegalStateException("내부 경로가 담긴 메시지");
+    void ai_응답을_못_받으면_대기로_두고_다음_조회_때_같은_요청을_다시_보낸다() {
+        ai.startError = new AiCallFailedException("ai 서비스가 응답하지 않습니다.");
 
-        AnalysisStartResponse response = analysisService.start(editor, new AnalysisStartRequest(canvasId, null));
+        AnalysisStartResponse response = analysisService.start(editor, new AnalysisStartRequest(canvasId, "기준"));
 
-        Job job = jobRepository.findById(response.jobId()).orElseThrow();
-        assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
-        assertThat(job.getErrorMessage()).isEqualTo(AnalysisService.START_FAILED_MESSAGE);
+        assertThat(jobRepository.findById(response.jobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.QUEUED);
+        AnalysisRequest first = ai.started;
+
+        ai.startError = null;
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(ai.started).isEqualTo(first);
+        assertThat(ai.started.analysisRunId()).isEqualTo(response.analysisId().toString());
     }
 
     @Test
@@ -398,7 +404,7 @@ class AnalysisServiceTest {
 
         @Override
         public JobStatusResponse getJobStatus(JobType jobType, String jobId) {
-            throw new UnsupportedOperationException();
+            return new JobStatusResponse(jobId, com.telescope.research.infra.python.AiJobStatus.RUNNING, null, null);
         }
     }
 }

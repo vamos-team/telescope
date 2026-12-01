@@ -15,11 +15,9 @@ import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.canvas.CanvasSnapshotResponse;
-import com.telescope.research.infra.python.AiCallFailedException;
 import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.DataVersionRef;
-import com.telescope.research.infra.python.PythonAiClient;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
@@ -42,12 +40,13 @@ import java.util.Objects;
 /**
  * 분석(검토) 시작과 결과 조회. 설계와 결정 이유는 {@code docs/backend/analysis.md}, 호출 계약은 {@code ai-contract.md} 2.14.
  *
- * <p>시작 순서({@code job.md} 3.3 "다른 도메인이 작업을 시작하는 순서"를 따른다):
+ * <p>시작 순서({@link JobService}의 분석·질문 생성 시작 순서, #64):
  * <ol>
  *   <li>캔버스 편집 권한 확인(소유자·편집만, A4)과 캔버스 상태 읽기</li>
  *   <li>기준 시점(C2), 허용 문서(C5), 활성 재무 데이터 판(C4)을 서버가 정한다</li>
- *   <li>한 트랜잭션: {@code Job}(QUEUED) + {@link AnalysisRun} + {@link AnalysisRunDocument}</li>
- *   <li>ai 분석 시작(트랜잭션 밖). 성공하면 {@code markStarted}, 실패하면 {@code markFailed}(자동 재시도 없음)</li>
+ *   <li>한 트랜잭션: {@code Job}(QUEUED) + {@link AnalysisRun} + {@link AnalysisRunDocument} + 보낼 시작 요청 저장</li>
+ *   <li>커밋한 뒤 {@code JobService.send}로 ai에 보낸다. ai가 거절하면 작업이 실패로 끝나고, 응답을 못 받으면
+ *       QUEUED로 남아 다음 작업 조회 때 같은 요청을 다시 보낸다(같은 {@code analysisRunId}라 두 번 돌지 않는다, C8)</li>
  * </ol>
  * 결과는 작업이 끝날 때 {@link AnalysisResultHandler}가 근거를 확인해 저장한다.
  */
@@ -56,21 +55,17 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class AnalysisService {
 
-    /** ai 시작이 예상하지 못한 오류로 실패했을 때 작업에 남기는 사유. 사용자에게 보인다. */
-    static final String START_FAILED_MESSAGE = "ai 서비스에 작업을 시작하지 못했습니다.";
-
     private final AnalysisRunRepository runRepository;
     private final AnalysisRunDocumentRepository runDocumentRepository;
     private final CanvasClient canvasClient;
     private final DocumentService documentService;
     private final DataSyncService dataSyncService;
-    private final PythonAiClient aiClient;
     private final JobService jobService;
     private final TransactionTemplate tx;
 
     /**
-     * 캔버스의 지금 상태로 분석을 시작한다. ai 시작이 실패해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
-     * 응답은 그대로 {@code 202}이고 화면은 작업 폴링으로 실패를 본다.
+     * 캔버스의 지금 상태로 분석을 시작한다. ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
+     * 응답은 그대로 {@code 202}이고 화면은 작업 폴링으로 결과·실패를 본다.
      *
      * @throws BusinessException 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 보기 권한이면 {@code K002},
      *                           캔버스 분기 형식이 다르면 {@code C999}
@@ -91,7 +86,7 @@ public class AnalysisService {
         List<Map<String, Object>> cards = Objects.requireNonNullElse(snapshot.cards(), List.of());
         List<Map<String, Object>> links = Objects.requireNonNullElse(snapshot.links(), List.of());
 
-        Saved saved = Objects.requireNonNull(tx.execute(status -> {
+        AnalysisStartResponse started = Objects.requireNonNull(tx.execute(status -> {
             Long jobId = jobService.create(JobType.ANALYSIS).getId();
             AnalysisRun run = runRepository.save(AnalysisRun.start(canvasId, snapshot.lastSeq(),
                     AnalysisJson.write(snapshotJson(snapshot.quarter(), cards, links)),
@@ -100,13 +95,13 @@ public class AnalysisService {
             runDocumentRepository.saveAll(documents.stream()
                     .map(d -> AnalysisRunDocument.of(run.getId(), d.documentVersionId(), AnalysisRunDocument.Role.EVIDENCE))
                     .toList());
-            return new Saved(jobId, run.getId());
+            jobService.queueStartRequest(jobId, new AnalysisRequest(run.getId().toString(), asOfDate, userInput,
+                    dataVersion, documents.stream().map(AnalysisService::allowed).toList(),
+                    new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links)));
+            return new AnalysisStartResponse(jobId, run.getId());
         }));
-
-        startAnalysis(saved, new AnalysisRequest(saved.analysisId().toString(), asOfDate, userInput, dataVersion,
-                documents.stream().map(AnalysisService::allowed).toList(),
-                new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links)));
-        return new AnalysisStartResponse(saved.jobId(), saved.analysisId());
+        jobService.send(started.jobId());
+        return started;
     }
 
     /**
@@ -164,19 +159,6 @@ public class AnalysisService {
         }
     }
 
-    /** ai에 분석을 요청하고 결과에 따라 작업을 시작 또는 실패로 기록한다. */
-    private void startAnalysis(Saved saved, AnalysisRequest request) {
-        try {
-            String externalJobId = aiClient.startAnalysis(request).jobId();
-            jobService.markStarted(saved.jobId(), externalJobId);
-        } catch (AiCallFailedException e) {
-            jobService.markFailed(saved.jobId(), e.getMessage());
-        } catch (RuntimeException e) {
-            log.warn("분석 시작 실패: jobId={}, reason={}", saved.jobId(), e.getClass().getSimpleName());
-            jobService.markFailed(saved.jobId(), START_FAILED_MESSAGE);
-        }
-    }
-
     /** 실행에 저장할 캔버스 상태. 근거 확인(C10)은 이 카드로 한다. */
     private static Map<String, Object> snapshotJson(String quarter, List<Map<String, Object>> cards,
                                                     List<Map<String, Object>> links) {
@@ -190,8 +172,5 @@ public class AnalysisService {
     private static AllowedDocument allowed(AnalysisDocument d) {
         return new AllowedDocument(d.documentId().toString(), d.documentVersionId().toString(),
                 AllowedDocument.Role.EVIDENCE, d.company(), d.publishedDate());
-    }
-
-    private record Saved(Long jobId, Long analysisId) {
     }
 }

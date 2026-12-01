@@ -498,7 +498,7 @@ erDiagram
 - 분석을 시작할 때 허용 문서를 고정하므로, 이후 문서가 추가되어도 이 분석의 범위는 바뀌지 않는다.
 - `(analysisRunId, documentVersionId)`는 유니크다. 같은 분석에 같은 문서 버전이 두 번 들어가지 않는다.
 
-- 예전 `AnalysisFinding`(지표별 근거 점검 결과 한 줄)은 쓰는 코드 없이 V19(#218)에서 지웠다. 결과 모양(`claims`·`insights` 등)이 표 한 줄과 맞지 않아 `AnalysisRun.result`에 JSON으로 둔다(`ai-contract.md` 2.14 C7).
+- 예전 `AnalysisFinding`(지표별 근거 점검 결과 한 줄)은 쓰는 코드 없이 V20(#218)에서 지웠다. 결과 모양(`claims`·`insights` 등)이 표 한 줄과 맞지 않아 `AnalysisRun.result`에 JSON으로 둔다(`ai-contract.md` 2.14 C7).
 - 숫자는 ai가 코드로 계산해 공시와 대조한다. LLM 응답을 그대로 신뢰하지 않는다. research는 근거의 범위와 발행일만 다시 확인한다.
 
 ### 4.6 prediction
@@ -685,4 +685,4 @@ erDiagram
 | `PredictionRun` | 사용자 입력(`userInput`) 필요 여부 |
 | 재무 데이터의 기준 시점 | 방식 결정(`ai-contract.md` 2.14 C9): 판에는 기준 시점이 없으므로, 읽을 때 retrieval이 공시일 ≤ `asOfDate`인 수치만 쓰고, 저장할 때 research가 근거의 발행일을 다시 확인한다. ai 담당자 확인 대기 |
 | 채팅 응답 방식 | 일반 JSON vs SSE |
-| 결과물과 캔버스 연결 | `AnalysisRun.canvasId`는 V19(#218)에서 더했다. `PredictionRun`은 바탕 `AnalysisRun`으로 캔버스를 찾을지, 평가는 어떻게 잇는지는 #219에서 정한다 |
+| 결과물과 캔버스 연결 | `AnalysisRun.canvasId`는 V20(#218)에서 더했다. `PredictionRun`은 바탕 `AnalysisRun`으로 캔버스를 찾을지, 평가는 어떻게 잇는지는 #219에서 정한다 |

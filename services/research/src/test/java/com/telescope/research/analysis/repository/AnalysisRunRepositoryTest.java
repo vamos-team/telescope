@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * V19가 적용된 PostgreSQL에서 {@code ddl-auto: validate}를 통과하고, 분석 실행의 JSON 컬럼과
+ * V20이 적용된 PostgreSQL에서 {@code ddl-auto: validate}를 통과하고, 분석 실행의 JSON 컬럼과
  * 비어 있을 수 있는 재무 데이터 판이 그대로 저장·조회되는지 확인한다.
  */
 @DataJpaTest
