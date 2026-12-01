@@ -52,6 +52,8 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, Instant> startedAtByJobId = boundedMap();
     /** 분석 작업의 요청. 결과를 돌려준 뒤에도 남긴다(결과 저장을 다시 시도하면 같은 결과를 다시 받아야 한다). */
     private final Map<String, AnalysisRequest> analysisByJobId = boundedMap();
+    /** 질문 생성 작업의 요청. 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, PredictionRequest> predictionByJobId = boundedMap();
 
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
@@ -67,7 +69,9 @@ public class PythonAiClientStub implements PythonAiClient {
 
     @Override
     public JobStartResponse startPrediction(PredictionRequest request) {
-        return startJob("prediction", request.predictionRunId());
+        JobStartResponse response = startJob("prediction", request.predictionRunId());
+        predictionByJobId.put(response.jobId(), request);
+        return response;
     }
 
     /**
@@ -90,7 +94,9 @@ public class PythonAiClientStub implements PythonAiClient {
             return new JobStatusResponse(jobId, AiJobStatus.RUNNING, null, null);
         }
         AnalysisRequest analysis = analysisByJobId.get(jobId);
-        Object result = analysis != null ? fakeAnalysisResult(analysis) : fakeResult();
+        PredictionRequest prediction = predictionByJobId.get(jobId);
+        Object result = analysis != null ? fakeAnalysisResult(analysis)
+                : prediction != null ? fakePredictionResult(prediction) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -159,6 +165,52 @@ public class PythonAiClientStub implements PythonAiClient {
                         "insights", List.of(Map.of("id", "moves", "title", "가짜 인사이트", "facts", facts, "ai", "")),
                         "note", "## 가짜 검토\n\n" + FAKE_NOTICE),
                 "meta", meta);
+    }
+
+    /**
+     * 계약(ai-contract 2.14 {@code PREDICTION}) 모양의 가짜 질문 결과(#219). job-shell 가짜 모드({@code fake_analysis.py})와
+     * 같은 규칙으로, 질문 근거는 고른 주장의 근거에서만, 가정은 발행일이 있는 첫 근거로 만들어 research의 근거 확인을 통과한다.
+     */
+    static Map<String, Object> fakePredictionResult(PredictionRequest request) {
+        List<Map<String, Object>> questions = new ArrayList<>();
+        List<Map<String, Object>> assumptions = new ArrayList<>();
+        if (request.review().get("claims") instanceof List<?> claims) {
+            for (Object c : claims) {
+                if (!(c instanceof Map<?, ?> claim) || !(claim.get("evidence") instanceof List<?> evidence)) {
+                    continue;
+                }
+                List<String> cites = evidence.stream()
+                        .filter(e -> e instanceof Map<?, ?> m && m.get("cite") instanceof String)
+                        .map(e -> (String) ((Map<?, ?>) e).get("cite"))
+                        .toList();
+                if (cites.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> question = new LinkedHashMap<>();
+                question.put("topic", "가짜 주제");
+                question.put("tags", claim.get("tags") instanceof List<?> tags ? tags : List.of());
+                question.put("level", questions.isEmpty() ? "높음" : "보통");
+                question.put("q", "가짜 질문: " + (claim.get("text") != null ? claim.get("text") : claim.get("id")));
+                question.put("why", FAKE_NOTICE);
+                question.put("cite", cites);
+                questions.add(question);
+                if (assumptions.isEmpty()) {
+                    evidence.stream()
+                            .filter(e -> e instanceof Map<?, ?> m && m.get("cite") instanceof String
+                                    && m.get("publishedDate") instanceof String)
+                            .map(e -> (Map<?, ?>) e)
+                            .findFirst()
+                            .ifPresent(e -> assumptions.add(Map.of("tag", "fake", "name", "가짜 가정", "value", 0,
+                                    "cite", e.get("cite"), "period", "가짜", "publishedDate", e.get("publishedDate"))));
+                }
+            }
+        }
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("droppedCites", 0);
+        meta.put("blankedTexts", List.of());
+        meta.put("warnings", List.of(FAKE_NOTICE));
+        meta.put("dataVersionId", request.dataVersion() == null ? null : request.dataVersion().id());
+        return Map.of("schemaVersion", 1, "questions", questions, "assumptions", assumptions, "meta", meta);
     }
 
     /** 최근 {@link #MAX_TRACKED_JOBS}개만 남기는 스레드 안전 맵. 스텁을 오래 띄워도 메모리가 계속 늘지 않게 한다. */
