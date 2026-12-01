@@ -96,25 +96,41 @@ class ReviewCite:
     published_date: date
 
 
-def review_cites(review: dict[str, Any], as_of: date) -> tuple[dict[str, ReviewCite], int]:
-    """검토 결과의 cite(주장 근거·사실) → 내용·발행일. 발행일이 없거나 기준 시점 뒤면 뺀다(prediction.md 3.8)."""
-    items = [(e.get("cite"), e.get("label"), e.get("publishedDate")) for c in review.get("claims", []) for e in c.get("evidence", [])]
-    items += [(f.get("cite"), f.get("text"), f.get("publishedDate")) for i in review.get("insights", []) for f in i.get("facts", [])]
-    out: dict[str, ReviewCite] = {}
+def published_on(value: Any, as_of: date) -> date | None:
+    """근거 항목 하나의 발행일. 없거나 읽을 수 없거나 기준 시점 뒤면 None(당일은 허용)."""
+    try:
+        d = date.fromisoformat(value) if isinstance(value, str) else value
+    except ValueError:
+        return None
+    return d if isinstance(d, date) and d <= as_of else None
+
+
+def review_cites(review: dict[str, Any], as_of: date) -> tuple[dict[str, ReviewCite], list[dict[str, Any]], int]:
+    """검토 결과를 근거 항목마다 발행일로 거른다(prediction.md 3.8).
+
+    같은 cite를 여러 항목이 써도 항목마다 따로 본다. 통과한 항목만 남긴 주장 목록(모델·LLM 입력용)과
+    cite → 내용·발행일(인용 가능 목록용)을 함께 돌려준다. 주장 본문은 그대로 둔다.
+    """
     dropped = 0
+
+    def keep(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        nonlocal dropped
+        ok = [x for x in items if published_on(x.get("publishedDate"), as_of)]
+        dropped += sum(1 for x in items if x.get("cite")) - sum(1 for x in ok if x.get("cite"))
+        return ok
+
+    claims = [{**c, "evidence": keep(c.get("evidence", []))} for c in review.get("claims", [])]
+    facts = [f for i in review.get("insights", []) for f in keep(i.get("facts", []))]
+    out: dict[str, ReviewCite] = {}
+    items = [(e.get("cite"), e.get("label"), e["publishedDate"]) for c in claims for e in c["evidence"]]
+    items += [(f.get("cite"), f.get("text"), f["publishedDate"]) for f in facts]
     for cite, text, published in items:
         if not cite:
             continue
-        try:
-            d = date.fromisoformat(published) if isinstance(published, str) else published
-        except ValueError:
-            d = None  # 읽을 수 없는 발행일은 없는 것과 같다
-        if d is None or d > as_of:
-            dropped += 1
-            continue
+        d = published_on(published, as_of)
         prev = out.get(cite)
-        out[cite] = ReviewCite(f"{prev.text} {text or ''}" if prev else (text or ""), d)
-    return out, dropped
+        out[cite] = ReviewCite(f"{prev.text} {text or ''}" if prev else (text or ""), max(d, prev.published_date) if prev else d)
+    return out, claims, dropped
 
 
 def allowed_doc_cite(cite: str, allowed_ids: frozenset[str] | None) -> bool:
@@ -181,8 +197,9 @@ def assemble(
 
     # 주장 근거는 검토 결과에서 발행일을 확인한 것만, 문서 조각은 허용 문서의 doc: cite만 넣는다(prediction.md 3.8)
     candidates = [
+        # claims는 항목마다 발행일을 확인한 것(review_cites). 같은 cite라도 그 항목의 발행일을 쓴다
         DocChunk(cite=e["cite"], source_type=EVIDENCE_SOURCE_TYPE[e["source"]],
-                 published_date=reviewed[e["cite"]].published_date, text=e["label"])
+                 published_date=e["publishedDate"], text=e["label"])
         for c in claims
         for e in c.get("evidence", [])
         if e.get("source") in EVIDENCE_SOURCE_TYPE and e.get("cite") in reviewed and e.get("label")
@@ -250,28 +267,50 @@ def build_assumptions(
 
 # 기간·날짜 표기(2025년, 2025Q4, 4Q25, 3분기, 2026-03-18)는 숫자 검사에서 뺀다
 _PERIOD_RE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{4}\s*년|\d{4}Q[1-4]|[1-4]Q\d{2}|[1-4]\s*분기|\d{2}\s*년")
-# 부호·값·단위. 긴 단위를 먼저 둔다(십억원이 억원·원보다 앞)
-_NUM_RE = re.compile(r"([+\-−△])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(십억원|백만원|천원|만원|억원|조원|%p|%|bp|배|원|조|억)?")
+_NUM_RE = re.compile(r"([+\-−△])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
+# 아는 단위. 긴 단위를 먼저 둔다(십억원이 억원·원보다 앞)
+_UNIT_RE = re.compile(r"\s?(십억원|백만원|천원|만원|억원|조원|%p|%|bp|배|원|조|억)")
+# 숫자에 바로 붙은 모르는 단위(달러, 개, GW 등). 영문은 낱말, 한글은 첫 글자로 비교한다(달러로 → 달)
+_OTHER_UNIT_RE = re.compile(r"[A-Za-z]+|[가-힣]")
+# 숫자 뒤에 붙어도 단위가 아닌 조사·방향어의 첫 글자
+_NOT_UNIT = set("로으이가은는을를의에와과도만까부씩증감상하늘줄확축성악")
+# 숫자 뒤 짧은 범위(다음 숫자·문장부호 전, 12자)에서 찾는 증감 표현. 역성장을 성장보다 먼저 본다
+_DIR_RE = re.compile(r"(역성장|감소|하락|줄|축소|악화|감익)|(증가|상승|늘|확대|개선|성장|증익)")
+_DIR_SPAN_RE = re.compile(r"[^\d,.;·)\n]{0,12}")
 _NEG = {"-", "−", "△"}
 
-Num = tuple[str | None, float, str | None]  # (부호, 값, 단위). 부호·단위가 글에 없으면 None
+Num = tuple[str | None, float, str | None]  # (방향 +/-, 값, 단위). 글에 없으면 None
 
 
 def numbers(text: str) -> set[Num]:
+    """숫자마다 방향(명시 부호, 없으면 뒤의 증가·감소 표현)과 단위를 함께 뽑는다."""
+    text = _PERIOD_RE.sub(" ", text)
     out: set[Num] = set()
-    for sign, value, unit in _NUM_RE.findall(_PERIOD_RE.sub(" ", text)):
-        out.add(("-" if sign in _NEG else "+" if sign == "+" else None, float(value.replace(",", "")), unit or None))
+    for m in _NUM_RE.finditer(text):
+        sign, value = m.groups()
+        rest = text[m.end():]
+        unit = None
+        if u := _UNIT_RE.match(rest):
+            unit, rest = u.group(1), rest[u.end():]
+        elif (o := _OTHER_UNIT_RE.match(rest)) and o.group()[0] not in _NOT_UNIT:
+            unit = o.group()
+        direction = "-" if sign in _NEG else "+" if sign == "+" else None
+        if direction is None and (d := _DIR_RE.search(_DIR_SPAN_RE.match(rest).group())):
+            direction = "-" if d.group(1) else "+"
+        out.add((direction, float(value.replace(",", "")), unit))
     return out
 
 
 def unsupported(text: str, allowed: set[Num]) -> bool:
-    """근거에 없는 숫자가 있는지. 값이 같아야 하고, 글에 부호·단위를 쓰면 근거의 부호·단위와도 같아야 한다.
+    """근거에 없는 숫자가 있는지. 모든 글(질문 topic·q·why, 리포트 제목·요지·절)이 이 검사를 쓴다.
 
+    값이 같아야 한다. 글과 근거 모두 방향이 있으면 같아야 하고(-12.9% ↔ 12.9% 감소는 같음, 12.9% 증가는 다름),
+    글에 단위를 쓰면 근거의 단위와 같아야 한다(모르는 단위도 단위로 본다).
     ponytail: 단위 환산은 하지 않는다(590.7십억원 ≠ 5,907억원). 근거와 같은 단위로 쓰게 프롬프트가 지시한다.
     """
     return any(
-        not any(v == av and (s is None or s == (as_ or "+")) and (u is None or u == au) for as_, av, au in allowed)
-        for s, v, u in numbers(text)
+        not any(v == av and (u is None or u == au) and (d is None or ad is None or d == ad) for ad, av, au in allowed)
+        for d, v, u in numbers(text)
     )
 
 
@@ -347,9 +386,9 @@ def run_prediction(
     if ctx.as_of_date is None:
         raise PipelineError("기준 시점이 없어 질문을 만들 수 없습니다.")
     review = payload["review"]
-    claims = review.get("claims", [])
     data_version = payload.get("data_version")
-    reviewed, dropped_review = review_cites(review, ctx.as_of_date)
+    # 이후 모든 단계(모델 입력, LLM 입력, 인용 가능 목록)는 발행일을 통과한 근거 항목만 쓴다
+    reviewed, claims, dropped_review = review_cites(review, ctx.as_of_date)
 
     a = assemble(ctx, claims, reviewed, fin_source(ctx, data_version),
                  doc_source(ctx, payload.get("allowed_documents", []), claims), target)
@@ -379,9 +418,8 @@ def run_prediction(
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
-                    # 기준 시점 검사(review_cites)를 통과한 근거만 보인다. 미래 자료의 내용이 글에 섞이지 않게
-                    "evidence": [{"cite": e.get("cite"), "label": e.get("label")} for e in c.get("evidence", [])
-                                 if e.get("cite") in reviewed]}
+                    # 발행일 검사(review_cites)를 항목마다 통과한 근거만 보인다. 미래 자료의 문장이 섞이지 않게
+                    "evidence": [{"cite": e.get("cite"), "label": e.get("label")} for e in c["evidence"]]}
                    for c in claims],
         "signals": llm_view(signals),
         "assumptions": [{k: x[k] for k in ("tag", "name", "value", "period", "cite")} for x in assumptions],

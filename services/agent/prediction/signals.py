@@ -79,7 +79,7 @@ def build_report(
     return {
         "model": {"backend": backend, "name": out.model.name, "revision": out.model.revision},
         "opinion": {"label": op.label, "prob": None if op_prob is None else round(op_prob, 3)},
-        "targetDirection": None if direction is None else {"label": direction.label, "prob": round(direction.probs[direction.label], 3)},
+        "targetDirection": label_prob(direction),
         "expectedReturnPct": tp.target_price.predicted_return_pct,
         "surprise": label_prob(tp.surprise),
         "analysisType": label_prob(tp.analysis_type),

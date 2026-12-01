@@ -1,5 +1,6 @@
 """PREDICTION 파이프라인을 가짜 예측모델·가짜 LLM으로 확인한다. 체크포인트와 네트워크를 쓰지 않는다."""
 
+import copy
 import json
 from datetime import date, timedelta
 
@@ -120,8 +121,8 @@ class FakeLLM:
         return self.answers.pop(0)
 
 
-def _run(llm, model=None, rows=None, docs=_docs):
-    return P.run_prediction(CTX, PAYLOAD, predict=model or FakeModel(), backend="fake", llm=llm,
+def _run(llm, model=None, rows=None, docs=_docs, payload=None):
+    return P.run_prediction(CTX, payload or PAYLOAD, predict=model or FakeModel(), backend="fake", llm=llm,
                             fin_source=lambda ctx, dv: _rows() if rows is None else rows, doc_source=docs, target=TARGET)
 
 
@@ -270,6 +271,63 @@ def test_llm_sees_only_evidence_before_as_of():
 def test_non_finite_fin_value_is_rejected():
     with pytest.raises(ValueError):
         FinRow(account="revenue", period="2025Q4", value=float("nan"), cite="[x]", published_date=date(2026, 3, 18))
+
+
+def test_same_cite_is_checked_per_evidence_item():
+    # 같은 cite를 정상 근거(기준일 당일)와 기준 시점 뒤 근거가 함께 쓴다. 정상 문장만 모델·LLM·인용 목록에 남아야 한다
+    payload = copy.deepcopy(PAYLOAD)
+    payload["review"]["claims"][0]["evidence"] = [
+        {"cite": "[doc:41]", "label": "AI DC 가동률 상승", "source": "IR", "publishedDate": "2026-03-31"},
+        {"cite": "[doc:41]", "label": "2분기 영업이익 급증 전망", "source": "IR", "publishedDate": "2026-04-30"},
+        {"cite": CLAIM_CITE, "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18"},
+    ]
+    model, llm = FakeModel(), FakeLLM(_draft(_question(cite=["[doc:41]"])))
+    result = _run(llm, model, docs=lambda ctx, a, c: [], payload=payload)
+
+    model_texts = [(c.text, c.published_date) for c in model.seen.input_2_chunks]
+    assert model_texts == [("AI DC 가동률 상승", date(2026, 3, 31))]
+    sent = json.loads(llm.calls[0][1]["content"])
+    assert [e["label"] for c in sent["claims"] for e in c["evidence"]] == ["AI DC 가동률 상승", "SKT 감가상각비 590.7십억원"]
+    assert sent["claims"][0]["text"] == PAYLOAD["review"]["claims"][0]["text"]  # 주장 본문은 그대로
+    assert "급증" not in next(c["label"] for c in sent["citable"] if c["cite"] == "[doc:41]")
+    assert "발행일이 없거나 기준 시점 뒤인 검토 근거 1개를 뺐습니다" in result["meta"]["warnings"]
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("영업이익 -12.9%", True),
+    ("영업이익이 12.9% 감소했다", True),
+    ("영업이익이 12.9% 줄었다", True),
+    ("영업이익이 12.9% 증가했다", False),
+    ("영업이익 +12.9%", False),
+    ("감가상각비 590.7십억원", True),
+    ("감가상각비 590.7조원", False),
+    ("감가상각비 590.7달러", False),
+    ("감가상각비 590.7십억원으로 늘었다", True),  # 근거에 방향이 없으면 글의 방향은 보지 않는다
+    ("2026-03-18 공시, 2025Q4 기준", True),  # 기간·날짜 표기는 검사하지 않는다
+])
+def test_number_direction_and_unit(text, ok):
+    citable = {CLAIM_CITE: "영업이익 증감률 1Q26 YoY -12.9 %, 감가상각비 590.7십억원"}
+    allowed = P.numbers(citable[CLAIM_CITE])
+    assert P.unsupported(text, allowed) is not ok
+    # 질문의 topic·q·why와 리포트의 제목·요지·절이 같은 검사를 쓴다
+    kept, checks = P.check_questions([Question(**_question(topic=text, q=f"{text}의 이유는?", why=text))], citable)
+    assert (kept[0]["topic"], kept[0]["why"]) == (text, text) if ok else (kept == [] and checks["droppedQuestions"] == 1)
+    report, blanked, _ = P.check_report(P.Report(title="제목", summary=text,
+                                                  sections=[{"heading": "쟁점", "body": text, "cite": [CLAIM_CITE]}]), citable)
+    assert (report["summary"] == text and len(report["sections"]) == 1) is ok
+
+
+def test_target_direction_label_missing_from_probs_keeps_going():
+    class OddModel(FakeModel):
+        def __call__(self, inp):
+            out = super().__call__(inp)
+            tp = out.tuple_prediction.target_price
+            tp.direction = tp.direction.model_copy(update={"label": "UP", "probs": {"DOWN": 0.9}})
+            return out
+
+    result = _run(FakeLLM(_draft(_question())), OddModel())
+    assert result["meta"]["signals"]["targetDirection"] == {"label": "UP", "prob": None}
+    assert result["questions"]
 
 
 def test_all_questions_dropped_fails():
