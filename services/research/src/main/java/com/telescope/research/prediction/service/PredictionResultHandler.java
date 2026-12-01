@@ -2,6 +2,7 @@ package com.telescope.research.prediction.service;
 
 import com.telescope.research.analysis.service.AnalysisEvidenceService;
 import com.telescope.research.analysis.service.EvidenceScope;
+import com.telescope.research.analysis.service.QuestionScope;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.service.JobResultHandler;
 import com.telescope.research.prediction.entity.PredictionRun;
@@ -15,15 +16,17 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
  * 질문 생성 작업이 끝나면 결과의 근거를 확인하고, 질문·가정마다 ID를 붙여 그 실행의 결과로 저장한다(#219).
  *
  * <ul>
- *   <li>질문({@code questions[].cite}, 근거 ID 목록): 바탕 분석의 범위(C10, {@link EvidenceScope}) 밖인 근거 ID만 뺀다.
- *       근거가 하나도 남지 않은 질문은 저장하지 않는다(근거 없는 질문이 예산 검토에 쓰이지 않게, A21).
- *       질문의 근거에는 발행일이 없어 기준 시점은 가정·허용 문서로 확인한다</li>
+ *   <li>질문({@code questions[].cite}, 근거 ID 목록): 허용 문서와 넘긴 주장의 근거({@link QuestionScope})만 인정하고
+ *       나머지 근거 ID는 뺀다. 질문 근거에는 발행일이 없어, 이미 기준 시점을 확인한 근거로만 좁힌다(C9, A21).
+ *       근거가 하나도 남지 않은 질문은 저장하지 않는다(근거 없는 질문이 예산 검토에 쓰이지 않게)</li>
  *   <li>가정({@code assumptions[]}): 근거 ID가 범위 안이고 발행일이 기준 시점 이하여야 한다(C9). 아니면 그 가정을 뺀다</li>
  *   <li>남은 질문·가정에 실행 안에서 고정된 ID({@code q1}, {@code q2}…, {@code a1}…)를 붙인다(A11). 평가가 이 ID로 가리킨다</li>
  *   <li>목록 자리에 목록이 아닌 값이 오면 빈 목록으로 바꾼다(분석 결과와 같은 규칙)</li>
@@ -60,7 +63,9 @@ public class PredictionResultHandler implements JobResultHandler {
         int dropped = 0;
         if (tree instanceof ObjectNode root && (root.has("questions") || root.has("assumptions"))) {
             EvidenceScope scope = analysisEvidence.evidenceScope(run.getAnalysisRunId());
-            dropped += checkQuestions(root, scope, jobId);
+            QuestionScope questionScope = analysisEvidence.questionScope(run.getAnalysisRunId(),
+                    selectedClaimIds(run.getSelectedClaimIds()));
+            dropped += checkQuestions(root, questionScope, jobId);
             dropped += checkAssumptions(root, scope, run.getAsOfDate(), jobId);
             assignIds(root.get("questions"), "q");
             assignIds(root.get("assumptions"), "a");
@@ -73,8 +78,8 @@ public class PredictionResultHandler implements JobResultHandler {
         }
     }
 
-    /** 질문마다 범위 밖 근거 ID를 빼고, 근거가 남지 않은 질문을 뺀다. 뺀 근거 ID 수(목록이 아닌 값은 1)를 돌려준다. */
-    private static int checkQuestions(ObjectNode root, EvidenceScope scope, Long jobId) {
+    /** 질문마다 인정하지 않는 근거 ID를 빼고, 근거가 남지 않은 질문을 뺀다. 뺀 근거 ID 수(목록이 아닌 값은 1)를 돌려준다. */
+    private static int checkQuestions(ObjectNode root, QuestionScope scope, Long jobId) {
         ArrayNode questions = listOrEmpty(root, "questions", jobId);
         if (questions == null) {
             return root.has("questions") ? 1 : 0;
@@ -139,6 +144,16 @@ public class PredictionResultHandler implements JobResultHandler {
             parent.set(field, parent.arrayNode());
         }
         return null;
+    }
+
+    private static List<String> selectedClaimIds(String json) {
+        List<String> ids = new ArrayList<>();
+        PredictionJson.read(json).forEach(n -> {
+            if (n.isString()) {
+                ids.add(n.asString());
+            }
+        });
+        return ids;
     }
 
     /** 남은 원소에 순서대로 {@code prefix}1, 2…를 붙인다. ai가 준 {@code id}는 덮어쓴다. */

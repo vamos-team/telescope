@@ -6,6 +6,7 @@ import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.repository.AnalysisRunRepository;
 import com.telescope.research.analysis.service.AnalysisEvidenceService;
 import com.telescope.research.analysis.service.EvidenceScope;
+import com.telescope.research.analysis.service.QuestionScope;
 import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
@@ -33,6 +34,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 
@@ -60,6 +62,9 @@ class PredictionResultHandlerTest {
     void setUp() {
         Mockito.reset(analysisEvidence);
         when(analysisEvidence.evidenceScope(anyLong())).thenReturn(SCOPE);
+        // 질문 근거: 허용 문서(41)와 넘긴 주장 c1의 근거(r3c1)만 인정한다
+        when(analysisEvidence.questionScope(anyLong(), any())).thenReturn(
+                QuestionScope.of(List.of(41L), List.of("[SKT_2026Q1_is#r3c1]")));
     }
 
     @Test
@@ -72,6 +77,7 @@ class PredictionResultHandlerTest {
                    {"q": "감가상각비 증가 폭은?", "level": "높음", "cite": ["[SKT_2026Q1_is#r3c1]", "[doc:99]"]},
                    {"q": "근거가 모두 밖인 질문", "level": "보통", "cite": ["[c_01]"]},
                    {"q": "근거가 없는 질문", "level": "보통"},
+                   {"q": "주장 근거가 아닌 표 셀(기준 시점 확인 불가)", "level": "보통", "cite": ["[SKT_2026Q1_is#r5c0]"]},
                    {"id": "ai-7", "q": "문서 근거 질문", "level": "보통", "cite": ["[doc:41]"]}
                  ],
                  "assumptions": [
@@ -84,8 +90,8 @@ class PredictionResultHandlerTest {
                 """);
 
         PredictionRun saved = predictionRepository.findById(run.getId()).orElseThrow();
-        // 질문 근거 2개(doc:99, c_01) + 근거 없는 질문 1 + 가정 3개
-        assertThat(saved.getDroppedCiteCount()).isEqualTo(6);
+        // 질문 근거 3개(doc:99, c_01, 주장 근거가 아닌 r5c0) + 근거 없는 질문 1 + 가정 3개
+        assertThat(saved.getDroppedCiteCount()).isEqualTo(7);
         JsonNode result = JSON.readTree(saved.getResult());
         assertThat(result.path("questions")).extracting(q -> q.path("id").asString() + ":" + q.path("q").asString())
                 .containsExactly("q1:감가상각비 증가 폭은?", "q2:문서 근거 질문");
