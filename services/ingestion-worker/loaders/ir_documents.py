@@ -1,0 +1,266 @@
+"""통신 4사 IR 자료를 캔버스용 JSON과 ChromaDB 조각으로 적재한다. 명세: docs/ai/document-loading.md"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+from parsers.align import MODEL_ENV, _embed, _setting
+from parsers.encoder import ENCODER_VERSION, apply_vision, encode, vision_tasks
+from parsers.markdown import VISION_MARK, _split_text
+
+ROOT = Path(__file__).resolve().parents[3]
+COMPANIES = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+", "00243988": "SKB"}
+IR_CORPS = ("00159023", "00190321", "00231363")
+COLLECTION = "documents"
+PARENT_CHARS, CHILD_CHARS = 1000, 250
+_SKB = re.compile(r"SKB|SK브로드밴드|SK 브로드밴드")
+_PERIOD = re.compile(r"(\d{4})Q([1-4])")
+
+
+def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=IR_CORPS,
+         model: str | None = None, log=print) -> dict:
+    model = model or _env(MODEL_ENV)
+    if not model:
+        raise RuntimeError(f"{MODEL_ENV}가 없습니다")
+    collection = _collection(chroma or str(ROOT / "data/chroma"))
+    vision = _vision()
+    done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "no_date": [],
+            "vision": {"done_now": 0, "attempted": 0, "done": 0, "pending": 0, "failed": 0, "api_down": False}}
+    for corp in corp_codes:
+        for pdf in sorted((Path(raw_dir) / "ir" / corp).glob("*.pdf")):
+            meta = json.loads(pdf.with_suffix(".json").read_text(encoding="utf-8"))
+            if not meta.get("published_date"):
+                done["no_date"].append(f"{corp}:{pdf.stem}")
+                log(f"{corp} {pdf.stem}: 발행일이 없어 적재하지 않음")
+                continue
+            path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
+            saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            doc, reused = _document(pdf, meta, path)
+            v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
+            doc["parents"], doc["chunks"] = _chunks(doc["document_key"], doc)
+            if not reused or v["attempted"] or saved is None or _fingerprint(saved) != _fingerprint(doc):
+                _write(Path(out_dir) / "ir" / corp / f"{pdf.stem}.json", doc)
+            for k in ("done_now", "attempted", "done", "pending", "failed"):
+                done["vision"][k] += v[k]
+            done["vision"]["api_down"] |= v["api_down"]
+            key, chunks = doc["document_key"], doc["chunks"]
+            if _loaded(collection, doc):
+                done["reused"] += 1
+            else:
+                collection.delete(where={"document_key": key})
+                if chunks:
+                    vectors = _embed([c["embed_text"] for c in chunks], model)
+                    fp = _fingerprint(doc)
+                    collection.add(ids=[c["id"] for c in chunks], embeddings=vectors.tolist(), documents=[c["text"] for c in chunks],
+                                   metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in chunks])
+                done["reloaded"] += 1
+            done["documents"] += 1
+            done["chunks"] += len(chunks)
+            log(f"{key}: 조각 {len(chunks)}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
+    return done
+
+
+def _collection(target: str):
+    import chromadb
+    if target.startswith("http"):
+        host, _, port = target.split("://", 1)[1].partition(":")
+        client = chromadb.HttpClient(host=host, port=int(port or 8000))
+    else:
+        client = chromadb.PersistentClient(path=target)
+    return client.get_or_create_collection(COLLECTION, embedding_function=None,
+                                           configuration={"hnsw": {"space": "cosine"}})
+
+
+def _env(name: str) -> str:
+    if _setting(name):
+        return _setting(name)
+    env = ROOT / ".env"
+    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
+    return next((l.split("=", 1)[1].strip().strip("\"'") for l in lines if l.strip().startswith(name + "=")), "")
+
+
+def _fingerprint(doc: dict) -> str:
+    import hashlib
+    body = json.dumps([doc["card"], doc["source"]["published_date"], doc["source"]["file"],
+                       [(c["id"], c["text"]) for c in doc["chunks"]]], ensure_ascii=False)
+    return hashlib.sha1(body.encode("utf-8")).hexdigest()
+
+
+def _loaded(collection, doc: dict) -> bool:
+    got = collection.get(where={"document_key": doc["document_key"]}, include=["metadatas"])
+    return (len(got["ids"]) == len(doc["chunks"]) and bool(doc["chunks"])
+            and all(m.get("chunks_hash") == _fingerprint(doc) for m in got["metadatas"][:1]))
+
+
+def _vision():
+    key = _env("OPENAI_API_KEY")
+    if not key:
+        return None
+    from vision.openai_handler import OpenAIVisionHandler
+    return OpenAIVisionHandler(key)
+
+
+def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
+    corp, period = meta["corp_code"], meta["fiscal_period"]
+    year, quarter = _PERIOD.fullmatch(period).groups()
+    key = f"ir:{corp}:{period}"
+    card = {"id": key, "kind": "ir", "company": COMPANIES[corp], "title": f"{meta['corp_name']} {year}년 {quarter}분기 실적발표",
+            "publisher": meta["corp_name"], "date": meta["published_date"], "summary": "", "figures": [],
+            "url": meta["url"], "tags": [], "uploaded": False}
+    from_meta = {"corp_code": corp, "period": period, "published_date": meta["published_date"],
+                 "date_source": meta.get("date_source"), "file": f"ir/{corp}/{pdf.name}"}
+    if out.exists():
+        old = json.loads(out.read_text(encoding="utf-8"))
+        if old["source"]["encoder"] == ENCODER_VERSION and old["source"]["sha256"] == _sha256(pdf):
+            kept = {t["block_id"]: t for t in old.get("vision", [])}
+            old["vision"] = [kept.get(t["block_id"], t) for t in vision_tasks(old)]
+            old["card"] = card
+            old["source"].update(from_meta)
+            return old, True
+    enc = encode(pdf)
+    doc = {"document_key": key, "card": card,
+           "source": {**from_meta, "sha256": enc["sha256"], "encoder": enc["encoder"], "page_count": enc["page_count"],
+                      "pages": enc["pages"], "warnings": enc["warnings"]},
+           "blocks": enc["blocks"], "tables": enc["tables"], "vision": vision_tasks(enc), "parents": [], "chunks": []}
+    return doc, False
+
+
+def _write(out: Path, doc: dict) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".json.part")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(out)
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _units(doc: dict) -> list[dict]:
+    tables = {t["table_no"]: t for t in doc["tables"]}
+    read = {t["block_id"]: t["result"] for t in doc.get("vision", []) if t["status"] == "done"}
+    units = []
+    for b in doc["blocks"]:
+        flags = b["flags"] or []
+        if b["id"] in read:
+            units += _vision_units(b, read[b["id"]])
+        elif "needs_vision" in flags or "empty_page" in flags or "decor_page" in flags:
+            continue
+        elif b["kind"] == "table" and b["table_no"] in tables:
+            rows = _rows(tables[b["table_no"]]["rows"])
+            if rows:
+                units.append({"block": b, "lines": rows, "raw": rows, "kind": "table"})
+        elif b["text"].strip():
+            prefix = "[차트 안 글자] " if "chart" in flags or "picture_text" in flags else ""
+            units.append({"block": b, "lines": [prefix + b["display_text"]], "raw": [prefix + b["text"]], "kind": "text"})
+    return units
+
+
+def _rows(grid: list[list[str]]) -> list[str]:
+    rows = [" | ".join(c.strip() for c in r if c and str(c).strip()) for r in grid]
+    return [r for r in rows if r]
+
+
+def _vision_units(b: dict, res: dict) -> list[dict]:
+    units = [{"block": b, "lines": [f"{VISION_MARK} {t}"], "raw": [f"{VISION_MARK} {t}"], "kind": "text", "vlm": True}
+             for t in res["paragraphs"] if t.strip()]
+    for grid in res["tables"]:
+        rows = _rows(grid)
+        if rows:
+            rows[0] = f"{VISION_MARK} {rows[0]}"
+            units.append({"block": b, "lines": rows, "raw": rows, "kind": "table", "vlm": True})
+    if res["description"].strip():
+        text = f"{VISION_MARK} [그림 설명] {res['description'].strip()}"
+        units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "vlm": True})
+    return units
+
+
+def _chunks(key: str, doc: dict) -> tuple[list[dict], list[dict]]:
+    parents, chunks = [], []
+    by_page: dict[int, list[dict]] = {}
+    for u in _units(doc):
+        by_page.setdefault(u["block"]["page"] or 0, []).append(u)
+    for page, units in sorted(by_page.items()):
+        section = next((u["block"]["display_text"] for u in units if u["block"]["kind"] == "heading"), "")
+        for group in _pack([(u, i) for u in units for i in range(len(u["lines"]))], PARENT_CHARS):
+            pid = f"{key}:p{page}:{len(parents) + 1}"
+            parents.append({"id": pid, "page": page, "section": section, "text": "\n".join(_line(x) for x in group),
+                            "block_ids": _ids(group)})
+            for part in _pack(group, CHILD_CHARS):
+                for text, raw in _texts(part):
+                    chunks.append({"id": f"{pid}:{len(chunks) + 1}", "parent_id": pid, "page": page, "section": section,
+                                   "block_ids": _ids(part), "kind": "table" if all(u["kind"] == "table" for u, _ in part) else "text",
+                                   "vlm": any(u.get("vlm") for u, _ in part), "text": text, "embed_text": raw})
+    return parents, chunks
+
+
+def _line(x) -> str:
+    u, i = x
+    return u["lines"][i]
+
+
+def _ids(group) -> list[str]:
+    return list(dict.fromkeys(u["block"]["id"] for u, _ in group))
+
+
+def _pack(items: list, limit: int) -> list[list]:
+    groups, cur, size = [], [], 0
+    for x in items:
+        n = len(_line(x)) + 1
+        if cur and size + n > limit:
+            groups.append(cur)
+            cur, size = [], 0
+        if not cur:
+            size = _head_size(x)
+        cur.append(x)
+        size += n
+    return groups + [cur] if cur else groups
+
+
+def _head_size(x) -> int:
+    u, i = x
+    return len(u["lines"][0]) + 1 if u["kind"] == "table" and i > 0 else 0
+
+
+def _texts(part: list) -> list[tuple[str, str]]:
+    u0, i0 = part[0]
+    head = [(u0, 0)] if u0["kind"] == "table" and i0 > 0 else []
+    text = "\n".join(_line(x) for x in head + part)
+    raw = "\n".join(u["raw"][i] for u, i in head + part)
+    if len(text) <= CHILD_CHARS or u0["kind"] == "table":
+        return [(text, raw)]
+    pieces, out, at = _split_text(text, CHILD_CHARS), [], 0
+    for piece in pieces:
+        need, start = len(re.sub(r"\s", "", piece)), at
+        while need and at < len(raw):
+            need -= not raw[at].isspace()
+            at += 1
+        out.append((piece, raw[start:at].strip()))
+    return out
+
+
+def _metadata(doc: dict, c: dict) -> dict:
+    src = doc["source"]
+    return {"document_key": doc["document_key"], "doc_type": "IR", "corp_code": src["corp_code"],
+            "company": doc["card"]["company"], "period": src["period"],
+            "published_date": int(src["published_date"].replace("-", "")), "page": c["page"], "section": c["section"],
+            "parent_id": c["parent_id"], "parent_text": next(p["text"] for p in doc["parents"] if p["id"] == c["parent_id"]),
+            "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False), "about_skb": bool(_SKB.search(c["text"] + c["section"])),
+            "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"]}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("corp_codes", nargs="*", default=list(IR_CORPS))
+    ap.add_argument("--raw", default=str(ROOT / "data/raw"))
+    ap.add_argument("--out", default=str(ROOT / "data/documents"))
+    ap.add_argument("--chroma", default=_env("CHROMA_URL") or str(ROOT / "data/chroma"))
+    a = ap.parse_args()
+    print(load(a.raw, a.out, a.chroma, a.corp_codes))
+
+
+if __name__ == "__main__":
+    main()
