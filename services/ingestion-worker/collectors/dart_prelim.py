@@ -23,18 +23,24 @@ def filings(corp_code: str, start: str, end: str, key: str) -> list[dict]:
     return sorted(out, key=lambda f: f["rcept_no"])
 
 
+def fetch(corp_code: str, f: dict, raw_dir: Path, key: str) -> bool:
+    dest = raw_dir / SOURCE / corp_code / f"{f['rcept_no']}.json"
+    if dest.exists():
+        return False
+    _write(dest.with_suffix(".zip"), download(f["rcept_no"], key))
+    _write(dest, json.dumps(f, ensure_ascii=False).encode("utf-8"))
+    return True
+
+
 def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> dict:
     key = _api_key()
     stats = {"saved": 0, "exists": 0, "new": []}
     for f in filings(corp_code, start, end, key):
-        dest = raw_dir / SOURCE / corp_code / f"{f['rcept_no']}.json"
-        if dest.exists():
+        if fetch(corp_code, f, raw_dir, key):
+            stats["saved"] += 1
+            stats["new"].append(f["rcept_no"])
+        else:
             stats["exists"] += 1
-            continue
-        _write(dest.with_suffix(".zip"), download(f["rcept_no"], key))
-        _write(dest, json.dumps(f, ensure_ascii=False).encode("utf-8"))
-        stats["saved"] += 1
-        stats["new"].append(f["rcept_no"])
     return stats
 
 

@@ -59,13 +59,13 @@ def load(out: str | Path, corp_codes: list[str], raw_dir: Path = RAW_DIR, embed:
     return {"path": str(out), **result, "seconds": round(time.time() - started, 1)}
 
 
-def load_zips(out: str | Path, zips: list[Path], taxonomy_dir: str | Path) -> dict:
+def load_zips(out: str | Path, zips: list[Path], taxonomy_dir: str | Path, corp_codes: list[str] | None = None) -> dict:
     zips = [Path(z).resolve() for z in zips]
     roots = {z.parents[2] for z in zips if z.parent.parent.name == "dart_xbrl"}
     if len(roots) != 1 or any(z.parent.parent.name != "dart_xbrl" for z in zips):
         raise RuntimeError("적재할 XBRL zip이 수집기가 둔 자리(<원본 폴더>/dart_xbrl/<고유번호>/)에 없습니다 — 기존 파일은 그대로 둔다. "
                            f"받은 파일 {len(zips)}개: {[z.name for z in zips[:5]]}")
-    stats = load(out, sorted({z.parent.name for z in zips}), raw_dir=roots.pop(), taxonomy_dir=taxonomy_dir,
+    stats = load(out, sorted(set(corp_codes or ()) | {z.parent.name for z in zips}), raw_dir=roots.pop(), taxonomy_dir=taxonomy_dir,
                  log=lambda *_: None, period_from="0000.00", period_to="9999.99")
     return {**stats, "filings": stats["main"]["filings"], "replaced": stats["main"].get("replaced", 0),
             "skipped_private": stats["main"].get("skipped_private", 0)}

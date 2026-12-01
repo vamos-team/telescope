@@ -1,8 +1,7 @@
-"""재무 데이터 적재 작업(#135). DART에서 정기공시 XBRL·잠정실적 공정공시를, 회사 사이트에서 IR 자료를 받고,
-받아 둔 원본 전체로 새 DuckDB 파일을 만들고 IR 문서를 ChromaDB에 적재한다(#275).
+"""재무 데이터 적재 작업(#135). DART에서 정기공시 XBRL을 받고, 받아 둔 원본 전체로 새 DuckDB 파일을 만든다.
 
-배치를 돌리는 일(언제·무엇을·결과 기록)은 backend 담당이고, 수집 묶음(`collectors/sync.py`)·
-적재 묶음(`loaders/sync.py`) 코드는 ai 담당이다. 이 모듈은 그 둘을 순서대로 부르는 연결만 한다.
+배치를 돌리는 일(언제·무엇을·결과 기록)은 backend 담당이고, 수집기(`pipelines/collectors/dart_xbrl.py`)·
+적재기(`pipelines/loaders/xbrl.py`) 코드는 ai 담당이다. 이 모듈은 그 둘을 순서대로 부르는 연결만 한다.
 
 - 판마다 다른 파일을 만든다: `<data_dir>/duckdb/finance-<dataSyncRunId>.duckdb`. 기존 판 파일은 건드리지 않는다
   (적재기가 `.tmp`로 만들고 검증한 뒤 이름을 바꾼다). 지금 쓸 판은 backend가 정한다(`DataVersion`).
@@ -44,8 +43,8 @@ Uploader = Callable[[Path, str], None]
 
 
 def _default_collect(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
-    """ai 담당 수집 묶음을 부른다(회사 하나의 정기공시 XBRL zip, 잠정실적 공정공시, 그 분기의 IR 자료)."""
-    from collectors.sync import collect
+    """ai 담당 수집기를 부른다(회사 하나의 정기공시 XBRL zip)."""
+    from collectors.dart_xbrl import collect
 
     return collect(corp_code, start, end, raw_dir)
 
@@ -58,8 +57,8 @@ def _default_collect_taxonomy(raw_dir: Path) -> dict:
 
 
 def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path) -> dict:
-    """ai 담당 적재 묶음을 부른다(zip 전체 → 새 DuckDB 파일, 잠정실적 추정 수치, IR 문서 ChromaDB)."""
-    from loaders.sync import load
+    """ai 담당 적재기를 부른다(zip 전체 → 새 DuckDB 파일, 검증 후 교체)."""
+    from loaders.xbrl import load
 
     return load(out, zips, taxonomy_dir)
 
