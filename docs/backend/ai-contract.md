@@ -504,8 +504,10 @@ backend                                   ai
 
 #### research가 저장할 때 하는 일
 
-- 근거 ID(`cite`)가 다음 중 하나가 아니면 그 근거만 빼고 저장하고, 뺀 개수를 결과에 남긴다(C6): 캔버스 스냅샷에 있는 표 카드의 셀, 허용 문서의 `doc:{id}`, 스냅샷에 있는 대시보드 카드의 `dash:`. 확인 기준은 C10.
+- 근거 ID(`cite`)가 다음 중 하나가 아니면 그 근거만 빼고 저장하고, 뺀 개수를 결과에 남긴다(C6): 캔버스 스냅샷에 있는 표 카드의 셀, 허용 문서의 `doc:{id}`, 스냅샷에 있는 대시보드 카드의 `dash:`. 확인 기준은 C10. 스냅샷은 분석을 시작할 때 저장한 것이다(`analysis.md` A13).
 - 근거의 `publishedDate`가 없거나 `asOfDate`보다 뒤면 그 근거도 빼고 개수를 남긴다(C9). 가정(`assumptions`)도 같다.
+- 확인 대상: `review.claims[].evidence[]`와 `review.insights[].facts[]`. 사실(`facts`)도 `cite`·`publishedDate`가 **필수**이고 없으면 뺀다(2026-12-01 에이전트 담당 확인, `analysis.md` A16). 여러 근거로 계산한 사실은 발행일이 가장 늦은 근거를 `cite`로 붙인다.
+- 뺀 개수는 `analysis_run.dropped_cite_count`에 둔다. ai가 뺀 수(`meta.droppedCites`)와 따로 센다. `meta`는 결과 JSONB에 그대로 둔다.
 - 숫자: `facts`의 숫자·변화율은 DuckDB와 근거 줄에서 **코드로 계산한 값**이어야 한다(루트 `AGENTS.md` 4장). research는 다시 계산하지 않고, 이 조건을 계약으로 둔다.
 - 결과는 고치지 않고 새로 쌓는다. 다시 분석하면 새 `analysis_run`이다.
 
@@ -524,11 +526,11 @@ backend                                   ai
 | 위치 | 변경 | 이슈 |
 |---|---|---|
 | `libs/job-shell` `AnalysisJobRequest` | `profileSnapshotJson` → `userInput`, `dataVersion`·`canvas` 추가, 허용 문서 최소 1개 검사 제거, `analysisRunId` 멱등 — **반영** | #216 |
-| research 결과 처리기 | 근거 범위(C6)와 발행일(C9) 검증 | #218, #219 |
+| research 결과 처리기 | 근거 범위(C6)와 발행일(C9) 검증 — 검토는 **반영**(`AnalysisResultHandler`, `EvidenceScope`). 질문 생성은 #219 | #218, #219 |
 | `docs/erd/entities.md` | 예산서 필수 규칙을 MVP 선택으로(C5), 재무 데이터 기준 시점 미정 항목 정리(C9) | #216 |
 | `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 — **반영** | #216 |
 | research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로(`DataVersionRef`, `AllowedDocument` 공용) — **반영**. 요청을 만들어 보내는 서비스 코드는 #218·#219 | #216 |
-| research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·결과 JSONB, `prediction_run` 결과 JSONB, `analysis_finding` 정리 | #218, #219 |
+| research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·`canvas_snapshot`·`canvas_warnings`·결과 JSONB·`dropped_cite_count`, `data_version_id` NULL 허용, `analysis_finding` 삭제 — **반영**(V19, #218). `prediction_run` 결과 JSONB는 #219 | #218, #219 |
 | `libs/job-shell` `AllowedDocument`, research `AllowedDocument` | `documentId`(필수) 추가 — **반영**. ai 설계 PR #264 G2·K3 | #216 |
 | `libs/job-shell` 실제 모드 등록 | 등록된 자료 준비·검토·질문 생성의 반환 모양 확인(`jobs/results.py`) — **반영**. 2.15 | #216 |
 
@@ -573,7 +575,7 @@ def register(registry: PipelineRegistry) -> None:
 
 - 함수 안을 몇 단계로 나눌지, 어떤 모델·도구를 쓸지는 ai가 정한다. backend는 함수의 입력과 반환만 본다.
 - 반환의 근거 ID는 C6의 형식이어야 한다. 예측모델 내부 `chunk_id`는 파이프라인 안에서 바꾼다(`analysis.md` A1).
-- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 반환 모양이 정해질 때까지(#134) 객체인지만 본다. 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다.
+- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 반환 모양이 정해질 때까지(#134) 객체인지만 본다. 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다. 가짜 모드의 검토 결과는 요청의 캔버스·허용 문서로 만든 계약 모양이라 이 확인도 통과한다(`analysis.md` A18, #218).
 - 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
 - 파이프라인 함수가 받는 `payload`의 키는 snake_case다(`allowed_documents`, `document_id`, `data_version` 등). HTTP 요청은 camelCase이고 job-shell이 바꿔 넘긴다(`jobs/router.py`). 반환 키는 계약대로 camelCase(`schemaVersion` 등)다.
 - 평가(`EVALUATION`)는 계약이 정해지면 같은 방식으로 더한다(`analysis.md` 4장).
