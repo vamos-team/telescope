@@ -228,7 +228,7 @@ sequenceDiagram
   participant B as backend (research)
   participant A as ai
 
-  U->>F: 캔버스 하단 분석하기 (세션이 없을 때) 또는 새로 분석하기 / 업데이트(baseAnalysisId)
+  U->>F: 캔버스 하단 분석하기 (세션이 없을 때) 또는 새로 분석하기 / 업데이트(화면 로컬 Session.base로 같은 세션 묶음)
   Note over F: 분석 화면(C20)으로 바꾸고 남은 이벤트(메모 포함)를 먼저 보냄. 다 보내지 못하면 시작하지 않음
   F->>B: POST /api/v1/analyses (canvasId, userInput?)
   B->>A: POST /internal/v1/jobs/analysis (기준 시점은 서버가 캔버스 분기로 계산)
