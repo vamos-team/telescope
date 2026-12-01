@@ -319,7 +319,8 @@ erDiagram
 
 ### 3.5 예측 (애널리스트 질문 예측)
 
-1. 사용자가 완료된 `AnalysisRun`을 골라 예측을 요청한다.
+1. 사용자가 완료된 `AnalysisRun`에서 질문 버튼을 눌러 예측을 요청한다. 서버는 검토 결과에서 근거가 충분한 주장만 고르고, 없으면 거절한다(`409 P001`).
+   - 구현(#219): `asOfDate` · 허용 문서 · 재무 데이터 판은 바탕 분석과 같다. 결과는 `PredictionRun.result`(JSON)에 저장하고 4번의 `PredictedQuestion`은 쓰지 않는다.
 2. 서버가 `PredictionRun`을 만든다. `asOfDate`(필수)와 `requestedBy`를 고정하고 `Job`을 연결한다. 이때 예측의 `asOfDate`는 바탕이 되는 `AnalysisRun.asOfDate`보다 이르면 안 된다(`예측 ≥ 분석`). 어기면 서버가 거부한다. 분석에 쓰인 문서는 분석 기준 시점 이전 발행분뿐이라, 이 규칙이 있으면 예측 기준 시점 이후 정보가 분석 결과를 통해 섞이지 않는다.
 3. ai는 기준 시점 이전에 발행된 자료만 사용한다. 이후 발행 문서는 서버가 허용 문서에서 제외한다. 결과가 비어도 전체 문서로 되돌아가지 않는다.
 4. 결과로 `PredictedQuestion`(질문, 근거)이 여러 건 저장된다.
@@ -511,7 +512,13 @@ erDiagram
 | `analysisRunId` | bigint FK | 어느 분석을 바탕으로 했는지 |
 | `asOfDate` | date | 기준 시점. 필수. `AnalysisRun.asOfDate`보다 이르면 안 된다(예측 ≥ 분석) |
 | `jobId` | bigint FK | 예측 작업(`Job`). 1 : 1 |
-| `requestedBy` | bigint FK | 요청한 사용자(만든 사람). 조회 범위는 5장 |
+| `requestedBy` | bigint | 요청한 사용자(만든 사람, auth 서비스 소관이라 FK 없음). 조회 범위는 5장 |
+| `selectedClaimIds` | json | 질문 생성에 넘긴 주장 ID 목록(근거가 충분한 주장만, `analysis.md` A10) |
+| `result` | json | ai 결과(`schemaVersion` · `questions` · `assumptions` · `meta`) 중 근거 확인을 통과한 것. 질문 · 가정마다 `q1` · `a1` ID. 끝나기 전에는 비어 있다(A11) |
+| `droppedCiteCount` | int | research가 근거 확인으로 뺀 근거 · 질문 · 가정 수. 끝나기 전에는 비어 있다 |
+
+- 한 분석에서 여러 번 만들 수 있다. 조회는 최근 실행의 진행 상태와 최근에 성공한 실행의 결과를 보인다(A22). V21(#219).
+- 아래 `PredictedQuestion` · `PredictionEvaluation`은 V21부터 쓰지 않는다(결과는 `result` JSON). 평가를 설계할 때 정리한다.
 
 **PredictedQuestion** — 애널리스트가 던질 것으로 예측한 질문
 

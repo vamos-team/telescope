@@ -523,6 +523,7 @@ backend                                   ai
 - `claims`·`insights`·`evidence`·`facts` 자리에 목록이 아닌 값(객체·문자열 등)이 오면 안을 확인할 수 없으므로 빈 목록으로 바꾸고 뺀 개수에 1을 더한다. 확인하지 않은 근거를 저장하지 않으려는 것이다(job-shell은 `review`가 객체인지만 본다).
 - 뺀 개수는 `analysis_run.dropped_cite_count`에 둔다. ai가 뺀 수(`meta.droppedCites`)와 따로 센다. `meta`는 결과 JSONB에 그대로 둔다.
 - 숫자: `facts`의 숫자·변화율은 DuckDB와 근거 줄에서 **코드로 계산한 값**이어야 한다(루트 `AGENTS.md` 4장). research는 다시 계산하지 않고, 이 조건을 계약으로 둔다.
+- 질문 생성 결과(#219): 질문의 `cite`(근거 ID 목록)에는 발행일이 없으므로, 기준 시점(C9)을 이미 확인한 근거로만 인정한다: 허용 문서의 `doc:{id}`와 넘긴 주장의 근거로 분석 결과에 남은 ID. 그 밖의 ID는 빼고, 근거가 남지 않은 질문은 저장하지 않는다. 가정은 범위(C10)와 `publishedDate`(C9)를 확인한다. 남은 질문 · 가정에 `q1` · `a1` 같은 ID를 붙인다(`analysis.md` A11 · A21).
 - 결과는 고치지 않고 새로 쌓는다. 다시 분석하면 새 `analysis_run`이다.
 
 #### ai에 확인받을 것
@@ -540,11 +541,11 @@ backend                                   ai
 | 위치 | 변경 | 이슈 |
 |---|---|---|
 | `libs/job-shell` `AnalysisJobRequest` | `profileSnapshotJson` → `userInput`, `dataVersion`·`canvas` 추가, 허용 문서 최소 1개 검사 제거, `analysisRunId` 멱등 — **반영** | #216 |
-| research 결과 처리기 | 근거 범위(C6)와 발행일(C9) 검증 — 검토는 **반영**(`AnalysisResultHandler`, `EvidenceScope`). 질문 생성은 #219 | #218, #219 |
+| research 결과 처리기 | 근거 범위(C6)와 발행일(C9) 검증 — 검토 **반영**(`AnalysisResultHandler`, `EvidenceScope`, #218), 질문 생성 **반영**(`PredictionResultHandler`, #219) | #218, #219 |
 | `docs/erd/entities.md` | 예산서 필수 규칙을 MVP 선택으로(C5), 재무 데이터 기준 시점 미정 항목 정리(C9) | #216 |
 | `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 — **반영** | #216 |
 | research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로(`DataVersionRef`, `AllowedDocument` 공용) — **반영**. 요청을 만들어 보내는 서비스 코드는 #218·#219 | #216 |
-| research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·`canvas_snapshot`·`canvas_warnings`·결과 JSONB·`dropped_cite_count`, `data_version_id` NULL 허용, `analysis_finding` 삭제 — **반영**(V20, #218). `prediction_run` 결과 JSONB는 #219 | #218, #219 |
+| research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·`canvas_snapshot`·`canvas_warnings`·결과 JSONB·`dropped_cite_count`, `data_version_id` NULL 허용, `analysis_finding` 삭제 — **반영**(V20, #218). `prediction_run` 넘긴 주장 · 결과 JSONB · `dropped_cite_count` — **반영**(V21, #219) | #218, #219 |
 | `libs/job-shell` `AllowedDocument`, research `AllowedDocument` | `documentId`(필수) 추가 — **반영**. ai 설계 PR #264 G2·K3 | #216 |
 | `libs/job-shell` 실제 모드 등록 | 등록된 자료 준비·검토·질문 생성의 반환 모양 확인(`jobs/results.py`) — **반영**. 2.15 | #216 |
 

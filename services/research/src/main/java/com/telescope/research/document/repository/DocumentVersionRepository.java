@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,4 +32,8 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
             """)
     List<DocumentVersion> findPreparedForAnalysis(@Param("canvasId") Long canvasId,
                                                   @Param("asOfDate") LocalDate asOfDate);
+
+    /** 버전들을 문서와 함께 읽는다. */
+    @Query("select v from DocumentVersion v join fetch v.document where v.id in :ids")
+    List<DocumentVersion> findWithDocumentByIdIn(@Param("ids") Collection<Long> ids);
 }

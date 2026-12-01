@@ -24,6 +24,11 @@ import java.util.Map;
  * @param skippedCards     ai가 펼치지 못한 카드({@code meta.skippedCards}, {@code cardId}·{@code reason})
  * @param droppedCiteCount research가 근거 확인(범위·기준 시점)으로 뺀 근거 수
  * @param review           검토 결과(ai-contract 2.14 {@code review}, 근거 확인을 거친 것)
+ * @param questions        가장 최근에 성공한 질문 생성의 질문({@code q1}… ID 포함, #219). 성공한 적이 없으면 {@code null},
+ *                         만들었는데 0개면 빈 목록. 화면은 {@code null}을 "질문 대기"로 본다. 진행 중·실패는 작업 폴링으로 본다
+ * @param assumptions      같은 실행의 가정({@code a1}…). 규칙은 {@code questions}와 같다
+ * @param missingInputs    같은 실행에서 질문을 만들 때 빠진 입력(예: {@code price}, {@code prev_report}). 성공한 실행이 없거나
+ *                         빠진 입력이 없으면 {@code null}
  */
 public record AnalysisResponse(
         Long id,
@@ -39,6 +44,9 @@ public record AnalysisResponse(
         List<String> warnings,
         List<Map<String, Object>> skippedCards,
         Integer droppedCiteCount,
-        Object review
+        Object review,
+        List<Map<String, Object>> questions,
+        List<Map<String, Object>> assumptions,
+        List<String> missingInputs
 ) {
 }

@@ -128,6 +128,12 @@ public class DataSyncService {
         return toResponse(run, job, version);
     }
 
+    /** 판 하나. 질문 생성이 바탕 분석과 같은 판을 다시 싣는 데 쓴다. 없으면 비어 있다. */
+    @Transactional(readOnly = true)
+    public Optional<DataVersion> version(Long id) {
+        return id == null ? Optional.empty() : versionRepository.findById(id);
+    }
+
     /** 지금 활성인 판. 분석은 시작할 때 이 판 번호를 기록한다. 적재가 성공한 적이 없으면 비어 있다. */
     @Transactional(readOnly = true)
     public Optional<DataVersion> activeVersion() {

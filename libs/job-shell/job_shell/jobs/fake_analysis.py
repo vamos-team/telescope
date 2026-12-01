@@ -1,4 +1,4 @@
-"""가짜 모드의 검토(ANALYSIS) 결과(#218).
+"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION) 결과(#218, #219).
 
 실제 파이프라인이 붙기 전에 research의 시작 → 결과 저장(근거 확인) → 조회와 화면(#220)을 이어 볼 수 있도록,
 계약(ai-contract 2.14, docs/ai/api-spec.md 2.4·2.6) 모양의 결과를 받은 요청으로 만든다.
@@ -59,4 +59,33 @@ def fake_analysis_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, 
             "dataVersionId": (payload.get("data_version") or {}).get("id"),
             "warnings": warnings,
         },
+    }
+
+
+def fake_prediction_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """요청의 고른 주장으로 계약 모양(ai-contract 2.14 PREDICTION, docs/ai/api-spec.md 2.5)의 질문 결과를 만든다(#219).
+    질문 근거는 고른 주장의 근거에서만 고르고, 가정은 발행일이 있는 첫 근거로 만든다. 그래서 research의 근거 확인을 통과한다."""
+    claims = ((payload.get("review") or {}).get("claims")) or []
+    questions: list[dict[str, Any]] = []
+    assumptions: list[dict[str, Any]] = []
+    for claim in claims:
+        cites = [e["cite"] for e in claim.get("evidence") or [] if isinstance(e, dict) and isinstance(e.get("cite"), str)]
+        if not cites:
+            continue
+        questions.append({
+            "topic": "가짜 주제", "tags": claim.get("tags") or [], "level": "높음" if not questions else "보통",
+            "q": f"가짜 질문: {claim.get('text') or claim.get('id')}", "why": FAKE_NOTICE, "cite": cites,
+        })
+        if not assumptions:
+            dated = next((e for e in claim.get("evidence") or []
+                          if isinstance(e, dict) and isinstance(e.get("cite"), str) and e.get("publishedDate")), None)
+            if dated is not None:
+                assumptions.append({"tag": "fake", "name": "가짜 가정", "value": 0, "cite": dated["cite"],
+                                    "period": "가짜", "publishedDate": dated["publishedDate"]})
+    return {
+        "schemaVersion": 1,
+        "questions": questions,
+        "assumptions": assumptions,
+        "meta": {"droppedCites": 0, "blankedTexts": [], "warnings": [FAKE_NOTICE],
+                 "dataVersionId": (payload.get("data_version") or {}).get("id")},
     }

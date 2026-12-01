@@ -5,9 +5,11 @@ import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.analysis.dto.AnalysisResponse;
+import com.telescope.research.analysis.dto.AnalysisSource;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
 import com.telescope.research.analysis.dto.AnalysisStartResponse;
 import com.telescope.research.analysis.dto.AnalysisSummaryResponse;
+import com.telescope.research.analysis.dto.QuestionResult;
 import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.entity.AnalysisRunDocument;
 import com.telescope.research.analysis.repository.AnalysisRunDocumentRepository;
@@ -95,6 +97,7 @@ class AnalysisServiceTest {
     @Autowired DataSyncRunRepository syncRunRepository;
     @Autowired DataVersionRepository dataVersionRepository;
     @Autowired TransactionTemplate tx;
+    @Autowired QuestionResults questionResults;
 
     Long canvasId;
     Long owner;
@@ -113,7 +116,8 @@ class AnalysisServiceTest {
         canvas.roles.put(editor, "edit");
         canvas.roles.put(viewer, "view");
         ai.reset();
-        Mockito.reset(documentService, dataSyncService);
+        Mockito.reset(documentService, dataSyncService, questionResults);
+        when(questionResults.of(any())).thenReturn(QuestionResult.NONE);
         document = savedDocument();
         when(documentService.analysisDocuments(any(), any())).thenReturn(List.of(document));
         when(dataSyncService.activeVersion()).thenReturn(Optional.empty());
@@ -257,6 +261,10 @@ class AnalysisServiceTest {
 
         AnalysisResponse running = analysisService.get(viewer, id);
         assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
+        // 질문을 만든 적이 없으면 화면이 "질문 대기"로 보도록 null(#219)
+        assertThat(running.questions()).isNull();
+        assertThat(running.assumptions()).isNull();
+        assertThat(running.missingInputs()).isNull();
         assertThat(running.review()).isNull();
         assertThat(running.droppedCiteCount()).isNull();
         assertThat(running.warnings()).containsExactly("비교 카드 c9의 원본 카드가 없습니다.");
@@ -267,7 +275,12 @@ class AnalysisServiceTest {
                           "skippedCards": [{"cardId": "t1", "reason": "NO_DATA_VERSION"}], "droppedCites": 1,
                           "blankedTexts": ["insights.moves.ai"]}}""", 2));
 
+        when(questionResults.of(id)).thenReturn(new QuestionResult(
+                List.of(Map.of("id", "q1", "q", "질문")), List.of(), List.of("주가")));
         AnalysisResponse done = analysisService.get(viewer, id);
+        assertThat(done.questions()).containsExactly(Map.of("id", "q1", "q", "질문"));
+        assertThat(done.assumptions()).isEmpty();
+        assertThat(done.missingInputs()).containsExactly("주가");
         assertThat(done.review()).isEqualTo(Map.of("overall", Map.of("verdict", "보통", "text", "총평")));
         assertThat(done.droppedCiteCount()).isEqualTo(2);
         assertThat(done.warnings()).containsExactly("비교 카드 c9의 원본 카드가 없습니다.",
@@ -286,6 +299,34 @@ class AnalysisServiceTest {
         assertThatThrownBy(() -> analysisService.get(IDS.incrementAndGet(), id))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED);
+    }
+
+    @Test
+    void 질문_생성용_분석은_끝나기_전엔_결과가_없고_끝나면_검토_결과와_허용_문서를_준다() {
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+
+        AnalysisSource running = analysisService.source(id);
+        assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(running.review()).isNull();
+        assertThat(running.canvasId()).isEqualTo(canvasId);
+        assertThat(running.documentVersionIds()).containsExactly(document.documentVersionId());
+
+        tx.executeWithoutResult(status -> runRepository.findById(id).orElseThrow()
+                .complete("{\"schemaVersion\": 1, \"review\": {\"claims\": []}}", 0));
+        assertThat(analysisService.source(id).review()).isEqualTo(Map.of("claims", List.of()));
+        assertThatThrownBy(() -> analysisService.source(999_999_999L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    void 분석의_캔버스를_돌려주고_없으면_C002() {
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+
+        assertThat(analysisService.canvasIdOf(id)).isEqualTo(canvasId);
+        assertThatThrownBy(() -> analysisService.canvasIdOf(999_999_999L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
     }
 
     /** 허용 문서로 쓸 실제 문서 버전(FK 때문에 행이 있어야 한다). */
@@ -337,6 +378,11 @@ class AnalysisServiceTest {
         @Bean
         DataSyncService dataSyncService() {
             return Mockito.mock(DataSyncService.class);
+        }
+
+        @Bean
+        QuestionResults questionResults() {
+            return Mockito.mock(QuestionResults.class);
         }
     }
 

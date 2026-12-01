@@ -66,10 +66,12 @@
 | `K002` | 403 | 이 캔버스를 수정할 권한이 없습니다. | 보기 권한으로 쓰기, 소유자 전용 기능을 다른 사람이 호출 | [제안] |
 | `K003` | 409 | 다른 사람이 먼저 글을 고쳤습니다. | 프롬프트 글의 기준 버전이 현재 버전과 다름 (5.3) | [제안] |
 | `K004` | 403 | 다른 사람이 단 메모는 고치거나 지울 수 없습니다. | 남이 단 메모 카드·카드 메모·선 메모를 고치거나 지움 (5.3, #170) | [현재] |
+| `P001` | 409 | 근거가 충분한 주장이 없습니다. | 질문 생성 시작. 판정이 충분이고 남은 근거가 1개 이상인 주장이 없음. 전체 결과로 되돌리지 않음 (7.6) | [현재] |
+| `P002` | 409 | 검토가 아직 끝나지 않았습니다. | 질문 생성 시작. 바탕 분석이 `SUCCEEDED`가 아니거나 결과가 없음 (7.6) | [현재] |
 | `D001` | 400 | 올릴 수 없는 파일입니다. | 문서 업로드 거절. `data.reason`이 `FORMAT_MISMATCH`(형식·빈 파일) 또는 `COMPANY_MISMATCH`(대상 회사 아님) (7.3) | [현재] |
 | `S001` | 503 | 조회 서비스를 일시적으로 쓸 수 없습니다. | mcp-server·ai 호출 실패, 타임아웃 | [제안] |
 
-- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `S` 외부 서비스.
+- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `P` 질문 생성(예측), `S` 외부 서비스.
 - 화면이 같은 코드 안에서 이유를 더 나눠야 하면 코드는 늘리지 않고 실패 응답의 `data`에 이유를 담는다(예: `K003`의 현재 글, `D001`의 `reason`).
 
 ## 3. 인증·사용자 [현재] (#34, 회원가입·관리자 시드 #133, 로그인 실패 잠금 #164, 가입 승인 #228)
@@ -548,6 +550,9 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `skippedCards` | ai가 펼치지 못한 카드 `[{ cardId, reason }]`(`meta.skippedCards`) |
 | `droppedCiteCount` | research가 근거 확인으로 뺀 근거 수(범위 C10, 기준 시점 C9). 끝나기 전이면 `null` |
 | `review` | 검토 결과(계약 2.14 `review`, 근거 확인을 거친 것). 끝나기 전이면 `null` |
+| `questions` | 가장 최근에 **성공한** 질문 생성의 질문(`id`는 `q1`, `q2`…). 성공한 적이 없으면 `null`(화면은 "질문 대기"), 만들었는데 0개면 `[]`. 다시 만드는 중에도 이전 질문이 보인다. 진행 중 · 실패한 실행은 싣지 않는다(작업 폴링으로 본다) |
+| `assumptions` | 같은 실행의 가정(`id`는 `a1`…). 규칙은 `questions`와 같다 |
+| `missingInputs` | 같은 실행에서 질문을 만들 때 빠진 입력(`meta.signals.missingInputs`, 예: `price` · `prev_report`). 문자열 목록. 성공한 실행이 없거나 빠진 입력이 없으면 `null`(화면은 배열이 오면 "※ … 반영되지 않았습니다" 줄을 그린다) |
 
 ```json
 {
@@ -573,6 +578,32 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 결과의 `meta` 중 `droppedCites`(ai가 뺀 수)·`blankedTexts`·`dataVersionId`는 저장만 하고 응답에 싣지 않는다.
 - 가짜 모드(research `AI_SERVICE_MODE=stub`, job-shell `PIPELINE_MODE=fake`)는 요청의 첫 표 카드 셀과 첫 허용 문서를 근거로 든 계약 모양의 결과를 돌려준다. 글에 "가짜 결과"라고 적혀 있다.
 
+### 7.6 질문 생성 [현재] (#219)
+
+설계와 결정 이유는 `docs/backend/analysis.md` A9~A11 · A19~A24, ai 호출 계약은 `ai-contract.md` 2.14 `PREDICTION`.
+
+**시작** `POST /api/v1/analyses/{id}/questions` (본문 없음, 질문 버튼)
+
+- 바탕 분석의 캔버스에 편집 권한(소유자 · 편집)이 있어야 한다.
+- 바탕 분석이 끝나 있어야 한다. 검토 결과에서 판정(`verdict`)이 `충분`이고 근거 확인 뒤 남은 근거가 1개 이상인 주장만 골라 보낸다. 정리 글(`note`) · 전체 평가(`overall`) · 인사이트는 보내지 않는다(A10, A20).
+- 기준 시점 · 허용 문서 · 재무 데이터 판은 바탕 분석과 같다. 한 분석에서 여러 번 만들 수 있고 결과는 쌓인다. 다만 같은 분석에 끝나지 않은(`QUEUED` · `RUNNING`) 질문 생성이 있으면 새로 만들지 않고 그 `{ jobId, predictionId }`를 `202`로 돌려준다(화면의 "다시 시도", 동시 요청 포함, A26). 판정이 충분해도 `id`가 없는 주장은 넘기지 않는다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, predictionId }` | 접수. ai가 거절하면 작업이 `FAILED`, 응답을 못 받으면 `QUEUED`로 두고 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 분석, 없는 캔버스 |
+| `409` `P002` | 검토가 아직 끝나지 않음 |
+| `409` `P001` | 근거가 충분한 주장이 없음 |
+
+진행은 `GET /api/v1/jobs/{jobId}`(바탕 분석 캔버스의 보기 권한 이상, `PredictionJobAccessPolicy`, `job.md` 4.3)로 보고, `SUCCEEDED`가 되면 분석 하나 조회(7.5)를 다시 읽어 `questions` · `assumptions` · `missingInputs`를 본다. 목록 조회에는 싣지 않는다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
+
+- 저장할 때 질문의 근거 ID는 허용 문서와 넘긴 주장의 근거(기준 시점을 이미 확인한 것)만 인정해 나머지는 빼고, 근거가 남지 않은 질문은 저장하지 않는다. 가정은 바탕 분석의 범위와 발행일(기준 시점 이하)을 확인한다(A21).
+- 결과의 `meta`는 통째로 저장하고, 응답에는 `meta.signals.missingInputs`만 `missingInputs`로 꺼내 싣는다. 나머지 `signals`(모델 이름 · 버전 · 신호)는 평가용으로 저장만 한다.
+- 애널리스트 리포트 본문(`report`)은 ai 출력으로 확정되면(PR #273) 더한다. 지금은 싣지 않는다.
+- 평가(`/api/v1/analyses/{id}/evaluations`)는 계약이 정해지지 않아 별도 이슈로 둔다.
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -588,6 +619,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.3 사용자 문서 업로드 | `document.controller.DocumentController`, `document.service.DocumentService` |
 | 7.4 재무 데이터 적재 | `datasync.controller.DataSyncController`, `datasync.service.DataSyncService`·`DataSyncScheduler` |
 | 7.5 분석(검토) | `analysis.controller.AnalysisController`, `analysis.service.AnalysisService`·`AnalysisResultHandler`·`EvidenceScope` |
+| 7.6 질문 생성 | `prediction.controller.PredictionController`, `prediction.service.PredictionService`·`PredictionResultHandler`·`PredictionQueryService` |
 
 ## 9. 프론트 명세에 반영할 것
 

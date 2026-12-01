@@ -84,4 +84,26 @@ class PythonAiClientStubAnalysisTest {
                 .isInstanceOf(AiJobNotFoundException.class);
         assertThat(stub.getJobStatus(com.telescope.research.job.entity.JobType.ANALYSIS, latest)).isNotNull();
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 가짜_질문_결과는_고른_주장의_근거만_들고_가정은_발행일이_있는_첫_근거로_만든다() {
+        PredictionRequest request = new PredictionRequest("7", "12", LocalDate.of(2026, 3, 31), null, List.of(),
+                Map.of("claims", List.of(
+                        Map.of("id", "c1", "text", "감가상각비 증가", "verdict", "충분", "evidence", List.of(
+                                Map.of("cite", "[SKT_2026Q1_is#r3c1]", "publishedDate", "2026-03-10"),
+                                Map.of("cite", "[doc:41]"))),
+                        Map.of("id", "c2", "verdict", "충분", "evidence", List.of()))));
+
+        Map<String, Object> result = PythonAiClientStub.fakePredictionResult(request);
+
+        assertThat(result).containsEntry("schemaVersion", 1);
+        List<Map<String, Object>> questions = (List<Map<String, Object>>) result.get("questions");
+        assertThat(questions).singleElement().satisfies(q ->
+                assertThat(q.get("cite")).isEqualTo(List.of("[SKT_2026Q1_is#r3c1]", "[doc:41]")));
+        assertThat((List<Map<String, Object>>) result.get("assumptions")).singleElement().satisfies(a -> {
+            assertThat(a.get("cite")).isEqualTo("[SKT_2026Q1_is#r3c1]");
+            assertThat(a.get("publishedDate")).isEqualTo("2026-03-10");
+        });
+    }
 }

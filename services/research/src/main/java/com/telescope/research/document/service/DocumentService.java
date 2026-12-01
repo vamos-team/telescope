@@ -31,6 +31,8 @@ import org.springframework.util.StringUtils;
 import java.io.InputStream;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -150,6 +152,22 @@ public class DocumentService {
                     document.getId(), version.getId(), document.getCompany(), version.getPublishedDate()));
         }
         return List.copyOf(latestByDocument.values());
+    }
+
+    /**
+     * 이미 고른 문서 버전들을 분석 근거 문서 모양으로 돌려준다. 질문 생성이 바탕 분석과 같은 허용 문서를 다시 싣는 데 쓴다.
+     * 없는 버전은 빠진다. 순서는 버전 번호 순이다.
+     */
+    @Transactional(readOnly = true)
+    public List<AnalysisDocument> analysisDocumentsOf(Collection<Long> documentVersionIds) {
+        if (documentVersionIds.isEmpty()) {
+            return List.of();
+        }
+        return versionRepository.findWithDocumentByIdIn(documentVersionIds).stream()
+                .sorted(Comparator.comparing(DocumentVersion::getId))
+                .map(v -> new AnalysisDocument(v.getDocument().getId(), v.getId(), v.getDocument().getCompany(),
+                        v.getPublishedDate()))
+                .toList();
     }
 
     /**
