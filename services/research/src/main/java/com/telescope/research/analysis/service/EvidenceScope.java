@@ -23,8 +23,9 @@ import java.util.regex.Pattern;
  *       있는 카드가 있으면 인정. 사용자가 고친 셀({@code edits})도 인정한다</li>
  * </ul>
  * 앞뒤 대괄호는 있어도 없어도 된다. 형식이 맞지 않으면 인정하지 않는다.
+ * 질문 생성(#219)도 바탕 분석의 범위로 근거를 확인한다({@link AnalysisEvidenceService#evidenceScope}).
  */
-final class EvidenceScope {
+public final class EvidenceScope {
 
     private static final String DOC = "doc:";
     private static final String DASH = "dash:";
@@ -44,7 +45,7 @@ final class EvidenceScope {
      * @param cards              분석한 캔버스의 카드 목록(캔버스 열기 응답과 같은 모양)
      * @param documentVersionIds 이 분석에 허용한 문서 버전 번호
      */
-    static EvidenceScope of(JsonNode cards, Collection<Long> documentVersionIds) {
+    public static EvidenceScope of(JsonNode cards, Collection<Long> documentVersionIds) {
         Set<String> docs = new HashSet<>();
         documentVersionIds.forEach(id -> docs.add(String.valueOf(id)));
         Set<String> panels = new HashSet<>();
@@ -62,7 +63,7 @@ final class EvidenceScope {
     }
 
     /** 근거 ID가 이 분석의 범위 안에 있는지. */
-    boolean allows(String cite) {
+    public boolean allows(String cite) {
         if (cite == null) {
             return false;
         }
