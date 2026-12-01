@@ -1015,10 +1015,10 @@ export const useCanvas = defineStore("canvas", {
       const h = readH(); h[this.akey()] = [...new Set([...(h[this.akey()] ?? []), base])]; writeH(h);
     },
     // 질문은 검토 화면에서 질문하기를 눌렀을 때 그 세션에 붙인다 (세션의 검토는 그대로)
-    attachQuestions(id: string, qs: Question[]) {
+    attachQuestions(id: string, qs: Question[], extra: Pick<Partial<Session>, "report" | "assume" | "missingInputs"> = {}) {
       const s = this.analyses.find((x) => x.id === id); if (!s) return;
-      s.questions = qs;
-      const all = readA(); all[this.akey()] = (all[this.akey()] ?? []).map((x) => x.id === id ? { ...x, questions: qs } : x); writeA(all);
+      Object.assign(s, extra, { questions: qs });
+      const all = readA(); all[this.akey()] = (all[this.akey()] ?? []).map((x) => x.id === id ? { ...x, ...extra, questions: qs } : x); writeA(all);
     },
     // 평가는 다음 분기 자료가 들어온 뒤 그 세션에 붙인다 (세션의 검토 · 질문은 그대로)
     attachEval(id: string, ev: Session["eval"]) {

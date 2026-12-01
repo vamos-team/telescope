@@ -4,7 +4,7 @@
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. 세션은 요청한 본인만 봄
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { api, docTitle } from "../api";
-import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, reportMd, topicName, claimPrompt, analysisMd,
+import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, reportMd, topicName, claimPrompt, analysisMd, formatMissingInputs,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
@@ -13,6 +13,7 @@ const props = defineProps<{ run: number; flag: { id: string; n: number } | null 
 const emit = defineEmits<{ cite: [c: string]; card: [id: string]; analyze: [] }>();
 const cv = useCanvas();
 const A = api.analysis;
+const PREDICTION_URL: string | undefined = import.meta.env.VITE_PREDICTION_URL;  // 로컬 예측 브리지
 type Step = "review" | "questions" | "eval";
 const part = ref<Step>("review"), alOpen = ref(true), exportOpen = ref(false);
 const doing = ref<Step | null>(null), live = ref<{ review: Review | null; questions: Question[] | null }>({ review: null, questions: null });
@@ -88,7 +89,32 @@ async function ask() {
   await tick();
   // 기다리는 동안 캔버스 · 세션이 바뀌면 이 검토와 맞지 않는 근거가 섞이므로 멈춤
   if (!mounted || sid !== cv.sessionId || s.sig !== cv.sig) { analysisInterrupted.value = mounted && sid === cv.sessionId; doing.value = null; part.value = "review"; return; }
-  const q = makeQuestions(A, askContext(s.review, await api.evidence(sid, quarterIndex(s.quarter))));
+  const evs = await api.evidence(sid, quarterIndex(s.quarter));
+  // VITE_PREDICTION_URL이 있으면 예측 브리지(정식 PREDICTION 결과 스키마)로 리포트와 질문을 만든다
+  if (PREDICTION_URL) {
+    let r: any;
+    try {
+      const res = await fetch(PREDICTION_URL, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quarter: s.quarter, review: s.review, evidence: evs }) });
+      r = await res.json();
+      if (!res.ok) throw new Error(r.error ?? res.statusText);
+    } catch (e) {
+      // 실패하면 세션에 붙이지 않고 검토 화면으로 돌아간다(다시 질문하기 가능)
+      doing.value = null; part.value = "review";
+      window.alert(`질문 브리지 실패: ${(e as Error).message}`);
+      return;
+    }
+    if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
+    const missing = r.meta?.signals?.missingInputs ?? r.meta?.missingInputs;
+    cv.attachQuestions(s.id, r.questions, {
+      report: r.report,
+      assume: r.assumptions ?? s.assume,
+      missingInputs: Array.isArray(missing) && missing.length ? missing : undefined,
+    });
+    doing.value = null;
+    return;
+  }
+  const q = makeQuestions(A, askContext(s.review, evs));
   if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
   cv.attachQuestions(s.id, q);
   doing.value = null;
@@ -129,10 +155,8 @@ const findingsByCard = computed(() => {
 });
 const needs = computed(() => [...new Set((rv.value?.claims ?? []).filter((c) => c.need && c.verdict !== "충분").map((c) => c.need!))]);
 const newsOf = (id: string) => api.docs.get(id);
-// 예상 질문: 쟁점(개념)별로 묶음
-const qGroups = computed(() => { const m = new Map<string, Question[]>(); for (const q of qs.value ?? []) { const k = topicName(A, q); m.set(k, [...(m.get(k) ?? []), q]); } return [...m]; });
-const qNo = (q: Question) => "Q" + ((qs.value ?? []).indexOf(q) + 1);
-const hiQs = computed(() => (qs.value ?? []).filter((q) => q.level === "높음"));
+const sortedQs = computed(() => [...(qs.value ?? [])].sort((a, b) => +(b.level === "높음") - +(a.level === "높음")));
+const missingNote = computed(() => formatMissingInputs(cur.value?.missingInputs));
 // ---------- 내보내기 팝업: 캔버스 정리 글을 프롬프트로 복사 / Markdown 파일 ----------
 const fileName = (what: string) => `${cv.canvasName}_${what}_${day().replace(/-/g, "")}.md`.replace(/[\\/:*?"<>|]/g, "_");
 function download(name: string, text: string) {
@@ -253,30 +277,53 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
             </template>
           </article>
 
-          <!-- 예상 질문 보고서 (v01 모양) -->
+          <!-- 애널리스트 리포트 · 예상 질문 보고서 -->
           <article v-else-if="part === 'questions'" class="doc">
-            <div class="dtop"><div class="meta top"><h1>애널리스트 질문</h1>
+            <div class="dtop"><div class="meta top"><h1>{{ cur?.report?.title?.trim() || "애널리스트 질문" }}</h1>
               <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
               <span v-if="cur?.questions && !doing" class="btns"><button class="btn line" @click="download(fileName('애널리스트질문'), reportMd(A, { ...cur, questions: cur.questions }, cv.canvasName))">Markdown</button>
                 <button class="btn fill" @click="part = 'eval'">평가하기</button></span></div></div>
-            <p v-if="!qs" class="loading">애널리스트 관점으로 질문을 만드는 중…</p>
+            <p v-if="!qs" class="loading">애널리스트 관점으로 리포트와 질문을 만드는 중…</p>
             <template v-else>
-              <h2 id="p1">1. 총평</h2>
-              <p v-if="!qs.length">질문을 만들 근거가 없어요. 공시 표나 IR 자료를 캔버스에 올리세요.</p>
-              <p v-else>예상 질문 {{ qs.length }}개를 뽑았고 {{ hiQs.length }}개는 중요도가 높아요. 중요도가 높은 질문은 {{ [...new Set(hiQs.map((q) => topicName(A, q)))].join(", ") || "없어요" }}에 대한 것이에요. 캔버스에 금액은 있지만 이유와 앞으로의 계획이 빠진 곳에서 나온 질문이에요.</p>
-              <div v-if="qs.length" class="tbl"><table><thead><tr><th>쟁점</th><th class="n">질문</th><th class="n">중요도 높음</th><th class="n">보통</th></tr></thead>
-                <tbody><tr v-for="[k, g] in qGroups" :key="k"><td>{{ k }}</td><td class="n">{{ g.length }}</td>
-                  <td class="n" :class="{ 'st-bad': g.some((q) => q.level === '높음') }">{{ g.filter((q) => q.level === "높음").length }}</td><td class="n">{{ g.filter((q) => q.level !== "높음").length }}</td></tr></tbody></table></div>
-              <template v-for="([k, g], i) in qGroups" :key="k">
-                <h2 :id="`p${i + 2}`">{{ i + 2 }}. {{ k }}</h2>
-                <div v-for="q in g" :key="q.topic" class="qa">
-                  <div class="no"><b>{{ qNo(q) }}</b><span class="tag" :class="{ bad: q.level === '높음' }">중요도 {{ q.level }}</span></div>
-                  <div class="qt">{{ q.q }}</div>
-                  <div class="blk"><div class="lab">왜 묻나요</div><p>{{ q.why }}</p></div>
-                  <div class="blk"><div class="lab">미리 준비할 근거</div>
-                    <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
-                </div>
+              <!-- 투자 요지 -->
+              <section v-if="cur?.report" class="blk">
+                <h2>투자 요지</h2>
+                <p>{{ cur.report.summary?.trim() || "요지가 근거에 없는 숫자를 담고 있어 비웠어요." }}</p>
+              </section>
+
+              <!-- 기준 재무 요약 표 -->
+              <template v-if="cur?.assume?.length">
+                <h2>기준 재무 요약</h2>
+                <div class="tbl"><table><thead><tr><th>항목</th><th>기준 분기</th><th class="n">공시 값 (십억원)</th><th>근거</th></tr></thead>
+                  <tbody><tr v-for="a in cur.assume" :key="`${a.tag}-${a.cite}`"><td>{{ a.name }}</td><td>{{ a.period }}</td>
+                    <td class="n">{{ a.value.toLocaleString("ko-KR", { maximumFractionDigits: 1 }) }}</td>
+                    <td><button class="cite" @click="emit('cite', a.cite)">{{ a.cite }}</button></td></tr></tbody></table></div>
               </template>
+
+              <!-- 쟁점별 본문과 cite 링크 -->
+              <template v-if="cur?.report?.sections?.length">
+                <h2>핵심 쟁점</h2>
+                <section v-for="sec in cur.report.sections" :key="sec.heading" class="blk">
+                  <h3>{{ sec.heading }}</h3>
+                  <p>{{ sec.body }}</p>
+                  <div v-if="sec.cite.length" class="blk"><div class="lab">근거</div>
+                    <p><button v-for="c in sec.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p></div>
+                </section>
+              </template>
+
+              <!-- 중요도와 애널리스트 관점 중심의 예상 질문 -->
+              <h2>예상 질문</h2>
+              <p v-if="!sortedQs.length" class="none">질문을 만들 근거가 없어요. 공시 표나 IR 자료를 캔버스에 올리세요.</p>
+              <div v-for="(q, idx) in sortedQs" :key="`${q.topic}-${idx}`" class="qa">
+                <div class="no"><b>Q{{ idx + 1 }}</b><span class="tag" :class="{ bad: q.level === '높음' }">중요도 {{ q.level }}</span><span class="tag">{{ topicName(A, q) }}</span></div>
+                <div class="qt">{{ q.q }}</div>
+                <div v-if="q.why" class="blk"><div class="lab">애널리스트 관점</div><p>{{ q.why }}</p></div>
+                <div class="blk"><div class="lab">미리 준비할 근거</div>
+                  <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
+              </div>
+
+              <!-- 미반영 입력 안내 각주 (내부 신호·기술 경고는 기본 화면에서 숨김) -->
+              <p v-if="missingNote" class="cap foot">※ {{ missingNote }} 자료는 이번 분석에 반영되지 않았습니다.</p>
             </template>
           </article>
 
