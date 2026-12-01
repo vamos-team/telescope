@@ -45,6 +45,8 @@ from .numbers import value_type
 _VT_KO = {"number": "금액", "percent": "비율", "date": "날짜", "time": "시각", "datetime": "일시",
           "text": "글", "period": "기간", "empty": "빈 값"}
 MODEL_ENV = "PARSER_EMBED_MODEL"   # 임베딩 모델은 .env의 설정값으로 정한다
+REVISION_ENV = "PARSER_EMBED_REVISION"
+DEFAULT_REVISIONS = {"skala3-telescope/kf_deberta_ft-finale": "7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa"}
 ALPHA = 0.1                     # 글자 유사도 비중. 튜닝에 안 쓴 회사로 나눠 세 번 골라 세 번 모두 0.1
 _NO = re.compile(r"^\s*(\d{1,2}(-\d)?\s*[.)]|[-·]\s)\s*")
 _models: dict = {}
@@ -74,13 +76,14 @@ def _embed(texts: list[str], model: str):
         from sentence_transformers import SentenceTransformer
         # 공개 저장소면 토큰 없이 받는다. 저장소가 승인제(gated)이면 접근 동의를 한 계정의 토큰이 필요하다.
         token = _setting("HF_TOKEN") or None
+        revision = _setting(REVISION_ENV) or DEFAULT_REVISIONS.get(model)
         try:
             path = model
             if not Path(model).exists() and model.count("/") >= 2:      # "기관/저장소/하위폴더": 그 폴더만 받는다
                 from huggingface_hub import snapshot_download
                 repo, sub = "/".join(model.split("/")[:2]), "/".join(model.split("/")[2:])
-                path = f"{snapshot_download(repo, allow_patterns=[f'{sub}/*'], token=token)}/{sub}"
-            m = SentenceTransformer(path, token=token)
+                path = f"{snapshot_download(repo, allow_patterns=[f'{sub}/*'], token=token, revision=revision)}/{sub}"
+            m = SentenceTransformer(path, token=token, revision=revision)
         except Exception as e:
             raise RuntimeError(f"모델 '{model}'을 불러오지 못했습니다 — 인터넷 연결과 모델 이름을 확인하세요. "
                                f"승인제 저장소라면 HF_TOKEN이 필요합니다. ({type(e).__name__})") from e

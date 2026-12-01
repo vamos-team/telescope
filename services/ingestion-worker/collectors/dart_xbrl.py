@@ -187,10 +187,10 @@ def _document(corp_code: str, f: dict, raw_dir: Path, key: str) -> int:
     from collectors import dart_document               # dart_document가 이 모듈을 가져다 쓰므로 여기서 불러온다
     try:
         return int(dart_document.fetch(corp_code, f, raw_dir, key))
-    except DartError as e:
-        if e.status in _NO_XBRL:
-            return 0
-        raise
+    except (DartError, OSError) as e:
+        if not (isinstance(e, DartError) and e.status in _NO_XBRL):
+            print(corp_code, f["rcept_no"], "원문 받기 실패, 다음 실행에서 다시 받음:", type(e).__name__)
+        return 0
 
 
 def _fetch(url: str) -> bytes | None:
