@@ -22,7 +22,9 @@ from prediction.signals import ACCOUNT_NAMES, build_report, llm_view
 log = logging.getLogger(__name__)
 
 RESULT_SCHEMA_VERSION = 1
-MAX_CHUNKS = 96
+# 학습 때 문장 상한. 넘으면 최근 순으로 고르고, 다른 증권사 리포트는 50일 더 오래된 것으로 친다
+MAX_CHUNKS = 160
+REPORT_OTHER_PENALTY_DAYS = 50
 
 Predict = Callable[[PredictionInput], PredictionOutput]
 
@@ -78,18 +80,11 @@ EVIDENCE_SOURCE_TYPE: dict[str, SourceType] = {"IR": "IR", "뉴스": "NEWS", "�
 MISSING_INPUTS = ["주가", "직전 리포트", "잠정실적"]
 
 
-def load_predictor(name: str | None = None) -> tuple[str, Predict]:
-    """PREDICTION_BACKEND=d7|htca. 비우면 d7."""
-    name = name or os.environ.get("PREDICTION_BACKEND") or "d7"
-    if name == "d7":
-        from prediction.d7 import D7Backend
+def load_predictor() -> tuple[str, Predict]:
+    """예측모델 Jupeter-v1.1(prediction/jupeter.py)을 올린다. (백엔드 이름, 예측 함수)."""
+    from prediction.jupeter import JupeterBackend
 
-        return name, D7Backend.load().predict
-    if name == "htca":
-        from prediction.predictor import Predictor
-
-        return name, Predictor.from_hub().predict
-    raise ValueError(f"알 수 없는 예측 백엔드입니다: {name!r} (d7 또는 htca)")
+    return "jupeter-v1.1", JupeterBackend.load().predict
 
 
 _DOC_CITE_RE = re.compile(r"^\[doc:([^\]#]+)(?:#[^\]]*)?\]$")
@@ -133,6 +128,15 @@ def bn(value_won: float) -> float:
 
 
 # ---------- ① 입력 조립
+
+
+def select_chunks(model_chunks: list[dict[str, Any]], as_of: date) -> list[dict[str, Any]]:
+    """상한을 넘는 문장 중 최근 것부터 MAX_CHUNKS개. 학습 때 규칙(jupeter_v1/dataset.py)과 같다."""
+    def age(c: dict[str, Any]) -> int:
+        days = (as_of - c["published_date"]).days
+        return days + REPORT_OTHER_PENALTY_DAYS if c["source_type"] == "REPORT_OTHER" else days
+
+    return sorted(model_chunks, key=age)[:MAX_CHUNKS]
 
 
 @dataclass
@@ -200,6 +204,8 @@ def assemble(
                              "text": d.text, "values": d.values})
     if len(model_chunks) > MAX_CHUNKS:
         warnings.append(f"문장 {len(model_chunks)}개 중 {MAX_CHUNKS}개만 모델에 들어갑니다")
+        model_chunks = select_chunks(model_chunks, as_of)
+        chunks = {c["chunk_id"]: chunks[c["chunk_id"]] for c in model_chunks}
 
     inp = PredictionInput.model_validate({
         "stock_code": target.stock_code,

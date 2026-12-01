@@ -1,22 +1,23 @@
-"""D7 백엔드를 실제 가중치로 돌린다. Kanana(약 4GB)·임베더를 받으므로 PREDICTION_D7_TEST=1일 때만 돈다."""
+"""Jupeter-v1.1을 실제 가중치로 돌린다. 체크포인트(약 213MB)·임베더를 받으므로 PREDICTION_JUPETER_TEST=1일 때만 돈다."""
 
 import os
 
 import pytest
 
+from prediction.jupeter import DEFAULT_MODEL_REPO, DEFAULT_MODEL_REVISION
 from prediction.schema import PredictionOutput
 
-pytestmark = pytest.mark.skipif(os.environ.get("PREDICTION_D7_TEST") != "1", reason="PREDICTION_D7_TEST=1일 때만")
+pytestmark = pytest.mark.skipif(os.environ.get("PREDICTION_JUPETER_TEST") != "1", reason="PREDICTION_JUPETER_TEST=1일 때만")
 
 
 @pytest.fixture(scope="module")
 def backend():
-    from prediction.d7 import D7Backend
+    from prediction.jupeter import JupeterBackend
 
-    return D7Backend.load()
+    return JupeterBackend.load()
 
 
-def test_d7_predicts_spec_output(backend, sample_input):
+def test_jupeter_fills_every_head(backend, sample_input):
     sample_input["input_2_chunks"] = [
         {"chunk_id": "c_01", "source_type": "NEWS", "published_date": "2026-11-04",
          "text": "SK텔레콤 3분기 영업이익 67% 증가…AI 데이터센터 매출 2배로"},
@@ -28,7 +29,11 @@ def test_d7_predicts_spec_output(backend, sample_input):
     assert isinstance(out, PredictionOutput)
     tp = out.tuple_prediction
     assert set(tp.opinion.probs) == {"BUY", "HOLD", "SELL"} and None not in tp.opinion.probs.values()
+    assert tp.target_price.predicted_return_pct is not None and tp.target_price.predicted_price is not None
+    assert tp.analysis_type is not None
     assert tp.agenda_weights and tp.agenda_weights[0].keyword
+    cells = out.grounding_pointers.cell_pointer
+    assert cells.fin_heatmap_2d is not None
+    assert all(c.period for c in cells.top_cells)
     assert {p.chunk_id for p in out.grounding_pointers.context_pointer} == {"c_01", "c_02"}
-    assert out.model.name == "skala3-telescope/jupeter-kv-injection"
-    assert out.model.revision == "8fd5abc29a6626044e18c691146319a2b9a48dcd"
+    assert (out.model.name, out.model.revision) == (DEFAULT_MODEL_REPO, DEFAULT_MODEL_REVISION)

@@ -1,7 +1,7 @@
 """PREDICTION 파이프라인을 가짜 예측모델·가짜 LLM으로 확인한다. 체크포인트와 네트워크를 쓰지 않는다."""
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from job_shell.jobs.pipeline import JobContext, PipelineError
@@ -240,9 +240,16 @@ def test_all_questions_dropped_fails():
         _run(FakeLLM(_draft(_question(cite=["[made-up]"]))))
 
 
-def test_unknown_backend_is_rejected():
-    with pytest.raises(ValueError, match="d7 또는 htca"):
-        P.load_predictor("gpt")
+def test_chunks_over_cap_keep_most_recent():
+    as_of = date(2026, 3, 31)
+    chunks = [{"chunk_id": f"c_{i:03d}", "source_type": "NEWS", "published_date": as_of - timedelta(days=i)}
+              for i in range(P.MAX_CHUNKS + 10)]
+    # 120일 전 문장은 상한 안이지만, 다른 증권사 리포트는 50일 밀려 상한 밖으로 나간다
+    chunks.append({"chunk_id": "other", "source_type": "REPORT_OTHER", "published_date": as_of - timedelta(days=120)})
+    picked = {c["chunk_id"] for c in P.select_chunks(chunks, as_of)}
+    assert len(picked) == P.MAX_CHUNKS
+    assert "c_000" in picked and f"c_{P.MAX_CHUNKS:03d}" not in picked
+    assert "other" not in picked
 
 
 def test_focus_cell_outside_review_has_no_cite():
