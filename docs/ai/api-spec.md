@@ -69,7 +69,7 @@
 | `asOfDate` | date | ✓ | 검토와 같은 값 |
 | `dataVersion` | `{ id, duckdbPath }` \| null | | 검토와 같은 판 |
 | `allowedDocuments[]` | 2.1과 같음 | | 검토와 같은 목록 |
-| `review` | object | ✓ | research가 고른 검토 결과(A10). agent는 `claims[]`와 그 `evidence[]`만 쓴다 |
+| `review` | object | ✓ | research가 고른 검토 결과(A10). agent는 `claims[]`와 그 `evidence[]`, `insights[].facts[]`를 쓴다. 근거마다 `publishedDate`가 있어야 인용할 수 있다(prediction.md 3.8) |
 
 - [제안] `userInput`(질문 기준, string \| null)을 더할지 정한다(agent-pipeline.md 2.6 G7).
 - 대상 회사는 요청에 없다. agent 설정으로 고정한다(G5, 기본 SKT).
@@ -126,7 +126,7 @@
 | 필드 | 타입 | 설명 | 상태 |
 |---|---|---|---|
 | `schemaVersion` | number | 지금 `1` | [현재] 계약 |
-| `report` | `{ title, summary, sections[] }` | 애널리스트 리포트 본문. `sections[]`: `{ heading, body, cite[] }`. 숫자와 `cite`는 질문과 같은 규칙으로 확인(어긴 제목·요지는 빈 문자열, 어긴 절은 제외) | [제안] 정식 필드 |
+| `report` | `{ title, summary, sections[] }` | 애널리스트 리포트 본문. `title`은 공백 포함 28자 이내. `sections[]`: `{ heading, body, cite[] }`. 숫자와 `cite`는 질문과 같은 규칙으로 확인(어긴 제목·요지는 빈 문자열, 어긴 절은 제외) | [제안] 정식 필드. job-shell 반환 확인(`results.py`)은 아직 이 키를 보지 않는다 |
 | `questions[]` | `{ topic, tags[], q, why, level, cite[] }` | `level`: `높음` \| `보통`, `높음`이 먼저. `cite`는 검토 결과의 cite(주장 근거·사실)와 허용 문서 `doc:{id}`만(prediction.md 3.8). research는 발행일을 이 둘에서 찾아 C9를 확인한다(제안) | [현재] 계약 |
 | `assumptions[]` | `{ tag, name, value, cite, period, publishedDate }` | 대상 회사 기준 분기 공시 원본값. LLM을 거치지 않는다. 사용자 수정값은 쓰지 않는다 | [현재] 계약 |
 | `meta` | object | 2.6. `signals` 포함 | [제안] |
@@ -135,7 +135,7 @@
 {
   "schemaVersion": 1,
   "report": {
-    "title": "AI 데이터센터 성장에도 비용 부담 지속…수익성 방어가 관건",
+    "title": "수수료 부담 속 AI 투자 검증",
     "summary": "…",
     "sections": [ { "heading": "AI DC 감가상각 부담", "body": "…", "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ]
   },
@@ -158,7 +158,7 @@
 | `blankedTexts[]` | string | 둘 다 | 숫자 검사로 비운 글의 위치(예: `insights.moves.ai`) |
 | `dataVersionId` | number \| null | 둘 다 | 실제로 읽은 판 |
 | `warnings[]` | string | 둘 다 | 사용자에게 보여도 되는 문장(예: "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다.") |
-| `signals` | object | 질문 | 모델 `name`·`revision`, `surprise`, `direction`, 상위 근거 유형, 빠진 입력 목록(주가·직전 리포트·잠정실적) |
+| `signals` | object | 질문 | 신호 보고서(prediction.md 3.4): 모델 `backend`·`name`·`revision`, 투자의견·목표가 방향·예상 상승률·서프라이즈·리포트 종류, 상위 근거 유형, 의제, 주목 칸·문장(cite), `missingInputs`(주가·직전 리포트·잠정실적) |
 
 ### 2.7 실패 문구 (`errorMessage`) [제안]
 
@@ -166,9 +166,13 @@
 
 | 상황 | 문구 |
 |---|---|
-| LLM 출력이 두 번 모두 스키마와 맞지 않음 | 분석 결과를 만들지 못했습니다. |
+| 검토: LLM 출력이 두 번 모두 스키마와 맞지 않음 | 분석 결과를 만들지 못했습니다. |
 | retrieval 조회 실패(연결·5xx) | 근거 자료를 조회하지 못했습니다. |
-| 예측모델을 받지 못하거나 추론 실패(G8 (a)) | 예측모델을 실행하지 못했습니다. |
+| 질문: 기준 시점이 없음 | 기준 시점이 없어 질문을 만들 수 없습니다. [현재] |
+| 질문: 기준 시점 이전 재무 수치가 없음 | 기준 시점 이전 재무 수치가 없어 질문을 만들 수 없습니다. [현재] |
+| 질문: 예측모델을 받지 못하거나 추론 실패(G8 (a)) | 예측 모델을 실행하지 못했습니다. [현재] |
+| 질문: LLM 출력이 두 번 모두 스키마와 맞지 않음 | 질문을 만들지 못했습니다. [현재] |
+| 질문: 확인을 거치고 남은 질문이 없음 | 근거가 확인된 질문을 만들지 못했습니다. [현재] |
 | 그 밖의 예외 | job-shell의 일반 문구 [현재] |
 
 ## 3. retrieval
