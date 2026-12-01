@@ -6,7 +6,6 @@ import {
   formatMissingInputs,
   normalizePredictionResult,
   sortQuestions,
-  reportMd,
   stripCiteBrackets,
   type Session,
 } from "../ai";
@@ -62,7 +61,7 @@ it("questions 배열이 없는 잘못된 예측 응답은 거부한다", () => {
   expect(() => normalizePredictionResult({ report: { title: "제목" } })).toThrow("예측 응답에 예상 질문 목록이 없습니다.");
 });
 
-it("reportMd와 analysisMd는 대괄호가 있는 cite를 이중 대괄호 없이 내보낸다", () => {
+it("analysisMd는 대괄호가 있는 cite를 이중 대괄호 없이 내보낸다", () => {
   const session: Session & { questions: NonNullable<Session["questions"]> } = {
     id: "a1",
     at: "2026-12-01T00:00:00.000Z",
@@ -81,16 +80,13 @@ it("reportMd와 analysisMd는 대괄호가 있는 cite를 이중 대괄호 없�
     missingInputs: ["주가", "직전 리포트"],
   };
 
-  const rmd = reportMd(api.analysis, session, "SKT 1Q26");
-  const amd = analysisMd(api.analysis, session, "SKT 1Q26");
-  for (const md of [rmd, amd]) {
-    expect(md).toContain("리포트 제목");
-    expect(md).toContain("투자 요지 본문");
-    expect(md).toContain("[doc:41]");
-    expect(md).toContain("[20260318000532:D320000#r5c1]");
-    expect(md).not.toContain("[[");
-    expect(md).toContain("주가 · 직전 리포트 자료는 이번 분석에 반영되지 않았습니다.");
-  }
+  const md = analysisMd(api.analysis, session, "SKT 1Q26");
+  expect(md).toContain("리포트 제목");
+  expect(md).toContain("투자 요지 본문");
+  expect(md).toContain("[doc:41]");
+  expect(md).toContain("[20260318000532:D320000#r5c1]");
+  expect(md).not.toContain("[[");
+  expect(md).toContain("주가 · 직전 리포트 자료는 이번 분석에 반영되지 않았습니다.");
 });
 
 it("Markdown 질문 번호는 화면과 같은 중요도 순서(sortQuestions)를 따른다", () => {

@@ -340,7 +340,7 @@ export function normalizePredictionResult(raw: unknown): NormalizedPrediction {
 function assumeTableMd(assume: Assumption[]): string[] {
   if (!assume.length) return [];
   return [
-    "## 기준 재무 요약", "",
+    "### 기준 재무 요약", "",
     "| 항목 | 기준 분기 | 공시 값 (십억원) | 근거 |",
     "|---|---:|---:|---|",
     ...assume.map((x) => `| ${x.name} | ${x.period} | ${Number.isFinite(x.value) ? num(x.value) : "—"} | ${formatCiteBracket(x.cite)} |`),
@@ -350,36 +350,6 @@ function assumeTableMd(assume: Assumption[]): string[] {
 
 /** 예상 질문 표시 순서: 중요도 높음을 앞으로(같은 중요도는 원래 순서). 화면과 Markdown의 Q 번호를 맞춘다. */
 export const sortQuestions = (qs: Question[]) => [...qs].sort((x, y) => +(y.level === "높음") - +(x.level === "높음"));
-
-// 애널리스트 리포트 · 예상 질문 형식 Markdown
-export function reportMd(a: Analysis, s: Session & { questions: Question[] }, canvas: string) {
-  const title = s.report?.title?.trim() || `${a.focus} 애널리스트 질문`;
-  const L: string[] = [`# ${title}`, "", `페이지: ${canvas} · 기준 시점 ${s.quarter} · 작성 ${s.at.slice(0, 10)}`, ""];
-  if (s.report && (s.report.summary?.trim() || s.report.title?.trim() || s.report.sections?.length)) {
-    L.push("## 투자 요지", "", s.report.summary?.trim() || "(근거가 확인된 투자 요지가 없어 핵심 쟁점과 예상 질문 중심으로 정리했습니다.)", "");
-  }
-  L.push(...assumeTableMd(s.assume));
-  if (s.report?.sections?.length) {
-    for (const sec of s.report.sections) {
-      L.push(`## ${sec.heading}`, "", sec.body, "");
-      if (sec.cite.length) L.push(`- 근거: ${sec.cite.map(formatCiteBracket).join(" ")}`, "");
-    }
-  }
-  L.push("## 예상 질문", "");
-  if (!s.questions.length) {
-    L.push("질문을 만들 근거가 없습니다.", "");
-  } else {
-    L.push(...s.questions.flatMap((q, i) => [
-      `### Q${i + 1}. ${topicName(a, q)} (중요도 ${q.level})`, "",
-      `> ${q.q}`, "",
-      `- 애널리스트 관점: ${q.why}`,
-      `- 미리 준비할 근거: ${q.cite.map(formatCiteBracket).join(" ") || "캔버스에 없음"}`, "",
-    ]));
-  }
-  const missing = formatMissingInputs(s.missingInputs);
-  if (missing) L.push(`> 참고: ${missing} 자료는 이번 분석에 반영되지 않았습니다.`, "");
-  return L.join("\n");
-}
 
 // 다음 분기 가정: 주 대상 회사의 기준 분기 공시 원본값을 그대로 이어 간다고 두고 평가에서 실제 실적과 대조
 // 대상 계정은 analysis 양식들의 assume 태그 합집합. 사용자 수정값과 다른 기간 열(예: 전년 동기)은 쓰지 않음
@@ -463,12 +433,7 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
   if (s.report && (s.report.summary?.trim() || s.report.title?.trim() || s.report.sections?.length)) {
     L.push(`**투자 요지** ${s.report.summary?.trim() || "(근거가 확인된 투자 요지가 없어 핵심 쟁점과 예상 질문 중심으로 정리했습니다.)"}`, "");
   }
-  if (s.assume.length) {
-    L.push("### 기준 재무 요약", "",
-      "| 항목 | 기준 분기 | 공시 값 (십억원) | 근거 |",
-      "|---|---:|---:|---|",
-      ...s.assume.map((x) => `| ${x.name} | ${x.period} | ${Number.isFinite(x.value) ? num(x.value) : "—"} | ${formatCiteBracket(x.cite)} |`), "");
-  }
+  L.push(...assumeTableMd(s.assume));
   if (s.report?.sections?.length) {
     for (const sec of s.report.sections) {
       L.push(`### ${sec.heading}`, "", sec.body, "");

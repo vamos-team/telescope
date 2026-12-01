@@ -52,7 +52,7 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 분석하기 → 검토 (C21) | 메모 분류 · 주장 · 근거 판정 · 지적 · AI 인사이트 + 정리 글 | `POST /canvases/{id}/analyses` → job | `ai.review` (+ `notes`, `api.evidence`) |
 | 분석하기 → 질문 (C22) | 질문 생성 (같은 작업의 두 번째 단계) | `POST /canvases/{id}/analyses` → job | `ai.questions` |
 | 평가 (C23) | 다음 분기 자료가 들어온 뒤 평가 | `POST /analyses/{id}/evaluations` | `ai.evaluate`, `canvas.attachEval` |
-| 분석 · 내보내기 | 프롬프트로 추출(복사) · Markdown 내보내기, 질문 리포트 Markdown | (화면에서 만듦, API 없음) | `claimPrompt`, `analysisMd`, `reportMd`, clipboard, Blob 내려받기 |
+| 분석 · 내보내기 | 프롬프트로 추출(복사) · Markdown 내보내기(검토 · 애널리스트 리포트 · 예상 질문 · 평가) | (화면에서 만듦, API 없음) | `claimPrompt`, `analysisMd`, clipboard, Blob 내려받기 |
 
 데모에만 있는 기능은 API를 두지 않는다: 로그인 화면의 데모 계정 미리 입력, `예시 불러오기`(`api.meta.example`), 평가의 `다음 분기 자료 반영 (데모)` 버튼, 홈 미리보기(`thumb`, 실제 서비스는 서버가 만든 썸네일 또는 카드 좌표), `api.warmup`·`api.ask`(LLM 없음).
 

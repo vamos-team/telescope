@@ -103,32 +103,30 @@
 
 ### 2.5 Markdown 내보내기 템플릿
 
-상단 `내보내기` → `Markdown으로 내보내기` (`analysisMd`의 2장) 및 단독 리포트(`reportMd`)는 아래 구조를 따른다. 예상 질문 순서와 `Q{n}` 번호는 화면과 같은 `sortQuestions`(중요도 `높음` 우선) 순서다.
+상단 `내보내기` → `Markdown으로 내보내기`(`analysisMd`의 2장)는 아래 구조를 따른다. 예상 질문 순서와 `Q{n}` 번호는 화면과 같은 `sortQuestions`(중요도 `높음` 우선) 순서다.
 
 ```markdown
-# {report.title || "{회사} 애널리스트 질문"}
+## 2. 애널리스트 리포트 · 예상 질문
 
-페이지: {canvasName} · 기준 시점 {quarter} · 작성 {yyyy-MM-dd}
+### {report.title}
 
-## 투자 요지
+**투자 요지** {report.summary}
 
-{report.summary}
-
-## 기준 재무 요약
+### 기준 재무 요약
 
 | 항목 | 기준 분기 | 공시 값 (십억원) | 근거 |
 |---|---:|---:|---|
 | {name} | {period} | {value} | [{cite}] |
 
-## {section.heading}
+### {section.heading}
 
 {section.body}
 
 - 근거: [{cite1}] [{cite2}]
 
-## 예상 질문
+### 예상 질문
 
-### Q1. {topicName} (중요도 {level})
+#### Q1. {topicName} (중요도 {level})
 
 > {q}
 
