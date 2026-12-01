@@ -167,7 +167,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - `pollUnfinished`가 먼저 접수 번호 없는 `DATA_SYNC` 작업(QUEUED, `externalJobId` 없음)을 같은 `dataSyncRunId`로 다시 보낸다. 나이 조건은 두지 않았다: 처음 보내는 중인 요청과 겹쳐도 ai가 같은 작업을 돌려주므로 안전하다. 겹치면 뒤쪽 `markStarted`가 상태 전이 오류로 실패하고 로그만 남는다.
 - ai/server: `data-sync` 시작은 `dataSyncRunId`를 멱등 키로 쓴다. `job_id = uuid5(이름공간, "data-sync:<dataSyncRunId>")`, `INSERT OR IGNORE`로 만들고, 이미 있으면 새로 만들지 않고 그 `jobId`를 돌려준다(두 번째 요청 내용은 쓰지 않음). 같은 순간 두 요청이 와도 기본 키 때문에 하나만 만든다.
 - ai/server가 재시작돼 작업이 `FAILED`가 됐으면, 다시 보내도 같은 실패 작업을 받고 결과 확인이 실패로 끝낸다(무한 대기 없음).
-- 버린 것: 자료 준비·분석·예측에는 넣지 않았다. 그쪽은 사용자가 결과를 보고 다시 요청하는 흐름이고, 멱등 키를 무엇으로 할지가 열려 있다(`ai-contract.md` 2.8).
+- 버린 것: 자료 준비·분석·예측에는 넣지 않았다. 그쪽은 사용자가 결과를 보고 다시 요청하는 흐름이고, 멱등 키를 무엇으로 할지가 열려 있다(`ai-contract.md` 2.8). → #64에서 분석·질문 생성에도 같은 기준을 넣었다(실행 번호 멱등 키, 상태 조회 때 다시 보냄, `job.md` 4.2). 자료 준비는 지금처럼 실패로 끝내되 job-shell에 `documentVersionId` 키를 붙였다.
 - 한계: backend DB를 초기화하면(로컬) 실행 번호가 다시 1부터라 ai/server의 예전 작업과 겹친다. 로컬에서 backend DB를 지울 때는 ai/server DB(`DB_PATH`)도 함께 지운다. 운영 DB는 초기화하지 않는다.
 
 ### S13. ai/server에서 적재는 한 번에 하나 (PR #141 리뷰)
