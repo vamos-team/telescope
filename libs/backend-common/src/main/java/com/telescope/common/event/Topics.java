@@ -17,9 +17,13 @@ public final class Topics {
     /**
      * 도메인과 이벤트로 토픽 이름을 만든다.
      *
-     * @throws IllegalArgumentException 도메인·이벤트가 규약에 맞지 않을 때
+     * @throws IllegalArgumentException 도메인·이벤트가 비었거나 규약에 맞지 않을 때
      */
     public static String of(String domain, String event) {
+        // 문자열 연결은 null을 "null"로 바꿔 규약 검사를 통과시키므로 먼저 막는다
+        if (domain == null || event == null) {
+            throw new IllegalArgumentException("토픽의 도메인과 이벤트는 비어 있을 수 없습니다: domain=" + domain + ", event=" + event);
+        }
         String topic = PREFIX + "." + domain + "." + event;
         if (!isValid(topic)) {
             throw new IllegalArgumentException("토픽 이름은 telescope.<도메인>.<이벤트> 규약을 따라야 합니다: " + topic);

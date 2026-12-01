@@ -27,4 +27,13 @@ class TopicsTest {
         assertThatThrownBy(() -> Topics.of("Job", "requested")).isInstanceOf(IllegalArgumentException.class);
         assertThat(Topics.isValid(null)).isFalse();
     }
+
+    @Test
+    void 도메인이나_이벤트가_null이면_만들_수_없다() {
+        // 연결하면 "telescope.null.requested"가 되어 규약을 통과하므로 따로 막는다
+        assertThatThrownBy(() -> Topics.of(null, "requested")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Topics.of("job", null)).isInstanceOf(IllegalArgumentException.class);
+        // 문자열 "null"은 규약대로 받는다
+        assertThat(Topics.of("null", "requested")).isEqualTo("telescope.null.requested");
+    }
 }
