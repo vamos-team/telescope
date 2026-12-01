@@ -66,11 +66,18 @@ public class AnalysisResultHandler implements JobResultHandler {
                             .map(AnalysisRunDocument::getDocumentVersionId).toList());
             Predicate<JsonNode> keep = e -> scope.allows(text(e.get("cite")))
                     && publishedOnOrBefore(e.get("publishedDate"), run.getAsOfDate());
+            // 목록 자리에 목록이 아닌 값이 오면(계약 위반) 근거를 확인할 수 없으므로 빈 목록으로 바꾸고 뺀 개수에 더한다
+            dropped += filterList(review, "claims", item -> false, jobId);
+            dropped += filterList(review, "insights", item -> false, jobId);
             for (JsonNode claim : review.path("claims")) {
-                dropped += removeIf(claim.get("evidence"), keep.negate());
+                if (claim instanceof ObjectNode c) {
+                    dropped += filterList(c, "evidence", keep.negate(), jobId);
+                }
             }
             for (JsonNode insight : review.path("insights")) {
-                dropped += removeIf(insight.get("facts"), keep.negate());
+                if (insight instanceof ObjectNode i) {
+                    dropped += filterList(i, "facts", keep.negate(), jobId);
+                }
             }
         } else {
             log.warn("분석 결과에 review가 없어 근거 확인 없이 저장한다: jobId={}", jobId);
@@ -81,10 +88,20 @@ public class AnalysisResultHandler implements JobResultHandler {
         }
     }
 
-    /** 배열에서 조건에 맞는 원소를 지우고 지운 개수를 돌려준다. 배열이 아니면 0. */
-    private static int removeIf(JsonNode node, Predicate<JsonNode> drop) {
-        if (!(node instanceof ArrayNode array)) {
+    /**
+     * {@code parent.field} 목록에서 조건에 맞는 원소를 지우고 지운 개수를 돌려준다. 필드가 없거나 {@code null}이면 0.
+     * 목록이 아닌 값(객체·문자열 등)이면 그 안을 확인할 수 없어 빈 목록으로 바꾸고 1을 돌려준다. 확인하지 않은 근거가
+     * 저장되지 않게 하려는 것이다(job-shell은 {@code review}가 객체인지만 본다).
+     */
+    private static int filterList(ObjectNode parent, String field, Predicate<JsonNode> drop, Long jobId) {
+        JsonNode node = parent.get(field);
+        if (node == null || node.isNull()) {
             return 0;
+        }
+        if (!(node instanceof ArrayNode array)) {
+            log.warn("분석 결과의 {}가 목록이 아니어서 비웠다: jobId={}, type={}", field, jobId, node.getNodeType());
+            parent.set(field, parent.arrayNode());
+            return 1;
         }
         int removed = 0;
         for (int i = array.size() - 1; i >= 0; i--) {

@@ -127,6 +127,36 @@ class AnalysisResultHandlerTest {
     }
 
     @Test
+    void 목록_자리에_목록이_아닌_값이_오면_확인하지_않고_저장하지_않는다() {
+        AnalysisRun run = run();
+
+        tx.executeWithoutResult(s -> handler.saveResult(run.getJobId(), JSON.readValue("""
+                {"schemaVersion": 1,
+                 "review": {
+                   "claims": [
+                     {"id": "c1", "evidence": {"cite": "[doc:999]", "publishedDate": "2026-04-01"}},
+                     {"id": "c2", "evidence": [{"cite": "[SKT_2026Q1_is#r3c1]", "publishedDate": "2026-03-10"}]},
+                     {"id": "c3"},
+                     {"id": "c4", "evidence": null}
+                   ],
+                   "insights": {"id": "moves", "facts": [{"cite": "[doc:999]", "publishedDate": "2026-04-01"}]}
+                 }}
+                """, Map.class)));
+
+        AnalysisRun saved = runRepository.findById(run.getId()).orElseThrow();
+        assertThat(saved.getDroppedCiteCount()).isEqualTo(2);
+        JsonNode review = JSON.readTree(saved.getResult()).path("review");
+        assertThat(review.path("claims").get(0).path("evidence").isArray()).isTrue();
+        assertThat(review.path("claims").get(0).path("evidence").isEmpty()).isTrue();
+        assertThat(review.path("claims").get(1).path("evidence")).hasSize(1);
+        assertThat(review.path("claims").get(2).has("evidence")).isFalse();
+        assertThat(review.path("claims").get(3).path("evidence").isNull()).isTrue();
+        assertThat(review.path("insights").isArray()).isTrue();
+        assertThat(review.path("insights").isEmpty()).isTrue();
+        assertThat(saved.getResult()).doesNotContain("doc:999");
+    }
+
+    @Test
     void review가_없는_결과는_받은_그대로_저장한다() {
         AnalysisRun run = run();
 

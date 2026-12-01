@@ -520,6 +520,7 @@ backend                                   ai
 - 근거 ID(`cite`)가 다음 중 하나가 아니면 그 근거만 빼고 저장하고, 뺀 개수를 결과에 남긴다(C6): 캔버스 스냅샷에 있는 표 카드의 셀, 허용 문서의 `doc:{id}`, 스냅샷에 있는 대시보드 카드의 `dash:`. 확인 기준은 C10. 스냅샷은 분석을 시작할 때 저장한 것이다(`analysis.md` A13).
 - 근거의 `publishedDate`가 없거나 `asOfDate`보다 뒤면 그 근거도 빼고 개수를 남긴다(C9). 가정(`assumptions`)도 같다.
 - 확인 대상: `review.claims[].evidence[]`와 `review.insights[].facts[]`. 사실(`facts`)도 `cite`·`publishedDate`가 **필수**이고 없으면 뺀다(2026-12-01 에이전트 담당 확인, `analysis.md` A16). 여러 근거로 계산한 사실은 발행일이 가장 늦은 근거를 `cite`로 붙인다.
+- `claims`·`insights`·`evidence`·`facts` 자리에 목록이 아닌 값(객체·문자열 등)이 오면 안을 확인할 수 없으므로 빈 목록으로 바꾸고 뺀 개수에 1을 더한다. 확인하지 않은 근거를 저장하지 않으려는 것이다(job-shell은 `review`가 객체인지만 본다).
 - 뺀 개수는 `analysis_run.dropped_cite_count`에 둔다. ai가 뺀 수(`meta.droppedCites`)와 따로 센다. `meta`는 결과 JSONB에 그대로 둔다.
 - 숫자: `facts`의 숫자·변화율은 DuckDB와 근거 줄에서 **코드로 계산한 값**이어야 한다(루트 `AGENTS.md` 4장). research는 다시 계산하지 않고, 이 조건을 계약으로 둔다.
 - 결과는 고치지 않고 새로 쌓는다. 다시 분석하면 새 `analysis_run`이다.
