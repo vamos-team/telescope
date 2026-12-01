@@ -214,7 +214,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 ### 3.5 ⑤ 질문 (`questions.generate_questions`)
 
 - LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. 구현체와 SDK 버전은 등록(5장) 때 정한다.
-- 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label), `signals`(`llm_view`: 모델 정보·예상 수익률·확률·가중치·내부 텐서 경고를 모두 빼고 `stanceGuide`, `focusAngles`, `keyThemes`(잡음 정제), `focusMetrics`, `focusEvidence`, `scopeNote`로 변환한 애널리스트 관점 지침), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
+- 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label. 근거는 발행일 검사(3.8)를 통과한 것만), `signals`(`llm_view`: 모델 정보·예상 수익률·확률·가중치·내부 텐서 경고를 모두 빼고 `stanceGuide`, `focusAngles`, `keyThemes`(잡음 정제), `focusMetrics`, `focusEvidence`, `scopeNote`로 변환한 애널리스트 관점 지침), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
 - `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
 - 출력:
 
@@ -241,10 +241,11 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 ### 3.6 ⑥ 확인 (`pipeline.check_questions`)
 
 1. `citable`에 없는 cite를 뺀다. 근거를 모두 잃은 질문은 뺀다. `citable`은 모두 발행일이 기준 시점 이하인 근거다(3.8).
-2. `q`·`why`의 숫자를 인용한 근거 내용의 숫자와 견준다. 기간 표기(`2025년`, `2025Q4`, `4Q25`, `3분기`)는 검사하지 않는다.
-   - `why`에 근거에 없는 숫자가 있으면 `why`를 비운다.
+2. `topic`·`q`·`why`의 숫자를 인용한 근거 내용의 숫자와 견준다. 기간·날짜 표기(`2025년`, `2025Q4`, `4Q25`, `3분기`, `2026-03-18`)는 검사하지 않는다.
+   - 값이 같아야 하고, 글에 부호(`+`, `-`, `△`)나 단위(`십억원`, `조원`, `%`, `%p` 등)를 쓰면 근거의 부호·단위와도 같아야 한다. `590.7조원`은 근거 `590.7십억원`과 다르고, `-5.5%`는 근거 `+5.5%`와 다르다. 부호·단위 없이 쓴 값(`12.9% 감소`)은 값만 본다. 단위 환산은 하지 않으므로 프롬프트가 근거의 단위 그대로 쓰게 한다.
+   - `topic`·`why`에 근거에 없는 숫자가 있으면 그 칸을 비운다.
    - `q`에 있으면 질문을 뺀다(질문 문장 자체가 틀린 숫자를 전제하므로).
-3. 리포트(`check_report`): 절의 cite는 질문과 같은 규칙으로 거르고, 절 본문의 숫자는 그 절이 인용한 근거에 있어야 한다. 어기거나 근거를 모두 잃은 절은 뺀다. 제목·요지의 숫자는 인용 가능한 근거 어디에든 있어야 하고, 어기면 비운다. 뺀 곳은 `blankedTexts`(`report.summary`, `report.sections[i]` 등)에 남긴다.
+3. 리포트(`check_report`): 절의 cite는 질문과 같은 규칙으로 거르고, 절의 제목(`heading`)과 본문의 숫자는 그 절이 인용한 근거에 있어야 한다. 어기거나 근거를 모두 잃은 절은 뺀다. 제목·요지의 숫자는 인용 가능한 근거 어디에든 있어야 하고, 어기면 비운다. 뺀 곳은 `blankedTexts`(`report.summary`, `report.sections[i]` 등)에 남긴다.
 4. `높음`을 앞에 둔다. 남은 질문이 없으면 "근거가 확인된 질문을 만들지 못했습니다."로 실패한다.
 
 ### 3.7 결과

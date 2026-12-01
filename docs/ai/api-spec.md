@@ -98,7 +98,7 @@
 | `review.claims[]` | `{ id, text, from, source, cardId?, tags[], company?, verdict, need?, evidence[] }` | 주장과 판정. 근거를 모두 잃은 주장은 `부족` | [현재] 계약 |
 | `review.claims[].evidence[]` | `{ cite, label, source, publishedDate, fit, ok }` | 최대 4개. `label`·`source`·`publishedDate`는 코드가 근거 줄에서 붙인다 | [현재] 계약 |
 | `review.findings[]` | `{ cardId, level, text, ref? }` | 캔버스 지적. `level`: `bad` \| `warn` | [현재] 계약 |
-| `review.insights[]` | `{ id, title, facts[], ai }` | `facts[]`: `{ text, cite, publishedDate }` 모두 필수(2026-12-01, prediction.md 3.8). 숫자와 cite·발행일은 코드가 붙인다. 여러 값을 합친 계산은 같은 표면 비교 열 셀, 다른 공시를 섞으면 발행일이 가장 늦은 근거를 cite로 단다. `ai`는 해석 글(숫자 검사에 걸리면 빈 문자열) | [현재] 계약 |
+| `review.insights[]` | `{ id, title, facts[], ai }` | `facts[]`: `{ text, cite, publishedDate }` 모두 필수(2026-12-01, prediction.md 3.8). 숫자와 cite·발행일은 코드가 붙인다. 여러 값을 합친 계산은 같은 표면 비교 열 셀, 다른 공시를 섞으면 발행일이 가장 늦은 근거를 cite로 단다. `ai`는 해석 글(숫자 검사에 걸리면 빈 문자열) | [목표] 계약. agent 검토 파이프라인은 아직 없다. 프론트 로컬 목업(`services/frontend/src/local/ai.ts`)은 `publishedDate`를 붙이지 않고 비교·연간 인사이트의 `cite`도 빠진다. 이런 사실은 질문 단계에서 인용할 수 없다(prediction.md 3.8) |
 | `review.note` | string | 정리 글(Markdown, 근거 ID 포함) | [현재] 계약 |
 | `meta` | object | 2.6 | [제안] |
 
