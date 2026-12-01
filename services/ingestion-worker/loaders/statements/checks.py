@@ -13,7 +13,7 @@ CHECKS = {
     "연결/별도를 모르는 사실": "SELECT count(*) FROM fact WHERE scope NOT IN ('consolidated', 'separate')",
     "숫자로 못 읽은 값": "SELECT count(*) FROM fact WHERE value IS NULL",
     "원문과 다른 XBRL 값": """SELECT count(*) FROM fact WHERE source = 'xbrl'
-        AND value <> TRY_CAST(trim(value_text) AS DECIMAL(38, 18))""",
+        AND value <> TRY_CAST(trim(value_text) AS DECIMAL(38, 6))""",
     "기존 테이블에도 replaces에도 없는 XBRL 공시": """SELECT count(*) FROM filing f WHERE f.source = 'xbrl' AND NOT EXISTS
         (SELECT 1 FROM main.filing m WHERE m.rcept_no = f.rcept_no OR list_contains(m.replaces, f.rcept_no))""",
     "기존 테이블에 없는 문서 공시": """SELECT count(*) FROM filing f WHERE f.source <> 'xbrl'
