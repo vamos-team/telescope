@@ -1,7 +1,9 @@
 package com.telescope.research.job.controller;
 
+import com.telescope.common.auth.CurrentUserProvider;
 import com.telescope.common.response.ApiResponse;
 import com.telescope.research.job.dto.JobResponse;
+import com.telescope.research.job.service.JobAccessService;
 import com.telescope.research.job.service.JobService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,15 +17,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class JobController {
 
     private final JobService jobService;
+    private final JobAccessService jobAccess;
+    private final CurrentUserProvider currentUser;
 
     /**
-     * MVP: 로그인한 사용자라면 누구나 어떤 작업이든 조회할 수 있다. Job에 소유자 정보가 없어서
-     * 본인 작업만 보게 제한하지 못한다. 대상 도메인 기준으로 좁힐지는 #151에서 정한다.
-     * 이 경로는 로그인이 필요하다. 보안 설정의 공개 경로(로그인·회원가입·헬스 체크·WebSocket 연결)가 아니어서
-     * 토큰이 없거나 틀리면 {@code 401}이다(#34).
+     * 작업 상태를 조회한다. 작업의 대상 기준으로 볼 수 있는 사람만 본다(#151): 업로드·분석·질문 생성은 그 캔버스를 볼 수 있는
+     * 사람, 재무 데이터 적재는 관리자. 권한을 먼저 확인한 뒤 조회하므로, 권한 없는 조회는 ai를 부르거나 시작 요청을
+     * 다시 보내지 않는다. 로그인이 필요하다(토큰이 없거나 틀리면 {@code 401}, #34).
      */
     @GetMapping("/{id}")
     public ApiResponse<JobResponse> getJob(@PathVariable Long id) {
+        jobAccess.requireView(id, currentUser.currentUserId(), currentUser.isAdmin());
         return ApiResponse.success(jobService.getJob(id));
     }
 }
