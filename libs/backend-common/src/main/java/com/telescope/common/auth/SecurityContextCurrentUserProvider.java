@@ -19,4 +19,12 @@ public class SecurityContextCurrentUserProvider implements CurrentUserProvider {
         }
         throw new BusinessException(ErrorCode.UNAUTHENTICATED);
     }
+
+    /** 토큰의 역할이 {@code ADMIN}인지. 인증 정보가 없으면 관리자가 아니다. */
+    @Override
+    public boolean isAdmin() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.getPrincipal() instanceof AuthenticatedUser user
+                && "ADMIN".equals(user.role());
+    }
 }
