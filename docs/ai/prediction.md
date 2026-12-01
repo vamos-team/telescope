@@ -8,6 +8,49 @@
 
 예측모델은 질문 문장을 만들지 않는다. 모델이 내는 것은 "애널리스트가 무엇을 다룰지"에 대한 **신호**다. 이 신호를 사람이 읽는 **신호 보고서**로 바꾸고, 그 아래에 LLM이 **질문**을 붙인다.
 
+```mermaid
+flowchart TB
+  classDef code fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef model fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef llm fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef ext fill:#f3f4f6,stroke:#6b7280,color:#111827
+  classDef out fill:#dcfce7,stroke:#16a34a,color:#14532d
+
+  subgraph IN["입력"]
+    direction LR
+    REQ["요청<br/>asOfDate · 허용 문서 · 고른 주장"]:::ext
+    RT["retrieval<br/>재무 수치 · 문서 조각"]:::ext
+    CFG["설정<br/>대상 회사 · 가정 태그"]:::ext
+  end
+
+  S1["① 입력 조립<br/>기준 시점 이후 제외 · 폴백 없음"]:::code
+  subgraph M["② 예측모델 (PREDICTION_BACKEND)"]
+    direction LR
+    D7["d7 (기본)<br/>Kanana 2.1B + LoRA"]:::model
+    HT["htca<br/>Jupeter-v0, v1.1 예정"]:::model
+  end
+  S3["③ 가정<br/>최근 분기 공시값(십억원)"]:::code
+  S4["④ 신호 보고서<br/>chunk_id → cite"]:::code
+  S5["⑤ 질문<br/>topic · q · why · level · cite"]:::llm
+  S6["⑥ 확인<br/>cite · 숫자 검사"]:::code
+  RES["result<br/>questions · assumptions · meta.signals"]:::out
+
+  IN --> S1
+  S1 -->|PredictionInput| M
+  M -->|PredictionOutput| S4
+  S1 -->|재무 수치| S3
+  S4 --> S5
+  S3 --> S5
+  S5 --> S6 --> RES
+```
+
+| 색 | 맡는 것 |
+|---|---|
+| 파랑 | 코드 |
+| 노랑 | 예측모델 |
+| 보라 | LLM |
+| 초록 | 결과 |
+
 ```
 JobContext(asOfDate, 허용 문서) + payload(review: 고른 주장, dataVersion, allowedDocuments)
   │
