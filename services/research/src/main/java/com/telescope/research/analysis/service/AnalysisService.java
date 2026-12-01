@@ -125,10 +125,14 @@ public class AnalysisService {
      * @throws BusinessException 분석이나 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}
      */
     public AnalysisResponse get(Long userId, Long analysisId) {
-        AnalysisRun run = runRepository.findById(analysisId).orElseThrow(() ->
+        AnalysisRun found = runRepository.findById(analysisId).orElseThrow(() ->
                 new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "분석을 찾을 수 없습니다: " + analysisId));
-        canvasClient.requireView(run.getCanvasId(), userId);
-        JobResponse job = jobService.peek(List.of(run.getJobId())).get(run.getJobId());
+        // 권한 확인은 외부 호출이라 트랜잭션 밖에서 한다
+        canvasClient.requireView(found.getCanvasId(), userId);
+        JobResponse job = jobService.peek(List.of(found.getJobId())).get(found.getJobId());
+        // 작업 상태를 읽은 뒤 실행을 다시 읽는다. 결과 저장과 완료는 한 트랜잭션으로 커밋되므로(JobService),
+        // 상태가 SUCCEEDED면 결과도 보인다. 처음 읽은 실행을 쓰면 그 사이 완료된 경우 SUCCEEDED인데 결과가 빈다
+        AnalysisRun run = runRepository.findById(analysisId).orElse(found);
         JsonNode result = AnalysisJson.read(run.getResult());
         JsonNode meta = result.path("meta");
 
