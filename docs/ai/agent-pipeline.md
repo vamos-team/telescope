@@ -6,6 +6,8 @@
 > `docs/backend/ai-contract.md` 2.14(호출 계약)와 `docs/backend/analysis.md`(research 결정 A1~A12)를 따르고,
 > 다른 점은 5장에 모은다.
 >
+> 질문(`PREDICTION`) 단계의 자세한 설계와 예측모델(D7·Jupeter) 백엔드는 [prediction.md](prediction.md)(#273)에 있다. 이 문서와 다르면 그 문서가 맞다.
+>
 > 지켜야 할 원칙(루트 `AGENTS.md` 4장): 기준 시점 이전 자료만 쓴다. 필터 결과가 비어도 전체로 되돌아가지 않는다.
 > 숫자는 코드로 계산하고 LLM이 새 숫자를 만들지 않는다.
 
@@ -28,7 +30,7 @@ flowchart LR
   RS["research<br/>요청 만들기 · 결과 저장"]:::todo
   JS["job-shell<br/>작업 접수 · JobContext"]:::done
   AG["agent<br/>ANALYSIS · PREDICTION"]:::todo
-  JP["Jupeter-v0"]:::done
+  JP["예측모델<br/>D7 · Jupeter(htca)"]:::done
   LLM["LLM API"]:::ext
   RT["retrieval<br/>읽기 전용 조회"]:::part
   ST[("DuckDB · Chroma<br/>파일 저장소")]:::part
@@ -88,7 +90,7 @@ flowchart TB
     A1["① 펼치기<br/>카드 → 근거 줄 · 메모 · 연결<br/>건너뛴 카드 기록"] --> A2["② 계산<br/>단위 변환 · 변화율 · moves<br/>연결/별도 섞임 · 수정값 · 연결 없음"] --> A3["③ LLM 1차<br/>메모 분류 · 주장 · 태그 · 회사"] --> A4["④ 근거 찾기<br/>주장 문장 → 문서 조각"] --> A5["⑤ LLM 2차<br/>cite 고르기 · fit · 판정<br/>insights.ai · overall · note"] --> A6["⑥ 확인<br/>없는 cite 제거 · 발행일 부착<br/>근거 잃은 주장 → 부족<br/>글 속 숫자 검사"]
   end
   subgraph PR["PREDICTION 질문"]
-    P1["① 입력 조립<br/>fin_grid 12분기 · 조각 · lever<br/>chunkMap"] --> P2["② Jupeter-v0 추론<br/>surprise · 방향 · 근거 유형"] --> P3["③ 가정<br/>대상 회사 공시 원본값"] --> P4["④ 신호 요약 + LLM<br/>topic · q · why · level · cite"] --> P5["⑤ 확인<br/>chunk_id → 근거 ID · 없는 cite 제거<br/>meta.signals"]
+    P1["① 입력 조립<br/>fin_grid 12분기 · 조각 · lever<br/>chunkMap"] --> P2["② 예측모델 추론(D7 | htca)<br/>surprise · 방향 · 근거 유형 · 의제"] --> P3["③ 가정<br/>대상 회사 공시 원본값"] --> P4["④ 신호 보고서 + LLM<br/>topic · q · why · level · cite"] --> P5["⑤ 확인<br/>chunk_id → 근거 ID · 없는 cite 제거<br/>meta.signals"]
   end
   RT1["retrieval 표 원본"]:::part
   RT2["retrieval 문서 검색"]:::part
@@ -102,8 +104,9 @@ flowchart TB
   P1 --> RT2
   CFG --> P1
   CFG --> P3
-  class A1,A2,A3,A4,A5,A6,P1,P3,P4,P5 todo
-  class P2 done
+  class A1,A2,A3,A4,A5,A6 todo
+  class P1 part
+  class P2,P3,P4,P5 done
 ```
 
 #### retrieval (`services/retrieval`)
@@ -190,7 +193,7 @@ JobContext(asOfDate, 허용 문서 ID) + payload(review(고른 주장, A10), dat
   │   price_history·prev_report ← 공급원 없음(지금은 생략, 경고)
   │   조각마다 chunk_id ↔ 근거 ID(doc:·표 셀) 대응표를 함께 만든다(A1)
   ▼
-② Jupeter-v0 추론 ······ 모델
+② 예측모델 추론 ········ 모델 (D7 | htca, prediction.md 2장)
   │   surprise, 목표가 방향, 투자의견, evidence_types 확률, 칸·조각 가중치 (중간 신호, 결과에 그대로 내지 않음)
   ▼
 ③ 가정(assumptions) ···· 코드
@@ -304,7 +307,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | 단계 | 입력 | 출력 | 맡는 것 |
 |---|---|---|---|
 | ① 입력 조립 | `review`(고른 주장), `dataVersion`, `allowedDocuments`, `JobContext`, 대상 회사(설정, 2.6 G5) | `PredictionInput`(Jupeter 스키마 1.0), `chunkMap: {chunk_id → cite, publishedDate}`, `lines: EvidenceLine[]` | 코드 + retrieval (4장) |
-| ② 추론 | `PredictionInput` | `PredictionOutput`(README 4장) | Jupeter |
+| ② 추론 | `PredictionInput` | `PredictionOutput`(README 4장) | 예측모델(D7 또는 htca, prediction.md 2장) |
 | ③ 가정 | `lines`(대상 회사·기준 분기·공시·원본값), 가정 대상 계정(2.6 G6) | `assumptions[]` | 코드 |
 | ④ 질문 문장 | 고른 주장, 신호 요약(아래), `assumptions` | `questions[]` 초안 | LLM |
 | ⑤ 확인 | ④ 출력, `lines`, `chunkMap` | `questions`, `assumptions`, `meta` | 코드 |
@@ -373,7 +376,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
     "blankedTexts": ["insights.moves.ai"],
     "dataVersionId": 3,
     "warnings": ["재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."],
-    "signals": { "model": { "name": "skala3-telescope/Jupeter-v0", "revision": "735a…" }, "surprise": "BEAT", "direction": "KEEP" }
+    "signals": { "…": "신호 보고서 전체(prediction.md 3.4)" }
   }
 }
 ```
@@ -390,9 +393,9 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | # | 항목 | 내용 | 후보 |
 |---|---|---|---|
 | G5 | **대상 회사** — 결정: 설정으로 고정 (2026-11-30). 기본값 SKT(4.1) | Jupeter는 종목 하나(`stock_code`)를 받고, 가정도 "대상 회사"의 값이다. 캔버스와 요청에는 대상 회사가 없다 | agent 설정에 대상 회사 하나(종목 코드, 종목 이름, DART 고유번호, 업종 코드)를 둔다. 값은 코드에 쓰지 않는다(기획서 3.3 원칙 7, F-12). 요청 칸을 늘리지 않아 계약은 바뀌지 않는다. 버린 안: 캔버스를 만들 때 입력(canvas·화면 변경이 필요), 주장의 회사로 추론(주장마다 회사가 달라 결과가 흔들린다) |
-| G6 | **가정 대상 계정** | 어떤 계정을 가정으로 남길지. 데모는 `analysis.json` `deliverables[].assume` 합집합 | 설정으로 둔다(F-12). 위치는 ai 설정 또는 요청 칸 |
+| G6 | **가정 대상 계정** | 어떤 계정을 가정으로 남길지. 데모는 `analysis.json` `deliverables[].assume` 합집합 | 설정으로 둔다(F-12). 위치는 ai 설정 또는 요청 칸. **구현(#273)**: 기본 `rev`·`opi`·`da`(합집합 중 재무 격자 16계정에 있는 것), prediction.md 3.3 |
 | G7 | **질문 기준 입력** | 기획서 3.2는 질문하기 입력에 "질문 기준 설정"을 두었지만 `PREDICTION` 요청에 `userInput`이 없다 | 요청에 `userInput` 추가(backend) 또는 검토의 `userInput`을 그대로 씀 |
-| G8 | **Jupeter 실패** | 모델을 받지 못하거나 추론이 실패할 때 | (a) 작업 실패 (b) 신호 없이 질문 생성하고 `meta.warnings`에 남김. 제안은 (a): 신호 없는 질문이 같은 결과처럼 저장되는 것을 막는다 |
+| G8 | **Jupeter 실패** | 모델을 받지 못하거나 추론이 실패할 때 | (a) 작업 실패 (b) 신호 없이 질문 생성하고 `meta.warnings`에 남김. 제안은 (a): 신호 없는 질문이 같은 결과처럼 저장되는 것을 막는다. **구현(#273)**: (a) |
 
 ## 3. 캔버스 컨텍스트 전달 형태
 

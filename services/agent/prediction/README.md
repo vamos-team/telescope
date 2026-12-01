@@ -1,8 +1,9 @@
 # 예측모델 입출력 명세 (스키마 1.0)
 
-예측모델 Jupeter-v0에 넣는 입력과 받는 출력의 모양이다. 기준은 [schema.py](schema.py)이고, 이 문서와 코드가 다르면 코드가 맞다.
+예측모델에 넣는 입력과 받는 출력의 모양이다. 같은 명세를 쓰는 백엔드가 둘이다: **D7**(`d7.py`, 기본)과 **htca**(`predictor.py`, 지금 Jupeter-v0). 고르는 법과 질문 파이프라인은 [docs/ai/prediction.md](../../../docs/ai/prediction.md). 기준은 [schema.py](schema.py)이고, 이 문서와 코드가 다르면 코드가 맞다.
 
-- 모델: `skala3-telescope/Jupeter-v0` (revision `735a9342751ff64ee4cd30da5bfeeed75fc143f1`)
+- htca 모델: `skala3-telescope/Jupeter-v0` (revision `735a9342751ff64ee4cd30da5bfeeed75fc143f1`)
+- D7 모델: `skala3-telescope/jupeter-kv-injection` `d7/` (revision `8fd5abc29a6626044e18c691146319a2b9a48dcd`)
 - 문장 임베더: `skala3-telescope/kf_deberta_ft-finale` (revision `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa`)
 
 ## 1. 범위
@@ -18,7 +19,7 @@ output = predictor.predict(payload)   # dict 또는 PredictionInput → Predicti
 
 이 출력은 계약 2.14의 예측 결과(`questions`, `assumptions`)가 아니다. 질문 생성 단계가 쓰는 중간 신호다.
 
-아직 없는 것: 캔버스 카드에서 이 입력을 조립하는 코드, job-shell 연결, 질문 생성.
+입력 조립·신호 보고서·질문 생성은 `pipeline.py`에 있다(docs/ai/prediction.md). 아직 없는 것: retrieval 공급원과 job-shell 등록.
 
 ## 2. 입력 (`PredictionInput`)
 
@@ -135,7 +136,7 @@ output = predictor.predict(payload)   # dict 또는 PredictionInput → Predicti
 
 ## 4. 출력 (`PredictionOutput`)
 
-값이 `null`인 칸은 Jupeter-v0에 그 출력을 내는 헤드가 없다는 뜻이다. 0이나 "모름"이 아니다.
+값이 `null`인 칸은 그 모델에 그 출력을 내는 헤드가 없다는 뜻이다. 0이나 "모름"이 아니다. 아래 표의 v0 열은 htca(Jupeter-v0) 기준이다. D7은 `analysis_type`만 `null`이고 나머지를 모두 채운다(prediction.md 2.2).
 
 ### 4.1 `tuple_prediction`
 
@@ -294,14 +295,15 @@ sample 97703(SK텔레콤, 기준일 2026-11-05)을 실제로 돌린 결과다. �
 | `PREDICTION_EMBED_MODEL` | `skala3-telescope/kf_deberta_ft-finale` |
 | `PREDICTION_EMBED_REVISION` | 코드에 고정된 커밋 해시 |
 
-모델을 바꿀 때는 저장소와 revision을 함께 바꾼다. 출력의 `model`에 실제로 쓴 값이 실린다.
+모델을 바꿀 때는 저장소와 revision을 함께 바꾼다. 출력의 `model`에 실제로 쓴 값이 실린다. 백엔드 선택(`PREDICTION_BACKEND`)과 D7 설정은 prediction.md 6장.
 
 ## 7. 알려진 한계
 
 - **주가와 직전 리포트가 없으면 예측이 크게 달라진다.** 위 샘플에서 `price_history`와 `prev_report`를 빼고 `lever.mode`를 `AUTO`로 두면 KEEP 0.91 → 0.68, 비매수 확률 0.00 → 0.43이 된다.
 - **기준 시점이 분기 말일이면 그 분기 잠정실적을 넣을 수 없다.** 학습 데이터의 54%는 잠정실적 직후 리포트(`EARN_REVIEW`)다.
 - **문맥의 기여가 작다.** 학습 때 공개한 지표에서 IR이나 뉴스를 빼도 목표가 방향 정확도가 0.727로 거의 같았다.
-- **정확도**: holdout 1,538건에서 목표가 방향 0.735(항상 같은 답을 낼 때 0.452), 서프라이즈 0.563(같은 기준 0.442).
+- **D7**: 연구용 체크포인트다. 예상 수익률은 상수 예측보다 오차가 크고 목표가 방향 F1이 0.43이다(모델 카드). 의제 키워드는 문장 조각에서 후보를 뽑으므로 조각이 없으면 `null`이다.
+- **정확도(v0)**: holdout 1,538건에서 목표가 방향 0.735(항상 같은 답을 낼 때 0.452), 서프라이즈 0.563(같은 기준 0.442).
 
 ## 8. 버전
 
