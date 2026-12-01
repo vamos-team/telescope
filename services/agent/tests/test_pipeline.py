@@ -243,6 +243,35 @@ def test_check_questions_drops_unknown_cites_and_numbers():
     assert checks == {"droppedCites": 2, "blankedTexts": ["questions[1].why", "questions[2].q"], "droppedQuestions": 2}
 
 
+def test_number_check_keeps_sign_and_unit():
+    citable = {CLAIM_CITE: "SKT 감가상각비 590.7십억원 (+5.5%), 영업이익 -12.9%"}
+    ok = ["감가상각비 590.7십억원", "5.5% 늘었다", "+5.5%", "12.9% 줄었다", "-12.9%", "2026-03-18 공시"]
+    bad = ["감가상각비 590.7조원", "-5.5%", "+12.9%", "5.5%p"]
+    qs = [Question(**_question(why=w)) for w in ok + bad]
+    kept, checks = P.check_questions(qs, citable)
+    assert [k["why"] for k in kept] == ok + [""] * len(bad)
+
+
+def test_topic_and_heading_numbers_are_checked():
+    kept, checks = P.check_questions([Question(**_question(topic="영업이익 999조원"))], {CLAIM_CITE: "감가상각비 590.7십억원"})
+    assert kept[0]["topic"] == "" and checks["blankedTexts"] == ["questions[0].topic"]
+    report = P.Report(**_report(sections=[{"heading": "영업이익 999조원", "body": "감가상각비 부담", "cite": [CLAIM_CITE]}]))
+    checked, blanked, _ = P.check_report(report, {CLAIM_CITE: "감가상각비 590.7십억원"})
+    assert checked["sections"] == [] and blanked == ["report.sections[0]"]
+
+
+def test_llm_sees_only_evidence_before_as_of():
+    llm = FakeLLM(_draft(_question()))
+    _run(llm)
+    sent = json.loads(llm.calls[0][1]["content"])
+    assert {e["cite"] for c in sent["claims"] for e in c["evidence"]} == {CLAIM_CITE, "[doc:41]"}
+
+
+def test_non_finite_fin_value_is_rejected():
+    with pytest.raises(ValueError):
+        FinRow(account="revenue", period="2025Q4", value=float("nan"), cite="[x]", published_date=date(2026, 3, 18))
+
+
 def test_all_questions_dropped_fails():
     with pytest.raises(PipelineError, match="근거가 확인된 질문"):
         _run(FakeLLM(_draft(_question(cite=["[made-up]"]))))

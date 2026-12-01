@@ -34,7 +34,7 @@ class FinRow(BaseModel):
 
     account: str
     period: str = Field(pattern=r"^\d{4}Q[1-4]$")
-    value: float
+    value: float = Field(allow_inf_nan=False)
     cite: str
     published_date: date
 
@@ -248,14 +248,31 @@ def build_assumptions(
 
 # ---------- ⑥ 확인
 
-# 기간 표기(2025년, 2025Q4, 4Q25, 3분기)는 숫자 검사에서 뺀다
-_PERIOD_RE = re.compile(r"\d{4}\s*년|\d{4}Q[1-4]|[1-4]Q\d{2}|[1-4]\s*분기|\d{2}\s*년")
-_NUM_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+# 기간·날짜 표기(2025년, 2025Q4, 4Q25, 3분기, 2026-03-18)는 숫자 검사에서 뺀다
+_PERIOD_RE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{4}\s*년|\d{4}Q[1-4]|[1-4]Q\d{2}|[1-4]\s*분기|\d{2}\s*년")
+# 부호·값·단위. 긴 단위를 먼저 둔다(십억원이 억원·원보다 앞)
+_NUM_RE = re.compile(r"([+\-−△])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(십억원|백만원|천원|만원|억원|조원|%p|%|bp|배|원|조|억)?")
+_NEG = {"-", "−", "△"}
+
+Num = tuple[str | None, float, str | None]  # (부호, 값, 단위). 부호·단위가 글에 없으면 None
 
 
-def numbers(text: str) -> set[float]:
-    # ponytail: 정규식 비교라 단위(억·십억)가 다른 같은 값은 못 맞춘다. 근거 줄 값을 단위별로 펼쳐 비교하면 넓힐 수 있다
-    return {float(m.replace(",", "")) for m in _NUM_RE.findall(_PERIOD_RE.sub(" ", text))}
+def numbers(text: str) -> set[Num]:
+    out: set[Num] = set()
+    for sign, value, unit in _NUM_RE.findall(_PERIOD_RE.sub(" ", text)):
+        out.add(("-" if sign in _NEG else "+" if sign == "+" else None, float(value.replace(",", "")), unit or None))
+    return out
+
+
+def unsupported(text: str, allowed: set[Num]) -> bool:
+    """근거에 없는 숫자가 있는지. 값이 같아야 하고, 글에 부호·단위를 쓰면 근거의 부호·단위와도 같아야 한다.
+
+    ponytail: 단위 환산은 하지 않는다(590.7십억원 ≠ 5,907억원). 근거와 같은 단위로 쓰게 프롬프트가 지시한다.
+    """
+    return any(
+        not any(v == av and (s is None or s == (as_ or "+")) and (u is None or u == au) for as_, av, au in allowed)
+        for s, v, u in numbers(text)
+    )
 
 
 def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -268,15 +285,18 @@ def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple
             dropped_questions += 1
             continue
         allowed = set().union(*(numbers(citable[c]) for c in cites))
-        if numbers(q.q) - allowed:
+        if unsupported(q.q, allowed):
             blanked.append(f"questions[{i}].q")
             dropped_questions += 1
             continue
-        why = q.why
-        if numbers(why) - allowed:
+        topic, why = q.topic, q.why
+        if unsupported(topic, allowed):
+            blanked.append(f"questions[{i}].topic")
+            topic = ""
+        if unsupported(why, allowed):
             blanked.append(f"questions[{i}].why")
             why = ""
-        kept.append({"topic": q.topic, "tags": q.tags, "q": q.q, "why": why, "level": q.level, "cite": cites})
+        kept.append({"topic": topic, "tags": q.tags, "q": q.q, "why": why, "level": q.level, "cite": cites})
     kept.sort(key=lambda q: q["level"] != "높음")
     return kept, {"droppedCites": dropped_cites, "blankedTexts": blanked, "droppedQuestions": dropped_questions}
 
@@ -290,17 +310,18 @@ def check_report(report: Report, citable: dict[str, str]) -> tuple[dict[str, Any
     dropped_cites = 0
     every = set().union(*(numbers(t) for t in citable.values()))
     title, summary = report.title, report.summary
-    if numbers(title) - every:
+    if unsupported(title, every):
         blanked.append("report.title")
         title = ""
-    if numbers(summary) - every:
+    if unsupported(summary, every):
         blanked.append("report.summary")
         summary = ""
     sections = []
     for i, sec in enumerate(report.sections):
         cites = [c for c in dict.fromkeys(sec.cite) if c in citable]
         dropped_cites += len(sec.cite) - len(cites)
-        if not cites or numbers(sec.body) - set().union(*(numbers(citable[c]) for c in cites)):
+        allowed = set().union(*(numbers(citable[c]) for c in cites)) if cites else set()
+        if not cites or unsupported(sec.heading, allowed) or unsupported(sec.body, allowed):
             blanked.append(f"report.sections[{i}]")
             continue
         sections.append({"heading": sec.heading, "body": sec.body, "cite": cites})
@@ -358,7 +379,9 @@ def run_prediction(
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
-                    "evidence": [{"cite": e.get("cite"), "label": e.get("label")} for e in c.get("evidence", [])]}
+                    # 기준 시점 검사(review_cites)를 통과한 근거만 보인다. 미래 자료의 내용이 글에 섞이지 않게
+                    "evidence": [{"cite": e.get("cite"), "label": e.get("label")} for e in c.get("evidence", [])
+                                 if e.get("cite") in reviewed]}
                    for c in claims],
         "signals": llm_view(signals),
         "assumptions": [{k: x[k] for k in ("tag", "name", "value", "period", "cite")} for x in assumptions],

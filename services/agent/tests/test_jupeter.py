@@ -14,7 +14,8 @@ pytestmark = pytest.mark.skipif(os.environ.get("PREDICTION_JUPETER_TEST") != "1"
 def backend():
     from prediction.jupeter import JupeterBackend
 
-    return JupeterBackend.load()
+    # 환경변수와 상관없이 고정 기본 모델을 검사한다
+    return JupeterBackend.load(repo=DEFAULT_MODEL_REPO, revision=DEFAULT_MODEL_REVISION)
 
 
 def test_jupeter_fills_every_head(backend, sample_input):

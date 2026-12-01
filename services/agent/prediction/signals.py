@@ -74,7 +74,7 @@ def build_report(
     def label_prob(lp: Any) -> dict[str, Any] | None:
         if lp is None or lp.label is None:
             return None
-        return {"label": lp.label, "prob": round(lp.probs[lp.label], 3) if lp.probs else None}
+        return {"label": lp.label, "prob": round(p, 3) if (p := (lp.probs or {}).get(lp.label)) is not None else None}
 
     return {
         "model": {"backend": backend, "name": out.model.name, "revision": out.model.revision},
