@@ -83,7 +83,7 @@ class AnalysisResultHandlerTest {
     }
 
     @Test
-    void 범위_밖이거나_기준_시점_뒤인_근거만_빼고_나머지는_그대로_저장한다() {
+    void 범위_밖이거나_기준_시점_뒤이거나_근거가_없는_것만_빼고_나머지는_그대로_저장한다() {
         AnalysisRun run = run();
 
         tx.executeWithoutResult(s -> handler.saveResult(run.getJobId(), JSON.readValue("""
@@ -111,7 +111,7 @@ class AnalysisResultHandlerTest {
                 """.formatted(allowedVersion, otherVersion), Map.class)));
 
         AnalysisRun saved = runRepository.findById(run.getId()).orElseThrow();
-        assertThat(saved.getDroppedCiteCount()).isEqualTo(6);
+        assertThat(saved.getDroppedCiteCount()).isEqualTo(7);
         JsonNode result = JSON.readTree(saved.getResult());
         assertThat(result.path("review").path("claims").get(0).path("evidence"))
                 .extracting(e -> e.path("cite").asString())
@@ -119,7 +119,7 @@ class AnalysisResultHandlerTest {
         assertThat(result.path("review").path("claims").get(0).path("verdict").asString()).isEqualTo("충분");
         assertThat(result.path("review").path("insights").get(0).path("facts"))
                 .extracting(f -> f.path("text").asString())
-                .containsExactly("근거 있는 사실", "근거 없는 사실");
+                .containsExactly("근거 있는 사실");
         assertThat(result.path("review").path("note").asString()).isEqualTo("정리 글 [doc:999]");
         assertThat(result.path("meta").path("droppedCites").asInt()).isEqualTo(2);
         assertThat(result.path("meta").path("skippedCards").get(0).path("cardId").asString()).isEqualTo("d1");

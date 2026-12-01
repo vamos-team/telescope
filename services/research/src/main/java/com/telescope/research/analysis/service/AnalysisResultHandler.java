@@ -27,8 +27,9 @@ import java.util.function.Predicate;
  *   <li>범위(C6·C10): 시작할 때 저장한 캔버스 상태와 허용 문서로 판단한다({@link EvidenceScope})</li>
  *   <li>기준 시점(C9): {@code publishedDate}가 있고 기준 시점 이하여야 한다</li>
  * </ul>
- * {@code cite}가 없는 사실은 확인할 근거가 없어 그대로 둔다(ai 확인 대기, analysis.md A16). 판정({@code verdict})과
- * 정리 글({@code note}), {@code meta} 등 나머지는 고치지 않는다.
+ * 사실도 근거와 같이 {@code cite}와 {@code publishedDate}가 있어야 한다. agent가 사실을 코드로 계산하며 근거 줄의
+ * {@code cite}·발행일을 늘 붙이므로(여러 공시를 섞으면 발행일이 가장 늦은 근거), 없으면 계약 밖 결과로 보고 뺀다
+ * (analysis.md A16). 판정({@code verdict})과 정리 글({@code note}), {@code meta} 등 나머지는 고치지 않는다.
  *
  * <p>{@code JobService}가 작업 행을 잠근 트랜잭션 안에서 부른다. DB 저장만 하고, 실패하면 예외를 던져
  * 완료 확정까지 함께 되돌린다(다음 조회에서 재시도).
@@ -68,10 +69,8 @@ public class AnalysisResultHandler implements JobResultHandler {
             for (JsonNode claim : review.path("claims")) {
                 dropped += removeIf(claim.get("evidence"), keep.negate());
             }
-            // cite가 없는 사실은 그대로 둔다
-            Predicate<JsonNode> dropFact = f -> f.hasNonNull("cite") && !keep.test(f);
             for (JsonNode insight : review.path("insights")) {
-                dropped += removeIf(insight.get("facts"), dropFact);
+                dropped += removeIf(insight.get("facts"), keep.negate());
             }
         } else {
             log.warn("분석 결과에 review가 없어 근거 확인 없이 저장한다: jobId={}", jobId);
