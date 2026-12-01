@@ -293,7 +293,9 @@ export function predictionErrorMessage(err: unknown): string {
   }
   if (err instanceof SyncError) {
     if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
-    if (err.code === "K002" || err.status === 403) return "편집 권한이 있어야 분석·질문을 생성할 수 있습니다.";
+    if (err.code === "K002") return "편집 권한이 있어야 분석·질문을 생성할 수 있습니다.";
+    if (err.code === "K001") return "이 캔버스를 볼 권한이 없습니다.";
+    if (err.status === 403) return "작업 상태를 확인할 권한이 없습니다.";  // A004 등: 작업 폴링(#279)
     if (err.status === 409) return err.message || "근거가 충분한 주장이 없어 질문을 만들 수 없습니다.";
     return err.message || "요청을 처리하지 못했습니다.";
   }

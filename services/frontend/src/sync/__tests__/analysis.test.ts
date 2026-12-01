@@ -49,6 +49,8 @@ it("분석 시작 · 목록 · 단건 · 질문 생성 API가 PR #276(/api/v1/an
 it("분석·질문 오류 상태별 사용자 문구를 반환한다", () => {
   expect(predictionErrorMessage(new SyncError(0, null, null, "network"))).toBe("서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
   expect(predictionErrorMessage(new SyncError(403, "K002", null, "forbidden"))).toBe("편집 권한이 있어야 분석·질문을 생성할 수 있습니다.");
+  expect(predictionErrorMessage(new SyncError(403, "K001", null, "forbidden"))).toBe("이 캔버스를 볼 권한이 없습니다.");
+  expect(predictionErrorMessage(new SyncError(403, "A004", null, "forbidden"))).toBe("작업 상태를 확인할 권한이 없습니다.");
   expect(predictionErrorMessage(new SyncError(409, null, null, "근거가 충분한 주장이 없습니다"))).toBe("근거가 충분한 주장이 없습니다");
   expect(predictionErrorMessage(new DOMException("aborted", "AbortError"))).toContain("시간이 초과");
 });
