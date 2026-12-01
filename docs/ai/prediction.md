@@ -232,13 +232,22 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 ### 3.5 ⑤ 질문 (`questions.generate_questions`)
 
 - LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. 구현체와 SDK 버전은 등록(5장) 때 정한다.
-- 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label), `signals`(보고서에서 `model`·`expectedReturnPct`를 뺀 것), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
+- 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label), `signals`(`llm_view`: 모델 정보·예상 수익률·확률·가중치·내부 텐서 경고를 모두 빼고 `stanceGuide`, `focusAngles`, `keyThemes`(잡음 정제), `focusMetrics`, `focusEvidence`, `scopeNote`로 변환한 애널리스트 관점 지침), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
 - `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
 - 출력:
 
 ```json
-{ "questions": [ { "topic": "AI DC 수익성", "tags": ["da"], "q": "…", "why": "…", "level": "높음", "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ] }
+{ "report": { "title": "AI 데이터센터 성장에도 비용 부담 지속…매수 의견·목표가 유지",
+              "summary": "2026년 1분기 매출액은 2,905.6십억원, 영업이익은 347.6십억원으로 실적은 시장 기대에 부합한 것으로 판단한다. 투자의견은 매수로 제시하고 목표가는 유지한다. … 주가·직전 리포트 등 일부 자료 없이 공시·IR 기준으로 작성했다.",
+              "sections": [ { "heading": "매출 성장에도 영업이익 감소", "body": "…", "cite": ["[SKT_2026Q1:1:1#r10c1]", "[doc:news-skt-opi]"] } ] },
+  "questions": [ { "topic": "AI DC 수익성", "tags": ["da"], "q": "…", "why": "…", "level": "높음", "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ] }
 ```
+
+- `report`는 **애널리스트 리포트**다: 제목, 투자 요지(3~4문장), 쟁점별 절(2~4개, 절마다 근거 cite). 기획서는 예측모델 신호를 "화면에 그대로 내지 않음"으로 정했으므로 신호를 나열하지 않고, 리포트의 관점으로 녹인다(2026-12-01 결정).
+  - surprise → 실적 판단(상회·부합·하회), opinion·targetDirection → 투자의견·목표가 방향, evidenceTypes·agenda·focusCells·focusChunks → 절의 쟁점과 비중.
+  - 글에 "모델·신호·확률·가중치"를 쓰지 않는다. 빠진 입력은 요지 끝에 한 구절로만 밝힌다.
+- 질문과 같은 호출에서 쓰므로 호출 수는 그대로다. 출력은 리포트만큼 늘어 질문 포함 약 1,500~2,000토큰이다(luna 1회 약 1~2원).
+- 예시 값은 로컬 개발 브리지로 예시 캔버스를 실제로 돌린 결과다(D7 + `gpt-6-luna`).
 
 - 규칙(시스템 프롬프트): 질문 3~6개, `level`은 `높음`·`보통`, cite는 `citable`의 ID만, 글에 새 숫자를 쓰지 않고 모델 확률·가중치도 쓰지 않는다, `missingInputs`가 있으면 신호만으로 단정하지 않는다, `tags`는 주장의 태그 중에서.
 - pydantic으로 검증한다. 틀리면 오류를 알려 한 번 다시 부르고, 또 틀리면 "질문을 만들지 못했습니다."로 실패한다(agent-pipeline.md 2.4).
@@ -249,13 +258,15 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 2. `q`·`why`의 숫자를 인용한 근거 내용의 숫자와 견준다. 기간 표기(`2025년`, `2025Q4`, `4Q25`, `3분기`)는 검사하지 않는다.
    - `why`에 근거에 없는 숫자가 있으면 `why`를 비운다.
    - `q`에 있으면 질문을 뺀다(질문 문장 자체가 틀린 숫자를 전제하므로).
-3. `높음`을 앞에 둔다. 남은 질문이 없으면 "근거가 확인된 질문을 만들지 못했습니다."로 실패한다.
+3. 리포트(`check_report`): 절의 cite는 질문과 같은 규칙으로 거르고, 절 본문의 숫자는 그 절이 인용한 근거에 있어야 한다. 어기거나 근거를 모두 잃은 절은 뺀다. 제목·요지의 숫자는 인용 가능한 근거 어디에든 있어야 하고, 어기면 비운다. 뺀 곳은 `blankedTexts`(`report.summary`, `report.sections[i]` 등)에 남긴다.
+4. `높음`을 앞에 둔다. 남은 질문이 없으면 "근거가 확인된 질문을 만들지 못했습니다."로 실패한다.
 
 ### 3.7 결과
 
 ```json
 {
   "schemaVersion": 1,
+  "report": { "title": "…", "summary": "…", "sections": [ { "heading": "…", "body": "…", "cite": ["…"] } ] },
   "questions": [ { "topic": "AI DC 수익성", "tags": ["da"], "q": "…", "why": "…", "level": "높음",
                    "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ],
   "assumptions": [ { "tag": "da", "name": "감가상각비", "value": 3467.1, "cite": "[20260318000532:D320000#r5c1]",
@@ -269,7 +280,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 }
 ```
 
-- `questions`·`assumptions`는 계약 2.14 모양이다. `meta`는 제안 칸이다(agent-pipeline.md 2.5, K4). `droppedQuestions`를 더했다.
+- `report`·`questions`·`assumptions`가 정식 결과 필드다. `report`는 화면용 애널리스트 리포트(제목·요지·쟁점별 절)로, 기획서의 산출물 "애널리스트 예상 질문 리포트"에 맞춘 정식 필드로 올렸다. `meta`는 제안 칸이다(agent-pipeline.md 2.5, K4).
 - 결과에 모델 내부 `chunk_id`가 나오지 않는다(agent-pipeline.md A1). LLM 입력에도 없다.
 
 ### 3.8 근거(cite) 범위와 발행일

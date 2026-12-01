@@ -15,7 +15,7 @@ from typing import Any
 from job_shell.jobs.pipeline import JobContext, PipelineError
 from pydantic import BaseModel, Field
 
-from prediction.questions import LLM, Question, generate_questions
+from prediction.questions import LLM, Question, Report, generate_questions
 from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, PredictionInput, PredictionOutput, SourceType
 from prediction.signals import ACCOUNT_NAMES, build_report, llm_view
 
@@ -110,7 +110,10 @@ def review_cites(review: dict[str, Any], as_of: date) -> tuple[dict[str, ReviewC
     for cite, text, published in items:
         if not cite:
             continue
-        d = date.fromisoformat(published) if isinstance(published, str) else published
+        try:
+            d = date.fromisoformat(published) if isinstance(published, str) else published
+        except ValueError:
+            d = None  # 읽을 수 없는 발행일은 없는 것과 같다
         if d is None or d > as_of:
             dropped += 1
             continue
@@ -272,6 +275,32 @@ def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple
     return kept, {"droppedCites": dropped_cites, "blankedTexts": blanked, "droppedQuestions": dropped_questions}
 
 
+def check_report(report: Report, citable: dict[str, str]) -> tuple[dict[str, Any], list[str], int]:
+    """리포트도 질문과 같은 규칙으로 확인한다. 절의 숫자는 그 절이 인용한 근거에, 제목·요지의 숫자는 인용 가능한 근거 어디에든 있어야 한다.
+
+    규칙을 어긴 제목·요지는 비우고, 근거를 잃었거나 근거에 없는 숫자를 쓴 절은 뺀다. 고쳐 쓰지 않는다.
+    """
+    blanked: list[str] = []
+    dropped_cites = 0
+    every = set().union(*(numbers(t) for t in citable.values()))
+    title, summary = report.title, report.summary
+    if numbers(title) - every:
+        blanked.append("report.title")
+        title = ""
+    if numbers(summary) - every:
+        blanked.append("report.summary")
+        summary = ""
+    sections = []
+    for i, sec in enumerate(report.sections):
+        cites = [c for c in dict.fromkeys(sec.cite) if c in citable]
+        dropped_cites += len(sec.cite) - len(cites)
+        if not cites or numbers(sec.body) - set().union(*(numbers(citable[c]) for c in cites)):
+            blanked.append(f"report.sections[{i}]")
+            continue
+        sections.append({"heading": sec.heading, "body": sec.body, "cite": cites})
+    return {"title": title, "summary": summary, "sections": sections}, blanked, dropped_cites
+
+
 # ---------- 전체
 
 
@@ -310,7 +339,7 @@ def run_prediction(
 
     # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(prediction.md 3.8)
     cell_cites = {k: r.cite for k, r in a.rows.items() if r.cite in reviewed}
-    report = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
+    signals = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
     assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags, reviewed)
 
     # 인용할 수 있는 근거: 검토 결과의 cite + 모델에 넣은 허용 문서 조각. 모두 발행일이 기준 시점 이하다
@@ -325,20 +354,25 @@ def run_prediction(
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
                     "evidence": [{"cite": e.get("cite"), "label": e.get("label")} for e in c.get("evidence", [])]}
                    for c in claims],
-        "signals": llm_view(report),
+        "signals": llm_view(signals),
         "assumptions": [{k: x[k] for k in ("tag", "name", "value", "period", "cite")} for x in assumptions],
         "citable": [{"cite": k, "label": v} for k, v in citable.items()],
     }
-    questions, checks = check_questions(generate_questions(context, llm), citable)
+    draft = generate_questions(context, llm)
+    questions, checks = check_questions(draft.questions, citable)
     if not questions:
         raise PipelineError("근거가 확인된 질문을 만들지 못했습니다.")
+    report, report_blanked, report_dropped = check_report(draft.report, citable)
+    checks["blankedTexts"] += report_blanked
+    checks["droppedCites"] += report_dropped
 
     return {
         "schemaVersion": RESULT_SCHEMA_VERSION,
+        "report": report,
         "questions": questions,
         "assumptions": assumptions,
         "meta": {
-            "signals": report,
+            "signals": signals,
             **checks,
             "droppedCites": checks["droppedCites"] + dropped_review + a.dropped_docs,
             "dataVersionId": (data_version or {}).get("id"),

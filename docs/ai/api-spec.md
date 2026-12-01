@@ -126,6 +126,7 @@
 | 필드 | 타입 | 설명 | 상태 |
 |---|---|---|---|
 | `schemaVersion` | number | 지금 `1` | [현재] 계약 |
+| `report` | `{ title, summary, sections[] }` | 애널리스트 리포트 본문. `sections[]`: `{ heading, body, cite[] }`. 숫자와 `cite`는 질문과 같은 규칙으로 확인(어긴 제목·요지는 빈 문자열, 어긴 절은 제외) | [제안] 정식 필드 |
 | `questions[]` | `{ topic, tags[], q, why, level, cite[] }` | `level`: `높음` \| `보통`, `높음`이 먼저. `cite`는 검토 결과의 cite(주장 근거·사실)와 허용 문서 `doc:{id}`만(prediction.md 3.8). research는 발행일을 이 둘에서 찾아 C9를 확인한다(제안) | [현재] 계약 |
 | `assumptions[]` | `{ tag, name, value, cite, period, publishedDate }` | 대상 회사 기준 분기 공시 원본값. LLM을 거치지 않는다. 사용자 수정값은 쓰지 않는다 | [현재] 계약 |
 | `meta` | object | 2.6. `signals` 포함 | [제안] |
@@ -133,6 +134,11 @@
 ```json
 {
   "schemaVersion": 1,
+  "report": {
+    "title": "AI 데이터센터 성장에도 비용 부담 지속…수익성 방어가 관건",
+    "summary": "…",
+    "sections": [ { "heading": "AI DC 감가상각 부담", "body": "…", "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ]
+  },
   "questions": [ { "topic": "AI DC 수익성", "tags": ["da", "capex"], "q": "…", "why": "…", "level": "높음",
                    "cite": ["[20260318000532:D320000#r5c1]", "[doc:41]"] } ],
   "assumptions": [ { "tag": "da", "name": "감가상각비", "value": 0, "cite": "[20260318000532:D320000#r5c1]",
