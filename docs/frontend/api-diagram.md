@@ -225,33 +225,42 @@ sequenceDiagram
 sequenceDiagram
   actor U as 사용자
   participant F as 화면
-  participant B as backend
+  participant B as backend (research)
   participant A as ai
 
-  U->>F: 캔버스 하단 분석하기 (세션이 없을 때) 또는 새로 분석하기 / 업데이트(POST, baseAnalysisId = 같은 세션의 새 버전)
+  U->>F: 캔버스 하단 분석하기 (세션이 없을 때) 또는 새로 분석하기 / 업데이트(baseAnalysisId)
   Note over F: 분석 화면(C20)으로 바꾸고 남은 이벤트(메모 포함)를 먼저 보냄. 다 보내지 못하면 시작하지 않음
-  F->>B: POST /canvases/{id}/analyses (asOfDate = 페이지 기준 시점, 형식 미정)
-  B->>A: 분석 작업 (컨텍스트 L0~L4: 카드 · 연결 · 메모 3종, 기준 시점 이후 자료는 뺌)
+  F->>B: POST /api/v1/analyses (canvasId, userInput?)
+  B->>A: POST /internal/v1/jobs/analysis (기준 시점은 서버가 캔버스 분기로 계산)
   B-->>F: 202 jobId, analysisId
-  loop SUCCEEDED · FAILED까지 (step: REVIEW → QUESTIONS로 프로세스 바 진행)
-    F->>B: GET /jobs/{id}
+  loop SUCCEEDED · FAILED까지
+    F->>B: GET /api/v1/jobs/{jobId}
   end
-  F->>B: GET /canvases/{id}/analyses
-  B-->>F: 세션 (review: 메모 분류 · 주장 · 판정 · findings · insights · note, questions, assumptions)
-  Note over F: C21 검토, C10 카드에 지적 박스, C22 질문 리포트. 평가는 회색 대기
+  F->>B: GET /api/v1/analyses/{analysisId}
+  B-->>F: review (메모 분류 · 주장 · 판정 · findings · insights · note), assumptions
+  Note over F: C21 검토, C10 카드에 지적 박스
+
+  U->>F: 질문하기 (근거 충분 주장이 1개 이상일 때)
+  F->>B: POST /api/v1/analyses/{analysisId}/questions
+  B->>A: POST /internal/v1/jobs/prediction (근거 충분 주장만 선별, 없으면 409)
+  B-->>F: 202 jobId
+  loop SUCCEEDED · FAILED까지
+    F->>B: GET /api/v1/jobs/{jobId}
+  end
+  F->>B: GET /api/v1/analyses/{analysisId}
+  B-->>F: report (title · summary · sections), questions, assumptions, meta.signals.missingInputs
+  Note over F: C22 애널리스트 리포트 · 예상 질문 보고서 (내부 신호·기술 경고 숨김, 미반영 각주 1줄). 평가는 회색 대기
 
   opt 다음 분기 자료가 들어온 뒤 (데모: 버튼)
     U->>F: 다음 분기 자료 반영
-    F->>B: POST /analyses/{id}/evaluations
+    F->>B: POST /api/v1/analyses/{analysisId}/evaluations
     B-->>F: hit, off, missed, checks, precision, recall
   end
 
   opt 화면에서만
-    U->>F: 정리 글 복사 · Markdown, 질문 리포트 Markdown, 근거 ID → 캔버스 카드
+    U->>F: 프롬프트 복사 · 분석 Markdown, 리포트 Markdown, 근거 ID([...] 포함) → 캔버스 카드
   end
   Note over F: 보고 있는 세션의 canvasSig가 지금과 다르면 "캔버스가 변경되었습니다." 업데이트 · 새로 분석하기
-  U->>F: 세션 목록 휴지통
-  F->>B: POST /canvases/{id}/analyses/{analysisId}/hide (목록에서 숨김, 결과는 보존)
 ```
 
 ## 6. 작업 상태 (job)
