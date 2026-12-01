@@ -1,0 +1,289 @@
+"""PREDICTION(질문) 파이프라인: ① 입력 조립 → ② 예측모델 → ③ 가정 → ④ 신호 보고서 → ⑤ 질문(LLM) → ⑥ 확인.
+
+설계: docs/ai/prediction.md. 재무 수치와 문서 조각은 retrieval이 주는 함수로 받는다(이 모듈은 DuckDB·Chroma를 열지 않는다).
+기준 시점은 JobContext에서만 읽고, 그 이후 자료는 쓰지 않는다. 빈 결과를 전체 자료로 되돌리지 않는다.
+"""
+
+import logging
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from job_shell.jobs.pipeline import JobContext, PipelineError
+from pydantic import BaseModel, Field
+
+from prediction.questions import LLM, Question, generate_questions
+from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, PredictionInput, PredictionOutput, SourceType
+from prediction.signals import ACCOUNT_NAMES, build_report, llm_view
+
+log = logging.getLogger(__name__)
+
+RESULT_SCHEMA_VERSION = 1
+MAX_CHUNKS = 96
+
+Predict = Callable[[PredictionInput], PredictionOutput]
+
+
+class FinRow(BaseModel):
+    """대상 회사 재무 수치 한 칸(retrieval). 손익·현금흐름은 연초부터의 누계, 금액은 원."""
+
+    account: str
+    period: str = Field(pattern=r"^\d{4}Q[1-4]$")
+    value: float
+    cite: str
+    published_date: date
+
+
+class DocChunk(BaseModel):
+    """모델에 넣을 문장 한 개(retrieval). cite는 결과에 나갈 근거 ID다."""
+
+    cite: str
+    source_type: SourceType
+    published_date: date
+    text: str = Field(min_length=1)
+    values: list[str] | None = None
+
+
+# (ctx, dataVersion) → 재무 수치. (ctx, allowedDocuments, 고른 주장) → 문서 조각
+FinSource = Callable[[JobContext, dict[str, Any] | None], list[FinRow]]
+DocSource = Callable[[JobContext, list[dict[str, Any]], list[dict[str, Any]]], list[DocChunk]]
+
+
+@dataclass(frozen=True)
+class Target:
+    """대상 회사(agent-pipeline.md 2.6 G5). 기본값은 SKT."""
+
+    stock_code: str
+    stock_name: str
+    induty_code: str
+
+    @classmethod
+    def from_env(cls) -> "Target":
+        return cls(
+            stock_code=os.environ.get("PREDICTION_STOCK_CODE") or "017670",
+            stock_name=os.environ.get("PREDICTION_STOCK_NAME") or "SK텔레콤",
+            induty_code=os.environ.get("PREDICTION_INDUTY_CODE") or "61220",
+        )
+
+
+# 가정에 쓸 수 있는 태그(재무 격자 계정이 있는 것만). opex·labor·comm은 16계정에 없어 가정을 만들 수 없다
+TAG_ACCOUNT = {"rev": "revenue", "opi": "op_income", "ni": "net_income", "da": "depreciation", "capex": "capex"}
+DEFAULT_ASSUMPTION_TAGS = ("rev", "opi", "da")
+# 주장 근거의 출처 → 모델 문장 종류. 공시 표는 재무 격자에 이미 있고, 사내 자료는 모델 학습에 없던 종류라 넣지 않는다
+EVIDENCE_SOURCE_TYPE: dict[str, SourceType] = {"IR": "IR", "뉴스": "NEWS", "리포트": "REPORT_OTHER"}
+# 지금 공급원이 없어 늘 빠지는 입력(agent-pipeline.md 4.5)
+MISSING_INPUTS = ["주가", "직전 리포트", "잠정실적"]
+
+
+def load_predictor(name: str | None = None) -> tuple[str, Predict]:
+    """PREDICTION_BACKEND=d7|htca. 비우면 d7."""
+    name = name or os.environ.get("PREDICTION_BACKEND") or "d7"
+    if name == "d7":
+        from prediction.d7 import D7Backend
+
+        return name, D7Backend.load().predict
+    if name == "htca":
+        from prediction.predictor import Predictor
+
+        return name, Predictor.from_hub().predict
+    raise ValueError(f"알 수 없는 예측 백엔드입니다: {name!r} (d7 또는 htca)")
+
+
+def bn(value_won: float) -> float:
+    """원 → 십억원(소수 첫째 자리)."""
+    return round(value_won / 1e9, 1)
+
+
+# ---------- ① 입력 조립
+
+
+@dataclass
+class Assembled:
+    inp: PredictionInput
+    chunks: dict[str, dict[str, Any]]  # chunk_id → {cite, text}
+    rows: dict[tuple[str, str], FinRow]  # (계정, 분기) → 격자에 넣은 수치
+    warnings: list[str]
+
+
+def assemble(
+    ctx: JobContext, claims: list[dict[str, Any]], rows: list[FinRow], docs: list[DocChunk], target: Target
+) -> Assembled:
+    as_of = ctx.as_of_date
+    if as_of is None:
+        raise PipelineError("기준 시점이 없어 질문을 만들 수 없습니다.")
+    warnings: list[str] = []
+
+    picked: dict[tuple[str, str], FinRow] = {}
+    late = 0
+    for r in rows:
+        if r.published_date > as_of:
+            late += 1
+            continue
+        key = (r.account, r.period)
+        # 같은 칸에 정정공시가 있으면 기준 시점 이전 것 중 마지막
+        if r.account in FIN_ACCOUNTS and (key not in picked or r.published_date >= picked[key].published_date):
+            picked[key] = r
+    if late:
+        warnings.append(f"기준 시점 이후 공시된 재무 수치 {late}칸을 뺐습니다")
+    periods = sorted({p for _, p in picked})[-MAX_QUARTERS:]
+    if not periods:
+        raise PipelineError("기준 시점 이전 재무 수치가 없어 질문을 만들 수 없습니다.")
+    picked = {k: v for k, v in picked.items() if k[1] in periods}
+    fin_grid = {a: [picked[(a, p)].value if (a, p) in picked else None for p in periods] for a in FIN_ACCOUNTS}
+
+    candidates = [
+        DocChunk(cite=e["cite"], source_type=EVIDENCE_SOURCE_TYPE[e["source"]], published_date=e["publishedDate"], text=e["label"])
+        for c in claims
+        for e in c.get("evidence", [])
+        if e.get("source") in EVIDENCE_SOURCE_TYPE and e.get("publishedDate") and e.get("label")
+    ] + list(docs)
+    chunks: dict[str, dict[str, Any]] = {}
+    seen: set[tuple[str, str]] = set()
+    model_chunks = []
+    for d in candidates:
+        if d.published_date > as_of or (d.cite, d.text) in seen:
+            continue
+        seen.add((d.cite, d.text))
+        cid = f"c_{len(model_chunks) + 1:03d}"
+        chunks[cid] = {"cite": d.cite, "text": d.text}
+        model_chunks.append({"chunk_id": cid, "source_type": d.source_type, "published_date": d.published_date,
+                             "text": d.text, "values": d.values})
+    if len(model_chunks) > MAX_CHUNKS:
+        warnings.append(f"문장 {len(model_chunks)}개 중 {MAX_CHUNKS}개만 모델에 들어갑니다")
+
+    inp = PredictionInput.model_validate({
+        "stock_code": target.stock_code,
+        "stock_name": target.stock_name,
+        "as_of_date": as_of,
+        "induty_code": target.induty_code,
+        "input_1_dashboard": {"quarters": periods, "is_ytd": [True] * len(periods), "fin_grid": fin_grid},
+        "input_2_chunks": model_chunks,
+        # 기준 시점이 분기 말일이라 그 분기 실적이 아직 없다(agent-pipeline.md 4.2 (가))
+        "lever": {"mode": "EARN_PREVIEW"},
+    })
+    return Assembled(inp, chunks, picked, warnings)
+
+
+# ---------- ③ 가정
+
+
+def build_assumptions(rows: dict[tuple[str, str], FinRow], tags: tuple[str, ...]) -> tuple[list[dict[str, Any]], list[str]]:
+    """태그마다 그 계정의 가장 최근 분기 공시값. LLM을 거치지 않는다."""
+    out, warnings = [], []
+    for tag in tags:
+        account = TAG_ACCOUNT.get(tag)
+        found = sorted((r for (a, _), r in rows.items() if a == account), key=lambda r: r.period)
+        if not found:
+            warnings.append(f"가정 '{tag}'에 쓸 재무 수치가 없습니다")
+            continue
+        r = found[-1]
+        out.append({"tag": tag, "name": ACCOUNT_NAMES[r.account], "value": bn(r.value), "cite": r.cite,
+                    "period": r.period, "publishedDate": r.published_date.isoformat()})
+    return out, warnings
+
+
+# ---------- ⑥ 확인
+
+# 기간 표기(2025년, 2025Q4, 4Q25, 3분기)는 숫자 검사에서 뺀다
+_PERIOD_RE = re.compile(r"\d{4}\s*년|\d{4}Q[1-4]|[1-4]Q\d{2}|[1-4]\s*분기|\d{2}\s*년")
+_NUM_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+
+
+def numbers(text: str) -> set[float]:
+    # ponytail: 정규식 비교라 단위(억·십억)가 다른 같은 값은 못 맞춘다. 근거 줄 값을 단위별로 펼쳐 비교하면 넓힐 수 있다
+    return {float(m.replace(",", "")) for m in _NUM_RE.findall(_PERIOD_RE.sub(" ", text))}
+
+
+def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """인용할 수 없는 cite를 빼고, 근거에 없는 숫자가 든 글을 비운다. 근거를 모두 잃은 질문은 뺀다."""
+    kept, dropped_cites, blanked, dropped_questions = [], 0, [], 0
+    for i, q in enumerate(questions):
+        cites = [c for c in dict.fromkeys(q.cite) if c in citable]
+        dropped_cites += len(q.cite) - len(cites)
+        if not cites:
+            dropped_questions += 1
+            continue
+        allowed = set().union(*(numbers(citable[c]) for c in cites))
+        if numbers(q.q) - allowed:
+            blanked.append(f"questions[{i}].q")
+            dropped_questions += 1
+            continue
+        why = q.why
+        if numbers(why) - allowed:
+            blanked.append(f"questions[{i}].why")
+            why = ""
+        kept.append({"topic": q.topic, "tags": q.tags, "q": q.q, "why": why, "level": q.level, "cite": cites})
+    kept.sort(key=lambda q: q["level"] != "높음")
+    return kept, {"droppedCites": dropped_cites, "blankedTexts": blanked, "droppedQuestions": dropped_questions}
+
+
+# ---------- 전체
+
+
+def run_prediction(
+    ctx: JobContext,
+    payload: dict[str, Any],
+    *,
+    predict: Predict,
+    backend: str,
+    llm: LLM,
+    fin_source: FinSource,
+    doc_source: DocSource,
+    target: Target | None = None,
+    assumption_tags: tuple[str, ...] = DEFAULT_ASSUMPTION_TAGS,
+) -> dict[str, Any]:
+    target = target or Target.from_env()
+    claims = payload["review"].get("claims", [])
+    data_version = payload.get("data_version")
+
+    a = assemble(ctx, claims, fin_source(ctx, data_version), doc_source(ctx, payload.get("allowed_documents", []), claims), target)
+
+    try:
+        out = predict(a.inp)
+    except PipelineError:
+        raise
+    except Exception:
+        log.exception("예측모델 실행 실패")
+        raise PipelineError("예측 모델을 실행하지 못했습니다.") from None
+
+    cell_cites = {k: r.cite for k, r in a.rows.items()}
+    report = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
+    assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags)
+
+    # 인용할 수 있는 근거: 고른 주장의 근거, 가정·주목 칸의 재무 수치, 주목 문장(agent-pipeline.md 2.3)
+    citable = {e["cite"]: e.get("label", "") for c in claims for e in c.get("evidence", []) if e.get("cite")}
+    for x in assumptions:
+        citable[x["cite"]] = f"{x['name']} {x['period']} {x['value']}십억원"
+    for cell in report["focusCells"]:
+        r = a.rows.get((cell["account"], cell["period"]))
+        if r is not None:
+            citable[r.cite] = f"{ACCOUNT_NAMES[r.account]} {r.period} {bn(r.value)}십억원"
+    for ch in report["focusChunks"]:
+        citable.setdefault(ch["cite"], ch["text"])
+
+    context = {
+        "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
+                    "evidence": [{"cite": e.get("cite"), "label": e.get("label")} for e in c.get("evidence", [])]}
+                   for c in claims],
+        "signals": llm_view(report),
+        "assumptions": [{k: x[k] for k in ("tag", "name", "value", "period", "cite")} for x in assumptions],
+        "citable": [{"cite": k, "label": v} for k, v in citable.items()],
+    }
+    questions, checks = check_questions(generate_questions(context, llm), citable)
+    if not questions:
+        raise PipelineError("근거가 확인된 질문을 만들지 못했습니다.")
+
+    return {
+        "schemaVersion": RESULT_SCHEMA_VERSION,
+        "questions": questions,
+        "assumptions": assumptions,
+        "meta": {
+            "signals": report,
+            **checks,
+            "dataVersionId": (data_version or {}).get("id"),
+            "warnings": a.warnings + assume_warnings,
+        },
+    }

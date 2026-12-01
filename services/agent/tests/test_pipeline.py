@@ -1,0 +1,204 @@
+"""PREDICTION 파이프라인을 가짜 예측모델·가짜 LLM으로 확인한다. 체크포인트와 네트워크를 쓰지 않는다."""
+
+import json
+from datetime import date
+
+import pytest
+from job_shell.jobs.pipeline import JobContext, PipelineError
+
+from prediction import pipeline as P
+from prediction.pipeline import DocChunk, FinRow, Target
+from prediction.questions import Question
+from prediction.schema import EVIDENCE_TYPES, FIN_ACCOUNTS, PRELIM_METRICS, PredictionInput, PredictionOutput
+
+AS_OF = date(2026, 3, 31)
+CTX = JobContext(job_id="j1", as_of_date=AS_OF, allowed_document_version_ids=frozenset({"41"}))
+TARGET = Target("017670", "SK텔레콤", "61220")
+CLAIM_CITE = "[20260318000532:D320000#r5c1]"
+PAYLOAD = {
+    "prediction_run_id": "p1",
+    "analysis_run_id": "a1",
+    "data_version": {"id": 3, "duckdb_path": "x.duckdb"},
+    "allowed_documents": [{"document_version_id": "41", "role": "EVIDENCE", "published_date": "2026-02-10"}],
+    "review": {"claims": [{
+        "id": "c1", "text": "AI DC 감가상각 증가분은 하반기부터 반영된다", "tags": ["da"],
+        "evidence": [
+            {"cite": CLAIM_CITE, "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18"},
+            {"cite": "[doc:41]", "label": "AI DC 가동률 상승으로 감가상각 부담 확대", "source": "IR", "publishedDate": "2026-02-10"},
+        ],
+    }]},
+}
+
+
+def _rows() -> list[FinRow]:
+    rows = []
+    for i, period in enumerate(["2025Q2", "2025Q3", "2025Q4"]):
+        for account, base in (("revenue", 8.0e12), ("op_income", 0.9e12), ("depreciation", 1.7e12)):
+            rows.append(FinRow(account=account, period=period, value=base * (1 + i * 0.5), cite=f"[{account}:{period}]",
+                               published_date=date(2026, 3, 18) if period == "2025Q4" else date(2025, 11, 14)))
+    # 기준 시점 이후 공시(2026년 1분기 보고서)는 빠져야 한다
+    rows.append(FinRow(account="revenue", period="2026Q1", value=4.5e12, cite="[late]", published_date=date(2026, 5, 15)))
+    return rows
+
+
+def _docs(ctx, allowed, claims) -> list[DocChunk]:
+    return [
+        DocChunk(cite="[doc:41]", source_type="NEWS", published_date=date(2026, 3, 2), text="SKT AI 데이터센터 투자 확대"),
+        DocChunk(cite="[doc:99]", source_type="NEWS", published_date=date(2026, 4, 2), text="기준 시점 이후 기사"),
+    ]
+
+
+class FakeModel:
+    """입력을 기록하고, 첫 문장과 가장 최근 분기 영업이익을 가리키는 출력을 낸다."""
+
+    def __init__(self) -> None:
+        self.seen: PredictionInput | None = None
+
+    def __call__(self, inp: PredictionInput) -> PredictionOutput:
+        self.seen = inp
+        last = inp.input_1_dashboard.quarters[-1]
+        chunks = [c.chunk_id for c in inp.input_2_chunks]
+        return PredictionOutput.model_validate({
+            "tuple_prediction": {
+                "opinion": {"label": "BUY", "probs": {"BUY": 0.75, "HOLD": 0.24, "SELL": 0.01}, "non_buy_prob": 0.25},
+                "target_price": {"predicted_price": None, "predicted_return_pct": 41.9, "base_current_price": None,
+                                 "direction": {"label": "KEEP", "probs": {"DOWN": 0.1, "KEEP": 0.8, "UP": 0.1}}},
+                "analysis_type": None,
+                "agenda_weights": [{"keyword": "데이터센터", "weight": 0.75}],
+                "evidence_types": {k: (0.9 if k == "segment" else 0.1) for k in EVIDENCE_TYPES},
+                "surprise": {"label": "BEAT", "probs": {"BEAT": 0.5, "INLINE": 0.3, "MISS": 0.2}},
+            },
+            "grounding_pointers": {
+                "cell_pointer": {
+                    "top_cells": [{"table": "fin_grid", "account": "op_income", "period": last, "weight": 0.7},
+                                  {"table": "fin_grid", "account": "cash", "period": last, "weight": 0.01}],
+                    "fin_heatmap_2d": None,
+                    "prelim_weights": dict.fromkeys(PRELIM_METRICS, 0.0),
+                    "account_weights": dict.fromkeys(FIN_ACCOUNTS, 0.0),
+                },
+                "context_pointer": [{"chunk_id": cid, "weight": 1.0 if i == 0 else 0.0} for i, cid in enumerate(chunks)],
+            },
+            "model": {"name": "fake", "revision": "r1", "embed_model": None, "embed_revision": None, "warnings": []},
+        })
+
+
+def _question(**kw) -> dict:
+    q = {"topic": "AI DC 수익성", "tags": ["da"], "q": "AI DC 감가상각 부담은 언제 정점인가요?",
+         "why": "감가상각비 590.7십억원이 이어지고 모델이 사업부 근거를 높게 봤다", "level": "높음", "cite": [CLAIM_CITE]}
+    q.update(kw)
+    return q
+
+
+class FakeLLM:
+    def __init__(self, *answers) -> None:
+        self.answers = list(answers)
+        self.calls: list[list[dict]] = []
+
+    def __call__(self, messages, schema):
+        self.calls.append(messages)
+        return self.answers.pop(0)
+
+
+def _run(llm, model=None, rows=None, docs=_docs):
+    return P.run_prediction(CTX, PAYLOAD, predict=model or FakeModel(), backend="fake", llm=llm,
+                            fin_source=lambda ctx, dv: _rows() if rows is None else rows, doc_source=docs, target=TARGET)
+
+
+def test_result_shape_and_signals():
+    model = FakeModel()
+    llm = FakeLLM({"questions": [_question(), _question(level="보통", topic="수익성", cite=["[op_income:2025Q4]"],
+                                                     why="영업이익 1800.0십억원")]})
+    result = _run(llm, model)
+
+    assert set(result) == {"schemaVersion", "questions", "assumptions", "meta"}
+    assert [q["level"] for q in result["questions"]] == ["높음", "보통"]
+    signals = result["meta"]["signals"]
+    assert signals["model"] == {"backend": "fake", "name": "fake", "revision": "r1"}
+    assert signals["evidenceTypes"][0] == {"type": "segment", "name": "사업부", "prob": 0.9}
+    assert signals["focusCells"] == [{"table": "fin_grid", "account": "op_income", "name": "영업이익", "period": "2025Q4",
+                                      "cite": "[op_income:2025Q4]", "weight": 0.7}]  # 가벼운 칸(cash 0.01)은 빠진다
+    assert signals["focusChunks"][0]["cite"] == "[doc:41]"
+    assert signals["missingInputs"] == P.MISSING_INPUTS
+    assert result["meta"]["dataVersionId"] == 3
+    # 예상 수익률은 보고서에 남지만 LLM에는 가지 않는다
+    assert signals["expectedReturnPct"] == 41.9
+    assert "expectedReturnPct" not in llm.calls[0][1]["content"]
+
+
+def test_model_chunk_ids_never_leave_the_pipeline():
+    llm = FakeLLM({"questions": [_question()]})
+    result = _run(llm)
+    assert '"c_0' not in json.dumps(result, ensure_ascii=False)
+    assert "c_0" not in llm.calls[0][1]["content"]
+
+
+def test_as_of_date_filters_rows_and_chunks():
+    model = FakeModel()
+    result = _run(FakeLLM({"questions": [_question()]}), model)
+    inp = model.seen
+    assert inp.as_of_date == AS_OF
+    assert inp.input_1_dashboard.quarters == ["2025Q2", "2025Q3", "2025Q4"]
+    assert inp.lever.mode == "EARN_PREVIEW"
+    assert all(c.published_date <= AS_OF for c in inp.input_2_chunks)
+    # 주장의 IR 근거 + 허용 문서 조각(기준 시점 이후 1건 제외). 공시 근거는 문장으로 넣지 않는다
+    assert [c.text for c in inp.input_2_chunks] == ["AI DC 가동률 상승으로 감가상각 부담 확대", "SKT AI 데이터센터 투자 확대"]
+    assert "기준 시점 이후 공시된 재무 수치 1칸을 뺐습니다" in result["meta"]["warnings"]
+
+
+def test_assumptions_come_from_rows_in_billions():
+    result = _run(FakeLLM({"questions": [_question()]}))
+    assert result["assumptions"] == [
+        {"tag": "rev", "name": "매출액", "value": 16000.0, "cite": "[revenue:2025Q4]", "period": "2025Q4", "publishedDate": "2026-03-18"},
+        {"tag": "opi", "name": "영업이익", "value": 1800.0, "cite": "[op_income:2025Q4]", "period": "2025Q4", "publishedDate": "2026-03-18"},
+        {"tag": "da", "name": "감가상각비", "value": 3400.0, "cite": "[depreciation:2025Q4]", "period": "2025Q4", "publishedDate": "2026-03-18"},
+    ]
+
+
+def test_no_rows_before_as_of_fails_without_fallback():
+    late = [r for r in _rows() if r.cite == "[late]"]
+    with pytest.raises(PipelineError, match="재무 수치가 없어"):
+        _run(FakeLLM(), rows=late)
+
+
+def test_llm_retries_once_then_fails():
+    ok = _run(FakeLLM({"questions": []}, {"questions": [_question()]}))
+    assert len(ok["questions"]) == 1
+    llm = FakeLLM({"bad": 1}, {"questions": [{"topic": "x"}]})
+    with pytest.raises(PipelineError, match="질문을 만들지 못했습니다"):
+        _run(llm)
+    assert len(llm.calls) == 2
+    assert "스키마와 맞지 않습니다" in llm.calls[1][-1]["content"]
+
+
+def test_model_failure_is_pipeline_error():
+    def boom(inp):
+        raise RuntimeError("CUDA out of memory /secret/path")
+
+    with pytest.raises(PipelineError) as e:
+        _run(FakeLLM(), model=boom)
+    assert e.value.user_message == "예측 모델을 실행하지 못했습니다."
+
+
+def test_check_questions_drops_unknown_cites_and_numbers():
+    citable = {CLAIM_CITE: "SKT 감가상각비 590.7십억원 (+5.5%)", "[doc:41]": "AI DC 가동률 상승"}
+    qs = [
+        Question(**_question(cite=[CLAIM_CITE, "[made-up]"])),
+        Question(**_question(why="2025년 4분기 감가상각비가 700십억원으로 늘었다")),  # 근거에 없는 700 → why 비움
+        Question(**_question(q="영업이익률 12%를 유지할 수 있나요?")),  # q에 없는 숫자 → 질문 제외
+        Question(**_question(cite=["[made-up]"])),  # 근거를 모두 잃음 → 질문 제외
+        Question(**_question(why="2025Q4 +5.5% 늘었다")),  # 기간 표기는 검사하지 않는다
+    ]
+    kept, checks = P.check_questions(qs, citable)
+    assert [k["why"] for k in kept] == [qs[0].why, "", "2025Q4 +5.5% 늘었다"]
+    assert kept[0]["cite"] == [CLAIM_CITE]
+    assert checks == {"droppedCites": 2, "blankedTexts": ["questions[1].why", "questions[2].q"], "droppedQuestions": 2}
+
+
+def test_all_questions_dropped_fails():
+    with pytest.raises(PipelineError, match="근거가 확인된 질문"):
+        _run(FakeLLM({"questions": [_question(cite=["[made-up]"])]}))
+
+
+def test_unknown_backend_is_rejected():
+    with pytest.raises(ValueError, match="d7 또는 htca"):
+        P.load_predictor("gpt")
