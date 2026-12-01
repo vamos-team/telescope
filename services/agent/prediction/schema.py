@@ -1,7 +1,7 @@
 """예측모델 입출력 스키마 1.0.
 
-입력은 사람이 검증할 수 있는 원천 값(원 단위 금액, 날짜, 문장)이다. 텐서 변환은 features.py가 한다.
-출력에서 값이 None인 칸은 지금 모델(Jupeter-v0)에 해당 헤드가 없다는 뜻이다. 0이나 "모름"이 아니다.
+입력은 사람이 검증할 수 있는 원천 값(원 단위 금액, 날짜, 문장)이다. 텐서 변환은 모델 저장소의 jupeter_v1/inference.py가 한다.
+Jupeter-v1.1은 출력 칸을 모두 채운다. None은 입력이 없어 계산할 수 없는 칸(예: 현재가가 없을 때 목표가)이다.
 """
 
 from datetime import date
@@ -174,7 +174,7 @@ class PredictionInput(_Strict):
 
 
 class OpinionPrediction(BaseModel):
-    # v0는 BUY 대 비매수(HOLD·SELL) 2분류다. 3분류 모델이 붙으면 HOLD/SELL이 된다
+    # BUY·HOLD·SELL 3분류. 비매수(HOLD+SELL) 확률이 임계값 이상이면 HOLD와 SELL 중 큰 쪽
     label: Literal["BUY", "HOLD", "SELL", "NON_BUY"] | None
     probs: dict[str, float | None]
     non_buy_prob: float | None = None
@@ -217,7 +217,7 @@ class TuplePrediction(BaseModel):
 class TopCell(BaseModel):
     table: Literal["fin_grid", "prelim"]
     account: str
-    # v0의 재무 포인터에는 분기 축이 없어 fin_grid 칸은 None이다
+    # fin_grid 칸은 그 칸의 분기, prelim 칸은 잠정실적의 분기
     period: str | None
     weight: float
 
