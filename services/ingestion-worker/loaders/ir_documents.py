@@ -48,12 +48,17 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     doc, reused = _document(pdf, meta, path)
     v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
-    doc["parents"], doc["chunks"] = _chunks(doc["document_key"], doc)
+    doc["parents"], doc["chunks"] = chunks(doc["document_key"], doc)
     if not reused or v["attempted"] or saved is None or _fingerprint(saved) != _fingerprint(doc):
         _write(Path(out_dir) / "ir" / corp / f"{pdf.stem}.json", doc)
     for k in ("done_now", "attempted", "done", "pending", "failed"):
         done["vision"][k] += v[k]
     done["vision"]["api_down"] |= v["api_down"]
+    store(collection, doc, model, done)
+    log(f"{doc['document_key']}: 조각 {len(doc['chunks'])}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
+
+
+def store(collection, doc: dict, model: str, done: dict) -> None:
     key, chunks = doc["document_key"], doc["chunks"]
     if _loaded(collection, doc):
         done["reused"] += 1
@@ -62,12 +67,13 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
         if chunks:
             vectors = _embed([c["embed_text"] for c in chunks], model)
             fp = _fingerprint(doc)
-            collection.add(ids=[c["id"] for c in chunks], embeddings=vectors.tolist(), documents=[c["text"] for c in chunks],
-                           metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in chunks])
+            for i in range(0, len(chunks), 1000):
+                part = chunks[i:i + 1000]
+                collection.add(ids=[c["id"] for c in part], embeddings=vectors[i:i + 1000].tolist(),
+                               documents=[c["text"] for c in part], metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in part])
         done["reloaded"] += 1
     done["documents"] += 1
     done["chunks"] += len(chunks)
-    log(f"{key}: 조각 {len(chunks)}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
 
 
 def _collection(target: str):
@@ -91,7 +97,7 @@ def _env(name: str) -> str:
 
 def _fingerprint(doc: dict) -> str:
     import hashlib
-    body = json.dumps([doc["card"], doc["source"]["published_date"], doc["source"]["file"],
+    body = json.dumps([doc.get("card"), doc["source"]["published_date"], doc["source"].get("valid_to"), doc["source"]["file"],
                        [(c["id"], c["text"]) for c in doc["chunks"]]], ensure_ascii=False)
     return hashlib.sha1(body.encode("utf-8")).hexdigest()
 
@@ -147,12 +153,14 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _units(doc: dict) -> list[dict]:
+def _units(doc: dict, keep=None) -> list[dict]:
     tables = {t["table_no"]: t for t in doc["tables"]}
     read = {t["block_id"]: t["result"] for t in doc.get("vision", []) if t["status"] == "done"}
     units = []
     for b in doc["blocks"]:
         flags = b["flags"] or []
+        if keep is not None and not keep(b):
+            continue
         if b["id"] in read:
             units += _vision_units(b, read[b["id"]])
         elif "needs_vision" in flags or "empty_page" in flags or "decor_page" in flags:
@@ -163,8 +171,23 @@ def _units(doc: dict) -> list[dict]:
                 units.append({"block": b, "lines": rows, "raw": rows, "kind": "table"})
         elif b["text"].strip():
             prefix = "[차트 안 글자] " if "chart" in flags or "picture_text" in flags else ""
-            units.append({"block": b, "lines": [prefix + b["display_text"]], "raw": [prefix + b["text"]], "kind": "text"})
+            shown, raw = prefix + b["display_text"], prefix + b["text"]
+            lines = _split_text(shown, CHILD_CHARS) if len(shown) > CHILD_CHARS else [shown]
+            units.append({"block": b, "lines": lines, "raw": _align(lines, raw), "kind": "text"})
     return units
+
+
+def _align(pieces: list[str], raw: str) -> list[str]:
+    if len(pieces) == 1:
+        return [raw]
+    out, at = [], 0
+    for piece in pieces:
+        need, start = len(re.sub(r"\s", "", piece)), at
+        while need and at < len(raw):
+            need -= not raw[at].isspace()
+            at += 1
+        out.append(raw[start:at].strip())
+    return out
 
 
 def _rows(grid: list[list[str]]) -> list[str]:
@@ -186,15 +209,19 @@ def _vision_units(b: dict, res: dict) -> list[dict]:
     return units
 
 
-def _chunks(key: str, doc: dict) -> tuple[list[dict], list[dict]]:
+def chunks(key: str, doc: dict, keep=None) -> tuple[list[dict], list[dict]]:
     parents, chunks = [], []
-    by_page: dict[int, list[dict]] = {}
-    for u in _units(doc):
-        by_page.setdefault(u["block"]["page"] or 0, []).append(u)
-    for page, units in sorted(by_page.items()):
-        section = next((u["block"]["display_text"] for u in units if u["block"]["kind"] == "heading"), "")
+    groups: dict = {}
+    by_page = bool(doc["source"].get("pages"))
+    for u in _units(doc, keep):
+        b = u["block"]
+        groups.setdefault((b["page"] or 0) if by_page else tuple((b["section_path"] or [])[:2]), []).append(u)
+    for n, (where, units) in enumerate(groups.items(), 1):
+        page = where if by_page else None
+        section = (next((u["block"]["display_text"] for u in units if u["block"]["kind"] == "heading"), "") if by_page
+                   else " > ".join(where))
         for group in _pack([(u, i) for u in units for i in range(len(u["lines"]))], PARENT_CHARS):
-            pid = f"{key}:p{page}:{len(parents) + 1}"
+            pid = f"{key}:p{page}:{len(parents) + 1}" if by_page else f"{key}:s{n}:{len(parents) + 1}"
             parents.append({"id": pid, "page": page, "section": section, "text": "\n".join(_line(x) for x in group),
                             "block_ids": _ids(group)})
             for part in _pack(group, CHILD_CHARS):
@@ -240,21 +267,17 @@ def _texts(part: list) -> list[tuple[str, str]]:
     raw = "\n".join(u["raw"][i] for u, i in head + part)
     if len(text) <= CHILD_CHARS or u0["kind"] == "table":
         return [(text, raw)]
-    pieces, out, at = _split_text(text, CHILD_CHARS), [], 0
-    for piece in pieces:
-        need, start = len(re.sub(r"\s", "", piece)), at
-        while need and at < len(raw):
-            need -= not raw[at].isspace()
-            at += 1
-        out.append((piece, raw[start:at].strip()))
-    return out
+    pieces = _split_text(text, CHILD_CHARS)
+    return list(zip(pieces, _align(pieces, raw)))
 
 
 def _metadata(doc: dict, c: dict) -> dict:
     src = doc["source"]
-    return {"document_key": doc["document_key"], "doc_type": "IR", "corp_code": src["corp_code"],
-            "company": doc["card"]["company"], "period": src["period"],
-            "published_date": int(src["published_date"].replace("-", "")), "page": c["page"], "section": c["section"],
+    day = lambda d: int(d.replace("-", ""))
+    return {"document_key": doc["document_key"], "doc_type": src.get("doc_type", "IR"), "corp_code": src["corp_code"],
+            "company": COMPANIES[src["corp_code"]], "period": src["period"], "rcept_no": src.get("rcept_no", ""),
+            "report_code": src.get("report_code", ""), "published_date": day(src["published_date"]),
+            "valid_to": day(src.get("valid_to") or "9999-12-31"), "page": c["page"] or 0, "section": c["section"],
             "parent_id": c["parent_id"], "parent_text": next(p["text"] for p in doc["parents"] if p["id"] == c["parent_id"]),
             "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False), "about_skb": bool(_SKB.search(c["text"] + c["section"])),
             "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"]}
