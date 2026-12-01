@@ -99,6 +99,12 @@ public class JobService {
         return jobRepository.save(Job.create(jobType));
     }
 
+    /** 작업 종류. ai를 부르지 않는다. 없는 작업이면 {@code 404 C002}. */
+    @Transactional(readOnly = true)
+    public JobType typeOf(Long jobId) {
+        return findOrThrow(jobId).getJobType();
+    }
+
     @Transactional
     public void markStarted(Long jobId, String externalJobId) {
         Job job = findOrThrow(jobId);

@@ -25,7 +25,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 SOURCE = "naver_research"
 BASE_URL = "https://stock.naver.com"
-RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
+RAW_DIR = Path(__file__).resolve().parents[3] / "data" / "raw"   # 저장소 루트의 data/raw
 
 # 통신 3사: SK텔레콤, KT, LG유플러스
 DEFAULT_STOCK_CODES = ("017670", "030200", "032640")
