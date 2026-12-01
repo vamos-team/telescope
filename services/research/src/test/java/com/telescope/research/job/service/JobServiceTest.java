@@ -371,6 +371,23 @@ class JobServiceTest {
     }
 
     @Test
+    void 저장한_요청을_읽지_못하면_ai를_부르지_않고_FAILED로_끝낸다() {
+        // 배포로 요청 형식이 바뀌어(필드 타입 변경) 예전에 저장한 JSON을 읽지 못하는 경우.
+        // 모르는 필드는 Jackson 3 기본값이 무시라 읽기 실패가 아니다
+        Job job = jobService.create(JobType.ANALYSIS);
+        Job saved = jobRepository.findById(job.getId()).orElseThrow();
+        saved.queueStartRequest("{\"analysisRunId\":{\"was\":\"object\"},\"asOfDate\":\"not-a-date\"}");
+        jobRepository.save(saved);
+
+        JobResponse response = jobService.getJob(job.getId());
+
+        assertThat(response.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(response.errorMessage()).isEqualTo(JobService.START_REQUEST_UNREADABLE_MESSAGE);
+        assertThat(aiClient.startRequests).isEmpty();
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getStartRequest()).isNull();
+    }
+
+    @Test
     void 이미_접수된_작업은_다시_보내지_않는다() {
         Long id = queuedAnalysis(analysisRequest());
         jobService.send(id);

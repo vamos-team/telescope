@@ -58,6 +58,9 @@ public class JobService {
     /** 결과 저장이 한도만큼 실패해 포기할 때 남기는 사유. 사용자에게 보인다. */
     static final String RESULT_SAVE_FAILED_MESSAGE = "작업 결과를 저장하지 못했습니다.";
 
+    /** 저장한 시작 요청을 읽지 못해 보내지 못했을 때 남기는 사유. 사용자에게 보인다. */
+    static final String START_REQUEST_UNREADABLE_MESSAGE = "작업 요청을 읽지 못해 시작하지 못했습니다.";
+
     /** 이 서비스가 시작 요청을 저장해 보내고 다시 보내는 작업 종류와 그 요청 형식. */
     private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
             JobType.ANALYSIS, AnalysisRequest.class,
@@ -130,6 +133,7 @@ public class JobService {
      *   <li>ai가 응답하며 거절했다({@link AiCallRejectedException}): 접수되지 않은 것이 확실하므로 사유와 함께 실패로 끝낸다.</li>
      *   <li>응답을 받지 못했다(그 밖의 예외): 접수됐는지 모르므로 QUEUED로 두고 다음 조회 때 다시 보낸다.</li>
      *   <li>접수됐지만 번호를 저장하지 못했다: 실패로 끝내지 않는다. 다시 보내면 ai가 같은 번호를 돌려준다.</li>
+     *   <li>저장한 요청을 읽지 못했다: ai를 부르지 않고 실패로 끝낸다. 다시 보내도 같은 이유로 실패한다.</li>
      * </ul>
      *
      * @return 보낸 뒤의 작업 상태
@@ -139,9 +143,23 @@ public class JobService {
         if (!job.awaitsResend()) {
             return JobResponse.from(job);
         }
+        Object request;
+        try {
+            request = readStartRequest(job.getJobType(), job.getStartRequest());
+        } catch (RuntimeException e) {
+            // 저장한 요청을 읽지 못하면(배포로 요청 형식이 바뀜 등) 보내지 않았으므로 접수되지 않은 것이 확실하다.
+            // 다시 보내도 같은 이유로 실패하므로 기다리게 두지 않고 끝낸다
+            log.warn("저장한 시작 요청을 읽지 못해 보내지 않음: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
+            try {
+                return recordRejected(jobId, START_REQUEST_UNREADABLE_MESSAGE);
+            } catch (RuntimeException saveError) {
+                log.warn("시작 요청 읽기 실패 저장 실패: jobId={}, reason={}", jobId, saveError.getClass().getSimpleName());
+                return JobResponse.from(job);
+            }
+        }
         String externalJobId;
         try {
-            externalJobId = startOnAi(job.getJobType(), job.getStartRequest());
+            externalJobId = startOnAi(request);
         } catch (AiCallRejectedException e) {
             try {
                 return recordRejected(jobId, e.getMessage());
@@ -274,12 +292,21 @@ public class JobService {
         });
     }
 
-    /** 저장한 요청을 작업 종류에 맞는 시작 호출로 보내고 ai 접수 번호를 돌려준다. */
-    private String startOnAi(JobType jobType, String requestJson) {
-        return switch (jobType) {
-            case ANALYSIS -> aiClient.startAnalysis(StartRequestJson.read(requestJson, AnalysisRequest.class)).jobId();
-            case PREDICTION -> aiClient.startPrediction(StartRequestJson.read(requestJson, PredictionRequest.class)).jobId();
-            default -> throw new IllegalStateException("시작 요청을 다시 보낼 수 없는 작업 종류: " + jobType);
+    /** 저장한 요청 JSON을 작업 종류에 맞는 요청 형식으로 읽는다. 읽지 못하면 예외를 던진다. */
+    private Object readStartRequest(JobType jobType, String requestJson) {
+        Class<?> type = RESENDABLE.get(jobType);
+        if (type == null) {
+            throw new IllegalStateException("시작 요청을 다시 보낼 수 없는 작업 종류: " + jobType);
+        }
+        return StartRequestJson.read(requestJson, type);
+    }
+
+    /** 읽은 요청을 형식에 맞는 시작 호출로 보내고 ai 접수 번호를 돌려준다. */
+    private String startOnAi(Object request) {
+        return switch (request) {
+            case AnalysisRequest analysis -> aiClient.startAnalysis(analysis).jobId();
+            case PredictionRequest prediction -> aiClient.startPrediction(prediction).jobId();
+            default -> throw new IllegalStateException("보낼 수 없는 시작 요청 형식: " + request.getClass().getSimpleName());
         };
     }
 
