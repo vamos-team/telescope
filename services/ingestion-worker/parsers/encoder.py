@@ -182,3 +182,49 @@ def _crops(path: Path, tasks: list[dict]) -> dict[str, bytes]:
     finally:
         pdf.close()
     return out
+
+
+def encode_or_fallback(path, attempts: int = 0) -> tuple[dict, dict]:
+    try:
+        return encode(path), {"parse_status": "parsed", "parse_note": None, "parse_error": None, "encode_attempts": 0}
+    except Exception as e:
+        status = "raw_only" if attempts + 1 >= MAX_ATTEMPTS else "llm_pending"
+        note = f"인코딩 실패({type(e).__name__})"
+        try:
+            enc = fallback(path, type(e).__name__)
+        except Exception as e2:
+            note += f", 글 추출 실패({type(e2).__name__})"
+            enc = {"encoder": ENCODER_VERSION, "file": Path(path).name, "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+                   "file_type": Path(path).suffix.lstrip("."), "title": "", "page_count": 0, "pages": [],
+                   "warnings": [note], "blocks": [], "tables": []}
+        return enc, {"parse_status": status, "parse_note": note, "parse_error": type(e).__name__, "encode_attempts": attempts + 1}
+
+
+def fallback(path, error: str) -> dict:
+    path = Path(path)
+    blocks = []
+    if path.suffix.lower() == ".pdf":
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(str(path))
+        try:
+            texts = [pdf[i].get_textpage().get_text_range() for i in range(len(pdf))]
+        finally:
+            pdf.close()
+        items = [(i + 1, t) for i, t in enumerate(texts)]
+    else:
+        from lxml import etree
+        root = etree.parse(str(path), etree.XMLParser(recover=True, huge_tree=True)).getroot()
+        items = [(None, t) for t in re.split(r"\n\s*\n", "\n".join(root.itertext()))]
+    count: dict = {}
+    for page, text in items:
+        text = re.sub(r"[ \t]+", " ", text).strip()
+        if not text:
+            continue
+        count[page] = count.get(page, 0) + 1
+        blocks.append({"id": f"p{page or 0}-{count[page]}", "kind": "paragraph", "level": None, "page": page, "bbox": None,
+                       "section_path": [], "flags": ["fallback"], "origin": "plain_text", "table_no": None,
+                       "text": text, "display_text": text})
+    return {"encoder": ENCODER_VERSION, "file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "file_type": path.suffix.lstrip("."), "title": "", "page_count": len(count),
+            "pages": [{"page": p, "width": None, "height": None} for p in count if p],
+            "warnings": [f"인코딩 실패({error}) — 글만 뽑아 적재"], "blocks": blocks, "tables": []}

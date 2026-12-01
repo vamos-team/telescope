@@ -19,10 +19,10 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_
     pending_path = raw_dir / "_pending" / f"{corp_code}.json"
     pending = json.loads(pending_path.read_text(encoding="utf-8")) if pending_path.exists() else {}
     left = {}
-    for name, listing, fetch, skip in (
-            ("document", lambda: dart_xbrl.filings(corp_code, start, end, key), dart_document.fetch, _no_document),
-            ("prelim", lambda: dart_prelim.filings(corp_code, start, end, key), dart_prelim.fetch, lambda *_: False)):
-        stats[name], left[name] = _each(corp_code, raw_dir, key, listing, pending.get(name, []), fetch, skip)
+    for name, listing, fetch, source in (
+            ("document", lambda: dart_xbrl.filings(corp_code, start, end, key), dart_document.fetch, dart_document.SOURCE),
+            ("prelim", lambda: dart_prelim.filings(corp_code, start, end, key), dart_prelim.fetch, dart_prelim.SOURCE)):
+        stats[name], left[name] = _each(corp_code, raw_dir, key, listing, pending.get(name, []), fetch, source)
     if corp_code in ir_pdf.CORPS:
         stats["ir"] = _collect_ir(corp_code, start, end, raw_dir)
     stats["pending"] = {k: len(v) for k, v in left.items()} | {"ir": len(stats.get("ir", {}).get("missing", []))}
@@ -33,7 +33,7 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_
     return stats
 
 
-def _each(corp_code: str, raw_dir: Path, key: str, listing, waiting: list[dict], fetch, skip) -> tuple[dict, list[dict]]:
+def _each(corp_code: str, raw_dir: Path, key: str, listing, waiting: list[dict], fetch, source: str) -> tuple[dict, list[dict]]:
     stats = {"saved": 0, "exists": 0, "missing_on_dart": 0, "pending": 0}
     try:
         items = listing()
@@ -44,14 +44,14 @@ def _each(corp_code: str, raw_dir: Path, key: str, listing, waiting: list[dict],
     todo = list({f["rcept_no"]: f for f in waiting + items}.values())
     left = []
     for f in todo:
-        if skip(corp_code, f, raw_dir):
+        if _missing_marker(source, corp_code, f, raw_dir).exists():
             stats["missing_on_dart"] += 1
             continue
         try:
             stats["saved" if fetch(corp_code, f, raw_dir, key) else "exists"] += 1
         except dart_xbrl.DartError as e:
             if e.status in _NO_FILE:
-                _mark_missing(corp_code, f, raw_dir)
+                dart_document._write(_missing_marker(source, corp_code, f, raw_dir), json.dumps(f, ensure_ascii=False).encode("utf-8"))
                 stats["missing_on_dart"] += 1
             else:
                 left.append(f)
@@ -61,17 +61,9 @@ def _each(corp_code: str, raw_dir: Path, key: str, listing, waiting: list[dict],
     return stats, left
 
 
-def _missing_marker(corp_code: str, f: dict, raw_dir: Path) -> Path:
-    return raw_dir / dart_document.SOURCE / corp_code / f"{f['rcept_no']}_{f.get('report_code', '')}.nodoc"
-
-
-def _no_document(corp_code: str, f: dict, raw_dir: Path) -> bool:
-    return _missing_marker(corp_code, f, raw_dir).exists()
-
-
-def _mark_missing(corp_code: str, f: dict, raw_dir: Path) -> None:
-    if "report_code" in f:
-        dart_document._write(_missing_marker(corp_code, f, raw_dir), json.dumps(f, ensure_ascii=False).encode("utf-8"))
+def _missing_marker(source: str, corp_code: str, f: dict, raw_dir: Path) -> Path:
+    suffix = f"_{f['report_code']}" if f.get("report_code") else ""
+    return raw_dir / source / corp_code / f"{f['rcept_no']}{suffix}.nodoc"
 
 
 def _collect_ir(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:

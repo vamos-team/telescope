@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from parsers.align import MODEL_ENV, _embed, _setting
-from parsers.encoder import ENCODER_VERSION, apply_vision, encode, vision_tasks
+from parsers.encoder import ENCODER_VERSION, apply_vision, encode_or_fallback, vision_tasks
 from parsers.markdown import VISION_MARK, _split_text
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -20,7 +20,7 @@ _PERIOD = re.compile(r"(\d{4})Q([1-4])")
 
 
 def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=IR_CORPS,
-         model: str | None = None, log=print) -> dict:
+         model: str | None = None, log=print, retry_encode: bool = True) -> dict:
     model = model or _env(MODEL_ENV)
     if not model:
         raise RuntimeError(f"{MODEL_ENV}가 없습니다")
@@ -31,14 +31,14 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
     for corp in corp_codes:
         for pdf in sorted((Path(raw_dir) / "ir" / corp).glob("*.pdf")):
             try:
-                _load_one(pdf, corp, out_dir, collection, vision, model, done, log)
+                _load_one(pdf, corp, out_dir, collection, vision if retry_encode else None, model, done, log, retry_encode)
             except Exception as e:
                 done["failed_docs"].append(f"{corp}:{pdf.stem}:{type(e).__name__}")
                 log(f"{corp} {pdf.stem}: 적재 실패({type(e).__name__}) — 다음 문서로 넘어감")
     return done
 
 
-def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, done: dict, log) -> None:
+def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, done: dict, log, retry_encode: bool = True) -> None:
     meta = json.loads(pdf.with_suffix(".json").read_text(encoding="utf-8"))
     if not meta.get("published_date"):
         done["no_date"].append(f"{corp}:{pdf.stem}")
@@ -46,7 +46,7 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
         return
     path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-    doc, reused = _document(pdf, meta, path)
+    doc, reused = _document(pdf, meta, path, retry_encode)
     v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
     doc["parents"], doc["chunks"] = chunks(doc["document_key"], doc)
     if not reused or v["attempted"] or saved is None or _fingerprint(saved) != _fingerprint(doc):
@@ -58,10 +58,24 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
     log(f"{doc['document_key']}: 조각 {len(doc['chunks'])}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
 
 
+def tally(done: dict, doc: dict) -> None:
+    status = doc["source"].get("parse_status") or "parsed"
+    tasks = doc.get("vision", [])
+    done["raw_only"] = done.get("raw_only", 0) + (status == "raw_only") + sum(t["status"] == "failed" for t in tasks)
+    done["parse_pending"] = done.get("parse_pending", 0) + (status == "llm_pending") + sum(t["status"] == "pending" for t in tasks)
+
+
 def store(collection, doc: dict, model: str, done: dict) -> None:
+    tally(done, doc)
     key, chunks = doc["document_key"], doc["chunks"]
     if _loaded(collection, doc):
         done["reused"] += 1
+        got = collection.get(where={"document_key": key}, include=["metadatas"], limit=1)
+        if got["metadatas"] and "parse_error" not in got["metadatas"][0]:
+            fp = _fingerprint(doc)
+            for i in range(0, len(chunks), 1000):
+                part = chunks[i:i + 1000]
+                collection.update(ids=[c["id"] for c in part], metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in part])
     else:
         collection.delete(where={"document_key": key})
         if chunks:
@@ -98,7 +112,7 @@ def _env(name: str) -> str:
 def _fingerprint(doc: dict) -> str:
     import hashlib
     body = json.dumps([doc.get("card"), doc["source"]["published_date"], doc["source"].get("valid_to"), doc["source"]["file"],
-                       [(c["id"], c["text"]) for c in doc["chunks"]]], ensure_ascii=False)
+                       [(c["id"], c["text"], c.get("parse_status"), c.get("parse_note")) for c in doc["chunks"]]], ensure_ascii=False)
     return hashlib.sha1(body.encode("utf-8")).hexdigest()
 
 
@@ -116,7 +130,7 @@ def _vision():
     return OpenAIVisionHandler(key)
 
 
-def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
+def _document(pdf: Path, meta: dict, out: Path, retry_encode: bool = True) -> tuple[dict, bool]:
     corp, period = meta["corp_code"], meta["fiscal_period"]
     year, quarter = _PERIOD.fullmatch(period).groups()
     key = f"ir:{corp}:{period}"
@@ -127,16 +141,18 @@ def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
                  "date_source": meta.get("date_source"), "file": f"ir/{corp}/{pdf.name}"}
     if out.exists():
         old = json.loads(out.read_text(encoding="utf-8"))
-        if old["source"]["encoder"] == ENCODER_VERSION and old["source"]["sha256"] == _sha256(pdf):
+        if (old["source"]["encoder"] == ENCODER_VERSION and old["source"]["sha256"] == _sha256(pdf)
+                and (old["source"].get("parse_status") != "llm_pending" or not retry_encode)):
             kept = {t["block_id"]: t for t in old.get("vision", [])}
             old["vision"] = [kept.get(t["block_id"], t) for t in vision_tasks(old)]
             old["card"] = card
             old["source"].update(from_meta)
             return old, True
-    enc = encode(pdf)
+    tried = json.loads(out.read_text(encoding="utf-8"))["source"].get("encode_attempts", 0) if out.exists() else 0
+    enc, state = encode_or_fallback(pdf, tried)
     doc = {"document_key": key, "card": card,
            "source": {**from_meta, "sha256": enc["sha256"], "encoder": enc["encoder"], "page_count": enc["page_count"],
-                      "pages": enc["pages"], "warnings": enc["warnings"]},
+                      "pages": enc["pages"], "warnings": enc["warnings"], **state},
            "blocks": enc["blocks"], "tables": enc["tables"], "vision": vision_tasks(enc), "parents": [], "chunks": []}
     return doc, False
 
@@ -153,9 +169,28 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+_RANK = {t: i for i, t in enumerate(("parsed", "llm_parsed", "vlm_parsed", "vlm_pending", "llm_pending", "raw_only"))}
+
+
 def _units(doc: dict, keep=None) -> list[dict]:
+    units = []
+    tasks = {t["block_id"]: t for t in doc.get("vision", [])}
+    doc_status = doc["source"].get("parse_status") or "parsed"
+    for u in _block_units(doc, keep):
+        t = tasks.get(u["block"]["id"])
+        status = {"done": "vlm_parsed", "pending": "vlm_pending", "failed": "raw_only"}[t["status"]] if t else (
+            doc_status if "fallback" in (u["block"]["flags"] or []) else "parsed")
+        own = status == doc_status != "parsed"
+        units.append({**u, "status": status,
+                      "note": (t or {}).get("note") or (doc["source"].get("parse_note") if own else None),
+                      "error": (t or {}).get("error") if t and t["status"] != "done" else (doc["source"].get("parse_error") if own else None)})
+    return units
+
+
+def _block_units(doc: dict, keep=None) -> list[dict]:
     tables = {t["table_no"]: t for t in doc["tables"]}
     read = {t["block_id"]: t["result"] for t in doc.get("vision", []) if t["status"] == "done"}
+    noted = {t["block_id"]: t["note"] for t in doc.get("vision", []) if t["status"] == "failed" and t.get("note")}
     units = []
     for b in doc["blocks"]:
         flags = b["flags"] or []
@@ -163,6 +198,9 @@ def _units(doc: dict, keep=None) -> list[dict]:
             continue
         if b["id"] in read:
             units += _vision_units(b, read[b["id"]])
+        elif b["id"] in noted and not b["text"].strip():
+            text = f"[LLM 주석] {noted[b['id']]}"
+            units.append({"block": b, "lines": [text], "raw": [text], "kind": "text"})
         elif "needs_vision" in flags or "empty_page" in flags or "decor_page" in flags:
             continue
         elif b["kind"] == "table" and b["table_no"] in tables:
@@ -226,9 +264,13 @@ def chunks(key: str, doc: dict, keep=None) -> tuple[list[dict], list[dict]]:
                             "block_ids": _ids(group)})
             for part in _pack(group, CHILD_CHARS):
                 for text, raw in _texts(part):
+                    status = max((u["status"] for u, _ in part), key=_RANK.get)
+                    note = next((u["note"] for u, _ in part if u.get("note")), None)
+                    error = next((u["error"] for u, _ in part if u.get("error")), None)
                     chunks.append({"id": f"{pid}:{len(chunks) + 1}", "parent_id": pid, "page": page, "section": section,
                                    "block_ids": _ids(part), "kind": "table" if all(u["kind"] == "table" for u, _ in part) else "text",
-                                   "vlm": any(u.get("vlm") for u, _ in part), "text": text, "embed_text": raw})
+                                   "vlm": any(u.get("vlm") for u, _ in part), "parse_status": status, "parse_note": note, "parse_error": error,
+                                   "text": text, "embed_text": raw})
     return parents, chunks
 
 
@@ -279,7 +321,9 @@ def _metadata(doc: dict, c: dict) -> dict:
             "report_code": src.get("report_code", ""), "published_date": day(src["published_date"]),
             "valid_to": day(src.get("valid_to") or "9999-12-31"), "page": c["page"] or 0, "section": c["section"],
             "parent_id": c["parent_id"], "parent_text": next(p["text"] for p in doc["parents"] if p["id"] == c["parent_id"]),
-            "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False), "about_skb": bool(_SKB.search(c["text"] + c["section"])),
+            "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False),
+            "parse_status": c.get("parse_status", "parsed"), "parse_note": c.get("parse_note") or "",
+            "parse_error": c.get("parse_error") or "", "about_skb": bool(_SKB.search(c["text"] + c["section"])),
             "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"]}
 
 

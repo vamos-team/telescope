@@ -10,18 +10,18 @@ from decimal import Decimal
 from pathlib import Path
 
 SCHEMA = """
-CREATE TABLE prelim_filing (
-  rcept_no VARCHAR PRIMARY KEY, corp_code VARCHAR NOT NULL, report_nm VARCHAR NOT NULL, basis VARCHAR NOT NULL,
-  period VARCHAR NOT NULL, period_end DATE NOT NULL, published_date DATE NOT NULL, unit VARCHAR NOT NULL,
+CREATE OR REPLACE TABLE prelim_filing (
+  rcept_no VARCHAR PRIMARY KEY, corp_code VARCHAR NOT NULL, report_nm VARCHAR NOT NULL, basis VARCHAR,
+  period VARCHAR, period_end DATE, published_date DATE NOT NULL, unit VARCHAR,
   status VARCHAR NOT NULL, superseded_by VARCHAR, superseded_on DATE, source_zip VARCHAR NOT NULL,
-  source_sha256 VARCHAR NOT NULL);
-CREATE TABLE prelim_value (
+  source_sha256 VARCHAR NOT NULL, parse_status VARCHAR NOT NULL, parse_note VARCHAR);
+CREATE OR REPLACE TABLE prelim_value (
   rcept_no VARCHAR NOT NULL, metric VARCHAR NOT NULL, span VARCHAR NOT NULL, value DECIMAL(38, 2),
   prev_value DECIMAL(38, 2), yoy_base DECIMAL(38, 2), qoq_pct DOUBLE, yoy_pct DOUBLE, qoq_note VARCHAR,
   yoy_note VARCHAR, PRIMARY KEY (rcept_no, metric, span));
-CREATE MACRO prelim_as_of(d) AS TABLE
+CREATE OR REPLACE MACRO prelim_as_of(d) AS TABLE
   SELECT f.*, v.* EXCLUDE (rcept_no) FROM prelim_filing f JOIN prelim_value v USING (rcept_no)
-  WHERE f.published_date <= d AND (f.superseded_on IS NULL OR f.superseded_on > d);
+  WHERE f.status = 'estimate' AND f.published_date <= d AND (f.superseded_on IS NULL OR f.superseded_on > d);
 """
 _SUPERSEDE = """
 UPDATE prelim_filing p SET superseded_by = s.by, superseded_on = s.on FROM (
@@ -32,8 +32,9 @@ UPDATE prelim_filing p SET superseded_by = s.by, superseded_on = s.on FROM (
     FROM prelim_filing p
     LEFT JOIN (SELECT corp_code, period_end, rcept_no, rcept_date AS filed_on FROM stmt.filing WHERE amends IS NULL) r
       ON r.corp_code = p.corp_code AND r.period_end = p.period_end
+    WHERE p.status IN ('estimate', 'unresolved')
     WINDOW w AS (PARTITION BY p.corp_code, p.period, p.basis ORDER BY p.rcept_no))) s
-WHERE p.rcept_no = s.rcept_no AND s.by IS NOT NULL
+WHERE p.rcept_no = s.rcept_no AND s.by IS NOT NULL AND p.status = 'estimate'
 """
 METRICS = (("revenue", ("매출액", "영업수익")), ("op_income", ("영업이익",)),
            ("pretax_income", ("법인세비용차감전",)), ("net_income_controlling", ("지배기업", "지배주주")),
@@ -44,9 +45,10 @@ _QUARTER_END = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}
 
 
 def load_into(con, raw_dir: Path, corp_codes=None) -> dict:
+    from loaders import repair
     con.execute(SCHEMA)
     filings = values = 0
-    skipped = []
+    unresolved = []
     for meta_path in sorted((Path(raw_dir) / "dart_prelim").glob("*/*.json")):
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         if corp_codes and meta["corp_code"] not in corp_codes:
@@ -54,43 +56,94 @@ def load_into(con, raw_dir: Path, corp_codes=None) -> dict:
         zp = meta_path.with_suffix(".zip")
         if not zp.exists():
             continue
+        record = repair.record(raw_dir, "prelim", meta["rcept_no"])
+        rec, parse_status, note, error = None, "parsed", None, None
         try:
             rec = read(zp, meta)
+            if record and record["status"] != "parsed":
+                repair.close_item(raw_dir, record)
         except Exception as e:
-            skipped.append(f"{meta['rcept_no']}:{type(e).__name__}")
+            error = type(e).__name__
+            if record and record["status"] == "llm_parsed":
+                try:
+                    rec, parse_status = read(zp, meta, record["params"]), "llm_parsed"
+                    note = f"prelim_form {json.dumps(record['params'], ensure_ascii=False)}" + (
+                        f" [LLM 주석] {record['note']}" if record.get("note") else "")
+                except Exception as e2:
+                    record = repair.reopen_item(raw_dir, record, type(e2).__name__)
+        if rec is None:
+            record = record or repair.open_item(raw_dir, "prelim", meta["rcept_no"], meta["corp_code"],
+                                                f"dart_prelim/{meta['corp_code']}/{zp.name}", error)
+            unresolved.append(meta["rcept_no"])
+            basis, period = _guess(zp, meta)
+            con.execute("INSERT INTO prelim_filing VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'unresolved', NULL, NULL, ?, ?, ?, ?)",
+                        [meta["rcept_no"], meta["corp_code"], meta["report_nm"].strip(), basis, period,
+                         f"{period[:4]}-{_QUARTER_END[int(period[-1])]}" if period else None, _day(meta["rcept_dt"]),
+                         f"dart_prelim/{meta['corp_code']}/{zp.name}", hashlib.sha256(zp.read_bytes()).hexdigest(),
+                         record["status"], repair.note_text(record)])
             continue
-        con.execute("INSERT INTO prelim_filing VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'estimate', NULL, NULL, ?, ?)",
+        con.execute("INSERT INTO prelim_filing VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'estimate', NULL, NULL, ?, ?, ?, ?)",
                     [rec["rcept_no"], rec["corp_code"], rec["report_nm"], rec["basis"], rec["period"], rec["period_end"],
                      rec["published_date"], rec["unit"], f"dart_prelim/{meta['corp_code']}/{zp.name}",
-                     hashlib.sha256(zp.read_bytes()).hexdigest()])
+                     hashlib.sha256(zp.read_bytes()).hexdigest(), parse_status, note])
         for v in rec["values"]:
             con.execute("INSERT INTO prelim_value VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [rec["rcept_no"], *v])
         filings += 1
         values += len(rec["values"])
     con.execute(_SUPERSEDE)
-    superseded = con.execute("SELECT count(*) FROM prelim_filing WHERE superseded_on IS NOT NULL").fetchone()[0]
+    superseded = con.execute("SELECT count(*) FROM prelim_filing WHERE status = 'estimate' AND superseded_on IS NOT NULL").fetchone()[0]
     return {"filings": filings, "values": values, "superseded": superseded, "estimate_now": filings - superseded,
-            "skipped": skipped}
+            "unresolved": unresolved}
 
 
-def read(zip_path: Path, meta: dict) -> dict:
+def _guess(zip_path: Path, meta: dict) -> tuple[str, str | None]:
+    basis = "consolidated" if "연결" in meta["report_nm"] else "separate"
+    try:
+        return basis, _period(_rows(zip_path), meta["rcept_no"])
+    except Exception:
+        return basis, None
+
+
+def _day(yyyymmdd: str) -> str:
+    return f"{yyyymmdd[:4]}-{yyyymmdd[4:6]}-{yyyymmdd[6:8]}"
+
+
+def read(zip_path: Path, meta: dict, fix: dict | None = None) -> dict:
     rows = _rows(zip_path)
     flat = " ".join(" ".join(r) for r in rows)
-    unit = re.search(r"단위\s*[:：]\s*([가-힣]*원)", flat).group(1)
+    fix = fix or {}
+    printed = re.search(r"단위\s*[:：]\s*([가-힣]*원)", flat)
+    unit = printed.group(1) if printed else fix.get("unit")
+    if fix.get("unit") and fix["unit"] != unit:
+        raise ValueError(f"고른 단위({fix['unit']})가 표의 단위({unit})와 다름")
+    if unit is None or (not printed and unit not in flat):
+        raise ValueError("표에서 단위를 확인할 수 없음")
     period = _period(rows, meta["rcept_no"])
-    turn_layout = "흑자적자전환" in flat.replace(" ", "")
+    layout = fix.get("layout") or ("turn" if "흑자적자전환" in flat.replace(" ", "")
+                                   else "amount" if "증감액" in flat.replace(" ", "") else "plain")
+    labels = {re.sub(r"\s", "", v): k for k, v in (fix.get("labels") or {}).items() if v}
+    if fix.get("labels"):
+        named = [v for v in fix["labels"].values() if v]
+        row_names = {re.sub(r"\s", "", r[0]) for r in rows if r}
+        if len(set(named)) != len(named) or any(l not in row_names for l in labels):
+            raise ValueError("고른 행 이름이 겹치거나 표에 없음")
+        if any(_metric(l) not in (None, m) for l, m in labels.items()):
+            raise ValueError("고른 행 이름이 다른 지표 이름과 맞음")
+        if not re.search(r"매출|영업수익", next((l for l, m in labels.items() if m == "revenue"), "")):
+            raise ValueError("매출 행이 매출·영업수익이 아님")
+    find = (lambda lab: labels.get(re.sub(r"\s", "", lab))) if labels else _metric
     values, metric = [], None
     for r in rows:
         if re.match(r"^2\.\s*정보제공", r[0]):
             break
         if len(r) >= 3 and r[1] in ("당해실적", "누계실적"):
-            metric, span, cells = _metric(r[0]), r[1], r[2:]
+            metric, span, cells = find(r[0]), r[1], r[2:]
         elif r[0] in ("당해실적", "누계실적") and metric:
             span, cells = r[0], r[1:]
         else:
             continue
         if metric:
-            values.append((metric, "quarter" if span == "당해실적" else "cumulative", *_split(cells, turn_layout, UNITS[unit])))
+            values.append((metric, "quarter" if span == "당해실적" else "cumulative", *_split(cells, layout, UNITS[unit])))
     if not any(m == "revenue" for m, *_ in values):
         raise ValueError(f"{meta['rcept_no']}: 매출액을 읽지 못함")
     name = meta["report_nm"].strip()
@@ -99,6 +152,24 @@ def read(zip_path: Path, meta: dict) -> dict:
             "period_end": f"{period[:4]}-{_QUARTER_END[int(period[-1])]}",
             "published_date": f"{meta['rcept_dt'][:4]}-{meta['rcept_dt'][4:6]}-{meta['rcept_dt'][6:]}",
             "unit": unit, "values": values}
+
+
+def plain_lines(zip_path: Path) -> list[str]:
+    rows = [" | ".join(r) for r in _rows(zip_path)]
+    if rows:
+        return rows
+    text = _decoded(zip_path)
+    text = html.unescape(re.sub(r"<[^>]+>", "\n", text))
+    return [l for l in (re.sub(r"\s+", " ", x).strip() for x in text.splitlines()) if l]
+
+
+def _decoded(zip_path: Path) -> str:
+    z = zipfile.ZipFile(zip_path)
+    raw = z.read(z.namelist()[0])
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("euc-kr")
 
 
 def _rows(zip_path: Path) -> list[list[str]]:
@@ -142,13 +213,15 @@ def _num(s: str) -> Decimal | None:
     return -abs(v) if s.startswith("(") else v
 
 
-def _split(cells: list[str], turn_layout: bool, scale: int) -> tuple:
+def _split(cells: list[str], layout: str, scale: int) -> tuple:
     v = cells + [""] * 8
-    if turn_layout:
+    if layout == "turn":
         cur, prev, qoq, qturn, base, yoy, yturn = v[:7]
     else:
         cur, prev, qoq, base, yoy = v[:5]
         qturn, yturn = qoq, yoy
+        if layout == "amount":
+            qoq, yoy = (re.search(r"\(([^)]*)\)", x).group(1) if re.search(r"\(([^)]*)\)", x) else x for x in (qoq, yoy))
     money = lambda s: None if _num(s) is None else _num(s) * scale
     pct = lambda s: None if _num(s) is None else float(_num(s))
     note = lambda s: next((t for t in TURNS if t in s.replace(" ", "")), None)
