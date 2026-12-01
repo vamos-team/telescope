@@ -242,7 +242,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | 단계 | 입력 | 출력 | 맡는 것 |
 |---|---|---|---|
 | ① 펼치기 | `canvas`, `allowedDocuments`, `dataVersion`, `JobContext` | `lines: EvidenceLine[]`(3.3), `memos: Memo[]`, `links[]`, `skipped: {cardId, reason}[]` | 코드 + retrieval |
-| ② 계산 | `lines`, 표 카드의 고른 열 전체 값 | `facts[]`(`insights[].facts` 후보, `moves` 최대 5개), `codeFindings[]`(연결·별도 섞임, 단위 환산, 사용자 수정값, 연결 없는 카드) | 코드 |
+| ② 계산 | `lines`, 표 카드의 고른 열 전체 값 | `facts[]`(`insights[].facts` 후보, `moves` 최대 5개. 사실마다 cite·발행일 필수, prediction.md 3.8), `codeFindings[]`(연결·별도 섞임, 단위 환산, 사용자 수정값, 연결 없는 카드) | 코드 |
 | ③ 메모 읽기 | `memos`, `links`, 문서 카드 요약 줄, `userInput` | `memoKinds[]`, `claims[]`(근거 없음) | LLM 1차 |
 | ④ 근거 찾기 | `claims[].text`, `JobContext` | `docLines: EvidenceLine[]`(`source`가 IR·AR·뉴스·사내, `value` 없음) | retrieval |
 | ⑤ 판정과 글 | `claims`, 근거 후보(`lines` + `docLines`, cite·라벨·값만), `facts`, `codeFindings`, `userInput` | 주장별 `{evidence: [{cite, fit, ok}], verdict, need}`, `insights[].ai`, `overall`, `note`, `llmFindings[]` | LLM 2차 |
@@ -350,7 +350,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 }
 ```
 
-- 질문의 cite는 고른 주장의 근거, ①에서 읽은 줄, `focusChunks` 안에서만 인정한다. 질문 근거 범위를 고른 주장 안으로 더 좁힐지는 research 미정 항목이다(`analysis.md` 4장).
+- 질문의 cite는 검토 결과의 cite(주장 근거·사실)와 허용 문서 `doc:{id}`만 인정한다. ①에서 읽은 DuckDB 재무 칸은 같은 cite가 검토 결과에 있을 때만 근거가 된다. 질문 근거 범위는 research 미정 항목(`analysis.md` 4장)이고, 이것이 ai 제안이다(prediction.md 3.8).
 - 가정은 LLM을 거치지 않는다. 값·기간·cite·발행일이 모두 근거 줄에서 온다.
 
 ### 2.4 LLM 호출 규칙

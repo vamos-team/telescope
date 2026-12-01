@@ -163,9 +163,29 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 - 의제 키워드는 문장 조각에서 후보를 뽑는다. 조각이 없으면 `agenda_weights`가 `null`이다. "배로"(← "2배로")처럼 후보 추출의 잡음이 섞일 수 있다.
 - 모델이 실패하면 작업을 실패시킨다("예측 모델을 실행하지 못했습니다.", agent-pipeline.md G8 (a)). 신호 없는 질문을 같은 결과처럼 저장하지 않는다.
 
+#### 문서 자료(AR·IR·뉴스·리포트)가 없을 때
+
+- **돈다.** 꼭 필요한 입력은 재무 수치 1분기 이상뿐이다. 문장 조각이 0개여도 두 백엔드 모두 결과를 낸다(2026-12-01 로컬 확인).
+  - 확인 조건: SKT 재무 격자, 허용 문서 0개, 주장 근거는 공시뿐(문장 0개), 가짜 LLM.
+- 문장이 없으면 빠지는 신호:
+  - `agenda`(의제 키워드)가 빈다. D7은 키워드 후보를 문장에서 뽑기 때문이다.
+  - `focusChunks`가 빈다.
+  - 신호 보고서는 재무 칸과 분류 확률만으로 만들어진다.
+- 그래도 질문은 만들어진다. 근거는 검토 결과의 공시 근거·사실이다.
+- 사업보고서(AR) 같은 공시 문서는 원래 문장으로 넣지 않는다. 공시 수치는 재무 격자로 들어가기 때문이다(3.1).
+
+| 백엔드 | 시간(로드 포함) | 투자의견 | 목표가 방향 | 서프라이즈 | 근거 유형 1위 | 주목 칸 |
+|---|---|---|---|---|---|---|
+| D7 | 16초 | BUY 0.71 | KEEP 0.78 | INLINE 0.45 | 물량·가격·비용 0.37 | 2025Q4 영업이익·매출액 |
+| htca(v0) | 23초 | BUY 0.42 | KEEP 0.73 | BEAT 0.41 | 주주환원 0.75 | 영업이익·매출액·감가상각비(분기 없음) |
+
+- 실패하는 경우는 기준 시점 이전 재무 수치가 하나도 없을 때뿐이다(3.1).
+- 문장이 없으면 문장 정보가 빠지므로 신호가 약해진다. Jupeter-v1.1 지표로 보면 외부 문장을 뺄 때 근거 유형 AUC가 0.74에서 0.68로 떨어진다. 빠진 사실은 `meta.signals.focusChunks`·`agenda`가 비어 있는 것으로 드러난다.
+
 ### 3.3 ③ 가정 (`pipeline.build_assumptions`)
 
 - 태그마다 그 계정의 가장 최근 분기 공시값을 원 → 십억원(소수 첫째 자리)으로 바꾼다. 값·기간·cite·발행일이 모두 ①의 재무 수치에서 온다. LLM을 거치지 않는다.
+- **그 칸의 cite가 검토 결과에 있을 때만 가정을 만든다(3.8).** 없으면 만들지 않고 `meta.warnings`에 "가정 '{태그}'의 근거 칸이 검토 결과에 없어 만들지 않았습니다"를 남긴다. 값은 공시 원본값(DuckDB)이다. 캔버스에서 고친 셀이어도 가정에는 원본값을 쓴다.
 - 가정 태그(G6): 기본 `rev`, `opi`, `da`. 데모 `deliverables[].assume` 합집합(`rev`, `opi`, `comm`, `opex`, `labor`, `da`) 중 재무 격자 16계정에 있는 것만이다. `comm`·`opex`·`labor`는 16계정에 없어 가정을 만들 수 없다(`meta.warnings`에 남김).
 
 | 태그 | 계정 |
@@ -203,7 +223,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 | 칸 | 규칙 |
 |---|---|
 | `evidenceTypes` | 확률 상위 3개. 근거 유형 11개는 서로 독립이라 합이 1이 아니다 |
-| `focusCells`, `focusChunks` | 가중치 0.05 이상, 상위 3개. 재무 칸은 ①의 수치에서 cite를 붙인다(잠정실적 칸과 분기가 없는 칸은 `cite: null`). 문장은 `chunk_id` 대신 cite |
+| `focusCells`, `focusChunks` | 가중치 0.05 이상, 상위 3개. 재무 칸의 cite는 그 칸이 검토 결과에 있을 때만 붙이고, 없으면 `cite: null`이다(3.8). 잠정실적 칸과 분기가 없는 칸도 `null`이다. 문장은 `chunk_id` 대신 cite |
 | `expectedReturnPct` | 보고서에만 남긴다. LLM에 주지 않는다(2.2) |
 | `missingInputs`, `warnings` | 모델에 들어가지 못한 입력과 모델 경고. LLM이 신호를 단정하지 않게 함께 준다 |
 
@@ -213,7 +233,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 - LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. 구현체와 SDK 버전은 등록(5장) 때 정한다.
 - 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label), `signals`(보고서에서 `model`·`expectedReturnPct`를 뺀 것), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
-- `citable` = 고른 주장의 근거 + 가정의 재무 수치 + 주목 칸의 재무 수치 + 주목 문장. 이 밖의 cite는 ⑥에서 뺀다.
+- `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
 - 출력:
 
 ```json
@@ -225,7 +245,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 ### 3.6 ⑥ 확인 (`pipeline.check_questions`)
 
-1. `citable`에 없는 cite를 뺀다. 근거를 모두 잃은 질문은 뺀다.
+1. `citable`에 없는 cite를 뺀다. 근거를 모두 잃은 질문은 뺀다. `citable`은 모두 발행일이 기준 시점 이하인 근거다(3.8).
 2. `q`·`why`의 숫자를 인용한 근거 내용의 숫자와 견준다. 기간 표기(`2025년`, `2025Q4`, `4Q25`, `3분기`)는 검사하지 않는다.
    - `why`에 근거에 없는 숫자가 있으면 `why`를 비운다.
    - `q`에 있으면 질문을 뺀다(질문 문장 자체가 틀린 숫자를 전제하므로).
@@ -251,6 +271,55 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 - `questions`·`assumptions`는 계약 2.14 모양이다. `meta`는 제안 칸이다(agent-pipeline.md 2.5, K4). `droppedQuestions`를 더했다.
 - 결과에 모델 내부 `chunk_id`가 나오지 않는다(agent-pipeline.md A1). LLM 입력에도 없다.
+
+### 3.8 근거(cite) 범위와 발행일
+
+research는 저장할 때 근거마다 두 가지를 확인하고, 통과하지 못한 근거는 빼고 저장한다(계약 C6·C9·C10).
+- **범위(C10)**: 이번 분석 캔버스의 표 카드 셀인지, 허용 문서의 `doc:{documentVersionId}`인지, 대시보드 카드인지.
+- **기준 시점(C9)**: `publishedDate`가 `asOfDate` 이하인지.
+
+질문 요청에는 캔버스가 없다. 그래서 질문 단계가 만든 cite가 research 확인을 통과하려면, 이미 확인을 통과한 근거이거나 허용 문서여야 한다.
+
+#### 결정: 질문·가정의 cite는 두 종류뿐이다
+
+1. **검토 결과에 있는 cite**: `review.claims[].evidence[].cite`와 `review.insights[].facts[].cite`. research가 검토를 저장할 때 범위·기준 시점을 이미 확인했고, 발행일도 함께 있다.
+2. **허용 문서**: `[doc:{documentVersionId}]`. id가 `JobContext`의 허용 문서 목록에 있어야 한다. 발행일은 `allowedDocuments[].publishedDate`다.
+
+| 근거 종류 | 어디서 | 질문 cite | 가정 cite | 이유 |
+|---|---|---|---|---|
+| 주장 근거 `claims[].evidence[]` | 검토 결과 | ✓ | 재무 칸이면 ✓ | 범위·발행일 확인을 이미 통과 |
+| 사실 `insights[].facts[]` | 검토 결과(코드 계산) | ✓ | 재무 칸이면 ✓ | 위와 같다. 사실은 cite 필수다(아래 "검토 쪽 사실의 cite") |
+| 허용 문서 `doc:{id}` | `allowedDocuments`, 문서 조각(retrieval) | ✓ | ✗ | 허용 문서 안이면 범위 통과. 가정은 공시 원본값이라 문서를 쓰지 않는다 |
+| DuckDB 재무 칸(① 재무 격자) | retrieval | 같은 cite가 검토 결과에 있을 때만 | 같은 조건 | 캔버스에 없는 셀이면 research가 범위(C10)에서 뺀다 |
+| 잠정실적 칸, 분기가 없는 칸 | 예측모델 | ✗ | ✗ | 근거 ID가 없다 |
+| 대시보드 `dash:` | — | ✗ | ✗ | MVP에서 agent는 대시보드 카드를 펼치지 않는다(agent-pipeline.md K6) |
+
+- DuckDB 재무 칸은 **모델 입력(재무 격자 12분기)으로는 모두 쓴다.** 다만 질문·가정의 근거로는 검토 결과에 같은 셀이 있을 때만 쓴다. 같은 셀인지는 cite 문자열이 같은지로 본다. 그래서 retrieval이 재무 칸에 붙이는 cite가 캔버스 표 셀과 같은 규칙(`[{tableId}#r{행}c{열}]`, agent-pipeline.md K5)이어야 한다. 이 규칙이 정해지기 전에는 재무 칸이 질문·가정의 근거가 되지 않는다.
+- 이 범위는 research의 미정 항목 "질문 근거 범위"(`docs/backend/analysis.md` 4장)에 대한 ai 제안이다. 고른 주장의 근거로만 좁히면, 모델이 가리킨 허용 문서 문장(`focusChunks`)을 근거로 쓰지 못한다. 그러면 예측모델 문장 포인터를 쓰는 의미가 없어진다. 허용 문서 전체는 이미 기준 시점으로 거른 목록이라 범위를 넓혀도 C9가 지켜진다.
+
+#### 질문 cite의 발행일
+
+- 계약의 `questions[].cite`는 근거 ID 문자열뿐이고 발행일 칸이 없다.
+- 위 결정대로면 모든 질문 cite의 발행일을 research가 이미 알고 있다. 검토 결과의 근거·사실에는 `publishedDate`가 있고, 허용 문서에는 `allowedDocuments[].publishedDate`가 있다. **research는 이 둘에서 발행일을 찾아 C9를 확인하면 된다(제안).** 계약 모양은 바꾸지 않는다.
+- 버린 안: 질문마다 `evidence: [{cite, publishedDate}]`를 더하는 것. research가 이미 가진 값을 한 번 더 보내는 것이고, 두 값이 다를 때 무엇을 믿을지 규칙이 또 필요하다.
+- 가정(`assumptions[]`)은 계약대로 `publishedDate`를 싣는다. 값은 그 cite의 검토 결과 근거와 같은 공시의 공시일이다.
+
+#### agent가 먼저 거르는 것 (⑥, agent-pipeline.md F3)
+
+- 문서 조각의 cite가 `[doc:{id}]` 모양이 아니거나 id가 허용 문서 밖이면 모델 입력에서 뺀다.
+- 검토 결과 근거라도 `publishedDate`가 없거나 기준 시점 뒤면 `citable`에서 뺀다. research가 이미 거른 값이므로 보통은 없다. 그래도 들어오면 그대로 믿지 않는다.
+- 뺀 개수는 `meta.droppedCites`, 이유는 `meta.warnings`에 남긴다.
+
+#### 검토 쪽 사실(`insights[].facts[]`)의 cite (research 질문에 대한 답, 2026-12-01)
+
+질문 단계는 검토 결과의 사실을 근거로 쓰므로, 사실의 cite 규칙도 여기 적는다. `docs/ai/api-spec.md` 2.4를 이 내용대로 고친다.
+
+- **cite 없는 사실은 나오지 않게 한다.** 사실은 LLM이 아니라 검토의 ② 계산(코드)이 만든다. 계산의 입력은 캔버스 카드를 펼친 근거 줄뿐이고, 근거 줄마다 cite가 있다.
+- 여러 값을 합친 계산(변화율 등)에도 cite를 붙인다.
+  - 같은 공시 표 안의 값끼리 계산하면 **비교 열 셀**(예: `#r5c1`)을 cite로 붙인다. 발행일은 같다.
+  - 다른 공시의 값을 섞어 계산하면 **발행일이 가장 늦은 근거**를 cite로 붙인다. research의 기준 시점(C9) 확인이 가장 엄격한 쪽으로 걸리게 하려는 것이다.
+- **cite는 있는데 `publishedDate`가 없는 사실도 나오지 않는다.** 공시일·발행일을 모르는 값은 펼치기 단계에서 근거 줄로 만들지 않는다. `publishedDate`는 LLM이 아니라 코드가 근거 줄에서 붙인다.
+- 따라서 `facts[]`는 `{ text, cite, publishedDate }` 모두 필수다. research는 모든 사실을 범위·기준 시점으로 확인할 수 있다.
 
 ## 4. 기준 시점 규칙
 

@@ -98,7 +98,7 @@
 | `review.claims[]` | `{ id, text, from, source, cardId?, tags[], company?, verdict, need?, evidence[] }` | 주장과 판정. 근거를 모두 잃은 주장은 `부족` | [현재] 계약 |
 | `review.claims[].evidence[]` | `{ cite, label, source, publishedDate, fit, ok }` | 최대 4개. `label`·`source`·`publishedDate`는 코드가 근거 줄에서 붙인다 | [현재] 계약 |
 | `review.findings[]` | `{ cardId, level, text, ref? }` | 캔버스 지적. `level`: `bad` \| `warn` | [현재] 계약 |
-| `review.insights[]` | `{ id, title, facts[], ai }` | `facts[]`: `{ text, cite?, publishedDate? }`, 숫자는 코드 계산. `ai`는 해석 글(숫자 검사에 걸리면 빈 문자열) | [현재] 계약 |
+| `review.insights[]` | `{ id, title, facts[], ai }` | `facts[]`: `{ text, cite, publishedDate }` 모두 필수(2026-12-01, prediction.md 3.8). 숫자와 cite·발행일은 코드가 붙인다. 여러 값을 합친 계산은 같은 표면 비교 열 셀, 다른 공시를 섞으면 발행일이 가장 늦은 근거를 cite로 단다. `ai`는 해석 글(숫자 검사에 걸리면 빈 문자열) | [현재] 계약 |
 | `review.note` | string | 정리 글(Markdown, 근거 ID 포함) | [현재] 계약 |
 | `meta` | object | 2.6 | [제안] |
 
@@ -126,7 +126,7 @@
 | 필드 | 타입 | 설명 | 상태 |
 |---|---|---|---|
 | `schemaVersion` | number | 지금 `1` | [현재] 계약 |
-| `questions[]` | `{ topic, tags[], q, why, level, cite[] }` | `level`: `높음` \| `보통`, `높음`이 먼저. `cite`는 고른 주장의 근거, 입력 조립 때 읽은 줄, 모델이 가리킨 조각 안에서만 | [현재] 계약 |
+| `questions[]` | `{ topic, tags[], q, why, level, cite[] }` | `level`: `높음` \| `보통`, `높음`이 먼저. `cite`는 검토 결과의 cite(주장 근거·사실)와 허용 문서 `doc:{id}`만(prediction.md 3.8). research는 발행일을 이 둘에서 찾아 C9를 확인한다(제안) | [현재] 계약 |
 | `assumptions[]` | `{ tag, name, value, cite, period, publishedDate }` | 대상 회사 기준 분기 공시 원본값. LLM을 거치지 않는다. 사용자 수정값은 쓰지 않는다 | [현재] 계약 |
 | `meta` | object | 2.6. `signals` 포함 | [제안] |
 
