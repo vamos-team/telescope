@@ -27,7 +27,8 @@ import java.util.Map;
  * @param questions        가장 최근에 성공한 질문 생성의 질문({@code q1}… ID 포함, #219). 성공한 적이 없으면 {@code null},
  *                         만들었는데 0개면 빈 목록. 화면은 {@code null}을 "질문 대기"로 본다. 진행 중·실패는 작업 폴링으로 본다
  * @param assumptions      같은 실행의 가정({@code a1}…). 규칙은 {@code questions}와 같다
- * @param missingInputs    같은 실행에서 질문을 만들 때 빠진 입력(예: 주가, 직전 리포트). 규칙은 {@code questions}와 같다
+ * @param missingInputs    같은 실행에서 질문을 만들 때 빠진 입력(예: {@code price}, {@code prev_report}). 성공한 실행이 없거나
+ *                         빠진 입력이 없으면 {@code null}
  */
 public record AnalysisResponse(
         Long id,

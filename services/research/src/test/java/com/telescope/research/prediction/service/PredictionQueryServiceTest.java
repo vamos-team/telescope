@@ -80,7 +80,7 @@ class PredictionQueryServiceTest {
     }
 
     @Test
-    void 성공했는데_질문이_0개면_빈_목록이다() {
+    void 성공했는데_질문이_0개면_빈_목록이고_빠진_입력이_없으면_null이다() {
         Long analysisId = analysis();
         run(analysisId, JobStatus.SUCCEEDED, """
                 {"schemaVersion": 1, "questions": [], "assumptions": []}""");
@@ -89,7 +89,8 @@ class PredictionQueryServiceTest {
 
         assertThat(result.questions()).isEmpty();
         assertThat(result.assumptions()).isEmpty();
-        assertThat(result.missingInputs()).isEmpty();
+        // 빠진 입력이 없으면 null(화면은 배열이 오면 안내 줄을 그린다)
+        assertThat(result.missingInputs()).isNull();
     }
 
     private Long analysis() {

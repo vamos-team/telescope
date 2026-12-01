@@ -182,6 +182,30 @@ class PredictionServiceTest {
         assertThat(job.getErrorMessage()).isEqualTo("요청 형식이 올바르지 않습니다.");
     }
 
+    @Test
+    void 끝나지_않은_질문_생성이_있으면_새로_만들지_않고_그_작업을_돌려준다() {
+        PredictionStartResponse first = predictionService.start(editor, analysisId);
+        ai.started = null;
+
+        PredictionStartResponse again = predictionService.start(editor, analysisId);
+
+        assertThat(again).isEqualTo(first);
+        assertThat(predictionRepository.findByAnalysisRunIdOrderByIdDesc(analysisId)).hasSize(1);
+        assertThat(ai.started).isNull();
+    }
+
+    @Test
+    void 앞선_질문_생성이_끝났으면_새로_만든다() {
+        ai.startError = new AiCallRejectedException("거절");
+        PredictionStartResponse failed = predictionService.start(editor, analysisId);
+        ai.startError = null;
+
+        PredictionStartResponse next = predictionService.start(editor, analysisId);
+
+        assertThat(next.jobId()).isNotEqualTo(failed.jobId());
+        assertThat(predictionRepository.findByAnalysisRunIdOrderByIdDesc(analysisId)).hasSize(2);
+    }
+
     private void source(JobStatus status, Map<String, Object> review) {
         when(analysisService.source(analysisId)).thenReturn(
                 new AnalysisSource(analysisId, canvasId, status, AS_OF, null, List.of(41L), review));

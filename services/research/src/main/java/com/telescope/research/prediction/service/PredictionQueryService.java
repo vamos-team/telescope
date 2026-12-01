@@ -45,8 +45,10 @@ public class PredictionQueryService implements QuestionResults {
                 continue;
             }
             JsonNode result = PredictionJson.read(fresh.getResult());
+            List<String> missing = texts(result.path("meta").path("signals").path("missingInputs"));
+            // 빠진 입력이 없으면 null(화면은 배열이 오면 "반영되지 않았습니다" 줄을 그린다, #219 댓글 8)
             return new QuestionResult(objects(result.path("questions")), objects(result.path("assumptions")),
-                    texts(result.path("meta").path("signals").path("missingInputs")));
+                    missing.isEmpty() ? null : missing);
         }
         return QuestionResult.NONE;
     }

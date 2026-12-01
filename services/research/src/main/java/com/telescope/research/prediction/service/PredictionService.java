@@ -11,6 +11,7 @@ import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.DataVersionRef;
 import com.telescope.research.infra.python.PredictionRequest;
+import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.service.JobService;
@@ -33,6 +34,7 @@ import java.util.Objects;
  * <ol>
  *   <li>바탕 분석 확인 → 그 캔버스의 편집 권한(소유자·편집, A4) → 검토가 끝났는지</li>
  *   <li>근거가 충분한 주장만 고른다(A10). 없으면 {@code 409 P001}로 거절하고 전체 결과로 되돌리지 않는다</li>
+ *   <li>같은 분석에 끝나지 않은 질문 생성이 있으면 그 작업을 그대로 돌려준다(A26)</li>
  *   <li>한 트랜잭션: {@code Job}(QUEUED) + {@link PredictionRun} + 보낼 시작 요청 저장. 기준 시점·허용 문서·재무 데이터 판은
  *       바탕 분석과 같다</li>
  *   <li>커밋한 뒤 {@code JobService.send}로 ai에 보낸다</li>
@@ -66,6 +68,12 @@ public class PredictionService {
         if (claims.isEmpty()) {
             throw new BusinessException(ErrorCode.PREDICTION_NO_SUPPORTED_CLAIM);
         }
+        // 같은 분석에 아직 끝나지 않은 질문 생성이 있으면 새로 만들지 않고 그 작업을 돌려준다(A26).
+        // 화면이 폴링 시간을 넘겨 "다시 시도"로 같은 요청을 보내도 ai를 두 번 부르지 않고 같은 작업을 이어 본다
+        PredictionStartResponse inProgress = unfinished(analysis.id());
+        if (inProgress != null) {
+            return inProgress;
+        }
         List<String> claimIds = claims.stream().map(c -> String.valueOf(c.get("id"))).toList();
         List<AllowedDocument> documents = documentService.analysisDocumentsOf(analysis.documentVersionIds()).stream()
                 .map(PredictionService::allowed).toList();
@@ -83,6 +91,24 @@ public class PredictionService {
         }));
         jobService.send(started.jobId());
         return started;
+    }
+
+    /** 분석의 질문 생성 중 끝나지 않은(QUEUED·RUNNING) 가장 최근 실행. 없으면 {@code null}. */
+    private PredictionStartResponse unfinished(Long analysisId) {
+        List<PredictionRun> runs = runRepository.findByAnalysisRunIdOrderByIdDesc(analysisId);
+        if (runs.isEmpty()) {
+            return null;
+        }
+        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(PredictionRun::getJobId).toList());
+        return runs.stream()
+                .filter(r -> jobs.get(r.getJobId()) != null && !isFinished(jobs.get(r.getJobId()).status()))
+                .findFirst()
+                .map(r -> new PredictionStartResponse(r.getJobId(), r.getId()))
+                .orElse(null);
+    }
+
+    private static boolean isFinished(JobStatus status) {
+        return status == JobStatus.SUCCEEDED || status == JobStatus.FAILED;
     }
 
     private static AllowedDocument allowed(AnalysisDocument d) {
