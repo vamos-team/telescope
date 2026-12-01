@@ -293,6 +293,57 @@ def test_same_cite_is_checked_per_evidence_item():
     assert "발행일이 없거나 기준 시점 뒤인 검토 근거 1개를 뺐습니다" in result["meta"]["warnings"]
 
 
+def _evidence_payload(*evidence):
+    payload = copy.deepcopy(PAYLOAD)
+    payload["review"]["claims"][0]["evidence"] = list(evidence)
+    return payload
+
+
+def test_review_doc_cites_outside_allowed_documents_are_dropped():
+    # 발행일은 정상이지만 허용 문서(41·42) 밖인 문서 근거. 대괄호가 없어도 같은 규칙이다
+    payload = _evidence_payload(
+        {"cite": "[doc:41]", "label": "AI DC 가동률 상승", "source": "IR", "publishedDate": "2026-02-10"},
+        {"cite": "[doc:7]", "label": "범위 밖 IR 문장", "source": "IR", "publishedDate": "2026-02-10"},
+        {"cite": "doc:8#f1", "label": "범위 밖 뉴스 문장", "source": "뉴스", "publishedDate": "2026-02-10"},
+        {"cite": CLAIM_CITE, "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18"},
+    )
+    model, llm = FakeModel(), FakeLLM(_draft(_question(cite=["[doc:41]"])))
+    result = _run(llm, model, docs=lambda ctx, a, c: [], payload=payload)
+
+    assert [c.text for c in model.seen.input_2_chunks] == ["AI DC 가동률 상승"]
+    sent = json.loads(llm.calls[0][1]["content"])
+    assert [e["cite"] for c in sent["claims"] for e in c["evidence"]] == ["[doc:41]", CLAIM_CITE]
+    assert {c["cite"] for c in sent["citable"]} >= {"[doc:41]", CLAIM_CITE}
+    assert not {"[doc:7]", "doc:8#f1"} & {c["cite"] for c in sent["citable"]}
+    assert "허용 문서 밖의 검토 근거 2개를 뺐습니다" in result["meta"]["warnings"]
+
+
+def test_empty_allowed_documents_drop_every_review_doc_cite():
+    # 허용 문서가 0개면 문서 근거는 하나도 통과하지 않는다. 전체 문서로 되돌리지 않는다
+    ctx = JobContext(job_id="j2", as_of_date=AS_OF, allowed_document_version_ids=frozenset())
+    model, llm = FakeModel(), FakeLLM(_draft(_question()))
+    result = P.run_prediction(ctx, PAYLOAD, predict=model, backend="fake", llm=llm, fin_source=lambda c, d: _rows(),
+                              doc_source=lambda c, a, cl: [], target=TARGET)
+    assert model.seen.input_2_chunks == []
+    sent = json.loads(llm.calls[0][1]["content"])
+    assert all(not e["cite"].startswith("[doc:") for c in sent["claims"] for e in c["evidence"])
+    assert "허용 문서 밖의 검토 근거 1개를 뺐습니다" in result["meta"]["warnings"]
+
+
+def test_allowed_doc_text_is_citable_even_when_review_has_the_cite():
+    # 검토 label은 "가동률 상승", 허용 문서 조각은 "가동률 80%". 같은 cite로 80%를 묻는 질문은 통과해야 한다
+    payload = _evidence_payload(
+        {"cite": "[doc:41]", "label": "AI DC 가동률 상승", "source": "IR", "publishedDate": "2026-02-10"},
+        {"cite": CLAIM_CITE, "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18"},
+    )
+    docs = lambda ctx, a, c: [DocChunk(cite="[doc:41]", source_type="IR", published_date=date(2026, 2, 10), text="AI DC 가동률 80%")]
+    llm = FakeLLM(_draft(_question(q="AI DC 가동률 80%는 언제까지 유지되나요?", why="가동률이 80%다", cite=["[doc:41]"])))
+    result = _run(llm, docs=docs, payload=payload)
+    assert [q["q"] for q in result["questions"]] == ["AI DC 가동률 80%는 언제까지 유지되나요?"]
+    citable = {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
+    assert citable["[doc:41]"] == "AI DC 가동률 상승 AI DC 가동률 80%"  # 검토 label은 그대로 두고 본문을 합친다
+
+
 @pytest.mark.parametrize("text, ok", [
     ("영업이익 -12.9%", True),
     ("영업이익이 12.9% 감소했다", True),

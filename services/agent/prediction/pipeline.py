@@ -105,18 +105,32 @@ def published_on(value: Any, as_of: date) -> date | None:
     return d if isinstance(d, date) and d <= as_of else None
 
 
-def review_cites(review: dict[str, Any], as_of: date) -> tuple[dict[str, ReviewCite], list[dict[str, Any]], int]:
-    """검토 결과를 근거 항목마다 발행일로 거른다(prediction.md 3.8).
+def in_doc_scope(cite: str | None, allowed_ids: frozenset[str] | None) -> bool:
+    """문서 cite(`doc:`)는 허용 문서 안일 때만 통과. 표 셀 등 문서가 아닌 cite는 여기서 보지 않는다.
+
+    대괄호가 있든 없든 같은 규칙을 쓴다. 허용 목록이 비었으면 어떤 문서도 통과하지 않는다(전체 문서로 되돌리지 않음).
+    """
+    inner = (cite or "").strip().removeprefix("[").removesuffix("]")
+    return not inner.startswith("doc:") or allowed_doc_cite(f"[{inner}]", allowed_ids)
+
+
+def review_cites(
+    review: dict[str, Any], as_of: date, allowed_ids: frozenset[str] | None
+) -> tuple[dict[str, ReviewCite], list[dict[str, Any]], int, int]:
+    """검토 결과를 근거 항목마다 발행일과 허용 문서 범위로 거른다(prediction.md 3.8).
 
     같은 cite를 여러 항목이 써도 항목마다 따로 본다. 통과한 항목만 남긴 주장 목록(모델·LLM 입력용)과
     cite → 내용·발행일(인용 가능 목록용)을 함께 돌려준다. 주장 본문은 그대로 둔다.
+    반환: (cite → 내용·발행일, 거른 주장, 발행일로 뺀 수, 허용 문서 밖이라 뺀 수)
     """
-    dropped = 0
+    dropped = outside = 0
 
     def keep(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        nonlocal dropped
-        ok = [x for x in items if published_on(x.get("publishedDate"), as_of)]
-        dropped += sum(1 for x in items if x.get("cite")) - sum(1 for x in ok if x.get("cite"))
+        nonlocal dropped, outside
+        dated = [x for x in items if published_on(x.get("publishedDate"), as_of)]
+        ok = [x for x in dated if in_doc_scope(x.get("cite"), allowed_ids)]
+        dropped += sum(1 for x in items if x.get("cite")) - sum(1 for x in dated if x.get("cite"))
+        outside += len(dated) - len(ok)
         return ok
 
     claims = [{**c, "evidence": keep(c.get("evidence", []))} for c in review.get("claims", [])]
@@ -130,7 +144,7 @@ def review_cites(review: dict[str, Any], as_of: date) -> tuple[dict[str, ReviewC
         d = published_on(published, as_of)
         prev = out.get(cite)
         out[cite] = ReviewCite(f"{prev.text} {text or ''}" if prev else (text or ""), max(d, prev.published_date) if prev else d)
-    return out, claims, dropped
+    return out, claims, dropped, outside
 
 
 def allowed_doc_cite(cite: str, allowed_ids: frozenset[str] | None) -> bool:
@@ -388,12 +402,14 @@ def run_prediction(
     review = payload["review"]
     data_version = payload.get("data_version")
     # 이후 모든 단계(모델 입력, LLM 입력, 인용 가능 목록)는 발행일을 통과한 근거 항목만 쓴다
-    reviewed, claims, dropped_review = review_cites(review, ctx.as_of_date)
+    reviewed, claims, dropped_review, outside_review = review_cites(review, ctx.as_of_date, ctx.allowed_document_version_ids)
 
     a = assemble(ctx, claims, reviewed, fin_source(ctx, data_version),
                  doc_source(ctx, payload.get("allowed_documents", []), claims), target)
     if dropped_review:
         a.warnings.append(f"발행일이 없거나 기준 시점 뒤인 검토 근거 {dropped_review}개를 뺐습니다")
+    if outside_review:
+        a.warnings.append(f"허용 문서 밖의 검토 근거 {outside_review}개를 뺐습니다")
 
     try:
         out = predict(a.inp)
@@ -412,9 +428,11 @@ def run_prediction(
     citable = {cite: rc.text for cite, rc in reviewed.items()}
     for x in assumptions:
         citable[x["cite"]] += f" {x['name']} {x['period']} {x['value']}십억원"
+    # 검토에 이미 있는 cite라도 모델에 넣은 문서 조각의 본문을 합친다(신호가 그 본문의 숫자를 가리킬 수 있다)
     for ch in a.chunks.values():
-        if ch["cite"] not in reviewed:
-            citable[ch["cite"]] = f"{citable.get(ch['cite'], '')} {ch['text']}".strip()
+        prev = citable.get(ch["cite"], "")
+        if ch["text"] not in prev:
+            citable[ch["cite"]] = f"{prev} {ch['text']}".strip()
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
@@ -441,7 +459,7 @@ def run_prediction(
         "meta": {
             "signals": signals,
             **checks,
-            "droppedCites": checks["droppedCites"] + dropped_review + a.dropped_docs,
+            "droppedCites": checks["droppedCites"] + dropped_review + outside_review + a.dropped_docs,
             "dataVersionId": (data_version or {}).get("id"),
             "warnings": a.warnings + assume_warnings,
         },
