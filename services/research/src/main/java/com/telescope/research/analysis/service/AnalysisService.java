@@ -2,8 +2,10 @@ package com.telescope.research.analysis.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.analysis.dto.AnalysisResponse;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
 import com.telescope.research.analysis.dto.AnalysisStartResponse;
+import com.telescope.research.analysis.dto.AnalysisSummaryResponse;
 import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.entity.AnalysisRunDocument;
 import com.telescope.research.analysis.repository.AnalysisRunDocumentRepository;
@@ -18,6 +20,8 @@ import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.DataVersionRef;
 import com.telescope.research.infra.python.PythonAiClient;
+import com.telescope.research.job.dto.JobResponse;
+import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.service.JobService;
 import lombok.RequiredArgsConstructor;
@@ -25,9 +29,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
+import tools.jackson.databind.JsonNode;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -100,6 +107,61 @@ public class AnalysisService {
                 documents.stream().map(AnalysisService::allowed).toList(),
                 new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links)));
         return new AnalysisStartResponse(saved.jobId(), saved.analysisId());
+    }
+
+    /**
+     * 캔버스의 분석을 최근 것부터 돌려준다. 그 캔버스를 볼 수 있는 사람 모두가 본다(A6). 작업 상태는 저장된 값이고 ai를 부르지 않는다.
+     *
+     * @throws BusinessException 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}
+     */
+    public List<AnalysisSummaryResponse> list(Long userId, Long canvasId) {
+        canvasClient.requireView(canvasId, userId);
+        List<AnalysisRun> runs = runRepository.findByCanvasIdOrderByIdDesc(canvasId);
+        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(AnalysisRun::getJobId).toList());
+        return runs.stream().map(run -> new AnalysisSummaryResponse(run.getId(), run.getJobId(),
+                statusOf(jobs.get(run.getJobId())), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
+                run.getCanvasLastSeq(), run.getCreatedAt())).toList();
+    }
+
+    /**
+     * 분석 하나를 돌려준다. 그 캔버스를 볼 수 있는 사람 모두가 본다(A6).
+     *
+     * @throws BusinessException 분석이나 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}
+     */
+    public AnalysisResponse get(Long userId, Long analysisId) {
+        AnalysisRun run = runRepository.findById(analysisId).orElseThrow(() ->
+                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "분석을 찾을 수 없습니다: " + analysisId));
+        canvasClient.requireView(run.getCanvasId(), userId);
+        JobResponse job = jobService.peek(List.of(run.getJobId())).get(run.getJobId());
+        JsonNode result = AnalysisJson.read(run.getResult());
+        JsonNode meta = result.path("meta");
+
+        List<String> warnings = new ArrayList<>();
+        AnalysisJson.read(run.getCanvasWarnings()).forEach(w -> addText(warnings, w));
+        meta.path("warnings").forEach(w -> addText(warnings, w));
+        List<Map<String, Object>> skippedCards = new ArrayList<>();
+        meta.path("skippedCards").forEach(card -> {
+            if (card.isObject() && AnalysisJson.plain(card) instanceof Map<?, ?> m) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> typed = (Map<String, Object>) m;
+                skippedCards.add(typed);
+            }
+        });
+        return new AnalysisResponse(run.getId(), run.getCanvasId(), run.getJobId(), statusOf(job),
+                job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
+                run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
+                run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")));
+    }
+
+    /** 작업이 없을 수는 없지만(같은 트랜잭션에서 만든다) 없으면 상태를 비운다. */
+    private static JobStatus statusOf(JobResponse job) {
+        return job == null ? null : job.status();
+    }
+
+    private static void addText(List<String> out, JsonNode node) {
+        if (node.isString() && !node.asString().isBlank()) {
+            out.add(node.asString());
+        }
     }
 
     /** ai에 분석을 요청하고 결과에 따라 작업을 시작 또는 실패로 기록한다. */

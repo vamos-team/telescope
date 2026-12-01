@@ -4,8 +4,10 @@ import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.analysis.dto.AnalysisResponse;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
 import com.telescope.research.analysis.dto.AnalysisStartResponse;
+import com.telescope.research.analysis.dto.AnalysisSummaryResponse;
 import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.entity.AnalysisRunDocument;
 import com.telescope.research.analysis.repository.AnalysisRunDocumentRepository;
@@ -90,6 +92,7 @@ class AnalysisServiceTest {
     @Autowired DocumentVersionRepository versionRepository;
     @Autowired DataSyncRunRepository syncRunRepository;
     @Autowired DataVersionRepository dataVersionRepository;
+    @Autowired TransactionTemplate tx;
 
     Long canvasId;
     Long owner;
@@ -218,6 +221,58 @@ class AnalysisServiceTest {
         Job job = jobRepository.findById(response.jobId()).orElseThrow();
         assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
         assertThat(job.getErrorMessage()).isEqualTo(AnalysisService.START_FAILED_MESSAGE);
+    }
+
+    @Test
+    void 목록은_보기_권한자도_최근_것부터_보고_권한이_없으면_K001() {
+        Long first = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+        Long second = analysisService.start(owner, new AnalysisStartRequest(canvasId, "두 번째")).analysisId();
+
+        assertThat(analysisService.list(viewer, canvasId))
+                .extracting(AnalysisSummaryResponse::id, AnalysisSummaryResponse::requestedBy,
+                        AnalysisSummaryResponse::status)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(second, owner, JobStatus.RUNNING),
+                        org.assertj.core.groups.Tuple.tuple(first, editor, JobStatus.RUNNING));
+        assertThatThrownBy(() -> analysisService.list(IDS.incrementAndGet(), canvasId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED);
+    }
+
+    @Test
+    void 하나는_끝나기_전에는_결과가_비어_있고_끝나면_검토_결과와_경고를_합쳐_보인다() {
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+
+        AnalysisResponse running = analysisService.get(viewer, id);
+        assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(running.review()).isNull();
+        assertThat(running.droppedCiteCount()).isNull();
+        assertThat(running.warnings()).containsExactly("비교 카드 c9의 원본 카드가 없습니다.");
+
+        tx.executeWithoutResult(status -> runRepository.findById(id).orElseThrow().complete("""
+                {"schemaVersion": 1, "review": {"overall": {"verdict": "보통", "text": "총평"}},
+                 "meta": {"warnings": ["재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다.", "비교 카드 c9의 원본 카드가 없습니다."],
+                          "skippedCards": [{"cardId": "t1", "reason": "NO_DATA_VERSION"}], "droppedCites": 1,
+                          "blankedTexts": ["insights.moves.ai"]}}""", 2));
+
+        AnalysisResponse done = analysisService.get(viewer, id);
+        assertThat(done.review()).isEqualTo(Map.of("overall", Map.of("verdict", "보통", "text", "총평")));
+        assertThat(done.droppedCiteCount()).isEqualTo(2);
+        assertThat(done.warnings()).containsExactly("비교 카드 c9의 원본 카드가 없습니다.",
+                "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다.");
+        assertThat(done.skippedCards()).containsExactly(Map.of("cardId", "t1", "reason", "NO_DATA_VERSION"));
+        assertThat(done.asOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));
+    }
+
+    @Test
+    void 하나는_없으면_C002이고_권한이_없으면_K001() {
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+
+        assertThatThrownBy(() -> analysisService.get(viewer, 999_999_999L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThatThrownBy(() -> analysisService.get(IDS.incrementAndGet(), id))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED);
     }
 
     /** 허용 문서로 쓸 실제 문서 버전(FK 때문에 행이 있어야 한다). */
