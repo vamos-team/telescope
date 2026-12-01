@@ -612,9 +612,11 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ## 7. 분석 (검토 · 질문 · 평가)
 
-캔버스 하단 `분석하기`(또는 C20 `새로 분석하기`)를 누르면 분석 세션을 하나 만든다. 세션은 검토(7.2) → 질문(7.4)을 한 작업으로 진행하고, 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 `새로 분석하기`(또는 세션이 없을 때 `분석하기`)로만 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 보고 있는 세션의 새 버전을 만든다(새 분석 결과, `baseAnalysisId`로 같은 세션에 묶음). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다. 세션은 요청한 본인만 조회하고, 지우기는 내 목록에서 숨길 뿐 결과는 남긴다(숨김 목록은 데모 `localStorage` `telescope-analyses-hidden:v1`). 기준 시점은 페이지의 기준 시점이고 필수다.
+캔버스 하단 `분석하기`(또는 C20 `새로 분석하기`)를 누르면 검토 세션을 하나 만든다. 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 `새로 분석하기`(또는 세션이 없을 때 `분석하기`)로만 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 보고 있는 세션의 새 버전을 만든다(새 분석 결과, `baseAnalysisId`로 같은 세션에 묶음). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
 
-분석을 시작하면 화면은 남은 조작을 먼저 모두 보낸다. 보내지 못한 조작이 남으면(충돌 · 거부 · 재시도 대기) 분석을 시작하지 않고 오류 바 안내만 남긴다. 분석 중에 캔버스 내용이나 기준 시점이 바뀌거나 다른 캔버스로 옮기면 그 실행을 버린다(결과를 쌓지 않음).
+서버 분석 연동(`VITE_CANVAS_SYNC=server` + `VITE_ANALYSIS_SYNC=server`)에서는 `research` 경로(`/api/v1/analyses`, A5)와 작업 폴링(`GET /api/v1/jobs/{id}`)을 사용한다. 서버 분석이 꺼져 있고 `VITE_PREDICTION_URL`이 설정된 경우 질문 단계만 로컬 예측 브리지로 정식 `PREDICTION` 결과 스키마를 받아 렌더링하고, 둘 다 없으면 브라우저 목업(`local/ai.ts`)과 `localStorage`(`telescope-analyses:v1`, 숨김 목록 `telescope-analyses-hidden:v1`)로 동작한다.
+
+분석을 시작하면 화면은 남은 조작을 먼저 모두 보낸다. 보내지 못한 조작이 남으면(충돌 · 거부 · 재시도 대기) 분석을 시작하지 않고 오류 바 안내만 남긴다. 분석·질문 생성 중에 캔버스 내용이나 기준 시점이 바뀌거나 다른 캔버스로 옮기면 그 실행을 버린다(결과를 쌓지 않음).
 
 **기준 시점 필터.** 페이지 기준 시점(`2026년 1분기`)을 분기 번호로 바꿔(`local/period.ts` `quarterIndex`) 그 분기까지의 자료만 검토 · 질문 · 가정에 쓴다. 날짜(`2026-05-07`)는 그 달이 속한 분기, `1Q26` · `2026Q1` · `26년 1분기`는 해당 분기, 연도만(`2025`)은 그해 4분기로 본다. 기간을 읽을 수 없는 값은 거르지 않는다.
 
@@ -629,26 +631,38 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 필터 결과가 비어도 전체 자료로 되돌아가지 않는다(`AGENTS.md` 4장). 서버로 보낼 때 기준 시점을 분기 문자열로 보낼지 `asOfDate`(날짜)로 바꿔 보낼지는 정하지 않았다(9장).
 
-### 7.1 `GET /api/v1/canvases/{id}/analyses`
+### 7.1 `GET /api/v1/analyses?canvasId={id}` · `GET /api/v1/analyses/{analysisId}`
 
-내 분석 세션 목록(최신 먼저). C25 세션 목록과 C10 지적 박스(최신 세션)에 쓴다. 데모는 `localStorage` `telescope-analyses:v1`에 `{페이지ID}|{사번}`별로 저장한다.
+캔버스의 분석 세션 목록(최신 먼저)과 단건 조회(`docs/backend/analysis.md` A5·A6, PR #276 기준). 목록은 결과 본문(`review`)을 싣지 않고 단건 조회로 읽는다. 로컬 모드는 `localStorage` `telescope-analyses:v1`에 `{페이지ID}|{사번}`별로 저장한다.
 
-| 응답 `data[]` | 설명 | 타입 |
+| 목록·단건 공통 필드 | 설명 | 타입 |
 |---|---|---|
-| `id`, `createdAt` | 분석 결과 ID, 만든 시각 | string |
-| `baseAnalysisId` | 업데이트로 만든 버전이면 처음 세션의 ID (없으면 처음 버전) | string? |
-| `canvasSig` | 분석 당시 캔버스 내용 지문(좌표 제외). 지금 캔버스와 다르면 화면이 "캔버스가 변경되었습니다" | string |
-| `cards`, `quarter` | 카드 수, 분석 당시 기준 시점(`2026년 1분기`). 보고서 머리와 내보내기에 씀 | number, string |
-| `status` | `RUNNING` / `REVIEWED`(검토 · 질문 끝, 평가 대기) / `EVALUATED` / `FAILED` | string |
-| `review` | 7.2 응답 | object |
-| `questions[]`, `assumptions[]` | 7.4 응답 | object[] |
+| `id`, `jobId` | 분석 실행 번호, 진행 상태 폴링 작업 번호 | number |
+| `status` | `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` | string |
+| `asOfDate` | 기준 시점(캔버스 분기 말일 `yyyy-MM-dd`) | string |
+| `userInput` | 이번 실행의 검토 기준 (없으면 `null`) | string \| null |
+| `requestedBy` | 만든 사람(사용자 ID) | number |
+| `canvasLastSeq` | 분석한 캔버스 상태의 마지막 편집 번호. 지금 캔버스와 다르면 화면이 "캔버스가 변경되었습니다" | number |
+| `createdAt` | 만든 시각 | string |
+
+| 단건 전용 필드 (`GET /api/v1/analyses/{id}`) | 설명 | 타입 |
+|---|---|---|
+| `canvasId` | 분석한 캔버스 번호 | number |
+| `errorMessage` | 실패 사유(실패가 아니면 `null`) | string \| null |
+| `warnings[]` | 사용자에게 보일 경고(캔버스 복원 경고 + ai `meta.warnings`) | string[] |
+| `skippedCards[]` | ai가 펼치지 못한 카드 `{ cardId, reason }` | object[] |
+| `droppedCiteCount` | research가 근거 확인(범위·기준 시점)으로 뺀 근거 수 | number \| null |
+| `review` | 7.2 응답 (작업 완료 전에는 `null`) | object \| null |
+| `report` | 7.4 애널리스트 리포트 본문 `{ title, summary, sections[] }` (#219 질문 생성 연동 필드) | object \| null |
+| `questions[]`, `assumptions[]` | 7.4 응답 (#219 질문 생성 연동 필드) | object[] \| null |
+| `meta` | `meta.signals.missingInputs` 등 부가 정보 (내부 신호·기술 경고는 기본 화면에서 숨김) | object \| null |
 | `evaluation` | 7.5 응답 또는 `null` | object \| null |
 
-`POST /api/v1/canvases/{id}/analyses/{analysisId}/hide`: 내 목록에서 그 세션(모든 버전) 숨기기, `204`. 결과는 지우지 않는다. 다른 사람 세션은 `404`. 데모는 `canvas.hideAnalysis`. 목록 응답에는 숨긴 세션을 넣지 않는다.
+숨김 처리(목록에서 숨기고 결과는 보존): 로컬 모드는 `canvas.hideAnalysis`를 쓰며, 서버 모드 숨김 API는 캔버스 권한자 조회 범위(A6)와 함께 별도 확정한다(`docs/backend/analysis.md` 4장).
 
-### 7.2 `POST /api/v1/canvases/{id}/analyses` (검토)
+### 7.2 `POST /api/v1/analyses` (검토)
 
-`{ asOfDate }`(기준 시점, 필수)를 보내면 `202` + `{ jobId, analysisId }`. 화면이 가진 값은 분기 문자열(`quarter`)이라 보낼 형식은 정해야 한다(7장 머리, 9장). 업데이트는 같은 `POST`에 `{ asOfDate, baseAnalysisId }`를 보내 새 분석 결과를 만든다(기존 결과는 고치지 않음, 데모는 `Session.base`). job 진행 단계(`step: REVIEW` → `QUESTIONS`)로 프로세스 바를 움직인다. LLM에는 아래 컨텍스트 층(7.3)을 보내고, 응답의 근거 ID는 서버가 컨텍스트에 실제로 있는지 검증한 것만 남긴다. 데모는 규칙 기반(`local/ai.ts` `review`).
+`{ canvasId, userInput? }` (`userInput` 최대 2,000자, A15)를 보내면 `202` + `{ jobId, analysisId }`. 기준 시점은 화면이 보내지 않고 서버가 캔버스 분기로 계산한다(`docs/backend/analysis.md` A12). 소유자·편집 권한만 시작할 수 있으며 보기 권한은 `403 K002`다(A4). 화면은 `GET /api/v1/jobs/{jobId}`를 폴링해 `SUCCEEDED`가 되면 `GET /api/v1/analyses/{analysisId}`로 검토 결과를 읽는다. 데모는 규칙 기반(`local/ai.ts` `review`).
 
 | `review` 필드 | 설명 | 타입 |
 |---|---|---|
@@ -675,9 +689,18 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 근거 ID 형식: 표 셀 `[{tableId}#r{행}c{열}]`, 대시보드 값 `[dash:{panelId}#{인코딩된 행 이름}@{열 인덱스}]`, 문서 수치 `[doc:{문서ID}#f{번호}]`, 문서 내용 `[doc:{문서ID}]`. 앞 층이 같으면 LLM prefix 캐시를 재사용한다.
 
-### 7.4 질문 (같은 분석 작업의 두 번째 단계)
+### 7.4 `POST /api/v1/analyses/{id}/questions` (질문 · 애널리스트 리포트)
 
-`questions[]`: `{ topic, tags[], q, why, level, cite[] }`(`높음`이 먼저). `assumptions[]`: `{ tag, name, value, cite, period }`(평가에 쓸 가정 = 대상 회사 기준 분기 공시 원본값. 데모는 기준 분기를 데이터의 1Q26으로 고정, 사용자 수정값 · 다른 기간 열 제외, 대상 계정은 `analysis.json` `deliverables[].assume` 합집합). 화면은 애널리스트 리포트 형식(요지 · 핵심 쟁점 · 쟁점별 절)으로 보여 주고 Markdown을 만든다.
+검토 화면의 `질문하기` 버튼을 누르면 호출해 `202` + `{ jobId }`를 받는다. 서버는 근거가 `충분`이고 근거 필터를 통과한 주장만 골라 예측 파이프라인을 실행하며, 남은 주장이 없으면 `409`로 거절한다(`docs/backend/analysis.md` A10). 화면은 `GET /api/v1/jobs/{jobId}` 폴링이 `SUCCEEDED`로 끝나면 `GET /api/v1/analyses/{id}`에서 정식 `PREDICTION` 결과(`docs/ai/api-spec.md` 2.5)를 읽는다.
+
+| 필드 | 설명 | 타입 |
+|---|---|---|
+| `report` | 애널리스트 리포트 본문 `{ title, summary, sections: [{ heading, body, cite[] }] }` | object? |
+| `questions[]` | 예상 질문 `{ topic, tags[], q, why, level: 높음 \| 보통, cite[] }` (`높음` 우선) | object[] |
+| `assumptions[]` | 기준 재무 요약 표 `{ tag, name, value, cite, period, publishedDate? }` (대상 회사 기준 분기 공시 원본값, 단위 십억원, LLM 미경유) | object[] |
+| `meta.signals.missingInputs` | 미반영 입력 목록(예: `["주가", "직전 리포트", "잠정실적"]`). 화면 최하단에 각주 1줄로만 표시하고 나머지 내부 신호·기술 경고는 숨김 | string[]? |
+
+근거 ID(`cite`)는 정식 대괄호 표기(`[20260318000532:D320000#r5c1]`, `[doc:41]`)와 대괄호 없는 표기 모두 수용하며, 클릭 시 대괄호를 벗겨 캔버스 카드로 이동하고 Markdown 내보내기에서는 단일 대괄호로 정규화한다.
 
 ### 7.5 `POST /api/v1/analyses/{id}/evaluations`
 
@@ -734,7 +757,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 카드 태그 조회 실패 | 이전 태그를 유지 |
 | 분석 전 조작 전송 실패 | 분석을 시작하지 않음(안내는 위 이벤트 오류 문구) |
 | 401 | 로그인 화면으로 (서버 로그인 연동 뒤) |
-| job `FAILED` | 프로세스 바의 그 단계에 `errorMessage`를 표시하고 `새로 분석하기` 유지 (서버 분석 연동 뒤) |
+| job `FAILED` | 분석 화면 상단 알림 바에 `errorMessage`를 표시하고 다시 시도 가능 상태 유지 |
+| 질문 생성 거절 (`409`) · 브리지/요청 실패 | 질문 화면을 검토 화면으로 되돌리고 알림 바에 사유 표시(세션에 결과를 붙이지 않아 다시 `질문하기` 가능) |
 | 업로드 거절 · 처리 실패 | C16 파일 줄에 `포맷 불일치` · `회사 불일치` · `올리지 못함`과 사유 |
 
 모든 오류 문구는 캔버스 위 오류 바에 뜨고 `닫기`로 닫는다(업로드 오류는 C16 파일 줄).
