@@ -28,7 +28,7 @@ SYSTEM_PROMPT = """당신은 증권사 리서치 센터의 시니어 애널리�
 - citable: 인용할 수 있는 근거 ID와 내용
 
 리포트(report)
-- title: 증권사 리포트 제목처럼 핵심 판단을 담은 한 줄.
+- title: 증권사 리포트 제목처럼 핵심 판단을 담은 한 줄. 공백 포함 28자 이내로 짧게 쓴다.
 - summary: 투자 요지 3~4문장. stanceGuide와 핵심 쟁점을 애널리스트의 판단으로 자연스럽게 요약한다.
 - sections: 2~4개 절. 각 절은 heading(쟁점 이름), body(3~5문장 본문), cite(그 본문의 근거 ID). 실적 분석, 사업부·성장 동력, 비용·투자, 주주환원, 리스크처럼 focusAngles와 keyThemes가 가리키는 쟁점으로 나눈다.
 - "모델", "신호", "예측모델", "확률", "가중치", "입력 누락", "참고 수준" 같은 시스템·메타 표현을 절대 쓰지 않는다. signals는 당신의 판단으로 녹여 쓴다.
@@ -43,6 +43,10 @@ SYSTEM_PROMPT = """당신은 증권사 리서치 센터의 시니어 애널리�
 - cite에는 citable에 있는 ID만 그대로 쓴다. ID를 만들거나 고치지 않는다. 절과 질문마다 근거를 하나 이상 단다.
 - 숫자를 새로 만들지 않는다. 숫자를 쓸 때는 그 글이 인용한 근거에 적힌 값만 그대로 쓴다(summary·title은 citable 어디에든 있는 값). 계산한 증감률도 근거에 없으면 쓰지 않는다.
 """
+
+
+# 분석 화면 제목 한 줄(780px, 28px)에 한글이 들어가는 길이. 넘으면 화면에서 잘린다
+TITLE_MAX = 28
 
 
 class Question(BaseModel):
@@ -67,7 +71,7 @@ class Section(BaseModel):
 class Report(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    title: str = Field(min_length=1)
+    title: str = Field(min_length=1, max_length=TITLE_MAX)
     summary: str = Field(min_length=1)
     sections: list[Section] = Field(min_length=1, max_length=5)
 

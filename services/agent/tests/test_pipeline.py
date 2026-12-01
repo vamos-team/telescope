@@ -211,6 +211,14 @@ def test_llm_retries_once_then_fails():
     assert "스키마와 맞지 않습니다" in llm.calls[1][-1]["content"]
 
 
+def test_long_title_is_rewritten():
+    # 화면 한 줄을 넘는 제목은 스키마 오류로 한 번 다시 쓰게 한다
+    llm = FakeLLM(_draft(_question(), report=_report(title="가" * 29)), _draft(_question()))
+    result = _run(llm)
+    assert len(llm.calls) == 2 and "title" in llm.calls[1][-1]["content"]
+    assert result["report"]["title"] == _report()["title"]
+
+
 def test_model_failure_is_pipeline_error():
     def boom(inp):
         raise RuntimeError("CUDA out of memory /secret/path")
