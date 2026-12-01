@@ -14,6 +14,8 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 
@@ -55,6 +57,13 @@ public class Job extends BaseTimeEntity {
     @Column(nullable = false)
     private int resultSaveFailures;
 
+    /**
+     * ai에 보낼 시작 요청 JSON(#64). 접수됐는지 모를 때 같은 요청을 다시 보내려고 둔다.
+     * 시작(접수)되거나 실패로 끝나면 비운다. 변환은 서비스가 한다.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private String startRequest;
+
     private Job(JobType jobType) {
         this.jobType = jobType;
         this.status = JobStatus.QUEUED;
@@ -72,9 +81,27 @@ public class Job extends BaseTimeEntity {
         this.externalJobId = externalJobId;
     }
 
+    /**
+     * 보낼 시작 요청을 둔다. 아직 ai에 접수되지 않은 작업(QUEUED, 접수 번호 없음)에만 둘 수 있다.
+     *
+     * @throws BusinessException 이미 접수됐거나 끝난 작업이면 {@code JOB_INVALID_TRANSITION}
+     */
+    public void queueStartRequest(String requestJson) {
+        if (status != JobStatus.QUEUED || externalJobId != null) {
+            throw new BusinessException(ErrorCode.JOB_INVALID_TRANSITION, "이미 시작했거나 끝난 작업에는 시작 요청을 둘 수 없습니다.");
+        }
+        this.startRequest = requestJson;
+    }
+
+    /** 접수 번호가 없어 시작 요청을 다시 보내야 하는 상태인지. */
+    public boolean awaitsResend() {
+        return status == JobStatus.QUEUED && externalJobId == null && startRequest != null;
+    }
+
     public void start(LocalDateTime now) {
         transitionTo(JobStatus.RUNNING);
         this.startedAt = now;
+        this.startRequest = null;
     }
 
     public void succeed(LocalDateTime now) {
@@ -86,6 +113,7 @@ public class Job extends BaseTimeEntity {
         transitionTo(JobStatus.FAILED);
         this.errorMessage = errorMessage;
         this.finishedAt = now;
+        this.startRequest = null;
     }
 
     /**

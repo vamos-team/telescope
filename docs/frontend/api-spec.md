@@ -207,7 +207,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `cards` | 카드 목록. 공통 `{ id, kind, x, y, memo?, memoVersion?, memoBy?, createdBy? }` + 종류별 필드(3.5). 메모 카드는 `text`, `textVersion`(`memo` · `memoBy` 없음). `createdBy`는 만든 사람, `memoBy`는 카드 메모를 단 사람(#186, 예전 카드 메모는 `null`). 둘 다 `UserRef` | Card[] |
 | `links` | `{ id, source, target, memo, memoVersion, memoBy? }` 목록. `memoBy`는 선 메모를 마지막으로 고친 사람 `UserRef` | Link[] |
 | `lastSeq` | 마지막 이벤트 번호 | number |
-| `warnings` | 복원하지 못한 카드의 이유(가리키는 표·문서가 사라짐 등). 비어 있지 않으면 화면이 "'{이름}' 캔버스 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다." | string[] |
+| `warnings` | 복원하지 못한 카드의 이유. 서버는 표 카드의 원본 표가 있는지 확인하지 않으므로 표 카드 원본 없음은 여기에 오지 않는다(#266, 아래). 비어 있지 않으면 화면이 "'{이름}' 캔버스 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다." | string[] |
 
 화면은 모르는 `kind`의 카드를 버린다. 메모 카드 작성자와 선 메모 작성자는 `UserRef`의 이름으로 표시한다.
 
@@ -216,7 +216,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 403 | `K001` | 권한 없음(공유가 풀림 등) | "캔버스를 열지 못했습니다. 권한이 없거나 연결이 끊겼을 수 있습니다." (네트워크 오류와 같은 문구) |
 | 404 | `C002` | 없는 캔버스 | 위와 같음 |
 
-일부 카드를 복원하지 못해도 `409`가 아니라 `200` + `warnings`로 받는다(`docs/backend/api-spec.md` 5.4). 데모(로컬 모드)는 이벤트 재생이 실패하면 "'{이름}' 페이지 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다."를 띄운다.
+일부 카드를 복원하지 못해도 `409`가 아니라 `200` + `warnings`로 받는다(`docs/backend/api-spec.md` 5.4). 서버는 표 카드를 원본 표가 있는지와 상관없이 저장한 `tableId` · `rows` · `cols` · `edits` 그대로 돌려주고, 원본 표를 확인하거나 `warnings`를 달지 않는다(#266 결정: 열 때마다 canvas가 retrieval을 조회하지 않음). 원본 없음 · 찾지 못한 행은 화면이 표 카드를 그리며 4.2를 다시 불러 판단한다(8장). 데모(로컬 모드)는 이벤트 재생이 실패하면 "'{이름}' 페이지 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다."를 띄운다.
 
 ### 3.5 카드·연결 타입
 
@@ -226,7 +226,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | `kind` | 필드 | 설명 |
 |---|---|---|
-| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null` |
+| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort`, `rowKeys`, `datasetVersion` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null`. `rowKeys`는 `rows` 순서의 행 식별자(`conceptId`, 차원 행은 `conceptId\|멤버`), `datasetVersion`은 그 행 번호를 딴 적재 판이다 — 적재 판이 바뀌어 행 순서가 달라졌을 때 `r`을 다시 맞추는 데 쓴다(4.2 행 위치 안정성). 예전 저장본에는 둘이 없다. **`rowKeys` · `datasetVersion`은 제안이다**: 저장하려면 3.6 `add_card` · `add_rows` · `remove_row`에 필드를 더하고 canvas가 저장해야 해서 canvas 이벤트 계약 변경이 필요하다(9장). 화면 코드도 아직 보내지 않는다 |
 | `compare` | `sources` | 비교 카드(표 생성). 원본 표 카드 ID 목록 |
 | `chart` | `sources`, `compareId?` | 시각화 카드(시각화 생성). 서버에는 `create_compare`(`view: chart`)로 등록해 같은 비교 계산을 씀. `compareId`는 비교 카드에서 만들었을 때 |
 | `doc` | `docId` | IR·AR·뉴스·사내 자료 카드 |
@@ -378,22 +378,69 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 4.2 `GET /api/v1/filings/tables/{tableId}`
 
-공시 표 원본. 표 카드, 원본 보기(행 고르기), 비교 카드가 쓴다. 화면은 같은 표를 한 번만 받아 둔다.
+공시 표 원본. 표 카드, 원본 보기(행 고르기), 비교 카드, 캔버스 복원(3.4)이 쓴다. 화면은 같은 표를 한 번만 받아 둔다.
+원본은 DuckDB 재무 수치 판(XBRL 적재)이고, DuckDB는 `services/retrieval`만 읽는다(루트 `AGENTS.md` 3장). backend가 retrieval을 불러 이 형식으로 내보낸다.
+
+`tableId`는 `{rceptNo}:{roleCode}`(예: `20260515000123:D210000`)다. 같은 접수번호를 다시 적재해도 바뀌지 않아야 한다. 카드는 원본 대신 이 값과 고른 행·열, 수정값만 저장하고 다시 조회한다(3.5).
+
+**행 위치 안정성.** 카드의 고른 행(`rows`)과 수정값(`edits`의 `"r,c"` 키)은 행 번호 `r`로 저장하고 조작 이벤트(`add_rows` · `remove_row` · `edit_cell`, 3.6)도 `r`로 보낸다. 그래서 `tableId`만 안정적이면 부족하다: **행 번호도 같아야** 복원한 카드가 같은 계정을 가리킨다. 행 순서가 밀리면 수정값이 다른 계정에 붙는다. 계약은 다음과 같다.
+
+- 서버는 같은 `tableId`를 다시 적재할 때 행 순서를 유지한다. 행은 같은 원본 XBRL의 presentation 트리에서 `display_order`로 뽑으므로, 적재기(`loader_version`)를 바꾸지 않으면 같은 순서가 나온다.
+- 적재기를 바꿔 순서를 유지할 수 없으면 `dataset.version`(= `filing.loader_version`)을 올린다. 화면은 카드에 저장한 `datasetVersion`과 응답의 `dataset.version`을 비교해 복원 방법을 고른다.
+
+| 저장된 `datasetVersion` | 복원 |
+|---|---|
+| 응답과 같음 | `rows` · `edits`의 `r`을 그대로 쓴다 |
+| 응답과 다름 · 없음(예전 저장본) | 저장해 둔 행 식별자 `rowKeys`(3.5)로 행을 다시 찾아 `r`을 옮기고, `edits` 키도 새 `r`로 바꿔 쓴다 |
+
+행 식별자는 행의 `conceptId`이고, 차원이 있는 행은 `conceptId|멤버`다. 옮길 행을 찾지 못하면 그 행과 수정값을 **버리지 않는다**: 카드에 "행 {n}개를 찾지 못했습니다" · "수정한 값 {n}개를 옮기지 못했습니다"를 표시하고, 사용자가 지우거나 다시 고를 때까지 저장된 값을 남긴다(8장). `rowKeys`가 없는 예전 저장본은 행을 옮기지 못하므로 같은 안내만 보인다.
+
+화면 구현 상태: `rowKeys` · `datasetVersion`은 아직 저장 · 비교하지 않는다(3.5 제안). 지금 화면은 저장한 행 번호가 받은 표의 행 범위를 벗어난 경우만 "찾지 못한 행"으로 보고, 그 행의 수정값을 "옮기지 못한 수정값"으로 센다(`components/tableCardStatus.ts`). 행 순서만 바뀐 경우는 아직 알아채지 못한다.
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
-| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호 | string |
-| `basis`, `period`, `unit` | 연결/별도, 기간, 단위 | string |
+| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(재무제표 본문은 `null`) | string |
+| `rceptDate` | 공시 접수일(발행일). 기준 시점 필터에 씀 | date |
+| `reportCode` | DART 보고서 코드(`11011` 사업, `11012` 반기, `11013` 1분기, `11014` 3분기) | string |
+| `basis`, `period`, `unit` | 연결/별도, 보고 기간 끝(`2026-03-31`), 단위(XBRL 표는 `원`) | string |
 | `caption[]` | 표 위 설명 | string[] |
-| `cols[]` | 열 이름 (`1Q26`, `1Q25` 등) | string[] |
-| `rows[]` | `{ r, label, path, grp, depth, notes, values, acodes }`. `notes`는 이 행이 가리키는 주석 번호 | Row[] |
-| `headerRows`, `labelCols`, `raw` | 원본 표 그리기용 | — |
+| `cols[]` | 열 이름 (`당기`, `전기` 등) | string[] |
+| `colPeriods[]` | 열마다 `{ type: "instant" \| "duration", start, end }`. 회사·기간 비교에 씀 | object[] |
+| `rows[]` | `{ r, label, path, grp, depth, notes, values, acodes, conceptId, stdConceptId }`. `notes`는 이 행이 가리키는 주석 번호 | Row[] |
+| `headerRows`, `labelCols`, `raw` | 원본 표 그리기용. XBRL 표는 원본 셀 위치가 없을 수 있어 `raw: []` 허용 | — |
+| `dataset` | `{ version, loadedAt }`. 이 표를 읽은 적재 판 | object |
+| `supersededBy` | 정정 공시로 바뀐 경우 새 `tableId`, 아니면 `null` | string \| null |
 
-| HTTP | 상황 |
-|---|---|
-| 404 | 없는 표 |
+행 필드:
+- `values[c]`: 원본 단위 숫자. 값이 없는 셀은 `null`이다. 화면은 "—"로 그리고 누락 수를 카드에 표시한다(8장)
+- `acodes[c]`: 셀의 XBRL 개념 ID
+- `conceptId`: 이 행의 XBRL 개념(`ifrs-full_Revenue`, 회사 확장 개념 `entity00159023_…` 포함)
+- `stdConceptId`: 회사가 달라도 같은 계정이면 같은 값(표준 개념). 대응이 없으면 `null`. 비교·시각화는 이 값으로 맞춘다(6.1)
+
+이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)다. 차원이 있는 표(자본변동표 등)는 뺀다(9장).
+
+| HTTP | 코드 | 상황 | 화면 |
+|---|---|---|---|
+| 404 | `C002` | 없는 표 | 표 카드에 "원본을 찾을 수 없습니다"와 저장된 `tableId`를 표시. 카드는 지우지 않음 |
+| 410 | (제안, 9장) | 적재 판이 바뀌어 이 `tableId`를 더 이상 만들 수 없음 | 위와 같은 상태 + "자료가 바뀌었을 수 있습니다". `supersededBy`가 있으면 새 표 열기를 제안(화면 미구현: 지금은 404와 같은 상태만 보임) |
 
 행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`.
+
+#### 참고: 적재 필드 대응 (DuckDB → 응답)
+
+| 응답 | DuckDB |
+|---|---|
+| `tableId` | `filing.rcept_no` + `role.role_uri`의 `D\d+` |
+| `title`, `basis` | `role.definition` 한국어 부분, role 코드 끝자리 0=연결 · 5=별도 |
+| `rceptDate`, `reportCode`, `period` | `filing.rcept_date`, `report_code`, `period_end` |
+| `rows[].label`, 순서, `depth` | `fact_annotation.concept_label`, `display_order`, `presentation` 트리 |
+| `values`, `acodes`, `unit` | `fact_numeric.value`, `concept`, `unit.numerator`(`iso4217:KRW` → `원`) |
+| `colPeriods` | `context.period_type`, `start_date`, `end_date` |
+| `stdConceptId` | `ifrs-full_*` · `dart_*`는 그대로, 회사 확장 개념은 `concept_match`(`relation='same'`)의 `match_concept` |
+| `dataset` | `filing.loader_version`, `loaded_at` |
+| `supersededBy` | 정정 전 접수번호를 `replaces`에 담은 정정본 공시를 찾아 `{그 공시의 rcept_no}:{같은 roleCode}`, 없으면 `null` (아래) |
+
+**`supersededBy`는 역방향으로 찾는다.** `filing.replaces`는 **정정본** 행에 있고 그 정정본이 **교체한 이전** 접수번호 목록이다(적재기 `services/ingestion-worker/loaders/xbrl.py`: 같은 회사 · 보고서 종류 · 기간 말의 zip이 여럿이면 접수번호가 가장 늦은 것만 적재하고 앞 접수번호를 `replaces`에 남긴다). 정정 전 공시는 `filing`에 **적재되지 않는다**. 그래서 정정 전 표의 `supersededBy`를 `filing.replaces`에서 그대로 읽으면 정정본 `tableId`가 나오지 않는다. 정정 전 `rcept_no`를 `replaces`에 담은 공시를 찾아야 한다(`WHERE list_contains(replaces, {정정 전 rcept_no})`). 찾은 정정본에 같은 `roleCode`의 role이 있으면 `{정정본 rcept_no}:{roleCode}`가 `supersededBy`이고, 그 role이 없거나 정정본이 없으면 `null`이다. 정정 전 `tableId`는 적재본에 없으므로 이 조회는 404 · 410(위 표)을 돌려줄 때 함께 한다.
 
 ### 4.3 `GET /api/v1/insights`
 
@@ -417,23 +464,67 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 4.4 `GET /api/v1/dashboard`
 
-자료 검색 `회사 재무` · `DART` · `인사이트`(연간 인사이트) 탭의 패널 목록. 화면 탭 `DART`는 `layout.dash`(히트맵 · 자산 계정), `회사 재무`는 맨 위 고정 `layout.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비)과 하위 탭 `fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `layout.insights`(연간 인사이트 3개)다. 데모는 `frontend/src/local/dart.ts`(v01-stella DART 대시보드 값: 사업보고서 2021~2025, `dart.duckdb` 분기 · 배당)와 `local/dashboard.ts`(패널 정의 · 계산). 실제 서비스는 DuckDB 적재 재무 수치를 `mcp-server`로 조회하고 비율 · 합계 · 증감 · 단위 환산은 코드로 계산한다(LLM에 맡기지 않음).
+자료 검색 `회사 재무` · `DART` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. 화면 탭 `DART`는 `layout.dash`(히트맵 · 자산 계정), `회사 재무`는 맨 위 고정 `layout.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비)과 하위 탭 `fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `layout.insights`(연간 인사이트 3개)다.
+
+서버는 차트가 아니라 **지표 값 목록**만 돌려준다. 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
 
 | 쿼리 | 설명 | 타입 |
 |---|---|---|
-| `company` | 기준 회사 (기본 `SKT`). 동종사 패널은 3사 | string? |
-| `tab` | `dash` / `finTop` / `pl` / `bs` / `cf` / `capex` / `peer` / `insights` 중 하나. 없으면 전부 | string? |
-| `period` | `y`(연간) / `q`(분기, 손익만) | string? |
+| `companies` | 회사 목록 (기본 `SKT,KT,LGU+`) | string? |
+| `metrics` | 지표 ID 목록(아래 표). 없으면 전부 | string? |
+| `from`, `to` | 기간 범위. 연간 `2021`, 분기 `2025Q1` | string? |
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
-| `layout` | 탭 → 패널 ID 순서 (`dash`, `finTop`, `fin.{pl,bs,cf,capex,peer}.{y,q}`, `insights`) | object |
-| `panels[]` | 패널 (아래) | Panel[] |
-| `source` | 출처와 조회 시각 | string |
+| `values[]` | `{ metric, company, basis, period, value, unit, conceptId, tableId, member?, derived? }` | object[] |
+| `missing[]` | `{ metric, company, basis, period, reason }`. 값이 없는 칸과 이유(`not_loaded` 적재 없음 · `no_concept` 대응 개념 없음 · `not_in_xbrl` XBRL에 없는 지표) | object[] |
+| `dataset` | `{ version, loadedAt }`. 값을 읽은 적재 판 | object |
 
-`Panel`: `{ id, title, sub(기준: SKB 포함 · SKT 단독 · 각 사 자회사 포함 등), span(1~12 열), unit(억원 · % · 배 · 원 · 지수), chart, cap?, ai?, news? }`. `chart.type`은 `bars` · `lines` · `stack` · `waterfall` · `scatter` · `hbars` · `treemap` · `heat` · `table` · `kpis` · `asset`이고, 타입마다 화면이 그대로 그릴 숫자(`labels`, `series[{ name, v[] }]`, `steps`, `points`, `rows` 등)를 담는다. `ai` · `news`는 연간 인사이트 패널의 AI 해석 목업과 근거 뉴스 ID.
+값 필드:
+- `basis`: `consolidated`(연결) / `separate`(별도)
+- `period`: 연간 `2025`, 분기 `2025Q1`. 분기 손익은 그 분기 3개월 값이고, 4분기는 서버가 `연간 − 3분기 누적`으로 계산한다(`derived`)
+- `value`: 원 단위 숫자(`unit: "원"`). 화면이 억원으로 환산한다
+- `conceptId`: 값을 읽은 XBRL 개념. `tableId`(4.2): 그 값이 있는 공시 표. 대시보드 숫자에서 원본 표 카드로 갈 때 쓴다. 계산한 값은 표 하나로 가리킬 수 없어 `tableId`가 `null`이고 원본이 `derived.inputs[]`에 있다
+- `member`: 차원 값(자산 계정)의 멤버. 자산 계정 지표에만 있음
+- `derived`: 공시에서 그대로 읽지 않고 **계산한** 값에만 있다. `{ op, expr, inputs[] }`
+- 정정 공시가 있으면 정정본 값을 쓴다. 적재본에는 정정본만 들어 있고, 그 행의 `replaces`가 교체한 이전 접수번호를 담는다(4.2 `supersededBy`)
 
-`asset` 패널은 자산 계정(SKT 별도 분기 장부금액)이다: `{ quarters[], accounts[{ group: t|i, key, name, values[], note? }], evidence{ "key|분기": { lv, n, unx, later } } }`. `evidence`(근거 칸 상태)는 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
+**계산한 값의 원본(`derived`).** 4분기 손익은 공시에 행이 없고 `연간 − 3분기 누적`으로 만든다. 입력이 **서로 다른 두 공시**(사업보고서와 3분기보고서)에 있어 `tableId` 하나로는 둘을 가리킬 수 없다. 그래서 계산값은 `tableId`를 `null`로 두고 `derived`로 두 원본과 계산 관계를 함께 돌려준다.
+
+| `derived` | 설명 | 타입 |
+|---|---|---|
+| `op` | 계산 방법. 4분기 손익은 `subtract` | string |
+| `expr` | 화면에 보여 줄 식 (`연간 17,099,213백만원 − 3분기 누적 12,770,541백만원`) | string |
+| `inputs[]` | `{ role, tableId, conceptId, period, value }`. `role`은 `annual`(연간 · 사업보고서) · `ytd_q3`(3분기 누적 · 3분기보고서). `value`는 원 단위 | object[] |
+
+화면은 계산값 칸에서 원본으로 갈 때 `inputs[]`의 표 **둘 다** 표 카드로 열고, 칸의 안내에 `expr`을 함께 보여 준다. 그래서 `17,099,213 − 12,770,541 = 4,328,672`(백만원, SKT 2025년 4분기 매출)을 양쪽 원본에서 확인할 수 있다. 두 입력의 `roleCode`가 다를 수 있다: LGU+는 2024년 3분기보고서에서 손익을 `D310000`(포괄손익계산서)에, 사업보고서에서는 `D320000`(손익계산서)에 공시했다. 그래서 `tableId`는 입력마다 따로 둔다.
+
+재무상태표 지표(`A` · `L` · `E` · `cash` · `ppe` · `asset` 등)의 4분기 값은 그 시점 잔액이라 계산하지 않고 공시 행을 그대로 읽으므로 `derived`가 없고 `tableId`가 있다.
+
+화면 구현 상태: 데모 고정 파일(`financials.json`)에는 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 숫자에서 원본 표로 가는 길은 아직 화면에 없고, 들어올 때 이 필드를 쓴다.
+
+| 지표 ID | 이름 | XBRL 개념 (앞에서부터 있는 것) | 기준 |
+|---|---|---|---|
+| `rev` | 매출(영업수익) | `ifrs-full_Revenue`, `dart_OperatingRevenue`, `ifrs-full_RevenueFromContractsWithCustomers` | 연결 · SKT 별도 |
+| `op` | 영업이익 | `dart_OperatingIncomeLoss` | 연결 · SKT 별도 |
+| `ni` | 당기순이익 | `ifrs-full_ProfitLoss` | 연결 |
+| `fee` · `dep` · `pay` | 지급수수료 · 감가상각비 · 종업원급여 | `dart_Commissions` · `ifrs-full_DepreciationAndAmortisationExpense`(없으면 `DepreciationExpense`) · `ifrs-full_EmployeeBenefitsExpense` | 연결 |
+| `finI` · `finC` · `tax` | 금융수익 · 금융비용 · 법인세비용 | `ifrs-full_FinanceIncome` · `FinanceCosts` · `IncomeTaxExpenseContinuingOperations` | 연결 |
+| `A` · `L` · `E` | 자산 · 부채 · 자본 총계 | `ifrs-full_Assets` · `Liabilities` · `Equity` | 연결 · SKT 별도(`L`, `E`) |
+| `cash` · `curA` · `curL` | 현금및현금성자산 · 유동자산 · 유동부채 | `ifrs-full_CashAndCashEquivalents` · `CurrentAssets` · `CurrentLiabilities` | 연결 |
+| `ppe` · `intg` | 유형자산 · 무형자산 | `ifrs-full_PropertyPlantAndEquipment` · `IntangibleAssetsOtherThanGoodwill` | 연결 |
+| `cfo` · `cfi` · `cff` | 영업 · 투자 · 재무활동 현금흐름 | `ifrs-full_CashFlowsFromUsedIn{Operating,Investing,Financing}Activities` | 연결 |
+| `ppeDep` | 유형자산 감가상각비 | `ifrs-full_DepreciationPropertyPlantAndEquipment` | 연결 |
+| `capex` | CapEx(유형자산 취득, 현금흐름표) | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`. KT 연결은 회사 확장 개념 `entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities`(이름표 `유형자산 및 투자부동산의 취득`, 아래 주의) | 연결 · SKT 별도 |
+| `asset` | 유형 · 무형자산 계정별 장부금액(분기) | `ifrs-full_PropertyPlantAndEquipment`(`ClassesOfPropertyPlantAndEquipmentAxis`) · `IntangibleAssetsOtherThanGoodwill`(무형자산 종류 축), 멤버별 | SKT 별도 |
+| `mob` | 이동전화수익 | 수익 분해 차원 값이라 이번 범위에서 뺌 → `missing`(`not_in_xbrl`) | — |
+| `dps` · `payout` | 주당 배당금 · 배당성향 | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). 화면은 배당 공시에서 옮긴 값을 출처와 함께 따로 표시 | — |
+
+**주의 — KT `capex` 개념 이름은 내용과 다르다.** KT의 회사 확장 개념 이름에는 `IntangibleAsset`이 들어 있지만 **무형자산 취득이 아니다.** KT가 요소 이름을 잘못 지었고(처분 행 `DisposalOfIntangibleAssetAndInvestmentPropertyy`도 같음), 실제 이름표(`label`·`fact_annotation.concept_label`, DART가 그리는 값)는 `유형자산 및 투자부동산의 취득`이다. 무형자산 취득은 `ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities`(`투자활동으로 분류된 무형자산의 취득`)로 **따로 있고 `capex`에 넣지 않는다.** 2025년 적재본으로 확인: 유형자산 및 투자부동산의 취득 3,596,545백만원 · 무형자산의 취득 444,214백만원이 서로 다른 행이고, 투자활동 현금흐름 소계 −4,518,311백만원이 두 행을 각각 한 번씩 더해 맞는다(2023 · 2024도 같다). 그래서 SKT · LGU+의 유형자산 취득과 비교해도 기준이 어긋나지 않는다. 남은 차이는 KT가 투자부동산을 같은 행에 묶어 공시해 떼어낼 수 없다는 점뿐이며, 9장에 정의 미정으로 남겨 두었다. 개념 이름만 보고 이 값을 무형자산으로 바꾸거나 `missing`으로 두면 안 된다.
+
+화면 표시: 값이 없는 칸은 차트에서 비우고 표에서 "—"로 그린다. 패널(대시보드 카드) 바닥에 "값 {n}개 없음"을 표시한다. 자료 출처는 패널마다 `DART XBRL`이고, XBRL로 만들 수 없는 패널(배당)은 실제 출처를 적는다.
+
+`asset` 패널(자산 계정)의 `evidence`(근거 칸 상태 `{ lv, n, unx, later }`)는 지표 값이 아니라 분석 결과다. 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
 
 캔버스 대시보드 카드(`dash`)의 컨텍스트 · 근거는 패널의 표 형태(행 이름 × 열)에서 만든다. 근거 ID는 `dash:{panelId}#{인코딩된 행 이름}@{열 인덱스}`다. 정리 글과 근거 검토는 같은 숫자 열을 사용한다. 산점도와 `주요 지표 3사 비교`는 열마다 지표(`metrics[{ tag, unit }]`: 매출 · 영업이익 · 영업이익률 · 부채비율 · CapEx)를 따로 인용하며, 근거 목록의 억원 값은 십억원으로 환산한다.
 
@@ -499,7 +590,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 6.1 `GET /api/v1/canvases/{id}/compares/{cardId}`
 
-비교 카드와 그 시각화 카드가 쓴다. 개념 사전과 사용자가 확정한 대응(`confirm_mapping`)으로 3사 계정을 맞춘다. 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
+비교 카드와 그 시각화 카드가 쓴다. 개념 사전과 사용자가 확정한 대응(`confirm_mapping`)으로 3사 계정을 맞춘다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → 개념 사전 → 같은 계정 이름이다. **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 같은 `stdConceptId`이거나 사용자가 확정한 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
 
 | 응답 `data` | 설명 | 타입 |
 |---|---|---|
@@ -509,7 +600,9 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `warnings[]` | 연결/별도·단위·기간 차이 안내. 화면은 카드에 목록으로 띄우지 않고 부제 한 줄과 분석 지적(7.2)에만 씀 | string[] |
 | `rejected[]` | 사용자가 거부한 개념 이름 | string[] |
 
-공통 계정이 하나도 없으면(맞춘 줄 0개) 비교를 고집하지 않고, 고른 표의 행을 모두 `lines`에 `why: "표 그대로"`로 넣는다(거부한 대응 행만 `unmatched`에 남음). 화면은 비교 카드 제목을 `표 모음`, 시각화 카드 제목을 `계정별 값`으로 바꾸고 대응 칸을 숨긴다. 거부한 대응 행이 남아 있으면 `되돌리기`를 위해 대응 칸을 보인다.
+**예외 — 표 모음.** 공통 계정이 하나도 없으면(맞춘 줄 0개) 비교를 고집하지 않고, 고른 표의 행을 모두 `lines`에 `why: "표 그대로"`로 넣는다(거부한 대응 행만 `unmatched`에 남음). 화면은 비교 카드 제목을 `표 모음`, 시각화 카드 제목을 `계정별 값`으로 바꾸고 대응 칸을 숨긴다. 거부한 대응 행이 남아 있으면 `되돌리기`를 위해 대응 칸을 보인다.
+
+이때 `lines`에 들어가는 줄은 위 제한(같은 `stdConceptId` 또는 사용자 확정)을 거치지 않지만, 회사를 가로질러 맞춘 줄이 아니다: 줄마다 `values`가 **한 회사 칸에만** 차 있다(두 회사 이상에서 같은 계정 이름이 맞았다면 맞춘 줄이 생겨 이 예외로 오지 않는다). 그래서 표 모음과 `계정별 값` 차트는 회사별 값을 나란히 보여 줄 뿐 서로 다른 계정을 한 줄로 비교하지 않는다. 비교로 읽히는 줄(한 줄에 두 회사 이상 값)은 이 예외에서도 제한을 지킨다.
 
 조회가 실패하면 비교 카드는 이전 결과를 유지한다(처음 조회 전에는 카드를 그리지 않음). 시각화 카드는 받기 전 "비교 결과를 불러오는 중…", 실패하면 "비교 결과를 불러오지 못했습니다."를 보인다.
 
@@ -630,6 +723,14 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 권한 회수·캔버스 삭제 알림 | 페이지 홈으로 가고 "이 캔버스를 볼 권한이 없습니다." 또는 "캔버스가 삭제되었습니다." |
 | 로컬 모드에서 권한이 풀림 | 페이지 정보 창을 닫고 바로 페이지 홈으로 |
 | 비교 조회 실패 | 비교 카드는 이전 결과 유지, 시각화 카드는 "비교 결과를 불러오지 못했습니다." |
+| 표 카드 조회 중 | 카드 안에 "표를 불러오는 중…" |
+| 표 카드 데이터 없음 (행 0개) | 카드 안에 "표에 값이 없습니다." |
+| 표 카드 일부 값 누락 (`values`에 `null`) | 빈 칸은 "—", 카드 바닥에 "값 {n}개 없음"(남은 행의 고른 칸만, 수정값 반영) |
+| 표 카드 원본 없음 (4.2의 404 · 410) | 카드 안에 "원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 `tableId`. 카드는 지우지 않음 |
+| 적재 판이 바뀌어 고른 행을 못 찾음 (4.2 행 위치 안정성) | 찾은 행만 그리고 카드 바닥에 "행 {n}개를 찾지 못했습니다". 저장된 행은 지우지 않음. 지금은 행 범위를 벗어난 행만 셈(4.2 화면 구현 상태) |
+| 적재 판이 바뀌어 수정값을 옮기지 못함 | 옮긴 수정값만 반영하고 카드 바닥에 "수정한 값 {n}개를 옮기지 못했습니다". 옮기지 못한 값은 사용자가 지울 때까지 남김 |
+| 대시보드 카드 값 일부 없음 (4.4 `missing`) | 차트는 그 칸을 비우고 표는 "—", 카드 바닥에 "값 {n}개 없음" |
+| 대시보드 카드 패널 없음 (저장한 `panel` ID가 없어짐) | 카드 안에 "패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 패널 ID. 카드는 지우지 않음 |
 | 카드 태그 조회 실패 | 이전 태그를 유지 |
 | 분석 전 조작 전송 실패 | 분석을 시작하지 않음(안내는 위 이벤트 오류 문구) |
 | 401 | 로그인 화면으로 (서버 로그인 연동 뒤) |
@@ -652,5 +753,13 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 자료 검색 인사이트 탭에도 기준 시점 필터를 걸지 (지금은 분석에서만)
 - 메모 분류 · 주장 판정을 LLM으로 바꿀 때 판정 기준과 검증
 - 통합 검색을 서버 한 API(`GET /search`)로 합칠지, 화면이 공시 · 문서 검색을 나눠 부를지
+- 적재 판이 바뀌어 표를 만들 수 없을 때의 응답(4.2): `410`을 쓸지와 오류 코드(`docs/backend/api-spec.md` 2장 목록과 맞춤)
+- 표를 연 뒤 적재 판이 바뀐 상태에서 보낸 `edit_cell` · `add_rows` · `remove_row`(3.6): 이벤트는 `r`만 담고 적재 판 기준이 없어, 4.2 행 위치 안정성의 복원 규칙(저장된 `datasetVersion` 비교)으로도 걸러지지 않는다. 이벤트에 보낸 쪽의 판 기준을 넣고 서버가 다른 판의 조작을 **거절**할지 **새 `r`로 옮길**지 정해야 한다. 이벤트 계약은 backend와 공유하므로(`docs/backend/api-spec.md` 5장) 함께 정한다. 적재기를 바꿔 행 순서가 밀릴 때만 생기는 문제라 서버 연동 전에는 발생하지 않는다
+- 정정 공시(`supersededBy`)가 나왔을 때 표 카드를 자동으로 새 표로 바꿀지, 사용자가 고르게 할지
+- 차원이 있는 표(자본변동표 등)를 언제 지원할지
+- CapEx 정의(4.4): 지금은 현금흐름표 유형자산 취득(KT는 투자부동산 포함 회사 확장 개념). IR 자료의 CapEx와 값이 달라 어느 쪽을 쓸지, 무형자산 취득을 더할지
+- 배당(주당 배당금 · 배당성향)처럼 XBRL에 없는 지표를 어디서 받을지(DART 배당 API 등)
+- 표 카드 `rowKeys` · `datasetVersion` 저장(3.5 · 4.2): 3.6 이벤트(`add_card` · `add_rows` · `remove_row`)에 필드를 더하고 canvas가 저장해야 한다. #266(research 조회)의 범위 밖이라 canvas 담당과 별도 이슈로 정한다
+- `dataset.version`의 뜻(4.2 · 4.4): 지금은 행 순서가 같은 판(`filing.loader_version`)으로 적었다. research가 아는 판(`DataVersion`, DuckDB 파일 교체 단위)을 그대로 쓰면 파일을 바꿀 때마다 화면이 행을 다시 맞추게 되므로, 어느 쪽을 줄지 backend와 정한다(#266)
 - 업로드 허용 형식과 업로드 문서 정책 (`AGENTS.md` 7장)
 - 채팅 응답 방식 (`AGENTS.md` 7장). 데모에 채팅 화면이 없어 이 문서에 넣지 않음

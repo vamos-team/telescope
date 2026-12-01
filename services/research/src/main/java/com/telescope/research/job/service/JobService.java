@@ -2,9 +2,12 @@ package com.telescope.research.job.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.infra.python.AiCallRejectedException;
 import com.telescope.research.infra.python.AiJobNotFoundException;
 import com.telescope.research.infra.python.AiJobStatus;
+import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.JobStatusResponse;
+import com.telescope.research.infra.python.PredictionRequest;
 import com.telescope.research.infra.python.PythonAiClient;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.Job;
@@ -30,12 +33,21 @@ import java.util.function.Supplier;
 /**
  * 작업 상태 관리.
  *
- * <p>다른 도메인(document, analysis, prediction)은 작업을 시작할 때 이 순서로 쓴다.
+ * <p>다른 도메인(document)은 작업을 시작할 때 이 순서로 쓴다.
  * <ol>
  *   <li>대상 저장과 같은 트랜잭션에서 {@link #create} (QUEUED)</li>
  *   <li>트랜잭션 밖에서 ai 서비스 시작 요청</li>
  *   <li>성공하면 {@link #markStarted}, 실패하면 {@link #markFailed}</li>
  * </ol>
+ *
+ * <p>분석·질문 생성(analysis, prediction)은 시작 요청을 이 서비스가 보낸다(#64).
+ * <ol>
+ *   <li>대상 저장과 같은 트랜잭션에서 {@link #create}와 {@link #queueStartRequest} (요청을 작업에 저장)</li>
+ *   <li>커밋한 뒤 {@link #send}</li>
+ * </ol>
+ * ai가 응답하며 거절했을 때만 실패로 끝낸다. 응답을 못 받았거나 접수 번호를 저장하지 못하면 QUEUED로 두고,
+ * 다음 상태 조회({@link #getJob}) 때 저장한 요청을 그대로 다시 보낸다. ai는 같은 실행 번호의 요청에 같은 작업을
+ * 돌려주므로(ai-contract 2.14 C8) 두 번 돌지 않는다.
  *
  * <p>작업이 끝나면 결과는 대상 도메인의 {@link JobResultHandler}가 저장한다. 결과 저장과 완료 확정은 한 트랜잭션이다(#63).
  */
@@ -45,6 +57,14 @@ public class JobService {
 
     /** 결과 저장이 한도만큼 실패해 포기할 때 남기는 사유. 사용자에게 보인다. */
     static final String RESULT_SAVE_FAILED_MESSAGE = "작업 결과를 저장하지 못했습니다.";
+
+    /** 저장한 시작 요청을 읽지 못해 보내지 못했을 때 남기는 사유. 사용자에게 보인다. */
+    static final String START_REQUEST_UNREADABLE_MESSAGE = "작업 요청을 읽지 못해 시작하지 못했습니다.";
+
+    /** 이 서비스가 시작 요청을 저장해 보내고 다시 보내는 작업 종류와 그 요청 형식. */
+    private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
+            JobType.ANALYSIS, AnalysisRequest.class,
+            JobType.PREDICTION, PredictionRequest.class);
 
     private final JobRepository jobRepository;
     private final PythonAiClient aiClient;
@@ -91,6 +111,75 @@ public class JobService {
         findOrThrow(jobId).fail(errorMessage, now());
     }
 
+    /**
+     * 보낼 시작 요청을 작업에 저장한다. 대상 저장·{@link #create}와 같은 트랜잭션에서 부르고, 커밋한 뒤 {@link #send}한다.
+     *
+     * @throws IllegalArgumentException 다시 보낼 수 있는 작업 종류(분석·질문 생성)가 아니거나 요청 형식이 다를 때
+     */
+    @Transactional
+    public void queueStartRequest(Long jobId, Object request) {
+        Job job = findOrThrow(jobId);
+        Class<?> expected = RESENDABLE.get(job.getJobType());
+        if (expected == null || !expected.isInstance(request)) {
+            throw new IllegalArgumentException("작업 종류 " + job.getJobType() + "에는 이 시작 요청을 둘 수 없습니다.");
+        }
+        job.queueStartRequest(StartRequestJson.write(request));
+    }
+
+    /**
+     * 저장한 시작 요청을 ai에 보낸다(트랜잭션 밖). 처음 보낼 때와 다시 보낼 때 같다. 보낼 것이 없으면(이미 접수됐거나
+     * 끝났거나 요청이 없음) 아무것도 하지 않는다.
+     * <ul>
+     *   <li>ai가 응답하며 거절했다({@link AiCallRejectedException}): 접수되지 않은 것이 확실하므로 사유와 함께 실패로 끝낸다.</li>
+     *   <li>응답을 받지 못했다(그 밖의 예외): 접수됐는지 모르므로 QUEUED로 두고 다음 조회 때 다시 보낸다.</li>
+     *   <li>접수됐지만 번호를 저장하지 못했다: 실패로 끝내지 않는다. 다시 보내면 ai가 같은 번호를 돌려준다.</li>
+     *   <li>저장한 요청을 읽지 못했다: ai를 부르지 않고 실패로 끝낸다. 다시 보내도 같은 이유로 실패한다.</li>
+     * </ul>
+     *
+     * @return 보낸 뒤의 작업 상태
+     */
+    public JobResponse send(Long jobId) {
+        Job job = inTx(() -> findOrThrow(jobId));
+        if (!job.awaitsResend()) {
+            return JobResponse.from(job);
+        }
+        Object request;
+        try {
+            request = readStartRequest(job.getJobType(), job.getStartRequest());
+        } catch (RuntimeException e) {
+            // 저장한 요청을 읽지 못하면(배포로 요청 형식이 바뀜 등) 보내지 않았으므로 접수되지 않은 것이 확실하다.
+            // 다시 보내도 같은 이유로 실패하므로 기다리게 두지 않고 끝낸다
+            log.warn("저장한 시작 요청을 읽지 못해 보내지 않음: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
+            try {
+                return recordRejected(jobId, START_REQUEST_UNREADABLE_MESSAGE);
+            } catch (RuntimeException saveError) {
+                log.warn("시작 요청 읽기 실패 저장 실패: jobId={}, reason={}", jobId, saveError.getClass().getSimpleName());
+                return JobResponse.from(job);
+            }
+        }
+        String externalJobId;
+        try {
+            externalJobId = startOnAi(request);
+        } catch (AiCallRejectedException e) {
+            try {
+                return recordRejected(jobId, e.getMessage());
+            } catch (RuntimeException saveError) {
+                // QUEUED로 남으면 다음 조회 때 다시 보내고, ai는 같은 거절을 돌려준다
+                log.warn("작업 시작 거절 저장 실패: jobId={}, reason={}", jobId, saveError.getClass().getSimpleName());
+                return JobResponse.from(job);
+            }
+        } catch (RuntimeException e) {
+            log.warn("작업 시작 응답을 받지 못함, 다음 조회 때 다시 보냄: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
+            return JobResponse.from(job);
+        }
+        try {
+            return recordStarted(jobId, externalJobId);
+        } catch (RuntimeException e) {
+            log.warn("작업 접수 번호 저장 실패, 다음 조회 때 다시 보냄: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
+            return JobResponse.from(job);
+        }
+    }
+
     /** 작업이 끝났는지(SUCCEEDED·FAILED). ai를 부르지 않고 저장된 상태만 본다. 없는 작업이면 404용 예외. */
     @Transactional(readOnly = true)
     public boolean isFinished(Long jobId) {
@@ -132,6 +221,11 @@ public class JobService {
      */
     public JobResponse getJob(Long jobId) {
         Job job = inTx(() -> findOrThrow(jobId));
+        if (job.awaitsResend()) {
+            // 접수됐는지 모르는 분석·질문 생성: 저장한 요청을 다시 보낸다(#64)
+            send(jobId);
+            job = inTx(() -> findOrThrow(jobId));
+        }
         if (job.isTerminal() || job.getExternalJobId() == null) {
             return JobResponse.from(job);
         }
@@ -193,6 +287,50 @@ public class JobService {
             Job job = lockOrThrow(jobId);
             if (job.recordResultSaveFailure(resultSaveMaxAttempts, RESULT_SAVE_FAILED_MESSAGE, now())) {
                 log.error("결과 저장이 {}번 실패해 작업을 FAILED로 끝냈다: jobId={}", resultSaveMaxAttempts, jobId);
+            }
+            return JobResponse.from(job);
+        });
+    }
+
+    /** 저장한 요청 JSON을 작업 종류에 맞는 요청 형식으로 읽는다. 읽지 못하면 예외를 던진다. */
+    private Object readStartRequest(JobType jobType, String requestJson) {
+        Class<?> type = RESENDABLE.get(jobType);
+        if (type == null) {
+            throw new IllegalStateException("시작 요청을 다시 보낼 수 없는 작업 종류: " + jobType);
+        }
+        return StartRequestJson.read(requestJson, type);
+    }
+
+    /** 읽은 요청을 형식에 맞는 시작 호출로 보내고 ai 접수 번호를 돌려준다. */
+    private String startOnAi(Object request) {
+        return switch (request) {
+            case AnalysisRequest analysis -> aiClient.startAnalysis(analysis).jobId();
+            case PredictionRequest prediction -> aiClient.startPrediction(prediction).jobId();
+            default -> throw new IllegalStateException("보낼 수 없는 시작 요청 형식: " + request.getClass().getSimpleName());
+        };
+    }
+
+    /**
+     * 접수 번호를 저장하고 시작으로 바꾼다. 행을 잠근 뒤 다시 읽어, 같은 작업을 동시에 보낸 다른 요청이 먼저 저장했으면
+     * 그대로 둔다(ai는 같은 번호를 돌려준다).
+     */
+    private JobResponse recordStarted(Long jobId, String externalJobId) {
+        return inTx(() -> {
+            Job job = lockOrThrow(jobId);
+            if (job.awaitsResend()) {
+                job.assignExternalJobId(externalJobId);
+                job.start(now());
+            }
+            return JobResponse.from(job);
+        });
+    }
+
+    /** ai가 거절한 작업을 사유와 함께 실패로 끝낸다. 그 사이 다른 요청이 먼저 시작시켰으면 그대로 둔다. */
+    private JobResponse recordRejected(Long jobId, String errorMessage) {
+        return inTx(() -> {
+            Job job = lockOrThrow(jobId);
+            if (job.awaitsResend()) {
+                job.fail(errorMessage, now());
             }
             return JobResponse.from(job);
         });

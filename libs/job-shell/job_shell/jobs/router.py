@@ -141,7 +141,11 @@ def _payload(body: BaseModel) -> dict[str, Any]:
 
 @router.post("/document-preparation", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
 def start_document_preparation(body: DocumentPreparationJobRequest, service: ServiceDep) -> JobStartResponse:
-    job_id = service.create_job(JobType.DOCUMENT_PREPARATION, _payload(body))
+    """자료 준비를 시작한다. 같은 documentVersionId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, #64).
+    다시 올린 파일은 새 문서 버전이라 키가 달라 새로 준비한다."""
+    job_id = service.create_job(
+        JobType.DOCUMENT_PREPARATION, _payload(body), idempotency_key=body.document_version_id
+    )
     return JobStartResponse(job_id=job_id)
 
 

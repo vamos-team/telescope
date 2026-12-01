@@ -264,9 +264,11 @@ export const useCanvas = defineStore("canvas", {
     // 카드 이름 (왼쪽 프롬프트 목록, 선 표시, 결과물의 작성 지시)
     cardTitle: (s) => (id: string) => {
       const c = s.cards.find((x) => x.id === id); if (!c) return id;
-      if (c.kind === "table") { const t = api.tableInfo(c.tableId); return `${t.company} ${t.title}`; }
+      if (c.kind === "table") {
+        try { const t = api.tableInfo(c.tableId); return `${t.company} ${t.title}`; } catch { return `원본 없음 ${c.tableId}`; }  // 적재 판 변경 등
+      }
       if (c.kind === "doc") { const d = api.docs.get(c.docId); return d ? docTitle(d) : id; }
-      if (c.kind === "dash") return panelOf(c.panel)?.title ?? "대시보드";
+      if (c.kind === "dash") return panelOf(c.panel)?.title ?? `패널 없음 ${c.panel}`;  // 패널 ID가 없어짐
       if (c.kind === "memo") return `${c.author} 메모`;
       return c.kind === "compare" ? "계정 대응 비교" : "시각화";
     },
