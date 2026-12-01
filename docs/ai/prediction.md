@@ -204,6 +204,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 | 칸 | 규칙 |
 |---|---|
+| `targetDirection`, `surprise`, `analysisType` | `{label, prob}`. 라벨의 확률이 모델 출력에 없으면 라벨은 두고 `prob: null` |
 | `evidenceTypes` | 확률 상위 3개. 근거 유형 11개는 서로 독립이라 합이 1이 아니다 |
 | `focusCells`, `focusChunks` | 가중치 0.05 이상, 상위 3개. 재무 칸의 cite는 그 칸이 검토 결과에 있을 때만 붙이고, 없으면 `cite: null`이다(3.8). 잠정실적 칸과 분기가 없는 칸도 `null`이다. 문장은 `chunk_id` 대신 cite |
 | `expectedReturnPct` | 보고서에만 남긴다. LLM에 주지 않는다(2.1 알려진 한계) |
@@ -213,7 +214,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 ### 3.5 ⑤ 질문 (`questions.generate_questions`)
 
-- LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. 구현체와 SDK 버전은 등록(5장) 때 정한다.
+- LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. **모델은 `gpt-6-luna`로 정했다(2026-12-01). 바꿀 수 있다.** 구현체와 SDK 버전은 등록(5장) 때 정한다.
 - 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label. 근거는 발행일 검사(3.8)를 통과한 것만), `signals`(`llm_view`: 모델 정보·예상 수익률·확률·가중치·내부 텐서 경고를 모두 빼고 `stanceGuide`, `focusAngles`, `keyThemes`(잡음 정제), `focusMetrics`, `focusEvidence`, `scopeNote`로 변환한 애널리스트 관점 지침), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
 - `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
 - 출력:
@@ -242,7 +243,10 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 1. `citable`에 없는 cite를 뺀다. 근거를 모두 잃은 질문은 뺀다. `citable`은 모두 발행일이 기준 시점 이하인 근거다(3.8).
 2. `topic`·`q`·`why`의 숫자를 인용한 근거 내용의 숫자와 견준다. 기간·날짜 표기(`2025년`, `2025Q4`, `4Q25`, `3분기`, `2026-03-18`)는 검사하지 않는다.
-   - 값이 같아야 하고, 글에 부호(`+`, `-`, `△`)나 단위(`십억원`, `조원`, `%`, `%p` 등)를 쓰면 근거의 부호·단위와도 같아야 한다. `590.7조원`은 근거 `590.7십억원`과 다르고, `-5.5%`는 근거 `+5.5%`와 다르다. 부호·단위 없이 쓴 값(`12.9% 감소`)은 값만 본다. 단위 환산은 하지 않으므로 프롬프트가 근거의 단위 그대로 쓰게 한다.
+   - 숫자마다 **값·방향·단위**를 함께 본다(`pipeline.numbers`, `unsupported`). 질문의 `topic`·`q`·`why`와 리포트의 제목·요지·절이 모두 같은 검사를 쓴다.
+   - **값**: 근거의 숫자와 같아야 한다.
+   - **방향**: 명시 부호(`+`, `-`, `△`)가 먼저이고, 없으면 숫자 뒤 짧은 범위(다음 숫자·문장부호 전, 12자)의 증감 표현(`증가`·`상승`·`늘`·`확대`·`개선`·`성장` / `감소`·`하락`·`줄`·`축소`·`악화`·`역성장`)으로 정한다. 글과 근거 **모두** 방향이 있을 때만 같아야 한다. 근거 `-12.9%`에 `-12.9%`·`12.9% 감소`는 통과, `12.9% 증가`·`+12.9%`는 걸린다. 근거에 방향이 없는 값(`590.7십억원`)은 글의 방향을 보지 않는다.
+   - **단위**: 글에 단위를 쓰면 근거의 단위와 같아야 한다. 아는 단위(`십억원`, `조원`, `억원`, `%`, `%p`, `bp`, `배` 등) 밖의, 숫자에 바로 붙은 낱말도 단위로 본다(`달러`, `개`, `GW`). 조사(`으로`, `가` 등)와 증감 표현은 단위가 아니다. 근거 `590.7십억원`에 `590.7십억원`은 통과, `590.7조원`·`590.7달러`는 걸린다. 단위 없이 쓴 값은 값만 본다. 단위 환산은 하지 않으므로 프롬프트가 근거의 단위 그대로 쓰게 한다.
    - `topic`·`why`에 근거에 없는 숫자가 있으면 그 칸을 비운다.
    - `q`에 있으면 질문을 뺀다(질문 문장 자체가 틀린 숫자를 전제하므로).
 3. 리포트(`check_report`): 절의 cite는 질문과 같은 규칙으로 거르고, 절의 제목(`heading`)과 본문의 숫자는 그 절이 인용한 근거에 있어야 한다. 어기거나 근거를 모두 잃은 절은 뺀다. 제목·요지의 숫자는 인용 가능한 근거 어디에든 있어야 하고, 어기면 비운다. 뺀 곳은 `blankedTexts`(`report.summary`, `report.sections[i]` 등)에 남긴다.
@@ -273,6 +277,8 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 ### 3.8 근거(cite) 범위와 발행일
 
 research는 저장할 때 근거마다 두 가지를 확인하고, 통과하지 못한 근거는 빼고 저장한다(계약 C6·C9·C10).
+
+agent도 질문 요청의 `review`를 **근거 항목마다** 발행일로 거른다(`pipeline.review_cites`). 발행일이 없거나 읽을 수 없거나 기준 시점 뒤인 항목은 빼고, 기준일 당일은 허용한다. 같은 cite를 쓰는 항목이 여러 개여도 항목마다 따로 본다. 그래서 정상 근거와 미래 근거가 같은 cite를 공유해도 미래 문장은 들어가지 않는다. 이렇게 거른 항목만 모델 입력(문장), LLM 입력(`claims[].evidence`), 인용 가능 목록(`citable`)에 쓰고, 주장 본문은 그대로 둔다. 뺀 개수는 `meta.warnings`에 남긴다.
 - **범위(C10)**: 이번 분석 캔버스의 표 카드 셀인지, 허용 문서의 `doc:{documentVersionId}`인지, 대시보드 카드인지.
 - **기준 시점(C9)**: `publishedDate`가 `asOfDate` 이하인지.
 
