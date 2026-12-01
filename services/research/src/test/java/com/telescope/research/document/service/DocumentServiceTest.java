@@ -298,6 +298,39 @@ class DocumentServiceTest {
                 new DocumentUploadCommand(canvasId, "SKT", publishedDate, filename, 3), bytes("abc"));
     }
 
+    @Test
+    void 분석_허용_문서는_이_캔버스와_공용_중_기준_시점까지_발행되고_준비가_끝난_것이다() {
+        LocalDate asOf = LocalDate.of(2026, 3, 31);
+        Long ready = prepared(upload(owner, "준비 끝.pdf", LocalDate.of(2026, 3, 31)));
+        upload(owner, "준비 전.pdf", LocalDate.of(2026, 2, 1));
+        prepared(upload(owner, "기준 시점 뒤.pdf", LocalDate.of(2026, 4, 1)));
+        Long thisCanvas = canvasId;
+        canvasId = thisCanvas + 1;
+        prepared(upload(owner, "다른 캔버스.pdf", LocalDate.of(2026, 1, 1)));
+        canvasId = thisCanvas;
+        Long shared = prepared(upload(owner, "공용.pdf", LocalDate.of(2026, 1, 15)));
+        jdbc.update("update app.document_version set canvas_id = null, uploaded_by = null where document_id = ?", shared);
+
+        assertThat(documentService.analysisDocuments(thisCanvas, asOf))
+                .extracting(d -> d.documentId())
+                .containsExactlyInAnyOrder(ready, shared);
+        assertThat(documentService.analysisDocuments(thisCanvas, asOf))
+                .filteredOn(d -> d.documentId().equals(ready)).singleElement()
+                .satisfies(d -> {
+                    assertThat(d.documentVersionId()).isEqualTo(
+                            versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(ready).orElseThrow().getId());
+                    assertThat(d.publishedDate()).isEqualTo(asOf);
+                });
+    }
+
+    /** 자료 준비 결과를 저장해 준비가 끝난 문서로 만들고 문서 ID를 돌려준다. */
+    private Long prepared(DocumentUploadResponse response) {
+        Long documentId = response.documentIds().getFirst();
+        Long versionId = versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(documentId).orElseThrow().getId();
+        resultRepository.save(com.telescope.research.document.entity.DocumentPreparationResult.of(versionId, "{}"));
+        return documentId;
+    }
+
     private DocumentUploadResponse uploadAs(Long userId, String company) {
         return documentService.upload(userId,
                 new DocumentUploadCommand(canvasId, company, null, "a.pdf", 3), bytes("abc"));
