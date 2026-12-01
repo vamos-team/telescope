@@ -70,7 +70,8 @@ public class PredictionService {
             throw new BusinessException(ErrorCode.PREDICTION_NO_SUPPORTED_CLAIM);
         }
         // 같은 분석에 아직 끝나지 않은 질문 생성이 있으면 새로 만들지 않고 그 작업을 돌려준다(A26).
-        // 화면이 폴링 시간을 넘겨 "다시 시도"로 같은 요청을 보내도 ai를 두 번 부르지 않고 같은 작업을 이어 본다
+        // 화면이 폴링 시간을 넘겨 "다시 시도"로 같은 요청을 보내도 ai를 두 번 부르지 않고 같은 작업을 이어 본다.
+        // 여기서는 잠금 없이 빠르게 보고, 저장 트랜잭션에서 잠금을 잡고 다시 본다
         PredictionStartResponse inProgress = unfinished(analysis.id());
         if (inProgress != null) {
             return inProgress;
@@ -82,16 +83,24 @@ public class PredictionService {
                 .map(v -> new DataVersionRef(v.getId(), v.getFilePath()))
                 .orElse(null);
 
-        PredictionStartResponse started = Objects.requireNonNull(tx.execute(status -> {
+        Started started = Objects.requireNonNull(tx.execute(status -> {
+            // 같은 분석의 시작을 한 줄로 세우고 다시 확인한다. 위의 확인과 이 사이에 다른 요청이 만들었을 수 있다(A26)
+            runRepository.lockStart(analysis.id());
+            PredictionStartResponse other = unfinished(analysis.id());
+            if (other != null) {
+                return new Started(other, false);
+            }
             Long jobId = jobService.create(JobType.PREDICTION).getId();
             PredictionRun run = runRepository.save(PredictionRun.start(analysis.id(), analysis.asOfDate(), jobId, userId,
                     PredictionJson.write(claimIds)));
             jobService.queueStartRequest(jobId, new PredictionRequest(run.getId().toString(), analysis.id().toString(),
                     analysis.asOfDate(), dataVersion, documents, Map.of("claims", claims)));
-            return new PredictionStartResponse(jobId, run.getId());
+            return new Started(new PredictionStartResponse(jobId, run.getId()), true);
         }));
-        jobService.send(started.jobId());
-        return started;
+        if (started.created()) {
+            jobService.send(started.response().jobId());
+        }
+        return started.response();
     }
 
     /** 분석의 질문 생성 중 끝나지 않은(QUEUED·RUNNING) 가장 최근 실행. 없으면 {@code null}. */
@@ -110,6 +119,10 @@ public class PredictionService {
 
     private static boolean isFinished(JobStatus status) {
         return status == JobStatus.SUCCEEDED || status == JobStatus.FAILED;
+    }
+
+    /** 시작 결과. {@code created}가 아니면 이미 진행 중인 실행을 돌려준 것이라 다시 보내지 않는다. */
+    private record Started(PredictionStartResponse response, boolean created) {
     }
 
     private static AllowedDocument allowed(AnalysisDocument d) {

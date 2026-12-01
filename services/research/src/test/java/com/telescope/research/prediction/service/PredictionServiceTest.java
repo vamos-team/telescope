@@ -8,6 +8,7 @@ import com.telescope.research.analysis.dto.AnalysisSource;
 import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.repository.AnalysisRunRepository;
 import com.telescope.research.analysis.service.AnalysisService;
+import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
@@ -204,6 +205,40 @@ class PredictionServiceTest {
 
         assertThat(next.jobId()).isNotEqualTo(failed.jobId());
         assertThat(predictionRepository.findByAnalysisRunIdOrderByIdDesc(analysisId)).hasSize(2);
+    }
+
+    @Test
+    void 같은_분석에_동시에_시작해도_실행은_하나만_만든다() throws Exception {
+        java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<PredictionStartResponse> start = () -> {
+                barrier.await();
+                return predictionService.start(editor, analysisId);
+            };
+            var a = pool.submit(start);
+            var b = pool.submit(start);
+
+            assertThat(a.get()).isEqualTo(b.get());
+            assertThat(predictionRepository.findByAnalysisRunIdOrderByIdDesc(analysisId)).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void 재무_데이터_판이_있으면_분석에_저장된_판을_다시_싣는다() {
+        DataVersion version = DataVersion.activeOf(1L, "duckdb/finance-7.duckdb");
+        org.springframework.test.util.ReflectionTestUtils.setField(version, "id", 3L);
+        when(analysisService.source(analysisId)).thenReturn(new AnalysisSource(analysisId, canvasId, JobStatus.SUCCEEDED,
+                AS_OF, 3L, List.of(41L), Map.of("claims", List.of(SUPPORTED))));
+        when(dataSyncService.version(3L)).thenReturn(Optional.of(version));
+
+        predictionService.start(editor, analysisId);
+
+        Mockito.verify(dataSyncService).version(3L);
+        assertThat(ai.started.dataVersion().id()).isEqualTo(3L);
+        assertThat(ai.started.dataVersion().duckdbPath()).isEqualTo("duckdb/finance-7.duckdb");
     }
 
     private void source(JobStatus status, Map<String, Object> review) {
