@@ -10,6 +10,7 @@ import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.entity.AnalysisRunDocument;
 import com.telescope.research.analysis.repository.AnalysisRunDocumentRepository;
 import com.telescope.research.analysis.repository.AnalysisRunRepository;
+import com.telescope.research.analysis.repository.AnalysisRunSummary;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
@@ -111,11 +112,11 @@ public class AnalysisService {
      */
     public List<AnalysisSummaryResponse> list(Long userId, Long canvasId) {
         canvasClient.requireView(canvasId, userId);
-        List<AnalysisRun> runs = runRepository.findByCanvasIdOrderByIdDesc(canvasId);
-        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(AnalysisRun::getJobId).toList());
-        return runs.stream().map(run -> new AnalysisSummaryResponse(run.getId(), run.getJobId(),
-                statusOf(jobs.get(run.getJobId())), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
-                run.getCanvasLastSeq(), run.getCreatedAt())).toList();
+        List<AnalysisRunSummary> runs = runRepository.findSummariesByCanvasId(canvasId);
+        Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(AnalysisRunSummary::jobId).toList());
+        return runs.stream().map(run -> new AnalysisSummaryResponse(run.id(), run.jobId(),
+                statusOf(jobs.get(run.jobId())), run.asOfDate(), run.userInput(), run.requestedBy(),
+                run.canvasLastSeq(), run.createdAt())).toList();
     }
 
     /**

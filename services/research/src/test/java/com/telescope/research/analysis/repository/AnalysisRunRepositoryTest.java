@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -56,13 +57,21 @@ class AnalysisRunRepositoryTest {
     }
 
     @Test
-    void 캔버스의_실행을_최근_것부터_읽는다() {
-        Long first = runRepository.save(run(7L)).getId();
+    void 캔버스의_목록은_최근_것부터_목록_필드만_읽는다() {
+        AnalysisRun first = runRepository.save(run(7L));
         Long second = runRepository.save(run(7L)).getId();
-        runRepository.save(run(8L));
+        runRepository.saveAndFlush(run(8L));
+        em.clear();
 
-        assertThat(runRepository.findByCanvasIdOrderByIdDesc(7L)).extracting(AnalysisRun::getId)
-                .containsExactly(second, first);
+        List<AnalysisRunSummary> summaries = runRepository.findSummariesByCanvasId(7L);
+        assertThat(summaries).extracting(AnalysisRunSummary::id).containsExactly(second, first.getId());
+        AnalysisRunSummary last = summaries.getLast();
+        assertThat(last.jobId()).isEqualTo(first.getJobId());
+        assertThat(last.asOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));
+        assertThat(last.requestedBy()).isEqualTo(3L);
+        assertThat(last.canvasLastSeq()).isEqualTo(120L);
+        assertThat(last.userInput()).isNull();
+        assertThat(last.createdAt()).isNotNull();
     }
 
     @Test
