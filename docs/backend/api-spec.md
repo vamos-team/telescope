@@ -550,9 +550,9 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `skippedCards` | ai가 펼치지 못한 카드 `[{ cardId, reason }]`(`meta.skippedCards`) |
 | `droppedCiteCount` | research가 근거 확인으로 뺀 근거 수(범위 C10, 기준 시점 C9). 끝나기 전이면 `null` |
 | `review` | 검토 결과(계약 2.14 `review`, 근거 확인을 거친 것). 끝나기 전이면 `null` |
-| `questionRun` | 가장 최근 질문 생성 실행 `{ id, jobId, status, errorMessage, droppedCiteCount, warnings }`(진행 · 실패 포함). 만든 적이 없으면 `null` (7.6) |
-| `questions` | 가장 최근에 **성공한** 질문 생성의 질문(`id`는 `q1`, `q2`…). 성공한 적이 없으면 `null`(화면은 "질문 대기"), 만들었는데 0개면 `[]`. 다시 만드는 중에도 이전 질문이 보인다 |
+| `questions` | 가장 최근에 **성공한** 질문 생성의 질문(`id`는 `q1`, `q2`…). 성공한 적이 없으면 `null`(화면은 "질문 대기"), 만들었는데 0개면 `[]`. 다시 만드는 중에도 이전 질문이 보인다. 진행 중 · 실패한 실행은 싣지 않는다(작업 폴링으로 본다) |
 | `assumptions` | 같은 실행의 가정(`id`는 `a1`…). 규칙은 `questions`와 같다 |
+| `missingInputs` | 같은 실행에서 질문을 만들 때 빠진 입력(`meta.signals.missingInputs`, 예: 주가 · 직전 리포트). 문자열 목록, 규칙은 `questions`와 같다 |
 
 ```json
 {
@@ -597,10 +597,11 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `409` `P002` | 검토가 아직 끝나지 않음 |
 | `409` `P001` | 근거가 충분한 주장이 없음 |
 
-진행은 `GET /api/v1/jobs/{jobId}`, 결과는 분석 하나 조회(7.5)의 `questionRun` · `questions` · `assumptions`로 본다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
+진행은 `GET /api/v1/jobs/{jobId}`(바탕 분석 캔버스의 보기 권한 이상, `PredictionJobAccessPolicy`, `job.md` 4.3)로 보고, `SUCCEEDED`가 되면 분석 하나 조회(7.5)를 다시 읽어 `questions` · `assumptions` · `missingInputs`를 본다. 목록 조회에는 싣지 않는다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
 
 - 저장할 때 질문의 근거 ID는 바탕 분석의 범위(캔버스 카드 · 허용 문서)로 확인해 밖이면 빼고, 근거가 남지 않은 질문은 저장하지 않는다. 가정은 범위와 발행일(기준 시점 이하)을 확인한다(A21).
-- 결과의 `meta` 중 `warnings`만 `questionRun.warnings`로 보인다. `signals` 등은 평가용으로 저장만 한다.
+- 결과의 `meta`는 통째로 저장하고, 응답에는 `meta.signals.missingInputs`만 `missingInputs`로 꺼내 싣는다. 나머지 `signals`(모델 이름 · 버전 · 신호)는 평가용으로 저장만 한다.
+- 애널리스트 리포트 본문(`report`)은 ai 출력으로 확정되면(PR #273) 더한다. 지금은 싣지 않는다.
 - 평가(`/api/v1/analyses/{id}/evaluations`)는 계약이 정해지지 않아 별도 이슈로 둔다.
 
 ## 8. 코드와의 대응

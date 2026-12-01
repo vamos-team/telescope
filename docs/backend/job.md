@@ -318,7 +318,7 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | 자료 준비 | 문서를 올린 캔버스의 보기 권한 이상. 공용 문서(캔버스 없음)는 로그인한 사람 모두 | `DocumentJobAccessPolicy` |
 | 재무 데이터 적재 | 관리자 | `DataSyncJobAccessPolicy` |
 | 분석 | 분석한 캔버스의 보기 권한 이상 | `AnalysisJobAccessPolicy` |
-| 질문 생성 | 같음 | #219에서 붙인다. 그 전에는 규칙이 없어 `403 A004` |
+| 질문 생성 | 바탕 분석을 한 캔버스의 보기 권한 이상. 질문 생성 실행에는 캔버스가 없어 바탕 분석(`AnalysisService.canvasIdOf`)에서 찾는다 | `PredictionJobAccessPolicy`(#219) |
 | 규칙이 없는 종류 | 아무도 볼 수 없다(`403 A004`) | 모르면 막는다 |
 
 - 관리자라도 캔버스 기준 작업은 캔버스 권한이 있어야 본다. 캔버스에는 관리자 예외가 없다(`api-spec.md` 4장).
