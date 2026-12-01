@@ -17,6 +17,7 @@ const cv = useCanvas();
 const A = api.analysis;
 const PREDICTION_URL: string | undefined = import.meta.env.VITE_PREDICTION_URL;  // 로컬 예측 브리지
 const PREDICTION_TIMEOUT_MS = 90_000;
+const SERVER_JOB_TIMEOUT_MS = 180_000;  // 서버 분석·질문 폴링 대기 상한(초과 시 폴링만 중단하고 재시도 가능 상태로 복구)
 type Step = "review" | "questions" | "eval";
 const part = ref<Step>("review"), alOpen = ref(true), exportOpen = ref(false);
 const doing = ref<Step | null>(null), live = ref<{ review: Review | null; questions: Question[] | null }>({ review: null, questions: null });
@@ -69,6 +70,7 @@ async function start(mode: "new" | "update" = "new") {
   if (ANALYSIS_SYNC_MODE === "server") {
     abortActive();
     const controller = activeController = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
     try {
       const { jobId, analysisId } = await startAnalysis(cv.canvasId, {}, controller.signal);
       const job = await waitJob(jobId, controller.signal);
@@ -95,6 +97,7 @@ async function start(mode: "new" | "update" = "new") {
     } catch (e) {
       if (mounted) { doing.value = null; actionError.value = predictionErrorMessage(e); }
     } finally {
+      clearTimeout(timer);
       if (activeController === controller) activeController = null;
     }
     return;
@@ -138,6 +141,7 @@ async function ask() {
   if (ANALYSIS_SYNC_MODE === "server" && s.serverId) {
     abortActive();
     const controller = activeController = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
     try {
       const { jobId } = await startPrediction(s.serverId, controller.signal);
       const job = await waitJob(jobId, controller.signal);
@@ -154,6 +158,7 @@ async function ask() {
     } catch (e) {
       if (mounted) { doing.value = null; part.value = "review"; actionError.value = predictionErrorMessage(e); }
     } finally {
+      clearTimeout(timer);
       if (activeController === controller) activeController = null;
     }
     return;

@@ -33,7 +33,12 @@ it("정식 PREDICTION 결과 스키마를 검증하고 missingInputs 중복·영
     ],
     assumptions: [
       { tag: "da", name: "감가상각비", value: 590.7, cite: "[20260318000532:D320000#r5c1]", period: "2026Q1", publishedDate: "2026-05-07" },
-      { tag: "bad", name: "깨진값", value: "NaN", cite: "[x#r1c0]", period: "2026Q1" },
+      { tag: "zero", name: "영값", value: 0, cite: "[x#r0c0]", period: "2026Q1" },
+      { tag: "str", name: "문자숫자", value: "123.4", cite: "[x#r1c0]", period: "2026Q1" },
+      { tag: "nullv", name: "누락null", value: null, cite: "[x#r2c0]", period: "2026Q1" },
+      { tag: "emptyv", name: "빈문자", value: "", cite: "[x#r3c0]", period: "2026Q1" },
+      { tag: "spacev", name: "공백문자", value: "   ", cite: "[x#r4c0]", period: "2026Q1" },
+      { tag: "bad", name: "깨진값", value: "NaN", cite: "[x#r5c0]", period: "2026Q1" },
     ],
     meta: {
       signals: { missingInputs: ["price", "주가", "prev_report", "잠정실적"] },
@@ -43,7 +48,11 @@ it("정식 PREDICTION 결과 스키마를 검증하고 missingInputs 중복·영
   expect(parsed.report?.title).toBe("AI 데이터센터 성장에도 비용 부담 지속");
   expect(parsed.report?.sections).toHaveLength(1);
   expect(parsed.questions).toHaveLength(1);
-  expect(parsed.assumptions).toHaveLength(1);
+  expect(parsed.assumptions?.map((a) => [a.tag, a.value])).toEqual([
+    ["da", 590.7],
+    ["zero", 0],
+    ["str", 123.4],
+  ]);
   expect(formatMissingInputs(parsed.missingInputs)).toBe("주가 · 직전 리포트 · 잠정실적");
 });
 

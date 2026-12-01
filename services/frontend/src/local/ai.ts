@@ -303,7 +303,11 @@ export function normalizePredictionResult(raw: unknown): NormalizedPrediction {
     assumptions = obj.assumptions.flatMap((item) => {
       if (!item || typeof item !== "object") return [];
       const a = item as Record<string, unknown>;
-      const val = typeof a.value === "number" ? a.value : Number(a.value);
+      const val = typeof a.value === "number"
+        ? a.value
+        : typeof a.value === "string" && a.value.trim() !== ""
+          ? Number(a.value)
+          : NaN;
       if (!Number.isFinite(val)) return [];
       const cite = typeof a.cite === "string" ? a.cite.trim() : "";
       const name = typeof a.name === "string" ? a.name.trim() : "";
