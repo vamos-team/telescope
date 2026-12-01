@@ -498,10 +498,21 @@ research가 분석(#218)을 시작할 때 ai 요청의 `canvas` 칸(`canvasId`, 
 | 환경 구성 | Testcontainers `ComposeContainer`로 루트 `docker-compose.yml`을 `--profile msa`로 재사용 | `GenericContainer`로 테스트 모듈이 세 서비스를 직접 조립하는 방법 — compose와 테스트 코드 두 곳에 서비스 간 연동 정보(주소·포트)가 흩어져 드리프트 위험 |
 | 코드 위치 | 새 Gradle 모듈 `services/msa-integration-test` 신설(`settings.gradle`에 추가) | Gradle 밖 bash/Python 스크립트 — 의존성은 가볍지만 기존 JUnit·IDE·Gradle 버전관리(BOM) 체계와 분리돼 서비스 테스트와 유지보수 방식이 달라짐 |
 | HTTP 호출·검증 | 기존에 쓰는 Spring `RestClient` + AssertJ, 새 의존성 추가 없음 | RestAssured 도입 — given/when/then 가독성은 좋지만 새 라이브러리 버전 고정 결정(루트 AGENTS.md 6장)이 먼저 필요해 보류 |
-| 실행 범위 | JUnit5 `@Tag("msa")`로 묶어 기본 `./gradlew test`에서 제외, 별도 태스크(가칭 `msaTest`)로 로컬·CI 동일하게 실행 | — |
+| 실행 범위 | JUnit5 `@Tag("msa")`로 묶어 기본 `./gradlew test`에서 제외하고, 별도 태스크(가칭 `msaTest`)로 실행한다. 지금은 로컬에서만 돌린다(아래 "CI 연결") | — |
 
-**막힌 지점 (infra 협의 필요)**: `docker-compose.yml`의 auth·canvas·research `environment:` 블록에 `JWT_SECRET`·`INTERNAL_API_KEY`가 없다. 지금은 `.env`(실제 파일, git에는 없음)로만 들어가서, `.env` 없이 `docker compose --profile msa up`을 실행하면 세 서비스 모두 "`app.jwt.secret(JWT_SECRET)은 32바이트 이상이어야 합니다`"로 기동에 실패한다. `.env` 자체는 만들지 않으므로(루트 AGENTS.md 6장), 자동 테스트와 CI가 이 값을 받으려면 `docker-compose.yml` 쪽에 로컬·테스트 전용 더미 기본값을 넣는 변경이 필요하다 — `docker-compose.yml`은 infra 담당 영역이라 여기서 직접 고치지 않고 논의부터 한다.
+**infra 확인** (2026-12-01, 인프라 담당 답변): 통합 테스트 모듈을 만드는 것에 찬성하고, 코드 위치와 구조(`ComposeContainer`, `@Tag("msa")`, 별도 태스크)도 문제없다는 의견이다. 분리 직후라 서비스 간 계약이 자주 바뀌고, 위 표의 서비스 간 항목(canvas→auth, research→canvas 권한·에러 코드 전파, 공통 JWT)은 모듈별 테스트로는 잡히지 않기 때문이다.
 
-**CI 연결(안)**: `ci.yml`에 `backend` 변경 시에만 도는 job을 추가해 `./gradlew :msa-integration-test:msaTest`를 돌린다. 위 compose 환경변수 건과 함께 infra와 협의한 뒤 진행한다.
+**compose 환경변수 (해결, #255)**: `docker-compose.yml`의 auth·canvas·research `environment:`에 `JWT_SECRET`·`INTERNAL_API_KEY`가 없어 `.env` 없이 `--profile msa`로 띄우면 세 서비스가 "`app.jwt.secret(JWT_SECRET)은 32바이트 이상이어야 합니다`"로 기동에 실패했다. infra가 #255에서 로컬·테스트 전용 기본값(`${JWT_SECRET:-…}`, `${INTERNAL_API_KEY:-…}`)을 넣었다. 배포에는 영향이 없다: k8s는 `docker-compose.yml`이 아니라 `infra/k8s/*.yaml`로 배포하고(`cd.yml`에도 compose 사용이 없다), `INTERNAL_API_KEY`는 `ai-server-secrets`, `JWT_SECRET`은 `backend-secrets`에서 받는다.
+
+**CI 연결: 보류** (2026-12-01, infra와 합의)
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 지금은 로컬 실행 + 서비스 경계 PR 규칙, 몇 주 뒤 다시 본다** (선택) | 테스트는 `./gradlew :msa-integration-test:msaTest`로 로컬에서 돌린다. 로컬 전용이면 아무도 돌리지 않아 조용히 깨질 수 있으므로, 서비스 경계를 건드리는 PR(서비스 간 호출, 공통 인증 설정)은 작성자가 로컬로 돌리고 PR Remarks에 결과를 적는다 |
+| (b) `ci.yml`에 backend PR마다 도는 job 추가 | 처음 안이다. 이미지 3개 빌드와 Postgres·Kafka 기동 때문에 PR마다 오래 걸리고, 불안정하면 필수 체크(`build` 집계)가 머지를 막는다 |
+
+- 선택: 수동 실행(`workflow_dispatch`) 워크플로를 하나 둘 수 있다. 필수 체크가 아니라 PR을 막지 않는다. 워크플로는 infra 영역이라 필요해지면 infra에 요청한다.
+- 다시 볼 시점: 몇 주 돌려 보고 안정적이면 PR 체크로 올릴지 infra와 다시 정한다.
+- "서비스 경계 PR은 로컬 결과를 적는다" 규칙을 `.github/CONTRIBUTING.md`나 PR 템플릿에 넣을지는 따로 정한다(저장소 설정 파일이라 지시가 필요하다).
 
 **다시 볼 것**: 재전송 멱등키·동시 수정 409·WebSocket 실시간 흐름을 이 모듈에 포함할지는 1차 구현 뒤 재검토.
