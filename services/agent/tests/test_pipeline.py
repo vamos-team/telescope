@@ -344,6 +344,35 @@ def test_allowed_doc_text_is_citable_even_when_review_has_the_cite():
     assert citable["[doc:41]"] == "AI DC 가동률 상승 AI DC 가동률 80%"  # 검토 label은 그대로 두고 본문을 합친다
 
 
+def test_currency_symbol_in_source_is_a_unit_too():
+    allowed = P.numbers("해외 매출 $590.7")
+    assert not P.unsupported("해외 매출 $590.7", allowed)
+    assert P.unsupported("해외 매출 590.7십억원", allowed)
+    assert not P.unsupported("해외 매출 590.7", allowed)  # 단위 없이 쓴 값은 값만 본다
+
+
+def test_allowed_doc_text_that_is_a_substring_of_the_review_label_is_still_merged():
+    # 검토 문구 "클라우드 성장률 180%" 안에 문서 조각 "80%"가 부분 문자열로 들어 있다. 80%도 근거여야 한다
+    payload = _evidence_payload(
+        {"cite": "[doc:41]", "label": "클라우드 성장률 180%", "source": "IR", "publishedDate": "2026-02-10"},
+        {"cite": CLAIM_CITE, "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18"},
+    )
+    docs = lambda ctx, a, c: [DocChunk(cite="[doc:41]", source_type="IR", published_date=date(2026, 2, 10), text="80%")]
+    llm = FakeLLM(_draft(_question(q="클라우드 성장률 80%는 지속 가능한가요?", why="성장률이 80%다", cite=["[doc:41]"])))
+    result = _run(llm, docs=docs, payload=payload)
+    assert [q["q"] for q in result["questions"]] == ["클라우드 성장률 80%는 지속 가능한가요?"]
+    citable = {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
+    assert citable["[doc:41]"] == "클라우드 성장률 180% 80%"
+
+
+def test_exact_duplicate_of_review_label_is_not_merged_twice():
+    llm = FakeLLM(_draft(_question(cite=["[doc:41]"])))
+    payload = _evidence_payload({"cite": "[doc:41]", "label": "AI DC 가동률 상승", "source": "IR", "publishedDate": "2026-02-10"})
+    _run(llm, docs=lambda ctx, a, c: [], payload=payload)
+    citable = {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
+    assert citable["[doc:41]"] == "AI DC 가동률 상승"
+
+
 @pytest.mark.parametrize("text, ok", [
     ("영업이익 -12.9%", True),
     ("영업이익이 12.9% 감소했다", True),
@@ -354,6 +383,11 @@ def test_allowed_doc_text_is_citable_even_when_review_has_the_cite():
     ("감가상각비 590.7조원", False),
     ("감가상각비 590.7달러", False),
     ("감가상각비 590.7십억원으로 늘었다", True),  # 근거에 방향이 없으면 글의 방향은 보지 않는다
+    ("감가상각비 590.7 십억원", True),  # 띄어 쓴 아는 단위
+    ("감가상각비 590.7 달러", False),  # 띄어 쓴 모르는 단위도 단위다
+    ("감가상각비 $590.7", False),  # 앞에 붙은 통화 기호도 단위다
+    ("감가상각비 -590.7십억원", False),  # 부호 없는 양수 근거에 명시적 음수
+    ("감가상각비 590.7 수준", True),  # 띄어 쓴 수량 표현은 단위가 아니다
     ("2026-03-18 공시, 2025Q4 기준", True),  # 기간·날짜 표기는 검사하지 않는다
 ])
 def test_number_direction_and_unit(text, ok):

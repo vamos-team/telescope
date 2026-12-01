@@ -281,50 +281,74 @@ def build_assumptions(
 
 # 기간·날짜 표기(2025년, 2025Q4, 4Q25, 3분기, 2026-03-18)는 숫자 검사에서 뺀다
 _PERIOD_RE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{4}\s*년|\d{4}Q[1-4]|[1-4]Q\d{2}|[1-4]\s*분기|\d{2}\s*년")
-_NUM_RE = re.compile(r"([+\-−△])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
-# 아는 단위. 긴 단위를 먼저 둔다(십억원이 억원·원보다 앞)
-_UNIT_RE = re.compile(r"\s?(십억원|백만원|천원|만원|억원|조원|%p|%|bp|배|원|조|억)")
-# 숫자에 바로 붙은 모르는 단위(달러, 개, GW 등). 영문은 낱말, 한글은 첫 글자로 비교한다(달러로 → 달)
-_OTHER_UNIT_RE = re.compile(r"[A-Za-z]+|[가-힣]")
-# 숫자 뒤에 붙어도 단위가 아닌 조사·방향어의 첫 글자
+# 부호·통화 기호·값. 부호는 통화 기호 앞뒤 어디에 와도 읽는다(-$5, $-5)
+_NUM_RE = re.compile(r"([+\-−△])?\s*([$₩€£¥])?\s*([+\-−△])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
+# 아는 단위. 긴 단위를 먼저 둔다(십억원이 억원·원보다 앞). 숫자 뒤 통화 기호도 단위다
+_UNIT_RE = re.compile(r"\s?(십억원|백만원|천원|만원|억원|조원|%p|%|bp|배|원|조|억|[$₩€£¥])")
+# 숫자 뒤 모르는 단위(달러, 개, GW 등). 붙어 있든 한 칸 띄었든 읽는다. 영문은 낱말, 한글은 첫 글자로 비교한다(달러로 → 달)
+_OTHER_UNIT_RE = re.compile(r"\s?([A-Za-z]+|[가-힣]+)")
+# 숫자 뒤에 와도 단위가 아닌 조사·방향어의 첫 글자와, 띄어 쓴 수량 표현
 _NOT_UNIT = set("로으이가은는을를의에와과도만까부씩증감상하늘줄확축성악")
+_NOT_UNIT_WORDS = ("정도", "수준", "이상", "이하", "미만", "초과", "내외", "가량", "안팎", "전후", "규모", "대비", "기준", "및", "또는")
 # 숫자 뒤 짧은 범위(다음 숫자·문장부호 전, 12자)에서 찾는 증감 표현. 역성장을 성장보다 먼저 본다
 _DIR_RE = re.compile(r"(역성장|감소|하락|줄|축소|악화|감익)|(증가|상승|늘|확대|개선|성장|증익)")
 _DIR_SPAN_RE = re.compile(r"[^\d,.;·)\n]{0,12}")
 _NEG = {"-", "−", "△"}
 
-Num = tuple[str | None, float, str | None]  # (방향 +/-, 값, 단위). 글에 없으면 None
+# (방향 +/-, 값, 단위, 방향이 명시 부호인지). 글에 없으면 None
+Num = tuple[str | None, float, str | None, bool]
+
+
+def _other_unit(rest: str) -> str | None:
+    if not (o := _OTHER_UNIT_RE.match(rest)):
+        return None
+    word = o.group(1)
+    if word[0] in _NOT_UNIT or word.startswith(_NOT_UNIT_WORDS):
+        return None
+    return word if word.isascii() else word[0]
 
 
 def numbers(text: str) -> set[Num]:
-    """숫자마다 방향(명시 부호, 없으면 뒤의 증가·감소 표현)과 단위를 함께 뽑는다."""
+    """숫자마다 방향(명시 부호, 없으면 뒤의 증가·감소 표현)과 단위(앞의 통화 기호, 뒤의 단위)를 함께 뽑는다."""
     text = _PERIOD_RE.sub(" ", text)
     out: set[Num] = set()
     for m in _NUM_RE.finditer(text):
-        sign, value = m.groups()
+        sign1, currency, sign2, value = m.groups()
+        sign = sign1 or sign2
         rest = text[m.end():]
-        unit = None
+        unit = currency
         if u := _UNIT_RE.match(rest):
-            unit, rest = u.group(1), rest[u.end():]
-        elif (o := _OTHER_UNIT_RE.match(rest)) and o.group()[0] not in _NOT_UNIT:
-            unit = o.group()
+            unit, rest = unit or u.group(1), rest[u.end():]
+        elif unit is None:
+            unit = _other_unit(rest)
         direction = "-" if sign in _NEG else "+" if sign == "+" else None
+        explicit = direction is not None
         if direction is None and (d := _DIR_RE.search(_DIR_SPAN_RE.match(rest).group())):
             direction = "-" if d.group(1) else "+"
-        out.add((direction, float(value.replace(",", "")), unit))
+        out.add((direction, float(value.replace(",", "")), unit, explicit))
     return out
+
+
+def _same_direction(d: str | None, explicit: bool, ad: str | None) -> bool:
+    """글의 방향 d가 근거 방향 ad와 맞는지. 근거에 방향이 없으면 양수로 보되, 증감 표현은 막지 않는다."""
+    if d is None:
+        return True
+    if ad is not None:
+        return d == ad
+    return not (explicit and d == "-")  # 부호 없는 양수 근거에 명시적 음수는 다른 값이다
 
 
 def unsupported(text: str, allowed: set[Num]) -> bool:
     """근거에 없는 숫자가 있는지. 모든 글(질문 topic·q·why, 리포트 제목·요지·절)이 이 검사를 쓴다.
 
     값이 같아야 한다. 글과 근거 모두 방향이 있으면 같아야 하고(-12.9% ↔ 12.9% 감소는 같음, 12.9% 증가는 다름),
-    글에 단위를 쓰면 근거의 단위와 같아야 한다(모르는 단위도 단위로 본다).
+    부호 없는 근거(양수)에 명시적 음수(-590.7)를 쓰면 다르다.
+    글에 단위를 쓰면 근거의 단위와 같아야 한다(모르는 단위·띄어 쓴 단위·앞에 붙은 통화 기호도 단위로 본다).
     ponytail: 단위 환산은 하지 않는다(590.7십억원 ≠ 5,907억원). 근거와 같은 단위로 쓰게 프롬프트가 지시한다.
     """
     return any(
-        not any(v == av and (u is None or u == au) and (d is None or ad is None or d == ad) for ad, av, au in allowed)
-        for d, v, u in numbers(text)
+        not any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) for ad, av, au, _ in allowed)
+        for d, v, u, ex in numbers(text)
     )
 
 
@@ -428,11 +452,12 @@ def run_prediction(
     citable = {cite: rc.text for cite, rc in reviewed.items()}
     for x in assumptions:
         citable[x["cite"]] += f" {x['name']} {x['period']} {x['value']}십억원"
-    # 검토에 이미 있는 cite라도 모델에 넣은 문서 조각의 본문을 합친다(신호가 그 본문의 숫자를 가리킬 수 있다)
+    # 검토에 이미 있는 cite라도 모델에 넣은 문서 조각의 본문을 합친다(신호가 그 본문의 숫자를 가리킬 수 있다).
+    # 검토 근거 문장과 완전히 같은 조각만 건너뛴다. 부분 문자열로 비교하면 180% 안의 80%가 빠진다
+    labels = {(e.get("cite"), e.get("label")) for c in claims for e in c["evidence"]}
     for ch in a.chunks.values():
-        prev = citable.get(ch["cite"], "")
-        if ch["text"] not in prev:
-            citable[ch["cite"]] = f"{prev} {ch['text']}".strip()
+        if (ch["cite"], ch["text"]) not in labels:
+            citable[ch["cite"]] = f"{citable.get(ch['cite'], '')} {ch['text']}".strip()
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
