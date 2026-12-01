@@ -28,6 +28,7 @@ import com.telescope.research.job.service.JobService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
@@ -155,7 +156,7 @@ public class AnalysisService {
                 job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
                 run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
                 run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")),
-                questions.latestRun(), questions.questions(), questions.assumptions());
+                questions.questions(), questions.assumptions(), questions.missingInputs());
     }
 
     /**
@@ -176,6 +177,18 @@ public class AnalysisService {
                 runDocumentRepository.findByAnalysisRunId(run.getId()).stream()
                         .map(AnalysisRunDocument::getDocumentVersionId).toList(),
                 review instanceof Map<?, ?> m ? (Map<String, Object>) m : null);
+    }
+
+    /**
+     * 분석 실행의 캔버스. 질문 생성 작업의 상태 조회 권한(#151, #219 {@code PredictionJobAccessPolicy})을 바탕 분석의
+     * 캔버스로 확인하는 데 쓴다.
+     *
+     * @throws BusinessException 분석이 없으면 {@code C002}
+     */
+    @Transactional(readOnly = true)
+    public Long canvasIdOf(Long analysisId) {
+        return runRepository.findById(analysisId).map(AnalysisRun::getCanvasId).orElseThrow(() ->
+                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "분석을 찾을 수 없습니다: " + analysisId));
     }
 
     /** 작업이 없을 수는 없지만(같은 트랜잭션에서 만든다) 없으면 상태를 비운다. */

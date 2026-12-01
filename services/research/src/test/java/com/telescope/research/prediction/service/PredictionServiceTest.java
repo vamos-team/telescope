@@ -116,6 +116,8 @@ class PredictionServiceTest {
 
         PredictionRun run = predictionRepository.findById(response.predictionId()).orElseThrow();
         assertThat(run.getJobId()).isEqualTo(response.jobId());
+        // 202를 받은 화면이 바로 폴링해도 작업 조회 권한(PredictionJobAccessPolicy)이 실행을 찾을 수 있다
+        assertThat(predictionRepository.findByJobId(response.jobId())).map(PredictionRun::getId).contains(run.getId());
         assertThat(run.getAnalysisRunId()).isEqualTo(analysisId);
         assertThat(run.getAsOfDate()).isEqualTo(AS_OF);
         assertThat(run.getRequestedBy()).isEqualTo(editor);

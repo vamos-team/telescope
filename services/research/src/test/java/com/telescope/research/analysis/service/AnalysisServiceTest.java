@@ -10,7 +10,6 @@ import com.telescope.research.analysis.dto.AnalysisStartRequest;
 import com.telescope.research.analysis.dto.AnalysisStartResponse;
 import com.telescope.research.analysis.dto.AnalysisSummaryResponse;
 import com.telescope.research.analysis.dto.QuestionResult;
-import com.telescope.research.analysis.dto.QuestionRunView;
 import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.entity.AnalysisRunDocument;
 import com.telescope.research.analysis.repository.AnalysisRunDocumentRepository;
@@ -263,9 +262,9 @@ class AnalysisServiceTest {
         AnalysisResponse running = analysisService.get(viewer, id);
         assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
         // 질문을 만든 적이 없으면 화면이 "질문 대기"로 보도록 null(#219)
-        assertThat(running.questionRun()).isNull();
         assertThat(running.questions()).isNull();
         assertThat(running.assumptions()).isNull();
+        assertThat(running.missingInputs()).isNull();
         assertThat(running.review()).isNull();
         assertThat(running.droppedCiteCount()).isNull();
         assertThat(running.warnings()).containsExactly("비교 카드 c9의 원본 카드가 없습니다.");
@@ -276,13 +275,12 @@ class AnalysisServiceTest {
                           "skippedCards": [{"cardId": "t1", "reason": "NO_DATA_VERSION"}], "droppedCites": 1,
                           "blankedTexts": ["insights.moves.ai"]}}""", 2));
 
-        QuestionRunView questionRun = new QuestionRunView(51L, 52L, JobStatus.SUCCEEDED, null, 0, List.of());
-        when(questionResults.of(id)).thenReturn(new QuestionResult(questionRun,
-                List.of(Map.of("id", "q1", "q", "질문")), List.of()));
+        when(questionResults.of(id)).thenReturn(new QuestionResult(
+                List.of(Map.of("id", "q1", "q", "질문")), List.of(), List.of("주가")));
         AnalysisResponse done = analysisService.get(viewer, id);
-        assertThat(done.questionRun()).isEqualTo(questionRun);
         assertThat(done.questions()).containsExactly(Map.of("id", "q1", "q", "질문"));
         assertThat(done.assumptions()).isEmpty();
+        assertThat(done.missingInputs()).containsExactly("주가");
         assertThat(done.review()).isEqualTo(Map.of("overall", Map.of("verdict", "보통", "text", "총평")));
         assertThat(done.droppedCiteCount()).isEqualTo(2);
         assertThat(done.warnings()).containsExactly("비교 카드 c9의 원본 카드가 없습니다.",
@@ -317,6 +315,16 @@ class AnalysisServiceTest {
                 .complete("{\"schemaVersion\": 1, \"review\": {\"claims\": []}}", 0));
         assertThat(analysisService.source(id).review()).isEqualTo(Map.of("claims", List.of()));
         assertThatThrownBy(() -> analysisService.source(999_999_999L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    void 분석의_캔버스를_돌려주고_없으면_C002() {
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+
+        assertThat(analysisService.canvasIdOf(id)).isEqualTo(canvasId);
+        assertThatThrownBy(() -> analysisService.canvasIdOf(999_999_999L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
     }

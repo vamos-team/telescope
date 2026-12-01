@@ -1,7 +1,6 @@
 package com.telescope.research.prediction.service;
 
 import com.telescope.research.analysis.dto.QuestionResult;
-import com.telescope.research.analysis.dto.QuestionRunView;
 import com.telescope.research.analysis.service.QuestionResults;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.JobStatus;
@@ -13,13 +12,13 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 분석의 질문 생성 결과 조회(#219). 가장 최근 실행으로 진행 상태를, 가장 최근에 성공한 실행으로 질문·가정을 보인다.
- * 질문을 다시 만드는 중에도 이전 질문이 보인다. 작업 상태는 저장된 값을 쓰고 ai를 부르지 않는다.
+ * 분석의 질문 생성 결과 조회(#219). 가장 최근에 성공한 실행의 질문·가정·빠진 입력을 보인다(#219 댓글 7).
+ * 질문을 다시 만드는 중이거나 실패해도 이전에 성공한 결과가 보인다. 진행 중·실패한 실행은 싣지 않는다.
+ * 작업 상태는 저장된 값을 쓰고 ai를 부르지 않는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -35,29 +34,21 @@ public class PredictionQueryService implements QuestionResults {
             return QuestionResult.NONE;
         }
         Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(PredictionRun::getJobId).toList());
-        // 작업 상태를 읽은 뒤 실행을 다시 읽는다. 결과 저장과 완료는 한 트랜잭션이라 SUCCEEDED면 결과도 보인다
-        Map<Long, PredictionRun> fresh = new HashMap<>();
-        runRepository.findAllById(runs.stream().map(PredictionRun::getId).toList()).forEach(r -> fresh.put(r.getId(), r));
-
-        PredictionRun latest = fresh.getOrDefault(runs.getFirst().getId(), runs.getFirst());
-        PredictionRun succeeded = runs.stream()
-                .map(r -> fresh.getOrDefault(r.getId(), r))
-                .filter(r -> statusOf(jobs.get(r.getJobId())) == JobStatus.SUCCEEDED && r.getResult() != null)
-                .findFirst().orElse(null);
-        JsonNode latestResult = PredictionJson.read(latest.getResult());
-        JobResponse latestJob = jobs.get(latest.getJobId());
-        QuestionRunView view = new QuestionRunView(latest.getId(), latest.getJobId(), statusOf(latestJob),
-                latestJob == null ? null : latestJob.errorMessage(), latest.getDroppedCiteCount(),
-                texts(latestResult.path("meta").path("warnings")));
-        if (succeeded == null) {
-            return new QuestionResult(view, null, null);
+        for (PredictionRun run : runs) {
+            JobResponse job = jobs.get(run.getJobId());
+            if (job == null || job.status() != JobStatus.SUCCEEDED) {
+                continue;
+            }
+            // 작업 상태를 읽은 뒤 실행을 다시 읽는다. 결과 저장과 완료는 한 트랜잭션이라 SUCCEEDED면 결과도 보인다
+            PredictionRun fresh = runRepository.findById(run.getId()).orElse(run);
+            if (fresh.getResult() == null) {
+                continue;
+            }
+            JsonNode result = PredictionJson.read(fresh.getResult());
+            return new QuestionResult(objects(result.path("questions")), objects(result.path("assumptions")),
+                    texts(result.path("meta").path("signals").path("missingInputs")));
         }
-        JsonNode result = PredictionJson.read(succeeded.getResult());
-        return new QuestionResult(view, objects(result.path("questions")), objects(result.path("assumptions")));
-    }
-
-    private static JobStatus statusOf(JobResponse job) {
-        return job == null ? null : job.status();
+        return QuestionResult.NONE;
     }
 
     private static List<String> texts(JsonNode array) {

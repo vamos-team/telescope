@@ -52,49 +52,44 @@ class PredictionQueryServiceTest {
     }
 
     @Test
-    void 성공하기_전이면_진행_상태만_있고_질문은_null이다() {
+    void 성공한_실행이_없으면_진행_중이어도_모두_null이다() {
         Long analysisId = analysis();
-        PredictionRun running = run(analysisId, JobStatus.RUNNING, null);
+        run(analysisId, JobStatus.RUNNING, null);
+        run(analysisId, JobStatus.FAILED, null);
 
-        QuestionResult result = queryService.of(analysisId);
-
-        assertThat(result.latestRun().id()).isEqualTo(running.getId());
-        assertThat(result.latestRun().status()).isEqualTo(JobStatus.RUNNING);
-        assertThat(result.questions()).isNull();
-        assertThat(result.assumptions()).isNull();
+        assertThat(queryService.of(analysisId)).isEqualTo(QuestionResult.NONE);
     }
 
     @Test
-    void 다시_만드는_중이면_진행_상태는_최근_실행이고_질문은_이전에_성공한_실행의_것이다() {
+    void 다시_만드는_중이거나_실패해도_가장_최근에_성공한_실행의_결과를_보인다() {
         Long analysisId = analysis();
         run(analysisId, JobStatus.SUCCEEDED, """
-                {"schemaVersion": 1, "questions": [{"id": "q1", "q": "이전 질문"}], "assumptions": [],
-                 "meta": {"warnings": ["이전 경고"]}}""");
-        PredictionRun failed = run(analysisId, JobStatus.FAILED, null);
+                {"schemaVersion": 1, "questions": [{"id": "q1", "q": "예전 질문"}], "assumptions": []}""");
+        run(analysisId, JobStatus.SUCCEEDED, """
+                {"schemaVersion": 1, "questions": [{"id": "q1", "q": "최근 질문"}],
+                 "assumptions": [{"id": "a1", "tag": "da"}],
+                 "meta": {"signals": {"surprise": 0.3, "missingInputs": ["주가", "직전 리포트"]}}}""");
+        run(analysisId, JobStatus.FAILED, null);
+        run(analysisId, JobStatus.RUNNING, null);
 
         QuestionResult result = queryService.of(analysisId);
 
-        assertThat(result.latestRun().id()).isEqualTo(failed.getId());
-        assertThat(result.latestRun().status()).isEqualTo(JobStatus.FAILED);
-        assertThat(result.latestRun().errorMessage()).isEqualTo("실패");
-        assertThat(result.latestRun().warnings()).isEmpty();
-        assertThat(result.questions()).containsExactly(Map.of("id", "q1", "q", "이전 질문"));
-        assertThat(result.assumptions()).isEmpty();
+        assertThat(result.questions()).containsExactly(Map.of("id", "q1", "q", "최근 질문"));
+        assertThat(result.assumptions()).containsExactly(Map.of("id", "a1", "tag", "da"));
+        assertThat(result.missingInputs()).containsExactly("주가", "직전 리포트");
     }
 
     @Test
-    void 성공했는데_질문이_0개면_빈_목록이고_ai_경고를_보인다() {
+    void 성공했는데_질문이_0개면_빈_목록이다() {
         Long analysisId = analysis();
         run(analysisId, JobStatus.SUCCEEDED, """
-                {"schemaVersion": 1, "questions": [], "assumptions": [],
-                 "meta": {"warnings": ["주가 자료가 없습니다."], "signals": {"surprise": 0.1}}}""");
+                {"schemaVersion": 1, "questions": [], "assumptions": []}""");
 
         QuestionResult result = queryService.of(analysisId);
 
         assertThat(result.questions()).isEmpty();
         assertThat(result.assumptions()).isEmpty();
-        assertThat(result.latestRun().warnings()).containsExactly("주가 자료가 없습니다.");
-        assertThat(result.latestRun().droppedCiteCount()).isZero();
+        assertThat(result.missingInputs()).isEmpty();
     }
 
     private Long analysis() {
