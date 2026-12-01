@@ -1,0 +1,92 @@
+package com.telescope.research.prediction.service;
+
+import com.telescope.common.exception.BusinessException;
+import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.analysis.dto.AnalysisSource;
+import com.telescope.research.analysis.service.AnalysisService;
+import com.telescope.research.datasync.service.DataSyncService;
+import com.telescope.research.document.dto.AnalysisDocument;
+import com.telescope.research.document.service.DocumentService;
+import com.telescope.research.infra.canvas.CanvasClient;
+import com.telescope.research.infra.python.AllowedDocument;
+import com.telescope.research.infra.python.DataVersionRef;
+import com.telescope.research.infra.python.PredictionRequest;
+import com.telescope.research.job.entity.JobStatus;
+import com.telescope.research.job.entity.JobType;
+import com.telescope.research.job.service.JobService;
+import com.telescope.research.prediction.dto.PredictionStartResponse;
+import com.telescope.research.prediction.entity.PredictionRun;
+import com.telescope.research.prediction.repository.PredictionRunRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 질문 생성 시작과 결과 조회(#219). 설계와 결정 이유는 {@code docs/backend/analysis.md} A9~A11·A19~, 호출 계약은
+ * {@code ai-contract.md} 2.14 {@code PREDICTION}.
+ *
+ * <p>시작 순서({@link JobService}의 분석·질문 생성 시작 순서, #64):
+ * <ol>
+ *   <li>바탕 분석 확인 → 그 캔버스의 편집 권한(소유자·편집, A4) → 검토가 끝났는지</li>
+ *   <li>근거가 충분한 주장만 고른다(A10). 없으면 {@code 409 P001}로 거절하고 전체 결과로 되돌리지 않는다</li>
+ *   <li>한 트랜잭션: {@code Job}(QUEUED) + {@link PredictionRun} + 보낼 시작 요청 저장. 기준 시점·허용 문서·재무 데이터 판은
+ *       바탕 분석과 같다</li>
+ *   <li>커밋한 뒤 {@code JobService.send}로 ai에 보낸다</li>
+ * </ol>
+ */
+@Service
+@RequiredArgsConstructor
+public class PredictionService {
+
+    private final PredictionRunRepository runRepository;
+    private final AnalysisService analysisService;
+    private final DocumentService documentService;
+    private final DataSyncService dataSyncService;
+    private final CanvasClient canvasClient;
+    private final JobService jobService;
+    private final TransactionTemplate tx;
+
+    /**
+     * 분석 결과로 질문 생성을 시작한다. ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
+     *
+     * @throws BusinessException 분석·캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 보기 권한이면 {@code K002},
+     *                           검토가 끝나지 않았으면 {@code P002}, 근거가 충분한 주장이 없으면 {@code P001}
+     */
+    public PredictionStartResponse start(Long userId, Long analysisId) {
+        AnalysisSource analysis = analysisService.source(analysisId);
+        canvasClient.requireEdit(analysis.canvasId(), userId);
+        if (analysis.status() != JobStatus.SUCCEEDED || analysis.review() == null) {
+            throw new BusinessException(ErrorCode.PREDICTION_ANALYSIS_NOT_DONE);
+        }
+        List<Map<String, Object>> claims = ClaimSelection.supportedClaims(analysis.review());
+        if (claims.isEmpty()) {
+            throw new BusinessException(ErrorCode.PREDICTION_NO_SUPPORTED_CLAIM);
+        }
+        List<String> claimIds = claims.stream().map(c -> String.valueOf(c.get("id"))).toList();
+        List<AllowedDocument> documents = documentService.analysisDocumentsOf(analysis.documentVersionIds()).stream()
+                .map(PredictionService::allowed).toList();
+        DataVersionRef dataVersion = dataSyncService.version(analysis.dataVersionId())
+                .map(v -> new DataVersionRef(v.getId(), v.getFilePath()))
+                .orElse(null);
+
+        PredictionStartResponse started = Objects.requireNonNull(tx.execute(status -> {
+            Long jobId = jobService.create(JobType.PREDICTION).getId();
+            PredictionRun run = runRepository.save(PredictionRun.start(analysis.id(), analysis.asOfDate(), jobId, userId,
+                    PredictionJson.write(claimIds)));
+            jobService.queueStartRequest(jobId, new PredictionRequest(run.getId().toString(), analysis.id().toString(),
+                    analysis.asOfDate(), dataVersion, documents, Map.of("claims", claims)));
+            return new PredictionStartResponse(jobId, run.getId());
+        }));
+        jobService.send(started.jobId());
+        return started;
+    }
+
+    private static AllowedDocument allowed(AnalysisDocument d) {
+        return new AllowedDocument(d.documentId().toString(), d.documentVersionId().toString(),
+                AllowedDocument.Role.EVIDENCE, d.company(), d.publishedDate());
+    }
+}

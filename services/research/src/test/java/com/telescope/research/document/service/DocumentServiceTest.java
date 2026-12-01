@@ -323,6 +323,20 @@ class DocumentServiceTest {
                 });
     }
 
+    @Test
+    void 고른_문서_버전들을_분석_근거_문서_모양으로_돌려준다() {
+        Long documentId = upload(owner, "근거.pdf", LocalDate.of(2026, 2, 10)).documentIds().getFirst();
+        Long versionId = versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(documentId).orElseThrow().getId();
+
+        assertThat(documentService.analysisDocumentsOf(List.of(versionId, 999_999_999L))).singleElement().satisfies(d -> {
+            assertThat(d.documentId()).isEqualTo(documentId);
+            assertThat(d.documentVersionId()).isEqualTo(versionId);
+            assertThat(d.company()).isEqualTo("SKT");
+            assertThat(d.publishedDate()).isEqualTo(LocalDate.of(2026, 2, 10));
+        });
+        assertThat(documentService.analysisDocumentsOf(List.of())).isEmpty();
+    }
+
     /** 자료 준비 결과를 저장해 준비가 끝난 문서로 만들고 문서 ID를 돌려준다. */
     private Long prepared(DocumentUploadResponse response) {
         Long documentId = response.documentIds().getFirst();

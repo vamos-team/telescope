@@ -3,6 +3,7 @@ package com.telescope.research.analysis.service;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.analysis.dto.AnalysisResponse;
+import com.telescope.research.analysis.dto.AnalysisSource;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
 import com.telescope.research.analysis.dto.AnalysisStartResponse;
 import com.telescope.research.analysis.dto.AnalysisSummaryResponse;
@@ -151,6 +152,26 @@ public class AnalysisService {
                 job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
                 run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
                 run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")));
+    }
+
+    /**
+     * 질문 생성이 바탕으로 쓸 분석 실행을 돌려준다(#219). 권한 확인은 부르는 쪽이 {@code canvasId}로 한다.
+     * 작업 상태를 읽은 뒤 실행을 읽어, 상태가 {@code SUCCEEDED}면 결과도 보이게 한다.
+     *
+     * @throws BusinessException 분석이 없으면 {@code C002}
+     */
+    @SuppressWarnings("unchecked")
+    public AnalysisSource source(Long analysisId) {
+        AnalysisRun found = runRepository.findById(analysisId).orElseThrow(() ->
+                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "분석을 찾을 수 없습니다: " + analysisId));
+        JobResponse job = jobService.peek(List.of(found.getJobId())).get(found.getJobId());
+        AnalysisRun run = runRepository.findById(analysisId).orElse(found);
+        Object review = AnalysisJson.plain(AnalysisJson.read(run.getResult()).get("review"));
+        return new AnalysisSource(run.getId(), run.getCanvasId(), statusOf(job), run.getAsOfDate(),
+                run.getDataVersionId(),
+                runDocumentRepository.findByAnalysisRunId(run.getId()).stream()
+                        .map(AnalysisRunDocument::getDocumentVersionId).toList(),
+                review instanceof Map<?, ?> m ? (Map<String, Object>) m : null);
     }
 
     /** 작업이 없을 수는 없지만(같은 트랜잭션에서 만든다) 없으면 상태를 비운다. */

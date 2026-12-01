@@ -5,6 +5,7 @@ import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.analysis.dto.AnalysisResponse;
+import com.telescope.research.analysis.dto.AnalysisSource;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
 import com.telescope.research.analysis.dto.AnalysisStartResponse;
 import com.telescope.research.analysis.dto.AnalysisSummaryResponse;
@@ -286,6 +287,24 @@ class AnalysisServiceTest {
         assertThatThrownBy(() -> analysisService.get(IDS.incrementAndGet(), id))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED);
+    }
+
+    @Test
+    void 질문_생성용_분석은_끝나기_전엔_결과가_없고_끝나면_검토_결과와_허용_문서를_준다() {
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+
+        AnalysisSource running = analysisService.source(id);
+        assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(running.review()).isNull();
+        assertThat(running.canvasId()).isEqualTo(canvasId);
+        assertThat(running.documentVersionIds()).containsExactly(document.documentVersionId());
+
+        tx.executeWithoutResult(status -> runRepository.findById(id).orElseThrow()
+                .complete("{\"schemaVersion\": 1, \"review\": {\"claims\": []}}", 0));
+        assertThat(analysisService.source(id).review()).isEqualTo(Map.of("claims", List.of()));
+        assertThatThrownBy(() -> analysisService.source(999_999_999L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
     }
 
     /** 허용 문서로 쓸 실제 문서 버전(FK 때문에 행이 있어야 한다). */
