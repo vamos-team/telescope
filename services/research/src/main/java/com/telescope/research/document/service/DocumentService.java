@@ -11,6 +11,7 @@ import com.telescope.research.document.repository.DocumentRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.python.AiCallFailedException;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.PythonAiClient;
@@ -61,7 +62,7 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository versionRepository;
     private final DocumentPreparationResultRepository resultRepository;
-    private final CanvasAccessClient canvasAccess;
+    private final CanvasClient canvasAccess;
     private final FileStorage fileStorage;
     private final PythonAiClient aiClient;
     private final JobService jobService;

@@ -5,6 +5,8 @@ import com.telescope.canvas.canvas.dto.CanvasCreateRequest;
 import com.telescope.canvas.canvas.dto.CanvasDetailResponse;
 import com.telescope.canvas.canvas.dto.CanvasLinkResponse;
 import com.telescope.canvas.canvas.dto.CanvasSharesResponse;
+import com.telescope.canvas.canvas.dto.CanvasSnapshotLinkResponse;
+import com.telescope.canvas.canvas.dto.CanvasSnapshotResponse;
 import com.telescope.canvas.canvas.dto.CanvasSummaryResponse;
 import com.telescope.canvas.canvas.dto.ShareMember;
 import com.telescope.canvas.canvas.dto.ShareMemberResponse;
@@ -27,6 +29,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -166,20 +169,38 @@ public class CanvasService {
         linkRows.forEach(l -> personIds.add(l.getMemoBy()));
         Map<Long, UserRef> refs = people.refs(personIds);
 
-        Set<String> cardIds = cards.stream().map(c -> c.getId().toString()).collect(Collectors.toSet());
         List<String> warnings = new ArrayList<>();
-        List<Map<String, Object>> cardViews = new ArrayList<>();
-        for (CanvasCard card : cards) {
-            Map<String, Object> view = cardView(card, refs);
-            warnings.addAll(restoreWarnings(card, view, cardIds));
-            cardViews.add(view);
-        }
+        List<Map<String, Object>> cardViews = cardViews(cards, id -> CanvasPeople.of(refs, id), warnings);
         List<CanvasLinkResponse> links = linkRows.stream()
                 .map(l -> new CanvasLinkResponse(l.getId(), l.getSourceCardId(), l.getTargetCardId(),
                         l.getMemo(), l.getMemoVersion(), CanvasPeople.of(refs, l.getMemoBy())))
                 .toList();
         return new CanvasDetailResponse(summary(canvas, role, cards.size(), refs), cardViews, links,
                 canvas.getLastSeq(), warnings);
+    }
+
+    /**
+     * 분석용 캔버스 상태(내부 API, 보기 권한 이상). 카드·연결·{@code lastSeq}를 한 시점에서 읽는다.
+     *
+     * <p>REPEATABLE READ: 이벤트 저장은 캔버스 행을 잠그고 {@code lastSeq}와 카드를 한 트랜잭션에서 바꾸지만(D4),
+     * 기본 격리 수준에서는 캔버스 행과 카드를 읽는 사이에 커밋된 편집이 카드에만 보일 수 있다.
+     * 사람은 ID만 담아 user 서비스를 부르지 않는다.
+     *
+     * @throws BusinessException 없거나 삭제된 캔버스면 {@code 404 C002}, 권한이 없으면 {@code 403 K001}
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public CanvasSnapshotResponse snapshot(Long canvasId, Long userId) {
+        Canvas canvas = access.loadActive(canvasId);
+        access.requireView(canvas, userId);
+        List<CanvasCard> cards = cardRepository.findByCanvasIdOrderByCreatedAtAsc(canvasId);
+        List<CanvasLink> linkRows = linkRepository.findByCanvasIdOrderByCreatedAtAsc(canvasId);
+        List<String> warnings = new ArrayList<>();
+        List<Map<String, Object>> cardViews = cardViews(cards, id -> id, warnings);
+        List<CanvasSnapshotLinkResponse> links = linkRows.stream()
+                .map(l -> new CanvasSnapshotLinkResponse(l.getId(), l.getSourceCardId(), l.getTargetCardId(),
+                        l.getMemo(), l.getMemoVersion(), l.getMemoBy()))
+                .toList();
+        return new CanvasSnapshotResponse(canvas.getId(), canvas.getQuarter(), canvas.getLastSeq(), cardViews, links, warnings);
     }
 
     /** 활동 로그(권한자 모두). 최근 순 200건. 작성자는 이벤트를 보낸 인증 사용자다. */
@@ -306,8 +327,21 @@ public class CanvasService {
                 myRole, updatedAt, CanvasPeople.of(refs, updatedByOf(c)), cardCount);
     }
 
-    /** 카드 하나를 화면이 쓰는 모양(공통 필드 + 종류별 필드)으로 편다. 작성자 이름은 미리 읽어 둔 표에서 꺼낸다. */
-    private static Map<String, Object> cardView(CanvasCard card, Map<Long, UserRef> refs) {
+    /** 카드 목록을 응답 모양으로 펴고, 복원하지 못한 이유를 {@code warnings}에 더한다. */
+    private static List<Map<String, Object>> cardViews(List<CanvasCard> cards, Function<Long, Object> person,
+                                                       List<String> warnings) {
+        Set<String> cardIds = cards.stream().map(c -> c.getId().toString()).collect(Collectors.toSet());
+        List<Map<String, Object>> views = new ArrayList<>();
+        for (CanvasCard card : cards) {
+            Map<String, Object> view = cardView(card, person);
+            warnings.addAll(restoreWarnings(card, view, cardIds));
+            views.add(view);
+        }
+        return views;
+    }
+
+    /** 카드 하나를 화면이 쓰는 모양(공통 필드 + 종류별 필드)으로 편다. 사람은 {@code person}이 정한 모양으로 담는다. */
+    private static Map<String, Object> cardView(CanvasCard card, Function<Long, Object> person) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", card.getId());
         view.put("kind", card.getKind());
@@ -320,9 +354,9 @@ public class CanvasService {
         } else {
             view.put("memo", card.getMemo());
             view.put("memoVersion", card.getMemoVersion());
-            view.put("memoBy", CanvasPeople.of(refs, card.getMemoBy()));
+            view.put("memoBy", card.getMemoBy() == null ? null : person.apply(card.getMemoBy()));
         }
-        view.put("createdBy", CanvasPeople.of(refs, card.getCreatedBy()));
+        view.put("createdBy", card.getCreatedBy() == null ? null : person.apply(card.getCreatedBy()));
         return view;
     }
 

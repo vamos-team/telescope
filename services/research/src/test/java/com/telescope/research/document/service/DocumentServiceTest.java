@@ -12,6 +12,7 @@ import com.telescope.research.document.repository.DocumentVersionRepository;
 import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.python.AiCallFailedException;
 import com.telescope.research.infra.python.AiJobStatus;
 import com.telescope.research.infra.python.AnalysisRequest;
@@ -313,8 +314,8 @@ class DocumentServiceTest {
         return USER_IDS.incrementAndGet();
     }
 
-    /** 문서가 쓰는 캔버스 권한 확인의 테스트 구현. 운영은 canvas 서비스를 HTTP로 부른다(HttpCanvasAccessClient). */
-    static class FakeCanvasAccess implements CanvasAccessClient {
+    /** 문서가 쓰는 캔버스 권한 확인의 테스트 구현. 운영은 canvas 서비스를 HTTP로 부른다(HttpCanvasClient). */
+    static class FakeCanvasAccess implements CanvasClient {
         private final java.util.Map<Long, String> roles = new java.util.HashMap<>();
         void clear() { roles.clear(); }
         void grant(Long userId, String role) { roles.put(userId, role); }
@@ -325,6 +326,9 @@ class DocumentServiceTest {
             requireView(canvasId, userId);
             String r = roles.get(userId);
             if (!"owner".equals(r) && !"edit".equals(r)) throw new BusinessException(ErrorCode.CANVAS_EDIT_DENIED);
+        }
+        @Override public com.telescope.research.infra.canvas.CanvasSnapshotResponse snapshot(Long canvasId, Long userId) {
+            throw new UnsupportedOperationException("문서 기능은 캔버스 상태를 읽지 않는다");
         }
     }
 

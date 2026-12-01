@@ -417,6 +417,7 @@ backend                                   ai
 | C7 | 결과 저장 | (a) 항목별 테이블(`analysis_finding`) (b) JSON 통째로 | **(b) JSONB + `schemaVersion`** — 화면이 쓰는 결과(`claims`, `insights` 등)가 커서 지금 `analysis_finding`(지표·공시값·일치 여부) 모양과 맞지 않는다. 자료 준비 결과와 같은 방식. 테이블 변경은 #218 | (a): 결과 모양이 바뀔 때마다 마이그레이션이 필요하다 |
 | C8 | 다시 보내기 | — | 실행 번호(`analysisRunId`, `predictionRunId`)를 멱등 키로 쓴다. 같은 번호로 다시 오면 job-shell은 처음 작업의 `jobId`를 돌려준다(2.13 적재와 같은 방식) | — |
 | C9 | 기준 시점 이후 재무 수치·표 근거 | (a) 읽을 때만 거름 (b) 저장할 때만 거름 (c) 둘 다 | **(c)** — 활성 판(C4)에는 기준 시점 이후에 발행된 공시(예: 5월의 1분기 실적)도 들어 있어서, 판 단위로는 기준 시점을 지킬 수 없다. **읽을 때** retrieval과 근거 줄 만들기가 기준 시점 이전 것만 쓰고, **저장할 때** research가 근거의 발행일을 다시 확인한다(아래 "기준 시점 필터"). 기준 시점은 `JobContext`에서 오고 LLM이 정하지 않는다 | (a): ai 쪽 실수를 서버가 다시 잡지 못한다 / (b): 미래 수치를 본 채 글(`note`·`insights`)을 쓸 수 있다 |
+| C10 | 근거 ID가 "있는 것"인지 어디까지 확인하나(C6) | 근거 종류별로 아래 | **표 셀 `[{tableId}#r{행}c{열}]`**: 스냅샷의 표 카드 중 `tableId`가 같고 행이 `rows`, 열이 `cols`에 있는 카드가 있으면 있음. 사용자가 고친 셀(`edits`)도 근거로 인정한다(캔버스에서 사람이 맞춘 값). 비교·시각화 카드는 원본 표 카드의 셀을 인용하므로 같은 규칙. **대시보드 `dash:{panelId}#…@{열}`**: 스냅샷에 그 `panel`의 대시보드 카드가 있으면 있음. 행 이름·열은 보지 않는다(캔버스에 패널 내용이 없다). **문서 `doc:{id}`·`doc:{id}#f{번호}`**: `id`는 문서 버전 번호(`documentVersionId`)이고 허용 문서에 있으면 있음. `#f{번호}`는 보지 않는다. 캔버스 문서 카드의 `docId`(문서 번호)와는 비교하지 않는다 (2026-11-30, #218) | 대시보드 행·열까지 확인: 패널 데이터를 따로 읽어야 해 MVP 범위를 넘는다 / 문서 번호로 확인: 같은 문서의 다른 버전을 구분하지 못한다 / 고친 셀 제외: 사용자가 맞춘 값을 근거로 쓸 수 없다 |
 
 #### 기준 시점 필터 (C9)
 
@@ -450,7 +451,7 @@ backend                                   ai
   "userInput": "설비투자 증가가 비용에 주는 영향 위주로",
   "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb" },
   "allowedDocuments": [
-    { "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10" }
+    { "documentId": "17", "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10" }
   ],
   "canvas": { "canvasId": 5, "lastSeq": 120, "quarter": "2026년 1분기", "cards": [], "links": [] }
 }
@@ -462,7 +463,7 @@ backend                                   ai
 | `asOfDate` | research(캔버스 분기에서 계산) | C2 |
 | `userInput` | 사용자(선택) | C3. 없으면 `null` |
 | `dataVersion` | research(그 순간의 활성 판) | C4. retrieval이 이 판을 연다. 없으면 `null` |
-| `allowedDocuments` | research(서버가 거름) | 그 캔버스에 올린 문서와 공용 문서 중 기준 시점 이전에 발행되고 자료 준비가 끝난 것. 0개 허용(C5). 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다 |
+| `allowedDocuments` | research(서버가 거름) | 그 캔버스에 올린 문서와 공용 문서 중 기준 시점 이전에 발행되고 자료 준비가 끝난 것. 0개 허용(C5). 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다. 문서마다 `documentId`(캔버스 문서 카드의 `docId`와 잇는 문서 번호, #216에서 추가)와 `documentVersionId`(근거 ID `doc:{id}`의 번호, C10)를 함께 싣는다 |
 | `canvas` | research(canvas 서비스에서 받아 실음) | 캔버스 열기 응답의 카드·연결 그대로. `lastSeq`로 어느 상태를 분석했는지 남긴다 |
 
 `asOfDate`·`allowedDocuments`는 job-shell이 `JobContext`로 고정해 넘겨 파이프라인이 바꾸지 못한다(2.9).
@@ -486,7 +487,10 @@ backend                                   ai
 
 #### `PREDICTION` (`POST /internal/v1/jobs/prediction`, agent)
 
-요청은 `predictionRunId`(멱등 키), `analysisRunId`, `asOfDate`, `dataVersion`, `allowedDocuments`(분석과 같은 스냅샷), `review`(분석 결과 그대로)다. 검토 결과를 실어 보내 agent가 따로 찾지 않게 한다. 결과(`result`)는 화면 명세 7.4와 같다.
+요청은 `predictionRunId`(멱등 키), `analysisRunId`, `asOfDate`, `dataVersion`, `allowedDocuments`(분석과 같은 스냅샷), `review`(research가 고른 검토 결과)다. 검토 결과를 실어 보내 agent가 따로 찾지 않게 한다. 결과(`result`)는 화면 명세 7.4와 같다.
+
+- 질문 생성은 검토가 끝나도 자동으로 시작하지 않는다. 사용자가 질문 버튼(`POST /api/v1/analyses/{id}/questions`)을 눌러야 research가 이 요청을 보낸다(`analysis.md` A9).
+- `review`는 분석 결과 그대로가 아니라 research가 고른 것이다(`analysis.md` A10, 2026-11-30 변경): `claims[]` 중 `verdict`가 "충분"이고 저장 때 근거 필터(C6·C10, C9)를 통과한 근거가 1개 이상 남은 것, 같은 필터를 통과한 `insights[].facts[]`만 담는다. 정리 글(`note`)과 전체 평가(`overall.text`)는 빼고, 고른 주장이 하나도 없으면 요청을 보내지 않는다.
 
 ```json
 {
@@ -500,7 +504,7 @@ backend                                   ai
 
 #### research가 저장할 때 하는 일
 
-- 근거 ID(`cite`)가 다음 중 하나가 아니면 그 근거만 빼고 저장하고, 뺀 개수를 결과에 남긴다(C6): 캔버스 스냅샷에 있는 표 카드의 셀, 허용 문서의 `doc:{id}`, 스냅샷에 있는 대시보드 카드의 `dash:`.
+- 근거 ID(`cite`)가 다음 중 하나가 아니면 그 근거만 빼고 저장하고, 뺀 개수를 결과에 남긴다(C6): 캔버스 스냅샷에 있는 표 카드의 셀, 허용 문서의 `doc:{id}`, 스냅샷에 있는 대시보드 카드의 `dash:`. 확인 기준은 C10.
 - 근거의 `publishedDate`가 없거나 `asOfDate`보다 뒤면 그 근거도 빼고 개수를 남긴다(C9). 가정(`assumptions`)도 같다.
 - 숫자: `facts`의 숫자·변화율은 DuckDB와 근거 줄에서 **코드로 계산한 값**이어야 한다(루트 `AGENTS.md` 4장). research는 다시 계산하지 않고, 이 조건을 계약으로 둔다.
 - 결과는 고치지 않고 새로 쌓는다. 다시 분석하면 새 `analysis_run`이다.
@@ -511,6 +515,9 @@ backend                                   ai
 2. 요청에 빠진 입력이 있는지(개념 사전, 뉴스 등)
 3. retrieval 도구가 허용 문서 ID 안에서만, `dataVersion`의 판으로, **공시일이 `asOfDate` 이하인 수치만** 읽을 수 있는지(C9)
 4. 근거·가정마다 발행일(`publishedDate`)을 붙여 돌려줄 수 있는지(C9)
+5. 질문 생성이 고른 `review`(정리 글·전체 평가 없음, 충분 판정 주장만)를 받아도 되는지(2026-11-30 추가)
+6. 결과의 근거 ID에 예측모델 내부 `chunk_id`(`c_01` 등, PR #235)가 그대로 나오지 않고 C6의 근거 ID로 바뀌어 나오는지(2026-11-30 추가)
+7. 파이프라인과 등록은 ai, 그 앞뒤 연결은 backend로 나누는 것과 2.15의 파이프라인 함수 입출력 초안(2026-11-30 추가)
 
 #### 지금 코드에서 바뀌는 것
 
@@ -522,6 +529,60 @@ backend                                   ai
 | `libs/job-shell` `PredictionJobRequest` | `predictionRunId`(멱등)·`dataVersion`·`allowedDocuments`·`review` 추가 — **반영** | #216 |
 | research `AnalysisRequest`, `PredictionRequest` | 같은 모양으로(`DataVersionRef`, `AllowedDocument` 공용) — **반영**. 요청을 만들어 보내는 서비스 코드는 #218·#219 | #216 |
 | research 마이그레이션 | `analysis_run`에 `canvas_id`·`canvas_last_seq`·결과 JSONB, `prediction_run` 결과 JSONB, `analysis_finding` 정리 | #218, #219 |
+| `libs/job-shell` `AllowedDocument`, research `AllowedDocument` | `documentId`(필수) 추가 — **반영**. ai 설계 PR #264 G2·K3 | #216 |
+| `libs/job-shell` 실제 모드 등록 | 등록된 자료 준비·검토·질문 생성의 반환 모양 확인(`jobs/results.py`) — **반영**. 2.15 | #216 |
+
+### 2.15 파이프라인과 등록은 ai, 그 앞뒤 연결은 backend (#216) — 초안, ai 확인 대기
+
+담당 구분: 사용자 결정(2026-11-30). ai 담당과 합의한 뒤 "초안"을 지운다.
+
+#### 담당 결정
+
+| 후보 | 판단 |
+|---|---|
+| **(a) ai가 파이프라인과 등록 함수를 맡고, backend는 job-shell에서 그 앞뒤를 감싼다** (선택) | 등록은 #86(`ai-server-design.md` 2.6.2 A1)에서 정한 등록 함수(`register(registry)`, `PIPELINE_ENTRYPOINT`) 그대로다. 등록 코드는 작업 종류마다 한 줄이라 누가 쓰느냐보다 job-shell이 어떻게 감싸느냐가 중요하고, 앞뒤 처리는 이미 job-shell에 있다. ai 설계 초안(PR #264)도 등록을 ai로 둔다 |
+| (b) backend가 job-shell에 작업 종류별 연결 코드를 두고 ai 함수를 직접 부른다(재무 데이터 적재 #135 방식) | job-shell이 ai 모듈 경로·함수 이름을 알아야 해서 ai가 바꿀 때마다 backend도 고쳐야 한다(#86 A1이 버린 이유와 같다). 서비스별로 붙일 작업을 고르는 설정도 새로 필요하다. 등록을 backend가 해도 붙일 파이프라인이 없으면 #216은 풀리지 않는다 |
+
+- 2026-11-30에 (b)로 초안을 썼다가 같은 날 (a)로 바꿨다. 지킬 것은 "파이프라인은 ai, 앞뒤 연결은 backend"이고, 누가 한 줄짜리 등록을 쓰는지는 그 취지와 상관없다고 판단했다.
+- 재무 데이터 적재는 지금처럼 job-shell이 붙인다(`attach_data_sync`, `datasync.md` S9). 배치 실행 자체가 backend 담당이기 때문이다.
+- 맡기는 쪽의 비용: 어떤 작업이 언제 켜질지가 ai 등록 함수에 달린다. 실제 모드에서 등록되지 않은 작업은 `501`로 거절되고(#86 A2), `PIPELINE_ENTRYPOINT` 배포 값은 backend가 infra에 요청하므로 통제할 수 있다.
+
+#### 나누는 일
+
+| 담당 | 하는 일 |
+|---|---|
+| ai (`services/agent`, `services/ingestion-worker`) | **파이프라인 구현 전체와 등록.** 자료 준비·검토·질문 생성의 안쪽 단계, LLM·모델 호출, retrieval로 근거 읽기(허용 문서·기준 시점 안에서만, C9), `chunk_id` → 근거 ID 변환, 근거·가정의 발행일 붙이기. 서비스마다 등록 함수 하나를 두고 구현한 작업 종류만 붙인다 |
+| backend (`libs/job-shell`, research) | **앞뒤 연결.** 앞: 요청 검증, 기준 시점·허용 문서를 `JobContext`로 고정, 멱등, 자료 준비 원본을 로컬 경로로 준비(이미 있음). 뒤: 등록된 함수를 감싸 반환 모양 확인, 예외를 사용자 문구로 바꾸기(이미 있음), research의 결과 저장·근거 확인(C6·C9·C10). 서비스별 `PIPELINE_MODE`·`PIPELINE_ENTRYPOINT` 배포 요청 |
+
+```python
+# ai 담당 (예: PIPELINE_ENTRYPOINT=agent.pipelines:register)
+def register(registry: PipelineRegistry) -> None:
+    registry.register(JobType.ANALYSIS, review)              # 구현한 작업 종류만
+    registry.register(JobType.PREDICTION, generate_questions)
+```
+
+#### 파이프라인 함수 입출력 (초안)
+
+파이프라인 함수는 지금과 같은 `(ctx, payload) -> dict` 모양이다. `ctx`는 `JobContext`(기준 시점, 허용 문서 ID, 읽기 전용)이고 `payload`는 작업별 요청에서 기준 시점을 뺀 나머지다(`jobs/pipeline.py`). 실패 사유를 사용자에게 보이려면 `PipelineError`를 던진다.
+
+| 작업 | 파이프라인 함수(이름·위치는 ai가 정함) | `payload` | 반환 |
+|---|---|---|---|
+| 자료 준비 | 예: `prepare_document` (`ingestion-worker`) | `documentId`, `documentVersionId`, `filePath`(job-shell이 준비한 로컬 경로) | `{ summary, figures: [{ label, value, unit, period }], tags: [] }`. 화면의 문서 카드(`docs/frontend/api-spec.md` `Doc`)와 같은 필드. 확정은 #134 |
+| 검토 | 예: `review` (`agent`) | 2.14 `ANALYSIS` 요청(`analysisRunId`, `userInput`, `dataVersion`, `allowedDocuments`, `canvas`) | 2.14 `ANALYSIS` 결과(`schemaVersion`, `review`) |
+| 질문 생성 | 예: `generate_questions` (`agent`) | 2.14 `PREDICTION` 요청(`predictionRunId`, `analysisRunId`, `dataVersion`, `allowedDocuments`, 고른 `review`) | 2.14 `PREDICTION` 결과(`schemaVersion`, `questions`, `assumptions`) |
+
+- 함수 안을 몇 단계로 나눌지, 어떤 모델·도구를 쓸지는 ai가 정한다. backend는 함수의 입력과 반환만 본다.
+- 반환의 근거 ID는 C6의 형식이어야 한다. 예측모델 내부 `chunk_id`는 파이프라인 안에서 바꾼다(`analysis.md` A1).
+- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 반환 모양이 정해질 때까지(#134) 객체인지만 본다. 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다.
+- 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
+- 파이프라인 함수가 받는 `payload`의 키는 snake_case다(`allowed_documents`, `document_id`, `data_version` 등). HTTP 요청은 camelCase이고 job-shell이 바꿔 넘긴다(`jobs/router.py`). 반환 키는 계약대로 camelCase(`schemaVersion` 등)다.
+- 평가(`EVALUATION`)는 계약이 정해지면 같은 방식으로 더한다(`analysis.md` 4장).
+
+#### 열린 것
+
+- 서비스별 등록 함수 위치(`PIPELINE_ENTRYPOINT` 값)와 파이프라인 함수 이름
+- 자료 준비 반환 모양(#134), 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번, PR #264 5.2에서 "만들 수 있다"로 답함)
+- 각 함수가 필요한 의존성(torch, 임베더, LLM 키 등)을 어느 서비스 이미지에 넣을지(infra와 함께)
 
 ## 3. 아직 정해지지 않은 것 (요약)
 
@@ -536,6 +597,7 @@ backend                                   ai
 | ~~`PredictionRequest`에 `allowedDocumentVersionIds` 추가 여부~~ | 2.9, 2.14 | 2.14에서 추가로 정함(#216) |
 | ~~허용 목록 밖 근거를 걸러낼 때 분석 전체 실패 여부~~ | 2.9, 2.14 | 2.14 C6: 그 근거만 뺌(#216) |
 | 분석·예측 결과 모양을 파이프라인이 만들 수 있는지 | 2.14 | ai 확인 대기 |
+| 파이프라인과 등록은 ai, 앞뒤 연결은 backend로 나누는 것과 파이프라인 함수 입출력·등록 위치 | 2.15 | ai 확인 대기(#216) |
 | retrieval의 기준 시점 필터, 근거별 발행일 | 2.14 C9 | ai 확인 대기 |
 | ai/server K8s 매니페스트와 S3 읽기 권한(IRSA) 구성 | 2.11 | infra 담당 영역과 협의 |
 | 파이프라인 호출 방식(HTTP 최종 확정) | 2.12 | ai 담당자 합의 필요 |

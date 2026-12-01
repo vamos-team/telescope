@@ -89,6 +89,17 @@ class CanvasControllerTest {
     }
 
     @Test
+    void 분기가_YYYY년_N분기_형식이_아니면_400_C001() throws Exception {
+        for (String quarter : new String[]{"2026 1분기", "2026년 5분기", "26년 1분기", "2026Q1"}) {
+            loggedIn().perform(post("/api/v1/canvases").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"검토\",\"quarter\":\"" + quarter + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("C001"));
+        }
+        Mockito.verifyNoInteractions(canvasService);
+    }
+
+    @Test
     void 권한이_없으면_403_K001() throws Exception {
         when(canvasService.open(1L, 7L)).thenThrow(new BusinessException(ErrorCode.CANVAS_ACCESS_DENIED));
 

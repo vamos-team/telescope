@@ -223,6 +223,36 @@
   결과물에는 만든 사람(`createdBy`)을 남긴다. 공유가 풀리면 그 캔버스의 결과물도 볼 수 없다.
   루트 `AGENTS.md` 1장도 이 규칙을 따른다(#79).
 
+### 4.1 서비스 간 내부 API [현재] (#237)
+
+다른 backend 서비스(research)가 canvas를 부를 때 쓴다. 화면은 부르지 않는다. `X-Internal-Api-Key` 헤더가 없거나 다르면 `401 A002`다(`InternalApiKeyFilter`). 응답은 `ApiResponse`로 감싼다.
+
+| 호출 | 경로 | 응답 `data` | 오류 |
+|---|---|---|---|
+| 권한 확인 | `GET /internal/v1/canvases/{id}/access?userId=` | `{ "active": true, "role": "edit" }`. 권한이 없으면 `role`이 `null` | 없거나 삭제된 캔버스 `404 C002` |
+| 분석용 캔버스 상태 | `GET /internal/v1/canvases/{id}/snapshot?userId=` | 아래 | 보기 권한이 없으면 `403 K001`, 없거나 삭제된 캔버스 `404 C002` |
+
+분석용 캔버스 상태는 research가 분석 요청의 `canvas` 칸(`docs/backend/ai-contract.md` 2.14)을 채울 때 쓴다.
+
+```json
+{
+  "canvasId": 5,
+  "quarter": "2026년 1분기",
+  "lastSeq": 120,
+  "cards": [
+    { "id": "0d9f…", "kind": "table", "x": 120, "y": 80, "tableId": "SKT_2026Q1_is", "rows": [3, 5], "cols": [0, 1],
+      "vcol": 0, "edits": {}, "sort": null, "memo": null, "memoVersion": 0, "memoBy": null, "createdBy": 1 }
+  ],
+  "links": [ { "id": "7a1c…", "source": "…", "target": "0d9f…", "memo": "근거", "memoVersion": 1, "memoBy": 1 } ],
+  "warnings": []
+}
+```
+
+- 카드·연결은 캔버스 열기 응답(`GET /api/v1/canvases/{id}`, 화면 명세 `docs/frontend/api-spec.md` 3.5)과 필드가 같다. 다른 점은 사람(`createdBy`, `memoBy`)이 이름·부서 없이 **사용자 ID(숫자)**라는 것과, 캔버스 정보가 `meta` 대신 `canvasId`·`quarter`만 있다는 것이다.
+- `lastSeq`와 카드·연결은 **같은 시점**에 읽는다. 읽는 도중 커밋된 편집은 들어가지 않는다.
+- `quarter`는 `"YYYY년 N분기"` 형식이다(캔버스 생성 때 검사). 기준 시점(분기 말일)은 research가 계산한다.
+- `warnings`는 열기 응답과 같다(원본 카드가 사라진 비교·시각화 카드). 분석을 진행할지는 research가 정한다.
+
 ## 5. 캔버스 실시간 동시 편집 [제안] (#82, #83, #84)
 
 여러 사람이 같은 캔버스를 동시에 고쳐도 변경이 사라지지 않고, 다른 사람의 변경과 커서가 바로 보이게 하는 규칙이다.

@@ -1,7 +1,6 @@
 package com.telescope.research.infra.canvas;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.telescope.research.document.service.CanvasAccessClient;
 import com.telescope.common.auth.InternalApiKeyFilter;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
@@ -19,12 +18,12 @@ import java.time.Duration;
 import java.util.Locale;
 
 /**
- * 문서가 캔버스 권한을 canvas 서비스의 내부 API로 확인한다.
+ * canvas 서비스의 내부 API를 HTTP로 부른다.
  * 권한을 확인하지 못하면(응답 없음·오류) 막는다. 모르면 거절한다.
  */
 @Slf4j
 @Component
-public class HttpCanvasAccessClient implements CanvasAccessClient {
+public class HttpCanvasClient implements CanvasClient {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(1);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(2);
@@ -32,8 +31,8 @@ public class HttpCanvasAccessClient implements CanvasAccessClient {
     private final RestClient client;
 
     @Autowired
-    public HttpCanvasAccessClient(@Value("${app.canvas-service.base-url}") String baseUrl,
-                                  @Value("${app.internal-api-key:}") String apiKey) {
+    public HttpCanvasClient(@Value("${app.canvas-service.base-url}") String baseUrl,
+                            @Value("${app.internal-api-key:}") String apiKey) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -48,7 +47,7 @@ public class HttpCanvasAccessClient implements CanvasAccessClient {
                 .build();
     }
 
-    HttpCanvasAccessClient(RestClient client) {
+    HttpCanvasClient(RestClient client) {
         this.client = client;
     }
 
@@ -70,22 +69,34 @@ public class HttpCanvasAccessClient implements CanvasAccessClient {
         }
     }
 
+    @Override
+    public CanvasSnapshotResponse snapshot(Long canvasId, Long userId) {
+        SnapshotEnvelope body = get("/internal/v1/canvases/{id}/snapshot?userId={userId}", SnapshotEnvelope.class,
+                canvasId, userId);
+        if (body == null || body.data() == null) {
+            throw failClosed(canvasId, new IllegalStateException("캔버스 상태 응답이 비어 있음"));
+        }
+        return body.data();
+    }
+
     private String roleOf(Long canvasId, Long userId) {
-        Access access = fetch(canvasId, userId);
+        AccessEnvelope body = get("/internal/v1/canvases/{id}/access?userId={userId}", AccessEnvelope.class,
+                canvasId, userId);
+        Access access = body == null ? null : body.data();
         return access == null || !access.active() ? null : access.role();
     }
 
-    private Access fetch(Long canvasId, Long userId) {
+    /** canvas 내부 API를 부른다. canvas가 준 권한 없음·없는 캔버스는 그대로 전하고, 그 밖의 실패는 막는다. */
+    private <T> T get(String uri, Class<T> type, Long canvasId, Long userId) {
         try {
-            Envelope body = client.get()
-                    .uri("/internal/v1/canvases/{id}/access?userId={userId}", canvasId, userId)
-                    .retrieve()
-                    .body(Envelope.class);
-            return body == null ? null : body.data();
+            return client.get().uri(uri, canvasId, userId).retrieve().body(type);
         } catch (RestClientResponseException e) {
-            // 캔버스가 없거나 삭제됨(canvas 서비스가 404 C002). 그대로 전한다
-            if (e.getStatusCode().value() == 404) {
+            int status = e.getStatusCode().value();
+            if (status == 404) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+            }
+            if (status == 403) {
+                throw new BusinessException(ErrorCode.CANVAS_ACCESS_DENIED);
             }
             throw failClosed(canvasId, e);
         } catch (RuntimeException e) {
@@ -94,7 +105,7 @@ public class HttpCanvasAccessClient implements CanvasAccessClient {
     }
 
     private BusinessException failClosed(Long canvasId, RuntimeException cause) {
-        log.warn("canvas 권한 확인 실패(canvasId={}): {}", canvasId, cause.toString());
+        log.warn("canvas 호출 실패(canvasId={}): {}", canvasId, cause.toString());
         return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
     }
 
@@ -104,7 +115,11 @@ public class HttpCanvasAccessClient implements CanvasAccessClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Envelope(Access data) {
+    record AccessEnvelope(Access data) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record SnapshotEnvelope(CanvasSnapshotResponse data) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

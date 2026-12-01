@@ -18,7 +18,7 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 금액 단위 | 원본 표는 공시 단위 그대로(`unit`). 비교·근거 값은 서버가 십억원으로 변환(`UNIT_TO_BIL`). 화면은 표시만 바꿈 |
 | 오래 걸리는 작업 | `202` + `{ jobId }`를 받고 `GET /api/v1/jobs/{id}`를 `SUCCEEDED`·`FAILED`까지 폴링한 뒤 결과 조회 API를 부름. 콜백 없음 |
 | 권한 | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 화면이 지금 요청한 본인 것만 보여 준다(backend 규약과 다름, 9장). 공용 문서 수집·삭제는 관리자만 |
-| 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
+| 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
 | 연동 방식 | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`). 로컬 개발 · 데모 · Electron은 기본 `local`. 서버 모드에서도 검색·비교·카드 태그·분석은 아직 목업이 계산한다 |
 | 용어 | 화면의 "페이지" = 캔버스 + 분석. API 경로는 `canvases`를 그대로 쓴다 |
 
@@ -74,11 +74,12 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | `accessToken` | JWT. 만료 1시간, 리프레시 토큰 없음 | string |
 | `tokenType` | `Bearer` | string |
 | `expiresIn` | 만료까지 남은 초 | number |
-| `user` | `{ id, employeeNo, name, dept, job, role }`. `id`는 숫자 PK, `role`은 `ADMIN` / `USER` | object |
+| `user` | `{ id, employeeNo, name, dept, job, role, status }`. `id`는 숫자 PK, `role`은 `ADMIN` / `USER`, `status`는 가입 승인 상태 `PENDING` / `APPROVED`(#228) | object |
 
 | HTTP | 코드 | 상황 | 화면 문구 |
 |---|---|---|---|
 | 401 | `A001` | 사번 없음 또는 비밀번호 불일치(구분하지 않음) | "사번 또는 비밀번호가 올바르지 않습니다." |
+| 403 | `A007` | 가입했지만 관리자 승인 전(비밀번호가 맞을 때만, #228) | "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다." |
 | 401 | `A002` / `A003` | 다른 API에서 토큰 없음·위조 / 만료 | 로그인 화면으로 |
 | — | (네트워크 오류) | 서버에 닿지 않음 | "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요." |
 
@@ -105,7 +106,7 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 
 ### 2.4 `POST /api/v1/auth/signup`
 
-로그인 화면 아래 `회원가입`에서 가입한다(서버 모드만, `canvas.signUp` → `sync/http.ts` `signup`). 규약은 `docs/backend/api-spec.md` 3.3(#133). 응답은 `201` + 2.1과 같은 `data`라서 토큰을 저장하고 바로 로그인 상태가 된다.
+로그인 화면 아래 `회원가입`에서 가입한다(서버 모드만, `canvas.signUp` → `sync/http.ts` `signup`). 규약은 `docs/backend/api-spec.md` 3.3(#133, 승인제 #228). 응답은 `201` + 가입한 사용자(2.1의 `user`, `status: "PENDING"`)이고 **토큰은 없다**. 가입해도 로그인되지 않고, 관리자가 승인한 뒤 로그인할 수 있다(#229). 화면은 로그인 폼으로 돌아가 가입한 사번을 채우고 "가입 신청이 완료되었습니다. 관리자 승인 후 같은 사번으로 로그인해 주세요."를 보여 준다. 승인 전에 로그인하면 `403` `A007`(2.1).
 
 | 요청 | 설명 | 타입 |
 |---|---|---|
@@ -115,7 +116,8 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | `dept` | 부서(선택, 비우면 보내지 않음) | string? |
 | `job` | 직무(선택, 비우면 보내지 않음) | string? |
 
-- `role`은 보내지 않는다. 서버가 항상 `USER`로 만든다. 관리자는 배포 환경변수로만 생긴다.
+- `role`은 보내지 않는다. 서버가 항상 `USER`로 만든다. 관리자는 서버 설정(배포 환경변수 · DB)으로만 생긴다.
+- 가입 요청 중에 진행 중이던 로그인 응답이 늦게 오면 버린다(화면이 가입 완료 안내로 바뀌었으므로).
 - 화면 검증(안내용): 필수값, 비밀번호 8자 이상 · 72바이트 이하, 비밀번호 확인 일치. 최종 검증은 서버가 한다.
 
 | HTTP | 코드 | 상황 | 화면 문구 |
@@ -124,6 +126,26 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 400 | `C001` | 필수값 누락, 비밀번호 규칙 위반 | 서버 메시지(`필드명: 사유`) |
 
 local 모드는 backend가 없어 가입할 수 없다("회원가입은 서버 연결 모드(VITE_CANVAS_SYNC=server)에서만 할 수 있습니다.").
+
+### 2.5 회원 관리 (관리자, #230)
+
+C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` · `approveMember`). 규약은 `docs/backend/api-spec.md` 3.6(#228). 관리자(`ADMIN`)가 아니면 `403` `A004`.
+
+| 메서드 · 경로 | 화면 | 응답 |
+|---|---|---|
+| `GET /api/v1/users/members` | C01을 열 때, `새로고침` | `200`, 회원 목록(최근 가입순) |
+| `GET /api/v1/users/members?status=PENDING` | 관리자가 C00에 들어올 때(왼쪽 메뉴 `회원 관리` 옆 승인 대기 인원) | `200`, 승인 대기 회원 목록. 실패하면 숫자를 비움 |
+| `POST /api/v1/users/{id}/approve` | `승인` | `200`, 승인한 회원. 이미 승인됐으면 그대로. 없는 회원 `404` `C002` |
+
+회원 한 명: `{ id, employeeNo, name, dept, job, role, status, createdAt }`. `status`는 `PENDING`(승인 대기) / `APPROVED`, `createdAt`은 가입 시각(시간대 표기 없음, 한국 시간). C01은 전체 목록을 한 번 받아 `승인 대기` · `전체` 탭을 화면에서 거른다.
+
+- 관리자 여부: 로그인 · `GET /users/me` 응답의 `user.role`. `ADMIN`이면 C00 왼쪽 메뉴에 `회원 관리`가 보인다. 역할은 토큰에 담기므로 관리자로 바뀐 사람은 다시 로그인해야 보인다.
+
+| HTTP | 코드 | 상황 | 화면 문구 |
+|---|---|---|---|
+| 403 | `A004` | 관리자가 아님(역할이 바뀜 등) | "관리자만 회원 관리를 볼 수 있습니다. 다시 로그인해 보세요." |
+| 404 | `C002` | 승인하려는 회원이 없음 | 서버 메시지 |
+| — | (네트워크 오류) | 서버에 닿지 않음 | "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요." |
 
 ## 3. 캔버스
 
@@ -154,7 +176,7 @@ local 모드는 backend가 없어 가입할 수 없다("회원가입은 서버 �
 
 - 화면 메타(`CanvasMeta`)로 바꿀 때(`metaOfServer`): `updatedAt` → `updated`, `cardCount` → `count`, `owner`·`updatedBy`는 이름, `dept`는 소유자 부서, `myRole`은 그대로 둬서 `roleOf`가 이 값을 쓴다.
 - 이름 검색은 화면이 목록에서 거른다(서버 `q` 없음).
-- 홈 미리보기: 목록에 카드 위치가 없어 서버 모드는 그림 대신 "카드 {n}장"을 보여 준다. 데모는 저장본의 카드 위치로 그린다(`thumb`).
+- 홈 미리보기: 로컬 모드는 저장본의 카드·연결 배치로 축소 캔버스를 그린다(`previewOf`). 서버 모드는 목록 응답에 카드 위치가 없어 캔버스를 열거나 수정할 때 캐시를 갱신하고, 홈 진입 시 카드가 있는 페이지 중 캐시가 없거나 수정 시각(`updatedAt`)이 바뀐 항목만 `GET /canvases/{id}`를 백그라운드 조회해 축소 캔버스를 그린다(`loadHomePreviews`). 조회 실패 시에는 "카드 {n}장", 빈 캔버스는 "빈 페이지"를 보여 준다.
 - 데모 메타는 `myRole` 대신 `ownerId`와 초대 명단 `share`로 권한을 계산한다. `quarter`가 없는 예전 저장분은 `2026년 1분기`로 읽는다.
 
 ### 3.2 `POST /api/v1/canvases`
@@ -332,11 +354,11 @@ local 모드는 backend가 없어 가입할 수 없다("회원가입은 서버 �
 | 캔버스 열기 | 구독(`/topic/canvases/{id}/events` 등) → `GET /canvases/{id}` → `lastSeq` 뒤 메시지만 반영 |
 | 다른 사람 변경 | `firstSeq`가 내 마지막 번호 + 1이면 반영, 아니면 캔버스를 다시 조회. 내 `requestId`면 번호만 올림 |
 | 커서 | 마우스 위치를 캔버스 좌표로 `/app/canvases/{id}/cursor`에 50ms마다 최대 1번. 받은 커서 중 내 것은 무시 |
-| 접속자 | `/app/canvases/{id}/presence`로 지금 목록을 한 번 받고, `/topic/canvases/{id}/presence`로 들어옴·나감 반영. 헤더에 `접속 {n}명`(마우스를 올리면 이름). 커서 옆에도 이름. 이름은 메시지의 `user.name`을 기억해 쓰고(`rememberPerson`, `nameOf`), 모르면 `사용자 {id}` |
+| 접속자 | `/app/canvases/{id}/presence`로 지금 목록을 한 번 받고, `/topic/canvases/{id}/presence`로 들어옴·나감 반영. 헤더의 `접속 {n}명` 버튼에서 접속자 팝오버를 열어 다른 협업자를 선택해 커서 위치를 따라갈 수 있음(커서 미수신·대상 퇴장·연결 단절 시 안내 후 안전 종료, #244). 커서 옆에도 이름. 이름은 메시지의 `user.name`을 기억해 쓰고(`rememberPerson`, `nameOf`), 모르면 `사용자 {id}` |
 | 권한 알림 | `/user/queue/canvases`: `revoked`·`deleted`면 남은 조작을 보내고 페이지 홈으로("이 캔버스를 볼 권한이 없습니다." · "캔버스가 삭제되었습니다."), `role_changed`면 편집 도구를 권한에 맞춤 |
 | 재접속 | 다시 연결되고 구독을 마치면 보내지 못한 조작을 먼저 보낸 뒤 캔버스를 다시 조회. 끊기면 다른 사람 커서를 지움 |
 
-화면 구현은 `frontend/src/sync/`(연동 계층)이고, 환경변수 `VITE_CANVAS_SYNC=server`일 때만 켜진다(기본은 목업, 배포 이미지는 server, #179). 주소는 `VITE_API_BASE`(비우면 화면과 같은 출처)에 `/api/v1`을 붙인다. 토큰은 로그인 · 회원가입 응답에서 받는다(2.1, 2.4). 받은 커서 중 내 것은 로그인 사용자의 숫자 `id`(`user.id`)로 거른다.
+화면 구현은 `frontend/src/sync/`(연동 계층)이고, 환경변수 `VITE_CANVAS_SYNC=server`일 때만 켜진다(기본은 목업, 배포 이미지는 server, #179). 주소는 `VITE_API_BASE`(비우면 화면과 같은 출처)에 `/api/v1`을 붙인다. 토큰은 로그인 응답에서 받는다(2.1). 회원가입 응답에는 토큰이 없다(2.4, #228). 받은 커서 중 내 것은 로그인 사용자의 숫자 `id`(`user.id`)로 거른다.
 
 ## 4. 공시
 

@@ -20,8 +20,8 @@ ANALYSIS_BODY = {
     "userInput": "설비투자 위주로",
     "dataVersion": {"id": 3, "duckdbPath": "duckdb/finance-7.duckdb"},
     "allowedDocuments": [
-        {"documentVersionId": "v1", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-05-10"},
-        {"documentVersionId": "v2", "role": "BUDGET", "publishedDate": "2026-06-01"},
+        {"documentId": "d1", "documentVersionId": "v1", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-05-10"},
+        {"documentId": "d2", "documentVersionId": "v2", "role": "BUDGET", "publishedDate": "2026-06-01"},
     ],
     "canvas": {"canvasId": 5, "lastSeq": 12, "quarter": "2026년 2분기", "cards": [], "links": []},
 }

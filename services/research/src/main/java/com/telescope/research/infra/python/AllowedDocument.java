@@ -9,12 +9,14 @@ import java.time.LocalDate;
  * 분석·예측에서 근거로 읽어도 되는 문서 하나(ai-contract 2.14).
  * 서버가 기준 시점 이전에 발행되고 자료 준비가 끝난 것만 골라 싣는다. 내용은 싣지 않는다.
  *
- * @param documentVersionId 문서 버전 식별자
+ * @param documentId        문서 식별자. ai가 캔버스 문서 카드({@code docId})와 이 허용 문서를 잇는 데 쓴다
+ * @param documentVersionId 문서 버전 식별자. 근거 ID {@code doc:{id}}의 {@code id}다(C10)
  * @param role              예산서({@code BUDGET}, 최대 1개) 또는 근거자료({@code EVIDENCE})
  * @param company           회사(공용 문서가 아니면 없을 수 있음)
  * @param publishedDate     발행일. 기준 시점보다 뒤일 수 없다
  */
 public record AllowedDocument(
+        @NotBlank String documentId,
         @NotBlank String documentVersionId,
         @NotNull Role role,
         String company,
