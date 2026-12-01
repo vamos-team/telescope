@@ -1,5 +1,6 @@
 package com.telescope.research.document.service;
 
+import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
@@ -30,6 +31,7 @@ import org.springframework.util.StringUtils;
 import java.io.InputStream;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -132,6 +134,22 @@ public class DocumentService {
                 listOf(result.get("tags")),
                 "",
                 version.isUploaded());
+    }
+
+    /**
+     * 분석에 근거로 허용할 문서 버전을 고른다(ai-contract 2.14 {@code allowedDocuments}).
+     * 그 캔버스에 올린 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것이며, 문서마다 그중 가장 최근 버전 하나다.
+     * 없으면 빈 목록이다(C5). 다른 범위로 되돌리지 않는다. 권한 확인은 부르는 쪽이 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<AnalysisDocument> analysisDocuments(Long canvasId, LocalDate asOfDate) {
+        Map<Long, AnalysisDocument> latestByDocument = new LinkedHashMap<>();
+        for (DocumentVersion version : versionRepository.findPreparedForAnalysis(canvasId, asOfDate)) {
+            Document document = version.getDocument();
+            latestByDocument.putIfAbsent(document.getId(), new AnalysisDocument(
+                    document.getId(), version.getId(), document.getCompany(), version.getPublishedDate()));
+        }
+        return List.copyOf(latestByDocument.values());
     }
 
     /**

@@ -1,0 +1,44 @@
+package com.telescope.research.analysis.dto;
+
+import com.telescope.research.job.entity.JobStatus;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 분석 하나. 작업이 끝나기 전에는 {@code review}·{@code droppedCiteCount}가 비어 있다.
+ *
+ * @param id               분석 실행 번호
+ * @param canvasId         분석한 캔버스
+ * @param jobId            진행 상태를 폴링할 작업 번호
+ * @param status           작업 상태
+ * @param errorMessage     실패 사유(사용자에게 보여도 되는 문장). 실패가 아니면 {@code null}
+ * @param asOfDate         기준 시점
+ * @param userInput        이번 실행의 검토 기준
+ * @param requestedBy      만든 사람(사용자 ID)
+ * @param canvasLastSeq    분석한 캔버스 상태의 마지막 편집 번호
+ * @param createdAt        만든 시각
+ * @param warnings         사용자에게 보일 경고. 캔버스를 일부 복원하지 못한 이유(A7)와 ai가 남긴 경고({@code meta.warnings})
+ * @param skippedCards     ai가 펼치지 못한 카드({@code meta.skippedCards}, {@code cardId}·{@code reason})
+ * @param droppedCiteCount research가 근거 확인(범위·기준 시점)으로 뺀 근거 수
+ * @param review           검토 결과(ai-contract 2.14 {@code review}, 근거 확인을 거친 것)
+ */
+public record AnalysisResponse(
+        Long id,
+        Long canvasId,
+        Long jobId,
+        JobStatus status,
+        String errorMessage,
+        LocalDate asOfDate,
+        String userInput,
+        Long requestedBy,
+        Long canvasLastSeq,
+        LocalDateTime createdAt,
+        List<String> warnings,
+        List<Map<String, Object>> skippedCards,
+        Integer droppedCiteCount,
+        Object review
+) {
+}

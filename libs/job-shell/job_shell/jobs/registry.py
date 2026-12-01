@@ -1,9 +1,11 @@
 import importlib
 import logging
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_uploader
+from job_shell.jobs.fake_analysis import fake_analysis_result
 from job_shell.jobs.files import FileSource, LocalFileSource, S3FileSource, with_staged_file
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
@@ -36,14 +38,16 @@ class PipelineRegistry:
         return job_type in self._pipelines
 
 
-def make_fake_pipeline(mode: str, delay_seconds: float) -> PipelineFn:
-    """실제 파이프라인이 붙기 전까지 쓰는 가짜 구현. 지연 후 성공 또는 실패한다."""
+def make_fake_pipeline(mode: str, delay_seconds: float,
+                       build: Callable[[JobContext, dict[str, Any]], dict[str, Any]] | None = None) -> PipelineFn:
+    """실제 파이프라인이 붙기 전까지 쓰는 가짜 구현. 지연 후 성공 또는 실패한다.
+    성공 결과는 build가 있으면 그 값(계약 모양), 없으면 {"fake": True}다."""
 
     def fake(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         time.sleep(delay_seconds)
         if mode == "fail":
             raise PipelineError("가짜 파이프라인 실패")
-        return {"fake": True}
+        return build(ctx, payload) if build is not None else {"fake": True}
 
     return fake
 
@@ -59,6 +63,8 @@ def build_fake_registry(mode: str, delay_seconds: float) -> PipelineRegistry:
     registry = PipelineRegistry()
     for job_type in JobType:
         registry.register(job_type, make_fake_pipeline(mode, delay_seconds))
+    # 검토는 research가 근거 확인·저장·조회를 이어 볼 수 있게 계약 모양으로 돌려준다(#218)
+    registry.register(JobType.ANALYSIS, make_fake_pipeline(mode, delay_seconds, fake_analysis_result))
     registry.register(JobType.DATA_SYNC, _fake_data_sync)
     return registry
 

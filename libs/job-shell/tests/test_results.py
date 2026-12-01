@@ -78,6 +78,14 @@ def test_wrong_shaped_result_fails_with_a_plain_message(client, path, body, key,
 
 def test_fake_mode_is_not_checked(db_path):
     with TestClient(create_app(make_settings(db_path))) as c:
-        job_id = c.post(f"{JOBS}/analysis", json=ANALYSIS_BODY, headers=HEADERS).json()["jobId"]
+        job_id = c.post(f"{JOBS}/prediction", json=PREDICTION_BODY, headers=HEADERS).json()["jobId"]
         done = wait_for(c, job_id, {"SUCCEEDED", "FAILED"})
     assert done["status"] == "SUCCEEDED" and done["result"] == {"fake": True}
+
+
+def test_fake_analysis_result_has_the_contract_shape(db_path):
+    with TestClient(create_app(make_settings(db_path))) as c:
+        job_id = c.post(f"{JOBS}/analysis", json=ANALYSIS_BODY, headers=HEADERS).json()["jobId"]
+        done = wait_for(c, job_id, {"SUCCEEDED", "FAILED"})
+    assert done["status"] == "SUCCEEDED"
+    assert check_result(JobType.ANALYSIS, done["result"]) is None
