@@ -4,7 +4,7 @@
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. 세션은 요청한 본인만 봄
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { api, docTitle } from "../api";
-import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult,
+import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
@@ -77,7 +77,8 @@ async function start(mode: "new" | "update" = "new") {
       if (job.status === "FAILED") throw new Error(job.errorMessage || "검토를 완료하지 못했습니다.");
       const res = await getAnalysis(analysisId, controller.signal);
       if (!res.review) throw new Error("서버에서 검토 결과를 받지 못했습니다.");
-      if (staleRun()) return;
+      // 서버 결과는 요청 시점 스냅샷 기준이라 대기 중 캔버스가 바뀌어도 버리지 않는다(낡음 표시는 stale 배너)
+      if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
       live.value.review = res.review;
       const s: Session = {
         id: "a" + String(res.id),
@@ -148,7 +149,8 @@ async function ask() {
       if (job.status === "FAILED") throw new Error(job.errorMessage || "질문을 만들지 못했습니다.");
       const updated = await getAnalysis(s.serverId, controller.signal);
       const parsed = normalizePredictionResult(updated);
-      if (staleAsk()) return;
+      // 서버에 이미 저장된 질문이므로 캔버스 변경(sig)으로 버리지 않는다. 버리면 재시도가 같은 분석에 중복 요청이 된다
+      if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
       cv.attachQuestions(s.id, parsed.questions, {
         report: parsed.report,
         assume: parsed.assumptions ?? s.assume,
@@ -239,7 +241,7 @@ const findingsByCard = computed(() => {
 });
 const needs = computed(() => [...new Set((rv.value?.claims ?? []).filter((c) => c.need && c.verdict !== "충분").map((c) => c.need!))]);
 const newsOf = (id: string) => api.docs.get(id);
-const sortedQs = computed(() => [...(qs.value ?? [])].sort((a, b) => +(b.level === "높음") - +(a.level === "높음")));
+const sortedQs = computed(() => sortQuestions(qs.value ?? []));
 const missingNote = computed(() => formatMissingInputs(cur.value?.missingInputs));
 const hasReportSummary = computed(() => {
   const rep = cur.value?.report;

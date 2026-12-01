@@ -5,6 +5,7 @@ import {
   formatCiteBracket,
   formatMissingInputs,
   normalizePredictionResult,
+  sortQuestions,
   reportMd,
   stripCiteBrackets,
   type Session,
@@ -90,4 +91,17 @@ it("reportMd와 analysisMd는 대괄호가 있는 cite를 이중 대괄호 없�
     expect(md).not.toContain("[[");
     expect(md).toContain("주가 · 직전 리포트 자료는 이번 분석에 반영되지 않았습니다.");
   }
+});
+
+it("Markdown 질문 번호는 화면과 같은 중요도 순서(sortQuestions)를 따른다", () => {
+  const q = (topic: string, level: string) => ({ topic, q: `${topic}?`, why: "", level, cite: [] });
+  const qs = [q("가", "보통"), q("나", "높음"), q("다", "보통")];
+  expect(sortQuestions(qs).map((x) => x.topic)).toEqual(["나", "가", "다"]);
+  const md = analysisMd(api.analysis, {
+    id: "a2", at: "2026-12-01T00:00:00.000Z", sig: "s", cards: 1, quarter: "1Q26",
+    review: { memos: [], claims: [], overall: { verdict: "충분", text: "" }, findings: [], insights: [], note: "" },
+    questions: qs, assume: [], eval: null,
+  }, "c");
+  expect(md.indexOf("> 나?")).toBeLessThan(md.indexOf("> 가?"));
+  expect(md).toMatch(/#### Q1\. .*\(중요도 높음\)/);
 });

@@ -348,6 +348,9 @@ function assumeTableMd(assume: Assumption[]): string[] {
   ];
 }
 
+/** 예상 질문 표시 순서: 중요도 높음을 앞으로(같은 중요도는 원래 순서). 화면과 Markdown의 Q 번호를 맞춘다. */
+export const sortQuestions = (qs: Question[]) => [...qs].sort((x, y) => +(y.level === "높음") - +(x.level === "높음"));
+
 // 애널리스트 리포트 · 예상 질문 형식 Markdown
 export function reportMd(a: Analysis, s: Session & { questions: Question[] }, canvas: string) {
   const title = s.report?.title?.trim() || `${a.focus} 애널리스트 질문`;
@@ -473,7 +476,7 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
     }
   }
   L.push("### 예상 질문", "");
-  L.push(...(s.questions.length ? s.questions.flatMap((q, i) => [`#### Q${i + 1}. ${topicName(a, q)} (중요도 ${q.level})`, "", `> ${q.q}`, "", `- 애널리스트 관점: ${q.why}`,
+  L.push(...(s.questions.length ? sortQuestions(s.questions).flatMap((q, i) => [`#### Q${i + 1}. ${topicName(a, q)} (중요도 ${q.level})`, "", `> ${q.q}`, "", `- 애널리스트 관점: ${q.why}`,
     `- 미리 준비할 근거: ${q.cite.map(formatCiteBracket).join(" ") || "캔버스에 없음"}`, ""]) : ["질문을 만들 근거가 없습니다.", ""]));
   const missing = formatMissingInputs(s.missingInputs);
   if (missing) L.push(`> 참고: ${missing} 자료는 이번 분석에 반영되지 않았습니다.`, "");
