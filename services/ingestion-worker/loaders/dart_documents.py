@@ -71,7 +71,8 @@ def _document(folder: Path, meta: dict, valid_to: str | None, out_dir: Path, ret
                "source": {**source, "sha256": sha, "encoder": enc["encoder"], "pages": [], "warnings": enc["warnings"], **state},
                "blocks": enc["blocks"], "tables": enc["tables"], "vision": []}
         encoded = True
-    doc["parents"], doc["chunks"] = chunks(doc["document_key"], doc, _keep)
+    doc.pop("parents", None)
+    doc["units"], doc["chunks"], doc["figures"] = chunks(doc["document_key"], doc, _keep)
     if saved is None or encoded or _fingerprint(saved) != _fingerprint(doc):
         _write(out, doc)
     return doc

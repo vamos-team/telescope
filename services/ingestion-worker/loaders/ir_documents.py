@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[3]
 COMPANIES = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+", "00243988": "SKB"}
 IR_CORPS = ("00159023", "00190321", "00231363")
 COLLECTION = "documents"
-PARENT_CHARS, CHILD_CHARS = 1000, 250
+CHILD_CHARS = 250
+UNITS = "document_units"
+_CLIENTS: dict = {}
 _SKB = re.compile(r"SKB|SK브로드밴드|SK 브로드밴드")
 _PERIOD = re.compile(r"(\d{4})Q([1-4])")
 
@@ -48,7 +50,8 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     doc, reused = _document(pdf, meta, path, retry_encode)
     v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
-    doc["parents"], doc["chunks"] = chunks(doc["document_key"], doc)
+    doc.pop("parents", None)
+    doc["units"], doc["chunks"], doc["figures"] = chunks(doc["document_key"], doc)
     if not reused or v["attempted"] or saved is None or _fingerprint(saved) != _fingerprint(doc):
         _write(Path(out_dir) / "ir" / corp / f"{pdf.stem}.json", doc)
     for k in ("done_now", "attempted", "done", "pending", "failed"):
@@ -78,6 +81,7 @@ def store(collection, doc: dict, model: str, done: dict) -> None:
                 collection.update(ids=[c["id"] for c in part], metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in part])
     else:
         collection.delete(where={"document_key": key})
+        _store_units(collection, doc, model)
         if chunks:
             vectors = _embed([c["embed_text"] for c in chunks], model)
             fp = _fingerprint(doc)
@@ -97,8 +101,10 @@ def _collection(target: str):
         client = chromadb.HttpClient(host=host, port=int(port or 8000))
     else:
         client = chromadb.PersistentClient(path=target)
-    return client.get_or_create_collection(COLLECTION, embedding_function=None,
-                                           configuration={"hnsw": {"space": "cosine"}})
+    collection = client.get_or_create_collection(COLLECTION, embedding_function=None,
+                                                 configuration={"hnsw": {"space": "cosine"}})
+    _CLIENTS[id(collection)] = client
+    return collection
 
 
 def _env(name: str) -> str:
@@ -107,6 +113,21 @@ def _env(name: str) -> str:
     env = ROOT / ".env"
     lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
     return next((l.split("=", 1)[1].strip().strip("\"'") for l in lines if l.strip().startswith(name + "=")), "")
+
+
+def _store_units(collection, doc: dict, model: str) -> None:
+    units = doc.get("units") or []
+    target = _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
+                                                              configuration={"hnsw": {"space": "cosine"}})
+    target.delete(where={"document_key": doc["document_key"]})
+    if not units:
+        return
+    vectors = _embed([u["title"] for u in units], model)
+    meta = _metadata(doc, {"page": None, "section": "", "unit_id": "", "unit_title": "", "block_ids": [], "kind": "unit", "text": ""})
+    target.add(ids=[u["unit_id"] for u in units], embeddings=vectors.tolist(), documents=[u["text"] for u in units],
+               metadatas=[{**meta, "unit_id": u["unit_id"], "unit_title": u["title"], "section": u["title"],
+                           "page": u["page"] or 0, "block_ids": ",".join(u["block_ids"]),
+                           "figure_ids": ",".join(u["figure_ids"])} for u in units])
 
 
 def _fingerprint(doc: dict) -> str:
@@ -153,7 +174,7 @@ def _document(pdf: Path, meta: dict, out: Path, retry_encode: bool = True) -> tu
     doc = {"document_key": key, "card": card,
            "source": {**from_meta, "sha256": enc["sha256"], "encoder": enc["encoder"], "page_count": enc["page_count"],
                       "pages": enc["pages"], "warnings": enc["warnings"], **state},
-           "blocks": enc["blocks"], "tables": enc["tables"], "vision": vision_tasks(enc), "parents": [], "chunks": []}
+           "blocks": enc["blocks"], "tables": enc["tables"], "vision": vision_tasks(enc), "units": [], "chunks": [], "figures": []}
     return doc, False
 
 
@@ -247,31 +268,84 @@ def _vision_units(b: dict, res: dict) -> list[dict]:
     return units
 
 
-def chunks(key: str, doc: dict, keep=None) -> tuple[list[dict], list[dict]]:
-    parents, chunks = [], []
+def chunks(key: str, doc: dict, keep=None) -> tuple[list[dict], list[dict], list[dict]]:
+    units, chunks = [], []
     groups: dict = {}
     by_page = bool(doc["source"].get("pages"))
     for u in _units(doc, keep):
-        b = u["block"]
-        groups.setdefault((b["page"] or 0) if by_page else tuple((b["section_path"] or [])[:2]), []).append(u)
-    for n, (where, units) in enumerate(groups.items(), 1):
-        page = where if by_page else None
-        section = (next((u["block"]["display_text"] for u in units if u["block"]["kind"] == "heading"), "") if by_page
-                   else " > ".join(where))
-        for group in _pack([(u, i) for u in units for i in range(len(u["lines"]))], PARENT_CHARS):
-            pid = f"{key}:p{page}:{len(parents) + 1}" if by_page else f"{key}:s{n}:{len(parents) + 1}"
-            parents.append({"id": pid, "page": page, "section": section, "text": "\n".join(_line(x) for x in group),
-                            "block_ids": _ids(group)})
-            for part in _pack(group, CHILD_CHARS):
+        groups.setdefault((u["block"]["page"] or 0) if by_page else _section_key(u["block"]), []).append(u)
+    figures = _figures(doc, keep)
+    by_block: dict[str, list[str]] = {}
+    for f in figures:
+        by_block.setdefault(f["block_id"], []).append(f["id"])
+    for n, (where, members) in enumerate(groups.items(), 1):
+        if not by_page and all(u["block"]["kind"] == "heading" for u in members):
+            continue
+        if by_page:
+            uid = f"{key}#p{where}"
+            title = next((_clean(u["block"]["display_text"]) for u in members if u["block"]["kind"] == "heading"), f"{where}쪽")
+        else:
+            uid, title = f"{key}#s{n}", " > ".join(where) or "표지"
+        block_ids = _ids([(u, 0) for u in members])
+        unit = {"unit_id": uid, "title": title, "page": where if by_page else None,
+                "section_path": [] if by_page else list(where), "block_ids": block_ids,
+                "figure_ids": [f for b in block_ids for f in by_block.get(b, [])],
+                "text": "\n".join(_clean(l) for u in members for l in u["lines"])}
+        units.append(unit)
+        for segment in _segments(members):
+            for part in _pack([(u, i) for u in segment for i in range(len(u["lines"]))], CHILD_CHARS):
                 for text, raw in _texts(part):
                     status = max((u["status"] for u, _ in part), key=_RANK.get)
-                    note = next((u["note"] for u, _ in part if u.get("note")), None)
-                    error = next((u["error"] for u, _ in part if u.get("error")), None)
-                    chunks.append({"id": f"{pid}:{len(chunks) + 1}", "parent_id": pid, "page": page, "section": section,
-                                   "block_ids": _ids(part), "kind": "table" if all(u["kind"] == "table" for u, _ in part) else "text",
-                                   "vlm": any(u.get("vlm") for u, _ in part), "parse_status": status, "parse_note": note, "parse_error": error,
-                                   "text": text, "embed_text": raw})
-    return parents, chunks
+                    ids = _ids(part)
+                    chunks.append({"id": f"{uid}:{len(chunks) + 1}", "unit_id": uid, "unit_title": title,
+                                   "page": unit["page"], "section": title, "block_ids": ids,
+                                   "figure_ids": [f for b in ids for f in by_block.get(b, [])],
+                                   "kind": "table" if all(u["kind"] == "table" for u, _ in part) else "text",
+                                   "vlm": any(u.get("vlm") for u, _ in part), "parse_status": status,
+                                   "parse_note": next((u["note"] for u, _ in part if u.get("note")), None),
+                                   "parse_error": next((u["error"] for u, _ in part if u.get("error")), None),
+                                   "text": _clean(text), "embed_text": _clean(raw)})
+    return units, chunks, figures
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"[ \t]*&cr;[ \t]*", " ", text or "").strip()
+
+
+def _section_key(b: dict) -> tuple:
+    path = [_clean(p) for p in (b["section_path"] or [])]
+    if b["kind"] == "heading" and len(path) < 2:
+        path.append(_clean(b["text"]))
+    return tuple(path[:2])
+
+
+def _segments(members: list[dict]) -> list[list[dict]]:
+    out, cur = [], []
+    for u in members:
+        heading = u["block"]["kind"] == "heading" and any(x["block"]["kind"] != "heading" for x in cur)
+        if cur and (heading or (u["kind"] == "table") != (cur[-1]["kind"] == "table")
+                    or (cur[-1]["kind"] == "table" and u["block"]["id"] != cur[-1]["block"]["id"])):
+            out.append(cur)
+            cur = []
+        cur.append(u)
+    return out + [cur] if cur else out
+
+
+def _figures(doc: dict, keep=None) -> list[dict]:
+    tables = {t["table_no"]: t for t in doc["tables"]}
+    done = {t["block_id"] for t in doc.get("vision", []) if t["status"] == "done"}
+    out = []
+    for b in doc["blocks"]:
+        if b["kind"] != "table" or b["table_no"] not in tables or b["id"] in done or (keep and not keep(b)):
+            continue
+        for c in tables[b["table_no"]]["cells"]:
+            if c.get("value") is None:
+                continue
+            label = _clean(" > ".join(c.get("row_path") or [c.get("row_label") or ""]))
+            out.append({"id": f"f{len(out) + 1}", "block_id": b["id"], "label": label[:80],
+                        "column": _clean(" > ".join(c.get("col_path") or []))[:60], "value": c.get("text"),
+                        "unit": c.get("unit") or tables[b["table_no"]].get("unit"), "period": c.get("period")})
+    return out
 
 
 def _line(x) -> str:
@@ -320,7 +394,7 @@ def _metadata(doc: dict, c: dict) -> dict:
             "company": COMPANIES[src["corp_code"]], "period": src["period"], "rcept_no": src.get("rcept_no", ""),
             "report_code": src.get("report_code", ""), "published_date": day(src["published_date"]),
             "valid_to": day(src.get("valid_to") or "9999-12-31"), "page": c["page"] or 0, "section": c["section"],
-            "parent_id": c["parent_id"], "parent_text": next(p["text"] for p in doc["parents"] if p["id"] == c["parent_id"]),
+            "unit_id": c["unit_id"], "unit_title": c["unit_title"], "figure_ids": ",".join(c.get("figure_ids") or []),
             "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False),
             "parse_status": c.get("parse_status", "parsed"), "parse_note": c.get("parse_note") or "",
             "parse_error": c.get("parse_error") or "", "about_skb": bool(_SKB.search(c["text"] + c["section"])),

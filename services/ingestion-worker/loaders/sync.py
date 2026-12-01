@@ -89,6 +89,6 @@ def _prelim_documents(raw_dir: Path, chroma: str, corps: list[str]) -> dict:
             done["removed"] += 1
     for doc in repair.prelim_documents(raw_dir):
         if doc["source"]["corp_code"] in corps:
-            doc["parents"], doc["chunks"] = ir_documents.chunks(doc["document_key"], doc)
+            doc["units"], doc["chunks"], doc["figures"] = ir_documents.chunks(doc["document_key"], doc)
             ir_documents.store(collection, doc, model, done)
     return done
