@@ -254,7 +254,7 @@ def _convert_statement(out: dict, st: dict, meta: dict, references: list[dict], 
     mapped = _map_rows(rows, ref["rows"], anchors, kind, embed)
     columns = list(dict.fromkeys(c["column"] for r in rows for c in r["cells"])) if kind == "SCE" else []
     col_member = _members(columns, ref["members"], embed, meta["corp_code"]) if kind == "SCE" else {}
-    sheet = _Sheet(meta["rcept_no"], meta["corp_code"], source, kind, scope, unit, ref["role_code"] or f"DOC-{kind}",
+    sheet = _Sheet(meta["rcept_no"], meta["corp_code"], source, kind, scope, unit, ref["role_code"] or f"DOC-{kind}-{scope}",
                    meta["period_end"], MONTHS[meta["report_code"]])
     out["statement"].append({"rcept_no": sheet.rcept_no, "role_code": sheet.role_code, "role_uri": None, "kind": kind,
                              "scope": scope, "definition": st["title"], "sj_div": taxonomy.ROLE_FORM.get(ref["role_code"]),

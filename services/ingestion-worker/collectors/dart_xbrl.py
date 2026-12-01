@@ -264,4 +264,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    from collectors.dart_xbrl import main as run
+    run()

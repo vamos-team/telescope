@@ -104,7 +104,7 @@ def _nodes(arcs: list[dict]) -> list[dict]:
         idx = len(nodes)
         nodes.append({"concept": concept, "depth": depth, "parent": parent, "pref": pref})
         stack += [(c, depth + 1, idx, p, path + (concept,))
-                  for _, c, p in sorted(kids.get(concept, ()), key=lambda t: t[0], reverse=True)]
+                  for _, c, p in reversed(sorted(kids.get(concept, ()), key=lambda t: t[0]))]
     return nodes
 
 
@@ -176,7 +176,7 @@ def extract(path, rcept_no: str, report_code: str, period_end: str, x: dict | No
     facts, annos, used = [], [], set()
     for f in x["facts_numeric"]:
         c = inst.contexts.get(f["context_id"])
-        if c is None or not c.get("end_date"):
+        if c is None or not c.get("end_date") or f["value"] is None:
             continue
         scope, members = inst.scope_and_members(f)
         placed = _placements(inst, sts, f, c, scope, members)

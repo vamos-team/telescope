@@ -56,7 +56,7 @@ class _Group:
             if f["concept"] != concept or f["members"] or not f["value"]:
                 continue
             later = [(i, k) for i, k, v, d in self.by_key[_period_key(f)]
-                     if i > self.index(f) and abs(v - f["value"]) <= _tolerance(f["decimals"], d)]
+                     if i > self.index(f) and v is not None and abs(v - f["value"]) <= _tolerance(f["decimals"], d)]
             if not later:
                 continue
             newest = max(i for i, _ in later)
