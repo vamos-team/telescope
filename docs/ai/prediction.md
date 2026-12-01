@@ -72,6 +72,18 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 | ② | 예측모델. 분류 확률·가중치·키워드 순위 | 문장 생성 |
 | ⑤ | LLM. 질문 문장과 이유, 근거 고르기(cite) | 숫자 계산, 근거 ID 만들기, 발행일 쓰기 |
 
+### 1.1 화면 예시
+
+로컬 개발 브리지로 예시 캔버스(SKT, 2026년 2분기)를 실제로 돌린 화면이다(Jupeter-v1.1 + `gpt-6-luna`, 2026-12-01). 프론트는 develop(PR #282 머지 뒤)이고, 검토 단계는 아직 프론트 로컬 목업이 만든다.
+
+| 화면 | 보이는 것 |
+|---|---|
+| ![근거 캔버스 전체](assets/prediction-01-canvas.png) | 근거 캔버스. 공시 표 9개, IR·뉴스·사내 자료 카드, 비교·시각화 카드, 사용자 주장 메모 |
+| ![근거 카드 확대](assets/prediction-02-canvas-evidence.png) | 질문의 근거가 되는 카드. IR(CapEx·AI DC 매출), 사내 예산안, 뉴스(영업이익 -12.9%), 사용자 주장 메모 |
+| ![보고서 상단](assets/prediction-03-report-summary.png) | 리포트 제목(28자 이내), 투자 요지, 기준 재무 요약(공시 원본값, 근거 ID) |
+| ![핵심 쟁점](assets/prediction-04-report-issues.png) | 쟁점별 절. 절마다 본문의 숫자가 인용한 근거에 있는지 코드가 확인한 것만 남는다 |
+| ![예상 질문](assets/prediction-05-report-questions.png) | 예상 질문(중요도 높음이 먼저), 애널리스트 관점, 미리 준비할 근거 |
+
 ## 2. 예측모델(② 단계)
 
 ### 2.1 Jupeter-v1.1
