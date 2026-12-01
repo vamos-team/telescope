@@ -7,6 +7,7 @@ import com.telescope.research.analysis.dto.AnalysisSource;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
 import com.telescope.research.analysis.dto.AnalysisStartResponse;
 import com.telescope.research.analysis.dto.AnalysisSummaryResponse;
+import com.telescope.research.analysis.dto.QuestionResult;
 import com.telescope.research.analysis.entity.AnalysisRun;
 import com.telescope.research.analysis.entity.AnalysisRunDocument;
 import com.telescope.research.analysis.repository.AnalysisRunDocumentRepository;
@@ -64,6 +65,7 @@ public class AnalysisService {
     private final DataSyncService dataSyncService;
     private final JobService jobService;
     private final TransactionTemplate tx;
+    private final QuestionResults questionResults;
 
     /**
      * 캔버스의 지금 상태로 분석을 시작한다. ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
@@ -134,6 +136,7 @@ public class AnalysisService {
         // 작업 상태를 읽은 뒤 실행을 다시 읽는다. 결과 저장과 완료는 한 트랜잭션으로 커밋되므로(JobService),
         // 상태가 SUCCEEDED면 결과도 보인다. 처음 읽은 실행을 쓰면 그 사이 완료된 경우 SUCCEEDED인데 결과가 빈다
         AnalysisRun run = runRepository.findById(analysisId).orElse(found);
+        QuestionResult questions = questionResults.of(run.getId());
         JsonNode result = AnalysisJson.read(run.getResult());
         JsonNode meta = result.path("meta");
 
@@ -151,7 +154,8 @@ public class AnalysisService {
         return new AnalysisResponse(run.getId(), run.getCanvasId(), run.getJobId(), statusOf(job),
                 job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
                 run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
-                run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")));
+                run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")),
+                questions.latestRun(), questions.questions(), questions.assumptions());
     }
 
     /**
