@@ -239,6 +239,9 @@ def test_analysis_payload_keeps_request_fields_and_fixes_scope_in_context(make_c
 @pytest.mark.parametrize("path, body, other", [
     ("analysis", ANALYSIS_BODY, {**ANALYSIS_BODY, "analysisRunId": "run-2"}),
     ("prediction", PREDICTION_BODY, {**PREDICTION_BODY, "predictionRunId": "pred-2"}),
+    # 자료 준비는 문서 버전이 키다. 다시 올린 파일은 새 버전이라 새로 준비한다(#64)
+    ("document-preparation", {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k"},
+     {"documentId": "d1", "documentVersionId": "v2", "fileStorageKey": "k2"}),
 ])
 def test_same_run_returns_the_same_job(make_client, path, body, other):
     client = make_client(ok)
