@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from job_shell.jobs.fake_analysis import FAKE_NOTICE, fake_analysis_result
+from job_shell.jobs.fake_analysis import FAKE_NOTICE, fake_analysis_result, fake_prediction_result
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.results import check_result
@@ -68,3 +68,31 @@ def test_skips_table_cards_without_a_table_id():
 
     assert result["review"]["claims"][0]["evidence"][0]["cite"] == "[KT_2026Q1_is#r2c1]"
     assert result["review"]["findings"][0]["cardId"] == "t2"
+
+
+PREDICTION_PAYLOAD = {
+    "prediction_run_id": "7", "analysis_run_id": "12", "data_version": None, "allowed_documents": [],
+    "review": {"claims": [
+        {"id": "c1", "text": "감가상각비 증가", "verdict": "충분", "tags": ["da"], "evidence": [
+            {"cite": "[SKT_2026Q1_is#r3c1]", "publishedDate": "2026-03-10"}, {"cite": "[doc:41]", "publishedDate": "2026-02-10"}]},
+        {"id": "c2", "text": "근거 없는 주장", "verdict": "충분", "evidence": []},
+    ]},
+}
+
+
+def test_fake_prediction_cites_only_the_selected_claims_evidence():
+    result = fake_prediction_result(CTX, PREDICTION_PAYLOAD)
+
+    assert check_result(JobType.PREDICTION, result) is None
+    assert len(result["questions"]) == 1
+    assert result["questions"][0]["cite"] == ["[SKT_2026Q1_is#r3c1]", "[doc:41]"]
+    assert result["assumptions"] == [{"tag": "fake", "name": "가짜 가정", "value": 0, "cite": "[SKT_2026Q1_is#r3c1]",
+                                      "period": "가짜", "publishedDate": "2026-03-10"}]
+    assert FAKE_NOTICE in result["meta"]["warnings"]
+
+
+def test_fake_prediction_without_claims_still_has_the_contract_shape():
+    result = fake_prediction_result(CTX, {"review": {}})
+
+    assert check_result(JobType.PREDICTION, result) is None
+    assert result["questions"] == [] and result["assumptions"] == []
