@@ -283,48 +283,79 @@ def build_assumptions(
 _PERIOD_RE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{4}\s*년|\d{4}Q[1-4]|[1-4]Q\d{2}|[1-4]\s*분기|\d{2}\s*년")
 # 부호·통화 기호·값. 부호는 통화 기호 앞뒤 어디에 와도 읽는다(-$5, $-5)
 _NUM_RE = re.compile(r"([+\-−△])?\s*([$₩€£¥])?\s*([+\-−△])?\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
-# 아는 단위. 긴 단위를 먼저 둔다(십억원이 억원·원보다 앞). 숫자 뒤 통화 기호도 단위다
-_UNIT_RE = re.compile(r"\s?(십억원|백만원|천원|만원|억원|조원|%p|%|bp|배|원|조|억|[$₩€£¥])")
-# 숫자 뒤 모르는 단위(달러, 개, GW 등). 붙어 있든 한 칸 띄었든 읽는다. 영문은 낱말, 한글은 첫 글자로 비교한다(달러로 → 달)
-_OTHER_UNIT_RE = re.compile(r"\s?([A-Za-z]+|[가-힣]+)")
-# 숫자 뒤에 와도 단위가 아닌 조사·방향어의 첫 글자와, 띄어 쓴 수량 표현
+# 가로 공백(탭·NBSP·전각 공백 포함)은 한 칸으로 줄여서 읽는다. "590.7  달러"도 "590.7 달러"와 같다
+_HSPACE_RE = re.compile(r"[ \t\u00a0\u2000-\u200b\u3000]+")
+# 숫자 뒤 낱말 하나(붙어 있거나 한 칸 띄움). 기호 단위를 한글·영문보다 먼저 본다
+_UNIT_TOKEN_RE = re.compile(r" ?(%p|%|[$₩€£¥]|[A-Za-z]+|[가-힣]+)")
+# 아는 한글 단위. 긴 단위를 먼저 둔다(십억원이 억원·원보다 앞)
+_KNOWN_KR_UNITS = ("십억원", "백만원", "천원", "만원", "억원", "조원", "배", "원", "조", "억")
+# 단위 뒤에 와도 단위의 일부가 아닌 조사·방향어의 첫 글자와, 띄어 쓴 수량 표현
 _NOT_UNIT = set("로으이가은는을를의에와과도만까부씩증감상하늘줄확축성악")
 _NOT_UNIT_WORDS = ("정도", "수준", "이상", "이하", "미만", "초과", "내외", "가량", "안팎", "전후", "규모", "대비", "기준", "및", "또는")
-# 숫자 뒤 짧은 범위(다음 숫자·문장부호 전, 12자)에서 찾는 증감 표현. 역성장을 성장보다 먼저 본다
+# 증감 표현. 역성장을 성장보다 먼저 본다
 _DIR_RE = re.compile(r"(역성장|감소|하락|줄|축소|악화|감익)|(증가|상승|늘|확대|개선|성장|증익)")
-_DIR_SPAN_RE = re.compile(r"[^\d,.;·)\n]{0,12}")
+# 숫자 뒤(다음 숫자·문장부호 전, 12자). 대조 연결어(지만·으나·반면·는데·에도·면서) 앞까지만 같은 절로 본다
+_DIR_AFTER_RE = re.compile(r"[^\d,.;·)\n]{0,12}")
+_AFTER_CUT_RE = re.compile(r"지만|으나|반면|는데|에도|면서")
+# 숫자 앞은 같은 절만 본다. 문장부호와 대조 연결어(에도·지만·으나·는데·면서) 뒤부터, 20자
+_CLAUSE_CUT_RE = re.compile(r"[\d,.;·(\n]|에도|지만|으나|는데|면서")
 _NEG = {"-", "−", "△"}
+CONFLICT = "!"  # 명시 부호와 바로 뒤 증감 표현이 반대(-12.9% 증가). 어떤 근거와도 맞지 않는다
 
-# (방향 +/-, 값, 단위, 방향이 명시 부호인지). 글에 없으면 None
+# (방향 +/-/!, 값, 단위, 방향이 명시 부호인지). 글에 없으면 None
 Num = tuple[str | None, float, str | None, bool]
 
 
-def _other_unit(rest: str) -> str | None:
-    if not (o := _OTHER_UNIT_RE.match(rest)):
-        return None
-    word = o.group(1)
+def _unit(rest: str) -> tuple[str | None, int]:
+    """숫자 바로 뒤의 단위와 그 길이. 아는 단위는 낱말 전체가 그 단위(+조사)일 때만 인정한다(5배럴은 배가 아니다).
+
+    모르는 단위는 조사 앞까지 낱말 전체로 비교한다(달러로 → 달러, 배럴 → 배럴).
+    """
+    if not (t := _UNIT_TOKEN_RE.match(rest)):
+        return None, 0
+    word = t.group(1)
+    if not ("가" <= word[0] <= "힣"):
+        return word, t.end()
+    for k in _KNOWN_KR_UNITS:
+        if word.startswith(k) and (len(word) == len(k) or word[len(k)] in _NOT_UNIT):
+            return k, t.start(1) + len(k)
     if word[0] in _NOT_UNIT or word.startswith(_NOT_UNIT_WORDS):
+        return None, 0
+    n = next((i for i, ch in enumerate(word) if i and ch in _NOT_UNIT), len(word))
+    return word[:n], t.start(1) + n
+
+
+def _word_direction(span: str, last: bool = False) -> str | None:
+    found = list(_DIR_RE.finditer(span))
+    if not found:
         return None
-    return word if word.isascii() else word[0]
+    d = found[-1] if last else found[0]
+    return "-" if d.group(1) else "+"
 
 
 def numbers(text: str) -> set[Num]:
-    """숫자마다 방향(명시 부호, 없으면 뒤의 증가·감소 표현)과 단위(앞의 통화 기호, 뒤의 단위)를 함께 뽑는다."""
-    text = _PERIOD_RE.sub(" ", text)
+    """숫자마다 방향과 단위(앞의 통화 기호, 뒤의 단위)를 함께 뽑는다.
+
+    방향: 명시 부호가 먼저다. 바로 뒤 증감 표현이 부호와 반대면 CONFLICT다.
+    부호가 없으면 숫자 뒤 증감 표현, 없으면 같은 절 안 숫자 앞의 증감 표현(증가해 12.9%)을 쓴다.
+    """
+    text = _HSPACE_RE.sub(" ", _PERIOD_RE.sub(" ", text))
     out: set[Num] = set()
     for m in _NUM_RE.finditer(text):
         sign1, currency, sign2, value = m.groups()
         sign = sign1 or sign2
         rest = text[m.end():]
-        unit = currency
-        if u := _UNIT_RE.match(rest):
-            unit, rest = unit or u.group(1), rest[u.end():]
-        elif unit is None:
-            unit = _other_unit(rest)
+        unit, used = _unit(rest)
+        unit = currency or unit
+        after = _word_direction(_AFTER_CUT_RE.split(_DIR_AFTER_RE.match(rest[used:]).group(), 1)[0])
         direction = "-" if sign in _NEG else "+" if sign == "+" else None
         explicit = direction is not None
-        if direction is None and (d := _DIR_RE.search(_DIR_SPAN_RE.match(rest).group())):
-            direction = "-" if d.group(1) else "+"
+        if explicit and after and after != direction:
+            direction = CONFLICT
+        elif direction is None:
+            before = text[: m.start()]
+            cut = max((c.end() for c in _CLAUSE_CUT_RE.finditer(before)), default=0)
+            direction = after or _word_direction(before[cut:][-20:], last=True)
         out.add((direction, float(value.replace(",", "")), unit, explicit))
     return out
 
@@ -333,6 +364,8 @@ def _same_direction(d: str | None, explicit: bool, ad: str | None) -> bool:
     """글의 방향 d가 근거 방향 ad와 맞는지. 근거에 방향이 없으면 양수로 보되, 증감 표현은 막지 않는다."""
     if d is None:
         return True
+    if d == CONFLICT:
+        return False
     if ad is not None:
         return d == ad
     return not (explicit and d == "-")  # 부호 없는 양수 근거에 명시적 음수는 다른 값이다
@@ -341,9 +374,10 @@ def _same_direction(d: str | None, explicit: bool, ad: str | None) -> bool:
 def unsupported(text: str, allowed: set[Num]) -> bool:
     """근거에 없는 숫자가 있는지. 모든 글(질문 topic·q·why, 리포트 제목·요지·절)이 이 검사를 쓴다.
 
-    값이 같아야 한다. 글과 근거 모두 방향이 있으면 같아야 하고(-12.9% ↔ 12.9% 감소는 같음, 12.9% 증가는 다름),
+    값이 같아야 한다. 글과 근거 모두 방향이 있으면 같아야 하고(-12.9% ↔ 12.9% 감소·감소해 12.9%는 같음,
+    12.9% 증가·증가해 12.9%는 다름), 부호와 증감 표현이 서로 반대인 글(-12.9% 증가)은 늘 걸린다.
     부호 없는 근거(양수)에 명시적 음수(-590.7)를 쓰면 다르다.
-    글에 단위를 쓰면 근거의 단위와 같아야 한다(모르는 단위·띄어 쓴 단위·앞에 붙은 통화 기호도 단위로 본다).
+    글에 단위를 쓰면 근거의 단위 전체와 같아야 한다(모르는 단위·띄어 쓴 단위·앞에 붙은 통화 기호도 단위로 본다).
     ponytail: 단위 환산은 하지 않는다(590.7십억원 ≠ 5,907억원). 근거와 같은 단위로 쓰게 프롬프트가 지시한다.
     """
     return any(
