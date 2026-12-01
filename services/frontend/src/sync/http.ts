@@ -241,7 +241,7 @@ export interface ServerAnalysisSummary {
   createdAt: string;
 }
 
-/** GET /analyses/{id} 단건 응답(AnalysisResponse). report·questions·assumptions·meta는 #219 질문 생성 연동 필드. */
+/** GET /analyses/{id} 단건 응답(AnalysisResponse). report·questions·assumptions·missingInputs는 #219 질문 생성 연동 필드. */
 export interface ServerAnalysis extends ServerAnalysisSummary {
   canvasId: number;
   errorMessage: string | null;
@@ -252,7 +252,8 @@ export interface ServerAnalysis extends ServerAnalysisSummary {
   report?: AnalystReport | null;
   questions?: Question[] | null;
   assumptions?: Assumption[] | null;
-  meta?: { signals?: { missingInputs?: string[] }; missingInputs?: string[] } | null;
+  /** 미반영 입력 목록. backend는 meta.signals를 내리지 않고 이 목록만 최상위로 내린다(#219). 질문 생성 전 null */
+  missingInputs?: string[] | null;
   evaluation?: Session["eval"] | null;
 }
 

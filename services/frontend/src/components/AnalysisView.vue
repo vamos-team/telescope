@@ -154,7 +154,7 @@ async function ask() {
       cv.attachQuestions(s.id, parsed.questions, {
         report: parsed.report,
         assume: parsed.assumptions ?? s.assume,
-        missingInputs: parsed.missingInputs,
+        missingInputs: updated.missingInputs ?? undefined,  // 서버는 최상위 missingInputs만 내린다(#219)
       });
       doing.value = null;
     } catch (e) {

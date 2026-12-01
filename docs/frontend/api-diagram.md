@@ -248,7 +248,7 @@ sequenceDiagram
     F->>B: GET /api/v1/jobs/{jobId}
   end
   F->>B: GET /api/v1/analyses/{analysisId}
-  B-->>F: report (title · summary · sections), questions, assumptions, meta.signals.missingInputs
+  B-->>F: report (title · summary · sections), questions, assumptions, missingInputs
   Note over F: C22 애널리스트 리포트 · 예상 질문 보고서 (내부 신호·기술 경고 숨김, 미반영 각주 1줄). 평가는 회색 대기
 
   opt 다음 분기 자료가 들어온 뒤 (데모: 버튼)

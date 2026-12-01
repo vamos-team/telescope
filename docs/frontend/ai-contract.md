@@ -94,7 +94,7 @@
 | 4 | **기준 재무 요약** | `assumptions[]` | 4열 표: `항목` · `기준 분기` · `공시 값 (십억원)` · `근거`(cite 버튼). `assumptions`가 비면 섹션 생략. 숫자가 유한하지 않으면 `—` |
 | 5 | **핵심 쟁점** | `report.sections[]` | 절마다 `h3(heading)` · 본문 `p(body)` · `근거(cite[] 버튼)`. `sections`가 비면 섹션 생략 |
 | 6 | **예상 질문** | `questions[]` | `level === "높음"` 우선 정렬. 항목마다 `Q{n}` · `중요도 {높음\|보통}` · 주제 태그(`tag_names[tags[0]] ?? topic`) · 질문(`q`) · `애널리스트 관점`(`why`, 있으면 표시) · `미리 준비할 근거`(`cite[]`, 없으면 `"캔버스에 없어요"`). 질문이 0개면 빈 상태 안내 |
-| 7 | **미반영 입력 각주** | `meta.signals.missingInputs` (또는 `meta.missingInputs`) | 값이 있을 때만 최하단 1줄: `※ {항목1} · {항목2} 자료는 이번 분석에 반영되지 않았습니다.` 영문 키(`price`, `prev_report`, `preliminary`, `consensus`)는 한국어 라벨로 매핑하고 중복 제거 |
+| 7 | **미반영 입력 각주** | 서버 응답: 최상위 `missingInputs`(#219, backend는 `meta.signals`를 내리지 않음) / 로컬 예측 브리지: `meta.signals.missingInputs`(또는 `meta.missingInputs`) | 값이 있을 때만 최하단 1줄: `※ {항목1} · {항목2} 자료는 이번 분석에 반영되지 않았습니다.` 영문 키(`price`, `prev_report`, `preliminary`, `consensus`)는 한국어 라벨로 매핑하고 중복 제거 |
 
 ### 2.4 기본 화면에서 숨기는 항목
 - `meta.signals`의 모델 정보(`name`, `revision`), `expectedReturnPct`, 분류 라벨·확률(`surprise`, `opinion`, `targetDirection`, `evidenceTypes.prob`), 가중치(`agenda.weight`, `focusCells.weight`, `focusChunks.weight`)

@@ -655,8 +655,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `review` | 7.2 응답 (작업 완료 전에는 `null`) | object \| null |
 | `report` | 7.4 애널리스트 리포트 본문 `{ title, summary, sections[] }` (#219 질문 생성 연동 필드) | object \| null |
 | `questions[]`, `assumptions[]` | 7.4 응답 (#219 질문 생성 연동 필드) | object[] \| null |
-| `meta` | `meta.signals.missingInputs` 등 부가 정보 (내부 신호·기술 경고는 기본 화면에서 숨김) | object \| null |
-| `evaluation` | 7.5 응답 또는 `null` | object \| null |
+| `missingInputs` | 미반영 입력 목록. backend는 `meta.signals`(예측모델 이름·버전·신호)를 저장만 하고 내리지 않으며 이 목록만 최상위로 내린다(#219). 질문 생성 전 `null` | string[] \| null |
+| `evaluation` | 7.5 응답. 평가 계약 확정 전까지 backend는 필드를 넣지 않으며, 없으면(`undefined`) 화면은 평가 대기로 둔다 | object \| null? |
 
 숨김 처리(목록에서 숨기고 결과는 보존): 로컬 모드는 `canvas.hideAnalysis`를 쓰며, 서버 모드 숨김 API는 캔버스 권한자 조회 범위(A6)와 함께 별도 확정한다(`docs/backend/analysis.md` 4장).
 
@@ -698,7 +698,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `report` | 애널리스트 리포트 본문 `{ title, summary, sections: [{ heading, body, cite[] }] }` | object? |
 | `questions[]` | 예상 질문 `{ topic, tags[], q, why, level: 높음 \| 보통, cite[] }` (`높음` 우선) | object[] |
 | `assumptions[]` | 기준 재무 요약 표 `{ tag, name, value, cite, period, publishedDate? }` (대상 회사 기준 분기 공시 원본값, 단위 십억원, LLM 미경유) | object[] |
-| `meta.signals.missingInputs` | 미반영 입력 목록(예: `["주가", "직전 리포트", "잠정실적"]`). 화면 최하단에 각주 1줄로만 표시하고 나머지 내부 신호·기술 경고는 숨김 | string[]? |
+| `missingInputs` | 미반영 입력 목록(예: `["주가", "직전 리포트", "잠정실적"]`). 화면 최하단에 각주 1줄로만 표시. 서버 응답은 최상위 `missingInputs`만 내리고, 로컬 예측 브리지(ai 결과 직접 수신)는 `meta.signals.missingInputs`를 읽는다 | string[] \| null |
 
 근거 ID(`cite`)는 정식 대괄호 표기(`[20260318000532:D320000#r5c1]`, `[doc:41]`)와 대괄호 없는 표기 모두 수용하며, 클릭 시 대괄호를 벗겨 캔버스 카드로 이동하고 Markdown 내보내기에서는 단일 대괄호로 정규화한다.
 
