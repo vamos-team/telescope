@@ -1,0 +1,57 @@
+"""가짜 모드 검토 결과(#218): 계약 모양이고, 근거가 요청의 캔버스·허용 문서 안에 있으며 기준 시점을 넘지 않는다."""
+
+from datetime import date
+
+from job_shell.jobs.fake_analysis import FAKE_NOTICE, fake_analysis_result
+from job_shell.jobs.models import JobType
+from job_shell.jobs.pipeline import JobContext
+from job_shell.jobs.results import check_result
+
+CTX = JobContext(job_id="j1", as_of_date=date(2026, 3, 31), allowed_document_version_ids=frozenset({"41"}))
+PAYLOAD = {
+    "analysis_run_id": "12",
+    "data_version": None,
+    "allowed_documents": [{"document_id": "17", "document_version_id": "41", "role": "EVIDENCE",
+                           "company": "SKT", "published_date": "2026-02-10"}],
+    "canvas": {"canvas_id": 5, "last_seq": 120, "quarter": "2026년 1분기", "links": [], "cards": [
+        {"id": "m1", "kind": "memo", "text": "메모"},
+        {"id": "t1", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [3, 5], "cols": [0, 1]},
+        {"id": "d1", "kind": "dash", "panel": "kpi"},
+    ]},
+}
+
+
+def test_cites_only_the_canvas_table_and_allowed_documents():
+    result = fake_analysis_result(CTX, PAYLOAD)
+
+    assert check_result(JobType.ANALYSIS, result) is None
+    claim = result["review"]["claims"][0]
+    assert [e["cite"] for e in claim["evidence"]] == ["[SKT_2026Q1_is#r3c0]", "[doc:41]"]
+    assert all(e["publishedDate"] <= "2026-03-31" for e in claim["evidence"])
+    assert claim["verdict"] == "충분"
+    fact = result["review"]["insights"][0]["facts"][0]
+    assert fact["cite"] == "[SKT_2026Q1_is#r3c0]" and fact["publishedDate"] == "2026-03-31"
+    assert result["review"]["findings"][0]["cardId"] == "t1"
+
+
+def test_meta_reports_skipped_dashboards_and_missing_data_version_and_says_it_is_fake():
+    result = fake_analysis_result(CTX, PAYLOAD)
+
+    meta = result["meta"]
+    assert meta["skippedCards"] == [{"cardId": "d1", "reason": "DASH_NOT_SUPPORTED"}]
+    assert meta["dataVersionId"] is None
+    assert FAKE_NOTICE in meta["warnings"] and len(meta["warnings"]) == 2
+    assert FAKE_NOTICE in result["review"]["overall"]["text"]
+
+
+def test_empty_canvas_still_has_the_contract_shape():
+    payload = {"data_version": {"id": 3, "duckdb_path": "x"}, "allowed_documents": [],
+               "canvas": {"canvas_id": 5, "last_seq": 0, "quarter": "2026년 1분기", "cards": [], "links": []}}
+
+    result = fake_analysis_result(CTX, payload)
+
+    assert check_result(JobType.ANALYSIS, result) is None
+    assert result["review"]["claims"][0]["evidence"] == []
+    assert result["review"]["claims"][0]["verdict"] == "부족"
+    assert result["review"]["insights"][0]["facts"] == []
+    assert result["meta"]["warnings"] == [FAKE_NOTICE] and result["meta"]["dataVersionId"] == 3
