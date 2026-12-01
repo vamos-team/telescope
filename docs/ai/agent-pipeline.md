@@ -538,9 +538,9 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | `stock_code`, `stock_name`, `induty_code` | agent 설정(2.6 G5) | 가능 | 기본값 SKT: `017670`, `SK텔레콤`, `61220`, DART 고유번호 `00159023` |
 | `as_of_date` | `JobContext` | 가능 | 그대로 |
 | `input_1_dashboard.quarters`, `is_ytd`, `fin_grid` | DuckDB 판(retrieval) | **가능**(4.3) | 공시일 ≤ `as_of_date`인 정기공시에서 최근 12분기. 같은 분기에 정정공시가 있으면 공시일 ≤ `as_of_date`인 것 중 마지막 |
-| `input_1_dashboard.current_price` | 주가 | 없음 | `null`(모델 입력으로 쓰지 않는 칸) |
+| `input_1_dashboard.current_price` | 주가 | 없음 | `null`. 직전 목표가 괴리율과 예상 목표가의 기준이다. 없으면 `price_history`의 마지막 종가를 쓰고, 둘 다 없으면 예상 목표가(`predicted_price`)를 계산하지 못한다(명세 README 2.2) |
 | `input_1_dashboard.prelim` | 잠정실적 공시 | **없음** | 수집기가 없다. 4.2와 함께 정한다 |
-| `input_2_chunks` | 고른 주장의 문서 근거 + 허용 문서 검색(retrieval) | 일부(4.4) | 발행일 ≤ `as_of_date`, 최대 96개 |
+| `input_2_chunks` | 고른 주장의 문서 근거 + 허용 문서 검색(retrieval) | 일부(4.4) | 발행일 ≤ `as_of_date`, 허용 문서 안, 최대 160개(학습 때 상한. 넘으면 `select_chunks`가 최근 순으로 자른다) |
 | `lever` | 코드 | 가능 | `mode`는 4.2 규칙, `angle_weights`·`broker_code`는 `null` |
 | `price_history` | 주가 | **없음** | 생략하고 경고. 예측이 크게 달라진다(README 7장) |
 | `prev_report` | 애널리스트 리포트 목표가·투자의견 | **없음** | 생략하고 경고 |

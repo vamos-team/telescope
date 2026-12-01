@@ -228,7 +228,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 - LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. **모델은 `gpt-6-luna`로 정했다(2026-12-01). 바꿀 수 있다.** 구현체와 SDK 버전은 등록(5장) 때 정한다.
 - 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label. 근거는 발행일 검사(3.8)를 통과한 것만), `signals`(`llm_view`: 모델 정보·예상 수익률·확률·가중치·내부 텐서 경고를 모두 빼고 `stanceGuide`, `focusAngles`, `keyThemes`(잡음 정제), `focusMetrics`, `focusEvidence`, `scopeNote`로 변환한 애널리스트 관점 지침), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
-- `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
+- `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 같은 cite가 검토 결과에도 있으면 검토 label 뒤에 모델에 넣은 문서 조각의 본문을 합친다. 모델 신호가 가리킨 본문의 숫자(예: `가동률 80%`)도 숫자 확인에서 근거로 인정하기 위해서다. 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
 - 출력:
 
 ```json
@@ -290,7 +290,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 research는 저장할 때 근거마다 두 가지를 확인하고, 통과하지 못한 근거는 빼고 저장한다(계약 C6·C9·C10).
 
-agent도 질문 요청의 `review`를 **근거 항목마다** 발행일로 거른다(`pipeline.review_cites`). 발행일이 없거나 읽을 수 없거나 기준 시점 뒤인 항목은 빼고, 기준일 당일은 허용한다. 같은 cite를 쓰는 항목이 여러 개여도 항목마다 따로 본다. 그래서 정상 근거와 미래 근거가 같은 cite를 공유해도 미래 문장은 들어가지 않는다. 이렇게 거른 항목만 모델 입력(문장), LLM 입력(`claims[].evidence`), 인용 가능 목록(`citable`)에 쓰고, 주장 본문은 그대로 둔다. 뺀 개수는 `meta.warnings`에 남긴다.
+agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허용 문서 범위로 거른다(`pipeline.review_cites`). 발행일이 없거나 읽을 수 없거나 기준 시점 뒤인 항목은 빼고, 기준일 당일은 허용한다. 문서 cite(`doc:{id}`, 대괄호 유무 상관없음)는 `id`가 `JobContext`의 허용 문서에 있어야 한다. 허용 문서가 0개면 문서 근거는 하나도 통과하지 않는다(전체 문서로 되돌리지 않음). 범위 밖 문서의 문장은 모델에도 LLM에도 가지 않는다. 같은 cite를 쓰는 항목이 여러 개여도 항목마다 따로 본다. 그래서 정상 근거와 미래 근거가 같은 cite를 공유해도 미래 문장은 들어가지 않는다. 이렇게 거른 항목만 모델 입력(문장), LLM 입력(`claims[].evidence`), 인용 가능 목록(`citable`)에 쓰고, 주장 본문은 그대로 둔다. 뺀 개수는 `meta.warnings`에 발행일·허용 문서 이유별로 남긴다.
 - **범위(C10)**: 이번 분석 캔버스의 표 카드 셀인지, 허용 문서의 `doc:{documentVersionId}`인지, 대시보드 카드인지.
 - **기준 시점(C9)**: `publishedDate`가 `asOfDate` 이하인지.
 
