@@ -1,7 +1,8 @@
 // backend HTTP 호출. 응답은 ApiResponse({ data, error })로 온다(docs/backend/api-spec.md 1.2).
 import { accessToken, API_BASE } from "./config";
 import { SyncError, type Batch } from "./outbox";
-import type { Doc } from "../api";
+import type { AnalystReport, Doc } from "../api";
+import type { Assumption, Question, Review, Session } from "../local/ai";
 import type { UploadCode } from "../local/validate";
 import type { EventsResponse, TextVersions, UserRef } from "./protocol";
 
@@ -165,8 +166,8 @@ export function canvasErrorMessage(err: unknown): string {
 }
 
 /** 캔버스를 연다: 카드·연결·마지막 이벤트 번호. */
-export function openCanvas(canvasId: string): Promise<CanvasSnapshot> {
-  return call("GET", `/canvases/${canvasId}`);
+export function openCanvas(canvasId: string, signal?: AbortSignal): Promise<CanvasSnapshot> {
+  return call("GET", `/canvases/${canvasId}`, undefined, signal);
 }
 
 /** 이벤트 묶음을 저장한다. 같은 묶음을 다시 보내면 서버가 처음 응답을 돌려준다. */
@@ -225,4 +226,78 @@ export async function waitJob(jobId: number, signal?: AbortSignal): Promise<Job>
 export async function getDocument(id: string | number, signal?: AbortSignal): Promise<Doc> {
   const d = await call<Doc>("GET", `/documents/${id}`, undefined, signal);
   return { ...d, id: String(d.id) };
+}
+
+// ---------- 분석 · 예상 질문 (PR #276 #218 구현 + #219 예정, docs/backend/analysis.md, docs/ai/api-spec.md 2.4·2.5) ----------
+/** GET /analyses?canvasId={id} 목록의 한 줄(AnalysisSummaryResponse). 결과 본문(review)은 싣지 않는다. */
+export interface ServerAnalysisSummary {
+  id: number;
+  jobId: number;
+  status: Job["status"];
+  asOfDate: string;
+  userInput: string | null;
+  requestedBy: number;
+  canvasLastSeq: number;
+  createdAt: string;
+}
+
+/** GET /analyses/{id} 단건 응답(AnalysisResponse). report·questions·assumptions·missingInputs는 #219 질문 생성 연동 필드. */
+export interface ServerAnalysis extends ServerAnalysisSummary {
+  canvasId: number;
+  errorMessage: string | null;
+  warnings: string[];
+  skippedCards: { cardId: string; reason: string }[];
+  droppedCiteCount: number | null;
+  review: Review | null;
+  report?: AnalystReport | null;
+  questions?: Question[] | null;
+  assumptions?: Assumption[] | null;
+  /** 미반영 입력 목록. backend는 meta.signals를 내리지 않고 이 목록만 최상위로 내린다(#219). 질문 생성 전 null */
+  missingInputs?: string[] | null;
+  evaluation?: Session["eval"] | null;
+}
+
+/** POST /analyses: 검토 작업 시작(202 + { jobId, analysisId }). 기준 시점은 서버가 캔버스 분기로 계산한다(A12). */
+export function startAnalysis(
+  canvasId: string,
+  opt: { userInput?: string | null } = {},
+  signal?: AbortSignal,
+): Promise<{ jobId: number; analysisId: number }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", "/analyses", {
+    canvasId: Number(canvasId),
+    ...(opt.userInput?.trim() ? { userInput: opt.userInput.trim() } : {}),
+  }, signal);
+}
+
+/** GET /analyses?canvasId={id}: 캔버스 분석 목록(캔버스 권한자 모두 조회, A6). */
+export function listAnalyses(canvasId: string, signal?: AbortSignal): Promise<ServerAnalysisSummary[]> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("GET", `/analyses?canvasId=${encodeURIComponent(canvasId)}`, undefined, signal);
+}
+
+/** GET /analyses/{id}: 분석·질문 결과 단건 조회. */
+export function getAnalysis(analysisId: string | number, signal?: AbortSignal): Promise<ServerAnalysis> {
+  return call("GET", `/analyses/${encodeURIComponent(String(analysisId))}`, undefined, signal);
+}
+
+/** POST /analyses/{id}/questions: 질문 생성 작업 시작(202 + { jobId }). 근거 충분 주장이 없으면 409(A10). */
+export function startPrediction(analysisId: string | number, signal?: AbortSignal): Promise<{ jobId: number }> {
+  return call("POST", `/analyses/${encodeURIComponent(String(analysisId))}/questions`, undefined, signal);
+}
+
+/** 분석·질문 요청 실패를 화면 안내 문구로 바꾼다. */
+export function predictionErrorMessage(err: unknown): string {
+  if (err instanceof DOMException && err.name === "AbortError") {
+    return "요청 시간이 초과되었거나 취소되었습니다. 잠시 후 다시 시도해 주세요.";
+  }
+  if (err instanceof SyncError) {
+    if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+    if (err.code === "K002") return "편집 권한이 있어야 분석·질문을 생성할 수 있습니다.";
+    if (err.code === "K001") return "이 캔버스를 볼 권한이 없습니다.";
+    if (err.status === 403) return "작업 상태를 확인할 권한이 없습니다.";  // A004 등: 작업 폴링(#279)
+    if (err.status === 409) return err.message || "근거가 충분한 주장이 없어 질문을 만들 수 없습니다.";
+    return err.message || "요청을 처리하지 못했습니다.";
+  }
+  return err instanceof Error && err.message ? err.message : "질문을 만들지 못했습니다.";
 }

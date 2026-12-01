@@ -163,3 +163,60 @@ it("커서 · 접속자 메시지의 이름을 기억해 표시하고, 모르는
   expect([cv.nameOf(2), cv.nameOf(3), cv.nameOf(4)]).toEqual(["최예산", "오마케", "사용자 4"]);
   expect(Object.keys(cv.cursors)).toEqual(["3"]);
 });
+
+it("홈 썸네일 미리보기: 빈 페이지는 요청하지 않고, 카드가 있는 페이지만 조회하며 updatedAt이 같으면 재요청하지 않는다(#242)", async () => {
+  const s1 = { ...summary(10, "분석 페이지"), cardCount: 2, updatedAt: "2026-11-30T09:00:00" };
+  const s2 = { ...summary(11, "빈 페이지"), cardCount: 0, updatedAt: "2026-11-30T09:00:00" };
+  let snapCards = [
+    { id: "c1", kind: "table", x: 40, y: 60, tableId: "t1", rows: [0, 1], cols: [0], vcol: 0, edits: {} },
+    { id: "c2", kind: "memo", x: 600, y: 80, text: "검토 필요", createdBy: ref(1, "이재무") },
+  ];
+  let currentUpdated = s1.updatedAt;
+  const fetch = route({
+    "GET /api/v1/canvases?filter=all": () => ok([{ ...s1, updatedAt: currentUpdated }, s2]),
+    "GET /api/v1/canvases/10": () => ok({
+      meta: { ...s1, updatedAt: currentUpdated },
+      cards: snapCards,
+      links: [{ id: "l1", source: "c1", target: "c2", memo: null, memoVersion: 0 }],
+      lastSeq: 1,
+      warnings: [],
+    }),
+  });
+  const cv = useCanvas();
+
+  await cv.loadCanvases();
+  await cv.loadHomePreviews(cv.canvases);
+
+  expect(fetch).toHaveBeenCalledTimes(2); // 목록 1회 + 카드 있는 10번 1회 (빈 페이지 11번은 생략)
+  expect(cv.previewOf("10")?.cards.map((c) => [c.id, c.kind, c.x, c.y])).toEqual([
+    ["c1", "table", 40, 60],
+    ["c2", "memo", 600, 80],
+  ]);
+  expect(cv.previewOf("10")?.links).toHaveLength(1);
+  expect(cv.previewOf("11")?.cards).toEqual([]);
+
+  // updatedAt이 같으면 다시 요청하지 않는다
+  await cv.loadHomePreviews(cv.canvases);
+  expect(fetch).toHaveBeenCalledTimes(2);
+
+  // updatedAt이 바뀌면 최신 구성으로 다시 읽어 반영한다
+  currentUpdated = "2026-11-30T10:00:00";
+  snapCards = [{ id: "c3", kind: "dash", x: 120, y: 140, panel: "kpi" }] as typeof snapCards;
+  await cv.loadCanvases();
+  await cv.loadHomePreviews(cv.canvases);
+  expect(cv.previewOf("10")?.cards.map((c) => [c.id, c.kind])).toEqual([["c3", "dash"]]);
+});
+
+it("미리보기 조회 실패는 에러 문구를 띄우지 않고 폴백을 유지한다(#242)", async () => {
+  route({
+    "GET /api/v1/canvases?filter=all": () => ok([summary(20, "실패 페이지")]),
+    "GET /api/v1/canvases/20": () => fail(403, "K001", "권한 없음"),
+  });
+  const cv = useCanvas();
+  await cv.loadCanvases();
+  await cv.loadHomePreviews(cv.canvases);
+
+  expect(cv.previewOf("20")).toBeNull();
+  expect(cv.error).toBe("");
+  expect(cv.previewLoading["20"]).toBeUndefined();
+});

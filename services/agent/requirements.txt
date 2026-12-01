@@ -5,6 +5,7 @@ sentence-transformers==6.3.0
 transformers==5.23.0
 huggingface_hub==2.5.0   # 체크포인트를 revision 고정으로 받는다
 pydantic==2.14.4
+pandas==3.1.1           # Jupeter-v1.1 코드(HF jupeter_v1/dataset.py)가 import한다
 
 # 테스트
 pytest==9.2.0

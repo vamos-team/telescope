@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { api } from "../../api";
-import { assumptions, contextNote, questions, review } from "../ai";
-import { dashColumnIndices, dashEvidence, dashPeriod, panelOf, tableOf } from "../dashboard";
+import { askContext, assumptions, contextNote, questions, review, type Claim, type Review } from "../ai";
+import { dashColumnIndices, dashEvidence, dashPeriod, missingOf, panelOf, tableOf } from "../dashboard";
 import { quarterIndex } from "../period";
 import { checkUpload } from "../validate";
 import { DEFAULT_QUARTER } from "../../stores/canvas";
@@ -21,7 +21,8 @@ it("KPI 근거 ID가 정리 글의 금액을 가리키고 산점도는 비율과
     ["opm", "%", "2025"], ["debt_ratio", "%", "2025"], ["rev", "십억원", "2025"],
   ]);
   expect(scatter[2].value).toBeCloseTo(28_244.2);
-  expect(dashEvidence("capex_ratio")[0]).toMatchObject({ tag: "capex_ratio", unit: "배", value: 0.77 });
+  // CapEx = 현금흐름표 유형자산 취득 22,066 / 유형자산 감가상각비 27,833 (SKT 연결 2025, financials.json)
+  expect(dashEvidence("capex_ratio")[0]).toMatchObject({ tag: "capex_ratio", unit: "배", value: 0.79 });
   expect(dashEvidence("capex").some(({ tag }) => tag === "capex")).toBe(true);
   const result = await review(api.analysis, {
     canvas: "예산", quarter: "2026년 1분기", cards: [...cards, { id: "n", kind: "doc", docId: "news-v01-9", x: 0, y: 0 }],
@@ -54,7 +55,7 @@ it("기준 분기까지의 값만 정리 글과 근거에 사용하고 원래 �
   expect(cutoff).toBe(quarterIndex("26.1Q"));
   expect(cutoff).toBe(quarterIndex("2026Q1"));
   expect(cutoff).toBe(quarterIndex("2026-03-31"));
-  expect(dashEvidence("plq_op")[0].period).toBe("26.2Q");
+  expect(dashEvidence("plq_op")[0].period).toBe("26.3Q");  // 적재 판의 마지막 분기
   const ev = await api.evidence(sessionId, cutoff);
   expect(ev).toHaveLength(1);
   expect(ev[0]).toMatchObject({ period: "26.1Q", cite: expect.stringMatching(/@8$/) });
@@ -93,7 +94,8 @@ it("동종사 표는 다섯 지표를 근거로 내보내고 지수·누적액�
   expect(peer[0].value).toBeCloseTo(28_244.2);
   expect(peer[2].value).toBeCloseTo(peer[1].value / peer[0].value * 100, 2);
   expect(dashEvidence("peer_rev_idx").map((e) => e.tag)).toEqual(["rev_index", "rev_index", "rev_index"]);
-  expect(dashEvidence("cx_cum").map((e) => e.tag)).toEqual(["capex_cumulative", "capex_cumulative", "capex_cumulative"]);
+  // KT는 2021~22 CapEx 대응 개념이 없어(missing) 누적액을 만들 수 없음 → 근거에서 빠짐
+  expect(dashEvidence("cx_cum").map((e) => [e.company, e.tag])).toEqual([["SKT", "capex_cumulative"], ["LGU+", "capex_cumulative"]]);
   expect(dashEvidence("pl_rev")[0].tag).toBe("rev");
   expect(dashEvidence("peer_capex")[0].tag).toBe("capex");
 });
@@ -157,4 +159,25 @@ it("로컬에서 파일 헤더를 확인하고 비교 대상 언급으로 회사
   expect(checkUpload("삼성전자 설비.txt", "SKT와 비교").code).toBe("COMPANY_MISMATCH");
   expect(checkUpload("설비.txt", "SKT와 비교").code).toBe("COMPANY_MISMATCH");
   expect(checkUpload("설비.txt", "대상 회사: KT\nSKT와 비교").company).toBe("KT");
+});
+
+it("질문 컨텍스트는 근거 충분 주장이 쓴 근거만 남기고, 없으면 질문을 만들지 않는다", () => {
+  const ev = (cite: string, tag: string) => ({ tag, company: "KT", label: cite, value: 1, unit: "억원", period: "1Q26", cite, card_id: "c", source: "공시" as const });
+  const claim = (verdict: Claim["verdict"], cite: string): Claim => ({ id: cite, text: "", from: "", source: "공시", tags: [], verdict,
+    evidence: [{ cite, label: cite, source: "공시" }] });
+  const evs = [ev("a", "rev"), ev("b", "opm"), ev("c", "capex")];
+  const r = (...claims: Claim[]) => ({ claims } as Review);
+  expect(askContext(r(claim("충분", "a"), claim("보통", "b"), claim("부족", "c")), evs).map((e) => e.cite)).toEqual(["a"]);
+  const none = askContext(r(claim("보통", "b")), evs);
+  expect(none).toEqual([]);
+  expect(questions(api.analysis, none)).toEqual([]);
+});
+
+it("적재 자료에 없는 칸은 비워 두고 개수를 세며 근거에서 뺀다", () => {
+  // 이동전화수익은 XBRL 차원 값이라 5년 모두 없음(not_in_xbrl), 감가상각비는 2021~22 대응 개념 없음(no_concept)
+  const pl = panelOf("pl_table")!;
+  expect(missingOf(pl)).toBe(7);
+  expect(tableOf(pl).rows.find((r) => r.n === "이동전화수익")!.v).toEqual([null, null, null, null, null]);
+  expect(dashEvidence("pl_table").some((e) => e.label === "이동전화수익")).toBe(false);
+  expect(missingOf(panelOf("pl_rev")!)).toBe(0);
 });

@@ -66,10 +66,12 @@
 | `K002` | 403 | 이 캔버스를 수정할 권한이 없습니다. | 보기 권한으로 쓰기, 소유자 전용 기능을 다른 사람이 호출 | [제안] |
 | `K003` | 409 | 다른 사람이 먼저 글을 고쳤습니다. | 프롬프트 글의 기준 버전이 현재 버전과 다름 (5.3) | [제안] |
 | `K004` | 403 | 다른 사람이 단 메모는 고치거나 지울 수 없습니다. | 남이 단 메모 카드·카드 메모·선 메모를 고치거나 지움 (5.3, #170) | [현재] |
+| `P001` | 409 | 근거가 충분한 주장이 없습니다. | 질문 생성 시작. 판정이 충분이고 남은 근거가 1개 이상인 주장이 없음. 전체 결과로 되돌리지 않음 (7.6) | [현재] |
+| `P002` | 409 | 검토가 아직 끝나지 않았습니다. | 질문 생성 시작. 바탕 분석이 `SUCCEEDED`가 아니거나 결과가 없음 (7.6) | [현재] |
 | `D001` | 400 | 올릴 수 없는 파일입니다. | 문서 업로드 거절. `data.reason`이 `FORMAT_MISMATCH`(형식·빈 파일) 또는 `COMPANY_MISMATCH`(대상 회사 아님) (7.3) | [현재] |
 | `S001` | 503 | 조회 서비스를 일시적으로 쓸 수 없습니다. | mcp-server·ai 호출 실패, 타임아웃 | [제안] |
 
-- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `S` 외부 서비스.
+- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `P` 질문 생성(예측), `S` 외부 서비스.
 - 화면이 같은 코드 안에서 이유를 더 나눠야 하면 코드는 늘리지 않고 실패 응답의 `data`에 이유를 담는다(예: `K003`의 현재 글, `D001`의 `reason`).
 
 ## 3. 인증·사용자 [현재] (#34, 회원가입·관리자 시드 #133, 로그인 실패 잠금 #164, 가입 승인 #228)
@@ -455,10 +457,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | HTTP | 코드 | 상황 |
 |---|---|---|
 | 400 | `C001` | `id`가 숫자가 아님 |
+| 403 | `K001` | 업로드·분석·질문 생성 작업인데 그 캔버스를 볼 권한이 없음 |
+| 403 | `A004` | 재무 데이터 적재 작업인데 관리자가 아님, 또는 조회 규칙이 없는 작업 종류 |
 | 404 | `C002` | 없는 작업 |
 
 - ai 호출이 일시적으로 실패해도 에러를 내지 않고 마지막 저장 상태를 돌려준다(`job.md` 3.3).
-- 로그인이 필요하다(없거나 틀린 토큰은 `401`, 1.1). 로그인한 사용자는 누구의 작업이든 조회할 수 있다(MVP). 범위를 좁힐지는 #151.
+- 로그인이 필요하다(없거나 틀린 토큰은 `401`, 1.1). 작업의 대상 기준으로 볼 수 있는 사람만 본다(#151): 업로드·분석·질문 생성은 그 캔버스를 볼 수 있는 사람(공용 문서의 자료 준비는 로그인한 사람 모두), 재무 데이터 적재는 관리자. 권한을 먼저 확인하므로 권한 없는 조회는 ai를 부르지 않는다. 결정은 `job.md` 4.3.
 
 ### 7.3 사용자 문서 업로드 [결정] (#111)
 
@@ -500,6 +504,106 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 응답(실행 하나): `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active }`.
 진행은 `GET /api/v1/jobs/{jobId}`로도 본다. 예약 실행은 서버가 매일 정해진 시각(배포 설정 `DATASYNC_CRON`)에 시작한다.
 
+### 7.5 분석(검토) [현재] (#218)
+
+설계와 결정 이유는 `docs/backend/analysis.md`, ai 호출 계약은 `docs/backend/ai-contract.md` 2.14. 경로는 인그레스가 research로 보내는 `/api/v1/analyses`다(A5).
+
+**시작** `POST /api/v1/analyses`
+
+| 요청 | 필수 | 설명 |
+|---|---|---|
+| `canvasId` | ○ | 분석할 캔버스. 편집 권한(소유자·편집)이 있어야 한다(A4) |
+| `userInput` | | 이번 실행에만 쓰는 검토 기준. 2,000자 이하. 비었거나 공백뿐이면 없는 것으로 본다(C3, A15) |
+
+기준 시점은 받지 않는다. 서버가 캔버스 분기의 마지막 날로 계산한다(C2, A12). 허용 문서(그 캔버스 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것, 문서마다 최근 버전 하나)와 활성 재무 데이터 판도 서버가 정한다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, analysisId }` | 접수. ai가 거절하면 작업이 `FAILED`가 되고, ai 응답을 못 받으면 `QUEUED`로 남아 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `400` `C001` | `canvasId` 없음, `userInput` 2,000자 초과 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 캔버스 없음(삭제 포함) |
+| `500` `C999` | 캔버스 분기 형식이 `YYYY년 N분기`가 아님(데이터 오류) |
+
+진행은 `GET /api/v1/jobs/{jobId}`(7.2)로 본다. `SUCCEEDED`가 되면 결과가 저장되어 있다.
+
+**목록** `GET /api/v1/analyses?canvasId=`: 그 캔버스의 분석을 최근 것부터. 보기 권한 이상 모두(A6). 결과 본문은 싣지 않는다.
+
+| 필드 | 설명 |
+|---|---|
+| `id`, `jobId` | 분석 실행 번호, 작업 번호 |
+| `status` | 작업 상태 `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED`(저장된 값, ai를 부르지 않는다) |
+| `asOfDate` | 기준 시점 |
+| `userInput` | 검토 기준. 없으면 `null` |
+| `requestedBy` | 만든 사람(사용자 ID). 이름은 화면이 사용자 API로 붙인다 |
+| `canvasLastSeq` | 분석한 캔버스 상태의 마지막 편집 번호. 지금 캔버스와 다르면 화면이 "캔버스가 변경되었습니다"를 보인다 |
+| `createdAt` | 만든 시각 |
+
+**하나** `GET /api/v1/analyses/{id}`: 목록 필드에 아래를 더한다. 보기 권한 이상 모두.
+
+| 필드 | 설명 |
+|---|---|
+| `canvasId` | 분석한 캔버스 |
+| `errorMessage` | 실패 사유(`FAILED`가 아니면 `null`) |
+| `warnings` | 사용자에게 보일 경고(문자열 목록). 캔버스를 일부 복원하지 못한 이유(A7)와 ai 경고(`meta.warnings`)를 합치고 같은 문장은 한 번만 |
+| `skippedCards` | ai가 펼치지 못한 카드 `[{ cardId, reason }]`(`meta.skippedCards`) |
+| `droppedCiteCount` | research가 근거 확인으로 뺀 근거 수(범위 C10, 기준 시점 C9). 끝나기 전이면 `null` |
+| `review` | 검토 결과(계약 2.14 `review`, 근거 확인을 거친 것). 끝나기 전이면 `null` |
+| `questions` | 가장 최근에 **성공한** 질문 생성의 질문(`id`는 `q1`, `q2`…). 성공한 적이 없으면 `null`(화면은 "질문 대기"), 만들었는데 0개면 `[]`. 다시 만드는 중에도 이전 질문이 보인다. 진행 중 · 실패한 실행은 싣지 않는다(작업 폴링으로 본다) |
+| `assumptions` | 같은 실행의 가정(`id`는 `a1`…). 규칙은 `questions`와 같다 |
+| `missingInputs` | 같은 실행에서 질문을 만들 때 빠진 입력(`meta.signals.missingInputs`, 예: `price` · `prev_report`). 문자열 목록. 성공한 실행이 없거나 빠진 입력이 없으면 `null`(화면은 배열이 오면 "※ … 반영되지 않았습니다" 줄을 그린다) |
+
+```json
+{
+  "data": {
+    "id": 21, "canvasId": 3, "jobId": 11, "status": "SUCCEEDED", "errorMessage": null,
+    "asOfDate": "2026-03-31", "userInput": "설비투자 위주로", "requestedBy": 7, "canvasLastSeq": 120,
+    "createdAt": "2026-12-01T10:00:00",
+    "warnings": ["재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."],
+    "skippedCards": [{ "cardId": "d1", "reason": "DASH_NOT_SUPPORTED" }],
+    "droppedCiteCount": 2,
+    "review": { "overall": { "verdict": "보통", "text": "…" }, "claims": [], "findings": [], "insights": [], "memos": [], "note": "…" }
+  },
+  "error": null
+}
+```
+
+| 오류 | 상황 |
+|---|---|
+| `400` `C001` | 목록에 `canvasId` 없음 |
+| `403` `K001` | 캔버스 권한 없음 |
+| `404` `C002` | 없는 분석, 없는 캔버스 |
+
+- 결과의 `meta` 중 `droppedCites`(ai가 뺀 수)·`blankedTexts`·`dataVersionId`는 저장만 하고 응답에 싣지 않는다.
+- 가짜 모드(research `AI_SERVICE_MODE=stub`, job-shell `PIPELINE_MODE=fake`)는 요청의 첫 표 카드 셀과 첫 허용 문서를 근거로 든 계약 모양의 결과를 돌려준다. 글에 "가짜 결과"라고 적혀 있다.
+
+### 7.6 질문 생성 [현재] (#219)
+
+설계와 결정 이유는 `docs/backend/analysis.md` A9~A11 · A19~A24, ai 호출 계약은 `ai-contract.md` 2.14 `PREDICTION`.
+
+**시작** `POST /api/v1/analyses/{id}/questions` (본문 없음, 질문 버튼)
+
+- 바탕 분석의 캔버스에 편집 권한(소유자 · 편집)이 있어야 한다.
+- 바탕 분석이 끝나 있어야 한다. 검토 결과에서 판정(`verdict`)이 `충분`이고 근거 확인 뒤 남은 근거가 1개 이상인 주장만 골라 보낸다. 정리 글(`note`) · 전체 평가(`overall`) · 인사이트는 보내지 않는다(A10, A20).
+- 기준 시점 · 허용 문서 · 재무 데이터 판은 바탕 분석과 같다. 한 분석에서 여러 번 만들 수 있고 결과는 쌓인다. 다만 같은 분석에 끝나지 않은(`QUEUED` · `RUNNING`) 질문 생성이 있으면 새로 만들지 않고 그 `{ jobId, predictionId }`를 `202`로 돌려준다(화면의 "다시 시도", 동시 요청 포함, A26). 판정이 충분해도 `id`가 없는 주장은 넘기지 않는다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, predictionId }` | 접수. ai가 거절하면 작업이 `FAILED`, 응답을 못 받으면 `QUEUED`로 두고 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 분석, 없는 캔버스 |
+| `409` `P002` | 검토가 아직 끝나지 않음 |
+| `409` `P001` | 근거가 충분한 주장이 없음 |
+
+진행은 `GET /api/v1/jobs/{jobId}`(바탕 분석 캔버스의 보기 권한 이상, `PredictionJobAccessPolicy`, `job.md` 4.3)로 보고, `SUCCEEDED`가 되면 분석 하나 조회(7.5)를 다시 읽어 `questions` · `assumptions` · `missingInputs`를 본다. 목록 조회에는 싣지 않는다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
+
+- 저장할 때 질문의 근거 ID는 허용 문서와 넘긴 주장의 근거(기준 시점을 이미 확인한 것)만 인정해 나머지는 빼고, 근거가 남지 않은 질문은 저장하지 않는다. 가정은 바탕 분석의 범위와 발행일(기준 시점 이하)을 확인한다(A21).
+- 결과의 `meta`는 통째로 저장하고, 응답에는 `meta.signals.missingInputs`만 `missingInputs`로 꺼내 싣는다. 나머지 `signals`(모델 이름 · 버전 · 신호)는 평가용으로 저장만 한다.
+- 애널리스트 리포트 본문(`report`)은 ai 출력으로 확정되면(PR #273) 더한다. 지금은 싣지 않는다.
+- 평가(`/api/v1/analyses/{id}/evaluations`)는 계약이 정해지지 않아 별도 이슈로 둔다.
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -514,6 +618,8 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.2 작업 상태 | `job.controller.JobController`, `job.dto.JobResponse` |
 | 7.3 사용자 문서 업로드 | `document.controller.DocumentController`, `document.service.DocumentService` |
 | 7.4 재무 데이터 적재 | `datasync.controller.DataSyncController`, `datasync.service.DataSyncService`·`DataSyncScheduler` |
+| 7.5 분석(검토) | `analysis.controller.AnalysisController`, `analysis.service.AnalysisService`·`AnalysisResultHandler`·`EvidenceScope` |
+| 7.6 질문 생성 | `prediction.controller.PredictionController`, `prediction.service.PredictionService`·`PredictionResultHandler`·`PredictionQueryService` |
 
 ## 9. 프론트 명세에 반영할 것
 
@@ -532,6 +638,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 결과물 조회 범위 | 요청한 사람 기준 | 캔버스 권한자 모두 (4장) |
 | 회원가입 · 승인 (#228) | 가입하면 토큰을 받아 바로 로그인 | 가입 응답에 토큰 없음(승인 대기), 승인 전 로그인은 `403` `A007`, 관리자 회원 관리 API (3.3·3.6). 프론트 이슈 #229 · #230 |
 | 문서 업로드 (5.3) | `file` 여러 개, 다른 필드 없음, 오류는 400만 | 파일 하나, `canvasId`·`company`(사용자 선택)·`publishedDate` 추가, 거절은 `400 D001` + `data.reason`(`FORMAT_MISMATCH`/`COMPANY_MISMATCH`), 401·403·404·413 추가 (7.3). 허용 형식은 화면이 backend 목록에 맞춘다 |
+| 분석 (7장) | `/canvases/{id}/analyses`, 화면이 기준 시점을 보냄, 검토 → 질문이 한 작업, 본인 결과만 | `/api/v1/analyses`, 기준 시점은 서버 계산, 질문은 따로 시작, 캔버스 권한자 모두, 시작은 편집 이상 (7.5, `analysis.md` 3장). 프론트 이슈 #220 · #251 |
 
 ## 10. 정해야 할 것
 

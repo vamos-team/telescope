@@ -1,22 +1,28 @@
 <script setup lang="ts">
 // 분석 화면 (페이지의 두 번째 화면). 캔버스 하단 "분석하기"를 누르면 이 화면으로 바뀌고 분석을 시작
-// 분석 = 검토(검토 내역) → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
+// 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. 세션은 요청한 본인만 봄
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { api, docTitle } from "../api";
-import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, evaluate, reportMd, topicName, claimPrompt, analysisMd,
+import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
+import { ANALYSIS_SYNC_MODE } from "../sync/config";
+import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
 
 const props = defineProps<{ run: number; flag: { id: string; n: number } | null }>();  // run: 분석하기 누른 횟수, flag: 캔버스 지적 라벨에서 넘어옴
 const emit = defineEmits<{ cite: [c: string]; card: [id: string]; analyze: [] }>();
 const cv = useCanvas();
 const A = api.analysis;
+const PREDICTION_URL: string | undefined = import.meta.env.VITE_PREDICTION_URL;  // 로컬 예측 브리지
+const PREDICTION_TIMEOUT_MS = 90_000;
+const SERVER_JOB_TIMEOUT_MS = 180_000;  // 서버 분석·질문 폴링 대기 상한(초과 시 폴링만 중단하고 재시도 가능 상태로 복구)
 type Step = "review" | "questions" | "eval";
 const part = ref<Step>("review"), alOpen = ref(true), exportOpen = ref(false);
 const doing = ref<Step | null>(null), live = ref<{ review: Review | null; questions: Question[] | null }>({ review: null, questions: null });
 const analysisInterrupted = ref(false);
+const actionError = ref("");
 const curId = ref<string | null>(cv.analyses[0]?.id ?? null);
 const cur = computed<Session | null>(() => cv.analyses.find((s) => s.id === curId.value) ?? null);
 const rv = computed(() => doing.value ? live.value.review : cur.value?.review ?? null);
@@ -33,18 +39,22 @@ const stale = computed(() => !doing.value && !!cur.value && cur.value.sig !== cv
 
 // 프로세스 바: 검토 → 질문이 한 줄로 끝까지 채워짐. 평가는 다음 분기 자료가 들어와야 하는 별도 단계(점선 뒤)라 바가 중간에 멈추지 않음
 const st = (k: Step) => k === "eval" ? (ev.value && !doing.value ? "done" : "wait")
-  : doing.value === k ? "doing" : doing.value === "questions" && k === "review" ? "done" : doing.value ? "wait" : cur.value ? "done" : "wait";
+  : doing.value === k ? "doing" : doing.value === "questions" && k === "review" ? "done" : doing.value ? "wait"
+  : k === "questions" ? (cur.value?.questions ? "done" : "wait") : cur.value ? "done" : "wait";
 const fill = computed(() => st("questions") === "done" ? 100 : st("questions") === "doing" ? 50 : 0);  // 검토 → 질문 구간
 
 const tick = () => new Promise((ok) => setTimeout(ok, 600));  // ponytail: 목업 AI는 즉시 끝나 진행이 안 보여 단계마다 짧게 쉼. LLM 연결 뒤 삭제
 let mounted = true;
-onUnmounted(() => { mounted = false; });
+let activeController: AbortController | null = null;
+function abortActive() { activeController?.abort(); activeController = null; }
+onUnmounted(() => { mounted = false; abortActive(); });
 // mode new: 새 세션. update: 보고 있는 세션의 새 버전(이전 버전과 그 평가는 그대로 남음, 새 버전은 평가 대기)
 async function start(mode: "new" | "update" = "new") {
   if (!cv.cards.length || doing.value) return;
   const target = mode === "update" ? cur.value : null;
   const sid = cv.sessionId;
   analysisInterrupted.value = false;
+  actionError.value = "";
   live.value = { review: null, questions: null }; doing.value = "review"; part.value = "review";
   const flushed = await cv.flush();
   if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
@@ -57,6 +67,42 @@ async function start(mode: "new" | "update" = "new") {
     doing.value = null;
     return true;
   };
+  if (ANALYSIS_SYNC_MODE === "server") {
+    abortActive();
+    const controller = activeController = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
+    try {
+      const { jobId, analysisId } = await startAnalysis(cv.canvasId, {}, controller.signal);
+      const job = await waitJob(jobId, controller.signal);
+      if (job.status === "FAILED") throw new Error(job.errorMessage || "검토를 완료하지 못했습니다.");
+      const res = await getAnalysis(analysisId, controller.signal);
+      if (!res.review) throw new Error("서버에서 검토 결과를 받지 못했습니다.");
+      // 서버 결과는 요청 시점 스냅샷 기준이라 대기 중 캔버스가 바뀌어도 버리지 않는다(낡음 표시는 stale 배너)
+      if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
+      live.value.review = res.review;
+      const s: Session = {
+        id: "a" + String(res.id),
+        serverId: String(res.id),
+        base: target ? lineOf(target) : undefined,
+        at: res.createdAt || new Date().toISOString(),
+        sig,
+        cards: cv.cards.length,
+        quarter,
+        review: res.review,
+        questions: null,
+        assume: res.assumptions ?? [],
+        eval: res.evaluation ?? null,
+      };
+      cv.pushAnalysis(s);
+      curId.value = s.id; doing.value = null;
+    } catch (e) {
+      if (mounted) { doing.value = null; actionError.value = predictionErrorMessage(e); }
+    } finally {
+      clearTimeout(timer);
+      if (activeController === controller) activeController = null;
+    }
+    return;
+  }
   await tick();
   if (staleRun()) return;
   const evs = await api.evidence(sid, quarterIndex(quarter));
@@ -69,16 +115,95 @@ async function start(mode: "new" | "update" = "new") {
   const r = await makeReview(A, { canvas: cv.canvasName, quarter, cards: cv.cards, links: cv.links, memos: cv.memos, notes: cv.notes,
     sessionId: sid, title: cv.cardTitle, ev: evs, tags });
   if (staleRun()) return;
-  live.value.review = r; doing.value = "questions";
-  await tick();
-  if (staleRun()) return;
-  const q = makeQuestions(A, evs);
-  live.value.questions = q;
+  live.value.review = r;
+  // 질문은 만들지 않고 검토 화면에 머문다. 질문은 사용자가 질문하기를 누를 때 (ask)
   const s: Session = { id: "a" + Date.now().toString(36), base: target ? lineOf(target) : undefined, at: new Date().toISOString(), sig, cards: cv.cards.length, quarter,
-    review: r, questions: q, assume: makeAssumptions(A, evs), eval: null };
+    review: r, questions: null, assume: makeAssumptions(A, evs), eval: null };
   if (staleRun()) return;
   cv.pushAnalysis(s);
   curId.value = s.id; doing.value = null;
+}
+// 질문하기: 근거 충분 판정을 받은 주장의 근거만 컨텍스트로 질문을 만들어 보고 있는 세션에 붙인다
+const canAsk = computed(() => !!rv.value?.claims.some((c) => c.verdict === "충분" && c.evidence.length));
+async function ask() {
+  const s = cur.value;
+  if (!s || s.questions || stale.value || doing.value || !canAsk.value) return;
+  const sid = cv.sessionId;
+  actionError.value = "";
+  live.value = { review: s.review, questions: null }; doing.value = "questions"; part.value = "questions";
+  const staleAsk = () => {
+    const sameSession = mounted && sid === cv.sessionId;
+    if (sameSession && s.sig === cv.sig) return false;
+    analysisInterrupted.value = sameSession;
+    doing.value = null;
+    part.value = "review";
+    return true;
+  };
+  if (ANALYSIS_SYNC_MODE === "server" && s.serverId) {
+    abortActive();
+    const controller = activeController = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
+    try {
+      const { jobId } = await startPrediction(s.serverId, controller.signal);
+      const job = await waitJob(jobId, controller.signal);
+      if (job.status === "FAILED") throw new Error(job.errorMessage || "질문을 만들지 못했습니다.");
+      const updated = await getAnalysis(s.serverId, controller.signal);
+      const parsed = normalizePredictionResult(updated);
+      // 서버에 이미 저장된 질문이므로 캔버스 변경(sig)으로 버리지 않는다. 버리면 재시도가 같은 분석에 중복 요청이 된다
+      if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
+      cv.attachQuestions(s.id, parsed.questions, {
+        report: parsed.report,
+        assume: parsed.assumptions ?? s.assume,
+        missingInputs: updated.missingInputs ?? undefined,  // 서버는 최상위 missingInputs만 내린다(#219)
+      });
+      doing.value = null;
+    } catch (e) {
+      if (mounted) { doing.value = null; part.value = "review"; actionError.value = predictionErrorMessage(e); }
+    } finally {
+      clearTimeout(timer);
+      if (activeController === controller) activeController = null;
+    }
+    return;
+  }
+  await tick();
+  // 기다리는 동안 캔버스 · 세션이 바뀌면 이 검토와 맞지 않는 근거가 섞이므로 멈춤
+  if (staleAsk()) return;
+  const evs = await api.evidence(sid, quarterIndex(s.quarter));
+  // VITE_PREDICTION_URL이 있으면 예측 브리지(정식 PREDICTION 결과 스키마)로 리포트와 질문을 만든다
+  if (PREDICTION_URL) {
+    abortActive();
+    const controller = activeController = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), PREDICTION_TIMEOUT_MS);
+    try {
+      const res = await fetch(PREDICTION_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quarter: s.quarter, review: s.review, evidence: evs }),
+        signal: controller.signal,
+      });
+      const raw = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(raw?.error ?? raw?.message ?? (res.statusText || `HTTP ${res.status}`));
+      const parsed = normalizePredictionResult(raw);
+      if (staleAsk()) return;
+      cv.attachQuestions(s.id, parsed.questions, {
+        report: parsed.report,
+        assume: parsed.assumptions ?? s.assume,
+        missingInputs: parsed.missingInputs,
+      });
+      doing.value = null;
+    } catch (e) {
+      // 실패하면 세션에 붙이지 않고 검토 화면으로 돌아간다(다시 질문하기 가능)
+      if (mounted) { doing.value = null; part.value = "review"; actionError.value = `질문 브리지 실패: ${predictionErrorMessage(e)}`; }
+    } finally {
+      clearTimeout(timer);
+      if (activeController === controller) activeController = null;
+    }
+    return;
+  }
+  const q = makeQuestions(A, askContext(s.review, evs));
+  if (staleAsk()) return;
+  cv.attachQuestions(s.id, q);
+  doing.value = null;
 }
 // 캔버스의 분석하기: 세션이 없을 때만 새로 시작. 있으면 분석 화면만 열고, 캔버스가 바뀌었으면 위 막대에서 업데이트 · 새로 분석하기를 고름
 watch(() => props.run, (n, o) => { if (n && n !== o && !cv.analyses.length) start("new"); }, { immediate: true });
@@ -98,7 +223,7 @@ function delSession(key: string) {
   cv.hideAnalysis(key);
   if (was) { curId.value = cv.analyses[0]?.id ?? null; part.value = "review"; }
 }
-function applyNext() { if (cur.value) { cv.attachEval(cur.value.id, evaluate(A, cur.value.questions, cur.value.assume)); part.value = "eval"; } }
+function applyNext() { if (cur.value?.questions) { cv.attachEval(cur.value.id, evaluate(A, cur.value.questions, cur.value.assume)); part.value = "eval"; } }
 
 // ---------- 보기 도우미 ----------
 const when = (iso: string) => new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -116,10 +241,13 @@ const findingsByCard = computed(() => {
 });
 const needs = computed(() => [...new Set((rv.value?.claims ?? []).filter((c) => c.need && c.verdict !== "충분").map((c) => c.need!))]);
 const newsOf = (id: string) => api.docs.get(id);
-// 예상 질문: 쟁점(개념)별로 묶음
-const qGroups = computed(() => { const m = new Map<string, Question[]>(); for (const q of qs.value ?? []) { const k = topicName(A, q); m.set(k, [...(m.get(k) ?? []), q]); } return [...m]; });
-const qNo = (q: Question) => "Q" + ((qs.value ?? []).indexOf(q) + 1);
-const hiQs = computed(() => (qs.value ?? []).filter((q) => q.level === "높음"));
+const sortedQs = computed(() => sortQuestions(qs.value ?? []));
+const missingNote = computed(() => formatMissingInputs(cur.value?.missingInputs));
+const hasReportSummary = computed(() => {
+  const rep = cur.value?.report;
+  return !!rep && (!!rep.summary?.trim() || !!rep.title?.trim() || !!rep.sections?.length);
+});
+const fmtNum = (v: number) => (Number.isFinite(v) ? v.toLocaleString("ko-KR", { maximumFractionDigits: 1 }) : "—");
 // ---------- 내보내기 팝업: 캔버스 정리 글을 프롬프트로 복사 / Markdown 파일 ----------
 const fileName = (what: string) => `${cv.canvasName}_${what}_${day().replace(/-/g, "")}.md`.replace(/[\\/:*?"<>|]/g, "_");
 function download(name: string, text: string) {
@@ -143,13 +271,13 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         <button class="pclose" data-tip="세션 목록 접기" aria-label="세션 목록 접기" @click="alOpen = false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button></div>
       <p v-if="!cv.analyses.length" class="none">아직 분석하지 않았습니다.</p>
       <div v-for="(ln, i) in lines" :key="ln.key" class="arow">
-      <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
+      <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" :disabled="!!doing" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
         <b>{{ i === 0 ? "최신 분석" : `분석 ${lines.length - i}` }}<span v-if="ln.vers.length > 1" class="ver">v{{ ln.vers.length }}</span><span v-if="ln.vers[ln.vers.length - 1].sig !== cv.sig" class="old">이전 캔버스</span></b>
         <small>{{ when(ln.vers[ln.vers.length - 1].at) }}</small>
-        <span class="st" :data-v="ln.vers[ln.vers.length - 1].review.overall.verdict">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span class="st" :data-v="ln.vers[ln.vers.length - 1].eval ? 'done' : 'wait'">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
+        <span class="st" :data-v="ln.vers[ln.vers.length - 1].review.overall.verdict">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span v-if="!ln.vers[ln.vers.length - 1].questions" class="st" data-v="wait">질문 대기</span><span v-else class="st" :data-v="ln.vers[ln.vers.length - 1].eval ? 'done' : 'wait'">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
       </button>
       <div v-if="ln.vers.length > 1 && ln.key === curKey" class="vers" role="tablist" aria-label="버전">
-        <button v-for="(v, k) in ln.vers" :key="v.id" role="tab" :aria-selected="v.id === curId" :title="when(v.at)" @click="curId = v.id; part = 'review'">v{{ k + 1 }}</button></div>
+        <button v-for="(v, k) in ln.vers" :key="v.id" role="tab" :aria-selected="v.id === curId" :title="when(v.at)" :disabled="!!doing" @click="curId = v.id; part = 'review'">v{{ k + 1 }}</button></div>
       <button class="adel" data-tip="분석 지우기" aria-label="분석 지우기" :disabled="!!doing" @click="delSession(ln.key)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.7 9.5h6.6L14 6" /></svg></button>
       </div>
       <p class="own">분석 결과는 요청한 본인만 봅니다.</p>
@@ -163,10 +291,14 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         <button v-if="cur" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="start('update')">업데이트</button>
         <button :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="start('new')">새로 분석하기</button>
       </div>
+      <div v-if="actionError" class="stalebar" role="alert">
+        {{ actionError }}
+        <button @click="actionError = ''">닫기</button>
+      </div>
 
       <div v-if="!cur && !doing" class="aempty">
         <h2>캔버스를 분석합니다</h2>
-        <p>AI가 캔버스의 근거를 검토하고(주장 · 근거 충분/부족 · 인사이트), 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
+        <p>AI가 캔버스의 근거를 검토합니다(주장 · 근거 충분/부족 · 인사이트). 검토 뒤 질문하기를 누르면 근거가 충분한 주장으로 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
         <button class="big" :disabled="!cv.cards.length" @click="emit('analyze')">분석하기</button>
         <small v-if="!cv.cards.length">캔버스에 근거 카드를 먼저 올리세요.</small>
       </div>
@@ -182,18 +314,28 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <span class="dot">{{ st("review") === "done" ? "✓" : 1 }}</span><span class="nm">검토</span><small v-if="st('review') === 'doing'">진행 중</small></button>
             <button role="tab" :aria-selected="part === 'questions'" :data-st="st('questions')" :disabled="!qs" @click="part = 'questions'">
               <span class="dot">{{ st("questions") === "done" ? "✓" : 2 }}</span><span class="nm">질문</span><small v-if="st('questions') === 'doing'">진행 중</small></button>
-            <button class="evstep" role="tab" :aria-selected="part === 'eval'" :data-st="st('eval')" :disabled="!cur || !!doing" @click="part = 'eval'">
+            <button class="evstep" role="tab" :aria-selected="part === 'eval'" :data-st="st('eval')" :disabled="!cur?.questions || !!doing" @click="part = 'eval'">
               <span class="dot">{{ st("eval") === "done" ? "✓" : 3 }}</span><span class="nm">평가</span></button>
           </div>
-          <button class="exp" :disabled="!rv" @click="exportOpen = true">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M6 9l4 4 4-4M4 16h12" /></svg>내보내기</button>
+          <div class="atop-acts">
+            <button class="exp" :disabled="!rv" @click="exportOpen = true">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M6 9l4 4 4-4M4 16h12" /></svg>내보내기</button>
+            <button v-if="part === 'review' && cur && !doing" class="btn fill" :disabled="!cur.questions && (!canAsk || stale)" @click="cur.questions ? (part = 'questions') : ask()">질문하기</button>
+            <button v-else-if="part === 'questions' && cur?.questions && !doing" class="btn fill" @click="part = 'eval'">평가하기</button>
+          </div>
         </div>
 
         <div class="rep">
 
           <!-- 검토 -->
           <article v-if="part === 'review'" class="doc">
-            <div class="dtop"><div class="meta top"><h1>검토 내역</h1><span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span></div></div>
+            <div class="dtop">
+              <h1 class="qtitle">검토 내역</h1>
+              <div class="meta">
+                <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
+              </div>
+              <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요.</p>
+            </div>
             <p v-if="!rv" class="loading">캔버스의 카드 · 연결 · 메모를 읽는 중…</p>
             <template v-else>
               <h2 id="r1">1. 총평</h2>
@@ -237,35 +379,60 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
             </template>
           </article>
 
-          <!-- 예상 질문 보고서 (v01 모양) -->
+          <!-- 애널리스트 리포트 · 예상 질문 보고서 -->
           <article v-else-if="part === 'questions'" class="doc">
-            <div class="dtop"><div class="meta top"><h1>애널리스트 질문</h1>
-              <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
-              <span class="btns"><button v-if="cur" class="btn line" @click="download(fileName('애널리스트질문'), reportMd(A, cur, cv.canvasName))">Markdown</button>
-                <button v-if="cur" class="btn fill" @click="part = 'eval'">평가하기</button></span></div></div>
-            <p v-if="!qs" class="loading">애널리스트 관점으로 질문을 만드는 중…</p>
+            <div class="dtop">
+              <h1 class="qtitle" :title="cur?.report?.title?.trim() || '애널리스트 질문'">{{ cur?.report?.title?.trim() || "애널리스트 질문" }}</h1>
+              <div class="meta">
+                <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
+              </div>
+            </div>
+            <p v-if="!qs" class="loading">애널리스트 관점으로 리포트와 질문을 만드는 중…</p>
             <template v-else>
-              <h2 id="p1">1. 총평</h2>
-              <p v-if="!qs.length">질문을 만들 근거가 없어요. 공시 표나 IR 자료를 캔버스에 올리세요.</p>
-              <p v-else>예상 질문 {{ qs.length }}개를 뽑았고 {{ hiQs.length }}개는 중요도가 높아요. 중요도가 높은 질문은 {{ [...new Set(hiQs.map((q) => topicName(A, q)))].join(", ") || "없어요" }}에 대한 것이에요. 캔버스에 금액은 있지만 이유와 앞으로의 계획이 빠진 곳에서 나온 질문이에요.</p>
-              <div v-if="qs.length" class="tbl"><table><thead><tr><th>쟁점</th><th class="n">질문</th><th class="n">중요도 높음</th><th class="n">보통</th></tr></thead>
-                <tbody><tr v-for="[k, g] in qGroups" :key="k"><td>{{ k }}</td><td class="n">{{ g.length }}</td>
-                  <td class="n" :class="{ 'st-bad': g.some((q) => q.level === '높음') }">{{ g.filter((q) => q.level === "높음").length }}</td><td class="n">{{ g.filter((q) => q.level !== "높음").length }}</td></tr></tbody></table></div>
-              <template v-for="([k, g], i) in qGroups" :key="k">
-                <h2 :id="`p${i + 2}`">{{ i + 2 }}. {{ k }}</h2>
-                <div v-for="q in g" :key="q.topic" class="qa">
-                  <div class="no"><b>{{ qNo(q) }}</b><span class="tag" :class="{ bad: q.level === '높음' }">중요도 {{ q.level }}</span></div>
-                  <div class="qt">{{ q.q }}</div>
-                  <div class="blk"><div class="lab">왜 묻나요</div><p>{{ q.why }}</p></div>
-                  <div class="blk"><div class="lab">미리 준비할 근거</div>
-                    <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
-                </div>
+              <!-- 투자 요지 -->
+              <section v-if="hasReportSummary" class="blk">
+                <h2>투자 요지</h2>
+                <p>{{ cur?.report?.summary?.trim() || "근거가 확인된 투자 요지가 없어 핵심 쟁점과 예상 질문 중심으로 정리했어요." }}</p>
+              </section>
+
+              <!-- 기준 재무 요약 표 -->
+              <template v-if="cur?.assume?.length">
+                <h2>기준 재무 요약</h2>
+                <div class="tbl"><table><thead><tr><th>항목</th><th>기준 분기</th><th class="n">공시 값 (십억원)</th><th>근거</th></tr></thead>
+                  <tbody><tr v-for="a in cur.assume" :key="`${a.tag}-${a.cite}`"><td>{{ a.name }}</td><td>{{ a.period }}</td>
+                    <td class="n">{{ fmtNum(a.value) }}</td>
+                    <td><button class="cite" @click="emit('cite', a.cite)">{{ a.cite }}</button></td></tr></tbody></table></div>
               </template>
+
+              <!-- 쟁점별 본문과 cite 링크 -->
+              <template v-if="cur?.report?.sections?.length">
+                <h2>핵심 쟁점</h2>
+                <section v-for="(sec, sIdx) in cur.report.sections" :key="`${sec.heading}-${sIdx}`" class="blk">
+                  <h3>{{ sec.heading }}</h3>
+                  <p>{{ sec.body }}</p>
+                  <div v-if="sec.cite.length" class="blk"><div class="lab">근거</div>
+                    <p><button v-for="c in sec.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p></div>
+                </section>
+              </template>
+
+              <!-- 중요도와 애널리스트 관점 중심의 예상 질문 -->
+              <h2>예상 질문</h2>
+              <p v-if="!sortedQs.length" class="none">질문을 만들 근거가 없어요. 공시 표나 IR 자료를 캔버스에 올리세요.</p>
+              <div v-for="(q, idx) in sortedQs" :key="`${q.topic}-${idx}`" class="qa">
+                <div class="no"><b>Q{{ idx + 1 }}</b><span class="tag" :class="{ bad: q.level === '높음' }">중요도 {{ q.level }}</span><span class="tag">{{ topicName(A, q) }}</span></div>
+                <div class="qt">{{ q.q }}</div>
+                <div v-if="q.why" class="blk"><div class="lab">애널리스트 관점</div><p>{{ q.why }}</p></div>
+                <div class="blk"><div class="lab">미리 준비할 근거</div>
+                  <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
+              </div>
+
+              <!-- 미반영 입력 안내 각주 (내부 신호·기술 경고는 기본 화면에서 숨김) -->
+              <p v-if="missingNote" class="cap foot">※ {{ missingNote }} 자료는 이번 분석에 반영되지 않았습니다.</p>
             </template>
           </article>
 
           <!-- 예측 평가 -->
-          <article v-else-if="cur" class="doc">
+          <article v-else-if="cur?.questions" class="doc">
             <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ cur.quarter }} 이전 자료로 예측 / 비교 대상 {{ A.next_quarter.label }} 실적 · 리포트 ({{ A.next_quarter.date }} 이후)</span></div></div>
             <div v-if="!ev" class="ewait">
               <b>다음 분기 자료를 기다리는 중이에요</b>

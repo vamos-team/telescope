@@ -15,4 +15,13 @@ public interface CurrentUserProvider {
      * @throws com.telescope.common.exception.BusinessException 인증되지 않았으면 {@code A002}
      */
     Long currentUserId();
+
+    /**
+     * 지금 사용자가 관리자({@code ADMIN})인지. 역할을 알 수 없는 구현(테스트용 대역 등)은 관리자가 아닌 것으로 본다.
+     * 관리자 전용 경로는 {@code @PreAuthorize("hasRole('ADMIN')")}로 막고, 이 메서드는 서비스 안에서 대상에 따라
+     * 관리자만 허용해야 할 때 쓴다(예: 작업 상태 조회 #151).
+     */
+    default boolean isAdmin() {
+        return false;
+    }
 }

@@ -1,7 +1,7 @@
 // 규칙 기반 목업 AI. 실제 서비스에서는 context()의 층을 LLM에 보내 검토 · 질문을 만들고, 응답의 근거 ID를 서버가 검증한다.
 // 여기서는 같은 입력(캔버스 카드 · 연결 · 메모 + data/demo/analysis.json 양식)으로 항상 같은 결과를 만든다.
 // 분석하기 = ① 검토(메모 분류 · 주장 추출 · 근거 충분/부족 · 점검 지적 · AI 인사이트) → ② 예상 질문(애널리스트 리포트) → ③ 평가(다음 분기 자료가 들어온 뒤)
-import { api, docTitle, UNIT_TO_BIL, type Analysis, type Evidence, type Doc } from "../api";
+import { api, docTitle, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
 import { panelOf, tableOf, dashCite, dashColumnIndices, dashColumns, dashPeriod } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
 import { ANNUAL_INSIGHTS } from "./dart";
@@ -9,8 +9,9 @@ import { tableColumnWithinQuarter, tagsFor } from "./server";
 import { checkUpload, COMPANIES4 } from "./validate";
 import type { Card, Link, MemoCard, Note } from "../stores/canvas";
 
+export type { AnalystReport, AnalystReportSection };
 export interface Question { topic: string; q: string; why: string; level: string; cite: string[]; tags?: string[] }
-export interface Assumption { tag: string; name: string; value: number; cite: string; period: string }
+export interface Assumption { tag: string; name: string; value: number; cite: string; period: string; publishedDate?: string }
 export type MemoKind = "지시" | "근거" | "의견";
 export interface MemoLine { key: string; kind: MemoKind; text: string; where: string; author?: string; cardId?: string; linkId?: string }
 export type Verdict = "충분" | "보통" | "부족";
@@ -22,7 +23,8 @@ export interface Review { memos: MemoLine[]; claims: Claim[]; overall: { verdict
 export type Evaluation = ReturnType<typeof evaluate>;
 // 분석 세션: 분석하기를 누를 때마다 하나씩 쌓임. 평가는 다음 분기 자료가 들어온 뒤 붙음
 // base: 업데이트로 만든 버전이면 처음 세션의 ID (같은 세션의 버전끼리 묶음). 결과는 고치지 않고 버전으로 쌓는다
-export interface Session { id: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review; questions: Question[]; assume: Assumption[]; eval: Evaluation | null }
+export interface Session { id: string; serverId?: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review;
+  report?: AnalystReport; questions: Question[] | null; assume: Assumption[]; eval: Evaluation | null; missingInputs?: string[] }
 
 const DEMO_QUARTER = quarterIndex("1Q26");
 const CUR = /^당분기|^제 10 기 1분기/;  // 1Q26 공시 데이터의 상대 기간 표기
@@ -227,15 +229,127 @@ export function questions(a: Analysis, ev: Evidence[]): Question[] {
     .sort((x, y) => +(y.level === "높음") - +(x.level === "높음"));
 }
 
-export const topicName = (a: Analysis, q: Question) => a.tag_names[q.tags?.[0] ?? ""] ?? q.topic;
-// 애널리스트 리포트 형식 Markdown (예상 질문)
-export function reportMd(a: Analysis, s: Session, canvas: string) {
-  const hi = s.questions.filter((q) => q.level === "높음");
-  return [`# ${a.focus} 애널리스트 질문`, "", `페이지: ${canvas} · 기준 시점 ${s.quarter} · 작성 ${s.at.slice(0, 10)}`, "",
-    `**요지** 예상 질문 ${s.questions.length}개, 중요도 높음 ${hi.length}개. ${[...new Set(hi.slice(0, 3).map((q) => topicName(a, q)))].join(" · ")} 쟁점이 먼저 나올 가능성이 큼.`, "",
-    "## 핵심 쟁점", ...s.questions.map((q, i) => `${i + 1}. ${q.q} (${q.level})`), "",
-    ...s.questions.flatMap((q, i) => [`## ${i + 1}. ${topicName(a, q)}`, `> ${q.q}`, `- 중요도: ${q.level}`, `- 질문 배경: ${q.why}`, `- 확인할 수치: ${q.cite.map((c) => `[${c}]`).join(" ") || "캔버스에 없음"}`, ""])].join("\n");
+// 질문 컨텍스트: 근거 충분 판정을 받은 주장이 쓴 근거만 넘긴다 (근거 없는 주장으로 질문을 만들지 않음)
+export function askContext(r: Review, ev: Evidence[]): Evidence[] {
+  const ok = new Set(r.claims.filter((c) => c.verdict === "충분").flatMap((c) => c.evidence.map((e) => e.cite)));
+  return ev.filter((e) => ok.has(e.cite));
 }
+
+export const topicName = (a: Analysis, q: Question) => a.tag_names[q.tags?.[0] ?? ""] ?? q.topic;
+/** 정식 스키마("[doc:41]")와 로컬 목업("doc:41") 근거 ID에서 바깥 대괄호를 벗긴다. */
+export const stripCiteBrackets = (cite: string) => cite.trim().replace(/^\[+/, "").replace(/\]+$/, "");
+/** Markdown 내보내기용 근거 ID: 이미 대괄호가 있으면 중복 감싸지 않는다. */
+export const formatCiteBracket = (cite: string) => `[${stripCiteBrackets(cite)}]`;
+const MISSING_LABEL: Record<string, string> = {
+  price: "주가", market_price: "주가", prev_report: "직전 리포트", prior_report: "직전 리포트",
+  preliminary: "잠정실적", consensus: "컨센서스",
+};
+export const formatMissingInputs = (xs?: string[]) =>
+  [...new Set((xs ?? []).map((x) => x.trim()).filter(Boolean).map((x) => MISSING_LABEL[x] ?? x))].join(" · ");
+
+export interface NormalizedPrediction {
+  report?: AnalystReport;
+  questions: Question[];
+  assumptions?: Assumption[];
+  missingInputs?: string[];
+}
+
+/** 정식 PREDICTION 결과 스키마(docs/ai/api-spec.md 2.5)를 검증 · 정규화한다. */
+export function normalizePredictionResult(raw: unknown): NormalizedPrediction {
+  if (!raw || typeof raw !== "object") throw new Error("예측 응답 형식이 올바르지 않습니다.");
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.questions)) throw new Error("예측 응답에 예상 질문 목록이 없습니다.");
+
+  const toStringList = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()) : [];
+
+  const questions: Question[] = obj.questions.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const q = item as Record<string, unknown>;
+    const text = typeof q.q === "string" ? q.q.trim() : "";
+    if (!text) return [];
+    const tags = toStringList(q.tags);
+    return [{
+      topic: typeof q.topic === "string" && q.topic.trim() ? q.topic.trim() : "주요 쟁점",
+      q: text,
+      why: typeof q.why === "string" ? q.why.trim() : "",
+      level: q.level === "높음" ? "높음" : "보통",
+      cite: toStringList(q.cite),
+      ...(tags.length ? { tags } : {}),
+    }];
+  });
+
+  let report: AnalystReport | undefined;
+  if (obj.report && typeof obj.report === "object") {
+    const rep = obj.report as Record<string, unknown>;
+    const rawSections = Array.isArray(rep.sections) ? rep.sections : [];
+    const sections: AnalystReportSection[] = rawSections.flatMap((sec) => {
+      if (!sec || typeof sec !== "object") return [];
+      const s = sec as Record<string, unknown>;
+      const heading = typeof s.heading === "string" ? s.heading.trim() : "";
+      const body = typeof s.body === "string" ? s.body.trim() : "";
+      if (!heading && !body) return [];
+      return [{ heading: heading || "쟁점", body, cite: toStringList(s.cite) }];
+    });
+    report = {
+      title: typeof rep.title === "string" ? rep.title.trim() : "",
+      summary: typeof rep.summary === "string" ? rep.summary.trim() : "",
+      sections,
+    };
+  }
+
+  let assumptions: Assumption[] | undefined;
+  if (Array.isArray(obj.assumptions)) {
+    assumptions = obj.assumptions.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const a = item as Record<string, unknown>;
+      const val = typeof a.value === "number"
+        ? a.value
+        : typeof a.value === "string" && a.value.trim() !== ""
+          ? Number(a.value)
+          : NaN;
+      if (!Number.isFinite(val)) return [];
+      const cite = typeof a.cite === "string" ? a.cite.trim() : "";
+      const name = typeof a.name === "string" ? a.name.trim() : "";
+      const tag = typeof a.tag === "string" ? a.tag.trim() : "";
+      const period = typeof a.period === "string" ? a.period.trim() : "";
+      if (!name || !cite) return [];
+      return [{
+        tag: tag || name,
+        name,
+        value: val,
+        cite,
+        period,
+        ...(typeof a.publishedDate === "string" && a.publishedDate.trim() ? { publishedDate: a.publishedDate.trim() } : {}),
+      }];
+    });
+  }
+
+  const meta = obj.meta && typeof obj.meta === "object" ? obj.meta as Record<string, unknown> : null;
+  const signals = meta?.signals && typeof meta.signals === "object" ? meta.signals as Record<string, unknown> : null;
+  const missing = toStringList(signals?.missingInputs ?? meta?.missingInputs);
+
+  return {
+    report,
+    questions,
+    assumptions,
+    missingInputs: missing.length ? missing : undefined,
+  };
+}
+
+function assumeTableMd(assume: Assumption[]): string[] {
+  if (!assume.length) return [];
+  return [
+    "### 기준 재무 요약", "",
+    "| 항목 | 기준 분기 | 공시 값 (십억원) | 근거 |",
+    "|---|---:|---:|---|",
+    ...assume.map((x) => `| ${x.name} | ${x.period} | ${Number.isFinite(x.value) ? num(x.value) : "—"} | ${formatCiteBracket(x.cite)} |`),
+    "",
+  ];
+}
+
+/** 예상 질문 표시 순서: 중요도 높음을 앞으로(같은 중요도는 원래 순서). 화면과 Markdown의 Q 번호를 맞춘다. */
+export const sortQuestions = (qs: Question[]) => [...qs].sort((x, y) => +(y.level === "높음") - +(x.level === "높음"));
 
 // 다음 분기 가정: 주 대상 회사의 기준 분기 공시 원본값을 그대로 이어 간다고 두고 평가에서 실제 실적과 대조
 // 대상 계정은 analysis 양식들의 assume 태그 합집합. 사용자 수정값과 다른 기간 열(예: 전년 동기)은 쓰지 않음
@@ -313,9 +427,24 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
   if (r.findings.length) L.push("", "### 캔버스에 표시한 지적", ...r.findings.map((f) => `- ${f.cardId}: ${f.text}`));
   if (r.memos.length) L.push("", "### 메모 분류", ...r.memos.map((m) => `- [${m.kind}] ${m.text} (${m.where})`));
   if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), `- AI 해석: ${i.ai}`]));
-  L.push("", "## 2. 질문", "");
-  L.push(...(s.questions.length ? s.questions.flatMap((q, i) => [`### Q${i + 1}. ${topicName(a, q)} (중요도 ${q.level})`, "", `> ${q.q}`, "", `- 왜 묻나요: ${q.why}`,
-    `- 미리 준비할 근거: ${q.cite.map((c) => `[${c}]`).join(" ") || "캔버스에 없음"}`, ""]) : ["질문을 만들 근거가 없습니다.", ""]));
+  if (!s.questions) return L.join("\n");  // 아직 질문하기 전이면 검토까지만
+  L.push("", "## 2. 애널리스트 리포트 · 예상 질문", "");
+  if (s.report?.title?.trim()) L.push(`### ${s.report.title.trim()}`, "");
+  if (s.report && (s.report.summary?.trim() || s.report.title?.trim() || s.report.sections?.length)) {
+    L.push(`**투자 요지** ${s.report.summary?.trim() || "(근거가 확인된 투자 요지가 없어 핵심 쟁점과 예상 질문 중심으로 정리했습니다.)"}`, "");
+  }
+  L.push(...assumeTableMd(s.assume));
+  if (s.report?.sections?.length) {
+    for (const sec of s.report.sections) {
+      L.push(`### ${sec.heading}`, "", sec.body, "");
+      if (sec.cite.length) L.push(`- 근거: ${sec.cite.map(formatCiteBracket).join(" ")}`, "");
+    }
+  }
+  L.push("### 예상 질문", "");
+  L.push(...(s.questions.length ? sortQuestions(s.questions).flatMap((q, i) => [`#### Q${i + 1}. ${topicName(a, q)} (중요도 ${q.level})`, "", `> ${q.q}`, "", `- 애널리스트 관점: ${q.why}`,
+    `- 미리 준비할 근거: ${q.cite.map(formatCiteBracket).join(" ") || "캔버스에 없음"}`, ""]) : ["질문을 만들 근거가 없습니다.", ""]));
+  const missing = formatMissingInputs(s.missingInputs);
+  if (missing) L.push(`> 참고: ${missing} 자료는 이번 분석에 반영되지 않았습니다.`, "");
   if (s.eval) {
     const e = s.eval;
     L.push("## 3. 평가", "", `정밀도 ${e.precision}% · 재현율 ${e.recall}%`, "",

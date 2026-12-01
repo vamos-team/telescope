@@ -1,5 +1,6 @@
 package com.telescope.research.document.service;
 
+import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
@@ -11,6 +12,7 @@ import com.telescope.research.document.repository.DocumentRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.python.AiCallFailedException;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.PythonAiClient;
@@ -29,6 +31,9 @@ import org.springframework.util.StringUtils;
 import java.io.InputStream;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,7 +66,7 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository versionRepository;
     private final DocumentPreparationResultRepository resultRepository;
-    private final CanvasAccessClient canvasAccess;
+    private final CanvasClient canvasAccess;
     private final FileStorage fileStorage;
     private final PythonAiClient aiClient;
     private final JobService jobService;
@@ -131,6 +136,38 @@ public class DocumentService {
                 listOf(result.get("tags")),
                 "",
                 version.isUploaded());
+    }
+
+    /**
+     * 분석에 근거로 허용할 문서 버전을 고른다(ai-contract 2.14 {@code allowedDocuments}).
+     * 그 캔버스에 올린 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것이며, 문서마다 그중 가장 최근 버전 하나다.
+     * 없으면 빈 목록이다(C5). 다른 범위로 되돌리지 않는다. 권한 확인은 부르는 쪽이 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<AnalysisDocument> analysisDocuments(Long canvasId, LocalDate asOfDate) {
+        Map<Long, AnalysisDocument> latestByDocument = new LinkedHashMap<>();
+        for (DocumentVersion version : versionRepository.findPreparedForAnalysis(canvasId, asOfDate)) {
+            Document document = version.getDocument();
+            latestByDocument.putIfAbsent(document.getId(), new AnalysisDocument(
+                    document.getId(), version.getId(), document.getCompany(), version.getPublishedDate()));
+        }
+        return List.copyOf(latestByDocument.values());
+    }
+
+    /**
+     * 이미 고른 문서 버전들을 분석 근거 문서 모양으로 돌려준다. 질문 생성이 바탕 분석과 같은 허용 문서를 다시 싣는 데 쓴다.
+     * 없는 버전은 빠진다. 순서는 버전 번호 순이다.
+     */
+    @Transactional(readOnly = true)
+    public List<AnalysisDocument> analysisDocumentsOf(Collection<Long> documentVersionIds) {
+        if (documentVersionIds.isEmpty()) {
+            return List.of();
+        }
+        return versionRepository.findWithDocumentByIdIn(documentVersionIds).stream()
+                .sorted(Comparator.comparing(DocumentVersion::getId))
+                .map(v -> new AnalysisDocument(v.getDocument().getId(), v.getId(), v.getDocument().getCompany(),
+                        v.getPublishedDate()))
+                .toList();
     }
 
     /**

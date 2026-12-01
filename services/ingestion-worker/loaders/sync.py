@@ -1,0 +1,94 @@
+"""적재 배치가 부르는 적재 묶음: 재무제표 판(#248 statements) → 잠정실적(추정) → IR·정기공시 원문(ChromaDB). 명세: docs/ai/document-loading.md"""
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+from loaders import dart_documents, ir_documents, prelim, repair, xbrl
+from loaders.statements.store import load_zips
+
+log = logging.getLogger(__name__)
+
+
+def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXONOMY_DIR,
+         corp_codes: list[str] | None = None) -> dict:
+    stats = load_zips(out, zips, taxonomy_dir, corp_codes)
+    corps = sorted(set(corp_codes or ()) | {Path(z).parent.name for z in zips})
+    raw_dir = Path(zips[0]).parents[2]
+    data_dir = raw_dir.parent
+    chroma = ir_documents._env("CHROMA_URL")
+    chroma = str(data_dir / "chroma") if chroma == "local" else chroma
+    stats["prelim"] = _prelim(out, raw_dir, corps)
+    if not chroma:
+        log.error("CHROMA_URL이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)")
+        stats.update(failedSteps=["documents", "dart_documents", "repair"], rawOnly=0, parsePending=0)
+        return stats
+    _documents(stats, raw_dir, data_dir, chroma, corps)
+    try:
+        key = ir_documents._env("OPENAI_API_KEY")
+        stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(key) if key else None,
+                                     ir_documents._vision(), log=log.info)
+        log.info("대체 루프: %s", stats["repair"])
+        if stats["repair"].get("llm_parsed") or stats["repair"].get("raw_only") or stats["repair"].get("notes"):
+            stats["prelim"] = _prelim(out, raw_dir, corps)
+            _documents(stats, raw_dir, data_dir, chroma, corps, retry_encode=False)
+    except Exception as e:
+        log.exception("대체 루프 실패")
+        stats["repair"] = {"error": type(e).__name__}
+    try:
+        stats["prelim_documents"] = _prelim_documents(raw_dir, chroma, corps)
+    except Exception as e:
+        log.exception("읽지 못한 잠정실적 글 적재 실패")
+        stats["prelim_documents"] = {"error": type(e).__name__}
+    stats["failedSteps"] = [k for k in ("documents", "dart_documents", "repair", "prelim_documents")
+                            if isinstance(stats.get(k), dict) and "error" in stats[k]]
+    items = [json.loads(p.read_text(encoding="utf-8")) for p in (raw_dir / repair.STORE / "prelim").glob("*.json")]
+    docs = [stats.get(k) or {} for k in ("documents", "dart_documents")]
+    stats["rawOnly"] = sum(d.get("raw_only", 0) for d in docs) + sum(i["status"] == "raw_only" for i in items)
+    stats["parsePending"] = sum(d.get("parse_pending", 0) for d in docs) + sum(i["status"] == "llm_pending" for i in items)
+    return stats
+
+
+def _prelim(out, raw_dir: Path, corps: list[str]) -> dict:
+    import duckdb
+    con = duckdb.connect(str(out))
+    try:
+        con.execute("BEGIN")
+        result = prelim.load_into(con, raw_dir, corps)
+        con.execute("COMMIT")
+        log.info("잠정실적 적재: %s", result)
+        return result
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+
+
+def _documents(stats: dict, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], retry_encode: bool = True) -> None:
+    steps = (("documents", ir_documents.load, [c for c in corps if c in ir_documents.IR_CORPS]),
+             ("dart_documents", dart_documents.load, corps))
+    for name, step, codes in steps:
+        try:
+            stats[name] = step(raw_dir, data_dir / "documents", chroma, codes, log=log.info, retry_encode=retry_encode)
+            log.info("%s 적재: %s", name, stats[name])
+        except Exception as e:
+            log.exception("%s 적재 실패", name)
+            stats[name] = {"error": type(e).__name__}
+
+
+def _prelim_documents(raw_dir: Path, chroma: str, corps: list[str]) -> dict:
+    collection = ir_documents._collection(chroma)
+    model = ir_documents._env(ir_documents.MODEL_ENV)
+    done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "removed": 0}
+    for path in (raw_dir / repair.STORE / "prelim").glob("*.json"):
+        item = json.loads(path.read_text(encoding="utf-8"))
+        if item["status"] in ("llm_parsed", "parsed") and collection.get(where={"document_key": f"prelim:{item['id']}"}, limit=1)["ids"]:
+            collection.delete(where={"document_key": f"prelim:{item['id']}"})
+            done["removed"] += 1
+    for doc in repair.prelim_documents(raw_dir):
+        if doc["source"]["corp_code"] in corps:
+            doc["units"], doc["chunks"], doc["figures"] = ir_documents.chunks(doc["document_key"], doc)
+            ir_documents.store(collection, doc, model, done)
+    return done

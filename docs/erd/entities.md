@@ -16,7 +16,7 @@
 | document | `Document`, `DocumentVersion`, `DocumentPreparationResult` | 문서(공시, IR, 리포트, 뉴스, 예산서)와 그 버전, 업로드 문서의 파싱 결과 |
 | job | `Job` | 오래 걸리는 작업(자료 준비, 분석, 예측)의 상태. 폴링 대상 |
 | datasync | `DataSyncRun`, `DataVersion` | 재무 데이터(DuckDB) 적재 이력과 데이터 버전 |
-| analysis | `AnalysisRun`, `AnalysisRunDocument`, `AnalysisFinding` | 분석 실행, 사용 문서 스냅샷, 근거 점검 결과 |
+| analysis | `AnalysisRun`, `AnalysisRunDocument` | 분석 실행(입력 스냅샷 + 결과 JSON), 사용 문서 스냅샷 |
 | prediction | `PredictionRun`, `PredictedQuestion`, `PredictionEvaluation` | 애널리스트 질문 예측, 예측 결과, 사후 평가 |
 | chat | `ChatSession`, `ChatMessage` | 대화와 메시지 |
 | canvas | `Canvas`, `CanvasShare`, `CanvasCard`, `CanvasLink`, `CanvasMapping`, `CanvasEvent`, `CanvasRequest` | 협업 캔버스, 공유 권한, 카드·연결 상태, 편집 이벤트 기록 |
@@ -102,11 +102,17 @@ erDiagram
 
     ANALYSIS_RUN {
         bigint id PK
+        bigint canvasId
+        bigint canvasLastSeq
+        json canvasSnapshot
+        json canvasWarnings
         date asOfDate
         bigint dataVersionId FK
         bigint jobId FK
         bigint requestedBy FK
         string userInput
+        json result
+        int droppedCiteCount
     }
     ANALYSIS_RUN_DOCUMENT {
         bigint id PK
@@ -114,16 +120,7 @@ erDiagram
         bigint documentVersionId FK
         string role
     }
-    ANALYSIS_FINDING {
-        bigint id PK
-        bigint analysisRunId FK
-        string indicator
-        string disclosedValue
-        string evidenceRef
-        boolean isMatched
-    }
     ANALYSIS_RUN ||--o{ ANALYSIS_RUN_DOCUMENT : "snapshots"
-    ANALYSIS_RUN ||--o{ ANALYSIS_FINDING : "produces"
     DOCUMENT_VERSION ||--o{ ANALYSIS_RUN_DOCUMENT : "referenced by"
     JOB ||--o| ANALYSIS_RUN : "분석 작업"
     USER ||--o{ ANALYSIS_RUN : "requests"
@@ -312,16 +309,18 @@ erDiagram
 
 분석 입력은 세 가지다: 예산서 파일, 근거자료 파일, 검토 기준에 대한 사용자 컨텍스트(`userInput`).
 
-1. 사용자가 예산서(MVP에서는 선택, 있으면 1개)와 근거자료를 올리고 `userInput`을 적어 분석을 요청한다. 위 3.2의 업로드 흐름이 먼저 돈다.
-2. 서버가 `AnalysisRun`을 만든다. 이때 `requestedBy`, `asOfDate`, `userInput`, 그 시점에 활성인 `dataVersionId`를 고정한다.
-3. 허용 문서를 정해 `AnalysisRunDocument`로 스냅샷한다. 업로드한 파일과 DuckDB/ChromaDB의 공용 공시를 함께 쓰며, 예산서는 `BUDGET`, 나머지는 `EVIDENCE`로 표시한다.
-4. `Job`을 만들고 ai 서비스에 분석을 요청한다(202와 `jobId`). 허용 문서와 기준 시점은 서버가 강제로 주입한다.
-5. ai가 숫자를 코드로 계산하고 공시와 대조해 결과를 돌려주면, 서버가 지표별로 `AnalysisFinding`을 저장한다.
-6. 같은 조건으로 다시 분석하면 기존 결과를 고치지 않고 새 `AnalysisRun`을 만든다.
+1. 사용자가 캔버스에서 분석을 요청한다(`userInput`은 선택). 근거 문서는 위 3.2의 업로드 흐름으로 미리 올라와 있다.
+2. 서버가 캔버스 상태(카드·연결, `lastSeq`, 경고)를 canvas 서비스에서 읽고, 캔버스 분기로 `asOfDate`를 계산한다.
+3. 서버가 `AnalysisRun`을 만든다. 이때 `canvasId`, 캔버스 상태(`canvasSnapshot`·`canvasLastSeq`·`canvasWarnings`), `requestedBy`, `asOfDate`, `userInput`, 그 시점에 활성인 `dataVersionId`(없으면 비움)를 고정한다.
+4. 허용 문서를 정해 `AnalysisRunDocument`로 스냅샷한다. 그 캔버스에 올린 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것이며, 문서마다 최근 버전 하나다. 지금은 모두 `EVIDENCE`다(예산서 지정 방법 없음).
+5. `Job`을 만들고 ai 서비스에 분석을 요청한다(202와 `jobId`, `analysisId`). 허용 문서와 기준 시점은 서버가 강제로 주입한다.
+6. ai 결과가 오면 서버가 근거마다 범위(저장한 캔버스 상태·허용 문서)와 발행일(기준 시점 이하)을 확인해 맞지 않는 근거를 빼고, 결과 JSON을 `AnalysisRun.result`에, 뺀 개수를 `droppedCiteCount`에 한 번 저장한다.
+7. 같은 조건으로 다시 분석하면 기존 결과를 고치지 않고 새 `AnalysisRun`을 만든다.
 
 ### 3.5 예측 (애널리스트 질문 예측)
 
-1. 사용자가 완료된 `AnalysisRun`을 골라 예측을 요청한다.
+1. 사용자가 완료된 `AnalysisRun`에서 질문 버튼을 눌러 예측을 요청한다. 서버는 검토 결과에서 근거가 충분한 주장만 고르고, 없으면 거절한다(`409 P001`).
+   - 구현(#219): `asOfDate` · 허용 문서 · 재무 데이터 판은 바탕 분석과 같다. 결과는 `PredictionRun.result`(JSON)에 저장하고 4번의 `PredictedQuestion`은 쓰지 않는다.
 2. 서버가 `PredictionRun`을 만든다. `asOfDate`(필수)와 `requestedBy`를 고정하고 `Job`을 연결한다. 이때 예측의 `asOfDate`는 바탕이 되는 `AnalysisRun.asOfDate`보다 이르면 안 된다(`예측 ≥ 분석`). 어기면 서버가 거부한다. 분석에 쓰인 문서는 분석 기준 시점 이전 발행분뿐이라, 이 규칙이 있으면 예측 기준 시점 이후 정보가 분석 결과를 통해 섞이지 않는다.
 3. ai는 기준 시점 이전에 발행된 자료만 사용한다. 이후 발행 문서는 서버가 허용 문서에서 제외한다. 결과가 비어도 전체 문서로 되돌아가지 않는다.
 4. 결과로 `PredictedQuestion`(질문, 근거)이 여러 건 저장된다.
@@ -469,16 +468,22 @@ erDiagram
 
 ### 4.5 analysis
 
-**AnalysisRun** — 분석 실행 1회. 결과와 함께 고정되어 수정하지 않는다
+**AnalysisRun** — 분석 실행 1회. 시작할 때 입력을 고정하고, 작업이 끝나면 결과를 한 번만 채운다. 이후 수정하지 않는다
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `id` | bigint PK | |
-| `asOfDate` | date | 기준 시점 |
-| `dataVersionId` | bigint FK | 분석 시점에 사용한 재무 데이터(DuckDB) 버전 |
+| `canvasId` | bigint | 분석한 캔버스(canvas 서비스 소관이라 FK 없음). 캔버스별 목록 인덱스 |
+| `canvasLastSeq` | bigint | 분석한 캔버스 상태의 마지막 편집 번호 |
+| `canvasSnapshot` | json | 분석한 캔버스 상태(분기·카드·연결). 결과의 근거 확인에 쓴다(`analysis.md` A13) |
+| `canvasWarnings` | json | 캔버스 일부를 복원하지 못한 이유(문자열 목록). 없으면 `[]`(A7, A14) |
+| `asOfDate` | date | 기준 시점. 캔버스 분기의 마지막 날 |
+| `dataVersionId` | bigint FK | 분석 시점에 활성인 재무 데이터(DuckDB) 버전. 없었으면 비어 있다(`ai-contract.md` 2.14 C4) |
 | `jobId` | bigint FK | 분석 작업(`Job`). 1 : 1 |
-| `requestedBy` | bigint FK | 요청한 사용자(만든 사람). 조회 범위는 5장 |
-| `userInput` | string | 검토 기준에 대한 사용자 컨텍스트. 요청할 때마다 입력한다 |
+| `requestedBy` | bigint | 요청한 사용자(만든 사람, auth 서비스 소관이라 FK 없음). 조회 범위는 5장 |
+| `userInput` | string | 이번 실행의 검토 기준. 선택, 2,000자 이하 |
+| `result` | json | ai 결과(`schemaVersion`·`review`·`meta`) 중 근거 확인을 통과한 것. 끝나기 전에는 비어 있다(C7) |
+| `droppedCiteCount` | int | research가 근거 확인으로 뺀 근거 수. 끝나기 전에는 비어 있다 |
 
 **AnalysisRunDocument** — 분석에 사용한 문서의 스냅샷(`AnalysisRun` ↔ `DocumentVersion` 다대다 연결)
 
@@ -494,19 +499,8 @@ erDiagram
 - 분석을 시작할 때 허용 문서를 고정하므로, 이후 문서가 추가되어도 이 분석의 범위는 바뀌지 않는다.
 - `(analysisRunId, documentVersionId)`는 유니크다. 같은 분석에 같은 문서 버전이 두 번 들어가지 않는다.
 
-**AnalysisFinding** — 근거 점검 결과 한 줄(분석 1건에서 여러 건)
-
-| 필드 | 타입 | 설명 |
-|---|---|---|
-| `id` | bigint PK | |
-| `analysisRunId` | bigint FK | |
-| `indicator` | string | 점검한 지표명 |
-| `disclosedValue` | string | 공시에 나온 값 |
-| `evidenceRef` | string | 근거 문서와 위치를 가리키는 참조. FK가 아니다 |
-| `isMatched` | boolean | 일치 여부 |
-
-- 숫자는 코드로 계산해 공시와 대조한다. LLM 응답을 그대로 신뢰하지 않는다.
-- 수정하지 않고 새로 쌓는다. `PredictionRun`이 이 결과를 재료로 쓴다.
+- 예전 `AnalysisFinding`(지표별 근거 점검 결과 한 줄)은 쓰는 코드 없이 V20(#218)에서 지웠다. 결과 모양(`claims`·`insights` 등)이 표 한 줄과 맞지 않아 `AnalysisRun.result`에 JSON으로 둔다(`ai-contract.md` 2.14 C7).
+- 숫자는 ai가 코드로 계산해 공시와 대조한다. LLM 응답을 그대로 신뢰하지 않는다. research는 근거의 범위와 발행일만 다시 확인한다.
 
 ### 4.6 prediction
 
@@ -518,7 +512,13 @@ erDiagram
 | `analysisRunId` | bigint FK | 어느 분석을 바탕으로 했는지 |
 | `asOfDate` | date | 기준 시점. 필수. `AnalysisRun.asOfDate`보다 이르면 안 된다(예측 ≥ 분석) |
 | `jobId` | bigint FK | 예측 작업(`Job`). 1 : 1 |
-| `requestedBy` | bigint FK | 요청한 사용자(만든 사람). 조회 범위는 5장 |
+| `requestedBy` | bigint | 요청한 사용자(만든 사람, auth 서비스 소관이라 FK 없음). 조회 범위는 5장 |
+| `selectedClaimIds` | json | 질문 생성에 넘긴 주장 ID 목록(근거가 충분한 주장만, `analysis.md` A10) |
+| `result` | json | ai 결과(`schemaVersion` · `questions` · `assumptions` · `meta`) 중 근거 확인을 통과한 것. 질문 · 가정마다 `q1` · `a1` ID. 끝나기 전에는 비어 있다(A11) |
+| `droppedCiteCount` | int | research가 근거 확인으로 뺀 근거 · 질문 · 가정 수. 끝나기 전에는 비어 있다 |
+
+- 한 분석에서 여러 번 만들 수 있다. 조회는 최근 실행의 진행 상태와 최근에 성공한 실행의 결과를 보인다(A22). V21(#219).
+- 아래 `PredictedQuestion` · `PredictionEvaluation`은 V21부터 쓰지 않는다(결과는 `result` JSON). 평가를 설계할 때 정리한다.
 
 **PredictedQuestion** — 애널리스트가 던질 것으로 예측한 질문
 
@@ -689,8 +689,7 @@ erDiagram
 | `DataSyncRun`과 `DataVersion`의 관계 수 | 지금은 1 : N으로 그렸다. 적재 한 번이 여러 버전을 만들지 않는다면 1 : 1이 된다. ai 담당자와 확인이 필요하다 |
 | 분석이 읽을 데이터 버전 전달 | `dataVersionId`를 ai 서비스가 실제로 읽도록 하는 방법 |
 | 예산서 지정 방법·필수 여부 | MVP에서는 선택(최대 1개, `role` 값을 서버가 검증). 업로드 때 예산서로 지정하는 방법과 필수 전환은 예산서 형식이 정해진 뒤(`ai-contract.md` 2.14 C5) |
-| `AnalysisFinding` | 예산서가 주장한 값을 담을 필드가 없다. `evidenceRef` 형식을 ai 담당자와 정해야 한다 |
 | `PredictionRun` | 사용자 입력(`userInput`) 필요 여부 |
 | 재무 데이터의 기준 시점 | 방식 결정(`ai-contract.md` 2.14 C9): 판에는 기준 시점이 없으므로, 읽을 때 retrieval이 공시일 ≤ `asOfDate`인 수치만 쓰고, 저장할 때 research가 근거의 발행일을 다시 확인한다. ai 담당자 확인 대기 |
 | 채팅 응답 방식 | 일반 JSON vs SSE |
-| 결과물과 캔버스 연결 | `AnalysisRun`·`PredictionRun`(초안·질문)과 평가를 어느 캔버스에서 만들었는지 잇는 칼럼이 아직 없다. 5장의 조회 범위를 서버가 강제하려면 필요하다. 초안·질문 작업별 이슈에서 정한다 |
+| 결과물과 캔버스 연결 | `AnalysisRun.canvasId`는 V20(#218)에서 더했다. `PredictionRun`은 바탕 `AnalysisRun`으로 캔버스를 찾을지, 평가는 어떻게 잇는지는 #219에서 정한다 |

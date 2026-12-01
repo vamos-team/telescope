@@ -71,8 +71,8 @@ class PythonAiClientHttpTest {
                         {"analysisRunId":"run-1","asOfDate":"2026-06-30","userInput":"설비투자 위주로",
                          "dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},
                          "allowedDocuments":[
-                           {"documentVersionId":"v1","role":"EVIDENCE","company":"SKT","publishedDate":"2026-05-10"},
-                           {"documentVersionId":"v2","role":"BUDGET","company":null,"publishedDate":"2026-06-01"}],
+                           {"documentId":"d1","documentVersionId":"v1","role":"EVIDENCE","company":"SKT","publishedDate":"2026-05-10"},
+                           {"documentId":"d2","documentVersionId":"v2","role":"BUDGET","company":null,"publishedDate":"2026-06-01"}],
                          "canvas":{"canvasId":5,"lastSeq":12,"quarter":"2026년 2분기",
                                    "cards":[{"id":"c1","type":"memo"}],"links":[]}}""", JsonCompareMode.STRICT))
                 .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
@@ -181,8 +181,8 @@ class PythonAiClientHttpTest {
     private static AnalysisRequest analysis() {
         return new AnalysisRequest("run-1", LocalDate.of(2026, 6, 30), "설비투자 위주로",
                 new DataVersionRef(3L, "duckdb/finance-7.duckdb"),
-                List.of(new AllowedDocument("v1", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 5, 10)),
-                        new AllowedDocument("v2", AllowedDocument.Role.BUDGET, null, LocalDate.of(2026, 6, 1))),
+                List.of(new AllowedDocument("d1", "v1", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 5, 10)),
+                        new AllowedDocument("d2", "v2", AllowedDocument.Role.BUDGET, null, LocalDate.of(2026, 6, 1))),
                 new AnalysisRequest.CanvasSnapshot(5L, 12L, "2026년 2분기",
                         List.of(Map.of("id", "c1", "type", "memo")), List.of()));
     }

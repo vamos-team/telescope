@@ -4,9 +4,13 @@ import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.infra.python.AiCallFailedException;
+import com.telescope.research.infra.python.AiCallRejectedException;
 import com.telescope.research.infra.python.AiJobNotFoundException;
 import com.telescope.research.infra.python.AiJobStatus;
+import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalysisRequest;
+import com.telescope.research.infra.python.DataVersionRef;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.JobStartResponse;
 import com.telescope.research.infra.python.JobStatusResponse;
@@ -33,6 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -318,6 +323,138 @@ class JobServiceTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void 시작_요청을_보내면_접수_번호와_함께_RUNNING이_되고_저장한_요청은_지운다() {
+        Long id = queuedAnalysis(analysisRequest());
+
+        JobResponse response = jobService.send(id);
+
+        assertThat(response.status()).isEqualTo(JobStatus.RUNNING);
+        Job saved = jobRepository.findById(id).orElseThrow();
+        assertThat(saved.getExternalJobId()).isEqualTo("ext-start");
+        assertThat(saved.getStartRequest()).isNull();
+        assertThat(aiClient.startRequests).containsExactly(analysisRequest());
+    }
+
+    @Test
+    void ai가_응답하며_거절하면_사유와_함께_FAILED로_끝내고_다시_보내지_않는다() {
+        Long id = queuedAnalysis(analysisRequest());
+        aiClient.startError = new AiCallRejectedException("ai 서비스가 아직 지원하지 않는 작업입니다.");
+
+        JobResponse response = jobService.send(id);
+        jobService.getJob(id);
+
+        assertThat(response.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(response.errorMessage()).isEqualTo("ai 서비스가 아직 지원하지 않는 작업입니다.");
+        assertThat(jobRepository.findById(id).orElseThrow().getStartRequest()).isNull();
+        assertThat(aiClient.startRequests).hasSize(1);
+    }
+
+    @Test
+    void 응답을_받지_못하면_QUEUED로_두고_다음_조회_때_같은_요청을_다시_보낸다() {
+        Long id = queuedAnalysis(analysisRequest());
+        aiClient.startError = new AiCallFailedException("ai 서비스에 작업을 시작하지 못했습니다.");
+
+        JobResponse first = jobService.send(id);
+
+        assertThat(first.status()).isEqualTo(JobStatus.QUEUED);
+        assertThat(jobRepository.findById(id).orElseThrow().awaitsResend()).isTrue();
+
+        aiClient.startError = null;
+        aiClient.respond(AiJobStatus.RUNNING, null);
+        JobResponse polled = jobService.getJob(id);
+
+        assertThat(polled.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(jobRepository.findById(id).orElseThrow().getExternalJobId()).isEqualTo("ext-start");
+        // 다시 보낸 요청은 저장한 것 그대로다(다시 조립하지 않음)
+        assertThat(aiClient.startRequests).containsExactly(analysisRequest(), analysisRequest());
+    }
+
+    @Test
+    void 저장한_요청을_읽지_못하면_ai를_부르지_않고_FAILED로_끝낸다() {
+        // 배포로 요청 형식이 바뀌어(필드 타입 변경) 예전에 저장한 JSON을 읽지 못하는 경우.
+        // 모르는 필드는 Jackson 3 기본값이 무시라 읽기 실패가 아니다
+        Job job = jobService.create(JobType.ANALYSIS);
+        Job saved = jobRepository.findById(job.getId()).orElseThrow();
+        saved.queueStartRequest("{\"analysisRunId\":{\"was\":\"object\"},\"asOfDate\":\"not-a-date\"}");
+        jobRepository.save(saved);
+
+        JobResponse response = jobService.getJob(job.getId());
+
+        assertThat(response.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(response.errorMessage()).isEqualTo(JobService.START_REQUEST_UNREADABLE_MESSAGE);
+        assertThat(aiClient.startRequests).isEmpty();
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getStartRequest()).isNull();
+    }
+
+    @Test
+    void 이미_접수된_작업은_다시_보내지_않는다() {
+        Long id = queuedAnalysis(analysisRequest());
+        jobService.send(id);
+
+        jobService.send(id);
+
+        assertThat(aiClient.startRequests).hasSize(1);
+    }
+
+    @Test
+    void 같은_작업을_동시에_다시_보내도_한_번만_시작으로_기록된다() throws Exception {
+        Long id = queuedAnalysis(analysisRequest());
+        aiClient.startBarrier = new CyclicBarrier(2);
+        aiClient.respond(AiJobStatus.RUNNING, null);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<JobResponse> a = pool.submit(() -> jobService.getJob(id));
+            Future<JobResponse> b = pool.submit(() -> jobService.getJob(id));
+
+            assertThat(a.get(10, TimeUnit.SECONDS).status()).isEqualTo(JobStatus.RUNNING);
+            assertThat(b.get(10, TimeUnit.SECONDS).status()).isEqualTo(JobStatus.RUNNING);
+        } finally {
+            pool.shutdownNow();
+        }
+        // 두 요청 모두 ai에 갔지만 ai가 같은 번호를 돌려주고, 먼저 저장한 쪽만 시작으로 기록한다
+        assertThat(aiClient.startRequests).hasSize(2);
+        assertThat(jobRepository.findById(id).orElseThrow().getExternalJobId()).isEqualTo("ext-start");
+    }
+
+    @Test
+    void 분석_질문_생성이_아니거나_요청_형식이_다르면_요청을_둘_수_없다() {
+        Job doc = jobService.create(JobType.DOCUMENT_PREPARATION);
+        Job analysis = jobService.create(JobType.ANALYSIS);
+
+        assertThatThrownBy(() -> jobService.queueStartRequest(doc.getId(), analysisRequest()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> jobService.queueStartRequest(analysis.getId(),
+                new PredictionRequest("p1", "12", LocalDate.of(2026, 3, 31), null, List.of(), Map.of())))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 이미_시작한_작업에는_요청을_둘_수_없다() {
+        Long id = startedJob();
+
+        assertThatThrownBy(() -> jobService.queueStartRequest(id, analysisRequest()))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.JOB_INVALID_TRANSITION);
+    }
+
+    /** 분석 작업을 만들고 같은 트랜잭션처럼 시작 요청을 저장한다(아직 보내지 않음). */
+    private Long queuedAnalysis(AnalysisRequest request) {
+        Job job = jobService.create(JobType.ANALYSIS);
+        jobService.queueStartRequest(job.getId(), request);
+        return job.getId();
+    }
+
+    /** 계약 2.14 모양의 분석 요청. 카드·연결·허용 문서가 있어 다시 읽었을 때 같은지 볼 수 있다. */
+    private static AnalysisRequest analysisRequest() {
+        return new AnalysisRequest("12", LocalDate.of(2026, 3, 31), "설비투자 위주로",
+                new DataVersionRef(3L, "duckdb/finance-7.duckdb"),
+                List.of(new AllowedDocument("17", "41", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 2, 10))),
+                new AnalysisRequest.CanvasSnapshot(5L, 120L, "2026년 1분기",
+                        List.of(Map.of("id", "c1", "kind", "table", "tableId", "SKT_2026Q1_is", "rows", List.of(3, 5))),
+                        List.of(Map.of("id", "l1", "source", "m1", "target", "c1"))));
+    }
+
     private Long startedJob() {
         Job job = jobService.create(JobType.ANALYSIS);
         jobService.markStarted(job.getId(), "ext-1");
@@ -397,6 +534,12 @@ class JobServiceTest {
         List<JobStatusResponse> sequence;
         /** 값이 있으면 모든 호출이 여기서 만나 동시에 응답을 받는다. */
         CyclicBarrier barrier;
+        /** 시작 호출이 던질 예외. 없으면 접수 번호 {@code ext-start}를 돌려준다(같은 실행 번호면 같은 번호, 멱등). */
+        RuntimeException startError;
+        /** 시작 호출로 받은 요청. 다시 보낸 요청이 처음과 같은지 본다. */
+        final List<Object> startRequests = new CopyOnWriteArrayList<>();
+        /** 값이 있으면 시작 호출이 여기서 만나 동시에 응답을 받는다. */
+        CyclicBarrier startBarrier;
 
         void reset() {
             response = null;
@@ -404,6 +547,24 @@ class JobServiceTest {
             calls.set(0);
             sequence = null;
             barrier = null;
+            startError = null;
+            startRequests.clear();
+            startBarrier = null;
+        }
+
+        private JobStartResponse start(Object request) {
+            startRequests.add(request);
+            if (startBarrier != null) {
+                try {
+                    startBarrier.await(5, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            if (startError != null) {
+                throw startError;
+            }
+            return new JobStartResponse("ext-start");
         }
 
         void respond(AiJobStatus status, String errorMessage) {
@@ -433,12 +594,12 @@ class JobServiceTest {
 
         @Override
         public JobStartResponse startAnalysis(AnalysisRequest request) {
-            throw new UnsupportedOperationException();
+            return start(request);
         }
 
         @Override
         public JobStartResponse startPrediction(PredictionRequest request) {
-            throw new UnsupportedOperationException();
+            return start(request);
         }
 
         @Override

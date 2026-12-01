@@ -465,3 +465,54 @@ research가 분석(#218)을 시작할 때 ai 요청의 `canvas` 칸(`canvasId`, 
 - `CanvasSnapshotTest`: 분기·`lastSeq`·카드·연결과 사람 ID, user 서비스 호출 0회, 열기와 같은 카드 필드, 권한 없음 `K001`·삭제된 캔버스 `C002`, 읽는 도중 커밋된 편집이 안 보임(격리 수준을 빼면 이 테스트가 실패하는 것을 확인)
 - `InternalCanvasApiTest`: 내부 키 없음 `401 A002`, 없는 캔버스 `404 C002`
 - `CanvasControllerTest`: 분기 형식이 틀리면 `400 C001`
+
+## 13. 서비스 간 자동 통합 테스트 설계 (#217)
+
+**배경**: 9장(#85)은 분리 전 단일 jar로 한 손 검증이었다. #205·#211로 backend가 auth·canvas·research로 나뉜 뒤, 같은 흐름을 분리된 세 서비스로 다시 손으로 확인하고(아래 표), 이를 자동 통합 테스트로 만들기 전에 구조를 정한다.
+
+**손 검증 재확인** (2026-11-30, `docker compose --profile msa`, 로컬)
+
+| 항목 | 요청 | 결과 |
+|---|---|---|
+| 회원가입 (auth) | `POST /api/v1/auth/signup` | `201`, 토큰 발급 |
+| 중복 가입 | 같은 사번으로 재가입 | `409` |
+| 로그인 (auth) | `POST /api/v1/auth/login` | `200`, 토큰 재발급 |
+| 캔버스 생성 (canvas) | 소유자가 `POST /api/v1/canvases` | `201`. `owner.name`이 canvas→auth 내부 호출로 채워짐(#149 연동 확인) |
+| 공유 설정 (canvas) | 소유자가 `PUT /shares`로 편집자=EDIT, 보기전용=VIEW 지정 | `200` |
+| 보기 권한 — 편집 시도 | 보기전용 `POST /{id}/events` | `403 K002` "이 캔버스를 수정할 권한이 없습니다." |
+| 편집 권한 — 소유자 전용 작업 | 편집자 `PUT /shares`, `DELETE /{id}` | `403 K002` "소유자만 할 수 있습니다." |
+| 권한 없음 — 조회·목록 | 무관계자 `GET /{id}`, `GET /canvases` | `403 K001` "이 캔버스를 볼 권한이 없습니다.", 목록은 `[]` |
+| 토큰 없음·무효 토큰 | auth·canvas·research 공통 | `401 A002` "인증이 필요합니다." (세 서비스 동일 코드) |
+| 업로드 권한 확인 (research→canvas) | 소유자·편집자 `POST /documents/uploads` | `202`, `jobId` 발급(`requireEdit`) |
+| 업로드 권한 거절 | 보기전용(EDIT 아님) | `403 K002`, research가 canvas의 에러 코드를 그대로 전파 |
+| 업로드 권한 거절 | 무관계자 | `403 K001` |
+| 문서 조회 권한 (research→canvas) | 보기전용 `GET /documents/{id}` | `200`(`requireView`라 VIEW로 충분) |
+| 문서 조회 거절 | 무관계자 | `403 K001` |
+
+**이번 범위에서 제외**: 재전송 멱등키, 같은 메모 동시 수정 409, WebSocket 실시간 — HTTP 요청·응답 흐름 밖이라 1차 자동 테스트에 넣지 않는다. 포함 여부는 구현 후 다시 본다.
+
+**자동 테스트 구조 결정**
+
+| 결정 | 고른 것 | 버린 대안과 이유 |
+|---|---|---|
+| 환경 구성 | Testcontainers `ComposeContainer`로 루트 `docker-compose.yml`을 `--profile msa`로 재사용 | `GenericContainer`로 테스트 모듈이 세 서비스를 직접 조립하는 방법 — compose와 테스트 코드 두 곳에 서비스 간 연동 정보(주소·포트)가 흩어져 드리프트 위험 |
+| 코드 위치 | 새 Gradle 모듈 `services/msa-integration-test` 신설(`settings.gradle`에 추가) | Gradle 밖 bash/Python 스크립트 — 의존성은 가볍지만 기존 JUnit·IDE·Gradle 버전관리(BOM) 체계와 분리돼 서비스 테스트와 유지보수 방식이 달라짐 |
+| HTTP 호출·검증 | 기존에 쓰는 Spring `RestClient` + AssertJ, 새 의존성 추가 없음 | RestAssured 도입 — given/when/then 가독성은 좋지만 새 라이브러리 버전 고정 결정(루트 AGENTS.md 6장)이 먼저 필요해 보류 |
+| 실행 범위 | JUnit5 `@Tag("msa")`로 묶어 기본 `./gradlew test`에서 제외하고, 별도 태스크(가칭 `msaTest`)로 실행한다. 지금은 로컬에서만 돌린다(아래 "CI 연결") | — |
+
+**infra 확인** (2026-12-01, 인프라 담당 답변): 통합 테스트 모듈을 만드는 것에 찬성하고, 코드 위치와 구조(`ComposeContainer`, `@Tag("msa")`, 별도 태스크)도 문제없다는 의견이다. 분리 직후라 서비스 간 계약이 자주 바뀌고, 위 표의 서비스 간 항목(canvas→auth, research→canvas 권한·에러 코드 전파, 공통 JWT)은 모듈별 테스트로는 잡히지 않기 때문이다.
+
+**compose 환경변수 (해결, #255)**: `docker-compose.yml`의 auth·canvas·research `environment:`에 `JWT_SECRET`·`INTERNAL_API_KEY`가 없어 `.env` 없이 `--profile msa`로 띄우면 세 서비스가 "`app.jwt.secret(JWT_SECRET)은 32바이트 이상이어야 합니다`"로 기동에 실패했다. infra가 #255에서 로컬·테스트 전용 기본값(`${JWT_SECRET:-…}`, `${INTERNAL_API_KEY:-…}`)을 넣었다. 배포에는 영향이 없다: k8s는 `docker-compose.yml`이 아니라 `infra/k8s/*.yaml`로 배포하고(`cd.yml`에도 compose 사용이 없다), `INTERNAL_API_KEY`는 `ai-server-secrets`, `JWT_SECRET`은 `backend-secrets`에서 받는다.
+
+**CI 연결: 보류** (2026-12-01, infra와 합의)
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 지금은 로컬 실행 + 서비스 경계 PR 규칙, 몇 주 뒤 다시 본다** (선택) | 테스트는 `./gradlew :msa-integration-test:msaTest`로 로컬에서 돌린다. 로컬 전용이면 아무도 돌리지 않아 조용히 깨질 수 있으므로, 서비스 경계를 건드리는 PR(서비스 간 호출, 공통 인증 설정)은 작성자가 로컬로 돌리고 PR Remarks에 결과를 적는다 |
+| (b) `ci.yml`에 backend PR마다 도는 job 추가 | 처음 안이다. 이미지 3개 빌드와 Postgres·Kafka 기동 때문에 PR마다 오래 걸리고, 불안정하면 필수 체크(`build` 집계)가 머지를 막는다 |
+
+- 선택: 수동 실행(`workflow_dispatch`) 워크플로를 하나 둘 수 있다. 필수 체크가 아니라 PR을 막지 않는다. 워크플로는 infra 영역이라 필요해지면 infra에 요청한다.
+- 다시 볼 시점: 몇 주 돌려 보고 안정적이면 PR 체크로 올릴지 infra와 다시 정한다.
+- "서비스 경계 PR은 로컬 결과를 적는다" 규칙을 `.github/CONTRIBUTING.md`나 PR 템플릿에 넣을지는 따로 정한다(저장소 설정 파일이라 지시가 필요하다).
+
+**다시 볼 것**: 재전송 멱등키·동시 수정 409·WebSocket 실시간 흐름을 이 모듈에 포함할지는 1차 구현 뒤 재검토.

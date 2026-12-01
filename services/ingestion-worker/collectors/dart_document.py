@@ -10,7 +10,7 @@
 
 이미 받은 파일은 다시 받지 않는다.
 
-실행 (pipelines 폴더에서): python -m collectors.dart_document <고유번호> ... [--from YYYYMMDD] [--to YYYYMMDD]
+실행 (services/ingestion-worker 폴더에서): python -m collectors.dart_document <고유번호> ... [--from YYYYMMDD] [--to YYYYMMDD]
 API 키: 환경변수 또는 저장소 루트 .env의 OPENDART_API_KEY
 """
 
@@ -53,23 +53,26 @@ def download(rcept_no: str, key: str) -> bytes:
     raise DartError(status, message or raw[:200].decode("utf-8", "replace"))
 
 
+def fetch(corp_code: str, f: dict, raw_dir: Path, key: str) -> bool:
+    """공시 하나(filings의 한 줄)의 원문 zip과 공시 목록 정보(.json)를 저장한다. 이미 받았으면 받지 않고 False."""
+    base = raw_dir / SOURCE / corp_code / f"{f['rcept_no']}_{f['report_code']}"
+    dest = base.with_suffix(".zip")
+    if dest.exists():
+        return False
+    raw = download(f["rcept_no"], key)
+    meta = {"corp_code": corp_code, **f, "rcept_date": rcept_date(f["rcept_no"]), "source": SOURCE}
+    _write(base.with_suffix(".json"), json.dumps(meta, ensure_ascii=False, indent=2).encode())
+    _write(dest, raw)                                   # zip을 마지막에 쓴다: zip이 있으면 .json도 있다
+    return True
+
+
 def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> dict:
     """회사 하나의 기간 안 정기공시 원문 zip을 모두 받는다(정정공시 포함).
     반환: {"saved", "exists"} 공시 수."""
     key = _api_key()
-    out_dir = raw_dir / SOURCE / corp_code
     stats = {"saved": 0, "exists": 0}
     for f in sorted(filings(corp_code, start, end, key), key=lambda f: f["rcept_no"]):
-        base = out_dir / f"{f['rcept_no']}_{f['report_code']}"
-        dest = base.with_suffix(".zip")
-        if dest.exists():
-            stats["exists"] += 1
-            continue
-        raw = download(f["rcept_no"], key)
-        meta = {"corp_code": corp_code, **f, "rcept_date": rcept_date(f["rcept_no"]), "source": SOURCE}
-        _write(base.with_suffix(".json"), json.dumps(meta, ensure_ascii=False, indent=2).encode())
-        _write(dest, raw)                               # zip을 마지막에 쓴다: zip이 있으면 .json도 있다
-        stats["saved"] += 1
+        stats["saved" if fetch(corp_code, f, raw_dir, key) else "exists"] += 1
     return stats
 
 

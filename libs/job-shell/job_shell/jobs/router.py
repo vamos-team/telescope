@@ -33,8 +33,10 @@ class DataVersionRef(CamelModel):
 
 
 class AllowedDocument(CamelModel):
-    """research가 기준 시점으로 거른 허용 문서 한 건. 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다."""
+    """research가 기준 시점으로 거른 허용 문서 한 건. 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다.
+    document_id는 캔버스 문서 카드(`docId`)와 이 허용 문서를 잇는 데 쓴다(ai 설계 G2)."""
 
+    document_id: NonEmptyStr
     document_version_id: NonEmptyStr
     role: Literal["BUDGET", "EVIDENCE"]
     company: str | None = None
@@ -120,7 +122,6 @@ class JobStatusResponse(CamelModel):
     error_message: str | None
 
 
-# 기준 시점·허용 문서는 payload에서 빼고 JobContext로만 넘긴다(파이프라인이 바꾸지 못하게)
 # 기준 시점은 JobContext로만 넘긴다. 허용 문서는 ID를 JobContext로 고정하고, 역할·발행일 같은 정보는 payload에도 남긴다
 CONTEXT_FIELDS = {"as_of_date"}
 
@@ -140,7 +141,11 @@ def _payload(body: BaseModel) -> dict[str, Any]:
 
 @router.post("/document-preparation", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
 def start_document_preparation(body: DocumentPreparationJobRequest, service: ServiceDep) -> JobStartResponse:
-    job_id = service.create_job(JobType.DOCUMENT_PREPARATION, _payload(body))
+    """자료 준비를 시작한다. 같은 documentVersionId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, #64).
+    다시 올린 파일은 새 문서 버전이라 키가 달라 새로 준비한다."""
+    job_id = service.create_job(
+        JobType.DOCUMENT_PREPARATION, _payload(body), idempotency_key=body.document_version_id
+    )
     return JobStartResponse(job_id=job_id)
 
 

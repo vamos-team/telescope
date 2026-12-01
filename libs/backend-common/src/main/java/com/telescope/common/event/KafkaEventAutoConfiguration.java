@@ -1,0 +1,80 @@
+package com.telescope.common.event;
+
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.kafka.autoconfigure.DefaultKafkaConsumerFactoryCustomizer;
+import org.springframework.boot.kafka.autoconfigure.DefaultKafkaProducerFactoryCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.kafka.config.ContainerCustomizer;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
+import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.listener.RecordInterceptor;
+
+import java.time.Clock;
+import java.util.Map;
+
+/**
+ * Kafka 공통 기본값(#213). Kafka를 쓰는 서비스(spring-kafka가 있고 주소가 설정됨)에서만 켜진다.
+ *
+ * <ul>
+ *   <li>프로듀서: 멱등({@code enable.idempotence=true}, {@code acks=all}). 재시도해도 같은 메시지가 두 번 쌓이지 않는다.</li>
+ *   <li>컨슈머: 자동 커밋을 끄고 메시지 하나를 처리한 뒤 오프셋을 커밋한다({@code AckMode.RECORD}). 처리 중 죽으면 다시 받는다.
+ *       새 그룹은 처음부터 읽는다({@code earliest}) — 그룹이 생기기 전에 쌓인 메시지를 놓치지 않게.</li>
+ *   <li>키·값은 문자열이다. 값은 {@link EventJson}이 봉투 JSON으로 바꾼다.</li>
+ *   <li>추적 ID: 보낼 때 헤더에 싣고({@link EventPublisher}), 받을 때 로그 문맥에 넣는다({@link TraceIdRecordInterceptor}).</li>
+ * </ul>
+ * 이 값은 서비스 설정({@code spring.kafka.*})보다 우선한다. 서비스마다 다르게 두지 않으려는 것이다.
+ * 지표(컨슈머 지연 포함)는 Actuator가 있으면 Boot가 클라이언트 지표를 붙인다.
+ */
+@AutoConfiguration
+@ConditionalOnClass(KafkaTemplate.class)
+@ConditionalOnKafka
+public class KafkaEventAutoConfiguration {
+
+    /** 프로듀서를 멱등·문자열 직렬화로 맞춘다. */
+    @Bean
+    DefaultKafkaProducerFactoryCustomizer telescopeProducerDefaults() {
+        return factory -> factory.updateConfigs(Map.of(
+                ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true,
+                ProducerConfig.ACKS_CONFIG, "all",
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class));
+    }
+
+    /** 컨슈머를 수동 커밋·처음부터 읽기·문자열 역직렬화로 맞춘다. */
+    @Bean
+    DefaultKafkaConsumerFactoryCustomizer telescopeConsumerDefaults() {
+        return factory -> factory.updateConfigs(Map.of(
+                ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false,
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class));
+    }
+
+    /** 리스너 컨테이너가 메시지 하나를 처리한 뒤 커밋하게 한다. */
+    @Bean
+    ContainerCustomizer<Object, Object, ConcurrentMessageListenerContainer<Object, Object>> telescopeContainerDefaults() {
+        return container -> container.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
+    }
+
+    /** 받은 메시지의 추적 ID를 로그 문맥에 넣는다. 서비스가 다른 인터셉터를 두면 그것을 쓴다. */
+    @Bean
+    @ConditionalOnMissingBean(RecordInterceptor.class)
+    RecordInterceptor<Object, Object> traceIdRecordInterceptor() {
+        return new TraceIdRecordInterceptor();
+    }
+
+    /** 공통 봉투로 이벤트를 보내는 발행기. */
+    @Bean
+    @ConditionalOnMissingBean
+    EventPublisher eventPublisher(KafkaTemplate<String, String> kafkaTemplate, ObjectProvider<Clock> clock) {
+        return new EventPublisher(kafkaTemplate, clock.getIfAvailable(Clock::systemUTC));
+    }
+}

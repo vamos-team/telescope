@@ -1,0 +1,280 @@
+# 경영실적·IR 적재 명세 (#275)
+
+통신 4사(SKT `00159023`, KT `00190321`, LG유플러스 `00231363`, SK브로드밴드 `00243988`)의 분기 경영실적이
+나오는 순서대로 적재한다. 숫자는 DuckDB, IR과 정기공시 원문 글은 원본 + 캔버스용 JSON + ChromaDB 조각으로 둔다.
+
+## 1. 전체 흐름
+
+backend 스케줄러(cron)가 데이터 적재 작업을 시작하면 job-shell `jobs/datasync.py`가 아래를 차례로 부른다.
+job-shell이 이 묶음 함수를 부르도록 바꾸는 연결은 backend가 #281에서 한다(`ai-contract.md` 2.15: 배치 연결은 backend, 적재기는 ai).
+
+| 순서 | 함수 | 하는 일 |
+|---|---|---|
+| 1 | `collectors.sync.collect(corp, start, end, raw_dir)` (회사마다) | 정기공시 XBRL → 정기공시 원문(정정 포함) → 잠정실적 공정공시 → 공정공시가 나왔는데 IR PDF가 없는 분기의 IR |
+| 2 | `collectors.dart_xbrl.collect_taxonomy(raw_dir)` | XBRL이 참조하는 택소노미 |
+| 3 | `loaders.sync.load(out, zips, taxonomy_dir, corp_codes=None)` | 재무제표 판(`loaders/statements` `load_zips`, `docs/ai/statement-loading.md`) → 잠정실적 추정 수치 → IR 문서·정기공시 원문 글 ChromaDB |
+
+시점별로 쓰는 숫자:
+
+| 시점 | DuckDB 숫자 | 문서 |
+|---|---|---|
+| 잠정실적 공정공시 ~ 정기보고서 접수 전 | 잠정실적(`status = 'estimate'`) | IR(같은 날 공개되면) |
+| 정기보고서 접수 후 | 정기보고서 XBRL | IR |
+
+잠정실적은 정기보고서가 나와도 지우지 않는다. "그 날부터 안 씀"을 `superseded_on`에 남겨, 그 사이 기준 시점으로
+다시 분석해도 같은 숫자가 나오게 한다(`docs/backend/ai-contract.md` C9). IR은 숫자로 바꾸지 않고 문서로만 쓴다.
+
+`loaders.sync.load`의 반환값에는 `failedSteps`(고정 키, 실패한 단계 이름 목록, 없으면 `[]`)가 있다. 단계 이름은
+`documents`(IR), `dart_documents`(정기공시 원문), `repair`(4.2 대체 루프), `prelim_documents`(읽지 못한 잠정실적 글).
+재무제표 판과 잠정실적은 이 단계들이 실패해도 그대로 성공한다. 같은 반환값에 `rawOnly`(원본 글만 넣은 문서·잠정실적·그림 영역 수)와
+`parsePending`(다시 시도 대기 수)도 정수로 넣는다. job-shell이 이 키를 결과로 넘기고 화면에 경고로 보여 주는 것은
+backend(#281)가 한다.
+
+## 2. 수집
+
+| 원본 | 수집기 | 저장 위치 |
+|---|---|---|
+| 정기공시 XBRL | `collectors/dart_xbrl.py` | `data/raw/dart_xbrl/<corp>/<접수번호>_<보고서코드>.zip` |
+| 정기공시 원문(정정 포함) | `collectors/dart_document.py` | `data/raw/dart_document/<corp>/<접수번호>_<보고서코드>.zip`, `.json` |
+| 잠정실적 공정공시 | `collectors/dart_prelim.py` | `data/raw/dart_prelim/<corp>/<접수번호>.zip`, `.json`(공시 목록 한 줄) |
+| IR 개최 공시 | `collectors/ir_notice.py` | `data/raw/dart_ir_notice/<corp>/` (IR 발행일의 근거) |
+| IR PDF | `collectors/ir_pdf.py` | `data/raw/ir/<corp>/<YYYY>Q<n>.pdf`, `.json`(발행일·출처) |
+
+- 잠정실적: OpenDART `list.json`의 `pblntf_detail_ty=I002`(거래소 공정공시) 중 이름에 `영업(잠정)실적`이 있는 공시.
+  연결·별도가 따로 나온다. SK브로드밴드는 비상장사라 없다.
+- IR: 공정공시 접수월로 분기를 정하고(1~3월 접수는 전년 4분기), 그 분기 PDF가 없을 때만 회사 사이트를 조회한다.
+  SK브로드밴드는 자체 IR이 없어 SKT IR 안의 SKB 부분에 표시를 붙인다(5장 `about_skb`).
+- `corp_codes`: 실행 요청의 회사 목록. zip 폴더 이름에 없는 회사(원문 XML만 있는 회사)도 빠지지 않게 받는다.
+
+수집 실패 처리(대체 루프):
+
+| 실패 | 처리 |
+|---|---|
+| API 키 없음 | 배치 실패(설정 오류) |
+| 정기공시 XBRL | 배치 실패(판의 핵심) |
+| 원문·잠정실적이 DART에 없음(013·014) | `dart_document/<corp>/<접수번호>_<보고서코드>.nodoc`, `dart_prelim/<corp>/<접수번호>.nodoc` 표시를 남겨 다시 묻지 않는다 |
+| 원문·잠정실적의 일시 오류(네트워크, 5xx, 요청 한도 020 등), 공시 목록 받기 실패 | 그 공시를 `raw/_pending/<corp>.json`에 남기고 건너뛴다. 다음 배치는 기간 밖이어도 대기 목록부터 다시 받는다 |
+| IR 사이트 오류 | 건너뛴다. 공정공시는 있는데 PDF가 없는 분기는 다음 배치가 다시 찾는다 |
+
+대기 건수는 `collected[corp].pending`(`document`, `prelim`, `ir`)에 실린다. 결과 계약(`ai-contract.md` 2.13)은 그대로다.
+
+## 3. 잠정실적 (DuckDB `main`)
+
+`loaders/prelim.py`가 XBRL 판과 같은 파일에 넣는다.
+
+`prelim_filing`
+
+| 칼럼 | 내용 |
+|---|---|
+| `rcept_no` | 접수번호 |
+| `corp_code`, `basis` | 회사, `consolidated`/`separate`(이름에 "연결"이 있으면 연결) |
+| `period`, `period_end` | `YYYYQn`, 분기 말일. 실적기간 표 → 열 이름(`'26.3분기`) → 접수월 순으로 읽는다 |
+| `published_date` | 접수일 |
+| `unit` | 공시의 단위(지금은 모두 억원). 값은 원으로 바꿔 넣는다 |
+| `status` | `estimate`(숫자를 씀) / `unresolved`(읽지 못함, 숫자 없음) |
+| `parse_status`, `parse_note` | 4.2의 태그와 설명(읽은 방법·실패 이유·LLM 주석) |
+| `superseded_by`, `superseded_on` | 이 수치를 더 쓰지 않게 된 공시와 그 날. 같은 회사·분기·기준의 다음 공정공시(정정)가 있으면 그것, 없으면 같은 기간 말 정기보고서의 최초 공시(`stmt.filing`에서 `amends`가 빈 것)와 그 접수일. `stmt.fact_as_of`가 정기보고서 수치를 보여 주기 시작하는 날과 같다 |
+| `source_zip`, `source_sha256` | 원본 |
+
+`prelim_value`: `rcept_no`, `metric`(`revenue`, `op_income`, `pretax_income`, `net_income`, `net_income_controlling`),
+`span`(`quarter` 당해 / `cumulative` 누계), `value`, `prev_value`(전기), `yoy_base`(전년동기), `qoq_pct`, `yoy_pct`,
+`qoq_note`, `yoy_note`(흑자전환 등).
+
+코드로 읽지 못한 공시는 `unresolved` 행(숫자 없음)으로 남기고 4.2의 대체 루프에 넘긴다. 공시 하나 때문에 판 전체가 실패하지 않는다.
+`prelim_as_of`는 `status = 'estimate'`만 돌려준다.
+
+조회: `SELECT * FROM prelim_as_of(DATE '2026-11-05')` — 기준 시점에 공개됐고 아직 대체되지 않은 잠정실적.
+예측모델 `prelim` 입력(`services/agent/prediction/README.md` 2.2)은 여기서 `basis = 'consolidated'`, `span = 'quarter'`를 쓴다.
+
+## 4. IR 인코더 (`parsers/encoder.py`)
+
+`encode(path)` 하나로 PDF를 읽는다. Docling `2.145.0`(OCR 끔, 표 구조 켬)의 `parsers.parse`를 감싼다.
+버전은 `ENCODER_VERSION`. 사업보고서 원문 PDF(`loaders/statements/pdf.py`)는 아직 자체 인코더 자리만 있고, 이 함수를 붙이는 것은 다음 작업이다.
+
+- 블록 ID: `p{쪽}-{쪽 안 순번}`. 같은 파일·같은 인코더 버전이면 같다.
+- `bbox`: 쪽 왼쪽 위 기준 pt `(x0, y0, x1, y1)`. `pages[]`에 쪽 크기.
+- `text`: Docling 글 그대로. `display_text`: 띄어쓰기를 되살린 글. IR PDF 글자 층에는 공백이 거의 없어서, pdfium 글자 상자
+  (loose) 사이 간격이 글자 높이의 0.06배를 넘으면 띄운다. 숫자·기호 옆은 띄우지 않는다. 되살린 글의 공백을 뺀 글자가
+  `text`와 맞지 않으면 `text`를 그대로 쓴다.
+- 인코딩은 VLM 없이 한다(같은 파일이면 블록 ID가 늘 같다). VLM이 필요한 영역은 `vision_tasks(enc)`가 작업 목록으로 뽑는다.
+
+| 작업 | 대상 블록 | VLM 처리(`vision/openai_handler.py`) |
+|---|---|---|
+| `page` | 글자 층이 없는 쪽(`image_page`) | 쪽 전체 → 문단·표 |
+| `to_table` | 차트(`chart`). 안 글자를 읽은 차트도 숫자 순서가 섞여 있어 표로 다시 만든다 | 영역 → 표 |
+| `describe` | 읽지 못한 사진·도식(`picture` + `needs_vision`) | 영역 → 검색용 설명 |
+
+높이 24pt 미만 영역(쪽 머리글의 문구 로고 등)은 VLM에 보내지 않는다. LG유플러스 IR의 머리글 로고가 선 차트로 분류돼
+VLM이 빈 표를 돌려준 112건이 근거다(실제 차트·그림의 최소 높이 26pt, 로고 14~19pt).
+
+### 4.1 VLM 대체 루프
+
+- 작업은 캔버스 JSON의 `vision[]`에 `status`(`pending`/`done`/`failed`), `attempts`, `error`, `result`로 남는다.
+- 적재할 때마다(배치 주기마다) `apply_vision`이 `pending`만 VLM에 보낸다. 영역은 원본 PDF를 2배로 그려 잘라 보낸다.
+- 인증·연결·한도·서버 오류(`API_DOWN`)가 나면 그 실행의 VLM 호출을 멈추고 작업을 `pending`으로 둔다. 시도 횟수는 늘리지
+  않는다. 다음 배치가 다시 시도한다.
+- 그 밖의 오류(형식 오류 등)는 시도 횟수를 늘리고 3번이면 `failed`로 둔다.
+- `pending`인 동안 조각은 Docling 결과(차트 안 글자 등)로 적재하고, `done`이 되면 그 블록을 VLM 결과로 바꿔
+  조각을 다시 만들고 그 문서만 ChromaDB에 다시 넣는다. VLM 문단·표 첫 행·설명 앞에 `[VLM 판독, 확인 필요]`를 붙이고(설명은 `[그림 설명]`도), 조각 메타데이터 `vlm`을 켠다.
+- 시도한 작업이 있으면 VLM 결과가 없어도 캔버스 JSON을 다시 저장해 시도 횟수를 남긴다. 통계(`done_now`, `attempted`, `done`, `pending`, `failed`, `api_down`)는 작업 로그에 남긴다.
+
+### 4.2 파싱 대체 루프 (`loaders/repair.py`)
+
+코드로 읽지 못한 자료를 실패로 끝내지 않는다. 태그를 붙여 원본 글로 먼저 적재하고, 배치 마지막 단계에서 다시 시도한다.
+
+태그 `parse_status`(ChromaDB 조각 메타데이터, 캔버스 JSON, `prelim_filing`):
+
+| 태그 | 뜻 |
+|---|---|
+| `parsed` | 코드 변환기로 읽음 |
+| `vlm_parsed` | VLM으로 읽음(4.1) |
+| `vlm_pending` | VLM 대기. Docling이 읽은 글(차트 안 글자 등)로 대신 적재 |
+| `llm_pending` | 코드로 못 읽어 다시 시도 대기. 원본 글로 대신 적재 |
+| `llm_parsed` | LLM이 고른 변환기 설정으로 코드가 읽고 검산을 통과함 |
+| `raw_only` | 3번 실패. 원본 글 그대로 적재하고 더 시도하지 않음. `parse_note`에 `[LLM 주석]` |
+
+변환기 후보(`CONVERTERS`). LLM은 후보와 설정만 고르고 숫자를 직접 읽지 않는다. 실행과 검산은 코드가 한다.
+
+| 후보 | 대상 | 코드 | LLM이 고르는 설정 |
+|---|---|---|---|
+| `prelim_form` | 잠정실적 | `loaders.prelim.read` | 배치(`turn`·`amount`·`plain`), 단위, 지표별 행 이름 |
+| `encode` | IR PDF·정기공시 XML | `parsers.encoder.encode`(Docling, DART XML 파서) | 없음(다시 시도) |
+| `plain_text` | 같음 | `parsers.encoder.fallback`(PDF 쪽 글, XML 태그 제거 글) | 없음 |
+| `vlm_to_table`, `vlm_describe` | 차트·그림 영역 | `vision/openai_handler.py` | 없음 |
+| `doc_as_xbrl` | 원문 재무제표 | `loaders.statements.from_doc.convert` | #248 `stmt.report.status`가 따로 관리 |
+
+흐름:
+
+1. 잠정실적: `read`가 실패하면 `unresolved`·`llm_pending`으로 두고 수리 목록(`raw/_repair/prelim/<접수번호>.json`)에 올린다.
+   배치 마지막에 LLM이 표 글을 보고 `prelim_form` 설정을 고른다. 코드가 설정부터 검사한다: 표에 적힌 단위와 같아야 하고
+   (표에 단위가 없으면 고른 단위 글자가 표에 있어야 한다), 행 이름은 표에 있는 이름이고 서로 겹치지 않아야 하며, 코드가 아는
+   다른 지표 이름(예: 영업이익을 매출로)으로 고르면 안 되고, 매출 행은 매출·영업수익이어야 한다. 그 설정으로 읽고 증감률을 다시
+   계산해 공시의 증감률과 맞으면(1%p 또는 2% 이내) `llm_parsed`로 숫자를 적재하고 `parse_note`에 고른 변환기·설정을 남긴다. 맞지 않거나 실적 표가 아니면 시도 횟수를 늘리고, 3번이면 `raw_only`.
+   읽지 못한 잠정실적은 원본 글과 LLM 주석을 ChromaDB에 `doc_type = "PRELIM"`으로 넣는다(`prelim:<접수번호>`). 나중에 코드나
+   LLM 설정으로 읽히면 수리 목록을 `parsed`/`llm_parsed`로 바꾸고 그 글은 ChromaDB에서 지운다. 저장한 설정으로 다시 읽다가
+   실패하면 `llm_pending`으로 되돌린다. 읽지 못한 공시도 접수월로 분기를 정해 두어, 같은 분기의 이전 추정을 대체한다.
+2. IR·정기공시 문서: `encode`가 실패하면 `plain_text`로 글만 적재하고 `llm_pending`. 다음 배치마다 `encode`를 다시 시도하고
+   3번 실패하면 `raw_only`(시도 횟수는 캔버스 JSON `encode_attempts`). 글 추출까지 실패하면 조각 없이 상태만 남긴다. `raw_only` 문서는 LLM이 글 앞부분을 보고 무엇이 담겼고 왜 못 읽었는지 `[LLM 주석]`을 남긴다.
+3. VLM 3번 실패 영역(4.1 `failed`): `vlm_describe`로 그림 설명을 한 번 받아 `[LLM 주석]`으로 남기고 그 조각은 `raw_only`.
+4. LLM·VLM 연결이 안 되면(`API_DOWN`) 대기로 두고 시도 횟수를 늘리지 않는다. 주석을 만드는 중에 끊겨도 주석을 저장하지 않는다.
+   다음 배치가 다시 시도한다.
+5. 수리 결과가 생기면 같은 배치 안에서 잠정실적 테이블과 해당 문서 조각을 다시 적재한다. 이 두 번째 적재는 인코딩을 다시
+   시도하지 않는다(한 배치에 시도 한 번).
+
+LLM 주석은 기획서 값 유형의 "AI 해석"이다. 숫자로 쓰지 않는다.
+
+- 숫자: DuckDB에 들어가는 숫자는 모두 코드 변환기가 원문에서 읽고 검산한 것이다(`AGENTS.md` 4장). LLM은 변환기와 설정만 고른다.
+  예외는 VLM이 차트·이미지 쪽을 표로 옮긴 값(`vlm_parsed`)이다. 이 값은 ChromaDB 조각의 글로만 들어가고 `[VLM 판독, 확인 필요]`가
+  붙으며 DuckDB에는 들어가지 않는다.
+- 다시 돌릴 때: 수리 목록·VLM 작업·주석은 원본에 붙어 저장되므로, 같은 원본이면 `llm_parsed`·`raw_only`·`done`은 다시 부르지 않는다.
+  다시 부르는 것은 `llm_pending`·`vlm_pending`(3번까지)뿐이다.
+- 범위: 이 루프와 VLM은 공용 문서 배치(`loaders.sync`)에만 쓴다. 사용자 업로드(자료 준비)는 이 경로를 지나지 않는다.
+
+## 5. 캔버스 JSON과 ChromaDB (`loaders/ir_documents.py`)
+
+캔버스 JSON: `data/documents/ir/<corp>/<YYYY>Q<n>.json`
+
+| 키 | 내용 |
+|---|---|
+| `document_key` | `ir:<corp>:<YYYY>Q<n>` |
+| `card` | 문서 카드 `Doc`(`docs/frontend/api-spec.md`): `kind = "ir"`, 회사, 제목, 발행처, 발행일, 출처 주소. 요약·수치·태그는 비워 둔다 |
+| `source` | 원본 경로·sha256·인코더 버전·쪽 수·쪽 크기·경고 |
+| `blocks`, `tables` | 인코더 결과. 표는 원문 격자(`rows`)와 칸(`cells`), 놓인 블록(`block_id`) |
+| `vision` | VLM 작업 목록과 결과(4.1) |
+| `units`, `chunks`, `figures` | 카드 단위, 조각, 수치(`f`번호) — 아래 |
+
+같은 원본·같은 인코더 버전이면 다시 인코딩하지 않는다. 그 문서의 VLM 결과가 새로 생기지 않았고 ChromaDB에 조각이 있으면
+ChromaDB도 다시 쓰지 않는다.
+
+카드 단위(`units`)와 조각(`chunks`)
+- 카드 단위: 사용자가 캔버스에서 고르고 보는 정보 단위. IR은 슬라이드 한 장(`unit_id = <문서 키>#p<쪽>`), 정기공시는
+  절 하나(`장 > 절`, `unit_id = <문서 키>#s<순번>`). 길이로 자르지 않는다. 제목만 있는 장 머리는 카드로 만들지 않는다.
+  카드마다 제목, 원본 범위(`block_ids`, 쪽), 수치(`figure_ids`), 본문 글을 둔다.
+- 조각: 카드 안에서만 만든다. 제목과 그 아래 글은 한 덩어리, 표는 표 하나가 한 덩어리이고 글과 섞지 않는다. 덩어리가
+  250자(임베딩 모델 최대 128토큰)를 넘으면 문단은 문장, 표는 행 단위로 나누고 나뉜 표 조각마다 머리글 행을 붙인다. 표 행은 글자
+  수로 자르지 않는다.
+- 수치(`figures`): 코드가 해석한 표 칸(`tables[].cells`)에서 값이 있는 칸마다 `f<번호>`(문서 안 순번), 행 이름, 열, 값, 단위,
+  기간, 원본 블록을 둔다. 근거 ID `doc:{문서 버전}#f{번호}`가 이 번호를 가리킨다. VLM이 옮긴 표와 빼는 표는 넣지 않는다.
+- 검색: 조각으로 찾고 `unit_id`로 모아 카드 순위를 매긴다. 카드를 고른 뒤에는 `unit_id`로 걸러 그 카드 안에서만 다시 찾는다.
+- 카드 본문은 ChromaDB 컬렉션 `document_units`에 카드 하나씩(`id = unit_id`, 문서 = 본문, 임베딩 = 제목) 넣는다. 조각에는
+  본문을 복사하지 않는다.
+- 빼는 것: 읽지 못한 영역(`needs_vision`), 빈 쪽·장식 쪽. 차트 안 글자는 `[차트 안 글자]`를 앞에 붙여 넣는다.
+- 발행일이 없는 IR은 적재하지 않는다(C9).
+- 문서 하나에서 오류가 나면 그 문서만 `failed_docs`에 남기고 다음 문서로 넘어간다.
+
+ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
+- 임베딩: `PARSER_EMBED_MODEL`(`skala3-telescope/kf_deberta_ft-finale`)로 띄어쓰기를 되살리기 전 글(`embed_text`)을 넣는다.
+- 문서 본문: 화면에 보일 글(`display_text` 기준).
+- 메타데이터: `document_key`, `doc_type`(`IR`/`DART`), `corp_code`, `company`, `period`, `rcept_no`, `report_code`, `published_date`·`valid_to`(정수 `YYYYMMDD`),
+  `page`, `section`, `unit_id`, `unit_title`, `block_ids`, `figure_ids`, `kind`(`text`/`table`), `vlm`(VLM 결과가 섞인 조각), `parse_status`·`parse_note`·`parse_error`(4.2, 조각 안에서 가장 나쁜 태그, 오류 종류, 없으면 빈 문자열), `about_skb`, `source_file`, `sha256`, `encoder`, `chunks_hash`(그 문서 조각 전체의 지문).
+- 주소: `CHROMA_URL`(예: `http://chroma:8000`). `CHROMA_URL=local`일 때만 `<data_dir>/chroma` 파일을 쓴다. 배치(`loaders.sync.load`)에서
+  값이 없으면 문서 적재 단계를 실패로 남긴다(배포의 작업 폴더는 파드가 재시작되면 지워지므로 조용히 로컬에 쓰지 않는다).
+- 그 `document_key`의 조각 수와 `chunks_hash`(카드·발행일·원본 경로·조각 글의 지문)가 캔버스 JSON과 같으면 다시 쓰지 않는다. 다르면 지우고 다시 넣는다(쓰다 실패한 문서도 다음 배치가 고친다).
+- ChromaDB 적재가 실패해도 새 DuckDB 판은 성공으로 둔다. 잠정실적·IR 적재 통계와 오류는 작업 로그에 남긴다. 작업 결과 모양(`ai-contract.md` 2.13 `{ duckdbPath, filings, replaced, collected }`)은 바꾸지 않았다.
+
+예측모델 `input_2_chunks`의 `IR`(문장)·`IR_TABLE`(표 행)은 캔버스 JSON의 `blocks`·`tables`에서 만든다.
+
+### 5.2 정기공시 원문 글 (`loaders/dart_documents.py`)
+
+사업·반기·분기보고서 원문 XML의 본문(`<접수번호>.xml`)을 IR과 같은 인코더(`encode`)와 같은 조각 규칙으로 적재한다.
+첨부(감사보고서 `_00760`, `_00761` 등)는 넣지 않는다.
+
+- 문서 키 `dart:<접수번호>`, 캔버스 JSON `data/documents/dart/<corp>/<접수번호>.json`. 문서 카드(`card`)는 없다
+  (`Doc.kind`에 공시 원문 종류가 없다. 공시는 화면에서 공시 표 카드로 본다).
+- 카드 단위는 절(`section_path` 앞 두 단계). 절 제목 블록은 자기 절 카드에 넣는다. 원문의 `&cr;`는 공백으로 바꾼다.
+- 긴 문단(주석의 회계정책은 한 문단이 2만 자를 넘는다)은 조각을 만들기 전에 250자 이하 문장 단위로 나눈다(IR도 같다).
+- 빼는 표: "III. 재무에 관한 사항" 안의 표 중 재무제표·주석 표. 이미 DuckDB에 있다(#248). "배당에 관한 사항",
+  "증권의 발행", "자금조달", "기타 재무에 관한 사항", "발행실적"이 절 이름에 있는 절의 표는 DuckDB에 없어 남긴다
+  (주석의 "배당금" 절은 주석이라 뺀다). 주석의 글은 남긴다.
+- 기준 시점: `published_date` = 접수일. 같은 보고서(회사·보고서 종류·기간)의 정정공시가 나오면 이전 판의 `valid_to`에
+  정정 접수일을 적는다. 검색은 `published_date <= 기준일 < valid_to`로 그 시점에 유효한 판 하나만 본다.
+  원문 글은 줄 단위로 정정을 덮어쓸 수 없어 판 단위로 바꾼다(숫자는 #248처럼 최초 공시가 기본이고 정정된 줄만 바뀐다).
+  IR 조각은 `valid_to`가 `99991231`이다.
+- 메타데이터는 IR과 같고 `doc_type = "DART"`, `rcept_no`, `report_code`, `valid_to`가 채워진다. 쪽이 없어 `page = 0`.
+
+### 5.1 화면 차트 모양 (선언만, 구현은 다음 작업)
+
+IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/SvgChart.vue`)로 그릴 수 있게, 캔버스 JSON의 표와
+`done`인 VLM 결과마다 `chart`를 frontend `Chart` 타입(`local/dashboard.ts`) 중 데이터 부분만 담아 둔다.
+색(`c`)·숫자 서식(`fmt`, `axfmt`)·폭(`W`, `bw`, `pr`)은 화면이 정하므로 넣지 않는다.
+
+| 원본 | `chart` |
+|---|---|
+| 막대 차트(`picture:bar_chart`) | `{ "type": "bars", "labels": [기간…], "series": [{ "name", "v": [숫자…] }] }` |
+| 선 차트(`picture:line_chart`) | `{ "type": "lines", "labels": [기간…], "series": [{ "name", "v": [숫자…] }] }` |
+| 그 밖의 표·차트 | `{ "type": "table", "cols": [열…], "rows": [{ "n": 행 이름, "v": [숫자 또는 글…] }] }` |
+
+- 함께 두는 값: `block_id`(원본 위치), `unit`(표의 단위, 모르면 `null`), `vlm`(VLM 결과면 `true`), `period_hint`.
+- 숫자는 코드가 읽은 값 그대로다. 숫자로 읽히지 않는 칸이 있으면 `bars`·`lines` 대신 `table`로 둔다.
+- 이 데이터를 화면에 어떤 카드·API로 내릴지는 frontend·backend와 정한다(지금 `Doc`에는 자리가 없다).
+
+## 6. 적재 결과 (2026-12-01, 로컬)
+
+카드 단위 규칙으로 실제 데이터 사본 전체를 job-shell 데이터 적재 함수(develop판)에 묶음 함수를 끼워 돌린 결과다.
+임베딩은 0 벡터로 대신했다(실제 임베딩은 일회성 적재 때 한다).
+
+- 재무제표 판(#248 `load_zips`) 공시 96건(정정 대체 5), 잠정실적 공시 144건·수치 1,296개(`unresolved` 0, 모두 정기보고서
+  최초 공시일로 대체 기록).
+- IR 71건(KT 2022Q4는 발행일 없음으로 제외): 조각 9,609개. 정기공시 원문 102건(정정 판 6건 포함): 조각 179,913개.
+  카드 단위 9,407개(`document_units`). 조각 189,522개 모두 고정 키(`parse_status`, `parse_error`, `unit_id`, `published_date`,
+  `valid_to` 등)를 가진다. 태그는 `parsed` 187,828개, `vlm_parsed` 1,694개, 나머지 0개.
+- VLM 827건 처리(쪽 옮기기·차트→표·그림 설명), 대기·실패 0. 대체 루프 단계는 실패가 없어 LLM 호출 0.
+- 결과 키: `failedSteps` `[]`, `rawOnly` 0, `parsePending` 0. `CHROMA_URL`이 없으면 `failedSteps`에
+  `documents`, `dart_documents`, `repair`가 남고 재무제표 판은 그대로 성공(같은 날 확인).
+- 실패 경로는 일부러 깨뜨린 사본으로 확인: 잠정실적 행 이름 변경 → `llm_parsed`(값이 원본과 같음), 표 없는 공시 → 3번 뒤
+  `raw_only`와 주석, Docling 실패 → 3번째 배치에서 `raw_only`, VLM 3회 실패 영역 → 그림 설명 주석, 잘못된 단위·행을 고른
+  LLM 설정은 거부, API 연결 실패 → 대기(시도 횟수 그대로), 수집 네트워크 오류 → 대기 목록에서 다음 실행에 받음.
+- 첫 전체 적재 시간(로컬, Apple M5 GPU 임베딩): 재무제표·잠정실적 약 7분, IR 인코딩 약 11분, VLM 약 27분, 원문 파싱·임베딩
+  약 46분.
+
+## 7. 남은 일
+
+- 카드 단위 화면: 절·슬라이드 카드를 캔버스에 띄우는 방식과 retrieval 응답 모양(카드 순위, `unit_id`로 카드 본문 꺼내기)은
+  frontend·backend와 정한다. 지금 화면 설계의 문서 카드(`Doc`)에는 절 카드 자리가 없다.
+
+- 공용 문서의 `DocumentVersion` 번호: backend와 정한 뒤 조각 메타데이터에 `document_version_id`를 채운다
+  (`docs/erd/entities.md` 6장 미정). 그 전까지 retrieval의 허용 문서 필터(`allowed_document_ids`)와 이을 수 없다.
+- retrieval `ChromaStore.search`: 질의 임베딩에 같은 모델이 필요하다. retrieval 이미지에 모델을 넣을지 정해야 한다.
+- 임베딩 모델 판: `PARSER_EMBED_REVISION`(비우면 agent `DEFAULT_EMBED_REVISION`과 같은 커밋 `7dbdb04…`)으로 고정한다.
+- 배포: `infra/k8s/ingestion-worker.yaml`에 `CHROMA_URL`(`http://chroma:8000`)과 `PARSER_EMBED_MODEL`이 없다. 없으면 문서 적재 단계가 실패하고 `failedSteps`에 남는다. `OPENAI_API_KEY`는 이미 있다. Docling 모델 가중치는 첫 실행 때 받는다.
+- 저장소 경계: `docs/erd/entities.md`는 "ChromaDB는 자료 준비(ingest)만 쓴다"고 적었는데, 이 작업은 데이터 적재(`DATA_SYNC`) 배치가 공용 IR 조각을 쓴다. backend 문서(`entities.md` 3.3·678행, `datasync.md`)에 반영을 요청한다.

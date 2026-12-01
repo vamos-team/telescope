@@ -158,6 +158,8 @@ def test_context_is_fixed_and_excluded_from_payload(make_client):
         {k: v for k, v in ANALYSIS_BODY.items() if k != "asOfDate"},
         {k: v for k, v in ANALYSIS_BODY.items() if k != "canvas"},
         {**ANALYSIS_BODY, "allowedDocuments": [{**ANALYSIS_BODY["allowedDocuments"][0], "documentVersionId": " "}]},
+        # 문서 번호 없음(문서 카드와 이을 수 없다)
+        {**ANALYSIS_BODY, "allowedDocuments": [{k: v for k, v in ANALYSIS_BODY["allowedDocuments"][0].items() if k != "documentId"}]},
         # 기준 시점 이후 발행 문서(C9)
         {**ANALYSIS_BODY, "allowedDocuments": [{**ANALYSIS_BODY["allowedDocuments"][0], "publishedDate": "2026-07-01"}]},
         # 예산서 둘(C5), 같은 문서 두 번
@@ -230,12 +232,16 @@ def test_analysis_payload_keeps_request_fields_and_fixes_scope_in_context(make_c
     assert seen["payload"]["canvas"]["last_seq"] == 12
     assert seen["payload"]["data_version"]["duckdb_path"] == "duckdb/finance-7.duckdb"
     assert seen["payload"]["allowed_documents"][1]["role"] == "BUDGET"
+    assert seen["payload"]["allowed_documents"][0]["document_id"] == "d1"
     assert seen["payload"]["user_input"] == "설비투자 위주로"
 
 
 @pytest.mark.parametrize("path, body, other", [
     ("analysis", ANALYSIS_BODY, {**ANALYSIS_BODY, "analysisRunId": "run-2"}),
     ("prediction", PREDICTION_BODY, {**PREDICTION_BODY, "predictionRunId": "pred-2"}),
+    # 자료 준비는 문서 버전이 키다. 다시 올린 파일은 새 버전이라 새로 준비한다(#64)
+    ("document-preparation", {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k"},
+     {"documentId": "d1", "documentVersionId": "v2", "fileStorageKey": "k2"}),
 ])
 def test_same_run_returns_the_same_job(make_client, path, body, other):
     client = make_client(ok)
