@@ -40,9 +40,9 @@ public class CanvasRealtimeController {
         notifier.cursor(canvasId, person, position.x(), position.y());
     }
 
-    /** 처음 구독할 때 지금 접속자 목록을 한 번 돌려준다({@code /app/canvases/{id}/presence}). */
+    /** 처음 구독할 때 지금 접속자 목록을 한 번 돌려준다({@code /app/canvases/{id}/presence}). 다른 파드의 접속자도 합친다(#294). */
     @SubscribeMapping("/canvases/{canvasId}/presence")
     public PresenceSnapshot presence(@DestinationVariable Long canvasId) {
-        return new PresenceSnapshot(registry.presentUsers(canvasId));
+        return new PresenceSnapshot(notifier.presentUsers(canvasId));
     }
 }

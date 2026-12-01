@@ -14,7 +14,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 지금 연결된 세션이 어느 캔버스를 구독하고 있는지 기억한다(서버 메모리, 파드 1개 전제).
+ * 이 파드에 연결된 세션이 어느 캔버스를 구독하고 있는지 기억한다(서버 메모리). 다른 파드의 접속자는
+ * {@link RemotePresence}가 기억한다(#294).
  *
  * <ul>
  *   <li>권한 확인을 통과한 구독만 기록한다. 보내는 쪽 필터는 기록에 없는 세션에 캔버스 메시지를 보내지 않는다.
@@ -149,8 +150,24 @@ public class CanvasRealtimeRegistry {
         return allowed[0];
     }
 
-    private boolean isPresent(Long canvasId, Long userId) {
+    /** 이 사람이 이 파드에서 이 캔버스에 들어와 있는지(접속자 구독 기준). */
+    public synchronized boolean isPresent(Long canvasId, Long userId) {
         return presentUsers(canvasId).stream().anyMatch(u -> u.id().equals(userId));
+    }
+
+    /** 이 파드의 접속자 전체(캔버스 ID → 사람). 다른 파드에 보내는 전체 목록(canvas.md 11.1 M5)에 쓴다. */
+    public synchronized Map<Long, List<UserRef>> presenceByCanvas() {
+        Map<Long, Map<Long, UserRef>> byCanvas = new LinkedHashMap<>();
+        for (Map<String, Subscription> subs : sessions.values()) {
+            for (Subscription s : subs.values()) {
+                if (CanvasDestination.PRESENCE.equals(s.channel())) {
+                    byCanvas.computeIfAbsent(s.canvasId(), k -> new LinkedHashMap<>()).putIfAbsent(s.userId(), s.user());
+                }
+            }
+        }
+        Map<Long, List<UserRef>> result = new LinkedHashMap<>();
+        byCanvas.forEach((canvasId, users) -> result.put(canvasId, List.copyOf(users.values())));
+        return result;
     }
 
     /** 뺀 구독 중 접속자 구독에 대해, 그 사람이 그 캔버스에 더는 없으면 나감으로 돌려준다. */

@@ -1,0 +1,180 @@
+package com.telescope.canvas.canvas.service;
+
+import com.telescope.canvas.canvas.dto.CanvasEventsMessage;
+import com.telescope.canvas.canvas.dto.CanvasUserNotice;
+import com.telescope.canvas.canvas.dto.CursorMessage;
+import com.telescope.canvas.canvas.dto.PresenceMessage;
+import com.telescope.canvas.canvas.dto.UserRef;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+/** 파드 간 중계에서 알림기가 무엇을 자기 파드에 보내고 무엇을 중계하는지(#294, canvas.md 11.1 M1·M5). */
+class CanvasRealtimeNotifierRelayTest {
+
+    static final Long CANVAS = 10L;
+    static final String PRESENCE_TOPIC = CanvasDestination.topicOf(CANVAS, CanvasDestination.PRESENCE);
+
+    SimpMessagingTemplate messaging = mock(SimpMessagingTemplate.class);
+    CanvasRealtimeRegistry registry = new CanvasRealtimeRegistry();
+    RemotePresence remote = new RemotePresence();
+    CanvasInstance instance = new CanvasInstance();
+    CanvasRelay relay = mock(CanvasRelay.class);
+    CanvasRealtimeNotifier notifier;
+
+    UserRef kim = new UserRef(1L, "김", "팀");
+    UserRef lee = new UserRef(2L, "이", "팀");
+
+    @BeforeEach
+    void setUp() {
+        notifier = new CanvasRealtimeNotifier(messaging, registry, remote, instance,
+                new StaticListableBeanFactory(Map.of("relay", relay)).getBeanProvider(CanvasRelay.class));
+    }
+
+    private void localPresence(String session, UserRef user) {
+        registry.add(new CanvasRealtimeRegistry.Subscription(session, "s-" + session, CANVAS, user, CanvasDestination.PRESENCE));
+    }
+
+    private CanvasRelayMessage relayed() {
+        ArgumentCaptor<CanvasRelayMessage> captor = ArgumentCaptor.forClass(CanvasRelayMessage.class);
+        verify(relay).publish(captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    void 커밋된_변경은_자기_파드에_보내고_자기_실행_ID로_중계한다() {
+        notifier.onEventsCommitted(new CanvasEventsCommitted(CANVAS, 3, 3, UUID.randomUUID(), kim,
+                List.of(Map.of("type", "move_card")), Map.of()));
+
+        verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS)), any(CanvasEventsMessage.class));
+        CanvasRelayMessage sent = relayed();
+        assertThat(sent.kind()).isEqualTo(CanvasRelayMessage.EVENTS);
+        assertThat(sent.origin()).isEqualTo(instance.id());
+        assertThat(sent.key()).isEqualTo("10");
+    }
+
+    @Test
+    void 다른_파드의_변경과_커서는_자기_파드에만_보내고_다시_중계하지_않는다() {
+        CanvasEventsMessage events = new CanvasEventsMessage(4, 4, UUID.randomUUID(), kim, List.of(), Map.of());
+        notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events));
+        notifier.onRemote(CanvasRelayMessage.cursor("other", CANVAS, new CursorMessage(kim, 1, 2)));
+
+        verify(messaging).convertAndSend(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS), (Object) events);
+        verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.CURSORS)), any(CursorMessage.class));
+        verifyNoInteractions(relay);
+    }
+
+    @Test
+    void 다른_파드에_있는_사람이_이_파드에_들어오면_화면에는_알리지_않고_중계만_한다() {
+        remote.join("other", CANVAS, kim, 0);
+
+        notifier.presence(CANVAS, CanvasRealtimeNotifier.JOIN, kim);
+
+        verify(messaging, never()).convertAndSend(eq(PRESENCE_TOPIC), any(Object.class));
+        assertThat(relayed().presenceType()).isEqualTo(CanvasRealtimeNotifier.JOIN);
+    }
+
+    @Test
+    void 다른_파드의_들어옴은_모든_파드를_통틀어_처음일_때만_알린다() {
+        notifier.onRemote(CanvasRelayMessage.presence("a", CANVAS, CanvasRealtimeNotifier.JOIN, kim));
+        notifier.onRemote(CanvasRelayMessage.presence("b", CANVAS, CanvasRealtimeNotifier.JOIN, kim)); // 같은 사람, 다른 파드
+        localPresence("s1", lee);
+        notifier.onRemote(CanvasRelayMessage.presence("a", CANVAS, CanvasRealtimeNotifier.JOIN, lee)); // 이미 이 파드에 있음
+
+        verify(messaging, times(1)).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.JOIN, kim));
+        verify(messaging, never()).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.JOIN, lee));
+    }
+
+    @Test
+    void 다른_파드의_나감은_어디에도_없게_될_때만_알린다() {
+        localPresence("s1", kim);
+        notifier.onRemote(CanvasRelayMessage.presence("a", CANVAS, CanvasRealtimeNotifier.JOIN, kim));
+        notifier.onRemote(CanvasRelayMessage.presence("a", CANVAS, CanvasRealtimeNotifier.LEAVE, kim)); // 이 파드에 아직 있음
+        notifier.onRemote(CanvasRelayMessage.presence("a", CANVAS, CanvasRealtimeNotifier.JOIN, lee));
+        notifier.onRemote(CanvasRelayMessage.presence("a", CANVAS, CanvasRealtimeNotifier.LEAVE, lee));
+
+        verify(messaging, never()).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.LEAVE, kim));
+        verify(messaging).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.LEAVE, lee));
+    }
+
+    @Test
+    void 전체_목록은_바뀐_사람만_알리고_접속자_목록에_합친다() {
+        notifier.onRemote(CanvasRelayMessage.sync("a", Map.of(CANVAS, List.of(kim))));
+        notifier.onRemote(CanvasRelayMessage.sync("a", Map.of(CANVAS, List.of(lee))));
+
+        verify(messaging).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.JOIN, kim));
+        verify(messaging).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.LEAVE, kim));
+        verify(messaging).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.JOIN, lee));
+
+        localPresence("s1", kim);
+        assertThat(notifier.presentUsers(CANVAS)).containsExactly(kim, lee);
+    }
+
+    @Test
+    void 소식이_끊긴_파드의_사람은_나감으로_알린다() {
+        remote.join("gone", CANVAS, kim, 0);
+
+        notifier.expireRemote(RemotePresence.TTL_NANOS + 1);
+
+        verify(messaging).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.LEAVE, kim));
+    }
+
+    @Test
+    void 다른_파드의_권한_회수는_이_파드의_구독을_끊고_알린다() {
+        localPresence("s1", kim);
+
+        notifier.onRemote(CanvasRelayMessage.access("other", new CanvasAccessChanged(CANVAS, Set.of(kim.id()), Map.of(), false)));
+
+        assertThat(registry.isSubscribed("s1", CANVAS)).isFalse();
+        verify(messaging).convertAndSendToUser("1", "/queue/canvases", new CanvasUserNotice("revoked", CANVAS, null));
+        // 이 파드에서 완전히 나간 것은 다른 파드에 중계한다(권한 회수 자체는 다시 중계하지 않는다)
+        CanvasRelayMessage sent = relayed();
+        assertThat(sent.kind()).isEqualTo(CanvasRelayMessage.PRESENCE);
+        assertThat(sent.presenceType()).isEqualTo(CanvasRealtimeNotifier.LEAVE);
+    }
+
+    @Test
+    void 접속자_요청을_받으면_자기_전체_목록을_보낸다() {
+        localPresence("s1", kim);
+
+        notifier.onRemote(CanvasRelayMessage.syncRequest("other"));
+
+        CanvasRelayMessage sent = relayed();
+        assertThat(sent.kind()).isEqualTo(CanvasRelayMessage.SYNC);
+        assertThat(sent.presence()).containsEntry(CANVAS, List.of(kim));
+    }
+
+    @Test
+    void 중계가_꺼져_있으면_자기_파드에만_보낸다() {
+        CanvasRealtimeNotifier local = new CanvasRealtimeNotifier(messaging, registry, remote, instance,
+                new StaticListableBeanFactory().getBeanProvider(CanvasRelay.class));
+
+        local.cursor(CANVAS, kim, 1, 2);
+
+        verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.CURSORS)), any(CursorMessage.class));
+        verify(messaging, never()).convertAndSendToUser(anyString(), anyString(), any());
+    }
+
+    @Test
+    void 중계_토픽은_토픽_규약을_따른다() {
+        assertThat(com.telescope.common.event.Topics.isValid(CanvasRelayMessage.TOPIC)).isTrue();
+        assertThat(CanvasRelayMessage.TOPIC).isEqualTo(com.telescope.common.event.Topics.of("canvas", "realtime"));
+    }
+}

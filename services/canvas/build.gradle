@@ -6,5 +6,8 @@ dependencies {
 	testImplementation testFixtures(project(':backend-common'))
 	api project(':backend-common')
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// 파드 간 실시간 중계(#294). 주소(KAFKA_BOOTSTRAP_SERVERS)가 없으면 켜지지 않는다(@ConditionalOnKafka)
+	implementation 'org.springframework.boot:spring-boot-starter-kafka'
 	runtimeOnly 'org.postgresql:postgresql'
+	testImplementation 'org.testcontainers:testcontainers-kafka'
 }

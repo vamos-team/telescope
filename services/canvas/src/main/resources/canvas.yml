@@ -8,6 +8,9 @@ spring:
       ddl-auto: validate
     properties:
       "[hibernate.default_schema]": canvas
+  # 파드 간 실시간 중계(#294, canvas.md 11.1). 비어 있으면 중계 없이 파드 하나로 동작한다
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:}
 
 app:
   internal-api-key: ${INTERNAL_API_KEY:}
