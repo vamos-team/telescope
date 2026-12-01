@@ -12,7 +12,7 @@ from prediction.questions import Question
 from prediction.schema import EVIDENCE_TYPES, FIN_ACCOUNTS, PRELIM_METRICS, PredictionInput, PredictionOutput
 
 AS_OF = date(2026, 3, 31)
-CTX = JobContext(job_id="j1", as_of_date=AS_OF, allowed_document_version_ids=frozenset({"41"}))
+CTX = JobContext(job_id="j1", as_of_date=AS_OF, allowed_document_version_ids=frozenset({"41", "42"}))
 TARGET = Target("017670", "SK텔레콤", "61220")
 CLAIM_CITE = "[20260318000532:D320000#r5c1]"
 PAYLOAD = {
@@ -25,8 +25,16 @@ PAYLOAD = {
         "evidence": [
             {"cite": CLAIM_CITE, "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18"},
             {"cite": "[doc:41]", "label": "AI DC 가동률 상승으로 감가상각 부담 확대", "source": "IR", "publishedDate": "2026-02-10"},
+            # 발행일이 없는 근거와 기준 시점 뒤 근거는 인용할 수 없다
+            {"cite": "[nodate]", "label": "발행일 없음", "source": "공시"},
+            {"cite": "[after]", "label": "기준 시점 뒤", "source": "공시", "publishedDate": "2026-04-30"},
         ],
-    }]},
+    }],
+    # 검토 ② 계산이 만든 사실. 같은 칸의 cite가 있으면 그 재무 칸이 질문·가정의 근거가 된다
+    "insights": [{"id": "moves", "title": "크게 움직인 계정", "facts": [
+        {"text": "SKT 매출액 2025Q4 16000.0십억원", "cite": "[revenue:2025Q4]", "publishedDate": "2026-03-18"},
+        {"text": "SKT 영업이익 2025Q4 1800.0십억원", "cite": "[op_income:2025Q4]", "publishedDate": "2026-03-18"},
+    ]}]},
 }
 
 
@@ -44,7 +52,8 @@ def _rows() -> list[FinRow]:
 def _docs(ctx, allowed, claims) -> list[DocChunk]:
     return [
         DocChunk(cite="[doc:41]", source_type="NEWS", published_date=date(2026, 3, 2), text="SKT AI 데이터센터 투자 확대"),
-        DocChunk(cite="[doc:99]", source_type="NEWS", published_date=date(2026, 4, 2), text="기준 시점 이후 기사"),
+        DocChunk(cite="[doc:42]", source_type="NEWS", published_date=date(2026, 4, 2), text="기준 시점 이후 기사"),
+        DocChunk(cite="[doc:7]", source_type="NEWS", published_date=date(2026, 3, 2), text="허용 문서 밖 기사"),
     ]
 
 
@@ -143,15 +152,35 @@ def test_as_of_date_filters_rows_and_chunks():
     # 주장의 IR 근거 + 허용 문서 조각(기준 시점 이후 1건 제외). 공시 근거는 문장으로 넣지 않는다
     assert [c.text for c in inp.input_2_chunks] == ["AI DC 가동률 상승으로 감가상각 부담 확대", "SKT AI 데이터센터 투자 확대"]
     assert "기준 시점 이후 공시된 재무 수치 1칸을 뺐습니다" in result["meta"]["warnings"]
+    assert "허용 문서 밖의 문서 조각 1개를 뺐습니다" in result["meta"]["warnings"]
 
 
-def test_assumptions_come_from_rows_in_billions():
+def test_assumptions_come_from_rows_in_billions_only_when_reviewed():
     result = _run(FakeLLM({"questions": [_question()]}))
     assert result["assumptions"] == [
         {"tag": "rev", "name": "매출액", "value": 16000.0, "cite": "[revenue:2025Q4]", "period": "2025Q4", "publishedDate": "2026-03-18"},
         {"tag": "opi", "name": "영업이익", "value": 1800.0, "cite": "[op_income:2025Q4]", "period": "2025Q4", "publishedDate": "2026-03-18"},
-        {"tag": "da", "name": "감가상각비", "value": 3400.0, "cite": "[depreciation:2025Q4]", "period": "2025Q4", "publishedDate": "2026-03-18"},
     ]
+    # 감가상각비 칸은 검토 결과에 없어 research가 범위(C10)에서 뺄 근거다
+    assert "가정 'da'의 근거 칸이 검토 결과에 없어 만들지 않았습니다" in result["meta"]["warnings"]
+
+
+def test_citable_is_review_cites_and_allowed_docs_only():
+    llm = FakeLLM({"questions": [_question(cite=[CLAIM_CITE, "[nodate]", "[after]", "[depreciation:2025Q4]", "[doc:41]", "[doc:7]"])]})
+    result = _run(llm)
+    assert result["questions"][0]["cite"] == [CLAIM_CITE, "[doc:41]"]
+    sent = json.loads(llm.calls[0][1]["content"])
+    cites = {c["cite"] for c in sent["citable"]}
+    assert cites == {CLAIM_CITE, "[doc:41]", "[revenue:2025Q4]", "[op_income:2025Q4]"}
+    # LLM이 고른 4개 + 검토 근거 2개(발행일 없음·기준 시점 뒤) + 허용 문서 밖 조각 1개
+    assert result["meta"]["droppedCites"] == 7
+    assert "발행일이 없거나 기준 시점 뒤인 검토 근거 2개를 뺐습니다" in result["meta"]["warnings"]
+
+
+def test_focus_cell_cite_only_when_reviewed():
+    model = FakeModel()
+    result = _run(FakeLLM({"questions": [_question()]}), model)
+    assert result["meta"]["signals"]["focusCells"][0]["cite"] == "[op_income:2025Q4]"
 
 
 def test_no_rows_before_as_of_fails_without_fallback():
@@ -202,3 +231,15 @@ def test_all_questions_dropped_fails():
 def test_unknown_backend_is_rejected():
     with pytest.raises(ValueError, match="d7 또는 htca"):
         P.load_predictor("gpt")
+
+
+def test_focus_cell_outside_review_has_no_cite():
+    class DepModel(FakeModel):
+        def __call__(self, inp):
+            out = super().__call__(inp)
+            out.grounding_pointers.cell_pointer.top_cells[0].account = "depreciation"
+            return out
+
+    result = _run(FakeLLM({"questions": [_question()]}), DepModel())
+    cell = result["meta"]["signals"]["focusCells"][0]
+    assert (cell["account"], cell["cite"]) == ("depreciation", None)

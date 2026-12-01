@@ -92,6 +92,38 @@ def load_predictor(name: str | None = None) -> tuple[str, Predict]:
     raise ValueError(f"알 수 없는 예측 백엔드입니다: {name!r} (d7 또는 htca)")
 
 
+_DOC_CITE_RE = re.compile(r"^\[doc:([^\]#]+)(?:#[^\]]*)?\]$")
+
+
+@dataclass(frozen=True)
+class ReviewCite:
+    text: str
+    published_date: date
+
+
+def review_cites(review: dict[str, Any], as_of: date) -> tuple[dict[str, ReviewCite], int]:
+    """검토 결과의 cite(주장 근거·사실) → 내용·발행일. 발행일이 없거나 기준 시점 뒤면 뺀다(prediction.md 3.8)."""
+    items = [(e.get("cite"), e.get("label"), e.get("publishedDate")) for c in review.get("claims", []) for e in c.get("evidence", [])]
+    items += [(f.get("cite"), f.get("text"), f.get("publishedDate")) for i in review.get("insights", []) for f in i.get("facts", [])]
+    out: dict[str, ReviewCite] = {}
+    dropped = 0
+    for cite, text, published in items:
+        if not cite:
+            continue
+        d = date.fromisoformat(published) if isinstance(published, str) else published
+        if d is None or d > as_of:
+            dropped += 1
+            continue
+        prev = out.get(cite)
+        out[cite] = ReviewCite(f"{prev.text} {text or ''}" if prev else (text or ""), d)
+    return out, dropped
+
+
+def allowed_doc_cite(cite: str, allowed_ids: frozenset[str] | None) -> bool:
+    m = _DOC_CITE_RE.match(cite)
+    return bool(m and allowed_ids is not None and m.group(1) in allowed_ids)
+
+
 def bn(value_won: float) -> float:
     """원 → 십억원(소수 첫째 자리)."""
     return round(value_won / 1e9, 1)
@@ -106,10 +138,16 @@ class Assembled:
     chunks: dict[str, dict[str, Any]]  # chunk_id → {cite, text}
     rows: dict[tuple[str, str], FinRow]  # (계정, 분기) → 격자에 넣은 수치
     warnings: list[str]
+    dropped_docs: int = 0
 
 
 def assemble(
-    ctx: JobContext, claims: list[dict[str, Any]], rows: list[FinRow], docs: list[DocChunk], target: Target
+    ctx: JobContext,
+    claims: list[dict[str, Any]],
+    reviewed: dict[str, ReviewCite],
+    rows: list[FinRow],
+    docs: list[DocChunk],
+    target: Target,
 ) -> Assembled:
     as_of = ctx.as_of_date
     if as_of is None:
@@ -134,12 +172,18 @@ def assemble(
     picked = {k: v for k, v in picked.items() if k[1] in periods}
     fin_grid = {a: [picked[(a, p)].value if (a, p) in picked else None for p in periods] for a in FIN_ACCOUNTS}
 
+    # 주장 근거는 검토 결과에서 발행일을 확인한 것만, 문서 조각은 허용 문서의 doc: cite만 넣는다(prediction.md 3.8)
     candidates = [
-        DocChunk(cite=e["cite"], source_type=EVIDENCE_SOURCE_TYPE[e["source"]], published_date=e["publishedDate"], text=e["label"])
+        DocChunk(cite=e["cite"], source_type=EVIDENCE_SOURCE_TYPE[e["source"]],
+                 published_date=reviewed[e["cite"]].published_date, text=e["label"])
         for c in claims
         for e in c.get("evidence", [])
-        if e.get("source") in EVIDENCE_SOURCE_TYPE and e.get("publishedDate") and e.get("label")
-    ] + list(docs)
+        if e.get("source") in EVIDENCE_SOURCE_TYPE and e.get("cite") in reviewed and e.get("label")
+    ]
+    outside = [d for d in docs if not allowed_doc_cite(d.cite, ctx.allowed_document_version_ids)]
+    if outside:
+        warnings.append(f"허용 문서 밖의 문서 조각 {len(outside)}개를 뺐습니다")
+    candidates += [d for d in docs if allowed_doc_cite(d.cite, ctx.allowed_document_version_ids)]
     chunks: dict[str, dict[str, Any]] = {}
     seen: set[tuple[str, str]] = set()
     model_chunks = []
@@ -164,14 +208,19 @@ def assemble(
         # 기준 시점이 분기 말일이라 그 분기 실적이 아직 없다(agent-pipeline.md 4.2 (가))
         "lever": {"mode": "EARN_PREVIEW"},
     })
-    return Assembled(inp, chunks, picked, warnings)
+    return Assembled(inp, chunks, picked, warnings, len(outside))
 
 
 # ---------- ③ 가정
 
 
-def build_assumptions(rows: dict[tuple[str, str], FinRow], tags: tuple[str, ...]) -> tuple[list[dict[str, Any]], list[str]]:
-    """태그마다 그 계정의 가장 최근 분기 공시값. LLM을 거치지 않는다."""
+def build_assumptions(
+    rows: dict[tuple[str, str], FinRow], tags: tuple[str, ...], reviewed: dict[str, ReviewCite]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """태그마다 그 계정의 가장 최근 분기 공시값. LLM을 거치지 않는다.
+
+    그 칸의 cite가 검토 결과에 있을 때만 만든다. 캔버스에 없는 칸은 research가 범위(C10)에서 빼기 때문이다(prediction.md 3.8).
+    """
     out, warnings = [], []
     for tag in tags:
         account = TAG_ACCOUNT.get(tag)
@@ -180,8 +229,11 @@ def build_assumptions(rows: dict[tuple[str, str], FinRow], tags: tuple[str, ...]
             warnings.append(f"가정 '{tag}'에 쓸 재무 수치가 없습니다")
             continue
         r = found[-1]
+        if r.cite not in reviewed:
+            warnings.append(f"가정 '{tag}'의 근거 칸이 검토 결과에 없어 만들지 않았습니다")
+            continue
         out.append({"tag": tag, "name": ACCOUNT_NAMES[r.account], "value": bn(r.value), "cite": r.cite,
-                    "period": r.period, "publishedDate": r.published_date.isoformat()})
+                    "period": r.period, "publishedDate": reviewed[r.cite].published_date.isoformat()})
     return out, warnings
 
 
@@ -236,10 +288,17 @@ def run_prediction(
     assumption_tags: tuple[str, ...] = DEFAULT_ASSUMPTION_TAGS,
 ) -> dict[str, Any]:
     target = target or Target.from_env()
-    claims = payload["review"].get("claims", [])
+    if ctx.as_of_date is None:
+        raise PipelineError("기준 시점이 없어 질문을 만들 수 없습니다.")
+    review = payload["review"]
+    claims = review.get("claims", [])
     data_version = payload.get("data_version")
+    reviewed, dropped_review = review_cites(review, ctx.as_of_date)
 
-    a = assemble(ctx, claims, fin_source(ctx, data_version), doc_source(ctx, payload.get("allowed_documents", []), claims), target)
+    a = assemble(ctx, claims, reviewed, fin_source(ctx, data_version),
+                 doc_source(ctx, payload.get("allowed_documents", []), claims), target)
+    if dropped_review:
+        a.warnings.append(f"발행일이 없거나 기준 시점 뒤인 검토 근거 {dropped_review}개를 뺐습니다")
 
     try:
         out = predict(a.inp)
@@ -249,20 +308,18 @@ def run_prediction(
         log.exception("예측모델 실행 실패")
         raise PipelineError("예측 모델을 실행하지 못했습니다.") from None
 
-    cell_cites = {k: r.cite for k, r in a.rows.items()}
+    # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(prediction.md 3.8)
+    cell_cites = {k: r.cite for k, r in a.rows.items() if r.cite in reviewed}
     report = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
-    assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags)
+    assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags, reviewed)
 
-    # 인용할 수 있는 근거: 고른 주장의 근거, 가정·주목 칸의 재무 수치, 주목 문장(agent-pipeline.md 2.3)
-    citable = {e["cite"]: e.get("label", "") for c in claims for e in c.get("evidence", []) if e.get("cite")}
+    # 인용할 수 있는 근거: 검토 결과의 cite + 모델에 넣은 허용 문서 조각. 모두 발행일이 기준 시점 이하다
+    citable = {cite: rc.text for cite, rc in reviewed.items()}
     for x in assumptions:
-        citable[x["cite"]] = f"{x['name']} {x['period']} {x['value']}십억원"
-    for cell in report["focusCells"]:
-        r = a.rows.get((cell["account"], cell["period"]))
-        if r is not None:
-            citable[r.cite] = f"{ACCOUNT_NAMES[r.account]} {r.period} {bn(r.value)}십억원"
-    for ch in report["focusChunks"]:
-        citable.setdefault(ch["cite"], ch["text"])
+        citable[x["cite"]] += f" {x['name']} {x['period']} {x['value']}십억원"
+    for ch in a.chunks.values():
+        if ch["cite"] not in reviewed:
+            citable[ch["cite"]] = f"{citable.get(ch['cite'], '')} {ch['text']}".strip()
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
@@ -283,6 +340,7 @@ def run_prediction(
         "meta": {
             "signals": report,
             **checks,
+            "droppedCites": checks["droppedCites"] + dropped_review + a.dropped_docs,
             "dataVersionId": (data_version or {}).get("id"),
             "warnings": a.warnings + assume_warnings,
         },
