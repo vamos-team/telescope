@@ -25,7 +25,7 @@ import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE } from "./sync/config";
 import { api } from "./api";
-import { selfCheck } from "./local/ai";
+import { selfCheck, stripCiteBrackets } from "./local/ai";
 
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
@@ -187,7 +187,8 @@ function openSearch() { spOpen.value = true; nextTick(fitSp); }
 function analyze() { if (!cv.cards.length) return; view.value = "analysis"; run.value++; }
 
 // 근거 ID → 캔버스 화면으로 바꾸고 카드로 이동 · 강조. [셀ID] = 표ID#r행c열, [doc:ID#f번호], [dash:패널#행@열]
-function focusCite(c: string) {
+function focusCite(raw: string) {
+  const c = stripCiteBrackets(raw);
   let id: string | undefined;
   if (c.startsWith("dash:")) { const panel = c.slice(5).split("#")[0]; id = cv.cards.find((x) => x.kind === "dash" && x.panel === panel)?.id; }
   else if (c.startsWith("doc:")) { const doc = c.slice(4).split("#")[0]; id = cv.cards.find((x) => x.kind === "doc" && x.docId === doc)?.id; }

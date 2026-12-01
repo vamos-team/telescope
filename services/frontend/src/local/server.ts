@@ -273,6 +273,14 @@ const filingDates = new Map([
   // https://news.lguplus.com/?p=21797
   ["LGU_2026Q1", "2026-05-07"],
 ]);
+// 예측 브리지가 쓰는 공시일·분기. 실제 접수번호면 앞 8자리가 접수일
+function tableDates(t: SourceTable, col: number): { published_date?: string; quarter?: number } {
+  const m = /^(\d{4})(\d{2})(\d{2})\d{6}$/.exec(t.rcept_no);
+  const published_date = filingDates.get(t.rcept_no) ?? (m ? `${m[1]}-${m[2]}-${m[3]}` : undefined);
+  const fp = /_(\d{4})Q([1-4])$/.exec(t.rcept_no);
+  return { published_date, quarter: quarterIndex(t.cols[col]) ?? (fp ? Number(fp[1]) * 4 + Number(fp[2]) : undefined) };
+}
+
 export function tableColumnWithinQuarter(t: SourceTable, col: number, cutoff?: number): boolean {
   if (cutoff === undefined) return true;
   const publishedDate = filingDates.get(t.rcept_no);
@@ -367,7 +375,7 @@ export function evidence(sid: string, cutoff?: number): Evidence[] {
       for (const r of c.rows) for (const tag of rowTags(t, r)) {
         const v = value(c, t, r, col), edited = `${r},${col}` in c.edits;  // 편집 레이어 값은 원본 공시와 구분
         out.push({ tag, company: t.company, label: t.rows[r].label, value: v == null ? null : +(v * UNIT_TO_BIL[t.unit]).toFixed(1), unit: "십억원",
-          period: t.cols[col], cite: cellId(t, r, col), card_id: c.card_id, source: "공시", edited });
+          period: t.cols[col], cite: cellId(t, r, col), card_id: c.card_id, source: "공시", edited, ...tableDates(t, col) });
       }
     } else if (c.kind === "dash") {
       for (const e of dashEvidence(c.panel!, cutoff)) out.push({ ...e, card_id: c.card_id, source: "공시" });
