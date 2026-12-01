@@ -53,12 +53,14 @@ backend 스케줄러(cron)가 데이터 적재 작업을 시작하면 job-shell 
 | `published_date` | 접수일 |
 | `unit` | 공시의 단위(지금은 모두 억원). 값은 원으로 바꿔 넣는다 |
 | `status` | `estimate` |
-| `superseded_by`, `superseded_on` | 이 수치를 더 쓰지 않게 된 공시와 그 날. 같은 회사·분기·기준의 다음 공정공시(정정)가 있으면 그것, 없으면 이 판에 들어간 같은 기간 말 정기보고서(정정이 있으면 마지막 정정본, `filing.rcept_date`)와 그 접수일. 판의 정기보고서가 보이는 날과 같게 맞춰 숫자가 비는 날이 없게 한다 |
+| `superseded_by`, `superseded_on` | 이 수치를 더 쓰지 않게 된 공시와 그 날. 같은 회사·분기·기준의 다음 공정공시(정정)가 있으면 그것, 없으면 같은 기간 말 정기보고서의 최초 공시(`stmt.filing`에서 `amends`가 빈 것)와 그 접수일. `stmt.fact_as_of`가 정기보고서 수치를 보여 주기 시작하는 날과 같다 |
 | `source_zip`, `source_sha256` | 원본 |
 
 `prelim_value`: `rcept_no`, `metric`(`revenue`, `op_income`, `pretax_income`, `net_income`, `net_income_controlling`),
 `span`(`quarter` 당해 / `cumulative` 누계), `value`, `prev_value`(전기), `yoy_base`(전년동기), `qoq_pct`, `yoy_pct`,
 `qoq_note`, `yoy_note`(흑자전환 등).
+
+읽지 못한 공시는 건너뛰고 결과의 `skipped`(`접수번호:오류 종류`)와 작업 로그에 남긴다. 공시 하나 때문에 판 전체가 실패하지 않게 한다.
 
 조회: `SELECT * FROM prelim_as_of(DATE '2026-11-05')` — 기준 시점에 공개됐고 아직 대체되지 않은 잠정실적.
 예측모델 `prelim` 입력(`services/agent/prediction/README.md` 2.2)은 여기서 `basis = 'consolidated'`, `span = 'quarter'`를 쓴다.
@@ -116,6 +118,7 @@ ChromaDB도 다시 쓰지 않는다.
 - 자식: 부모 안에서 250자 이하(임베딩 모델 최대 128토큰). 표는 행 단위로 나누고, 나뉜 조각 앞에 머리글 행을 붙이되 머리글까지 250자 안에 들게 묶는다. 표 행은 글자 수로 자르지 않으므로, 머리글+행 하나나 행 하나가 250자를 넘으면 그 조각만 넘는다. 긴 문단만 문장·글자 수로 나눈다.
 - 빼는 것: 읽지 못한 영역(`needs_vision`), 빈 쪽·장식 쪽. 차트 안 글자는 `[차트 안 글자]`를 앞에 붙여 넣는다.
 - 발행일이 없는 IR은 적재하지 않는다(C9).
+- 문서 하나에서 오류가 나면 그 문서만 `failed_docs`에 남기고 다음 문서로 넘어간다.
 
 ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
 - 임베딩: `PARSER_EMBED_MODEL`(`skala3-telescope/kf_deberta_ft-finale`)로 띄어쓰기를 되살리기 전 글(`embed_text`)을 넣는다.
@@ -160,4 +163,5 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
 - 공용 문서의 `DocumentVersion` 번호: backend와 정한 뒤 조각 메타데이터에 `document_version_id`를 채운다
   (`docs/erd/entities.md` 6장 미정). 그 전까지 retrieval의 허용 문서 필터(`allowed_document_ids`)와 이을 수 없다.
 - retrieval `ChromaStore.search`: 질의 임베딩에 같은 모델이 필요하다. retrieval 이미지에 모델을 넣을지 정해야 한다.
-- 배포: ingestion-worker에 `CHROMA_URL`, Docling 모델 가중치(첫 실행 때 받음), `OPENAI_API_KEY`(글자 없는 쪽).
+- 배포: `infra/k8s/ingestion-worker.yaml`에 `CHROMA_URL`(`http://chroma:8000`)과 `PARSER_EMBED_MODEL`이 없다. 없으면 IR은 파드 안 임시 폴더의 Chroma로 가거나 적재가 실패한다(로그에만 남음). `OPENAI_API_KEY`는 이미 있다. Docling 모델 가중치는 첫 실행 때 받는다.
+- 저장소 경계: `docs/erd/entities.md`는 "ChromaDB는 자료 준비(ingest)만 쓴다"고 적었는데, 이 작업은 데이터 적재(`DATA_SYNC`) 배치가 공용 IR 조각을 쓴다. backend 문서(`entities.md` 3.3·678행, `datasync.md`)에 반영을 요청한다.

@@ -30,7 +30,7 @@ UPDATE prelim_filing p SET superseded_by = s.by, superseded_on = s.on FROM (
            lead(p.rcept_no) OVER w AS next_no, lead(p.published_date) OVER w AS next_on,
            r.rcept_no AS report_no, r.filed_on AS report_on
     FROM prelim_filing p
-    LEFT JOIN (SELECT corp_code, period_end, rcept_no, rcept_date AS filed_on FROM filing) r
+    LEFT JOIN (SELECT corp_code, period_end, rcept_no, rcept_date AS filed_on FROM stmt.filing WHERE amends IS NULL) r
       ON r.corp_code = p.corp_code AND r.period_end = p.period_end
     WINDOW w AS (PARTITION BY p.corp_code, p.period, p.basis ORDER BY p.rcept_no))) s
 WHERE p.rcept_no = s.rcept_no AND s.by IS NOT NULL
@@ -46,6 +46,7 @@ _QUARTER_END = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}
 def load_into(con, raw_dir: Path, corp_codes=None) -> dict:
     con.execute(SCHEMA)
     filings = values = 0
+    skipped = []
     for meta_path in sorted((Path(raw_dir) / "dart_prelim").glob("*/*.json")):
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         if corp_codes and meta["corp_code"] not in corp_codes:
@@ -53,7 +54,11 @@ def load_into(con, raw_dir: Path, corp_codes=None) -> dict:
         zp = meta_path.with_suffix(".zip")
         if not zp.exists():
             continue
-        rec = read(zp, meta)
+        try:
+            rec = read(zp, meta)
+        except Exception as e:
+            skipped.append(f"{meta['rcept_no']}:{type(e).__name__}")
+            continue
         con.execute("INSERT INTO prelim_filing VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'estimate', NULL, NULL, ?, ?)",
                     [rec["rcept_no"], rec["corp_code"], rec["report_nm"], rec["basis"], rec["period"], rec["period_end"],
                      rec["published_date"], rec["unit"], f"dart_prelim/{meta['corp_code']}/{zp.name}",
@@ -64,7 +69,8 @@ def load_into(con, raw_dir: Path, corp_codes=None) -> dict:
         values += len(rec["values"])
     con.execute(_SUPERSEDE)
     superseded = con.execute("SELECT count(*) FROM prelim_filing WHERE superseded_on IS NOT NULL").fetchone()[0]
-    return {"filings": filings, "values": values, "superseded": superseded, "estimate_now": filings - superseded}
+    return {"filings": filings, "values": values, "superseded": superseded, "estimate_now": filings - superseded,
+            "skipped": skipped}
 
 
 def read(zip_path: Path, meta: dict) -> dict:

@@ -26,40 +26,48 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
         raise RuntimeError(f"{MODEL_ENV}가 없습니다")
     collection = _collection(chroma or str(ROOT / "data/chroma"))
     vision = _vision()
-    done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "no_date": [],
+    done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "no_date": [], "failed_docs": [],
             "vision": {"done_now": 0, "attempted": 0, "done": 0, "pending": 0, "failed": 0, "api_down": False}}
     for corp in corp_codes:
         for pdf in sorted((Path(raw_dir) / "ir" / corp).glob("*.pdf")):
-            meta = json.loads(pdf.with_suffix(".json").read_text(encoding="utf-8"))
-            if not meta.get("published_date"):
-                done["no_date"].append(f"{corp}:{pdf.stem}")
-                log(f"{corp} {pdf.stem}: 발행일이 없어 적재하지 않음")
-                continue
-            path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
-            saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-            doc, reused = _document(pdf, meta, path)
-            v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
-            doc["parents"], doc["chunks"] = _chunks(doc["document_key"], doc)
-            if not reused or v["attempted"] or saved is None or _fingerprint(saved) != _fingerprint(doc):
-                _write(Path(out_dir) / "ir" / corp / f"{pdf.stem}.json", doc)
-            for k in ("done_now", "attempted", "done", "pending", "failed"):
-                done["vision"][k] += v[k]
-            done["vision"]["api_down"] |= v["api_down"]
-            key, chunks = doc["document_key"], doc["chunks"]
-            if _loaded(collection, doc):
-                done["reused"] += 1
-            else:
-                collection.delete(where={"document_key": key})
-                if chunks:
-                    vectors = _embed([c["embed_text"] for c in chunks], model)
-                    fp = _fingerprint(doc)
-                    collection.add(ids=[c["id"] for c in chunks], embeddings=vectors.tolist(), documents=[c["text"] for c in chunks],
-                                   metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in chunks])
-                done["reloaded"] += 1
-            done["documents"] += 1
-            done["chunks"] += len(chunks)
-            log(f"{key}: 조각 {len(chunks)}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
+            try:
+                _load_one(pdf, corp, out_dir, collection, vision, model, done, log)
+            except Exception as e:
+                done["failed_docs"].append(f"{corp}:{pdf.stem}:{type(e).__name__}")
+                log(f"{corp} {pdf.stem}: 적재 실패({type(e).__name__}) — 다음 문서로 넘어감")
     return done
+
+
+def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, done: dict, log) -> None:
+    meta = json.loads(pdf.with_suffix(".json").read_text(encoding="utf-8"))
+    if not meta.get("published_date"):
+        done["no_date"].append(f"{corp}:{pdf.stem}")
+        log(f"{corp} {pdf.stem}: 발행일이 없어 적재하지 않음")
+        return
+    path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    doc, reused = _document(pdf, meta, path)
+    v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
+    doc["parents"], doc["chunks"] = _chunks(doc["document_key"], doc)
+    if not reused or v["attempted"] or saved is None or _fingerprint(saved) != _fingerprint(doc):
+        _write(Path(out_dir) / "ir" / corp / f"{pdf.stem}.json", doc)
+    for k in ("done_now", "attempted", "done", "pending", "failed"):
+        done["vision"][k] += v[k]
+    done["vision"]["api_down"] |= v["api_down"]
+    key, chunks = doc["document_key"], doc["chunks"]
+    if _loaded(collection, doc):
+        done["reused"] += 1
+    else:
+        collection.delete(where={"document_key": key})
+        if chunks:
+            vectors = _embed([c["embed_text"] for c in chunks], model)
+            fp = _fingerprint(doc)
+            collection.add(ids=[c["id"] for c in chunks], embeddings=vectors.tolist(), documents=[c["text"] for c in chunks],
+                           metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in chunks])
+        done["reloaded"] += 1
+    done["documents"] += 1
+    done["chunks"] += len(chunks)
+    log(f"{key}: 조각 {len(chunks)}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
 
 
 def _collection(target: str):
