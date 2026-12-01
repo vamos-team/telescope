@@ -19,7 +19,8 @@ def fake_analysis_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, 
     documents = payload.get("allowed_documents") or []
     as_of = ctx.as_of_date.isoformat() if ctx.as_of_date else None
 
-    table = next((c for c in cards if c.get("kind") == "table" and c.get("rows") and c.get("cols")), None)
+    table = next((c for c in cards if c.get("kind") == "table" and isinstance(c.get("tableId"), str)
+                  and c["tableId"].strip() and c.get("rows") and c.get("cols")), None)
     evidence: list[dict[str, Any]] = []
     facts: list[dict[str, Any]] = []
     if table is not None and as_of is not None:

@@ -55,3 +55,16 @@ def test_empty_canvas_still_has_the_contract_shape():
     assert result["review"]["claims"][0]["verdict"] == "부족"
     assert result["review"]["insights"][0]["facts"] == []
     assert result["meta"]["warnings"] == [FAKE_NOTICE] and result["meta"]["dataVersionId"] == 3
+
+
+def test_skips_table_cards_without_a_table_id():
+    payload = {**PAYLOAD, "canvas": {**PAYLOAD["canvas"], "cards": [
+        {"id": "t0", "kind": "table", "tableId": " ", "rows": [1], "cols": [0]},
+        {"id": "t1", "kind": "table", "rows": [1], "cols": [0]},
+        {"id": "t2", "kind": "table", "tableId": "KT_2026Q1_is", "rows": [2], "cols": [1]},
+    ]}}
+
+    result = fake_analysis_result(CTX, payload)
+
+    assert result["review"]["claims"][0]["evidence"][0]["cite"] == "[KT_2026Q1_is#r2c1]"
+    assert result["review"]["findings"][0]["cardId"] == "t2"

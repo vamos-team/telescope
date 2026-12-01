@@ -51,4 +51,37 @@ class PythonAiClientStubAnalysisTest {
         assertThat(status.result()).isInstanceOf(Map.class);
         assertThat(((Map<?, ?>) status.result()).keySet()).map(Object::toString).contains("schemaVersion", "review", "meta");
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 표_ID가_비었거나_없는_표_카드는_건너뛰고_다음_표_카드를_근거로_든다() {
+        AnalysisRequest request = new AnalysisRequest("12", LocalDate.of(2026, 3, 31), null, null, List.of(),
+                new AnalysisRequest.CanvasSnapshot(5L, 0L, "2026년 1분기", List.of(
+                        Map.of("id", "t0", "kind", "table", "tableId", " ", "rows", List.of(1), "cols", List.of(0)),
+                        Map.of("id", "t1", "kind", "table", "rows", List.of(1), "cols", List.of(0)),
+                        Map.of("id", "t2", "kind", "table", "tableId", "KT_2026Q1_is", "rows", List.of(2), "cols", List.of(1))),
+                        List.of()));
+
+        Map<String, Object> review = (Map<String, Object>) PythonAiClientStub.fakeAnalysisResult(request).get("review");
+        Map<String, Object> claim = ((List<Map<String, Object>>) review.get("claims")).getFirst();
+        assertThat((List<Map<String, Object>>) claim.get("evidence"))
+                .extracting(e -> e.get("cite")).containsExactly("[KT_2026Q1_is#r2c1]");
+    }
+
+    @Test
+    void 최근_작업만_남기고_오래된_작업은_지운다() {
+        PythonAiClientStub stub = new PythonAiClientStub();
+        AnalysisRequest request = new AnalysisRequest("12", LocalDate.of(2026, 3, 31), null, null, List.of(),
+                new AnalysisRequest.CanvasSnapshot(5L, 0L, "2026년 1분기", List.of(), List.of()));
+        String oldest = stub.startAnalysis(request).jobId();
+        String latest = oldest;
+        for (int i = 0; i < PythonAiClientStub.MAX_TRACKED_JOBS; i++) {
+            latest = stub.startAnalysis(request).jobId();
+        }
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        stub.getJobStatus(com.telescope.research.job.entity.JobType.ANALYSIS, oldest))
+                .isInstanceOf(AiJobNotFoundException.class);
+        assertThat(stub.getJobStatus(com.telescope.research.job.entity.JobType.ANALYSIS, latest)).isNotNull();
+    }
 }
