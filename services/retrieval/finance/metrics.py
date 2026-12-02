@@ -133,10 +133,12 @@ def query_metrics(cur, companies: list[str] | None = None, metrics: list[str] | 
         code = corp_code_of(n)
         if code is None:
             raise InvalidQuery(f"알 수 없는 회사입니다: {n}")
-        corps.append(code)
-    wanted = [BY_ID.get(m) for m in (metrics or [m.id for m in METRICS])]
+        if code not in corps:              # 같은 회사를 이름·고유번호로 두 번 줘도 한 번만
+            corps.append(code)
+    ids = list(dict.fromkeys(metrics or [m.id for m in METRICS]))
+    wanted = [BY_ID.get(m) for m in ids]
     if None in wanted:
-        raise InvalidQuery(f"알 수 없는 지표입니다: {[m for m, w in zip(metrics or [], wanted) if w is None]}")
+        raise InvalidQuery(f"알 수 없는 지표입니다: {[m for m, w in zip(ids, wanted) if w is None]}")
     lo = _bound(period_from, low=True) if period_from else (0, 0)
     hi = _bound(period_to, low=False) if period_to else (9999, 9)
     in_range = lambda p: lo <= period_key(p) <= hi  # noqa: E731
@@ -293,11 +295,11 @@ def _period_of(f: _Fact) -> list[tuple[str, str]]:
 
 
 def _pick(found: list[tuple[_Fact, str]], concepts: tuple[str, ...]) -> tuple[_Fact, str] | None:
-    """앞 순서 개념 → 그 기간을 자기 기간으로 하는 공시 → 최근 공시."""
+    """그 기간을 자기 기간으로 하는 공시 → 앞 순서 개념 → 최근 공시. 4분기 계산(_q4)도 같은 순서를 쓴다."""
     if not found:
         return None
     rank = {c: i for i, c in enumerate(concepts)}
-    return min(found, key=lambda t: (rank.get(t[0].concept, 99), t[1] != "own", -int(t[0].rcept_no)))
+    return min(found, key=lambda t: (t[1] != "own", rank.get(t[0].concept, 99), -int(t[0].rcept_no)))
 
 
 def _values(m, corp, basis, concepts, facts, members, roles) -> list[dict[str, Any]]:
@@ -346,9 +348,8 @@ def _values(m, corp, basis, concepts, facts, members, roles) -> list[dict[str, A
 
 def _q4(p, by, concepts, basis, roles) -> dict[str, Any] | None:
     """4분기 손익 = 연간(사업보고서) − 3분기 누적(3분기보고서). 원본 둘을 derived.inputs로."""
-    annual = _pick([t for t in by.get((p, "annual"), []) if t[1] == "own"] or by.get((p, "annual"), []), concepts)
-    ytd = _pick([t for t in by.get((f"{p[:4]}Q3", "ytd_q3"), []) if t[1] == "own"]
-                or by.get((f"{p[:4]}Q3", "ytd_q3"), []), concepts)
+    annual = _pick(by.get((p, "annual"), []), concepts)
+    ytd = _pick(by.get((f"{p[:4]}Q3", "ytd_q3"), []), concepts)
     if annual is None or ytd is None:
         return None
     a, y = annual[0], ytd[0]
