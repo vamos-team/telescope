@@ -403,7 +403,10 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 } }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending }` |
+
+- 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`를 호출한다. 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
+- 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
 
 - 상태 조회 규약은 다른 작업과 같다(2.4). 화면이 폴링하지 않으므로 backend 스케줄러가 1분마다 확인한다.
 - **멱등(다른 작업과 다름)**: 같은 `dataSyncRunId`로 다시 오면 ai/server는 새로 만들지 않고 처음 작업의 `jobId`를 돌려준다(두 번째 요청 내용은 쓰지 않음). 그래서 backend는 시작 실패 중 **응답이 온 거절**(`4xx`/`5xx`)만 `markFailed`로 끝내고, 응답을 못 받았거나 받은 번호를 저장하지 못한 작업은 QUEUED로 두고 다음 확인 때 다시 보낸다(2.5·2.8과 다름, `datasync.md` S12).

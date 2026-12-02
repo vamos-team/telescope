@@ -501,8 +501,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `POST /api/v1/data-sync-runs` | 새로 시작 `202`, 이미 진행 중이면 `200`(그 실행). 대상 회사가 설정되지 않았으면 `400 C001` |
 | `GET /api/v1/data-sync-runs` | 최근 실행 20건 |
 
-응답(실행 하나): `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active }`.
+응답(실행 하나): `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active, warnings }`.
 진행은 `GET /api/v1/jobs/{jobId}`로도 본다. 예약 실행은 서버가 매일 정해진 시각(배포 설정 `DATASYNC_CRON`)에 시작한다.
+
+- `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0 }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 관리자는 이 필드로 문서 적재 경고를 구분한다.
+- `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글) 중 실패한 단계다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
+- `rawOnly`는 원문 그대로 남긴 항목 수, `parsePending`은 재처리 대기 수다. 아직 끝나지 않았거나 경고 수집 전의 기존 실행이면 `warnings: null`이다. 새 코드가 필드 없는 이전 작업 결과를 받으면 빈 경고로 저장한다.
 
 ### 7.5 분석(검토) [현재] (#218)
 

@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
  * @param errorMessage  실패 사유
  * @param dataVersionId 이 실행이 만든 판. 성공했을 때만 있다
  * @param active        그 판이 지금 활성인지
+ * @param warnings      문서 적재 경고. 작업이 끝나기 전과 경고 수집 전의 이력은 null
  */
 public record DataSyncRunResponse(
         Long id,
@@ -30,6 +31,7 @@ public record DataSyncRunResponse(
         LocalDateTime finishedAt,
         String errorMessage,
         Long dataVersionId,
-        boolean active
+        boolean active,
+        DataSyncWarnings warnings
 ) {
 }
