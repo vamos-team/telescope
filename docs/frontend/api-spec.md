@@ -20,7 +20,7 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 오래 걸리는 작업 | `202` + `{ jobId }`를 받고 `GET /api/v1/jobs/{id}`를 `SUCCEEDED`·`FAILED`까지 폴링한 뒤 결과 조회 API를 부름. 콜백 없음                                                                                                                                                                                                                 |
 | 권한        | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 화면이 지금 요청한 본인 것만 보여 준다(backend 규약과 다름, 9장). 공용 문서 수집·삭제는 관리자만                                                                                                                                                      |
 | 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
-| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`). 로컬 개발 · 데모 · Electron은 기본 `local`. 서버 모드에서도 검색·비교·카드 태그·분석은 아직 목업이 계산한다 |
+| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
 | 용어        | 화면의 "페이지" = 캔버스 + 분석. API 경로는 `canvases`를 그대로 쓴다                                                                                                                                                                                                                                                                   |
 
 
@@ -571,7 +571,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 재무상태표 지표(`A` · `L` · `E` · `cash` · `ppe` · `asset` 등)의 4분기 값은 그 시점 잔액이라 계산하지 않고 공시 행을 그대로 읽으므로 `derived`가 없고 `tableId`가 있다.
 
-화면 구현 상태: 데모 고정 파일(`financials.json`)에는 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 숫자에서 원본 표로 가는 길은 아직 화면에 없고, 들어올 때 이 필드를 쓴다.
+화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 숫자에서 원본 표로 가는 길은 아직 화면에 없고, 들어올 때 이 필드를 쓴다. MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
 
 
 | 지표 ID                    | 이름                     | XBRL 개념 (앞에서부터 있는 것)                                                                                                                                                                                                                      | 기준                    |
@@ -589,7 +589,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `capex`                  | CapEx(유형자산 취득, 현금흐름표)  | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`. KT 연결은 회사 확장 개념 `entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities`(이름표 `유형자산 및 투자부동산의 취득`, 아래 주의) | 연결 · SKT 별도           |
 | `asset`                  | 유형 · 무형자산 계정별 장부금액(분기). MVP 대시보드에서 뺌(D30) | `ifrs-full_PropertyPlantAndEquipment`(`ClassesOfPropertyPlantAndEquipmentAxis`) · `IntangibleAssetsOtherThanGoodwill`(무형자산 종류 축), 멤버별                                                                                                     | SKT 별도                |
 | `mob`                    | 이동전화수익                 | 수익 분해 차원 값이라 이번 범위에서 뺌 → `missing`(`not_in_xbrl`)                                                                                                                                                                                         | —                     |
-| `dps` · `payout`         | 주당 배당금 · 배당성향. MVP 대시보드에서 뺌(D30) | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). 화면은 배당 공시에서 옮긴 값을 출처와 함께 따로 표시                                                                                                                                                                   | —                     |
+| `dps` · `payout`         | 주당 배당금 · 배당성향. MVP 대시보드에서 뺌(D30, #324) | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). `cf_dps`·`ins_div` 패널은 화면에서 제외함 | —                     |
 
 
 **주의 — KT `capex` 개념 이름은 내용과 다르다.** KT의 회사 확장 개념 이름에는 `IntangibleAsset`이 들어 있지만 **무형자산 취득이 아니다.** KT가 요소 이름을 잘못 지었고(처분 행 `DisposalOfIntangibleAssetAndInvestmentPropertyy`도 같음), 실제 이름표(`label`·`fact_annotation.concept_label`, DART가 그리는 값)는 `유형자산 및 투자부동산의 취득`이다. 무형자산 취득은 `ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities`(`투자활동으로 분류된 무형자산의 취득`)로 **따로 있고 `capex`에 넣지 않는다.** 2025년 적재본으로 확인: 유형자산 및 투자부동산의 취득 3,596,545백만원 · 무형자산의 취득 444,214백만원이 서로 다른 행이고, 투자활동 현금흐름 소계 −4,518,311백만원이 두 행을 각각 한 번씩 더해 맞는다(2023 · 2024도 같다). 그래서 SKT · LGU+의 유형자산 취득과 비교해도 기준이 어긋나지 않는다. 남은 차이는 KT가 투자부동산을 같은 행에 묶어 공시해 떼어낼 수 없다는 점뿐이며, 9장에 정의 미정으로 남겨 두었다. 개념 이름만 보고 이 값을 무형자산으로 바꾸거나 `missing`으로 두면 안 된다.
@@ -670,7 +670,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 6.1 비교 계산 (화면, D34)
 
-비교 카드(시각화 포함, D35)가 쓴다. **서버 API를 만들지 않고 화면이 계산한다**(`api.compare`, `docs/frontend/canvas-cards.md` D34). 아래 응답 모양은 화면 계산 결과의 모양이다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → retrieval `METRICS`의 같은 계정(D29) → 개념 사전 → 같은 계정 이름이다. **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 같은 `stdConceptId`, 계정 사전, 같은 계정 이름으로 맞춘 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
+비교 카드(시각화 포함, D35)가 쓴다. **서버 API를 만들지 않고 화면이 계산한다**(`api.compare`, `docs/frontend/canvas-cards.md` D34·D36). 아래 응답 모양은 화면 계산 결과의 모양이다. 맞추는 순서는 ① 행의 `stdConceptId`(4.2)가 같은 것 → ② 화면 이름 사전(`data.json` `concepts`) → ③ 같은 계정 이름이다(원래 검토한 retrieval `METRICS` 단계는 D36에서 제외). **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 맞춘 행만 올리고, 맞추지 못한 행은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
 
 
 | 응답 `data`     | 설명                                                            | 타입              |
@@ -689,7 +689,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 사용자 대응 반영: 확인(`confirm_mapping` `accepted: true`)한 줄은 `confirmed: true`. 확인 기록의 `cells`가 지금 맞춘 셀과 다르면 `confirmed`를 비우고 화면은 "다시 확인 필요"로 보인다. ✓는 계산 결과를 바꾸지 않는다. 예전 거부 기록(`accepted: false`)은 쓰지 않는다(D34).
 
-`CompareLine`: `{ label, why, conceptId, note, values: (Part[] | null)[], totals?: (number | null)[], confirmed? }`. `values`는 `groups` 순서이고, `Part`는 `{ cardId, cellId, label, valueBil }`(십억원). `cellId` 형식은 `{tableId}#r{행}c{열}`.
+`CompareLine`: `{ label, why, concept_id, note, values: (Part[] | null)[], totals?: (number | null)[], confirmed?, recheck? }`. `values`는 `groups` 순서이고, `Part`는 `{ card_id, cell_id, label, value_bil }`(십억원). `cell_id` 형식은 `{tableId}#r{행}c{열}`. `recheck: true`이면 확인 기록의 `cells`가 지금 맞춘 셀과 달라 "다시 확인 필요"로 보인다.
 
 ## 7. 분석 (검토 · 질문 · 평가)
 
