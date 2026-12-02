@@ -527,8 +527,9 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 응답(실행 하나): `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active, warnings }`.
 진행은 `GET /api/v1/jobs/{jobId}`로도 본다. 예약 실행은 서버가 매일 정해진 시각(배포 설정 `DATASYNC_CRON`)에 시작한다.
 
-- `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0 }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 관리자는 이 필드로 문서 적재 경고를 구분한다.
+- `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0, notReadyDocuments: [] }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 관리자는 이 필드로 문서 적재 경고를 구분한다.
 - `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글) 중 실패한 단계다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
+- `notReadyDocuments`(#288)는 저장 확인에 실패하는 등 준비되지 않아 판에 넣지 않은 공용 문서 `[{ documentKey, docVersion, docType, reason }]`다. `reason`은 적재기의 사유 코드(`stored_count_mismatch`, `load_failed:ValueError` 등)이고, 모양이 다르면 `unknown`이다. 적재 전에 실패한 문서는 `docVersion`이 `null`이다. 이 필드가 생기기 전의 실행은 빈 목록이다.
 - `rawOnly`는 원문 그대로 남긴 항목 수, `parsePending`은 재처리 대기 수다. 아직 끝나지 않았거나 경고 수집 전의 기존 실행이면 `warnings: null`이다. 새 코드가 필드 없는 이전 작업 결과를 받으면 빈 경고로 저장한다.
 
 ### 7.5 분석(검토) [현재] (#218)
@@ -542,7 +543,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `canvasId` | ○ | 분석할 캔버스. 편집 권한(소유자·편집)이 있어야 한다(A4) |
 | `userInput` | | 이번 실행에만 쓰는 검토 기준. 2,000자 이하. 비었거나 공백뿐이면 없는 것으로 본다(C3, A15) |
 
-기준 시점은 받지 않는다. 서버가 캔버스 분기의 마지막 날로 계산한다(C2, A12). 허용 문서(그 캔버스 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것, 문서마다 최근 버전 하나)와 활성 재무 데이터 판도 서버가 정한다.
+기준 시점은 받지 않는다. 서버가 캔버스 분기의 마지막 날로 계산한다(C2, A12). 활성 재무 데이터 판과 허용 문서(그 캔버스에 올려 기준 시점까지 발행되고 자료 준비가 끝난 문서, 그 판에 적재된 공용 문서 중 기준 시점에 유효한 것(#288), 문서마다 최근 버전 하나)도 서버가 정한다.
 
 | 응답 | 상황 |
 |---|---|

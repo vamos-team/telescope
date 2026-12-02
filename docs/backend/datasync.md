@@ -39,7 +39,9 @@
 | 클래스 | 역할 |
 |---|---|
 | `DataSyncService` | 시작(중복 방지), 결과 확인(`pollUnfinished`), 이력, 활성 판 조회 |
-| `DataSyncResultHandler` | `JobResultHandler`(`DATA_SYNC`). 결과의 `duckdbPath`로 새 판을 켜고 이전 판을 끔 |
+| `DataSyncResultHandler` | `JobResultHandler`(`DATA_SYNC`). 결과의 `duckdbPath`로 새 판을 켜고 이전 판을 끔. 준비된 공용 문서를 등록해 새 판에 묶음(#288) |
+| `DataSyncDocuments` | 결과의 `embed`·`documentList`를 읽고 계약을 확인(#288) |
+| `DataVersionDocument` | 판에 들어간 공용 문서 버전(V23) |
 | `DataSyncScheduler` | 시작 신호(cron)와 결과 확인(주기). 예외는 로그로만 남김 |
 | `DataSyncController` | `POST`·`GET /api/v1/data-sync-runs` (관리자 전용) |
 | `DataSyncRun`, `DataVersion` | 엔티티. 스키마는 `V5`, `V14`, 경고 JSON은 `V22` |
@@ -244,6 +246,16 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - **문서 경고**: 결과의 `failedSteps`·`rawOnly`·`parsePending`을 전달한다. 단계 전체 오류뿐 아니라 `failed_docs`가 있는 단계도 `failedSteps`에 포함한다. 경고에 문서별 예외 원문·경로를 노출하지 않는다.
 - **판과 경고의 관계**: 문서에 문제가 있어도 유효한 DuckDB의 S3 업로드·활성화는 진행하고, 작업 상태는 `SUCCEEDED`일 수 있다. `DataSyncRun.warnings`(JSONB, V22)에 경고를 한 번 저장하며 판 전환과 같은 트랜잭션이다. 관리자 이력 API의 `warnings`로 조회한다(화면 표시 구현은 frontend 담당).
 - **호환**: 기존 실행의 `warnings`는 null로 남긴다. 아직 진행 중인 실행도 null이다. 새 코드가 이전 worker의 결과를 받으면 없는 경고 키는 `failedSteps: []`, `rawOnly: 0`, `parsePending: 0`으로 저장한다. 잘못된 단계명·음수·소수 등 계약 위반은 정상 완료로 확정하지 않는다.
+
+### S18. 같은 배치의 공용 문서를 판에 묶는다 (#288)
+
+- **문제**: 적재기가 `embed`와 `documentList`를 돌려주는데 job-shell이 버려, 적재된 공시·IR이 PostgreSQL에 없었다. 그래서 허용 문서 필터를 통과하지 못해 분석 근거로 쓰이지 않았다.
+- **결정**: job-shell은 두 값을 결과에 싣는다(원본·문서 JSON 위치는 작업 폴더 기준 상대 경로만, 절대 경로·상위 폴더는 비운다). research는 판 전환과 같은 트랜잭션에서 `ready=true` 문서를 등록하고 새 판의 `DataVersionDocument`로 묶으며, 모델을 `DataVersion.embed`에 남긴다.
+- **판과 문서의 관계**: 판 하나 : 문서 버전 여러 개. 같은 내용 버전은 여러 판이 공유한다. 종료일(`validTo`)은 판마다 둔다. 등록 규칙과 결정 이유는 `document.md` 8장(P1~P8).
+- **경고**: 준비되지 않은 문서는 `warnings.notReadyDocuments`에 문서 키·내용 버전·종류·사유 코드로 남긴다(S17과 같이 사유 원문·경로 없음). 이전 이력은 빈 목록으로 읽는다.
+- **추적 기록**: 받은 목록 전체(준비·실패, 원본·문서 JSON 상대 위치)는 `data_sync_run.documents`(JSONB)에 한 번 남긴다. 관리자 API에는 싣지 않는다(`document.md` P9).
+- **계약 위반**: job-shell은 목록 모양이 다르거나 준비된 문서가 있는데 모델이 없으면 판을 올리지 않는다(`LOAD_FAILED`). research도 같은 경우와 키·회사·종류·날짜가 다르면 완료하지 않는다. 이전 worker 결과처럼 목록이 없으면 빈 목록으로 받는다.
+- **확인한 근거**: `test_datasync.py`(목록·모델·상대 위치 전달과 절대 경로 제외, 목록 없는 결과, 계약 위반 시 업로드 안 함), `DataSyncServiceTest`(등록·판 묶음·재사용·다음 버전·실패 목록·추적 기록·되돌림).
 
 ### 운영 반영과 전체 적재 결과 인계
 
