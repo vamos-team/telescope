@@ -1824,3 +1824,8 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .flow-wrap .vue-flow__pane.dragging{cursor:grabbing}
 .dockbar button[aria-pressed="true"]{background:var(--primary-weak);color:var(--primary-text)}
 .dockbar .dsep{width:1px;align-self:stretch;margin:6px 2px;background:var(--line)}
+/* 카드 상태: 마우스를 올리면 테두리를 진하게, 끄는 동안은 들어 올린 그림자와 쥔 손 커서 (고른 카드 테두리는 위 규칙 그대로) */
+.vue-flow__node .card{transition:box-shadow .15s,border-color .15s}
+.vue-flow__node:not(.act):not(.picked):not(.rel):hover .card{border-color:var(--line-2)}
+.vue-flow__node.dragging .card{box-shadow:var(--shadow-pop)}
+.vue-flow__node.dragging .card>header{cursor:grabbing}
