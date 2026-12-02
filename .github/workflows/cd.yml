@@ -210,6 +210,8 @@ jobs:
         # apply가 매 실행마다 7개 이미지 태그를 세팅하므로(변경 없으면 no-op), 바뀐 서비스만 확인하면
         # 이전 배포가 push 후 apply 전에 실패해 클러스터가 뒤처진 경우를 놓칠 수 있다(코드래빗). 최신이면 즉시 끝나 비용이 거의 없다.
         run: |
+          # 토픽 Job은 spec.template이 불변이라 바뀐 채로 apply하면 실패한다. 매번 지우고 다시 만든다(--if-not-exists라 안전).
+          kubectl -n "$NAMESPACE" delete job kafka-topics --ignore-not-found
           kubectl -n "$NAMESPACE" apply -k .
           kubectl -n "$NAMESPACE" rollout status deployment/research --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/auth --timeout=300s
@@ -217,6 +219,7 @@ jobs:
           kubectl -n "$NAMESPACE" rollout status deployment/frontend --timeout=300s
           kubectl -n "$NAMESPACE" rollout status statefulset/chroma --timeout=300s
           kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=300s
+          kubectl -n "$NAMESPACE" wait --for=condition=complete job/kafka-topics --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/pg-proxy --timeout=120s
           kubectl -n "$NAMESPACE" rollout status statefulset/agent --timeout=300s
           kubectl -n "$NAMESPACE" rollout status statefulset/ingestion-worker --timeout=300s
