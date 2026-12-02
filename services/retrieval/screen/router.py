@@ -14,11 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from auth import verify_internal_api_key
-from data_version import DataVersion, OpenVersion
-from finance import xbrl
-from finance.metrics import query_metrics
-from finance.search import TableIndex, search_tables
-from finance.tables import get_table
+from stores.duckdb import xbrl
+from stores.duckdb.metrics import query_metrics
+from stores.duckdb.search import TableIndex, search_tables
+from stores.duckdb.tables import get_table
+from stores.duckdb.version import DataVersion, OpenVersion
 
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
 

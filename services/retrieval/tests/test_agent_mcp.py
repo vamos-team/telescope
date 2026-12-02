@@ -13,8 +13,8 @@ from fastmcp.client.transports import StreamableHttpTransport
 
 from agent_mcp.schemas import FinancialGrid
 from config import Settings
-from finance.grid import query_grid
 from main import create_app
+from stores.duckdb.grid import query_grid
 from tests.conftest import API_KEY, FIXTURE
 
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-Of-Date": "2026-12-31",

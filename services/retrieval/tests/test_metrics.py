@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from errors import InvalidQuery
-from finance.metrics import query_metrics
+from stores.duckdb.metrics import query_metrics
 from tests.conftest import VERSION
 
 
@@ -96,7 +96,7 @@ def test_duplicate_companies_and_metrics_are_queried_once(cur) -> None:
 
 def test_pick_prefers_own_filing_before_concept_order() -> None:
     """한 기간 값은 자기 기간 공시가 먼저다. 4분기 계산(_q4)과 같은 순서."""
-    from finance.metrics import _Fact, _pick
+    from stores.duckdb.metrics import _Fact, _pick
     end = date(2025, 12, 31)
     own = _Fact("20260318000001", "00159023", "11011", end, "second", "duration", date(2025, 1, 1), end, 1, "c")
     other = _Fact("20270318000001", "00159023", "11011", date(2026, 12, 31), "first", "duration",

@@ -10,10 +10,10 @@ from datetime import date
 from typing import Any
 
 from errors import InvalidQuery
-from finance import xbrl
-from finance.companies import company_name, corp_code_of
-from finance.metrics import _KT_CAPEX, KT, _Fact, _facts, _filings, _pick, _statement_roles
-from finance.tables import build_tables
+from stores.duckdb import xbrl
+from stores.duckdb.companies import company_name, corp_code_of
+from stores.duckdb.metrics import _KT_CAPEX, KT, _Fact, _facts, _filings, _pick, _statement_roles
+from stores.duckdb.tables import build_tables
 
 
 @dataclass(frozen=True)

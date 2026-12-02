@@ -1,4 +1,4 @@
-"""retrieval: 읽기 전용 조회 서비스. 두 입구가 같은 조회 코드(finance/, data_version.py)를 쓴다.
+"""retrieval: 읽기 전용 조회 서비스. 두 입구가 같은 조회 코드(stores/)를 쓴다.
 
     /internal/v1/...  화면용 HTTP (screen/). 범위는 요청 본문
     /mcp              agent용 MCP (agent_mcp/). 범위는 X-Scope-* 헤더
@@ -8,11 +8,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from agent_mcp.server import create_server, mount
+from agent_mcp import create_server, mount
 from config import Settings
-from data_version import DataVersionStore
 from errors import RetrievalError
-from screen.router import router as screen_router
+from screen import router as screen_router
+from stores.duckdb.version import DataVersionStore
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

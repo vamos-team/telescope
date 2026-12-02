@@ -1,4 +1,5 @@
 """도구 응답 모델. 필드는 snake_case(docs/ai/api-spec.md 1장)."""
+
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -47,14 +48,40 @@ class FilingTable(BaseModel):
     def from_table(cls, t: dict[str, Any], max_rows: int | None) -> FilingTable:
         rows = t["rows"][:max_rows] if max_rows else t["rows"]
         return cls(
-            table_id=t["tableId"], rcept_no=t["rceptNo"], corp_code=t["corpCode"], company=t["company"],
-            rcept_date=t["rceptDate"], report_code=t["reportCode"], period=t["period"], title=t["title"],
-            basis="separate" if t["basis"] == "별도" else "consolidated", unit=t["unit"],
-            cols=[Column(c=i, name=name, period_type=p["type"], start_date=p["start"], end_date=p["end"])
-                  for i, (name, p) in enumerate(zip(t["cols"], t["colPeriods"]))],
-            rows=[Row(r=r["r"], label=r["label"], concept=r["conceptId"], std_concept=r["stdConceptId"],
-                      depth=r["depth"], path=r["path"], values=r["values"]) for r in rows],
-            total_rows=len(t["rows"]), truncated=len(rows) < len(t["rows"]),
+            table_id=t["tableId"],
+            rcept_no=t["rceptNo"],
+            corp_code=t["corpCode"],
+            company=t["company"],
+            rcept_date=t["rceptDate"],
+            report_code=t["reportCode"],
+            period=t["period"],
+            title=t["title"],
+            basis="separate" if t["basis"] == "별도" else "consolidated",
+            unit=t["unit"],
+            cols=[
+                Column(
+                    c=i,
+                    name=name,
+                    period_type=p["type"],
+                    start_date=p["start"],
+                    end_date=p["end"],
+                )
+                for i, (name, p) in enumerate(zip(t["cols"], t["colPeriods"]))
+            ],
+            rows=[
+                Row(
+                    r=r["r"],
+                    label=r["label"],
+                    concept=r["conceptId"],
+                    std_concept=r["stdConceptId"],
+                    depth=r["depth"],
+                    path=r["path"],
+                    values=r["values"],
+                )
+                for r in rows
+            ],
+            total_rows=len(t["rows"]),
+            truncated=len(rows) < len(t["rows"]),
             cite_format=f"[{t['tableId']}#r{{r}}c{{c}}]",
         )
 
@@ -100,7 +127,12 @@ class FinancialGrid(BaseModel):
     rows: list[GridRow] | list[Cell]
 
     @classmethod
-    def from_grid(cls, g: dict[str, Any], data_version_id: int, compact: bool) -> FinancialGrid:
+    def from_grid(
+        cls, g: dict[str, Any], data_version_id: int, compact: bool
+    ) -> FinancialGrid:
         row = Cell if compact else GridRow
-        return cls(**{k: v for k, v in g.items() if k != "rows"}, data_version_id=data_version_id,
-                   rows=[row.model_validate(r) for r in g["rows"]])
+        return cls(
+            **{k: v for k, v in g.items() if k != "rows"},
+            data_version_id=data_version_id,
+            rows=[row.model_validate(r) for r in g["rows"]],
+        )

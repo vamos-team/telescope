@@ -5,30 +5,21 @@
 """
 from __future__ import annotations
 
-import math
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from finance.metrics import METRICS, Metric
-from finance.tables import build_tables, filings
+from stores.duckdb.metrics import METRICS, Metric
+from stores.duckdb.tables import build_tables, filings
+from stores.text import BM25, bigrams, norm
 
 _COMPANIES = ((re.compile(r"^(sk브로드밴드|skb(?![a-z]))", re.I), "SK브로드밴드"),
               (re.compile(r"^(skt|sk텔레콤)", re.I), "SKT"), (re.compile(r"^(kt(?![a-z])|케이티)", re.I), "KT"),
               (re.compile(r"^(lgu|lg유플러스|엘지)", re.I), "LGU+"))
 _STOP = {"이유", "얼마", "어떻게", "무엇", "알려줘", "비교", "추이", "얼마나", "어때"}
 _JOSA = re.compile(r"(으로|에서|이유는|은|는|이|가|을|를|의|에|와|과|도|로)$")
-
-
-def _norm(s: str) -> str:
-    return re.sub(r"\s+", "", s or "").lower()
-
-
-def _bigrams(s: str) -> list[str]:
-    s = _norm(s)
-    return [s] if len(s) < 2 else [s[i:i + 2] for i in range(len(s) - 1)]
 
 
 def parse_question(q: str) -> tuple[list[str], list[str]]:
@@ -68,29 +59,15 @@ class TableIndex:
                 meta = {k: t[k] for k in ("tableId", "company", "title", "basis", "period", "unit", "rceptDate")}
                 for row in t["rows"]:
                     self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],
-                                          _bigrams(row["label"])))
-        n = len(self.rows) or 1
-        self.avg = sum(len(x.grams) for x in self.rows) / n
-        df = Counter(g for x in self.rows for g in set(x.grams))
-        self.idf = {g: math.log(1 + (n - f + 0.5) / (f + 0.5)) for g, f in df.items()}
-
-    def _bm25(self, q: list[str], k1: float = 1.2, b: float = 0.75) -> list[float]:
-        out = []
-        for x in self.rows:
-            s = 0.0
-            for g in q:
-                f = x.grams.count(g)
-                if f:
-                    s += self.idf[g] * f * (k1 + 1) / (f + k1 * (1 - b + b * len(x.grams) / self.avg))
-            out.append(s)
-        return out
+                                          bigrams(row["label"])))
+        self.bm25 = BM25([x.grams for x in self.rows])
 
     def search_word(self, word: str, k: int = 20, allowed: set[int] | None = None) -> dict[str, dict[str, Any]]:
         """낱말 하나로 찾은 행을 표별로 묶는다. allowed(행 번호)가 있으면 그 행만 순위를 매긴다.
         회사·기준 시점 거르기를 상위 k*3개를 자르기 전에 해야, 다른 회사 행에 밀려 결과가 비지 않는다."""
         ok = (lambda i: True) if allowed is None else allowed.__contains__
-        qg = _bigrams(word)
-        scores = self._bm25(qg)
+        qg = bigrams(word)
+        scores = self.bm25.scores(qg)
         direct = sorted(((i, s) for i, s in enumerate(scores)
                          if s > 0 and ok(i) and all(g in self.rows[i].grams for g in qg)), key=lambda t: -t[1])[:200]
         rankings = [[(i, "직접 일치") for i, _ in direct]]
@@ -119,10 +96,10 @@ def _matching_metrics(word: str) -> list[Metric]:
     """낱말에 대응하는 지표. 넓게 걸리지 않게 단계별로 하나만 쓴다:
     1) 이름·별칭과 같음  2) 낱말을 품은 별칭('현금흐름' → 영업·투자·재무활동 현금흐름)
     3) 낱말 안에 든 별칭 중 가장 긴 것('영업이익률' → 영업이익). '유형자산감가상각비'가 '자산'·'감가상각비'에 걸리지 않는다."""
-    nq = _norm(word)
+    nq = norm(word)
     if len(nq) < 2:
         return []
-    names = [(m, [a for a in (_norm(x) for x in (m.name, *m.aliases)) if len(a) >= 2]) for m in METRICS]
+    names = [(m, [a for a in (norm(x) for x in (m.name, *m.aliases)) if len(a) >= 2]) for m in METRICS]
     exact = [m for m, ns in names if nq in ns]
     if exact:
         return exact

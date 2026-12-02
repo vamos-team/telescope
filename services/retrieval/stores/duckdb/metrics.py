@@ -14,9 +14,9 @@ from datetime import date
 from typing import Any
 
 from errors import InvalidQuery
-from finance import xbrl
-from finance.companies import COMPANIES, company_name, corp_code_of
-from finance.tables import dataset as filing_dataset
+from stores.duckdb import xbrl
+from stores.duckdb.companies import COMPANIES, company_name, corp_code_of
+from stores.duckdb.tables import dataset as filing_dataset
 
 SKT, KT = "00159023", "00190321"
 _PPE, _INTG = "ifrs-full_PropertyPlantAndEquipment", "ifrs-full_IntangibleAssetsOtherThanGoodwill"

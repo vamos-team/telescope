@@ -4,8 +4,8 @@ from datetime import date
 import pytest
 
 from errors import InvalidQuery
-from finance.grid import ACCOUNTS, query_grid
-from finance.metrics import query_metrics
+from stores.duckdb.grid import ACCOUNTS, query_grid
+from stores.duckdb.metrics import query_metrics
 
 
 def _cells(result, account):

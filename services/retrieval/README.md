@@ -4,17 +4,21 @@
 어느 데이터 판·어떤 범위를 쓸지는 부르는 쪽이 요청에 실어 보낸다.
 
 ```
-main.py              앱 조립: lifespan, 두 입구, /health
-screen/router.py     /internal/v1  화면용 HTTP (backend research). 범위는 요청 본문
-agent_mcp/           /mcp          agent용 MCP (FastMCP). 범위는 X-Scope-* 헤더
-  server.py            FastMCP 생성·도구 등록·마운트
-  tools/__init__.py    도구 목록(TOOLS)
-  tools/*.py           도구 하나에 파일 하나
-  deps.py              헤더 → 범위, 범위 → 빌린 판 (도구에 주입)
-  schemas.py           도구 응답 모델
-  middleware.py        조회 오류 → 도구 오류
-  http.py              내부 API 키, 동시 처리 상한
-finance/  data_version.py   두 입구가 같이 쓰는 조회 코드
+main.py                 앱 조립: lifespan, 두 입구, /health
+auth.py  config.py  errors.py
+screen/                 /internal/v1  화면용 HTTP (backend research). 범위는 요청 본문
+  router.py
+agent_mcp/              /mcp          agent용 MCP (FastMCP). 범위는 X-Scope-* 헤더
+  server.py               FastMCP 생성, 도구 등록(전부 읽기 전용), 마운트
+  deps.py                 헤더 → 범위, 범위 → 빌린 판 (도구에 주입)
+  schemas.py              도구 응답 모델
+  middleware.py           조회 오류 → 도구 오류
+  http.py                 내부 API 키, 동시 처리 상한
+  tools/__init__.py       도구 목록(TOOLS)
+  tools/*.py              도구 하나에 파일 하나
+stores/                 저장소별 조회 코드. 두 입구가 같이 쓴다
+  text.py                 글자 bigram·BM25
+  duckdb/                 공시 재무 수치 판: version.py(판 열기·캐시), tables·metrics·grid·search
 ```
 
 ## agent용 MCP (`/mcp`)
@@ -34,7 +38,7 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 | `get_filing_table` | `table_id`, `max_rows` | 공시 재무제표 표 하나. 칸 cite는 `[table_id#r{r}c{c}]` |
 | `query_financials` | `corp_code`, `accounts`, `basis`, `max_quarters`, `cumulative`, `compact` | 계정 × 최근 분기 값과 cite·공시일 |
 
-- 계정 키와 표준 계정 대응은 `finance/grid.py`의 `ACCOUNTS`.
+- 계정 키와 표준 계정 대응은 `stores/duckdb/grid.py`의 `ACCOUNTS`.
 - 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(4분기는 `연간 − 3분기 누적`을 `derived`로).
 - 오류는 도구 오류이고 본문은 `{"code", "message", ...}`다: `INVALID_SCOPE`, `INVALID_DATA_VERSION`,
   `DATA_VERSION_NOT_FOUND`, `TABLE_NOT_FOUND`, `TABLE_GONE`, `INVALID_QUERY`.

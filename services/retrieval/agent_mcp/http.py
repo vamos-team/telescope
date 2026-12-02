@@ -3,7 +3,9 @@ import json
 
 from auth import key_matches
 
-_UNAUTHORIZED = json.dumps({"code": "UNAUTHORIZED", "message": "인증에 실패했습니다."}, ensure_ascii=False).encode()
+_UNAUTHORIZED = json.dumps(
+    {"code": "UNAUTHORIZED", "message": "인증에 실패했습니다."}, ensure_ascii=False
+).encode()
 
 
 class Guard:
@@ -18,10 +20,19 @@ class Guard:
             await self.app(scope, receive, send)
             return
         settings = scope["state"]["settings"]
-        if not key_matches(dict(scope["headers"]).get(b"x-internal-api-key"), settings.internal_api_key):
-            await send({"type": "http.response.start", "status": 401,
-                        "headers": [(b"content-type", b"application/json"),
-                                    (b"content-length", str(len(_UNAUTHORIZED)).encode())]})
+        if not key_matches(
+            dict(scope["headers"]).get(b"x-internal-api-key"), settings.internal_api_key
+        ):
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 401,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(_UNAUTHORIZED)).encode()),
+                    ],
+                }
+            )
             await send({"type": "http.response.body", "body": _UNAUTHORIZED})
             return
         if self.slots is None:
