@@ -1,5 +1,5 @@
-"""Chroma 문서 조각 검색. 허용 문서 ∩ 발행일 ≤ as_of 안의 조각만 꺼내 글자 bigram BM25로 순위를 매긴다.
-적재본은 kf_deberta 벡터만 있고 질의를 임베딩할 모델이 이 서비스에 없어 벡터 검색은 하지 않는다."""
+"""Chroma 문서 조각 벡터 검색. 허용 문서 ∩ 발행일 ≤ as_of 안에서만 찾는다.
+이 서비스는 임베딩 모델을 두지 않는다. 질의 벡터는 부르는 쪽(agent)이 적재 때와 같은 모델로 만들어 넘긴다."""
 from __future__ import annotations
 
 import threading
@@ -8,9 +8,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from config import Settings
-from errors import DocumentsUnavailable
+from errors import DocumentsUnavailable, InvalidQuery
 from stores.companies import corp_code_of
-from stores.text import BM25, bigrams
 
 COLLECTION = "documents"
 
@@ -24,7 +23,7 @@ class DocumentStore:
 
     def search(
         self,
-        query: str,
+        query_embedding: list[float],
         allowed: tuple[str, ...],
         as_of: date,
         top_k: int,
@@ -39,27 +38,34 @@ class DocumentStore:
         ]
         if corp_code:
             where.append({"corp_code": corp_code_of(corp_code) or corp_code})
+        collection = self._open()
         try:
-            got = self._open().get(
-                where={"$and": where}, include=["documents", "metadatas"]
+            got = collection.query(
+                query_embeddings=[query_embedding],
+                n_results=top_k,
+                where={"$and": where},
+                include=["documents", "metadatas", "distances"],
             )
-        except DocumentsUnavailable:
-            raise
         except Exception as e:
+            if "dimension" in str(e).lower():
+                raise InvalidQuery("질의 벡터의 차원이 적재본과 다릅니다. 적재 때와 같은 모델로 만드세요.") from e
             raise DocumentsUnavailable("문서 검색 저장소를 읽지 못했습니다.") from e
-
-        texts, metas = got["documents"] or [], got["metadatas"] or []
-        q = bigrams(query)
-        scores = BM25([bigrams(t) for t in texts]).scores(q)
-        ranked = sorted(
-            (i for i, s in enumerate(scores) if s > 0), key=lambda i: -scores[i]
-        )
-        return [_hit(texts[i], metas[i], scores[i]) for i in ranked[:top_k]]
+        return [
+            _hit(text, meta, 1 - dist)
+            for text, meta, dist in zip(
+                got["documents"][0], got["metadatas"][0], got["distances"][0]
+            )
+        ]
 
     def _open(self):
         with self._lock:
             if self._collection is None:
-                self._collection = self._client().get_collection(COLLECTION)
+                try:
+                    self._collection = self._client().get_collection(COLLECTION)
+                except DocumentsUnavailable:
+                    raise
+                except Exception as e:
+                    raise DocumentsUnavailable("문서 검색 저장소를 열지 못했습니다.") from e
             return self._collection
 
     def _client(self):

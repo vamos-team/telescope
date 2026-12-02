@@ -15,7 +15,7 @@ from agent_mcp.schemas import FinancialGrid
 from config import Settings
 from main import create_app
 from stores.duckdb.grid import query_grid
-from tests.conftest import API_KEY, FIXTURE
+from tests.conftest import API_KEY, FIXTURE, QUERY
 
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-Of-Date": "2026-12-31",
          "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42"}
@@ -137,19 +137,19 @@ def test_two_jobs_at_once_keep_their_own_scope(server) -> None:
 
 
 def test_search_documents_stays_in_scope(server) -> None:
-    hits = _run(_call(server, "search_documents", {"query": "AI 데이터센터 매출"})).structured_content["hits"]
+    hits = _run(_call(server, "search_documents", {"query_embedding": QUERY})).structured_content["hits"]
     assert hits and {h["document_version_id"] for h in hits} <= {"41", "42"}
-    assert hits[0]["cite"] == "[doc:41]"
+    assert hits[0]["cite"] == "[doc:41]" and hits[0]["page"] == 3
     earlier = {**SCOPE, "X-Scope-As-Of-Date": "2026-01-31"}
-    hits = _run(_call(server, "search_documents", {"query": "AI 데이터센터 매출"}, earlier)).structured_content["hits"]
+    hits = _run(_call(server, "search_documents", {"query_embedding": QUERY}, earlier)).structured_content["hits"]
     assert {h["document_version_id"] for h in hits} == {"42"}
 
 
 def test_search_documents_needs_allowed_list(server) -> None:
     no_list = {k: v for k, v in SCOPE.items() if k != "X-Scope-Allowed-Document-Ids"}
-    assert _error(_run(_call(server, "search_documents", {"query": "매출"}, no_list)))["code"] == "INVALID_SCOPE"
+    assert _error(_run(_call(server, "search_documents", {"query_embedding": QUERY}, no_list)))["code"] == "INVALID_SCOPE"
     empty = {**SCOPE, "X-Scope-Allowed-Document-Ids": ""}
-    assert _run(_call(server, "search_documents", {"query": "매출"}, empty)).structured_content["hits"] == []
+    assert _run(_call(server, "search_documents", {"query_embedding": QUERY}, empty)).structured_content["hits"] == []
 
 
 @pytest.mark.parametrize("doc,code", [("99", "DOCUMENT_NOT_ALLOWED"), ("41", "UPLOAD_NOT_READY")])

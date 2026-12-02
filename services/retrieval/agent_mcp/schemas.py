@@ -153,7 +153,6 @@ class DocumentHit(BaseModel):
 
 
 class DocumentHits(BaseModel):
-    query: str
     as_of_date: str
     hits: list[DocumentHit]
 
