@@ -22,7 +22,7 @@ spec:
             - { name: TZ, value: Asia/Seoul }
             - { name: DB_PATH, value: /data/jobs.db }
             # 재무 데이터 적재 작업 폴더. 값이 있으면 PIPELINE_MODE와 상관없이 적재가 실제로 돈다.
-            # 원본(<dir>/raw)·DuckDB 판 생성은 임시 작업 공간에서 하고, 결과는 S3로 올린다
+            # 원본(<dir>/raw)과 처리 결과(<dir>/documents)는 data 볼륨에 남기고, DuckDB 판은 S3로 올린다
             - { name: DATASYNC_DATA_DIR, value: /work }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
             # 적재기가 항목 이름을 맞출 때 쓰는 임베딩 모델(공개 모델이라 토큰 없이 실행 시 Hugging Face에서 받는다).
@@ -54,9 +54,7 @@ spec:
             periodSeconds: 20
           volumeMounts:
             - { name: data, mountPath: /data }
-            - { name: work, mountPath: /work }
-      volumes:
-        - { name: work, emptyDir: {} }
+            - { name: data, mountPath: /work, subPath: work }
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:
