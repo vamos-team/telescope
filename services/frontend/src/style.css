@@ -60,7 +60,6 @@ small{color:var(--t-cap);font-size:12px}
 
 /* ---------- 카드 ---------- */
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow);min-width:340px;overflow:hidden}
-.vue-flow__node.selected .card{border-color:var(--primary-text)}
 .card>header{display:flex;align-items:center;gap:10px;padding:12px 12px 10px 14px;cursor:grab}
 .card>header .t{display:grid;flex:1;min-width:0;line-height:1.35}
 .card>header .t b{font-size:14px;color:var(--t-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -269,7 +268,6 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .tag{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:5px;background:var(--bg-grey);color:var(--t-sub);font-size:11px}
 .card.focus{box-shadow:0 0 0 3px var(--primary-text),var(--shadow-pop)}
 .vue-flow__handle{width:10px;height:10px;background:var(--surface);border:2px solid var(--primary-text)}
-.vue-flow__edge.auto .vue-flow__edge-path{stroke:var(--t-ph);stroke-dasharray:5 5;opacity:1}
 .vue-flow__edge.sel .vue-flow__edge-path{stroke-width:4!important}
 .vue-flow__edge-textbg{fill:var(--surface)}
 .vue-flow__edge-text{fill:var(--t-sub);font-size:11px;font-family:var(--font)}
@@ -822,8 +820,6 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .cprompt textarea::placeholder,.lprompt::placeholder{color:color-mix(in srgb,var(--prompt) 60%,var(--t-ph))}
 .linkbar{flex-wrap:wrap;max-width:560px}
 .lprompt{flex-basis:100%;padding:8px 10px;border-radius:10px;background:var(--prompt-weak);border:1.5px solid var(--prompt)}
-.vue-flow__edge.hasp .vue-flow__edge-textbg{fill:var(--prompt)} .vue-flow__edge.hasp .vue-flow__edge-text{fill:#fff;font-weight:700}
-.vue-flow__node-prompt.dim,.vue-flow__node.dim{opacity:.35}
 /* 상단 바 버튼: 자료 검색 회색, 프롬프트 보라 테두리, 생성하기 보라 */
 .bar button.grey{background:var(--bg-grey);color:var(--t)} .bar button.grey:hover{background:var(--line)}
 .bar .logo .home{background:none;padding:0 4px}
@@ -1813,3 +1809,18 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .cursor.following{z-index:2}
 .cursor.following svg{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--c) 70%,transparent))}
 .cursor.following span{box-shadow:0 0 0 2px #fff,0 2px 8px rgba(0,0,0,.22)}
+/* #297 카드 · 연결선: 연결 점은 마우스를 올린 카드 · 누른 카드 · 선을 끄는 중에만, 선 끝점 손잡이는 선에 마우스를 올리거나 고른 선에만 */
+.vue-flow__node .vue-flow__handle:not(.hh){opacity:0;transition:opacity .12s}
+.vue-flow__node:hover .vue-flow__handle:not(.hh),.vue-flow__node.act .vue-flow__handle:not(.hh),.flow-wrap.linking .vue-flow__handle:not(.hh){opacity:1}
+.vue-flow__edge:hover .vue-flow__edgeupdater,.vue-flow__edge.sel .vue-flow__edgeupdater{fill:var(--surface);stroke:var(--primary-text);stroke-width:1.5}
+.vue-flow__edge:hover:not(.src) .vue-flow__edge-path{stroke-width:2.6!important}
+.selbox{position:absolute;z-index:5;pointer-events:none;border:1px solid var(--primary-text);background:color-mix(in srgb,var(--primary-text) 8%,transparent);border-radius:2px}
+/* 연결 점: 배율과 상관없이 화면에서 약 10px, 둘레 약 8px까지 잡힘(--iz = 100/배율). 위치는 Vue Flow translate(±50%,-50%)라 그대로 */
+.vue-flow__handle:not(.hh){width:calc(10px * var(--iz,1));height:calc(10px * var(--iz,1));border-width:calc(1.5px * var(--iz,1))}
+.vue-flow__handle:not(.hh)::before{content:"";position:absolute;inset:calc(-8px * var(--iz,1));border-radius:50%}
+/* 도구: 선택 도구의 빈 곳은 기본 화살표, 손 도구 · Space를 누르는 동안은 손, 이동 중에는 쥔 손 */
+.flow-wrap .vue-flow__pane{cursor:default}
+.flow-wrap.hand .vue-flow__pane{cursor:grab}
+.flow-wrap .vue-flow__pane.dragging{cursor:grabbing}
+.dockbar button[aria-pressed="true"]{background:var(--primary-weak);color:var(--primary-text)}
+.dockbar .dsep{width:1px;align-self:stretch;margin:6px 2px;background:var(--line)}
