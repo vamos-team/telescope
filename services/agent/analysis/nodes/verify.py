@@ -1,0 +1,115 @@
+"""⑦ verify: 결과 확인과 계약 모양 만들기(설계 문서 6장 ⑦, api-spec 2.4·2.6). LLM을 거치지 않는다.
+
+글 속 숫자 검사는 질문 예측과 같은 코드(prediction.pipeline.numbers·unsupported)를 쓴다(설계 문서 7.3).
+"""
+
+import re
+from typing import Any
+
+from prediction.pipeline import numbers, unsupported
+
+from analysis.common import evidence_label, overall_verdict
+from analysis.nodes.judge import recheck
+from analysis.nodes.write import insights_of
+from analysis.state import AnalysisState
+
+SCHEMA_VERSION = 1
+CITE_RE = re.compile(r"\[[^\[\]\s]+\]")
+# numbers()는 '개'를 아는 단위로 보지 않아 '1개입니다'의 단위를 '개입니다'로 읽는다. 개수 단위 뒤를 띄워 '개'로 읽게 한다
+COUNT_UNIT_RE = re.compile(r"(\d)\s*(개|건|명)(?=[가-힣])")
+
+
+def _for_check(text: str) -> str:
+    """숫자 검사용 글: cite 안의 숫자(접수번호, 행·열)는 글의 숫자가 아니므로 뺀다."""
+    return COUNT_UNIT_RE.sub(r"\1\2 ", CITE_RE.sub(" ", text))
+
+
+def _counts_text(verdicts: list[str]) -> str:
+    """총평이 쓸 수 있는 개수. 코드가 센 값만 숫자 검사를 통과한다."""
+    return (f"주장 {len(verdicts)}개, 충분 {verdicts.count('충분')}개, 보통 {verdicts.count('보통')}개, "
+            f"부족 {verdicts.count('부족')}개")
+
+
+def verify(state: AnalysisState) -> dict[str, Any]:
+    lines = state.get("lines") or {}
+    cards = state.get("cards") or {}
+    texts = state.get("texts") or {}
+
+    claims_out: list[dict[str, Any]] = []
+    dropped = 0
+    for cid in state.get("order") or []:
+        c = state["claims"][cid]
+        candidates = set(c["candidates"])
+        kept = [e for e in c["evidence"] if e["cite"] in candidates and e["cite"] in lines]
+        dropped += c["dropped"] + len(c["evidence"]) - len(kept)
+        verdict = recheck(c["verdict"] or "부족", kept, lines)
+        evidence = [{"cite": e["cite"], "label": evidence_label(lines[e["cite"]]), "source": lines[e["cite"]]["source"],
+                     "publishedDate": lines[e["cite"]]["publishedDate"], "fit": e["fit"], "ok": e["ok"]} for e in kept]
+        out = {"id": c["id"], "text": c["text"], "from": c["from"], "source": c["source"], "tags": c["tags"],
+               "verdict": verdict, "evidence": evidence}
+        if c.get("cardId"):
+            out["cardId"] = c["cardId"]
+        if c.get("company"):
+            out["company"] = c["company"]
+        if verdict != "충분" and c.get("need"):
+            out["need"] = c["need"]
+        claims_out.append(out)
+
+    facts = [f for f in state.get("facts") or [] if f.get("cite") and f.get("publishedDate")]
+    verdicts = [c["verdict"] for c in claims_out]
+    allowed = set().union(
+        *(numbers(t) for t in [
+            _counts_text(verdicts),
+            *(f["text"] for f in facts),
+            *(e["label"] for c in claims_out for e in c["evidence"]),
+            *(c["text"] for c in claims_out),
+            *(c.get("need") or "" for c in claims_out),
+        ])
+    )
+    blanked: list[str] = []
+
+    def checked(path: str, text: str) -> str:
+        if text and unsupported(_for_check(text), allowed):
+            blanked.append(path)
+            return ""
+        return text
+
+    overall = texts.get("overall") or {"text": ""}
+    overall_text = checked("review.overall.text", overall.get("text") or "")
+    note = checked("review.note", texts.get("note") or "")
+    ai_texts = texts.get("insights") or {}
+    insights = [{**i, "ai": checked(f"review.insights[{n}].ai", ai_texts.get(i["id"], ""))}
+                for n, i in enumerate(insights_of(facts))]
+
+    claim_ids = {c["id"] for c in claims_out}
+    findings: list[dict[str, Any]] = []
+    for f in [*(state.get("code_findings") or []),
+              *({**f, "ref": f.get("ref") if f.get("ref") in claim_ids else None} for f in texts.get("findings") or []),
+              *({"cardId": c["cardId"], "level": "bad", "text": "근거 부족", "ref": c["id"]}
+                for c in claims_out if c["verdict"] == "부족" and c.get("cardId"))]:
+        if f["cardId"] not in cards:
+            continue
+        item = {k: f[k] for k in ("cardId", "level", "text")}
+        if f.get("ref"):
+            item["ref"] = f["ref"]
+        if item not in findings:
+            findings.append(item)
+
+    return {"result": {
+        "schemaVersion": SCHEMA_VERSION,
+        "review": {
+            "overall": {"verdict": overall_verdict(verdicts), "text": overall_text},
+            "memos": state.get("memos") or [],
+            "claims": claims_out,
+            "findings": findings,
+            "insights": insights,
+            "note": note,
+        },
+        "meta": {
+            "skippedCards": state.get("skipped") or [],
+            "droppedCites": dropped,
+            "blankedTexts": blanked,
+            "dataVersionId": (state["payload"].get("data_version") or {}).get("id"),
+            "warnings": state.get("warnings") or [],
+        },
+    }}
