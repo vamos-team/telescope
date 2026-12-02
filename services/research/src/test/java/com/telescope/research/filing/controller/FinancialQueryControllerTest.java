@@ -1,0 +1,179 @@
+package com.telescope.research.filing.controller;
+
+import com.telescope.common.auth.JwtTokenProvider;
+import com.telescope.common.auth.SecurityConfig;
+import com.telescope.common.auth.SecurityContextCurrentUserProvider;
+import com.telescope.common.config.ClockConfig;
+import com.telescope.common.exception.BusinessException;
+import com.telescope.common.exception.ErrorCode;
+import com.telescope.common.exception.GlobalExceptionHandler;
+import com.telescope.research.dashboard.controller.DashboardController;
+import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.dashboard.service.DashboardService;
+import com.telescope.research.datasync.entity.DataVersion;
+import com.telescope.research.datasync.service.DataSyncService;
+import com.telescope.research.filing.dto.FilingTableResponse;
+import com.telescope.research.filing.dto.TableGoneResponse;
+import com.telescope.research.filing.service.FilingService;
+import com.telescope.research.infra.retrieval.RetrievalClient;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
+import java.util.Optional;
+
+import static com.telescope.research.infra.retrieval.RetrievalFixtures.*;
+import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** 실제 서비스와 JWT 필터를 거쳐, 화면용 응답과 조회 판 선택을 확인한다. */
+@WebMvcTest(controllers = {FilingController.class, DashboardController.class})
+@Import({FilingService.class, DashboardService.class, SecurityConfig.class, JwtTokenProvider.class,
+        SecurityContextCurrentUserProvider.class, ClockConfig.class, GlobalExceptionHandler.class})
+class FinancialQueryControllerTest {
+    @Autowired MockMvc mvc;
+    @Autowired JwtTokenProvider tokens;
+    @MockitoBean DataSyncService dataSync;
+    @MockitoBean RetrievalClient retrieval;
+    private final JsonMapper json = JsonMapper.builder().build();
+
+    private String token(String role) {
+        return "Bearer " + tokens.issue(7L, role).accessToken();
+    }
+
+    private void activeVersion() {
+        DataVersion version = mock(DataVersion.class);
+        when(version.getId()).thenReturn(VERSION.id());
+        when(version.getFilePath()).thenReturn(VERSION.duckdbPath());
+        when(dataSync.activeVersion()).thenReturn(Optional.of(version));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"USER", "ADMIN"})
+    void 로그인한_사용자는_표의_음수와_null셀을_원형대로_받는다(String role) throws Exception {
+        activeVersion();
+        when(retrieval.table(VERSION, TABLE_ID)).thenReturn(json.readValue(TABLE, FilingTableResponse.class));
+        mvc.perform(get("/api/v1/filings/tables/{id}", TABLE_ID).header(HttpHeaders.AUTHORIZATION, token(role)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.error").value(nullValue()))
+                .andExpect(jsonPath("$.data.tableId").value(TABLE_ID))
+                .andExpect(jsonPath("$.data.rows[0].values[0]").value(-123456789.125))
+                .andExpect(jsonPath("$.data.rows[0].values[1]").value(nullValue()))
+                .andExpect(jsonPath("$.data.rows[0].acodes[1]").value(nullValue()))
+                .andExpect(jsonPath("$.data.rows[0].negated").value(true))
+                .andExpect(jsonPath("$.data.dataset.dataVersionId").value(3))
+                .andExpect(jsonPath("$.data.data").doesNotExist());
+        verify(dataSync, times(1)).activeVersion();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/filings/tables/20260318000001:D210000", "/api/v1/filings/search?q=자산", "/api/v1/dashboard"})
+    void 토큰이_없으면_조회하지_않는다(String path) throws Exception {
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 검색결과는_화면의_data목록이고_빈_결과도_정상이다() throws Exception {
+        activeVersion();
+        when(retrieval.search(VERSION, "자산")).thenReturn(List.of());
+        mvc.perform(get("/api/v1/filings/search").param("q", " 자산 ")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data").isEmpty());
+        verify(dataSync, times(1)).activeVersion();
+        verify(retrieval).search(VERSION, "자산");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/filings/search", "/api/v1/filings/search?q=",
+            "/api/v1/dashboard?from=2025Q5", "/api/v1/dashboard?from=2025Q4&to=2025Q1",
+            "/api/v1/dashboard?from=2026&to=2025", "/api/v1/dashboard?companies=SKT,,KT",
+            "/api/v1/dashboard?metrics="})
+    void 잘못된_검색어나_기간이나_빈_필터는_400이다(String path) throws Exception {
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("C001"));
+        verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 검색어_상한은_200자다() throws Exception {
+        mvc.perform(get("/api/v1/filings/search").param("q", "가".repeat(201))
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 공백뿐인_검색어는_400이다() throws Exception {
+        mvc.perform(get("/api/v1/filings/search").param("q", "   ")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 표번호가_틀리면_404이고_조회하지_않는다() throws Exception {
+        mvc.perform(get("/api/v1/filings/tables/bad-id").header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("C002"));
+        verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 기본_대시보드는_3사를_요청하고_원본계산과_누락사유를_보존한다() throws Exception {
+        activeVersion();
+        when(retrieval.metrics(VERSION, List.of("SKT", "KT", "LGU+"), null, null, null))
+                .thenReturn(json.readValue(METRICS, DashboardResponse.class));
+        mvc.perform(get("/api/v1/dashboard").header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.values[0].value").value(4328672000000L))
+                .andExpect(jsonPath("$.data.values[0].tableId").value(nullValue()))
+                .andExpect(jsonPath("$.data.values[0].derived.inputs.length()").value(2))
+                .andExpect(jsonPath("$.data.missing[0].reason").value("not_in_xbrl"));
+        verify(dataSync, times(1)).activeVersion();
+        verify(retrieval).metrics(VERSION, List.of("SKT", "KT", "LGU+"), null, null, null);
+    }
+
+    @Test
+    void CSV는_공백과_중복을_정리하고_명시한_회사와_기간을_그대로_보낸다() throws Exception {
+        activeVersion();
+        when(retrieval.metrics(any(), anyList(), any(), any(), any()))
+                .thenReturn(json.readValue(METRICS, DashboardResponse.class));
+        mvc.perform(get("/api/v1/dashboard").param("companies", " SK브로드밴드, KT,KT ")
+                        .param("metrics", "rev, op").param("from", "2025Q1").param("to", "2025")
+                        .param("dataVersionId", "999").param("duckdbPath", "caller-path")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk());
+        verify(retrieval).metrics(VERSION, List.of("SK브로드밴드", "KT"), List.of("rev", "op"), "2025Q1", "2025");
+        verify(dataSync, times(1)).activeVersion();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/filings/tables/20260318000001:D210000", "/api/v1/filings/search?q=자산", "/api/v1/dashboard"})
+    void 활성판이_없으면_빈_성공_대신_503이다(String path) throws Exception {
+        when(dataSync.activeVersion()).thenReturn(Optional.empty());
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.error.code").value("F002"));
+        verifyNoInteractions(retrieval);
+    }
+
+    @Test
+    void 정정된_표의_410은_대체표가_없어도_대상표를_알려준다() throws Exception {
+        activeVersion();
+        when(retrieval.table(VERSION, TABLE_ID)).thenThrow(new BusinessException(ErrorCode.FILING_TABLE_GONE,
+                ErrorCode.FILING_TABLE_GONE.getMessage(), new TableGoneResponse(TABLE_ID, null)));
+        mvc.perform(get("/api/v1/filings/tables/{id}", TABLE_ID).header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isGone()).andExpect(jsonPath("$.error.code").value("F001"))
+                .andExpect(jsonPath("$.data.tableId").value(TABLE_ID))
+                .andExpect(jsonPath("$.data.supersededBy").value(nullValue()));
+    }
+}

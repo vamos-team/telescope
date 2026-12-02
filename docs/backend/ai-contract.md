@@ -414,7 +414,8 @@ backend                                   ai
 - job-shell은 `DATASYNC_DATA_DIR`이 있으면 `PIPELINE_MODE`와 상관없이 이 작업을 실제로 받는다(#215, `datasync.md` S16). 없으면 실제 모드는 `501`, 가짜 모드는 늘 실패한다(가짜 판을 만들지 않게).
 - 새 파일은 `<DATASYNC_DATA_DIR>/duckdb/finance-<dataSyncRunId>.duckdb`(판마다 다른 파일). `S3_BUCKET`이 있으면(운영) S3 `duckdb/finance-<dataSyncRunId>.duckdb`에 올린 뒤에만 성공하고, `duckdbPath`는 그 **S3 키**다(#215, `datasync.md` S15). backend는 `duckdbPath`를 `DataVersion.filePath`로 남기고 파일을 열지 않는다. 업로드 실패 문구: "재무 데이터 판을 저장하지 못했습니다."
 - 실패 문구: "DART API 키가 설정되지 않았습니다." / "DART에서 공시를 받지 못했습니다." / "적재할 공시가 없습니다." / "재무 데이터를 적재하지 못했습니다." (내부 경로·키·예외 원문 없음)
-- 열린 것: DuckDB 파일을 읽는 쪽(mcp-server)과 같이 볼 저장 위치(S3·공유 저장소 등), 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
+- 읽기 연결(#266): research가 조회 순간의 활성 판 `{ id, duckdbPath }`를 retrieval에 전달한다. `duckdbPath`는 업로드가 끝난 S3 키이며 retrieval이 같은 버킷에서 내려받아 읽기 전용으로 연다. 화면용 HTTP 계약·오류 변환은 [공시·재무 조회](filing.md)를 따른다. 분석의 기준 시점·허용 문서 계약(2.14)은 별도로 유지한다.
+- 열린 것: 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
 
 ### 2.14 분석·예측 호출 계약 (#216) — 초안 v0.1, ai 확인 대기
 
