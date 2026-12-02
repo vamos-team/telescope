@@ -117,7 +117,7 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
   <aside v-if="open" class="adder spanel" aria-label="자료 검색">
     <header class="sph">
       <button class="pclose" data-tip="사이드바 접기" aria-label="오른쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
-      <b v-if="sq" class="sqt">검색 결과 <small>Esc로 지우기</small></b>
+      <b v-if="sq" class="sqt">검색 결과</b>
       <div v-else class="tabs3" role="tablist" aria-label="자료 검색 보기">
         <button v-for="[k, l] in TABS" :key="k" role="tab" :aria-selected="tab === k" @click="tab = k">{{ l }}</button>
       </div>

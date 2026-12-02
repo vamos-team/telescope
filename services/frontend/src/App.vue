@@ -69,21 +69,29 @@ const cx = (id: string) => { const c = cv.cards.find((k) => k.id === id); return
 const sides = (a: string, b: string) => cx(a) <= cx(b) ? { sourceHandle: "sr", targetHandle: "tl" } : { sourceHandle: "sl", targetHandle: "tr" };
 const allEdges = computed<Edge[]>(() => {
   const out: Edge[] = cv.cards.flatMap((c) => c.kind === "compare" || c.kind === "chart"
-    ? c.sources.map((s) => ({ id: `${s}-${c.id}`, source: s, target: c.id, ...sides(s, c.id), selectable: false, class: "src", data: { kind: SRC_KIND } })) : []);
+    ? c.sources.map((s) => ({ id: `${s}-${c.id}`, source: s, target: c.id, ...sides(s, c.id), selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND } })) : []);
   // 사용자 선: 관계 태그 없음. 선 메모가 있으면 "메모" 라벨
   // 사용자 선: 메모 없으면 점선, 메모 있으면 진한 실선 + 가운데 작성자 아바타 (LinkEdge)
   for (const l of cv.links) out.push({ id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target), markerEnd: MarkerType.ArrowClosed,
     data: { kind: LINK_KIND, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
+    updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
     class: [selLink.value === l.id ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: l.memo ? 2.2 : 1.6, opacity: 1 } });
   // 같은 개념 자동 점선은 없앰 (카드 태그는 분석 · 검색 추천에만 씀)
   return out;
 });
-const touches = (e: Edge) => e.source === active.value || e.target === active.value;
-const related = computed(() => active.value ? new Set(allEdges.value.filter(touches).flatMap((e) => [e.source, e.target])) : null);
+// 강조 기준: 누른 카드, 없으면 마우스를 올린 카드(이어진 선이 있을 때만 나머지를 흐림)
+const hover = ref<string | null>(null);
+const hl = computed(() => active.value ?? hover.value);
+const touches = (e: Edge) => e.source === hl.value || e.target === hl.value;
+const related = computed(() => {
+  if (!hl.value) return null;
+  const hot = allEdges.value.filter(touches);
+  return active.value || hot.length ? new Set(hot.flatMap((e) => [e.source, e.target])) : null;
+});
 const edges = computed<Edge[]>(() => allEdges.value.flatMap((e) => {
-  const k = e.data.kind, hot = !!active.value && touches(e);
+  const k = e.data.kind, hot = !!related.value && touches(e);
   if (!shown.has(k)) return [];
-  const cls = [e.class, active.value ? (hot ? "hot" : "dim") : ""].filter(Boolean).join(" ");
+  const cls = [e.class, related.value ? (hot ? "hot" : "dim") : ""].filter(Boolean).join(" ");
   return [{ ...e, class: cls, animated: k === SRC_KIND && hot, label: e.label }];
 }));
 const openFlag = (id: string) => { view.value = "analysis"; flagGo.value = { id, n: (flagGo.value?.n ?? 0) + 1 }; };
@@ -93,12 +101,31 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const multi = cv.selected.length > 1;
   return { id: c.id, type: c.kind, position: { x: c.x, y: c.y }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
-      multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
+      multi ? "" : !related.value ? "" : c.id === active.value ? "act" : c.id === hl.value ? "" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
 }));
 const onNodeDragStart = () => { stopFollowingByUser(); };
+const onDrag = (e: NodeDragEvent) => { for (const n of e.nodes) cv.nudge(n.id, n.position.x, n.position.y); };
 const onDragStop = (e: NodeDragEvent) => { for (const n of e.nodes) cv.move(n.id, n.position.x, n.position.y); };
-flow.onConnect((c) => cv.addLink(c.source, c.target));
+// 화살표는 끌기 시작한 카드 → 놓은 카드. Vue Flow는 들어오는 점(왼쪽 tl)에서 시작하면 출발 · 도착을 뒤집어 주므로 되돌린다
+// 붙는 점은 위 sides()가 카드 위치로 정함
+let connectFrom: string | null = null;
+flow.onConnect((c) => c.target === connectFrom ? cv.addLink(c.target, c.source) : cv.addLink(c.source, c.target));
+// 다시 이으면 새 ID의 선이 생기므로 그 선을 골라 둔다(연결 바 유지, 바로 Delete로 끊을 수 있게)
+flow.onEdgeUpdate(({ edge, connection }) => { const nid = cv.relink(edge.id, connection.source, connection.target); if (nid) selectLink(nid); });
+// 선을 끄는 동안에는 모든 카드의 연결 점을 보여 줌(평소에는 마우스를 올린 카드만)
+const linking = ref(false);
+flow.onConnectStart(({ nodeId }) => { linking.value = true; connectFrom = nodeId ?? null; });
+flow.onConnectEnd(() => { linking.value = false; });
+// 선 끝을 끌어 다시 잇는 동안에도 모든 카드의 연결 점을 보여 줌(카드 바깥에서 연결 반경으로 붙일 때)
+flow.onEdgeUpdateStart(() => { linking.value = true; });
+flow.onEdgeUpdateEnd(() => { linking.value = false; });
 const onEdgeClick = ({ edge }: EdgeMouseEvent) => { if (cv.links.some((l) => l.id === edge.id)) selectLink(edge.id); };
+// 선 두 번 누르기: 연결 바를 열고 메모를 바로 쓰는 중으로 (남의 선 메모는 보기만)
+function onEdgeDblClick({ edge }: EdgeMouseEvent) {
+  if (!cv.links.some((l) => l.id === edge.id)) return;
+  selectLink(edge.id);
+  nextTick(() => { linkMemo.value = true; linkEdit.value = cv.canEdit && linkOwn.value; });
+}
 watch(selLink, () => { linkMemo.value = !!cv.links.find((l) => l.id === selLink.value)?.memo; linkEdit.value = false; });
 const link = computed(() => cv.links.find((l) => l.id === selLink.value) ?? null);
 /** 고른 선에 메모가 없거나 내가 단 메모인지. 남의 선 메모는 고치지 못하고 연결도 끊지 못함 */
@@ -368,8 +395,58 @@ function onPointerMove(e: MouseEvent) {
   const p = flow.screenToFlowCoordinate({ x: e.clientX, y: e.clientY });
   cv.sendCursor(p.x, p.y);
 }
+/** 지금 고른 카드들: Shift로 여러 장 고른 것, 없으면 누른 카드 하나 */
+const pickedIds = () => cv.selected.length ? cv.selected : active.value ? [active.value] : [];
+// ---- 도구: 선택(V) = 빈 곳 끌기로 상자 선택(Shift면 더하기), 손(H) = 빈 곳 끌기로 화면 이동 ----
+// 선택 도구에서도 Space+끌기 · 가운데/오른쪽 버튼 끌기로 화면 이동. 휠은 두 도구 모두 확대 · 축소
+// Space는 Vue Flow 기본 처리(panActivationKeyCode)를 끄고 spaceDown으로 직접 다룸: Vue Flow는 입력창 안의 keyup을 무시해 Space 상태가 남음
+// 상자는 Vue Flow 선택 기능을 꺼 두었으므로(카드 선택은 cv.selected로 직접 관리) 직접 그림
+const tool = ref<"select" | "hand">("select");
+const spaceDown = ref(false);
+let boxed = false;
+const onPaneClick = () => { if (!boxed) clearSel(); };
+const box = ref<{ x0: number; y0: number; x: number; y: number } | null>(null);
+const boxStyle = computed(() => { const b = box.value; if (!b) return {};
+  return { left: Math.min(b.x0, b.x) + "px", top: Math.min(b.y0, b.y) + "px", width: Math.abs(b.x - b.x0) + "px", height: Math.abs(b.y - b.y0) + "px" }; });
+function boxStart(e: PointerEvent) {
+  if (tool.value !== "select" || spaceDown.value || e.button !== 0 || !(e.target as Element).classList?.contains("vue-flow__pane")) return;
+  const add = e.shiftKey;
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  box.value = { x0: x, y0: y, x, y };
+  const move = (m: PointerEvent) => { if (box.value) Object.assign(box.value, { x: m.clientX - r.left, y: m.clientY - r.top }); };
+  const up = () => {
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+    const b = box.value; box.value = null;
+    if (!b || (Math.abs(b.x - b.x0) < 4 && Math.abs(b.y - b.y0) < 4)) return;  // 거의 안 움직였으면 빈 곳 클릭(선택 해제)으로 둠. 가로 · 세로로 얇게 훑는 상자는 선택
+    boxed = true; setTimeout(() => { boxed = false; });  // 상자를 놓은 직후 오는 빈 곳 클릭이 방금 고른 것을 지우지 않게
+    const p = flow.screenToFlowCoordinate({ x: Math.min(b.x0, b.x) + r.left, y: Math.min(b.y0, b.y) + r.top });
+    const q = flow.screenToFlowCoordinate({ x: Math.max(b.x0, b.x) + r.left, y: Math.max(b.y0, b.y) + r.top });
+    const hit = flow.getIntersectingNodes({ x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y }, true).map((n) => n.id);
+    if (!hit.length && add) return;
+    selLink.value = null;
+    cv.selected = add ? [...new Set([...pickedIds(), ...hit])] : hit;
+    active.value = cv.selected.length === 1 ? cv.selected[0] : null;
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+}
+// Space: 누를 때는 입력 중이 아닐 때만 켜고, 뗄 때는 항상 끔(누른 채 입력창으로 옮겨도 손 상태가 남지 않게)
+// 마우스로 누른 캔버스 버튼에 포커스가 남아 있으면 Space가 그 버튼을 다시 누르지 않게 막음
+// (Tab 등 키보드로 옮긴 포커스는 그대로 Space로 눌림. :focus-visible은 키를 누르는 순간 켜져서 쓸 수 없음)
+let pressedButton: Element | null = null;
+const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Element).closest?.(".flow-wrap button") ?? null; };
+const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
+const trackSpace = (e: KeyboardEvent) => {
+  if (e.code !== "Space") return;
+  if (mouseFocusedButton()) e.preventDefault();
+  if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
+};
+const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
+  // V: 선택 도구, H: 손 도구
+  if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
+    tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
+  }
   // ⌘K: 오른쪽 사이드바(자료 검색) 열기 · 닫기
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !cv.readOnly) {
     e.preventDefault();
@@ -379,6 +456,23 @@ const key = (e: KeyboardEvent) => {
   if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas" && cv.canEdit) {
     e.preventDefault(); addMemo(pointer ?? undefined);
   }
+  // Shift+1: 전체 맞추기, Shift+2: 고른 카드에 맞추기 (e.code라 자판 배열과 무관)
+  if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.code === "Digit1" || e.code === "Digit2") && view.value === "canvas" && !typing()) {
+    e.preventDefault();
+    if (e.code === "Digit1") fitCanvas();
+    else if (pickedIds().length) { stopFollowingByUser(); flow.fitView({ nodes: pickedIds(), padding: 0.3, duration: 300, maxZoom: 1.1 }); }
+  }
+  // Alt+방향키: 고른 카드를 10px씩 옮김 (Shift를 함께 누르면 50px)
+  const dir = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+  if (dir && e.altKey && cv.canEdit && view.value === "canvas" && !typing() && pickedIds().length) {
+    e.preventDefault(); stopFollowingByUser();
+    const step = e.shiftKey ? 50 : 10;
+    for (const id of pickedIds()) { const c = cv.cards.find((k) => k.id === id); if (c) cv.move(id, c.x + dir[0] * step, c.y + dir[1] * step); }
+  }
+  // Delete · Backspace: 고른 선 끊기 (연결 바의 연결 해제와 같은 조건)
+  if ((e.key === "Delete" || e.key === "Backspace") && link.value && linkOwn.value && cv.canEdit && view.value === "canvas" && !typing()) {
+    e.preventDefault(); cv.removeLink(link.value.id); selLink.value = null;
+  }
   if (e.key === "Escape" && !typing()) {
     if (infoOpen.value) infoOpen.value = false;
     else if (cv.followingUserId != null) cv.stopFollowing();
@@ -386,7 +480,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, () => { clearSel(); infoOpen.value = false; view.value = "canvas"; run.value = 0; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = 0; flagGo.value = null; spOpen.value = false;
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
 watch(view, (v) => { if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); }); });
@@ -394,10 +488,12 @@ watch(() => cv.canvasId, () => nextTick(fitSp));
 // 열어 둔 페이지에 대한 권한이 사라지면(정보 창에서 내 권한 삭제 등) 홈으로
 watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { infoOpen.value = false; cv.goHome(); } });
 onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("keydown", key);
+  window.addEventListener("keydown", trackSpace); window.addEventListener("pointerdown", rememberPressed, true); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
 onUnmounted(() => { cancelAnimationFrame(followRaf); clearTimeout(followAnimTimer); clearTimeout(followNoticeTimer);
-  window.removeEventListener("keydown", key); window.removeEventListener("wheel", pinch, { capture: true });
+  window.removeEventListener("keydown", key);
+  window.removeEventListener("keydown", trackSpace); window.removeEventListener("pointerdown", rememberPressed, true); window.removeEventListener("keyup", trackSpace); window.removeEventListener("blur", resetSpace); window.removeEventListener("wheel", pinch, { capture: true });
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });
 const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
 </script>
@@ -437,7 +533,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     <!-- 캔버스 화면 (숨겨도 Vue Flow 상태 유지) -->
     <div v-show="view === 'canvas'" ref="cview" class="cview">
       <LeftPanel v-if="lpOpen" @focus="focusCard" @link="focusLink" @close="lpOpen = false" />
-      <div class="flow-wrap" :class="{ ro: cv.readOnly, spc: !spOpen }" :style="{ '--iz': Math.min(4, 100 / zoom) }" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="pointer = null">
+      <div class="flow-wrap" :class="{ ro: cv.readOnly, spc: !spOpen, linking, hand: tool === 'hand' || spaceDown }" @pointerdown="boxStart" :style="{ '--iz': Math.min(4, 100 / zoom) }" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="pointer = null">
         <!-- 사이드바가 닫혀 있을 때만 헤더 아래 플로팅 버튼. 열려 있으면 접기 버튼은 사이드바 안에 -->
         <button v-if="!lpOpen" class="float fl" data-tip="근거 데이터 · 메모 보기" aria-label="왼쪽 사이드바 보기" @click="lpOpen = true">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
@@ -451,7 +547,9 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
         </div></div>
         <VueFlow id="canvas" class="flow" :nodes-draggable="!cv.readOnly" :nodes-connectable="!cv.readOnly" :connection-mode="ConnectionMode.Loose" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="2" :default-edge-options="{ type: 'default' }" :delete-key-code="null"
           :elements-selectable="false" :selection-key-code="null" :multi-selection-key-code="null"
-          @node-drag-start="onNodeDragStart" @node-drag-stop="onDragStop" @edge-click="onEdgeClick" @node-click="onNodeClick" @pane-click="clearSel">
+          :connection-radius="40" :edges-updatable="!cv.readOnly" :pan-on-drag="tool === 'hand' || spaceDown ? true : [1, 2]" :pan-activation-key-code="null"
+          @node-drag-start="onNodeDragStart" @node-drag="onDrag" @node-drag-stop="onDragStop" @edge-click="onEdgeClick" @edge-double-click="onEdgeDblClick" @node-click="onNodeClick" @pane-click="onPaneClick"
+          @node-mouse-enter="({ node }) => (hover = node.id)" @node-mouse-leave="hover = null">
           <template #node-table="p"><TableNode v-bind="p" /></template>
           <template #node-compare="p"><CompareNode v-bind="p" /></template>
           <template #node-doc="p"><DocNode v-bind="p" /></template>
@@ -480,11 +578,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
             <div class="lhead"><b class="lfrom">{{ cv.cardTitle(link.source) }}</b><span class="arr" aria-label="에서">→</span><b class="lto">{{ cv.cardTitle(link.target) }}</b>
               <button class="lx" aria-label="닫기" @click="selLink = null">✕</button></div>
             <div v-if="cv.canEdit" class="lacts">
-              <button v-if="linkOwn" @click="cv.removeLink(link.id); selLink = null">연결 해제</button>
+              <button v-if="linkOwn" title="연결 해제 (Delete)" @click="cv.removeLink(link.id); selLink = null">연결 해제</button>
               <button :aria-pressed="linkMemo" @click="toggleLinkMemo">{{ link.memo ? "메모 보기" : "메모 입력" }}</button>
             </div>
             <div v-if="linkMemo || (cv.readOnly && link.memo)" class="lmemo">
-              <MemoEditor :key="link.id" :text="link.memo" :readonly="cv.readOnly || !linkOwn" :edit-now="linkEdit" autofocus placeholder="메모" @save="(t) => cv.setLinkMemo(link!.id, t)" /></div>
+              <MemoEditor :key="`${link.id}:${linkEdit}`" :text="link.memo" :readonly="cv.readOnly || !linkOwn" :edit-now="linkEdit" autofocus placeholder="메모" @save="(t) => cv.setLinkMemo(link!.id, t)" /></div>
           </Panel>
           <!-- 자동 배치 · 비우기는 왼쪽 아래, 표시 단위는 오른쪽 위 그대로 -->
           <Panel v-if="!cv.readOnly" position="bottom-left" class="tools">
@@ -507,6 +605,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <!-- 하단 도구 (피그마처럼): 자료 추가 · 메모 · 분석하기 -->
           <!-- 하단 도구: 아이콘만, 마우스를 올리면 설명 -->
           <Panel position="bottom-center" class="dockbar">
+            <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
+            <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
+            <i class="dsep" aria-hidden="true" />
             <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
             <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (/)" aria-label="메모 카드 추가" @click="addMemo()">
@@ -515,6 +618,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l1.8 4.4 4.7.4-3.6 3 1.1 4.6L10 12.4l-4 2.5 1.1-4.6-3.6-3 4.7-.4z" /></svg></button>
           </Panel>
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
+          <div v-if="box" class="selbox" :style="boxStyle" aria-hidden="true" />
           <div v-if="realtime" class="cursors" aria-hidden="true">
             <div v-for="c in remoteCursors" :key="c.id" class="cursor" :class="{ following: c.following }" :style="{ left: c.left + 'px', top: c.top + 'px', '--c': c.color }">
               <svg width="14" height="18" viewBox="0 0 14 18"><path d="M1 1l12 7-5 1.5L5.5 17z" /></svg><span>{{ c.label }}</span>
