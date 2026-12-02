@@ -25,8 +25,8 @@ def get_table(cur, table_id: str, as_of: date | None = None, same: dict[str, str
     rcept_no, code = parsed
     filing = _filing(cur, rcept_no)
     if filing is None:
-        superseded = superseded_by(cur, rcept_no, code)
-        if superseded is not None:
+        superseded = superseded_by(cur, rcept_no, code, same=same)
+        if superseded is not None and (as_of is None or superseded["rceptDate"] <= as_of):
             raise TableGone("정정공시로 바뀐 표입니다.", tableId=table_id, supersededBy=superseded["tableId"])
         raise TableNotFound("표를 찾을 수 없습니다.", tableId=table_id)
     if as_of is not None and filing["rcept_date"] > as_of:
@@ -37,19 +37,18 @@ def get_table(cur, table_id: str, as_of: date | None = None, same: dict[str, str
     return tables[0]
 
 
-def superseded_by(cur, old_rcept_no: str, code: str) -> dict[str, Any] | None:
+def superseded_by(cur, old_rcept_no: str, code: str, same: dict[str, str] | None = None) -> dict[str, Any] | None:
     """정정 전 접수번호를 replaces에 담은 정정본을 찾는다(api-spec 4.2: 역방향으로 찾기).
-    정정본이 있으면 {tableId}, 정정본에 같은 role이 없으면 {tableId: None}, 정정본이 없으면 None."""
+    정정본이 있으면 {tableId, rceptDate}. 정정본에서 같은 표가 실제로 만들어질 때만 tableId를 주고,
+    아니면(role이 없거나 값이 있는 행이 없으면) tableId는 None. 정정본이 없으면 None."""
     row = cur.execute("""
         SELECT rcept_no FROM filing WHERE list_contains(replaces, ?)
         ORDER BY rcept_no DESC LIMIT 1""", [old_rcept_no]).fetchone()
     if row is None:
         return None
-    new = row[0]
-    has_role = cur.execute("""
-        SELECT 1 FROM role WHERE rcept_no = ? AND regexp_extract(role_uri, 'role-(D[0-9]{6}[a-z]?)$', 1) = ?
-        LIMIT 1""", [new, code]).fetchone()
-    return {"tableId": xbrl.table_id(new, code) if has_role else None}
+    new = _filing(cur, row[0])
+    built = build_tables(cur, new, codes={code}, same=same)
+    return {"tableId": built[0]["tableId"] if built else None, "rceptDate": new["rcept_date"]}
 
 
 def filings(cur, as_of: date | None = None) -> list[dict[str, Any]]:
@@ -131,6 +130,7 @@ def _facts(cur, rcept_no: str) -> dict[str, dict[str, dict[tuple, tuple]]]:
 
 def _shown_periods(cur, rcept_no: str) -> dict[tuple[str, str], set[tuple]]:
     """(role, 연결/별도) → 적재기가 그 role에 싣는다고 본 사실들의 기간(fact_annotation.role_uri).
+    _facts와 같이 연결/별도 말고 다른 축이 붙은 사실은 뺀다(부문별 값의 기간이 열로 들어오지 않게).
     여러 표에 함께 나오는 개념(당기순이익 등)이 다른 표의 기간을 열로 끌고 오지 않게, 열은 이것으로 정한다."""
     out: dict[tuple[str, str], set[tuple]] = defaultdict(set)
     for uri, ptype, start, end, scope in cur.execute("""
@@ -139,8 +139,10 @@ def _shown_periods(cur, rcept_no: str) -> dict[tuple[str, str], set[tuple]]:
             JOIN fact_numeric n USING (rcept_no, seq)
             JOIN context x USING (rcept_no, context_id)
             LEFT JOIN context_dim s ON s.rcept_no = n.rcept_no AND s.context_id = n.context_id AND s.axis = ?
-            WHERE a.rcept_no = ? AND a.role_uri IS NOT NULL""",
-            [xbrl.CONSOLIDATED_MEMBER, xbrl.SCOPE_AXIS, rcept_no]).fetchall():
+            WHERE a.rcept_no = ? AND a.role_uri IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM context_dim d WHERE d.rcept_no = n.rcept_no
+                              AND d.context_id = n.context_id AND d.axis <> ?)""",
+            [xbrl.CONSOLIDATED_MEMBER, xbrl.SCOPE_AXIS, rcept_no, xbrl.SCOPE_AXIS]).fetchall():
         out[(uri, scope)].add((ptype, start if ptype == "duration" else None, end))
     return out
 
@@ -173,6 +175,9 @@ def _table(filing, uri, code, definition, edges, preferred, labels, facts, shown
     cells_of = {c: [_cell(facts[c], k, preferred.get((uri, c), "").startswith("periodStart")) for k in periods]
                 for c in concepts}
     concepts = [c for c in concepts if any(cells_of[c])]
+    keep = [j for j in range(len(periods)) if any(cells_of[c][j] for c in concepts)]   # 값이 하나도 없는 열은 뺀다
+    periods = [periods[j] for j in keep]
+    cells_of = {c: [cells_of[c][j] for j in keep] for c in concepts}
     rows = []
     for r, c in enumerate(concepts):
         ancestors = []

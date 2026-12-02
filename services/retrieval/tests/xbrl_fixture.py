@@ -4,6 +4,7 @@ retrieval이 읽는 열만 같다. SKT(00159023) 공시 셋과 KT(00190321) 사�
     SKT 2025 사업보고서   20260318000001 (11011, 2025-12-31)
     SKT 2025 3분기보고서  20251114000001 (11014, 2025-09-30)
     SKT 2026 1분기보고서  20260515000001 (11013, 2026-03-31) — 정정본, 앞 접수번호 20260514000009를 교체
+                                                    (현금흐름표 role은 있지만 값이 없다)
     KT  2025 사업보고서   20260320000001 (11011, 2025-12-31) — CapEx는 회사 확장 개념
 """
 from __future__ import annotations
@@ -130,6 +131,9 @@ def build(path: Path) -> Path:
     # SKT 2025 3분기보고서
     q3 = _Filing(con, "20251114000001", "00159023", "11014", date(2025, 11, 14), date(2025, 9, 30))
     is_c, bs = q3.role("D320000", IS_EDGES), q3.role("D210000", BS_EDGES)
+    # 부문별 값(다른 축)만 있는 기간은 표의 열이 되지 않는다
+    q3.fact("ifrs-full_Revenue", 999, date(2025, 6, 30), date(2025, 4, 1), is_c,
+            dims=[("ifrs-full_SegmentsAxis", "entity00159023_MobileMember")])
     for y, (m3, ytd, op3, opy) in ((2025, (4_300, 12_700, 450, 1_300)), (2024, (4_000, 12_000, 400, 1_200))):
         q3.fact("ifrs-full_Revenue", m3, date(y, 9, 30), date(y, 7, 1), is_c)
         q3.fact("ifrs-full_Revenue", ytd, date(y, 9, 30), date(y, 1, 1), is_c)
@@ -142,6 +146,7 @@ def build(path: Path) -> Path:
     q1 = _Filing(con, "20260515000001", "00159023", "11013", date(2026, 5, 15), date(2026, 3, 31),
                  replaces=["20260514000009"])
     is_c, bs = q1.role("D320000", IS_EDGES), q1.role("D210000", BS_EDGES)
+    q1.role("D520000", [])     # 현금흐름표 role은 있지만 값이 있는 행이 없다 → 만들어지지 않는 표
     q1.fact("ifrs-full_Revenue", 4_400, date(2026, 3, 31), date(2026, 1, 1), is_c)
     q1.fact("ifrs-full_Revenue", 4_100, date(2025, 3, 31), date(2025, 1, 1), is_c)
     q1.fact("ifrs-full_Assets", 31_000, date(2026, 3, 31), role=bs)

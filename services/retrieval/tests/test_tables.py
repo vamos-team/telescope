@@ -64,6 +64,18 @@ def test_replaced_filing_is_gone_with_superseded_by(cur) -> None:
     assert e.value.extra["supersededBy"] == "20260515000001:D320000"
 
 
+def test_superseded_by_is_none_when_new_filing_has_no_such_table(cur) -> None:
+    with pytest.raises(TableGone) as e:
+        get_table(cur, "20260514000009:D520000")
+    assert e.value.extra["supersededBy"] is None
+
+
+def test_replacement_after_as_of_is_not_shown(cur) -> None:
+    from datetime import date
+    with pytest.raises(TableNotFound):
+        get_table(cur, "20260514000009:D320000", as_of=date(2026, 3, 31))
+
+
 def test_as_of_hides_later_filing(cur) -> None:
     from datetime import date
     with pytest.raises(TableNotFound):
