@@ -3,13 +3,14 @@
 import { defineStore } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc } from "../api";
 import { panelOf } from "../local/dashboard";
+import { load as loadDart } from "../local/dart";
 import type { Question, Session } from "../local/ai";
-import { accessToken, setAccessToken, SYNC_MODE } from "../sync/config";
+import { accessToken, FILING_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
-import { canvasErrorMessage, createCanvas, deleteCanvas, fetchMe, getActivities, getDocument, getShares, listCanvases, login as serverLogin, openCanvas,
+import { canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getDocument, getShares, listCanvases, login as serverLogin, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -172,6 +173,7 @@ export const useCanvas = defineStore("canvas", {
     focus: null as string | null,  // 근거 ID를 눌러 강조한 카드
     active: null as string | null,  // 누른 카드: 그 카드와 이어진 카드만 밝게, 카드 메모 칸이 펼쳐짐
     selected: [] as string[],  // Shift로 여러 장 고른 카드 (표 생성 · 시각화 생성)
+    openCharts: new Set<string>(),  // 비교 카드 중 시각화가 펼쳐진 카드 ID (저장하지 않음)
     analyses: [] as Session[],  // 이 페이지에서 내가 돌린 분석 세션 (최신이 앞)
     user: null as CanvasUser | null,
     // 서버 모드 새로고침: 저장된 토큰으로 본인을 조회하는 동안 로그인 화면이 깜빡이지 않게 비워 둔다
@@ -270,7 +272,7 @@ export const useCanvas = defineStore("canvas", {
       if (c.kind === "doc") { const d = api.docs.get(c.docId); return d ? docTitle(d) : id; }
       if (c.kind === "dash") return panelOf(c.panel)?.title ?? `패널 없음 ${c.panel}`;  // 패널 ID가 없어짐
       if (c.kind === "memo") return `${c.author} 메모`;
-      return c.kind === "compare" ? "계정 대응 비교" : "시각화";
+      return "계정 대응 비교";
     },
     // 메모 3종 전부: 카드 메모, 메모 카드(이어진 카드 이름), 선 메모
     notes(): Note[] {
@@ -572,6 +574,17 @@ export const useCanvas = defineStore("canvas", {
     setServerUser(u: AuthUser) {
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
       this.author = u.name;
+      void this.loadDashboard();
+    },
+    /** 서버 공시 모드(FILING_SYNC_MODE=server)에서 대시보드 지표 값을 한 번 받는다. 실패하면 빈 값으로 두고 목업으로 되돌아가지 않는다. */
+    async loadDashboard() {
+      if (FILING_SYNC_MODE !== "server") return;
+      try {
+        loadDart(await fetchDashboard("2021", "2026"));
+      } catch {
+        loadDart({ values: [], missing: [] });
+        this.error = "대시보드 데이터를 불러오지 못했습니다.";
+      }
     },
     login(employeeNo: string) {  // local 모드: 목업 구성원 사번으로 들어감. 없는 사번이면 false
       const m = memberByEmployeeNo(employeeNo); if (!m) return false;
@@ -976,20 +989,6 @@ export const useCanvas = defineStore("canvas", {
       this.links = this.links.filter((l) => l.id !== id);
       this.emit({ type: "remove_link", link_id: id });
     },
-    // 시각화 카드: 비교 카드에서(그 비교의 표를 이어받음) 또는 고른 표 카드에서 바로
-    addChart(compareId: string) {
-      const c = this.cards.find((x) => x.id === compareId) as CompareCard | undefined; if (!c) return "";
-      return this.addChartFrom(c.sources, { x: c.x, y: c.y + 520 }, compareId);
-    },
-    addChartFrom(sources: string[], pos?: { x: number; y: number }, compareId?: string) {
-      if (this.blocked()) return "";
-      const src = sources.filter((s) => this.cards.some((c) => c.id === s && c.kind === "table")); if (src.length < 2) return "";
-      const ss = this.cards.filter((c) => src.includes(c.id)), id = this.newId();
-      pos ??= { x: Math.max(...ss.map((c) => c.x)) + 620, y: Math.min(...ss.map((c) => c.y)) + 560 };
-      this.cards.push({ id, kind: "chart", sources: src, compareId, version: 0, ...pos });
-      this.emit({ type: "create_compare", card_id: id, sources: src, view: "chart" });
-      return id;
-    },
     remove(id: string) {
       if (this.blocked()) return;
       const c = this.cards.find((x) => x.id === id);
@@ -1001,22 +1000,24 @@ export const useCanvas = defineStore("canvas", {
       this.links = this.links.filter((l) => l.source !== id && l.target !== id);
       this.cards = this.cards.filter((c) => c.id !== id);
       this.selected = this.selected.filter((s) => s !== id);
+      this.openCharts.delete(id);
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.sources = c.sources.filter((s) => s !== id);
       this.emit({ type: "remove_card", card_id: id });
     },
     // 비교표: 고른 표 카드(ids, Shift 다중 선택) 또는 체크한 표 카드(예시 불러오기)
-    createCompare(ids?: string[]) {
+    createCompare(ids?: string[], openChart = false) {
       if (this.blocked()) return null;
       const src = ids ? this.cards.filter((c): c is TableCard => c.kind === "table" && ids.includes(c.id)) : this.checked; if (src.length < 2) return null;
       const id = this.newId();
       const x = Math.max(...src.map((c) => c.x)) + 620, y = Math.min(...src.map((c) => c.y));
+      if (openChart) this.openCharts.add(id);
       this.cards.push({ id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
       src.forEach((c) => (c.checked = false));
       this.emit({ type: "create_compare", card_id: id, sources: src.map((c) => c.id) });
       return id;
     },
-    // 대응 확정 · 거부. accepted null = 취소 (서버 compare()가 확정 표시 · 거부 행 이동에 반영)
-    confirmMapping(conceptId: string, company: string, cells: string[], accepted: boolean | null) {
+    // 대응 확인 표시. accepted: true = 확인, null = 취소 (계산 결과는 바꾸지 않고 확인 표시만 기록)
+    confirmMapping(conceptId: string, company: string, cells: string[], accepted: true | null) {
       if (this.blocked()) return;
       this.emit({ type: "confirm_mapping", concept_id: conceptId, company, cells, accepted });
     },

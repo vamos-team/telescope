@@ -1156,7 +1156,12 @@ svg.dchart rect:hover,svg.dchart circle:hover{opacity:.82}
 .card.cmp .cf button{min-width:26px;height:24px;padding:0 6px;margin-right:2px;border-radius:6px;border:1px solid var(--line);background:var(--surface);font-size:12px;color:var(--t-sub)}
 .card.cmp .cf button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff;font-weight:700}
 .card.cmp tr.okrow td{background:var(--green-weak)}
-.card.cmp tr.rej td{color:var(--t-cap)} .card.cmp tr.rej small{color:var(--red)}
+.card.cmp .cf small.recheck{color:var(--orange,#c26d00);font-weight:600;margin-left:4px}
+.card.cmp .cmp-chart{border-top:1px solid var(--line);padding-top:10px}
+.card.cmp .cmp-toggle{display:flex;justify-content:center;padding:8px 14px;border-top:1px solid var(--line)}
+.card.cmp .cmp-toggle button{height:28px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:12px;font-weight:600;color:var(--t-sub)}
+.card.cmp .cmp-toggle button:hover{background:var(--hover);color:var(--t)}
+.card.cmp .cmp-toggle button[aria-expanded="true"]{background:var(--primary-weak);border-color:color-mix(in srgb,var(--primary-text) 35%,transparent);color:var(--primary-text)}
 /* 오른쪽 사이드바: 자료 검색 */
 .adder.spanel{position:relative;inset:auto;z-index:auto;width:520px;min-width:360px;flex:none;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);min-height:0}
 .adder.spanel .sph{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);min-height:57px}

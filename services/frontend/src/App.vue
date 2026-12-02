@@ -12,7 +12,6 @@ import CompareNode from "./components/nodes/CompareNode.vue";
 import DocNode from "./components/nodes/DocNode.vue";
 import MemoNode from "./components/nodes/MemoNode.vue";
 import DashNode from "./components/nodes/DashNode.vue";
-import ChartNode from "./components/nodes/ChartNode.vue";
 import MemoEditor from "./components/MemoEditor.vue";
 import LinkEdge from "./components/nodes/LinkEdge.vue";
 import LoginView from "./components/LoginView.vue";
@@ -147,7 +146,7 @@ const pickedMemo = computed(() => { const ms = cv.selected.filter((id) => cv.car
   return ms.length === 1 && cv.selected.length > 1 ? ms[0] : null; });
 function memoToAll() { const m = pickedMemo.value; if (!m) return; for (const id of cv.selected) if (id !== m) cv.addLink(m, id); clearSel(); }
 function makeTable() { const id = cv.createCompare(pickedTables.value); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
-function makeChart() { const id = cv.addChartFrom(pickedTables.value); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
+function makeChart() { const id = cv.createCompare(pickedTables.value, true); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
 // 왼쪽 메모 목록에서 선 메모를 누르면: 양 끝 카드를 화면에 맞추고 그 선을 선택
 function focusLink(id: string) {
   const l = cv.links.find((x) => x.id === id); if (!l) return;
@@ -271,7 +270,7 @@ async function loadExample() {
     for (const c of cv.cards) if (c.kind === "table") c.checked = group.includes(ids.indexOf(c.id));
     cmpIds.push(cv.createCompare());
   }
-  for (const i of ex.charts ?? []) if (cmpIds[i]) cv.addChart(cmpIds[i]!);
+  for (const i of ex.charts ?? []) if (cmpIds[i]) cv.openCharts.add(cmpIds[i]!);
   const key: Record<string, string> = {};
   ex.cards.forEach((e, i) => (key[e.table_id] ??= ids[i]));
   for (const d of ex.docs) key[d] = cv.addDocCard(d);
@@ -555,7 +554,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <template #node-doc="p"><DocNode v-bind="p" /></template>
           <template #node-memo="p"><MemoNode v-bind="p" /></template>
           <template #node-dash="p"><DashNode v-bind="p" /></template>
-          <template #node-chart="p"><ChartNode v-bind="p" /></template>
+          <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
           <Panel v-if="cv.error" position="top-center" class="linkbar err-bar" role="alert">
             <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>

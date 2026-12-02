@@ -23,8 +23,7 @@ const groups = computed(() => {
         : { id: c.id, title: "원본 없음", sub: c.tableId, src: "dart" });
     }
     else if (c.kind === "doc") { const d = api.docs.get(c.docId); if (d) g[SRC_GROUP[d.kind]].push({ id: c.id, title: docTitle(d), sub: `${KIND_LABEL[d.kind]} · ${d.publisher} · ${d.date}`, co: d.company, src: d.kind }); }
-    else if (c.kind === "compare") g["비교·시각화"].push({ id: c.id, title: "계정 대응 비교", sub: `표 ${c.sources.length}개`, src: "viz" });
-    else if (c.kind === "chart") g["비교·시각화"].push({ id: c.id, title: "시각화", sub: `표 ${c.sources.length}개`, src: "viz" });
+    else if (c.kind === "compare" || c.kind === "chart") g["비교·시각화"].push({ id: c.id, title: "계정 대응 비교", sub: `표 ${c.sources.length}개`, src: "viz" });
     else if (c.kind === "dash") g["비교·시각화"].push({ id: c.id, title: cardTitle(c.id), sub: "대시보드", src: "viz" });
   }
   return Object.entries(g).filter(([, xs]) => xs.length);
