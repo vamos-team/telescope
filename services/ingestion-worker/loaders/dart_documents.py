@@ -6,6 +6,7 @@ import json
 import re
 import tempfile
 import zipfile
+from datetime import timedelta
 from pathlib import Path
 
 from loaders import repair
@@ -24,6 +25,10 @@ _BLANK = {"", "-", "－", "―", "–", "—"}
 _TABLE_ID = re.compile(r"D\d{6}")
 _SERVED = re.compile(r"D[2-5]\d{4}[05]")
 _STATEMENT_KO = {"2": "재무상태표", "3": "손익계산서", "4": "포괄손익계산서", "5": "현금흐름표"}
+_SCOPE_AXIS = "ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis"
+_CONSOLIDATED = "ifrs-full_ConsolidatedMember"
+_SEPARATE = "ifrs-full_SeparateMember"
+_STRUCTURAL = ("Table", "Axis", "Domain", "Member", "LineItems")
 
 
 def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=tuple(COMPANIES),
@@ -64,21 +69,59 @@ def _open(statements_db):
 def known(con, rcept_no: str) -> dict:
     q = lambda sql: con.execute(sql, [rcept_no]).fetchall()
     statements = q("SELECT role_code, kind, scope, doc_table_no FROM stmt.statement WHERE rcept_no = ?")
-    facts: dict[str, set] = {}
-    values: dict[str, set] = {}
-    for uri, concept, context, value in q("""SELECT a.role_uri, f.concept, f.context_id, f.value FROM main.fact_numeric f
-                                             JOIN main.fact_annotation a USING (rcept_no, seq)
-                                             WHERE f.rcept_no = ? AND a.role_uri IS NOT NULL"""):
-        m = _ROLE.search(uri)
-        if m:
-            facts.setdefault(m.group(1), set()).add((concept, context))
-            if value is not None:
-                values.setdefault(m.group(1), set()).add(abs(float(value)))
+    facts, values = served(con, rcept_no)
     return {"roles": {m.group(1) for (uri,) in q("SELECT role_uri FROM main.role WHERE rcept_no = ?")
                       if (m := _ROLE.search(uri))},
             "statements": {(kind, scope): code for code, kind, scope, _ in statements},
             "doc_tables": {no: code for code, _, _, no in statements if no is not None},
             "facts": facts, "values": values}
+
+
+def served(con, rcept_no: str) -> tuple[dict[str, set], dict[str, set]]:
+    q = lambda sql, *args: con.execute(sql, [*args]).fetchall()
+    roles = {m.group(1): uri for (uri,) in q("SELECT role_uri FROM main.role WHERE rcept_no = ?", rcept_no)
+             if (m := _ROLE.search(uri)) and _SERVED.fullmatch(m.group(1))}
+    if not roles:
+        return {}, {}
+    rows: dict[str, set] = {}
+    for uri, parent, child, label in q("""SELECT role_uri, parent, child, preferred_label FROM main.presentation
+                                          WHERE rcept_no = ?""", rcept_no):
+        start = (label or "").rsplit("/", 1)[-1].startswith("periodStart")
+        rows.setdefault(uri, set()).update({(parent, False), (child, start)})
+    plain = """FROM main.fact_numeric n JOIN main.context x USING (rcept_no, context_id)
+               LEFT JOIN main.context_dim s ON s.rcept_no = n.rcept_no AND s.context_id = n.context_id AND s.axis = ?
+               WHERE n.rcept_no = ? AND n.value IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM main.context_dim d WHERE d.rcept_no = n.rcept_no
+                                 AND d.context_id = n.context_id AND d.axis <> ?)"""
+    by_scope: dict[str, dict[str, dict[tuple, tuple]]] = {}
+    for concept, context, ptype, start, end, value, scope in q(f"""
+            SELECT n.concept, n.context_id, x.period_type, x.start_date, x.end_date, n.value, coalesce(s.member, ?)
+            {plain} ORDER BY n.seq""", _CONSOLIDATED, _SCOPE_AXIS, rcept_no, _SCOPE_AXIS):
+        key = (ptype, start if ptype == "duration" else None, end)
+        by_scope.setdefault(scope, {}).setdefault(concept, {}).setdefault(key, (context, abs(float(value))))
+    shown: dict[tuple, set] = {}
+    for uri, ptype, start, end, scope in q(f"""
+            SELECT DISTINCT a.role_uri, x.period_type, x.start_date, x.end_date, coalesce(s.member, ?)
+            {plain.replace("FROM main.fact_numeric n", "FROM main.fact_annotation a JOIN main.fact_numeric n USING (rcept_no, seq)")}
+              AND a.role_uri IS NOT NULL""", _CONSOLIDATED, _SCOPE_AXIS, rcept_no, _SCOPE_AXIS):
+        shown.setdefault((uri, scope), set()).add((ptype, start if ptype == "duration" else None, end))
+    facts: dict[str, set] = {}
+    values: dict[str, set] = {}
+    for code, uri in roles.items():
+        scope = _SEPARATE if code.endswith("5") else _CONSOLIDATED
+        have = by_scope.get(scope, {})
+        items = [(c, start) for c, start in rows.get(uri, ()) if not c.endswith(_STRUCTURAL) and c in have]
+        periods = shown.get((uri, scope)) or {k for c, _ in items for k in have[c]}
+        columns = {k for k in periods if k[0] == "duration"} or periods
+        for concept, start in items:
+            for col in columns:
+                hit = have[concept].get(col)
+                if hit is None and col[0] == "duration":
+                    hit = have[concept].get(("instant", None, col[1] - timedelta(days=1) if start else col[2]))
+                if hit:
+                    facts.setdefault(code, set()).add((concept, hit[0]))
+                    values.setdefault(code, set()).add(hit[1])
+    return facts, values
 
 
 def pointers(doc: dict, have: dict | None) -> tuple[dict[str, dict], dict[str, str]]:
