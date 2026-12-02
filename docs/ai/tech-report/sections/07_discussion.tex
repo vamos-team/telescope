@@ -1,0 +1,38 @@
+\section{Discussion and Limitations}
+\label{sec:discussion}
+
+\subsection{Why Purpose-Built Cross-Attention Outperforms 2.1B LLM KV-Injection}
+Our controlled comparison offers a sharp architectural lesson for enterprise financial AI. Adaptation of a general 2.1B causal LLM via upper-layer KV injection (\texttt{D7}) must contend with a fundamental optimization tension: opening the attention gates $g_{\ell,h}$ wide enough to transmit fine-grained numerical ratios disturbs pretrained autoregressive circuits (as seen sharply in \texttt{D} and \texttt{D5}), so gradient descent settles into a conservative equilibrium ($|\tanh g| \le 0.08$). Consequently, while the permutation-invariant item encoder itself learns strong representations---evidenced by 0.926 Hit@10 on direct encoder-head pointing---quantitative signals attenuate severely across layers 16--31 before reaching the readout token $h_r$.
+
+By contrast, \texttt{Jupeter-v1.1} (\textbf{HTCA}) allocates 100\% of its 52.5M parameters to domain-aligned inductive biases: (i) shared quantile Piecewise Linear Encoding places tabular and textual growth rates into a common metric space, (ii) factorized 2D axial self-attention explicitly models temporal trends alongside within-quarter accounting identities across all 197 cells, (iii) encoder-level bidirectional cross-fusion aligns news/IR claims with specific financial cells \emph{before} task decoding, and (iv) dedicated task queries read out cell and chunk memories directly without passing through a causal language modeling bottleneck. Practically, \texttt{Jupeter-v1.1} also reduces serving memory to $\sim$500 MB total (including frozen \texttt{kf\_deberta\_ft-finale}) with sub-40ms GPU latency and zero external API cost.
+
+\subsection{Role of Domain Representation Learning and Reranker Fragility}
+Across both ingestion and prediction, \texttt{kf\_deberta\_ft-finale} (\texttt{v2.1}) proved indispensable. Off-the-shelf commercial embeddings (\texttt{text-embedding-3-large}) fail systematically when real-world DART line items include footnote numbers or negation clauses, gravitating toward high-frequency antonymous headers (e.g., mapping ``Current liabilities (Notes 17, 31)'' to ``Current assets''). Simultaneously, our negative result on cross-encoder reranking highlights an under-appreciated pitfall: cross-encoders trained on NLI/hard-negative pairs over-attend to surface modifier tokens and reject true accounting equivalents carrying scope qualifiers, making calibrated bi-encoder cosine similarity with dev-tuned abstention preferable for production table alignment.
+
+\subsection{Limitations and Threats to Validity}
+To ensure scientific transparency, we highlight six limitations that constrain interpretation of our results:
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+    \item \textbf{Oracle Angle Lookahead in \texttt{full} Evaluation:}
+    The 8-dimensional \texttt{angle\_weights} vector supplied in the \texttt{full} regime is computed from the target report's body distribution, introducing partial label lookahead across all three models ($+0.026$ to $+0.047$ Evidence AUC over \texttt{no\_angle}). Real-world pre-publication capability should therefore be judged by \texttt{no\_angle} (when an analyst or user specifies a desired perspective) and \texttt{service\_now} (fully unconditioned live canvas).
+
+    \item \textbf{Single-Seed Training Runs:}
+    Except for the 3-seed RL roll-forward policy ($0.907 \pm 0.002$) and 300-iteration bootstrap confidence intervals in the 3-model test comparison, neural training runs (\texttt{v2.1}, \texttt{D5--D7}, \texttt{Jupeter-v1/v1.1}) were executed with a single random seed. Differences within $\sim 0.01$ should be treated as statistically indistinguishable.
+
+    \item \textbf{Weak Supervision for Grounding Pointers and Keywords:}
+    Human cell-by-cell rationales do not exist at the 42,124-report scale. Pointer and keyword metrics rely on automated number/account matching (audited precision $43/43$, unmeasured recall) and semantic sentence matching (audited precision $\sim 0.88$, where $\sim 95\%$ of text matches originate from prior reports) or TF-IDF keyword extraction. Similarly, embedding benchmarks \textbf{B} and \textbf{D} share amount-matching heuristics with training pair generation, making XBRL-grounded \textbf{P1/P2} and \texttt{robust\_v1} unseen splits the definitive out-of-distribution indicators.
+
+    \item \textbf{Unisolated Ablations and External Bundle Provenance:}
+    In Track A, Knowledge Insulation and input augmentation were introduced jointly with set encoding rather than ablated individually, and no matched \texttt{C'2/C'3} (table-as-text) baseline was re-run on Cohorts 2--5 due to compute budgets. In embedding training, the \texttt{v2/v2.1} pair bundle was ingested externally (containing 48 mistranslated IFRS-2025 negation rows and 468 language-tag mismatches), and XBRL parsing evaluations currently cover annual filings (2023--2025) rather than quarterly XBRL notes.
+
+    \item \textbf{Zero-Prior Target-Price Regression Ceiling:}
+    Without same-broker \texttt{prev\_report} anchors (\texttt{service\_now}), target-price return MAE hovers near $23.0\%\text{p}$ ($29.0\%\text{p}$ in the late-2026 downturn holdout), close to the training-median baseline ($23.1\%\text{p}$), reflecting substantial idiosyncratic broker valuation multiples not observable from historical financial statements alone.
+
+    \item \textbf{Missing Ad-Hoc Event Filing Bodies:}
+    Across models, \texttt{COMPANY\_EVENT} achieves the lowest topic AUC ($0.693$ in \texttt{D7}) because full text of DART ad-hoc disclosures (M\&A, rights offerings, litigation) is not yet ingested into \texttt{Input 2}.
+\end{enumerate}
+
+\subsection{Future Directions}
+Three immediate extensions follow naturally from our findings:
+(1) \emph{Verifier-Guided Post-Training Alignment (RL / DPO):} Leveraging \texttt{Jupeter-v1.1}'s dual intrinsic pointers ($\pi(\text{cell}, \text{chunk}, y \mid x, \text{lever})$) with deterministic DART numerical consistency verifiers to sharpen causal attribution and quantitative calibration;
+(2) \emph{Direct Encoder-to-Readout Skip Connections for KV-Injected LLMs:} Concatenating pooled item-encoder representations directly into $z$ alongside $h_r$ when natural-language rationale generation is jointly required; and
+(3) \emph{Ad-Hoc Disclosure \& Peer Valuation Ingestion:} Expanding \texttt{Input 2} with DART major-event filings and sector valuation multiples to close the zero-prior target-price regression gap.
