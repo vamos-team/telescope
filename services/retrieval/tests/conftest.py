@@ -68,3 +68,29 @@ def chroma_path(tmp_path_factory) -> Path:
         ],
     )
     return path
+
+
+PREPARED = {
+    "51": {"schemaVersion": 1, "documentVersionId": "51", "publishedDate": "2026-03-02",
+           "summary": "2026년 예산서", "tags": ["capex"],
+           "figures": [{"label": "설비투자", "value": 1200000000000, "unit": "원", "period": "2026"},
+                       {"label": "인건비", "value": 800000000000, "unit": "원", "period": "2026"}]},
+    "52": {"schemaVersion": 1, "documentVersionId": "52", "publishedDate": "2027-01-10",
+           "summary": None, "tags": [], "figures": []},
+    "53": {"schemaVersion": 2, "documentVersionId": "53", "publishedDate": "2026-01-01",
+           "summary": None, "tags": [], "figures": []},
+    "54": {"schemaVersion": 1, "documentVersionId": "99", "publishedDate": "2026-01-01",
+           "summary": None, "tags": [], "figures": []},
+}
+
+
+@pytest.fixture(scope="session")
+def file_storage_dir(tmp_path_factory) -> Path:
+    import json
+
+    root = tmp_path_factory.mktemp("files")
+    (root / "prepared").mkdir()
+    for doc, body in PREPARED.items():
+        (root / "prepared" / f"{doc}.json").write_text(json.dumps(body, ensure_ascii=False))
+    (root / "prepared" / "55.json").write_text("{not json")
+    return root

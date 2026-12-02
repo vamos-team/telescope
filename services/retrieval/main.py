@@ -14,6 +14,7 @@ from errors import RetrievalError
 from screen import router as screen_router
 from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersionStore
+from stores.files.prepared import PreparedStore
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -26,6 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "settings": resolved,
                 "versions": versions,
                 "documents": DocumentStore(resolved),
+                "prepared": PreparedStore(resolved),
             }
         versions.close()
 

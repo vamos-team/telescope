@@ -68,3 +68,15 @@ class UploadNotReady(RetrievalError):
     """올린 자료의 준비 결과를 읽을 경로가 아직 없다(#134)."""
     status_code = 503
     code = "UPLOAD_NOT_READY"
+
+
+class UploadStoreUnavailable(RetrievalError):
+    """파일 저장소가 설정되지 않았거나 읽지 못했다(권한·연결)."""
+    status_code = 503
+    code = "UPLOAD_STORE_UNAVAILABLE"
+
+
+class UploadInvalid(RetrievalError):
+    """준비 결과 파일이 JSON 계약(schemaVersion 1)과 맞지 않는다."""
+    status_code = 502
+    code = "UPLOAD_INVALID"

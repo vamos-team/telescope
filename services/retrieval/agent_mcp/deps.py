@@ -24,6 +24,7 @@ from starlette.requests import Request
 from errors import InvalidScope
 from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersion, OpenVersion
+from stores.files.prepared import PreparedStore
 
 logger = logging.getLogger(__name__)
 
@@ -102,3 +103,7 @@ def allowed_documents(scope: Scope = Depends(current_scope)) -> tuple[str, ...]:
 
 def document_store(request: Request = CurrentRequest()) -> DocumentStore:
     return request.state.documents
+
+
+def prepared_store(request: Request = CurrentRequest()) -> PreparedStore:
+    return request.state.prepared

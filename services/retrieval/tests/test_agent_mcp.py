@@ -18,16 +18,17 @@ from stores.duckdb.grid import query_grid
 from tests.conftest import API_KEY, FIXTURE, QUERY
 
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-Of-Date": "2026-12-31",
-         "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42"}
+         "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42,51,52,55,60"}
 
 
 @pytest.fixture(scope="module")
-def server(data_root, chroma_path):
+def server(data_root, chroma_path, file_storage_dir):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     app = create_app(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
-                              chroma_local_path=str(chroma_path), mcp_max_concurrency=2))
+                              chroma_local_path=str(chroma_path), file_storage_dir=str(file_storage_dir),
+                              mcp_max_concurrency=2))
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
@@ -152,7 +153,19 @@ def test_search_documents_needs_allowed_list(server) -> None:
     assert _run(_call(server, "search_documents", {"query_embedding": QUERY}, empty)).structured_content["hits"] == []
 
 
-@pytest.mark.parametrize("doc,code", [("99", "DOCUMENT_NOT_ALLOWED"), ("41", "UPLOAD_NOT_READY")])
+def test_read_uploaded_document(server) -> None:
+    doc = _run(_call(server, "read_uploaded_document", {"document_version_id": "51"})).structured_content
+    assert doc["published_date"] == "2026-03-02" and doc["cite"] == "[doc:51]"
+    assert [(f["label"], f["cite"]) for f in doc["figures"]] == [("설비투자", "[doc:51#f0]"), ("인건비", "[doc:51#f1]")]
+
+
+@pytest.mark.parametrize("doc,code", [
+    ("99", "DOCUMENT_NOT_ALLOWED"),   # 파일은 없어도 허용 목록부터 본다
+    ("54", "DOCUMENT_NOT_ALLOWED"),   # 파일이 있어도 허용 목록에 없으면 읽지 않는다
+    ("52", "DOCUMENT_NOT_ALLOWED"),   # 기준 시점 뒤 발행
+    ("60", "UPLOAD_NOT_READY"),
+    ("55", "UPLOAD_INVALID"),
+])
 def test_read_uploaded_document_errors(server, doc, code) -> None:
     err = _error(_run(_call(server, "read_uploaded_document", {"document_version_id": doc})))
     assert err["code"] == code

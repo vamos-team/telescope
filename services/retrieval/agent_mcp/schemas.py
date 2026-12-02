@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from stores.files.prepared import Prepared
+
 Basis = Literal["consolidated", "separate"]
 
 
@@ -157,15 +159,33 @@ class DocumentHits(BaseModel):
     hits: list[DocumentHit]
 
 
-class UploadedBlock(BaseModel):
-    kind: str
-    page: int | None
-    text: str
+class UploadedFigure(BaseModel):
+    label: str
+    value: float
+    unit: str
+    period: str
+    cite: str
 
 
 class UploadedDocument(BaseModel):
     document_version_id: str
     published_date: str
-    source: str
     summary: str | None
-    blocks: list[UploadedBlock]
+    figures: list[UploadedFigure]
+    tags: list[str]
+    cite: str
+
+    @classmethod
+    def from_prepared(cls, p: Prepared) -> UploadedDocument:
+        doc = f"doc:{p.document_version_id}"
+        return cls(
+            document_version_id=p.document_version_id,
+            published_date=p.published_date.isoformat(),
+            summary=p.summary,
+            figures=[
+                UploadedFigure(**f.model_dump(), cite=f"[{doc}#f{i}]")
+                for i, f in enumerate(p.figures)
+            ],
+            tags=p.tags,
+            cite=f"[{doc}]",
+        )
