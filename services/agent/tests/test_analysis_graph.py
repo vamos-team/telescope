@@ -1,0 +1,445 @@
+"""ANALYSIS 그래프 시험. retrieval과 LLM은 가짜 함수로 넣는다(설계 문서 10장)."""
+
+import copy
+import json
+from datetime import date
+
+import pytest
+from job_shell.jobs.models import JobType
+from job_shell.jobs.pipeline import JobContext, PipelineError
+from job_shell.jobs.results import check_result
+
+from analysis import make_analysis_pipeline
+from analysis.sources import Chunk, DocFigure, DocInfo, Sources, TableCell
+
+AS_OF = date(2026, 6, 30)
+TAGS = ({"tag": "da", "name": "감가상각비"}, {"tag": "capex", "name": "설비투자"}, {"tag": "ai_dc", "name": "AI 데이터센터"})
+
+ALLOWED = [
+    {"document_id": "ir-1q26", "document_version_id": "41", "role": "EVIDENCE", "company": "SKT", "published_date": "2026-05-08"},
+    {"document_id": "int-capex", "document_version_id": "52", "role": "EVIDENCE", "company": "SKT", "published_date": "2026-02-10"},
+    {"document_id": "news-aidc", "document_version_id": "60", "role": "EVIDENCE", "company": "SKT", "published_date": "2026-05-02"},
+]
+
+PAYLOAD = {
+    "analysis_run_id": "run-1",
+    "user_input": "AI DC 투자 회수 기간을 중점으로 봐 주세요",
+    "data_version": {"id": 3, "duckdb_path": "data/v3.duckdb"},
+    "allowed_documents": ALLOWED,
+    "canvas": {
+        "canvas_id": 5, "last_seq": 120, "quarter": "2026년 2분기",
+        "cards": [
+            {"id": "t1", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0, "edits": {}},
+            {"id": "d7", "kind": "doc", "docId": "ir-1q26"},
+            {"id": "d8", "kind": "doc", "docId": "int-capex"},
+            {"id": "d9", "kind": "doc", "docId": "news-later"},
+            {"id": "x1", "kind": "dash", "panel": "p1"},
+            {"id": "a12", "kind": "memo", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것 같음. 회수 기간 근거 보강 필요", "createdBy": 7},
+        ],
+        "links": [{"id": "l1", "source": "a12", "target": "d8", "memo": None},
+                  {"id": "l2", "source": "t1", "target": "d7", "memo": None}],
+    },
+}
+
+CELLS = [
+    TableCell(row=7, col=0, label="감가상각비", tag="da", company="SKT", period="2026Q1", value=905_200, unit="백만원",
+              basis="연결", published_date=date(2026, 5, 15)),
+    TableCell(row=7, col=1, label="감가상각비", tag="da", company="SKT", period="2025Q1", value=951_000, unit="백만원",
+              basis="연결", published_date=date(2025, 5, 15)),
+    # 기준 시점 이후 분기라 줄을 만들지 않는다
+    TableCell(row=7, col=2, label="감가상각비", tag="da", company="SKT", period="2026Q3", value=1, unit="백만원",
+              published_date=date(2026, 6, 1)),
+]
+
+DOCS = {
+    "ir-1q26": DocInfo(title="1Q26 실적발표 — 설비투자와 가이던스", source="IR", company="SKT",
+                       summary="감가상각비는 투자 사이클 종료로 감소 추세. 연간 CapEx 가이던스는 유지.", tags=["da", "capex"],
+                       figures=[DocFigure(label="1Q26 CapEx", value=4_120, unit="억원", period="2026Q1")]),
+    "int-capex": DocInfo(title="2026 망·AI DC 설비투자 예산안 요약", source="사내 자료", company="SKT",
+                         summary="AI DC 투자로 연간 감가상각비가 약 450억 늘어날 것으로 추정.", tags=["da", "ai_dc"]),
+}
+
+RETRY_QUERY = "SKT AI 데이터센터 가동 개시 일정"
+
+
+class FakeSources:
+    def __init__(self):
+        self.searches: list[tuple[str, list[str]]] = []
+
+    def tables(self, ctx, data_version, card):
+        return CELLS
+
+    def doc_card(self, ctx, doc, card):
+        return DOCS.get(doc["document_id"])
+
+    def search(self, ctx, query, allowed):
+        self.searches.append((query, allowed))
+        chunks = [
+            # 기준 시점 이후 발행 · 허용 문서 밖: 버린다
+            Chunk(document_version_id="60", title="AI DC 가동", source="뉴스", company="SKT", text="미래 기사",
+                  published_date=date(2026, 7, 1)),
+            Chunk(document_version_id="99", title="허용 밖", source="뉴스", company="SKT", text="허용 밖 문서",
+                  published_date=date(2026, 5, 1)),
+        ]
+        if query == RETRY_QUERY:
+            chunks.append(Chunk(document_version_id="60", title="SKT, AI DC 하반기 가동", source="뉴스", company="SKT",
+                                text="SKT는 AI 데이터센터를 하반기에 가동한다고 밝혔다.", published_date=date(2026, 5, 2),
+                                tags=["ai_dc"]))
+        return chunks
+
+    def build(self):
+        return Sources(tables=self.tables, doc_card=self.doc_card, search=self.search, tags=TAGS)
+
+
+def step_of(messages) -> str:
+    head = messages[0]["content"]
+    for step, mark in (("extract", "# 단계: 메모 분류"), ("judge", "# 단계: 판정"), ("write", "# 단계: 총평")):
+        if mark in head:
+            return step
+    raise AssertionError("알 수 없는 단계")
+
+
+class FakeLLM:
+    """단계별 응답 함수를 받는다. 받은 입력을 calls에 남긴다."""
+
+    def __init__(self, extract=None, judge=None, write=None):
+        self.handlers = {"extract": extract or default_extract, "judge": judge or default_judge,
+                         "write": write or default_write}
+        self.calls: list[tuple[str, dict]] = []
+
+    def __call__(self, messages, schema):
+        step = step_of(messages)
+        data = json.loads(messages[1]["content"])
+        self.calls.append((step, data))
+        return self.handlers[step](data, messages)
+
+    def count(self, step):
+        return sum(1 for s, _ in self.calls if s == step)
+
+
+def default_extract(data, _):
+    memos = [{"key": m["key"], "kind": "지시" if "필요" in m["text"] else "의견"} for m in data["memoSentences"]]
+    claims = [{"id": m["key"], "text": m["text"].replace("것 같음", "것으로 예상된다"), "tags": ["da", "ai_dc"], "company": "SKT"}
+              for m in data["memoSentences"] if "필요" not in m["text"]]
+    claims += [{"id": f"doc:{d['cardId']}", "text": d["sentence"], "tags": d["tags"], "company": d["company"]}
+               for d in data["docCards"]]
+    return {"memos": memos, "claims": claims}
+
+
+def default_judge(data, _):
+    cands = data["candidates"]
+    claim = data["claim"]
+    if claim["id"] == "m1.0":
+        news = [c for c in cands if c["source"] == "뉴스"]
+        if news:
+            return {"evidence": [{"cite": news[0]["cite"], "fit": "가동 시점을 보여 주는 정성 근거", "ok": True}],
+                    "verdict": "보통", "need": "공시 숫자가 필요합니다.", "nextQuery": None}
+        return {"evidence": [], "verdict": "부족", "need": "가동 시점 자료가 필요합니다.",
+                "nextQuery": RETRY_QUERY if data["retriesLeft"] else None}
+    ev = [{"cite": c["cite"], "fit": "같은 계정의 근거", "ok": True} for c in cands[:2]]
+    return {"evidence": ev, "verdict": "충분" if ev else "부족", "need": None, "nextQuery": None}
+
+
+def default_write(data, _):
+    n = len(data["claims"])
+    fact = data["insights"][0]["facts"][0] if data["insights"] else None
+    return {
+        "overall": {"verdict": "충분", "text": f"주장 {n}개를 검토했습니다."},
+        "note": "## 검토 요약\n\n근거를 점검했습니다." + (f"\n\n## 수치 변화\n\n- {fact['text']} {fact['cite']}" if fact else ""),
+        "insights": [{"id": i["id"], "ai": "감가상각비가 줄었다. 원인은 입력 자료로 확인되지 않는다."} for i in data["insights"]],
+        "findings": [{"cardId": "a12", "level": "warn", "text": "반대 근거 카드와 연결되어 있지 않습니다", "ref": "m1.0"},
+                     {"cardId": "없는카드", "level": "warn", "text": "없는 카드", "ref": None}],
+    }
+
+
+def ctx(allowed=("41", "52", "60")) -> JobContext:
+    return JobContext(job_id="j1", as_of_date=AS_OF, allowed_document_version_ids=frozenset(allowed))
+
+
+def run(llm=None, sources=None, payload=None, context=None, **kw):
+    llm = llm or FakeLLM()
+    sources = sources or FakeSources()
+    fn = make_analysis_pipeline(llm, sources.build(), **kw)
+    return fn(context or ctx(), copy.deepcopy(payload or PAYLOAD)), llm, sources
+
+
+def claim(result, cid):
+    return next(c for c in result["review"]["claims"] if c["id"] == cid)
+
+
+# ---------- 전체 흐름 ----------
+
+def test_full_run_matches_contract():
+    result, llm, _ = run()
+    assert check_result(JobType.ANALYSIS, result) is None
+    review, meta = result["review"], result["meta"]
+    assert set(review) == {"overall", "memos", "claims", "findings", "insights", "note"}
+    assert [c["id"] for c in review["claims"]] == ["m1.0", "doc:d7", "doc:d8"]  # 메모 주장이 먼저
+    assert {m["key"]: m["kind"] for m in review["memos"]} == {"m1.0": "의견", "m1.1": "지시"}
+    assert review["memos"][0]["where"] == "메모 카드" and review["memos"][0]["author"] == 7
+    assert meta["skippedCards"] == [{"cardId": "d9", "reason": "DOC_NOT_ALLOWED"}, {"cardId": "x1", "reason": "DASH_NOT_SUPPORTED"}]
+    assert meta["dataVersionId"] == 3
+    # 정리 글의 cite 안 숫자(2026, 7, 0)는 숫자 검사에 걸리지 않는다
+    assert "[SKT_2026Q1_is#r7c0]" in review["note"]
+    assert meta["blankedTexts"] == []
+    for c in review["claims"]:
+        assert len(c["evidence"]) <= 4
+        for e in c["evidence"]:
+            assert set(e) == {"cite", "label", "source", "publishedDate", "fit", "ok"}
+            assert e["publishedDate"] <= AS_OF.isoformat()
+
+
+def test_moves_fact_uses_code_numbers_and_latest_cite():
+    result, *_ = run()
+    [insight] = result["review"]["insights"]
+    [fact] = insight["facts"]
+    assert fact == {"text": "SKT 감가상각비: 1Q25 951.0 → 1Q26 905.2십억원 (-4.8%)",
+                    "cite": "[SKT_2026Q1_is#r7c0]", "publishedDate": "2026-05-15"}
+    assert insight["ai"]  # 숫자가 없는 해석은 남는다
+
+
+def test_label_comes_from_lines_not_llm():
+    result, *_ = run()
+    labels = {e["cite"]: e["label"] for c in result["review"]["claims"] for e in c["evidence"]}
+    assert labels["[SKT_2026Q1_is#r7c0]"] == "SKT 감가상각비 905.2십억원"
+
+
+def test_doc_figure_is_converted_by_code():
+    _, llm, _ = run()
+    d = next(d for s, d in llm.calls if s == "judge" and d["claim"]["id"] == "m1.0")
+    fig = next(c for c in d["candidates"] if c["cite"] == "[doc:41#f0]")
+    assert (fig["value"], fig["unit"]) == (412.0, "십억원")  # 4,120억원 → 412.0십억원
+
+
+def test_doc_claim_excludes_own_card():
+    result, llm, _ = run()
+    judged = [d for s, d in llm.calls if s == "judge" and d["claim"]["id"] == "doc:d7"]
+    cites = {c["cite"] for d in judged for c in d["candidates"]}
+    assert "[doc:41]" not in cites and "[doc:41#f0]" not in cites
+    assert "[SKT_2026Q1_is#r7c0]" in cites
+
+
+def test_flags_are_computed_by_code():
+    _, llm, _ = run()
+    d = next(d for s, d in llm.calls if s == "judge" and d["claim"]["id"] == "doc:d7")
+    cell = next(c for c in d["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]")
+    assert cell["sameTag"] and cell["linked"] and cell["sameCompany"]
+
+
+# ---------- 다시 찾기 ----------
+
+def test_retry_finds_new_evidence():
+    result, llm, sources = run()
+    c = claim(result, "m1.0")
+    assert c["verdict"] == "보통"
+    assert c["evidence"][0]["cite"] == "[doc:60]"
+    queries = [q for q, _ in sources.searches]
+    assert queries.count(RETRY_QUERY) == 1
+
+
+def test_retry_stops_at_three_per_claim():
+    n = iter(range(100))
+
+    def always_short(data, _):
+        return {"evidence": [], "verdict": "부족", "need": "자료가 필요합니다.", "nextQuery": f"새 검색어 {next(n)}"}
+
+    result, llm, sources = run(llm=FakeLLM(judge=always_short))
+    claims = result["review"]["claims"]
+    assert all(c["verdict"] == "부족" for c in claims)
+    assert llm.count("judge") == len(claims) * 4  # 첫 판정 + 다시 찾기 3번
+    assert len(sources.searches) == len(claims) * 4
+    assert result["review"]["overall"]["verdict"] == "부족"
+
+
+def test_retry_stops_on_empty_or_repeated_query():
+    def stop(data, _):
+        q = data["queries"][0] if data["claim"]["id"] == "m1.0" else None  # 같은 검색어 또는 빈 검색어
+        return {"evidence": [], "verdict": "부족", "need": "자료가 필요합니다.", "nextQuery": q}
+
+    _, llm, _ = run(llm=FakeLLM(judge=stop))
+    assert llm.count("judge") == 3  # 주장마다 한 번
+
+
+def test_deadline_stops_retries():
+    def always_short(data, _):
+        return {"evidence": [], "verdict": "부족", "need": "자료", "nextQuery": f"q{len(data['queries'])}"}
+
+    result, llm, _ = run(llm=FakeLLM(judge=always_short), deadline_seconds=0)
+    assert llm.count("judge") == 3
+    assert "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다." in result["meta"]["warnings"]
+
+
+# ---------- 결과 확인(⑦) ----------
+
+def test_invented_cite_is_dropped_and_counted():
+    def invent(data, _):
+        return {"evidence": [{"cite": "[doc:999]", "fit": "지어낸 근거", "ok": True}], "verdict": "충분", "need": None, "nextQuery": None}
+
+    result, *_ = run(llm=FakeLLM(judge=invent))
+    assert result["meta"]["droppedCites"] == 3
+    assert all(c["evidence"] == [] and c["verdict"] == "부족" for c in result["review"]["claims"])
+
+
+def test_sufficient_needs_disclosure_and_two_sources():
+    def one_source(data, _):
+        docs = [c for c in data["candidates"] if c["source"] != "공시"][:1]
+        return {"evidence": [{"cite": c["cite"], "fit": "정성 근거", "ok": True} for c in docs],
+                "verdict": "충분", "need": None, "nextQuery": None}
+
+    result, *_ = run(llm=FakeLLM(judge=one_source))
+    for c in result["review"]["claims"]:
+        assert c["verdict"] in ("보통", "부족")
+
+
+def test_no_direct_evidence_is_insufficient_and_retries():
+    """ok: true 근거가 없으면 LLM이 보통이라 해도 부족이고, 검색어가 있으면 다시 찾는다."""
+    def indirect_only(data, _):
+        ev = [{"cite": c["cite"], "fit": "관련은 있지만 핵심을 보여 주지 않음", "ok": False} for c in data["candidates"][:2]]
+        return {"evidence": ev, "verdict": "보통", "need": "자료", "nextQuery": f"검색어 {len(data['queries'])}"}
+
+    result, llm, _ = run(llm=FakeLLM(judge=indirect_only))
+    assert all(c["verdict"] == "부족" for c in result["review"]["claims"])
+    assert llm.count("judge") == 3 * 4  # 부족이므로 주장마다 3번 다시 찾는다
+
+
+def test_edited_cell_is_never_ok():
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"][0]["edits"] = {"7,0": 900_000}
+
+    def take_cell(data, _):
+        cells = [c for c in data["candidates"] if c["source"] == "공시"]
+        return {"evidence": [{"cite": c["cite"], "fit": "공시 값", "ok": True} for c in cells],
+                "verdict": "보통" if cells else "부족", "need": None, "nextQuery": None}
+
+    result, llm, _ = run(llm=FakeLLM(judge=take_cell), payload=payload)
+    ev = [e for c in result["review"]["claims"] for e in c["evidence"] if e["cite"] == "[SKT_2026Q1_is#r7c0]"]
+    assert ev and all(not e["ok"] for e in ev)
+    assert ev[0]["label"] == "SKT 감가상각비 900.0십억원"
+    assert {"cardId": "t1", "level": "warn", "text": "사용자 수정값 1개", "ref": "check"} in result["review"]["findings"]
+
+
+def test_text_with_unknown_number_is_blanked():
+    def bad_numbers(data, msgs):
+        out = default_write(data, msgs)
+        out["note"] = "감가상각비는 123.4십억원이다."
+        out["overall"]["text"] = f"주장 {len(data['claims'])}개를 검토했습니다."
+        return out
+
+    result, *_ = run(llm=FakeLLM(write=bad_numbers))
+    assert result["review"]["note"] == ""
+    assert result["meta"]["blankedTexts"] == ["review.note"]
+    assert result["review"]["overall"]["text"] == "주장 3개를 검토했습니다."  # 코드가 센 개수는 통과
+
+
+def test_overall_counts_sentence_passes():
+    """write.md가 시키는 총평 문장('…부족 0개입니다.')은 지워지지 않는다. 실제 LLM 실험에서 찾은 버그."""
+    def counts(data, msgs):
+        out = default_write(data, msgs)
+        out["overall"]["text"] = "주장 3개 중 근거 충분 0개, 보통 3개, 부족 0개입니다."
+        return out
+
+    def middling(data, _):
+        docs = [c for c in data["candidates"] if c["source"] != "공시"][:1]
+        return {"evidence": [{"cite": c["cite"], "fit": "정성 근거", "ok": True} for c in docs],
+                "verdict": "보통", "need": "자료", "nextQuery": None}
+
+    result, *_ = run(llm=FakeLLM(judge=middling, write=counts))
+    assert result["review"]["overall"]["text"] == "주장 3개 중 근거 충분 0개, 보통 3개, 부족 0개입니다."
+    assert result["meta"]["blankedTexts"] == []
+
+
+def test_findings_merge_and_filter():
+    result, *_ = run()
+    findings = result["review"]["findings"]
+    assert all(f["cardId"] != "없는카드" for f in findings)
+    assert {"cardId": "a12", "level": "warn", "text": "반대 근거 카드와 연결되어 있지 않습니다", "ref": "m1.0"} in findings
+
+
+def test_skipped_cards_get_no_findings():
+    """허용되지 않은 문서 카드(d9)와 대시보드 카드(x1)는 건너뛰었으므로 '연결 없음' 지적을 붙이지 않는다."""
+    result, *_ = run()
+    assert not [f for f in result["review"]["findings"] if f["cardId"] in ("d9", "x1")]
+
+
+def test_bad_finding_for_insufficient_claim():
+    def short(data, _):
+        return {"evidence": [], "verdict": "부족", "need": "자료", "nextQuery": None}
+
+    result, *_ = run(llm=FakeLLM(judge=short))
+    assert {"cardId": "a12", "level": "bad", "text": "근거 부족", "ref": "m1.0"} in result["review"]["findings"]
+
+
+# ---------- 범위 강제 ----------
+
+def test_future_and_out_of_scope_material_is_excluded():
+    _, llm, _ = run()
+    for s, d in llm.calls:
+        if s == "judge":
+            cites = {c["cite"] for c in d["candidates"]}
+            assert "[SKT_2026Q1_is#r7c2]" not in cites and "[doc:99]" not in cites
+            assert all(c.get("text") != "미래 기사" for c in d["candidates"])
+
+
+def test_no_allowed_documents_skips_search():
+    payload = copy.deepcopy(PAYLOAD)
+    payload["allowed_documents"] = []
+    result, llm, sources = run(payload=payload, context=ctx(allowed=()))
+    assert sources.searches == []
+    assert {"cardId": "d7", "reason": "DOC_NOT_ALLOWED"} in result["meta"]["skippedCards"]
+
+
+def test_no_data_version_skips_tables():
+    payload = copy.deepcopy(PAYLOAD)
+    payload["data_version"] = None
+    result, *_ = run(payload=payload)
+    assert {"cardId": "t1", "reason": "NO_DATA_VERSION"} in result["meta"]["skippedCards"]
+    assert result["meta"]["dataVersionId"] is None
+    assert result["review"]["insights"] == []
+
+
+def test_empty_canvas_needs_no_llm():
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"], payload["canvas"]["links"] = [], []
+    result, llm, _ = run(payload=payload)
+    assert llm.calls == []
+    assert result["review"]["overall"] == {"verdict": "부족", "text": "검토할 주장이 없습니다. 의견 메모나 IR · 뉴스 카드를 올리면 주장으로 검토합니다."}
+    assert check_result(JobType.ANALYSIS, result) is None
+
+
+# ---------- LLM 출력 확인 ----------
+
+def test_extract_retries_once_when_keys_missing():
+    calls = {"n": 0}
+
+    def flaky(data, msgs):
+        calls["n"] += 1
+        out = default_extract(data, msgs)
+        if calls["n"] == 1:
+            out["memos"] = out["memos"][:1]
+        return out
+
+    result, llm, _ = run(llm=FakeLLM(extract=flaky))
+    assert llm.count("extract") == 2
+    assert len(result["review"]["memos"]) == 2
+
+
+def test_extract_fails_after_two_bad_outputs():
+    with pytest.raises(PipelineError, match="주장을 뽑지 못했습니다"):
+        run(llm=FakeLLM(extract=lambda data, _: {"memos": [], "claims": "잘못된 모양"}))
+
+
+def test_claims_from_wrong_place_are_dropped():
+    def extra(data, msgs):
+        out = default_extract(data, msgs)
+        out["claims"].append({"id": "m1.1", "text": "지시 문장을 주장으로", "tags": ["없는태그"], "company": "삼성"})
+        out["claims"].append({"id": "doc:없는카드", "text": "없는 카드", "tags": [], "company": None})
+        return out
+
+    result, *_ = run(llm=FakeLLM(extract=extra))
+    assert [c["id"] for c in result["review"]["claims"]] == ["m1.0", "doc:d7", "doc:d8"]
+    assert "뽑을 수 없는 곳에서 나온 주장 2개를 뺐습니다." in result["meta"]["warnings"]
+
+
+def test_missing_as_of_date_is_rejected():
+    with pytest.raises(PipelineError, match="기준 시점"):
+        run(context=JobContext(job_id="j1", as_of_date=None, allowed_document_version_ids=frozenset()))
