@@ -88,6 +88,42 @@ def _document_warnings(stats: dict) -> dict:
     return {"failedSteps": [step for step in DOCUMENT_STEPS if step in failed], **counts}
 
 
+# 공용 문서 목록에서 backend로 넘기는 필드(#288·#325). 원본(sourceFile)·문서 JSON(docJson) 위치는 작업 폴더 기준 상대 경로이고,
+# backend가 실행 이력에 추적용으로만 남긴다
+DOCUMENT_FIELDS = ("documentKey", "docVersion", "corpCode", "docType", "title", "publishedDate", "validTo", "sha256",
+                   "sourceFile", "docJson", "parseStatus", "ready", "reason", "chunks", "units", "storedChunks",
+                   "storedUnits")
+PATH_FIELDS = ("sourceFile", "docJson")
+
+
+def _documents(stats: dict) -> dict:
+    """판에 들어간 공용 문서 목록과 임베딩 모델을 넘긴다(#288·#325). backend가 `ready`인 문서만 등록한다.
+
+    이전 적재기 결과처럼 목록이 없으면 빈 목록이다. 목록·항목 모양이 다르거나, 쓸 수 있는 문서가 있는데 임베딩 모델이
+    없으면(검색어 벡터를 맞출 수 없음) 계약 위반으로 본다."""
+    embed = stats.get("embed")
+    if embed is not None and (not isinstance(embed, str) or not embed.strip()):
+        raise ValueError("invalid embed")
+    items = stats.get("documentList") or []
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise ValueError("invalid documentList")
+    if any(not isinstance(item.get("ready"), bool) for item in items):
+        raise ValueError("invalid document ready flag")
+    if embed is None and any(item["ready"] for item in items):
+        raise ValueError("ready documents without embed")
+    return {"embed": embed, "documentList": [_document(item) for item in items]}
+
+
+def _document(item: dict) -> dict:
+    """넘길 필드만 고른다. 위치가 상대 경로가 아니면(파드 안 절대 경로·상위 폴더) 비운다."""
+    out = {k: item.get(k) for k in DOCUMENT_FIELDS}
+    for key in PATH_FIELDS:
+        value = out[key]
+        if value is not None and (not isinstance(value, str) or value.startswith("/") or ".." in Path(value).parts):
+            out[key] = None
+    return out
+
+
 def make_s3_uploader(client: Any, bucket: str) -> Uploader:
     """판 파일을 S3 버킷에 올리는 함수를 만든다. 자격증명은 boto3 기본 체인(배포는 IRSA)이다.
     `upload_file`은 큰 파일을 나눠 올리고(multipart), 실패하면 예외를 던진다."""
@@ -119,7 +155,8 @@ def make_data_sync_pipeline(
     """데이터 적재 파이프라인을 만든다. 수집기·적재기·업로드는 테스트에서 가짜로 바꿔 끼운다.
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`).
-    결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending" }`.
+    결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
+    "documentList" }`.
     `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
     root = Path(data_dir)
@@ -157,6 +194,7 @@ def make_data_sync_pipeline(
         try:
             stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
             warnings = _document_warnings(stats)
+            documents = _documents(stats)
         except (Exception, SystemExit) as e:
             logger.exception("DuckDB 적재 실패: job_id=%s", ctx.job_id)
             raise PipelineError(LOAD_FAILED_MESSAGE) from e
@@ -183,6 +221,7 @@ def make_data_sync_pipeline(
             "replaced": stats.get("replaced"),
             "collected": collected,
             **warnings,
+            **documents,
         }
 
     return run
