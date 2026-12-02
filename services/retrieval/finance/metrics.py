@@ -15,13 +15,14 @@ from typing import Any
 
 from errors import InvalidQuery
 from finance import xbrl
-from finance.companies import company_name, corp_code_of
+from finance.companies import COMPANIES, company_name, corp_code_of
 from finance.tables import dataset as filing_dataset
 
 SKT, KT = "00159023", "00190321"
 _PPE, _INTG = "ifrs-full_PropertyPlantAndEquipment", "ifrs-full_IntangibleAssetsOtherThanGoodwill"
 _KT_CAPEX = "entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities"
-DEFAULT_COMPANIES = ("SKT", "KT", "LGU+")
+# 회사를 지정하지 않으면 적재 대상 4사 전부(companies.COMPANIES 순서)
+DEFAULT_COMPANIES = tuple(COMPANIES.values())
 
 
 @dataclass(frozen=True)

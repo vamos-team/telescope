@@ -50,7 +50,7 @@ def filing_table(table_id: str, body: TableRequest, request: Request) -> dict[st
 
 
 class MetricsRequest(ScopedRequest):
-    companies: list[str] | None = None      # 회사 이름(SKT, KT, LGU+) 또는 DART 고유번호. 없으면 3사
+    companies: list[str] | None = None      # 회사 이름(SKT, KT, LGU+, SK브로드밴드) 또는 DART 고유번호. 없으면 4사
     metrics: list[str] | None = None        # 지표 ID(api-spec 4.4 표). 없으면 전부
     period_from: str | None = Field(default=None, alias="from")   # 연간 2021, 분기 2025Q1
     period_to: str | None = Field(default=None, alias="to")

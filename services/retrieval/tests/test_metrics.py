@@ -80,3 +80,9 @@ def test_http_metrics_endpoint(api) -> None:
     assert body["dataset"]["dataVersionId"] == 1
     bad = api.post("/internal/v1/financials/metrics", json={"dataVersion": VERSION, "metrics": ["nope"]})
     assert (bad.status_code, bad.json()["code"]) == (422, "INVALID_QUERY")
+
+
+def test_default_companies_are_all_four(cur) -> None:
+    result = query_metrics(cur, metrics=["rev"])
+    companies = {v["company"] for v in result["values"]} | {m["company"] for m in result["missing"]}
+    assert companies == {"SKT", "KT", "LGU+", "SK브로드밴드"}
