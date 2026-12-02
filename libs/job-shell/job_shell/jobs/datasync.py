@@ -104,7 +104,10 @@ def _documents(stats: dict) -> dict:
     embed = stats.get("embed")
     if embed is not None and (not isinstance(embed, str) or not embed.strip()):
         raise ValueError("invalid embed")
-    items = stats.get("documentList") or []
+    # 키가 없거나 null일 때만 빈 목록이다. 빈 문자열·0·{} 같은 다른 값은 목록이 아니라 계약 위반이다
+    items = stats.get("documentList")
+    if items is None:
+        items = []
     if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
         raise ValueError("invalid documentList")
     if any(not isinstance(item.get("ready"), bool) for item in items):

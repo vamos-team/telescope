@@ -21,7 +21,7 @@ public record DataSyncProperties(
         Map<String, String> companyNames
 ) {
 
-    /** 값이 없거나 비어 있으면 빈 목록으로 둔다. 앞뒤 공백은 뺀다. 이름이 없는 대상 회사가 있으면 기동하지 않는다. */
+    /** 값이 없거나 비어 있으면 빈 목록으로 둔다. 앞뒤 공백은 뺀다. 이름이 없거나 공백뿐인 대상 회사가 있으면 기동하지 않는다. */
     public DataSyncProperties {
         corpCodes = corpCodes == null ? List.of() : corpCodes.stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
         if (years < 1) {
@@ -29,7 +29,8 @@ public record DataSyncProperties(
         }
         Map<String, String> names = companyNames == null ? Map.of() : Map.copyOf(companyNames);
         companyNames = names;
-        List<String> unnamed = corpCodes.stream().filter(code -> !names.containsKey(code)).toList();
+        List<String> unnamed = corpCodes.stream()
+                .filter(code -> names.get(code) == null || names.get(code).isBlank()).toList();
         if (!unnamed.isEmpty()) {
             throw new IllegalStateException("app.datasync.company-names에 이름이 없는 대상 회사가 있습니다: " + unnamed);
         }

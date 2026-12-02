@@ -357,6 +357,10 @@ def test_previous_loader_result_without_documents_is_an_empty_list(tmp_path):
 
 @pytest.mark.parametrize("documents", [
     {"embed": "m@c1", "documentList": "x"},
+    {"embed": "m@c1", "documentList": ""},
+    {"embed": "m@c1", "documentList": 0},
+    {"embed": "m@c1", "documentList": False},
+    {"embed": "m@c1", "documentList": {}},
     {"embed": "m@c1", "documentList": ["x"]},
     {"embed": "m@c1", "documentList": [{**READY, "ready": "yes"}]},
     {"embed": " ", "documentList": []},
