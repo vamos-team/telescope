@@ -145,7 +145,8 @@ class AnalysisServiceTest {
         assertThat(runDocumentRepository.findByAnalysisRunId(run.getId()))
                 .extracting(AnalysisRunDocument::getDocumentVersionId, AnalysisRunDocument::getRole)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(document.documentVersionId(), AnalysisRunDocument.Role.EVIDENCE));
-        Mockito.verify(documentService).analysisDocuments(eq(canvasId), eq(LocalDate.of(2026, 3, 31)), any());
+        // 공용 문서는 요청에 실은 판의 목록에서 고른다(#288)
+        Mockito.verify(documentService).analysisDocuments(eq(canvasId), eq(LocalDate.of(2026, 3, 31)), eq(version.getId()));
 
         AnalysisRequest sent = ai.started;
         assertThat(sent.analysisRunId()).isEqualTo(run.getId().toString());
