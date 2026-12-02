@@ -251,7 +251,7 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
 - 임베딩: `PARSER_EMBED_MODEL`(`skala3-telescope/kf_deberta_ft-finale`)로 띄어쓰기를 되살리기 전 글(`embed_text`)을 넣는다.
 - 문서 본문: 화면에 보일 글(`display_text` 기준).
 - 메타데이터: `embed`(임베딩 모델과 판 `<모델>@<커밋>`. 검색하는 쪽은 같은 모델·판으로 만든 검색어 벡터만 써야 하고, 이 값으로 거른다), `document_key`, `doc_type`(`IR`/`DART`), `corp_code`, `company`, `period`, `rcept_no`, `report_code`, `published_date`·`valid_to`(정수 `YYYYMMDD`),
-  `page`, `section`, `unit_id`, `unit_title`, `block_ids`, `figure_ids`, `table_ids`(이어진 공시 표 ID, 5.2. 없으면 빈 문자열), `kind`(`text`/`table`), `vlm`(VLM 결과가 섞인 조각), `parse_status`·`parse_note`·`parse_error`(4.2, 조각 안에서 가장 나쁜 태그, 오류 종류, 없으면 빈 문자열), `about_skb`, `source_file`, `sha256`, `encoder`, `chunks_hash`(그 문서 조각 전체의 지문).
+  `page`, `section`, `unit_id`, `unit_title`, `block_ids`, `figure_ids`, `table_ids`(이어진 공시 표 ID, 5.2. 없으면 빈 문자열), `kind`(`text`/`table`), `vlm`(VLM 결과가 섞인 조각), `parse_status`·`parse_note`·`parse_error`(4.2, 조각 안에서 가장 나쁜 태그, 오류 종류, 없으면 빈 문자열), `about_skb`, `source_file`, `sha256`, `encoder`, `embed`, `doc_version`(5.4).
 - 주소: `CHROMA_URL`(예: `http://chroma:8000`). `CHROMA_URL=local`일 때만 `<data_dir>/chroma` 파일을 쓴다. 배치(`loaders.sync.load`)에서
   값이 없으면 문서 적재 단계를 실패로 남긴다(배포의 작업 폴더는 파드가 재시작되면 지워지므로 조용히 로컬에 쓰지 않는다).
 - 그 `document_key`의 조각 수와 `chunks_hash`(카드·발행일·원본 경로·조각 글의 지문)가 캔버스 JSON과 같으면 다시 쓰지 않는다. 다르면 지우고 다시 넣는다(쓰다 실패한 문서도 다음 배치가 고친다).
@@ -393,3 +393,19 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
 - 임베딩 모델 판: `PARSER_EMBED_REVISION`(비우면 agent `DEFAULT_EMBED_REVISION`과 같은 커밋 `7dbdb04…`)으로 고정한다.
 - 배포: `infra/k8s/ingestion-worker.yaml`에 `CHROMA_URL`(`http://chroma:8000`)이 없다. 없으면 문서 적재 단계가 실패하고 `failedSteps`에 남는다. `OPENAI_API_KEY`는 이미 있다. Docling 모델 가중치는 첫 실행 때 받는다.
 - 저장소 경계: `docs/erd/entities.md`는 "ChromaDB는 자료 준비(ingest)만 쓴다"고 적었는데, 이 작업은 데이터 적재(`DATA_SYNC`) 배치가 공용 IR 조각을 쓴다. backend 문서(`entities.md` 3.3·678행, `datasync.md`)에 반영을 요청한다.
+
+
+## 5.4 내용 버전 (#325)
+
+- `doc_version = <문서 키>@<내용 지문 16자>`. ChromaDB `documents`·`document_units` 메타데이터, `doc.doc_table.doc_version`, 배치 결과 목록에 같은 값을 쓴다.
+- 저장 ID는 `<doc_version>|<조각 ID>`, `<doc_version>|<본문 ID>`. 조각과 본문은 `doc_version`과 `unit_id`로 이어진다.
+- 지문 입력: 원본 sha256, 인코더 판, 조각 규칙 판(`CHUNK_RULE`), 파싱 상태, 조각의 화면 글·임베딩 글·표 참조, 본문 제목·글, 수치 목록(`f` 번호·값),
+  원문 표(표 ID·출처·상태·격자·칸 값), `embed`. 발행일·`valid_to`·문서 카드(날짜 포함)는 넣지 않는다. 키 정렬 JSON으로 직렬화한다.
+- 같은 버전의 조각·본문이 다 있으면 재사용하고, 빠진 것만 채운다. 다른 버전은 새로 추가한다. 이전 버전은 지우지 않는다(정리 정책은 별도 협의).
+- 문서 JSON은 `data/documents/versions/<doc_version>.json`에 버전마다 한 번 쓰고 고치지 않는다. 작업용 JSON(`ir/…`, `dart/…`)은 그대로 갱신한다.
+- 정기공시의 처리 규칙 판은 `source.rule_version`이다(내용 버전과 다름).
+- `doc.doc_table`은 이번 배치 문서 목록의 버전 JSON에서 만든다(재사용 문서 포함). 날짜는 목록의 값을 쓴다.
+- 배치 결과: `embed`(`<모델>@<커밋>`)와 `documentList`. 문서마다 `documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`,
+  `sourceFile`, `sha256`, `docJson`, `parseStatus`, `ready`, `reason`, `chunks`·`units`(만든 수), `storedChunks`·`storedUnits`(저장 후 다시 읽은 수).
+  `ready`는 저장 후 읽은 수가 만든 수와 같고 원문 표 적재가 성공했을 때만 참이다. 적재에 실패한 문서도 `ready = false`와 사유로 목록에 남는다.
+  job-shell이 이 목록을 backend 응답에 싣는 것은 backend 담당이다.

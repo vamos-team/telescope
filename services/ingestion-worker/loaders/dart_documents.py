@@ -10,12 +10,12 @@ from datetime import timedelta
 from pathlib import Path
 
 from loaders import repair
-from loaders.ir_documents import (COMPANIES, MODEL_ENV, ROOT, _collection, _env, _fingerprint, _sha256, _write,
-                                  chunks, store)
+from loaders.ir_documents import (COMPANIES, MODEL_ENV, ROOT, _collection, _env, _sha256, _write, changed,
+                                  chunks, document_item, store)
 from parsers.encoder import ENCODER_VERSION, encode_or_fallback
 
 SOURCE = "dart_document"
-DOC_VERSION = "dart-2"
+RULE_VERSION = "dart-2"
 _QUARTER = {"03": 1, "06": 2, "09": 3, "12": 4}
 _STATEMENT_GROUP = re.compile(r"\{XBRL\}(BS|IS|EF|CF)(?:_([CS]))?(\d?)$")
 _NOTE_GROUP = re.compile(r"\{XBRL\}NT_[CS]_([A-Z]\d{6}[a-z]?)$")
@@ -45,13 +45,18 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
                 try:
                     have = known(con, meta["rcept_no"]) if con else None
                     doc = _document(Path(raw_dir) / SOURCE / corp, meta, valid_to, Path(out_dir) / "dart" / corp, have)
-                    store(collection, doc, model, done)
+                    store(collection, doc, model, done, out_dir)
                     done["table_pointers"] += len(doc["table_pointers"])
                     done["table_links"] += len(doc["table_links"])
                     log(f"{doc['document_key']}: 조각 {len(doc['chunks'])}개, 공시 표로 바꾼 표 {len(doc['table_pointers'])}개, "
                         f"남기고 이은 표 {len(doc['table_links'])}개")
                 except Exception as e:
                     done["failed_docs"].append(f"{corp}:{meta['rcept_no']}:{type(e).__name__}")
+                    done.setdefault("items", []).append(document_item(
+                        {"document_key": f"dart:{meta['rcept_no']}",
+                         "source": {"corp_code": corp, "doc_type": "DART", "report_nm": meta.get("report_nm"),
+                                    "file": f"{SOURCE}/{corp}/{meta['rcept_no']}_{meta['report_code']}.zip"}},
+                        False, f"load_failed:{type(e).__name__}"))
                     log(f"{corp} {meta['rcept_no']}: 적재 실패({type(e).__name__}) — 다음 문서로 넘어감")
     finally:
         if con:
@@ -190,7 +195,7 @@ def _document(folder: Path, meta: dict, valid_to: str | None, out_dir: Path, hav
     saved = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
     sha = _sha256(zp)
     same = (bool(saved) and saved["source"]["encoder"] == ENCODER_VERSION and saved["source"]["sha256"] == sha
-            and saved["source"].get("doc_version") == DOC_VERSION)
+            and saved["source"].get("rule_version", saved["source"].get("doc_version")) == RULE_VERSION)
     decided = same and saved["source"].get("parse_status") == "llm_pending" and saved["source"].get("repair")
     encoded = False
     if same and not decided:
@@ -201,14 +206,14 @@ def _document(folder: Path, meta: dict, valid_to: str | None, out_dir: Path, hav
             path = Path(tmp) / f"{rcept_no}.xml"
             enc, state = (repair.redo(path, saved["source"]) if decided else None) or encode_or_fallback(path)
         doc = {"document_key": f"dart:{rcept_no}", "card": None,
-               "source": {**source, "sha256": sha, "encoder": enc["encoder"], "doc_version": DOC_VERSION, "pages": [],
+               "source": {**source, "sha256": sha, "encoder": enc["encoder"], "rule_version": RULE_VERSION, "pages": [],
                           "warnings": enc["warnings"], **state},
                "blocks": enc["blocks"], "tables": enc["tables"], "vision": []}
         encoded = True
     doc.pop("parents", None)
     doc["table_pointers"], doc["table_links"] = pointers(doc, have)
     doc["units"], doc["chunks"], doc["figures"] = chunks(doc["document_key"], doc, doc["table_pointers"], doc["table_links"])
-    if saved is None or encoded or _fingerprint(saved) != _fingerprint(doc):
+    if encoded or changed(saved, doc):
         _write(out, doc)
     return doc
 

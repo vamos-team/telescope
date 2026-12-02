@@ -27,6 +27,7 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
         except Exception:
             log.exception("재무제표 수리 목록 갱신 실패")
         stats["failedSteps"] = ["documents", "dart_documents", "repair"]
+        stats["embed"], stats["documentList"] = None, []
         return _tally(stats, raw_dir)
     _documents(stats, out, raw_dir, data_dir, chroma, corps)
     try:
@@ -42,20 +43,28 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     except Exception as e:
         log.exception("대체 루프 실패")
         stats["repair"] = {"error": type(e).__name__}
+    items = [i for k in ("documents", "dart_documents") for i in (stats.get(k) or {}).pop("items", [])]
     try:
-        stats["doc_tables"] = doc_tables.write(out, data_dir / "documents", corps)
+        stats["doc_tables"] = doc_tables.write(out, data_dir / "documents", items)
         log.info("원문 표 적재: %s", stats["doc_tables"])
     except Exception as e:
         log.exception("원문 표 적재 실패")
         stats["doc_tables"] = {"error": type(e).__name__}
         stats["dart_documents"] = {**(stats.get("dart_documents") or {}), "error": type(e).__name__}
+        for i in items:
+            if i.get("docJson"):
+                i.update(ready=False, reason=f"doc_tables_failed:{type(e).__name__}")
     try:
-        stats["prelim_documents"] = _prelim_documents(raw_dir, chroma, corps)
+        stats["prelim_documents"] = _prelim_documents(raw_dir, data_dir / "documents", chroma, corps)
+        items += stats["prelim_documents"].pop("items", [])
     except Exception as e:
         log.exception("읽지 못한 잠정실적 글 적재 실패")
         stats["prelim_documents"] = {"error": type(e).__name__}
     stats["failedSteps"] = [k for k in ("documents", "dart_documents", "repair", "prelim_documents")
                             if isinstance(stats.get(k), dict) and "error" in stats[k]]
+    model = ir_documents._env(ir_documents.MODEL_ENV)
+    stats["embed"] = f"{model}@{ir_documents.revision_of(model)}" if model else None
+    stats["documentList"] = items
     return _tally(stats, raw_dir)
 
 
@@ -96,20 +105,20 @@ def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, cor
             log.info("%s 적재: %s", name, stats[name])
         except Exception as e:
             log.exception("%s 적재 실패", name)
-            stats[name] = {"error": type(e).__name__}
+            stats[name] = {"error": type(e).__name__, "items": (stats.get(name) or {}).get("items", [])}
 
 
-def _prelim_documents(raw_dir: Path, chroma: str, corps: list[str]) -> dict:
+def _prelim_documents(raw_dir: Path, docs_dir: Path, chroma: str, corps: list[str]) -> dict:
     collection = ir_documents._collection(chroma)
     model = ir_documents._env(ir_documents.MODEL_ENV)
-    done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "removed": 0}
-    for path in (raw_dir / repair.STORE / "prelim").glob("*.json"):
-        item = json.loads(path.read_text(encoding="utf-8"))
-        if item["status"] in ("llm_parsed", "parsed") and collection.get(where={"document_key": f"prelim:{item['id']}"}, limit=1)["ids"]:
-            collection.delete(where={"document_key": f"prelim:{item['id']}"})
-            done["removed"] += 1
+    done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "items": []}
     for doc in repair.prelim_documents(raw_dir):
         if doc["source"]["corp_code"] in corps:
-            doc["units"], doc["chunks"], doc["figures"] = ir_documents.chunks(doc["document_key"], doc)
-            ir_documents.store(collection, doc, model, done)
+            try:
+                doc["units"], doc["chunks"], doc["figures"] = ir_documents.chunks(doc["document_key"], doc)
+                ir_documents.store(collection, doc, model, done, docs_dir)
+            except Exception as e:
+                log.exception("잠정실적 글 적재 실패: %s", doc["document_key"])
+                done.setdefault("failed_docs", []).append(f"{doc['document_key']}:{type(e).__name__}")
+                done["items"].append(ir_documents.document_item(doc, False, f"load_failed:{type(e).__name__}"))
     return done

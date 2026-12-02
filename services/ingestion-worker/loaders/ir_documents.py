@@ -16,6 +16,7 @@ COMPANIES = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+", "00243988"
 IR_CORPS = ("00159023", "00190321", "00231363")
 COLLECTION = "documents"
 CHILD_CHARS = 250
+CHUNK_RULE = "chunks-1"
 UNITS = "document_units"
 TABLE_MARK = "[공시 표 {}]"
 DOC_TABLE_MARK = "[원문 표 {}]"
@@ -42,6 +43,9 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
                 _load_one(pdf, corp, out_dir, collection, vision if use_vision else None, model, done, log)
             except Exception as e:
                 done["failed_docs"].append(f"{corp}:{pdf.stem}:{type(e).__name__}")
+                done.setdefault("items", []).append(document_item(
+                    {"document_key": f"ir:{corp}:{pdf.stem}", "source": {"corp_code": corp, "doc_type": "IR", "file": f"ir/{corp}/{pdf.name}"}},
+                    False, f"load_failed:{type(e).__name__}"))
                 log(f"{corp} {pdf.stem}: 적재 실패({type(e).__name__}) — 다음 문서로 넘어감")
     return done
 
@@ -50,6 +54,9 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
     meta = json.loads(pdf.with_suffix(".json").read_text(encoding="utf-8"))
     if not meta.get("published_date"):
         done["no_date"].append(f"{corp}:{pdf.stem}")
+        done.setdefault("items", []).append(document_item(
+            {"document_key": f"ir:{corp}:{pdf.stem}", "source": {"corp_code": corp, "doc_type": "IR", "file": f"ir/{corp}/{pdf.name}"}},
+            False, "no_published_date"))
         log(f"{corp} {pdf.stem}: 발행일이 없어 적재하지 않음")
         return
     path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
@@ -58,12 +65,12 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
     v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
     doc.pop("parents", None)
     doc["units"], doc["chunks"], doc["figures"] = chunks(doc["document_key"], doc)
-    if not reused or v["attempted"] or saved is None or _fingerprint(saved) != _fingerprint(doc):
+    if not reused or v["attempted"] or changed(saved, doc):
         _write(Path(out_dir) / "ir" / corp / f"{pdf.stem}.json", doc)
     for k in ("done_now", "attempted", "done", "pending", "failed"):
         done["vision"][k] += v[k]
     done["vision"]["api_down"] |= v["api_down"]
-    store(collection, doc, model, done)
+    store(collection, doc, model, done, out_dir)
     log(f"{doc['document_key']}: 조각 {len(doc['chunks'])}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
 
 
@@ -74,33 +81,57 @@ def tally(done: dict, doc: dict) -> None:
     done["parse_pending"] = done.get("parse_pending", 0) + (status == "llm_pending") + sum(t["status"] == "pending" for t in tasks)
 
 
-def store(collection, doc: dict, model: str, done: dict) -> None:
+def store(collection, doc: dict, model: str, done: dict, docs_dir=None) -> dict:
     doc["source"]["embed"] = f"{model}@{revision_of(model)}"
     tally(done, doc)
-    key, chunks = doc["document_key"], doc["chunks"]
-    if _loaded(collection, doc):
-        done["reused"] += 1
-        got = collection.get(where={"document_key": key}, include=["metadatas"], limit=1)
-        if _units_stale(collection, key):
-            _store_units(collection, doc, model)
-        if got["metadatas"] and any(k not in got["metadatas"][0] for k in ("parse_error", "table_ids", "embed")):
-            fp = _fingerprint(doc)
-            for i in range(0, len(chunks), 1000):
-                part = chunks[i:i + 1000]
-                collection.update(ids=[c["id"] for c in part], metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in part])
-    else:
-        collection.delete(where={"document_key": key})
-        _store_units(collection, doc, model)
-        if chunks:
-            vectors = _embed([c["embed_text"] for c in chunks], model)
-            fp = _fingerprint(doc)
-            for i in range(0, len(chunks), 1000):
-                part = chunks[i:i + 1000]
-                collection.add(ids=[c["id"] for c in part], embeddings=vectors[i:i + 1000].tolist(),
-                               documents=[c["text"] for c in part], metadatas=[{**_metadata(doc, c), "chunks_hash": fp} for c in part])
-        done["reloaded"] += 1
+    dv = doc["doc_version"] = f"{doc['document_key']}@{_fingerprint(doc)}"
+    chunks, units = doc["chunks"], doc.get("units") or []
+    target = _units_collection(collection)
+    have_c = set(collection.get(where={"doc_version": dv}, include=[])["ids"])
+    have_u = set(target.get(where={"doc_version": dv}, include=[])["ids"])
+    need_c = [c for c in chunks if f"{dv}|{c['id']}" not in have_c]
+    need_u = [u for u in units if f"{dv}|{u['unit_id']}" not in have_u]
+    if need_u:
+        _store_units(target, doc, need_u, model)
+    if need_c:
+        vectors = _embed([c["embed_text"] for c in need_c], model)
+        for i in range(0, len(need_c), 1000):
+            part = need_c[i:i + 1000]
+            collection.add(ids=[f"{dv}|{c['id']}" for c in part], embeddings=vectors[i:i + 1000].tolist(),
+                           documents=[c["text"] for c in part], metadatas=[_metadata(doc, c) for c in part])
+    _refresh(collection, {f"{dv}|{c['id']}": _metadata(doc, c) for c in chunks if f"{dv}|{c['id']}" in have_c})
+    _refresh(target, {f"{dv}|{u['unit_id']}": _unit_metadata(doc, u) for u in units if f"{dv}|{u['unit_id']}" in have_u})
+    done["reloaded" if need_c or need_u else "reused"] += 1
     done["documents"] += 1
     done["chunks"] += len(chunks)
+    stored_c = len(collection.get(where={"doc_version": dv}, include=[])["ids"])
+    stored_u = len(target.get(where={"doc_version": dv}, include=[])["ids"])
+    item = document_item(doc, stored_c == len(chunks) and stored_u == len(units), None, _keep_version(doc, docs_dir))
+    item.update(storedChunks=stored_c, storedUnits=stored_u)
+    if not item["ready"]:
+        item["reason"] = "stored_count_mismatch"
+    done.setdefault("items", []).append(item)
+    return item
+
+
+def document_item(doc: dict, ready: bool, reason: str | None, doc_json: str | None = None) -> dict:
+    src = doc.get("source") or {}
+    return {"documentKey": doc["document_key"], "docVersion": doc.get("doc_version"), "corpCode": src.get("corp_code"),
+            "docType": src.get("doc_type", "IR"), "title": (doc.get("card") or {}).get("title") or src.get("report_nm") or doc["document_key"],
+            "publishedDate": src.get("published_date"), "validTo": src.get("valid_to"), "sourceFile": src.get("file"),
+            "sha256": src.get("sha256"), "docJson": doc_json, "parseStatus": src.get("parse_status") or "parsed",
+            "ready": ready, "reason": reason, "chunks": len(doc.get("chunks") or []), "units": len(doc.get("units") or []),
+            "storedChunks": 0, "storedUnits": 0}
+
+
+def _keep_version(doc: dict, docs_dir) -> str | None:
+    if docs_dir is None:
+        return None
+    rel = f"versions/{doc['doc_version'].replace(':', '_')}.json"
+    out = Path(docs_dir) / rel
+    if not out.exists():
+        _write(out, doc)
+    return rel
 
 
 def _collection(target: str):
@@ -124,42 +155,56 @@ def _env(name: str) -> str:
     return next((l.split("=", 1)[1].strip().strip("\"'") for l in lines if l.strip().startswith(name + "=")), "")
 
 
-def _units_stale(collection, key: str) -> bool:
-    target = _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
-                                                              configuration={"hnsw": {"space": "cosine"}})
-    got = target.get(where={"document_key": key}, include=["metadatas"], limit=1)
-    return bool(got["metadatas"]) and any(k not in got["metadatas"][0] for k in ("table_ids", "embed"))
+def _units_collection(collection):
+    return _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
+                                                            configuration={"hnsw": {"space": "cosine"}})
 
 
-def _store_units(collection, doc: dict, model: str) -> None:
-    units = doc.get("units") or []
-    target = _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
-                                                              configuration={"hnsw": {"space": "cosine"}})
-    target.delete(where={"document_key": doc["document_key"]})
-    if not units:
-        return
+def _store_units(target, doc: dict, units: list[dict], model: str) -> None:
+    dv = doc["doc_version"]
     vectors = _embed([u["title"] for u in units], model)
+    target.add(ids=[f"{dv}|{u['unit_id']}" for u in units], embeddings=vectors.tolist(), documents=[u["text"] for u in units],
+               metadatas=[_unit_metadata(doc, u) for u in units])
+
+
+def _unit_metadata(doc: dict, u: dict) -> dict:
     meta = _metadata(doc, {"page": None, "section": "", "unit_id": "", "unit_title": "", "block_ids": [], "kind": "unit", "text": ""})
-    target.add(ids=[u["unit_id"] for u in units], embeddings=vectors.tolist(), documents=[u["text"] for u in units],
-               metadatas=[{**meta, "unit_id": u["unit_id"], "unit_title": u["title"], "section": u["title"],
-                           "page": u["page"] or 0, "block_ids": ",".join(u["block_ids"]),
-                           "figure_ids": ",".join(u["figure_ids"]), "table_ids": ",".join(u.get("table_ids") or [])}
-                          for u in units])
+    return {**meta, "unit_id": u["unit_id"], "unit_title": u["title"], "section": u["title"], "page": u["page"] or 0,
+            "block_ids": ",".join(u["block_ids"]), "figure_ids": ",".join(u["figure_ids"]),
+            "table_ids": ",".join(u.get("table_ids") or [])}
+
+
+def _refresh(target, want: dict[str, dict]) -> None:
+    ids = list(want)
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        got = target.get(ids=part, include=["metadatas"])
+        stale = [k for k, m in zip(got["ids"], got["metadatas"]) if m != want[k]]
+        if stale:
+            target.update(ids=stale, metadatas=[want[k] for k in stale])
 
 
 def _fingerprint(doc: dict) -> str:
     import hashlib
-    body = json.dumps([doc.get("card"), doc["source"]["published_date"], doc["source"].get("valid_to"), doc["source"]["file"],
-                       doc["source"].get("embed"),
-                       [(c["id"], c["text"], c.get("parse_status"), c.get("parse_note"), *(c.get("table_ids") or []))
-                        for c in doc["chunks"]]], ensure_ascii=False)
-    return hashlib.sha1(body.encode("utf-8")).hexdigest()
+    src = doc["source"]
+    tables = doc_tables(doc, doc.get("table_pointers"), doc.get("table_links")) if doc.get("blocks") else []
+    body = json.dumps({"sha256": src.get("sha256"), "encoder": src.get("encoder"), "chunk_rule": CHUNK_RULE,
+                       "embed": src.get("embed"), "parse": [src.get("parse_status"), src.get("parse_note")],
+                       "chunks": [[c["id"], c["text"], c["embed_text"], c.get("parse_status"), c.get("table_ids") or []]
+                                  for c in doc.get("chunks") or []],
+                       "units": [[u["unit_id"], u["title"], u["text"], u.get("table_ids") or []] for u in doc.get("units") or []],
+                       "figures": [[f["id"], f["value"], f.get("label"), f.get("column")] for f in doc.get("figures") or []],
+                       "tables": [[t["table_id"], t["origin"], t["parse_status"], t["xbrl_table_id"], t["rows"],
+                                   [[c.get("r"), c.get("c"), c.get("value")] for c in t["cells"]]] for t in tables]},
+                      ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
-def _loaded(collection, doc: dict) -> bool:
-    got = collection.get(where={"document_key": doc["document_key"]}, include=["metadatas"])
-    return (len(got["ids"]) == len(doc["chunks"]) and bool(doc["chunks"])
-            and all(m.get("chunks_hash") == _fingerprint(doc) for m in got["metadatas"][:1]))
+def changed(saved: dict | None, doc: dict) -> bool:
+    if saved is None:
+        return True
+    dates = lambda d: (d["source"].get("published_date"), d["source"].get("valid_to"))
+    return dates(saved) != dates(doc) or _fingerprint(saved) != _fingerprint(doc)
 
 
 def _vision():
@@ -506,7 +551,8 @@ def _metadata(doc: dict, c: dict) -> dict:
             "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False),
             "parse_status": c.get("parse_status", "parsed"), "parse_note": c.get("parse_note") or "",
             "parse_error": c.get("parse_error") or "", "about_skb": bool(_SKB.search(c["text"] + c["section"])),
-            "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"], "embed": src.get("embed") or ""}
+            "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"], "embed": src.get("embed") or "",
+            "doc_version": doc["doc_version"]}
 
 
 def main() -> None:
