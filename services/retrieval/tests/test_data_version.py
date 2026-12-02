@@ -42,6 +42,12 @@ def _s3_store(tmp_path: Path, objects: dict[str, Path], **kw) -> tuple[DataVersi
     return DataVersionStore(settings, s3_client_factory=lambda: fake), fake
 
 
+def _open(store: DataVersionStore, v: DataVersion):
+    """빌렸다 바로 돌려준다. 상한 정리 전까지는 열린 채로 남는다."""
+    with store.lease(v) as opened:
+        return opened
+
+
 def _marker(opened) -> str:
     return opened.cursor().execute("SELECT v FROM marker").fetchone()[0]
 
@@ -65,7 +71,7 @@ def test_data_version_accepts_camel_case_and_rejects_extra() -> None:
 def test_rejects_paths_outside_allowed_location(tmp_path: Path, path: str) -> None:
     store, fake = _s3_store(tmp_path, {})
     with pytest.raises(InvalidDataVersion):
-        store.open(DataVersion(id=1, duckdb_path=path))
+        _open(store, DataVersion(id=1, duckdb_path=path))
     assert fake.calls == []
 
 
@@ -73,7 +79,7 @@ def test_downloads_once_and_reuses(tmp_path: Path) -> None:
     src = _make_db(tmp_path / "src" / "a.duckdb", "a")
     store, fake = _s3_store(tmp_path, {"duckdb/finance-7.duckdb": src})
     v = DataVersion(id=3, duckdb_path="duckdb/finance-7.duckdb")
-    first, second = store.open(v), store.open(v)
+    first, second = _open(store, v), _open(store, v)
     assert first is second
     assert fake.calls == ["duckdb/finance-7.duckdb"]
     assert _marker(first) == "a"
@@ -83,7 +89,7 @@ def test_concurrent_first_open_downloads_once(tmp_path: Path) -> None:
     src = _make_db(tmp_path / "src" / "a.duckdb", "a")
     store, fake = _s3_store(tmp_path, {"duckdb/finance-7.duckdb": src})
     v = DataVersion(id=3, duckdb_path="duckdb/finance-7.duckdb")
-    threads = [threading.Thread(target=store.open, args=(v,)) for _ in range(8)]
+    threads = [threading.Thread(target=_open, args=(store, v)) for _ in range(8)]
     for t in threads:
         t.start()
     for t in threads:
@@ -95,22 +101,22 @@ def test_versions_are_separate(tmp_path: Path) -> None:
     a = _make_db(tmp_path / "src" / "a.duckdb", "a")
     b = _make_db(tmp_path / "src" / "b.duckdb", "b")
     store, _ = _s3_store(tmp_path, {"duckdb/finance-1.duckdb": a, "duckdb/finance-2.duckdb": b})
-    assert _marker(store.open(DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))) == "a"
-    assert _marker(store.open(DataVersion(id=2, duckdb_path="duckdb/finance-2.duckdb"))) == "b"
+    assert _marker(_open(store, DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))) == "a"
+    assert _marker(_open(store, DataVersion(id=2, duckdb_path="duckdb/finance-2.duckdb"))) == "b"
 
 
 def test_same_id_with_different_path_is_rejected(tmp_path: Path) -> None:
     a = _make_db(tmp_path / "src" / "a.duckdb", "a")
     store, _ = _s3_store(tmp_path, {"duckdb/finance-1.duckdb": a, "duckdb/finance-2.duckdb": a})
-    store.open(DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
+    _open(store, DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
     with pytest.raises(InvalidDataVersion):
-        store.open(DataVersion(id=1, duckdb_path="duckdb/finance-2.duckdb"))
+        _open(store, DataVersion(id=1, duckdb_path="duckdb/finance-2.duckdb"))
 
 
 def test_opened_read_only(tmp_path: Path) -> None:
     src = _make_db(tmp_path / "src" / "a.duckdb", "a")
     store, _ = _s3_store(tmp_path, {"duckdb/finance-1.duckdb": src})
-    opened = store.open(DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
+    opened = _open(store, DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
     with pytest.raises(duckdb.Error):
         opened.cursor().execute("INSERT INTO marker VALUES ('x')")
 
@@ -118,7 +124,7 @@ def test_opened_read_only(tmp_path: Path) -> None:
 def test_missing_object_is_not_replaced_by_another_version(tmp_path: Path) -> None:
     store, _ = _s3_store(tmp_path, {})
     with pytest.raises(DataVersionNotFound):
-        store.open(DataVersion(id=9, duckdb_path="duckdb/finance-9.duckdb"))
+        _open(store, DataVersion(id=9, duckdb_path="duckdb/finance-9.duckdb"))
     assert not list((tmp_path / "cache").glob("*.part"))
 
 
@@ -126,9 +132,9 @@ def test_evicts_least_recently_used_and_deletes_file(tmp_path: Path) -> None:
     src = _make_db(tmp_path / "src" / "a.duckdb", "a")
     objects = {f"duckdb/finance-{i}.duckdb": src for i in range(1, 4)}
     store, _ = _s3_store(tmp_path, objects, duckdb_cache_max_versions=2)
-    first = store.open(DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
-    store.open(DataVersion(id=2, duckdb_path="duckdb/finance-2.duckdb"))
-    store.open(DataVersion(id=3, duckdb_path="duckdb/finance-3.duckdb"))
+    first = _open(store, DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
+    _open(store, DataVersion(id=2, duckdb_path="duckdb/finance-2.duckdb"))
+    _open(store, DataVersion(id=3, duckdb_path="duckdb/finance-3.duckdb"))
     assert not first.local_path.exists()
     assert sorted(p.name for p in (tmp_path / "cache").glob("*.duckdb")) == ["2.duckdb", "3.duckdb"]
 
@@ -136,8 +142,62 @@ def test_evicts_least_recently_used_and_deletes_file(tmp_path: Path) -> None:
 def test_local_root_mode_reads_files_inside_root_only(tmp_path: Path) -> None:
     _make_db(tmp_path / "data" / "finance-local.duckdb", "local")
     store = DataVersionStore(Settings(internal_api_key="k", duckdb_local_root=str(tmp_path / "data")))
-    assert _marker(store.open(DataVersion(id=1, duckdb_path="finance-local.duckdb"))) == "local"
+    assert _marker(_open(store, DataVersion(id=1, duckdb_path="finance-local.duckdb"))) == "local"
     with pytest.raises(InvalidDataVersion):
-        store.open(DataVersion(id=2, duckdb_path="../finance-local.duckdb"))
+        _open(store, DataVersion(id=2, duckdb_path="../finance-local.duckdb"))
     with pytest.raises(DataVersionNotFound):
-        store.open(DataVersion(id=3, duckdb_path="missing.duckdb"))
+        _open(store, DataVersion(id=3, duckdb_path="missing.duckdb"))
+
+
+def test_version_in_use_is_closed_only_after_release(tmp_path: Path) -> None:
+    src = _make_db(tmp_path / "src" / "a.duckdb", "a")
+    objects = {f"duckdb/finance-{i}.duckdb": src for i in range(1, 4)}
+    store, _ = _s3_store(tmp_path, objects, duckdb_cache_max_versions=1)
+    with store.lease(DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb")) as first:
+        _open(store, DataVersion(id=2, duckdb_path="duckdb/finance-2.duckdb"))   # 1이 목록에서 빠진다
+        assert _marker(first) == "a" and first.local_path.exists()             # 쓰는 중이라 아직 열려 있다
+    assert not first.local_path.exists()                                        # 다 쓰고 나서 닫고 지운다
+
+
+def test_waiting_open_checks_path_again(tmp_path: Path) -> None:
+    """같은 id를 처음 여는 중에 다른 위치로 들어온 요청은, 기다린 뒤에도 거절된다."""
+    src = _make_db(tmp_path / "src" / "a.duckdb", "a")
+    started, release = threading.Event(), threading.Event()
+
+    class SlowS3(FakeS3):
+        def download_file(self, bucket: str, key: str, filename: str) -> None:
+            started.set()
+            release.wait(5)
+            super().download_file(bucket, key, filename)
+
+    fake = SlowS3({"duckdb/finance-1.duckdb": src, "duckdb/finance-2.duckdb": src})
+    settings = Settings(internal_api_key="k", s3_bucket="bucket", aws_region="ap-northeast-2",
+                        duckdb_cache_dir=str(tmp_path / "cache"))
+    store = DataVersionStore(settings, s3_client_factory=lambda: fake)
+    errors: list[Exception] = []
+
+    def other() -> None:
+        try:
+            _open(store, DataVersion(id=1, duckdb_path="duckdb/finance-2.duckdb"))
+        except Exception as e:
+            errors.append(e)
+
+    first = threading.Thread(target=_open, args=(store, DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb")))
+    first.start()
+    started.wait(5)
+    second = threading.Thread(target=other)
+    second.start()
+    release.set()
+    first.join()
+    second.join()
+    assert len(errors) == 1 and isinstance(errors[0], InvalidDataVersion)
+
+
+def test_broken_download_is_deleted(tmp_path: Path) -> None:
+    broken = tmp_path / "src" / "broken.duckdb"
+    broken.parent.mkdir(parents=True)
+    broken.write_bytes(b"not a duckdb file")
+    store, _ = _s3_store(tmp_path, {"duckdb/finance-1.duckdb": broken})
+    with pytest.raises(DataVersionNotFound):
+        _open(store, DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
+    assert list((tmp_path / "cache").iterdir()) == []

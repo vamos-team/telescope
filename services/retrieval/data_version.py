@@ -5,7 +5,7 @@
 
 retrieval은 판을 고르지 않는다. 받은 판이 틀리면 거절하고, 최신 판이나 설정값으로 대신 열지 않는다.
 처음 보는 판은 S3에서 Pod 로컬 폴더로 한 번만 받고 read_only로 연다. 판 id별로 열어 두고,
-상한을 넘으면 오래 안 쓴 판부터 닫고 지운다.
+상한을 넘으면 오래 안 쓴 판부터 목록에서 뺀다. 그 판을 아직 쓰는 조회가 있으면 마지막 조회가 끝난 뒤 닫고 지운다.
 """
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import os
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,8 @@ class OpenVersion:
     downloaded: bool
     cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
     lock: threading.RLock = field(default_factory=threading.RLock)   # memo 안에서 다른 memo를 불러도 막히지 않게
+    users: int = 0          # 지금 이 판을 쓰는 조회 수(DataVersionStore._lock 안에서만 바꾼다)
+    retired: bool = False   # 목록에서 빠졌다. 쓰는 조회가 끝나면 닫는다
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         return self.connection.cursor()
@@ -67,30 +70,54 @@ class DataVersionStore:
         self._lock = threading.Lock()
         self._id_locks: dict[int, threading.Lock] = {}
 
-    def open(self, version: DataVersion) -> OpenVersion:
-        """판을 열어 돌려준다. 같은 id면 이미 연 판을 다시 쓴다."""
+    @contextmanager
+    def lease(self, version: DataVersion) -> Iterator[OpenVersion]:
+        """판을 빌려 쓴다. 빌린 동안에는 상한 정리로 닫히지 않는다."""
+        opened = self._acquire(version)
+        try:
+            yield opened
+        finally:
+            self._release(opened)
+
+    def _acquire(self, version: DataVersion) -> OpenVersion:
+        """판을 열어 쓰는 수를 하나 올려 돌려준다. 같은 id면 이미 연 판을 다시 쓴다."""
         source = self._source(version.duckdb_path)
         with self._lock:
-            hit = self._open.get(version.id)
+            hit = self._hit(version)
             if hit is not None:
-                if hit.version.duckdb_path != version.duckdb_path:
-                    raise InvalidDataVersion(
-                        f"판 {version.id}의 위치가 이전에 받은 것과 다릅니다.", dataVersionId=version.id)
-                self._open.move_to_end(version.id)
                 return hit
             id_lock = self._id_locks.setdefault(version.id, threading.Lock())
         with id_lock:                      # 같은 판을 동시에 처음 열어도 한 번만 받는다
             with self._lock:
-                hit = self._open.get(version.id)
+                hit = self._hit(version)   # 기다리는 동안 다른 요청이 열었으면 그 판(위치도 다시 검사)
                 if hit is not None:
                     return hit
             opened = self._load(version, source)
             with self._lock:
+                opened.users += 1
                 self._open[version.id] = opened
                 self._evict()
             return opened
 
+    def _hit(self, version: DataVersion) -> OpenVersion | None:
+        hit = self._open.get(version.id)
+        if hit is None:
+            return None
+        if hit.version.duckdb_path != version.duckdb_path:
+            raise InvalidDataVersion(
+                f"판 {version.id}의 위치가 이전에 받은 것과 다릅니다.", dataVersionId=version.id)
+        self._open.move_to_end(version.id)
+        hit.users += 1
+        return hit
+
+    def _release(self, opened: OpenVersion) -> None:
+        with self._lock:
+            opened.users -= 1
+            if opened.retired and opened.users == 0:
+                self._drop(opened)
+
     def close(self) -> None:
+        """앱 종료 때. 남은 판을 모두 닫는다."""
         with self._lock:
             while self._open:
                 self._drop(self._open.popitem(last=False)[1])
@@ -123,6 +150,8 @@ class DataVersionStore:
         try:
             con = duckdb.connect(str(local), read_only=True)
         except duckdb.Error as e:
+            if downloaded:                 # 받은 파일이 깨졌으면 남기지 않는다
+                local.unlink(missing_ok=True)
             raise DataVersionNotFound(f"판 파일을 열 수 없습니다: {e}", duckdbPath=version.duckdb_path) from e
         logger.info("DuckDB 판 %s를 열었습니다(%s).", version.id, version.duckdb_path)
         return OpenVersion(version, local, con, downloaded)
@@ -143,7 +172,9 @@ class DataVersionStore:
     def _evict(self) -> None:
         while len(self._open) > self._settings.duckdb_cache_max_versions:
             _, old = self._open.popitem(last=False)
-            self._drop(old)
+            old.retired = True
+            if old.users == 0:             # 쓰는 조회가 있으면 _release에서 닫는다
+                self._drop(old)
 
     @staticmethod
     def _drop(old: OpenVersion) -> None:
