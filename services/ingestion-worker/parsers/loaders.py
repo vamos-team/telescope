@@ -60,7 +60,7 @@ class _Builder:
         return [t for _, t in self._stack]
 
     def heading(self, text: str, level: int) -> None:
-        text = clean(text)
+        text = clean(re.sub(r"&cr;", " ", text or "", flags=re.I))
         if not text:
             return
         while self._stack and self._stack[-1][0] >= level:
@@ -211,7 +211,9 @@ def load_html(raw: bytes, file_type: str = "html") -> Document:
             if tag in ("script", "style", "head"):
                 continue
             if tag == "table-group":
+                kept = list(b._stack)
                 scoped(ch, group=ch.get("aclass"))
+                b._stack = kept
                 continue
             if _SECTION_TAG.match(tag):
                 scoped(ch, section_code=next((t.get("aassocnote") for t in ch
@@ -233,8 +235,12 @@ def load_html(raw: bytes, file_type: str = "html") -> Document:
                 continue
             cls = (ch.get("class") or "").lower()
             if tag == "title":
-                lv = next((int(a.tag.split("-")[1]) for a in ch.iterancestors()
-                           if isinstance(a.tag, str) and re.match(r"section-\d", a.tag.lower())), 1)
+                parent = ch.getparent()
+                if parent is not None and isinstance(parent.tag, str) and parent.tag.lower() == "table-group":
+                    lv = (b._stack[-1][0] if b._stack else 0) + 1
+                else:
+                    lv = next((int(a.tag.split("-")[1]) for a in ch.iterancestors()
+                               if isinstance(a.tag, str) and re.match(r"section-\d", a.tag.lower())), 1)
                 b.heading(ch.text_content(), lv)
                 continue
             if re.match(r"h[1-6]$", tag):

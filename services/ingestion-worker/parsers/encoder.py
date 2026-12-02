@@ -115,7 +115,7 @@ def vision_tasks(enc: dict) -> list[dict]:
         flags = set(b["flags"] or [])
         if {"image_page", "needs_vision"} <= flags:
             task = VisionTask.PAGE
-        elif "chart" in flags:
+        elif "chart" in flags or (b["kind"] == "table" and "column_misaligned" in flags):
             task = VisionTask.TO_TABLE
         elif {"picture", "needs_vision"} <= flags:
             task = VisionTask.DESCRIBE

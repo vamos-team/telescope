@@ -18,7 +18,7 @@ from .markdown import split_markdown, to_markdown
 from .tables import analyze
 from .vision import VisionHandler, VisionRequest, VisionResult, VisionTask
 
-PARSER_VERSION = "ingest-1.3"   # 1.3: tables에 원문 격자(rows) 추가, 마크다운 변환. 1.2: PDF를 Docling으로 읽고 쪽·그림 라우팅
+PARSER_VERSION = "ingest-1.4"   # 1.4: 표 묶음 제목 범위, 어긋난 PDF 표 표시. 1.3: tables에 원문 격자(rows) 추가, 마크다운 변환. 1.2: PDF를 Docling으로 읽고 쪽·그림 라우팅
 __all__ = ["parse", "load", "analyze", "align", "to_markdown", "split_markdown", "PARSER_VERSION",
            "VisionHandler", "VisionRequest", "VisionResult", "VisionTask"]
 

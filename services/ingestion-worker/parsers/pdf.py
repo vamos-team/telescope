@@ -13,7 +13,7 @@ import re
 from typing import Optional
 
 from .model import Block, Document, RawCell
-from .numbers import clean, parse_number
+from .numbers import clean, is_numeric, parse_number
 from .tables import is_total_label
 from .vision import (DECOR_CLASSES, MIN_PAGE_CHARS, MIN_PAGE_EDGES, VISION_MAX_CALLS, PageRoute,
                      PictureRoute, VisionHandler, VisionRequest, VisionResult, VisionRunner, VisionTask,
@@ -265,7 +265,7 @@ def load_pdf(raw: bytes, vision: Optional[VisionHandler] = None,
         elif isinstance(item, TableItem):
             grid = [[RawCell(clean(c.text), is_header=bool(c.column_header)) for c in row]
                     for row in item.data.grid]
-            b.table(grid, flags=table_flags(grid))
+            b.table(grid, flags=table_flags(grid) + (["column_misaligned"] if column_misaligned(item.data.table_cells) else []))
         elif isinstance(item, TextItem):
             b.paragraph(item.text)
         mark(start, [], bbox_of(item))
@@ -277,6 +277,7 @@ def load_pdf(raw: bytes, vision: Optional[VisionHandler] = None,
         b.doc.warnings.append(f"VLM이 필요한 영역 {state['needs_vision']}개 — 처리기 미연결 또는 실패 (needs_vision)")
     for flag, what in (("repeated_header", "머리글 행이 표 중간에 다시 나오는 표"),
                        ("total_mismatch", "합계 검산이 맞지 않는 표"),
+                       ("column_misaligned", "칸 위치가 머리글·열과 어긋나거나 두 표가 합쳐진 표"),
                        ("growth_mismatch", "증감률이 값과 맞지 않는 VLM 표"),
                        ("vision_ragged", "행마다 칸 수가 다른 VLM 표"),
                        ("vision_bad_number", "숫자로 읽히지 않는 칸이 있는 VLM 표")):
@@ -295,6 +296,45 @@ def table_flags(grid: list[list[RawCell]]) -> list[str]:
     if total_mismatch(grid):
         flags.append("total_mismatch")
     return flags
+
+
+def column_misaligned(cells) -> bool:
+    cols: dict[int, dict] = {}
+    for c in cells:
+        text = clean(c.text)
+        if c.bbox is None or not text or c.col_span != 1:
+            continue
+        col = cols.setdefault(c.start_col_offset_idx, {"head": [], "body": [], "text": 0, "span": []})
+        if c.column_header:
+            col["head"].append((c.bbox.l, c.bbox.r))
+            continue
+        col["span"].append((c.bbox.l, c.bbox.r))
+        if is_numeric(text.lstrip("+")):
+            col["body"].append((c.bbox.l, c.bbox.r))
+        else:
+            col["text"] += 1
+    if sum(len(c["body"]) for c in cols.values()) < 4:
+        return False
+    kinds = [("text" if c["text"] > len(c["body"]) else "num") for _, c in sorted(cols.items()) if c["text"] + len(c["body"]) >= 3]
+    if "text,num,text,num" in ",".join(k for i, k in enumerate(kinds) if i == 0 or k != kinds[i - 1]):
+        return True
+    ranges = {k: (min(l for l, _ in c["span"]), max(r for _, r in c["span"])) for k, c in cols.items() if c["span"]}
+    gap = lambda m, lo, hi: 0.0 if lo <= m <= hi else min(abs(m - lo), abs(m - hi))
+    for k, col in cols.items():
+        body = col["body"]
+        if not col["span"]:
+            heads = [h for j, c in cols.items() if j != k for h in c["head"]]
+            if any(gap((l + r) / 2, *ranges[j]) == 0 for l, r in col["head"] for j in ranges) or any(
+                    max(l2 - r, l - r2) < 0.3 * min(r - l, r2 - l2) for l, r in col["head"] for l2, r2 in heads):
+                return True
+            continue
+        if body and max(l for l, _ in body) >= min(r for _, r in body):
+            return True
+        for l, r in col["head"]:
+            m = (l + r) / 2
+            if any(gap(m, *ranges[j]) < gap(m, *ranges[k]) for j in ranges if j != k):
+                return True
+    return False
 
 
 def repeated_header(grid: list[list[RawCell]]) -> bool:

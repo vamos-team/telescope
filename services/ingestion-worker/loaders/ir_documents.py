@@ -193,6 +193,9 @@ def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
            "source": {**from_meta, "sha256": enc["sha256"], "encoder": enc["encoder"], "page_count": enc["page_count"],
                       "pages": enc["pages"], "warnings": enc["warnings"], **state},
            "blocks": enc["blocks"], "tables": enc["tables"], "vision": vision_tasks(enc), "units": [], "chunks": [], "figures": []}
+    if old and old["source"].get("sha256") == enc["sha256"]:
+        kept = {(t["block_id"], t["task"], t["page"], tuple(t["bbox"] or ())): t for t in old.get("vision", []) if t["status"] == "done"}
+        doc["vision"] = [kept.get((t["block_id"], t["task"], t["page"], tuple(t["bbox"] or ())), t) for t in doc["vision"]]
     return doc, False
 
 
@@ -238,14 +241,16 @@ def _block_units(doc: dict, pointers: dict[str, dict] | None = None, links: dict
             p = pointers[b["id"]]
             text = f"{TABLE_MARK.format(p['table_id'])} {p['title']}".strip()
             units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "table_ids": [p["table_id"]]})
-        elif b["id"] in read:
+        elif b["id"] in read and (b["kind"] != "table" or read[b["id"]]["tables"]):
             units += _vision_units(doc, b, read[b["id"]], slides.get(b["page"]))
-        elif b["id"] in noted and not b["text"].strip():
+        elif b["id"] in noted and not b["text"].strip() and b["kind"] != "table":
             text = f"[LLM 주석] {noted[b['id']]}"
             units.append({"block": b, "lines": [text], "raw": [text], "kind": "text"})
         elif ("needs_vision" in flags or "empty_page" in flags or "decor_page" in flags) and "fallback" not in flags:
             continue
         elif b["kind"] == "table" and b["table_no"] in tables:
+            if b["id"] in read:
+                units += _vision_units(doc, b, read[b["id"]], slides.get(b["page"]))
             t, tid = tables[b["table_no"]], doc_table_id(doc["document_key"], b["table_no"])
             ids = [tid, *([links[b["id"]]] if links and b["id"] in links else [])]
             rows = _rows(t["rows"])
@@ -315,18 +320,19 @@ def doc_tables(doc: dict, pointers: dict | None = None, links: dict | None = Non
     for b in doc["blocks"]:
         if b["id"] in (pointers or {}):
             continue
-        if b["id"] in read:
+        if b["id"] in read and (b["kind"] != "table" or read[b["id"]]["tables"]):
             for n, grid in enumerate(read[b["id"]]["tables"], 1):
                 if _rows(grid):
                     out.append({**base, "table_id": vlm_table_id(key, b["id"], n), "block_id": b["id"], "table_no": None,
                                 "page": b["page"], "section_path": b["section_path"] or [], "title": slides.get(b["page"]) or "", "unit": None,
                                 "origin": "vlm", "xbrl_table_id": None, "rows": grid, "cells": []})
         elif b["kind"] == "table" and b["table_no"] in tables and _rows(tables[b["table_no"]]["rows"]):
-            t = tables[b["table_no"]]
-            out.append({**base, "table_id": doc_table_id(key, b["table_no"]), "block_id": b["id"], "table_no": b["table_no"],
+            t, bad = tables[b["table_no"]], "column_misaligned" in (b["flags"] or [])
+            out.append({**base, **({"parse_status": "column_misaligned"} if bad else {}),
+                        "table_id": doc_table_id(key, b["table_no"]), "block_id": b["id"], "table_no": b["table_no"],
                         "page": b["page"], "section_path": b["section_path"] or [], "title": table_title(t, b, slides.get(b["page"])),
                         "unit": t.get("unit") or None, "origin": "code", "xbrl_table_id": (links or {}).get(b["id"]),
-                        "rows": t["rows"], "cells": t["cells"]})
+                        "rows": t["rows"], "cells": [] if bad else t["cells"]})
     return out
 
 
@@ -434,7 +440,7 @@ def _figures(doc: dict, pointers: dict[str, dict] | None = None) -> list[dict]:
     done = {t["block_id"] for t in doc.get("vision", []) if t["status"] == "done"}
     out, n = [], 0
     for b in doc["blocks"]:
-        if b["kind"] != "table" or b["table_no"] not in tables or b["id"] in done:
+        if b["kind"] != "table" or b["table_no"] not in tables or b["id"] in done or "column_misaligned" in (b["flags"] or []):
             continue
         for c in tables[b["table_no"]]["cells"]:
             if c.get("value") is None:
