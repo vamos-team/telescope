@@ -56,15 +56,15 @@ docker compose up -d kafka
 # 토픽 생성
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server localhost:9092 --create \
-  --topic telescope.canvas.edited --partitions 1 --replication-factor 1
+  --topic telescope.canvas.realtime --partitions 1 --replication-factor 1
 
 # produce
 docker compose exec kafka /opt/kafka/bin/kafka-console-producer.sh \
-  --bootstrap-server localhost:9092 --topic telescope.canvas.edited
+  --bootstrap-server localhost:9092 --topic telescope.canvas.realtime
 
 # consume
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 --topic telescope.canvas.edited --from-beginning
+  --bootstrap-server localhost:9092 --topic telescope.canvas.realtime --from-beginning
 ```
 
 ## 되돌리기
