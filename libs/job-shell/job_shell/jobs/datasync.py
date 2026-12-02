@@ -1,7 +1,7 @@
-"""재무 데이터 적재 작업(#135). DART에서 정기공시 XBRL을 받고, 받아 둔 원본 전체로 새 DuckDB 파일을 만든다.
+"""공용 자료 적재 작업(#135, #281). 통합 수집·적재 함수를 호출하고 새 DuckDB 판과 문서 단계 경고를 돌려준다.
 
-배치를 돌리는 일(언제·무엇을·결과 기록)은 backend 담당이고, 수집기(`pipelines/collectors/dart_xbrl.py`)·
-적재기(`pipelines/loaders/xbrl.py`) 코드는 ai 담당이다. 이 모듈은 그 둘을 순서대로 부르는 연결만 한다.
+배치를 돌리는 일(언제·무엇을·결과 기록)은 backend 담당이고, 수집기(`collectors.sync`)·
+적재기(`loaders.sync`) 코드는 ai 담당이다. 이 모듈은 그 둘을 순서대로 부르는 연결만 한다.
 
 - 판마다 다른 파일을 만든다: `<data_dir>/duckdb/finance-<dataSyncRunId>.duckdb`. 기존 판 파일은 건드리지 않는다
   (적재기가 `.tmp`로 만들고 검증한 뒤 이름을 바꾼다). 지금 쓸 판은 backend가 정한다(`DataVersion`).
@@ -37,14 +37,14 @@ DUCKDB_KEY_PREFIX = "duckdb/"
 
 Collector = Callable[[str, str, str, Path], dict]
 TaxonomyCollector = Callable[[Path], dict]
-Loader = Callable[[Path, list[Path], Path], dict]
+Loader = Callable[[Path, list[Path], Path, list[str]], dict]
 # 로컬 판 파일을 저장소 키로 올린다. 실패하면 예외를 던진다
 Uploader = Callable[[Path, str], None]
 
 
 def _default_collect(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
-    """ai 담당 수집기를 부른다(회사 하나의 정기공시 XBRL zip)."""
-    from collectors.dart_xbrl import collect
+    """ai 담당 통합 수집기를 부른다(XBRL·공시 원문·잠정실적·IR)."""
+    from collectors.sync import collect
 
     return collect(corp_code, start, end, raw_dir)
 
@@ -56,11 +56,36 @@ def _default_collect_taxonomy(raw_dir: Path) -> dict:
     return collect_taxonomy(raw_dir)
 
 
-def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path) -> dict:
-    """ai 담당 적재기를 부른다(zip 전체 → 새 DuckDB 파일, 검증 후 교체)."""
-    from loaders.xbrl import load
+def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path, corp_codes: list[str]) -> dict:
+    """ai 담당 통합 적재기를 부른다(DuckDB 판·ChromaDB 문서)."""
+    from loaders.sync import load
 
-    return load(out, zips, taxonomy_dir)
+    return load(out, zips, taxonomy_dir, corp_codes)
+
+
+DOCUMENT_STEPS = ("documents", "dart_documents", "repair", "prelim_documents")
+
+
+def _document_warnings(stats: dict) -> dict:
+    """경고는 고정 단계명·개수만 전달한다. 문서별 예외 원문이나 파일 경로를 응답에 넣지 않는다."""
+    failed = stats.get("failedSteps", [])
+    if not isinstance(failed, list) or any(not isinstance(step, str) or step not in DOCUMENT_STEPS for step in failed):
+        raise ValueError("invalid failedSteps")
+    failed = set(failed)
+    # AI 적재기는 개별 문서 오류를 잡고 계속한다. 단계 전체 예외가 없어도 해당 단계를 경고로 표시한다.
+    for step in DOCUMENT_STEPS:
+        details = stats.get(step, {})
+        if not isinstance(details, dict):
+            raise ValueError("invalid document step result")
+        if details.get("failed_docs"):
+            failed.add(step)
+    counts = {}
+    for key in ("rawOnly", "parsePending"):
+        value = stats.get(key, 0)
+        if type(value) is not int or not 0 <= value <= 2**31 - 1:
+            raise ValueError("invalid document warning count")
+        counts[key] = value
+    return {"failedSteps": [step for step in DOCUMENT_STEPS if step in failed], **counts}
 
 
 def make_s3_uploader(client: Any, bucket: str) -> Uploader:
@@ -94,7 +119,7 @@ def make_data_sync_pipeline(
     """데이터 적재 파이프라인을 만든다. 수집기·적재기·업로드는 테스트에서 가짜로 바꿔 끼운다.
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`).
-    결과: `{ "duckdbPath", "filings", "replaced", "collected": {고유번호: 수집기 통계} }`.
+    결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending" }`.
     `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
     root = Path(data_dir)
@@ -130,7 +155,8 @@ def make_data_sync_pipeline(
             raise PipelineError(NOTHING_TO_LOAD_MESSAGE)
         out.parent.mkdir(parents=True, exist_ok=True)
         try:
-            stats = load(out, zips, raw_dir / "dart_taxonomy")
+            stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
+            warnings = _document_warnings(stats)
         except (Exception, SystemExit) as e:
             logger.exception("DuckDB 적재 실패: job_id=%s", ctx.job_id)
             raise PipelineError(LOAD_FAILED_MESSAGE) from e
@@ -156,6 +182,7 @@ def make_data_sync_pipeline(
             "filings": stats.get("filings"),
             "replaced": stats.get("replaced"),
             "collected": collected,
+            **warnings,
         }
 
     return run

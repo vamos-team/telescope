@@ -1,6 +1,7 @@
 package com.telescope.research.datasync.controller;
 
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
+import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.common.auth.JwtTokenProvider;
@@ -39,7 +40,8 @@ class DataSyncControllerTest {
     @MockitoBean DataSyncService service;
 
     DataSyncRunResponse response(JobStatus status) {
-        return new DataSyncRunResponse(5L, "dart_xbrl", 1L, null, 11L, status, null, null, null, null, false);
+        return new DataSyncRunResponse(5L, "dart_xbrl", 1L, null, 11L, status, null, null, null, null, false,
+                status == JobStatus.SUCCEEDED ? new DataSyncWarnings(List.of("documents"), 1, 2) : null);
     }
 
     String admin() {
@@ -92,6 +94,9 @@ class DataSyncControllerTest {
 
         mvc.perform(get("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, admin()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].status").value("SUCCEEDED"));
+                .andExpect(jsonPath("$.data[0].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.data[0].warnings.failedSteps[0]").value("documents"))
+                .andExpect(jsonPath("$.data[0].warnings.rawOnly").value(1))
+                .andExpect(jsonPath("$.data[0].warnings.parsePending").value(2));
     }
 }

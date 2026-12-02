@@ -198,7 +198,8 @@ public class DataSyncService {
                 job == null ? null : job.finishedAt(),
                 job == null ? null : job.errorMessage(),
                 version == null ? null : version.getId(),
-                version != null && version.isActive());
+                version != null && version.isActive(),
+                DataSyncJson.readWarnings(run.getWarnings()));
     }
 
     /**
