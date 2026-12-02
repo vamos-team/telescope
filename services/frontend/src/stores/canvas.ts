@@ -957,7 +957,7 @@ export const useCanvas = defineStore("canvas", {
       return id;
     },
     /** 선 끝점을 끌어 다른 카드로 다시 잇기. 이동 이벤트가 따로 없어 끊고 새로 잇되 내 선 메모는 옮긴다 */
-    relink(id: string, source: string, target: string) {
+    relink(id: string, source: string, target: string): string | undefined {
       if (this.blocked()) return;
       const l = this.links.find((x) => x.id === id);
       if (!l || (l.source === source && l.target === target)) return;
@@ -967,6 +967,7 @@ export const useCanvas = defineStore("canvas", {
       this.removeLink(id);
       const nid = this.addLink(source, target);
       if (nid && memo) this.setLinkMemo(nid, memo);
+      return nid;
     },
     removeLink(id: string) {
       if (this.blocked()) return;

@@ -110,7 +110,8 @@ const onDragStop = (e: NodeDragEvent) => { for (const n of e.nodes) cv.move(n.id
 // 붙는 점은 위 sides()가 카드 위치로 정함
 let connectFrom: string | null = null;
 flow.onConnect((c) => c.target === connectFrom ? cv.addLink(c.target, c.source) : cv.addLink(c.source, c.target));
-flow.onEdgeUpdate(({ edge, connection }) => cv.relink(edge.id, connection.source, connection.target));
+// 다시 이으면 새 ID의 선이 생기므로 그 선을 골라 둔다(연결 바 유지, 바로 Delete로 끊을 수 있게)
+flow.onEdgeUpdate(({ edge, connection }) => { const nid = cv.relink(edge.id, connection.source, connection.target); if (nid) selectLink(nid); });
 // 선을 끄는 동안에는 모든 카드의 연결 점을 보여 줌(평소에는 마우스를 올린 카드만)
 const linking = ref(false);
 flow.onConnectStart(({ nodeId }) => { linking.value = true; connectFrom = nodeId ?? null; });
@@ -395,6 +396,7 @@ function onPointerMove(e: MouseEvent) {
 const pickedIds = () => cv.selected.length ? cv.selected : active.value ? [active.value] : [];
 // ---- 도구: 선택(V) = 빈 곳 끌기로 상자 선택(Shift면 더하기), 손(H) = 빈 곳 끌기로 화면 이동 ----
 // 선택 도구에서도 Space+끌기 · 가운데/오른쪽 버튼 끌기로 화면 이동. 휠은 두 도구 모두 확대 · 축소
+// Space는 Vue Flow 기본 처리(panActivationKeyCode)를 끄고 spaceDown으로 직접 다룸: Vue Flow는 입력창 안의 keyup을 무시해 Space 상태가 남음
 // 상자는 Vue Flow 선택 기능을 꺼 두었으므로(카드 선택은 cv.selected로 직접 관리) 직접 그림
 const tool = ref<"select" | "hand">("select");
 const spaceDown = ref(false);
@@ -424,7 +426,8 @@ function boxStart(e: PointerEvent) {
   };
   window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
 }
-const trackSpace = (e: KeyboardEvent) => { if (e.code === "Space" && !typing()) spaceDown.value = e.type === "keydown"; };
+// Space: 누를 때는 입력 중이 아닐 때만 켜고, 뗄 때는 항상 끔(누른 채 입력창으로 옮겨도 손 상태가 남지 않게)
+const trackSpace = (e: KeyboardEvent) => { if (e.code !== "Space") return; if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true; };
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
@@ -532,7 +535,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
         </div></div>
         <VueFlow id="canvas" class="flow" :nodes-draggable="!cv.readOnly" :nodes-connectable="!cv.readOnly" :connection-mode="ConnectionMode.Loose" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="2" :default-edge-options="{ type: 'default' }" :delete-key-code="null"
           :elements-selectable="false" :selection-key-code="null" :multi-selection-key-code="null"
-          :connection-radius="40" :edges-updatable="!cv.readOnly" :pan-on-drag="tool === 'hand' ? true : [1, 2]"
+          :connection-radius="40" :edges-updatable="!cv.readOnly" :pan-on-drag="tool === 'hand' || spaceDown ? true : [1, 2]" :pan-activation-key-code="null"
           @node-drag-start="onNodeDragStart" @node-drag="onDrag" @node-drag-stop="onDragStop" @edge-click="onEdgeClick" @edge-double-click="onEdgeDblClick" @node-click="onNodeClick" @pane-click="onPaneClick"
           @node-mouse-enter="({ node }) => (hover = node.id)" @node-mouse-leave="hover = null">
           <template #node-table="p"><TableNode v-bind="p" /></template>
