@@ -66,3 +66,20 @@ def test_all_accounts_by_default(cur) -> None:
 def test_invalid(cur, kw) -> None:
     with pytest.raises(InvalidQuery):
         query_grid(cur, **({"corp_code": "00159023"} | kw))
+
+
+def _fact(concept: str, value: float, rcept_no: str) -> "_Fact":
+    from stores.duckdb.metrics import _Fact
+    end = date(2025, 12, 31)
+    return _Fact(rcept_no, "00159023", "11011", end, concept, "duration", date(2025, 1, 1), end, value, "c")
+
+
+def test_q4_subtracts_same_concept_only() -> None:
+    from stores.duckdb.metrics import pick_q4_pair
+    dep, da = "ifrs-full_DepreciationExpense", "ifrs-full_DepreciationAndAmortisationExpense"
+    annual = [(_fact(dep, 100, "2"), "own")]
+    ytd = [(_fact(da, 90, "1"), "own")]
+    assert pick_q4_pair(annual, ytd, (dep, da)) is None          # 개념이 다르면 빼지 않는다
+    ytd.append((_fact(dep, 70, "1"), "own"))
+    a, y = pick_q4_pair(annual, ytd, (dep, da))
+    assert (a.concept, y.concept, a.value - y.value) == (dep, dep, 30)

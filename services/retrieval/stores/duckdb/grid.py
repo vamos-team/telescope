@@ -12,7 +12,7 @@ from typing import Any
 from errors import InvalidQuery
 from stores.companies import company_name, corp_code_of
 from stores.duckdb import xbrl
-from stores.duckdb.metrics import _KT_CAPEX, KT, _Fact, _facts, _filings, _pick, _statement_roles
+from stores.duckdb.metrics import _KT_CAPEX, KT, _Fact, _facts, _filings, _pick, _statement_roles, pick_q4_pair
 from stores.duckdb.tables import build_tables
 
 
@@ -142,11 +142,11 @@ def _value(f: _Fact | None, cites: _Cites, rcept_dates: dict[str, date]) -> dict
 
 
 def _q4(annual_found, ytd_q3_found, cs, cites, rcept_dates) -> dict[str, Any]:
-    """4분기 3개월 = 연간 − 3분기 누적. 계산 값이라 cite는 원본 둘에만 있다."""
-    annual, ytd = _pick(annual_found, cs), _pick(ytd_q3_found, cs)
-    if annual is None or ytd is None:
+    """4분기 3개월 = 연간 − 3분기 누적(같은 개념끼리). 계산 값이라 cite는 원본 둘에만 있다."""
+    pair = pick_q4_pair(annual_found, ytd_q3_found, cs)
+    if pair is None:
         return _value(None, cites, rcept_dates)
-    a, y = annual[0], ytd[0]
+    a, y = pair
     return {"value": a.value - y.value, "concept": a.concept, "rcept_no": a.rcept_no,
             "rcept_date": max(rcept_dates[a.rcept_no], rcept_dates[y.rcept_no]).isoformat(), "cite": None,
             "derived": {"op": "subtract", "inputs": [
