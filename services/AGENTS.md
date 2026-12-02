@@ -29,11 +29,13 @@ Gradle 루트(저장소 루트)에는 공통 빌드 설정만 두고, 코드는 
 | `document` | research | 문서 업로드, 버전, 발행일·출처, 자료 준비 상태 |
 | `job` | research | 비동기 작업 공통 (상태 전이, 폴링 대상) |
 | `datasync` | research | 재무 데이터 적재 실행 이력, 활성 데이터 버전 |
+| `filing` | research | 공시 표 조회·검색, retrieval 응답 전달 |
+| `dashboard` | research | 재무 지표 조회, 회사·기간 필터 검증 |
 | `analysis` | research | 분석 실행, 허용 문서 스냅샷, 근거 점검 결과 |
 | `prediction` | research | 예상 질문 실행과 결과, 예측 평가 |
 | `canvas` | canvas | 캔버스, 공유 권한(소유자·편집·보기), 카드·연결 상태, 편집 이벤트, 실시간 전달(WebSocket) |
 | `chat` | research | 대화와 메시지, Spring AI 오케스트레이션 |
-| `infra` | research, canvas | 외부 연동: `python`(ai 서비스 호출), `storage`(파일), `ai`(ChatClient, MCP Client 설정), `auth`(canvas가 auth 서비스 호출), `canvas`(research가 canvas 서비스 호출) |
+| `infra` | research, canvas | 외부 연동: `python`(ai 서비스 호출), `retrieval`(공시 표·재무 지표 HTTP 조회), `storage`(파일), `ai`(ChatClient, MCP Client 설정), `auth`(canvas가 auth 서비스 호출), `canvas`(research가 canvas 서비스 호출) |
 
 > 예측 평가는 별도 패키지 없이 `prediction`에 포함한다. 패키지가 추가되면 이 표도 갱신한다.
 

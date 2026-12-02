@@ -1,0 +1,149 @@
+package com.telescope.research.infra.retrieval;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.telescope.common.exception.BusinessException;
+import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.filing.dto.FilingSearchItem;
+import com.telescope.research.filing.dto.FilingTableResponse;
+import com.telescope.research.filing.dto.TableGoneResponse;
+import com.telescope.research.infra.retrieval.dto.DatasetResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
+import java.util.Objects;
+
+/** retrieval 오류의 code를 해석한다. 내부 경로와 예외 원문은 화면에 전달하지 않는다. */
+@Slf4j
+public class HttpRetrievalClient implements RetrievalClient {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private final RestClient client;
+
+    public HttpRetrievalClient(RestClient client) {
+        this.client = client;
+    }
+
+    @Override
+    public FilingTableResponse table(RetrievalVersion version, String tableId) {
+        FilingTableResponse result = post("/internal/v1/filings/tables/{tableId}", new TableRequest(version),
+                FilingTableResponse.class, tableId);
+        requireVersion(result.dataset(), version);
+        if (!Objects.equals(result.tableId(), tableId) || result.cols() == null || result.colPeriods() == null
+                || result.rows() == null || result.raw() == null || result.headerRows() == null || result.labelCols() == null
+                || result.colPeriods().size() != result.cols().size()
+                || result.rows().stream().anyMatch(r -> r == null || r.r() == null || r.values() == null || r.acodes() == null
+                || r.values().size() != result.cols().size() || r.acodes().size() != result.cols().size())) {
+            throw unavailable();
+        }
+        return result;
+    }
+
+    @Override
+    public List<FilingSearchItem> search(RetrievalVersion version, String query) {
+        SearchResponse result = post("/internal/v1/filings/search", new SearchRequest(version, query, 20),
+                SearchResponse.class, null);
+        requireVersion(result.dataset(), version);
+        if (result.data() == null || result.data().stream().anyMatch(r -> r == null || r.tableId() == null || r.hits() == null)) {
+            throw unavailable();
+        }
+        return result.data();
+    }
+
+    @Override
+    public DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
+                                     String from, String to) {
+        DashboardResponse result = post("/internal/v1/financials/metrics",
+                new MetricsRequest(version, companies, metrics, from, to), DashboardResponse.class, null);
+        requireVersion(result.dataset(), version);
+        if (result.values() == null || result.missing() == null
+                || result.values().stream().anyMatch(v -> v == null || v.metric() == null || v.period() == null || v.value() == null)
+                || result.missing().stream().anyMatch(v -> v == null || v.metric() == null || v.period() == null || v.reason() == null)) {
+            throw unavailable();
+        }
+        return result;
+    }
+
+    private <T> T post(String path, Object request, Class<T> type, String tableId) {
+        try {
+            T result = client.post().uri(path, tableId == null ? new Object[0] : new Object[]{tableId})
+                    .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
+                    .body(request).retrieve().body(type);
+            if (result == null) {
+                throw unavailable();
+            }
+            return result;
+        } catch (RestClientResponseException e) {
+            throw translate(e, tableId);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("retrieval 조회 실패: {}", e.getClass().getSimpleName());
+            throw unavailable();
+        }
+    }
+
+    private static BusinessException translate(RestClientResponseException error, String tableId) {
+        int status = error.getStatusCode().value();
+        log.warn("retrieval 오류 응답: status={}", status);
+        RetrievalError body;
+        try {
+            body = JSON.readValue(error.getResponseBodyAsString(), RetrievalError.class);
+        } catch (RuntimeException e) {
+            return unavailable();
+        }
+        if (body == null) {
+            return unavailable();
+        }
+        if (status == 404 && "TABLE_NOT_FOUND".equals(body.code()) && tableId != null) {
+            return new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        if (status == 410 && "TABLE_GONE".equals(body.code()) && tableId != null) {
+            String replacement = body.supersededBy();
+            if (replacement != null && !replacement.matches("[0-9]{14}:D[0-9]{6}")) {
+                return unavailable();
+            }
+            return new BusinessException(ErrorCode.FILING_TABLE_GONE, ErrorCode.FILING_TABLE_GONE.getMessage(),
+                    new TableGoneResponse(tableId, replacement));
+        }
+        if (status == 422 && "INVALID_QUERY".equals(body.code())) {
+            return new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        if ((status == 422 && "INVALID_DATA_VERSION".equals(body.code())) || status == 401 || status == 403) {
+            return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+        return unavailable();
+    }
+
+    private static void requireVersion(DatasetResponse dataset, RetrievalVersion expected) {
+        if (dataset == null || !Objects.equals(dataset.dataVersionId(), expected.id())) {
+            throw unavailable();
+        }
+    }
+
+    private static BusinessException unavailable() {
+        return new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    record TableRequest(RetrievalVersion dataVersion) {
+    }
+
+    record SearchRequest(RetrievalVersion dataVersion, String q, int limit) {
+    }
+
+    record MetricsRequest(RetrievalVersion dataVersion, List<String> companies, List<String> metrics,
+                          @JsonProperty("from") String periodFrom, @JsonProperty("to") String periodTo) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record SearchResponse(List<FilingSearchItem> data, DatasetResponse dataset) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record RetrievalError(String code, String supersededBy) {
+    }
+}
