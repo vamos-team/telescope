@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from loaders import repair
-from parsers.align import MODEL_ENV, _embed, _setting
+from parsers.align import MODEL_ENV, _embed, _setting, revision_of
 from parsers.encoder import ENCODER_VERSION, apply_vision, encode_or_fallback, vision_tasks
 from parsers.markdown import VISION_MARK, _split_text
 
@@ -18,6 +18,10 @@ COLLECTION = "documents"
 CHILD_CHARS = 250
 UNITS = "document_units"
 TABLE_MARK = "[공시 표 {}]"
+DOC_TABLE_MARK = "[원문 표 {}]"
+NUMERIC_SHARE = 0.3
+_UNIT_ONLY = re.compile(r"^\(?\s*단위\s*[:：]?[^)]*\)?$")
+_NOTE_LIKE = re.compile(r"^(\d+\)|\(\d+\)|\*|※|주\s*\d*\)|[①-⑳])")
 _CLIENTS: dict = {}
 _SKB = re.compile(r"SKB|SK브로드밴드|SK 브로드밴드")
 _PERIOD = re.compile(r"(\d{4})Q([1-4])")
@@ -71,6 +75,7 @@ def tally(done: dict, doc: dict) -> None:
 
 
 def store(collection, doc: dict, model: str, done: dict) -> None:
+    doc["source"]["embed"] = f"{model}@{revision_of(model)}"
     tally(done, doc)
     key, chunks = doc["document_key"], doc["chunks"]
     if _loaded(collection, doc):
@@ -78,7 +83,7 @@ def store(collection, doc: dict, model: str, done: dict) -> None:
         got = collection.get(where={"document_key": key}, include=["metadatas"], limit=1)
         if _units_stale(collection, key):
             _store_units(collection, doc, model)
-        if got["metadatas"] and any(k not in got["metadatas"][0] for k in ("parse_error", "table_ids")):
+        if got["metadatas"] and any(k not in got["metadatas"][0] for k in ("parse_error", "table_ids", "embed")):
             fp = _fingerprint(doc)
             for i in range(0, len(chunks), 1000):
                 part = chunks[i:i + 1000]
@@ -123,7 +128,7 @@ def _units_stale(collection, key: str) -> bool:
     target = _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
                                                               configuration={"hnsw": {"space": "cosine"}})
     got = target.get(where={"document_key": key}, include=["metadatas"], limit=1)
-    return bool(got["metadatas"]) and "table_ids" not in got["metadatas"][0]
+    return bool(got["metadatas"]) and any(k not in got["metadatas"][0] for k in ("table_ids", "embed"))
 
 
 def _store_units(collection, doc: dict, model: str) -> None:
@@ -145,6 +150,7 @@ def _store_units(collection, doc: dict, model: str) -> None:
 def _fingerprint(doc: dict) -> str:
     import hashlib
     body = json.dumps([doc.get("card"), doc["source"]["published_date"], doc["source"].get("valid_to"), doc["source"]["file"],
+                       doc["source"].get("embed"),
                        [(c["id"], c["text"], c.get("parse_status"), c.get("parse_note"), *(c.get("table_ids") or []))
                         for c in doc["chunks"]]], ensure_ascii=False)
     return hashlib.sha1(body.encode("utf-8")).hexdigest()
@@ -222,6 +228,7 @@ def _units(doc: dict, pointers: dict[str, dict] | None = None, links: dict[str, 
 
 def _block_units(doc: dict, pointers: dict[str, dict] | None = None, links: dict[str, str] | None = None) -> list[dict]:
     tables = {t["table_no"]: t for t in doc["tables"]}
+    slides = slide_titles(doc)
     read = {t["block_id"]: t["result"] for t in doc.get("vision", []) if t["status"] == "done"}
     noted = {t["block_id"]: t["note"] for t in doc.get("vision", []) if t["status"] == "failed" and t.get("note")}
     units = []
@@ -230,19 +237,23 @@ def _block_units(doc: dict, pointers: dict[str, dict] | None = None, links: dict
         if pointers and b["id"] in pointers:
             p = pointers[b["id"]]
             text = f"{TABLE_MARK.format(p['table_id'])} {p['title']}".strip()
-            units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "table_id": p["table_id"]})
+            units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "table_ids": [p["table_id"]]})
         elif b["id"] in read:
-            units += _vision_units(b, read[b["id"]])
+            units += _vision_units(doc, b, read[b["id"]], slides.get(b["page"]))
         elif b["id"] in noted and not b["text"].strip():
             text = f"[LLM 주석] {noted[b['id']]}"
             units.append({"block": b, "lines": [text], "raw": [text], "kind": "text"})
         elif ("needs_vision" in flags or "empty_page" in flags or "decor_page" in flags) and "fallback" not in flags:
             continue
         elif b["kind"] == "table" and b["table_no"] in tables:
-            rows = _rows(tables[b["table_no"]]["rows"])
-            if rows:
-                units.append({"block": b, "lines": rows, "raw": rows, "kind": "table",
-                              **({"table_id": links[b["id"]]} if links and b["id"] in links else {})})
+            t, tid = tables[b["table_no"]], doc_table_id(doc["document_key"], b["table_no"])
+            ids = [tid, *([links[b["id"]]] if links and b["id"] in links else [])]
+            rows = _rows(t["rows"])
+            if rows and numeric_table(t):
+                text = f"{DOC_TABLE_MARK.format(tid)} {table_title(t, b, slides.get(b['page']))}".strip()
+                units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "table_ids": ids})
+            elif rows:
+                units.append({"block": b, "lines": rows, "raw": rows, "kind": "table", "table_ids": ids})
         elif b["text"].strip():
             prefix = "[차트 안 글자] " if "chart" in flags or "picture_text" in flags else ""
             shown, raw = prefix + b["display_text"], prefix + b["text"]
@@ -252,7 +263,71 @@ def _block_units(doc: dict, pointers: dict[str, dict] | None = None, links: dict
 
 
 def _table_ids(group) -> list[str]:
-    return list(dict.fromkeys(u["table_id"] for u, _ in group if u.get("table_id")))
+    return list(dict.fromkeys(t for u, _ in group for t in u.get("table_ids") or []))
+
+
+def doc_table_id(key: str, table_no: int) -> str:
+    return f"{key}#t{table_no}"
+
+
+def vlm_table_id(key: str, block_id: str, n: int) -> str:
+    return f"{key}#v{block_id}-{n}"
+
+
+def numeric_table(table: dict) -> bool:
+    filled = sum(1 for r in table["rows"] for c in r if c and str(c).strip() and str(c).strip() not in ("-", "－"))
+    numbers = sum(1 for c in table["cells"] if c.get("value") is not None)
+    return filled > 0 and numbers / filled >= NUMERIC_SHARE
+
+
+def slide_titles(doc: dict) -> dict:
+    if not doc["source"].get("pages"):
+        return {}
+    out = {}
+    for b in doc["blocks"]:
+        if b["kind"] == "heading" and b["page"] not in out and _clean(b["display_text"]):
+            out[b["page"]] = _clean(b["display_text"])
+    return out
+
+
+def table_title(table: dict | None, b: dict, slide: str | None = None) -> str:
+    caption = _clean((table or {}).get("caption") or "")
+    paged = slide is not None or bool(b.get("page"))
+    usable = caption and not _UNIT_ONLY.match(caption) and not (paged and _NOTE_LIKE.match(caption))
+    if paged:
+        base = slide or next((_clean(p) for p in reversed(b.get("section_path") or []) if _clean(p) and not _NOTE_LIKE.match(_clean(p))), "")
+        return f"{base} · {caption[:60]}" if usable and caption != base else base
+    if usable:
+        return caption
+    path = [_clean(p) for p in (b.get("section_path") or []) if _clean(p)]
+    return path[-1] if path else caption
+
+
+def doc_tables(doc: dict, pointers: dict | None = None, links: dict | None = None) -> list[dict]:
+    src, key = doc["source"], doc["document_key"]
+    tables = {t["table_no"]: t for t in doc["tables"]}
+    read = {t["block_id"]: t["result"] for t in doc.get("vision", []) if t["status"] == "done"}
+    slides = slide_titles(doc)
+    base = {"document_key": key, "doc_type": src.get("doc_type", "IR"), "corp_code": src["corp_code"], "encoder": src.get("encoder"),
+            "rcept_no": src.get("rcept_no") or None, "period": src["period"], "published_date": src["published_date"],
+            "valid_to": src.get("valid_to"), "parse_status": src.get("parse_status") or "parsed"}
+    out = []
+    for b in doc["blocks"]:
+        if b["id"] in (pointers or {}):
+            continue
+        if b["id"] in read:
+            for n, grid in enumerate(read[b["id"]]["tables"], 1):
+                if _rows(grid):
+                    out.append({**base, "table_id": vlm_table_id(key, b["id"], n), "block_id": b["id"], "table_no": None,
+                                "page": b["page"], "section_path": b["section_path"] or [], "title": slides.get(b["page"]) or "", "unit": None,
+                                "origin": "vlm", "xbrl_table_id": None, "rows": grid, "cells": []})
+        elif b["kind"] == "table" and b["table_no"] in tables and _rows(tables[b["table_no"]]["rows"]):
+            t = tables[b["table_no"]]
+            out.append({**base, "table_id": doc_table_id(key, b["table_no"]), "block_id": b["id"], "table_no": b["table_no"],
+                        "page": b["page"], "section_path": b["section_path"] or [], "title": table_title(t, b, slides.get(b["page"])),
+                        "unit": t.get("unit") or None, "origin": "code", "xbrl_table_id": (links or {}).get(b["id"]),
+                        "rows": t["rows"], "cells": t["cells"]})
+    return out
 
 
 def _align(pieces: list[str], raw: str) -> list[str]:
@@ -273,14 +348,15 @@ def _rows(grid: list[list[str]]) -> list[str]:
     return [r for r in rows if r]
 
 
-def _vision_units(b: dict, res: dict) -> list[dict]:
+def _vision_units(doc: dict, b: dict, res: dict, slide: str | None = None) -> list[dict]:
     units = [{"block": b, "lines": [f"{VISION_MARK} {t}"], "raw": [f"{VISION_MARK} {t}"], "kind": "text", "vlm": True}
              for t in res["paragraphs"] if t.strip()]
-    for grid in res["tables"]:
+    for n, grid in enumerate(res["tables"], 1):
         rows = _rows(grid)
         if rows:
-            rows[0] = f"{VISION_MARK} {rows[0]}"
-            units.append({"block": b, "lines": rows, "raw": rows, "kind": "table", "vlm": True})
+            tid = vlm_table_id(doc["document_key"], b["id"], n)
+            text = f"{VISION_MARK} {DOC_TABLE_MARK.format(tid)} {slide or ''} {rows[0][:60]}".replace("  ", " ")
+            units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "vlm": True, "table_ids": [tid]})
     if res["description"].strip():
         text = f"{VISION_MARK} [그림 설명] {res['description'].strip()}"
         units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "vlm": True})
@@ -424,7 +500,7 @@ def _metadata(doc: dict, c: dict) -> dict:
             "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False),
             "parse_status": c.get("parse_status", "parsed"), "parse_note": c.get("parse_note") or "",
             "parse_error": c.get("parse_error") or "", "about_skb": bool(_SKB.search(c["text"] + c["section"])),
-            "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"]}
+            "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"], "embed": src.get("embed") or ""}
 
 
 def main() -> None:

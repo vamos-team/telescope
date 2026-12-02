@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 
-from loaders import dart_documents, ir_documents, prelim, repair, xbrl
+from loaders import dart_documents, doc_tables, ir_documents, prelim, repair, xbrl
 from loaders.statements.store import load_zips
 
 log = logging.getLogger(__name__)
@@ -42,6 +42,13 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     except Exception as e:
         log.exception("대체 루프 실패")
         stats["repair"] = {"error": type(e).__name__}
+    try:
+        stats["doc_tables"] = doc_tables.write(out, data_dir / "documents", corps)
+        log.info("원문 표 적재: %s", stats["doc_tables"])
+    except Exception as e:
+        log.exception("원문 표 적재 실패")
+        stats["doc_tables"] = {"error": type(e).__name__}
+        stats["dart_documents"] = {**(stats.get("dart_documents") or {}), "error": type(e).__name__}
     try:
         stats["prelim_documents"] = _prelim_documents(raw_dir, chroma, corps)
     except Exception as e:

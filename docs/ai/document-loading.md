@@ -219,6 +219,8 @@ ChromaDB도 다시 쓰지 않는다.
 - 카드 단위: 사용자가 캔버스에서 고르고 보는 정보 단위. IR은 슬라이드 한 장(`unit_id = <문서 키>#p<쪽>`), 정기공시는
   절 하나(`장 > 절`, `unit_id = <문서 키>#s<순번>`). 길이로 자르지 않는다. 제목만 있는 장 머리는 카드로 만들지 않는다.
   카드마다 제목, 원본 범위(`block_ids`, 쪽), 수치(`figure_ids`), 본문 글을 둔다.
+- 숫자 표는 임베딩하지 않는다(5.3). 조각에는 표 자리에 `[원문 표 <표 ID>] <표 제목>` 한 줄만 남기고 표는 DuckDB 판에 넣는다.
+  글이 대부분인 표(숫자 칸이 채워진 칸의 30% 미만: 이사회 구성, 제재 내역, 회사 개요 등)는 근거 문장 검색에 쓰이므로 조각으로도 넣는다.
 - 조각: 카드 안에서만 만든다. 제목과 그 아래 글은 한 덩어리, 표는 표 하나가 한 덩어리이고 글과 섞지 않는다. 덩어리가
   250자(임베딩 모델 최대 128토큰)를 넘으면 문단은 문장, 표는 행 단위로 나누고 나뉜 표 조각마다 머리글 행을 붙인다. 표 행은 글자
   수로 자르지 않는다. 문장 하나가 250자를 넘으면 공백에서 나눠 숫자나 낱말 가운데를 자르지 않는다.
@@ -235,7 +237,7 @@ ChromaDB도 다시 쓰지 않는다.
 ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
 - 임베딩: `PARSER_EMBED_MODEL`(`skala3-telescope/kf_deberta_ft-finale`)로 띄어쓰기를 되살리기 전 글(`embed_text`)을 넣는다.
 - 문서 본문: 화면에 보일 글(`display_text` 기준).
-- 메타데이터: `document_key`, `doc_type`(`IR`/`DART`), `corp_code`, `company`, `period`, `rcept_no`, `report_code`, `published_date`·`valid_to`(정수 `YYYYMMDD`),
+- 메타데이터: `embed`(임베딩 모델과 판 `<모델>@<커밋>`. 검색하는 쪽은 같은 모델·판으로 만든 검색어 벡터만 써야 하고, 이 값으로 거른다), `document_key`, `doc_type`(`IR`/`DART`), `corp_code`, `company`, `period`, `rcept_no`, `report_code`, `published_date`·`valid_to`(정수 `YYYYMMDD`),
   `page`, `section`, `unit_id`, `unit_title`, `block_ids`, `figure_ids`, `table_ids`(이어진 공시 표 ID, 5.2. 없으면 빈 문자열), `kind`(`text`/`table`), `vlm`(VLM 결과가 섞인 조각), `parse_status`·`parse_note`·`parse_error`(4.2, 조각 안에서 가장 나쁜 태그, 오류 종류, 없으면 빈 문자열), `about_skb`, `source_file`, `sha256`, `encoder`, `chunks_hash`(그 문서 조각 전체의 지문).
 - 주소: `CHROMA_URL`(예: `http://chroma:8000`). `CHROMA_URL=local`일 때만 `<data_dir>/chroma` 파일을 쓴다. 배치(`loaders.sync.load`)에서
   값이 없으면 문서 적재 단계를 실패로 남긴다(배포의 작업 폴더는 파드가 재시작되면 지워지므로 조용히 로컬에 쓰지 않는다).
@@ -286,6 +288,26 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
   원문 글은 줄 단위로 정정을 덮어쓸 수 없어 판 단위로 바꾼다(숫자는 #248처럼 최초 공시가 기본이고 정정된 줄만 바뀐다).
   IR 조각은 `valid_to`가 `99991231`이다.
 - 메타데이터는 IR과 같고 `doc_type = "DART"`, `rcept_no`, `report_code`, `valid_to`가 채워진다. 쪽이 없어 `page = 0`.
+
+### 5.3 원문 표 (DuckDB `doc`, `loaders/doc_tables.py`)
+
+숫자 표의 목적은 표를 찾아 숫자를 꺼내는 것이라 임베딩하지 않는다. 금액 크기는 임베딩이 잘 구분하지 못하고(기술 보고서 6장),
+숫자 표가 조각의 60% 이상을 차지해 적재 부담만 크다. 대신 배치가 만드는 DuckDB 판에 원문 표를 그대로 넣어, 낱말로 찾고 표 ID로 꺼낸다.
+DuckDB 판에 묶이므로 같은 판이면 같은 표가 나온다.
+
+- 대상: 정기공시·IR 캔버스 JSON의 표 중 공시 표 ID로 바꾼 표(5.2)를 뺀 전부. VLM이 옮긴 IR 표도 넣는다(`origin = 'vlm'`).
+- 표 ID: `<문서 키>#t<표 번호>`(예 `dart:20220316000250#t96`, `ir:00231363:2026Q3#t3`), VLM 표는 `<문서 키>#v<블록 ID>-<순번>`.
+  조각과 카드 메타데이터 `table_ids`에 이 ID가 들어가, 근거 조각에서 표로 바로 이어진다. XBRL 묶음과 이어진 표는 `xbrl_table_id`도 둔다.
+- `doc.doc_table`: 표 한 줄. `table_id`, `document_key`, `doc_type`, `corp_code`, `rcept_no`, `period`, `published_date`, `valid_to`,
+  `block_id`, `table_no`, `page`, `section_path`, `title`, `unit`, `origin`(`code`·`vlm`), `xbrl_table_id`, `parse_status`, 행·열 수,
+  원문 격자 `rows`, 낱말 검색용 `row_labels`.
+- `doc.doc_cell`: 코드가 해석한 칸(`tables[].cells`) 한 줄. `row_label`, `row_path`, `col_path`, `text`, `value`, `value_base`, `unit`, `period`, `src_ref`.
+  VLM 표는 칸 해석이 없어 격자만 있다.
+- 숫자 쓰임: `doc`의 숫자는 원문 표를 코드가 읽은 그대로이고 XBRL처럼 검산된 사실이 아니다. 재무 숫자 질의(`main`·`stmt`)와
+  섞지 않는다. VLM 표는 `[VLM 판독, 확인 필요]`와 같은 뜻으로 `origin = 'vlm'`을 꼭 같이 보인다.
+- 기준 시점: `published_date <= 기준일 < valid_to`(IR은 `valid_to`가 비어 있음).
+- 쓰는 때: 문서 적재와 대체 루프의 두 번째 적재가 끝난 뒤 배치 마지막에 한 번 쓴다. 실패하면 `dart_documents` 단계 실패로
+  `failedSteps`에 남긴다(백엔드가 받는 단계 이름을 늘리지 않으려고). `CHROMA_URL`이 없어 문서 적재를 건너뛴 배치는 원문 표도 쓰지 않는다.
 
 ### 5.1 화면 차트 모양 (선언만, 구현은 다음 작업)
 

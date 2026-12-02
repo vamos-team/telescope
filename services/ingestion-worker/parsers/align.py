@@ -66,6 +66,10 @@ def _setting(name: str) -> str:
     return ""
 
 
+def revision_of(model: str) -> str:
+    return _setting(REVISION_ENV) or DEFAULT_REVISIONS.get(model) or ""
+
+
 def _embed(texts: list[str], model: str):
     if model not in _models:
         import platform
