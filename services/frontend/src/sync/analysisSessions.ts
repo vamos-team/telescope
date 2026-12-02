@@ -87,6 +87,7 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
     eval: d.evaluation ?? local?.eval ?? null,
     missingInputs: d.missingInputs ?? undefined,
     by: ctx.creator,
+    userInput: d.userInput?.trim() || undefined,
   };
 }
 

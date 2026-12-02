@@ -6,6 +6,7 @@ import { storeToRefs } from "pinia";
 import { VueFlow, Panel, MarkerType, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
 import AnalysisView from "./components/AnalysisView.vue";
+import AnalyzeCriteria from "./components/AnalyzeCriteria.vue";
 import SourceOverlay from "./components/SourceOverlay.vue";
 import TableNode from "./components/nodes/TableNode.vue";
 import CompareNode from "./components/nodes/CompareNode.vue";
@@ -23,7 +24,7 @@ import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE } from "./sync/config";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE } from "./sync/config";
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 
@@ -45,7 +46,10 @@ function toggleLinkMemo() { linkMemo.value = linkEdit.value = !linkMemo.value; }
 const infoOpen = ref(false);  // 페이지 정보 팝오버
 const renaming = ref(false);
 const vFocus = { mounted: (el: HTMLInputElement) => el.select() };
-const run = ref(0);  // 분석하기 누른 횟수 (분석 화면이 받아 새 세션 시작)
+// 헤더 분석하기: 누를 때마다 새 분석 하나. n은 누른 횟수, userInput은 이번 실행의 검토 기준(서버 분석 모드만, #220)
+const run = ref<{ n: number; userInput: string }>({ n: 0, userInput: "" });
+const anBtn = ref<HTMLButtonElement | null>(null);
+const critAt = ref<{ top: number; right: number } | null>(null);  // 검토 기준 입력창 위치(열려 있을 때만)
 const flagGo = ref<{ id: string; n: number } | null>(null);  // 캔버스 지적 라벨 → 분석 화면의 그 항목
 const selLink = ref<string | null>(null);
 
@@ -211,7 +215,15 @@ function addMemo(at?: { x: number; y: number }) {
 }
 // 자료 추가 · ⌘K: 사이드바만 열고 탭 화면부터 보여 줌 (검색창은 자동으로 고르지 않음)
 function openSearch() { spOpen.value = true; nextTick(fitSp); }
-function analyze() { if (!cv.cards.length) return; view.value = "analysis"; run.value++; }
+function analyze(userInput = "") { if (!cv.cards.length) return; view.value = "analysis"; run.value = { n: run.value.n + 1, userInput }; }
+// 서버 분석 모드는 버튼 아래에 검토 기준 입력창을 띄우고, 로컬 목업은 검토 기준을 쓰지 않아 바로 시작
+function onAnalyzeClick() {
+  if (!cv.cards.length) return;
+  if (ANALYSIS_SYNC_MODE !== "server") { analyze(); return; }
+  const r = anBtn.value?.getBoundingClientRect();
+  critAt.value = r ? { top: Math.round(r.bottom + 8), right: Math.max(12, Math.round(window.innerWidth - r.right)) } : { top: 64, right: 20 };
+}
+function onCriteria(text: string) { critAt.value = null; analyze(text); }
 
 // 근거 ID → 캔버스 화면으로 바꾸고 카드로 이동 · 강조. [셀ID] = 표ID#r행c열, [doc:ID#f번호], [dash:패널#행@열]
 function focusCite(raw: string) {
@@ -480,7 +492,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = 0; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
 watch(view, (v) => { if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); }); });
@@ -520,6 +532,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
         <button role="tab" :aria-selected="view === 'analysis'" @click="view = 'analysis'">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16.5h14M5.5 13V9M10 13V4.5M14.5 13V7.5" /></svg>분석<i v-if="staleDot" class="sdot" title="캔버스가 바뀜" /></button>
       </div>
+      <!-- 분석하기: 누를 때마다 새 분석(검토). 보기 권한은 시작할 수 없어(서버 403 K002) 자료 추가처럼 숨김 -->
+      <button v-if="!cv.readOnly" ref="anBtn" class="primary anbtn" :disabled="!cv.cards.length" :aria-expanded="!!critAt"
+        :data-tip="cv.cards.length ? '지금 캔버스로 새 분석을 시작해요' : '카드를 올린 뒤 분석할 수 있어요'" @click="onAnalyzeClick">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6z" /></svg>분석하기</button>
+      <AnalyzeCriteria v-if="critAt" :at="critAt" @submit="onCriteria" @cancel="critAt = null" />
       <button class="ibtn" :aria-pressed="infoOpen" title="페이지 정보 · 협업자" aria-label="페이지 정보" @click="infoOpen = !infoOpen">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg></button>
     </div>
@@ -602,20 +619,18 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               <button :aria-pressed="cv.unit === 'bil'" @click="cv.unit = 'bil'">십억원</button>
             </div>
           </Panel>
-          <!-- 하단 도구 (피그마처럼): 자료 추가 · 메모 · 분석하기 -->
+          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모. 분석하기는 헤더 오른쪽(#220) -->
           <!-- 하단 도구: 아이콘만, 마우스를 올리면 설명 -->
           <Panel position="bottom-center" class="dockbar">
             <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
             <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
-            <i class="dsep" aria-hidden="true" />
+            <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
             <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
             <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (/)" aria-label="메모 카드 추가" @click="addMemo()">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-            <button class="primary" :disabled="!cv.cards.length" :data-tip="cv.cards.length ? '분석하기 (검토 · 질문 · 평가)' : '카드를 올린 뒤 분석할 수 있어요'" aria-label="분석하기" @click="analyze">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l1.8 4.4 4.7.4-3.6 3 1.1 4.6L10 12.4l-4 2.5 1.1-4.6-3.6-3 4.7-.4z" /></svg></button>
           </Panel>
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
           <div v-if="box" class="selbox" :style="boxStyle" aria-hidden="true" />
@@ -636,7 +651,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     </div>
 
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->
-    <AnalysisView v-show="view === 'analysis'" :key="cv.canvasId" :run="run" :flag="flagGo" @cite="focusCite" @card="focusCard" @analyze="analyze" />
+    <AnalysisView v-show="view === 'analysis'" :key="cv.canvasId" :run="run" :flag="flagGo" @cite="focusCite" @card="focusCard" />
   </div>
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />

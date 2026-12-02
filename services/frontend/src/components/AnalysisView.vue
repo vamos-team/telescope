@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 분석 화면 (페이지의 두 번째 화면). 캔버스 하단 "분석하기"를 누르면 이 화면으로 바뀌고 분석을 시작
+// 분석 화면 (페이지의 두 번째 화면). 헤더 "분석하기"를 누르면 이 화면으로 바뀌고 새 분석을 시작(#220, 서버 분석 모드는 검토 기준을 먼저 받음)
 // 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
@@ -11,9 +11,11 @@ import { quarterIndex } from "../local/period";
 import { ANALYSIS_SYNC_MODE } from "../sync/config";
 import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
 import { normalizeReview } from "../sync/analysisSessions";
+import AnalyzeCriteria from "./AnalyzeCriteria.vue";
 
-const props = defineProps<{ run: number; flag: { id: string; n: number } | null }>();  // run: 분석하기 누른 횟수, flag: 캔버스 지적 라벨에서 넘어옴
-const emit = defineEmits<{ cite: [c: string]; card: [id: string]; analyze: [] }>();
+// run: 헤더 분석하기(n 누른 횟수, userInput 검토 기준), flag: 캔버스 지적 라벨에서 넘어옴
+const props = defineProps<{ run: { n: number; userInput: string }; flag: { id: string; n: number } | null }>();
+const emit = defineEmits<{ cite: [c: string]; card: [id: string] }>();
 const cv = useCanvas();
 const A = api.analysis;
 const PREDICTION_URL: string | undefined = import.meta.env.VITE_PREDICTION_URL;  // 로컬 예측 브리지
@@ -50,7 +52,15 @@ let activeController: AbortController | null = null;
 function abortActive() { activeController?.abort(); activeController = null; }
 onUnmounted(() => { mounted = false; abortActive(); });
 // mode new: 새 세션. update: 보고 있는 세션의 새 버전(이전 버전과 그 평가는 그대로 남음, 새 버전은 평가 대기)
-async function start(mode: "new" | "update" = "new") {
+// 서버 분석 모드에서 이 화면의 분석하기 · 업데이트 · 새로 분석하기는 검토 기준 입력창을 먼저 띄운다. 업데이트는 그 세션의 기준을 채워 둔다
+const critFor = ref<{ mode: "new" | "update"; initial: string } | null>(null);
+function begin(mode: "new" | "update") {
+  if (!cv.cards.length || doing.value) return;
+  if (ANALYSIS_SYNC_MODE !== "server") { void start(mode); return; }
+  critFor.value = { mode, initial: mode === "update" ? cur.value?.userInput ?? "" : "" };
+}
+function onCriteria(text: string) { const m = critFor.value?.mode ?? "new"; critFor.value = null; void start(m, text); }
+async function start(mode: "new" | "update" = "new", userInput = "") {
   if (!cv.cards.length || doing.value) return;
   const target = mode === "update" ? cur.value : null;
   const sid = cv.sessionId;
@@ -73,7 +83,7 @@ async function start(mode: "new" | "update" = "new") {
     const controller = activeController = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
     try {
-      const { jobId, analysisId } = await startAnalysis(cv.canvasId, {}, controller.signal);
+      const { jobId, analysisId } = await startAnalysis(cv.canvasId, { userInput }, controller.signal);
       const job = await waitJob(jobId, controller.signal);
       if (job.status === "FAILED") throw new Error(job.errorMessage || "검토를 완료하지 못했습니다.");
       const res = await getAnalysis(analysisId, controller.signal);
@@ -94,6 +104,8 @@ async function start(mode: "new" | "update" = "new") {
         questions: null,
         assume: res.assumptions ?? [],
         eval: res.evaluation ?? null,
+        userInput: res.userInput?.trim() || undefined,
+        by: cv.user?.name ?? "나",  // 서버 목록과 같게 만든 사람 표시(#220)
       };
       cv.pushAnalysis(s);
       curId.value = s.id; doing.value = null;
@@ -211,8 +223,8 @@ async function ask() {
 }
 // 서버 분석 모드: 목록은 캔버스를 다 연 뒤 store가 읽는다(cv.loadServerAnalyses, #220). 캔버스를 바꾸면 화면이 다시 만들어지고 다시 읽는다
 const serverList = ANALYSIS_SYNC_MODE === "server";
-// 캔버스의 분석하기: 세션이 없을 때만 새로 시작. 있으면 분석 화면만 열고, 캔버스가 바뀌었으면 위 막대에서 업데이트 · 새로 분석하기를 고름
-watch(() => props.run, (n, o) => { if (n && n !== o && !cv.analyses.length) start("new"); }, { immediate: true });
+// 헤더 분석하기: 누를 때마다 새 분석. 지난 결과는 분석 탭에서 봄(#220)
+watch(() => props.run.n, (n, o) => { if (n && n !== o) void start("new", props.run.userInput); }, { immediate: true });
 watch(() => cv.analyses, (xs) => { if (!xs.some((s) => s.id === curId.value)) curId.value = xs[0]?.id ?? null; });
 // 캔버스 지적 라벨을 누르고 넘어오면 검토의 그 카드 항목으로
 watch(() => props.flag?.n, async () => {
@@ -296,8 +308,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
     <main class="abody">
       <div v-if="stale || analysisInterrupted" class="stalebar" role="status">
         {{ analysisInterrupted ? '분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.' : '캔버스가 변경되었습니다.' }}
-        <button v-if="cur" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="start('update')">업데이트</button>
-        <button :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="start('new')">새로 분석하기</button>
+        <button v-if="cur" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="begin('update')">업데이트</button>
+        <button :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="begin('new')">새로 분석하기</button>
       </div>
       <div v-if="actionError" class="stalebar" role="alert">
         {{ actionError }}
@@ -307,7 +319,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <div v-if="!cur && !doing" class="aempty">
         <h2>캔버스를 분석합니다</h2>
         <p>AI가 캔버스의 근거를 검토합니다(주장 · 근거 충분/부족 · 인사이트). 검토 뒤 질문하기를 누르면 근거가 충분한 주장으로 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
-        <button class="big" :disabled="!cv.cards.length" @click="emit('analyze')">분석하기</button>
+        <button class="big" :disabled="!cv.cards.length" @click="begin('new')">분석하기</button>
         <small v-if="!cv.cards.length">캔버스에 근거 카드를 먼저 올리세요.</small>
       </div>
 
@@ -343,6 +355,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <div class="meta">
                 <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
               </div>
+              <p v-if="cur?.userInput && !doing" class="crit-used"><b>검토 기준</b>{{ cur.userInput }}</p>
               <p v-if="cur && !doing && !cur.questions && canAsk && !canQuestion" class="cap">질문하기는 편집 권한이 있어야 해요. 이 캔버스는 보기 권한이라 검토 결과만 볼 수 있어요.</p>
               <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요.</p>
             </div>
@@ -486,5 +499,6 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         </footer>
       </section>
     </div>
+    <AnalyzeCriteria v-if="critFor" :initial="critFor.initial" @submit="onCriteria" @cancel="critFor = null" />
   </div>
 </template>

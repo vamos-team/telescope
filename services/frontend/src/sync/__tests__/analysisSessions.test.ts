@@ -30,6 +30,12 @@ it("질문을 만든 적이 없으면 질문 대기(null), 만들었는데 0개�
   expect(empty.questions).toEqual([]);
 });
 
+it("검토 기준(userInput)을 세션에 싣고, 비었거나 공백뿐이면 싣지 않는다", () => {
+  expect(serverSession(detail({ userInput: "  5G 가입자 증가가 매출로 이어지는지  " }), ctx)!.userInput).toBe("5G 가입자 증가가 매출로 이어지는지");
+  expect(serverSession(detail({ userInput: "   " }), ctx)!.userInput).toBeUndefined();
+  expect(serverSession(detail(), ctx)!.userInput).toBeUndefined();
+});
+
 it("질문 · 가정 · 빠진 입력을 화면 모양으로 싣는다", () => {
   const s = serverSession(detail({
     questions: [{ id: "q1", topic: "", q: "감가상각비는?", why: "이유", level: "높음", cite: ["[doc:41]"], tags: ["da"] }] as never,
