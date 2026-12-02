@@ -1,12 +1,8 @@
-# Kafka 토픽을 선언적으로 만드는 Job. 브로커가 토픽 자동 생성을 꺼 두었으므로(kafka.yaml) 여기서 만든다.
-# --if-not-exists라 여러 번 적용해도 안전하다. 토픽을 더할 때는 아래 args에 줄을 추가한다.
-# Job의 spec.template은 불변이라, 배포(cd.yml)가 apply 전에 이 Job을 지우고 다시 만든다.
-# 이미 있는 토픽의 파티션·보관 설정은 바꾸지 않는다(바꾸려면 kafka-topics.sh --alter를 따로 실행).
 apiVersion: batch/v1
 kind: Job
 metadata: { name: kafka-topics, labels: { app: kafka-topics } }
 spec:
-  backoffLimit: 10          # 첫 배포에서 브로커가 뜨기 전에 시작해도 재시도로 복구한다
+  backoffLimit: 10
   template:
     metadata: { labels: { app: kafka-topics } }
     spec:
@@ -22,7 +18,6 @@ spec:
               create() {
                 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists "$@"
               }
-              # canvas 파드 간 실시간 전달(키=캔버스 ID라 같은 캔버스 메시지는 순서대로 처리)
               create --topic telescope.canvas.realtime --partitions 3 --replication-factor 1 \
                 --config retention.ms=3600000
           resources:
