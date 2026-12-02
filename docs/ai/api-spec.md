@@ -24,7 +24,7 @@
 | 종류 | 형식 | 예 | 상태 |
 |---|---|---|---|
 | 공시 표 셀 | `[{tableId}#r{행}c{열}]` | `[20260318000532:D320000#r5c1]` | 형식 [현재], `tableId` 정의 [제안](agent-pipeline.md 3.5) |
-| 문서 | `[doc:{documentVersionId}]` | `[doc:41]` | [현재] |
+| 문서(문서 조각·원문 표 포함) | `[doc:{documentVersionId}]` | `[doc:41]` | [현재] |
 | 문서 수치 | `[doc:{documentVersionId}#f{번호}]` | `[doc:41#f2]` | [현재] |
 | 대시보드 값 | `[dash:{panelId}#{행 이름}@{열}]` | — | 계약은 허용. agent는 MVP에서 만들지 않는다 [제안] |
 
@@ -177,91 +177,206 @@
 
 ## 3. retrieval
 
-| 호출 | 메서드·경로 | 상태 |
+retrieval에는 입구가 둘 있다. 같은 앱, 같은 조회 코드(`services/retrieval/stores/`)를 쓰고, 부르는 쪽과 범위를 싣는 곳이 다르다.
+
+| | 화면용 `/internal/v1` | agent용 `/mcp` |
 |---|---|---|
-| 상태 | `GET /health` | [현재] |
-| 문서 검색 | `POST /mcp/v1/documents/search` | 경로·요청 일부 [현재], 조회 `501` |
-| 재무 수치 조회 | `POST /mcp/v1/financial/query` | 경로·요청 일부 [현재], 조회 `501` |
-| 표 원본 조회 | `POST /mcp/v1/filings/tables` | [제안] |
-| 업로드 자료 결과 | — | [미정] |
+| 부르는 쪽 | backend(research) | agent 코드 |
+| 호출 방식 | 일반 HTTP. 경로마다 JSON 본문 | MCP(streamable HTTP, stateless). 도구 이름과 인자로 호출 |
+| 범위(기준 시점·데이터 판·허용 문서) | 요청 본문 | 연결 헤더 `X-Scope-*`. 도구 인자에는 없다 |
+| 응답 필드 | camelCase(`docs/frontend/api-spec.md` 4.1·4.2·4.4) | snake_case(이 장) |
 
-공통 [제안]
+| 호출 | 상태 |
+|---|---|
+| `GET /health` | [현재] |
+| 화면용 `/internal/v1/*` | [현재]. `docs/frontend/api-spec.md`를 따른다 |
+| agent용 `/mcp` 도구 5개 | [현재] |
 
-- `data_version`(`{ id, duckdb_path }`)이 DuckDB를 읽는 모든 호출에 필수다. 없으면 `422`. "가장 최근 판"으로 대신하지 않는다. agent는 요청의 `dataVersion`이 `null`이면 이 호출들을 하지 않는다(C4).
-- `duckdb_path`는 운영에서 S3 키다. retrieval이 받아 두고(판마다 한 번) 읽기 전용(`read_only=True`)으로 연다.
-- 공시 필터는 `filing.rcept_date ≤ as_of_date`. 정정공시는 `as_of_date` 이전 것 중 마지막만 쓴다.
-- 기준 시점은 요청 인자로 받지만, 부르는 쪽(agent)은 `JobContext`의 값만 싣는다. LLM이 이 값을 정하지 않는다.
+- 옛 `/mcp/v1/*` 경로는 없앴다.
+- 동시에 처리하는 MCP 요청 수에 상한(`MCP_MAX_CONCURRENCY`, 기본 8)을 둬서 agent 요청이 몰려도 화면용 입구가 밀리지 않게 한다.
 
-### 3.1 `POST /mcp/v1/filings/tables` 표 원본 조회 [제안]
+### 3.1 연결과 범위 헤더 [현재]
 
-화면의 공시 표 조회(`GET /api/v1/filings/tables/{tableId}`, 화면 명세 4.2)와 agent의 카드 펼치기가 같은 함수를 쓴다.
+agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 값은 backend가 작업 요청에 실어 준 것만 쓰고, LLM이 정하지 않는다.
 
-| 요청 | 타입 | 필수 | 설명 |
+| 헤더 | 필수 | 설명 |
+|---|---|---|
+| `X-Internal-Api-Key` | ✓ | 틀리면 `401` |
+| `X-Scope-Job-Id` | ✓ | 작업 ID. 기록용 |
+| `X-Scope-As-Of-Date` | ✓ | `yyyy-MM-dd`. 이 날짜 뒤에 공시·발행된 자료는 어떤 도구에서도 나오지 않는다 |
+| `X-Scope-Data-Version-Id`, `X-Scope-Duckdb-Path` | 함께 | 데이터 판 `{id, duckdbPath}`. 판이 없는 작업은 둘 다 빼고, DuckDB를 읽는 도구(`get_filing_table`, `query_financials`, `get_document_table`)를 부르지 않는다(C4) |
+| `X-Scope-Allowed-Document-Ids` | 문서 도구에 ✓ | 허용 문서 버전 번호(`document_version.id`)를 쉼표로. 빈 값은 허용 문서 0개 |
+| `X-Scope-Allowed-Document-Keys` | 공용 문서가 있으면 ✓ | 공용 문서(공시 원문·IR 자료)만 `번호=doc_version`을 쉼표로. 번호는 허용 목록 안에 있어야 한다 |
+| `X-Scope-Embed` | `search_documents`에 ✓ | 판의 임베딩 모델 `모델@커밋` |
+
+- 헤더가 없거나 형식이 틀리면 `INVALID_SCOPE`다. 다른 범위(최신 판, 전체 문서)로 대신 찾지 않는다.
+- `doc_version` = `{문서 키}@{내용 지문 12자}`. 적재가 만들고 바뀌지 않는다. 내용이 바뀌면 새 버전이 생긴다.
+  판 하나에 어떤 버전이 들어가는지는 backend(PostgreSQL)가 관리하고, backend가 `발행일 ≤ 기준 시점 < validTo`로 고른다.
+  예: `88=dart:20260318000532@3f9a1c2b7d4e`.
+- 올린 자료(사내 예산서·근거 자료)는 `Allowed-Document-Ids`에만 넣고 `Allowed-Document-Keys`에는 넣지 않는다.
+
+### 3.2 도구 [현재]
+
+| 도구 | 하는 일 | 읽는 곳 |
+|---|---|---|
+| `get_filing_table` | 공시 재무제표 표 하나를 행·열 그대로 | 판 DuckDB |
+| `query_financials` | 회사 하나의 계정 × 최근 분기 값 | 판 DuckDB |
+| `search_documents` | 허용 공용 문서에서 질의 벡터와 가까운 조각 | Chroma |
+| `get_document_table` | 공용 문서 안의 원문 표 하나 | 판 DuckDB `doc` 스키마 |
+| `read_uploaded_document` | 올린 자료의 준비 결과(요약·숫자·태그) | 파일 저장소 |
+
+- 모든 도구는 읽기 전용(`readOnlyHint`)이다.
+- 오류는 MCP 도구 오류이고 본문은 화면용과 같은 `{ "code", "message", ... }` JSON이다(3.8).
+
+### 3.3 `get_filing_table` 공시 표
+
+| 인자 | 타입 | 필수 | 설명 |
 |---|---|---|---|
-| `table_id` | string | ✓ | `{접수번호}:{묶음 키}` |
-| `as_of_date` | date | ✓ | |
-| `data_version` | object | ✓ | |
+| `table_id` | string | ✓ | `{접수번호}:{묶음 코드}`, 예 `20260318000532:D320000` |
+| `max_rows` | number | | 1 ~ 500. 앞에서부터 이만큼만. 비우면 전부 |
 
 | 응답 | 타입 | 설명 |
 |---|---|---|
-| `table_id`, `rcept_no`, `corp_code`, `rcept_date` | string, date | 표 식별과 공시일 |
-| `title`, `basis` | string | 묶음 이름(예: 손익계산서), `consolidated` \| `separate` |
-| `cols[]` | `{ c, start_date, end_date }` | 기간 열. `end_date > as_of_date`인 열은 뺀다(번호는 그대로 둔다) |
-| `rows[]` | `{ r, label, concept, std_concept, depth, values[] }` | `values[c]`는 원 단위 숫자 또는 `null`. 같은 칸에 값이 둘이면 `null` |
-| `unit` | string | 원본 단위(예: `KRW`) |
-| `warnings[]` | string | 비운 칸 등 |
+| `table_id`, `rcept_no`, `corp_code`, `company`, `rcept_date`, `report_code`, `period` | string | 표 식별과 공시일 |
+| `title`, `basis`, `unit` | string | 묶음 이름, `consolidated` \| `separate`, 원본 단위 |
+| `cols[]` | `{ c, name, period_type, start_date, end_date }` | 기간 열. `period_type`은 `duration` \| `instant` |
+| `rows[]` | `{ r, label, concept, std_concept, depth, path, values[] }` | `values[c]`는 원 단위 숫자 또는 `null` |
+| `total_rows`, `truncated` | number, boolean | `max_rows`로 잘렸는지 |
+| `cite_format` | string | `[{table_id}#r{r}c{c}]` |
 
-| HTTP | 상황 |
-|---|---|
-| `404` | 없는 표, 또는 `rcept_date > as_of_date`(기준 시점 이후 공시는 없는 것으로 본다) |
-| `422` | `data_version` 없음, 형식 틀림 |
+- 기준 시점 뒤 공시이거나 없는 표는 `TABLE_NOT_FOUND`. 정정공시로 빠진 표는 `TABLE_GONE`이고 본문 `supersededBy`에 새 표 ID가 온다.
 
-### 3.2 `POST /mcp/v1/financial/query` 재무 수치 조회
+### 3.4 `query_financials` 재무 수치
 
-[현재] 요청은 `{ as_of_date, company }`, 응답은 `{ rows }`이고 조회는 `501`이다. [제안] Jupeter 재무 격자(agent-pipeline.md 4.3)를 만들 수 있게 아래로 바꾼다.
-
-| 요청 | 타입 | 필수 | 설명 |
+| 인자 | 타입 | 필수 | 설명 |
 |---|---|---|---|
-| `corp_code` | string | ✓ | DART 고유번호(지금 `company`를 바꿈) |
-| `as_of_date` | date | ✓ | |
-| `data_version` | object | ✓ | |
-| `accounts[]` | string | ✓ | Jupeter 계정 키(`revenue` … `borrowings`, 16개 중 일부 또는 전부) |
+| `corp_code` | string | ✓ | DART 고유번호 또는 회사 이름 |
+| `accounts[]` | string | | 계정 키(`revenue` … `borrowings`, 16개). 비우면 전부 |
 | `basis` | `consolidated` \| `separate` | | 기본 `consolidated` |
-| `max_quarters` | number | | 기본 12 |
+| `max_quarters` | number | | 1 ~ 40, 기본 12. 기준 시점까지의 최근 분기 |
+| `cumulative` | boolean | | 기본 `true`(손익·현금흐름은 연초부터 누적). `false`면 그 분기 3개월 값 |
+| `compact` | boolean | | `true`면 행마다 `quarter`·`account`·`value`·`cite`만 |
 
-| 응답 `rows[]` | 타입 | 설명 |
+| 응답 | 타입 | 설명 |
 |---|---|---|
-| `quarter` | string | `YYYYQn` |
-| `period_end` | date | 분기 말 |
-| `rcept_no`, `rcept_date` | string, date | 값을 낸 공시 |
-| `account` | string | 요청한 계정 키 |
-| `value` | number \| null | 원 단위. 손익·현금흐름은 연초부터의 누적, 재무상태표는 분기 말 시점 값. 찾지 못하면 `null` |
-| `concept` | string \| null | 실제로 쓴 표준 계정 |
+| `corp_code`, `company`, `basis`, `unit`, `as_of_date`, `data_version_id` | | |
+| `quarters[]` | string | `YYYYQn` |
+| `rows[]` | 아래 | 분기 × 계정 |
 
-- 계정 키 → 표준 계정 대응표는 retrieval이 가진다(agent-pipeline.md 4.3 표).
-
-### 3.3 `POST /mcp/v1/documents/search` 문서 검색
-
-| 요청 | 타입 | 필수 | 설명 | 상태 |
-|---|---|---|---|---|
-| `query` | string | ✓ | 주장 문장 등 | [현재] |
-| `as_of_date` | date | ✓ | | [현재] |
-| `allowed_document_ids[]` | string | ✓ | 문서 버전 번호. 1개 이상 | [현재] |
-| `top_k` | number | | 기본 5 | [제안] |
-
-- 허용 문서가 0개면(C5) agent는 이 호출을 하지 않는다. retrieval은 빈 목록을 `422`로 거절한다 [현재].
-
-| 응답 `results[]` [제안] | 타입 | 설명 |
+| `rows[]` | 타입 | 설명 |
 |---|---|---|
-| `document_version_id` | string | 근거 ID `doc:{id}`가 된다 |
+| `quarter`, `account` | string | |
+| `value` | number \| null | 원 단위. 찾지 못하면 `null` |
+| `cite` | string \| null | 공시 표 셀 근거 ID |
+| `period_end`, `period_type` | date, `ytd` \| `quarter` \| `instant` | |
+| `concept`, `rcept_no`, `rcept_date` | string | 실제로 쓴 계정과 값을 낸 공시 |
+| `derived` | `{ op, inputs[] }` \| null | 4분기 3개월 값처럼 계산한 값. `연간 − 3분기 누적`이고 `inputs`에 각 값의 cite |
+
+- 계정 키 → 표준 계정 대응표는 retrieval이 가진다(`stores/duckdb/grid.py`, agent-pipeline.md 4.3).
+- 모르는 회사·계정 키는 `INVALID_QUERY`다. 계정 키가 틀리면 본문 `accounts`에 쓸 수 있는 키가 나온다.
+
+### 3.5 `search_documents` 문서 검색
+
+벡터 검색이다. retrieval 이미지에는 임베딩 모델이 없고, agent 코드가 질의를 `X-Scope-Embed`의 모델로 임베딩해 넘긴다. 그래서 LLM이 아니라 agent 코드가 부른다.
+
+| 인자 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `query_embedding` | number[] | ✓ | 질의 벡터 |
+| `top_k` | number | | 1 ~ 50, 기본 8 |
+| `corp_code` | string | | 회사로 좁힐 때 |
+
+- 찾는 범위: `Allowed-Document-Keys`의 `doc_version` ∩ 발행일 ≤ 기준 시점 ∩ 파싱 오류 없는 조각. 같은 문서의 다른 버전은 나오지 않는다.
+- 키가 0개면 결과 0건이다(폴백 없음).
+
+| 응답 | 타입 | 설명 |
+|---|---|---|
+| `as_of_date` | date | |
+| `hits[]` | 아래 | 가까운 순 |
+| `missing_documents[]` | `{ document_version_id, doc_version }` | 허용됐지만 저장소에 조각이 없는 버전 |
+
+| `hits[]` | 타입 | 설명 |
+|---|---|---|
+| `document_version_id`, `doc_version`, `document_key` | string | |
+| `company`, `doc_type`, `period` | string \| null | |
+| `published_date` | date | ≤ 기준 시점 |
+| `unit_id`, `page`, `section` | string, number, string \| null | 조각 위치 |
+| `table_ids[]` | string | 조각에 걸린 원문 표. `get_document_table`로 연다 |
 | `text` | string | 조각 본문 |
-| `published_date` | date | 발행일(≤ `as_of_date`) |
-| `source` | `IR` \| `AR` \| `뉴스` \| `공시` | 문서 종류 |
-| `score` | number | 검색 점수 |
+| `score` | number | `1 − 코사인 거리` |
+| `cite` | string | `[doc:{document_version_id}]` |
 
-### 3.4 업로드 자료 결과 [미정]
+- 허용 버전의 조각이 다른 임베딩 모델로 적재돼 있으면 `EMBED_MISMATCH`. 본문 `embed`(요청 모델)와 `documents[]`(`document_version_id`, `doc_version`, `embed`)가 붙는다.
+- 질의 벡터 차원이 적재본과 다르면 `INVALID_QUERY`.
 
-업로드한 사내 자료는 Chroma에 넣지 않는다(기획서 6.3). 자료 준비 결과(#134, 파일 저장소)를 retrieval이 읽을지 agent가 읽을지 정하지 않았다(agent-pipeline.md 1.2 ④).
+### 3.6 `get_document_table` 원문 표
+
+공용 문서 안의 표를 글자 그대로 연다. 적재(#306)가 판 DuckDB의 `doc.doc_table`·`doc.doc_cell`에 넣은 표다.
+
+| 인자 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `table_id` | string | ✓ | `{문서 키}#t{번호}`(코드가 읽은 표) 또는 `{문서 키}#v{블록}-{번호}`(VLM이 읽은 표) |
+| `max_rows` | number | | 1 ~ 500 |
+
+| 응답 | 타입 | 설명 |
+|---|---|---|
+| `table_id`, `document_version_id`, `doc_version`, `document_key` | string | |
+| `doc_type`, `corp_code`, `rcept_no`, `period` | string \| null | |
+| `published_date` | date | |
+| `page`, `section_path[]`, `title`, `unit` | | 표 위치와 이름 |
+| `origin` | `code` \| `vlm` | 표를 읽은 방법 |
+| `n_rows`, `n_cols`, `rows[][]`, `row_labels[]` | | 글자 그대로의 격자 |
+| `cells[]` | `{ r, c, row_label, row_path[], col_path[], text, value, value_base, unit, period }` | 칸. `value`는 표의 숫자, `value_base`는 단위를 푼 값 |
+| `total_rows`, `truncated` | number, boolean | |
+| `cite` | string | `[doc:{document_version_id}]` |
+
+- 표의 `doc_version`이 허용 키에 없으면 `DOCUMENT_NOT_ALLOWED`. 없는 표, 기준 시점 뒤 발행이면 `TABLE_NOT_FOUND`.
+
+### 3.7 `read_uploaded_document` 올린 자료
+
+올린 사내 자료는 Chroma에 넣지 않는다(기획서 6.3). 자료 준비 작업(job-shell, #134)이 결과를 파일 저장소에 쓰고, retrieval은 읽기만 한다(backend와 합의).
+
+| 인자 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `document_version_id` | string | ✓ | 허용 목록에 있는 올린 자료의 번호 |
+
+| 응답 | 타입 | 설명 |
+|---|---|---|
+| `document_version_id`, `published_date` | string, date | |
+| `summary` | string \| null | |
+| `figures[]` | `{ label, value, unit, period, cite }` | `cite`는 `[doc:{id}#f{번호}]`, 번호는 0부터 |
+| `tags[]` | string | |
+| `cite` | string | `[doc:{id}]` |
+
+- 처리 순서: 허용 목록 확인 → 파일 읽기 → 발행일 확인. 허용 목록에 없거나, 공용 문서(키 헤더에 있음)이거나, 발행일이 기준 시점 뒤면 `DOCUMENT_NOT_ALLOWED`.
+
+준비 결과 파일 [현재, backend와 합의]
+
+- 위치: 원본과 같은 버킷의 `prepared/{documentVersionId}.json`. 로컬은 `FILE_STORAGE_DIR/prepared/`.
+- 필드는 camelCase, `schemaVersion`은 1만 받는다. 번호는 문자열로 비교한다.
+
+```json
+{"schemaVersion": 1, "documentVersionId": "51", "publishedDate": "2026-03-02", "summary": "…",
+ "figures": [{"label": "설비투자", "value": 1200000000000, "unit": "원", "period": "2026"}], "tags": ["capex"]}
+```
+
+### 3.8 오류 [현재]
+
+| `code` | 상황 |
+|---|---|
+| `INVALID_SCOPE` | 범위 헤더가 없거나 틀림, 필요한 헤더(판·허용 문서·임베딩 모델)가 없는 작업에서 도구를 부름 |
+| `INVALID_DATA_VERSION` | 판 형식이 틀렸거나 허용 위치 밖 |
+| `DATA_VERSION_NOT_FOUND` | 판 파일이 저장소에 없음 |
+| `TABLE_NOT_FOUND` | 없는 표, 기준 시점 뒤 표 |
+| `TABLE_GONE` | 정정공시로 빠진 표(`supersededBy`) |
+| `INVALID_QUERY` | 모르는 회사·계정 키, 질의 벡터 차원이 다름 |
+| `EMBED_MISMATCH` | 허용 문서의 임베딩 모델이 `X-Scope-Embed`와 다름 |
+| `DOCUMENTS_UNAVAILABLE` | Chroma가 설정되지 않았거나 열리지 않음 |
+| `DOCUMENT_NOT_ALLOWED` | 허용되지 않은 문서·버전, 기준 시점 뒤 발행 |
+| `UPLOAD_NOT_READY` | 준비 결과 파일이 아직 없음 |
+| `UPLOAD_STORE_UNAVAILABLE` | 파일 저장소 설정·권한·연결 실패 |
+| `UPLOAD_INVALID` | 준비 결과 파일이 계약과 다름 |
+
+- 오류 본문의 문서 정보에는 `document_version_id`와 `doc_version`을 함께 싣는다.
 
 ## 4. 지금 코드에서 바뀌는 것
 
@@ -270,6 +385,8 @@
 | job-shell `AllowedDocument` | `documentId` 추가 | backend |
 | job-shell `PredictionJobRequest` | `userInput` 추가 여부 | backend |
 | research 결과 저장 | `meta` 저장 | backend |
-| `services/retrieval/main.py` | 표 원본 조회 경로 추가, 재무 수치 조회 요청·응답 변경, 문서 검색 `top_k`·응답 모양, 모든 DuckDB 조회에 `data_version` | ai |
-| `services/retrieval/stores.py` | DuckDB·Chroma 조회 구현(지금 `501`) | ai |
+| job-shell 작업 요청·`JobContext` | 데이터 판(`dataVersion`), 공용 문서의 `doc_version`, 판의 임베딩 모델을 실어 agent가 범위 헤더(3.1)로 넘길 수 있게 | backend |
+| job-shell 자료 준비 | 준비 결과를 `prepared/{documentVersionId}.json`(3.7)에 저장, 요청에 `publishedDate` | backend |
+| 적재(#306) | Chroma 조각에 `doc_version`·`embed` 메타데이터, `doc.doc_table`에 `doc_version` 칼럼 | ai |
+| `services/agent` | 질의 임베딩을 만들어 `search_documents` 호출, 범위 헤더를 붙인 MCP 클라이언트 | ai |
 | `services/agent` | 등록 함수(`register(registry)`)로 `ANALYSIS`·`PREDICTION` 붙이기 | ai |

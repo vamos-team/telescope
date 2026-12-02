@@ -29,11 +29,14 @@ com.telescope.research
 ├── document                문서 자료 관리
 ├── job                     비동기 작업(자료 준비/분석/예상 질문) 상태 관리
 ├── datasync                외부 데이터 수집·동기화
+├── filing                  공시 표 조회·검색 (retrieval 호출)
+├── dashboard               재무 지표 조회 (retrieval 호출)
 ├── analysis                문서 분석 결과 관리
 ├── prediction              예상 질문/답변 관리
 ├── chat                    채팅
 └── infra                   외부 시스템 접근 인터페이스
     ├── python              Python(AI) 서버 연동 (docs/backend/ai-contract.md)
+    ├── retrieval           공시 표·재무 지표 HTTP 조회. 인터페이스 RetrievalClient
     ├── storage             파일 저장소 연동 (docs/backend/file-storage.md)
     ├── ai                  LLM 등 AI 연동
     └── canvas              canvas 서비스 호출(권한 확인, 분석용 캔버스 상태). 인터페이스 CanvasClient
@@ -72,6 +75,13 @@ com.telescope.research
 - 캔버스 상태(`snapshot`)는 `infra/canvas/CanvasSnapshotResponse`로 받는다. 분석 요청의 `AnalysisRequest.CanvasSnapshot`(`infra/python`)으로 옮겨 담는 일은 분석 서비스(#218)가 한다. `infra/canvas`가 `infra/python`에 기대지 않게 하려는 것이다.
 - 카드·연결은 모양을 canvas 서비스가 정하므로 `Map` 그대로 담고 해석하지 않는다.
 - 오류: canvas가 준 `403 K001`·`404 C002`는 그대로 전하고, 그 밖의 실패(시간 초과·`5xx`·빈 응답)는 `500 C999`로 막는다(권한 확인과 같은 기준).
+
+### B2. 공시·재무 조회는 `infra/retrieval`의 HTTP 클라이언트를 쓴다 (#266)
+
+- `filing`·`dashboard`는 `DataSyncService.activeVersion()`으로 요청마다 활성 판을 한 번 고른다. 조회 트랜잭션이 끝난 뒤 `RetrievalClient`를 호출한다.
+- 일반 HTTP 조회라 채팅용 `infra/ai`(Spring AI, MCP)와 분리한다. backend는 DuckDB를 열지 않고 `{ id, duckdbPath }`를 전달한다.
+- 실제 구현은 `HttpRetrievalClient`, 미설정 구현은 `RetrievalClientStub`이다. 미설정·연결 장애에서는 `503 F002`를 반환하며 가짜 자료나 다른 판으로 대체하지 않는다.
+- 연구용 공통 비율 계산은 후속으로 분리한다. 이번에는 retrieval 원본 값·기존 파생 계산·근거만 전달한다. 계약과 미지원 범위는 [공시·재무 조회](filing.md)를 따른다.
 
 ## 보류
 

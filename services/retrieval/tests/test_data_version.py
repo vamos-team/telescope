@@ -7,8 +7,8 @@ import duckdb
 import pytest
 
 from config import Settings
-from data_version import DataVersion, DataVersionStore
 from errors import DataVersionNotFound, InvalidDataVersion
+from stores.duckdb.version import DataVersion, DataVersionStore
 
 
 def _make_db(path: Path, marker: str) -> Path:

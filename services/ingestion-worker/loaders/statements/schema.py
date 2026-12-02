@@ -24,7 +24,8 @@ CREATE TABLE stmt.fact_amendment (
   rcept_date DATE NOT NULL, line VARCHAR NOT NULL, value_changed BOOLEAN);
 CREATE TABLE stmt.statement (
   rcept_no VARCHAR, role_code VARCHAR, role_uri VARCHAR, kind VARCHAR NOT NULL, scope VARCHAR NOT NULL,
-  definition VARCHAR, sj_div VARCHAR, n_concepts INTEGER, n_in_form INTEGER, PRIMARY KEY (rcept_no, role_code));
+  definition VARCHAR, sj_div VARCHAR, n_concepts INTEGER, n_in_form INTEGER, doc_table_no INTEGER,
+  PRIMARY KEY (rcept_no, role_code));
 CREATE TABLE stmt.fact (
   rcept_no VARCHAR, seq INTEGER, concept VARCHAR NOT NULL, context_id VARCHAR NOT NULL, scope VARCHAR NOT NULL,
   period_type VARCHAR NOT NULL, start_date DATE, end_date DATE NOT NULL, members VARCHAR[], unit_id VARCHAR,

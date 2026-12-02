@@ -126,6 +126,7 @@ def build(path: Path) -> Path:
         a.fact("dart_OperatingIncomeLoss", op, e, s, is_c)
         a.fact("ifrs-full_Revenue", rev - 5_000, e, s, is_s, scope=sep)
     a.fact("ifrs-full_Assets", 30_000, date(2025, 12, 31), role=bs)
+    a.fact("ifrs-full_ShorttermBorrowings", 500, date(2025, 12, 31), role=bs)   # 전체 차입금 없이 구성 항목만
     a.fact("ifrs-full_Assets", 29_000, date(2024, 12, 31), role=bs)
     a.fact("ifrs-full_CashAndCashEquivalents", 1_500, date(2025, 12, 31), role=bs)
 

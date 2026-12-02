@@ -1,0 +1,139 @@
+package com.telescope.research.infra.retrieval;
+
+import com.telescope.common.exception.BusinessException;
+import com.telescope.common.exception.ErrorCode;
+import com.telescope.common.web.RequestIdFilter;
+import com.telescope.research.filing.dto.TableGoneResponse;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.MDC;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+
+import java.math.BigDecimal;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
+import java.util.List;
+
+import static com.telescope.research.infra.retrieval.RetrievalFixtures.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
+
+class HttpRetrievalClientTest {
+    private final org.springframework.web.client.RestClient.Builder builder = RetrievalClientConfig.builder(
+            new RetrievalClientProperties("http", "http://retrieval", "test-key", Duration.ofSeconds(2), Duration.ofSeconds(60)));
+    private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    private final HttpRetrievalClient client = new HttpRetrievalClient(builder.build());
+
+    @AfterEach
+    void verifyRequests() {
+        MDC.clear();
+        server.verify();
+    }
+
+    @Test
+    void 내부키와_요청번호_판을_전달하고_표의_값과_확장필드를_보존한다() {
+        MDC.put(RequestIdFilter.MDC_KEY, "request-266");
+        server.expect(requestTo("http://retrieval/internal/v1/filings/tables/" + TABLE_ID.replace(":", "%3A")))
+                .andExpect(method(HttpMethod.POST)).andExpect(header("X-Internal-Api-Key", "test-key"))
+                .andExpect(header(RequestIdFilter.HEADER, "request-266"))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"}}
+                        """))
+                .andRespond(withSuccess(TABLE, MediaType.APPLICATION_JSON));
+        var table = client.table(VERSION, TABLE_ID);
+        assertThat(table.rows().getFirst().values()).containsExactly(new BigDecimal("-123456789.125"), null);
+        assertThat(table.rows().getFirst().acodes()).containsExactly("ifrs-full_Assets", null);
+        assertThat(table.rows().getFirst().rowKey()).isEqualTo("ifrs-full_Assets");
+        assertThat(table.rows().getFirst().negated()).isTrue();
+        assertThat(table.dataset().version()).isEqualTo("loader-1");
+        assertThat(table.dataset().dataVersionId()).isEqualTo(3L);
+    }
+
+    @Test
+    void 검색은_내부목록을_꺼내_돌려준다() {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/search"))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},"q":"자산","limit":20}
+                        """))
+                .andRespond(withSuccess(SEARCH, MediaType.APPLICATION_JSON));
+        assertThat(client.search(VERSION, "자산")).singleElement()
+                .satisfies(item -> assertThat(item.hits().getFirst().r()).isZero());
+    }
+
+    @Test
+    void 지표_기간은_from_to로_보내고_계산원본과_누락사유를_보존한다() {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},
+                         "companies":["SKT","KT","LGU+"],"metrics":["rev"],"from":"2025Q1","to":"2025"}
+                        """))
+                .andRespond(withSuccess(METRICS, MediaType.APPLICATION_JSON));
+        var result = client.metrics(VERSION, List.of("SKT", "KT", "LGU+"), List.of("rev"), "2025Q1", "2025");
+        assertThat(result.values().getFirst().value()).isEqualByComparingTo("4328672000000");
+        assertThat(result.values().getFirst().derived().inputs()).hasSize(2);
+        assertThat(result.values().getFirst().tableId()).isNull();
+        assertThat(result.missing().getFirst().reason()).isEqualTo("not_in_xbrl");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"404,TABLE_NOT_FOUND,RESOURCE_NOT_FOUND", "422,INVALID_QUERY,INVALID_INPUT",
+            "422,DATA_VERSION_NOT_FOUND,FINANCIAL_DATA_UNAVAILABLE", "422,INVALID_DATA_VERSION,INTERNAL_SERVER_ERROR",
+            "401,BAD_KEY,INTERNAL_SERVER_ERROR", "403,FORBIDDEN,INTERNAL_SERVER_ERROR",
+            "500,INTERNAL,FINANCIAL_DATA_UNAVAILABLE", "404,UNKNOWN,FINANCIAL_DATA_UNAVAILABLE",
+            "410,UNKNOWN,FINANCIAL_DATA_UNAVAILABLE"})
+    void 코드와_상태를_함께_보고_내부_문구를_감춘다(int status, String code, String expected) {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/tables/" + TABLE_ID.replace(":", "%3A")))
+                .andRespond(withStatus(HttpStatusCode.valueOf(status)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"" + code + "\",\"message\":\"/private/internal-path\"}"));
+        assertThatThrownBy(() -> client.table(VERSION, TABLE_ID)).isInstanceOf(BusinessException.class)
+                .hasMessageNotContaining("internal-path")
+                .extracting("errorCode").isEqualTo(ErrorCode.valueOf(expected));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"20260401000001:D210000\"", "null"})
+    void 정정본_표가_없으면_null이고_있으면_표번호를_보존한다(String replacement) {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/tables/" + TABLE_ID.replace(":", "%3A")))
+                .andRespond(withStatus(HttpStatusCode.valueOf(410)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"TABLE_GONE\",\"supersededBy\":" + replacement + "}"));
+        assertThatThrownBy(() -> client.table(VERSION, TABLE_ID)).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FILING_TABLE_GONE);
+            assertThat(e.getData()).isEqualTo(new TableGoneResponse(TABLE_ID,
+                    replacement.equals("null") ? null : "20260401000001:D210000"));
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{}", "not-json"})
+    void 빈_응답이나_틀린_계약은_빈_검색결과로_바꾸지_않는다(String body) {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/search"))
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.search(VERSION, "자산"))
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
+    void 다른_판의_응답은_거절한다() {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/search"))
+                .andRespond(withSuccess(SEARCH.replace("dataVersionId\":3", "dataVersionId\":4"), MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.search(VERSION, "자산"))
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
+    void 시간초과는_조회불가로_알리고_다른_판이나_Stub으로_대신_읽지_않는다() {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/search"))
+                .andRespond(withException(new SocketTimeoutException("private-address")));
+        assertThatThrownBy(() -> client.search(VERSION, "자산")).hasMessageNotContaining("private-address")
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+}

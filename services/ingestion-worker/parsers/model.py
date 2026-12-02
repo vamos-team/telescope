@@ -16,6 +16,8 @@ class RawCell:
     ref: str = ""                    # 원본 좌표: Excel '시트!D14', 그 외 'R6C9'(표 안 행·열, 1부터)
     display_scale: float = 1.0       # 표시 형식 끝 콤마로 화면에서 축소되는 배율(1000^n)
     origin: str = "disclosed_code"   # 값 출신: disclosed_code | vision_llm
+    code: str = ""
+    context: str = ""
 
 
 @dataclass
@@ -33,6 +35,7 @@ class Block:
     flags: list[str] = field(default_factory=list)    # 'needs_vision', 'chart', 'total_mismatch' 등
     origin: str = "disclosed_code"                    # disclosed_code | vision_llm
     bbox: Optional[tuple[float, float, float, float]] = None  # PDF 쪽 안 위치(pt, 왼쪽 위 기준: 왼·위·오른·아래)
+    marks: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
