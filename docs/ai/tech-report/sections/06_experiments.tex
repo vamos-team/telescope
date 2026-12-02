@@ -1,0 +1,209 @@
+\section{Experiments and Results}
+\label{sec:experiments}
+
+We organize empirical evaluation into four parts: (1) domain financial embedding benchmarks for \texttt{kf\_deberta\_ft-finale}, (2) cohort-by-cohort ablation of \texttt{jupeter-kv-injection} (\texttt{C $\to$ D7}), (3) iterative diagnostics and canvas robustness of \texttt{Jupeter} (\texttt{v1 $\to$ v1.1}), and (4) the controlled three-architecture comparison on identical \texttt{Schema 1.0} payloads.
+
+% ============================================================================
+\subsection{Financial Domain Embedding Evaluation (\texttt{kf\_deberta\_ft-finale})}
+\label{subsec:exp_embedding}
+
+\paragraph{Evaluation Suite and Unseen-Split Discipline.}
+Because amount-matched benchmarks (\textbf{B} \texttt{chain\_*}: matching $t-1$ rows to renamed $t$ rows; \textbf{D} \texttt{irdart\_telecom\_v1}: matching IR table rows in KRW 100M to DART rows in KRW) share the same construction principle as \texttt{chain} training pairs---only 2,006 of 9,257 items (22\%) in \texttt{chain\_dev\_v1} are strictly unseen---out-of-distribution generalization must be judged primarily on \textbf{independent XBRL-grounded benchmarks} (\textbf{P1}: surface label $\to$ standard XBRL concept; \textbf{P2}: cross-filing same-line retrieval; and \textbf{\texttt{robust\_v1}}: noisy disclosure table retrieval with abstention threshold $\tau_{\text{abs}}$ tuned on \texttt{dev} 150 firms and applied unchanged to held-out \texttt{test} telecom filings).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_embedding_benchmark.pdf}
+\caption{Evaluation of \texttt{kf\_deberta\_ft-finale} (\texttt{v2.1}): (a) two-stage contrastive curriculum progression across \texttt{chain\_dev}, \texttt{chain\_telecom}, and \texttt{irdart\_telecom}; (b) noisy disclosure table retrieval (\texttt{robust\_v1}) on held-out telecom filings against OpenAI \texttt{text-embedding-3-large} and lexical baselines.}
+\label{fig:emb_bench}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{Core benchmark performance of \texttt{kf\_deberta\_ft-finale} (\texttt{v2.1}) and comparison against general embeddings, commercial APIs, and cross-encoder reranking.}
+\label{tab:emb_results}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.39\textwidth} c c Y}
+\toprule
+\textbf{Benchmark / Model Variant} & \textbf{Overall} & \textbf{Unseen} & \textbf{Notes / Auxiliary Metrics} \\
+\midrule
+\multicolumn{4}{l}{\textit{Panel A: \texttt{v2.1} (\texttt{kf\_deberta\_ft-finale}) Across Evaluation Axes}} \\
+B: \texttt{chain\_dev\_v1} ($9{,}257$ / unseen $2{,}006$) & 0.882 & \textbf{0.685} & R@$k$: 0.983 (raw base: 0.568; Stage 0: 0.674) \\
+B: \texttt{chain\_telecom\_v1} ($402$ / unseen $112$) & 0.906 & \textbf{0.821} & Held-out 4 telecoms (raw: 0.617; Stage 0: 0.734) \\
+D: \texttt{irdart\_telecom\_v1} ($89$ / unseen $45$) & 0.809 & \textbf{0.667} & IR (KRW 100M) $\to$ DART (raw: 0.348; Stage 0: 0.461) \\
+C: Roundtrip Balance Recon.\ (Telecom / Dev) & 0.761 / 0.699 & --- & Verified via Assets $=$ Liabilities $+$ Equity \\
+XBRL Parsing P1: Label $\to$ Concept (Tel / Dev) & --- & \textbf{0.668 / 0.702} & $N=2{,}641$ (telecom) / $21{,}712$ (dev150) \\
+XBRL Parsing P2: Cross-Filing Line (Tel / Dev) & --- & \textbf{0.631 / 0.622} & $N=1{,}463$ (telecom) / $24{,}602$ (dev150) \\
+Diagnostic: Antonym / Negation / Agenda & 0.637 / 0.975 / 0.560 & --- & KLUE-STS dev Spearman: \textbf{0.815} (raw: 0.455) \\
+\midrule
+\multicolumn{4}{l}{\textit{Panel B: Noisy Disclosure Table Retrieval (\texttt{robust\_v1}, Held-out Telecom $N=22{,}869$ Queries)}} \\
+\textbf{\texttt{kf\_deberta\_ft-finale} (\texttt{v2.1})} & \textbf{0.792} & \textbf{0.586} & Recon.\ recall \textbf{0.754}, misalign 0.167, amt-err \textbf{0.147} \\
+OpenAI \texttt{text-embedding-3-large} & 0.630 & 0.450 & Recon.\ recall 0.520, misalign 0.218, amt-err 0.267 \\
+Character $n$-gram Baseline & 0.659 & 0.456 & Recon.\ recall 0.586, misalign 0.240, amt-err 0.315 \\
+Exact String Match & 0.329 & 0.009 & Recon.\ recall 0.329, abstain 0.640, amt-err 0.015 \\
+\midrule
+\multicolumn{4}{l}{\textit{Panel C: Negative Result --- 2-Stage Cross-Encoder Reranker (\texttt{kf\_deberta\_base\_reranker\_v2\_1})}} \\
+Bi-encoder $\to$ Reranker (\texttt{B\_dev} / \texttt{D} / \texttt{P1\_dev}) & \multicolumn{2}{c}{$0.882\!\to\!0.764$ / $0.809\!\to\!0.618$} & \texttt{P1}: $0.835\!\to\!0.730$; Antonym rises ($0.637\!\to\!0.967$) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Key Findings and Negative Results (Figure~\ref{fig:emb_bench}, Table~\ref{tab:emb_results}).}
+(1) \emph{Substantial Gain Over Commercial \& General Embeddings:} On \texttt{dev150} XBRL parsing (\texttt{P1} lexical-diff), domain-trained models (\texttt{arctic\_l\_ko\_ft\_v1} 0.856, \texttt{direct\_tax\_ko\_v1} 0.851, \texttt{v2} 0.837) outperform ~20 off-the-shelf embeddings including untuned \texttt{arctic-ko} (0.753), \texttt{PIXIE-Rune} (0.752), \texttt{multilingual-e5-base} (0.745), \texttt{KoE5} (0.743), \texttt{BGE-m3-ko} (0.71--0.73), \texttt{Qwen3-Embedding-0.6B} (0.643), and raw \texttt{kf-deberta-base} (0.570). On \texttt{robust\_v1} noisy telecom labels (containing footnote markers such as ``Current liabilities (Notes 17, 31)''), \texttt{v2.1} beats OpenAI \texttt{text-embedding-3-large} by \textbf{+16.2\%p} top-1 accuracy and \textbf{+23.4\%p} reconstruction recall; OpenAI frequently confuses noisy headers with antonymous neighbors (selecting ``Current assets'' instead of ``Current liabilities (Notes 17, 31)''), though OpenAI exhibits a lower false-acceptance rate on absent concepts (0.271 vs.\ 0.407).
+(2) \emph{Targeted Roll-Forward Recovery in \texttt{v2.1}:} Adding the 499 \texttt{rollforward\_xbrl} and \texttt{negation\_rel} pairs in \texttt{v2.1} restored footnote movement mapping from $0.663$ (\texttt{v2}) back to $0.883$ without regressing other axes.
+(3) \emph{Cross-Encoder Failure \& Intra-Company Saturation:} Despite 93--98\% top-5 recall from the bi-encoder, cross-encoder reranking consistently hurt alignment across \texttt{B}, \texttt{D}, and \texttt{P1} by rejecting valid accounts carrying parenthetical scope tags. Meanwhile, same-company consecutive XBRL matching (\texttt{intraco\_skb\_v1}, 416 items) saturated at $416/416$ even for character $n$-grams and was excluded from model selection. Downstream, \texttt{v2.1} powers Telescope's annual statement row policy (0.9953 top-1 across 5,517 items) and RL footnote roll-forward policy ($0.907 \pm 0.002$ across 4,389 queries, 3 seeds).
+
+% ============================================================================
+\subsection{Iterative Design Progression of Track A (\texttt{jupeter-kv-injection}: C $\to$ D7)}
+\label{subsec:exp_kv}
+
+Because data coverage, input features, and target definitions evolved across design iterations of \texttt{jupeter-kv-injection} (1 epoch on L4 24GB per run), \textbf{comparisons are strictly valid only within each experimental cohort} (Table~\ref{tab:kv_cohorts}, Figure~\ref{fig:kv_diag}).
+
+\begin{table}[!htbp]
+\centering
+\caption{Cohort-separated progression of \texttt{jupeter-kv-injection} (\texttt{Kanana-1.5-2.1B}). Cohorts differ in sample scope and input availability and must not be compared across horizontal dividers.}
+\label{tab:kv_cohorts}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l l c c c c l}
+\toprule
+\textbf{Cohort} & \textbf{Variant} & \textbf{Evid.\ AUC} & \textbf{Novel AUC} & \textbf{Surp.\ F1} & \textbf{TP Dir F1} & \textbf{Key Finding / Diagnostic Metric} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{Cohort 1\\{\scriptsize ($N=29{,}450$)}\\\scriptsize Broker-known}}
+ & \texttt{C} (Text only, LoRA) & \textbf{0.675} & --- & 0.424 & 0.589 & Preserves text topics; weak on numbers \\
+ & \texttt{C'} (Table as Markdown text) & 0.647 & --- & \textbf{0.461} & \textbf{0.726} & Boosts numbers, degrades text AUC ($-0.028$) \\
+ & \texttt{D} (32-layer KV, gate 0.1) & 0.533 & --- & 0.265 & 0.667 & All-layer injection destroys text topics \\
+ & \texttt{D-shuffle} (Permuted firm table) & 0.504 & --- & 0.227 & 0.325 & Proves \texttt{D} genuinely reads injected tables \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{Cohort 2--3\\{\scriptsize ($N=29{,}450$)}\\\scriptsize Firm-only}}
+ & \texttt{C2} / \texttt{D2} (Layers 16--31, gate 0.01) & 0.686 / 0.690 & 0.662 / 0.663 & 0.369 / 0.412 & 0.463 / \textbf{0.565} & Upper-layer KV restores text ($0.533 \to 0.690$) \\
+ & \texttt{C3} (+Lever in prompt) & 0.753 & 0.731 & 0.460 & 0.462 & Lever gives largest topic jump (\textbf{$+0.067$ AUC}) \\
+ & \texttt{D3} (+Lever + Layers 16--31 KV) & 0.754 & 0.729 & \textbf{0.506} & 0.557 & KV helps numeric tasks ($+0.046$ surp, $+0.095$ TP) \\
+ & \texttt{D3-shuffle} (Permuted firm table) & 0.752 & 0.728 & 0.428 & 0.425 & Numeric gain vanishes under wrong firm table \\
+\midrule
+\multirow{5}{*}{\shortstack[l]{Cohort 4\\{\scriptsize ($N=42{,}124$)}\\\scriptsize Set Encoder}}
+ & \texttt{d5-base} (Set enc $\le 512$, LoRA) & 0.740 & 0.722 & 0.403 & 0.401 & PPL 26.9 (base 25.8); Grounding Hit@10 = 0.835 \\
+ & \texttt{D5} (235M upper attn + Insulation) & 0.728 & 0.715 & 0.462 & 0.413 & Hit@10 = \textbf{0.836} (rule 0.547); \textbf{PPL collapses to 1,302} \\
+ & \texttt{D5lm0} (Frozen LLM, KV only) & 0.734 & 0.717 & 0.415 & 0.385 & PPL 25.8; underfits without LLM adaptation \\
+ & \texttt{D6} (\texttt{d5-base} + direct num to head) & 0.746 & 0.729 & 0.450 & \textbf{0.434} & Direct numeric skip recovers scalar accuracy \\
+ & \texttt{D6lm} (\texttt{D6} + Summary LM loss) & \textbf{0.747} & \textbf{0.730} & \textbf{0.470} & 0.433 & LoRA + LM preserves language (\textbf{PPL 24.1}) \\
+\midrule
+\multirow{2}{*}{\shortstack[l]{Cohort 5\\{\scriptsize (\texttt{Schema 1.0})}}}
+ & \textbf{\texttt{D7} (\texttt{full}, Test $N=5{,}157$)} & \textbf{0.757} & \textbf{0.749} & 0.463 & 0.433 & Hit@10 = 0.926, Kw P@3 = 0.436, PPL $28.75 \to 29.06$ \\
+ & \textbf{\texttt{D7} (\texttt{service\_now}, Test $N=5{,}157$)} & 0.685 & 0.685 & 0.403 & 0.421 & Op F1 = 0.350; log-ret MAE = 0.164 (const 0.143) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_kv_progression_and_bottleneck.pdf}
+\caption{Track A (\texttt{jupeter-kv-injection}) diagnostics: (a) design progression from all-layer injection (\texttt{D}) to upper-layer gated KV + direct numeric skip (\texttt{D7}); (b) source-ablation diagnosis on \texttt{D7} ($N=1{,}500$), revealing strong direct memory grounding but attenuated memory-to-output transfer through small LLM gates ($|\tanh g| \in [0.019, 0.080]$).}
+\label{fig:kv_diag}
+\end{figure}
+
+Four architectural lessons emerge from Track A:
+(1) \emph{Upper-Layer Injection Restores Linguistic Fidelity:} Injecting KV slots across all 32 layers (\texttt{D}) overwrote early lexical representations, whereas restricting injection to layers 16--31 (\texttt{D2/D3}) restored topic AUC ($0.533 \to 0.690$) while preserving tabular gains verified by \texttt{D-shuffle}.
+(2) \emph{LoRA Preserves Fluency Where Full Upper-Layer Tuning Collapses:} Updating 235M upper-layer attention parameters via $\mathcal{L}_{\text{lm}}$ under Knowledge Insulation (\texttt{D5}) caused catastrophic general-text perplexity explosion ($25.8 \to 1{,}302$), whereas LoRA + $\mathcal{L}_{\text{lm}}$ (\texttt{D6lm/D7}) preserved base fluency ($24.1$ / $29.06$).
+(3) \emph{Strong Slot Attribution Over Heuristics:} On 2,213 test reports with verified weak labels, \texttt{D5} achieved \textbf{0.836 Hit@10} and \textbf{0.650 Recall@10}, far surpassing recency ordering (0.341) and domain priority heuristics (\texttt{prelim $>$ fin $>$ prev\_AR}: 0.547).
+(4) \emph{Memory-to-Output Gate Bottleneck:} In \texttt{D7}, learned gate magnitudes remain modest ($0.019$ at layer 16 to $0.080$ at layer 31). Dropping financial and flash tables slashes direct encoder Hit@10 from $0.926 \to 0.657$, yet LLM-routed evidence AUC barely moves ($0.757 \to 0.755$, Figure~\ref{fig:kv_diag}b), and \texttt{prev\_tp\_gap} stored only inside KV memory fails to reach the output head (\texttt{tp\_dir} F1 $0.433$ vs.\ $0.712$ for GBDT; log-return MAE $0.164$ worse than constant $0.143$).
+
+% ============================================================================
+\subsection{Iterative Diagnostics \& Canvas Robustness of Track B (\texttt{Jupeter v1 $\to$ v1.1})}
+\label{subsec:exp_htca}
+
+Trained on NVIDIA H100 80GB GPUs (30 epochs, effective batch size 256, \texttt{bf16}, EMA $0.999$; \texttt{has\_analysis} corpus $N=33{,}848$, evaluated strictly under \texttt{lever.mode = AUTO} with all levers masked), Track B directly resolves the external-context shortcut and partial-table fragility (Figure~\ref{fig:htca_ablation}, Table~\ref{tab:htca_v1_v11}).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_jupeter_ablation_canvas.pdf}
+\caption{Track B (\texttt{Jupeter} HTCA) diagnostics under \texttt{AUTO} lever: (a) external text chunk contribution ($\Delta_{\text{ctx}} = \text{Full} - \text{No-Chunks}$), showing all 6 metrics turning positive in \texttt{Jupeter-v1.1}; (b) near-zero degradation across partial user-edited canvas tables (\texttt{4Q}, \texttt{IS Only}, and \texttt{4-Account Edited}).}
+\label{fig:htca_ablation}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{Official \texttt{AUTO}-lever evaluation of \texttt{Jupeter-v1} (105.4M) vs.\ \texttt{Jupeter-v1.1} (52.5M) on \texttt{test} ($N=4{,}109$) and \texttt{holdout} ($N=1{,}538$), plus external context gain ($\Delta_{\text{ctx}}$) and partial-canvas ablations.}
+\label{tab:htca_v1_v11}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l c c c c c c c c}
+\toprule
+\textbf{Model / Split / Condition} & \textbf{NDCG@10} & \textbf{Vec Cos} & \textbf{Evid.\ AUC} & \textbf{AType F1 / Acc} & \textbf{TP Dir F1} & \textbf{TP Ret MAE} & \textbf{Ptr21 Hit@3} & \textbf{Ptr2D Hit@5} \\
+\midrule
+\texttt{Jupeter-v1} (105.4M) --- Test & 0.2426 & 0.6501 & 0.7290 & 0.4598 / 72.7\% & 0.7246 & \textbf{13.37\%} & 0.8376 & 0.9282 \\
+\texttt{Jupeter-v1} --- Holdout & 0.2596 & \textbf{0.6842} & 0.7286 & 0.4360 / 80.5\% & \textbf{0.7101} & \textbf{15.17\%} & 0.8764 & \textbf{0.9599} \\
+\texttt{Jupeter-v1} --- $\Delta_{\text{ctx}}$ (Input 2 Gain) & $+0.0231$ & $+0.0364$ & $+0.0516$ & $+0.0574$ & $+0.0032$ & $-0.04\%$ & $+0.0144$ & $+0.0145$ \\
+\midrule
+\textbf{\texttt{Jupeter-v1.1} (52.5M) --- Test} & \textbf{0.2546} & 0.6381 & \textbf{0.7383} & \textbf{0.4771 / 73.4\%} & \textbf{0.7408} & 17.96\%$^\dagger$ & \textbf{0.9143} & 0.9252 \\
+\textbf{\texttt{Jupeter-v1.1} --- Holdout} & \textbf{0.2626} & 0.6751 & \textbf{0.7322} & \textbf{0.4502 / 80.8\%} & 0.6895 & 21.48\%$^\dagger$ & \textbf{0.9325} & 0.9576 \\
+\textbf{\texttt{Jupeter-v1.1} --- $\Delta_{\text{ctx}}$ (Input 2 Gain)} & \textbf{$+0.0339$} & \textbf{$+0.0431$} & \textbf{$+0.0578$} & \textbf{$+0.0692$} & \textbf{$+0.0161$} & \textbf{$+0.41\%$p} & $+0.0120$ & $+0.0112$ \\
+\midrule
+\multicolumn{9}{l}{\textit{\texttt{Jupeter-v1.1} Partial-Table Canvas Robustness on Test ($N=4{,}109$, \texttt{AUTO} Lever)}} \\
+Horizon Crop: Only 4 Quarters ($16\times 4\text{Q}$) & 0.2519 & 0.6378 & 0.7379 & 0.4769 / 73.3\% & 0.7407 & 17.96\% & 0.9170 & 0.9261 \\
+IS Only Canvas (BS + CF Dropped, $8\times 12\text{Q}$) & 0.2510 & 0.6380 & 0.7379 & 0.4773 / 73.3\% & 0.7399 & 17.92\% & 0.9549 & 0.9667 \\
+Edited 4-Account Canvas (\texttt{rev, op, capex, debt}) & 0.2492 & 0.6428 & 0.7384 & 0.4757 / 73.4\% & 0.7394 & 18.02\% & \textbf{0.9749} & \textbf{0.9766} \\
+\bottomrule
+\end{tabular}%
+}\\[2pt]
+{\scriptsize $^\dagger$In \texttt{v1.1}, \texttt{opinion} and \texttt{tp\_ret} intentionally exclude same-broker \texttt{prev\_report} skip connections (pure fundamental+context prediction); Non-Buy PR-AUC $\Delta_{\text{ctx}} = +0.0347$ (vs.\ $-0.0300$ in \texttt{v1}).}
+\end{table}
+
+\paragraph{Elimination of Asymmetric Overfitting \& Positive $\Delta_{\text{ctx}}$ Across All Heads.}
+While \texttt{Jupeter-v1} (105.4M) peaked early due to scalar memorization and still exhibited slightly negative $\Delta_{\text{ctx}}$ on \texttt{tp\_ret} ($-0.04\%$) and \texttt{nb\_pr\_auc} ($-0.030$) due to \texttt{prev\_report} skip reliance, \texttt{Jupeter-v1.1} (52.5M) improved monotonically to \textbf{Epoch 29/30}, flipping \textbf{all 6 $\Delta_{\text{ctx}}$ metrics strictly positive} (including $+0.407\%\text{p}$ return MAE reduction and $+0.0347$ Non-Buy PR-AUC gain from \texttt{Input 2}), surpassing GBDT on \texttt{tp\_dir\_f1} ($0.7408$ vs.\ $0.731$), and lifting 21-slot pointer Top-3 Hit by $+7.67\%\text{p}$ ($0.8376 \to 0.9143$).
+
+\paragraph{Canvas Partial-Table Invariance \& Surgical AdaLN Lever Steering.}
+When users delete Balance Sheet and Cash Flow tables (\texttt{IS Only}) or edit the canvas down to just 4 rows (\texttt{revenue, op\_income, capex, borrowings}), \texttt{Jupeter-v1.1} suffers virtually \textbf{zero accuracy loss} ($\Delta\text{Evid.\ AUC} = +0.0001$, $\Delta\text{TP Dir F1} = -0.0014$) while concentrating 97.66\% of top-5 pointer mass onto surviving valid cells. Moreover, live inference on identical SK Telecom inputs confirms crisp AdaLN-Zero perspective steering: switching \texttt{lever} from \texttt{numbers} $\to$ \texttt{event} $\to$ \texttt{valuation} shifts top predicted agenda keywords from \texttt{\{consensus (0.435), surprise (0.118)\}} (\texttt{vs\_expectation} $0.832$) $\to$ \texttt{\{competitiveness (0.267), strategy (0.204), contract (0.151)\}} (\texttt{company\_event} $0.946$) $\to$ \texttt{\{PBR (0.647), ROE (0.072), multiple (0.046)\}} (\texttt{valuation} $0.996$).
+
+% ============================================================================
+\subsection{Controlled Three-Architecture Benchmark on Unified \texttt{Schema 1.0}}
+\label{subsec:exp_three_model}
+
+Finally, we evaluate the Non-Neural Baseline, \texttt{D7} (\texttt{Kanana-1.5-2.1B} + KV-Injection), and \texttt{Jupeter-v1.1} (\texttt{HTCA} 52.5M) on the \textbf{exact same 6,909 \texttt{Schema 1.0} payloads} (\texttt{test} $N=5{,}157$; \texttt{holdout} $N=1{,}752$, 300-sample report-level bootstrap 95\% CIs; 3-class earnings surprise accuracy on Beat/Inline/Miss reports; Figure~\ref{fig:three_model}, Table~\ref{tab:three_model}).\footnote{Reconciling note on \texttt{Jupeter-v1.1} evaluation: During cross-model benchmarking prior to code release, \texttt{v1.1} was evaluated via an exact 514-tensor architecture reconstruction (\texttt{strict=True}, 52,477,797 params), matching official \texttt{AUTO} metrics within $\le 0.005$ on direction and surprise. Its $+0.03$ higher \texttt{full} Evidence AUC ($0.796$ vs.\ $0.738$ in Table~\ref{tab:htca_v1_v11}) reflects passing oracle \texttt{lever.mode} + \texttt{angle\_weights} + \texttt{broker} in \texttt{full} rather than masking all three to \texttt{AUTO}.}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_three_model_comparison.pdf}
+\caption{Controlled three-architecture comparison on identical \texttt{Schema 1.0} test payloads ($N=5{,}157$): (a) \texttt{full} regime; (b) realistic deployment regime (\texttt{service\_now}: \texttt{AUTO} lever, no angle, no broker, no prior report, no price history).}
+\label{fig:three_model}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{Controlled comparison of Non-Neural Baseline, \texttt{D7} (\texttt{jupeter-kv-injection}, 2.1B LLM), and \texttt{Jupeter-v1.1} (\texttt{HTCA}, 52.5M) on identical \texttt{Schema 1.0} \texttt{test} ($N=5{,}157$) and \texttt{holdout} ($N=1{,}752$) payloads.}
+\label{tab:three_model}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l c c c | c c c}
+\toprule
+ & \multicolumn{3}{c|}{\textbf{\texttt{full} Regime (With Lever \& Prior Report)}} & \multicolumn{3}{c}{\textbf{\texttt{service\_now} Regime (Zero-Prior Live Canvas)}} \\
+\textbf{Metric (Split)} & \textbf{Non-Neural} & \textbf{D7 (2.1B KV)} & \textbf{Jupeter-v1.1} & \textbf{Non-Neural} & \textbf{D7 (2.1B KV)} & \textbf{Jupeter-v1.1} \\
+\midrule
+\multicolumn{7}{l}{\textit{Test Split ($N=5{,}157$, 2026-04 to 2026-09)}} \\
+Evidence Topic ROC-AUC $\uparrow$ & 0.755 & 0.757 & \textbf{0.796} & \textbf{0.696} & 0.685 & 0.685 \\
+\quad \emph{95\% Bootstrap CI} & \scriptsize{[0.750, 0.761]} & \scriptsize{[0.749, 0.762]} & \scriptsize{\textbf{[0.792, 0.802]}} & --- & --- & --- \\
+Novel-Topic ROC-AUC $\uparrow$ & 0.745 & 0.749 & \textbf{0.787} & \textbf{0.694} & 0.685 & 0.688 \\
+\texttt{no\_angle} Evidence AUC $\uparrow$ & 0.725 & 0.731 & \textbf{0.778} & --- & --- & --- \\
+Earnings Surprise Acc (3c) $\uparrow$ & 0.528 & 0.550 & \textbf{0.591} & 0.547 & 0.542 & \textbf{0.583} \\
+TP Direction Accuracy $\uparrow$ & 0.709 & 0.455 & \textbf{0.728} & 0.407 & \textbf{0.449} & 0.430 \\
+TP Direction Macro-F1 $\uparrow$ & 0.709 & 0.433 & \textbf{0.724} & 0.374 & \textbf{0.421} & 0.395 \\
+Opinion Rating Macro-F1 $\uparrow$ & 0.371 & 0.345 & \textbf{0.438} & 0.319 & 0.350 & \textbf{0.394} \\
+Non-Buy ROC-AUC $\uparrow$ & \textbf{0.900} & 0.812 & 0.896 & 0.770 & 0.815 & \textbf{0.845} \\
+TP Return MAE (\%p) $\downarrow$ & \textbf{13.7} & 24.9 & 19.4 & 23.3 & 25.6 & \textbf{23.0} \\
+TP Return Spearman $\uparrow$ & \textbf{0.761} & 0.125 & 0.567 & 0.149 & 0.123 & \textbf{0.152} \\
+\midrule
+\multicolumn{7}{l}{\textit{Out-of-Time Holdout Split ($N=1{,}752$, 2026-10+ Downturn Regime)}} \\
+Evidence Topic ROC-AUC $\uparrow$ & 0.751 & 0.754 & \textbf{0.792} & \textbf{0.692} & 0.687 & 0.683 \\
+Novel-Topic ROC-AUC $\uparrow$ & 0.747 & 0.746 & \textbf{0.790} & \textbf{0.700} & 0.686 & 0.684 \\
+Earnings Surprise Acc (3c) $\uparrow$ & \textbf{0.591} & 0.489 & 0.557 & 0.510 & 0.479 & \textbf{0.561} \\
+TP Direction Accuracy $\uparrow$ & \textbf{0.713} & 0.437 & 0.708 & 0.401 & \textbf{0.428} & \textbf{0.428} \\
+Opinion Rating Macro-F1 $\uparrow$ & 0.410 & 0.341 & \textbf{0.420} & 0.327 & 0.337 & \textbf{0.393} \\
+Non-Buy ROC-AUC $\uparrow$ & 0.890 & 0.836 & \textbf{0.903} & 0.765 & 0.817 & \textbf{0.825} \\
+TP Return MAE (\%p) $\downarrow$ & \textbf{13.9} & 28.5 & 21.9 & \textbf{28.3} & 28.8 & 29.0 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+The controlled comparison establishes three clear conclusions:
+(1) \textbf{\texttt{Jupeter-v1.1} Dominates Multimodal Synthesis at $40\times$ Smaller Backbone Scale:} With 52.5M parameters ($\sim$100 MB in \texttt{bf16}), \texttt{Jupeter-v1.1} surpasses \texttt{D7} (2.1B LLM) and GBDT by \textbf{+0.039 to +0.052 ROC-AUC} on evidence and novel-topic prediction in both \texttt{full} ($0.796$) and \texttt{no\_angle} ($0.778$) with non-overlapping 95\% confidence intervals, while achieving the best earnings surprise accuracy ($0.591$ \texttt{full} / $0.583$ \texttt{service\_now}), best rating Macro-F1 ($0.438$ / $0.394$), and best deployment Non-Buy ROC-AUC ($0.845$).
+(2) \textbf{\texttt{D7} Matches Non-Neural Topic Accuracy Only When Levers Are Given, and Lags on Quantitative Targets:} \texttt{D7}'s small difference over Non-Neural on \texttt{full} Evidence AUC ($0.757$ vs.\ $0.755$) lies entirely within bootstrap noise, while its KV gate bottleneck leaves target-price direction near the majority ``Keep'' baseline ($\sim$0.44).
+(3) \textbf{Direct Prior-TP Anchor Remains Strongest for Point Upside Regression:} When same-broker \texttt{prev\_goal\_price} is available (\texttt{full}), GBDT (and \texttt{Jupeter-v1}, MAE $13.37\%$) achieves the lowest MAE ($13.7\%\text{p}$) by directly anchoring on prior broker targets, whereas in zero-prior deployment (\texttt{service\_now}) \texttt{Jupeter-v1.1} achieves the best test MAE ($23.0\%\text{p}$) and Spearman rank correlation ($0.152$).

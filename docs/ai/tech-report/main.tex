@@ -1,0 +1,127 @@
+\documentclass[10.5pt,a4paper]{article}
+
+% ============================================================================
+% Packages (100% compatible with Overleaf pdfLaTeX / XeLaTeX and Tectonic)
+% ============================================================================
+\usepackage[a4paper,top=2.3cm,bottom=2.4cm,left=2.2cm,right=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,citecolor=TealBlue,urlcolor=NavyBlue]{hyperref}
+
+% ============================================================================
+% Palette & Layout Styling (Technical Report Style)
+% ============================================================================
+\definecolor{NavyBlue}{HTML}{1B365D}
+\definecolor{TealBlue}{HTML}{006D77}
+\definecolor{SlateGray}{HTML}{475569}
+\definecolor{LightBg}{HTML}{F8FAFC}
+\definecolor{RuleGray}{HTML}{CBD5E1}
+
+\setlength{\parskip}{0.42em}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2.5em}
+\renewcommand{\arraystretch}{1.14}
+\renewcommand{\topfraction}{0.90}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.82}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+\captionsetup{font=small,labelfont={bf,color=NavyBlue},skip=6pt}
+
+\titleformat{\section}
+  {\large\bfseries\color{NavyBlue}}
+  {\thesection}{0.6em}{}[\vspace{2pt}\titlerule]
+\titleformat{\subsection}
+  {\normalsize\bfseries\color{NavyBlue}}
+  {\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}
+  {\normalsize\bfseries\color{SlateGray}}
+  {\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\textcolor{SlateGray}{\textbf{Telescope Technical Report} $\cdot$ VAMOS Team (SK AX, SKALA 4th Cohort)}}
+\fancyhead[R]{\footnotesize\textcolor{SlateGray}{\thepage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{RuleGray}\leaders\hrule height \headrulewidth\hfill}}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcolumntype{R}{>{\raggedleft\arraybackslash}X}
+
+\begin{document}
+
+% ============================================================================
+% Title Banner
+% ============================================================================
+\thispagestyle{empty}
+\begin{center}
+    {\color{NavyBlue}\rule{\textwidth}{1.6pt}}\\[0.8em]
+    {\LARGE\bfseries\color{NavyBlue}
+    Telescope Technical Report:\\[0.25em]
+    \Large Domain-Aligned Financial Embeddings and Multimodal Architectures\\
+    for Structured Analyst Report Prediction}\\[0.9em]
+    {\color{RuleGray}\rule{\textwidth}{0.7pt}}\\[0.7em]
+
+    {\normalsize
+    \textbf{An Jung Beom}\textsuperscript{1}\thanks{Equal core contributors. Personal GitHub profiles:
+    An Jung Beom (\href{https://github.com/yongmaengee}{\texttt{github.com/yongmaengee}}),
+    Ju Yun Gyeom (\href{https://github.com/yuni-ju}{\texttt{github.com/yuni-ju}}).}
+    \qquad
+    \textbf{Ju Yun Gyeom}\textsuperscript{1}\footnotemark[1]
+    }\\[0.45em]
+
+    {\small\color{SlateGray}
+    \textsuperscript{1}\textbf{VAMOS Team}, SKALA 4th Cohort, \textbf{SK AX}\\[0.35em]
+    \textbf{Project Repository:} \href{https://github.com/vamos-team/telescope}{\texttt{https://github.com/vamos-team/telescope}}\\
+    \textbf{Hugging Face Organization:} \href{https://huggingface.co/skala3-telescope}{\texttt{https://huggingface.co/skala3-telescope}}
+    }\\[0.5em]
+    {\footnotesize\color{SlateGray} December 2026}
+\end{center}
+
+\vspace{0.4em}
+
+% ============================================================================
+% Abstract
+% ============================================================================
+\noindent\colorbox{LightBg}{%
+\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+\vspace{0.35em}
+\textbf{\color{NavyBlue}Abstract.}
+Anticipating how sell-side equity analysts synthesize corporate financial disclosures, investor relations (IR) materials, and market news into structured investment judgments requires both (i) robust semantic alignment across noisy, non-standardized financial line items and (ii) cross-modal reasoning that preserves numerical precision alongside textual nuance. Within the \textbf{Telescope} corporate earnings analysis platform developed by the VAMOS Team (SK AX, SKALA 4th Cohort), we present a two-part empirical study spanning domain representation learning and multimodal prediction architecture design on Korean listed equities (2021--2026).
+
+First, to resolve severe account-label drift in DART XBRL/HTML filings---where 38.0\% of shared concepts differ in Korean standard labels across taxonomy editions and 12.9\% of amount-verified identical line items change account IDs---we train \texttt{kf\_deberta\_ft-finale} (768d), a two-stage contrastively aligned bi-encoder built on \texttt{kakaobank/kf-deberta-base} using KLUE-NLI/STS followed by 110,840 multitask pairs mined from DART amount-matched chains and K-IFRS/IFRS taxonomies. On noisy telecom disclosure table retrieval (\texttt{robust\_v1}, 22,869 queries), \texttt{kf\_deberta\_ft-finale} achieves 0.792 top-1 accuracy and 0.754 reconstruction recall, outperforming OpenAI \texttt{text-embedding-3-large} (0.630 / 0.520) by +16.2\%p, while diagnostic numerical probing reveals that text embeddings capture percentage direction (100\%) and delta (0.9\%p median error) but fail on absolute currency magnitude ($\times 4.29$ error above KRW 1 trillion).
+
+Second, guided by this decoupling principle under a unified causally filtered (\texttt{t-1}) specification (\texttt{Schema 1.0}, 42,124 reports; 6,909 held-out evaluation payloads), we design and benchmark three model families: (1) a calibrated non-neural baseline (TF-IDF + Logistic + GBDT), (2) \texttt{jupeter-kv-injection} (\textbf{D7}), which injects permutation-invariant set-encoded table/text slots into layers 16--31 of \texttt{Kanana-1.5-2.1B} via separate-softmax gated KV attention with LoRA, and (3) \texttt{Jupeter} (\textbf{v0 $\to$ v1 $\to$ v1.1}, \textbf{HTCA}), a from-scratch 52.5M-parameter hierarchical tabular-text cross-attention architecture combining Piecewise Linear Encoding (PLE), a 197-cell factorized 2D axial financial encoder, bidirectional encoder fusion, AdaLN-Zero perspective conditioning, tied-semantic 512-keyword agenda supervision, and canvas-realistic partial-table dropout. In controlled evaluation, \texttt{Jupeter-v1.1} achieves the strongest overall accuracy across evidence topic ROC-AUC (0.796 vs.\ 0.757 for D7 and 0.755 for GBDT), earnings surprise accuracy (0.591 full / 0.583 deployment), target-price direction (0.728), and rating Macro-F1 (0.438 full / 0.394 deployment), while maintaining near-zero degradation when 12 of 16 financial accounts are deleted by users on an interactive canvas. We also report rigorous negative results---including cross-encoder reranker degradation on noisy financial labels, perplexity collapse under uninsulated upper-layer LLM fine-tuning, and the memory-to-output gate bottleneck in KV-injected LLMs.
+\vspace{0.35em}
+}}
+
+\vspace{0.6em}
+
+% ============================================================================
+% Main Report Sections (Exact Requested Order)
+% ============================================================================
+\input{sections/01_introduction}
+\input{sections/02_preliminary}
+\input{sections/03_method}
+\input{sections/04_method_embedding}
+\input{sections/05_method_prediction}
+\input{sections/06_experiments}
+\input{sections/07_discussion}
+\input{sections/08_references}
+
+\end{document}

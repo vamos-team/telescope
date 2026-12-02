@@ -1,0 +1,99 @@
+\section{Preliminary}
+\label{sec:preliminary}
+
+Before detailing our embedding and prediction architectures, we establish the underlying data sources, strict causal cutoff rules, empirical properties of sell-side analyst reports, unified input-output specification (\texttt{Schema 1.0}), and preliminary diagnostic experiments that shaped our modeling choices.
+
+\subsection{Data Sources and Strict Temporal Causality}
+\label{subsec:data_sources}
+
+All experiments draw from two aligned Korean corporate disclosure and research repositories maintained under strict non-leakage protocols:
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+    \item \textbf{DART Financial Disclosures \& Taxonomies (Embedding \& Ingestion Corpus):}
+    We collect 119,464 periodic financial statement responses (\texttt{fnlttSinglAcntAll}) across 2,947 KRX/DART-registered corporations spanning 2015--2026 (quarterly, semi-annual, and annual filings across five statement types), paired with three FSS K-IFRS taxonomy editions (2019-10-01, 2022-12-01, 2024-06-30) and the 2025 IFRS Foundation taxonomy (9,930 total elements: 5,858 \texttt{ifrs-full} and 4,072 \texttt{dart}; 80,069 label rows). For ground-truth XBRL structural evaluation, we collect raw company XBRL filings for 4 major telecom firms (SK Telecom, KT, LG Uplus, SK Broadband; 12 annual filings across 2023--2025 plus 2 legacy-format filings) and 150 validation firms (412 filings).
+    To prevent entity leakage in representation learning, corporations are partitioned once (\texttt{split\_v1.json}, seed \texttt{20261112}) into \textbf{pool} (2,638 firms, used exclusively for training pair mining), \textbf{dev} (150 firms, threshold calibration and model selection), and \textbf{test} (the 4 telecom firms, strictly held out from training and indexing).
+
+    \item \textbf{Multi-Stock Analyst Report \& Market Context Corpus (\texttt{Jupeter-data-v0}):}
+    We construct an aligned corpus of \textbf{42,124 sell-side analyst reports} published between January 2021 and November 2026 across 2,365 listed Korean equities and 30 brokerage houses (including 33,848 reports with full structured body/topic annotations, \texttt{has\_analysis == True}, grouped into 4,414 disclosure-triggered \texttt{events}). Each report at publication date $t$ is linked exclusively to pre-publication records satisfying \textbf{$\text{days\_before} \ge 1$ ($t-1$ cutoff)} and \texttt{value\_after\_report == False}:
+    \begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+        \item \emph{Standardized Financial Grid:} 16 core accounts across up to $Q_{\max}=12$ historical quarters from DART filings (consolidated preferred over separate; cumulative YTD flags tracked explicitly).
+        \item \emph{Preliminary Flash Earnings (\texttt{prelim}):} 5 flash metrics (\texttt{revenue}, \texttt{op\_income}, \texttt{pretax\_income}, \texttt{net\_income}, \texttt{net\_income\_controlling}) with reported YoY and QoQ percentages.
+        \item \emph{External Unstructured Chunks:} Legacy and broad financial news headlines ($t-14\text{d}$ to $t-1\text{d}$), IR presentation sentences (\texttt{ir\_sentences}: 137,204 rows) and table rows (\texttt{ir\_table\_rows}: 237,631 rows), and prior analyst report sentences (distinguishing same-broker vs.\ other-broker provenance).
+        \item \emph{Market Price Series:} Strictly $t-1$ daily stock closes, foreign ownership ratios, and KOSPI index closes (120-day lookback).
+    \end{itemize}
+\end{enumerate}
+
+\paragraph{Chronological Splitting (No Random Splits).}
+Random splitting across analyst reports causes severe temporal leakage because multiple brokers issue highly correlated reports on the same company within days of an earnings release. We enforce strict chronological splits. In the full 42,124-report corpus used for \texttt{D5--D7} and the controlled 3-model comparison: \textbf{train} = 30,665 (2021-01 to 2025-09), \textbf{val} = 4,550 (2025-10 to 2026-03), \textbf{test} = 5,157 (2026-04 to 2026-09), and \textbf{holdout} = 1,752 (2026-10 onward, capturing a distinct market downturn regime). In the \texttt{has\_analysis} subset ($N=33{,}848$) used during \texttt{HTCA} training: \textbf{train} = 24,557, \textbf{val} = 3,644, \textbf{test} = 4,109, and \textbf{holdout} = 1,538, with zero event groups crossing split boundaries.
+
+\paragraph{Exclusion of Macroeconomic Series via Out-of-Time Ablation.}
+During preliminary feature selection, we tested joining monthly Bank of Korea ECOS macroeconomic indicators (policy rates, CPI, FX, export indices) to the baseline GBDT suite. While macro features marginally raised in-period validation scores, they degraded out-of-time \texttt{holdout} accuracy (\texttt{tp\_change} $-1.62\%\text{p}$, evidence ROC-AUC $-0.0014$) by inducing spurious regime memorization across interest-rate cycles. Macroeconomic series were therefore permanently excluded from \texttt{Schema 1.0}.
+
+\subsection{Empirical Structure of Analyst Reports and Unified \texttt{Schema 1.0}}
+\label{subsec:schema_spec}
+
+Corpus-wide analysis of Korean sell-side reports reveals sharp structural regularities alongside severe class imbalances that directly govern loss design:
+(1) \textbf{Rating Skew:} Korean brokerage ratings exhibit extreme positive skew---\texttt{BUY} accounts for \textbf{95.9\%} (32,461 / 33,848), \texttt{HOLD} for \textbf{4.0\%} (1,348), and \texttt{SELL} for \textbf{0.12\%} (39). Consequently, binary non-buy detection (\texttt{HOLD/SELL} vs.\ \texttt{BUY}, PR-AUC and ROC-AUC) and calibrated 3-class Macro-F1 must be jointly monitored.
+(2) \textbf{Implied Upside Distribution:} Target-price return $r_{\text{tp}} = (\text{TP} / P_{t-1} - 1) \times 100\%$ has a train median of $+34.21\%$ (IQR: $+24.61\%$ to $+45.92\%$; 1st--99th percentile: $-2.44\%$ to $+104.92\%$), requiring heavy-tail-robust Huber or Smooth-$L_1$ regression.
+(3) \textbf{Trigger \& Topic Structure:} Report triggers partition into 5 modes: \texttt{EARN\_REVIEW} (54.5\%), \texttt{STRATEGY\_OTHER} (20.4\%), \texttt{EARN\_PREVIEW} (18.5\%), \texttt{COMPANY\_EVENT} (5.4\%), and \texttt{INITIATION} (1.3\%), while body arguments span 11 non-exclusive evidence types (\texttt{vs\_expectation}, \texttt{segment}, \texttt{volume\_price\_cost}, \texttt{one\_off}, \texttt{estimate}, \texttt{valuation}, \texttt{shareholder\_return}, \texttt{orders\_guidance\_new}, \texttt{industry\_macro}, \texttt{company\_event}, \texttt{timing}) and 8 rhetorical angle shares.
+
+\begin{table}[t]
+\centering
+\caption{Unified \texttt{Schema 1.0} (\texttt{PredictionInput} / \texttt{PredictionOutput}) contract shared across backend services and all compared prediction architectures, alongside the three standardized evaluation regimes.}
+\label{tab:schema_regimes}
+\small
+\begin{tabularx}{\textwidth}{l l Y}
+\toprule
+\textbf{Component} & \textbf{Field / Regime} & \textbf{Specification \& Validation Constraint} \\
+\midrule
+\multirow{5}{*}{\textbf{Input 1 / Aux}}
+ & \texttt{fin\_grid} & 16 fixed accounts $\times$ $Q \in [1, 12]$ quarters (\texttt{YYYYQn}), raw KRW (\texttt{null} allowed), \texttt{is\_ytd} flags \\
+ & \texttt{prelim} & Optional flash earnings: 5 metrics in KRW + \texttt{yoy\_pct}, \texttt{qoq\_pct}; \texttt{announced\_date $\le$ as\_of\_date} \\
+ & \texttt{current\_price} & Base close price (KRW $>0$); optional \texttt{price\_history} (stock + KOSPI $\le$ 121 trading days) \\
+ & \texttt{prev\_report} & Optional same-broker prior \texttt{goal\_price}, \texttt{opinion}, \texttt{published\_date $\le$ as\_of\_date} \\
+ & \texttt{lever} & \texttt{mode} (\texttt{AUTO} or 5 triggers), optional 8-dim \texttt{angle\_weights}, optional \texttt{broker\_code} \\
+\midrule
+\textbf{Input 2}
+ & \texttt{input\_2\_chunks} & Variable-length list of \texttt{\{chunk\_id, source\_type, published\_date $\le$ as\_of\_date, text, values\}} \\
+\midrule
+\multirow{3}{*}{\textbf{Outputs}}
+ & \texttt{tuple\_prediction} & \texttt{opinion} (3c + \texttt{non\_buy\_prob}), \texttt{target\_price} ($r_{\text{tp}}\%$, KRW, \texttt{direction}), \texttt{analysis\_type} (5c), \texttt{agenda\_weights} (top-$K$ keywords), \texttt{evidence\_types} (11 probs), \texttt{surprise} (3c) \\
+ & \texttt{cell\_pointer} & \texttt{top\_cells} (\texttt{table, account, period, weight}), \texttt{fin\_heatmap\_2d} ($16 \times Q$), \texttt{prelim\_weights} \\
+ & \texttt{context\_pointer} & Ranked external chunk attributions \texttt{[(chunk\_id, weight), ...]} \\
+\midrule
+\multirow{3}{*}{\textbf{Eval Regimes}}
+ & \texttt{full} & All historical inputs + oracle \texttt{lever.mode} + 8-dim \texttt{angle\_weights} + \texttt{prev\_report} + \texttt{broker} \\
+ & \texttt{no\_angle} & Same as \texttt{full}, but \texttt{angle\_weights = None} (removes report-body angle lookahead) \\
+ & \texttt{service\_now} & \texttt{lever.mode = AUTO}, \texttt{angle = None}, \texttt{broker = None}, \texttt{prev\_report = None}, \texttt{price\_history = None}; same-broker chunks relabeled as generic \texttt{REPORT\_OTHER} (realistic live canvas input) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+To ensure strict engineering interoperability with Telescope's asynchronous job backend (\texttt{Pydantic v2}, \texttt{extra="forbid"}), all inputs and outputs conform to \textbf{\texttt{Schema 1.0}} (Table~\ref{tab:schema_regimes}), which enforces date-level anti-leakage validators on every chunk, flash disclosure, prior report, and price point.
+
+\subsection{Diagnostic Probing: Can Sentence Embeddings Represent Financial Numbers?}
+\label{subsec:num_probe}
+
+A critical design question precedes architecture construction: \emph{Can a domain-finetuned Korean financial text embedding represent numerical magnitudes and percentage changes directly from text, or must numbers be routed through a dedicated numerical encoder?} We evaluate four embedding models on synthetic Korean financial statements (\texttt{num\_probe.py}, e.g., ``Operating profit KRW 123.4B'', ``YoY $+30\%$'' vs.\ ``$-30\%$'') using cosine geometry and linear regression probes (Table~\ref{tab:num_probe}).
+
+\begin{table}[h]
+\centering
+\caption{Numerical fidelity probing (\texttt{num\_probe.py}) across Korean and domain-finetuned sentence embeddings.}
+\label{tab:num_probe}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l c c c c}
+\toprule
+\textbf{Diagnostic Metric} & \textbf{v2.1 (\texttt{finale})} & \textbf{v1 (\texttt{kf\_ft\_v1})} & \textbf{\texttt{arctic\_l\_ko\_ft\_v1}} & \textbf{\texttt{bge-m3}} \\
+\midrule
+Cosine($+30\%$, $-30\%$) $\downarrow$ \emph{(antonym separation)} & \textbf{0.709} & 0.930 & 0.931 & 0.811 \\
+Cosine($+30\%$, $+31\%$) $\uparrow$ \emph{(local continuity)} & \textbf{0.919} & 0.832 & 0.927 & 0.790 \\
+Sign Direction Linear Probe Accuracy $\uparrow$ & \textbf{100.0\%} & 100.0\% & 100.0\% & 99.4\% \\
+YoY \% Linear Probe Median Abs.\ Error $\downarrow$ & \textbf{0.9\%p} & 2.3\%p & 2.6\%p & 2.7\%p \\
+Amount Reconstruction Error (In-Range, mult.\ median) $\downarrow$ & \textbf{$\times$1.08} & $\times$1.11 & $\times$1.13 & $\times$1.13 \\
+Amount Reconstruction Error (Out-of-Range $\ge$ KRW 1T) $\downarrow$ & \textbf{$\times$4.29} & $\times$4.32 & $\times$6.10 & $\times$5.28 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+The probe yields a decisive conclusion: \texttt{v2.1} (\texttt{kf\_deberta\_ft-finale}) sharply separates opposite signs ($0.709$ vs.\ $0.930$ in \texttt{v1}) and encodes relative growth rates within $0.9\%\text{p}$ median error, \textbf{but all text embeddings fail to preserve absolute monetary scale once values exceed KRW 1 trillion ($\times 4.29$--$\times 6.10$ multiplicative error)}. Consequently, in all Telescope models, entity names and digits are masked (\texttt{stock\_name} $\to$ \textit{dongsa}, digits $\to$ \texttt{0}) prior to DeBERTa semantic encoding, while extracted scalars and financial grid cells are encoded via dedicated numerical modules.

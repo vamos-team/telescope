@@ -1,0 +1,74 @@
+\section{Method: Structured Analyst Report Prediction Models}
+\label{sec:method_prediction}
+
+Given a causally filtered \texttt{Schema 1.0} input at date $t$, our prediction stack estimates the structured analyst report tuple and fine-grained grounding pointers over financial cells and external text chunks. We present three model families evaluated in this study: a non-neural tabular-lexical ensemble (reference baseline), Track A (\texttt{jupeter-kv-injection}, D7), and Track B (\texttt{Jupeter v0 $\to$ v1 $\to$ v1.1}, HTCA).
+
+\subsection{Non-Neural Reference Baseline (TF-IDF + Logistic + GBDT)}
+\label{subsec:baseline_model}
+
+To establish a rigorous, leak-free tabular and lexical ceiling without deep neural representations, we construct a non-neural hybrid baseline:
+(1) \emph{Lexical stream:} Prior analyst report sentences, news headlines, and IR texts are concatenated in reverse chronological order and encoded via character 2--4-gram TF-IDF followed by $L_2$-regularized logistic regression.
+(2) \emph{Tabular stream:} Numeric slots are Pivoted into a flat $(\text{column\_name} \times \text{quarters\_ago})$ matrix concatenated with price momentum, prior target-price gap $\Delta_{\text{prev}} = (\text{TP}_{\text{prev}} - P_{t-1})/P_{t-1}$, and one-hot \texttt{lever} indicators, modeled via Histogram-based Gradient Boosted Decision Trees (GBDT; $L_1$-loss GBDT regressor for target-price return).
+(3) \emph{Meta-fusion:} For the 11 evidence types, lexical probabilities, tabular GBDT probabilities, and empirical per-lever training priors are combined via validation-fitted logistic stacking.
+
+% ============================================================================
+\subsection{Track A: Set-Based Item Encoder + Layer-wise Gated KV-Injection (\texttt{jupeter-kv-injection}, D7)}
+\label{subsec:track_a_kv}
+
+Track A (\href{https://huggingface.co/skala3-telescope/jupeter-kv-injection}{\texttt{skala3-telescope/jupeter-kv-injection}}, final configuration \textbf{D7}) tests the hypothesis that a pretrained 2.1B causal LLM (\texttt{kakaocorp/kanana-1.5-2.1b-base}, 32 layers, $d_{\text{llm}}=1{,}792$, 24 query heads, 8 KV heads via GQA) can jointly reason over hundreds of heterogeneous tabular cells and text passages if each raw record is compressed into a permutation-invariant memory slot and injected directly into upper-layer self-attention \cite{li2021prefix,zhang2023llamaadapter,wang2024kblam,alayrac2022flamingo}.
+
+\subsubsection{Permutation-Invariant Set Item Encoder}
+Every input record $i \in \{1,\dots,N\}$ (financial grid cell with YTD de-cumulation, flash earnings metric, price feature, or external text chunk; average $N=189$ slots per report in D7) is represented as a 6-tuple $(s_i, k_i, v_i, t_i, \delta^d_i, \delta^q_i)$ denoting source type, column/metric name, value, value kind, days before publication $\delta^d_i$, and quarters lag $\delta^q_i$:
+\begin{equation}
+x_i = W_k e(k_i) + E_{\text{src}}[s_i] + E_{\text{kind}}[t_i] + E_d\big[\lfloor \log_2(1 + \delta^d_i) \rfloor\big] + E_q[\delta^q_i] +
+\begin{cases}
+W_t e(v_i) + \text{MLP}_{\text{scal}}(u_i), & \text{if text slot},\\
+\text{MLP}_{t_i}([v_i, |v_i|]), & \text{if numeric slot},
+\end{cases}
+\label{eq:d7_item}
+\end{equation}
+where $e(\cdot) \in \mathbb{R}^{768}$ is the frozen \texttt{kf\_deberta\_ft-finale} embedding (applied to \emph{both} column names $k_i$ and masked text $v_i$ so unseen or synonymous headers generalize naturally), $\text{MLP}_{t_i}$ ($2 \to 64 \to 256$, SiLU) encodes scalars separately by unit kind (KRW amount, percentage, ratio, count, price, raw), and $u_i \in \mathbb{R}^3$ captures regex-extracted percentage, amount, and turnaround scalars from text chunks. A learnable null slot $h_{\text{null}}$ is prepended to guarantee non-empty memory under complete modality dropout, and $\{h_{\text{null}}, x_1, \dots, x_N\}$ passes through a \textbf{2-layer Pre-LN Transformer without positional encodings} ($d=256$, 4 heads, FFN 1024) to yield order-invariant slot states $H \in \mathbb{R}^{(N+1)\times 256}$.
+
+\subsubsection{Separate-Softmax Gated Memory Injection and Prompt Readout}
+To preserve pretrained linguistic representations in lower layers---after observing in Cohort 1 (\textbf{D}) that injecting all 32 layers collapsed evidence ROC-AUC to $0.533$---memory is injected \textbf{exclusively into the upper half of the LLM ($\ell \in \{16,\dots,31\}$)} via a shared KV projector with layer embeddings $p_\ell$:
+\begin{equation}
+K^{\text{mem}}_\ell = W_K(H + p_\ell), \quad V^{\text{mem}}_\ell = W_V(H + p_\ell), \qquad
+o_{\ell,h} = \text{Attn}(Q_{\ell,h}, K^{\text{text}}_\ell, V^{\text{text}}_\ell) + \tanh(g_{\ell,h}) \cdot \text{Attn}(Q_{\ell,h}, K^{\text{mem}}_\ell, V^{\text{mem}}_\ell).
+\label{eq:kv_inj}
+\end{equation}
+Two synthetic-probe discoveries were essential for trainability: (i) \textbf{separate softmax} between text keys and memory keys prevents LLM attention sinks from driving memory attention weights to zero, and (ii) \textbf{non-zero gate initialization} ($\tanh(g_{\ell,h}) = 0.01$ with dedicated gate learning rate $10^{-2}$, no RoPE on $K^{\text{mem}}_\ell$) prevents dead zero gradients to the item encoder at step 0.
+
+All 32 LLM layers receive custom LoRA adapters \cite{hu2022lora} ($r=16, \alpha=32$ on $q,k,v,o$; 7.9M params). The prompt concatenates structured metadata (\texttt{[Stock] $\cdot$ [Date] $\cdot$ [Lever]}), recent text chunks ($\le 384$ tokens), and the delimiter \texttt{\textbackslash n[Report Summary]\textbackslash n}. Predictive readout extracts hidden state $h_r \in \mathbb{R}^{1792}$ immediately preceding the ground-truth summary, concatenating explicit numerical lever/entity features $z = [\text{LN}(h_r);\, \text{MLP}(f \oplus E_{\text{broker}} \oplus E_{\text{industry}})] \in \mathbb{R}^{1920}$ (introduced in \textbf{D6} after Cohort 3 revealed that LLMs under-utilize numeric angle percentages written as text). During training, up to 192 ground-truth summary tokens follow the delimiter to apply an auxiliary causal language-modeling loss $\mathcal{L}_{\text{lm}}$ (frozen \texttt{lm\_head}). Grounding slot scores and candidate agenda keyword scores are predicted directly from $H$ via lightweight MLPs supervised by listwise log-sum-exp losses ($\mathcal{L}_{\text{ptr}}, \mathcal{L}_{\text{kw}}$) against high-precision weak labels (exact unit-normalized number+account+quarter matching at 43/43 audited precision, plus \texttt{v2.1} sentence matching $\ge 0.85$ at $\sim$0.88 audited precision). In Cohort \textbf{D5}, we also tested \emph{Knowledge Insulation} (routing $\nabla\mathcal{L}_{\text{label}}$ through the frozen/unupdated LLM into the encoder while updating upper-layer LLM weights solely via $\nabla\mathcal{L}_{\text{lm}}$).
+
+% ============================================================================
+\subsection{Track B: Hierarchical Tabular-Text Cross-Attention (\texttt{Jupeter v0 $\to$ v1 $\to$ v1.1}, HTCA)}
+\label{subsec:track_b_htca}
+
+Track B (\href{https://huggingface.co/skala3-telescope/Jupeter-v1.1}{\texttt{skala3-telescope/Jupeter-v1.1}}, \textbf{HTCA}) asks the converse architectural question: \emph{Rather than routing structured financial tensors through a frozen 2.1B text-pretrained bottleneck, can a compact, purpose-built cross-modal transformer trained from scratch achieve superior quantitative accuracy, external text utilization, and exact 2D cell attribution?} Our design progressed through three diagnostic iterations: \texttt{Jupeter-v0} (46.4M), \texttt{Jupeter-v1} (105.4M), and \texttt{Jupeter-v1.1} (52.5M).
+
+\subsubsection{Shared Piecewise Linear Numerical Encoding (\texttt{SharedNumEncoder})}
+Motivated by Section~\ref{subsec:num_probe} and Gorishniy et al.~\cite{gorishniy2022num}, every scalar across regular financial grids, flash disclosures, and regex-parsed text/IR numbers shares a unified numerical encoder $\phi_{\text{num}}(\cdot) \in \mathbb{R}^{d_{\text{num}}}$. Monetary amounts are scaled via $\tilde{v} = \operatorname{clip}(\operatorname{asinh}(v / 10^8), -20, 20)$, and ratios/growth rates via $\operatorname{clip}(v, -2, 5)$. Continuous values are expanded through train-split quantile \textbf{Piecewise Linear Encoding (PLE, $K=16$ bins)} concatenated with a 6-state discrete sign/turnaround embedding (\texttt{missing, positive, zero, negative, turnaround\_pos, turnaround\_neg}), enabling direct magnitude comparison between an IR sentence claiming ``operating profit $+32\%$ YoY'' and the corresponding DART table cell.
+
+\subsubsection{From Collapsed 21-Slot Pooling (\texttt{v0}) to 197-Cell Factorized 2D Axial Encoding (\texttt{v1/v1.1})}
+In \texttt{Jupeter-v0}, historical quarters $Q=12$ were collapsed via 1D temporal convolution and gated pooling into 16 account vectors plus 5 prelim tokens (21 slots), precluding quarter-specific grounding (\texttt{fin\_heatmap\_2d = None}) and suffering from \emph{External Context Shortcut Learning}: when supervised only on 11 coarse binary evidence flags alongside mandatory \texttt{prev\_report} anchors, \texttt{v0} ignored \texttt{Input 2} chunks.
+
+In \texttt{Jupeter-v1} and \texttt{v1.1}, \textbf{\texttt{FinGrid2DEncoder}} preserves all $12 \times 16 = 192$ individual $(\text{quarter } q, \text{account } a)$ cells (each carrying 6 pre-computed contrast channels: \texttt{asinh\_val}, \texttt{yoy\_pct}, \texttt{qoq\_pct}, \texttt{rev\_or\_asset\_share}, \texttt{share\_yoy\_diff}, and \texttt{ytd\_valid\_flag}) plus 5 \texttt{prelim} tokens $=$ \textbf{197 addressable financial slots} (plus 1 conditional \texttt{[NULL\_FIN]} fallback token):
+\begin{equation}
+G^{(0)}_{q,a} = \text{MLP}_{\text{cell}}\big([\phi_{\text{amt}}, \phi_{\text{yoy}}, \phi_{\text{qoq}}, \phi_{\text{shr}}, \phi_{\text{dif}}, \mathbb{I}_{\text{ytd}}]\big) + E_{\text{qtr}}[q] + E_{\text{acc}}[a] \;\in\; \mathbb{R}^{d}.
+\end{equation}
+To capture both multi-year trajectories and within-quarter accounting identities (e.g., Revenue vs.\ COGS vs.\ SG\&A vs.\ CapEx/Borrowings) at $O(QA(Q+A))$ complexity rather than $O((QA)^2)$, $G$ passes through $L_{\text{fin}}$ \textbf{Factorized Axial 2D Blocks} alternating per-account temporal self-attention ($Q=12$), per-quarter cross-account self-attention ($A=16$), and SwiGLU FFNs with DropPath.
+
+\subsubsection{Bidirectional Encoder Fusion, AdaLN-Zero Decoder, and Tied-Semantic Agenda Supervision}
+External chunks $h_j = \text{MLP}_{\text{ctx}}([v^{\text{sem}}_j \,\|\, \phi_{\text{pct}}(v^{\text{pct}}_j) \,\|\, \phi_{\text{amt}}(v^{\text{amt}}_j) \,\|\, E_{\text{src}}[s_j] \,\|\, \psi(\Delta t_j)])$ (with prepended \texttt{[EMPTY\_CTX]} token) pass through $L_{\text{ctx}}$ self-attention blocks and then interact directly with the 197 financial cells via $L_{\text{fus}}$ \textbf{Gated Bidirectional Cross-Fusion Blocks} ($\text{Ctx} \leftarrow \text{Fin2D}$ and $\text{Fin2D} \leftarrow \text{Ctx}$, zero-initialized $\tanh(\alpha)$ gates) \emph{prior} to task decoding.
+
+Next, $N_q = 19$ learnable task queries (covering 3-class \texttt{opinion}, continuous \texttt{tp\_ret}, 3-class \texttt{tp\_dir}, 5-class \texttt{analysis\_type}, 512-way \texttt{agenda\_kw}, 768d \texttt{agenda\_vec}, 3-class \texttt{surprise}, 11 \texttt{evidence\_types}, and a global pointer query) traverse $L_{\text{dec}}$ \textbf{AdaLN-Zero Lever-Conditioned Decoder Layers} using QK-normalized Flash/SDPA kernels, with the final layer computing exact \texttt{float32} attention matrices $A_{\text{cell}} \in [0,1]^{B\times 19 \times 197}$ (\texttt{fin\_heatmap\_2d} $\in [0,1]^{16\times Q}$ + \texttt{prelim\_weights}) and $A_{\text{ctx}} \in [0,1]^{B\times 19 \times L}$ (\texttt{context\_pointer}).
+
+To eliminate external-context shortcutting, we introduce a \textbf{Tied-Semantic 512-Keyword Agenda Head} initialized directly from normalized \texttt{kf\_deberta\_ft-finale} embeddings $E_{\text{vocab}} \in \mathbb{R}^{512\times 768}$ of 512 cross-stock investment keywords mined strictly from \texttt{train} titles/summaries ($\text{df}\ge 40$, $\ge 5$ distinct stocks), paired with a \textbf{768d Thesis Vector Head} trained via cosine alignment plus \textbf{Event-Masked Batch InfoNCE} (masking same-\texttt{event\_id} pairs as false negatives). Furthermore, \texttt{analysis\_type} cross-entropy is masked strictly to samples with \texttt{lever.mode == AUTO} ($p_{\text{mask}}=0.50$) to prevent trivial conditioning copy-through.
+
+\subsubsection{Refinements from \texttt{Jupeter-v1} (105.4M) to \texttt{Jupeter-v1.1} (52.5M)}
+Diagnostics on \texttt{Jupeter-v1} (`h100` preset, 105.4M) revealed three bottlenecks: (i) asymmetric early overfitting of scalar heads after epoch 8 while semantic/pointer heads continued improving up to epoch 25, (ii) reliance of \texttt{opinion} and \texttt{tp\_ret} on same-broker \texttt{prev\_report} skip connections, and (iii) vulnerability to partial user-edited tables on the live canvas. \textbf{\texttt{Jupeter-v1.1}} (`large` preset, 52.5M, $d=384, L_{\text{dec}}=5$) resolves all three:
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+    \item \textbf{Strict Chain Decoupling:} \texttt{OptionalPriceAnchorEncoder} splits market momentum $z_{\text{market}}$ (cols 3--10) from prior-report chain signals $z_{\text{chain}}$ (cols 0--2, 11, \texttt{prev\_opinion}). Both \texttt{op\_head} and \texttt{tp\_ret\_head} receive \emph{only} $[q_{\text{task}}, z_{\text{market}}]$ with heavy head dropout ($0.28$), restricting $z_{\text{chain}}$ exclusively to \texttt{tp\_dir\_head}.
+    \item \textbf{Canvas-Realistic Partial-Table Augmentation:} During training, we apply whole-statement block dropout (dropping Balance Sheet accounts 10--15 at $p=0.25$, Cash Flow accounts 8--9 at $p=0.30$, Income Statement accounts 0--7 at $p=0.10$), user-edited account-subset sampling ($p=0.45$, keeping 30--85\% of valid accounts), cell-level dropout ($p=0.10$), and Gaussian scalar jitter ($\sigma=0.04$), dynamically renormalizing dual-resolution pointer targets ($Y_{\text{ptr,197}}$ and marginalized $Y_{\text{ptr,21}}$) strictly over surviving cells.
+    \item \textbf{Calibrated Multi-Task Optimization:} Coupled 3-class focal + binary non-buy log-odds loss with moderated weights ($\text{class\_w}=[1,3,8], w_{\text{nb}}=5.0$) eliminates probability saturation, trained with bounded homoscedastic uncertainty weighting ($\log \sigma_k^2 \in [-1.5, 1.5]$) \cite{kendall2018multitask} and Model EMA ($\text{decay}=0.999$).
+\end{enumerate}
