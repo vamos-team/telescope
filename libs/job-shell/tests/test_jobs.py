@@ -236,6 +236,23 @@ def test_analysis_payload_keeps_request_fields_and_fixes_scope_in_context(make_c
     assert seen["payload"]["user_input"] == "설비투자 위주로"
 
 
+
+def test_public_document_version_and_embed_reach_the_pipeline(make_client):
+    """공용 문서의 내용 버전과 판의 임베딩 모델이 파이프라인 payload까지 그대로 간다(#288)."""
+    seen = {}
+    client = make_client(lambda ctx, payload: seen.update(payload=payload) or {})
+    public = {"documentId": "d9", "documentVersionId": "v9", "role": "EVIDENCE", "company": "SKT",
+              "publishedDate": "2026-05-15", "docVersion": "dart:20260515000123@a1b2c3d4e5f6"}
+    body = {**ANALYSIS_BODY, "dataVersion": {**ANALYSIS_BODY["dataVersion"], "embed": "m@c1"},
+            "allowedDocuments": [*ANALYSIS_BODY["allowedDocuments"], public]}
+    job_id = client.post(f"{JOBS}/analysis", json=body, headers=HEADERS).json()["jobId"]
+    wait_for(client, job_id, {"SUCCEEDED"})
+
+    assert seen["payload"]["data_version"]["embed"] == "m@c1"
+    assert seen["payload"]["allowed_documents"][2]["doc_version"] == "dart:20260515000123@a1b2c3d4e5f6"
+    # 업로드 문서는 내용 버전이 없다
+    assert seen["payload"]["allowed_documents"][0]["doc_version"] is None
+
 @pytest.mark.parametrize("path, body, other", [
     ("analysis", ANALYSIS_BODY, {**ANALYSIS_BODY, "analysisRunId": "run-2"}),
     ("prediction", PREDICTION_BODY, {**PREDICTION_BODY, "predictionRunId": "pred-2"}),

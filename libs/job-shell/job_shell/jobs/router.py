@@ -26,21 +26,26 @@ class DocumentPreparationJobRequest(CamelModel):
 
 
 class DataVersionRef(CamelModel):
-    """분석에 쓸 재무 데이터 판(research의 그 순간 활성 판). duckdb_path는 판 위치(운영은 S3 키)."""
+    """분석에 쓸 재무 데이터 판(research의 그 순간 활성 판). duckdb_path는 판 위치(운영은 S3 키).
+    embed는 그 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`이다(#288). 문서 적재가 없던 판이면 비어 있다."""
 
     id: int = Field(ge=1)
     duckdb_path: NonEmptyStr
+    embed: NonEmptyStr | None = None
 
 
 class AllowedDocument(CamelModel):
     """research가 기준 시점으로 거른 허용 문서 한 건. 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다.
-    document_id는 캔버스 문서 카드(`docId`)와 이 허용 문서를 잇는 데 쓴다(ai 설계 G2)."""
+    document_id는 캔버스 문서 카드(`docId`)와 이 허용 문서를 잇는 데 쓴다(ai 설계 G2).
+    doc_version은 공용 문서(공시·IR)의 내용 버전 `문서 키@지문`이다(#288). retrieval이 ChromaDB·원문 표에서
+    이 버전만 찾는다. 업로드 문서는 비어 있다."""
 
     document_id: NonEmptyStr
     document_version_id: NonEmptyStr
     role: Literal["BUDGET", "EVIDENCE"]
     company: str | None = None
     published_date: date
+    doc_version: NonEmptyStr | None = None
 
 
 class CanvasSnapshot(CamelModel):
