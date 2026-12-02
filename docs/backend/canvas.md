@@ -6,6 +6,10 @@
 > 그렇게 정한 이유를 남긴다. API 경로·필드는 `docs/frontend/api-spec.md` 3장, 공통 규약(권한, 저장 규칙,
 > 실시간 연결)은 `docs/backend/api-spec.md` 4·5장, 실시간 전달 방식 선정은 같은 문서 11장을 따른다.
 
+> **용어:** 캔버스에 올리는 것은 **카드**(`card`), 카드 둘을 잇는 것은 **연결**(`link`, 화면에서는 선)이라 부른다.
+> 화면 라이브러리 Vue Flow의 node가 카드, edge가 연결이다. 문서·DB·API·이벤트·ai 계약은 모두 `card`·`link`를 쓰고,
+> node·edge는 화면 코드의 Vue Flow 연결부(`components/nodes/`)에서만 쓴다.
+
 ## 1. 범위
 
 | 다룸 | 다루지 않음 |
