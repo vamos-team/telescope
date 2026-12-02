@@ -18,7 +18,9 @@ agent_mcp/              /mcp          agent용 MCP (FastMCP). 범위는 X-Scope-
   tools/*.py              도구 하나에 파일 하나
 stores/                 저장소별 조회 코드. 두 입구가 같이 쓴다
   text.py                 글자 bigram·BM25
+  companies.py            DART 고유번호 ↔ 회사 이름
   duckdb/                 공시 재무 수치 판: version.py(판 열기·캐시), tables·metrics·grid·search
+  chroma/documents.py     문서 조각 검색
 ```
 
 ## agent용 MCP (`/mcp`)
@@ -37,12 +39,19 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 |---|---|---|
 | `get_filing_table` | `table_id`, `max_rows` | 공시 재무제표 표 하나. 칸 cite는 `[table_id#r{r}c{c}]` |
 | `query_financials` | `corp_code`, `accounts`, `basis`, `max_quarters`, `cumulative`, `compact` | 계정 × 최근 분기 값과 cite·공시일 |
+| `search_documents` | `query`, `top_k`, `corp_code` | 허용 문서 안 문서 조각. cite는 `[doc:{document_version_id}#p{page}]` |
+| `read_uploaded_document` | `document_version_id` | 올린 자료의 준비 결과. 아직 읽을 경로가 없어 `UPLOAD_NOT_READY` |
 
 - 계정 키와 표준 계정 대응은 `stores/duckdb/grid.py`의 `ACCOUNTS`.
 - 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(4분기는 `연간 − 3분기 누적`을 `derived`로).
+- 문서 검색은 낱말 검색이다. 허용 문서(`document_version_id`) ∩ 발행일 ≤ 기준 시점 안의 조각만 꺼내 글자 bigram BM25로
+  순위를 매긴다. 질의를 임베딩할 모델이 이 서비스에 없어 벡터 검색은 하지 않는다.
+  허용 문서 헤더가 없으면 `INVALID_SCOPE`, 빈 목록이면 결과 0건이다(폴백 없음).
+- Chroma 조각에 아직 `document_version_id`가 없어(적재 #144) 실데이터 검색 결과는 0건이다.
+- 올린 자료는 Chroma에 넣지 않는다. 준비 결과(#134)를 둘 위치가 정해지면 `read_uploaded_document`가 읽는다.
 - 오류는 도구 오류이고 본문은 `{"code", "message", ...}`다: `INVALID_SCOPE`, `INVALID_DATA_VERSION`,
-  `DATA_VERSION_NOT_FOUND`, `TABLE_NOT_FOUND`, `TABLE_GONE`, `INVALID_QUERY`.
-- 문서 검색·올린 자료 도구는 아직 없다(#300).
+  `DATA_VERSION_NOT_FOUND`, `TABLE_NOT_FOUND`, `TABLE_GONE`, `INVALID_QUERY`, `DOCUMENTS_UNAVAILABLE`,
+  `DOCUMENT_NOT_ALLOWED`, `UPLOAD_NOT_READY`.
 
 ```python
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -73,6 +82,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 |---|---|---|
 | `INTERNAL_API_KEY` | | 필수 |
 | `S3_BUCKET`, `AWS_REGION` | | 판 파일 저장소 |
+| `CHROMA_URL` | | 문서 검색 Chroma 주소 |
+| `CHROMA_LOCAL_PATH` | | 로컬 개발 전용. Chroma 서버 대신 이 폴더를 연다 |
 | `DUCKDB_S3_PREFIX` | `duckdb/` | 이 접두어 안의 판만 연다 |
 | `DUCKDB_CACHE_DIR`, `DUCKDB_CACHE_MAX_VERSIONS` | `/tmp/retrieval-duckdb`, 3 | |
 | `DUCKDB_LOCAL_ROOT` | | 로컬 개발 전용. S3 대신 이 폴더를 연다 |

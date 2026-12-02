@@ -33,3 +33,37 @@ def api(data_root: Path):
     with TestClient(app) as c:
         c.headers["X-Internal-Api-Key"] = API_KEY
         yield c
+
+
+CHUNKS = [
+    ("41", 20260210, "00159023", 3, "AI 데이터센터 매출이 전년 대비 크게 늘었다"),
+    ("41", 20260210, "00159023", 5, "무선 가입자 수는 정체되었다"),
+    ("42", 20251105, "00190321", 2, "AI 데이터센터 투자를 늘려 설비투자가 증가했다"),
+    ("42", 20251105, "00190321", 4, "배당 정책은 유지한다"),
+    ("43", 20251020, "00231363", 1, "AI 데이터센터 매출 성장"),
+    ("44", 20270115, "00159023", 1, "AI 데이터센터 매출 전망"),
+]
+
+
+@pytest.fixture(scope="session")
+def chroma_path(tmp_path_factory) -> Path:
+    import chromadb
+
+    from stores.chroma.documents import COLLECTION
+
+    path = tmp_path_factory.mktemp("chroma")
+    col = chromadb.PersistentClient(path=str(path)).get_or_create_collection(
+        COLLECTION, embedding_function=None
+    )
+    col.add(
+        ids=[f"c{i}" for i in range(len(CHUNKS))],
+        embeddings=[[0.0, 0.0, 0.0, 1.0] for _ in CHUNKS],
+        documents=[c[4] for c in CHUNKS],
+        metadatas=[
+            {"document_version_id": v, "document_key": f"ir-{v}", "published_date": d,
+             "corp_code": corp, "company": corp, "doc_type": "IR", "period": "2025Q4",
+             "page": page, "section": "", "parse_error": ""}
+            for v, d, corp, page, _ in CHUNKS
+        ],
+    )
+    return path

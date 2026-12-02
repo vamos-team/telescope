@@ -14,8 +14,8 @@ from datetime import date
 from typing import Any
 
 from errors import InvalidQuery
+from stores.companies import COMPANIES, company_name, corp_code_of
 from stores.duckdb import xbrl
-from stores.duckdb.companies import COMPANIES, company_name, corp_code_of
 from stores.duckdb.tables import dataset as filing_dataset
 
 SKT, KT = "00159023", "00190321"

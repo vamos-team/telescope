@@ -12,6 +12,7 @@ from agent_mcp import create_server, mount
 from config import Settings
 from errors import RetrievalError
 from screen import router as screen_router
+from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersionStore
 
 
@@ -21,7 +22,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved = settings or Settings()
         versions = DataVersionStore(resolved)
         async with mcp_lifespan(app):
-            yield {"settings": resolved, "versions": versions}
+            yield {
+                "settings": resolved,
+                "versions": versions,
+                "documents": DocumentStore(resolved),
+            }
         versions.close()
 
     app = FastAPI(lifespan=lifespan)

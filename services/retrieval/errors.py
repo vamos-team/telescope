@@ -50,3 +50,21 @@ class InvalidScope(RetrievalError):
     """X-Scope-* 헤더가 없거나 틀렸다."""
     status_code = 422
     code = "INVALID_SCOPE"
+
+
+class DocumentsUnavailable(RetrievalError):
+    """문서 검색 저장소(Chroma)가 설정되지 않았거나 열리지 않는다."""
+    status_code = 503
+    code = "DOCUMENTS_UNAVAILABLE"
+
+
+class DocumentNotAllowed(RetrievalError):
+    """허용 문서 목록에 없는 문서를 읽으려 했다."""
+    status_code = 403
+    code = "DOCUMENT_NOT_ALLOWED"
+
+
+class UploadNotReady(RetrievalError):
+    """올린 자료의 준비 결과를 읽을 경로가 아직 없다(#134)."""
+    status_code = 503
+    code = "UPLOAD_NOT_READY"

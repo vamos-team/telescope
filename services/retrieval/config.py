@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     aws_region: str | None = None
     # 문서 검색용 Chroma 주소(예: http://chroma:8000)
     chroma_url: str | None = None
+    # 로컬 개발·테스트 전용: 설정하면 Chroma 서버 대신 이 폴더의 Chroma를 연다.
+    chroma_local_path: str | None = None
 
     # DuckDB 판. 어느 판을 열지는 부르는 쪽이 요청마다 dataVersion{id, duckdbPath}로 알려 준다(ai-contract 2.14).
     # duckdbPath는 S3 키이고, 이 접두어 안의 키만 연다(datasync.md: duckdb/finance-<실행번호>.duckdb).

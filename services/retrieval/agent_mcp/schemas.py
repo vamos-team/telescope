@@ -136,3 +136,37 @@ class FinancialGrid(BaseModel):
             data_version_id=data_version_id,
             rows=[row.model_validate(r) for r in g["rows"]],
         )
+
+
+class DocumentHit(BaseModel):
+    document_version_id: str
+    document_key: str | None
+    company: str | None
+    doc_type: str | None
+    period: str | None
+    published_date: str
+    page: int | None
+    section: str | None
+    text: str
+    score: float
+    cite: str
+
+
+class DocumentHits(BaseModel):
+    query: str
+    as_of_date: str
+    hits: list[DocumentHit]
+
+
+class UploadedBlock(BaseModel):
+    kind: str
+    page: int | None
+    text: str
+
+
+class UploadedDocument(BaseModel):
+    document_version_id: str
+    published_date: str
+    source: str
+    summary: str | None
+    blocks: list[UploadedBlock]

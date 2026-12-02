@@ -1,4 +1,6 @@
+from agent_mcp.tools.documents import search_documents
 from agent_mcp.tools.filings import get_filing_table
 from agent_mcp.tools.financials import query_financials
+from agent_mcp.tools.uploads import read_uploaded_document
 
-TOOLS = (get_filing_table, query_financials)
+TOOLS = (get_filing_table, query_financials, search_documents, read_uploaded_document)

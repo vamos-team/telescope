@@ -22,11 +22,12 @@ SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-O
 
 
 @pytest.fixture(scope="module")
-def server(data_root):
+def server(data_root, chroma_path):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    app = create_app(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root), mcp_max_concurrency=2))
+    app = create_app(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                              chroma_local_path=str(chroma_path), mcp_max_concurrency=2))
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
@@ -56,10 +57,11 @@ def test_tools_have_no_scope_arguments(server) -> None:
         async with Client(StreamableHttpTransport(f"{server}/mcp/", headers=SCOPE)) as c:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
-    assert set(tools) == {"get_filing_table", "query_financials"}
+    assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "read_uploaded_document"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
-        assert not props & {"scope", "opened", "as_of_date", "data_version", "duckdb_path", "allowed_document_ids"}
+        assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",
+                            "allowed_document_ids"}
         assert t.description and t.output_schema
         assert t.annotations.read_only_hint and t.annotations.idempotent_hint
 
@@ -132,6 +134,28 @@ def test_two_jobs_at_once_keep_their_own_scope(server) -> None:
     results = _run(go())
     lasts = [r.structured_content["quarters"][-1] for r in results]
     assert lasts == ["2025Q4", "2026Q1"] * 4
+
+
+def test_search_documents_stays_in_scope(server) -> None:
+    hits = _run(_call(server, "search_documents", {"query": "AI 데이터센터 매출"})).structured_content["hits"]
+    assert hits and {h["document_version_id"] for h in hits} <= {"41", "42"}
+    assert hits[0]["cite"] == "[doc:41#p3]"
+    earlier = {**SCOPE, "X-Scope-As-Of-Date": "2026-01-31"}
+    hits = _run(_call(server, "search_documents", {"query": "AI 데이터센터 매출"}, earlier)).structured_content["hits"]
+    assert {h["document_version_id"] for h in hits} == {"42"}
+
+
+def test_search_documents_needs_allowed_list(server) -> None:
+    no_list = {k: v for k, v in SCOPE.items() if k != "X-Scope-Allowed-Document-Ids"}
+    assert _error(_run(_call(server, "search_documents", {"query": "매출"}, no_list)))["code"] == "INVALID_SCOPE"
+    empty = {**SCOPE, "X-Scope-Allowed-Document-Ids": ""}
+    assert _run(_call(server, "search_documents", {"query": "매출"}, empty)).structured_content["hits"] == []
+
+
+@pytest.mark.parametrize("doc,code", [("99", "DOCUMENT_NOT_ALLOWED"), ("41", "UPLOAD_NOT_READY")])
+def test_read_uploaded_document_errors(server, doc, code) -> None:
+    err = _error(_run(_call(server, "read_uploaded_document", {"document_version_id": doc})))
+    assert err["code"] == code
 
 
 def test_compact_keeps_value_and_cite_only(cur) -> None:

@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from starlette.requests import Request
 
 from errors import InvalidScope
+from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersion, OpenVersion
 
 logger = logging.getLogger(__name__)
@@ -91,3 +92,13 @@ def leased_version(
         raise InvalidScope("이 작업에는 데이터 판이 없습니다.")
     with request.state.versions.lease(scope.data_version) as opened:
         yield opened
+
+
+def allowed_documents(scope: Scope = Depends(current_scope)) -> tuple[str, ...]:
+    if scope.allowed_document_ids is None:
+        raise InvalidScope("이 작업에는 허용 문서 목록(X-Scope-Allowed-Document-Ids)이 없습니다.")
+    return scope.allowed_document_ids
+
+
+def document_store(request: Request = CurrentRequest()) -> DocumentStore:
+    return request.state.documents
