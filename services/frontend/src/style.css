@@ -736,7 +736,6 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 
 /* 탭 줄 홈 아이콘, 상단 바 로고(홈) */
 .bar h1 button.home{height:auto;padding:0;background:none}
-.bar .ro-note{font-size:13px;color:var(--t-cap);margin-right:4px}
 
 /* 보기 권한: 카드 안 버튼·입력 막기 (선택·강조는 그대로) */
 .flow-wrap.ro .vue-flow__node button,.flow-wrap.ro .vue-flow__node input,.flow-wrap.ro .vue-flow__node select,.flow-wrap.ro .vue-flow__node textarea,.flow-wrap.ro .vue-flow__node [contenteditable]{pointer-events:none}
@@ -1482,6 +1481,7 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .bar .vsw .sdot{position:absolute;top:4px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--red)}
 .bar .anbtn{height:36px;padding:0 14px 0 12px;gap:6px}
 .bar .anbtn svg{width:16px;height:16px;fill:currentColor;stroke:none}
+.bar .anbtn:disabled,.bar .anbtn:disabled:hover{background:var(--hover);color:var(--t-ph);cursor:not-allowed}
 .linkbar .lhead b{max-width:none;flex:0 1 auto;min-width:0}
 /* 분석 화면 상단(프로세스 바 · 내보내기): 아래 선 대신 v01처럼 그라데이션 블러 */
 .atop{border-bottom:0}
