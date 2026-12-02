@@ -60,7 +60,12 @@ public class PublicDocumentRegistrar {
         Map<String, Document> owners = documentRepository.findByDocumentKeyIn(byVersion.values().stream()
                         .filter(d -> !versions.containsKey(d.docVersion())).map(PublicDocument::documentKey).toList())
                 .stream().collect(Collectors.toMap(Document::getDocumentKey, Function.identity()));
+        // 이미 있는 문서의 마지막 버전 번호를 한 번에 읽는다(문서마다 조회하지 않게). 새로 만드는 문서는 0부터다
         Map<Long, Integer> lastVersionNo = new HashMap<>();
+        if (!owners.isEmpty()) {
+            versionRepository.findLastVersionNos(owners.values().stream().map(Document::getId).toList())
+                    .forEach(row -> lastVersionNo.put((Long) row[0], ((Number) row[1]).intValue()));
+        }
 
         List<RegisteredPublicDocument> registered = new ArrayList<>();
         for (PublicDocument d : byVersion.values()) {
@@ -77,7 +82,7 @@ public class PublicDocumentRegistrar {
         return registered;
     }
 
-    /** 새 내용 버전을 등록한다. 문서가 없으면 먼저 만들고, 버전 번호는 그 문서의 마지막 번호 다음이다. */
+    /** 새 내용 버전을 등록한다. 문서가 없으면 먼저 만들고, 버전 번호는 그 문서의 마지막 번호(미리 읽은 값) 다음이다. */
     private DocumentVersion create(Long jobId, PublicDocument d, Map<String, Document> owners,
                                    Map<Long, Integer> lastVersionNo) {
         String source = SOURCES.get(d.documentType());
@@ -86,8 +91,7 @@ public class PublicDocumentRegistrar {
         }
         Document document = owners.computeIfAbsent(d.documentKey(), key -> documentRepository.save(
                 Document.publicOf(d.company(), d.documentType(), truncate(d.title()), key)));
-        int versionNo = lastVersionNo.computeIfAbsent(document.getId(), id ->
-                versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(id).map(DocumentVersion::getVersionNo).orElse(0)) + 1;
+        int versionNo = lastVersionNo.getOrDefault(document.getId(), 0) + 1;
         lastVersionNo.put(document.getId(), versionNo);
         return versionRepository.save(DocumentVersion.publicOf(document, jobId, versionNo, d.publishedDate(), source,
                 d.docVersion(), d.sha256()));

@@ -57,6 +57,10 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
     List<DocumentVersion> findPublicForAnalysis(@Param("dataVersionId") Long dataVersionId,
                                                 @Param("asOfDate") LocalDate asOfDate);
 
+    /** 문서들의 마지막 버전 번호를 한 번에 읽는다. 행은 {@code [문서 번호, 마지막 버전 번호]}다. */
+    @Query("select v.document.id, max(v.versionNo) from DocumentVersion v where v.document.id in :documentIds group by v.document.id")
+    List<Object[]> findLastVersionNos(@Param("documentIds") Collection<Long> documentIds);
+
     /** 내용 버전으로 이미 등록된 공용 문서 버전을 문서와 함께 읽는다. */
     @Query("select v from DocumentVersion v join fetch v.document where v.docVersion in :docVersions")
     List<DocumentVersion> findWithDocumentByDocVersionIn(@Param("docVersions") Collection<String> docVersions);
