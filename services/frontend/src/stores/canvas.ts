@@ -1023,22 +1023,25 @@ export const useCanvas = defineStore("canvas", {
       this.emit({ type: "confirm_mapping", concept_id: conceptId, company, cells, accepted });
     },
     /** 대시보드 카드의 값 출처(tableId·conceptId·period·derived.inputs)로 원본 공시 표 카드를 만들고 연결한다(D31). */
-    async expandDashEvidence(dashCardId: string): Promise<{ created: number; linked: number; failed: number }> {
-      if (this.blocked()) return { created: 0, linked: 0, failed: 0 };
+    async expandDashEvidence(dashCardId: string): Promise<{ created: number; linked: number; failed: number; cardIds: string[] }> {
+      if (this.blocked()) return { created: 0, linked: 0, failed: 0, cardIds: [] };
       const dash = this.cards.find((c): c is DashCard => c.id === dashCardId && c.kind === "dash");
-      if (!dash) return { created: 0, linked: 0, failed: 0 };
+      if (!dash) return { created: 0, linked: 0, failed: 0, cardIds: [] };
       const sid = this.sessionId;
       const { tables } = panelEvidenceSources(dash.panel);
       let created = 0, linked = 0, failed = 0;
+      const cardIds: string[] = [];
       const hasLink = (a: string, b: string) => this.links.some((l) => (l.source === a && l.target === b) || (l.source === b && l.target === a));
       for (const src of tables) {
         if (this.sessionId !== sid) break;
         const existing = this.cards.find((c): c is TableCard => c.kind === "table" && c.tableId === src.tableId);
         if (existing) {
+          cardIds.push(existing.id);
           if (!hasLink(existing.id, dash.id)) { this.addLink(existing.id, dash.id); linked++; }
           continue;
         }
-        const pos = { x: dash.x + 620 + Math.floor((created + failed) / 3) * 560, y: dash.y + ((created + failed) % 3) * 340 };
+        const idx = created + failed;
+        const pos = { x: dash.x + (idx % 2) * 440, y: dash.y + 420 + Math.floor(idx / 2) * 240 };
         try {
           const tbl = await api.table(src.tableId);
           if (this.sessionId !== sid) break;
@@ -1056,6 +1059,7 @@ export const useCanvas = defineStore("canvas", {
           const vcol = vcolIdx >= 0 ? vcolIdx : (cols[0] ?? 0);
           const newId = this.addTableCard(src.tableId, rows, cols, vcol, pos);
           if (newId) {
+            cardIds.push(newId);
             this.addLink(newId, dash.id);
             created++;
           }
@@ -1063,14 +1067,17 @@ export const useCanvas = defineStore("canvas", {
           if (this.sessionId !== sid) break;
           // 원본 표를 불러오지 못해도 빈 표 카드를 만들어 연결한다(TableNode가 "원본을 찾을 수 없습니다" 안내 표시).
           const newId = this.addTableCard(src.tableId, [], [], 0, pos);
-          if (newId) this.addLink(newId, dash.id);
+          if (newId) {
+            cardIds.push(newId);
+            this.addLink(newId, dash.id);
+          }
           failed++;
         }
       }
       if (failed > 0 && this.sessionId === sid) {
         this.error = `원본 공시 표 ${failed}건을 불러오지 못해 빈 카드로 표시했습니다.`;
       }
-      return { created, linked, failed };
+      return { created, linked, failed, cardIds };
     },
     // ---------- 분석 세션 (본인만) ----------
     akey() { return `${this.canvasId}|${this.user?.employeeNo ?? ""}`; },  // 예전 저장분과 같은 키(사번)를 쓴다

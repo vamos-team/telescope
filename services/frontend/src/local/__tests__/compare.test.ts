@@ -215,7 +215,8 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
       await cv.newCanvas({ name: "테스트" });
       const dashId = cv.addDash("plq_rev", { x: 0, y: 0 });
       const first = await cv.expandDashEvidence(dashId);
-      expect(first).toEqual({ created: 2, linked: 0, failed: 0 });
+      expect(first).toMatchObject({ created: 2, linked: 0, failed: 0 });
+      expect(first.cardIds).toHaveLength(2);
       const tableCards = cv.cards.filter((c) => c.kind === "table");
       expect(tableCards).toHaveLength(2);
       expect(tableCards[0].kind === "table" && tableCards[0].rows).toEqual([0]);
@@ -223,7 +224,8 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
 
       // 다시 눌러도 중복 표 카드를 만들지 않는다
       const second = await cv.expandDashEvidence(dashId);
-      expect(second).toEqual({ created: 0, linked: 0, failed: 0 });
+      expect(second).toMatchObject({ created: 0, linked: 0, failed: 0 });
+      expect(second.cardIds).toHaveLength(2);
       expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(2);
     } finally {
       vi.unstubAllGlobals();
@@ -252,7 +254,8 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
       await cv.newCanvas({ name: "테스트" });
       const dashId = cv.addDash("pl_rev", { x: 0, y: 0 });
       const res = await cv.expandDashEvidence(dashId);
-      expect(res).toEqual({ created: 0, linked: 0, failed: 1 });
+      expect(res).toMatchObject({ created: 0, linked: 0, failed: 1 });
+      expect(res.cardIds).toHaveLength(1);
       const tableCards = cv.cards.filter((c) => c.kind === "table");
       expect(tableCards).toHaveLength(1);
       expect(tableCards[0].kind === "table" && tableCards[0].tableId).toBe("MISSING_TABLE:D320000");
