@@ -14,9 +14,9 @@ from datetime import date
 from typing import Any
 
 from errors import InvalidQuery
-from finance import xbrl
-from finance.companies import COMPANIES, company_name, corp_code_of
-from finance.tables import dataset as filing_dataset
+from stores.companies import COMPANIES, company_name, corp_code_of
+from stores.duckdb import xbrl
+from stores.duckdb.tables import dataset as filing_dataset
 
 SKT, KT = "00159023", "00190321"
 _PPE, _INTG = "ifrs-full_PropertyPlantAndEquipment", "ifrs-full_IntangibleAssetsOtherThanGoodwill"
@@ -302,6 +302,17 @@ def _pick(found: list[tuple[_Fact, str]], concepts: tuple[str, ...]) -> tuple[_F
     return min(found, key=lambda t: (t[1] != "own", rank.get(t[0].concept, 99), -int(t[0].rcept_no)))
 
 
+def pick_q4_pair(annual_found: list[tuple[_Fact, str]], ytd_found: list[tuple[_Fact, str]],
+                 concepts: tuple[str, ...]) -> tuple[_Fact, _Fact] | None:
+    """4분기 = 연간 − 3분기 누적은 같은 개념끼리만 뺀다. 개념 순서대로 둘 다 있는 첫 개념을 쓰고, 없으면 None."""
+    for c in concepts:
+        annual = _pick([t for t in annual_found if t[0].concept == c], concepts)
+        ytd = _pick([t for t in ytd_found if t[0].concept == c], concepts)
+        if annual is not None and ytd is not None:
+            return annual[0], ytd[0]
+    return None
+
+
 def _values(m, corp, basis, concepts, facts, members, roles) -> list[dict[str, Any]]:
     scope = xbrl.SCOPE_MEMBER[basis]
     name = company_name(corp)
@@ -347,12 +358,11 @@ def _values(m, corp, basis, concepts, facts, members, roles) -> list[dict[str, A
 
 
 def _q4(p, by, concepts, basis, roles) -> dict[str, Any] | None:
-    """4분기 손익 = 연간(사업보고서) − 3분기 누적(3분기보고서). 원본 둘을 derived.inputs로."""
-    annual = _pick(by.get((p, "annual"), []), concepts)
-    ytd = _pick(by.get((f"{p[:4]}Q3", "ytd_q3"), []), concepts)
-    if annual is None or ytd is None:
+    """4분기 손익 = 연간(사업보고서) − 3분기 누적(3분기보고서), 같은 개념끼리. 원본 둘을 derived.inputs로."""
+    pair = pick_q4_pair(by.get((p, "annual"), []), by.get((f"{p[:4]}Q3", "ytd_q3"), []), concepts)
+    if pair is None:
         return None
-    a, y = annual[0], ytd[0]
+    a, y = pair
     inputs = [
         {"role": "annual", "tableId": roles.get((a.rcept_no, a.concept, basis)), "conceptId": a.concept,
          "period": p[:4], "value": a.value},

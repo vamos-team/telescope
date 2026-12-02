@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from finance.metrics import METRICS, Metric
-from finance.tables import build_tables, filings
+from stores.duckdb.metrics import METRICS, Metric
+from stores.duckdb.tables import build_tables, filings
 
 _COMPANIES = ((re.compile(r"^(sk브로드밴드|skb(?![a-z]))", re.I), "SK브로드밴드"),
               (re.compile(r"^(skt|sk텔레콤)", re.I), "SKT"), (re.compile(r"^(kt(?![a-z])|케이티)", re.I), "KT"),
@@ -29,6 +29,27 @@ def _norm(s: str) -> str:
 def _bigrams(s: str) -> list[str]:
     s = _norm(s)
     return [s] if len(s) < 2 else [s[i:i + 2] for i in range(len(s) - 1)]
+
+
+class _BM25:
+    def __init__(self, docs: list[list[str]], k1: float = 1.2, b: float = 0.75) -> None:
+        self.docs, self.k1, self.b = docs, k1, b
+        n = len(docs) or 1
+        self.avg = sum(len(d) for d in docs) / n or 1
+        df = Counter(g for d in docs for g in set(d))
+        self.idf = {g: math.log(1 + (n - f + 0.5) / (f + 0.5)) for g, f in df.items()}
+
+    def scores(self, query: list[str]) -> list[float]:
+        out = []
+        for d in self.docs:
+            tf = Counter(d)
+            s = 0.0
+            for g in query:
+                f = tf.get(g, 0)
+                if f:
+                    s += self.idf[g] * f * (self.k1 + 1) / (f + self.k1 * (1 - self.b + self.b * len(d) / self.avg))
+            out.append(s)
+        return out
 
 
 def parse_question(q: str) -> tuple[list[str], list[str]]:
@@ -69,28 +90,14 @@ class TableIndex:
                 for row in t["rows"]:
                     self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],
                                           _bigrams(row["label"])))
-        n = len(self.rows) or 1
-        self.avg = sum(len(x.grams) for x in self.rows) / n
-        df = Counter(g for x in self.rows for g in set(x.grams))
-        self.idf = {g: math.log(1 + (n - f + 0.5) / (f + 0.5)) for g, f in df.items()}
-
-    def _bm25(self, q: list[str], k1: float = 1.2, b: float = 0.75) -> list[float]:
-        out = []
-        for x in self.rows:
-            s = 0.0
-            for g in q:
-                f = x.grams.count(g)
-                if f:
-                    s += self.idf[g] * f * (k1 + 1) / (f + k1 * (1 - b + b * len(x.grams) / self.avg))
-            out.append(s)
-        return out
+        self.bm25 = _BM25([x.grams for x in self.rows])
 
     def search_word(self, word: str, k: int = 20, allowed: set[int] | None = None) -> dict[str, dict[str, Any]]:
         """낱말 하나로 찾은 행을 표별로 묶는다. allowed(행 번호)가 있으면 그 행만 순위를 매긴다.
         회사·기준 시점 거르기를 상위 k*3개를 자르기 전에 해야, 다른 회사 행에 밀려 결과가 비지 않는다."""
         ok = (lambda i: True) if allowed is None else allowed.__contains__
         qg = _bigrams(word)
-        scores = self._bm25(qg)
+        scores = self.bm25.scores(qg)
         direct = sorted(((i, s) for i, s in enumerate(scores)
                          if s > 0 and ok(i) and all(g in self.rows[i].grams for g in qg)), key=lambda t: -t[1])[:200]
         rankings = [[(i, "직접 일치") for i, _ in direct]]

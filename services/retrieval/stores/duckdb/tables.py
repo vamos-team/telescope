@@ -10,8 +10,8 @@ from datetime import date, timedelta
 from typing import Any
 
 from errors import TableGone, TableNotFound
-from finance import xbrl
-from finance.companies import company_name
+from stores.companies import company_name
+from stores.duckdb import xbrl
 
 _DURATION_NAMES = ("당기", "전기", "전전기")
 _QUARTERLY = {"11012", "11014"}          # 반기·3분기: 3개월 값과 누적 값이 함께 있다

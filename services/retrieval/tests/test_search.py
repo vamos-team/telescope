@@ -1,8 +1,8 @@
 """공시 표 검색(api-spec 4.1)."""
 from datetime import date
 
-from finance import xbrl
-from finance.search import TableIndex, parse_question, search_tables
+from stores.duckdb import xbrl
+from stores.duckdb.search import TableIndex, parse_question, search_tables
 from tests.conftest import VERSION
 
 
@@ -46,7 +46,7 @@ def test_http_search_endpoint(api) -> None:
 
 
 def test_alias_match_is_not_too_wide() -> None:
-    from finance.search import _matching_metrics
+    from stores.duckdb.search import _matching_metrics
     ids = lambda w: sorted(m.id for m in _matching_metrics(w))  # noqa: E731
     assert ids("유형자산감가상각비") == ["ppeDep"]          # '자산'·'감가상각비'·'유형자산'에 걸리지 않는다
     assert ids("유동자산") == ["curA"]
