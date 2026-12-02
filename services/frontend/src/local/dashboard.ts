@@ -1,7 +1,7 @@
 // 자료 검색 대시보드 · 회사 재무 · 인사이트 패널 레지스트리 (v01-stella DART 대시보드를 패널 단위로 옮김). 값은 dart.ts (DART 공시, 억원)
 // 패널 하나 = 자료 검색 화면의 카드 하나 = 캔버스 대시보드 카드 하나. 비율·합계·증감은 모두 여기서 코드로 계산한다 (LLM에 맡기지 않음)
 // 실제 서비스: GET /api/v1/dashboard 가 같은 모양(패널 id · 제목 · 기준 · 차트 데이터)을 돌려준다
-import { YEARS as YR, PEERS, CONS, SEP, CAPEX, PEER, PEER_DEP, QTR, OPEX_2025, OP_BRIDGE, CASH_BRIDGE, ANNUAL_INSIGHTS, type Peer } from "./dart";
+import { YEARS as YR, QP, PEERS, CONS, SEP, CAPEX, PEER, PEER_DEP, QTR, OPEX_2025, OP_BRIDGE, CASH_BRIDGE, ANNUAL_INSIGHTS, findMetricValues, type Peer } from "./dart";
 import { quarterIndex, withinQuarter } from "./period";
 
 export type Fmt = (v: number) => string;
@@ -185,6 +185,102 @@ export function tableOf(p: Panel): PanelTable {
 }
 /** 패널에서 값이 없는 칸 수 (카드 바닥 "값 {n}개 없음") */
 export const missingOf = (p: Panel) => tableOf(p).rows.reduce((n, r) => n + r.v.filter((x) => x === null).length, 0);
+
+// ---------- 대시보드 패널별 원본 공시 표 출처 (D31 · D32) ----------
+interface MetricQuery { metrics: readonly string[]; companies: readonly string[]; periods: readonly string[]; basis?: "consolidated" | "separate" }
+export interface PanelTableSource { tableId: string; conceptIds: string[]; periods: string[]; exprs: string[] }
+export interface PanelEvidenceSources { tables: PanelTableSource[]; noTableCount: number }
+
+const SKT = ["SKT"] as const;
+const Y25 = ["2025"] as const;
+const Y24_25 = ["2024", "2025"] as const;
+const Y23_25 = ["2023", "2025"] as const;
+const q = (metrics: readonly string[], companies: readonly string[] = SKT, periods: readonly string[] = YR, basis: "consolidated" | "separate" = "consolidated"): MetricQuery =>
+  ({ metrics, companies, periods, basis });
+
+const PANEL_QUERIES: Record<string, MetricQuery[]> = {
+  kpis: [q(["rev", "op", "ni", "L", "E", "capex"])],
+  op_bridge: [q(["rev", "op", "fee", "dep", "pay"], SKT, Y24_25)],
+  peer_scatter: [q(["rev", "op", "L", "E"], PEERS, Y25)],
+  cash_bridge: [q(["cash"], SKT, Y24_25), q(["cfo", "cfi", "cff"], SKT, Y25)],
+  capex_ratio: [q(["capex", "ppeDep"])],
+  yoy_heat: [q(["rev", "op", "ni", "cfo", "L", "E", "A", "cash"])],
+  pl_rev: [q(["rev"])],
+  pl_op: [q(["op"])],
+  pl_opm: [q(["rev", "op"])],
+  plq_rev: [q(["rev"], SKT, QP)],
+  plq_op: [q(["op"], SKT, QP)],
+  plq_opm: [q(["rev", "op"], SKT, QP)],
+  plq_sep: [q(["rev", "op"], SKT, QP, "separate")],
+  pl_opex_mix: [q(["rev", "op", "fee", "dep", "pay"])],
+  pl_opex_tree: [q(["rev", "op", "fee", "dep", "pay"], SKT, Y25)],
+  pl_table: [q(["rev", "op", "dep", "pay", "fee", "finI", "finC", "tax", "ni"])],
+  bs_le: [q(["L", "E"])],
+  bs_dr: [q(["L", "E"])],
+  bs_sep_dr: [q(["L", "E"], SKT, YR, "separate")],
+  bs_cur: [q(["curA", "curL"])],
+  bs_assets: [q(["ppe", "intg", "cash"])],
+  bs_table: [q(["A", "curA", "cash", "ppe", "intg", "L", "curL", "E"])],
+  cf_act: [q(["cfo", "cfi", "cff"])],
+  cf_fcf: [q(["cfo", "cfi"])],
+  cf_cash: [q(["cash"])],
+  cf_table: [q(["cfo", "cfi", "cff", "cash"])],
+  cx_stack: [q(["capex"]), q(["capex"], SKT, YR, "separate")],
+  capex: [q(["capex", "ppeDep"])],
+  cx_cum: [q(["capex"], PEERS)],
+  cx_dep3: [q(["ppeDep"], PEERS)],
+  cx_table: [q(["capex", "ppeDep"]), q(["capex"], SKT, YR, "separate"), q(["capex"], ["KT", "LGU+"])],
+  opi: [q(["op"], PEERS)],
+  peer_rev_idx: [q(["rev"], PEERS)],
+  peer_opm: [q(["rev", "op"], PEERS, Y25)],
+  peer_dr: [q(["L", "E"], PEERS)],
+  peer_capex: [q(["capex"], PEERS)],
+  peer: [q(["rev", "op", "L", "E", "capex"], PEERS, Y25)],
+  ins_op: [q(["op"], PEERS, Y24_25)],
+  ins_capex: [q(["capex"], PEERS, Y23_25)],
+};
+
+/** 패널이 쓰는 지표 값에서 원본 공시 표 목록(tableId 기준 묶음)과 근거 표가 없는 값 수를 계산한다(D31·D32). */
+export function panelEvidenceSources(id: string): PanelEvidenceSources {
+  const queries = PANEL_QUERIES[id];
+  if (!queries) return { tables: [], noTableCount: 0 };
+  const byTable = new Map<string, { conceptIds: Set<string>; periods: Set<string>; exprs: Set<string> }>();
+  const addTable = (tableId: string, conceptId: string, period: string, expr?: string) => {
+    let e = byTable.get(tableId);
+    if (!e) byTable.set(tableId, e = { conceptIds: new Set(), periods: new Set(), exprs: new Set() });
+    if (conceptId) e.conceptIds.add(conceptId);
+    if (period) e.periods.add(period);
+    if (expr) e.exprs.add(expr);
+  };
+  let noTableCount = 0;
+  const seen = new Set<string>();
+  for (const mq of queries) {
+    for (const v of findMetricValues(mq.metrics, mq.companies, mq.periods, mq.basis)) {
+      const k = `${v.metric}|${v.company}|${v.basis}|${v.period}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (v.tableId) {
+        addTable(v.tableId, v.conceptId, v.period);
+      } else if (v.derived?.inputs?.length) {
+        let linked = false;
+        for (const inp of v.derived.inputs) {
+          if (inp.tableId) { addTable(inp.tableId, inp.conceptId, inp.period, v.derived.expr); linked = true; }
+        }
+        if (!linked) noTableCount++;
+      } else {
+        noTableCount++;
+      }
+    }
+  }
+  return {
+    tables: [...byTable.entries()].map(([tableId, x]) => ({
+      tableId, conceptIds: [...x.conceptIds], periods: [...x.periods], exprs: [...x.exprs],
+    })),
+    noTableCount,
+  };
+}
+/** 패널에서 값은 있지만 근거 표가 없는 칸 수 (D32, 카드 바닥 "근거 표 없는 값 {n}개") */
+export const noTableCountOf = (id: string) => panelEvidenceSources(id).noTableCount;
 // 인용 ID = 패널#행@열. 카드 이동은 패널만 봄, 같은 행의 다른 열(값 · 증감)을 구분
 export const dashCite = (id: string, row: string, col: number) => `dash:${id}#${encodeURIComponent(row)}@${col}`;
 export function dashPeriod(t: PanelTable, i: number): string {

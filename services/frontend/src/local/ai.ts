@@ -191,14 +191,9 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
     if (!linked(c.id).size && !inCmp) findings.push({ cardId: c.id, level: "warn", text: "다른 카드와 연결 없음", ref: "check" });
   }
 
-  // 4. AI 인사이트: 캔버스 개념과 맞는 3사 비교 · 연간 인사이트 + 카드 값 변화(코드 계산)
+  // 4. AI 인사이트: 연간 인사이트 + 카드 값 변화(코드 계산)
   const tags = new Set(Object.values(x.tags).flat());
   const insights: InsightItem[] = [];
-  for (const i of a.insights.filter((i) => withinQuarter("1Q26", cutoff) && i.concepts.some((c) => tags.has(c)))) {
-    const f = api.peerFacts(i.concepts.slice(0, 2), cutoff).facts;
-    const facts = f.flatMap((r) => r.rows.filter((y) => y.cur != null).map((y) => ({ text: `${y.company} ${r.name} ${num(y.cur!)}십억원${y.prv ? ` (전년 동기 대비 ${pctTxt(y.prv, y.cur!)})` : ""}` }))).slice(0, 6);
-    if (facts.length) insights.push({ id: i.id, title: i.title, ai: i.ai, news: i.news, facts });
-  }
   const ANN: Record<string, string> = { ins_op: "opi", ins_capex: "capex" };
   const hasDash = x.cards.some((c) => c.kind === "dash");
   for (const i of ANNUAL_INSIGHTS) if (withinQuarter("2025", cutoff) && (hasDash || tags.has(ANN[i.id]))) insights.push({ id: i.id, title: i.t, ai: "", news: [], facts: [{ text: i.ft }] });

@@ -512,7 +512,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `asOfDate` | 기준 시점. 이 시점 이전 공시·뉴스만                                                 | string  |
 
 
-화면 구현 상태: 자료 검색 인사이트 탭은 지금 기준 시점을 보내지 않고 1Q26 · 1Q25 값을 그대로 보여 준다(`api.peerFacts(conceptIds)`). 기준 시점 필터는 분석(7.2 AI 인사이트)에서만 건다(`peerFacts(conceptIds, cutoff)`). 사실 표는 `표 보기` 팝업에서 열고, 카드를 끌면 `tables[]`의 3사 공시 표 카드와 비교 카드가 함께 올라간다.
+화면 구현 상태: 목업 3사 비교 인사이트(`peerFacts`, 1Q26)는 화면에서 제거했다(#324). 인사이트 탭은 연간 인사이트(4.4)와 관련 뉴스만 표시하며, 연간 인사이트의 `ai` · `news[]` 칸에는 아직 가져오지 못했다는 안내 문구를 띄운다.
 
 
 | 응답 `data[]`   | 설명                                                                   | 타입         |
@@ -571,7 +571,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 재무상태표 지표(`A` · `L` · `E` · `cash` · `ppe` · `asset` 등)의 4분기 값은 그 시점 잔액이라 계산하지 않고 공시 행을 그대로 읽으므로 `derived`가 없고 `tableId`가 있다.
 
-화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 숫자에서 원본 표로 가는 길은 아직 화면에 없고, 들어올 때 이 필드를 쓴다. MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
+화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 카드의 `근거 펼치기` 버튼으로 `tableId`·`conceptId`·`period`·`derived.inputs`를 읽어 원본 표 카드를 생성·연결하고, 근거 표가 없는 값은 카드 바닥에 `"근거 표 없는 값 n개"`로 안내한다(D31·D32, #324). MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
 
 
 | 지표 ID                    | 이름                     | XBRL 개념 (앞에서부터 있는 것)                                                                                                                                                                                                                      | 기준                    |

@@ -95,7 +95,6 @@ export const api = {
   recommend: local.recommend,
   tagName: local.tagName,
   conceptsFor: local.conceptsFor,
-  peerFacts: local.peerFacts,
   context: (sid: string, task: string, cutoff?: number) => p(() => local.context(sid, task, cutoff)),
   evidence: (sid: string, cutoff?: number) => p(() => local.evidence(sid, cutoff)),
   cardTags: (sid: string) => p(() => local.cardTags(sid)),

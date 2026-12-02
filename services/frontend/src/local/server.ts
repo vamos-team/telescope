@@ -489,29 +489,3 @@ export function recommend(companies: string[], tags: string[], kinds: Doc["kind"
     return { doc, why, s: co + hit.length };
   }).sort((a, b) => b.s - a.s || b.doc.date.localeCompare(a.doc.date)).map(({ doc, why, s }) => ({ doc, why, s }));
 }
-// 3사 비교 사실 표: 개념마다 회사별 1Q26·1Q25 값(십억원). 열 이름으로 기간을 맞춘다 (CSV 1Q26, KT XML 당분기·제 10 기 1분기)
-const CUR = /1Q26|당분기|제 10 기 1분기/, PRV = /1Q25|전분기|제 9 기 1분기/;
-export const PEERS = ["SKT", "KT", "LGU+"];
-export function peerFacts(conceptIds: string[], cutoff?: number) {
-  const tables = new Set<string>();
-  // 공시 표에 없는 개념(설비투자 등 문서 태그)은 건너뜀
-  const facts = conceptIds.flatMap((id) => CONCEPTS.filter((x) => x.id === id)).map((c) => {
-    const id = c.id;
-    return { concept: id, name: c.name, rows: PEERS.map((co) => {
-      const sum = (re: RegExp) => {
-        let tot: number | null = null;
-        for (const m of c.members[co] ?? []) for (const t of TABLES.values()) {
-          if (t.company !== co) continue;
-          const col = t.cols.findIndex((x, i) => re.test(x) && tableColumnWithinQuarter(t, i, cutoff));
-          if (col < 0) continue;
-          const r = t.rows.findIndex((_, i) => alts(m).some((a) => memberMatches(a, t, i))); if (r < 0) continue;
-          const v = t.rows[r].values[col]; if (v == null) continue;
-          tot = (tot ?? 0) + v * UNIT_TO_BIL[t.unit]; if (re === CUR) tables.add(t.table_id); break;
-        }
-        return tot == null ? null : +tot.toFixed(1);
-      };
-      return { company: co, cur: sum(CUR), prv: sum(PRV) };
-    }) };
-  });
-  return { facts, tables: [...tables] };
-}

@@ -20,7 +20,7 @@ export interface DashboardData {
 export const YEARS = ["2021", "2022", "2023", "2024", "2025"];
 export const PEERS = ["SKT", "KT", "LGU+"] as const;
 export type Peer = typeof PEERS[number];
-const QP = ["2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4", "2026Q1", "2026Q2", "2026Q3"];
+export const QP = ["2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4", "2026Q1", "2026Q2", "2026Q3"];
 const sub = (a: number[], b: number[]) => a.map((x, i) => x - b[i]);
 
 let VALUES: MetricValue[] = [];
@@ -30,6 +30,12 @@ export const series = (metric: string, company: string, periods: readonly string
     const found = VALUES.find((x) => x.metric === metric && x.company === company && x.basis === basis && x.period === p && (x.member ?? undefined) === member);
     return found ? Number(found.value) : NaN;
   }).map((v) => Math.round(v / 1e8));
+
+/** 지표·회사·기간·기준에 해당하는 원본 MetricValue 목록을 돌려준다(D31·D32 출처 추적용). */
+export function findMetricValues(metrics: readonly string[], companies: readonly string[], periods: readonly string[], basis = "consolidated"): MetricValue[] {
+  const ms = new Set(metrics), cs = new Set(companies), ps = new Set(periods);
+  return VALUES.filter((x) => ms.has(x.metric) && cs.has(x.company) && x.basis === basis && ps.has(x.period) && !x.member);
+}
 
 const of = (co: string, keys: readonly string[], basis = "consolidated") => Object.fromEntries(keys.map((k) => [k, series(k, co, YEARS, basis)]));
 

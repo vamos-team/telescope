@@ -160,23 +160,7 @@ async function addFound(tableId: string, rows: number[], pos = nextPos(), cols?:
   cols = cols?.length ? cols : all;
   cv.addTableCard(tableId, rows.length ? rows : t.rows.map((r) => r.r), cols, cols[0], pos);
 }
-// 인사이트의 3사 비교: 3사 표를 올려 비교 카드로 묶는다. 값 열은 1Q26(당분기)
-const CUR = /1Q26|당분기|제 10 기 1분기/;
 const sameCanvas = (sid: string) => () => cv.sessionId === sid;
-async function addCompare(tableIds: string[], at?: { x: number; y: number }) {
-  if (!cv.canEdit) return;
-  const same = sameCanvas(cv.sessionId);
-  for (const c of cv.cards) if (c.kind === "table") c.checked = false;
-  for (const [k, id] of tableIds.entries()) {
-    const t = await api.table(id), cols = t.cols.map((_, i) => i);
-    if (!same()) return;
-    const cid = cv.addTableCard(id, t.rows.map((r) => r.r), cols, Math.max(0, t.cols.findIndex((x) => CUR.test(x))),
-      at ? { x: at.x, y: at.y + k * 420 } : nextPos());
-    (cv.cards.find((c) => c.id === cid) as TableCard).checked = true;
-  }
-  cv.createCompare();
-  if (!at) setTimeout(() => same() && arrange(), 500); // ponytail: loadExample과 같은 고정 지연
-}
 function onAdd(tableId: string, rows: number[], cols: number[]) {
   const cardId = cv.overlay.cardId;
   cv.openSource(null);
@@ -193,7 +177,6 @@ async function place(items: Pick[], at: { x: number; y: number }) {
     const pos = { x, y: at.y };
     if (p.kind === "doc") { cv.addDocCard(p.id!, pos); x += 400; }
     else if (p.kind === "table") { await addFound(p.tableId!, p.rows ?? [], pos, p.cols); x += 640; }
-    else if (p.kind === "compare") { await addCompare(p.tables!, pos); x += 1300; }
     else if (p.kind === "dash") { cv.addDash(p.panel!, pos); x += 600; }
   }
 }

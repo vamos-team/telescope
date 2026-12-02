@@ -2,13 +2,14 @@
 // 대시보드 패널 본문 하나 (자료 검색 화면과 캔버스 대시보드 카드가 함께 씀). 패널 정의는 local/dashboard.ts
 import { computed } from "vue";
 import { finVersion } from "../local/dart";
-import { panelOf, com, missingOf, type Series } from "../local/dashboard";
+import { panelOf, com, missingOf, noTableCountOf, type Series } from "../local/dashboard";
 import SvgChart from "./dash/SvgChart.vue";
 
 const props = defineProps<{ panel: string; compact?: boolean }>();
 const p = computed(() => { void finVersion.value; return panelOf(props.panel); });
 const c = computed(() => { void finVersion.value; return p.value?.chart(); });
 const miss = computed(() => { void finVersion.value; return p.value ? missingOf(p.value) : 0; });
+const noTable = computed(() => { void finVersion.value; return p.value ? noTableCountOf(p.value.id) : 0; });
 const legend = computed(() => { const x = c.value; if (!x) return [];
   if (x.type === "bars" || x.type === "lines" || x.type === "stack") return x.series.length > 1 ? x.series.map((s: Series) => [s.name, s.c]) : [];
   if (x.type === "waterfall") return p.value!.id === "cash_bridge" ? [["기초·기말 현금", "--s1"], ["유출", "--s2"], ["유입", "--s3"]] : [["영업이익", "--s1"], ["감소 요인", "--s2"], ["증가 요인", "--s3"]];
@@ -53,6 +54,7 @@ const fmt = (x: number | string) => typeof x === "number" ? com(x) : x;
 
     <div v-if="p.cap" class="cap">{{ p.cap() }}</div>
     <div v-if="miss" class="cap miss">값 {{ miss }}개 없음 · 적재 자료에 없거나 계정 대응이 없는 칸은 비워 둠</div>
+    <div v-if="noTable" class="cap miss">근거 표 없는 값 {{ noTable }}개 · 2021~2022년 등 표 묶음이 없는 공시는 표로 올릴 수 없음</div>
     <div v-if="p.insight" class="aip"><div class="ai-lab">AI 해석 · 근거 뉴스</div><p>AI 해석과 근거 뉴스는 아직 가져오지 못했습니다.</p></div>
   </div>
 </template>

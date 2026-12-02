@@ -75,7 +75,7 @@ function edit(r: number, c: number, e: Event) {
     </header>
     <p v-if="lost" class="empty" role="alert">원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
     <p v-else-if="!t" class="empty" role="status">표를 불러오는 중…</p>
-    <p v-else-if="!t.rows.length" class="empty">표에 값이 없습니다.</p>
+    <p v-else-if="!t.rows.length || !rows.length" class="empty">표에 값이 없습니다.</p>
     <template v-else>
     <div class="tw nodrag nowheel">
       <table class="g"><thead><tr>

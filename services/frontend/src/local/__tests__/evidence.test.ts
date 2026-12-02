@@ -128,8 +128,6 @@ it("과거 실적 열도 해당 공시가 공개된 분기부터 근거에 포�
   const before = quarterIndex("2026년 1분기"), after = quarterIndex("2026년 2분기");
   expect(await api.evidence(sid, before)).toEqual([]);
   expect(await api.evidence(sid, after)).toContainEqual(expect.objectContaining({ period: "1Q25", source: "공시" }));
-  expect(api.peerFacts(["da"], before).tables).toEqual([]);
-  expect(api.peerFacts(["da"], after).tables).toContain(tableId);
   expect((await api.context(sid, "", before)).messages.every(({ content }) => !content.includes(tableId))).toBe(true);
   const note = await contextNote({ canvas: "예산", quarter: "2026년 1분기", sessionId: sid, cards,
     links: [], memos: [], notes: [], title: (id) => id });

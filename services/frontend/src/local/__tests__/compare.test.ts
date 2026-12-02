@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
 import { api, toSourceTable, type SourceTable } from "../../api";
 import { cacheTable, clearTableCache } from "../server";
 import { CONS, finVersion, load as loadDart, type DashboardData } from "../dart";
-import { panelOf } from "../dashboard";
+import { noTableCountOf, panelEvidenceSources, panelOf } from "../dashboard";
+import { useCanvas } from "../../stores/canvas";
 import FIN from "../financials.json";
 
 afterEach(() => {
@@ -145,6 +147,120 @@ describe("서버 응답 변환 및 대시보드 주입 (D36)", () => {
       const revChart = panelOf("pl_rev")!.chart();
       expect(revChart.type === "bars" && revChart.series[0].v[4]).toBe(123450);
     } finally {
+      loadDart(FIN as unknown as DashboardData);
+    }
+  });
+});
+
+describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)", () => {
+  it("capex 패널은 2023~2025 원본 표 6장과 2021~2022 근거 표 없는 값 2개를 계산한다", () => {
+    const src = panelEvidenceSources("capex");
+    expect(src.tables).toHaveLength(6);
+    expect(src.noTableCount).toBe(2);
+    expect(noTableCountOf("capex")).toBe(2);
+  });
+
+  it("4분기 계산값(derived)의 두 원본 표를 펼치고 기존 표 카드는 재사용한다", async () => {
+    setActivePinia(createPinia());
+    const tAnnual: SourceTable = {
+      table_id: "20250317000684:D320000", rcept_no: "20250317000684", company: "SKT", title: "손익계산서(연간)", note_no: null,
+      rcept_date: "2025-03-17", basis: "연결", period: "2024", unit: "백만원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2024", "2023"],
+      rows: [
+        { r: 0, label: "영업수익", path: "", grp: "", depth: 0, notes: [], values: [17940609, 17608511], acodes: [null, null], conceptId: "ifrs-full_Revenue", stdConceptId: "ifrs-full_Revenue" },
+        { r: 1, label: "영업이익", path: "", grp: "", depth: 0, notes: [], values: [1823400, 1753200], acodes: [null, null], conceptId: "dart_OperatingIncomeLoss", stdConceptId: "dart_OperatingIncomeLoss" },
+      ],
+      raw: [],
+    };
+    const tQ3: SourceTable = {
+      table_id: "20241114002758:D320000", rcept_no: "20241114002758", company: "SKT", title: "손익계산서(3분기)", note_no: null,
+      rcept_date: "2024-11-14", basis: "연결", period: "2024Q3", unit: "백만원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2024Q1-Q3"],
+      rows: [
+        { r: 0, label: "영업수익", path: "", grp: "", depth: 0, notes: [], values: [13429088], acodes: [null], conceptId: "ifrs-full_Revenue", stdConceptId: "ifrs-full_Revenue" },
+      ],
+      raw: [],
+    };
+    cacheTable(tAnnual);
+    cacheTable(tQ3);
+
+    try {
+      loadDart({
+        values: [
+          {
+            metric: "rev", company: "SKT", basis: "consolidated", period: "2024Q4", value: 4511521000000, unit: "원",
+            conceptId: "ifrs-full_Revenue", tableId: null,
+            derived: {
+              op: "subtract",
+              expr: "연간 − 3분기 누적",
+              inputs: [
+                { role: "annual", tableId: tAnnual.table_id, conceptId: "ifrs-full_Revenue", period: "2024", value: 17940609000000 },
+                { role: "ytd_q3", tableId: tQ3.table_id, conceptId: "ifrs-full_Revenue", period: "2024Q1-Q3", value: 13429088000000 },
+              ],
+            },
+          },
+        ],
+        missing: [],
+      });
+
+      const ls = new Map<string, string>();
+      vi.stubGlobal("window", { setTimeout: () => 0 });
+      vi.stubGlobal("localStorage", {
+        getItem: (k: string) => ls.get(k) ?? null,
+        setItem: (k: string, v: string) => { ls.set(k, v); },
+        removeItem: (k: string) => { ls.delete(k); },
+      });
+      const cv = useCanvas();
+      cv.login("1001");
+      await cv.newCanvas({ name: "테스트" });
+      const dashId = cv.addDash("plq_rev", { x: 0, y: 0 });
+      const first = await cv.expandDashEvidence(dashId);
+      expect(first).toEqual({ created: 2, linked: 0, failed: 0 });
+      const tableCards = cv.cards.filter((c) => c.kind === "table");
+      expect(tableCards).toHaveLength(2);
+      expect(tableCards[0].kind === "table" && tableCards[0].rows).toEqual([0]);
+      expect(cv.links.filter((l) => l.target === dashId)).toHaveLength(2);
+
+      // 다시 눌러도 중복 표 카드를 만들지 않는다
+      const second = await cv.expandDashEvidence(dashId);
+      expect(second).toEqual({ created: 0, linked: 0, failed: 0 });
+      expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+      loadDart(FIN as unknown as DashboardData);
+    }
+  });
+
+  it("원본 표를 불러오지 못해도 빈 표 카드를 생성·연결하고 안내 문구를 남긴다", async () => {
+    setActivePinia(createPinia());
+    const ls = new Map<string, string>();
+    vi.stubGlobal("window", { setTimeout: () => 0 });
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => ls.get(k) ?? null,
+      setItem: (k: string, v: string) => { ls.set(k, v); },
+      removeItem: (k: string) => { ls.delete(k); },
+    });
+    try {
+      loadDart({
+        values: [
+          { metric: "rev", company: "SKT", basis: "consolidated", period: "2025", value: 17000000000000, unit: "원", conceptId: "ifrs-full_Revenue", tableId: "MISSING_TABLE:D320000" },
+        ],
+        missing: [],
+      });
+      const cv = useCanvas();
+      cv.login("1001");
+      await cv.newCanvas({ name: "테스트" });
+      const dashId = cv.addDash("pl_rev", { x: 0, y: 0 });
+      const res = await cv.expandDashEvidence(dashId);
+      expect(res).toEqual({ created: 0, linked: 0, failed: 1 });
+      const tableCards = cv.cards.filter((c) => c.kind === "table");
+      expect(tableCards).toHaveLength(1);
+      expect(tableCards[0].kind === "table" && tableCards[0].tableId).toBe("MISSING_TABLE:D320000");
+      expect(tableCards[0].kind === "table" && tableCards[0].rows).toEqual([]);
+      expect(cv.links.filter((l) => l.target === dashId)).toHaveLength(1);
+      expect(cv.error).toContain("빈 카드로 표시했습니다");
+    } finally {
+      vi.unstubAllGlobals();
       loadDart(FIN as unknown as DashboardData);
     }
   });
