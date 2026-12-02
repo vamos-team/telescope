@@ -116,6 +116,9 @@ flow.onEdgeUpdate(({ edge, connection }) => { const nid = cv.relink(edge.id, con
 const linking = ref(false);
 flow.onConnectStart(({ nodeId }) => { linking.value = true; connectFrom = nodeId ?? null; });
 flow.onConnectEnd(() => { linking.value = false; });
+// 선 끝을 끌어 다시 잇는 동안에도 모든 카드의 연결 점을 보여 줌(카드 바깥에서 연결 반경으로 붙일 때)
+flow.onEdgeUpdateStart(() => { linking.value = true; });
+flow.onEdgeUpdateEnd(() => { linking.value = false; });
 const onEdgeClick = ({ edge }: EdgeMouseEvent) => { if (cv.links.some((l) => l.id === edge.id)) selectLink(edge.id); };
 // 선 두 번 누르기: 연결 바를 열고 메모를 바로 쓰는 중으로 (남의 선 메모는 보기만)
 function onEdgeDblClick({ edge }: EdgeMouseEvent) {
@@ -414,7 +417,7 @@ function boxStart(e: PointerEvent) {
   const up = () => {
     window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
     const b = box.value; box.value = null;
-    if (!b || Math.abs(b.x - b.x0) < 4 || Math.abs(b.y - b.y0) < 4) return;  // 거의 안 움직였으면 빈 곳 클릭(선택 해제)으로 둠
+    if (!b || (Math.abs(b.x - b.x0) < 4 && Math.abs(b.y - b.y0) < 4)) return;  // 거의 안 움직였으면 빈 곳 클릭(선택 해제)으로 둠. 가로 · 세로로 얇게 훑는 상자는 선택
     boxed = true; setTimeout(() => { boxed = false; });  // 상자를 놓은 직후 오는 빈 곳 클릭이 방금 고른 것을 지우지 않게
     const p = flow.screenToFlowCoordinate({ x: Math.min(b.x0, b.x) + r.left, y: Math.min(b.y0, b.y) + r.top });
     const q = flow.screenToFlowCoordinate({ x: Math.max(b.x0, b.x) + r.left, y: Math.max(b.y0, b.y) + r.top });
@@ -427,7 +430,16 @@ function boxStart(e: PointerEvent) {
   window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
 }
 // Space: 누를 때는 입력 중이 아닐 때만 켜고, 뗄 때는 항상 끔(누른 채 입력창으로 옮겨도 손 상태가 남지 않게)
-const trackSpace = (e: KeyboardEvent) => { if (e.code !== "Space") return; if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true; };
+// 마우스로 누른 캔버스 버튼에 포커스가 남아 있으면 Space가 그 버튼을 다시 누르지 않게 막음
+// (Tab 등 키보드로 옮긴 포커스는 그대로 Space로 눌림. :focus-visible은 키를 누르는 순간 켜져서 쓸 수 없음)
+let pressedButton: Element | null = null;
+const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Element).closest?.(".flow-wrap button") ?? null; };
+const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
+const trackSpace = (e: KeyboardEvent) => {
+  if (e.code !== "Space") return;
+  if (mouseFocusedButton()) e.preventDefault();
+  if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
+};
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
@@ -476,12 +488,12 @@ watch(() => cv.canvasId, () => nextTick(fitSp));
 // 열어 둔 페이지에 대한 권한이 사라지면(정보 창에서 내 권한 삭제 등) 홈으로
 watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { infoOpen.value = false; cv.goHome(); } });
 onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("keydown", key);
-  window.addEventListener("keydown", trackSpace); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
+  window.addEventListener("keydown", trackSpace); window.addEventListener("pointerdown", rememberPressed, true); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
 onUnmounted(() => { cancelAnimationFrame(followRaf); clearTimeout(followAnimTimer); clearTimeout(followNoticeTimer);
   window.removeEventListener("keydown", key);
-  window.removeEventListener("keydown", trackSpace); window.removeEventListener("keyup", trackSpace); window.removeEventListener("blur", resetSpace); window.removeEventListener("wheel", pinch, { capture: true });
+  window.removeEventListener("keydown", trackSpace); window.removeEventListener("pointerdown", rememberPressed, true); window.removeEventListener("keyup", trackSpace); window.removeEventListener("blur", resetSpace); window.removeEventListener("wheel", pinch, { capture: true });
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });
 const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
 </script>
