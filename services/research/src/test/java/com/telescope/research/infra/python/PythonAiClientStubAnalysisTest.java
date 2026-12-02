@@ -15,7 +15,7 @@ class PythonAiClientStubAnalysisTest {
     @SuppressWarnings("unchecked")
     void 가짜_검토_결과는_요청의_표_카드와_허용_문서만_근거로_든다() {
         AnalysisRequest request = new AnalysisRequest("12", LocalDate.of(2026, 3, 31), null, null,
-                List.of(new AllowedDocument("17", "41", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 2, 10))),
+                List.of(new AllowedDocument("17", "41", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 2, 10), null)),
                 new AnalysisRequest.CanvasSnapshot(5L, 120L, "2026년 1분기", List.of(
                         Map.of("id", "t1", "kind", "table", "tableId", "SKT_2026Q1_is", "rows", List.of(3, 5),
                                 "cols", List.of(0, 1)),

@@ -31,6 +31,7 @@ import org.springframework.util.StringUtils;
 import java.io.InputStream;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -139,17 +140,25 @@ public class DocumentService {
     }
 
     /**
-     * 분석에 근거로 허용할 문서 버전을 고른다(ai-contract 2.14 {@code allowedDocuments}).
-     * 그 캔버스에 올린 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것이며, 문서마다 그중 가장 최근 버전 하나다.
+     * 분석에 근거로 허용할 문서 버전을 고른다(ai-contract 2.14 {@code allowedDocuments}). 문서마다 가장 최근 버전 하나다.
+     * <ul>
+     *   <li>업로드 문서: 그 캔버스에 올렸고 기준 시점까지 발행됐고 자료 준비가 끝난 것</li>
+     *   <li>공용 문서(공시·IR, #288): 고른 재무 데이터 판에 들어 있고 {@code 발행일 ≤ 기준 시점 < 종료일}인 것. 같은 배치의
+     *       DuckDB 원문 표·ChromaDB 조각과 짝이 맞는다. 판이 없으면 공용 문서도 없다</li>
+     * </ul>
      * 없으면 빈 목록이다(C5). 다른 범위로 되돌리지 않는다. 권한 확인은 부르는 쪽이 한다.
+     *
+     * @param dataVersionId 분석에 쓸 재무 데이터 판. 없으면 {@code null}
      */
     @Transactional(readOnly = true)
-    public List<AnalysisDocument> analysisDocuments(Long canvasId, LocalDate asOfDate) {
+    public List<AnalysisDocument> analysisDocuments(Long canvasId, LocalDate asOfDate, Long dataVersionId) {
         Map<Long, AnalysisDocument> latestByDocument = new LinkedHashMap<>();
-        for (DocumentVersion version : versionRepository.findPreparedForAnalysis(canvasId, asOfDate)) {
-            Document document = version.getDocument();
-            latestByDocument.putIfAbsent(document.getId(), new AnalysisDocument(
-                    document.getId(), version.getId(), document.getCompany(), version.getPublishedDate()));
+        List<DocumentVersion> candidates = new ArrayList<>(versionRepository.findPreparedForAnalysis(canvasId, asOfDate));
+        if (dataVersionId != null) {
+            candidates.addAll(versionRepository.findPublicForAnalysis(dataVersionId, asOfDate));
+        }
+        for (DocumentVersion version : candidates) {
+            latestByDocument.putIfAbsent(version.getDocument().getId(), analysisDocument(version));
         }
         return List.copyOf(latestByDocument.values());
     }
@@ -165,9 +174,14 @@ public class DocumentService {
         }
         return versionRepository.findWithDocumentByIdIn(documentVersionIds).stream()
                 .sorted(Comparator.comparing(DocumentVersion::getId))
-                .map(v -> new AnalysisDocument(v.getDocument().getId(), v.getId(), v.getDocument().getCompany(),
-                        v.getPublishedDate()))
+                .map(DocumentService::analysisDocument)
                 .toList();
+    }
+
+    /** 문서 버전을 분석 근거 문서 모양으로 바꾼다. 공용 문서면 내용 버전이 함께 간다. */
+    private static AnalysisDocument analysisDocument(DocumentVersion v) {
+        return new AnalysisDocument(v.getDocument().getId(), v.getId(), v.getDocument().getCompany(), v.getPublishedDate(),
+                v.getDocVersion());
     }
 
     /**

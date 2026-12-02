@@ -119,7 +119,7 @@ class AnalysisServiceTest {
         Mockito.reset(documentService, dataSyncService, questionResults);
         when(questionResults.of(any())).thenReturn(QuestionResult.NONE);
         document = savedDocument();
-        when(documentService.analysisDocuments(any(), any())).thenReturn(List.of(document));
+        when(documentService.analysisDocuments(any(), any(), any())).thenReturn(List.of(document));
         when(dataSyncService.activeVersion()).thenReturn(Optional.empty());
     }
 
@@ -145,7 +145,7 @@ class AnalysisServiceTest {
         assertThat(runDocumentRepository.findByAnalysisRunId(run.getId()))
                 .extracting(AnalysisRunDocument::getDocumentVersionId, AnalysisRunDocument::getRole)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(document.documentVersionId(), AnalysisRunDocument.Role.EVIDENCE));
-        Mockito.verify(documentService).analysisDocuments(eq(canvasId), eq(LocalDate.of(2026, 3, 31)));
+        Mockito.verify(documentService).analysisDocuments(eq(canvasId), eq(LocalDate.of(2026, 3, 31)), any());
 
         AnalysisRequest sent = ai.started;
         assertThat(sent.analysisRunId()).isEqualTo(run.getId().toString());
@@ -229,7 +229,7 @@ class AnalysisServiceTest {
 
         // 다시 보내기 전에 입력이 바뀌어도(캔버스 분기·허용 문서·재무 데이터 판) 저장한 처음 요청을 그대로 보낸다
         canvas.quarter = "2026년 2분기";
-        when(documentService.analysisDocuments(any(), any())).thenReturn(List.of());
+        when(documentService.analysisDocuments(any(), any(), any())).thenReturn(List.of());
         when(dataSyncService.activeVersion()).thenReturn(Optional.of(savedDataVersion("duckdb/finance-9.duckdb")));
         ai.startError = null;
         assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.RUNNING);
@@ -335,14 +335,14 @@ class AnalysisServiceTest {
         Long jobId = jobRepository.save(Job.create(JobType.DOCUMENT_PREPARATION)).getId();
         DocumentVersion version = versionRepository.save(DocumentVersion.upload(
                 doc, jobId, owner, canvasId, LocalDate.of(2026, 2, 10), "k-" + jobId));
-        return new AnalysisDocument(doc.getId(), version.getId(), "SKT", LocalDate.of(2026, 2, 10));
+        return new AnalysisDocument(doc.getId(), version.getId(), "SKT", LocalDate.of(2026, 2, 10), null);
     }
 
     /** 재무 데이터 판 행. 다른 테스트의 활성 판 조회에 끼지 않게 비활성으로 둔다(활성 여부는 목이 정한다). */
     private DataVersion savedDataVersion(String path) {
         Long jobId = jobRepository.save(Job.create(JobType.DATA_SYNC)).getId();
         Long runId = syncRunRepository.save(DataSyncRun.dartXbrl(jobId, null)).getId();
-        DataVersion version = DataVersion.activeOf(runId, path);
+        DataVersion version = DataVersion.activeOf(runId, path, null);
         version.deactivate();
         return dataVersionRepository.save(version);
     }

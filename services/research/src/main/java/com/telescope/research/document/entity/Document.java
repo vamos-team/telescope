@@ -37,14 +37,24 @@ public class Document extends BaseTimeEntity {
     @Column(nullable = false)
     private String title;
 
-    private Document(String company, String documentType, String title) {
+    /** 공용 문서(공시·IR)의 ingestion 문서 키(예: {@code dart:20260515000123}). 업로드 문서는 비어 있다(#288, V23). */
+    @Column(length = 200)
+    private String documentKey;
+
+    private Document(String company, String documentType, String title, String documentKey) {
         this.company = company;
         this.documentType = documentType;
         this.title = title;
+        this.documentKey = documentKey;
     }
 
     /** 사용자가 올린 문서를 만든다. 종류는 {@link #UPLOAD_TYPE}로 고정한다. */
     public static Document upload(String company, String title) {
-        return new Document(company, UPLOAD_TYPE, title);
+        return new Document(company, UPLOAD_TYPE, title, null);
+    }
+
+    /** 적재 배치가 넣은 공용 문서를 만든다. 문서 키 하나에 문서 하나다({@code uk_document_key}). */
+    public static Document publicOf(String company, String documentType, String title, String documentKey) {
+        return new Document(company, documentType, title, documentKey);
     }
 }
