@@ -9,12 +9,13 @@ from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from auth import verify_internal_api_key
 from data_version import DataVersion, OpenVersion
 from finance import xbrl
+from finance.metrics import query_metrics
 from finance.tables import get_table
 
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
@@ -45,3 +46,19 @@ def filing_table(table_id: str, body: TableRequest, request: Request) -> dict[st
     opened = open_version(request, body.data_version)
     table = get_table(opened.cursor(), table_id, as_of=body.as_of_date, same=same_matches(opened))
     return {**table, "dataset": {**table["dataset"], "dataVersionId": opened.version.id}}
+
+
+class MetricsRequest(ScopedRequest):
+    companies: list[str] | None = None      # 회사 이름(SKT, KT, LGU+) 또는 DART 고유번호. 없으면 3사
+    metrics: list[str] | None = None        # 지표 ID(api-spec 4.4 표). 없으면 전부
+    period_from: str | None = Field(default=None, alias="from")   # 연간 2021, 분기 2025Q1
+    period_to: str | None = Field(default=None, alias="to")
+
+
+@router.post("/financials/metrics")
+def financial_metrics(body: MetricsRequest, request: Request) -> dict[str, Any]:
+    opened = open_version(request, body.data_version)
+    result = query_metrics(opened.cursor(), companies=body.companies, metrics=body.metrics,
+                           period_from=body.period_from, period_to=body.period_to, as_of=body.as_of_date,
+                           same=same_matches(opened))
+    return {**result, "dataset": {**result["dataset"], "dataVersionId": opened.version.id}}
