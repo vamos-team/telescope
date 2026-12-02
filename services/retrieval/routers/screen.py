@@ -1,0 +1,47 @@
+"""화면용 조회 입구(backend research가 부른다). 응답 필드는 docs/frontend/api-spec.md 4.1 · 4.2 · 4.4를 따른다.
+
+어느 DuckDB 판을 읽을지는 research가 요청마다 dataVersion으로 알려 준다(조회 순간의 활성 판).
+판이 없거나 틀리면 거절하고 다른 판으로 대신 읽지 않는다. 요청 본문이라 POST를 쓴다.
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict
+from pydantic.alias_generators import to_camel
+
+from auth import verify_internal_api_key
+from data_version import DataVersion, OpenVersion
+from finance import xbrl
+from finance.tables import get_table
+
+router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
+
+
+class ScopedRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    data_version: DataVersion
+    # 선택: 주면 이 날짜 이후에 공시된 자료는 내주지 않는다(분석 화면 등). 화면 조회는 보통 비운다.
+    as_of_date: date | None = None
+
+
+class TableRequest(ScopedRequest):
+    pass
+
+
+def open_version(request: Request, version: DataVersion) -> OpenVersion:
+    return request.app.state.versions.open(version)
+
+
+def same_matches(opened: OpenVersion) -> dict[str, str]:
+    return opened.memo("same_matches", lambda: xbrl.same_matches(opened.cursor()))
+
+
+@router.post("/filings/tables/{table_id}")
+def filing_table(table_id: str, body: TableRequest, request: Request) -> dict[str, Any]:
+    opened = open_version(request, body.data_version)
+    table = get_table(opened.cursor(), table_id, as_of=body.as_of_date, same=same_matches(opened))
+    return {**table, "dataset": {**table["dataset"], "dataVersionId": opened.version.id}}

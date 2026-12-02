@@ -10,6 +10,7 @@ from auth import verify_internal_api_key
 from config import Settings
 from data_version import DataVersionStore
 from errors import RetrievalError
+from routers import screen
 from stores import ChromaStore, DuckDbStore, ReadOnlyQueryUnavailable
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.versions.close()
 
     app = FastAPI(lifespan=lifespan)
+    app.include_router(screen.router)
 
     @app.exception_handler(ReadOnlyQueryUnavailable)
     async def not_implemented(_, exc: ReadOnlyQueryUnavailable) -> JSONResponse:
