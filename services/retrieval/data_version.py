@@ -1,0 +1,157 @@
+"""DuckDB 판(dataVersion) 열기. 판은 PostgreSQL(backend)이 관리하고, 부르는 쪽이 요청마다 알려 준다.
+
+    화면:   research ─ 조회마다 지금 쓰는 판 ─▶ /internal/v1 (본문 dataVersion)
+    agent:  backend ─ 작업 요청에 판 ─▶ agent ─ 작업 내내 같은 판 ─▶ retrieval
+
+retrieval은 판을 고르지 않는다. 받은 판이 틀리면 거절하고, 최신 판이나 설정값으로 대신 열지 않는다.
+처음 보는 판은 S3에서 Pod 로컬 폴더로 한 번만 받고 read_only로 연다. 판 id별로 열어 두고,
+상한을 넘으면 오래 안 쓴 판부터 닫고 지운다.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import duckdb
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+from config import Settings
+from errors import DataVersionNotFound, InvalidDataVersion
+
+logger = logging.getLogger(__name__)
+
+_KEY = re.compile(r"[A-Za-z0-9._/-]+\.duckdb")
+
+
+class DataVersion(BaseModel):
+    """backend가 알려 주는 판. id는 data_version.id, duckdbPath는 그 판 파일의 S3 키."""
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid", frozen=True)
+
+    id: int = Field(gt=0)
+    duckdb_path: str = Field(min_length=1, max_length=512)
+
+
+@dataclass
+class OpenVersion:
+    """열린 판. 조회마다 cursor()로 새 연결을 받아 쓴다(같은 판을 여러 스레드가 함께 읽는다)."""
+    version: DataVersion
+    local_path: Path
+    connection: duckdb.DuckDBPyConnection
+    downloaded: bool
+    cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def cursor(self) -> duckdb.DuckDBPyConnection:
+        return self.connection.cursor()
+
+    def memo(self, key: str, build: Callable[[], Any]) -> Any:
+        with self.lock:
+            if key not in self.cache:
+                self.cache[key] = build()
+            return self.cache[key]
+
+
+class DataVersionStore:
+    def __init__(self, settings: Settings, s3_client_factory: Callable[[], Any] | None = None) -> None:
+        self._settings = settings
+        self._s3_client_factory = s3_client_factory or self._default_s3_client
+        self._open: OrderedDict[int, OpenVersion] = OrderedDict()
+        self._lock = threading.Lock()
+        self._id_locks: dict[int, threading.Lock] = {}
+
+    def open(self, version: DataVersion) -> OpenVersion:
+        """판을 열어 돌려준다. 같은 id면 이미 연 판을 다시 쓴다."""
+        source = self._source(version.duckdb_path)
+        with self._lock:
+            hit = self._open.get(version.id)
+            if hit is not None:
+                if hit.version.duckdb_path != version.duckdb_path:
+                    raise InvalidDataVersion(
+                        f"판 {version.id}의 위치가 이전에 받은 것과 다릅니다.", dataVersionId=version.id)
+                self._open.move_to_end(version.id)
+                return hit
+            id_lock = self._id_locks.setdefault(version.id, threading.Lock())
+        with id_lock:                      # 같은 판을 동시에 처음 열어도 한 번만 받는다
+            with self._lock:
+                hit = self._open.get(version.id)
+                if hit is not None:
+                    return hit
+            opened = self._load(version, source)
+            with self._lock:
+                self._open[version.id] = opened
+                self._evict()
+            return opened
+
+    def close(self) -> None:
+        with self._lock:
+            while self._open:
+                self._drop(self._open.popitem(last=False)[1])
+
+    # ---- 내부 ----
+
+    def _source(self, duckdb_path: str) -> str:
+        """duckdbPath 검사. 상대 키만 받고, 허용 위치 밖이나 경로 탈출은 거절한다."""
+        if not _KEY.fullmatch(duckdb_path) or duckdb_path.startswith("/") or ".." in duckdb_path.split("/"):
+            raise InvalidDataVersion("duckdbPath 형식이 올바르지 않습니다.", duckdbPath=duckdb_path)
+        if self._settings.duckdb_local_root:
+            root = Path(self._settings.duckdb_local_root).resolve()
+            path = (root / duckdb_path).resolve()
+            if not path.is_relative_to(root):
+                raise InvalidDataVersion("duckdbPath가 허용 위치 밖입니다.", duckdbPath=duckdb_path)
+            return str(path)
+        if not duckdb_path.startswith(self._settings.duckdb_s3_prefix):
+            raise InvalidDataVersion("duckdbPath가 허용 위치 밖입니다.", duckdbPath=duckdb_path)
+        if not self._settings.s3_bucket:
+            raise DataVersionNotFound("판 저장소(S3_BUCKET)가 설정되지 않았습니다.", duckdbPath=duckdb_path)
+        return duckdb_path
+
+    def _load(self, version: DataVersion, source: str) -> OpenVersion:
+        if self._settings.duckdb_local_root:
+            local, downloaded = Path(source), False
+            if not local.is_file():
+                raise DataVersionNotFound("판 파일이 없습니다.", duckdbPath=version.duckdb_path)
+        else:
+            local, downloaded = self._download(version, source), True
+        try:
+            con = duckdb.connect(str(local), read_only=True)
+        except duckdb.Error as e:
+            raise DataVersionNotFound(f"판 파일을 열 수 없습니다: {e}", duckdbPath=version.duckdb_path) from e
+        logger.info("DuckDB 판 %s를 열었습니다(%s).", version.id, version.duckdb_path)
+        return OpenVersion(version, local, con, downloaded)
+
+    def _download(self, version: DataVersion, key: str) -> Path:
+        folder = Path(self._settings.duckdb_cache_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{version.id}.duckdb"
+        partial = folder / f"{version.id}.duckdb.part"
+        try:
+            self._s3_client_factory().download_file(self._settings.s3_bucket, key, str(partial))
+        except Exception as e:   # boto3 오류 종류가 많아 한곳에서 바꾼다
+            partial.unlink(missing_ok=True)
+            raise DataVersionNotFound(f"판 파일을 받지 못했습니다: {e}", duckdbPath=version.duckdb_path) from e
+        os.replace(partial, target)    # 다 받은 뒤에만 이름을 바꿔, 반쯤 받은 파일을 열지 않는다
+        return target
+
+    def _evict(self) -> None:
+        while len(self._open) > self._settings.duckdb_cache_max_versions:
+            _, old = self._open.popitem(last=False)
+            self._drop(old)
+
+    @staticmethod
+    def _drop(old: OpenVersion) -> None:
+        old.connection.close()
+        if old.downloaded:
+            old.local_path.unlink(missing_ok=True)
+        logger.info("DuckDB 판 %s를 닫았습니다.", old.version.id)
+
+    def _default_s3_client(self) -> Any:
+        import boto3   # S3를 쓰지 않는 로컬·테스트에서는 불러오지 않는다
+        return boto3.client("s3", region_name=self._settings.aws_region)

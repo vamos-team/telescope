@@ -14,8 +14,19 @@ class Settings(BaseSettings):
     # 문서 검색용 Chroma 주소(예: http://chroma:8000)
     chroma_url: str | None = None
 
+    # DuckDB 판. 어느 판을 열지는 부르는 쪽이 요청마다 dataVersion{id, duckdbPath}로 알려 준다(ai-contract 2.14).
+    # duckdbPath는 S3 키이고, 이 접두어 안의 키만 연다(datasync.md: duckdb/finance-<실행번호>.duckdb).
+    duckdb_s3_prefix: str = "duckdb/"
+    # S3에서 받은 판을 두는 Pod 로컬 폴더와, 열어 둘 판 개수 상한(넘치면 오래 안 쓴 판부터 닫고 지운다)
+    duckdb_cache_dir: str = "/tmp/retrieval-duckdb"
+    duckdb_cache_max_versions: int = Field(default=3, ge=1)
+    # 로컬 개발·테스트 전용: 설정하면 S3 대신 이 폴더 안의 파일을 duckdbPath(상대 경로)로 연다.
+    duckdb_local_root: str | None = None
+
     @model_validator(mode="after")
     def check(self) -> "Settings":
         if self.s3_bucket and not self.aws_region:
             raise ValueError("S3_BUCKET이 설정됐지만 AWS_REGION이 비어 있습니다.")
+        if not self.duckdb_s3_prefix.endswith("/") or self.duckdb_s3_prefix.startswith("/"):
+            raise ValueError("DUCKDB_S3_PREFIX는 'duckdb/'처럼 /로 끝나고 /로 시작하지 않아야 합니다.")
         return self
