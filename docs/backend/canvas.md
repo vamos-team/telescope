@@ -629,3 +629,16 @@ research가 분석(#218)을 시작할 때 ai 요청의 `canvas` 칸(`canvasId`, 
 - "서비스 경계 PR은 로컬 결과를 적는다" 규칙을 `.github/CONTRIBUTING.md`나 PR 템플릿에 넣을지는 따로 정한다(저장소 설정 파일이라 지시가 필요하다).
 
 **다시 볼 것**: 재전송 멱등키·동시 수정 409·WebSocket 실시간 흐름을 이 모듈에 포함할지는 1차 구현 뒤 재검토.
+
+## 14. 카드 구조와 공통 개념 ID (#313)
+
+#### D29. 계정 ID는 retrieval `METRICS`를 따른다
+
+- **문제**: 같은 계정을 곳곳에서 다른 ID로 부른다. 예를 들어 영업이익은 retrieval `op`, 화면 계정 사전(`data.json` `concepts`)·문서 태그·`canvas_mapping.concept_id`·검토 지침 예시 `opi`, 질문 예측 16계정 `op_income`이다. 대시보드 태그(`opm`, `capex_ratio`, `capex_cumulative` 등)도 따로 있다.
+- **선택지**: (a) 화면 사전 ID(`opi`, `da`)로 맞춤, (b) retrieval `services/retrieval/finance/metrics.py`의 `METRICS` ID(`op`, `dep`, `fee`, `A`·`L`·`E`)로 맞춤, (c) 새 사전을 만듦
+- **결정**: (b). 계정 ID와 계정 → XBRL 개념 대응은 retrieval `METRICS`를 따른다. 사전은 ai(retrieval)가 관리하고 다른 영역은 읽기만 한다.
+- **이유**: `METRICS`는 계정마다 XBRL 표준 계정, 회사별 예외 개념, 한글 별칭을 갖고 "회사 지정 개념 → 표준 계정 → `concept_match`" 순서로 값을 고른다. 화면용 지표 API(#265)가 이 사전을 쓰고, 에이전트용 MCP `query_financials`(#300, 미구현)도 같은 조회 함수를 쓸 예정이다. 운영 판(`finance-7`)에서 화면 사전의 회사별 계정명으로 찾으면 공시 절반 정도에서만 잡혔고(예: SKT 영업수익 13/24건), 같은 계정의 표준 개념은 전 기간에 쓰였다(`ifrs-full_Revenue` 24/24건).
+- **보류 (retrieval 조회 구현 뒤 정한다)**:
+  - 화면 사전에 있고 `METRICS`에 없는 계정(`opex`, `ic`, `cogs`, `eq`, `pbt`, `debt`, 특수관계자 `rp_*`)과 회사별 합산(KT 감가상각 3계정, KT 수수료 2계정)
+  - 계정이 아닌 태그의 위치: 주제(`ai_dc`, `network`, `dividend`)와 지표(`opm`, `capex_ratio`, `debt_ratio`)
+  - 기존 ID를 쓰는 곳의 교체: 검토 지침 태그 목록(#314, `analysis-agent.md` P8), 질문 예측 `TAG_ACCOUNT`, 화면 `data.json`·`dashboard.ts`, 저장된 `canvas_mapping.concept_id`
