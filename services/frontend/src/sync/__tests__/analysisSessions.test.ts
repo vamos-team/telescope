@@ -1,0 +1,55 @@
+import { expect, it } from "vitest";
+import { quarterOfAsOf, serverSession } from "../analysisSessions";
+import type { ServerAnalysis } from "../http";
+import type { Review, Session } from "../../local/ai";
+
+const review = { overall: { verdict: "보통", text: "총평" }, memos: [], claims: [], findings: [], insights: [], note: "" } as unknown as Review;
+const detail = (extra: Partial<ServerAnalysis> = {}): ServerAnalysis => ({
+  id: 55, canvasId: 13, jobId: 101, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31", userInput: null,
+  requestedBy: 7, canvasLastSeq: 12, createdAt: "2026-12-01T10:00:00", warnings: [], skippedCards: [], droppedCiteCount: 0,
+  review, questions: null, assumptions: null, missingInputs: null, ...extra,
+});
+const ctx = { sig: "now-sig", currentSeq: 12, creator: "박망" };
+
+it("기준 시점(분기 말일)을 캔버스 분기 표기로 바꾼다", () => {
+  expect(quarterOfAsOf("2026-03-31")).toBe("2026년 1분기");
+  expect(quarterOfAsOf("2025-12-31")).toBe("2025년 4분기");
+  expect(quarterOfAsOf("모름")).toBe("모름");
+});
+
+it("검토 결과가 없는 분석(진행 중 · 실패)은 세션이 되지 않는다", () => {
+  expect(serverSession(detail({ review: null }), ctx)).toBeNull();
+});
+
+it("질문을 만든 적이 없으면 질문 대기(null), 만들었는데 0개면 빈 목록이다", () => {
+  const waiting = serverSession(detail(), ctx)!;
+  expect(waiting).toMatchObject({ id: "a55", serverId: "55", at: "2026-12-01T10:00:00", quarter: "2026년 1분기", questions: null,
+    assume: [], by: "박망", review });
+
+  const empty = serverSession(detail({ questions: [], assumptions: [] }), ctx)!;
+  expect(empty.questions).toEqual([]);
+});
+
+it("질문 · 가정 · 빠진 입력을 화면 모양으로 싣는다", () => {
+  const s = serverSession(detail({
+    questions: [{ id: "q1", topic: "", q: "감가상각비는?", why: "이유", level: "높음", cite: ["[doc:41]"], tags: ["da"] }] as never,
+    assumptions: [{ id: "a1", tag: "da", name: "감가상각비", value: 1.5, cite: "[doc:41]", period: "2025Q4", publishedDate: "2026-03-10" }] as never,
+    missingInputs: ["price"],
+  }), ctx)!;
+
+  expect(s.questions).toEqual([{ topic: "주요 쟁점", q: "감가상각비는?", why: "이유", level: "높음", cite: ["[doc:41]"], tags: ["da"] }]);
+  expect(s.assume).toMatchObject([{ tag: "da", name: "감가상각비", value: 1.5 }]);
+  expect(s.missingInputs).toEqual(["price"]);
+});
+
+it("분석한 캔버스 상태가 지금과 같으면 지금 서명을, 다르거나 모르면 이전 캔버스로 본다", () => {
+  expect(serverSession(detail(), ctx)!.sig).toBe("now-sig");
+  expect(serverSession(detail({ canvasLastSeq: 9 }), ctx)!.sig).toBe("server:9");
+  expect(serverSession(detail(), { ...ctx, currentSeq: null })!.sig).toBe("server:12");
+});
+
+it("이 브라우저에서 만든 분석이면 저장해 둔 서명 · 업데이트 묶음 · 분기를 이어 쓴다", () => {
+  const local = { id: "a55", serverId: "55", base: "a40", sig: "my-sig", cards: 4, quarter: "2026년 1분기" } as Session;
+
+  expect(serverSession(detail({ canvasLastSeq: 9 }), { ...ctx, local })).toMatchObject({ base: "a40", sig: "my-sig", cards: 4 });
+});

@@ -4,16 +4,17 @@ import { defineStore } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc } from "../api";
 import { panelOf } from "../local/dashboard";
 import type { Question, Session } from "../local/ai";
-import { accessToken, setAccessToken, SYNC_MODE } from "../sync/config";
+import { accessToken, ANALYSIS_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
-import { canvasErrorMessage, createCanvas, deleteCanvas, fetchMe, getActivities, getDocument, getShares, listCanvases, login as serverLogin, openCanvas,
+import { canvasErrorMessage, createCanvas, deleteCanvas, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
 import { fromSnapshot, replayEvents } from "../sync/snapshot";
+import { serverSession } from "../sync/analysisSessions";
 import { buildCanvasPreview, type CanvasPreview } from "../components/canvasThumbnail";
 
 // 서버 모드 연동 객체. 반응형 상태(Pinia)에 넣지 않는다(클래스 내부 상태를 프록시로 감싸지 않게).
@@ -134,6 +135,8 @@ const writeA = (all: Record<string, Session[]>) => { try { localStorage.setItem(
 const HKEY = "telescope-analyses-hidden:v1";
 const readH = (): Record<string, string[]> => { try { return JSON.parse(localStorage.getItem(HKEY) ?? "{}"); } catch { return {}; } };
 const writeH = (all: Record<string, string[]>) => { try { localStorage.setItem(HKEY, JSON.stringify(all)); } catch { /* 저장 불가 */ } };
+// 서버 분석 목록에서 결과를 읽을 최근 분석 수(분석마다 단건 조회 한 번). 넘는 오래된 분석은 목록에 보이지 않는다
+const SERVER_ANALYSES_MAX = 20;
 const readAll = (): Record<string, Saved> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; } };
 const writeAll = (all: Record<string, Saved>) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* 저장 불가(사생활 보호 모드 등): 화면에서만 유지 */ } };
 const now = () => new Date().toISOString();
@@ -172,7 +175,9 @@ export const useCanvas = defineStore("canvas", {
     focus: null as string | null,  // 근거 ID를 눌러 강조한 카드
     active: null as string | null,  // 누른 카드: 그 카드와 이어진 카드만 밝게, 카드 메모 칸이 펼쳐짐
     selected: [] as string[],  // Shift로 여러 장 고른 카드 (표 생성 · 시각화 생성)
-    analyses: [] as Session[],  // 이 페이지에서 내가 돌린 분석 세션 (최신이 앞)
+    analyses: [] as Session[],  // 이 페이지의 분석 세션 (최신이 앞). 서버 분석 모드는 캔버스 권한자 모두의 분석(#220)
+    analysesPending: 0,  // 서버 분석 모드: 아직 끝나지 않은(검토 중) 분석 수. 끝나면 목록에 나타난다
+    analysesError: "",  // 서버 분석 목록을 읽지 못했을 때 안내
     user: null as CanvasUser | null,
     // 서버 모드 새로고침: 저장된 토큰으로 본인을 조회하는 동안 로그인 화면이 깜빡이지 않게 비워 둔다
     restoring: SYNC_MODE === "server" && !!accessToken(),
@@ -1004,6 +1009,45 @@ export const useCanvas = defineStore("canvas", {
     // ---------- 분석 세션 (본인만) ----------
     akey() { return `${this.canvasId}|${this.user?.employeeNo ?? ""}`; },  // 예전 저장분과 같은 키(사번)를 쓴다
     readAnalyses() { const hid = new Set(readH()[this.akey()] ?? []); return (readA()[this.akey()] ?? []).filter((s) => !hid.has(s.base ?? s.id)); },
+    /**
+     * 서버 분석 모드(#220): 이 캔버스의 분석을 서버에서 읽어 세션 목록으로 바꾼다. 캔버스 권한자 모두의 분석이 보이고 만든 사람을 붙인다.
+     * 검토가 끝난 분석만 세션이 된다(진행 중 · 실패는 수만 센다). 질문은 서버가 가장 최근에 성공한 결과만 싣고, 없으면 질문 대기.
+     * 내 목록에서 숨긴 분석은 빼고, 이 브라우저에서 만든 분석은 저장해 둔 캔버스 서명 · 업데이트 묶음을 이어 쓴다.
+     */
+    async loadServerAnalyses(signal?: AbortSignal) {
+      if (ANALYSIS_SYNC_MODE !== "server" || !/^[1-9]\d*$/.test(this.canvasId)) return;
+      const canvasId = this.canvasId;
+      try {
+        const list = await listAnalyses(canvasId, signal);
+        const done = list.filter((a) => a.status === "SUCCEEDED").slice(0, SERVER_ANALYSES_MAX);
+        const details = await Promise.all(done.map((a) => getAnalysis(a.id, signal).catch(() => null)));
+        if (canvasId !== this.canvasId) return;  // 기다리는 동안 다른 캔버스로 옮김
+        await this.rememberAnalysisAuthors(done.map((a) => a.requestedBy), signal);
+        const local = new Map((readA()[this.akey()] ?? []).filter((x) => x.serverId).map((x) => [x.serverId!, x]));
+        const hid = new Set(readH()[this.akey()] ?? []);
+        const sessions = details.flatMap((d) => {
+          if (!d) return [];
+          const s = serverSession(d, { local: local.get(String(d.id)), sig: this.sig, currentSeq: tracker?.lastSeq ?? null,
+            creator: d.requestedBy === this.user?.id ? (this.user?.name ?? "나") : this.nameOf(d.requestedBy) });
+          return s && !hid.has(s.base ?? s.id) ? [s] : [];
+        });
+        this.analyses = sessions;
+        this.analysesPending = list.filter((a) => a.status === "QUEUED" || a.status === "RUNNING").length;
+        this.analysesError = "";
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        this.analysesError = "분석 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+      }
+    },
+    // 이름을 모르는 만든 사람이 있으면 공유 명단(보기 권한도 읽을 수 있음)으로 이름을 채운다. 실패하면 "사용자 {id}"로 둔다
+    async rememberAnalysisAuthors(ids: number[], signal?: AbortSignal) {
+      if (!ids.some((id) => id !== this.user?.id && this.people[id] == null)) return;
+      try {
+        const shares = await getShares(this.canvasId, signal);
+        this.rememberPerson(shares.owner);
+        for (const m of shares.members) this.rememberPerson({ id: m.userId, name: m.name, dept: m.dept });
+      } catch { /* 이름 없이 표시 */ }
+    },
     // 새로 분석하기 · 업데이트 모두 새 결과를 앞에 쌓는다 (업데이트는 base로 같은 세션의 새 버전)
     pushAnalysis(s: Session) {
       this.analyses = [s, ...this.analyses];

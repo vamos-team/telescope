@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 분석 화면 (페이지의 두 번째 화면). 캔버스 하단 "분석하기"를 누르면 이 화면으로 바뀌고 분석을 시작
 // 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
-// 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. 세션은 요청한 본인만 봄
+// 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { api, docTitle } from "../api";
 import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
@@ -125,9 +125,11 @@ async function start(mode: "new" | "update" = "new") {
 }
 // 질문하기: 근거 충분 판정을 받은 주장의 근거만 컨텍스트로 질문을 만들어 보고 있는 세션에 붙인다
 const canAsk = computed(() => !!rv.value?.claims.some((c) => c.verdict === "충분" && c.evidence.length));
+// 질문 생성은 소유자 · 편집 권한만(#220, 서버도 보기 권한이면 403 K002). 보기 권한이면 버튼을 막고 이유를 보인다
+const canQuestion = computed(() => cv.canEdit);
 async function ask() {
   const s = cur.value;
-  if (!s || s.questions || stale.value || doing.value || !canAsk.value) return;
+  if (!s || s.questions || stale.value || doing.value || !canAsk.value || !canQuestion.value) return;
   const sid = cv.sessionId;
   actionError.value = "";
   live.value = { review: s.review, questions: null }; doing.value = "questions"; part.value = "questions";
@@ -205,6 +207,16 @@ async function ask() {
   cv.attachQuestions(s.id, q);
   doing.value = null;
 }
+// 서버 분석 모드: 캔버스를 열면 서버의 분석 목록을 읽는다(다른 사람이 만든 분석 포함, #220). 캔버스를 바꾸면 다시 읽는다
+let listController: AbortController | null = null;
+watch(() => cv.canvasId, (id) => {
+  if (ANALYSIS_SYNC_MODE !== "server" || !id) return;
+  listController?.abort();
+  const controller = listController = new AbortController();
+  void cv.loadServerAnalyses(controller.signal).finally(() => { if (listController === controller) listController = null; });
+}, { immediate: true });
+onUnmounted(() => listController?.abort());
+const serverList = ANALYSIS_SYNC_MODE === "server";
 // 캔버스의 분석하기: 세션이 없을 때만 새로 시작. 있으면 분석 화면만 열고, 캔버스가 바뀌었으면 위 막대에서 업데이트 · 새로 분석하기를 고름
 watch(() => props.run, (n, o) => { if (n && n !== o && !cv.analyses.length) start("new"); }, { immediate: true });
 watch(() => cv.analyses, (xs) => { if (!xs.some((s) => s.id === curId.value)) curId.value = xs[0]?.id ?? null; });
@@ -273,14 +285,16 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <div v-for="(ln, i) in lines" :key="ln.key" class="arow">
       <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" :disabled="!!doing" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
         <b>{{ i === 0 ? "최신 분석" : `분석 ${lines.length - i}` }}<span v-if="ln.vers.length > 1" class="ver">v{{ ln.vers.length }}</span><span v-if="ln.vers[ln.vers.length - 1].sig !== cv.sig" class="old">이전 캔버스</span></b>
-        <small>{{ when(ln.vers[ln.vers.length - 1].at) }}</small>
+        <small>{{ when(ln.vers[ln.vers.length - 1].at) }}<template v-if="ln.vers[ln.vers.length - 1].by"> · {{ ln.vers[ln.vers.length - 1].by }}</template></small>
         <span class="st" :data-v="ln.vers[ln.vers.length - 1].review.overall.verdict">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span v-if="!ln.vers[ln.vers.length - 1].questions" class="st" data-v="wait">질문 대기</span><span v-else class="st" :data-v="ln.vers[ln.vers.length - 1].eval ? 'done' : 'wait'">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
       </button>
       <div v-if="ln.vers.length > 1 && ln.key === curKey" class="vers" role="tablist" aria-label="버전">
         <button v-for="(v, k) in ln.vers" :key="v.id" role="tab" :aria-selected="v.id === curId" :title="when(v.at)" :disabled="!!doing" @click="curId = v.id; part = 'review'">v{{ k + 1 }}</button></div>
       <button class="adel" data-tip="분석 지우기" aria-label="분석 지우기" :disabled="!!doing" @click="delSession(ln.key)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.7 9.5h6.6L14 6" /></svg></button>
       </div>
-      <p class="own">분석 결과는 요청한 본인만 봅니다.</p>
+      <p v-if="serverList && cv.analysesPending" class="none">검토 중인 분석 {{ cv.analysesPending }}건은 끝나면 목록에 나타납니다.</p>
+      <p v-if="serverList && cv.analysesError" class="none" role="alert">{{ cv.analysesError }}</p>
+      <p class="own">{{ serverList ? "이 캔버스를 볼 수 있는 사람 모두가 분석 결과를 봅니다." : "분석 결과는 요청한 본인만 봅니다." }}</p>
     </aside>
     <button v-else class="float fl" data-tip="세션 목록 보기" aria-label="세션 목록 보기" @click="alOpen = true">
       <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
@@ -320,7 +334,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
           <div class="atop-acts">
             <button class="exp" :disabled="!rv" @click="exportOpen = true">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M6 9l4 4 4-4M4 16h12" /></svg>내보내기</button>
-            <button v-if="part === 'review' && cur && !doing" class="btn fill" :disabled="!cur.questions && (!canAsk || stale)" @click="cur.questions ? (part = 'questions') : ask()">질문하기</button>
+            <button v-if="part === 'review' && cur && !doing" class="btn fill" :disabled="!cur.questions && (!canAsk || stale || !canQuestion)"
+              :data-tip="!cur.questions && !canQuestion ? '편집 권한이 있어야 질문을 만들 수 있어요' : undefined" @click="cur.questions ? (part = 'questions') : ask()">질문하기</button>
             <button v-else-if="part === 'questions' && cur?.questions && !doing" class="btn fill" @click="part = 'eval'">평가하기</button>
           </div>
         </div>
@@ -334,6 +349,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <div class="meta">
                 <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
               </div>
+              <p v-if="cur && !doing && !cur.questions && canAsk && !canQuestion" class="cap">질문하기는 편집 권한이 있어야 해요. 이 캔버스는 보기 권한이라 검토 결과만 볼 수 있어요.</p>
               <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요.</p>
             </div>
             <p v-if="!rv" class="loading">캔버스의 카드 · 연결 · 메모를 읽는 중…</p>
