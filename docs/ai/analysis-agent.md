@@ -1,0 +1,367 @@
+# 검토(`ANALYSIS`) 에이전트 설계
+
+> 이슈 #293. 검토 에이전트의 LangGraph 그래프와, 실행 중인 에이전트가 읽는 지침 md의 구성을 정한다.
+> 이 문서는 [agent-pipeline.md](agent-pipeline.md)의 검토 부분(1.2, 2장)을 대체한다. 질문 예측은 [prediction.md](prediction.md)를 따른다.
+>
+> 표시: **[결정]** 이슈 담당자가 정함, **[제안]** 문서 작성 때 정한 것(검토 중 바꿀 수 있음), **[고정]** 다른 영역의 계약이나 루트 규칙으로 이미 정해짐, **[미정]** 정하지 않음.
+
+## 1. 목적
+
+검토 에이전트는 예산 검토 캔버스를 받아, 캔버스 안의 주장이 근거로 뒷받침되는지 점검한다.
+
+- 사용자는 캔버스에 공시 표, IR·뉴스·사내 자료 카드, 메모, 연결을 모은다. 하단의 분석하기를 누르면 research가 검토 작업을 시작한다.
+- 에이전트는 주장마다 근거를 찾고, 근거가 충분한지 판정한다. 근거가 부족하면 다른 검색어로 다시 찾는다.
+- 결과는 분석 화면의 총평, 주장별 검토, 지적, 메모 분류, AI 인사이트가 된다.
+- 결과는 질문 예측(`PREDICTION`)의 입력이기도 하다. research는 "충분" 판정을 받은 주장과 그 근거만 골라 질문 예측에 넘긴다(`docs/backend/ai-contract.md` 2.14). 그래서 검토의 근거 품질이 질문 품질을 정한다.
+
+## 2. 목표와 범위
+
+### 2.1 목표
+
+1. 캔버스의 메모와 문서 카드에서 주장을 뽑는다.
+2. 주장마다 허용 문서와 공시 수치 안에서 근거를 찾고, "충분 · 보통 · 부족"으로 판정한다.
+3. 근거가 부족한 주장은 주장마다 최대 3번 다시 찾는다.
+4. 계약 모양(`docs/ai/api-spec.md` 2.4)의 결과를 job-shell에 돌려준다.
+
+### 2.2 하지 않는 것
+
+- 질문 예측과 예측모델(Jupeter) 호출. Jupeter는 "애널리스트가 무엇을 다룰지"를 예측하도록 학습한 모델이다. 주장이 근거로 뒷받침되는지 판정하는 용도가 아니다.
+- 결과 모양(계약) 변경. research 저장과 화면이 지금 모양으로 개발되어 있다.
+- 대시보드 카드 근거. MVP에서는 건너뛰고 `meta.skippedCards`에 남긴다(agent-pipeline.md G3).
+- retrieval 조회 로직 구현. 이 문서는 에이전트가 retrieval에 무엇을 요구하는지만 적는다(8장).
+
+### 2.3 실패로 보는 것
+
+아래 중 하나라도 일어나면 결과가 계약 모양이어도 실패로 본다.
+
+- 결과의 숫자가 LLM이 만든 값이다. 숫자는 코드가 계산한다(루트 `AGENTS.md` 4장).
+- 기준 시점 이후 자료나 허용 문서 밖 자료가 결과나 LLM 입력에 들어간다.
+- 근거가 없는 주장이 "충분"으로 나온다.
+- 결과의 cite가 근거 후보에 없는 값이다(LLM이 지어낸 cite).
+
+## 3. 고정된 제약
+
+| # | 제약 | 출처 | 상태 |
+|---|---|---|---|
+| K1 | 요청 모양은 `AnalysisJobRequest`(분석 실행 번호, 기준 시점, 사용자 입력, 데이터 판, 허용 문서, 캔버스 스냅샷)다 | `libs/job-shell/job_shell/jobs/router.py`, ai-contract 2.14 | [고정] |
+| K2 | 파이프라인 함수는 `(JobContext, payload) -> dict`다. 기준 시점과 허용 문서 ID는 `JobContext`에서만 읽는다. 사용자에게 보일 실패는 `PipelineError`로 낸다 | `libs/job-shell/job_shell/jobs/pipeline.py` | [고정] |
+| K3 | 결과 모양은 api-spec.md 2.4(`schemaVersion`, `review`, `meta`)다 | api-spec.md 2.4, `fake_analysis.py` | [고정] |
+| K4 | 기준 시점은 캔버스 분기의 마지막 날이다. 그날까지 발행된 자료만 쓴다. 걸러서 비어도 다른 자료로 채우지 않는다 | ai-contract 2.14 C2·C9, 루트 `AGENTS.md` 4장 | [고정] |
+| K5 | 근거 ID(cite)는 공시 표 셀 `[{tableId}#r{행}c{열}]`, 문서 `[doc:{documentVersionId}]`, 문서 수치 `[doc:{id}#f{번호}]` 중 하나다 | api-spec.md 1.1, ai-contract 2.14 C10 | [고정] |
+| K6 | 사실(`insights[].facts[]`)은 `cite`와 `publishedDate`가 필수다. 여러 근거로 계산한 사실은 발행일이 가장 늦은 근거를 `cite`로 붙인다 | ai-contract 2.14 (2026-12-01) | [고정] |
+| K7 | 숫자 계산과 단위 변환은 코드가 한다. LLM 응답의 숫자를 그대로 믿지 않는다 | 루트 `AGENTS.md` 4장 | [고정] |
+| K8 | research는 저장할 때 cite 범위(C10)와 발행일(C9)을 다시 확인하고, 통과하지 못한 근거를 뺀다 | ai-contract 2.14 C6·C9·C10 | [고정] |
+| K9 | agent는 DuckDB와 ChromaDB를 직접 열지 않는다. retrieval을 거친다 | 루트 `AGENTS.md` 3장 | [고정] |
+
+## 4. 방법 선택
+
+| 방법 | 내용 | 장점 | 단점 |
+|---|---|---|---|
+| **A. LangGraph 그래프** | 단계를 노드로, "부족하면 검색으로 돌아가기"를 조건 연결로 만든다 | 되돌아가는 흐름이 그래프로 보인다. 단계별 상태를 추적하기 쉽다 | 새 의존성이다. 질문 예측(일반 파이썬)과 방식이 다르다 |
+| B. 일반 파이썬 | 질문 예측(`prediction/pipeline.py`)처럼 함수를 차례로 부른다. 다시 찾기는 반복문이다 | 서비스 안의 방식이 하나다. 테스트가 쉽다 | 흐름이 복잡해지면 코드가 길어진다 |
+| C. 도구 호출 에이전트 | LLM에 검색 도구를 주고 검색 횟수를 제한한다 | LLM이 검색어를 가장 유연하게 고른다 | 실행마다 결과가 달라 테스트가 어렵다. 범위 강제를 도구에 모두 넣어야 한다 |
+
+**A를 쓴다 [결정].** 다시 찾기라는 되돌아가는 흐름이 있고, 이슈 담당자가 LangGraph로 정했다.
+
+- LangGraph 버전은 구현 이슈에서 후보와 근거를 보이고 팀 확인을 받아 고정한다(루트 `AGENTS.md` 6장). [미정]
+- 질문 예측과 공통인 것(LLM 주입 방식, 글 속 숫자 검사)은 같은 코드를 쓴다(7.3). [제안]
+
+## 5. 그래프
+
+### 5.1 전체 모양
+
+```mermaid
+flowchart LR
+  classDef io fill:#ffffff,stroke:#94a3b8,color:#334155
+  classDef db fill:#fffbeb,stroke:#f59e0b,color:#b45309
+  classDef code fill:#eff6ff,stroke:#3b82f6,color:#1d4ed8
+  classDef llm fill:#f5f3ff,stroke:#8b5cf6,color:#6d28d9
+
+  START([입력]):::io
+  EXPAND[(① expand<br/>캔버스 펼치기<br/>retrieval → DuckDB)]:::db
+  CALC[② compute<br/>숫자 계산]:::code
+  CLAIM[③ extract_claims<br/>메모 분류 · 주장 뽑기]:::llm
+  SEARCH[(④ search<br/>근거 검색<br/>retrieval → ChromaDB)]:::db
+  JUDGE[⑤ judge<br/>주장마다 판정]:::llm
+  WRITE[⑥ write<br/>총평 · 정리 글 · 인사이트 해석]:::llm
+  CHECK[⑦ verify<br/>결과 확인]:::code
+  END([결과 JSON]):::io
+
+  START --> EXPAND --> CALC --> CLAIM --> SEARCH --> JUDGE
+  JUDGE -- "다시 찾을 주장 있음" --> SEARCH
+  JUDGE -- "다시 찾을 주장 없음" --> WRITE
+  WRITE --> CHECK --> END
+```
+
+- ①·②·⑦은 코드, ③·⑤·⑥은 LLM, ①·④는 retrieval을 부른다.
+- 이슈 #293 초안 그림과 다른 점: **⑥ write를 더했다 [제안].** 결과에는 총평(`overall`), 정리 글(`note`), 인사이트 해석(`insights[].ai`)이 필요하다. 이 글은 모든 판정이 끝난 뒤 한 번에 써야 판정과 어긋나지 않는다.
+- 메모 분류(지시 · 근거 · 의견)는 ③이 함께 한다. 결과의 `memos[]`에 필요하다. [제안]
+
+### 5.2 상태(State)
+
+그래프가 노드 사이에 넘기는 값이다. 노드는 자기 칸만 채운다.
+
+| 칸 | 채우는 노드 | 내용 |
+|---|---|---|
+| `ctx` | 입력 | `JobContext`(기준 시점, 허용 문서 ID). 아무 노드도 바꾸지 않는다 |
+| `payload` | 입력 | 요청 본문(캔버스, 허용 문서 목록, 데이터 판, 사용자 입력) |
+| `lines` | ① | 근거 줄 목록(5.3). 공시 표 셀과 문서 카드에서 만든다 |
+| `memo_sentences` | ① | 메모 카드, 카드 메모, 선 메모를 문장으로 나눈 목록(`key`, `text`, `where`, `cardId`, `linkId`, `author`) |
+| `skipped` | ① | 펼치지 못한 카드(`cardId`, `reason`) |
+| `facts` | ② | 사실 후보(`text`, `cite`, `publishedDate`). `moves`(크게 움직인 계정) 최대 5개 |
+| `code_findings` | ② | 코드가 찾은 지적(연결·별도 섞임, 사용자 수정값, 연결 없는 카드) |
+| `memos` | ③ | 메모 문장별 분류 |
+| `claims` | ③, ④, ⑤ | 주장 목록(5.4). 판정 상태와 다시 찾기 횟수를 함께 갖는다 |
+| `texts` | ⑥ | `overall`, `note`, `insights[].ai`, LLM 지적 |
+| `warnings`, `dropped_cites`, `blanked_texts` | 모든 노드 | `meta`에 들어갈 값 |
+
+### 5.3 근거 줄
+
+LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cite`, `label`, `value`, `unit`, `source`만 보인다. 발행일과 출처 식별자는 코드만 쓴다.
+
+```json
+{
+  "cite": "[20260318000532:D320000#r5c1]",
+  "cardId": "0d9f…",
+  "source": "공시",
+  "company": "SKT",
+  "tag": "da",
+  "label": "감가상각비",
+  "period": "2025Q4",
+  "value": 590.7,
+  "unit": "십억원",
+  "edited": false,
+  "text": null,
+  "publishedDate": "2026-03-18",
+  "origin": { "rceptNo": "20260318000532" }
+}
+```
+
+| 칸 | 규칙 |
+|---|---|
+| `source` | `공시`, `IR`, `AR`, `뉴스`, `사내 자료` |
+| `value`, `unit` | 코드가 단위를 바꾼 값(기본 십억원). 문서 문장 줄은 `null` |
+| `text` | 문서 조각의 문장. 공시 셀 줄은 `null` |
+| `edited` | 캔버스에서 사용자가 고친 셀이면 `true`. 근거로는 인정하지만 `ok: false`다 |
+| `publishedDate` | 공시는 접수일, 문서는 발행일. 모르면 줄을 만들지 않는다 |
+
+### 5.4 주장 상태
+
+```json
+{
+  "id": "m3.0",
+  "text": "AI DC 감가상각 증가분은 하반기부터 반영된다",
+  "from": "사용자 주장 · 김센터",
+  "source": "사용자 주장",
+  "cardId": "a12…",
+  "tags": ["da", "ai_dc"],
+  "company": "SKT",
+  "candidates": ["[20260318000532:D320000#r5c1]", "[doc:41]"],
+  "queries": ["AI DC 감가상각 증가분은 하반기부터 반영된다"],
+  "retries": 0,
+  "verdict": "부족",
+  "need": "가동 시점과 회수 기간을 보여 줄 IR 자료가 필요합니다",
+  "evidence": [ { "cite": "[doc:41]", "fit": "…", "ok": true } ],
+  "nextQuery": "AI 데이터센터 가동 시점 감가상각 개시"
+}
+```
+
+- `candidates`: 이 주장의 근거 후보 cite 목록. ④가 검색할 때마다 더한다(중복 제거).
+- `queries`: 이미 쓴 검색어. 같은 검색어를 다시 쓰지 않는다.
+- `retries`: 다시 찾은 횟수. 첫 검색은 세지 않는다.
+
+### 5.5 다시 찾기 규칙
+
+⑤ 뒤의 조건 연결 함수(코드)가 정한다.
+
+1. 주장마다 따로 센다 [결정]. 주장 A의 다시 찾기는 주장 B에 영향을 주지 않는다.
+2. 아래를 모두 만족하는 주장이 하나라도 있으면 ④로 돌아간다.
+   - `verdict`가 "부족"이다.
+   - `retries`가 3 미만이다 [결정].
+   - `nextQuery`가 비어 있지 않고, `queries`에 없는 검색어다 [제안].
+3. ④와 ⑤는 돌아온 뒤 위 조건을 만족하는 주장만 다시 처리한다. 판정이 끝난 주장은 다시 판정하지 않는다.
+4. 주장 개수에 상한을 두지 않는다 [결정]. 모든 주장이 다시 찾기를 할 수 있다.
+5. 다시 찾은 주장의 판정은 마지막 판정을 쓴다. 근거 후보는 모든 검색 결과를 합친 것이다.
+
+새 근거가 나오지 않아도 바로 멈추지 않는다 [제안]. 다른 검색어로 찾으면 다른 조각이 나올 수 있기 때문이다. LLM이 더 찾을 검색어가 없다고 보면 `nextQuery`를 비우고, 그 주장은 거기서 멈춘다.
+
+### 5.6 호출 수
+
+주장이 N개일 때 LLM 호출은 최대 `1(③) + N(첫 판정) + 3N(다시 찾기) + 1(⑥)` = `4N + 2`번이다.
+
+| 주장 수 | 최대 호출 |
+|---|---|
+| 5 (예시 캔버스) | 22 |
+| 10 | 42 |
+| 20 | 82 |
+
+- job-shell에는 작업 실행 시간 제한이 없다(`shutdown_timeout`은 서버 종료 때만 쓴다). 그래서 호출 수가 늘어도 막는 장치가 지금은 없다.
+- 구현 이슈에서 둘 중 하나를 정한다 [미정]: ⓐ 에이전트 안에 전체 실행 시간 상한을 두고 넘으면 남은 다시 찾기를 멈춘다 ⓑ job-shell에 실행 시간 제한을 더한다(backend 담당).
+- 같은 회차의 판정은 주장마다 독립이므로 동시에 부른다(LangGraph `Send`) [제안]. 호출 수는 같지만 걸리는 시간이 줄어든다.
+
+## 6. 노드별 입출력
+
+### ① expand — 캔버스 펼치기 (코드 + retrieval)
+
+| 입력 | 출력 |
+|---|---|
+| `payload.canvas`, `payload.allowed_documents`, `payload.data_version`, `ctx` | `lines`, `memo_sentences`, `skipped` |
+
+| 카드 | 처리 |
+|---|---|
+| `table` | 고른 행·열의 셀마다 근거 줄 한 개. 값은 retrieval 재무 수치 조회로 받는다. 공시일과 열의 기간이 기준 시점 이하인 값만. `data_version`이 없으면 건너뛰고 `NO_DATA_VERSION`을 남긴다 |
+| `compare`, `chart` | 근거 줄을 만들지 않는다. 원본 표 카드의 줄을 가리킨다 |
+| `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다 |
+| `dash` | 건너뛰고 `DASH_NOT_SUPPORTED`를 남긴다 |
+| `memo`, 카드 메모, 선 메모 | 근거 줄이 아니다. 문장으로 나눠 `memo_sentences`에 넣는다 |
+
+### ② compute — 숫자 계산 (코드)
+
+| 입력 | 출력 |
+|---|---|
+| `lines`, 표 카드의 고른 열 전체 값 | `facts`, `code_findings` |
+
+- 단위 변환(원 → 십억원), 증감률, 크게 움직인 계정(`moves`, 최대 5개)을 계산한다.
+- 사실의 `cite`는 비교 열 셀이다. 두 공시의 값을 섞으면 발행일이 가장 늦은 근거를 붙인다(K6).
+- 연결·별도가 섞인 비교, 사용자 수정값, 연결이 없는 카드를 `code_findings`로 남긴다.
+
+### ③ extract_claims — 메모 분류와 주장 뽑기 (LLM)
+
+| 입력 | 출력 |
+|---|---|
+| `memo_sentences`, 문서 카드 요약의 첫 문장, 연결 목록, `payload.user_input` | `memos`(문장별 `kind`), `claims`(근거 없음) |
+
+- 주장은 두 곳에서 나온다(화면 목업 `services/frontend/src/local/ai.ts`와 같다).
+  1. "의견"으로 분류한 메모 문장
+  2. 문서 카드 요약의 첫 문장. 요약이 없으면 뉴스만 제목을 쓴다
+- 주장 순서는 메모 주장이 먼저, 문서 카드 주장이 나중이다 [제안].
+- 주장마다 개념 태그(`tags`)와 회사(`company`)를 붙인다. 태그 목록은 코드가 입력으로 준다. LLM은 그 목록 밖의 태그를 쓰지 않는다.
+- 숫자와 근거를 출력하지 않는다.
+- 지침: `prompts/extract_claims.md`(7장).
+
+### ④ search — 근거 검색 (코드 + retrieval)
+
+| 입력 | 출력 |
+|---|---|
+| 처리할 주장(첫 회차는 모두, 이후는 5.5 조건을 만족하는 주장), `ctx` | 주장의 `candidates`, `queries`, `retries`, 새 문서 근거 줄 |
+
+- 검색어: 첫 회차는 주장 문장, 이후는 `nextQuery`다.
+- retrieval 문서 검색에 기준 시점과 허용 문서 ID를 넘긴다. 허용 문서가 0개면 검색하지 않는다(retrieval이 최소 1개를 요구하고, 전체 문서로 되돌리지 않는다).
+- 검색 결과의 조각마다 문서 근거 줄을 만든다(`[doc:{documentVersionId}]`, `text`, `publishedDate`). 발행일이 기준 시점보다 늦거나 허용 문서 밖이면 버린다. retrieval이 이미 거르지만 agent도 한 번 더 확인한다(C9 "둘 다").
+- 공시 셀 후보: 주장의 `tags`와 같은 계정의 줄, 주장 카드와 연결된 카드의 줄을 `candidates`에 더한다. 회사가 있으면 그 회사 줄만 더한다(SKB 주장은 SKT 연결 값 포함).
+- 주장이 나온 카드 자신의 줄은 후보에서 뺀다(화면 목업과 같다).
+- 후보마다 `sameTag`(주장과 같은 태그), `linked`(주장 카드와 선으로 이어짐), `sameCompany`(주장과 같은 회사)를 계산해 ⑤에 넘긴다. LLM이 직접 근거를 가릴 때 쓴다.
+
+### ⑤ judge — 판정 (LLM, 주장마다)
+
+| 입력 | 출력 |
+|---|---|
+| 주장 하나, 그 주장의 근거 후보(`cite`, `label`, `value`, `unit`, `source`, `text`), `payload.user_input` | `evidence[]`(`cite`, `fit`, `ok`), `verdict`, `need`, `nextQuery` |
+
+- 판정 기준은 화면 목업과 같다 [제안].
+  - **충분**: 직접 근거인 공시 숫자가 있고, 근거 출처가 두 종류 이상이다.
+  - **보통**: 직접 근거가 있지만 출처가 한 종류이거나, 간접 근거·비교 값만 있다.
+  - **부족**: 근거가 없다.
+- 근거가 주장과 반대 방향이면(예: 주장은 "감가상각 증가", IR은 "감소 추세") 그 근거는 `ok: false`이고 `fit`에 반대 방향임을 적는다. 반대 근거만 있으면 "부족"이다 [제안].
+- 근거는 후보 목록의 cite로만 가리킨다. 최대 4개.
+- "부족"이면 `nextQuery`에 다음 검색어를 쓴다. 더 찾을 것이 없으면 비운다.
+- 지침: `prompts/judge.md`.
+
+### ⑥ write — 글 쓰기 (LLM)
+
+| 입력 | 출력 |
+|---|---|
+| 판정이 끝난 `claims`, `facts`, `code_findings`, `payload.user_input` | `overall`(`verdict`, `text`), `note`(Markdown, cite 포함), `insights[].ai`, LLM 지적 |
+
+- 숫자는 입력에 있는 값만 쓴다. 새로 계산하지 않는다.
+- 지침: `prompts/write.md`.
+
+### ⑦ verify — 결과 확인 (코드)
+
+1. 주장의 근거 cite가 그 주장의 `candidates`에 없으면 뺀다. 뺀 수를 `droppedCites`에 더한다.
+2. 근거마다 `label`, `source`, `publishedDate`를 근거 줄에서 붙인다. LLM이 쓴 값을 쓰지 않는다.
+3. 판정을 코드로 한 번 더 본다 [제안]. 남은 근거로 ⑤의 "충분" 조건(`ok: true`인 공시 근거가 있고, 출처가 두 종류 이상)을 만족하지 않으면 "보통"으로 낮춘다. 근거를 모두 잃은 주장은 "부족"이다. LLM 판정이 더 높아도 따르지 않는다.
+4. 글(`overall.text`, `note`, `insights[].ai`)의 숫자를 근거 줄 값·사실과 대조한다. 맞지 않으면 그 글을 비우고 `blankedTexts`에 위치를 남긴다. 글을 고쳐 쓰지 않는다.
+5. 사실 중 `cite`나 `publishedDate`가 없는 것은 뺀다(K6).
+6. `findings`는 `code_findings`와 LLM 지적을 합친다. `cardId`가 스냅샷에 없으면 뺀다. "부족" 주장의 카드에는 `bad` 지적을 더한다(화면 목업과 같다).
+7. `meta`를 채운다: `skippedCards`, `droppedCites`, `blankedTexts`, `dataVersionId`, `warnings`.
+
+## 7. 지침 md
+
+### 7.1 파일 구성 [제안]
+
+```
+services/agent/analysis/prompts/
+├── system.md           공통 규칙. 모든 LLM 노드의 시스템 프롬프트 앞부분
+├── extract_claims.md   ③ 메모 분류와 주장 뽑기
+├── judge.md            ⑤ 판정과 다음 검색어
+└── write.md            ⑥ 총평 · 정리 글 · 인사이트 해석
+```
+
+- 노드는 `system.md` + 자기 지침 파일을 이어 붙여 시스템 프롬프트로 쓴다.
+- 입력 데이터(주장, 근거 후보)는 시스템 프롬프트가 아니라 사용자 메시지(JSON)로 넘긴다. 지침은 실행마다 같고, 데이터만 바뀐다.
+- 출력 JSON 스키마는 코드(pydantic)가 정하고 LLM 호출에 함께 넘긴다. 지침 md에는 입력·출력 칸의 뜻과 예시를 적는다. 스키마와 지침이 다르면 스키마가 맞고, 지침을 고친다.
+- 지침 md의 예시 글에는 입력에 없는 숫자(예: "5G"의 5)를 넣지 않는다. LLM이 예시를 따라 쓰면 글 속 숫자 검사에 걸린다.
+- 서비스가 시작할 때 파일을 한 번 읽는다. 결과 재현을 위해 파일 내용의 해시를 로그에 남긴다.
+
+### 7.2 파일별 내용
+
+| 파일 | 들어갈 내용 |
+|---|---|
+| `system.md` | 역할(재무기획 담당자의 근거 검토를 돕는 애널리스트), 입력의 뜻, 숫자를 만들지 않는다, 근거는 입력의 cite로만 가리킨다, 입력에 없는 사실을 지어내지 않는다, 기준 시점 이후 자료는 입력에 없으며 그 이유, 출력은 JSON만, 한국어 |
+| `extract_claims.md` | 지시 · 근거 · 의견의 구분 기준과 예, 주장으로 뽑는 것과 뽑지 않는 것, 주장 문장을 다듬는 범위(뜻을 바꾸지 않음), 태그와 회사를 고르는 규칙 |
+| `judge.md` | 충분 · 보통 · 부족 기준(6장 ⑤), 직접 근거와 간접 근거의 구분, 반대 방향 근거, 사용자 수정값, `fit` 문장 쓰는 법, `need` 문장 쓰는 법, `nextQuery` 쓰는 법(앞의 검색어와 다른 관점, 필요한 자료 종류를 담는다) |
+| `write.md` | 총평 판정과 문장, 정리 글 구성(Markdown, 문장마다 cite), 인사이트 해석은 사실에 있는 숫자만, 지적을 쓰는 기준 |
+
+`prompts/` 안의 md는 **에이전트가 읽는 지침**이다. 사람이 읽는 설계는 이 문서다. 지침 md에 설계 이유를 길게 쓰지 않는다.
+
+### 7.3 질문 예측과 공유할 것 [제안]
+
+- LLM 주입 방식: `Callable[[messages, json_schema], Any]`(`prediction/questions.py`의 `LLM`). 공급자를 코드에 고정하지 않는다.
+- 글 속 숫자 검사: `prediction/pipeline.py`의 `numbers`, `unsupported`. 구현 이슈에서 두 파이프라인이 함께 쓰는 모듈로 옮긴다.
+- retrieval 호출: 질문 예측처럼 함수로 주입한다. 테스트는 가짜 함수로 한다.
+
+## 8. 선행 조건
+
+| # | 내용 | 막히는 곳 | 담당 |
+|---|---|---|---|
+| P1 | retrieval 두 경로가 아직 `501`이다(`services/retrieval/stores.py` TODO) | ①, ④ 전체 | ai(retrieval) |
+| P2 | 표 카드 cite(`tableId`·행·열)와 DuckDB 셀의 대응이 정해지지 않았다(agent-pipeline.md G1). 지금 재무 수치 조회는 회사와 기준 시점만 받는다 | ① 표 카드, 질문 예측의 가정 | ai(retrieval) + frontend + backend |
+| P3 | 재무 수치 조회가 데이터 판(`dataVersion`)을 받지 않는다(agent-pipeline.md G4) | ① | ai(retrieval) |
+| P4 | ChromaDB 조각 메타데이터에 `document_version_id`가 없다(document-loading.md "남은 것"). 그래서 허용 문서 필터와 `[doc:{id}]` cite를 만들 수 없다 | ④ | ai(ingest) + backend |
+| P5 | 업로드한 사내 자료는 ChromaDB에 넣지 않는다. 읽는 경로가 없다 | ④ 사내 자료 근거 | ai + backend |
+| P6 | 업로드 자료를 외부 LLM에 보낼 범위가 정해지지 않았다(#290) | ③, ⑤, ⑥ 입력 | docs(#290) |
+| P7 | 문서 카드의 요약·수치(`figures`)를 agent가 얻을 경로가 없다. 요청의 허용 문서는 내용을 싣지 않고, 화면 목업은 브라우저 안의 목업 자료를 읽는다. 캔버스 스냅샷의 문서 카드에 요약이 실리는지, retrieval에 문서 요약 조회를 더할지 정해야 한다 | ① 문서 카드, ③ 문서 카드 주장 | ai(retrieval) + backend |
+| P8 | 개념 태그 목록(`da`, `capex`, `ai_dc` 등)의 원본이 화면 목업(`data.json`의 `concepts`)에만 있다. agent가 같은 목록을 쓰려면 원본 위치를 정해야 한다 | ③ 태그, ④ 공시 셀 후보 | ai + frontend |
+
+P1~P8이 풀리기 전에도 그래프와 지침은 만들 수 있다. retrieval을 가짜 함수로 주입하고, 화면 목업 데이터(`services/frontend/src/local/data.json`)로 시험한다.
+
+## 9. 예시 흐름
+
+예시 캔버스(`예시 불러오기`, 2분기 캔버스로 가정)로 본 흐름이다. 주장 문장과 판정은 LLM이 정하므로 예상이다.
+
+1. ③이 주장 5개를 뽑는다. 메모 "AI DC 감가상각 증가분은 하반기부터 반영될 것 같음"(의견, 주장 1)과 문서 카드 4장의 요약 첫 문장(주장 2~5)이다. "회수 기간 근거 보강 필요"는 지시로 분류되어 주장이 아니다.
+2. ④가 5개 모두 주장 문장으로 검색한다. ⑤가 5개를 동시에 판정한다.
+3. 주장 1은 사내 예산안("감가상각비 약 450억 증가 추정")만 있고 시점 근거가 없다. IR은 "감가상각비 감소 추세"라 반대 방향이다. 판정은 "부족"이고, 다음 검색어는 "AI 데이터센터 가동 시점 감가상각 개시"다.
+4. 주장 1만 ④로 돌아간다. 3번 다시 찾아도 새 근거가 없으면 "부족"으로 끝난다.
+5. ⑥이 총평과 정리 글을 쓰고, ⑦이 cite와 숫자를 확인한다.
+
+## 10. 코드 위치와 시험 [제안]
+
+- 코드: `services/agent/analysis/`(`graph.py` 그래프 조립, `state.py` 상태, `nodes/` 노드, `prompts/` 지침 md). 질문 예측(`services/agent/prediction/`)과 나란히 둔다.
+- 등록: 질문 예측과 같은 등록 함수(`PIPELINE_ENTRYPOINT`가 가리키는 `register`)에 `JobType.ANALYSIS`를 붙인다. 붙이기 전까지 job-shell은 가짜 모드 결과(`fake_analysis.py`)를 쓴다.
+- 시험(pytest):
+  - 코드 노드(①②④⑦)는 입력과 출력을 고정해 시험한다.
+  - LLM 노드는 가짜 LLM(고정 응답)으로 시험한다. 지어낸 cite, 틀린 숫자, 반대 방향 근거, 빈 `nextQuery`를 넣어 ⑦과 다시 찾기가 맞게 처리하는지 본다.
+  - 다시 찾기: 항상 "부족"을 내는 가짜 LLM으로 주장마다 다시 찾기가 정확히 3번에서 멈추는지 본다.
+  - 결과 모양: 계약 모양과 같은지 `fake_analysis.py`의 결과와 같은 시험으로 확인한다.
+
+## 11. 남은 결정
+
+| 항목 | 상태 | 정할 곳 |
+|---|---|---|
+| LangGraph 버전 | [미정] | 구현 이슈(팀 확인) |
+| 전체 실행 시간 상한(5.6) | [미정] | 구현 이슈, 필요하면 backend와 |
+| LLM 공급자와 모델 | [미정] | 질문 예측과 같은 설정을 따른다. 구현 이슈 |
+| 판정 회차의 동시 호출 수 상한 | [미정] | 구현 이슈 |
+| 업로드 자료의 외부 LLM 전송 범위 | [미정] | #290 |
