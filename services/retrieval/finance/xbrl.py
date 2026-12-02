@@ -76,6 +76,11 @@ def same_matches(cur) -> dict[str, str]:
     return out
 
 
+def cached_same_matches(opened) -> dict[str, str]:
+    """판마다 한 번만 읽는다(OpenVersion.memo)."""
+    return opened.memo("same_matches", lambda: same_matches(opened.cursor()))
+
+
 def display_order(edges: list[tuple[str, str, float, bool]]) -> tuple[list[tuple[str, bool]], dict[str, str]]:
     """표시 구조 연결선(parent, child, ord, 기초 라벨 여부) → (위에서부터 깊이 우선으로 처음 나온 (개념, 기초 여부) 순서,
     개념 → 부모). 적재기의 display_order와 같은 방법이라, 같은 원본이면 같은 순서가 나온다(행 번호 안정성).

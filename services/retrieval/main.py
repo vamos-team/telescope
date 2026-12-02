@@ -10,7 +10,7 @@ from auth import verify_internal_api_key
 from config import Settings
 from data_version import DataVersionStore
 from errors import RetrievalError
-from routers import screen
+from screen.router import router as screen_router
 from stores import ChromaStore, DuckDbStore, ReadOnlyQueryUnavailable
 
 logger = logging.getLogger(__name__)
@@ -33,15 +33,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         resolved = settings or Settings()
-        app.state.settings = resolved
         app.state.duckdb = DuckDbStore(resolved.s3_bucket, resolved.aws_region)
         app.state.chroma = ChromaStore(resolved.chroma_url)
-        app.state.versions = DataVersionStore(resolved)
-        yield
-        app.state.versions.close()
+        versions = DataVersionStore(resolved)
+        yield {"settings": resolved, "versions": versions}
+        versions.close()
 
     app = FastAPI(lifespan=lifespan)
-    app.include_router(screen.router)
+    app.include_router(screen_router)
 
     @app.exception_handler(ReadOnlyQueryUnavailable)
     async def not_implemented(_, exc: ReadOnlyQueryUnavailable) -> JSONResponse:

@@ -37,17 +37,14 @@ class TableRequest(ScopedRequest):
 
 def lease_version(request: Request, version: DataVersion) -> AbstractContextManager[OpenVersion]:
     """조회 동안 판을 빌린다. 빌린 판은 상한 정리로 닫히지 않는다."""
-    return request.app.state.versions.lease(version)
+    return request.state.versions.lease(version)
 
-
-def same_matches(opened: OpenVersion) -> dict[str, str]:
-    return opened.memo("same_matches", lambda: xbrl.same_matches(opened.cursor()))
 
 
 @router.post("/filings/tables/{table_id}")
 def filing_table(table_id: str, body: TableRequest, request: Request) -> dict[str, Any]:
     with lease_version(request, body.data_version) as opened:
-        table = get_table(opened.cursor(), table_id, as_of=body.as_of_date, same=same_matches(opened))
+        table = get_table(opened.cursor(), table_id, as_of=body.as_of_date, same=xbrl.cached_same_matches(opened))
     return {**table, "dataset": {**table["dataset"], "dataVersionId": opened.version.id}}
 
 
@@ -63,7 +60,7 @@ def financial_metrics(body: MetricsRequest, request: Request) -> dict[str, Any]:
     with lease_version(request, body.data_version) as opened:
         result = query_metrics(opened.cursor(), companies=body.companies, metrics=body.metrics,
                                period_from=body.period_from, period_to=body.period_to, as_of=body.as_of_date,
-                               same=same_matches(opened))
+                               same=xbrl.cached_same_matches(opened))
     return {**result, "dataset": {**result["dataset"], "dataVersionId": opened.version.id}}
 
 
@@ -75,6 +72,6 @@ class SearchRequest(ScopedRequest):
 @router.post("/filings/search")
 def filing_search(body: SearchRequest, request: Request) -> dict[str, Any]:
     with lease_version(request, body.data_version) as opened:
-        index = opened.memo("table_index", lambda: TableIndex(opened.cursor(), same_matches(opened)))
+        index = opened.memo("table_index", lambda: TableIndex(opened.cursor(), xbrl.cached_same_matches(opened)))
         data = search_tables(index, body.q, as_of=body.as_of_date, limit=body.limit)
     return {"data": data, "dataset": {"dataVersionId": opened.version.id}}
