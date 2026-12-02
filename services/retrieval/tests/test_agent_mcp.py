@@ -208,3 +208,29 @@ def test_read_uploaded_document_errors(server, doc, code) -> None:
 def test_compact_keeps_value_and_cite_only(cur) -> None:
     out = FinancialGrid.from_grid(query_grid(cur, "00159023", ["revenue"]), 1, compact=True).model_dump()
     assert set(out["rows"][0]) == {"quarter", "account", "value", "cite"}
+
+
+def test_lease_enters_and_exits_off_the_event_loop() -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from agent_mcp.deps import leased_version, parse_scope
+
+    seen = {}
+
+    class Versions:
+        @contextmanager
+        def lease(self, version):
+            seen["enter"] = threading.get_ident()
+            yield "opened"
+            seen["exit"] = threading.get_ident()
+
+    async def go():
+        loop_thread = threading.get_ident()
+        request = SimpleNamespace(state=SimpleNamespace(versions=Versions()))
+        async with leased_version(parse_scope(SCOPE), request) as opened:
+            assert opened == "opened"
+        return loop_thread
+
+    loop_thread = _run(go())
+    assert seen["enter"] != loop_thread and seen["exit"] != loop_thread

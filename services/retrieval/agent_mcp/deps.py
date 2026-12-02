@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
 
@@ -110,14 +111,31 @@ def current_scope(headers: dict[str, str] = CurrentHeaders()) -> Scope:
     return scope
 
 
-@contextmanager
-def leased_version(
+@asynccontextmanager
+async def leased_version(
     scope: Scope = Depends(current_scope), request: Request = CurrentRequest()
-) -> Iterator[OpenVersion]:
+) -> AsyncIterator[OpenVersion]:
+    """판 빌리기(처음 보는 판은 S3 받기·DuckDB 열기)와 반납을 워커 스레드에서 한다.
+    의존성은 이벤트 루프에서 풀리므로, 그대로 두면 받는 동안 화면 요청과 /health까지 멈춘다.
+    빌리는 중에 요청이 취소되면, 빌리기가 끝난 뒤 반납한다."""
     if scope.data_version is None:
         raise InvalidScope("이 작업에는 데이터 판이 없습니다.")
-    with request.state.versions.lease(scope.data_version) as opened:
+    lease = request.state.versions.lease(scope.data_version)
+    enter = asyncio.ensure_future(asyncio.to_thread(lease.__enter__))
+    try:
+        opened = await asyncio.shield(enter)
+    except asyncio.CancelledError:
+        enter.add_done_callback(lambda t: _release_after(t, lease))
+        raise
+    try:
         yield opened
+    finally:
+        await asyncio.shield(asyncio.to_thread(lease.__exit__, None, None, None))
+
+
+def _release_after(entered: asyncio.Future, lease) -> None:
+    if not entered.cancelled() and entered.exception() is None:
+        asyncio.get_running_loop().run_in_executor(None, lease.__exit__, None, None, None)
 
 
 def allowed_documents(scope: Scope = Depends(current_scope)) -> tuple[str, ...]:
