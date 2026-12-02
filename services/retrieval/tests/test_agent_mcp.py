@@ -1,0 +1,139 @@
+"""agent용 MCP 입구(/mcp). 실제 HTTP 서버를 띄워 MCP 클라이언트로 연결한다."""
+import asyncio
+import json
+import socket
+import threading
+import time
+
+import httpx
+import pytest
+import uvicorn
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+from agent_mcp.schemas import FinancialGrid
+from config import Settings
+from finance.grid import query_grid
+from main import create_app
+from tests.conftest import API_KEY, FIXTURE
+
+SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-Of-Date": "2026-12-31",
+         "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42"}
+
+
+@pytest.fixture(scope="module")
+def server(data_root):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    app = create_app(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root), mcp_max_concurrency=2))
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    while not srv.started:
+        time.sleep(0.02)
+    yield f"http://127.0.0.1:{port}"
+    srv.should_exit = True
+    thread.join(5)
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+async def _call(url, tool, args, headers=None, **kw):
+    async with Client(StreamableHttpTransport(f"{url}/mcp/", headers=headers or SCOPE)) as c:
+        return await c.call_tool(tool, args, raise_on_error=False, **kw)
+
+
+def _error(result) -> dict:
+    assert result.is_error
+    return json.loads(result.content[0].text)
+
+
+def test_tools_have_no_scope_arguments(server) -> None:
+    async def go():
+        async with Client(StreamableHttpTransport(f"{server}/mcp/", headers=SCOPE)) as c:
+            return await c.list_tools()
+    tools = {t.name: t for t in _run(go())}
+    assert set(tools) == {"get_filing_table", "query_financials"}
+    for t in tools.values():
+        props = set(t.input_schema["properties"])
+        assert not props & {"scope", "opened", "as_of_date", "data_version", "duckdb_path", "allowed_document_ids"}
+        assert t.description and t.output_schema
+        assert t.annotations.read_only_hint and t.annotations.idempotent_hint
+
+
+def test_wrong_api_key_is_401(server) -> None:
+    for headers in ({}, {"X-Internal-Api-Key": "wrong"}):
+        res = httpx.post(f"{server}/mcp/", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        assert res.status_code == 401 and res.json()["code"] == "UNAUTHORIZED"
+
+
+@pytest.mark.parametrize("drop,change", [
+    ("X-Scope-As-Of-Date", None),
+    ("X-Scope-Job-Id", None),
+    ("X-Scope-Duckdb-Path", None),                                   # 판 id만 있고 경로가 없다
+    (None, {"X-Scope-As-Of-Date": "2026/03/31"}),
+    (None, {"X-Scope-Duckdb-Path": "../secret.duckdb"}),
+])
+def test_bad_scope_is_tool_error(server, drop, change) -> None:
+    headers = {k: v for k, v in SCOPE.items() if k != drop} | (change or {})
+    body = _error(_run(_call(server, "get_filing_table", {"table_id": "20260318000001:D320000"}, headers)))
+    assert body["code"] in ("INVALID_SCOPE", "INVALID_DATA_VERSION")
+
+
+def test_no_data_version_means_no_table_tools(server) -> None:
+    headers = {k: v for k, v in SCOPE.items() if k not in ("X-Scope-Data-Version-Id", "X-Scope-Duckdb-Path")}
+    body = _error(_run(_call(server, "query_financials", {"corp_code": "00159023"}, headers)))
+    assert body["code"] == "INVALID_SCOPE"
+
+
+def test_get_filing_table_matches_screen_shape(server) -> None:
+    r = _run(_call(server, "get_filing_table", {"table_id": "20260318000001:D320000", "max_rows": 1}))
+    t = r.structured_content
+    assert (t["table_id"], t["rcept_date"], t["basis"]) == ("20260318000001:D320000", "2026-03-18", "consolidated")
+    assert t["cols"][0] == {"c": 0, "name": "당기", "period_type": "duration",
+                            "start_date": "2025-01-01", "end_date": "2025-12-31"}
+    assert t["rows"] == [{"r": 0, "label": "영업수익", "concept": "ifrs-full_Revenue", "std_concept": "ifrs-full_Revenue",
+                          "depth": 0, "path": "", "values": [17000, 16000]}]
+    assert (t["total_rows"], t["truncated"]) == (3, True)
+    assert t["cite_format"] == "[20260318000001:D320000#r{r}c{c}]"
+
+
+def test_as_of_hides_later_table(server) -> None:
+    headers = SCOPE | {"X-Scope-As-Of-Date": "2026-03-31"}
+    body = _error(_run(_call(server, "get_filing_table", {"table_id": "20260515000001:D320000"}, headers)))
+    assert body["code"] == "TABLE_NOT_FOUND"
+
+
+def test_unknown_account_error_lists_valid_keys(server) -> None:
+    body = _error(_run(_call(server, "query_financials", {"corp_code": "00159023", "accounts": ["sales"]})))
+    assert body["code"] == "INVALID_QUERY" and "revenue" in body["accounts"]
+
+
+def test_query_financials_last_quarter_follows_as_of(server) -> None:
+    headers = SCOPE | {"X-Scope-As-Of-Date": "2026-03-31"}
+    r = _run(_call(server, "query_financials", {"corp_code": "SKT", "accounts": ["revenue"], "compact": True}, headers))
+    out = r.structured_content
+    assert out["quarters"][-1] == "2025Q4" and out["data_version_id"] == 1
+    assert out["rows"][-1] == {"quarter": "2025Q4", "account": "revenue", "value": 17000,
+                               "cite": "[20260318000001:D320000#r0c0]"}
+
+
+def test_two_jobs_at_once_keep_their_own_scope(server) -> None:
+    early = SCOPE | {"X-Scope-Job-Id": "early", "X-Scope-As-Of-Date": "2026-03-31"}
+    late = SCOPE | {"X-Scope-Job-Id": "late"}
+    args = {"corp_code": "00159023", "accounts": ["revenue"], "compact": True}
+
+    async def go():
+        calls = [_call(server, "query_financials", args, h) for h in (early, late) * 4]
+        return await asyncio.gather(*calls)
+    results = _run(go())
+    lasts = [r.structured_content["quarters"][-1] for r in results]
+    assert lasts == ["2025Q4", "2026Q1"] * 4
+
+
+def test_compact_keeps_value_and_cite_only(cur) -> None:
+    out = FinancialGrid.from_grid(query_grid(cur, "00159023", ["revenue"]), 1, compact=True).model_dump()
+    assert set(out["rows"][0]) == {"quarter", "account", "value", "cite"}

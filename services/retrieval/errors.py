@@ -44,3 +44,9 @@ class TableGone(RetrievalError):
 class InvalidQuery(RetrievalError):
     status_code = 422
     code = "INVALID_QUERY"
+
+
+class InvalidScope(RetrievalError):
+    """X-Scope-* 헤더가 없거나 틀렸다."""
+    status_code = 422
+    code = "INVALID_SCOPE"

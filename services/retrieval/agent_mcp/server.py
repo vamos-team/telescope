@@ -1,0 +1,28 @@
+from contextlib import AbstractAsyncContextManager
+from typing import Callable
+
+from fastapi import FastAPI
+from fastmcp import FastMCP
+
+from agent_mcp.http import Guard
+from agent_mcp.middleware import RetrievalErrors
+from agent_mcp.tools import TOOLS
+
+INSTRUCTIONS = """통신 3사(SKT·KT·LG유플러스)와 SK브로드밴드의 DART 공시 숫자를 읽는 도구입니다.
+기준 시점·데이터 판·허용 문서는 연결 헤더로 정해져 있어 도구 인자로 바꿀 수 없습니다.
+숫자는 원 단위 원본값이며, 근거로 쓸 때는 결과의 cite를 그대로 옮겨 적으세요."""
+
+
+def create_server() -> FastMCP:
+    server = FastMCP("telescope-retrieval", instructions=INSTRUCTIONS, middleware=[RetrievalErrors()],
+                     mask_error_details=True)
+    for t in TOOLS:
+        server.add_tool(t)
+    return server
+
+
+def mount(app: FastAPI, server: FastMCP) -> Callable[[FastAPI], AbstractAsyncContextManager]:
+    """/mcp에 붙이고, 앱 lifespan 안에서 열어야 하는 MCP lifespan을 돌려준다."""
+    http = server.http_app(path="/", stateless_http=True, json_response=True)
+    app.mount("/mcp", Guard(http))
+    return http.lifespan

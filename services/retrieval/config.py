@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # 로컬 개발·테스트 전용: 설정하면 S3 대신 이 폴더 안의 파일을 duckdbPath(상대 경로)로 연다.
     duckdb_local_root: str | None = None
 
+    # /mcp 동시 처리 상한. 도구는 화면용 입구와 같은 스레드 풀에서 돌므로 agent가 몰려도 화면 몫을 남긴다
+    mcp_max_concurrency: int = Field(default=8, ge=1)
+
     @model_validator(mode="after")
     def check(self) -> "Settings":
         if self.s3_bucket and not self.aws_region:

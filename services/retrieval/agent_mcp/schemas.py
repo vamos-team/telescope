@@ -1,0 +1,106 @@
+"""도구 응답 모델. 필드는 snake_case(docs/ai/api-spec.md 1장)."""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+Basis = Literal["consolidated", "separate"]
+
+
+class Column(BaseModel):
+    c: int
+    name: str
+    period_type: Literal["duration", "instant"]
+    start_date: str | None
+    end_date: str
+
+
+class Row(BaseModel):
+    r: int
+    label: str
+    concept: str
+    std_concept: str | None
+    depth: int
+    path: str
+    values: list[float | None]
+
+
+class FilingTable(BaseModel):
+    table_id: str
+    rcept_no: str
+    corp_code: str
+    company: str
+    rcept_date: str
+    report_code: str
+    period: str
+    title: str
+    basis: Basis
+    unit: str
+    cols: list[Column]
+    rows: list[Row]
+    total_rows: int
+    truncated: bool
+    cite_format: str
+
+    @classmethod
+    def from_table(cls, t: dict[str, Any], max_rows: int | None) -> FilingTable:
+        rows = t["rows"][:max_rows] if max_rows else t["rows"]
+        return cls(
+            table_id=t["tableId"], rcept_no=t["rceptNo"], corp_code=t["corpCode"], company=t["company"],
+            rcept_date=t["rceptDate"], report_code=t["reportCode"], period=t["period"], title=t["title"],
+            basis="separate" if t["basis"] == "별도" else "consolidated", unit=t["unit"],
+            cols=[Column(c=i, name=name, period_type=p["type"], start_date=p["start"], end_date=p["end"])
+                  for i, (name, p) in enumerate(zip(t["cols"], t["colPeriods"]))],
+            rows=[Row(r=r["r"], label=r["label"], concept=r["conceptId"], std_concept=r["stdConceptId"],
+                      depth=r["depth"], path=r["path"], values=r["values"]) for r in rows],
+            total_rows=len(t["rows"]), truncated=len(rows) < len(t["rows"]),
+            cite_format=f"[{t['tableId']}#r{{r}}c{{c}}]",
+        )
+
+
+class Cell(BaseModel):
+    quarter: str
+    account: str
+    value: float | None
+    cite: str | None
+
+
+class Source(BaseModel):
+    value: float | None
+    concept: str | None
+    rcept_no: str | None
+    rcept_date: str | None
+    cite: str | None
+
+
+class DerivedInput(Source):
+    role: Literal["annual", "ytd_q3"]
+
+
+class Derived(BaseModel):
+    op: Literal["subtract"]
+    inputs: list[DerivedInput]
+
+
+class GridRow(Cell, Source):
+    period_end: str
+    period_type: Literal["ytd", "quarter", "instant"]
+    derived: Derived | None = None
+
+
+class FinancialGrid(BaseModel):
+    corp_code: str
+    company: str
+    basis: Basis
+    unit: str
+    as_of_date: str | None
+    data_version_id: int
+    quarters: list[str]
+    rows: list[GridRow] | list[Cell]
+
+    @classmethod
+    def from_grid(cls, g: dict[str, Any], data_version_id: int, compact: bool) -> FinancialGrid:
+        row = Cell if compact else GridRow
+        return cls(**{k: v for k, v in g.items() if k != "rows"}, data_version_id=data_version_id,
+                   rows=[row.model_validate(r) for r in g["rows"]])
