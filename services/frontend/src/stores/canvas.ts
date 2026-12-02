@@ -891,6 +891,11 @@ export const useCanvas = defineStore("canvas", {
       c.x = x; c.y = y;
       this.emit({ type: "move_card", card_id: id, x, y }); // 컨텍스트에는 영향 없음 (서버에서 무시)
     },
+    /** 드래그 중 위치만 따라감(전송 없음). 선이 붙는 쪽(App sides)이 놓기 전에도 바뀌게. 놓을 때 move로 한 번 보냄 */
+    nudge(id: string, x: number, y: number) {
+      if (!this.canEdit) return;
+      const c = this.cards.find((k) => k.id === id); if (c) { c.x = x; c.y = y; }
+    },
     addDocCard(docId: string, pos = { x: 0, y: 0 }) {
       if (this.blocked()) return "";
       const id = this.newId();
@@ -943,12 +948,26 @@ export const useCanvas = defineStore("canvas", {
       this.emit({ type: "add_dash", card_id: id, panel });
       return id;
     },
-    addLink(source: string, target: string) {
+    addLink(source: string, target: string): string | undefined {
       if (this.blocked()) return;
       if (source === target || this.links.some((l) => (l.source === source && l.target === target) || (l.source === target && l.target === source))) return;
       const id = this.newId();
       this.links.push({ id, source, target });
       this.emit({ type: "add_link", link_id: id, source, target });
+      return id;
+    },
+    /** 선 끝점을 끌어 다른 카드로 다시 잇기. 이동 이벤트가 따로 없어 끊고 새로 잇되 내 선 메모는 옮긴다 */
+    relink(id: string, source: string, target: string): string | undefined {
+      if (this.blocked()) return;
+      const l = this.links.find((x) => x.id === id);
+      if (!l || (l.source === source && l.target === target)) return;
+      if (l.memo && this.notMyMemo(l.memoById, l.memoBy)) return;
+      if (source === target || this.links.some((x) => x.id !== id && ((x.source === source && x.target === target) || (x.source === target && x.target === source)))) return;
+      const memo = l.memo;
+      this.removeLink(id);
+      const nid = this.addLink(source, target);
+      if (nid && memo) this.setLinkMemo(nid, memo);
+      return nid;
     },
     removeLink(id: string) {
       if (this.blocked()) return;
