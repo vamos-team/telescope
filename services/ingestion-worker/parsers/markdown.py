@@ -284,8 +284,10 @@ def _split_text(text: str, limit: int) -> list[str]:
             if cur:
                 parts.append(cur)
                 cur = ""
-            parts.append(sent[:limit])
-            sent = sent[limit:]
+            cut = sent.rfind(" ", 0, limit + 1)
+            cut = cut if cut > 0 else limit
+            parts.append(sent[:cut])
+            sent = sent[cut:].lstrip()
         if cur and len(cur) + 1 + len(sent) > limit:
             parts.append(cur)
             cur = sent

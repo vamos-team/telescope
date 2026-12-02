@@ -22,17 +22,23 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     stats["prelim"] = _prelim(out, raw_dir, corps)
     if not chroma:
         log.error("CHROMA_URL이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)")
-        stats.update(failedSteps=["documents", "dart_documents", "repair"], rawOnly=0, parsePending=0)
-        return stats
-    _documents(stats, raw_dir, data_dir, chroma, corps)
+        try:
+            stats["statements"] = repair.sync_statements(raw_dir, out)
+        except Exception:
+            log.exception("재무제표 수리 목록 갱신 실패")
+        stats["failedSteps"] = ["documents", "dart_documents", "repair"]
+        return _tally(stats, raw_dir)
+    _documents(stats, out, raw_dir, data_dir, chroma, corps)
     try:
+        repair.sync_statements(raw_dir, out)
         key = ir_documents._env("OPENAI_API_KEY")
         stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(key) if key else None,
                                      ir_documents._vision(), log=log.info)
+        stats["statements"] = repair.sync_statements(raw_dir, out)
         log.info("대체 루프: %s", stats["repair"])
-        if stats["repair"].get("llm_parsed") or stats["repair"].get("raw_only") or stats["repair"].get("notes"):
+        if any(stats["repair"].get(k) for k in ("llm_parsed", "raw_only", "notes", "decided")):
             stats["prelim"] = _prelim(out, raw_dir, corps)
-            _documents(stats, raw_dir, data_dir, chroma, corps, retry_encode=False)
+            _documents(stats, out, raw_dir, data_dir, chroma, corps, again=True)
     except Exception as e:
         log.exception("대체 루프 실패")
         stats["repair"] = {"error": type(e).__name__}
@@ -43,10 +49,18 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
         stats["prelim_documents"] = {"error": type(e).__name__}
     stats["failedSteps"] = [k for k in ("documents", "dart_documents", "repair", "prelim_documents")
                             if isinstance(stats.get(k), dict) and "error" in stats[k]]
-    items = [json.loads(p.read_text(encoding="utf-8")) for p in (raw_dir / repair.STORE / "prelim").glob("*.json")]
+    return _tally(stats, raw_dir)
+
+
+def _tally(stats: dict, raw_dir: Path) -> dict:
+    items = [json.loads(p.read_text(encoding="utf-8")) for kind in repair.KINDS
+             for p in (raw_dir / repair.STORE / kind).glob("*.json")]
     docs = [stats.get(k) or {} for k in ("documents", "dart_documents")]
-    stats["rawOnly"] = sum(d.get("raw_only", 0) for d in docs) + sum(i["status"] == "raw_only" for i in items)
-    stats["parsePending"] = sum(d.get("parse_pending", 0) for d in docs) + sum(i["status"] == "llm_pending" for i in items)
+    reports = stats.get("statements") or {}
+    stats["rawOnly"] = (sum(d.get("raw_only", 0) for d in docs) + sum(i["status"] == "raw_only" for i in items)
+                        + reports.get("no_source", 0))
+    stats["parsePending"] = (sum(d.get("parse_pending", 0) for d in docs) + sum(i["status"] == "llm_pending" for i in items)
+                             + reports.get("waiting_encoder", 0) + reports.get("waiting_load", 0))
     return stats
 
 
@@ -66,12 +80,12 @@ def _prelim(out, raw_dir: Path, corps: list[str]) -> dict:
         con.close()
 
 
-def _documents(stats: dict, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], retry_encode: bool = True) -> None:
-    steps = (("documents", ir_documents.load, [c for c in corps if c in ir_documents.IR_CORPS]),
-             ("dart_documents", dart_documents.load, corps))
-    for name, step, codes in steps:
+def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], again: bool = False) -> None:
+    steps = (("documents", ir_documents.load, [c for c in corps if c in ir_documents.IR_CORPS], {"use_vision": not again}),
+             ("dart_documents", dart_documents.load, corps, {"statements_db": out}))
+    for name, step, codes, more in steps:
         try:
-            stats[name] = step(raw_dir, data_dir / "documents", chroma, codes, log=log.info, retry_encode=retry_encode)
+            stats[name] = step(raw_dir, data_dir / "documents", chroma, codes, log=log.info, **more)
             log.info("%s 적재: %s", name, stats[name])
         except Exception as e:
             log.exception("%s 적재 실패", name)

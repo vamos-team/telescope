@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+from loaders import repair
 from parsers.align import MODEL_ENV, _embed, _setting
 from parsers.encoder import ENCODER_VERSION, apply_vision, encode_or_fallback, vision_tasks
 from parsers.markdown import VISION_MARK, _split_text
@@ -16,13 +17,14 @@ IR_CORPS = ("00159023", "00190321", "00231363")
 COLLECTION = "documents"
 CHILD_CHARS = 250
 UNITS = "document_units"
+TABLE_MARK = "[공시 표 {}]"
 _CLIENTS: dict = {}
 _SKB = re.compile(r"SKB|SK브로드밴드|SK 브로드밴드")
 _PERIOD = re.compile(r"(\d{4})Q([1-4])")
 
 
 def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=IR_CORPS,
-         model: str | None = None, log=print, retry_encode: bool = True) -> dict:
+         model: str | None = None, log=print, use_vision: bool = True) -> dict:
     model = model or _env(MODEL_ENV)
     if not model:
         raise RuntimeError(f"{MODEL_ENV}가 없습니다")
@@ -33,14 +35,14 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
     for corp in corp_codes:
         for pdf in sorted((Path(raw_dir) / "ir" / corp).glob("*.pdf")):
             try:
-                _load_one(pdf, corp, out_dir, collection, vision if retry_encode else None, model, done, log, retry_encode)
+                _load_one(pdf, corp, out_dir, collection, vision if use_vision else None, model, done, log)
             except Exception as e:
                 done["failed_docs"].append(f"{corp}:{pdf.stem}:{type(e).__name__}")
                 log(f"{corp} {pdf.stem}: 적재 실패({type(e).__name__}) — 다음 문서로 넘어감")
     return done
 
 
-def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, done: dict, log, retry_encode: bool = True) -> None:
+def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, done: dict, log) -> None:
     meta = json.loads(pdf.with_suffix(".json").read_text(encoding="utf-8"))
     if not meta.get("published_date"):
         done["no_date"].append(f"{corp}:{pdf.stem}")
@@ -48,7 +50,7 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
         return
     path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-    doc, reused = _document(pdf, meta, path, retry_encode)
+    doc, reused = _document(pdf, meta, path)
     v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
     doc.pop("parents", None)
     doc["units"], doc["chunks"], doc["figures"] = chunks(doc["document_key"], doc)
@@ -74,7 +76,9 @@ def store(collection, doc: dict, model: str, done: dict) -> None:
     if _loaded(collection, doc):
         done["reused"] += 1
         got = collection.get(where={"document_key": key}, include=["metadatas"], limit=1)
-        if got["metadatas"] and "parse_error" not in got["metadatas"][0]:
+        if _units_stale(collection, key):
+            _store_units(collection, doc, model)
+        if got["metadatas"] and any(k not in got["metadatas"][0] for k in ("parse_error", "table_ids")):
             fp = _fingerprint(doc)
             for i in range(0, len(chunks), 1000):
                 part = chunks[i:i + 1000]
@@ -115,6 +119,13 @@ def _env(name: str) -> str:
     return next((l.split("=", 1)[1].strip().strip("\"'") for l in lines if l.strip().startswith(name + "=")), "")
 
 
+def _units_stale(collection, key: str) -> bool:
+    target = _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
+                                                              configuration={"hnsw": {"space": "cosine"}})
+    got = target.get(where={"document_key": key}, include=["metadatas"], limit=1)
+    return bool(got["metadatas"]) and "table_ids" not in got["metadatas"][0]
+
+
 def _store_units(collection, doc: dict, model: str) -> None:
     units = doc.get("units") or []
     target = _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
@@ -127,13 +138,15 @@ def _store_units(collection, doc: dict, model: str) -> None:
     target.add(ids=[u["unit_id"] for u in units], embeddings=vectors.tolist(), documents=[u["text"] for u in units],
                metadatas=[{**meta, "unit_id": u["unit_id"], "unit_title": u["title"], "section": u["title"],
                            "page": u["page"] or 0, "block_ids": ",".join(u["block_ids"]),
-                           "figure_ids": ",".join(u["figure_ids"])} for u in units])
+                           "figure_ids": ",".join(u["figure_ids"]), "table_ids": ",".join(u.get("table_ids") or [])}
+                          for u in units])
 
 
 def _fingerprint(doc: dict) -> str:
     import hashlib
     body = json.dumps([doc.get("card"), doc["source"]["published_date"], doc["source"].get("valid_to"), doc["source"]["file"],
-                       [(c["id"], c["text"], c.get("parse_status"), c.get("parse_note")) for c in doc["chunks"]]], ensure_ascii=False)
+                       [(c["id"], c["text"], c.get("parse_status"), c.get("parse_note"), *(c.get("table_ids") or []))
+                        for c in doc["chunks"]]], ensure_ascii=False)
     return hashlib.sha1(body.encode("utf-8")).hexdigest()
 
 
@@ -151,7 +164,7 @@ def _vision():
     return OpenAIVisionHandler(key)
 
 
-def _document(pdf: Path, meta: dict, out: Path, retry_encode: bool = True) -> tuple[dict, bool]:
+def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
     corp, period = meta["corp_code"], meta["fiscal_period"]
     year, quarter = _PERIOD.fullmatch(period).groups()
     key = f"ir:{corp}:{period}"
@@ -160,17 +173,16 @@ def _document(pdf: Path, meta: dict, out: Path, retry_encode: bool = True) -> tu
             "url": meta["url"], "tags": [], "uploaded": False}
     from_meta = {"corp_code": corp, "period": period, "published_date": meta["published_date"],
                  "date_source": meta.get("date_source"), "file": f"ir/{corp}/{pdf.name}"}
-    if out.exists():
-        old = json.loads(out.read_text(encoding="utf-8"))
-        if (old["source"]["encoder"] == ENCODER_VERSION and old["source"]["sha256"] == _sha256(pdf)
-                and (old["source"].get("parse_status") != "llm_pending" or not retry_encode)):
-            kept = {t["block_id"]: t for t in old.get("vision", [])}
-            old["vision"] = [kept.get(t["block_id"], t) for t in vision_tasks(old)]
-            old["card"] = card
-            old["source"].update(from_meta)
-            return old, True
-    tried = json.loads(out.read_text(encoding="utf-8"))["source"].get("encode_attempts", 0) if out.exists() else 0
-    enc, state = encode_or_fallback(pdf, tried)
+    old = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+    same = bool(old) and old["source"]["encoder"] == ENCODER_VERSION and old["source"]["sha256"] == _sha256(pdf)
+    again = repair.redo(pdf, old["source"]) if same else None
+    if same and again is None:
+        kept = {t["block_id"]: t for t in old.get("vision", [])}
+        old["vision"] = [kept.get(t["block_id"], t) for t in vision_tasks(old)]
+        old["card"] = card
+        old["source"].update(from_meta)
+        return old, True
+    enc, state = again or encode_or_fallback(pdf)
     doc = {"document_key": key, "card": card,
            "source": {**from_meta, "sha256": enc["sha256"], "encoder": enc["encoder"], "page_count": enc["page_count"],
                       "pages": enc["pages"], "warnings": enc["warnings"], **state},
@@ -193,11 +205,11 @@ def _sha256(path: Path) -> str:
 _RANK = {t: i for i, t in enumerate(("parsed", "llm_parsed", "vlm_parsed", "vlm_pending", "llm_pending", "raw_only"))}
 
 
-def _units(doc: dict, keep=None) -> list[dict]:
+def _units(doc: dict, pointers: dict[str, dict] | None = None, links: dict[str, str] | None = None) -> list[dict]:
     units = []
     tasks = {t["block_id"]: t for t in doc.get("vision", [])}
     doc_status = doc["source"].get("parse_status") or "parsed"
-    for u in _block_units(doc, keep):
+    for u in _block_units(doc, pointers, links):
         t = tasks.get(u["block"]["id"])
         status = {"done": "vlm_parsed", "pending": "vlm_pending", "failed": "raw_only"}[t["status"]] if t else (
             doc_status if "fallback" in (u["block"]["flags"] or []) else "parsed")
@@ -208,32 +220,39 @@ def _units(doc: dict, keep=None) -> list[dict]:
     return units
 
 
-def _block_units(doc: dict, keep=None) -> list[dict]:
+def _block_units(doc: dict, pointers: dict[str, dict] | None = None, links: dict[str, str] | None = None) -> list[dict]:
     tables = {t["table_no"]: t for t in doc["tables"]}
     read = {t["block_id"]: t["result"] for t in doc.get("vision", []) if t["status"] == "done"}
     noted = {t["block_id"]: t["note"] for t in doc.get("vision", []) if t["status"] == "failed" and t.get("note")}
     units = []
     for b in doc["blocks"]:
         flags = b["flags"] or []
-        if keep is not None and not keep(b):
-            continue
-        if b["id"] in read:
+        if pointers and b["id"] in pointers:
+            p = pointers[b["id"]]
+            text = f"{TABLE_MARK.format(p['table_id'])} {p['title']}".strip()
+            units.append({"block": b, "lines": [text], "raw": [text], "kind": "text", "table_id": p["table_id"]})
+        elif b["id"] in read:
             units += _vision_units(b, read[b["id"]])
         elif b["id"] in noted and not b["text"].strip():
             text = f"[LLM 주석] {noted[b['id']]}"
             units.append({"block": b, "lines": [text], "raw": [text], "kind": "text"})
-        elif "needs_vision" in flags or "empty_page" in flags or "decor_page" in flags:
+        elif ("needs_vision" in flags or "empty_page" in flags or "decor_page" in flags) and "fallback" not in flags:
             continue
         elif b["kind"] == "table" and b["table_no"] in tables:
             rows = _rows(tables[b["table_no"]]["rows"])
             if rows:
-                units.append({"block": b, "lines": rows, "raw": rows, "kind": "table"})
+                units.append({"block": b, "lines": rows, "raw": rows, "kind": "table",
+                              **({"table_id": links[b["id"]]} if links and b["id"] in links else {})})
         elif b["text"].strip():
             prefix = "[차트 안 글자] " if "chart" in flags or "picture_text" in flags else ""
             shown, raw = prefix + b["display_text"], prefix + b["text"]
             lines = _split_text(shown, CHILD_CHARS) if len(shown) > CHILD_CHARS else [shown]
             units.append({"block": b, "lines": lines, "raw": _align(lines, raw), "kind": "text"})
     return units
+
+
+def _table_ids(group) -> list[str]:
+    return list(dict.fromkeys(u["table_id"] for u, _ in group if u.get("table_id")))
 
 
 def _align(pieces: list[str], raw: str) -> list[str]:
@@ -268,13 +287,14 @@ def _vision_units(b: dict, res: dict) -> list[dict]:
     return units
 
 
-def chunks(key: str, doc: dict, keep=None) -> tuple[list[dict], list[dict], list[dict]]:
+def chunks(key: str, doc: dict, pointers: dict[str, dict] | None = None,
+           links: dict[str, str] | None = None) -> tuple[list[dict], list[dict], list[dict]]:
     units, chunks = [], []
     groups: dict = {}
     by_page = bool(doc["source"].get("pages"))
-    for u in _units(doc, keep):
+    for u in _units(doc, pointers, links):
         groups.setdefault((u["block"]["page"] or 0) if by_page else _section_key(u["block"]), []).append(u)
-    figures = _figures(doc, keep)
+    figures = _figures(doc, pointers)
     by_block: dict[str, list[str]] = {}
     for f in figures:
         by_block.setdefault(f["block_id"], []).append(f["id"])
@@ -290,6 +310,7 @@ def chunks(key: str, doc: dict, keep=None) -> tuple[list[dict], list[dict], list
         unit = {"unit_id": uid, "title": title, "page": where if by_page else None,
                 "section_path": [] if by_page else list(where), "block_ids": block_ids,
                 "figure_ids": [f for b in block_ids for f in by_block.get(b, [])],
+                "table_ids": _table_ids([(u, 0) for u in members]),
                 "text": "\n".join(_clean(l) for u in members for l in u["lines"])}
         units.append(unit)
         for segment in _segments(members):
@@ -300,6 +321,7 @@ def chunks(key: str, doc: dict, keep=None) -> tuple[list[dict], list[dict], list
                     chunks.append({"id": f"{uid}:{len(chunks) + 1}", "unit_id": uid, "unit_title": title,
                                    "page": unit["page"], "section": title, "block_ids": ids,
                                    "figure_ids": [f for b in ids for f in by_block.get(b, [])],
+                                   "table_ids": _table_ids(part),
                                    "kind": "table" if all(u["kind"] == "table" for u, _ in part) else "text",
                                    "vlm": any(u.get("vlm") for u, _ in part), "parse_status": status,
                                    "parse_note": next((u["note"] for u, _ in part if u.get("note")), None),
@@ -331,18 +353,21 @@ def _segments(members: list[dict]) -> list[list[dict]]:
     return out + [cur] if cur else out
 
 
-def _figures(doc: dict, keep=None) -> list[dict]:
+def _figures(doc: dict, pointers: dict[str, dict] | None = None) -> list[dict]:
     tables = {t["table_no"]: t for t in doc["tables"]}
     done = {t["block_id"] for t in doc.get("vision", []) if t["status"] == "done"}
-    out = []
+    out, n = [], 0
     for b in doc["blocks"]:
-        if b["kind"] != "table" or b["table_no"] not in tables or b["id"] in done or (keep and not keep(b)):
+        if b["kind"] != "table" or b["table_no"] not in tables or b["id"] in done:
             continue
         for c in tables[b["table_no"]]["cells"]:
             if c.get("value") is None:
                 continue
+            n += 1
+            if b["id"] in (pointers or {}):
+                continue
             label = _clean(" > ".join(c.get("row_path") or [c.get("row_label") or ""]))
-            out.append({"id": f"f{len(out) + 1}", "block_id": b["id"], "label": label[:80],
+            out.append({"id": f"f{n}", "block_id": b["id"], "label": label[:80],
                         "column": _clean(" > ".join(c.get("col_path") or []))[:60], "value": c.get("text"),
                         "unit": c.get("unit") or tables[b["table_no"]].get("unit"), "period": c.get("period")})
     return out
@@ -395,6 +420,7 @@ def _metadata(doc: dict, c: dict) -> dict:
             "report_code": src.get("report_code", ""), "published_date": day(src["published_date"]),
             "valid_to": day(src.get("valid_to") or "9999-12-31"), "page": c["page"] or 0, "section": c["section"],
             "unit_id": c["unit_id"], "unit_title": c["unit_title"], "figure_ids": ",".join(c.get("figure_ids") or []),
+            "table_ids": ",".join(c.get("table_ids") or []),
             "block_ids": ",".join(c["block_ids"]), "kind": c["kind"], "vlm": c.get("vlm", False),
             "parse_status": c.get("parse_status", "parsed"), "parse_note": c.get("parse_note") or "",
             "parse_error": c.get("parse_error") or "", "about_skb": bool(_SKB.search(c["text"] + c["section"])),

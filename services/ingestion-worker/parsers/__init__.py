@@ -38,8 +38,10 @@ def parse(path, vision: Optional[VisionHandler] = None) -> dict:
         if b.kind == "table":
             tno = len(tables)
             ta = analyze(b.grid, b.context)
+            raw = {c.ref: c for row in b.grid for c in row}
+            mark = lambda ref, name: getattr(raw.get(ref), name, "")
             tables.append({
-                "table_no": tno, "section_path": b.section_path, "page": b.page, "sheet": b.sheet,
+                "table_no": tno, "section_path": b.section_path, "page": b.page, "sheet": b.sheet, "marks": b.marks,
                 "caption": ta.caption, "context": b.context,
                 "unit": ta.unit, "unit_source": ta.unit_source, "period_hint": ta.period_hint,
                 "period_source": ta.period_source, "header_rows": ta.header_rows,
@@ -52,13 +54,13 @@ def parse(path, vision: Optional[VisionHandler] = None) -> dict:
                     "value_base": c.value_base, "unit": c.unit, "period": c.period,
                     "is_total": c.is_total, "src_ref": c.src_ref,
                     "number_format": c.number_format, "display_scale": c.display_scale,
-                    "origin": c.origin,
+                    "origin": c.origin, "code": mark(c.src_ref, "code"), "context": mark(c.src_ref, "context"),
                     "note": c.note or ""}
                     for c in ta.cells],
             })
         blocks.append({"kind": b.kind, "level": b.level, "section_path": b.section_path,
                        "text": b.text, "page": b.page, "sheet": b.sheet, "table_no": tno,
-                       "flags": b.flags, "origin": b.origin, "bbox": b.bbox})
+                       "flags": b.flags, "origin": b.origin, "bbox": b.bbox, "marks": b.marks})
     return {"file": str(path), "file_type": doc.file_type, "title": doc.title,
             "page_count": doc.page_count, "warnings": doc.warnings,
             "blocks": blocks, "tables": tables}

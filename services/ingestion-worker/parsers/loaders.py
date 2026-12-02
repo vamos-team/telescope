@@ -30,6 +30,7 @@ _HEADING_PATTERNS: list[tuple[re.Pattern, int]] = [
     (re.compile(r"^[①-⑳]\s*\S"), 6),
 ]
 _CLASS_LEVEL = {"section-1": 1, "section-2": 2, "table-group-xbrl": 3, "table-group": 3}
+_SECTION_TAG = re.compile(r"section-\d$")
 _REGEX_BASE = 10   # 정규식 제목은 클래스 제목 아래로 들어가도록 오프셋
 
 
@@ -52,6 +53,7 @@ class _Builder:
         self._since_table: list[str] = []
         self.page: Optional[int] = None
         self.sheet: Optional[str] = None
+        self.marks: dict[str, str] = {}
 
     @property
     def path(self) -> list[str]:
@@ -65,7 +67,7 @@ class _Builder:
             self._stack.pop()
         self._stack.append((level, text))
         self.doc.blocks.append(Block("heading", len(self.doc.blocks), self.path[:-1], text,
-                                     level=level, page=self.page, sheet=self.sheet))
+                                     level=level, page=self.page, sheet=self.sheet, marks=dict(self.marks)))
         # 큰 제목은 문맥을 새로 시작, '① 당기'·'1) 당기' 같은 작은 표지는 앞 문단('사용권자산의
         # 변동내역은…')을 지우지 않고 덧붙인다
         if level < _REGEX_BASE + 5 and level not in (4, 5, 6):
@@ -86,7 +88,7 @@ class _Builder:
                 self.heading(text, lv)
                 return
         self.doc.blocks.append(Block("paragraph", len(self.doc.blocks), self.path, text,
-                                     page=self.page, sheet=self.sheet, origin=origin))
+                                     page=self.page, sheet=self.sheet, origin=origin, marks=dict(self.marks)))
         self._since_table.append(text)
 
     def table(self, grid: list[list[RawCell]], flags: list[str] | None = None,
@@ -102,7 +104,7 @@ class _Builder:
                     c.origin = origin
         self.doc.blocks.append(Block("table", len(self.doc.blocks), self.path,
                                      page=self.page, sheet=self.sheet, grid=grid,
-                                     context=ctx, flags=flags or [], origin=origin))
+                                     context=ctx, flags=flags or [], origin=origin, marks=dict(self.marks)))
         # 직전 문맥은 연속된 표(당기/전기 쌍)에서도 단위가 이어지도록 단위 문장만 남긴다
         self._since_table = [t for t in self._since_table if "단위" in t][-1:]
 
@@ -127,17 +129,18 @@ def _is_caption_grid(grid: list[list[RawCell]]) -> bool:
     return len(grid) <= 10 and width <= 2
 
 
-def _grid_from_spans(rows: list[list[tuple[str, int, int, bool]]]) -> list[list[RawCell]]:
-    """[(text, rowspan, colspan, is_header)] 행 목록 → 병합 해제 격자."""
+def _grid_from_spans(rows: list[list[tuple]]) -> list[list[RawCell]]:
+    """[(text, rowspan, colspan, is_header[, code, context])] 행 목록 → 병합 해제 격자."""
     occ: dict[tuple[int, int], RawCell] = {}
     for r, cells in enumerate(rows):
         c = 0
-        for text, rs, cs, hdr in cells:
+        for text, rs, cs, hdr, *mark in cells:
+            code, context = mark if mark else ("", "")
             while (r, c) in occ:
                 c += 1
             for dr in range(max(1, rs)):
                 for dc in range(max(1, cs)):
-                    occ.setdefault((r + dr, c + dc), RawCell(text, is_header=hdr))   # 칸마다 별도 객체
+                    occ.setdefault((r + dr, c + dc), RawCell(text, is_header=hdr, code=code, context=context))   # 칸마다 별도 객체
             c += max(1, cs)
     if not occ:
         return []
@@ -190,10 +193,15 @@ def load_html(raw: bytes, file_type: str = "html") -> Document:
                     except ValueError:
                         return 1
                 cells.append((clean(td.text_content()), _span("rowspan"), _span("colspan"),
-                              in_head or td.tag.lower() == "th"))
+                              in_head or td.tag.lower() == "th", td.get("acode") or "", td.get("acontext") or ""))
             if cells:
                 rows.append(cells)
         return _grid_from_spans(rows)
+
+    def scoped(el, **marks) -> None:
+        outer, b.marks = b.marks, {**b.marks, **{k: v for k, v in marks.items() if v}}
+        walk(el)
+        b.marks = outer
 
     def walk(el) -> None:
         for ch in el:
@@ -201,6 +209,13 @@ def load_html(raw: bytes, file_type: str = "html") -> Document:
                 continue
             tag = ch.tag.lower()
             if tag in ("script", "style", "head"):
+                continue
+            if tag == "table-group":
+                scoped(ch, group=ch.get("aclass"))
+                continue
+            if _SECTION_TAG.match(tag):
+                scoped(ch, section_code=next((t.get("aassocnote") for t in ch
+                                              if isinstance(t.tag, str) and t.tag.lower() == "title"), None))
                 continue
             if tag == "table":
                 grid = table_grid(ch)
