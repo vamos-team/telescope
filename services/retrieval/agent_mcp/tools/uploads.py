@@ -23,6 +23,11 @@ def read_uploaded_document(
         raise DocumentNotAllowed(
             "허용 문서 목록에 없는 문서입니다.", document_version_id=document_version_id
         )
+    if document_version_id in scope.allowed_document_keys:
+        raise DocumentNotAllowed(
+            "공용 문서입니다. search_documents·get_document_table로 읽습니다.",
+            document_version_id=document_version_id,
+        )
     prepared = store.read(document_version_id)
     if prepared.published_date > scope.as_of:
         raise DocumentNotAllowed(

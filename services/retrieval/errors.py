@@ -80,3 +80,9 @@ class UploadInvalid(RetrievalError):
     """준비 결과 파일이 JSON 계약(schemaVersion 1)과 맞지 않는다."""
     status_code = 502
     code = "UPLOAD_INVALID"
+
+
+class EmbedMismatch(RetrievalError):
+    """허용 문서 버전의 임베딩 모델이 요청의 X-Scope-Embed와 다르다. documents에 해당 문서가 붙는다."""
+    status_code = 422
+    code = "EMBED_MISMATCH"

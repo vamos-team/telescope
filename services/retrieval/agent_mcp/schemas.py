@@ -142,21 +142,68 @@ class FinancialGrid(BaseModel):
 
 class DocumentHit(BaseModel):
     document_version_id: str
+    doc_version: str
     document_key: str | None
     company: str | None
     doc_type: str | None
     period: str | None
     published_date: str
+    unit_id: str | None
     page: int | None
     section: str | None
+    table_ids: list[str]
     text: str
     score: float
     cite: str
 
 
+class DocumentRef(BaseModel):
+    document_version_id: str
+    doc_version: str
+
+
 class DocumentHits(BaseModel):
     as_of_date: str
     hits: list[DocumentHit]
+    missing_documents: list[DocumentRef]
+
+
+class DocumentCell(BaseModel):
+    r: int
+    c: int
+    row_label: str | None
+    row_path: list[str] | None
+    col_path: list[str] | None
+    text: str | None
+    value: float | None
+    value_base: float | None
+    unit: str | None
+    period: str | None
+
+
+class DocumentTable(BaseModel):
+    table_id: str
+    document_version_id: str
+    doc_version: str
+    document_key: str
+    doc_type: str | None
+    corp_code: str | None
+    rcept_no: str | None
+    period: str | None
+    published_date: str
+    page: int | None
+    section_path: list[str]
+    title: str | None
+    unit: str | None
+    origin: Literal["code", "vlm"]
+    n_rows: int | None
+    n_cols: int | None
+    rows: list[list[str | None]]
+    row_labels: list[str | None]
+    cells: list[DocumentCell]
+    total_rows: int
+    truncated: bool
+    cite: str
 
 
 class UploadedFigure(BaseModel):

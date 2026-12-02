@@ -6,6 +6,8 @@
 | X-Scope-As-Of-Date | 필수, yyyy-MM-dd |
 | X-Scope-Data-Version-Id, X-Scope-Duckdb-Path | 함께 주거나 둘 다 뺀다 |
 | X-Scope-Allowed-Document-Ids | 쉼표로. 빈 값은 허용 문서 0개 |
+| X-Scope-Allowed-Document-Keys | 공용 문서의 `번호=문서 내용 버전`을 쉼표로. 번호는 허용 목록 안에 있어야 한다 |
+| X-Scope-Embed | 판의 임베딩 모델 `모델@커밋`. 문서 검색에 필수 |
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ from stores.files.prepared import PreparedStore
 logger = logging.getLogger(__name__)
 
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+_DOC_VERSION = re.compile(r"[A-Za-z0-9._:-]{1,200}@[A-Za-z0-9]{1,64}")
+_EMBED = re.compile(r"[A-Za-z0-9._/:-]{1,200}@[A-Za-z0-9]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,8 @@ class Scope:
     as_of: date
     data_version: DataVersion | None
     allowed_document_ids: tuple[str, ...] | None
+    allowed_document_keys: dict[str, str]
+    embed: str | None
 
 
 def parse_scope(headers: dict[str, str]) -> Scope:
@@ -76,7 +82,26 @@ def parse_scope(headers: dict[str, str]) -> Scope:
         )
         if not all(_ID.fullmatch(x) for x in allowed):
             raise InvalidScope("X-Scope-Allowed-Document-Ids 형식이 틀렸습니다.")
-    return Scope(job_id, as_of, version, allowed)
+    keys = _document_keys(h.get("x-scope-allowed-document-keys", ""), allowed)
+
+    embed = h.get("x-scope-embed") or None
+    if embed and not _EMBED.fullmatch(embed):
+        raise InvalidScope("X-Scope-Embed 형식이 틀렸습니다. '모델@커밋'이어야 합니다.")
+    return Scope(job_id, as_of, version, allowed, keys, embed)
+
+
+def _document_keys(raw: str, allowed: tuple[str, ...] | None) -> dict[str, str]:
+    keys: dict[str, str] = {}
+    for item in (x.strip() for x in raw.split(",") if x.strip()):
+        doc_id, _, doc_version = item.partition("=")
+        if not _ID.fullmatch(doc_id) or not _DOC_VERSION.fullmatch(doc_version):
+            raise InvalidScope("X-Scope-Allowed-Document-Keys 형식이 틀렸습니다. '번호=문서키@지문'이어야 합니다.")
+        if allowed is None or doc_id not in allowed:
+            raise InvalidScope("X-Scope-Allowed-Document-Keys의 번호가 허용 문서 목록에 없습니다.", document_version_id=doc_id)
+        if keys.get(doc_id, doc_version) != doc_version:
+            raise InvalidScope("같은 번호에 문서 내용 버전이 둘입니다.", document_version_id=doc_id)
+        keys[doc_id] = doc_version
+    return keys
 
 
 def current_scope(headers: dict[str, str] = CurrentHeaders()) -> Scope:
@@ -99,6 +124,17 @@ def allowed_documents(scope: Scope = Depends(current_scope)) -> tuple[str, ...]:
     if scope.allowed_document_ids is None:
         raise InvalidScope("이 작업에는 허용 문서 목록(X-Scope-Allowed-Document-Ids)이 없습니다.")
     return scope.allowed_document_ids
+
+
+def allowed_document_keys(scope: Scope = Depends(current_scope)) -> dict[str, str]:
+    allowed_documents(scope)
+    return scope.allowed_document_keys
+
+
+def current_embed(scope: Scope = Depends(current_scope)) -> str:
+    if scope.embed is None:
+        raise InvalidScope("이 작업에는 임베딩 모델(X-Scope-Embed)이 없습니다.")
+    return scope.embed
 
 
 def document_store(request: Request = CurrentRequest()) -> DocumentStore:

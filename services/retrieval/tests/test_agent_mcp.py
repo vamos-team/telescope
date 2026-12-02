@@ -15,10 +15,11 @@ from agent_mcp.schemas import FinancialGrid
 from config import Settings
 from main import create_app
 from stores.duckdb.grid import query_grid
-from tests.conftest import API_KEY, FIXTURE, QUERY
+from tests.conftest import API_KEY, EMBED, FIXTURE, KEYS, QUERY
 
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-Of-Date": "2026-12-31",
-         "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42,51,52,55,60"}
+         "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42,51,52,55,60",
+         "X-Scope-Allowed-Document-Keys": f"41={KEYS['41']},42={KEYS['42']}", "X-Scope-Embed": EMBED}
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +59,8 @@ def test_tools_have_no_scope_arguments(server) -> None:
         async with Client(StreamableHttpTransport(f"{server}/mcp/", headers=SCOPE)) as c:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
-    assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "read_uploaded_document"}
+    assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
+                          "read_uploaded_document"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
         assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",
@@ -149,8 +151,39 @@ def test_search_documents_stays_in_scope(server) -> None:
 def test_search_documents_needs_allowed_list(server) -> None:
     no_list = {k: v for k, v in SCOPE.items() if k != "X-Scope-Allowed-Document-Ids"}
     assert _error(_run(_call(server, "search_documents", {"query_embedding": QUERY}, no_list)))["code"] == "INVALID_SCOPE"
-    empty = {**SCOPE, "X-Scope-Allowed-Document-Ids": ""}
+    empty = {**SCOPE, "X-Scope-Allowed-Document-Ids": "", "X-Scope-Allowed-Document-Keys": ""}
     assert _run(_call(server, "search_documents", {"query_embedding": QUERY}, empty)).structured_content["hits"] == []
+    no_embed = {k: v for k, v in SCOPE.items() if k != "X-Scope-Embed"}
+    assert _error(_run(_call(server, "search_documents", {"query_embedding": QUERY}, no_embed)))["code"] == "INVALID_SCOPE"
+
+
+@pytest.mark.parametrize("keys", [
+    "43=ir:lgu-2025q3@cccc11112222",       # 허용 문서 번호 밖
+    "41=ir:skt-2025q4",                     # 지문 없음
+    "41=a@1,41=a@2",                        # 같은 번호에 버전 둘
+])
+def test_bad_document_keys_is_invalid_scope(server, keys) -> None:
+    headers = {**SCOPE, "X-Scope-Allowed-Document-Keys": keys}
+    assert _error(_run(_call(server, "search_documents", {"query_embedding": QUERY}, headers)))["code"] == "INVALID_SCOPE"
+
+
+def test_search_documents_reports_missing_and_mismatch(server) -> None:
+    ids = {"X-Scope-Allowed-Document-Ids": "41,45,46"}
+    missing = {**SCOPE, **ids, "X-Scope-Allowed-Document-Keys": f"41={KEYS['41']},46={KEYS['46']}"}
+    out = _run(_call(server, "search_documents", {"query_embedding": QUERY}, missing)).structured_content
+    assert out["missing_documents"] == [{"document_version_id": "46", "doc_version": KEYS["46"]}]
+    mismatch = {**SCOPE, **ids, "X-Scope-Allowed-Document-Keys": f"41={KEYS['41']},45={KEYS['45']}"}
+    err = _error(_run(_call(server, "search_documents", {"query_embedding": QUERY}, mismatch)))
+    assert err["code"] == "EMBED_MISMATCH" and err["documents"][0]["document_version_id"] == "45"
+
+
+def test_get_document_table(server) -> None:
+    hit = _run(_call(server, "search_documents", {"query_embedding": QUERY})).structured_content["hits"][0]
+    t = _run(_call(server, "get_document_table", {"table_id": hit["table_ids"][0]})).structured_content
+    assert (t["document_version_id"], t["cite"], t["origin"]) == ("41", "[doc:41]", "code")
+    assert t["rows"][1] == ["AI 데이터센터", "3,500"]
+    err = _error(_run(_call(server, "get_document_table", {"table_id": "ir:skt-2023q4#v12-0"})))
+    assert err["code"] == "DOCUMENT_NOT_ALLOWED"
 
 
 def test_read_uploaded_document(server) -> None:
@@ -164,6 +197,7 @@ def test_read_uploaded_document(server) -> None:
     ("54", "DOCUMENT_NOT_ALLOWED"),   # 파일이 있어도 허용 목록에 없으면 읽지 않는다
     ("52", "DOCUMENT_NOT_ALLOWED"),   # 기준 시점 뒤 발행
     ("60", "UPLOAD_NOT_READY"),
+    ("41", "DOCUMENT_NOT_ALLOWED"),   # 공용 문서는 문서 검색·원문 표로 읽는다
     ("55", "UPLOAD_INVALID"),
 ])
 def test_read_uploaded_document_errors(server, doc, code) -> None:

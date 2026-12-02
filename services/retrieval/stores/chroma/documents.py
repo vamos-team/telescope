@@ -1,5 +1,6 @@
-"""Chroma 문서 조각 벡터 검색. 허용 문서 ∩ 발행일 ≤ as_of 안에서만 찾는다.
-이 서비스는 임베딩 모델을 두지 않는다. 질의 벡터는 부르는 쪽(agent)이 적재 때와 같은 모델로 만들어 넘긴다."""
+"""Chroma 문서 조각 벡터 검색. 허용된 문서 내용 버전(doc_version) 안에서만 찾는다.
+doc_version = {document_key}@{내용 지문}은 불변이라, 같은 버전이면 언제 읽어도 같은 조각이 나온다.
+이 서비스는 임베딩 모델을 두지 않는다. 질의 벡터는 agent가 판의 모델(X-Scope-Embed)로 만들어 넘긴다."""
 from __future__ import annotations
 
 import threading
@@ -8,7 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from config import Settings
-from errors import DocumentsUnavailable, InvalidQuery
+from errors import DocumentsUnavailable, EmbedMismatch, InvalidQuery
 from stores.companies import corp_code_of
 
 COLLECTION = "documents"
@@ -19,26 +20,46 @@ class DocumentStore:
         self._url = settings.chroma_url
         self._path = settings.chroma_local_path
         self._collection = None
+        self._embeds: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def search(
         self,
         query_embedding: list[float],
-        allowed: tuple[str, ...],
+        keys: dict[str, str],
+        embed: str,
         as_of: date,
         top_k: int,
         corp_code: str | None = None,
-    ) -> list[dict[str, Any]]:
-        if not allowed:
-            return []
+    ) -> dict[str, Any]:
+        """keys: 문서 버전 번호 → 문서 내용 버전. 결과는 {hits, missing_documents}."""
+        if not keys:
+            return {"hits": [], "missing_documents": []}
+        collection = self._open()
+        stored = self._stored_embeds(collection, set(keys.values()))
+        mismatched = [
+            {"document_version_id": i, "doc_version": v, "embed": stored[v]}
+            for i, v in keys.items() if v in stored and stored[v] != embed
+        ]
+        if mismatched:
+            raise EmbedMismatch(
+                "허용 문서의 임베딩 모델이 요청과 다릅니다.", embed=embed, documents=mismatched
+            )
+        missing = [
+            {"document_version_id": i, "doc_version": v}
+            for i, v in keys.items() if v not in stored
+        ]
+        present = sorted({v for v in keys.values() if v in stored})
+        if not present:
+            return {"hits": [], "missing_documents": missing}
+
         where = [
-            {"document_version_id": {"$in": list(allowed)}},
+            {"doc_version": {"$in": present}},
             {"published_date": {"$lte": int(as_of.strftime("%Y%m%d"))}},
             {"parse_error": ""},
         ]
         if corp_code:
             where.append({"corp_code": corp_code_of(corp_code) or corp_code})
-        collection = self._open()
         try:
             got = collection.query(
                 query_embeddings=[query_embedding],
@@ -48,14 +69,27 @@ class DocumentStore:
             )
         except Exception as e:
             if "dimension" in str(e).lower():
-                raise InvalidQuery("질의 벡터의 차원이 적재본과 다릅니다. 적재 때와 같은 모델로 만드세요.") from e
+                raise InvalidQuery("질의 벡터의 차원이 적재본과 다릅니다. 판의 모델로 만드세요.") from e
             raise DocumentsUnavailable("문서 검색 저장소를 읽지 못했습니다.") from e
-        return [
-            _hit(text, meta, 1 - dist)
+        ids = {v: i for i, v in keys.items()}
+        hits = [
+            _hit(ids[meta["doc_version"]], text, meta, 1 - dist)
             for text, meta, dist in zip(
                 got["documents"][0], got["metadatas"][0], got["distances"][0]
             )
         ]
+        return {"hits": hits, "missing_documents": missing}
+
+    def _stored_embeds(self, collection, versions: set[str]) -> dict[str, str]:
+        """문서 내용 버전마다 저장된 조각의 embed. 조각이 없는 버전은 빠진다. 버전은 불변이라 찾은 값은 기억한다."""
+        for v in versions - self._embeds.keys():
+            try:
+                got = collection.get(where={"doc_version": v}, limit=1, include=["metadatas"])
+            except Exception as e:
+                raise DocumentsUnavailable("문서 검색 저장소를 읽지 못했습니다.") from e
+            if got["metadatas"]:
+                self._embeds[v] = got["metadatas"][0].get("embed", "")
+        return {v: self._embeds[v] for v in versions if v in self._embeds}
 
     def _open(self):
         with self._lock:
@@ -81,18 +115,21 @@ class DocumentStore:
         )
 
 
-def _hit(text: str, m: dict[str, Any], score: float) -> dict[str, Any]:
+def _hit(doc_id: str, text: str, m: dict[str, Any], score: float) -> dict[str, Any]:
     d = str(m["published_date"])
     return {
-        "document_version_id": m["document_version_id"],
+        "document_version_id": doc_id,
+        "doc_version": m["doc_version"],
         "document_key": m.get("document_key"),
         "company": m.get("company"),
         "doc_type": m.get("doc_type"),
         "period": m.get("period"),
         "published_date": f"{d[:4]}-{d[4:6]}-{d[6:]}",
+        "unit_id": m.get("unit_id") or None,
         "page": m.get("page") or None,
         "section": m.get("section") or None,
+        "table_ids": [t for t in (m.get("table_ids") or "").split(",") if t],
         "text": text,
         "score": round(score, 4),
-        "cite": f"[doc:{m['document_version_id']}]",
+        "cite": f"[doc:{doc_id}]",
     }
