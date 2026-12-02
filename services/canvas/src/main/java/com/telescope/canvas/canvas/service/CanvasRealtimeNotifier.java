@@ -17,6 +17,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 캔버스 실시간 메시지를 보낸다. 규약은 {@code docs/backend/api-spec.md} 5.5·5.6.
@@ -42,6 +43,11 @@ public class CanvasRealtimeNotifier {
     private final CanvasInstance instance;
     private final ObjectProvider<CanvasRelay> relay;
     private final CanvasAccessService access;
+    /**
+     * 접속자 들어옴·나감 판단(이전 상태 읽기 → 바꾸기 → 알릴지 정하기)을 한 줄로 세운다. 다른 파드 메시지·만료·이 파드의 변화가
+     * 겹쳐 판단이 어긋나지 않게 한다(PR #296 리뷰).
+     */
+    private final Object presenceLock = new Object();
 
     /** 커밋된 이벤트 묶음을 그 캔버스 구독자에게 보내고 다른 파드로 중계한다. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -74,8 +80,10 @@ public class CanvasRealtimeNotifier {
      * 모든 파드를 통틀어서는 바뀐 게 없으므로 이 파드 구독자에게 보내지 않는다(M5). 다른 파드에는 늘 중계한다.
      */
     public void presence(Long canvasId, String type, UserRef user) {
-        if (!remote.isPresent(canvasId, user.id())) {
-            sendPresence(canvasId, type, user);
+        synchronized (presenceLock) {
+            if (!remote.isPresent(canvasId, user.id())) {
+                sendPresence(canvasId, type, user);
+            }
         }
         relay(CanvasRelayMessage.presence(instance.id(), canvasId, type, user));
     }
@@ -94,6 +102,8 @@ public class CanvasRealtimeNotifier {
         switch (message.kind()) {
             case CanvasRelayMessage.EVENTS -> {
                 if (message.canvasId() != null && message.events() != null) {
+                    // 권한 회수 중계를 놓쳤어도 회수된 사람에게 변경 내용이 가지 않게, 보내기 전에 이 캔버스 구독자의 권한을 확인한다(M7)
+                    recheckAccess(message.canvasId());
                     sendEvents(message.canvasId(), message.events());
                 }
             }
@@ -131,9 +141,14 @@ public class CanvasRealtimeNotifier {
 
     /** 소식이 끊긴 파드의 접속자를 지우고, 그 때문에 완전히 나간 사람을 이 파드 구독자에게 알린다. */
     public void expireRemote(long nowNanos) {
-        for (RemotePresence.Entry e : remote.expire(nowNanos)) {
-            if (!presentAnywhere(e.canvasId(), e.user().id())) {
-                sendPresence(e.canvasId(), LEAVE, e.user());
+        synchronized (presenceLock) {
+            // 같은 사람이 함께 만료된 두 파드에 있었으면 한 번만 알린다(PR #296 리뷰)
+            Map<String, RemotePresence.Entry> expired = new LinkedHashMap<>();
+            remote.expire(nowNanos).forEach(e -> expired.putIfAbsent(e.canvasId() + ":" + e.user().id(), e));
+            for (RemotePresence.Entry e : expired.values()) {
+                if (!presentAnywhere(e.canvasId(), e.user().id())) {
+                    sendPresence(e.canvasId(), LEAVE, e.user());
+                }
             }
         }
     }
@@ -143,13 +158,23 @@ public class CanvasRealtimeNotifier {
      * 권한 회수 중계를 놓쳐도 이 주기 안에 끝나게 한다. 다른 파드에는 중계하지 않는다(각 파드가 자기 구독을 확인한다).
      */
     public void recheckAccess() {
-        registry.subscribersByCanvas().forEach((canvasId, userIds) -> {
-            CanvasAccessService.AccessLoss loss = access.lostAccess(canvasId, userIds);
-            if (!loss.userIds().isEmpty()) {
-                log.info("권한을 잃은 구독을 끊는다: canvasId={}, users={}, deleted={}", canvasId, loss.userIds().size(), loss.deleted());
-                applyAccess(new CanvasAccessChanged(canvasId, loss.userIds(), Map.of(), loss.deleted()));
-            }
-        });
+        registry.subscribersByCanvas().forEach(this::recheckAccess);
+    }
+
+    /** 이 캔버스의 이 파드 구독자 권한을 다시 확인한다. 구독자가 없으면 DB를 읽지 않는다. */
+    private void recheckAccess(Long canvasId) {
+        Set<Long> userIds = registry.subscribersOf(canvasId);
+        if (!userIds.isEmpty()) {
+            recheckAccess(canvasId, userIds);
+        }
+    }
+
+    private void recheckAccess(Long canvasId, Set<Long> userIds) {
+        CanvasAccessService.AccessLoss loss = access.lostAccess(canvasId, userIds);
+        if (!loss.userIds().isEmpty()) {
+            log.info("권한을 잃은 구독을 끊는다: canvasId={}, users={}, deleted={}", canvasId, loss.userIds().size(), loss.deleted());
+            applyAccess(new CanvasAccessChanged(canvasId, loss.userIds(), Map.of(), loss.deleted()));
+        }
     }
 
     private void applyAccess(CanvasAccessChanged changed) {
@@ -171,15 +196,17 @@ public class CanvasRealtimeNotifier {
         if (canvasId == null || user == null || user.id() == null) {
             return;
         }
-        boolean before = presentAnywhere(canvasId, user.id());
-        if (JOIN.equals(message.presenceType())) {
-            remote.join(message.origin(), canvasId, user, now);
-        } else if (LEAVE.equals(message.presenceType())) {
-            remote.leave(message.origin(), canvasId, user.id(), now);
-        } else {
-            return;
+        synchronized (presenceLock) {
+            boolean before = presentAnywhere(canvasId, user.id());
+            if (JOIN.equals(message.presenceType())) {
+                remote.join(message.origin(), canvasId, user, now);
+            } else if (LEAVE.equals(message.presenceType())) {
+                remote.leave(message.origin(), canvasId, user.id(), now);
+            } else {
+                return;
+            }
+            deliverChange(canvasId, user, before, presentAnywhere(canvasId, user.id()));
         }
-        deliverChange(canvasId, user, before, presentAnywhere(canvasId, user.id()));
     }
 
     /** 다른 파드의 접속자 전체. 그 파드 때문에 생기거나 사라진 사람만 이 파드 구독자에게 알린다. */
@@ -187,21 +214,25 @@ public class CanvasRealtimeNotifier {
         if (pod == null) {
             return;
         }
-        Map<String, RemotePresence.Entry> affected = new LinkedHashMap<>();
-        remote.entriesOf(pod).forEach(e -> affected.putIfAbsent(e.canvasId() + ":" + e.user().id(), e));
+        Map<String, RemotePresence.Entry> snapshotEntries = new LinkedHashMap<>();
         if (snapshot != null) {
             snapshot.forEach((canvasId, users) -> {
                 if (canvasId != null && users != null) {
                     users.stream().filter(u -> u != null && u.id() != null)
-                            .forEach(u -> affected.putIfAbsent(canvasId + ":" + u.id(), new RemotePresence.Entry(canvasId, u)));
+                            .forEach(u -> snapshotEntries.putIfAbsent(canvasId + ":" + u.id(), new RemotePresence.Entry(canvasId, u)));
                 }
             });
         }
-        Map<String, Boolean> before = new LinkedHashMap<>();
-        affected.forEach((k, e) -> before.put(k, presentAnywhere(e.canvasId(), e.user().id())));
-        remote.replace(pod, snapshot, now);
-        affected.forEach((k, e) -> deliverChange(e.canvasId(), e.user(), before.get(k),
-                presentAnywhere(e.canvasId(), e.user().id())));
+        synchronized (presenceLock) {
+            Map<String, RemotePresence.Entry> affected = new LinkedHashMap<>();
+            remote.entriesOf(pod).forEach(e -> affected.putIfAbsent(e.canvasId() + ":" + e.user().id(), e));
+            snapshotEntries.forEach((k, e) -> affected.putIfAbsent(k, e));
+            Map<String, Boolean> before = new LinkedHashMap<>();
+            affected.forEach((k, e) -> before.put(k, presentAnywhere(e.canvasId(), e.user().id())));
+            remote.replace(pod, snapshot, now);
+            affected.forEach((k, e) -> deliverChange(e.canvasId(), e.user(), before.get(k),
+                    presentAnywhere(e.canvasId(), e.user().id())));
+        }
     }
 
     private void deliverChange(Long canvasId, UserRef user, boolean before, boolean after) {

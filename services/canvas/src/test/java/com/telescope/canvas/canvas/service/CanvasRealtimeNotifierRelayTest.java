@@ -200,6 +200,33 @@ class CanvasRealtimeNotifierRelayTest {
     }
 
     @Test
+    void 다른_파드의_변경을_보내기_전에_구독자의_권한을_확인해_회수된_사람을_끊는다() {
+        localPresence("s1", kim);
+        localPresence("s2", lee);
+        when(access.lostAccess(eq(CANVAS), any())).thenReturn(new CanvasAccessService.AccessLoss(Set.of(kim.id()), false));
+        CanvasEventsMessage events = new CanvasEventsMessage(5, 5, UUID.randomUUID(), lee, List.of(), Map.of());
+
+        notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events));
+
+        // 회수 처리(구독 삭제·알림)가 변경 전송보다 먼저다. 보내는 쪽 필터가 끊긴 구독에는 변경을 보내지 않는다
+        assertThat(registry.isSubscribed("s1", CANVAS)).isFalse();
+        assertThat(registry.isSubscribed("s2", CANVAS)).isTrue();
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(messaging);
+        order.verify(messaging).convertAndSendToUser("1", "/queue/canvases", new CanvasUserNotice("revoked", CANVAS, null));
+        order.verify(messaging).convertAndSend(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS), (Object) events);
+    }
+
+    @Test
+    void 같은_사람이_함께_만료된_두_파드에_있었으면_나감은_한_번만_간다() {
+        remote.join("a", CANVAS, kim, 0);
+        remote.join("b", CANVAS, kim, 0);
+
+        notifier.expireRemote(RemotePresence.TTL_NANOS + 1);
+
+        verify(messaging, times(1)).convertAndSend(PRESENCE_TOPIC, (Object) new PresenceMessage(CanvasRealtimeNotifier.LEAVE, kim));
+    }
+
+    @Test
     void 중계_토픽은_토픽_규약을_따른다() {
         assertThat(com.telescope.common.event.Topics.isValid(CanvasRelayMessage.TOPIC)).isTrue();
         assertThat(CanvasRelayMessage.TOPIC).isEqualTo(com.telescope.common.event.Topics.of("canvas", "realtime"));

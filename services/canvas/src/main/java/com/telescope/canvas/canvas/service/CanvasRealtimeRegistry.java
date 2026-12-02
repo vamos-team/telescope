@@ -166,6 +166,19 @@ public class CanvasRealtimeRegistry {
         return byCanvas;
     }
 
+    /** 이 파드에서 이 캔버스를 구독 중인 사람 ID(모든 채널). */
+    public synchronized Set<Long> subscribersOf(Long canvasId) {
+        Set<Long> users = new LinkedHashSet<>();
+        for (Map<String, Subscription> subs : sessions.values()) {
+            for (Subscription s : subs.values()) {
+                if (s.canvasId().equals(canvasId)) {
+                    users.add(s.userId());
+                }
+            }
+        }
+        return users;
+    }
+
     /** 이 파드의 접속자 전체(캔버스 ID → 사람). 다른 파드에 보내는 전체 목록(canvas.md 11.1 M5)에 쓴다. */
     public synchronized Map<Long, List<UserRef>> presenceByCanvas() {
         Map<Long, Map<Long, UserRef>> byCanvas = new LinkedHashMap<>();
