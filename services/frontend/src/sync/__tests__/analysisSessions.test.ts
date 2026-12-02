@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { quarterOfAsOf, serverSession } from "../analysisSessions";
+import { mergeSessions, quarterOfAsOf, serverSession } from "../analysisSessions";
 import type { ServerAnalysis } from "../http";
 import type { Review, Session } from "../../local/ai";
 
@@ -52,4 +52,16 @@ it("이 브라우저에서 만든 분석이면 저장해 둔 서명 · 업데이
   const local = { id: "a55", serverId: "55", base: "a40", sig: "my-sig", cards: 4, quarter: "2026년 1분기" } as Session;
 
   expect(serverSession(detail({ canvasLastSeq: 9 }), { ...ctx, local })).toMatchObject({ base: "a40", sig: "my-sig", cards: 4 });
+});
+
+it("합칠 때 읽는 동안 만든 세션은 앞에 남기고, 읽는 동안 붙인 질문은 지우지 않는다", () => {
+  const base = serverSession(detail(), ctx)!;
+  const asked = { ...base, questions: [{ topic: "t", q: "질문", why: "", level: "보통" as const, cite: [] }] };
+  const added = { ...base, id: "a77", serverId: "77" };
+  const gone = { ...base, id: "a40", serverId: "40" };  // 읽기 전부터 있던 것: 서버 목록에 없으면(숨김 등) 다시 넣지 않음
+
+  const merged = mergeSessions([base], [added, asked, gone], new Set(["a55", "a40"]));
+
+  expect(merged.map((s) => s.id)).toEqual(["a77", "a55"]);
+  expect(merged[1].questions).toEqual(asked.questions);
 });

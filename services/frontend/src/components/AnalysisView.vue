@@ -207,15 +207,7 @@ async function ask() {
   cv.attachQuestions(s.id, q);
   doing.value = null;
 }
-// 서버 분석 모드: 캔버스를 열면 서버의 분석 목록을 읽는다(다른 사람이 만든 분석 포함, #220). 캔버스를 바꾸면 다시 읽는다
-let listController: AbortController | null = null;
-watch(() => cv.canvasId, (id) => {
-  if (ANALYSIS_SYNC_MODE !== "server" || !id) return;
-  listController?.abort();
-  const controller = listController = new AbortController();
-  void cv.loadServerAnalyses(controller.signal).finally(() => { if (listController === controller) listController = null; });
-}, { immediate: true });
-onUnmounted(() => listController?.abort());
+// 서버 분석 모드: 목록은 캔버스를 다 연 뒤 store가 읽는다(cv.loadServerAnalyses, #220). 캔버스를 바꾸면 화면이 다시 만들어지고 다시 읽는다
 const serverList = ANALYSIS_SYNC_MODE === "server";
 // 캔버스의 분석하기: 세션이 없을 때만 새로 시작. 있으면 분석 화면만 열고, 캔버스가 바뀌었으면 위 막대에서 업데이트 · 새로 분석하기를 고름
 watch(() => props.run, (n, o) => { if (n && n !== o && !cv.analyses.length) start("new"); }, { immediate: true });

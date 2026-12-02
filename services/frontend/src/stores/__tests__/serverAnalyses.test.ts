@@ -32,7 +32,7 @@ beforeEach(() => {
 
 it("서버 분석 목록을 읽어 다른 사람이 만든 분석도 만든 사람과 함께 세션으로 보인다", async () => {
   const cv = useCanvas();
-  Object.assign(cv, { canvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
   http.listAnalyses.mockResolvedValue([summary(2, "SUCCEEDED", 9), summary(1, "SUCCEEDED", 7), summary(3, "RUNNING", 7), summary(4, "FAILED", 9)]);
   http.getAnalysis.mockImplementation(async (id: number) => ({ ...summary(id, "SUCCEEDED", id === 2 ? 9 : 7), canvasId: 13,
     errorMessage: null, warnings: [], skippedCards: [], droppedCiteCount: 0, review, questions: id === 1 ? [] : null }));
@@ -49,7 +49,7 @@ it("서버 분석 목록을 읽어 다른 사람이 만든 분석도 만든 사�
 
 it("내 목록에서 숨긴 분석은 빼고, 목록을 읽지 못하면 안내를 남긴다", async () => {
   const cv = useCanvas();
-  Object.assign(cv, { canvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
   http.listAnalyses.mockResolvedValue([summary(1, "SUCCEEDED", 7)]);
   http.getAnalysis.mockResolvedValue({ ...summary(1, "SUCCEEDED", 7), canvasId: 13, errorMessage: null, warnings: [],
     skippedCards: [], droppedCiteCount: 0, review, questions: null });
@@ -61,4 +61,27 @@ it("내 목록에서 숨긴 분석은 빼고, 목록을 읽지 못하면 안내�
   http.listAnalyses.mockRejectedValue(new Error("down"));
   await cv.loadServerAnalyses();
   expect(cv.analysesError).toContain("불러오지 못했습니다");
+});
+
+it("캔버스를 다 열기 전에는 목록을 읽지 않는다(브라우저 저장분으로 덮어쓰이거나 이전 캔버스로 잘못 보이지 않게)", async () => {
+  const cv = useCanvas();
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+
+  await cv.loadServerAnalyses();
+
+  expect(http.listAnalyses).not.toHaveBeenCalled();
+});
+
+it("목록을 읽는 동안 새로 만든 분석은 남긴다", async () => {
+  const cv = useCanvas();
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  let release!: (v: unknown) => void;
+  http.listAnalyses.mockReturnValue(new Promise((ok) => { release = ok; }));
+
+  const loading = cv.loadServerAnalyses();
+  cv.pushAnalysis({ id: "a9", serverId: "9", at: "", sig: "", cards: 0, quarter: "", review: review as never, questions: null, assume: [], eval: null });
+  release([]);
+  await loading;
+
+  expect(cv.analyses.map((s) => s.id)).toEqual(["a9"]);
 });

@@ -48,3 +48,21 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
     by: ctx.creator,
   };
 }
+
+/**
+ * 서버에서 읽은 세션과 지금 화면의 세션을 합친다. 목록을 읽는 동안 화면에서 일어난 일을 잃지 않으려는 것이다.
+ * - 읽는 동안 새로 만든 세션(읽기 시작할 때 없던 것)이 서버 목록에 없으면 앞에 남긴다
+ * - 같은 세션인데 화면에는 질문이 붙어 있고 서버 결과에는 없으면(읽는 동안 질문하기를 마침) 화면의 질문을 쓴다
+ */
+export function mergeSessions(loaded: Session[], current: Session[], idsAtStart: ReadonlySet<string>): Session[] {
+  const byId = new Map(current.map((s) => [s.id, s]));
+  const merged = loaded.map((s) => {
+    const now = byId.get(s.id);
+    return now?.questions && !s.questions
+      ? { ...s, questions: now.questions, report: now.report, assume: now.assume, missingInputs: now.missingInputs }
+      : s;
+  });
+  const loadedIds = new Set(loaded.map((s) => s.id));
+  const added = current.filter((s) => !idsAtStart.has(s.id) && !loadedIds.has(s.id));
+  return [...added, ...merged];
+}

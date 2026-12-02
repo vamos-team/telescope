@@ -14,7 +14,7 @@ import { canvasErrorMessage, createCanvas, deleteCanvas, fetchMe, getActivities,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
 import { fromSnapshot, replayEvents } from "../sync/snapshot";
-import { serverSession } from "../sync/analysisSessions";
+import { mergeSessions, serverSession } from "../sync/analysisSessions";
 import { buildCanvasPreview, type CanvasPreview } from "../components/canvasThumbnail";
 
 // 서버 모드 연동 객체. 반응형 상태(Pinia)에 넣지 않는다(클래스 내부 상태를 프록시로 감싸지 않게).
@@ -178,6 +178,7 @@ export const useCanvas = defineStore("canvas", {
     analyses: [] as Session[],  // 이 페이지의 분석 세션 (최신이 앞). 서버 분석 모드는 캔버스 권한자 모두의 분석(#220)
     analysesPending: 0,  // 서버 분석 모드: 아직 끝나지 않은(검토 중) 분석 수. 끝나면 목록에 나타난다
     analysesError: "",  // 서버 분석 목록을 읽지 못했을 때 안내
+    openedCanvasId: "",  // 서버 모드: 스냅샷 · 편집 번호까지 다 읽은 캔버스. 그 전에는 분석 목록을 읽지 않는다(덮어쓰기 · 잘못된 "이전 캔버스" 방지)
     user: null as CanvasUser | null,
     // 서버 모드 새로고침: 저장된 토큰으로 본인을 조회하는 동안 로그인 화면이 깜빡이지 않게 비워 둔다
     restoring: SYNC_MODE === "server" && !!accessToken(),
@@ -370,6 +371,7 @@ export const useCanvas = defineStore("canvas", {
       await this.flushServer();
       if (reload !== serverReload) return;
       tracker?.reset();
+      this.openedCanvasId = "";
       let snapshot;
       try {
         snapshot = await openCanvas(canvasId);
@@ -402,6 +404,9 @@ export const useCanvas = defineStore("canvas", {
       this.tags = tags;
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.version++;
       for (const d of tracker?.start(snapshot.lastSeq) ?? []) this.handleSeq(d);
+      this.openedCanvasId = canvasId;
+      // 캔버스 상태 · 편집 번호를 다 읽은 뒤 서버 분석 목록을 읽는다(#220). 위에서 analyses를 브라우저 저장분으로 채운 뒤라 순서가 중요하다
+      void this.loadServerAnalyses();
     },
     cacheServerDoc(doc: Doc) {
       serverDocIds.add(doc.id);
@@ -1015,14 +1020,16 @@ export const useCanvas = defineStore("canvas", {
      * 내 목록에서 숨긴 분석은 빼고, 이 브라우저에서 만든 분석은 저장해 둔 캔버스 서명 · 업데이트 묶음을 이어 쓴다.
      */
     async loadServerAnalyses(signal?: AbortSignal) {
-      if (ANALYSIS_SYNC_MODE !== "server" || !/^[1-9]\d*$/.test(this.canvasId)) return;
+      if (ANALYSIS_SYNC_MODE !== "server" || !/^[1-9]\d*$/.test(this.canvasId) || this.openedCanvasId !== this.canvasId) return;
       const canvasId = this.canvasId;
+      const idsAtStart = new Set(this.analyses.map((s) => s.id));
       try {
         const list = await listAnalyses(canvasId, signal);
         const done = list.filter((a) => a.status === "SUCCEEDED").slice(0, SERVER_ANALYSES_MAX);
         const details = await Promise.all(done.map((a) => getAnalysis(a.id, signal).catch(() => null)));
-        if (canvasId !== this.canvasId) return;  // 기다리는 동안 다른 캔버스로 옮김
+        if (canvasId !== this.canvasId || this.openedCanvasId !== canvasId) return;  // 기다리는 동안 다른 캔버스로 옮김
         await this.rememberAnalysisAuthors(done.map((a) => a.requestedBy), signal);
+        if (canvasId !== this.canvasId || this.openedCanvasId !== canvasId) return;
         const local = new Map((readA()[this.akey()] ?? []).filter((x) => x.serverId).map((x) => [x.serverId!, x]));
         const hid = new Set(readH()[this.akey()] ?? []);
         const sessions = details.flatMap((d) => {
@@ -1031,7 +1038,7 @@ export const useCanvas = defineStore("canvas", {
             creator: d.requestedBy === this.user?.id ? (this.user?.name ?? "나") : this.nameOf(d.requestedBy) });
           return s && !hid.has(s.base ?? s.id) ? [s] : [];
         });
-        this.analyses = sessions;
+        this.analyses = mergeSessions(sessions, this.analyses, idsAtStart);
         this.analysesPending = list.filter((a) => a.status === "QUEUED" || a.status === "RUNNING").length;
         this.analysesError = "";
       } catch (e) {
