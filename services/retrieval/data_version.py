@@ -47,7 +47,7 @@ class OpenVersion:
     connection: duckdb.DuckDBPyConnection
     downloaded: bool
     cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: threading.RLock = field(default_factory=threading.RLock)   # memo 안에서 다른 memo를 불러도 막히지 않게
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         return self.connection.cursor()

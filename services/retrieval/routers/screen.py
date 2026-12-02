@@ -16,6 +16,7 @@ from auth import verify_internal_api_key
 from data_version import DataVersion, OpenVersion
 from finance import xbrl
 from finance.metrics import query_metrics
+from finance.search import TableIndex, search_tables
 from finance.tables import get_table
 
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
@@ -62,3 +63,16 @@ def financial_metrics(body: MetricsRequest, request: Request) -> dict[str, Any]:
                            period_from=body.period_from, period_to=body.period_to, as_of=body.as_of_date,
                            same=same_matches(opened))
     return {**result, "dataset": {**result["dataset"], "dataVersionId": opened.version.id}}
+
+
+class SearchRequest(ScopedRequest):
+    q: str = Field(min_length=1, max_length=200)     # 검색어 또는 질문 문장
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+@router.post("/filings/search")
+def filing_search(body: SearchRequest, request: Request) -> dict[str, Any]:
+    opened = open_version(request, body.data_version)
+    index = opened.memo("table_index", lambda: TableIndex(opened.cursor(), same_matches(opened)))
+    return {"data": search_tables(index, body.q, as_of=body.as_of_date, limit=body.limit),
+            "dataset": {"dataVersionId": opened.version.id}}

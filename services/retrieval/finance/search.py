@@ -1,0 +1,133 @@
+"""공시 표 검색(api-spec 4.1). 화면 데모(services/frontend/src/local/server.ts searchQuestion)와 같은 방법:
+질문을 회사명과 낱말로 나누고(조사·불용어 제외), 낱말마다 계정 이름 검색(문자 bigram BM25, 질의 bigram을 모두
+가진 계정만)과 개념 사전 확장(지표 이름·별칭 → 표준 개념이 같은 행)을 RRF로 합쳐 표 단위로 묶는다.
+회사가 나오면 그 회사 표만. 임베딩 검색은 아직 없다.
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from finance.metrics import METRICS
+from finance.tables import build_tables, filings
+
+_COMPANIES = ((re.compile(r"^(skt|sk텔레콤)", re.I), "SKT"), (re.compile(r"^(kt(?![a-z])|케이티)", re.I), "KT"),
+              (re.compile(r"^(lgu|lg유플러스|엘지)", re.I), "LGU+"))
+_STOP = {"이유", "얼마", "어떻게", "무엇", "알려줘", "비교", "추이", "얼마나", "어때"}
+_JOSA = re.compile(r"(으로|에서|이유는|은|는|이|가|을|를|의|에|와|과|도|로)$")
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", "", s or "").lower()
+
+
+def _bigrams(s: str) -> list[str]:
+    s = _norm(s)
+    return [s] if len(s) < 2 else [s[i:i + 2] for i in range(len(s) - 1)]
+
+
+def parse_question(q: str) -> tuple[list[str], list[str]]:
+    companies: list[str] = []
+    words: list[str] = []
+    q = re.sub(r"\bLG\s+U\+", "LGU+", q, flags=re.I)
+    for w in re.sub(r"[?？!.,·]", " ", q).split():
+        co = next((name for pat, name in _COMPANIES if pat.match(w)), None)
+        if co:
+            if co not in companies:
+                companies.append(co)
+            continue
+        if len(w) >= 3:                     # '감가'처럼 두 글자 낱말은 조사로 보지 않는다
+            w = _JOSA.sub("", w)
+        if len(w) >= 2 and w not in _STOP:
+            words.append(w)
+    return companies, words
+
+
+@dataclass
+class _Row:
+    table: dict[str, Any]
+    r: int
+    label: str
+    grp: str
+    std: str | None
+    grams: list[str]
+
+
+class TableIndex:
+    """판 하나의 재무제표 표 행 색인. 판마다 한 번 만든다(OpenVersion.memo)."""
+
+    def __init__(self, cur, same: dict[str, str]) -> None:
+        self.rows: list[_Row] = []
+        for f in filings(cur):
+            for t in build_tables(cur, f, same=same):
+                meta = {k: t[k] for k in ("tableId", "company", "title", "basis", "period", "unit", "rceptDate")}
+                for row in t["rows"]:
+                    self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],
+                                          _bigrams(row["label"])))
+        n = len(self.rows) or 1
+        self.avg = sum(len(x.grams) for x in self.rows) / n
+        df = Counter(g for x in self.rows for g in set(x.grams))
+        self.idf = {g: math.log(1 + (n - f + 0.5) / (f + 0.5)) for g, f in df.items()}
+
+    def _bm25(self, q: list[str], k1: float = 1.2, b: float = 0.75) -> list[float]:
+        out = []
+        for x in self.rows:
+            s = 0.0
+            for g in q:
+                f = x.grams.count(g)
+                if f:
+                    s += self.idf[g] * f * (k1 + 1) / (f + k1 * (1 - b + b * len(x.grams) / self.avg))
+            out.append(s)
+        return out
+
+    def search_word(self, word: str, k: int = 20) -> dict[str, dict[str, Any]]:
+        qg = _bigrams(word)
+        scores = self._bm25(qg)
+        direct = sorted(((i, s) for i, s in enumerate(scores) if s > 0 and all(g in self.rows[i].grams for g in qg)),
+                        key=lambda t: -t[1])[:200]
+        rankings = [[(i, "직접 일치") for i, _ in direct]]
+        nq = _norm(word)
+        concept = []
+        for m in METRICS:
+            names = [_norm(a) for a in (m.name, *m.aliases)]
+            if any(a and (a in nq or nq in a) and min(len(a), len(nq)) >= 2 for a in names):
+                stds = set(m.concepts) | {c for cs in m.company_concepts.values() for c in cs}
+                concept += [(i, f"대응: {m.name}") for i, x in enumerate(self.rows) if x.std in stds]
+        rankings.append(concept)
+
+        fused: dict[int, float] = defaultdict(float)
+        why: dict[int, str] = {}
+        for ranking in rankings:
+            for rank, (i, w) in enumerate(ranking):
+                fused[i] += 1 / (60 + rank)
+                why.setdefault(i, w)
+        by_table: dict[str, dict[str, Any]] = {}
+        for i in sorted(fused, key=lambda i: -fused[i])[:k * 3]:
+            x = self.rows[i]
+            e = by_table.setdefault(x.table["tableId"], {**x.table, "score": 0.0, "hits": []})
+            e["score"] += fused[i]
+            e["hits"].append({"r": x.r, "label": x.label, "grp": x.grp, "why": why[i]})
+        return by_table
+
+
+def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: int = 20) -> list[dict[str, Any]]:
+    companies, words = parse_question(q)
+    by_table: dict[str, dict[str, Any]] = {}
+    for w in words or [q]:
+        for tid, r in index.search_word(w).items():
+            e = by_table.get(tid)
+            if e is None:
+                by_table[tid] = {**r, "hits": list(r["hits"])}
+                continue
+            e["score"] += r["score"]
+            e["hits"] += [h for h in r["hits"] if all(x["r"] != h["r"] for x in e["hits"])]
+    out = [r for r in by_table.values()
+           if (not companies or r["company"] in companies)
+           and (as_of is None or date.fromisoformat(r["rceptDate"]) <= as_of)]
+    out.sort(key=lambda r: r["rceptDate"], reverse=True)     # 점수가 같으면 최근 공시 먼저
+    out.sort(key=lambda r: -r["score"])
+    return [{k: v for k, v in r.items() if k != "rceptDate"} | {"score": round(r["score"], 6)} for r in out[:limit]]
