@@ -4,6 +4,7 @@ import { useCanvas } from "../canvas";
 
 vi.mock("../../sync/config", () => ({
   SYNC_MODE: "server",
+  FILING_SYNC_MODE: "local",
   API_BASE: "",
   accessToken: () => "jwt",
   setAccessToken: () => {},
