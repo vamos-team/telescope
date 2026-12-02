@@ -4,7 +4,7 @@ import { api } from "../../api";
 import { useCanvas } from "../../stores/canvas";
 import { getDocument, uploadDocument, uploadRejectionReason, waitJob } from "../http";
 
-vi.mock("../config", () => ({ SYNC_MODE: "server", API_BASE: "", accessToken: () => "test-token", setAccessToken: vi.fn() }));
+vi.mock("../config", () => ({ SYNC_MODE: "server", ANALYSIS_SYNC_MODE: "local", API_BASE: "", accessToken: () => "test-token", setAccessToken: vi.fn() }));
 vi.mock("../realtime", () => ({ connectCanvas: () => ({ close() {} }) }));
 
 const doc = { id: 21, kind: "internal", company: "SKT", title: "설비 예산", publisher: "사내 업로드",
