@@ -139,7 +139,7 @@ def test_two_jobs_at_once_keep_their_own_scope(server) -> None:
 def test_search_documents_stays_in_scope(server) -> None:
     hits = _run(_call(server, "search_documents", {"query": "AI 데이터센터 매출"})).structured_content["hits"]
     assert hits and {h["document_version_id"] for h in hits} <= {"41", "42"}
-    assert hits[0]["cite"] == "[doc:41#p3]"
+    assert hits[0]["cite"] == "[doc:41]"
     earlier = {**SCOPE, "X-Scope-As-Of-Date": "2026-01-31"}
     hits = _run(_call(server, "search_documents", {"query": "AI 데이터센터 매출"}, earlier)).structured_content["hits"]
     assert {h["document_version_id"] for h in hits} == {"42"}

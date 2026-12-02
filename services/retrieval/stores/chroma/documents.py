@@ -88,5 +88,5 @@ def _hit(text: str, m: dict[str, Any], score: float) -> dict[str, Any]:
         "section": m.get("section") or None,
         "text": text,
         "score": round(score, 4),
-        "cite": f"[doc:{m['document_version_id']}#p{m.get('page') or 0}]",
+        "cite": f"[doc:{m['document_version_id']}]",
     }

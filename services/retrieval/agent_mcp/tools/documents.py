@@ -24,7 +24,7 @@ def search_documents(
 ) -> DocumentHits:
     """허용된 공개 문서(IR 자료·공시 원문 등)에서 질의와 낱말이 많이 겹치는 조각을 찾는다.
     주장의 근거 문장을 찾을 때 쓴다. 기준 시점 뒤에 발행된 문서는 나오지 않고, 결과가 없으면 빈 목록이다.
-    조각마다 문서 버전 번호·발행일·쪽과 cite '[doc:{document_version_id}#p{page}]'가 붙는다."""
+    조각마다 문서 버전 번호·발행일·쪽과 cite '[doc:{document_version_id}]'가 붙는다."""
     hits = store.search(query, allowed, scope.as_of, top_k, corp_code)
     return DocumentHits(
         query=query,

@@ -32,7 +32,7 @@ def test_ranks_by_shared_words_and_cites(store) -> None:
     hits = store.search("AI 데이터센터 매출", ("41", "42"), AS_OF, 10)
     first = hits[0]
     assert (first["document_version_id"], first["page"]) == ("41", 3)
-    assert first["cite"] == "[doc:41#p3]" and first["published_date"] == "2026-02-10"
+    assert first["cite"] == "[doc:41]" and first["published_date"] == "2026-02-10"
     assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
     assert all(h["score"] > 0 for h in hits)
 

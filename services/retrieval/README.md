@@ -39,7 +39,7 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 |---|---|---|
 | `get_filing_table` | `table_id`, `max_rows` | 공시 재무제표 표 하나. 칸 cite는 `[table_id#r{r}c{c}]` |
 | `query_financials` | `corp_code`, `accounts`, `basis`, `max_quarters`, `cumulative`, `compact` | 계정 × 최근 분기 값과 cite·공시일 |
-| `search_documents` | `query`, `top_k`, `corp_code` | 허용 문서 안 문서 조각. cite는 `[doc:{document_version_id}#p{page}]` |
+| `search_documents` | `query`, `top_k`, `corp_code` | 허용 문서 안 문서 조각. cite는 `[doc:{document_version_id}]`, 쪽은 `page` |
 | `read_uploaded_document` | `document_version_id` | 올린 자료의 준비 결과. 아직 읽을 경로가 없어 `UPLOAD_NOT_READY` |
 
 - 계정 키와 표준 계정 대응은 `stores/duckdb/grid.py`의 `ACCOUNTS`.
