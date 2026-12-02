@@ -48,9 +48,9 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 자료 검색 · 인사이트 | 관련 뉴스 추천 (썸네일) | `GET /documents?kind=news` | `api.recommend` |
 | 데이터 입력 (C16) | 사내 자료를 파일별로 업로드하고 처리 결과로 카드 추가 | `POST /documents/uploads`, `GET /jobs/{id}`, `GET /documents/{id}` | `DataInputDialog.vue`, `sync/http.ts`, 로컬은 `validate.checkUpload` |
 | 비교·시각화 카드 | 표 비교 결과 (확정 · 거부 반영) | `GET /canvases/{id}/compares/{cardId}` | `api.compare` |
-| 분석 (C20) | 내 분석 세션 목록 | `GET /canvases/{id}/analyses` | `canvas.analyses` (브라우저 저장) |
-| 분석하기 → 검토 (C21) | 메모 분류 · 주장 · 근거 판정 · 지적 · AI 인사이트 + 정리 글 | `POST /canvases/{id}/analyses` → job | `ai.review` (+ `notes`, `api.evidence`) |
-| 분석하기 → 질문 (C22) | 질문 생성 (같은 작업의 두 번째 단계) | `POST /canvases/{id}/analyses` → job | `ai.questions` |
+| 분석 (C20) | 분석 세션 목록. 서버 분석 모드는 캔버스 권한자 모두의 분석 + 만든 사람(#220) | `GET /analyses?canvasId=` + 검토가 끝난 분석마다 `GET /analyses/{id}` | `canvas.loadServerAnalyses`, `sync/analysisSessions.ts` (로컬은 `canvas.analyses` 브라우저 저장) |
+| 분석하기 → 검토 (C21) | 메모 분류 · 주장 · 근거 판정 · 지적 · AI 인사이트 + 정리 글 | `POST /analyses` → job → `GET /analyses/{id}` | `ai.review` (+ `notes`, `api.evidence`) |
+| 질문하기 → 질문 (C22) | 질문 생성. 검토와 따로 시작하고 소유자 · 편집 권한만 | `POST /analyses/{id}/questions` → job → `GET /analyses/{id}` | `ai.questions` (서버 모드 `startPrediction`) |
 | 평가 (C23) | 다음 분기 자료가 들어온 뒤 평가 | `POST /analyses/{id}/evaluations` | `ai.evaluate`, `canvas.attachEval` |
 | 분석 · 내보내기 | 프롬프트로 추출(복사) · Markdown 내보내기(검토 · 애널리스트 리포트 · 예상 질문 · 평가) | (화면에서 만듦, API 없음) | `claimPrompt`, `analysisMd`, clipboard, Blob 내려받기 |
 
@@ -635,6 +635,15 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 캔버스의 분석 세션 목록(최신 먼저)과 단건 조회(`docs/backend/analysis.md` A5·A6, PR #276 기준). 목록은 결과 본문(`review`)을 싣지 않고 단건 조회로 읽는다. 로컬 모드는 `localStorage` `telescope-analyses:v1`에 `{페이지ID}|{사번}`별로 저장한다.
 
+화면이 목록을 쓰는 방식(서버 분석 모드, #220, `canvas.loadServerAnalyses`):
+- 분석 화면을 열거나 캔버스를 바꾸면 목록을 읽는다. 캔버스 권한자 모두의 분석이 보인다.
+- `SUCCEEDED`인 분석만 세션이 된다. 최근 20개까지 단건 조회로 검토 · 질문 결과를 읽는다. `QUEUED` · `RUNNING`은 "검토 중인 분석 {n}건은 끝나면 목록에 나타납니다."로 수만 보이고, `FAILED`는 보이지 않는다.
+- 세션 줄에 만든 사람을 붙인다(`requestedBy`. 내 것이면 내 이름, 다른 사람은 공유 명단 `GET /canvases/{id}/shares`로 이름을 찾고 없으면 `사용자 {id}`).
+- `questions`가 `null`이면 `질문 대기`, 배열이면 질문이 붙은 세션이다.
+- `이전 캔버스`: 이 브라우저에서 만든 분석은 그때 저장한 캔버스 서명으로, 다른 사람이 만든 분석은 `canvasLastSeq`가 지금 캔버스의 마지막 편집 번호와 같은지로 판단한다.
+- 목록을 읽지 못하면 "분석 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."를 목록 아래에 보인다.
+- 진행 중인 다른 사람의 분석을 이어 폴링하는 일(최근 분석 복구)은 하지 않는다. 끝난 뒤 다시 열면 보인다.
+
 | 목록·단건 공통 필드 | 설명 | 타입 |
 |---|---|---|
 | `id`, `jobId` | 분석 실행 번호, 진행 상태 폴링 작업 번호 | number |
@@ -658,7 +667,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `missingInputs` | 미반영 입력 목록. backend는 `meta.signals`(예측모델 이름·버전·신호)를 저장만 하고 내리지 않으며 이 목록만 최상위로 내린다(#219). 질문 생성 전 `null` | string[] \| null |
 | `evaluation` | 7.5 응답. 평가 계약 확정 전까지 backend는 필드를 넣지 않으며, 없으면(`undefined`) 화면은 평가 대기로 둔다 | object \| null? |
 
-숨김 처리(목록에서 숨기고 결과는 보존): 로컬 모드는 `canvas.hideAnalysis`를 쓰며, 서버 모드 숨김 API는 캔버스 권한자 조회 범위(A6)와 함께 별도 확정한다(`docs/backend/analysis.md` 4장).
+숨김 처리(목록에서 숨기고 결과는 보존): 두 모드 모두 `canvas.hideAnalysis`로 **내 브라우저 목록에서만** 숨긴다(`localStorage` `telescope-analyses-hidden:v1`). 서버 분석은 지우지 않고 다른 권한자에게는 계속 보인다. 서버 숨김 API는 없다(#220).
 
 ### 7.2 `POST /api/v1/analyses` (검토)
 
@@ -770,8 +779,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 공유 링크 복사 기능 여부
 - 분석 작업 결과를 받는 경로 (`GET /jobs/{id}`에 `analysisId`를 넣을지, 7.1 목록을 다시 부를지)
 - 다음 분기 자료가 "들어왔다"를 판단하는 방법과 평가를 자동으로 돌릴지
-- 분석 결과 조회 범위: 화면은 지금 요청한 본인만 보여 주지만, backend 규약(`docs/backend/api-spec.md` 4장)은 그 캔버스 권한자 모두가 보고 `createdBy`를 남기기로 정했다. 루트 `AGENTS.md` 1장도 권한자 기준이다. 화면을 권한자 기준으로 바꿀지 정해야 한다
-- 기준 시점 전달 형식: 화면은 분기 문자열(`2026년 1분기`)을 갖고 backend는 `asOfDate`(날짜)를 필수로 받는다. 분기 → 날짜 변환(분기 마지막 날 등)을 화면과 서버 중 어디서 할지
+- ~~분석 결과 조회 범위~~: 서버 분석 모드는 캔버스 권한자 모두의 분석을 보이고 만든 사람을 붙인다(#220, 7.1). 로컬 모드(데모)는 브라우저 저장이라 본인만 본다
+- ~~기준 시점 전달 형식~~: 화면은 보내지 않고 서버가 캔버스 분기의 마지막 날로 계산한다(`docs/backend/ai-contract.md` 2.14 C2, 7.2)
 - 로그인 연동: `LoginView`가 2.1을 부르고 토큰 · 사용자(숫자 `id`)를 저장하도록 바꾸는 시점. 그 전까지 서버 모드는 토큰이 없음
 - 캔버스 목록 · 생성 · 이름 변경 · 삭제 · 공유(3.1~3.3, 3.9)를 서버 모드에서 부를 시점 (지금은 서버 모드에서도 `localStorage`)
 - 자료 검색 인사이트 탭에도 기준 시점 필터를 걸지 (지금은 분석에서만)
