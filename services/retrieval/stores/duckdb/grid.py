@@ -42,8 +42,8 @@ ACCOUNTS: dict[str, Account] = {a.key: a for a in (
     Account("total_equity", ("ifrs-full_Equity",), stock=True),
     Account("cash", ("ifrs-full_CashAndCashEquivalents",), stock=True),
     Account("ppe", ("ifrs-full_PropertyPlantAndEquipment",), stock=True),
-    Account("borrowings", ("ifrs-full_Borrowings", "ifrs-full_ShorttermBorrowings", "ifrs-full_LongtermBorrowings",
-                           "ifrs-full_CurrentPortionOfLongtermBorrowings"), stock=True),
+    # 전체 차입금만. 단기·장기 같은 구성 항목 하나를 전체로 내지 않는다(전체가 없는 분기는 null)
+    Account("borrowings", ("ifrs-full_Borrowings",), stock=True),
 )}
 BASES = ("consolidated", "separate")
 _QUARTER_END = {(3, 31): 1, (6, 30): 2, (9, 30): 3, (12, 31): 4}

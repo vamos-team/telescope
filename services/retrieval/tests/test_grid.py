@@ -83,3 +83,9 @@ def test_q4_subtracts_same_concept_only() -> None:
     ytd.append((_fact(dep, 70, "1"), "own"))
     a, y = pick_q4_pair(annual, ytd, (dep, da))
     assert (a.concept, y.concept, a.value - y.value) == (dep, dep, 30)
+
+
+def test_borrowings_component_alone_is_not_total(cur) -> None:
+    rows = query_grid(cur, "00159023", ["borrowings"], max_quarters=4)["rows"]
+    q4 = next(r for r in rows if r["quarter"] == "2025Q4")
+    assert q4["value"] is None and q4["concept"] is None
