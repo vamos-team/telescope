@@ -1,0 +1,80 @@
+# retrieval
+
+읽기 전용 조회 서비스. DuckDB·Chroma·파일 저장소는 retrieval만 열고, retrieval은 다른 서비스를 부르지 않는다.
+어느 데이터 판·어떤 범위를 쓸지는 부르는 쪽이 요청에 실어 보낸다.
+
+```
+main.py              앱 조립: lifespan, 두 입구, /health
+screen/router.py     /internal/v1  화면용 HTTP (backend research). 범위는 요청 본문
+agent_mcp/           /mcp          agent용 MCP (FastMCP). 범위는 X-Scope-* 헤더
+  server.py            FastMCP 생성·도구 등록·마운트
+  tools/__init__.py    도구 목록(TOOLS)
+  tools/*.py           도구 하나에 파일 하나
+  deps.py              헤더 → 범위, 범위 → 빌린 판 (도구에 주입)
+  schemas.py           도구 응답 모델
+  middleware.py        조회 오류 → 도구 오류
+  http.py              내부 API 키, 동시 처리 상한
+finance/  data_version.py   두 입구가 같이 쓰는 조회 코드
+```
+
+## agent용 MCP (`/mcp`)
+
+streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라이언트를 만든다.
+
+| 헤더 | |
+|---|---|
+| `X-Internal-Api-Key` | 필수. 틀리면 401 |
+| `X-Scope-Job-Id` | 필수 |
+| `X-Scope-As-Of-Date` | 필수, `yyyy-MM-dd`. 이 날짜 뒤에 공시된 자료는 나오지 않는다 |
+| `X-Scope-Data-Version-Id`, `X-Scope-Duckdb-Path` | 함께. 판이 없는 작업은 둘 다 빼고 표·재무 도구를 부르지 않는다 |
+| `X-Scope-Allowed-Document-Ids` | 쉼표로. 빈 값은 허용 문서 0개 |
+
+| 도구 | 인자 | |
+|---|---|---|
+| `get_filing_table` | `table_id`, `max_rows` | 공시 재무제표 표 하나. 칸 cite는 `[table_id#r{r}c{c}]` |
+| `query_financials` | `corp_code`, `accounts`, `basis`, `max_quarters`, `cumulative`, `compact` | 계정 × 최근 분기 값과 cite·공시일 |
+
+- 계정 키와 표준 계정 대응은 `finance/grid.py`의 `ACCOUNTS`.
+- 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(4분기는 `연간 − 3분기 누적`을 `derived`로).
+- 오류는 도구 오류이고 본문은 `{"code", "message", ...}`다: `INVALID_SCOPE`, `INVALID_DATA_VERSION`,
+  `DATA_VERSION_NOT_FOUND`, `TABLE_NOT_FOUND`, `TABLE_GONE`, `INVALID_QUERY`.
+- 문서 검색·올린 자료 도구는 아직 없다(#300).
+
+```python
+from langchain_mcp_adapters.client import MultiServerMCPClient
+
+client = MultiServerMCPClient({"retrieval": {
+    "transport": "streamable_http", "url": "http://retrieval:8000/mcp/", "headers": scope_headers(job)}})
+tools = await client.get_tools()
+```
+
+정해진 순서로 부를 때는 FastMCP 클라이언트로 직접 부른다.
+
+```python
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=scope_headers(job))) as c:
+    grid = (await c.call_tool("query_financials", {"corp_code": "00159023"})).structured_content
+```
+
+## 화면용 HTTP (`/internal/v1`)
+
+`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`.
+본문에 `dataVersion {id, duckdbPath}`(필수)와 `asOfDate`(선택). 응답은 docs/frontend/api-spec.md 4.1·4.2·4.4.
+
+## 설정
+
+| 환경변수 | 기본 | |
+|---|---|---|
+| `INTERNAL_API_KEY` | | 필수 |
+| `S3_BUCKET`, `AWS_REGION` | | 판 파일 저장소 |
+| `DUCKDB_S3_PREFIX` | `duckdb/` | 이 접두어 안의 판만 연다 |
+| `DUCKDB_CACHE_DIR`, `DUCKDB_CACHE_MAX_VERSIONS` | `/tmp/retrieval-duckdb`, 3 | |
+| `DUCKDB_LOCAL_ROOT` | | 로컬 개발 전용. S3 대신 이 폴더를 연다 |
+| `MCP_MAX_CONCURRENCY` | 8 | `/mcp` 동시 처리 상한 |
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q
+```
