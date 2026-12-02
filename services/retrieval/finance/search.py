@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from finance.metrics import METRICS
+from finance.metrics import METRICS, Metric
 from finance.tables import build_tables, filings
 
-_COMPANIES = ((re.compile(r"^(skt|sk텔레콤)", re.I), "SKT"), (re.compile(r"^(kt(?![a-z])|케이티)", re.I), "KT"),
+_COMPANIES = ((re.compile(r"^(sk브로드밴드|skb(?![a-z]))", re.I), "SK브로드밴드"),
+              (re.compile(r"^(skt|sk텔레콤)", re.I), "SKT"), (re.compile(r"^(kt(?![a-z])|케이티)", re.I), "KT"),
               (re.compile(r"^(lgu|lg유플러스|엘지)", re.I), "LGU+"))
 _STOP = {"이유", "얼마", "어떻게", "무엇", "알려줘", "비교", "추이", "얼마나", "어때"}
 _JOSA = re.compile(r"(으로|에서|이유는|은|는|이|가|을|를|의|에|와|과|도|로)$")
@@ -84,19 +85,19 @@ class TableIndex:
             out.append(s)
         return out
 
-    def search_word(self, word: str, k: int = 20) -> dict[str, dict[str, Any]]:
+    def search_word(self, word: str, k: int = 20, allowed: set[int] | None = None) -> dict[str, dict[str, Any]]:
+        """낱말 하나로 찾은 행을 표별로 묶는다. allowed(행 번호)가 있으면 그 행만 순위를 매긴다.
+        회사·기준 시점 거르기를 상위 k*3개를 자르기 전에 해야, 다른 회사 행에 밀려 결과가 비지 않는다."""
+        ok = (lambda i: True) if allowed is None else allowed.__contains__
         qg = _bigrams(word)
         scores = self._bm25(qg)
-        direct = sorted(((i, s) for i, s in enumerate(scores) if s > 0 and all(g in self.rows[i].grams for g in qg)),
-                        key=lambda t: -t[1])[:200]
+        direct = sorted(((i, s) for i, s in enumerate(scores)
+                         if s > 0 and ok(i) and all(g in self.rows[i].grams for g in qg)), key=lambda t: -t[1])[:200]
         rankings = [[(i, "직접 일치") for i, _ in direct]]
-        nq = _norm(word)
         concept = []
-        for m in METRICS:
-            names = [_norm(a) for a in (m.name, *m.aliases)]
-            if any(a and (a in nq or nq in a) and min(len(a), len(nq)) >= 2 for a in names):
-                stds = set(m.concepts) | {c for cs in m.company_concepts.values() for c in cs}
-                concept += [(i, f"대응: {m.name}") for i, x in enumerate(self.rows) if x.std in stds]
+        for m in _matching_metrics(word):
+            stds = set(m.concepts) | {c for cs in m.company_concepts.values() for c in cs}
+            concept += [(i, f"대응: {m.name}") for i, x in enumerate(self.rows) if x.std in stds and ok(i)]
         rankings.append(concept)
 
         fused: dict[int, float] = defaultdict(float)
@@ -114,20 +115,42 @@ class TableIndex:
         return by_table
 
 
+def _matching_metrics(word: str) -> list[Metric]:
+    """낱말에 대응하는 지표. 넓게 걸리지 않게 단계별로 하나만 쓴다:
+    1) 이름·별칭과 같음  2) 낱말을 품은 별칭('현금흐름' → 영업·투자·재무활동 현금흐름)
+    3) 낱말 안에 든 별칭 중 가장 긴 것('영업이익률' → 영업이익). '유형자산감가상각비'가 '자산'·'감가상각비'에 걸리지 않는다."""
+    nq = _norm(word)
+    if len(nq) < 2:
+        return []
+    names = [(m, [a for a in (_norm(x) for x in (m.name, *m.aliases)) if len(a) >= 2]) for m in METRICS]
+    exact = [m for m, ns in names if nq in ns]
+    if exact:
+        return exact
+    wider = [m for m, ns in names if any(nq in a for a in ns)]
+    if wider:
+        return wider
+    inside = [(max((len(a) for a in ns if a in nq), default=0), m) for m, ns in names]
+    longest = max((n for n, _ in inside), default=0)
+    return [m for n, m in inside if longest and n == longest]
+
+
 def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: int = 20) -> list[dict[str, Any]]:
     companies, words = parse_question(q)
+    allowed = None
+    if companies or as_of is not None:
+        allowed = {i for i, x in enumerate(index.rows)
+                   if (not companies or x.table["company"] in companies)
+                   and (as_of is None or date.fromisoformat(x.table["rceptDate"]) <= as_of)}
     by_table: dict[str, dict[str, Any]] = {}
     for w in words or [q]:
-        for tid, r in index.search_word(w).items():
+        for tid, r in index.search_word(w, allowed=allowed).items():
             e = by_table.get(tid)
             if e is None:
                 by_table[tid] = {**r, "hits": list(r["hits"])}
                 continue
             e["score"] += r["score"]
             e["hits"] += [h for h in r["hits"] if all(x["r"] != h["r"] for x in e["hits"])]
-    out = [r for r in by_table.values()
-           if (not companies or r["company"] in companies)
-           and (as_of is None or date.fromisoformat(r["rceptDate"]) <= as_of)]
+    out = list(by_table.values())
     out.sort(key=lambda r: r["rceptDate"], reverse=True)     # 점수가 같으면 최근 공시 먼저
     out.sort(key=lambda r: -r["score"])
     return [{k: v for k, v in r.items() if k != "rceptDate"} | {"score": round(r["score"], 6)} for r in out[:limit]]
