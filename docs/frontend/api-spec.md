@@ -50,7 +50,7 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 자료 검색 · 인사이트           | 연간 인사이트                                                   | `GET /dashboard` (인사이트 패널)                                                  | `local/dart.ts` `ANNUAL_INSIGHTS`                                    |
 | 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news`                                                  | `api.recommend`                                                      |
 | 데이터 입력 (C16)           | 사내 자료를 파일별로 업로드하고 처리 결과로 카드 추가                            | `POST /documents/uploads`, `GET /jobs/{id}`, `GET /documents/{id}`          | `DataInputDialog.vue`, `sync/http.ts`, 로컬은 `validate.checkUpload`    |
-| 비교·시각화 카드              | 표 비교 결과 (확정 · 거부 반영)                                      | `GET /canvases/{id}/compares/{cardId}`                                      | `api.compare`                                                        |
+| 비교 카드 (시각화 포함)        | 표 비교 결과 (✓ 확인 반영). 화면이 계산하고 서버 API는 없음(6.1)          | — (화면 계산)                                      | `api.compare`                                                        |
 | 분석 (C20)               | 내 분석 세션 목록                                                | `GET /canvases/{id}/analyses`                                               | `canvas.analyses` (브라우저 저장)                                          |
 | 분석하기 → 검토 (C21)        | 메모 분류 · 주장 · 근거 판정 · 지적 · AI 인사이트 + 정리 글                  | `POST /canvases/{id}/analyses` → job                                        | `ai.review` (+ `notes`, `api.evidence`)                              |
 | 분석하기 → 질문 (C22)        | 질문 생성 (같은 작업의 두 번째 단계)                                    | `POST /canvases/{id}/analyses` → job                                        | `ai.questions`                                                       |
@@ -259,7 +259,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | --------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort`, `rowKeys`, `datasetVersion` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null`. `rowKeys`는 `rows` 순서의 행 식별자(`conceptId`, 차원 행은 `conceptId\|멤버`), `datasetVersion`은 그 행 번호를 딴 적재 판이다 — 적재 판이 바뀌어 행 순서가 달라졌을 때 `r`을 다시 맞추는 데 쓴다(4.2 행 위치 안정성). 예전 저장본에는 둘이 없다. **`rowKeys` · `datasetVersion`은 제안이다**: 저장하려면 3.6 `add_card` · `add_rows` · `remove_row`에 필드를 더하고 canvas가 저장해야 해서 canvas 이벤트 계약 변경이 필요하다(9장). 화면 코드도 아직 보내지 않는다 |
 | `compare` | `sources`                                                                       | 비교 카드(표 생성). 원본 표 카드 ID 목록                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `chart`   | `sources`, `compareId?`                                                         | 시각화 카드(시각화 생성). 서버에는 `create_compare`(`view: chart`)로 등록해 같은 비교 계산을 씀. `compareId`는 비교 카드에서 만들었을 때                                                                                                                                                                                                                                                                                                                                         |
+| `chart`   | `sources`, `compareId?`                                                         | 예전 저장본의 시각화 카드. 시각화는 비교 카드에 합쳐 새로 만들지 않고, 화면은 시각화를 펼친 비교 카드로 보여 준다(`docs/frontend/canvas-cards.md` D35). 예전에는 `create_compare`(`view: chart`)로 등록해 같은 비교 계산을 썼다. `compareId`는 비교 카드에서 만들었을 때                                                                                                                                                                                                                                                                                                                                         |
 | `doc`     | `docId`                                                                         | IR·AR·뉴스·사내 자료 카드                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `memo`    | `author`, `text`                                                                | 메모 카드. 종류 구분 없음                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `dash`    | `panel`                                                                         | 대시보드 카드. `panel`은 4.4 패널 ID                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -318,8 +318,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `edit_memo`       | `cardId`, `text`, `baseVersion`             | 메모를 고침. 만든 사람만(아니면 `403 K004`)                                                     |
 | `set_card_memo`   | `cardId`, `text`, `baseVersion`             | 카드 메모를 고침. 빈 값이면 지움                                                                |
 | `set_link_memo`   | `linkId`, `text`, `baseVersion`             | 선 메모를 고침. 빈 값이면 지움                                                                 |
-| `create_compare`  | `cardId`, `sources`, `view?`                | 비교 카드를 만듦. 비교 카드(`view: compare`, 기본) 또는 시각화 카드(`view: chart`). 공시 표 카드가 2장 이상일 때만 |
-| `confirm_mapping` | `conceptId`, `company`, `cells`, `accepted` | 계정 대응을 확정함. 확정(`true`) · 거부(`false`) · 취소(`null`). 같은 개념 · 회사의 이전 값을 덮어씀           |
+| `create_compare`  | `cardId`, `sources`, `view?`                | 비교 카드를 만듦. 비교 카드(`view: compare`, 기본) 또는 예전 시각화 카드(`view: chart`, 예전 저장본 호환. D35 뒤 화면은 보내지 않음). 공시 표 카드가 2장 이상일 때만 |
+| `confirm_mapping` | `conceptId`, `company`, `cells`, `accepted` | 계정 대응을 확인함. 확인(`true`) · 취소(`null`). 거부(`false`)는 화면이 보내지 않고 예전 기록은 쓰지 않는다(D34). 같은 개념 · 회사의 이전 값을 덮어씀           |
 | `add_link`        | `linkId`, `source`, `target`                | 카드를 연결함. 같은 두 카드 사이(방향 무관)와 자기 자신 연결은 화면이 막음                                       |
 | `remove_link`     | `linkId`                                    | 연결을 지움. 남이 단 선 메모가 있으면 `403 K004`                                                  |
 | `remove_card`     | `cardId`                                    | 카드를 지움. 서버가 그 카드의 연결과 비교 원본에서도 뺌                                                   |
@@ -337,11 +337,11 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
   { "type": "add_card", "cardId": "0d9f…", "tableId": "SKT_2026Q1_is", "rows": [3, 5], "cols": [0, 1], "x": 120, "y": 80 },
   { "type": "add_link", "linkId": "5b2e…", "source": "0d9f…", "target": "a71c…" },
   { "type": "set_link_memo", "linkId": "5b2e…", "text": "이 IR 수치가 표의 감소를 설명함", "baseVersion": 0 },
-  { "type": "create_compare", "cardId": "c3d4…", "sources": ["0d9f…", "e8a1…"], "view": "chart", "x": 740, "y": 640 }
+  { "type": "create_compare", "cardId": "c3d4…", "sources": ["0d9f…", "e8a1…"], "x": 740, "y": 640 }
 ] }
 ```
 
-- 새 카드를 만드는 이벤트(`add_card`, `add_doc`, `add_dash`, `add_memo`, `create_compare`)는 위치(`x`, `y`)를 함께 보낸다. 시각화 카드도 `create_compare`(`view: chart`)로 만든다.
+- 새 카드를 만드는 이벤트(`add_card`, `add_doc`, `add_dash`, `add_memo`, `create_compare`)는 위치(`x`, `y`)를 함께 보낸다. 예전 시각화 카드는 `create_compare`(`view: chart`)로 만들었다. 시각화를 비교 카드에 합친 뒤(D35)에는 보내지 않는다.
 - `baseVersion`은 고치기 시작할 때 알고 있던 그 글의 버전이다. 한 묶음 안에서 같은 글을 여러 번 고쳤으면 마지막 것만 보낸다(같은 카드의 이동도 마지막 위치만).
 - 화면 안(목업 계산 엔진)에서는 기존 snake_case 형식(`card_id`)을 쓰고, 서버로 보낼 때만 이 형식으로 바꾼다(`frontend/src/sync/protocol.ts`).
 
@@ -503,7 +503,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 4.3 `GET /api/v1/insights`
 
-자료 검색 `인사이트` 탭의 AI 해석 비교 테이블. 카드마다 3사 수치 증감, AI 해석, 근거 뉴스를 담는다. 수치는 코드로 계산하고 LLM은 해석 문장만 쓴다(설계서 3장).
+자료 검색 `인사이트` 탭의 AI 해석 비교 테이블. 카드마다 3사 수치 증감, AI 해석, 근거 뉴스를 담는다. 수치는 코드로 계산하고 LLM은 해석 문장만 쓴다(설계서 3장). **AI 해석 생성은 MVP 밖이다(#323).** 만들 곳과 담당이 정해지지 않았고 뉴스 수집기도 없다(#322). 그 전까지 화면은 `ai` · `news[]` 칸에 목업 글 대신 아직 가져오지 못했다는 문구를 보여 준다(`docs/frontend/canvas-cards.md` D30).
 
 
 | 쿼리         | 설명                                                                    | 타입      |
@@ -587,14 +587,14 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `cfo` · `cfi` · `cff`    | 영업 · 투자 · 재무활동 현금흐름    | `ifrs-full_CashFlowsFromUsedIn{Operating,Investing,Financing}Activities`                                                                                                                                                                  | 연결                    |
 | `ppeDep`                 | 유형자산 감가상각비             | `ifrs-full_DepreciationPropertyPlantAndEquipment`                                                                                                                                                                                         | 연결                    |
 | `capex`                  | CapEx(유형자산 취득, 현금흐름표)  | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`. KT 연결은 회사 확장 개념 `entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities`(이름표 `유형자산 및 투자부동산의 취득`, 아래 주의) | 연결 · SKT 별도           |
-| `asset`                  | 유형 · 무형자산 계정별 장부금액(분기) | `ifrs-full_PropertyPlantAndEquipment`(`ClassesOfPropertyPlantAndEquipmentAxis`) · `IntangibleAssetsOtherThanGoodwill`(무형자산 종류 축), 멤버별                                                                                                     | SKT 별도                |
+| `asset`                  | 유형 · 무형자산 계정별 장부금액(분기). MVP 대시보드에서 뺌(D30) | `ifrs-full_PropertyPlantAndEquipment`(`ClassesOfPropertyPlantAndEquipmentAxis`) · `IntangibleAssetsOtherThanGoodwill`(무형자산 종류 축), 멤버별                                                                                                     | SKT 별도                |
 | `mob`                    | 이동전화수익                 | 수익 분해 차원 값이라 이번 범위에서 뺌 → `missing`(`not_in_xbrl`)                                                                                                                                                                                         | —                     |
-| `dps` · `payout`         | 주당 배당금 · 배당성향          | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). 화면은 배당 공시에서 옮긴 값을 출처와 함께 따로 표시                                                                                                                                                                   | —                     |
+| `dps` · `payout`         | 주당 배당금 · 배당성향. MVP 대시보드에서 뺌(D30) | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). 화면은 배당 공시에서 옮긴 값을 출처와 함께 따로 표시                                                                                                                                                                   | —                     |
 
 
 **주의 — KT `capex` 개념 이름은 내용과 다르다.** KT의 회사 확장 개념 이름에는 `IntangibleAsset`이 들어 있지만 **무형자산 취득이 아니다.** KT가 요소 이름을 잘못 지었고(처분 행 `DisposalOfIntangibleAssetAndInvestmentPropertyy`도 같음), 실제 이름표(`label`·`fact_annotation.concept_label`, DART가 그리는 값)는 `유형자산 및 투자부동산의 취득`이다. 무형자산 취득은 `ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities`(`투자활동으로 분류된 무형자산의 취득`)로 **따로 있고 `capex`에 넣지 않는다.** 2025년 적재본으로 확인: 유형자산 및 투자부동산의 취득 3,596,545백만원 · 무형자산의 취득 444,214백만원이 서로 다른 행이고, 투자활동 현금흐름 소계 −4,518,311백만원이 두 행을 각각 한 번씩 더해 맞는다(2023 · 2024도 같다). 그래서 SKT · LGU+의 유형자산 취득과 비교해도 기준이 어긋나지 않는다. 남은 차이는 KT가 투자부동산을 같은 행에 묶어 공시해 떼어낼 수 없다는 점뿐이며, 9장에 정의 미정으로 남겨 두었다. 개념 이름만 보고 이 값을 무형자산으로 바꾸거나 `missing`으로 두면 안 된다.
 
-화면 표시: 값이 없는 칸은 차트에서 비우고 표에서 "—"로 그린다. 패널(대시보드 카드) 바닥에 "값 {n}개 없음"을 표시한다. 자료 출처는 패널마다 `DART XBRL`이고, XBRL로 만들 수 없는 패널(배당)은 실제 출처를 적는다.
+화면 표시: 값이 없는 칸은 차트에서 비우고 표에서 "—"로 그린다. 패널(대시보드 카드) 바닥에 "값 {n}개 없음"을 표시한다. 자료 출처는 패널마다 `DART XBRL`이고, XBRL로 만들 수 없는 패널(배당)은 실제 출처를 적는다. MVP에서는 배당 패널과 자산 계정 패널을 뺐다(D30).
 
 `asset` 패널(자산 계정)의 `evidence`(근거 칸 상태 `{ lv, n, unx, later }`)는 지표 값이 아니라 분석 결과다. 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
 
@@ -668,27 +668,26 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ## 6. 비교
 
-### 6.1 `GET /api/v1/canvases/{id}/compares/{cardId}`
+### 6.1 비교 계산 (화면, D34)
 
-비교 카드와 그 시각화 카드가 쓴다. 개념 사전과 사용자가 확정한 대응(`confirm_mapping`)으로 3사 계정을 맞춘다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → 개념 사전 → 같은 계정 이름이다. **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 같은 `stdConceptId`이거나 사용자가 확정한 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
+비교 카드(시각화 포함, D35)가 쓴다. **서버 API를 만들지 않고 화면이 계산한다**(`api.compare`, `docs/frontend/canvas-cards.md` D34). 아래 응답 모양은 화면 계산 결과의 모양이다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → retrieval `METRICS`의 같은 계정(D29) → 개념 사전 → 같은 계정 이름이다. **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 같은 `stdConceptId`이거나 계정 사전으로 맞춘 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
 
 
 | 응답 `data`     | 설명                                                            | 타입              |
 | ------------- | ------------------------------------------------------------- | --------------- |
 | `groups[]`    | 열 순서 `{ company, basis }`                                     | object\[\]      |
 | `lines[]`     | 맞춘 계정 줄                                                       | CompareLine\[\] |
-| `unmatched[]` | 맞추지 못한 줄                                                      | CompareLine\[\] |
+| `unmatched[]` | 맞추지 못한 줄. 화면에 보이지 않는다(D34)                                | CompareLine\[\] |
 | `warnings[]`  | 연결/별도·단위·기간 차이 안내. 화면은 카드에 목록으로 띄우지 않고 부제 한 줄과 분석 지적(7.2)에만 씀 | string\[\]      |
-| `rejected[]`  | 사용자가 거부한 개념 이름                                                | string\[\]      |
 
 
-**예외 — 표 모음.** 공통 계정이 하나도 없으면(맞춘 줄 0개) 비교를 고집하지 않고, 고른 표의 행을 모두 `lines`에 `why: "표 그대로"`로 넣는다(거부한 대응 행만 `unmatched`에 남음). 화면은 비교 카드 제목을 `표 모음`, 시각화 카드 제목을 `계정별 값`으로 바꾸고 대응 칸을 숨긴다. 거부한 대응 행이 남아 있으면 `되돌리기`를 위해 대응 칸을 보인다.
+**예외 — 표 모음.** 공통 계정이 하나도 없으면(맞춘 줄 0개) 비교를 고집하지 않고, 고른 표의 행을 모두 `lines`에 `why: "표 그대로"`로 넣는다. 화면은 비교 카드 제목을 `표 모음`, 시각화 제목을 `계정별 값`으로 바꾸고 대응 칸을 숨긴다.
 
-이때 `lines`에 들어가는 줄은 위 제한(같은 `stdConceptId` 또는 사용자 확정)을 거치지 않지만, 회사를 가로질러 맞춘 줄이 아니다: 줄마다 `values`가 **한 회사 칸에만** 차 있다(두 회사 이상에서 같은 계정 이름이 맞았다면 맞춘 줄이 생겨 이 예외로 오지 않는다). 그래서 표 모음과 `계정별 값` 차트는 회사별 값을 나란히 보여 줄 뿐 서로 다른 계정을 한 줄로 비교하지 않는다. 비교로 읽히는 줄(한 줄에 두 회사 이상 값)은 이 예외에서도 제한을 지킨다.
+이때 `lines`에 들어가는 줄은 위 제한(같은 `stdConceptId` 또는 계정 사전)을 거치지 않지만, 회사를 가로질러 맞춘 줄이 아니다: 줄마다 `values`가 **한 회사 칸에만** 차 있다(두 회사 이상에서 같은 계정 이름이 맞았다면 맞춘 줄이 생겨 이 예외로 오지 않는다). 그래서 표 모음과 `계정별 값` 차트는 회사별 값을 나란히 보여 줄 뿐 서로 다른 계정을 한 줄로 비교하지 않는다. 비교로 읽히는 줄(한 줄에 두 회사 이상 값)은 이 예외에서도 제한을 지킨다.
 
-조회가 실패하면 비교 카드는 이전 결과를 유지한다(처음 조회 전에는 카드를 그리지 않음). 시각화 카드는 받기 전 "비교 결과를 불러오는 중…", 실패하면 "비교 결과를 불러오지 못했습니다."를 보인다.
+조회가 실패하면 비교 카드는 이전 결과를 유지한다(처음 조회 전에는 카드를 그리지 않음). 시각화는 받기 전 "비교 결과를 불러오는 중…", 실패하면 "비교 결과를 불러오지 못했습니다."를 보인다.
 
-사용자 대응 반영: 확정(`confirm_mapping` `accepted: true`)한 줄은 `confirmed: true`. 거부한 개념은 `lines`에서 빼고, 그 행들을 회사별로 `unmatched`에 `why: "거부한 대응"`, `conceptId`(되돌리기용)와 함께 넣는다.
+사용자 대응 반영: 확인(`confirm_mapping` `accepted: true`)한 줄은 `confirmed: true`. 확인 기록의 `cells`가 지금 맞춘 셀과 다르면 `confirmed`를 비우고 화면은 "다시 확인 필요"로 보인다. ✓는 계산 결과를 바꾸지 않는다. 예전 거부 기록(`accepted: false`)은 쓰지 않는다(D34).
 
 `CompareLine`: `{ label, why, conceptId, note, values: (Part[] | null)[], totals?: (number | null)[], confirmed? }`. `values`는 `groups` 순서이고, `Part`는 `{ cardId, cellId, label, valueBil }`(십억원). `cellId` 형식은 `{tableId}#r{행}c{열}`.
 
@@ -775,7 +774,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `L0_system`    | 규칙(근거 ID, 메모는 지시 · 근거 · 의견으로 가림, 선 관계는 에이전트가 판단), 개념 사전 |
 | `L1_sources`   | 출처 (공시 접수번호, 문서 ID · 발행처 · 발행일)                         |
 | `L2_workspace` | 카드 내용 (공시 표, 문서 요약 · 수치, 대시보드 값, 메모 카드)                 |
-| `L3_edits`     | 수정값, 확정 · 거부 대응, 비교 · 시각화 원본, 연결, `# 메모`(카드 메모 · 선 메모)  |
+| `L3_edits`     | 수정값, 확인한 대응, 비교 원본, 연결, `# 메모`(카드 메모 · 선 메모)  |
 | `L4_task`      | 요청                                                      |
 
 
@@ -846,7 +845,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 캔버스 일부 복원 실패 (`warnings`)           | "'{이름}' 캔버스 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다."                                        |
 | 권한 회수·캔버스 삭제 알림                     | 페이지 홈으로 가고 "이 캔버스를 볼 권한이 없습니다." 또는 "캔버스가 삭제되었습니다."                                   |
 | 로컬 모드에서 권한이 풀림                      | 페이지 정보 창을 닫고 바로 페이지 홈으로                                                              |
-| 비교 조회 실패                            | 비교 카드는 이전 결과 유지, 시각화 카드는 "비교 결과를 불러오지 못했습니다."                                        |
+| 비교 조회 실패                            | 비교 카드는 이전 결과 유지, 펼친 시각화는 "비교 결과를 불러오지 못했습니다."                                        |
 | 표 카드 조회 중                           | 카드 안에 "표를 불러오는 중…"                                                                   |
 | 표 카드 데이터 없음 (행 0개)                  | 카드 안에 "표에 값이 없습니다."                                                                  |
 | 표 카드 일부 값 누락 (`values`에 `null`)     | 빈 칸은 "—", 카드 바닥에 "값 {n}개 없음"(남은 행의 고른 칸만, 수정값 반영)                                    |
@@ -884,7 +883,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 정정 공시(`supersededBy`)가 나왔을 때 표 카드를 자동으로 새 표로 바꿀지, 사용자가 고르게 할지
 - 차원이 있는 표(자본변동표 등)를 언제 지원할지
 - CapEx 정의(4.4): 지금은 현금흐름표 유형자산 취득(KT는 투자부동산 포함 회사 확장 개념). IR 자료의 CapEx와 값이 달라 어느 쪽을 쓸지, 무형자산 취득을 더할지
-- 배당(주당 배당금 · 배당성향)처럼 XBRL에 없는 지표를 어디서 받을지(DART 배당 API 등)
+- 배당(주당 배당금 · 배당성향)처럼 XBRL에 없는 지표를 어디서 받을지(DART 배당 API 등). MVP 대시보드에서는 배당 패널을 뺐다(D30)
 - 표 카드 `rowKeys` · `datasetVersion` 저장(3.5 · 4.2): 3.6 이벤트(`add_card` · `add_rows` · `remove_row`)에 필드를 더하고 canvas가 저장해야 한다. #266(research 조회)의 범위 밖이라 canvas 담당과 별도 이슈로 정한다
 - `dataset.version`의 뜻(4.2 · 4.4): 지금은 행 순서가 같은 판(`filing.loader_version`)으로 적었다. research가 아는 판(`DataVersion`, DuckDB 파일 교체 단위)을 그대로 쓰면 파일을 바꿀 때마다 화면이 행을 다시 맞추게 되므로, 어느 쪽을 줄지 backend와 정한다(#266)
 - 업로드 허용 형식과 업로드 문서 정책 (`AGENTS.md` 7장)

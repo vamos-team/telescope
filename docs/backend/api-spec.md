@@ -416,11 +416,11 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | 카드 태그 | AI동기 |
 | 공시 검색, 공시 표 조회 | Retrieval (6.1) |
 | 주석 번호로 표 찾기 | 내부 API 미정, 후속 작업 (6.1) |
-| 3사 비교 AI 분석 (`insights`) | AI동기 |
+| 3사 비교 AI 분석 (`insights`) | AI동기 (MVP 밖, 만들 곳·담당 미정 #323) |
 | 자료 검색 대시보드 (`dashboard`) | Retrieval (재무 수치·기존 Q4 파생값 조회). 비율·합계·증감·표시 단위 환산은 화면 코드로 계산. 공통 계산은 후속 분리 |
 | 문서 검색·추천, 문서 단건 | MCP |
 | 사내 자료 업로드 | AI작업 (자료 준비) |
-| 표 비교 | AI동기 |
+| 표 비교 | 화면 계산, 서버 API 없음 (`docs/frontend/canvas-cards.md` D34) |
 | 결과물 양식 (`deliverables`) | BE (10장) |
 | 프롬프트 추출, 근거 목록 | AI동기 |
 | 초안 생성, 질문 생성 | AI작업 |
