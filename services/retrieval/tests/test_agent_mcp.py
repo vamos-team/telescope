@@ -210,6 +210,11 @@ def test_compact_keeps_value_and_cite_only(cur) -> None:
     assert set(out["rows"][0]) == {"quarter", "account", "value", "cite"}
 
 
+def test_invalid_arguments_are_json_errors(server) -> None:
+    err = _error(_run(_call(server, "query_financials", {"corp_code": "00159023", "max_quarters": 0})))
+    assert err["code"] == "INVALID_QUERY" and err["errors"][0]["field"] == "max_quarters"
+
+
 def test_lease_enters_and_exits_off_the_event_loop() -> None:
     from contextlib import contextmanager
     from types import SimpleNamespace
