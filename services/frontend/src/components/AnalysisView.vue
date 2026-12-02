@@ -10,6 +10,7 @@ import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
 import { ANALYSIS_SYNC_MODE } from "../sync/config";
 import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
+import { normalizeReview } from "../sync/analysisSessions";
 
 const props = defineProps<{ run: number; flag: { id: string; n: number } | null }>();  // run: 분석하기 누른 횟수, flag: 캔버스 지적 라벨에서 넘어옴
 const emit = defineEmits<{ cite: [c: string]; card: [id: string]; analyze: [] }>();
@@ -77,9 +78,10 @@ async function start(mode: "new" | "update" = "new") {
       if (job.status === "FAILED") throw new Error(job.errorMessage || "검토를 완료하지 못했습니다.");
       const res = await getAnalysis(analysisId, controller.signal);
       if (!res.review) throw new Error("서버에서 검토 결과를 받지 못했습니다.");
+      const review = normalizeReview(res.review);  // 서버 결과에 빠진 필드를 채워 화면이 멈추지 않게(#220)
       // 서버 결과는 요청 시점 스냅샷 기준이라 대기 중 캔버스가 바뀌어도 버리지 않는다(낡음 표시는 stale 배너)
       if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
-      live.value.review = res.review;
+      live.value.review = review;
       const s: Session = {
         id: "a" + String(res.id),
         serverId: String(res.id),
@@ -88,7 +90,7 @@ async function start(mode: "new" | "update" = "new") {
         sig,
         cards: cv.cards.length,
         quarter,
-        review: res.review,
+        review,
         questions: null,
         assume: res.assumptions ?? [],
         eval: res.evaluation ?? null,

@@ -1,6 +1,6 @@
 // 서버 분석(#218 · #219)을 분석 화면의 세션 모양으로 바꾼다(#220). 목록 · 단건 응답만으로 만들 수 없는 값(캔버스 서명, 업데이트 묶음)은
 // 이 브라우저에서 만든 세션이 있으면 그 값을 쓴다
-import { normalizePredictionResult, type Session } from "../local/ai";
+import { normalizePredictionResult, type Review, type Session } from "../local/ai";
 import type { ServerAnalysis } from "./http";
 
 export interface ServerSessionContext {
@@ -12,6 +12,47 @@ export interface ServerSessionContext {
   currentSeq: number | null;
   /** 분석을 만든 사람 이름 */
   creator: string;
+}
+
+const VERDICTS = ["충분", "보통", "부족"] as const;
+type Verdict = (typeof VERDICTS)[number];
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object").map(obj) : []);
+const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : d);
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const verdict = (v: unknown, d: Verdict): Verdict => (VERDICTS as readonly unknown[]).includes(v) ? v as Verdict : d;
+
+/**
+ * 서버 검토 결과(ai-contract 2.14 review)를 화면의 검토 모양으로 맞춘다. 계약에 없거나 빠진 필드(인사이트의 news 등)는
+ * 기본값으로 채워, 화면이 목록 길이를 읽다 멈추지 않게 한다(#220 화면 확인에서 발견).
+ */
+export function normalizeReview(raw: unknown): Review {
+  const r = obj(raw);
+  const o = obj(r.overall);
+  return {
+    overall: { verdict: verdict(o.verdict, "보통"), text: str(o.text) },
+    memos: list(r.memos) as unknown as Review["memos"],
+    claims: list(r.claims).map((c, i) => ({
+      ...c,
+      id: str(c.id, `c${i + 1}`),
+      text: str(c.text),
+      from: str(c.from, str(c.source, "주장")),
+      source: str(c.source, "주장"),
+      tags: strs(c.tags),
+      verdict: verdict(c.verdict, "부족"),
+      evidence: list(c.evidence).map((e) => ({ ...e, cite: str(e.cite), label: str(e.label, str(e.cite)), source: str(e.source) })),
+    })) as Review["claims"],
+    findings: list(r.findings).map((f) => ({ ...f, cardId: str(f.cardId), level: f.level === "bad" ? "bad" : "warn", text: str(f.text), ref: str(f.ref) })) as Review["findings"],
+    insights: list(r.insights).map((x, i) => ({
+      ...x,
+      id: str(x.id, `i${i + 1}`),
+      title: str(x.title),
+      facts: list(x.facts).map((f) => ({ ...f, text: str(f.text) })),
+      ai: str(x.ai),
+      news: strs(x.news),
+    })) as Review["insights"],
+    note: str(r.note),
+  };
 }
 
 /** 기준 시점(분기 말일 yyyy-MM-dd)을 캔버스 분기 표기("2026년 1분기")로. 형식이 다르면 그대로 */
@@ -39,7 +80,7 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
     sig: local?.sig ?? (sameCanvas ? ctx.sig : `server:${d.canvasLastSeq}`),
     cards: local?.cards ?? 0,
     quarter: local?.quarter ?? quarterOfAsOf(d.asOfDate),
-    review: d.review,
+    review: normalizeReview(d.review),
     report: parsed?.report,
     questions: parsed ? parsed.questions : null,
     assume: parsed?.assumptions ?? local?.assume ?? [],

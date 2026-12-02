@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { mergeSessions, quarterOfAsOf, serverSession } from "../analysisSessions";
+import { mergeSessions, normalizeReview, quarterOfAsOf, serverSession } from "../analysisSessions";
 import type { ServerAnalysis } from "../http";
 import type { Review, Session } from "../../local/ai";
 
@@ -64,4 +64,21 @@ it("합칠 때 읽는 동안 만든 세션은 앞에 남기고, 읽는 동안 �
 
   expect(merged.map((s) => s.id)).toEqual(["a77", "a55"]);
   expect(merged[1].questions).toEqual(asked.questions);
+});
+
+it("서버 검토 결과에 빠진 필드(인사이트 news 등)를 기본값으로 채워 화면이 멈추지 않게 한다", () => {
+  const r = normalizeReview({
+    overall: { verdict: "보통", text: "총평" },
+    claims: [{ id: "c1", text: "가짜 주장", source: "사용자 주장", verdict: "충분", evidence: [{ cite: "[doc:41]", publishedDate: "2026-03-10" }] }, "잘못된 값"],
+    findings: [{ cardId: "t1", level: "warn", text: "지적" }],
+    insights: [{ id: "moves", title: "인사이트", facts: [{ text: "사실", cite: "[doc:41]" }], ai: "" }],
+  });
+
+  expect(r.claims).toHaveLength(1);
+  expect(r.claims[0]).toMatchObject({ from: "사용자 주장", tags: [], verdict: "충분", evidence: [{ cite: "[doc:41]", label: "[doc:41]", source: "" }] });
+  expect(r.findings[0].ref).toBe("");
+  expect(r.insights[0].news).toEqual([]);
+  expect(r.memos).toEqual([]);
+  expect(r.note).toBe("");
+  expect(normalizeReview(null)).toMatchObject({ overall: { verdict: "보통", text: "" }, claims: [], insights: [] });
 });
