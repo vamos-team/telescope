@@ -76,25 +76,31 @@ def same_matches(cur) -> dict[str, str]:
     return out
 
 
-def display_order(edges: list[tuple[str, str, float]]) -> tuple[list[str], dict[str, str]]:
-    """표시 구조 연결선(parent, child, ord) → (위에서부터 깊이 우선으로 처음 나온 순서, 개념 → 부모).
-    적재기의 display_order와 같은 방법이라, 같은 원본이면 같은 순서가 나온다(행 번호 안정성)."""
-    kids: dict[str, list[tuple[float, str]]] = {}
+def display_order(edges: list[tuple[str, str, float, bool]]) -> tuple[list[tuple[str, bool]], dict[str, str]]:
+    """표시 구조 연결선(parent, child, ord, 기초 라벨 여부) → (위에서부터 깊이 우선으로 처음 나온 (개념, 기초 여부) 순서,
+    개념 → 부모). 적재기의 display_order와 같은 방법이라, 같은 원본이면 같은 순서가 나온다(행 번호 안정성).
+    다만 현금흐름표의 기초·기말 현금처럼 같은 개념이 기초 라벨(periodStart)과 다른 라벨로 함께 걸리면 두 행으로 둔다."""
+    kids: dict[str, list[tuple[float, str, bool]]] = {}
     parent: dict[str, str] = {}
-    for p, c, o in edges:
-        kids.setdefault(p, []).append((o or 0, c))
+    for p, c, o, start in edges:
+        kids.setdefault(p, []).append((o or 0, c, start))
         parent.setdefault(c, p)
-    children = {c for v in kids.values() for _, c in v}
-    order: list[str] = []
-    seen: set[str] = set()
-    stack = [r for r in reversed(list(kids)) if r not in children]
+    children = {c for v in kids.values() for _, c, _ in v}
+    order: list[tuple[str, bool]] = []
+    seen: set[tuple[str, bool]] = set()
+    expanded: set[str] = set()
+    stack = [(r, False) for r in reversed(list(kids)) if r not in children]
     while stack:
-        c = stack.pop()
-        if c in seen:
+        node = stack.pop()
+        if node in seen:
             continue
-        seen.add(c)
-        order.append(c)
-        stack += [d for _, d in sorted(kids.get(c, []), key=lambda t: t[0], reverse=True)]
+        seen.add(node)
+        order.append(node)
+        c = node[0]
+        if c in expanded:                # 같은 개념의 두 번째 행은 아래 항목을 다시 펼치지 않는다
+            continue
+        expanded.add(c)
+        stack += [(d, start) for _, d, start in sorted(kids.get(c, []), key=lambda t: t[0], reverse=True)]
     return order, parent
 
 

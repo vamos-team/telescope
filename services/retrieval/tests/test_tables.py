@@ -41,6 +41,16 @@ def test_balance_sheet_column_names(cur) -> None:
     assert t["rows"][-1]["values"] == [29500, 29000]
 
 
+def test_same_concept_as_opening_and_closing_rows(cur) -> None:
+    """현금흐름표의 기초·기말 현금은 같은 개념이지만 두 행이고, 기초는 시작 전날 잔액을 읽는다."""
+    t = get_table(cur, "20260320000001:D520000")
+    rows = {r["label"]: r for r in t["rows"]}
+    assert rows["기초 현금및현금성자산"]["values"] == [800]
+    assert rows["기말 현금및현금성자산"]["values"] == [900]
+    assert rows["기초 현금및현금성자산"]["conceptId"] == rows["기말 현금및현금성자산"]["conceptId"]
+    assert [r["r"] for r in t["rows"]] == list(range(len(t["rows"])))
+
+
 def test_row_order_is_stable_across_calls(cur) -> None:
     a = get_table(cur, "20260318000001:D320000")
     b = get_table(cur, "20260318000001:D320000")

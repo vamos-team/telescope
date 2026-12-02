@@ -5,7 +5,7 @@ retrieval이 읽는 열만 같다. SKT(00159023) 공시 셋과 KT(00190321) 사�
     SKT 2025 3분기보고서  20251114000001 (11014, 2025-09-30)
     SKT 2026 1분기보고서  20260515000001 (11013, 2026-03-31) — 정정본, 앞 접수번호 20260514000009를 교체
                                                     (현금흐름표 role은 있지만 값이 없다)
-    KT  2025 사업보고서   20260320000001 (11011, 2025-12-31) — CapEx는 회사 확장 개념
+    KT  2025 사업보고서   20260320000001 (11011, 2025-12-31) — CapEx는 회사 확장 개념, 현금흐름표에 기초·기말 현금
 """
 from __future__ import annotations
 
@@ -72,8 +72,9 @@ class _Filing:
     def role(self, code, edges):
         uri = ROLE.format(code)
         self.con.execute("INSERT INTO role VALUES (?, ?, ?)", [self.rcept_no, uri, DEF[code]])
-        for i, (parent, child) in enumerate(edges):
-            self.con.execute("INSERT INTO presentation VALUES (?, ?, ?, ?, ?, '')", [self.rcept_no, uri, parent, child, i + 1])
+        for i, (parent, child, *pl) in enumerate(edges):     # 세 번째 값은 preferred label(없으면 기본 라벨)
+            self.con.execute("INSERT INTO presentation VALUES (?, ?, ?, ?, ?, ?)",
+                             [self.rcept_no, uri, parent, child, i + 1, pl[0] if pl else ""])
         return uri
 
     def context(self, start, end, scope=None, dims=()):
@@ -155,10 +156,18 @@ def build(path: Path) -> Path:
     # KT 2025 사업보고서: CapEx는 회사 확장 개념으로만 있다
     kt = _Filing(con, "20260320000001", "00190321", "11011", date(2026, 3, 20), date(2025, 12, 31))
     kt_capex = "entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities"
-    cf = kt.role("D520000", [("ifrs-full_StatementOfCashFlowsAbstract", kt_capex)])
+    # 현금흐름표: 같은 개념(현금)이 기초·기말 라벨로 두 번 걸린다
+    cash, cf_root, label_role = "ifrs-full_CashAndCashEquivalents", "ifrs-full_StatementOfCashFlowsAbstract", \
+        "http://www.xbrl.org/2003/role/{}"
+    cf = kt.role("D520000", [(cf_root, kt_capex), (cf_root, cash, label_role.format("periodStartLabel")),
+                             (cf_root, cash, label_role.format("periodEndLabel"))])
+    for role, text in (("periodStartLabel", "기초 현금및현금성자산"), ("periodEndLabel", "기말 현금및현금성자산")):
+        con.execute("INSERT INTO label VALUES (?, ?, 'ko', ?, ?)", [kt.rcept_no, cash, role, text])
     is_c = kt.role("D320000", IS_EDGES[:1])
     s, e = _year(2025)
     kt.fact(kt_capex, 3_596, e, s, cf)
+    kt.fact(cash, 800, date(2024, 12, 31), role=cf)
+    kt.fact(cash, 900, e, role=cf)
     kt.fact("ifrs-full_Revenue", 26_000, e, s, is_c)
 
     con.execute("INSERT INTO concept_match VALUES ('entity00159023_RevenueOfRevenue', 'same', 'concept_id', "

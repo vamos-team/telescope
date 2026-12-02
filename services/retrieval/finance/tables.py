@@ -69,14 +69,16 @@ def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
     if not roles:
         return []
     same = same if same is not None else xbrl.same_matches(cur)
-    edges: dict[str, list[tuple[str, str, float]]] = defaultdict(list)
-    preferred: dict[tuple[str, str], str] = {}
+    edges: dict[str, list[tuple[str, str, float, bool]]] = defaultdict(list)
+    preferred: dict[tuple[str, str, bool], str] = {}     # (role, 개념, 기초 여부) → 라벨 역할
     for uri, p, c, o, pl in cur.execute(f"""
             SELECT role_uri, parent, child, ord, preferred_label FROM presentation
             WHERE rcept_no = ? AND role_uri IN ({",".join("?" * len(roles))})""",
             [rcept_no, *[r[0] for r in roles]]).fetchall():
-        edges[uri].append((p, c, o))
-        preferred.setdefault((uri, c), (pl or "").rsplit("/", 1)[-1])
+        name = (pl or "").rsplit("/", 1)[-1]
+        start = name.startswith("periodStart")
+        edges[uri].append((p, c, o, start))
+        preferred.setdefault((uri, c, start), name)
     labels: dict[str, dict[str, str]] = defaultdict(dict)
     for concept, role, text in cur.execute(
             "SELECT concept, role, text FROM label WHERE rcept_no = ? AND lang = 'ko'", [rcept_no]).fetchall():
@@ -164,22 +166,24 @@ def _cell(values: dict[tuple, tuple], col: tuple, period_start: bool) -> tuple |
 
 def _table(filing, uri, code, definition, edges, preferred, labels, facts, shown, same) -> dict[str, Any]:
     order, parent = xbrl.display_order(edges)
-    concepts = [c for c in order if not xbrl.is_structural(c) and c in facts]
+    # 행 = (개념, 기초 여부). 기초·기말 현금처럼 같은 개념이 두 행일 수 있다
+    items = [(c, start) for c, start in order if not xbrl.is_structural(c) and c in facts]
+    concepts = list(dict.fromkeys(c for c, _ in items))
 
-    def label(c: str) -> str:
+    def label(c: str, start: bool = False) -> str:
         texts = labels.get(c, {})
-        want = preferred.get((uri, c)) or "label"
+        want = preferred.get((uri, c, start)) or preferred.get((uri, c, False)) or "label"
         return xbrl.clean_label(texts.get(want) or texts.get("label") or c)
 
     periods = _columns(shown, facts, concepts)
-    cells_of = {c: [_cell(facts[c], k, preferred.get((uri, c), "").startswith("periodStart")) for k in periods]
-                for c in concepts}
-    concepts = [c for c in concepts if any(cells_of[c])]
-    keep = [j for j in range(len(periods)) if any(cells_of[c][j] for c in concepts)]   # 값이 하나도 없는 열은 뺀다
+    cells_of = {it: [_cell(facts[it[0]], k, it[1]) for k in periods] for it in items}
+    items = [it for it in items if any(cells_of[it])]
+    concepts = list(dict.fromkeys(c for c, _ in items))
+    keep = [j for j in range(len(periods)) if any(cells_of[it][j] for it in items)]   # 값이 하나도 없는 열은 뺀다
     periods = [periods[j] for j in keep]
-    cells_of = {c: [cells_of[c][j] for j in keep] for c in concepts}
+    cells_of = {it: [cells_of[it][j] for j in keep] for it in items}
     rows = []
-    for r, c in enumerate(concepts):
+    for r, (c, start) in enumerate(items):
         ancestors = []
         up = parent.get(c)
         while up is not None:
@@ -190,9 +194,9 @@ def _table(filing, uri, code, definition, edges, preferred, labels, facts, shown
         if ancestors and ancestors[0] not in parent:      # 맨 위 묶음 제목(예: 재무상태표 [개요])은 뺀다
             ancestors = ancestors[1:]
         names = [label(a) for a in ancestors]
-        cells = cells_of[c]
+        cells = cells_of[(c, start)]
         rows.append({
-            "r": r, "label": label(c), "path": " > ".join(names), "grp": names[-1] if names else "",
+            "r": r, "label": label(c, start), "path": " > ".join(names), "grp": names[-1] if names else "",
             "depth": len(ancestors), "notes": [],
             "values": [v[0] if v else None for v in cells],
             "acodes": [c if v else None for v in cells],
