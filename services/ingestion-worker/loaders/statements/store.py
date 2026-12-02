@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from loaders import repair
 from parsers import PARSER_VERSION
 
 from . import amend, checks, continuity, from_doc, pdf, schema, signs
@@ -35,6 +36,7 @@ class _Run:
     expected_main: dict = field(default_factory=dict)
     doc_stats: Counter = field(default_factory=Counter)
     main_stats: Counter = field(default_factory=Counter)
+    raw_dir: Path | None = None
 
 
 def load(out: str | Path, corp_codes: list[str], raw_dir: Path = RAW_DIR, embed: bool = True,
@@ -84,7 +86,7 @@ def _build(con, corp_codes, raw_dir, taxonomy, embed, supplement_xml, log, perio
     con.execute(xbrl.SCHEMA)
     schema.create(con)
     std_ko = {k: v["labels"]["ko"] for k, v in taxonomy.items() if v["labels"].get("ko")}
-    run = _Run(con, std_ko, embed, supplement_xml)
+    run = _Run(con, std_ko, embed, supplement_xml, raw_dir=Path(raw_dir))
     by_route: Counter = Counter()
     for corp in corp_codes:
         reports = plan(corp, raw_dir, period_from, period_to)
@@ -182,11 +184,22 @@ def _load_documents(run: _Run, corp: str, reports: list[dict], state: dict, load
         if opened is None:
             continue
         res, source, path = opened
-        d = from_doc.convert(res, meta, from_doc.references(loaded, r["period_end"]), embed=run.embed, source=source)
+        fix = _picked(run, corp, r, res, path)
+        d = from_doc.convert(res, meta, from_doc.references(loaded, r["period_end"]), embed=run.embed, source=source,
+                             picks=fix and fix["params"]["tables"])
         if not d["fact"]:
             s.update(status="no_statements", note="; ".join(d["warnings"]) or "문서에서 재무제표 표를 찾지 못함")
+            if fix:
+                repair.reopen_item(run.raw_dir, fix, "no_statements")
             continue
+        if fix:
+            d["warnings"].append(f"llm_parsed doc_as_xbrl {json.dumps(fix['params']['tables'], ensure_ascii=False)}")
         checked = from_doc.reconcile(d, known)
+        wrong = fix and (from_doc.picked_problems(d) or (checked["different"] > checked["same"] and ["같은 회사 XBRL과 값이 맞지 않음"]))
+        if wrong:
+            s.update(status="no_statements", note="LLM이 고른 표를 재무제표로 확인하지 못함: " + "; ".join(wrong))
+            repair.reopen_item(run.raw_dir, fix, "picked_tables_rejected")
+            continue
         run.doc_stats.update(d["stats"])
         run.doc_stats.update({f"reconcile_{k}": v for k, v in checked.items()})
         rcept = meta["rcept_no"]
@@ -198,6 +211,19 @@ def _load_documents(run: _Run, corp: str, reports: list[dict], state: dict, load
         run.main_stats.update({source: 1, "doc_same_fact_again": repeated["same"],
                                "doc_same_fact_other_value": repeated["different"]})
         s.update(source_rcept_no=rcept, status="loaded", note="; ".join(d["warnings"]))
+
+
+def _picked(run: _Run, corp: str, report: dict, res: dict, path) -> dict | None:
+    item = repair.record(run.raw_dir, "statement", f"{corp}_{report['report_code']}_{report['period']}")
+    if not item or item["status"] != "llm_parsed" or item["converter"] != "doc_as_xbrl":
+        return None
+    params = item["params"]
+    same = (params.get("parser") == PARSER_VERSION and params.get("sha256") == hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            and all(0 <= no < len(res["tables"]) for no in params["tables"].values()))
+    if not same:
+        repair.reopen_item(run.raw_dir, item, "stale_picks")
+        return None
+    return item
 
 
 def _open_document(report: dict, meta: dict, s: dict) -> tuple[dict, str, str] | None:

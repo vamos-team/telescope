@@ -278,6 +278,58 @@ class DataSyncServiceTest {
         return new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of("duckdbPath", path, "filings", 12), null);
     }
 
+    @Test
+    void 문서_단계에_경고가_있어도_재무_판을_켜고_이력에_경고를_저장한다() {
+        DataSyncRun run = service.start(admin).run();
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", "duckdb/finance-7.duckdb", "failedSteps", List.of("documents", "repair"),
+                        "rawOnly", 2, "parsePending", 3), null);
+
+        service.pollUnfinished();
+
+        DataSyncRunResponse shown = service.recentRuns().getFirst();
+        assertThat(shown.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(shown.active()).isTrue();
+        assertThat(shown.errorMessage()).isNull();
+        assertThat(shown.warnings().failedSteps()).containsExactly("documents", "repair");
+        assertThat(shown.warnings().rawOnly()).isEqualTo(2);
+        assertThat(shown.warnings().parsePending()).isEqualTo(3);
+        assertThat(runRepository.findById(run.getId()).orElseThrow().getWarnings()).contains("parsePending");
+        assertThat(service.describe(runRepository.findById(run.getId()).orElseThrow()).warnings())
+                .isEqualTo(shown.warnings());
+        assertThat(service.pollUnfinished()).isZero();
+    }
+
+    @Test
+    void 경고_필드가_없는_기존_작업_결과도_활성화할_수_있다() {
+        DataSyncRun run = service.start(admin).run();
+        assertThat(service.recentRuns().getFirst().warnings()).isNull();
+        ai.status = succeeded("duckdb/finance-7.duckdb");
+
+        service.pollUnfinished();
+
+        assertThat(service.activeVersion().orElseThrow().getDataSyncRunId()).isEqualTo(run.getId());
+        assertThat(service.recentRuns().getFirst().warnings().failedSteps()).isEmpty();
+        assertThat(service.recentRuns().getFirst().warnings().rawOnly()).isZero();
+        assertThat(service.recentRuns().getFirst().warnings().parsePending()).isZero();
+    }
+
+    @Test
+    void 경고_형식이_잘못되면_판_전환과_경고_저장을_함께_되돌린다() {
+        DataSyncRun first = service.start(admin).run();
+        ai.status = succeeded("duckdb/finance-first.duckdb");
+        service.pollUnfinished();
+        DataSyncRun next = service.start(admin).run();
+        ai.status = new JobStatusResponse("ext-2", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", "duckdb/finance-next.duckdb", "rawOnly", -1), null);
+
+        service.pollUnfinished();
+
+        assertThat(service.activeVersion().orElseThrow().getDataSyncRunId()).isEqualTo(first.getId());
+        assertThat(runRepository.findById(next.getId()).orElseThrow().getWarnings()).isNull();
+        assertThat(jobRepository.findById(next.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
     @TestConfiguration
     static class TestBeans {
 

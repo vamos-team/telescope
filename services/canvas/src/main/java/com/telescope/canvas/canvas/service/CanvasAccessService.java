@@ -11,7 +11,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 캔버스 권한 확인. HTTP API와 실시간 구독(#83)이 같은 규칙을 쓰도록 한곳에 둔다.
@@ -43,6 +46,32 @@ public class CanvasAccessService {
         return canvasRepository.findById(canvasId)
                 .filter(c -> !c.isDeleted())
                 .flatMap(c -> roleOf(c, userId));
+    }
+
+    /**
+     * 실시간 구독 권한 재확인용(#294, canvas.md 11.1 M7): 이 사람들 중 지금 권한이 없는 사람. 캔버스가 없거나 삭제됐으면
+     * 모두이고 {@code deleted}가 참이다. 공유 명단을 한 번만 읽는다.
+     */
+    @Transactional(readOnly = true)
+    public AccessLoss lostAccess(Long canvasId, Collection<Long> userIds) {
+        Optional<Canvas> canvas = canvasRepository.findById(canvasId).filter(c -> !c.isDeleted());
+        if (canvas.isEmpty()) {
+            return new AccessLoss(Set.copyOf(userIds), true);
+        }
+        Set<Long> allowed = new HashSet<>();
+        allowed.add(canvas.get().getOwnerId());
+        shareRepository.findByCanvasIdOrderByIdAsc(canvasId).forEach(s -> allowed.add(s.getUserId()));
+        Set<Long> lost = new HashSet<>(userIds);
+        lost.removeAll(allowed);
+        return new AccessLoss(Set.copyOf(lost), false);
+    }
+
+    /**
+     * 권한을 잃은 사람.
+     *
+     * @param deleted 캔버스가 없거나 삭제돼서 모두 잃었는지
+     */
+    public record AccessLoss(Set<Long> userIds, boolean deleted) {
     }
 
     /** 삭제되지 않은 캔버스를 읽는다. 없거나 삭제됐으면 {@code 404 C002}. */

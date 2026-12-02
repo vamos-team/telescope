@@ -19,6 +19,14 @@ spring:
 
 # infra 구현체 전환용 설정.
 infra:
+  retrieval-client:
+    # 명시적으로 http를 켜기 전에는 F002로 거절한다. 가짜 재무 자료를 반환하지 않는다.
+    mode: ${RETRIEVAL_SERVICE_MODE:disabled}
+    base-url: ${RETRIEVAL_SERVICE_BASE_URL:}
+    api-key: ${INTERNAL_API_KEY:}
+    connect-timeout: ${RETRIEVAL_CONNECT_TIMEOUT:2s}
+    # 처음 보는 판은 S3에서 받아 여는 시간이 필요하다.
+    read-timeout: ${RETRIEVAL_READ_TIMEOUT:60s}
   python-ai-client:
     # stub(기본, 가짜 구현) | http(ai/server 실제 호출). http면 주소와 비밀키가 필요하다(없으면 기동 실패).
     mode: ${AI_SERVICE_MODE:stub}

@@ -38,8 +38,8 @@ class Fakes:
         self.calls.append(("taxonomy",))
         return {"saved": 0}
 
-    def load(self, out, zips, taxonomy_dir):
-        self.calls.append(("load", out.name, len(zips), taxonomy_dir.name))
+    def load(self, out, zips, taxonomy_dir, corp_codes):
+        self.calls.append(("load", out.name, len(zips), taxonomy_dir.name, corp_codes))
         out.write_bytes(b"duckdb")
         return {"filings": len(zips), "replaced": 0}
 
@@ -54,7 +54,7 @@ def test_collects_every_company_then_loads_into_a_new_file_per_run(tmp_path):
         ("collect", "00159023", "20210101", "20261127"),
         ("collect", "00190321", "20210101", "20261127"),
         ("taxonomy",),
-        ("load", "finance-7.duckdb", 2, "dart_taxonomy"),
+        ("load", "finance-7.duckdb", 2, "dart_taxonomy", PAYLOAD["corp_codes"]),
     ]
     assert result["duckdbPath"] == str(tmp_path / "duckdb" / "finance-7.duckdb")
     assert result["filings"] == 2
@@ -151,7 +151,7 @@ def test_runs_sharing_the_raw_folder_do_not_overlap(tmp_path):
         return {}
 
     run = make_data_sync_pipeline(str(tmp_path), collect=collect, collect_taxonomy=lambda raw: {},
-                                  load=lambda out, zips, tax: {"filings": len(zips)})
+                                  load=lambda out, zips, tax, corps: {"filings": len(zips)})
     threads = [threading.Thread(target=run, args=(CTX, {**PAYLOAD, "data_sync_run_id": str(i)})) for i in range(2)]
     for t in threads:
         t.start()
@@ -231,3 +231,87 @@ def test_failing_to_delete_the_local_file_after_upload_still_succeeds(tmp_path, 
     # S3에는 이미 새 판이 있으니 키를 돌려주고, 지우지 못한 것은 경고로만 남긴다
     assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
     assert "로컬 파일을 지우지 못함" in caplog.text
+
+
+def test_defaults_call_integrated_ai_functions_and_forward_company_codes(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+
+    f = Fakes(tmp_path)
+    # 실제 ai 라이브러리·네트워크 없이, 기본 연결이 통합 함수로 향하는지 확인한다.
+    for package, function in (("collectors", f.collect), ("loaders", f.load)):
+        parent = ModuleType(package)
+        parent.__path__ = []
+        module = ModuleType(f"{package}.sync")
+        setattr(module, "collect" if package == "collectors" else "load", function)
+        monkeypatch.setitem(sys.modules, package, parent)
+        monkeypatch.setitem(sys.modules, f"{package}.sync", module)
+
+    result = make_data_sync_pipeline(str(tmp_path), collect_taxonomy=f.collect_taxonomy)(CTX, PAYLOAD)
+
+    assert f.calls[-1] == ("load", "finance-7.duckdb", 2, "dart_taxonomy", PAYLOAD["corp_codes"])
+    assert [call[1] for call in f.calls if call[0] == "collect"] == PAYLOAD["corp_codes"]
+    assert result["failedSteps"] == []
+    assert result["rawOnly"] == result["parsePending"] == 0
+
+
+def test_document_failures_keep_financial_version_and_return_safe_warnings(tmp_path):
+    f = Fakes(tmp_path)
+    keys = []
+
+    def load(*args):
+        return {**f.load(*args), "failedSteps": ["repair"], "rawOnly": 2, "parsePending": 3,
+                "documents": {"failed_docs": ["/private/source.pdf:SecretError"]}}
+
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+                                  upload=lambda path, key: keys.append(key))
+    result = run(CTX, PAYLOAD)
+
+    assert keys == ["duckdb/finance-7.duckdb"]
+    assert result["duckdbPath"] == keys[0]
+    assert result["failedSteps"] == ["documents", "repair"]
+    assert result["rawOnly"] == 2
+    assert result["parsePending"] == 3
+    assert "private/source" not in str(result)
+    assert "SecretError" not in str(result)
+
+
+@pytest.mark.parametrize("warnings", [
+    {"failedSteps": "documents"},
+    {"failedSteps": ["/secret/path"]},
+    {"rawOnly": -1},
+    {"parsePending": True},
+    {"parsePending": 1.5},
+    {"rawOnly": 2**31},
+])
+def test_invalid_warning_contract_does_not_upload_a_version(tmp_path, warnings):
+    f = Fakes(tmp_path)
+    keys = []
+
+    def load(*args):
+        return {**f.load(*args), **warnings}
+
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+                                  upload=lambda path, key: keys.append(key))
+
+    with pytest.raises(PipelineError, match=LOAD_FAILED_MESSAGE):
+        run(CTX, PAYLOAD)
+    assert keys == []
+
+
+def test_job_status_keeps_partial_document_warning_results(make_client, tmp_path):
+    f = Fakes(tmp_path)
+
+    def load(*args):
+        return {**f.load(*args), "failedSteps": ["dart_documents"], "rawOnly": 1, "parsePending": 2}
+
+    client = make_client(make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load))
+    res = client.post("/internal/v1/jobs/data-sync", headers=HEADERS,
+                      json={"dataSyncRunId": "7", "corpCodes": PAYLOAD["corp_codes"],
+                            "start": "2021-01-01", "end": "2026-11-27"})
+    body = wait_for(client, res.json()["jobId"], {"SUCCEEDED", "FAILED"})
+
+    assert body["status"] == "SUCCEEDED"
+    assert body["result"]["failedSteps"] == ["dart_documents"]
+    assert body["result"]["rawOnly"] == 1
+    assert body["result"]["parsePending"] == 2

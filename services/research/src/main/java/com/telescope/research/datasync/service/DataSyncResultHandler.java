@@ -42,6 +42,8 @@ public class DataSyncResultHandler implements JobResultHandler {
         if (!(result instanceof Map<?, ?> map) || !(map.get("duckdbPath") instanceof String path) || path.isBlank()) {
             throw new IllegalStateException("적재 결과에 DuckDB 파일 위치가 없습니다: jobId=" + jobId);
         }
+        // 문서 일부가 실패해도 유효한 재무 판은 켠다. 경고 저장과 판 전환은 같은 트랜잭션이다.
+        run.recordWarnings(DataSyncJson.warningsFrom(map));
         // 활성 판은 하나뿐이라(부분 유일 색인) 끄기를 먼저 DB에 보낸다. Hibernate는 한 번에 보낼 때 추가를 수정보다 먼저 한다
         versionRepository.findByActiveTrue().ifPresent(previous -> {
             previous.deactivate();

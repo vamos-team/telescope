@@ -72,8 +72,10 @@ def load_into(con, raw_dir: Path, corp_codes=None) -> dict:
                 except Exception as e2:
                     record = repair.reopen_item(raw_dir, record, type(e2).__name__)
         if rec is None:
-            record = record or repair.open_item(raw_dir, "prelim", meta["rcept_no"], meta["corp_code"],
-                                                f"dart_prelim/{meta['corp_code']}/{zp.name}", error)
+            if record is None or record["status"] == "parsed":
+                record = repair.open_item(raw_dir, "prelim", meta["rcept_no"], meta["corp_code"],
+                                          f"dart_prelim/{meta['corp_code']}/{zp.name}", error,
+                                          tried=(record or {}).get("tried") or [])
             unresolved.append(meta["rcept_no"])
             basis, period = _guess(zp, meta)
             con.execute("INSERT INTO prelim_filing VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'unresolved', NULL, NULL, ?, ?, ?, ?)",

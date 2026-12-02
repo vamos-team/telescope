@@ -70,6 +70,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-telescope}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-telescope}
       AUTH_SERVICE_BASE_URL: http://auth:8080
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       # 로컬·테스트 전용 기본값(research 항목 주석 참고)
       JWT_SECRET: ${JWT_SECRET:-local-dev-only-insecure-32byte-default}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}

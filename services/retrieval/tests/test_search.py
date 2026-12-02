@@ -1,0 +1,65 @@
+"""공시 표 검색(api-spec 4.1)."""
+from datetime import date
+
+from stores.duckdb import xbrl
+from stores.duckdb.search import TableIndex, parse_question, search_tables
+from tests.conftest import VERSION
+
+
+def test_parse_question_splits_companies_and_words() -> None:
+    assert parse_question("SKT와 LG U+ 영업이익 추이는?") == (["SKT", "LGU+"], ["영업이익"])
+    assert parse_question("kt 감가 비교") == (["KT"], ["감가"])
+    assert parse_question("SK브로드밴드와 SKT 영업이익") == (["SK브로드밴드", "SKT"], ["영업이익"])
+
+
+def _index(cur) -> TableIndex:
+    return TableIndex(cur, xbrl.same_matches(cur))
+
+
+def test_direct_label_match_groups_rows_by_table(cur) -> None:
+    hits = search_tables(_index(cur), "영업이익")
+    assert hits and all(h["hits"][0]["label"] == "영업이익(손실)" for h in hits)
+    first = hits[0]
+    assert set(first) == {"tableId", "company", "title", "basis", "period", "unit", "score", "hits"}
+    assert first["hits"][0]["why"] == "직접 일치"
+
+
+def test_concept_dictionary_expands_alias(cur) -> None:
+    hits = search_tables(_index(cur), "SKT 매출")      # '매출'은 지표 rev의 별칭 → 표준 개념 Revenue 행
+    rows = {(h["tableId"], x["label"], x["why"]) for h in hits for x in h["hits"]}
+    assert ("20260318000001:D320000", "영업수익", "대응: 매출(영업수익)") in rows
+    assert all(h["company"] == "SKT" for h in hits)
+
+
+def test_company_filter_and_as_of(cur) -> None:
+    assert {h["company"] for h in search_tables(_index(cur), "KT 영업수익")} == {"KT"}
+    before = search_tables(_index(cur), "영업수익", as_of=date(2026, 3, 31))
+    assert "20260515000001:D320000" not in {h["tableId"] for h in before}
+
+
+def test_http_search_endpoint(api) -> None:
+    res = api.post("/internal/v1/filings/search", json={"dataVersion": VERSION, "q": "자산총계"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["data"][0]["hits"][0]["label"] == "자산총계"
+    assert api.post("/internal/v1/filings/search", json={"dataVersion": VERSION, "q": ""}).status_code == 422
+
+
+def test_alias_match_is_not_too_wide() -> None:
+    from stores.duckdb.search import _matching_metrics
+    ids = lambda w: sorted(m.id for m in _matching_metrics(w))  # noqa: E731
+    assert ids("유형자산감가상각비") == ["ppeDep"]          # '자산'·'감가상각비'·'유형자산'에 걸리지 않는다
+    assert ids("유동자산") == ["curA"]
+    assert ids("현금흐름") == ["cff", "cfi", "cfo"]
+    assert ids("영업이익률") == ["op"]
+    assert ids("매출") == ["rev"]
+
+
+def test_company_filter_applies_before_cutting_candidates(cur) -> None:
+    """다른 회사 행이 많아 상위 후보를 다 차지해도 고른 회사 표가 나온다."""
+    index = _index(cur)
+    kt = [i for i, x in enumerate(index.rows) if x.table["company"] == "KT"]
+    others = [x for x in index.rows if x.table["company"] != "KT"]
+    index.rows = others * 40 + [index.rows[i] for i in kt]     # KT 행을 맨 뒤로, 다른 회사 행을 잔뜩
+    hits = search_tables(index, "KT 영업수익")
+    assert hits and {h["company"] for h in hits} == {"KT"}

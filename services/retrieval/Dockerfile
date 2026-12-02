@@ -1,4 +1,4 @@
-# MCP 조회 서비스. 빌드 위치는 이 폴더: docker build mcp-server
+# retrieval 조회 서비스. 빌드 위치는 이 폴더: docker build services/retrieval
 FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt requirements.txt

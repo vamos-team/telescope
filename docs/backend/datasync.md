@@ -2,13 +2,13 @@
 
 > 작성자 : 윤혜정
 
-> 공시 재무 수치(DuckDB)를 새 공시에 맞춰 갱신하는 배치를 정해진 때에 실행하고, 실행 이력과 지금 쓰는 판(버전)을 관리하는 부분이다. 이슈 #135 기준.
+> 공용 자료를 수집·적재하는 배치를 정해진 때에 실행하고, 실행 이력과 지금 쓰는 재무 판(버전)을 관리한다. #135의 배치에 #281 통합 수집·적재 연결을 반영했다. 운영 접속·저장 공간 설정과 실제 배포 확인은 별도다.
 > 코드가 바뀌면 이 문서도 함께 고친다.
 
 ## 1. 역할과 담당
 
 - **backend**: 배치를 돌리는 일. 언제 시작할지(스케줄), 시작 요청, 결과 확인, 실행 이력(`DataSyncRun`), 지금 쓰는 판(`DataVersion`) 전환. ai/server(backend 담당)에 "데이터 적재" 작업 추가
-- **ai**: 수집기(`pipelines/collectors/dart_xbrl.py`)와 적재기(`pipelines/loaders/xbrl.py`) 코드와 그 입출력
+- **ai**: `services/ingestion-worker/collectors/sync.py`·`loaders/sync.py`의 통합 수집·적재 함수와 그 입출력. backend는 `libs/job-shell`에서 이를 연결하고, 저장소를 직접 열지 않는다.
 - 담당 구분은 사용자 확인(2026-11-27). AGENTS.md 2장에는 폴더 담당만 있고 "배치를 누가 돌리나"는 없었다.
 
 ## 2. 흐름
@@ -20,15 +20,16 @@
    │  ③ ai/server에 적재 작업 시작 요청 → 접수 markStarted / 거절 markFailed / 응답 못 받음 QUEUED로 두고 ⑥에서 다시 보냄(S12)
    ▼
 [ai/server] (한 번에 적재 하나, S13)
-            ④ 수집기: 회사마다 DART에서 정기공시 XBRL zip 받기(이미 받은 건 건너뜀) + 택소노미
-            ⑤ 적재기: 받아 둔 zip 전체로 새 DuckDB 파일 만들기(.tmp로 만들고 검증한 뒤 이름 바꾸기)
+            ④ 통합 수집기: 회사마다 XBRL·공시 원문·잠정실적·IR 받기 + 택소노미
+            ⑤ 통합 적재기: 받아 둔 zip 전체로 새 DuckDB 파일 만들기 + 잠정실적, IR·공시 원문은 ChromaDB 적재
                → <DATASYNC_DATA_DIR>/duckdb/finance-<실행번호>.duckdb
             ⑤' 운영(S3_BUCKET 있음): S3 duckdb/finance-<실행번호>.duckdb로 올리고 파드 안 판 파일은 지움.
                다 올라간 뒤에만 성공, 판 위치(duckdbPath)는 S3 키(S15)
    ▼
 [backend] ⑥ 결과 확인 스케줄러(1분마다): 접수 번호가 없는 작업은 같은 실행 번호로 다시 보내고(멱등),
              끝나지 않은 적재 작업의 ai 상태를 물음
-          ⑦ 성공 → 결과 처리기가 이전 판을 끄고 새 판을 켬(한 트랜잭션, #63) / 실패 → 실패 사유만 남고 이전 판 유지
+          ⑦ 성공 → 문서 단계 경고 저장 + 이전 판 끄기 + 새 판 켜기(한 트랜잭션, #63·#281)
+             실패 → 실패 사유만 남고 이전 판 유지
 ```
 
 분석은 시작할 때 그 시점의 활성 판 번호를 `AnalysisRun.dataVersionId`로 남긴다(분석 이슈에서 연결, `DataSyncService.activeVersion()`).
@@ -41,7 +42,7 @@
 | `DataSyncResultHandler` | `JobResultHandler`(`DATA_SYNC`). 결과의 `duckdbPath`로 새 판을 켜고 이전 판을 끔 |
 | `DataSyncScheduler` | 시작 신호(cron)와 결과 확인(주기). 예외는 로그로만 남김 |
 | `DataSyncController` | `POST`·`GET /api/v1/data-sync-runs` (관리자 전용) |
-| `DataSyncRun`, `DataVersion` | 엔티티. 스키마는 `V5`, `V14` |
+| `DataSyncRun`, `DataVersion` | 엔티티. 스키마는 `V5`, `V14`, 경고 JSON은 `V22` |
 | `global/config/SchedulingConfig` | `@EnableScheduling`, 배치 전용 스케줄러 스레드 |
 | ai/server `jobs/datasync.py` | 수집기 → 택소노미 → 적재기 순서로 부르는 연결 |
 
@@ -54,7 +55,7 @@
 | `corp-codes` | `DATASYNC_CORP_CODES` | 비어 있음 | 대상 회사 DART 고유번호(쉼표). 비어 있으면 시작하지 않음 |
 | `years` | `DATASYNC_YEARS` | 5 | 오늘부터 몇 년 전 공시까지 받을지 |
 
-job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면 `PIPELINE_MODE`와 상관없이 실제로 적재, S16), `S3_BUCKET`·`AWS_REGION`(있으면 새 판을 S3에 올림, S15), `OPENDART_API_KEY`(DART API 키), 적재기의 `PARSER_EMBED_MODEL`.
+job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면 `PIPELINE_MODE`와 상관없이 실제로 적재, S16), `S3_BUCKET`·`AWS_REGION`(있으면 새 판을 S3에 올림, S15), `OPENDART_API_KEY`(DART API 키), 적재기의 `PARSER_EMBED_MODEL`·`CHROMA_URL`(운영 예: `http://chroma:8000`)을 쓴다. 파싱 수리·VLM은 AI 코드가 `OPENAI_API_KEY`를 사용한다. 키 값은 코드·문서에 넣지 않는다.
 
 `OPENDART_API_KEY`는 **ai/server 설정(`ai/server/.env`)으로는 전달되지 않는다.** 수집기(`_api_key()`)가 ① 프로세스 환경변수, ② 저장소 루트 `.env` 순서로만 읽고, ai/server 설정은 이 키를 선언하지 않으며 `.env` 값을 환경변수로 올리지도 않는다.
 
@@ -208,7 +209,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 | API | 응답 |
 |---|---|
 | `POST /api/v1/data-sync-runs` | 새로 시작 `202`, 이미 진행 중 `200`(그 실행). 대상 회사가 없으면 `400 C001` |
-| `GET /api/v1/data-sync-runs` | 최근 실행 20건: `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active }` |
+| `GET /api/v1/data-sync-runs` | 최근 실행 20건: `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active, warnings }` |
 
 두 API 모두 `ADMIN`만(아니면 `403 A004`). 진행은 `GET /api/v1/jobs/{jobId}`로도 본다.
 
@@ -232,4 +233,28 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 | 적재가 오래 걸리면 ai/server 작업 자리 하나를 차지한다 | 그동안 업로드 파싱이 기다릴 수 있다 | 새벽에 돌아 겹치는 일이 드물다. 문제가 되면 전용 자리 |
 | 지난 판을 지우지 않는다 | 판마다 S3에 쌓인다 | 보관 기간은 문서 보관 정책과 함께(루트 `AGENTS.md` 7장 미정) |
 | `V14`는 두 테이블이 비어 있다고 본다(`job_id`, `file_path`를 기본값 없이 `NOT NULL`로 추가) | 행이 있으면 마이그레이션이 실패한다 | #135 전에는 이 테이블에 쓰는 코드가 없어(빈 `datasync` 패키지, 배치 없음) 모든 환경에서 비어 있다. 손으로 넣은 행이 있으면 먼저 지운다 |
-| 원문 XML·리포트 수집은 배치에 없다 | `dart_document.py`·`naver_research.py`는 수동 | 필요하면 같은 방식으로 |
+| 애널리스트 리포트 수집은 배치에 없다 | 공시 원문·IR은 #281 통합 배치로 연결했지만 리포트 수집은 별도다 | 공용 문서 등록·근거 연결은 #288 |
+
+## 8. 통합 수집·적재 연결 (#281)
+
+### S17. AI 통합 함수는 job-shell이 호출하고 문서 경고는 재무 판과 따로 보여 준다
+
+- **문제**: 배치가 옛 `collectors.dart_xbrl`·`loaders.xbrl`만 호출해 #283의 잠정실적·IR·공시 원문 적재가 실행되지 않았다. 문서 적재가 일부 실패했는지도 관리자 이력에 남지 않았다.
+- **결정**: `_default_collect`는 `collectors.sync.collect`, `_default_load`는 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`로 연결한다. 요청의 회사 목록을 적재 함수에도 넘긴다. DuckDB는 받아 둔 원본 전체로 새 판을 만들며 기존 판을 덮어쓰지 않는다.
+- **문서 경고**: 결과의 `failedSteps`·`rawOnly`·`parsePending`을 전달한다. 단계 전체 오류뿐 아니라 `failed_docs`가 있는 단계도 `failedSteps`에 포함한다. 경고에 문서별 예외 원문·경로를 노출하지 않는다.
+- **판과 경고의 관계**: 문서에 문제가 있어도 유효한 DuckDB의 S3 업로드·활성화는 진행하고, 작업 상태는 `SUCCEEDED`일 수 있다. `DataSyncRun.warnings`(JSONB, V22)에 경고를 한 번 저장하며 판 전환과 같은 트랜잭션이다. 관리자 이력 API의 `warnings`로 조회한다(화면 표시 구현은 frontend 담당).
+- **호환**: 기존 실행의 `warnings`는 null로 남긴다. 아직 진행 중인 실행도 null이다. 새 코드가 이전 worker의 결과를 받으면 없는 경고 키는 `failedSteps: []`, `rawOnly: 0`, `parsePending: 0`으로 저장한다. 잘못된 단계명·음수·소수 등 계약 위반은 정상 완료로 확정하지 않는다.
+
+### 운영 반영과 전체 적재 결과 인계
+
+- `CHROMA_URL`·모델 다운로드·S3 권한·실행 자원은 인프라 확인이 필요하다. 이 이슈의 backend 코드에서 `infra/` 매니페스트는 바꾸지 않는다.
+- 배포는 research에서 V22를 적용하고 경고 저장·조회가 가능한 상태를 먼저 만든 뒤 새 ingestion-worker를 연결한다. 이전 worker 결과의 경고 키가 없어도 research는 처리할 수 있다.
+- `<DATASYNC_DATA_DIR>/raw`(원본·재시도 기록)와 `documents`(파싱·VLM 결과)를 보존해야 다음 실행이 재사용할 수 있다. `/work`가 `emptyDir`인 현재 구성은 파드 재생성 때 사라지므로 PVC 또는 S3 보관·복원 방식을 인프라와 정한다.
+- 별도 환경에서 만든 DuckDB를 S3에 복사하는 것만으로 research의 `DataVersion`이 등록되지는 않는다. 오늘 전체 적재의 실행 방식과 DuckDB 위치, ChromaDB 대상, `raw`·`documents` 위치를 확인한 뒤 정상 배치로 이어받는 방법을 정한다. 외부 결과 자동 반입 기능은 이번 연결 코드에 포함하지 않는다.
+- 운영 확인은 관리자 수동 실행으로 수집 → DuckDB·문서 적재 → S3 업로드 → 활성 판 전환 → 경고 조회까지 한다. 재처리 비용과 실패 경로는 소량 자료로 먼저 확인한다. 클러스터 확인 전에는 배포 완료로 간주하지 않는다.
+
+### 확인 방법
+
+- `libs/job-shell/tests/test_datasync.py`: 기본 연결이 실제로 통합 함수 경로를 사용하는지, 회사 목록 전달, 부분 문서 실패 후 S3 업로드·경고 반환, 잘못된 경고 형식의 업로드 차단, 작업 상태 API에서 결과 유지.
+- `DataSyncServiceTest`: 문서 경고와 함께 재무 판 활성화, 이력에서 경고 조회, 이전 worker 결과 호환, 잘못된 결과가 기존 활성 판을 유지하는지 확인.
+- `DataSyncControllerTest`: 관리자 이력 API가 `warnings`를 응답하는지 확인.

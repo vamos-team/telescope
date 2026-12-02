@@ -75,7 +75,7 @@
 | 질문 생성 시작 | `POST /api/v1/analyses/{id}/questions` → `202` + `jobId` |
 | 평가 | `POST /api/v1/analyses/{id}/evaluations` (화면 명세 7.5, 계약 미정) |
 
-- 화면 명세의 `/canvases/{id}/evidence`, `/canvases/{id}/compares/...`도 같은 이유로 canvas로 간다. 서버에 둘 때 경로를 함께 봐야 한다.
+- 화면 명세의 `/canvases/{id}/evidence`도 같은 이유로 canvas로 간다. 서버에 둘 때 경로를 함께 봐야 한다. 비교 계산(`/compares`)은 화면에서 하기로 해 서버 경로를 두지 않는다(`docs/frontend/canvas-cards.md` D34).
 
 ### A6. 분석·질문 결과 조회는 캔버스 권한자 모두
 

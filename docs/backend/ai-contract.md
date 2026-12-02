@@ -403,7 +403,10 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 } }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending }` |
+
+- 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`를 호출한다. 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
+- 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
 
 - 상태 조회 규약은 다른 작업과 같다(2.4). 화면이 폴링하지 않으므로 backend 스케줄러가 1분마다 확인한다.
 - **멱등(다른 작업과 다름)**: 같은 `dataSyncRunId`로 다시 오면 ai/server는 새로 만들지 않고 처음 작업의 `jobId`를 돌려준다(두 번째 요청 내용은 쓰지 않음). 그래서 backend는 시작 실패 중 **응답이 온 거절**(`4xx`/`5xx`)만 `markFailed`로 끝내고, 응답을 못 받았거나 받은 번호를 저장하지 못한 작업은 QUEUED로 두고 다음 확인 때 다시 보낸다(2.5·2.8과 다름, `datasync.md` S12).
@@ -411,7 +414,8 @@ backend                                   ai
 - job-shell은 `DATASYNC_DATA_DIR`이 있으면 `PIPELINE_MODE`와 상관없이 이 작업을 실제로 받는다(#215, `datasync.md` S16). 없으면 실제 모드는 `501`, 가짜 모드는 늘 실패한다(가짜 판을 만들지 않게).
 - 새 파일은 `<DATASYNC_DATA_DIR>/duckdb/finance-<dataSyncRunId>.duckdb`(판마다 다른 파일). `S3_BUCKET`이 있으면(운영) S3 `duckdb/finance-<dataSyncRunId>.duckdb`에 올린 뒤에만 성공하고, `duckdbPath`는 그 **S3 키**다(#215, `datasync.md` S15). backend는 `duckdbPath`를 `DataVersion.filePath`로 남기고 파일을 열지 않는다. 업로드 실패 문구: "재무 데이터 판을 저장하지 못했습니다."
 - 실패 문구: "DART API 키가 설정되지 않았습니다." / "DART에서 공시를 받지 못했습니다." / "적재할 공시가 없습니다." / "재무 데이터를 적재하지 못했습니다." (내부 경로·키·예외 원문 없음)
-- 열린 것: DuckDB 파일을 읽는 쪽(mcp-server)과 같이 볼 저장 위치(S3·공유 저장소 등), 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
+- 읽기 연결(#266): research가 조회 순간의 활성 판 `{ id, duckdbPath }`를 retrieval에 전달한다. `duckdbPath`는 업로드가 끝난 S3 키이며 retrieval이 같은 버킷에서 내려받아 읽기 전용으로 연다. 화면용 HTTP 계약·오류 변환은 [공시·재무 조회](filing.md)를 따른다. 분석의 기준 시점·허용 문서 계약(2.14)은 별도로 유지한다.
+- 열린 것: 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
 
 ### 2.14 분석·예측 호출 계약 (#216) — 초안 v0.1, ai 확인 대기
 

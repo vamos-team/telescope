@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: canvas, labels: { app: canvas } }
 spec:
-  replicas: 1
+  replicas: 2
   revisionHistoryLimit: 3
   selector: { matchLabels: { app: canvas } }
   template:
@@ -19,6 +19,7 @@ spec:
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75" }
             - { name: TZ, value: Asia/Seoul }
             - { name: AUTH_SERVICE_BASE_URL, value: "http://auth:8080" }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
             - name: INTERNAL_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
           envFrom:

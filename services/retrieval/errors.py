@@ -1,0 +1,88 @@
+"""조회 오류. 응답은 { code, message, ...extra } 한 모양이다(main의 처리기가 바꾼다).
+부르는 쪽(research·agent)은 HTTP 상태보다 code로 갈래를 나눈다."""
+from __future__ import annotations
+
+from typing import Any
+
+
+class RetrievalError(Exception):
+    status_code = 400
+    code = "BAD_REQUEST"
+
+    def __init__(self, message: str, **extra: Any) -> None:
+        super().__init__(message)
+        self.message = message
+        self.extra = extra
+
+    def body(self) -> dict[str, Any]:
+        return {"code": self.code, "message": self.message, **self.extra}
+
+
+class InvalidDataVersion(RetrievalError):
+    """dataVersion 모양이 틀렸거나 허용 위치 밖이다. 다른 판으로 대신 열지 않는다."""
+    status_code = 422
+    code = "INVALID_DATA_VERSION"
+
+
+class DataVersionNotFound(RetrievalError):
+    """알려 준 판의 파일이 저장소에 없다."""
+    status_code = 422
+    code = "DATA_VERSION_NOT_FOUND"
+
+
+class TableNotFound(RetrievalError):
+    status_code = 404
+    code = "TABLE_NOT_FOUND"
+
+
+class TableGone(RetrievalError):
+    """정정공시로 이 tableId의 공시가 적재본에서 빠졌다. supersededBy로 새 표를 알려 준다."""
+    status_code = 410
+    code = "TABLE_GONE"
+
+
+class InvalidQuery(RetrievalError):
+    status_code = 422
+    code = "INVALID_QUERY"
+
+
+class InvalidScope(RetrievalError):
+    """X-Scope-* 헤더가 없거나 틀렸다."""
+    status_code = 422
+    code = "INVALID_SCOPE"
+
+
+class DocumentsUnavailable(RetrievalError):
+    """문서 검색 저장소(Chroma)가 설정되지 않았거나 열리지 않는다."""
+    status_code = 503
+    code = "DOCUMENTS_UNAVAILABLE"
+
+
+class DocumentNotAllowed(RetrievalError):
+    """허용 문서 목록에 없는 문서를 읽으려 했다."""
+    status_code = 403
+    code = "DOCUMENT_NOT_ALLOWED"
+
+
+class UploadNotReady(RetrievalError):
+    """올린 자료의 준비 결과를 읽을 경로가 아직 없다(#134)."""
+    status_code = 503
+    code = "UPLOAD_NOT_READY"
+
+
+class UploadStoreUnavailable(RetrievalError):
+    """파일 저장소가 설정되지 않았거나 읽지 못했다(권한·연결)."""
+    status_code = 503
+    code = "UPLOAD_STORE_UNAVAILABLE"
+
+
+class UploadInvalid(RetrievalError):
+    """준비 결과 파일이 JSON 계약(schemaVersion 1)과 맞지 않는다."""
+    status_code = 502
+    code = "UPLOAD_INVALID"
+
+
+class EmbedMismatch(RetrievalError):
+    """허용 문서 버전의 임베딩 모델이 요청의 X-Scope-Embed와 다르다. documents에 해당 문서가 붙는다."""
+    status_code = 422
+    code = "EMBED_MISMATCH"

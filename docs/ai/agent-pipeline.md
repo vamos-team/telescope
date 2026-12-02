@@ -576,7 +576,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | `ocf` | `ifrs-full_CashFlowsFromUsedInOperatingActivities` |
 | `capex` | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`, `ifrs-full_PurchaseOfPropertyPlantAndEquipment` |
 | `total_assets`, `total_liabilities`, `total_equity`, `cash`, `ppe` | `ifrs-full_Assets`, `_Liabilities`, `_Equity`, `_CashAndCashEquivalents`, `_PropertyPlantAndEquipment` |
-| `borrowings` | `ifrs-full_Borrowings`, `_ShorttermBorrowings`, `_LongtermBorrowings`, `_CurrentPortionOfLongtermBorrowings` |
+| `borrowings` | `ifrs-full_Borrowings`만. 단기·장기 차입금 같은 구성 항목 하나를 전체로 쓰지 않고, 전체 차입금이 없는 분기는 `null` |
 
 - 문맥: 연결(`ConsolidatedAndSeparateFinancialStatementsAxis` = `ConsolidatedMember`)만이고 다른 축이 없는 값. 손익·현금흐름은 누적 기간(연초 ~ 분기 말) 값을 써서 `is_ytd`를 모두 `true`로 둔다. 4분기는 사업보고서의 연간 값이 곧 누적이다. 재무상태표는 분기 말 시점 값이다.
 - **SKT(`00159023`)**: 2023년 4분기 ~ 2026년 3분기는 16계정 중 14개가 채워진다. `cogs`, `sga`는 늘 비는데, SKT 손익계산서가 성격별 분류(`D320000`)라 매출원가·판관비 계정이 없기 때문이다. 2021년 4분기 ~ 2023년 3분기는 `depreciation`, `capex`도 빈다. 빈 칸은 `null`로 넣는다(0이 아니라 "없음", README 3장).

@@ -9,6 +9,7 @@ resources:
   - ingress.yaml
   - chroma.yaml
   - kafka.yaml
+  - kafka-topics.yaml
   - pg-proxy.yaml
   - agent.yaml
   - ingestion-worker.yaml
