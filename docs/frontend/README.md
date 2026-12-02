@@ -3,7 +3,7 @@
 `docs/frontend/`에서 화면 정보 구조(IA), 프런트엔드 API 명세, 컴포넌트 아키텍처를 관리합니다. v02-canvas 화면설계는 [이슈 #68](https://github.com/vamos-team/telescope/issues/68)에서 진행합니다.
 
 - [화면별 IA](ia.md)
-- [프런트엔드 API 명세 (초안)](api-spec.md)
+- [프런트엔드 API 명세](api-spec.md)
 - [프런트엔드 API 다이어그램](api-diagram.md)
 - [프런트엔드 — AI 출력 계약 · 보고서 템플릿](ai-contract.md)
 - [캔버스 카드 구조와 카드 사이 관계](canvas-cards.md)

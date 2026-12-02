@@ -306,10 +306,10 @@
   `data`에 현재 글 `{ targetId, field, text, version }`(`field`는 `text` 또는 `memo`)을 담는다.
   화면은 최신 글을 보여 주고 다시 고치게 하며, 나머지 이벤트는 새 `requestId`로 다시 보낸다.
 - 새로 만든 메모 카드(`add_memo`)의 본문 버전은 1이다. 성공 응답의 `textVersions`로 새 버전을 알려 준다. 작성자는 토큰의 사용자다(화면이 보낸 `author`는 쓰지 않는다).
-- 비교 카드와 시각화 카드는 `create_compare`(`cardId`, `sources`, `view?`, `x`, `y`)로 만든다. `view`는 `compare`(기본) 또는 `chart`다.
+- 비교 카드와 시각화 카드는 `create_compare`(`cardId`, `sources`, `view?`, `x`, `y`)로 만든다. `view`는 `compare`(기본) 또는 `chart`다. 시각화를 비교 카드에 합친 뒤(#313, `docs/frontend/canvas-cards.md` D35) 화면은 `chart`를 보내지 않는다. `chart`는 예전 저장본 호환용으로만 받는다.
   둘 다 원본 표 카드 목록(`sources`)을 갖는다. 비교 카드를 지워도 시각화 카드는 남고, 원본 표를 지우면 두 카드의 `sources`에서 빠진다.
 - 연결(`add_link`)은 `linkId`, `source`, `target`만 받는다. 관계 종류(`rel`)는 저장하지 않고 분석에서 판단한다. 예전 화면이 보낸 `rel`은 무시한다.
-- 계정 대응(`confirm_mapping`)의 `accepted`는 `true`(확정)·`false`(거부)·`null`(취소)이다. 취소는 그 개념·회사의 대응 기록을 지운다.
+- 계정 대응(`confirm_mapping`)의 `accepted`는 `true`(확정)·`false`(거부)·`null`(취소)이다. 취소는 그 개념·회사의 대응 기록을 지운다. ✗ 거부를 없앤 뒤(#313, `docs/frontend/canvas-cards.md` D34) 화면은 `false`를 보내지 않고 예전 거부 기록을 쓰지 않는다. `false`는 예전 저장본 호환용으로만 받는다.
 - #123에서 이름을 바꿨다(`add_prompt`·`edit_prompt`·`set_card_prompt`·`set_link_prompt` → `*_memo`, 카드 종류 `prompt` → `memo`). `add_chart`, `set_link`는 없앴고, 옛 이름은 `400 C001`로 거절한다.
 - **메모 작성자 [현재] (#170)**: 메모는 단 사람만 고치고 지운다. 소유자도 예외가 없다. 어기면 묶음 전체를 `403 K004`로 거절한다(버전 비교보다 먼저 본다).
   - 메모 카드: 만든 사람(`createdBy`)만 `edit_memo`, `remove_card`.

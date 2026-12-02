@@ -22,7 +22,7 @@ flowchart LR
     SHR["/canvases/{id}/shares"]
     EV["/canvases/{id}/events"]
     CMP["/canvases/{id}/card-tags"]
-    FL["/filings · /insights · /dashboard"]
+    FL["/filings · /insights (MVP 밖 #323) · /dashboard"]
     DC["/documents"]
     OUT["/canvases/{id}/analyses<br/>/analyses/{id}/evaluations"]
     JB["/jobs/{id}"]
@@ -172,7 +172,7 @@ sequenceDiagram
   rect rgba(128,128,128,0.08)
   Note over U,B: 캔버스 오른쪽 사이드바. 입력 없음: 회사 재무 · DART · 인사이트 탭
   F->>B: GET /dashboard (패널 목록 · 배치)
-  F->>B: GET /insights (3사 비교, 인사이트 탭. 화면은 기준 시점을 보내지 않음)
+  F->>B: GET /insights (3사 비교, 인사이트 탭. 화면은 기준 시점을 보내지 않음. AI 해석은 MVP 밖 #323)
   F->>B: GET /documents?kind=news&canvasId= (관련 뉴스 추천, 썸네일 img)
   end
 
