@@ -50,7 +50,7 @@ flowchart LR
 
 | 세부 종류 | 표 코드 | 예 | 데이터 | 상태 |
 |---|---|---|---|---|
-| 재무상태표 | `D2xxxx` | `D210000` 재무상태표, 유동/비유동법 - 연결 | DuckDB XBRL → retrieval 4.2 | retrieval 조회 구현(#265), research 연결은 #266 |
+| 재무상태표 | `D2xxxx` | `D210000` 재무상태표, 유동/비유동법 - 연결 | DuckDB XBRL → retrieval 4.2 | retrieval 조회(#265)와 research `GET /api/v1/filings/tables/{tableId}`(#266) 구현 |
 | 손익계산서 | `D3xxxx` | `D320000` 손익계산서, 성격별 분류 | 같음 | 같음 |
 | 포괄손익계산서 | `D4xxxx` | `D410000` | 같음 | 같음 |
 | 현금흐름표 | `D5xxxx` | `D520000` 현금흐름표, 간접법 | 같음 | 같음 |
@@ -117,7 +117,7 @@ flowchart LR
 
 - 그림 모양: 막대, 선, 누적 막대, 폭포, 산점도, 가로 막대, 트리맵, 히트맵, 표, KPI 묶음.
 - 데이터: 숫자는 retrieval 지표 값(API 명세 4.4, #265)으로 받아 화면이 비율·합계·증감을 계산한다. 인사이트 카드의 AI 해석 문장은 지금 화면 목업에 쓴 글이고, 만들 곳과 담당이 정해지지 않았다(API 명세 4.3 `GET /insights`, #323).
-- 상태: 화면은 목업 파일(`local/financials.json`)로 그린다. research의 대시보드 API는 아직 없다.
+- 상태: research `GET /api/v1/dashboard`(#266, `docs/backend/filing.md`)가 retrieval 지표 값을 전달한다. 화면 목업은 같은 모양의 파일(`local/financials.json`)로 그린다.
 
 #### D30. 대시보드 MVP에서 패널 3개를 빼고, 인사이트의 미지원 칸은 안내 문구로 채운다
 
