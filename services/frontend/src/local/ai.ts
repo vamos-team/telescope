@@ -79,7 +79,7 @@ export async function contextNote(x: NoteInput): Promise<string> {
     const p = c.kind === "dash" ? panelOf(c.panel) : undefined; if (!p) continue;
     const t = tableOf(p), cols = dashColumnIndices(t, cutoff);
     if (!cols.length) continue;
-    const hideInsight = !!p.ai && !withinQuarter("2025", cutoff);
+    const hideInsight = !!p.insight && !withinQuarter("2025", cutoff);
     const title = cols.length < t.cols.length ? p.title.replace(/ \([^)]*\)$/, "") : p.title;
     db.push("", hideInsight ? `### ${p.sub}` : `### ${title}${p.sub ? ` (${p.sub})` : ""}`);
     for (const r of t.rows.slice(0, 12)) for (const i of dashColumns(t, r, cols)) {
@@ -88,7 +88,6 @@ export async function contextNote(x: NoteInput): Promise<string> {
       const label = t.metrics ? `${r.n} ${t.cols[i]}` : r.n;
       db.push(`- ${label}: ${typeof v === "number" ? num(v) + unit : v}${t.cols.length > 1 ? ` (${dashPeriod(t, i)})` : ""} [${dashCite(p.id, r.n, i)}]`);
     }
-    if (p.ai && !hideInsight) db.push(`- AI 해석(사실 아님): ${p.ai}`);
     db.push(...hint(c.id));
   }
   sec("DART 대시보드", db);
@@ -99,7 +98,7 @@ export async function contextNote(x: NoteInput): Promise<string> {
     try {
       const r = await api.compare(x.sessionId, c.id);
       cb.push("", `### 계정 대응 비교 (${r.groups.map((g) => g.company).join(" · ")})`);
-      for (const l of r.lines) cb.push(`- ${l.label}: ${l.values.map((ps, i) => `${r.groups[i].company} ${ps ? num(ps.reduce((a, p) => a + (p.value_bil ?? 0), 0)) : "—"}`).join(" / ")}십억원${l.confirmed ? " (사용자 확정)" : l.why === "대응 사전" ? " (계정명이 달라 대응 사전으로 맞춤)" : ""}`);
+      for (const l of r.lines) cb.push(`- ${l.label}: ${l.values.map((ps, i) => `${r.groups[i].company} ${ps ? num(ps.reduce((a, p) => a + (p.value_bil ?? 0), 0)) : "—"}`).join(" / ")}십억원${l.confirmed ? " (사용자 확인)" : l.why === "계정 사전" ? " (계정명이 달라 계정 사전으로 맞춤)" : ""}`);
       if (r.unmatched.length) cb.push(`- 대응 없음: ${r.unmatched.map((l) => l.label).join(", ")}`);
       cb.push(...hint(c.id));
     } catch { /* 비교 원본이 지워진 카드 */ }
@@ -200,9 +199,9 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
     const facts = f.flatMap((r) => r.rows.filter((y) => y.cur != null).map((y) => ({ text: `${y.company} ${r.name} ${num(y.cur!)}십억원${y.prv ? ` (전년 동기 대비 ${pctTxt(y.prv, y.cur!)})` : ""}` }))).slice(0, 6);
     if (facts.length) insights.push({ id: i.id, title: i.title, ai: i.ai, news: i.news, facts });
   }
-  const ANN: Record<string, string> = { ins_op: "opi", ins_capex: "capex", ins_div: "dividend" };
+  const ANN: Record<string, string> = { ins_op: "opi", ins_capex: "capex" };
   const hasDash = x.cards.some((c) => c.kind === "dash");
-  for (const i of ANNUAL_INSIGHTS) if (withinQuarter("2025", cutoff) && (hasDash || tags.has(ANN[i.id]))) insights.push({ id: i.id, title: i.t, ai: i.ai, news: [...i.news], facts: [{ text: i.ft }] });
+  for (const i of ANNUAL_INSIGHTS) if (withinQuarter("2025", cutoff) && (hasDash || tags.has(ANN[i.id]))) insights.push({ id: i.id, title: i.t, ai: "", news: [], facts: [{ text: i.ft }] });
   const moves: { text: string; cite: string; d: number }[] = [];
   for (const c of x.cards) {
     if (c.kind !== "table" || c.cols.length < 2) continue;
@@ -426,7 +425,7 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
   });
   if (r.findings.length) L.push("", "### 캔버스에 표시한 지적", ...r.findings.map((f) => `- ${f.cardId}: ${f.text}`));
   if (r.memos.length) L.push("", "### 메모 분류", ...r.memos.map((m) => `- [${m.kind}] ${m.text} (${m.where})`));
-  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), `- AI 해석: ${i.ai}`]));
+  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), ...(i.ai ? [`- AI 해석: ${i.ai}`] : [])]));
   if (!s.questions) return L.join("\n");  // 아직 질문하기 전이면 검토까지만
   L.push("", "## 2. 애널리스트 리포트 · 예상 질문", "");
   if (s.report?.title?.trim()) L.push(`### ${s.report.title.trim()}`, "");
