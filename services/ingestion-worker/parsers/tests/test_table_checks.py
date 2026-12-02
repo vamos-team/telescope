@@ -2,7 +2,9 @@
 import unittest
 
 from parsers.model import RawCell
-from parsers.pdf import (growth_mismatch, repeated_header, table_flags, total_mismatch,
+from types import SimpleNamespace
+
+from parsers.pdf import (column_misaligned, growth_mismatch, repeated_header, table_flags, total_mismatch,
                          vision_table_flags)
 
 
@@ -151,5 +153,68 @@ class VisionTableFlagsTest(unittest.TestCase):
         self.assertEqual(vision_table_flags([["기간", "5G M/S"], ["1Q26", "45.7%"], ["2Q26", "45.7%(e)"]]), [])
 
 
+def cells(rows, head=1):
+    out = []
+    for r, row in enumerate(rows):
+        for c, (text, l, w) in enumerate(row):
+            if text:
+                out.append(SimpleNamespace(text=text, bbox=SimpleNamespace(l=l, r=l + w), col_span=1,
+                                           start_col_offset_idx=c, column_header=r < head))
+    return out
+
+
+class ColumnMisalignedTest(unittest.TestCase):
+    def test_normal_table(self):
+        rows = [[("", 0, 0), ("1Q24", 100, 30), ("4Q24", 180, 30), ("YoY", 255, 22)],
+                [("매출", 0, 40), ("1,000.0", 105, 30), ("1,100.0", 185, 30), ("+10.0%", 280, 25)],
+                [("영업이익", 0, 50), ("10.0", 120, 15), ("12.0", 200, 15), ("20.0%", 282, 23)],
+                [("순이익", 0, 40), ("8.0", 124, 11), ("9.0", 204, 11), ("12.5%", 282, 23)]]
+        self.assertFalse(column_misaligned(cells(rows)))
+
+    def test_unit_header_split_shifts_columns(self):
+        rows = [[("(단위", 0, 30), (": 십억 원)", 35, 50), ("1Q20말", 110, 30), ("2Q20말", 180, 30)],
+                [("자산", 0, 30), ("30,839.4", 105, 35), ("31,617.6", 175, 35), ("", 0, 0)],
+                [("부채", 0, 30), ("13,449.6", 105, 35), ("14,233.7", 175, 35), ("", 0, 0)],
+                [("자본", 0, 30), ("17,389.7", 105, 35), ("17,383.9", 175, 35), ("", 0, 0)]]
+        self.assertTrue(column_misaligned(cells(rows)))
+
+    def test_values_from_two_columns_in_one(self):
+        rows = [[("", 0, 0), ("3Q20말", 100, 30), ("4Q20말", 170, 30), ("1Q21말", 240, 30)],
+                [("자산", 0, 30), ("31,932.6", 100, 35), ("31,986.5", 170, 35), ("31,787.5", 240, 35)],
+                [("유무형자산", 0, 50), ("13,367.8", 100, 35), ("13,128.9", 240, 35), ("", 0, 0)],
+                [("투자자산", 0, 40), ("11,800.1", 100, 35), ("12,341.5", 240, 35), ("", 0, 0)]]
+        self.assertTrue(column_misaligned(cells(rows)))
+
+    def test_two_tables_side_by_side(self):
+        rows = [[("", 0, 0), ("3Q23", 100, 30), ("YoY", 160, 25), ("", 0, 0), ("2023.09", 320, 35)],
+                [("영업수익", 0, 40), ("3,581.1", 100, 30), ("+2.3%", 160, 25), ("유동자산", 220, 40), ("5,183.3", 320, 35)],
+                [("비용", 0, 20), ("3,326.8", 100, 30), ("+3.4%", 160, 25), ("비유동자산", 220, 50), ("15,130.2", 320, 35)],
+                [("영업이익", 0, 40), ("254.3", 110, 20), ("△10.8%", 160, 25), ("자산총계", 220, 40), ("20,313.5", 320, 35)]]
+        self.assertTrue(column_misaligned(cells(rows)))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class ColumnMisalignedNormalTest(unittest.TestCase):
+    def test_remark_column_at_right(self):
+        rows = [[("구분", 0, 30), ("2023", 100, 30), ("2024", 180, 30), ("비고", 260, 30)],
+                [("매출", 0, 30), ("1,234", 100, 30), ("1,500", 180, 30), ("전년비 증가", 260, 50)],
+                [("영업이익", 0, 40), ("123", 110, 20), ("150", 190, 20), ("신규 사업", 260, 40)],
+                [("순이익", 0, 30), ("100", 110, 20), ("120", 190, 20), ("일회성 이익", 260, 50)]]
+        self.assertFalse(column_misaligned(cells(rows)))
+
+    def test_empty_remark_column(self):
+        rows = [[("구분", 0, 30), ("2023", 100, 30), ("2024", 180, 30), ("비고", 260, 30)],
+                [("매출", 0, 30), ("1,234", 100, 30), ("1,500", 180, 30), ("", 0, 0)],
+                [("영업이익", 0, 40), ("123", 110, 20), ("150", 190, 20), ("", 0, 0)],
+                [("순이익", 0, 30), ("100", 110, 20), ("120", 190, 20), ("", 0, 0)]]
+        self.assertFalse(column_misaligned(cells(rows)))
+
+    def test_split_header_over_other_column(self):
+        rows = [[("", 0, 0), ("23년 12월말", 100, 50), ("24년", 170, 25), ("12월말", 199, 36)],
+                [("자산", 0, 30), ("42,710.0", 115, 45), ("", 0, 0), ("41,880.0", 212, 45)],
+                [("부채", 0, 30), ("24,148.9", 115, 45), ("", 0, 0), ("23,850.4", 212, 45)],
+                [("자본", 0, 30), ("18,561.1", 115, 45), ("", 0, 0), ("18,029.5", 212, 45)]]
+        self.assertTrue(column_misaligned(cells(rows)))

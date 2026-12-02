@@ -23,7 +23,12 @@ MEMBER_MIN = 0.6
 REF_FILINGS = 3
 EQUITY_AX = "ifrs-full_ComponentsOfEquityAxis"
 _KINDS = (("재무상태표", "BS"), ("포괄손익계산서", "CIS"), ("손익계산서", "IS"), ("자본변동표", "SCE"), ("현금흐름표", "CF"))
-_TITLE = re.compile(r"^(?:\d+(?:-\d+)?\.)?(분기|반기)?(연결)?(재무상태표|포괄손익계산서|손익계산서|자본변동표|현금흐름표)$")
+_TITLE = re.compile(r"^(?:\d+(?:-\d+)?\.)?(?:분기|반기)?(?:연결)?(재무상태표|포괄손익계산서|손익계산서|자본변동표|현금흐름표)$")
+SECTION_SCOPE = {"D-0-3-2-0": "consolidated", "D-0-3-4-0": "separate"}
+DEFINING = {"BS": [("ifrs-full_Assets",), ("ifrs-full_EquityAndLiabilities",)], "IS": [("ifrs-full_ProfitLoss",)],
+            "CIS": [("ifrs-full_ComprehensiveIncome",)], "SCE": [("ifrs-full_Equity",)],
+            "CF": [("dart_CashAndCashEquivalentsAtEndOfPeriodCf", "ifrs-full_CashFlowsFromUsedInOperatingActivities",
+                    "ifrs-full_CashAndCashEquivalents")]}
 _TERM = re.compile(r"제\s*(\d+)\s*(?:\(\s*(?:당|전|전전)\s*\))?\s*기")
 _DATE = re.compile(r"^\s*(\d{4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\s*\.?")
 _NOTE = re.compile(r"\(\s*주\s*[\d,\s~\-및]*\)|\(\s*주석\s*[\d,\s~\-및]*\)")
@@ -59,22 +64,26 @@ def open_doc(path) -> dict:
         return parse(out)
 
 
-def find_statements(res: dict) -> list[dict]:
+def find_statements(res: dict, picks: dict[str, int] | None = None) -> list[dict]:
+    if picks:
+        return [{"kind": key.split(":")[0], "scope": key.split(":")[1],
+                 "title": res["tables"][no].get("caption") or key, "table": res["tables"][no]}
+                for key, no in picks.items()]
     out, seen, pending = [], set(), None
     for b in res["blocks"]:
-        sp = [_nospace(s) for s in b["section_path"]]
-        if not sp or "재무에관한사항" not in sp[0] or any("주석" in s or "요약" in s for s in sp[1:2]):
+        scope = SECTION_SCOPE.get((b.get("marks") or {}).get("section_code"))
+        if scope is None:
             pending = None
             continue
         if b["kind"] != "table":
             m = _TITLE.match(_nospace(b["text"]))
             if m:
-                pending = (dict(_KINDS)[m.group(3)], "consolidated" if m.group(2) else "separate", b["text"].strip())
+                pending = (dict(_KINDS)[m.group(1)], b["text"].strip())
             continue
         t = res["tables"][b["table_no"]]
-        if pending and (pending[0], pending[1]) not in seen and sum(c["value"] is not None for c in t["cells"]) >= 4:
-            seen.add((pending[0], pending[1]))
-            out.append({"kind": pending[0], "scope": pending[1], "title": pending[2], "table": t})
+        if pending and (pending[0], scope) not in seen and sum(c["value"] is not None for c in t["cells"]) >= 4:
+            seen.add((pending[0], scope))
+            out.append({"kind": pending[0], "scope": scope, "title": pending[1], "table": t})
         pending = None
     return out
 
@@ -230,16 +239,31 @@ class _Sheet:
     months: int
 
 
-def convert(res: dict, meta: dict, references: list[dict], embed: bool = True, source: str = "xml") -> dict:
+def convert(res: dict, meta: dict, references: list[dict], embed: bool = True, source: str = "xml",
+            picks: dict[str, int] | None = None) -> dict:
     out = {"statement": [], "fact": [], "fact_annotation": [], "label": [], "presentation": [], "calculation": [],
            "warnings": [], "stats": {"rows": 0, "exact": 0, "embedding": 0, "taxonomy": 0, "none": 0}}
-    for st in find_statements(res):
+    for st in find_statements(res, picks):
         _convert_statement(out, st, meta, references, embed, source)
     out["label"] = list({(lb["concept"], lb["text"]): lb for lb in out["label"]}.values())
     out["label"] = list({lb["concept"]: lb for lb in out["label"]}.values())
     out["stats"]["facts"] = len(out["fact"])
     out["stats"]["statements"] = len(out["statement"])
     return out
+
+
+def picked_problems(out: dict) -> list[str]:
+    concept = {f["seq"]: f["concept"] for f in out["fact"]}
+    by_role: dict[str, set] = {}
+    for a in out["fact_annotation"]:
+        by_role.setdefault(a["role_code"], set()).add(concept[a["seq"]])
+    problems = []
+    for st in out["statement"]:
+        have = by_role.get(st["role_code"], set())
+        lacking = [" 또는 ".join(names) for names in DEFINING[st["kind"]] if not have & set(names)]
+        if lacking:
+            problems.append(f"{st['scope']} {st['kind']}에 있어야 할 줄이 없음({', '.join(lacking)})")
+    return problems
 
 
 def _convert_statement(out: dict, st: dict, meta: dict, references: list[dict], embed: bool, source: str) -> None:
@@ -258,7 +282,7 @@ def _convert_statement(out: dict, st: dict, meta: dict, references: list[dict], 
                    meta["period_end"], MONTHS[meta["report_code"]])
     out["statement"].append({"rcept_no": sheet.rcept_no, "role_code": sheet.role_code, "role_uri": None, "kind": kind,
                              "scope": scope, "definition": st["title"], "sj_div": taxonomy.ROLE_FORM.get(ref["role_code"]),
-                             "n_concepts": len(mapped), "n_in_form": None})
+                             "n_concepts": len(mapped), "n_in_form": None, "doc_table_no": st["table"]["table_no"]})
     for row in rows:
         m = _mapping_of(row, mapped, anchors)
         concept = m["concept"] or f"doc{sheet.corp}_{kind}_{hashlib.sha1(norm(row['label']).encode()).hexdigest()[:10]}"
