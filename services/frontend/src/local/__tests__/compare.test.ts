@@ -227,6 +227,11 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
       expect(second).toMatchObject({ created: 0, linked: 0, failed: 0 });
       expect(second.cardIds).toHaveLength(2);
       expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(2);
+
+      // 접기를 누르면 펼쳐 둔 근거 표 카드와 연결이 함께 정리된다
+      expect(cv.collapseDashEvidence(dashId)).toBe(2);
+      expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(0);
+      expect(cv.links.filter((l) => l.target === dashId)).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
       loadDart(FIN as unknown as DashboardData);

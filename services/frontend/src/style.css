@@ -1738,6 +1738,13 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .vue-flow__node.src-internal .addmemo{color:#fff}
 .addmemo svg{width:16px;height:16px;stroke-width:1.7;stroke-linejoin:round}
 .addmemo{background:#D99A00} .addmemo:hover{background:#B88200}  /* 다크 모드 연노랑에서도 흰 아이콘이 보이게 고정 */
+.expandev{position:absolute;top:0;left:-38px;z-index:4;width:28px;height:28px;padding:0;border:0;border-radius:8px;display:grid;place-items:center;
+  background:var(--t-sub);color:#fff;box-shadow:var(--shadow-pop);transform:scale(var(--iz,1));transform-origin:center;cursor:pointer}
+.expandev svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.expandev:hover:not(:disabled){background:var(--t-strong);transform:scale(calc(var(--iz,1) * 1.08))}
+.expandev.open{background:var(--primary);color:var(--on-primary)}
+.expandev.open:hover:not(:disabled){background:var(--primary-press)}
+.expandev:disabled{opacity:.55;cursor:wait}
 
 .selbar button.memo{background:#D99A00;color:#fff} .selbar button.memo:hover{background:#B88200}
 .stalebar button:first-of-type{background:var(--surface);color:var(--t-strong);box-shadow:inset 0 0 0 1px var(--line)} .stalebar button+button{margin-left:-4px}

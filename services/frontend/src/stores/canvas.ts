@@ -1080,6 +1080,31 @@ export const useCanvas = defineStore("canvas", {
       }
       return { created, linked, failed, cardIds };
     },
+    /** 대시보드 카드에 펼쳐 둔 근거 표 카드를 접는다(연결을 끊고, 다른 곳에서 쓰지 않는 순수 근거 표 카드는 함께 제거). */
+    collapseDashEvidence(dashCardId: string): number {
+      if (this.blocked()) return 0;
+      const dash = this.cards.find((c): c is DashCard => c.id === dashCardId && c.kind === "dash");
+      if (!dash) return 0;
+      const evTableIds = new Set(panelEvidenceSources(dash.panel).tables.map((t) => t.tableId));
+      const linkedLinks = this.links.filter((l) => l.target === dash.id || l.source === dash.id);
+      const targets: { linkId: string; tableCard: TableCard }[] = [];
+      for (const l of linkedLinks) {
+        const otherId = l.source === dash.id ? l.target : l.source;
+        const c = this.cards.find((x): x is TableCard => x.id === otherId && x.kind === "table" && evTableIds.has(x.tableId));
+        if (c) targets.push({ linkId: l.id, tableCard: c });
+      }
+      let collapsed = 0;
+      for (const { linkId, tableCard } of targets) {
+        this.removeLink(linkId);
+        const usedElsewhere = this.links.some((l) => l.source === tableCard.id || l.target === tableCard.id)
+          || this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id));
+        const hasUserWork = !!tableCard.memo || Object.keys(tableCard.edits).length > 0;
+        if (!usedElsewhere && !hasUserWork) this.remove(tableCard.id);
+        collapsed++;
+      }
+      if (collapsed > 0 && this.error.includes("원본 공시 표")) this.error = "";
+      return collapsed;
+    },
     // ---------- 분석 세션 (본인만) ----------
     akey() { return `${this.canvasId}|${this.user?.employeeNo ?? ""}`; },  // 예전 저장분과 같은 키(사번)를 쓴다
     readAnalyses() { const hid = new Set(readH()[this.akey()] ?? []); return (readA()[this.akey()] ?? []).filter((s) => !hid.has(s.base ?? s.id)); },
