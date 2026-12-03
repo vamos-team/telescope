@@ -1559,6 +1559,9 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .card.memo,.cmp,.card.chart,.card.chart.dash{border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent);
   box-shadow:var(--shadow);backdrop-filter:none;-webkit-backdrop-filter:none}
 .cmp,.card.chart{background:var(--surface)}
+/* 비교 표 카드: 진한 보라 윗선 + 보라 비교 태그로 다른 카드와 구분 */
+.card.cmp{border-top:3px solid var(--primary)}
+.card.cmp>header .co{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:700}
 .card.memo{background:color-mix(in srgb,var(--c-memo) 13%,var(--surface))}
 .card.memo .co{background:transparent;border:1px solid var(--line-2);color:var(--t-sub);font-weight:500}
 /* 바닥 줄 맞춤: 캔버스 하단 도구(높이 52, 아래 26px) 가운데 = 바닥에서 52px.
