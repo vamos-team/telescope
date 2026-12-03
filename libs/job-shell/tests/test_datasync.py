@@ -1,5 +1,7 @@
 """재무 데이터 적재 작업: 수집기·적재기를 가짜로 바꿔 순서·결과·실패 문구를 본다(실제 DART 호출 없음)."""
 
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -325,7 +327,7 @@ READY = {"documentKey": "dart:20260515000123", "docVersion": "dart:2026051500012
 
 
 def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path):
-    """판에 들어간 공용 문서 목록과 임베딩 모델을 넘긴다. 위치는 작업 폴더 기준 상대 경로만 넘긴다(#288·#325)."""
+    """판에 들어간 공용 문서 목록과 임베딩 모델을 넘긴다. 위치는 상대 경로만 넘긴다(#288·#325)."""
     f = Fakes(tmp_path)
     failed = {**READY, "documentKey": "IR:x", "docVersion": None, "ready": False, "reason": "load_failed:ValueError",
               "sourceFile": "/work/raw/ir/secret.pdf", "docJson": "../outside.json"}
@@ -380,3 +382,56 @@ def test_invalid_document_contract_does_not_upload_a_version(tmp_path, documents
     with pytest.raises(PipelineError, match=LOAD_FAILED_MESSAGE):
         run(CTX, PAYLOAD)
     assert keys == []
+
+
+def _leftovers(tmp_path: Path) -> Path:
+    """이전 실행이 남긴 파일들. 이틀 전 것과 방금 바뀐 것, 사람이 둔 파일이 섞여 있다."""
+    folder = tmp_path / "duckdb"
+    folder.mkdir()
+    for name in ("finance-1.duckdb", "finance-2.duckdb.tmp", "finance-manual.duckdb", "finance-4.duckdb"):
+        (folder / name).write_bytes(b"old")
+    (folder / "finance-3.duckdb.tmp.tmp").mkdir()
+    (folder / "finance-3.duckdb.tmp.tmp" / "spill").write_bytes(b"old")
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    for path in folder.iterdir():
+        if path.name != "finance-4.duckdb":
+            os.utime(path, (two_days_ago, two_days_ago))
+    return folder
+
+
+def test_stale_files_of_failed_runs_are_removed_when_versions_live_in_s3(tmp_path):
+    """하루 넘게 바뀌지 않은 실행 번호 파일만 지운다. 쓰는 중일 수 있는 파일과 사람이 둔 파일은 남긴다(#339)."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert sorted(p.name for p in folder.iterdir()) == ["finance-4.duckdb", "finance-manual.duckdb"]
+
+
+def test_local_versions_are_never_removed(tmp_path):
+    """S3를 쓰지 않으면 이 폴더의 파일이 실제 판이다."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+    before = {p.name for p in folder.iterdir()}
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+
+    assert {p.name for p in folder.iterdir()} == before | {"finance-7.duckdb"}
+
+
+def test_failing_to_remove_a_leftover_does_not_stop_the_load(tmp_path, monkeypatch):
+    f = Fakes(tmp_path)
+    _leftovers(tmp_path)
+    original = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == "finance-1.duckdb":
+            raise PermissionError(self.name)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+                                     upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert result["duckdbPath"] == "duckdb/finance-7.duckdb"

@@ -13,11 +13,15 @@
 - 수집기·적재기는 무거운 의존성(duckdb, lxml, 임베딩 모델)을 쓰므로 실행할 때 불러온다.
 - 운영(S3_BUCKET 설정)에서는 새 판을 S3 `duckdb/finance-<실행번호>.duckdb`에 올리고 그 키를 판 위치로 돌려준다(#215).
   다 올라간 뒤에만 성공이다. 올린 뒤 파드 안 판 파일은 지운다(S3가 원본, 작업 볼륨이 차지 않게). 원본(raw/)은 남긴다.
+  실패하거나 멈춘 실행이 남긴 판 파일은 하루가 지난 뒤 다음 적재가 시작할 때 지운다(#339).
   같은 실행 번호로 다시 돌면 같은 키에 다시 올린다.
 """
 
 import logging
+import re
+import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,6 +35,11 @@ COLLECT_FAILED_MESSAGE = "DART에서 공시를 받지 못했습니다."
 LOAD_FAILED_MESSAGE = "재무 데이터를 적재하지 못했습니다."
 NOTHING_TO_LOAD_MESSAGE = "적재할 공시가 없습니다."
 UPLOAD_FAILED_MESSAGE = "재무 데이터 판을 저장하지 못했습니다."
+
+# 실패하거나 멈춘 실행이 남긴 판 파일·임시 파일. 실행 번호가 아닌 이름(사람이 둔 파일)은 맞지 않는다
+LEFTOVER_PATTERN = re.compile(r"finance-\d+\.duckdb(\..+)?")
+# 이보다 최근에 바뀐 파일은 다른 프로세스가 쓰는 중일 수 있어 지우지 않는다
+LEFTOVER_AGE_SECONDS = 24 * 60 * 60
 
 # S3에 올리는 판의 위치. 키는 `duckdb/finance-<실행번호>.duckdb`(retrieval이 이 키로 판을 연다)
 DUCKDB_KEY_PREFIX = "duckdb/"
@@ -88,7 +97,7 @@ def _document_warnings(stats: dict) -> dict:
     return {"failedSteps": [step for step in DOCUMENT_STEPS if step in failed], **counts}
 
 
-# 공용 문서 목록에서 backend로 넘기는 필드(#288·#325). 원본(sourceFile)·문서 JSON(docJson) 위치는 작업 폴더 기준 상대 경로이고,
+# 공용 문서 목록에서 backend로 넘기는 필드(#288·#325). 원본(sourceFile)·문서 JSON(docJson) 위치는 각각 `raw/`·`documents/` 기준 상대 경로이고,
 # backend가 실행 이력에 추적용으로만 남긴다
 DOCUMENT_FIELDS = ("documentKey", "docVersion", "corpCode", "docType", "title", "publishedDate", "validTo", "sha256",
                    "sourceFile", "docJson", "parseStatus", "ready", "reason", "chunks", "units", "storedChunks",
@@ -143,6 +152,25 @@ def duckdb_key(data_sync_run_id: str) -> str:
     return f"{DUCKDB_KEY_PREFIX}finance-{data_sync_run_id}.duckdb"
 
 
+def _remove_leftovers(duckdb_dir: Path) -> None:
+    """이전 실행이 남긴 판 파일을 지운다(#339). 하나에 수백 MB라 쌓이면 작업 볼륨이 찬다. 지우지 못해도 적재는 계속한다."""
+    if not duckdb_dir.is_dir():
+        return
+    for path in duckdb_dir.iterdir():
+        if not LEFTOVER_PATTERN.fullmatch(path.name):
+            continue
+        try:
+            if time.time() - path.stat().st_mtime < LEFTOVER_AGE_SECONDS:
+                continue
+            if path.is_dir():  # DuckDB가 만든 임시 폴더
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            logger.info("이전 실행이 남긴 판 파일을 지웠다: file=%s", path.name)
+        except OSError:
+            logger.warning("이전 실행이 남긴 판 파일을 지우지 못함: file=%s", path.name, exc_info=True)
+
+
 def _is_missing_api_key(error: BaseException) -> bool:
     """수집기가 API 키가 없어 멈췄는지. 키가 없으면 수집기는 메시지에 변수명을 담아 SystemExit를 던진다."""
     return "OPENDART_API_KEY" in str(error)
@@ -176,6 +204,8 @@ def make_data_sync_pipeline(
         out = root / "duckdb" / f"finance-{payload['data_sync_run_id']}.duckdb"
         start = str(payload["start"]).replace("-", "")
         end = str(payload["end"]).replace("-", "")
+        if upload is not None:  # 없으면(로컬) 이 폴더의 파일이 실제 판이다
+            _remove_leftovers(out.parent)
 
         collected: dict[str, dict] = {}
         try:
@@ -208,7 +238,7 @@ def make_data_sync_pipeline(
             try:
                 upload(out, key)
             except Exception as e:
-                # 판은 다 올라간 뒤에만 쓴다. 실패하면 작업이 실패하고 이전 판이 계속 쓰인다. 로컬 파일은 남겨 원인을 볼 수 있게 한다
+                # 판은 다 올라간 뒤에만 쓴다. 실패하면 작업이 실패하고 이전 판이 계속 쓰인다. 로컬 파일은 하루 남겨 원인을 볼 수 있게 한다
                 logger.exception("DuckDB 판 업로드 실패: job_id=%s", ctx.job_id)
                 raise PipelineError(UPLOAD_FAILED_MESSAGE) from e
             location = key
