@@ -114,10 +114,11 @@ export const when = (iso: string) => {
 };
 // 캔버스 분기: 만들 때 고름. 예전 저장분은 기본 분기로 읽음
 export const QUARTERS = ["2025년 1분기", "2025년 2분기", "2025년 3분기", "2025년 4분기", "2026년 1분기", "2026년 2분기", "2026년 3분기", "2026년 4분기"];
-// 대시보드 값의 기간(2025 · 2025Q1 · 2025Q1-Q3)에 맞는 표 열. 날짜(col_periods)를 먼저 보고, 없으면 열 이름으로 찾는다
+// 대시보드 값의 기간(2025 · 2025Q1 · 2025Q1-Q3)에 맞는 표 열. 날짜(col_periods)를 먼저 보고, 날짜가 없는 열만 라벨로 찾는다
 const pad2 = (n: number) => String(n).padStart(2, "0");
-function matchPeriodCol(t: SourceTable, period: string): number {
+export function matchPeriodCol(t: SourceTable, period: string): number {
   const cps = t.col_periods;
+  const hasDate = (i: number) => !!(cps?.[i]?.start || cps?.[i]?.end);
   const range = /^(\d{4})Q([1-4])-Q([1-4])$/.exec(period);
   if (range) {
     const [, y, sq, eq] = range;
@@ -127,11 +128,15 @@ function matchPeriodCol(t: SourceTable, period: string): number {
       const hit = cps.findIndex((cp) => !!cp && cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm));
       if (hit >= 0) return hit;
     }
-    const byYear = t.cols.findIndex((col) => col.includes(y) && col.includes("누적"));
-    if (byYear >= 0) return byYear;
-    const curCum = t.cols.findIndex((col) => col.includes("당기") && col.includes("누적"));
+    const targetQ = quarterIndex(`${y}Q${eq}`);
+    const byAbs = t.cols.findIndex((col, i) => !hasDate(i) && col.includes("누적") && quarterIndex(col) === targetQ);
+    if (byAbs >= 0) return byAbs;
+    const byExact = t.cols.findIndex((col, i) => !hasDate(i) && col.includes(period));
+    if (byExact >= 0) return byExact;
+    const isRelative = (col: string) => quarterIndex(col) === undefined && !/\b\d{4}\b/.test(col);
+    const curCum = t.cols.findIndex((col, i) => !hasDate(i) && isRelative(col) && col.includes("당기") && col.includes("누적"));
     if (curCum >= 0) return curCum;
-    return t.cols.findIndex((col) => col.includes("누적") || col.includes(period));
+    return t.cols.findIndex((col, i) => !hasDate(i) && isRelative(col) && col.includes("누적"));
   }
   const singleQ = /^(\d{4})Q([1-4])$/.exec(period);
   if (singleQ) {
@@ -156,15 +161,24 @@ function matchPeriodCol(t: SourceTable, period: string): number {
     if (hit >= 0) return hit;
   }
   const pq = quarterIndex(period);
-  return t.cols.findIndex((col) => {
+  return t.cols.findIndex((col, i) => {
+    if (hasDate(i)) return false;
     const q = quarterIndex(col);
     return (pq !== undefined && q !== undefined && q === pq) || col.includes(period);
   });
 }
 
+const tableConcepts = (t: SourceTable) => {
+  const s = new Set<string>();
+  for (const r of t.rows) {
+    if (r.conceptId) s.add(r.conceptId);
+    if (r.stdConceptId) s.add(r.stdConceptId);
+  }
+  return s;
+};
 type EvidenceSource = ReturnType<typeof panelEvidenceSources>["tables"][number];
 /** 대시보드 근거 표 고르기(#379). 같은 표(회사 · 기준 · 제목)가 공시마다 따로 오면(서버: 연간 공시마다 3개년 표)
- *  남은 기간을 가장 많이 채우는 표(같으면 최근 공시)만 남기고, 그 표가 맡을 기간과 계정을 모아 준다. 받지 못한 표(t 없음)는 그대로 둔다 */
+ *  남은 (기간, 개념) 쌍을 가장 많이 채우는 표(같으면 최근 공시)만 남기고, 그 표가 맡을 기간과 계정을 모아 준다. 받지 못한 표(t 없음)는 그대로 둔다 */
 export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable | null }[]) {
   const groups = new Map<string, { src: EvidenceSource; t: SourceTable | null }[]>();
   for (const x of loaded) {
@@ -175,20 +189,38 @@ export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable
   for (const g of groups.values()) {
     if (g.length === 1 || !g[0].t) { out.push(...g); continue; }
     const recent = [...g].sort((a, b) => (b.t!.rcept_date ?? b.t!.period).localeCompare(a.t!.rcept_date ?? a.t!.period));
-    const conceptIds = [...new Set(g.flatMap((x) => x.src.conceptIds))];
-    const left = new Set(g.flatMap((x) => x.src.periods));
-    // 남은 기간을 가장 많이 채우는 표부터(같으면 최근 공시). 연간 3개년 표 5개 → 2025 · 2023 두 장
+    const conceptsById = new Map(recent.map((x) => [x.src.tableId, tableConcepts(x.t!)]));
+    const left = new Map<string, { p: string; c: string }>();
+    for (const x of g) {
+      const cs = x.src.conceptIds.length ? x.src.conceptIds : [""];
+      for (const p of x.src.periods) for (const c of cs) left.set(`${p}\0${c}`, { p, c });
+    }
+    const covers = (x: { src: EvidenceSource; t: SourceTable | null }, pair: { p: string; c: string }) =>
+      matchPeriodCol(x.t!, pair.p) >= 0 && (!pair.c || conceptsById.get(x.src.tableId)!.has(pair.c));
+    // 남은 (기간, 개념) 쌍을 가장 많이 채우는 표부터(같으면 최근 공시). 연간 3개년 표 5개 → 2025 · 2023 두 장
     for (;;) {
-      const best = recent.map((x) => ({ x, covered: [...left].filter((p) => matchPeriodCol(x.t!, p) >= 0) }))
+      const best = recent.map((x) => ({ x, covered: [...left.entries()].filter(([, pair]) => covers(x, pair)) }))
         .reduce((a, b) => b.covered.length > a.covered.length ? b : a);
       if (!best.covered.length) break;
-      best.covered.forEach((p) => left.delete(p));
-      out.push({ src: { ...best.x.src, conceptIds, periods: best.covered }, t: best.x.t });
+      best.covered.forEach(([k]) => left.delete(k));
+      const periods = [...new Set(best.covered.map(([, pair]) => pair.p))];
+      const conceptIds = [...new Set(best.covered.map(([, pair]) => pair.c).filter(Boolean))];
+      out.push({ src: { ...best.x.src, conceptIds, periods }, t: best.x.t });
     }
-    // 어느 표에도 열이 없는 기간은 원래 출처 표로 남긴다(근거를 잃지 않게)
+    // 어느 표에도 열 · 행이 없는 (기간, 개념) 쌍은 원래 출처 표로 남긴다(근거를 잃지 않게)
     for (const x of g) {
-      const rest = x.src.periods.filter((p) => left.has(p));
-      if (rest.length && !out.some((o) => o.src.tableId === x.src.tableId)) out.push({ src: { ...x.src, periods: rest }, t: x.t });
+      const cs = x.src.conceptIds.length ? x.src.conceptIds : [""];
+      const rest = [...left.entries()].filter(([, pair]) => x.src.periods.includes(pair.p) && cs.includes(pair.c));
+      if (!rest.length) continue;
+      rest.forEach(([k]) => left.delete(k));
+      const periods = [...new Set(rest.map(([, pair]) => pair.p))];
+      const conceptIds = [...new Set(rest.map(([, pair]) => pair.c).filter(Boolean))];
+      const prev = out.find((o) => o.src.tableId === x.src.tableId);
+      if (prev) {
+        prev.src = { ...prev.src, periods: [...new Set([...prev.src.periods, ...periods])], conceptIds: [...new Set([...prev.src.conceptIds, ...conceptIds])] };
+      } else {
+        out.push({ src: { ...x.src, periods, conceptIds }, t: x.t });
+      }
     }
   }
   return out;

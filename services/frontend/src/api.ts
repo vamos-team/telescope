@@ -6,7 +6,7 @@ export interface SourceTable { table_id: string; rcept_no: string; company: stri
   rcept_date?: string | null; basis: string; period: string; unit: string; caption: string[]; header_rows: number; label_cols: number;
   cols: string[]; col_periods?: (ColPeriod | null)[]; rows: Row[]; raw: [string, string, number, number, number][][] }
 export interface SearchResult { table_id: string; company: string; title: string; basis: string; period: string;
-  unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[] }
+  unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[]; versions?: SearchResult[] }
 export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null }
 export interface CompareLine { label: string; why: string; values: (Part[] | null)[]; concept_id: string | null;
   note: string | null; totals?: (number | null)[]; confirmed?: boolean; recheck?: boolean }
@@ -75,7 +75,7 @@ export function colLabel(p: ColPeriod | null | undefined, fallback: string): str
 // 원본 셀 위치(raw)가 없는 XBRL 표는 행 · 열로 원본 표를 만든다. 원본 표 창(SourceOverlay)은 raw만 그린다
 type RawCell = SourceTable["raw"][number][number];
 function rawFromRows(cols: string[], rows: Row[]): SourceTable["raw"] {
-  const num = (v: number | null) => v == null ? "" : v.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+  const num = (v: number | null) => v == null ? "" : v.toLocaleString("ko-KR", { maximumFractionDigits: 20 });
   return [
     [["th", "", 1, 1, 0], ...cols.map((c, i): RawCell => ["th", c, 1, 1, i + 1])],
     ...rows.map((row) => [["td", "  ".repeat(Math.max(0, row.depth - 1)) + row.label, 1, 1, 0] as RawCell,
@@ -100,15 +100,22 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
   };
 }
 
-// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 로컬처럼 표당 한 줄: 회사 · 기준 · 제목이 같으면 가장 최근 공시만.
+// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 로컬처럼 표당 한 줄: 회사 · 기준 · 제목이 같으면 한 줄로 묶고
+// 기본은 가장 최근 공시, 같은 표의 다른 시점은 versions(최신 순)에 보존해 줄에서 바꿔 고를 수 있게 한다.
 // 순서는 처음 나온 자리(점수 순) 그대로. 제목은 로컬처럼 기준을 붙인다(연결 현금흐름표, 간접법)
 export function latestPerTable(xs: SearchResult[]): SearchResult[] {
-  const best = new Map<string, SearchResult>();
+  const groups = new Map<string, SearchResult[]>();
   for (const x of xs) {
-    const k = `${x.company}|${x.basis}|${x.title}`, b = best.get(k);
-    if (!b || x.period > b.period) best.set(k, x);
+    const k = `${x.company}|${x.basis}|${x.title}`;
+    const list = groups.get(k);
+    if (!list) groups.set(k, [x]);
+    else if (!list.some((y) => y.table_id === x.table_id)) list.push(x);
   }
-  return [...best.values()].map((x) => x.title.startsWith(x.basis) ? x : { ...x, title: `${x.basis} ${x.title}` });
+  const withBasis = (x: SearchResult): SearchResult => x.title.startsWith(x.basis) ? x : { ...x, title: `${x.basis} ${x.title}` };
+  return [...groups.values()].map((list) => {
+    const sorted = [...list].sort((a, b) => b.period.localeCompare(a.period)).map(withBasis);
+    return sorted.length > 1 ? { ...sorted[0], versions: sorted } : sorted[0];
+  });
 }
 
 export type TableFetchStatus = "ready" | "loading" | "missing" | "error" | "idle";
