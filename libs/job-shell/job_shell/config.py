@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # 실제 파이프라인이 붙기 전까지 쓰는 가짜 구현의 동작
     fake_pipeline_mode: Literal["success", "fail"] = "success"
     fake_pipeline_delay_seconds: float = Field(default=3.0, ge=0)
+    # 분석·질문 생성 실행 시간 상한(초). 넘기면 FAILED로 끝내고 늦게 온 결과는 버린다(worker.py).
+    # TODO(#332): 10분은 임시 값이다. ai팀 실행 시간 측정 결과가 나오면 기본값을 다시 정한다
+    analysis_timeout_seconds: float = Field(default=600.0, gt=0)
+    prediction_timeout_seconds: float = Field(default=600.0, gt=0)
     # 종료 시 실행 중인 작업을 기다리는 최대 시간. 넘기면 FAILED로 기록한다
     shutdown_timeout_seconds: float = Field(default=20.0, ge=0)
     # 저장소 호출 실패 시 즉시 재시도 횟수(첫 시도 포함)와 첫 대기 시간(지수 증가)
