@@ -89,6 +89,8 @@ def test_fake_prediction_cites_only_the_selected_claims_evidence():
     assert result["assumptions"] == [{"tag": "fake", "name": "가짜 가정", "value": 0, "cite": "[SKT_2026Q1_is#r3c1]",
                                       "period": "가짜", "publishedDate": "2026-03-10"}]
     assert FAKE_NOTICE in result["meta"]["warnings"]
+    # 리포트 절도 질문과 같은 근거만 쓴다
+    assert [sec["cite"] for sec in result["report"]["sections"]] == [["[SKT_2026Q1_is#r3c1]", "[doc:41]"]]
 
 
 def test_fake_prediction_without_claims_still_has_the_contract_shape():
@@ -96,3 +98,4 @@ def test_fake_prediction_without_claims_still_has_the_contract_shape():
 
     assert check_result(JobType.PREDICTION, result) is None
     assert result["questions"] == [] and result["assumptions"] == []
+    assert result["report"]["sections"] == []

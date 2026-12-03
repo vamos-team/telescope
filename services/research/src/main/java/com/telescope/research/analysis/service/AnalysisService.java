@@ -158,7 +158,7 @@ public class AnalysisService {
                 job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
                 run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
                 run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")),
-                questions.questions(), questions.assumptions(), questions.missingInputs());
+                questions.report(), questions.questions(), questions.assumptions(), questions.missingInputs());
     }
 
     /**

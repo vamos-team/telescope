@@ -276,9 +276,10 @@ class AnalysisServiceTest {
                           "skippedCards": [{"cardId": "t1", "reason": "NO_DATA_VERSION"}], "droppedCites": 1,
                           "blankedTexts": ["insights.moves.ai"]}}""", 2));
 
-        when(questionResults.of(id)).thenReturn(new QuestionResult(
+        when(questionResults.of(id)).thenReturn(new QuestionResult(Map.of("title", "리포트"),
                 List.of(Map.of("id", "q1", "q", "질문")), List.of(), List.of("주가")));
         AnalysisResponse done = analysisService.get(viewer, id);
+        assertThat(done.report()).isEqualTo(Map.of("title", "리포트"));
         assertThat(done.questions()).containsExactly(Map.of("id", "q1", "q", "질문"));
         assertThat(done.assumptions()).isEmpty();
         assertThat(done.missingInputs()).containsExactly("주가");

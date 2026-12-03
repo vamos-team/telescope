@@ -66,7 +66,8 @@ class PredictionQueryServiceTest {
         run(analysisId, JobStatus.SUCCEEDED, """
                 {"schemaVersion": 1, "questions": [{"id": "q1", "q": "예전 질문"}], "assumptions": []}""");
         run(analysisId, JobStatus.SUCCEEDED, """
-                {"schemaVersion": 1, "questions": [{"id": "q1", "q": "최근 질문"}],
+                {"schemaVersion": 1, "report": {"title": "최근 리포트", "summary": "요지", "sections": []},
+                 "questions": [{"id": "q1", "q": "최근 질문"}],
                  "assumptions": [{"id": "a1", "tag": "da"}],
                  "meta": {"signals": {"surprise": 0.3, "missingInputs": ["주가", "직전 리포트"]}}}""");
         run(analysisId, JobStatus.FAILED, null);
@@ -74,6 +75,7 @@ class PredictionQueryServiceTest {
 
         QuestionResult result = queryService.of(analysisId);
 
+        assertThat(result.report()).isEqualTo(Map.of("title", "최근 리포트", "summary", "요지", "sections", List.of()));
         assertThat(result.questions()).containsExactly(Map.of("id", "q1", "q", "최근 질문"));
         assertThat(result.assumptions()).containsExactly(Map.of("id", "a1", "tag", "da"));
         assertThat(result.missingInputs()).containsExactly("주가", "직전 리포트");
@@ -89,6 +91,8 @@ class PredictionQueryServiceTest {
 
         assertThat(result.questions()).isEmpty();
         assertThat(result.assumptions()).isEmpty();
+        // 리포트가 없는 이전 결과는 null
+        assertThat(result.report()).isNull();
         // 빠진 입력이 없으면 null(화면은 배열이 오면 안내 줄을 그린다)
         assertThat(result.missingInputs()).isNull();
     }
