@@ -64,14 +64,22 @@ const shown = new Set<string>([LINK_KIND, SRC_KIND]);
 const srcOf = (c: Card) => c.kind === "table" ? "dart" : c.kind === "doc" ? ({ ar: "ir" } as Record<string, string>)[api.docs.get(c.docId)?.kind ?? ""] ?? api.docs.get(c.docId)?.kind ?? "internal"
   : c.kind === "memo" ? "memo" : "viz";
 // 선은 좌우로만: 출발 카드가 도착 카드보다 왼쪽이면 오른쪽 점 → 왼쪽 점, 반대면 왼쪽 점 → 오른쪽 점 (위아래로 돌아가는 선 없음)
+// compare · dash의 근거(표 카드)는 항상 왼쪽(tl)으로 연결
 const cx = (id: string) => { const c = cv.cards.find((k) => k.id === id); return c ? c.x + (flow.findNode(id)?.dimensions.width ?? 400) / 2 : 0; };
 const sides = (a: string, b: string) => cx(a) <= cx(b) ? { sourceHandle: "sr", targetHandle: "tl" } : { sourceHandle: "sl", targetHandle: "tr" };
+const edgeSides = (source: string, target: string) => {
+  const s = cv.cards.find((k) => k.id === source), t = cv.cards.find((k) => k.id === target);
+  if (t && (t.kind === "compare" || t.kind === "chart" || t.kind === "dash") && s?.kind === "table") {
+    return { sourceHandle: "sr", targetHandle: "tl" };
+  }
+  return sides(source, target);
+};
 const allEdges = computed<Edge[]>(() => {
   const out: Edge[] = cv.cards.flatMap((c) => c.kind === "compare" || c.kind === "chart"
-    ? c.sources.map((s) => ({ id: `${s}-${c.id}`, source: s, target: c.id, ...sides(s, c.id), selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND } })) : []);
+    ? c.sources.map((s) => ({ id: `${s}-${c.id}`, source: s, target: c.id, sourceHandle: "sr", targetHandle: "tl", selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND } })) : []);
   // 사용자 선: 관계 태그 없음. 선 메모가 있으면 "메모" 라벨
   // 사용자 선: 메모 없으면 점선, 메모 있으면 진한 실선 + 가운데 작성자 아바타 (LinkEdge)
-  for (const l of cv.links) out.push({ id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target), markerEnd: MarkerType.ArrowClosed,
+  for (const l of cv.links) out.push({ id: l.id, type: "link", source: l.source, target: l.target, ...edgeSides(l.source, l.target), markerEnd: MarkerType.ArrowClosed,
     data: { kind: LINK_KIND, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
     updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
     class: [selLink.value === l.id ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: l.memo ? 2.2 : 1.6, opacity: 1 } });
@@ -213,27 +221,58 @@ function focusCard(id: string) {
   setTimeout(() => { if (cv.focus === id) cv.focus = null; }, 2000);
 }
 
-// 자동 배치: 문서·메모는 왼쪽 열, 표 카드는 격자, 비교 · 시각화 카드는 오른쪽 열
+// 자동 배치: 왼쪽 열 문서·메모, 가운데 열 근거 표(세로 줄 세우기), 오른쪽 열 비교·대시보드(근거가 항상 왼쪽에 오도록)
 const GAP = 60;
 function arrange() {
   stopFollowingByUser();
   const size = (id: string) => flow.findNode(id)?.dimensions ?? { width: 400, height: 300 };
   const side = cv.cards.filter((c) => c.kind === "doc" || c.kind === "memo");
-  const tables = cv.cards.filter((c) => c.kind === "table" || c.kind === "dash"), cmps = cv.cards.filter((c) => c.kind === "compare" || (c.kind === "chart" && !c.compareId));
+  const tables = cv.cards.filter((c) => c.kind === "table");
+  const derived = cv.cards.filter((c) => c.kind === "dash" || c.kind === "compare" || (c.kind === "chart" && !c.compareId));
+
   let sy = 40, sideW = 0;
   for (const c of side) { cv.move(c.id, 40, sy); sy += size(c.id).height + 40; sideW = Math.max(sideW, size(c.id).width); }
-  const x0 = side.length ? 40 + sideW + GAP * 2 : 40;
-  const per = Math.max(1, Math.ceil(Math.sqrt(tables.length)));
-  let x = x0, y = 40, rowH = 0, right = x0;
-  tables.forEach((c, i) => {
-    if (i && i % per === 0) { x = x0; y += rowH + GAP; rowH = 0; }
-    const s = size(c.id);
-    cv.move(c.id, x, y);
-    x += s.width + GAP; rowH = Math.max(rowH, s.height); right = Math.max(right, x);
-  });
-  let cy = 40;
-  for (const c of cmps) { cv.move(c.id, right, cy); cy += size(c.id).height + GAP;
-    for (const ch of cv.cards.filter((x) => x.kind === "chart" && x.compareId === c.id)) { cv.move(ch.id, right, cy); cy += size(ch.id).height + GAP; } }
+
+  // 각 compare · dash 카드에 연결된 근거 표를 순서대로 묶어 세로로 나열
+  const evidenceOf = (d: Card): string[] => {
+    if (d.kind === "compare" || d.kind === "chart") return d.sources.filter((id) => tables.some((t) => t.id === id));
+    if (d.kind === "dash") return cv.links
+      .flatMap((l) => l.target === d.id ? [l.source] : l.source === d.id ? [l.target] : [])
+      .filter((id) => tables.some((t) => t.id === id));
+    return [];
+  };
+  const xTable = side.length ? 40 + sideW + GAP * 2 : 40;
+  const placed = new Set<string>();
+  const groupTop = new Map<string, number>();
+  let ty = 40, tableW = 0;
+  const placeTable = (id: string) => {
+    if (placed.has(id)) return;
+    placed.add(id);
+    const s = size(id);
+    cv.move(id, xTable, ty);
+    ty += s.height + GAP;
+    tableW = Math.max(tableW, s.width);
+  };
+  for (const d of derived) {
+    const evIds = evidenceOf(d);
+    const firstNew = evIds.find((id) => !placed.has(id));
+    if (firstNew) groupTop.set(d.id, ty);
+    for (const id of evIds) placeTable(id);
+  }
+  for (const t of tables) placeTable(t.id);
+
+  // 비교 · 대시보드 카드는 근거 표 열의 오른쪽에 세로 배치
+  const xDerived = tables.length ? xTable + tableW + GAP * 2 : xTable;
+  let dy = 40;
+  for (const c of derived) {
+    const targetY = Math.max(dy, groupTop.get(c.id) ?? dy);
+    cv.move(c.id, xDerived, targetY);
+    dy = targetY + size(c.id).height + GAP;
+    for (const ch of cv.cards.filter((x) => x.kind === "chart" && x.compareId === c.id)) {
+      cv.move(ch.id, xDerived, dy);
+      dy += size(ch.id).height + GAP;
+    }
+  }
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 200); // ponytail: Vue Flow가 위치를 반영할 때까지 고정 지연. 어긋나면 늘리기
 }
 

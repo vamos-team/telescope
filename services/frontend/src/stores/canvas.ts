@@ -1041,7 +1041,8 @@ export const useCanvas = defineStore("canvas", {
           continue;
         }
         const idx = created + failed;
-        const pos = { x: dash.x + (idx % 2) * 440, y: dash.y + 420 + Math.floor(idx / 2) * 240 };
+        // 대시보드 카드 왼쪽에 세로로 나열(근거는 항상 왼쪽에 달림)
+        const pos = { x: dash.x - 520, y: dash.y + idx * 240 };
         try {
           const tbl = await api.table(src.tableId);
           if (this.sessionId !== sid) break;
