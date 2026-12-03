@@ -14,13 +14,16 @@ import java.time.LocalDate;
  * @param role              예산서({@code BUDGET}, 최대 1개) 또는 근거자료({@code EVIDENCE})
  * @param company           회사(공용 문서가 아니면 없을 수 있음)
  * @param publishedDate     발행일. 기준 시점보다 뒤일 수 없다
+ * @param docVersion        공용 문서(공시·IR)의 내용 버전 {@code 문서 키@지문}(#288). retrieval이 ChromaDB 조각·원문 표에서
+ *                          이 버전만 찾는다. 업로드 문서는 {@code null}
  */
 public record AllowedDocument(
         @NotBlank String documentId,
         @NotBlank String documentVersionId,
         @NotNull Role role,
         String company,
-        @NotNull LocalDate publishedDate
+        @NotNull LocalDate publishedDate,
+        String docVersion
 ) {
 
     /** 문서가 분석에서 맡는 역할. */

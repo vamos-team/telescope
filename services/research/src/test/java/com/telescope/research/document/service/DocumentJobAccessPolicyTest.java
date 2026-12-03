@@ -25,7 +25,7 @@ class DocumentJobAccessPolicyTest {
     private void versionOnCanvas(Long canvasId) {
         DocumentVersion version = mock(DocumentVersion.class);
         when(version.getCanvasId()).thenReturn(canvasId);
-        when(versions.findByJobId(3L)).thenReturn(Optional.of(version));
+        when(versions.findUploadByJobId(3L)).thenReturn(Optional.of(version));
     }
 
     @Test
@@ -66,7 +66,7 @@ class DocumentJobAccessPolicyTest {
 
     @Test
     void 연결된_문서_버전이_없으면_거절한다() {
-        when(versions.findByJobId(3L)).thenReturn(Optional.empty());
+        when(versions.findUploadByJobId(3L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> policy.requireView(3L, 7L, true))
                 .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.ACCESS_DENIED);

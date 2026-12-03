@@ -105,7 +105,7 @@ python -m loaders.statements <새 DuckDB 경로> 00159023 00243988 00190321 0023
 | `filing` | 넣은 공시 | `rcept_date` 그 공시의 접수일, `source`(xbrl · xml · pdf), `source_file`, `source_sha256`, `base_taxonomy` 구조를 채울 때 쓴 기본 택소노미 판, `amends` 정정공시면 기본 공시의 접수번호 |
 | `amendment` | 정정공시 | `amends` 기본 공시, `rcept_date`, `loaded` 값을 넣었는지, `facts`, `replaced` 기본 공시와 같은 줄 수, `changed` 그중 값이 달라진 줄 수, `added` 정정본에만 있는 줄 수, `note` |
 | `fact_amendment` | 정정공시의 사실 ↔ 기본 공시의 같은 줄 | `default_rcept_no`, `default_seq`(정정본에만 있는 줄은 NULL), `rcept_no`, `seq`, `rcept_date`, `value_changed` |
-| `statement` | 공시의 재무제표 묶음 | `role_code`, `role_uri`, `kind`(BS · IS · CIS · CF · SCE), `scope`(consolidated · separate), `definition`, `sj_div` 표준 양식 |
+| `statement` | 공시의 재무제표 묶음 | `role_code`, `role_uri`, `kind`(BS · IS · CIS · CF · SCE), `scope`(consolidated · separate), `definition`, `sj_div` 표준 양식, `doc_table_no` 문서에서 바꾼 묶음이면 그 원문 표 번호(XBRL 묶음은 NULL). 원문 적재가 이 표를 공시 표 ID로 잇는다(`document-loading.md` 5.2) |
 | `fact` | 재무제표 본문 사실(원본) | `concept`, `context_id`, `scope`, `period_type`, `start_date`, `end_date`, `members`, `unit`, `decimals`, `value_text`, `value`, `source`. XBRL 사실은 값 · 이름 · 단위를 바꾸지 않는다. `(rcept_no, seq)`는 `main.fact_numeric`의 같은 사실이다 |
 | `label`, `presentation`, `calculation` | 재무제표 묶음의 이름표 · 표시 구조 · 계산 구조 | `origin`: zip에 있던 것(`filing`)인지 기본 택소노미에서 온 것(`base_taxonomy`)인지 |
 | `fact_annotation` | 사실이 재무제표에 나온 자리 | 아래 표 |
@@ -194,9 +194,9 @@ XBRL 사실은 재무제표에 직접 달려 있지 않고 개념과 맥락만 �
 
 ### 5.4 문서 → XBRL 모양 (`from_doc.py`)
 
-XBRL이 없는 공시에 쓴다. 문서의 표에는 개념 이름이 없으므로 줄 이름을 같은 회사의 XBRL(기준)과 표준계정에 맞춘다. 숫자는 표의 값만 쓴다. 사람이나 LLM이 판정하는 단계는 없다.
+XBRL이 없는 공시에 쓴다. 문서의 표에는 개념 이름이 없으므로 줄 이름을 같은 회사의 XBRL(기준)과 표준계정에 맞춘다. 숫자는 표의 값만 쓴다. 사람이나 LLM이 숫자를 정하는 단계는 없다.
 
-1. **재무제표 찾기**: 'III. 재무에 관한 사항'의 재무제표 장(주석 · 요약 제외)에서 제목 문단('연결 재무상태표', '반기손익계산서' 등) 바로 다음에 오는 숫자 표. 제목의 '연결' 유무로 연결/별도를 정한다. 종류 · 연결/별도마다 처음 나온 표 하나.
+1. **재무제표 찾기**: 원문의 절 표준 코드(`TITLE AASSOCNOTE`, 파서가 `marks.section_code`로 남긴다)가 `D-0-3-2-0`(연결재무제표)인 절과 `D-0-3-4-0`(재무제표)인 절에서, 제목 문단('연결 재무상태표', '반기손익계산서' 등) 바로 다음에 오는 숫자 표. 연결/별도는 절 코드로, 종류는 제목의 재무제표 이름으로 정한다. 종류 · 연결/별도마다 처음 나온 표 하나. 찾지 못해 `no_statements`가 되면 대체 루프에서 LLM이 후보 표 번호를 고르고(`document-loading.md` 4.2 `doc_as_xbrl`), 다음 적재가 그 표 번호(`convert(picks=…)`)로 같은 변환을 한다.
 2. **열 → 기간**: 열 머리글의 기수('제 27 기', '제27(당)기')가 큰 순서로 당기 · 전기 · 전전기, '3개월' · '누적'으로 기간 구분. 날짜는 머리글이 아니라 보고서 종류와 기간 말에서 계산한다(재무상태표의 전기 = 직전 사업연도 말). 자본변동표는 날짜로 시작하는 줄('2023.01.01 (기초자본)' … '2023.09.30 (기말자본)')이 한 기간의 처음과 끝이고, 열은 자본 구성요소다.
 3. **줄 → 개념** (`map_method`)
 
@@ -294,7 +294,7 @@ encode(pdf_path: Path, meta: dict) -> bytes
 
 출력 XML이 지켜야 할 것(`pdf.check`가 확인한다):
 
-1. 제목 계층: `<SECTION-1><TITLE>III. 재무에 관한 사항</TITLE>` 아래 `<SECTION-2><TITLE>2. 연결재무제표</TITLE>`, `<TITLE>4. 재무제표</TITLE>`(주석은 '3. 연결재무제표 주석', '5. 재무제표 주석').
+1. 제목 계층: `<SECTION-1><TITLE>III. 재무에 관한 사항</TITLE>` 아래 `<SECTION-2><TITLE AASSOCNOTE="D-0-3-2-0">2. 연결재무제표</TITLE>`, `<SECTION-2><TITLE AASSOCNOTE="D-0-3-4-0">4. 재무제표</TITLE>`. 재무제표 절은 이 절 코드로 찾는다(주석은 `D-0-3-3-0`, `D-0-3-5-0`).
 2. 재무제표마다 제목 문단 `<P>연결 재무상태표</P>`(분기 · 반기가 붙어도 된다) 바로 뒤에 숫자 표 하나. 제목과 표 사이에는 기간 · 단위 문단만 둔다.
 3. 단위 문단 `<P>(단위 : 원)</P>` — 원 · 천원 · 백만원. 표 앞 네 문단 안에.
 4. 표 머리글에 기수: '제 27 기', '제27(당)기 3분기말'. 분 · 반기 손익은 그 아래 줄에 '3개월' · '누적'.

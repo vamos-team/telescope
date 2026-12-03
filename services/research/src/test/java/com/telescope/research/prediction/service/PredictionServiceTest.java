@@ -107,7 +107,7 @@ class PredictionServiceTest {
         source(JobStatus.SUCCEEDED, Map.of("overall", Map.of("verdict", "보통", "text", "총평"),
                 "claims", List.of(SUPPORTED, WEAK, EMPTIED), "note", "정리 글"));
         when(documentService.analysisDocumentsOf(any())).thenReturn(List.of(
-                new AnalysisDocument(17L, 41L, "SKT", LocalDate.of(2026, 2, 10))));
+                new AnalysisDocument(17L, 41L, "SKT", LocalDate.of(2026, 2, 10), null)));
         when(dataSyncService.version(any())).thenReturn(Optional.empty());
     }
 
@@ -228,7 +228,7 @@ class PredictionServiceTest {
 
     @Test
     void 재무_데이터_판이_있으면_분석에_저장된_판을_다시_싣는다() {
-        DataVersion version = DataVersion.activeOf(1L, "duckdb/finance-7.duckdb");
+        DataVersion version = DataVersion.activeOf(1L, "duckdb/finance-7.duckdb", null);
         org.springframework.test.util.ReflectionTestUtils.setField(version, "id", 3L);
         when(analysisService.source(analysisId)).thenReturn(new AnalysisSource(analysisId, canvasId, JobStatus.SUCCEEDED,
                 AS_OF, 3L, List.of(41L), Map.of("claims", List.of(SUPPORTED))));

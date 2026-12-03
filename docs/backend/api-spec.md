@@ -527,8 +527,9 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 응답(실행 하나): `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active, warnings }`.
 진행은 `GET /api/v1/jobs/{jobId}`로도 본다. 예약 실행은 서버가 매일 정해진 시각(배포 설정 `DATASYNC_CRON`)에 시작한다.
 
-- `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0 }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 관리자는 이 필드로 문서 적재 경고를 구분한다.
+- `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0, notReadyDocuments: [] }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 관리자는 이 필드로 문서 적재 경고를 구분한다.
 - `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글) 중 실패한 단계다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
+- `notReadyDocuments`(#288)는 저장 확인에 실패하는 등 준비되지 않아 판에 넣지 않은 공용 문서 `[{ documentKey, docVersion, docType, reason }]`다. `reason`은 적재기의 사유 코드(`stored_count_mismatch`, `load_failed:ValueError` 등)이고, 모양이 다르면 `unknown`이다. 적재 전에 실패한 문서는 `docVersion`이 `null`이다. 이 필드가 생기기 전의 실행은 빈 목록이다.
 - `rawOnly`는 원문 그대로 남긴 항목 수, `parsePending`은 재처리 대기 수다. 아직 끝나지 않았거나 경고 수집 전의 기존 실행이면 `warnings: null`이다. 새 코드가 필드 없는 이전 작업 결과를 받으면 빈 경고로 저장한다.
 
 ### 7.5 분석(검토) [현재] (#218)
@@ -542,7 +543,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `canvasId` | ○ | 분석할 캔버스. 편집 권한(소유자·편집)이 있어야 한다(A4) |
 | `userInput` | | 이번 실행에만 쓰는 검토 기준. 2,000자 이하. 비었거나 공백뿐이면 없는 것으로 본다(C3, A15) |
 
-기준 시점은 받지 않는다. 서버가 캔버스 분기의 마지막 날로 계산한다(C2, A12). 허용 문서(그 캔버스 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것, 문서마다 최근 버전 하나)와 활성 재무 데이터 판도 서버가 정한다.
+기준 시점은 받지 않는다. 서버가 캔버스 분기의 마지막 날로 계산한다(C2, A12). 활성 재무 데이터 판과 허용 문서(그 캔버스에 올려 기준 시점까지 발행되고 자료 준비가 끝난 문서, 그 판에 적재된 공용 문서 중 기준 시점에 유효한 것(#288), 문서마다 최근 버전 하나)도 서버가 정한다.
 
 | 응답 | 상황 |
 |---|---|
@@ -577,6 +578,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `skippedCards` | ai가 펼치지 못한 카드 `[{ cardId, reason }]`(`meta.skippedCards`) |
 | `droppedCiteCount` | research가 근거 확인으로 뺀 근거 수(범위 C10, 기준 시점 C9). 끝나기 전이면 `null` |
 | `review` | 검토 결과(계약 2.14 `review`, 근거 확인을 거친 것). 끝나기 전이면 `null` |
+| `report` | 같은 실행의 애널리스트 리포트 본문 `{ title, summary, sections: [{ heading, body, cite[] }] }`(#332, 근거 확인을 거친 것). 성공한 실행이 없거나 리포트가 없는 이전 결과면 `null` |
 | `questions` | 가장 최근에 **성공한** 질문 생성의 질문(`id`는 `q1`, `q2`…). 성공한 적이 없으면 `null`(화면은 "질문 대기"), 만들었는데 0개면 `[]`. 다시 만드는 중에도 이전 질문이 보인다. 진행 중 · 실패한 실행은 싣지 않는다(작업 폴링으로 본다) |
 | `assumptions` | 같은 실행의 가정(`id`는 `a1`…). 규칙은 `questions`와 같다 |
 | `missingInputs` | 같은 실행에서 질문을 만들 때 빠진 입력(`meta.signals.missingInputs`, 예: `price` · `prev_report`). 문자열 목록. 성공한 실행이 없거나 빠진 입력이 없으면 `null`(화면은 배열이 오면 "※ … 반영되지 않았습니다" 줄을 그린다) |
@@ -624,11 +626,11 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `409` `P002` | 검토가 아직 끝나지 않음 |
 | `409` `P001` | 근거가 충분한 주장이 없음 |
 
-진행은 `GET /api/v1/jobs/{jobId}`(바탕 분석 캔버스의 보기 권한 이상, `PredictionJobAccessPolicy`, `job.md` 4.3)로 보고, `SUCCEEDED`가 되면 분석 하나 조회(7.5)를 다시 읽어 `questions` · `assumptions` · `missingInputs`를 본다. 목록 조회에는 싣지 않는다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
+진행은 `GET /api/v1/jobs/{jobId}`(바탕 분석 캔버스의 보기 권한 이상, `PredictionJobAccessPolicy`, `job.md` 4.3)로 보고, `SUCCEEDED`가 되면 분석 하나 조회(7.5)를 다시 읽어 `report` · `questions` · `assumptions` · `missingInputs`를 본다. 목록 조회에는 싣지 않는다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
 
 - 저장할 때 질문의 근거 ID는 허용 문서와 넘긴 주장의 근거(기준 시점을 이미 확인한 것)만 인정해 나머지는 빼고, 근거가 남지 않은 질문은 저장하지 않는다. 가정은 바탕 분석의 범위와 발행일(기준 시점 이하)을 확인한다(A21).
 - 결과의 `meta`는 통째로 저장하고, 응답에는 `meta.signals.missingInputs`만 `missingInputs`로 꺼내 싣는다. 나머지 `signals`(모델 이름 · 버전 · 신호)는 평가용으로 저장만 한다.
-- 애널리스트 리포트 본문(`report`)은 ai 출력으로 확정되면(PR #273) 더한다. 지금은 싣지 않는다.
+- 애널리스트 리포트 본문(`report`)은 PR #284(#273)에서 ai 정식 결과 필드가 되어 응답에 싣는다(#332). 저장할 때 절의 근거 ID(`sections[].cite`)를 질문과 같은 규칙으로 거르고, 근거가 남지 않은 절은 뺀다. 제목·요지는 근거 ID가 없어 고치지 않는다(숫자 확인은 ai가 한다). 뺀 수는 `droppedCiteCount`에 더하지 않고 질문 생성 실행에 남는다.
 - 평가(`/api/v1/analyses/{id}/evaluations`)는 계약이 정해지지 않아 별도 이슈로 둔다.
 
 ## 8. 코드와의 대응

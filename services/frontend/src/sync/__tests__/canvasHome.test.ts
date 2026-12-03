@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { roleOf, useCanvas } from "../../stores/canvas";
 
-vi.mock("../config", () => ({ SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "", accessToken: () => "jwt", setAccessToken: () => {} }));
+vi.mock("../config", () => ({ SYNC_MODE: "server", ANALYSIS_SYNC_MODE: "local", FILING_SYNC_MODE: "local", API_BASE: "", accessToken: () => "jwt", setAccessToken: () => {} }));
 vi.mock("../realtime", () => ({ connectCanvas: () => ({ close() {}, sendCursor() {} }) }));
 
 const me = { id: 1, employeeNo: "E1", name: "이재무", dept: "네트워크센터", job: "재무기획" };

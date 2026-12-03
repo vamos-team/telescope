@@ -11,7 +11,8 @@ from job_shell.main import create_app
 
 JOBS = "/internal/v1/jobs"
 REVIEW_RESULT = {"schemaVersion": 1, "review": {"claims": []}}
-QUESTIONS_RESULT = {"schemaVersion": 1, "questions": [], "assumptions": []}
+QUESTIONS_RESULT = {"schemaVersion": 1, "report": {"title": "t", "summary": "s", "sections": []},
+                    "questions": [], "assumptions": []}
 
 
 @pytest.mark.parametrize(
@@ -24,6 +25,9 @@ QUESTIONS_RESULT = {"schemaVersion": 1, "questions": [], "assumptions": []}
         (JobType.ANALYSIS, {"schemaVersion": True, "review": {}}, False),
         (JobType.PREDICTION, QUESTIONS_RESULT, True),
         (JobType.PREDICTION, {"schemaVersion": 1, "questions": []}, False),
+        # report는 PR #284부터 정식 결과 필드다(#332)
+        (JobType.PREDICTION, {"schemaVersion": 1, "questions": [], "assumptions": []}, False),
+        (JobType.PREDICTION, {**QUESTIONS_RESULT, "report": "리포트"}, False),
         (JobType.PREDICTION, ["질문"], False),
         # 자료 준비는 모양이 정해질 때까지(#134) 객체인지만 본다
         (JobType.DOCUMENT_PREPARATION, {"anything": 1}, True),

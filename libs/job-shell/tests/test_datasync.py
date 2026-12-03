@@ -315,3 +315,68 @@ def test_job_status_keeps_partial_document_warning_results(make_client, tmp_path
     assert body["result"]["failedSteps"] == ["dart_documents"]
     assert body["result"]["rawOnly"] == 1
     assert body["result"]["parsePending"] == 2
+
+
+READY = {"documentKey": "dart:20260515000123", "docVersion": "dart:20260515000123@a1b2c3d4e5f6", "corpCode": "00159023",
+         "docType": "DART", "title": "분기보고서", "publishedDate": "2026-05-15", "validTo": None, "sha256": "ab" * 32,
+         "parseStatus": "parsed", "ready": True, "reason": None, "chunks": 3, "units": 1, "storedChunks": 3,
+         "storedUnits": 1, "sourceFile": "dart/00159023/20260515000123_11013.zip", "docJson": "versions/dart_x.json",
+         "units_detail": "not forwarded"}
+
+
+def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path):
+    """판에 들어간 공용 문서 목록과 임베딩 모델을 넘긴다. 위치는 작업 폴더 기준 상대 경로만 넘긴다(#288·#325)."""
+    f = Fakes(tmp_path)
+    failed = {**READY, "documentKey": "IR:x", "docVersion": None, "ready": False, "reason": "load_failed:ValueError",
+              "sourceFile": "/work/raw/ir/secret.pdf", "docJson": "../outside.json"}
+
+    def load(*args):
+        return {**f.load(*args), "embed": "m@c1", "documentList": [READY, failed]}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["embed"] == "m@c1"
+    assert [d["docVersion"] for d in result["documentList"]] == [READY["docVersion"], None]
+    assert result["documentList"][1]["reason"] == "load_failed:ValueError"
+    assert result["documentList"][0]["sourceFile"] == READY["sourceFile"]
+    assert result["documentList"][0]["docJson"] == "versions/dart_x.json"
+    assert "units_detail" not in result["documentList"][0]
+    # 절대 경로·상위 폴더는 넘기지 않는다
+    assert result["documentList"][1]["sourceFile"] is None and result["documentList"][1]["docJson"] is None
+    assert "/work/raw" not in str(result)
+
+
+def test_previous_loader_result_without_documents_is_an_empty_list(tmp_path):
+    """문서 목록이 없던 적재기 결과도 받는다(빈 목록, 모델 없음)."""
+    f = Fakes(tmp_path)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+
+    assert result["embed"] is None
+    assert result["documentList"] == []
+
+
+@pytest.mark.parametrize("documents", [
+    {"embed": "m@c1", "documentList": "x"},
+    {"embed": "m@c1", "documentList": ""},
+    {"embed": "m@c1", "documentList": 0},
+    {"embed": "m@c1", "documentList": False},
+    {"embed": "m@c1", "documentList": {}},
+    {"embed": "m@c1", "documentList": ["x"]},
+    {"embed": "m@c1", "documentList": [{**READY, "ready": "yes"}]},
+    {"embed": " ", "documentList": []},
+    {"embed": None, "documentList": [READY]},
+])
+def test_invalid_document_contract_does_not_upload_a_version(tmp_path, documents):
+    """문서 목록 계약이 어긋나면 판을 올리지 않는다. 쓸 수 있는 문서에 모델이 없으면 검색어 벡터를 맞출 수 없다."""
+    f = Fakes(tmp_path)
+    keys = []
+
+    def load(*args):
+        return {**f.load(*args), **documents}
+
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+                                  upload=lambda path, key: keys.append(key))
+
+    with pytest.raises(PipelineError, match=LOAD_FAILED_MESSAGE):
+        run(CTX, PAYLOAD)
+    assert keys == []
