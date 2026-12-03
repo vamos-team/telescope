@@ -3,9 +3,11 @@
 // 선택 시 왼쪽 위에 메모 버튼(.addmemo)과 대칭으로 근거 펼치기/접기 버튼(.expandev)이 뜬다.
 import { computed, nextTick, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
-import { useCanvas, type DashCard, type TableCard } from "../../stores/canvas";
+import { api, type SourceTable } from "../../api";
+import { pickEvidenceTables, useCanvas, type DashCard, type TableCard } from "../../stores/canvas";
 import { finVersion } from "../../local/dart";
 import { panelEvidenceSources, panelOf } from "../../local/dashboard";
+import { quarterIndex } from "../../local/period";
 import DashPanel from "../DashPanel.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
@@ -19,14 +21,33 @@ const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as 
 const p = computed(() => panelOf(card.value?.panel ?? ""));
 const evidence = computed(() => { void finVersion.value; return p.value ? panelEvidenceSources(p.value.id) : { tables: [], noTableCount: 0 }; });
 const evTableIds = computed(() => new Set(evidence.value.tables.map((t) => t.tableId)));
-const isExpanded = computed(() => {
-  if (!card.value || !evTableIds.value.size) return false;
-  return cv.links.some((l) => {
-    if (l.memo) return false;
+const linkedEvCount = computed(() => {
+  if (!card.value || !evTableIds.value.size) return 0;
+  const ids = new Set<string>();
+  for (const l of cv.links) {
+    if (l.memo) continue;
     const otherId = l.target === card.value.id ? l.source : l.source === card.value.id ? l.target : null;
-    return !!otherId && cv.cards.some((c): c is TableCard => c.id === otherId && c.kind === "table" && evTableIds.value.has(c.tableId));
-  });
+    if (otherId && cv.cards.some((c): c is TableCard => c.id === otherId && c.kind === "table" && evTableIds.value.has(c.tableId))) {
+      ids.add(otherId);
+    }
+  }
+  return ids.size;
 });
+const isExpanded = computed(() => linkedEvCount.value > 0);
+const plannedEvCount = computed<number | null>(() => {
+  if (!evidence.value.tables.length) return 0;
+  const loaded: { src: typeof evidence.value.tables[number]; t: SourceTable }[] = [];
+  for (const src of evidence.value.tables) {
+    if (api.tableStatus(src.tableId) !== "ready") return null;
+    try { loaded.push({ src, t: api.tableInfo(src.tableId) }); } catch { return null; }
+  }
+  return pickEvidenceTables(loaded, quarterIndex(cv.pageQuarter)).length;
+});
+const expandTip = computed(() => expanding.value
+  ? "근거 표 불러오는 중…"
+  : isExpanded.value
+    ? `근거 접기 (${linkedEvCount.value})`
+    : plannedEvCount.value != null ? `근거 펼치기 (${plannedEvCount.value})` : "근거 펼치기");
 const showExpand = computed(() => !!card.value && !!p.value && cv.canEdit && evidence.value.tables.length > 0
   && cv.active === card.value.id && cv.selected.length <= 1);
 const expanding = ref(false);
@@ -54,7 +75,7 @@ async function toggleExpand() {
 <template>
   <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
   <button v-if="showExpand" type="button" class="expandev nodrag" :class="{ open: isExpanded }" :disabled="expanding"
-    :data-tip="expanding ? '근거 표 불러오는 중…' : isExpanded ? `근거 접기 (${evidence.tables.length})` : `근거 펼치기 (${evidence.tables.length})`"
+    :data-tip="expandTip"
     :aria-label="isExpanded ? '근거 표 접기' : '근거 표 펼치기'" @click.stop="toggleExpand">
     <svg v-if="isExpanded" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M11 6l4 4-4 4" /></svg>
     <svg v-else viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4" width="13" height="12" rx="1.8" /><path d="M3.5 8h13M8 8v8" /></svg>

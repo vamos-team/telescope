@@ -5,6 +5,7 @@ import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
+import { tableColumnWithinQuarter } from "../local/server";
 import type { Question, Session } from "../local/ai";
 import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
@@ -114,6 +115,150 @@ export const when = (iso: string) => {
 };
 // 캔버스 분기: 만들 때 고름. 예전 저장분은 기본 분기로 읽음
 export const QUARTERS = ["2025년 1분기", "2025년 2분기", "2025년 3분기", "2025년 4분기", "2026년 1분기", "2026년 2분기", "2026년 3분기", "2026년 4분기"];
+// 대시보드 값의 기간(2025 · 2025Q1 · 2025Q1-Q3)에 맞는 표 열. 날짜(col_periods)를 먼저 보고, 날짜가 없는 열만 라벨로 찾는다
+const pad2 = (n: number) => String(n).padStart(2, "0");
+export function matchPeriodCol(t: SourceTable, period: string): number {
+  const cps = t.col_periods;
+  const hasDate = (i: number) => !!(cps?.[i]?.start || cps?.[i]?.end);
+  const range = /^(\d{4})Q([1-4])-Q([1-4])$/.exec(period);
+  if (range) {
+    const [, y, sq, eq] = range;
+    const startYm = `${y}-${pad2((Number(sq) - 1) * 3 + 1)}`;
+    const endYm = `${y}-${pad2(Number(eq) * 3)}`;
+    if (cps?.length) {
+      const hit = cps.findIndex((cp) => !!cp && cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm));
+      if (hit >= 0) return hit;
+    }
+    const targetQ = quarterIndex(`${y}Q${eq}`);
+    const byAbs = t.cols.findIndex((col, i) => !hasDate(i) && col.includes("누적") && quarterIndex(col) === targetQ);
+    if (byAbs >= 0) return byAbs;
+    const byExact = t.cols.findIndex((col, i) => !hasDate(i) && col.includes(period));
+    if (byExact >= 0) return byExact;
+    const isRelative = (col: string) => quarterIndex(col) === undefined && !/\b\d{4}\b/.test(col);
+    const curCum = t.cols.findIndex((col, i) => !hasDate(i) && isRelative(col) && col.includes("당기") && col.includes("누적"));
+    if (curCum >= 0) return curCum;
+    return t.cols.findIndex((col, i) => !hasDate(i) && isRelative(col) && col.includes("누적"));
+  }
+  const singleQ = /^(\d{4})Q([1-4])$/.exec(period);
+  if (singleQ) {
+    const [, y, q] = singleQ;
+    const startYm = `${y}-${pad2((Number(q) - 1) * 3 + 1)}`;
+    const endYm = `${y}-${pad2(Number(q) * 3)}`;
+    if (cps?.length) {
+      const hit = cps.findIndex((cp) => !!cp && (
+        (cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm))
+        || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(endYm))
+      ));
+      if (hit >= 0) return hit;
+    }
+  }
+  const annual = /^(\d{4})$/.exec(period);
+  if (annual && cps?.length) {
+    const y = annual[1];
+    const hit = cps.findIndex((cp) => !!cp && (
+      (cp.start?.startsWith(`${y}-01`) && cp.end?.startsWith(`${y}-12`))
+      || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(`${y}-12`))
+    ));
+    if (hit >= 0) return hit;
+  }
+  const pq = quarterIndex(period);
+  return t.cols.findIndex((col, i) => {
+    if (hasDate(i)) return false;
+    const q = quarterIndex(col);
+    return (pq !== undefined && q !== undefined && q === pq) || col.includes(period);
+  });
+}
+
+const tableConcepts = (t: SourceTable) => {
+  const s = new Set<string>();
+  for (const r of t.rows) {
+    if (r.conceptId) s.add(r.conceptId);
+    if (r.stdConceptId) s.add(r.stdConceptId);
+  }
+  return s;
+};
+// 특정 표에서 (기간, 개념) 교차 셀의 숫자 값 목록을 꺼낸다. 매칭 열 · 행이 없거나 빈 셀(null)이 있으면 검증 불가(null)
+function cellValues(t: SourceTable, period: string, conceptId: string): number[] | null {
+  if (!conceptId) return null;
+  const col = matchPeriodCol(t, period);
+  if (col < 0) return null;
+  const rows = t.rows.filter((r) => r.conceptId === conceptId || r.stdConceptId === conceptId);
+  if (!rows.length) return null;
+  const vals: number[] = [];
+  for (const r of rows) {
+    const v = r.values[col] ?? null;
+    if (v === null) return null;
+    vals.push(v);
+  }
+  return vals;
+}
+type EvidenceSource = ReturnType<typeof panelEvidenceSources>["tables"][number];
+/** 대시보드 근거 표 고르기(#379). 같은 표(회사 · 기준 · 제목)가 공시마다 따로 오면(서버: 연간 공시마다 3개년 표)
+ *  실제 출처 셀의 기간 · 개념 · 단위 · 값이 일치하고, 기준 시점(cutoff) 안의 원본 공시는 대체 공시도 기준 시점 안에 있을 때만
+ *  다른 공시로 대체해 최소 장수만 남긴다. 확인할 수 없으면 원래 tableId를 유지한다 */
+export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable | null }[], cutoff?: number) {
+  const groups = new Map<string, { src: EvidenceSource; t: SourceTable | null }[]>();
+  for (const x of loaded) {
+    const k = x.t ? `${x.t.company}|${x.t.basis}|${x.t.title}` : `missing|${x.src.tableId}`;
+    groups.set(k, [...(groups.get(k) ?? []), x]);
+  }
+  const out: { src: EvidenceSource; t: SourceTable | null }[] = [];
+  for (const g of groups.values()) {
+    if (g.length === 1 || !g[0].t) { out.push(...g); continue; }
+    const recent = [...g].sort((a, b) => (b.t!.rcept_date ?? b.t!.period).localeCompare(a.t!.rcept_date ?? a.t!.period));
+    const conceptsById = new Map(recent.map((x) => [x.src.tableId, tableConcepts(x.t!)]));
+    type Need = { orig: { src: EvidenceSource; t: SourceTable }; p: string; c: string; vals: number[] | null; origEligible: boolean };
+    const left = new Map<string, Need>();
+    for (const x of g) {
+      const cs = x.src.conceptIds.length ? x.src.conceptIds : [""];
+      for (const p of x.src.periods) {
+        const origCol = matchPeriodCol(x.t!, p);
+        const origEligible = cutoff !== undefined && origCol >= 0 && tableColumnWithinQuarter(x.t!, origCol, cutoff);
+        for (const c of cs) left.set(`${x.src.tableId}\0${p}\0${c}`, { orig: { src: x.src, t: x.t! }, p, c, vals: cellValues(x.t!, p, c), origEligible });
+      }
+    }
+    // 다른 공시로 대체할 때는 기간 · 개념 · 단위 · 셀 값이 모두 일치해야 하며, 기준 시점 안의 원본은 기준 시점 이후 공시로 대체하지 않는다
+    const covers = (x: { src: EvidenceSource; t: SourceTable | null }, need: Need) => {
+      const t = x.t!;
+      if (x.src.tableId === need.orig.src.tableId) {
+        return matchPeriodCol(t, need.p) >= 0 && (!need.c || conceptsById.get(x.src.tableId)!.has(need.c));
+      }
+      if (!need.vals || !t.unit || t.unit !== need.orig.t.unit) return false;
+      if (need.origEligible) {
+        const candCol = matchPeriodCol(t, need.p);
+        if (candCol < 0 || !tableColumnWithinQuarter(t, candCol, cutoff)) return false;
+      }
+      const candVals = cellValues(t, need.p, need.c);
+      return !!candVals && candVals.length === need.vals.length && candVals.every((v, i) => v === need.vals![i]);
+    };
+    // 남은 (기간, 개념) 출처를 가장 많이 채우는 표부터(같으면 최근 공시). 연간 3개년 표 5개 → 2025 · 2023 두 장
+    for (;;) {
+      const best = recent.map((x) => ({ x, covered: [...left.entries()].filter(([, need]) => covers(x, need)) }))
+        .reduce((a, b) => b.covered.length > a.covered.length ? b : a);
+      if (!best.covered.length) break;
+      best.covered.forEach(([k]) => left.delete(k));
+      const periods = [...new Set(best.covered.map(([, need]) => need.p))];
+      const conceptIds = [...new Set(best.covered.map(([, need]) => need.c).filter(Boolean))];
+      out.push({ src: { ...best.x.src, conceptIds, periods }, t: best.x.t });
+    }
+    // 어느 표에도 열 · 행이 없는 (기간, 개념) 쌍은 원래 출처 표로 남긴다(근거를 잃지 않게)
+    for (const x of g) {
+      const rest = [...left.entries()].filter(([, need]) => need.orig.src.tableId === x.src.tableId);
+      if (!rest.length) continue;
+      rest.forEach(([k]) => left.delete(k));
+      const periods = [...new Set(rest.map(([, need]) => need.p))];
+      const conceptIds = [...new Set(rest.map(([, need]) => need.c).filter(Boolean))];
+      const prev = out.find((o) => o.src.tableId === x.src.tableId);
+      if (prev) {
+        prev.src = { ...prev.src, periods: [...new Set([...prev.src.periods, ...periods])], conceptIds: [...new Set([...prev.src.conceptIds, ...conceptIds])] };
+      } else {
+        out.push({ src: { ...x.src, periods, conceptIds }, t: x.t });
+      }
+    }
+  }
+  return out;
+}
+
 export const DEFAULT_QUARTER = "2026년 1분기";
 export const quarterOf = (m?: CanvasMeta) => m?.quarter ?? DEFAULT_QUARTER;
 // 사람 찾기 (공유 창 · 새 캔버스 창): 입력이 비면 추천(같은 부서 먼저), 입력하면 사번 · 이름 · 부서로 찾음. 최대 6명
@@ -1085,66 +1230,22 @@ export const useCanvas = defineStore("canvas", {
       const cardIds: string[] = [];
       const hasLink = (a: string, b: string) => this.links.some((l) => (l.source === a && l.target === b) || (l.source === b && l.target === a));
       const dashAlive = () => this.cards.some((c) => c.id === dashCardId && c.kind === "dash");
-      for (const src of tables) {
+      // 원본 표를 먼저 다 받아 같은 표의 여러 공시 중 필요한 것만 남긴다(#379)
+      const loaded = await Promise.all(tables.map((src) => api.table(src.tableId).then((t) => ({ src, t }), () => ({ src, t: null }))));
+      for (const { src, t: got } of pickEvidenceTables(loaded, quarterIndex(this.pageQuarter))) {
         if (this.sessionId !== sid || !dashAlive()) break;
         const idx = created + failed;
         // 대시보드 카드 왼쪽에 세로로 나열(근거는 항상 왼쪽에 달림)
         const pos = { x: dash.x - 520, y: dash.y + idx * 240 };
         try {
-          const tbl = await api.table(src.tableId);
-          if (this.sessionId !== sid || !dashAlive()) break;
+          if (!got) throw new Error("원본 표를 받지 못함");
+          const tbl = got;
           const concepts = new Set(src.conceptIds);
           const matchedRows = tbl.rows
             .filter((r) => (r.conceptId && concepts.has(r.conceptId)) || (r.stdConceptId && concepts.has(r.stdConceptId)))
             .map((r) => r.r);
           const rows = matchedRows.length ? matchedRows : tbl.rows.map((r) => r.r);
           const cols = tbl.cols.map((_, i) => i);
-          const pad2 = (n: number) => String(n).padStart(2, "0");
-          const matchPeriodCol = (t: SourceTable, period: string): number => {
-            const cps = t.col_periods;
-            const range = /^(\d{4})Q([1-4])-Q([1-4])$/.exec(period);
-            if (range) {
-              const [, y, sq, eq] = range;
-              const startYm = `${y}-${pad2((Number(sq) - 1) * 3 + 1)}`;
-              const endYm = `${y}-${pad2(Number(eq) * 3)}`;
-              if (cps?.length) {
-                const hit = cps.findIndex((cp) => !!cp && cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm));
-                if (hit >= 0) return hit;
-              }
-              const byYear = t.cols.findIndex((col) => col.includes(y) && col.includes("누적"));
-              if (byYear >= 0) return byYear;
-              const curCum = t.cols.findIndex((col) => col.includes("당기") && col.includes("누적"));
-              if (curCum >= 0) return curCum;
-              return t.cols.findIndex((col) => col.includes("누적") || col.includes(period));
-            }
-            const singleQ = /^(\d{4})Q([1-4])$/.exec(period);
-            if (singleQ) {
-              const [, y, q] = singleQ;
-              const startYm = `${y}-${pad2((Number(q) - 1) * 3 + 1)}`;
-              const endYm = `${y}-${pad2(Number(q) * 3)}`;
-              if (cps?.length) {
-                const hit = cps.findIndex((cp) => !!cp && (
-                  (cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm))
-                  || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(endYm))
-                ));
-                if (hit >= 0) return hit;
-              }
-            }
-            const annual = /^(\d{4})$/.exec(period);
-            if (annual && cps?.length) {
-              const y = annual[1];
-              const hit = cps.findIndex((cp) => !!cp && (
-                (cp.start?.startsWith(`${y}-01`) && cp.end?.startsWith(`${y}-12`))
-                || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(`${y}-12`))
-              ));
-              if (hit >= 0) return hit;
-            }
-            const pq = quarterIndex(period);
-            return t.cols.findIndex((col) => {
-              const q = quarterIndex(col);
-              return (pq !== undefined && q !== undefined && q === pq) || col.includes(period);
-            });
-          };
           const neededCols = [...new Set(src.periods.map((p) => matchPeriodCol(tbl, p)).filter((i) => i >= 0))];
           const vcol = neededCols[0] ?? (cols[0] ?? 0);
           // 기존 독립 사용자 표는 재사용하지 않고 보존한다(저장·재열기 뒤에도 근거 접기가 사용자 표를 지우지 않고 자동 근거 표만 정리하도록).

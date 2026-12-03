@@ -6,7 +6,7 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed } from "vue";
-import { api, docTitle, KIND_LABEL, type SearchResult, type Doc } from "../api";
+import { api, docTitle, filingAfterCutoff, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { LAYOUT, panelOf } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
@@ -26,6 +26,7 @@ type Tab = typeof TABS[number][0];
 const tab = ref<Tab>("fin"), ftab = ref("pl"), period = ref<"y" | "q">("y");
 const q = ref(""), sq = ref(""), input = ref<HTMLInputElement>(), inputOpen = ref(false), focused = ref(false);
 const dart = ref<SearchResult[]>([]), irar = ref<Doc[]>([]), found = ref<Doc[]>([]);
+const pickedVer = ref<Record<string, string>>({});
 const nf = ref("전체");
 
 // 추천 기준: 캔버스 표·문서 카드의 회사, 카드 개념 태그. 캔버스가 비면 분석 대상 회사(focus)
@@ -47,6 +48,7 @@ async function search() {
   if (!s) return;
   const [d, ir, nw] = await Promise.all([api.searchQuestion(s), api.searchDocs(s, ["ir", "ar"]), api.searchDocs(s, ["news"])]);
   if (q.value.trim() !== s) return;  // 그사이 입력이 바뀜
+  pickedVer.value = {};
   dart.value = d; irar.value = ir.map((x) => x.doc); found.value = nw.map((x) => x.doc);
 }
 watch(q, () => { clearTimeout(timer); if (!q.value.trim()) { sq.value = ""; return; } timer = window.setTimeout(search, 150); });
@@ -80,6 +82,11 @@ const NF = ["전체", "SKT", "KT", "LGU+", "3사 공통"];
 const coOk = (co: string) => nf.value === "전체" || (nf.value === "3사 공통" ? /3사|업계/.test(co) : co === nf.value);
 const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc).filter((d) => coOk(d.company)));
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
+// 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로. 페이지 기준 시점보다 뒤 공시는 표시만(빼지 않음)
+const filingPeriod = (r: SearchResult) => periodLabel(r.period);
+const activeResult = (r: SearchResult) => r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? r;
+const pickVersion = (r: SearchResult, tableId: string) => { pickedVer.value = { ...pickedVer.value, [r.table_id]: tableId }; };
+const afterCutoff = (r: SearchResult) => filingAfterCutoff(r, cv.pageQuarter);
 const finPanels = computed(() => { const t = LAYOUT.fin[ftab.value]; return period.value === "q" && t.q ? t.q : t.y; });
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
 
@@ -123,12 +130,12 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
         <template v-if="sq">
           <div class="sech first"><h3>공시 재무 데이터 <small>{{ dart.length }}</small></h3></div>
           <div class="ilist">
-            <article v-for="r in dart" :key="r.table_id" class="irow" v-bind="pk(tablePick(r))">
+            <article v-for="r in dart" :key="r.table_id" class="irow" v-bind="pk(tablePick(activeResult(r)))">
               <span class="lk">공시</span>
               <span class="src" data-src="dart">공시</span>
-              <div class="tx"><b>{{ r.company }} {{ r.title }}</b><span>{{ r.hits.slice(0, 4).map((h) => h.label).join(", ") }}</span></div>
-              <span class="meta">{{ [r.basis, r.period, r.unit].filter(Boolean).join(" · ") }}</span>
-              <button @click.stop="detail = r">행 고르기</button>
+              <div class="tx"><b class="has-per"><span class="tt">{{ activeResult(r).company }} {{ activeResult(r).title }}</span><select v-if="r.versions && r.versions.length > 1" class="per-sel" aria-label="공시 시점 선택" :value="activeResult(r).table_id" @click.stop @mousedown.stop @change="pickVersion(r, ($event.target as HTMLSelectElement).value)"><option v-for="v in r.versions" :key="v.table_id" :value="v.table_id">{{ filingPeriod(v) }}</option></select><small v-else-if="filingPeriod(r)" class="per">{{ filingPeriod(r) }}</small><small v-if="afterCutoff(activeResult(r))" class="late" title="페이지 기준 시점보다 뒤에 나온 공시입니다. 분석 근거에서는 빠집니다.">기준 시점 이후</small></b><span>{{ activeResult(r).hits.slice(0, 4).map((h) => h.label).join(", ") }}</span></div>
+              <span class="meta">{{ [activeResult(r).basis, activeResult(r).period, activeResult(r).unit].filter(Boolean).join(" · ") }}</span>
+              <button @click.stop="detail = activeResult(r)">행 고르기</button>
             </article>
             <p v-if="!dart.length" class="none">일치하는 계정이 없습니다.</p>
           </div>
