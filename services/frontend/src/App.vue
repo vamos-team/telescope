@@ -122,9 +122,36 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
       dstLeft.value.has(c.id) ? "has-tl" : "", dstRight.value.has(c.id) ? "has-tr" : "",
       multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
 }));
-const onNodeDragStart = () => { stopFollowingByUser(); };
-const onDrag = (e: NodeDragEvent) => { for (const n of e.nodes) cv.nudge(n.id, n.position.x, n.position.y); };
-const onDragStop = (e: NodeDragEvent) => { for (const n of e.nodes) cv.move(n.id, n.position.x, n.position.y); };
+// 여러 장을 선택한 상태에서 그중 한 카드를 끌면 선택한 카드가 모두 같은 거리만큼 함께 이동한다
+let dragGroup: { anchorId: string; startX: number; startY: number; peers: [string, number, number][] } | null = null;
+function onNodeDragStart(e: NodeDragEvent) {
+  stopFollowingByUser();
+  if (cv.selected.length > 1 && cv.selected.includes(e.node.id)) {
+    const peers = cv.selected
+      .filter((id) => id !== e.node.id)
+      .map((id) => cv.cards.find((c) => c.id === id))
+      .filter((c): c is Card => !!c)
+      .map((c) => [c.id, c.x, c.y] as [string, number, number]);
+    dragGroup = peers.length ? { anchorId: e.node.id, startX: e.node.position.x, startY: e.node.position.y, peers } : null;
+  } else {
+    dragGroup = null;
+  }
+}
+function onDrag(e: NodeDragEvent) {
+  for (const n of e.nodes) cv.nudge(n.id, n.position.x, n.position.y);
+  if (dragGroup && e.node.id === dragGroup.anchorId) {
+    const dx = e.node.position.x - dragGroup.startX, dy = e.node.position.y - dragGroup.startY;
+    for (const [id, ox, oy] of dragGroup.peers) cv.nudge(id, ox + dx, oy + dy);
+  }
+}
+function onDragStop(e: NodeDragEvent) {
+  for (const n of e.nodes) cv.move(n.id, n.position.x, n.position.y);
+  if (dragGroup && e.node.id === dragGroup.anchorId) {
+    const dx = e.node.position.x - dragGroup.startX, dy = e.node.position.y - dragGroup.startY;
+    for (const [id, ox, oy] of dragGroup.peers) cv.move(id, ox + dx, oy + dy);
+  }
+  dragGroup = null;
+}
 // 화살표는 끌기 시작한 카드 → 놓은 카드. Vue Flow는 들어오는 점(왼쪽 tl)에서 시작하면 출발 · 도착을 뒤집어 주므로 되돌린다
 // 붙는 점은 위 sides()가 카드 위치로 정함
 let connectFrom: string | null = null;
@@ -672,11 +699,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
             <span><b>{{ cv.followingUser.name }}</b>님을 따라가는 중</span>
             <button type="button" @click="cv.stopFollowing()">종료</button>
           </Panel>
-          <!-- Shift로 두 장 이상 고르면: 메모 연결 · 표 생성 (시각화 생성 기능은 제거됨, 비교 카드 안에서 시각화) -->
+          <!-- Shift로 두 장 이상 고르면: 메모 연결 · 표 생성 (표 생성 대상이 아니면 버튼·안내 숨김) -->
           <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">
-            <span>{{ cv.selected.length }}장 선택<small v-if="pickedTables.length < 2 && !pickedMemo"> · 공시 표를 2장 이상 고르세요</small></span>
+            <span>{{ cv.selected.length }}장 선택</span>
             <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
-            <button class="primary" :disabled="pickedTables.length < 2" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">표 생성</button>
+            <button v-if="pickedTables.length >= 2" class="primary" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">표 생성</button>
             <button aria-label="선택 해제" @click="clearSel">✕</button>
           </Panel>
           <!-- 연결 바: 어느 카드에서 어느 카드로인지 굵게, 연결 해제 · 메모 입력은 같은 줄, 메모 입력을 누르면 아래에 메모 칸 -->
