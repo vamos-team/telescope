@@ -311,10 +311,20 @@ def register(registry: PipelineRegistry) -> None:
 ```python
 # jobs/pipeline.py
 @dataclass(frozen=True)
+class DataVersionScope:
+    id: int
+    duckdb_path: str
+    embed: str | None = None                             # 판의 공용 문서 임베딩 모델 `모델@커밋`
+
+@dataclass(frozen=True)
 class JobContext:
     job_id: str
     as_of_date: date | None                              # 자료 준비는 None
     allowed_document_version_ids: frozenset[str] | None  # None = 이 작업 종류에 목록 없음(전체 허용 아님)
+    data_version: DataVersionScope | None = None         # 판이 없으면 None (#332)
+    allowed_document_keys: Mapping[str, str] = {}        # 공용 문서 버전 ID → `문서 키@지문`, 읽기 전용 (#332)
+
+    def retrieval_scope_headers(self) -> dict[str, str]: ...  # retrieval `X-Scope-*` 헤더
 
 PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> result
 ```
@@ -329,8 +339,27 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 - 같은 실행 번호(`analysisRunId`, `predictionRunId`)로 다시 오면 처음 작업의 `jobId`를 돌려준다(2.14 C8).
 - 예측 요청에는 아직 허용 목록이 없다(`ai-contract.md` 2.9 간극). 계약에 추가되면 라우터에서
   `ctx`로 넘기기만 하면 된다.
-- MCP 클라이언트도 이후 `ctx`의 값으로 범위가 묶인 형태로 파이프라인에 넘길 예정이다. MCP 서버가
-  범위 밖이라 지금은 자리만 있다.
+- 판·임베딩 모델·공용 문서 내용 버전도 `ctx`에 고정한다(#332, 아래 A9).
+  `ctx.retrieval_scope_headers()`가 이 값으로 retrieval MCP 범위 헤더를 만든다. 내부 API 키는 넣지 않는다.
+- 공용 문서(`docVersion` 있음)를 허용했는데 판이나 `embed`가 없으면 `422`로 거절한다.
+
+#### A9. 판·모델·공용 문서 내용 버전을 `JobContext`에 고정하고, 범위 헤더는 ctx에서 만든다 (#332)
+
+- **문제**: #325에서 "판·문서 매핑·모델은 작업 내내 고정하고 LLM이 바꾸지 않는다"고 합의했는데, `JobContext`에는 기준 시점과
+  허용 문서 ID만 있었다. 판(`dataVersion`)·`embed`·`docVersion`은 payload(일반 dict)에만 있어 파이프라인이 바꾸거나
+  잘못 읽어도 서버가 막지 못했다.
+- **결정**: `JobContext`에 `data_version`(`DataVersionScope`, frozen)과 `allowed_document_keys`(`MappingProxyType`, 읽기 전용)를
+  더한다. 새 필드에 기본값을 둬 기존 생성 코드(agent 테스트 등)는 그대로 동작한다. payload에도 같은 값을 남겨 지금 코드가 깨지지 않게 한다.
+- **헤더 만들기**: `retrieval_scope_headers()`가 retrieval이 읽는 형식(`services/retrieval/agent_mcp/deps.py`)으로 헤더를 만든다.
+  헤더 형식이 agent마다 갈라지지 않고, 값은 늘 서버가 고정한 것이다. 쓸지는 ai 담당이 정한다(인계).
+
+| 후보 | 판단 |
+|---|---|
+| **(a) ctx에 고정 + 헤더 만드는 함수** (선택) | 기준 시점·허용 문서와 같은 방식이라 일관된다. 헤더 형식이 한 곳에 있다 |
+| (b) payload에만 두고 ai가 읽음 | 지금 상태. 고정이 서버에서 강제되지 않는다 |
+| (c) job-shell이 MCP 클라이언트까지 만들어 넘김 | 범위는 가장 확실하지만 MCP 클라이언트·연결 관리가 backend로 넘어와 파이프라인 담당 구분과 어긋난다 |
+
+- **확인한 근거**: `tests/test_jobs.py`(검토·질문 생성에서 ctx 고정과 수정 불가, 헤더 값, 판·공용 문서가 없을 때 헤더 생략, 기준 시점 없는 작업 거절, 판·모델 없이 공용 문서면 422).
 
 ### 2.9 설정 (환경변수)
 
