@@ -8,6 +8,8 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 	// 파드 간 실시간 중계(#294). 주소(KAFKA_BOOTSTRAP_SERVERS)가 없으면 켜지지 않는다(@ConditionalOnKafka)
 	implementation 'org.springframework.boot:spring-boot-starter-kafka'
+	// 지표를 /actuator/prometheus로 내보낸다(#295)
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 	runtimeOnly 'org.postgresql:postgresql'
 	testImplementation 'org.testcontainers:testcontainers-kafka'
 }

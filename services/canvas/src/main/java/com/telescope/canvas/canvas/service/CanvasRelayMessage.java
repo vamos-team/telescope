@@ -13,6 +13,7 @@ import java.util.Map;
  * @param origin   보낸 파드의 실행 ID. 받는 쪽은 자기 것이면 버린다(M1)
  * @param kind     {@link #EVENTS} / {@link #CURSOR} / {@link #PRESENCE} / {@link #ACCESS} / {@link #SYNC} / {@link #SYNC_REQUEST}
  * @param canvasId 캔버스 메시지의 캔버스. 파드 단위 메시지({@code presence-sync*})는 비어 있다
+ * @param savedAt  {@link #EVENTS}: 저장이 커밋된 시각(epoch 밀리초). 전달 지연 지표에 쓴다(#295). 예전 파드가 보낸 메시지는 비어 있다
  * @param presence {@link #SYNC}: 보낸 파드의 접속자 전체(캔버스 ID → 사람). 내려가는 파드는 빈 맵을 보낸다
  */
 public record CanvasRelayMessage(
@@ -24,7 +25,8 @@ public record CanvasRelayMessage(
         String presenceType,
         UserRef user,
         CanvasAccessChanged access,
-        Map<Long, List<UserRef>> presence
+        Map<Long, List<UserRef>> presence,
+        Long savedAt
 ) {
 
     /**
@@ -41,33 +43,33 @@ public record CanvasRelayMessage(
     public static final String SYNC_REQUEST = "presence-sync-request";
 
     /** 커밋된 이벤트 묶음. */
-    public static CanvasRelayMessage events(String origin, Long canvasId, CanvasEventsMessage events) {
-        return new CanvasRelayMessage(origin, EVENTS, canvasId, events, null, null, null, null, null);
+    public static CanvasRelayMessage events(String origin, Long canvasId, CanvasEventsMessage events, Long savedAt) {
+        return new CanvasRelayMessage(origin, EVENTS, canvasId, events, null, null, null, null, null, savedAt);
     }
 
     /** 커서 위치. */
     public static CanvasRelayMessage cursor(String origin, Long canvasId, CursorMessage cursor) {
-        return new CanvasRelayMessage(origin, CURSOR, canvasId, null, cursor, null, null, null, null);
+        return new CanvasRelayMessage(origin, CURSOR, canvasId, null, cursor, null, null, null, null, null);
     }
 
     /** 이 파드에서 처음 들어옴({@code join})·완전히 나감({@code leave}). */
     public static CanvasRelayMessage presence(String origin, Long canvasId, String type, UserRef user) {
-        return new CanvasRelayMessage(origin, PRESENCE, canvasId, null, null, type, user, null, null);
+        return new CanvasRelayMessage(origin, PRESENCE, canvasId, null, null, type, user, null, null, null);
     }
 
     /** 공유 변경·캔버스 삭제. */
     public static CanvasRelayMessage access(String origin, CanvasAccessChanged access) {
-        return new CanvasRelayMessage(origin, ACCESS, access.canvasId(), null, null, null, null, access, null);
+        return new CanvasRelayMessage(origin, ACCESS, access.canvasId(), null, null, null, null, access, null, null);
     }
 
     /** 보낸 파드의 접속자 전체. */
     public static CanvasRelayMessage sync(String origin, Map<Long, List<UserRef>> presence) {
-        return new CanvasRelayMessage(origin, SYNC, null, null, null, null, null, null, presence);
+        return new CanvasRelayMessage(origin, SYNC, null, null, null, null, null, null, presence, null);
     }
 
     /** 새 파드가 다른 파드들에게 접속자 전체를 요청한다. */
     public static CanvasRelayMessage syncRequest(String origin) {
-        return new CanvasRelayMessage(origin, SYNC_REQUEST, null, null, null, null, null, null, null);
+        return new CanvasRelayMessage(origin, SYNC_REQUEST, null, null, null, null, null, null, null, null);
     }
 
     /** 파티션 키. 캔버스 메시지는 캔버스 ID, 파드 단위 메시지는 보낸 파드의 실행 ID. */
