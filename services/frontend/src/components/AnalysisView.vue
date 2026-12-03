@@ -50,7 +50,9 @@ const tick = () => new Promise((ok) => setTimeout(ok, 600));  // ponytail: 목�
 let mounted = true;
 let activeController: AbortController | null = null;
 function abortActive() { activeController?.abort(); activeController = null; }
-onUnmounted(() => { mounted = false; abortActive(); });
+onUnmounted(() => { mounted = false; abortActive(); cv.analyzing = false; });
+// 검토 · 질문이 진행 중이면 헤더 분석하기를 막는다(눌러도 시작하지 않고 입력한 검토 기준이 버려지지 않게, #220)
+watch(doing, (d) => { cv.analyzing = !!d; });
 // mode new: 새 세션. update: 보고 있는 세션의 새 버전(이전 버전과 그 평가는 그대로 남음, 새 버전은 평가 대기)
 // 서버 분석 모드에서 이 화면의 분석하기 · 업데이트 · 새로 분석하기는 검토 기준 입력창을 먼저 띄운다. 업데이트는 그 세션의 기준을 채워 둔다
 const critFor = ref<{ mode: "new" | "update"; initial: string } | null>(null);
@@ -223,6 +225,8 @@ async function ask() {
 }
 // 서버 분석 모드: 목록은 캔버스를 다 연 뒤 store가 읽는다(cv.loadServerAnalyses, #220). 캔버스를 바꾸면 화면이 다시 만들어지고 다시 읽는다
 const serverList = ANALYSIS_SYNC_MODE === "server";
+// 서버 목록을 아직 다 읽지 않음(캔버스 열기 중이거나 목록 요청 중). 이때 "아직 분석하지 않았습니다" 빈 화면이 잠깐 보이지 않게 한다
+const listLoading = computed(() => serverList && !cv.analyses.length && (cv.analysesLoading || cv.openedCanvasId !== cv.canvasId));
 // 헤더 분석하기: 누를 때마다 새 분석. 지난 결과는 분석 탭에서 봄(#220)
 watch(() => props.run.n, (n, o) => { if (n && n !== o) void start("new", props.run.userInput); }, { immediate: true });
 watch(() => cv.analyses, (xs) => { if (!xs.some((s) => s.id === curId.value)) curId.value = xs[0]?.id ?? null; });
@@ -236,7 +240,9 @@ watch(() => props.flag?.n, async () => {
 }, { immediate: true });
 // 지우기 = 내 목록에서 숨김 (결과는 저장소에 남음)
 function delSession(key: string) {
-  if (!confirm("이 분석을 목록에서 지울까요?")) return;
+  if (!confirm(serverList
+    ? "이 분석을 내 목록에서 숨길까요? 서버의 분석 결과는 지워지지 않고, 이 캔버스의 다른 권한자에게는 계속 보입니다."
+    : "이 분석을 목록에서 지울까요?")) return;
   const was = curKey.value === key;
   cv.hideAnalysis(key);
   if (was) { curId.value = cv.analyses[0]?.id ?? null; part.value = "review"; }
@@ -287,7 +293,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
     <aside v-if="alOpen" class="alist" aria-label="분석 세션">
       <div class="alh"><b>분석 세션 <small>{{ lines.length }}</small></b>
         <button class="pclose" data-tip="세션 목록 접기" aria-label="세션 목록 접기" @click="alOpen = false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button></div>
-      <p v-if="!cv.analyses.length" class="none">아직 분석하지 않았습니다.</p>
+      <p v-if="!cv.analyses.length" class="none">{{ listLoading ? "분석 목록을 불러오는 중…" : "아직 분석하지 않았습니다." }}</p>
       <div v-for="(ln, i) in lines" :key="ln.key" class="arow">
       <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" :disabled="!!doing" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
         <b>{{ i === 0 ? "최신 분석" : `분석 ${lines.length - i}` }}<span v-if="ln.vers.length > 1" class="ver">v{{ ln.vers.length }}</span><span v-if="ln.vers[ln.vers.length - 1].sig !== cv.sig" class="old">이전 캔버스</span></b>
@@ -316,7 +322,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         <button @click="actionError = ''">닫기</button>
       </div>
 
-      <div v-if="!cur && !doing" class="aempty">
+      <div v-if="!cur && !doing && listLoading" class="aempty" aria-busy="true"><p>분석 목록을 불러오는 중…</p></div>
+      <div v-else-if="!cur && !doing" class="aempty">
         <h2>캔버스를 분석합니다</h2>
         <p>AI가 캔버스의 근거를 검토합니다(주장 · 근거 충분/부족 · 인사이트). 검토 뒤 질문하기를 누르면 근거가 충분한 주장으로 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
         <button class="big" :disabled="!cv.cards.length" @click="begin('new')">분석하기</button>

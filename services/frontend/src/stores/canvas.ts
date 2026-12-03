@@ -179,6 +179,8 @@ export const useCanvas = defineStore("canvas", {
     analysesPending: 0,  // 서버 분석 모드: 아직 끝나지 않은(검토 중) 분석 수. 끝나면 목록에 나타난다
     analysesError: "",  // 서버 분석 목록을 읽지 못했을 때 안내
     openedCanvasId: "",  // 서버 모드: 스냅샷 · 편집 번호까지 다 읽은 캔버스. 그 전에는 분석 목록을 읽지 않는다(덮어쓰기 · 잘못된 "이전 캔버스" 방지)
+    analysesLoading: false,  // 서버 분석 목록을 읽는 중(빈 상태 대신 불러오는 중을 보인다)
+    analyzing: false,  // 분석 화면에서 검토 · 질문이 진행 중(헤더 분석하기를 막는다)
     user: null as CanvasUser | null,
     // 서버 모드 새로고침: 저장된 토큰으로 본인을 조회하는 동안 로그인 화면이 깜빡이지 않게 비워 둔다
     restoring: SYNC_MODE === "server" && !!accessToken(),
@@ -541,6 +543,8 @@ export const useCanvas = defineStore("canvas", {
       connection?.close();
       connection = null; outbox = null; tracker = null;
       Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, present: [], followingUserId: null, followNotice: "" });
+      // 분석 목록 상태도 캔버스마다 새로(앞 캔버스의 검토 중 수 · 오류가 남지 않게, #220)
+      Object.assign(this, { analysesPending: 0, analysesError: "", analysesLoading: false, openedCanvasId: "", analyzing: false });
     },
     /** 서버 모드: 내 커서 위치(캔버스 좌표)를 다른 사람에게 보낸다. */
     sendCursor(x: number, y: number) { connection?.sendCursor(x, y); },
@@ -1040,29 +1044,40 @@ export const useCanvas = defineStore("canvas", {
      */
     async loadServerAnalyses(signal?: AbortSignal) {
       if (ANALYSIS_SYNC_MODE !== "server" || !/^[1-9]\d*$/.test(this.canvasId) || this.openedCanvasId !== this.canvasId) return;
-      const canvasId = this.canvasId;
+      // 요청을 시작한 캔버스 · 열기 회차를 기억해, 기다리는 동안 다른 캔버스로 옮기거나 같은 캔버스를 다시 열면 성공 · 실패 모두 버린다
+      const canvasId = this.canvasId, reload = serverReload;
+      const stale = () => reload !== serverReload || canvasId !== this.canvasId || this.openedCanvasId !== canvasId;
       const idsAtStart = new Set(this.analyses.map((s) => s.id));
+      this.analysesLoading = true;
       try {
         const list = await listAnalyses(canvasId, signal);
         const done = list.filter((a) => a.status === "SUCCEEDED").slice(0, SERVER_ANALYSES_MAX);
-        const details = await Promise.all(done.map((a) => getAnalysis(a.id, signal).catch(() => null)));
-        if (canvasId !== this.canvasId || this.openedCanvasId !== canvasId) return;  // 기다리는 동안 다른 캔버스로 옮김
+        // 단건 조회 실패는 "없는 분석"이 아니다. 실패한 분석은 화면에 있던 세션을 그대로 두고 일부 실패를 알린다
+        const details = await Promise.all(done.map((a) => getAnalysis(a.id, signal).then((d) => ({ id: a.id, d }), (err: unknown) => {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          return { id: a.id, d: null };
+        })));
+        if (stale()) return;
         await this.rememberAnalysisAuthors(done.map((a) => a.requestedBy), signal);
-        if (canvasId !== this.canvasId || this.openedCanvasId !== canvasId) return;
+        if (stale()) return;
         const local = new Map((readA()[this.akey()] ?? []).filter((x) => x.serverId).map((x) => [x.serverId!, x]));
         const hid = new Set(readH()[this.akey()] ?? []);
-        const sessions = details.flatMap((d) => {
-          if (!d) return [];
+        const shown = new Map(this.analyses.map((x) => [x.id, x]));
+        let failed = 0;
+        const sessions = details.flatMap(({ id, d }) => {
+          if (!d) { failed++; const kept = shown.get("a" + String(id)); return kept ? [kept] : []; }
           const s = serverSession(d, { local: local.get(String(d.id)), sig: this.sig, currentSeq: tracker?.lastSeq ?? null,
             creator: d.requestedBy === this.user?.id ? (this.user?.name ?? "나") : this.nameOf(d.requestedBy) });
           return s && !hid.has(s.base ?? s.id) ? [s] : [];
         });
         this.analyses = mergeSessions(sessions, this.analyses, idsAtStart);
         this.analysesPending = list.filter((a) => a.status === "QUEUED" || a.status === "RUNNING").length;
-        this.analysesError = "";
+        this.analysesError = failed ? `분석 ${failed}건을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.` : "";
       } catch (e) {
-        if (e instanceof DOMException && e.name === "AbortError") return;
+        if ((e instanceof DOMException && e.name === "AbortError") || stale()) return;
         this.analysesError = "분석 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+      } finally {
+        if (!stale()) this.analysesLoading = false;
       }
     },
     // 이름을 모르는 만든 사람이 있으면 공유 명단(보기 권한도 읽을 수 있음)으로 이름을 채운다. 실패하면 "사용자 {id}"로 둔다

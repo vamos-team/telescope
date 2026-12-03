@@ -1481,7 +1481,9 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .bar .vsw .sdot{position:absolute;top:4px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--red)}
 .bar .anbtn{height:36px;padding:0 14px 0 12px;gap:6px}
 .bar .anbtn svg{width:16px;height:16px;fill:currentColor;stroke:none}
-.bar .anbtn:disabled,.bar .anbtn:disabled:hover{background:var(--hover);color:var(--t-ph);cursor:not-allowed}
+.bar .anwrap{display:inline-flex}
+.bar .anbtn:disabled,.bar .anbtn:disabled:hover{background:var(--hover);color:var(--t-ph);cursor:not-allowed;pointer-events:none}
+.bar .anwrap:has(.anbtn:disabled){cursor:not-allowed}
 .linkbar .lhead b{max-width:none;flex:0 1 auto;min-width:0}
 /* 분석 화면 상단(프로세스 바 · 내보내기): 아래 선 대신 v01처럼 그라데이션 블러 */
 .atop{border-bottom:0}

@@ -85,3 +85,48 @@ it("목록을 읽는 동안 새로 만든 분석은 남긴다", async () => {
 
   expect(cv.analyses.map((s) => s.id)).toEqual(["a9"]);
 });
+
+it("캔버스를 닫거나 바꾸면 검토 중 수 · 오류 · 읽기 상태를 지워 다음 캔버스에 남지 않는다", () => {
+  const cv = useCanvas();
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", analysesPending: 2, analysesError: "분석 목록을 불러오지 못했습니다.", analysesLoading: true, analyzing: true });
+
+  cv.closeServer();
+
+  expect([cv.analysesPending, cv.analysesError, cv.analysesLoading, cv.openedCanvasId, cv.analyzing]).toEqual([0, "", false, "", false]);
+});
+
+it("단건 조회에 실패한 분석은 보던 세션을 지우지 않고 일부 실패를 알린다", async () => {
+  const cv = useCanvas();
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  const detail = (id: number) => ({ ...summary(id, "SUCCEEDED", 7), canvasId: 13, errorMessage: null, warnings: [], skippedCards: [],
+    droppedCiteCount: 0, review, questions: null });
+  http.listAnalyses.mockResolvedValue([summary(2, "SUCCEEDED", 7), summary(1, "SUCCEEDED", 7)]);
+  http.getAnalysis.mockImplementation(async (id: number) => detail(id));
+  await cv.loadServerAnalyses();
+  expect(cv.analyses.map((s) => s.id)).toEqual(["a2", "a1"]);
+
+  // 다시 읽을 때 1번 단건 조회만 실패 → 1번 세션은 그대로, 2번은 새로 읽은 값, 안내는 1건 실패
+  http.getAnalysis.mockImplementation(async (id: number) => { if (id === 1) throw new Error("500"); return detail(id); });
+  await cv.loadServerAnalyses();
+
+  expect(cv.analyses.map((s) => s.id)).toEqual(["a2", "a1"]);
+  expect(cv.analysesError).toBe("분석 1건을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
+  expect(cv.analysesLoading).toBe(false);
+});
+
+it("캔버스를 다시 연 뒤 끝난 이전 목록 요청의 실패는 지금 화면에 적지 않는다", async () => {
+  const cv = useCanvas();
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  let fail!: (e: unknown) => void;
+  http.listAnalyses.mockReturnValue(new Promise((_, no) => { fail = no; }));
+
+  const loading = cv.loadServerAnalyses();
+  expect(cv.analysesLoading).toBe(true);
+  cv.closeServer();                               // 같은 캔버스를 닫고
+  Object.assign(cv, { openedCanvasId: "13" });    // 다시 엶(캔버스 번호는 같고 열기 회차만 다름)
+  fail(new Error("down"));
+  await loading;
+
+  expect(cv.analysesError).toBe("");
+  expect(cv.analysesLoading).toBe(false);
+});

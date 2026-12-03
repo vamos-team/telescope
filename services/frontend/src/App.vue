@@ -217,13 +217,16 @@ function addMemo(at?: { x: number; y: number }) {
 function openSearch() { spOpen.value = true; nextTick(fitSp); }
 function analyze(userInput = "") { if (!cv.cards.length) return; view.value = "analysis"; run.value = { n: run.value.n + 1, userInput }; }
 // 서버 분석 모드는 버튼 아래에 검토 기준 입력창을 띄우고, 로컬 목업은 검토 기준을 쓰지 않아 바로 시작
+const anReady = computed(() => !cv.readOnly && cv.cards.length > 0 && !cv.analyzing);
+const anTip = computed(() => cv.readOnly ? "보기 전용 계정입니다." : !cv.cards.length ? "카드를 올린 뒤 분석할 수 있어요"
+  : cv.analyzing ? "분석이 진행 중이에요. 끝난 뒤 다시 시작할 수 있어요." : "지금 캔버스로 새 분석을 시작해요");
 function onAnalyzeClick() {
-  if (cv.readOnly || !cv.cards.length) return;
+  if (!anReady.value) return;
   if (ANALYSIS_SYNC_MODE !== "server") { analyze(); return; }
   const r = anBtn.value?.getBoundingClientRect();
   critAt.value = r ? { top: Math.round(r.bottom + 8), right: Math.max(12, Math.round(window.innerWidth - r.right)) } : { top: 64, right: 20 };
 }
-function onCriteria(text: string) { critAt.value = null; analyze(text); }
+function onCriteria(text: string) { critAt.value = null; if (anReady.value) analyze(text); }
 
 // 근거 ID → 캔버스 화면으로 바꾸고 카드로 이동 · 강조. [셀ID] = 표ID#r행c열, [doc:ID#f번호], [dash:패널#행@열]
 function focusCite(raw: string) {
@@ -531,10 +534,12 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
         <button role="tab" :aria-selected="view === 'analysis'" @click="view = 'analysis'">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16.5h14M5.5 13V9M10 13V4.5M14.5 13V7.5" /></svg>분석<i v-if="staleDot" class="sdot" title="캔버스가 바뀜" /></button>
       </div>
-      <!-- 분석하기: 누를 때마다 새 분석(검토). 보기 권한은 시작할 수 없어(서버 403 K002) 비활성 + 이유. 설명은 title(헤더 오른쪽이 가로 스크롤이라 data-tip 말풍선이 잘림) -->
-      <button ref="anBtn" class="primary anbtn" :disabled="cv.readOnly || !cv.cards.length" :aria-expanded="!!critAt"
-        :title="cv.readOnly ? '보기 전용 계정입니다.' : cv.cards.length ? '지금 캔버스로 새 분석을 시작해요' : '카드를 올린 뒤 분석할 수 있어요'" @click="onAnalyzeClick">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6z" /></svg>분석하기</button>
+      <!-- 분석하기: 누를 때마다 새 분석(검토). 보기 권한(서버 403 K002) · 진행 중이면 비활성 + 이유.
+           설명은 감싼 span의 title: 헤더 오른쪽이 가로 스크롤이라 data-tip 말풍선이 잘리고, 비활성 버튼은 브라우저에 따라 title이 뜨지 않음 -->
+      <span class="anwrap" :title="anTip">
+        <button ref="anBtn" class="primary anbtn" :disabled="!anReady" :aria-expanded="!!critAt" :aria-label="anReady ? undefined : `분석하기 (${anTip})`" @click="onAnalyzeClick">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6z" /></svg>분석하기</button>
+      </span>
       <AnalyzeCriteria v-if="critAt" :at="critAt" @submit="onCriteria" @cancel="critAt = null" />
       <button class="ibtn" :aria-pressed="infoOpen" title="페이지 정보 · 협업자" aria-label="페이지 정보" @click="infoOpen = !infoOpen">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg></button>
