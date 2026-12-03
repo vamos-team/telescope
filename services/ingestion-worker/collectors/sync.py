@@ -67,9 +67,9 @@ def _missing_marker(source: str, corp_code: str, f: dict, raw_dir: Path) -> Path
 
 
 def _collect_ir(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
-    wanted = sorted({_period(p.stem) for p in (raw_dir / dart_prelim.SOURCE / corp_code).glob("*.json")
+    wanted = sorted({dart_prelim.fiscal_period(p.stem) for p in (raw_dir / dart_prelim.SOURCE / corp_code).glob("*.json")
                      if start <= p.stem[:8] <= end})
-    missing = [p for p in wanted if not (raw_dir / ir_pdf.SOURCE / corp_code / f"{p}.pdf").exists()]
+    missing = [p for p in wanted if not ir_pdf.dated(raw_dir / ir_pdf.SOURCE / corp_code / f"{p}.pdf")]
     if not missing:
         return {"wanted": len(wanted), "missing": []}
     try:
@@ -78,12 +78,8 @@ def _collect_ir(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
     except Exception as e:
         log.warning("IR 수집 실패, 다음 실행에서 다시 받음: corp=%s periods=%s (%s)", corp_code, missing, type(e).__name__)
         return {"wanted": len(wanted), "missing": missing, "error": type(e).__name__}
-    return {"wanted": len(wanted), "saved": got["saved"], "missing": got["missing"]}
-
-
-def _period(rcept_no: str) -> str:
-    year, month = int(rcept_no[:4]), int(rcept_no[4:6])
-    return f"{year - 1}Q4" if month <= 3 else f"{year}Q{(month - 1) // 3}"
+    undated = [p for p in missing if p not in got["missing"] and not ir_pdf.dated(raw_dir / ir_pdf.SOURCE / corp_code / f"{p}.pdf")]
+    return {"wanted": len(wanted), "saved": got["saved"], "redated": got.get("redated", []), "missing": got["missing"] + undated}
 
 
 def main() -> None:
