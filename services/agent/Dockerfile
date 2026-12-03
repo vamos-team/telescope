@@ -1,9 +1,10 @@
-# 빌드 컨텍스트는 저장소 루트: docker build -f services/agent/Dockerfile .
-# 의존성(torch·sentence-transformers 등)을 코드보다 먼저 설치해, 코드만 바뀌면 이 층을 다시 쓴다.
-FROM python:3.12-slim
+# 무거운 의존성과 모델은 base 이미지(base.Dockerfile)에 있고, 여기선 job-shell과 코드만 얹는다.
+# AGENT_BASE는 CI/CD가 GHCR의 base 태그로 넘긴다.
+# 로컬: docker build -f services/agent/base.Dockerfile -t telescope-agent-base:local . 를 먼저 한 뒤 빌드.
+# 빌드 컨텍스트는 저장소 루트.
+ARG AGENT_BASE=telescope-agent-base:local
+FROM ${AGENT_BASE}
 WORKDIR /app
-COPY services/agent/requirements.txt services/agent/requirements.txt
-RUN pip install --no-cache-dir -r services/agent/requirements.txt
 COPY libs/job-shell/ libs/job-shell/
 RUN pip install --no-cache-dir ./libs/job-shell
 COPY services/agent/ services/agent/
