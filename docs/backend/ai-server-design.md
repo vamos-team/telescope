@@ -322,7 +322,8 @@ class JobContext:
     as_of_date: date | None                              # 자료 준비는 None
     allowed_document_version_ids: frozenset[str] | None  # None = 이 작업 종류에 목록 없음(전체 허용 아님)
     data_version: DataVersionScope | None = None         # 판이 없으면 None (#332)
-    allowed_document_keys: Mapping[str, str] = {}        # 공용 문서 버전 ID → `문서 키@지문`, 읽기 전용 (#332)
+    # 공용 문서 버전 ID → `문서 키@지문`. 기본값은 빈 읽기 전용 매핑(MappingProxyType) (#332)
+    allowed_document_keys: Mapping[str, str] = field(default_factory=_empty_keys, hash=False)
 
     def retrieval_scope_headers(self) -> dict[str, str]: ...  # retrieval `X-Scope-*` 헤더
 
@@ -361,6 +362,23 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 
 - **확인한 근거**: `tests/test_jobs.py`(검토·질문 생성에서 ctx 고정과 수정 불가, 헤더 값, 판·공용 문서가 없을 때 헤더 생략, 기준 시점 없는 작업 거절, 판·모델 없이 공용 문서면 422).
 
+#### A10. 분석·질문 생성은 10분을 넘기면 실패로 끝낸다 (#332, 임시 값)
+
+- **문제**: LLM이나 retrieval 호출이 멈추면 작업이 `RUNNING`으로 계속 남았다.
+- **결정**: job-shell이 실행 시간을 재서 상한을 넘으면 `FAILED`("작업 시간이 초과되었습니다. 다시 시도해 주세요.")로 끝내고, 늦게 온 결과는
+  버린다. 대기열에서 기다린 시간은 세지 않는다. 상한은 분석·질문 생성 각각 환경변수로 바꾼다. 데이터 적재와 자료 준비에는 걸지 않는다.
+- **실행 자리**: 파이썬 스레드는 강제로 끊을 수 없다. 자리를 먼저 비우면 멈춘 스레드가 쌓여 동시 실행 상한을 넘고, 같은 스레드 풀을 쓰는
+  상태 저장까지 막힐 수 있다. 그래서 파이프라인이 실제로 끝날 때 자리를 비운다. 멈춘 호출이 `MAX_CONCURRENT_JOBS`개면 다음 작업이 기다린다.
+
+| 후보 | 판단 |
+|---|---|
+| **(a) job-shell이 상한을 강제** (선택) | 파이프라인이 협조하지 않아도 작업이 끝난다 |
+| (b) research가 오래된 `RUNNING`을 실패 처리 | ai 작업은 계속 돌아 두 서비스의 상태가 어긋난다 |
+| (c) 파이프라인 안에서만 확인(`deadline_seconds`) | 단계 사이에서만 확인해 호출 도중 멈춘 것은 끊지 못한다 |
+
+- **남은 일**: 10분은 임시 값이다. ai팀의 실행 시간 측정이 끝나면 다시 정한다(`config.py` TODO). 실행 자리를 제때 비우려면 LLM 호출마다
+  타임아웃이 필요하다(ai). 마감 시각을 `JobContext`로 넘길지도 그때 정한다.
+
 ### 2.9 설정 (환경변수)
 
 | 변수 | 필수 | 기본값 | 설명 |
@@ -368,6 +386,8 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `INTERNAL_API_KEY` | ○ | — | backend와 공유하는 비밀키 |
 | `DB_PATH` | ○ | — | SQLite 파일 경로 (`data/` 아래 권장) |
 | `MAX_CONCURRENT_JOBS` | | 2 | 동시 실행 상한 (1 이상) |
+| `ANALYSIS_TIMEOUT_SECONDS` | | 600 | 분석 실행 시간 상한(초). 임시 값(A10) |
+| `PREDICTION_TIMEOUT_SECONDS` | | 600 | 질문 생성 실행 시간 상한(초). 임시 값(A10) |
 | `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
 | `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |
