@@ -6,7 +6,7 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed } from "vue";
-import { api, docTitle, KIND_LABEL, quarterLabel, type SearchResult, type Doc } from "../api";
+import { api, docTitle, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
 import { quarterIndex } from "../local/period";
 import { useCanvas } from "../stores/canvas";
 import { LAYOUT, panelOf } from "../local/dashboard";
@@ -81,8 +81,8 @@ const NF = ["전체", "SKT", "KT", "LGU+", "3사 공통"];
 const coOk = (co: string) => nf.value === "전체" || (nf.value === "3사 공통" ? /3사|업계/.test(co) : co === nf.value);
 const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc).filter((d) => coOk(d.company)));
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
-// 공시 표 시점: 서버 표는 기말 날짜(2026-09-30) → 3Q26, 로컬 예시는 당분기 · 전분기 그대로. 페이지 기준 시점보다 뒤 공시는 표시만(빼지 않음)
-const filingPeriod = (r: SearchResult) => /^\d{4}-\d{2}-\d{2}$/.test(r.period) ? quarterLabel(r.period) : r.period;
+// 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로. 페이지 기준 시점보다 뒤 공시는 표시만(빼지 않음)
+const filingPeriod = (r: SearchResult) => periodLabel(r.period);
 const afterCutoff = (r: SearchResult) => (quarterIndex(r.period) ?? 0) > (quarterIndex(cv.pageQuarter) ?? Infinity);
 const finPanels = computed(() => { const t = LAYOUT.fin[ftab.value]; return period.value === "q" && t.q ? t.q : t.y; });
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;

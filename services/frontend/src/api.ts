@@ -44,9 +44,18 @@ import { FILING_SYNC_MODE } from "./sync/config";
 import { fetchFilingTable, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
+// 오래된 공시(2021~2022 등)는 XBRL 표 정의가 영어뿐이라 제목이 영어로 온다 → 표 코드(접수번호:D320000)로 한글 제목.
+// 코드와 제목은 서버와 같은 ID를 쓰는 로컬 대시보드 표(local/dashTables.json)에서 확인한 것만. 별도(끝 5)는 연결(끝 0)과 같은 이름
+const ROLE_TITLE: Record<string, string> = { D210000: "재무상태표, 유동/비유동법", D310000: "손익계산서, 기능별 분류",
+  D320000: "손익계산서, 성격별 분류", D520000: "현금흐름표, 간접법" };
+export const tableTitle = (tableId: string, title: string) =>
+  /[가-힣]/.test(title) ? title : ROLE_TITLE[(tableId.split(":")[1] ?? "").replace(/5$/, "0")] ?? title;
+// 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
+export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? p : p.endsWith("-12-31") ? p.slice(0, 4) : quarterLabel(p);
+
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   return {
-    table_id: r.tableId, company: r.company, title: r.title, basis: r.basis,
+    table_id: r.tableId, company: r.company, title: tableTitle(r.tableId, r.title), basis: r.basis,
     period: r.period, unit: r.unit, score: Number(r.score ?? 0),
     hits: (r.hits ?? []).map((h) => ({ r: h.r, label: h.label, grp: h.grp ?? "", why: h.why ?? "" })),
   };
@@ -84,7 +93,7 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
   }));
   const raw = r.raw?.length ? r.raw : rawFromRows(cols, rows);
   return {
-    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: r.title, note_no: r.noteNo ?? null,
+    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: tableTitle(r.tableId, r.title), note_no: r.noteNo ?? null,
     rcept_date: r.rceptDate ?? null, basis: r.basis, period: r.period, unit: r.unit,
     caption: r.caption ?? [], header_rows: r.raw?.length ? r.headerRows ?? 1 : 1, label_cols: r.raw?.length ? r.labelCols ?? 1 : 1,
     cols, col_periods: colPeriods, rows, raw,
