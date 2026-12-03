@@ -23,7 +23,7 @@ import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE } from "./sync/config";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
@@ -265,7 +265,7 @@ function analyze(userInput = "") { if (!cv.cards.length) return; view.value = "a
 // 서버 분석 모드는 버튼 아래에 검토 기준 입력창을 띄우고, 로컬 목업은 검토 기준을 쓰지 않아 바로 시작
 const anReady = computed(() => !cv.readOnly && cv.cards.length > 0 && !cv.analyzing);
 const anTip = computed(() => cv.readOnly ? "보기 전용 계정입니다." : !cv.cards.length ? "카드를 올린 뒤 분석할 수 있어요"
-  : cv.analyzing ? "분석이 진행 중이에요. 끝난 뒤 다시 시작할 수 있어요." : "지금 캔버스로 새 분석을 시작해요");
+  : cv.analyzing ? "분석이 진행 중이에요. 끝난 뒤 다시 시작할 수 있어요." : `지금 캔버스로 새 분석을 시작해요. ${EXTERNAL_AI_ANALYZE_NOTICE}`);
 function onAnalyzeClick() {
   if (!anReady.value) return;
   if (ANALYSIS_SYNC_MODE !== "server") { analyze(); return; }

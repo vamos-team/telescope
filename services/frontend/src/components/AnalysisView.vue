@@ -8,7 +8,7 @@ import { review as makeReview, questions as makeQuestions, assumptions as makeAs
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
-import { ANALYSIS_SYNC_MODE } from "../sync/config";
+import { ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
 import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
 import { normalizeReview } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
@@ -319,6 +319,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         {{ analysisInterrupted ? '분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.' : '캔버스가 변경되었습니다.' }}
         <button v-if="cur" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="begin('update')">업데이트</button>
         <button :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="begin('new')">새로 분석하기</button>
+        <small class="ai-notice-inline">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</small>
       </div>
       <div v-if="actionError" class="stalebar" role="alert">
         {{ actionError }}
@@ -331,6 +332,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         <p>AI가 캔버스의 근거를 검토합니다(주장 · 근거 충분/부족 · 인사이트). 검토 뒤 질문하기를 누르면 근거가 충분한 주장으로 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
         <button class="big" :disabled="!cv.cards.length" @click="begin('new')">분석하기</button>
         <small v-if="!cv.cards.length">캔버스에 근거 카드를 먼저 올리세요.</small>
+        <p class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
       </div>
 
       <template v-else>
@@ -368,6 +370,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <p v-if="cur?.userInput && !doing" class="crit-used"><b>검토 기준</b>{{ cur.userInput }}</p>
               <p v-if="cur && !doing && !cur.questions && canAsk && !canQuestion" class="cap">질문하기는 편집 권한이 있어야 해요. 이 캔버스는 보기 권한이라 검토 결과만 볼 수 있어요.</p>
               <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요.</p>
+              <p v-if="cur && !doing && !cur.questions && canAsk && canQuestion" class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
             </div>
             <p v-if="!rv" class="loading">캔버스의 카드 · 연결 · 메모를 읽는 중…</p>
             <template v-else>

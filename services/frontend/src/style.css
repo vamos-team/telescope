@@ -1857,3 +1857,9 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .vue-flow__node .card.drag-handle .nodrag{cursor:default}
 .vue-flow__node.dragging .card{box-shadow:var(--shadow-pop)}
 .vue-flow__node.dragging .card>header,.vue-flow__node.dragging .card.drag-handle{cursor:grabbing}
+/* 외부 AI 전송 사용자 안내 (#290) */
+.ai-notice{margin:8px 0 0;font-size:12px;line-height:1.5;color:var(--t-cap)}
+.dinput .ai-notice{margin-top:10px}
+.aempty .ai-notice{max-width:460px;margin-top:4px}
+.stalebar{flex-wrap:wrap}
+.stalebar .ai-notice-inline{flex-basis:100%;text-align:center;font-size:12px;font-weight:400;color:var(--t-sub)}
