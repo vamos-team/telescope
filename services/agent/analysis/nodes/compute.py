@@ -26,11 +26,12 @@ def compute(state: AnalysisState) -> dict[str, Any]:
         if card.get("kind") != "table" or len(cols) < 2 or not card.get("tableId"):
             continue
         vcol = card.get("vcol") if card.get("vcol") in cols else cols[0]
-        other = next(c for c in cols if c != vcol)
         for row in card.get("rows") or []:
             cur = lines.get(table_cite(card["tableId"], row, vcol))
-            prv = lines.get(table_cite(card["tableId"], row, other))
-            if not cur or not prv or cur["value"] is None or not prv["value"] or cur["unit"] != prv["unit"]:
+            if not cur or cur["value"] is None:
+                continue
+            prv = _base(card["tableId"], row, [c for c in cols if c != vcol], cur, lines)
+            if prv is None:
                 continue
             # 두 공시를 섞으면 발행일이 가장 늦은 근거를 cite로 붙인다(K6)
             latest = max((cur, prv), key=lambda line: line["publishedDate"])
@@ -43,6 +44,18 @@ def compute(state: AnalysisState) -> dict[str, Any]:
 
     skipped = {s["cardId"] for s in state.get("skipped") or []}
     return {"facts": facts, "code_findings": _findings(cards, links, lines, skipped)}
+
+
+def _base(table_id: str, row: int, others: list[int], cur: dict[str, Any],
+          lines: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """증감의 기준 값. 카드 열 순서대로 보아, 기간 길이(3개월·누적·시점)와 단위가 같고 기간이 다른 첫 값을 고른다.
+    3개월 값과 누적 값을 서로 빼면 틀린 증감률이 나온다."""
+    for col in others:
+        prv = lines.get(table_cite(table_id, row, col))
+        if (prv and prv["value"] and prv["unit"] == cur["unit"] and prv.get("months") == cur.get("months")
+                and prv["period"] != cur["period"]):
+            return prv
+    return None
 
 
 def _findings(cards: list[dict[str, Any]], links: list[dict[str, Any]], lines: dict[str, dict[str, Any]],
