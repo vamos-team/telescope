@@ -366,18 +366,26 @@ function arrange() {
     const cols: string[][] = Array.from({ length: maxCol + 1 }, () => []);
     for (const id of comp) cols[col.get(id) ?? 0].push(id);
 
-    // 열별 x 좌표 (서로 연결되지 않은 묶음은 가로로 이어서 배치)
+    // 열별 x 좌표 · 최대 폭 (서로 연결되지 않은 묶음은 가로로 이어서 배치)
     const colX: number[] = [];
+    const colW: number[] = [];
     let cxPos = curX;
     let compRight = curX;
     for (let ci = 0; ci <= maxCol; ci++) {
       colX[ci] = cxPos;
       const w = cols[ci].length ? Math.max(...cols[ci].map((id) => size(id).width)) : 400;
+      colW[ci] = w;
       compRight = Math.max(compRight, cxPos + w);
       cxPos += w + GAP * 2;
     }
 
-    // 왼쪽 열부터 오른쪽 열로 배치: 부모가 여럿이거나 하나일 때 모두 부모 세로 범위의 가운데에 정렬
+    const isDerived = (id: string) => {
+      const k = cardById.get(id)?.kind;
+      return k === "compare" || k === "chart" || k === "dash";
+    };
+    const isEvidenceCard = (id: string) => !isDerived(id) && (outgoing.get(id)?.length ?? 0) > 0;
+
+    // 왼쪽 열부터 오른쪽 열로 배치: 근거 카드는 열 안에서 오른쪽 맞춤, 파생 카드(비교표·대시보드)는 첫 근거 카드와 상단 맞춤
     const span = new Map<string, { top: number; bottom: number }>();
     for (let ci = 0; ci <= maxCol; ci++) {
       const list = [...cols[ci]].sort((a, b) => {
@@ -389,13 +397,16 @@ function arrange() {
       });
       let curY = baseY;
       for (const id of list) {
-        const h = size(id).height;
+        const { width: w, height: h } = size(id);
         const ps = (incoming.get(id) ?? []).map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
         const desiredY = ps.length
-          ? Math.round((Math.min(...ps.map((s) => s.top)) + Math.max(...ps.map((s) => s.bottom))) / 2 - h / 2)
+          ? (isDerived(id)
+            ? Math.min(...ps.map((s) => s.top))
+            : Math.round((Math.min(...ps.map((s) => s.top)) + Math.max(...ps.map((s) => s.bottom))) / 2 - h / 2))
           : curY;
         const y = Math.max(curY, desiredY);
-        cv.move(id, colX[ci], y);
+        const x = isEvidenceCard(id) ? colX[ci] + colW[ci] - w : colX[ci];
+        cv.move(id, x, y);
         span.set(id, { top: y, bottom: y + h });
         curY = y + h + GAP;
       }
@@ -406,9 +417,10 @@ function arrange() {
       const rootId = cols[0][0];
       const chSpans = (outgoing.get(rootId) ?? []).map((v) => span.get(v)).filter((x): x is { top: number; bottom: number } => !!x);
       if (chSpans.length > 1) {
-        const h = size(rootId).height;
+        const { width: w, height: h } = size(rootId);
         const y = Math.max(baseY, Math.round((Math.min(...chSpans.map((s) => s.top)) + Math.max(...chSpans.map((s) => s.bottom))) / 2 - h / 2));
-        cv.move(rootId, colX[0], y);
+        const x = isEvidenceCard(rootId) ? colX[0] + colW[0] - w : colX[0];
+        cv.move(rootId, x, y);
       }
     }
 
