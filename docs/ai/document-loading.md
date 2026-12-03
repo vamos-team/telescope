@@ -390,7 +390,7 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
 - 공용 문서의 `DocumentVersion` 번호: backend와 정한 뒤 조각 메타데이터에 `document_version_id`를 채운다
   (`docs/erd/entities.md` 6장 미정). 그 전까지 retrieval의 허용 문서 필터(`allowed_document_ids`)와 이을 수 없다.
 - retrieval `ChromaStore.search`: 질의 임베딩에 같은 모델이 필요하다. retrieval 이미지에 모델을 넣을지 정해야 한다.
-- 임베딩 모델 판: `PARSER_EMBED_REVISION`(비우면 agent `DEFAULT_EMBED_REVISION`과 같은 커밋 `7dbdb04…`)으로 고정한다.
+- 임베딩 모델 판: `PARSER_EMBED_REVISION`(비우면 agent `services/agent/models.env`의 `PREDICTION_EMBED_REVISION`과 같은 커밋 `7dbdb04…`)으로 고정한다.
 - 배포: `infra/k8s/ingestion-worker.yaml`에 `CHROMA_URL`(`http://chroma:8000`)이 없다. 없으면 문서 적재 단계가 실패하고 `failedSteps`에 남는다. `OPENAI_API_KEY`는 이미 있다. Docling 모델 가중치는 첫 실행 때 받는다.
 - 저장소 경계: `docs/erd/entities.md`는 "ChromaDB는 자료 준비(ingest)만 쓴다"고 적었는데, 이 작업은 데이터 적재(`DATA_SYNC`) 배치가 공용 IR 조각을 쓴다. backend 문서(`entities.md` 3.3·678행, `datasync.md`)에 반영을 요청한다.
 

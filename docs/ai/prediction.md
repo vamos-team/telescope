@@ -100,7 +100,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
   | 코드·가중치(`jupeter_v1/`, `best_jupeter_v1.pt`) | `skala3-telescope/Jupeter-v1.1` | `7d0b3fa1f550b147b6102a10a30c0a605090aa94` |
   | 문장 임베더 | `skala3-telescope/kf_deberta_ft-finale` | `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa` |
 
-  고정 커밋과 받는 함수는 `prediction/model_pins.py` 한곳에 둔다. agent base 이미지(`services/agent/base.Dockerfile`)가 이 파일만 실행해 두 모델을 이미지에 미리 받아 두므로(`HF_HOME=/opt/hf`), 배포된 pod는 시작할 때 받지 않는다. 커밋을 바꾸면 base 이미지가 다시 만들어진다. 환경변수로 다른 커밋을 고르면 그 모델만 실행 때 받는다.
+  **모델을 바꿀 때는 `services/agent/models.env`만 고친다**(코드는 고치지 않는다). 저장소와 커밋 해시 네 값이 들어 있고, 커밋은 40자리 해시여야 한다(브랜치 이름이면 거부). agent base 이미지(`services/agent/base.Dockerfile`)가 이 파일의 값으로 두 모델을 이미지에 미리 받아 두므로(`HF_HOME=/opt/hf`) 배포된 pod는 시작할 때 받지 않는다. 파일이 바뀌면 base 이미지가 다시 만들어진다. 환경변수로는 바꾸지 않는다(버전을 정하는 곳을 한 곳으로 둔다). 읽는 코드는 `prediction/model_pins.py`.
 
 - **명세**: 모델 저장소의 `jupeter_v1/schema.py`는 우리 `prediction/schema.py`와 같은 명세 1.0이다. 우리 클래스로 검증한 뒤 dict로 넘기고, 출력도 우리 클래스로 다시 읽는다.
 - **의존성**: 모델 코드(`jupeter_v1/dataset.py`)가 `pandas`를 import한다. agent의 고정 버전(`torch==2.15.0`, `sentence-transformers==6.3.0`)에서 동작을 확인했다.
@@ -375,7 +375,6 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 |---|---|---|
 | 잠정실적(`prelim`) | 모델에 전용 칸이 있고 DuckDB에도 적재돼 있지만(`prelim_as_of`), retrieval에 조회 도구가 없다 | retrieval 도구 추가 후 연결 |
 | 뉴스 | 뉴스 적재가 아직 없다. 지금은 캔버스에서 고른 뉴스 근거만 들어간다 | 뉴스 적재(`doc_type = NEWS`)가 생기면 검색에 바로 포함된다 |
-| 모델 캐시 위치 | 이미지에서 체크포인트(약 213MB)·임베더 캐시를 둘 곳은 infra와 정한다 | infra 이슈 |
 
 등록은 `PIPELINE_ENTRYPOINT=prediction.register:register`다(#336). 서버를 켤 때 예측모델을 한 번 올리고 질문 생성(`PREDICTION`)만 붙인다. 설정이 빠지면 서버가 켜지지 않는다.
 
@@ -383,7 +382,6 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 
 | 환경변수 | 기본값 |
 |---|---|
-| `PREDICTION_MODEL_REPO`, `PREDICTION_MODEL_REVISION`, `PREDICTION_EMBED_MODEL`, `PREDICTION_EMBED_REVISION` | 2.1 표. 명세 README 6장 |
 | `PREDICTION_STOCK_CODE`, `PREDICTION_STOCK_NAME`, `PREDICTION_INDUTY_CODE`, `PREDICTION_CORP_CODE` | `017670`, `SK텔레콤`, `61220`, `00159023` |
 | `PIPELINE_MODE`, `PIPELINE_ENTRYPOINT` | `real`, `prediction.register:register` (job-shell) |
 | `RETRIEVAL_SERVICE_BASE_URL` | 필수. 예: `http://retrieval:8000`. 내부 키는 `INTERNAL_API_KEY`를 같이 쓴다 |
@@ -407,4 +405,5 @@ RETRIEVAL_TEST_URL=http://127.0.0.1:8765 RETRIEVAL_TEST_DUCKDB_PATH=finance-….
 |---|---|
 | `tests/test_pipeline.py` | 결과 모양, `chunk_id` 비노출, 기준 시점 필터와 폴백 없음, 최소 입력(표 + 글), 가정 값·단위, LLM 재시도와 실패, 모델 실패 문구, cite·숫자 확인 |
 | `tests/test_sources.py` | retrieval 응답 → 모델 입력 변환(빈 값·cite 없는 칸, 문장 나누기, 표 행, 뉴스 헤드라인, 공시 본문 제외), 범위 헤더, 판·공용 문서가 없을 때 부르지 않기, 오류 문구, OpenAI 호출, 등록 |
+| `tests/test_model_pins.py` | 모델 버전 파일(`models.env`) 읽기: 네 값 필수, 커밋은 40자리 해시 |
 | `tests/test_jupeter.py` | Jupeter-v1.1이 명세 1.0의 모든 칸(의견 3분류·예상 상승률·analysis_type·의제·히트맵·분기 있는 상위 칸·문장 가중치)을 채우는지, 모델 revision |
