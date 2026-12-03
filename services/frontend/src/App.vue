@@ -51,6 +51,7 @@ const selLink = ref<string | null>(null);
 // 카드를 고르면 그 카드와 선 하나로 이어진 카드만 밝게(카드 성격색), 나머지는 흐리게 (빈 곳 클릭 · Esc로 해제)
 const { active } = storeToRefs(cv);
 function selectLink(id: string) {
+  cv.error = "";
   selLink.value = id; active.value = null; cv.selected = [];
 }
 function selectCard(id: string) {
@@ -82,7 +83,7 @@ const allEdges = computed<Edge[]>(() => {
   for (const l of cv.links) out.push({ id: l.id, type: "link", source: l.source, target: l.target, ...edgeSides(l.source, l.target), markerEnd: MarkerType.ArrowClosed,
     data: { kind: LINK_KIND, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
     updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
-    class: [selLink.value === l.id ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: l.memo ? 2.2 : 1.6, opacity: 1 } });
+    class: [selLink.value === l.id ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: 2, opacity: 1 } });
   // 같은 개념 자동 점선은 없앰 (카드 태그는 분석 · 검색 추천에만 씀)
   return out;
 });

@@ -56,7 +56,7 @@ small{color:var(--t-cap);font-size:12px}
 
 /* ---------- 캔버스 ---------- */
 .flow{flex:1;background:var(--bg-grey);background-image:radial-gradient(var(--line-2) 1px,transparent 1px);background-size:20px 20px}
-.vue-flow__edge-path{stroke:var(--t-cap);stroke-width:1.5;opacity:.6}
+.vue-flow__edge-path{stroke:#8b93a1;stroke-width:2;opacity:1}
 
 /* ---------- 카드 ---------- */
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow);min-width:340px;overflow:hidden}
@@ -268,7 +268,7 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .tag{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:5px;background:var(--bg-grey);color:var(--t-sub);font-size:11px}
 .card.focus{box-shadow:0 0 0 3px var(--primary-text),var(--shadow-pop)}
 .vue-flow__handle{width:10px;height:10px;background:var(--surface);border:2px solid var(--primary-text)}
-.vue-flow__edge.sel .vue-flow__edge-path{stroke-width:4!important}
+.vue-flow__edge.sel .vue-flow__edge-path{stroke:#7c3aed!important;stroke-width:3!important;opacity:1}
 .vue-flow__edge-textbg{fill:var(--surface)}
 .vue-flow__edge-text{fill:var(--t-sub);font-size:11px;font-family:var(--font)}
 .linkbar button{height:32px;padding:0 12px;border-radius:var(--r-md);border:1px solid var(--line);background:var(--surface);font-weight:700;font-size:13px}
@@ -676,8 +676,8 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .vue-flow__edge.dim{opacity:.12}
 .vue-flow__edge.hot .vue-flow__edge-path{stroke-width:3!important;opacity:1}
 /* 비교 원본선: 평소 움직이지 않는 얇은 회색선, 고른 카드에 닿을 때만 보라·움직임 */
-.vue-flow__edge.src .vue-flow__edge-path{stroke:var(--line-2);stroke-width:1.2;opacity:1}
-.vue-flow__edge.src.hot .vue-flow__edge-path{stroke:var(--primary-text)}
+.vue-flow__edge.src .vue-flow__edge-path{stroke:#8b93a1;stroke-width:1.8;opacity:1}
+.vue-flow__edge.src.hot .vue-flow__edge-path{stroke:#5b6474}
 /* 범례 = 선 종류 토글 */
 .legend button{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border-radius:999px;font-size:12px;color:var(--t-sub)}
 .legend button:hover{background:var(--hover)}
@@ -1659,11 +1659,13 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .aview .doc p.note2{margin:-4px 0 16px;font-size:13px;line-height:1.7;color:var(--t-cap)}
 /* 분석 상단: 프로세스 바 위 여백 넓게 */
 .atop{padding-top:30px;padding-bottom:16px}
-/* ---- 사용자 연결선: 기본 점선, 메모가 있으면 진한 실선 + 작성자 아바타 ---- */
-.vue-flow__edge.nomemo .vue-flow__edge-path{stroke:var(--t-ph);stroke-dasharray:6 5;opacity:1}
-.vue-flow__edge.hasm .vue-flow__edge-path{stroke:var(--t-strong);stroke-dasharray:none;opacity:1}
-.eav{position:absolute;pointer-events:all;width:28px;height:28px;padding:0;display:grid;place-items:center;border-radius:50% 50% 50% 4px;
-  background:var(--c-memo);color:#1d1d1d;font-size:12.5px;font-weight:700;line-height:1;border:2px solid var(--surface);box-shadow:var(--shadow-pop);cursor:pointer}
+/* ---- 사용자 연결선: 기본 회색, 선택 시 보라색, 메모가 있으면 회색 선 위에 메모 아이콘 ---- */
+.vue-flow__edge.nomemo .vue-flow__edge-path{stroke:#8b93a1;stroke-dasharray:none;opacity:1}
+.vue-flow__edge.hasm .vue-flow__edge-path{stroke:#8b93a1;stroke-dasharray:none;opacity:1}
+.vue-flow__edge.sel .vue-flow__edge-path{stroke:#7c3aed!important;stroke-width:3!important;opacity:1}
+.eav{position:absolute;pointer-events:all;width:28px;height:28px;padding:0;display:grid;place-items:center;border-radius:8px;
+  background:var(--c-memo);color:#1d1d1d;border:2px solid var(--surface);box-shadow:var(--shadow-pop);cursor:pointer}
+.eav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .eav:hover{transform-origin:center}
 .eav[data-tip]:hover::after{white-space:normal;width:max-content;max-width:260px;text-align:left}
 /* ---- 카드 선택: 그림자는 그대로, 테두리만 굵고 진하게 ---- */
@@ -1817,7 +1819,7 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 /* #297 카드 · 연결선: 연결 점은 마우스를 올린 카드 · 누른 카드 · 선을 끄는 중에만, 선 끝점 손잡이는 선에 마우스를 올리거나 고른 선에만 */
 .vue-flow__node .vue-flow__handle:not(.hh){opacity:0;transition:opacity .12s}
 .vue-flow__node:hover .vue-flow__handle:not(.hh),.vue-flow__node.act .vue-flow__handle:not(.hh),.flow-wrap.linking .vue-flow__handle:not(.hh){opacity:1}
-.vue-flow__edge:hover .vue-flow__edgeupdater,.vue-flow__edge.sel .vue-flow__edgeupdater{fill:var(--surface);stroke:var(--primary-text);stroke-width:1.5}
+.vue-flow__edge:hover .vue-flow__edgeupdater,.vue-flow__edge.sel .vue-flow__edgeupdater{fill:var(--surface);stroke:#7c3aed;stroke-width:1.5}
 .vue-flow__edge:hover:not(.src) .vue-flow__edge-path{stroke-width:2.6!important}
 .selbox{position:absolute;z-index:5;pointer-events:none;border:1px solid var(--primary-text);background:color-mix(in srgb,var(--primary-text) 8%,transparent);border-radius:2px}
 /* 연결 점: 배율과 상관없이 화면에서 약 10px, 둘레 약 8px까지 잡힘(--iz = 100/배율). 위치는 Vue Flow translate(±50%,-50%)라 그대로 */
