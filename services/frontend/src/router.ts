@@ -1,5 +1,5 @@
 // 화면 상태 ↔ 주소 hash(#/canvas/12/analysis). 브라우저 뒤로가기·앞으로가기·새로고침이 앱 안에서 동작하게 한다(#360).
-// hash를 쓰는 이유: Electron(file://)·demo.html(파일 하나)·nginx 모두 서버 fallback 없이 새로고침된다.
+// hash를 쓰는 이유: demo.html(파일 하나)·nginx 모두 서버 fallback 없이 새로고침된다.
 export interface Route { canvasId: string; view: "canvas" | "analysis"; homePage: "pages" | "members" }
 
 export function parse(hash: string): Route {

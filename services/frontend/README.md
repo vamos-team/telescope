@@ -2,8 +2,8 @@
 
 Telescope 화면입니다. 흐름은 (사용자) 근거 데이터 수집 → (AI) 검토 → 질문 → 평가입니다. 부서 사람들이 페이지의 캔버스에 공시·IR·뉴스·사내 자료를 모으고 메모와 연결을 붙이면, 분석 화면에서 AI가 근거를 검토(주장 · 근거 충분/부족 · 지적 · 인사이트)하고 애널리스트 예상 질문을 만들며, 다음 분기 자료가 들어오면 평가합니다. 흐름은 [기획서](../docs/planning/기획서.md)를, 화면 구조는 [IA](../docs/frontend/ia.md)를, 서버 API는 [API 명세](../docs/frontend/api-spec.md)를 따릅니다.
 
-- 기술: Vue 3 + TypeScript, Vue Flow(캔버스), Pinia(상태), Vite(개발 서버·빌드), Electron(데스크톱 창)
-- 띄우는 곳: 브라우저(`npm run dev`)와 데스크톱 앱(`npm run electron:dev`)
+- 기술: Vue 3 + TypeScript, Vue Flow(캔버스), Pinia(상태), Vite(개발 서버·빌드)
+- 띄우는 곳: 브라우저(`npm run dev`)
 - 지금 상태: backend 연결 전입니다. 서버가 할 일은 `src/local/`이 브라우저 안에서 대신하고, 공시 표 · IR · 사내 자료의 수치 · 기사 · 링크는 팀이 만든 목업 자료입니다(5장, 원본은 6장). 자료 검색의 대시보드 · 회사 재무 값과 썸네일 뉴스 13건은 v01-stella 데모에서 가져온 실제 공시값 · 기사입니다(`src/local/dart.ts`, `src/local/news.json`).
 
 ## 1. 실행
@@ -12,7 +12,7 @@ Telescope 화면입니다. 흐름은 (사용자) 근거 데이터 수집 → (AI
 
 ```bash
 cd frontend
-npm install          # 처음 한 번. Electron 실행 파일도 함께 받음
+npm install          # 처음 한 번
 ```
 
 ### 1.1 브라우저로 띄우기 (실시간 반영)
@@ -21,30 +21,18 @@ npm install          # 처음 한 번. Electron 실행 파일도 함께 받음
 npm run dev
 ```
 
-터미널에 나오는 `http://localhost:5173`을 브라우저로 엽니다. 포트는 5173으로 고정이라, 이미 다른 앱이 쓰고 있으면 서버가 뜨지 않고 멈춥니다(Electron이 같은 주소를 열기 때문). `src/` 안의 `.vue`·`.ts`·`.css`를 저장하면 새로고침 없이 화면에 바로 반영됩니다(HMR). 끄려면 그 터미널에서 Ctrl+C를 누릅니다.
+터미널에 나오는 `http://localhost:5173`을 브라우저로 엽니다. 5173을 이미 다른 앱이 쓰고 있으면 다음 빈 포트로 뜨니 터미널에 나온 주소를 엽니다. `src/` 안의 `.vue`·`.ts`·`.css`를 저장하면 새로고침 없이 화면에 바로 반영됩니다(HMR). 끄려면 그 터미널에서 Ctrl+C를 누릅니다.
 
-### 1.2 Electron으로 띄우기
-
-```bash
-npm run electron:dev   # 개발 서버 + Electron 창. 코드를 저장하면 창에도 바로 반영
-npm run electron       # 배포용 빌드(dist/) 후 그 결과를 Electron 창으로 엶. 서버 없음
-```
-
-- `electron:dev`는 Vite 개발 서버와 Electron 창을 같이 띄웁니다. 서버가 뜰 때까지 창이 0.5초마다 다시 연결합니다. 창을 닫아도 개발 서버는 남으니 터미널에서 Ctrl+C로 함께 끕니다.
-- 이미 `npm run dev`를 켜 둔 상태라면 `npm run electron:open -- --dev`로 창만 띄웁니다.
-- Electron 진입 파일은 `electron/main.cjs`입니다. `package.json`이 ES 모듈 설정이라 CommonJS(`.cjs`)로 둡니다.
-- 브라우저, Electron 개발 서버 창, Electron 빌드 창은 저장소(localStorage)가 서로 다릅니다. 한 곳에서 만든 페이지는 다른 곳에서 보이지 않습니다.
-
-### 1.3 빌드
+### 1.2 빌드
 
 | 명령 | 결과 | 쓰는 곳 |
 |---|---|---|
-| `npm run build` | 타입 검사 + `dist/` | 배포(`Dockerfile`의 nginx), `npm run electron` |
+| `npm run build` | 타입 검사 + `dist/` | 배포(`Dockerfile`의 nginx) |
 | `npm run build:html` | 타입 검사 + `docs/frontend/demo.html` 한 파일 | 기획 문서에 붙이는 공유용. 서버 없이 더블클릭으로 열림 |
 | `npm run type-check` | 타입 검사만 | — |
 | `npm test` | 단위 테스트(vitest). 서버 연동 계층(`src/sync/`)의 묶음·재전송·글 충돌·번호 확인·원격 반영 | — |
 
-빌드는 상대 경로(`base: './'`)로 나와서 nginx 루트 배포와 Electron 파일 열기에 모두 쓸 수 있습니다.
+빌드는 상대 경로(`base: './'`)로 나와서 nginx 루트 배포와 `demo.html` 파일 열기에 모두 쓸 수 있습니다. 화면 위치는 주소 hash(`#/canvas/{id}/analysis`)에 기록해 서버 설정 없이 새로고침 · 뒤로가기가 동작합니다(#360).
 
 ## 2. 기본 흐름 확인
 
@@ -204,6 +192,5 @@ TEMPLATE_BACKEND=$T $T/.venv/bin/python scripts/make_data.py
 | `src/local/dashboard.ts` | 대시보드 패널 정의 · 배치 · 계산, 패널 → 컨텍스트 표 · 근거 줄 |
 | `src/local/news.json` | v01-stella 실제 뉴스 헤드라인 13건 (썸네일 포함) |
 | `src/local/data.json` | `data/demo/`를 합친 결과 (git 포함, 빌드에 들어감) |
-| `electron/main.cjs` | Electron 창. `--dev`면 개발 서버, 아니면 `dist/index.html` |
 | `scripts/make_data.py` | 루트 `data/demo/` → `src/local/data.json` 생성 |
 | `scripts/inline.mjs` | `build:html` 결과를 `docs/frontend/demo.html` 한 파일로 합침 |
