@@ -647,7 +647,7 @@ export const useCanvas = defineStore("canvas", {
       try { this.pendingMembers = (await fetchMembers("PENDING")).length; } catch { this.pendingMembers = null; }
     },
     async goHome(kicked = false) {
-      await this.flush(); this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked; this.canvasId = ""; this.canvasName = "";
+      await this.flush(); this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked && !!this.canvasId; this.canvasId = ""; this.canvasName = "";
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게

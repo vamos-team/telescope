@@ -718,27 +718,33 @@ watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { info
 // 화면 상태 ↔ 주소 hash(#360). 화면을 옮기면 기록을 쌓고, 뒤로가기·앞으로가기·새로고침은 주소에서 화면을 맞춘다
 const route = (): Route => ({ canvasId: cv.canvasId, view: view.value, homePage: cv.homePage });
 let routed = false, applying = false;  // routed: 로그인 뒤 첫 화면을 연 다음부터 기록. applying: 주소를 화면에 반영하는 중(중간 상태를 기록하지 않음)
+let navSeq = 0;  // 주소 반영 차례. 뒤로가기를 빠르게 여러 번 누르면 늦게 끝난 앞 차례는 탭 · 주소를 건드리지 않는다
 async function applyRoute(r: Route) {
+  const n = ++navSeq, stale = () => n !== navSeq;
   applying = true;
   try {
     if (r.canvasId && cv.canOpen(r.canvasId)) await cv.open(r.canvasId);
     else if (cv.canvasId) await cv.goHome();
+    if (stale()) return;
     await nextTick();  // 캔버스가 바뀌면 위 watch가 탭을 캔버스로 되돌리므로 그 뒤에 맞춘다
+    if (stale()) return;
     if (cv.canvasId) view.value = r.view;
     else cv.homePage = r.homePage === "members" && SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? "members" : "pages";
     await nextTick();
+    if (stale()) return;
     sync(route(), true);  // 열 수 없는 주소였으면 실제 화면 주소로 고쳐 쓴다
-  } finally { applying = false; }
+  } finally { if (!stale()) applying = false; }
 }
 watch(() => cv.user?.id, async (id) => {
   routed = false;
   if (id == null) { sync(parse(""), true); return; }  // 로그아웃: 보던 화면 주소를 남기지 않는다
   await applyRoute(parse(location.hash));  // 로그인·새로고침: 주소가 가리키는 화면으로
-  routed = cv.user?.id === id;
+  if (cv.user?.id === id) routed = true;
 });
 watch(() => [cv.canvasId, cv.homePage, view.value], () => {
+  const replace = cv.kickedOut; cv.kickedOut = false;  // 밀려난 전환에서 한 번만 쓰고 비운다(주소 반영 중이어도)
   if (!routed || applying) return;
-  sync(route(), cv.kickedOut); cv.kickedOut = false;
+  sync(route(), replace);
 });
 const onPop = () => { if (routed) void applyRoute(parse(location.hash)); };
 onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("popstate", onPop); window.addEventListener("keydown", key);
@@ -757,6 +763,10 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
   <LoginView v-else-if="!cv.user" />
   <template v-else>
   <HomeView v-if="!cv.canvasId" />
+  <!-- 홈에서도 오류를 보인다(없는 · 권한 없는 캔버스로 밀려난 안내, 목록 · 지우기 실패 등, #360) -->
+  <div v-if="!cv.canvasId && cv.error" class="linkbar err-bar home-err" role="alert">
+    <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
+  </div>
   <template v-else>
   <div class="bar">
     <h1 class="logo"><button class="home" title="홈 (모든 페이지)" aria-label="홈으로" @click="cv.goHome()"><Logo /></button></h1>

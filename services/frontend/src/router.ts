@@ -4,7 +4,11 @@ export interface Route { canvasId: string; view: "canvas" | "analysis"; homePage
 
 export function parse(hash: string): Route {
   const [a, id, v] = hash.replace(/^#\/?/, "").split("/");
-  if (a === "canvas" && id) return { canvasId: decodeURIComponent(id), view: v === "analysis" ? "analysis" : "canvas", homePage: "pages" };
+  if (a === "canvas" && id) {
+    let canvasId: string;
+    try { canvasId = decodeURIComponent(id); } catch { canvasId = ""; }  // 깨진 인코딩(%E0%A4%A 등)은 홈으로
+    if (canvasId) return { canvasId, view: v === "analysis" ? "analysis" : "canvas", homePage: "pages" };
+  }
   return { canvasId: "", view: "canvas", homePage: a === "members" ? "members" : "pages" };
 }
 
