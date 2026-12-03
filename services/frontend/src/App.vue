@@ -66,6 +66,7 @@ function selectCard(id: string) {
 // 선 종류: 사용자 연결, 비교 원본(비교 · 시각화 카드와 원본 표), 같은 개념(자동 점선)
 const SRC_KIND = "비교 원본", LINK_KIND = "연결";
 const shown = new Set<string>([LINK_KIND, SRC_KIND]);
+const edgeStyle = ref<"curve" | "step">("curve");  // 연결선 모양: curve(라운드 곡선) · step(둥근 각진선)
 
 // 카드 성격(강조색): dart 공시 / ir / news / internal / viz / memo
 const srcOf = (c: Card) => c.kind === "table" ? "dart" : c.kind === "doc" ? ({ ar: "ir" } as Record<string, string>)[api.docs.get(c.docId)?.kind ?? ""] ?? api.docs.get(c.docId)?.kind ?? "internal"
@@ -94,25 +95,26 @@ function sides(a: string, b: string) {
 const allEdges = computed<Edge[]>(() => {
   void finVersion.value;
   const cardById = new Map(cv.cards.map((c) => [c.id, c]));
+  const style = edgeStyle.value;
   const out: Edge[] = cv.cards.flatMap((c) => c.kind === "compare" || c.kind === "chart"
     ? c.sources.map((s) => ({
-      id: `${s}-${c.id}`, source: s, target: c.id, ...sides(s, c.id),
-      selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND },
+      id: `${s}-${c.id}`, type: "link", source: s, target: c.id, ...sides(s, c.id),
+      selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND, style },
     })) : []);
   // 대시보드 산출 근거 표 선(출처 일치·무메모)은 비교 원본과 같은 점선(src), 그 외는 사용자 실선(LinkEdge)
   for (const l of cv.links) {
     const evPair = !l.memo ? matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)) : null;
     if (evPair) {
       out.push({
-        id: l.id, source: evPair.table.id, target: evPair.dash.id, ...sides(evPair.table.id, evPair.dash.id),
-        selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND },
+        id: l.id, type: "link", source: evPair.table.id, target: evPair.dash.id, ...sides(evPair.table.id, evPair.dash.id),
+        selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND, style },
       });
       continue;
     }
     const selected = selLink.value === l.id;
     out.push({
       id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target),
-      data: { kind: LINK_KIND, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
+      data: { kind: LINK_KIND, style, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
       updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
       class: [selected ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: 2, opacity: 1 },
     });
@@ -308,11 +310,19 @@ function focusCard(id: string) {
   setTimeout(() => { if (cv.focus === id) cv.focus = null; }, 2000);
 }
 
-// 자동 배치: 연결된 묶음 안에서는 왼쪽→오른쪽(근거 여러 개는 세로 정렬 + 대상 가운데), 서로 연결되지 않은 묶음·독립 카드는 가로로 나란히 배치
+// 자동 배치: 연결된 묶음 안에서는 왼쪽→오른쪽(근거 오른쪽 맞춤 · 파생 세로 가운데, 곡선도 카드와 겹치지 않도록 열 간격·긴 선 회피 확보), 서로 연결되지 않은 묶음·독립 카드는 가로로 나란히 배치
 const GAP = 60;
+const COL_GAP = 160;
 function arrange() {
   stopFollowingByUser();
-  const size = (id: string) => flow.findNode(id)?.dimensions ?? { width: 400, height: 300 };
+  const cardById = new Map(cv.cards.map((c) => [c.id, c]));
+  const size = (id: string) => {
+    const d = flow.findNode(id)?.dimensions;
+    const k = cardById.get(id)?.kind;
+    const fw = k === "dash" ? 640 : k === "compare" || k === "chart" ? 460 : k === "memo" ? 280 : 420;
+    const fh = k === "dash" ? 360 : k === "memo" ? 180 : 300;
+    return { width: d && d.width > 0 ? d.width : fw, height: d && d.height > 0 ? d.height : fh };
+  };
   const cardIds = new Set(cv.cards.map((c) => c.id));
   const incoming = new Map<string, string[]>();
   const outgoing = new Map<string, string[]>();
@@ -321,7 +331,6 @@ function arrange() {
     const outs = outgoing.get(u) ?? []; if (!outs.includes(v)) { outs.push(v); outgoing.set(u, outs); }
     const ins = incoming.get(v) ?? []; if (!ins.includes(u)) { ins.push(u); incoming.set(v, ins); }
   };
-  const cardById = new Map(cv.cards.map((c) => [c.id, c]));
   for (const c of cv.cards) {
     if (c.kind === "compare" || c.kind === "chart") for (const s of c.sources) addEdge(s, c.id);
   }
@@ -392,7 +401,7 @@ function arrange() {
       const w = cols[ci].length ? Math.max(...cols[ci].map((id) => size(id).width)) : 400;
       colW[ci] = w;
       compRight = Math.max(compRight, cxPos + w);
-      cxPos += w + GAP * 2;
+      cxPos += w + COL_GAP;
     }
 
     const isDerived = (id: string) => {
@@ -402,7 +411,9 @@ function arrange() {
     const isEvidenceCard = (id: string) => !isDerived(id) && (outgoing.get(id)?.length ?? 0) > 0;
 
     // 왼쪽 열부터 오른쪽 열로 배치: 근거 카드는 열 안에서 오른쪽 맞춤, 파생 카드는 부모 세로 범위의 가운데에 정렬
+    // 중간 열을 건너뛰는 연결(col 차이 >= 2)이 있으면 중간 열 카드 아래로 배치해 곡선 모드에서도 선이 카드를 가로지르지 않게 한다
     const span = new Map<string, { top: number; bottom: number }>();
+    const colBottom = new Array<number>(maxCol + 1).fill(baseY);
     for (let ci = 0; ci <= maxCol; ci++) {
       const list = [...cols[ci]].sort((a, b) => {
         const avg = (id: string) => {
@@ -414,14 +425,23 @@ function arrange() {
       let curY = baseY;
       for (const id of list) {
         const { width: w, height: h } = size(id);
-        const ps = (incoming.get(id) ?? []).map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
+        const ins = incoming.get(id) ?? [];
+        const ps = ins.map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
+        let skipClearY = baseY;
+        for (const p of ins) {
+          const pCol = col.get(p) ?? 0;
+          if (ci - pCol >= 2) {
+            for (let mid = pCol + 1; mid < ci; mid++) skipClearY = Math.max(skipClearY, colBottom[mid] + GAP);
+          }
+        }
         const desiredY = ps.length
           ? Math.round((Math.min(...ps.map((s) => s.top)) + Math.max(...ps.map((s) => s.bottom))) / 2 - h / 2)
           : curY;
-        const y = Math.max(curY, desiredY);
+        const y = Math.max(curY, desiredY, skipClearY);
         const x = isEvidenceCard(id) ? colX[ci] + colW[ci] - w : colX[ci];
         cv.move(id, x, y);
         span.set(id, { top: y, bottom: y + h });
+        colBottom[ci] = Math.max(colBottom[ci], y + h);
         curY = y + h + GAP;
       }
     }
@@ -808,6 +828,10 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
             </div>
           </Panel>
           <Panel position="top-right" class="tools">
+            <div class="seg" role="group" aria-label="연결선 모양">
+              <button :aria-pressed="edgeStyle === 'curve'" @click="edgeStyle = 'curve'">곡선</button>
+              <button :aria-pressed="edgeStyle === 'step'" @click="edgeStyle = 'step'">직각</button>
+            </div>
             <div class="seg" role="group" aria-label="표시 단위">
               <button :aria-pressed="cv.unit === 'raw'" @click="cv.unit = 'raw'">원본 단위</button>
               <button :aria-pressed="cv.unit === 'bil'" @click="cv.unit = 'bil'">십억원</button>
