@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from job_shell.jobs.pipeline import JobContext, PipelineError
+from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
 
 from analysis import make_analysis_pipeline
 from analysis.nodes.expand import expand
@@ -67,9 +67,10 @@ class Recorder:
         return self.server
 
 
-def ctx(allowed=("41",)) -> JobContext:
+def ctx(allowed=("41",), data_version=True) -> JobContext:
+    scope = DataVersionScope(id=DATA_VERSION["id"], duckdb_path=DATA_VERSION["duckdb_path"]) if data_version else None
     return JobContext(job_id="job-9", as_of_date=AS_OF,
-                      allowed_document_version_ids=None if allowed is None else frozenset(allowed))
+                      allowed_document_version_ids=None if allowed is None else frozenset(allowed), data_version=scope)
 
 
 def card(table_id=TABLE_ID, rows=(0, 1, 2), cols=(0, 1, 2, 3), vcol=0, cid="t1"):
@@ -94,23 +95,36 @@ def run(*cards, recorder=None, llm=None):
 # ---------- 범위 헤더 ----------
 
 def test_scope_headers_come_from_job_only():
-    h = scope_headers(ctx(("52", "41")), DATA_VERSION, "k")
+    h = scope_headers(ctx(("52", "41")), "k")
     assert h == {"X-Internal-Api-Key": "k", "X-Scope-Job-Id": "job-9", "X-Scope-As-Of-Date": "2026-08-31",
                  "X-Scope-Data-Version-Id": "7", "X-Scope-Duckdb-Path": "duckdb/finance-7.duckdb",
                  "X-Scope-Allowed-Document-Ids": "41,52"}
 
 
 def test_scope_headers_leave_out_missing_scope():
-    h = scope_headers(ctx(None), None, "k")
+    h = scope_headers(ctx(None, data_version=False), "k")
     assert set(h) == {"X-Internal-Api-Key", "X-Scope-Job-Id", "X-Scope-As-Of-Date"}
-    assert scope_headers(ctx(()), None, "k")["X-Scope-Allowed-Document-Ids"] == ""  # 빈 목록은 허용 문서 0개
+    assert scope_headers(ctx((), data_version=False), "k")["X-Scope-Allowed-Document-Ids"] == ""  # 빈 목록은 허용 문서 0개
 
 
 def test_from_env_needs_url_and_key(monkeypatch):
-    monkeypatch.delenv("RETRIEVAL_URL", raising=False)
+    monkeypatch.delenv("RETRIEVAL_SERVICE_BASE_URL", raising=False)
     monkeypatch.setenv("INTERNAL_API_KEY", "k")
     with pytest.raises(RuntimeError):
         RetrievalClient.from_env()
+
+
+def test_from_env_shares_prediction_settings(monkeypatch):
+    """질문 생성과 같은 주소·키·시간 제한 변수를 쓰고, 주소 뒤에 /mcp를 붙여 연결한다."""
+    seen = {}
+    monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://retrieval:8000/")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("RETRIEVAL_TIMEOUT_SECONDS", "12")
+    monkeypatch.setattr("analysis.retrieval.StreamableHttpTransport",
+                        lambda url, headers: seen.update(url=url, headers=headers))
+    client = RetrievalClient.from_env()
+    client._connect({"X-Internal-Api-Key": "k"})
+    assert (seen["url"], client.timeout, client.api_key) == ("http://retrieval:8000/mcp", 12.0, "k")
 
 
 # ---------- 표 변환 ----------
