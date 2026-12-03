@@ -18,9 +18,13 @@ const groups = computed(() => {
   for (const c of cv.cards) {
     if (c.kind === "table") {
       let t: ReturnType<typeof api.tableInfo> | null = null;
-      try { t = api.tableInfo(c.tableId); } catch { /* 원본 없음 (적재 판 변경 등) */ }
-      g["공시 표"].push(t ? { id: c.id, title: t.title, sub: `${t.period || t.basis} · ${c.rows.length}행`, co: t.company, src: "dart" }
-        : { id: c.id, title: "원본 없음", sub: c.tableId, src: "dart" });
+      try { t = api.tableInfo(c.tableId); } catch { /* 원본 없음 또는 불러오는 중 */ }
+      if (t) {
+        g["공시 표"].push({ id: c.id, title: t.title, sub: `${t.period || t.basis} · ${c.rows.length}행`, co: t.company, src: "dart" });
+      } else {
+        const st = api.tableStatus(c.tableId);
+        g["공시 표"].push({ id: c.id, title: st === "loading" || st === "idle" ? "표 불러오는 중…" : "원본 없음", sub: c.tableId, src: "dart" });
+      }
     }
     else if (c.kind === "doc") { const d = api.docs.get(c.docId); if (d) g[SRC_GROUP[d.kind]].push({ id: c.id, title: docTitle(d), sub: `${KIND_LABEL[d.kind]} · ${d.publisher} · ${d.date}`, co: d.company, src: d.kind }); }
     else if (c.kind === "compare" || c.kind === "chart") g["비교·시각화"].push({ id: c.id, title: "계정 대응 비교", sub: `표 ${c.sources.length}개`, src: "viz" });

@@ -314,10 +314,16 @@ export interface ServerFilingTableRow {
   values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
 }
 
+export interface ServerColPeriod {
+  type?: string | null;
+  start?: string | null;
+  end?: string | null;
+}
+
 export interface ServerFilingTable {
   tableId: string; rceptNo: string; company: string; title: string; noteNo: string | null;
   rceptDate?: string | null; basis: string; period: string; unit: string;
-  caption?: string[]; cols: string[]; rows: ServerFilingTableRow[];
+  caption?: string[]; cols: string[]; colPeriods?: (ServerColPeriod | null)[]; rows: ServerFilingTableRow[];
   headerRows?: number; labelCols?: number; raw?: [string, string, number, number, number][][];
 }
 

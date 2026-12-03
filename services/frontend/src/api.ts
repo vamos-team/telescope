@@ -1,9 +1,10 @@
 // 백엔드(FastAPI)와 같은 타입. 호출은 브라우저 내 구현으로 대신한다.
 export interface Row { r: number; label: string; path: string; grp: string; depth: number; notes: string[];
   values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null }
+export interface ColPeriod { type?: string | null; start?: string | null; end?: string | null }
 export interface SourceTable { table_id: string; rcept_no: string; company: string; title: string; note_no: string | null;
   rcept_date?: string | null; basis: string; period: string; unit: string; caption: string[]; header_rows: number; label_cols: number;
-  cols: string[]; rows: Row[]; raw: [string, string, number, number, number][][] }
+  cols: string[]; col_periods?: (ColPeriod | null)[]; rows: Row[]; raw: [string, string, number, number, number][][] }
 export interface SearchResult { table_id: string; company: string; title: string; basis: string; period: string;
   unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[] }
 export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null }
@@ -37,6 +38,7 @@ export interface Context { layers: Record<string, string>; hashes: Record<string
 
 // 로컬 모드: src/local/server.ts의 브라우저 내 구현을 쓴다.
 // 서버 공시 모드(FILING_SYNC_MODE=server): 공시 검색·표는 research API로 받고 캐시에 넣어 compare·컨텍스트가 그대로 쓴다.
+import { shallowReactive } from "vue";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
 import { fetchFilingTable, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
@@ -55,6 +57,7 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
     rcept_date: r.rceptDate ?? null, basis: r.basis, period: r.period, unit: r.unit,
     caption: r.caption ?? [], header_rows: r.headerRows ?? 1, label_cols: r.labelCols ?? 1,
     cols: r.cols ?? [],
+    col_periods: r.colPeriods?.map((p) => p ? { type: p.type ?? null, start: p.start ?? null, end: p.end ?? null } : null),
     rows: (r.rows ?? []).map((row) => ({
       r: row.r, label: row.label, path: row.path ?? "", grp: row.grp ?? "", depth: row.depth ?? 0,
       notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
@@ -64,18 +67,30 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
   };
 }
 
+export type TableFetchStatus = "ready" | "loading" | "missing" | "idle";
 const inFlightTables = new Map<string, Promise<SourceTable>>();
+const tableFetchStates = shallowReactive(new Map<string, "loading" | "missing">());
 async function fetchServerTable(id: string): Promise<SourceTable> {
   try { return local.getCachedTable(id); } catch { /* 캐시 미스 */ }
   const existing = inFlightTables.get(id);
   if (existing) return existing;
+  tableFetchStates.set(id, "loading");
   const req = fetchFilingTable(id).then((res) => {
     const tbl = toSourceTable(res);
     local.cacheTable(tbl);
+    tableFetchStates.delete(id);
     return tbl;
+  }, (err) => {
+    tableFetchStates.set(id, "missing");
+    throw err;
   }).finally(() => { inFlightTables.delete(id); });
   inFlightTables.set(id, req);
   return req;
+}
+
+function getTableStatus(id: string): TableFetchStatus {
+  if (FILING_SYNC_MODE !== "server") return local.tryTable(id) ? "ready" : "missing";
+  try { local.getCachedTable(id); return "ready"; } catch { return tableFetchStates.get(id) ?? "idle"; }
 }
 
 const p = <T>(f: () => T) => new Promise<T>((ok, no) => { try { ok(f()); } catch (e) { no(e); } });
@@ -83,6 +98,8 @@ export const api = {
   search: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => xs.map(toSearchResult)) : p(() => local.search(q)),
   table: (id: string) => FILING_SYNC_MODE === "server" ? fetchServerTable(id) : p(() => local.table(id)),
   tableInfo: (id: string) => FILING_SYNC_MODE === "server" ? local.getCachedTable(id) : local.table(id),  // 동기 조회 (목록 표시용)
+  tableStatus: (id: string): TableFetchStatus => getTableStatus(id),
+  resetTableStatus: () => { tableFetchStates.clear(); },
   postEvents: (sid: string, events: CanvasEvent[]) => p(() => local.postEvents(sid, events)),
   compare: (sid: string, cardId: string) => p(() => local.compare(sid, cardId)),
   meta: FILING_SYNC_MODE === "server" ? { ...local.meta, example: null } : local.meta,

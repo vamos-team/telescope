@@ -23,7 +23,7 @@ interface Workspace { cards: Map<string, WCard>; links: Map<string, Link>; memos
 
 const TABLES = new Map((data.tables as unknown as SourceTable[]).map((t) => [t.table_id, t]));
 const DASH_TABLES = new Map((dashTables as unknown as SourceTable[]).map((t) => [t.table_id, t]));
-const CACHED_TABLES = new Map<string, SourceTable>();
+const CACHED_TABLES = shallowReactive(new Map<string, SourceTable>());
 const CONCEPTS = data.concepts as Concept[];
 
 const norm = (s: string) => (s ?? "").replace(/\s+/g, "").toLowerCase();
@@ -53,7 +53,7 @@ export const clearTableCache = () => { CACHED_TABLES.clear(); };
 export const table = (id: string) => {
   const t = CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id); if (!t) throw new Error(`table ${id} not found`); return t;
 };
-const tryTable = (id: string) => CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id);
+export const tryTable = (id: string) => CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id);
 
 // ---------- 검색: 문자 bigram BM25 + 개념 사전 확장, RRF ----------
 const IDX = [...TABLES.values()].flatMap((t) => t.rows.map((row) => ({ t, r: row.r, label: row.label })));
@@ -227,13 +227,22 @@ function compareCard(w: Workspace, cmp: WCard, strict: boolean): CompareResult |
   };
 
   // ① 표준 계정(stdConceptId) 일치: 2개 그룹 이상이면 묶음(한 그룹에 여럿이면 Σ, 같은 원본 셀 중복은 제외)
+  // 기초/기말 잔액처럼 같은 표준 계정에 시점·의미가 다른 행이 함께 있으면 별도 행으로 분리해 합산하지 않는다.
+  const balanceRole = (label: string, path = ""): "" | "begin" | "end" => {
+    const s = `${label} ${path}`;
+    if (/기초|전기말|opening|beginning/i.test(s)) return "begin";
+    if (/기말|당기말|closing|ending/i.test(s)) return "end";
+    return "";
+  };
   const byStd = new Map<string, { keys: string[]; parts: Part[]; seenCells: Set<string> }[]>();
   G.forEach((g, gi) => { for (const [card, t] of g.cards) for (const r of card.rows) {
     const row = t.rows[r];
     if (!row?.stdConceptId || row.values.every((v) => v == null)) continue;
     const key = `${card.card_id}|${r}`;
-    if (!byStd.has(row.stdConceptId)) byStd.set(row.stdConceptId, G.map(() => ({ keys: [], parts: [], seenCells: new Set<string>() })));
-    const bucket = byStd.get(row.stdConceptId)![gi];
+    const role = balanceRole(row.label, row.path);
+    const stdKey = role ? `${row.stdConceptId}|${role}` : row.stdConceptId;
+    if (!byStd.has(stdKey)) byStd.set(stdKey, G.map(() => ({ keys: [], parts: [], seenCells: new Set<string>() })));
+    const bucket = byStd.get(stdKey)![gi];
     bucket.keys.push(key);
     const p = part(card, t, r, row.label);
     if (!bucket.seenCells.has(p.cell_id)) {

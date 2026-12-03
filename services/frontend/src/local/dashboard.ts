@@ -1,7 +1,7 @@
 // 자료 검색 대시보드 · 회사 재무 · 인사이트 패널 레지스트리 (v01-stella DART 대시보드를 패널 단위로 옮김). 값은 dart.ts (DART 공시, 억원)
 // 패널 하나 = 자료 검색 화면의 카드 하나 = 캔버스 대시보드 카드 하나. 비율·합계·증감은 모두 여기서 코드로 계산한다 (LLM에 맡기지 않음)
 // 실제 서비스: GET /api/v1/dashboard 가 같은 모양(패널 id · 제목 · 기준 · 차트 데이터)을 돌려준다
-import { YEARS as YR, QP, PEERS, CONS, SEP, CAPEX, PEER, PEER_DEP, QTR, OPEX_2025, OP_BRIDGE, CASH_BRIDGE, ANNUAL_INSIGHTS, findMetricValues, type Peer } from "./dart";
+import { YEARS as YR, QP, PEERS, CONS, SEP, CAPEX, PEER, PEER_DEP, QTR, OPEX_2025, OP_BRIDGE, CASH_BRIDGE, ANNUAL_INSIGHTS, finVersion, findMetricValues, type Peer } from "./dart";
 import { quarterIndex, withinQuarter } from "./period";
 
 export type Fmt = (v: number) => string;
@@ -45,6 +45,38 @@ const peerSeries = (f: (k: Peer, p: ReturnType<typeof p3>) => number[]) => {
 const nan = (f: Fmt): Fmt => (v) => Number.isNaN(v) ? "—" : f(v);
 const f1 = nan((v) => v.toFixed(1)), fp = nan((v) => v.toFixed(1) + "%"), f2 = nan((v) => v.toFixed(2));
 const qPer = `(${QTR.lab[0]}–${last(QTR.lab)})`;
+
+/** 연간 인사이트 제목을 실제 적재된 3사 값에서 계산한다. 값이 부족하면 strict=true일 때 null, 아니면 확인 가능한 중립 제목 반환. */
+export function annualInsightTitle(id: "ins_op" | "ins_capex", strict = false): string | null {
+  void finVersion.value;
+  const metric = id === "ins_op" ? "op" : "capex";
+  const periods = id === "ins_op" ? ["2024", "2025"] : ["2023", "2024", "2025"];
+  const vals = findMetricValues([metric], PEERS, periods, "consolidated");
+  const byKey = new Map<string, number>();
+  for (const v of vals) {
+    if (v.value != null && Number.isFinite(v.value)) byKey.set(`${v.company}|${v.period}`, v.value);
+  }
+  for (const co of PEERS) for (const p of periods) {
+    if (!byKey.has(`${co}|${p}`)) {
+      if (strict) return null;
+      return id === "ins_op" ? "2025년 3사 영업이익" : "2023–2025년 3사 CapEx";
+    }
+  }
+  if (id === "ins_op") {
+    const down = PEERS.filter((c) => byKey.get(`${c}|2025`)! < byKey.get(`${c}|2024`)!);
+    const up = PEERS.filter((c) => byKey.get(`${c}|2025`)! > byKey.get(`${c}|2024`)!);
+    if (down.length === 1 && up.length === 2) return `3사 중 ${down[0]}만 2025년 영업이익이 줄었어요`;
+    if (up.length === 1 && down.length === 2) return `3사 중 ${up[0]}만 2025년 영업이익이 늘었어요`;
+    if (down.length === 3) return "3사 모두 2025년 영업이익이 줄었어요";
+    if (up.length === 3) return "3사 모두 2025년 영업이익이 늘었어요";
+    return "2025년 3사 영업이익";
+  }
+  const down2 = PEERS.filter((c) => byKey.get(`${c}|2024`)! < byKey.get(`${c}|2023`)! && byKey.get(`${c}|2025`)! < byKey.get(`${c}|2024`)!);
+  const up25 = PEERS.filter((c) => byKey.get(`${c}|2025`)! > byKey.get(`${c}|2024`)!);
+  if (down2.length && up25.length) return `${down2.join("·")}는 2년째 CapEx를 줄였고 ${up25.join("·")}는 2025년에 늘렸어요`;
+  if (down2.length === 3) return "3사 모두 2년째 CapEx를 줄였어요";
+  return "2023–2025년 3사 CapEx";
+}
 
 // ---------- 패널 ----------
 const PANELS: Panel[] = [
@@ -139,13 +171,18 @@ const PANELS: Panel[] = [
     metrics: [{ tag: "rev", unit: "억원" }, { tag: "opi", unit: "억원" }, { tag: "opm", unit: "%" }, { tag: "debt_ratio", unit: "%" }, { tag: "capex", unit: "억원" }],
     rows: PEERS.map((k) => { const p = m[k]; return { n: k, b: k === "SKT", v: [last(p.rev), last(p.op), (last(p.op) / last(p.rev)) * 100, (last(p.L) / last(p.E)) * 100, last(p.cx)] }; }) }; } },
 
-  // 인사이트 (연간, 사실 표 + 미연결 안내)
-  ...ANNUAL_INSIGHTS.map((x): Panel => ({ id: x.id, title: x.t, sub: x.ft, span: 6, unit: "억원", insight: true, chart: () => {
-    const m = p3();
-    const row = (n: string, a: number, b: number, u = "") => ({ n, b: n.startsWith("SKT"), v: [com(a) + u, com(b) + u, sgn(pct(b, a))] });
-    if (x.id === "ins_op") return { type: "table", cols: ["2024", "2025", "증감"], hl: "", rows: PEERS.map((k) => row(k, m[k].op[3], m[k].op[4])) };
-    return { type: "table", cols: ["2023", "2025", "증감"], hl: "", rows: PEERS.map((k) => row(k, m[k].cx[2], m[k].cx[4])) };
-  } })),
+  // 인사이트 (연간, 사실 표 + 미연결 안내 — 제목은 실제 적재된 3사 값으로 동적 계산)
+  ...ANNUAL_INSIGHTS.map((x): Panel => ({
+    id: x.id,
+    get title() { return annualInsightTitle(x.id, false)!; },
+    sub: x.ft, span: 6, unit: "억원", insight: true,
+    chart: () => {
+      const m = p3();
+      const row = (n: string, a: number, b: number, u = "") => ({ n, b: n.startsWith("SKT"), v: [com(a) + u, com(b) + u, sgn(pct(b, a))] });
+      if (x.id === "ins_op") return { type: "table", cols: ["2024", "2025", "증감"], hl: "", rows: PEERS.map((k) => row(k, m[k].op[3], m[k].op[4])) };
+      return { type: "table", cols: ["2023", "2025", "증감"], hl: "", rows: PEERS.map((k) => row(k, m[k].cx[2], m[k].cx[4])) };
+    },
+  })),
 ];
 export const panelOf = (id: string) => PANELS.find((p) => p.id === id);
 // 자료 검색 화면 배치: 탭(대시보드 · 회사 재무 하위 탭 · 인사이트) → 패널 id
