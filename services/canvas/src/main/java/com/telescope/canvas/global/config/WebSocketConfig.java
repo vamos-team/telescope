@@ -2,6 +2,7 @@ package com.telescope.canvas.global.config;
 
 import com.telescope.canvas.canvas.controller.CanvasOutboundInterceptor;
 import com.telescope.canvas.canvas.controller.CanvasStompInterceptor;
+import com.telescope.canvas.canvas.service.CanvasDeliveryTimer;
 import com.telescope.common.auth.StompAuthChannelInterceptor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final StompAuthChannelInterceptor authInterceptor;
     private final CanvasStompInterceptor canvasInterceptor;
     private final CanvasOutboundInterceptor outboundInterceptor;
+    private final CanvasDeliveryTimer deliveryTimer;
 
     /** 허용할 화면 출처. 인증은 토큰으로 하므로 기본은 모두 허용하고, 필요하면 환경변수로 좁힌다. */
     @Value("${app.websocket.allowed-origin-patterns:*}")
@@ -85,9 +87,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         registration.interceptors(authInterceptor, canvasInterceptor);
     }
 
-    /** 나가는 메시지: 권한이 남아 있는 세션에만 캔버스 메시지를 보낸다. */
+    /** 나가는 메시지: 권한이 남아 있는 세션에만 캔버스 메시지를 보내고, 보낸 변경의 전달 지연을 잰다. */
     @Override
     public void configureClientOutboundChannel(ChannelRegistration registration) {
-        registration.interceptors(outboundInterceptor);
+        registration.interceptors(outboundInterceptor, deliveryTimer);
     }
 }

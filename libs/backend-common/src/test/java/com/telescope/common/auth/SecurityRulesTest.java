@@ -55,6 +55,15 @@ class SecurityRulesTest {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
     }
 
+    /** 지표 수집기는 토큰이 없어 prometheus만 공개다(#295). 다른 관리 경로는 인증이 필요하다. */
+    @Test
+    void 지표는_토큰_없이_열리고_다른_관리_경로는_막힌다() throws Exception {
+        // 이 테스트 앱은 지표를 켜지 않아 404다. 401이 아니면 인증 없이 통과한 것이다
+        mvc.perform(get("/actuator/prometheus")).andExpect(status().isNotFound());
+        mvc.perform(get("/actuator/metrics")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/actuator/env")).andExpect(status().isUnauthorized());
+    }
+
     /** 로그인은 토큰을 받기 전에 부르므로 공개다. 틀린 사번이면 인증 오류(A002)가 아니라 로그인 실패(A001)여야 한다. */
     @Test
     void 로그인은_토큰_없이_불러도_인증_오류가_아니다() throws Exception {

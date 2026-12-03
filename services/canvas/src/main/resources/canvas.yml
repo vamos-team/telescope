@@ -24,6 +24,17 @@ app:
     secret: ${JWT_SECRET:}
     access-token-expiry: ${JWT_ACCESS_TOKEN_EXPIRY:1h}
 
+# 확장 판단 지표(#295, canvas.md 15장). Ingress가 /actuator로 보내지 않아 클러스터 안에서만 읽는다
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+
 logging:
   pattern:
     level: "%5p [%X{requestId:-}]"
