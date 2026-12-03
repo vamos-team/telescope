@@ -9,8 +9,7 @@ import os
 import sys
 from typing import Any
 
-from prediction.model_pins import (CHECKPOINT_FILE, DEFAULT_EMBED_MODEL, DEFAULT_EMBED_REVISION, DEFAULT_MODEL_REPO,
-                                   DEFAULT_MODEL_REVISION, download)
+from prediction.model_pins import CHECKPOINT_FILE, ModelPins, download, read_file
 from prediction.schema import ModelInfo, PredictionInput, PredictionOutput
 
 
@@ -30,35 +29,25 @@ class JupeterBackend:
         self._info = info
 
     @classmethod
-    def load(
-        cls,
-        repo: str | None = None,
-        revision: str | None = None,
-        embed_model: str | None = None,
-        embed_revision: str | None = None,
-        device: str | None = None,
-    ) -> "JupeterBackend":
-        """코드·가중치·임베더를 커밋 고정으로 받는다. 인자가 없으면 환경변수, 그다음 고정 기본값."""
+    def load(cls, pins: ModelPins | None = None, device: str | None = None) -> "JupeterBackend":
+        """코드·가중치·임베더를 커밋 고정으로 받는다. 버전은 services/agent/models.env에서 읽는다."""
         from sentence_transformers import SentenceTransformer
 
-        repo = repo or os.environ.get("PREDICTION_MODEL_REPO") or DEFAULT_MODEL_REPO
-        revision = revision or os.environ.get("PREDICTION_MODEL_REVISION") or DEFAULT_MODEL_REVISION
-        embed_model = embed_model or os.environ.get("PREDICTION_EMBED_MODEL") or DEFAULT_EMBED_MODEL
-        embed_revision = embed_revision or os.environ.get("PREDICTION_EMBED_REVISION") or DEFAULT_EMBED_REVISION
+        pins = pins or read_file()
         device = device or pick_device()
 
-        root, embed_path = download(repo, revision, embed_model, embed_revision)
+        root, embed_path = download(pins)
         if root not in sys.path:
             sys.path.insert(0, root)  # 저쪽 코드는 jupeter_v1을 최상위 패키지로 import한다
         from jupeter_v1.inference import JupeterV1Predictor
 
         predictor = JupeterV1Predictor(
             ckpt_path=os.path.join(root, CHECKPOINT_FILE),
-            embed_model_id=embed_model,
+            embed_model_id=pins.embed_model,
             device=device,
             embedder=SentenceTransformer(embed_path, device=device),
         )
-        info = {"name": repo, "revision": revision, "embed_model": embed_model, "embed_revision": embed_revision}
+        info = {"name": pins.repo, "revision": pins.revision, "embed_model": pins.embed_model, "embed_revision": pins.embed_revision}
         return cls(predictor, info)
 
     def predict(self, inp: PredictionInput | dict[str, Any]) -> PredictionOutput:

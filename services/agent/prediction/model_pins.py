@@ -1,26 +1,59 @@
-"""예측모델·문장 임베더의 고정 커밋과 내려받기.
+"""예측모델·문장 임베더의 버전 읽기와 내려받기. 버전 값은 `services/agent/models.env`에만 둔다.
 
-agent base 이미지(`services/agent/base.Dockerfile`)가 이 파일만 복사해 실행해서 모델을 이미지에 미리 받아 둔다.
-그래서 이 파일은 표준 라이브러리 밖의 모듈을 맨 위에서 import하지 않는다. 커밋을 바꾸면 base 이미지도 다시 만들어진다.
+agent base 이미지(`services/agent/base.Dockerfile`)가 이 파일과 models.env만 복사해 실행해서 모델을 이미지에 미리 받아 둔다.
+그래서 이 파일은 표준 라이브러리 밖의 모듈을 맨 위에서 import하지 않는다.
 """
 
-DEFAULT_MODEL_REPO = "skala3-telescope/Jupeter-v1.1"
-DEFAULT_MODEL_REVISION = "7d0b3fa1f550b147b6102a10a30c0a605090aa94"
-DEFAULT_EMBED_MODEL = "skala3-telescope/kf_deberta_ft-finale"
-DEFAULT_EMBED_REVISION = "7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa"
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+PINS_FILE = Path(__file__).resolve().parents[1] / "models.env"
 CHECKPOINT_FILE = "best_jupeter_v1.pt"
 MODEL_PATTERNS = ["jupeter_v1/*", CHECKPOINT_FILE]
+_FIELDS = {
+    "repo": "PREDICTION_MODEL_REPO",
+    "revision": "PREDICTION_MODEL_REVISION",
+    "embed_model": "PREDICTION_EMBED_MODEL",
+    "embed_revision": "PREDICTION_EMBED_REVISION",
+}
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-def download(repo: str = DEFAULT_MODEL_REPO, revision: str = DEFAULT_MODEL_REVISION,
-             embed_model: str = DEFAULT_EMBED_MODEL, embed_revision: str = DEFAULT_EMBED_REVISION) -> tuple[str, str]:
+@dataclass(frozen=True)
+class ModelPins:
+    repo: str
+    revision: str
+    embed_model: str
+    embed_revision: str
+
+
+def read_file(path: Path = PINS_FILE) -> ModelPins:
+    """models.env의 값. 네 값이 모두 있어야 하고 커밋은 40자리 해시여야 한다(브랜치 이름이면 받을 때마다 바뀔 수 있다)."""
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    missing = [env for env in _FIELDS.values() if not values.get(env)]
+    if missing:
+        raise ValueError(f"{path}에 값이 없습니다: {', '.join(missing)}")
+    pins = ModelPins(**{field: values[env] for field, env in _FIELDS.items()})
+    for env, commit in (("PREDICTION_MODEL_REVISION", pins.revision), ("PREDICTION_EMBED_REVISION", pins.embed_revision)):
+        if not _COMMIT.fullmatch(commit):
+            raise ValueError(f"{path}의 {env}는 40자리 커밋 해시여야 합니다")
+    return pins
+
+
+def download(pins: ModelPins) -> tuple[str, str]:
     """(모델 코드·가중치 경로, 임베더 경로). 캐시(HF_HOME)에 있으면 받지 않는다."""
     from huggingface_hub import snapshot_download
 
-    root = snapshot_download(repo, revision=revision, allow_patterns=MODEL_PATTERNS)
-    embed_path = snapshot_download(embed_model, revision=embed_revision)
+    root = snapshot_download(pins.repo, revision=pins.revision, allow_patterns=MODEL_PATTERNS)
+    embed_path = snapshot_download(pins.embed_model, revision=pins.embed_revision)
     return root, embed_path
 
 
 if __name__ == "__main__":
-    print(*download(), sep="\n")
+    print(*download(read_file()), sep="\n")
