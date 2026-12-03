@@ -1,5 +1,6 @@
 // 홈 화면 캔버스 축소 미리보기(썸네일)의 데이터 모델과 레이아웃 · 연결선 · viewBox 계산 유틸리티.
 import { UNIT_TO_BIL, type Doc, type SourceTable } from "../api";
+import { matchDashEvidencePair } from "../local/dashboard";
 import type { Card, Link } from "../stores/canvas";
 
 export interface PreviewCard {
@@ -223,6 +224,14 @@ export function computeThumbnailLayout(preview: CanvasPreview | null | undefined
     const source = byId.get(l.source);
     const target = byId.get(l.target);
     if (!source || !target) continue;
+    const evPair = !l.hasMemo ? matchDashEvidencePair(source.card, target.card) : null;
+    if (evPair) {
+      const evSource = byId.get(evPair.table.id) ?? source;
+      const evTarget = byId.get(evPair.dash.id) ?? target;
+      const curve = edgeCurve(evSource, evTarget);
+      edges.push({ id: `src-${l.id}`, kind: "src", hasMemo: false, ...curve });
+      continue;
+    }
     const curve = edgeCurve(source, target);
     edges.push({ id: `lnk-${l.id}`, kind: "link", hasMemo: !!l.hasMemo, ...curve });
   }

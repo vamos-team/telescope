@@ -2,7 +2,7 @@
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
 import { acceptHMRUpdate, defineStore } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc } from "../api";
-import { panelEvidenceSources, panelOf } from "../local/dashboard";
+import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
 import type { Question, Session } from "../local/ai";
@@ -1080,6 +1080,17 @@ export const useCanvas = defineStore("canvas", {
       }
       return { created, linked, failed, cardIds };
     },
+    /** 대시보드 산출 근거 점선으로만 연결되어 있고 다른 연결·비교표·메모·수정값이 없는 순수 근거 표인지 여부 */
+    isPureDashEvidenceTable(tableCardId: string): boolean {
+      const tableCard = this.cards.find((c): c is TableCard => c.id === tableCardId && c.kind === "table");
+      if (!tableCard) return false;
+      if (tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0) return false;
+      if (this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id))) return false;
+      const touched = this.links.filter((l) => l.source === tableCard.id || l.target === tableCard.id);
+      if (!touched.length) return false;
+      const cardById = new Map(this.cards.map((c) => [c.id, c]));
+      return touched.every((l) => !l.memo && !!matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)));
+    },
     /** 대시보드 카드에 펼쳐 둔 근거 표 카드를 접는다(연결을 끊고, 다른 곳에서 쓰지 않는 순수 근거 표 카드는 함께 제거). */
     collapseDashEvidence(dashCardId: string): number {
       if (this.blocked()) return 0;
@@ -1089,6 +1100,7 @@ export const useCanvas = defineStore("canvas", {
       const linkedLinks = this.links.filter((l) => l.target === dash.id || l.source === dash.id);
       const targets: { linkId: string; tableCard: TableCard }[] = [];
       for (const l of linkedLinks) {
+        if (l.memo) continue;
         const otherId = l.source === dash.id ? l.target : l.source;
         const c = this.cards.find((x): x is TableCard => x.id === otherId && x.kind === "table" && evTableIds.has(x.tableId));
         if (c) targets.push({ linkId: l.id, tableCard: c });

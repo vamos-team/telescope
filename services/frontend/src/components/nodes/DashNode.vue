@@ -22,6 +22,7 @@ const evTableIds = computed(() => new Set(evidence.value.tables.map((t) => t.tab
 const isExpanded = computed(() => {
   if (!card.value || !evTableIds.value.size) return false;
   return cv.links.some((l) => {
+    if (l.memo) return false;
     const otherId = l.target === card.value.id ? l.source : l.source === card.value.id ? l.target : null;
     return !!otherId && cv.cards.some((c): c is TableCard => c.id === otherId && c.kind === "table" && evTableIds.value.has(c.tableId));
   });

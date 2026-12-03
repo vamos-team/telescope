@@ -25,6 +25,8 @@ import { useCanvas, collaboratorColor, type Card, type TableCard } from "./store
 import { SYNC_MODE } from "./sync/config";
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
+import { finVersion } from "./local/dart";
+import { matchDashEvidencePair } from "./local/dashboard";
 
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
@@ -76,13 +78,23 @@ const edgeSides = (source: string, target: string) => {
   return sides(source, target);
 };
 const allEdges = computed<Edge[]>(() => {
+  void finVersion.value;
+  const cardById = new Map(cv.cards.map((c) => [c.id, c]));
   const out: Edge[] = cv.cards.flatMap((c) => c.kind === "compare" || c.kind === "chart"
     ? c.sources.map((s) => ({
       id: `${s}-${c.id}`, source: s, target: c.id, sourceHandle: "sr", targetHandle: "tl",
       selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND },
     })) : []);
-  // 사용자 선: 기본 회색, 선택 시 보라색, 메모가 있으면 회색 선 위에 메모 아이콘 (LinkEdge)
+  // 대시보드 산출 근거 표 선(출처 일치·무메모)은 비교 원본과 같은 점선(src), 그 외는 사용자 실선(LinkEdge)
   for (const l of cv.links) {
+    const evPair = !l.memo ? matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)) : null;
+    if (evPair) {
+      out.push({
+        id: l.id, source: evPair.table.id, target: evPair.dash.id, sourceHandle: "sr", targetHandle: "tl",
+        selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND },
+      });
+      continue;
+    }
     const selected = selLink.value === l.id;
     out.push({
       id: l.id, type: "link", source: l.source, target: l.target, ...edgeSides(l.source, l.target),
@@ -165,10 +177,13 @@ flow.onConnectEnd(() => { linking.value = false; });
 // 선 끝을 끌어 다시 잇는 동안에도 모든 카드의 연결 점을 보여 줌(카드 바깥에서 연결 반경으로 붙일 때)
 flow.onEdgeUpdateStart(() => { linking.value = true; });
 flow.onEdgeUpdateEnd(() => { linking.value = false; });
-const onEdgeClick = ({ edge }: EdgeMouseEvent) => { if (cv.links.some((l) => l.id === edge.id)) selectLink(edge.id); };
+const onEdgeClick = ({ edge }: EdgeMouseEvent) => {
+  if (edge.data?.kind !== LINK_KIND || !cv.links.some((l) => l.id === edge.id)) return;
+  selectLink(edge.id);
+};
 // 선 두 번 누르기: 연결 바를 열고 메모를 바로 쓰는 중으로 (남의 선 메모는 보기만)
 function onEdgeDblClick({ edge }: EdgeMouseEvent) {
-  if (!cv.links.some((l) => l.id === edge.id)) return;
+  if (edge.data?.kind !== LINK_KIND || !cv.links.some((l) => l.id === edge.id)) return;
   selectLink(edge.id);
   nextTick(() => { linkMemo.value = true; linkEdit.value = cv.canEdit && linkOwn.value; });
 }
@@ -275,10 +290,15 @@ function arrange() {
     const outs = outgoing.get(u) ?? []; if (!outs.includes(v)) { outs.push(v); outgoing.set(u, outs); }
     const ins = incoming.get(v) ?? []; if (!ins.includes(u)) { ins.push(u); incoming.set(v, ins); }
   };
+  const cardById = new Map(cv.cards.map((c) => [c.id, c]));
   for (const c of cv.cards) {
     if (c.kind === "compare" || c.kind === "chart") for (const s of c.sources) addEdge(s, c.id);
   }
-  for (const l of cv.links) addEdge(l.source, l.target);
+  for (const l of cv.links) {
+    const evPair = !l.memo ? matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)) : null;
+    if (evPair) addEdge(evPair.table.id, evPair.dash.id);
+    else addEdge(l.source, l.target);
+  }
 
   // 연결 요소(컴포넌트) 분리
   const visited = new Set<string>();
@@ -603,13 +623,19 @@ const key = (e: KeyboardEvent) => {
     const step = e.shiftKey ? 50 : 10;
     for (const id of pickedIds()) { const c = cv.cards.find((k) => k.id === id); if (c) cv.move(id, c.x + dir[0] * step, c.y + dir[1] * step); }
   }
-  // Delete · Backspace: 고른 선 끊기 또는 고른 카드(단일·다중) 삭제
+  // Delete · Backspace: 고른 선 끊기 또는 고른 카드(단일·다중) 삭제 (순수 대시보드 근거 표는 단독 삭제 불가)
   if ((e.key === "Delete" || e.key === "Backspace") && cv.canEdit && view.value === "canvas" && !typing() && !cv.overlay.tableId && !infoOpen.value) {
     if (link.value && linkOwn.value) {
       e.preventDefault(); cv.removeLink(link.value.id); selLink.value = null;
     } else if (pickedIds().length) {
       e.preventDefault();
-      for (const id of [...pickedIds()]) cv.remove(id);
+      // 대시보드와 순수 근거 표를 함께 골라 지울 때 대시보드를 먼저 지워 근거 표도 같이 정리되게 정렬
+      const ordered = [...pickedIds()].sort((a, b) => {
+        const ka = cv.cards.find((c) => c.id === a)?.kind === "table" ? 1 : 0;
+        const kb = cv.cards.find((c) => c.id === b)?.kind === "table" ? 1 : 0;
+        return ka - kb;
+      });
+      for (const id of ordered) if (!cv.isPureDashEvidenceTable(id)) cv.remove(id);
       if (active.value && !cv.cards.some((c) => c.id === active.value)) active.value = null;
     }
   }

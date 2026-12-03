@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { api, toSourceTable, type SourceTable } from "../../api";
 import { cacheTable, clearTableCache } from "../server";
 import { CONS, finVersion, load as loadDart, type DashboardData } from "../dart";
-import { noTableCountOf, panelEvidenceSources, panelOf } from "../dashboard";
+import { matchDashEvidencePair, noTableCountOf, panelEvidenceSources, panelOf } from "../dashboard";
 import { useCanvas } from "../../stores/canvas";
 import FIN from "../financials.json";
 
@@ -227,6 +227,22 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
       expect(second).toMatchObject({ created: 0, linked: 0, failed: 0 });
       expect(second.cardIds).toHaveLength(2);
       expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(2);
+
+      // 펼친 직후에는 순수 대시보드 근거 표로 판별된다
+      const expandedTableIds = cv.cards.filter((c) => c.kind === "table").map((c) => c.id);
+      expect(expandedTableIds.every((id) => cv.isPureDashEvidenceTable(id))).toBe(true);
+      expect(matchDashEvidencePair(cv.cards.find((c) => c.id === dashId), cv.cards.find((c) => c.id === expandedTableIds[0]))).toMatchObject({
+        table: { id: expandedTableIds[0] },
+        dash: { id: dashId },
+      });
+
+      // 다른 연결이나 수정이 생기면 순수 근거 표에서 해제되고, 선 메모가 붙은 연결은 접기에서 제외된다
+      const firstId = expandedTableIds[0];
+      cv.editCell(firstId, 0, 0, 999);
+      expect(cv.isPureDashEvidenceTable(firstId)).toBe(false);
+      cv.editCell(firstId, 0, 0, 17000);
+      delete (cv.cards.find((c) => c.id === firstId) as { edits: Record<string, number | null> }).edits["0,0"];
+      expect(cv.isPureDashEvidenceTable(firstId)).toBe(true);
 
       // 접기를 누르면 펼쳐 둔 근거 표 카드와 연결이 함께 정리된다
       expect(cv.collapseDashEvidence(dashId)).toBe(2);

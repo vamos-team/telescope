@@ -281,6 +281,18 @@ export function panelEvidenceSources(id: string): PanelEvidenceSources {
 }
 /** 패널에서 값은 있지만 근거 표가 없는 칸 수 (D32, 카드 바닥 "근거 표 없는 값 {n}개") */
 export const noTableCountOf = (id: string) => panelEvidenceSources(id).noTableCount;
+/** 두 카드가 대시보드와 그 산출 근거 공시 표 쌍인지 판별하고 { table, dash }로 정규화한다. */
+export function matchDashEvidencePair<
+  T extends { kind: string; tableId?: string; panel?: string }
+>(a: T | undefined, b: T | undefined): { table: T; dash: T } | null {
+  if (!a || !b) return null;
+  const pair = a.kind === "table" && b.kind === "dash" ? { table: a, dash: b }
+    : a.kind === "dash" && b.kind === "table" ? { table: b, dash: a }
+    : null;
+  if (!pair?.table.tableId || !pair.dash.panel) return null;
+  const ev = panelEvidenceSources(pair.dash.panel);
+  return ev.tables.some((t) => t.tableId === pair.table.tableId) ? pair : null;
+}
 // 인용 ID = 패널#행@열. 카드 이동은 패널만 봄, 같은 행의 다른 열(값 · 증감)을 구분
 export const dashCite = (id: string, row: string, col: number) => `dash:${id}#${encodeURIComponent(row)}@${col}`;
 export function dashPeriod(t: PanelTable, i: number): string {
