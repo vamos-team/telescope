@@ -11,15 +11,17 @@ import java.util.Set;
  * @param parsePending       다시 시도를 기다리는 수
  * @param notReadyDocuments  준비되지 않아(저장 확인 실패 등) 판에 넣지 않은 공용 문서(#288). 이 값이 생기기 전의 이력은
  *                           비어 있어 빈 목록으로 읽는다
+ * @param versionKept        공시·IR 적재가 모두 실패해 새 판으로 바꾸지 않고 지금 판을 유지했는지(#339). 이전 이력은 {@code false}
  */
 public record DataSyncWarnings(List<String> failedSteps, int rawOnly, int parsePending,
-                               List<NotReadyDocument> notReadyDocuments) {
+                               List<NotReadyDocument> notReadyDocuments, Boolean versionKept) {
 
     private static final Set<String> STEPS = Set.of("documents", "dart_documents", "repair", "prelim_documents");
 
     public DataSyncWarnings {
         failedSteps = List.copyOf(failedSteps);
         notReadyDocuments = notReadyDocuments == null ? List.of() : List.copyOf(notReadyDocuments);
+        versionKept = Boolean.TRUE.equals(versionKept);
         if (!STEPS.containsAll(failedSteps) || rawOnly < 0 || parsePending < 0) {
             throw new IllegalArgumentException("문서 적재 경고 형식이 올바르지 않습니다.");
         }

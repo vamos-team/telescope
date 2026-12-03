@@ -429,6 +429,60 @@ class DataSyncServiceTest {
                 .isEqualTo(2);
     }
 
+    @Test
+    void 공시와_IR이_모두_실패하면_지금_판을_유지하고_다음_성공에서_바꾼다() {
+        service.start(admin);
+        ai.status = withDocuments("duckdb/finance-1.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true)));
+        service.pollUnfinished();
+        DataVersion first = service.activeVersion().orElseThrow();
+
+        // 잠정실적 글만 성공해도 공시·IR은 모두 실패한 것이다
+        DataSyncRun failed = service.start(admin).run();
+        ai.status = withDocuments("duckdb/finance-2.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, false),
+                document("prelim:B", "prelim:B@v1", "00159023", "PRELIM", "2026-04-30", null, true)));
+        service.pollUnfinished();
+
+        assertThat(service.activeVersion().orElseThrow().getId()).isEqualTo(first.getId());
+        DataSyncRunResponse shown = service.recentRuns().getFirst();
+        assertThat(shown.id()).isEqualTo(failed.getId());
+        assertThat(shown.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(shown.dataVersionId()).isNull();
+        assertThat(shown.warnings().notReadyDocuments()).hasSize(1);
+        assertThat(shown.warnings().versionKept()).isTrue();
+
+        // 문서 정보가 전혀 없는 이전 worker 결과여도 유지한 이유가 이력에 남는다
+        service.start(admin);
+        ai.status = succeeded("duckdb/finance-old-worker.duckdb");
+        service.pollUnfinished();
+        assertThat(service.activeVersion().orElseThrow().getId()).isEqualTo(first.getId());
+        assertThat(service.recentRuns().getFirst().warnings().versionKept()).isTrue();
+
+        // 일부만 실패하면 새 판으로 바꾼다
+        DataSyncRun next = service.start(admin).run();
+        ai.status = withDocuments("duckdb/finance-3.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, false),
+                document("ir:C", "ir:C@v1", "00159023", "IR", "2026-02-01", null, true)));
+        service.pollUnfinished();
+        assertThat(service.activeVersion().orElseThrow().getDataSyncRunId()).isEqualTo(next.getId());
+        assertThat(service.recentRuns().getFirst().warnings().versionKept()).isFalse();
+    }
+
+    @Test
+    void 지금_판에도_공시와_IR이_없으면_문서가_모두_실패해도_새_판을_켠다() {
+        service.start(admin);
+        ai.status = succeeded("duckdb/finance-1.duckdb");
+        service.pollUnfinished();
+
+        DataSyncRun next = service.start(admin).run();
+        ai.status = withDocuments("duckdb/finance-2.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, false)));
+        service.pollUnfinished();
+
+        assertThat(service.activeVersion().orElseThrow().getDataSyncRunId()).isEqualTo(next.getId());
+    }
+
     static java.util.stream.Stream<Arguments> invalidDocuments() {
         Map<String, Object> ok = document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true);
         return java.util.stream.Stream.of(
