@@ -288,4 +288,147 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
       loadDart(FIN as unknown as DashboardData);
     }
   });
+
+  it("같은 원본 셀을 선택한 카드 두 장은 중복 합산하지 않는다", async () => {
+    const t1: SourceTable = {
+      table_id: "DUP_SKT:D320000", rcept_no: "20260318000010", company: "SKT", title: "손익계산서", note_no: null,
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"],
+      rows: [{ r: 0, label: "영업수익", path: "", grp: "", depth: 0, notes: [], values: [170000], acodes: [null], conceptId: "dart_OperatingRevenue", stdConceptId: "ifrs-full_Revenue" }],
+      raw: [],
+    };
+    const t2: SourceTable = {
+      table_id: "DUP_KT:D320000", rcept_no: "20260318000011", company: "KT", title: "손익계산서", note_no: null,
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"],
+      rows: [{ r: 0, label: "매출액", path: "", grp: "", depth: 0, notes: [], values: [280000], acodes: [null], conceptId: "ifrs-full_Revenue", stdConceptId: "ifrs-full_Revenue" }],
+      raw: [],
+    };
+    cacheTable(t1);
+    cacheTable(t2);
+    const sid = crypto.randomUUID();
+    await api.postEvents(sid, [
+      { type: "add_card", card_id: "s1", table_id: t1.table_id, rows: [0], cols: [0] },
+      { type: "add_card", card_id: "s2", table_id: t1.table_id, rows: [0], cols: [0] },
+      { type: "add_card", card_id: "k1", table_id: t2.table_id, rows: [0], cols: [0] },
+      { type: "create_compare", card_id: "cmp", sources: ["s1", "s2", "k1"] },
+    ]);
+    const res = await api.compare(sid, "cmp");
+    expect(res.lines).toHaveLength(1);
+    expect(res.lines[0].totals).toEqual([17000, 28000]);
+  });
+
+  it("캐시 표에서 찾지 못한 행(rows: [99])이 있어도 postEvents·context·evidence가 실패하지 않는다", async () => {
+    const t1: SourceTable = {
+      table_id: "SHORT_SKT:D320000", rcept_no: "20260318000020", company: "SKT", title: "손익계산서", note_no: null,
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"],
+      rows: [{ r: 0, label: "감가상각비", path: "", grp: "", depth: 0, notes: [], values: [3000], acodes: [null], conceptId: null, stdConceptId: null }],
+      raw: [],
+    };
+    cacheTable(t1);
+    const sid = crypto.randomUUID();
+    await expect(api.postEvents(sid, [
+      { type: "add_card", card_id: "c1", table_id: t1.table_id, rows: [0, 99], cols: [0] },
+      { type: "edit_cell", card_id: "c1", r: 99, c: 0, value: 123 },
+    ])).resolves.toBeTruthy();
+    const ctx = await api.context(sid, "검토");
+    expect(ctx.layers.L2_workspace).toContain("감가상각비");
+    const evs = await api.evidence(sid);
+    expect(evs.length).toBeGreaterThanOrEqual(0);
+  });
+
+  it("재확인이 필요한 대응은 분석 컨텍스트에 사용자 확인 대응으로 전달하지 않는다", async () => {
+    const sid = crypto.randomUUID();
+    await api.postEvents(sid, [
+      { type: "add_card", card_id: "s", table_id: "SKT_2026Q1:1:1", rows: [5], cols: [1] },
+      { type: "add_card", card_id: "k", table_id: "KT_2026Q1:2:1", rows: [1], cols: [0] },
+      { type: "create_compare", card_id: "cmp", sources: ["s", "k"] },
+    ]);
+    const initial = await api.compare(sid, "cmp");
+    const sktCells = initial.lines[0].values[0]!.map((p) => p.cell_id);
+    await api.postEvents(sid, [
+      { type: "confirm_mapping", concept_id: "da", company: "SKT", cells: sktCells, accepted: true },
+      { type: "confirm_mapping", concept_id: "da", company: "KT", cells: ["KT_2026Q1:2:1#r99c0"], accepted: true },
+    ]);
+    const ctx = await api.context(sid, "검토");
+    expect(ctx.layers.L3_edits).toContain("사용자 확인 대응 da (SKT)");
+    expect(ctx.layers.L3_edits).not.toContain("사용자 확인 대응 da (KT)");
+  });
+
+  it("같은 회사의 연결·별도 그룹은 회사별 병합 셀로 함께 확인할 수 있다", async () => {
+    const tCons: SourceTable = {
+      table_id: "SAME_CO_CONS:D320000", rcept_no: "20260318000030", company: "SKT", title: "연결 손익", note_no: null,
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"],
+      rows: [{ r: 0, label: "영업수익", path: "", grp: "", depth: 0, notes: [], values: [170000], acodes: [null], conceptId: null, stdConceptId: "ifrs-full_Revenue" }],
+      raw: [],
+    };
+    const tSep: SourceTable = {
+      table_id: "SAME_CO_SEP:D320000", rcept_no: "20260318000031", company: "SKT", title: "별도 손익", note_no: null,
+      rcept_date: "2026-03-18", basis: "별도", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"],
+      rows: [{ r: 0, label: "매출액", path: "", grp: "", depth: 0, notes: [], values: [120000], acodes: [null], conceptId: null, stdConceptId: "ifrs-full_Revenue" }],
+      raw: [],
+    };
+    cacheTable(tCons);
+    cacheTable(tSep);
+    const sid = crypto.randomUUID();
+    await api.postEvents(sid, [
+      { type: "add_card", card_id: "c1", table_id: tCons.table_id, rows: [0], cols: [0] },
+      { type: "add_card", card_id: "c2", table_id: tSep.table_id, rows: [0], cols: [0] },
+      { type: "create_compare", card_id: "cmp", sources: ["c1", "c2"] },
+    ]);
+    const initial = await api.compare(sid, "cmp");
+    const mergedCells = initial.lines[0].values.flatMap((ps) => (ps ?? []).map((p) => p.cell_id));
+    await api.postEvents(sid, [
+      { type: "confirm_mapping", concept_id: "ifrs-full_Revenue", company: "SKT", cells: mergedCells, accepted: true },
+    ]);
+    const confirmed = await api.compare(sid, "cmp");
+    expect(confirmed.lines[0]).toMatchObject({ confirmed: true, recheck: false });
+  });
+
+  it("근거 펼치기는 필요한 행이 없는 기존 카드를 재사용하지 않고 새 근거 카드를 만든다", async () => {
+    setActivePinia(createPinia());
+    const ls = new Map<string, string>();
+    vi.stubGlobal("window", { setTimeout: () => 0 });
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => ls.get(k) ?? null,
+      setItem: (k: string, v: string) => { ls.set(k, v); },
+      removeItem: (k: string) => { ls.delete(k); },
+    });
+    try {
+      const tbl: SourceTable = {
+        table_id: "REUSE_SKT:D320000", rcept_no: "20260318000040", company: "SKT", title: "손익계산서", note_no: null,
+        rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+        cols: ["2025"],
+        rows: [
+          { r: 0, label: "영업수익", path: "", grp: "", depth: 0, notes: [], values: [170000], acodes: [null], conceptId: "ifrs-full_Revenue", stdConceptId: "ifrs-full_Revenue" },
+          { r: 1, label: "영업이익", path: "", grp: "", depth: 0, notes: [], values: [18000], acodes: [null], conceptId: "dart_OperatingIncomeLoss", stdConceptId: "dart_OperatingIncomeLoss" },
+        ],
+        raw: [],
+      };
+      cacheTable(tbl);
+      loadDart({
+        values: [
+          { metric: "rev", company: "SKT", basis: "consolidated", period: "2025", value: 17000000000000, unit: "원", conceptId: "ifrs-full_Revenue", tableId: tbl.table_id },
+        ],
+        missing: [],
+      });
+      const cv = useCanvas();
+      cv.login("1001");
+      await cv.newCanvas({ name: "테스트" });
+      // 영업이익(행 1)만 선택된 기존 카드
+      const userCardId = cv.addTableCard(tbl.table_id, [1], [0], 0, { x: 0, y: 0 });
+      const dashId = cv.addDash("pl_rev", { x: 600, y: 0 });
+      const res = await cv.expandDashEvidence(dashId);
+      expect(res.created).toBe(1);
+      expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(2);
+      const userCard = cv.cards.find((c) => c.id === userCardId);
+      expect(userCard?.kind === "table" && userCard.rows).toEqual([1]);
+    } finally {
+      vi.unstubAllGlobals();
+      loadDart(FIN as unknown as DashboardData);
+    }
+  });
 });
