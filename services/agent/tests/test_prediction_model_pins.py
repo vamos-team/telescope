@@ -1,4 +1,4 @@
-"""모델 버전 파일(models.env) 읽기. 내려받기는 test_jupeter.py가 실제로 확인한다."""
+"""모델 버전 파일(models.env) 읽기. 내려받기는 test_prediction_jupeter.py가 실제로 확인한다."""
 
 import pytest
 

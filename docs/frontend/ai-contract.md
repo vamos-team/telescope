@@ -1,6 +1,6 @@
 # 프런트엔드 — AI 출력 계약 · 보고서 템플릿
 
-> 기준 문서: `docs/ai/api-spec.md`(2.4·2.5), `docs/ai/prediction.md`, `docs/backend/analysis.md`
+> 기준 문서: `docs/ai/api-spec.md`(2.4·2.5), `docs/ai/prediction-agent.md`, `docs/backend/analysis.md`
 > 반영 코드: `services/frontend/src/local/ai.ts`, `services/frontend/src/components/AnalysisView.vue`, `services/frontend/src/App.vue`
 >
 > 이 문서는 AI 에이전트(`ANALYSIS`, `PREDICTION`)가 생성한 JSON 결과를 프런트엔드가 **어떤 보고서 템플릿으로 렌더링·검증·내보내기**하는지 정한다.
