@@ -138,9 +138,13 @@ def test_columns_without_quarter_end_or_instant_are_handled():
         {"c": 0, "name": "당기말", "period_type": "instant", "start_date": None, "end_date": "2026-06-30"},
         {"c": 1, "name": "이상한 열", "period_type": "duration", "start_date": "2026-01-01", "end_date": "2026-05-31"},
         {"c": 2, "name": "2년", "period_type": "duration", "start_date": "2024-07-01", "end_date": "2026-06-30"},
+        {"c": 3, "name": "6월 중순", "period_type": "duration", "start_date": "2026-04-01", "end_date": "2026-06-15"},
+        {"c": 4, "name": "시작일 없음", "period_type": "duration", "start_date": None, "end_date": "2026-06-30"},
     ]
-    cells = {(c.row, c.col): c for c in table_cells(table, card(rows=(0,), cols=(0, 1, 2)), {})}
-    assert set(cells) == {(0, 0)}  # 분기 말이 아니거나 12개월을 넘는 열은 뺀다
+    table["rows"][0]["values"] = [1e9] * 5
+    cells = {(c.row, c.col): c for c in table_cells(table, card(rows=(0,), cols=(0, 1, 2, 3, 4)), {})}
+    # 분기 말이 아니거나(월·일), 12개월을 넘거나, 시작일이 없어 길이를 모르는 기간 열은 뺀다
+    assert set(cells) == {(0, 0)}
     assert (cells[(0, 0)].period, cells[(0, 0)].months) == ("2026Q2", None)
 
 
