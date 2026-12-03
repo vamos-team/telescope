@@ -12,7 +12,8 @@ spec:
     spec:
       serviceAccountName: s3-access
       enableServiceLinks: false
-      terminationGracePeriodSeconds: 40
+      # 종료 신호 뒤 실행 중인 적재 작업을 SHUTDOWN_TIMEOUT_SECONDS까지 기다린다. 그보다 길게 잡아야 상태 저장 전에 강제 종료되지 않는다
+      terminationGracePeriodSeconds: 600
       securityContext: { fsGroup: 1000 }
       containers:
         - name: ingestion-worker
@@ -23,6 +24,7 @@ spec:
             # torch는 노드 전체 코어 수만큼 스레드를 띄워 CPU 상한에서 서로 밀린다. 상한에 맞춰 줄인다
             - { name: OMP_NUM_THREADS, value: "2" }
             - { name: DB_PATH, value: /data/jobs.db }
+            - { name: SHUTDOWN_TIMEOUT_SECONDS, value: "540" } # terminationGracePeriodSeconds(600)보다 짧게
             # 재무 데이터 적재 작업 폴더. 값이 있으면 PIPELINE_MODE와 상관없이 적재가 실제로 돈다.
             # 원본(<dir>/raw)과 처리 결과(<dir>/documents)는 data 볼륨에 남기고, DuckDB 판은 S3로 올린다
             - { name: DATASYNC_DATA_DIR, value: /work }
