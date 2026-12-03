@@ -669,11 +669,11 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 
 /* 카드 선택 하이라이트: 고른 카드 + 선 하나로 이어진 카드만 밝게 */
 .vue-flow__node{transition:opacity .15s}
-.vue-flow__node.dim{opacity:.25}
+.vue-flow__node.dim{opacity:.62}
 .vue-flow__node.act .card{box-shadow:0 0 0 3px var(--primary-text),var(--shadow-pop)}
 .vue-flow__node.rel .card{box-shadow:0 0 0 2px color-mix(in srgb,var(--primary-text) 45%,transparent),var(--shadow)}
 .vue-flow__edge{transition:opacity .15s}
-.vue-flow__edge.dim{opacity:.12}
+.vue-flow__edge.dim{opacity:.35}
 .vue-flow__edge.hot .vue-flow__edge-path{stroke-width:3!important;opacity:1}
 /* 비교 원본선: 평소 움직이지 않는 얇은 회색선, 고른 카드에 닿을 때만 보라·움직임 */
 .vue-flow__edge.src .vue-flow__edge-path{stroke:#8b93a1;stroke-width:1.8;opacity:1}
