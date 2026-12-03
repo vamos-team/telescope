@@ -1,0 +1,14 @@
+# Prometheus 수집 설정. kustomization.yaml의 configMapGenerator가 ConfigMap(prometheus-config)으로 만든다.
+# 내용이 바뀌면 ConfigMap 이름의 해시가 바뀌어 Prometheus 파드가 새 설정으로 다시 뜬다.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # canvas 파드마다 따로 수집한다(canvas-headless의 A 레코드 = 준비된 파드 IP 목록).
+  - job_name: canvas
+    metrics_path: /actuator/prometheus
+    scrape_interval: 15s
+    dns_sd_configs:
+      - names: [canvas-headless]
+        type: A
+        port: 8080

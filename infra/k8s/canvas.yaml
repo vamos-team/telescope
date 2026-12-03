@@ -45,3 +45,13 @@ metadata: { name: canvas }
 spec:
   selector: { app: canvas }
   ports: [{ port: 8080, targetPort: 8080 }]
+---
+# 파드별 지표 수집용(Prometheus dns_sd). clusterIP 없이 DNS가 준비된 파드 IP를 하나씩 돌려준다.
+# 위 canvas Service로 수집하면 요청이 파드 사이로 나뉘어 값이 섞인다.
+apiVersion: v1
+kind: Service
+metadata: { name: canvas-headless }
+spec:
+  clusterIP: None
+  selector: { app: canvas }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]
