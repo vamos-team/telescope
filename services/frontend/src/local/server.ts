@@ -3,6 +3,7 @@
 //   context/compiler.py → context() (문서·메모·연결 층 추가)
 // 임베딩 검색, LLM 질의(ask/warmup), 이벤트 영속화는 없다 (새로고침하면 초기화).
 import data from "./data.json";
+import dashTables from "./dashTables.json";
 import NEWS from "./news.json";
 import { shallowReactive } from "vue";
 import { panelOf, tableOf, dashColumnIndices, dashText, dashEvidence } from "./dashboard";
@@ -21,6 +22,7 @@ interface Mapping { concept_id: string; company: string; cells: string[]; accept
 interface Workspace { cards: Map<string, WCard>; links: Map<string, Link>; memos: Map<string, string>; mappings: Map<string, Mapping>; seq: number; layers: string[] }
 
 const TABLES = new Map((data.tables as unknown as SourceTable[]).map((t) => [t.table_id, t]));
+const DASH_TABLES = new Map((dashTables as unknown as SourceTable[]).map((t) => [t.table_id, t]));
 const CACHED_TABLES = new Map<string, SourceTable>();
 const CONCEPTS = data.concepts as Concept[];
 
@@ -49,9 +51,9 @@ export const getCachedTable = (id: string) => {
 };
 export const clearTableCache = () => { CACHED_TABLES.clear(); };
 export const table = (id: string) => {
-  const t = CACHED_TABLES.get(id) ?? TABLES.get(id); if (!t) throw new Error(`table ${id} not found`); return t;
+  const t = CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id); if (!t) throw new Error(`table ${id} not found`); return t;
 };
-const tryTable = (id: string) => CACHED_TABLES.get(id) ?? TABLES.get(id);
+const tryTable = (id: string) => CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id);
 
 // ---------- 검색: 문자 bigram BM25 + 개념 사전 확장, RRF ----------
 const IDX = [...TABLES.values()].flatMap((t) => t.rows.map((row) => ({ t, r: row.r, label: row.label })));
