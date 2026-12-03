@@ -56,7 +56,7 @@
 | auth | `/api/v1/auth/docs` | `http://localhost:8081/api/v1/auth/docs` |
 | canvas | `/api/v1/canvases/docs` | `http://localhost:8082/api/v1/canvases/docs` |
 
-- 로그인 응답의 `accessToken`을 `Authorize`에 넣으면 인증이 필요한 API도 호출한다. 배포 주소에서는 한 번만 넣으면 세 화면에 모두 적용된다.
+- 로그인 응답의 `accessToken`을 `Authorize`에 넣으면 인증이 필요한 API도 호출한다. 배포 주소에서는 한 번만 넣으면 세 화면에 모두 적용된다. 이미 열어 둔 화면은 새로고침한다.
 - 화면은 로그인 없이 열린다. `/internal` API는 나오지 않는다. 끄려면 `SWAGGER_ENABLED=false`를 준다.
 
 | 후보 | 판단 |

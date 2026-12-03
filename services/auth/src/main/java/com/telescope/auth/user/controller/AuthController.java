@@ -6,6 +6,7 @@ import com.telescope.auth.user.dto.LoginResponse;
 import com.telescope.auth.user.dto.SignupRequest;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.service.AuthService;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -24,12 +25,14 @@ public class AuthController {
     private final AuthService authService;
 
     /** 사번·비밀번호로 로그인하고 액세스 토큰을 받는다. 권한: 누구나(인증 전). */
+    @SecurityRequirements // Swagger에 토큰이 필요 없는 API로 표시
     @PostMapping("/login")
     public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         return ApiResponse.success(authService.login(request));
     }
 
     /** 회원가입한다. 승인 대기로 저장하고 토큰은 주지 않는다(관리자 승인 후 로그인). 역할은 항상 {@code USER}. 권한: 누구나(인증 전). */
+    @SecurityRequirements // Swagger에 토큰이 필요 없는 API로 표시
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<UserResponse> signup(@Valid @RequestBody SignupRequest request) {
