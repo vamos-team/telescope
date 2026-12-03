@@ -100,6 +100,8 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
   | 코드·가중치(`jupeter_v1/`, `best_jupeter_v1.pt`) | `skala3-telescope/Jupeter-v1.1` | `7d0b3fa1f550b147b6102a10a30c0a605090aa94` |
   | 문장 임베더 | `skala3-telescope/kf_deberta_ft-finale` | `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa` |
 
+  고정 커밋과 받는 함수는 `prediction/model_pins.py` 한곳에 둔다. agent base 이미지(`services/agent/base.Dockerfile`)가 이 파일만 실행해 두 모델을 이미지에 미리 받아 두므로(`HF_HOME=/opt/hf`), 배포된 pod는 시작할 때 받지 않는다. 커밋을 바꾸면 base 이미지가 다시 만들어진다. 환경변수로 다른 커밋을 고르면 그 모델만 실행 때 받는다.
+
 - **명세**: 모델 저장소의 `jupeter_v1/schema.py`는 우리 `prediction/schema.py`와 같은 명세 1.0이다. 우리 클래스로 검증한 뒤 dict로 넘기고, 출력도 우리 클래스로 다시 읽는다.
 - **의존성**: 모델 코드(`jupeter_v1/dataset.py`)가 `pandas`를 import한다. agent의 고정 버전(`torch==2.15.0`, `sentence-transformers==6.3.0`)에서 동작을 확인했다.
 - **체크포인트 로드**: 모델 코드는 `torch.load(weights_only=False)`로 읽는다. 팀 저장소의 고정 커밋만 받는 것으로 막는다.

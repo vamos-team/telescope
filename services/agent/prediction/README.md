@@ -27,6 +27,7 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 | `embed.py` | 문서 검색 질의 임베딩(판의 임베딩 모델, 적재와 같은 방식) |
 | `llm.py` | 질문·리포트 LLM(OpenAI) |
 | `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`) |
+| `model_pins.py` | 예측모델·문장 임베더 고정 커밋과 내려받기. agent base 이미지가 이 파일만 실행해 모델을 미리 받는다 |
 
 ## 2. 입력 (`PredictionInput`)
 
