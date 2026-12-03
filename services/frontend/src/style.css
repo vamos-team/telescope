@@ -1157,6 +1157,8 @@ svg.dchart rect:hover,svg.dchart circle:hover{opacity:.82}
 .card.cmp tr.pickrow{cursor:pointer}
 .card.cmp tr.pickrow:hover td{background:var(--hover)}
 .card.cmp tr.pickrow.picked td{background:var(--primary-weak)}
+.card.cmp .row-pick{all:unset;cursor:pointer;font:inherit;color:inherit;text-align:left;border-radius:3px}
+.card.cmp .row-pick:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .card.cmp table.g td button.rm{width:18px;height:18px;border-radius:4px;font-size:10px;font-weight:400;border:0;background:transparent;color:var(--t-cap)}
 .card.cmp table.g td button.rm:hover{background:var(--hover);color:var(--red)}
 .card.cmp .cf small.recheck{color:var(--orange,#c26d00);font-weight:600;margin-left:4px}

@@ -55,16 +55,29 @@ const fmt = (v: number | null | undefined) => {
 const fmtBar = (v: number | null | undefined) => v == null ? "—" : v.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const tip = (l: CompareLine, i: number) => (l.values[i] ?? []).map((p) => `${p.label} [${p.cell_id}]`).join(" + ");
 const diff = (l: CompareLine) => l.totals && l.totals[0] != null && l.totals[1] != null ? l.totals[1]! - l.totals[0]! : null;
-const lineKey = (l: CompareLine) => `${l.concept_id ?? ""}|${l.label}`;
+const lineKey = (l: CompareLine) => {
+  const ids = l.values.flatMap((ps, gi) => (ps ?? []).map((p) => `${gi}:${p.card_id}:${p.cell_id}`)).join(",");
+  return `${l.concept_id ?? ""}|${l.label}|${ids}`;
+};
 
 // 확인 ✓ / 취소 ✕: 승인하면 상단 '비교 계정'으로 올라가고, 상단에서 ✕를 누르면 다시 '계정 매핑'으로 내려감
+// 같은 회사의 연결·별도 그룹이 함께 있으면 회사별 셀 목록을 합쳐 한 번만 기록한다.
 function confirm(l: CompareLine) {
   if (!l.concept_id) return;
   const next = l.confirmed ? null : true;
   if (next === null) pickedKeys.value = pickedKeys.value.filter((k) => k !== lineKey(l));
-  res.value?.groups.forEach((g, i) => l.values[i] && cv.confirmMapping(l.concept_id!, g.company, l.values[i]!.map((p) => p.cell_id), next));
+  const byCompany = new Map<string, string[]>();
+  res.value?.groups.forEach((g, i) => {
+    const ps = l.values[i];
+    if (!ps) return;
+    const cur = byCompany.get(g.company) ?? [];
+    for (const p of ps) if (!cur.includes(p.cell_id)) cur.push(p.cell_id);
+    byCompany.set(g.company, cur);
+  });
+  for (const [company, cells] of byCompany) cv.confirmMapping(l.concept_id, company, cells, next);
 }
 
+const isLegacyChart = computed(() => card.value?.kind === "chart");
 const plain = computed(() => !!res.value?.lines.length && res.value.lines.every((l) => l.why === "표 그대로"));
 const confirmedLines = computed(() => plain.value ? [] : (res.value?.lines ?? []).filter((l) => l.why === "동일 계정명" || l.confirmed));
 const pendingLines = computed(() => plain.value ? [] : (res.value?.lines ?? []).filter((l) => l.why !== "동일 계정명" && !l.confirmed));
@@ -75,14 +88,18 @@ function togglePick(l: CompareLine) {
   pickedKeys.value = pickedKeys.value.includes(k) ? pickedKeys.value.filter((x) => x !== k) : [...pickedKeys.value, k];
 }
 const pickedLines = computed(() => selectableLines.value.filter((l) => isPicked(l)));
-const chartSource = computed(() => pickedLines.value.length ? pickedLines.value : selectableLines.value);
+watch(pickedLines, (xs) => {
+  if (open.value && !isLegacyChart.value && !xs.length) open.value = false;
+});
+// 일반 비교 카드는 선택한 계정만 그린다(D35). 예전 chart 카드는 처음 열 때 값이 있는 기존 대응 행을 유지한다.
+const chartSource = computed(() => pickedLines.value.length ? pickedLines.value : (isLegacyChart.value ? (res.value?.lines ?? []) : []));
 const shown = computed(() => chartSource.value.filter((l) => l.totals?.some((v) => v != null)));
 const max = computed(() => Math.max(1, ...shown.value.flatMap((l) => (l.totals ?? []).map((v) => Math.abs(v ?? 0)))));
 const sub = computed(() => res.value ? [new Set(res.value.groups.map((g) => g.basis)).size > 1 ? "연결 · 별도 섞임" : res.value.groups[0]?.basis, "단위 십억원"].filter(Boolean).join(" · ") : "");
 
 function toggleViz() {
   if (open.value) { open.value = false; return; }
-  if (!pickedLines.value.length) return;
+  if (!pickedLines.value.length && !isLegacyChart.value) return;
   open.value = true;
 }
 </script>
@@ -112,16 +129,18 @@ function toggleViz() {
           <th v-if="res.groups.length === 2">{{ res.groups[1].company }} − {{ res.groups[0].company }}</th><th v-if="!plain">확인</th></tr></thead>
         <tbody>
           <template v-if="plain">
-            <tr v-for="(l, i) in res.lines" :key="l.label + i" class="pickrow" :class="{ picked: isPicked(l) }" @click="togglePick(l)">
-              <td :title="l.note ?? ''">{{ l.label }}</td>
+            <tr v-for="l in res.lines" :key="lineKey(l)" class="pickrow" :class="{ picked: isPicked(l) }" @click="togglePick(l)">
+              <td :title="l.note ?? ''">
+                <button type="button" class="row-pick" :aria-pressed="isPicked(l)" @click.stop="togglePick(l)">{{ l.label }}</button>
+              </td>
               <td v-for="(_, gi) in res.groups" :key="gi" :title="tip(l, gi)">{{ fmt(l.totals?.[gi]) }}<small v-if="(l.values[gi]?.length ?? 0) > 1"> Σ{{ l.values[gi]!.length }}</small></td>
               <td v-if="res.groups.length === 2">{{ fmt(diff(l)) }}</td>
             </tr>
           </template>
           <template v-else>
-            <tr v-for="(l, i) in confirmedLines" :key="'c' + l.label + i" class="pickrow" :class="{ picked: isPicked(l) }" @click="togglePick(l)">
+            <tr v-for="l in confirmedLines" :key="'c|' + lineKey(l)" class="pickrow" :class="{ picked: isPicked(l) }" @click="togglePick(l)">
               <td :title="l.note ?? ''">
-                {{ l.label }}
+                <button type="button" class="row-pick" :aria-pressed="isPicked(l)" @click.stop="togglePick(l)">{{ l.label }}</button>
                 <small v-if="l.confirmed">{{ l.why }}</small>
                 <button v-if="l.concept_id && l.confirmed" type="button" class="rm" title="확인 취소 (계정 매핑으로 내림)" aria-label="확인 취소" @click.stop="confirm(l)">✕</button>
               </td>
@@ -154,7 +173,7 @@ function toggleViz() {
         <div class="legend2"><span v-for="(g, i) in res.groups" :key="g.company + g.basis"><i :data-i="i" />{{ g.company }}</span></div>
         <p v-if="!shown.length" class="cempty">고른 계정에 그릴 값이 없어요.</p>
         <div v-else class="bars nodrag nowheel">
-          <div v-for="(l, i) in shown" :key="l.label + i" class="bl">
+          <div v-for="l in shown" :key="lineKey(l)" class="bl">
             <b>{{ l.label }}</b>
             <div v-for="(g, gi) in res.groups" :key="g.company + g.basis" class="br">
               <span class="n">{{ g.company }}</span>
@@ -166,7 +185,7 @@ function toggleViz() {
         </div>
       </div>
       <div class="cmp-toggle nodrag">
-        <button type="button" :class="{ primary: !open && pickedLines.length > 0 }" :disabled="!open && !pickedLines.length"
+        <button type="button" :class="{ primary: !open && (pickedLines.length > 0 || isLegacyChart) }" :disabled="!open && !pickedLines.length && !isLegacyChart"
           :aria-expanded="open" @click="toggleViz">
           {{ open ? "시각화 접기" : pickedLines.length ? `시각화 (${pickedLines.length})` : "시각화" }}
         </button>
