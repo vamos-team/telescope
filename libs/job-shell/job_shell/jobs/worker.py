@@ -1,7 +1,9 @@
 import asyncio
+import contextvars
 import json
 import logging
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -87,6 +89,8 @@ class JobWorker:
         self._store_retry_delay = store_retry_delay
         self._pending_retry_interval = pending_retry_interval
         self._time_limits = dict(time_limits or {})
+        # 파이프라인 전용 풀. 멈춘 파이프라인이 상태 저장(기본 풀)을 막지 않게 나눈다
+        self._pipeline_pool = ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="pipeline")
 
         self._queue: asyncio.Queue[QueuedJob] = asyncio.Queue()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -136,6 +140,7 @@ class JobWorker:
                 logger.warning("종료 대기 시간 초과로 작업을 중단했다: job_id=%s", job_id)
                 await self._finalize(job_id, succeeded=False, value=SHUTDOWN_ERROR_MESSAGE)
         self._tasks = []
+        self._pipeline_pool.shutdown(wait=False)
 
         if self._retry_task is not None:
             self._retry_task.cancel()
@@ -212,12 +217,14 @@ class JobWorker:
     async def _run_with_limit(self, fn: PipelineFn, job: QueuedJob) -> dict[str, Any]:
         """파이프라인을 스레드에서 실행한다. 상한을 넘으면 작업을 바로 FAILED로 끝내고, 스레드가 끝날 때까지 자리를 잡아 둔다.
 
-        자리를 먼저 비우면 멈춘 스레드가 쌓여 동시 실행 상한을 넘고, 같은 스레드 풀을 쓰는 상태 저장까지 막힌다.
+        자리를 먼저 비우면 멈춘 파이프라인이 계속 도는 채로 다음 작업을 꺼내, 시작하지도 못한 작업이 RUNNING으로 보인다.
         LLM 호출 자체의 타임아웃은 파이프라인(ai)이 건다.
         """
         job_id = job.context.job_id
         limit = self._time_limits.get(job.job_type)
-        run = asyncio.ensure_future(asyncio.to_thread(fn, job.context, job.payload))
+        run = asyncio.get_running_loop().run_in_executor(
+            self._pipeline_pool, contextvars.copy_context().run, fn, job.context, job.payload
+        )
         try:
             done, _ = await asyncio.wait({run}, timeout=limit)
             if done:

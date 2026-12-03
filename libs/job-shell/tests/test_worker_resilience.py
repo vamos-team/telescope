@@ -2,6 +2,7 @@ import asyncio
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
@@ -199,6 +200,32 @@ def test_time_limit_fails_the_job_and_discards_the_late_outcome(db_path, path, b
             release.set()
         assert wait_for(client, second, {"SUCCEEDED"})["result"] == {"call": 2}
         assert client.get(f"{JOBS}/{first}", headers=HEADERS).json()["status"] == "FAILED"
+
+
+def test_stuck_pipelines_do_not_block_saving_the_timeout(db_path):
+    """파이프라인이 자리를 모두 차지해도 시간 초과 실패는 바로 저장된다(상태 저장은 다른 스레드 풀)."""
+    release = threading.Event()
+    init_db(db_path)
+    repo = JobRepository(db_path)
+
+    async def scenario():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+        worker = JobWorker(repo, registry_with(lambda ctx, payload: release.wait(5) and {}), 1, shutdown_timeout=1,
+                           store_retry_attempts=1, store_retry_delay=0, pending_retry_interval=1,
+                           time_limits={JobType.ANALYSIS: 0.05})
+        worker.start()
+        job_id = JobService(repo, worker).create_job(JobType.ANALYSIS, {})
+        try:
+            for _ in range(100):
+                if repo.get(job_id).status == JobStatus.FAILED:
+                    break
+                await asyncio.sleep(0.01)
+            return repo.get(job_id).status
+        finally:
+            release.set()
+            await worker.stop()
+
+    assert asyncio.run(scenario()) == JobStatus.FAILED
 
 
 def test_data_sync_has_no_time_limit(db_path):
