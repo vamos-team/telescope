@@ -450,6 +450,14 @@ class DataSyncServiceTest {
         assertThat(shown.status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(shown.dataVersionId()).isNull();
         assertThat(shown.warnings().notReadyDocuments()).hasSize(1);
+        assertThat(shown.warnings().versionKept()).isTrue();
+
+        // 문서 정보가 전혀 없는 이전 worker 결과여도 유지한 이유가 이력에 남는다
+        service.start(admin);
+        ai.status = succeeded("duckdb/finance-old-worker.duckdb");
+        service.pollUnfinished();
+        assertThat(service.activeVersion().orElseThrow().getId()).isEqualTo(first.getId());
+        assertThat(service.recentRuns().getFirst().warnings().versionKept()).isTrue();
 
         // 일부만 실패하면 새 판으로 바꾼다
         DataSyncRun next = service.start(admin).run();
@@ -458,6 +466,7 @@ class DataSyncServiceTest {
                 document("ir:C", "ir:C@v1", "00159023", "IR", "2026-02-01", null, true)));
         service.pollUnfinished();
         assertThat(service.activeVersion().orElseThrow().getDataSyncRunId()).isEqualTo(next.getId());
+        assertThat(service.recentRuns().getFirst().warnings().versionKept()).isFalse();
     }
 
     @Test

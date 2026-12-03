@@ -273,7 +273,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - **문제**: 재무 수치는 성공하고 공시·IR이 전부 실패해도 새 판으로 바뀌었다. 새 판의 문서 목록이 비어, 다음 적재가 성공할 때까지 분석 근거에서 공시·IR이 모두 빠졌다.
 - **결정**: 새로 적재한 공시(`DART`)·IR이 하나도 없고 지금 판에는 있으면 판을 바꾸지 않는다. 다음 적재에서 다시 시도한다. 일부만 실패하면 지금처럼 새 판으로 바꾼다(S17). 지금 판에도 공시·IR이 없으면 잃을 것이 없어 새 판을 켠다.
 - 잠정실적 글(`PRELIM`)은 세지 않는다. 공시·IR이 모두 실패해도 잠정실적 글만 성공할 수 있다.
-- **관리자 이력**: 작업은 `SUCCEEDED`이고 `dataVersionId`가 `null`이다. 이유는 `warnings`(`failedSteps`, `notReadyDocuments`)에 남는다.
+- **관리자 이력**: 작업은 `SUCCEEDED`이고 `dataVersionId`가 `null`이다. `warnings.versionKept`가 `true`다. 실패한 단계와 문서는 `failedSteps`, `notReadyDocuments`에 남는다.
 - **대가**: 재무 수치도 다음 성공까지 이전 값이다. 이때 만든 DuckDB 파일은 S3에 남지만 쓰지 않는다.
 
 | 후보 | 판단 |

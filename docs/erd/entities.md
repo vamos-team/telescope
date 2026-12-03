@@ -475,7 +475,7 @@ erDiagram
 | `source` | string | 적재 원천(지금은 `dart_xbrl`) |
 | `jobId` | bigint FK | 적재 작업(`Job`, `DATA_SYNC`). 1 : 1. 실행 상태·시각은 여기서 읽는다(V14) |
 | `requestedBy` | bigint FK | 직접 실행한 관리자. 스케줄러가 시작했으면 비어 있다 |
-| `warnings` | jsonb | 문서 단계 경고 `{ failedSteps, rawOnly, parsePending, notReadyDocuments: [문서 키·내용 버전·종류·사유 코드] }`(#281, V22, #288). 성공 결과와 함께 한 번 저장하며, 실행 전·기존 이력은 비어 있다. 재무 판 활성화 여부와 별도로 조회한다 |
+| `warnings` | jsonb | 문서 단계 경고 `{ failedSteps, rawOnly, parsePending, notReadyDocuments: [문서 키·내용 버전·종류·사유 코드], versionKept }`(#281, V22, #288). 성공 결과와 함께 한 번 저장하며, 실행 전·기존 이력은 비어 있다. 재무 판 활성화 여부와 별도로 조회한다 |
 | `documents` | jsonb | 받은 공용 문서 목록 전체(준비·실패, 원본·문서 JSON 상대 위치). 추적용 기록이라 API에는 싣지 않는다. 성공 결과와 함께 한 번 저장한다(#288, V23) |
 
 **DataVersion** — 적재 결과로 생긴 데이터 버전

@@ -154,9 +154,12 @@ def duckdb_key(data_sync_run_id: str) -> str:
 
 def _remove_leftovers(duckdb_dir: Path) -> None:
     """이전 실행이 남긴 판 파일을 지운다(#339). 하나에 수백 MB라 쌓이면 작업 볼륨이 찬다. 지우지 못해도 적재는 계속한다."""
-    if not duckdb_dir.is_dir():
+    try:
+        paths = list(duckdb_dir.iterdir()) if duckdb_dir.is_dir() else []
+    except OSError:
+        logger.warning("이전 실행이 남긴 판 파일 목록을 읽지 못함", exc_info=True)
         return
-    for path in duckdb_dir.iterdir():
+    for path in paths:
         if not LEFTOVER_PATTERN.fullmatch(path.name):
             continue
         try:

@@ -205,7 +205,9 @@
    ▼
 research DataSyncResultHandler (한 트랜잭션)
    ├─ 계약 확인(DataSyncDocuments) — 어긋나면 아무것도 쓰지 않는다
-   ├─ 경고(준비 안 된 문서 목록 포함)·받은 문서 목록(위치 포함) 저장, 이전 판 끄기, 새 판(embed) 켜기
+   ├─ 경고(준비 안 된 문서 목록 포함)·받은 문서 목록(위치 포함) 저장
+   ├─ 새 적재에 공시·IR이 하나도 없고 지금 판에는 있으면 여기서 끝(지금 판 유지, datasync.md S20)
+   ├─ 이전 판 끄기, 새 판(embed) 켜기
    ├─ PublicDocumentRegistrar: ready 문서를 Document·DocumentVersion으로 등록(같은 doc_version은 재사용)
    └─ data_version_document: 새 판 ↔ 문서 버전(+ 판에서의 종료일)
 분석 시작

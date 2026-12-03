@@ -435,3 +435,21 @@ def test_failing_to_remove_a_leftover_does_not_stop_the_load(tmp_path, monkeypat
                                      upload=lambda path, key: None)(CTX, PAYLOAD)
 
     assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
+
+
+def test_unreadable_version_folder_does_not_stop_the_load(tmp_path, monkeypatch):
+    """남은 파일 목록을 읽지 못해도 적재는 계속한다(PR #342 리뷰)."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+    original = Path.iterdir
+
+    def iterdir(self):
+        if self == folder:
+            raise PermissionError(str(self))
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+                                     upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
