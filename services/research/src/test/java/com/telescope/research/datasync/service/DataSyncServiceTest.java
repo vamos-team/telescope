@@ -24,9 +24,18 @@ import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
 import com.telescope.research.job.service.JobService;
+import com.telescope.research.datasync.dto.DataSyncWarnings;
+import com.telescope.research.datasync.entity.DataVersionDocument;
+import com.telescope.research.datasync.repository.DataVersionDocumentRepository;
+import com.telescope.research.document.entity.DocumentVersion;
+import com.telescope.research.document.repository.DocumentVersionRepository;
+import com.telescope.research.document.service.PublicDocumentRegistrar;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -63,7 +72,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "app.job.result-save-max-attempts=3"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, DataSyncService.class, DataSyncResultHandler.class,
-        JobService.class, DataSyncServiceTest.TestBeans.class})
+        PublicDocumentRegistrar.class, JobService.class, DataSyncServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class DataSyncServiceTest {
 
@@ -77,6 +86,8 @@ class DataSyncServiceTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeAi ai;
     @Autowired TransactionTemplate tx;
+    @Autowired DataVersionDocumentRepository versionDocumentRepository;
+    @Autowired DocumentVersionRepository documentVersionRepository;
 
     Long admin;
 
@@ -91,6 +102,9 @@ class DataSyncServiceTest {
     void clean() {
         ai.reset();
         // 테스트끼리 "가장 최근 실행"이 섞이지 않게 비운다(외래 키 순서대로)
+        jdbc.update("delete from app.data_version_document");
+        jdbc.update("delete from app.document_version where doc_version is not null");
+        jdbc.update("delete from app.document where document_key is not null");
         jdbc.update("delete from app.data_version");
         jdbc.update("delete from app.data_sync_run");
         jdbc.update("delete from app.job where job_type = 'DATA_SYNC'");
@@ -182,7 +196,7 @@ class DataSyncServiceTest {
     @Test
     void 대상_회사가_없으면_C001로_시작하지_않는다() {
         DataSyncService noCompanies = new DataSyncService(runRepository, versionRepository, jobService, ai, tx, jdbc,
-                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5));
+                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of()));
 
         assertThatThrownBy(() -> noCompanies.start(null)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
@@ -328,6 +342,153 @@ class DataSyncServiceTest {
         assertThat(service.activeVersion().orElseThrow().getDataSyncRunId()).isEqualTo(first.getId());
         assertThat(runRepository.findById(next.getId()).orElseThrow().getWarnings()).isNull();
         assertThat(jobRepository.findById(next.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 준비된_공용_문서를_등록해_새_판에_묶고_임베딩_모델을_남긴다() {
+        DataSyncRun run = service.start(admin).run();
+        ai.status = withDocuments("duckdb/finance-7.duckdb", "m@c1", List.of(
+                document("dart:20260515000123", "dart:20260515000123@aaa", "00159023", "DART", "2026-05-15", null, true),
+                document("ir:00190321:1Q26", "ir:00190321:1Q26@bbb", "00190321", "IR", "2026-05-08", null, true),
+                // 잠정실적 글은 원본 파일이 따로 없어 지문이 빈 문자열로 온다
+                with(document("prelim:20260430000077", "prelim:20260430000077@ccc", "00159023", "PRELIM", "2026-04-30",
+                        null, true), "sha256", ""),
+                document("dart:20260101000001", null, "00159023", "DART", "2026-01-01", null, false),
+                // 사유에 예외 원문·경로가 섞여 오면 코드로 바꾼다
+                with(document("ir:00159023:4Q25", null, "00159023", "IR", "2026-02-01", null, false),
+                        "reason", "load_failed:/work/raw/ir/secret.pdf Boom")));
+
+        service.pollUnfinished();
+
+        DataVersion version = service.activeVersion().orElseThrow();
+        assertThat(version.getDataSyncRunId()).isEqualTo(run.getId());
+        assertThat(version.getEmbed()).isEqualTo("m@c1");
+        List<DocumentVersion> registered = documentVersionRepository.findWithDocumentByIdIn(
+                versionDocumentRepository.findByDataVersionId(version.getId()).stream()
+                        .map(DataVersionDocument::getDocumentVersionId).toList());
+        assertThat(registered).extracting(DocumentVersion::getDocVersion)
+                .containsExactlyInAnyOrder("dart:20260515000123@aaa", "ir:00190321:1Q26@bbb", "prelim:20260430000077@ccc");
+        assertThat(registered).filteredOn(v -> v.getDocVersion().startsWith("prelim:")).singleElement()
+                .satisfies(v -> {
+                    assertThat(v.getSha256()).isNull();
+                    assertThat(v.getSource()).isEqualTo("DART 전자공시");
+                });
+        assertThat(registered).filteredOn(v -> v.getDocVersion().startsWith("ir:")).singleElement().satisfies(v -> {
+            assertThat(v.getDocument().getCompany()).isEqualTo("KT");
+            assertThat(v.getDocument().getDocumentType()).isEqualTo("IR");
+            assertThat(v.getDocument().getDocumentKey()).isEqualTo("ir:00190321:1Q26");
+            assertThat(v.getSource()).isEqualTo("회사 IR");
+            assertThat(v.getPublishedDate()).isEqualTo(LocalDate.of(2026, 5, 8));
+            assertThat(v.getFileStorageKey()).isNull();
+            assertThat(v.getUploadedBy()).isNull();
+            assertThat(v.getCanvasId()).isNull();
+            assertThat(v.getJobId()).isEqualTo(run.getJobId());
+            assertThat(v.getVersionNo()).isEqualTo(1);
+        });
+        assertThat(service.recentRuns().getFirst().warnings().notReadyDocuments()).containsExactly(
+                new DataSyncWarnings.NotReadyDocument("dart:20260101000001", null, "DART", "stored_count_mismatch"),
+                new DataSyncWarnings.NotReadyDocument("ir:00159023:4Q25", null, "IR", "unknown"));
+        // 받은 목록 전체(준비·실패, 원본·문서 JSON 위치)는 실행 이력에 추적용으로 남는다
+        String history = runRepository.findById(run.getId()).orElseThrow().getDocuments();
+        assertThat(history).contains("\"sourceFile\": \"dart/00159023/dart:20260515000123.zip\"")
+                .contains("\"docJson\": \"versions/dart_20260515000123@aaa.json\"")
+                .contains("dart:20260101000001");
+    }
+
+    @Test
+    void 다음_배치는_같은_내용_버전을_재사용하고_바뀐_내용은_같은_문서의_다음_버전이다() {
+        service.start(admin);
+        ai.status = withDocuments("duckdb/finance-1.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true),
+                document("ir:00159023:B", "ir:00159023:B@v1", "00159023", "IR", "2026-02-01", null, true)));
+        service.pollUnfinished();
+        DataVersion first = service.activeVersion().orElseThrow();
+        Long reusedId = documentVersionRepository.findWithDocumentByDocVersionIn(List.of("dart:A@v1")).getFirst().getId();
+
+        service.start(admin);
+        // 정정공시가 나와 A는 종료일이 생겼다(내용 버전은 그대로), B는 내용이 바뀌었다
+        ai.status = withDocuments("duckdb/finance-2.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", "2026-04-20", true),
+                document("ir:00159023:B", "ir:00159023:B@v2", "00159023", "IR", "2026-02-01", null, true)));
+        service.pollUnfinished();
+        DataVersion second = service.activeVersion().orElseThrow();
+
+        assertThat(second.getId()).isNotEqualTo(first.getId());
+        Map<Long, DataVersionDocument> members = versionDocumentRepository.findByDataVersionId(second.getId()).stream()
+                .collect(java.util.stream.Collectors.toMap(DataVersionDocument::getDocumentVersionId, m -> m));
+        assertThat(members).containsKey(reusedId);
+        assertThat(members.get(reusedId).getValidTo()).isEqualTo(LocalDate.of(2026, 4, 20));
+        // 이전 판의 목록은 그대로다(종료일 없음)
+        assertThat(versionDocumentRepository.findByDataVersionId(first.getId()))
+                .filteredOn(m -> m.getDocumentVersionId().equals(reusedId)).singleElement()
+                .satisfies(m -> assertThat(m.getValidTo()).isNull());
+        DocumentVersion changed = documentVersionRepository.findWithDocumentByDocVersionIn(List.of("ir:00159023:B@v2")).getFirst();
+        assertThat(changed.getVersionNo()).isEqualTo(2);
+        assertThat(members).containsKey(changed.getId()).hasSize(2);
+        assertThat(jdbc.queryForObject("select count(*) from app.document where document_key is not null", Integer.class))
+                .isEqualTo(2);
+    }
+
+    static java.util.stream.Stream<Arguments> invalidDocuments() {
+        Map<String, Object> ok = document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true);
+        return java.util.stream.Stream.of(
+                Arguments.of("내용 버전이 문서 키로 시작하지 않음", "m@c1", List.of(with(ok, "docVersion", "dart:B@v1"))),
+                Arguments.of("이름이 없는 회사", "m@c1", List.of(with(ok, "corpCode", "99999999"))),
+                Arguments.of("모르는 문서 종류", "m@c1", List.of(with(ok, "docType", "NEWS"))),
+                Arguments.of("발행일 형식", "m@c1", List.of(with(ok, "publishedDate", "2026/03/02"))),
+                Arguments.of("준비 여부가 없음", "m@c1", List.of(with(ok, "ready", null))),
+                Arguments.of("준비된 문서에 모델 없음", null, List.of(ok)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidDocuments")
+    void 문서_목록이_계약과_다르면_판_전환과_문서_등록을_함께_되돌린다(String name, String embed, List<Map<String, Object>> documents) {
+        DataSyncRun first = service.start(admin).run();
+        ai.status = succeeded("duckdb/finance-first.duckdb");
+        service.pollUnfinished();
+        DataSyncRun next = service.start(admin).run();
+        ai.status = withDocuments("duckdb/finance-next.duckdb", embed, documents);
+
+        service.pollUnfinished();
+
+        assertThat(service.activeVersion().orElseThrow().getDataSyncRunId()).isEqualTo(first.getId());
+        assertThat(runRepository.findById(next.getId()).orElseThrow().getWarnings()).isNull();
+        assertThat(jobRepository.findById(next.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+        assertThat(jdbc.queryForObject("select count(*) from app.document_version where doc_version is not null",
+                Integer.class)).isZero();
+    }
+
+    private static JobStatusResponse withDocuments(String path, String embed, List<Map<String, Object>> documents) {
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("duckdbPath", path);
+        result.put("embed", embed);
+        result.put("documentList", documents);
+        return new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, result, null);
+    }
+
+    /** 적재 결과 목록의 문서 항목 하나(ai 계약 document-loading.md 5.4 모양). */
+    private static Map<String, Object> document(String key, String docVersion, String corpCode, String type,
+                                                String publishedDate, String validTo, boolean ready) {
+        Map<String, Object> item = new java.util.HashMap<>();
+        item.put("documentKey", key);
+        item.put("docVersion", docVersion);
+        item.put("corpCode", corpCode);
+        item.put("docType", type);
+        item.put("title", "제목 " + key);
+        item.put("publishedDate", publishedDate);
+        item.put("validTo", validTo);
+        item.put("sha256", "ab".repeat(32));
+        item.put("sourceFile", "dart/" + corpCode + "/" + key + ".zip");
+        item.put("docJson", docVersion == null ? null : "versions/" + docVersion.replace(':', '_') + ".json");
+        item.put("ready", ready);
+        item.put("reason", ready ? null : "stored_count_mismatch");
+        return item;
+    }
+
+    private static Map<String, Object> with(Map<String, Object> item, String field, Object value) {
+        Map<String, Object> copy = new java.util.HashMap<>(item);
+        copy.put(field, value);
+        return copy;
     }
 
     @TestConfiguration

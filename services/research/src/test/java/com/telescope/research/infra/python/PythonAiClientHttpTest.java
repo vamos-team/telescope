@@ -69,10 +69,12 @@ class PythonAiClientHttpTest {
         server.expect(requestTo(BASE + "/internal/v1/jobs/analysis"))
                 .andExpect(content().json("""
                         {"analysisRunId":"run-1","asOfDate":"2026-06-30","userInput":"설비투자 위주로",
-                         "dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},
+                         "dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb","embed":"m@c1"},
                          "allowedDocuments":[
-                           {"documentId":"d1","documentVersionId":"v1","role":"EVIDENCE","company":"SKT","publishedDate":"2026-05-10"},
-                           {"documentId":"d2","documentVersionId":"v2","role":"BUDGET","company":null,"publishedDate":"2026-06-01"}],
+                           {"documentId":"d1","documentVersionId":"v1","role":"EVIDENCE","company":"SKT","publishedDate":"2026-05-10",
+                            "docVersion":"dart:20260510000001@a1b2c3d4e5f6"},
+                           {"documentId":"d2","documentVersionId":"v2","role":"BUDGET","company":null,"publishedDate":"2026-06-01",
+                            "docVersion":null}],
                          "canvas":{"canvasId":5,"lastSeq":12,"quarter":"2026년 2분기",
                                    "cards":[{"id":"c1","type":"memo"}],"links":[]}}""", JsonCompareMode.STRICT))
                 .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
@@ -177,12 +179,13 @@ class PythonAiClientHttpTest {
                 .isNotInstanceOf(AiJobNotFoundException.class);
     }
 
-    /** 계약 2.14 예시 모양의 분석 요청. 예산서·근거자료 각 1개, 활성 판 있음. */
+    /** 계약 2.14 예시 모양의 분석 요청. 공용 근거자료(내용 버전 있음)·업로드 예산서 각 1개, 활성 판 있음. */
     private static AnalysisRequest analysis() {
         return new AnalysisRequest("run-1", LocalDate.of(2026, 6, 30), "설비투자 위주로",
-                new DataVersionRef(3L, "duckdb/finance-7.duckdb"),
-                List.of(new AllowedDocument("d1", "v1", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 5, 10)),
-                        new AllowedDocument("d2", "v2", AllowedDocument.Role.BUDGET, null, LocalDate.of(2026, 6, 1))),
+                new DataVersionRef(3L, "duckdb/finance-7.duckdb", "m@c1"),
+                List.of(new AllowedDocument("d1", "v1", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 5, 10),
+                                "dart:20260510000001@a1b2c3d4e5f6"),
+                        new AllowedDocument("d2", "v2", AllowedDocument.Role.BUDGET, null, LocalDate.of(2026, 6, 1), null)),
                 new AnalysisRequest.CanvasSnapshot(5L, 12L, "2026년 2분기",
                         List.of(Map.of("id", "c1", "type", "memo")), List.of()));
     }

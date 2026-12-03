@@ -80,7 +80,7 @@ public class PredictionService {
         List<AllowedDocument> documents = documentService.analysisDocumentsOf(analysis.documentVersionIds()).stream()
                 .map(PredictionService::allowed).toList();
         DataVersionRef dataVersion = dataSyncService.version(analysis.dataVersionId())
-                .map(v -> new DataVersionRef(v.getId(), v.getFilePath()))
+                .map(v -> new DataVersionRef(v.getId(), v.getFilePath(), v.getEmbed()))
                 .orElse(null);
 
         Started started = Objects.requireNonNull(tx.execute(status -> {
@@ -127,6 +127,6 @@ public class PredictionService {
 
     private static AllowedDocument allowed(AnalysisDocument d) {
         return new AllowedDocument(d.documentId().toString(), d.documentVersionId().toString(),
-                AllowedDocument.Role.EVIDENCE, d.company(), d.publishedDate());
+                AllowedDocument.Role.EVIDENCE, d.company(), d.publishedDate(), d.docVersion());
     }
 }

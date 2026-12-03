@@ -51,7 +51,7 @@ MVP 제외: 콜백(작업 상태는 폴링으로 조회), 사내 데이터 연�
 |---|---|---|
 | PostgreSQL (운영 데이터) | backend만 | backend |
 | DuckDB (재무 수치) | `services/ingestion-worker/loaders` 배치만. 새 파일을 만들고 검증한 뒤 교체 | `services/retrieval` (읽기 전용으로만 연다) |
-| ChromaDB (문서 검색) | 자료 준비(ingest)만 | `services/retrieval`, 분석 서비스 |
+| ChromaDB (문서 검색) | 자료 준비(ingest), 데이터 적재 배치(`services/ingestion-worker/loaders`의 공용 문서 조각). 내용 버전(`doc_version`)마다 쌓고 덮어쓰지 않는다 | `services/retrieval`, 분석 서비스 |
 | 파일 저장소 (원본, 추출 결과) | backend, ai | backend, ai |
 
 - backend는 DuckDB와 ChromaDB를 직접 열지 않는다.
