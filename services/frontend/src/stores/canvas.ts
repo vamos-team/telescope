@@ -28,6 +28,7 @@ let serverReload = 0;
 // 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
 let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
+let dashboardAttempt = 0;  // 대시보드 조회 요청 번호. 늦게 도착한 이전 응답이 최신 데이터·인증 상태를 덮지 않게
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /** 협업자별 고정 색상(커서 · 접속자 목록 · 따라가기 배너 공통). */
@@ -600,9 +601,16 @@ export const useCanvas = defineStore("canvas", {
     /** 서버 공시 모드(FILING_SYNC_MODE=server)에서 대시보드 지표 값을 한 번 받는다. 실패하면 빈 값으로 두고 목업으로 되돌아가지 않는다. */
     async loadDashboard() {
       if (FILING_SYNC_MODE !== "server") return;
+      const n = ++dashboardAttempt;
+      const authN = authAttempt;
+      const uid = this.user?.id ?? null;
+      const isCurrent = () => n === dashboardAttempt && authN === authAttempt && (this.user?.id ?? null) === uid;
       try {
-        loadDart(await fetchDashboard("2021", "2026"));
+        const data = await fetchDashboard("2021", "2026");
+        if (!isCurrent()) return;
+        loadDart(data);
       } catch {
+        if (!isCurrent()) return;
         loadDart({ values: [], missing: [] });
         this.error = "대시보드 데이터를 불러오지 못했습니다.";
       }
@@ -629,6 +637,7 @@ export const useCanvas = defineStore("canvas", {
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
+      dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
@@ -1052,20 +1061,15 @@ export const useCanvas = defineStore("canvas", {
       let created = 0, linked = 0, failed = 0;
       const cardIds: string[] = [];
       const hasLink = (a: string, b: string) => this.links.some((l) => (l.source === a && l.target === b) || (l.source === b && l.target === a));
+      const dashAlive = () => this.cards.some((c) => c.id === dashCardId && c.kind === "dash");
       for (const src of tables) {
-        if (this.sessionId !== sid) break;
-        const existing = this.cards.find((c): c is TableCard => c.kind === "table" && c.tableId === src.tableId);
-        if (existing) {
-          cardIds.push(existing.id);
-          if (!hasLink(existing.id, dash.id)) { this.addLink(existing.id, dash.id); linked++; }
-          continue;
-        }
+        if (this.sessionId !== sid || !dashAlive()) break;
         const idx = created + failed;
         // 대시보드 카드 왼쪽에 세로로 나열(근거는 항상 왼쪽에 달림)
         const pos = { x: dash.x - 520, y: dash.y + idx * 240 };
         try {
           const tbl = await api.table(src.tableId);
-          if (this.sessionId !== sid) break;
+          if (this.sessionId !== sid || !dashAlive()) break;
           const concepts = new Set(src.conceptIds);
           const matchedRows = tbl.rows
             .filter((r) => (r.conceptId && concepts.has(r.conceptId)) || (r.stdConceptId && concepts.has(r.stdConceptId)))
@@ -1078,6 +1082,16 @@ export const useCanvas = defineStore("canvas", {
             return (q !== undefined && periodQs.has(q)) || src.periods.some((p) => col.includes(p));
           });
           const vcol = vcolIdx >= 0 ? vcolIdx : (cols[0] ?? 0);
+          // 필요한 근거 행·열을 모두 포함한 기존 카드만 재사용(일부 행만 선택된 사용자 카드는 보존)
+          const existing = this.cards.find((c): c is TableCard =>
+            c.kind === "table" && c.tableId === src.tableId
+            && rows.every((r) => c.rows.includes(r))
+            && (!cols.length || c.cols.includes(vcol)));
+          if (existing) {
+            cardIds.push(existing.id);
+            if (!hasLink(existing.id, dash.id)) { this.addLink(existing.id, dash.id); linked++; }
+            continue;
+          }
           const newId = this.addTableCard(src.tableId, rows, cols, vcol, pos);
           if (newId) {
             cardIds.push(newId);
@@ -1085,7 +1099,13 @@ export const useCanvas = defineStore("canvas", {
             created++;
           }
         } catch {
-          if (this.sessionId !== sid) break;
+          if (this.sessionId !== sid || !dashAlive()) break;
+          const existing = this.cards.find((c): c is TableCard => c.kind === "table" && c.tableId === src.tableId);
+          if (existing) {
+            cardIds.push(existing.id);
+            if (!hasLink(existing.id, dash.id)) { this.addLink(existing.id, dash.id); linked++; }
+            continue;
+          }
           // 원본 표를 불러오지 못해도 빈 표 카드를 만들어 연결한다(TableNode가 "원본을 찾을 수 없습니다" 안내 표시).
           const newId = this.addTableCard(src.tableId, [], [], 0, pos);
           if (newId) {
@@ -1095,7 +1115,7 @@ export const useCanvas = defineStore("canvas", {
           failed++;
         }
       }
-      if (failed > 0 && this.sessionId === sid) {
+      if (failed > 0 && this.sessionId === sid && dashAlive()) {
         this.error = `원본 공시 표 ${failed}건을 불러오지 못해 빈 카드로 표시했습니다.`;
       }
       return { created, linked, failed, cardIds };
