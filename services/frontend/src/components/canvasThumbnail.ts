@@ -168,13 +168,33 @@ export function previewSrcOf(card: PreviewCard): string {
 }
 
 function edgeCurve(from: ThumbnailCard, to: ThumbnailCard): { path: string; midX: number; midY: number } {
-  const fromCx = from.x + from.w / 2;
-  const toCx = to.x + to.w / 2;
-  const leftToRight = fromCx <= toCx;
+  const fromCx = from.x + from.w / 2, fromCy = from.y + from.h / 2;
+  const toCx = to.x + to.w / 2, toCy = to.y + to.h / 2;
+  const dx = toCx - fromCx, dy = toCy - fromCy;
+  const halfW = (from.w + to.w) / 2, halfH = (from.h + to.h) / 2;
+  const vertical = (Math.abs(dx) < halfW && Math.abs(dy) >= halfH)
+    || (Math.abs(dx) < halfW && Math.abs(dy) / Math.max(1, halfH) > Math.abs(dx) / Math.max(1, halfW));
+  if (vertical) {
+    const topToBottom = dy >= 0;
+    const x1 = fromCx;
+    const y1 = topToBottom ? from.y + from.h : from.y;
+    const x2 = toCx;
+    const y2 = topToBottom ? to.y : to.y + to.h;
+    const dir = topToBottom ? 1 : -1;
+    const offset = Math.max(48, Math.abs(y2 - y1) * 0.42);
+    const c1y = y1 + dir * offset;
+    const c2y = y2 - dir * offset;
+    return {
+      path: `M ${x1} ${y1} C ${x1} ${c1y}, ${x2} ${c2y}, ${x2} ${y2}`,
+      midX: (x1 + x2) / 2,
+      midY: (y1 + y2) / 2,
+    };
+  }
+  const leftToRight = dx >= 0;
   const x1 = leftToRight ? from.x + from.w : from.x;
-  const y1 = from.y + from.h / 2;
+  const y1 = fromCy;
   const x2 = leftToRight ? to.x : to.x + to.w;
-  const y2 = to.y + to.h / 2;
+  const y2 = toCy;
   const dir = leftToRight ? 1 : -1;
   const offset = Math.max(48, Math.abs(x2 - x1) * 0.42);
   const c1x = x1 + dir * offset;

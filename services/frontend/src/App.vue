@@ -70,23 +70,33 @@ const shown = new Set<string>([LINK_KIND, SRC_KIND]);
 // 카드 성격(강조색): dart 공시 / ir / news / internal / viz / memo
 const srcOf = (c: Card) => c.kind === "table" ? "dart" : c.kind === "doc" ? ({ ar: "ir" } as Record<string, string>)[api.docs.get(c.docId)?.kind ?? ""] ?? api.docs.get(c.docId)?.kind ?? "internal"
   : c.kind === "memo" ? "memo" : "viz";
-// 선은 좌우로만: 출발 카드가 도착 카드보다 왼쪽이면 오른쪽 점 → 왼쪽 점, 반대면 왼쪽 점 → 오른쪽 점 (위아래로 돌아가는 선 없음)
-// compare · dash의 근거(표 카드)는 항상 왼쪽(tl)으로 연결
-const cx = (id: string) => { const c = cv.cards.find((k) => k.id === id); return c ? c.x + (flow.findNode(id)?.dimensions.width ?? 400) / 2 : 0; };
-const sides = (a: string, b: string) => cx(a) <= cx(b) ? { sourceHandle: "sr", targetHandle: "tl" } : { sourceHandle: "sl", targetHandle: "tr" };
-const edgeSides = (source: string, target: string) => {
-  const s = cv.cards.find((k) => k.id === source), t = cv.cards.find((k) => k.id === target);
-  if (t && (t.kind === "compare" || t.kind === "chart" || t.kind === "dash") && s?.kind === "table") {
-    return { sourceHandle: "sr", targetHandle: "tl" };
-  }
-  return sides(source, target);
+// 선은 상·하·좌·우 4방향 자율 연결: 카드 상대 위치(가로 겹침 여부 + 폭·높이 비율)에 따라 가장 자연스러운 변끼리 연결
+const cardBox = (id: string) => {
+  const c = cv.cards.find((k) => k.id === id);
+  const d = flow.findNode(id)?.dimensions;
+  const w = d?.width ?? 400, h = d?.height ?? 300;
+  return { x: (c?.x ?? 0) + w / 2, y: (c?.y ?? 0) + h / 2, w, h };
 };
+function sides(a: string, b: string) {
+  const ca = cardBox(a), cb = cardBox(b);
+  const dx = cb.x - ca.x, dy = cb.y - ca.y;
+  const halfW = (ca.w + cb.w) / 2, halfH = (ca.h + cb.h) / 2;
+  if (Math.abs(dx) < halfW && Math.abs(dy) >= halfH) {
+    return dy >= 0 ? { sourceHandle: "sb", targetHandle: "tt" } : { sourceHandle: "st", targetHandle: "tb" };
+  }
+  if (Math.abs(dx) >= halfW) {
+    return dx >= 0 ? { sourceHandle: "sr", targetHandle: "tl" } : { sourceHandle: "sl", targetHandle: "tr" };
+  }
+  return Math.abs(dx) / Math.max(1, halfW) >= Math.abs(dy) / Math.max(1, halfH)
+    ? (dx >= 0 ? { sourceHandle: "sr", targetHandle: "tl" } : { sourceHandle: "sl", targetHandle: "tr" })
+    : (dy >= 0 ? { sourceHandle: "sb", targetHandle: "tt" } : { sourceHandle: "st", targetHandle: "tb" });
+}
 const allEdges = computed<Edge[]>(() => {
   void finVersion.value;
   const cardById = new Map(cv.cards.map((c) => [c.id, c]));
   const out: Edge[] = cv.cards.flatMap((c) => c.kind === "compare" || c.kind === "chart"
     ? c.sources.map((s) => ({
-      id: `${s}-${c.id}`, source: s, target: c.id, sourceHandle: "sr", targetHandle: "tl",
+      id: `${s}-${c.id}`, source: s, target: c.id, ...sides(s, c.id),
       selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND },
     })) : []);
   // 대시보드 산출 근거 표 선(출처 일치·무메모)은 비교 원본과 같은 점선(src), 그 외는 사용자 실선(LinkEdge)
@@ -94,14 +104,14 @@ const allEdges = computed<Edge[]>(() => {
     const evPair = !l.memo ? matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)) : null;
     if (evPair) {
       out.push({
-        id: l.id, source: evPair.table.id, target: evPair.dash.id, sourceHandle: "sr", targetHandle: "tl",
+        id: l.id, source: evPair.table.id, target: evPair.dash.id, ...sides(evPair.table.id, evPair.dash.id),
         selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND },
       });
       continue;
     }
     const selected = selLink.value === l.id;
     out.push({
-      id: l.id, type: "link", source: l.source, target: l.target, ...edgeSides(l.source, l.target),
+      id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target),
       data: { kind: LINK_KIND, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
       updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
       class: [selected ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: 2, opacity: 1 },
@@ -126,8 +136,12 @@ const openFlag = (id: string) => { view.value = "analysis"; flagGo.value = { id,
 // 선이 나가는 시작점(네모)과 들어오는 끝점(동그라미)이 있는 카드는 연결 점을 항상 표시한다
 const srcRight = computed(() => new Set(allEdges.value.filter((e) => e.sourceHandle === "sr").map((e) => e.source)));
 const srcLeft = computed(() => new Set(allEdges.value.filter((e) => e.sourceHandle === "sl").map((e) => e.source)));
+const srcTop = computed(() => new Set(allEdges.value.filter((e) => e.sourceHandle === "st").map((e) => e.source)));
+const srcBottom = computed(() => new Set(allEdges.value.filter((e) => e.sourceHandle === "sb").map((e) => e.source)));
 const dstLeft = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tl").map((e) => e.target)));
 const dstRight = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tr").map((e) => e.target)));
+const dstTop = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tt").map((e) => e.target)));
+const dstBottom = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tb").map((e) => e.target)));
 // 캔버스 상태 → Vue Flow 노드. class: src-*(강조색) · act/rel/dim(이어진 카드) · picked(Shift 다중 선택) · flag-*(검토 지적)
 const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
@@ -135,7 +149,9 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   return { id: c.id, type: c.kind, position: { x: c.x, y: c.y }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
       srcRight.value.has(c.id) ? "has-sr" : "", srcLeft.value.has(c.id) ? "has-sl" : "",
+      srcTop.value.has(c.id) ? "has-st" : "", srcBottom.value.has(c.id) ? "has-sb" : "",
       dstLeft.value.has(c.id) ? "has-tl" : "", dstRight.value.has(c.id) ? "has-tr" : "",
+      dstTop.value.has(c.id) ? "has-tt" : "", dstBottom.value.has(c.id) ? "has-tb" : "",
       multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
 }));
 // 여러 장을 선택한 상태에서 그중 한 카드를 끌면 선택한 카드가 모두 같은 거리만큼 함께 이동한다
@@ -385,7 +401,7 @@ function arrange() {
     };
     const isEvidenceCard = (id: string) => !isDerived(id) && (outgoing.get(id)?.length ?? 0) > 0;
 
-    // 왼쪽 열부터 오른쪽 열로 배치: 근거 카드는 열 안에서 오른쪽 맞춤, 파생 카드(비교표·대시보드)는 첫 근거 카드와 상단 맞춤
+    // 왼쪽 열부터 오른쪽 열로 배치: 근거 카드는 열 안에서 오른쪽 맞춤, 파생 카드는 부모 세로 범위의 가운데에 정렬
     const span = new Map<string, { top: number; bottom: number }>();
     for (let ci = 0; ci <= maxCol; ci++) {
       const list = [...cols[ci]].sort((a, b) => {
@@ -400,9 +416,7 @@ function arrange() {
         const { width: w, height: h } = size(id);
         const ps = (incoming.get(id) ?? []).map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
         const desiredY = ps.length
-          ? (isDerived(id)
-            ? Math.min(...ps.map((s) => s.top))
-            : Math.round((Math.min(...ps.map((s) => s.top)) + Math.max(...ps.map((s) => s.bottom))) / 2 - h / 2))
+          ? Math.round((Math.min(...ps.map((s) => s.top)) + Math.max(...ps.map((s) => s.bottom))) / 2 - h / 2)
           : curY;
         const y = Math.max(curY, desiredY);
         const x = isEvidenceCard(id) ? colX[ci] + colW[ci] - w : colX[ci];

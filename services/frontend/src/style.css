@@ -1837,12 +1837,10 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 /* #297 카드 · 연결선: 연결 점은 호버·선택·드래그 시 표시. 연결된 시작점은 작은 네모, 끝점은 작은 동그라미로 항상 표시 */
 .vue-flow__node .vue-flow__handle:not(.hh){opacity:0;transition:opacity .12s;z-index:5}
 .vue-flow__node:hover .vue-flow__handle:not(.hh),.vue-flow__node.act .vue-flow__handle:not(.hh),.flow-wrap.linking .vue-flow__handle:not(.hh){opacity:1}
-.vue-flow__node.has-tl .vue-flow__handle[data-handleid="tl"],.vue-flow__node.has-tr .vue-flow__handle[data-handleid="sr"]{opacity:1;border-radius:50%;background:var(--surface);border-color:var(--edge-link)}
-.vue-flow__node.has-sr .vue-flow__handle[data-handleid="sr"],.vue-flow__node.has-sl .vue-flow__handle[data-handleid="tl"]{opacity:1;border-radius:1.5px;background:var(--edge-link);border-color:var(--surface)}
-/* 비교표·대시보드의 왼쪽 입력 연결점은 세로 가운데가 아니라 카드 헤더 행 높이에 맞춘다 */
-.vue-flow__node-compare .vue-flow__handle[data-handleid="tl"],.vue-flow__node-compare .vue-flow__handle[data-handleid="sl"],
-.vue-flow__node-chart .vue-flow__handle[data-handleid="tl"],.vue-flow__node-chart .vue-flow__handle[data-handleid="sl"],
-.vue-flow__node-dash .vue-flow__handle[data-handleid="tl"],.vue-flow__node-dash .vue-flow__handle[data-handleid="sl"]{top:29px}
+.vue-flow__node.has-tl .vue-flow__handle[data-handleid="tl"],.vue-flow__node.has-tr .vue-flow__handle[data-handleid="sr"],
+.vue-flow__node.has-tt .vue-flow__handle[data-handleid="tt"],.vue-flow__node.has-tb .vue-flow__handle[data-handleid="sb"]{opacity:1;border-radius:50%;background:var(--surface);border-color:var(--edge-link)}
+.vue-flow__node.has-sr .vue-flow__handle[data-handleid="sr"],.vue-flow__node.has-sl .vue-flow__handle[data-handleid="tl"],
+.vue-flow__node.has-sb .vue-flow__handle[data-handleid="sb"],.vue-flow__node.has-st .vue-flow__handle[data-handleid="tt"]{opacity:1;border-radius:1.5px;background:var(--edge-link);border-color:var(--surface)}
 .vue-flow__edge:hover .vue-flow__edgeupdater,.vue-flow__edge.sel .vue-flow__edgeupdater{fill:var(--surface);stroke:var(--edge-link-sel);stroke-width:1.5}
 .vue-flow__edge:hover:not(.src) .vue-flow__edge-path{stroke-width:2.6!important}
 .selbox{position:absolute;z-index:5;pointer-events:none;border:1px solid var(--primary-text);background:color-mix(in srgb,var(--primary-text) 8%,transparent);border-radius:2px}
