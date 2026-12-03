@@ -403,10 +403,11 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList }` |
 
 - 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`를 호출한다. 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
 - 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
+- 공용 문서 목록(#288·#325): `embed`는 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`(문서 적재가 없으면 `null`), `documentList`는 판에 들어간 문서(재사용 포함)다. 항목은 `documentKey`, `docVersion`(`문서 키@지문`), `corpCode`, `docType`(`DART`/`IR`/`PRELIM`), `title`, `publishedDate`, `validTo`, `sha256`, `parseStatus`, `ready`, `reason`, `chunks`·`units`·`storedChunks`·`storedUnits`, `sourceFile`·`docJson`(각각 `raw/`·`documents/` 기준 상대 위치, 절대 경로는 job-shell이 비움)이다. research는 `ready=true`만 `Document`·`DocumentVersion`으로 등록해 새 판의 문서 목록(`DataVersionDocument`)에 묶고, 나머지는 `warnings.notReadyDocuments`(문서 키·사유 코드)로 남긴다. 받은 목록 전체는 `data_sync_run.documents`에 추적용으로 남긴다. 목록 모양이 다르거나 준비된 문서가 있는데 `embed`가 없으면 판을 올리지 않는다(job-shell)·완료하지 않는다(research). 설계는 `document.md` 8장.
 
 - 상태 조회 규약은 다른 작업과 같다(2.4). 화면이 폴링하지 않으므로 backend 스케줄러가 1분마다 확인한다.
 - **멱등(다른 작업과 다름)**: 같은 `dataSyncRunId`로 다시 오면 ai/server는 새로 만들지 않고 처음 작업의 `jobId`를 돌려준다(두 번째 요청 내용은 쓰지 않음). 그래서 backend는 시작 실패 중 **응답이 온 거절**(`4xx`/`5xx`)만 `markFailed`로 끝내고, 응답을 못 받았거나 받은 번호를 저장하지 못한 작업은 QUEUED로 두고 다음 확인 때 다시 보낸다(2.5·2.8과 다름, `datasync.md` S12).
@@ -466,9 +467,11 @@ backend                                   ai
   "analysisRunId": "12",
   "asOfDate": "2026-03-31",
   "userInput": "설비투자 증가가 비용에 주는 영향 위주로",
-  "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb" },
+  "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb", "embed": "skala3-telescope/kf_deberta_ft-finale@<커밋>" },
   "allowedDocuments": [
-    { "documentId": "17", "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10" }
+    { "documentId": "17", "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10", "docVersion": null },
+    { "documentId": "30", "documentVersionId": "88", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-03-10",
+      "docVersion": "dart:20260310000412@3f9a1c2b7d4e" }
   ],
   "canvas": { "canvasId": 5, "lastSeq": 120, "quarter": "2026년 1분기", "cards": [], "links": [] }
 }
@@ -479,11 +482,11 @@ backend                                   ai
 | `analysisRunId` | research | 멱등 키(C8) |
 | `asOfDate` | research(캔버스 분기에서 계산) | C2 |
 | `userInput` | 사용자(선택) | C3. 없으면 `null` |
-| `dataVersion` | research(그 순간의 활성 판) | C4. retrieval이 이 판을 연다. 없으면 `null` |
-| `allowedDocuments` | research(서버가 거름) | 그 캔버스에 올린 문서와 공용 문서 중 기준 시점 이전에 발행되고 자료 준비가 끝난 것. 0개 허용(C5). 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다. 문서마다 `documentId`(캔버스 문서 카드의 `docId`와 잇는 문서 번호, #216에서 추가)와 `documentVersionId`(근거 ID `doc:{id}`의 번호, C10)를 함께 싣는다 |
+| `dataVersion` | research(그 순간의 활성 판) | C4. retrieval이 이 판을 연다. 없으면 `null`. `embed`는 그 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`으로, agent가 이 모델로 검색어 벡터를 만들어 `X-Scope-Embed`로 넘긴다(#288). 문서 적재가 없던 판은 `null` |
+| `allowedDocuments` | research(서버가 거름) | 그 캔버스에 올려 기준 시점 이전에 발행되고 자료 준비가 끝난 문서와, `dataVersion` 판의 공용 문서 중 `발행일 ≤ 기준 시점 < 종료일`인 것(#288). 공용 문서는 `docVersion`(내용 버전 `문서 키@지문`)을 함께 싣고, agent는 `X-Scope-Allowed-Document-Keys: {documentVersionId}={docVersion}`으로 retrieval에 넘긴다. 업로드 문서의 `docVersion`은 `null`. 0개 허용(C5). 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다. 문서마다 `documentId`(캔버스 문서 카드의 `docId`와 잇는 문서 번호, #216에서 추가)와 `documentVersionId`(근거 ID `doc:{id}`의 번호, C10)를 함께 싣는다 |
 | `canvas` | research(canvas 서비스에서 받아 실음) | 캔버스 열기 응답의 카드·연결 그대로. `lastSeq`로 어느 상태를 분석했는지 남긴다 |
 
-`asOfDate`·`allowedDocuments`는 job-shell이 `JobContext`로 고정해 넘겨 파이프라인이 바꾸지 못한다(2.9).
+`asOfDate`·`allowedDocuments`·`dataVersion`(`embed` 포함)·공용 문서 `docVersion`은 job-shell이 `JobContext`로 고정해 넘겨 파이프라인이 바꾸지 못한다(2.9, #332). retrieval 범위 헤더는 `ctx.retrieval_scope_headers()`로 만들 수 있다. 공용 문서를 허용했는데 `dataVersion`이나 `embed`가 없으면 `422`다.
 
 결과(`result`): 화면 명세(`docs/frontend/api-spec.md` 7.2)의 `review`와 같은 모양이다.
 
@@ -512,6 +515,7 @@ backend                                   ai
 ```json
 {
   "schemaVersion": 1,
+  "report": { "title": "…", "summary": "…", "sections": [{ "heading": "…", "body": "…", "cite": ["…"] }] },
   "questions": [{ "topic": "…", "tags": ["capex"], "q": "…", "why": "…", "level": "높음", "cite": ["…"] }],
   "assumptions": [{ "tag": "capex", "name": "…", "value": 1234.5, "cite": "…", "period": "2025Q4", "publishedDate": "2026-03-10" }]
 }
@@ -584,7 +588,7 @@ def register(registry: PipelineRegistry) -> None:
 
 #### 파이프라인 함수 입출력 (초안)
 
-파이프라인 함수는 지금과 같은 `(ctx, payload) -> dict` 모양이다. `ctx`는 `JobContext`(기준 시점, 허용 문서 ID, 읽기 전용)이고 `payload`는 작업별 요청에서 기준 시점을 뺀 나머지다(`jobs/pipeline.py`). 실패 사유를 사용자에게 보이려면 `PipelineError`를 던진다.
+파이프라인 함수는 지금과 같은 `(ctx, payload) -> dict` 모양이다. `ctx`는 `JobContext`(기준 시점, 허용 문서 ID, 데이터 판·임베딩 모델, 공용 문서 내용 버전, 읽기 전용)이고 `payload`는 작업별 요청에서 기준 시점을 뺀 나머지다(`jobs/pipeline.py`). 실패 사유를 사용자에게 보이려면 `PipelineError`를 던진다.
 
 | 작업 | 파이프라인 함수(이름·위치는 ai가 정함) | `payload` | 반환 |
 |---|---|---|---|
@@ -594,7 +598,7 @@ def register(registry: PipelineRegistry) -> None:
 
 - 함수 안을 몇 단계로 나눌지, 어떤 모델·도구를 쓸지는 ai가 정한다. backend는 함수의 입력과 반환만 본다.
 - 반환의 근거 ID는 C6의 형식이어야 한다. 예측모델 내부 `chunk_id`는 파이프라인 안에서 바꾼다(`analysis.md` A1).
-- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 반환 모양이 정해질 때까지(#134) 객체인지만 본다. 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다. 가짜 모드의 검토 결과는 요청의 캔버스·허용 문서로 만든 계약 모양이라 이 확인도 통과한다(`analysis.md` A18, #218).
+- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`report`(객체, #332)·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 반환 모양이 정해질 때까지(#134) 객체인지만 본다. 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다. 가짜 모드의 검토 결과는 요청의 캔버스·허용 문서로 만든 계약 모양이라 이 확인도 통과한다(`analysis.md` A18, #218).
 - 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
 - 파이프라인 함수가 받는 `payload`의 키는 snake_case다(`allowed_documents`, `document_id`, `data_version` 등). HTTP 요청은 camelCase이고 job-shell이 바꿔 넘긴다(`jobs/router.py`). 반환 키는 계약대로 camelCase(`schemaVersion` 등)다.
 - 평가(`EVALUATION`)는 계약이 정해지면 같은 방식으로 더한다(`analysis.md` 4장).

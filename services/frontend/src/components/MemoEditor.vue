@@ -22,14 +22,14 @@ function key(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="medit nodrag nowheel" :class="{ on: editing }">
+  <div class="medit nowheel" :class="{ on: editing, nodrag: editing }">
     <template v-if="editing && !readonly">
       <textarea ref="box" v-model="draft" rows="2" :placeholder="placeholder ?? '메모'" aria-label="메모" @keydown="key" />
-      <div class="mrow"><button class="done" :disabled="!draft.trim() && !text" @click="save">입력 완료</button></div>
+      <div class="mrow"><button class="done nodrag" :disabled="!draft.trim() && !text" @click="save">입력 완료</button></div>
     </template>
     <template v-else>
       <p class="mtext">{{ text }}</p>
-      <div v-if="!readonly" class="mrow"><button class="ed" @click="edit">수정</button></div>
+      <div v-if="!readonly" class="mrow"><button class="ed nodrag" @click="edit">수정</button></div>
     </template>
   </div>
 </template>

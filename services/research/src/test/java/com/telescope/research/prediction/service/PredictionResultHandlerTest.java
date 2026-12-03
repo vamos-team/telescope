@@ -103,6 +103,45 @@ class PredictionResultHandlerTest {
     }
 
     @Test
+    void 리포트_절도_질문과_같은_범위로_거르고_근거가_남지_않은_절은_뺀다() {
+        PredictionRun run = run();
+
+        save(run, """
+                {"schemaVersion": 1,
+                 "report": {"title": "수수료 부담 속 AI 투자 검증", "summary": "요지",
+                   "sections": [
+                     {"heading": "수수료", "body": "본문1", "cite": ["[SKT_2026Q1_is#r3c1]", "[doc:99]"]},
+                     {"heading": "범위 밖", "body": "본문2", "cite": ["[c_01]"]},
+                     {"heading": "근거 없음", "body": "본문3"},
+                     {"heading": "문서", "body": "본문4", "cite": ["[doc:41]"]}
+                   ]},
+                 "questions": [], "assumptions": []}
+                """);
+
+        PredictionRun saved = predictionRepository.findById(run.getId()).orElseThrow();
+        // 절 근거 2개(doc:99, c_01) + 근거 목록 없는 절 1
+        assertThat(saved.getDroppedCiteCount()).isEqualTo(3);
+        JsonNode report = JSON.readTree(saved.getResult()).path("report");
+        assertThat(report.path("title").asString()).isEqualTo("수수료 부담 속 AI 투자 검증");
+        assertThat(report.path("sections")).extracting(sec -> sec.path("heading").asString())
+                .containsExactly("수수료", "문서");
+        assertThat(report.path("sections").get(0).path("cite")).extracting(JsonNode::asString)
+                .containsExactly("[SKT_2026Q1_is#r3c1]");
+    }
+
+    @Test
+    void 리포트가_객체가_아니면_비우고_센다() {
+        PredictionRun run = run();
+
+        save(run, """
+                {"schemaVersion": 1, "report": "리포트", "questions": [], "assumptions": []}""");
+
+        PredictionRun saved = predictionRepository.findById(run.getId()).orElseThrow();
+        assertThat(saved.getDroppedCiteCount()).isEqualTo(1);
+        assertThat(JSON.readTree(saved.getResult()).path("report").isNull()).isTrue();
+    }
+
+    @Test
     void 목록_자리에_목록이_아닌_값이_오면_비우고_센다() {
         PredictionRun run = run();
 

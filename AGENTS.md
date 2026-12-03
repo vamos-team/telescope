@@ -51,7 +51,7 @@ MVP 제외: 콜백(작업 상태는 폴링으로 조회), 사내 데이터 연�
 |---|---|---|
 | PostgreSQL (운영 데이터) | backend만 | backend |
 | DuckDB (재무 수치) | `services/ingestion-worker/loaders` 배치만. 새 파일을 만들고 검증한 뒤 교체 | `services/retrieval` (읽기 전용으로만 연다) |
-| ChromaDB (문서 검색) | 자료 준비(ingest)만 | `services/retrieval`, 분석 서비스 |
+| ChromaDB (문서 검색) | 자료 준비(ingest), 데이터 적재 배치(`services/ingestion-worker/loaders`의 공용 문서 조각). 내용 버전(`doc_version`)마다 쌓고 덮어쓰지 않는다 | `services/retrieval`, 분석 서비스 |
 | 파일 저장소 (원본, 추출 결과) | backend, ai | backend, ai |
 
 - backend는 DuckDB와 ChromaDB를 직접 열지 않는다.
@@ -66,6 +66,7 @@ MVP 제외: 콜백(작업 상태는 폴링으로 조회), 사내 데이터 연�
 - 허용 문서 범위와 기준 시점 필터는 서버가 강제한다. 필터 결과가 비었을 때 전체 문서로 되돌아가는 폴백을 만들지 않는다.
 - 문서 버전과 분석·예측·평가 결과는 수정하지 않고 새로 쌓는다.
 - 모든 문서는 발행일과 출처를 갖는다.
+- MVP에서는 업로드 자료(원문 포함)·캔버스 메모·검토 기준 입력을 외부 LLM에 보낼 수 있다. 이 사실을 화면에서 사용자에게 알리고, 사내 데이터를 넣기 전에 다시 정한다(`docs/planning/external-llm.md`).
 
 ## 5. 작업 방식
 

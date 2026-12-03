@@ -43,7 +43,16 @@ LLM이 표를 골라 다음 배치의 적재를 기다리는 보고서 포함)�
 
 - 잠정실적: OpenDART `list.json`의 `pblntf_detail_ty=I002`(거래소 공정공시) 중 이름에 `영업(잠정)실적`이 있는 공시.
   연결·별도가 따로 나온다. SK브로드밴드는 비상장사라 없다.
-- IR: 공정공시 접수월로 분기를 정하고(1~3월 접수는 전년 4분기), 그 분기 PDF가 없을 때만 회사 사이트를 조회한다.
+- IR: 공정공시 접수월로 분기를 정하고(1~3월 접수는 전년 4분기), 그 분기 PDF가 없거나 발행일이 비어 있을 때만 회사 사이트를 조회한다.
+  발행일이 비어 있던 분기는 PDF를 다시 받지 않고 `.json`의 발행일만 다시 찾는다(#337).
+- IR 발행일(`published_date`, 출처 `date_source`): IR 개최 공시의 개최일(`dart_ir_notice`) → 회사 목록 날짜와 올린 날 중 늦은 날(`site`)
+  → 같은 분기 잠정실적 공정공시의 첫 접수일(`dart_prelim`) 순으로 쓴다. 분기 끝 이전 날짜는 버린다. 모두 없으면 비워 두고 문서는 적재하지 않는다(`no_date`).
+  LLM 추정 날짜는 쓰지 않는다(기준 시점 거르기에 쓰는 값). 2026-12-03 서버 원본 대조: 발행일이 있는 IR 71건 중 70건이
+  잠정실적 첫 접수일과 같았고, 다른 1건(SKT 2021Q3)은 회사 목록 날짜가 틀려 올린 날을 쓴 경우다. KT 2022Q4는 개최 공시와
+  회사 목록 날짜가 모두 없어 잠정실적 접수일(2023-02-09)을 쓴다.
+  KT 회사 목록 날짜는 `11월 7일(화)`(연도 없음)과 `2022. 11. 8(화)`(연도 있음) 두 형식을 읽는다.
+  잠정실적 분기는 접수월로 정한다(수집 대상 분기를 정하는 규칙과 같음). 다음 분기 접수 기간에 낸 정정 공정공시가 있으면
+  그 분기의 대안 날짜가 실제보다 이를 수 있다. 2026-12-03 원본에는 이런 공시가 없다.
   SK브로드밴드는 자체 IR이 없어 SKT IR 안의 SKB 부분에 표시를 붙인다(5장 `about_skb`).
 - `corp_codes`: 실행 요청의 회사 목록. zip 폴더 이름에 없는 회사(원문 XML만 있는 회사)도 빠지지 않게 받는다.
 
@@ -254,6 +263,7 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
   `page`, `section`, `unit_id`, `unit_title`, `block_ids`, `figure_ids`, `table_ids`(이어진 공시 표 ID, 5.2. 없으면 빈 문자열), `kind`(`text`/`table`), `vlm`(VLM 결과가 섞인 조각), `parse_status`·`parse_note`·`parse_error`(4.2, 조각 안에서 가장 나쁜 태그, 오류 종류, 없으면 빈 문자열), `about_skb`, `source_file`, `sha256`, `encoder`, `embed`, `doc_version`(5.4).
 - 주소: `CHROMA_URL`(예: `http://chroma:8000`). `CHROMA_URL=local`일 때만 `<data_dir>/chroma` 파일을 쓴다. 배치(`loaders.sync.load`)에서
   값이 없으면 문서 적재 단계를 실패로 남긴다(배포의 작업 폴더는 파드가 재시작되면 지워지므로 조용히 로컬에 쓰지 않는다).
+  임베딩 모델 환경변수(`PARSER_EMBED_MODEL`)가 없을 때도 같다. 문서 단계를 모두 건너뛰고 `embed`는 비우며 문서 목록은 빈 목록이다(#337).
 - 그 `document_key`의 조각 수와 `chunks_hash`(카드·발행일·원본 경로·조각 글의 지문)가 캔버스 JSON과 같으면 다시 쓰지 않는다. 다르면 지우고 다시 넣는다(쓰다 실패한 문서도 다음 배치가 고친다).
 - ChromaDB 적재가 실패해도 새 DuckDB 판은 성공으로 둔다. 잠정실적·IR 적재 통계와 오류는 작업 로그에 남긴다. 작업 결과 모양(`ai-contract.md` 2.13 `{ duckdbPath, filings, replaced, collected }`)은 바꾸지 않았다.
 
@@ -323,8 +333,9 @@ DuckDB 판에 묶이므로 같은 판이면 같은 표가 나온다.
 - 숫자 쓰임: `doc`의 숫자는 원문 표를 코드가 읽은 그대로이고 XBRL처럼 검산된 사실이 아니다. 재무 숫자 질의(`main`·`stmt`)와
   섞지 않는다. VLM 표는 `[VLM 판독, 확인 필요]`와 같은 뜻으로 `origin = 'vlm'`을 꼭 같이 보인다.
 - 기준 시점: `published_date <= 기준일 < valid_to`(IR은 `valid_to`가 비어 있음).
-- 쓰는 때: 문서 적재와 대체 루프의 두 번째 적재가 끝난 뒤 배치 마지막에 한 번 쓴다. 실패하면 `dart_documents` 단계 실패로
-  `failedSteps`에 남긴다(백엔드가 받는 단계 이름을 늘리지 않으려고). `CHROMA_URL`이 없어 문서 적재를 건너뛴 배치는 원문 표도 쓰지 않는다.
+- 쓰는 때: 문서 적재와 대체 루프의 두 번째 적재가 끝난 뒤 배치 마지막에 한 번 쓴다. 실패하면 영향받은 문서의 단계(IR은 `documents`,
+  정기공시는 `dart_documents`, 문서가 없으면 `dart_documents`)를 `failedSteps`에 남긴다(백엔드가 받는 단계 이름을 늘리지 않으려고, #337).
+  `CHROMA_URL`이나 임베딩 모델이 없어 문서 적재를 건너뛴 배치는 원문 표도 쓰지 않는다.
 
 ### 5.1 화면 차트 모양 (선언만, 구현은 다음 작업)
 
@@ -390,7 +401,7 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
 - 공용 문서의 `DocumentVersion` 번호: backend와 정한 뒤 조각 메타데이터에 `document_version_id`를 채운다
   (`docs/erd/entities.md` 6장 미정). 그 전까지 retrieval의 허용 문서 필터(`allowed_document_ids`)와 이을 수 없다.
 - retrieval `ChromaStore.search`: 질의 임베딩에 같은 모델이 필요하다. retrieval 이미지에 모델을 넣을지 정해야 한다.
-- 임베딩 모델 판: `PARSER_EMBED_REVISION`(비우면 agent `DEFAULT_EMBED_REVISION`과 같은 커밋 `7dbdb04…`)으로 고정한다.
+- 임베딩 모델 판: `PARSER_EMBED_REVISION`(비우면 agent `services/agent/models.env`의 `PREDICTION_EMBED_REVISION`과 같은 커밋 `7dbdb04…`)으로 고정한다.
 - 배포: `infra/k8s/ingestion-worker.yaml`에 `CHROMA_URL`(`http://chroma:8000`)이 없다. 없으면 문서 적재 단계가 실패하고 `failedSteps`에 남는다. `OPENAI_API_KEY`는 이미 있다. Docling 모델 가중치는 첫 실행 때 받는다.
 - 저장소 경계: `docs/erd/entities.md`는 "ChromaDB는 자료 준비(ingest)만 쓴다"고 적었는데, 이 작업은 데이터 적재(`DATA_SYNC`) 배치가 공용 IR 조각을 쓴다. backend 문서(`entities.md` 3.3·678행, `datasync.md`)에 반영을 요청한다.
 
@@ -403,6 +414,8 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
   원문 표(표 ID·출처·상태·격자·칸 값), `embed`. 발행일·`valid_to`·문서 카드(날짜 포함)는 넣지 않는다. 키 정렬 JSON으로 직렬화한다.
 - 같은 버전의 조각·본문이 다 있으면 재사용하고, 빠진 것만 채운다. 다른 버전은 새로 추가한다. 이전 버전은 지우지 않는다(정리 정책은 별도 협의).
 - 문서 JSON은 `data/documents/versions/<doc_version>.json`에 버전마다 한 번 쓰고 고치지 않는다. 작업용 JSON(`ir/…`, `dart/…`)은 그대로 갱신한다.
+- 중간에 멈춘 배치의 재개(#337): 문서 JSON·수리 목록·수집 파일은 모두 임시 파일(`.part`)에 쓴 뒤 바꿔 끼운다(대체 루프 포함).
+  저장된 문서 JSON을 읽지 못하면 없는 것으로 보고 원본에서 다시 만들고, 대체 루프는 그 문서를 건너뛴다.
 - 정기공시의 처리 규칙 판은 `source.rule_version`이다(내용 버전과 다름).
 - `doc.doc_table`은 이번 배치 문서 목록의 버전 JSON에서 만든다(재사용 문서 포함). 날짜는 목록의 값을 쓴다.
 - 배치 결과: `embed`(`<모델>@<커밋>`)와 `documentList`. 문서마다 `documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`,

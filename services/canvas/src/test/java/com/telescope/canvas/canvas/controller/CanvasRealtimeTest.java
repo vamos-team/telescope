@@ -11,6 +11,8 @@ import com.telescope.canvas.canvas.service.CanvasService;
 import com.telescope.common.auth.AccessTokenVerifier;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -83,6 +85,7 @@ class CanvasRealtimeTest {
     @Autowired CanvasEventService eventService;
     @Autowired SimpleBrokerMessageHandler broker;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MeterRegistry meters;
     @Autowired com.telescope.canvas.canvas.service.StubUserDirectory directory;
     private final java.util.Map<Long, String> names = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.atomic.AtomicLong userIds = new java.util.concurrent.atomic.AtomicLong(1000);
@@ -135,6 +138,39 @@ class CanvasRealtimeTest {
         assertThat(received.get("author")).isEqualTo(person(owner));
         assertThat((List<?>) received.get("events")).hasSize(1);
         assertThat(toEditor.poll(WAIT_SECONDS, TimeUnit.SECONDS)).isNotNull();
+    }
+
+    @Test
+    void 변경을_보내면_구독자마다_전달_지연을_재고_화면에는_내부_값을_보내지_않는다() throws Exception {
+        Timer local = meters.get("canvas.events.delivery").tag("source", "local").timer();
+        List<StompHeaders> frames = new java.util.concurrent.CopyOnWriteArrayList<>();
+        connect(viewer).subscribe(events(), new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                frames.add(headers);
+                return LinkedHashMap.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+            }
+        });
+        subscribe(connect(editor), events());
+        awaitSubscribers(events(), 2);
+        long before = local.count();
+
+        eventService.apply(canvasId, owner, batch(event("move_card", "cardId", card.toString(), "x", 10, "y", 20)));
+
+        for (int i = 0; i < 100 && (local.count() < before + 2 || frames.isEmpty()); i++) {
+            TimeUnit.MILLISECONDS.sleep(50);
+        }
+        assertThat(local.count()).isEqualTo(before + 2);
+        assertThat(frames).singleElement().satisfies(h ->
+                assertThat(h.keySet()).noneMatch(k -> k.startsWith("canvas")));
+        assertThat(meters.get("canvas.ws.sessions").gauge().value()).isGreaterThanOrEqualTo(2);
+        assertThat(meters.get("canvas.ws.slow.closed").functionCounter().count()).isZero();
+        // 나가는 메시지 대기열은 Boot가 실행기 지표로 내보낸다
+        assertThat(meters.get("executor.queued").tag("name", "clientOutboundChannelExecutor").gauge().value()).isNotNegative();
     }
 
     @Test

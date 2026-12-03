@@ -8,14 +8,14 @@
 
 ## 1. 한눈에 보기
 
-엔티티 23개, 도메인 8개.
+엔티티 24개, 도메인 8개.
 
 | 도메인 | 엔티티 | 한 줄 역할 |
 |---|---|---|
 | user | `User`, `LoginAttempt` | 로그인 사용자와 역할(ADMIN/USER). 결과의 소유자. 사번별 로그인 실패 횟수·잠금 |
 | document | `Document`, `DocumentVersion`, `DocumentPreparationResult` | 문서(공시, IR, 리포트, 뉴스, 예산서)와 그 버전, 업로드 문서의 파싱 결과 |
 | job | `Job` | 오래 걸리는 작업(자료 준비, 분석, 예측)의 상태. 폴링 대상 |
-| datasync | `DataSyncRun`, `DataVersion` | 재무 데이터(DuckDB) 적재 이력과 데이터 버전 |
+| datasync | `DataSyncRun`, `DataVersion`, `DataVersionDocument` | 재무 데이터(DuckDB)·공용 문서 적재 이력과 데이터 버전, 판에 들어간 공용 문서 목록 |
 | analysis | `AnalysisRun`, `AnalysisRunDocument` | 분석 실행(입력 스냅샷 + 결과 JSON), 사용 문서 스냅샷 |
 | prediction | `PredictionRun`, `PredictedQuestion`, `PredictionEvaluation` | 애널리스트 질문 예측, 예측 결과, 사후 평가 |
 | chat | `ChatSession`, `ChatMessage` | 대화와 메시지 |
@@ -51,6 +51,7 @@ erDiagram
         string company
         string documentType
         string title
+        string documentKey
     }
     DOCUMENT_VERSION {
         bigint id PK
@@ -62,6 +63,8 @@ erDiagram
         date publishedDate
         string source
         string fileStorageKey
+        string docVersion
+        string sha256
     }
     DOCUMENT_PREPARATION_RESULT {
         bigint id PK
@@ -89,14 +92,25 @@ erDiagram
         string source
         bigint jobId FK
         bigint requestedBy FK
+        jsonb warnings
+        jsonb documents
     }
     DATA_VERSION {
         bigint id PK
         bigint dataSyncRunId FK
         boolean isActive
         string filePath
+        string embed
+    }
+    DATA_VERSION_DOCUMENT {
+        bigint id PK
+        bigint dataVersionId FK
+        bigint documentVersionId FK
+        date validTo
     }
     DATA_SYNC_RUN ||--o{ DATA_VERSION : "produces"
+    DATA_VERSION ||--o{ DATA_VERSION_DOCUMENT : "includes"
+    DOCUMENT_VERSION ||--o{ DATA_VERSION_DOCUMENT : "공용 문서"
     JOB ||--o| DATA_SYNC_RUN : "적재 작업"
     USER |o--o{ DATA_SYNC_RUN : "requests (예약 실행은 없음)"
 
@@ -261,15 +275,17 @@ erDiagram
 ### 3.2 자료 준비 (문서 업로드·수집)
 
 1. 문서가 들어온다. 들어오는 경로는 두 가지다.
-   - 관리자가 공용 문서(공시 등)를 수집한다. `uploadedBy`는 비어 있다.
+   - 적재 배치(3.3)가 공용 문서(공시·IR)를 넣는다. `uploadedBy`·`canvasId`는 비어 있다(#288).
    - 사용자가 캔버스에서 예산서나 근거자료를 올린다. `uploadedBy`에 올린 사용자가 들어간다. 올린 파일은 그 캔버스에 속한다.
-2. `Document`(없으면 새로)와 `DocumentVersion`(항상 새 row)을 만들고, `Job`을 만들어 `jobId`로 연결한다.
+2. 사용자 업로드는 `Document`와 `DocumentVersion`(항상 새 row)을 만들고, `Job`을 만들어 `jobId`로 연결한다.
+   공용 문서는 적재 결과를 저장할 때 문서 키마다 `Document` 하나, 내용 버전(`docVersion`)마다 `DocumentVersion` 하나를 등록한다.
+   이미 있는 내용 버전은 다시 만들지 않는다. `jobId`는 처음 등록한 적재 작업이다(`docs/backend/document.md` 8장).
 3. 원본 파일의 보관 위치는 경로마다 다르다(`docs/backend/ai-contract.md` 2.11).
    - 사용자 업로드: backend가 `FileStorage`에 저장하고, 반환된 key를 `fileStorageKey`에 넣는다. 배포에서는 S3이며 원본 보관용이다.
-   - 공용 문서(공시 등): 원본은 ai 쪽 저장소에 둔다. **backend는 공용 문서 원본을 `FileStorage`(S3)에 저장하지 않는다.** 이때 `fileStorageKey`에 무엇을 넣을지는 미정이다(6장).
+   - 공용 문서(공시 등): 원본은 ai 쪽 저장소에 둔다. **backend는 공용 문서 원본을 `FileStorage`(S3)에 저장하지 않는다.** 그래서 `fileStorageKey`는 비어 있고, 내용 버전(`docVersion`)과 원본 지문(`sha256`)으로 추적한다(#288, `document.md` P2).
 4. backend가 `PythonAiClient`로 ai 서비스에 자료 준비를 요청한다.
    - 사용자 업로드: ai가 원본을 파싱해 요약·수치·태그를 작업 결과로 돌려준다. **ChromaDB에 적재하지 않는다.**
-   - 공용 문서(공시 등): ai 쪽이 수집·적재한다.
+   - 공용 문서(공시 등): 적재 배치(`DATA_SYNC`)가 수집하고 DuckDB 원문 표와 ChromaDB 조각으로 적재한다. 자료 준비 작업은 없다.
 5. 클라이언트는 `GET /jobs/{id}`를 폴링한다. 연결된 `Job.status`가 `SUCCEEDED`이면 그 문서 버전은 준비가 끝난 것이다. 준비 상태를 `DocumentVersion`에 따로 저장하지 않으므로 문서 버전 row는 바뀌지 않는다.
    - 작업 응답(`GET /jobs/{id}`)에는 결과 본문이 없다. 사용자 업로드의 카드 데이터(요약·수치·태그)는 `SUCCEEDED` 뒤에 `GET /api/v1/documents/{id}`로 받는다(`docs/frontend/api-spec.md` 5.3).
    - backend는 작업이 `SUCCEEDED`가 될 때 ai 결과를 `DocumentPreparationResult`에 저장하고 그때 완료를 확정한다(#63, #111). 세부는 `docs/backend/document.md`.
@@ -280,6 +296,7 @@ erDiagram
 1. Spring 스케줄러(cron, 서울 시간) 또는 관리자 수동 실행이 적재를 시작한다. 이미 실행 중인 적재가 있으면 건너뛴다(DB 잠금, 한 번에 한 건).
 2. `Job`(`DATA_SYNC`)과 `DataSyncRun`을 만들고 ai/server에 적재를 요청한다. ai/server가 수집기로 DART에서 XBRL을 받고, 적재기로 판마다 다른 새 DuckDB 파일(`finance-<실행번호>.duckdb`)을 만든다.
 3. 결과는 backend 스케줄러가 주기적으로 확인한다(화면이 폴링하지 않으므로). 성공하면 `DataVersion`을 새로 만들고 이전 판의 `isActive`를 끈다. 이 전환은 한 트랜잭션에서 한다.
+   같은 트랜잭션에서 결과의 준비된 공용 문서를 등록하고(3.2) 새 판의 `DataVersionDocument`로 묶으며, 판의 임베딩 모델을 `DataVersion.embed`에 남긴다(#288).
 4. 호출 계약은 `docs/backend/ai-contract.md` 2.13, 설계와 결정 이유는 `docs/backend/datasync.md`(#135).
 
 전체 그림은 아래와 같다. `DataSyncRun`은 작업 일지이고, `DataVersion`은 쓸 수 있는 "판"에 붙는 이름표다.
@@ -312,7 +329,7 @@ erDiagram
 1. 사용자가 캔버스에서 분석을 요청한다(`userInput`은 선택). 근거 문서는 위 3.2의 업로드 흐름으로 미리 올라와 있다.
 2. 서버가 캔버스 상태(카드·연결, `lastSeq`, 경고)를 canvas 서비스에서 읽고, 캔버스 분기로 `asOfDate`를 계산한다.
 3. 서버가 `AnalysisRun`을 만든다. 이때 `canvasId`, 캔버스 상태(`canvasSnapshot`·`canvasLastSeq`·`canvasWarnings`), `requestedBy`, `asOfDate`, `userInput`, 그 시점에 활성인 `dataVersionId`(없으면 비움)를 고정한다.
-4. 허용 문서를 정해 `AnalysisRunDocument`로 스냅샷한다. 그 캔버스에 올린 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것이며, 문서마다 최근 버전 하나다. 지금은 모두 `EVIDENCE`다(예산서 지정 방법 없음).
+4. 허용 문서를 정해 `AnalysisRunDocument`로 스냅샷한다. 그 캔버스에 올려 기준 시점까지 발행되고 자료 준비가 끝난 문서와, 3번 판의 `DataVersionDocument` 중 `발행일 ≤ 기준 시점 < validTo`인 공용 문서이며, 문서마다 최근 버전 하나다. 지금은 모두 `EVIDENCE`다(예산서 지정 방법 없음).
 5. `Job`을 만들고 ai 서비스에 분석을 요청한다(202와 `jobId`, `analysisId`). 허용 문서와 기준 시점은 서버가 강제로 주입한다.
 6. ai 결과가 오면 서버가 근거마다 범위(저장한 캔버스 상태·허용 문서)와 발행일(기준 시점 이하)을 확인해 맞지 않는 근거를 빼고, 결과 JSON을 `AnalysisRun.result`에, 뺀 개수를 `droppedCiteCount`에 한 번 저장한다.
 7. 같은 조건으로 다시 분석하면 기존 결과를 고치지 않고 새 `AnalysisRun`을 만든다.
@@ -395,6 +412,7 @@ erDiagram
 | `company` | string | 기업 |
 | `documentType` | string | 공시 / IR / 리포트 / 뉴스 / 예산서 |
 | `title` | string | 제목 |
+| `documentKey` | string | 공용 문서의 ingestion 문서 키(예: `dart:20260515000123`). 유니크. 업로드 문서는 비어 있다(#288) |
 
 **DocumentVersion** — 문서의 버전. 실제 파일과 발행 정보를 가진다
 
@@ -402,17 +420,21 @@ erDiagram
 |---|---|---|
 | `id` | bigint PK | |
 | `documentId` | bigint FK | 어느 `Document`의 버전인지 |
-| `jobId` | bigint FK | 자료 준비 작업(`Job`). 1 : 1 |
+| `jobId` | bigint FK | 업로드: 자료 준비 작업(`Job`), 1 : 1. 공용 문서: 이 내용 버전을 처음 등록한 적재 작업(여러 버전이 공유) |
 | `uploadedBy` | bigint FK | 일회성 업로드의 소유자. 수집된 공용 문서는 비어 있다 |
 | `versionNo` | int | 버전 번호 |
 | `publishedDate` | date | 발행일. 모든 문서는 발행일과 출처를 가진다 |
 | `source` | string | 출처 |
-| `fileStorageKey` | string | `FileStorage`가 반환한 key |
+| `fileStorageKey` | string | `FileStorage`가 반환한 key. 업로드 문서만 있고 공용 문서는 비어 있다(#288) |
+| `docVersion` | string | 공용 문서의 내용 버전 `문서 키@지문`. 유니크. ChromaDB 조각·DuckDB 원문 표와 같은 값이다. 업로드 문서는 비어 있다 |
+| `sha256` | string | 공용 문서 원본 파일의 지문 |
 | `canvasId` | bigint FK | 업로드 문서가 속한 캔버스. 만들 때 한 번 넣고 바꾸지 않는다. 공용 문서는 비어 있다(#111) |
 
 - 불변이다. 새 버전은 새 row로 추가하고, 기존 row는 고치지 않는다. 모든 필드가 생성 시점에 정해지며 이후 바뀌지 않는다.
 - 자료 준비 상태는 이 테이블에 두지 않고 `jobId`로 연결된 `Job.status`에서 읽는다(`SUCCEEDED` = 준비 완료).
 - 예산서와 근거자료를 사용자가 올리면 여기에 저장된다(`uploadedBy` 있음).
+- 업로드는 `fileStorageKey`가 있고 `docVersion`이 없다. 공용 문서는 반대이고 `uploadedBy`·`canvasId`가 없다(DB 검사 `ck_document_version_kind`).
+- 공용 문서는 자료 준비 작업이 없다. 준비 여부는 적재 결과의 `ready`로 정하고, 준비된 것만 등록한다.
 
 **DocumentPreparationResult** — 업로드 문서 버전의 자료 준비(파싱) 결과
 
@@ -453,7 +475,8 @@ erDiagram
 | `source` | string | 적재 원천(지금은 `dart_xbrl`) |
 | `jobId` | bigint FK | 적재 작업(`Job`, `DATA_SYNC`). 1 : 1. 실행 상태·시각은 여기서 읽는다(V14) |
 | `requestedBy` | bigint FK | 직접 실행한 관리자. 스케줄러가 시작했으면 비어 있다 |
-| `warnings` | jsonb | 문서 단계 경고 `{ failedSteps, rawOnly, parsePending }`(#281, V22). 성공 결과와 함께 한 번 저장하며, 실행 전·기존 이력은 비어 있다. 재무 판 활성화 여부와 별도로 조회한다 |
+| `warnings` | jsonb | 문서 단계 경고 `{ failedSteps, rawOnly, parsePending, notReadyDocuments: [문서 키·내용 버전·종류·사유 코드], versionKept }`(#281, V22, #288). 성공 결과와 함께 한 번 저장하며, 실행 전·기존 이력은 비어 있다. 재무 판 활성화 여부와 별도로 조회한다 |
+| `documents` | jsonb | 받은 공용 문서 목록 전체(준비·실패, 원본·문서 JSON 상대 위치). 추적용 기록이라 API에는 싣지 않는다. 성공 결과와 함께 한 번 저장한다(#288, V23) |
 
 **DataVersion** — 적재 결과로 생긴 데이터 버전
 
@@ -463,9 +486,22 @@ erDiagram
 | `dataSyncRunId` | bigint FK | 이 버전을 만든 적재 실행 |
 | `isActive` | boolean | 현재 활성 여부. 활성 판은 최대 하나다(부분 유일 색인). 첫 적재가 성공하기 전에는 없다 |
 | `filePath` | string | 이 판의 DuckDB 파일 위치. 판마다 다른 파일이라 지난 판도 남는다 |
+| `embed` | string | 이 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`. 문서 적재가 없던 판은 비어 있다(#288) |
 
 - 적재 결과 하나가 데이터 버전 하나다. 활성 여부는 바뀌지만 row 자체가 그 버전의 식별자라서 `AnalysisRun.dataVersionId`가 가리킨다.
 - DuckDB 파일은 backend가 열지 않는다. "어떤 버전이 활성인지"만 PostgreSQL 메타데이터로 보관한다.
+
+**DataVersionDocument** — 판에 들어간 공용 문서 버전(#288, V23)
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `id` | bigint PK | |
+| `dataVersionId` | bigint FK | 어느 판인지 |
+| `documentVersionId` | bigint FK | 공용 문서 버전. `(dataVersionId, documentVersionId)` 유니크 |
+| `validTo` | date | 이 판에서 문서가 더는 유효하지 않은 날(정정공시 접수일). 비어 있으면 종료일 없음 |
+
+- 같은 배치의 DuckDB 원문 표·ChromaDB 조각과 짝이다. 분석은 보낼 판의 목록에서만 공용 문서를 고른다.
+- `validTo`는 내용 버전이 같아도 나중에 생기는 값이라 문서 버전(불변)이 아니라 판마다 둔다. 만든 뒤 바꾸지 않는다.
 
 ### 4.5 analysis
 
@@ -676,7 +712,7 @@ erDiagram
 - 평가는 예측의 `asOfDate`와 평가 자신의 `asOfDate`를 구분한다. 비교 문서는 예측 기준 시점 이후부터 평가 기준 시점까지 발행된 것만 쓴다.
 - 허용 문서 범위와 기준 시점 필터는 서버가 강제한다. 필터 결과가 비어도 전체 문서로 되돌아가지 않는다.
 - 모든 문서는 발행일(`publishedDate`)과 출처(`source`)를 가진다.
-- 저장소 경계: PostgreSQL은 backend만 쓰고, DuckDB는 loader 배치만, ChromaDB는 자료 준비(ingest)만 쓴다. backend는 DuckDB·ChromaDB를 열지 않는다.
+- 저장소 경계: PostgreSQL은 backend만 쓰고, DuckDB는 loader 배치만, ChromaDB는 자료 준비(ingest)와 데이터 적재 배치(공용 문서 조각, #288)만 쓴다. backend는 DuckDB·ChromaDB를 열지 않는다.
 - 모든 엔티티는 `BaseTimeEntity`(`createdAt`, `updatedAt`)를 상속한다.
 
 ## 6. 아직 정해지지 않은 것
@@ -685,7 +721,6 @@ erDiagram
 |---|---|
 | 문서 보관·삭제 정책 | 공용 문서와 일회성 업로드 문서(예산서, 근거자료)의 보관 기간, 삭제 범위, 삭제된 문서를 참조하는 결과의 처리, 지난 `DataVersion` 파일의 보관 |
 | 일회성 업로드 문서의 접근 범위 | 올린 파일은 캔버스에 속하고(`DocumentVersion.canvasId`), 지금은 그 캔버스 권한자 모두가 본다(#111). 보관·삭제 정책과 함께 최종 확정한다 |
-| 공용 문서의 `fileStorageKey` | 공용 문서 원본은 ai 쪽 저장소에 있다. `DocumentVersion.fileStorageKey`(필수)에 ai 쪽 위치를 넣을지, 칼럼을 사용자 업로드 전용으로 바꿀지 ai 담당과 정한다 |
 | loader 호출 계약 | 적재 실행 방식, 결과 파일 경로·버전 id 수신 방식. `PythonAiClient`에 적재 메서드가 없다 |
 | `DataSyncRun`과 `DataVersion`의 관계 수 | 지금은 1 : N으로 그렸다. 적재 한 번이 여러 버전을 만들지 않는다면 1 : 1이 된다. ai 담당자와 확인이 필요하다 |
 | 분석이 읽을 데이터 버전 전달 | `dataVersionId`를 ai 서비스가 실제로 읽도록 하는 방법 |

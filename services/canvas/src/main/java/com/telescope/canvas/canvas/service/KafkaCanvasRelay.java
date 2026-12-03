@@ -1,5 +1,9 @@
 package com.telescope.canvas.canvas.service;
 
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import com.telescope.common.event.ConditionalOnKafka;
 import com.telescope.common.event.EventPublisher;
 import jakarta.annotation.PreDestroy;
@@ -22,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @Slf4j
 @Component
 @ConditionalOnKafka
-public class KafkaCanvasRelay implements CanvasRelay {
+public class KafkaCanvasRelay implements CanvasRelay, MeterBinder {
 
     static final int EVENT_VERSION = 1;
     /** 대기열 크기. 커서가 몰려도 몇 초 분량을 담는다. 넘치면 버린다. */
@@ -79,6 +83,15 @@ public class KafkaCanvasRelay implements CanvasRelay {
         if (!executor.awaitTermination(3, TimeUnit.SECONDS)) {
             executor.shutdownNow();
         }
+    }
+
+    /** 다른 파드로 보낼 대기열 길이와 버린 건수를 지표로 내보낸다(#295). */
+    @Override
+    public void bindTo(MeterRegistry registry) {
+        Gauge.builder("canvas.relay.queued", executor, e -> e.getQueue().size())
+                .description("다른 파드로 보내려고 기다리는 메시지 수").register(registry);
+        FunctionCounter.builder("canvas.relay.dropped", dropped, AtomicLong::get)
+                .description("대기열이 차서 다른 파드로 보내지 못하고 버린 메시지 수").register(registry);
     }
 
     /** 대기열이 차서 버린 누적 건수. */

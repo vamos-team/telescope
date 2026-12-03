@@ -311,10 +311,21 @@ def register(registry: PipelineRegistry) -> None:
 ```python
 # jobs/pipeline.py
 @dataclass(frozen=True)
+class DataVersionScope:
+    id: int
+    duckdb_path: str
+    embed: str | None = None                             # 판의 공용 문서 임베딩 모델 `모델@커밋`
+
+@dataclass(frozen=True)
 class JobContext:
     job_id: str
     as_of_date: date | None                              # 자료 준비는 None
     allowed_document_version_ids: frozenset[str] | None  # None = 이 작업 종류에 목록 없음(전체 허용 아님)
+    data_version: DataVersionScope | None = None         # 판이 없으면 None (#332)
+    # 공용 문서 버전 ID → `문서 키@지문`. 기본값은 빈 읽기 전용 매핑(MappingProxyType) (#332)
+    allowed_document_keys: Mapping[str, str] = field(default_factory=_empty_keys, hash=False)
+
+    def retrieval_scope_headers(self) -> dict[str, str]: ...  # retrieval `X-Scope-*` 헤더
 
 PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> result
 ```
@@ -329,8 +340,44 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 - 같은 실행 번호(`analysisRunId`, `predictionRunId`)로 다시 오면 처음 작업의 `jobId`를 돌려준다(2.14 C8).
 - 예측 요청에는 아직 허용 목록이 없다(`ai-contract.md` 2.9 간극). 계약에 추가되면 라우터에서
   `ctx`로 넘기기만 하면 된다.
-- MCP 클라이언트도 이후 `ctx`의 값으로 범위가 묶인 형태로 파이프라인에 넘길 예정이다. MCP 서버가
-  범위 밖이라 지금은 자리만 있다.
+- 판·임베딩 모델·공용 문서 내용 버전도 `ctx`에 고정한다(#332, 아래 A9).
+  `ctx.retrieval_scope_headers()`가 이 값으로 retrieval MCP 범위 헤더를 만든다. 내부 API 키는 넣지 않는다.
+- 공용 문서(`docVersion` 있음)를 허용했는데 판이나 `embed`가 없으면 `422`로 거절한다.
+
+#### A9. 판·모델·공용 문서 내용 버전을 `JobContext`에 고정하고, 범위 헤더는 ctx에서 만든다 (#332)
+
+- **문제**: #325에서 "판·문서 매핑·모델은 작업 내내 고정하고 LLM이 바꾸지 않는다"고 합의했는데, `JobContext`에는 기준 시점과
+  허용 문서 ID만 있었다. 판(`dataVersion`)·`embed`·`docVersion`은 payload(일반 dict)에만 있어 파이프라인이 바꾸거나
+  잘못 읽어도 서버가 막지 못했다.
+- **결정**: `JobContext`에 `data_version`(`DataVersionScope`, frozen)과 `allowed_document_keys`(`MappingProxyType`, 읽기 전용)를
+  더한다. 새 필드에 기본값을 둬 기존 생성 코드(agent 테스트 등)는 그대로 동작한다. payload에도 같은 값을 남겨 지금 코드가 깨지지 않게 한다.
+- **헤더 만들기**: `retrieval_scope_headers()`가 retrieval이 읽는 형식(`services/retrieval/agent_mcp/deps.py`)으로 헤더를 만든다.
+  헤더 형식이 agent마다 갈라지지 않고, 값은 늘 서버가 고정한 것이다. 쓸지는 ai 담당이 정한다(인계).
+
+| 후보 | 판단 |
+|---|---|
+| **(a) ctx에 고정 + 헤더 만드는 함수** (선택) | 기준 시점·허용 문서와 같은 방식이라 일관된다. 헤더 형식이 한 곳에 있다 |
+| (b) payload에만 두고 ai가 읽음 | 지금 상태. 고정이 서버에서 강제되지 않는다 |
+| (c) job-shell이 MCP 클라이언트까지 만들어 넘김 | 범위는 가장 확실하지만 MCP 클라이언트·연결 관리가 backend로 넘어와 파이프라인 담당 구분과 어긋난다 |
+
+- **확인한 근거**: `tests/test_jobs.py`(검토·질문 생성에서 ctx 고정과 수정 불가, 헤더 값, 판·공용 문서가 없을 때 헤더 생략, 기준 시점 없는 작업 거절, 판·모델 없이 공용 문서면 422).
+
+#### A10. 분석·질문 생성은 10분을 넘기면 실패로 끝낸다 (#332, 임시 값)
+
+- **문제**: LLM이나 retrieval 호출이 멈추면 작업이 `RUNNING`으로 계속 남았다.
+- **결정**: job-shell이 실행 시간을 재서 상한을 넘으면 `FAILED`("작업 시간이 초과되었습니다. 다시 시도해 주세요.")로 끝내고, 늦게 온 결과는
+  버린다. 대기열에서 기다린 시간은 세지 않는다. 상한은 분석·질문 생성 각각 환경변수로 바꾼다. 데이터 적재와 자료 준비에는 걸지 않는다.
+- **실행 자리**: 파이썬 스레드는 강제로 끊을 수 없어, 파이프라인이 실제로 끝날 때 자리를 비운다. 멈춘 호출이 `MAX_CONCURRENT_JOBS`개면
+  다음 작업이 기다린다. 파이프라인은 전용 스레드 풀에서 돌려, 모두 멈춰도 상태 저장은 막히지 않는다(PR #333 리뷰).
+
+| 후보 | 판단 |
+|---|---|
+| **(a) job-shell이 상한을 강제** (선택) | 파이프라인이 협조하지 않아도 작업이 끝난다 |
+| (b) research가 오래된 `RUNNING`을 실패 처리 | ai 작업은 계속 돌아 두 서비스의 상태가 어긋난다 |
+| (c) 파이프라인 안에서만 확인(`deadline_seconds`) | 단계 사이에서만 확인해 호출 도중 멈춘 것은 끊지 못한다 |
+
+- **남은 일**: 10분은 임시 값이다. ai팀의 실행 시간 측정이 끝나면 다시 정한다(`config.py` TODO). 실행 자리를 제때 비우려면 LLM 호출마다
+  타임아웃이 필요하다(ai). 마감 시각을 `JobContext`로 넘길지도 그때 정한다.
 
 ### 2.9 설정 (환경변수)
 
@@ -339,6 +386,8 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `INTERNAL_API_KEY` | ○ | — | backend와 공유하는 비밀키 |
 | `DB_PATH` | ○ | — | SQLite 파일 경로 (`data/` 아래 권장) |
 | `MAX_CONCURRENT_JOBS` | | 2 | 동시 실행 상한 (1 이상) |
+| `ANALYSIS_TIMEOUT_SECONDS` | | 600 | 분석 실행 시간 상한(초). 임시 값(A10) |
+| `PREDICTION_TIMEOUT_SECONDS` | | 600 | 질문 생성 실행 시간 상한(초). 임시 값(A10) |
 | `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
 | `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |

@@ -125,6 +125,7 @@ jobs:
           BUILD_INGESTION: ${{ steps.tags.outputs.build_ingestion }}
           BUILD_RETRIEVAL: ${{ steps.tags.outputs.build_retrieval }}
           BASE_IMAGE: ghcr.io/${{ github.repository }}/ingestion-worker-base
+          AGENT_BASE_IMAGE: ghcr.io/${{ github.repository }}/agent-base
         run: |
           # 역할이 push(PutImage)는 되나 read(DescribeImages/manifest inspect)는 막혀 있어, 이미 있는 태그를 미리
           # 가려낼 수 없다. 그래서 그냥 빌드·push하고, ECR이 immutable 태그라 "이미 같은 내용으로 있음"으로 거부하면
@@ -144,7 +145,11 @@ jobs:
           build "$BUILD_AUTH" "$AUTH" infra/docker/Dockerfile.jvm . --build-arg MODULE=auth
           build "$BUILD_CANVAS" "$CANVAS" infra/docker/Dockerfile.jvm . --build-arg MODULE=canvas
           build "$BUILD_FRONTEND" "$FRONTEND" services/frontend/Dockerfile services/frontend
-          build "$BUILD_AGENT" "$AGENT" services/agent/Dockerfile .
+          if [ "$BUILD_AGENT" = true ]; then
+            AGENT_BASE_REF="$AGENT_BASE_IMAGE:$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/models.env; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
+            docker manifest inspect "$AGENT_BASE_REF" >/dev/null 2>&1 || docker buildx build --platform linux/amd64 -f services/agent/base.Dockerfile -t "$AGENT_BASE_REF" --push .
+            build "$BUILD_AGENT" "$AGENT" services/agent/Dockerfile . --build-arg AGENT_BASE="$AGENT_BASE_REF"
+          fi
           if [ "$BUILD_INGESTION" = true ]; then
             BASE_REF="$BASE_IMAGE:$( { git rev-parse HEAD:services/ingestion-worker/requirements.txt; git rev-parse HEAD:services/ingestion-worker/base.Dockerfile; } | sha256sum | cut -c1-12)"
             docker manifest inspect "$BASE_REF" >/dev/null 2>&1 || docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_REF" --push .
@@ -213,10 +218,10 @@ jobs:
           # 순서: Kafka와 토픽 -> canvas(현재 개수 유지)와 나머지 -> 파티션 할당 확인 -> canvas 확장
           kubectl -n "$NAMESPACE" apply -f kafka.yaml
           kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=300s
-          # Job의 spec.template은 불변이라 매번 지우고 다시 만든다
-          kubectl -n "$NAMESPACE" delete job kafka-topics --ignore-not-found
-          kubectl -n "$NAMESPACE" apply -f kafka-topics.yaml
-          kubectl -n "$NAMESPACE" wait --for=condition=complete job/kafka-topics --timeout=300s
+          # 배포 역할에는 Job 삭제 권한이 없다. 실행마다 다른 이름으로 만들고, 끝난 Job은 ttlSecondsAfterFinished로 클러스터가 지운다
+          TOPICS_JOB="kafka-topics-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sed "s/name: kafka-topics,/name: ${TOPICS_JOB},/" kafka-topics.yaml | kubectl -n "$NAMESPACE" create -f -
+          kubectl -n "$NAMESPACE" wait --for=condition=complete "job/${TOPICS_JOB}" --timeout=300s
           CURRENT=$(kubectl -n "$NAMESPACE" get deployment canvas -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
           cp kustomization.yaml "$RUNNER_TEMP/kustomization.full.yaml"
           "$RUNNER_TEMP/kustomize" edit set replicas "canvas=${CURRENT:-1}"

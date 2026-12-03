@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 
 from job_shell.jobs.pipeline import JobContext, PipelineError
 from pydantic import BaseModel, Field
@@ -30,12 +30,15 @@ Predict = Callable[[PredictionInput], PredictionOutput]
 
 
 class FinRow(BaseModel):
-    """대상 회사 재무 수치 한 칸(retrieval). 손익·현금흐름은 연초부터의 누계, 금액은 원."""
+    """대상 회사 재무 수치 한 칸(retrieval). 손익·현금흐름은 연초부터의 누계, 금액은 원.
+
+    cite가 없으면(값은 찾았지만 그 공시의 재무제표 표에서 같은 칸을 못 찾음) 모델 입력에만 쓰고 인용하지 않는다.
+    """
 
     account: str
     period: str = Field(pattern=r"^\d{4}Q[1-4]$")
     value: float = Field(allow_inf_nan=False)
-    cite: str
+    cite: str | None
     published_date: date
 
 
@@ -49,18 +52,33 @@ class DocChunk(BaseModel):
     values: list[str] | None = None
 
 
-# (ctx, dataVersion) → 재무 수치. (ctx, allowedDocuments, 고른 주장) → 문서 조각
-FinSource = Callable[[JobContext, dict[str, Any] | None], list[FinRow]]
-DocSource = Callable[[JobContext, list[dict[str, Any]], list[dict[str, Any]]], list[DocChunk]]
+class Fetched(NamedTuple):
+    """공급원이 준 자료와, 결과의 meta.warnings에 남길 사유."""
+
+    items: list[Any]
+    warnings: list[str]
+
+
+# (ctx, dataVersion) → 재무 수치. (ctx, allowedDocuments, 고른 주장) → 문서 조각. 목록만 줘도 되고 Fetched로 경고를 함께 줘도 된다
+FinSource = Callable[[JobContext, dict[str, Any] | None], "list[FinRow] | Fetched"]
+DocSource = Callable[[JobContext, list[dict[str, Any]], list[dict[str, Any]]], "list[DocChunk] | Fetched"]
+
+
+def _unpack(got: "list[Any] | Fetched") -> tuple[list[Any], list[str]]:
+    return (list(got.items), list(got.warnings)) if isinstance(got, Fetched) else (list(got), [])
 
 
 @dataclass(frozen=True)
 class Target:
-    """대상 회사(agent-pipeline.md 2.6 G5). 기본값은 SKT."""
+    """대상 회사(agent-pipeline.md 2.6 G5). 기본값은 SKT.
+
+    stock_code·stock_name·induty_code는 예측모델 입력, corp_code(DART 고유번호)는 retrieval 조회에 쓴다.
+    """
 
     stock_code: str
     stock_name: str
     induty_code: str
+    corp_code: str = "00159023"
 
     @classmethod
     def from_env(cls) -> "Target":
@@ -68,6 +86,7 @@ class Target:
             stock_code=os.environ.get("PREDICTION_STOCK_CODE") or "017670",
             stock_name=os.environ.get("PREDICTION_STOCK_NAME") or "SK텔레콤",
             induty_code=os.environ.get("PREDICTION_INDUTY_CODE") or "61220",
+            corp_code=os.environ.get("PREDICTION_CORP_CODE") or "00159023",
         )
 
 
@@ -78,6 +97,7 @@ DEFAULT_ASSUMPTION_TAGS = ("rev", "opi", "da")
 EVIDENCE_SOURCE_TYPE: dict[str, SourceType] = {"IR": "IR", "뉴스": "NEWS", "리포트": "REPORT_OTHER"}
 # 지금 공급원이 없어 늘 빠지는 입력(agent-pipeline.md 4.5)
 MISSING_INPUTS = ["주가", "직전 리포트", "잠정실적"]
+NO_TEXT_MESSAGE = "기준 시점 이전 IR·뉴스 문장이 없어 질문을 만들 수 없습니다."
 
 
 def load_predictor() -> tuple[str, Predict]:
@@ -233,6 +253,9 @@ def assemble(
         chunks[cid] = {"cite": d.cite, "text": d.text}
         model_chunks.append({"chunk_id": cid, "source_type": d.source_type, "published_date": d.published_date,
                              "text": d.text, "values": d.values})
+    # 최소 입력은 표(재무 격자) 하나와 글 하나다(모델 담당 합의). 글이 없으면 실패시키고 다른 자료로 채우지 않는다
+    if not model_chunks:
+        raise PipelineError(NO_TEXT_MESSAGE)
     if len(model_chunks) > MAX_CHUNKS:
         warnings.append(f"문장 {len(model_chunks)}개 중 {MAX_CHUNKS}개만 모델에 들어갑니다")
         model_chunks = select_chunks(model_chunks, as_of)
@@ -462,8 +485,10 @@ def run_prediction(
     # 이후 모든 단계(모델 입력, LLM 입력, 인용 가능 목록)는 발행일을 통과한 근거 항목만 쓴다
     reviewed, claims, dropped_review, outside_review = review_cites(review, ctx.as_of_date, ctx.allowed_document_version_ids)
 
-    a = assemble(ctx, claims, reviewed, fin_source(ctx, data_version),
-                 doc_source(ctx, payload.get("allowed_documents", []), claims), target)
+    rows, fin_warnings = _unpack(fin_source(ctx, data_version))
+    docs, doc_warnings = _unpack(doc_source(ctx, payload.get("allowed_documents", []), claims))
+    a = assemble(ctx, claims, reviewed, rows, docs, target)
+    a.warnings.extend(fin_warnings + doc_warnings)
     if dropped_review:
         a.warnings.append(f"발행일이 없거나 기준 시점 뒤인 검토 근거 {dropped_review}개를 뺐습니다")
     if outside_review:

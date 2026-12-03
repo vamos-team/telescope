@@ -1,23 +1,65 @@
 <script setup lang="ts">
 // 대시보드 카드: 자료 검색 대시보드 패널을 캔버스로 가져온 것. 시각화처럼 흰 블러 카드
-import { computed } from "vue";
-import { useCanvas, type DashCard } from "../../stores/canvas";
-import { panelOf } from "../../local/dashboard";
+// 선택 시 왼쪽 위에 메모 버튼(.addmemo)과 대칭으로 근거 펼치기/접기 버튼(.expandev)이 뜬다.
+import { computed, nextTick, ref } from "vue";
+import { useVueFlow } from "@vue-flow/core";
+import { useCanvas, type DashCard, type TableCard } from "../../stores/canvas";
+import { finVersion } from "../../local/dart";
+import { panelEvidenceSources, panelOf } from "../../local/dashboard";
 import DashPanel from "../DashPanel.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 
-defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
+defineOptions({ inheritAttrs: false });  // 장식(CardChrome · 근거 토글) + 카드 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
 const cv = useCanvas();
+const flow = useVueFlow("canvas");
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as DashCard);
 const p = computed(() => panelOf(card.value?.panel ?? ""));
+const evidence = computed(() => { void finVersion.value; return p.value ? panelEvidenceSources(p.value.id) : { tables: [], noTableCount: 0 }; });
+const evTableIds = computed(() => new Set(evidence.value.tables.map((t) => t.tableId)));
+const isExpanded = computed(() => {
+  if (!card.value || !evTableIds.value.size) return false;
+  return cv.links.some((l) => {
+    if (l.memo) return false;
+    const otherId = l.target === card.value.id ? l.source : l.source === card.value.id ? l.target : null;
+    return !!otherId && cv.cards.some((c): c is TableCard => c.id === otherId && c.kind === "table" && evTableIds.value.has(c.tableId));
+  });
+});
+const showExpand = computed(() => !!card.value && !!p.value && cv.canEdit && evidence.value.tables.length > 0
+  && cv.active === card.value.id && cv.selected.length <= 1);
+const expanding = ref(false);
+
+async function toggleExpand() {
+  if (!card.value || expanding.value) return;
+  const dashId = card.value.id;
+  if (isExpanded.value) {
+    cv.collapseDashEvidence(dashId);
+    return;
+  }
+  expanding.value = true;
+  try {
+    const res = await cv.expandDashEvidence(dashId);
+    if (res.cardIds.length) {
+      await nextTick();
+      setTimeout(() => flow.fitView({ nodes: [dashId, ...res.cardIds], padding: 0.2, duration: 300, maxZoom: 1 }), 80);
+    }
+  } finally {
+    expanding.value = false;
+  }
+}
 </script>
 
 <template>
   <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card chart dash" :class="{ focus: cv.focus === card.id }">
+  <button v-if="showExpand" type="button" class="expandev nodrag" :class="{ open: isExpanded }" :disabled="expanding"
+    :data-tip="expanding ? '근거 표 불러오는 중…' : isExpanded ? `근거 접기 (${evidence.tables.length})` : `근거 펼치기 (${evidence.tables.length})`"
+    :aria-label="isExpanded ? '근거 표 접기' : '근거 표 펼치기'" @click.stop="toggleExpand">
+    <svg v-if="isExpanded" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M11 6l4 4-4 4" /></svg>
+    <svg v-else viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4" width="13" height="12" rx="1.8" /><path d="M3.5 8h13M8 8v8" /></svg>
+  </button>
+  <section v-if="card" class="card chart dash drag-handle" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="co">대시보드</span>
       <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small>{{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>

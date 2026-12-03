@@ -3,6 +3,7 @@
 > 작성자 : 윤혜정
 
 > 사용자가 캔버스에서 예산서·근거자료를 올리고, 파싱 결과를 문서 카드로 받는 부분이다. 이슈 #111 기준.
+> 적재 배치가 넣은 공용 문서(공시·IR)의 등록과 판 연결은 8장(#288).
 > 코드가 바뀌면 이 문서도 함께 고친다.
 
 ## 1. 역할
@@ -21,7 +22,8 @@
 | `DocumentService` | 업로드 순서(3.1)와 문서 조회 |
 | `DocumentPreparationResultHandler` | `JobResultHandler`(#63) 구현. 자료 준비 작업이 끝나면 결과를 저장 |
 | `DocumentUploadProperties` | 허용 확장자(`app.document.upload.allowed-extensions`) |
-| `Document`, `DocumentVersion`, `DocumentPreparationResult` | 엔티티. 스키마는 `V4`, `V11` |
+| `PublicDocumentRegistrar` | 적재 결과의 공용 문서를 `Document`·`DocumentVersion`으로 등록(8장) |
+| `Document`, `DocumentVersion`, `DocumentPreparationResult` | 엔티티. 스키마는 `V4`, `V11`, `V23` |
 
 ## 3. 구현
 
@@ -174,7 +176,7 @@
 | 배포 Ingress 크기 제한(기본 1MB) | 1MB를 넘는 파일이 Ingress에서 막힌다 | infra에 `proxy-body-size` 요청 필요 |
 | 배포 ai/server가 가짜 모드 | 지금 배포에서 올리면 가짜 결과가 저장된다 | #109에서 실제 모드로 바꾼 뒤 배포해야 한다 |
 | 업로드 원본·결과를 지우는 길이 없다 | S3와 DB에 계속 쌓인다 | 문서 보관·삭제 정책(루트 `AGENTS.md` 7장) |
-| 공용 문서 조회는 다루지 않는다 | `GET /documents/{id}`는 지금 업로드 문서만 의미가 있다 | 공용 문서 검색·조회는 MCP 쪽 |
+| 공용 문서 조회는 다루지 않는다 | `GET /documents/{id}`는 공용 문서도 돌려주지만 요약·수치·태그가 비어 있다(자료 준비 결과가 없음) | 공용 문서 검색·조회는 MCP 쪽 |
 | 결과 형식이 확정 전 | 형식이 다르면 카드가 비어 보인다 | #109에서 ai와 확정 |
 
 ## 6. 테스트
@@ -182,6 +184,8 @@
 | 테스트 | 확인하는 것 |
 |---|---|
 | `DocumentServiceTest` (PostgreSQL, 실제 커밋) | 편집 권한자 업로드(원본·문서·버전·작업·ai 요청), 발행일 기본값, 보기 `K002`·권한 없음 `K001`(파일 저장 안 됨), 형식 거절·빈 파일·확장자 없음(`D001` `FORMAT_MISMATCH`), 대상 회사 아님(`D001` `COMPANY_MISMATCH`, 파일 저장 안 됨), 회사 빈 값 `C001`, 회사 표기 정리, SKB 허용, 저장 실패 시 파일 삭제와 작업 되돌림, ai 시작 실패 시 `FAILED`와 사유(내부 사유 감춤), 작업 완료 후 결과 저장과 조회, 예상과 다른 결과 형식, 조회 권한, 없는 문서 |
+| `DocumentServiceTest` 분석 허용 문서 | 업로드 문서는 이 캔버스·기준 시점·준비 완료만, 공용 문서는 고른 판의 목록 중 `발행일 ≤ 기준 시점 < 종료일`만(종료일이 기준 시점과 같으면 제외, 다른 판 문서 제외, 판이 없으면 공용 문서 없음), 공용 문서에 내용 버전이 실림 |
+| `DataSyncServiceTest` 공용 문서 등록 | 준비된 문서만 등록·판에 묶고 모델 저장, 회사 이름 채움, 저장 키 없음, 잠정실적의 빈 지문, 준비 안 된 문서 목록 경고(사유 코드 정리), 받은 목록·위치의 실행 이력 기록, 다음 배치의 내용 버전 재사용과 판별 종료일, 바뀐 내용은 같은 문서의 다음 버전, 계약 위반(키 불일치·모르는 회사·모르는 종류·날짜 형식·준비 여부 없음·모델 없음)이면 판 전환·등록을 함께 되돌림 |
 | `DocumentControllerTest` | `202` 응답, 요청 값 전달, 발행일 생략, 토큰 없음 `401`, 필수 값 누락 `400`, `D001` + `data.reason` 응답 모양, `K002`, `413` 문구(설정 값 사용 포함), 조회 응답 형식 |
 
 ## 7. 참고
@@ -190,3 +194,135 @@
 - 파일 저장소: `docs/backend/file-storage.md`
 - 결과 저장 후 완료: `docs/backend/job.md` 3.3, 4.1
 - 화면 명세: `docs/frontend/api-spec.md` 5.2, 5.3
+
+## 8. 공용 문서 등록과 판 연결 (#288, #325)
+
+### 8.1 흐름
+
+```
+적재 배치(DATA_SYNC) ── ingestion: DuckDB 판 + ChromaDB 조각(doc_version마다 쌓음) + documentList·embed
+   │ job-shell이 documentList·embed를 결과에 실어 보낸다(원본·JSON 위치는 상대 경로만)
+   ▼
+research DataSyncResultHandler (한 트랜잭션)
+   ├─ 계약 확인(DataSyncDocuments) — 어긋나면 아무것도 쓰지 않는다
+   ├─ 경고(준비 안 된 문서 목록 포함)·받은 문서 목록(위치 포함) 저장
+   ├─ 새 적재에 공시·IR이 하나도 없고 지금 판에는 있으면 여기서 끝(지금 판 유지, datasync.md S20)
+   ├─ 이전 판 끄기, 새 판(embed) 켜기
+   ├─ PublicDocumentRegistrar: ready 문서를 Document·DocumentVersion으로 등록(같은 doc_version은 재사용)
+   └─ data_version_document: 새 판 ↔ 문서 버전(+ 판에서의 종료일)
+분석 시작
+   └─ 활성 판을 먼저 읽고 → 업로드 문서 + 그 판의 공용 문서(발행일 ≤ 기준 시점 < 종료일)
+      → allowedDocuments[].docVersion, dataVersion.embed로 agent에 보낸다
+```
+
+agent는 이 값을 `X-Scope-Allowed-Document-Keys: 88=dart:…@…`, `X-Scope-Embed`로 retrieval에 넘기고, retrieval은 허용된
+`doc_version`의 조각·원문 표만 찾는다(PR #327). 조각에 `document_version_id`를 따로 적을 필요가 없다.
+
+### P1. 공용 문서는 backend가 적재 결과로 등록한다 (#325 안 1)
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 적재 결과 목록으로 backend가 등록** (선택) | PostgreSQL 쓰기 주체가 backend뿐이라는 규칙(루트 `AGENTS.md` 3장)과 맞는다. 판 전환과 같은 트랜잭션이라 판과 문서 목록이 어긋나지 않는다 |
+| (b) ai가 등록 API를 불러 번호를 받아 조각에 적음 | 적재 중간에 backend를 불러야 하고, 적재 실패 시 등록만 남는다. 조각 메타데이터를 나중에 고쳐야 한다 |
+| (c) 조각에 `document_version_id`를 미리 적음 | ingestion은 backend 번호를 모른다. 같은 내용을 여러 판이 쓰면 번호 하나로 묶을 수 없다 |
+
+- 조각과 backend 번호는 `doc_version`(`문서 키@내용 지문`)으로 잇는다. 내용이 같으면 지문이 같아 재사용되고, 달라지면 새 버전이 쌓인다.
+
+### P2. `fileStorageKey`는 업로드 문서 전용으로 두고, 공용 문서는 전용 칼럼에 둔다
+
+- 결정: `document_version.file_storage_key`를 비어 있을 수 있게 바꾸고 업로드 문서만 채운다. 공용 문서는 `doc_version`·`sha256`을,
+  `document`는 `document_key`를 가진다. 둘의 구분은 DB 검사 `ck_document_version_kind`가 지킨다(업로드: 키 있음·내용 버전 없음,
+  공용: 반대이고 올린 사람·캔버스 없음).
+- 판단 기준
+  1. 누가 읽나: 업로드 키는 자료 준비가 원본을 여는 데 쓴다. 공용 문서는 분석·예측·retrieval 어디에서도 원본·JSON을 열지 않는다(근거는 ChromaDB 조각·DuckDB 표).
+  2. 정해진 규칙: `entities.md` 3.2 "backend는 공용 문서 원본을 S3에 저장하지 않는다", `ai-contract.md` 2.11 "`fileStorageKey`는 `FileStorage`가 발급한 키".
+  3. 추적: `doc_version`과 원본 `sha256`이 출처·내용을 고정한다. DART 공시는 접수번호로 공개 원문을 다시 찾을 수 있다.
+
+| 후보 | 판단 |
+|---|---|
+| **(a) nullable + 전용 칼럼** (선택) | 의미가 섞이지 않는다. 칼럼이 늘지만 검사 하나로 실수를 막는다 |
+| (b) ingestion 작업 폴더(PVC) 경로를 넣음 | 같은 칼럼에 S3 키와 PVC 경로가 섞인다. 다른 파드는 PVC를 열 수 없어 쓸 곳도 없다 |
+| (c) 문서 JSON을 S3에 올리고 그 키를 넣음 | (2)의 결정을 뒤집고 업로드 단계가 늘어난다. 읽는 곳이 없는데 비용만 든다 |
+
+- 원본 보존(PVC 유실 대비)은 이 결정과 별개 문제로 남긴다(8.3).
+
+### P3. 작업 하나에 버전 하나(`uk_document_version_job`)는 업로드에만 건다
+
+- 공용 문서는 적재 작업 하나에 버전이 여러 개다. 유일 제약을 `doc_version IS NULL`인 행의 부분 유일 색인으로 바꿨다.
+- 업로드 결과 저장·작업 권한은 작업 번호로 버전을 찾는다. 이 조회도 업로드만 보게 했다(`findUploadByJobId`). 작업 종류별로 나뉘어 있어
+  지금도 섞이지 않지만, 공용 문서 행과 우연히 만나지 않게 조건을 명시했다.
+- 공용 문서 버전의 `job_id`는 그 내용 버전을 처음 등록한 적재 작업이다. 다음 배치가 재사용해도 바꾸지 않는다.
+
+### P4. 판별 문서 목록은 따로 두고, 종료일은 목록에 둔다
+
+- `data_version_document(data_version_id, document_version_id, valid_to)`. 같은 배치의 DuckDB 원문 표·ChromaDB 조각과 짝이라,
+  분석은 보낼 판의 목록에서만 공용 문서를 고른다. 판마다 들어 있는 문서가 다를 수 있다(새 공시, 적재 실패 문서).
+- `valid_to`(정정공시 접수일)는 지문에 들어가지 않아 같은 내용 버전에 나중에 생긴다. 버전은 불변이라 고칠 수 없으므로 판마다 둔다.
+  이전 판의 목록은 그대로라, 이전 판으로 만든 분석의 범위도 바뀌지 않는다.
+- 버린 대안: `document_version.valid_to`를 갱신(불변 규칙 위반, 이전 판 분석의 범위가 바뀜), `data_version`에 JSON 목록(기준 시점 필터를 SQL로 못 함).
+
+### P5. 중복 등록은 내용 버전으로 막고, 버전 번호는 문서마다 이어 간다
+
+- `document_key`·`doc_version`에 부분 유일 색인을 건다. 이미 있는 내용 버전은 다시 만들지 않는다(재사용 문서).
+- 같은 문서 키의 새 내용 버전은 그 문서의 마지막 번호 다음이다. 한 결과에 같은 내용 버전이 두 번 오면 하나로 친다.
+- 발행일도 지문 밖이라 같은 내용 버전에 다른 날이 올 수 있다. 버전은 불변이라 처음 값을 두고 경고 로그를 남긴다.
+- 적재는 한 번에 하나라(datasync S5) 등록끼리 겹치지 않는다. 겹치더라도 유일 색인이 막고 결과 저장은 다시 시도된다.
+
+### P6. 분석 허용 문서 = 업로드 문서 + 보낼 판의 공용 문서
+
+- 업로드: 그 캔버스에 올렸고 기준 시점까지 발행됐고 자료 준비가 끝난 것(기존 규칙).
+- 공용: 활성 판의 목록 중 `발행일 ≤ 기준 시점 < 종료일`(종료일 없으면 계속 유효). 종료일이 기준 시점과 같으면 이미 대체된 것이다.
+- 판을 먼저 읽고 그 판 번호로 공용 문서를 고른다. 따로 읽으면 사이에 판이 바뀌어 다른 배치의 문서가 섞일 수 있다.
+- 판이 없으면 공용 문서도 없다. 다른 판이나 전체 문서로 되돌리지 않는다(루트 `AGENTS.md` 4장).
+- 옛 규칙의 "캔버스가 비어 있고 준비 결과가 있는 문서 = 공용"은 뺐다. 그런 행을 만드는 길이 없었고, 공용 문서는 이제 판 목록으로만 들어온다.
+- 질문 생성은 바탕 분석이 고정한 허용 문서와 판을 그대로 다시 싣는다(내용 버전·모델 포함).
+
+### P7. 계약이 어긋나면 완료하지 않고, 준비 안 된 문서는 목록으로 남긴다
+
+- `ready=false` 문서는 등록하지 않고 `warnings.notReadyDocuments`에 문서 키·내용 버전·종류·사유 코드를 남긴다. 관리자가 "넣기로 한
+  10개 중 9개만 들어간" 상황을 알 수 있게 한다(AI팀과 합의한 "실패한 문서 결과는 실행 이력에 남긴다").
+- 사유는 적재기가 정한 짧은 코드(`stored_count_mismatch`, `load_failed:ValueError`)만 싣는다. 모양이 다르면 예외 원문·경로가
+  섞였을 수 있어 `unknown`으로 바꾼다(datasync S17과 같은 원칙).
+- 원본 파일이 따로 없는 잠정실적 글은 지문(`sha256`)이 빈 문자열로 온다. 없는 것으로 받는다.
+- 목록·항목 모양, 내용 버전이 문서 키로 시작하는지, 회사·종류·날짜 형식, 준비된 문서가 있는데 모델이 없는 경우는 계약 위반이다.
+  예외를 던져 판 전환·경고·등록을 모두 되돌리고, 다음 확인에서 다시 본다(한도에 닿으면 실패). 확인은 쓰기 전에 끝낸다.
+- 이전 적재기 결과처럼 목록이 없으면 빈 목록·모델 없음으로 받는다. 그 판에는 공용 문서가 없다.
+
+### P8. 회사 이름은 고유번호 대응 설정으로 채운다
+
+- 결과 목록에는 회사 고유번호만 온다. `app.datasync.company-names`(고유번호 → 이름)로 업로드 회사 목록과 같은 이름(`SKT` 등)을 채운다.
+- 대상 회사(`corp-codes`)에 이름이 없으면 기동하지 않는다. 적재가 끝난 뒤 결과 저장이 계속 실패하는 것보다 배포 때 알 수 있다.
+- 버린 대안: ingestion 결과에 이름을 싣게 요청(ai 영역 변경), 고유번호를 그대로 저장(업로드 문서의 회사와 표기가 달라 비교·필터가 어긋남).
+
+### P9. 원본·문서 JSON 위치는 실행 이력에 남긴다
+
+- AI팀과 합의한 결과 목록에는 문서마다 원본 위치(`sourceFile`)와 문서 JSON 위치(`docJson`)가 있다. job-shell이 각각 `raw/`·`documents/` 기준
+  상대 경로만 넘기고(절대 경로·상위 폴더는 비움), research는 받은 목록 전체를 `data_sync_run.documents`(JSONB)에 한 번 남긴다.
+  준비된 문서와 실패한 문서가 모두 들어 있다. 관리자 API에는 싣지 않는다(이력 20건마다 수백 건 목록이 붙지 않게).
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 실행 이력 JSONB** (선택) | "그 배치 때 그 위치에 있었다"는 기록이라 폴더가 바뀌어도 틀린 정보가 되지 않는다. 실패 문서도 함께 남는다. `warnings`와 같은 방식 |
+| (b) `document_version`에 `source_file`·`doc_json` 칼럼 | 출처를 버전 행에 두는 것은 흔하지만, PVC 상대 경로는 오래 유효하다는 보장이 없어 불변 행에 틀린 위치가 남을 수 있다. 읽는 곳도 없다. 공용 전용 칼럼이 네 개로 늘어난다 |
+| (c) 실행별 문서 결과 테이블 | 문서별로 SQL 조회가 쉽지만 테이블·엔티티가 늘어난다. 지금은 관리자 확인 정도라 필요하지 않다 |
+
+- `docJson`은 `doc_version`에서 계산되는 값(`versions/<doc_version의 ':'를 '_'로>.json`)이라, 버전 행에 따로 두면 중복이기도 하다.
+
+### 8.2 바뀐 계약
+
+| 위치 | 필드 |
+|---|---|
+| 적재 결과(job-shell → research) | `embed`, `documentList[]`(`documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`, `sha256`, `sourceFile`, `docJson`, `parseStatus`, `ready`, `reason`, 개수들). 위치는 각각 `raw/`·`documents/` 기준 상대 경로만 |
+| 관리자 적재 이력 `warnings` | `notReadyDocuments: [{ documentKey, docVersion, docType, reason }]` 추가(이전 이력은 빈 목록) |
+| `data_sync_run.documents`(DB만) | 받은 목록 전체(위치 포함). API에는 싣지 않는다 |
+| 분석·질문 생성 요청(research → job-shell) | `dataVersion.embed`, `allowedDocuments[].docVersion`(업로드 문서는 `null`) |
+
+### 8.3 알려진 한계와 남은 일
+
+| 문제 | 영향 | 비고 |
+|---|---|---|
+| 허용 공용 문서가 많으면 `X-Scope-Allowed-Document-Keys` 헤더가 커진다 | 문서 수백 건이면 수십 KB라 서버 헤더 한도에 걸릴 수 있다 | agent → retrieval 전달 방식은 ai 담당과 정한다(#325 남은 협의) |
+| 공용 문서 원본·JSON은 ingestion PVC에만 있다 | PVC를 잃으면 원본을 다시 받아야 한다(조각·표는 ChromaDB·S3 판에 남음) | 원본 보존은 #311 운영 검증과 infra에서 |
+| 지난 내용 버전의 조각을 지우지 않는다 | ChromaDB가 계속 커진다 | 문서 보관·삭제 정책(루트 `AGENTS.md` 7장) |
+| 배포 후 첫 적재 전에는 공용 문서가 없다 | 기존 판에는 문서 목록이 없어 분석 근거에 공용 문서가 빠진다 | 다음 적재(수동 실행 가능)부터 들어간다 |
+

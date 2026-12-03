@@ -1,0 +1,86 @@
+"""⑤ judge: 주장 하나를 판정한다(LLM, 지침 prompts/judge.md). 같은 회차의 주장은 Send로 동시에 부른다.
+
+LLM이 고른 근거 중 후보에 없는 cite는 뺀다. 판정은 코드 규칙(recheck)으로 한 번 더 본다.
+"""
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from analysis.llm import LLM, call_json
+from analysis.nodes.search import ranked
+from analysis.state import MAX_EVIDENCE, MAX_RETRIES
+
+Verdict = Literal["충분", "보통", "부족"]
+
+
+class EvidenceOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    cite: str
+    fit: str = Field(min_length=1)
+    ok: bool
+
+
+class JudgeOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    evidence: list[EvidenceOut]
+    verdict: Verdict
+    need: str | None = None
+    nextQuery: str | None = None
+
+
+def code_ok(line: dict[str, Any], flags: dict[str, bool]) -> bool:
+    """코드가 아는 사실로 ok를 막는다: 사용자가 고친 값, 다른 회사 값은 직접 근거가 아니다."""
+    return not line.get("edited") and flags.get("sameCompany", True)
+
+
+def recheck(verdict: str, evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]]) -> str:
+    """남은 근거로 판정을 다시 본다. LLM 판정보다 높이지 않는다(설계 문서 6장 ⑦-3).
+    ok: true 근거가 없으면 부족이다(judge.md 2절). 그래야 다시 찾기가 돈다."""
+    if not any(e["ok"] for e in evidence):
+        return "부족"
+    ok_disclosure = any(e["ok"] and lines[e["cite"]]["source"] == "공시" for e in evidence)
+    kinds = {lines[e["cite"]]["source"] for e in evidence}
+    if verdict == "충분" and not (ok_disclosure and len(kinds) >= 2):
+        return "보통"
+    return verdict
+
+
+def judge(task: dict[str, Any], llm: LLM) -> dict[str, Any]:
+    """task: Send가 넘긴 {"claim", "lines", "userInput"}. lines는 이 주장의 후보 줄만 담는다."""
+    claim, lines = task["claim"], task["lines"]
+    flags = claim["flags"]
+    cites = ranked(claim["candidates"], flags)
+    retries_left = MAX_RETRIES - claim["retries"]
+    data = {
+        "userInput": task.get("userInput"),
+        "claim": {k: claim[k] for k in ("id", "text", "source", "company", "tags")},
+        "candidates": [
+            {"cite": c, **{k: lines[c].get(k) for k in ("source", "company", "label", "text", "value", "unit", "period", "edited")},
+             **flags.get(c, {})}
+            for c in cites
+        ],
+        "queries": claim["queries"],
+        "retriesLeft": retries_left,
+    }
+    out = call_json(llm, "judge", data, JudgeOut, fail_message="근거를 판정하지 못했습니다.")
+
+    allowed = set(cites)
+    evidence, seen = [], set()
+    for e in out.evidence:
+        if e.cite not in allowed or e.cite in seen:
+            continue
+        seen.add(e.cite)
+        evidence.append({"cite": e.cite, "fit": e.fit.strip(), "ok": e.ok and code_ok(lines[e.cite], flags.get(e.cite, {}))})
+    dropped = sum(1 for e in out.evidence if e.cite not in allowed)
+    evidence = evidence[:MAX_EVIDENCE]
+
+    verdict = recheck(out.verdict, evidence, lines)
+    next_query = (out.nextQuery or "").strip() or None
+    if verdict != "부족" or retries_left <= 0:
+        next_query = None
+    need = None if verdict == "충분" else ((out.need or "").strip() or None)
+    return {"claims": {claim["id"]: {
+        "evidence": evidence, "verdict": verdict, "need": need, "nextQuery": next_query,
+        "dropped": claim["dropped"] + dropped,
+    }}}

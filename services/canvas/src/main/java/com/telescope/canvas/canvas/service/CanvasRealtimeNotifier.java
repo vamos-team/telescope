@@ -52,10 +52,11 @@ public class CanvasRealtimeNotifier {
     /** 커밋된 이벤트 묶음을 그 캔버스 구독자에게 보내고 다른 파드로 중계한다. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onEventsCommitted(CanvasEventsCommitted committed) {
+        long savedAt = System.currentTimeMillis();
         CanvasEventsMessage message = new CanvasEventsMessage(committed.firstSeq(), committed.lastSeq(),
                 committed.requestId(), committed.author(), committed.events(), committed.textVersions());
-        sendEvents(committed.canvasId(), message);
-        relay(CanvasRelayMessage.events(instance.id(), committed.canvasId(), message));
+        sendEvents(committed.canvasId(), message, CanvasDeliveryTimer.headers(savedAt, CanvasDeliveryTimer.LOCAL));
+        relay(CanvasRelayMessage.events(instance.id(), committed.canvasId(), message, savedAt));
     }
 
     /**
@@ -104,7 +105,8 @@ public class CanvasRealtimeNotifier {
                 if (message.canvasId() != null && message.events() != null) {
                     // 권한 회수 중계를 놓쳤어도 회수된 사람에게 변경 내용이 가지 않게, 보내기 전에 이 캔버스 구독자의 권한을 확인한다(M7)
                     recheckAccess(message.canvasId());
-                    sendEvents(message.canvasId(), message.events());
+                    sendEvents(message.canvasId(), message.events(),
+                            CanvasDeliveryTimer.headers(message.savedAt(), CanvasDeliveryTimer.RELAY));
                 }
             }
             case CanvasRelayMessage.CURSOR -> {
@@ -247,8 +249,8 @@ public class CanvasRealtimeNotifier {
         return registry.isPresent(canvasId, userId) || remote.isPresent(canvasId, userId);
     }
 
-    private void sendEvents(Long canvasId, CanvasEventsMessage message) {
-        messaging.convertAndSend(CanvasDestination.topicOf(canvasId, CanvasDestination.EVENTS), message);
+    private void sendEvents(Long canvasId, CanvasEventsMessage message, Map<String, Object> headers) {
+        messaging.convertAndSend(CanvasDestination.topicOf(canvasId, CanvasDestination.EVENTS), message, headers);
     }
 
     private void sendCursor(Long canvasId, CursorMessage message) {

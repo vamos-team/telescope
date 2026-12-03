@@ -37,7 +37,7 @@ public class DocumentPreparationResultHandler implements JobResultHandler {
      */
     @Override
     public void saveResult(Long jobId, Object result) {
-        DocumentVersion version = versionRepository.findByJobId(jobId)
+        DocumentVersion version = versionRepository.findUploadByJobId(jobId)
                 .orElseThrow(() -> new IllegalStateException("작업에 연결된 문서 버전이 없습니다: jobId=" + jobId));
         resultRepository.save(DocumentPreparationResult.of(version.getId(),
                 DocumentJson.write(result == null ? Map.of() : result)));

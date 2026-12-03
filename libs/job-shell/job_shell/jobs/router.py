@@ -8,6 +8,7 @@ from pydantic.alias_generators import to_camel
 
 from job_shell.auth import verify_internal_api_key
 from job_shell.jobs.models import JobStatus, JobType
+from job_shell.jobs.pipeline import DataVersionScope
 from job_shell.jobs.service import JobService
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -26,21 +27,26 @@ class DocumentPreparationJobRequest(CamelModel):
 
 
 class DataVersionRef(CamelModel):
-    """분석에 쓸 재무 데이터 판(research의 그 순간 활성 판). duckdb_path는 판 위치(운영은 S3 키)."""
+    """분석에 쓸 재무 데이터 판(research의 그 순간 활성 판). duckdb_path는 판 위치(운영은 S3 키).
+    embed는 그 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`이다(#288). 문서 적재가 없던 판이면 비어 있다."""
 
     id: int = Field(ge=1)
     duckdb_path: NonEmptyStr
+    embed: NonEmptyStr | None = None
 
 
 class AllowedDocument(CamelModel):
     """research가 기준 시점으로 거른 허용 문서 한 건. 내용은 싣지 않고 ai가 retrieval로 이 목록 안에서만 읽는다.
-    document_id는 캔버스 문서 카드(`docId`)와 이 허용 문서를 잇는 데 쓴다(ai 설계 G2)."""
+    document_id는 캔버스 문서 카드(`docId`)와 이 허용 문서를 잇는 데 쓴다(ai 설계 G2).
+    doc_version은 공용 문서(공시·IR)의 내용 버전 `문서 키@지문`이다(#288). retrieval이 ChromaDB·원문 표에서
+    이 버전만 찾는다. 업로드 문서는 비어 있다."""
 
     document_id: NonEmptyStr
     document_version_id: NonEmptyStr
     role: Literal["BUDGET", "EVIDENCE"]
     company: str | None = None
     published_date: date
+    doc_version: NonEmptyStr | None = None
 
 
 class CanvasSnapshot(CamelModel):
@@ -65,6 +71,24 @@ def _check_allowed_documents(as_of_date: date, documents: list[AllowedDocument])
         raise ValueError("같은 문서가 두 번 들어 있습니다.")
 
 
+def _check_public_scope(data_version: "DataVersionRef | None", documents: list[AllowedDocument]) -> None:
+    """공용 문서(내용 버전 있음)를 허용하면 그 판과 임베딩 모델이 있어야 한다(#288·#332).
+
+    research는 공용 문서를 보낼 판의 목록에서만 고르므로 이 둘은 늘 함께 온다. 어긋나면 retrieval이 문서를 찾을 수
+    없으니 시작하지 않는다."""
+    if any(d.doc_version for d in documents) and (data_version is None or not data_version.embed):
+        raise ValueError("공용 문서를 허용하려면 데이터 판과 임베딩 모델(embed)이 필요합니다.")
+
+
+def _scope(data_version: "DataVersionRef | None", documents: list[AllowedDocument]) -> dict[str, Any]:
+    """요청에서 ctx에 고정할 판과 공용 문서 내용 버전을 꺼낸다."""
+    return {
+        "data_version": None if data_version is None else DataVersionScope(
+            id=data_version.id, duckdb_path=data_version.duckdb_path, embed=data_version.embed),
+        "allowed_document_keys": {d.document_version_id: d.doc_version for d in documents if d.doc_version},
+    }
+
+
 class AnalysisJobRequest(CamelModel):
     """검토(ANALYSIS) 요청. 계약은 docs/backend/ai-contract.md 2.14.
 
@@ -82,6 +106,7 @@ class AnalysisJobRequest(CamelModel):
     def _check(self) -> "AnalysisJobRequest":
         """허용 문서를 기준 시점·예산서 규칙으로 확인한다."""
         _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        _check_public_scope(self.data_version, self.allowed_documents)
         return self
 
 
@@ -99,6 +124,7 @@ class PredictionJobRequest(CamelModel):
     def _check(self) -> "PredictionJobRequest":
         """허용 문서를 기준 시점·예산서 규칙으로 확인한다."""
         _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        _check_public_scope(self.data_version, self.allowed_documents)
         return self
 
 
@@ -158,6 +184,7 @@ def start_analysis(body: AnalysisJobRequest, service: ServiceDep) -> JobStartRes
         as_of_date=body.as_of_date,
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.analysis_run_id,
+        **_scope(body.data_version, body.allowed_documents),
     )
     return JobStartResponse(job_id=job_id)
 
@@ -171,6 +198,7 @@ def start_prediction(body: PredictionJobRequest, service: ServiceDep) -> JobStar
         as_of_date=body.as_of_date,
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.prediction_run_id,
+        **_scope(body.data_version, body.allowed_documents),
     )
     return JobStartResponse(job_id=job_id)
 

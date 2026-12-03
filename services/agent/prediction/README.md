@@ -18,7 +18,16 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 
 이 출력은 계약 2.14의 예측 결과(`questions`, `assumptions`)가 아니다. 질문 생성 단계가 쓰는 중간 신호다.
 
-입력 조립·신호 보고서·질문 생성은 `pipeline.py`에 있다(docs/ai/prediction.md). 아직 없는 것: retrieval 공급원과 job-shell 등록.
+입력 조립·신호 보고서·질문 생성은 `pipeline.py`에 있다(docs/ai/prediction.md 3장).
+
+| 파일 | 하는 일 |
+|---|---|
+| `retrieval.py` | retrieval `/mcp` 클라이언트. 범위 헤더는 `JobContext`에서만 만든다 |
+| `sources.py` | retrieval 응답 → 재무 수치(`FinRow`)·모델 문장(`DocChunk`, 학습 때 형태) |
+| `embed.py` | 문서 검색 질의 임베딩(판의 임베딩 모델, 적재와 같은 방식) |
+| `llm.py` | 질문·리포트 LLM(OpenAI) |
+| `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`) |
+| `model_pins.py` | 모델 버전(`services/agent/models.env`) 읽기와 내려받기. agent base 이미지가 이 파일과 models.env만으로 모델을 미리 받는다 |
 
 ## 2. 입력 (`PredictionInput`)
 
@@ -294,14 +303,16 @@ sample 97703(SK텔레콤, 기준일 2026-11-05)을 실제로 돌린 결과다. �
 
 ## 6. 설정
 
-| 환경변수 | 기본값 |
+모델 버전은 환경변수가 아니라 `services/agent/models.env` 한 파일에 둔다.
+
+| 키 | 값 |
 |---|---|
 | `PREDICTION_MODEL_REPO` | `skala3-telescope/Jupeter-v1.1` |
-| `PREDICTION_MODEL_REVISION` | 코드에 고정된 커밋 해시 |
+| `PREDICTION_MODEL_REVISION` | 40자리 커밋 해시 |
 | `PREDICTION_EMBED_MODEL` | `skala3-telescope/kf_deberta_ft-finale` |
-| `PREDICTION_EMBED_REVISION` | 코드에 고정된 커밋 해시 |
+| `PREDICTION_EMBED_REVISION` | 40자리 커밋 해시 |
 
-모델을 바꿀 때는 저장소와 revision을 함께 바꾼다. 모델 코드도 그 커밋에서 받으므로 학습 코드와 서빙 코드가 어긋나지 않는다. 출력의 `model`에 실제로 쓴 값이 실린다. 장치는 cuda → mps → cpu 순으로 고른다.
+모델을 바꿀 때는 이 파일에서 저장소와 revision을 함께 바꾼다. 모델 코드도 그 커밋에서 받으므로 학습 코드와 서빙 코드가 어긋나지 않는다. 출력의 `model`에 실제로 쓴 값이 실린다. 장치는 cuda → mps → cpu 순으로 고른다.
 
 ## 7. 알려진 한계
 

@@ -41,7 +41,7 @@ class DataSyncControllerTest {
 
     DataSyncRunResponse response(JobStatus status) {
         return new DataSyncRunResponse(5L, "dart_xbrl", 1L, null, 11L, status, null, null, null, null, false,
-                status == JobStatus.SUCCEEDED ? new DataSyncWarnings(List.of("documents"), 1, 2) : null);
+                status == JobStatus.SUCCEEDED ? new DataSyncWarnings(List.of("documents"), 1, 2, List.of(), false) : null);
     }
 
     String admin() {

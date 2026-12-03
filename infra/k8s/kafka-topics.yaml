@@ -3,6 +3,8 @@ kind: Job
 metadata: { name: kafka-topics, labels: { app: kafka-topics } }
 spec:
   backoffLimit: 10
+  # CD가 실행마다 새 이름으로 만든다(kustomization에 넣지 않음). 끝나고 10분 뒤 클러스터가 지운다
+  ttlSecondsAfterFinished: 600
   template:
     metadata: { labels: { app: kafka-topics } }
     spec:

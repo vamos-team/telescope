@@ -1,12 +1,14 @@
 import asyncio
 import sqlite3
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ANALYSIS_BODY, HEADERS, make_settings, registry_with, wait_for, wait_until
+from conftest import ANALYSIS_BODY, HEADERS, PREDICTION_BODY, make_settings, registry_with, wait_for, wait_until
 from job_shell.db import init_db
 from job_shell.jobs.models import JobStatus, JobType
 from job_shell.jobs.pipeline import JobContext
@@ -155,6 +157,88 @@ def test_submit_from_another_thread_reaches_worker(db_path):
     finally:
         loop.close()
     assert repo.get(job_id).status == JobStatus.SUCCEEDED
+
+
+# --- 실행 시간 상한 (#332) ---
+
+
+def test_time_limits_default_to_ten_minutes(db_path):
+    settings = make_settings(db_path)
+    assert settings.analysis_timeout_seconds == settings.prediction_timeout_seconds == 600
+
+
+@pytest.mark.parametrize("path, body, setting", [
+    ("analysis", ANALYSIS_BODY, "analysis_timeout_seconds"),
+    ("prediction", PREDICTION_BODY, "prediction_timeout_seconds"),
+])
+@pytest.mark.parametrize("late_error", [False, True])
+def test_time_limit_fails_the_job_and_discards_the_late_outcome(db_path, path, body, setting, late_error):
+    """상한을 넘기면 바로 FAILED다. 늦은 결과·예외는 버리고, 실행 자리는 파이프라인이 끝난 뒤에 비운다."""
+    release = threading.Event()
+    calls = []
+
+    def pipeline(ctx, payload):
+        calls.append(ctx.job_id)
+        if len(calls) == 1:
+            release.wait(5)
+            if late_error:
+                raise RuntimeError("late")
+        return {"call": len(calls)}
+
+    app = create_app(make_settings(db_path, max_concurrent_jobs=1, **{setting: 0.2}), registry_with(pipeline))
+    with TestClient(app) as client:
+        try:
+            first = client.post(f"{JOBS}/{path}", json=body, headers=HEADERS).json()["jobId"]
+            failed = wait_for(client, first, {"FAILED"})
+            assert failed["errorMessage"] == "작업 시간이 초과되었습니다. 다시 시도해 주세요."
+
+            run_id = "analysisRunId" if path == "analysis" else "predictionRunId"
+            second = client.post(f"{JOBS}/{path}", json={**body, run_id: "next"}, headers=HEADERS).json()["jobId"]
+            time.sleep(0.1)
+            assert calls == [first]  # 멈춘 실행이 자리를 잡고 있어 다음 작업은 시작하지 않는다
+        finally:
+            release.set()
+        assert wait_for(client, second, {"SUCCEEDED"})["result"] == {"call": 2}
+        assert client.get(f"{JOBS}/{first}", headers=HEADERS).json()["status"] == "FAILED"
+
+
+def test_stuck_pipelines_do_not_block_saving_the_timeout(db_path):
+    """파이프라인이 자리를 모두 차지해도 시간 초과 실패는 바로 저장된다(상태 저장은 다른 스레드 풀)."""
+    release = threading.Event()
+    init_db(db_path)
+    repo = JobRepository(db_path)
+
+    async def scenario():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+        worker = JobWorker(repo, registry_with(lambda ctx, payload: release.wait(5) and {}), 1, shutdown_timeout=1,
+                           store_retry_attempts=1, store_retry_delay=0, pending_retry_interval=1,
+                           time_limits={JobType.ANALYSIS: 0.05})
+        worker.start()
+        job_id = JobService(repo, worker).create_job(JobType.ANALYSIS, {})
+        try:
+            for _ in range(100):
+                if repo.get(job_id).status == JobStatus.FAILED:
+                    break
+                await asyncio.sleep(0.01)
+            return repo.get(job_id).status
+        finally:
+            release.set()
+            await worker.stop()
+
+    assert asyncio.run(scenario()) == JobStatus.FAILED
+
+
+def test_data_sync_has_no_time_limit(db_path):
+    """적재는 수십 분 걸릴 수 있어 분석·질문 생성 상한을 쓰지 않는다."""
+    def slow(ctx, payload):
+        time.sleep(0.2)
+        return {"ok": True}
+
+    settings = make_settings(db_path, analysis_timeout_seconds=0.01, prediction_timeout_seconds=0.01)
+    with TestClient(create_app(settings, registry_with(slow))) as client:
+        job_id = client.post(f"{JOBS}/data-sync", headers=HEADERS, json={
+            "dataSyncRunId": "7", "corpCodes": ["00159023"], "start": "2021-01-01", "end": "2026-11-27"}).json()["jobId"]
+        assert wait_for(client, job_id, {"SUCCEEDED", "FAILED"})["status"] == "SUCCEEDED"
 
 
 # --- 저장소 오류 ---

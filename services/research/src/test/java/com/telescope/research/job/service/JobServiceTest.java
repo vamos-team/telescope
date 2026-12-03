@@ -448,8 +448,8 @@ class JobServiceTest {
     /** 계약 2.14 모양의 분석 요청. 카드·연결·허용 문서가 있어 다시 읽었을 때 같은지 볼 수 있다. */
     private static AnalysisRequest analysisRequest() {
         return new AnalysisRequest("12", LocalDate.of(2026, 3, 31), "설비투자 위주로",
-                new DataVersionRef(3L, "duckdb/finance-7.duckdb"),
-                List.of(new AllowedDocument("17", "41", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 2, 10))),
+                new DataVersionRef(3L, "duckdb/finance-7.duckdb", null),
+                List.of(new AllowedDocument("17", "41", AllowedDocument.Role.EVIDENCE, "SKT", LocalDate.of(2026, 2, 10), null)),
                 new AnalysisRequest.CanvasSnapshot(5L, 120L, "2026년 1분기",
                         List.of(Map.of("id", "c1", "kind", "table", "tableId", "SKT_2026Q1_is", "rows", List.of(3, 5))),
                         List.of(Map.of("id", "l1", "source", "m1", "target", "c1"))));

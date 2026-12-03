@@ -100,6 +100,8 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
   | 코드·가중치(`jupeter_v1/`, `best_jupeter_v1.pt`) | `skala3-telescope/Jupeter-v1.1` | `7d0b3fa1f550b147b6102a10a30c0a605090aa94` |
   | 문장 임베더 | `skala3-telescope/kf_deberta_ft-finale` | `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa` |
 
+  **모델을 바꿀 때는 `services/agent/models.env`만 고친다**(코드는 고치지 않는다). 저장소와 커밋 해시 네 값이 들어 있고, 커밋은 40자리 해시여야 한다(브랜치 이름이면 거부). agent base 이미지(`services/agent/base.Dockerfile`)가 이 파일의 값으로 두 모델을 이미지에 미리 받아 두므로(`HF_HOME=/opt/hf`) 배포된 pod는 시작할 때 받지 않는다. 파일이 바뀌면 base 이미지가 다시 만들어진다. 환경변수로는 바꾸지 않는다(버전을 정하는 곳을 한 곳으로 둔다). 읽는 코드는 `prediction/model_pins.py`.
+
 - **명세**: 모델 저장소의 `jupeter_v1/schema.py`는 우리 `prediction/schema.py`와 같은 명세 1.0이다. 우리 클래스로 검증한 뒤 dict로 넘기고, 출력도 우리 클래스로 다시 읽는다.
 - **의존성**: 모델 코드(`jupeter_v1/dataset.py`)가 `pandas`를 import한다. agent의 고정 버전(`torch==2.15.0`, `sentence-transformers==6.3.0`)에서 동작을 확인했다.
 - **체크포인트 로드**: 모델 코드는 `torch.load(weights_only=False)`로 읽는다. 팀 저장소의 고정 커밋만 받는 것으로 막는다.
@@ -116,15 +118,34 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 | 입력 | 어디서 | 규칙 |
 |---|---|---|
-| 재무 수치 `FinRow{account, period, value(원), cite, published_date}` | retrieval(`FinSource`) | 공시일 ≤ `asOfDate`만. 같은 칸은 그중 마지막 공시(정정). 최근 12분기. 손익·현금흐름은 누계(`is_ytd` 모두 `true`) |
-| 문서 조각 `DocChunk{cite, source_type, published_date, text}` | retrieval(`DocSource`) | 허용 문서 안, 발행일 ≤ `asOfDate` |
+| 재무 수치 `FinRow{account, period, value(원), cite, published_date}` | retrieval `query_financials`(`sources.make_fin_source`) | 공시일 ≤ `asOfDate`만. 같은 칸은 그중 마지막 공시(정정). 최근 12분기, 연결. 손익·현금흐름은 누계(`is_ytd` 모두 `true`). 값이 없는 칸은 빈칸. `cite`가 없는 칸(값은 있지만 재무제표 표에서 같은 칸을 못 찾음)은 모델 입력에만 쓰고 인용하지 않는다 |
+| 문서 조각 `DocChunk{cite, source_type, published_date, text, values}` | retrieval `search_documents`·`get_document_table`(`sources.make_doc_source`) | 허용 문서 안, 발행일 ≤ `asOfDate`. 학습 때 형태로 바꾼다(아래 표) |
 | 고른 주장의 근거 | `review.claims[].evidence[]` | 출처가 IR·뉴스·리포트인 근거의 `label`을 문장으로 넣는다. 공시 근거는 재무 격자에 이미 있고, 사내 자료는 모델 학습에 없던 종류라 넣지 않는다 |
-| 대상 회사 | 설정 `PREDICTION_STOCK_*`(기본 SKT) | agent-pipeline.md 2.6 G5 |
+| 대상 회사 | 설정 `PREDICTION_STOCK_*`, `PREDICTION_CORP_CODE`(기본 SKT) | agent-pipeline.md 2.6 G5. retrieval은 DART 고유번호(`00159023`)로 부른다 |
 | `lever` | 코드 | `mode = EARN_PREVIEW`(agent-pipeline.md 4.2 (가)) |
+
+**문서 조각을 학습 때 형태로 바꾸기** (`docs/ai/tech-report` 2장·7장)
+
+학습 입력은 원문을 그대로 넣지 않고 문장 하나, 표 행 하나, 헤드라인 한 줄 단위였다. 숫자와 단위는 그대로 둔다(모델이 안에서 숫자를 가리고 따로 뽑는다).
+
+| 적재 문서 종류(`doc_type`) | 모델 문장 종류 | 바꾸는 방법 |
+|---|---|---|
+| `IR` 글 조각 | `IR` | 조각(250자 이하)을 문장으로 나눠 한 문장씩 |
+| `IR` 조각에 걸린 원문 표 | `IR_TABLE` | `get_document_table`로 열어 행마다 `text`=항목명, `values`=그 행의 나머지 칸 |
+| `NEWS` | `NEWS` | 첫 문장(헤드라인)만. 뉴스 적재는 아직 없다 |
+| `DART`(공시 본문), `PRELIM`(잠정실적 글) | 넣지 않음 | 학습 때 문장 입력에 없었다. 공시 수치는 재무 격자로 들어간다. 개수만 `meta.warnings`에 남긴다 |
+
+- 검색어는 고른 주장의 문장이다(같은 문장은 한 번). 판의 임베딩 모델(`dataVersion.embed`)로 agent가 벡터를 만든다. 적재와 같은 방식(최대 256토큰, 정규화)으로 만들어야 벡터가 맞는다(`prediction/embed.py`).
+- 검색은 대상 회사(`corp_code`)의 허용 공용 문서 안에서만 한다. 허용 공용 문서나 임베딩 모델이 없으면 검색하지 않는다.
+- 범위(기준 시점·판·허용 문서·임베딩 모델)는 `JobContext.retrieval_scope_headers()`의 헤더로만 보낸다. retrieval이 비어 있다고 답해도 다른 범위로 다시 찾지 않는다.
+- retrieval 오류(연결 실패, `INVALID_SCOPE`, `EMBED_MISMATCH` 등)는 "근거 자료를 조회하지 못했습니다."로 실패한다.
 
 - 문장이 160개(학습 때 상한)를 넘으면 최근 순으로 160개만 넣고 `meta.warnings`에 남긴다. 다른 증권사 리포트(`REPORT_OTHER`)는 50일 더 오래된 것으로 친다(`pipeline.select_chunks`, 학습 규칙과 같음).
 - 조각마다 `chunk_id`(`c_001`…)를 붙이고 `chunk_id → {cite, text}`를 남긴다. `chunk_id`는 ②의 입력·출력에만 있다.
-- **기준 시점 이후 자료는 빼고, 빼고 나서 비어도 다른 자료로 채우지 않는다.** 재무 수치가 하나도 남지 않으면 작업을 실패시킨다("기준 시점 이전 재무 수치가 없어 질문을 만들 수 없습니다.").
+- **기준 시점 이후 자료는 빼고, 빼고 나서 비어도 다른 자료로 채우지 않는다.**
+- **최소 입력은 표 하나와 글 하나다**(모델 담당과 합의, 2026-12-03). 하나라도 없으면 작업을 실패시킨다.
+  - 재무 수치가 하나도 없으면: "기준 시점 이전 재무 수치가 없어 질문을 만들 수 없습니다."
+  - 문장(IR·IR 표·뉴스와 주장 근거 문장)이 하나도 없으면: "기준 시점 이전 IR·뉴스 문장이 없어 질문을 만들 수 없습니다."
 - 주가·직전 리포트·잠정실적은 공급원이 없어 늘 빠진다. `meta.signals.missingInputs`에 남긴다(agent-pipeline.md 4.5).
 
 ### 3.2 ② 예측 (`PredictionOutput`)
@@ -159,7 +180,8 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 #### 문서 자료(AR·IR·뉴스·리포트)가 없을 때
 
-- **돈다.** 꼭 필요한 입력은 재무 수치 1분기 이상뿐이다. 문장 조각이 0개여도 결과를 낸다(2026-12-01 로컬 확인).
+- **모델은 돌지만 파이프라인은 실패시킨다(2026-12-03 결정, 3.1 최소 입력).** 아래는 그 결정의 근거가 된 모델 쪽 확인이다.
+- 모델만 보면 꼭 필요한 입력은 재무 수치 1분기 이상뿐이다. 문장 조각이 0개여도 결과를 낸다(2026-12-01 로컬 확인).
   - 확인 조건: sample 97703에서 `input_2_chunks`를 뺐다. 모델 경고 "input_2_chunks가 비어 있어 재무 대시보드만으로 추론했습니다."가 남는다.
 - 문장이 없으면 빠지는 신호:
   - `focusChunks`가 빈다.
@@ -172,7 +194,6 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 | 2개 | 2.5초 | BUY 1.00 | KEEP 0.96 | BEAT 0.95 | 물량·가격·비용 0.72 | 2026Q3 잠정 영업이익·매출액 |
 | 0개 | 4.3초 | BUY 1.00 | KEEP 0.96 | BEAT 0.95 | 물량·가격·비용 0.70 | 2026Q3 잠정 매출액·영업이익 |
 
-- 실패하는 경우는 기준 시점 이전 재무 수치가 하나도 없을 때뿐이다(3.1).
 - 문장이 없으면 문장 정보가 빠지므로 신호가 약해진다. Jupeter-v1.1 지표로 보면 외부 문장을 뺄 때 근거 유형 AUC가 0.74에서 0.68로 떨어진다. 빠진 사실은 `meta.signals.focusChunks`가 비어 있는 것으로 드러난다.
 
 ### 3.3 ③ 가정 (`pipeline.build_assumptions`)
@@ -226,7 +247,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 ### 3.5 ⑤ 질문 (`questions.generate_questions`)
 
-- LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`)로 할 예정이다. **모델은 `gpt-6-luna`로 정했다(2026-12-01). 바꿀 수 있다.** 구현체와 SDK 버전은 등록(5장) 때 정한다.
+- LLM은 함수로 주입한다: `llm(messages, json_schema) → dict`. 공급자는 OpenAI(`OPENAI_API_KEY`, `prediction/llm.py`)다. **모델은 `gpt-6-luna`로 정했다(2026-12-01). `PREDICTION_LLM_MODEL`로 바꿀 수 있다.** JSON 스키마 출력을 요청하고, 한 번 호출의 시간 제한은 150초(`PREDICTION_LLM_TIMEOUT_SECONDS`), 연결 오류·시간 초과·429·5xx는 SDK가 한 번 더 시도한다. 그래도 실패하면 "질문을 만들지 못했습니다."로 실패한다.
 - 입력(사용자 메시지, JSON): `claims`(id·text·tags·근거 cite·label. 근거는 발행일 검사(3.8)를 통과한 것만), `signals`(`llm_view`: 모델 정보·예상 수익률·확률·가중치·내부 텐서 경고를 모두 빼고 `stanceGuide`, `focusAngles`, `keyThemes`(잡음 정제), `focusMetrics`, `focusEvidence`, `scopeNote`로 변환한 애널리스트 관점 지침), `assumptions`, `citable`(인용할 수 있는 cite와 내용).
 - `citable` = 검토 결과의 cite(주장 근거·사실) + 허용 문서 `doc:` 중 ①에서 쓴 것(3.8). 같은 cite가 검토 결과에도 있으면 검토 label 뒤에 모델에 넣은 문서 조각의 본문을 합친다. 모델 신호가 가리킨 본문의 숫자(예: `가동률 80%`)도 숫자 확인에서 근거로 인정하기 위해서다. 검토 근거 문장과 **완전히 같은** 조각만 건너뛴다(부분 문자열로 비교하면 검토 문구 `180%` 안의 조각 `80%`가 빠진다). 이 밖의 cite는 ⑥에서 뺀다. 가정·주목 칸의 cite는 검토 결과에 있을 때만 붙으므로 이미 이 안에 있다.
 - 출력:
@@ -344,7 +365,7 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 | 기준 시점 | `JobContext.as_of_date`에서만 읽는다. payload·LLM이 정하지 않는다 |
 | 재무 수치 | 공시일 ≤ 기준 시점. 정정공시는 그 안에서 마지막 것 |
 | 문서 조각·주장 근거 | 발행일 ≤ 기준 시점(당일 포함). 모델에는 경과일 `기준 시점 − 발행일`로 들어간다(명세 README 3장) |
-| 빈 결과 | 전체 자료로 되돌리지 않는다. 재무 수치가 없으면 실패한다 |
+| 빈 결과 | 전체 자료로 되돌리지 않는다. 재무 수치나 문장이 없으면 실패한다 |
 | 예측모델 입력 | `PredictionInput`이 기준 시점 이후 날짜를 다시 거절한다(명세 README 2.7) |
 | 저장 | research가 cite·발행일을 한 번 더 거른다(계약 C6·C9) |
 
@@ -352,16 +373,21 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 
 | 항목 | 이유 | 다음 |
 |---|---|---|
-| job-shell 등록(`register`) | retrieval의 재무 수치·문서 조회가 아직 501이라 ①에 줄 공급원이 없다. 등록하면 모든 요청이 실패한다. 지금은 미등록이라 job-shell이 "아직 지원하지 않는 작업"(501)으로 거절한다 | retrieval 구현(agent-pipeline.md 5.3-3) 뒤 `FinSource`·`DocSource`와 OpenAI 구현체를 붙여 등록 |
-| OpenAI 구현체 | SDK 버전 확인이 필요하다(루트 `AGENTS.md` 6장) | 등록과 함께 |
-| 모델 캐시 위치 | 이미지에서 체크포인트(약 213MB)·임베더 캐시를 둘 곳은 infra와 정한다 | infra 이슈 |
+| 잠정실적(`prelim`) | 모델에 전용 칸이 있고 DuckDB에도 적재돼 있지만(`prelim_as_of`), retrieval에 조회 도구가 없다 | retrieval 도구 추가 후 연결 |
+| 뉴스 | 뉴스 적재가 아직 없다. 지금은 캔버스에서 고른 뉴스 근거만 들어간다 | 뉴스 적재(`doc_type = NEWS`)가 생기면 검색에 바로 포함된다 |
+
+등록은 `PIPELINE_ENTRYPOINT=prediction.register:register`다(#336). 서버를 켤 때 예측모델을 한 번 올리고 질문 생성(`PREDICTION`)만 붙인다. 설정이 빠지면 서버가 켜지지 않는다.
 
 ## 6. 설정
 
 | 환경변수 | 기본값 |
 |---|---|
-| `PREDICTION_MODEL_REPO`, `PREDICTION_MODEL_REVISION`, `PREDICTION_EMBED_MODEL`, `PREDICTION_EMBED_REVISION` | 2.1 표. 명세 README 6장 |
-| `PREDICTION_STOCK_CODE`, `PREDICTION_STOCK_NAME`, `PREDICTION_INDUTY_CODE` | `017670`, `SK텔레콤`, `61220` |
+| `PREDICTION_STOCK_CODE`, `PREDICTION_STOCK_NAME`, `PREDICTION_INDUTY_CODE`, `PREDICTION_CORP_CODE` | `017670`, `SK텔레콤`, `61220`, `00159023` |
+| `PIPELINE_MODE`, `PIPELINE_ENTRYPOINT` | `real`, `prediction.register:register` (job-shell) |
+| `RETRIEVAL_SERVICE_BASE_URL` | 필수. 예: `http://retrieval:8000`. 내부 키는 `INTERNAL_API_KEY`를 같이 쓴다 |
+| `RETRIEVAL_TIMEOUT_SECONDS` | 60 |
+| `OPENAI_API_KEY` | 필수 |
+| `PREDICTION_LLM_MODEL`, `PREDICTION_LLM_TIMEOUT_SECONDS` | `gpt-6-luna`, 150 |
 
 모델을 바꿀 때는 저장소와 revision을 함께 바꾼다.
 
@@ -371,9 +397,13 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 cd services/agent
 pytest                                  # 가짜 모델·가짜 LLM. 네트워크 없음
 PREDICTION_JUPETER_TEST=1 pytest tests/test_jupeter.py   # Jupeter-v1.1 실제 가중치(약 213MB 받음)
+# 로컬 retrieval에 실제로 연결(DUCKDB_LOCAL_ROOT로 띄운 retrieval, 판 파일은 그 폴더 기준 상대 경로)
+RETRIEVAL_TEST_URL=http://127.0.0.1:8765 RETRIEVAL_TEST_DUCKDB_PATH=finance-….duckdb pytest tests/test_sources.py -k live
 ```
 
 | 파일 | 확인하는 것 |
 |---|---|
-| `tests/test_pipeline.py` | 결과 모양, `chunk_id` 비노출, 기준 시점 필터와 폴백 없음, 가정 값·단위, LLM 재시도와 실패, 모델 실패 문구, cite·숫자 확인 |
+| `tests/test_pipeline.py` | 결과 모양, `chunk_id` 비노출, 기준 시점 필터와 폴백 없음, 최소 입력(표 + 글), 가정 값·단위, LLM 재시도와 실패, 모델 실패 문구, cite·숫자 확인 |
+| `tests/test_sources.py` | retrieval 응답 → 모델 입력 변환(빈 값·cite 없는 칸, 문장 나누기, 표 행, 뉴스 헤드라인, 공시 본문 제외), 범위 헤더, 판·공용 문서가 없을 때 부르지 않기, 오류 문구, OpenAI 호출, 등록 |
+| `tests/test_model_pins.py` | 모델 버전 파일(`models.env`) 읽기: 네 값 필수, 커밋은 40자리 해시 |
 | `tests/test_jupeter.py` | Jupeter-v1.1이 명세 1.0의 모든 칸(의견 3분류·예상 상승률·analysis_type·의제·히트맵·분기 있는 상위 칸·문장 가중치)을 채우는지, 모델 revision |

@@ -18,9 +18,9 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 기준 시점     | 페이지마다 하나(`quarter`, 예: `2026년 1분기`). 분석은 이 분기 이전에 공개된 자료만 쓴다(7장 기준 시점 필터)                                                                                                                                                                                                                                          |
 | 금액 단위     | 원본 표는 공시 단위 그대로(`unit`). 비교·근거 값은 서버가 십억원으로 변환(`UNIT_TO_BIL`). 화면은 표시만 바꿈                                                                                                                                                                                                                                          |
 | 오래 걸리는 작업 | `202` + `{ jobId }`를 받고 `GET /api/v1/jobs/{id}`를 `SUCCEEDED`·`FAILED`까지 폴링한 뒤 결과 조회 API를 부름. 콜백 없음                                                                                                                                                                                                                 |
-| 권한        | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 화면이 지금 요청한 본인 것만 보여 준다(backend 규약과 다름, 9장). 공용 문서 수집·삭제는 관리자만                                                                                                                                                      |
+| 권한        | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 서버 분석 모드에서 캔버스 권한자 모두의 분석을 보여 주고(#220, 7.1), 로컬 모드(데모)는 브라우저 저장이라 본인 것만 보여 준다. 공용 문서 수집·삭제는 관리자만                                                                                                                                                      |
 | 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
-| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`). 로컬 개발 · 데모 · Electron은 기본 `local`. 서버 모드에서도 검색·비교·카드 태그·분석은 아직 목업이 계산한다 |
+| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
 | 용어        | 화면의 "페이지" = 캔버스 + 분석. API 경로는 `canvases`를 그대로 쓴다                                                                                                                                                                                                                                                                   |
 
 
@@ -51,12 +51,11 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news`                                                  | `api.recommend`                                                      |
 | 데이터 입력 (C16)           | 사내 자료를 파일별로 업로드하고 처리 결과로 카드 추가                            | `POST /documents/uploads`, `GET /jobs/{id}`, `GET /documents/{id}`          | `DataInputDialog.vue`, `sync/http.ts`, 로컬은 `validate.checkUpload`    |
 | 비교 카드 (시각화 포함)        | 표 비교 결과 (✓ 확인 반영). 화면이 계산하고 서버 API는 없음(6.1)          | — (화면 계산)                                      | `api.compare`                                                        |
-| 분석 (C20)               | 내 분석 세션 목록                                                | `GET /canvases/{id}/analyses`                                               | `canvas.analyses` (브라우저 저장)                                          |
-| 분석하기 → 검토 (C21)        | 메모 분류 · 주장 · 근거 판정 · 지적 · AI 인사이트 + 정리 글                  | `POST /canvases/{id}/analyses` → job                                        | `ai.review` (+ `notes`, `api.evidence`)                              |
-| 분석하기 → 질문 (C22)        | 질문 생성 (같은 작업의 두 번째 단계)                                    | `POST /canvases/{id}/analyses` → job                                        | `ai.questions`                                                       |
+| 분석 (C20)               | 분석 세션 목록. 서버 분석 모드는 캔버스 권한자 모두의 분석 + 만든 사람(#220)         | `GET /analyses?canvasId=` + 검토가 끝난 분석마다 `GET /analyses/{id}`             | `canvas.loadServerAnalyses`, `sync/analysisSessions.ts` (로컬은 `canvas.analyses` 브라우저 저장) |
+| 분석하기 → 검토 (C21)        | 메모 분류 · 주장 · 근거 판정 · 지적 · AI 인사이트 + 정리 글                  | `POST /analyses` → job → `GET /analyses/{id}`                               | `ai.review` (+ `notes`, `api.evidence`)                              |
+| 질문하기 → 질문 (C22)        | 질문 생성. 검토와 따로 시작하고 소유자 · 편집 권한만                            | `POST /analyses/{id}/questions` → job → `GET /analyses/{id}`                | `ai.questions` (서버 모드 `startPrediction`)                             |
 | 평가 (C23)               | 다음 분기 자료가 들어온 뒤 평가                                        | `POST /analyses/{id}/evaluations`                                           | `ai.evaluate`, `canvas.attachEval`                                   |
 | 분석 · 내보내기              | 프롬프트로 추출(복사) · Markdown 내보내기(검토 · 애널리스트 리포트 · 예상 질문 · 평가) | (화면에서 만듦, API 없음)                                                           | `claimPrompt`, `analysisMd`, clipboard, Blob 내려받기                    |
-
 
 데모에만 있는 기능은 API를 두지 않는다: 로그인 화면의 데모 계정 미리 입력, `예시 불러오기`(`api.meta.example`), 평가의 `다음 분기 자료 반영 (데모)` 버튼, 홈 미리보기(`thumb`, 실제 서비스는 서버가 만든 썸네일 또는 카드 좌표), `api.warmup`·`api.ask`(LLM 없음).
 
@@ -512,7 +511,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `asOfDate` | 기준 시점. 이 시점 이전 공시·뉴스만                                                 | string  |
 
 
-화면 구현 상태: 자료 검색 인사이트 탭은 지금 기준 시점을 보내지 않고 1Q26 · 1Q25 값을 그대로 보여 준다(`api.peerFacts(conceptIds)`). 기준 시점 필터는 분석(7.2 AI 인사이트)에서만 건다(`peerFacts(conceptIds, cutoff)`). 사실 표는 `표 보기` 팝업에서 열고, 카드를 끌면 `tables[]`의 3사 공시 표 카드와 비교 카드가 함께 올라간다.
+화면 구현 상태: 목업 3사 비교 인사이트(`peerFacts`, 1Q26)는 화면에서 제거했다(#324). 인사이트 탭은 연간 인사이트(4.4)와 관련 뉴스만 표시하며, 연간 인사이트의 `ai` · `news[]` 칸에는 아직 가져오지 못했다는 안내 문구를 띄운다.
 
 
 | 응답 `data[]`   | 설명                                                                   | 타입         |
@@ -571,7 +570,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 재무상태표 지표(`A` · `L` · `E` · `cash` · `ppe` · `asset` 등)의 4분기 값은 그 시점 잔액이라 계산하지 않고 공시 행을 그대로 읽으므로 `derived`가 없고 `tableId`가 있다.
 
-화면 구현 상태: 데모 고정 파일(`financials.json`)에는 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 숫자에서 원본 표로 가는 길은 아직 화면에 없고, 들어올 때 이 필드를 쓴다.
+화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 카드의 `근거 펼치기` 버튼으로 `tableId`·`conceptId`·`period`·`derived.inputs`를 읽어 원본 표 카드를 생성·연결하고, 근거 표가 없는 값은 카드 바닥에 `"근거 표 없는 값 n개"`로 안내한다(D31·D32, #324). MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
 
 
 | 지표 ID                    | 이름                     | XBRL 개념 (앞에서부터 있는 것)                                                                                                                                                                                                                      | 기준                    |
@@ -589,7 +588,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `capex`                  | CapEx(유형자산 취득, 현금흐름표)  | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`. KT 연결은 회사 확장 개념 `entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities`(이름표 `유형자산 및 투자부동산의 취득`, 아래 주의) | 연결 · SKT 별도           |
 | `asset`                  | 유형 · 무형자산 계정별 장부금액(분기). MVP 대시보드에서 뺌(D30) | `ifrs-full_PropertyPlantAndEquipment`(`ClassesOfPropertyPlantAndEquipmentAxis`) · `IntangibleAssetsOtherThanGoodwill`(무형자산 종류 축), 멤버별                                                                                                     | SKT 별도                |
 | `mob`                    | 이동전화수익                 | 수익 분해 차원 값이라 이번 범위에서 뺌 → `missing`(`not_in_xbrl`)                                                                                                                                                                                         | —                     |
-| `dps` · `payout`         | 주당 배당금 · 배당성향. MVP 대시보드에서 뺌(D30) | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). 화면은 배당 공시에서 옮긴 값을 출처와 함께 따로 표시                                                                                                                                                                   | —                     |
+| `dps` · `payout`         | 주당 배당금 · 배당성향. MVP 대시보드에서 뺌(D30, #324) | XBRL 적재본에 없음 → `missing`(`not_in_xbrl`). `cf_dps`·`ins_div` 패널은 화면에서 제외함 | —                     |
 
 
 **주의 — KT `capex` 개념 이름은 내용과 다르다.** KT의 회사 확장 개념 이름에는 `IntangibleAsset`이 들어 있지만 **무형자산 취득이 아니다.** KT가 요소 이름을 잘못 지었고(처분 행 `DisposalOfIntangibleAssetAndInvestmentPropertyy`도 같음), 실제 이름표(`label`·`fact_annotation.concept_label`, DART가 그리는 값)는 `유형자산 및 투자부동산의 취득`이다. 무형자산 취득은 `ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities`(`투자활동으로 분류된 무형자산의 취득`)로 **따로 있고 `capex`에 넣지 않는다.** 2025년 적재본으로 확인: 유형자산 및 투자부동산의 취득 3,596,545백만원 · 무형자산의 취득 444,214백만원이 서로 다른 행이고, 투자활동 현금흐름 소계 −4,518,311백만원이 두 행을 각각 한 번씩 더해 맞는다(2023 · 2024도 같다). 그래서 SKT · LGU+의 유형자산 취득과 비교해도 기준이 어긋나지 않는다. 남은 차이는 KT가 투자부동산을 같은 행에 묶어 공시해 떼어낼 수 없다는 점뿐이며, 9장에 정의 미정으로 남겨 두었다. 개념 이름만 보고 이 값을 무형자산으로 바꾸거나 `missing`으로 두면 안 된다.
@@ -647,6 +646,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 허용 확장자는 `pdf, xlsx, xlsm, csv, pptx, html, htm, xml, txt, md, json`이다.
 
+업로드 창에는 파일 고르는 곳 아래에 외부 AI 전송 안내를 둔다(#290). 문구: "올린 자료는 분석을 위해 외부 AI 서비스(OpenAI)로 전송될 수 있습니다. 민감한 자료는 올리지 마세요." 분석(검토) 시작 버튼 근처에도 "분석 시 업로드 자료와 메모·입력한 검토 기준이 외부 AI 서비스로 전송됩니다."를 둔다. 안내만 하고 업로드·분석을 막지 않는다. 결정 이유는 `docs/planning/external-llm.md`.
+
 `202` 응답은 `{ "data": { "jobId": 11, "documentIds": [21] } }` 형식이다. `GET /jobs/{jobId}`를 2초 간격으로 조회하고, `RUNNING`이 1분을 넘으면 5초 간격으로 조회한다. `SUCCEEDED`면 `GET /documents/{documentIds[0]}`로 카드 데이터를 받는다. 업로드 문서의 `kind`는 `internal`, `publisher`는 `사내 업로드`, `uploaded`는 `true`, `url`은 빈 문자열이다. `FAILED`면 해당 파일 줄에 `errorMessage`를 표시한다.
 
 
@@ -670,7 +671,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 6.1 비교 계산 (화면, D34)
 
-비교 카드(시각화 포함, D35)가 쓴다. **서버 API를 만들지 않고 화면이 계산한다**(`api.compare`, `docs/frontend/canvas-cards.md` D34). 아래 응답 모양은 화면 계산 결과의 모양이다. 맞추는 순서는 행의 `stdConceptId`(4.2)가 같은 것 → retrieval `METRICS`의 같은 계정(D29) → 개념 사전 → 같은 계정 이름이다. **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 같은 `stdConceptId`, 계정 사전, 같은 계정 이름으로 맞춘 행만 올리고, 하위 계정(`concept_match`의 `narrower`)은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
+비교 카드(시각화 포함, D35)가 쓴다. **서버 API를 만들지 않고 화면이 계산한다**(`api.compare`, `docs/frontend/canvas-cards.md` D34·D36). 아래 응답 모양은 화면 계산 결과의 모양이다. 맞추는 순서는 ① 행의 `stdConceptId`(4.2)가 같은 것 → ② 화면 이름 사전(`data.json` `concepts`) → ③ 같은 계정 이름이다(원래 검토한 retrieval `METRICS` 단계는 D36에서 제외). **맞춘 줄이 하나라도 있으면** 비교표 · 차트에는 맞춘 행만 올리고, 맞추지 못한 행은 `unmatched`에 둔다. 맞춘 줄이 0개면 비교를 포기하고 표 모음으로 바꾼다(아래 예외). 원본 카드의 행·기간·수정값이 바뀌면 다시 부른다(화면은 이벤트 전송 뒤 `version`을 올려 다시 부름).
 
 
 | 응답 `data`     | 설명                                                            | 타입              |
@@ -689,13 +690,13 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 사용자 대응 반영: 확인(`confirm_mapping` `accepted: true`)한 줄은 `confirmed: true`. 확인 기록의 `cells`가 지금 맞춘 셀과 다르면 `confirmed`를 비우고 화면은 "다시 확인 필요"로 보인다. ✓는 계산 결과를 바꾸지 않는다. 예전 거부 기록(`accepted: false`)은 쓰지 않는다(D34).
 
-`CompareLine`: `{ label, why, conceptId, note, values: (Part[] | null)[], totals?: (number | null)[], confirmed? }`. `values`는 `groups` 순서이고, `Part`는 `{ cardId, cellId, label, valueBil }`(십억원). `cellId` 형식은 `{tableId}#r{행}c{열}`.
+`CompareLine`: `{ label, why, concept_id, note, values: (Part[] | null)[], totals?: (number | null)[], confirmed?, recheck? }`. `values`는 `groups` 순서이고, `Part`는 `{ card_id, cell_id, label, value_bil }`(십억원). `cell_id` 형식은 `{tableId}#r{행}c{열}`. `recheck: true`이면 확인 기록의 `cells`가 지금 맞춘 셀과 달라 "다시 확인 필요"로 보인다.
 
 ## 7. 분석 (검토 · 질문 · 평가)
 
-캔버스 하단 `분석하기`(또는 C20 `새로 분석하기`)를 누르면 검토 세션을 하나 만든다. 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 `새로 분석하기`(또는 세션이 없을 때 `분석하기`)로만 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 새 분석 결과를 만들고, 화면 로컬 상태(`Session.base`)에서 보고 있는 세션의 새 버전으로 묶는다(서버 `POST /api/v1/analyses` 요청에는 `{ canvasId, userInput? }`만 전송한다). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
+헤더 `분석하기`(또는 C20 `분석하기` · `새로 분석하기`)를 누르면 검토 세션을 하나 만든다. 서버 분석 모드는 먼저 검토 기준 입력창(선택, 최대 2,000자)을 띄우고, 적은 값을 `userInput`으로 보낸다(비우면 보내지 않음, #220). 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 헤더 `분석하기` · C20 `새로 분석하기`(세션이 없을 때는 C20 `분석하기`)로 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 새 분석 결과를 만들고, 화면 로컬 상태(`Session.base`)에서 보고 있는 세션의 새 버전으로 묶는다(서버 `POST /api/v1/analyses` 요청에는 `{ canvasId, userInput? }`만 전송한다). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
 
-서버 분석 연동(`VITE_CANVAS_SYNC=server` + `VITE_ANALYSIS_SYNC=server`)에서는 `research` 경로(`/api/v1/analyses`, A5)와 작업 폴링(`GET /api/v1/jobs/{id}`)을 사용한다. 서버 분석이 꺼져 있고 `VITE_PREDICTION_URL`이 설정된 경우 질문 단계만 로컬 예측 브리지로 정식 `PREDICTION` 결과 스키마를 받아 렌더링하고, 둘 다 없으면 브라우저 목업(`local/ai.ts`)과 `localStorage`(`telescope-analyses:v1`, 숨김 목록 `telescope-analyses-hidden:v1`)로 동작한다.
+서버 분석 연동(`VITE_CANVAS_SYNC=server` + `VITE_ANALYSIS_SYNC=server`)에서는 `research` 경로(`/api/v1/analyses`, A5)와 작업 폴링(`GET /api/v1/jobs/{id}`)을 사용한다. 화면은 분석 · 질문 생성 작업을 최대 11분까지 폴링한다. 서버가 10분이 넘은 작업을 실패로 끝내고 `errorMessage`("작업 시간이 초과되었습니다. 다시 시도해 주세요.")를 주므로 그보다 조금 길게 기다린다(#332, 10분은 임시 값). 서버 분석이 꺼져 있고 `VITE_PREDICTION_URL`이 설정된 경우 질문 단계만 로컬 예측 브리지로 정식 `PREDICTION` 결과 스키마를 받아 렌더링하고, 둘 다 없으면 브라우저 목업(`local/ai.ts`)과 `localStorage`(`telescope-analyses:v1`, 숨김 목록 `telescope-analyses-hidden:v1`)로 동작한다.
 
 분석을 시작하면 화면은 남은 조작을 먼저 모두 보낸다. 보내지 못한 조작이 남으면(충돌 · 거부 · 재시도 대기) 분석을 시작하지 않고 오류 바 안내만 남긴다. 분석·질문 생성 중에 캔버스 내용이나 기준 시점이 바뀌거나 다른 캔버스로 옮기면 그 실행을 버린다(결과를 쌓지 않음).
 
@@ -718,6 +719,14 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 캔버스의 분석 세션 목록(최신 먼저)과 단건 조회(`docs/backend/analysis.md` A5·A6, PR #276 기준). 목록은 결과 본문(`review`)을 싣지 않고 단건 조회로 읽는다. 로컬 모드는 `localStorage` `telescope-analyses:v1`에 `{페이지ID}|{사번}`별로 저장한다.
 
+화면이 목록을 쓰는 방식(서버 분석 모드, #220, `canvas.loadServerAnalyses`):
+- 캔버스를 다 연 뒤(스냅샷 · 편집 번호를 읽은 뒤) 목록을 읽는다. 캔버스를 바꾸면 다시 읽는다. 캔버스 권한자 모두의 분석이 보인다. 읽는 동안 새로 만든 분석이나 붙인 질문은 덮어쓰지 않고 합친다.
+- `SUCCEEDED`인 분석만 세션이 된다. 최근 20개까지 단건 조회로 검토 · 질문 결과를 읽는다. `QUEUED` · `RUNNING`은 "검토 중인 분석 {n}건은 끝나면 목록에 나타납니다."로 수만 보이고, `FAILED`는 보이지 않는다.
+- 세션 줄에 만든 사람을 붙인다(`requestedBy`. 내 것이면 내 이름, 다른 사람은 공유 명단 `GET /canvases/{id}/shares`로 이름을 찾고 없으면 `사용자 {id}`).
+- `questions`가 `null`이면 `질문 대기`, 배열이면 질문이 붙은 세션이다.
+- `이전 캔버스`: 이 브라우저에서 만든 분석은 그때 저장한 캔버스 서명으로, 다른 사람이 만든 분석은 `canvasLastSeq`가 지금 캔버스의 마지막 편집 번호와 같은지로 판단한다.
+- 목록을 읽지 못하면 "분석 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."를 목록 아래에 보인다.
+- 진행 중인 다른 사람의 분석을 이어 폴링하는 일(최근 분석 복구)은 하지 않는다. 끝난 뒤 다시 열면 보인다.
 
 | 목록·단건 공통 필드     | 설명                                                    | 타입            |
 | --------------- | ----------------------------------------------------- | ------------- |
@@ -745,7 +754,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `evaluation` | 7.5 응답. 평가 계약 확정 전까지 backend는 필드를 넣지 않으며, 없으면(`undefined`) 화면은 평가 대기로 둔다 | object \| null? |
 
 
-숨김 처리(목록에서 숨기고 결과는 보존): 로컬 모드는 `canvas.hideAnalysis`를 쓰며, 서버 모드 숨김 API는 캔버스 권한자 조회 범위(A6)와 함께 별도 확정한다(`docs/backend/analysis.md` 4장).
+숨김 처리(목록에서 숨기고 결과는 보존): 두 모드 모두 `canvas.hideAnalysis`로 **내 브라우저 목록에서만** 숨긴다(`localStorage` `telescope-analyses-hidden:v1`). 서버 분석은 지우지 않고 다른 권한자에게는 계속 보인다. 서버 숨김 API는 없다(#220).
 
 ### 7.2 `POST /api/v1/analyses` (검토)
 
@@ -871,8 +880,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 공유 링크 복사 기능 여부
 - 분석 작업 결과를 받는 경로 (`GET /jobs/{id}`에 `analysisId`를 넣을지, 7.1 목록을 다시 부를지)
 - 다음 분기 자료가 "들어왔다"를 판단하는 방법과 평가를 자동으로 돌릴지
-- 분석 결과 조회 범위: 화면은 지금 요청한 본인만 보여 주지만, backend 규약(`docs/backend/api-spec.md` 4장)은 그 캔버스 권한자 모두가 보고 `createdBy`를 남기기로 정했다. 루트 `AGENTS.md` 1장도 권한자 기준이다. 화면을 권한자 기준으로 바꿀지 정해야 한다
-- 기준 시점 전달 형식: 화면은 분기 문자열(`2026년 1분기`)을 갖고 backend는 `asOfDate`(날짜)를 필수로 받는다. 분기 → 날짜 변환(분기 마지막 날 등)을 화면과 서버 중 어디서 할지
+- ~~분석 결과 조회 범위~~: 서버 분석 모드는 캔버스 권한자 모두의 분석을 보이고 만든 사람을 붙인다(#220, 7.1). 로컬 모드(데모)는 브라우저 저장이라 본인만 본다
+- ~~기준 시점 전달 형식~~: 화면은 보내지 않고 서버가 캔버스 분기의 마지막 날로 계산한다(`docs/backend/ai-contract.md` 2.14 C2, 7.2)
 - 로그인 연동: `LoginView`가 2.1을 부르고 토큰 · 사용자(숫자 `id`)를 저장하도록 바꾸는 시점. 그 전까지 서버 모드는 토큰이 없음
 - 캔버스 목록 · 생성 · 이름 변경 · 삭제 · 공유(3.1~3.3, 3.9)를 서버 모드에서 부를 시점 (지금은 서버 모드에서도 `localStorage`)
 - 자료 검색 인사이트 탭에도 기준 시점 필터를 걸지 (지금은 분석에서만)

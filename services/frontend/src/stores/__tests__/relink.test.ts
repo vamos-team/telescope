@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useCanvas } from "../canvas";
 
-vi.mock("../../sync/config", () => ({ SYNC_MODE: "server", API_BASE: "", accessToken: () => "jwt", setAccessToken: () => {} }));
+vi.mock("../../sync/config", () => ({ SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "", accessToken: () => "jwt", setAccessToken: () => {} }));
 
 beforeEach(() => {
   vi.stubGlobal("window", { setTimeout: () => 0 });  // 조작 묶음 전송 타이머는 이 테스트와 무관

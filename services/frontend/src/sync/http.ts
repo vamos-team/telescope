@@ -3,6 +3,7 @@ import { accessToken, API_BASE } from "./config";
 import { SyncError, type Batch } from "./outbox";
 import type { AnalystReport, Doc } from "../api";
 import type { Assumption, Question, Review, Session } from "../local/ai";
+import type { MetricValue } from "../local/dart";
 import type { UploadCode } from "../local/validate";
 import type { EventsResponse, TextVersions, UserRef } from "./protocol";
 
@@ -300,4 +301,49 @@ export function predictionErrorMessage(err: unknown): string {
     return err.message || "요청을 처리하지 못했습니다.";
   }
   return err instanceof Error && err.message ? err.message : "질문을 만들지 못했습니다.";
+}
+
+// ---------- 공시 검색·표·대시보드 (research API, docs/frontend/api-spec.md 4.1·4.2·4.4) ----------
+export interface ServerFilingSearchItem {
+  tableId: string; company: string; title: string; basis: string; period: string; unit: string; score: number;
+  hits: { r: number; label: string; grp: string; why: string }[];
+}
+
+export interface ServerFilingTableRow {
+  r: number; label: string; path: string; grp: string; depth: number; notes: string[];
+  values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
+}
+
+export interface ServerColPeriod {
+  type?: string | null;
+  start?: string | null;
+  end?: string | null;
+}
+
+export interface ServerFilingTable {
+  tableId: string; rceptNo: string; company: string; title: string; noteNo: string | null;
+  rceptDate?: string | null; basis: string; period: string; unit: string;
+  caption?: string[]; cols: string[]; colPeriods?: (ServerColPeriod | null)[]; rows: ServerFilingTableRow[];
+  headerRows?: number; labelCols?: number; raw?: [string, string, number, number, number][][];
+}
+
+export interface ServerDashboardResponse {
+  values: MetricValue[];
+  missing: { metric: string; company: string; basis: string; period: string; reason: string }[];
+  dataset?: { version?: string; built_at?: string; builtAt?: string; source?: string; unit?: string };
+}
+
+/** GET /filings/search?q=: 공시 표 검색(research → retrieval /internal/v1/filings/search). */
+export function searchFilings(q: string, signal?: AbortSignal): Promise<ServerFilingSearchItem[]> {
+  return call("GET", `/filings/search?q=${encodeURIComponent(q)}`, undefined, signal);
+}
+
+/** GET /filings/tables/{id}: 공시 표 본문(research → retrieval /internal/v1/filings/tables/{id}). */
+export function fetchFilingTable(tableId: string, signal?: AbortSignal): Promise<ServerFilingTable> {
+  return call("GET", `/filings/tables/${encodeURIComponent(tableId)}`, undefined, signal);
+}
+
+/** GET /dashboard?from=&to=: 대시보드 지표 값(research → retrieval /internal/v1/financials/metrics). */
+export function fetchDashboard(from: string, to: string, signal?: AbortSignal): Promise<ServerDashboardResponse> {
+  return call("GET", `/dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, signal);
 }
