@@ -746,7 +746,8 @@ watch(() => [cv.canvasId, cv.homePage, view.value], () => {
   if (!routed || applying) return;
   sync(route(), replace);
 });
-const onPop = () => { if (routed) void applyRoute(parse(location.hash)); };
+// 로그인 뒤 첫 화면을 복원하는 중이어도 받는다. 새 차례가 진행 중인 복원을 무효로 만든다(navSeq)
+const onPop = () => { if (cv.user) void applyRoute(parse(location.hash)); };
 onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("popstate", onPop); window.addEventListener("keydown", key);
   window.addEventListener("keydown", trackSpace); window.addEventListener("pointerdown", rememberPressed, true); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
@@ -762,11 +763,13 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
   <div v-if="!cv.user && cv.restoring" class="auth-restoring" aria-busy="true" aria-label="로그인 정보를 확인하는 중" />
   <LoginView v-else-if="!cv.user" />
   <template v-else>
-  <HomeView v-if="!cv.canvasId" />
+  <template v-if="!cv.canvasId">
+  <HomeView />
   <!-- 홈에서도 오류를 보인다(없는 · 권한 없는 캔버스로 밀려난 안내, 목록 · 지우기 실패 등, #360) -->
-  <div v-if="!cv.canvasId && cv.error" class="linkbar err-bar home-err" role="alert">
+  <div v-if="cv.error" class="linkbar err-bar home-err" role="alert">
     <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
   </div>
+  </template>
   <template v-else>
   <div class="bar">
     <h1 class="logo"><button class="home" title="홈 (모든 페이지)" aria-label="홈으로" @click="cv.goHome()"><Logo /></button></h1>
