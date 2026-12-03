@@ -145,6 +145,7 @@ jobs:
       packages: write
     env:
       BASE_IMAGE: ghcr.io/${{ github.repository }}/ingestion-worker-base
+      AGENT_BASE_IMAGE: ghcr.io/${{ github.repository }}/agent-base
       CACHE_IMAGE: ghcr.io/${{ github.repository }}/buildcache
     steps:
       - uses: actions/checkout@v4
@@ -188,6 +189,17 @@ jobs:
             echo "base 빌드·푸시: $BASE_TAG"
             docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_IMAGE:$BASE_TAG" --push .
           fi
+      - name: agent base 이미지 준비(requirements·models.env가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
+        if: ${{ needs.changes.outputs.ai_agent == 'true' }}
+        run: |
+          AGENT_BASE_TAG="$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/models.env; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
+          echo "AGENT_BASE_REF=$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" >> "$GITHUB_ENV"
+          if docker manifest inspect "$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" >/dev/null 2>&1; then
+            echo "agent base 이미 있음: $AGENT_BASE_TAG"
+          else
+            echo "agent base 빌드·푸시: $AGENT_BASE_TAG"
+            docker buildx build --platform linux/amd64 -f services/agent/base.Dockerfile -t "$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" --push .
+          fi
       - name: agent Image Build
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         uses: docker/build-push-action@v6
@@ -196,6 +208,7 @@ jobs:
           file: services/agent/Dockerfile
           platforms: linux/amd64
           push: false
+          build-args: AGENT_BASE=${{ env.AGENT_BASE_REF }}
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:agent
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:agent,mode=max
       - name: ingestion-worker Image Build
