@@ -170,6 +170,7 @@ JobContext(asOfDate, 허용 문서 ID) + payload(canvas, dataVersion, userInput,
   │   주장 문장으로 허용 문서 안에서만 찾는다. 결과에 문서 버전 번호와 발행일이 붙어 온다.
   │   - 공용 자료(공시·IR 등): Chroma 검색
   │   - 업로드한 사내 자료: Chroma에 넣지 않으므로(기획서 6.3) 자료 준비 결과(#134)를 읽는다. 읽는 경로는 미정
+  │     외부 LLM에 보내는 범위는 MVP에서 원문까지 허용한다(#290, docs/planning/external-llm.md)
   ▼
 ⑤ 판정과 글 ··········· LLM (2차 호출)
   │   주장마다 근거 후보(①의 근거 줄 + ④의 문서 조각) 중 맞는 것을 cite로 고르고 적합도(fit)·판정(충분·보통·부족),
@@ -576,7 +577,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | `ocf` | `ifrs-full_CashFlowsFromUsedInOperatingActivities` |
 | `capex` | `ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities`, `ifrs-full_PurchaseOfPropertyPlantAndEquipment` |
 | `total_assets`, `total_liabilities`, `total_equity`, `cash`, `ppe` | `ifrs-full_Assets`, `_Liabilities`, `_Equity`, `_CashAndCashEquivalents`, `_PropertyPlantAndEquipment` |
-| `borrowings` | `ifrs-full_Borrowings`, `_ShorttermBorrowings`, `_LongtermBorrowings`, `_CurrentPortionOfLongtermBorrowings` |
+| `borrowings` | `ifrs-full_Borrowings`만. 단기·장기 차입금 같은 구성 항목 하나를 전체로 쓰지 않고, 전체 차입금이 없는 분기는 `null` |
 
 - 문맥: 연결(`ConsolidatedAndSeparateFinancialStatementsAxis` = `ConsolidatedMember`)만이고 다른 축이 없는 값. 손익·현금흐름은 누적 기간(연초 ~ 분기 말) 값을 써서 `is_ytd`를 모두 `true`로 둔다. 4분기는 사업보고서의 연간 값이 곧 누적이다. 재무상태표는 분기 말 시점 값이다.
 - **SKT(`00159023`)**: 2023년 4분기 ~ 2026년 3분기는 16계정 중 14개가 채워진다. `cogs`, `sga`는 늘 비는데, SKT 손익계산서가 성격별 분류(`D320000`)라 매출원가·판관비 계정이 없기 때문이다. 2021년 4분기 ~ 2023년 3분기는 `depreciation`, `capex`도 빈다. 빈 칸은 `null`로 넣는다(0이 아니라 "없음", README 3장).
@@ -591,7 +592,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | 고른 주장의 문서 근거 중 IR | `IR`(문장), `IR_TABLE`(표의 행 + 셀 값) | 자료 준비·Chroma 적재 전이라 없음(#134, #144) |
 | 뉴스 | `NEWS`(제목) | 수집기 없음 |
 | 이전 애널리스트 리포트 문장 | `REPORT_OTHER`(증권사를 모르므로 `REPORT_SAME_BROKER`는 쓰지 않음) | 목록만 수집, 문장 없음 |
-| 업로드한 사내 자료 | 넣지 않음 | Jupeter 학습에 없던 종류다. 질문 LLM(④)에만 근거로 준다 |
+| 업로드한 사내 자료 | 넣지 않음 | Jupeter 학습에 없던 종류다. 질문 LLM(④)에만 근거로 준다(외부 LLM 전송 범위는 `docs/planning/external-llm.md`, #290) |
 | 공시 표 근거 줄 | 넣지 않음 | 재무 격자에 이미 들어 있다 |
 
 - 조각은 문장 하나다(README 2.3). 문서 근거를 문장으로 나누는 일은 코드가 한다.

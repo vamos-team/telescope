@@ -19,6 +19,14 @@ spring:
 
 # infra 구현체 전환용 설정.
 infra:
+  retrieval-client:
+    # 명시적으로 http를 켜기 전에는 F002로 거절한다. 가짜 재무 자료를 반환하지 않는다.
+    mode: ${RETRIEVAL_SERVICE_MODE:disabled}
+    base-url: ${RETRIEVAL_SERVICE_BASE_URL:}
+    api-key: ${INTERNAL_API_KEY:}
+    connect-timeout: ${RETRIEVAL_CONNECT_TIMEOUT:2s}
+    # 처음 보는 판은 S3에서 받아 여는 시간이 필요하다.
+    read-timeout: ${RETRIEVAL_READ_TIMEOUT:60s}
   python-ai-client:
     # stub(기본, 가짜 구현) | http(ai/server 실제 호출). http면 주소와 비밀키가 필요하다(없으면 기동 실패).
     mode: ${AI_SERVICE_MODE:stub}
@@ -44,6 +52,12 @@ app:
     # 대상 회사 DART 고유번호(쉼표로 구분). 비어 있으면 적재를 시작하지 않는다
     corp-codes: ${DATASYNC_CORP_CODES:}
     years: ${DATASYNC_YEARS:5}
+    # DART 고유번호 → 회사 이름. 적재 결과의 공용 문서에 회사를 채운다(#288). 대상 회사(corp-codes)는 모두 여기 있어야 기동한다
+    company-names:
+      "[00159023]": SKT
+      "[00243988]": SKB
+      "[00190321]": KT
+      "[00231363]": LGU+
   # 액세스 토큰(#34). 서명 키는 환경변수로만 넣는다(32바이트 이상, 없으면 기동 실패). 기본 1시간, refresh 토큰 없음(api-spec 10장)
   jwt:
     secret: ${JWT_SECRET:}

@@ -37,7 +37,7 @@ def encode(path) -> dict:
             table_block[b["table_no"]] = bid
         blocks.append({"id": bid, "kind": b["kind"], "level": b["level"], "page": b["page"], "bbox": b["bbox"],
                        "section_path": b["section_path"], "flags": b["flags"], "origin": b["origin"],
-                       "table_no": b["table_no"], "text": text, "display_text": shown})
+                       "table_no": b["table_no"], "text": text, "display_text": shown, "marks": b.get("marks") or {}})
     for t in res["tables"]:
         t["block_id"] = table_block.get(t["table_no"])
     return {"encoder": ENCODER_VERSION, "file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -115,7 +115,7 @@ def vision_tasks(enc: dict) -> list[dict]:
         flags = set(b["flags"] or [])
         if {"image_page", "needs_vision"} <= flags:
             task = VisionTask.PAGE
-        elif "chart" in flags:
+        elif "chart" in flags or (b["kind"] == "table" and "column_misaligned" in flags):
             task = VisionTask.TO_TABLE
         elif {"picture", "needs_vision"} <= flags:
             task = VisionTask.DESCRIBE
@@ -186,7 +186,8 @@ def _crops(path: Path, tasks: list[dict]) -> dict[str, bytes]:
 
 def encode_or_fallback(path, attempts: int = 0) -> tuple[dict, dict]:
     try:
-        return encode(path), {"parse_status": "parsed", "parse_note": None, "parse_error": None, "encode_attempts": 0}
+        return encode(path), {"parse_status": "parsed", "parse_note": None, "parse_error": None, "encode_attempts": 0,
+                              "repair": None}
     except Exception as e:
         status = "raw_only" if attempts + 1 >= MAX_ATTEMPTS else "llm_pending"
         note = f"인코딩 실패({type(e).__name__})"
@@ -194,10 +195,21 @@ def encode_or_fallback(path, attempts: int = 0) -> tuple[dict, dict]:
             enc = fallback(path, type(e).__name__)
         except Exception as e2:
             note += f", 글 추출 실패({type(e2).__name__})"
-            enc = {"encoder": ENCODER_VERSION, "file": Path(path).name, "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
-                   "file_type": Path(path).suffix.lstrip("."), "title": "", "page_count": 0, "pages": [],
-                   "warnings": [note], "blocks": [], "tables": []}
-        return enc, {"parse_status": status, "parse_note": note, "parse_error": type(e).__name__, "encode_attempts": attempts + 1}
+            enc = blank(path, note)
+        return enc, {"parse_status": status, "parse_note": note, "parse_error": type(e).__name__, "encode_attempts": attempts + 1,
+                     "repair": None}
+
+
+def blank(path, note: str) -> dict:
+    path = Path(path)
+    return {"encoder": ENCODER_VERSION, "file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "file_type": path.suffix.lstrip("."), "title": "", "page_count": 0, "pages": [],
+            "warnings": [note], "blocks": [], "tables": []}
+
+
+def page_block(page: int, text: str, flags: list[str]) -> dict:
+    return {"id": f"p{page}-1", "kind": "paragraph", "level": None, "page": page, "bbox": None, "section_path": [],
+            "flags": flags, "origin": "plain_text", "table_no": None, "text": text, "display_text": text}
 
 
 def fallback(path, error: str) -> dict:

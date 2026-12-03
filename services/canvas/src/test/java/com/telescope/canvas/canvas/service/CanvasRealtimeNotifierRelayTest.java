@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -65,20 +66,21 @@ class CanvasRealtimeNotifierRelayTest {
         notifier.onEventsCommitted(new CanvasEventsCommitted(CANVAS, 3, 3, UUID.randomUUID(), kim,
                 List.of(Map.of("type", "move_card")), Map.of()));
 
-        verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS)), any(CanvasEventsMessage.class));
+        verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS)), any(CanvasEventsMessage.class), anyMap());
         CanvasRelayMessage sent = relayed();
         assertThat(sent.kind()).isEqualTo(CanvasRelayMessage.EVENTS);
         assertThat(sent.origin()).isEqualTo(instance.id());
         assertThat(sent.key()).isEqualTo("10");
+        assertThat(sent.savedAt()).isNotNull();  // 받는 파드가 전달 지연을 잰다(#295)
     }
 
     @Test
     void 다른_파드의_변경과_커서는_자기_파드에만_보내고_다시_중계하지_않는다() {
         CanvasEventsMessage events = new CanvasEventsMessage(4, 4, UUID.randomUUID(), kim, List.of(), Map.of());
-        notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events));
+        notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events, 1L));
         notifier.onRemote(CanvasRelayMessage.cursor("other", CANVAS, new CursorMessage(kim, 1, 2)));
 
-        verify(messaging).convertAndSend(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS), (Object) events);
+        verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS)), eq((Object) events), anyMap());
         verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.CURSORS)), any(CursorMessage.class));
         verifyNoInteractions(relay);
     }
@@ -206,14 +208,14 @@ class CanvasRealtimeNotifierRelayTest {
         when(access.lostAccess(eq(CANVAS), any())).thenReturn(new CanvasAccessService.AccessLoss(Set.of(kim.id()), false));
         CanvasEventsMessage events = new CanvasEventsMessage(5, 5, UUID.randomUUID(), lee, List.of(), Map.of());
 
-        notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events));
+        notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events, 1L));
 
         // 회수 처리(구독 삭제·알림)가 변경 전송보다 먼저다. 보내는 쪽 필터가 끊긴 구독에는 변경을 보내지 않는다
         assertThat(registry.isSubscribed("s1", CANVAS)).isFalse();
         assertThat(registry.isSubscribed("s2", CANVAS)).isTrue();
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(messaging);
         order.verify(messaging).convertAndSendToUser("1", "/queue/canvases", new CanvasUserNotice("revoked", CANVAS, null));
-        order.verify(messaging).convertAndSend(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS), (Object) events);
+        order.verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS)), eq((Object) events), anyMap());
     }
 
     @Test

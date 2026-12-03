@@ -2,7 +2,7 @@
 import pytest
 
 from errors import TableGone, TableNotFound
-from finance.tables import get_table
+from stores.duckdb.tables import get_table
 from tests.conftest import VERSION
 
 

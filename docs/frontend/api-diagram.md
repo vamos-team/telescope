@@ -21,8 +21,8 @@ flowchart LR
     CV["/canvases"]
     SHR["/canvases/{id}/shares"]
     EV["/canvases/{id}/events"]
-    CMP["/canvases/{id}/compares · card-tags"]
-    FL["/filings · /insights · /dashboard"]
+    CMP["/canvases/{id}/card-tags"]
+    FL["/filings · /insights (MVP 밖 #323) · /dashboard"]
     DC["/documents"]
     OUT["/canvases/{id}/analyses<br/>/analyses/{id}/evaluations"]
     JB["/jobs/{id}"]
@@ -110,14 +110,14 @@ sequenceDiagram
   participant F as 화면
   participant B as backend
 
-  U->>F: 카드 올리기 · 연결 · 값 수정 · 메모(카드 · 메모 카드 · 선) · 표 생성 · 시각화 생성 · 대응 확정/거부
+  U->>F: 카드 올리기 · 연결 · 값 수정 · 메모(카드 · 메모 카드 · 선) · 표 생성 · 시각화 생성 · 대응 확인
   F->>F: 로컬 상태 반영, 큐에 이벤트 추가
   Note over F: 150ms 동안 묶음
   F->>B: POST /canvases/{id}/events (requestId, events, 글 수정은 baseVersion)
   alt 성공
     B-->>F: lastSeq, firstChangedLayer, textVersions
     F->>B: GET /canvases/{id}/card-tags (자료 검색 추천 기준)
-    F->>B: GET /canvases/{id}/compares/{cardId} (비교 · 시각화 카드마다)
+    F->>F: 비교 카드마다 계정 대응을 다시 계산 (화면 계산, canvas-cards.md D34)
   else 409 K003 (다른 사람이 같은 글을 먼저 고침)
     B-->>F: data: 지금 글과 버전
     F->>F: 그 글을 최신으로 바꾸고 안내, 나머지 조작은 새 requestId로 다시 보냄
@@ -172,7 +172,7 @@ sequenceDiagram
   rect rgba(128,128,128,0.08)
   Note over U,B: 캔버스 오른쪽 사이드바. 입력 없음: 회사 재무 · DART · 인사이트 탭
   F->>B: GET /dashboard (패널 목록 · 배치)
-  F->>B: GET /insights (3사 비교, 인사이트 탭. 화면은 기준 시점을 보내지 않음)
+  F->>B: GET /insights (3사 비교, 인사이트 탭. 화면은 기준 시점을 보내지 않음. AI 해석은 MVP 밖 #323)
   F->>B: GET /documents?kind=news&canvasId= (관련 뉴스 추천, 썸네일 img)
   end
 
@@ -228,7 +228,8 @@ sequenceDiagram
   participant B as backend (research)
   participant A as ai
 
-  U->>F: 캔버스 하단 분석하기 (세션이 없을 때) 또는 새로 분석하기 / 업데이트(화면 로컬 Session.base로 같은 세션 묶음)
+  U->>F: 헤더 분석하기 · 새로 분석하기 / 업데이트(화면 로컬 Session.base로 같은 세션 묶음)
+  Note over F: 서버 분석 모드는 검토 기준 입력창(선택, 최대 2,000자)을 먼저 띄움(#220)
   Note over F: 분석 화면(C20)으로 바꾸고 남은 이벤트(메모 포함)를 먼저 보냄. 다 보내지 못하면 시작하지 않음
   F->>B: POST /api/v1/analyses (canvasId, userInput?)
   B->>A: POST /internal/v1/jobs/analysis (기준 시점은 서버가 캔버스 분기로 계산)

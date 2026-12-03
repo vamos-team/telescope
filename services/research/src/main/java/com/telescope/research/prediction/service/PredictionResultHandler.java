@@ -27,6 +27,8 @@ import java.util.Map;
  *   <li>질문({@code questions[].cite}, 근거 ID 목록): 허용 문서와 넘긴 주장의 근거({@link QuestionScope})만 인정하고
  *       나머지 근거 ID는 뺀다. 질문 근거에는 발행일이 없어, 이미 기준 시점을 확인한 근거로만 좁힌다(C9, A21).
  *       근거가 하나도 남지 않은 질문은 저장하지 않는다(근거 없는 질문이 예산 검토에 쓰이지 않게)</li>
+ *   <li>애널리스트 리포트 절({@code report.sections[].cite}): 질문과 같은 규칙이다. 근거가 남지 않은 절은 뺀다(#332).
+ *       리포트가 객체가 아니면 {@code null}로 바꾼다. 제목·요지는 근거 ID가 없어 고치지 않는다(숫자 확인은 ai가 한다)</li>
  *   <li>가정({@code assumptions[]}): 근거 ID가 범위 안이고 발행일이 기준 시점 이하여야 한다(C9). 아니면 그 가정을 뺀다</li>
  *   <li>남은 질문·가정에 실행 안에서 고정된 ID({@code q1}, {@code q2}…, {@code a1}…)를 붙인다(A11). 평가가 이 ID로 가리킨다</li>
  *   <li>목록 자리에 목록이 아닌 값이 오면 빈 목록으로 바꾼다(분석 결과와 같은 규칙)</li>
@@ -66,6 +68,7 @@ public class PredictionResultHandler implements JobResultHandler {
             QuestionScope questionScope = analysisEvidence.questionScope(run.getAnalysisRunId(),
                     selectedClaimIds(run.getSelectedClaimIds()));
             dropped += checkQuestions(root, questionScope, jobId);
+            dropped += checkReport(root, questionScope, jobId);
             dropped += checkAssumptions(root, scope, run.getAsOfDate(), jobId);
             assignIds(root.get("questions"), "q");
             assignIds(root.get("assumptions"), "a");
@@ -84,17 +87,46 @@ public class PredictionResultHandler implements JobResultHandler {
         if (questions == null) {
             return root.has("questions") ? 1 : 0;
         }
+        return filterCited(questions, scope, jobId);
+    }
+
+    /**
+     * 애널리스트 리포트의 절마다 인정하지 않는 근거 ID를 빼고, 근거가 남지 않은 절을 뺀다(#332). 리포트가 없으면 0이다.
+     * 리포트가 객체가 아니면 {@code null}로 바꾸고 1로 센다. 뺀 근거 ID 수(목록이 아닌 값은 1)를 돌려준다.
+     */
+    private static int checkReport(ObjectNode root, QuestionScope scope, Long jobId) {
+        JsonNode node = root.get("report");
+        if (node == null || node.isNull()) {
+            return 0;
+        }
+        if (!(node instanceof ObjectNode report)) {
+            log.warn("질문 생성 결과의 report가 객체가 아니어서 비웠다: jobId={}, type={}", jobId, node.getNodeType());
+            root.putNull("report");
+            return 1;
+        }
+        ArrayNode sections = listOrEmpty(report, "sections", jobId);
+        if (sections == null) {
+            return report.has("sections") ? 1 : 0;
+        }
+        return filterCited(sections, scope, jobId);
+    }
+
+    /**
+     * 원소마다 {@code cite}(근거 ID 목록)에서 인정하지 않는 ID를 빼고, 근거가 남지 않은 원소는 뺀다. 질문과 리포트 절이 같이 쓴다.
+     * 객체가 아닌 원소나 {@code cite}가 목록이 아닌 원소는 빼고 1로 센다. 뺀 근거 ID 수를 돌려준다.
+     */
+    private static int filterCited(ArrayNode items, QuestionScope scope, Long jobId) {
         int dropped = 0;
-        for (int i = questions.size() - 1; i >= 0; i--) {
-            if (!(questions.get(i) instanceof ObjectNode question)) {
-                questions.remove(i);
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (!(items.get(i) instanceof ObjectNode item)) {
+                items.remove(i);
                 dropped++;
                 continue;
             }
-            ArrayNode cites = listOrEmpty(question, "cite", jobId);
+            ArrayNode cites = listOrEmpty(item, "cite", jobId);
             if (cites == null) {
                 dropped++;
-                questions.remove(i);
+                items.remove(i);
                 continue;
             }
             for (int j = cites.size() - 1; j >= 0; j--) {
@@ -105,7 +137,7 @@ public class PredictionResultHandler implements JobResultHandler {
                 }
             }
             if (cites.isEmpty()) {
-                questions.remove(i);
+                items.remove(i);
             }
         }
         return dropped;

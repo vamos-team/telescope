@@ -1,0 +1,230 @@
+"""retrieval MCP 표 카드 연결 시험. retrieval 응답 모양(docs/ai/api-spec.md 3.3)을 흉내 낸 FastMCP 서버를 메모리 안에서 붙인다."""
+
+import copy
+import json
+from datetime import date
+
+import pytest
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
+
+from analysis import make_analysis_pipeline
+from analysis.nodes.expand import expand
+from analysis.retrieval import FAILED_MESSAGE, RetrievalClient, filing_table_source, scope_headers, table_cells
+from analysis.sources import DocFigure, DocInfo, Sources
+from test_analysis_graph import TAGS, FakeLLM
+
+AS_OF = date(2026, 8, 31)
+TABLE_ID = "20260814000123:D320000"
+DATA_VERSION = {"id": 7, "duckdb_path": "duckdb/finance-7.duckdb"}
+
+# 반기보고서 손익계산서: 3개월 열과 누적 열이 끝 날짜가 같다
+TABLE = {
+    "table_id": TABLE_ID, "rcept_no": "20260814000123", "corp_code": "00243988", "company": "SK브로드밴드",
+    "rcept_date": "2026-08-14", "report_code": "11012", "period": "2026-06-30", "title": "손익계산서",
+    "basis": "consolidated", "unit": "원",
+    "cols": [
+        {"c": 0, "name": "당분기 3개월", "period_type": "duration", "start_date": "2026-04-01", "end_date": "2026-06-30"},
+        {"c": 1, "name": "당분기 누적", "period_type": "duration", "start_date": "2026-01-01", "end_date": "2026-06-30"},
+        {"c": 2, "name": "전년동기 3개월", "period_type": "duration", "start_date": "2025-04-01", "end_date": "2025-06-30"},
+        {"c": 3, "name": "전년동기 누적", "period_type": "duration", "start_date": "2025-01-01", "end_date": "2025-06-30"},
+    ],
+    "rows": [
+        {"r": 0, "label": "영업수익", "concept": "ifrs-full_Revenue", "std_concept": "ifrs-full_Revenue", "depth": 0,
+         "path": "", "values": [1_200e9, 2_380e9, 1_100e9, 2_150e9]},
+        {"r": 1, "label": "감가상각비", "concept": "ifrs-full_DepreciationExpense",
+         "std_concept": "ifrs-full_DepreciationExpense", "depth": 1, "path": "영업비용", "values": [300e9, 610e9, 320e9, 650e9]},
+        {"r": 2, "label": "기타", "concept": "entity00243988_Other", "std_concept": None, "depth": 1, "path": "영업비용",
+         "values": [5e9, 9e9, None, None]},
+    ],
+    "total_rows": 3, "truncated": False, "cite_format": f"[{TABLE_ID}#r{{r}}c{{c}}]",
+}
+
+
+def fake_retrieval() -> FastMCP:
+    server = FastMCP("fake-retrieval")
+
+    @server.tool
+    def get_filing_table(table_id: str, max_rows: int | None = None) -> dict:
+        if table_id == TABLE_ID:
+            return TABLE
+        code = {"gone": "TABLE_GONE", "boom": "DATA_VERSION_NOT_FOUND"}.get(table_id, "TABLE_NOT_FOUND")
+        raise ToolError(json.dumps({"code": code, "message": "가짜 오류"}, ensure_ascii=False))
+
+    return server
+
+
+class Recorder:
+    """MCP 대상 대신 메모리 서버를 돌려주고, 붙인 헤더를 남긴다."""
+
+    def __init__(self):
+        self.server = fake_retrieval()
+        self.headers: list[dict[str, str]] = []
+
+    def __call__(self, headers):
+        self.headers.append(headers)
+        return self.server
+
+
+def ctx(allowed=("41",), data_version=True) -> JobContext:
+    scope = DataVersionScope(id=DATA_VERSION["id"], duckdb_path=DATA_VERSION["duckdb_path"]) if data_version else None
+    return JobContext(job_id="job-9", as_of_date=AS_OF,
+                      allowed_document_version_ids=None if allowed is None else frozenset(allowed), data_version=scope)
+
+
+def card(table_id=TABLE_ID, rows=(0, 1, 2), cols=(0, 1, 2, 3), vcol=0, cid="t1"):
+    return {"id": cid, "kind": "table", "tableId": table_id, "rows": list(rows), "cols": list(cols), "vcol": vcol,
+            "edits": {}}
+
+
+def payload(*cards):
+    return {"analysis_run_id": "run-9", "user_input": "", "data_version": DATA_VERSION, "allowed_documents": [],
+            "canvas": {"canvas_id": 1, "last_seq": 1, "quarter": "2026년 2분기", "cards": list(cards), "links": []}}
+
+
+def run(*cards, recorder=None, llm=None):
+    recorder = recorder or Recorder()
+    client = RetrievalClient("http://unused/mcp/", "k", connect=recorder)
+    sources = Sources(tables=filing_table_source(client, {"depreciation": "da"}), doc_card=lambda *a: None,
+                      search=lambda *a: [], tags=TAGS)
+    fn = make_analysis_pipeline(llm or FakeLLM(), sources)
+    return fn(ctx(), copy.deepcopy(payload(*cards))), recorder
+
+
+# ---------- 범위 헤더 ----------
+
+def test_scope_headers_come_from_job_only():
+    h = scope_headers(ctx(("52", "41")), "k")
+    assert h == {"X-Internal-Api-Key": "k", "X-Scope-Job-Id": "job-9", "X-Scope-As-Of-Date": "2026-08-31",
+                 "X-Scope-Data-Version-Id": "7", "X-Scope-Duckdb-Path": "duckdb/finance-7.duckdb",
+                 "X-Scope-Allowed-Document-Ids": "41,52"}
+
+
+def test_scope_headers_leave_out_missing_scope():
+    h = scope_headers(ctx(None, data_version=False), "k")
+    assert set(h) == {"X-Internal-Api-Key", "X-Scope-Job-Id", "X-Scope-As-Of-Date"}
+    assert scope_headers(ctx((), data_version=False), "k")["X-Scope-Allowed-Document-Ids"] == ""  # 빈 목록은 허용 문서 0개
+
+
+def test_from_env_needs_url_and_key(monkeypatch):
+    monkeypatch.delenv("RETRIEVAL_SERVICE_BASE_URL", raising=False)
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    with pytest.raises(RuntimeError):
+        RetrievalClient.from_env()
+
+
+def test_from_env_shares_prediction_settings(monkeypatch):
+    """질문 생성과 같은 주소·키·시간 제한 변수를 쓰고, 주소 뒤에 /mcp를 붙여 연결한다."""
+    seen = {}
+    monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://retrieval:8000/")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("RETRIEVAL_TIMEOUT_SECONDS", "12")
+    monkeypatch.setattr("analysis.retrieval.StreamableHttpTransport",
+                        lambda url, headers: seen.update(url=url, headers=headers))
+    client = RetrievalClient.from_env()
+    client._connect({"X-Internal-Api-Key": "k"})
+    assert (seen["url"], client.timeout, client.api_key) == ("http://retrieval:8000/mcp", 12.0, "k")
+
+
+# ---------- 표 변환 ----------
+
+def test_table_cells_convert_retrieval_shape():
+    cells = {(c.row, c.col): c for c in table_cells(TABLE, card(rows=(0, 1), cols=(0, 1)), {"depreciation": "da"})}
+    assert set(cells) == {(0, 0), (0, 1), (1, 0), (1, 1)}  # 카드가 고른 행·열만
+    rev = cells[(0, 0)]
+    assert (rev.company, rev.basis, rev.period, rev.months, rev.unit) == ("SKB", "연결", "2026Q2", 3, "원")
+    assert rev.published_date == date(2026, 8, 14) and rev.label == "영업수익"
+    assert cells[(0, 1)].months == 6  # 누적 열
+    assert rev.tag == "revenue"  # 대응이 없으면 계정 키
+    assert cells[(1, 0)].tag == "da"
+
+
+def test_unknown_concept_has_no_tag_and_null_values_pass_through():
+    cells = {(c.row, c.col): c for c in table_cells(TABLE, card(rows=(2,), cols=(0, 2)), {})}
+    assert cells[(2, 0)].tag is None
+    assert cells[(2, 2)].value is None  # 값 없는 칸은 expand가 버린다
+
+
+def test_columns_without_quarter_end_or_instant_are_handled():
+    table = copy.deepcopy(TABLE)
+    table["cols"] = [
+        {"c": 0, "name": "당기말", "period_type": "instant", "start_date": None, "end_date": "2026-06-30"},
+        {"c": 1, "name": "이상한 열", "period_type": "duration", "start_date": "2026-01-01", "end_date": "2026-05-31"},
+        {"c": 2, "name": "2년", "period_type": "duration", "start_date": "2024-07-01", "end_date": "2026-06-30"},
+        {"c": 3, "name": "6월 중순", "period_type": "duration", "start_date": "2026-04-01", "end_date": "2026-06-15"},
+        {"c": 4, "name": "시작일 없음", "period_type": "duration", "start_date": None, "end_date": "2026-06-30"},
+    ]
+    table["rows"][0]["values"] = [1e9] * 5
+    cells = {(c.row, c.col): c for c in table_cells(table, card(rows=(0,), cols=(0, 1, 2, 3, 4)), {})}
+    # 분기 말이 아니거나(월·일), 12개월을 넘거나, 시작일이 없어 길이를 모르는 기간 열은 뺀다
+    assert set(cells) == {(0, 0)}
+    assert (cells[(0, 0)].period, cells[(0, 0)].months) == ("2026Q2", None)
+
+
+# ---------- 그래프 연결 ----------
+
+def test_graph_reads_table_through_mcp_with_job_scope():
+    result, recorder = run(card(rows=(0, 1), cols=(0, 2), vcol=0))
+    assert recorder.headers[0]["X-Scope-Data-Version-Id"] == "7"
+    assert recorder.headers[0]["X-Scope-As-Of-Date"] == "2026-08-31"
+    facts = {f["text"]: f for f in result["review"]["insights"][0]["facts"]}
+    da = facts["SKB 감가상각비: 2Q25 320.0 → 2Q26 300.0십억원 (-6.2%)"]
+    assert da["cite"] == f"[{TABLE_ID}#r1c0]" and da["publishedDate"] == "2026-08-14"
+
+
+def test_moves_never_compare_quarter_with_cumulative():
+    # 카드 열 순서: 기준(3개월) 다음이 누적 열이다. 누적 열을 건너뛰고 전년 3개월 열과 비교한다
+    result, _ = run(card(rows=(0,), cols=(0, 1, 3, 2), vcol=0))
+    [fact] = result["review"]["insights"][0]["facts"]
+    assert fact["text"] == "SKB 영업수익: 2Q25 1,100.0 → 2Q26 1,200.0십억원 (+9.1%)"
+
+
+def test_cumulative_compares_with_cumulative():
+    result, _ = run(card(rows=(0,), cols=(1, 2, 3), vcol=1))
+    [fact] = result["review"]["insights"][0]["facts"]
+    assert fact["text"] == "SKB 영업수익: 2Q25 2,150.0 → 2Q26 2,380.0십억원 (+10.7%)"
+
+
+@pytest.mark.parametrize(("table_id", "reason"), [("gone", "TABLE_GONE"), ("nope", "TABLE_NOT_FOUND")])
+def test_missing_table_skips_card(table_id, reason):
+    result, _ = run(card(table_id=table_id), card(cid="t2"))
+    assert result["meta"]["skippedCards"] == [{"cardId": "t1", "reason": reason}]
+    assert result["review"]["insights"]  # 다른 표 카드는 그대로 펼친다
+    assert all(f["cardId"] != "t1" for f in result["review"]["findings"])
+
+
+def test_other_retrieval_error_fails_job():
+    with pytest.raises(PipelineError) as e:
+        run(card(table_id="boom"))
+    assert e.value.user_message == FAILED_MESSAGE
+
+
+def test_connection_failure_fails_job():
+    def down(headers):
+        raise OSError("connection refused")
+
+    with pytest.raises(PipelineError) as e:
+        run(card(), recorder=down)
+    assert e.value.user_message == FAILED_MESSAGE
+
+
+# ---------- 문서 수치 기간 ----------
+
+def test_doc_figure_accepts_year_period():
+    assert DocFigure(label="2026 CapEx 예산", value=1.2e12, unit="원", period="2026").period == "2026"
+    with pytest.raises(ValueError):
+        DocFigure(label="x", value=1, unit="원", period="2026H1")
+
+
+def test_plan_figure_after_as_of_is_kept():
+    """문서는 발행일로만 거른다. 기준 시점 전에 발행된 예산안의 연간 계획 값은 쓴다."""
+    info = DocInfo(title="2026 설비투자 예산안", source="사내 자료", company="SKT", summary="연간 CapEx 예산을 정했다.",
+                   figures=[DocFigure(label="2026 CapEx 예산", value=1.2e12, unit="원", period="2026")])
+    sources = Sources(tables=lambda *a: [], doc_card=lambda *a: info, search=lambda *a: [], tags=TAGS)
+    body = payload({"id": "d1", "kind": "doc", "docId": "budget"})
+    body["allowed_documents"] = [{"document_id": "budget", "document_version_id": "51", "role": "EVIDENCE",
+                                  "company": "SKT", "published_date": "2026-03-02"}]
+    job = JobContext(job_id="j", as_of_date=date(2026, 6, 30), allowed_document_version_ids=frozenset({"51"}))
+    lines = expand({"ctx": job, "payload": body}, sources)["lines"]
+    assert lines["[doc:51#f0]"]["value"] == 1200.0 and lines["[doc:51#f0]"]["period"] == "2026"

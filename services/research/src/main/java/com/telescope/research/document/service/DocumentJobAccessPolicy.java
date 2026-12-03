@@ -34,7 +34,7 @@ public class DocumentJobAccessPolicy implements JobAccessPolicy {
      */
     @Override
     public void requireView(Long jobId, Long userId, boolean admin) {
-        DocumentVersion version = versionRepository.findByJobId(jobId)
+        DocumentVersion version = versionRepository.findUploadByJobId(jobId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED));
         if (version.getCanvasId() != null) {
             canvasClient.requireView(version.getCanvasId(), userId);

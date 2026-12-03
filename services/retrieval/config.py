@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     aws_region: str | None = None
     # 문서 검색용 Chroma 주소(예: http://chroma:8000)
     chroma_url: str | None = None
+    # 로컬 개발·테스트 전용: 설정하면 Chroma 서버 대신 이 폴더의 Chroma를 연다.
+    chroma_local_path: str | None = None
+    # 올린 자료의 준비 결과(prepared/{documentVersionId}.json). 원본과 같은 파일 저장소 버킷이고,
+    # 로컬은 backend와 같은 FILE_STORAGE_DIR 아래 prepared/를 읽는다.
+    file_storage_s3_bucket: str | None = None
+    file_storage_dir: str | None = None
 
     # DuckDB 판. 어느 판을 열지는 부르는 쪽이 요청마다 dataVersion{id, duckdbPath}로 알려 준다(ai-contract 2.14).
     # duckdbPath는 S3 키이고, 이 접두어 안의 키만 연다(datasync.md: duckdb/finance-<실행번호>.duckdb).
@@ -23,10 +29,13 @@ class Settings(BaseSettings):
     # 로컬 개발·테스트 전용: 설정하면 S3 대신 이 폴더 안의 파일을 duckdbPath(상대 경로)로 연다.
     duckdb_local_root: str | None = None
 
+    # /mcp 동시 처리 상한. 도구는 화면용 입구와 같은 스레드 풀에서 돌므로 agent가 몰려도 화면 몫을 남긴다
+    mcp_max_concurrency: int = Field(default=8, ge=1)
+
     @model_validator(mode="after")
     def check(self) -> "Settings":
-        if self.s3_bucket and not self.aws_region:
-            raise ValueError("S3_BUCKET이 설정됐지만 AWS_REGION이 비어 있습니다.")
+        if (self.s3_bucket or self.file_storage_s3_bucket) and not self.aws_region:
+            raise ValueError("S3 버킷이 설정됐지만 AWS_REGION이 비어 있습니다.")
         if not self.duckdb_s3_prefix.endswith("/") or self.duckdb_s3_prefix.startswith("/"):
             raise ValueError("DUCKDB_S3_PREFIX는 'duckdb/'처럼 /로 끝나고 /로 시작하지 않아야 합니다.")
         return self

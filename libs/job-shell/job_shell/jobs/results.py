@@ -19,7 +19,8 @@ SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
 REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
     JobType.DOCUMENT_PREPARATION: {},
     JobType.ANALYSIS: {"schemaVersion": int, "review": dict},
-    JobType.PREDICTION: {"schemaVersion": int, "questions": list, "assumptions": list},
+    # report(애널리스트 리포트 본문)는 PR #284에서 정식 결과 필드가 됐다(docs/ai/prediction.md, #332)
+    JobType.PREDICTION: {"schemaVersion": int, "report": dict, "questions": list, "assumptions": list},
 }
 
 

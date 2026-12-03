@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from job_shell.config import Settings
 from job_shell.db import init_db
+from job_shell.jobs.models import JobType
 from job_shell.jobs.registry import PipelineRegistry, build_registry
 from job_shell.jobs.repository import JobRepository
 from job_shell.jobs.router import router as jobs_router
@@ -36,6 +37,10 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
             store_retry_attempts=resolved.store_retry_attempts,
             store_retry_delay=resolved.store_retry_delay_seconds,
             pending_retry_interval=resolved.pending_retry_interval_seconds,
+            time_limits={
+                JobType.ANALYSIS: resolved.analysis_timeout_seconds,
+                JobType.PREDICTION: resolved.prediction_timeout_seconds,
+            },
         )
         service = JobService(repository, worker)
         service.fail_interrupted_jobs()

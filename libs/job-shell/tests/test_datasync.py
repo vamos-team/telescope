@@ -1,5 +1,7 @@
 """재무 데이터 적재 작업: 수집기·적재기를 가짜로 바꿔 순서·결과·실패 문구를 본다(실제 DART 호출 없음)."""
 
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -315,3 +317,139 @@ def test_job_status_keeps_partial_document_warning_results(make_client, tmp_path
     assert body["result"]["failedSteps"] == ["dart_documents"]
     assert body["result"]["rawOnly"] == 1
     assert body["result"]["parsePending"] == 2
+
+
+READY = {"documentKey": "dart:20260515000123", "docVersion": "dart:20260515000123@a1b2c3d4e5f6", "corpCode": "00159023",
+         "docType": "DART", "title": "분기보고서", "publishedDate": "2026-05-15", "validTo": None, "sha256": "ab" * 32,
+         "parseStatus": "parsed", "ready": True, "reason": None, "chunks": 3, "units": 1, "storedChunks": 3,
+         "storedUnits": 1, "sourceFile": "dart/00159023/20260515000123_11013.zip", "docJson": "versions/dart_x.json",
+         "units_detail": "not forwarded"}
+
+
+def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path):
+    """판에 들어간 공용 문서 목록과 임베딩 모델을 넘긴다. 위치는 상대 경로만 넘긴다(#288·#325)."""
+    f = Fakes(tmp_path)
+    failed = {**READY, "documentKey": "IR:x", "docVersion": None, "ready": False, "reason": "load_failed:ValueError",
+              "sourceFile": "/work/raw/ir/secret.pdf", "docJson": "../outside.json"}
+
+    def load(*args):
+        return {**f.load(*args), "embed": "m@c1", "documentList": [READY, failed]}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["embed"] == "m@c1"
+    assert [d["docVersion"] for d in result["documentList"]] == [READY["docVersion"], None]
+    assert result["documentList"][1]["reason"] == "load_failed:ValueError"
+    assert result["documentList"][0]["sourceFile"] == READY["sourceFile"]
+    assert result["documentList"][0]["docJson"] == "versions/dart_x.json"
+    assert "units_detail" not in result["documentList"][0]
+    # 절대 경로·상위 폴더는 넘기지 않는다
+    assert result["documentList"][1]["sourceFile"] is None and result["documentList"][1]["docJson"] is None
+    assert "/work/raw" not in str(result)
+
+
+def test_previous_loader_result_without_documents_is_an_empty_list(tmp_path):
+    """문서 목록이 없던 적재기 결과도 받는다(빈 목록, 모델 없음)."""
+    f = Fakes(tmp_path)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+
+    assert result["embed"] is None
+    assert result["documentList"] == []
+
+
+@pytest.mark.parametrize("documents", [
+    {"embed": "m@c1", "documentList": "x"},
+    {"embed": "m@c1", "documentList": ""},
+    {"embed": "m@c1", "documentList": 0},
+    {"embed": "m@c1", "documentList": False},
+    {"embed": "m@c1", "documentList": {}},
+    {"embed": "m@c1", "documentList": ["x"]},
+    {"embed": "m@c1", "documentList": [{**READY, "ready": "yes"}]},
+    {"embed": " ", "documentList": []},
+    {"embed": None, "documentList": [READY]},
+])
+def test_invalid_document_contract_does_not_upload_a_version(tmp_path, documents):
+    """문서 목록 계약이 어긋나면 판을 올리지 않는다. 쓸 수 있는 문서에 모델이 없으면 검색어 벡터를 맞출 수 없다."""
+    f = Fakes(tmp_path)
+    keys = []
+
+    def load(*args):
+        return {**f.load(*args), **documents}
+
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+                                  upload=lambda path, key: keys.append(key))
+
+    with pytest.raises(PipelineError, match=LOAD_FAILED_MESSAGE):
+        run(CTX, PAYLOAD)
+    assert keys == []
+
+
+def _leftovers(tmp_path: Path) -> Path:
+    """이전 실행이 남긴 파일들. 이틀 전 것과 방금 바뀐 것, 사람이 둔 파일이 섞여 있다."""
+    folder = tmp_path / "duckdb"
+    folder.mkdir()
+    for name in ("finance-1.duckdb", "finance-2.duckdb.tmp", "finance-manual.duckdb", "finance-4.duckdb"):
+        (folder / name).write_bytes(b"old")
+    (folder / "finance-3.duckdb.tmp.tmp").mkdir()
+    (folder / "finance-3.duckdb.tmp.tmp" / "spill").write_bytes(b"old")
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    for path in folder.iterdir():
+        if path.name != "finance-4.duckdb":
+            os.utime(path, (two_days_ago, two_days_ago))
+    return folder
+
+
+def test_stale_files_of_failed_runs_are_removed_when_versions_live_in_s3(tmp_path):
+    """하루 넘게 바뀌지 않은 실행 번호 파일만 지운다. 쓰는 중일 수 있는 파일과 사람이 둔 파일은 남긴다(#339)."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert sorted(p.name for p in folder.iterdir()) == ["finance-4.duckdb", "finance-manual.duckdb"]
+
+
+def test_local_versions_are_never_removed(tmp_path):
+    """S3를 쓰지 않으면 이 폴더의 파일이 실제 판이다."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+    before = {p.name for p in folder.iterdir()}
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+
+    assert {p.name for p in folder.iterdir()} == before | {"finance-7.duckdb"}
+
+
+def test_failing_to_remove_a_leftover_does_not_stop_the_load(tmp_path, monkeypatch):
+    f = Fakes(tmp_path)
+    _leftovers(tmp_path)
+    original = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == "finance-1.duckdb":
+            raise PermissionError(self.name)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+                                     upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
+
+
+def test_unreadable_version_folder_does_not_stop_the_load(tmp_path, monkeypatch):
+    """남은 파일 목록을 읽지 못해도 적재는 계속한다(PR #342 리뷰)."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+    original = Path.iterdir
+
+    def iterdir(self):
+        if self == folder:
+            raise PermissionError(str(self))
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+                                     upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert result["duckdbPath"] == "duckdb/finance-7.duckdb"

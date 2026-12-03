@@ -233,8 +233,7 @@ def collect_taxonomy(raw_dir: Path = RAW_DIR) -> dict:
             if raw is None:
                 stats["missing"] += 1
                 continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(raw)
+            _write(dest, raw)
             stats["saved"] += 1
         if not url.endswith(".xsd"):
             continue

@@ -15,7 +15,14 @@ final class DataSyncJson {
     private DataSyncJson() {
     }
 
-    static String warningsFrom(Map<?, ?> result) {
+    /**
+     * 경고 JSON을 만든다.
+     *
+     * @param notReadyDocuments 준비되지 않아 판에 넣지 않은 공용 문서(#288)
+     * @param versionKept       새 판으로 바꾸지 않고 지금 판을 유지하는지(#339)
+     */
+    static String warningsFrom(Map<?, ?> result, List<DataSyncWarnings.NotReadyDocument> notReadyDocuments,
+                               boolean versionKept) {
         Object raw = result.get("failedSteps");
         List<String> failedSteps = List.of();
         if (raw != null) {
@@ -25,7 +32,12 @@ final class DataSyncJson {
             failedSteps = steps.stream().map(String.class::cast).distinct().toList();
         }
         return MAPPER.writeValueAsString(new DataSyncWarnings(failedSteps,
-                count(result.get("rawOnly")), count(result.get("parsePending"))));
+                count(result.get("rawOnly")), count(result.get("parsePending")), notReadyDocuments, versionKept));
+    }
+
+    /** 받은 공용 문서 목록을 JSON으로 만든다(실행 이력의 추적용 기록). */
+    static String documentsJson(List<Map<String, Object>> documents) {
+        return MAPPER.writeValueAsString(documents);
     }
 
     /** 아직 끝나지 않았거나 경고 저장 기능 이전의 실행이면 null. 확인하지 않은 결과를 경고 없음으로 표시하지 않는다. */

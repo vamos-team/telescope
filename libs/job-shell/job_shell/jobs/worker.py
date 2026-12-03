@@ -1,12 +1,14 @@
 import asyncio
+import contextvars
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from job_shell.jobs.models import JobType
-from job_shell.jobs.pipeline import JobContext, PipelineError
+from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
 from job_shell.jobs.registry import PipelineRegistry
 from job_shell.jobs.repository import JobRepository
 
@@ -15,6 +17,7 @@ logger = logging.getLogger(__name__)
 GENERIC_ERROR_MESSAGE = "작업 처리 중 오류가 발생했습니다."
 START_ERROR_MESSAGE = "작업을 시작하지 못했습니다."
 SHUTDOWN_ERROR_MESSAGE = "서버 종료로 작업이 중단되었습니다."
+TIMEOUT_ERROR_MESSAGE = "작업 시간이 초과되었습니다. 다시 시도해 주세요."
 MAX_ERROR_MESSAGE_LENGTH = 500
 
 T = TypeVar("T")
@@ -47,6 +50,10 @@ def _safe_message(message: str) -> str:
     return message[:MAX_ERROR_MESSAGE_LENGTH]
 
 
+class _TimeLimitExceeded(Exception):
+    """실행 시간 상한을 넘겨 이미 FAILED로 끝낸 작업."""
+
+
 class JobWorker:
     """in-process 큐 + 고정 개수 워커. 워커 수가 곧 동시 실행 상한이다.
 
@@ -56,6 +63,8 @@ class JobWorker:
       결과를 보관해 저장만 다시 시도한다(파이프라인 재실행 없음).
     - 종료 시 새 작업을 받지 않고, 실행 중인 작업을 shutdown_timeout까지 기다린다.
       넘기면 FAILED로 기록한다. 큐에서 기다리던 작업은 QUEUED로 남아 재시작 시 FAILED가 된다.
+    - time_limits에 있는 작업 종류는 실행 시간이 상한을 넘으면 FAILED로 끝내고 늦게 온 결과는 버린다(#332).
+      스레드는 강제로 끊을 수 없어, 실행 자리는 파이프라인이 실제로 끝날 때 비운다.
 
     큐 길이는 제한하지 않는다(한도 초과 시 429 응답 여부는 ai-contract 2.8 열림).
     """
@@ -70,6 +79,7 @@ class JobWorker:
         store_retry_attempts: int,
         store_retry_delay: float,
         pending_retry_interval: float,
+        time_limits: Mapping[JobType, float] | None = None,
     ) -> None:
         self._repository = repository
         self._registry = registry
@@ -78,6 +88,9 @@ class JobWorker:
         self._store_retry_attempts = store_retry_attempts
         self._store_retry_delay = store_retry_delay
         self._pending_retry_interval = pending_retry_interval
+        self._time_limits = dict(time_limits or {})
+        # 파이프라인 전용 풀. 멈춘 파이프라인이 상태 저장(기본 풀)을 막지 않게 나눈다
+        self._pipeline_pool = ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="pipeline")
 
         self._queue: asyncio.Queue[QueuedJob] = asyncio.Queue()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -127,6 +140,7 @@ class JobWorker:
                 logger.warning("종료 대기 시간 초과로 작업을 중단했다: job_id=%s", job_id)
                 await self._finalize(job_id, succeeded=False, value=SHUTDOWN_ERROR_MESSAGE)
         self._tasks = []
+        self._pipeline_pool.shutdown(wait=False)
 
         if self._retry_task is not None:
             self._retry_task.cancel()
@@ -187,8 +201,10 @@ class JobWorker:
 
         try:
             fn = self._registry.get(job.job_type)
-            result = await asyncio.to_thread(fn, job.context, job.payload)
+            result = await self._run_with_limit(fn, job)
             result_json = json.dumps(result, ensure_ascii=False)
+        except _TimeLimitExceeded:
+            pass  # 이미 FAILED로 끝냈다
         except PipelineError as e:
             logger.warning("파이프라인 실패: job_id=%s", job_id)
             await self._finalize(job_id, succeeded=False, value=_safe_message(e.user_message))
@@ -197,6 +213,30 @@ class JobWorker:
             await self._finalize(job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)
         else:
             await self._finalize(job_id, succeeded=True, value=result_json)
+
+    async def _run_with_limit(self, fn: PipelineFn, job: QueuedJob) -> dict[str, Any]:
+        """파이프라인을 스레드에서 실행한다. 상한을 넘으면 작업을 바로 FAILED로 끝내고, 스레드가 끝날 때까지 자리를 잡아 둔다.
+
+        자리를 먼저 비우면 멈춘 파이프라인이 계속 도는 채로 다음 작업을 꺼내, 시작하지도 못한 작업이 RUNNING으로 보인다.
+        LLM 호출 자체의 타임아웃은 파이프라인(ai)이 건다.
+        """
+        job_id = job.context.job_id
+        limit = self._time_limits.get(job.job_type)
+        run = asyncio.get_running_loop().run_in_executor(
+            self._pipeline_pool, contextvars.copy_context().run, fn, job.context, job.payload
+        )
+        try:
+            done, _ = await asyncio.wait({run}, timeout=limit)
+            if done:
+                return run.result()
+            logger.warning("실행 시간 상한 초과: job_id=%s, limit=%s초", job_id, limit)
+            await self._finalize(job_id, succeeded=False, value=TIMEOUT_ERROR_MESSAGE)
+            await asyncio.wait({run})
+            error = run.exception()  # 늦게 온 결과·예외는 쓰지 않는다
+            logger.info("상한을 넘긴 파이프라인이 끝났다: job_id=%s, error=%s", job_id, type(error).__name__ if error else None)
+            raise _TimeLimitExceeded
+        finally:
+            run.cancel()  # 종료로 취소됐을 때만 의미가 있다. 끝난 실행에는 영향이 없다
 
     async def _finalize(self, job_id: str, succeeded: bool, value: str) -> None:
         fn = self._repository.mark_succeeded if succeeded else self._repository.mark_failed

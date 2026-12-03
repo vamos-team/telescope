@@ -29,6 +29,8 @@ public enum ErrorCode {
     // 메모(메모 카드·카드 메모·선 메모)는 단 사람만 고치고 지운다. 소유자도 예외 없음(#170)
     CANVAS_MEMO_NOT_MINE(HttpStatus.FORBIDDEN, "K004", "다른 사람이 단 메모는 고치거나 지울 수 없습니다."),
     DOCUMENT_UPLOAD_REJECTED(HttpStatus.BAD_REQUEST, "D001", "올릴 수 없는 파일입니다."),
+    FILING_TABLE_GONE(HttpStatus.GONE, "F001", "정정공시로 대체된 표입니다."),
+    FINANCIAL_DATA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "F002", "재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     // 질문 생성(#219). 근거가 충분한 주장만 넘기므로 하나도 없으면 시작하지 않는다(전체 결과로 되돌리지 않음, A10)
     PREDICTION_NO_SUPPORTED_CLAIM(HttpStatus.CONFLICT, "P001", "근거가 충분한 주장이 없습니다."),
     PREDICTION_ANALYSIS_NOT_DONE(HttpStatus.CONFLICT, "P002", "검토가 아직 끝나지 않았습니다."),

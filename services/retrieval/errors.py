@@ -44,3 +44,45 @@ class TableGone(RetrievalError):
 class InvalidQuery(RetrievalError):
     status_code = 422
     code = "INVALID_QUERY"
+
+
+class InvalidScope(RetrievalError):
+    """X-Scope-* 헤더가 없거나 틀렸다."""
+    status_code = 422
+    code = "INVALID_SCOPE"
+
+
+class DocumentsUnavailable(RetrievalError):
+    """문서 검색 저장소(Chroma)가 설정되지 않았거나 열리지 않는다."""
+    status_code = 503
+    code = "DOCUMENTS_UNAVAILABLE"
+
+
+class DocumentNotAllowed(RetrievalError):
+    """허용 문서 목록에 없는 문서를 읽으려 했다."""
+    status_code = 403
+    code = "DOCUMENT_NOT_ALLOWED"
+
+
+class UploadNotReady(RetrievalError):
+    """올린 자료의 준비 결과를 읽을 경로가 아직 없다(#134)."""
+    status_code = 503
+    code = "UPLOAD_NOT_READY"
+
+
+class UploadStoreUnavailable(RetrievalError):
+    """파일 저장소가 설정되지 않았거나 읽지 못했다(권한·연결)."""
+    status_code = 503
+    code = "UPLOAD_STORE_UNAVAILABLE"
+
+
+class UploadInvalid(RetrievalError):
+    """준비 결과 파일이 JSON 계약(schemaVersion 1)과 맞지 않는다."""
+    status_code = 502
+    code = "UPLOAD_INVALID"
+
+
+class EmbedMismatch(RetrievalError):
+    """허용 문서 버전의 임베딩 모델이 요청의 X-Scope-Embed와 다르다. documents에 해당 문서가 붙는다."""
+    status_code = 422
+    code = "EMBED_MISMATCH"

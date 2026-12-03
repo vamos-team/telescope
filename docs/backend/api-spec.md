@@ -69,9 +69,11 @@
 | `P001` | 409 | 근거가 충분한 주장이 없습니다. | 질문 생성 시작. 판정이 충분이고 남은 근거가 1개 이상인 주장이 없음. 전체 결과로 되돌리지 않음 (7.6) | [현재] |
 | `P002` | 409 | 검토가 아직 끝나지 않았습니다. | 질문 생성 시작. 바탕 분석이 `SUCCEEDED`가 아니거나 결과가 없음 (7.6) | [현재] |
 | `D001` | 400 | 올릴 수 없는 파일입니다. | 문서 업로드 거절. `data.reason`이 `FORMAT_MISMATCH`(형식·빈 파일) 또는 `COMPANY_MISMATCH`(대상 회사 아님) (7.3) | [현재] |
+| `F001` | 410 | 정정공시로 대체된 표입니다. | `TABLE_GONE`. `data`에 `tableId`·`supersededBy`(없으면 `null`)를 담음 (6.1) | [현재] |
+| `F002` | 503 | 재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요. | 활성 판 없음, 조회 미설정·시간 초과·파일 없음·응답 계약 오류 (6.1) | [현재] |
 | `S001` | 503 | 조회 서비스를 일시적으로 쓸 수 없습니다. | mcp-server·ai 호출 실패, 타임아웃 | [제안] |
 
-- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `P` 질문 생성(예측), `S` 외부 서비스.
+- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `F` 공시·재무 조회, `P` 질문 생성(예측), `S` 외부 서비스.
 - 화면이 같은 코드 안에서 이유를 더 나눠야 하면 코드는 늘리지 않고 실패 응답의 `data`에 이유를 담는다(예: `K003`의 현재 글, `D001`의 `reason`).
 
 ## 3. 인증·사용자 [현재] (#34, 회원가입·관리자 시드 #133, 로그인 실패 잠금 #164, 가입 승인 #228)
@@ -97,7 +99,7 @@
 - 로그인은 사번 + 비밀번호(`POST /api/v1/auth/login`). 응답은 `{ accessToken, tokenType: "Bearer", expiresIn, user }`.
 - 토큰은 HS256 JWT, 만료 1시간(`JWT_ACCESS_TOKEN_EXPIRY`), 리프레시 토큰 없음. 서명 키 `JWT_SECRET`(32바이트 이상)이 없으면 기동하지 않는다.
 - 역할(`role`)은 토큰에 담긴 값을 쓴다. 요청마다 DB를 조회하지 않는 대신, 역할이 바뀌어도 기존 토큰이 만료될 때까지(토큰 만료 시간 `JWT_ACCESS_TOKEN_EXPIRY`만큼, 기본 1시간) 예전 역할로 동작한다. 만료 시간을 늘리면 이 지연도 그만큼 길어진다. 캔버스 공유 권한은 요청마다 DB에서 확인하므로 이 영향이 없다.
-- 공개 경로: `GET /actuator/health`(하위 프로브 포함), `POST /api/v1/auth/login`, `POST /api/v1/auth/signup`, `GET /api/v1/ws`(WebSocket 연결. 인증은 STOMP `CONNECT`에서 같은 토큰 검증으로 한다). 그 밖은 모두 인증이 필요하다.
+- 공개 경로: `GET /actuator/health`(하위 프로브 포함), `GET /actuator/prometheus`(지표를 켠 서비스만. Ingress가 보내지 않아 외부에서는 닿지 않음, #295), `POST /api/v1/auth/login`, `POST /api/v1/auth/signup`, `GET /api/v1/ws`(WebSocket 연결. 인증은 STOMP `CONNECT`에서 같은 토큰 검증으로 한다). 그 밖은 모두 인증이 필요하다.
 - 계정 만들기(결정 2026-11-27, #133): **회원가입은 누구나** 한다(역할은 항상 `USER`, 같은 사번은 다시 가입할 수 없음, 3.3). **첫 관리자는 배포 때 환경변수로 시드**한다(3.4). 회원가입으로는 `ADMIN`이 생기지 않는다.
 - 가입 승인(결정 2026-11-30, #228): 가입하면 **승인 대기(`PENDING`)**로 저장하고 토큰을 주지 않는다. **관리자가 승인(3.6)해야 로그인**할 수 있다. 승인 대기 계정은 비밀번호가 맞을 때만 `403` `A007`로 알리고, 틀리면 다른 계정과 같은 `A001`이다(비밀번호를 모르면 승인 대기 여부를 알 수 없음). 이미 있던 계정은 모두 승인됨으로 두었고, 기존 계정 중 관리자는 환경변수로 지정한다(3.5). 처음 배포할 때는 예전 auth와 함께 도는 구간의 승인 우회를 막도록 가입 요청을 막고 배포한다(`docs/backend/auth.md` 7.3).
 - 로그인 실패 잠금(결정 2026-11-27, #164): 같은 사번으로 **연속 5회** 틀리면 그때부터 **10분** 동안 로그인을 막는다. 5번째 실패의 응답은 `A001`이고 6번째 시도부터 `429` `A006`(+ `Retry-After` 초)이며, 잠긴 동안은 맞는 비밀번호도 거절한다. 성공하면 횟수를 0으로 되돌린다. 없는 사번도 같은 방식으로 세고 같은 응답을 준다. 횟수·잠금은 DB(`login_attempt`)에 두어 재시작해도 유지된다. 횟수·시간은 `AUTH_LOGIN_MAX_FAILURES`, `AUTH_LOGIN_LOCK_DURATION`으로 바꿀 수 있다. 결정 이유와 한계는 `docs/backend/auth.md`.
@@ -304,10 +306,10 @@
   `data`에 현재 글 `{ targetId, field, text, version }`(`field`는 `text` 또는 `memo`)을 담는다.
   화면은 최신 글을 보여 주고 다시 고치게 하며, 나머지 이벤트는 새 `requestId`로 다시 보낸다.
 - 새로 만든 메모 카드(`add_memo`)의 본문 버전은 1이다. 성공 응답의 `textVersions`로 새 버전을 알려 준다. 작성자는 토큰의 사용자다(화면이 보낸 `author`는 쓰지 않는다).
-- 비교 카드와 시각화 카드는 `create_compare`(`cardId`, `sources`, `view?`, `x`, `y`)로 만든다. `view`는 `compare`(기본) 또는 `chart`다.
+- 비교 카드와 시각화 카드는 `create_compare`(`cardId`, `sources`, `view?`, `x`, `y`)로 만든다. `view`는 `compare`(기본) 또는 `chart`다. 시각화를 비교 카드에 합친 뒤(#313, `docs/frontend/canvas-cards.md` D35) 화면은 `chart`를 보내지 않는다. `chart`는 예전 저장본 호환용으로만 받는다.
   둘 다 원본 표 카드 목록(`sources`)을 갖는다. 비교 카드를 지워도 시각화 카드는 남고, 원본 표를 지우면 두 카드의 `sources`에서 빠진다.
 - 연결(`add_link`)은 `linkId`, `source`, `target`만 받는다. 관계 종류(`rel`)는 저장하지 않고 분석에서 판단한다. 예전 화면이 보낸 `rel`은 무시한다.
-- 계정 대응(`confirm_mapping`)의 `accepted`는 `true`(확정)·`false`(거부)·`null`(취소)이다. 취소는 그 개념·회사의 대응 기록을 지운다.
+- 계정 대응(`confirm_mapping`)의 `accepted`는 `true`(확정)·`false`(거부)·`null`(취소)이다. 취소는 그 개념·회사의 대응 기록을 지운다. ✗ 거부를 없앤 뒤(#313, `docs/frontend/canvas-cards.md` D34) 화면은 `false`를 보내지 않고 예전 거부 기록을 쓰지 않는다. `false`는 예전 저장본 호환용으로만 받는다.
 - #123에서 이름을 바꿨다(`add_prompt`·`edit_prompt`·`set_card_prompt`·`set_link_prompt` → `*_memo`, 카드 종류 `prompt` → `memo`). `add_chart`, `set_link`는 없앴고, 옛 이름은 `400 C001`로 거절한다.
 - **메모 작성자 [현재] (#170)**: 메모는 단 사람만 고치고 지운다. 소유자도 예외가 없다. 어기면 묶음 전체를 `403 K004`로 거절한다(버전 비교보다 먼저 본다).
   - 메모 카드: 만든 사람(`createdBy`)만 `edit_memo`, `remove_card`.
@@ -400,6 +402,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 |---|---|
 | BE | backend가 PostgreSQL로 직접 처리 |
 | MCP | backend → `mcp-server/http` 동기 호출 (DuckDB·ChromaDB 조회) |
+| Retrieval | research → retrieval 내부 HTTP 조회 (`infra/retrieval`) |
 | AI동기 | backend → ai/server 동기 API (빠른 계산) |
 | AI작업 | backend → ai/server 작업(202 + 폴링) |
 
@@ -411,12 +414,13 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | 이벤트, 활동 로그 | BE |
 | 다른 사람 변경 받기, 커서·접속자 (WebSocket) | BE |
 | 카드 태그 | AI동기 |
-| 공시 검색, 공시 표 조회, 주석 표 찾기 | MCP |
-| 3사 비교 AI 분석 (`insights`) | AI동기 |
-| 자료 검색 대시보드 (`dashboard`) | MCP (재무 수치 조회, 비율은 backend 코드로 계산) |
+| 공시 검색, 공시 표 조회 | Retrieval (6.1) |
+| 주석 번호로 표 찾기 | 내부 API 미정, 후속 작업 (6.1) |
+| 3사 비교 AI 분석 (`insights`) | AI동기 (MVP 밖, 만들 곳·담당 미정 #323) |
+| 자료 검색 대시보드 (`dashboard`) | Retrieval (재무 수치·기존 Q4 파생값 조회). 비율·합계·증감·표시 단위 환산은 화면 코드로 계산. 공통 계산은 후속 분리 |
 | 문서 검색·추천, 문서 단건 | MCP |
 | 사내 자료 업로드 | AI작업 (자료 준비) |
-| 표 비교 | AI동기 |
+| 표 비교 | 화면 계산, 서버 API 없음 (`docs/frontend/canvas-cards.md` D34) |
 | 결과물 양식 (`deliverables`) | BE (10장) |
 | 프롬프트 추출, 근거 목록 | AI동기 |
 | 초안 생성, 질문 생성 | AI작업 |
@@ -426,6 +430,25 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 - `mcp-server/http`의 담당 범위와 조회 함수 규약, ai/server 동기 API 규약은 ai 담당자와 확정한다(10장).
 - 공시·문서 같은 공용 자료는 로그인 사용자 모두 조회한다. 캔버스 맥락의 조회(추천, 비교 등)는 캔버스 권한을 먼저 확인한다.
+
+### 6.1 공시·재무 조회 [현재] (#266)
+
+공용 공시 자료는 JWT 인증된 `USER`·`ADMIN`이 조회한다. 캔버스 권한 검사가 필요한 분석·추천 API와는 별도다.
+
+| 경로 | 요청 | `ApiResponse.data` |
+|---|---|---|
+| `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}` | 화면 명세 4.2의 표 객체 |
+| `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
+| `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
+
+- 회사 생략 시 SKT·KT·LGU+ 3사를 명시해 전달한다(#305). SK브로드밴드는 `companies=SK브로드밴드` 또는 `00243988`로 요청한다. `LGU+`의 `+`는 URL에서 `%2B`로 인코딩한다.
+- 필터 목록의 앞뒤 공백·중복은 정리한다. 빈 항목·역전된 기간은 `400 C001`이다. 회사·지표의 유효성은 retrieval이 확인하며 `INVALID_QUERY`를 `400 C001`로 변환한다. 지표·기간 생략 시 retrieval 기본 범위를 쓴다.
+- 표·지표의 `dataset.version`(적재기 버전)과 `dataset.dataVersionId`(파일 판 번호)를 구분한다. 검색은 내부 응답의 `data` 목록만 꺼내 한 번 감싼다.
+- 원본 숫자·단위·부호·`null` 셀·행 번호와 선택 필드 `rowKey`·`negated`를 보존한다. `negated`에 따른 표시 변경은 화면의 책임이다.
+- 없는 표는 `404 C002`, 정정된 표는 `410 F001`이며 `data: { tableId, supersededBy }`를 준다. 대체표가 없어도 `supersededBy: null`을 유지한다. 활성 판 없음·조회 장애는 빈 성공 응답 대신 `503 F002`다. 내부 인증 실패나 잘못 보낸 판 계약은 `500 C999`다.
+- `GET /api/v1/filings/tables?rceptNo=&noteNo=`는 내부 조회 계약이 없어 보류한다. 미구현 상태에서 `200 data: null`을 반환하지 않는다. #305의 주석 표 생성과 주석 번호로 찾기는 별도 기능이다.
+
+요청·오류 매핑, 실행 설정과 후속 작업은 [공시·재무 조회](filing.md)를 따른다.
 
 ## 7. 작업
 
@@ -504,8 +527,9 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 응답(실행 하나): `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active, warnings }`.
 진행은 `GET /api/v1/jobs/{jobId}`로도 본다. 예약 실행은 서버가 매일 정해진 시각(배포 설정 `DATASYNC_CRON`)에 시작한다.
 
-- `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0 }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 관리자는 이 필드로 문서 적재 경고를 구분한다.
+- `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0, notReadyDocuments: [], versionKept: false }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 단, 공시·IR이 모두 실패하면 지금 판을 유지하고 `SUCCEEDED`에 `dataVersionId: null`, `versionKept: true`다(#339). 관리자는 이 필드로 문서 적재 경고를 구분한다.
 - `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글) 중 실패한 단계다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
+- `notReadyDocuments`(#288)는 저장 확인에 실패하는 등 준비되지 않아 판에 넣지 않은 공용 문서 `[{ documentKey, docVersion, docType, reason }]`다. `reason`은 적재기의 사유 코드(`stored_count_mismatch`, `load_failed:ValueError` 등)이고, 모양이 다르면 `unknown`이다. 적재 전에 실패한 문서는 `docVersion`이 `null`이다. 이 필드가 생기기 전의 실행은 빈 목록이다.
 - `rawOnly`는 원문 그대로 남긴 항목 수, `parsePending`은 재처리 대기 수다. 아직 끝나지 않았거나 경고 수집 전의 기존 실행이면 `warnings: null`이다. 새 코드가 필드 없는 이전 작업 결과를 받으면 빈 경고로 저장한다.
 
 ### 7.5 분석(검토) [현재] (#218)
@@ -519,7 +543,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `canvasId` | ○ | 분석할 캔버스. 편집 권한(소유자·편집)이 있어야 한다(A4) |
 | `userInput` | | 이번 실행에만 쓰는 검토 기준. 2,000자 이하. 비었거나 공백뿐이면 없는 것으로 본다(C3, A15) |
 
-기준 시점은 받지 않는다. 서버가 캔버스 분기의 마지막 날로 계산한다(C2, A12). 허용 문서(그 캔버스 문서와 공용 문서 중 기준 시점까지 발행되고 자료 준비가 끝난 것, 문서마다 최근 버전 하나)와 활성 재무 데이터 판도 서버가 정한다.
+기준 시점은 받지 않는다. 서버가 캔버스 분기의 마지막 날로 계산한다(C2, A12). 활성 재무 데이터 판과 허용 문서(그 캔버스에 올려 기준 시점까지 발행되고 자료 준비가 끝난 문서, 그 판에 적재된 공용 문서 중 기준 시점에 유효한 것(#288), 문서마다 최근 버전 하나)도 서버가 정한다.
 
 | 응답 | 상황 |
 |---|---|
@@ -554,6 +578,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `skippedCards` | ai가 펼치지 못한 카드 `[{ cardId, reason }]`(`meta.skippedCards`) |
 | `droppedCiteCount` | research가 근거 확인으로 뺀 근거 수(범위 C10, 기준 시점 C9). 끝나기 전이면 `null` |
 | `review` | 검토 결과(계약 2.14 `review`, 근거 확인을 거친 것). 끝나기 전이면 `null` |
+| `report` | 같은 실행의 애널리스트 리포트 본문 `{ title, summary, sections: [{ heading, body, cite[] }] }`(#332, 근거 확인을 거친 것). 성공한 실행이 없거나 리포트가 없는 이전 결과면 `null` |
 | `questions` | 가장 최근에 **성공한** 질문 생성의 질문(`id`는 `q1`, `q2`…). 성공한 적이 없으면 `null`(화면은 "질문 대기"), 만들었는데 0개면 `[]`. 다시 만드는 중에도 이전 질문이 보인다. 진행 중 · 실패한 실행은 싣지 않는다(작업 폴링으로 본다) |
 | `assumptions` | 같은 실행의 가정(`id`는 `a1`…). 규칙은 `questions`와 같다 |
 | `missingInputs` | 같은 실행에서 질문을 만들 때 빠진 입력(`meta.signals.missingInputs`, 예: `price` · `prev_report`). 문자열 목록. 성공한 실행이 없거나 빠진 입력이 없으면 `null`(화면은 배열이 오면 "※ … 반영되지 않았습니다" 줄을 그린다) |
@@ -601,11 +626,11 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `409` `P002` | 검토가 아직 끝나지 않음 |
 | `409` `P001` | 근거가 충분한 주장이 없음 |
 
-진행은 `GET /api/v1/jobs/{jobId}`(바탕 분석 캔버스의 보기 권한 이상, `PredictionJobAccessPolicy`, `job.md` 4.3)로 보고, `SUCCEEDED`가 되면 분석 하나 조회(7.5)를 다시 읽어 `questions` · `assumptions` · `missingInputs`를 본다. 목록 조회에는 싣지 않는다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
+진행은 `GET /api/v1/jobs/{jobId}`(바탕 분석 캔버스의 보기 권한 이상, `PredictionJobAccessPolicy`, `job.md` 4.3)로 보고, `SUCCEEDED`가 되면 분석 하나 조회(7.5)를 다시 읽어 `report` · `questions` · `assumptions` · `missingInputs`를 본다. 목록 조회에는 싣지 않는다. 질문 · 가정 모양은 계약 2.14(`topic`, `tags`, `q`, `why`, `level`, `cite` / `tag`, `name`, `value`, `cite`, `period`, `publishedDate`)에 `id`를 더한 것이다.
 
 - 저장할 때 질문의 근거 ID는 허용 문서와 넘긴 주장의 근거(기준 시점을 이미 확인한 것)만 인정해 나머지는 빼고, 근거가 남지 않은 질문은 저장하지 않는다. 가정은 바탕 분석의 범위와 발행일(기준 시점 이하)을 확인한다(A21).
 - 결과의 `meta`는 통째로 저장하고, 응답에는 `meta.signals.missingInputs`만 `missingInputs`로 꺼내 싣는다. 나머지 `signals`(모델 이름 · 버전 · 신호)는 평가용으로 저장만 한다.
-- 애널리스트 리포트 본문(`report`)은 ai 출력으로 확정되면(PR #273) 더한다. 지금은 싣지 않는다.
+- 애널리스트 리포트 본문(`report`)은 PR #284(#273)에서 ai 정식 결과 필드가 되어 응답에 싣는다(#332). 저장할 때 절의 근거 ID(`sections[].cite`)를 질문과 같은 규칙으로 거르고, 근거가 남지 않은 절은 뺀다. 제목·요지는 근거 ID가 없어 고치지 않는다(숫자 확인은 ai가 한다). 뺀 수는 `droppedCiteCount`에 더하지 않고 질문 생성 실행에 남는다.
 - 평가(`/api/v1/analyses/{id}/evaluations`)는 계약이 정해지지 않아 별도 이슈로 둔다.
 
 ## 8. 코드와의 대응

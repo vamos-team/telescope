@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from prediction.jupeter import DEFAULT_MODEL_REPO, DEFAULT_MODEL_REVISION
+from prediction.model_pins import read_file
 from prediction.schema import PredictionOutput
 
 pytestmark = pytest.mark.skipif(os.environ.get("PREDICTION_JUPETER_TEST") != "1", reason="PREDICTION_JUPETER_TEST=1일 때만")
@@ -14,8 +14,7 @@ pytestmark = pytest.mark.skipif(os.environ.get("PREDICTION_JUPETER_TEST") != "1"
 def backend():
     from prediction.jupeter import JupeterBackend
 
-    # 환경변수와 상관없이 고정 기본 모델을 검사한다
-    return JupeterBackend.load(repo=DEFAULT_MODEL_REPO, revision=DEFAULT_MODEL_REVISION)
+    return JupeterBackend.load()
 
 
 def test_jupeter_fills_every_head(backend, sample_input):
@@ -37,4 +36,5 @@ def test_jupeter_fills_every_head(backend, sample_input):
     assert cells.fin_heatmap_2d is not None
     assert all(c.period for c in cells.top_cells)
     assert {p.chunk_id for p in out.grounding_pointers.context_pointer} == {"c_01", "c_02"}
-    assert (out.model.name, out.model.revision) == (DEFAULT_MODEL_REPO, DEFAULT_MODEL_REVISION)
+    pins = read_file()
+    assert (out.model.name, out.model.revision) == (pins.repo, pins.revision)

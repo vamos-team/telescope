@@ -1,0 +1,41 @@
+from typing import Annotated
+
+from fastmcp.dependencies import Depends
+from pydantic import Field
+
+from agent_mcp.deps import (
+    Scope,
+    allowed_document_keys,
+    current_embed,
+    current_scope,
+    document_store,
+)
+from agent_mcp.schemas import DocumentHits
+from stores.chroma.documents import DocumentStore
+
+
+def search_documents(
+    query_embedding: Annotated[
+        list[float],
+        Field(
+            min_length=1,
+            description="질의 문장 벡터. 작업의 임베딩 모델(X-Scope-Embed)로 만든다",
+        ),
+    ],
+    top_k: Annotated[int, Field(ge=1, le=50, description="돌려줄 조각 수")] = 8,
+    corp_code: Annotated[
+        str | None,
+        Field(description="이 회사 문서만. DART 고유번호 또는 회사 이름. 비우면 전부"),
+    ] = None,
+    scope: Scope = Depends(current_scope),
+    keys: dict[str, str] = Depends(allowed_document_keys),
+    embed: str = Depends(current_embed),
+    store: DocumentStore = Depends(document_store),
+) -> DocumentHits:
+    """허용된 공용 문서(IR 자료·공시 원문)에서 질의 벡터와 가까운 조각을 찾는다.
+    주장의 근거 문장을 찾을 때 agent 코드가 질의를 임베딩해 부른다. 허용된 문서 내용 버전 안에서만 찾고,
+    결과가 없으면 빈 목록이다. 조각마다 문서 버전 번호·발행일·쪽과 cite '[doc:{document_version_id}]'가 붙고,
+    조각 안 원문 표는 table_ids를 get_document_table로 연다.
+    허용됐지만 저장소에 없는 문서는 missing_documents에 따로 나온다."""
+    found = store.search(query_embedding, keys, embed, scope.as_of, top_k, corp_code)
+    return DocumentHits(as_of_date=scope.as_of.isoformat(), **found)

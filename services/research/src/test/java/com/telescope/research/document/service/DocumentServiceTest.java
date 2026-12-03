@@ -64,7 +64,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, DocumentService.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, DocumentService.class, PublicDocumentRegistrar.class,
         DocumentPreparationResultHandler.class, JobService.class,
         DocumentServiceTest.TestBeans.class, DocumentServiceTest.FakeCanvasAccess.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -82,6 +82,8 @@ class DocumentServiceTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeStorage storage;
     @Autowired FakeAi ai;
+    @Autowired PublicDocumentRegistrar registrar;
+    @Autowired TransactionTemplate tx;
 
     Long owner;
     Long editor;
@@ -261,7 +263,7 @@ class DocumentServiceTest {
         assertThat(after.summary()).isEqualTo("설비투자 요약");
         assertThat(after.figures()).hasSize(1);
         assertThat(after.tags()).containsExactly("capex");
-        Long versionId = versionRepository.findByJobId(response.jobId()).orElseThrow().getId();
+        Long versionId = versionRepository.findUploadByJobId(response.jobId()).orElseThrow().getId();
         assertThat(resultRepository.findByDocumentVersionId(versionId)).isPresent();
     }
 
@@ -293,14 +295,23 @@ class DocumentServiceTest {
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
     }
 
+    /** 공용 문서 테스트가 만든 행을 지운다. 적재 작업을 지우는 다른 테스트가 외래 키에 걸리지 않게 한다. */
+    @org.junit.jupiter.api.AfterEach
+    void cleanPublicDocuments() {
+        jdbc.update("delete from app.data_version_document");
+        jdbc.update("delete from app.document_version where doc_version is not null");
+        jdbc.update("delete from app.document where document_key is not null");
+    }
+
     private DocumentUploadResponse upload(Long userId, String filename, LocalDate publishedDate) {
         return documentService.upload(userId,
                 new DocumentUploadCommand(canvasId, "SKT", publishedDate, filename, 3), bytes("abc"));
     }
 
     @Test
-    void 분석_허용_문서는_이_캔버스와_공용_중_기준_시점까지_발행되고_준비가_끝난_것이다() {
+    void 분석_허용_업로드_문서는_이_캔버스에서_기준_시점까지_발행되고_준비가_끝난_것이다() {
         LocalDate asOf = LocalDate.of(2026, 3, 31);
+        canvasId = java.util.concurrent.ThreadLocalRandom.current().nextLong(1_000_000, 1_000_000_000);  // 다른 테스트의 업로드와 섞이지 않게
         Long ready = prepared(upload(owner, "준비 끝.pdf", LocalDate.of(2026, 3, 31)));
         upload(owner, "준비 전.pdf", LocalDate.of(2026, 2, 1));
         prepared(upload(owner, "기준 시점 뒤.pdf", LocalDate.of(2026, 4, 1)));
@@ -308,19 +319,49 @@ class DocumentServiceTest {
         canvasId = thisCanvas + 1;
         prepared(upload(owner, "다른 캔버스.pdf", LocalDate.of(2026, 1, 1)));
         canvasId = thisCanvas;
-        Long shared = prepared(upload(owner, "공용.pdf", LocalDate.of(2026, 1, 15)));
-        jdbc.update("update app.document_version set canvas_id = null, uploaded_by = null where document_id = ?", shared);
 
-        assertThat(documentService.analysisDocuments(thisCanvas, asOf))
-                .extracting(d -> d.documentId())
-                .containsExactlyInAnyOrder(ready, shared);
-        assertThat(documentService.analysisDocuments(thisCanvas, asOf))
-                .filteredOn(d -> d.documentId().equals(ready)).singleElement()
+        assertThat(documentService.analysisDocuments(thisCanvas, asOf, null)).singleElement().satisfies(d -> {
+            assertThat(d.documentId()).isEqualTo(ready);
+            assertThat(d.documentVersionId()).isEqualTo(
+                    versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(ready).orElseThrow().getId());
+            assertThat(d.publishedDate()).isEqualTo(asOf);
+            assertThat(d.docVersion()).isNull();
+        });
+    }
+
+    @Test
+    void 분석_허용_공용_문서는_고른_판에_들어_있고_기준_시점에_유효한_것이다() {
+        LocalDate asOf = LocalDate.of(2026, 3, 31);
+        canvasId = java.util.concurrent.ThreadLocalRandom.current().nextLong(1_000_000, 1_000_000_000);  // 다른 테스트의 업로드와 섞이지 않게
+        Long uploaded = prepared(upload(owner, "예산.pdf", LocalDate.of(2026, 3, 1)));
+        Long version = dataVersion();
+        Long other = dataVersion();
+        String key = "dart:" + UUID.randomUUID();
+        Map<String, Long> ids = publicDocuments(version, Map.of(
+                key + "-valid", new LocalDate[]{LocalDate.of(2026, 3, 2), null},
+                key + "-corrected-before", new LocalDate[]{LocalDate.of(2026, 1, 10), LocalDate.of(2026, 3, 15)},
+                key + "-corrected-on-as-of", new LocalDate[]{LocalDate.of(2026, 1, 10), asOf},
+                key + "-corrected-after", new LocalDate[]{LocalDate.of(2026, 2, 1), LocalDate.of(2026, 5, 1)},
+                key + "-later", new LocalDate[]{LocalDate.of(2026, 4, 10), null}));
+        Map<String, Long> elsewhere = publicDocuments(other, Map.of(
+                key + "-other-version", new LocalDate[]{LocalDate.of(2026, 1, 1), null}));
+
+        List<com.telescope.research.document.dto.AnalysisDocument> allowed =
+                documentService.analysisDocuments(canvasId, asOf, version);
+
+        // 발행일 ≤ 기준 시점 < 종료일. 종료일이 기준 시점과 같으면 이미 대체된 것이다. 다른 판의 문서는 넣지 않는다
+        assertThat(allowed).extracting(d -> d.documentVersionId()).containsExactlyInAnyOrder(
+                versionIdOf(uploaded), ids.get(key + "-valid"), ids.get(key + "-corrected-after"));
+        assertThat(allowed).filteredOn(d -> d.documentVersionId().equals(ids.get(key + "-valid"))).singleElement()
                 .satisfies(d -> {
-                    assertThat(d.documentVersionId()).isEqualTo(
-                            versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(ready).orElseThrow().getId());
-                    assertThat(d.publishedDate()).isEqualTo(asOf);
+                    assertThat(d.docVersion()).isEqualTo(key + "-valid@f1");
+                    assertThat(d.company()).isEqualTo("SKT");
+                    assertThat(d.publishedDate()).isEqualTo(LocalDate.of(2026, 3, 2));
                 });
+        assertThat(elsewhere).hasSize(1);
+        // 판이 없으면 공용 문서도 없다(다른 판으로 되돌리지 않는다)
+        assertThat(documentService.analysisDocuments(canvasId, asOf, null))
+                .extracting(d -> d.documentId()).containsExactly(uploaded);
     }
 
     @Test
@@ -335,6 +376,40 @@ class DocumentServiceTest {
             assertThat(d.publishedDate()).isEqualTo(LocalDate.of(2026, 2, 10));
         });
         assertThat(documentService.analysisDocumentsOf(List.of())).isEmpty();
+    }
+
+    /** 적재 실행과 판을 하나 만들고 판 번호를 돌려준다(공용 문서 목록을 걸 곳). */
+    private Long dataVersion() {
+        Long jobId = jobService.create(com.telescope.research.job.entity.JobType.DATA_SYNC).getId();
+        Long runId = jdbc.queryForObject(
+                "insert into app.data_sync_run (source, job_id) values ('dart_xbrl', ?) returning id", Long.class, jobId);
+        return jdbc.queryForObject(
+                "insert into app.data_version (data_sync_run_id, is_active, file_path) values (?, false, 'duckdb/x.duckdb') returning id",
+                Long.class, runId);
+    }
+
+    /**
+     * 공용 문서를 등록하고 판에 넣는다. 값은 {@code [발행일, 종료일]}이고 내용 버전은 {@code 문서 키@f1}이다.
+     * 문서 키 → 문서 버전 번호를 돌려준다.
+     */
+    private Map<String, Long> publicDocuments(Long dataVersionId, Map<String, LocalDate[]> documents) {
+        Long jobId = jobService.create(com.telescope.research.job.entity.JobType.DATA_SYNC).getId();
+        return tx.execute(status -> {
+            Map<String, Long> ids = new java.util.HashMap<>();
+            documents.forEach((key, dates) -> {
+                Long versionId = registrar.register(jobId, List.of(new com.telescope.research.document.dto.PublicDocument(
+                        key, key + "@f1", "SKT", "DART", "보고서 " + key, dates[0], dates[1], null)))
+                        .getFirst().documentVersionId();
+                jdbc.update("insert into app.data_version_document (data_version_id, document_version_id, valid_to) values (?, ?, ?)",
+                        dataVersionId, versionId, dates[1]);
+                ids.put(key, versionId);
+            });
+            return ids;
+        });
+    }
+
+    private Long versionIdOf(Long documentId) {
+        return versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(documentId).orElseThrow().getId();
     }
 
     /** 자료 준비 결과를 저장해 준비가 끝난 문서로 만들고 문서 ID를 돌려준다. */

@@ -7,7 +7,7 @@ import pytest
 
 from conftest import ANALYSIS_BODY, HEADERS, PREDICTION_BODY, wait_for, wait_until
 from job_shell.jobs.models import JobType
-from job_shell.jobs.pipeline import PipelineError
+from job_shell.jobs.pipeline import JobContext, PipelineError
 from job_shell.jobs.repository import JobRepository
 from job_shell.db import init_db
 
@@ -235,6 +235,103 @@ def test_analysis_payload_keeps_request_fields_and_fixes_scope_in_context(make_c
     assert seen["payload"]["allowed_documents"][0]["document_id"] == "d1"
     assert seen["payload"]["user_input"] == "설비투자 위주로"
 
+
+
+def test_public_document_version_and_embed_reach_the_pipeline(make_client):
+    """공용 문서의 내용 버전과 판의 임베딩 모델이 파이프라인 payload까지 그대로 간다(#288)."""
+    seen = {}
+    client = make_client(lambda ctx, payload: seen.update(payload=payload) or {})
+    public = {"documentId": "d9", "documentVersionId": "v9", "role": "EVIDENCE", "company": "SKT",
+              "publishedDate": "2026-05-15", "docVersion": "dart:20260515000123@a1b2c3d4e5f6"}
+    body = {**ANALYSIS_BODY, "dataVersion": {**ANALYSIS_BODY["dataVersion"], "embed": "m@c1"},
+            "allowedDocuments": [*ANALYSIS_BODY["allowedDocuments"], public]}
+    job_id = client.post(f"{JOBS}/analysis", json=body, headers=HEADERS).json()["jobId"]
+    wait_for(client, job_id, {"SUCCEEDED"})
+
+    assert seen["payload"]["data_version"]["embed"] == "m@c1"
+    assert seen["payload"]["allowed_documents"][2]["doc_version"] == "dart:20260515000123@a1b2c3d4e5f6"
+    # 업로드 문서는 내용 버전이 없다
+    assert seen["payload"]["allowed_documents"][0]["doc_version"] is None
+
+
+def _public_body(**data_version) -> dict:
+    """공용 문서 하나(v9)와 업로드 문서 둘을 허용한 검토 요청."""
+    public = {"documentId": "d9", "documentVersionId": "v9", "role": "EVIDENCE", "company": "SKT",
+              "publishedDate": "2026-05-15", "docVersion": "dart:20260515000123@a1b2c3d4e5f6"}
+    return {**ANALYSIS_BODY, "dataVersion": {**ANALYSIS_BODY["dataVersion"], **data_version},
+            "allowedDocuments": [*ANALYSIS_BODY["allowedDocuments"], public]}
+
+
+@pytest.mark.parametrize("path, body", [
+    ("analysis", _public_body(embed="m@c1")),
+    ("prediction", {**PREDICTION_BODY, "dataVersion": {"id": 3, "duckdbPath": "duckdb/finance-7.duckdb", "embed": "m@c1"},
+                    "allowedDocuments": _public_body()["allowedDocuments"]}),
+])
+def test_data_version_and_public_document_keys_are_fixed_in_context(make_client, path, body):
+    """판·모델·공용 문서 내용 버전을 ctx에 읽기 전용으로 고정한다(#332). 파이프라인이 바꾸지 못한다."""
+    seen = {}
+
+    def pipeline(ctx, payload):
+        seen["ctx"] = ctx
+        try:
+            ctx.allowed_document_keys["v9"] = "dart:other@ffff"
+        except TypeError:
+            seen["keys_frozen"] = True
+        try:
+            ctx.data_version = None
+        except AttributeError:
+            seen["frozen"] = True
+        return ok(ctx, payload)
+
+    client = make_client(pipeline)
+    job_id = client.post(f"{JOBS}/{path}", json=body, headers=HEADERS).json()["jobId"]
+    wait_for(client, job_id, {"SUCCEEDED", "FAILED"})
+
+    ctx = seen["ctx"]
+    assert ctx.data_version.id == 3
+    assert ctx.data_version.duckdb_path == "duckdb/finance-7.duckdb"
+    assert ctx.data_version.embed == "m@c1"
+    # 업로드 문서(v1, v2)는 키 매핑에 없다
+    assert dict(ctx.allowed_document_keys) == {"v9": "dart:20260515000123@a1b2c3d4e5f6"}
+    assert seen["keys_frozen"] is True and seen["frozen"] is True
+
+
+def test_retrieval_scope_headers_follow_the_fixed_context(make_client):
+    """ctx에서 retrieval 범위 헤더를 만든다. 값은 retrieval이 읽는 형식(services/retrieval/README.md)이다."""
+    seen = {}
+    client = make_client(lambda ctx, payload: seen.update(ctx=ctx) or {})
+    job_id = client.post(f"{JOBS}/analysis", json=_public_body(embed="m@c1"), headers=HEADERS).json()["jobId"]
+    wait_for(client, job_id, {"SUCCEEDED", "FAILED"})
+
+    assert seen["ctx"].retrieval_scope_headers() == {
+        "X-Scope-Job-Id": job_id,
+        "X-Scope-As-Of-Date": "2026-06-30",
+        "X-Scope-Data-Version-Id": "3",
+        "X-Scope-Duckdb-Path": "duckdb/finance-7.duckdb",
+        "X-Scope-Embed": "m@c1",
+        "X-Scope-Allowed-Document-Ids": "v1,v2,v9",
+        "X-Scope-Allowed-Document-Keys": "v9=dart:20260515000123@a1b2c3d4e5f6",
+    }
+
+
+def test_retrieval_scope_headers_leave_out_what_the_job_does_not_have():
+    """판·공용 문서가 없으면 그 헤더를 빼고, 기준 시점이 없는 작업은 범위를 만들지 않는다."""
+    ctx = JobContext(job_id="j1", as_of_date=date(2026, 3, 31), allowed_document_version_ids=frozenset())
+    assert ctx.retrieval_scope_headers() == {
+        "X-Scope-Job-Id": "j1", "X-Scope-As-Of-Date": "2026-03-31", "X-Scope-Allowed-Document-Ids": ""}
+    with pytest.raises(ValueError):
+        JobContext(job_id="j2", as_of_date=None, allowed_document_version_ids=None).retrieval_scope_headers()
+
+
+@pytest.mark.parametrize("body", [
+    _public_body(embed=None),
+    {**_public_body(), "dataVersion": None},
+])
+def test_public_documents_without_data_version_or_embed_are_rejected(make_client, body):
+    """공용 문서를 허용했는데 판이나 모델이 없으면 retrieval이 찾을 수 없어 시작하지 않는다(422)."""
+    client = make_client(ok)
+
+    assert client.post(f"{JOBS}/analysis", json=body, headers=HEADERS).status_code == 422
 
 @pytest.mark.parametrize("path, body, other", [
     ("analysis", ANALYSIS_BODY, {**ANALYSIS_BODY, "analysisRunId": "run-2"}),

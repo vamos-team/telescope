@@ -13,11 +13,15 @@
 - 수집기·적재기는 무거운 의존성(duckdb, lxml, 임베딩 모델)을 쓰므로 실행할 때 불러온다.
 - 운영(S3_BUCKET 설정)에서는 새 판을 S3 `duckdb/finance-<실행번호>.duckdb`에 올리고 그 키를 판 위치로 돌려준다(#215).
   다 올라간 뒤에만 성공이다. 올린 뒤 파드 안 판 파일은 지운다(S3가 원본, 작업 볼륨이 차지 않게). 원본(raw/)은 남긴다.
+  실패하거나 멈춘 실행이 남긴 판 파일은 하루가 지난 뒤 다음 적재가 시작할 때 지운다(#339).
   같은 실행 번호로 다시 돌면 같은 키에 다시 올린다.
 """
 
 import logging
+import re
+import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,6 +35,11 @@ COLLECT_FAILED_MESSAGE = "DART에서 공시를 받지 못했습니다."
 LOAD_FAILED_MESSAGE = "재무 데이터를 적재하지 못했습니다."
 NOTHING_TO_LOAD_MESSAGE = "적재할 공시가 없습니다."
 UPLOAD_FAILED_MESSAGE = "재무 데이터 판을 저장하지 못했습니다."
+
+# 실패하거나 멈춘 실행이 남긴 판 파일·임시 파일. 실행 번호가 아닌 이름(사람이 둔 파일)은 맞지 않는다
+LEFTOVER_PATTERN = re.compile(r"finance-\d+\.duckdb(\..+)?")
+# 이보다 최근에 바뀐 파일은 다른 프로세스가 쓰는 중일 수 있어 지우지 않는다
+LEFTOVER_AGE_SECONDS = 24 * 60 * 60
 
 # S3에 올리는 판의 위치. 키는 `duckdb/finance-<실행번호>.duckdb`(retrieval이 이 키로 판을 연다)
 DUCKDB_KEY_PREFIX = "duckdb/"
@@ -88,6 +97,45 @@ def _document_warnings(stats: dict) -> dict:
     return {"failedSteps": [step for step in DOCUMENT_STEPS if step in failed], **counts}
 
 
+# 공용 문서 목록에서 backend로 넘기는 필드(#288·#325). 원본(sourceFile)·문서 JSON(docJson) 위치는 각각 `raw/`·`documents/` 기준 상대 경로이고,
+# backend가 실행 이력에 추적용으로만 남긴다
+DOCUMENT_FIELDS = ("documentKey", "docVersion", "corpCode", "docType", "title", "publishedDate", "validTo", "sha256",
+                   "sourceFile", "docJson", "parseStatus", "ready", "reason", "chunks", "units", "storedChunks",
+                   "storedUnits")
+PATH_FIELDS = ("sourceFile", "docJson")
+
+
+def _documents(stats: dict) -> dict:
+    """판에 들어간 공용 문서 목록과 임베딩 모델을 넘긴다(#288·#325). backend가 `ready`인 문서만 등록한다.
+
+    이전 적재기 결과처럼 목록이 없으면 빈 목록이다. 목록·항목 모양이 다르거나, 쓸 수 있는 문서가 있는데 임베딩 모델이
+    없으면(검색어 벡터를 맞출 수 없음) 계약 위반으로 본다."""
+    embed = stats.get("embed")
+    if embed is not None and (not isinstance(embed, str) or not embed.strip()):
+        raise ValueError("invalid embed")
+    # 키가 없거나 null일 때만 빈 목록이다. 빈 문자열·0·{} 같은 다른 값은 목록이 아니라 계약 위반이다
+    items = stats.get("documentList")
+    if items is None:
+        items = []
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise ValueError("invalid documentList")
+    if any(not isinstance(item.get("ready"), bool) for item in items):
+        raise ValueError("invalid document ready flag")
+    if embed is None and any(item["ready"] for item in items):
+        raise ValueError("ready documents without embed")
+    return {"embed": embed, "documentList": [_document(item) for item in items]}
+
+
+def _document(item: dict) -> dict:
+    """넘길 필드만 고른다. 위치가 상대 경로가 아니면(파드 안 절대 경로·상위 폴더) 비운다."""
+    out = {k: item.get(k) for k in DOCUMENT_FIELDS}
+    for key in PATH_FIELDS:
+        value = out[key]
+        if value is not None and (not isinstance(value, str) or value.startswith("/") or ".." in Path(value).parts):
+            out[key] = None
+    return out
+
+
 def make_s3_uploader(client: Any, bucket: str) -> Uploader:
     """판 파일을 S3 버킷에 올리는 함수를 만든다. 자격증명은 boto3 기본 체인(배포는 IRSA)이다.
     `upload_file`은 큰 파일을 나눠 올리고(multipart), 실패하면 예외를 던진다."""
@@ -102,6 +150,28 @@ def make_s3_uploader(client: Any, bucket: str) -> Uploader:
 def duckdb_key(data_sync_run_id: str) -> str:
     """실행 번호의 판이 S3에 놓일 키."""
     return f"{DUCKDB_KEY_PREFIX}finance-{data_sync_run_id}.duckdb"
+
+
+def _remove_leftovers(duckdb_dir: Path) -> None:
+    """이전 실행이 남긴 판 파일을 지운다(#339). 하나에 수백 MB라 쌓이면 작업 볼륨이 찬다. 지우지 못해도 적재는 계속한다."""
+    try:
+        paths = list(duckdb_dir.iterdir()) if duckdb_dir.is_dir() else []
+    except OSError:
+        logger.warning("이전 실행이 남긴 판 파일 목록을 읽지 못함", exc_info=True)
+        return
+    for path in paths:
+        if not LEFTOVER_PATTERN.fullmatch(path.name):
+            continue
+        try:
+            if time.time() - path.stat().st_mtime < LEFTOVER_AGE_SECONDS:
+                continue
+            if path.is_dir():  # DuckDB가 만든 임시 폴더
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            logger.info("이전 실행이 남긴 판 파일을 지웠다: file=%s", path.name)
+        except OSError:
+            logger.warning("이전 실행이 남긴 판 파일을 지우지 못함: file=%s", path.name, exc_info=True)
 
 
 def _is_missing_api_key(error: BaseException) -> bool:
@@ -119,7 +189,8 @@ def make_data_sync_pipeline(
     """데이터 적재 파이프라인을 만든다. 수집기·적재기·업로드는 테스트에서 가짜로 바꿔 끼운다.
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`).
-    결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending" }`.
+    결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
+    "documentList" }`.
     `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
     root = Path(data_dir)
@@ -136,6 +207,8 @@ def make_data_sync_pipeline(
         out = root / "duckdb" / f"finance-{payload['data_sync_run_id']}.duckdb"
         start = str(payload["start"]).replace("-", "")
         end = str(payload["end"]).replace("-", "")
+        if upload is not None:  # 없으면(로컬) 이 폴더의 파일이 실제 판이다
+            _remove_leftovers(out.parent)
 
         collected: dict[str, dict] = {}
         try:
@@ -157,6 +230,7 @@ def make_data_sync_pipeline(
         try:
             stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
             warnings = _document_warnings(stats)
+            documents = _documents(stats)
         except (Exception, SystemExit) as e:
             logger.exception("DuckDB 적재 실패: job_id=%s", ctx.job_id)
             raise PipelineError(LOAD_FAILED_MESSAGE) from e
@@ -167,7 +241,7 @@ def make_data_sync_pipeline(
             try:
                 upload(out, key)
             except Exception as e:
-                # 판은 다 올라간 뒤에만 쓴다. 실패하면 작업이 실패하고 이전 판이 계속 쓰인다. 로컬 파일은 남겨 원인을 볼 수 있게 한다
+                # 판은 다 올라간 뒤에만 쓴다. 실패하면 작업이 실패하고 이전 판이 계속 쓰인다. 로컬 파일은 하루 남겨 원인을 볼 수 있게 한다
                 logger.exception("DuckDB 판 업로드 실패: job_id=%s", ctx.job_id)
                 raise PipelineError(UPLOAD_FAILED_MESSAGE) from e
             location = key
@@ -183,6 +257,7 @@ def make_data_sync_pipeline(
             "replaced": stats.get("replaced"),
             "collected": collected,
             **warnings,
+            **documents,
         }
 
     return run

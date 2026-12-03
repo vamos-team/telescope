@@ -47,7 +47,7 @@ import java.util.Objects;
  * <p>시작 순서({@link JobService}의 분석·질문 생성 시작 순서, #64):
  * <ol>
  *   <li>캔버스 편집 권한 확인(소유자·편집만, A4)과 캔버스 상태 읽기</li>
- *   <li>기준 시점(C2), 허용 문서(C5), 활성 재무 데이터 판(C4)을 서버가 정한다</li>
+ *   <li>기준 시점(C2), 활성 재무 데이터 판(C4), 허용 문서(C5, 업로드 문서와 그 판의 공용 문서)를 서버가 정한다</li>
  *   <li>한 트랜잭션: {@code Job}(QUEUED) + {@link AnalysisRun} + {@link AnalysisRunDocument} + 보낼 시작 요청 저장</li>
  *   <li>커밋한 뒤 {@code JobService.send}로 ai에 보낸다. ai가 거절하면 작업이 실패로 끝나고, 응답을 못 받으면
  *       QUEUED로 남아 다음 작업 조회 때 같은 요청을 다시 보낸다(같은 {@code analysisRunId}라 두 번 돌지 않는다, C8)</li>
@@ -83,10 +83,12 @@ public class AnalysisService {
             log.error("캔버스 분기 형식이 달라 기준 시점을 정하지 못했다: canvasId={}, quarter={}", canvasId, snapshot.quarter());
             return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "캔버스 분기를 읽지 못해 분석을 시작할 수 없습니다.");
         });
-        List<AnalysisDocument> documents = documentService.analysisDocuments(canvasId, asOfDate);
+        // 공용 문서는 보낼 판의 문서 목록에서 고른다. 판을 먼저 읽어 둘이 같은 배치가 되게 한다(#288)
         DataVersionRef dataVersion = dataSyncService.activeVersion()
-                .map(v -> new DataVersionRef(v.getId(), v.getFilePath()))
+                .map(v -> new DataVersionRef(v.getId(), v.getFilePath(), v.getEmbed()))
                 .orElse(null);
+        List<AnalysisDocument> documents = documentService.analysisDocuments(canvasId, asOfDate,
+                dataVersion == null ? null : dataVersion.id());
         String userInput = StringUtils.hasText(request.userInput()) ? request.userInput().strip() : null;
         List<Map<String, Object>> cards = Objects.requireNonNullElse(snapshot.cards(), List.of());
         List<Map<String, Object>> links = Objects.requireNonNullElse(snapshot.links(), List.of());
@@ -156,7 +158,7 @@ public class AnalysisService {
                 job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
                 run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
                 run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")),
-                questions.questions(), questions.assumptions(), questions.missingInputs());
+                questions.report(), questions.questions(), questions.assumptions(), questions.missingInputs());
     }
 
     /**
@@ -214,6 +216,6 @@ public class AnalysisService {
 
     private static AllowedDocument allowed(AnalysisDocument d) {
         return new AllowedDocument(d.documentId().toString(), d.documentVersionId().toString(),
-                AllowedDocument.Role.EVIDENCE, d.company(), d.publishedDate());
+                AllowedDocument.Role.EVIDENCE, d.company(), d.publishedDate(), d.docVersion());
     }
 }

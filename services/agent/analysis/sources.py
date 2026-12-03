@@ -1,0 +1,100 @@
+"""그래프에 주입하는 자료 함수의 모양.
+
+표 카드는 retrieval MCP의 공시 표 조회로 채운다(`analysis/retrieval.py`). 문서 카드 요약 경로(P7)와 문서 검색의
+임베딩·범위(설계 문서 8장)는 아직 정해지지 않아, 이 두 함수는 입출력만 정한다. 시험은 가짜 함수를 넣는다.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
+
+from job_shell.jobs.pipeline import JobContext
+from pydantic import BaseModel, ConfigDict, Field
+
+DocSourceName = Literal["IR", "AR", "뉴스", "사내 자료"]
+
+
+class CardSkipped(Exception):
+    """자료 함수가 카드를 펼칠 수 없을 때 던진다. 그래프는 이 카드를 meta.skippedCards에 사유와 함께 넣는다."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class TableCell(BaseModel):
+    """표 카드의 셀 하나. 값은 표 단위 그대로이고, 십억원 변환은 그래프 코드가 한다(K7)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    row: int = Field(ge=0)
+    col: int = Field(ge=0)
+    label: str = Field(min_length=1)
+    tag: str | None = None
+    company: str = Field(min_length=1)
+    period: str = Field(pattern=r"^\d{4}Q[1-4]$")
+    value: float | None = Field(default=None, allow_inf_nan=False)
+    unit: str = Field(min_length=1)
+    basis: Literal["연결", "별도"] | None = None
+    published_date: date
+    # 기간 열의 길이(개월). 3이면 그 분기 3개월, 6·9·12면 연초부터 누적, None이면 시점 값(재무상태표).
+    # 길이가 다른 열끼리는 증감을 계산하지 않는다
+    months: int | None = Field(default=None, ge=1, le=12)
+
+
+class DocFigure(BaseModel):
+    """문서 카드의 수치 하나."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1)
+    value: float = Field(allow_inf_nan=False)
+    unit: str = Field(min_length=1)
+    # 분기('2026Q1') 또는 연도('2026'). 올린 자료의 준비 결과는 연도로 온다
+    period: str | None = Field(default=None, pattern=r"^\d{4}(Q[1-4])?$")
+
+
+class DocInfo(BaseModel):
+    """문서 카드의 내용. 발행일과 버전 ID는 허용 문서 목록의 값을 쓴다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1)
+    source: DocSourceName
+    company: str | None = None
+    summary: str | None = None
+    figures: list[DocFigure] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+
+
+class Chunk(BaseModel):
+    """문서 검색 결과 조각 하나."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_version_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    source: DocSourceName
+    company: str | None = None
+    text: str = Field(min_length=1)
+    published_date: date
+    tags: list[str] = Field(default_factory=list)
+
+
+# (ctx, 데이터 판, 표 카드) → 셀 목록. 표를 찾지 못하면 CardSkipped
+TableSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], list[TableCell]]
+# (ctx, 허용 문서 한 건, 문서 카드) → 문서 내용. 찾지 못하면 None
+DocCardSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], DocInfo | None]
+# (ctx, 검색어, 허용 문서 버전 ID 목록(1개 이상)) → 조각 목록
+SearchSource = Callable[[JobContext, str, list[str]], list[Chunk]]
+
+
+@dataclass(frozen=True)
+class Sources:
+    tables: TableSource
+    doc_card: DocCardSource
+    search: SearchSource
+    # 개념 태그 목록 [{"tag": "da", "name": "감가상각비"}, ...]. 원본 위치는 P8에서 정한다
+    tags: tuple[dict[str, str], ...]
+    companies: tuple[str, ...] = ("SKT", "KT", "LGU+", "SKB")

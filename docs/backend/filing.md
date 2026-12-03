@@ -1,0 +1,72 @@
+# 공시 표·재무 지표 조회 (#266)
+
+## 범위
+
+화면은 research의 GET API를 호출한다. research는 JWT를 확인하고 PostgreSQL에서 활성 `DataVersion`을 선택한 뒤 retrieval의 내부 POST API를 호출한다. retrieval이 해당 DuckDB 판을 읽는다. backend는 DuckDB·ChromaDB를 직접 열지 않는다.
+
+이번에는 조회 연결을 우선한다. 기존 화면의 비율·합계·증감 계산은 유지하고, 분석·질문·보고서가 함께 쓰는 공통 계산은 후속으로 분리한다. 연간 − 3분기 누적으로 Q4를 구하는 기존 retrieval 계산과 `derived.inputs`는 그대로 전달한다.
+
+## 호출 계약
+
+| 화면 → research | research → retrieval | 내부 요청 |
+|---|---|---|
+| `GET /api/v1/filings/tables/{tableId}` | `POST /internal/v1/filings/tables/{tableId}` | `{ dataVersion }` |
+| `GET /api/v1/filings/search?q=` | `POST /internal/v1/filings/search` | `{ dataVersion, q, limit: 20 }` |
+| `GET /api/v1/dashboard?companies=&metrics=&from=&to=` | `POST /internal/v1/financials/metrics` | `{ dataVersion, companies, metrics, from, to }` |
+
+- 요청·응답 필드는 camelCase다. 내부 인증은 `X-Internal-Api-Key`, 추적은 `X-Request-ID`를 쓴다.
+- `dataVersion`은 `{ id, duckdbPath }`다. 파일 키는 `DataVersion.filePath`에서 가져오며 화면이 지정할 수 없다. 활성 판은 요청마다 한 번만 선택하며 HTTP 호출 중에는 DB 트랜잭션을 유지하지 않는다.
+- 조회 중 활성 판이 바뀌어도 같은 요청은 처음 선택한 판을 쓴다. retrieval 응답의 `dataset.dataVersionId`가 요청과 다르면 거절한다. 요청 간 고정이나 캔버스의 과거 판 재생은 이번 범위에 없다.
+- 화면용 공용 자료 조회에는 기준 시점을 보내지 않는다. 분석 도구의 `asOfDate`·허용 문서 검사는 별도 계약으로 강제한다.
+- 기본 회사는 SKT·KT·LGU+ 3사다. retrieval의 4사 기본값을 그대로 쓰지 않는다(#305 최신 합의). SK브로드밴드는 이름 또는 DART 번호 `00243988`로 명시 요청한다.
+- `companies`·`metrics`는 CSV를 배열로 바꾸고 공백·중복을 정리한다. 빈 항목은 거절한다. 회사·지표 ID는 retrieval이 검증한다.
+- 기간은 `yyyy` 또는 `yyyyQ1`~`yyyyQ4`다. 연간 경계는 해당 연도의 분기를 포함한다. 예: `from=2025&to=2025Q1`은 유효하고 `from=2026&to=2025`는 거절한다.
+
+## 응답
+
+화면 필드는 `docs/frontend/api-spec.md` 4.1·4.2·4.4를 따른다. 표·지표 객체는 `ApiResponse`로 한 번 감싼다. 검색의 내부 응답 `{ data: [...], dataset: ... }`는 배열만 꺼내 감싸므로 화면의 `data`는 배열이다.
+
+- `values`는 숫자형 정밀도(BigDecimal)를 유지해 전달하며 `null` 셀을 0으로 바꾸지 않는다. 단위·원본 부호·행 번호도 바꾸지 않는다.
+- `rowKey`·`negated`는 retrieval이 제공할 때 보존한다. `negated`는 표시용이며 research가 값에 적용하지 않는다.
+- 지표의 `missing.reason`, 부문별 `member`, Q4 계산의 `derived`·원본 `inputs`를 보존한다. 계산값의 `tableId: null`도 유지한다.
+- `dataset.version`은 적재기 버전(`filing.loader_version`), `dataset.dataVersionId`는 DuckDB 파일 판 번호다. 서로 덮어쓰지 않는다.
+- 정상적인 빈 검색 결과는 `200 data: []`다. 활성 판 없음·연결 장애·틀린 계약은 빈 정상 응답으로 숨기지 않는다.
+
+## 오류 변환
+
+| 내부 응답·상태 | 화면 응답 |
+|---|---|
+| `404 TABLE_NOT_FOUND` | `404 C002` |
+| `410 TABLE_GONE` | `410 F001`, `data: { tableId, supersededBy }` |
+| `422 INVALID_QUERY` | `400 C001` |
+| `422 INVALID_DATA_VERSION` | `500 C999` (research가 보낸 계약 오류) |
+| 내부 `401`·`403` | `500 C999` (서비스 인증 오류, 사용자의 재로그인 문제로 바꾸지 않음) |
+| `DATA_VERSION_NOT_FOUND`·다운로드 실패·시간 초과·`5xx` | `503 F002` |
+| 빈 응답·잘못된 JSON·필수 구조 누락·판 번호 불일치 | `503 F002` |
+| 활성 판 없음·빈 파일 키·조회 연결 꺼짐 | `503 F002` |
+
+상태와 오류 코드를 함께 확인한다. 내부 경로·키·예외 원문은 화면 응답에 넣지 않는다. 다른 판이나 가짜 자료로 대신 읽지 않는다. 정정본을 자동 선택하지 않으며 `supersededBy`가 없으면 `null`로 알린다.
+
+## 실행 설정
+
+| research 환경변수 | 값·기본값 |
+|---|---|
+| `RETRIEVAL_SERVICE_MODE` | `disabled`(기본) 또는 `http` |
+| `RETRIEVAL_SERVICE_BASE_URL` | retrieval 내부 HTTP 주소, `http` 모드 필수 |
+| `INTERNAL_API_KEY` | retrieval이 검증하는 내부 키, `http` 모드 필수 |
+| `RETRIEVAL_CONNECT_TIMEOUT` | `2s` |
+| `RETRIEVAL_READ_TIMEOUT` | `60s` (처음 쓰는 판의 S3 다운로드 고려) |
+
+`http` 모드의 주소·키 누락, 잘못된 주소·모드, 양수가 아닌 timeout은 기동 시 실패한다. `disabled`에서는 앱은 기동하지만 세 조회 API는 `503 F002`로 응답한다. 샘플 재무 자료를 반환하지 않는다.
+
+인프라는 research에 mode·주소·내부 키를 주입하고 research → retrieval 네트워크 접근, retrieval의 S3 버킷·읽기 권한을 확인해야 한다. 이 작업은 인프라 매니페스트를 변경하지 않는다. 실제 운영 S3·실데이터 연동 검증은 #311에서 수행한다.
+
+현재 `infra/k8s/research.yaml`에는 내부 키가 연결되어 있지만 조회 mode·주소가 없다. 인프라 반영 시 research에 `RETRIEVAL_SERVICE_MODE=http`, `RETRIEVAL_SERVICE_BASE_URL=http://retrieval:8000`을 추가한다. 반영 전에는 기본 `disabled`이므로 조회 API가 `503 F002`로 응답한다.
+
+## 후속·보류
+
+- 주석 번호로 표 찾기 `GET /api/v1/filings/tables?rceptNo=&noteNo=`: 내부 API가 없어 구현을 보류한다. 주석 role 표를 만드는 #305와 번호로 찾는 계약은 구분한다. 미구현 API에 `200 data: null`을 반환하지 않는다.
+- 주석 표의 행·부호 규칙은 #305를 따른다. 이번에는 원본 부호를 보존하고 확장 필드를 받을 수 있도록 한다.
+- 분석·질문·보고서 공통 지표: 공식·기간·연결/별도·누락/분모 0·반올림 기준과 담당 계층을 정한 뒤 별도 설계한다.
+- 화면 명세의 판 정보·410 처리·주석 미지원 표기는 프론트 담당과 맞춘다. 캔버스 `rowKeys`·`datasetVersion` 저장·행 재매핑·열기 `warnings` 추가는 제외한다.
+- 코드 계약 테스트와 로컬 기동 확인만으로 운영 적재 검증을 완료했다고 판단하지 않는다. 실제 활성 판·S3·DART 값 대조는 #311 범위다.

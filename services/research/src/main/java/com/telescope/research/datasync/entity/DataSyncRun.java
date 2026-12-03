@@ -45,6 +45,13 @@ public class DataSyncRun extends BaseTimeEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     private String warnings;
 
+    /**
+     * 이 실행이 받은 공용 문서 목록 JSON(준비·실패 모두, 원본·문서 JSON 위치 포함, #288). 추적용 기록이라 관리자 API에는 싣지 않는다.
+     * 실행 전·기존 이력은 null이고, 성공 결과와 함께 한 번 저장한다.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private String documents;
+
     private DataSyncRun(String source, Long jobId, Long requestedBy) {
         this.source = source;
         this.jobId = jobId;
@@ -54,6 +61,14 @@ public class DataSyncRun extends BaseTimeEntity {
     /** 정기공시 XBRL 적재 실행을 만든다. */
     public static DataSyncRun dartXbrl(Long jobId, Long requestedBy) {
         return new DataSyncRun(SOURCE_DART_XBRL, jobId, requestedBy);
+    }
+
+    /** 받은 공용 문서 목록을 남긴다. 한 번만 저장한다. */
+    public void recordDocuments(String documentsJson) {
+        if (documents != null) {
+            throw new IllegalStateException("적재 실행 문서 목록이 이미 저장됐습니다: runId=" + id);
+        }
+        documents = Objects.requireNonNull(documentsJson);
     }
 
     public void recordWarnings(String warningsJson) {

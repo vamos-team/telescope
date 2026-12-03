@@ -1,11 +1,12 @@
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date
+from types import MappingProxyType
 from typing import Any
 
 from job_shell.jobs.models import Job, JobType
-from job_shell.jobs.pipeline import JobContext
+from job_shell.jobs.pipeline import DataVersionScope, JobContext
 from job_shell.jobs.repository import JobRepository
 from job_shell.jobs.worker import SHUTDOWN_ERROR_MESSAGE, JobWorker, QueuedJob, WorkerUnavailableError
 
@@ -34,6 +35,8 @@ class JobService:
         as_of_date: date | None = None,
         allowed_document_version_ids: Iterable[str] | None = None,
         idempotency_key: str | None = None,
+        data_version: DataVersionScope | None = None,
+        allowed_document_keys: Mapping[str, str] | None = None,
     ) -> str:
         """작업을 만들고 큐에 넣은 뒤 job_id를 돌려준다.
 
@@ -41,6 +44,9 @@ class JobService:
         그 job_id를 돌려준다(요청 내용은 쓰지 않는다). backend가 시작 응답을 못 받았을 때 다시 보내도 두 번 돌지 않게
         하려는 것이다(데이터 적재 #135, 분석·예측 #216). 이미 있는 작업은 워커가 종료 중이어도 돌려준다. 새로 만들 때만
         워커가 받을 수 있는지 본다.
+
+        data_version·allowed_document_keys는 ctx에 읽기 전용으로 고정한다(#332). 키 매핑은 복사해 두므로 부르는 쪽이
+        나중에 바꿔도 작업에는 영향이 없다.
         """
         job_id = (
             str(uuid.uuid5(_IDEMPOTENCY_NAMESPACE, f"{job_type.value}:{idempotency_key}"))
@@ -55,6 +61,8 @@ class JobService:
                 if allowed_document_version_ids is not None
                 else None
             ),
+            data_version=data_version,
+            allowed_document_keys=MappingProxyType(dict(allowed_document_keys or {})),
         )
         if not self._worker.supports(job_type):
             # TODO(#86 후속): 분석·예측 파이프라인이 ai 등록 함수에 붙으면 이 거절은 생기지 않는다

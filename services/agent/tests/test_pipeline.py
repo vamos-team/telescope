@@ -319,15 +319,42 @@ def test_review_doc_cites_outside_allowed_documents_are_dropped():
 
 
 def test_empty_allowed_documents_drop_every_review_doc_cite():
-    # 허용 문서가 0개면 문서 근거는 하나도 통과하지 않는다. 전체 문서로 되돌리지 않는다
+    # 허용 문서가 0개면 문서 근거는 하나도 통과하지 않는다. 글이 하나도 없으니 실패하고, 전체 문서로 되돌리지 않는다
     ctx = JobContext(job_id="j2", as_of_date=AS_OF, allowed_document_version_ids=frozenset())
     model, llm = FakeModel(), FakeLLM(_draft(_question()))
-    result = P.run_prediction(ctx, PAYLOAD, predict=model, backend="fake", llm=llm, fin_source=lambda c, d: _rows(),
-                              doc_source=lambda c, a, cl: [], target=TARGET)
-    assert model.seen.input_2_chunks == []
+    with pytest.raises(PipelineError, match="IR·뉴스 문장이 없어"):
+        P.run_prediction(ctx, PAYLOAD, predict=model, backend="fake", llm=llm, fin_source=lambda c, d: _rows(),
+                         doc_source=lambda c, a, cl: [], target=TARGET)
+    assert model.seen is None and not llm.calls
+
+
+def test_table_and_text_are_both_required():
+    # 최소 입력: 재무 격자 하나 + 글 하나. 글만 있거나 표만 있으면 실패한다
+    with pytest.raises(PipelineError, match="재무 수치가 없어"):
+        _run(FakeLLM(_draft(_question())), rows=[])
+    no_ir = _evidence_payload(
+        {"cite": CLAIM_CITE, "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18"})
+    with pytest.raises(PipelineError, match="IR·뉴스 문장이 없어"):
+        _run(FakeLLM(_draft(_question())), docs=lambda ctx, a, c: [], payload=no_ir)
+
+
+def test_source_warnings_reach_meta():
+    model, llm = FakeModel(), FakeLLM(_draft(_question()))
+    result = P.run_prediction(CTX, PAYLOAD, predict=model, backend="fake", llm=llm,
+                              fin_source=lambda c, d: P.Fetched(_rows(), ["재무 경고"]),
+                              doc_source=lambda c, a, cl: P.Fetched(_docs(c, a, cl), ["문서 경고"]), target=TARGET)
+    assert {"재무 경고", "문서 경고"} <= set(result["meta"]["warnings"])
+
+
+def test_fin_row_without_cite_feeds_the_model_but_is_never_cited():
+    rows = [r if (r.account, r.period) != ("op_income", "2025Q4") else r.model_copy(update={"cite": None}) for r in _rows()]
+    model, llm = FakeModel(), FakeLLM(_draft(_question()))
+    result = _run(llm, model, rows=rows)
+    grid = model.seen.input_1_dashboard
+    assert grid.fin_grid["op_income"][grid.quarters.index("2025Q4")] is not None
     sent = json.loads(llm.calls[0][1]["content"])
-    assert all(not e["cite"].startswith("[doc:") for c in sent["claims"] for e in c["evidence"])
-    assert "허용 문서 밖의 검토 근거 1개를 뺐습니다" in result["meta"]["warnings"]
+    assert all(c["cite"] for c in sent["citable"])
+    assert all(x["cite"] for x in result["assumptions"])
 
 
 def test_allowed_doc_text_is_citable_even_when_review_has_the_cite():
