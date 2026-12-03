@@ -195,7 +195,7 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
 
         <!-- 인사이트: 연간 인사이트 + 관련 뉴스 -->
         <template v-else>
-          <div class="sech first"><h3>연간 인사이트 <small>2025 · {{ LAYOUT.insights.length }}</small></h3><span class="tag ai">AI 해석</span></div>
+          <div class="sech first"><h3>연간 인사이트 <small>2025 · {{ LAYOUT.insights.length }}</small></h3></div>
           <div class="dgrid hrow">
             <section v-for="id in LAYOUT.insights" :key="id" class="dk icard2" :class="span(id)" v-bind="pk(dashPick(id))">
               <span class="lk">대시보드</span>

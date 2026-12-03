@@ -77,9 +77,10 @@ function edit(r: number, c: number, e: Event) {
     </header>
     <p v-if="lost" class="empty" role="alert">원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
     <p v-else-if="!t" class="empty" role="status">표를 불러오는 중…</p>
-    <p v-else-if="!t.rows.length || !rows.length" class="empty">표에 값이 없습니다.</p>
     <template v-else>
-    <div class="tw nodrag nowheel">
+    <p v-if="!t.rows.length" class="empty">표에 값이 없습니다.</p>
+    <p v-else-if="!rows.length" class="empty">{{ status.lostRows ? "저장한 행을 원본 표에서 찾지 못했습니다." : "표시할 행이 없습니다." }}</p>
+    <div v-else class="tw nodrag nowheel">
       <table class="g"><thead><tr>
         <th @click="cycleSort('label')">계정</th>
         <th v-for="c in card.cols" :key="c" @click="cycleSort(c)">{{ t.cols[c] }}</th>
