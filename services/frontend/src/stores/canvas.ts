@@ -39,7 +39,7 @@ const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minut
 // memo: 카드 메모 (카드에 직접 적은 메모). 메모는 한 종류이고, 지시 · 근거 · 의견은 분석(검토)에서 에이전트가 가린다
 export interface TableCard { id: string; kind: "table"; tableId: string; rows: number[]; cols: number[];
   vcol: number; edits: Record<string, number | null>; sort: { key: string | number; desc: boolean } | null;
-  checked: boolean; x: number; y: number; memo?: string }
+  checked: boolean; x: number; y: number; memo?: string; autoEvidence?: boolean }
 export interface CompareCard { id: string; kind: "compare"; sources: string[]; x: number; y: number; version: number; memo?: string }
 export interface DocCard { id: string; kind: "doc"; docId: string; x: number; y: number; memo?: string }
 // 메모 카드 (F-07): 다른 카드에 선으로 이어 다는 메모. 카드 메모 칸은 없음
@@ -144,6 +144,14 @@ const writeH = (all: Record<string, string[]>) => { try { localStorage.setItem(H
 const SERVER_ANALYSES_MAX = 20;
 const readAll = (): Record<string, Saved> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; } };
 const writeAll = (all: Record<string, Saved>) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* 저장 불가(사생활 보호 모드 등): 화면에서만 유지 */ } };
+const readAutoEv = (canvasId: string): Set<string> => {
+  if (!canvasId) return new Set();
+  try { return new Set(JSON.parse(localStorage.getItem(`${KEY}:auto-ev:${canvasId}`) ?? "[]") as string[]); } catch { return new Set(); }
+};
+const writeAutoEv = (canvasId: string, ids: Iterable<string>) => {
+  if (!canvasId) return;
+  try { localStorage.setItem(`${KEY}:auto-ev:${canvasId}`, JSON.stringify([...new Set(ids)])); } catch { /* 저장 불가 */ }
+};
 const now = () => new Date().toISOString();
 const ACT: Record<string, string> = { add_card: "공시 표를 올림", add_doc: "자료를 올림", add_memo: "메모를 남김", edit_memo: "메모를 고침", set_card_memo: "카드 메모를 고침", set_link_memo: "선 메모를 고침", add_dash: "대시보드를 올림",
   create_compare: "비교 카드를 만듦", add_link: "카드를 연결함", remove_link: "연결을 지움",
@@ -401,6 +409,8 @@ export const useCanvas = defineStore("canvas", {
       }
       if (reload !== serverReload) return;
       const { cards, links } = fromSnapshot(snapshot, nameOfUser);
+      const autoEv = readAutoEv(canvasId);
+      for (const c of cards) if (c.kind === "table" && autoEv.has(c.id)) c.autoEvidence = true;
       const docIds = cards.flatMap((c) => c.kind === "doc" ? [c.docId] : []);
       await this.loadServerDocs(docIds);
       if (reload !== serverReload) return;
@@ -910,6 +920,7 @@ export const useCanvas = defineStore("canvas", {
     clear() {
       if (this.blocked() || !this.cards.length) return;
       this.cards = []; this.links = []; this.selected = [];
+      writeAutoEv(this.canvasId, []);
       this.emit({ type: "clear_cards" });
     },
     removeRow(id: string, r: number) {
@@ -1037,6 +1048,9 @@ export const useCanvas = defineStore("canvas", {
       this.cards = this.cards.filter((c) => c.id !== id);
       this.selected = this.selected.filter((s) => s !== id);
       this.openCharts.delete(id);
+      if (c?.kind === "table" && c.autoEvidence) {
+        writeAutoEv(this.canvasId, this.cards.filter((x): x is TableCard => x.kind === "table" && !!x.autoEvidence).map((x) => x.id));
+      }
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.sources = c.sources.filter((s) => s !== id);
       this.emit({ type: "remove_card", card_id: id });
     },
@@ -1142,6 +1156,9 @@ export const useCanvas = defineStore("canvas", {
           }
           const newId = this.addTableCard(src.tableId, rows, cols, vcol, pos);
           if (newId) {
+            const added = this.cards.find((c): c is TableCard => c.id === newId && c.kind === "table");
+            if (added) added.autoEvidence = true;
+            writeAutoEv(this.canvasId, this.cards.filter((x): x is TableCard => x.kind === "table" && !!x.autoEvidence).map((x) => x.id));
             cardIds.push(newId);
             this.addLink(newId, dash.id);
             created++;
@@ -1156,6 +1173,9 @@ export const useCanvas = defineStore("canvas", {
           // 원본 표를 불러오지 못해도 빈 표 카드를 만들어 연결한다(TableNode가 "원본을 찾을 수 없습니다" 안내 표시).
           const newId = this.addTableCard(src.tableId, [], [], 0, pos);
           if (newId) {
+            const added = this.cards.find((c): c is TableCard => c.id === newId && c.kind === "table");
+            if (added) added.autoEvidence = true;
+            writeAutoEv(this.canvasId, this.cards.filter((x): x is TableCard => x.kind === "table" && !!x.autoEvidence).map((x) => x.id));
             cardIds.push(newId);
             this.addLink(newId, dash.id);
           }
@@ -1167,10 +1187,10 @@ export const useCanvas = defineStore("canvas", {
       }
       return { created, linked, failed, cardIds };
     },
-    /** 대시보드 산출 근거 점선으로만 연결되어 있고 다른 연결·비교표·메모·수정값이 없는 순수 근거 표인지 여부 */
+    /** 대시보드 '근거 펼치기'로 자동 생성되어 산출 근거 점선으로만 연결된 순수 근거 표인지 여부(사용자가 직접 올린 표는 제외) */
     isPureDashEvidenceTable(tableCardId: string): boolean {
       const tableCard = this.cards.find((c): c is TableCard => c.id === tableCardId && c.kind === "table");
-      if (!tableCard) return false;
+      if (!tableCard || !tableCard.autoEvidence) return false;
       if (tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0) return false;
       if (this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id))) return false;
       const touched = this.links.filter((l) => l.source === tableCard.id || l.target === tableCard.id);
@@ -1178,7 +1198,7 @@ export const useCanvas = defineStore("canvas", {
       const cardById = new Map(this.cards.map((c) => [c.id, c]));
       return touched.every((l) => !l.memo && !!matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)));
     },
-    /** 대시보드 카드에 펼쳐 둔 근거 표 카드를 접는다(연결을 끊고, 다른 곳에서 쓰지 않는 순수 근거 표 카드는 함께 제거). */
+    /** 대시보드 카드에 펼쳐 둔 근거 표 카드를 접는다(연결을 끊고, 자동 생성된 순수 근거 표만 제거 — 사용자가 직접 추가·연결한 표는 보존). */
     collapseDashEvidence(dashCardId: string): number {
       if (this.blocked()) return 0;
       const dash = this.cards.find((c): c is DashCard => c.id === dashCardId && c.kind === "dash");
@@ -1198,7 +1218,7 @@ export const useCanvas = defineStore("canvas", {
         const usedElsewhere = this.links.some((l) => l.source === tableCard.id || l.target === tableCard.id)
           || this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id));
         const hasUserWork = !!tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0;
-        if (!usedElsewhere && !hasUserWork) this.remove(tableCard.id);
+        if (tableCard.autoEvidence && !usedElsewhere && !hasUserWork) this.remove(tableCard.id);
         collapsed++;
       }
       if (collapsed > 0 && this.error.includes("원본 공시 표")) this.error = "";

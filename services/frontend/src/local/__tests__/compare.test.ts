@@ -583,6 +583,48 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
     expect(isTableMissingError(new SyncError(0, null, null, "network"))).toBe(false);
   });
 
+  it("사용자가 직접 추가해 대시보드에 메모 없이 연결한 표는 근거 접기에서 연결만 끊고 삭제하지 않는다", async () => {
+    setActivePinia(createPinia());
+    const ls = new Map<string, string>();
+    vi.stubGlobal("window", { setTimeout: () => 0 });
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => ls.get(k) ?? null,
+      setItem: (k: string, v: string) => { ls.set(k, v); },
+      removeItem: (k: string) => { ls.delete(k); },
+    });
+    try {
+      const tbl: SourceTable = {
+        table_id: "MANUAL_LINK_SKT:D320000", rcept_no: "20260318000070", company: "SKT", title: "손익계산서", note_no: null,
+        rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+        cols: ["2025"],
+        rows: [
+          { r: 0, label: "영업수익", path: "", grp: "", depth: 0, notes: [], values: [170000], acodes: [null], conceptId: "ifrs-full_Revenue", stdConceptId: "ifrs-full_Revenue" },
+        ],
+        raw: [],
+      };
+      cacheTable(tbl);
+      loadDart({
+        values: [
+          { metric: "rev", company: "SKT", basis: "consolidated", period: "2025", value: 17000000000000, unit: "원", conceptId: "ifrs-full_Revenue", tableId: tbl.table_id },
+        ],
+        missing: [],
+      });
+      const cv = useCanvas();
+      cv.login("1001");
+      await cv.newCanvas({ name: "테스트" });
+      const userCardId = cv.addTableCard(tbl.table_id, [0], [0], 0, { x: 0, y: 0 });
+      const dashId = cv.addDash("pl_rev", { x: 600, y: 0 });
+      cv.addLink(userCardId, dashId);
+      expect(cv.isPureDashEvidenceTable(userCardId)).toBe(false);
+      cv.collapseDashEvidence(dashId);
+      expect(cv.links).toHaveLength(0);
+      expect(cv.cards.some((c) => c.id === userCardId)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      loadDart(FIN as unknown as DashboardData);
+    }
+  });
+
   it("서버 대시보드 값이 비어 있으면 인사이트 패널 제목이 확인 가능한 중립 제목으로 바뀐다", () => {
     try {
       loadDart({ values: [], missing: [] });

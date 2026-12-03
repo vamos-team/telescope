@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 캔버스 위 원본 슬라이스 카드. 원본 값은 store의 SourceTable, 편집은 card.edits 레이어.
 import { computed, ref, watch } from "vue";
-import { api, UNIT_TO_BIL, type SourceTable } from "../../api";
+import { api, isTableMissingError, UNIT_TO_BIL, type SourceTable } from "../../api";
 import { finVersion } from "../../local/dart";
 import { useCanvas, type TableCard } from "../../stores/canvas";
 import CardMemo from "./CardMemo.vue";
@@ -15,16 +15,25 @@ const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as TableCard);
 const isPureDashEvidence = computed(() => { void finVersion.value; return card.value ? cv.isPureDashEvidenceTable(card.value.id) : false; });
 const t = ref<SourceTable | null>(null);
-const lost = ref(false);  // 원본 없음 (없는 표 · 적재 판 변경). 카드는 지우지 않고 저장한 tableId를 보여 줌
+const failedStatus = ref<"missing" | "error" | null>(null);
+const loadErr = computed<"missing" | "error" | null>(() => {
+  if (t.value) return null;
+  const st = card.value ? api.tableStatus(card.value.tableId) : "idle";
+  if (st === "missing" || st === "error") return st;
+  return failedStatus.value;
+});
 // 캔버스를 바꾸면 같은 카드 ID에 다른 표가 올 수 있어 tableId를 감시해 다시 읽음. 늦게 온 이전 응답은 버림
 watch(() => card.value?.tableId, async (id) => {
-  t.value = null; lost.value = false;
+  t.value = null; failedStatus.value = null;
   if (!id) return;
   try {
     const loaded = await api.table(id);
     if (card.value?.tableId === id) t.value = loaded;
-  } catch {
-    if (card.value?.tableId === id) lost.value = true;
+  } catch (err) {
+    if (card.value?.tableId === id) {
+      const st = api.tableStatus(id);
+      failedStatus.value = st === "missing" || st === "error" ? st : (isTableMissingError(err) ? "missing" : "error");
+    }
   }
 }, { immediate: true });
 
@@ -72,10 +81,11 @@ function edit(r: number, c: number, e: Event) {
     <header class="drag-handle">
       <template v-if="t"><span class="co">공시 {{ t.company }}</span><div class="t"><b>{{ t.title }}</b><small>{{ t.basis }} / {{ t.period || t.rcept_no }}</small></div>
         <button class="nodrag txt" @click="cv.openSource(card.tableId, [], card.id)" title="원본 표에서 행 고르기">원본</button></template>
-      <template v-else><span class="co">공시</span><div class="t"><b>{{ lost ? "원본 없음" : "공시 표" }}</b><small>{{ card.tableId }}</small></div></template>
+      <template v-else><span class="co">공시</span><div class="t"><b>{{ loadErr === "error" ? "조회 실패" : loadErr === "missing" ? "원본 없음" : "공시 표" }}</b><small>{{ card.tableId }}</small></div></template>
       <button v-if="!isPureDashEvidence" class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>
     </header>
-    <p v-if="lost" class="empty" role="alert">원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
+    <p v-if="loadErr === 'error'" class="empty" role="alert">공시 표를 불러오지 못했습니다. 잠시 후 다시 시도하세요.</p>
+    <p v-else-if="loadErr === 'missing'" class="empty" role="alert">원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
     <p v-else-if="!t" class="empty" role="status">표를 불러오는 중…</p>
     <template v-else>
     <p v-if="!t.rows.length" class="empty">표에 값이 없습니다.</p>

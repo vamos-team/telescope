@@ -51,9 +51,16 @@ export const getCachedTable = (id: string) => {
 };
 export const clearTableCache = () => { CACHED_TABLES.clear(); };
 export const table = (id: string) => {
-  const t = CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id); if (!t) throw new Error(`table ${id} not found`); return t;
+  const t = FILING_SYNC_MODE === "server"
+    ? CACHED_TABLES.get(id)
+    : (CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id));
+  if (!t) throw new Error(`table ${id} not found`);
+  return t;
 };
-export const tryTable = (id: string) => CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id);
+export const tryTable = (id: string) =>
+  FILING_SYNC_MODE === "server"
+    ? CACHED_TABLES.get(id)
+    : (CACHED_TABLES.get(id) ?? TABLES.get(id) ?? DASH_TABLES.get(id));
 
 // ---------- 검색: 문자 bigram BM25 + 개념 사전 확장, RRF ----------
 const IDX = [...TABLES.values()].flatMap((t) => t.rows.map((row) => ({ t, r: row.r, label: row.label })));
