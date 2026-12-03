@@ -262,7 +262,7 @@ function focusCard(id: string) {
   setTimeout(() => { if (cv.focus === id) cv.focus = null; }, 2000);
 }
 
-// 자동 배치: 연결된 순서에 따라 왼쪽→오른쪽 가로 배치. 한 카드로 들어오는 선이 여러 개(비교·대시보드 포함)면 그 근거들을 세로로 줄 세우고 대상 카드를 세로 가운데에 맞춤
+// 자동 배치: 연결된 묶음 안에서는 왼쪽→오른쪽(근거 여러 개는 세로 정렬 + 대상 가운데), 서로 연결되지 않은 묶음·독립 카드는 가로로 나란히 배치
 const GAP = 60;
 function arrange() {
   stopFollowingByUser();
@@ -304,7 +304,8 @@ function arrange() {
     connectedComps.push(comp);
   }
 
-  let baseY = 40;
+  const baseY = 40;
+  let curX = 40;
   for (const comp of connectedComps) {
     // 위상 컬럼(가로 순서) 계산 — 순환이 있어도 comp.length 이내로 종료
     const col = new Map<string, number>(comp.map((id) => [id, 0]));
@@ -330,18 +331,19 @@ function arrange() {
     const cols: string[][] = Array.from({ length: maxCol + 1 }, () => []);
     for (const id of comp) cols[col.get(id) ?? 0].push(id);
 
-    // 열별 x 좌표
+    // 열별 x 좌표 (서로 연결되지 않은 묶음은 가로로 이어서 배치)
     const colX: number[] = [];
-    let cxPos = 40;
+    let cxPos = curX;
+    let compRight = curX;
     for (let ci = 0; ci <= maxCol; ci++) {
       colX[ci] = cxPos;
       const w = cols[ci].length ? Math.max(...cols[ci].map((id) => size(id).width)) : 400;
+      compRight = Math.max(compRight, cxPos + w);
       cxPos += w + GAP * 2;
     }
 
     // 왼쪽 열부터 오른쪽 열로 배치: 부모가 여럿이거나 하나일 때 모두 부모 세로 범위의 가운데에 정렬
     const span = new Map<string, { top: number; bottom: number }>();
-    let compBottom = baseY;
     for (let ci = 0; ci <= maxCol; ci++) {
       const list = [...cols[ci]].sort((a, b) => {
         const avg = (id: string) => {
@@ -361,7 +363,6 @@ function arrange() {
         cv.move(id, colX[ci], y);
         span.set(id, { top: y, bottom: y + h });
         curY = y + h + GAP;
-        compBottom = Math.max(compBottom, y + h);
       }
     }
 
@@ -373,19 +374,17 @@ function arrange() {
         const h = size(rootId).height;
         const y = Math.max(baseY, Math.round((Math.min(...chSpans.map((s) => s.top)) + Math.max(...chSpans.map((s) => s.bottom))) / 2 - h / 2));
         cv.move(rootId, colX[0], y);
-        compBottom = Math.max(compBottom, y + h);
       }
     }
 
-    baseY = compBottom + GAP * 1.5;
+    curX = compRight + GAP * 2.5;
   }
 
-  // 연결이 없는 독립 카드들은 아래에 가로로 정리
-  let ix = 40;
+  // 연결이 없는 독립 카드들도 같은 행에 가로로 나란히 배치
   for (const id of isolated) {
     const s = size(id);
-    cv.move(id, ix, baseY);
-    ix += s.width + GAP;
+    cv.move(id, curX, baseY);
+    curX += s.width + GAP;
   }
   setTimeout(() => { flow.updateNodeInternals(); flow.fitView({ padding: 0.1, duration: 300 }); }, 200); // ponytail: Vue Flow가 위치를 반영할 때까지 고정 지연. 어긋나면 늘리기
 }
@@ -604,9 +603,15 @@ const key = (e: KeyboardEvent) => {
     const step = e.shiftKey ? 50 : 10;
     for (const id of pickedIds()) { const c = cv.cards.find((k) => k.id === id); if (c) cv.move(id, c.x + dir[0] * step, c.y + dir[1] * step); }
   }
-  // Delete · Backspace: 고른 선 끊기 (연결 바의 연결 해제와 같은 조건)
-  if ((e.key === "Delete" || e.key === "Backspace") && link.value && linkOwn.value && cv.canEdit && view.value === "canvas" && !typing()) {
-    e.preventDefault(); cv.removeLink(link.value.id); selLink.value = null;
+  // Delete · Backspace: 고른 선 끊기 또는 고른 카드(단일·다중) 삭제
+  if ((e.key === "Delete" || e.key === "Backspace") && cv.canEdit && view.value === "canvas" && !typing() && !cv.overlay.tableId && !infoOpen.value) {
+    if (link.value && linkOwn.value) {
+      e.preventDefault(); cv.removeLink(link.value.id); selLink.value = null;
+    } else if (pickedIds().length) {
+      e.preventDefault();
+      for (const id of [...pickedIds()]) cv.remove(id);
+      if (active.value && !cv.cards.some((c) => c.id === active.value)) active.value = null;
+    }
   }
   if (e.key === "Escape" && !typing()) {
     if (infoOpen.value) infoOpen.value = false;

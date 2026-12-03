@@ -65,7 +65,7 @@ function edit(r: number, c: number, e: Event) {
 
 <template>
   <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card" data-src="dart" :class="{ focus: cv.focus === card.id }">
+  <section v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
       <template v-if="t"><span class="co">공시 {{ t.company }}</span><div class="t"><b>{{ t.title }}</b><small>{{ t.basis }} / {{ t.period || t.rcept_no }}</small></div>

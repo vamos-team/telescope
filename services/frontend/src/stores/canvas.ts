@@ -1,6 +1,6 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
-import { defineStore } from "pinia";
+import { acceptHMRUpdate, defineStore } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc } from "../api";
 import { panelEvidenceSources, panelOf } from "../local/dashboard";
 import { load as loadDart } from "../local/dart";
@@ -1098,7 +1098,7 @@ export const useCanvas = defineStore("canvas", {
         this.removeLink(linkId);
         const usedElsewhere = this.links.some((l) => l.source === tableCard.id || l.target === tableCard.id)
           || this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id));
-        const hasUserWork = !!tableCard.memo || Object.keys(tableCard.edits).length > 0;
+        const hasUserWork = !!tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0;
         if (!usedElsewhere && !hasUserWork) this.remove(tableCard.id);
         collapsed++;
       }
@@ -1132,3 +1132,5 @@ export const useCanvas = defineStore("canvas", {
     },
   },
 });
+
+if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));
