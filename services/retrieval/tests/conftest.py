@@ -23,7 +23,10 @@ def data_root(tmp_path_factory) -> Path:
 
 @pytest.fixture
 def cur(data_root: Path):
-    con = duckdb.connect(str(data_root / FIXTURE), read_only=True)
+    # 앱이 같은 파일을 열어 둔 채면 설정이 같아야 열린다(DuckDB 제약). 앱과 같은 상한으로 연다.
+    s = Settings(internal_api_key=API_KEY)
+    con = duckdb.connect(str(data_root / FIXTURE), read_only=True,
+                         config={"memory_limit": s.duckdb_memory_limit, "threads": s.duckdb_threads})
     yield con.cursor()
     con.close()
 
