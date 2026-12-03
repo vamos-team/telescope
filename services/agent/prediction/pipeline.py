@@ -1,6 +1,6 @@
 """PREDICTION(질문) 파이프라인: ① 입력 조립 → ② 예측모델 → ③ 가정 → ④ 신호 보고서 → ⑤ 질문(LLM) → ⑥ 확인.
 
-설계: docs/ai/prediction.md. 재무 수치와 문서 조각은 retrieval이 주는 함수로 받는다(이 모듈은 DuckDB·Chroma를 열지 않는다).
+설계: docs/ai/prediction-agent.md. 재무 수치와 문서 조각은 retrieval이 주는 함수로 받는다(이 모듈은 DuckDB·Chroma를 열지 않는다).
 기준 시점은 JobContext에서만 읽고, 그 이후 자료는 쓰지 않는다. 빈 결과를 전체 자료로 되돌리지 않는다.
 """
 
@@ -137,7 +137,7 @@ def in_doc_scope(cite: str | None, allowed_ids: frozenset[str] | None) -> bool:
 def review_cites(
     review: dict[str, Any], as_of: date, allowed_ids: frozenset[str] | None
 ) -> tuple[dict[str, ReviewCite], list[dict[str, Any]], int, int]:
-    """검토 결과를 근거 항목마다 발행일과 허용 문서 범위로 거른다(prediction.md 3.8).
+    """검토 결과를 근거 항목마다 발행일과 허용 문서 범위로 거른다(prediction-agent.md 3.8).
 
     같은 cite를 여러 항목이 써도 항목마다 따로 본다. 통과한 항목만 남긴 주장 목록(모델·LLM 입력용)과
     cite → 내용·발행일(인용 가능 목록용)을 함께 돌려준다. 주장 본문은 그대로 둔다.
@@ -229,7 +229,7 @@ def assemble(
     picked = {k: v for k, v in picked.items() if k[1] in periods}
     fin_grid = {a: [picked[(a, p)].value if (a, p) in picked else None for p in periods] for a in FIN_ACCOUNTS}
 
-    # 주장 근거는 검토 결과에서 발행일을 확인한 것만, 문서 조각은 허용 문서의 doc: cite만 넣는다(prediction.md 3.8)
+    # 주장 근거는 검토 결과에서 발행일을 확인한 것만, 문서 조각은 허용 문서의 doc: cite만 넣는다(prediction-agent.md 3.8)
     candidates = [
         # claims는 항목마다 발행일을 확인한 것(review_cites). 같은 cite라도 그 항목의 발행일을 쓴다
         DocChunk(cite=e["cite"], source_type=EVIDENCE_SOURCE_TYPE[e["source"]],
@@ -282,7 +282,7 @@ def build_assumptions(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """태그마다 그 계정의 가장 최근 분기 공시값. LLM을 거치지 않는다.
 
-    그 칸의 cite가 검토 결과에 있을 때만 만든다. 캔버스에 없는 칸은 research가 범위(C10)에서 빼기 때문이다(prediction.md 3.8).
+    그 칸의 cite가 검토 결과에 있을 때만 만든다. 캔버스에 없는 칸은 research가 범위(C10)에서 빼기 때문이다(prediction-agent.md 3.8).
     """
     out, warnings = [], []
     for tag in tags:
@@ -502,7 +502,7 @@ def run_prediction(
         log.exception("예측모델 실행 실패")
         raise PipelineError("예측 모델을 실행하지 못했습니다.") from None
 
-    # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(prediction.md 3.8)
+    # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(prediction-agent.md 3.8)
     cell_cites = {k: r.cite for k, r in a.rows.items() if r.cite in reviewed}
     signals = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
     assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags, reviewed)
