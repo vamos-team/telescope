@@ -209,9 +209,9 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 
 | 카드 | 처리 |
 |---|---|
-| `table` | 고른 행·열의 셀마다 근거 줄 한 개. 값은 retrieval 재무 수치 조회로 받는다. 공시일과 열의 기간이 기준 시점 이하인 값만. `data_version`이 없으면 건너뛰고 `NO_DATA_VERSION`을 남긴다 |
+| `table` | 고른 행·열의 셀마다 근거 줄 한 개. 값은 retrieval MCP `get_filing_table`로 받는다(`analysis/retrieval.py`). 공시일과 열의 기간이 기준 시점 이하인 값만. `data_version`이 없으면 건너뛰고 `NO_DATA_VERSION`을 남긴다. 표가 없거나 정정공시로 빠졌으면 건너뛰고 `TABLE_NOT_FOUND`·`TABLE_GONE`을 남긴다. 그 밖의 retrieval 오류는 작업 실패다 |
 | `compare`, `chart` | 근거 줄을 만들지 않는다. 원본 표 카드의 줄을 가리킨다 |
-| `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다 |
+| `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 문서는 발행일로만 거른다. 기준 시점 전에 발행된 계획·전망 수치는 기간(분기 또는 연도)이 기준 시점 뒤여도 쓴다. 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다 |
 | `dash` | 건너뛰고 `DASH_NOT_SUPPORTED`를 남긴다 |
 | `memo`, 카드 메모, 선 메모 | 근거 줄이 아니다. 문장으로 나눠 `memo_sentences`에 넣는다 |
 
@@ -222,6 +222,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 | `lines`, 표 카드의 고른 열 전체 값 | `facts`, `code_findings` |
 
 - 단위 변환(원 → 십억원), 증감률, 크게 움직인 계정(`moves`, 최대 5개)을 계산한다.
+- 증감의 기준 값은 카드 열 순서대로 보아, 기준 열과 기간 길이(3개월·누적·시점)와 단위가 같고 기간이 다른 첫 열에서 고른다. 3개월 값과 누적 값을 서로 빼지 않는다.
 - 사실의 `cite`는 비교 열 셀이다. 두 공시의 값을 섞으면 발행일이 가장 늦은 근거를 붙인다(K6).
 - 연결·별도가 섞인 비교, 사용자 수정값, 연결이 없는 카드를 `code_findings`로 남긴다.
 
@@ -319,15 +320,15 @@ services/agent/analysis/prompts/
 
 - LLM 주입 방식: `Callable[[messages, json_schema], Any]`(`prediction/questions.py`의 `LLM`). 공급자를 코드에 고정하지 않는다.
 - 글 속 숫자 검사: `prediction/pipeline.py`의 `numbers`, `unsupported`. 구현 이슈에서 두 파이프라인이 함께 쓰는 모듈로 옮긴다.
-- retrieval 호출: 질문 예측처럼 함수로 주입한다. 테스트는 가짜 함수로 한다.
+- retrieval 호출: 질문 예측처럼 함수로 주입한다. 테스트는 가짜 함수로 한다. 표 카드 함수는 retrieval MCP 클라이언트(`fastmcp==4.2.6`, 범위는 `X-Scope-*` 헤더)로 구현했다(#329).
 
 ## 8. 선행 조건
 
 | # | 내용 | 막히는 곳 | 담당 |
 |---|---|---|---|
-| P1 | retrieval 두 경로가 아직 `501`이다(`services/retrieval/stores.py` TODO) | ①, ④ 전체 | ai(retrieval) |
-| P2 | 표 카드 cite(`tableId`·행·열)와 DuckDB 셀의 대응이 정해지지 않았다(agent-pipeline.md G1). 지금 재무 수치 조회는 회사와 기준 시점만 받는다 | ① 표 카드, 질문 예측의 가정 | ai(retrieval) + frontend + backend |
-| P3 | 재무 수치 조회가 데이터 판(`dataVersion`)을 받지 않는다(agent-pipeline.md G4) | ① | ai(retrieval) |
+| P1 | ~~retrieval 두 경로가 아직 `501`이다~~ → #300에서 MCP 도구 5개로 구현. 표 카드는 #329에서 연결했다. 문서 검색은 임베딩 모델과 `doc_version`이 작업 요청에 실려야 연결할 수 있다(api-spec 4장) | ④ 문서 검색 | ai + backend |
+| P2 | ~~표 카드 cite와 DuckDB 셀의 대응~~ → `get_filing_table`의 행·열 번호가 표 카드의 `rows`·`cols`와 같다(#300, #329). 열 끝 날짜로 분기를, 열 길이로 3개월·누적을 정한다 | 해결 | — |
+| P3 | ~~재무 수치 조회가 데이터 판을 받지 않는다~~ → `X-Scope-Data-Version-Id`·`X-Scope-Duckdb-Path` 헤더(#300) | 해결 | — |
 | P4 | ChromaDB 조각 메타데이터에 `document_version_id`가 없다(document-loading.md "남은 것"). 그래서 허용 문서 필터와 `[doc:{id}]` cite를 만들 수 없다 | ④ | ai(ingest) + backend |
 | P5 | 업로드한 사내 자료는 ChromaDB에 넣지 않는다. 읽는 경로가 없다 | ④ 사내 자료 근거 | ai + backend |
 | P6 | 업로드 자료를 외부 LLM에 보낼 범위가 정해지지 않았다(#290) | ③, ⑤, ⑥ 입력 | docs(#290) |
