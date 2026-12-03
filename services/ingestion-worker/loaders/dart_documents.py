@@ -192,7 +192,7 @@ def _document(folder: Path, meta: dict, valid_to: str | None, out_dir: Path, hav
     source = {"doc_type": "DART", "corp_code": meta["corp_code"], "period": f"{year}Q{_QUARTER[month]}",
               "rcept_no": rcept_no, "report_code": meta["report_code"], "report_nm": meta.get("report_nm", ""),
               "published_date": _date(rcept_no), "valid_to": valid_to, "file": f"{SOURCE}/{meta['corp_code']}/{zp.name}"}
-    saved = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+    saved = repair.read_json(out)
     sha = _sha256(zp)
     same = (bool(saved) and saved["source"]["encoder"] == ENCODER_VERSION and saved["source"]["sha256"] == sha
             and saved["source"].get("rule_version", saved["source"].get("doc_version")) == RULE_VERSION)

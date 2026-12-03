@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -37,10 +38,19 @@ public class PublicDocumentRegistrar {
             "DART", "DART 전자공시",
             "PRELIM", "DART 전자공시",
             "IR", "회사 IR");
+    /** 분석의 주된 근거인 공시·IR. 잠정실적 글({@code PRELIM})은 보조 자료라 넣지 않는다. */
+    private static final Set<String> FILING_TYPES = Set.of("DART", "IR");
     private static final int TITLE_MAX = 255;
 
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository versionRepository;
+
+    /** 새로 적재한 문서에 공시·IR이 하나도 없는데 이 판에는 있는지. 그대로 판을 바꾸면 분석 근거에서 공시·IR이 모두 빠진다(#339). */
+    @Transactional(readOnly = true)
+    public boolean wouldLoseFilings(Long dataVersionId, List<PublicDocument> loaded) {
+        return loaded.stream().noneMatch(d -> FILING_TYPES.contains(d.documentType()))
+                && versionRepository.existsInDataVersion(dataVersionId, FILING_TYPES);
+    }
 
     /**
      * 공용 문서를 등록하고 문서 버전 번호를 돌려준다. 같은 내용 버전이 두 번 오면 하나로 친다. 순서는 받은 순서다.

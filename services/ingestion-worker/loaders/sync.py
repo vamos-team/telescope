@@ -19,9 +19,11 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     data_dir = raw_dir.parent
     chroma = ir_documents._env("CHROMA_URL")
     chroma = str(data_dir / "chroma") if chroma == "local" else chroma
+    model = ir_documents._env(ir_documents.MODEL_ENV)
     stats["prelim"] = _prelim(out, raw_dir, corps)
-    if not chroma:
-        log.error("CHROMA_URL이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)")
+    if not chroma or not model:
+        log.error("%s이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)",
+                  "CHROMA_URL" if not chroma else ir_documents.MODEL_ENV)
         try:
             stats["statements"] = repair.sync_statements(raw_dir, out)
         except Exception:
@@ -50,7 +52,8 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     except Exception as e:
         log.exception("원문 표 적재 실패")
         stats["doc_tables"] = {"error": type(e).__name__}
-        stats["dart_documents"] = {**(stats.get("dart_documents") or {}), "error": type(e).__name__}
+        for name in {"documents" if i.get("docType") == "IR" else "dart_documents" for i in items if i.get("docJson")} or {"dart_documents"}:
+            stats[name] = {**(stats.get(name) or {}), "error": type(e).__name__}
         for i in items:
             if i.get("docJson"):
                 i.update(ready=False, reason=f"doc_tables_failed:{type(e).__name__}")
@@ -62,8 +65,7 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
         stats["prelim_documents"] = {"error": type(e).__name__}
     stats["failedSteps"] = [k for k in ("documents", "dart_documents", "repair", "prelim_documents")
                             if isinstance(stats.get(k), dict) and "error" in stats[k]]
-    model = ir_documents._env(ir_documents.MODEL_ENV)
-    stats["embed"] = f"{model}@{ir_documents.revision_of(model)}" if model else None
+    stats["embed"] = f"{model}@{ir_documents.revision_of(model)}"
     stats["documentList"] = items
     return _tally(stats, raw_dir)
 

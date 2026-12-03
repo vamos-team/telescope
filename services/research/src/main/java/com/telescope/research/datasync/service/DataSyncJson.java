@@ -19,8 +19,10 @@ final class DataSyncJson {
      * 경고 JSON을 만든다.
      *
      * @param notReadyDocuments 준비되지 않아 판에 넣지 않은 공용 문서(#288)
+     * @param versionKept       새 판으로 바꾸지 않고 지금 판을 유지하는지(#339)
      */
-    static String warningsFrom(Map<?, ?> result, List<DataSyncWarnings.NotReadyDocument> notReadyDocuments) {
+    static String warningsFrom(Map<?, ?> result, List<DataSyncWarnings.NotReadyDocument> notReadyDocuments,
+                               boolean versionKept) {
         Object raw = result.get("failedSteps");
         List<String> failedSteps = List.of();
         if (raw != null) {
@@ -30,7 +32,7 @@ final class DataSyncJson {
             failedSteps = steps.stream().map(String.class::cast).distinct().toList();
         }
         return MAPPER.writeValueAsString(new DataSyncWarnings(failedSteps,
-                count(result.get("rawOnly")), count(result.get("parsePending")), notReadyDocuments));
+                count(result.get("rawOnly")), count(result.get("parsePending")), notReadyDocuments, versionKept));
     }
 
     /** 받은 공용 문서 목록을 JSON으로 만든다(실행 이력의 추적용 기록). */

@@ -4,10 +4,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 
 from parsers.encoder import API_DOWN, MAX_ATTEMPTS
+
+logger = logging.getLogger(__name__)
 
 TAGS = ("parsed", "vlm_parsed", "vlm_pending", "llm_pending", "llm_parsed", "raw_only")
 STORE = "_repair"
@@ -146,11 +149,24 @@ class ApiDown(Exception):
 
 
 def _save(raw_dir, item: dict) -> None:
-    path = Path(raw_dir) / STORE / item["kind"] / f"{item['id']}.json"
+    write_json(Path(raw_dir) / STORE / item["kind"] / f"{item['id']}.json", item, indent=1)
+
+
+def write_json(path: Path, obj: dict, indent: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.part")
-    tmp.write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=indent), encoding="utf-8")
     tmp.replace(path)
+
+
+def read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        logger.warning("읽지 못한 JSON은 없는 것으로 보고 다시 만듦: %s", path)
+        return None
 
 
 def run(raw_dir, docs_dir, llm: Llm | None, vision, log=print) -> dict:
@@ -328,7 +344,9 @@ def sync_statements(raw_dir, db_path) -> dict:
 def _decide_documents(raw_dir: Path, docs_dir: Path, llm: Llm, log) -> int:
     done = 0
     for path in sorted(docs_dir.glob("*/*/*.json")):
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = read_json(path)
+        if doc is None:
+            continue
         src = doc["source"]
         if src.get("parse_status") != "llm_pending" or src.get("repair"):
             continue
@@ -347,10 +365,10 @@ def _decide_documents(raw_dir: Path, docs_dir: Path, llm: Llm, log) -> int:
             src["repair_failures"] = src.get("repair_failures", 0) + 1
             decision = {"diagnosis": None, "note": f"변환기를 고르지 못함({type(e).__name__})", "converter": "plain_text"}
             if src["repair_failures"] < MAX_ATTEMPTS:
-                path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+                write_json(path, doc)
                 continue
         src["repair"] = decision
-        path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        write_json(path, doc)
         log(f"{doc['document_key']}: {decision['diagnosis']} → {decision['converter']}")
         done += 1
     return done
@@ -400,13 +418,15 @@ def _page_count(path) -> int:
 def _note_documents(docs_dir: Path, llm: Llm, log) -> int:
     done = 0
     for path in sorted(docs_dir.glob("*/*/*.json")):
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = read_json(path)
+        if doc is None:
+            continue
         src = doc["source"]
         if src.get("parse_status") != "raw_only" or "[LLM 주석]" in (src.get("parse_note") or ""):
             continue
         text = "\n".join(b["text"] for b in doc["blocks"])[:6000]
         src["parse_note"] = f"{src.get('parse_note') or ''} [LLM 주석] {_note(llm, text, 'encode, plain_text', src.get('parse_note') or '')}".strip()
-        path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        write_json(path, doc)
         log(f"{doc['document_key']}: 원본 그대로 적재, LLM 주석")
         done += 1
     return done
@@ -427,7 +447,9 @@ def _repair_regions(raw_dir: Path, docs_dir: Path, llm: Llm, vision, log) -> int
     tasks = {"vlm_to_table": VisionTask.TO_TABLE, "vlm_describe": VisionTask.DESCRIBE}
     names, done = candidates("region"), 0
     for path in sorted(docs_dir.glob("ir/*/*.json")):
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = read_json(path)
+        if doc is None:
+            continue
         todo = [t for t in doc.get("vision", []) if t["status"] == "failed" and not t.get("note")]
         if not todo:
             continue
@@ -448,11 +470,11 @@ def _repair_regions(raw_dir: Path, docs_dir: Path, llm: Llm, vision, log) -> int
                     t["note"] = re.sub(r"\s+", " ", choice["note"]).strip() or "맞는 변환기가 없음"
             except Exception as e:
                 if type(e).__name__ in API_DOWN:
-                    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+                    write_json(path, doc)
                     raise ApiDown from e
                 t["note"] = f"{picked or '변환기 선택'} 실패({type(e).__name__})"
             done += 1
-        path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        write_json(path, doc)
         log(f"{doc['document_key']}: VLM 실패 영역 {len(todo)}개를 다시 판단")
     return done
 

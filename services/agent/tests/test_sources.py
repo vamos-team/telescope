@@ -1,0 +1,242 @@
+"""retrieval 응답 → 예측모델 입력 변환과 MCP 클라이언트·LLM·등록을 확인한다. 네트워크와 모델을 쓰지 않는다.
+
+실제 retrieval 연결은 RETRIEVAL_TEST_URL(예: http://127.0.0.1:8765)과 RETRIEVAL_TEST_DUCKDB_PATH가 있을 때만 돈다.
+"""
+
+import asyncio
+import json
+import os
+from datetime import date
+from types import MappingProxyType, SimpleNamespace
+
+import pytest
+from job_shell.jobs.models import JobType
+from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
+from job_shell.jobs.registry import PipelineRegistry
+
+from prediction import register as R
+from prediction import sources as S
+from prediction.llm import LLM_FAILED, make_openai_llm
+from prediction.pipeline import Fetched, Target
+from prediction.retrieval import RetrievalClient, RetrievalError, _tool_error
+
+TARGET = Target("017670", "SK텔레콤", "61220", "00159023")
+DV = DataVersionScope(id=3, duckdb_path="duckdb/finance-3.duckdb", embed="skala3-telescope/kf_deberta_ft-finale@abc")
+CTX = JobContext(job_id="j1", as_of_date=date(2026, 3, 31), allowed_document_version_ids=frozenset({"41", "42"}),
+                 data_version=DV, allowed_document_keys=MappingProxyType({"41": "ir:00159023:q4@aaa"}))
+CLAIMS = [{"text": "AI DC 감가상각 증가분은 하반기부터 반영된다"}, {"text": "AI DC 감가상각 증가분은 하반기부터 반영된다"},
+          {"text": "  "}]
+
+
+class FakeClient:
+    """RetrievalClient.run과 같은 모양. 도구 이름 → 응답(dict 또는 RetrievalError)."""
+
+    def __init__(self, answers: dict) -> None:
+        self.answers = answers
+        self.calls: list[tuple[str, dict]] = []
+
+    def run(self, ctx, work):
+        async def call(name, args):
+            self.calls.append((name, args))
+            answer = self.answers[name]
+            answer = answer(args) if callable(answer) else answer
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        return asyncio.run(work(call))
+
+
+class FakeEmbedder:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def encode(self, embed, texts):
+        self.calls.append((embed, texts))
+        return [[0.1, 0.2] for _ in texts]
+
+
+def _hit(**kw) -> dict:
+    h = {"document_version_id": "41", "doc_version": "ir:00159023:q4@aaa", "doc_type": "IR", "company": "SKT",
+         "published_date": "2026-02-10", "table_ids": [], "cite": "[doc:41]", "score": 0.8,
+         "text": "AI DC 가동률이 80%로 올랐다. 감가상각비는 하반기부터 늘어난다.\n3"}
+    h.update(kw)
+    return h
+
+
+TABLE = {"table_id": "ir:00159023:q4#t3", "document_version_id": "41", "doc_type": "IR", "published_date": "2026-02-10",
+         "cite": "[doc:41]", "row_labels": ["", "매출", "영업이익", "(단위: 억원)"],
+         "rows": [["", "4Q24", "4Q25"], ["매출", "44,000", "45,100"], ["영업이익", "2,400", ""], ["(단위: 억원)", "", ""]]}
+
+
+def test_fin_rows_map_fields_and_skip_empty_values():
+    resp = {"rows": [
+        {"quarter": "2025Q4", "account": "revenue", "value": 1.7e13, "cite": "[t#r0c0]", "rcept_date": "2026-03-18"},
+        {"quarter": "2025Q3", "account": "revenue", "value": 1.2e13, "cite": None, "rcept_date": "2025-11-14"},
+        {"quarter": "2025Q2", "account": "revenue", "value": None, "cite": None, "rcept_date": None},
+        {"quarter": "2025Q4", "account": "unknown", "value": 1.0, "cite": "[x]", "rcept_date": "2026-03-18"},
+    ]}
+    got = S.to_fin_rows(resp)
+    assert [(r.period, r.cite, r.published_date) for r in got.items] == [
+        ("2025Q4", "[t#r0c0]", date(2026, 3, 18)), ("2025Q3", None, date(2025, 11, 14))]
+    assert got.warnings == ["근거 표를 찾지 못한 재무 수치 1칸은 인용하지 않습니다"]
+
+
+def test_fin_source_asks_cumulative_consolidated_12_quarters_by_corp_code():
+    client = FakeClient({"query_financials": {"rows": []}})
+    S.make_fin_source(client, TARGET)(CTX, None)
+    assert client.calls == [("query_financials", {"corp_code": "00159023", "basis": "consolidated",
+                                                  "max_quarters": 12, "cumulative": True})]
+
+
+def test_fin_source_without_data_version_calls_nothing():
+    client = FakeClient({})
+    ctx = JobContext(job_id="j", as_of_date=date(2026, 3, 31), allowed_document_version_ids=frozenset())
+    assert S.make_fin_source(client, TARGET)(ctx, None) == Fetched([], [])
+    assert client.calls == []
+
+
+def test_retrieval_error_becomes_user_message():
+    client = FakeClient({"query_financials": RetrievalError("INVALID_SCOPE", "판 헤더가 없습니다")})
+    with pytest.raises(PipelineError, match=S.RETRIEVAL_FAILED):
+        S.make_fin_source(client, TARGET)(CTX, None)
+
+
+def test_sentences_split_and_drop_noise():
+    assert S.split_sentences("가동률이 80%로 올랐다. 비용은 늘었다!\n3\n\n- 12 -") == ["가동률이 80%로 올랐다.", "비용은 늘었다!"]
+
+
+def test_ir_hit_becomes_one_chunk_per_sentence():
+    chunks = S.hit_chunks(_hit())
+    assert [(c.source_type, c.text, c.cite) for c in chunks] == [
+        ("IR", "AI DC 가동률이 80%로 올랐다.", "[doc:41]"), ("IR", "감가상각비는 하반기부터 늘어난다.", "[doc:41]")]
+
+
+def test_news_hit_keeps_only_the_headline():
+    chunks = S.hit_chunks(_hit(doc_type="NEWS", text="SKT AI 데이터센터 매출 2배\n본문 첫 문장이 이어진다. 둘째 문장."))
+    assert [(c.source_type, c.text) for c in chunks] == [("NEWS", "SKT AI 데이터센터 매출 2배")]
+
+
+@pytest.mark.parametrize("doc_type", ["DART", "PRELIM", None])
+def test_untrained_doc_types_are_not_model_input(doc_type):
+    assert S.hit_chunks(_hit(doc_type=doc_type)) == []
+
+
+def test_table_text_hit_is_left_to_table_rows():
+    assert S.hit_chunks(_hit(text="매출 | 44,000 | 45,100\n영업이익 | 2,400", table_ids=["t3"])) == []
+
+
+def test_table_rows_become_ir_table_chunks():
+    chunks = S.table_chunks(TABLE)
+    assert [(c.source_type, c.text, c.values) for c in chunks] == [
+        ("IR_TABLE", "매출", ["44,000", "45,100"]), ("IR_TABLE", "영업이익", ["2,400"])]
+
+
+def test_doc_source_searches_each_claim_once_in_target_company_and_opens_tables():
+    client = FakeClient({"search_documents": {"hits": [_hit(table_ids=[TABLE["table_id"]]), _hit(doc_type="DART",
+                                                                                                 text="공시 본문")]},
+                         "get_document_table": TABLE})
+    embedder = FakeEmbedder()
+    got = S.make_doc_source(client, embedder, TARGET)(CTX, [], CLAIMS)
+
+    assert embedder.calls == [(DV.embed, ["AI DC 감가상각 증가분은 하반기부터 반영된다"])]
+    names = [n for n, _ in client.calls]
+    assert names == ["search_documents", "get_document_table"]
+    assert client.calls[0][1] == {"query_embedding": [0.1, 0.2], "top_k": S.TOP_K, "corp_code": "00159023"}
+    assert {c.source_type for c in got.items} == {"IR", "IR_TABLE"}
+    assert got.warnings == ["학습 때 없던 종류의 문서 조각 1개(공시 본문 등)는 모델에 넣지 않았습니다"]
+
+
+@pytest.mark.parametrize("ctx", [
+    JobContext(job_id="j", as_of_date=date(2026, 3, 31), allowed_document_version_ids=frozenset({"41"}), data_version=DV),
+    JobContext(job_id="j", as_of_date=date(2026, 3, 31), allowed_document_version_ids=frozenset({"41"}),
+               data_version=DataVersionScope(id=3, duckdb_path="x.duckdb"),
+               allowed_document_keys=MappingProxyType({"41": "k@v"})),
+])
+def test_doc_source_does_not_search_without_public_documents_or_embed_model(ctx):
+    client, embedder = FakeClient({}), FakeEmbedder()
+    assert S.make_doc_source(client, embedder, TARGET)(ctx, [], CLAIMS) == Fetched([], [])
+    assert client.calls == [] and embedder.calls == []
+
+
+def test_client_headers_are_the_fixed_scope_plus_internal_key():
+    headers = RetrievalClient("http://r:8000", "secret").headers(CTX)
+    assert headers["X-Internal-Api-Key"] == "secret"
+    assert headers["X-Scope-Duckdb-Path"] == DV.duckdb_path and headers["X-Scope-Embed"] == DV.embed
+    assert headers["X-Scope-Allowed-Document-Keys"] == "41=ir:00159023:q4@aaa"
+
+
+def test_tool_error_reads_code_from_json_body():
+    result = SimpleNamespace(content=[SimpleNamespace(text=json.dumps({"code": "EMBED_MISMATCH", "message": "다름"}))])
+    err = _tool_error("search_documents", result)
+    assert (err.code, err.message) == ("EMBED_MISMATCH", "다름")
+    assert _tool_error("x", SimpleNamespace(content=[SimpleNamespace(text="boom")])).code == "UNKNOWN"
+
+
+def test_unreachable_retrieval_is_retrieval_error():
+    client = RetrievalClient("http://127.0.0.1:9", "k", timeout_seconds=2)
+
+    async def work(call):
+        return await call("query_financials", {"corp_code": "SKT"})
+
+    with pytest.raises(RetrievalError) as e:
+        client.run(CTX, work)
+    assert e.value.code == "UNAVAILABLE"
+
+
+class FakeOpenAI:
+    def __init__(self, content=None, error=None) -> None:
+        self.kw = None
+        self.content, self.error = content, error
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(self, **kw):
+        self.kw = kw
+        if self.error:
+            raise self.error
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))])
+
+
+def test_openai_llm_asks_for_the_schema_and_parses_json():
+    client = FakeOpenAI(content='{"questions": []}')
+    llm = make_openai_llm(client, "gpt-x")
+    assert llm([{"role": "user", "content": "hi"}], {"type": "object"}) == {"questions": []}
+    assert client.kw["model"] == "gpt-x"
+    assert client.kw["response_format"]["json_schema"]["schema"] == {"type": "object"}
+    # JSON이 아니면 문자열을 그대로 넘겨 generate_questions가 다시 부르게 한다
+    assert make_openai_llm(FakeOpenAI(content="not json"), "m")([], {}) == "not json"
+
+
+def test_openai_failure_is_pipeline_error():
+    with pytest.raises(PipelineError, match=LLM_FAILED):
+        make_openai_llm(FakeOpenAI(error=TimeoutError()), "m")([], {})
+
+
+def test_register_adds_prediction_only(monkeypatch):
+    monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://r:8000/")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(R, "load_predictor", lambda: ("fake", lambda inp: None))
+    registry = PipelineRegistry()
+    R.register(registry)
+    assert registry.supports(JobType.PREDICTION) and not registry.supports(JobType.ANALYSIS)
+
+
+def test_register_fails_at_startup_without_retrieval_settings(monkeypatch):
+    monkeypatch.delenv("RETRIEVAL_SERVICE_BASE_URL", raising=False)
+    with pytest.raises(ValueError, match="RETRIEVAL_SERVICE_BASE_URL"):
+        R.register(PipelineRegistry())
+
+
+LIVE_URL = os.environ.get("RETRIEVAL_TEST_URL")
+LIVE_PATH = os.environ.get("RETRIEVAL_TEST_DUCKDB_PATH")
+
+
+@pytest.mark.skipif(not (LIVE_URL and LIVE_PATH), reason="RETRIEVAL_TEST_URL·RETRIEVAL_TEST_DUCKDB_PATH가 없다")
+def test_live_query_financials():
+    ctx = JobContext(job_id="live", as_of_date=date(2026, 6, 30), allowed_document_version_ids=frozenset(),
+                     data_version=DataVersionScope(id=1, duckdb_path=LIVE_PATH))
+    client = RetrievalClient(LIVE_URL, os.environ.get("RETRIEVAL_TEST_API_KEY") or "local-key")
+    got = S.make_fin_source(client, TARGET)(ctx, None)
+    assert got.items and all(r.published_date <= ctx.as_of_date for r in got.items)
+    assert {r.account for r in got.items} >= {"revenue", "op_income"}

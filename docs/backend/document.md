@@ -205,7 +205,9 @@
    ▼
 research DataSyncResultHandler (한 트랜잭션)
    ├─ 계약 확인(DataSyncDocuments) — 어긋나면 아무것도 쓰지 않는다
-   ├─ 경고(준비 안 된 문서 목록 포함)·받은 문서 목록(위치 포함) 저장, 이전 판 끄기, 새 판(embed) 켜기
+   ├─ 경고(준비 안 된 문서 목록 포함)·받은 문서 목록(위치 포함) 저장
+   ├─ 새 적재에 공시·IR이 하나도 없고 지금 판에는 있으면 여기서 끝(지금 판 유지, datasync.md S20)
+   ├─ 이전 판 끄기, 새 판(embed) 켜기
    ├─ PublicDocumentRegistrar: ready 문서를 Document·DocumentVersion으로 등록(같은 doc_version은 재사용)
    └─ data_version_document: 새 판 ↔ 문서 버전(+ 판에서의 종료일)
 분석 시작
@@ -294,7 +296,7 @@ agent는 이 값을 `X-Scope-Allowed-Document-Keys: 88=dart:…@…`, `X-Scope-E
 
 ### P9. 원본·문서 JSON 위치는 실행 이력에 남긴다
 
-- AI팀과 합의한 결과 목록에는 문서마다 원본 위치(`sourceFile`)와 문서 JSON 위치(`docJson`)가 있다. job-shell이 작업 폴더 기준
+- AI팀과 합의한 결과 목록에는 문서마다 원본 위치(`sourceFile`)와 문서 JSON 위치(`docJson`)가 있다. job-shell이 각각 `raw/`·`documents/` 기준
   상대 경로만 넘기고(절대 경로·상위 폴더는 비움), research는 받은 목록 전체를 `data_sync_run.documents`(JSONB)에 한 번 남긴다.
   준비된 문서와 실패한 문서가 모두 들어 있다. 관리자 API에는 싣지 않는다(이력 20건마다 수백 건 목록이 붙지 않게).
 
@@ -310,7 +312,7 @@ agent는 이 값을 `X-Scope-Allowed-Document-Keys: 88=dart:…@…`, `X-Scope-E
 
 | 위치 | 필드 |
 |---|---|
-| 적재 결과(job-shell → research) | `embed`, `documentList[]`(`documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`, `sha256`, `sourceFile`, `docJson`, `parseStatus`, `ready`, `reason`, 개수들). 위치는 작업 폴더 기준 상대 경로만 |
+| 적재 결과(job-shell → research) | `embed`, `documentList[]`(`documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`, `sha256`, `sourceFile`, `docJson`, `parseStatus`, `ready`, `reason`, 개수들). 위치는 각각 `raw/`·`documents/` 기준 상대 경로만 |
 | 관리자 적재 이력 `warnings` | `notReadyDocuments: [{ documentKey, docVersion, docType, reason }]` 추가(이전 이력은 빈 목록) |
 | `data_sync_run.documents`(DB만) | 받은 목록 전체(위치 포함). API에는 싣지 않는다 |
 | 분석·질문 생성 요청(research → job-shell) | `dataVersion.embed`, `allowedDocuments[].docVersion`(업로드 문서는 `null`) |

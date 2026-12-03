@@ -12,6 +12,19 @@ SOURCE = "dart_prelim"
 NAME_KEY = "영업(잠정)실적"
 
 
+def fiscal_period(rcept_no: str) -> str:
+    year, month = int(rcept_no[:4]), int(rcept_no[4:6])
+    return f"{year - 1}Q4" if month <= 3 else f"{year}Q{(month - 1) // 3}"
+
+
+def first_dates(corp_code: str, raw_dir: Path = RAW_DIR) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for p in sorted((Path(raw_dir) / SOURCE / corp_code).glob("*.json")):
+        period, day = fiscal_period(p.stem), f"{p.stem[:4]}-{p.stem[4:6]}-{p.stem[6:8]}"
+        out[period] = min(out.get(period, day), day)
+    return out
+
+
 def filings(corp_code: str, start: str, end: str, key: str) -> list[dict]:
     out, page, total = [], 1, 1
     while page <= total:

@@ -61,6 +61,13 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
     @Query("select v.document.id, max(v.versionNo) from DocumentVersion v where v.document.id in :documentIds group by v.document.id")
     List<Object[]> findLastVersionNos(@Param("documentIds") Collection<Long> documentIds);
 
+    /** 판에 이 종류의 공용 문서가 하나라도 있는지. */
+    @Query("""
+            select count(m) > 0 from DataVersionDocument m, DocumentVersion v
+            where m.documentVersionId = v.id and m.dataVersionId = :dataVersionId and v.document.documentType in :types
+            """)
+    boolean existsInDataVersion(@Param("dataVersionId") Long dataVersionId, @Param("types") Collection<String> types);
+
     /** 내용 버전으로 이미 등록된 공용 문서 버전을 문서와 함께 읽는다. */
     @Query("select v from DocumentVersion v join fetch v.document where v.docVersion in :docVersions")
     List<DocumentVersion> findWithDocumentByDocVersionIn(@Param("docVersions") Collection<String> docVersions);
