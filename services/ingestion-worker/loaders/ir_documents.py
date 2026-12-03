@@ -60,7 +60,7 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
         log(f"{corp} {pdf.stem}: 발행일이 없어 적재하지 않음")
         return
     path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
-    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    saved = repair.read_json(path)
     doc, reused = _document(pdf, meta, path)
     v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
     doc.pop("parents", None)
@@ -224,7 +224,7 @@ def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
             "url": meta["url"], "tags": [], "uploaded": False}
     from_meta = {"corp_code": corp, "period": period, "published_date": meta["published_date"],
                  "date_source": meta.get("date_source"), "file": f"ir/{corp}/{pdf.name}"}
-    old = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+    old = repair.read_json(out)
     same = bool(old) and old["source"]["encoder"] == ENCODER_VERSION and old["source"]["sha256"] == _sha256(pdf)
     again = repair.redo(pdf, old["source"]) if same else None
     if same and again is None:
@@ -245,10 +245,7 @@ def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
 
 
 def _write(out: Path, doc: dict) -> None:
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".json.part")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(out)
+    repair.write_json(out, doc)
 
 
 def _sha256(path: Path) -> str:

@@ -8,7 +8,9 @@ DART 웹의 첨부 파일은 쓰지 않는다 (DART robots.txt가 내려받기 �
     .json 필드: corp_code, corp_name, fiscal_period, published_date, date_source, site_date, uploaded_date,
                 reuploaded, url, file_name, collected_date, source
     published_date: IR 개최 공시(collectors/ir_notice.py로 먼저 받는다)의 개최일. 공시가 없으면 회사 목록 날짜와
-                    올린 날 중 늦은 날. date_source가 "dart_ir_notice" / "site" / null(날짜 없음)로 출처를 밝힌다.
+                    올린 날 중 늦은 날. 그것도 없으면 같은 분기 잠정실적 공정공시의 첫 접수일.
+                    date_source가 "dart_ir_notice" / "site" / "dart_prelim" / null(날짜 없음)로 출처를 밝힌다.
+                    날짜가 없던 분기는 PDF를 다시 받지 않고 다음 실행에서 날짜만 다시 찾는다.
     uploaded_date: 회사가 파일을 올린 날(파일 주소에서 읽음). 모르면 null.
     reuploaded: 올린 날이 발표일보다 늦으면 true. 발표 뒤에 파일을 고쳐 다시 올렸을 수 있다는 표시다.
 
@@ -31,6 +33,7 @@ from typing import Callable
 
 from lxml import html as lxml_html
 
+from collectors.dart_prelim import first_dates
 from collectors.ir_notice import RAW_DIR, load_dates, write_bytes, write_json
 
 SOURCE = "ir"
@@ -141,10 +144,15 @@ def list_lgu(years: range) -> list[dict]:
 KT_BASE = "https://corp.kt.com"
 KT_LIST = "https://rdi.kt.com/corp/announcements/v1.0/achievements?langDivType=KOR"
 _KT_DATE = re.compile(r"(\d{1,2})월\s*(\d{1,2})일")
+_KT_FULL_DATE = re.compile(r"(20\d{2})\.\s*(\d{1,2})\.\s*(\d{1,2})")
 
 
 def _kt_site_date(year: int, quarter: int, info: str | None) -> str | None:
-    """'11월 10일(화) 오후 3시'처럼 연도가 없다. 발표 달이 분기 끝 달보다 이르면 다음 해다(4분기 → 이듬해 2월)."""
+    """'2022. 11. 8(화)'은 연도를 그대로 쓴다. '11월 10일(화) 오후 3시'처럼 연도가 없으면 발표 달이 분기 끝 달보다
+    이르면 다음 해다(4분기 → 이듬해 2월)."""
+    full = _KT_FULL_DATE.search(info or "")
+    if full:
+        return _iso(*full.groups())
     m = _KT_DATE.search(info or "")
     if not m:
         return None
@@ -198,16 +206,25 @@ def _quarter_end(period: str) -> str:
     return _iso(year, quarter * 3, 30 if quarter in (2, 3) else 31)
 
 
-def publication(item: dict, notice_dates: dict[str, dict]) -> tuple[str | None, str | None]:
+def publication(item: dict, notice_dates: dict[str, dict],
+                prelim_dates: dict[str, str] | None = None) -> tuple[str | None, str | None]:
     """발표일과 출처. IR 개최 공시의 개최일을 먼저 쓴다.
     공시가 없으면 회사 목록 날짜와 올린 날 중 늦은 날을 쓴다. 회사 목록 날짜는 틀린 경우가 있다
     (SKT 3Q21: '10월 11일'). 늦은 날을 쓰면 자료를 늦게 허용할 뿐, 기준 시점 전에 미래 자료가 섞이지 않는다.
-    분기 끝 이전 날짜는 있을 수 없으므로 버린다."""
+    분기 끝 이전 날짜는 있을 수 없으므로 버린다. 둘 다 없으면 같은 분기 잠정실적 공정공시의 첫 접수일을 쓴다."""
     if item["period"] in notice_dates:
         return notice_dates[item["period"]]["event_date"], "dart_ir_notice"
     end = _quarter_end(item["period"])
     dates = [d for d in (item.get("site_date"), item.get("uploaded_date")) if d and d > end]
-    return (max(dates), "site") if dates else (None, None)
+    if dates:
+        return max(dates), "site"
+    prelim = (prelim_dates or {}).get(item["period"])
+    return (prelim, "dart_prelim") if prelim and prelim > end else (None, None)
+
+
+def dated(pdf: Path) -> bool:
+    meta = pdf.with_suffix(".json")
+    return pdf.exists() and meta.exists() and bool(json.loads(meta.read_text(encoding="utf-8")).get("published_date"))
 
 
 def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> dict:
@@ -220,9 +237,9 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> di
     for item in lister(years):
         if item["period"] in wanted:
             found.setdefault(item["period"], item)      # 같은 분기가 둘이면 목록의 첫 항목(최신 게시)
-    notice_dates = load_dates(corp_code, raw_dir)
+    notice_dates, prelim_dates = load_dates(corp_code, raw_dir), first_dates(corp_code, raw_dir)
     out_dir = raw_dir / SOURCE / corp_code
-    stats: dict = {"saved": 0, "exists": 0, "changed": [], "missing": [p for p in wanted if p not in found]}
+    stats: dict = {"saved": 0, "exists": 0, "changed": [], "redated": [], "missing": [p for p in wanted if p not in found]}
     for period in wanted:
         item = found.get(period)
         if not item:
@@ -233,11 +250,19 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> di
             if old.get("url") != item["url"]:
                 stats["changed"].append(period)
             stats["exists"] += 1
+            if not old.get("published_date"):
+                published, date_source = publication(item, notice_dates, prelim_dates)
+                if published:
+                    uploaded = old.get("uploaded_date")
+                    write_json(dest.with_suffix(".json"), {**old, "published_date": published, "date_source": date_source,
+                                                           "site_date": item.get("site_date"),
+                                                           "reuploaded": bool(uploaded and uploaded > published)})
+                    stats["redated"].append(period)
             continue
         raw = _request(item["url"])
         if not raw.startswith(b"%PDF"):
             raise ValueError(f"{corp_name} {period}: PDF가 아닌 응답 ({item['url']})")
-        published, date_source = publication(item, notice_dates)
+        published, date_source = publication(item, notice_dates, prelim_dates)
         uploaded = item.get("uploaded_date")
         meta = {"corp_code": corp_code, "corp_name": corp_name, "fiscal_period": period,
                 "published_date": published, "date_source": date_source, "site_date": item.get("site_date"),
