@@ -28,6 +28,7 @@ import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { matchDashEvidencePair } from "./local/dashboard";
+import { parse, sync, type Route } from "./router";
 
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
@@ -713,12 +714,38 @@ watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.val
 watch(view, (v) => { if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); }); });
 watch(() => cv.canvasId, () => nextTick(fitSp));
 // 열어 둔 페이지에 대한 권한이 사라지면(정보 창에서 내 권한 삭제 등) 홈으로
-watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { infoOpen.value = false; cv.goHome(); } });
-onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("keydown", key);
+watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { infoOpen.value = false; cv.goHome(true); } });
+// 화면 상태 ↔ 주소 hash(#360). 화면을 옮기면 기록을 쌓고, 뒤로가기·앞으로가기·새로고침은 주소에서 화면을 맞춘다
+const route = (): Route => ({ canvasId: cv.canvasId, view: view.value, homePage: cv.homePage });
+let routed = false, applying = false;  // routed: 로그인 뒤 첫 화면을 연 다음부터 기록. applying: 주소를 화면에 반영하는 중(중간 상태를 기록하지 않음)
+async function applyRoute(r: Route) {
+  applying = true;
+  try {
+    if (r.canvasId && cv.canOpen(r.canvasId)) await cv.open(r.canvasId);
+    else if (cv.canvasId) await cv.goHome();
+    await nextTick();  // 캔버스가 바뀌면 위 watch가 탭을 캔버스로 되돌리므로 그 뒤에 맞춘다
+    if (cv.canvasId) view.value = r.view;
+    else cv.homePage = r.homePage === "members" && SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? "members" : "pages";
+    await nextTick();
+    sync(route(), true);  // 열 수 없는 주소였으면 실제 화면 주소로 고쳐 쓴다
+  } finally { applying = false; }
+}
+watch(() => cv.user?.id, async (id) => {
+  routed = false;
+  if (id == null) { sync(parse(""), true); return; }  // 로그아웃: 보던 화면 주소를 남기지 않는다
+  await applyRoute(parse(location.hash));  // 로그인·새로고침: 주소가 가리키는 화면으로
+  routed = cv.user?.id === id;
+});
+watch(() => [cv.canvasId, cv.homePage, view.value], () => {
+  if (!routed || applying) return;
+  sync(route(), cv.kickedOut); cv.kickedOut = false;
+});
+const onPop = () => { if (routed) void applyRoute(parse(location.hash)); };
+onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("popstate", onPop); window.addEventListener("keydown", key);
   window.addEventListener("keydown", trackSpace); window.addEventListener("pointerdown", rememberPressed, true); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
-onUnmounted(() => { cancelAnimationFrame(followRaf); clearTimeout(followAnimTimer); clearTimeout(followNoticeTimer);
+onUnmounted(() => { window.removeEventListener("popstate", onPop); cancelAnimationFrame(followRaf); clearTimeout(followAnimTimer); clearTimeout(followNoticeTimer);
   window.removeEventListener("keydown", key);
   window.removeEventListener("keydown", trackSpace); window.removeEventListener("pointerdown", rememberPressed, true); window.removeEventListener("keyup", trackSpace); window.removeEventListener("blur", resetSpace); window.removeEventListener("wheel", pinch, { capture: true });
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });

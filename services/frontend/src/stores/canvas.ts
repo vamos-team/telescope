@@ -201,6 +201,7 @@ export const useCanvas = defineStore("canvas", {
     canvasId: "", canvasName: "",
     creating: false,  // 새 캔버스 창
     homePage: "pages" as "pages" | "members",  // 홈 오른쪽에 보일 것: 페이지 목록 또는 회원 관리(관리자, #230)
+    kickedOut: false,  // 삭제·권한 없음으로 홈에 밀려남: 주소 기록을 쌓지 않고 바꿔 뒤로가기가 그 캔버스로 되돌아가지 않게(#360)
     pendingMembers: null as number | null,  // 승인 대기 인원(관리자). 모르면 null
     log: [] as CanvasEvent[],  // 이 캔버스에서 서버로 보낸 이벤트 전체 (저장·재생용)
     saved: 0,  // 저장할 때마다 올려 목록을 다시 읽게 함
@@ -404,6 +405,8 @@ export const useCanvas = defineStore("canvas", {
         this.analyses = [];
         this.serverRole = null;
         console.error("캔버스 열기 실패", err);
+        // 없는 캔버스·권한 없음(주소로 직접 들어온 경우 포함)은 홈으로. 연결 오류는 화면을 두고 재접속을 기다린다
+        if (err instanceof SyncError && (err.status === 403 || err.status === 404)) { await this.goHome(true); this.error = "캔버스가 없거나 볼 권한이 없습니다."; return; }
         this.error = "캔버스를 열지 못했습니다. 권한이 없거나 연결이 끊겼을 수 있습니다.";
         return;
       }
@@ -539,7 +542,7 @@ export const useCanvas = defineStore("canvas", {
     async onNotice(n: CanvasNotice) {
       if (String(n.canvasId) !== this.canvasId) return;
       if (n.type === "role_changed") { this.serverRole = n.role ?? null; this.serverShares = null; return; }
-      await this.goHome();
+      await this.goHome(true);
       this.error = n.type === "deleted" ? "캔버스가 삭제되었습니다." : "이 캔버스를 볼 권한이 없습니다.";
     },
     /** 서버 모드: 캔버스의 실시간 연결을 열고 서버에서 읽는다. */
@@ -557,7 +560,6 @@ export const useCanvas = defineStore("canvas", {
         onConnected: () => { this.reloadFromServer(); },  // 재접속하면 놓친 변경이 있을 수 있어 다시 읽음
         onDisconnected: () => { this.onRealtimeDisconnected(); },
       });
-      try { sessionStorage.setItem(KEY + ":canvas", id); } catch { /* 무시 */ }
       await this.reloadFromServer();
     },
     /** 서버 모드: 실시간 연결과 대기열을 닫는다(캔버스를 닫거나 바꿀 때). */
@@ -607,7 +609,6 @@ export const useCanvas = defineStore("canvas", {
     enter(result: AuthResult) {
       setAccessToken(result.accessToken);
       this.setServerUser(result.user);
-      return this.restoreCanvas();
     },
     setServerUser(u: AuthUser) {
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
@@ -635,21 +636,18 @@ export const useCanvas = defineStore("canvas", {
       const m = memberByEmployeeNo(employeeNo); if (!m) return false;
       this.user = { id: m.id, employeeNo: m.employeeNo, name: m.name, dept: m.dept, job: m.job }; this.author = m.name;
       try { sessionStorage.setItem(KEY + ":user", JSON.stringify(this.user)); } catch { /* 무시 */ }
-      return this.restoreCanvas();  // 로그인하면 캔버스 홈. 새로고침이면 보던 캔버스로
+      // 들어간 뒤 열 화면(주소 hash)은 App이 고른다(#360)
     },
-    restoreCanvas() {
-      try {
-        const id = sessionStorage.getItem(KEY + ":canvas");
-        if (id && (SYNC_MODE === "server" ? /^[1-9]\d*$/.test(id) : this.canvases.some((m) => m.id === id))) return this.open(id);
-      } catch { /* 무시 */ }
+    /** 주소로 들어온 캔버스 ID가 열 수 있는 모양인지(서버: 양의 정수, local: 저장된 캔버스) */
+    canOpen(id: string) {
+      return SYNC_MODE === "server" ? /^[1-9]\d*$/.test(id) : this.canvases.some((m) => m.id === id);
     },
     /** 관리자: 승인 대기 인원을 다시 센다(홈 왼쪽 메뉴 `회원 관리` 옆 숫자). 실패하면 숫자를 비운다 */
     async loadPendingCount() {
       try { this.pendingMembers = (await fetchMembers("PENDING")).length; } catch { this.pendingMembers = null; }
     },
-    async goHome() {
-      await this.flush(); this.syncCurrentPreview(); this.save(); this.reset(); this.canvasId = ""; this.canvasName = "";
-      try { sessionStorage.removeItem(KEY + ":canvas"); } catch { /* 무시 */ }
+    async goHome(kicked = false) {
+      await this.flush(); this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked; this.canvasId = ""; this.canvasName = "";
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
@@ -658,7 +656,7 @@ export const useCanvas = defineStore("canvas", {
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
       if (SYNC_MODE === "server") setAccessToken(null);
-      try { sessionStorage.removeItem(KEY + ":user"); sessionStorage.removeItem(KEY + ":canvas"); } catch { /* 무시 */ }
+      try { sessionStorage.removeItem(KEY + ":user"); } catch { /* 무시 */ }
     },
     async restoreUser() {  // 새로고침: server 모드는 저장된 토큰으로 본인 조회, local 모드는 저장된 사번
       if (SYNC_MODE === "server") {
@@ -678,7 +676,6 @@ export const useCanvas = defineStore("canvas", {
         this.restoring = false;
         if (accessToken() !== token) return;
         this.setServerUser(me);
-        return this.restoreCanvas();
       }
       // 예전 저장분은 { id: 사번 } 모양
       try { const u = JSON.parse(sessionStorage.getItem(KEY + ":user") ?? "null"); const no = u?.employeeNo ?? u?.id; if (typeof no === "string") return this.login(no); } catch { /* 무시 */ }
@@ -726,7 +723,6 @@ export const useCanvas = defineStore("canvas", {
       this.save();
       const all = readAll(), x = all[this.canvasId];
       if (x) { x.meta = { ...x.meta, quarter: opt.quarter ?? DEFAULT_QUARTER, share: Object.fromEntries(members.map((m) => [String(m.id), m.role])) }; writeAll(all); this.saved++; }
-      try { sessionStorage.setItem(KEY + ":canvas", this.canvasId); } catch { /* 무시 */ }
     },
     async open(id: string) {
       if (id === this.canvasId) return;
@@ -735,7 +731,6 @@ export const useCanvas = defineStore("canvas", {
       const x = readAll()[id]; if (!x) return;
       this.reset();
       this.canvasId = id; this.canvasName = x.meta.name;
-      try { sessionStorage.setItem(KEY + ":canvas", id); } catch { /* 무시 */ }
       for (const d of x.uploads ?? []) if (!api.docs.has(d.id)) api.registerDoc(d);  // 업로드 문서를 같은 ID로 다시 등록 (카드보다 먼저)
       migrate(x);
       Object.assign(this, { cards: x.cards, links: x.links, seq: x.seq, activity: x.activity, log: x.log, analyses: this.readAnalyses() });
@@ -777,7 +772,7 @@ export const useCanvas = defineStore("canvas", {
         this.serverPreviews = restPreviews;
         const { [id]: _removedLoading, ...restLoading } = this.previewLoading;
         this.previewLoading = restLoading;
-        if (id === this.canvasId) await this.goHome();
+        if (id === this.canvasId) await this.goHome(true);
         return;
       }
       const all = readAll(); if (!all[id] || roleOf(all[id].meta, this.user) !== "owner") return;

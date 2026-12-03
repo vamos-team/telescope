@@ -1,0 +1,21 @@
+// 화면 상태 ↔ 주소 hash(#/canvas/12/analysis). 브라우저 뒤로가기·앞으로가기·새로고침이 앱 안에서 동작하게 한다(#360).
+// hash를 쓰는 이유: Electron(file://)·demo.html(파일 하나)·nginx 모두 서버 fallback 없이 새로고침된다.
+export interface Route { canvasId: string; view: "canvas" | "analysis"; homePage: "pages" | "members" }
+
+export function parse(hash: string): Route {
+  const [a, id, v] = hash.replace(/^#\/?/, "").split("/");
+  if (a === "canvas" && id) return { canvasId: decodeURIComponent(id), view: v === "analysis" ? "analysis" : "canvas", homePage: "pages" };
+  return { canvasId: "", view: "canvas", homePage: a === "members" ? "members" : "pages" };
+}
+
+export function format(r: Route): string {
+  if (r.canvasId) return `#/canvas/${encodeURIComponent(r.canvasId)}${r.view === "analysis" ? "/analysis" : ""}`;
+  return r.homePage === "members" ? "#/members" : "#/";
+}
+
+/** 지금 주소와 다를 때만 기록한다. replace면 기록을 쌓지 않고 바꾼다(로그인·로그아웃·폴백) */
+export function sync(r: Route, replace = false) {
+  const h = format(r);
+  if (location.hash === h) return;
+  if (replace) history.replaceState(history.state, "", h); else history.pushState(history.state, "", h);
+}
