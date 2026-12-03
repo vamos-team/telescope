@@ -4,7 +4,8 @@
 import { api, docTitle, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
 import { panelOf, tableOf, dashCite, dashColumnIndices, dashColumns, dashPeriod } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
-import { ANNUAL_INSIGHTS } from "./dart";
+import { ANNUAL_INSIGHTS, PEERS, findMetricValues } from "./dart";
+import { FILING_SYNC_MODE } from "../sync/config";
 import { tableColumnWithinQuarter, tagsFor } from "./server";
 import { checkUpload, COMPANIES4 } from "./validate";
 import type { Card, Link, MemoCard, Note } from "../stores/canvas";
@@ -198,11 +199,42 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
   const insights: InsightItem[] = [];
   const ANN: Record<string, string> = { ins_op: "opi", ins_capex: "capex" };
   const hasDash = x.cards.some((c) => c.kind === "dash");
-  for (const i of ANNUAL_INSIGHTS) if (withinQuarter("2025", cutoff) && (hasDash || tags.has(ANN[i.id]))) insights.push({ id: i.id, title: i.t, ai: "", news: [], facts: [{ text: i.ft }] });
+  const runtimeAnnualTitle = (id: "ins_op" | "ins_capex", fallback: string): string | null => {
+    if (FILING_SYNC_MODE !== "server") return fallback;
+    const metric = id === "ins_op" ? "op" : "capex";
+    const periods = id === "ins_op" ? ["2024", "2025"] : ["2023", "2024", "2025"];
+    const vals = findMetricValues([metric], PEERS, periods, "consolidated");
+    const byKey = new Map<string, number>();
+    for (const v of vals) {
+      if (v.value != null && Number.isFinite(v.value)) byKey.set(`${v.company}|${v.period}`, v.value);
+    }
+    for (const co of PEERS) for (const p of periods) if (!byKey.has(`${co}|${p}`)) return null;
+    if (id === "ins_op") {
+      const down = PEERS.filter((c) => byKey.get(`${c}|2025`)! < byKey.get(`${c}|2024`)!);
+      const up = PEERS.filter((c) => byKey.get(`${c}|2025`)! > byKey.get(`${c}|2024`)!);
+      if (down.length === 1 && up.length === 2) return `3사 중 ${down[0]}만 2025년 영업이익이 줄었어요`;
+      if (up.length === 1 && down.length === 2) return `3사 중 ${up[0]}만 2025년 영업이익이 늘었어요`;
+      if (down.length === 3) return "3사 모두 2025년 영업이익이 줄었어요";
+      if (up.length === 3) return "3사 모두 2025년 영업이익이 늘었어요";
+      return "2025년 3사 영업이익 증감 요약";
+    }
+    const down2 = PEERS.filter((c) => byKey.get(`${c}|2024`)! < byKey.get(`${c}|2023`)! && byKey.get(`${c}|2025`)! < byKey.get(`${c}|2024`)!);
+    const up25 = PEERS.filter((c) => byKey.get(`${c}|2025`)! > byKey.get(`${c}|2024`)!);
+    if (down2.length && up25.length) return `${down2.join("·")}는 2년째 CapEx를 줄였고 ${up25.join("·")}는 2025년에 늘렸어요`;
+    if (down2.length === 3) return "3사 모두 2년째 CapEx를 줄였어요";
+    return "2023–2025년 3사 CapEx 추이 요약";
+  };
+  for (const i of ANNUAL_INSIGHTS) {
+    if (!withinQuarter("2025", cutoff) || !(hasDash || tags.has(ANN[i.id]))) continue;
+    const title = runtimeAnnualTitle(i.id, i.t);
+    if (title) insights.push({ id: i.id, title, ai: "", news: [], facts: [{ text: i.ft }] });
+  }
   const moves: { text: string; cite: string; d: number }[] = [];
   for (const c of x.cards) {
     if (c.kind !== "table" || c.cols.length < 2) continue;
-    const t = api.tableInfo(c.tableId), other = c.cols.find((k) => k !== c.vcol)!;
+    let t;
+    try { t = api.tableInfo(c.tableId); } catch { continue; }
+    const other = c.cols.find((k) => k !== c.vcol)!;
     if (!tableColumnWithinQuarter(t, c.vcol, cutoff) || !tableColumnWithinQuarter(t, other, cutoff)) continue;
     for (const r of c.rows) {
       const row = t.rows[r], cur = row?.values[c.vcol], prv = row?.values[other];

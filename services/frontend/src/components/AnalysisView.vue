@@ -121,25 +121,37 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
     }
     return;
   }
-  await tick();
-  if (staleRun()) return;
-  const evs = await api.evidence(sid, quarterIndex(quarter));
-  if (staleRun()) return;
-  const tags: Record<string, string[]> = {};
-  for (const { card_id, tag } of evs) {
-    const cardTags = tags[card_id] ??= [];
-    if (!cardTags.includes(tag)) cardTags.push(tag);
+  try {
+    await tick();
+    if (staleRun()) return;
+    const tableIds = [...new Set(cv.cards.filter((c) => c.kind === "table").map((c) => c.tableId))];
+    if (tableIds.length) {
+      await Promise.all(tableIds.map((id) => api.table(id)));
+      if (staleRun()) return;
+    }
+    const evs = await api.evidence(sid, quarterIndex(quarter));
+    if (staleRun()) return;
+    const tags: Record<string, string[]> = {};
+    for (const { card_id, tag } of evs) {
+      const cardTags = tags[card_id] ??= [];
+      if (!cardTags.includes(tag)) cardTags.push(tag);
+    }
+    const r = await makeReview(A, { canvas: cv.canvasName, quarter, cards: cv.cards, links: cv.links, memos: cv.memos, notes: cv.notes,
+      sessionId: sid, title: cv.cardTitle, ev: evs, tags });
+    if (staleRun()) return;
+    live.value.review = r;
+    // 질문은 만들지 않고 검토 화면에 머문다. 질문은 사용자가 질문하기를 누를 때 (ask)
+    const s: Session = { id: "a" + Date.now().toString(36), base: target ? lineOf(target) : undefined, at: new Date().toISOString(), sig, cards: cv.cards.length, quarter,
+      review: r, questions: null, assume: makeAssumptions(A, evs), eval: null };
+    if (staleRun()) return;
+    cv.pushAnalysis(s);
+    curId.value = s.id; doing.value = null;
+  } catch (e) {
+    if (mounted) {
+      doing.value = null;
+      actionError.value = e instanceof Error && e.message ? e.message : "공시 표를 불러오지 못해 검토를 완료하지 못했습니다.";
+    }
   }
-  const r = await makeReview(A, { canvas: cv.canvasName, quarter, cards: cv.cards, links: cv.links, memos: cv.memos, notes: cv.notes,
-    sessionId: sid, title: cv.cardTitle, ev: evs, tags });
-  if (staleRun()) return;
-  live.value.review = r;
-  // 질문은 만들지 않고 검토 화면에 머문다. 질문은 사용자가 질문하기를 누를 때 (ask)
-  const s: Session = { id: "a" + Date.now().toString(36), base: target ? lineOf(target) : undefined, at: new Date().toISOString(), sig, cards: cv.cards.length, quarter,
-    review: r, questions: null, assume: makeAssumptions(A, evs), eval: null };
-  if (staleRun()) return;
-  cv.pushAnalysis(s);
-  curId.value = s.id; doing.value = null;
 }
 // 질문하기: 근거 충분 판정을 받은 주장의 근거만 컨텍스트로 질문을 만들어 보고 있는 세션에 붙인다
 const canAsk = computed(() => !!rv.value?.claims.some((c) => c.verdict === "충분" && c.evidence.length));
