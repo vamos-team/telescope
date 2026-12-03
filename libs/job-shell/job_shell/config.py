@@ -1,7 +1,10 @@
+import re
 from typing import Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from job_shell.jobs.models import JobType
 
 
 class Settings(BaseSettings):
@@ -53,6 +56,15 @@ class Settings(BaseSettings):
     pending_retry_interval_seconds: float = Field(default=5.0, gt=0)
     log_level: str = "INFO"
 
+    # 작업 대기열(#214, docs/backend/job-queue.md). kafka_job_types에 적은 작업 종류만 Kafka에서도 받는다. 비어 있으면 쓰지 않는다.
+    # 쉼표로 잇는다(예: "prediction,analysis"). 한 종류는 한 서비스(agent 또는 ingestion-worker)에만 적는다
+    kafka_bootstrap_servers: str = ""
+    kafka_job_types: str = ""
+    # 이 서비스의 파드 수와 이 파드의 번호. 번호를 주지 않으면 StatefulSet 파드 이름(agent-0)의 끝 숫자를 쓴다
+    kafka_worker_count: int = Field(default=1, ge=1)
+    kafka_worker_index: int | None = Field(default=None, ge=0)
+    hostname: str = ""
+
     @model_validator(mode="after")
     def _check_pipeline_settings(self) -> "Settings":
         """잘못된 조합을 기동 시점에 막는다. 빈 문자열은 값이 없는 것으로 본다."""
@@ -63,5 +75,27 @@ class Settings(BaseSettings):
         self.datasync_data_dir = self.datasync_data_dir or None
         if self.s3_bucket is not None and self.aws_region is None:
             raise ValueError("S3_BUCKET이 설정됐지만 AWS_REGION이 비어 있습니다.")
+        if self.kafka_enabled_types:
+            if not self.kafka_bootstrap_servers.strip():
+                raise ValueError("KAFKA_JOB_TYPES가 설정됐지만 KAFKA_BOOTSTRAP_SERVERS가 비어 있습니다.")
+            if self.kafka_partition_owner >= self.kafka_worker_count:
+                raise ValueError("파드 번호는 KAFKA_WORKER_COUNT보다 작아야 합니다.")
         # 자료 준비 원본 위치(S3_BUCKET 또는 FILE_STORAGE_DIR)는 자료 준비가 등록될 때 확인한다(jobs.registry)
         return self
+
+    @property
+    def kafka_enabled_types(self) -> list[JobType]:
+        """Kafka에서 받을 작업 종류. 모르는 이름이 있으면 ValueError."""
+        return [JobType(name.strip()) for name in self.kafka_job_types.split(",") if name.strip()]
+
+    @property
+    def kafka_partition_owner(self) -> int:
+        """이 파드의 번호. 파드가 하나면 0이고, 여럿인데 번호를 알 수 없으면 ValueError."""
+        if self.kafka_worker_index is not None:
+            return self.kafka_worker_index
+        if self.kafka_worker_count == 1:
+            return 0
+        match = re.search(r"-(\d+)$", self.hostname)
+        if match is None:
+            raise ValueError("파드가 여럿이면 KAFKA_WORKER_INDEX나 StatefulSet 파드 이름이 필요합니다.")
+        return int(match.group(1))

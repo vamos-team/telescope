@@ -136,6 +136,22 @@ class DataSyncJobRequest(CamelModel):
     start: date
     end: date
 
+    @model_validator(mode="after")
+    def _check(self) -> "DataSyncJobRequest":
+        """기간의 앞뒤가 맞는지 확인한다."""
+        if self.start > self.end:
+            raise ValueError("start는 end보다 늦을 수 없습니다.")
+        return self
+
+
+# 작업 종류별 요청 형식. HTTP와 Kafka(#214)가 같은 검증을 쓴다
+REQUEST_MODELS: dict[JobType, type[CamelModel]] = {
+    JobType.DOCUMENT_PREPARATION: DocumentPreparationJobRequest,
+    JobType.ANALYSIS: AnalysisJobRequest,
+    JobType.PREDICTION: PredictionJobRequest,
+    JobType.DATA_SYNC: DataSyncJobRequest,
+}
+
 
 class JobStartResponse(CamelModel):
     job_id: str
@@ -161,8 +177,20 @@ def get_job_service(request: Request) -> JobService:
 ServiceDep = Annotated[JobService, Depends(get_job_service)]
 
 
-def _payload(body: BaseModel) -> dict[str, Any]:
+def payload_of(body: BaseModel) -> dict[str, Any]:
+    """파이프라인에 넘길 요청 내용. ctx로만 넘기는 값은 뺀다."""
     return body.model_dump(mode="json", exclude=CONTEXT_FIELDS)
+
+
+def context_args(body: BaseModel) -> dict[str, Any]:
+    """요청에서 ctx에 고정할 값(기준 시점, 허용 문서, 데이터 판)을 꺼낸다. 자료 준비·데이터 적재에는 없다."""
+    if not isinstance(body, AnalysisJobRequest | PredictionJobRequest):
+        return {}
+    return {
+        "as_of_date": body.as_of_date,
+        "allowed_document_version_ids": [d.document_version_id for d in body.allowed_documents],
+        **_scope(body.data_version, body.allowed_documents),
+    }
 
 
 @router.post("/document-preparation", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
@@ -170,7 +198,7 @@ def start_document_preparation(body: DocumentPreparationJobRequest, service: Ser
     """자료 준비를 시작한다. 같은 documentVersionId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, #64).
     다시 올린 파일은 새 문서 버전이라 키가 달라 새로 준비한다."""
     job_id = service.create_job(
-        JobType.DOCUMENT_PREPARATION, _payload(body), idempotency_key=body.document_version_id
+        JobType.DOCUMENT_PREPARATION, payload_of(body), idempotency_key=body.document_version_id
     )
     return JobStartResponse(job_id=job_id)
 
@@ -179,12 +207,7 @@ def start_document_preparation(body: DocumentPreparationJobRequest, service: Ser
 def start_analysis(body: AnalysisJobRequest, service: ServiceDep) -> JobStartResponse:
     """검토를 시작한다. 같은 analysisRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
     job_id = service.create_job(
-        JobType.ANALYSIS,
-        _payload(body),
-        as_of_date=body.as_of_date,
-        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
-        idempotency_key=body.analysis_run_id,
-        **_scope(body.data_version, body.allowed_documents),
+        JobType.ANALYSIS, payload_of(body), idempotency_key=body.analysis_run_id, **context_args(body)
     )
     return JobStartResponse(job_id=job_id)
 
@@ -193,12 +216,7 @@ def start_analysis(body: AnalysisJobRequest, service: ServiceDep) -> JobStartRes
 def start_prediction(body: PredictionJobRequest, service: ServiceDep) -> JobStartResponse:
     """예상 질문을 시작한다. 같은 predictionRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
     job_id = service.create_job(
-        JobType.PREDICTION,
-        _payload(body),
-        as_of_date=body.as_of_date,
-        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
-        idempotency_key=body.prediction_run_id,
-        **_scope(body.data_version, body.allowed_documents),
+        JobType.PREDICTION, payload_of(body), idempotency_key=body.prediction_run_id, **context_args(body)
     )
     return JobStartResponse(job_id=job_id)
 
@@ -210,9 +228,7 @@ def start_data_sync(body: DataSyncJobRequest, service: ServiceDep) -> JobStartRe
     같은 dataSyncRunId로 다시 오면 새로 만들지 않고 처음 만든 작업의 jobId를 돌려준다(멱등). backend가 시작 응답을
     받지 못했거나 받은 번호를 저장하지 못했을 때 다시 보내기 때문이다.
     """
-    if body.start > body.end:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="start는 end보다 늦을 수 없습니다.")
-    job_id = service.create_job(JobType.DATA_SYNC, _payload(body), idempotency_key=body.data_sync_run_id)
+    job_id = service.create_job(JobType.DATA_SYNC, payload_of(body), idempotency_key=body.data_sync_run_id)
     return JobStartResponse(job_id=job_id)
 
 

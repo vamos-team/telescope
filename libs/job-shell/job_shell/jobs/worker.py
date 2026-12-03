@@ -43,7 +43,8 @@ class _PendingFinal:
     value: str  # succeeded면 result_json, 아니면 error_message
 
 
-def _safe_message(message: str) -> str:
+def safe_message(message: str) -> str:
+    """사용자에게 보일 실패 사유를 다듬는다. 비었으면 일반 문구를 쓰고 길면 자른다."""
     message = message.strip()
     if not message:
         return GENERIC_ERROR_MESSAGE
@@ -207,7 +208,7 @@ class JobWorker:
             pass  # 이미 FAILED로 끝냈다
         except PipelineError as e:
             logger.warning("파이프라인 실패: job_id=%s", job_id)
-            await self._finalize(job_id, succeeded=False, value=_safe_message(e.user_message))
+            await self._finalize(job_id, succeeded=False, value=safe_message(e.user_message))
         except Exception:
             logger.exception("파이프라인 예외: job_id=%s", job_id)
             await self._finalize(job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)

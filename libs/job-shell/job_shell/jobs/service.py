@@ -19,6 +19,25 @@ RESTART_ERROR_MESSAGE = "서버 재시작으로 작업이 중단되었습니다.
 _IDEMPOTENCY_NAMESPACE = uuid.UUID("5d2c6f0e-1b3a-4c8e-9f57-135000000135")
 
 
+def make_context(
+    job_id: str,
+    as_of_date: date | None = None,
+    allowed_document_version_ids: Iterable[str] | None = None,
+    data_version: DataVersionScope | None = None,
+    allowed_document_keys: Mapping[str, str] | None = None,
+) -> JobContext:
+    """요청 값을 읽기 전용으로 고정한 JobContext를 만든다. HTTP와 Kafka(#214)가 함께 쓴다."""
+    return JobContext(
+        job_id=job_id,
+        as_of_date=as_of_date,
+        allowed_document_version_ids=(
+            frozenset(allowed_document_version_ids) if allowed_document_version_ids is not None else None
+        ),
+        data_version=data_version,
+        allowed_document_keys=MappingProxyType(dict(allowed_document_keys or {})),
+    )
+
+
 class UnsupportedJobTypeError(Exception):
     """실제 모드에서 파이프라인이 아직 등록되지 않은 작업 종류. 작업을 만들지 않고 501로 거절한다."""
 
@@ -53,17 +72,7 @@ class JobService:
             if idempotency_key is not None
             else str(uuid.uuid4())
         )
-        context = JobContext(
-            job_id=job_id,
-            as_of_date=as_of_date,
-            allowed_document_version_ids=(
-                frozenset(allowed_document_version_ids)
-                if allowed_document_version_ids is not None
-                else None
-            ),
-            data_version=data_version,
-            allowed_document_keys=MappingProxyType(dict(allowed_document_keys or {})),
-        )
+        context = make_context(job_id, as_of_date, allowed_document_version_ids, data_version, allowed_document_keys)
         if not self._worker.supports(job_type):
             # TODO(#86 후속): 분석·예측 파이프라인이 ai 등록 함수에 붙으면 이 거절은 생기지 않는다
             raise UnsupportedJobTypeError(job_type)
