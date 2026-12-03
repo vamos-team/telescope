@@ -189,10 +189,10 @@ jobs:
             echo "base 빌드·푸시: $BASE_TAG"
             docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_IMAGE:$BASE_TAG" --push .
           fi
-      - name: agent base 이미지 준비(requirements·모델 고정 커밋이 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
+      - name: agent base 이미지 준비(requirements·models.env가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         run: |
-          AGENT_BASE_TAG="$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
+          AGENT_BASE_TAG="$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/models.env; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
           echo "AGENT_BASE_REF=$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" >> "$GITHUB_ENV"
           if docker manifest inspect "$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" >/dev/null 2>&1; then
             echo "agent base 이미 있음: $AGENT_BASE_TAG"

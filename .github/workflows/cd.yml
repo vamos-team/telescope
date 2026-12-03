@@ -146,7 +146,7 @@ jobs:
           build "$BUILD_CANVAS" "$CANVAS" infra/docker/Dockerfile.jvm . --build-arg MODULE=canvas
           build "$BUILD_FRONTEND" "$FRONTEND" services/frontend/Dockerfile services/frontend
           if [ "$BUILD_AGENT" = true ]; then
-            AGENT_BASE_REF="$AGENT_BASE_IMAGE:$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
+            AGENT_BASE_REF="$AGENT_BASE_IMAGE:$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/models.env; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
             docker manifest inspect "$AGENT_BASE_REF" >/dev/null 2>&1 || docker buildx build --platform linux/amd64 -f services/agent/base.Dockerfile -t "$AGENT_BASE_REF" --push .
             build "$BUILD_AGENT" "$AGENT" services/agent/Dockerfile . --build-arg AGENT_BASE="$AGENT_BASE_REF"
           fi
