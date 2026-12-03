@@ -28,6 +28,7 @@ let serverReload = 0;
 // 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
 let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
+let navAttempt = 0;  // 화면 이동(open · goHome · logout) 차례. 저장(flush)을 기다리는 동안 더 최근 이동이 있으면 앞 이동은 화면을 바꾸지 않는다(#360)
 let dashboardAttempt = 0;  // 대시보드 조회 요청 번호. 늦게 도착한 이전 응답이 최신 데이터·인증 상태를 덮지 않게
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
@@ -640,18 +641,23 @@ export const useCanvas = defineStore("canvas", {
     },
     /** 주소로 들어온 캔버스 ID가 열 수 있는 모양인지(서버: 양의 정수, local: 저장된 캔버스) */
     canOpen(id: string) {
-      return SYNC_MODE === "server" ? /^[1-9]\d*$/.test(id) : this.canvases.some((m) => m.id === id);
+      // 서버 ID는 Java Long(양수, 최대 9223372036854775807). 범위를 넘으면 서버가 400을 주므로 홈으로 보낸다
+      if (SYNC_MODE === "server") return /^[1-9]\d{0,18}$/.test(id) && (id.length < 19 || id <= "9223372036854775807");
+      return this.canvases.some((m) => m.id === id);
     },
     /** 관리자: 승인 대기 인원을 다시 센다(홈 왼쪽 메뉴 `회원 관리` 옆 숫자). 실패하면 숫자를 비운다 */
     async loadPendingCount() {
       try { this.pendingMembers = (await fetchMembers("PENDING")).length; } catch { this.pendingMembers = null; }
     },
     async goHome(kicked = false) {
-      await this.flush(); this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked && !!this.canvasId; this.canvasId = ""; this.canvasName = "";
+      const n = ++navAttempt;
+      await this.flush(); if (n !== navAttempt) return;  // 저장은 끝까지 하되, 그 사이 다른 이동이 있었으면 화면을 닫지 않는다
+      this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked && !!this.canvasId; this.canvasId = ""; this.canvasName = "";
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
+      navAttempt++;  // 저장 중인 open · goHome이 로그아웃 뒤에 화면을 바꾸지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
@@ -725,8 +731,10 @@ export const useCanvas = defineStore("canvas", {
       if (x) { x.meta = { ...x.meta, quarter: opt.quarter ?? DEFAULT_QUARTER, share: Object.fromEntries(members.map((m) => [String(m.id), m.role])) }; writeAll(all); this.saved++; }
     },
     async open(id: string) {
+      const n = ++navAttempt;  // 같은 캔버스로 돌아와도 차례를 올려 저장 중인 앞선 goHome을 무효로 한다
       if (id === this.canvasId) return;
-      await this.flush(); this.syncCurrentPreview(); this.save();
+      await this.flush(); if (n !== navAttempt) return;
+      this.syncCurrentPreview(); this.save();
       if (SYNC_MODE === "server") { this.reset(); await this.openServer(id); return; }
       const x = readAll()[id]; if (!x) return;
       this.reset();

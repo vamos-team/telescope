@@ -733,13 +733,12 @@ async function applyRoute(r: Route) {
     await nextTick();
     if (stale()) return;
     sync(route(), true);  // 열 수 없는 주소였으면 실제 화면 주소로 고쳐 쓴다
-  } finally { if (!stale()) applying = false; }
+  } finally { if (!stale()) { applying = false; routed = !!cv.user; } }  // 기록 시작은 가장 최근 반영이 끝난 때
 }
 watch(() => cv.user?.id, async (id) => {
-  routed = false;
+  routed = false; applying = false; navSeq++;  // 진행 중인 주소 반영은 무효
   if (id == null) { sync(parse(""), true); return; }  // 로그아웃: 보던 화면 주소를 남기지 않는다
-  await applyRoute(parse(location.hash));  // 로그인·새로고침: 주소가 가리키는 화면으로
-  if (cv.user?.id === id) routed = true;
+  void applyRoute(parse(location.hash));  // 로그인·새로고침: 주소가 가리키는 화면으로. 끝나면 routed를 켠다
 });
 watch(() => [cv.canvasId, cv.homePage, view.value], () => {
   const replace = cv.kickedOut; cv.kickedOut = false;  // 밀려난 전환에서 한 번만 쓰고 비운다(주소 반영 중이어도)
