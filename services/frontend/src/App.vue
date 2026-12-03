@@ -3,7 +3,7 @@
 // 헤더: 로고(누르면 홈) · 페이지 제목 · 기준 시점 · 오른쪽 페이지 정보(협업자 편집)
 import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { storeToRefs } from "pinia";
-import { VueFlow, Panel, MarkerType, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
+import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
 import AnalysisView from "./components/AnalysisView.vue";
 import SourceOverlay from "./components/SourceOverlay.vue";
@@ -77,24 +77,28 @@ const edgeSides = (source: string, target: string) => {
 };
 const allEdges = computed<Edge[]>(() => {
   const out: Edge[] = cv.cards.flatMap((c) => c.kind === "compare" || c.kind === "chart"
-    ? c.sources.map((s) => ({ id: `${s}-${c.id}`, source: s, target: c.id, sourceHandle: "sr", targetHandle: "tl", selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND } })) : []);
-  // 사용자 선: 관계 태그 없음. 선 메모가 있으면 "메모" 라벨
-  // 사용자 선: 메모 없으면 점선, 메모 있으면 진한 실선 + 가운데 작성자 아바타 (LinkEdge)
-  for (const l of cv.links) out.push({ id: l.id, type: "link", source: l.source, target: l.target, ...edgeSides(l.source, l.target), markerEnd: MarkerType.ArrowClosed,
-    data: { kind: LINK_KIND, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
-    updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
-    class: [selLink.value === l.id ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: 2, opacity: 1 } });
-  // 같은 개념 자동 점선은 없앰 (카드 태그는 분석 · 검색 추천에만 씀)
+    ? c.sources.map((s) => ({
+      id: `${s}-${c.id}`, source: s, target: c.id, sourceHandle: "sr", targetHandle: "tl",
+      selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND },
+    })) : []);
+  // 사용자 선: 기본 회색, 선택 시 보라색, 메모가 있으면 회색 선 위에 메모 아이콘 (LinkEdge)
+  for (const l of cv.links) {
+    const selected = selLink.value === l.id;
+    out.push({
+      id: l.id, type: "link", source: l.source, target: l.target, ...edgeSides(l.source, l.target),
+      data: { kind: LINK_KIND, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
+      updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
+      class: [selected ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: 2, opacity: 1 },
+    });
+  }
   return out;
 });
-// 강조 기준: 누른 카드, 없으면 마우스를 올린 카드(이어진 선이 있을 때만 나머지를 흐림)
-const hover = ref<string | null>(null);
-const hl = computed(() => active.value ?? hover.value);
-const touches = (e: Edge) => e.source === hl.value || e.target === hl.value;
+// 강조 기준: 클릭해 선택한 카드만 (호버로는 하이라이트하지 않음)
+const touches = (e: Edge) => e.source === active.value || e.target === active.value;
 const related = computed(() => {
-  if (!hl.value) return null;
+  if (!active.value) return null;
   const hot = allEdges.value.filter(touches);
-  return active.value || hot.length ? new Set(hot.flatMap((e) => [e.source, e.target])) : null;
+  return new Set([active.value, ...hot.flatMap((e) => [e.source, e.target])]);
 });
 const edges = computed<Edge[]>(() => allEdges.value.flatMap((e) => {
   const k = e.data.kind, hot = !!related.value && touches(e);
@@ -103,13 +107,20 @@ const edges = computed<Edge[]>(() => allEdges.value.flatMap((e) => {
   return [{ ...e, class: cls, animated: k === SRC_KIND && hot, label: e.label }];
 }));
 const openFlag = (id: string) => { view.value = "analysis"; flagGo.value = { id, n: (flagGo.value?.n ?? 0) + 1 }; };
+// 선이 나가는 시작점(네모)과 들어오는 끝점(동그라미)이 있는 카드는 연결 점을 항상 표시한다
+const srcRight = computed(() => new Set(allEdges.value.filter((e) => e.sourceHandle === "sr").map((e) => e.source)));
+const srcLeft = computed(() => new Set(allEdges.value.filter((e) => e.sourceHandle === "sl").map((e) => e.source)));
+const dstLeft = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tl").map((e) => e.target)));
+const dstRight = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tr").map((e) => e.target)));
 // 캔버스 상태 → Vue Flow 노드. class: src-*(강조색) · act/rel/dim(이어진 카드) · picked(Shift 다중 선택) · flag-*(검토 지적)
 const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
   return { id: c.id, type: c.kind, position: { x: c.x, y: c.y }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
-      multi ? "" : !related.value ? "" : c.id === active.value ? "act" : c.id === hl.value ? "" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
+      srcRight.value.has(c.id) ? "has-sr" : "", srcLeft.value.has(c.id) ? "has-sl" : "",
+      dstLeft.value.has(c.id) ? "has-tl" : "", dstRight.value.has(c.id) ? "has-tr" : "",
+      multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
 }));
 const onNodeDragStart = () => { stopFollowingByUser(); };
 const onDrag = (e: NodeDragEvent) => { for (const n of e.nodes) cv.nudge(n.id, n.position.x, n.position.y); };
@@ -147,7 +158,10 @@ function onNodeClick({ node, event }: NodeMouseEvent) {
     active.value = cv.selected.length === 1 ? cv.selected[0] : null;
   } else selectCard(node.id);
 }
-const clearSel = () => { selLink.value = null; active.value = null; cv.selected = []; trashOpen.value = false; };
+const clearSel = () => {
+  selLink.value = null; active.value = null; cv.selected = []; cv.focus = null; trashOpen.value = false;
+  if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".vue-flow")) document.activeElement.blur();
+};
 const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "table"));
 // 고른 표들 사이에 같은 개념(계정)이 하나라도 있는지: 없으면 만들어도 비교 · 막대가 비어서 미리 알림
 // 메모 1장 + 다른 카드 여러 장을 고르면 메모를 그 카드들에 한 번에 잇는다 (메모 하나가 여러 카드에 연결)
@@ -155,7 +169,6 @@ const pickedMemo = computed(() => { const ms = cv.selected.filter((id) => cv.car
   return ms.length === 1 && cv.selected.length > 1 ? ms[0] : null; });
 function memoToAll() { const m = pickedMemo.value; if (!m) return; for (const id of cv.selected) if (id !== m) cv.addLink(m, id); clearSel(); }
 function makeTable() { const id = cv.createCompare(pickedTables.value); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
-function makeChart() { const id = cv.createCompare(pickedTables.value, true); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
 // 왼쪽 메모 목록에서 선 메모를 누르면: 양 끝 카드를 화면에 맞추고 그 선을 선택
 function focusLink(id: string) {
   const l = cv.links.find((x) => x.id === id); if (!l) return;
@@ -222,59 +235,132 @@ function focusCard(id: string) {
   setTimeout(() => { if (cv.focus === id) cv.focus = null; }, 2000);
 }
 
-// 자동 배치: 왼쪽 열 문서·메모, 가운데 열 근거 표(세로 줄 세우기), 오른쪽 열 비교·대시보드(근거가 항상 왼쪽에 오도록)
+// 자동 배치: 연결된 순서에 따라 왼쪽→오른쪽 가로 배치. 한 카드로 들어오는 선이 여러 개(비교·대시보드 포함)면 그 근거들을 세로로 줄 세우고 대상 카드를 세로 가운데에 맞춤
 const GAP = 60;
 function arrange() {
   stopFollowingByUser();
   const size = (id: string) => flow.findNode(id)?.dimensions ?? { width: 400, height: 300 };
-  const side = cv.cards.filter((c) => c.kind === "doc" || c.kind === "memo");
-  const tables = cv.cards.filter((c) => c.kind === "table");
-  const derived = cv.cards.filter((c) => c.kind === "dash" || c.kind === "compare" || (c.kind === "chart" && !c.compareId));
-
-  let sy = 40, sideW = 0;
-  for (const c of side) { cv.move(c.id, 40, sy); sy += size(c.id).height + 40; sideW = Math.max(sideW, size(c.id).width); }
-
-  // 각 compare · dash 카드에 연결된 근거 표를 순서대로 묶어 세로로 나열
-  const evidenceOf = (d: Card): string[] => {
-    if (d.kind === "compare" || d.kind === "chart") return d.sources.filter((id) => tables.some((t) => t.id === id));
-    if (d.kind === "dash") return cv.links
-      .flatMap((l) => l.target === d.id ? [l.source] : l.source === d.id ? [l.target] : [])
-      .filter((id) => tables.some((t) => t.id === id));
-    return [];
+  const cardIds = new Set(cv.cards.map((c) => c.id));
+  const incoming = new Map<string, string[]>();
+  const outgoing = new Map<string, string[]>();
+  const addEdge = (u: string, v: string) => {
+    if (u === v || !cardIds.has(u) || !cardIds.has(v)) return;
+    const outs = outgoing.get(u) ?? []; if (!outs.includes(v)) { outs.push(v); outgoing.set(u, outs); }
+    const ins = incoming.get(v) ?? []; if (!ins.includes(u)) { ins.push(u); incoming.set(v, ins); }
   };
-  const xTable = side.length ? 40 + sideW + GAP * 2 : 40;
-  const placed = new Set<string>();
-  const groupTop = new Map<string, number>();
-  let ty = 40, tableW = 0;
-  const placeTable = (id: string) => {
-    if (placed.has(id)) return;
-    placed.add(id);
-    const s = size(id);
-    cv.move(id, xTable, ty);
-    ty += s.height + GAP;
-    tableW = Math.max(tableW, s.width);
-  };
-  for (const d of derived) {
-    const evIds = evidenceOf(d);
-    const firstNew = evIds.find((id) => !placed.has(id));
-    if (firstNew) groupTop.set(d.id, ty);
-    for (const id of evIds) placeTable(id);
+  for (const c of cv.cards) {
+    if (c.kind === "compare" || c.kind === "chart") for (const s of c.sources) addEdge(s, c.id);
   }
-  for (const t of tables) placeTable(t.id);
+  for (const l of cv.links) addEdge(l.source, l.target);
 
-  // 비교 · 대시보드 카드는 근거 표 열의 오른쪽에 세로 배치
-  const xDerived = tables.length ? xTable + tableW + GAP * 2 : xTable;
-  let dy = 40;
-  for (const c of derived) {
-    const targetY = Math.max(dy, groupTop.get(c.id) ?? dy);
-    cv.move(c.id, xDerived, targetY);
-    dy = targetY + size(c.id).height + GAP;
-    for (const ch of cv.cards.filter((x) => x.kind === "chart" && x.compareId === c.id)) {
-      cv.move(ch.id, xDerived, dy);
-      dy += size(ch.id).height + GAP;
+  // 연결 요소(컴포넌트) 분리
+  const visited = new Set<string>();
+  const connectedComps: string[][] = [];
+  const isolated: string[] = [];
+  for (const c of cv.cards) {
+    if (visited.has(c.id)) continue;
+    if (!(incoming.get(c.id)?.length || outgoing.get(c.id)?.length)) {
+      visited.add(c.id);
+      isolated.push(c.id);
+      continue;
     }
+    const comp: string[] = [];
+    const queue = [c.id];
+    visited.add(c.id);
+    while (queue.length) {
+      const u = queue.shift()!;
+      comp.push(u);
+      for (const nb of [...(outgoing.get(u) ?? []), ...(incoming.get(u) ?? [])]) {
+        if (!visited.has(nb)) { visited.add(nb); queue.push(nb); }
+      }
+    }
+    connectedComps.push(comp);
   }
-  setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 200); // ponytail: Vue Flow가 위치를 반영할 때까지 고정 지연. 어긋나면 늘리기
+
+  let baseY = 40;
+  for (const comp of connectedComps) {
+    // 위상 컬럼(가로 순서) 계산 — 순환이 있어도 comp.length 이내로 종료
+    const col = new Map<string, number>(comp.map((id) => [id, 0]));
+    for (let iter = 0; iter < comp.length; iter++) {
+      let changed = false;
+      for (const u of comp) {
+        for (const v of outgoing.get(u) ?? []) {
+          const next = (col.get(u) ?? 0) + 1;
+          if (next > (col.get(v) ?? 0) && next < comp.length) { col.set(v, next); changed = true; }
+        }
+      }
+      if (!changed) break;
+    }
+    // 들어오는 선이 없는 근거 카드가 더 깊은 대상 카드로만 이어지면 대상 바로 왼쪽 열로 당겨 세로 줄을 맞춤
+    for (const id of comp) {
+      if ((incoming.get(id)?.length ?? 0) === 0) {
+        const outs = outgoing.get(id) ?? [];
+        if (outs.length) col.set(id, Math.max(0, Math.min(...outs.map((v) => col.get(v) ?? 1)) - 1));
+      }
+    }
+
+    const maxCol = Math.max(...comp.map((id) => col.get(id) ?? 0));
+    const cols: string[][] = Array.from({ length: maxCol + 1 }, () => []);
+    for (const id of comp) cols[col.get(id) ?? 0].push(id);
+
+    // 열별 x 좌표
+    const colX: number[] = [];
+    let cxPos = 40;
+    for (let ci = 0; ci <= maxCol; ci++) {
+      colX[ci] = cxPos;
+      const w = cols[ci].length ? Math.max(...cols[ci].map((id) => size(id).width)) : 400;
+      cxPos += w + GAP * 2;
+    }
+
+    // 왼쪽 열부터 오른쪽 열로 배치: 부모가 여럿이거나 하나일 때 모두 부모 세로 범위의 가운데에 정렬
+    const span = new Map<string, { top: number; bottom: number }>();
+    let compBottom = baseY;
+    for (let ci = 0; ci <= maxCol; ci++) {
+      const list = [...cols[ci]].sort((a, b) => {
+        const avg = (id: string) => {
+          const ps = (incoming.get(id) ?? []).map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
+          return ps.length ? ps.reduce((acc, s) => acc + (s.top + s.bottom) / 2, 0) / ps.length : Number.MAX_SAFE_INTEGER;
+        };
+        return avg(a) - avg(b);
+      });
+      let curY = baseY;
+      for (const id of list) {
+        const h = size(id).height;
+        const ps = (incoming.get(id) ?? []).map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
+        const desiredY = ps.length
+          ? Math.round((Math.min(...ps.map((s) => s.top)) + Math.max(...ps.map((s) => s.bottom))) / 2 - h / 2)
+          : curY;
+        const y = Math.max(curY, desiredY);
+        cv.move(id, colX[ci], y);
+        span.set(id, { top: y, bottom: y + h });
+        curY = y + h + GAP;
+        compBottom = Math.max(compBottom, y + h);
+      }
+    }
+
+    // 왼쪽 첫 열에 단일 시작 카드가 오른쪽 여러 카드로 분기한 경우, 자식 세로 범위 가운데로 보정
+    if (cols[0].length === 1) {
+      const rootId = cols[0][0];
+      const chSpans = (outgoing.get(rootId) ?? []).map((v) => span.get(v)).filter((x): x is { top: number; bottom: number } => !!x);
+      if (chSpans.length > 1) {
+        const h = size(rootId).height;
+        const y = Math.max(baseY, Math.round((Math.min(...chSpans.map((s) => s.top)) + Math.max(...chSpans.map((s) => s.bottom))) / 2 - h / 2));
+        cv.move(rootId, colX[0], y);
+        compBottom = Math.max(compBottom, y + h);
+      }
+    }
+
+    baseY = compBottom + GAP * 1.5;
+  }
+
+  // 연결이 없는 독립 카드들은 아래에 가로로 정리
+  let ix = 40;
+  for (const id of isolated) {
+    const s = size(id);
+    cv.move(id, ix, baseY);
+    ix += s.width + GAP;
+  }
+  setTimeout(() => { flow.updateNodeInternals(); flow.fitView({ padding: 0.1, duration: 300 }); }, 200); // ponytail: Vue Flow가 위치를 반영할 때까지 고정 지연. 어긋나면 늘리기
 }
 
 async function loadExample() {
@@ -570,8 +656,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
         <VueFlow id="canvas" class="flow" :nodes-draggable="!cv.readOnly" :nodes-connectable="!cv.readOnly" :connection-mode="ConnectionMode.Loose" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="2" :default-edge-options="{ type: 'default' }" :delete-key-code="null"
           :elements-selectable="false" :selection-key-code="null" :multi-selection-key-code="null"
           :connection-radius="40" :edges-updatable="!cv.readOnly" :pan-on-drag="tool === 'hand' || spaceDown ? true : [1, 2]" :pan-activation-key-code="null"
-          @node-drag-start="onNodeDragStart" @node-drag="onDrag" @node-drag-stop="onDragStop" @edge-click="onEdgeClick" @edge-double-click="onEdgeDblClick" @node-click="onNodeClick" @pane-click="onPaneClick"
-          @node-mouse-enter="({ node }) => (hover = node.id)" @node-mouse-leave="hover = null">
+          @node-drag-start="onNodeDragStart" @node-drag="onDrag" @node-drag-stop="onDragStop" @edge-click="onEdgeClick" @edge-double-click="onEdgeDblClick" @node-click="onNodeClick" @pane-click="onPaneClick">
           <template #node-table="p"><TableNode v-bind="p" /></template>
           <template #node-compare="p"><CompareNode v-bind="p" /></template>
           <template #node-doc="p"><DocNode v-bind="p" /></template>
@@ -587,12 +672,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
             <span><b>{{ cv.followingUser.name }}</b>님을 따라가는 중</span>
             <button type="button" @click="cv.stopFollowing()">종료</button>
           </Panel>
-          <!-- Shift로 두 장 이상 고르면: 표 생성 · 시각화 생성 -->
+          <!-- Shift로 두 장 이상 고르면: 메모 연결 · 표 생성 (시각화 생성 기능은 제거됨, 비교 카드 안에서 시각화) -->
           <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">
             <span>{{ cv.selected.length }}장 선택<small v-if="pickedTables.length < 2 && !pickedMemo"> · 공시 표를 2장 이상 고르세요</small></span>
             <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
             <button class="primary" :disabled="pickedTables.length < 2" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">표 생성</button>
-            <button class="primary" :disabled="pickedTables.length < 2" title="고른 공시 표로 계정 비교 막대그래프를 만듦" @click="makeChart">시각화 생성</button>
             <button aria-label="선택 해제" @click="clearSel">✕</button>
           </Panel>
           <!-- 연결 바: 어느 카드에서 어느 카드로인지 굵게, 연결 해제 · 메모 입력은 같은 줄, 메모 입력을 누르면 아래에 메모 칸 -->
