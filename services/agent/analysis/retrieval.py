@@ -1,7 +1,9 @@
 """retrieval MCP(`/mcp`) 연결과 표 카드 자료 함수(docs/ai/api-spec.md 3장).
 
-- 범위(작업·기준 시점·데이터 판·허용 문서)는 도구 인자가 아니라 연결 헤더 `X-Scope-*`로 보낸다. 값은 작업 요청에서만
-  가져오고 LLM이 정하지 않는다.
+- 범위(작업·기준 시점·데이터 판·허용 문서)는 도구 인자가 아니라 연결 헤더 `X-Scope-*`로 보낸다. 헤더는 job-shell이
+  고정한 `ctx.retrieval_scope_headers()`로만 만든다(#332). LLM이나 payload가 정하지 않는다.
+- 주소와 키는 질문 생성(`prediction/retrieval.py`)과 같은 환경 변수(`RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY`,
+  `RETRIEVAL_TIMEOUT_SECONDS`)를 쓴다.
 - 그래프 노드는 동기 함수이고 job-shell은 파이프라인을 작업 스레드에서 돌린다. 그래서 호출마다 `asyncio.run`으로
   비동기 MCP 클라이언트를 한 번 연다.
 - 표를 찾지 못하면(`TABLE_NOT_FOUND`, `TABLE_GONE`) 카드를 건너뛴다. 그 밖의 오류는 작업 실패다. 다른 판이나 다른
@@ -26,7 +28,7 @@ from analysis.sources import CardSkipped, TableCell, TableSource
 
 FAILED_MESSAGE = "재무 자료 조회에 실패했습니다."
 SKIP_CODES = ("TABLE_NOT_FOUND", "TABLE_GONE")
-TIMEOUT_SECONDS = 30.0
+TIMEOUT_SECONDS = 60.0  # 질문 생성 클라이언트와 같은 기본값
 
 # retrieval 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
 COMPANY = {"SK브로드밴드": "SKB"}
@@ -69,19 +71,9 @@ class RetrievalError(Exception):
         self.body = body
 
 
-def scope_headers(ctx: JobContext, data_version: Mapping[str, Any] | None, api_key: str) -> dict[str, str]:
-    """작업 범위 헤더(api-spec 3.1). 허용 문서 목록이 없는 작업(None)은 그 헤더를 빼서 문서 도구가 거절하게 한다."""
-    headers = {
-        "X-Internal-Api-Key": api_key,
-        "X-Scope-Job-Id": ctx.job_id,
-        "X-Scope-As-Of-Date": ctx.as_of_date.isoformat(),
-    }
-    if data_version is not None:
-        headers["X-Scope-Data-Version-Id"] = str(data_version["id"])
-        headers["X-Scope-Duckdb-Path"] = str(data_version["duckdb_path"])
-    if ctx.allowed_document_version_ids is not None:
-        headers["X-Scope-Allowed-Document-Ids"] = ",".join(sorted(ctx.allowed_document_version_ids))
-    return headers
+def scope_headers(ctx: JobContext, api_key: str) -> dict[str, str]:
+    """내부 키와 작업 범위 헤더. 범위는 job-shell의 `ctx.retrieval_scope_headers()`가 만든다(판·허용 문서가 없으면 뺀다)."""
+    return {"X-Internal-Api-Key": api_key, **ctx.retrieval_scope_headers()}
 
 
 # 헤더 → MCP 클라이언트가 붙을 대상(URL 전송 또는 시험용 서버 객체)
@@ -96,16 +88,17 @@ class RetrievalClient:
 
     @classmethod
     def from_env(cls) -> RetrievalClient:
-        """`RETRIEVAL_URL`(예 http://retrieval:8000/mcp/)과 `INTERNAL_API_KEY`를 읽는다."""
-        url, key = os.environ.get("RETRIEVAL_URL", "").strip(), os.environ.get("INTERNAL_API_KEY", "").strip()
-        if not url or not key:
-            raise RuntimeError("RETRIEVAL_URL과 INTERNAL_API_KEY가 필요합니다.")
-        return cls(url, key)
+        """`RETRIEVAL_SERVICE_BASE_URL`(예 http://retrieval:8000)과 `INTERNAL_API_KEY`를 읽는다. 연결 주소는 그 뒤의 `/mcp`다."""
+        base = os.environ.get("RETRIEVAL_SERVICE_BASE_URL", "").strip()
+        key = os.environ.get("INTERNAL_API_KEY", "").strip()
+        if not base or not key:
+            raise RuntimeError("RETRIEVAL_SERVICE_BASE_URL과 INTERNAL_API_KEY가 필요합니다.")
+        timeout = float(os.environ.get("RETRIEVAL_TIMEOUT_SECONDS") or TIMEOUT_SECONDS)
+        return cls(f"{base.rstrip('/')}/mcp", key, timeout=timeout)
 
-    def call(self, ctx: JobContext, data_version: Mapping[str, Any] | None, tool: str,
-             args: dict[str, Any]) -> dict[str, Any]:
+    def call(self, ctx: JobContext, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         """도구 하나를 부르고 구조화된 응답을 돌려준다. 도구 오류는 RetrievalError다."""
-        target = self._connect(scope_headers(ctx, data_version, self.api_key))
+        target = self._connect(scope_headers(ctx, self.api_key))
         return asyncio.run(self._call(target, tool, args))
 
     async def _call(self, target: Any, tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -137,8 +130,9 @@ def filing_table_source(client: RetrievalClient, tags_by_account: Mapping[str, s
     """
 
     def tables(ctx: JobContext, data_version: dict[str, Any], card: dict[str, Any]) -> list[TableCell]:
+        # 판 헤더는 ctx(서버가 고정한 값)에서 만든다. data_version 인자는 expand가 판 유무를 확인한 값이다
         try:
-            table = client.call(ctx, data_version, "get_filing_table", {"table_id": card["tableId"]})
+            table = client.call(ctx, "get_filing_table", {"table_id": card["tableId"]})
         except RetrievalError as e:
             if e.code in SKIP_CODES:
                 raise CardSkipped(e.code) from None
