@@ -46,7 +46,7 @@ spec:
           # 상한은 team-quota 여유(다른 Deployment의 롤링 배포 몫)를 남기는 선이다
           resources:
             requests: { cpu: "1",  memory: 2Gi }
-            limits:   { cpu: 2500m, memory: 6Gi }
+            limits:   { cpu: 1800m, memory: 6Gi }
           startupProbe:
             httpGet: { path: /health, port: 8000 }
             periodSeconds: 5
