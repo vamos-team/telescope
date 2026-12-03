@@ -671,7 +671,8 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 
 /* 카드 선택 하이라이트: 고른 카드 + 선 하나로 이어진 카드만 밝게 */
 .vue-flow__node{transition:opacity .15s}
-.vue-flow__node:focus,.vue-flow__node:focus-visible,.vue-flow__edge:focus,.vue-flow__edge:focus-visible,.vue-flow__pane:focus,.vue-flow__pane:focus-visible{outline:none}
+.vue-flow__node:focus:not(:focus-visible),.vue-flow__edge:focus:not(:focus-visible),.vue-flow__pane:focus:not(:focus-visible){outline:none}
+.vue-flow__node:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:12px}
 .vue-flow__node.dim{opacity:.62}
 .vue-flow__edge{transition:opacity .15s}
 .vue-flow__edge.dim{opacity:.35}
@@ -1599,7 +1600,7 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .steps button[aria-selected="true"] .nm{color:var(--primary-text);font-weight:700}
 .steps .dot{font-weight:800;font-size:14px;-webkit-text-stroke:.4px currentColor}
 /* ---- 카드 선택: 모든 변이 같은 두께(2px, 카드 성격색). 굵은 윗선 · 바깥 링 겹침 없음 ---- */
-.vue-flow__node.picked .card,.vue-flow__node .card.focus{border:2px solid var(--edge-link);box-shadow:var(--shadow);margin:-1px}
+.vue-flow__node.act .card,.vue-flow__node.picked .card,.vue-flow__node .card.focus{border:2px solid var(--edge-link);box-shadow:var(--shadow);margin:-1px}
 /* 카드 머리 ✕ 등 버튼: 눌렀을 때 연보라 강조 없음, 아이콘 가운데 */
 .card>header>button{background:transparent;display:grid;place-items:center;line-height:1}
 .card>header>button:focus,.card>header>button:focus-visible{outline:none;background:transparent}

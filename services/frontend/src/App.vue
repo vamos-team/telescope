@@ -685,7 +685,7 @@ const key = (e: KeyboardEvent) => {
     for (const id of pickedIds()) { const c = cv.cards.find((k) => k.id === id); if (c) cv.move(id, c.x + dir[0] * step, c.y + dir[1] * step); }
   }
   // Delete · Backspace: 고른 선 끊기 또는 고른 카드(단일·다중) 삭제 (순수 대시보드 근거 표는 단독 삭제 불가)
-  if ((e.key === "Delete" || e.key === "Backspace") && cv.canEdit && view.value === "canvas" && !typing() && !cv.overlay.tableId && !infoOpen.value) {
+  if ((e.key === "Delete" || e.key === "Backspace") && cv.canEdit && view.value === "canvas" && !typing() && !cv.overlay.tableId && !infoOpen.value && !critAt.value) {
     if (link.value && linkOwn.value) {
       e.preventDefault(); cv.removeLink(link.value.id); selLink.value = null;
     } else if (pickedIds().length) {
