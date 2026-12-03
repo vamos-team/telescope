@@ -6,7 +6,7 @@
 import { computed } from "vue";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, getSmoothStepPath, useVueFlow, type EdgeProps } from "@vue-flow/core";
 import { memberOf } from "../../stores/canvas";
-import { handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
+import { bezierHitsObstacle, handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
 
 const props = defineProps<EdgeProps<{ memo?: string; by?: string; style?: EdgeRouteMode; onOpen?: (id: string) => void }>>();
 const { findNode, getNodes } = useVueFlow("canvas");
@@ -25,14 +25,15 @@ const routed = computed(() => {
     ? handleAnchor({ x: tn.computedPosition.x, y: tn.computedPosition.y, w: tn.dimensions.width, h: tn.dimensions.height }, tPos)
     : [props.targetX, props.targetY];
 
-  if (mode === "step") {
-    const obstacles: Rect[] = getNodes.value.map((n) => ({
-      id: n.id,
-      x: n.computedPosition.x,
-      y: n.computedPosition.y,
-      w: n.dimensions.width || 400,
-      h: n.dimensions.height || 300,
-    }));
+  const obstacles: Rect[] = getNodes.value.map((n) => ({
+    id: n.id,
+    x: n.computedPosition.x,
+    y: n.computedPosition.y,
+    w: n.dimensions.width || 400,
+    h: n.dimensions.height || 300,
+  }));
+
+  if (mode === "step" || bezierHitsObstacle(sx, sy, sPos, tx, ty, tPos, obstacles, props.source, props.target)) {
     const res = routeStepEdge({
       sx, sy, sourcePos: sPos,
       tx, ty, targetPos: tPos,
@@ -44,12 +45,14 @@ const routed = computed(() => {
       borderRadius: 24,
     });
     if (res) return [res.path, res.labelX, res.labelY] as const;
-    const fallback = getSmoothStepPath({
-      sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
-      targetX: tx, targetY: ty, targetPosition: props.targetPosition,
-      borderRadius: 24,
-    });
-    return [fallback[0], fallback[1], fallback[2]] as const;
+    if (mode === "step") {
+      const fallback = getSmoothStepPath({
+        sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
+        targetX: tx, targetY: ty, targetPosition: props.targetPosition,
+        borderRadius: 24,
+      });
+      return [fallback[0], fallback[1], fallback[2]] as const;
+    }
   }
 
   const bezier = getBezierPath({

@@ -262,6 +262,57 @@ function pickLabelPos(pts: [number, number][]): [number, number] {
   return best;
 }
 
+/** 출발·도착 stub이 다른 카드의 패딩 영역에 막히면 장애물 바깥으로 들어올 수 있게 길이를 줄인다. */
+function fitStubLength(ax: number, ay: number, side: Side, initialStub: number, obstacles: Rect[], ownId: string | undefined, margin: number): number {
+  let stub = initialStub;
+  for (const r of obstacles) {
+    if (r.id === ownId) continue;
+    const left = r.x - margin, right = r.x + r.w + margin, top = r.y - margin, bottom = r.y + r.h + margin;
+    if (side === "right" && ay > top && ay < bottom && left >= ax && ax + stub > left) {
+      stub = Math.min(stub, Math.max(4, left - ax - 4));
+    } else if (side === "left" && ay > top && ay < bottom && right <= ax && ax - stub < right) {
+      stub = Math.min(stub, Math.max(4, ax - right - 4));
+    } else if (side === "bottom" && ax > left && ax < right && top >= ay && ay + stub > top) {
+      stub = Math.min(stub, Math.max(4, top - ay - 4));
+    } else if (side === "top" && ax > left && ax < right && bottom <= ay && ay - stub < bottom) {
+      stub = Math.min(stub, Math.max(4, ay - bottom - 4));
+    }
+  }
+  return stub;
+}
+
+function bezierControl(x: number, y: number, side: Side, ox: number, oy: number, curvature = 0.25): [number, number] {
+  const offset = (dist: number) => dist >= 0 ? 0.5 * dist : curvature * 25 * Math.sqrt(-dist);
+  switch (side) {
+    case "left": return [x - offset(x - ox), y];
+    case "right": return [x + offset(ox - x), y];
+    case "top": return [x, y - offset(y - oy)];
+    case "bottom": return [x, y + offset(oy - y)];
+  }
+}
+
+/** 곡선(getBezierPath) 경로가 출발·도착 외의 중간 카드 영역을 통과하는지 판정한다. */
+export function bezierHitsObstacle(
+  sx: number, sy: number, sourcePos: Side,
+  tx: number, ty: number, targetPos: Side,
+  obstacles: Rect[], sourceId?: string, targetId?: string, pad = 4,
+): boolean {
+  const others = obstacles.filter((r) => r.id !== sourceId && r.id !== targetId);
+  if (!others.length) return false;
+  const [c1x, c1y] = bezierControl(sx, sy, sourcePos, tx, ty);
+  const [c2x, c2y] = bezierControl(tx, ty, targetPos, sx, sy);
+  const steps = 24;
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps, u = 1 - t;
+    const bx = u * u * u * sx + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * tx;
+    const by = u * u * u * sy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ty;
+    for (const r of others) {
+      if (bx > r.x - pad && bx < r.x + r.w + pad && by > r.y - pad && by < r.y + r.h + pad) return true;
+    }
+  }
+  return false;
+}
+
 /** 직각(step) 모드: 카드 장애물을 우회하고 중간 지점에서 45도 라운드로 꺾이는 경로를 계산한다. */
 export function routeStepEdge(input: StepRouteInput): RouteResult | null {
   const { sx, sy, sourcePos, tx, ty, targetPos, obstacles, sourceId, targetId } = input;
@@ -281,10 +332,13 @@ export function routeStepEdge(input: StepRouteInput): RouteResult | null {
     sStub = tStub = Math.min(baseStub, Math.max(8, (sy - ty) / 2));
   }
 
+  sStub = fitStubLength(sx, sy, sourcePos, sStub, obstacles, sourceId, margin);
+  tStub = fitStubLength(tx, ty, targetPos, tStub, obstacles, targetId, margin);
+
   const [psx, psy] = stubPoint(sx, sy, sourcePos, sStub);
   const [ptx, pty] = stubPoint(tx, ty, targetPos, tStub);
 
-  const endPad = Math.max(4, Math.min(margin, Math.min(sStub, tStub) - 2));
+  const endPad = Math.max(2, Math.min(margin, Math.min(sStub, tStub) - 2));
   const boxes: Box[] = obstacles.map((r) => {
     const pad = (r.id === sourceId || r.id === targetId) ? endPad : margin;
     return { left: r.x - pad, right: r.x + r.w + pad, top: r.y - pad, bottom: r.y + r.h + pad };
