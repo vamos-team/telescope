@@ -181,6 +181,7 @@ const part = (card: WCard, t: SourceTable, r: number, label: string): Part => {
 };
 function find(g: Group, m: Member, used: Set<string>) {
   for (const cand of alts(m)) for (const [card, t] of g.cards) for (const r of card.rows) {
+    if (!t.rows[r]) continue;
     const key = `${card.card_id}|${r}`;
     if (!used.has(key) && memberMatches(cand, t, r))
       return { key, value: part(card, t, r, t.rows[r].label + (cand.grp ? `(${cand.grp})` : "")) };
@@ -189,14 +190,17 @@ function find(g: Group, m: Member, used: Set<string>) {
 }
 const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null : ps.reduce((a, p) => a + (p.value_bil ?? 0), 0);
 const sameCells = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
+const dedupeParts = (ps: Part[]) => {
+  const seen = new Set<string>();
+  return ps.filter((p) => !seen.has(p.cell_id) && (seen.add(p.cell_id), true));
+};
 
-export function compare(sid: string, cardId: string): CompareResult {
-  const w = ws(sid), cmp = w.cards.get(cardId);
-  if (!cmp || cmp.kind !== "compare") throw new Error("compare card not found");
+function compareCard(w: Workspace, cmp: WCard, strict: boolean): CompareResult | null {
   const G: Group[] = [];
   for (const cid of cmp.sources) {
     const card = w.cards.get(cid); if (!card || card.kind !== "table") continue;
-    const t = table(card.table_id!);
+    const t = strict ? table(card.table_id!) : tryTable(card.table_id!);
+    if (!t) return null;
     let g = G.find((g) => g.company === t.company && g.basis === t.basis);
     if (!g) G.push(g = { company: t.company, basis: t.basis, cards: [] });
     g.cards.push([card, t]);
@@ -205,27 +209,40 @@ export function compare(sid: string, cardId: string): CompareResult {
   const lines: CompareLine[] = [];
   const unmatched: CompareLine[] = [];
   const checkConfirm = (conceptId: string, vals: (Part[] | null)[]) => {
-    const active = vals.map((ps, gi) => ps ? { cells: ps.map((p) => p.cell_id), m: w.mappings.get(`${conceptId}|${G[gi].company}`) } : null)
-      .filter((x): x is NonNullable<typeof x> => x !== null);
+    const byCompany = new Map<string, string[]>();
+    vals.forEach((ps, gi) => {
+      if (!ps) return;
+      const co = G[gi].company;
+      const cur = byCompany.get(co) ?? [];
+      for (const p of ps) if (!cur.includes(p.cell_id)) cur.push(p.cell_id);
+      byCompany.set(co, cur);
+    });
+    const active = [...byCompany.entries()].map(([company, cells]) => ({ cells, m: w.mappings.get(`${conceptId}|${company}`) }));
     const accepted = active.filter((x) => x.m?.accepted === true);
     const recheck = accepted.some((x) => !sameCells(x.m!.cells, x.cells));
     const confirmed = !recheck && active.length > 0 && accepted.length === active.length;
     return { confirmed, recheck };
   };
 
-  // ① 표준 계정(stdConceptId) 일치: 2개 그룹 이상이면 묶음(한 그룹에 여럿이면 Σ)
-  const byStd = new Map<string, { key: string; value: Part }[][]>();
+  // ① 표준 계정(stdConceptId) 일치: 2개 그룹 이상이면 묶음(한 그룹에 여럿이면 Σ, 같은 원본 셀 중복은 제외)
+  const byStd = new Map<string, { keys: string[]; parts: Part[]; seenCells: Set<string> }[]>();
   G.forEach((g, gi) => { for (const [card, t] of g.cards) for (const r of card.rows) {
     const row = t.rows[r];
     if (!row?.stdConceptId || row.values.every((v) => v == null)) continue;
     const key = `${card.card_id}|${r}`;
-    if (!byStd.has(row.stdConceptId)) byStd.set(row.stdConceptId, G.map(() => []));
-    byStd.get(row.stdConceptId)![gi].push({ key, value: part(card, t, r, row.label) });
+    if (!byStd.has(row.stdConceptId)) byStd.set(row.stdConceptId, G.map(() => ({ keys: [], parts: [], seenCells: new Set<string>() })));
+    const bucket = byStd.get(row.stdConceptId)![gi];
+    bucket.keys.push(key);
+    const p = part(card, t, r, row.label);
+    if (!bucket.seenCells.has(p.cell_id)) {
+      bucket.seenCells.add(p.cell_id);
+      bucket.parts.push(p);
+    }
   } });
   for (const [stdId, perGroup] of byStd) {
-    if (perGroup.filter((xs) => xs.length > 0).length < 2) continue;
-    perGroup.forEach((xs, gi) => xs.forEach((x) => used[gi].add(x.key)));
-    const vals = perGroup.map((xs) => xs.length ? xs.map((x) => x.value) : null);
+    if (perGroup.filter((xs) => xs.parts.length > 0).length < 2) continue;
+    perGroup.forEach((xs, gi) => xs.keys.forEach((k) => used[gi].add(k)));
+    const vals = perGroup.map((xs) => xs.parts.length ? xs.parts : null);
     const label = vals.find(Boolean)![0].label;
     const { confirmed, recheck } = checkConfirm(stdId, vals);
     lines.push({ label, why: "표준 계정", values: vals, concept_id: stdId, note: null, confirmed, recheck });
@@ -234,7 +251,7 @@ export function compare(sid: string, cardId: string): CompareResult {
   // ② 이름 사전(CONCEPTS): 이미 묶인 행은 건너뜀
   for (const c of CONCEPTS) {
     const picked = G.map((g, gi) => (c.members[g.company] ?? []).map((m) => find(g, m, used[gi])).filter((p) => p !== null));
-    const vals = picked.map((parts) => parts.length ? parts.map((p) => p.value) : null);
+    const vals = picked.map((parts) => parts.length ? dedupeParts(parts.map((p) => p.value)) : null);
     if (vals.filter(Boolean).length < (G.length > 1 ? 2 : 1)) continue;
     picked.forEach((parts, gi) => parts.forEach((p) => used[gi].add(p.key)));
     const { confirmed, recheck } = checkConfirm(c.id, vals);
@@ -245,7 +262,7 @@ export function compare(sid: string, cardId: string): CompareResult {
   const byName = new Map<string, (Part[] | null)[]>();
   G.forEach((g, gi) => { for (const [card, t] of g.cards) for (const r of card.rows) {
     const row = t.rows[r];
-    if (used[gi].has(`${card.card_id}|${r}`) || row.values.every((v) => v == null)) continue;
+    if (!row || used[gi].has(`${card.card_id}|${r}`) || row.values.every((v) => v == null)) continue;
     const key = norm(row.label) + "|" + row.grp;
     if (!byName.has(key)) byName.set(key, G.map(() => null));
     const slot = byName.get(key)!;
@@ -273,6 +290,12 @@ export function compare(sid: string, cardId: string): CompareResult {
   for (const l of lines) if (l.why === "계정 사전" && l.note) warnings.push(`${l.label}: ${l.note}`);
   return { groups: G.map((g) => ({ company: g.company, basis: g.basis })),
     lines: lines.map((l) => ({ ...l, totals: l.values.map(total) })), unmatched, warnings };
+}
+
+export function compare(sid: string, cardId: string): CompareResult {
+  const w = ws(sid), cmp = w.cards.get(cardId);
+  if (!cmp || cmp.kind !== "compare") throw new Error("compare card not found");
+  return compareCard(w, cmp, true)!;
 }
 
 
@@ -341,7 +364,10 @@ function compile(w: Workspace, task: string, cutoff?: number) {
   const blocks = tcards.map((c) => {
     const t = table(c.table_id!);
     const cols = c.cols.filter((col) => tableColumnWithinQuarter(t, col, cutoff));
-    const rows = c.rows.map((r) => { const row = t.rows[r]; return `r${r}\t${row.label}${row.grp ? `(${row.grp})` : ""}\t` + cols.map((k) => fmtN(row.values[k])).join("\t"); });
+    const rows = c.rows.flatMap((r) => {
+      const row = t.rows[r];
+      return row ? [`r${r}\t${row.label}${row.grp ? `(${row.grp})` : ""}\t` + cols.map((k) => fmtN(row.values[k])).join("\t")] : [];
+    });
     return [`## 카드 ${c.card_id} | 공시 | ${t.company} | ${t.title} | ${t.basis} | 단위 ${t.unit} | 표 ${t.table_id}`,
       `(셀ID 형식: ${t.table_id}#r<행>c<열>, 열 번호 [${cols}])`, "셀ID\t계정\t" + cols.map((k) => t.cols[k]).join("\t"), ...rows].join("\n");
   });
@@ -368,10 +394,37 @@ function compile(w: Workspace, task: string, cutoff?: number) {
     const t = table(c.table_id!);
     if (c.vcol != null && tableColumnWithinQuarter(t, c.vcol, cutoff)) ed.push(`- 카드 ${c.card_id} 비교 기간: ${t.cols[c.vcol]} (c${c.vcol})`);
     for (const k of Object.keys(c.edits).sort()) { const [r, col] = k.split(",").map(Number);
-      if (tableColumnWithinQuarter(t, col, cutoff)) ed.push(`- 수정 [${cellId(t, r, col)}] ${t.rows[r].label}: ${fmtN(t.rows[r].values[col])} → ${fmtN(c.edits[k])}`); }
+      const row = t.rows[r];
+      if (row && tableColumnWithinQuarter(t, col, cutoff)) ed.push(`- 수정 [${cellId(t, r, col)}] ${row.label}: ${fmtN(row.values[col])} → ${fmtN(c.edits[k])}`); }
     if (c.sort) ed.push(`- 카드 ${c.card_id} 정렬 기준: ${c.sort[0]} ${c.sort[1] ? "내림차순" : "오름차순"}`);
   }
-  for (const m of [...w.mappings.values()].filter((m) => m.accepted === true).sort((a, b) => (a.concept_id + a.company).localeCompare(b.concept_id + b.company)))
+  const activeCells = new Map<string, string[][]>();
+  for (const c of cards.filter((x) => x.kind === "compare")) {
+    const cmpRes = compareCard(w, c, false);
+    if (!cmpRes) continue;
+    for (const line of cmpRes.lines) {
+      if (!line.concept_id) continue;
+      const byCompany = new Map<string, string[]>();
+      line.values.forEach((ps, gi) => {
+        if (!ps) return;
+        const co = cmpRes.groups[gi].company;
+        const cur = byCompany.get(co) ?? [];
+        for (const p of ps) if (!cur.includes(p.cell_id)) cur.push(p.cell_id);
+        byCompany.set(co, cur);
+      });
+      for (const [co, cells] of byCompany) {
+        const key = `${line.concept_id}|${co}`;
+        const list = activeCells.get(key) ?? [];
+        list.push(cells);
+        activeCells.set(key, list);
+      }
+    }
+  }
+  for (const m of [...w.mappings.values()].filter((m) => {
+    if (m.accepted !== true) return false;
+    const candidates = activeCells.get(`${m.concept_id}|${m.company}`);
+    return !!candidates && candidates.some((cells) => sameCells(m.cells, cells));
+  }).sort((a, b) => (a.concept_id + a.company).localeCompare(b.concept_id + b.company)))
     ed.push(`- 사용자 확인 대응 ${m.concept_id} (${m.company}): ${m.cells.join(", ")}`);
   for (const c of cards.filter((c) => c.kind === "compare")) ed.push(`- ${c.view === "chart" ? "시각화" : "비교"} 카드 ${c.card_id}: ${c.sources.join(", ")}`);
   for (const l of [...w.links.values()].sort((a, b) => (a.source + a.target).localeCompare(b.source + b.target)))
@@ -403,10 +456,14 @@ export function evidence(sid: string, cutoff?: number): Evidence[] {
       const t = tryTable(c.table_id!); if (!t) continue;
       const col = c.vcol ?? c.cols[0];
       if (!tableColumnWithinQuarter(t, col, cutoff)) continue;
-      for (const r of c.rows) for (const tag of rowTags(t, r)) {
-        const v = value(c, t, r, col), edited = `${r},${col}` in c.edits;  // 편집 레이어 값은 원본 공시와 구분
-        out.push({ tag, company: t.company, label: t.rows[r].label, value: v == null ? null : +(v * UNIT_TO_BIL[t.unit]).toFixed(1), unit: "십억원",
-          period: t.cols[col], cite: cellId(t, r, col), card_id: c.card_id, source: "공시", edited, ...tableDates(t, col) });
+      for (const r of c.rows) {
+        const row = t.rows[r];
+        if (!row) continue;
+        for (const tag of rowTags(t, r)) {
+          const v = value(c, t, r, col), edited = `${r},${col}` in c.edits;  // 편집 레이어 값은 원본 공시와 구분
+          out.push({ tag, company: t.company, label: row.label, value: v == null ? null : +(v * UNIT_TO_BIL[t.unit]).toFixed(1), unit: "십억원",
+            period: t.cols[col], cite: cellId(t, r, col), card_id: c.card_id, source: "공시", edited, ...tableDates(t, col) });
+        }
       }
     } else if (c.kind === "dash") {
       for (const e of dashEvidence(c.panel!, cutoff)) out.push({ ...e, card_id: c.card_id, source: "공시" });
