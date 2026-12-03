@@ -170,6 +170,7 @@ JobContext(asOfDate, 허용 문서 ID) + payload(canvas, dataVersion, userInput,
   │   주장 문장으로 허용 문서 안에서만 찾는다. 결과에 문서 버전 번호와 발행일이 붙어 온다.
   │   - 공용 자료(공시·IR 등): Chroma 검색
   │   - 업로드한 사내 자료: Chroma에 넣지 않으므로(기획서 6.3) 자료 준비 결과(#134)를 읽는다. 읽는 경로는 미정
+  │     외부 LLM에 보내는 범위는 MVP에서 원문까지 허용한다(#290, docs/planning/external-llm.md)
   ▼
 ⑤ 판정과 글 ··········· LLM (2차 호출)
   │   주장마다 근거 후보(①의 근거 줄 + ④의 문서 조각) 중 맞는 것을 cite로 고르고 적합도(fit)·판정(충분·보통·부족),
@@ -591,7 +592,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | 고른 주장의 문서 근거 중 IR | `IR`(문장), `IR_TABLE`(표의 행 + 셀 값) | 자료 준비·Chroma 적재 전이라 없음(#134, #144) |
 | 뉴스 | `NEWS`(제목) | 수집기 없음 |
 | 이전 애널리스트 리포트 문장 | `REPORT_OTHER`(증권사를 모르므로 `REPORT_SAME_BROKER`는 쓰지 않음) | 목록만 수집, 문장 없음 |
-| 업로드한 사내 자료 | 넣지 않음 | Jupeter 학습에 없던 종류다. 질문 LLM(④)에만 근거로 준다 |
+| 업로드한 사내 자료 | 넣지 않음 | Jupeter 학습에 없던 종류다. 질문 LLM(④)에만 근거로 준다(외부 LLM 전송 범위는 `docs/planning/external-llm.md`, #290) |
 | 공시 표 근거 줄 | 넣지 않음 | 재무 격자에 이미 들어 있다 |
 
 - 조각은 문장 하나다(README 2.3). 문서 근거를 문장으로 나누는 일은 코드가 한다.

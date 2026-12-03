@@ -647,6 +647,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 허용 확장자는 `pdf, xlsx, xlsm, csv, pptx, html, htm, xml, txt, md, json`이다.
 
+업로드 창에는 파일 고르는 곳 아래에 외부 AI 전송 안내를 둔다(#290). 문구: "올린 자료는 분석을 위해 외부 AI 서비스(OpenAI)로 전송될 수 있습니다. 민감한 자료는 올리지 마세요." 분석(검토) 시작 버튼 근처에도 "분석 시 업로드 자료와 메모·입력한 검토 기준이 외부 AI 서비스로 전송됩니다."를 둔다. 안내만 하고 업로드·분석을 막지 않는다. 결정 이유는 `docs/planning/external-llm.md`.
+
 `202` 응답은 `{ "data": { "jobId": 11, "documentIds": [21] } }` 형식이다. `GET /jobs/{jobId}`를 2초 간격으로 조회하고, `RUNNING`이 1분을 넘으면 5초 간격으로 조회한다. `SUCCEEDED`면 `GET /documents/{documentIds[0]}`로 카드 데이터를 받는다. 업로드 문서의 `kind`는 `internal`, `publisher`는 `사내 업로드`, `uploaded`는 `true`, `url`은 빈 문자열이다. `FAILED`면 해당 파일 줄에 `errorMessage`를 표시한다.
 
 
