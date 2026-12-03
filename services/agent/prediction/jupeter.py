@@ -9,13 +9,9 @@ import os
 import sys
 from typing import Any
 
+from prediction.model_pins import (CHECKPOINT_FILE, DEFAULT_EMBED_MODEL, DEFAULT_EMBED_REVISION, DEFAULT_MODEL_REPO,
+                                   DEFAULT_MODEL_REVISION, download)
 from prediction.schema import ModelInfo, PredictionInput, PredictionOutput
-
-DEFAULT_MODEL_REPO = "skala3-telescope/Jupeter-v1.1"
-DEFAULT_MODEL_REVISION = "7d0b3fa1f550b147b6102a10a30c0a605090aa94"
-DEFAULT_EMBED_MODEL = "skala3-telescope/kf_deberta_ft-finale"
-DEFAULT_EMBED_REVISION = "7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa"
-CHECKPOINT_FILE = "best_jupeter_v1.pt"
 
 
 def pick_device() -> str:
@@ -43,7 +39,6 @@ class JupeterBackend:
         device: str | None = None,
     ) -> "JupeterBackend":
         """코드·가중치·임베더를 커밋 고정으로 받는다. 인자가 없으면 환경변수, 그다음 고정 기본값."""
-        from huggingface_hub import snapshot_download
         from sentence_transformers import SentenceTransformer
 
         repo = repo or os.environ.get("PREDICTION_MODEL_REPO") or DEFAULT_MODEL_REPO
@@ -52,8 +47,7 @@ class JupeterBackend:
         embed_revision = embed_revision or os.environ.get("PREDICTION_EMBED_REVISION") or DEFAULT_EMBED_REVISION
         device = device or pick_device()
 
-        root = snapshot_download(repo, revision=revision, allow_patterns=["jupeter_v1/*", CHECKPOINT_FILE])
-        embed_path = snapshot_download(embed_model, revision=embed_revision)
+        root, embed_path = download(repo, revision, embed_model, embed_revision)
         if root not in sys.path:
             sys.path.insert(0, root)  # 저쪽 코드는 jupeter_v1을 최상위 패키지로 import한다
         from jupeter_v1.inference import JupeterV1Predictor
