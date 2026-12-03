@@ -7,6 +7,9 @@ COPY . .
 # 데모 이미지가 필요하면 --build-arg VITE_CANVAS_SYNC=local. API 주소(VITE_API_BASE)는 비워 같은 출처(Ingress /api)로 부른다
 ARG VITE_CANVAS_SYNC=server
 ENV VITE_CANVAS_SYNC=$VITE_CANVAS_SYNC
+# 공시 검색·표·대시보드도 서버(research API)에서 받는다. 예시 데이터로 되돌리려면 --build-arg VITE_FILING_SYNC=local
+ARG VITE_FILING_SYNC=server
+ENV VITE_FILING_SYNC=$VITE_FILING_SYNC
 RUN npm run build
 
 FROM nginx:1.27-alpine
