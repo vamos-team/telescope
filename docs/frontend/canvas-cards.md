@@ -245,7 +245,7 @@ flowchart LR
 ### D33. 연결의 관계 종류는 화면에 표시하지 않는다
 
 - **문제**: 위 관계를 선에 표시할지 정해야 했다. 저장 없이 화면에서 양 끝 카드로 계산하면 확실히 정해지는 것은 파생 카드의 원본 표뿐이고, 설명·주장 검증처럼 쓸모 있는 관계는 카드 종류로 구분할 수 없다.
-- **결정**: 관계 종류를 저장하지도, 화면에 표시하지도 않는다. 연결은 지금처럼 `source`, `target`, 선 메모만 갖는다(`canvas.md` D24, API 명세 3.5). 관계는 분석에서 에이전트가 판단한다. 에이전트는 선 메모를 메모 문장(`memo_sentences`)으로, 이어진 카드를 근거 후보의 `linked` 표시로 쓴다(`docs/ai/analysis-agent.md`).
+- **결정**: 관계 종류를 저장하지도, 화면에 표시하지도 않는다. 연결은 지금처럼 `source`, `target`, 선 메모만 갖는다(`canvas.md` D24, API 명세 3.5). 관계는 분석에서 에이전트가 판단한다. 에이전트는 선 메모를 메모 문장(`memo_sentences`)으로, 이어진 카드를 근거 후보의 `linked` 표시로 쓴다(`docs/ai/agent-analysis.md`).
   - 다만 화면에서는 **비교표·대시보드 산출 근거 선(점선 회색, 클릭·메모·재연결 불가; 대시보드는 해당 패널의 출처 표와 일치하고 메모가 없는 선 기준)**과 **사용자 근거 선(실선 회색, 클릭·메모 가능)**을 선종으로 구분하고, 선택·하이라이트 시 기존 선종을 유지한 채 보라색(`--edge-link-sel`)으로 강조한다(시작점은 작은 네모, 끝점은 작은 동그라미, 메모가 있으면 회색 선 위에 메모 아이콘). 캔버스 썸네일과 자동 배치(근거 표 → 대시보드 방향)에도 같은 기준을 적용한다.
 - **이유**: 계산할 수 있는 종류만으로는 사용자에게 주는 정보가 적고, 분석 결과 계약(연결별 관계 없음)을 바꾸지 않는다.
 
@@ -260,7 +260,7 @@ flowchart LR
 - **보류 (retrieval #300 구현 완료, 후속 통일 과제)**:
   - `METRICS` · 에이전트 `grid.ACCOUNTS`(16개: `cogs`, `sga`, `pretax_income`, `borrowings` 등 포함) · 화면 사전(`opex`, `ic`, `eq`, `pbt`, `debt`, 특수관계자 `rp_*`) 간 계정 목록·ID 통일과 회사별 합산(KT 감가상각 3계정, KT 수수료 2계정)
   - 계정이 아닌 태그의 위치: 주제(`ai_dc`, `network`, `dividend`)와 지표(`opm`, `capex_ratio`, `debt_ratio`)
-  - 기존 ID를 쓰는 곳의 교체: 검토 지침 태그 목록(#314, `docs/ai/analysis-agent.md` P8), 질문 예측 `TAG_ACCOUNT`, 화면 `data.json`·`dashboard.ts`, 저장된 `canvas_mapping.concept_id`
+  - 기존 ID를 쓰는 곳의 교체: 검토 지침 태그 목록(#314, `docs/ai/agent-analysis.md` P8), 질문 예측 `TAG_ACCOUNT`, 화면 `data.json`·`dashboard.ts`, 저장된 `canvas_mapping.concept_id`
 
 ## 7. 남은 결정
 

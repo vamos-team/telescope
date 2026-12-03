@@ -1,7 +1,7 @@
 # 검토(`ANALYSIS`) 에이전트 설계
 
 > 이슈 #293. 검토 에이전트의 LangGraph 그래프와, 실행 중인 에이전트가 읽는 지침 md의 구성을 정한다.
-> 이 문서는 [agent-pipeline.md](agent-pipeline.md)의 검토 부분(1.2, 2장)을 대체한다. 질문 예측은 [prediction-agent.md](prediction-agent.md)를 따른다.
+> 이 문서는 [agent-pipeline.md](agent-pipeline.md)의 검토 부분(1.2, 2장)을 대체한다. 질문 예측은 [agent-prediction.md](agent-prediction.md)를 따른다.
 >
 > 표시: **[결정]** 이슈 담당자가 정함, **[제안]** 문서 작성 때 정한 것(검토 중 바꿀 수 있음), **[고정]** 다른 영역의 계약이나 루트 규칙으로 이미 정해짐, **[미정]** 정하지 않음.
 
