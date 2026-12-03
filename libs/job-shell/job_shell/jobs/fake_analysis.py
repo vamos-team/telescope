@@ -82,8 +82,12 @@ def fake_prediction_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str
             if dated is not None:
                 assumptions.append({"tag": "fake", "name": "가짜 가정", "value": 0, "cite": dated["cite"],
                                     "period": "가짜", "publishedDate": dated["publishedDate"]})
+    # 리포트 절도 질문과 같은 근거만 쓴다(research가 같은 규칙으로 거른다)
+    report = {"title": "가짜 애널리스트 리포트", "summary": FAKE_NOTICE,
+              "sections": [{"heading": "가짜 절", "body": q["q"], "cite": q["cite"]} for q in questions[:2]]}
     return {
         "schemaVersion": 1,
+        "report": report,
         "questions": questions,
         "assumptions": assumptions,
         "meta": {"droppedCites": 0, "blankedTexts": [], "warnings": [FAKE_NOTICE],

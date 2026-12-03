@@ -48,8 +48,8 @@ public class PredictionQueryService implements QuestionResults {
             JsonNode result = PredictionJson.read(run.getResult());
             List<String> missing = texts(result.path("meta").path("signals").path("missingInputs"));
             // 빠진 입력이 없으면 null(화면은 배열이 오면 "반영되지 않았습니다" 줄을 그린다, #219 댓글 8)
-            return new QuestionResult(objects(result.path("questions")), objects(result.path("assumptions")),
-                    missing.isEmpty() ? null : missing);
+            return new QuestionResult(object(result.path("report")), objects(result.path("questions")),
+                    objects(result.path("assumptions")), missing.isEmpty() ? null : missing);
         }
         return QuestionResult.NONE;
     }
@@ -62,6 +62,12 @@ public class PredictionQueryService implements QuestionResults {
             }
         });
         return out;
+    }
+
+    /** 객체면 자바 값으로, 아니면 {@code null}(리포트가 없는 이전 결과, #332). */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(JsonNode node) {
+        return node.isObject() && PredictionJson.plain(node) instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
     }
 
     /** 목록의 객체만 자바 값으로. 목록이 아니면 빈 목록(성공한 실행이므로 "만든 적 없음"과 구분한다). */
