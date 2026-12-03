@@ -201,3 +201,16 @@ def test_broken_download_is_deleted(tmp_path: Path) -> None:
     with pytest.raises(DataVersionNotFound):
         _open(store, DataVersion(id=1, duckdb_path="duckdb/finance-1.duckdb"))
     assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_opened_version_applies_memory_and_thread_limits(tmp_path: Path) -> None:
+    """Pod 메모리 상한 안에서 돌도록 판마다 DuckDB 상한을 건다(#370)."""
+    db = _make_db(tmp_path / "src" / "a.duckdb", "a")
+    store, _ = _s3_store(tmp_path, {"duckdb/a.duckdb": db},
+                         duckdb_memory_limit="128MB", duckdb_threads=1)
+    opened = _open(store, DataVersion(id=1, duckdb_path="duckdb/a.duckdb"))
+    con = opened.cursor()
+    assert con.execute("SELECT current_setting('threads')").fetchone()[0] == 1
+    limit = con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+    assert limit.endswith("MiB") and float(limit.split()[0]) <= 128
+    store.close()

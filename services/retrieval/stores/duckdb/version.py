@@ -148,7 +148,10 @@ class DataVersionStore:
         else:
             local, downloaded = self._download(version, source), True
         try:
-            con = duckdb.connect(str(local), read_only=True)
+            con = duckdb.connect(str(local), read_only=True, config={
+                "memory_limit": self._settings.duckdb_memory_limit,
+                "threads": self._settings.duckdb_threads,
+            })
         except duckdb.Error as e:
             if downloaded:                 # 받은 파일이 깨졌으면 남기지 않는다
                 local.unlink(missing_ok=True)
