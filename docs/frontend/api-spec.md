@@ -424,6 +424,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `score`                                                  | 점수                                          | number     |
 | `hits[]`                                                 | 찾은 행 `{ r, label, grp, why }`. `why`는 찾은 이유 | object\[\] |
 
+서버는 공시(분기 · 반기 · 사업보고서)마다 같은 표를 따로 돌려준다(예: `SKT 현금흐름표, 간접법` × 공시 수). 화면(`api.ts` `latestPerTable`)은 로컬 예시처럼 표당 한 줄로 보이도록 `company · basis · title`이 같으면 `period`가 가장 늦은 표만 남기고(점수 순서 유지), 제목 앞에 기준을 붙인다(`연결 현금흐름표, 간접법`). 줄에는 공시 시점(`period` → `3Q26`)을 보이고, 페이지 기준 시점보다 뒤 공시면 빼지 않고 `기준 시점 이후`를 표시한다. research가 `limit`을 넘기지 않아 retrieval 기본 20개에서 잘리므로, 같은 표 반복이 20칸을 채우면 다른 표가 안 올 수 있다(backend와 논의).
+
 
 ### 4.2 `GET /api/v1/filings/tables/{tableId}`
 
@@ -456,10 +458,10 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `reportCode`                                       | DART 보고서 코드(`11011` 사업, `11012` 반기, `11013` 1분기, `11014` 3분기)                                              | string        |
 | `basis`, `period`, `unit`                          | 연결/별도, 보고 기간 끝(`2026-03-31`), 단위(XBRL 표는 `원`)                                                              | string        |
 | `caption[]`                                        | 표 위 설명                                                                                                     | string\[\]    |
-| `cols[]`                                           | 열 이름 (`당기`, `전기` 등)                                                                                        | string\[\]    |
+| `cols[]`                                           | 열 이름 (`당기`, `전기` 등). 화면은 `colPeriods`로 절대 시점으로 바꿔 쓴다: 3개월 `3Q26`, 누적 `3Q26 누적`, 연간 `2025`, 시점 `4Q25말`(`api.ts` `colLabel`). 그래야 표 카드에서 분기가 보이고 근거의 기준 시점 거르기(`quarterIndex`)가 동작한다 | string\[\]    |
 | `colPeriods[]` | 열마다 `{ type: "instant" \| "duration", start, end }`. 회사·기간 비교에 씀 | object[] |
 | `rows[]`                                           | `{ r, label, path, grp, depth, notes, values, acodes, conceptId, stdConceptId }`. `notes`는 이 행이 가리키는 주석 번호 | Row\[\]       |
-| `headerRows`, `labelCols`, `raw`                   | 원본 표 그리기용. XBRL 표는 원본 셀 위치가 없을 수 있어 `raw: []` 허용                                                           | —             |
+| `headerRows`, `labelCols`, `raw`                   | 원본 표 그리기용. XBRL 표는 원본 셀 위치가 없을 수 있어 `raw: []` 허용. 이때 화면은 `cols`(머리 행)와 `rows`(계정 · 값, `depth` 들여쓰기)로 `raw`를 만들어 원본 보기(행 고르기)에 그린다(`headerRows` = 1) | —             |
 | `dataset`                                          | `{ version, loadedAt }`. 이 표를 읽은 적재 판                                                                      | object        |
 | `supersededBy` | 정정 공시로 바뀐 경우 새 `tableId`, 아니면 `null` | string \| null |
 
