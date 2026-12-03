@@ -7,6 +7,8 @@ huggingface_hub==2.5.0   # 체크포인트를 revision 고정으로 받는다
 pydantic==2.14.4
 pandas==3.1.1           # Jupeter-v1.1 코드(HF jupeter_v1/dataset.py)가 import한다
 langgraph==1.2.21       # 검토(analysis/) 그래프. 2026-11-12 배포, #314에서 확인받아 고정
+fastmcp==4.2.6          # retrieval /mcp 클라이언트. services/retrieval과 같은 버전
+openai==3.46.0          # 질문·리포트 LLM(prediction/llm.py). services/ingestion-worker와 같은 버전
 
 # 테스트
 pytest==9.2.0

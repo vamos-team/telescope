@@ -1,0 +1,37 @@
+"""job-shell 등록 함수: `PIPELINE_ENTRYPOINT=prediction.register:register`.
+
+서버를 켤 때 예측모델(Jupeter)과 공급원을 한 번만 만들고, 질문 생성(`PREDICTION`)만 붙인다.
+분석(`ANALYSIS`)은 이 함수가 붙이지 않는다.
+"""
+
+import logging
+from typing import Any
+
+from job_shell.jobs.models import JobType
+from job_shell.jobs.pipeline import JobContext
+from job_shell.jobs.registry import PipelineRegistry
+
+from prediction.embed import QueryEmbedder
+from prediction.llm import openai_llm_from_env
+from prediction.pipeline import Target, load_predictor, run_prediction
+from prediction.retrieval import RetrievalClient
+from prediction.sources import make_doc_source, make_fin_source
+
+log = logging.getLogger(__name__)
+
+
+def register(registry: PipelineRegistry) -> None:
+    # 설정이 빠졌으면 첫 작업이 아니라 서버를 켤 때 실패하게, 설정부터 읽는다
+    client = RetrievalClient.from_env()
+    llm = openai_llm_from_env()
+    target = Target.from_env()
+    backend, predict = load_predictor()
+    fin_source = make_fin_source(client, target)
+    doc_source = make_doc_source(client, QueryEmbedder(), target)
+
+    def prediction(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+        return run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,
+                              fin_source=fin_source, doc_source=doc_source, target=target)
+
+    registry.register(JobType.PREDICTION, prediction)
+    log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 대상 %s", backend, target.stock_name)
