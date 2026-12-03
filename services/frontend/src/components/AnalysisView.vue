@@ -20,7 +20,9 @@ const cv = useCanvas();
 const A = api.analysis;
 const PREDICTION_URL: string | undefined = import.meta.env.VITE_PREDICTION_URL;  // 로컬 예측 브리지
 const PREDICTION_TIMEOUT_MS = 90_000;
-const SERVER_JOB_TIMEOUT_MS = 180_000;  // 서버 분석·질문 폴링 대기 상한(초과 시 폴링만 중단하고 재시도 가능 상태로 복구)
+// 서버 분석·질문 폴링 대기 상한(초과 시 폴링만 중단하고 재시도 가능 상태로 복구). 서버는 10분이 넘으면 작업을 실패로 끝내므로(#332)
+// 그보다 조금 길게 기다려, 서버가 아직 돌리는 중에 화면이 먼저 멈춰 사용자가 다시 눌러 같은 분석이 두 번 도는 일을 막는다
+const SERVER_JOB_TIMEOUT_MS = 660_000;
 type Step = "review" | "questions" | "eval";
 const part = ref<Step>("review"), alOpen = ref(true), exportOpen = ref(false);
 const doing = ref<Step | null>(null), live = ref<{ review: Review | null; questions: Question[] | null }>({ review: null, questions: null });

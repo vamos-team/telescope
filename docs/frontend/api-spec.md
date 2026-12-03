@@ -694,7 +694,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 헤더 `분석하기`(또는 C20 `분석하기` · `새로 분석하기`)를 누르면 검토 세션을 하나 만든다. 서버 분석 모드는 먼저 검토 기준 입력창(선택, 최대 2,000자)을 띄우고, 적은 값을 `userInput`으로 보낸다(비우면 보내지 않음, #220). 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 헤더 `분석하기` · C20 `새로 분석하기`(세션이 없을 때는 C20 `분석하기`)로 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 새 분석 결과를 만들고, 화면 로컬 상태(`Session.base`)에서 보고 있는 세션의 새 버전으로 묶는다(서버 `POST /api/v1/analyses` 요청에는 `{ canvasId, userInput? }`만 전송한다). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
 
-서버 분석 연동(`VITE_CANVAS_SYNC=server` + `VITE_ANALYSIS_SYNC=server`)에서는 `research` 경로(`/api/v1/analyses`, A5)와 작업 폴링(`GET /api/v1/jobs/{id}`)을 사용한다. 서버 분석이 꺼져 있고 `VITE_PREDICTION_URL`이 설정된 경우 질문 단계만 로컬 예측 브리지로 정식 `PREDICTION` 결과 스키마를 받아 렌더링하고, 둘 다 없으면 브라우저 목업(`local/ai.ts`)과 `localStorage`(`telescope-analyses:v1`, 숨김 목록 `telescope-analyses-hidden:v1`)로 동작한다.
+서버 분석 연동(`VITE_CANVAS_SYNC=server` + `VITE_ANALYSIS_SYNC=server`)에서는 `research` 경로(`/api/v1/analyses`, A5)와 작업 폴링(`GET /api/v1/jobs/{id}`)을 사용한다. 화면은 분석 · 질문 생성 작업을 최대 11분까지 폴링한다. 서버가 10분이 넘은 작업을 실패로 끝내고 `errorMessage`("작업 시간이 초과되었습니다. 다시 시도해 주세요.")를 주므로 그보다 조금 길게 기다린다(#332, 10분은 임시 값). 서버 분석이 꺼져 있고 `VITE_PREDICTION_URL`이 설정된 경우 질문 단계만 로컬 예측 브리지로 정식 `PREDICTION` 결과 스키마를 받아 렌더링하고, 둘 다 없으면 브라우저 목업(`local/ai.ts`)과 `localStorage`(`telescope-analyses:v1`, 숨김 목록 `telescope-analyses-hidden:v1`)로 동작한다.
 
 분석을 시작하면 화면은 남은 조작을 먼저 모두 보낸다. 보내지 못한 조작이 남으면(충돌 · 거부 · 재시도 대기) 분석을 시작하지 않고 오류 바 안내만 남긴다. 분석·질문 생성 중에 캔버스 내용이나 기준 시점이 바뀌거나 다른 캔버스로 옮기면 그 실행을 버린다(결과를 쌓지 않음).
 
