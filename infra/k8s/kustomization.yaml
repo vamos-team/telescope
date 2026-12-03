@@ -11,6 +11,7 @@ resources:
   - kafka.yaml
   - pg-proxy.yaml
   - agent.yaml
+  - shared-efs.yaml
   - ingestion-worker.yaml
   - retrieval.yaml
   - prometheus.yaml
