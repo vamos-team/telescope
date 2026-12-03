@@ -52,20 +52,54 @@ export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   };
 }
 
+// 서버(XBRL) 공시 표를 로컬 예시 표 모양으로 맞춘다 (#379).
+// 서버 열 이름은 공시 기준 상대 표기(당기 누적 · 전기말)라 어느 분기인지 모르고 기준 시점으로 거를 수 없다 → 날짜로 절대 시점(3Q26 · 3Q26 누적 · 4Q25말 · 2025)
+export const quarterLabel = (iso: string) => `${Math.ceil(Number(iso.slice(5, 7)) / 3)}Q${iso.slice(2, 4)}`;
+export function colLabel(p: ColPeriod | null | undefined, fallback: string): string {
+  if (!p?.end) return fallback;
+  if (p.type !== "duration" || !p.start) return `${quarterLabel(p.end)}말`;
+  const days = (Date.parse(p.end) - Date.parse(p.start)) / 864e5;
+  if (days < 100) return quarterLabel(p.end);
+  if (days > 360 && p.end.endsWith("-12-31")) return p.end.slice(0, 4);
+  return `${quarterLabel(p.end)} 누적`;
+}
+// 원본 셀 위치(raw)가 없는 XBRL 표는 행 · 열로 원본 표를 만든다. 원본 표 창(SourceOverlay)은 raw만 그린다
+type RawCell = SourceTable["raw"][number][number];
+function rawFromRows(cols: string[], rows: Row[]): SourceTable["raw"] {
+  const num = (v: number | null) => v == null ? "" : v.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+  return [
+    [["th", "", 1, 1, 0], ...cols.map((c, i): RawCell => ["th", c, 1, 1, i + 1])],
+    ...rows.map((row) => [["td", "  ".repeat(Math.max(0, row.depth - 1)) + row.label, 1, 1, 0] as RawCell,
+      ...cols.map((_, i): RawCell => ["td", num(row.values[i] ?? null), 1, 1, i + 1])]),
+  ];
+}
+
 export function toSourceTable(r: ServerFilingTable): SourceTable {
+  const colPeriods = r.colPeriods?.map((p) => p ? { type: p.type ?? null, start: p.start ?? null, end: p.end ?? null } : null);
+  const cols = (r.cols ?? []).map((c, i) => colLabel(colPeriods?.[i], c));
+  const rows = (r.rows ?? []).map((row) => ({
+    r: row.r, label: row.label, path: row.path ?? "", grp: row.grp ?? "", depth: row.depth ?? 0,
+    notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
+    acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
+  }));
+  const raw = r.raw?.length ? r.raw : rawFromRows(cols, rows);
   return {
     table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: r.title, note_no: r.noteNo ?? null,
     rcept_date: r.rceptDate ?? null, basis: r.basis, period: r.period, unit: r.unit,
-    caption: r.caption ?? [], header_rows: r.headerRows ?? 1, label_cols: r.labelCols ?? 1,
-    cols: r.cols ?? [],
-    col_periods: r.colPeriods?.map((p) => p ? { type: p.type ?? null, start: p.start ?? null, end: p.end ?? null } : null),
-    rows: (r.rows ?? []).map((row) => ({
-      r: row.r, label: row.label, path: row.path ?? "", grp: row.grp ?? "", depth: row.depth ?? 0,
-      notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
-      acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
-    })),
-    raw: r.raw ?? [],
+    caption: r.caption ?? [], header_rows: r.raw?.length ? r.headerRows ?? 1 : 1, label_cols: r.raw?.length ? r.labelCols ?? 1 : 1,
+    cols, col_periods: colPeriods, rows, raw,
   };
+}
+
+// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 로컬처럼 표당 한 줄: 회사 · 기준 · 제목이 같으면 가장 최근 공시만.
+// 순서는 처음 나온 자리(점수 순) 그대로. 제목은 로컬처럼 기준을 붙인다(연결 현금흐름표, 간접법)
+export function latestPerTable(xs: SearchResult[]): SearchResult[] {
+  const best = new Map<string, SearchResult>();
+  for (const x of xs) {
+    const k = `${x.company}|${x.basis}|${x.title}`, b = best.get(k);
+    if (!b || x.period > b.period) best.set(k, x);
+  }
+  return [...best.values()].map((x) => x.title.startsWith(x.basis) ? x : { ...x, title: `${x.basis} ${x.title}` });
 }
 
 export type TableFetchStatus = "ready" | "loading" | "missing" | "error" | "idle";
@@ -111,7 +145,7 @@ export const api = {
   docs: local.docs,
   registerDoc: local.registerDoc,
   searchDocs: (q: string, kinds: Doc["kind"][]) => p(() => local.searchDocs(q, kinds)),
-  searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => xs.map(toSearchResult)) : p(() => local.searchQuestion(q)),
+  searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => latestPerTable(xs.map(toSearchResult))) : p(() => local.searchQuestion(q)),
   recommend: local.recommend,
   tagName: local.tagName,
   conceptsFor: local.conceptsFor,

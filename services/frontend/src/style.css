@@ -590,6 +590,7 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .irow:hover{background:var(--side)}
 .irow .tx{display:grid;gap:2px;min-width:0}
 .irow .tx b{font-size:14px;color:var(--t-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.irow .tx b small{margin-left:6px;font-size:11.5px;font-weight:500;color:var(--t-cap)} .irow .tx b small.late{color:var(--yel);font-weight:700}
 .irow .tx span{font-size:12.5px;color:var(--t-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .irow .fg{display:flex;gap:4px}
 .irow .fg span{height:22px;padding:0 6px;border-radius:6px;background:var(--bg-grey);font-size:11px;color:var(--t-sub);display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
