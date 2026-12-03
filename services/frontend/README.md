@@ -1,6 +1,6 @@
 # Telescope 프런트엔드
 
-Vue 3 + TypeScript + Vue Flow + Pinia 기반의 Telescope 화면(`services/frontend/`)입니다. 브라우저(`npm run dev`)와 Electron 데스크톱 앱(`npm run electron:dev`)을 함께 지원합니다.
+Vue 3 + TypeScript + Vue Flow + Pinia 기반의 Telescope 화면(`services/frontend/`)입니다. 브라우저(`npm run dev`)에서 실행합니다.
 
 - **설계 문서 진입점**: [docs/frontend/README.md](../../docs/frontend/README.md)
   - 화면 구조·기능·인터랙션·권한·단축키: [화면별 IA](../../docs/frontend/ia.md)
@@ -17,31 +17,27 @@ Vue 3 + TypeScript + Vue Flow + Pinia 기반의 Telescope 화면(`services/front
 
 ```bash
 cd services/frontend
-npm install          # 처음 한 번. Electron 실행 파일도 함께 받음
+npm install          # 처음 한 번
 ```
 
 ### 1.1 개발 서버 실행
 
 ```bash
 npm run dev          # 브라우저 개발 서버 (http://localhost:5173, HMR)
-npm run electron:dev # Vite 개발 서버 + Electron 창 동시 실행
-npm run electron     # 배포용 빌드(dist/) 후 Electron 창 실행 (서버 없음)
 ```
 
-- 포트는 `5173` 고정입니다(Electron이 같은 주소를 엽니다). 이미 `npm run dev`가 떠 있다면 `npm run electron:open -- --dev`로 창만 열 수 있습니다.
-- Electron 진입 파일은 `electron/main.cjs`입니다(`package.json`이 ES 모듈이라 CommonJS `.cjs` 사용).
-- 브라우저, Electron 개발 창, Electron 빌드 창은 `localStorage`가 서로 분리되어 있습니다.
+- `5173`을 이미 다른 앱이 쓰고 있으면 다음 빈 포트로 뜹니다. 터미널에 나온 주소를 엽니다. 포트가 다르면 출처가 달라 `5173`에서 쓰던 `localStorage`(로컬 모드 캔버스)와 `sessionStorage`(로그인 토큰)가 보이지 않습니다. 기존 데이터를 쓰려면 `5173`을 비우고 `npm run dev`를 다시 실행합니다.
 
 ### 1.2 빌드 및 테스트
 
 | 명령 | 결과 | 용도 |
 |---|---|---|
-| `npm run build` | 타입 검사(`vue-tsc`) + `dist/` | 배포(`services/frontend/Dockerfile` nginx), `npm run electron` |
+| `npm run build` | 타입 검사(`vue-tsc`) + `dist/` | 배포(`services/frontend/Dockerfile` nginx) |
 | `npm run build:html` | 타입 검사 + `docs/frontend/demo.html` 단일 파일 | 서버 없이 여는 공유용 데모 *(별도 요청 시에만 실행)* |
 | `npm run type-check` | TypeScript / Vue 타입 검사 | — |
 | `npm test` | 단위 테스트(`vitest run`) | `src/sync/`, `src/local/`, `src/stores/`, `src/components/` 검증 |
 
-빌드는 상대 경로(`base: './'`)로 출력되어 nginx 배포와 Electron 파일 열기에 모두 쓸 수 있습니다.
+빌드는 상대 경로(`base: './'`)로 출력되어 nginx 배포와 `demo.html` 파일 열기에 모두 쓸 수 있습니다. 화면 위치는 주소 hash(`#/canvas/{id}/analysis`)에 기록해 서버 설정 없이 새로고침 · 뒤로가기가 동작합니다(#360).
 
 ---
 
@@ -54,7 +50,7 @@ npm run electron     # 배포용 빌드(dist/) 후 Electron 창 실행 (서버 �
 | `VITE_CANVAS_SYNC` | `server` / 기본 `local` | 로그인·회원가입·회원관리·페이지·공유·캔버스 이벤트·실시간(STOMP)·업로드를 서버 API로 전환 |
 | `VITE_FILING_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 공시 검색·원본 표·대시보드를 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 조회 |
 | `VITE_ANALYSIS_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 검토·질문 생성을 research 분석 API(`/api/v1/analyses`)로 연결 |
-| `VITE_API_BASE` | 기본 빈 문자열(동일 출처) | 백엔드 API 기본 URL. Electron 파일 실행 등 출처가 다를 때 지정 |
+| `VITE_API_BASE` | 기본 빈 문자열(동일 출처) | 백엔드 API 기본 URL. 화면과 출처가 다를 때 지정 |
 
 - **로컬 모드 초기화**: 캔버스 왼쪽 아래 `전체 지우기` 또는 브라우저 `localStorage`의 `telescope-canvas:v1`, `telescope-analyses:v1` 삭제.
 - **로컬 판정 규칙 점검**: 브라우저 콘솔에서 `__aiSelfCheck()` 실행.
@@ -105,5 +101,4 @@ TEMPLATE_BACKEND=$T $T/.venv/bin/python scripts/make_data.py
 | `src/components/nodes/` | 카드 노드(`TableNode`, `CompareNode`, `DashNode`, `DocNode`, `MemoNode`), 연결선(`LinkEdge`), 공통 장식(`CardChrome`, `CardMemo`, `SideHandles`) |
 | `src/sync/` | 서버 연동 계층(`config.ts`, `http.ts`, `protocol.ts`, `outbox.ts`, `realtime.ts`, `apply.ts`, `seq.ts`, `snapshot.ts`, `analysisSessions.ts`) |
 | `src/local/` | 로컬 모드 목업 엔진(`server.ts`, `ai.ts`, `validate.ts`, `period.ts`, `dashboard.ts`, `dart.ts`) 및 정적 데이터(`data.json`, `financials.json`, `dashTables.json`, `news.json`) |
-| `electron/main.cjs` | Electron 메인 프로세스 (`--dev` 시 개발 서버, 그 외 `dist/index.html`) |
 | `scripts/make_data.py`, `scripts/inline.mjs` | 로컬 데모 데이터 통합 스크립트, 단일 HTML 번들(`demo.html`) 생성 스크립트 |
