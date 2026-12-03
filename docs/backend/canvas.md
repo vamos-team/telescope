@@ -631,3 +631,42 @@ research가 분석(#218)을 시작할 때 ai 요청의 `canvas` 칸(`canvasId`, 
 ## 14. 카드 구조와 공통 개념 ID (#313)
 
 카드 구조와 공통 계정 ID 결정(D29)은 `docs/frontend/canvas-cards.md`로 옮겼다.
+
+## 15. 확장 판단 지표 (#295)
+
+canvas 파드를 언제 늘릴지 판단할 지표를 `GET /actuator/prometheus`(Prometheus 형식)로 내보낸다. 값은 파드마다 따로 나온다.
+
+| 보려는 것 | 지표 | 설명 |
+|---|---|---|
+| WebSocket 세션 수 | `canvas_ws_sessions` | 이 파드에 지금 연결된 수 |
+| 전달 지연 | `canvas_events_delivery_seconds` | 저장 커밋부터 구독자 연결에 쓸 때까지. 구독자마다 한 번 센다. `source`: `local`(이 파드에서 저장) / `relay`(다른 파드에서 저장해 Kafka로 옴) |
+| 나가는 메시지 대기열 | `executor_queued_tasks{name="clientOutboundChannelExecutor"}` | 화면으로 보내려고 기다리는 작업 수 |
+| 느린 접속자 끊김 | `canvas_ws_slow_closed_total` | 보내기가 밀려(시간·버퍼 한도) 서버가 끊은 누적 수 |
+| 파드 사이 중계 | `canvas_relay_queued`, `canvas_relay_dropped_total` | Kafka 발행 대기열 길이, 대기열이 차서 버린 누적 수. Kafka를 켠 파드에만 있다 |
+| 편집 저장 지연 | `http_server_requests_seconds{method="POST",uri="/api/v1/canvases/{id}/events"}` | p95는 히스토그램(`_bucket`)으로 계산한다 |
+| JVM | `jvm_memory_*`, `jvm_gc_*` | 힙·GC |
+| DB 연결 풀 | `hikaricp_connections_*` | `pending`이 0보다 크면 연결을 기다리는 요청이 있다 |
+
+### G1. Prometheus 형식으로 내보내고, 인증 없이 클러스터 안에서만 읽는다
+
+| 후보 | 판단 |
+|---|---|
+| **(a) `/actuator/prometheus` 공개, Ingress는 `/actuator`를 보내지 않음** (선택) | 수집기에 토큰이 필요 없다. 지표에는 건수와 시간만 있고 사용자·문서 내용이 없다 |
+| (b) 내부 API 키를 요구 | 수집기마다 키를 넣어야 한다 |
+| (c) 관리 포트를 따로 둠 | 헬스 프로브도 그 포트로 옮겨야 해 매니페스트 세 곳을 함께 바꿔야 한다 |
+
+- 공개 규칙은 공통 `SecurityConfig`에 있지만, 지표를 켜지 않은 서비스(auth·research)는 404다.
+- 라이브러리(`micrometer-registry-prometheus`)는 Boot가 관리하는 버전을 쓴다. 수집 도구와 대시보드는 인프라와 정한다.
+
+### G2. 전달 지연은 서버가 연결에 쓸 때까지 잰다
+
+- 저장이 커밋된 시각을 메시지 내부 헤더로 나르고, 구독자 연결에 쓴 뒤 차이를 남긴다(`CanvasDeliveryTimer`). 이 헤더는 STOMP로 나가지 않아 화면이 받는 내용은 그대로다.
+- 다른 파드를 거치면 중계 메시지의 `savedAt`을 쓴다. 두 파드의 시계 차이만큼 오차가 있다. 예전 파드가 보낸 메시지(`savedAt` 없음)는 세지 않는다.
+- 네트워크를 지나 화면에 도착하는 시간은 포함하지 않는다. 그 값은 부하 테스트 클라이언트에서 잰다.
+- 버린 대안: 화면이 받은 시각을 서버로 되돌려 보내기(메시지가 두 배로 늘고 화면 코드를 바꿔야 한다).
+
+### 확인
+
+- `CanvasRealtimeTest`: 실제 WebSocket 구독자 2명에게 보낸 변경이 전달 지연에 2번 쌓이고, 화면이 받는 헤더에는 내부 값이 없다.
+- `SecurityRulesTest`: `/actuator/prometheus`만 인증 없이 통과하고 `/actuator/metrics`·`/env`는 401이다.
+- `canvas.yml`로 앱을 띄워 위 지표가 나오는 것을 확인했다(Kafka 중계 지표와 `relay` 전달 지연은 파드 두 개로 확인 전).
