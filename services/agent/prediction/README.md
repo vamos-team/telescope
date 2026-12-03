@@ -1,6 +1,6 @@
 # 예측모델 입출력 명세 (스키마 1.0)
 
-예측모델 **Jupeter-v1.1**에 넣는 입력과 받는 출력의 모양이다. 질문 파이프라인은 [docs/ai/prediction.md](../../../docs/ai/prediction.md). 기준은 [schema.py](schema.py)이고, 이 문서와 코드가 다르면 코드가 맞다.
+예측모델 **Jupeter-v1.1**에 넣는 입력과 받는 출력의 모양이다. 질문 파이프라인은 [docs/ai/agent-prediction.md](../../../docs/ai/agent-prediction.md). 기준은 [schema.py](schema.py)이고, 이 문서와 코드가 다르면 코드가 맞다.
 
 - 모델: `skala3-telescope/Jupeter-v1.1` (revision `7d0b3fa1f550b147b6102a10a30c0a605090aa94`). 모델 코드(`jupeter_v1/`)도 같은 커밋에서 받는다
 - 문장 임베더: `skala3-telescope/kf_deberta_ft-finale` (revision `7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa`)
@@ -18,7 +18,7 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 
 이 출력은 계약 2.14의 예측 결과(`questions`, `assumptions`)가 아니다. 질문 생성 단계가 쓰는 중간 신호다.
 
-입력 조립·신호 보고서·질문 생성은 `pipeline.py`에 있다(docs/ai/prediction.md 3장).
+입력 조립·신호 보고서·질문 생성은 `pipeline.py`에 있다(docs/ai/agent-prediction.md 3장).
 
 | 파일 | 하는 일 |
 |---|---|

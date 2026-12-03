@@ -1,8 +1,8 @@
 # 화면별 Information Architecture (IA)
 
-v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`) 화면을 기준으로, 메뉴 → 화면 → 기능(클릭 → 결과)을 정리했다. 화면에서 부르는 API는 [API 명세](api-spec.md)의 절 번호로 적고, 호출 흐름은 [API 다이어그램](api-diagram.md)을 본다.
+v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`) 화면을 기준으로, 메뉴 → 화면 → 기능(클릭 → 결과)을 정리했다. 화면에서 부르는 API는 [API 명세](api-spec.md)의 절 번호로 적고, 호출 흐름은 [API 다이어그램](api-diagram.md)을 본다.
 
-- 기준 코드: `frontend/src` (`App.vue`, `components/*.vue`, `components/nodes/*.vue`, `local/ai.ts`, `local/validate.ts`, `local/period.ts`)
+- 기준 코드: `services/frontend/src` (`App.vue`, `components/*.vue`, `components/nodes/*.vue`, `local/ai.ts`, `local/validate.ts`, `local/period.ts`)
 - 기능 ID(F-xx), 등급(must / should / 추가), 데모 시나리오는 [기획서](../planning/기획서.md)를 따른다.
 - 화면 ID는 Figma 프레임 이름, 데모 화면, Vue route name을 잇는 공통 키다(기획서 7장).
 - `데모 전용`으로 표시한 항목은 실제 서비스에서 빠지거나 바뀐다.
@@ -78,12 +78,12 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`) 화면�
 | 질문 기준 (질문 뱅크, 중요도, 확인할 근거) | `data/demo/analysis.json` `questions` | C22 |
 | 평가 기준 (다음 분기 실적, 리포트 쟁점) | `data/demo/analysis.json` `next_quarter` | C23 |
 | 개념 태그 이름 | `data/demo/analysis.json` `tag_names` | C10 문서 카드 개념 태그, C11 추천 기준, C21 근거 부족 안내 |
-| 3사 비교 분석 카드 | `data/demo/analysis.json` `insights` (분기), `frontend/src/local/dart.ts` `ANNUAL_INSIGHTS` (연간) | C11 인사이트 탭, C21 AI 인사이트 |
-| 대시보드 · 회사 재무 값 | `frontend/src/local/financials.json` (로컬 DuckDB 적재 판에서 뽑은 XBRL 지표 값, API 4.4 응답 모양)을 `local/dart.ts`가 억원으로 읽음. 배당만 배당 공시에서 옮긴 값. 실제 서비스는 API 4.4. 패널 구성은 `local/dashboard.ts` `LAYOUT` | C11 회사 재무 · DART 탭, C10 대시보드 카드 |
-| 뉴스 (썸네일) | `frontend/src/local/news.json` (v01-stella 실제 헤드라인) + `data/demo` 뉴스 | C11 인사이트 탭 · 통합 검색, C10 문서 카드 |
-| 데이터 입력 검증 (형식, 대상 4사) | `frontend/src/local/validate.ts` `FORMATS`, `COMPANIES4`. 서버 모드는 backend 설정 `app.document.upload.companies` | C16 |
-| 기준 시점 목록 · 기본값 | `frontend/src/stores/canvas.ts` `QUARTERS`(`2025년 1분기` ~ `2026년 4분기`), `DEFAULT_QUARTER`(`2026년 1분기`) | C14, 헤더 칩 |
-| 공시 공개일 (기준 시점 필터) | `frontend/src/local/server.ts` `filingDates` (데모 접수 ID별) | C20 분석 입력 |
+| 3사 비교 분석 카드 | `data/demo/analysis.json` `insights` (분기), `services/frontend/src/local/dart.ts` `ANNUAL_INSIGHTS` (연간) | C11 인사이트 탭, C21 AI 인사이트 |
+| 대시보드 · 회사 재무 값 | `services/frontend/src/local/financials.json` (로컬 DuckDB 적재 판에서 뽑은 XBRL 지표 값, API 4.4 응답 모양)을 `local/dart.ts`가 억원으로 읽음. 배당만 배당 공시에서 옮긴 값. 실제 서비스는 API 4.4. 패널 구성은 `local/dashboard.ts` `LAYOUT` | C11 회사 재무 · DART 탭, C10 대시보드 카드 |
+| 뉴스 (썸네일) | `services/frontend/src/local/news.json` (v01-stella 실제 헤드라인) + `data/demo` 뉴스 | C11 인사이트 탭 · 통합 검색, C10 문서 카드 |
+| 데이터 입력 검증 (형식, 대상 4사) | `services/frontend/src/local/validate.ts` `FORMATS`, `COMPANIES4`. 서버 모드는 backend 설정 `app.document.upload.companies` | C16 |
+| 기준 시점 목록 · 기본값 | `services/frontend/src/stores/canvas.ts` `QUARTERS`(`2025년 1분기` ~ `2026년 4분기`), `DEFAULT_QUARTER`(`2026년 1분기`) | C14, 헤더 칩 |
+| 공시 공개일 (기준 시점 필터) | `services/frontend/src/local/server.ts` `filingDates` (데모 접수 ID별) | C20 분석 입력 |
 | 대상 회사 · 공시 표 | `data/demo/manifest.json`, `data/demo/*.csv · *.xml` | C11 통합 검색, 인사이트 탭 뉴스 회사 필터 |
 
 ## 2. 전체 구조

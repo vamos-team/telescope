@@ -396,14 +396,14 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 ```bash
 cd services/agent
 pytest                                  # 가짜 모델·가짜 LLM. 네트워크 없음
-PREDICTION_JUPETER_TEST=1 pytest tests/test_jupeter.py   # Jupeter-v1.1 실제 가중치(약 213MB 받음)
+PREDICTION_JUPETER_TEST=1 pytest tests/test_prediction_jupeter.py   # Jupeter-v1.1 실제 가중치(약 213MB 받음)
 # 로컬 retrieval에 실제로 연결(DUCKDB_LOCAL_ROOT로 띄운 retrieval, 판 파일은 그 폴더 기준 상대 경로)
-RETRIEVAL_TEST_URL=http://127.0.0.1:8765 RETRIEVAL_TEST_DUCKDB_PATH=finance-….duckdb pytest tests/test_sources.py -k live
+RETRIEVAL_TEST_URL=http://127.0.0.1:8765 RETRIEVAL_TEST_DUCKDB_PATH=finance-….duckdb pytest tests/test_prediction_sources.py -k live
 ```
 
 | 파일 | 확인하는 것 |
 |---|---|
-| `tests/test_pipeline.py` | 결과 모양, `chunk_id` 비노출, 기준 시점 필터와 폴백 없음, 최소 입력(표 + 글), 가정 값·단위, LLM 재시도와 실패, 모델 실패 문구, cite·숫자 확인 |
-| `tests/test_sources.py` | retrieval 응답 → 모델 입력 변환(빈 값·cite 없는 칸, 문장 나누기, 표 행, 뉴스 헤드라인, 공시 본문 제외), 범위 헤더, 판·공용 문서가 없을 때 부르지 않기, 오류 문구, OpenAI 호출, 등록 |
-| `tests/test_model_pins.py` | 모델 버전 파일(`models.env`) 읽기: 네 값 필수, 커밋은 40자리 해시 |
-| `tests/test_jupeter.py` | Jupeter-v1.1이 명세 1.0의 모든 칸(의견 3분류·예상 상승률·analysis_type·의제·히트맵·분기 있는 상위 칸·문장 가중치)을 채우는지, 모델 revision |
+| `tests/test_prediction_pipeline.py` | 결과 모양, `chunk_id` 비노출, 기준 시점 필터와 폴백 없음, 최소 입력(표 + 글), 가정 값·단위, LLM 재시도와 실패, 모델 실패 문구, cite·숫자 확인 |
+| `tests/test_prediction_sources.py` | retrieval 응답 → 모델 입력 변환(빈 값·cite 없는 칸, 문장 나누기, 표 행, 뉴스 헤드라인, 공시 본문 제외), 범위 헤더, 판·공용 문서가 없을 때 부르지 않기, 오류 문구, OpenAI 호출, 등록 |
+| `tests/test_prediction_model_pins.py` | 모델 버전 파일(`models.env`) 읽기: 네 값 필수, 커밋은 40자리 해시 |
+| `tests/test_prediction_jupeter.py` | Jupeter-v1.1이 명세 1.0의 모든 칸(의견 3분류·예상 상승률·analysis_type·의제·히트맵·분기 있는 상위 칸·문장 가중치)을 채우는지, 모델 revision |

@@ -1,8 +1,8 @@
 # 프런트엔드 API 명세
 
-v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화면에서 부르는 기능을 서버 API로 옮겨 적은 문서다. 데모는 `frontend/src/api.ts`의 `api` 객체가 브라우저 안 구현(`local/server.ts`, `local/ai.ts`)을 부른다. 실제 서비스에서는 같은 자리에서 아래 API를 부른다.
+v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)가 화면에서 부르는 기능을 서버 API로 옮겨 적은 문서다. 데모는 `services/frontend/src/api.ts`의 `api` 객체가 브라우저 안 구현(`local/server.ts`, `local/ai.ts`)을 부른다. 실제 서비스에서는 같은 자리에서 아래 API를 부른다.
 
-- 근거 코드: `frontend/src/api.ts`(타입), `stores/canvas.ts`(캔버스·이벤트), `local/server.ts`(검색·비교·컨텍스트), `local/ai.ts`(검토·정리 글·질문·평가), `local/validate.ts`(업로드 검증), `local/period.ts`(기준 시점 비교), `local/dashboard.ts`·`local/dart.ts`(대시보드 패널), `sync/`(서버 연동 계층)
+- 근거 코드: `services/frontend/src/api.ts`(타입), `stores/canvas.ts`(캔버스·이벤트), `local/server.ts`(검색·비교·컨텍스트), `local/ai.ts`(검토·정리 글·질문·평가), `local/validate.ts`(업로드 검증), `local/period.ts`(기준 시점 비교), `local/dashboard.ts`·`local/dart.ts`(대시보드 패널), `sync/`(서버 연동 계층)
 - 경로와 필드는 **제안**이다. backend·ai 담당자와 합의한 뒤 확정한다. `AGENTS.md` 7장의 미정 항목은 여기서 정하지 않는다.
 
 ## 1. 공통 규칙
@@ -20,7 +20,7 @@ v02-canvas 데모(코드 `frontend/`, 빌드 `docs/frontend/demo.html`)가 화�
 | 오래 걸리는 작업 | `202` + `{ jobId }`를 받고 `GET /api/v1/jobs/{id}`를 `SUCCEEDED`·`FAILED`까지 폴링한 뒤 결과 조회 API를 부름. 콜백 없음                                                                                                                                                                                                                 |
 | 권한        | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 서버 분석 모드에서 캔버스 권한자 모두의 분석을 보여 주고(#220, 7.1), 로컬 모드(데모)는 브라우저 저장이라 본인 것만 보여 준다. 공용 문서 수집·삭제는 관리자만                                                                                                                                                      |
 | 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
-| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
+| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`services/frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
 | 용어        | 화면의 "페이지" = 캔버스 + 분석. API 경로는 `canvases`를 그대로 쓴다                                                                                                                                                                                                                                                                   |
 
 
@@ -342,7 +342,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 - 새 카드를 만드는 이벤트(`add_card`, `add_doc`, `add_dash`, `add_memo`, `create_compare`)는 위치(`x`, `y`)를 함께 보낸다. 예전 시각화 카드는 `create_compare`(`view: chart`)로 만들었다. 시각화를 비교 카드에 합친 뒤(D35)에는 보내지 않는다.
 - `baseVersion`은 고치기 시작할 때 알고 있던 그 글의 버전이다. 한 묶음 안에서 같은 글을 여러 번 고쳤으면 마지막 것만 보낸다(같은 카드의 이동도 마지막 위치만).
-- 화면 안(목업 계산 엔진)에서는 기존 snake_case 형식(`card_id`)을 쓰고, 서버로 보낼 때만 이 형식으로 바꾼다(`frontend/src/sync/protocol.ts`).
+- 화면 안(목업 계산 엔진)에서는 기존 snake_case 형식(`card_id`)을 쓰고, 서버로 보낼 때만 이 형식으로 바꾼다(`services/frontend/src/sync/protocol.ts`).
 
 ### 3.7 `GET /api/v1/canvases/{id}/activities`
 
@@ -403,7 +403,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 재접속      | 다시 연결되고 구독을 마치면 보내지 못한 조작을 먼저 보낸 뒤 캔버스를 다시 조회. 끊기면 다른 사람 커서를 지움                                                                                                                                                                                                                  |
 
 
-화면 구현은 `frontend/src/sync/`(연동 계층)이고, 환경변수 `VITE_CANVAS_SYNC=server`일 때만 켜진다(기본은 목업, 배포 이미지는 server, #179). 주소는 `VITE_API_BASE`(비우면 화면과 같은 출처)에 `/api/v1`을 붙인다. 토큰은 로그인 응답에서 받는다(2.1). 회원가입 응답에는 토큰이 없다(2.4, #228). 받은 커서 중 내 것은 로그인 사용자의 숫자 `id`(`user.id`)로 거른다.
+화면 구현은 `services/frontend/src/sync/`(연동 계층)이고, 환경변수 `VITE_CANVAS_SYNC=server`일 때만 켜진다(기본은 목업, 배포 이미지는 server, #179). 주소는 `VITE_API_BASE`(비우면 화면과 같은 출처)에 `/api/v1`을 붙인다. 토큰은 로그인 응답에서 받는다(2.1). 회원가입 응답에는 토큰이 없다(2.4, #228). 받은 커서 중 내 것은 로그인 사용자의 숫자 `id`(`user.id`)로 거른다.
 
 ## 4. 공시
 
@@ -528,7 +528,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 자료 검색 `회사 재무` · `DART` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. 화면 탭 `DART`는 `layout.dash`(히트맵. 자산 계정은 MVP에서 뺌, `docs/frontend/canvas-cards.md` D30), `회사 재무`는 맨 위 고정 `layout.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비)과 하위 탭 `fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `layout.insights`(연간 인사이트. MVP는 배당 인사이트를 뺀 2개, D30)다.
 
-서버는 차트가 아니라 **지표 값 목록**만 돌려준다. 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
+서버는 차트가 아니라 **지표 값 목록**만 돌려준다. 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `services/frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
 
 
 | 쿼리           | 설명                            | 타입      |
