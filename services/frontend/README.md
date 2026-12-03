@@ -82,6 +82,8 @@ T=<템플릿 위치>/_template/backend
 TEMPLATE_BACKEND=$T $T/.venv/bin/python scripts/make_data.py
 ```
 
+`scripts/make_data.py`는 Python 백엔드 템플릿의 파서(`parse_filing`, `table_from_csv`)와 개념 사전(`concepts.yaml`)을 사용합니다. 이 템플릿은 `telescope` 저장소에 없고 팀 작업 폴더의 `2_frontend/v02-canvas/_template/backend`에 있습니다. `data/demo/`나 템플릿 경로가 없으면 스크립트가 안내 문구를 내고 멈춥니다.
+
 ---
 
 ## 4. 코드 구성
