@@ -5,6 +5,7 @@ import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
+import { tableColumnWithinQuarter } from "../local/server";
 import type { Question, Session } from "../local/ai";
 import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
@@ -193,8 +194,9 @@ function cellValues(t: SourceTable, period: string, conceptId: string): number[]
 }
 type EvidenceSource = ReturnType<typeof panelEvidenceSources>["tables"][number];
 /** 대시보드 근거 표 고르기(#379). 같은 표(회사 · 기준 · 제목)가 공시마다 따로 오면(서버: 연간 공시마다 3개년 표)
- *  실제 출처 셀의 기간 · 개념 · 단위 · 값이 일치할 때만 다른 공시로 대체해 최소 장수만 남긴다. 확인할 수 없으면 원래 tableId를 유지한다 */
-export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable | null }[]) {
+ *  실제 출처 셀의 기간 · 개념 · 단위 · 값이 일치하고, 기준 시점(cutoff) 안의 원본 공시는 대체 공시도 기준 시점 안에 있을 때만
+ *  다른 공시로 대체해 최소 장수만 남긴다. 확인할 수 없으면 원래 tableId를 유지한다 */
+export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable | null }[], cutoff?: number) {
   const groups = new Map<string, { src: EvidenceSource; t: SourceTable | null }[]>();
   for (const x of loaded) {
     const k = x.t ? `${x.t.company}|${x.t.basis}|${x.t.title}` : `missing|${x.src.tableId}`;
@@ -205,21 +207,27 @@ export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable
     if (g.length === 1 || !g[0].t) { out.push(...g); continue; }
     const recent = [...g].sort((a, b) => (b.t!.rcept_date ?? b.t!.period).localeCompare(a.t!.rcept_date ?? a.t!.period));
     const conceptsById = new Map(recent.map((x) => [x.src.tableId, tableConcepts(x.t!)]));
-    type Need = { orig: { src: EvidenceSource; t: SourceTable }; p: string; c: string; vals: number[] | null };
+    type Need = { orig: { src: EvidenceSource; t: SourceTable }; p: string; c: string; vals: number[] | null; origEligible: boolean };
     const left = new Map<string, Need>();
     for (const x of g) {
       const cs = x.src.conceptIds.length ? x.src.conceptIds : [""];
       for (const p of x.src.periods) {
-        for (const c of cs) left.set(`${x.src.tableId}\0${p}\0${c}`, { orig: { src: x.src, t: x.t! }, p, c, vals: cellValues(x.t!, p, c) });
+        const origCol = matchPeriodCol(x.t!, p);
+        const origEligible = cutoff !== undefined && origCol >= 0 && tableColumnWithinQuarter(x.t!, origCol, cutoff);
+        for (const c of cs) left.set(`${x.src.tableId}\0${p}\0${c}`, { orig: { src: x.src, t: x.t! }, p, c, vals: cellValues(x.t!, p, c), origEligible });
       }
     }
-    // 다른 공시로 대체할 때는 기간 · 개념 · 단위 · 셀 값이 모두 일치해야 한다. 확인할 수 없으면 원래 tableId만 허용
+    // 다른 공시로 대체할 때는 기간 · 개념 · 단위 · 셀 값이 모두 일치해야 하며, 기준 시점 안의 원본은 기준 시점 이후 공시로 대체하지 않는다
     const covers = (x: { src: EvidenceSource; t: SourceTable | null }, need: Need) => {
       const t = x.t!;
       if (x.src.tableId === need.orig.src.tableId) {
         return matchPeriodCol(t, need.p) >= 0 && (!need.c || conceptsById.get(x.src.tableId)!.has(need.c));
       }
       if (!need.vals || !t.unit || t.unit !== need.orig.t.unit) return false;
+      if (need.origEligible) {
+        const candCol = matchPeriodCol(t, need.p);
+        if (candCol < 0 || !tableColumnWithinQuarter(t, candCol, cutoff)) return false;
+      }
       const candVals = cellValues(t, need.p, need.c);
       return !!candVals && candVals.length === need.vals.length && candVals.every((v, i) => v === need.vals![i]);
     };
@@ -1224,7 +1232,7 @@ export const useCanvas = defineStore("canvas", {
       const dashAlive = () => this.cards.some((c) => c.id === dashCardId && c.kind === "dash");
       // 원본 표를 먼저 다 받아 같은 표의 여러 공시 중 필요한 것만 남긴다(#379)
       const loaded = await Promise.all(tables.map((src) => api.table(src.tableId).then((t) => ({ src, t }), () => ({ src, t: null }))));
-      for (const { src, t: got } of pickEvidenceTables(loaded)) {
+      for (const { src, t: got } of pickEvidenceTables(loaded, quarterIndex(this.pageQuarter))) {
         if (this.sessionId !== sid || !dashAlive()) break;
         const idx = created + failed;
         // 대시보드 카드 왼쪽에 세로로 나열(근거는 항상 왼쪽에 달림)

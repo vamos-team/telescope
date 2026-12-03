@@ -135,6 +135,20 @@ it("대시보드 근거: 비교 열 셀이 비거나 값 · 단위가 다르면 
   expect(pair(mk("20260310000001:D320000", 2025, [110, 100])).map((x) => [x.src.tableId, [...x.src.periods].sort()])).toEqual([
     ["20260310000001:D320000", ["2024", "2025"]],
   ]);
+  // 기준 시점(2025년 1분기) 안의 원본 공시(2025-03-10 접수)는 값이 같더라도 기준 시점 이후 공시(2026-03-10 접수)로 대체하지 않는다
+  const t25Same = mk("20260310000001:D320000", 2025, [110, 100]);
+  const withCutoff = (q: string) => pickEvidenceTables([
+    { src: { tableId: t25Same.table_id, conceptIds: ["op"], periods: ["2025"], exprs: [] }, t: t25Same },
+    { src: { tableId: t24.table_id, conceptIds: ["op"], periods: ["2024"], exprs: [] }, t: t24 },
+  ], quarterIndex(q));
+  expect(withCutoff("2025년 1분기").map((x) => [x.src.tableId, x.src.periods])).toEqual([
+    ["20260310000001:D320000", ["2025"]],
+    ["20250310000001:D320000", ["2024"]],
+  ]);
+  // 기준 시점이 2026년 1분기면 2025년 사업보고서도 기준 시점 안이므로 한 장으로 합칠 수 있다
+  expect(withCutoff("2026년 1분기").map((x) => [x.src.tableId, [...x.src.periods].sort()])).toEqual([
+    ["20260310000001:D320000", ["2024", "2025"]],
+  ]);
 });
 
 it("검색 결과 기준 시점 이후 경고는 공시 접수일(tableId 앞 8자리)을 기준으로 판정한다", async () => {
