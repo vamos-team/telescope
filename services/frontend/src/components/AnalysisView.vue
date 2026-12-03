@@ -3,7 +3,7 @@
 // 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
-import { api, docTitle } from "../api";
+import { api, docTitle, isTableMissingError } from "../api";
 import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
@@ -125,9 +125,20 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
     await tick();
     if (staleRun()) return;
     const tableIds = [...new Set(cv.cards.filter((c) => c.kind === "table").map((c) => c.tableId))];
+    const missingTableIds: string[] = [];
     if (tableIds.length) {
-      await Promise.all(tableIds.map((id) => api.table(id)));
+      const settled = await Promise.allSettled(tableIds.map((id) => api.table(id)));
       if (staleRun()) return;
+      for (let i = 0; i < settled.length; i++) {
+        const res = settled[i];
+        if (res.status === "rejected") {
+          if (isTableMissingError(res.reason) || api.tableStatus(tableIds[i]) === "missing") {
+            missingTableIds.push(tableIds[i]);
+          } else {
+            throw res.reason;
+          }
+        }
+      }
     }
     const evs = await api.evidence(sid, quarterIndex(quarter));
     if (staleRun()) return;
@@ -146,6 +157,9 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
     if (staleRun()) return;
     cv.pushAnalysis(s);
     curId.value = s.id; doing.value = null;
+    if (missingTableIds.length) {
+      actionError.value = `원본이 사라진 공시 표 ${missingTableIds.length}건은 제외하고 검토했습니다.`;
+    }
   } catch (e) {
     if (mounted) {
       doing.value = null;

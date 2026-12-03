@@ -23,7 +23,8 @@ const groups = computed(() => {
         g["공시 표"].push({ id: c.id, title: t.title, sub: `${t.period || t.basis} · ${c.rows.length}행`, co: t.company, src: "dart" });
       } else {
         const st = api.tableStatus(c.tableId);
-        g["공시 표"].push({ id: c.id, title: st === "loading" || st === "idle" ? "표 불러오는 중…" : "원본 없음", sub: c.tableId, src: "dart" });
+        const title = st === "loading" || st === "idle" ? "표 불러오는 중…" : st === "error" ? "조회 실패" : "원본 없음";
+        g["공시 표"].push({ id: c.id, title, sub: c.tableId, src: "dart" });
       }
     }
     else if (c.kind === "doc") { const d = api.docs.get(c.docId); if (d) g[SRC_GROUP[d.kind]].push({ id: c.id, title: docTitle(d), sub: `${KIND_LABEL[d.kind]} · ${d.publisher} · ${d.date}`, co: d.company, src: d.kind }); }

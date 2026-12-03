@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computed } from "vue";
 import { createPinia, setActivePinia } from "pinia";
-import { api, toSourceTable, type SourceTable } from "../../api";
+import { api, isTableMissingError, toSourceTable, type SourceTable } from "../../api";
+import { SyncError } from "../../sync/outbox";
 import { cacheTable, clearTableCache } from "../server";
 import { CONS, finVersion, load as loadDart, type DashboardData } from "../dart";
 import { matchDashEvidencePair, noTableCountOf, panelEvidenceSources, panelOf } from "../dashboard";
@@ -468,7 +469,7 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
     expect(res.lines[1].totals).toEqual([20, 25]);
   });
 
-  it("근거 펼치기가 재사용한 기존 사용자 표는 근거 접기 시 연결만 끊고 삭제하지 않는다", async () => {
+  it("근거 펼치기는 기존 사용자 표를 재사용하지 않고, 캔버스를 저장·재열기한 뒤에도 자동 생성한 근거 표만 접는다", async () => {
     setActivePinia(createPinia());
     const ls = new Map<string, string>();
     vi.stubGlobal("window", { setTimeout: () => 0 });
@@ -497,22 +498,33 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
       const cv = useCanvas();
       cv.login("1001");
       await cv.newCanvas({ name: "테스트" });
+      const cid = cv.canvasId;
       const userCardId = cv.addTableCard(tbl.table_id, [0], [0], 0, { x: 0, y: 0 });
       const dashId = cv.addDash("pl_rev", { x: 600, y: 0 });
       const exp = await cv.expandDashEvidence(dashId);
-      expect(exp.created).toBe(0);
-      expect(exp.linked).toBe(1);
-      expect(cv.isPureDashEvidenceTable(userCardId)).toBe(false);
-      cv.collapseDashEvidence(dashId);
-      expect(cv.links).toHaveLength(0);
-      expect(cv.cards.some((c) => c.id === userCardId)).toBe(true);
+      expect(exp.created).toBe(1);
+      expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(2);
+      // 같은 대시보드에서 다시 펼쳐도 중복 생성하지 않음
+      const exp2 = await cv.expandDashEvidence(dashId);
+      expect(exp2.created).toBe(0);
+      expect(cv.cards.filter((c) => c.kind === "table")).toHaveLength(2);
+      // 저장 후 새 Pinia 스토어로 캔버스를 다시 열어도 자동 근거 표만 접히고 사용자 표는 보존됨
+      cv.save();
+      setActivePinia(createPinia());
+      const cv2 = useCanvas();
+      cv2.login("1001");
+      await cv2.open(cid);
+      expect(cv2.cards.filter((c) => c.kind === "table")).toHaveLength(2);
+      cv2.collapseDashEvidence(dashId);
+      expect(cv2.links).toHaveLength(0);
+      expect(cv2.cards.filter((c) => c.kind === "table").map((c) => c.id)).toEqual([userCardId]);
     } finally {
       vi.unstubAllGlobals();
       loadDart(FIN as unknown as DashboardData);
     }
   });
 
-  it("4분기 계산 근거(2025Q1-Q3)는 colPeriods를 사용해 3개월 대신 누적 열을 기본 비교 열로 선택한다", async () => {
+  it("4분기 계산 근거(2025Q1-Q3)는 3개월 열(vcol=0) 기존 표가 있어도 누적 열(vcol=1) 근거 카드를 별도로 만든다", async () => {
     setActivePinia(createPinia());
     const ls = new Map<string, string>();
     vi.stubGlobal("window", { setTimeout: () => 0 });
@@ -550,16 +562,25 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
       const cv = useCanvas();
       cv.login("1001");
       await cv.newCanvas({ name: "테스트" });
+      const userCardId = cv.addTableCard(tbl.table_id, [0], [0, 1, 2, 3], 0, { x: 0, y: 0 });
       const dashId = cv.addDash("plq_rev", { x: 600, y: 0 });
       const exp = await cv.expandDashEvidence(dashId);
       expect(exp.created).toBe(1);
+      const userCard = cv.cards.find((c) => c.id === userCardId);
       const createdCard = cv.cards.find((c) => c.id === exp.cardIds[0]);
-      expect(createdCard?.kind).toBe("table");
-      if (createdCard?.kind === "table") expect(createdCard.vcol).toBe(1);
+      expect(userCard?.kind === "table" && userCard.vcol).toBe(0);
+      expect(createdCard?.kind === "table" && createdCard.vcol).toBe(1);
     } finally {
       vi.unstubAllGlobals();
       loadDart(FIN as unknown as DashboardData);
     }
+  });
+
+  it("404·410만 원본 없음(isTableMissingError)으로 구분하고 503·네트워크 오류는 일시 오류로 본다", () => {
+    expect(isTableMissingError(new SyncError(404, null, null, "not found"))).toBe(true);
+    expect(isTableMissingError(new SyncError(410, null, null, "gone"))).toBe(true);
+    expect(isTableMissingError(new SyncError(503, null, null, "unavailable"))).toBe(false);
+    expect(isTableMissingError(new SyncError(0, null, null, "network"))).toBe(false);
   });
 
   it("서버 대시보드 값이 비어 있으면 인사이트 패널 제목이 확인 가능한 중립 제목으로 바뀐다", () => {

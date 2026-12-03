@@ -181,7 +181,6 @@ export const useCanvas = defineStore("canvas", {
     active: null as string | null,  // 누른 카드: 그 카드와 이어진 카드만 밝게, 카드 메모 칸이 펼쳐짐
     selected: [] as string[],  // Shift로 여러 장 고른 카드 (표 생성 · 시각화 생성)
     openCharts: new Set<string>(),  // 비교 카드 중 시각화가 펼쳐진 카드 ID (저장하지 않음)
-    expandedEvidenceIds: new Set<string>(),  // 대시보드 '근거 펼치기'로 이 세션에서 새로 만든 표 카드 ID (재사용한 사용자 표는 접기 시 삭제하지 않음)
     analyses: [] as Session[],  // 이 페이지의 분석 세션 (최신이 앞). 서버 분석 모드는 캔버스 권한자 모두의 분석(#220)
     analysesPending: 0,  // 서버 분석 모드: 아직 끝나지 않은(검토 중) 분석 수. 끝나면 목록에 나타난다
     analysesError: "",  // 서버 분석 목록을 읽지 못했을 때 안내
@@ -283,7 +282,9 @@ export const useCanvas = defineStore("canvas", {
         try { const t = api.tableInfo(c.tableId); return `${t.company} ${t.title}`; }
         catch {
           const st = api.tableStatus(c.tableId);
-          return st === "loading" || st === "idle" ? `표 불러오는 중… (${c.tableId})` : `원본 없음 ${c.tableId}`;
+          if (st === "loading" || st === "idle") return `표 불러오는 중… (${c.tableId})`;
+          if (st === "error") return `조회 실패 (${c.tableId})`;
+          return `원본 없음 ${c.tableId}`;
         }
       }
       if (c.kind === "doc") { const d = api.docs.get(c.docId); return d ? docTitle(d) : id; }
@@ -687,7 +688,6 @@ export const useCanvas = defineStore("canvas", {
       clearTimeout(this.timer); this.queue = []; this.error = "";
       this.closeServer();
       Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null, followingUserId: null, followNotice: "" });
-      this.expandedEvidenceIds.clear();
       this.overlay = { tableId: null, match: [], cardId: null };
     },
     defaultName() { return `${this.user?.dept ?? ""} 페이지 ${this.canvases.filter((m) => roleOf(m, this.user) === "owner").length + 1}`; },
@@ -909,7 +909,7 @@ export const useCanvas = defineStore("canvas", {
     // 전체 지우기: 카드와 연결을 모두 지운다. 남의 메모도 지우는 유일한 길이라 서버에도 한 이벤트(clear_cards)로 보낸다
     clear() {
       if (this.blocked() || !this.cards.length) return;
-      this.cards = []; this.links = []; this.selected = []; this.expandedEvidenceIds.clear();
+      this.cards = []; this.links = []; this.selected = [];
       this.emit({ type: "clear_cards" });
     },
     removeRow(id: string, r: number) {
@@ -1037,7 +1037,6 @@ export const useCanvas = defineStore("canvas", {
       this.cards = this.cards.filter((c) => c.id !== id);
       this.selected = this.selected.filter((s) => s !== id);
       this.openCharts.delete(id);
-      this.expandedEvidenceIds.delete(id);
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.sources = c.sources.filter((s) => s !== id);
       this.emit({ type: "remove_card", card_id: id });
     },
@@ -1131,35 +1130,32 @@ export const useCanvas = defineStore("canvas", {
           };
           const neededCols = [...new Set(src.periods.map((p) => matchPeriodCol(tbl, p)).filter((i) => i >= 0))];
           const vcol = neededCols[0] ?? (cols[0] ?? 0);
-          // 필요한 근거 행·열을 모두 포함한 기존 카드만 재사용(일부 행·열만 선택된 사용자 카드는 보존)
+          // 기존 독립 사용자 표는 재사용하지 않고 보존한다(저장·재열기 뒤에도 근거 접기가 사용자 표를 지우지 않고 자동 근거 표만 정리하도록).
+          // 이미 이 대시보드에 연결된 동일 근거 표(필요 행·열·vcol 일치)만 중복 생성을 피한다.
           const existing = this.cards.find((c): c is TableCard =>
-            c.kind === "table" && c.tableId === src.tableId
+            c.kind === "table" && c.tableId === src.tableId && hasLink(c.id, dash.id)
             && rows.every((r) => c.rows.includes(r))
-            && (neededCols.length ? neededCols.every((col) => c.cols.includes(col)) : (!cols.length || c.cols.includes(vcol))));
+            && (neededCols.length ? neededCols.every((col) => c.cols.includes(col)) && c.vcol === vcol : (!cols.length || c.cols.includes(vcol))));
           if (existing) {
             cardIds.push(existing.id);
-            if (!hasLink(existing.id, dash.id)) { this.addLink(existing.id, dash.id); linked++; }
             continue;
           }
           const newId = this.addTableCard(src.tableId, rows, cols, vcol, pos);
           if (newId) {
-            this.expandedEvidenceIds.add(newId);
             cardIds.push(newId);
             this.addLink(newId, dash.id);
             created++;
           }
         } catch {
           if (this.sessionId !== sid || !dashAlive()) break;
-          const existing = this.cards.find((c): c is TableCard => c.kind === "table" && c.tableId === src.tableId);
+          const existing = this.cards.find((c): c is TableCard => c.kind === "table" && c.tableId === src.tableId && hasLink(c.id, dash.id));
           if (existing) {
             cardIds.push(existing.id);
-            if (!hasLink(existing.id, dash.id)) { this.addLink(existing.id, dash.id); linked++; }
             continue;
           }
           // 원본 표를 불러오지 못해도 빈 표 카드를 만들어 연결한다(TableNode가 "원본을 찾을 수 없습니다" 안내 표시).
           const newId = this.addTableCard(src.tableId, [], [], 0, pos);
           if (newId) {
-            this.expandedEvidenceIds.add(newId);
             cardIds.push(newId);
             this.addLink(newId, dash.id);
           }
@@ -1171,9 +1167,8 @@ export const useCanvas = defineStore("canvas", {
       }
       return { created, linked, failed, cardIds };
     },
-    /** 대시보드 '근거 펼치기'로 생성되어 산출 근거 점선으로만 연결된 순수 근거 표인지 여부(재사용한 기존 사용자 표는 제외) */
+    /** 대시보드 산출 근거 점선으로만 연결되어 있고 다른 연결·비교표·메모·수정값이 없는 순수 근거 표인지 여부 */
     isPureDashEvidenceTable(tableCardId: string): boolean {
-      if (!this.expandedEvidenceIds.has(tableCardId)) return false;
       const tableCard = this.cards.find((c): c is TableCard => c.id === tableCardId && c.kind === "table");
       if (!tableCard) return false;
       if (tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0) return false;
@@ -1183,7 +1178,7 @@ export const useCanvas = defineStore("canvas", {
       const cardById = new Map(this.cards.map((c) => [c.id, c]));
       return touched.every((l) => !l.memo && !!matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)));
     },
-    /** 대시보드 카드에 펼쳐 둔 근거 표 카드를 접는다(연결을 끊고, 펼치기가 새로 만든 순수 근거 표만 제거 — 재사용한 사용자 표는 보존). */
+    /** 대시보드 카드에 펼쳐 둔 근거 표 카드를 접는다(연결을 끊고, 다른 곳에서 쓰지 않는 순수 근거 표 카드는 함께 제거). */
     collapseDashEvidence(dashCardId: string): number {
       if (this.blocked()) return 0;
       const dash = this.cards.find((c): c is DashCard => c.id === dashCardId && c.kind === "dash");
@@ -1203,7 +1198,7 @@ export const useCanvas = defineStore("canvas", {
         const usedElsewhere = this.links.some((l) => l.source === tableCard.id || l.target === tableCard.id)
           || this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id));
         const hasUserWork = !!tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0;
-        if (this.expandedEvidenceIds.has(tableCard.id) && !usedElsewhere && !hasUserWork) this.remove(tableCard.id);
+        if (!usedElsewhere && !hasUserWork) this.remove(tableCard.id);
         collapsed++;
       }
       if (collapsed > 0 && this.error.includes("원본 공시 표")) this.error = "";

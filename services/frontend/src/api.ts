@@ -42,6 +42,7 @@ import { shallowReactive } from "vue";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
 import { fetchFilingTable, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { SyncError } from "./sync/outbox";
 
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   return {
@@ -67,9 +68,11 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
   };
 }
 
-export type TableFetchStatus = "ready" | "loading" | "missing" | "idle";
+export type TableFetchStatus = "ready" | "loading" | "missing" | "error" | "idle";
+export const isTableMissingError = (err: unknown): boolean =>
+  err instanceof SyncError && (err.status === 404 || err.status === 410);
 const inFlightTables = new Map<string, Promise<SourceTable>>();
-const tableFetchStates = shallowReactive(new Map<string, "loading" | "missing">());
+const tableFetchStates = shallowReactive(new Map<string, "loading" | "missing" | "error">());
 async function fetchServerTable(id: string): Promise<SourceTable> {
   try { return local.getCachedTable(id); } catch { /* 캐시 미스 */ }
   const existing = inFlightTables.get(id);
@@ -81,7 +84,7 @@ async function fetchServerTable(id: string): Promise<SourceTable> {
     tableFetchStates.delete(id);
     return tbl;
   }, (err) => {
-    tableFetchStates.set(id, "missing");
+    tableFetchStates.set(id, isTableMissingError(err) ? "missing" : "error");
     throw err;
   }).finally(() => { inFlightTables.delete(id); });
   inFlightTables.set(id, req);
