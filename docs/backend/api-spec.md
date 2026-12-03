@@ -46,6 +46,26 @@
 페이지가 필요한 목록은 `data`에 `{ content, page, size, totalElements, totalPages, hasNext }`를 담는다. `page`는 0부터 시작한다.
 요청 파라미터는 `?page=0&size=20`(기본 20, 최대 100)을 제안한다. 활동 로그처럼 개수가 정해진 목록은 배열을 그대로 담는다.
 
+### Swagger [현재] (#371)
+
+브라우저에서 API 목록을 보고 직접 호출할 수 있다.
+
+| 서비스 | 배포 주소 뒤에 붙일 경로 | 로컬 |
+|---|---|---|
+| research | `/api/v1/docs` | `http://localhost:8080/api/v1/docs` |
+| auth | `/api/v1/auth/docs` | `http://localhost:8081/api/v1/auth/docs` |
+| canvas | `/api/v1/canvases/docs` | `http://localhost:8082/api/v1/canvases/docs` |
+
+- 로그인 응답의 `accessToken`을 `Authorize`에 넣으면 인증이 필요한 API도 호출한다. 배포 주소에서는 한 번만 넣으면 세 화면에 모두 적용된다.
+- 화면은 로그인 없이 열린다. `/internal` API는 나오지 않는다. 끄려면 `SWAGGER_ENABLED=false`를 준다.
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 서비스마다 자기 경로 아래에 화면을 둔다** (선택) | 지금 Ingress 경로로 바로 열리고 인프라를 바꾸지 않는다 |
+| (b) 한 화면에 세 서비스를 모은다 | 로컬에서는 포트가 달라 다른 서비스 명세를 읽지 못한다 |
+
+라이브러리는 `springdoc-openapi` 3.2.0이다. 3.2.1은 Spring Boot 4.2용이라 쓰지 않는다.
+
 ## 2. 에러 코드
 
 | 코드 | HTTP | 기본 메시지 | 언제 | 상태 |
