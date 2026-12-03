@@ -4,6 +4,7 @@
 > 반영 코드: `services/frontend/src/local/ai.ts`, `services/frontend/src/components/AnalysisView.vue`, `services/frontend/src/App.vue`
 >
 > 이 문서는 AI 에이전트(`ANALYSIS`, `PREDICTION`)가 생성한 JSON 결과를 프런트엔드가 **어떤 보고서 템플릿으로 렌더링·검증·내보내기**하는지 정한다.
+> (backend ↔ ai 서버 간 HTTP/작업 호출 공통 규약은 [`docs/backend/ai-contract.md`](../backend/ai-contract.md)에서 다룬다.)
 
 ---
 
