@@ -23,6 +23,8 @@ let tracker: SeqTracker | null = null;
 let connection: RealtimeConnection | null = null;
 const serverDocIds = new Set<string>();
 let serverReload = 0;
+// 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
+let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
@@ -392,7 +394,10 @@ export const useCanvas = defineStore("canvas", {
       const docIds = cards.flatMap((c) => c.kind === "doc" ? [c.docId] : []);
       await this.loadServerDocs(docIds);
       if (reload !== serverReload) return;
-      Object.assign(this, { cards, links, canvasName: snapshot.meta.name, serverRole: snapshot.meta.myRole, serverQuarter: snapshot.meta.quarter, analyses: this.readAnalyses() });
+      // 처음 열 때(reset으로 비어 있음)는 브라우저 저장분으로 채우고, 같은 캔버스를 다시 읽을 때(재접속 · 번호 누락)는 보던 세션을 둔다.
+      // 서버 분석 모드는 다른 사람 분석이 브라우저 저장분에 없어, 덮어쓰면 다시 읽기 전에 사라지고 단건 조회가 실패하면 되살릴 수 없다(#220)
+      const analyses = ANALYSIS_SYNC_MODE === "server" && this.analyses.length ? this.analyses : this.readAnalyses();
+      Object.assign(this, { cards, links, canvasName: snapshot.meta.name, serverRole: snapshot.meta.myRole, serverQuarter: snapshot.meta.quarter, analyses });
       this.upsertServerCanvas(snapshot.meta);  // 페이지 정보(cv.meta)가 홈을 거치지 않고 열어도 보이게
       this.syncCurrentPreview(snapshot.meta.updatedAt);
       this.loadActivities(canvasId, reload);
@@ -538,6 +543,7 @@ export const useCanvas = defineStore("canvas", {
     /** 서버 모드: 실시간 연결과 대기열을 닫는다(캔버스를 닫거나 바꿀 때). */
     closeServer() {
       serverReload++;
+      analysesCtl?.abort(); analysesCtl = null;
       for (const id of serverDocIds) api.docs.delete(id);
       serverDocIds.clear();
       connection?.close();
@@ -1045,8 +1051,12 @@ export const useCanvas = defineStore("canvas", {
     async loadServerAnalyses(signal?: AbortSignal) {
       if (ANALYSIS_SYNC_MODE !== "server" || !/^[1-9]\d*$/.test(this.canvasId) || this.openedCanvasId !== this.canvasId) return;
       // 요청을 시작한 캔버스 · 열기 회차를 기억해, 기다리는 동안 다른 캔버스로 옮기거나 같은 캔버스를 다시 열면 성공 · 실패 모두 버린다
+      // 앞서 읽던 요청은 취소한다(재접속 · 번호 누락으로 다시 읽으면 겹치지 않게). 취소된 요청은 결과를 쓰지 않는다
+      analysesCtl?.abort();
+      const ctl = analysesCtl = new AbortController();
+      signal = signal ?? ctl.signal;
       const canvasId = this.canvasId, reload = serverReload;
-      const stale = () => reload !== serverReload || canvasId !== this.canvasId || this.openedCanvasId !== canvasId;
+      const stale = () => ctl.signal.aborted || reload !== serverReload || canvasId !== this.canvasId || this.openedCanvasId !== canvasId;
       const idsAtStart = new Set(this.analyses.map((s) => s.id));
       this.analysesLoading = true;
       try {
@@ -1064,9 +1074,12 @@ export const useCanvas = defineStore("canvas", {
         const hid = new Set(readH()[this.akey()] ?? []);
         const shown = new Map(this.analyses.map((x) => [x.id, x]));
         let failed = 0;
+        // 아직 서버에 보내지 않은 편집이 있으면 지금 서명(this.sig)은 서버 상태보다 앞서 있다. 편집 번호를 모른다고 넘겨
+        // 다른 사람 · 다른 브라우저의 분석에 지금 서명을 붙이지 않는다(낡은 분석이 최신으로 보이고 질문하기가 열리지 않게)
+        const currentSeq = outbox?.pending ? null : tracker?.lastSeq ?? null;
         const sessions = details.flatMap(({ id, d }) => {
           if (!d) { failed++; const kept = shown.get("a" + String(id)); return kept ? [kept] : []; }
-          const s = serverSession(d, { local: local.get(String(d.id)), sig: this.sig, currentSeq: tracker?.lastSeq ?? null,
+          const s = serverSession(d, { local: local.get(String(d.id)), sig: this.sig, currentSeq,
             creator: d.requestedBy === this.user?.id ? (this.user?.name ?? "나") : this.nameOf(d.requestedBy) });
           return s && !hid.has(s.base ?? s.id) ? [s] : [];
         });
@@ -1077,7 +1090,8 @@ export const useCanvas = defineStore("canvas", {
         if ((e instanceof DOMException && e.name === "AbortError") || stale()) return;
         this.analysesError = "분석 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
       } finally {
-        if (!stale()) this.analysesLoading = false;
+        // 더 새 요청이 시작됐으면 읽는 중 표시는 그 요청이 끈다
+        if (analysesCtl === ctl) { analysesCtl = null; if (!stale()) this.analysesLoading = false; }
       }
     },
     // 이름을 모르는 만든 사람이 있으면 공유 명단(보기 권한도 읽을 수 있음)으로 이름을 채운다. 실패하면 "사용자 {id}"로 둔다

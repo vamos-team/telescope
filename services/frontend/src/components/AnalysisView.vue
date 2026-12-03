@@ -226,7 +226,8 @@ async function ask() {
 // 서버 분석 모드: 목록은 캔버스를 다 연 뒤 store가 읽는다(cv.loadServerAnalyses, #220). 캔버스를 바꾸면 화면이 다시 만들어지고 다시 읽는다
 const serverList = ANALYSIS_SYNC_MODE === "server";
 // 서버 목록을 아직 다 읽지 않음(캔버스 열기 중이거나 목록 요청 중). 이때 "아직 분석하지 않았습니다" 빈 화면이 잠깐 보이지 않게 한다
-const listLoading = computed(() => serverList && !cv.analyses.length && (cv.analysesLoading || cv.openedCanvasId !== cv.canvasId));
+// 캔버스 열기가 실패하면(cv.error) 다 열린 캔버스가 없어도 불러오는 중으로 두지 않는다
+const listLoading = computed(() => serverList && !cv.analyses.length && (cv.analysesLoading || (cv.openedCanvasId !== cv.canvasId && !cv.error)));
 // 헤더 분석하기: 누를 때마다 새 분석. 지난 결과는 분석 탭에서 봄(#220)
 watch(() => props.run.n, (n, o) => { if (n && n !== o) void start("new", props.run.userInput); }, { immediate: true });
 watch(() => cv.analyses, (xs) => { if (!xs.some((s) => s.id === curId.value)) curId.value = xs[0]?.id ?? null; });

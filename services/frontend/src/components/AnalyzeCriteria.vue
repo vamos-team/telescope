@@ -8,20 +8,41 @@ const props = defineProps<{ initial?: string; at?: { top: number; right: number 
 const emit = defineEmits<{ submit: [text: string]; cancel: [] }>();
 const text = ref(props.initial ?? "");
 const box = ref<HTMLTextAreaElement | null>(null);
+const form = ref<HTMLFormElement | null>(null);
 
 function submit() { emit("submit", text.value.trim().slice(0, CRITERIA_MAX)); }
+// 창이 열려 있는 동안 Tab · Shift+Tab은 창 안에서만 돈다(aria-modal). 배경은 inert로 막아 마우스 · 보조기기도 닿지 않게 한다
+function trapTab(e: KeyboardEvent) {
+  const items = [...(form.value?.querySelectorAll<HTMLElement>("textarea, button:not([disabled])") ?? [])];
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1], at = document.activeElement;
+  if (e.shiftKey && (at === first || !form.value?.contains(at))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (at === last || !form.value?.contains(at))) { e.preventDefault(); first.focus(); }
+}
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") { e.stopPropagation(); emit("cancel"); }
+  else if (e.key === "Tab") trapTab(e);
   else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
 }
-onMounted(() => { window.addEventListener("keydown", onKey, true); box.value?.focus(); });
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
+const appRoot = () => document.getElementById("app");
+let wasInert = false;
+let opener: HTMLElement | null = null;  // 닫으면 연 버튼으로 포커스를 돌려준다
+onMounted(() => {
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const root = appRoot(); wasInert = !!root?.inert; if (root) root.inert = true;
+  window.addEventListener("keydown", onKey, true); box.value?.focus();
+});
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey, true);
+  const root = appRoot(); if (root && !wasInert) root.inert = false;
+  if (opener?.isConnected) opener.focus();
+});
 </script>
 
 <template>
   <Teleport to="body">
     <div class="crit-bg" :class="{ dim: !at }" @click.self="emit('cancel')">
-      <form class="crit" :class="{ pinned: !!at }" role="dialog" aria-modal="true" aria-labelledby="crit-h"
+      <form ref="form" class="crit" :class="{ pinned: !!at }" role="dialog" aria-modal="true" aria-labelledby="crit-h"
         :style="at ? { top: at.top + 'px', right: at.right + 'px' } : undefined" @submit.prevent="submit">
         <h2 id="crit-h">검토 기준 <small>선택</small></h2>
         <p>이번 분석에서 AI가 특히 확인할 점을 적어 주세요.</p>

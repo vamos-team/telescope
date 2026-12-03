@@ -5,6 +5,8 @@ const http = vi.hoisted(() => ({
   listAnalyses: vi.fn(),
   getAnalysis: vi.fn(),
   getShares: vi.fn(),
+  openCanvas: vi.fn(),
+  getActivities: vi.fn(),
 }));
 
 vi.mock("../../sync/config", async (orig) => ({
@@ -40,7 +42,7 @@ it("서버 분석 목록을 읽어 다른 사람이 만든 분석도 만든 사�
 
   await cv.loadServerAnalyses();
 
-  expect(http.listAnalyses).toHaveBeenCalledWith("13", undefined);
+  expect(http.listAnalyses).toHaveBeenCalledWith("13", expect.any(AbortSignal));
   expect(http.getAnalysis.mock.calls.map(([id]) => id)).toEqual([2, 1]);  // 검토가 끝난 분석만 단건 조회
   expect(cv.analyses.map((s) => [s.id, s.by, s.questions])).toEqual([["a2", "박망", null], ["a1", "이재무", []]]);
   expect(cv.analysesPending).toBe(1);
@@ -129,4 +131,48 @@ it("캔버스를 다시 연 뒤 끝난 이전 목록 요청의 실패는 지금 
 
   expect(cv.analysesError).toBe("");
   expect(cv.analysesLoading).toBe(false);
+});
+
+it("같은 캔버스를 다시 읽을 때(재접속) 보던 다른 사람 분석을 지우지 않아, 단건 조회가 실패해도 남는다", async () => {
+  const cv = useCanvas();
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  const detail = { ...summary(5, "SUCCEEDED", 9), canvasId: 13, errorMessage: null, warnings: [], skippedCards: [], droppedCiteCount: 0, review, questions: null };
+  http.listAnalyses.mockResolvedValue([summary(5, "SUCCEEDED", 9)]);
+  http.getAnalysis.mockResolvedValue(detail);
+  http.getShares.mockResolvedValue({ ownerId: 7, owner: { id: 7, name: "이재무", dept: "" }, members: [{ userId: 9, role: "edit", name: "박망" }] });
+  await cv.loadServerAnalyses();
+  expect(cv.analyses.map((s) => [s.id, s.by])).toEqual([["a5", "박망"]]);  // 다른 사람 분석: 브라우저 저장분에는 없다
+
+  // 재접속으로 같은 캔버스를 다시 읽음. 이번에는 단건 조회가 실패
+  http.openCanvas.mockResolvedValue({ meta: { id: 13, name: "페이지", myRole: "edit", quarter: "2026년 1분기", updatedAt: "2026-12-03T09:00:00",
+    owner: { id: 7, name: "이재무", dept: "" }, updatedBy: { id: 7, name: "이재무", dept: "" }, cardCount: 0 },
+    cards: [], links: [], lastSeq: 3, warnings: [] });
+  http.getActivities.mockResolvedValue([]);
+  http.getAnalysis.mockRejectedValue(new Error("500"));
+  await cv.reloadFromServer();
+  await vi.waitFor(() => expect(cv.analysesLoading).toBe(false));
+
+  expect(cv.analyses.map((s) => s.id)).toEqual(["a5"]);
+  expect(cv.analysesError).toBe("분석 1건을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
+});
+
+it("다시 읽으면 앞서 읽던 요청을 취소하고, 캔버스를 닫으면 진행 중인 요청도 취소한다", async () => {
+  const cv = useCanvas();
+  Object.assign(cv, { canvasId: "13", openedCanvasId: "13", user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  const signals: AbortSignal[] = [];
+  http.listAnalyses.mockImplementation((_id: string, signal: AbortSignal) => { signals.push(signal);
+    return new Promise((_, no) => signal.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")))); });
+
+  const first = cv.loadServerAnalyses();
+  const second = cv.loadServerAnalyses();
+  expect(signals[0].aborted).toBe(true);   // 앞 요청은 취소
+  expect(signals[1].aborted).toBe(false);
+  expect(cv.analysesLoading).toBe(true);   // 취소된 요청이 읽는 중 표시를 끄지 않음
+  await first;
+  expect(cv.analysesLoading).toBe(true);
+
+  cv.closeServer();
+  expect(signals[1].aborted).toBe(true);   // 캔버스를 닫으면 진행 중인 요청도 취소
+  await second;
+  expect([cv.analysesLoading, cv.analysesError]).toEqual([false, ""]);
 });
