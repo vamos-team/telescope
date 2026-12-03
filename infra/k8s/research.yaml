@@ -22,6 +22,7 @@ spec:
             - { name: AI_SERVICE_MODE, value: http }
             - { name: DATASYNC_CRON, value: "0 0 3 * * *" } # 매일 03:00(서울)
             - { name: DATASYNC_CORP_CODES, value: "00159023,00243988,00190321,00231363" } # DART 고유번호: SKT, SKB, KT, LGU+
+            - { name: DATASYNC_YEARS, value: "5" } # 수집할 사업연도 수
             - { name: AI_SERVICE_BASE_URL, value: "http://agent:8000" }
             - { name: INGEST_SERVICE_BASE_URL, value: "http://ingestion-worker:8000" }
             - { name: RETRIEVAL_SERVICE_MODE, value: http }
