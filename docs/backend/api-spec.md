@@ -515,6 +515,24 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - `GET /jobs/{jobId}`가 `SUCCEEDED`가 되면 `GET /api/v1/documents/{id}`로 카드 데이터(`Doc`)를 받는다. 업로드 문서는 그 캔버스 권한자(소유자·편집·보기)만 조회한다.
   `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다.
 
+#### 공시·IR 목록과 검색 [현재] (#366)
+
+`GET /api/v1/documents`는 적재된 공시·IR 문서를 발행일 최신순으로 돌려준다. 결정 이유는 `docs/backend/document.md` 9장.
+
+| 쿼리 | 설명 |
+|---|---|
+| `kind` | `dart`(공시 원문), `ir`, `prelim`(잠정실적), `ar`, `news`. 쉼표로 여러 개. 없으면 전체. `ar`·`news`는 아직 적재하지 않아 결과가 없다 |
+| `company` | `SKT`, `SKB`, `KT`, `LGU+`. 없으면 전체 |
+| `q` | 검색어. 회사 이름이 있으면 그 회사만 찾고, 나머지 낱말은 제목에 하나라도 있어야 한다. 맞은 낱말이 많은 순이 먼저다 |
+
+```json
+{ "data": [ { "doc": { "id": 41, "kind": "ir", "company": "SKT", "title": "SK텔레콤 2026년 1분기 실적발표", "publisher": "회사 IR",
+  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
+```
+
+- 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
+- 적재된 문서가 없으면 `200`과 빈 목록이다. 문서 내용(본문)은 검색하지 않는다.
+
 ### 7.4 재무 데이터 적재 (관리자) [결정] (#135)
 
 설계와 결정 이유는 `docs/backend/datasync.md`. 두 API 모두 `ADMIN`만(아니면 `403 A004`).
