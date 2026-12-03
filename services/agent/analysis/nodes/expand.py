@@ -7,7 +7,7 @@ from datetime import date
 from typing import Any
 
 from analysis.common import doc_cite, quarter_end, sentences, table_cite, to_bil
-from analysis.sources import Sources
+from analysis.sources import CardSkipped, Sources
 from analysis.state import AnalysisState
 
 KIND_TITLE = {"table": "표 카드", "compare": "비교 카드", "chart": "시각화 카드", "dash": "대시보드 카드", "memo": "메모 카드", "doc": "문서 카드"}
@@ -40,20 +40,20 @@ def _table_lines(card: dict[str, Any], cells: list, as_of: date) -> dict[str, di
             "tags": [cell.tag] if cell.tag else [], "label": cell.label, "period": cell.period,
             "value": value, "unit": unit, "edited": edited, "text": None,
             "publishedDate": cell.published_date.isoformat(), "basis": cell.basis, "row": cell.row, "col": cell.col,
+            "months": cell.months,
         }
     return out
 
 
-def _doc_lines(card: dict[str, Any], vid: str, info, published: date, as_of: date) -> dict[str, dict[str, Any]]:
+def _doc_lines(card: dict[str, Any], vid: str, info, published: date) -> dict[str, dict[str, Any]]:
     base = {"cardId": card["id"], "source": info.source, "company": info.company, "tags": list(info.tags),
             "edited": False, "publishedDate": published.isoformat()}
     summary = (info.summary or "").strip()
     cite = doc_cite(vid)
     out = {cite: {**base, "cite": cite, "label": info.title, "period": None, "value": None, "unit": None,
                   "text": summary or info.title}}
+    # 문서는 발행일로만 거른다(허용 문서 목록). 기준 시점 전에 발행된 계획·전망 수치는 기간이 뒤여도 쓴다
     for i, f in enumerate(info.figures):
-        if f.period and quarter_end(f.period) > as_of:
-            continue
         value, unit = to_bil(f.value, f.unit)
         fc = doc_cite(vid, i)
         out[fc] = {**base, "cite": fc, "label": f.label, "period": f.period, "value": value, "unit": unit, "text": None}
@@ -90,7 +90,12 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
                 if NO_DATA_VERSION_WARNING not in warnings:
                     warnings.append(NO_DATA_VERSION_WARNING)
                 continue
-            lines.update(_table_lines(card, sources.tables(ctx, data_version, card), as_of))
+            try:
+                cells = sources.tables(ctx, data_version, card)
+            except CardSkipped as e:
+                skipped.append({"cardId": cid, "reason": e.reason})
+                continue
+            lines.update(_table_lines(card, cells, as_of))
         elif kind == "doc":
             doc = allowed.get(card.get("docId"))
             if doc is None:
@@ -103,7 +108,7 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             published = date.fromisoformat(str(doc["published_date"]))
             vid = doc["document_version_id"]
             titles[cid]["title"] = info.title
-            lines.update(_doc_lines(card, vid, info, published, as_of))
+            lines.update(_doc_lines(card, vid, info, published))
             summary = (info.summary or "").strip()
             title_only = not summary or summary == info.title.strip()
             first = sentences(info.title if title_only else summary)
