@@ -1,7 +1,7 @@
 # canvas 지표 수집용 Prometheus. 클러스터 내부 전용(ingress 없음): http://prometheus:9090
 # 접속: kubectl -n p3-1 port-forward svc/prometheus 9090:9090
 # PVC 없이 emptyDir에 저장한다. 파드가 다시 뜨면 지표가 사라진다(부하 테스트 기간용).
-# 수집 설정은 prometheus-config.yml(configMapGenerator).
+# 수집 설정은 시작 명령이 파일로 써서 쓴다. 설정을 바꾸면 파드 정의가 바뀌어 새 설정으로 다시 뜬다.
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: prometheus, labels: { app: prometheus } }
@@ -18,11 +18,28 @@ spec:
       containers:
         - name: prometheus
           image: prom/prometheus:v3.13.5
+          command: ["/bin/sh", "-c"]
           args:
-            - --config.file=/etc/prometheus/prometheus.yml
-            - --storage.tsdb.path=/prometheus
-            - --storage.tsdb.retention.time=7d
-            - --storage.tsdb.retention.size=1GB
+            - |
+              cat > /etc/prometheus/prometheus.yml <<'EOF'
+              global:
+                scrape_interval: 15s
+              scrape_configs:
+                # canvas 파드마다 따로 수집한다. type: A = DNS에서 IP 목록을 받는다.
+                # canvas-headless는 clusterIP가 없어 그 목록이 canvas 파드 IP들이다.
+                - job_name: canvas
+                  metrics_path: /actuator/prometheus
+                  scrape_interval: 15s
+                  dns_sd_configs:
+                    - names: [canvas-headless]
+                      type: A
+                      port: 8080
+              EOF
+              exec /bin/prometheus \
+                --config.file=/etc/prometheus/prometheus.yml \
+                --storage.tsdb.path=/prometheus \
+                --storage.tsdb.retention.time=7d \
+                --storage.tsdb.retention.size=1GB
           ports: [{ containerPort: 9090 }]
           env:
             - { name: TZ, value: Asia/Seoul }
@@ -30,7 +47,7 @@ spec:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: 500m, memory: 1Gi }
           volumeMounts:
-            - { name: config, mountPath: /etc/prometheus, readOnly: true }
+            - { name: config, mountPath: /etc/prometheus }
             - { name: data, mountPath: /prometheus }
           startupProbe:
             httpGet: { path: /-/ready, port: 9090 }
@@ -44,7 +61,7 @@ spec:
             periodSeconds: 20
       volumes:
         - name: config
-          configMap: { name: prometheus-config }
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }   # 시작 명령이 쓰는 설정 파일 하나
         - name: data
           emptyDir: { sizeLimit: 2Gi }
 ---

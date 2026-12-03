@@ -46,12 +46,14 @@ spec:
   selector: { app: canvas }
   ports: [{ port: 8080, targetPort: 8080 }]
 ---
-# 파드별 지표 수집용(Prometheus dns_sd). clusterIP 없이 DNS가 준비된 파드 IP를 하나씩 돌려준다.
-# 위 canvas Service로 수집하면 요청이 파드 사이로 나뉘어 값이 섞인다.
+# 파드별 지표 수집용(Prometheus dns_sd). clusterIP를 두지 않아서, DNS로 조회하면 가상 IP 하나 대신
+# canvas 파드들의 IP 목록이 돌아온다. 위 canvas Service로 수집하면 요청마다 다른 파드로 가서 값이 섞인다.
+# publishNotReadyAddresses: 부하로 준비 안 됨(readiness 실패)이 된 파드도 목록에 남겨 그때의 지표가 끊기지 않게 한다.
 apiVersion: v1
 kind: Service
 metadata: { name: canvas-headless }
 spec:
   clusterIP: None
+  publishNotReadyAddresses: true
   selector: { app: canvas }
   ports: [{ name: http, port: 8080, targetPort: 8080 }]

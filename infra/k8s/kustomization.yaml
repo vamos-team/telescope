@@ -14,9 +14,6 @@ resources:
   - ingestion-worker.yaml
   - retrieval.yaml
   - prometheus.yaml
-configMapGenerator:
-  - name: prometheus-config
-    files: [prometheus.yml=prometheus-config.yml]
 images:
   - name: skala-registry.skala-ai.com/p3-1/research
     newName: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/teams/p3-1/app
