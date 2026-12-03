@@ -53,7 +53,7 @@ it("대시보드 근거: 같은 표의 연간 공시 5개 → 최근부터 필�
     title: y < 2023 ? "Income statement, by nature of expense - Consolidated financial statements" : "손익계산서, 성격별 분류",
     noteNo: null, period: `${y}-12-31`, unit: "원", cols: ["당기", "전기", "전전기"], raw: [],
     colPeriods: [y, y - 1, y - 2].map((k) => ({ type: "duration", start: `${k}-01-01`, end: `${k}-12-31` })),
-    rows: [{ r: 0, label: "영업이익", path: "", grp: "", depth: 1, notes: [], values: [1, 2, 3], acodes: [], conceptId: "op" }],
+    rows: [{ r: 0, label: "영업이익", path: "", grp: "", depth: 1, notes: [], values: [y, y - 1, y - 2], acodes: [], conceptId: "op" }],
   });
   const loaded = [2021, 2022, 2023, 2024, 2025].map((y) => ({ src: { tableId: annual(y).table_id, conceptIds: ["op"], periods: [String(y)], exprs: [] }, t: annual(y) }));
   const out = pickEvidenceTables(loaded);
@@ -104,4 +104,44 @@ it("대시보드 근거: 날짜가 다른 누적 열은 제외하고, 같은 제
     ["A:D320000", ["rev"], ["2024", "2025"]],
     ["B:D320000", ["op"], ["2024"]],
   ]);
+});
+
+it("대시보드 근거: 비교 열 셀이 비거나 값 · 단위가 다르면 원래 공시를 보존한다", async () => {
+  const { pickEvidenceTables } = await import("../stores/canvas");
+  const mk = (id: string, y: number, vals: (number | null)[], unit = "원") => toSourceTable({
+    tableId: id, rceptNo: id.split(":")[0], rceptDate: `${y + 1}-03-10`, company: "SKT", basis: "연결",
+    title: "손익계산서, 성격별 분류", noteNo: null, period: `${y}-12-31`, unit, cols: vals.length === 2 ? ["당기", "전기"] : ["당기"], raw: [],
+    colPeriods: (vals.length === 2 ? [y, y - 1] : [y]).map((k) => ({ type: "duration", start: `${k}-01-01`, end: `${k}-12-31` })),
+    rows: [{ r: 0, label: "영업이익", path: "", grp: "", depth: 1, notes: [], values: vals, acodes: [], conceptId: "op" }],
+  });
+  const t24 = mk("20250310000001:D320000", 2024, [100]);
+  const pair = (t25: ReturnType<typeof mk>) => pickEvidenceTables([
+    { src: { tableId: t25.table_id, conceptIds: ["op"], periods: ["2025"], exprs: [] }, t: t25 },
+    { src: { tableId: t24.table_id, conceptIds: ["op"], periods: ["2024"], exprs: [] }, t: t24 },
+  ]);
+  // 비교 셀이 null이면 2024 공시 유지
+  expect(pair(mk("20260310000001:D320000", 2025, [110, null])).map((x) => x.src.tableId)).toEqual([
+    "20260310000001:D320000", "20250310000001:D320000",
+  ]);
+  // 비교 셀 값이 재작성(120 ≠ 100)됐으면 2024 공시 유지
+  expect(pair(mk("20260310000001:D320000", 2025, [110, 120])).map((x) => x.src.tableId)).toEqual([
+    "20260310000001:D320000", "20250310000001:D320000",
+  ]);
+  // 단위가 다르면 2024 공시 유지
+  expect(pair(mk("20260310000001:D320000", 2025, [110, 100], "백만원")).map((x) => x.src.tableId)).toEqual([
+    "20260310000001:D320000", "20250310000001:D320000",
+  ]);
+  // 기간 · 개념 · 단위 · 값이 모두 일치하면 2025 공시 한 장으로 대체
+  expect(pair(mk("20260310000001:D320000", 2025, [110, 100])).map((x) => [x.src.tableId, [...x.src.periods].sort()])).toEqual([
+    ["20260310000001:D320000", ["2024", "2025"]],
+  ]);
+});
+
+it("검색 결과 기준 시점 이후 경고는 공시 접수일(tableId 앞 8자리)을 기준으로 판정한다", async () => {
+  const { filingAfterCutoff } = await import("../api");
+  const annual2024 = { table_id: "20250310000123:D320000", period: "2024-12-31" };
+  expect(filingAfterCutoff(annual2024, "2024년 4분기")).toBe(true);
+  expect(filingAfterCutoff(annual2024, "2025년 1분기")).toBe(false);
+  // 로컬 표(14자리 접수번호 아님)는 보고기간 기준
+  expect(filingAfterCutoff({ table_id: "SKT_2026Q1_PL", period: "당분기" }, "2026년 1분기")).toBe(false);
 });

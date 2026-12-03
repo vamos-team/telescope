@@ -39,6 +39,7 @@ export interface Context { layers: Record<string, string>; hashes: Record<string
 // 로컬 모드: src/local/server.ts의 브라우저 내 구현을 쓴다.
 // 서버 공시 모드(FILING_SYNC_MODE=server): 공시 검색·표는 research API로 받고 캐시에 넣어 compare·컨텍스트가 그대로 쓴다.
 import { shallowReactive } from "vue";
+import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
 import { fetchFilingTable, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
@@ -52,6 +53,17 @@ export const tableTitle = (tableId: string, title: string) =>
   /[가-힣]/.test(title) ? title : ROLE_TITLE[(tableId.split(":")[1] ?? "").replace(/5$/, "0")] ?? title;
 // 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
 export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? p : p.endsWith("-12-31") ? p.slice(0, 4) : quarterLabel(p);
+// 검색 결과(공시)가 페이지 기준 시점보다 뒤에 접수·발행되었는지 판정(분석 필터 tableColumnWithinQuarter와 같은 기준).
+// 서버 DART 표 ID({rceptNo}:{roleCode})의 14자리 접수번호 앞 8자리가 접수일(YYYYMMDD)이다.
+export function filingAfterCutoff(r: Pick<SearchResult, "table_id" | "period">, pageQuarter?: string): boolean {
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return false;
+  const rcept = r.table_id.split(":")[0] ?? "";
+  const m = /^(\d{4})(\d{2})(\d{2})\d{6}$/.exec(rcept);
+  const publishedDate = m ? `${m[1]}-${m[2]}-${m[3]}` : undefined;
+  if (publishedDate && !withinQuarter(publishedDate, cutoff)) return true;
+  return !withinQuarter(r.period, cutoff);
+}
 
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   return {

@@ -6,8 +6,7 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed } from "vue";
-import { api, docTitle, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
-import { quarterIndex } from "../local/period";
+import { api, docTitle, filingAfterCutoff, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { LAYOUT, panelOf } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
@@ -87,7 +86,7 @@ const date = (d: string) => d.slice(2).replace(/-/g, ".");
 const filingPeriod = (r: SearchResult) => periodLabel(r.period);
 const activeResult = (r: SearchResult) => r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? r;
 const pickVersion = (r: SearchResult, tableId: string) => { pickedVer.value = { ...pickedVer.value, [r.table_id]: tableId }; };
-const afterCutoff = (r: SearchResult) => (quarterIndex(r.period) ?? 0) > (quarterIndex(cv.pageQuarter) ?? Infinity);
+const afterCutoff = (r: SearchResult) => filingAfterCutoff(r, cv.pageQuarter);
 const finPanels = computed(() => { const t = LAYOUT.fin[ftab.value]; return period.value === "q" && t.q ? t.q : t.y; });
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
 

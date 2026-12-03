@@ -424,7 +424,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `score`                                                  | 점수                                          | number     |
 | `hits[]`                                                 | 찾은 행 `{ r, label, grp, why }`. `why`는 찾은 이유 | object\[\] |
 
-서버는 공시(분기 · 반기 · 사업보고서)마다 같은 표를 따로 돌려준다(예: `SKT 현금흐름표, 간접법` × 공시 수). 화면(`api.ts` `latestPerTable`)은 로컬 예시처럼 표당 한 줄로 보이도록 `company · basis · title`이 같으면 `period`가 가장 늦은 표만 남기고(점수 순서 유지), 제목 앞에 기준을 붙인다(`연결 현금흐름표, 간접법`). 줄에는 공시 시점(`period` → `3Q26`)을 보이고, 페이지 기준 시점보다 뒤 공시면 빼지 않고 `기준 시점 이후`를 표시한다. research가 `limit`을 넘기지 않아 retrieval 기본 20개에서 잘리므로, 같은 표 반복이 20칸을 채우면 다른 표가 안 올 수 있다(backend와 논의).
+서버는 공시(분기 · 반기 · 사업보고서)마다 같은 표를 따로 돌려준다(예: `SKT 현금흐름표, 간접법` × 공시 수). 화면(`api.ts` `latestPerTable`)은 로컬 예시처럼 표당 한 줄로 묶되(점수 순서 유지, 제목 앞에 기준을 붙임: `연결 현금흐름표, 간접법`), `company · basis · title`이 같은 이전 공시들도 `versions`(최신 순)에 보존한다. 기본 선택은 `period`가 가장 늦은 최신 공시이며, `SourcePanel` 줄에서 다른 공시 시점(`period` → `3Q26` · `2025`)으로 바꾸면 해당 공시의 표(`tableId`)와 검색 행(`hits`)을 사용한다. 공시 접수일(`tableId`의 14자리 접수번호 앞 8자리) 또는 보고기간이 페이지 기준 시점보다 뒤면 빼지 않고 `기준 시점 이후`를 표시한다. research가 `limit`을 넘기지 않아 retrieval 기본 20개에서 잘리므로, 같은 표 반복이 20칸을 채우면 다른 표가 안 올 수 있다(backend와 논의).
 
 
 ### 4.2 `GET /api/v1/filings/tables/{tableId}`

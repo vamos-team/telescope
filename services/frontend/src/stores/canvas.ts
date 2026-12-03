@@ -176,9 +176,24 @@ const tableConcepts = (t: SourceTable) => {
   }
   return s;
 };
+// 특정 표에서 (기간, 개념) 교차 셀의 숫자 값 목록을 꺼낸다. 매칭 열 · 행이 없거나 빈 셀(null)이 있으면 검증 불가(null)
+function cellValues(t: SourceTable, period: string, conceptId: string): number[] | null {
+  if (!conceptId) return null;
+  const col = matchPeriodCol(t, period);
+  if (col < 0) return null;
+  const rows = t.rows.filter((r) => r.conceptId === conceptId || r.stdConceptId === conceptId);
+  if (!rows.length) return null;
+  const vals: number[] = [];
+  for (const r of rows) {
+    const v = r.values[col] ?? null;
+    if (v === null) return null;
+    vals.push(v);
+  }
+  return vals;
+}
 type EvidenceSource = ReturnType<typeof panelEvidenceSources>["tables"][number];
 /** 대시보드 근거 표 고르기(#379). 같은 표(회사 · 기준 · 제목)가 공시마다 따로 오면(서버: 연간 공시마다 3개년 표)
- *  남은 (기간, 개념) 쌍을 가장 많이 채우는 표(같으면 최근 공시)만 남기고, 그 표가 맡을 기간과 계정을 모아 준다. 받지 못한 표(t 없음)는 그대로 둔다 */
+ *  실제 출처 셀의 기간 · 개념 · 단위 · 값이 일치할 때만 다른 공시로 대체해 최소 장수만 남긴다. 확인할 수 없으면 원래 tableId를 유지한다 */
 export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable | null }[]) {
   const groups = new Map<string, { src: EvidenceSource; t: SourceTable | null }[]>();
   for (const x of loaded) {
@@ -190,31 +205,41 @@ export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable
     if (g.length === 1 || !g[0].t) { out.push(...g); continue; }
     const recent = [...g].sort((a, b) => (b.t!.rcept_date ?? b.t!.period).localeCompare(a.t!.rcept_date ?? a.t!.period));
     const conceptsById = new Map(recent.map((x) => [x.src.tableId, tableConcepts(x.t!)]));
-    const left = new Map<string, { p: string; c: string }>();
+    type Need = { orig: { src: EvidenceSource; t: SourceTable }; p: string; c: string; vals: number[] | null };
+    const left = new Map<string, Need>();
     for (const x of g) {
       const cs = x.src.conceptIds.length ? x.src.conceptIds : [""];
-      for (const p of x.src.periods) for (const c of cs) left.set(`${p}\0${c}`, { p, c });
+      for (const p of x.src.periods) {
+        for (const c of cs) left.set(`${x.src.tableId}\0${p}\0${c}`, { orig: { src: x.src, t: x.t! }, p, c, vals: cellValues(x.t!, p, c) });
+      }
     }
-    const covers = (x: { src: EvidenceSource; t: SourceTable | null }, pair: { p: string; c: string }) =>
-      matchPeriodCol(x.t!, pair.p) >= 0 && (!pair.c || conceptsById.get(x.src.tableId)!.has(pair.c));
-    // 남은 (기간, 개념) 쌍을 가장 많이 채우는 표부터(같으면 최근 공시). 연간 3개년 표 5개 → 2025 · 2023 두 장
+    // 다른 공시로 대체할 때는 기간 · 개념 · 단위 · 셀 값이 모두 일치해야 한다. 확인할 수 없으면 원래 tableId만 허용
+    const covers = (x: { src: EvidenceSource; t: SourceTable | null }, need: Need) => {
+      const t = x.t!;
+      if (x.src.tableId === need.orig.src.tableId) {
+        return matchPeriodCol(t, need.p) >= 0 && (!need.c || conceptsById.get(x.src.tableId)!.has(need.c));
+      }
+      if (!need.vals || !t.unit || t.unit !== need.orig.t.unit) return false;
+      const candVals = cellValues(t, need.p, need.c);
+      return !!candVals && candVals.length === need.vals.length && candVals.every((v, i) => v === need.vals![i]);
+    };
+    // 남은 (기간, 개념) 출처를 가장 많이 채우는 표부터(같으면 최근 공시). 연간 3개년 표 5개 → 2025 · 2023 두 장
     for (;;) {
-      const best = recent.map((x) => ({ x, covered: [...left.entries()].filter(([, pair]) => covers(x, pair)) }))
+      const best = recent.map((x) => ({ x, covered: [...left.entries()].filter(([, need]) => covers(x, need)) }))
         .reduce((a, b) => b.covered.length > a.covered.length ? b : a);
       if (!best.covered.length) break;
       best.covered.forEach(([k]) => left.delete(k));
-      const periods = [...new Set(best.covered.map(([, pair]) => pair.p))];
-      const conceptIds = [...new Set(best.covered.map(([, pair]) => pair.c).filter(Boolean))];
+      const periods = [...new Set(best.covered.map(([, need]) => need.p))];
+      const conceptIds = [...new Set(best.covered.map(([, need]) => need.c).filter(Boolean))];
       out.push({ src: { ...best.x.src, conceptIds, periods }, t: best.x.t });
     }
     // 어느 표에도 열 · 행이 없는 (기간, 개념) 쌍은 원래 출처 표로 남긴다(근거를 잃지 않게)
     for (const x of g) {
-      const cs = x.src.conceptIds.length ? x.src.conceptIds : [""];
-      const rest = [...left.entries()].filter(([, pair]) => x.src.periods.includes(pair.p) && cs.includes(pair.c));
+      const rest = [...left.entries()].filter(([, need]) => need.orig.src.tableId === x.src.tableId);
       if (!rest.length) continue;
       rest.forEach(([k]) => left.delete(k));
-      const periods = [...new Set(rest.map(([, pair]) => pair.p))];
-      const conceptIds = [...new Set(rest.map(([, pair]) => pair.c).filter(Boolean))];
+      const periods = [...new Set(rest.map(([, need]) => need.p))];
+      const conceptIds = [...new Set(rest.map(([, need]) => need.c).filter(Boolean))];
       const prev = out.find((o) => o.src.tableId === x.src.tableId);
       if (prev) {
         prev.src = { ...prev.src, periods: [...new Set([...prev.src.periods, ...periods])], conceptIds: [...new Set([...prev.src.conceptIds, ...conceptIds])] };
