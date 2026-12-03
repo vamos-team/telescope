@@ -31,7 +31,7 @@ TIMEOUT_SECONDS = 30.0
 # retrieval 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
 COMPANY = {"SK브로드밴드": "SKB"}
 BASIS = {"consolidated": "연결", "separate": "별도"}
-_QUARTER_OF_MONTH = {3: 1, 6: 2, 9: 3, 12: 4}
+_QUARTER_END = {(3, 31): 1, (6, 30): 2, (9, 30): 3, (12, 31): 4}
 
 # 표준 계정 → retrieval 계정 키. retrieval `stores/duckdb/grid.py`의 ACCOUNTS를 옮겼다(D29). 그쪽이 바뀌면 함께 바꾼다
 ACCOUNT_OF_CONCEPT: dict[str, str] = {
@@ -174,13 +174,16 @@ def table_cells(table: dict[str, Any], card: dict[str, Any], tags_by_account: Ma
 
 
 def _period(col: dict[str, Any]) -> tuple[str | None, int | None]:
-    """열 → (분기 'YYYYQn', 기간 길이 개월). 시점 열은 길이가 None이다."""
+    """열 → (분기 'YYYYQn', 기간 길이 개월). 시점 열은 길이가 None이다.
+    끝 날짜가 분기 말이 아니거나, 시작일이 없어 길이를 정할 수 없는 기간 열은 (None, None)이다."""
     end = date.fromisoformat(col["end_date"])
-    quarter = _QUARTER_OF_MONTH.get(end.month)
+    quarter = _QUARTER_END.get((end.month, end.day))
     if quarter is None:
         return None, None
-    if col["period_type"] == "instant" or not col.get("start_date"):
+    if col["period_type"] == "instant":
         return f"{end.year}Q{quarter}", None
+    if not col.get("start_date"):
+        return None, None
     start = date.fromisoformat(col["start_date"])
     months = (end.year - start.year) * 12 + end.month - start.month + 1
     if not 1 <= months <= 12:
