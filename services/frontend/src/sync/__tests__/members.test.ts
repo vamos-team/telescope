@@ -6,7 +6,7 @@ import { approveMember, authErrorMessage, fetchMembers } from "../http";
 
 let token: string | null = null;
 vi.mock("../config", () => ({
-  SYNC_MODE: "server", API_BASE: "",
+  SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "",
   accessToken: () => token,
   setAccessToken: (t: string | null) => { token = t; },
 }));

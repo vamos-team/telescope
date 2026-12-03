@@ -2,6 +2,7 @@
 // 분석 시작 전 검토 기준 입력(#220). 이번 실행에만 쓰고 비워도 된다. 서버는 userInput으로 받고 최대 2,000자(docs/backend/analysis.md A15)
 // at가 있으면 그 위치(헤더 분석하기 버튼 아래)에 붙고, 없으면 화면 가운데 창으로 뜬다
 import { onMounted, onUnmounted, ref } from "vue";
+import { EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
 
 const CRITERIA_MAX = 2000;
 const props = defineProps<{ initial?: string; at?: { top: number; right: number } | null }>();
@@ -49,6 +50,7 @@ onUnmounted(() => {
         <textarea ref="box" v-model="text" :maxlength="CRITERIA_MAX" rows="4" aria-describedby="crit-n"
           placeholder="예: 5G 가입자 증가가 매출 성장으로 이어지는지 중점적으로 봐 주세요" />
         <div class="cnote" id="crit-n"><span>비워도 됩니다. 이번 실행에만 쓰입니다.</span><span>{{ text.length }}/{{ CRITERIA_MAX }}</span></div>
+        <p class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
         <footer>
           <button type="button" @click="emit('cancel')">취소</button>
           <button type="submit" class="go">분석 시작</button>
@@ -72,6 +74,7 @@ onUnmounted(() => {
 .crit textarea:focus{outline:none;border-color:var(--primary)}
 .crit textarea::placeholder{color:var(--t-ph)}
 .cnote{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--t-cap)}
+.crit .ai-notice{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--t-cap)}
 .crit footer{display:flex;justify-content:flex-end;gap:6px;margin-top:4px}
 .crit footer button{height:34px;padding:0 14px;border-radius:var(--r-md);font-size:13.5px;font-weight:700;color:var(--t-sub);background:var(--bg-grey)}
 .crit footer button:hover{background:var(--hover)}

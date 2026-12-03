@@ -7,7 +7,7 @@ import { SyncError } from "../outbox";
 // 토큰 저장소를 흉내 낸다: 로그인하면 저장, 로그아웃·401이면 지움
 let token: string | null = null;
 vi.mock("../config", () => ({
-  SYNC_MODE: "server", API_BASE: "",
+  SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "",
   accessToken: () => token,
   setAccessToken: (t: string | null) => { token = t; },
 }));

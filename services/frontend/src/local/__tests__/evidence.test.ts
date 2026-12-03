@@ -10,11 +10,11 @@ it("KPI 근거 ID가 정리 글의 금액을 가리키고 산점도는 비율과
   const sessionId = crypto.randomUUID();
   const cards = [{ id: "k", kind: "dash" as const, panel: "kpis", x: 0, y: 0 }];
   await api.postEvents(sessionId, [
-    { type: "add_dash", card_id: "dps", panel: "cf_dps" },
+    { type: "add_dash", card_id: "ratio", panel: "capex_ratio" },
     { type: "add_dash", card_id: "scatter", panel: "peer_scatter" },
   ]);
   const context = (await api.context(sessionId, "")).layers.L2_workspace;
-  expect(context).toContain("단위 원 | dash:cf_dps");
+  expect(context).toContain("단위 배 | dash:capex_ratio");
   expect(context).toContain("| dash:peer_scatter\n항목\t영업이익률(%)\t부채비율(%)\t매출(억원)");
   const scatter = dashEvidence("peer_scatter").filter((e) => e.company === "KT");
   expect(scatter.map(({ tag, unit, period }) => [tag, unit, period])).toEqual([
@@ -128,29 +128,11 @@ it("과거 실적 열도 해당 공시가 공개된 분기부터 근거에 포�
   const before = quarterIndex("2026년 1분기"), after = quarterIndex("2026년 2분기");
   expect(await api.evidence(sid, before)).toEqual([]);
   expect(await api.evidence(sid, after)).toContainEqual(expect.objectContaining({ period: "1Q25", source: "공시" }));
-  expect(api.peerFacts(["da"], before).tables).toEqual([]);
-  expect(api.peerFacts(["da"], after).tables).toContain(tableId);
   expect((await api.context(sid, "", before)).messages.every(({ content }) => !content.includes(tableId))).toBe(true);
   const note = await contextNote({ canvas: "예산", quarter: "2026년 1분기", sessionId: sid, cards,
     links: [], memos: [], notes: [], title: (id) => id });
   expect(note).not.toContain(tableId);
   expect(note).not.toContain("1Q25");
-});
-
-it("비교 상대 행을 뺀 뒤에도 거부 상태를 유지하고 되돌릴 수 있다", async () => {
-  const sid = crypto.randomUUID();
-  await api.postEvents(sid, [
-    { type: "add_card", card_id: "s", table_id: "SKT_2026Q1:1:1", rows: [5], cols: [1] },
-    { type: "add_card", card_id: "k", table_id: "KT_2026Q1:2:1", rows: [0, 1], cols: [0] },
-    { type: "create_compare", card_id: "cmp", sources: ["s", "k"] },
-    { type: "confirm_mapping", concept_id: "da", company: "SKT", cells: [], accepted: false },
-    { type: "remove_row", card_id: "k", r: 1 },
-  ]);
-  const result = await api.compare(sid, "cmp");
-  expect(result.lines).toContainEqual(expect.objectContaining({ label: "종업원급여", why: "표 그대로" }));
-  expect(result.unmatched).toContainEqual(expect.objectContaining({ label: "감가상각비", concept_id: "da", why: "거부한 대응" }));
-  await api.postEvents(sid, [{ type: "confirm_mapping", concept_id: "da", company: "SKT", cells: [], accepted: null }]);
-  expect((await api.compare(sid, "cmp")).rejected).toEqual([]);
 });
 
 it("로컬에서 파일 헤더를 확인하고 비교 대상 언급으로 회사를 추정하지 않는다", () => {

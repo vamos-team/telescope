@@ -3,12 +3,12 @@
 // 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
-import { api, docTitle } from "../api";
+import { api, docTitle, isTableMissingError } from "../api";
 import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
-import { ANALYSIS_SYNC_MODE } from "../sync/config";
+import { ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
 import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
 import { normalizeReview } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
@@ -121,25 +121,51 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
     }
     return;
   }
-  await tick();
-  if (staleRun()) return;
-  const evs = await api.evidence(sid, quarterIndex(quarter));
-  if (staleRun()) return;
-  const tags: Record<string, string[]> = {};
-  for (const { card_id, tag } of evs) {
-    const cardTags = tags[card_id] ??= [];
-    if (!cardTags.includes(tag)) cardTags.push(tag);
+  try {
+    await tick();
+    if (staleRun()) return;
+    const tableIds = [...new Set(cv.cards.filter((c) => c.kind === "table").map((c) => c.tableId))];
+    const missingTableIds: string[] = [];
+    if (tableIds.length) {
+      const settled = await Promise.allSettled(tableIds.map((id) => api.table(id)));
+      if (staleRun()) return;
+      for (let i = 0; i < settled.length; i++) {
+        const res = settled[i];
+        if (res.status === "rejected") {
+          if (isTableMissingError(res.reason) || api.tableStatus(tableIds[i]) === "missing") {
+            missingTableIds.push(tableIds[i]);
+          } else {
+            throw res.reason;
+          }
+        }
+      }
+    }
+    const evs = await api.evidence(sid, quarterIndex(quarter));
+    if (staleRun()) return;
+    const tags: Record<string, string[]> = {};
+    for (const { card_id, tag } of evs) {
+      const cardTags = tags[card_id] ??= [];
+      if (!cardTags.includes(tag)) cardTags.push(tag);
+    }
+    const r = await makeReview(A, { canvas: cv.canvasName, quarter, cards: cv.cards, links: cv.links, memos: cv.memos, notes: cv.notes,
+      sessionId: sid, title: cv.cardTitle, ev: evs, tags });
+    if (staleRun()) return;
+    live.value.review = r;
+    // 질문은 만들지 않고 검토 화면에 머문다. 질문은 사용자가 질문하기를 누를 때 (ask)
+    const s: Session = { id: "a" + Date.now().toString(36), base: target ? lineOf(target) : undefined, at: new Date().toISOString(), sig, cards: cv.cards.length, quarter,
+      review: r, questions: null, assume: makeAssumptions(A, evs), eval: null };
+    if (staleRun()) return;
+    cv.pushAnalysis(s);
+    curId.value = s.id; doing.value = null;
+    if (missingTableIds.length) {
+      actionError.value = `원본이 사라진 공시 표 ${missingTableIds.length}건은 제외하고 검토했습니다.`;
+    }
+  } catch (e) {
+    if (mounted) {
+      doing.value = null;
+      actionError.value = e instanceof Error && e.message ? e.message : "공시 표를 불러오지 못해 검토를 완료하지 못했습니다.";
+    }
   }
-  const r = await makeReview(A, { canvas: cv.canvasName, quarter, cards: cv.cards, links: cv.links, memos: cv.memos, notes: cv.notes,
-    sessionId: sid, title: cv.cardTitle, ev: evs, tags });
-  if (staleRun()) return;
-  live.value.review = r;
-  // 질문은 만들지 않고 검토 화면에 머문다. 질문은 사용자가 질문하기를 누를 때 (ask)
-  const s: Session = { id: "a" + Date.now().toString(36), base: target ? lineOf(target) : undefined, at: new Date().toISOString(), sig, cards: cv.cards.length, quarter,
-    review: r, questions: null, assume: makeAssumptions(A, evs), eval: null };
-  if (staleRun()) return;
-  cv.pushAnalysis(s);
-  curId.value = s.id; doing.value = null;
 }
 // 질문하기: 근거 충분 판정을 받은 주장의 근거만 컨텍스트로 질문을 만들어 보고 있는 세션에 붙인다
 const canAsk = computed(() => !!rv.value?.claims.some((c) => c.verdict === "충분" && c.evidence.length));
@@ -319,6 +345,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         {{ analysisInterrupted ? '분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.' : '캔버스가 변경되었습니다.' }}
         <button v-if="cur" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="begin('update')">업데이트</button>
         <button :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="begin('new')">새로 분석하기</button>
+        <small class="ai-notice-inline">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</small>
       </div>
       <div v-if="actionError" class="stalebar" role="alert">
         {{ actionError }}
@@ -331,6 +358,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         <p>AI가 캔버스의 근거를 검토합니다(주장 · 근거 충분/부족 · 인사이트). 검토 뒤 질문하기를 누르면 근거가 충분한 주장으로 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
         <button class="big" :disabled="!cv.cards.length" @click="begin('new')">분석하기</button>
         <small v-if="!cv.cards.length">캔버스에 근거 카드를 먼저 올리세요.</small>
+        <p class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
       </div>
 
       <template v-else>
@@ -368,6 +396,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <p v-if="cur?.userInput && !doing" class="crit-used"><b>검토 기준</b>{{ cur.userInput }}</p>
               <p v-if="cur && !doing && !cur.questions && canAsk && !canQuestion" class="cap">질문하기는 편집 권한이 있어야 해요. 이 캔버스는 보기 권한이라 검토 결과만 볼 수 있어요.</p>
               <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요.</p>
+              <p v-if="cur && !doing && !cur.questions && canAsk && canQuestion" class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
             </div>
             <p v-if="!rv" class="loading">캔버스의 카드 · 연결 · 메모를 읽는 중…</p>
             <template v-else>
@@ -402,7 +431,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <h3>{{ i.title }}</h3>
                 <div class="blk"><div class="lab">사실 <span class="tag">공시</span><span class="tag">계산</span></div>
                   <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <button v-if="f.cite" class="cite" @click="emit('cite', f.cite)">{{ f.cite }}</button></li></ul></div>
-                <div class="aip"><div class="ai-lab">AI 해석</div><p>{{ i.ai }}</p>
+                <div v-if="i.ai" class="aip"><div class="ai-lab">AI 해석</div><p>{{ i.ai }}</p>
                   <div v-if="i.news.length" class="srcs"><template v-for="n in i.news" :key="n"><a v-if="newsOf(n)" :href="newsOf(n)!.url || undefined" target="_blank" rel="noopener">{{ newsOf(n)!.publisher }} · {{ docTitle(newsOf(n)!) }}</a></template></div></div>
               </section>
 

@@ -1,6 +1,7 @@
 // 홈 화면 캔버스 축소 썸네일 레이아웃 · 비율 · 연결선 계산 테스트(#242).
 import { describe, expect, it } from "vitest";
 import { buildCanvasPreview, computeThumbnailLayout, estimateCardSize, previewSrcOf, type CanvasPreview } from "../canvasThumbnail";
+import { panelEvidenceSources } from "../../local/dashboard";
 import type { Card, Link } from "../../stores/canvas";
 
 describe("canvasThumbnail", () => {
@@ -95,5 +96,27 @@ describe("canvasThumbnail", () => {
       ],
       links: [{ id: "l1", source: "t1", target: "d1", hasMemo: true }],
     });
+  });
+
+  it("대시보드 산출 근거 표 링크(출처 일치·무메모)는 점선(src)으로, 비출처·메모 링크는 실선(link)으로 분류한다", () => {
+    const evTableId = panelEvidenceSources("pl_rev").tables[0]?.tableId;
+    expect(evTableId).toBeTruthy();
+    const preview: CanvasPreview = {
+      cards: [
+        { id: "dash1", kind: "dash", panel: "pl_rev", x: 600, y: 100 },
+        { id: "t-ev", kind: "table", tableId: evTableId, x: 100, y: 100 },
+        { id: "t-memo", kind: "table", tableId: evTableId, x: 100, y: 340 },
+        { id: "t-other", kind: "table", tableId: "OTHER_TABLE:D999999", x: 100, y: 580 },
+      ],
+      links: [
+        { id: "l-ev", source: "dash1", target: "t-ev", hasMemo: false },
+        { id: "l-memo", source: "t-memo", target: "dash1", hasMemo: true },
+        { id: "l-other", source: "t-other", target: "dash1", hasMemo: false },
+      ],
+    };
+    const layout = computeThumbnailLayout(preview)!;
+    expect(layout.edges.find((e) => e.id === "src-l-ev")?.kind).toBe("src");
+    expect(layout.edges.find((e) => e.id === "lnk-l-memo")?.kind).toBe("link");
+    expect(layout.edges.find((e) => e.id === "lnk-l-other")?.kind).toBe("link");
   });
 });

@@ -2,9 +2,10 @@
 // 여기서는 같은 입력(캔버스 카드 · 연결 · 메모 + data/demo/analysis.json 양식)으로 항상 같은 결과를 만든다.
 // 분석하기 = ① 검토(메모 분류 · 주장 추출 · 근거 충분/부족 · 점검 지적 · AI 인사이트) → ② 예상 질문(애널리스트 리포트) → ③ 평가(다음 분기 자료가 들어온 뒤)
 import { api, docTitle, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
-import { panelOf, tableOf, dashCite, dashColumnIndices, dashColumns, dashPeriod } from "./dashboard";
+import { annualInsightTitle, panelOf, tableOf, dashCite, dashColumnIndices, dashColumns, dashPeriod } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
 import { ANNUAL_INSIGHTS } from "./dart";
+import { FILING_SYNC_MODE } from "../sync/config";
 import { tableColumnWithinQuarter, tagsFor } from "./server";
 import { checkUpload, COMPANIES4 } from "./validate";
 import type { Card, Link, MemoCard, Note } from "../stores/canvas";
@@ -81,7 +82,7 @@ export async function contextNote(x: NoteInput): Promise<string> {
     const p = c.kind === "dash" ? panelOf(c.panel) : undefined; if (!p) continue;
     const t = tableOf(p), cols = dashColumnIndices(t, cutoff);
     if (!cols.length) continue;
-    const hideInsight = !!p.ai && !withinQuarter("2025", cutoff);
+    const hideInsight = !!p.insight && !withinQuarter("2025", cutoff);
     const title = cols.length < t.cols.length ? p.title.replace(/ \([^)]*\)$/, "") : p.title;
     db.push("", hideInsight ? `### ${p.sub}` : `### ${title}${p.sub ? ` (${p.sub})` : ""}`);
     for (const r of t.rows.slice(0, 12)) for (const i of dashColumns(t, r, cols)) {
@@ -90,7 +91,6 @@ export async function contextNote(x: NoteInput): Promise<string> {
       const label = t.metrics ? `${r.n} ${t.cols[i]}` : r.n;
       db.push(`- ${label}: ${typeof v === "number" ? num(v) + unit : v}${t.cols.length > 1 ? ` (${dashPeriod(t, i)})` : ""} [${dashCite(p.id, r.n, i)}]`);
     }
-    if (p.ai && !hideInsight) db.push(`- AI 해석(사실 아님): ${p.ai}`);
     db.push(...hint(c.id));
   }
   sec("DART 대시보드", db);
@@ -101,7 +101,7 @@ export async function contextNote(x: NoteInput): Promise<string> {
     try {
       const r = await api.compare(x.sessionId, c.id);
       cb.push("", `### 계정 대응 비교 (${r.groups.map((g) => g.company).join(" · ")})`);
-      for (const l of r.lines) cb.push(`- ${l.label}: ${l.values.map((ps, i) => `${r.groups[i].company} ${ps ? num(ps.reduce((a, p) => a + (p.value_bil ?? 0), 0)) : "—"}`).join(" / ")}십억원${l.confirmed ? " (사용자 확정)" : l.why === "대응 사전" ? " (계정명이 달라 대응 사전으로 맞춤)" : ""}`);
+      for (const l of r.lines) cb.push(`- ${l.label}: ${l.values.map((ps, i) => `${r.groups[i].company} ${ps ? num(ps.reduce((a, p) => a + (p.value_bil ?? 0), 0)) : "—"}`).join(" / ")}십억원${l.confirmed ? " (사용자 확인)" : l.why === "계정 사전" ? " (계정명이 달라 계정 사전으로 맞춤)" : ""}`);
       if (r.unmatched.length) cb.push(`- 대응 없음: ${r.unmatched.map((l) => l.label).join(", ")}`);
       cb.push(...hint(c.id));
     } catch { /* 비교 원본이 지워진 카드 */ }
@@ -194,21 +194,22 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
     if (!linked(c.id).size && !inCmp) findings.push({ cardId: c.id, level: "warn", text: "다른 카드와 연결 없음", ref: "check" });
   }
 
-  // 4. AI 인사이트: 캔버스 개념과 맞는 3사 비교 · 연간 인사이트 + 카드 값 변화(코드 계산)
+  // 4. AI 인사이트: 연간 인사이트 + 카드 값 변화(코드 계산)
   const tags = new Set(Object.values(x.tags).flat());
   const insights: InsightItem[] = [];
-  for (const i of a.insights.filter((i) => withinQuarter("1Q26", cutoff) && i.concepts.some((c) => tags.has(c)))) {
-    const f = api.peerFacts(i.concepts.slice(0, 2), cutoff).facts;
-    const facts = f.flatMap((r) => r.rows.filter((y) => y.cur != null).map((y) => ({ text: `${y.company} ${r.name} ${num(y.cur!)}십억원${y.prv ? ` (전년 동기 대비 ${pctTxt(y.prv, y.cur!)})` : ""}` }))).slice(0, 6);
-    if (facts.length) insights.push({ id: i.id, title: i.title, ai: i.ai, news: i.news, facts });
-  }
-  const ANN: Record<string, string> = { ins_op: "opi", ins_capex: "capex", ins_div: "dividend" };
+  const ANN: Record<string, string> = { ins_op: "opi", ins_capex: "capex" };
   const hasDash = x.cards.some((c) => c.kind === "dash");
-  for (const i of ANNUAL_INSIGHTS) if (withinQuarter("2025", cutoff) && (hasDash || tags.has(ANN[i.id]))) insights.push({ id: i.id, title: i.t, ai: i.ai, news: [...i.news], facts: [{ text: i.ft }] });
+  for (const i of ANNUAL_INSIGHTS) {
+    if (!withinQuarter("2025", cutoff) || !(hasDash || tags.has(ANN[i.id]))) continue;
+    const title = annualInsightTitle(i.id, FILING_SYNC_MODE === "server");
+    if (title) insights.push({ id: i.id, title, ai: "", news: [], facts: [{ text: i.ft }] });
+  }
   const moves: { text: string; cite: string; d: number }[] = [];
   for (const c of x.cards) {
     if (c.kind !== "table" || c.cols.length < 2) continue;
-    const t = api.tableInfo(c.tableId), other = c.cols.find((k) => k !== c.vcol)!;
+    let t;
+    try { t = api.tableInfo(c.tableId); } catch { continue; }
+    const other = c.cols.find((k) => k !== c.vcol)!;
     if (!tableColumnWithinQuarter(t, c.vcol, cutoff) || !tableColumnWithinQuarter(t, other, cutoff)) continue;
     for (const r of c.rows) {
       const row = t.rows[r], cur = row?.values[c.vcol], prv = row?.values[other];
@@ -428,7 +429,7 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
   });
   if (r.findings.length) L.push("", "### 캔버스에 표시한 지적", ...r.findings.map((f) => `- ${f.cardId}: ${f.text}`));
   if (r.memos.length) L.push("", "### 메모 분류", ...r.memos.map((m) => `- [${m.kind}] ${m.text} (${m.where})`));
-  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), `- AI 해석: ${i.ai}`]));
+  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), ...(i.ai ? [`- AI 해석: ${i.ai}`] : [])]));
   if (!s.questions) return L.join("\n");  // 아직 질문하기 전이면 검토까지만
   L.push("", "## 2. 애널리스트 리포트 · 예상 질문", "");
   if (s.report?.title?.trim()) L.push(`### ${s.report.title.trim()}`, "");

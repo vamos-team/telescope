@@ -1,15 +1,17 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
-import { defineStore } from "pinia";
-import { api, docTitle, type CanvasEvent, type Doc } from "../api";
-import { panelOf } from "../local/dashboard";
+import { acceptHMRUpdate, defineStore } from "pinia";
+import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
+import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
+import { load as loadDart } from "../local/dart";
+import { quarterIndex } from "../local/period";
 import type { Question, Session } from "../local/ai";
-import { accessToken, ANALYSIS_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
+import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
-import { canvasErrorMessage, createCanvas, deleteCanvas, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, openCanvas,
+import { canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -26,6 +28,7 @@ let serverReload = 0;
 // 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
 let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
+let dashboardAttempt = 0;  // 대시보드 조회 요청 번호. 늦게 도착한 이전 응답이 최신 데이터·인증 상태를 덮지 않게
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /** 협업자별 고정 색상(커서 · 접속자 목록 · 따라가기 배너 공통). */
@@ -36,7 +39,7 @@ const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minut
 // memo: 카드 메모 (카드에 직접 적은 메모). 메모는 한 종류이고, 지시 · 근거 · 의견은 분석(검토)에서 에이전트가 가린다
 export interface TableCard { id: string; kind: "table"; tableId: string; rows: number[]; cols: number[];
   vcol: number; edits: Record<string, number | null>; sort: { key: string | number; desc: boolean } | null;
-  checked: boolean; x: number; y: number; memo?: string }
+  checked: boolean; x: number; y: number; memo?: string; autoEvidence?: boolean }
 export interface CompareCard { id: string; kind: "compare"; sources: string[]; x: number; y: number; version: number; memo?: string }
 export interface DocCard { id: string; kind: "doc"; docId: string; x: number; y: number; memo?: string }
 // 메모 카드 (F-07): 다른 카드에 선으로 이어 다는 메모. 카드 메모 칸은 없음
@@ -141,6 +144,14 @@ const writeH = (all: Record<string, string[]>) => { try { localStorage.setItem(H
 const SERVER_ANALYSES_MAX = 20;
 const readAll = (): Record<string, Saved> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; } };
 const writeAll = (all: Record<string, Saved>) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* 저장 불가(사생활 보호 모드 등): 화면에서만 유지 */ } };
+const readAutoEv = (canvasId: string): Set<string> => {
+  if (!canvasId) return new Set();
+  try { return new Set(JSON.parse(localStorage.getItem(`${KEY}:auto-ev:${canvasId}`) ?? "[]") as string[]); } catch { return new Set(); }
+};
+const writeAutoEv = (canvasId: string, ids: Iterable<string>) => {
+  if (!canvasId) return;
+  try { localStorage.setItem(`${KEY}:auto-ev:${canvasId}`, JSON.stringify([...new Set(ids)])); } catch { /* 저장 불가 */ }
+};
 const now = () => new Date().toISOString();
 const ACT: Record<string, string> = { add_card: "공시 표를 올림", add_doc: "자료를 올림", add_memo: "메모를 남김", edit_memo: "메모를 고침", set_card_memo: "카드 메모를 고침", set_link_memo: "선 메모를 고침", add_dash: "대시보드를 올림",
   create_compare: "비교 카드를 만듦", add_link: "카드를 연결함", remove_link: "연결을 지움",
@@ -177,6 +188,7 @@ export const useCanvas = defineStore("canvas", {
     focus: null as string | null,  // 근거 ID를 눌러 강조한 카드
     active: null as string | null,  // 누른 카드: 그 카드와 이어진 카드만 밝게, 카드 메모 칸이 펼쳐짐
     selected: [] as string[],  // Shift로 여러 장 고른 카드 (표 생성 · 시각화 생성)
+    openCharts: new Set<string>(),  // 비교 카드 중 시각화가 펼쳐진 카드 ID (저장하지 않음)
     analyses: [] as Session[],  // 이 페이지의 분석 세션 (최신이 앞). 서버 분석 모드는 캔버스 권한자 모두의 분석(#220)
     analysesPending: 0,  // 서버 분석 모드: 아직 끝나지 않은(검토 중) 분석 수. 끝나면 목록에 나타난다
     analysesError: "",  // 서버 분석 목록을 읽지 못했을 때 안내
@@ -275,12 +287,18 @@ export const useCanvas = defineStore("canvas", {
     cardTitle: (s) => (id: string) => {
       const c = s.cards.find((x) => x.id === id); if (!c) return id;
       if (c.kind === "table") {
-        try { const t = api.tableInfo(c.tableId); return `${t.company} ${t.title}`; } catch { return `원본 없음 ${c.tableId}`; }  // 적재 판 변경 등
+        try { const t = api.tableInfo(c.tableId); return `${t.company} ${t.title}`; }
+        catch {
+          const st = api.tableStatus(c.tableId);
+          if (st === "loading" || st === "idle") return `표 불러오는 중… (${c.tableId})`;
+          if (st === "error") return `조회 실패 (${c.tableId})`;
+          return `원본 없음 ${c.tableId}`;
+        }
       }
       if (c.kind === "doc") { const d = api.docs.get(c.docId); return d ? docTitle(d) : id; }
       if (c.kind === "dash") return panelOf(c.panel)?.title ?? `패널 없음 ${c.panel}`;  // 패널 ID가 없어짐
       if (c.kind === "memo") return `${c.author} 메모`;
-      return c.kind === "compare" ? "계정 대응 비교" : "시각화";
+      return "계정 대응 비교";
     },
     // 메모 3종 전부: 카드 메모, 메모 카드(이어진 카드 이름), 선 메모
     notes(): Note[] {
@@ -391,6 +409,8 @@ export const useCanvas = defineStore("canvas", {
       }
       if (reload !== serverReload) return;
       const { cards, links } = fromSnapshot(snapshot, nameOfUser);
+      const autoEv = readAutoEv(canvasId);
+      for (const c of cards) if (c.kind === "table" && autoEv.has(c.id)) c.autoEvidence = true;
       const docIds = cards.flatMap((c) => c.kind === "doc" ? [c.docId] : []);
       await this.loadServerDocs(docIds);
       if (reload !== serverReload) return;
@@ -592,6 +612,24 @@ export const useCanvas = defineStore("canvas", {
     setServerUser(u: AuthUser) {
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
       this.author = u.name;
+      void this.loadDashboard();
+    },
+    /** 서버 공시 모드(FILING_SYNC_MODE=server)에서 대시보드 지표 값을 한 번 받는다. 실패하면 빈 값으로 두고 목업으로 되돌아가지 않는다. */
+    async loadDashboard() {
+      if (FILING_SYNC_MODE !== "server") return;
+      const n = ++dashboardAttempt;
+      const authN = authAttempt;
+      const uid = this.user?.id ?? null;
+      const isCurrent = () => n === dashboardAttempt && authN === authAttempt && (this.user?.id ?? null) === uid;
+      try {
+        const data = await fetchDashboard("2021", "2026");
+        if (!isCurrent()) return;
+        loadDart(data);
+      } catch {
+        if (!isCurrent()) return;
+        loadDart({ values: [], missing: [] });
+        this.error = "대시보드 데이터를 불러오지 못했습니다.";
+      }
     },
     login(employeeNo: string) {  // local 모드: 목업 구성원 사번으로 들어감. 없는 사번이면 false
       const m = memberByEmployeeNo(employeeNo); if (!m) return false;
@@ -615,6 +653,7 @@ export const useCanvas = defineStore("canvas", {
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
+      dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
@@ -881,6 +920,7 @@ export const useCanvas = defineStore("canvas", {
     clear() {
       if (this.blocked() || !this.cards.length) return;
       this.cards = []; this.links = []; this.selected = [];
+      writeAutoEv(this.canvasId, []);
       this.emit({ type: "clear_cards" });
     },
     removeRow(id: string, r: number) {
@@ -996,20 +1036,6 @@ export const useCanvas = defineStore("canvas", {
       this.links = this.links.filter((l) => l.id !== id);
       this.emit({ type: "remove_link", link_id: id });
     },
-    // 시각화 카드: 비교 카드에서(그 비교의 표를 이어받음) 또는 고른 표 카드에서 바로
-    addChart(compareId: string) {
-      const c = this.cards.find((x) => x.id === compareId) as CompareCard | undefined; if (!c) return "";
-      return this.addChartFrom(c.sources, { x: c.x, y: c.y + 520 }, compareId);
-    },
-    addChartFrom(sources: string[], pos?: { x: number; y: number }, compareId?: string) {
-      if (this.blocked()) return "";
-      const src = sources.filter((s) => this.cards.some((c) => c.id === s && c.kind === "table")); if (src.length < 2) return "";
-      const ss = this.cards.filter((c) => src.includes(c.id)), id = this.newId();
-      pos ??= { x: Math.max(...ss.map((c) => c.x)) + 620, y: Math.min(...ss.map((c) => c.y)) + 560 };
-      this.cards.push({ id, kind: "chart", sources: src, compareId, version: 0, ...pos });
-      this.emit({ type: "create_compare", card_id: id, sources: src, view: "chart" });
-      return id;
-    },
     remove(id: string) {
       if (this.blocked()) return;
       const c = this.cards.find((x) => x.id === id);
@@ -1021,24 +1047,182 @@ export const useCanvas = defineStore("canvas", {
       this.links = this.links.filter((l) => l.source !== id && l.target !== id);
       this.cards = this.cards.filter((c) => c.id !== id);
       this.selected = this.selected.filter((s) => s !== id);
+      this.openCharts.delete(id);
+      if (c?.kind === "table" && c.autoEvidence) {
+        writeAutoEv(this.canvasId, this.cards.filter((x): x is TableCard => x.kind === "table" && !!x.autoEvidence).map((x) => x.id));
+      }
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.sources = c.sources.filter((s) => s !== id);
       this.emit({ type: "remove_card", card_id: id });
     },
     // 비교표: 고른 표 카드(ids, Shift 다중 선택) 또는 체크한 표 카드(예시 불러오기)
-    createCompare(ids?: string[]) {
+    createCompare(ids?: string[], openChart = false) {
       if (this.blocked()) return null;
       const src = ids ? this.cards.filter((c): c is TableCard => c.kind === "table" && ids.includes(c.id)) : this.checked; if (src.length < 2) return null;
       const id = this.newId();
       const x = Math.max(...src.map((c) => c.x)) + 620, y = Math.min(...src.map((c) => c.y));
+      if (openChart) this.openCharts.add(id);
       this.cards.push({ id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
       src.forEach((c) => (c.checked = false));
       this.emit({ type: "create_compare", card_id: id, sources: src.map((c) => c.id) });
       return id;
     },
-    // 대응 확정 · 거부. accepted null = 취소 (서버 compare()가 확정 표시 · 거부 행 이동에 반영)
-    confirmMapping(conceptId: string, company: string, cells: string[], accepted: boolean | null) {
+    // 대응 확인 표시. accepted: true = 확인, null = 취소 (계산 결과는 바꾸지 않고 확인 표시만 기록)
+    confirmMapping(conceptId: string, company: string, cells: string[], accepted: true | null) {
       if (this.blocked()) return;
       this.emit({ type: "confirm_mapping", concept_id: conceptId, company, cells, accepted });
+    },
+    /** 대시보드 카드의 값 출처(tableId·conceptId·period·derived.inputs)로 원본 공시 표 카드를 만들고 연결한다(D31). */
+    async expandDashEvidence(dashCardId: string): Promise<{ created: number; linked: number; failed: number; cardIds: string[] }> {
+      if (this.blocked()) return { created: 0, linked: 0, failed: 0, cardIds: [] };
+      const dash = this.cards.find((c): c is DashCard => c.id === dashCardId && c.kind === "dash");
+      if (!dash) return { created: 0, linked: 0, failed: 0, cardIds: [] };
+      const sid = this.sessionId;
+      const { tables } = panelEvidenceSources(dash.panel);
+      let created = 0, linked = 0, failed = 0;
+      const cardIds: string[] = [];
+      const hasLink = (a: string, b: string) => this.links.some((l) => (l.source === a && l.target === b) || (l.source === b && l.target === a));
+      const dashAlive = () => this.cards.some((c) => c.id === dashCardId && c.kind === "dash");
+      for (const src of tables) {
+        if (this.sessionId !== sid || !dashAlive()) break;
+        const idx = created + failed;
+        // 대시보드 카드 왼쪽에 세로로 나열(근거는 항상 왼쪽에 달림)
+        const pos = { x: dash.x - 520, y: dash.y + idx * 240 };
+        try {
+          const tbl = await api.table(src.tableId);
+          if (this.sessionId !== sid || !dashAlive()) break;
+          const concepts = new Set(src.conceptIds);
+          const matchedRows = tbl.rows
+            .filter((r) => (r.conceptId && concepts.has(r.conceptId)) || (r.stdConceptId && concepts.has(r.stdConceptId)))
+            .map((r) => r.r);
+          const rows = matchedRows.length ? matchedRows : tbl.rows.map((r) => r.r);
+          const cols = tbl.cols.map((_, i) => i);
+          const pad2 = (n: number) => String(n).padStart(2, "0");
+          const matchPeriodCol = (t: SourceTable, period: string): number => {
+            const cps = t.col_periods;
+            const range = /^(\d{4})Q([1-4])-Q([1-4])$/.exec(period);
+            if (range) {
+              const [, y, sq, eq] = range;
+              const startYm = `${y}-${pad2((Number(sq) - 1) * 3 + 1)}`;
+              const endYm = `${y}-${pad2(Number(eq) * 3)}`;
+              if (cps?.length) {
+                const hit = cps.findIndex((cp) => !!cp && cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm));
+                if (hit >= 0) return hit;
+              }
+              const byYear = t.cols.findIndex((col) => col.includes(y) && col.includes("누적"));
+              if (byYear >= 0) return byYear;
+              const curCum = t.cols.findIndex((col) => col.includes("당기") && col.includes("누적"));
+              if (curCum >= 0) return curCum;
+              return t.cols.findIndex((col) => col.includes("누적") || col.includes(period));
+            }
+            const singleQ = /^(\d{4})Q([1-4])$/.exec(period);
+            if (singleQ) {
+              const [, y, q] = singleQ;
+              const startYm = `${y}-${pad2((Number(q) - 1) * 3 + 1)}`;
+              const endYm = `${y}-${pad2(Number(q) * 3)}`;
+              if (cps?.length) {
+                const hit = cps.findIndex((cp) => !!cp && (
+                  (cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm))
+                  || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(endYm))
+                ));
+                if (hit >= 0) return hit;
+              }
+            }
+            const annual = /^(\d{4})$/.exec(period);
+            if (annual && cps?.length) {
+              const y = annual[1];
+              const hit = cps.findIndex((cp) => !!cp && (
+                (cp.start?.startsWith(`${y}-01`) && cp.end?.startsWith(`${y}-12`))
+                || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(`${y}-12`))
+              ));
+              if (hit >= 0) return hit;
+            }
+            const pq = quarterIndex(period);
+            return t.cols.findIndex((col) => {
+              const q = quarterIndex(col);
+              return (pq !== undefined && q !== undefined && q === pq) || col.includes(period);
+            });
+          };
+          const neededCols = [...new Set(src.periods.map((p) => matchPeriodCol(tbl, p)).filter((i) => i >= 0))];
+          const vcol = neededCols[0] ?? (cols[0] ?? 0);
+          // 기존 독립 사용자 표는 재사용하지 않고 보존한다(저장·재열기 뒤에도 근거 접기가 사용자 표를 지우지 않고 자동 근거 표만 정리하도록).
+          // 이미 이 대시보드에 연결된 동일 근거 표(필요 행·열·vcol 일치)만 중복 생성을 피한다.
+          const existing = this.cards.find((c): c is TableCard =>
+            c.kind === "table" && c.tableId === src.tableId && hasLink(c.id, dash.id)
+            && rows.every((r) => c.rows.includes(r))
+            && (neededCols.length ? neededCols.every((col) => c.cols.includes(col)) && c.vcol === vcol : (!cols.length || c.cols.includes(vcol))));
+          if (existing) {
+            cardIds.push(existing.id);
+            continue;
+          }
+          const newId = this.addTableCard(src.tableId, rows, cols, vcol, pos);
+          if (newId) {
+            const added = this.cards.find((c): c is TableCard => c.id === newId && c.kind === "table");
+            if (added) added.autoEvidence = true;
+            writeAutoEv(this.canvasId, this.cards.filter((x): x is TableCard => x.kind === "table" && !!x.autoEvidence).map((x) => x.id));
+            cardIds.push(newId);
+            this.addLink(newId, dash.id);
+            created++;
+          }
+        } catch {
+          if (this.sessionId !== sid || !dashAlive()) break;
+          const existing = this.cards.find((c): c is TableCard => c.kind === "table" && c.tableId === src.tableId && hasLink(c.id, dash.id));
+          if (existing) {
+            cardIds.push(existing.id);
+            continue;
+          }
+          // 원본 표를 불러오지 못해도 빈 표 카드를 만들어 연결한다(TableNode가 "원본을 찾을 수 없습니다" 안내 표시).
+          const newId = this.addTableCard(src.tableId, [], [], 0, pos);
+          if (newId) {
+            const added = this.cards.find((c): c is TableCard => c.id === newId && c.kind === "table");
+            if (added) added.autoEvidence = true;
+            writeAutoEv(this.canvasId, this.cards.filter((x): x is TableCard => x.kind === "table" && !!x.autoEvidence).map((x) => x.id));
+            cardIds.push(newId);
+            this.addLink(newId, dash.id);
+          }
+          failed++;
+        }
+      }
+      if (failed > 0 && this.sessionId === sid && dashAlive()) {
+        this.error = `원본 공시 표 ${failed}건을 불러오지 못해 빈 카드로 표시했습니다.`;
+      }
+      return { created, linked, failed, cardIds };
+    },
+    /** 대시보드 '근거 펼치기'로 자동 생성되어 산출 근거 점선으로만 연결된 순수 근거 표인지 여부(사용자가 직접 올린 표는 제외) */
+    isPureDashEvidenceTable(tableCardId: string): boolean {
+      const tableCard = this.cards.find((c): c is TableCard => c.id === tableCardId && c.kind === "table");
+      if (!tableCard || !tableCard.autoEvidence) return false;
+      if (tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0) return false;
+      if (this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id))) return false;
+      const touched = this.links.filter((l) => l.source === tableCard.id || l.target === tableCard.id);
+      if (!touched.length) return false;
+      const cardById = new Map(this.cards.map((c) => [c.id, c]));
+      return touched.every((l) => !l.memo && !!matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)));
+    },
+    /** 대시보드 카드에 펼쳐 둔 근거 표 카드를 접는다(연결을 끊고, 자동 생성된 순수 근거 표만 제거 — 사용자가 직접 추가·연결한 표는 보존). */
+    collapseDashEvidence(dashCardId: string): number {
+      if (this.blocked()) return 0;
+      const dash = this.cards.find((c): c is DashCard => c.id === dashCardId && c.kind === "dash");
+      if (!dash) return 0;
+      const evTableIds = new Set(panelEvidenceSources(dash.panel).tables.map((t) => t.tableId));
+      const linkedLinks = this.links.filter((l) => l.target === dash.id || l.source === dash.id);
+      const targets: { linkId: string; tableCard: TableCard }[] = [];
+      for (const l of linkedLinks) {
+        if (l.memo) continue;
+        const otherId = l.source === dash.id ? l.target : l.source;
+        const c = this.cards.find((x): x is TableCard => x.id === otherId && x.kind === "table" && evTableIds.has(x.tableId));
+        if (c) targets.push({ linkId: l.id, tableCard: c });
+      }
+      let collapsed = 0;
+      for (const { linkId, tableCard } of targets) {
+        this.removeLink(linkId);
+        const usedElsewhere = this.links.some((l) => l.source === tableCard.id || l.target === tableCard.id)
+          || this.cards.some((c) => (c.kind === "compare" || c.kind === "chart") && c.sources.includes(tableCard.id));
+        const hasUserWork = !!tableCard.memo || Object.keys(tableCard.edits ?? {}).length > 0;
+        if (tableCard.autoEvidence && !usedElsewhere && !hasUserWork) this.remove(tableCard.id);
+        collapsed++;
+      }
+      if (collapsed > 0 && this.error.includes("원본 공시 표")) this.error = "";
+      return collapsed;
     },
     // ---------- 분석 세션 (본인만) ----------
     akey() { return `${this.canvasId}|${this.user?.employeeNo ?? ""}`; },  // 예전 저장분과 같은 키(사번)를 쓴다
@@ -1127,3 +1311,5 @@ export const useCanvas = defineStore("canvas", {
     },
   },
 });
+
+if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));

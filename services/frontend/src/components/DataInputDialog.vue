@@ -5,7 +5,7 @@
 import { ref, computed, onUnmounted, watch } from "vue";
 import { api, docTitle, KIND_LABEL, type Doc } from "../api";
 import { checkUpload, FORMATS, ACCEPT, COMPANIES4, TEXT_FORMATS, type UploadCode } from "../local/validate";
-import { SYNC_MODE } from "../sync/config";
+import { EXTERNAL_AI_UPLOAD_NOTICE, SYNC_MODE } from "../sync/config";
 import { uploadDocument, uploadRejectionReason, waitJob, getDocument } from "../sync/http";
 import { SyncError } from "../sync/outbox";
 import { useCanvas } from "../stores/canvas";
@@ -120,6 +120,7 @@ function add() {
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3M6 7l4-4 4 4M4 13v3h12v-3" /></svg>
             {{ busy ? (SYNC_MODE === "server" ? "올리고 정리하는 중…" : "확인하는 중…") : needsCompany ? "대상 회사를 먼저 선택하세요" : "클릭하거나 파일을 끌어 놓으세요" }}<small>{{ FORMATS.map((f) => f.toUpperCase()).join(", ") }}</small></button>
         </div>
+        <p class="ai-notice" role="note">{{ EXTERNAL_AI_UPLOAD_NOTICE }}</p>
       </div>
       <input ref="file" class="hide" type="file" multiple :accept="ACCEPT" @change="pick" />
       <div class="mf"><span v-if="bad" class="hint">올릴 수 없는 자료를 빼 주세요</span>

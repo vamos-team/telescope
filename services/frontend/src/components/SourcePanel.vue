@@ -6,7 +6,7 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed } from "vue";
-import { api, docTitle, KIND_LABEL, type SearchResult, type Doc, type Insight } from "../api";
+import { api, docTitle, KIND_LABEL, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { LAYOUT, panelOf } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
@@ -14,8 +14,8 @@ import SourceOverlay from "./SourceOverlay.vue";
 import DataInputDialog from "./DataInputDialog.vue";
 
 // 캔버스로 보내는 항목. 끌기 데이터(application/x-canvas)와 "추가하기"가 같은 모양을 씀
-export interface Pick { key: string; label: string; tag: string; src: string; kind: "doc" | "table" | "compare" | "dash";
-  id?: string; tableId?: string; rows?: number[]; cols?: number[]; tables?: string[]; panel?: string }
+export interface Pick { key: string; label: string; tag: string; src: string; kind: "doc" | "table" | "dash";
+  id?: string; tableId?: string; rows?: number[]; cols?: number[]; panel?: string }
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: []; add: [items: Pick[]]; example: [] }>();
@@ -79,12 +79,6 @@ watch(() => props.open, (o) => { if (o) { q.value = ""; sq.value = ""; } });
 const NF = ["전체", "SKT", "KT", "LGU+", "3사 공통"];
 const coOk = (co: string) => nf.value === "전체" || (nf.value === "3사 공통" ? /3사|업계/.test(co) : co === nf.value);
 const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc).filter((d) => coOk(d.company)));
-// 3사 비교 인사이트(분기, 공시 표 → 비교 카드): 캔버스 개념과 겹치는 수로 정렬
-const insights = computed(() => A.insights.map((i) => ({ i, s: i.concepts.filter((c) => tags.value.includes(c)).length })).sort((a, b) => b.s - a.s).map((x) => x.i));
-const facts = (i: Insight) => api.peerFacts(i.concepts.slice(0, 2));
-const factsOf = ref<Insight | null>(null);  // 표 보기 팝업에 띄운 3사 비교 인사이트
-const pct = (a: number | null, b: number | null) => a == null || b == null || !a ? "—" : `${b >= a ? "+" : ""}${((b - a) / Math.abs(a) * 100).toFixed(1)}%`;
-const num = (v: number | null) => v == null ? "—" : v.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
 const finPanels = computed(() => { const t = LAYOUT.fin[ftab.value]; return period.value === "q" && t.q ? t.q : t.y; });
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
@@ -93,7 +87,6 @@ const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
 const docPick = (d: Doc): Pick => ({ key: "doc:" + d.id, label: docTitle(d), tag: KIND_LABEL[d.kind], src: d.kind, kind: "doc", id: d.id });
 const tablePick = (r: SearchResult, rows = r.hits.map((h) => h.r), cols?: number[]): Pick =>
   ({ key: "tbl:" + r.table_id, label: `${r.company} ${r.title}`, tag: "공시", src: "dart", kind: "table", tableId: r.table_id, rows, cols });
-const insPick = (i: Insight): Pick => ({ key: "ins:" + i.id, label: i.title, tag: "3사 비교", src: "viz", kind: "compare", tables: facts(i).tables });
 const dashPick = (id: string): Pick => ({ key: "dash:" + id, label: panelOf(id)?.title ?? id, tag: "대시보드", src: "viz", kind: "dash", panel: id });
 
 // 재무 데이터 행 → 원본 창에서 행 고르기 → 캔버스에 바로 올림
@@ -200,22 +193,9 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
           </div>
         </template>
 
-        <!-- 인사이트: 3사 비교(분기 · 연간) + 관련 뉴스 -->
+        <!-- 인사이트: 연간 인사이트 + 관련 뉴스 -->
         <template v-else>
-          <div class="sech first"><h3>3사 비교 인사이트 <small>1Q26 · {{ insights.length }}</small></h3><span class="tag ai">AI 해석</span></div>
-          <div class="icards row">
-            <section v-for="i in insights" :key="i.id" class="icard" v-bind="pk(insPick(i))">
-              <span class="lk">3사 비교</span>
-              <h4>{{ i.title }}</h4>
-              <!-- 사실 표는 접어 두고, 표 보기를 누르면 팝업 -->
-              <div class="lab2">사실 <span class="tag">공시</span><span class="tag">계산</span><small>{{ facts(i).facts.map((f) => f.name).join(" · ") }}</small>
-                <button class="tview nodrag" @click.stop="factsOf = i">표 보기</button></div>
-              <div class="aip"><div class="ai-lab">AI 해석</div><p :title="i.ai">{{ i.ai }}</p>
-                <div class="nrefs"><template v-for="n in i.news.slice(0, 2)" :key="n"><a v-if="api.docs.get(n)" :href="api.docs.get(n)!.url" target="_blank" rel="noopener" draggable="false">
-                  {{ api.docs.get(n)!.publisher }} {{ api.docs.get(n)!.date.slice(5) }} · {{ api.docs.get(n)!.title }}</a></template></div></div>
-            </section>
-          </div>
-          <div class="sech"><h3>연간 인사이트 <small>2025 · {{ LAYOUT.insights.length }}</small></h3><span class="tag ai">AI 해석</span></div>
+          <div class="sech first"><h3>연간 인사이트 <small>2025 · {{ LAYOUT.insights.length }}</small></h3></div>
           <div class="dgrid hrow">
             <section v-for="id in LAYOUT.insights" :key="id" class="dk icard2" :class="span(id)" v-bind="pk(dashPick(id))">
               <span class="lk">대시보드</span>
@@ -256,18 +236,6 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
       </form>
     </div>
     <SourceOverlay v-if="detail" :table-id="detail.table_id" :match="detail.hits.map((h) => h.r)" pick @close="detail = null" @add="picked" />
-    <!-- 3사 비교 사실 표 팝업 (화면 가운데) -->
-    <div v-if="factsOf" class="mdim" @click.self="factsOf = null">
-      <section class="modal sm ftpop" role="dialog" aria-modal="true" :aria-label="factsOf.title">
-        <div class="mh"><h3>{{ factsOf.title }}</h3><button class="btn grey sm" @click="factsOf = null">닫기</button></div>
-        <div class="lab2">사실 <span class="tag">공시</span><span class="tag">계산</span><small>십억원 · 1Q25 대비 1Q26</small></div>
-        <table v-for="f in facts(factsOf).facts" :key="f.concept" class="g facts">
-          <thead><tr><th>{{ f.name }}</th><th class="n">1Q25</th><th class="n">1Q26</th><th class="n">증감</th></tr></thead>
-          <tbody><tr v-for="r in f.rows" :key="r.company" :class="{ b: companies.includes(r.company) }">
-            <td>{{ r.company }}</td><td class="n">{{ num(r.prv) }}</td><td class="n">{{ num(r.cur) }}</td><td class="n">{{ pct(r.prv, r.cur) }}</td></tr></tbody>
-        </table>
-      </section>
-    </div>
     <DataInputDialog v-if="inputOpen" @close="inputOpen = false" @add="(ps) => { inputOpen = false; emit('add', ps); }" />
   </aside>
 </template>
