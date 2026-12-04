@@ -250,7 +250,9 @@ function compareCard(w: Workspace, cmp: WCard, strict: boolean): CompareResult |
     if (!row?.stdConceptId || row.values.every((v) => v == null)) continue;
     const key = `${card.card_id}|${r}`;
     const role = balanceRole(row.label, row.path);
-    const stdKey = role ? `${row.stdConceptId}|${role}` : row.stdConceptId;
+    // 주석 표 차원 행(rowKey `conceptId|축=멤버…`)은 축 · 멤버까지 키에 넣어 전체와 세부(건물분 등)를 따로 둔다(#411)
+    const dims = row.rowKey?.split("|").slice(1).join("|") ?? "";
+    const stdKey = [row.stdConceptId, dims, role].filter(Boolean).join("|");
     if (!byStd.has(stdKey)) byStd.set(stdKey, G.map(() => ({ keys: [], parts: [], seenCells: new Set<string>() })));
     const bucket = byStd.get(stdKey)![gi];
     bucket.keys.push(key);
