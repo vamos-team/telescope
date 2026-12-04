@@ -11,8 +11,20 @@ from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
 
 from analysis import make_analysis_pipeline
 from analysis.nodes.expand import expand
-from analysis.retrieval import FAILED_MESSAGE, RetrievalClient, filing_table_source, scope_headers, table_cells
-from analysis.sources import DocFigure, DocInfo, Sources
+from analysis.retrieval import (
+    DOC_FAILED_MESSAGE,
+    FAILED_MESSAGE,
+    METRIC_OF_CONCEPT,
+    METRIC_TAGS,
+    NO_SEARCH_WARNING,
+    RetrievalClient,
+    filing_table_source,
+    no_search,
+    scope_headers,
+    table_cells,
+    uploaded_document_source,
+)
+from analysis.sources import CardSkipped, DocFigure, DocInfo, Sources
 from test_analysis_graph import TAGS, FakeLLM
 
 AS_OF = date(2026, 8, 31)
@@ -42,8 +54,23 @@ TABLE = {
 }
 
 
+UPLOAD = {"document_version_id": "51", "published_date": "2026-03-02", "summary": "2026년 설비투자 예산안. 연간 CapEx를 늘린다.",
+          "figures": [{"label": "2026 CapEx 예산", "value": 1.2e12, "unit": "원", "period": "2026", "cite": "[doc:51#f0]"},
+                      {"label": "값 없음", "value": None, "unit": "원", "period": "2026", "cite": "[doc:51#f1]"},
+                      {"label": "감가상각비 예산", "value": 9e11, "unit": "원", "period": "2026", "cite": "[doc:51#f2]"}],
+          "tags": ["capex", "dep"], "cite": "[doc:51]"}
+
+
 def fake_retrieval() -> FastMCP:
     server = FastMCP("fake-retrieval")
+
+    @server.tool
+    def read_uploaded_document(document_version_id: str) -> dict:
+        if document_version_id == "51":
+            return UPLOAD
+        code = {"52": "UPLOAD_NOT_READY", "53": "UPLOAD_INVALID", "54": "UPLOAD_STORE_UNAVAILABLE"}.get(
+            document_version_id, "DOCUMENT_NOT_ALLOWED")
+        raise ToolError(json.dumps({"code": code, "message": "가짜 오류"}, ensure_ascii=False))
 
     @server.tool
     def get_filing_table(table_id: str, max_rows: int | None = None) -> dict:
@@ -86,7 +113,7 @@ def payload(*cards):
 def run(*cards, recorder=None, llm=None):
     recorder = recorder or Recorder()
     client = RetrievalClient("http://unused/mcp/", "k", connect=recorder)
-    sources = Sources(tables=filing_table_source(client, {"depreciation": "da"}), doc_card=lambda *a: None,
+    sources = Sources(tables=filing_table_source(client), doc_card=lambda *a: None,
                       search=lambda *a: [], tags=TAGS)
     fn = make_analysis_pipeline(llm or FakeLLM(), sources)
     return fn(ctx(), copy.deepcopy(payload(*cards))), recorder
@@ -130,18 +157,18 @@ def test_from_env_shares_prediction_settings(monkeypatch):
 # ---------- 표 변환 ----------
 
 def test_table_cells_convert_retrieval_shape():
-    cells = {(c.row, c.col): c for c in table_cells(TABLE, card(rows=(0, 1), cols=(0, 1)), {"depreciation": "da"})}
+    cells = {(c.row, c.col): c for c in table_cells(TABLE, card(rows=(0, 1), cols=(0, 1)))}
     assert set(cells) == {(0, 0), (0, 1), (1, 0), (1, 1)}  # 카드가 고른 행·열만
     rev = cells[(0, 0)]
     assert (rev.company, rev.basis, rev.period, rev.months, rev.unit) == ("SKB", "연결", "2026Q2", 3, "원")
     assert rev.published_date == date(2026, 8, 14) and rev.label == "영업수익"
     assert cells[(0, 1)].months == 6  # 누적 열
-    assert rev.tag == "revenue"  # 대응이 없으면 계정 키
-    assert cells[(1, 0)].tag == "da"
+    assert rev.tag == "rev"  # retrieval METRICS ID(D29)
+    assert cells[(1, 0)].tag == "dep"
 
 
 def test_unknown_concept_has_no_tag_and_null_values_pass_through():
-    cells = {(c.row, c.col): c for c in table_cells(TABLE, card(rows=(2,), cols=(0, 2)), {})}
+    cells = {(c.row, c.col): c for c in table_cells(TABLE, card(rows=(2,), cols=(0, 2)))}
     assert cells[(2, 0)].tag is None
     assert cells[(2, 2)].value is None  # 값 없는 칸은 expand가 버린다
 
@@ -154,10 +181,11 @@ def test_columns_without_quarter_end_or_instant_are_handled():
         {"c": 2, "name": "2년", "period_type": "duration", "start_date": "2024-07-01", "end_date": "2026-06-30"},
         {"c": 3, "name": "6월 중순", "period_type": "duration", "start_date": "2026-04-01", "end_date": "2026-06-15"},
         {"c": 4, "name": "시작일 없음", "period_type": "duration", "start_date": None, "end_date": "2026-06-30"},
+        {"c": 5, "name": "설립일부터", "period_type": "duration", "start_date": "2026-04-15", "end_date": "2026-06-30"},
     ]
-    table["rows"][0]["values"] = [1e9] * 5
-    cells = {(c.row, c.col): c for c in table_cells(table, card(rows=(0,), cols=(0, 1, 2, 3, 4)), {})}
-    # 분기 말이 아니거나(월·일), 12개월을 넘거나, 시작일이 없어 길이를 모르는 기간 열은 뺀다
+    table["rows"][0]["values"] = [1e9] * 6
+    cells = {(c.row, c.col): c for c in table_cells(table, card(rows=(0,), cols=(0, 1, 2, 3, 4, 5)))}
+    # 분기 말이 아니거나(월·일), 12개월을 넘거나, 시작일이 없거나 1일이 아니어서 길이를 모르는 기간 열은 뺀다
     assert set(cells) == {(0, 0)}
     assert (cells[(0, 0)].period, cells[(0, 0)].months) == ("2026Q2", None)
 
@@ -228,3 +256,72 @@ def test_plan_figure_after_as_of_is_kept():
     job = JobContext(job_id="j", as_of_date=date(2026, 6, 30), allowed_document_version_ids=frozenset({"51"}))
     lines = expand({"ctx": job, "payload": body}, sources)["lines"]
     assert lines["[doc:51#f0]"]["value"] == 1200.0 and lines["[doc:51#f0]"]["period"] == "2026"
+
+
+# ---------- 계정 태그(D29) ----------
+
+def test_metric_tags_follow_retrieval_metrics():
+    ids = [t["tag"] for t in METRIC_TAGS]
+    assert ids[:5] == ["rev", "op", "ni", "fee", "dep"] and "capex" in ids and "asset" not in ids
+    assert len(ids) == len(set(ids))
+    assert METRIC_OF_CONCEPT["ifrs-full_DepreciationExpense"] == "dep"
+    # KT 연결 CapEx 회사 확장 개념도 capex로 묶는다
+    assert METRIC_OF_CONCEPT[
+        "entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities"] == "capex"
+
+
+# ---------- 올린 자료 문서 카드 ----------
+
+def upload_doc(vid="51", doc_version=None):
+    return {"document_id": f"up-{vid}", "document_version_id": vid, "role": "BUDGET", "company": "SKT",
+            "published_date": "2026-03-02", "doc_version": doc_version}
+
+
+def read_doc(doc, recorder=None):
+    recorder = recorder or Recorder()
+    client = RetrievalClient("http://unused/mcp/", "k", connect=recorder)
+    job = JobContext(job_id="j", as_of_date=date(2026, 6, 30), allowed_document_version_ids=frozenset({"51", "52", "53", "54"}))
+    return uploaded_document_source(client)(job, doc, {"id": "d1", "kind": "doc", "docId": doc["document_id"]}), recorder
+
+
+def test_uploaded_document_becomes_doc_info():
+    info, recorder = read_doc(upload_doc())
+    assert recorder.headers[0]["X-Scope-Allowed-Document-Ids"] == "51,52,53,54"
+    assert (info.title, info.source, info.company, info.tags) == ("올린 자료 up-51", "사내 자료", "SKT", ["capex", "dep"])
+    # 값 없는 수치는 빼고, 남은 수치는 원본 cite 번호를 지킨다
+    assert [(f.label, f.index) for f in info.figures] == [("2026 CapEx 예산", 0), ("감가상각비 예산", 2)]
+
+
+@pytest.mark.parametrize(("vid", "reason"), [("52", "UPLOAD_NOT_READY"), ("53", "UPLOAD_INVALID"),
+                                             ("99", "DOCUMENT_NOT_ALLOWED")])
+def test_unready_upload_skips_card(vid, reason):
+    with pytest.raises(CardSkipped) as e:
+        read_doc(upload_doc(vid))
+    assert e.value.reason == reason
+
+
+def test_public_document_is_not_read_as_upload():
+    recorder = Recorder()
+    with pytest.raises(CardSkipped) as e:
+        read_doc(upload_doc(doc_version="dart:20260310000412@3f9a1c2b7d4e"), recorder)
+    assert e.value.reason == "PUBLIC_DOC_NOT_SUPPORTED" and recorder.headers == []
+
+
+def test_upload_store_failure_fails_job():
+    with pytest.raises(PipelineError) as e:
+        read_doc(upload_doc("54"))
+    assert e.value.user_message == DOC_FAILED_MESSAGE
+
+
+def test_expand_keeps_figure_cite_numbers_and_notices():
+    client = RetrievalClient("http://unused/mcp/", "k", connect=Recorder())
+    sources = Sources(tables=lambda *a: [], doc_card=uploaded_document_source(client), search=no_search, tags=METRIC_TAGS,
+                      notices=(NO_SEARCH_WARNING,))
+    body = payload({"id": "d1", "kind": "doc", "docId": "up-51"}, {"id": "d2", "kind": "doc", "docId": "up-52"})
+    body["allowed_documents"] = [upload_doc("51"), upload_doc("52")]
+    job = JobContext(job_id="j", as_of_date=date(2026, 6, 30), allowed_document_version_ids=frozenset({"51", "52"}))
+    out = expand({"ctx": job, "payload": body}, sources)
+    assert {"[doc:51]", "[doc:51#f0]", "[doc:51#f2]"} == set(out["lines"])
+    assert out["lines"]["[doc:51#f2]"]["value"] == 900.0
+    assert out["skipped"] == [{"cardId": "d2", "reason": "UPLOAD_NOT_READY"}]
+    assert out["warnings"] == [NO_SEARCH_WARNING]

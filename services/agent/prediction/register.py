@@ -1,7 +1,7 @@
 """job-shell 등록 함수: `PIPELINE_ENTRYPOINT=prediction.register:register`.
 
-서버를 켤 때 예측모델(Jupeter)과 공급원을 한 번만 만들고, 질문 생성(`PREDICTION`)만 붙인다.
-분석(`ANALYSIS`)은 이 함수가 붙이지 않는다.
+서버를 켤 때 예측모델(Jupeter)과 공급원을 한 번만 만들고 질문 생성(`PREDICTION`)을 붙인다.
+검토(`ANALYSIS`)는 `analysis.register`를 불러 함께 붙인다(#357). 서버의 등록 함수가 하나이기 때문이다.
 """
 
 import logging
@@ -12,6 +12,7 @@ from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.registry import PipelineRegistry
 
+from analysis.register import register as register_analysis
 from prediction.embed import QueryEmbedder
 from prediction.llm import openai_llm_from_env
 from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, run_prediction
@@ -50,3 +51,6 @@ def register(registry: PipelineRegistry) -> None:
 
     registry.register(JobType.PREDICTION, prediction)
     log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 대상 %s", backend, target.stock_name)
+
+    # agent 서버의 등록 함수는 하나라 검토도 여기서 붙인다(#357)
+    register_analysis(registry)

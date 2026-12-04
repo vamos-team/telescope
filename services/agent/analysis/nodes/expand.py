@@ -55,7 +55,7 @@ def _doc_lines(card: dict[str, Any], vid: str, info, published: date) -> dict[st
     # 문서는 발행일로만 거른다(허용 문서 목록). 기준 시점 전에 발행된 계획·전망 수치는 기간이 뒤여도 쓴다
     for i, f in enumerate(info.figures):
         value, unit = to_bil(f.value, f.unit)
-        fc = doc_cite(vid, i)
+        fc = doc_cite(vid, i if f.index is None else f.index)
         out[fc] = {**base, "cite": fc, "label": f.label, "period": f.period, "value": value, "unit": unit, "text": None}
     return out
 
@@ -75,7 +75,7 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
     titles: dict[str, dict[str, Any]] = {}
     skipped: list[dict[str, str]] = []
     doc_cards: list[dict[str, Any]] = []
-    warnings: list[str] = []
+    warnings: list[str] = list(sources.notices)
 
     for card in cards:
         kind, cid = card.get("kind"), card["id"]
@@ -101,7 +101,11 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             if doc is None:
                 skipped.append({"cardId": cid, "reason": "DOC_NOT_ALLOWED"})
                 continue
-            info = sources.doc_card(ctx, doc, card)
+            try:
+                info = sources.doc_card(ctx, doc, card)
+            except CardSkipped as e:
+                skipped.append({"cardId": cid, "reason": e.reason})
+                continue
             if info is None:
                 skipped.append({"cardId": cid, "reason": "DOC_NOT_FOUND"})
                 continue

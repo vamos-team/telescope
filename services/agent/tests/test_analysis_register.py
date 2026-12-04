@@ -1,0 +1,76 @@
+"""검토 등록(analysis/register.py) 시험. 외부 연결 없이 설정 확인과 등록만 본다."""
+
+import pytest
+from job_shell.jobs.models import JobType
+from job_shell.jobs.pipeline import PipelineError
+from job_shell.jobs.registry import PipelineRegistry
+
+from analysis import register as reg
+
+ENV = {"RETRIEVAL_SERVICE_BASE_URL": "http://retrieval:8000", "INTERNAL_API_KEY": "k", "OPENAI_API_KEY": "sk-test"}
+KNOBS = ("ANALYSIS_LLM_MODEL", "PREDICTION_LLM_MODEL", "ANALYSIS_LLM_TIMEOUT_SECONDS", "ANALYSIS_DEADLINE_SECONDS",
+         "ANALYSIS_MAX_CONCURRENCY", "ANALYSIS_TIMEOUT_SECONDS")
+
+
+@pytest.fixture
+def env(monkeypatch):
+    for k in KNOBS:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    return monkeypatch
+
+
+def test_register_attaches_analysis_only(env):
+    registry = PipelineRegistry()
+    reg.register(registry)
+    assert registry.supports(JobType.ANALYSIS)
+    assert not registry.supports(JobType.PREDICTION)
+
+
+@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "RETRIEVAL_SERVICE_BASE_URL"])
+def test_missing_setting_fails_at_startup(env, missing):
+    env.delenv(missing)
+    with pytest.raises((ValueError, RuntimeError)):
+        reg.register(PipelineRegistry())
+
+
+@pytest.mark.parametrize(("name", "value"), [("ANALYSIS_DEADLINE_SECONDS", "0"), ("ANALYSIS_MAX_CONCURRENCY", "1.5"),
+                                             ("ANALYSIS_LLM_TIMEOUT_SECONDS", "abc")])
+def test_bad_number_names_the_variable(env, name, value):
+    env.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
+        reg.register(PipelineRegistry())
+
+
+def test_default_deadline_fits_job_timeout():
+    # 기본값: 180 + 2단계 × 2호출 × 2시도 × 45초 = 540 ≤ 600
+    reg.check_deadline(reg.DEFAULT_DEADLINE_SECONDS, reg.DEFAULT_LLM_TIMEOUT_SECONDS, reg.JOB_TIMEOUT_SECONDS)
+
+
+def test_deadline_too_close_to_job_timeout_fails(env):
+    env.setenv("ANALYSIS_DEADLINE_SECONDS", "300")
+    with pytest.raises(ValueError, match="ANALYSIS_TIMEOUT_SECONDS"):
+        reg.register(PipelineRegistry())
+    env.setenv("ANALYSIS_TIMEOUT_SECONDS", "900")  # job-shell 상한을 늘리면 통과한다
+    reg.register(PipelineRegistry())
+
+
+def test_model_falls_back_to_prediction_model(env, monkeypatch):
+    seen = {}
+    monkeypatch.setattr("prediction.llm.make_openai_llm", lambda client, model: seen.setdefault("model", model))
+    env.setenv("PREDICTION_LLM_MODEL", "pred-model")
+    reg.analysis_llm_from_env(45)
+    assert seen.pop("model") == "pred-model"
+    env.setenv("ANALYSIS_LLM_MODEL", "analysis-model")
+    reg.analysis_llm_from_env(45)
+    assert seen["model"] == "analysis-model"
+
+
+def test_llm_failure_message_is_for_analysis():
+    def broken(messages, schema):
+        raise PipelineError("질문을 만들지 못했습니다.")
+
+    with pytest.raises(PipelineError) as e:
+        reg.with_message(broken, reg.LLM_FAILED)([], {})
+    assert e.value.user_message == "검토 결과를 만들지 못했습니다."
