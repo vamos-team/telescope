@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
@@ -59,9 +60,30 @@ def filings(cur, as_of: date | None = None) -> list[dict[str, Any]]:
     return [_filing_dict(r) for r in rows]
 
 
+@dataclass(frozen=True)
+class Statements:
+    """모든 공시의 재무제표 값(_facts)과 열로 쓸 기간(_shown_periods). 접수번호로 나뉘어 있다."""
+    facts: dict[str, Any]
+    shown: dict[str, Any]
+
+
+def load_statements(cur) -> Statements:
+    """모든 공시의 재무제표 값을 한 번에 읽는다. 공시마다 따로 읽으면 검색 색인을 만드는 데 수십 초가 걸린다(#402).
+    재무제표에 쓰는 role과 개념만 읽는다. 주석까지 읽으면 DuckDB 메모리 상한을 넘겨 느리거나 실패한다."""
+    uris = [u for (u,) in cur.execute("SELECT DISTINCT role_uri FROM role").fetchall()
+            if xbrl.is_statement(xbrl.role_code(u))]
+    if not uris:
+        return Statements({}, {})
+    marks = ",".join("?" * len(uris))
+    concepts = f"""n.concept IN (SELECT parent FROM presentation WHERE role_uri IN ({marks})
+                                 UNION SELECT child FROM presentation WHERE role_uri IN ({marks}))"""
+    return Statements(_facts(cur, concepts, [*uris, *uris]), _shown_periods(cur, f"a.role_uri IN ({marks})", uris))
+
+
 def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
-                 same: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """공시 하나의 재무제표 표들(codes가 있으면 그 role만). 차원이 없는 사실만 쓴다."""
+                 same: dict[str, str] | None = None, statements: Statements | None = None) -> list[dict[str, Any]]:
+    """공시 하나의 재무제표 표들(codes가 있으면 그 role만). 차원이 없는 사실만 쓴다.
+    여러 공시의 표를 만들 때는 load_statements로 한 번에 읽은 값을 statements로 넘긴다."""
     rcept_no = filing["rcept_no"]
     roles = [(uri, xbrl.role_code(uri), d) for uri, d in cur.execute(
         "SELECT role_uri, definition FROM role WHERE rcept_no = ? ORDER BY role_uri", [rcept_no]).fetchall()]
@@ -83,8 +105,11 @@ def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
     for concept, role, text in cur.execute(
             "SELECT concept, role, text FROM label WHERE rcept_no = ? AND lang = 'ko'", [rcept_no]).fetchall():
         labels[concept].setdefault(role, text)
-    facts = _facts(cur, rcept_no)
-    shown = _shown_periods(cur, rcept_no)
+    if statements is None:
+        facts = _facts(cur, "n.rcept_no = ?", [rcept_no]).get(rcept_no, {})
+        shown = _shown_periods(cur, "a.rcept_no = ?", [rcept_no]).get(rcept_no, {})
+    else:
+        facts, shown = statements.facts.get(rcept_no, {}), statements.shown.get(rcept_no, {})
 
     out = []
     for uri, code, definition in sorted(roles, key=lambda r: r[1]):
@@ -110,42 +135,42 @@ def _filing_dict(r) -> dict[str, Any]:
     return dict(zip(keys, r))
 
 
-def _facts(cur, rcept_no: str) -> dict[str, dict[str, dict[tuple, tuple]]]:
-    """연결/별도 구성요소 → 개념 → (기간 종류, 시작, 끝) → (값, 단위). 연결/별도 말고 다른 축이 붙은 사실은 뺀다.
+def _facts(cur, where: str, params: list[str]) -> dict[str, dict[str, dict[str, dict[tuple, tuple]]]]:
+    """조건(where)에 맞는 사실: 접수번호 → 연결/별도 구성요소 → 개념 → (기간 종류, 시작, 끝) → (값, 단위). 연결/별도 말고 다른 축이 붙은 사실은 뺀다.
     같은 개념·기간이 여러 번 나오면 앞(seq가 작은) 것."""
-    out: dict[str, dict[str, dict[tuple, tuple]]] = defaultdict(lambda: defaultdict(dict))
-    for concept, ptype, start, end, value, num, den, scope in cur.execute("""
-            SELECT n.concept, x.period_type, x.start_date, x.end_date, n.value, u.numerator, u.denominator,
+    out: dict[str, Any] = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
+    for rcept_no, concept, ptype, start, end, value, num, den, scope in cur.execute(f"""
+            SELECT n.rcept_no, n.concept, x.period_type, x.start_date, x.end_date, n.value, u.numerator, u.denominator,
                    coalesce(s.member, ?) AS scope
             FROM fact_numeric n
             JOIN context x USING (rcept_no, context_id)
             LEFT JOIN unit u USING (rcept_no, unit_id)
             LEFT JOIN context_dim s ON s.rcept_no = n.rcept_no AND s.context_id = n.context_id AND s.axis = ?
-            WHERE n.rcept_no = ? AND n.value IS NOT NULL
+            WHERE {where} AND n.value IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM context_dim d WHERE d.rcept_no = n.rcept_no
                               AND d.context_id = n.context_id AND d.axis <> ?)
-            ORDER BY n.seq""", [xbrl.CONSOLIDATED_MEMBER, xbrl.SCOPE_AXIS, rcept_no, xbrl.SCOPE_AXIS]).fetchall():
+            ORDER BY n.rcept_no, n.seq""", [xbrl.CONSOLIDATED_MEMBER, xbrl.SCOPE_AXIS, *params, xbrl.SCOPE_AXIS]).fetchall():
         key = (ptype, start if ptype == "duration" else None, end)
-        out[scope][concept].setdefault(key, (float(value), xbrl.unit_ko(num, den)))
+        out[rcept_no][scope][concept].setdefault(key, (float(value), xbrl.unit_ko(num, den)))
     return out
 
 
-def _shown_periods(cur, rcept_no: str) -> dict[tuple[str, str], set[tuple]]:
-    """(role, 연결/별도) → 적재기가 그 role에 싣는다고 본 사실들의 기간(fact_annotation.role_uri).
+def _shown_periods(cur, where: str, params: list[str]) -> dict[str, dict[tuple[str, str], set[tuple]]]:
+    """조건(where)에 맞는 것: 접수번호 → (role, 연결/별도) → 적재기가 그 role에 싣는다고 본 사실들의 기간(fact_annotation.role_uri).
     _facts와 같이 연결/별도 말고 다른 축이 붙은 사실은 뺀다(부문별 값의 기간이 열로 들어오지 않게).
     여러 표에 함께 나오는 개념(당기순이익 등)이 다른 표의 기간을 열로 끌고 오지 않게, 열은 이것으로 정한다."""
-    out: dict[tuple[str, str], set[tuple]] = defaultdict(set)
-    for uri, ptype, start, end, scope in cur.execute("""
-            SELECT DISTINCT a.role_uri, x.period_type, x.start_date, x.end_date, coalesce(s.member, ?)
+    out: dict[str, Any] = defaultdict(lambda: defaultdict(set))
+    for rcept_no, uri, ptype, start, end, scope in cur.execute(f"""
+            SELECT DISTINCT a.rcept_no, a.role_uri, x.period_type, x.start_date, x.end_date, coalesce(s.member, ?)
             FROM fact_annotation a
             JOIN fact_numeric n USING (rcept_no, seq)
             JOIN context x USING (rcept_no, context_id)
             LEFT JOIN context_dim s ON s.rcept_no = n.rcept_no AND s.context_id = n.context_id AND s.axis = ?
-            WHERE a.rcept_no = ? AND a.role_uri IS NOT NULL
+            WHERE {where} AND a.role_uri IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM context_dim d WHERE d.rcept_no = n.rcept_no
                               AND d.context_id = n.context_id AND d.axis <> ?)""",
-            [xbrl.CONSOLIDATED_MEMBER, xbrl.SCOPE_AXIS, rcept_no, xbrl.SCOPE_AXIS]).fetchall():
-        out[(uri, scope)].add((ptype, start if ptype == "duration" else None, end))
+            [xbrl.CONSOLIDATED_MEMBER, xbrl.SCOPE_AXIS, *params, xbrl.SCOPE_AXIS]).fetchall():
+        out[rcept_no][(uri, scope)].add((ptype, start if ptype == "duration" else None, end))
     return out
 
 
