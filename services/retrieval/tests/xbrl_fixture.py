@@ -6,6 +6,13 @@ retrieval이 읽는 열만 같다. SKT(00159023) 공시 셋과 KT(00190321) 사�
     SKT 2026 1분기보고서  20260515000001 (11013, 2026-03-31) — 정정본, 앞 접수번호 20260514000009를 교체
                                                     (현금흐름표 role은 있지만 값이 없다)
     KT  2025 사업보고서   20260320000001 (11011, 2025-12-31) — CapEx는 회사 확장 개념, 현금흐름표에 기초·기말 현금
+
+주석 표(D822100 유형자산)는 SKT 2025 사업보고서와 2026 1분기보고서(정정본)에 있다. 실제 공시처럼 표시 구조는 'D822100'에,
+축의 합계(기본) 멤버와 멤버 순서(정의 구조)는 글자가 붙은 'D822100a' · 'D822100b'에 있다.
+    하위 표 1  장부금액: 축 2개(유형자산 종류 × 장부금액 구성)
+    하위 표 2  변동내역: 축 1개(유형자산 종류), 기초·기말은 같은 개념(유형자산)의 다른 라벨, 감가상각비는 부호 뒤집기 라벨
+회사가 만든 주석(U801300 선급비용)은 SKT 2025 사업보고서에만 있다. role 주소가 회사 고유번호로 시작하고,
+글자가 붙은 'U801300a'에는 정의 구조만 있다.
 """
 from __future__ import annotations
 
@@ -16,12 +23,18 @@ import duckdb
 
 SCOPE = "ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis"
 ROLE = "http://dart.fss.or.kr/role/ifrs/dart_2024-06-30_role-{}"
+ENTITY_ROLE = "http://dart.fss.or.kr/role/ifrs/entity00159023_2025-12-31_role-{}"
 DEF = {
     "D210000": "[D210000] 재무상태표, 유동/비유동법 - 연결 | Statement of financial position - Consolidated",
     "D320000": "[D320000] 손익계산서, 성격별 분류 - 연결 | Income statement - Consolidated",
     "D320005": "[D320005] 손익계산서, 성격별 분류 - 별도 | Income statement - Separate",
     "D520000": "[D520000] 현금흐름표, 간접법 - 연결 | Statement of cash flows - Consolidated",
     "D610000": "[D610000] 자본변동표 - 연결 | Statement of changes in equity - Consolidated",
+    "D822100": "[D822100] 12. 유형자산 | 12. Property, Plant and Equipment",
+    "D822100a": "[D822100a] 유형자산의 장부금액에 대한 공시 [표] | Disclosure of carrying amounts",
+    "D822100b": "[D822100b] 유형자산에 대한 세부 정보 공시 | Disclosure of detailed information",
+    "U801300": "[U801300] 7. 선급비용 | 7. Prepaid expenses",
+    "U801300a": "[U801300a] 7. 선급비용 | 7. Prepaid expenses",
 }
 LABELS = {
     "ifrs-full_Revenue": "영업수익",
@@ -51,6 +64,7 @@ CREATE TABLE fact_annotation (rcept_no VARCHAR, seq INTEGER, scope VARCHAR, peri
 CREATE TABLE label (rcept_no VARCHAR, concept VARCHAR, lang VARCHAR, role VARCHAR, text VARCHAR);
 CREATE TABLE presentation (rcept_no VARCHAR, role_uri VARCHAR, parent VARCHAR, child VARCHAR, ord DOUBLE,
   preferred_label VARCHAR);
+CREATE TABLE definition (rcept_no VARCHAR, role_uri VARCHAR, src VARCHAR, dst VARCHAR, arcrole VARCHAR, ord DOUBLE);
 CREATE TABLE role (rcept_no VARCHAR, role_uri VARCHAR, definition VARCHAR);
 CREATE TABLE concept_match (concept VARCHAR, relation VARCHAR, match_type VARCHAR, match_concept VARCHAR,
   match_label VARCHAR, score DOUBLE, query VARCHAR, model VARCHAR);
@@ -70,12 +84,23 @@ class _Filing:
             con.execute("INSERT INTO label VALUES (?, ?, 'ko', 'label', ?)", [rcept_no, concept, text])
 
     def role(self, code, edges):
-        uri = ROLE.format(code)
+        uri = (ENTITY_ROLE if code.startswith("U") else ROLE).format(code)
         self.con.execute("INSERT INTO role VALUES (?, ?, ?)", [self.rcept_no, uri, DEF[code]])
         for i, (parent, child, *pl) in enumerate(edges):     # 세 번째 값은 preferred label(없으면 기본 라벨)
             self.con.execute("INSERT INTO presentation VALUES (?, ?, ?, ?, ?, ?)",
                              [self.rcept_no, uri, parent, child, i + 1, pl[0] if pl else ""])
         return uri
+
+    def definition(self, code, arcs):
+        """정의 구조 연결선 (종류, src, dst, ord). 종류는 dimension-default · dimension-domain · domain-member."""
+        uri = self.role(code, [])
+        for kind, src, dst, o in arcs:
+            self.con.execute("INSERT INTO definition VALUES (?, ?, ?, ?, ?, ?)",
+                             [self.rcept_no, uri, src, dst, f"http://xbrl.org/int/dim/arcrole/{kind}", o])
+
+    def labels(self, texts):
+        for concept, role, text in texts:
+            self.con.execute("INSERT INTO label VALUES (?, ?, 'ko', ?, ?)", [self.rcept_no, concept, role, text])
 
     def context(self, start, end, scope=None, dims=()):
         key = (start, end, scope, tuple(dims))
@@ -105,6 +130,102 @@ IS_EDGES = [("ifrs-full_IncomeStatementAbstract", "ifrs-full_Revenue"),
 BS_EDGES = [("ifrs-full_StatementOfFinancialPositionAbstract", "ifrs-full_CashAndCashEquivalents"),
             ("ifrs-full_StatementOfFinancialPositionAbstract", "ifrs-full_Assets")]
 
+# ---- 주석: 12. 유형자산 ----
+PPE = "ifrs-full_PropertyPlantAndEquipment"
+CLASS_AX, CARRY_AX = "ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis", \
+    "ifrs-full_CarryingAmountAccumulatedDepreciationAmortisationAndImpairmentAndGrossCarryingAmountAxis"
+PPE_DOM, LAND, BLDG = "ifrs-full_PropertyPlantAndEquipmentMember", "ifrs-full_LandMember", "ifrs-full_BuildingsMember"
+ETC_A, ETC_B = "entity00159023_AEquipmentMember", "entity00159023_BEquipmentMember"   # 정의 구조에 없는 회사 멤버
+CARRY_DOM, GROSS, ACC_DEP = "ifrs-full_CarryingAmountMember", "ifrs-full_GrossCarryingAmountMember", \
+    "ifrs-full_AccumulatedDepreciationAndAmortisationMember"
+ADD, DEP = "ifrs-full_AdditionsOtherThanThroughBusinessCombinationsPropertyPlantAndEquipment", \
+    "ifrs-full_DepreciationPropertyPlantAndEquipment"
+_LR = "http://www.xbrl.org/2003/role/{}"
+NOTE_EDGES = [
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentExplanatory", "ifrs-full_CarryingAmountsTextBlock"),
+    ("ifrs-full_CarryingAmountsTextBlock", "entity00159023_CarryingAbstract"),
+    ("entity00159023_CarryingAbstract", "entity00159023_CarryingTable"),
+    ("entity00159023_CarryingAbstract", "entity00159023_CarryingLineItems"),
+    ("entity00159023_CarryingTable", CLASS_AX), (CLASS_AX, PPE_DOM),
+    (PPE_DOM, BLDG), (PPE_DOM, LAND), (PPE_DOM, ETC_B), (PPE_DOM, ETC_A),     # 표시 순서는 정의 구조와 다르다
+    ("entity00159023_CarryingTable", CARRY_AX), (CARRY_AX, CARRY_DOM), (CARRY_DOM, GROSS), (CARRY_DOM, ACC_DEP),
+    ("entity00159023_CarryingLineItems", PPE, _LR.format("totalLabel")),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentExplanatory", "ifrs-full_DetailedInformationTextBlock"),
+    ("ifrs-full_DetailedInformationTextBlock", "ifrs-full_DisclosureOfPropertyPlantAndEquipmentAbstract"),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentAbstract", "ifrs-full_DisclosureOfPropertyPlantAndEquipmentTable"),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentAbstract",
+     "ifrs-full_DisclosureOfPropertyPlantAndEquipmentLineItems"),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentTable", CLASS_AX),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentLineItems", PPE, _LR.format("periodStartLabel")),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentLineItems", ADD),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentLineItems", DEP,
+     "http://www.xbrl.org/2009/role/negatedLabel"),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentLineItems", PPE, _LR.format("periodEndLabel")),
+]
+NOTE_DEFINITION = {
+    "D822100a": [("dimension-domain", CLASS_AX, PPE_DOM, 1), ("dimension-default", CLASS_AX, PPE_DOM, 1),
+                 ("domain-member", PPE_DOM, LAND, 10), ("domain-member", PPE_DOM, BLDG, 20),
+                 ("dimension-domain", CARRY_AX, CARRY_DOM, 1), ("dimension-default", CARRY_AX, CARRY_DOM, 1),
+                 ("domain-member", CARRY_DOM, GROSS, 10), ("domain-member", CARRY_DOM, ACC_DEP, 20)],
+    "D822100b": [("dimension-domain", CLASS_AX, PPE_DOM, 1), ("dimension-default", CLASS_AX, PPE_DOM, 1),
+                 ("domain-member", PPE_DOM, LAND, 10), ("domain-member", PPE_DOM, BLDG, 20)],
+}
+NOTE_LABELS = [
+    (PPE, "label", "유형자산"), (PPE, "totalLabel", "유형자산 합계"),
+    (PPE, "periodStartLabel", "기초 유형자산"), (PPE, "periodEndLabel", "기말 유형자산"),
+    (ADD, "label", "취득"), (DEP, "label", "감가상각비"), (DEP, "negatedLabel", "감가상각비"),
+    (PPE_DOM, "label", "유형자산 [구성요소]"), (LAND, "label", "토지 [구성요소]"), (BLDG, "label", "건물 [구성요소]"),
+    (ETC_A, "label", "가설비"), (ETC_B, "label", "나설비"),
+    (GROSS, "label", "총장부금액 [구성요소]"), (ACC_DEP, "label", "감가상각누계액 [구성요소]"),
+    ("ifrs-full_CarryingAmountsTextBlock", "label", "유형자산의 장부금액에 대한 공시 [표]"),
+    ("ifrs-full_DetailedInformationTextBlock", "label", "유형자산에 대한 세부 정보 공시"),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentExplanatory", "label", "유형자산에 대한 공시"),
+    ("entity00159023_CarryingAbstract", "label", "유형자산의 장부금액에 대한 공시 [표]"),
+    ("ifrs-full_DisclosureOfPropertyPlantAndEquipmentAbstract", "label", "유형자산에 대한 세부 정보 공시"),
+]
+
+
+def _ppe_note(f, end, prev_end, start, scale=1):
+    """유형자산 주석. 당기말·전기말 장부금액과 당기 변동내역."""
+    uri = f.role("D822100", NOTE_EDGES)
+    for code, arcs in NOTE_DEFINITION.items():
+        f.definition(code, arcs)
+    f.labels(NOTE_LABELS)
+    for e, total in ((end, 1_000), (prev_end, 900)):
+        total *= scale
+        f.fact(PPE, total, e, role=uri)                                          # 합계(기본) 멤버뿐인 행
+        f.fact(PPE, total * 3, e, role=uri, dims=[(CARRY_AX, GROSS)])
+        f.fact(PPE, -total * 2, e, role=uri, dims=[(CARRY_AX, ACC_DEP)])
+        f.fact(PPE, total // 4, e, role=uri, dims=[(CLASS_AX, LAND)])
+        f.fact(PPE, total // 2, e, role=uri, dims=[(CLASS_AX, BLDG)])
+        f.fact(PPE, total // 10, e, role=uri, dims=[(CLASS_AX, ETC_B)])
+        f.fact(PPE, total // 20, e, role=uri, dims=[(CLASS_AX, ETC_A)])
+        f.fact(PPE, total, e, role=uri, dims=[(CLASS_AX, BLDG), (CARRY_AX, GROSS)])     # 축 2개
+        f.fact(PPE, -total // 2, e, role=uri, dims=[(CLASS_AX, BLDG), (CARRY_AX, ACC_DEP)])
+    f.fact(PPE, 999, end, role=uri, scope="ifrs-full_SeparateMember", dims=[(CLASS_AX, LAND)])   # 별도 값은 빠진다
+    f.fact(PPE, 7, end, role=uri, dims=[(CLASS_AX, PPE_DOM)])     # 합계 멤버를 적어 둔 사실은 합계 행과 같다(앞 값이 남는다)
+    f.fact(ADD, 300 * scale, end, start, role=uri)
+    f.fact(ADD, 100 * scale, end, start, role=uri, dims=[(CLASS_AX, BLDG)])
+    f.fact(DEP, 200 * scale, end, start, role=uri)
+    f.fact(DEP, 150 * scale, end, start, role=uri, dims=[(CLASS_AX, BLDG)])
+    return uri
+
+
+PREPAID = "ifrs-full_CurrentPrepaidExpenses"
+PREPAID_EDGES = [("entity00159023_PrepaidExpensesAbstract", "entity00159023_PrepaidExpensesTable"),
+                 ("entity00159023_PrepaidExpensesAbstract", "entity00159023_PrepaidExpensesLineItems"),
+                 ("entity00159023_PrepaidExpensesLineItems", PREPAID)]
+
+
+def _prepaid_note(f, end, prev_end):
+    """회사가 만든 주석(U8). 축 없이 계정 하나."""
+    uri = f.role("U801300", PREPAID_EDGES)
+    f.definition("U801300a", [])
+    f.labels([(PREPAID, "label", "유동 선급비용")])
+    f.fact(PREPAID, 120, end, role=uri)
+    f.fact(PREPAID, 110, prev_end, role=uri)
+    return uri
+
 
 def _year(y):
     return date(y, 1, 1), date(y, 12, 31)
@@ -129,6 +250,8 @@ def build(path: Path) -> Path:
     a.fact("ifrs-full_ShorttermBorrowings", 500, date(2025, 12, 31), role=bs)   # 전체 차입금 없이 구성 항목만
     a.fact("ifrs-full_Assets", 29_000, date(2024, 12, 31), role=bs)
     a.fact("ifrs-full_CashAndCashEquivalents", 1_500, date(2025, 12, 31), role=bs)
+    _ppe_note(a, date(2025, 12, 31), date(2024, 12, 31), date(2025, 1, 1))
+    _prepaid_note(a, date(2025, 12, 31), date(2024, 12, 31))
 
     # SKT 2025 3분기보고서
     q3 = _Filing(con, "20251114000001", "00159023", "11014", date(2025, 11, 14), date(2025, 9, 30))
@@ -153,6 +276,7 @@ def build(path: Path) -> Path:
     q1.fact("ifrs-full_Revenue", 4_100, date(2025, 3, 31), date(2025, 1, 1), is_c)
     q1.fact("ifrs-full_Assets", 31_000, date(2026, 3, 31), role=bs)
     q1.fact("ifrs-full_Assets", 30_000, date(2025, 12, 31), role=bs)
+    _ppe_note(q1, date(2026, 3, 31), date(2025, 12, 31), date(2026, 1, 1), scale=2)
 
     # KT 2025 사업보고서: CapEx는 회사 확장 개념으로만 있다
     kt = _Filing(con, "20260320000001", "00190321", "11011", date(2026, 3, 20), date(2025, 12, 31))

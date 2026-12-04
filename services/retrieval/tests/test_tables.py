@@ -117,3 +117,129 @@ def test_http_requires_data_version_and_key(api) -> None:
     api.headers.pop("X-Internal-Api-Key")
     assert api.post("/internal/v1/filings/tables/20260318000001:D320000",
                     json={"dataVersion": VERSION}).status_code == 401
+
+
+# ---- 주석 표(차원 있는 표, #305) ----
+NOTE = "20260318000001:D822100"
+PPE = "ifrs-full_PropertyPlantAndEquipment"
+CLASS = "ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis"
+CARRY = "ifrs-full_CarryingAmountAccumulatedDepreciationAmortisationAndImpairmentAndGrossCarryingAmountAxis"
+DEP = "ifrs-full_DepreciationPropertyPlantAndEquipment"
+
+
+def _rows(t, key):
+    return [r for r in t["rows"] if r["rowKey"] == key]
+
+
+def test_note_table_identity_and_columns(cur) -> None:
+    t = get_table(cur, NOTE)
+    assert (t["title"], t["noteNo"], t["basis"], t["unit"]) == ("유형자산", "12", "연결", "원")
+    # 당기 변동(기간)과 함께, 기간 열로 읽히지 않는 전기말 잔액은 시점 열로 더한다
+    assert t["cols"] == ["당기", "전기말"]
+    assert set(t["rows"][0]) >= {"r", "label", "path", "grp", "depth", "values", "conceptId", "stdConceptId",
+                                 "rowKey", "negated"}
+
+
+def test_note_rows_expand_members_in_definition_order(cur) -> None:
+    """행 = 계정 × 멤버. 표시 구조 순서 → 멤버 순서(정의 구조, 없으면 라벨순). 합계(기본) 멤버뿐인 행이 먼저."""
+    t = get_table(cur, NOTE)
+    first = [(r["rowKey"].replace("ifrs-full_", ""), r["label"]) for r in t["rows"][:9]]
+    assert first == [
+        ("PropertyPlantAndEquipment", "유형자산 합계"),
+        (f"PropertyPlantAndEquipment|{CARRY[10:]}=GrossCarryingAmountMember", "총장부금액 > 유형자산 합계"),
+        (f"PropertyPlantAndEquipment|{CARRY[10:]}=AccumulatedDepreciationAndAmortisationMember",
+         "감가상각누계액 > 유형자산 합계"),
+        (f"PropertyPlantAndEquipment|{CLASS[10:]}=LandMember", "토지 > 유형자산 합계"),           # 표시 구조는 건물이 먼저
+        (f"PropertyPlantAndEquipment|{CLASS[10:]}=BuildingsMember", "건물 > 유형자산 합계"),
+        # 축 2개: 식별자는 축 이름순, 이름은 하위 표의 축 순서로 잇는다
+        (f"PropertyPlantAndEquipment|{CARRY[10:]}=GrossCarryingAmountMember|{CLASS[10:]}=BuildingsMember",
+         "건물 > 총장부금액 > 유형자산 합계"),
+        (f"PropertyPlantAndEquipment|{CARRY[10:]}=AccumulatedDepreciationAndAmortisationMember|"
+         f"{CLASS[10:]}=BuildingsMember", "건물 > 감가상각누계액 > 유형자산 합계"),
+        (f"PropertyPlantAndEquipment|{CLASS[10:]}=entity00159023_AEquipmentMember", "가설비 > 유형자산 합계"),
+        (f"PropertyPlantAndEquipment|{CLASS[10:]}=entity00159023_BEquipmentMember", "나설비 > 유형자산 합계"),
+    ]
+    assert t["rows"][0]["path"] == "유형자산의 장부금액에 대한 공시 [표]" and t["rows"][0]["depth"] == 1
+
+
+def test_note_total_row_and_scope(cur) -> None:
+    """합계 멤버를 적어 둔 사실은 합계 행과 같은 자리(앞 값), 별도(SeparateMember) 값은 연결 표에 들어오지 않는다."""
+    t = get_table(cur, NOTE)
+    assert t["rows"][0]["values"] == [1000, 900]
+    land = _rows(t, f"{PPE}|{CLASS}=ifrs-full_LandMember")
+    assert [(r["label"], r["values"][0]) for r in land] == [    # 별도 999는 들어오지 않는다
+        ("토지 > 유형자산 합계", 250), ("토지 > 기초 유형자산", 225), ("토지 > 기말 유형자산", 250)]
+    assert all(999 not in r["values"] for r in t["rows"])
+
+
+def test_note_same_concept_with_other_labels_stays_separate(cur) -> None:
+    t = get_table(cur, NOTE)
+    assert [r["label"] for r in _rows(t, PPE)] == ["유형자산 합계", "기초 유형자산", "기말 유형자산"]
+    opening = _rows(t, PPE)[1]
+    assert opening["values"][0] == 900                      # 기초는 기간 시작 전날 잔액
+
+
+def test_note_negated_rows_keep_original_values(cur) -> None:
+    t = get_table(cur, NOTE)
+    dep = _rows(t, DEP) + _rows(t, f"{DEP}|{CLASS}=ifrs-full_BuildingsMember")
+    assert [(r["label"], r["negated"], r["values"][0]) for r in dep] == [
+        ("감가상각비", True, 200), ("건물 > 감가상각비", True, 150)]
+    assert not any(r["negated"] for r in t["rows"] if r["conceptId"] != DEP)
+
+
+def test_note_row_order_is_stable(cur) -> None:
+    a, b = get_table(cur, NOTE), get_table(cur, NOTE)
+    assert [r["rowKey"] for r in a["rows"]] == [r["rowKey"] for r in b["rows"]]
+
+
+def test_statement_rows_have_row_key_and_negated(cur) -> None:
+    t = get_table(cur, "20260320000001:D520000")
+    assert [(r["rowKey"], r["negated"]) for r in t["rows"]][-2:] == [
+        ("ifrs-full_CashAndCashEquivalents", False), ("ifrs-full_CashAndCashEquivalents", False)]
+    assert all(r["rowKey"] == r["conceptId"] for r in t["rows"])
+
+
+def test_note_correction_and_as_of_work_like_statements(cur) -> None:
+    from datetime import date
+    with pytest.raises(TableGone) as e:
+        get_table(cur, "20260514000009:D822100")
+    assert e.value.extra["supersededBy"] == "20260515000001:D822100"
+    with pytest.raises(TableNotFound):
+        get_table(cur, "20260515000001:D822100", as_of=date(2026, 3, 31))
+    q1 = get_table(cur, "20260515000001:D822100", as_of=date(2026, 5, 15))
+    assert q1["cols"][0] == "당기" and q1["rows"][0]["values"][0] == 2000
+
+
+@pytest.mark.parametrize("table_id", [
+    "20260318000001:D822100a",   # 정의 구조만 있는 하위 묶음
+    "20260318000001:D822105",    # 없는 role(별도 주석)
+    "20260318000001:U801300a",   # 회사 주석의 정의 구조만 있는 하위 묶음
+    "20260318000001:U801305",    # 없는 회사 주석
+    "20260318000001:X801300",    # D · U 말고 다른 글자
+])
+def test_note_not_found(cur, table_id: str) -> None:
+    with pytest.raises(TableNotFound):
+        get_table(cur, table_id)
+
+
+def test_note_tables_are_not_in_search_index(cur) -> None:
+    from stores.duckdb import xbrl
+    from stores.duckdb.search import TableIndex
+    index = TableIndex(cur, xbrl.same_matches(cur))
+    assert not any(":D8" in x.table["tableId"] or ":U8" in x.table["tableId"] for x in index.rows)
+
+
+def test_company_note_table(cur) -> None:
+    """회사가 만든 주석(U8)도 표준 주석과 같은 방법으로 만든다. role 주소가 회사 고유번호로 시작해도 코드만 본다."""
+    t = get_table(cur, "20260318000001:U801300")
+    assert (t["tableId"], t["title"], t["noteNo"], t["basis"]) == ("20260318000001:U801300", "선급비용", "7", "연결")
+    assert t["cols"] == ["당기말", "전기말"]
+    assert [(r["label"], r["rowKey"], r["values"]) for r in t["rows"]] == [
+        ("유동 선급비용", "ifrs-full_CurrentPrepaidExpenses", [120, 110])]
+
+
+def test_http_note_table(api) -> None:
+    res = api.post(f"/internal/v1/filings/tables/{NOTE}", json={"dataVersion": VERSION})
+    assert res.status_code == 200
+    row = res.json()["rows"][0]
+    assert row["rowKey"] == PPE and row["negated"] is False
