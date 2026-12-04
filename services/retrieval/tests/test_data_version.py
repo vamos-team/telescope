@@ -242,3 +242,19 @@ def test_slow_memo_does_not_block_other_keys(tmp_path: Path) -> None:
             t.join(5)
         assert results == ["대시보드", "색인", "색인", "색인"] and calls == [1]
     store.close()
+
+
+def test_limits_concurrent_queries(tmp_path: Path) -> None:
+    """한 번에 정해진 수만 실행한다(#426). 넘치면 앞의 조회가 끝날 때까지 기다린다."""
+    _make_db(tmp_path / "a.duckdb", "a")
+    store = DataVersionStore(Settings(internal_api_key="k", duckdb_local_root=str(tmp_path), duckdb_max_queries=1))
+    with store.lease(DataVersion(id=1, duckdb_path="a.duckdb")) as opened:
+        done: list[str] = []
+        with opened.slots:     # 실행 중인 조회가 자리를 쓰고 있다
+            t = threading.Thread(target=lambda: done.append(opened.cursor().execute("SELECT v FROM marker").fetchone()[0]))
+            t.start()
+            t.join(0.3)
+            assert t.is_alive() and done == []
+        t.join(5)
+        assert done == ["a"]
+    store.close()

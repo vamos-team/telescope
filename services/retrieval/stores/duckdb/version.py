@@ -40,6 +40,18 @@ class DataVersion(BaseModel):
     duckdb_path: str = Field(min_length=1, max_length=512)
 
 
+class LimitedCursor:
+    """동시에 실행하는 조회 수를 제한하는 커서. 여러 조회가 겹치면 DuckDB 메모리 상한을 넘겨 실패한다(#426).
+    실행(execute)하는 동안만 자리를 쓰고, 결과를 읽는 동안은 쓰지 않는다."""
+
+    def __init__(self, cursor: duckdb.DuckDBPyConnection, slots: threading.Semaphore) -> None:
+        self._cursor, self._slots = cursor, slots
+
+    def execute(self, *args: Any) -> duckdb.DuckDBPyConnection:
+        with self._slots:
+            return self._cursor.execute(*args)
+
+
 @dataclass
 class OpenVersion:
     """열린 판. 조회마다 cursor()로 새 연결을 받아 쓴다(같은 판을 여러 스레드가 함께 읽는다)."""
@@ -47,14 +59,15 @@ class OpenVersion:
     local_path: Path
     connection: duckdb.DuckDBPyConnection
     downloaded: bool
+    slots: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(1))
     cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
     lock: threading.Lock = field(default_factory=threading.Lock)     # memo_locks를 고칠 때만 잡는다
     memo_locks: dict[str, threading.Lock] = field(default_factory=dict)
     users: int = 0          # 지금 이 판을 쓰는 조회 수(DataVersionStore._lock 안에서만 바꾼다)
     retired: bool = False   # 목록에서 빠졌다. 쓰는 조회가 끝나면 닫는다
 
-    def cursor(self) -> duckdb.DuckDBPyConnection:
-        return self.connection.cursor()
+    def cursor(self) -> LimitedCursor:
+        return LimitedCursor(self.connection.cursor(), self.slots)
 
     def memo(self, key: str, build: Callable[[], Any]) -> Any:
         """이름(key)마다 한 번만 만들어 다시 쓴다. 잠금도 이름마다 따로라, 오래 걸리는 것(검색 색인)을 만드는 동안
@@ -162,7 +175,7 @@ class DataVersionStore:
                 local.unlink(missing_ok=True)
             raise DataVersionNotFound(f"판 파일을 열 수 없습니다: {e}", duckdbPath=version.duckdb_path) from e
         logger.info("DuckDB 판 %s를 열었습니다(%s).", version.id, version.duckdb_path)
-        return OpenVersion(version, local, con, downloaded)
+        return OpenVersion(version, local, con, downloaded, threading.Semaphore(self._settings.duckdb_max_queries))
 
     def _download(self, version: DataVersion, key: str) -> Path:
         folder = Path(self._settings.duckdb_cache_dir)

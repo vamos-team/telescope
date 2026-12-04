@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # Pod 상한(infra/k8s/retrieval.yaml)을 넘겨 OOMKilled가 난다(#370). 판이 여러 개 열리면 판마다 따로 든다.
     duckdb_memory_limit: str = "256MB"
     duckdb_threads: int = Field(default=2, ge=1)
+    # 판마다 동시에 실행하는 조회 수. 넘치면 앞의 조회가 끝날 때까지 기다린다. 여러 조회가 겹치면 위 메모리 상한을 넘겨 실패하고,
+    # CPU 0.5코어에서는 한 번에 하나씩이 가장 빨랐다(#426)
+    duckdb_max_queries: int = Field(default=1, ge=1)
     # 로컬 개발·테스트 전용: 설정하면 S3 대신 이 폴더 안의 파일을 duckdbPath(상대 경로)로 연다.
     duckdb_local_root: str | None = None
 
