@@ -46,6 +46,26 @@
 페이지가 필요한 목록은 `data`에 `{ content, page, size, totalElements, totalPages, hasNext }`를 담는다. `page`는 0부터 시작한다.
 요청 파라미터는 `?page=0&size=20`(기본 20, 최대 100)을 제안한다. 활동 로그처럼 개수가 정해진 목록은 배열을 그대로 담는다.
 
+### Swagger [현재] (#371)
+
+브라우저에서 API 목록을 보고 직접 호출할 수 있다.
+
+| 서비스 | 배포 주소 뒤에 붙일 경로 | 로컬 |
+|---|---|---|
+| research | `/api/v1/docs` | `http://localhost:8080/api/v1/docs` |
+| auth | `/api/v1/auth/docs` | `http://localhost:8081/api/v1/auth/docs` |
+| canvas | `/api/v1/canvases/docs` | `http://localhost:8082/api/v1/canvases/docs` |
+
+- 로그인 응답의 `accessToken`을 `Authorize`에 넣으면 인증이 필요한 API도 호출한다. 배포 주소에서는 한 번만 넣으면 세 화면에 모두 적용된다. 이미 열어 둔 화면은 새로고침한다.
+- 화면은 로그인 없이 열린다. `/internal` API는 나오지 않는다. 끄려면 `SWAGGER_ENABLED=false`를 준다.
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 서비스마다 자기 경로 아래에 화면을 둔다** (선택) | 지금 Ingress 경로로 바로 열리고 인프라를 바꾸지 않는다 |
+| (b) 한 화면에 세 서비스를 모은다 | 로컬에서는 포트가 달라 다른 서비스 명세를 읽지 못한다 |
+
+라이브러리는 `springdoc-openapi` 3.2.0이다. 3.2.1은 Spring Boot 4.2용이라 쓰지 않는다.
+
 ## 2. 에러 코드
 
 | 코드 | HTTP | 기본 메시지 | 언제 | 상태 |
@@ -514,6 +534,24 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 허용 형식(임시): `pdf, xlsx, xlsm, csv, pptx, html, htm, xml, txt, md, json`. 업로드 정책이 정해지면 바꾼다(루트 `AGENTS.md` 7장).
 - `GET /jobs/{jobId}`가 `SUCCEEDED`가 되면 `GET /api/v1/documents/{id}`로 카드 데이터(`Doc`)를 받는다. 업로드 문서는 그 캔버스 권한자(소유자·편집·보기)만 조회한다.
   `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다.
+
+#### 공시·IR 목록과 검색 [현재] (#366)
+
+`GET /api/v1/documents`는 적재된 공시·IR 문서를 발행일 최신순으로 돌려준다. 결정 이유는 `docs/backend/document.md` 9장.
+
+| 쿼리 | 설명 |
+|---|---|
+| `kind` | `dart`(공시 원문), `ir`, `prelim`(잠정실적), `ar`, `news`. 쉼표로 여러 개. 없으면 전체. `ar`·`news`는 아직 적재하지 않아 결과가 없다 |
+| `company` | `SKT`, `SKB`, `KT`, `LGU+`. 없으면 전체 |
+| `q` | 검색어. 회사 이름이 있으면 그 회사만 찾고, 나머지 낱말은 제목에 하나라도 있어야 한다. 맞은 낱말이 많은 순이 먼저다 |
+
+```json
+{ "data": [ { "doc": { "id": 41, "kind": "ir", "company": "SKT", "title": "SK텔레콤 2026년 1분기 실적발표", "publisher": "회사 IR",
+  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
+```
+
+- 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
+- 적재된 문서가 없으면 `200`과 빈 목록이다. 문서 내용(본문)은 검색하지 않는다.
 
 ### 7.4 재무 데이터 적재 (관리자) [결정] (#135)
 

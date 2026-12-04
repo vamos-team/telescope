@@ -233,7 +233,7 @@ flowchart LR
 ### 디렉토리 구조
 
 - `services/` — 독립 배포되는 서비스별 코드
-  - `frontend/` — Vue 3 + TypeScript + Vue Flow 프론트엔드 (브라우저 / Electron)
+  - `frontend/` — Vue 3 + TypeScript + Vue Flow 프론트엔드 (브라우저)
   - `auth/` — Spring Boot(Gradle, Java 21) 인증 서비스 · 로그인 · 사용자 관리 · JWT 발급
   - `canvas/` — Spring Boot 협업 캔버스 서비스 · 공유 권한 · WebSocket(STOMP) 실시간 협업
   - `research/` — Spring Boot 백엔드 API · 문서 · 작업 · 분석 · 예측 · 채팅 · 재무 데이터 적재
@@ -257,4 +257,4 @@ flowchart LR
 | 백엔드 API 규약 | [docs/backend/api-spec.md](docs/backend/api-spec.md) | 공통 응답·에러 코드, JWT 인증, 캔버스 권한, STOMP 실시간 동기화 규약 |
 | ERD (엔티티 정리) | [docs/erd/entities.md](docs/erd/entities.md) | PostgreSQL 8개 도메인 22개 엔티티 및 업무 흐름 |
 | 브랜드 BI 가이드 | [docs/brand/bi.md](docs/brand/bi.md) | 서비스명 Telescope 의미 및 캐릭터 스텔라(Stella) 가이드 |
-| 프론트엔드 실행 가이드 | [services/frontend/README.md](services/frontend/README.md) | 로컬 실행(`npm run dev`, Electron) 및 데모 흐름 확인 방법 |
+| 프론트엔드 실행 가이드 | [services/frontend/README.md](services/frontend/README.md) | 로컬 실행(`npm run dev`) 및 데모 흐름 확인 방법 |

@@ -1,0 +1,14 @@
+# 팀 공용 EFS. 포털이 만든 PV(finalproj-efs-p3-1)에 직접 묶는다(storageClassName 없음).
+# 클러스터에 있는 PVC와 같은 내용으로 두어, apply해도 바뀌는 것이 없게 한다.
+# 여러 파드가 함께 붙을 수 있고(ReadWriteMany) 크기는 쓴 만큼 늘어난다. 100Gi는 표시용이다.
+# 서비스마다 하위 폴더(subPath)를 나눠 쓴다. 예: ingestion-worker/work
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-efs
+  labels: { finalproj.skala-ai.com/created-by: portal }
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: finalproj-efs-p3-1
+  resources: { requests: { storage: 100Gi } }

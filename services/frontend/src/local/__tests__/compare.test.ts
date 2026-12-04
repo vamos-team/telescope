@@ -124,9 +124,13 @@ describe("서버 응답 변환 및 대시보드 주입 (D36)", () => {
       table_id: "20260318000532:D320000",
       rcept_no: "20260318000532",
       rcept_date: "2026-03-18",
-      header_rows: 2,
+      // raw가 없는 XBRL 표는 행 · 열로 원본 표를 만들어 넣는다(#379) → 머리 행 1줄
+      header_rows: 1,
       label_cols: 1,
-      raw: [],
+      raw: [
+        [["th", "", 1, 1, 0], ["th", "2025", 1, 1, 1], ["th", "2024", 1, 1, 2]],
+        [["td", "영업수익", 1, 1, 0], ["td", "17,099,213", 1, 1, 1], ["td", "17,940,600", 1, 1, 2]],
+      ],
     });
     expect(tbl.rows[0]).toMatchObject({
       conceptId: "dart_OperatingRevenue",

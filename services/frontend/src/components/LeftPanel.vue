@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 캔버스 왼쪽 사이드바: 근거 데이터(캔버스에 올라간 자료) / 메모(카드 메모 · 메모 카드 · 선 메모). 헤더 아래 플로팅 버튼으로 열고 닫음
 import { ref, computed } from "vue";
-import { api, docTitle, KIND_LABEL } from "../api";
+import { api, docTitle, KIND_LABEL, periodLabel } from "../api";
 import { useCanvas, memberOf } from "../stores/canvas";
 
 const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: [] }>();
@@ -20,7 +20,7 @@ const groups = computed(() => {
       let t: ReturnType<typeof api.tableInfo> | null = null;
       try { t = api.tableInfo(c.tableId); } catch { /* 원본 없음 또는 불러오는 중 */ }
       if (t) {
-        g["공시 표"].push({ id: c.id, title: t.title, sub: `${t.period || t.basis} · ${c.rows.length}행`, co: t.company, src: "dart" });
+        g["공시 표"].push({ id: c.id, title: t.title, sub: `${periodLabel(t.period) || t.basis} · ${c.rows.length}행`, co: t.company, src: "dart" });
       } else {
         const st = api.tableStatus(c.tableId);
         const title = st === "loading" || st === "idle" ? "표 불러오는 중…" : st === "error" ? "조회 실패" : "원본 없음";

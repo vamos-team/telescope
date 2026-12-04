@@ -1,9 +1,11 @@
 package com.telescope.research.document.controller;
 
+import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
 import com.telescope.research.document.service.DocumentService;
+import com.telescope.research.document.service.PublicDocumentListService;
 import com.telescope.common.auth.CurrentUserProvider;
 import com.telescope.common.response.ApiResponse;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * 문서 업로드와 조회. 규약은 {@code docs/backend/api-spec.md}의 문서 업로드 절.
@@ -34,6 +37,7 @@ import java.time.LocalDate;
 public class DocumentController {
 
     private final DocumentService documentService;
+    private final PublicDocumentListService listService;
     private final CurrentUserProvider currentUser;
 
     /**
@@ -60,6 +64,20 @@ public class DocumentController {
         } catch (IOException e) {
             throw new UncheckedIOException("업로드 파일을 읽지 못했습니다.", e);
         }
+    }
+
+    /**
+     * 적재된 공용 문서(공시·IR) 목록과 검색(#366). 사용자가 올린 문서는 나오지 않는다.
+     *
+     * @param kind    문서 종류({@code dart, ir, prelim, ar, news}). 쉼표로 여러 개. 없으면 전체
+     * @param company 회사. 없으면 전체
+     * @param q       검색어(회사 이름, 제목). 없으면 전체
+     */
+    @GetMapping
+    public ApiResponse<List<DocumentListItem>> list(@RequestParam(required = false) List<String> kind,
+                                                    @RequestParam(required = false) String company,
+                                                    @RequestParam(required = false) String q) {
+        return ApiResponse.success(listService.list(kind, company, q));
     }
 
     /** 문서 하나. 업로드 문서는 그 캔버스 권한자만 본다. */

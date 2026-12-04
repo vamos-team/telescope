@@ -256,7 +256,7 @@
 - **문제**: PR #284(#273)에서 질문 생성 결과에 `report`(제목·요지·쟁점별 절, 절마다 근거 ID)가 정식 필드로 들어왔고 화면 명세(7.3·7.4)도 받는다고 적었는데, research는 저장만 하고 응답에 싣지 않았다. 절의 근거 ID도 확인하지 않아 범위 밖 근거가 그대로 남을 수 있었다.
 - **결정**: 저장할 때 `report.sections[].cite`를 질문과 같은 범위(`QuestionScope`: 허용 문서와 넘긴 주장의 근거)로 거르고 근거가 남지 않은 절은 뺀다. 리포트가 객체가 아니면 `null`로 바꾼다. 뺀 수는 질문·가정과 함께 `dropped_cite_count`에 더한다. 조회(`GET /api/v1/analyses/{id}`)에는 같은 실행의 `report`를 싣는다. 리포트가 없던 이전 결과는 `null`이다.
 - job-shell 결과 확인(`REQUIRED_FIELDS`)에도 `report`(객체)를 더하고, 가짜 결과에 질문과 같은 근거만 쓰는 리포트를 넣었다.
-- 제목·요지의 숫자 검사는 ai가 이미 한다(`docs/ai/prediction.md` 3번). research는 근거 ID 범위만 다시 본다(C10과 같은 역할 분담).
+- 제목·요지의 숫자 검사는 ai가 이미 한다(`docs/ai/agent-prediction.md` 3번). research는 근거 ID 범위만 다시 본다(C10과 같은 역할 분담).
 
 | 후보 | 판단 |
 |---|---|

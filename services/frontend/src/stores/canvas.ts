@@ -5,6 +5,7 @@ import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
+import { tableColumnWithinQuarter } from "../local/server";
 import type { Question, Session } from "../local/ai";
 import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
@@ -28,6 +29,7 @@ let serverReload = 0;
 // 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
 let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
+let navAttempt = 0;  // 화면 이동(open · goHome · logout) 차례. 저장(flush)을 기다리는 동안 더 최근 이동이 있으면 앞 이동은 화면을 바꾸지 않는다(#360)
 let dashboardAttempt = 0;  // 대시보드 조회 요청 번호. 늦게 도착한 이전 응답이 최신 데이터·인증 상태를 덮지 않게
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
@@ -113,6 +115,150 @@ export const when = (iso: string) => {
 };
 // 캔버스 분기: 만들 때 고름. 예전 저장분은 기본 분기로 읽음
 export const QUARTERS = ["2025년 1분기", "2025년 2분기", "2025년 3분기", "2025년 4분기", "2026년 1분기", "2026년 2분기", "2026년 3분기", "2026년 4분기"];
+// 대시보드 값의 기간(2025 · 2025Q1 · 2025Q1-Q3)에 맞는 표 열. 날짜(col_periods)를 먼저 보고, 날짜가 없는 열만 라벨로 찾는다
+const pad2 = (n: number) => String(n).padStart(2, "0");
+export function matchPeriodCol(t: SourceTable, period: string): number {
+  const cps = t.col_periods;
+  const hasDate = (i: number) => !!(cps?.[i]?.start || cps?.[i]?.end);
+  const range = /^(\d{4})Q([1-4])-Q([1-4])$/.exec(period);
+  if (range) {
+    const [, y, sq, eq] = range;
+    const startYm = `${y}-${pad2((Number(sq) - 1) * 3 + 1)}`;
+    const endYm = `${y}-${pad2(Number(eq) * 3)}`;
+    if (cps?.length) {
+      const hit = cps.findIndex((cp) => !!cp && cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm));
+      if (hit >= 0) return hit;
+    }
+    const targetQ = quarterIndex(`${y}Q${eq}`);
+    const byAbs = t.cols.findIndex((col, i) => !hasDate(i) && col.includes("누적") && quarterIndex(col) === targetQ);
+    if (byAbs >= 0) return byAbs;
+    const byExact = t.cols.findIndex((col, i) => !hasDate(i) && col.includes(period));
+    if (byExact >= 0) return byExact;
+    const isRelative = (col: string) => quarterIndex(col) === undefined && !/\b\d{4}\b/.test(col);
+    const curCum = t.cols.findIndex((col, i) => !hasDate(i) && isRelative(col) && col.includes("당기") && col.includes("누적"));
+    if (curCum >= 0) return curCum;
+    return t.cols.findIndex((col, i) => !hasDate(i) && isRelative(col) && col.includes("누적"));
+  }
+  const singleQ = /^(\d{4})Q([1-4])$/.exec(period);
+  if (singleQ) {
+    const [, y, q] = singleQ;
+    const startYm = `${y}-${pad2((Number(q) - 1) * 3 + 1)}`;
+    const endYm = `${y}-${pad2(Number(q) * 3)}`;
+    if (cps?.length) {
+      const hit = cps.findIndex((cp) => !!cp && (
+        (cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm))
+        || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(endYm))
+      ));
+      if (hit >= 0) return hit;
+    }
+  }
+  const annual = /^(\d{4})$/.exec(period);
+  if (annual && cps?.length) {
+    const y = annual[1];
+    const hit = cps.findIndex((cp) => !!cp && (
+      (cp.start?.startsWith(`${y}-01`) && cp.end?.startsWith(`${y}-12`))
+      || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(`${y}-12`))
+    ));
+    if (hit >= 0) return hit;
+  }
+  const pq = quarterIndex(period);
+  return t.cols.findIndex((col, i) => {
+    if (hasDate(i)) return false;
+    const q = quarterIndex(col);
+    return (pq !== undefined && q !== undefined && q === pq) || col.includes(period);
+  });
+}
+
+const tableConcepts = (t: SourceTable) => {
+  const s = new Set<string>();
+  for (const r of t.rows) {
+    if (r.conceptId) s.add(r.conceptId);
+    if (r.stdConceptId) s.add(r.stdConceptId);
+  }
+  return s;
+};
+// 특정 표에서 (기간, 개념) 교차 셀의 숫자 값 목록을 꺼낸다. 매칭 열 · 행이 없거나 빈 셀(null)이 있으면 검증 불가(null)
+function cellValues(t: SourceTable, period: string, conceptId: string): number[] | null {
+  if (!conceptId) return null;
+  const col = matchPeriodCol(t, period);
+  if (col < 0) return null;
+  const rows = t.rows.filter((r) => r.conceptId === conceptId || r.stdConceptId === conceptId);
+  if (!rows.length) return null;
+  const vals: number[] = [];
+  for (const r of rows) {
+    const v = r.values[col] ?? null;
+    if (v === null) return null;
+    vals.push(v);
+  }
+  return vals;
+}
+type EvidenceSource = ReturnType<typeof panelEvidenceSources>["tables"][number];
+/** 대시보드 근거 표 고르기(#379). 같은 표(회사 · 기준 · 제목)가 공시마다 따로 오면(서버: 연간 공시마다 3개년 표)
+ *  실제 출처 셀의 기간 · 개념 · 단위 · 값이 일치하고, 기준 시점(cutoff) 안의 원본 공시는 대체 공시도 기준 시점 안에 있을 때만
+ *  다른 공시로 대체해 최소 장수만 남긴다. 확인할 수 없으면 원래 tableId를 유지한다 */
+export function pickEvidenceTables(loaded: { src: EvidenceSource; t: SourceTable | null }[], cutoff?: number) {
+  const groups = new Map<string, { src: EvidenceSource; t: SourceTable | null }[]>();
+  for (const x of loaded) {
+    const k = x.t ? `${x.t.company}|${x.t.basis}|${x.t.title}` : `missing|${x.src.tableId}`;
+    groups.set(k, [...(groups.get(k) ?? []), x]);
+  }
+  const out: { src: EvidenceSource; t: SourceTable | null }[] = [];
+  for (const g of groups.values()) {
+    if (g.length === 1 || !g[0].t) { out.push(...g); continue; }
+    const recent = [...g].sort((a, b) => (b.t!.rcept_date ?? b.t!.period).localeCompare(a.t!.rcept_date ?? a.t!.period));
+    const conceptsById = new Map(recent.map((x) => [x.src.tableId, tableConcepts(x.t!)]));
+    type Need = { orig: { src: EvidenceSource; t: SourceTable }; p: string; c: string; vals: number[] | null; origEligible: boolean };
+    const left = new Map<string, Need>();
+    for (const x of g) {
+      const cs = x.src.conceptIds.length ? x.src.conceptIds : [""];
+      for (const p of x.src.periods) {
+        const origCol = matchPeriodCol(x.t!, p);
+        const origEligible = cutoff !== undefined && origCol >= 0 && tableColumnWithinQuarter(x.t!, origCol, cutoff);
+        for (const c of cs) left.set(`${x.src.tableId}\0${p}\0${c}`, { orig: { src: x.src, t: x.t! }, p, c, vals: cellValues(x.t!, p, c), origEligible });
+      }
+    }
+    // 다른 공시로 대체할 때는 기간 · 개념 · 단위 · 셀 값이 모두 일치해야 하며, 기준 시점 안의 원본은 기준 시점 이후 공시로 대체하지 않는다
+    const covers = (x: { src: EvidenceSource; t: SourceTable | null }, need: Need) => {
+      const t = x.t!;
+      if (x.src.tableId === need.orig.src.tableId) {
+        return matchPeriodCol(t, need.p) >= 0 && (!need.c || conceptsById.get(x.src.tableId)!.has(need.c));
+      }
+      if (!need.vals || !t.unit || t.unit !== need.orig.t.unit) return false;
+      if (need.origEligible) {
+        const candCol = matchPeriodCol(t, need.p);
+        if (candCol < 0 || !tableColumnWithinQuarter(t, candCol, cutoff)) return false;
+      }
+      const candVals = cellValues(t, need.p, need.c);
+      return !!candVals && candVals.length === need.vals.length && candVals.every((v, i) => v === need.vals![i]);
+    };
+    // 남은 (기간, 개념) 출처를 가장 많이 채우는 표부터(같으면 최근 공시). 연간 3개년 표 5개 → 2025 · 2023 두 장
+    for (;;) {
+      const best = recent.map((x) => ({ x, covered: [...left.entries()].filter(([, need]) => covers(x, need)) }))
+        .reduce((a, b) => b.covered.length > a.covered.length ? b : a);
+      if (!best.covered.length) break;
+      best.covered.forEach(([k]) => left.delete(k));
+      const periods = [...new Set(best.covered.map(([, need]) => need.p))];
+      const conceptIds = [...new Set(best.covered.map(([, need]) => need.c).filter(Boolean))];
+      out.push({ src: { ...best.x.src, conceptIds, periods }, t: best.x.t });
+    }
+    // 어느 표에도 열 · 행이 없는 (기간, 개념) 쌍은 원래 출처 표로 남긴다(근거를 잃지 않게)
+    for (const x of g) {
+      const rest = [...left.entries()].filter(([, need]) => need.orig.src.tableId === x.src.tableId);
+      if (!rest.length) continue;
+      rest.forEach(([k]) => left.delete(k));
+      const periods = [...new Set(rest.map(([, need]) => need.p))];
+      const conceptIds = [...new Set(rest.map(([, need]) => need.c).filter(Boolean))];
+      const prev = out.find((o) => o.src.tableId === x.src.tableId);
+      if (prev) {
+        prev.src = { ...prev.src, periods: [...new Set([...prev.src.periods, ...periods])], conceptIds: [...new Set([...prev.src.conceptIds, ...conceptIds])] };
+      } else {
+        out.push({ src: { ...x.src, periods, conceptIds }, t: x.t });
+      }
+    }
+  }
+  return out;
+}
+
 export const DEFAULT_QUARTER = "2026년 1분기";
 export const quarterOf = (m?: CanvasMeta) => m?.quarter ?? DEFAULT_QUARTER;
 // 사람 찾기 (공유 창 · 새 캔버스 창): 입력이 비면 추천(같은 부서 먼저), 입력하면 사번 · 이름 · 부서로 찾음. 최대 6명
@@ -201,6 +347,7 @@ export const useCanvas = defineStore("canvas", {
     canvasId: "", canvasName: "",
     creating: false,  // 새 캔버스 창
     homePage: "pages" as "pages" | "members",  // 홈 오른쪽에 보일 것: 페이지 목록 또는 회원 관리(관리자, #230)
+    kickedOut: false,  // 삭제·권한 없음으로 홈에 밀려남: 주소 기록을 쌓지 않고 바꿔 뒤로가기가 그 캔버스로 되돌아가지 않게(#360)
     pendingMembers: null as number | null,  // 승인 대기 인원(관리자). 모르면 null
     log: [] as CanvasEvent[],  // 이 캔버스에서 서버로 보낸 이벤트 전체 (저장·재생용)
     saved: 0,  // 저장할 때마다 올려 목록을 다시 읽게 함
@@ -404,6 +551,8 @@ export const useCanvas = defineStore("canvas", {
         this.analyses = [];
         this.serverRole = null;
         console.error("캔버스 열기 실패", err);
+        // 없는 캔버스·권한 없음(주소로 직접 들어온 경우 포함)은 홈으로. 연결 오류는 화면을 두고 재접속을 기다린다
+        if (err instanceof SyncError && (err.status === 403 || err.status === 404)) { await this.goHome(true); this.error = "캔버스가 없거나 볼 권한이 없습니다."; return; }
         this.error = "캔버스를 열지 못했습니다. 권한이 없거나 연결이 끊겼을 수 있습니다.";
         return;
       }
@@ -539,7 +688,7 @@ export const useCanvas = defineStore("canvas", {
     async onNotice(n: CanvasNotice) {
       if (String(n.canvasId) !== this.canvasId) return;
       if (n.type === "role_changed") { this.serverRole = n.role ?? null; this.serverShares = null; return; }
-      await this.goHome();
+      await this.goHome(true);
       this.error = n.type === "deleted" ? "캔버스가 삭제되었습니다." : "이 캔버스를 볼 권한이 없습니다.";
     },
     /** 서버 모드: 캔버스의 실시간 연결을 열고 서버에서 읽는다. */
@@ -557,7 +706,6 @@ export const useCanvas = defineStore("canvas", {
         onConnected: () => { this.reloadFromServer(); },  // 재접속하면 놓친 변경이 있을 수 있어 다시 읽음
         onDisconnected: () => { this.onRealtimeDisconnected(); },
       });
-      try { sessionStorage.setItem(KEY + ":canvas", id); } catch { /* 무시 */ }
       await this.reloadFromServer();
     },
     /** 서버 모드: 실시간 연결과 대기열을 닫는다(캔버스를 닫거나 바꿀 때). */
@@ -607,7 +755,6 @@ export const useCanvas = defineStore("canvas", {
     enter(result: AuthResult) {
       setAccessToken(result.accessToken);
       this.setServerUser(result.user);
-      return this.restoreCanvas();
     },
     setServerUser(u: AuthUser) {
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
@@ -635,30 +782,32 @@ export const useCanvas = defineStore("canvas", {
       const m = memberByEmployeeNo(employeeNo); if (!m) return false;
       this.user = { id: m.id, employeeNo: m.employeeNo, name: m.name, dept: m.dept, job: m.job }; this.author = m.name;
       try { sessionStorage.setItem(KEY + ":user", JSON.stringify(this.user)); } catch { /* 무시 */ }
-      return this.restoreCanvas();  // 로그인하면 캔버스 홈. 새로고침이면 보던 캔버스로
+      // 들어간 뒤 열 화면(주소 hash)은 App이 고른다(#360)
     },
-    restoreCanvas() {
-      try {
-        const id = sessionStorage.getItem(KEY + ":canvas");
-        if (id && (SYNC_MODE === "server" ? /^[1-9]\d*$/.test(id) : this.canvases.some((m) => m.id === id))) return this.open(id);
-      } catch { /* 무시 */ }
+    /** 주소로 들어온 캔버스 ID가 열 수 있는 모양인지(서버: 양의 정수, local: 저장된 캔버스) */
+    canOpen(id: string) {
+      // 서버 ID는 Java Long(양수, 최대 9223372036854775807). 범위를 넘으면 서버가 400을 주므로 홈으로 보낸다
+      if (SYNC_MODE === "server") return /^[1-9]\d{0,18}$/.test(id) && (id.length < 19 || id <= "9223372036854775807");
+      return this.canvases.some((m) => m.id === id);
     },
     /** 관리자: 승인 대기 인원을 다시 센다(홈 왼쪽 메뉴 `회원 관리` 옆 숫자). 실패하면 숫자를 비운다 */
     async loadPendingCount() {
       try { this.pendingMembers = (await fetchMembers("PENDING")).length; } catch { this.pendingMembers = null; }
     },
-    async goHome() {
-      await this.flush(); this.syncCurrentPreview(); this.save(); this.reset(); this.canvasId = ""; this.canvasName = "";
-      try { sessionStorage.removeItem(KEY + ":canvas"); } catch { /* 무시 */ }
+    async goHome(kicked = false) {
+      const n = ++navAttempt;
+      await this.flush(); if (n !== navAttempt) return;  // 저장은 끝까지 하되, 그 사이 다른 이동이 있었으면 화면을 닫지 않는다
+      this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked && !!this.canvasId; this.canvasId = ""; this.canvasName = "";
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
+      navAttempt++;  // 저장 중인 open · goHome이 로그아웃 뒤에 화면을 바꾸지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
       if (SYNC_MODE === "server") setAccessToken(null);
-      try { sessionStorage.removeItem(KEY + ":user"); sessionStorage.removeItem(KEY + ":canvas"); } catch { /* 무시 */ }
+      try { sessionStorage.removeItem(KEY + ":user"); } catch { /* 무시 */ }
     },
     async restoreUser() {  // 새로고침: server 모드는 저장된 토큰으로 본인 조회, local 모드는 저장된 사번
       if (SYNC_MODE === "server") {
@@ -678,7 +827,6 @@ export const useCanvas = defineStore("canvas", {
         this.restoring = false;
         if (accessToken() !== token) return;
         this.setServerUser(me);
-        return this.restoreCanvas();
       }
       // 예전 저장분은 { id: 사번 } 모양
       try { const u = JSON.parse(sessionStorage.getItem(KEY + ":user") ?? "null"); const no = u?.employeeNo ?? u?.id; if (typeof no === "string") return this.login(no); } catch { /* 무시 */ }
@@ -726,16 +874,16 @@ export const useCanvas = defineStore("canvas", {
       this.save();
       const all = readAll(), x = all[this.canvasId];
       if (x) { x.meta = { ...x.meta, quarter: opt.quarter ?? DEFAULT_QUARTER, share: Object.fromEntries(members.map((m) => [String(m.id), m.role])) }; writeAll(all); this.saved++; }
-      try { sessionStorage.setItem(KEY + ":canvas", this.canvasId); } catch { /* 무시 */ }
     },
     async open(id: string) {
+      const n = ++navAttempt;  // 같은 캔버스로 돌아와도 차례를 올려 저장 중인 앞선 goHome을 무효로 한다
       if (id === this.canvasId) return;
-      await this.flush(); this.syncCurrentPreview(); this.save();
+      await this.flush(); if (n !== navAttempt) return;
+      this.syncCurrentPreview(); this.save();
       if (SYNC_MODE === "server") { this.reset(); await this.openServer(id); return; }
       const x = readAll()[id]; if (!x) return;
       this.reset();
       this.canvasId = id; this.canvasName = x.meta.name;
-      try { sessionStorage.setItem(KEY + ":canvas", id); } catch { /* 무시 */ }
       for (const d of x.uploads ?? []) if (!api.docs.has(d.id)) api.registerDoc(d);  // 업로드 문서를 같은 ID로 다시 등록 (카드보다 먼저)
       migrate(x);
       Object.assign(this, { cards: x.cards, links: x.links, seq: x.seq, activity: x.activity, log: x.log, analyses: this.readAnalyses() });
@@ -777,7 +925,7 @@ export const useCanvas = defineStore("canvas", {
         this.serverPreviews = restPreviews;
         const { [id]: _removedLoading, ...restLoading } = this.previewLoading;
         this.previewLoading = restLoading;
-        if (id === this.canvasId) await this.goHome();
+        if (id === this.canvasId) await this.goHome(true);
         return;
       }
       const all = readAll(); if (!all[id] || roleOf(all[id].meta, this.user) !== "owner") return;
@@ -1082,66 +1230,22 @@ export const useCanvas = defineStore("canvas", {
       const cardIds: string[] = [];
       const hasLink = (a: string, b: string) => this.links.some((l) => (l.source === a && l.target === b) || (l.source === b && l.target === a));
       const dashAlive = () => this.cards.some((c) => c.id === dashCardId && c.kind === "dash");
-      for (const src of tables) {
+      // 원본 표를 먼저 다 받아 같은 표의 여러 공시 중 필요한 것만 남긴다(#379)
+      const loaded = await Promise.all(tables.map((src) => api.table(src.tableId).then((t) => ({ src, t }), () => ({ src, t: null }))));
+      for (const { src, t: got } of pickEvidenceTables(loaded, quarterIndex(this.pageQuarter))) {
         if (this.sessionId !== sid || !dashAlive()) break;
         const idx = created + failed;
         // 대시보드 카드 왼쪽에 세로로 나열(근거는 항상 왼쪽에 달림)
         const pos = { x: dash.x - 520, y: dash.y + idx * 240 };
         try {
-          const tbl = await api.table(src.tableId);
-          if (this.sessionId !== sid || !dashAlive()) break;
+          if (!got) throw new Error("원본 표를 받지 못함");
+          const tbl = got;
           const concepts = new Set(src.conceptIds);
           const matchedRows = tbl.rows
             .filter((r) => (r.conceptId && concepts.has(r.conceptId)) || (r.stdConceptId && concepts.has(r.stdConceptId)))
             .map((r) => r.r);
           const rows = matchedRows.length ? matchedRows : tbl.rows.map((r) => r.r);
           const cols = tbl.cols.map((_, i) => i);
-          const pad2 = (n: number) => String(n).padStart(2, "0");
-          const matchPeriodCol = (t: SourceTable, period: string): number => {
-            const cps = t.col_periods;
-            const range = /^(\d{4})Q([1-4])-Q([1-4])$/.exec(period);
-            if (range) {
-              const [, y, sq, eq] = range;
-              const startYm = `${y}-${pad2((Number(sq) - 1) * 3 + 1)}`;
-              const endYm = `${y}-${pad2(Number(eq) * 3)}`;
-              if (cps?.length) {
-                const hit = cps.findIndex((cp) => !!cp && cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm));
-                if (hit >= 0) return hit;
-              }
-              const byYear = t.cols.findIndex((col) => col.includes(y) && col.includes("누적"));
-              if (byYear >= 0) return byYear;
-              const curCum = t.cols.findIndex((col) => col.includes("당기") && col.includes("누적"));
-              if (curCum >= 0) return curCum;
-              return t.cols.findIndex((col) => col.includes("누적") || col.includes(period));
-            }
-            const singleQ = /^(\d{4})Q([1-4])$/.exec(period);
-            if (singleQ) {
-              const [, y, q] = singleQ;
-              const startYm = `${y}-${pad2((Number(q) - 1) * 3 + 1)}`;
-              const endYm = `${y}-${pad2(Number(q) * 3)}`;
-              if (cps?.length) {
-                const hit = cps.findIndex((cp) => !!cp && (
-                  (cp.start?.startsWith(startYm) && cp.end?.startsWith(endYm))
-                  || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(endYm))
-                ));
-                if (hit >= 0) return hit;
-              }
-            }
-            const annual = /^(\d{4})$/.exec(period);
-            if (annual && cps?.length) {
-              const y = annual[1];
-              const hit = cps.findIndex((cp) => !!cp && (
-                (cp.start?.startsWith(`${y}-01`) && cp.end?.startsWith(`${y}-12`))
-                || (cp.type === "instant" && (cp.end ?? cp.start)?.startsWith(`${y}-12`))
-              ));
-              if (hit >= 0) return hit;
-            }
-            const pq = quarterIndex(period);
-            return t.cols.findIndex((col) => {
-              const q = quarterIndex(col);
-              return (pq !== undefined && q !== undefined && q === pq) || col.includes(period);
-            });
-          };
           const neededCols = [...new Set(src.periods.map((p) => matchPeriodCol(tbl, p)).filter((i) => i >= 0))];
           const vcol = neededCols[0] ?? (cols[0] ?? 0);
           // 기존 독립 사용자 표는 재사용하지 않고 보존한다(저장·재열기 뒤에도 근거 접기가 사용자 표를 지우지 않고 자동 근거 표만 정리하도록).

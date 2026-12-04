@@ -2,7 +2,7 @@
 // 홈 화면 페이지 타일의 캔버스 축소 미리보기.
 // 실제 캔버스 카드(공시 표 · 문서 · 메모 · 비교 · 시각화 · 대시보드)와 연결선을 비율에 맞춰 그대로 축소 렌더링한다.
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { api, docTitle, KIND_LABEL, type Doc, type SourceTable } from "../api";
+import { api, docTitle, KIND_LABEL, periodLabel, type Doc, type SourceTable } from "../api";
 import { panelOf } from "../local/dashboard";
 import { memberOf } from "../stores/canvas";
 import DashPanel from "./DashPanel.vue";
@@ -152,7 +152,7 @@ const compareMap = computed(() => {
               <span class="co">공시 {{ tableInfoOf(item.card.tableId)!.company }}</span>
               <div class="t">
                 <b>{{ tableInfoOf(item.card.tableId)!.title }}</b>
-                <small>{{ tableInfoOf(item.card.tableId)!.basis }} / {{ tableInfoOf(item.card.tableId)!.period || tableInfoOf(item.card.tableId)!.rcept_no }}</small>
+                <small>{{ tableInfoOf(item.card.tableId)!.basis }} / {{ periodLabel(tableInfoOf(item.card.tableId)!.period) || tableInfoOf(item.card.tableId)!.rcept_no }}</small>
               </div>
             </header>
             <div class="tw">

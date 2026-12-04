@@ -69,7 +69,7 @@
 | `asOfDate` | date | ✓ | 검토와 같은 값 |
 | `dataVersion` | `{ id, duckdbPath }` \| null | | 검토와 같은 판 |
 | `allowedDocuments[]` | 2.1과 같음 | | 검토와 같은 목록 |
-| `review` | object | ✓ | research가 고른 검토 결과(A10). agent는 `claims[]`와 그 `evidence[]`, `insights[].facts[]`를 쓴다. 근거마다 `publishedDate`가 있어야 인용할 수 있다(prediction.md 3.8) |
+| `review` | object | ✓ | research가 고른 검토 결과(A10). agent는 `claims[]`와 그 `evidence[]`, `insights[].facts[]`를 쓴다. 근거마다 `publishedDate`가 있어야 인용할 수 있다(agent-prediction.md 3.8) |
 
 - [제안] `userInput`(질문 기준, string \| null)을 더할지 정한다(agent-pipeline.md 2.6 G7).
 - 대상 회사는 요청에 없다. agent 설정으로 고정한다(G5, 기본 SKT).
@@ -98,7 +98,7 @@
 | `review.claims[]` | `{ id, text, from, source, cardId?, tags[], company?, verdict, need?, evidence[] }` | 주장과 판정. 근거를 모두 잃은 주장은 `부족` | [현재] 계약 |
 | `review.claims[].evidence[]` | `{ cite, label, source, publishedDate, fit, ok }` | 최대 4개. `label`·`source`·`publishedDate`는 코드가 근거 줄에서 붙인다 | [현재] 계약 |
 | `review.findings[]` | `{ cardId, level, text, ref? }` | 캔버스 지적. `level`: `bad` \| `warn` | [현재] 계약 |
-| `review.insights[]` | `{ id, title, facts[], ai }` | `facts[]`: `{ text, cite, publishedDate }` 모두 필수(2026-12-01, prediction.md 3.8). 숫자와 cite·발행일은 코드가 붙인다. 여러 값을 합친 계산은 같은 표면 비교 열 셀, 다른 공시를 섞으면 발행일이 가장 늦은 근거를 cite로 단다. `ai`는 해석 글(숫자 검사에 걸리면 빈 문자열) | [목표] 계약. agent 검토 파이프라인은 아직 없다. 프론트 로컬 목업(`services/frontend/src/local/ai.ts`)은 `publishedDate`를 붙이지 않고 비교·연간 인사이트의 `cite`도 빠진다. 이런 사실은 질문 단계에서 인용할 수 없다(prediction.md 3.8) |
+| `review.insights[]` | `{ id, title, facts[], ai }` | `facts[]`: `{ text, cite, publishedDate }` 모두 필수(2026-12-01, agent-prediction.md 3.8). 숫자와 cite·발행일은 코드가 붙인다. 여러 값을 합친 계산은 같은 표면 비교 열 셀, 다른 공시를 섞으면 발행일이 가장 늦은 근거를 cite로 단다. `ai`는 해석 글(숫자 검사에 걸리면 빈 문자열) | [목표] 계약. agent 검토 파이프라인은 아직 없다. 프론트 로컬 목업(`services/frontend/src/local/ai.ts`)은 `publishedDate`를 붙이지 않고 비교·연간 인사이트의 `cite`도 빠진다. 이런 사실은 질문 단계에서 인용할 수 없다(agent-prediction.md 3.8) |
 | `review.note` | string | 정리 글(Markdown, 근거 ID 포함) | [현재] 계약 |
 | `meta` | object | 2.6 | [제안] |
 
@@ -127,7 +127,7 @@
 |---|---|---|---|
 | `schemaVersion` | number | 지금 `1` | [현재] 계약 |
 | `report` | `{ title, summary, sections[] }` | 애널리스트 리포트 본문. `title`은 공백 포함 28자 이내. `sections[]`: `{ heading, body, cite[] }`. 숫자와 `cite`는 질문과 같은 규칙으로 확인(어긴 제목·요지는 빈 문자열, 어긴 절은 제외) | [제안] 정식 필드. job-shell 반환 확인(`results.py`)은 아직 이 키를 보지 않는다 |
-| `questions[]` | `{ topic, tags[], q, why, level, cite[] }` | `level`: `높음` \| `보통`, `높음`이 먼저. `cite`는 검토 결과의 cite(주장 근거·사실)와 허용 문서 `doc:{id}`만(prediction.md 3.8). research는 발행일을 이 둘에서 찾아 C9를 확인한다(제안) | [현재] 계약 |
+| `questions[]` | `{ topic, tags[], q, why, level, cite[] }` | `level`: `높음` \| `보통`, `높음`이 먼저. `cite`는 검토 결과의 cite(주장 근거·사실)와 허용 문서 `doc:{id}`만(agent-prediction.md 3.8). research는 발행일을 이 둘에서 찾아 C9를 확인한다(제안) | [현재] 계약 |
 | `assumptions[]` | `{ tag, name, value, cite, period, publishedDate }` | 대상 회사 기준 분기 공시 원본값. LLM을 거치지 않는다. 사용자 수정값은 쓰지 않는다 | [현재] 계약 |
 | `meta` | object | 2.6. `signals` 포함 | [제안] |
 
@@ -158,7 +158,7 @@
 | `blankedTexts[]` | string | 둘 다 | 숫자 검사로 비운 글의 위치(예: `insights.moves.ai`) |
 | `dataVersionId` | number \| null | 둘 다 | 실제로 읽은 판 |
 | `warnings[]` | string | 둘 다 | 사용자에게 보여도 되는 문장(예: "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다.") |
-| `signals` | object | 질문 | 신호 보고서(prediction.md 3.4): 모델 `backend`·`name`·`revision`, 투자의견·목표가 방향·예상 상승률·서프라이즈·리포트 종류, 상위 근거 유형, 의제, 주목 칸·문장(cite), `missingInputs`(주가·직전 리포트·잠정실적) |
+| `signals` | object | 질문 | 신호 보고서(agent-prediction.md 3.4): 모델 `backend`·`name`·`revision`, 투자의견·목표가 방향·예상 상승률·서프라이즈·리포트 종류, 상위 근거 유형, 의제, 주목 칸·문장(cite), `missingInputs`(주가·직전 리포트·잠정실적) |
 
 ### 2.7 실패 문구 (`errorMessage`) [제안]
 
