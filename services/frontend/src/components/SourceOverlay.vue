@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 원본 표 오버레이: 병합 셀 그대로 렌더링하고, 행 드래그/Shift+클릭으로 범위를 고른다.
 import { ref, watch, computed } from "vue";
-import { api, filingAfterCutoff, periodLabel, type SearchResult, type SourceTable } from "../api";
+import { api, companyLabel, filingAfterCutoff, parseTableTitle, periodLabel, type SearchResult, type SourceTable } from "../api";
 import { useCanvas, type TableCard } from "../stores/canvas";
 import PeriodPicker from "./PeriodPicker.vue";
 import { canConvertTable, displayUnitLabel, formatRawCell } from "./tableUnit";
@@ -40,10 +40,29 @@ watch(() => props.tableId, async (id) => {
 const matchSet = computed(() => new Set(props.match));
 const convertible = computed(() => !!t.value && canConvertTable(t.value));
 const unitLabel = computed(() => t.value ? displayUnitLabel(t.value.unit, cv.unit, convertible.value) : "");
+const titleInfo = computed(() => t.value ? parseTableTitle(t.value.table_id, t.value.title, t.value.title_detail) : null);
 const currentPeriod = computed(() => t.value ? (periodLabel(t.value.period) || t.value.period) : "");
+const headerMeta = computed(() => {
+  if (!t.value || !titleInfo.value) return "";
+  return [
+    t.value.basis ? `${t.value.basis} 기준` : "",
+    titleInfo.value.detail,
+    unitLabel.value ? `단위 ${unitLabel.value}` : "",
+    t.value.rcept_no ? `접수번호 ${t.value.rcept_no}` : "",
+  ].filter(Boolean).join(" / ");
+});
 const periodOptions = computed(() => {
   if (!props.cardId && props.versions && props.versions.length > 1) {
-    return props.versions.map((v) => ({ value: v.table_id, label: periodLabel(v.period) || v.period }));
+    const counts = new Map<string, number>();
+    for (const v of props.versions) {
+      const p = periodLabel(v.period) || v.period;
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    return props.versions.map((v) => {
+      const p = periodLabel(v.period) || v.period;
+      const sd = (counts.get(p) ?? 0) > 1 ? parseTableTitle(v.table_id, v.title, v.title_detail).shortDetail : "";
+      return { value: v.table_id, label: sd ? `${p} (${sd})` : p };
+    });
   }
   return t.value && currentPeriod.value ? [{ value: t.value.table_id, label: currentPeriod.value }] : [];
 });
@@ -68,8 +87,12 @@ function add() {
   <div v-if="t" class="scrim" :class="{ top: pick }" @pointerup="dragging = false">
     <div class="overlay" role="dialog" :aria-label="t.title">
       <header>
-        <h2>{{ t.company }} · {{ t.title }} <small>{{ currentPeriod }}</small></h2>
-        <p>{{ t.basis }} 기준 / 단위 {{ unitLabel }} / 접수번호 {{ t.rcept_no }}</p>
+        <h2 class="ftitle">
+          <span class="co-tag" :data-co="t.company">{{ companyLabel(t.company) }}</span>
+          <span class="tt">{{ titleInfo!.name }}</span>
+          <span v-if="t.basis" class="basis-tag" :data-basis="t.basis">{{ t.basis }}</span>
+        </h2>
+        <p>{{ headerMeta }}</p>
         <button type="button" class="x" aria-label="닫기" title="닫기" @click="emit('close')">✕</button>
       </header>
       <div class="cols">

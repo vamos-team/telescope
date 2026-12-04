@@ -27,22 +27,47 @@ it("raw가 빈 서버 표는 행 · 열로 원본 표를 만든다", () => {
     ["", "3Q26 누적", "3Q25 누적"], ["투자활동현금흐름", "-1", "123.4567"], ["  유형자산의 취득", "-1,234,567", ""]]);
 });
 
-it("같은 표의 여러 공시는 가장 최근 하나만, 점수 순서는 그대로 · 이전 시점은 versions에 보존", () => {
+it("같은 표의 여러 공시는 정규화 표 이름으로 한 줄에 묶고, 이전 시점은 versions에 보존", () => {
   const r = (table_id: string, title: string, period: string, basis = "연결"): SearchResult =>
     ({ table_id, company: "SKT", title, basis, period, unit: "원", score: 1, hits: [] });
-  const out = latestPerTable([r("a", "현금흐름표, 간접법", "2025-12-31"), r("b", "재무상태표", "2026-06-30"),
-    r("c", "현금흐름표, 간접법", "2026-09-30"), r("d", "현금흐름표, 간접법", "2026-06-30", "별도")]);
-  expect(out.map((x) => [x.table_id, x.title])).toEqual([["c", "연결 현금흐름표, 간접법"], ["b", "연결 재무상태표"], ["d", "별도 현금흐름표, 간접법"]]);
-  expect(out[0].versions?.map((v) => [v.table_id, v.period])).toEqual([["c", "2026-09-30"], ["a", "2025-12-31"]]);
+  const out = latestPerTable([
+    r("20250318000001:D520000", "현금흐름표, 간접법", "2025-12-31"),
+    r("20260814000001:D210000", "재무상태표, 유동/비유동법", "2026-06-30"),
+    r("20261114000001:D520000", "현금흐름표, 간접법", "2026-09-30"),
+    r("20260814000002:D520005", "현금흐름표, 간접법", "2026-06-30", "별도"),
+    // 시기별 표기 차이("손익계산서, 성격별 분류" vs "손익계산서(성격별) - 연결")도 한 줄로 합침
+    r("20260318000003:D320000", "손익계산서, 성격별 분류", "2025-12-31"),
+    r("20250318000003:D320000", "손익계산서(성격별) - 연결", "2024-12-31"),
+  ]);
+  expect(out.map((x) => [x.table_id, x.basis, x.title, x.title_detail])).toEqual([
+    ["20261114000001:D520000", "연결", "현금흐름표", "간접법"],
+    ["20260814000001:D210000", "연결", "재무상태표", "유동/비유동법"],
+    ["20260814000002:D520005", "별도", "현금흐름표", "간접법"],
+    ["20260318000003:D320000", "연결", "손익계산서", "성격별 분류"],
+  ]);
+  expect(out[0].versions?.map((v) => [v.table_id, v.period])).toEqual([
+    ["20261114000001:D520000", "2026-09-30"],
+    ["20250318000001:D520000", "2025-12-31"],
+  ]);
   expect(out[1].versions).toBeUndefined();
+  expect(out[3].versions?.map((v) => v.period)).toEqual(["2025-12-31", "2024-12-31"]);
 });
 
-it("영어 제목은 표 코드로 한글, 시점은 분기 · 연도로", async () => {
-  const { tableTitle, periodLabel } = await import("../api");
-  expect(tableTitle("20220310000123:D320000", "Income statement, by nature of expense - Consolidated financial statements")).toBe("손익계산서, 성격별 분류");
-  expect(tableTitle("20220310000123:D320005", "Income statement, by nature of expense - Separate financial statements")).toBe("손익계산서, 성격별 분류");
+it("영어·한글 표 제목을 간결한 이름과 분류 상세로 정규화하고, 시점은 분기 · 연도로", async () => {
+  const { companyLabel, parseTableTitle, tableTitle, periodLabel } = await import("../api");
+  expect([companyLabel("SK브로드밴드"), companyLabel("SKT"), companyLabel("LGU+")]).toEqual(["SKB", "SKT", "LGU+"]);
+  expect(parseTableTitle("20220310000123:D320000", "Income statement, by nature of expense - Consolidated financial statements"))
+    .toEqual({ name: "손익계산서", detail: "성격별 분류", shortDetail: "성격별" });
+  expect(parseTableTitle("20220310000123:D320005", "Income statement, by nature of expense - Separate financial statements"))
+    .toEqual({ name: "손익계산서", detail: "성격별 분류", shortDetail: "성격별" });
+  expect(parseTableTitle("20241114000001:D310000", "손익계산서 - 연결"))
+    .toEqual({ name: "손익계산서", detail: "기능별 분류", shortDetail: "기능별" });
+  expect(parseTableTitle("20260318000001:D210000", "재무상태표, 유동/비유동법"))
+    .toEqual({ name: "재무상태표", detail: "유동/비유동법", shortDetail: "유동/비유동법" });
   expect(tableTitle("x:D999990", "Unknown statement")).toBe("Unknown statement");
-  expect(tableTitle("x:D320000", "손익계산서, 성격별 분류")).toBe("손익계산서, 성격별 분류");
+  expect(tableTitle("SKT_2026Q1:1:1", "연결손익계산서")).toBe("손익계산서");
+  expect(tableTitle("KT_2026Q1:0:1", "2-1. 연결 재무상태표")).toBe("2-1. 재무상태표");
+  expect(tableTitle("KT_2026Q1:2:1", "22. 영업비용 (연결)")).toBe("22. 영업비용");
   expect([periodLabel("2026-09-30"), periodLabel("2023-12-31"), periodLabel("당분기"), periodLabel("")]).toEqual(["3Q26", "2023", "당분기", ""]);
 });
 

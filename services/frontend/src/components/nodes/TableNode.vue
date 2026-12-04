@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 캔버스 위 원본 슬라이스 카드. 원본 값은 store의 SourceTable, 편집은 card.edits 레이어.
 import { computed, ref, watch } from "vue";
-import { api, isTableMissingError, periodLabel, shown, type SourceTable } from "../../api";
+import { api, companyLabel, isTableMissingError, parseTableTitle, periodLabel, shown, type SourceTable } from "../../api";
 import { finVersion } from "../../local/dart";
 import { useCanvas, type TableCard } from "../../stores/canvas";
 import CardMemo from "./CardMemo.vue";
@@ -56,6 +56,10 @@ function cycleSort(key: string | number) {
   else cv.sortCard(card.value.id, null);
 }
 // 표시 단위: 원본 그대로 또는 십억원 환산 (편집은 원본 단위로 되돌려 저장, 비금액 셀은 환산 제외)
+const titleInfo = computed(() => t.value ? parseTableTitle(t.value.table_id, t.value.title, t.value.title_detail) : null);
+const cardSub = computed(() => t.value && titleInfo.value
+  ? [t.value.basis, titleInfo.value.shortDetail, periodLabel(t.value.period) || t.value.rcept_no].filter(Boolean).join(" · ")
+  : "");
 const unitLabel = computed(() => t.value ? displayUnitLabel(t.value.unit, cv.unit, canConvertTable(t.value)) : "");
 // 값 없는 칸 · 찾지 못한 행 · 옮기지 못한 수정값 (api-spec 8장, 카드 바닥에 따로 표시)
 const status = computed(() => t.value ? cardStatus(t.value, card.value) : { lostRows: 0, lostEdits: 0, missingCells: 0 });
@@ -77,7 +81,7 @@ function edit(r: number, c: number, e: Event) {
   <section v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <template v-if="t"><span class="co">공시 {{ t.company }}</span><div class="t"><b>{{ t.title }}</b><small>{{ t.basis }} / {{ periodLabel(t.period) || t.rcept_no }}</small></div>
+      <template v-if="t"><span class="co">공시 {{ companyLabel(t.company) }}</span><div class="t"><b>{{ titleInfo!.name }}</b><small>{{ cardSub }}</small></div>
         <button class="nodrag txt" @click="cv.openSource(card.tableId, [], card.id)" title="원본 표에서 행 고르기">원본</button></template>
       <template v-else><span class="co">공시</span><div class="t"><b>{{ loadErr === "error" ? "조회 실패" : loadErr === "missing" ? "원본 없음" : "공시 표" }}</b><small>{{ card.tableId }}</small></div></template>
       <button v-if="!isPureDashEvidence" class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>

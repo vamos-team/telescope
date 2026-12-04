@@ -6,7 +6,7 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed } from "vue";
-import { api, defaultFilingVersion, docTitle, KIND_LABEL, periodLabel, sortFilingsByCutoff, type SearchResult, type Doc } from "../api";
+import { api, companyLabel, defaultFilingVersion, docTitle, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { FILING_SYNC_MODE } from "../sync/config";
 import { LAYOUT, SOURCE_TABS, panelOf, type SourceTab } from "../local/dashboard";
@@ -114,11 +114,23 @@ const docSub = (d: Doc) => [KIND_LABEL[d.kind], d.company, date(d.date)].filter(
 // 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로.
 // 기본 버전과 목록 순서는 페이지 기준 시점에 맞는 공시를 먼저 보여 준다(기준 시점 이후 안내는 원본 창에서 표시)
 const filingPeriod = (r: SearchResult) => periodLabel(r.period);
+const filingName = (r: SearchResult) => parseTableTitle(r.table_id, r.title, r.title_detail).name;
 const sortedDart = computed(() => sortFilingsByCutoff(dart.value, cv.pageQuarter));
 const activeResult = (r: SearchResult) =>
   r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? defaultFilingVersion(r, cv.pageQuarter);
-const versionOptions = (r: SearchResult) =>
-  (r.versions?.length ? r.versions : [r]).map((v) => ({ value: v.table_id, label: filingPeriod(v) || v.period }));
+const versionOptions = (r: SearchResult) => {
+  const list = r.versions?.length ? r.versions : [r];
+  const counts = new Map<string, number>();
+  for (const v of list) {
+    const p = filingPeriod(v) || v.period;
+    counts.set(p, (counts.get(p) ?? 0) + 1);
+  }
+  return list.map((v) => {
+    const p = filingPeriod(v) || v.period;
+    const sd = (counts.get(p) ?? 0) > 1 ? parseTableTitle(v.table_id, v.title, v.title_detail).shortDetail : "";
+    return { value: v.table_id, label: sd ? `${p} (${sd})` : p };
+  });
+};
 const pickVersion = (r: SearchResult, tableId: string) => { pickedVer.value = { ...pickedVer.value, [r.table_id]: tableId }; };
 const finPanels = computed(() => { const t = LAYOUT.fin[ftab.value]; return period.value === "q" && t.q ? t.q : t.y; });
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
@@ -176,7 +188,14 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
             <article v-for="r in sortedDart" :key="r.table_id" class="irow" v-bind="pk(tablePick(activeResult(r)))">
               <span class="lk">공시</span>
               <span class="src" data-src="dart">공시</span>
-              <div class="tx"><b>{{ activeResult(r).company }} {{ activeResult(r).title }}</b><span>{{ activeResult(r).hits.slice(0, 4).map((h) => h.label).join(", ") }}</span></div>
+              <div class="tx">
+                <div class="ftitle">
+                  <span class="co-tag" :data-co="activeResult(r).company">{{ companyLabel(activeResult(r).company) }}</span>
+                  <b class="tt">{{ filingName(activeResult(r)) }}</b>
+                  <span v-if="activeResult(r).basis" class="basis-tag" :data-basis="activeResult(r).basis">{{ activeResult(r).basis }}</span>
+                </div>
+                <span>{{ activeResult(r).hits.slice(0, 4).map((h) => h.label).join(", ") }}</span>
+              </div>
               <span class="meta">{{ [activeResult(r).basis, activeResult(r).period, activeResult(r).unit].filter(Boolean).join(" · ") }}</span>
               <div class="iacts">
                 <button type="button" class="act-btn" @click.stop="detailGroup = r">원문</button>
