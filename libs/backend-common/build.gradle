@@ -9,6 +9,8 @@ dependencies {
 	api 'org.springframework.boot:spring-boot-starter-security'
 	api 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
 	api 'org.springframework.boot:spring-boot-starter-data-jpa'
+	// API 문서(Swagger, #371). 3.2.0은 Spring Boot 4.1.2 기준이다. Boot를 올리면 맞는 버전으로 함께 올린다
+	api 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'
 
 	// Kafka 공통 기반(#213). Kafka를 쓰는 서비스만 spring-boot-starter-kafka를 넣고, 그때만 켜진다(자동 설정의 클래스 조건)
 	compileOnly 'org.springframework.boot:spring-boot-starter-kafka'
