@@ -150,7 +150,18 @@ def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: i
                    if (not companies or x.table["company"] in companies)
                    and (as_of is None or date.fromisoformat(x.table["rceptDate"]) <= as_of)}
     by_table: dict[str, dict[str, Any]] = {}
-    for w in words or [q]:
+    # 회사명만 있으면 계정 이름으로 찾을 낱말이 없다. 그 회사의 표를 모두 후보로 둔다(아래에서 최근 공시 순).
+    # 집합을 그대로 돌면 공시일이 같은 표끼리 순서가 실행마다 달라져서 행 번호 순으로 돈다.
+    if companies and not words:
+        for i in sorted(allowed):
+            t = index.rows[i].table
+            by_table.setdefault(t["tableId"], {**t, "score": 0.0, "hits": []})
+    for w in words or ([] if companies else [q]):
+        # 표 이름에 낱말이 있으면 그 표도 후보다('SKT 재무상태표'). 계정 이름이 맞은 표보다 앞에 오게 1.0을 준다
+        nw = _norm(w)
+        for i, x in enumerate(index.rows):
+            if (allowed is None or i in allowed) and nw in _norm(x.table["title"]):
+                by_table.setdefault(x.table["tableId"], {**x.table, "score": 1.0, "hits": []})
         for tid, r in index.search_word(w, allowed=allowed).items():
             e = by_table.get(tid)
             if e is None:
