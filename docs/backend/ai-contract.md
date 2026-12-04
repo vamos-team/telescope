@@ -592,13 +592,13 @@ def register(registry: PipelineRegistry) -> None:
 
 | 작업 | 파이프라인 함수(이름·위치는 ai가 정함) | `payload` | 반환 |
 |---|---|---|---|
-| 자료 준비 | 예: `prepare_document` (`ingestion-worker`) | `documentId`, `documentVersionId`, `filePath`(job-shell이 준비한 로컬 경로) | `{ summary, figures: [{ label, value, unit, period }], tags: [] }`. 화면의 문서 카드(`docs/frontend/api-spec.md` `Doc`)와 같은 필드. 확정은 #134 |
+| 자료 준비 | 예: `prepare_document` (`ingestion-worker`) | `documentId`, `documentVersionId`, `title`, `publishedDate`, `filePath`(job-shell이 준비한 로컬 경로) | `{ summary, figures: [{ label, value, unit, period }], tags: [] }`(#431). `summary`는 없으면 `null`, `value`는 숫자, `period`는 `2026` 또는 `2026Q1`. 화면의 문서 카드(`docs/frontend/api-spec.md` `Doc`)와 같은 필드 |
 | 검토 | 예: `review` (`agent`) | 2.14 `ANALYSIS` 요청(`analysisRunId`, `userInput`, `dataVersion`, `allowedDocuments`, `canvas`) | 2.14 `ANALYSIS` 결과(`schemaVersion`, `review`) |
 | 질문 생성 | 예: `generate_questions` (`agent`) | 2.14 `PREDICTION` 요청(`predictionRunId`, `analysisRunId`, `dataVersion`, `allowedDocuments`, 고른 `review`) | 2.14 `PREDICTION` 결과(`schemaVersion`, `questions`, `assumptions`) |
 
 - 함수 안을 몇 단계로 나눌지, 어떤 모델·도구를 쓸지는 ai가 정한다. backend는 함수의 입력과 반환만 본다.
 - 반환의 근거 ID는 C6의 형식이어야 한다. 예측모델 내부 `chunk_id`는 파이프라인 안에서 바꾼다(`analysis.md` A1).
-- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`report`(객체, #332)·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 반환 모양이 정해질 때까지(#134) 객체인지만 본다. 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다. 가짜 모드의 검토 결과는 요청의 캔버스·허용 문서로 만든 계약 모양이라 이 확인도 통과한다(`analysis.md` A18, #218).
+- job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`report`(객체, #332)·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 위 표의 모양을 확인한 뒤 retrieval이 읽을 파일로 저장한다(`jobs/prepared.py`, 결정은 `document.md` 10장). 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다. 가짜 모드의 검토 결과는 요청의 캔버스·허용 문서로 만든 계약 모양이라 이 확인도 통과한다(`analysis.md` A18, #218).
 - 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
 - 파이프라인 함수가 받는 `payload`의 키는 snake_case다(`allowed_documents`, `document_id`, `data_version` 등). HTTP 요청은 camelCase이고 job-shell이 바꿔 넘긴다(`jobs/router.py`). 반환 키는 계약대로 camelCase(`schemaVersion` 등)다.
 - 평가(`EVALUATION`)는 계약이 정해지면 같은 방식으로 더한다(`analysis.md` 4장).
@@ -606,7 +606,7 @@ def register(registry: PipelineRegistry) -> None:
 #### 열린 것
 
 - 서비스별 등록 함수 위치(`PIPELINE_ENTRYPOINT` 값)와 파이프라인 함수 이름
-- 자료 준비 반환 모양(#134), 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번, PR #264 5.2에서 "만들 수 있다"로 답함)
+- 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번, PR #264 5.2에서 "만들 수 있다"로 답함)
 - 각 함수가 필요한 의존성(torch, 임베더, LLM 키 등)을 어느 서비스 이미지에 넣을지(infra와 함께)
 
 ## 3. 아직 정해지지 않은 것 (요약)
