@@ -457,7 +457,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 | 경로 | 요청 | `ApiResponse.data` |
 |---|---|---|
-| `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}` | 화면 명세 4.2의 표 객체 |
+| `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}`(표준 표) 또는 `{접수번호 14자리}:U{6자리}`(회사가 만든 주석 표, #412) | 화면 명세 4.2의 표 객체 |
 | `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |

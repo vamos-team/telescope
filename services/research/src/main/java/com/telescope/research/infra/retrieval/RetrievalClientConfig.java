@@ -18,7 +18,7 @@ public class RetrievalClientConfig {
     @Bean
     RetrievalClient retrievalClient(RetrievalClientProperties properties) {
         return "http".equals(properties.mode())
-                ? new HttpRetrievalClient(builder(properties).build()) : new RetrievalClientStub();
+                ? new HttpRetrievalClient(builder(properties).build(), properties.maxConcurrent(), properties.maxWait()) : new RetrievalClientStub();
     }
 
     static RestClient.Builder builder(RetrievalClientProperties properties) {
