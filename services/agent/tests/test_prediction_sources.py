@@ -229,6 +229,17 @@ def test_register_fails_at_startup_without_retrieval_settings(monkeypatch):
         R.register(PipelineRegistry())
 
 
+@pytest.mark.parametrize("value", ["abc", "0", "-3", "1e3"])
+def test_register_names_the_bad_bypass_setting(monkeypatch, value):
+    monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://r:8000/")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("PREDICTION_BYPASS_MAX_CHUNKS", value)
+    monkeypatch.setattr(R, "load_predictor", lambda: ("fake", lambda inp: None))
+    with pytest.raises(ValueError, match="PREDICTION_BYPASS_MAX_CHUNKS"):
+        R.register(PipelineRegistry())
+
+
 LIVE_URL = os.environ.get("RETRIEVAL_TEST_URL")
 LIVE_PATH = os.environ.get("RETRIEVAL_TEST_DUCKDB_PATH")
 

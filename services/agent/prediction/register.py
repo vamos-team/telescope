@@ -21,14 +21,24 @@ from prediction.sources import make_doc_source, make_fin_source
 log = logging.getLogger(__name__)
 
 
+def _positive_int(name: str, default: int) -> int:
+    """설정이 틀리면 첫 작업이 아니라 서버를 켤 때, 어느 변수인지 밝혀 실패한다."""
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"{name}는 1 이상 정수여야 합니다.")
+    return value
+
+
 def register(registry: PipelineRegistry) -> None:
     # 설정이 빠졌으면 첫 작업이 아니라 서버를 켤 때 실패하게, 설정부터 읽는다
     client = RetrievalClient.from_env()
     llm = openai_llm_from_env()
     target = Target.from_env()
-    bypass_max_chunks = int(os.environ.get("PREDICTION_BYPASS_MAX_CHUNKS") or BYPASS_MAX_CHUNKS)
-    if bypass_max_chunks < 1:
-        raise ValueError("PREDICTION_BYPASS_MAX_CHUNKS는 1 이상이어야 합니다.")
+    bypass_max_chunks = _positive_int("PREDICTION_BYPASS_MAX_CHUNKS", BYPASS_MAX_CHUNKS)
     backend, predict = load_predictor()
     fin_source = make_fin_source(client, target)
     doc_source = make_doc_source(client, QueryEmbedder(), target)
