@@ -6,7 +6,7 @@
 from datetime import date
 from typing import Any
 
-from analysis.common import doc_cite, quarter_end, sentences, table_cite, to_bil
+from analysis.common import doc_cite, quarter_end, sentences, table_cite, to_bil, year_ago
 from analysis.sources import CardSkipped, Sources
 from analysis.state import AnalysisState
 
@@ -42,7 +42,31 @@ def _table_lines(card: dict[str, Any], cells: list, as_of: date) -> dict[str, di
             "publishedDate": cell.published_date.isoformat(), "basis": cell.basis, "row": cell.row, "col": cell.col,
             "months": cell.months,
         }
+    _add_changes(out)
     return out
+
+
+def _add_changes(lines: dict[str, dict[str, Any]]) -> None:
+    """공시 셀마다 1년 전 같은 기간 값과 견준 증감(change)을 코드로 계산해 붙인다. LLM은 증감을 계산하지 않는다.
+
+    같은 표 · 같은 행 · 같은 기간 길이(3개월 · 누적 · 시점)끼리만 견준다. 길이가 다른 값을 빼면 틀린 증감이 나온다.
+    한쪽이라도 담당자가 고친 값이면 공시 대조가 아니므로 붙이지 않는다. 견줄 값이 없으면 None이다.
+    """
+    by_key = {(line["row"], line["months"], line["unit"], line["period"]): line
+              for line in lines.values() if not line["edited"] and line["value"] is not None}
+    for line in lines.values():
+        line["change"] = None
+        if line["edited"] or line["value"] is None or not line["period"]:
+            continue
+        prev = by_key.get((line["row"], line["months"], line["unit"], year_ago(line["period"])))
+        if prev is None:
+            continue
+        diff = round(line["value"] - prev["value"], 1)
+        line["change"] = {
+            "vs": prev["period"], "prev": prev["value"], "diff": diff,
+            "pct": round(diff / abs(prev["value"]) * 100, 1) if prev["value"] else None,
+            "direction": "증가" if diff > 0 else "감소" if diff < 0 else "같음",
+        }
 
 
 def _doc_lines(card: dict[str, Any], vid: str, info, published: date) -> dict[str, dict[str, Any]]:
