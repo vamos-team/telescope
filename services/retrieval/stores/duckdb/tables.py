@@ -18,6 +18,7 @@ from typing import Any
 from errors import TableGone, TableNotFound
 from stores.companies import company_name
 from stores.duckdb import xbrl
+from stores.duckdb.doc_tables import find_note_doc_tables
 
 _DURATION_NAMES = ("당기", "전기", "전전기")
 _QUARTERLY = {"11012", "11014"}          # 반기·3분기: 3개월 값과 누적 값이 함께 있다
@@ -47,18 +48,24 @@ def find_note_tables(cur, rcept_no: str, note_no: str, basis: str, as_of: date |
                      same: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """공시 하나에서 행이 가리키는 주석 번호(note_no)와 연결/별도(consolidated · separate)가 맞는 주석 표들.
     번호 하나가 여러 묶음으로 나뉘거나('9' → '9-1' · '9-2') 묶음 하나에 번호가 여럿이어도('18, 19') 찾는다(xbrl.note_matches).
-    그래서 목록이다(번호순, 같으면 코드순). 값이 있는 행이 없는 주석(글 주석)과 없는 공시·기준 시점 뒤 공시는 빈 목록."""
+    그래서 목록이다(번호순, 같으면 코드순). 값이 있는 행이 없는 주석(글 주석)과 기준 시점 뒤 공시는 빈 목록.
+    XBRL 주석이 하나도 없는 공시(XBRL이 없거나 주석 없이 재무제표만 있는 공시)는 원문 주석 표를 같은 키로 찾는다
+    (doc_tables.find_note_doc_tables). 항목의 source가 'xbrl'이면 XBRL 표, 'doc'이면 검산되지 않은 원문 표다.
+    XBRL 주석이 있는 공시는 XBRL 표만 돌려주고 원문 표와 섞지 않는다."""
     filing = _filing(cur, rcept_no)
-    if filing is None or (as_of is not None and filing["rcept_date"] > as_of):
+    if filing is not None and as_of is not None and filing["rcept_date"] > as_of:
         return []
-    codes = set()
+    codes, has_notes = set(), False
     for uri, definition in cur.execute("SELECT role_uri, definition FROM role WHERE rcept_no = ?", [rcept_no]).fetchall():
         code = xbrl.role_code(uri)
+        has_notes = has_notes or xbrl.is_note(code)
         if xbrl.is_note(code) and xbrl.basis_of(code) == basis and xbrl.note_matches(xbrl.note_title(definition)[0], note_no):
             codes.add(code)
-    if not codes:
+    if not has_notes:
+        return find_note_doc_tables(cur, rcept_no, note_no, basis, as_of=as_of)
+    if not codes or filing is None:
         return []
-    found = [{k: t[k] for k in ("tableId", "title", "noteNo", "basis")}
+    found = [{**{k: t[k] for k in ("tableId", "title", "noteNo", "basis")}, "source": "xbrl"}
              for t in build_tables(cur, filing, codes=codes, same=same)]
     return sorted(found, key=lambda t: ([int(x) for x in re.findall(r"\d+", t["noteNo"] or "")], t["tableId"]))
 

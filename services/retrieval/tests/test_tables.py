@@ -252,10 +252,10 @@ def test_find_note_tables_by_number_and_basis(cur) -> None:
 
     from stores.duckdb.tables import find_note_tables
     assert find_note_tables(cur, "20260318000001", "12", "consolidated") == [
-        {"tableId": "20260318000001:D822100", "title": "유형자산", "noteNo": "12", "basis": "연결"},
-        {"tableId": "20260318000001:U801500", "title": "유형자산 - 담보", "noteNo": "12", "basis": "연결"},
-        {"tableId": "20260318000001:U801800", "title": "유형자산 - 재평가", "noteNo": "12-1", "basis": "연결"},
-        {"tableId": "20260318000001:U801700", "title": "유형자산 - 손상", "noteNo": "12-2", "basis": "연결"}]
+        {"tableId": "20260318000001:D822100", "title": "유형자산", "noteNo": "12", "basis": "연결", "source": "xbrl"},
+        {"tableId": "20260318000001:U801500", "title": "유형자산 - 담보", "noteNo": "12", "basis": "연결", "source": "xbrl"},
+        {"tableId": "20260318000001:U801800", "title": "유형자산 - 재평가", "noteNo": "12-1", "basis": "연결", "source": "xbrl"},
+        {"tableId": "20260318000001:U801700", "title": "유형자산 - 손상", "noteNo": "12-2", "basis": "연결", "source": "xbrl"}]
     ids = lambda no: [t["tableId"].split(":")[1] for t in find_note_tables(cur, "20260318000001", no, "consolidated")]
     assert ids("12-1") == ["U801800"]
     assert ids("12-2") == ["U801700"]
@@ -270,6 +270,57 @@ def test_find_note_tables_by_number_and_basis(cur) -> None:
     assert find_note_tables(cur, "20260515000001", "12", "consolidated", as_of=date(2026, 5, 14)) == []
     assert [t["tableId"] for t in find_note_tables(cur, "20260515000001", "12", "consolidated",
                                                    as_of=date(2026, 5, 15))] == ["20260515000001:D822100"]
+
+
+
+def test_find_note_tables_falls_back_to_doc_tables(cur) -> None:
+    """XBRL 주석이 없는 공시는 원문 주석 표를 같은 키로 찾는다(#425). 번호순, 같으면 표 번호순.
+    번호는 note_matches로 비교해 '17, 18'은 17로도 18로도, '12'는 '12-1'도 찾는다. 출처는 source='doc'."""
+    from stores.duckdb.tables import find_note_tables
+    assert find_note_tables(cur, "20251114000001", "12", "consolidated") == [
+        {"tableId": "dart:20251114000001#t12", "title": "주석 12 표", "noteNo": "12", "basis": "연결",
+         "source": "doc", "origin": "code"},
+        {"tableId": "dart:20251114000001#t40", "title": "주석 12 표", "noteNo": "12", "basis": "연결",
+         "source": "doc", "origin": "code"},
+        {"tableId": "dart:20251114000001#t41", "title": "주석 12-1 표", "noteNo": "12-1", "basis": "연결",
+         "source": "doc", "origin": "code"}]
+    ids = lambda no, basis="consolidated", **kw: [t["tableId"].split("#")[1]
+                                                  for t in find_note_tables(cur, "20251114000001", no, basis, **kw)]
+    assert ids("12-1") == ["t41"]
+    assert ids("12", "separate") == ["t42"]
+    assert ids("17") == ids("18") == ["t50"]               # 제목 하나에 두 주석
+    assert ids("1") == [] and ids("99") == []
+    assert [(t["origin"], t["source"]) for t in find_note_tables(cur, "20251114000001", "2", "consolidated")] == [
+        ("vlm", "doc")]
+
+
+def test_doc_note_tables_follow_as_of_and_do_not_mix_with_xbrl(cur) -> None:
+    """기준 시점: published_date <= 기준일만 본다. 접수번호를 정한 조회라 정정본이 나온 뒤(valid_to 이후)에도
+    그 접수번호의 표를 준다. XBRL 주석이 있는 공시는 원문 표를 섞지 않는다."""
+    from datetime import date
+
+    from stores.duckdb.tables import find_note_tables
+    ids = lambda rcept, as_of=None: [t["tableId"] for t in find_note_tables(cur, rcept, "9", "consolidated", as_of=as_of)]
+    assert ids("20220316000250") == ["dart:20220316000250#t9", "dart:20220316000250#t10"]   # XBRL도 filing도 없는 공시
+    assert ids("20220316000250", date(2022, 3, 15)) == []
+    assert ids("20220316000250", date(2022, 4, 30)) == ["dart:20220316000250#t9", "dart:20220316000250#t10"]
+    assert ids("20220316000250", date(2022, 5, 1)) == ["dart:20220316000250#t9", "dart:20220316000250#t10"]
+    assert ids("20220316000250", date(2026, 1, 1)) == ["dart:20220316000250#t9", "dart:20220316000250#t10"]
+    assert find_note_tables(cur, "20251114000001", "12", "consolidated", as_of=date(2025, 11, 13)) == []
+    assert all(t["source"] == "xbrl" for t in find_note_tables(cur, "20260318000001", "12", "consolidated"))
+    assert find_note_tables(cur, "20260318000001", "13", "consolidated") == []      # 원문에만 있는 번호도 섞지 않는다
+
+
+def test_doc_note_tables_without_note_columns() -> None:
+    """note_no · note_basis 열이 없는 예전 판은 오류 없이 빈 목록."""
+    import duckdb
+
+    from stores.duckdb.doc_tables import find_note_doc_tables
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA doc; CREATE TABLE doc.doc_table(table_id VARCHAR, rcept_no VARCHAR)")
+    assert find_note_doc_tables(con.cursor(), "20251114000001", "12", "consolidated") == []
+    con.execute("DROP TABLE doc.doc_table")
+    assert find_note_doc_tables(con.cursor(), "20251114000001", "12", "consolidated") == []
 
 
 def test_http_note_tables(api) -> None:

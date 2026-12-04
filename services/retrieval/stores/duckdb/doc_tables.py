@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from errors import DocumentNotAllowed, TableNotFound
+from stores.duckdb import xbrl
 
 _TABLE_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}#(t\d{1,6}|v[A-Za-z0-9._-]{1,64}-\d{1,6})")
 
@@ -63,6 +64,35 @@ def get_document_table(cur, table_id: str, keys: dict[str, str], as_of: date,
         "truncated": len(shown) < len(grid),
         "cite": f"[doc:{doc_id}]",
     }
+
+
+def find_note_doc_tables(cur, rcept_no: str, note_no: str, basis: str,
+                         as_of: date | None = None) -> list[dict[str, Any]]:
+    """XBRL 주석이 없는 공시에서 주석 번호(note_no)와 연결/별도(basis: consolidated · separate)가 맞는 원문 주석 표들.
+    적재가 정기공시 주석 절의 표에 note_no('12', '19-1', 제목 하나가 두 주석이면 '17, 18')와 note_basis를 붙인다.
+    번호는 SQL 등호가 아니라 xbrl.note_matches로 비교한다('17, 18'은 17로도 18로도 찾는다).
+    기준 시점이 있으면 published_date <= 기준일인 표만. 접수번호를 정한 조회라 valid_to(다음 정정본이 나온 날)는 보지 않는다
+    (XBRL 주석 찾기 · get_document_table과 같다). 열이 없는 판이나 결과가 없으면 빈 목록이다."""
+    if not _has_note_keys(cur):
+        return []
+    found = []
+    for table_id, title, no, table_no, origin, published in cur.execute("""
+            SELECT table_id, title, note_no, table_no, origin, published_date FROM doc.doc_table
+            WHERE rcept_no = ? AND note_basis = ? AND note_no IS NOT NULL""", [rcept_no, basis]).fetchall():
+        if as_of is not None and published > as_of:
+            continue
+        if xbrl.note_matches(no, note_no):
+            found.append(((xbrl.note_numbers(no), table_no or 0, table_id), {
+                "tableId": table_id, "title": title or "", "noteNo": no, "basis": xbrl.BASIS_KO[basis],
+                "source": "doc", "origin": origin}))
+    key = lambda k: ([[int(x) for x in n.split("-")] for n in k[0]], k[1], k[2])
+    return [t for k, t in sorted(found, key=lambda f: key(f[0]))]
+
+
+def _has_note_keys(cur) -> bool:
+    return cur.execute("""
+        SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = 'doc' AND table_name = 'doc_table' AND column_name IN ('note_no', 'note_basis')""").fetchone()[0] == 2
 
 
 def _has_doc_schema(cur) -> bool:
