@@ -14,7 +14,7 @@
 ```json
 {
   "userInput": "AI DC 투자 회수 기간을 중점으로 봐 주세요",
-  "claim": { "id": "m3.0", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다", "source": "사용자 주장", "company": "SKT", "tags": ["da", "ai_dc"] },
+  "claim": { "id": "m3.0", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다", "source": "사용자 주장", "company": "SKT", "tags": ["dep", "ai_dc"] },
   "candidates": [
     { "cite": "[doc:52]", "source": "사내 자료", "company": "SKT", "label": "2026 망·AI DC 설비투자 예산안 요약", "text": "AI DC 투자로 연간 감가상각비가 약 450억 늘어날 것으로 추정.", "value": null, "unit": null, "period": null, "edited": false, "sameTag": true, "linked": true, "sameCompany": true },
     { "cite": "[doc:41]", "source": "IR", "company": "SKT", "label": "1Q26 실적발표 — 설비투자와 가이던스", "text": "감가상각비는 5G 투자 사이클 종료로 감소 추세.", "value": null, "unit": null, "period": null, "edited": false, "sameTag": true, "linked": false, "sameCompany": true },

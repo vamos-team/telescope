@@ -26,7 +26,7 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 | `sources.py` | retrieval 응답 → 재무 수치(`FinRow`)·모델 문장(`DocChunk`, 학습 때 형태) |
 | `embed.py` | 문서 검색 질의 임베딩(판의 임베딩 모델, 적재와 같은 방식) |
 | `llm.py` | 질문·리포트 LLM(OpenAI) |
-| `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`) |
+| `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`). 검토(`analysis.register`)도 함께 붙인다 |
 | `model_pins.py` | 모델 버전(`services/agent/models.env`) 읽기와 내려받기. agent base 이미지가 이 파일과 models.env만으로 모델을 미리 받는다 |
 
 ## 2. 입력 (`PredictionInput`)

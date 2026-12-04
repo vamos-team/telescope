@@ -53,6 +53,8 @@ class DocFigure(BaseModel):
     unit: str = Field(min_length=1)
     # 분기('2026Q1') 또는 연도('2026'). 올린 자료의 준비 결과는 연도로 온다
     period: str | None = Field(default=None, pattern=r"^\d{4}(Q[1-4])?$")
+    # cite 번호(`[doc:{id}#f{번호}]`). 원본 목록에서 수치를 뺐을 때도 번호가 원본과 같게 남긴다. 없으면 목록 순서
+    index: int | None = Field(default=None, ge=0)
 
 
 class DocInfo(BaseModel):
@@ -66,6 +68,8 @@ class DocInfo(BaseModel):
     summary: str | None = None
     figures: list[DocFigure] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    # 값이 없거나 형식(기간 등)이 맞지 않아 뺀 수치 개수. expand가 경고로 남긴다
+    skipped_figures: int = Field(default=0, ge=0)
 
 
 class Chunk(BaseModel):
@@ -84,7 +88,7 @@ class Chunk(BaseModel):
 
 # (ctx, 데이터 판, 표 카드) → 셀 목록. 표를 찾지 못하면 CardSkipped
 TableSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], list[TableCell]]
-# (ctx, 허용 문서 한 건, 문서 카드) → 문서 내용. 찾지 못하면 None
+# (ctx, 허용 문서 한 건, 문서 카드) → 문서 내용. 찾지 못하면 None, 사유가 있으면 CardSkipped
 DocCardSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], DocInfo | None]
 # (ctx, 검색어, 허용 문서 버전 ID 목록(1개 이상)) → 조각 목록
 SearchSource = Callable[[JobContext, str, list[str]], list[Chunk]]
@@ -95,6 +99,8 @@ class Sources:
     tables: TableSource
     doc_card: DocCardSource
     search: SearchSource
-    # 개념 태그 목록 [{"tag": "da", "name": "감가상각비"}, ...]. 원본 위치는 P8에서 정한다
+    # 개념 태그 목록 [{"tag": "dep", "name": "감가상각비"}, ...]. 계정은 retrieval METRICS ID(D29), 주제 태그는 P8
     tags: tuple[dict[str, str], ...]
     companies: tuple[str, ...] = ("SKT", "KT", "LGU+", "SKB")
+    # 자료 함수가 비어 있는 등 결과에 늘 남길 경고. expand가 meta.warnings에 넣는다
+    notices: tuple[str, ...] = ()

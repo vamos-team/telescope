@@ -269,6 +269,23 @@ def test_deadline_stops_retries():
     assert "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다." in result["meta"]["warnings"]
 
 
+def test_deadline_stops_judges_inside_a_retry_round(monkeypatch):
+    """다시 찾기 회차가 여러 묶음으로 나뉘면, 상한이 지난 뒤 시작하는 판정은 LLM을 부르지 않는다(PR #428 리뷰)."""
+    clock = {"now": 0.0}
+    monkeypatch.setattr("analysis.graph.time.monotonic", lambda: clock["now"])
+    monkeypatch.setattr("analysis.nodes.judge.time.monotonic", lambda: clock["now"])
+
+    def slow_short(data, _):
+        clock["now"] += 300  # 판정 한 번에 300초
+        return {"evidence": [], "verdict": "부족", "need": "자료", "nextQuery": f"q{len(data['queries'])}"}
+
+    # 첫 회차 3번 → 900초(상한 1000초 전이라 다시 찾기 시작). 다시 찾기 첫 판정이 1200초로 넘기면 나머지 둘은 건너뛴다
+    result, llm, _ = run(llm=FakeLLM(judge=slow_short), deadline_seconds=1000, max_concurrency=1)
+    assert llm.count("judge") == 4
+    assert result["meta"]["warnings"].count("실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다.") == 1
+    assert all(c["verdict"] == "부족" for c in result["review"]["claims"])  # 건너뛴 주장도 이전 판정을 둔다
+
+
 # ---------- 결과 확인(⑦) ----------
 
 def test_invented_cite_is_dropped_and_counted():
