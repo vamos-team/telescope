@@ -143,8 +143,11 @@ export const isTableMissingError = (err: unknown): boolean =>
   err instanceof SyncError && (err.status === 404 || err.status === 410);
 const inFlightTables = new Map<string, Promise<SourceTable>>();
 const tableFetchStates = shallowReactive(new Map<string, "loading" | "missing" | "error">());
+// 404·410 난 표는 새로고침(또는 resetTableStatus) 전까지 다시 요청하지 않고 같은 오류로 끝낸다. 일시 오류(error)는 다시 시도
+const missingTables = new Map<string, unknown>();
 async function fetchServerTable(id: string): Promise<SourceTable> {
   try { return local.getCachedTable(id); } catch { /* 캐시 미스 */ }
+  if (missingTables.has(id)) throw missingTables.get(id);
   const existing = inFlightTables.get(id);
   if (existing) return existing;
   tableFetchStates.set(id, "loading");
@@ -154,7 +157,9 @@ async function fetchServerTable(id: string): Promise<SourceTable> {
     tableFetchStates.delete(id);
     return tbl;
   }, (err) => {
-    tableFetchStates.set(id, isTableMissingError(err) ? "missing" : "error");
+    const missing = isTableMissingError(err);
+    tableFetchStates.set(id, missing ? "missing" : "error");
+    if (missing) missingTables.set(id, err);
     throw err;
   }).finally(() => { inFlightTables.delete(id); });
   inFlightTables.set(id, req);
@@ -172,7 +177,7 @@ export const api = {
   table: (id: string) => FILING_SYNC_MODE === "server" ? fetchServerTable(id) : p(() => local.table(id)),
   tableInfo: (id: string) => FILING_SYNC_MODE === "server" ? local.getCachedTable(id) : local.table(id),  // 동기 조회 (목록 표시용)
   tableStatus: (id: string): TableFetchStatus => getTableStatus(id),
-  resetTableStatus: () => { tableFetchStates.clear(); },
+  resetTableStatus: () => { tableFetchStates.clear(); missingTables.clear(); },
   postEvents: (sid: string, events: CanvasEvent[]) => p(() => local.postEvents(sid, events)),
   compare: (sid: string, cardId: string) => p(() => local.compare(sid, cardId)),
   meta: FILING_SYNC_MODE === "server" ? { ...local.meta, example: null } : local.meta,
