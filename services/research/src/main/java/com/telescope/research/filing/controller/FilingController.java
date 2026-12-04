@@ -1,6 +1,7 @@
 package com.telescope.research.filing.controller;
 
 import com.telescope.common.response.ApiResponse;
+import com.telescope.research.filing.dto.FilingDocumentTable;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
@@ -33,6 +34,12 @@ public class FilingController {
     @GetMapping("/tables")
     public ApiResponse<List<FilingNoteTable>> noteTables(@Valid @ModelAttribute FilingNoteQuery query) {
         return ApiResponse.success(service.noteTables(query));
+    }
+
+    /** 공시 원문·IR 자료 안의 표(검산하지 않은 글자 그대로). 번호의 {@code #}은 {@code %23}으로 보낸다(#436). */
+    @GetMapping("/document-tables/{tableId}")
+    public ApiResponse<FilingDocumentTable> documentTable(@PathVariable String tableId) {
+        return ApiResponse.success(service.documentTable(tableId));
     }
 
     @GetMapping("/search")

@@ -12,6 +12,7 @@ import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.dashboard.service.DashboardService;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
+import com.telescope.research.filing.dto.FilingDocumentTable;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingTableResponse;
@@ -115,13 +116,25 @@ class FinancialQueryControllerTest {
     void 주석_번호로_표를_찾고_없으면_빈_목록이다() throws Exception {
         activeVersion();
         when(retrieval.noteTables(VERSION, new FilingNoteQuery("20260318000001", "15-1", "연결")))
-                .thenReturn(List.of(new FilingNoteTable("20260318000001:D822100", "유형자산", "15-1", "연결")));
+                .thenReturn(List.of(new FilingNoteTable("20260318000001:D822100", "유형자산", "15-1", "연결", "xbrl", null)));
         mvc.perform(get("/api/v1/filings/tables").param("rceptNo", "20260318000001").param("noteNo", "15-1").param("basis", "연결")
                         .header(HttpHeaders.AUTHORIZATION, token("USER")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].tableId").value("20260318000001:D822100"));
         mvc.perform(get("/api/v1/filings/tables").param("rceptNo", "20260318000001").param("noteNo", "99").param("basis", "별도")
                         .header(HttpHeaders.AUTHORIZATION, token("USER")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void 원문_표는_번호의_샵을_인코딩해_열고_형식이_틀리면_404다() throws Exception {
+        activeVersion();
+        String id = "dart:20251114000001#t12";
+        when(retrieval.documentTable(VERSION, id)).thenReturn(
+                new FilingDocumentTable(id, "유형자산", "백만원", "code", List.of(List.of("구분", "2025")), null));
+        mvc.perform(get("/api/v1/filings/document-tables/{id}", id).header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.rows[0][1]").value("2025"));
+        mvc.perform(get("/api/v1/filings/document-tables/{id}", TABLE_ID).header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isNotFound());
     }
 
     @Test

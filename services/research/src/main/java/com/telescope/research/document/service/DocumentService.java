@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -117,11 +118,7 @@ public class DocumentService {
     @Transactional(readOnly = true)
     public DocumentResponse get(Long userId, Long documentId) {
         Document document = documentRepository.findById(documentId).orElseThrow(() -> notFound(documentId));
-        DocumentVersion version = versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(documentId)
-                .orElseThrow(() -> notFound(documentId));
-        if (version.getCanvasId() != null) {
-            canvasAccess.requireView(version.getCanvasId(), userId);
-        }
+        DocumentVersion version = viewableVersion(userId, documentId);
         if (!version.isUploaded()) {
             return DocumentResponse.publicOf(version);
         }
@@ -141,6 +138,25 @@ public class DocumentService {
                 "",
                 true,
                 null);
+    }
+
+    /**
+     * 공용 문서의 내용 버전({@code 문서 키@지문}). 원문을 조회할 때 쓴다(#436). 업로드 문서는 비어 있다.
+     * 볼 수 있는 사람과 오류는 {@link #get}과 같다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<String> docVersion(Long userId, Long documentId) {
+        return Optional.ofNullable(viewableVersion(userId, documentId).getDocVersion());
+    }
+
+    /** 문서의 최신 버전. 업로드 문서는 그 캔버스를 볼 수 있는지 확인한다. */
+    private DocumentVersion viewableVersion(Long userId, Long documentId) {
+        DocumentVersion version = versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(documentId)
+                .orElseThrow(() -> notFound(documentId));
+        if (version.getCanvasId() != null) {
+            canvasAccess.requireView(version.getCanvasId(), userId);
+        }
+        return version;
     }
 
     /**

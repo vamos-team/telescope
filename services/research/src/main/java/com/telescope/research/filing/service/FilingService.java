@@ -3,6 +3,7 @@ package com.telescope.research.filing.service;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.datasync.service.DataSyncService;
+import com.telescope.research.filing.dto.FilingDocumentTable;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
@@ -30,6 +31,14 @@ public class FilingService {
     /** 공시 하나에서 주석 번호와 연결·별도 구분이 같은 주석 표를 찾는다. 없으면 빈 목록이다. */
     public List<FilingNoteTable> noteTables(FilingNoteQuery query) {
         return retrieval.noteTables(version(), query);
+    }
+
+    /** 공시 원문·IR 자료 안의 표를 글자 그대로 읽는다. */
+    public FilingDocumentTable documentTable(String tableId) {
+        if (!FilingDocumentTable.isTableId(tableId)) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        return retrieval.documentTable(version(), tableId);
     }
 
     public List<FilingSearchItem> search(String query) {

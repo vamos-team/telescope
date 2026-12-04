@@ -6,6 +6,7 @@ import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
 import com.telescope.research.document.dto.UploadRejection;
 import com.telescope.research.document.service.DocumentService;
+import com.telescope.research.document.service.DocumentUnitService;
 import com.telescope.research.document.service.PublicDocumentListService;
 import com.telescope.common.auth.CurrentUserProvider;
 import com.telescope.common.auth.UnauthenticatedCurrentUserProvider;
@@ -42,7 +43,8 @@ class DocumentControllerTest {
     PublicDocumentListService listService = Mockito.mock(PublicDocumentListService.class);
 
     MockMvc mvc(CurrentUserProvider user) {
-        return MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService, user))
+        return MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService,
+                        Mockito.mock(DocumentUnitService.class), user))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -159,7 +161,8 @@ class DocumentControllerTest {
     void 컨테이너가_상한을_알려_주지_않으면_설정_값으로_알린다() throws Exception {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
         handler.setMaxFileSize("50MB");
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService, () -> 7L))
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService,
+                        Mockito.mock(DocumentUnitService.class), () -> 7L))
                 .setControllerAdvice(handler).build();
         when(documentService.upload(eq(7L), any(DocumentUploadCommand.class), any(InputStream.class)))
                 .thenThrow(new MaxUploadSizeExceededException(-1));

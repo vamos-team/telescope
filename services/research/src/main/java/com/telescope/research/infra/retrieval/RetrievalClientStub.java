@@ -3,6 +3,9 @@ package com.telescope.research.infra.retrieval;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.document.dto.DocumentUnit;
+import com.telescope.research.document.dto.DocumentUnitText;
+import com.telescope.research.filing.dto.FilingDocumentTable;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
@@ -19,6 +22,21 @@ public class RetrievalClientStub implements RetrievalClient {
 
     @Override
     public List<FilingNoteTable> noteTables(RetrievalVersion version, FilingNoteQuery query) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Override
+    public List<DocumentUnit> documentUnits(String docVersion) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Override
+    public DocumentUnitText documentUnit(String docVersion, String unitId) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Override
+    public FilingDocumentTable documentTable(RetrievalVersion version, String tableId) {
         throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 

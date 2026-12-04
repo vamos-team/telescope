@@ -1,6 +1,9 @@
 package com.telescope.research.infra.retrieval;
 
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.document.dto.DocumentUnit;
+import com.telescope.research.document.dto.DocumentUnitText;
+import com.telescope.research.filing.dto.FilingDocumentTable;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
@@ -13,6 +16,15 @@ public interface RetrievalClient {
     FilingTableResponse table(RetrievalVersion version, String tableId);
 
     List<FilingNoteTable> noteTables(RetrievalVersion version, FilingNoteQuery query);
+
+    /** 공용 문서의 원문 단위 목록. {@code docVersion}은 문서 내용 버전({@code 문서 키@지문})이다. */
+    List<DocumentUnit> documentUnits(String docVersion);
+
+    /** 원문 단위 하나의 본문. 없으면 {@code C002}. */
+    DocumentUnitText documentUnit(String docVersion, String unitId);
+
+    /** 공시 원문·IR 자료 안의 표 하나. 없으면 {@code C002}. */
+    FilingDocumentTable documentTable(RetrievalVersion version, String tableId);
 
     List<FilingSearchItem> search(RetrievalVersion version, String query);
 
