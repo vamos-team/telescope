@@ -101,21 +101,91 @@ def hit_chunks(hit: dict[str, Any]) -> list[DocChunk]:
     return [DocChunk(cite=hit["cite"], source_type=source, published_date=published, text=s) for s in sentences]
 
 
+_UNIT_NOTE = re.compile(r"단위\s*[:：]\s*([^\s,)]+)")
+_PLAIN_NUMBER = re.compile(r"[+\-−△]?\d[\d,]*(?:\.\d+)?")
+# 비율 열에는 표 단위(억원 등)를 붙이지 않는다
+_RATIO_COLUMN = re.compile(r"%|YoY|QoQ|증감|비중|률")
+# 머리 행의 항목명과 열 이름 모양. 칸 정보(cells)가 없을 때 머리 행을 금액 근거에서 빼는 데 쓴다
+_HEADER_LABELS = {"구분", "항목", "내용", "계정", "분류", "기간"}
+_COLUMN_NAME = re.compile(r"\d{4}(?:년|Q[1-4])?|[1-4]Q\d{2}|[1-4]분기|YoY|QoQ|.*\D.*")
+
+
+def _squash(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _table_unit(table: dict[str, Any]) -> str:
+    """표 단위. retrieval의 unit이 먼저, 없으면 표 안 "(단위: 억원)" 표기."""
+    if table.get("unit"):
+        return _squash(table["unit"])
+    texts = [*(table.get("row_labels") or []), *(c for row in table.get("rows") or [] for c in row)]
+    found = next((m for t in texts if (m := _UNIT_NOTE.search(str(t or "")))), None)
+    return found.group(1) if found else ""
+
+
+def _is_header(row: list[str]) -> bool:
+    """칸 정보가 없을 때 머리 행인지. 항목명이 비었거나 구분·항목 등이거나, 값이 모두 열 이름 모양(2025, 4Q24, YoY)이다.
+
+    "2025"처럼 쉼표 없는 네 자리 숫자도 열 이름으로 본다. 금액은 보통 쉼표(2,025)로 적힌다.
+    """
+    values = [v for v in row[1:] if v]
+    if not row or not values:
+        return False
+    return not _HAS_WORD.search(row[0]) or row[0] in _HEADER_LABELS or all(
+        _COLUMN_NAME.fullmatch(v) and "," not in v for v in values)
+
+
+def _column_names(table: dict[str, Any], rows: list[list[str]]) -> dict[int, str]:
+    """열 번호 → 열 이름(분기 등). cells의 열 경로가 먼저, 없으면 첫 행이 머리 행일 때 그 행."""
+    names = {c["c"]: _squash(" ".join(c.get("col_path") or []) or c.get("period")) for c in table.get("cells") or []
+             if c.get("col_path") or c.get("period")}
+    if not names:
+        head = rows[0] if rows and _is_header(rows[0]) else []
+        names = {i: name for i, name in enumerate(head) if i and name}
+    # 연도만 적힌 열(2025)은 "2025년"으로 적는다. 숫자 확인이 금액이 아니라 기간으로 읽게 한다
+    return {i: re.sub(r"(?<!\d)(\d{4})(?![\dQ년])", r"\1년", name) for i, name in names.items()}
+
+
+def _with_unit(text: str, column: str, cell_unit: str | None, unit: str) -> str:
+    """숫자만 있는 칸에 단위를 붙인다. 이미 단위·기호가 있으면 그대로 둔다."""
+    if not _PLAIN_NUMBER.fullmatch(text):
+        return text
+    if cell_unit:
+        return f"{text}{_squash(cell_unit)}"
+    return text if _RATIO_COLUMN.search(column) else f"{text}{unit}"
+
+
 def table_chunks(table: dict[str, Any]) -> list[DocChunk]:
-    """`get_document_table` 응답 → 행마다 `IR_TABLE`(text=항목명, values=그 행의 나머지 칸)."""
+    """`get_document_table` 응답 → 행마다 `IR_TABLE`.
+
+    모델 입력은 학습 때 형태(text=항목명, values=그 행의 나머지 칸)다. LLM·인용 가능 목록에 넘길 cite_text에는
+    칸마다 열 이름(분기)과 단위를 붙인다("영업이익 4Q24 2,400억원"). 값이 어느 분기·단위인지 잃으면
+    다른 분기 값을 인용해도 숫자 확인을 통과하고, 단위를 쓴 정확한 인용은 걸린다.
+    """
     if table.get("doc_type") != "IR":
         return []
     published = date.fromisoformat(table["published_date"])
     labels = table.get("row_labels") or []
+    rows = [[_squash(c) for c in row] for row in table.get("rows") or []]
+    columns = _column_names(table, rows)
+    unit = _table_unit(table)
+    meta = table.get("cells") or []
+    # 칸 정보가 있으면 값(value)이 있는 칸만 금액이다(머리 행·글 칸은 value가 없다). 없으면 첫 머리 행을 뺀다
+    valued = {(c["r"], c["c"]): c.get("unit") for c in meta if c.get("value") is not None}
+    header = 0 if not meta and rows and _is_header(rows[0]) else None
     out = []
-    for r, row in enumerate(table.get("rows") or []):
-        cells = [" ".join(str(c).split()) for c in row]
-        label = " ".join(str(labels[r]).split()) if r < len(labels) and labels[r] else (cells[0] if cells else "")
-        values = [c for c in (cells[1:] if cells and cells[0] == label else cells) if c]
+    for r, cells in enumerate(rows):
+        label = _squash(labels[r]) if r < len(labels) and labels[r] else (cells[0] if cells else "")
+        start = 1 if cells and cells[0] == label else 0
+        values = [c for c in cells[start:] if c]
         if not label or not _HAS_WORD.search(label) or not values:
             continue
+        facts = [" ".join(filter(None, [columns.get(i, ""), _with_unit(v, columns.get(i, ""), valued.get((r, i)), unit)]))
+                 for i, v in enumerate(cells)
+                 if i >= start and v and r != header and (not meta or (r, i) in valued)]
+        # 모델 입력(text·values)은 그대로 두고, 금액이 없는 행(머리 행 등)은 인용 글에 숫자를 싣지 않는다
         out.append(DocChunk(cite=table["cite"], source_type="IR_TABLE", published_date=published, text=label,
-                            values=values))
+                            values=values, cite_text=f"{label} {', '.join(facts)}" if facts else label))
     return out
 
 

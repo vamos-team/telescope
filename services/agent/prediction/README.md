@@ -93,7 +93,7 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 | `text` | string | ✓ | 문장 하나. `IR_TABLE`이면 행의 항목명 |
 | `values` | string[] | | `IR_TABLE` 행의 셀 값. 숫자 추출에만 쓴다 |
 
-모델에는 상한이 없다. 학습 때 상한이 160개였으므로 파이프라인(`pipeline.select_chunks`)이 160개로 자른다. 넘으면 발행일이 최근인 순으로 고르고, `REPORT_OTHER`는 50일 더 오래된 것으로 친다.
+모델에는 상한이 없다. 학습 때 상한이 160개였으므로 파이프라인(`pipeline.select_chunks`)이 160개로 자른다. 넘으면 발행일이 최근인 순으로 고르고, `REPORT_OTHER`는 50일 더 오래된 것으로 친다. 단, 문장 수가 `PREDICTION_BYPASS_MAX_CHUNKS`(기본 160)를 넘으면 자르지 않고 이 모델을 건너뛴다(docs/ai/agent-prediction.md 3.1).
 
 ### 2.4 `lever`
 
