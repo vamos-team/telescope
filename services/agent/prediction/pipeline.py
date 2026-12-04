@@ -28,6 +28,9 @@ RESULT_SCHEMA_VERSION = 1
 MAX_CHUNKS = 160
 # 문장이 이 수를 넘으면 예측모델을 거치지 않고 LLM에 바로 넘긴다(PREDICTION_BYPASS_MAX_CHUNKS, 기본 MAX_CHUNKS)
 BYPASS_MAX_CHUNKS = MAX_CHUNKS
+# 우회 때 LLM에 넘기는 문장 상한. 실제 IR 문장·표 행이 평균 60자 안팎이라 400개면 약 2만 4천 자다
+# ponytail: 문장 수 상한. 문장 길이가 크게 늘면 글자 수 예산으로 바꾼다
+LLM_MAX_CHUNKS = 400
 REPORT_OTHER_PENALTY_DAYS = 50
 
 Predict = Callable[[PredictionInput], PredictionOutput]
@@ -184,13 +187,13 @@ def bn(value_won: float) -> float:
 # ---------- ① 입력 조립
 
 
-def select_chunks(model_chunks: list[dict[str, Any]], as_of: date) -> list[dict[str, Any]]:
-    """상한을 넘는 문장 중 최근 것부터 MAX_CHUNKS개. 학습 때 규칙(jupeter_v1/dataset.py)과 같다."""
+def select_chunks(model_chunks: list[dict[str, Any]], as_of: date, limit: int = MAX_CHUNKS) -> list[dict[str, Any]]:
+    """상한을 넘는 문장 중 최근 것부터 limit개. 학습 때 규칙(jupeter_v1/dataset.py)과 같다."""
     def age(c: dict[str, Any]) -> int:
         days = (as_of - c["published_date"]).days
         return days + REPORT_OTHER_PENALTY_DAYS if c["source_type"] == "REPORT_OTHER" else days
 
-    return sorted(model_chunks, key=age)[:MAX_CHUNKS]
+    return sorted(model_chunks, key=age)[:limit]
 
 
 @dataclass
@@ -200,7 +203,8 @@ class Assembled:
     rows: dict[tuple[str, str], FinRow]  # (계정, 분기) → 격자에 넣은 수치
     warnings: list[str]
     dropped_docs: int = 0
-    bypassed: bool = False  # 문장이 우회 기준을 넘어 예측모델을 거치지 않는다. chunks는 자르지 않은 전체다
+    bypassed: bool = False  # 문장이 우회 기준을 넘어 예측모델을 거치지 않는다. chunks는 LLM 상한까지 남긴 것이다
+    candidates: int = 0  # 자르기 전 후보 문장 수
 
 
 def assemble(
@@ -265,12 +269,15 @@ def assemble(
     # 최소 입력은 표(재무 격자) 하나와 글 하나다(모델 담당 합의). 글이 없으면 실패시키고 다른 자료로 채우지 않는다
     if not model_chunks:
         raise PipelineError(NO_TEXT_MESSAGE)
-    bypassed = len(model_chunks) > bypass_max_chunks
+    candidates = len(model_chunks)
+    bypassed = candidates > bypass_max_chunks
+    # 우회하면 LLM 상한, 아니면 모델 학습 상한까지만 남긴다
+    limit = LLM_MAX_CHUNKS if bypassed else MAX_CHUNKS
     if bypassed:
         warnings.append(f"근거 문장 {len(model_chunks)}개가 기준 {bypass_max_chunks}개를 넘어 예측모델을 거치지 않고 질문을 만들었습니다")
-    elif len(model_chunks) > MAX_CHUNKS:
-        warnings.append(f"문장 {len(model_chunks)}개 중 {MAX_CHUNKS}개만 모델에 들어갑니다")
-        model_chunks = select_chunks(model_chunks, as_of)
+    if len(model_chunks) > limit:
+        warnings.append(f"문장 {len(model_chunks)}개 중 {limit}개만 {'LLM' if bypassed else '모델'}에 들어갑니다")
+        model_chunks = select_chunks(model_chunks, as_of, limit)
         chunks = {c["chunk_id"]: chunks[c["chunk_id"]] for c in model_chunks}
 
     inp = PredictionInput.model_validate({
@@ -283,7 +290,7 @@ def assemble(
         # 기준 시점이 분기 말일이라 그 분기 실적이 아직 없다(agent-pipeline.md 4.2 (가))
         "lever": {"mode": "EARN_PREVIEW"},
     })
-    return Assembled(inp, chunks, picked, warnings, len(outside), bypassed)
+    return Assembled(inp, chunks, picked, warnings, len(outside), bypassed, candidates)
 
 
 # ---------- ③ 가정
@@ -508,8 +515,7 @@ def run_prediction(
         a.warnings.append(f"허용 문서 밖의 검토 근거 {outside_review}개를 뺐습니다")
 
     if a.bypassed:
-        # ponytail: 우회 때 LLM 입력(citable)에 문장 상한이 없다. 응답 지연·토큰 초과가 보이면 글자 수 예산으로 자른다
-        signals = bypass_report(backend, MISSING_INPUTS, len(a.chunks), bypass_max_chunks)
+        signals = bypass_report(backend, MISSING_INPUTS, a.candidates, bypass_max_chunks)
     else:
         try:
             out = predict(a.inp)

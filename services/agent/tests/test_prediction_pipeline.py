@@ -615,3 +615,13 @@ def test_ir_table_row_values_reach_the_llm_and_same_label_rows_are_kept():
     assert [r.values for r in rows] == [["54.0"], ["1,234"]]
     cited = _citable(llm)["[doc:41]"]
     assert "3Q24 54.0" in cited and "3Q24 1,234" in cited
+
+
+def test_bypass_keeps_only_most_recent_llm_max_chunks():
+    llm = FakeLLM(_draft(_question()))
+    result = _run_limit(llm, NoModel(), P.LLM_MAX_CHUNKS + 5, P.MAX_CHUNKS)
+    cited = _citable(llm)["[doc:41]"]
+    # 주장 근거 문장 1개가 한 자리를 차지하므로 기사는 최근 399개(0~398번)만 남는다
+    assert f"기사 문장 {P.LLM_MAX_CHUNKS - 2}번" in cited and f"기사 문장 {P.LLM_MAX_CHUNKS - 1}번" not in cited
+    assert result["meta"]["signals"]["bypass"]["chunks"] == P.LLM_MAX_CHUNKS + 6  # 자르기 전 후보 수
+    assert any(f"{P.LLM_MAX_CHUNKS}개만 LLM에" in w for w in result["meta"]["warnings"])
