@@ -2,7 +2,7 @@
 // 홈 화면 페이지 타일의 캔버스 축소 미리보기.
 // 실제 캔버스 카드(공시 표 · 문서 · 메모 · 비교 · 시각화 · 대시보드)와 연결선을 비율에 맞춰 그대로 축소 렌더링한다.
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { api, docTitle, KIND_LABEL, periodLabel, type Doc, type SourceTable } from "../api";
+import { api, docTitle, KIND_LABEL, periodLabel, shown, type Doc, type SourceTable } from "../api";
 import { panelOf } from "../local/dashboard";
 import { memberOf } from "../stores/canvas";
 import DashPanel from "./DashPanel.vue";
@@ -82,7 +82,8 @@ function tableRows(card: PreviewCard, t: SourceTable): number[] {
 
 function tableCell(card: PreviewCard, t: SourceTable, r: number, c: number): number | null | undefined {
   const k = `${r},${c}`;
-  return card.edits && k in card.edits ? card.edits[k] : t.rows[r]?.values[c];
+  const row = t.rows[r];
+  return row && shown(row, card.edits && k in card.edits ? card.edits[k] : row.values[c]);
 }
 
 function fmtNum(v: number | null | undefined, frac = false): string {
