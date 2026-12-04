@@ -602,3 +602,16 @@ def test_ar_evidence_enters_model_input():
     _run(FakeLLM(_draft(_question())), model, payload=payload)
     assert any(c.source_type == "REPORT_OTHER" and c.text == "타사 리포트: AI DC 수익화 지연"
                for c in model.seen.input_2_chunks)
+
+
+def test_ir_table_row_values_reach_the_llm_and_same_label_rows_are_kept():
+    def docs(ctx, allowed, claims):
+        row = dict(cite="[doc:41]", source_type="IR_TABLE", published_date=date(2026, 2, 10), text="3Q24")
+        return [DocChunk(**row, values=["54.0"]), DocChunk(**row, values=["1,234"])]
+
+    model, llm = FakeModel(), FakeLLM(_draft(_question()))
+    _run(llm, model, docs=docs)
+    rows = [c for c in model.seen.input_2_chunks if c.source_type == "IR_TABLE"]
+    assert [r.values for r in rows] == [["54.0"], ["1,234"]]
+    cited = _citable(llm)["[doc:41]"]
+    assert "3Q24 54.0" in cited and "3Q24 1,234" in cited

@@ -249,14 +249,17 @@ def assemble(
         warnings.append(f"허용 문서 밖의 문서 조각 {len(outside)}개를 뺐습니다")
     candidates += [d for d in docs if allowed_doc_cite(d.cite, ctx.allowed_document_version_ids)]
     chunks: dict[str, dict[str, Any]] = {}
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
     model_chunks = []
     for d in candidates:
-        if d.published_date > as_of or (d.cite, d.text) in seen:
+        # 표 행은 항목명이 같아도(3Q24 등) 값이 다르면 다른 문장이다. IR 문서는 cite가 문서마다 하나다
+        key = (d.cite, d.text, tuple(d.values or ()))
+        if d.published_date > as_of or key in seen:
             continue
-        seen.add((d.cite, d.text))
+        seen.add(key)
         cid = f"c_{len(model_chunks) + 1:03d}"
-        chunks[cid] = {"cite": d.cite, "text": d.text}
+        # LLM·인용 가능 목록에는 표 행의 값까지 붙여 넘긴다. 항목명만 가면 값을 쓸 수도, 숫자 확인을 통과할 수도 없다
+        chunks[cid] = {"cite": d.cite, "text": " ".join([d.text, *(d.values or [])])}
         model_chunks.append({"chunk_id": cid, "source_type": d.source_type, "published_date": d.published_date,
                              "text": d.text, "values": d.values})
     # 최소 입력은 표(재무 격자) 하나와 글 하나다(모델 담당 합의). 글이 없으면 실패시키고 다른 자료로 채우지 않는다
