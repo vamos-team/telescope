@@ -473,9 +473,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 - `conceptId`: 이 행의 XBRL 개념(`ifrs-full_Revenue`, 회사 확장 개념 `entity00159023_…` 포함)
 - `stdConceptId`: 회사가 달라도 같은 계정이면 같은 값(표준 개념). 대응이 없으면 `null`. 비교·시각화는 이 값으로 맞춘다(6.1)
 - `rowKey`: 행 식별자(형식은 위 행 위치 안정성). 없으면 생략될 수 있다
-- `negated`: `true`면 화면에서만 부호를 뒤집어 보인다(표 카드 · 원본 창 · 비교/차트 카드, `api.ts` `shown`). `values`는 원본 값이고, 편집 저장 · 근거 줄 · Agent 입력은 원본 값을 쓴다. 없으면 `false`
+- `negated`: `true`면 화면에서만 부호를 뒤집어 보인다(표 카드 · 원본 창, `api.ts` `shown`). `values`는 원본 값이고, 편집 저장 · 비교·차트 합계 · 근거 줄 · Agent 입력은 원본 값을 쓴다(공시·표마다 `negated` 여부가 달라 계산·비교는 원본 값 기준). 없으면 `false`
 
-이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)와 공시 주석 표(차원 있는 표, #305)다. 자본변동표는 뺀다(9장).
+이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)와 공시 주석 표(차원 있는 표, #305)다. 주석 표는 표준 주석(`{접수번호}:D8xxxx0` · `D8xxxx5`)과 회사가 만든 주석(`{접수번호}:U8xxxx0` · `U8xxxx5`, 4사 데이터 80개 표)을 모두 포함한다. 자본변동표는 뺀다(9장).
 
 
 | HTTP | 코드       | 상황                                  | 화면                                                                                       |
@@ -491,7 +491,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 응답                                  | DuckDB                                                                                       |
 | ----------------------------------- | -------------------------------------------------------------------------------------------- |
-| `tableId`                           | `filing.rcept_no` + `role.role_uri`의 `D\d+`                                                  |
+| `tableId`                           | `filing.rcept_no`(14자리) + `role.role_uri` 끝의 `[DU]\d{6}` → `{접수번호}:[DU]\d{6}` (`role-D822100a` · `role-U801300a`처럼 끝에 영문 접미사가 붙은 정의 전용 role은 표 ID 생성 대상에서 제외) |
 | `title`, `basis`                    | `role.definition` 한국어 부분, role 코드 끝자리 0=연결 · 5=별도                                            |
 | `rceptDate`, `reportCode`, `period` | `filing.rcept_date`, `report_code`, `period_end`                                             |
 | `rows[].label`, 순서, `depth`         | `fact_annotation.concept_label`, `display_order`, `presentation` 트리                          |

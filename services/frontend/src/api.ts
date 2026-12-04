@@ -3,7 +3,7 @@ export interface Row { r: number; label: string; path: string; grp: string; dept
   values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
   // rowKey: `conceptId|축=멤버|…`(축 이름순, 합계 멤버 제외). 같은 키가 둘이면 r로 구분. negated: 화면에서만 부호 반전(values는 원본)
   rowKey?: string | null; negated?: boolean }
-/** 화면 표시값. negated 행만 부호를 뒤집는다 — 편집 저장 · 근거 줄 · Agent 입력은 원본 values를 쓴다(#411) */
+/** 화면 표시값. negated 행만 부호를 뒤집는다 — 편집 저장 · 비교·차트 합계 · 근거 줄 · Agent 입력은 원본 values를 쓴다(#411, #421) */
 export const shown = (row: Pick<Row, "negated">, v: number | null | undefined) => v == null || !row.negated ? v ?? null : -v;
 export interface ColPeriod { type?: string | null; start?: string | null; end?: string | null }
 export interface SourceTable { table_id: string; rcept_no: string; company: string; title: string; note_no: string | null;
@@ -11,8 +11,8 @@ export interface SourceTable { table_id: string; rcept_no: string; company: stri
   cols: string[]; col_periods?: (ColPeriod | null)[]; rows: Row[]; raw: [string, string, number, number, number][][] }
 export interface SearchResult { table_id: string; company: string; title: string; basis: string; period: string;
   unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[]; versions?: SearchResult[] }
-// value_bil은 원본 부호. negated는 화면 합계(totals)에서만 부호를 뒤집는다(#411)
-export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null; negated?: boolean }
+// value_bil은 원본 부호. 비교·차트 합계와 Agent 입력 모두 원본 값을 쓴다(#421)
+export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null }
 export interface CompareLine { label: string; why: string; values: (Part[] | null)[]; concept_id: string | null;
   note: string | null; totals?: (number | null)[]; confirmed?: boolean; recheck?: boolean }
 export interface CompareResult { groups: { company: string; basis: string }[]; lines: CompareLine[];
