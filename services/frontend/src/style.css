@@ -255,7 +255,7 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .it .m em{font-style:normal;font-size:11px;color:var(--primary-text)}
 .it .add{flex:none;width:28px;height:28px;border-radius:var(--r-sm);background:var(--primary-weak);color:var(--primary-text);font-weight:700}
 .kind{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;flex:none;background:var(--hover);color:var(--t-sub)}
-.kind[data-kind="ir"]{background:var(--primary-weak);color:var(--primary-text)}
+.kind[data-kind="ir"],.kind[data-kind="prelim"]{background:var(--primary-weak);color:var(--primary-text)}
 .kind[data-kind="news"]{background:var(--green-weak);color:var(--green)}
 .kind[data-kind="internal"]{background:var(--yel-weak);color:var(--yel)}
 
@@ -624,6 +624,7 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 /* 섹션 제목은 상자 없이 글자만 */
 .adder .sech{margin:6px 0 0}
 .adder .sech h3{display:inline-flex;align-items:baseline;gap:6px;font-size:15px}
+.adder .sech h3 .ex-tag{padding:0 6px;border-radius:4px;background:var(--hover);color:var(--t-cap);font-size:11px;font-weight:700}
 .adder .sech h3 small{font-size:12px;color:var(--t-cap);font-weight:500}
 .adder .none{justify-self:start;padding:8px 0;color:var(--t-cap)}
 .adder .err{display:block;margin-top:4px}
@@ -804,7 +805,7 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 /* 데이터 성격별 색: 공시 회색, IR·AR 초록, 뉴스 주황, 사내 자료 검정. 프롬프트는 보라. 비교·시각화·대시보드는 색 없는 흰 블러 */
 :root{--c-dart:#8B95A1; --c-ir:#03A66A; --c-news:#E8710A; --c-int:#191F28; --prompt:#7C3AED; --prompt-weak:rgba(124,58,237,.10); --glass:rgba(255,255,255,.62)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--c-dart:#8B8B9A; --c-ir:#4FD39A; --c-news:#FF9A4D; --c-int:#EDEDF2; --prompt:#B79CFF; --prompt-weak:rgba(183,156,255,.16); --glass:rgba(255,255,255,.07)}}
-[data-src="dart"]{--src:var(--c-dart)} [data-src="ir"],[data-src="ar"],[data-kind="ir"],[data-kind="ar"]{--src:var(--c-ir)}
+[data-src="dart"],[data-kind="dart"]{--src:var(--c-dart)} [data-src="ir"],[data-src="ar"],[data-src="prelim"],[data-kind="ir"],[data-kind="ar"],[data-kind="prelim"]{--src:var(--c-ir)}
 [data-src="news"],[data-kind="news"]{--src:var(--c-news)} [data-src="internal"],[data-kind="internal"]{--src:var(--c-int)}
 /* 캔버스 카드 */
 .card[data-src="dart"]{border-top:3px solid var(--c-dart)}
