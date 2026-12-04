@@ -4,7 +4,10 @@ import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
+import com.telescope.research.document.dto.DocumentUnit;
+import com.telescope.research.document.dto.DocumentUnitText;
 import com.telescope.research.document.service.DocumentService;
+import com.telescope.research.document.service.DocumentUnitService;
 import com.telescope.research.document.service.PublicDocumentListService;
 import com.telescope.common.auth.CurrentUserProvider;
 import com.telescope.common.response.ApiResponse;
@@ -38,6 +41,7 @@ public class DocumentController {
 
     private final DocumentService documentService;
     private final PublicDocumentListService listService;
+    private final DocumentUnitService unitService;
     private final CurrentUserProvider currentUser;
 
     /**
@@ -84,5 +88,17 @@ public class DocumentController {
     @GetMapping("/{id}")
     public ApiResponse<DocumentResponse> get(@PathVariable Long id) {
         return ApiResponse.success(documentService.get(currentUser.currentUserId(), id));
+    }
+
+    /** 공시·IR 원문을 절(공시)·쪽(IR)으로 나눈 목록(#436). 업로드 문서는 빈 목록이다. */
+    @GetMapping("/{id}/units")
+    public ApiResponse<List<DocumentUnit>> units(@PathVariable Long id) {
+        return ApiResponse.success(unitService.units(currentUser.currentUserId(), id));
+    }
+
+    /** 원문 한 단위의 본문. */
+    @GetMapping("/{id}/units/{unitId}")
+    public ApiResponse<DocumentUnitText> unit(@PathVariable Long id, @PathVariable String unitId) {
+        return ApiResponse.success(unitService.unit(currentUser.currentUserId(), id, unitId));
     }
 }

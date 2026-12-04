@@ -82,6 +82,20 @@ class HttpRetrievalClientTest {
     }
 
     @Test
+    void 원문_단위를_읽고_없는_단위는_없음으로_바꾼다() {
+        server.expect(requestTo("http://retrieval/internal/v1/documents/unit"))
+                .andExpect(content().json("{\"docVersion\":\"dart:1@a\",\"unitId\":\"s2\"}", JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"unitId\":\"s2\",\"title\":\"개요\",\"page\":null,\"text\":\"본문\",\"tableIds\":[]}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://retrieval/internal/v1/documents/unit"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"UNIT_NOT_FOUND\",\"message\":\"\"}"));
+        assertThat(client.documentUnit("dart:1@a", "s2").text()).isEqualTo("본문");
+        assertThatThrownBy(() -> client.documentUnit("dart:1@a", "s9"))
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
     void 조회_서버에_주석_조회가_아직_없으면_빈_목록으로_바꾸지_않는다() {
         server.expect(requestTo("http://retrieval/internal/v1/filings/notes"))
                 .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"Not Found\"}"));

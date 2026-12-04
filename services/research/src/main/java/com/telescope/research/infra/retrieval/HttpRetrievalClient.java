@@ -5,6 +5,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.document.dto.DocumentUnit;
+import com.telescope.research.document.dto.DocumentUnitText;
+import com.telescope.research.filing.dto.FilingDocumentTable;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
@@ -75,6 +78,36 @@ public class HttpRetrievalClient implements RetrievalClient {
             throw unavailable();
         }
         return result.data();
+    }
+
+    @Override
+    public List<DocumentUnit> documentUnits(String docVersion) {
+        UnitsResponse result = post("/internal/v1/documents/units", new UnitsRequest(docVersion), UnitsResponse.class, null);
+        if (result.data() == null || result.data().stream().anyMatch(u -> u == null || u.unitId() == null)) {
+            throw unavailable();
+        }
+        return result.data();
+    }
+
+    @Override
+    public DocumentUnitText documentUnit(String docVersion, String unitId) {
+        DocumentUnitText result = post("/internal/v1/documents/unit", new UnitRequest(docVersion, unitId),
+                DocumentUnitText.class, null);
+        if (!unitId.equals(result.unitId()) || result.text() == null || result.tableIds() == null) {
+            throw unavailable();
+        }
+        return result;
+    }
+
+    @Override
+    public FilingDocumentTable documentTable(RetrievalVersion version, String tableId) {
+        FilingDocumentTable result = post("/internal/v1/documents/table", new DocumentTableRequest(version, tableId),
+                FilingDocumentTable.class, tableId);
+        requireVersion(result.dataset(), version);
+        if (!tableId.equals(result.tableId()) || result.rows() == null) {
+            throw unavailable();
+        }
+        return result;
     }
 
     @Override
@@ -150,7 +183,8 @@ public class HttpRetrievalClient implements RetrievalClient {
         if (body == null) {
             return unavailable();
         }
-        if (status == 404 && "TABLE_NOT_FOUND".equals(body.code()) && tableId != null) {
+        if (status == 404 && ("UNIT_NOT_FOUND".equals(body.code())
+                || "TABLE_NOT_FOUND".equals(body.code()) && tableId != null)) {
             return new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         if (status == 410 && "TABLE_GONE".equals(body.code()) && tableId != null) {
@@ -186,6 +220,15 @@ public class HttpRetrievalClient implements RetrievalClient {
     record NotesRequest(RetrievalVersion dataVersion, String rceptNo, String noteNo, String basis) {
     }
 
+    record UnitsRequest(String docVersion) {
+    }
+
+    record UnitRequest(String docVersion, String unitId) {
+    }
+
+    record DocumentTableRequest(RetrievalVersion dataVersion, String tableId) {
+    }
+
     record SearchRequest(RetrievalVersion dataVersion, String q, int limit) {
     }
 
@@ -195,6 +238,10 @@ public class HttpRetrievalClient implements RetrievalClient {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record NotesResponse(List<FilingNoteTable> data, DatasetResponse dataset) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record UnitsResponse(List<DocumentUnit> data) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
