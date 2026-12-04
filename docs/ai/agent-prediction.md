@@ -24,6 +24,7 @@ flowchart TB
   end
 
   S1["① 입력 조립<br/>기준 시점 이후 제외 · 폴백 없음"]:::code
+  B{"문장 수 > 우회 기준?<br/>PREDICTION_BYPASS_MAX_CHUNKS"}:::code
   M["② 예측모델<br/>Jupeter-v1.1"]:::model
   S3["③ 가정<br/>최근 분기 공시값(십억원)"]:::code
   S4["④ 신호 보고서<br/>chunk_id → cite"]:::code
@@ -32,7 +33,9 @@ flowchart TB
   RES["result<br/>questions · assumptions · meta.signals"]:::out
 
   IN --> S1
-  S1 -->|PredictionInput| M
+  S1 --> B
+  B -->|아니오: PredictionInput| M
+  B -->|예: 우회, 빈 신호 보고서| S4
   M -->|PredictionOutput| S4
   S1 -->|재무 수치| S3
   S4 --> S5
@@ -54,6 +57,7 @@ JobContext(asOfDate, 허용 문서) + payload(review: 고른 주장, dataVersion
 ① 입력 조립 ··········· 코드 + retrieval   재무 수치·문서 조각 → PredictionInput(명세 1.0), chunk_id ↔ cite 대응표
   ▼
 ② 예측 ················ 모델(Jupeter-v1.1) PredictionOutput(명세 1.0)
+                          문장 수가 우회 기준을 넘으면 건너뛰고 ④는 빈 신호 보고서(bypass_report)
   ▼
 ③ 가정 ················ 코드               대상 회사 최근 분기 공시값(십억원)
   ▼
@@ -120,7 +124,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 |---|---|---|
 | 재무 수치 `FinRow{account, period, value(원), cite, published_date}` | retrieval `query_financials`(`sources.make_fin_source`) | 공시일 ≤ `asOfDate`만. 같은 칸은 그중 마지막 공시(정정). 최근 12분기, 연결. 손익·현금흐름은 누계(`is_ytd` 모두 `true`). 값이 없는 칸은 빈칸. `cite`가 없는 칸(값은 있지만 재무제표 표에서 같은 칸을 못 찾음)은 모델 입력에만 쓰고 인용하지 않는다 |
 | 문서 조각 `DocChunk{cite, source_type, published_date, text, values}` | retrieval `search_documents`·`get_document_table`(`sources.make_doc_source`) | 허용 문서 안, 발행일 ≤ `asOfDate`. 학습 때 형태로 바꾼다(아래 표) |
-| 고른 주장의 근거 | `review.claims[].evidence[]` | 출처가 IR·뉴스·리포트인 근거의 `label`을 문장으로 넣는다. 공시 근거는 재무 격자에 이미 있고, 사내 자료는 모델 학습에 없던 종류라 넣지 않는다 |
+| 고른 주장의 근거 | `review.claims[].evidence[]` | 출처가 `IR`·`뉴스`·`AR`(애널리스트 리포트 → `REPORT_OTHER`)인 근거의 `label`을 문장으로 넣는다. 문서 근거의 `label`은 지금 문서 제목이다(3.9). 공시 근거는 재무 격자에 이미 있고, 사내 자료는 모델 학습에 없던 종류라 넣지 않는다 |
 | 대상 회사 | 설정 `PREDICTION_STOCK_*`, `PREDICTION_CORP_CODE`(기본 SKT) | agent-pipeline.md 2.6 G5. retrieval은 DART 고유번호(`00159023`)로 부른다 |
 | `lever` | 코드 | `mode = EARN_PREVIEW`(agent-pipeline.md 4.2 (가)) |
 
@@ -140,7 +144,17 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 - 범위(기준 시점·판·허용 문서·임베딩 모델)는 `JobContext.retrieval_scope_headers()`의 헤더로만 보낸다. retrieval이 비어 있다고 답해도 다른 범위로 다시 찾지 않는다.
 - retrieval 오류(연결 실패, `INVALID_SCOPE`, `EMBED_MISMATCH` 등)는 "근거 자료를 조회하지 못했습니다."로 실패한다.
 
-- 문장이 160개(학습 때 상한)를 넘으면 최근 순으로 160개만 넣고 `meta.warnings`에 남긴다. 다른 증권사 리포트(`REPORT_OTHER`)는 50일 더 오래된 것으로 친다(`pipeline.select_chunks`, 학습 규칙과 같음).
+- **예측모델 우회(#364)**: 문장 수 n이 우회 기준 T(`PREDICTION_BYPASS_MAX_CHUNKS`, 기본 160)를 넘으면 ②를 건너뛴다. 문장을 자르지 않고 모두 `citable`에 넣어 LLM이 바로 질문을 만든다. ④는 `signals.bypass_report`로 같은 키에 값만 비운 보고서를 만들고, `missingInputs`에 "예측모델 신호"를, `bypass`에 `{reason, backend, chunks, limit}`를 싣는다. 우회 사실은 `meta.warnings`에도 남는다. 가정·확인 단계는 두 경로가 같다.
+- 우회하지 않았는데 문장이 160개(학습 때 상한)를 넘으면(T를 160보다 크게 둔 경우) 최근 순으로 160개만 넣고 `meta.warnings`에 남긴다. 다른 증권사 리포트(`REPORT_OTHER`)는 50일 더 오래된 것으로 친다(`pipeline.select_chunks`, 학습 규칙과 같음).
+
+```mermaid
+flowchart LR
+  N["후보 문장 n개"] --> D{"n > T?"}
+  D -- 예 --> BY["② 건너뜀<br/>전체 문장 → citable<br/>bypass_report"]
+  D -- 아니오 --> C{"n > 160?"}
+  C -- 예 --> SEL["select_chunks 160개"] --> JP["② Jupeter"]
+  C -- 아니오 --> JP
+```
 - 조각마다 `chunk_id`(`c_001`…)를 붙이고 `chunk_id → {cite, text}`를 남긴다. `chunk_id`는 ②의 입력·출력에만 있다.
 - **기준 시점 이후 자료는 빼고, 빼고 나서 비어도 다른 자료로 채우지 않는다.**
 - **최소 입력은 표 하나와 글 하나다**(모델 담당과 합의, 2026-12-03). 하나라도 없으면 작업을 실패시킨다.
@@ -306,6 +320,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 
 - `report`·`questions`·`assumptions`가 정식 결과 필드다. `report`는 화면용 애널리스트 리포트(제목·요지·쟁점별 절)로, 기획서의 산출물 "애널리스트 예상 질문 리포트"에 맞춘 정식 필드로 올렸다. `meta`는 제안 칸이다(agent-pipeline.md 2.5, K4).
 - 결과에 모델 내부 `chunk_id`가 나오지 않는다(agent-pipeline.md A1). LLM 입력에도 없다.
+- 예측모델을 우회한 실행은 `meta.signals`의 모델 신호 칸이 비고(`null`·`[]`), `meta.signals.bypass`와 `missingInputs`의 "예측모델 신호"가 붙는다(3.1). research·화면은 `missingInputs`를 이미 읽으므로 계약 변경은 없다.
 
 ### 3.8 근거(cite) 범위와 발행일
 
@@ -319,13 +334,13 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 
 #### 결정: 질문·가정의 cite는 두 종류뿐이다
 
-1. **검토 결과에 있는 cite**: `review.claims[].evidence[].cite`와 `review.insights[].facts[].cite`. research가 검토를 저장할 때 범위·기준 시점을 이미 확인했고, 발행일도 함께 있다.
+1. **검토 결과에 있는 cite**: `review.claims[].evidence[].cite`와 `review.insights[].facts[].cite`. research가 검토를 저장할 때 범위·기준 시점을 이미 확인했고, 발행일도 함께 있다. 단, **research는 지금 `insights`를 질문 요청에 넣지 않는다**(`ClaimSelection`, #219 댓글 3·A20). agent는 받으면 쓰지만 실제로는 주장 근거만 들어온다(3.9).
 2. **허용 문서**: `[doc:{documentVersionId}]`. id가 `JobContext`의 허용 문서 목록에 있어야 한다. 발행일은 `allowedDocuments[].publishedDate`다.
 
 | 근거 종류 | 어디서 | 질문 cite | 가정 cite | 이유 |
 |---|---|---|---|---|
 | 주장 근거 `claims[].evidence[]` | 검토 결과 | ✓ | 재무 칸이면 ✓ | 범위·발행일 확인을 이미 통과 |
-| 사실 `insights[].facts[]` | 검토 결과(코드 계산) | ✓ | 재무 칸이면 ✓ | 위와 같다. 사실은 cite 필수다(아래 "검토 쪽 사실의 cite") |
+| 사실 `insights[].facts[]` | 검토 결과(코드 계산) | ✓ | 재무 칸이면 ✓ | 위와 같다. 사실은 cite 필수다(아래 "검토 쪽 사실의 cite"). 지금은 research가 넘기지 않아 들어오지 않는다 |
 | 허용 문서 `doc:{id}` | `allowedDocuments`, 문서 조각(retrieval) | ✓ | ✗ | 허용 문서 안이면 범위 통과. 가정은 공시 원본값이라 문서를 쓰지 않는다 |
 | DuckDB 재무 칸(① 재무 격자) | retrieval | 같은 cite가 검토 결과에 있을 때만 | 같은 조건 | 캔버스에 없는 셀이면 research가 범위(C10)에서 뺀다 |
 | 잠정실적 칸, 분기가 없는 칸 | 예측모델 | ✗ | ✗ | 근거 ID가 없다 |
@@ -358,6 +373,27 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 - **cite는 있는데 `publishedDate`가 없는 사실도 나오지 않는다.** 공시일·발행일을 모르는 값은 펼치기 단계에서 근거 줄로 만들지 않는다. `publishedDate`는 LLM이 아니라 코드가 근거 줄에서 붙인다.
 - 따라서 `facts[]`는 `{ text, cite, publishedDate }` 모두 필수다. research는 모든 사실을 범위·기준 시점으로 확인할 수 있다.
 
+### 3.9 분석 결과를 받는 범위 (#364)
+
+질문 단계의 입력은 검토(`ANALYSIS`) 결과다. 실제로 넘어오는 범위와 쓰는 곳은 다음과 같다.
+
+**검토가 내는 것** (`analysis/nodes/verify.py`): `review = { overall, memos, claims, findings, insights, note }`. 주장(`claims[]`)은 `id, text, from, source, tags, verdict, evidence[], cardId?, company?, need?`, 근거(`evidence[]`)는 `cite, label, source(공시/IR/AR/뉴스/사내 자료), publishedDate, fit, ok`다. 근거는 주장당 최대 4개(`MAX_EVIDENCE`)이고 주장 수 상한은 없다. `충분` 판정은 공시 근거가 있고 근거 종류가 2가지 이상일 때만 남는다(`judge.recheck`).
+
+**research가 넘기는 것** (`ClaimSelection.supportedClaims`): `review = { claims }`. `id`가 있고 `verdict = 충분`이며 근거가 1개 이상인 주장만 넘긴다. `보통`·`부족` 주장, `insights`, `findings`, `memos`, `note`, `overall`은 넘기지 않는다. 충분한 주장이 없으면 요청을 거절한다(`P001`).
+
+**agent가 쓰는 곳**
+
+| 단계 | 쓰는 필드 | 처리 |
+|---|---|---|
+| `review_cites` | `evidence[]`, `insights[].facts[]` | 근거마다 발행일·허용 문서로 거른다(3.8) |
+| 문서 검색(`doc_source`) | `claims[].text` | 주장 문장이 검색어다(최대 12개 × 8조각, IR 표 최대 8개 × 40행). 모델 문장의 대부분은 분석 근거가 아니라 이 재검색 결과다 |
+| ① 입력 조립 | `evidence[].label`, `source` | `IR`·`뉴스`·`AR` 근거를 문장으로 넣는다. 공시는 재무 격자로, 사내 자료는 넣지 않는다 |
+| ③ 가정·④ 신호 | 공시 근거의 `cite` | 재무 칸 cite가 검토 결과에 있을 때만 근거로 인정 |
+| ⑤ LLM | `id`, `text`, `tags`, `evidence[].cite·label` | `citable`과 함께 넘긴다 |
+
+- 받지만 쓰지 않는 필드: `verdict`(모두 충분), `fit`, `ok`, `company`, `from`, `cardId`, 주장 `source`.
+- 문서 근거의 `label`은 검색 조각의 문서 제목이다(`analysis/nodes/search.py`). 검토가 본 본문(`line.text`)은 `review`에 실리지 않아 모델에는 제목 한 줄로 들어간다(5장).
+
 ## 4. 기준 시점 규칙
 
 | 곳 | 규칙 |
@@ -375,6 +411,9 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 |---|---|---|
 | 잠정실적(`prelim`) | 모델에 전용 칸이 있고 DuckDB에도 적재돼 있지만(`prelim_as_of`), retrieval에 조회 도구가 없다 | retrieval 도구 추가 후 연결 |
 | 뉴스 | 뉴스 적재가 아직 없다. 지금은 캔버스에서 고른 뉴스 근거만 들어간다 | 뉴스 적재(`doc_type = NEWS`)가 생기면 검색에 바로 포함된다 |
+| 문서 근거 본문 | 검토 결과의 문서 근거 `label`이 제목뿐이다(3.9) | 검토 결과 근거에 본문 발췌를 싣는다. 검토 결과 계약이 바뀌므로 research·frontend와 합의 |
+| 인사이트 사실 전달 | research가 `insights`를 넘기지 않는다(A20) | research(`ClaimSelection`)와 논의 |
+| 우회 때 LLM 입력 상한 | 우회하면 문장을 자르지 않고 모두 `citable`에 넣는다 | 응답 지연·토큰 초과가 보이면 글자 수 예산으로 자른다 |
 
 등록은 `PIPELINE_ENTRYPOINT=prediction.register:register`다(#336). 서버를 켤 때 예측모델을 한 번 올리고 질문 생성(`PREDICTION`)만 붙인다. 설정이 빠지면 서버가 켜지지 않는다.
 
@@ -388,6 +427,7 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 | `RETRIEVAL_TIMEOUT_SECONDS` | 60 |
 | `OPENAI_API_KEY` | 필수 |
 | `PREDICTION_LLM_MODEL`, `PREDICTION_LLM_TIMEOUT_SECONDS` | `gpt-6-luna`, 150 |
+| `PREDICTION_BYPASS_MAX_CHUNKS` | 160. 문장 수가 이 값을 넘으면 예측모델을 건너뛴다(3.1). 1 이상 정수 |
 
 모델을 바꿀 때는 저장소와 revision을 함께 바꾼다.
 
