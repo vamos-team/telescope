@@ -442,7 +442,8 @@ PREDICTION_JUPETER_TEST=1 pytest tests/test_prediction_jupeter.py   # Jupeter-v1
 # 로컬 retrieval에 실제로 연결(DUCKDB_LOCAL_ROOT로 띄운 retrieval, 판 파일은 그 폴더 기준 상대 경로)
 RETRIEVAL_TEST_URL=http://127.0.0.1:8765 RETRIEVAL_TEST_DUCKDB_PATH=finance-….duckdb pytest tests/test_prediction_sources.py -k live
 # 문서 검색(Chroma)까지: 판의 임베딩 모델과 허용 문서(번호=doc_version)를 더 준다. 판에는 doc 스키마(IR 표)가 있어야 한다
-RETRIEVAL_TEST_EMBED=skala3-telescope/kf_deberta_ft-finale@… RETRIEVAL_TEST_DOC_KEYS=901=ir:00159023:2025Q4@… \
+RETRIEVAL_TEST_URL=http://127.0.0.1:8765 RETRIEVAL_TEST_DUCKDB_PATH=finance-….duckdb \
+  RETRIEVAL_TEST_EMBED=skala3-telescope/kf_deberta_ft-finale@… RETRIEVAL_TEST_DOC_KEYS=901=ir:00159023:2025Q4@… \
   RETRIEVAL_TEST_AS_OF=2026-03-31 pytest tests/test_prediction_sources.py -k live
 ```
 
