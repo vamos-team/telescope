@@ -128,14 +128,25 @@ tr:hover .rm{visibility:visible}
 .overlay>header h2{margin:0;font-size:18px;font-weight:700;color:var(--t-strong)}
 .overlay>header h2 small{margin-left:6px;font-size:13px;font-weight:400}
 .overlay>header p{grid-column:1;margin:2px 0 0;font-size:12.5px;color:var(--t-cap)}
-.overlay>header button{grid-column:2;grid-row:1/3;height:36px;padding:0 14px;border-radius:var(--r-md);background:var(--hover);color:var(--t-sub);font-weight:700;font-size:13px}
-.cols{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 24px 14px;font-size:12.5px;color:var(--t-cap)}
+.overlay>header .x{grid-column:2;grid-row:1/3;width:34px;height:34px;border-radius:var(--r-md);background:none;color:var(--t-cap);font-size:16px}
+.overlay>header .x:hover{background:var(--hover);color:var(--t-strong)}
+.cols{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:0 24px 14px;font-size:12.5px;color:var(--t-cap)}
+.cols .tlab{font-size:12.5px;color:var(--t-cap);white-space:nowrap}
+.cols .per-group,.cols .col-picks{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .cols label{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:999px;background:var(--bg-grey);color:var(--t);cursor:pointer}
 .cols input{accent-color:var(--primary)}
+.cols .unit-seg{margin-left:auto;flex:none;align-items:center;gap:2px}
+.cols .unit-seg button{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 10px;border-radius:var(--r-sm);background:none;color:var(--t-sub);font-size:12px;font-weight:500;white-space:nowrap}
+.cols .unit-seg button[aria-pressed="true"]{background:var(--surface);color:var(--t-strong);font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.09)}
+.overlay-notice{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 24px 12px;padding:9px 12px;border-radius:var(--r-md);background:var(--yel-weak);border:1px solid color-mix(in srgb,var(--yel) 32%,transparent);font-size:12.5px;color:var(--t-strong)}
+.overlay-notice b{color:var(--yel);font-weight:700}
+.overlay-notice span{color:var(--t-sub)}
+.overlay .caps{padding:0 24px 10px}
+.cap{margin:4px 0 0;font-size:12px;color:var(--t-cap)}
 .overlay .body{flex:1;overflow:auto;padding:0 24px 16px;border-top:1px solid var(--line)}
-.cap{margin:12px 0 0;font-size:12px;color:var(--t-cap)}
-table.raw{width:100%;margin-top:12px;font-size:13px;user-select:none}
-table.raw th{position:sticky;top:0;background:var(--side);color:var(--t-cap);font-weight:500;font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}
+table.raw{width:100%;margin-top:0;border-collapse:separate;border-spacing:0;font-size:13px;user-select:none}
+table.raw thead{position:sticky;top:0;z-index:2}
+table.raw th{background:var(--side);color:var(--t-cap);font-weight:500;font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}
 table.raw th.lab{text-align:left}
 table.raw td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:pre;color:var(--t-strong)}
 table.raw td.lab{text-align:left;color:var(--t)}
@@ -600,8 +611,23 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .irow .fg span{height:22px;padding:0 6px;border-radius:6px;background:var(--bg-grey);font-size:11px;color:var(--t-sub);display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .irow .fg b{color:var(--t-strong)}
 .irow .meta{font-size:12px;color:var(--t-cap);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.irow>button{height:30px;padding:0 12px;border-radius:var(--r-sm);background:var(--bg-grey);color:var(--t);font-weight:700;font-size:12px}
-.irow>button:disabled{color:var(--t-ph);cursor:default}
+.irow>button,.irow .act-btn{height:30px;padding:0 12px;border-radius:var(--r-sm);background:var(--bg-grey);color:var(--t);font-weight:700;font-size:12px;white-space:nowrap}
+.irow>button:hover:not(:disabled),.irow .act-btn:hover:not(:disabled){background:var(--hover);color:var(--t-strong)}
+.irow>button:disabled,.irow .act-btn:disabled{color:var(--t-ph);cursor:default}
+.irow .iacts{display:inline-flex;align-items:center;gap:6px;justify-self:end}
+.per-wrap{display:inline-flex;align-items:center;position:relative}
+.per-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;min-width:68px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);color:var(--t-strong);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;transition:background .12s,border-color .12s,color .12s}
+.per-btn:hover:not(.static){background:var(--hover);border-color:var(--line-2)}
+.per-btn.open{border-color:var(--primary);background:var(--primary-weak);color:var(--primary-text)}
+.per-btn.static{cursor:default;background:var(--side);color:var(--t-sub);font-weight:600}
+.per-btn svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;color:var(--t-cap);transition:transform .15s}
+.per-btn.open svg{transform:rotate(180deg);color:var(--primary-text)}
+.per-pop{position:fixed;z-index:80;padding:5px;border-radius:12px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow-pop);max-height:240px;overflow-y:auto;display:grid;gap:2px;animation:perPop .12s ease-out}
+@keyframes perPop{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+.per-pop button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;height:32px;padding:0 10px;border-radius:8px;background:none;color:var(--t);font-size:12.5px;font-weight:500;text-align:left;white-space:nowrap}
+.per-pop button:hover{background:var(--hover);color:var(--t-strong)}
+.per-pop button[aria-selected="true"]{background:var(--primary-weak);color:var(--primary-text);font-weight:700}
+.per-pop button svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
 .adder .irow.on{box-shadow:inset 0 0 0 2px var(--t-strong)}
 .adder .irow.on::after{top:50%;right:-10px;transform:translateY(-50%)}
 .adder .irow.lift{border-radius:var(--r-md);border-top:3px solid var(--yel);transform:scale(1.01)}

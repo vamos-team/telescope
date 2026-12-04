@@ -2,7 +2,8 @@
 export interface Row { r: number; label: string; path: string; grp: string; depth: number; notes: string[];
   values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
   // rowKey: `conceptId|축=멤버|…`(축 이름순, 합계 멤버 제외). 같은 키가 둘이면 r로 구분. negated: 화면에서만 부호 반전(values는 원본)
-  rowKey?: string | null; negated?: boolean }
+  // units: 서버가 셀별 단위를 내려줄 때(원 · % · 원/shares 등, #353). 없으면 표 단위(SourceTable.unit)를 따른다
+  rowKey?: string | null; negated?: boolean; units?: (string | null)[] }
 /** 화면 표시값. negated 행만 부호를 뒤집는다 — 편집 저장 · 근거 줄 · Agent 입력은 원본 values를 쓴다(#411) */
 export const shown = (row: Pick<Row, "negated">, v: number | null | undefined) => v == null || !row.negated ? v ?? null : -v;
 export interface ColPeriod { type?: string | null; start?: string | null; end?: string | null }
@@ -72,6 +73,35 @@ export function filingAfterCutoff(r: Pick<SearchResult, "table_id" | "period">, 
   return !withinQuarter(r.period, cutoff);
 }
 
+/**
+ * 공시 표 묶음(versions)에서 페이지 기준 시점에 맞는 기본 공시 버전을 고른다.
+ * 1) 기준 시점 분기와 기간이 일치하고 기준 시점 이전에 공개된 공시
+ * 2) 기준 시점 이전에 공개된 가장 최근 공시
+ * 3) 모두 기준 시점 이후라면 가장 최근 공시(r.versions[0] 또는 r)
+ */
+export function defaultFilingVersion(r: SearchResult, pageQuarter?: string): SearchResult {
+  const vs = r.versions;
+  if (!vs?.length) return r;
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return vs[0];
+  const exact = vs.find((v) => !filingAfterCutoff(v, pageQuarter) && quarterIndex(v.period) === cutoff);
+  if (exact) return exact;
+  const eligible = vs.find((v) => !filingAfterCutoff(v, pageQuarter));
+  return eligible ?? vs[0];
+}
+
+/** 검색 결과 공시 목록을 기준 시점 일치 · 기준 시점 이내 · 기준 시점 이후 순으로 안정 정렬한다. */
+export function sortFilingsByCutoff(xs: SearchResult[], pageQuarter?: string): SearchResult[] {
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return xs;
+  const rank = (r: SearchResult) => {
+    const v = defaultFilingVersion(r, pageQuarter);
+    if (filingAfterCutoff(v, pageQuarter)) return 2;
+    return quarterIndex(v.period) === cutoff ? 0 : 1;
+  };
+  return xs.map((x, i) => ({ x, i, k: rank(x) })).sort((a, b) => a.k - b.k || a.i - b.i).map((e) => e.x);
+}
+
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   return {
     table_id: r.tableId, company: r.company, title: tableTitle(r.tableId, r.title), basis: r.basis,
@@ -110,6 +140,7 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
     notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
     acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
     rowKey: row.rowKey ?? null, negated: !!row.negated,
+    ...(row.units ? { units: row.units } : {}),
   }));
   const raw = r.raw?.length ? r.raw : rawFromRows(cols, rows);
   return {

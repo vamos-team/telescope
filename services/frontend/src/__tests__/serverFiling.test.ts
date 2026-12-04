@@ -152,12 +152,33 @@ it("대시보드 근거: 비교 열 셀이 비거나 값 · 단위가 다르면 
 });
 
 it("검색 결과 기준 시점 이후 경고는 공시 접수일(tableId 앞 8자리)을 기준으로 판정한다", async () => {
-  const { filingAfterCutoff } = await import("../api");
+  const { filingAfterCutoff, defaultFilingVersion, sortFilingsByCutoff } = await import("../api");
   const annual2024 = { table_id: "20250310000123:D320000", period: "2024-12-31" };
   expect(filingAfterCutoff(annual2024, "2024년 4분기")).toBe(true);
   expect(filingAfterCutoff(annual2024, "2025년 1분기")).toBe(false);
   // 로컬 표(14자리 접수번호 아님)는 보고기간 기준
   expect(filingAfterCutoff({ table_id: "SKT_2026Q1_PL", period: "당분기" }, "2026년 1분기")).toBe(false);
+
+  // 기준 시점 우선 버전 선택 및 목록 정렬
+  const v = (table_id: string, period: string, title = "손익계산서"): SearchResult =>
+    ({ table_id, company: "SKT", title, basis: "연결", period, unit: "원", score: 1, hits: [] });
+  const grouped: SearchResult = {
+    ...v("20261114000001:D320000", "2026-09-30"),
+    versions: [
+      v("20261114000001:D320000", "2026-09-30"),
+      v("20260515000001:D320000", "2026-03-31"),
+      v("20260318000001:D320000", "2025-12-31"),
+    ],
+  };
+  // 2026년 1분기 기준: 3Q26 · 1Q26(5월 접수)은 기준 시점 이후이므로 2025 사업보고서(3월 접수)가 기본
+  expect(defaultFilingVersion(grouped, "2026년 1분기").table_id).toBe("20260318000001:D320000");
+  // 2026년 2분기 기준: 1Q26(5월 접수)이 기준 시점 이내 최신이므로 기본
+  expect(defaultFilingVersion(grouped, "2026년 2분기").table_id).toBe("20260515000001:D320000");
+
+  const futureOnly = v("20261114000002:D210000", "2026-09-30", "재무상태표");
+  const exactMatch = v("20260318000003:D520000", "2026-03-31", "현금흐름표");
+  const sorted = sortFilingsByCutoff([futureOnly, grouped, exactMatch], "2026년 1분기");
+  expect(sorted.map((x) => x.title)).toEqual(["현금흐름표", "손익계산서", "재무상태표"]);
 });
 
 // #411 주석 표: 차원 있는 행 · 같은 rowKey 두 행 · negated 행
