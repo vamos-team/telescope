@@ -658,3 +658,22 @@ def test_ir_table_numbers_are_bound_to_their_quarter_and_unit():
 def test_number_period_must_match_when_both_sides_have_one(text, ok):
     allowed = P.numbers("영업이익 4Q24 2,400억원, 매출 4Q24 44,000억원, 4Q25 45,100억원")
     assert P.unsupported(text, allowed) is not ok
+
+
+def test_retrieval_header_row_cannot_support_an_amount():
+    """리뷰 #403 Major 1: 머리 행 연도(2025)로 표에 없는 "2025억원"을 쓴 질문은 빠진다."""
+    from prediction.sources import table_chunks
+
+    rows = [["구분", "2025"], ["AI 데이터센터", "3,500"]]
+    table = {"doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]", "unit": "억원",
+             "row_labels": [r[0] for r in rows], "rows": rows,
+             "cells": [{"r": r, "c": c, "col_path": [rows[0][c]], "unit": "억원", "period": "2025",
+                        "value": float(t.replace(",", "")) if r and c else None}
+                       for r, row in enumerate(rows) for c, t in enumerate(row)]}
+    wrong = _question(topic="사업 구성", q="사업별 매출 2025억원의 구성은?", why="", cite=["[doc:41]"])
+    right = _question(topic="AI DC", q="2025년 AI 데이터센터 매출 3,500억원의 성장 동인은?", why="", cite=["[doc:41]"])
+    result = P.run_prediction(
+        CTX, PAYLOAD, predict=NoModel(), backend="fake", llm=FakeLLM(_draft(wrong, right)), fin_source=lambda ctx, dv: _rows(),
+        doc_source=lambda ctx, allowed, claims: table_chunks(table), target=TARGET, bypass_max_chunks=1)
+    assert [q["q"] for q in result["questions"]] == [right["q"]]
+

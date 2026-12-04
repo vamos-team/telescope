@@ -138,9 +138,29 @@ def test_table_rows_become_ir_table_chunks():
 def test_table_cells_give_column_and_unit_first():
     """retrieval이 cells(열 경로·칸 단위)를 주면 그것을 쓴다. 비율 열에는 표 단위를 붙이지 않는다."""
     table = {**TABLE, "unit": "십억원", "row_labels": ["", "매출"], "rows": [["", "3Q25", "YoY"], ["매출", "4,510", "1.2"]],
-             "cells": [{"r": 1, "c": 1, "col_path": ["2025", "3Q25"], "unit": None},
-                       {"r": 1, "c": 2, "col_path": ["YoY"], "unit": "%"}]}
-    assert [c.cite_text for c in S.table_chunks(table)] == ["매출 2025 3Q25 4,510십억원, YoY 1.2%"]
+             "cells": [{"r": 1, "c": 1, "col_path": ["2025", "3Q25"], "unit": None, "value": 4510.0},
+                       {"r": 1, "c": 2, "col_path": ["YoY"], "unit": "%", "value": 1.2}]}
+    assert [c.cite_text for c in S.table_chunks(table)] == ["매출 2025년 3Q25 4,510십억원, YoY 1.2%"]
+
+
+# retrieval tests/conftest.py의 문서 표와 같은 모양: 머리 행 칸은 value가 없고, 값 칸만 value·단위·열 경로가 있다
+RETRIEVAL_ROWS = [["구분", "2025"], ["AI 데이터센터", "3,500"]]
+RETRIEVAL_TABLE = {
+    "doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]", "unit": "억원",
+    "row_labels": [r[0] for r in RETRIEVAL_ROWS], "rows": RETRIEVAL_ROWS,
+    "cells": [{"r": r, "c": c, "col_path": [RETRIEVAL_ROWS[0][c]], "unit": "억원", "period": "2025",
+               "value": float(t.replace(",", "")) if r and c else None}
+              for r, row in enumerate(RETRIEVAL_ROWS) for c, t in enumerate(row)]}
+
+
+@pytest.mark.parametrize("table", [RETRIEVAL_TABLE, {k: v for k, v in RETRIEVAL_TABLE.items() if k != "cells"}],
+                         ids=["cells", "no-cells"])
+def test_header_row_is_not_an_amount(table):
+    """리뷰 #403: 머리 행 ["구분", "2025"]이 "구분 2025 2025억원"이 되면 표에 없는 2025억원이 근거가 된다."""
+    chunks = S.table_chunks(table)
+    assert [c.cite_text for c in chunks] == ["구분", "AI 데이터센터 2025년 3,500억원"]
+    # 모델 입력은 학습 때 형태 그대로다
+    assert [(c.text, c.values) for c in chunks] == [("구분", ["2025"]), ("AI 데이터센터", ["3,500"])]
 
 
 def test_doc_source_searches_each_claim_once_in_target_company_and_opens_tables():
