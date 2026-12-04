@@ -309,6 +309,21 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 - 허용 버전의 조각이 다른 임베딩 모델로 적재돼 있으면 `EMBED_MISMATCH`. 본문 `embed`(요청 모델)와 `documents[]`(`document_version_id`, `doc_version`, `embed`)가 붙는다.
 - 질의 벡터 차원이 적재본과 다르면 `INVALID_QUERY`.
 
+#### 같은 글 묶기 [제안]
+
+정기공시는 분기마다 같은 문단을 되풀이한다(회계정책, 회사 개요, 위험관리 등). 여러 기간의 버전이 허용되면 같은 글이 `top_k`를
+채워 다른 근거가 밀려난다. 적재가 조각마다 `text_hash`를 남기므로(`document-loading.md` 5장) retrieval이 이 값으로 묶는다.
+
+- 묶는 범위: 같은 `corp_code`의 같은 `text_hash`. 회사가 다르면 같은 글이라도 따로 둔다.
+- 남길 조각: 묶음에서 `published_date`가 가장 늦은 것. 같으면 `score`가 높은 것.
+- 개수: 묶은 뒤 `top_k`개를 돌려준다. Chroma에서는 `top_k`보다 넉넉히(예: `top_k × 4`, 최대 200) 받아 묶고 자른다.
+  넉넉히 받아도 모자라면 모자란 채로 돌려준다(다시 찾지 않는다).
+- 순서: 남긴 조각의 `score` 순.
+- `text_hash`가 없거나 빈 조각(메타데이터 갱신 전 판)은 묶지 않고 각자 하나로 본다.
+- 응답에 `hits[].also_in[]`(묶여서 빠진 조각의 `{ document_version_id, period, published_date }`)를 더한다. 근거를 보여 줄 때
+  "2023Q1부터 같은 문장"처럼 쓸 수 있고, 인용(`cite`)은 남긴 조각 것을 쓴다.
+- 인자 `dedupe`(boolean, 기본 `true`)를 둔다. `false`면 지금처럼 묶지 않는다(기간별 변화를 직접 비교할 때).
+
 ### 3.6 `get_document_table` 원문 표
 
 공용 문서 안의 표를 글자 그대로 연다. 적재(#306)가 판 DuckDB의 `doc.doc_table`·`doc.doc_cell`에 넣은 표다.

@@ -84,6 +84,21 @@ class DocVersionTest(unittest.TestCase):
             b, _ = self.store(doc())
         self.assertNotEqual(a["docVersion"], b["docVersion"])
 
+    def test_text_hash_backfilled_without_new_version(self):
+        a, _ = self.store(doc())
+        got = self.col.get(where={"doc_version": a["docVersion"]}, include=["metadatas"])
+        for k, m in zip(got["ids"], got["metadatas"]):
+            self.col.update(ids=[k], metadatas=[{**{x: y for x, y in m.items() if x != "text_hash"}, "text_hash": ""}])
+        b, done = self.store(doc())
+        self.assertEqual(a["docVersion"], b["docVersion"])
+        self.assertEqual(done["reused"], 1)
+        hashes = {m["text_hash"] for m in self.col.get(where={"doc_version": a["docVersion"]})["metadatas"]}
+        self.assertNotIn("", hashes)
+
+    def test_same_text_same_hash_across_periods(self):
+        self.assertEqual(I.text_hash("영업수익은  늘었다\n"), I.text_hash("영업수익은 늘었다"))
+        self.assertNotEqual(I.text_hash("영업수익은 늘었다"), I.text_hash("영업수익은 줄었다"))
+
 
 if __name__ == "__main__":
     unittest.main()
