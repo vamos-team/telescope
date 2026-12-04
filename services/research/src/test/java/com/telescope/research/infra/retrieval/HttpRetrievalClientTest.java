@@ -3,6 +3,8 @@ package com.telescope.research.infra.retrieval;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.web.RequestIdFilter;
+import com.telescope.research.filing.dto.FilingNoteQuery;
+import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.TableGoneResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +15,7 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
 
 import java.math.BigDecimal;
@@ -55,6 +58,30 @@ class HttpRetrievalClientTest {
         assertThat(table.rows().getFirst().negated()).isTrue();
         assertThat(table.dataset().version()).isEqualTo("loader-1");
         assertThat(table.dataset().dataVersionId()).isEqualTo(3L);
+    }
+
+    @Test
+    void 주석_번호로_찾은_표를_모두_돌려준다() {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/notes"))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},
+                         "rceptNo":"20260318000001","noteNo":"15-1","basis":"연결"}
+                        """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"data":[{"tableId":"20260318000001:D822100","title":"유형자산","noteNo":"15-1","basis":"연결"},
+                                 {"tableId":"20260318000001:U801500","title":"유형자산 - 담보","noteNo":"15-1","basis":"연결"}],
+                         "dataset":{"dataVersionId":3}}
+                        """, MediaType.APPLICATION_JSON));
+        assertThat(client.noteTables(VERSION, new FilingNoteQuery("20260318000001", "15-1", "연결")))
+                .extracting(FilingNoteTable::tableId).containsExactly("20260318000001:D822100", "20260318000001:U801500");
+    }
+
+    @Test
+    void 조회_서버에_주석_조회가_아직_없으면_빈_목록으로_바꾸지_않는다() {
+        server.expect(requestTo("http://retrieval/internal/v1/filings/notes"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"Not Found\"}"));
+        assertThatThrownBy(() -> client.noteTables(VERSION, new FilingNoteQuery("20260318000001", "12", "연결")))
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 
     @Test
