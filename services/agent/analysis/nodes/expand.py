@@ -113,6 +113,8 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             vid = doc["document_version_id"]
             titles[cid]["title"] = info.title
             lines.update(_doc_lines(card, vid, info, published))
+            if info.skipped_figures:
+                warnings.append(f"{info.title}의 수치 {info.skipped_figures}개는 값이 없거나 형식이 맞지 않아 뺐습니다.")
             summary = (info.summary or "").strip()
             title_only = not summary or summary == info.title.strip()
             first = sentences(info.title if title_only else summary)

@@ -220,9 +220,11 @@ def uploaded_document_source(client: RetrievalClient) -> DocCardSource:
             raise PipelineError(DOC_FAILED_MESSAGE) from e
         except Exception as e:  # 연결 실패, 시간 초과
             raise PipelineError(DOC_FAILED_MESSAGE) from e
+        raw = body.get("figures") or []
+        figures = doc_figures(raw)
         return DocInfo(
             title=f"올린 자료 {doc['document_id']}", source="사내 자료", company=doc.get("company"),
-            summary=body.get("summary"), figures=doc_figures(body.get("figures") or []),
+            summary=body.get("summary"), figures=figures, skipped_figures=len(raw) - len(figures),
             tags=[t for t in body.get("tags") or [] if isinstance(t, str) and t],
         )
 

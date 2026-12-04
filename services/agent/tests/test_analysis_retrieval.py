@@ -57,7 +57,8 @@ TABLE = {
 UPLOAD = {"document_version_id": "51", "published_date": "2026-03-02", "summary": "2026년 설비투자 예산안. 연간 CapEx를 늘린다.",
           "figures": [{"label": "2026 CapEx 예산", "value": 1.2e12, "unit": "원", "period": "2026", "cite": "[doc:51#f0]"},
                       {"label": "값 없음", "value": None, "unit": "원", "period": "2026", "cite": "[doc:51#f1]"},
-                      {"label": "감가상각비 예산", "value": 9e11, "unit": "원", "period": "2026", "cite": "[doc:51#f2]"}],
+                      {"label": "감가상각비 예산", "value": 9e11, "unit": "원", "period": "2026", "cite": "[doc:51#f2]"},
+                      {"label": "상반기 CapEx", "value": 5e11, "unit": "원", "period": "2026H1", "cite": "[doc:51#f3]"}],
           "tags": ["capex", "dep"], "cite": "[doc:51]"}
 
 
@@ -290,6 +291,7 @@ def test_uploaded_document_becomes_doc_info():
     assert (info.title, info.source, info.company, info.tags) == ("올린 자료 up-51", "사내 자료", "SKT", ["capex", "dep"])
     # 값 없는 수치는 빼고, 남은 수치는 원본 cite 번호를 지킨다
     assert [(f.label, f.index) for f in info.figures] == [("2026 CapEx 예산", 0), ("감가상각비 예산", 2)]
+    assert info.skipped_figures == 2  # 값 없음, 받지 않는 기간 형식(2026H1)
 
 
 @pytest.mark.parametrize(("vid", "reason"), [("52", "UPLOAD_NOT_READY"), ("53", "UPLOAD_INVALID"),
@@ -324,4 +326,4 @@ def test_expand_keeps_figure_cite_numbers_and_notices():
     assert {"[doc:51]", "[doc:51#f0]", "[doc:51#f2]"} == set(out["lines"])
     assert out["lines"]["[doc:51#f2]"]["value"] == 900.0
     assert out["skipped"] == [{"cardId": "d2", "reason": "UPLOAD_NOT_READY"}]
-    assert out["warnings"] == [NO_SEARCH_WARNING]
+    assert out["warnings"] == [NO_SEARCH_WARNING, "올린 자료 up-51의 수치 2개는 값이 없거나 형식이 맞지 않아 뺐습니다."]

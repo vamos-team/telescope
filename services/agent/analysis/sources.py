@@ -68,6 +68,8 @@ class DocInfo(BaseModel):
     summary: str | None = None
     figures: list[DocFigure] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    # 값이 없거나 형식(기간 등)이 맞지 않아 뺀 수치 개수. expand가 경고로 남긴다
+    skipped_figures: int = Field(default=0, ge=0)
 
 
 class Chunk(BaseModel):

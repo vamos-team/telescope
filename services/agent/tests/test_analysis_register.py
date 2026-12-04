@@ -36,7 +36,8 @@ def test_missing_setting_fails_at_startup(env, missing):
 
 
 @pytest.mark.parametrize(("name", "value"), [("ANALYSIS_DEADLINE_SECONDS", "0"), ("ANALYSIS_MAX_CONCURRENCY", "1.5"),
-                                             ("ANALYSIS_LLM_TIMEOUT_SECONDS", "abc")])
+                                             ("ANALYSIS_LLM_TIMEOUT_SECONDS", "abc"), ("ANALYSIS_DEADLINE_SECONDS", "nan"),
+                                             ("ANALYSIS_LLM_TIMEOUT_SECONDS", "inf"), ("ANALYSIS_TIMEOUT_SECONDS", "-inf")])
 def test_bad_number_names_the_variable(env, name, value):
     env.setenv(name, value)
     with pytest.raises(ValueError, match=name):

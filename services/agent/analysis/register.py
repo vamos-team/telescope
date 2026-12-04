@@ -13,6 +13,7 @@ agent 서버의 `PIPELINE_ENTRYPOINT`는 하나라서 질문 생성과 검토가
 """
 
 import logging
+import math
 import os
 from typing import Any
 
@@ -51,13 +52,17 @@ def _number(name: str, default: float, *, integer: bool = False) -> float:
         value = (int(raw) if integer else float(raw)) if raw else default
     except ValueError:
         value = 0
-    if value <= 0:
+    if not math.isfinite(value) or value <= 0:  # nan·inf는 float()를 통과하고 비교가 모두 거짓이라 따로 막는다
         raise ValueError(f"{name}는 0보다 큰 {'정수' if integer else '수'}여야 합니다.")
     return value
 
 
 def check_deadline(deadline: float, llm_timeout: float, job_timeout: float) -> None:
-    """상한 뒤에 남은 단계가 끝나도 job-shell 작업 상한 안이어야 한다. 아니면 작업이 결과 없이 시간 초과로 끝난다."""
+    """상한 뒤에 남은 단계가 끝나도 job-shell 작업 상한 안이어야 한다. 아니면 작업이 결과 없이 시간 초과로 끝난다.
+
+    상한이 지난 뒤 시작하는 다시 찾기 판정은 LLM을 부르지 않으므로(judge), 남는 것은 그때 진행 중인 판정 묶음 하나와
+    정리 글 쓰기다. 주장이 많아 한 회차가 여러 묶음으로 나뉘어도 이 두 단계만 남는다.
+    """
     tail = TAIL_STEPS * CALLS_PER_STEP * ATTEMPTS_PER_CALL * llm_timeout
     if deadline + tail > job_timeout:
         raise ValueError(
