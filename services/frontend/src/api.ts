@@ -2,14 +2,15 @@
 export interface Row { r: number; label: string; path: string; grp: string; depth: number; notes: string[];
   values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
   // rowKey: `conceptId|축=멤버|…`(축 이름순, 합계 멤버 제외). 같은 키가 둘이면 r로 구분. negated: 화면에서만 부호 반전(values는 원본)
-  rowKey?: string | null; negated?: boolean }
+  // units: 서버가 셀별 단위를 내려줄 때(원 · % · 원/shares 등, #353). 없으면 표 단위(SourceTable.unit)를 따른다
+  rowKey?: string | null; negated?: boolean; units?: (string | null)[] }
 /** 화면 표시값. negated 행만 부호를 뒤집는다 — 편집 저장 · 비교·차트 합계 · 근거 줄 · Agent 입력은 원본 values를 쓴다(#411, #421) */
 export const shown = (row: Pick<Row, "negated">, v: number | null | undefined) => v == null || !row.negated ? v ?? null : -v;
 export interface ColPeriod { type?: string | null; start?: string | null; end?: string | null }
-export interface SourceTable { table_id: string; rcept_no: string; company: string; title: string; note_no: string | null;
+export interface SourceTable { table_id: string; rcept_no: string; company: string; title: string; title_detail?: string; note_no: string | null;
   rcept_date?: string | null; basis: string; period: string; unit: string; caption: string[]; header_rows: number; label_cols: number;
   cols: string[]; col_periods?: (ColPeriod | null)[]; rows: Row[]; raw: [string, string, number, number, number][][] }
-export interface SearchResult { table_id: string; company: string; title: string; basis: string; period: string;
+export interface SearchResult { table_id: string; company: string; title: string; title_detail?: string; basis: string; period: string;
   unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[]; versions?: SearchResult[] }
 // value_bil은 원본 부호. 비교·차트 합계와 Agent 입력 모두 원본 값을 쓴다(#421)
 export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null }
@@ -52,12 +53,65 @@ import { FILING_SYNC_MODE } from "./sync/config";
 import { fetchFilingTable, listDocuments, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
-// 오래된 공시(2021~2022 등)는 XBRL 표 정의가 영어뿐이라 제목이 영어로 온다 → 표 코드(접수번호:D320000)로 한글 제목.
-// 코드와 제목은 서버와 같은 ID를 쓰는 로컬 대시보드 표(local/dashTables.json)에서 확인한 것만. 별도(끝 5)는 연결(끝 0)과 같은 이름
-const ROLE_TITLE: Record<string, string> = { D210000: "재무상태표, 유동/비유동법", D310000: "손익계산서, 기능별 분류",
-  D320000: "손익계산서, 성격별 분류", D520000: "현금흐름표, 간접법" };
-export const tableTitle = (tableId: string, title: string) =>
-  /[가-힣]/.test(title) ? title : ROLE_TITLE[(tableId.split(":")[1] ?? "").replace(/5$/, "0")] ?? title;
+// 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
+// 간결한 표 이름(재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표)과 회계 분류 상세(성격별 분류 · 유동/비유동법 · 간접법 등)를 분리한다.
+// 옛 공시의 영어 제목이나 시기별 표기 차이("손익계산서, 성격별 분류" vs "손익계산서(성격별) - 연결")도 같은 이름으로 합친다.
+export interface TableTitleInfo {
+  name: string;
+  detail: string;
+  shortDetail: string;
+}
+
+const ROLE_INFO: Record<string, TableTitleInfo> = {
+  D210000: { name: "재무상태표", detail: "유동/비유동법", shortDetail: "유동/비유동법" },
+  D220000: { name: "재무상태표", detail: "유동성 배열법", shortDetail: "유동성 배열법" },
+  D310000: { name: "손익계산서", detail: "기능별 분류", shortDetail: "기능별" },
+  D320000: { name: "손익계산서", detail: "성격별 분류", shortDetail: "성격별" },
+  D410000: { name: "포괄손익계산서", detail: "", shortDetail: "" },
+  D420000: { name: "포괄손익계산서", detail: "", shortDetail: "" },
+  D430000: { name: "포괄손익계산서", detail: "", shortDetail: "" },
+  D510000: { name: "현금흐름표", detail: "직접법", shortDetail: "직접법" },
+  D520000: { name: "현금흐름표", detail: "간접법", shortDetail: "간접법" },
+};
+
+const shortDetailOf = (detail: string) =>
+  detail === "성격별 분류" || detail === "성격별" ? "성격별"
+  : detail === "기능별 분류" || detail === "기능별" ? "기능별"
+  : detail;
+
+function extractTitleDetail(raw: string): { clean: string; detail: string } {
+  let s = raw.trim()
+    .replace(/\s*[-–]\s*(?:연결|별도)\s*$/, "")
+    .replace(/\s*\(\s*(?:연결|별도)\s*\)\s*$/, "")
+    .replace(/^(\d+(?:-\d+)?\.\s*)?(?:연결|별도)\s+/, "$1")
+    .replace(/^(?:연결|별도)(?=(?:재무상태표|손익계산서|포괄손익계산서|현금흐름표))/, "")
+    .trim();
+  const comma = s.match(/^(.*?)\s*,\s*(성격별\s*분류|기능별\s*분류|유동\/비유동법|유동성\s*배열법|간접법|직접법|세후|세전)\s*$/);
+  if (comma) return { clean: comma[1].trim(), detail: comma[2].replace(/\s+/g, " ") };
+  const paren = s.match(/^(.*?)\s*\(\s*(성격별|기능별|성격별\s*분류|기능별\s*분류|세후|세전)\s*\)\s*$/);
+  if (paren) {
+    const rawDetail = paren[2].replace(/\s+/g, " ");
+    const detail = rawDetail === "성격별" ? "성격별 분류" : rawDetail === "기능별" ? "기능별 분류" : rawDetail;
+    return { clean: paren[1].trim(), detail };
+  }
+  return { clean: s, detail: "" };
+}
+
+export function parseTableTitle(tableId: string, title: string, fallbackDetail?: string): TableTitleInfo {
+  const code = (tableId.split(":")[1] ?? "").replace(/5$/, "0");
+  const role = ROLE_INFO[code];
+  const { clean, detail } = extractTitleDetail(title);
+  if (role) {
+    const resolvedDetail = detail || fallbackDetail || role.detail;
+    return { name: role.name, detail: resolvedDetail, shortDetail: shortDetailOf(resolvedDetail) };
+  }
+  const resolvedDetail = detail || fallbackDetail || "";
+  return { name: clean || title, detail: resolvedDetail, shortDetail: shortDetailOf(resolvedDetail) };
+}
+
+export const tableTitle = (tableId: string, title: string) => parseTableTitle(tableId, title).name;
+/** 화면 표시용 회사명 약칭(내부 비교·검색 키는 원본 company 문자열 유지) */
+export const companyLabel = (co: string) => co === "SK브로드밴드" ? "SKB" : co;
 // 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
 export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? p : p.endsWith("-12-31") ? p.slice(0, 4) : quarterLabel(p);
 // 검색 결과(공시)가 페이지 기준 시점보다 뒤에 접수·발행되었는지 판정(분석 필터 tableColumnWithinQuarter와 같은 기준).
@@ -72,10 +126,41 @@ export function filingAfterCutoff(r: Pick<SearchResult, "table_id" | "period">, 
   return !withinQuarter(r.period, cutoff);
 }
 
+/**
+ * 공시 표 묶음(versions)에서 페이지 기준 시점에 맞는 기본 공시 버전을 고른다.
+ * 1) 기준 시점 분기와 기간이 일치하고 기준 시점 이전에 공개된 공시
+ * 2) 기준 시점 이전에 공개된 가장 최근 공시
+ * 3) 모두 기준 시점 이후라면 가장 최근 공시(r.versions[0] 또는 r)
+ */
+export function defaultFilingVersion(r: SearchResult, pageQuarter?: string): SearchResult {
+  const vs = r.versions;
+  if (!vs?.length) return r;
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return vs[0];
+  const exact = vs.find((v) => !filingAfterCutoff(v, pageQuarter) && quarterIndex(v.period) === cutoff);
+  if (exact) return exact;
+  const eligible = vs.find((v) => !filingAfterCutoff(v, pageQuarter));
+  return eligible ?? vs[0];
+}
+
+/** 검색 결과 공시 목록을 기준 시점 일치 · 기준 시점 이내 · 기준 시점 이후 순으로 안정 정렬한다. */
+export function sortFilingsByCutoff(xs: SearchResult[], pageQuarter?: string): SearchResult[] {
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return xs;
+  const rank = (r: SearchResult) => {
+    const v = defaultFilingVersion(r, pageQuarter);
+    if (filingAfterCutoff(v, pageQuarter)) return 2;
+    return quarterIndex(v.period) === cutoff ? 0 : 1;
+  };
+  return xs.map((x, i) => ({ x, i, k: rank(x) })).sort((a, b) => a.k - b.k || a.i - b.i).map((e) => e.x);
+}
+
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
+  const info = parseTableTitle(r.tableId, r.title);
   return {
-    table_id: r.tableId, company: r.company, title: tableTitle(r.tableId, r.title), basis: r.basis,
-    period: r.period, unit: r.unit, score: Number(r.score ?? 0),
+    table_id: r.tableId, company: r.company, title: info.name,
+    ...(info.detail ? { title_detail: info.detail } : {}),
+    basis: r.basis, period: r.period, unit: r.unit, score: Number(r.score ?? 0),
     hits: (r.hits ?? []).map((h) => ({ r: h.r, label: h.label, grp: h.grp ?? "", why: h.why ?? "" })),
   };
 }
@@ -110,30 +195,35 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
     notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
     acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
     rowKey: row.rowKey ?? null, negated: !!row.negated,
+    ...(row.units ? { units: row.units } : {}),
   }));
   const raw = r.raw?.length ? r.raw : rawFromRows(cols, rows);
+  const info = parseTableTitle(r.tableId, r.title);
   return {
-    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: tableTitle(r.tableId, r.title), note_no: r.noteNo ?? null,
+    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: info.name,
+    ...(info.detail ? { title_detail: info.detail } : {}),
+    note_no: r.noteNo ?? null,
     rcept_date: r.rceptDate ?? null, basis: r.basis, period: r.period, unit: r.unit,
     caption: r.caption ?? [], header_rows: r.raw?.length ? r.headerRows ?? 1 : 1, label_cols: r.raw?.length ? r.labelCols ?? 1 : 1,
     cols, col_periods: colPeriods, rows, raw,
   };
 }
 
-// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 로컬처럼 표당 한 줄: 회사 · 기준 · 제목이 같으면 한 줄로 묶고
-// 기본은 가장 최근 공시, 같은 표의 다른 시점은 versions(최신 순)에 보존해 줄에서 바꿔 고를 수 있게 한다.
-// 순서는 처음 나온 자리(점수 순) 그대로. 제목은 로컬처럼 기준을 붙인다(연결 현금흐름표, 간접법)
+// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 표당 한 줄로 묶되(회사 · 연결/별도 · 정규화 표 이름 기준),
+// 시기별 표기 차이("손익계산서, 성격별 분류" vs "손익계산서(성격별) - 연결")도 한 줄로 합쳐 versions(최신 순)에 보존한다.
+// 연결/별도는 제목에 붙이지 않고 화면에서 태그로 표시한다.
 export function latestPerTable(xs: SearchResult[]): SearchResult[] {
   const groups = new Map<string, SearchResult[]>();
   for (const x of xs) {
-    const k = `${x.company}|${x.basis}|${x.title}`;
+    const info = parseTableTitle(x.table_id, x.title, x.title_detail);
+    const item: SearchResult = { ...x, title: info.name, ...(info.detail ? { title_detail: info.detail } : {}) };
+    const k = `${item.company}|${item.basis}|${item.title}`;
     const list = groups.get(k);
-    if (!list) groups.set(k, [x]);
-    else if (!list.some((y) => y.table_id === x.table_id)) list.push(x);
+    if (!list) groups.set(k, [item]);
+    else if (!list.some((y) => y.table_id === item.table_id)) list.push(item);
   }
-  const withBasis = (x: SearchResult): SearchResult => x.title.startsWith(x.basis) ? x : { ...x, title: `${x.basis} ${x.title}` };
   return [...groups.values()].map((list) => {
-    const sorted = [...list].sort((a, b) => b.period.localeCompare(a.period)).map(withBasis);
+    const sorted = [...list].sort((a, b) => b.period.localeCompare(a.period));
     return sorted.length > 1 ? { ...sorted[0], versions: sorted } : sorted[0];
   });
 }

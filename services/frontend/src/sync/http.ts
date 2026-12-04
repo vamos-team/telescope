@@ -325,7 +325,7 @@ export interface ServerFilingSearchItem {
 export interface ServerFilingTableRow {
   r: number; label: string; path: string; grp: string; depth: number; notes: string[];
   values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
-  rowKey?: string | null; negated?: boolean | null;
+  rowKey?: string | null; negated?: boolean | null; units?: (string | null)[] | null;
 }
 
 export interface ServerColPeriod {
