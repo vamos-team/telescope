@@ -27,6 +27,7 @@
 | 문서(문서 조각·원문 표 포함) | `[doc:{documentVersionId}]` | `[doc:41]` | [현재] |
 | 문서 수치 | `[doc:{documentVersionId}#f{번호}]` | `[doc:41#f2]` | [현재] |
 | 대시보드 값 | `[dash:{panelId}#{행 이름}@{열}]` | — | 계약은 허용. agent는 MVP에서 만들지 않는다 [제안] |
+| 뉴스 기사 | `[news:{articleId}]` | `[news:2226f8ed482eee86]` | [제안](3.9). research C6·C10에 형식 추가 필요 |
 
 - `tableId` = `{접수번호}:{묶음 키}`. 행 번호는 그 표 안에서 표시 순서로, 열 번호는 기간(끝 날짜, 시작 날짜) 순으로 0부터 매긴다 [제안].
 - 모델 내부 조각 ID(`chunk_id`, 예: `c_01`)는 어떤 응답에도 나오지 않는다(A1).
@@ -394,6 +395,89 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 
 - 오류 본문의 문서 정보에는 `document_version_id`와 `doc_version`을 함께 싣는다.
 
+### 3.9 뉴스 [제안]
+
+적재(#322, `news-market-loading.md`)가 판 DuckDB의 `news` 스키마에 기사 원문까지 넣는다. 임베딩하지 않으므로 벡터 검색이 아니라
+**발행 시점 + 낱말(ILIKE)** 조회다. 뉴스는 backend 문서 목록(`documentList`)에 등록하지 않으므로 허용 문서 헤더(`Allowed-Document-*`)를
+쓰지 않고, 판과 기준 시점만으로 범위를 정한다.
+
+공통 규칙:
+
+- 범위: `published_date ≤ 기준 시점`. 기준 시점이 없는 화면 조회는 판 전체.
+- 회사: `news.article_corp.corp_code`. 회사 이름(`SKT`·`KT`·`LGU+`·`SKB`, `SK텔레콤`·`LG유플러스` 등)이 검색어에 있으면 회사 조건으로 바꾸고 낱말에서 뺀다(5.1 문서 검색과 같은 규칙).
+- 낱말: 남은 낱말을 공백으로 나눠 **모두** `title`·`description`·`body_text` 중 하나에 있어야 한다(대소문자 무시, `ILIKE '%낱말%'`). 낱말이 없으면 회사·기간 조건만.
+- 순서: `published_at` 내림차순, 같으면 `article_id`.
+- `why`: 낱말이 걸린 곳(`제목: 임원`, `본문: 임원`)과 회사(`회사 KT`).
+- 기사 ID로 찾을 때 `news.article`에 없으면 `news.article_alias`(`alias_id` → `article_id`)로 한 번 더 찾는다. 원문 주소를 늦게 찾은
+  기사는 ID가 바뀌기 때문에, 예전 판에서 받은 `[news:…]` 근거도 열리게 하려는 것이다. 응답의 ID는 새 ID다.
+
+#### 화면용 `POST /internal/v1/news/search`
+
+backend `GET /api/v1/documents?kind=news`가 부른다. 응답 `Doc`은 `docs/frontend/api-spec.md` 5.1 모양이다.
+
+| 본문 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `dataVersion` | `{ id, duckdbPath }` | ✓ | 판 |
+| `asOfDate` | date | | 기준 시점 |
+| `q` | string | | 검색어 |
+| `company` | string[] | | `SKT`·`KT`·`LGU+`·`SKB` |
+| `from`, `to` | date | | 발행일(KST) 범위 |
+| `publisherGroups` | string[] | | `daily`·`broadcast`·`cable`·`wire`·`economy`·`it` |
+| `limit`, `offset` | number | | 1 ~ 100(기본 30), 0 이상 |
+
+| 응답 `data[]` | 타입 | 설명 |
+|---|---|---|
+| `doc` | Doc | `id`=`news:{articleId}`, `kind`=`news`, `company`(걸린 회사가 여럿이면 `3사` 또는 첫 회사), `title`, `publisher`, `date`=`published_date`, `summary`=`description`, `figures`=[], `url`(없으면 `googleLink`), `tags`=[], `uploaded`=false, `img`=`image_url` |
+| `why` | string | |
+| `publishedAt` | datetime | UTC ISO-8601 |
+| `hasBody` | boolean | 본문을 받았는지 |
+
+`total`(조건에 맞는 전체 건수)을 함께 준다.
+
+#### 화면용 `POST /internal/v1/news/articles/{articleId}`
+
+본문 `{ dataVersion, asOfDate? }`. 기사 하나의 원문 필드 전체를 준다: `doc`(위와 같음), `bodyText`, `author`, `publishedAt`, `modifiedAt`,
+`naverLink`, `googleLink`, `pageStatus`(`saved`·`unparsed`·`failed`·`disallowed`·`none`), `pageTitle`, `pageDescription`, `siteName`,
+`canonicalUrl`, `finalUrl`, `corps[]`(`{ corpCode, queries[] }`), `sources[]`(`{ source, query, rawFile, rawIndex, titleRaw, pubRaw, collectedAt }`).
+기준 시점 뒤 기사나 없는 기사는 `NEWS_NOT_FOUND`.
+
+#### agent용 `search_news`
+
+| 인자 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `query` | string | | 낱말 |
+| `corp_code` | string | | DART 고유번호 |
+| `from_date`, `to_date` | date | | `to_date`는 기준 시점보다 늦을 수 없다 |
+| `limit` | number | | 1 ~ 50, 기본 10 |
+
+판 헤더(`X-Scope-Data-Version-Id`, `X-Scope-Duckdb-Path`)와 `X-Scope-As-Of-Date`가 필요하다.
+
+| `hits[]` | 타입 | 설명 |
+|---|---|---|
+| `article_id`, `corp_codes[]`, `publisher`, `published_date`, `title`, `description`, `url` | | |
+| `snippet` | string | 낱말 앞뒤 120자(본문이 없으면 `description`) |
+| `cite` | string | `[news:{article_id}]` |
+
+#### agent용 `get_news_article`
+
+인자 `article_id`. 응답은 화면용 기사 열기와 같은 필드(snake_case)와 `cite`.
+
+#### 오류
+
+| `code` | 상황 |
+|---|---|
+| `NEWS_NOT_FOUND` | 없는 기사, 기준 시점 뒤 기사 |
+| `NEWS_UNAVAILABLE` | 판에 `news` 스키마가 없음(#322 전 판) |
+
+#### 정하지 않은 것 [미정]
+
+- 실시간 검색(`collectors/news_live.search`)과 기사 고르기(`pin`)를 어디서 열지. 고른 기사 원본은 ingestion-worker의 원본 폴더(EFS
+  `/work/raw`)에 써야 다음 배치가 판에 넣는다. retrieval은 그 폴더에 쓰지 않는다. 정해지면 넘길 모양:
+  - 실시간 검색 응답: 카드 배열. 카드는 `Doc` 모양에 네이버 원본 항목 `raw`가 붙는다(`raw`는 화면에 쓰지 않고 고를 때 되돌려 보낸다).
+  - 고르기 요청: `{ card, corpCode, query }`. `card`는 받은 카드 그대로. `corpCode`는 대상 4사 중 하나여야 한다.
+  - 고르기 응답: `{ articleId, page }`. 판에는 다음 적재 배치에서 들어간다(그 전까지 3.9 조회에는 안 나온다).
+- 시세·기업개황(`market` 스키마) 조회 도구. 예측모델 입력 변환과 함께 후속 이슈로 정한다.
+
 ## 4. 지금 코드에서 바뀌는 것
 
 | 위치 | 변경 | 담당 |
@@ -406,3 +490,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | 적재(#306) | Chroma 조각에 `doc_version`·`embed` 메타데이터, `doc.doc_table`에 `doc_version` 칼럼 | ai |
 | `services/agent` | 질의 임베딩을 만들어 `search_documents` 호출, 범위 헤더를 붙인 MCP 클라이언트 | ai |
 | `services/agent` | 등록 함수(`register(registry)`)로 `ANALYSIS`·`PREDICTION` 붙이기 | ai |
+| 적재(#322) | 판 DuckDB `news`·`market` 스키마 | ai |
+| retrieval | 뉴스 조회 4개(3.9) | retrieval 담당 |
+| backend `GET /api/v1/documents?kind=news` | 3.9 화면용 뉴스 검색을 불러 `Doc`으로 넘기기 | backend |
+| research C6·C10 | `[news:{articleId}]` 근거 형식 | backend |
