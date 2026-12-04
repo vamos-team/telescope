@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.filing.dto.FilingNoteQuery;
+import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
 import com.telescope.research.filing.dto.TableGoneResponse;
@@ -62,6 +64,17 @@ public class HttpRetrievalClient implements RetrievalClient {
             throw unavailable();
         }
         return result;
+    }
+
+    @Override
+    public List<FilingNoteTable> noteTables(RetrievalVersion version, FilingNoteQuery query) {
+        NotesResponse result = post("/internal/v1/filings/notes",
+                new NotesRequest(version, query.rceptNo(), query.noteNo(), query.basis()), NotesResponse.class, null);
+        requireVersion(result.dataset(), version);
+        if (result.data() == null || result.data().stream().anyMatch(t -> t == null || t.tableId() == null)) {
+            throw unavailable();
+        }
+        return result.data();
     }
 
     @Override
@@ -170,11 +183,18 @@ public class HttpRetrievalClient implements RetrievalClient {
     record TableRequest(RetrievalVersion dataVersion) {
     }
 
+    record NotesRequest(RetrievalVersion dataVersion, String rceptNo, String noteNo, String basis) {
+    }
+
     record SearchRequest(RetrievalVersion dataVersion, String q, int limit) {
     }
 
     record MetricsRequest(RetrievalVersion dataVersion, List<String> companies, List<String> metrics,
                           @JsonProperty("from") String periodFrom, @JsonProperty("to") String periodTo) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record NotesResponse(List<FilingNoteTable> data, DatasetResponse dataset) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
