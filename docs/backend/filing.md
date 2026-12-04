@@ -56,8 +56,10 @@
 | `INTERNAL_API_KEY` | retrieval이 검증하는 내부 키, `http` 모드 필수 |
 | `RETRIEVAL_CONNECT_TIMEOUT` | `2s` |
 | `RETRIEVAL_READ_TIMEOUT` | `60s` (처음 쓰는 판의 S3 다운로드 고려) |
+| `RETRIEVAL_MAX_CONCURRENT` | `50` (동시에 보내는 요청 수) |
+| `RETRIEVAL_MAX_WAIT` | `2s` (자리를 기다리는 시간) |
 
-**동시 요청 수 제한 (#404):** research는 retrieval에 동시에 50개까지만 요청한다. 자리가 없으면 2초 기다린 뒤 `503 F002`로 거절한다. retrieval이 멈춰도 공시와 상관없는 기능은 계속 동작하게 하려는 것이다.
+**동시 요청 수 제한 (#404):** research는 retrieval에 동시에 50개까지만 요청한다. 자리가 없으면 2초 기다린 뒤 `503 F002`로 거절한다. 기다리는 요청도 50개까지이고, 넘치면 바로 거절한다. retrieval이 멈춰도 공시와 상관없는 기능은 계속 동작하게 하려는 것이다.
 
 | 후보 | 판단 |
 |---|---|
