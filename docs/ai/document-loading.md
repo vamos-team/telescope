@@ -330,6 +330,10 @@ DuckDB 판에 묶이므로 같은 판이면 같은 표가 나온다.
   원문 격자 `rows`, 낱말 검색용 `row_labels`.
 - `doc.doc_cell`: 코드가 해석한 칸(`tables[].cells`) 한 줄. `row_label`, `row_path`, `col_path`, `text`, `value`, `value_base`, `unit`, `period`, `src_ref`.
   VLM 표는 칸 해석이 없어 격자만 있다.
+- 단위 재계산: 쓰기 직전에 표마다 `parsers.tables.recompute_units`로 칸의 `unit`·`value_base`·`note`만 현재 규칙으로 다시 정한다(#353).
+  표 구조(머리글 행·라벨 열·칸 위치)와 원문은 저장된 그대로 두고, 캔버스 JSON 파일은 고치지 않는다. 그래서 단위 규칙이 바뀌어도
+  다시 인코딩하거나 ChromaDB에 다시 넣지 않고 다음 배치의 DuckDB 판부터 반영된다. 저장된 격자로 표 전체를 다시 분석하지 않는 것은
+  격자에 원본의 머리글 표시(TH 등)가 남지 않아 표 41,500개 중 1,055개의 머리글 행 수가 달라지기 때문이다(2026-12-03 측정).
 - 숫자 쓰임: `doc`의 숫자는 원문 표를 코드가 읽은 그대로이고 XBRL처럼 검산된 사실이 아니다. 재무 숫자 질의(`main`·`stmt`)와
   섞지 않는다. VLM 표는 `[VLM 판독, 확인 필요]`와 같은 뜻으로 `origin = 'vlm'`을 꼭 같이 보인다.
 - 기준 시점: `published_date <= 기준일 < valid_to`(IR은 `valid_to`가 비어 있음).

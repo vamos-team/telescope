@@ -20,8 +20,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from .model import RawCell
-from .numbers import (clean, detect_period, detect_unit, is_money_unit, is_ratio_label,
-                      normalize_kr_amount, parse_number, quantity_unit)
+from .numbers import (clean, currency_unit, detect_period, detect_unit, is_money_unit, is_ratio_label,
+                      measure_unit, normalize_kr_amount, parse_number, quantity_unit)
 
 _TOTAL_RE = re.compile(r"(^|\s)(합\s*계|총\s*계|소\s*계|계|total|subtotal)(\s|$|\()", re.I)
 _YEAR_ONLY = re.compile(r"^(19|20)\d{2}(\.0)?$")
@@ -155,13 +155,7 @@ def analyze(grid: list[list[RawCell]], context: list[str] | None = None) -> Tabl
     for j in range(n_cols):
         header_paths.append(_dedupe([grid[i][j].text for i in range(header_rows)]))
 
-    # ── 4. 단위: 주변 문단 → 머리글. 그래도 없으면 미상
-    unit, mult = detect_unit(context)
-    unit_source = "context" if unit else "none"
-    if not unit:
-        hdr_texts = [" ".join(p) for p in header_paths] + [c.text for c in grid[0]]
-        unit, mult = detect_unit(hdr_texts)
-        unit_source = "header" if unit else "none"
+    unit, mult, unit_source = table_unit(context, header_paths, [c.text for c in grid[0]])
 
     # 기간 표지: 가장 가까운 문맥부터. '당기와 전기 중 …'처럼 둘 다 있는 문장은 근거 아님.
     # '1) 2021년' 같은 연도 표지도 인정(→ extract에서 회계연도와 비교해 당기/전기로 변환)
@@ -216,11 +210,8 @@ def analyze(grid: list[list[RawCell]], context: list[str] | None = None) -> Tabl
             data_stack.append((indent, leaf))
         row_path = _dedupe(parents + labels)
         is_total = is_total_label(leaf)
-        row_unit, row_mult = detect_unit([leaf]) if leaf else ("", 1.0)   # '매출(백만원)'
-        row_qty = "" if row_unit else quantity_unit(leaf)                  # '배출권 수량', '주식수'
-        ratio_row = is_ratio_label(leaf)
-        if (row_unit and not is_money_unit(row_unit)) or row_qty:
-            row_label_units[i] = row_unit or row_qty
+        if row_label_unit(leaf):
+            row_label_units[i] = row_label_unit(leaf)
 
         row_cells: list[Cell] = []
         for j, rc in value_cells:
@@ -244,37 +235,9 @@ def analyze(grid: list[list[RawCell]], context: list[str] | None = None) -> Tabl
                             display_scale=rc.display_scale, origin=rc.origin, note="inline_unit"))
                     continue
             col_path = header_paths[j]
-            # 단위 우선순위: 칸의 % 표기 → 열 머리글('금액(백만원)') → 행 라벨('매출(백만원)') → 표 단위
-            col_leaf = col_path[-1] if col_path else ""
-            cu, cm = detect_unit([" ".join(col_path)]) if col_path else ("", 1.0)
-            if cu:
-                u, m = cu, cm
-            elif row_unit:
-                u, m = row_unit, row_mult
-            elif quantity_unit(col_leaf) or row_qty:
-                # 라벨이 금액이 아니라 수량·주식수를 센다고 말해 주는 칸 (표 단위가 백만원이어도 따르지 않는다)
-                u, m, note = quantity_unit(col_leaf) or row_qty, 1.0, "quantity_label"
-            else:
-                u, m = unit, mult
-            fmt_pct = "%" in (rc.number_format or "")
-            if pct:
-                u, m = pct, 1.0
-            elif fmt_pct and rc.number is not None:
-                v, u, m, note = v * 100.0, "%", 1.0, "pct_format"       # 0.057 (서식 0.0%) → 5.7%
-            elif (ratio_row or is_ratio_label(col_leaf)) and u not in ("%", "%p"):
-                u, m = "%", 1.0
-                if rc.number is not None and abs(v) <= 1.0 and v != 0:
-                    v, note = v * 100.0, "ratio_fraction_assumed"        # 서식 없음 + 1 이하 → 소수로 추정(표시)
-                else:
-                    note = "ratio_label"
+            v, u, vb, note = resolve_unit(v, pct, rc.number, rc.number_format, col_path, leaf, unit, mult)
             if not u:
                 unit_missing += 1
-                note = note or "unit_missing"
-                vb: Optional[float] = None
-            elif u in ("%", "%p"):
-                vb = v
-            else:
-                vb = v * m
             # 기간은 열 머리글 우선. 행 라벨은 '전기초'·'2024년' 같은 짧은 라벨만 본다
             period = ""
             for part in col_path + [p for p in row_path if len(clean(p)) <= 8]:
@@ -300,13 +263,136 @@ def analyze(grid: list[list[RawCell]], context: list[str] | None = None) -> Tabl
 
     # 표 단위가 없는데 두 행 이상이 같은 '원화 아닌 단위'를 라벨로 밝힌 표(예: 첫 행·끝 행이 '…수량'인
     # 증감표)는 단위 없는 나머지 행도 그 단위로 본다. 원화 단위는 이렇게 물려주지 않는다(틀리면 값이 어긋난다).
-    if not ta.unit and len(row_label_units) >= 2 and len(set(row_label_units.values())) == 1:
-        inherit = next(iter(row_label_units.values()))
-        for c in ta.cells:
-            if c.note.startswith("unit_missing"):
-                c.unit, c.value_base, c.note = inherit, c.value, "unit_inherited_rows"
-                unit_missing -= 1
+    unit_missing -= _inherit_row_units(ta.cells, ta.unit, list(row_label_units.values()))
     ta.period_source = "header" if any_period else ("context" if period_hint else "none")
     if unit_missing:
-        ta.warnings.append(f"단위를 찾지 못한 값 {unit_missing}개 — 원 단위로 가정하지 않고 value_base를 비움")
+        ta.warnings.append(_unit_missing_warning(unit_missing))
     return ta
+
+
+def table_unit(context: list[str], header_paths: list[list[str]], first_row: list[str]) -> tuple[str, float, str]:
+    """표 단위: 주변 문단 → 머리글. 그래도 없으면 미상."""
+    unit, mult = detect_unit(context)
+    if unit:
+        return unit, mult, "context"
+    unit, mult = detect_unit([" ".join(p) for p in header_paths] + list(first_row))
+    return unit, mult, "header" if unit else "none"
+
+
+def row_label_unit(leaf: str) -> str:
+    """행 라벨이 밝힌 원화 아닌 단위('발행주식수' → '주'). 없거나 원화면 ''."""
+    u, _ = detect_unit([leaf]) if leaf else ("", 1.0)
+    if u:
+        return "" if is_money_unit(u) else u
+    return quantity_unit(leaf)
+
+
+def resolve_unit(v: float, pct: str, number: Optional[float], number_format: str, col_path: list[str],
+                 leaf: str, unit: str, mult: float) -> tuple[float, str, Optional[float], str]:
+    """셀 하나의 (값, 단위, value_base, note). 칸의 % → 열 머리글 → 행 라벨 → 표 단위 순."""
+    note = ""
+    col_leaf = col_path[-1] if col_path else ""
+    row_unit, row_mult = detect_unit([leaf]) if leaf else ("", 1.0)
+    row_qty = "" if row_unit else quantity_unit(leaf)
+    cu, cm = detect_unit([" ".join(col_path)]) if col_path else ("", 1.0)
+    col_cur, col_cm = currency_unit(" ".join(col_path))
+    row_cur, row_cm = currency_unit(leaf)
+    if cu:
+        u, m = cu, cm
+    elif col_cur:
+        u, m = col_cur, col_cm
+    elif measure_unit(col_leaf):
+        u, m = measure_unit(col_leaf), 1.0
+    elif row_unit:
+        u, m = row_unit, row_mult
+    elif row_cur:
+        u, m = row_cur, row_cm
+    elif measure_unit(leaf):
+        u, m = measure_unit(leaf), 1.0
+    elif quantity_unit(col_leaf) or row_qty:
+        u, m, note = quantity_unit(col_leaf) or row_qty, 1.0, "quantity_label"
+    else:
+        u, m = unit, mult
+    if pct:
+        u, m = pct, 1.0
+    elif "%" in (number_format or "") and number is not None:
+        v, u, m, note = v * 100.0, "%", 1.0, "pct_format"
+    elif (is_ratio_label(leaf) or is_ratio_label(col_leaf)) and u not in ("%", "%p"):
+        u, m = "%", 1.0
+        if number is not None and abs(v) <= 1.0 and v != 0:
+            v, note = v * 100.0, "ratio_fraction_assumed"
+        else:
+            note = "ratio_label"
+    if not u:
+        return v, u, None, note or "unit_missing"
+    return v, u, (v if u in ("%", "%p") else v * m), note
+
+
+def _inherit_row_units(cells: list, table_unit: str, label_units: list[str]) -> int:
+    if table_unit or len(label_units) < 2 or len(set(label_units)) != 1:
+        return 0
+    n = 0
+    for c in cells:
+        if _get(c, "note").startswith("unit_missing"):
+            _set(c, unit=label_units[0], value_base=_get(c, "value"), note="unit_inherited_rows")
+            n += 1
+    return n
+
+
+_EXCEL_SCALED = ("pct_format", "ratio_fraction_assumed")
+_KEEP = "display_scale_mixed"
+
+
+def recompute_units(table: dict) -> int:
+    """저장된 표(dict)의 셀 단위만 다시 정한다. 표 구조·셀 위치·원문은 그대로. 바뀐 셀 수를 돌려준다."""
+    first = next((r for r in table.get("rows") or [] if any(clean(x) for x in r)), [])
+    unit, mult, table["unit_source"] = table_unit(table.get("context") or [], table.get("header_paths") or [], first)
+    table["unit"] = unit
+    before =[(c.get("value"), c.get("unit"), c.get("value_base"), c.get("note")) for c in table["cells"]]
+    label_units: dict[int, str] = {}
+    missing = 0
+    for c in table["cells"]:
+        notes = (c.get("note") or "").split(";")
+        if notes[0] == "inline_unit":
+            continue
+        excel = bool(c.get("number_format"))
+        if excel:
+            number = c["value"] / 100.0 if notes[0] in _EXCEL_SCALED else c["value"]
+            v, pct = number, ""
+        else:
+            number = None
+            v, pct = parse_number(c["text"])
+            if v is None:
+                continue
+        v, u, vb, note = resolve_unit(v, pct, number, c.get("number_format") or "", c.get("col_path") or [],
+                                      c.get("row_label") or "", unit, mult)
+        if _KEEP in notes:
+            note = f"{note};{_KEEP}" if note else _KEEP
+        if notes[0] == "unit_inherited_rows" and not u:
+            continue
+        c.update(value=v, unit=u, value_base=vb, note=note)
+        missing += not u
+        if row_label_unit(c.get("row_label") or ""):
+            label_units[c["r"]] = row_label_unit(c.get("row_label") or "")
+    missing -= _inherit_row_units(table["cells"], unit, list(label_units.values()))
+    table["warnings"] = [w for w in table.get("warnings") or [] if not w.startswith("단위를 찾지 못한 값")]
+    if missing:
+        table["warnings"].append(_unit_missing_warning(missing))
+    after = [(c.get("value"), c.get("unit"), c.get("value_base"), c.get("note")) for c in table["cells"]]
+    return sum(a != b for a, b in zip(before, after))
+
+
+def _unit_missing_warning(n: int) -> str:
+    return f"단위를 찾지 못한 값 {n}개 — 원 단위로 가정하지 않고 value_base를 비움"
+
+
+def _get(c, k):
+    return c[k] if isinstance(c, dict) else getattr(c, k)
+
+
+def _set(c, **kw) -> None:
+    for k, v in kw.items():
+        if isinstance(c, dict):
+            c[k] = v
+        else:
+            setattr(c, k, v)
