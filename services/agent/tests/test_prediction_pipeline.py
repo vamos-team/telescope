@@ -368,7 +368,7 @@ def test_allowed_doc_text_is_citable_even_when_review_has_the_cite():
     result = _run(llm, docs=docs, payload=payload)
     assert [q["q"] for q in result["questions"]] == ["AI DC 가동률 80%는 언제까지 유지되나요?"]
     citable = {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
-    assert citable["[doc:41]"] == "AI DC 가동률 상승 AI DC 가동률 80%"  # 검토 label은 그대로 두고 본문을 합친다
+    assert citable["[doc:41]"] == "AI DC 가동률 상승\nAI DC 가동률 80%"  # 검토 label은 그대로 두고 본문을 줄 바꿔 합친다
 
 
 def test_currency_symbol_in_source_is_a_unit_too():
@@ -389,7 +389,7 @@ def test_allowed_doc_text_that_is_a_substring_of_the_review_label_is_still_merge
     result = _run(llm, docs=docs, payload=payload)
     assert [q["q"] for q in result["questions"]] == ["클라우드 성장률 80%는 지속 가능한가요?"]
     citable = {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
-    assert citable["[doc:41]"] == "클라우드 성장률 180% 80%"
+    assert citable["[doc:41]"] == "클라우드 성장률 180%\n80%"
 
 
 def test_exact_duplicate_of_review_label_is_not_merged_twice():
@@ -677,3 +677,40 @@ def test_retrieval_header_row_cannot_support_an_amount():
         doc_source=lambda ctx, allowed, claims: table_chunks(table), target=TARGET, bypass_max_chunks=1)
     assert [q["q"] for q in result["questions"]] == [right["q"]]
 
+
+@pytest.mark.parametrize("q, kept", [
+    ("4Q25 영업이익 2,400억원의 지속 가능성은?", False),  # 기간이 숫자 앞
+    ("영업이익 2,400억원을 기록한 4Q25의 성장 요인은?", False),  # 기간이 숫자 뒤(리뷰 #403 Major 2)
+    ("영업이익 2,400억원(4Q25)의 지속 가능성은?", False),
+    ("4Q24 영업이익 2,400억원의 지속 가능성은?", True),
+    ("영업이익 2,400억원을 기록한 4Q24의 수익성은?", True),
+    ("영업이익 2,400억원, 4Q25 매출 45,100억원의 관계는?", True),  # 쉼표 건너 기간은 다른 숫자의 것
+])
+def test_quarter_mismatch_is_caught_before_or_after_the_amount(q, kept):
+    from prediction.sources import table_chunks
+
+    table = {"doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]",
+             "row_labels": ["", "매출", "영업이익", "(단위: 억원)"],
+             "rows": [["", "4Q24", "4Q25"], ["매출", "44,000", "45,100"], ["영업이익", "2,400", ""], ["(단위: 억원)", "", ""]]}
+    anchor = _question(topic="외형 성장", q="4Q25 매출 45,100억원 성장의 동인은?", why="", cite=["[doc:41]"])
+    probe = _question(topic="수익성", q=q, why="", cite=["[doc:41]"])
+    result = P.run_prediction(
+        CTX, PAYLOAD, predict=NoModel(), backend="fake", llm=FakeLLM(_draft(anchor, probe)), fin_source=lambda ctx, dv: _rows(),
+        doc_source=lambda ctx, allowed, claims: table_chunks(table), target=TARGET, bypass_max_chunks=1)
+    assert (q in [x["q"] for x in result["questions"]]) is kept
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("영업이익 2,400억원을 기록한 4Q25", False),
+    ("영업이익 2,400억원을 기록한 4Q24", True),
+    ("영업이익 2,400억원이지만 4Q25에는", True),  # 대조 연결어 건너 기간은 이 숫자의 것이 아니다
+])
+def test_number_period_after_the_amount_in_the_same_clause(text, ok):
+    allowed = P.numbers("영업이익 4Q24 2,400억원")
+    assert P.unsupported(text, allowed) is not ok
+
+
+def test_joined_citable_pieces_do_not_lend_their_period():
+    """같은 cite의 근거를 이을 때 뒤 근거의 기간이 앞 근거의 숫자에 붙지 않는다."""
+    allowed = P.numbers("SKT 감가상각비 590.7십억원\n감가상각비 2025Q4 3467.1십억원")
+    assert not P.unsupported("2025년 3분기 감가상각비 590.7십억원", allowed)

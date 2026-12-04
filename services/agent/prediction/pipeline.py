@@ -173,7 +173,7 @@ def review_cites(
             continue
         d = published_on(published, as_of)
         prev = out.get(cite)
-        out[cite] = ReviewCite(f"{prev.text} {text or ''}" if prev else (text or ""), max(d, prev.published_date) if prev else d)
+        out[cite] = ReviewCite(f"{prev.text}\n{text or ''}" if prev else (text or ""), max(d, prev.published_date) if prev else d)
     return out, claims, dropped, outside
 
 
@@ -344,6 +344,8 @@ _DIR_AFTER_RE = re.compile(r"[^\d,.;·)\n]{0,12}")
 _AFTER_CUT_RE = re.compile(r"지만|으나|반면|는데|에도|면서")
 # 숫자 앞은 같은 절만 본다. 문장부호와 대조 연결어(에도·지만·으나·는데·면서) 뒤부터, 20자
 _CLAUSE_CUT_RE = re.compile(r"[\d,.;·(\n]|에도|지만|으나|는데|면서")
+# 숫자 뒤 기간을 찾을 때 넘지 않는 곳. 괄호 안 기간(2,400억원(4Q24))은 같은 숫자의 기간이다
+_PERIOD_AFTER_CUT_RE = re.compile(r"[\d,.;·\n]|에도|지만|으나|는데|면서|반면")
 _NEG = {"-", "−", "△"}
 CONFLICT = "!"  # 명시 부호와 바로 뒤 증감 표현이 반대(-12.9% 증가). 어떤 근거와도 맞지 않는다
 
@@ -426,15 +428,21 @@ def numbers(text: str) -> set[Num]:
     방향: 명시 부호가 먼저다. 바로 뒤 증감 표현이 부호와 반대면 CONFLICT다.
     부호가 없으면 숫자 뒤 증감 표현, 없으면 같은 절 안 숫자 앞의 증감 표현(증가해 12.9%)을 쓴다.
     기간: 숫자 바로 앞(20자 안, 사이에 다른 숫자 없음)의 기간 표기(4Q25, 2025Q4, 2025년 4분기).
+    앞에 없으면 같은 절 안 숫자 뒤(20자 안, 쉼표·마침표·대조 연결어를 넘지 않음)의 기간
+    ("2,400억원을 기록한 4Q25").
     """
     text, spots = _mark_periods(text)
     out: set[Num] = set()
-    prev_end = 0
-    for m in _NUM_RE.finditer(text):
+    matches = list(_NUM_RE.finditer(text))
+    for i, m in enumerate(matches):
+        prev_end = matches[i - 1].end() if i else 0
         # 매치는 숫자 앞 공백부터 잡힐 수 있어 숫자 자체(그룹 4)의 시작으로 본다
         period = next((k for pos, k in reversed(spots)
                        if prev_end <= pos < m.start(4) and m.start(4) - pos <= _PERIOD_SPAN), None)
-        prev_end = m.end()
+        if period is None:
+            period = next((k for pos, k in spots
+                           if m.end() <= pos and pos - m.end() <= _PERIOD_SPAN
+                           and not _PERIOD_AFTER_CUT_RE.search(text[m.end():pos])), None)
         sign1, currency, sign2, value = m.groups()
         sign = sign1 or sign2
         rest = text[m.end():]
@@ -582,16 +590,17 @@ def run_prediction(
         signals = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
     assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags, reviewed)
 
-    # 인용할 수 있는 근거: 검토 결과의 cite + 모델에 넣은 허용 문서 조각. 모두 발행일이 기준 시점 이하다
+    # 인용할 수 있는 근거: 검토 결과의 cite + 모델에 넣은 허용 문서 조각. 모두 발행일이 기준 시점 이하다.
+    # 같은 cite의 근거끼리는 줄을 바꿔 잇는다. 숫자 확인이 앞 근거의 숫자에 뒤 근거의 기간을 붙이지 않게 한다
     citable = {cite: rc.text for cite, rc in reviewed.items()}
     for x in assumptions:
-        citable[x["cite"]] += f" {x['name']} {x['period']} {x['value']}십억원"
+        citable[x["cite"]] += f"\n{x['name']} {x['period']} {x['value']}십억원"
     # 검토에 이미 있는 cite라도 모델에 넣은 문서 조각의 본문을 합친다(신호가 그 본문의 숫자를 가리킬 수 있다).
     # 검토 근거 문장과 완전히 같은 조각만 건너뛴다. 부분 문자열로 비교하면 180% 안의 80%가 빠진다
     labels = {(e.get("cite"), e.get("label")) for c in claims for e in c["evidence"]}
     for ch in a.chunks.values():
         if (ch["cite"], ch["text"]) not in labels:
-            citable[ch["cite"]] = f"{citable.get(ch['cite'], '')} {ch['text']}".strip()
+            citable[ch["cite"]] = f"{citable.get(ch['cite'], '')}\n{ch['text']}".strip()
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
