@@ -114,6 +114,31 @@ def is_money_unit(unit: str) -> bool:
     return unit in MONEY_UNITS
 
 
+_MEASURE = re.compile(r"[(（\[]\s*(?P<u>㎡|㎥|m2|m3|MW|GW|kW|MWh|GWh|kWh|TJ|ha|tCO[2₂][-\w]*)\s*[)）\]]")
+_CURRENCY_MARK = re.compile(r"\[\s*(?P<c>[A-Z]{3})\s*,\s*(?P<s>일|천|백만|십억)\s*\]")
+_CURRENCY_PAREN = re.compile(
+    r"[(（]\s*(?P<c>USD|JPY|EUR|CNY|GBP|HKD|SGD|VND|AUD|CAD|CHF|INR|IDR|THB|PHP|MYR|TWD)\s*[)）]")
+_CURRENCY_SCALE = {"일": 1.0, "천": 1e3, "백만": 1e6, "십억": 1e9}
+_KRW_UNIT = {1.0: "원", 1e3: "천원", 1e6: "백만원", 1e9: "십억원"}
+
+
+def measure_unit(label: str) -> str:
+    """라벨 안 물리량 단위('면적(㎡)', '에너지 사용량(TJ)'). 열·행 라벨에만 쓴다. 없으면 ''."""
+    m = _MEASURE.search(clean(label))
+    return m.group("u") if m else ""
+
+
+def currency_unit(text: str) -> tuple[str, float]:
+    """라벨의 통화 표시 → (단위, 배수). 원화는 원화 단위로, 외화는 그 통화 기준으로 환산. 없으면 ('', 1.0)."""
+    t = clean(text)
+    m = _CURRENCY_MARK.search(t)
+    if m:
+        c, s = m.group("c"), _CURRENCY_SCALE[m.group("s")]
+        return (_KRW_UNIT[s], s) if c == "KRW" else (c, s)
+    m = _CURRENCY_PAREN.search(t)
+    return (m.group("c"), 1.0) if m else ("", 1.0)
+
+
 def detect_unit(texts: list[str]) -> tuple[str, float]:
     """캡션·주변 문단에서 단위를 찾는다. 못 찾으면 ('', 1.0) — 호출자가 판단.
 
@@ -215,11 +240,13 @@ def detect_period(text: str) -> str:
 # 라벨의 중심 낱말이 비율인 행. 뒤에 ', 세전'·'(연)' 같은 꼬리가 붙어도 인정한다. 환율은 비율이 아니다
 _RATIO_LABEL = re.compile(
     r"((?<!환)율|률|비율|마진|비중|margin|ratio|\brate|%)\s*([,，(（\[][^,，]{0,12}[)）\]]?)?\s*$", re.I)
+_PCT_TAIL = re.compile(r"[(（\[]\s*%\s*[)）\]]\s*$")
 
 
 def is_ratio_label(label: str) -> bool:
-    """'영업이익률', 'EBITDA 마진', '부채비율(%)' 같은 비율 행인지."""
-    return bool(_RATIO_LABEL.search(clean(label)))
+    """'영업이익률', 'EBITDA 마진', '부채비율(%)', 'ROE(%)' 같은 비율 행인지."""
+    t = clean(label)
+    return bool(_RATIO_LABEL.search(t) or _PCT_TAIL.search(t))
 
 
 def display_scale(number_format: str) -> float:

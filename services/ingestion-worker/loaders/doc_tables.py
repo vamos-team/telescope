@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from loaders.ir_documents import doc_tables
+from parsers.tables import recompute_units
 
 SCHEMA = """
 CREATE SCHEMA IF NOT EXISTS doc;
@@ -29,6 +30,8 @@ def write(out, docs_dir, items: list[dict]) -> dict:
             continue
         doc = json.loads((docs_dir / item["docJson"]).read_text(encoding="utf-8"))
         doc["source"].update(published_date=item["publishedDate"], valid_to=item["validTo"])
+        for t in doc.get("tables") or []:
+            recompute_units(t)
         for t in doc_tables(doc, doc.get("table_pointers"), doc.get("table_links")):
             rows = [[str(c or "") for c in r] for r in t["rows"]]
             tables.append([t["table_id"], t["document_key"], item["docVersion"], t["doc_type"], t["corp_code"], t["rcept_no"], t["period"],
