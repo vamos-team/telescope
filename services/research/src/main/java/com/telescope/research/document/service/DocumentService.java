@@ -105,7 +105,7 @@ public class DocumentService {
             return new Saved(job.getId(), document.getId(), version.getId());
         });
 
-        startPreparation(saved, key);
+        startPreparation(saved, key, title, publishedDate);
         return new DocumentUploadResponse(saved.jobId(), List.of(saved.documentId()));
     }
 
@@ -247,10 +247,10 @@ public class DocumentService {
     }
 
     /** ai에 자료 준비를 요청하고 결과에 따라 작업을 시작 또는 실패로 기록한다. */
-    private void startPreparation(Saved saved, String key) {
+    private void startPreparation(Saved saved, String key, String title, LocalDate publishedDate) {
         try {
             String externalJobId = aiClient.startDocumentPreparation(new DocumentPreparationRequest(
-                    saved.documentId().toString(), saved.versionId().toString(), key)).jobId();
+                    saved.documentId().toString(), saved.versionId().toString(), key, title, publishedDate)).jobId();
             jobService.markStarted(saved.jobId(), externalJobId);
         } catch (AiCallFailedException e) {
             jobService.markFailed(saved.jobId(), e.getMessage());

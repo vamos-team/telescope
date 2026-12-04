@@ -18,12 +18,14 @@ class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-# 요청 바디: 확정 전. backend PythonAiClient DTO 초안(ai-contract 2.4)에 맞춘 임시 필드다.
-# 작업별 입출력 이슈에서 확정되면 바꾼다.
 class DocumentPreparationJobRequest(CamelModel):
+    """자료 준비 요청(ai-contract 2.15). document_version_id는 준비 결과 파일 이름이 되므로 경로 문자를 받지 않는다."""
+
     document_id: NonEmptyStr
-    document_version_id: NonEmptyStr
+    document_version_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     file_storage_key: NonEmptyStr
+    title: NonEmptyStr
+    published_date: date
 
 
 class DataVersionRef(CamelModel):

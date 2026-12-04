@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,7 +53,8 @@ class PythonAiClientWireTest {
                 "http", baseUrl, baseUrl, "test-key", Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(3));
         PythonAiClient client = new PythonAiClientConfig().pythonAiClientHttp(props);
 
-        JobStartResponse started = client.startDocumentPreparation(new DocumentPreparationRequest("1", "2", "abc.pdf"));
+        JobStartResponse started = client.startDocumentPreparation(new DocumentPreparationRequest(
+                "1", "2", "abc.pdf", "예산서", LocalDate.of(2026, 3, 2)));
 
         assertThat(started.jobId()).isEqualTo("job-1");
         assertThat(upgradeHeader.get()).isNull();
