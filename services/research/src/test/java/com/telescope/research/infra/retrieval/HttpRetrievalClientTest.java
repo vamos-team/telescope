@@ -13,12 +13,15 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 
 import java.math.BigDecimal;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 
 import static com.telescope.research.infra.retrieval.RetrievalFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,6 +58,35 @@ class HttpRetrievalClientTest {
         assertThat(table.rows().getFirst().negated()).isTrue();
         assertThat(table.dataset().version()).isEqualTo("loader-1");
         assertThat(table.dataset().dataVersionId()).isEqualTo(3L);
+    }
+
+    @Test
+    void 동시_요청이_가득_차면_부르지_않고_거절하고_끝난_자리는_다시_쓴다() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        server.expect(ExpectedCount.twice(), requestTo("http://retrieval/internal/v1/filings/search")).andRespond(request -> {
+            started.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            // 실패한 요청도 자리를 돌려준다
+            return withServerError().createResponse(request);
+        });
+        HttpRetrievalClient limited = new HttpRetrievalClient(builder.build(), 1, Duration.ofMillis(50));
+        CompletableFuture<Void> first = CompletableFuture.runAsync(() -> searchFails(limited));
+        started.await();
+
+        searchFails(limited);
+        release.countDown();
+        first.get();
+
+        searchFails(limited);
+    }
+
+    private static void searchFails(HttpRetrievalClient client) {
+        assertThatThrownBy(() -> client.search(VERSION, "자산")).extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 
     @Test
