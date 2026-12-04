@@ -195,8 +195,9 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 | 10 | 42 |
 | 20 | 82 |
 
-- job-shell에는 작업 실행 시간 제한이 없다(`shutdown_timeout`은 서버 종료 때만 쓴다). 그래서 호출 수가 늘어도 막는 장치가 지금은 없다.
-- 구현 이슈에서 둘 중 하나를 정한다 [미정]: ⓐ 에이전트 안에 전체 실행 시간 상한을 두고 넘으면 남은 다시 찾기를 멈춘다 ⓑ job-shell에 실행 시간 제한을 더한다(backend 담당).
+- job-shell은 작업마다 실행 시간 상한을 둔다(`ANALYSIS_TIMEOUT_SECONDS`, 기본 600초). 넘으면 결과 없이 실패한다.
+- 그래서 에이전트 안에도 상한(`ANALYSIS_DEADLINE_SECONDS`, 기본 180초)을 두고, 넘으면 남은 다시 찾기를 멈춘 뒤 글을 쓴다. 결과에는 경고를 남긴다 [결정, #357].
+- LLM 호출마다 시간 제한(`ANALYSIS_LLM_TIMEOUT_SECONDS`, 기본 45초, 연결 재시도 1번)을 건다. 상한이 지난 뒤에도 진행 중인 판정 회차와 ⑥이 끝나야 하므로, 서버를 켤 때 `상한 + 2단계 × 2호출 × 2시도 × LLM 시간 제한 ≤ 작업 상한`을 확인하고 넘으면 켜지 않는다(기본값 180 + 360 = 540초).
 - 같은 회차의 판정은 주장마다 독립이므로 동시에 부른다(LangGraph `Send`) [제안]. 호출 수는 같지만 걸리는 시간이 줄어든다.
 
 ## 6. 노드별 입출력
@@ -211,7 +212,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 |---|---|
 | `table` | 고른 행·열의 셀마다 근거 줄 한 개. 값은 retrieval MCP `get_filing_table`로 받는다(`analysis/retrieval.py`). 공시일과 열의 기간이 기준 시점 이하인 값만. `data_version`이 없으면 건너뛰고 `NO_DATA_VERSION`을 남긴다. 표가 없거나 정정공시로 빠졌으면 건너뛰고 `TABLE_NOT_FOUND`·`TABLE_GONE`을 남긴다. 그 밖의 retrieval 오류는 작업 실패다 |
 | `compare`, `chart` | 근거 줄을 만들지 않는다. 원본 표 카드의 줄을 가리킨다 |
-| `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 문서는 발행일로만 거른다. 기준 시점 전에 발행된 계획·전망 수치는 기간(분기 또는 연도)이 기준 시점 뒤여도 쓴다. 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다 |
+| `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 문서는 발행일로만 거른다. 기준 시점 전에 발행된 계획·전망 수치는 기간(분기 또는 연도)이 기준 시점 뒤여도 쓴다. 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다. 내용은 올린 자료만 retrieval `read_uploaded_document`로 읽는다(#357). 준비 결과가 없거나 계약과 다르면 `UPLOAD_NOT_READY`·`UPLOAD_INVALID`, 공용 문서(`docVersion` 있음)는 요약 경로(P7)가 없어 `PUBLIC_DOC_NOT_SUPPORTED`로 건너뛴다. 저장소 연결 실패는 작업 실패다. 제목은 요청에 없어 `올린 자료 {documentId}`로 둔다 |
 | `dash` | 건너뛰고 `DASH_NOT_SUPPORTED`를 남긴다 |
 | `memo`, 카드 메모, 선 메모 | 근거 줄이 아니다. 문장으로 나눠 `memo_sentences`에 넣는다 |
 
@@ -248,6 +249,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 
 - 검색어: 첫 회차는 주장 문장, 이후는 `nextQuery`다.
 - retrieval 문서 검색에 기준 시점과 허용 문서 ID를 넘긴다. 허용 문서가 0개면 검색하지 않는다(retrieval이 최소 1개를 요구하고, 전체 문서로 되돌리지 않는다).
+- 실제 모드에서 문서 검색은 아직 빈 결과다(#357 범위 밖). 결과의 `meta.warnings`에 "문서 검색을 아직 연결하지 않아 캔버스 카드만 근거로 썼습니다."를 남긴다.
 - 검색 결과의 조각마다 문서 근거 줄을 만든다(`[doc:{documentVersionId}]`, `text`, `publishedDate`). 발행일이 기준 시점보다 늦거나 허용 문서 밖이면 버린다. retrieval이 이미 거르지만 agent도 한 번 더 확인한다(C9 "둘 다").
 - 공시 셀 후보: 주장의 `tags`와 같은 계정의 줄, 주장 카드와 연결된 카드의 줄을 `candidates`에 더한다. 회사가 있으면 그 회사 줄만 더한다(SKB 주장은 SKT 연결 값 포함).
 - 문서 카드 주장은 그 카드 자신의 줄을 후보에서 뺀다(화면 목업과 같다). 카드 메모 주장은 메모를 단 카드의 줄을 후보로 둔다. 그 카드가 주장의 대상이기 때문이다(#314) [결정].
@@ -333,7 +335,7 @@ services/agent/analysis/prompts/
 | P5 | 업로드한 사내 자료는 ChromaDB에 넣지 않는다. 읽는 경로가 없다 | ④ 사내 자료 근거 | ai + backend |
 | P6 | 업로드 자료를 외부 LLM에 보낼 범위가 정해지지 않았다(#290) | ③, ⑤, ⑥ 입력 | docs(#290) |
 | P7 | 문서 카드의 요약·수치(`figures`)를 agent가 얻을 경로가 없다. 요청의 허용 문서는 내용을 싣지 않고, 화면 목업은 브라우저 안의 목업 자료를 읽는다. 캔버스 스냅샷의 문서 카드에 요약이 실리는지, retrieval에 문서 요약 조회를 더할지 정해야 한다 | ① 문서 카드, ③ 문서 카드 주장 | ai(retrieval) + backend |
-| P8 | 개념 태그 목록(`da`, `capex`, `ai_dc` 등)의 원본이 화면 목업(`data.json`의 `concepts`)에만 있다. agent가 같은 목록을 쓰려면 원본 위치를 정해야 한다 | ③ 태그, ④ 공시 셀 후보 | ai + frontend |
+| P8 | 개념 태그 목록(`da`, `capex`, `ai_dc` 등)의 원본이 화면 목업(`data.json`의 `concepts`)에만 있다. agent가 같은 목록을 쓰려면 원본 위치를 정해야 한다 → **계정 태그는 retrieval `METRICS` ID**(`rev`, `op`, `dep`, `capex` 등, `canvas-cards.md` D29)로 맞췄다. 표 카드 셀의 태그도 행의 표준 계정을 `METRICS` ID로 바꾼 값이다(#357). 주제 태그(`ai_dc`, `network`)의 위치는 아직 보류다 | ③ 주제 태그 | ai + frontend |
 
 P1~P8이 풀리기 전에도 그래프와 지침은 만들 수 있다. retrieval을 가짜 함수로 주입하고, 화면 목업 데이터(`services/frontend/src/local/data.json`)로 시험한다.
 
@@ -350,7 +352,8 @@ P1~P8이 풀리기 전에도 그래프와 지침은 만들 수 있다. retrieval
 ## 10. 코드 위치와 시험 [제안]
 
 - 코드: `services/agent/analysis/`(`graph.py` 그래프 조립, `state.py` 상태, `nodes/` 노드, `prompts/` 지침 md). 질문 예측(`services/agent/prediction/`)과 나란히 둔다.
-- 등록: 질문 예측과 같은 등록 함수(`PIPELINE_ENTRYPOINT`가 가리키는 `register`)에 `JobType.ANALYSIS`를 붙인다. 붙이기 전까지 job-shell은 가짜 모드 결과(`fake_analysis.py`)를 쓴다.
+- 등록 [결정, #357]: agent 서버의 등록 함수는 하나라 질문 예측 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`)가 `analysis.register.register`를 함께 부른다. `PIPELINE_ENTRYPOINT` 값은 그대로다. 검토 쪽 조립(LLM, 표·문서 자료 함수, 빈 문서 검색, 계정 태그, 시간 상한)은 `analysis/register.py`에 있다.
+- 설정: `OPENAI_API_KEY`, `RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY`(질문 예측과 같이 씀). 선택: `ANALYSIS_LLM_MODEL`(없으면 `PREDICTION_LLM_MODEL`), `ANALYSIS_LLM_TIMEOUT_SECONDS`, `ANALYSIS_DEADLINE_SECONDS`, `ANALYSIS_MAX_CONCURRENCY`. 틀리면 서버를 켤 때 실패한다.
 - 시험(pytest):
   - 코드 노드(①②④⑦)는 입력과 출력을 고정해 시험한다.
   - LLM 노드는 가짜 LLM(고정 응답)으로 시험한다. 지어낸 cite, 틀린 숫자, 반대 방향 근거, 빈 `nextQuery`를 넣어 ⑦과 다시 찾기가 맞게 처리하는지 본다.
@@ -362,7 +365,7 @@ P1~P8이 풀리기 전에도 그래프와 지침은 만들 수 있다. retrieval
 | 항목 | 상태 | 정할 곳 |
 |---|---|---|
 | LangGraph 버전 | `1.2.21` [결정] | #314 |
-| 전체 실행 시간 상한(5.6) | [미정] | 구현 이슈, 필요하면 backend와 |
-| LLM 공급자와 모델 | [미정] | 질문 예측과 같은 설정을 따른다. 구현 이슈 |
-| 판정 회차의 동시 호출 수 상한 | [미정] | 구현 이슈 |
+| 전체 실행 시간 상한(5.6) | 기본 180초, LLM 호출마다 45초 [결정] | #357 |
+| LLM 공급자와 모델 | OpenAI(팀 결정). 모델은 질문 예측과 같은 값이 기본이고 `ANALYSIS_LLM_MODEL`로 따로 정할 수 있다 [결정] | #357 |
+| 판정 회차의 동시 호출 수 상한 | 기본 4 [결정] | #357 |
 | 업로드 자료의 외부 LLM 전송 범위 | [미정] | #290 |
