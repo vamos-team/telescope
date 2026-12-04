@@ -1,6 +1,7 @@
 """retrieval 응답 → 예측모델 입력 변환과 MCP 클라이언트·LLM·등록을 확인한다. 네트워크와 모델을 쓰지 않는다.
 
 실제 retrieval 연결은 RETRIEVAL_TEST_URL(예: http://127.0.0.1:8765)과 RETRIEVAL_TEST_DUCKDB_PATH가 있을 때만 돈다.
+문서 검색(Chroma)까지 실제로 보려면 RETRIEVAL_TEST_EMBED(`모델@커밋`)와 RETRIEVAL_TEST_DOC_KEYS(`번호=doc_version,…`)도 준다.
 """
 
 import asyncio
@@ -240,3 +241,28 @@ def test_live_query_financials():
     got = S.make_fin_source(client, TARGET)(ctx, None)
     assert got.items and all(r.published_date <= ctx.as_of_date for r in got.items)
     assert {r.account for r in got.items} >= {"revenue", "op_income"}
+
+
+LIVE_EMBED = os.environ.get("RETRIEVAL_TEST_EMBED")
+LIVE_DOC_KEYS = dict(kv.split("=", 1) for kv in (os.environ.get("RETRIEVAL_TEST_DOC_KEYS") or "").split(",") if kv)
+
+
+@pytest.mark.skipif(not (LIVE_URL and LIVE_PATH and LIVE_EMBED and LIVE_DOC_KEYS),
+                    reason="RETRIEVAL_TEST_URL·DUCKDB_PATH·EMBED·DOC_KEYS가 없다")
+def test_live_doc_source_searches_chroma_and_opens_ir_tables():
+    """주장 문장 → 임베딩 → search_documents(Chroma) → get_document_table(DuckDB) → 모델 문장(IR·IR_TABLE)."""
+    from prediction.embed import QueryEmbedder
+
+    as_of = date.fromisoformat(os.environ.get("RETRIEVAL_TEST_AS_OF") or "2026-03-31")
+    ctx = JobContext(job_id="live", as_of_date=as_of, allowed_document_version_ids=frozenset(LIVE_DOC_KEYS),
+                     data_version=DataVersionScope(id=1, duckdb_path=LIVE_PATH, embed=LIVE_EMBED),
+                     allowed_document_keys=MappingProxyType(LIVE_DOC_KEYS))
+    client = RetrievalClient(LIVE_URL, os.environ.get("RETRIEVAL_TEST_API_KEY") or "local-key")
+    claims = [{"text": "AI 데이터센터 매출이 성장하며 수익성이 개선된다"}, {"text": "감가상각비와 설비투자(CAPEX) 부담이 커진다"}]
+    got = S.make_doc_source(client, QueryEmbedder(), TARGET)(ctx, [], claims)
+
+    kinds = {c.source_type for c in got.items}
+    assert {"IR", "IR_TABLE"} <= kinds, kinds
+    assert all(c.cite.strip("[]").removeprefix("doc:") in LIVE_DOC_KEYS for c in got.items)
+    assert all(c.published_date <= as_of for c in got.items)  # 기준 시점 뒤 문서는 retrieval이 거른다
+    assert all(c.values for c in got.items if c.source_type == "IR_TABLE")
