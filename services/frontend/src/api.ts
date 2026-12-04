@@ -1,6 +1,10 @@
 // 백엔드(FastAPI)와 같은 타입. 호출은 브라우저 내 구현으로 대신한다.
 export interface Row { r: number; label: string; path: string; grp: string; depth: number; notes: string[];
-  values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null }
+  values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
+  // rowKey: `conceptId|축=멤버|…`(축 이름순, 합계 멤버 제외). 같은 키가 둘이면 r로 구분. negated: 화면에서만 부호 반전(values는 원본)
+  rowKey?: string | null; negated?: boolean }
+/** 화면 표시값. negated 행만 부호를 뒤집는다 — 편집 저장 · 근거 줄 · Agent 입력은 원본 values를 쓴다(#411) */
+export const shown = (row: Pick<Row, "negated">, v: number | null | undefined) => v == null || !row.negated ? v ?? null : -v;
 export interface ColPeriod { type?: string | null; start?: string | null; end?: string | null }
 export interface SourceTable { table_id: string; rcept_no: string; company: string; title: string; note_no: string | null;
   rcept_date?: string | null; basis: string; period: string; unit: string; caption: string[]; header_rows: number; label_cols: number;
@@ -93,7 +97,7 @@ function rawFromRows(cols: string[], rows: Row[]): SourceTable["raw"] {
   return [
     [["th", "", 1, 1, 0], ...cols.map((c, i): RawCell => ["th", c, 1, 1, i + 1])],
     ...rows.map((row) => [["td", "  ".repeat(Math.max(0, row.depth - 1)) + row.label, 1, 1, 0] as RawCell,
-      ...cols.map((_, i): RawCell => ["td", num(row.values[i] ?? null), 1, 1, i + 1])]),
+      ...cols.map((_, i): RawCell => ["td", num(shown(row, row.values[i])), 1, 1, i + 1])]),
   ];
 }
 
@@ -104,6 +108,7 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
     r: row.r, label: row.label, path: row.path ?? "", grp: row.grp ?? "", depth: row.depth ?? 0,
     notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
     acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
+    rowKey: row.rowKey ?? null, negated: !!row.negated,
   }));
   const raw = r.raw?.length ? r.raw : rawFromRows(cols, rows);
   return {

@@ -185,7 +185,7 @@ const value = (card: WCard, t: SourceTable, r: number, c: number) => {
   const k = `${r},${c}`; return k in card.edits ? card.edits[k] : t.rows[r].values[c];
 };
 const part = (card: WCard, t: SourceTable, r: number, label: string): Part => {
-  const c = card.vcol ?? 0, v = value(card, t, r, c);
+  const c = card.vcol ?? 0, x = value(card, t, r, c), v = x != null && t.rows[r].negated ? -x : x;  // 비교 · 차트는 표시 부호(#411)
   return { card_id: card.card_id, cell_id: cellId(t, r, c), label, value_bil: v == null ? null : v * UNIT_TO_BIL[t.unit] };
 };
 function find(g: Group, m: Member, used: Set<string>) {
