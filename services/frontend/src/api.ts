@@ -196,6 +196,19 @@ export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
 // 서버(XBRL) 공시 표를 로컬 예시 표 모양으로 맞춘다 (#379).
 // 서버 열 이름은 공시 기준 상대 표기(당기 누적 · 전기말)라 어느 분기인지 모르고 기준 시점으로 거를 수 없다 → 날짜로 절대 시점(3Q26 · 3Q26 누적 · 4Q25말 · 2025)
 export const quarterLabel = (iso: string) => `${Math.ceil(Number(iso.slice(5, 7)) / 3)}Q${iso.slice(2, 4)}`;
+// 공시 표의 분기(1Q26): 기말 날짜(서버) 또는 표 ID의 2026Q1(로컬 예시)에서 읽는다(#400 공시 탭 재무제표)
+export function filingQuarter(r: Pick<SearchResult, "table_id" | "period">): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(r.period)) return quarterLabel(r.period);
+  const m = /(\d{4})Q([1-4])/.exec(r.table_id);
+  return m ? `${m[2]}Q${m[1].slice(2)}` : null;
+}
+// 공시 표가 어느 재무제표인지(재무상태표 · 손익계산서 · 현금흐름표). 포괄손익계산서는 손익계산서로 본다. 그 밖의 표(주석 등)는 null
+export const STATEMENT_NAMES = ["재무상태표", "손익계산서", "현금흐름표"] as const;
+export function statementOf(r: Pick<SearchResult, "table_id" | "title" | "title_detail">): typeof STATEMENT_NAMES[number] | null {
+  const name = parseTableTitle(r.table_id, r.title, r.title_detail).name;
+  if (/주석|\d+\.\s*\(?주/.test(name)) return null;
+  return STATEMENT_NAMES.find((s) => name.includes(s) || (s === "손익계산서" && name.includes("포괄손익"))) ?? null;
+}
 export function colLabel(p: ColPeriod | null | undefined, fallback: string): string {
   if (!p?.end) return fallback;
   if (p.type !== "duration" || !p.start) return `${quarterLabel(p.end)}말`;

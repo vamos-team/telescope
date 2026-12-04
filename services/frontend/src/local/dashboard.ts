@@ -1,24 +1,30 @@
 // 자료 검색 대시보드 · 회사 재무 · 인사이트 패널 레지스트리 (v01-stella DART 대시보드를 패널 단위로 옮김). 값은 dart.ts (DART 공시, 억원)
 // 패널 하나 = 자료 검색 화면의 카드 하나 = 캔버스 대시보드 카드 하나. 비율·합계·증감은 모두 여기서 코드로 계산한다 (LLM에 맡기지 않음)
 // 실제 서비스: GET /api/v1/dashboard 가 같은 모양(패널 id · 제목 · 기준 · 차트 데이터)을 돌려준다
-import { YEARS as YR, QP, PEERS, CONS, SEP, CAPEX, PEER, PEER_DEP, QTR, OPEX_2025, OP_BRIDGE, CASH_BRIDGE, ANNUAL_INSIGHTS, finVersion, findMetricValues, type Peer } from "./dart";
+import {
+  YEARS as YR, QP, PEERS, CONS, SEP, CAPEX, PEER, PEER_DEP, QTR, QTR_LABELS, OPEX_2025, OP_BRIDGE, CASH_BRIDGE, ANNUAL_INSIGHTS,
+  finVersion, findMetricValues, seriesWon, scaleWon, formatAmount, formatAxisAmount, unitLabelOf,
+  type Peer, type FinBasis, type FinPeriod, type DisplayUnit,
+} from "./dart";
 import { quarterIndex, withinQuarter } from "./period";
 
 export type Fmt = (v: number) => string;
 export interface Series { name: string; v: number[]; c: string; fade?: boolean; bold?: boolean }
 export type Chart =
-  | { type: "bars"; labels: string[]; series: Series[]; labelLast?: boolean; fmt?: Fmt; W?: number; bw?: number }
+  | { type: "bars"; labels: string[]; series: Series[]; labelLast?: boolean; fmt?: Fmt; axfmt?: Fmt; W?: number; bw?: number }
   | { type: "lines"; labels: string[]; series: Series[]; fmt?: Fmt; axfmt?: Fmt; min?: number; max?: number; ref?: number; refLabel?: string; W?: number; pr?: number }
-  | { type: "stack"; labels: string[]; series: Series[]; norm?: boolean; W?: number }
-  | { type: "waterfall"; steps: [string, number, boolean?][] }
-  | { type: "scatter"; points: { n: string; x: number; y: number; r: number; c: string }[]; xr: [number, number]; yr: [number, number]; xl: string; yl: string }
-  | { type: "hbars"; items: { n: string; v: number; c: string }[]; fmt: Fmt; max: number }
+  | { type: "stack"; labels: string[]; series: Series[]; norm?: boolean; fmt?: Fmt; axfmt?: Fmt; W?: number }
+  | { type: "combo"; labels: string[]; bars: Series[]; lines: Series[]; leftFmt?: Fmt; rightFmt?: Fmt; leftAxFmt?: Fmt; rightAxFmt?: Fmt; leftUnit?: string; rightUnit?: string; ref?: number; refLabel?: string; W?: number; bw?: number }
+  | { type: "donut"; items: [string, number][]; colors: string[]; centerLabel?: string; centerValue?: string; fmt?: Fmt; period?: string; W?: number }
+  | { type: "waterfall"; steps: [string, number, boolean?][]; fmt?: Fmt; axfmt?: Fmt }
+  | { type: "scatter"; points: { n: string; x: number; y: number; r: number; c: string; bold?: boolean }[]; xr: [number, number]; yr: [number, number]; xl: string; yl: string; rFmt?: Fmt }
+  | { type: "hbars"; items: { n: string; v: number; c: string; bold?: boolean }[]; fmt: Fmt; max: number }
   | { type: "treemap"; items: [string, number][]; colors: string[] }
-  | { type: "heat"; cols: string[]; rows: { n: string; v: number[]; pct?: boolean }[] }
-  | { type: "table"; cols: string[]; rows: { n: string; v: (number | string)[]; b?: boolean }[]; hl?: string; metrics?: { tag: string; unit: string }[]; period?: string }
+  | { type: "heat"; cols: string[]; rows: { n: string; v: number[]; pct?: boolean }[]; fmt?: Fmt }
+  | { type: "table"; cols: string[]; rows: { n: string; v: (number | string)[]; b?: boolean; unit?: string }[]; hl?: string; metrics?: { tag: string; unit: string }[]; period?: string; fmt?: Fmt }
   | { type: "kpis"; items: { l: string; tag: string; v: string; d: string; s: number[]; raw: number; unit: string }[] };
 export interface Panel { id: string; title: string; sub: string; span: number; unit: string; chart: () => Chart; cap?: () => string; evidenceTag?: string;
-  insight?: boolean; src?: string }  // insight: 인사이트 패널 (AI 해석·근거 뉴스 미연결 안내). src: XBRL이 아닌 출처
+  insight?: boolean; src?: string; company?: Peer }  // insight: 인사이트 패널 (AI 해석·근거 뉴스 미연결 안내). src: XBRL이 아닌 출처
 
 // ---------- 계산 ----------
 // 없는 값(NaN)은 "—" (api-spec 4.4 missing)
@@ -33,6 +39,17 @@ const opm = () => div(CONS.op, CONS.rev);
 const dr = () => div(CONS.L, CONS.E);
 const fcf = () => CONS.cfo.map((v, i) => v + CONS.cfi[i]);
 const otherOpex = () => CONS.opex.map((t, i) => t - CONS.fee[i] - CONS.dep[i] - CONS.pay[i]);
+export const calcYoy = (values: readonly number[], lag = 1): number[] =>
+  values.map((v, i) => (i < lag || !Number.isFinite(v) || !Number.isFinite(values[i - lag]) || values[i - lag] <= 0
+    ? NaN
+    : ((v / values[i - lag]) - 1) * 100));
+export const calcCurrentRatio = (curA: readonly number[], curL: readonly number[]): number[] =>
+  curA.map((a, i) => (Number.isFinite(a) && Number.isFinite(curL[i]) && curL[i] > 0 ? (a / curL[i]) * 100 : NaN));
+export const calcFcf = (cfo: readonly number[], cfi: readonly number[]): number[] =>
+  cfo.map((v, i) => (Number.isFinite(v) && Number.isFinite(cfi[i]) ? v + cfi[i] : NaN));
+export const calcMargin = (num: readonly number[], rev: readonly number[]): number[] =>
+  num.map((v, i) => (Number.isFinite(v) && Number.isFinite(rev[i]) && rev[i] > 0 ? (v / rev[i]) * 100 : NaN));
+const subArr = (a: readonly number[], b: readonly number[]) => a.map((x, i) => (Number.isFinite(x) && Number.isFinite(b[i]) ? x - b[i] : NaN));
 const cum = (a: number[]) => a.reduce<number[]>((o, v, i) => (o.push(v + (i ? o[i - 1] : 0)), o), []);
 // 3사 (각 사 자회사 포함)
 const p3 = (): Record<Peer, { rev: number[]; op: number[]; L: number[]; E: number[]; cx: number[]; c: string }> => ({
@@ -184,10 +201,506 @@ const PANELS: Panel[] = [
     },
   })),
 ];
-export const panelOf = (id: string) => PANELS.find((p) => p.id === id);
-// 자료 검색 화면 배치(#400): 위 탭 둘러보기(회사 재무 · 연간 인사이트 · 뉴스) | 공시(재무제표 · 보고서 · IR)와 패널 id
 export const SOURCE_TABS = [["browse", "둘러보기"], ["docs", "공시"]] as const;
 export type SourceTab = typeof SOURCE_TABS[number][0];
+
+export interface BrowseParams { company: Peer; period: FinPeriod; basis: FinBasis; unit: DisplayUnit }
+export type V2Kind =
+  | "kpis" | "yoy_heat"
+  | "perf_combo" | "op_bridge" | "pl_table"
+  | "margin_lines" | "opex_donut" | "opex_mix"
+  | "growth_rev_op" | "growth_ni_cfo"
+  | "stab_ratios" | "bs_le" | "bs_assets" | "bs_table"
+  | "cf_act" | "cash_bridge" | "capex_combo" | "cf_table"
+  | "peer_scatter" | "peer_rev_idx" | "peer_opm" | "peer_op_lines" | "peer_table";
+
+const V2_KINDS = new Set<V2Kind>([
+  "kpis", "yoy_heat", "perf_combo", "op_bridge", "pl_table",
+  "margin_lines", "opex_donut", "opex_mix", "growth_rev_op", "growth_ni_cfo",
+  "stab_ratios", "bs_le", "bs_assets", "bs_table",
+  "cf_act", "cash_bridge", "capex_combo", "cf_table",
+  "peer_scatter", "peer_rev_idx", "peer_opm", "peer_op_lines", "peer_table",
+]);
+
+export interface BrowseSectionMeta {
+  id: string;
+  label: string;
+  title: string;
+  kinds?: readonly V2Kind[];
+  tableKind?: V2Kind;
+  annualOnly?: boolean;
+}
+
+export const BROWSE_SECTIONS: readonly BrowseSectionMeta[] = [
+  { id: "overview", label: "요약", title: "요약", kinds: ["kpis", "yoy_heat"], annualOnly: true },
+  { id: "perf", label: "실적", title: "실적", kinds: ["perf_combo", "op_bridge"], tableKind: "pl_table" },
+  { id: "profit", label: "수익성", title: "수익성", kinds: ["margin_lines", "opex_donut", "opex_mix"] },
+  { id: "growth", label: "성장성", title: "성장성", kinds: ["growth_rev_op", "growth_ni_cfo"] },
+  { id: "stability", label: "안정성", title: "안정성", kinds: ["stab_ratios", "bs_le", "bs_assets"], tableKind: "bs_table", annualOnly: true },
+  { id: "cash", label: "현금·투자", title: "현금흐름 · 설비투자", kinds: ["cf_act", "cash_bridge", "capex_combo"], tableKind: "cf_table", annualOnly: true },
+  { id: "peer", label: "동종사", title: "동종사 비교", kinds: ["peer_scatter", "peer_rev_idx", "peer_opm", "peer_op_lines", "peer_table"], annualOnly: true },
+  { id: "insights", label: "인사이트", title: "연간 인사이트", annualOnly: true },
+  { id: "news", label: "뉴스", title: "관련 뉴스" },
+];
+
+export const v2PanelId = (kind: V2Kind, p: BrowseParams): string =>
+  `v2:${kind}:${p.company}:${p.period}:${p.basis}:${p.unit}`;
+
+export function parseV2PanelId(id: string): { kind: V2Kind; params: BrowseParams } | null {
+  if (!id.startsWith("v2:")) return null;
+  const parts = id.split(":");
+  if (parts.length !== 6) return null;
+  const [, kind, company, period, basis, unit] = parts;
+  if (!V2_KINDS.has(kind as V2Kind)) return null;
+  if (!(PEERS as readonly string[]).includes(company)) return null;
+  if (period !== "y" && period !== "q") return null;
+  if (basis !== "consolidated" && basis !== "separate") return null;
+  if (unit !== "eok" && unit !== "bil" && unit !== "tril") return null;
+  return {
+    kind: kind as V2Kind,
+    params: { company: company as Peer, period, basis, unit },
+  };
+}
+
+const PEER_COLORS: Record<Peer, string> = { SKT: "--s1", KT: "--s2", "LGU+": "--s3" };
+
+function buildV2Panel(id: string): Panel | undefined {
+  const parsed = parseV2PanelId(id);
+  if (!parsed) return undefined;
+  const { kind, params: p } = parsed;
+  const uLab = unitLabelOf(p.unit);
+  const amtFmt: Fmt = (v) => formatAmount(v, p.unit);
+  const amtAxFmt: Fmt = (v) => formatAxisAmount(v, p.unit);
+  const sc = (w: number) => scaleWon(w, p.unit);
+  const won = (m: string, periods: readonly string[] = YR, co: Peer = p.company, basis: FinBasis = p.basis) =>
+    seriesWon(m, co, periods, basis);
+  const coBasis = `${p.company} ${p.basis === "separate" ? "별도" : "연결"}`;
+  const annSub = p.period === "q" ? `${coBasis} · 연간` : coBasis;
+  const peerSub = p.period === "q" ? "각 사 자회사 포함 · 연간" : "각 사 자회사 포함";
+
+  const opexParts2025 = () => {
+    const revW = won("rev"), opW = won("op"), feeW = won("fee"), depW = won("dep"), payW = won("pay");
+    const opex = subArr(revW, opW);
+    if (!Number.isFinite(opex[4])) return { total: NaN, items: [] as [string, number][] };
+    const total = sc(opex[4]);
+    if ([feeW[4], depW[4], payW[4]].every(Number.isFinite)) {
+      const other = opex[4] - feeW[4] - depW[4] - payW[4];
+      return { total, items: [["지급수수료", sc(feeW[4])], ["감가상각비", sc(depW[4])], ["종업원급여", sc(payW[4])], ["그 밖의 비용", sc(other)]] as [string, number][] };
+    }
+    if (Number.isFinite(depW[4])) {
+      return { total, items: [["감가상각비", sc(depW[4])], ["그 밖의 비용", sc(opex[4] - depW[4])]] as [string, number][] };
+    }
+    return { total, items: [["영업비용", total]] as [string, number][] };
+  };
+
+  switch (kind) {
+    case "kpis": return {
+      id, title: `${p.company} 주요 지표 (2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      chart: () => {
+        const revW = won("rev"), opW = won("op"), niW = won("ni"), lW = won("L"), eW = won("E"), cxW = won("capex");
+        const mk = (l: string, rawVals: number[], unitStr = uLab, isPct = false) => {
+          const vals = isPct ? rawVals : rawVals.map(sc);
+          const cur = last(vals), prev = vals[vals.length - 2];
+          const delta = isPct
+            ? (Number.isFinite(cur) && Number.isFinite(prev) ? sgn(cur - prev, 1, "%p") : "—")
+            : (Number.isFinite(cur) && Number.isFinite(prev) && prev > 0 ? sgn(pct(cur, prev)) : "—");
+          return {
+            l,
+            tag: p.basis === "separate" ? "별도" : (l === "CapEx" ? "현금흐름표" : "연결"),
+            s: vals,
+            raw: cur,
+            unit: unitStr,
+            v: isPct ? fp(cur) : amtFmt(cur),
+            d: "2025 · 전년 대비 " + delta,
+          };
+        };
+        return {
+          type: "kpis",
+          items: [
+            mk("매출", revW),
+            mk("영업이익", opW),
+            mk("영업이익률", calcMargin(opW, revW), "%", true),
+            mk("당기순이익", niW),
+            mk("부채비율", calcMargin(lW, eW), "%", true),
+            mk("CapEx", cxW),
+          ],
+        };
+      },
+    };
+    case "yoy_heat": return {
+      id, title: `${p.company} 주요 지표 전년 대비 증감 (2021–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      cap: () => "셀 농도: 전년 대비 변화폭",
+      chart: () => {
+        const revW = won("rev"), opW = won("op"), niW = won("ni"), cfoW = won("cfo");
+        const lW = won("L"), eW = won("E"), aW = won("A"), cashW = won("cash");
+        return {
+          type: "heat", cols: YR, fmt: amtFmt,
+          rows: [
+            { n: "매출", v: revW.map(sc) },
+            { n: "영업이익", v: opW.map(sc) },
+            { n: "영업이익률", v: calcMargin(opW, revW), pct: true },
+            { n: "당기순이익", v: niW.map(sc) },
+            { n: "영업활동 현금흐름", v: cfoW.map(sc) },
+            { n: "부채비율", v: calcMargin(lW, eW), pct: true },
+            { n: "자산총계", v: aW.map(sc) },
+            { n: "현금및현금성자산", v: cashW.map(sc) },
+          ],
+        };
+      },
+    };
+    case "perf_combo": return {
+      id,
+      title: p.period === "q"
+        ? `${p.company} 분기 매출·영업이익 · 영업이익률 (${QTR_LABELS[0]}–${last(QTR_LABELS)})`
+        : `${p.company} 매출·영업이익 · 영업이익률 (2021–2025)`,
+      sub: coBasis, span: 12, unit: uLab, company: p.company,
+      chart: () => {
+        const per = p.period === "q" ? QP : YR, labs = p.period === "q" ? QTR_LABELS : YR;
+        const revW = won("rev", per), opW = won("op", per);
+        return {
+          type: "combo", labels: labs,
+          bars: [{ name: "매출", v: revW.map(sc), c: "--s1" }, { name: "영업이익", v: opW.map(sc), c: "--s2" }],
+          lines: [{ name: "영업이익률", v: calcMargin(opW, revW), c: "--s3", bold: true }],
+          leftFmt: amtFmt, leftAxFmt: amtAxFmt, rightFmt: fp, rightAxFmt: (v) => (+v.toFixed(1)) + "%",
+          leftUnit: uLab, rightUnit: "%", W: 640,
+        };
+      },
+    };
+    case "op_bridge": return {
+      id, title: `${p.company} 영업이익 증감 요인 (2024–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      cap: () => {
+        const opW = won("op");
+        return Number.isFinite(opW[4]) && Number.isFinite(opW[3]) ? `영업이익 증감 ${amtFmt(sc(opW[4] - opW[3]))}${uLab}` : "";
+      },
+      chart: () => {
+        const revW = won("rev"), opW = won("op"), opexW = subArr(revW, opW);
+        if (![revW[3], revW[4], opW[3], opW[4]].every(Number.isFinite)) return { type: "waterfall", steps: [] };
+        const feeW = won("fee"), depW = won("dep"), payW = won("pay");
+        const has4 = [feeW, depW, payW].every((arr) => Number.isFinite(arr[3]) && Number.isFinite(arr[4]));
+        const hasDep = Number.isFinite(depW[3]) && Number.isFinite(depW[4]);
+        const steps: [string, number, boolean?][] = [
+          ["2024 영업이익", sc(opW[3]), true],
+          ["매출", sc(revW[4] - revW[3])],
+        ];
+        if (has4) {
+          const oth3 = opexW[3] - feeW[3] - depW[3] - payW[3];
+          const oth4 = opexW[4] - feeW[4] - depW[4] - payW[4];
+          steps.push(
+            ["지급수수료", -sc(feeW[4] - feeW[3])],
+            ["감가상각비", -sc(depW[4] - depW[3])],
+            ["종업원급여", -sc(payW[4] - payW[3])],
+            ["그 밖의 비용", -sc(oth4 - oth3)],
+          );
+        } else if (hasDep) {
+          const oth3 = opexW[3] - depW[3], oth4 = opexW[4] - depW[4];
+          steps.push(["감가상각비", -sc(depW[4] - depW[3])], ["그 밖의 비용", -sc(oth4 - oth3)]);
+        } else {
+          steps.push(["영업비용", -sc(opexW[4] - opexW[3])]);
+        }
+        steps.push(["2025 영업이익", sc(opW[4]), true]);
+        return { type: "waterfall", steps, fmt: amtFmt, axfmt: amtAxFmt };
+      },
+    };
+    case "pl_table": return {
+      id, title: `${p.company} 요약 손익계산서 (2021–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      chart: () => {
+        const revW = won("rev"), opW = won("op"), opexW = subArr(revW, opW);
+        return {
+          type: "table", cols: YR, hl: uLab, fmt: amtFmt,
+          rows: [
+            { n: "매출", v: revW.map(sc), b: true },
+            { n: "영업비용", v: opexW.map(sc), b: true },
+            { n: "감가상각비", v: won("dep").map(sc) },
+            { n: "종업원급여", v: won("pay").map(sc) },
+            { n: "지급수수료", v: won("fee").map(sc) },
+            { n: "영업이익", v: opW.map(sc), b: true },
+            { n: "금융수익", v: won("finI").map(sc) },
+            { n: "금융비용", v: won("finC").map(sc) },
+            { n: "법인세비용", v: won("tax").map(sc) },
+            { n: "당기순이익", v: won("ni").map(sc), b: true },
+          ],
+        };
+      },
+    };
+    case "margin_lines": return {
+      id,
+      title: p.period === "q"
+        ? `${p.company} 분기 영업이익률 (${QTR_LABELS[0]}–${last(QTR_LABELS)})`
+        : `${p.company} 이익률 추이 (2021–2025)`,
+      sub: coBasis, span: 6, unit: "%", company: p.company,
+      chart: () => {
+        if (p.period === "q") {
+          const revW = won("rev", QP), opW = won("op", QP);
+          return { type: "lines", labels: QTR_LABELS, series: [{ name: "영업이익률", v: calcMargin(opW, revW), c: "--s1", bold: true }], fmt: fp, axfmt: (a) => a + "%", W: 440, pr: 86 };
+        }
+        const revW = won("rev"), opW = won("op"), niW = won("ni");
+        const seriesList: Series[] = [{ name: "영업이익률", v: calcMargin(opW, revW), c: "--s1", bold: true }];
+        if (niW.some(Number.isFinite)) seriesList.push({ name: "순이익률", v: calcMargin(niW, revW), c: "--s2" });
+        return { type: "lines", labels: YR, series: seriesList, fmt: fp, axfmt: (a) => a + "%", W: 440, pr: 86 };
+      },
+    };
+    case "opex_donut": return {
+      id, title: `${p.company} 영업비용 구성비 (2025)`, sub: annSub, span: 6, unit: uLab, company: p.company,
+      chart: () => {
+        const { total, items } = opexParts2025();
+        return {
+          type: "donut", items, colors: ["--s1", "--s2", "--s3", "--s4"],
+          centerLabel: "영업비용", centerValue: Number.isFinite(total) ? `${amtFmt(total)}${uLab}` : "",
+          fmt: amtFmt, period: "2025",
+        };
+      },
+    };
+    case "opex_mix": return {
+      id, title: `${p.company} 연도별 영업비용 구성비 (2021–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      chart: () => {
+        const revW = won("rev"), opW = won("op"), opexW = subArr(revW, opW);
+        const feeW = won("fee"), depW = won("dep"), payW = won("pay");
+        const has4Any = YR.some((_, i) => [opexW[i], feeW[i], depW[i], payW[i]].every(Number.isFinite));
+        const hasDepAny = YR.some((_, i) => Number.isFinite(opexW[i]) && Number.isFinite(depW[i]));
+        let sers: Series[] = [];
+        if (has4Any) {
+          const othW = opexW.map((t, i) => t - feeW[i] - depW[i] - payW[i]);
+          sers = [
+            { name: "지급수수료", v: feeW.map(sc), c: "--s1" },
+            { name: "감가상각비", v: depW.map(sc), c: "--s2" },
+            { name: "종업원급여", v: payW.map(sc), c: "--s3" },
+            { name: "그 밖의 비용", v: othW.map(sc), c: "--s4" },
+          ];
+        } else if (hasDepAny) {
+          const othW = subArr(opexW, depW);
+          sers = [
+            { name: "감가상각비", v: depW.map(sc), c: "--s2" },
+            { name: "그 밖의 비용", v: othW.map(sc), c: "--s4" },
+          ];
+        }
+        return { type: "stack", norm: true, labels: YR, W: 640, fmt: amtFmt, series: sers };
+      },
+    };
+    case "growth_rev_op": return {
+      id,
+      title: p.period === "q"
+        ? `${p.company} 매출·영업이익 분기 성장률 (${QTR_LABELS[4]}–${last(QTR_LABELS)})`
+        : `${p.company} 매출·영업이익 성장률 (2022–2025)`,
+      sub: `${coBasis} · ${p.period === "q" ? "전년 동분기 대비" : "전년 대비"}`, span: 6, unit: "%", company: p.company,
+      chart: () => {
+        const q = p.period === "q";
+        const labs = q ? QTR_LABELS.slice(4) : YR.slice(1);
+        const revYoy = q ? calcYoy(won("rev", QP), 4).slice(4) : calcYoy(won("rev"), 1).slice(1);
+        const opYoy = q ? calcYoy(won("op", QP), 4).slice(4) : calcYoy(won("op"), 1).slice(1);
+        return {
+          type: "bars", labels: labs, W: 480, bw: q ? 14 : 22,
+          fmt: (v) => sgn(v), axfmt: (v) => v + "%",
+          series: [{ name: "매출 성장률", v: revYoy, c: "--s1" }, { name: "영업이익 성장률", v: opYoy, c: "--s2" }],
+        };
+      },
+    };
+    case "growth_ni_cfo": return {
+      id, title: `${p.company} 순이익·영업현금흐름 성장률 (2022–2025)`, sub: `${annSub} · 전년 대비`, span: 6, unit: "%", company: p.company,
+      chart: () => ({
+        type: "bars", labels: YR.slice(1), W: 480, bw: 22,
+        fmt: (v) => sgn(v), axfmt: (v) => v + "%",
+        series: [
+          { name: "당기순이익 성장률", v: calcYoy(won("ni"), 1).slice(1), c: "--s1" },
+          { name: "영업현금흐름 성장률", v: calcYoy(won("cfo"), 1).slice(1), c: "--s3" },
+        ],
+      }),
+    };
+    case "stab_ratios": return {
+      id, title: `${p.company} 부채비율·유동비율 (2021–2025)`, sub: annSub, span: 6, unit: "%", company: p.company,
+      cap: () => "기준선 100%",
+      chart: () => {
+        const sers: Series[] = [{ name: "부채비율", v: calcMargin(won("L"), won("E")), c: "--s1", bold: true }];
+        const cr = calcCurrentRatio(won("curA"), won("curL"));
+        if (cr.some(Number.isFinite)) sers.push({ name: "유동비율", v: cr, c: "--s3" });
+        return { type: "lines", labels: YR, series: sers, fmt: fp, axfmt: (a) => a + "%", ref: 100, refLabel: "100%", W: 440, pr: 86 };
+      },
+    };
+    case "bs_le": return {
+      id, title: `${p.company} 부채·자본 (2021–2025)`, sub: annSub, span: 6, unit: uLab, company: p.company,
+      chart: () => ({
+        type: "stack", labels: YR, W: 560, fmt: amtFmt, axfmt: amtAxFmt,
+        series: [{ name: "부채", v: won("L").map(sc), c: "--s2" }, { name: "자본", v: won("E").map(sc), c: "--s1" }],
+      }),
+    };
+    case "bs_assets": return {
+      id, title: `${p.company} 유형자산·무형자산·현금 (2021–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      chart: () => ({
+        type: "lines", labels: YR, min: 0, fmt: amtFmt, axfmt: amtAxFmt, W: 600, pr: 96,
+        series: [
+          { name: "유형자산", v: won("ppe").map(sc), c: "--s1", bold: true },
+          { name: "무형자산", v: won("intg").map(sc), c: "--s2" },
+          { name: "현금", v: won("cash").map(sc), c: "--s3" },
+        ],
+      }),
+    };
+    case "bs_table": return {
+      id, title: `${p.company} 요약 재무상태표 (2021–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      chart: () => {
+        const aW = won("A"), curAW = won("curA"), cashW = won("cash"), ppeW = won("ppe"), intgW = won("intg");
+        const lW = won("L"), curLW = won("curL"), eW = won("E");
+        return {
+          type: "table", cols: YR, hl: uLab, fmt: amtFmt,
+          rows: [
+            { n: "자산총계", v: aW.map(sc), b: true },
+            { n: "유동자산", v: curAW.map(sc) },
+            { n: "현금및현금성자산", v: cashW.map(sc) },
+            { n: "비유동자산", v: subArr(aW, curAW).map(sc) },
+            { n: "유형자산", v: ppeW.map(sc) },
+            { n: "무형자산", v: intgW.map(sc) },
+            { n: "부채총계", v: lW.map(sc), b: true },
+            { n: "유동부채", v: curLW.map(sc) },
+            { n: "비유동부채", v: subArr(lW, curLW).map(sc) },
+            { n: "자본총계", v: eW.map(sc), b: true },
+            { n: "부채비율", v: calcMargin(lW, eW), unit: "%" },
+            { n: "유동비율", v: calcCurrentRatio(curAW, curLW), unit: "%" },
+          ],
+        };
+      },
+    };
+    case "cf_act": return {
+      id, title: `${p.company} 활동별 현금흐름 · FCF (2021–2025)`, sub: annSub, span: 7, unit: uLab, company: p.company,
+      cap: () => "잉여현금흐름(FCF) = 영업활동 + 투자활동",
+      chart: () => {
+        const cfoW = won("cfo"), cfiW = won("cfi"), cffW = won("cff"), fcfW = calcFcf(cfoW, cfiW);
+        return {
+          type: "bars", labels: YR, W: 580, bw: 18, fmt: amtFmt, axfmt: amtAxFmt,
+          series: [
+            { name: "영업", v: cfoW.map(sc), c: "--s1" },
+            { name: "투자", v: cfiW.map(sc), c: "--s2" },
+            { name: "재무", v: cffW.map(sc), c: "--s3" },
+            { name: "FCF", v: fcfW.map(sc), c: "--s4" },
+          ],
+        };
+      },
+    };
+    case "cash_bridge": return {
+      id, title: `${p.company} 현금 증감 내역 (2025)`, sub: annSub, span: 5, unit: uLab, company: p.company,
+      chart: () => {
+        const cashW = won("cash"), cfoW = won("cfo"), cfiW = won("cfi"), cffW = won("cff");
+        if (![cashW[3], cashW[4], cfoW[4], cfiW[4], cffW[4]].every(Number.isFinite)) return { type: "waterfall", steps: [] };
+        const fx = cashW[4] - cashW[3] - cfoW[4] - cfiW[4] - cffW[4];
+        return {
+          type: "waterfall", fmt: amtFmt, axfmt: amtAxFmt,
+          steps: [
+            ["기초 현금", sc(cashW[3]), true],
+            ["영업활동", sc(cfoW[4])],
+            ["투자활동", sc(cfiW[4])],
+            ["재무활동", sc(cffW[4])],
+            ["환율 효과 등", sc(fx)],
+            ["기말 현금", sc(cashW[4]), true],
+          ],
+        };
+      },
+    };
+    case "capex_combo": return {
+      id, title: `${p.company} CapEx · 감가상각비 · 투자 비율 (2021–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      cap: () => "기준선 1.0배: CapEx = 유형자산 감가상각비",
+      chart: () => {
+        const cxW = won("capex"), depW = won("ppeDep");
+        const r = cxW.map((v, i) => (Number.isFinite(v) && Number.isFinite(depW[i]) && depW[i] > 0 ? v / depW[i] : NaN));
+        return {
+          type: "combo", labels: YR,
+          bars: [{ name: "CapEx", v: cxW.map(sc), c: "--s1" }, { name: "유형자산 감가상각비", v: depW.map(sc), c: "--s2" }],
+          lines: [{ name: "CapEx/감가상각비", v: r, c: "--s3", bold: true }],
+          leftFmt: amtFmt, leftAxFmt: amtAxFmt, rightFmt: (v) => f2(v) + "배", rightAxFmt: (v) => v.toFixed(1) + "배",
+          leftUnit: uLab, rightUnit: "배", ref: 1, refLabel: "1.0배", W: 640,
+        };
+      },
+    };
+    case "cf_table": return {
+      id, title: `${p.company} 요약 현금흐름 · 설비투자표 (2021–2025)`, sub: annSub, span: 12, unit: uLab, company: p.company,
+      chart: () => {
+        const cfoW = won("cfo"), cfiW = won("cfi"), cffW = won("cff"), cashW = won("cash"), cxW = won("capex"), depW = won("ppeDep");
+        const fcfW = calcFcf(cfoW, cfiW);
+        const cxRatio = cxW.map((v, i) => (Number.isFinite(v) && Number.isFinite(depW[i]) && depW[i] > 0 ? v / depW[i] : NaN));
+        return {
+          type: "table", cols: YR, hl: uLab, fmt: amtFmt,
+          rows: [
+            { n: "영업활동 현금흐름", v: cfoW.map(sc), b: true },
+            { n: "투자활동 현금흐름", v: cfiW.map(sc) },
+            { n: "재무활동 현금흐름", v: cffW.map(sc) },
+            { n: "잉여현금흐름(FCF)", v: fcfW.map(sc), b: true },
+            { n: "기말 현금", v: cashW.map(sc) },
+            { n: "CapEx", v: cxW.map(sc), b: true },
+            { n: "유형자산 감가상각비", v: depW.map(sc) },
+            { n: "CapEx/감가상각비", v: cxRatio, unit: "배" },
+          ],
+        };
+      },
+    };
+    case "peer_scatter": return {
+      id, title: "영업이익률·부채비율 3사 포지셔닝 (2025)", sub: peerSub, span: 6, unit: "%",
+      cap: () => "원 크기: 매출",
+      chart: () => {
+        const pts = PEERS.map((k) => {
+          const rev25 = last(won("rev", YR, k, "consolidated"));
+          const op25 = last(won("op", YR, k, "consolidated"));
+          const l25 = last(won("L", YR, k, "consolidated"));
+          const e25 = last(won("E", YR, k, "consolidated"));
+          return { n: k, x: rev25 > 0 ? (op25 / rev25) * 100 : NaN, y: e25 > 0 ? (l25 / e25) * 100 : NaN, r: sc(rev25), c: PEER_COLORS[k], bold: k === p.company };
+        });
+        const xs = pts.map((pt) => pt.x).filter(Number.isFinite);
+        const ys = pts.map((pt) => pt.y).filter(Number.isFinite);
+        const xr: [number, number] = xs.length ? [Math.min(4, Math.floor(Math.min(...xs) - 1)), Math.max(10, Math.ceil(Math.max(...xs) + 1))] : [4, 10];
+        const yr: [number, number] = ys.length ? [Math.min(110, Math.floor((Math.min(...ys) - 5) / 10) * 10), Math.max(140, Math.ceil((Math.max(...ys) + 5) / 10) * 10)] : [110, 140];
+        return { type: "scatter", xr, yr, xl: "영업이익률", yl: "부채비율", points: pts, rFmt: (v) => `${amtFmt(v)}${uLab}` };
+      },
+    };
+    case "peer_rev_idx": return {
+      id, title: "매출 성장 지수 3사 비교 (2021=100)", sub: peerSub, span: 6, unit: "지수", evidenceTag: "rev_index",
+      chart: () => ({
+        type: "lines", labels: YR, fmt: f1, ref: 100, refLabel: "100", axfmt: (a) => String(a),
+        series: PEERS.map((k) => {
+          const r = won("rev", YR, k, "consolidated");
+          return { name: k, v: r.map((v) => (Number.isFinite(v) && r[0] > 0 ? (v / r[0]) * 100 : NaN)), c: PEER_COLORS[k], bold: k === p.company };
+        }),
+      }),
+    };
+    case "peer_opm": return {
+      id, title: "영업이익률 3사 순위 (2025)", sub: peerSub, span: 6, unit: "%",
+      chart: () => {
+        const items = PEERS.map((k) => {
+          const r = last(won("rev", YR, k, "consolidated")), o = last(won("op", YR, k, "consolidated"));
+          return { n: k, v: r > 0 ? (o / r) * 100 : NaN, c: PEER_COLORS[k], bold: k === p.company };
+        }).sort((a, b) => (Number.isFinite(b.v) ? b.v : -Infinity) - (Number.isFinite(a.v) ? a.v : -Infinity));
+        const vals = items.map((it) => it.v).filter(Number.isFinite);
+        const max = vals.length ? Math.max(10, Math.ceil(Math.max(...vals) + 1)) : 10;
+        return { type: "hbars", fmt: fp, max, items };
+      },
+    };
+    case "peer_op_lines": return {
+      id, title: "3사 영업이익 추이 (2021–2025)", sub: peerSub, span: 6, unit: uLab,
+      chart: () => ({
+        type: "lines", labels: YR, fmt: amtFmt, axfmt: amtAxFmt,
+        series: PEERS.map((k) => ({ name: k, v: won("op", YR, k, "consolidated").map(sc), c: PEER_COLORS[k], bold: k === p.company })),
+      }),
+    };
+    case "peer_table": return {
+      id, title: "주요 지표 3사 비교 (2025)", sub: peerSub, span: 12, unit: "",
+      chart: () => ({
+        type: "table",
+        cols: ["매출", "영업이익", "영업이익률", "부채비율", "CapEx", "FCF"],
+        hl: "", period: "2025", fmt: amtFmt,
+        metrics: [
+          { tag: "rev", unit: uLab }, { tag: "opi", unit: uLab }, { tag: "opm", unit: "%" },
+          { tag: "debt_ratio", unit: "%" }, { tag: "capex", unit: uLab }, { tag: "fcf", unit: uLab },
+        ],
+        rows: PEERS.map((k) => {
+          const rev = last(won("rev", YR, k, "consolidated")), op = last(won("op", YR, k, "consolidated"));
+          const l = last(won("L", YR, k, "consolidated")), e = last(won("E", YR, k, "consolidated"));
+          const cx = last(won("capex", YR, k, "consolidated"));
+          const fcfW = last(won("cfo", YR, k, "consolidated")) + last(won("cfi", YR, k, "consolidated"));
+          return {
+            n: k, b: k === p.company,
+            v: [sc(rev), sc(op), rev > 0 ? (op / rev) * 100 : NaN, e > 0 ? (l / e) * 100 : NaN, sc(cx), sc(fcfW)],
+          };
+        }),
+      }),
+    };
+  }
+}
+
+export const panelOf = (id: string): Panel | undefined => PANELS.find((p) => p.id === id) ?? buildV2Panel(id);
 
 export const LAYOUT = {
   // 회사 재무 탭 맨 위(하위 탭과 상관없이): 주요 지표, 영업이익 증감 요인, 3사 영업이익률 · 부채비율, 현금 증감, CapEx/감가상각비, 주요 지표 전년 대비 증감 히트맵
@@ -211,6 +724,15 @@ export function tableOf(p: Panel): PanelTable {
   const c = p.chart(), u = p.unit;
   switch (c.type) {
     case "bars": case "lines": case "stack": return { cols: c.labels, rows: c.series.map((s) => ({ n: s.name || p.title.replace(/ \(.*$/, ""), v: s.v.map(nn) })), unit: u };
+    case "combo": return {
+      cols: c.labels,
+      rows: [
+        ...c.bars.map((s) => ({ n: s.name, v: s.v.map(nn), unit: c.leftUnit })),
+        ...c.lines.map((s) => ({ n: s.name, v: s.v.map(nn), unit: c.rightUnit })),
+      ],
+      unit: c.leftUnit ?? u,
+    };
+    case "donut": return { cols: [c.period ?? "2025"], rows: c.items.map(([n, v]) => ({ n, v: [nn(v)] })), unit: u, period: c.period };
     case "waterfall": return { cols: ["값"], rows: c.steps.map(([n, v]) => ({ n, v: [v] })), unit: u, period: "2025" };
     case "scatter": return { cols: [c.xl, c.yl, "매출"], rows: c.points.map((x) => ({ n: x.n, v: [+x.x.toFixed(1), +x.y.toFixed(1), x.r] })),
       unit: "", period: "2025", metrics: [{ tag: "opm", unit: "%" }, { tag: "debt_ratio", unit: "%" }, { tag: "rev", unit: "억원" }] };
@@ -278,9 +800,43 @@ const PANEL_QUERIES: Record<string, MetricQuery[]> = {
   ins_capex: [q(["capex"], PEERS, Y23_25)],
 };
 
+function v2PanelQueries(id: string): MetricQuery[] | null {
+  const parsed = parseV2PanelId(id);
+  if (!parsed) return null;
+  const { kind, params } = parsed;
+  const co = [params.company] as const;
+  const b = params.basis;
+  const qOrY = params.period === "q" ? QP : YR;
+  switch (kind) {
+    case "kpis": return [q(["rev", "op", "ni", "L", "E", "capex"], co, YR, b)];
+    case "yoy_heat": return [q(["rev", "op", "ni", "cfo", "L", "E", "A", "cash"], co, YR, b)];
+    case "perf_combo": return [q(["rev", "op"], co, qOrY, b)];
+    case "op_bridge": return [q(["rev", "op", "fee", "dep", "pay"], co, Y24_25, b)];
+    case "pl_table": return [q(["rev", "op", "dep", "pay", "fee", "finI", "finC", "tax", "ni"], co, YR, b)];
+    case "margin_lines": return [q(params.period === "q" ? ["rev", "op"] : ["rev", "op", "ni"], co, qOrY, b)];
+    case "opex_donut": return [q(["rev", "op", "fee", "dep", "pay"], co, Y25, b)];
+    case "opex_mix": return [q(["rev", "op", "fee", "dep", "pay"], co, YR, b)];
+    case "growth_rev_op": return [q(["rev", "op"], co, qOrY, b)];
+    case "growth_ni_cfo": return [q(["ni", "cfo"], co, YR, b)];
+    case "stab_ratios": return [q(["L", "E", "curA", "curL"], co, YR, b)];
+    case "bs_le": return [q(["L", "E"], co, YR, b)];
+    case "bs_assets": return [q(["ppe", "intg", "cash"], co, YR, b)];
+    case "bs_table": return [q(["A", "curA", "cash", "ppe", "intg", "L", "curL", "E"], co, YR, b)];
+    case "cf_act": return [q(["cfo", "cfi", "cff"], co, YR, b)];
+    case "cash_bridge": return [q(["cash"], co, Y24_25, b), q(["cfo", "cfi", "cff"], co, Y25, b)];
+    case "capex_combo": return [q(["capex", "ppeDep"], co, YR, b)];
+    case "cf_table": return [q(["cfo", "cfi", "cff", "cash", "capex", "ppeDep"], co, YR, b)];
+    case "peer_scatter": return [q(["rev", "op", "L", "E"], PEERS, Y25)];
+    case "peer_rev_idx": return [q(["rev"], PEERS, YR)];
+    case "peer_opm": return [q(["rev", "op"], PEERS, Y25)];
+    case "peer_op_lines": return [q(["op"], PEERS, YR)];
+    case "peer_table": return [q(["rev", "op", "L", "E", "capex", "cfo", "cfi"], PEERS, Y25)];
+  }
+}
+
 /** 패널이 쓰는 지표 값에서 원본 공시 표 목록(tableId 기준 묶음)과 근거 표가 없는 값 수를 계산한다(D31·D32). */
 export function panelEvidenceSources(id: string): PanelEvidenceSources {
-  const queries = PANEL_QUERIES[id];
+  const queries = PANEL_QUERIES[id] ?? v2PanelQueries(id);
   if (!queries) return { tables: [], noTableCount: 0 };
   const byTable = new Map<string, { conceptIds: Set<string>; periods: Set<string>; exprs: Set<string> }>();
   const addTable = (tableId: string, conceptId: string, period: string, expr?: string) => {
@@ -355,8 +911,12 @@ export function dashColumns(t: PanelTable, row: PanelRow, cols: number[]) {
 }
 // 패널 → 근거 줄: 행마다 마지막 숫자 열(열마다 단위가 다르면 열마다 한 줄). 억원 → 십억원은 코드로 환산. 개념 태그는 행·열·패널 이름으로 붙임 (질문 생성 입력)
 // 비율은 금액 태그와 따로 둠: 금액 주장의 직접 근거로 쓰이지 않게
-const TAG: [RegExp, string][] = [[/CapEx\/감가상각/i, "capex_ratio"], [/영업이익률/, "opm"], [/부채비율/, "debt_ratio"], [/배당성향/, "payout"], [/CapEx/i, "capex"], [/감가상각/, "da"], [/배당/, "dividend"], [/순이익/, "ni"], [/영업이익/, "opi"], [/영업비용|비용 구성/, "opex"],
-  [/수수료/, "comm"], [/종업원급여|인건비/, "labor"], [/부채/, "debt"], [/매출|수익/, "rev"]];
+const TAG: [RegExp, string][] = [
+  [/CapEx\/감가상각/i, "capex_ratio"], [/영업이익률/, "opm"], [/순이익률/, "npm"], [/부채비율/, "debt_ratio"], [/유동비율/, "current_ratio"], [/배당성향/, "payout"],
+  [/매출.*성장/i, "rev_yoy"], [/영업이익.*성장/i, "op_yoy"], [/순이익.*성장/i, "ni_yoy"], [/현금흐름.*성장/i, "cfo_yoy"],
+  [/잉여현금|FCF/i, "fcf"], [/CapEx/i, "capex"], [/감가상각/, "da"], [/배당/, "dividend"], [/순이익/, "ni"], [/영업이익/, "opi"], [/영업비용|비용 구성/, "opex"],
+  [/수수료/, "comm"], [/종업원급여|인건비/, "labor"], [/부채/, "debt"], [/매출|수익/, "rev"],
+];
 const tagOf = (s: string) => TAG.find(([re]) => re.test(s))?.[1];
 const CO = (n: string) => (/^SKT/.test(n) ? "SKT" : /^KT/.test(n) ? "KT" : /^LG/.test(n) ? "LGU+" : null);
 export function dashEvidence(id: string, cutoff?: number) {
@@ -367,9 +927,11 @@ export function dashEvidence(id: string, cutoff?: number) {
     const col = t.cols[i], raw = r.v[i];
     const tag = t.metrics?.[i].tag ?? p.evidenceTag ?? tagOf(r.n) ?? tagOf(p.title);
     if (!tag || typeof raw !== "number") return [];
-    const co = CO(r.n), unit = t.metrics?.[i].unit ?? r.unit ?? t.unit, bil = unit === "억원";
+    const co = CO(r.n), unit = t.metrics?.[i].unit ?? r.unit ?? t.unit;
+    const val = unit === "억원" ? +(raw / 10).toFixed(1) : unit === "조원" ? +(raw * 1000).toFixed(1) : raw;
+    const outUnit = unit === "억원" || unit === "조원" ? "십억원" : unit;
     const label = t.metrics ? `${r.n} ${col}` : co ? p.title.replace(/ \(.*$/, "") : r.n;
-    return [{ tag, company: co ?? "SKT", label, value: bil ? +(raw / 10).toFixed(1) : raw, unit: bil ? "십억원" : unit,
+    return [{ tag, company: co ?? p.company ?? "SKT", label, value: val, unit: outUnit,
       period: dashPeriod(t, i), cite: dashCite(id, r.n, i) }];
   }));
 }

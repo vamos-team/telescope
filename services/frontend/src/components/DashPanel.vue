@@ -2,7 +2,7 @@
 // 대시보드 패널 본문 하나 (자료 검색 화면과 캔버스 대시보드 카드가 함께 씀). 패널 정의는 local/dashboard.ts
 import { computed } from "vue";
 import { finVersion } from "../local/dart";
-import { panelOf, com, missingOf, noTableCountOf, type Series } from "../local/dashboard";
+import { panelOf, com, missingOf, noTableCountOf, type Chart, type Series } from "../local/dashboard";
 import SvgChart from "./dash/SvgChart.vue";
 
 const props = defineProps<{ panel: string; compact?: boolean }>();
@@ -12,9 +12,28 @@ const miss = computed(() => { void finVersion.value; return p.value ? missingOf(
 const noTable = computed(() => { void finVersion.value; return p.value ? noTableCountOf(p.value.id) : 0; });
 const legend = computed(() => { const x = c.value; if (!x) return [];
   if (x.type === "bars" || x.type === "lines" || x.type === "stack") return x.series.length > 1 ? x.series.map((s: Series) => [s.name, s.c]) : [];
-  if (x.type === "waterfall") return p.value!.id === "cash_bridge" ? [["기초·기말 현금", "--s1"], ["유출", "--s2"], ["유입", "--s3"]] : [["영업이익", "--s1"], ["감소 요인", "--s2"], ["증가 요인", "--s3"]];
+  if (x.type === "combo") return [...x.bars.map((s: Series) => [s.name, s.c]), ...x.lines.map((s: Series) => [s.name, s.c])];
+  if (x.type === "waterfall") return p.value!.id.startsWith("v2:cash_bridge:") || p.value!.id === "cash_bridge" ? [["기초·기말 현금", "--s1"], ["유출", "--s2"], ["유입", "--s3"]] : [["영업이익", "--s1"], ["감소 요인", "--s2"], ["증가 요인", "--s3"]];
   if (x.type === "treemap") return x.items.slice(0, 3).map(([n], i) => [n, x.colors[i]]).concat([["그 밖", x.colors[3]]]);
   return []; });
+const legendUnit = computed(() => {
+  const x = c.value;
+  if (!x || !p.value) return "";
+  if (x.type === "combo") return [x.leftUnit, x.rightUnit].filter(Boolean).join(" · ") || p.value.unit;
+  return p.value.unit;
+});
+function hasChartData(x: Chart): boolean {
+  switch (x.type) {
+    case "bars": case "lines": case "stack": return x.series.some((s) => s.v.some(Number.isFinite));
+    case "combo": return x.bars.some((s) => s.v.some(Number.isFinite));
+    case "donut": return x.items.some(([, v]) => Number.isFinite(v) && v > 0);
+    case "waterfall": return x.steps.length > 0 && x.steps.every(([, v]) => Number.isFinite(v));
+    case "scatter": return x.points.some((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y) && Number.isFinite(pt.r) && pt.r >= 0);
+    case "hbars": return x.items.some((it) => Number.isFinite(it.v)) && x.max > 0;
+    case "treemap": return x.items.some(([, v]) => Number.isFinite(v) && v > 0);
+    default: return true;
+  }
+}
 // 히트맵: 전년 대비 증감(비율 행은 %p). 셀 농도 = 변화폭(30% 이상 최대)
 const yoy = (v: number[], pctRow?: boolean) => v.map((x, i) => (!i || Number.isNaN(x) || Number.isNaN(v[i - 1]) ? null : (pctRow ? x - v[i - 1] : (x / v[i - 1] - 1) * 100)));
 function spark(v: number[]) {
@@ -24,12 +43,19 @@ function spark(v: number[]) {
   const pts = v.map((x, i) => Number.isNaN(x) ? null : [i * (w - 6) / Math.max(1, v.length - 1) + 3, h - 4 - (x - mn) / ((mx - mn) || 1) * (h - 8)]).filter((q): q is number[] => q !== null);
   return { line: pts.map((q) => q.join(",")).join(" "), end: pts[pts.length - 1] ?? null };
 }
-const fmt = (x: number | string) => typeof x === "number" ? com(x) : x;
+const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFmt?: (v: number) => string) => {
+  if (typeof x !== "number") return x;
+  if (!Number.isFinite(x)) return "—";
+  const u = colUnit || rowUnit;
+  if (u === "%") return x.toFixed(1) + "%";
+  if (u === "배") return x.toFixed(2) + "배";
+  return tableFmt ? tableFmt(x) : com(x);
+};
 </script>
 
 <template>
   <div v-if="p && c" class="dpanel">
-    <div v-if="legend.length" class="dleg"><span v-for="[n, col] in legend" :key="n"><i :style="{ background: `var(${col})` }" />{{ n }}</span><small>{{ p.unit }}</small></div>
+    <div v-if="legend.length" class="dleg"><span v-for="[n, col] in legend" :key="n"><i :style="{ background: `var(${col})` }" />{{ n }}</span><small>{{ legendUnit }}</small></div>
 
     <div v-if="c.type === 'kpis'" class="dkpis">
       <div v-for="k in c.items" :key="k.l" class="dkpi"><div class="l">{{ k.l }}
@@ -41,16 +67,17 @@ const fmt = (x: number | string) => typeof x === "number" ? com(x) : x;
       <thead><tr><th /><th v-for="y in c.cols" :key="y">{{ y }}</th></tr></thead>
       <tbody><tr v-for="r in c.rows" :key="r.n"><td>{{ r.n }}</td>
         <td v-for="(x, i) in r.v" :key="i"><span class="cell" :style="{ background: `color-mix(in srgb,var(--s1) ${Math.round(Math.min(Math.abs(yoy(r.v, r.pct)[i] ?? 0) / 30, 1) * 38)}%,transparent)` }">
-          {{ Number.isNaN(x) ? "—" : r.pct ? x.toFixed(1) + "%" : com(x) }}<small v-if="yoy(r.v, r.pct)[i] === null">&nbsp;</small>
+          {{ Number.isNaN(x) ? "—" : r.pct ? x.toFixed(1) + "%" : (c.fmt ? c.fmt(x) : com(x)) }}<small v-if="yoy(r.v, r.pct)[i] === null">&nbsp;</small>
           <small v-else>{{ yoy(r.v, r.pct)[i]! >= 0 ? "▲" : "▼" }} {{ Math.abs(yoy(r.v, r.pct)[i]!).toFixed(1) }}{{ r.pct ? "%p" : "%" }}</small></span></td></tr></tbody>
     </table></div>
 
     <div v-else-if="c.type === 'table'" class="tbl"><table class="ftbl">
       <thead><tr><th>{{ c.hl }}</th><th v-for="h in c.cols" :key="h" class="n">{{ h }}</th></tr></thead>
-      <tbody><tr v-for="r in c.rows" :key="r.n" :class="{ b: r.b }"><td>{{ r.n }}</td><td v-for="(x, i) in r.v" :key="i" class="n">{{ typeof x === 'number' && !Number.isNaN(x) && c.metrics?.[i].unit === '%' ? x.toFixed(1) + '%' : fmt(x) }}</td></tr></tbody>
+      <tbody><tr v-for="r in c.rows" :key="r.n" :class="{ b: r.b }"><td>{{ r.n }}</td><td v-for="(x, i) in r.v" :key="i" class="n">{{ fmtCell(x, r.unit, c.metrics?.[i]?.unit, c.fmt) }}</td></tr></tbody>
     </table></div>
 
-    <SvgChart v-else :chart="c" />
+    <SvgChart v-else-if="hasChartData(c)" :chart="c" />
+    <p v-else class="cap empty-chart">선택한 조건의 공시 데이터가 없습니다.</p>
 
     <div v-if="p.cap" class="cap">{{ p.cap() }}</div>
     <div v-if="miss" class="cap miss">값 {{ miss }}개 없음 · 적재 자료에 없거나 계정 대응이 없는 칸은 비워 둠</div>

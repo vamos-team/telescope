@@ -22,10 +22,12 @@ function frame(W: number, pl: number, pr: number, tk: number[], Y: (v: number) =
 const view = computed(() => {
   const c = props.chart, E: El[] = [];
   if (c.type === "bars") {
-    const W = c.W ?? 560, H = 220, pl = 44, pr = 8, pt = 18, pb = 26, n = c.labels.length, k = c.series.length, f = c.fmt ?? com;
-    const all = finite(c.series.flatMap((s) => s.v)), tk = ticks(Math.min(0, ...all), Math.max(0, ...all)), mn = tk[0], mx = tk[tk.length - 1];
-    const Y = (v: number) => pt + (mx - v) / (mx - mn) * (H - pt - pb), gw = (W - pl - pr) / n, bw = Math.min(c.bw ?? 40, (gw - 16) / k - 3);
-    E.push(...frame(W, pl, pr, tk, Y));
+    const W = c.W ?? 560, H = 220, pl = 48, pr = 8, pt = 18, pb = 26, n = c.labels.length, k = c.series.length, f = c.fmt ?? com;
+    const all = finite(c.series.flatMap((s) => s.v));
+    if (!n || !k || !all.length) return null;
+    const tk = ticks(Math.min(0, ...all), Math.max(0, ...all)), mn = tk[0], mx = tk[tk.length - 1] === tk[0] ? tk[0] + 1 : tk[tk.length - 1];
+    const Y = (v: number) => pt + (mx - v) / (mx - mn) * (H - pt - pb), gw = (W - pl - pr) / n, bw = Math.min(c.bw ?? 40, Math.max(4, (gw - 16) / k - 3));
+    E.push(...frame(W, pl, pr, tk, Y, c.axfmt ?? fmtAx));
     c.labels.forEach((L, i) => {
       const gx = pl + i * gw + (gw - (bw * k + 2 * (k - 1))) / 2, lastI = i === n - 1;
       c.series.forEach((s, j) => { const v = s.v[i], y0 = Y(0), y1 = Y(v); if (!ok(v)) return;
@@ -37,8 +39,12 @@ const view = computed(() => {
     return { W, H, E };
   }
   if (c.type === "lines") {
-    const W = c.W ?? 560, H = 220, pl = 44, pr = c.pr ?? 96, pt = 18, pb = 26, n = c.labels.length, f = c.fmt ?? com;
-    const all = finite(c.series.flatMap((s) => s.v)), tk = ticks(c.min ?? Math.min(...all), c.max ?? Math.max(...all)), mn = tk[0], mx = tk[tk.length - 1];
+    const W = c.W ?? 560, H = 220, pl = 48, pr = c.pr ?? 96, pt = 18, pb = 26, n = c.labels.length, f = c.fmt ?? com;
+    const all = finite(c.series.flatMap((s) => s.v));
+    if (!n || !all.length) return null;
+    const rawLo = c.min ?? Math.min(...all), rawHi = c.max ?? Math.max(...all);
+    const tk = ticks(rawLo === rawHi ? rawLo - 1 : rawLo, rawLo === rawHi ? rawHi + 1 : rawHi);
+    const mn = tk[0], mx = tk[tk.length - 1] === tk[0] ? tk[0] + 1 : tk[tk.length - 1];
     const X = (i: number) => pl + (n === 1 ? 0 : i * (W - pl - pr) / (n - 1)), Y = (v: number) => pt + (mx - v) / (mx - mn) * (H - pt - pb);
     E.push(...frame(W, pl, pr, tk, Y, c.axfmt ? (v) => c.axfmt!(+v.toFixed(2)) : fmtAx));
     if (c.ref !== undefined) E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Y(c.ref), y2: Y(c.ref), class: "ref" } }, text(W - pr + 6, Y(c.ref) + 4, c.refLabel ?? c.ref));
@@ -50,7 +56,8 @@ const view = computed(() => {
       if (s.bold && s.v.every(ok)) E.push({ t: "polygon", a: { points: `${X(0)},${Y(mn)} ${ps} ${X(n - 1)},${Y(mn)}`, style: fill(s.c, 0.08) } });
       for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold ? 3 : 2.2};stroke-linejoin:round;stroke-linecap:round` } });
       pts.forEach((p, i) => ok(s.v[i]) && E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === n - 1 ? 4.5 : 3, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` }));
-      if (ok(s.v[n - 1])) ends.push({ y: pts[n - 1][1], t: `${s.name ? s.name + " " : ""}${f(s.v[n - 1])}`, bold: s.bold });
+      const lastValid = s.v.map((v, i) => (ok(v) ? i : -1)).filter((i) => i >= 0).pop();
+      if (lastValid !== undefined) ends.push({ y: pts[lastValid][1], t: `${s.name ? s.name + " " : ""}${f(s.v[lastValid])}`, bold: s.bold });
     }
     ends.sort((a, b) => a.y - b.y); for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
     for (const e of ends) E.push(text(X(n - 1) + 9, e.y + 4, e.t, e.bold ? "b" : "m"));
@@ -59,62 +66,167 @@ const view = computed(() => {
   }
   if (c.type === "stack") {
     const W = c.W ?? 560, H = 230, pl = 48, pr = 8, pt = 16, pb = 26, n = c.labels.length, gw = (W - pl - pr) / n, bw = Math.min(60, gw - 30);
-    const tot = c.labels.map((_, i) => c.series.reduce((a, s) => a + s.v[i], 0));
-    const tk = c.norm ? [0, 25, 50, 75, 100] : ticks(0, niceMax(Math.max(...finite(tot)) * 1.05)), mx = tk[tk.length - 1], Y = (v: number) => pt + (mx - v) / mx * (H - pt - pb);
-    E.push(...frame(W, pl, pr, tk, Y, c.norm ? (v) => v + "%" : fmtAx));
+    const f = c.fmt ?? com;
+    const tot = c.labels.map((_, i) => c.series.reduce((a, s) => a + s.v[i], 0)), finTot = finite(tot);
+    if (!n || !finTot.length) return null;
+    const tk = c.norm ? [0, 25, 50, 75, 100] : ticks(0, niceMax(Math.max(...finTot) * 1.05)), mx = tk[tk.length - 1] || 1, Y = (v: number) => pt + (mx - v) / mx * (H - pt - pb);
+    E.push(...frame(W, pl, pr, tk, Y, c.norm ? (v) => v + "%" : (c.axfmt ?? fmtAx)));
     c.labels.forEach((L, i) => {
       let acc = 0; const x = pl + i * gw + (gw - bw) / 2;
       E.push(text(x + bw / 2, H - 8, L, "", "middle"));
-      if (!ok(tot[i])) return;  // 한 칸이라도 없으면 그 해 막대를 비움 (합계·구성비가 틀리지 않게)
+      if (!ok(tot[i]) || (c.norm && tot[i] <= 0)) return;  // 한 칸이라도 없으면 그 해 막대를 비움 (합계·구성비가 틀리지 않게)
       for (const s of c.series) { const v = c.norm ? s.v[i] / tot[i] * 100 : s.v[i], y1 = Y(acc + v), y0 = Y(acc); acc += v;
-        E.push({ t: "rect", a: { x, y: y1 + 1, width: bw, height: Math.max(0, y0 - y1 - 2), rx: 2, style: fill(s.c) }, tip: `${L} · ${s.name} ${c.norm ? v.toFixed(1) + "% (" + com(s.v[i]) + ")" : com(v)}` }); }
-      if (!c.norm) E.push(text(x + bw / 2, Y(tot[i]) - 6, com(tot[i]), i === n - 1 ? "b" : "m", "middle"));
+        E.push({ t: "rect", a: { x, y: y1 + 1, width: bw, height: Math.max(0, y0 - y1 - 2), rx: 2, style: fill(s.c) }, tip: `${L} · ${s.name} ${c.norm ? v.toFixed(1) + "% (" + f(s.v[i]) + ")" : f(v)}` }); }
+      if (!c.norm) E.push(text(x + bw / 2, Y(tot[i]) - 6, f(tot[i]), i === n - 1 ? "b" : "m", "middle"));
+    });
+    return { W, H, E };
+  }
+  if (c.type === "combo") {
+    const W = c.W ?? 640, H = 230, pl = 48, pr = 50, pt = 20, pb = 26, n = c.labels.length, k = c.bars.length;
+    const lf = c.leftFmt ?? com, rf = c.rightFmt ?? ((v: number) => v.toFixed(1) + "%");
+    const allL = finite(c.bars.flatMap((s) => s.v));
+    if (!n || !k || !allL.length) return null;
+    const ltk = ticks(Math.min(0, ...allL), Math.max(0, ...allL)), lmn = ltk[0], lmx = ltk[ltk.length - 1] === ltk[0] ? ltk[0] + 1 : ltk[ltk.length - 1];
+    const Yl = (v: number) => pt + (lmx - v) / (lmx - lmn) * (H - pt - pb);
+    const gw = (W - pl - pr) / n, bw = Math.min(c.bw ?? 32, Math.max(4, (gw - 16) / k - 3));
+    E.push(...frame(W, pl, pr, ltk, Yl, c.leftAxFmt ?? fmtAx));
+
+    const allR = finite(c.lines.flatMap((s) => s.v));
+    const rPool = c.ref !== undefined ? [...allR, c.ref] : allR;
+    let Yr = (v: number) => Yl(v);
+    if (rPool.length) {
+      let rLo = Math.min(...rPool), rHi = Math.max(...rPool);
+      if (rLo === rHi) { rLo -= 1; rHi += 1; }
+      const rtk = ticks(rLo, rHi, 4), rmn = rtk[0], rmx = rtk[rtk.length - 1] === rtk[0] ? rtk[0] + 1 : rtk[rtk.length - 1];
+      Yr = (v: number) => pt + (rmx - v) / (rmx - rmn) * (H - pt - pb);
+      const rAx = c.rightAxFmt ?? ((v: number) => (+v.toFixed(1)) + "%");
+      for (const t of rtk) E.push(text(W - pr + 6, Yr(t) + 4, rAx(t)));
+    }
+
+    c.labels.forEach((L, i) => {
+      const gx = pl + i * gw + (gw - (bw * k + 3 * (k - 1))) / 2, lastI = i === n - 1;
+      c.bars.forEach((s, j) => {
+        const v = s.v[i]; if (!ok(v)) return;
+        const y0 = Yl(0), y1 = Yl(v);
+        E.push({ t: "rect", a: { x: gx + j * (bw + 3), y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y1 - y0)), rx: 4, style: fill(s.c, s.fade && !lastI ? 0.45 : 1) }, tip: `${L} · ${s.name} ${lf(v)}` });
+      });
+      if (n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(pl + i * gw + gw / 2, H - 8, L, "", "middle"));
+    });
+    E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Yl(0), y2: Yl(0), class: "axis" } });
+
+    if (rPool.length && c.ref !== undefined) {
+      E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Yr(c.ref), y2: Yr(c.ref), class: "ref" } });
+      E.push(text(W - pr - 4, Yr(c.ref) - 4, c.refLabel ?? String(c.ref), "m", "end"));
+    }
+
+    if (allR.length) {
+      const Xc = (i: number) => pl + (i + 0.5) * gw;
+      for (const s of c.lines) {
+        const pts = s.v.map((v, i) => [Xc(i), Yr(v)]);
+        const segs: string[][] = [[]];
+        s.v.forEach((v, i) => ok(v) ? segs[segs.length - 1].push(pts[i].join(",")) : segs.push([]));
+        for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold ? 2.8 : 2.2};stroke-linejoin:round;stroke-linecap:round` } });
+        const lastIdx = s.v.map((v, i) => (ok(v) ? i : -1)).filter((i) => i >= 0).pop();
+        pts.forEach((p, i) => ok(s.v[i]) && E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === lastIdx ? 4.5 : 3.2, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${rf(s.v[i])}` }));
+      }
+    }
+    return { W, H, E };
+  }
+  if (c.type === "donut") {
+    const W = c.W ?? 460, H = 210, cx = 104, cy = 105, r = 64, sw = 24, circ = 2 * Math.PI * r;
+    const f = c.fmt ?? com;
+    const items = c.items.filter(([, v]) => ok(v) && v > 0);
+    const tot = items.reduce((a, x) => a + x[1], 0);
+    if (!items.length || tot <= 0) return null;
+    let acc = 0;
+    items.forEach(([name, v], i) => {
+      const col = c.colors[i % c.colors.length];
+      const seg = (v / tot) * circ;
+      const drawLen = items.length > 1 ? Math.max(1, seg - 1.8) : circ;
+      const p = (v / tot) * 100;
+      E.push({
+        t: "circle",
+        a: {
+          cx, cy, r,
+          class: "donut-seg",
+          fill: "none",
+          stroke: `var(${col})`,
+          "stroke-width": sw,
+          "stroke-dasharray": `${drawLen} ${circ}`,
+          "stroke-dashoffset": -acc,
+          transform: `rotate(-90 ${cx} ${cy})`,
+        },
+        tip: `${name} ${f(v)} (${p.toFixed(1)}%)`,
+      });
+      acc += seg;
+    });
+    if (c.centerLabel) E.push(text(cx, cy - 6, c.centerLabel, "m", "middle"));
+    if (c.centerValue) E.push(text(cx, cy + 14, c.centerValue, "b", "middle"));
+    const rowH = Math.min(34, Math.max(24, Math.floor((H - 28) / items.length)));
+    const sy = Math.max(14, (H - items.length * rowH) / 2);
+    items.forEach(([name, v], i) => {
+      const y = sy + i * rowH, col = c.colors[i % c.colors.length], p = (v / tot) * 100;
+      E.push(
+        { t: "rect", a: { x: 198, y: y + 4, width: 10, height: 10, rx: 3, style: fill(col) } },
+        text(214, y + 13, name, "m"),
+        text(W - 4, y + 13, `${p.toFixed(1)}% · ${f(v)}`, "b", "end"),
+      );
     });
     return { W, H, E };
   }
   if (c.type === "waterfall") {
-    const W = 720, H = 250, pl = 48, pr = 8, pt = 24, pb = 34, n = c.steps.length; let acc = 0;
+    if (!c.steps.length || c.steps.some(([, v]) => !ok(v))) return null;
+    const W = 720, H = 250, pl = 48, pr = 8, pt = 24, pb = 34, n = c.steps.length, f = c.fmt ?? com; let acc = 0;
     const bars = c.steps.map(([l, v, t]) => { let a, b; if (t) { a = 0; b = v; acc = v; } else { a = acc; b = acc + v; acc = b; } return { l, v, t, a, b }; });
-    const tk = ticks(0, niceMax(Math.max(...bars.map((b) => Math.max(b.a, b.b))) * 1.08)), top = tk[tk.length - 1];
-    const Y = (v: number) => pt + (top - v) / top * (H - pt - pb), gw = (W - pl - pr) / n, bw = Math.min(54, gw - 18);
-    E.push(...frame(W, pl, pr, tk, Y));
+    const lo = Math.min(0, ...bars.map((b) => Math.min(b.a, b.b))), hi = Math.max(...bars.map((b) => Math.max(b.a, b.b)));
+    const tk = ticks(lo, niceMax(hi * 1.08)), bot = tk[0], top = tk[tk.length - 1] === tk[0] ? tk[0] + 1 : tk[tk.length - 1];
+    const Y = (v: number) => pt + (top - v) / (top - bot) * (H - pt - pb), gw = (W - pl - pr) / n, bw = Math.min(54, gw - 18);
+    E.push(...frame(W, pl, pr, tk, Y, c.axfmt ?? fmtAx));
     bars.forEach((b, i) => {
-      const x = pl + i * gw + (gw - bw) / 2, y = Math.min(Y(b.a), Y(b.b)), h = Math.max(1, Math.abs(Y(b.a) - Y(b.b))), lab = b.t ? com(b.v) : (b.v > 0 ? "+" : "") + com(b.v);
-      E.push({ t: "rect", a: { x, y, width: bw, height: h, rx: 4, style: fill(b.t ? "--s1" : b.v < 0 ? "--s2" : "--s3") }, tip: `${b.l} ${lab}억원` },
+      const x = pl + i * gw + (gw - bw) / 2, y = Math.min(Y(b.a), Y(b.b)), h = Math.max(1, Math.abs(Y(b.a) - Y(b.b))), lab = b.t ? f(b.v) : (b.v > 0 ? "+" : "") + f(b.v);
+      E.push({ t: "rect", a: { x, y, width: bw, height: h, rx: 4, style: fill(b.t ? "--s1" : b.v < 0 ? "--s2" : "--s3") }, tip: `${b.l} ${lab}` },
         text(x + bw / 2, y - 6, lab, b.t ? "b" : "m", "middle"), text(x + bw / 2, H - 14, b.l, "", "middle"));
       if (i < n - 1) { const yc = Y(b.t ? b.v : b.b); E.push({ t: "line", a: { x1: x + bw, x2: x + gw, y1: yc, y2: yc, class: "ref" } }); }
     });
     return { W, H, E };
   }
   if (c.type === "scatter") {
+    const pts = c.points.filter((p) => ok(p.x) && ok(p.y) && ok(p.r) && p.r >= 0);
+    if (!pts.length) return null;
     const W = 420, H = 250, pl = 44, pr = 16, pt = 16, pb = 34, [x0, x1] = c.xr, [y0, y1] = c.yr;
-    const X = (v: number) => pl + (v - x0) / (x1 - x0) * (W - pl - pr), Y = (v: number) => pt + (y1 - v) / (y1 - y0) * (H - pt - pb);
-    const yt = ticks(y0, y1, 3), xt = ticks(x0, x1, 3), rmax = Math.max(...c.points.map((p) => p.r));
+    const X = (v: number) => pl + (v - x0) / ((x1 - x0) || 1) * (W - pl - pr), Y = (v: number) => pt + (y1 - v) / ((y1 - y0) || 1) * (H - pt - pb);
+    const yt = ticks(y0, y1, 3), xt = ticks(x0, x1, 3), rmax = Math.max(...pts.map((p) => p.r)) || 1;
+    const rf = c.rFmt ?? ((v: number) => `${com(v)}억원`);
     E.push(...frame(W, pl, pr, yt, Y, (v) => v + "%"), ...xt.map((t) => text(X(t), H - 16, t + "%", "", "middle")), text(W - pr, H - 2, c.xl, "", "end"), text(pl, pt - 4, c.yl));
-    for (const p of c.points) { const r = 6 + Math.sqrt(p.r / rmax) * 16;
-      E.push({ t: "circle", a: { cx: X(p.x), cy: Y(p.y), r, style: `fill:var(${p.c});opacity:.85;stroke:var(--surface);stroke-width:2` }, tip: `${p.n} · ${c.xl} ${p.x.toFixed(1)}%, ${c.yl} ${p.y.toFixed(1)}%, 매출 ${com(p.r)}억원` },
-        text(X(p.x) + r + 5, Y(p.y) + 4, p.n, p.n === "SKT" ? "b" : "m")); }
+    for (const p of pts) { const r = 6 + Math.sqrt(p.r / rmax) * 16;
+      E.push({ t: "circle", a: { cx: X(p.x), cy: Y(p.y), r, style: `fill:var(${p.c});opacity:${p.bold === false ? 0.55 : 0.88};stroke:var(--surface);stroke-width:2` }, tip: `${p.n} · ${c.xl} ${p.x.toFixed(1)}%, ${c.yl} ${p.y.toFixed(1)}%, 매출 ${rf(p.r)}` },
+        text(X(p.x) + r + 5, Y(p.y) + 4, p.n, (p.bold ?? p.n === "SKT") ? "b" : "m")); }
     return { W, H, E };
   }
   if (c.type === "hbars") {
-    const W = 420, H = 40 + c.items.length * 56;
-    c.items.forEach((it, i) => { const y = 24 + i * 56, bw = (W - 170) * it.v / c.max;
-      E.push(text(0, y + 18, `${i + 1}  ${it.n}`, it.n === "SKT" ? "b" : "m"), { t: "rect", a: { x: 110, y, width: Math.max(1, bw), height: 28, rx: 4, style: fill(it.c) }, tip: `${it.n} ${c.fmt(it.v)}` },
-        text(116 + bw, y + 18, c.fmt(it.v), it.n === "SKT" ? "b" : "m")); });
+    const items = c.items.filter((it) => ok(it.v));
+    if (!items.length || c.max <= 0) return null;
+    const W = 420, H = 40 + items.length * 56;
+    items.forEach((it, i) => { const y = 24 + i * 56, bw = Math.max(0, (W - 170) * it.v / c.max), b = it.bold ?? it.n === "SKT";
+      E.push(text(0, y + 18, `${i + 1}  ${it.n}`, b ? "b" : "m"), { t: "rect", a: { x: 110, y, width: Math.max(1, bw), height: 28, rx: 4, style: fill(it.c) }, tip: `${it.n} ${c.fmt(it.v)}` },
+        text(116 + bw, y + 18, c.fmt(it.v), b ? "b" : "m")); });
     return { W, H, E };
   }
   if (c.type === "treemap") {
     // 1등은 왼쪽 열, 2·3등은 오른쪽 위 행, 나머지는 오른쪽 아래를 나눔 (v01 배치)
-    const W = 420, H = 250, tot = c.items.reduce((a, x) => a + x[1], 0), [first, ...rest] = c.items;
+    const items = c.items.filter(([, v]) => ok(v) && v > 0);
+    const W = 420, H = 250, tot = items.reduce((a, x) => a + x[1], 0);
+    if (!items.length || tot <= 0) return null;
+    const [first, ...rest] = items;
     const box = (x: number, y: number, w: number, h: number, [n, v]: [string, number], col: string) => {
       E.push({ t: "rect", a: { x: x + 1, y: y + 1, width: Math.max(0, w - 2), height: Math.max(0, h - 2), rx: 4, style: fill(col) }, tip: `${n} ${com(v)}억원 (${(v / tot * 100).toFixed(1)}%)` });
       if (w > 70 && h > 34) E.push(text(x + 10, y + 20, n, "tw b"), text(x + 10, y + 36, `${(v / tot * 100).toFixed(1)}%`, "tw"));
     };
     const w0 = W * first[1] / tot; box(0, 0, w0, H, first, c.colors[0]);
     const rw = W - w0, rt = tot - first[1]; let y = 0;
-    rest.slice(0, 2).forEach((it, i) => { const h = H * it[1] / rt; box(w0, y, rw, h, it, c.colors[i + 1]); y += h; });
+    if (rt > 0) rest.slice(0, 2).forEach((it, i) => { const h = H * it[1] / rt; box(w0, y, rw, h, it, c.colors[i + 1]); y += h; });
     const rem = rest.slice(2), remT = rem.reduce((a, x) => a + x[1], 0); let x = w0;
-    rem.forEach((it) => { const ww = rw * it[1] / remT; box(x, y, ww, H - y, it, c.colors[3]); x += ww; });
+    if (remT > 0) rem.forEach((it) => { const ww = rw * it[1] / remT; box(x, y, ww, H - y, it, c.colors[3]); x += ww; });
     return { W, H, E };
   }
   return null;

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { defaultDocQuarter, docAfterCutoff, docQuarter, docQuarters, docRceptNo, docTitle, groupDocsByKind, type Doc } from "../api";
+import { defaultDocQuarter, filingQuarter, statementOf, docAfterCutoff, docQuarter, docQuarters, docRceptNo, docTitle, groupDocsByKind, type Doc } from "../api";
 
 const makeDoc = (patch: Partial<Doc>): Doc => ({
   id: "1",
@@ -75,4 +75,16 @@ it("IR·공시 탭 분기 목록은 최신순 + 기타를 끝에 두고, 기본�
   expect(defaultDocQuarter(qs, "2Q26")).toBe("1Q26");
   expect(defaultDocQuarter(qs)).toBe("3Q26");
   expect(defaultDocQuarter([], "1Q26")).toBeUndefined();
+});
+
+it("공시 탭 재무제표: 공시 표의 분기와 재무제표 종류를 읽고 주석 표는 뺀다", () => {
+  expect(filingQuarter({ table_id: "20260515000123:D210000", period: "2026-03-31" })).toBe("1Q26");
+  expect(filingQuarter({ table_id: "SKT_2026Q1:2:1", period: "" })).toBe("1Q26");
+  expect(filingQuarter({ table_id: "x:1", period: "당분기" })).toBeNull();
+  expect(statementOf({ table_id: "20260515000123:D210000", title: "재무상태표" })).toBe("재무상태표");
+  expect(statementOf({ table_id: "20260515000123:D320005", title: "손익계산서" })).toBe("손익계산서");
+  expect(statementOf({ table_id: "20260515000123:D410000", title: "포괄손익계산서" })).toBe("손익계산서");
+  expect(statementOf({ table_id: "20260515000123:D520000", title: "현금흐름표" })).toBe("현금흐름표");
+  expect(statementOf({ table_id: "KT_2026Q1:0:1", title: "2-1. 연결 재무상태표" })).toBe("재무상태표");
+  expect(statementOf({ table_id: "KT_2026Q1:2:1", title: "22. 영업비용 (연결)" })).toBeNull();
 });

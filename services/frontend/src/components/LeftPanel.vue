@@ -44,11 +44,11 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
 <template>
   <aside class="lp" aria-label="캔버스와 근거 데이터">
     <div class="lphead">
+      <button class="pclose" data-tip="사이드바 접기" aria-label="왼쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
       <div class="lptabs tabs" role="tablist">
         <button role="tab" :aria-selected="view === 'layers'" @click="view = 'layers'">근거 데이터</button>
         <button role="tab" :aria-selected="view === 'memos'" @click="view = 'memos'">메모 <small>{{ notes.length }}</small></button>
       </div>
-      <button class="pclose" data-tip="사이드바 접기" aria-label="왼쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
     </div>
 
     <section v-if="view === 'memos'" key="memos" class="plist slidein">
