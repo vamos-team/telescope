@@ -179,11 +179,11 @@ it("주석 표 행의 rowKey는 그대로, 같은 키 두 행은 r로 구분, ne
   expect(t.raw.slice(1).map((x) => x[1][1])).toEqual(["100", "-30", "70"]);  // 원본 창 폴백도 표시 부호
 });
 
-it("비교 합계는 negated 셀을 표시 부호로 더하고, Part 값(Agent 입력)은 원본 부호를 유지한다", async () => {
+it("비교·차트 합계(total)는 원본 value_bil을 그대로 더한다(#421)", async () => {
   const { total } = await import("../local/server");
   const ps = [{ card_id: "a", cell_id: "x#r0c0", label: "기초", value_bil: 10 },
-    { card_id: "a", cell_id: "x#r1c0", label: "감가상각", value_bil: 3, negated: true }];
-  expect(total(ps)).toBe(7);
-  expect(ps.reduce((a, p) => a + p.value_bil, 0)).toBe(13);  // ai.ts 계정 대응 비교 합산
-  expect(total([{ card_id: "a", cell_id: "c", label: "x", value_bil: null, negated: true }])).toBeNull();
+    { card_id: "a", cell_id: "x#r1c0", label: "감가상각", value_bil: 3 }];
+  expect(total(ps)).toBe(13);
+  expect(total([{ card_id: "a", cell_id: "c", label: "x", value_bil: null }])).toBeNull();
+  expect(total(null)).toBeNull();
 });
