@@ -1,4 +1,6 @@
+import importlib.util
 import sys
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
@@ -69,22 +71,61 @@ class TablePointerTest(unittest.TestCase):
         self.assertIn("p0-1", linked)
 
     def test_rule_matches_retrieval_table(self):
-        if not (RETRIEVAL / "finance" / "tables.py").exists():
-            self.skipTest("retrieval 코드가 없음")
-        sys.path.insert(0, str(RETRIEVAL))
-        try:
-            from finance import tables
-        except ImportError as e:
-            self.skipTest(f"retrieval을 불러오지 못함({e})")
-        finally:
-            sys.path.remove(str(RETRIEVAL))
+        tables = _retrieval_tables(self)
         con = _db(extra_dim=True)
         con.execute("SET schema = 'main'")
         got = tables.get_table(con.cursor(), f"{RCEPT}:D210000", same={})
-        shown = {abs(float(v)) for row in got["rows"] for v in row["values"] if isinstance(v, (int, float))}
         _, values = dd.served(con, RCEPT)
-        self.assertEqual(values["D210000"], shown)
+        self.assertEqual(values["D210000"], _shown(got))
 
+    def test_note_rule_matches_retrieval_fixture(self):
+        tables = _retrieval_tables(self)
+        spec = importlib.util.spec_from_file_location("retrieval_xbrl_fixture", RETRIEVAL / "tests" / "xbrl_fixture.py")
+        xbrl_fixture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(xbrl_fixture)
+        with tempfile.TemporaryDirectory() as tmp:
+            con = duckdb.connect(str(xbrl_fixture.build(Path(tmp) / "f.duckdb")))
+            checked = 0
+            for (rcept_no,) in con.execute("SELECT rcept_no FROM filing").fetchall():
+                filing = tables._filing(con.cursor(), rcept_no)
+                built = {t["tableId"].split(":")[1]: t for t in tables.build_tables(con.cursor(), filing, notes=True, same={})}
+                _, values = dd.served(con, rcept_no)
+                for code, t in built.items():
+                    if dd._SERVED.fullmatch(code) or dd._SERVED_NOTE.fullmatch(code):
+                        self.assertEqual(values.get(code, set()), _shown(t), f"{rcept_no}:{code}")
+                        checked += code.startswith("D8")
+            self.assertGreater(checked, 0)
+
+    def test_note_table_is_replaced_with_note_title(self):
+        con = _db(extra_dim=False)
+        have = dd.known(con, RCEPT)
+        have["roles"].add("D822100")
+        have["titles"]["D822100"] = "[D822100] 12. 유형자산 | 12. Property, Plant and Equipment"
+        have["facts"]["D822100"] = {("ifrs-full_PropertyPlantAndEquipment", "CFY2025eFY")}
+        doc = {"source": {"rcept_no": RCEPT}, "blocks": [{"id": "p0-9", "kind": "table", "table_no": 9}],
+               "tables": [{"table_no": 9, "marks": {"group": "{XBRL}NT_C_D822100"},
+                           "cells": [{"code": "ifrs-full_PropertyPlantAndEquipment", "context": "CFY2025eFY",
+                                      "value": 5.0, "value_base": 5.0, "text": "5"}]}]}
+        replaced, linked = dd.pointers(doc, have)
+        self.assertEqual(replaced["p0-9"], {"table_id": f"{RCEPT}:D822100", "title": "연결 주석 12. 유형자산"})
+        self.assertEqual(linked, {})
+
+
+def _shown(table: dict) -> set:
+    return {abs(float(v)) for row in table["rows"] for v in row["values"] if isinstance(v, (int, float))}
+
+
+def _retrieval_tables(case: unittest.TestCase):
+    if not (RETRIEVAL / "stores" / "duckdb" / "tables.py").exists():
+        case.skipTest("retrieval 코드가 없음")
+    sys.path.insert(0, str(RETRIEVAL))
+    try:
+        from stores.duckdb import tables
+    except ImportError as e:
+        case.skipTest(f"retrieval을 불러오지 못함({e})")
+    finally:
+        sys.path.remove(str(RETRIEVAL))
+    return tables
 
 if __name__ == "__main__":
     unittest.main()

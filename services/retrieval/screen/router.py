@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,9 +15,10 @@ from pydantic.alias_generators import to_camel
 
 from auth import verify_internal_api_key
 from stores.duckdb import xbrl
+from stores.duckdb.doc_tables import get_screen_table
 from stores.duckdb.metrics import query_metrics
 from stores.duckdb.search import TableIndex, search_tables
-from stores.duckdb.tables import get_table
+from stores.duckdb.tables import find_note_tables, get_table
 from stores.duckdb.version import DataVersion, OpenVersion
 
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
@@ -46,6 +47,59 @@ def filing_table(table_id: str, body: TableRequest, request: Request) -> dict[st
     with lease_version(request, body.data_version) as opened:
         table = get_table(opened.cursor(), table_id, as_of=body.as_of_date, same=xbrl.cached_same_matches(opened))
     return {**table, "dataset": {**table["dataset"], "dataVersionId": opened.version.id}}
+
+
+class NoteTablesRequest(ScopedRequest):
+    rcept_no: str = Field(pattern=r"^\d{14}$")
+    note_no: str = Field(pattern=r"^\d{1,3}(-\d{1,3})?$")     # 표 응답의 noteNo('12', '15-1')
+    basis: Literal["연결", "별도"]                               # 표 응답의 basis. 한 공시에 연결·별도 주석이 같은 번호로 있다
+
+
+@router.post("/filings/notes")
+def filing_note_tables(body: NoteTablesRequest, request: Request) -> dict[str, Any]:
+    """행의 주석 번호로 주석 표 찾기. 한 번호에 표가 둘일 수 있어 목록, 없으면 빈 목록."""
+    basis = {v: k for k, v in xbrl.BASIS_KO.items()}[body.basis]
+    with lease_version(request, body.data_version) as opened:
+        data = find_note_tables(opened.cursor(), body.rcept_no, body.note_no, basis, as_of=body.as_of_date,
+                                same=xbrl.cached_same_matches(opened))
+    return {"data": data, "dataset": {"dataVersionId": opened.version.id}}
+
+
+class DocumentTableRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    data_version: DataVersion
+    table_id: str = Field(max_length=300)
+
+
+@router.post("/documents/table")
+def document_table(body: DocumentTableRequest, request: Request) -> dict[str, Any]:
+    """공시 원문·IR 자료 안의 표 하나를 글자 그대로 준다."""
+    with lease_version(request, body.data_version) as opened:
+        table = get_screen_table(opened.cursor(), body.table_id)
+    return {**table, "dataset": {"dataVersionId": opened.version.id}}
+
+
+class UnitsRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    doc_version: str = Field(pattern=r"^[^|]+@[^|@]+$", max_length=255)     # 문서 내용 버전 '문서 키@지문'
+
+
+class UnitRequest(UnitsRequest):
+    unit_id: str = Field(pattern=r"^[sp]\d{1,6}$")
+
+
+@router.post("/documents/units")
+def document_units(body: UnitsRequest, request: Request) -> dict[str, Any]:
+    """공용 문서의 원문 단위 목록. 공시는 절, IR은 쪽 하나가 한 단위다."""
+    return {"data": request.state.documents.units(body.doc_version)}
+
+
+@router.post("/documents/unit")
+def document_unit(body: UnitRequest, request: Request) -> dict[str, Any]:
+    """원문 단위 하나의 본문."""
+    return request.state.documents.unit(body.doc_version, body.unit_id)
 
 
 class MetricsRequest(ScopedRequest):

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { colLabel, latestPerTable, toSourceTable, type SearchResult } from "../api";
+import { colLabel, latestPerTable, shown, toSourceTable, type SearchResult } from "../api";
 import { quarterIndex } from "../local/period";
 
 // #379 서버(XBRL) 공시 표를 로컬 예시 모양으로: 절대 시점 열 이름, raw 합성, 표당 한 줄
@@ -27,22 +27,47 @@ it("raw가 빈 서버 표는 행 · 열로 원본 표를 만든다", () => {
     ["", "3Q26 누적", "3Q25 누적"], ["투자활동현금흐름", "-1", "123.4567"], ["  유형자산의 취득", "-1,234,567", ""]]);
 });
 
-it("같은 표의 여러 공시는 가장 최근 하나만, 점수 순서는 그대로 · 이전 시점은 versions에 보존", () => {
+it("같은 표의 여러 공시는 정규화 표 이름으로 한 줄에 묶고, 이전 시점은 versions에 보존", () => {
   const r = (table_id: string, title: string, period: string, basis = "연결"): SearchResult =>
     ({ table_id, company: "SKT", title, basis, period, unit: "원", score: 1, hits: [] });
-  const out = latestPerTable([r("a", "현금흐름표, 간접법", "2025-12-31"), r("b", "재무상태표", "2026-06-30"),
-    r("c", "현금흐름표, 간접법", "2026-09-30"), r("d", "현금흐름표, 간접법", "2026-06-30", "별도")]);
-  expect(out.map((x) => [x.table_id, x.title])).toEqual([["c", "연결 현금흐름표, 간접법"], ["b", "연결 재무상태표"], ["d", "별도 현금흐름표, 간접법"]]);
-  expect(out[0].versions?.map((v) => [v.table_id, v.period])).toEqual([["c", "2026-09-30"], ["a", "2025-12-31"]]);
+  const out = latestPerTable([
+    r("20250318000001:D520000", "현금흐름표, 간접법", "2025-12-31"),
+    r("20260814000001:D210000", "재무상태표, 유동/비유동법", "2026-06-30"),
+    r("20261114000001:D520000", "현금흐름표, 간접법", "2026-09-30"),
+    r("20260814000002:D520005", "현금흐름표, 간접법", "2026-06-30", "별도"),
+    // 시기별 표기 차이("손익계산서, 성격별 분류" vs "손익계산서(성격별) - 연결")도 한 줄로 합침
+    r("20260318000003:D320000", "손익계산서, 성격별 분류", "2025-12-31"),
+    r("20250318000003:D320000", "손익계산서(성격별) - 연결", "2024-12-31"),
+  ]);
+  expect(out.map((x) => [x.table_id, x.basis, x.title, x.title_detail])).toEqual([
+    ["20261114000001:D520000", "연결", "현금흐름표", "간접법"],
+    ["20260814000001:D210000", "연결", "재무상태표", "유동/비유동법"],
+    ["20260814000002:D520005", "별도", "현금흐름표", "간접법"],
+    ["20260318000003:D320000", "연결", "손익계산서", "성격별 분류"],
+  ]);
+  expect(out[0].versions?.map((v) => [v.table_id, v.period])).toEqual([
+    ["20261114000001:D520000", "2026-09-30"],
+    ["20250318000001:D520000", "2025-12-31"],
+  ]);
   expect(out[1].versions).toBeUndefined();
+  expect(out[3].versions?.map((v) => v.period)).toEqual(["2025-12-31", "2024-12-31"]);
 });
 
-it("영어 제목은 표 코드로 한글, 시점은 분기 · 연도로", async () => {
-  const { tableTitle, periodLabel } = await import("../api");
-  expect(tableTitle("20220310000123:D320000", "Income statement, by nature of expense - Consolidated financial statements")).toBe("손익계산서, 성격별 분류");
-  expect(tableTitle("20220310000123:D320005", "Income statement, by nature of expense - Separate financial statements")).toBe("손익계산서, 성격별 분류");
+it("영어·한글 표 제목을 간결한 이름과 분류 상세로 정규화하고, 시점은 분기 · 연도로", async () => {
+  const { companyLabel, parseTableTitle, tableTitle, periodLabel } = await import("../api");
+  expect([companyLabel("SK브로드밴드"), companyLabel("SKT"), companyLabel("LGU+")]).toEqual(["SKB", "SKT", "LGU+"]);
+  expect(parseTableTitle("20220310000123:D320000", "Income statement, by nature of expense - Consolidated financial statements"))
+    .toEqual({ name: "손익계산서", detail: "성격별 분류", shortDetail: "성격별" });
+  expect(parseTableTitle("20220310000123:D320005", "Income statement, by nature of expense - Separate financial statements"))
+    .toEqual({ name: "손익계산서", detail: "성격별 분류", shortDetail: "성격별" });
+  expect(parseTableTitle("20241114000001:D310000", "손익계산서 - 연결"))
+    .toEqual({ name: "손익계산서", detail: "기능별 분류", shortDetail: "기능별" });
+  expect(parseTableTitle("20260318000001:D210000", "재무상태표, 유동/비유동법"))
+    .toEqual({ name: "재무상태표", detail: "유동/비유동법", shortDetail: "유동/비유동법" });
   expect(tableTitle("x:D999990", "Unknown statement")).toBe("Unknown statement");
-  expect(tableTitle("x:D320000", "손익계산서, 성격별 분류")).toBe("손익계산서, 성격별 분류");
+  expect(tableTitle("SKT_2026Q1:1:1", "연결손익계산서")).toBe("손익계산서");
+  expect(tableTitle("KT_2026Q1:0:1", "2-1. 연결 재무상태표")).toBe("2-1. 재무상태표");
+  expect(tableTitle("KT_2026Q1:2:1", "22. 영업비용 (연결)")).toBe("22. 영업비용");
   expect([periodLabel("2026-09-30"), periodLabel("2023-12-31"), periodLabel("당분기"), periodLabel("")]).toEqual(["3Q26", "2023", "당분기", ""]);
 });
 
@@ -152,10 +177,59 @@ it("대시보드 근거: 비교 열 셀이 비거나 값 · 단위가 다르면 
 });
 
 it("검색 결과 기준 시점 이후 경고는 공시 접수일(tableId 앞 8자리)을 기준으로 판정한다", async () => {
-  const { filingAfterCutoff } = await import("../api");
+  const { filingAfterCutoff, defaultFilingVersion, sortFilingsByCutoff } = await import("../api");
   const annual2024 = { table_id: "20250310000123:D320000", period: "2024-12-31" };
   expect(filingAfterCutoff(annual2024, "2024년 4분기")).toBe(true);
   expect(filingAfterCutoff(annual2024, "2025년 1분기")).toBe(false);
   // 로컬 표(14자리 접수번호 아님)는 보고기간 기준
   expect(filingAfterCutoff({ table_id: "SKT_2026Q1_PL", period: "당분기" }, "2026년 1분기")).toBe(false);
+
+  // 기준 시점 우선 버전 선택 및 목록 정렬
+  const v = (table_id: string, period: string, title = "손익계산서"): SearchResult =>
+    ({ table_id, company: "SKT", title, basis: "연결", period, unit: "원", score: 1, hits: [] });
+  const grouped: SearchResult = {
+    ...v("20261114000001:D320000", "2026-09-30"),
+    versions: [
+      v("20261114000001:D320000", "2026-09-30"),
+      v("20260515000001:D320000", "2026-03-31"),
+      v("20260318000001:D320000", "2025-12-31"),
+    ],
+  };
+  // 2026년 1분기 기준: 3Q26 · 1Q26(5월 접수)은 기준 시점 이후이므로 2025 사업보고서(3월 접수)가 기본
+  expect(defaultFilingVersion(grouped, "2026년 1분기").table_id).toBe("20260318000001:D320000");
+  // 2026년 2분기 기준: 1Q26(5월 접수)이 기준 시점 이내 최신이므로 기본
+  expect(defaultFilingVersion(grouped, "2026년 2분기").table_id).toBe("20260515000001:D320000");
+
+  const futureOnly = v("20261114000002:D210000", "2026-09-30", "재무상태표");
+  const exactMatch = v("20260318000003:D520000", "2026-03-31", "현금흐름표");
+  const sorted = sortFilingsByCutoff([futureOnly, grouped, exactMatch], "2026년 1분기");
+  expect(sorted.map((x) => x.title)).toEqual(["현금흐름표", "손익계산서", "재무상태표"]);
+});
+
+// #411 주석 표: 차원 있는 행 · 같은 rowKey 두 행 · negated 행
+it("주석 표 행의 rowKey는 그대로, 같은 키 두 행은 r로 구분, negated는 표시만 뒤집는다", () => {
+  const ppe = "ifrs-full_PropertyPlantAndEquipment";
+  const land = `${ppe}|ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis=ifrs-full_LandMember`;
+  const row = (r: number, label: string, rowKey: string, values: number[], negated?: boolean) =>
+    ({ r, label, path: "", grp: "", depth: 1, notes: [], values, acodes: [], conceptId: ppe, rowKey, negated });
+  const t = toSourceTable({
+    tableId: "x:D822105", rceptNo: "x", company: "SKT", title: "유형자산", noteNo: "15-1", basis: "연결", period: "2026-09-30", unit: "원",
+    cols: ["당기"], raw: [],
+    rows: [row(0, "기초", land, [100]), row(1, "감가상각", land, [30], true), row(2, "기말", land, [70])],
+  });
+  expect(t.note_no).toBe("15-1");
+  expect(t.rows.map((x) => [x.r, x.rowKey])).toEqual([[0, land], [1, land], [2, land]]);
+  expect(t.rows[1].values).toEqual([30]);  // 원본 값 유지
+  expect(t.rows.map((x) => shown(x, x.values[0]))).toEqual([100, -30, 70]);
+  expect(shown(t.rows[1], null)).toBeNull();
+  expect(t.raw.slice(1).map((x) => x[1][1])).toEqual(["100", "-30", "70"]);  // 원본 창 폴백도 표시 부호
+});
+
+it("비교·차트 합계(total)는 원본 value_bil을 그대로 더한다(#421)", async () => {
+  const { total } = await import("../local/server");
+  const ps = [{ card_id: "a", cell_id: "x#r0c0", label: "기초", value_bil: 10 },
+    { card_id: "a", cell_id: "x#r1c0", label: "감가상각", value_bil: 3 }];
+  expect(total(ps)).toBe(13);
+  expect(total([{ card_id: "a", cell_id: "c", label: "x", value_bil: null }])).toBeNull();
+  expect(total(null)).toBeNull();
 });

@@ -12,6 +12,9 @@ import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.dashboard.service.DashboardService;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
+import com.telescope.research.filing.dto.FilingDocumentTable;
+import com.telescope.research.filing.dto.FilingNoteQuery;
+import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingTableResponse;
 import com.telescope.research.filing.dto.TableGoneResponse;
 import com.telescope.research.filing.service.FilingService;
@@ -99,11 +102,39 @@ class FinancialQueryControllerTest {
     @ValueSource(strings = {"/api/v1/filings/search", "/api/v1/filings/search?q=",
             "/api/v1/dashboard?from=2025Q5", "/api/v1/dashboard?from=2025Q4&to=2025Q1",
             "/api/v1/dashboard?from=2026&to=2025", "/api/v1/dashboard?companies=SKT,,KT",
-            "/api/v1/dashboard?metrics="})
+            "/api/v1/dashboard?metrics=", "/api/v1/filings/tables",
+            "/api/v1/filings/tables?rceptNo=2026031800000&noteNo=12&basis=연결",
+            "/api/v1/filings/tables?rceptNo=20260318000001&noteNo=12.&basis=연결",
+            "/api/v1/filings/tables?rceptNo=20260318000001&noteNo=12"})
     void 잘못된_검색어나_기간이나_빈_필터는_400이다(String path) throws Exception {
         mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, token("USER")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("C001"));
         verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 주석_번호로_표를_찾고_없으면_빈_목록이다() throws Exception {
+        activeVersion();
+        when(retrieval.noteTables(VERSION, new FilingNoteQuery("20260318000001", "15-1", "연결")))
+                .thenReturn(List.of(new FilingNoteTable("20260318000001:D822100", "유형자산", "15-1", "연결", "xbrl", null)));
+        mvc.perform(get("/api/v1/filings/tables").param("rceptNo", "20260318000001").param("noteNo", "15-1").param("basis", "연결")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].tableId").value("20260318000001:D822100"));
+        mvc.perform(get("/api/v1/filings/tables").param("rceptNo", "20260318000001").param("noteNo", "99").param("basis", "별도")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void 원문_표는_번호의_샵을_인코딩해_열고_형식이_틀리면_404다() throws Exception {
+        activeVersion();
+        String id = "dart:20251114000001#t12";
+        when(retrieval.documentTable(VERSION, id)).thenReturn(
+                new FilingDocumentTable(id, "유형자산", "백만원", "code", List.of(List.of("구분", "2025")), null));
+        mvc.perform(get("/api/v1/filings/document-tables/{id}", id).header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.rows[0][1]").value("2025"));
+        mvc.perform(get("/api/v1/filings/document-tables/{id}", TABLE_ID).header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isNotFound());
     }
 
     @Test

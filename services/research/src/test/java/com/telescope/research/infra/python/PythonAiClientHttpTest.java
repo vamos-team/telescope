@@ -54,11 +54,13 @@ class PythonAiClientHttpTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("X-Internal-Api-Key", KEY))
                 .andExpect(content().json("""
-                        {"documentId":"1","documentVersionId":"2","fileStorageKey":"abc.pdf"}""", JsonCompareMode.STRICT))
+                        {"documentId":"1","documentVersionId":"2","fileStorageKey":"abc.pdf",
+                         "title":"예산서","publishedDate":"2026-03-02"}""", JsonCompareMode.STRICT))
                 .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"jobId\":\"job-1\"}"));
 
-        JobStartResponse started = client.startDocumentPreparation(new DocumentPreparationRequest("1", "2", "abc.pdf"));
+        JobStartResponse started = client.startDocumentPreparation(new DocumentPreparationRequest(
+                "1", "2", "abc.pdf", "예산서", LocalDate.of(2026, 3, 2)));
 
         assertThat(started.jobId()).isEqualTo("job-1");
         server.verify();

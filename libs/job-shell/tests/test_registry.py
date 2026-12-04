@@ -17,7 +17,7 @@ ENTRY = "sample_entrypoint:register"
 
 
 def doc_body(key: str) -> dict:
-    return {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": key}
+    return {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": key, "title": "예산서", "publishedDate": "2026-03-02"}
 
 
 @pytest.fixture
@@ -55,7 +55,8 @@ def test_real_mode_passes_a_local_file_path_to_the_pipeline(real_client, files_d
     body = wait_for(real_client, res.json()["jobId"], {"SUCCEEDED", "FAILED"})
 
     assert body["status"] == "SUCCEEDED"
-    assert body["result"] == {"content": "원본"}
+    assert body["result"] == {"summary": "원본", "figures": [], "tags": []}
+    assert (files_dir / "prepared" / "v1.json").is_file()
     call = sample_entrypoint.CALLS[0]
     assert call["file_storage_key"] == "abc.pdf" and call["existed"] and call["suffix"] == ".pdf"
 

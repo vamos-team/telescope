@@ -1,12 +1,18 @@
 // 백엔드(FastAPI)와 같은 타입. 호출은 브라우저 내 구현으로 대신한다.
 export interface Row { r: number; label: string; path: string; grp: string; depth: number; notes: string[];
-  values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null }
+  values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
+  // rowKey: `conceptId|축=멤버|…`(축 이름순, 합계 멤버 제외). 같은 키가 둘이면 r로 구분. negated: 화면에서만 부호 반전(values는 원본)
+  // units: 서버가 셀별 단위를 내려줄 때(원 · % · 원/shares 등, #353). 없으면 표 단위(SourceTable.unit)를 따른다
+  rowKey?: string | null; negated?: boolean; units?: (string | null)[] }
+/** 화면 표시값. negated 행만 부호를 뒤집는다 — 편집 저장 · 비교·차트 합계 · 근거 줄 · Agent 입력은 원본 values를 쓴다(#411, #421) */
+export const shown = (row: Pick<Row, "negated">, v: number | null | undefined) => v == null || !row.negated ? v ?? null : -v;
 export interface ColPeriod { type?: string | null; start?: string | null; end?: string | null }
-export interface SourceTable { table_id: string; rcept_no: string; company: string; title: string; note_no: string | null;
+export interface SourceTable { table_id: string; rcept_no: string; company: string; title: string; title_detail?: string; note_no: string | null;
   rcept_date?: string | null; basis: string; period: string; unit: string; caption: string[]; header_rows: number; label_cols: number;
   cols: string[]; col_periods?: (ColPeriod | null)[]; rows: Row[]; raw: [string, string, number, number, number][][] }
-export interface SearchResult { table_id: string; company: string; title: string; basis: string; period: string;
+export interface SearchResult { table_id: string; company: string; title: string; title_detail?: string; basis: string; period: string;
   unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[]; versions?: SearchResult[] }
+// value_bil은 원본 부호. 비교·차트 합계와 Agent 입력 모두 원본 값을 쓴다(#421)
 export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null }
 export interface CompareLine { label: string; why: string; values: (Part[] | null)[]; concept_id: string | null;
   note: string | null; totals?: (number | null)[]; confirmed?: boolean; recheck?: boolean }
@@ -16,12 +22,14 @@ export const UNIT_TO_BIL: Record<string, number> = { 원: 1e-9, 천원: 1e-6, �
 export type CanvasEvent = { type: string; [k: string]: unknown };
 // 캔버스에 올리는 비정형 자료 (IR·뉴스·사내 자료). 사내 자료는 파서 모델이 만든 요약본
 export interface DocFigure { label: string; value: number; unit: string; period: string }
-export interface Doc { id: string; kind: "ir" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
+// dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다
+export interface Doc { id: string; kind: "dart" | "ir" | "prelim" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
   summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string }  // img: 뉴스 썸네일(og:image)
 // 자료 종류 표시 이름. 색은 data-src(공시 회색, IR·AR 초록, 뉴스 주황, 사내 검정)
-export const KIND_LABEL: Record<Doc["kind"], string> = { ir: "IR", ar: "AR", news: "뉴스", internal: "사내 자료" };
-// IR 자료 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 뉴스·사내 자료는 원래 제목
-export const docTitle = (d: Doc) => d.kind === "ir" ? `${d.company} ${d.title.match(/[1-4]Q\d{2}/)?.[0] ?? d.date.slice(0, 7)}` : d.title;
+export const KIND_LABEL: Record<Doc["kind"], string> = { dart: "공시 원문", ir: "IR", prelim: "잠정실적", ar: "AR", news: "뉴스", internal: "사내 자료" };
+// IR·잠정실적 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 서버 제목 "2026년 1분기"도 1Q26으로. 그 밖은 원래 제목
+const quarterOf = (t: string) => t.match(/[1-4]Q\d{2}/)?.[0] ?? t.match(/\d{2}(\d{2})년\s*([1-4])분기/)?.slice(1).reverse().join("Q");
+export const docTitle = (d: Doc) => d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${quarterOf(d.title) ?? d.date.slice(0, 7)}` : d.title;
 // 근거 한 줄: 표 셀(공시) 또는 문서 수치·요약. cite가 프롬프트·초안에서 쓰는 근거 ID
 export interface Evidence { tag: string; company: string; label: string; value: number | null; unit: string; period: string;
   cite: string; card_id: string; source: "공시" | "IR" | "AR" | "뉴스" | "사내"; text?: string; edited?: boolean;
@@ -42,15 +50,68 @@ import { shallowReactive } from "vue";
 import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchFilingTable, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchFilingTable, listDocuments, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
-// 오래된 공시(2021~2022 등)는 XBRL 표 정의가 영어뿐이라 제목이 영어로 온다 → 표 코드(접수번호:D320000)로 한글 제목.
-// 코드와 제목은 서버와 같은 ID를 쓰는 로컬 대시보드 표(local/dashTables.json)에서 확인한 것만. 별도(끝 5)는 연결(끝 0)과 같은 이름
-const ROLE_TITLE: Record<string, string> = { D210000: "재무상태표, 유동/비유동법", D310000: "손익계산서, 기능별 분류",
-  D320000: "손익계산서, 성격별 분류", D520000: "현금흐름표, 간접법" };
-export const tableTitle = (tableId: string, title: string) =>
-  /[가-힣]/.test(title) ? title : ROLE_TITLE[(tableId.split(":")[1] ?? "").replace(/5$/, "0")] ?? title;
+// 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
+// 간결한 표 이름(재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표)과 회계 분류 상세(성격별 분류 · 유동/비유동법 · 간접법 등)를 분리한다.
+// 옛 공시의 영어 제목이나 시기별 표기 차이("손익계산서, 성격별 분류" vs "손익계산서(성격별) - 연결")도 같은 이름으로 합친다.
+export interface TableTitleInfo {
+  name: string;
+  detail: string;
+  shortDetail: string;
+}
+
+const ROLE_INFO: Record<string, TableTitleInfo> = {
+  D210000: { name: "재무상태표", detail: "유동/비유동법", shortDetail: "유동/비유동법" },
+  D220000: { name: "재무상태표", detail: "유동성 배열법", shortDetail: "유동성 배열법" },
+  D310000: { name: "손익계산서", detail: "기능별 분류", shortDetail: "기능별" },
+  D320000: { name: "손익계산서", detail: "성격별 분류", shortDetail: "성격별" },
+  D410000: { name: "포괄손익계산서", detail: "", shortDetail: "" },
+  D420000: { name: "포괄손익계산서", detail: "", shortDetail: "" },
+  D430000: { name: "포괄손익계산서", detail: "", shortDetail: "" },
+  D510000: { name: "현금흐름표", detail: "직접법", shortDetail: "직접법" },
+  D520000: { name: "현금흐름표", detail: "간접법", shortDetail: "간접법" },
+};
+
+const shortDetailOf = (detail: string) =>
+  detail === "성격별 분류" || detail === "성격별" ? "성격별"
+  : detail === "기능별 분류" || detail === "기능별" ? "기능별"
+  : detail;
+
+function extractTitleDetail(raw: string): { clean: string; detail: string } {
+  let s = raw.trim()
+    .replace(/\s*[-–]\s*(?:연결|별도)\s*$/, "")
+    .replace(/\s*\(\s*(?:연결|별도)\s*\)\s*$/, "")
+    .replace(/^(\d+(?:-\d+)?\.\s*)?(?:연결|별도)\s+/, "$1")
+    .replace(/^(?:연결|별도)(?=(?:재무상태표|손익계산서|포괄손익계산서|현금흐름표))/, "")
+    .trim();
+  const comma = s.match(/^(.*?)\s*,\s*(성격별\s*분류|기능별\s*분류|유동\/비유동법|유동성\s*배열법|간접법|직접법|세후|세전)\s*$/);
+  if (comma) return { clean: comma[1].trim(), detail: comma[2].replace(/\s+/g, " ") };
+  const paren = s.match(/^(.*?)\s*\(\s*(성격별|기능별|성격별\s*분류|기능별\s*분류|세후|세전)\s*\)\s*$/);
+  if (paren) {
+    const rawDetail = paren[2].replace(/\s+/g, " ");
+    const detail = rawDetail === "성격별" ? "성격별 분류" : rawDetail === "기능별" ? "기능별 분류" : rawDetail;
+    return { clean: paren[1].trim(), detail };
+  }
+  return { clean: s, detail: "" };
+}
+
+export function parseTableTitle(tableId: string, title: string, fallbackDetail?: string): TableTitleInfo {
+  const code = (tableId.split(":")[1] ?? "").replace(/5$/, "0");
+  const role = ROLE_INFO[code];
+  const { clean, detail } = extractTitleDetail(title);
+  if (role) {
+    const resolvedDetail = detail || fallbackDetail || role.detail;
+    return { name: role.name, detail: resolvedDetail, shortDetail: shortDetailOf(resolvedDetail) };
+  }
+  const resolvedDetail = detail || fallbackDetail || "";
+  return { name: clean || title, detail: resolvedDetail, shortDetail: shortDetailOf(resolvedDetail) };
+}
+
+export const tableTitle = (tableId: string, title: string) => parseTableTitle(tableId, title).name;
+/** 화면 표시용 회사명 약칭(내부 비교·검색 키는 원본 company 문자열 유지) */
+export const companyLabel = (co: string) => co === "SK브로드밴드" ? "SKB" : co;
 // 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
 export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? p : p.endsWith("-12-31") ? p.slice(0, 4) : quarterLabel(p);
 // 검색 결과(공시)가 페이지 기준 시점보다 뒤에 접수·발행되었는지 판정(분석 필터 tableColumnWithinQuarter와 같은 기준).
@@ -65,10 +126,41 @@ export function filingAfterCutoff(r: Pick<SearchResult, "table_id" | "period">, 
   return !withinQuarter(r.period, cutoff);
 }
 
+/**
+ * 공시 표 묶음(versions)에서 페이지 기준 시점에 맞는 기본 공시 버전을 고른다.
+ * 1) 기준 시점 분기와 기간이 일치하고 기준 시점 이전에 공개된 공시
+ * 2) 기준 시점 이전에 공개된 가장 최근 공시
+ * 3) 모두 기준 시점 이후라면 가장 최근 공시(r.versions[0] 또는 r)
+ */
+export function defaultFilingVersion(r: SearchResult, pageQuarter?: string): SearchResult {
+  const vs = r.versions;
+  if (!vs?.length) return r;
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return vs[0];
+  const exact = vs.find((v) => !filingAfterCutoff(v, pageQuarter) && quarterIndex(v.period) === cutoff);
+  if (exact) return exact;
+  const eligible = vs.find((v) => !filingAfterCutoff(v, pageQuarter));
+  return eligible ?? vs[0];
+}
+
+/** 검색 결과 공시 목록을 기준 시점 일치 · 기준 시점 이내 · 기준 시점 이후 순으로 안정 정렬한다. */
+export function sortFilingsByCutoff(xs: SearchResult[], pageQuarter?: string): SearchResult[] {
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return xs;
+  const rank = (r: SearchResult) => {
+    const v = defaultFilingVersion(r, pageQuarter);
+    if (filingAfterCutoff(v, pageQuarter)) return 2;
+    return quarterIndex(v.period) === cutoff ? 0 : 1;
+  };
+  return xs.map((x, i) => ({ x, i, k: rank(x) })).sort((a, b) => a.k - b.k || a.i - b.i).map((e) => e.x);
+}
+
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
+  const info = parseTableTitle(r.tableId, r.title);
   return {
-    table_id: r.tableId, company: r.company, title: tableTitle(r.tableId, r.title), basis: r.basis,
-    period: r.period, unit: r.unit, score: Number(r.score ?? 0),
+    table_id: r.tableId, company: r.company, title: info.name,
+    ...(info.detail ? { title_detail: info.detail } : {}),
+    basis: r.basis, period: r.period, unit: r.unit, score: Number(r.score ?? 0),
     hits: (r.hits ?? []).map((h) => ({ r: h.r, label: h.label, grp: h.grp ?? "", why: h.why ?? "" })),
   };
 }
@@ -91,7 +183,7 @@ function rawFromRows(cols: string[], rows: Row[]): SourceTable["raw"] {
   return [
     [["th", "", 1, 1, 0], ...cols.map((c, i): RawCell => ["th", c, 1, 1, i + 1])],
     ...rows.map((row) => [["td", "  ".repeat(Math.max(0, row.depth - 1)) + row.label, 1, 1, 0] as RawCell,
-      ...cols.map((_, i): RawCell => ["td", num(row.values[i] ?? null), 1, 1, i + 1])]),
+      ...cols.map((_, i): RawCell => ["td", num(shown(row, row.values[i])), 1, 1, i + 1])]),
   ];
 }
 
@@ -102,30 +194,36 @@ export function toSourceTable(r: ServerFilingTable): SourceTable {
     r: row.r, label: row.label, path: row.path ?? "", grp: row.grp ?? "", depth: row.depth ?? 0,
     notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
     acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
+    rowKey: row.rowKey ?? null, negated: !!row.negated,
+    ...(row.units ? { units: row.units } : {}),
   }));
   const raw = r.raw?.length ? r.raw : rawFromRows(cols, rows);
+  const info = parseTableTitle(r.tableId, r.title);
   return {
-    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: tableTitle(r.tableId, r.title), note_no: r.noteNo ?? null,
+    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: info.name,
+    ...(info.detail ? { title_detail: info.detail } : {}),
+    note_no: r.noteNo ?? null,
     rcept_date: r.rceptDate ?? null, basis: r.basis, period: r.period, unit: r.unit,
     caption: r.caption ?? [], header_rows: r.raw?.length ? r.headerRows ?? 1 : 1, label_cols: r.raw?.length ? r.labelCols ?? 1 : 1,
     cols, col_periods: colPeriods, rows, raw,
   };
 }
 
-// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 로컬처럼 표당 한 줄: 회사 · 기준 · 제목이 같으면 한 줄로 묶고
-// 기본은 가장 최근 공시, 같은 표의 다른 시점은 versions(최신 순)에 보존해 줄에서 바꿔 고를 수 있게 한다.
-// 순서는 처음 나온 자리(점수 순) 그대로. 제목은 로컬처럼 기준을 붙인다(연결 현금흐름표, 간접법)
+// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 표당 한 줄로 묶되(회사 · 연결/별도 · 정규화 표 이름 기준),
+// 시기별 표기 차이("손익계산서, 성격별 분류" vs "손익계산서(성격별) - 연결")도 한 줄로 합쳐 versions(최신 순)에 보존한다.
+// 연결/별도는 제목에 붙이지 않고 화면에서 태그로 표시한다.
 export function latestPerTable(xs: SearchResult[]): SearchResult[] {
   const groups = new Map<string, SearchResult[]>();
   for (const x of xs) {
-    const k = `${x.company}|${x.basis}|${x.title}`;
+    const info = parseTableTitle(x.table_id, x.title, x.title_detail);
+    const item: SearchResult = { ...x, title: info.name, ...(info.detail ? { title_detail: info.detail } : {}) };
+    const k = `${item.company}|${item.basis}|${item.title}`;
     const list = groups.get(k);
-    if (!list) groups.set(k, [x]);
-    else if (!list.some((y) => y.table_id === x.table_id)) list.push(x);
+    if (!list) groups.set(k, [item]);
+    else if (!list.some((y) => y.table_id === item.table_id)) list.push(item);
   }
-  const withBasis = (x: SearchResult): SearchResult => x.title.startsWith(x.basis) ? x : { ...x, title: `${x.basis} ${x.title}` };
   return [...groups.values()].map((list) => {
-    const sorted = [...list].sort((a, b) => b.period.localeCompare(a.period)).map(withBasis);
+    const sorted = [...list].sort((a, b) => b.period.localeCompare(a.period));
     return sorted.length > 1 ? { ...sorted[0], versions: sorted } : sorted[0];
   });
 }
@@ -135,8 +233,11 @@ export const isTableMissingError = (err: unknown): boolean =>
   err instanceof SyncError && (err.status === 404 || err.status === 410);
 const inFlightTables = new Map<string, Promise<SourceTable>>();
 const tableFetchStates = shallowReactive(new Map<string, "loading" | "missing" | "error">());
+// 404·410 난 표는 새로고침(또는 resetTableStatus) 전까지 다시 요청하지 않고 같은 오류로 끝낸다. 일시 오류(error)는 다시 시도
+const missingTables = new Map<string, unknown>();
 async function fetchServerTable(id: string): Promise<SourceTable> {
   try { return local.getCachedTable(id); } catch { /* 캐시 미스 */ }
+  if (missingTables.has(id)) throw missingTables.get(id);
   const existing = inFlightTables.get(id);
   if (existing) return existing;
   tableFetchStates.set(id, "loading");
@@ -146,7 +247,9 @@ async function fetchServerTable(id: string): Promise<SourceTable> {
     tableFetchStates.delete(id);
     return tbl;
   }, (err) => {
-    tableFetchStates.set(id, isTableMissingError(err) ? "missing" : "error");
+    const missing = isTableMissingError(err);
+    tableFetchStates.set(id, missing ? "missing" : "error");
+    if (missing) missingTables.set(id, err);
     throw err;
   }).finally(() => { inFlightTables.delete(id); });
   inFlightTables.set(id, req);
@@ -164,7 +267,7 @@ export const api = {
   table: (id: string) => FILING_SYNC_MODE === "server" ? fetchServerTable(id) : p(() => local.table(id)),
   tableInfo: (id: string) => FILING_SYNC_MODE === "server" ? local.getCachedTable(id) : local.table(id),  // 동기 조회 (목록 표시용)
   tableStatus: (id: string): TableFetchStatus => getTableStatus(id),
-  resetTableStatus: () => { tableFetchStates.clear(); },
+  resetTableStatus: () => { tableFetchStates.clear(); missingTables.clear(); },
   postEvents: (sid: string, events: CanvasEvent[]) => p(() => local.postEvents(sid, events)),
   compare: (sid: string, cardId: string) => p(() => local.compare(sid, cardId)),
   meta: FILING_SYNC_MODE === "server" ? { ...local.meta, example: null } : local.meta,
@@ -172,7 +275,11 @@ export const api = {
   warmup: (_sid: string) => Promise.resolve(null),  // LLM 없음
   docs: local.docs,
   registerDoc: local.registerDoc,
-  searchDocs: (q: string, kinds: Doc["kind"][]) => p(() => local.searchDocs(q, kinds)),
+  // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
+  // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
+  searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")
+    ? listDocuments({ kind: kinds, q })
+    : p(() => local.searchDocs(q, kinds)),
   searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => latestPerTable(xs.map(toSearchResult))) : p(() => local.searchQuestion(q)),
   recommend: local.recommend,
   tagName: local.tagName,

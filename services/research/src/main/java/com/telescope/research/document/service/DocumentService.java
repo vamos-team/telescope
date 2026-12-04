@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -104,7 +105,7 @@ public class DocumentService {
             return new Saved(job.getId(), document.getId(), version.getId());
         });
 
-        startPreparation(saved, key);
+        startPreparation(saved, key, title, publishedDate);
         return new DocumentUploadResponse(saved.jobId(), List.of(saved.documentId()));
     }
 
@@ -117,17 +118,16 @@ public class DocumentService {
     @Transactional(readOnly = true)
     public DocumentResponse get(Long userId, Long documentId) {
         Document document = documentRepository.findById(documentId).orElseThrow(() -> notFound(documentId));
-        DocumentVersion version = versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(documentId)
-                .orElseThrow(() -> notFound(documentId));
-        if (version.getCanvasId() != null) {
-            canvasAccess.requireView(version.getCanvasId(), userId);
+        DocumentVersion version = viewableVersion(userId, documentId);
+        if (!version.isUploaded()) {
+            return DocumentResponse.publicOf(version);
         }
         Map<String, Object> result = resultRepository.findByDocumentVersionId(version.getId())
                 .map(r -> DocumentJson.readMap(r.getResult()))
                 .orElse(Map.of());
         return new DocumentResponse(
                 document.getId(),
-                version.isUploaded() ? UPLOAD_KIND : document.getDocumentType().toLowerCase(),
+                UPLOAD_KIND,
                 document.getCompany(),
                 document.getTitle(),
                 version.getSource(),
@@ -136,7 +136,27 @@ public class DocumentService {
                 listOf(result.get("figures")),
                 listOf(result.get("tags")),
                 "",
-                version.isUploaded());
+                true,
+                null);
+    }
+
+    /**
+     * 공용 문서의 내용 버전({@code 문서 키@지문}). 원문을 조회할 때 쓴다(#436). 업로드 문서는 비어 있다.
+     * 볼 수 있는 사람과 오류는 {@link #get}과 같다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<String> docVersion(Long userId, Long documentId) {
+        return Optional.ofNullable(viewableVersion(userId, documentId).getDocVersion());
+    }
+
+    /** 문서의 최신 버전. 업로드 문서는 그 캔버스를 볼 수 있는지 확인한다. */
+    private DocumentVersion viewableVersion(Long userId, Long documentId) {
+        DocumentVersion version = versionRepository.findFirstByDocumentIdOrderByVersionNoDesc(documentId)
+                .orElseThrow(() -> notFound(documentId));
+        if (version.getCanvasId() != null) {
+            canvasAccess.requireView(version.getCanvasId(), userId);
+        }
+        return version;
     }
 
     /**
@@ -227,10 +247,10 @@ public class DocumentService {
     }
 
     /** ai에 자료 준비를 요청하고 결과에 따라 작업을 시작 또는 실패로 기록한다. */
-    private void startPreparation(Saved saved, String key) {
+    private void startPreparation(Saved saved, String key, String title, LocalDate publishedDate) {
         try {
             String externalJobId = aiClient.startDocumentPreparation(new DocumentPreparationRequest(
-                    saved.documentId().toString(), saved.versionId().toString(), key)).jobId();
+                    saved.documentId().toString(), saved.versionId().toString(), key, title, publishedDate)).jobId();
             jobService.markStarted(saved.jobId(), externalJobId);
         } catch (AiCallFailedException e) {
             jobService.markFailed(saved.jobId(), e.getMessage());

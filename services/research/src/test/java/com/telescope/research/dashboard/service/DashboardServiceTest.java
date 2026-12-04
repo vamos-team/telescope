@@ -1,33 +1,41 @@
 package com.telescope.research.dashboard.service;
 
+import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.DashboardQuery;
+import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
+import com.telescope.research.filing.service.FilingService;
 import com.telescope.research.infra.retrieval.RetrievalClient;
 import com.telescope.research.infra.retrieval.RetrievalVersion;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class DashboardServiceTest {
+    private static final List<String> DEFAULT = List.of("SKT", "KT", "LGU+");
+    private static final DashboardQuery SCREEN = new DashboardQuery(null, null, "2021", "2026");
+
     private final DataSyncService dataSync = mock(DataSyncService.class);
     private final RetrievalClient retrieval = mock(RetrievalClient.class);
     private final DashboardService service = new DashboardService(dataSync, retrieval);
 
     @Test
     void 연간_기간_안의_분기는_유효하고_동일_판으로_요청한다() {
-        DataVersion version = mock(DataVersion.class);
-        when(version.getId()).thenReturn(3L);
-        when(version.getFilePath()).thenReturn("duckdb/3.duckdb");
-        when(dataSync.activeVersion()).thenReturn(Optional.of(version));
+        RetrievalVersion version = activate(3L);
         service.get(new DashboardQuery(null, "rev", "2025", "2025Q1"));
-        verify(retrieval).metrics(new RetrievalVersion(3L, "duckdb/3.duckdb"), List.of("SKT", "KT", "LGU+"),
-                List.of("rev"), "2025", "2025Q1");
+        verify(retrieval).metrics(version, DEFAULT, List.of("rev"), "2025", "2025Q1");
         verify(dataSync, times(1)).activeVersion();
     }
 
@@ -36,5 +44,100 @@ class DashboardServiceTest {
         assertThatThrownBy(() -> service.get(new DashboardQuery(null, null, "2026Q1", "2025")))
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
         verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 기본_조회는_판마다_한_번만_받고_새_판이면_다시_받는다() {
+        RetrievalVersion old = activate(3L);
+        when(retrieval.metrics(old, DEFAULT, null, null, null)).thenReturn(response("2025"));
+        service.get(SCREEN);
+        service.get(new DashboardQuery(null, null, "2025", null));
+        verify(retrieval, times(1)).metrics(any(), any(), any(), any(), any());
+
+        RetrievalVersion next = activate(4L);
+        when(retrieval.metrics(next, DEFAULT, null, null, null)).thenReturn(response("2026"));
+        assertThat(periods(SCREEN)).containsExactly("2026");
+    }
+
+    @Test
+    void 저장한_결과에서_요청한_기간만_돌려준다() {
+        RetrievalVersion version = activate(3L);
+        when(retrieval.metrics(version, DEFAULT, null, null, null))
+                .thenReturn(response("2024", "2024Q4", "2025Q1", "2025Q4", "2025", "2026Q1"));
+
+        assertThat(periods(new DashboardQuery(null, null, "2025", "2025"))).containsExactly("2025Q1", "2025Q4", "2025");
+        assertThat(periods(new DashboardQuery(null, null, "2025Q4", null))).containsExactly("2025Q4", "2025", "2026Q1");
+        assertThat(periods(new DashboardQuery(null, null, null, "2025Q1"))).containsExactly("2024", "2024Q4", "2025Q1");
+        assertThat(periods(new DashboardQuery(null, null, null, null))).hasSize(6);
+    }
+
+    @Test
+    void 실패는_저장하지_않고_다음_요청이_다시_시도한다() {
+        RetrievalVersion version = activate(3L);
+        when(retrieval.metrics(version, DEFAULT, null, null, null))
+                .thenThrow(new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE)).thenReturn(response("2025"));
+
+        assertThatThrownBy(() -> service.get(SCREEN)).extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+        assertThat(periods(SCREEN)).containsExactly("2025");
+    }
+
+    @Test
+    void 동시에_온_첫_요청들은_한_번의_조회를_함께_기다린다() throws Exception {
+        RetrievalVersion version = activate(3L);
+        CountDownLatch release = new CountDownLatch(1);
+        when(retrieval.metrics(version, DEFAULT, null, null, null)).thenAnswer(call -> {
+            release.await();
+            return response("2025");
+        });
+        List<CompletableFuture<DashboardResponse>> calls = Stream.generate(() -> CompletableFuture.supplyAsync(
+                () -> service.get(SCREEN), task -> Thread.ofVirtual().start(task))).limit(5).toList();
+        Thread.sleep(200);
+        release.countDown();
+
+        assertThat(calls).allSatisfy(c -> assertThat(c.get().values()).hasSize(1));
+        verify(retrieval, times(1)).metrics(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 미리_부르기는_판마다_한_번이고_실패하면_다시_한다() {
+        RetrievalVersion version = activate(3L);
+        when(retrieval.metrics(version, DEFAULT, null, null, null)).thenReturn(response("2025"));
+        FilingService filings = mock(FilingService.class);
+        when(filings.search(any())).thenThrow(new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE)).thenReturn(List.of());
+        DashboardWarmer warmer = new DashboardWarmer(dataSync, service, filings);
+
+        for (int i = 0; i < 4; i++) {
+            warmer.warm();
+        }
+        verify(filings, times(2)).search(any());
+        verify(retrieval, times(1)).metrics(any(), any(), any(), any(), any());
+
+        when(dataSync.activeVersion()).thenReturn(Optional.empty());
+        warmer.warm();
+        verify(filings, times(2)).search(any());
+    }
+
+    private RetrievalVersion activate(Long id) {
+        DataVersion version = mock(DataVersion.class);
+        when(version.getId()).thenReturn(id);
+        when(version.getFilePath()).thenReturn("duckdb/" + id + ".duckdb");
+        when(dataSync.activeVersion()).thenReturn(Optional.of(version));
+        return new RetrievalVersion(id, "duckdb/" + id + ".duckdb");
+    }
+
+    private List<String> periods(DashboardQuery query) {
+        DashboardResponse response = service.get(query);
+        assertThat(response.missing()).extracting(DashboardResponse.Missing::period)
+                .containsExactlyElementsOf(response.values().stream().map(DashboardResponse.Value::period).toList());
+        return response.values().stream().map(DashboardResponse.Value::period).toList();
+    }
+
+    /** 기간마다 값 하나와 누락 하나가 있는 응답. */
+    private static DashboardResponse response(String... periods) {
+        return new DashboardResponse(
+                Stream.of(periods).map(p -> new DashboardResponse.Value("rev", "SKT", "consolidated", p, BigDecimal.ONE,
+                        "원", "c", null, null, null)).toList(),
+                Stream.of(periods).map(p -> new DashboardResponse.Missing("dps", "SKT", "consolidated", p, "not_in_xbrl")).toList(),
+                null);
     }
 }

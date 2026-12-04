@@ -1,23 +1,37 @@
 """job-shell 등록 함수: `PIPELINE_ENTRYPOINT=prediction.register:register`.
 
-서버를 켤 때 예측모델(Jupeter)과 공급원을 한 번만 만들고, 질문 생성(`PREDICTION`)만 붙인다.
-분석(`ANALYSIS`)은 이 함수가 붙이지 않는다.
+서버를 켤 때 예측모델(Jupeter)과 공급원을 한 번만 만들고 질문 생성(`PREDICTION`)을 붙인다.
+검토(`ANALYSIS`)는 `analysis.register`를 불러 함께 붙인다(#357). 서버의 등록 함수가 하나이기 때문이다.
 """
 
 import logging
+import os
 from typing import Any
 
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.registry import PipelineRegistry
 
+from analysis.register import register as register_analysis
 from prediction.embed import QueryEmbedder
 from prediction.llm import openai_llm_from_env
-from prediction.pipeline import Target, load_predictor, run_prediction
+from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, run_prediction
 from prediction.retrieval import RetrievalClient
 from prediction.sources import make_doc_source, make_fin_source
 
 log = logging.getLogger(__name__)
+
+
+def _positive_int(name: str, default: int) -> int:
+    """설정이 틀리면 첫 작업이 아니라 서버를 켤 때, 어느 변수인지 밝혀 실패한다."""
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"{name}는 1 이상 정수여야 합니다.")
+    return value
 
 
 def register(registry: PipelineRegistry) -> None:
@@ -25,13 +39,18 @@ def register(registry: PipelineRegistry) -> None:
     client = RetrievalClient.from_env()
     llm = openai_llm_from_env()
     target = Target.from_env()
+    bypass_max_chunks = _positive_int("PREDICTION_BYPASS_MAX_CHUNKS", BYPASS_MAX_CHUNKS)
     backend, predict = load_predictor()
     fin_source = make_fin_source(client, target)
     doc_source = make_doc_source(client, QueryEmbedder(), target)
 
     def prediction(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         return run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,
-                              fin_source=fin_source, doc_source=doc_source, target=target)
+                              fin_source=fin_source, doc_source=doc_source, target=target,
+                              bypass_max_chunks=bypass_max_chunks)
 
     registry.register(JobType.PREDICTION, prediction)
     log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 대상 %s", backend, target.stock_name)
+
+    # agent 서버의 등록 함수는 하나라 검토도 여기서 붙인다(#357)
+    register_analysis(registry)

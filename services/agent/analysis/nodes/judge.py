@@ -3,6 +3,7 @@
 LLM이 고른 근거 중 후보에 없는 cite는 뺀다. 판정은 코드 규칙(recheck)으로 한 번 더 본다.
 """
 
+import time
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +13,7 @@ from analysis.nodes.search import ranked
 from analysis.state import MAX_EVIDENCE, MAX_RETRIES
 
 Verdict = Literal["충분", "보통", "부족"]
+DEADLINE_WARNING = "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다."
 
 
 class EvidenceOut(BaseModel):
@@ -47,8 +49,12 @@ def recheck(verdict: str, evidence: list[dict[str, Any]], lines: dict[str, dict[
 
 
 def judge(task: dict[str, Any], llm: LLM) -> dict[str, Any]:
-    """task: Send가 넘긴 {"claim", "lines", "userInput"}. lines는 이 주장의 후보 줄만 담는다."""
+    """task: Send가 넘긴 {"claim", "lines", "userInput", "deadlineAt"}. lines는 이 주장의 후보 줄만 담는다."""
     claim, lines = task["claim"], task["lines"]
+    deadline_at = task.get("deadlineAt")
+    if claim["retries"] > 0 and deadline_at is not None and time.monotonic() > deadline_at:
+        # 상한이 지난 다시 찾기는 LLM을 부르지 않고 이전 판정을 둔다. 첫 판정은 결과에 판정이 있어야 해서 그대로 부른다
+        return {"claims": {claim["id"]: {"nextQuery": None}}, "warnings": [DEADLINE_WARNING]}
     flags = claim["flags"]
     cites = ranked(claim["candidates"], flags)
     retries_left = MAX_RETRIES - claim["retries"]

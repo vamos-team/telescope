@@ -17,10 +17,10 @@
     { "key": "m3.1", "text": "회수 기간 근거 보강 필요", "where": "메모 카드 · 김센터", "cardId": "a12", "linkId": null }
   ],
   "docCards": [
-    { "cardId": "d7", "source": "IR", "company": "SKT", "title": "1Q26 실적발표 — 설비투자와 가이던스", "sentence": "1분기 CapEx는 전년 동기보다 줄었고, 연간 CapEx 가이던스는 전년 수준을 유지함.", "titleOnly": false, "tags": ["capex", "da"] }
+    { "cardId": "d7", "source": "IR", "company": "SKT", "title": "1Q26 실적발표 — 설비투자와 가이던스", "sentence": "1분기 CapEx는 전년 동기보다 줄었고, 연간 CapEx 가이던스는 전년 수준을 유지함.", "titleOnly": false, "tags": ["capex", "dep"] }
   ],
   "links": [ { "source": "메모 카드 · 김센터", "target": "2026 망·AI DC 설비투자 예산안 요약", "memo": null } ],
-  "tags": [ { "tag": "da", "name": "감가상각비" }, { "tag": "capex", "name": "설비투자" }, { "tag": "ai_dc", "name": "AI 데이터센터" } ],
+  "tags": [ { "tag": "dep", "name": "감가상각비" }, { "tag": "capex", "name": "설비투자" }, { "tag": "ai_dc", "name": "AI 데이터센터" } ],
   "companies": ["SKT", "KT", "LGU+", "SKB"]
 }
 ```
@@ -86,7 +86,7 @@
     { "key": "m3.1", "kind": "지시" }
   ],
   "claims": [
-    { "id": "m3.0", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다", "tags": ["da", "ai_dc"], "company": "SKT" },
+    { "id": "m3.0", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다", "tags": ["dep", "ai_dc"], "company": "SKT" },
     { "id": "doc:d7", "text": "1분기 CapEx는 전년 동기보다 줄었고, 연간 CapEx 가이던스는 전년 수준을 유지한다", "tags": ["capex"], "company": "SKT" }
   ]
 }

@@ -223,10 +223,23 @@ export async function waitJob(jobId: number, signal?: AbortSignal): Promise<Job>
   }
 }
 
+// 서버 문서는 id가 숫자이고, 준비 전·공용 문서는 summary가 null로 올 수 있다 → 화면 Doc 모양으로 맞춘다
+type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null };
+const toDoc = (d: ServerDoc): Doc => ({ ...d, id: String(d.id), summary: d.summary ?? "", figures: d.figures ?? [], tags: d.tags ?? [] });
+
 /** GET /documents/{id}: 카드 데이터(Doc 모양). 업로드 문서는 그 캔버스 권한자만 조회. */
 export async function getDocument(id: string | number, signal?: AbortSignal): Promise<Doc> {
-  const d = await call<Doc>("GET", `/documents/${id}`, undefined, signal);
-  return { ...d, id: String(d.id) };
+  return toDoc(await call<ServerDoc>("GET", `/documents/${id}`, undefined, signal));
+}
+
+/** GET /documents?kind=&company=&q=: 적재된 공용 문서(공시 원문·IR·잠정실적) 목록·검색. 제목·회사만 찾는다(api-spec 7.3). */
+export async function listDocuments(query: { kind?: Doc["kind"][]; company?: string; q?: string }, signal?: AbortSignal): Promise<{ doc: Doc; why: string }[]> {
+  const params = new URLSearchParams();
+  if (query.kind?.length) params.set("kind", query.kind.join(","));
+  if (query.company) params.set("company", query.company);
+  if (query.q) params.set("q", query.q);
+  const xs = await call<{ doc: ServerDoc; why: string | null }[]>("GET", `/documents?${params}`, undefined, signal);
+  return (xs ?? []).map((x) => ({ doc: toDoc(x.doc), why: x.why ?? "" }));
 }
 
 // ---------- 분석 · 예상 질문 (PR #276 #218 구현 + #219 예정, docs/backend/analysis.md, docs/ai/api-spec.md 2.4·2.5) ----------
@@ -312,6 +325,7 @@ export interface ServerFilingSearchItem {
 export interface ServerFilingTableRow {
   r: number; label: string; path: string; grp: string; depth: number; notes: string[];
   values: (number | null)[]; acodes: (string | null)[]; conceptId?: string | null; stdConceptId?: string | null;
+  rowKey?: string | null; negated?: boolean | null; units?: (string | null)[] | null;
 }
 
 export interface ServerColPeriod {

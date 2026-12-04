@@ -435,7 +435,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | 다른 사람 변경 받기, 커서·접속자 (WebSocket) | BE |
 | 카드 태그 | AI동기 |
 | 공시 검색, 공시 표 조회 | Retrieval (6.1) |
-| 주석 번호로 표 찾기 | 내부 API 미정, 후속 작업 (6.1) |
+| 주석 번호로 표 찾기 | Retrieval (`POST /internal/v1/filings/notes`, 6.1) |
 | 3사 비교 AI 분석 (`insights`) | AI동기 (MVP 밖, 만들 곳·담당 미정 #323) |
 | 자료 검색 대시보드 (`dashboard`) | Retrieval (재무 수치·기존 Q4 파생값 조회). 비율·합계·증감·표시 단위 환산은 화면 코드로 계산. 공통 계산은 후속 분리 |
 | 문서 검색·추천, 문서 단건 | MCP |
@@ -457,7 +457,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 | 경로 | 요청 | `ApiResponse.data` |
 |---|---|---|
-| `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}` | 화면 명세 4.2의 표 객체 |
+| `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}`(표준 표) 또는 `{접수번호 14자리}:U{6자리}`(회사가 만든 주석 표, #412) | 화면 명세 4.2의 표 객체 |
+| `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
 
@@ -466,9 +467,10 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 - 표·지표의 `dataset.version`(적재기 버전)과 `dataset.dataVersionId`(파일 판 번호)를 구분한다. 검색은 내부 응답의 `data` 목록만 꺼내 한 번 감싼다.
 - 원본 숫자·단위·부호·`null` 셀·행 번호와 선택 필드 `rowKey`·`negated`를 보존한다. `negated`에 따른 표시 변경은 화면의 책임이다.
 - 없는 표는 `404 C002`, 정정된 표는 `410 F001`이며 `data: { tableId, supersededBy }`를 준다. 대체표가 없어도 `supersededBy: null`을 유지한다. 활성 판 없음·조회 장애는 빈 성공 응답 대신 `503 F002`다. 내부 인증 실패나 잘못 보낸 판 계약은 `500 C999`다.
-- `GET /api/v1/filings/tables?rceptNo=&noteNo=`는 내부 조회 계약이 없어 보류한다. 미구현 상태에서 `200 data: null`을 반환하지 않는다. #305의 주석 표 생성과 주석 번호로 찾기는 별도 기능이다.
+- 주석 번호로 찾을 때(#418) 한 번호에 표가 둘 이상일 수 있어 목록으로 준다. 한 공시에 연결·별도 주석이 같은 번호로 있어 `basis`가 필요하다. 글만 있는 주석은 표가 없어 빈 목록이다. retrieval에 이 조회가 없는 동안(#305 배포 전)은 `503 F002`다.
 
 요청·오류 매핑, 실행 설정과 후속 작업은 [공시·재무 조회](filing.md)를 따른다.
+공시·IR 원문과 원문 주석 표 조회(#436)의 형식도 같은 문서에 있다.
 
 ## 7. 작업
 
@@ -547,9 +549,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ```json
 { "data": [ { "doc": { "id": 41, "kind": "ir", "company": "SKT", "title": "SK텔레콤 2026년 1분기 실적발표", "publisher": "회사 IR",
-  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
+  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false,
+  "documentKey": "ir:00126380:2026Q1" }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
 ```
 
+- `documentKey`는 문서의 고유 키다(#399): 공시 원문 `dart:접수번호`, 잠정실적 `prelim:접수번호`, IR `ir:고유번호:2026Q1`. 단건 조회(`GET /documents/{id}`)도 같고, 사용자가 올린 문서는 `null`이다.
+- `url`은 공시 원문과 잠정실적만 DART 원문 주소가 있다. IR은 빈 값이다.
 - 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
 - 적재된 문서가 없으면 `200`과 빈 목록이다. 문서 내용(본문)은 검색하지 않는다.
 

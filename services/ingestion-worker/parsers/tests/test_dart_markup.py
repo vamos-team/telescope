@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from parsers.loaders import load_html
@@ -25,6 +26,21 @@ class TableGroupTitleTest(unittest.TestCase):
 
     def test_cr_mark_left_out_of_heading(self):
         self.assertTrue(any(b.kind == "heading" and b.text == "3. 최대주주 변동 내역" for b in self.doc.blocks))
+
+
+HEADER = """<DOCUMENT><DOCUMENT-HEADER><DOCUMENT-NAME ACODE="11014">분기보고서</DOCUMENT-NAME></DOCUMENT-HEADER>
+<BODY><COVER><COVER-TITLE ATOC="Y">분 기 보 고 서</COVER-TITLE></COVER>
+<SECTION-1><TITLE ATOC="Y">【 대표이사 등의 확인 】</TITLE><P>확인</P></SECTION-1>
+<SECTION-1><TITLE ATOC="Y">I. 회사의 개요</TITLE></SECTION-1></BODY></DOCUMENT>"""
+
+
+class DocumentTitleTest(unittest.TestCase):
+    def test_title_from_document_name(self):
+        self.assertEqual(load_html(HEADER.encode("utf-8"), "xml").title, "분기보고서")
+
+    def test_title_from_cover_without_name(self):
+        xml = re.sub(r"<DOCUMENT-HEADER>.*?</DOCUMENT-HEADER>", "", HEADER, flags=re.S)
+        self.assertEqual(load_html(xml.encode("utf-8"), "xml").title, "분기보고서")
 
 
 if __name__ == "__main__":

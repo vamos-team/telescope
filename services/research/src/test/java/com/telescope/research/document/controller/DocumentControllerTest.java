@@ -6,6 +6,7 @@ import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
 import com.telescope.research.document.dto.UploadRejection;
 import com.telescope.research.document.service.DocumentService;
+import com.telescope.research.document.service.DocumentUnitService;
 import com.telescope.research.document.service.PublicDocumentListService;
 import com.telescope.common.auth.CurrentUserProvider;
 import com.telescope.common.auth.UnauthenticatedCurrentUserProvider;
@@ -42,7 +43,8 @@ class DocumentControllerTest {
     PublicDocumentListService listService = Mockito.mock(PublicDocumentListService.class);
 
     MockMvc mvc(CurrentUserProvider user) {
-        return MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService, user))
+        return MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService,
+                        Mockito.mock(DocumentUnitService.class), user))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -76,12 +78,13 @@ class DocumentControllerTest {
     void 목록은_쉼표로_이은_종류와_검색어를_받는다() throws Exception {
         when(listService.list(List.of("ir", "ar"), null, "SKT 실적")).thenReturn(List.of(new DocumentListItem(
                 new DocumentResponse(5L, "ir", "SKT", "SK텔레콤 2026년 1분기 실적발표", "회사 IR", LocalDate.of(2026, 5, 8),
-                        null, List.of(), List.of(), "", false), "회사 SKT · 제목: 실적")));
+                        null, List.of(), List.of(), "", false, "ir:00126380:2026Q1"), "회사 SKT · 제목: 실적")));
 
         loggedIn().perform(get("/api/v1/documents").param("kind", "ir,ar").param("q", "SKT 실적"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].doc.id").value(5))
                 .andExpect(jsonPath("$.data[0].doc.date").value("2026-05-08"))
+                .andExpect(jsonPath("$.data[0].doc.documentKey").value("ir:00126380:2026Q1"))
                 .andExpect(jsonPath("$.data[0].why").value("회사 SKT · 제목: 실적"));
     }
 
@@ -158,7 +161,8 @@ class DocumentControllerTest {
     void 컨테이너가_상한을_알려_주지_않으면_설정_값으로_알린다() throws Exception {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
         handler.setMaxFileSize("50MB");
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService, () -> 7L))
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService,
+                        Mockito.mock(DocumentUnitService.class), () -> 7L))
                 .setControllerAdvice(handler).build();
         when(documentService.upload(eq(7L), any(DocumentUploadCommand.class), any(InputStream.class)))
                 .thenThrow(new MaxUploadSizeExceededException(-1));
@@ -171,7 +175,7 @@ class DocumentControllerTest {
     @Test
     void 문서_조회는_카드_데이터를_돌려준다() throws Exception {
         when(documentService.get(7L, 21L)).thenReturn(new DocumentResponse(21L, "internal", "SKT", "예산서", "사내 업로드",
-                LocalDate.of(2026, 6, 30), "요약", List.of(), List.of("capex"), "", true));
+                LocalDate.of(2026, 6, 30), "요약", List.of(), List.of("capex"), "", true, null));
 
         loggedIn().perform(get("/api/v1/documents/21"))
                 .andExpect(status().isOk())

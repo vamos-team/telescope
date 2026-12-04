@@ -15,9 +15,8 @@ logger = logging.getLogger(__name__)
 INVALID_RESULT_MESSAGE = "결과 형식이 올바르지 않습니다."
 SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
 
-# 작업 종류별 반환 필수 키와 타입. 자료 준비는 반환 모양이 #134에서 정해질 때까지 객체인지만 본다
+# 작업 종류별 반환 필수 키와 타입. 자료 준비는 저장하면서 확인한다(`prepared.py`)
 REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
-    JobType.DOCUMENT_PREPARATION: {},
     JobType.ANALYSIS: {"schemaVersion": int, "review": dict},
     # report(애널리스트 리포트 본문)는 PR #284에서 정식 결과 필드가 됐다(docs/ai/agent-prediction.md, #332)
     JobType.PREDICTION: {"schemaVersion": int, "report": dict, "questions": list, "assumptions": list},

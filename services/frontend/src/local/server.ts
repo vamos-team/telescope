@@ -197,7 +197,9 @@ function find(g: Group, m: Member, used: Set<string>) {
   }
   return null;
 }
-const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null : ps.reduce((a, p) => a + (p.value_bil ?? 0), 0);
+// 비교 · 차트 합계: 공시·표마다 negated 여부가 다르므로 원본 값(value_bil)으로 더한다(#305, #421)
+export const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null
+  : ps.reduce((a, p) => a + (p.value_bil ?? 0), 0);
 const sameCells = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
 const dedupeParts = (ps: Part[]) => {
   const seen = new Set<string>();
@@ -247,7 +249,9 @@ function compareCard(w: Workspace, cmp: WCard, strict: boolean): CompareResult |
     if (!row?.stdConceptId || row.values.every((v) => v == null)) continue;
     const key = `${card.card_id}|${r}`;
     const role = balanceRole(row.label, row.path);
-    const stdKey = role ? `${row.stdConceptId}|${role}` : row.stdConceptId;
+    // 주석 표 차원 행(rowKey `conceptId|축=멤버…`)은 축 · 멤버까지 키에 넣어 전체와 세부(건물분 등)를 따로 둔다(#411)
+    const dims = row.rowKey?.split("|").slice(1).join("|") ?? "";
+    const stdKey = [row.stdConceptId, dims, role].filter(Boolean).join("|");
     if (!byStd.has(stdKey)) byStd.set(stdKey, G.map(() => ({ keys: [], parts: [], seenCells: new Set<string>() })));
     const bucket = byStd.get(stdKey)![gi];
     bucket.keys.push(key);
@@ -331,7 +335,7 @@ const SYSTEM = `당신은 SKT 재무기획 담당자(FP&A)가 사업기획서·�
 const LAYERS = ["L0_system", "L1_sources", "L2_workspace", "L3_edits", "L4_task"];
 const fmtN = (v: number | null | undefined) => v == null ? "" : Number.isInteger(v) ? String(v) : v.toFixed(4).replace(/0+$/, "");
 const hash = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); return (h >>> 0).toString(16).padStart(8, "0"); };
-const docKind = { ir: "IR", ar: "AR", news: "뉴스", internal: "사내" } as const;
+const docKind = { dart: "공시", ir: "IR", prelim: "IR", ar: "AR", news: "뉴스", internal: "사내" } as const;
 // 데모 접수 ID별 원자료 공개일. KT 특수관계자 표도 같은 분기보고서 주석을 참조한다.
 const filingDates = new Map([
   // https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260515002674

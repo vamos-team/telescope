@@ -54,7 +54,7 @@ flowchart LR
 | 포괄손익계산서 | `D4xxxx` | `D410000` | 같음 | 같음 |
 | 현금흐름표 | `D5xxxx` | `D520000` 현금흐름표, 간접법 | 같음 | 같음 |
 | 자본변동표 | `D6xxxx` | `D610000` | 같음 | 같음 |
-| 주석 표 | `D8xxxx` | `D822100` 유형자산, `D825700` 회사의 개요 | 같음. 운영 판에 연결·별도 합쳐 약 7,300개 | 같음 |
+| 주석 표 | `D8xxxx` · `U8xxxx` | `D822100` 유형자산, `D825700` 회사의 개요, `U801300` 선급비용(회사 작성 주석 `{접수번호}:U8xxxx0` · `U8xxxx5`) | 같음. 운영 판에 표준 주석(`D8`) 연결·별도 합쳐 약 7,300개, 회사가 만든 주석(`U8`) 4사 데이터 80개 표 | 같음 |
 | XBRL 없는 공시의 표 | — | SKB 2021~2023년 원문 XML | 공시 문서 → 재무제표 층(`stmt`, `docs/ai/statement-loading.md`) | 운영 판에 아직 없음 |
 
 - 운영 판(`finance-7`)에서 2021~2023년 상반기 공시는 표 묶음(`role_uri`)이 비어 있어 표 카드로 올릴 수 없다(`docs/ai/agent-pipeline.md` G1-b).
@@ -114,8 +114,7 @@ flowchart LR
 
 | 세부 종류 (탭) | 패널 | 수 | 범위 |
 |---|---|---|---|
-| DART | `yoy_heat` (~~`asset`~~ 제외) | 1 | SKT 연결 |
-| 회사 재무 · 맨 위 | `kpis`, `op_bridge`, `peer_scatter`, `cash_bridge`, `capex_ratio` | 5 | SKT 연결, 산점도만 3사 |
+| 회사 재무 · 맨 위 | `kpis`, `op_bridge`, `peer_scatter`, `cash_bridge`, `capex_ratio`, `yoy_heat` (~~`asset`~~ 제외, 기존 `DART` 탭 통합 #386) | 6 | SKT 연결, 산점도만 3사 |
 | 회사 재무 · 손익 | 연간 `pl_rev`, `pl_op`, `pl_opm`, `pl_opex_mix`, `pl_opex_tree`, `pl_table` / 분기 `plq_rev`, `plq_op`, `plq_opm`, `plq_sep` | 10 | SKT 연결, `plq_sep`만 SKT 단독 |
 | 회사 재무 · 재무상태 | `bs_le`, `bs_dr`, `bs_cur`, `bs_assets`, `bs_sep_dr`, `bs_table` | 6 | SKT 연결, `bs_sep_dr`만 단독 |
 | 회사 재무 · 현금흐름 | `cf_act`, `cf_fcf`, `cf_cash`, `cf_table` (~~`cf_dps`~~ 제외) | 4 | SKT 연결 |

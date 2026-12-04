@@ -70,7 +70,7 @@ const shown = new Set<string>([LINK_KIND, SRC_KIND]);
 const edgeStyle = ref<"curve" | "step">("curve");  // 연결선 모양: curve(라운드 곡선) · step(둥근 각진선)
 
 // 카드 성격(강조색): dart 공시 / ir / news / internal / viz / memo
-const srcOf = (c: Card) => c.kind === "table" ? "dart" : c.kind === "doc" ? ({ ar: "ir" } as Record<string, string>)[api.docs.get(c.docId)?.kind ?? ""] ?? api.docs.get(c.docId)?.kind ?? "internal"
+const srcOf = (c: Card) => c.kind === "table" ? "dart" : c.kind === "doc" ? ({ ar: "ir", prelim: "ir" } as Record<string, string>)[api.docs.get(c.docId)?.kind ?? ""] ?? api.docs.get(c.docId)?.kind ?? "internal"
   : c.kind === "memo" ? "memo" : "viz";
 // 선은 상·하·좌·우 4방향 자율 연결: 카드 상대 위치(가로 겹침 여부 + 폭·높이 비율)에 따라 가장 자연스러운 변끼리 연결
 const cardBox = (id: string) => {

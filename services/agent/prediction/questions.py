@@ -24,6 +24,7 @@ SYSTEM_PROMPT = """당신은 증권사 리서치 센터의 시니어 애널리�
   - focusMetrics: 집중 점검할 재무 계정(우선순위 순)
   - focusEvidence: 시장의 질문 트리거가 될 핵심 문서 문장(우선순위 순)
   - scopeNote: 이번 판단에 반영되지 않은 자료 범위(있을 때만)
+  - focusAngles·focusMetrics·focusEvidence가 비어 있으면 claims와 citable에서 직접 핵심 쟁점을 고른다
 - assumptions: 대상 회사 기준 분기 공시값(십억원)
 - citable: 인용할 수 있는 근거 ID와 내용
 

@@ -1,16 +1,19 @@
 <script setup lang="ts">
 // 캔버스 오른쪽 사이드바: 자료 검색 (하단 도구 "자료 추가", ⌘K)
-// - 위 탭 3개: 회사 재무(주요 지표 · 영업이익 증감 요인 + 손익 · 재무상태 · 현금흐름 · 설비투자 · 동종사 비교) / DART(3사 산점도 · 현금 증감 · CapEx 비율 · 히트맵 · 자산 계정) / 인사이트(3사 비교 + 관련 뉴스)
+// - 위 탭 2개: 회사 재무(주요 지표 · 영업이익 증감 요인 · 3사 산점도 · 현금 증감 · CapEx/감가상각비 · 주요 지표 전년 대비 증감 히트맵 + 손익 · 재무상태 · 현금흐름 · 설비투자 · 동종사 비교) / 인사이트(연간 인사이트 + 관련 뉴스)
 // - 아래 고정 검색창: 입력하는 즉시 통합 검색(공시 재무 데이터 + IR·AR + 뉴스, 실제 서비스는 임베딩 검색 자리). Esc = 검색 지우고 탭 화면으로
 // - 검색창을 고르고 검색어가 없으면 검색창 위에 추천 검색어 3개 팝업(탭 · 탭 내용은 그대로). 입력하거나 선택이 풀리면 사라짐 (검색 결과는 Esc 전까지 유지)
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed } from "vue";
-import { api, docTitle, filingAfterCutoff, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
+import { api, companyLabel, defaultFilingVersion, docTitle, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
-import { LAYOUT, panelOf } from "../local/dashboard";
+import { FILING_SYNC_MODE } from "../sync/config";
+import { LAYOUT, SOURCE_TABS, panelOf, type SourceTab } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
+import PeriodPicker from "./PeriodPicker.vue";
+import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
 
 // 캔버스로 보내는 항목. 끌기 데이터(application/x-canvas)와 "추가하기"가 같은 모양을 씀
@@ -21,12 +24,16 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: []; add: [items: Pick[]]; example: [] }>();
 const cv = useCanvas();
 const A = api.analysis;
-const TABS = [["fin", "회사 재무"], ["dash", "DART"], ["insight", "인사이트"]] as const;
-type Tab = typeof TABS[number][0];
-const tab = ref<Tab>("fin"), ftab = ref("pl"), period = ref<"y" | "q">("y");
+const TABS = SOURCE_TABS;
+const tab = ref<SourceTab>("fin"), ftab = ref("pl"), period = ref<"y" | "q">("y");
 const q = ref(""), sq = ref(""), input = ref<HTMLInputElement>(), inputOpen = ref(false), focused = ref(false);
 const dart = ref<SearchResult[]>([]), irar = ref<Doc[]>([]), found = ref<Doc[]>([]);
 const pickedVer = ref<Record<string, string>>({});
+// 서버 공시 모드: IR·AR 묶음은 서버 공용 문서(공시 원문·잠정실적 포함), 뉴스·추천은 예시 데이터(서버 API 전)
+const SERVER_DOCS = FILING_SYNC_MODE === "server";
+const IRAR: Doc["kind"][] = SERVER_DOCS ? ["ir", "prelim", "ar", "dart"] : ["ir", "ar"];
+type Sec = "dart" | "irar" | "news";
+const st = ref<Record<Sec, "" | "loading" | "error">>({ dart: "", irar: "", news: "" });
 const nf = ref("전체");
 
 // 추천 기준: 캔버스 표·문서 카드의 회사, 카드 개념 태그. 캔버스가 비면 분석 대상 회사(focus)
@@ -42,14 +49,24 @@ const companies = computed(() => {
 });
 const tags = computed(() => [...new Set(Object.values(cv.tags).flat())]);
 // 통합 검색: 입력하는 즉시(짧게 묶어서) 공시 · IR·AR · 뉴스를 함께 찾음. 입력을 다 지우면 탭 화면으로
-let timer = 0;
+let timer = 0, runId = 0;
 async function search() {
   const s = q.value.trim(); sq.value = s;
   if (!s) return;
-  const [d, ir, nw] = await Promise.all([api.searchQuestion(s), api.searchDocs(s, ["ir", "ar"]), api.searchDocs(s, ["news"])]);
-  if (q.value.trim() !== s) return;  // 그사이 입력이 바뀜
-  pickedVer.value = {};
-  dart.value = d; irar.value = ir.map((x) => x.doc); found.value = nw.map((x) => x.doc);
+  // 새 검색은 이전 결과를 비우고 묶음마다 찾는 중으로 시작한다
+  const id = ++runId;
+  dart.value = []; irar.value = []; found.value = []; pickedVer.value = {};
+  st.value = { dart: "loading", irar: "loading", news: "loading" };
+  // 묶음마다 따로 받는다: 하나가 실패해도 나머지는 보이고, 실패한 묶음만 오류 표시. 더 새 검색이 시작되면 버림(같은 검색어 재검색 포함)
+  const live = () => id === runId && q.value.trim() === s;
+  const run = <T>(k: Sec, req: Promise<T>, set: (x: T | null) => void) => req.then(
+    (x) => { if (live()) { set(x); st.value[k] = ""; } },
+    () => { if (live()) { set(null); st.value[k] = "error"; } });
+  await Promise.all([
+    run("dart", api.searchQuestion(s), (d) => { dart.value = d ?? []; }),
+    run("irar", api.searchDocs(s, IRAR), (x) => { irar.value = x?.map((y) => y.doc) ?? []; }),
+    run("news", api.searchDocs(s, ["news"]), (x) => { found.value = x?.map((y) => y.doc) ?? []; }),
+  ]);
 }
 watch(q, () => { clearTimeout(timer); if (!q.value.trim()) { sq.value = ""; return; } timer = window.setTimeout(search, 150); });
 // Esc: 검색어를 지우고 입력창 선택을 풀어 탭 화면으로 (캔버스 Esc 처리로 넘기지 않음)
@@ -58,15 +75,28 @@ function esc(e: KeyboardEvent) { e.stopPropagation(); q.value = ""; sq.value = "
 // 추천 검색어: 캔버스 회사 × 개념(캔버스가 비면 분석 대상 회사 × 전체 개념) 중 공시 · IR·AR · 뉴스에서 결과가 나오는 것을 하나씩, 겹치지 않게 3개
 const SUGG = [["dart", "공시"], ["irar", "IR·AR"], ["news", "뉴스"]] as const;
 const sugg = ref<{ t: string; kind: string }[]>([]);
+// 후보 검색어별 결과 개수는 패널이 떠 있는 동안 재사용한다: 입력창을 다시 열 때 같은 회사 · 개념 조합으로 서버를 또 부르지 않음.
+// 실패는 캐시하지 않고 결과 없음으로 본다. ponytail: 데이터 판이 바뀌어도 패널을 다시 만들 때까지 개수 유지(추천 노출 여부에만 쓰임)
+// 칸(공시 · IR·AR · 뉴스)별로 따로 부르고 캐시한다: 이미 찬 칸은 뒤 후보에서 검색하지 않음(#417)
+type SuggKind = (typeof SUGG)[number][0];
+const SUGG_SEARCH: Record<SuggKind, (t: string) => Promise<unknown[]>> = {
+  dart: (t) => api.searchQuestion(t), irar: (t) => api.searchDocs(t, IRAR), news: (t) => api.searchDocs(t, ["news"]),
+};
+const suggHits = new Map<string, Promise<number>>();
+function countOf(t: string, k: SuggKind): Promise<number> {
+  const key = `${k}|${t}`;
+  let h = suggHits.get(key);
+  if (!h) {
+    h = SUGG_SEARCH[k](t).then((xs) => xs.length);
+    suggHits.set(key, h);
+    h.catch(() => suggHits.delete(key));
+  }
+  return h.catch(() => 0);
+}
 async function suggest() {
   const names = (tags.value.length ? tags.value : Object.keys(A.tag_names)).map(api.tagName);
   const cands = [...new Set(companies.value.flatMap((co) => names.map((n) => `${co} ${n}`)))].slice(0, 16);  // ponytail: 후보 16개만 검사, 개념이 많아져 추천이 빈약하면 늘리기
-  const hits = await Promise.all(cands.map(async (t) => {
-    const [d, ir, nw] = await Promise.all([api.searchQuestion(t), api.searchDocs(t, ["ir", "ar"]), api.searchDocs(t, ["news"])]);
-    return { t, dart: d.length, irar: ir.length, news: nw.length };
-  }));
-  const used = new Set<string>();
-  sugg.value = SUGG.flatMap(([k, kind]) => { const h = hits.find((x) => x[k] && !used.has(x.t)); if (!h) return []; used.add(h.t); return [{ t: h.t, kind }]; });
+  sugg.value = await pickSuggestions(cands, countOf, SUGG);
 }
 function onFocus() { focused.value = true; hi.value = -1; suggest(); }
 // 추천 검색어는 입력창 포커스를 둔 채 ↑ · ↓로 고르고 Enter로 검색 (Tab은 기본 포커스 이동)
@@ -82,11 +112,29 @@ const NF = ["전체", "SKT", "KT", "LGU+", "3사 공통"];
 const coOk = (co: string) => nf.value === "전체" || (nf.value === "3사 공통" ? /3사|업계/.test(co) : co === nf.value);
 const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc).filter((d) => coOk(d.company)));
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
-// 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로. 페이지 기준 시점보다 뒤 공시는 표시만(빼지 않음)
+// 요약이 없는 서버 공용 문서(제목·회사·발행일만): 사이드 패널은 메타 줄을 숨기므로 요약 자리에 종류 · 회사 · 발행일
+const docSub = (d: Doc) => [KIND_LABEL[d.kind], d.company, date(d.date)].filter(Boolean).join(" · ");
+// 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로.
+// 기본 버전과 목록 순서는 페이지 기준 시점에 맞는 공시를 먼저 보여 준다(기준 시점 이후 안내는 원본 창에서 표시)
 const filingPeriod = (r: SearchResult) => periodLabel(r.period);
-const activeResult = (r: SearchResult) => r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? r;
+const filingName = (r: SearchResult) => parseTableTitle(r.table_id, r.title, r.title_detail).name;
+const sortedDart = computed(() => sortFilingsByCutoff(dart.value, cv.pageQuarter));
+const activeResult = (r: SearchResult) =>
+  r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? defaultFilingVersion(r, cv.pageQuarter);
+const versionOptions = (r: SearchResult) => {
+  const list = r.versions?.length ? r.versions : [r];
+  const counts = new Map<string, number>();
+  for (const v of list) {
+    const p = filingPeriod(v) || v.period;
+    counts.set(p, (counts.get(p) ?? 0) + 1);
+  }
+  return list.map((v) => {
+    const p = filingPeriod(v) || v.period;
+    const sd = (counts.get(p) ?? 0) > 1 ? parseTableTitle(v.table_id, v.title, v.title_detail).shortDetail : "";
+    return { value: v.table_id, label: sd ? `${p} (${sd})` : p };
+  });
+};
 const pickVersion = (r: SearchResult, tableId: string) => { pickedVer.value = { ...pickedVer.value, [r.table_id]: tableId }; };
-const afterCutoff = (r: SearchResult) => filingAfterCutoff(r, cv.pageQuarter);
 const finPanels = computed(() => { const t = LAYOUT.fin[ftab.value]; return period.value === "q" && t.q ? t.q : t.y; });
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
 
@@ -96,12 +144,17 @@ const tablePick = (r: SearchResult, rows = r.hits.map((h) => h.r), cols?: number
   ({ key: "tbl:" + r.table_id, label: `${r.company} ${r.title}`, tag: "공시", src: "dart", kind: "table", tableId: r.table_id, rows, cols });
 const dashPick = (id: string): Pick => ({ key: "dash:" + id, label: panelOf(id)?.title ?? id, tag: "대시보드", src: "viz", kind: "dash", panel: id });
 
-// 재무 데이터 행 → 원본 창에서 행 고르기 → 캔버스에 바로 올림
-const detail = ref<SearchResult | null>(null);
-function picked(_: string, rows: number[], cols: number[]) { emit("add", [tablePick(detail.value!, rows, cols)]); detail.value = null; }
+// 재무 데이터 행 → 원본 창에서 행 고르기 → 캔버스에 바로 올림 (원본 창 안에서 분기를 바꾸면 그 버전으로 올림)
+const detailGroup = ref<SearchResult | null>(null);
+const detail = computed(() => detailGroup.value ? activeResult(detailGroup.value) : null);
+function picked(tableId: string, rows: number[], cols: number[]) {
+  const target = detailGroup.value?.versions?.find((v) => v.table_id === tableId) ?? detail.value;
+  if (target) emit("add", [tablePick(target, rows, cols)]);
+  detailGroup.value = null;
+}
 
 // ---------- 끌어서 캔버스에 놓기 (두 번 누르면 가운데에 올림). 차트 안 조작 버튼(.nodrag)은 끌기 · 올리기 아님 ----------
-const inner = (e: Event) => !!(e.target as HTMLElement).closest("a,button,input,label,select,.nodrag");
+const inner = (e: Event) => !!(e.target as HTMLElement).closest("a,button,input,label,select,.nodrag,.per-wrap,.per-pop");
 function dragStart(p: Pick, e: DragEvent) {
   if (cv.readOnly || inner(e)) { e.preventDefault(); return; }
   e.dataTransfer!.setData("application/x-canvas", JSON.stringify([p]));
@@ -109,6 +162,11 @@ function dragStart(p: Pick, e: DragEvent) {
 }
 const pk = (p: Pick) => ({ class: "pickable", draggable: !cv.readOnly, "data-src": p.src, title: "캔버스로 끌어 놓기 (두 번 누르면 가운데에 올림)",
   onDragstart: (e: DragEvent) => dragStart(p, e), onDblclick: (e: MouseEvent) => { if (!inner(e) && !cv.readOnly) emit("add", [p]); } });
+// 문서 항목: 캔버스에 올리는 순간(끌기 시작 · 두 번 누르기) 화면에 보이는 그 문서를 docs에 등록한다. 서버 문서는 cacheServerDoc(다시 열 때 재조회 대상)
+const pkDoc = (d: Doc) => {
+  const h = pk(docPick(d)), keep = () => { if (api.docs.get(d.id) !== d) cv.cacheServerDoc(d); };  // 로컬 예시 문서는 이미 같은 객체
+  return { ...h, onDragstart: (e: DragEvent) => { keep(); h.onDragstart(e); }, onDblclick: (e: MouseEvent) => { keep(); h.onDblclick(e); } };
+};
 const noImg = (e: Event) => { const el = e.target as HTMLImageElement; el.parentElement?.classList.add("noimg"); el.remove(); };
 
 const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비)";
@@ -130,27 +188,47 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
         <template v-if="sq">
           <div class="sech first"><h3>공시 재무 데이터 <small>{{ dart.length }}</small></h3></div>
           <div class="ilist">
-            <article v-for="r in dart" :key="r.table_id" class="irow" v-bind="pk(tablePick(activeResult(r)))">
+            <article v-for="r in sortedDart" :key="r.table_id" class="irow" v-bind="pk(tablePick(activeResult(r)))">
               <span class="lk">공시</span>
               <span class="src" data-src="dart">공시</span>
-              <div class="tx"><b class="has-per"><span class="tt">{{ activeResult(r).company }} {{ activeResult(r).title }}</span><select v-if="r.versions && r.versions.length > 1" class="per-sel" aria-label="공시 시점 선택" :value="activeResult(r).table_id" @click.stop @mousedown.stop @change="pickVersion(r, ($event.target as HTMLSelectElement).value)"><option v-for="v in r.versions" :key="v.table_id" :value="v.table_id">{{ filingPeriod(v) }}</option></select><small v-else-if="filingPeriod(r)" class="per">{{ filingPeriod(r) }}</small><small v-if="afterCutoff(activeResult(r))" class="late" title="페이지 기준 시점보다 뒤에 나온 공시입니다. 분석 근거에서는 빠집니다.">기준 시점 이후</small></b><span>{{ activeResult(r).hits.slice(0, 4).map((h) => h.label).join(", ") }}</span></div>
+              <div class="tx">
+                <div class="ftitle">
+                  <span class="co-tag" :data-co="activeResult(r).company">{{ companyLabel(activeResult(r).company) }}</span>
+                  <b class="tt">{{ filingName(activeResult(r)) }}</b>
+                  <span v-if="activeResult(r).basis" class="basis-tag" :data-basis="activeResult(r).basis">{{ activeResult(r).basis }}</span>
+                </div>
+                <span>{{ activeResult(r).hits.slice(0, 4).map((h) => h.label).join(", ") }}</span>
+              </div>
               <span class="meta">{{ [activeResult(r).basis, activeResult(r).period, activeResult(r).unit].filter(Boolean).join(" · ") }}</span>
-              <button @click.stop="detail = activeResult(r)">행 고르기</button>
+              <div class="iacts">
+                <button type="button" class="act-btn" @click.stop="detailGroup = r">원문</button>
+                <PeriodPicker
+                  v-if="filingPeriod(activeResult(r))"
+                  :model-value="activeResult(r).table_id"
+                  :label="filingPeriod(activeResult(r))"
+                  :options="versionOptions(r)"
+                  align="right"
+                  aria-label="공시 분기 선택"
+                  @update:model-value="(id) => pickVersion(r, id)"
+                />
+              </div>
             </article>
-            <p v-if="!dart.length" class="none">일치하는 계정이 없습니다.</p>
+            <p v-if="st.dart === 'error'" class="none">공시를 불러오지 못했습니다.</p>
+            <p v-else-if="!dart.length" class="none">{{ st.dart === "loading" ? "찾는 중…" : "일치하는 계정이 없습니다." }}</p>
           </div>
           <div class="sech"><h3>IR·AR <small>{{ irar.length }}</small></h3></div>
           <div class="ilist">
-            <article v-for="d in irar" :key="d.id" class="irow" v-bind="pk(docPick(d))">
+            <article v-for="d in irar" :key="d.id" class="irow" v-bind="pkDoc(d)">
               <span class="lk">{{ KIND_LABEL[d.kind] }}</span>
               <span class="src" :data-src="d.kind">{{ KIND_LABEL[d.kind] }}</span>
-              <div class="tx"><b :title="d.title">{{ docTitle(d) }}</b><span>{{ d.summary }}</span></div>
-              <span class="meta">{{ d.company }} · {{ d.publisher }} · {{ date(d.date) }}</span>
+              <div class="tx"><b :title="d.title">{{ docTitle(d) }}</b><span>{{ d.summary || docSub(d) }}</span></div>
+              <span class="meta">{{ [d.company, d.publisher, date(d.date)].filter(Boolean).join(" · ") }}</span>
               <a v-if="d.url" :href="d.url" target="_blank" rel="noopener" draggable="false">원본</a>
             </article>
-            <p v-if="!irar.length" class="none">맞는 IR·AR 자료가 없습니다.</p>
+            <p v-if="st.irar === 'error'" class="none">IR·AR 자료를 불러오지 못했습니다.</p>
+            <p v-else-if="!irar.length" class="none">{{ st.irar === "loading" ? "찾는 중…" : "맞는 IR·AR 자료가 없습니다." }}</p>
           </div>
-          <div class="sech"><h3>뉴스 <small>{{ found.length }}</small></h3></div>
+          <div class="sech"><h3>뉴스 <small>{{ found.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3></div>
           <div class="news">
             <article v-for="d in found" :key="d.id" class="ncard" v-bind="pk(docPick(d))">
               <span class="lk">뉴스</span>
@@ -159,19 +237,8 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
                 <div class="nt" :title="d.title">{{ d.title }}</div>
                 <div class="nft"><span class="tag">{{ /3사|업계/.test(d.company) ? "3사 공통" : d.company }}</span><a v-if="d.url" :href="d.url" target="_blank" rel="noopener" draggable="false">원본</a></div></div>
             </article>
-            <p v-if="!found.length" class="none">맞는 뉴스가 없습니다.</p>
-          </div>
-        </template>
-
-        <!-- DART -->
-        <template v-else-if="tab === 'dash'">
-          <div class="sech first"><h3>DART <small>SK텔레콤 017670 · 2021–2025 · DART 공시, 단위 억원</small></h3></div>
-          <div class="dgrid dart">
-            <section v-for="id in LAYOUT.dash" :key="id" class="dk" :class="span(id)" v-bind="pk(dashPick(id))">
-              <span class="lk">대시보드</span>
-              <header><b>{{ panelOf(id)!.title }}</b><span class="tag">{{ panelOf(id)!.sub }}</span></header>
-              <DashPanel :panel="id" />
-            </section>
+            <p v-if="st.news === 'error'" class="none">뉴스를 불러오지 못했습니다.</p>
+            <p v-else-if="!found.length" class="none">{{ st.news === "loading" ? "찾는 중…" : "맞는 뉴스가 없습니다." }}</p>
           </div>
         </template>
 
@@ -211,7 +278,7 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
               <DashPanel :panel="id" />
             </section>
           </div>
-          <div class="sech"><h3>관련 뉴스 <small>{{ news.length }}</small></h3>
+          <div class="sech"><h3>관련 뉴스 <small>{{ news.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3>
             <div class="seg" role="radiogroup" aria-label="뉴스 회사"><button v-for="x in NF" :key="x" :aria-pressed="nf === x" @click="nf = x">{{ x }}</button></div></div>
           <div class="news">
             <article v-for="d in news" :key="d.id" class="ncard" v-bind="pk(docPick(d))">
@@ -242,7 +309,16 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
           @keydown.down.prevent="moveHi(1)" @keydown.up.prevent="moveHi(-1)" @keydown.enter="pickHi" />
       </form>
     </div>
-    <SourceOverlay v-if="detail" :table-id="detail.table_id" :match="detail.hits.map((h) => h.r)" pick @close="detail = null" @add="picked" />
+    <SourceOverlay
+      v-if="detail && detailGroup"
+      :table-id="detail.table_id"
+      :match="detail.hits.map((h) => h.r)"
+      :versions="detailGroup.versions"
+      pick
+      @close="detailGroup = null"
+      @select-version="(id) => detailGroup && pickVersion(detailGroup, id)"
+      @add="picked"
+    />
     <DataInputDialog v-if="inputOpen" @close="inputOpen = false" @add="(ps) => { inputOpen = false; emit('add', ps); }" />
   </aside>
 </template>

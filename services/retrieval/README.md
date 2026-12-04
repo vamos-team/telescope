@@ -69,7 +69,7 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
   ```
 - 오류는 도구 오류이고 본문은 `{"code", "message", ...}`다: `INVALID_SCOPE`, `INVALID_DATA_VERSION`,
   `DATA_VERSION_NOT_FOUND`, `TABLE_NOT_FOUND`, `TABLE_GONE`, `INVALID_QUERY`, `DOCUMENTS_UNAVAILABLE`,
-  `EMBED_MISMATCH`, `DOCUMENT_NOT_ALLOWED`, `UPLOAD_NOT_READY`, `UPLOAD_STORE_UNAVAILABLE`, `UPLOAD_INVALID`.
+  `EMBED_MISMATCH`, `DOCUMENT_NOT_ALLOWED`, `UPLOAD_NOT_READY`, `UPLOAD_STORE_UNAVAILABLE`, `UPLOAD_INVALID`, `BUSY`(조회가 밀림).
 
 ```python
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -91,8 +91,22 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 
 ## 화면용 HTTP (`/internal/v1`)
 
-`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`.
+`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`, `POST /filings/notes`.
 본문에 `dataVersion {id, duckdbPath}`(필수)와 `asOfDate`(선택). 응답은 docs/frontend/api-spec.md 4.1·4.2·4.4.
+
+`POST /filings/notes`는 행의 주석 번호로 주석 표를 찾는다(api-spec 4.2 `noteTable`). 본문에 `rceptNo`(14자리),
+`noteNo`(번호 하나, `"12"` · `"15-1"`), `basis`(`연결` · `별도`, 한 공시에 같은 번호의 연결·별도 주석이 따로 있다).
+행이 가리키는 주석 번호는 행의 `notes` 목록(번호 하나씩)이고, 지금은 비어 있다. 주석 표의 `noteNo`는 제목의 번호 그대로라
+번호가 여럿이면 `"18, 19"`처럼 온다.
+응답 `data`는 `[{tableId, title, noteNo, basis}]`(번호순, 같으면 코드순). 한 번호에 표가 여럿일 수 있다:
+같은 번호의 표(예: `자본`, `자본 - 이익잉여금처분계산서`), 나뉜 묶음(`15` → `15-1` · `15-2`),
+번호가 여럿인 묶음(`18, 19`는 `18`로도 `19`로도 찾는다). `15-1`로 찾으면 `15-1`만 나온다.
+값이 있는 행이 없는 글 주석, 없는 공시, 기준 시점 뒤 공시는 빈 목록이다.
+
+공용 문서(공시·IR)의 원문 조회(#436). 형식은 docs/backend/filing.md.
+
+- `POST /documents/units` · `/documents/unit`: 절(공시)·쪽(IR) 목록과 본문. Chroma `document_units`에서 읽고 `docVersion`으로 고른다
+- `POST /documents/table`: 원문 표를 글자 그대로. 판 DuckDB의 `doc.doc_table`에서 읽는다
 
 ## 설정
 
@@ -107,6 +121,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 | `DUCKDB_S3_PREFIX` | `duckdb/` | 이 접두어 안의 판만 연다 |
 | `DUCKDB_CACHE_DIR`, `DUCKDB_CACHE_MAX_VERSIONS` | `/tmp/retrieval-duckdb`, 3 | |
 | `DUCKDB_LOCAL_ROOT` | | 로컬 개발 전용. S3 대신 이 폴더를 연다 |
+| `DUCKDB_MAX_QUERIES` | 1 | 판마다 동시에 실행하는 조회 수. 화면과 agent가 함께 쓴다 |
+| `DUCKDB_MAX_WAIT_SECONDS` | 10 | 조회가 자리를 기다리는 최대 시간. 넘기면 503 `BUSY` |
 | `MCP_MAX_CONCURRENCY` | 8 | `/mcp` 동시 처리 상한 |
 
 ```bash

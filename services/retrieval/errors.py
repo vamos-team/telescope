@@ -35,6 +35,12 @@ class TableNotFound(RetrievalError):
     code = "TABLE_NOT_FOUND"
 
 
+class UnitNotFound(RetrievalError):
+    """문서에 그 원문 단위(절·쪽)가 없다."""
+    status_code = 404
+    code = "UNIT_NOT_FOUND"
+
+
 class TableGone(RetrievalError):
     """정정공시로 이 tableId의 공시가 적재본에서 빠졌다. supersededBy로 새 표를 알려 준다."""
     status_code = 410
@@ -50,6 +56,12 @@ class InvalidScope(RetrievalError):
     """X-Scope-* 헤더가 없거나 틀렸다."""
     status_code = 422
     code = "INVALID_SCOPE"
+
+
+class Busy(RetrievalError):
+    """조회가 밀려 정해진 시간 안에 시작하지 못했다. 잠시 뒤 다시 부르면 된다."""
+    status_code = 503
+    code = "BUSY"
 
 
 class DocumentsUnavailable(RetrievalError):

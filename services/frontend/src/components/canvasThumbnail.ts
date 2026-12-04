@@ -159,7 +159,8 @@ export function previewSrcOf(card: PreviewCard): string {
   if (card.kind === "memo") return "memo";
   if (card.kind === "doc") {
     const k = card.doc?.kind ?? card.docKind;
-    if (k === "ar" || k === "ir") return "ir";
+    if (k === "ar" || k === "ir" || k === "prelim") return "ir";
+    if (k === "dart") return "dart";
     if (k === "news") return "news";
     if (k === "internal") return "internal";
     return "doc";
