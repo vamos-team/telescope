@@ -16,12 +16,14 @@ export const UNIT_TO_BIL: Record<string, number> = { 원: 1e-9, 천원: 1e-6, �
 export type CanvasEvent = { type: string; [k: string]: unknown };
 // 캔버스에 올리는 비정형 자료 (IR·뉴스·사내 자료). 사내 자료는 파서 모델이 만든 요약본
 export interface DocFigure { label: string; value: number; unit: string; period: string }
-export interface Doc { id: string; kind: "ir" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
+// dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다
+export interface Doc { id: string; kind: "dart" | "ir" | "prelim" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
   summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string }  // img: 뉴스 썸네일(og:image)
 // 자료 종류 표시 이름. 색은 data-src(공시 회색, IR·AR 초록, 뉴스 주황, 사내 검정)
-export const KIND_LABEL: Record<Doc["kind"], string> = { ir: "IR", ar: "AR", news: "뉴스", internal: "사내 자료" };
-// IR 자료 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 뉴스·사내 자료는 원래 제목
-export const docTitle = (d: Doc) => d.kind === "ir" ? `${d.company} ${d.title.match(/[1-4]Q\d{2}/)?.[0] ?? d.date.slice(0, 7)}` : d.title;
+export const KIND_LABEL: Record<Doc["kind"], string> = { dart: "공시 원문", ir: "IR", prelim: "잠정실적", ar: "AR", news: "뉴스", internal: "사내 자료" };
+// IR·잠정실적 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 서버 제목 "2026년 1분기"도 1Q26으로. 그 밖은 원래 제목
+const quarterOf = (t: string) => t.match(/[1-4]Q\d{2}/)?.[0] ?? t.match(/\d{2}(\d{2})년\s*([1-4])분기/)?.slice(1).reverse().join("Q");
+export const docTitle = (d: Doc) => d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${quarterOf(d.title) ?? d.date.slice(0, 7)}` : d.title;
 // 근거 한 줄: 표 셀(공시) 또는 문서 수치·요약. cite가 프롬프트·초안에서 쓰는 근거 ID
 export interface Evidence { tag: string; company: string; label: string; value: number | null; unit: string; period: string;
   cite: string; card_id: string; source: "공시" | "IR" | "AR" | "뉴스" | "사내"; text?: string; edited?: boolean;
@@ -42,7 +44,7 @@ import { shallowReactive } from "vue";
 import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchFilingTable, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchFilingTable, listDocuments, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 오래된 공시(2021~2022 등)는 XBRL 표 정의가 영어뿐이라 제목이 영어로 온다 → 표 코드(접수번호:D320000)로 한글 제목.
@@ -172,7 +174,11 @@ export const api = {
   warmup: (_sid: string) => Promise.resolve(null),  // LLM 없음
   docs: local.docs,
   registerDoc: local.registerDoc,
-  searchDocs: (q: string, kinds: Doc["kind"][]) => p(() => local.searchDocs(q, kinds)),
+  // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
+  // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
+  searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")
+    ? listDocuments({ kind: kinds, q })
+    : p(() => local.searchDocs(q, kinds)),
   searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => latestPerTable(xs.map(toSearchResult))) : p(() => local.searchQuestion(q)),
   recommend: local.recommend,
   tagName: local.tagName,

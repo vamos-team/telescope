@@ -163,3 +163,15 @@ it("적재 자료에 없는 칸은 비워 두고 개수를 세며 근거에서 �
   expect(dashEvidence("pl_table").some((e) => e.label === "이동전화수익")).toBe(false);
   expect(missingOf(panelOf("pl_rev")!)).toBe(0);
 });
+
+it("정리 글의 IR · AR 절은 공시 원문·잠정실적 문서도 개수와 본문에 함께 넣는다 (#382)", async () => {
+  const base = { company: "SKT", publisher: "DART 전자공시", summary: "", figures: [], tags: [], url: "" };
+  api.registerDoc({ ...base, id: "9901", kind: "dart", title: "분기보고서 (2026.03)", date: "2026-05-15" });
+  api.registerDoc({ ...base, id: "9902", kind: "prelim", title: "연결재무제표기준영업(잠정)실적", date: "2026-05-08" });
+  const cards = ["9901", "9902"].map((docId) => ({ id: "c" + docId, kind: "doc" as const, docId, x: 0, y: 0 }));
+  const note = await contextNote({ canvas: "예산", quarter: "2026년 2분기", sessionId: crypto.randomUUID(), cards,
+    links: [], memos: [], notes: [], title: (id) => id });
+  expect(note).toContain("IR·AR 2");
+  expect(note).toContain("[doc:9901]");
+  expect(note).toContain("[doc:9902]");
+});

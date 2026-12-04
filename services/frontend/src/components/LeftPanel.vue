@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 캔버스 왼쪽 사이드바: 근거 데이터(캔버스에 올라간 자료) / 메모(카드 메모 · 메모 카드 · 선 메모). 헤더 아래 플로팅 버튼으로 열고 닫음
 import { ref, computed } from "vue";
-import { api, docTitle, KIND_LABEL, periodLabel } from "../api";
+import { api, docTitle, KIND_LABEL, periodLabel, type Doc } from "../api";
 import { useCanvas, memberOf } from "../stores/canvas";
 
 const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: [] }>();
@@ -10,7 +10,8 @@ const view = ref<"layers" | "memos">("layers");
 const folded = ref(new Set<string>());  // 접은 데이터 유형
 function fold(g: string) { const s = new Set(folded.value); s.has(g) ? s.delete(g) : s.add(g); folded.value = s; }
 // 데이터 성격(src): dart 공시 / ir·ar / news / internal / viz(비교·시각화·대시보드). 색은 style.css의 data-src
-const SRC_GROUP: Record<string, string> = { ir: "IR·AR", ar: "IR·AR", news: "뉴스", internal: "사내 자료" };
+// 공시 원문·잠정실적 문서는 자료 검색과 같이 IR·AR 묶음에
+const SRC_GROUP: Record<Doc["kind"], string> = { dart: "IR·AR", ir: "IR·AR", prelim: "IR·AR", ar: "IR·AR", news: "뉴스", internal: "사내 자료" };
 const cardTitle = cv.cardTitle;
 const myJob = computed(() => cv.user?.job ?? memberOf(cv.user!.name)?.job);  // 내 직무: 서버 로그인은 응답 값, local은 목업 구성원
 const groups = computed(() => {

@@ -331,7 +331,7 @@ const SYSTEM = `당신은 SKT 재무기획 담당자(FP&A)가 사업기획서·�
 const LAYERS = ["L0_system", "L1_sources", "L2_workspace", "L3_edits", "L4_task"];
 const fmtN = (v: number | null | undefined) => v == null ? "" : Number.isInteger(v) ? String(v) : v.toFixed(4).replace(/0+$/, "");
 const hash = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); return (h >>> 0).toString(16).padStart(8, "0"); };
-const docKind = { ir: "IR", ar: "AR", news: "뉴스", internal: "사내" } as const;
+const docKind = { dart: "공시", ir: "IR", prelim: "IR", ar: "AR", news: "뉴스", internal: "사내" } as const;
 // 데모 접수 ID별 원자료 공개일. KT 특수관계자 표도 같은 분기보고서 주석을 참조한다.
 const filingDates = new Map([
   // https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260515002674
