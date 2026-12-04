@@ -7,7 +7,7 @@ import duckdb
 import pytest
 
 from config import Settings
-from errors import DataVersionNotFound, InvalidDataVersion
+from errors import Busy, DataVersionNotFound, InvalidDataVersion
 from stores.duckdb.version import DataVersion, DataVersionStore, LimitedCursor
 
 
@@ -287,7 +287,7 @@ def test_holds_slot_until_rows_are_read() -> None:
     """결과를 다 읽을 때까지 자리를 쓴다. 일부만 꺼내도 다음 조회가 멈추지 않는다(#426)."""
     slots = threading.Semaphore(1)
     fake = _FakeCursor(slots)
-    cur = LimitedCursor(fake, slots)
+    cur = LimitedCursor(fake, slots, 1)
     rows = cur.execute("SELECT 1")
     assert fake.held == [True, True]
     assert slots.acquire(blocking=False)
@@ -301,5 +301,14 @@ def test_releases_slot_when_reading_fails() -> None:
     """결과를 읽다가 오류가 나도 자리를 놓는다(#426)."""
     slots = threading.Semaphore(1)
     with pytest.raises(duckdb.Error):
-        LimitedCursor(_FakeCursor(slots, fail=True), slots).execute("SELECT 1")
+        LimitedCursor(_FakeCursor(slots, fail=True), slots, 1).execute("SELECT 1")
     assert slots.acquire(blocking=False)
+
+
+def test_rejects_when_waiting_too_long() -> None:
+    """정해진 시간 안에 자리가 나지 않으면 거절하고, 남의 자리는 놓지 않는다(#426)."""
+    slots = threading.Semaphore(1)
+    with slots:
+        with pytest.raises(Busy):
+            LimitedCursor(_FakeCursor(slots), slots, 0.01).execute("SELECT 1")
+        assert not slots.acquire(blocking=False)

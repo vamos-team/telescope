@@ -141,8 +141,8 @@ def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
     out = []
     if statements:
         if loaded is None:
-            facts = _facts(cur, "n.rcept_no = ?", [rcept_no]).get(rcept_no, {})
-            shown = _shown_periods(cur, "a.rcept_no = ?", [rcept_no]).get(rcept_no, {})
+            facts = _facts(cur, "n.rcept_no = ?", [rcept_no], rcept_no).get(rcept_no, {})
+            shown = _shown_periods(cur, "a.rcept_no = ?", [rcept_no], rcept_no).get(rcept_no, {})
         else:
             facts, shown = loaded.facts.get(rcept_no, {}), loaded.shown.get(rcept_no, {})
         for uri, code, definition in statements:
@@ -176,17 +176,17 @@ def _filing_dict(r) -> dict[str, Any]:
     return dict(zip(keys, r))
 
 
-def _only_dims(where: str, params: list[str]) -> tuple[str, list[str]]:
-    """공시 하나만 조회할 때(where가 접수번호 하나) 차원도 그 공시 것만 읽게 하는 조건. 다른 공시의 차원까지 읽으면
+def _only_dims(rcept_no: str | None) -> tuple[str, list[str]]:
+    """공시 하나만 조회할 때(rcept_no) 차원도 그 공시 것만 읽게 하는 조건. 다른 공시의 차원까지 읽으면
     표 몇 개만 함께 조회해도 DuckDB 메모리 상한을 넘긴다(#426)."""
-    return ("AND d.rcept_no = ?", params) if where.endswith(".rcept_no = ?") else ("", [])
+    return ("AND d.rcept_no = ?", [rcept_no]) if rcept_no else ("", [])
 
 
-def _facts(cur, where: str, params: list[str]) -> dict[str, dict[str, dict[str, dict[tuple, tuple]]]]:
+def _facts(cur, where: str, params: list[str], only_rcept_no: str | None = None) -> dict[str, dict[str, dict[str, dict[tuple, tuple]]]]:
     """조건(where)에 맞는 사실: 접수번호 → 연결/별도 구성요소 → 개념 → (기간 종류, 시작, 끝) → (값, 단위). 연결/별도 말고 다른 축이 붙은 사실은 뺀다.
     같은 개념·기간이 여러 번 나오면 앞(seq가 작은) 것."""
     out: dict[str, Any] = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
-    only, dims = _only_dims(where, params)
+    only, dims = _only_dims(only_rcept_no)
     for rcept_no, concept, ptype, start, end, value, num, den, scope in cur.execute(f"""
             SELECT n.rcept_no, n.concept, x.period_type, x.start_date, x.end_date, n.value, u.numerator, u.denominator,
                    coalesce(s.member, ?) AS scope
@@ -203,12 +203,12 @@ def _facts(cur, where: str, params: list[str]) -> dict[str, dict[str, dict[str, 
     return out
 
 
-def _shown_periods(cur, where: str, params: list[str]) -> dict[str, dict[tuple[str, str], set[tuple]]]:
+def _shown_periods(cur, where: str, params: list[str], only_rcept_no: str | None = None) -> dict[str, dict[tuple[str, str], set[tuple]]]:
     """조건(where)에 맞는 것: 접수번호 → (role, 연결/별도) → 적재기가 그 role에 싣는다고 본 사실들의 기간(fact_annotation.role_uri).
     _facts와 같이 연결/별도 말고 다른 축이 붙은 사실은 뺀다(부문별 값의 기간이 열로 들어오지 않게).
     여러 표에 함께 나오는 개념(당기순이익 등)이 다른 표의 기간을 열로 끌고 오지 않게, 열은 이것으로 정한다."""
     out: dict[str, Any] = defaultdict(lambda: defaultdict(set))
-    only, dims = _only_dims(where, params)
+    only, dims = _only_dims(only_rcept_no)
     for rcept_no, uri, ptype, start, end, scope in cur.execute(f"""
             SELECT DISTINCT a.rcept_no, a.role_uri, x.period_type, x.start_date, x.end_date, coalesce(s.member, ?)
             FROM fact_annotation a

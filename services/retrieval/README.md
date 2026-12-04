@@ -69,7 +69,7 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
   ```
 - 오류는 도구 오류이고 본문은 `{"code", "message", ...}`다: `INVALID_SCOPE`, `INVALID_DATA_VERSION`,
   `DATA_VERSION_NOT_FOUND`, `TABLE_NOT_FOUND`, `TABLE_GONE`, `INVALID_QUERY`, `DOCUMENTS_UNAVAILABLE`,
-  `EMBED_MISMATCH`, `DOCUMENT_NOT_ALLOWED`, `UPLOAD_NOT_READY`, `UPLOAD_STORE_UNAVAILABLE`, `UPLOAD_INVALID`.
+  `EMBED_MISMATCH`, `DOCUMENT_NOT_ALLOWED`, `UPLOAD_NOT_READY`, `UPLOAD_STORE_UNAVAILABLE`, `UPLOAD_INVALID`, `BUSY`(조회가 밀림).
 
 ```python
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -116,6 +116,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 | `DUCKDB_S3_PREFIX` | `duckdb/` | 이 접두어 안의 판만 연다 |
 | `DUCKDB_CACHE_DIR`, `DUCKDB_CACHE_MAX_VERSIONS` | `/tmp/retrieval-duckdb`, 3 | |
 | `DUCKDB_LOCAL_ROOT` | | 로컬 개발 전용. S3 대신 이 폴더를 연다 |
+| `DUCKDB_MAX_QUERIES` | 1 | 판마다 동시에 실행하는 조회 수. 화면과 agent가 함께 쓴다 |
+| `DUCKDB_MAX_WAIT_SECONDS` | 10 | 조회가 자리를 기다리는 최대 시간. 넘기면 503 `BUSY` |
 | `MCP_MAX_CONCURRENCY` | 8 | `/mcp` 동시 처리 상한 |
 
 ```bash
