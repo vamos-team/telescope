@@ -21,7 +21,7 @@ export const EXTERNAL_AI_UPLOAD_NOTICE =
 export const EXTERNAL_AI_ANALYZE_NOTICE =
   `분석 시 업로드 자료와 메모·입력한 검토 기준이 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송됩니다.`;
 
-/** backend 주소. 비우면 화면과 같은 출처(배포: Ingress가 /api를 backend로 보냄). Electron 파일 실행이면 지정해야 한다. */
+/** backend 주소. 비우면 화면과 같은 출처(배포: Ingress가 /api를 backend로 보냄). */
 export const API_BASE: string = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
 /** STOMP 연결 주소. http(s) 주소를 ws(s)로 바꿔 /api/v1/ws를 붙인다. */

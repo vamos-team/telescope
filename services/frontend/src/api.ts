@@ -6,7 +6,7 @@ export interface SourceTable { table_id: string; rcept_no: string; company: stri
   rcept_date?: string | null; basis: string; period: string; unit: string; caption: string[]; header_rows: number; label_cols: number;
   cols: string[]; col_periods?: (ColPeriod | null)[]; rows: Row[]; raw: [string, string, number, number, number][][] }
 export interface SearchResult { table_id: string; company: string; title: string; basis: string; period: string;
-  unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[] }
+  unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[]; versions?: SearchResult[] }
 export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null }
 export interface CompareLine { label: string; why: string; values: (Part[] | null)[]; concept_id: string | null;
   note: string | null; totals?: (number | null)[]; confirmed?: boolean; recheck?: boolean }
@@ -39,33 +39,95 @@ export interface Context { layers: Record<string, string>; hashes: Record<string
 // 로컬 모드: src/local/server.ts의 브라우저 내 구현을 쓴다.
 // 서버 공시 모드(FILING_SYNC_MODE=server): 공시 검색·표는 research API로 받고 캐시에 넣어 compare·컨텍스트가 그대로 쓴다.
 import { shallowReactive } from "vue";
+import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
 import { fetchFilingTable, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
+// 오래된 공시(2021~2022 등)는 XBRL 표 정의가 영어뿐이라 제목이 영어로 온다 → 표 코드(접수번호:D320000)로 한글 제목.
+// 코드와 제목은 서버와 같은 ID를 쓰는 로컬 대시보드 표(local/dashTables.json)에서 확인한 것만. 별도(끝 5)는 연결(끝 0)과 같은 이름
+const ROLE_TITLE: Record<string, string> = { D210000: "재무상태표, 유동/비유동법", D310000: "손익계산서, 기능별 분류",
+  D320000: "손익계산서, 성격별 분류", D520000: "현금흐름표, 간접법" };
+export const tableTitle = (tableId: string, title: string) =>
+  /[가-힣]/.test(title) ? title : ROLE_TITLE[(tableId.split(":")[1] ?? "").replace(/5$/, "0")] ?? title;
+// 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
+export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? p : p.endsWith("-12-31") ? p.slice(0, 4) : quarterLabel(p);
+// 검색 결과(공시)가 페이지 기준 시점보다 뒤에 접수·발행되었는지 판정(분석 필터 tableColumnWithinQuarter와 같은 기준).
+// 서버 DART 표 ID({rceptNo}:{roleCode})의 14자리 접수번호 앞 8자리가 접수일(YYYYMMDD)이다.
+export function filingAfterCutoff(r: Pick<SearchResult, "table_id" | "period">, pageQuarter?: string): boolean {
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return false;
+  const rcept = r.table_id.split(":")[0] ?? "";
+  const m = /^(\d{4})(\d{2})(\d{2})\d{6}$/.exec(rcept);
+  const publishedDate = m ? `${m[1]}-${m[2]}-${m[3]}` : undefined;
+  if (publishedDate && !withinQuarter(publishedDate, cutoff)) return true;
+  return !withinQuarter(r.period, cutoff);
+}
+
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   return {
-    table_id: r.tableId, company: r.company, title: r.title, basis: r.basis,
+    table_id: r.tableId, company: r.company, title: tableTitle(r.tableId, r.title), basis: r.basis,
     period: r.period, unit: r.unit, score: Number(r.score ?? 0),
     hits: (r.hits ?? []).map((h) => ({ r: h.r, label: h.label, grp: h.grp ?? "", why: h.why ?? "" })),
   };
 }
 
+// 서버(XBRL) 공시 표를 로컬 예시 표 모양으로 맞춘다 (#379).
+// 서버 열 이름은 공시 기준 상대 표기(당기 누적 · 전기말)라 어느 분기인지 모르고 기준 시점으로 거를 수 없다 → 날짜로 절대 시점(3Q26 · 3Q26 누적 · 4Q25말 · 2025)
+export const quarterLabel = (iso: string) => `${Math.ceil(Number(iso.slice(5, 7)) / 3)}Q${iso.slice(2, 4)}`;
+export function colLabel(p: ColPeriod | null | undefined, fallback: string): string {
+  if (!p?.end) return fallback;
+  if (p.type !== "duration" || !p.start) return `${quarterLabel(p.end)}말`;
+  const days = (Date.parse(p.end) - Date.parse(p.start)) / 864e5;
+  if (days < 100) return quarterLabel(p.end);
+  if (days > 360 && p.end.endsWith("-12-31")) return p.end.slice(0, 4);
+  return `${quarterLabel(p.end)} 누적`;
+}
+// 원본 셀 위치(raw)가 없는 XBRL 표는 행 · 열로 원본 표를 만든다. 원본 표 창(SourceOverlay)은 raw만 그린다
+type RawCell = SourceTable["raw"][number][number];
+function rawFromRows(cols: string[], rows: Row[]): SourceTable["raw"] {
+  const num = (v: number | null) => v == null ? "" : v.toLocaleString("ko-KR", { maximumFractionDigits: 20 });
+  return [
+    [["th", "", 1, 1, 0], ...cols.map((c, i): RawCell => ["th", c, 1, 1, i + 1])],
+    ...rows.map((row) => [["td", "  ".repeat(Math.max(0, row.depth - 1)) + row.label, 1, 1, 0] as RawCell,
+      ...cols.map((_, i): RawCell => ["td", num(row.values[i] ?? null), 1, 1, i + 1])]),
+  ];
+}
+
 export function toSourceTable(r: ServerFilingTable): SourceTable {
+  const colPeriods = r.colPeriods?.map((p) => p ? { type: p.type ?? null, start: p.start ?? null, end: p.end ?? null } : null);
+  const cols = (r.cols ?? []).map((c, i) => colLabel(colPeriods?.[i], c));
+  const rows = (r.rows ?? []).map((row) => ({
+    r: row.r, label: row.label, path: row.path ?? "", grp: row.grp ?? "", depth: row.depth ?? 0,
+    notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
+    acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
+  }));
+  const raw = r.raw?.length ? r.raw : rawFromRows(cols, rows);
   return {
-    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: r.title, note_no: r.noteNo ?? null,
+    table_id: r.tableId, rcept_no: r.rceptNo, company: r.company, title: tableTitle(r.tableId, r.title), note_no: r.noteNo ?? null,
     rcept_date: r.rceptDate ?? null, basis: r.basis, period: r.period, unit: r.unit,
-    caption: r.caption ?? [], header_rows: r.headerRows ?? 1, label_cols: r.labelCols ?? 1,
-    cols: r.cols ?? [],
-    col_periods: r.colPeriods?.map((p) => p ? { type: p.type ?? null, start: p.start ?? null, end: p.end ?? null } : null),
-    rows: (r.rows ?? []).map((row) => ({
-      r: row.r, label: row.label, path: row.path ?? "", grp: row.grp ?? "", depth: row.depth ?? 0,
-      notes: row.notes ?? [], values: (row.values ?? []).map((v) => v == null ? null : Number(v)),
-      acodes: row.acodes ?? [], conceptId: row.conceptId ?? null, stdConceptId: row.stdConceptId ?? null,
-    })),
-    raw: r.raw ?? [],
+    caption: r.caption ?? [], header_rows: r.raw?.length ? r.headerRows ?? 1 : 1, label_cols: r.raw?.length ? r.labelCols ?? 1 : 1,
+    cols, col_periods: colPeriods, rows, raw,
   };
+}
+
+// 서버 검색은 공시마다 같은 표를 따로 돌려준다(SKT 현금흐름표 × 분기). 로컬처럼 표당 한 줄: 회사 · 기준 · 제목이 같으면 한 줄로 묶고
+// 기본은 가장 최근 공시, 같은 표의 다른 시점은 versions(최신 순)에 보존해 줄에서 바꿔 고를 수 있게 한다.
+// 순서는 처음 나온 자리(점수 순) 그대로. 제목은 로컬처럼 기준을 붙인다(연결 현금흐름표, 간접법)
+export function latestPerTable(xs: SearchResult[]): SearchResult[] {
+  const groups = new Map<string, SearchResult[]>();
+  for (const x of xs) {
+    const k = `${x.company}|${x.basis}|${x.title}`;
+    const list = groups.get(k);
+    if (!list) groups.set(k, [x]);
+    else if (!list.some((y) => y.table_id === x.table_id)) list.push(x);
+  }
+  const withBasis = (x: SearchResult): SearchResult => x.title.startsWith(x.basis) ? x : { ...x, title: `${x.basis} ${x.title}` };
+  return [...groups.values()].map((list) => {
+    const sorted = [...list].sort((a, b) => b.period.localeCompare(a.period)).map(withBasis);
+    return sorted.length > 1 ? { ...sorted[0], versions: sorted } : sorted[0];
+  });
 }
 
 export type TableFetchStatus = "ready" | "loading" | "missing" | "error" | "idle";
@@ -111,7 +173,7 @@ export const api = {
   docs: local.docs,
   registerDoc: local.registerDoc,
   searchDocs: (q: string, kinds: Doc["kind"][]) => p(() => local.searchDocs(q, kinds)),
-  searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => xs.map(toSearchResult)) : p(() => local.searchQuestion(q)),
+  searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => latestPerTable(xs.map(toSearchResult))) : p(() => local.searchQuestion(q)),
   recommend: local.recommend,
   tagName: local.tagName,
   conceptsFor: local.conceptsFor,

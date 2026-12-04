@@ -17,6 +17,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.util.StringUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -28,6 +29,7 @@ import java.io.IOException;
  *   <li>공개: {@code /actuator/health}(하위 프로브 경로 포함), {@code /actuator/prometheus}(켠 서비스만), {@code POST /api/v1/auth/login}·{@code /signup}, WebSocket 연결 주소 {@code /api/v1/ws}.
  *       WebSocket은 브라우저가 연결 요청에 헤더를 붙일 수 없어 STOMP {@code CONNECT}에서 인증한다
  *       ({@link StompAuthChannelInterceptor}, docs/backend/canvas.md 6장).</li>
+ *   <li>공개: Swagger 화면({@code app.docs.base-path} 아래, 설정한 서비스만).</li>
  *   <li>그 밖의 경로는 인증이 필요하다. 관리자 전용 기능은 메서드에 {@code @PreAuthorize("hasRole('ADMIN')")}를 단다.</li>
  *   <li>실패 응답은 {@code ApiResponse} 형식: 인증 없음·위조 401 {@code A002}, 만료 401 {@code A003}, 권한 부족 403 {@code A004}.</li>
  * </ul>
@@ -40,7 +42,8 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtTokenProvider tokenProvider,
-            @Value("${app.internal-api-key:}") String internalApiKey) throws Exception {
+            @Value("${app.internal-api-key:}") String internalApiKey,
+            @Value("${app.docs.base-path:}") String docsBasePath) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -48,7 +51,13 @@ public class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(auth -> auth
+                .authorizeHttpRequests(auth -> {
+                    if (StringUtils.hasText(docsBasePath)) {
+                        // Swagger 화면과 API 명세(#371). 화면만 공개이고 API 호출에는 토큰이 필요하다
+                        auth.requestMatchers(HttpMethod.GET, docsBasePath + "/docs", docsBasePath + "/openapi/**",
+                                docsBasePath + "/swagger-ui/**").permitAll();
+                    }
+                    auth
                         // 컨트롤러 밖 오류를 Boot 오류 처리로 넘길 때 401로 덮이지 않게 한다
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         // K8s 프로브가 /actuator/health(startup)와 /health/readiness·/health/liveness를 부른다(infra/k8s/backend.yaml)
@@ -58,7 +67,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/signup").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/ws").permitAll()
                         .requestMatchers(InternalApiKeyFilter.PATH_PREFIX + "**").permitAll()
-                        .anyRequest().authenticated())
+                        .anyRequest().authenticated();
+                })
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((request, response, e) -> {
                             Object error = request.getAttribute(JwtAuthenticationFilter.AUTH_ERROR_ATTRIBUTE);

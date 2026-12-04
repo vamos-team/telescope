@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 원본 표 오버레이: 병합 셀 그대로 렌더링하고, 행 드래그/Shift+클릭으로 범위를 고른다.
 import { ref, watch, computed } from "vue";
-import { api, type SourceTable } from "../api";
+import { api, periodLabel, type SourceTable } from "../api";
 import { useCanvas, type TableCard } from "../stores/canvas";
 
 // pick: 자료 검색 사이드바에서 열면 위에 띄움 (고른 행을 캔버스에 바로 올림)
@@ -41,7 +41,7 @@ function add() {
 <template>
   <div v-if="t" class="scrim" :class="{ top: pick }" @pointerup="dragging = false">
     <div class="overlay" role="dialog" :aria-label="t.title">
-      <header><h2>{{ t.company }} · {{ t.title }} <small>{{ t.period }}</small></h2>
+      <header><h2>{{ t.company }} · {{ t.title }} <small>{{ periodLabel(t.period) }}</small></h2>
         <p>{{ t.basis }} 기준 / 단위 {{ t.unit }} / 접수번호 {{ t.rcept_no }}</p>
         <button @click="emit('close')">닫기</button></header>
       <div v-if="!cardId" class="cols">가져올 열

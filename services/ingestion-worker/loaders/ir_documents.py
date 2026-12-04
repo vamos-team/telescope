@@ -171,7 +171,7 @@ def _unit_metadata(doc: dict, u: dict) -> dict:
     meta = _metadata(doc, {"page": None, "section": "", "unit_id": "", "unit_title": "", "block_ids": [], "kind": "unit", "text": ""})
     return {**meta, "unit_id": u["unit_id"], "unit_title": u["title"], "section": u["title"], "page": u["page"] or 0,
             "block_ids": ",".join(u["block_ids"]), "figure_ids": ",".join(u["figure_ids"]),
-            "table_ids": ",".join(u.get("table_ids") or [])}
+            "table_ids": ",".join(u.get("table_ids") or []), "text_hash": text_hash(u["text"])}
 
 
 def _refresh(target, want: dict[str, dict]) -> None:
@@ -549,7 +549,12 @@ def _metadata(doc: dict, c: dict) -> dict:
             "parse_status": c.get("parse_status", "parsed"), "parse_note": c.get("parse_note") or "",
             "parse_error": c.get("parse_error") or "", "about_skb": bool(_SKB.search(c["text"] + c["section"])),
             "source_file": src["file"], "sha256": src["sha256"], "encoder": src["encoder"], "embed": src.get("embed") or "",
-            "doc_version": doc["doc_version"]}
+            "text_hash": text_hash(c.get("embed_text", c.get("text"))), "doc_version": doc["doc_version"]}
+
+
+def text_hash(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(re.sub(r"\s+", " ", text or "").strip().encode("utf-8")).hexdigest()[:16]
 
 
 def main() -> None:

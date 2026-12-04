@@ -260,7 +260,18 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
 - 임베딩: `PARSER_EMBED_MODEL`(`skala3-telescope/kf_deberta_ft-finale`)로 띄어쓰기를 되살리기 전 글(`embed_text`)을 넣는다.
 - 문서 본문: 화면에 보일 글(`display_text` 기준).
 - 메타데이터: `embed`(임베딩 모델과 판 `<모델>@<커밋>`. 검색하는 쪽은 같은 모델·판으로 만든 검색어 벡터만 써야 하고, 이 값으로 거른다), `document_key`, `doc_type`(`IR`/`DART`), `corp_code`, `company`, `period`, `rcept_no`, `report_code`, `published_date`·`valid_to`(정수 `YYYYMMDD`),
-  `page`, `section`, `unit_id`, `unit_title`, `block_ids`, `figure_ids`, `table_ids`(이어진 공시 표 ID, 5.2. 없으면 빈 문자열), `kind`(`text`/`table`), `vlm`(VLM 결과가 섞인 조각), `parse_status`·`parse_note`·`parse_error`(4.2, 조각 안에서 가장 나쁜 태그, 오류 종류, 없으면 빈 문자열), `about_skb`, `source_file`, `sha256`, `encoder`, `embed`, `doc_version`(5.4).
+  `page`, `section`, `unit_id`, `unit_title`, `block_ids`, `figure_ids`, `table_ids`(이어진 공시 표 ID, 5.2. 없으면 빈 문자열), `kind`(`text`/`table`), `vlm`(VLM 결과가 섞인 조각), `parse_status`·`parse_note`·`parse_error`(4.2, 조각 안에서 가장 나쁜 태그, 오류 종류, 없으면 빈 문자열), `about_skb`, `source_file`, `sha256`, `encoder`, `embed`, `text_hash`, `doc_version`(5.4).
+- `text_hash`: 조각의 `embed_text`(카드는 본문)에서 연속 공백을 하나로 줄이고 앞뒤 공백을 지운 글의 SHA-256 앞 16자. 분기마다 되풀이되는
+  문단(회계정책, 회사 개요 등)은 기간이 달라도 같은 값이 된다. retrieval이 검색 결과에서 같은 글을 하나로 묶는 데 쓴다(`api-spec.md` 3.5).
+  2026-12-03 로컬 사전 적재 표본(정기공시 63건, 회사별로 고르지 않음, SKT 2건)에서 조각 86,983개 중 33,733개가 같은 회사의 앞선
+  조각과 글이 같았다(31,743개는 다른 분기 보고서). 예: LG유플러스 「II. 사업의 내용 > 7. 기타 참고사항」의 UHD 방송 문단이 2020Q4~2026Q3
+  24개 판에 그대로 있다. 30자 미만 표 머리 조각(`전기말 (단위 : 백만원)` 등) 3,598개도 여기에 든다.
+  지문(5.4)에 넣지 않는다. `embed_text`가 이미 지문에 있어 같은 정보이고, 넣으면 모든 판이 새로 임베딩된다. 이미 적재된 판은 다음 배치의
+  메타데이터 갱신(`_refresh`)이 벡터를 다시 만들지 않고 값만 채운다.
+- #144에 적었던 다른 메타데이터는 아래 값으로 대신한다. 따로 두지 않는다.
+  - `parser_version`: `encoder`(`docling-<판>/<PARSER_VERSION>/enc-<판>`)와 `doc_version`.
+  - `has_table`: `kind = 'table'`(표만 든 조각) 또는 `table_ids`가 비어 있지 않음(표 자리 한 줄이 든 조각).
+  - `note_table`: 주석 표를 빼지 않고 모두 넣는 지금 규칙(5.2)에서는 뜻이 없다. 주석 표인지는 `table_ids`의 묶음 코드(`D8…`)로 안다.
 - 주소: `CHROMA_URL`(예: `http://chroma:8000`). `CHROMA_URL=local`일 때만 `<data_dir>/chroma` 파일을 쓴다. 배치(`loaders.sync.load`)에서
   값이 없으면 문서 적재 단계를 실패로 남긴다(배포의 작업 폴더는 파드가 재시작되면 지워지므로 조용히 로컬에 쓰지 않는다).
   임베딩 모델 환경변수(`PARSER_EMBED_MODEL`)가 없을 때도 같다. 문서 단계를 모두 건너뛰고 `embed`는 비우며 문서 목록은 빈 목록이다(#337).
