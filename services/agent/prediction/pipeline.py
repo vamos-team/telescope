@@ -57,6 +57,9 @@ class DocChunk(BaseModel):
     published_date: date
     text: str = Field(min_length=1)
     values: list[str] | None = None
+    # LLM·인용 가능 목록에 넘길 글. 표 행은 항목·열(분기)·단위를 값에 붙인다(예: "영업이익 4Q24 2,400억원").
+    # 없으면 text와 values를 이어 쓴다. 모델 입력(text·values)은 학습 때 형태 그대로 둔다
+    cite_text: str | None = None
 
 
 class Fetched(NamedTuple):
@@ -263,7 +266,7 @@ def assemble(
         seen.add(key)
         cid = f"c_{len(model_chunks) + 1:03d}"
         # LLM·인용 가능 목록에는 표 행의 값까지 붙여 넘긴다. 항목명만 가면 값을 쓸 수도, 숫자 확인을 통과할 수도 없다
-        chunks[cid] = {"cite": d.cite, "text": " ".join([d.text, *(d.values or [])])}
+        chunks[cid] = {"cite": d.cite, "text": d.cite_text or " ".join([d.text, *(d.values or [])])}
         model_chunks.append({"chunk_id": cid, "source_type": d.source_type, "published_date": d.published_date,
                              "text": d.text, "values": d.values})
     # 최소 입력은 표(재무 격자) 하나와 글 하나다(모델 담당 합의). 글이 없으면 실패시키고 다른 자료로 채우지 않는다
@@ -344,8 +347,50 @@ _CLAUSE_CUT_RE = re.compile(r"[\d,.;·(\n]|에도|지만|으나|는데|면서")
 _NEG = {"-", "−", "△"}
 CONFLICT = "!"  # 명시 부호와 바로 뒤 증감 표현이 반대(-12.9% 증가). 어떤 근거와도 맞지 않는다
 
-# (방향 +/-/!, 값, 단위, 방향이 명시 부호인지). 글에 없으면 None
-Num = tuple[str | None, float, str | None, bool]
+# 숫자 바로 앞 기간(연도, 분기). 모르는 칸은 None
+Period = tuple[int | None, int | None] | None
+# (방향 +/-/!, 값, 단위, 방향이 명시 부호인지, 기간). 글에 없으면 None
+Num = tuple[str | None, float, str | None, bool, Period]
+# 기간 표기와 숫자 사이 최대 글자 수("4Q25 영업이익 2,400억원")
+_PERIOD_SPAN = 20
+_PERIOD_MARK = "\x00"
+
+
+def _period_key(token: str) -> Period:
+    """기간 표기 → (연도, 분기). 날짜(2026-03-18)는 기간으로 보지 않는다."""
+    t = token.replace(" ", "")
+    if m := re.fullmatch(r"(\d{4})Q([1-4])", t):
+        return int(m[1]), int(m[2])
+    if m := re.fullmatch(r"([1-4])Q(\d{2})", t):
+        return 2000 + int(m[2]), int(m[1])
+    if m := re.fullmatch(r"(\d{2}|\d{4})년", t):
+        return (int(m[1]) if len(m[1]) == 4 else 2000 + int(m[1])), None
+    if m := re.fullmatch(r"([1-4])분기", t):
+        return None, int(m[1])
+    return None
+
+
+def _mark_periods(text: str) -> tuple[str, list[tuple[int, Period]]]:
+    """기간 표기를 한 칸으로 지우고(예전과 같은 글), 지운 자리와 기간을 돌려준다.
+
+    붙어 있는 연도·분기(2025년 4분기)는 하나로 합친다.
+    """
+    keys = [_period_key(m.group()) for m in _PERIOD_RE.finditer(text)]
+    marked = re.sub(f" ?{_PERIOD_MARK} ?", _PERIOD_MARK, _HSPACE_RE.sub(" ", _PERIOD_RE.sub(_PERIOD_MARK, text)))
+    spots: list[tuple[int, Period]] = []
+    for pos, key in zip((i for i, ch in enumerate(marked) if ch == _PERIOD_MARK), keys):
+        if spots and spots[-1][0] >= pos - 2 and spots[-1][1] and key:
+            prev = spots.pop()[1]
+            key = (key[0] or prev[0], key[1] or prev[1])
+        spots.append((pos, key))
+    return marked.replace(_PERIOD_MARK, " "), spots
+
+
+def _same_period(p: Period, ap: Period) -> bool:
+    """글과 근거 모두 기간을 적었으면 연도·분기 중 양쪽에 있는 칸이 같아야 한다."""
+    if p is None or ap is None:
+        return True
+    return all(a is None or b is None or a == b for a, b in zip(p, ap))
 
 
 def _unit(rest: str) -> tuple[str | None, int]:
@@ -380,10 +425,16 @@ def numbers(text: str) -> set[Num]:
 
     방향: 명시 부호가 먼저다. 바로 뒤 증감 표현이 부호와 반대면 CONFLICT다.
     부호가 없으면 숫자 뒤 증감 표현, 없으면 같은 절 안 숫자 앞의 증감 표현(증가해 12.9%)을 쓴다.
+    기간: 숫자 바로 앞(20자 안, 사이에 다른 숫자 없음)의 기간 표기(4Q25, 2025Q4, 2025년 4분기).
     """
-    text = _HSPACE_RE.sub(" ", _PERIOD_RE.sub(" ", text))
+    text, spots = _mark_periods(text)
     out: set[Num] = set()
+    prev_end = 0
     for m in _NUM_RE.finditer(text):
+        # 매치는 숫자 앞 공백부터 잡힐 수 있어 숫자 자체(그룹 4)의 시작으로 본다
+        period = next((k for pos, k in reversed(spots)
+                       if prev_end <= pos < m.start(4) and m.start(4) - pos <= _PERIOD_SPAN), None)
+        prev_end = m.end()
         sign1, currency, sign2, value = m.groups()
         sign = sign1 or sign2
         rest = text[m.end():]
@@ -398,7 +449,7 @@ def numbers(text: str) -> set[Num]:
             before = text[: m.start()]
             cut = max((c.end() for c in _CLAUSE_CUT_RE.finditer(before)), default=0)
             direction = after or _word_direction(before[cut:][-20:], last=True)
-        out.add((direction, float(value.replace(",", "")), unit, explicit))
+        out.add((direction, float(value.replace(",", "")), unit, explicit, period))
     return out
 
 
@@ -419,12 +470,14 @@ def unsupported(text: str, allowed: set[Num]) -> bool:
     값이 같아야 한다. 글과 근거 모두 방향이 있으면 같아야 하고(-12.9% ↔ 12.9% 감소·감소해 12.9%는 같음,
     12.9% 증가·증가해 12.9%는 다름), 부호와 증감 표현이 서로 반대인 글(-12.9% 증가)은 늘 걸린다.
     부호 없는 근거(양수)에 명시적 음수(-590.7)를 쓰면 다르다.
+    글과 근거 모두 숫자 앞에 기간을 적었으면 같아야 한다(근거 "4Q24 2,400억원"으로 "4Q25 2,400억원"을 쓸 수 없다).
     글에 단위를 쓰면 근거의 단위 전체와 같아야 한다(모르는 단위·띄어 쓴 단위·앞에 붙은 통화 기호도 단위로 본다).
     ponytail: 단위 환산은 하지 않는다(590.7십억원 ≠ 5,907억원). 근거와 같은 단위로 쓰게 프롬프트가 지시한다.
     """
     return any(
-        not any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) for ad, av, au, _ in allowed)
-        for d, v, u, ex in numbers(text)
+        not any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) and _same_period(p, ap)
+                for ad, av, au, _, ap in allowed)
+        for d, v, u, ex, p in numbers(text)
     )
 
 

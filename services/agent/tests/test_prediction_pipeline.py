@@ -627,3 +627,34 @@ def test_bypass_keeps_only_most_recent_llm_max_chunks():
     assert f"기사 문장 {P.LLM_MAX_CHUNKS - 2}번" in cited and f"기사 문장 {P.LLM_MAX_CHUNKS - 1}번" not in cited
     assert result["meta"]["signals"]["bypass"]["chunks"] == P.LLM_MAX_CHUNKS + 6  # 자르기 전 후보 수
     assert any(f"{P.LLM_MAX_CHUNKS}개만 LLM에" in w for w in result["meta"]["warnings"])
+
+
+def test_ir_table_numbers_are_bound_to_their_quarter_and_unit():
+    """리뷰 #403 Major 1: 다른 분기 값을 쓴 질문은 빠지고, 단위까지 정확히 쓴 질문은 남는다."""
+    from prediction.sources import table_chunks
+
+    table = {"doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]",
+             "row_labels": ["", "매출", "영업이익", "(단위: 억원)"],
+             "rows": [["", "4Q24", "4Q25"], ["매출", "44,000", "45,100"], ["영업이익", "2,400", ""], ["(단위: 억원)", "", ""]]}
+    wrong = _question(topic="수익성", q="4Q25 영업이익 2,400억원의 지속 가능성은?", why="", cite=["[doc:41]"])
+    right = _question(topic="외형 성장", q="4Q25 매출 45,100억원 성장의 동인은?", why="", cite=["[doc:41]"])
+    llm = FakeLLM(_draft(wrong, right))
+    result = P.run_prediction(
+        CTX, PAYLOAD, predict=NoModel(), backend="fake", llm=llm, fin_source=lambda ctx, dv: _rows(),
+        doc_source=lambda ctx, allowed, claims: table_chunks(table), target=TARGET, bypass_max_chunks=1)
+    assert [q["q"] for q in result["questions"]] == [right["q"]]
+    assert result["meta"]["droppedQuestions"] == 1
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("4Q25 매출 45,100억원", True),
+    ("2025년 4분기 매출 45,100억원", True),  # 붙어 있는 연도·분기는 하나로 읽는다
+    ("매출 45,100억원", True),  # 글에 기간이 없으면 기간은 보지 않는다
+    ("4Q24 매출 45,100억원", False),
+    ("2024년 4분기 매출 45,100억원", False),
+    ("4Q24 대비 4Q25 매출 45,100억원", True),  # 숫자 바로 앞 기간을 본다
+    ("4Q25 영업이익 2,400억원", False),
+])
+def test_number_period_must_match_when_both_sides_have_one(text, ok):
+    allowed = P.numbers("영업이익 4Q24 2,400억원, 매출 4Q24 44,000억원, 4Q25 45,100억원")
+    assert P.unsupported(text, allowed) is not ok

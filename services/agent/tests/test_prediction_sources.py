@@ -131,6 +131,16 @@ def test_table_rows_become_ir_table_chunks():
     chunks = S.table_chunks(TABLE)
     assert [(c.source_type, c.text, c.values) for c in chunks] == [
         ("IR_TABLE", "매출", ["44,000", "45,100"]), ("IR_TABLE", "영업이익", ["2,400"])]
+    # LLM·인용 가능 목록에는 칸마다 열(분기)과 표 단위를 붙인다. 빈 칸(영업이익 4Q25)은 만들지 않는다
+    assert [c.cite_text for c in chunks] == ["매출 4Q24 44,000억원, 4Q25 45,100억원", "영업이익 4Q24 2,400억원"]
+
+
+def test_table_cells_give_column_and_unit_first():
+    """retrieval이 cells(열 경로·칸 단위)를 주면 그것을 쓴다. 비율 열에는 표 단위를 붙이지 않는다."""
+    table = {**TABLE, "unit": "십억원", "row_labels": ["", "매출"], "rows": [["", "3Q25", "YoY"], ["매출", "4,510", "1.2"]],
+             "cells": [{"r": 1, "c": 1, "col_path": ["2025", "3Q25"], "unit": None},
+                       {"r": 1, "c": 2, "col_path": ["YoY"], "unit": "%"}]}
+    assert [c.cite_text for c in S.table_chunks(table)] == ["매출 2025 3Q25 4,510십억원, YoY 1.2%"]
 
 
 def test_doc_source_searches_each_claim_once_in_target_company_and_opens_tables():
