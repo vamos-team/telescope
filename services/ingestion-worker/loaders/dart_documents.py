@@ -9,7 +9,7 @@ import zipfile
 from datetime import timedelta
 from pathlib import Path
 
-from loaders import repair
+from loaders import note_cells, repair
 from loaders.ir_documents import (COMPANIES, MODEL_ENV, ROOT, _collection, _env, _sha256, _write, changed,
                                   chunks, document_item, store)
 from parsers.encoder import ENCODER_VERSION, encode_or_fallback
@@ -24,6 +24,12 @@ _ROLE = re.compile(r"role-([A-Z]\d{6}[a-z]?)$")
 _BLANK = {"", "-", "－", "―", "–", "—"}
 _TABLE_ID = re.compile(r"D\d{6}")
 _SERVED = re.compile(r"D[2-5]\d{4}[05]")
+_SERVED_NOTE = re.compile(r"D8\d{4}[05]")
+_DEFINITION = re.compile(r"^\[[A-Z]\d{6}[a-z]?\]\s*(.*?)\s*(?:\|.*)?$")
+_NOTE_SECTION = {"D-0-3-3-0": "consolidated", "D-0-3-5-0": "separate"}
+_NOTE_START = re.compile(r"(?:^|(?<=[\s.]))(\d{1,3})(?:-(\d{1,3}))?(\.)?\s+(?=[가-힣A-Za-z(])")
+_NOTE_GAP = 3
+_BASIS_SUFFIX = re.compile(r"\s*-\s*(연결|별도)\s*$")
 _STATEMENT_KO = {"2": "재무상태표", "3": "손익계산서", "4": "포괄손익계산서", "5": "현금흐름표"}
 _SCOPE_AXIS = "ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis"
 _CONSOLIDATED = "ifrs-full_ConsolidatedMember"
@@ -75,8 +81,9 @@ def known(con, rcept_no: str) -> dict:
     q = lambda sql: con.execute(sql, [rcept_no]).fetchall()
     statements = q("SELECT role_code, kind, scope, doc_table_no FROM stmt.statement WHERE rcept_no = ?")
     facts, values = served(con, rcept_no)
-    return {"roles": {m.group(1) for (uri,) in q("SELECT role_uri FROM main.role WHERE rcept_no = ?")
-                      if (m := _ROLE.search(uri))},
+    roles = {m.group(1): definition for uri, definition in q("SELECT role_uri, definition FROM main.role WHERE rcept_no = ?")
+             if (m := _ROLE.search(uri))}
+    return {"roles": set(roles), "titles": roles,
             "statements": {(kind, scope): code for code, kind, scope, _ in statements},
             "doc_tables": {no: code for code, _, _, no in statements if no is not None},
             "facts": facts, "values": values}
@@ -84,10 +91,12 @@ def known(con, rcept_no: str) -> dict:
 
 def served(con, rcept_no: str) -> tuple[dict[str, set], dict[str, set]]:
     q = lambda sql, *args: con.execute(sql, [*args]).fetchall()
-    roles = {m.group(1): uri for (uri,) in q("SELECT role_uri FROM main.role WHERE rcept_no = ?", rcept_no)
-             if (m := _ROLE.search(uri)) and _SERVED.fullmatch(m.group(1))}
+    all_roles = {m.group(1): uri for (uri,) in q("SELECT role_uri FROM main.role WHERE rcept_no = ?", rcept_no)
+                 if (m := _ROLE.search(uri))}
+    roles = {c: u for c, u in all_roles.items() if _SERVED.fullmatch(c)}
+    facts, values = note_cells.served(con, rcept_no, {c: u for c, u in all_roles.items() if _SERVED_NOTE.fullmatch(c)})
     if not roles:
-        return {}, {}
+        return facts, values
     rows: dict[str, set] = {}
     for uri, parent, child, label in q("""SELECT role_uri, parent, child, preferred_label FROM main.presentation
                                           WHERE rcept_no = ?""", rcept_no):
@@ -110,8 +119,6 @@ def served(con, rcept_no: str) -> tuple[dict[str, set], dict[str, set]]:
             {plain.replace("FROM main.fact_numeric n", "FROM main.fact_annotation a JOIN main.fact_numeric n USING (rcept_no, seq)")}
               AND a.role_uri IS NOT NULL""", _CONSOLIDATED, _SCOPE_AXIS, rcept_no, _SCOPE_AXIS):
         shown.setdefault((uri, scope), set()).add((ptype, start if ptype == "duration" else None, end))
-    facts: dict[str, set] = {}
-    values: dict[str, set] = {}
     for code, uri in roles.items():
         scope = _SEPARATE if code.endswith("5") else _CONSOLIDATED
         have = by_scope.get(scope, {})
@@ -140,12 +147,65 @@ def pointers(doc: dict, have: dict | None) -> tuple[dict[str, dict], dict[str, s
         if not role or role not in have["roles"] or not _TABLE_ID.fullmatch(role):
             continue
         table_id = f"{doc['source']['rcept_no']}:{role}"
-        if _SERVED.fullmatch(role) and _covered(t, have, role):
-            replaced[b["id"]] = {"table_id": table_id,
-                                 "title": f"{'별도' if role.endswith('5') else '연결'} {_STATEMENT_KO[role[1]]}"}
+        if (_SERVED.fullmatch(role) or _SERVED_NOTE.fullmatch(role)) and _covered(t, have, role):
+            replaced[b["id"]] = {"table_id": table_id, "title": _pointer_title(role, have)}
         else:
             linked[b["id"]] = table_id
     return replaced, linked
+
+
+def _pointer_title(role: str, have: dict) -> str:
+    basis = "별도" if role.endswith("5") else "연결"
+    if role[1] in _STATEMENT_KO:
+        return f"{basis} {_STATEMENT_KO[role[1]]}"
+    m = _DEFINITION.match((have.get("titles") or {}).get(role) or "")
+    return f"{basis} 주석 {_BASIS_SUFFIX.sub('', m.group(1)).strip() if m else role}"
+
+
+def note_keys(doc: dict) -> dict[str, tuple[str, str]]:
+    notes: dict[str, list[tuple[tuple[tuple[int, int], ...], list[str], bool]]] = {}
+    for b in doc.get("blocks") or []:
+        code = (b.get("marks") or {}).get("section_code")
+        if code not in _NOTE_SECTION:
+            continue
+        if code not in notes:
+            notes[code] = [(((0, 0),), [], True)]
+            continue
+        seq = notes[code]
+        if b["kind"] == "table":
+            seq[-1][1].append(b["id"])
+            continue
+        text = re.sub(r"\s+", " ", (b.get("text") or "").replace("&cr;", " ")).strip()
+        cur, found, back = seq[-1][0][-1], [], False
+        for m in _NOTE_START.finditer(text):
+            no = (int(m.group(1)), int(m.group(2) or 0))
+            if not (m.group(3) or m.group(2)):
+                continue
+            if _next_note(found[-1] if found else cur, no):
+                found.append(no)
+            elif no[0] < cur[0]:
+                back = True
+        if found and b["kind"] == "heading":
+            seq.append((tuple(found), [], True))
+        elif found:
+            seq.append(((found[-1],), [], True))
+        elif back and seq[-1][2]:
+            seq.append((seq[-1][0], [], False))
+    out = {}
+    for code, seq in notes.items():
+        seq = [s for s in seq if s[2]]
+        for i, (nos, blocks, _) in enumerate(seq):
+            after = seq[i + 1][0][0] if i + 1 < len(seq) else None
+            if nos[0][0] and (after is None or after[0] <= nos[-1][0] + 1):
+                key = ", ".join(f"{a}-{b}" if b else str(a) for a, b in nos)
+                out.update({bid: (key, _NOTE_SECTION[code]) for bid in blocks})
+    return out
+
+
+def _next_note(cur: tuple[int, int], no: tuple[int, int]) -> bool:
+    if no[0] == cur[0]:
+        return cur[1] < no[1] <= cur[1] + 1 + (cur[1] == 0)
+    return cur[0] < no[0] <= cur[0] + _NOTE_GAP and no[1] <= 1
 
 
 def _marked_role(t: dict, have: dict) -> str | None:
