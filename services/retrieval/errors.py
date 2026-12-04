@@ -52,6 +52,12 @@ class InvalidScope(RetrievalError):
     code = "INVALID_SCOPE"
 
 
+class Busy(RetrievalError):
+    """조회가 밀려 정해진 시간 안에 시작하지 못했다. 잠시 뒤 다시 부르면 된다."""
+    status_code = 503
+    code = "BUSY"
+
+
 class DocumentsUnavailable(RetrievalError):
     """문서 검색 저장소(Chroma)가 설정되지 않았거나 열리지 않는다."""
     status_code = 503
