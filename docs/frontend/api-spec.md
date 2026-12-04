@@ -44,7 +44,8 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 자료 검색 · 인사이트 탭         | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
 | 자료 검색 · 회사 재무 탭 | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard` | `local/dashboard.ts` `panelOf`, `LAYOUT` |
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
-| 자료 검색 · 통합 검색          | IR·AR · 뉴스 검색                                             | `GET /documents?kind=ir,ar`, `GET /documents?kind=news`                     | `api.searchDocs`                                                     |
+| 자료 검색 · IR·공시 탭          | 회사 × 분기 둘러보기 목록                                         | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
+| 자료 검색 · 통합 검색          | IR·AR · 뉴스 검색                                             | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news`      | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
 | 자료 검색 · 인사이트           | 3사 비교 인사이트(분기)                                            | `GET /insights`                                                             | `api.analysis.insights`, `api.peerFacts`                             |
 | 자료 검색 · 인사이트           | 연간 인사이트                                                   | `GET /dashboard` (인사이트 패널)                                                  | `local/dart.ts` `ANNUAL_INSIGHTS`                                    |
@@ -622,15 +623,16 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `doc`       | 문서 (아래)                        | Doc    |
 | `why`       | 찾은 이유 (`회사 SKT · 제목: 1분기`)     | string |
 
-`Doc`: `{ id, kind, company, title, publisher, date, summary, figures: [{ label, value, unit, period }], url, tags, uploaded, img? }`. `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR · 잠정실적은 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`, 서버 제목 `2026년 1분기`도 `1Q26`).
+`Doc`: `{ id, kind, company, title, publisher, date, summary, figures: [{ label, value, unit, period }], url, tags, uploaded, img?, documentKey? }`. `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `documentKey`(#399)는 공용 문서 키(`dart:<rceptNo>`, `ir:<corpCode>:<YYYY>Q<n>`, `prelim:<rceptNo>`, 업로드는 `null`)로, 화면이 분기 판정과 공시 원문 카드의 `재무제표 보기`(접수번호로 4.2 표 조회)에 우선 사용한다. `documentKey`가 없으면 제목(`1Q26`, `2026년 1분기`, `(2026.09)` 등)에서 분기를 읽는다. `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR · 잠정실적은 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`).
 
-서버는 `id`를 숫자로, 공용 문서의 `summary`를 `null`로 줄 수 있다. 화면은 받은 곳(`sync/http.ts` `toDoc`) 한 군데에서 `id`를 문자열로, 빈 `summary` · `figures` · `tags`를 `""` · `[]`로 맞춘다. 요약이 없으면 목록은 제목 · 회사 · 발행일만 보인다.
+서버는 `id`를 숫자로, 공용 문서의 `summary`를 `null`로 줄 수 있다. 화면은 받은 곳(`sync/http.ts` `toDoc`) 한 군데에서 `id`를 문자열로, 빈 `summary` · `figures` · `tags`를 `""` · `[]`로 맞춘다. 요약이 없으면 목록은 제목 · 회사 · 발행일을, 문서 카드는 빈 단락 대신 분기 · 종류 한 줄을 보여 준다.
 
-**연결 상태 (#382).** 서버 공시 모드(`VITE_FILING_SYNC=server`)에서:
+**연결 상태 (#382 · #400).** 서버 공시 모드(`VITE_FILING_SYNC=server`)에서:
 
 | 화면 | 호출 | 상태 |
 | --- | --- | --- |
-| 통합 검색 · 추천 검색어의 IR·AR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 검색은 결과만 돌려주고, 캔버스에 올리는 순간(끌기 시작 · 두 번 누르기) 고른 문서만 `api.docs`에 등록한다(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어는 후보를 4개씩 차례로 검사하고 공시 · IR·AR · 뉴스 칸이 모두 차면 멈추며(#417), 이미 찬 칸은 뒤 후보에서 검색하지 않는다. 후보 · 칸별 결과 개수는 패널이 떠 있는 동안 재사용한다. 공시 원문 · 잠정실적은 꼬리표로 구분 |
+| `IR·공시` 탭 둘러보기(회사 × 분기 표) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 회사 필터 · 기준 시점 이후 분기/문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
+| 통합 검색 · 추천 검색어의 IR·AR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 `회사 + 종류` 한 줄로 묶고 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
 | 통합 검색의 뉴스 묶음 | 없음 | 예시 데이터(`local/data.json`). 서버 뉴스 적재(#322) 전. 제목 옆 `예시` 표시 |
 | 인사이트 탭 관련 뉴스(`api.recommend`) | 없음 | 예시 데이터. 서버에 캔버스 기준 추천(`canvasId`)이 없다. 제목 옆 `예시` 표시 |
 
