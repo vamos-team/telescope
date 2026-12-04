@@ -114,8 +114,7 @@ flowchart LR
 
 | 세부 종류 (탭) | 패널 | 수 | 범위 |
 |---|---|---|---|
-| DART | `yoy_heat` (~~`asset`~~ 제외) | 1 | SKT 연결 |
-| 회사 재무 · 맨 위 | `kpis`, `op_bridge`, `peer_scatter`, `cash_bridge`, `capex_ratio` | 5 | SKT 연결, 산점도만 3사 |
+| 회사 재무 · 맨 위 | `kpis`, `op_bridge`, `peer_scatter`, `cash_bridge`, `capex_ratio`, `yoy_heat` (~~`asset`~~ 제외, 기존 `DART` 탭 통합 #386) | 6 | SKT 연결, 산점도만 3사 |
 | 회사 재무 · 손익 | 연간 `pl_rev`, `pl_op`, `pl_opm`, `pl_opex_mix`, `pl_opex_tree`, `pl_table` / 분기 `plq_rev`, `plq_op`, `plq_opm`, `plq_sep` | 10 | SKT 연결, `plq_sep`만 SKT 단독 |
 | 회사 재무 · 재무상태 | `bs_le`, `bs_dr`, `bs_cur`, `bs_assets`, `bs_sep_dr`, `bs_table` | 6 | SKT 연결, `bs_sep_dr`만 단독 |
 | 회사 재무 · 현금흐름 | `cf_act`, `cf_fcf`, `cf_cash`, `cf_table` (~~`cf_dps`~~ 제외) | 4 | SKT 연결 |

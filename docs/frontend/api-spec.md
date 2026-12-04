@@ -42,7 +42,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 캔버스 (C10)              | 카드·연결·메모 조작, 표 생성 · 시각화 생성                                | `POST /canvases/{id}/events`                                                | `api.postEvents`                                                     |
 | 왼쪽 사이드바                | 메모 목록 (카드 메모 · 메모 카드 · 선 메모)                              | (캔버스 상태에서 계산, API 없음)                                                       | `cardTitle`, `notes`                                                 |
 | 자료 검색 · 인사이트 탭         | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
-| 자료 검색 · 회사 재무 · DART 탭 | 대시보드 패널 (KPI · 차트 · 표 · 자산 계정)                            | `GET /dashboard`                                                            | `local/dashboard.ts` `panelOf`, `LAYOUT`                             |
+| 자료 검색 · 회사 재무 탭 | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard` | `local/dashboard.ts` `panelOf`, `LAYOUT` |
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
 | 자료 검색 · 통합 검색          | IR·AR · 뉴스 검색                                             | `GET /documents?kind=ir,ar`, `GET /documents?kind=news`                     | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
@@ -528,7 +528,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 4.4 `GET /api/v1/dashboard`
 
-자료 검색 `회사 재무` · `DART` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. 화면 탭 `DART`는 `layout.dash`(히트맵. 자산 계정은 MVP에서 뺌, `docs/frontend/canvas-cards.md` D30), `회사 재무`는 맨 위 고정 `layout.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비)과 하위 탭 `fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `layout.insights`(연간 인사이트. MVP는 배당 인사이트를 뺀 2개, D30)다.
+자료 검색 `회사 재무` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. `회사 재무`는 맨 위 고정 `LAYOUT.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비 · 주요 지표 전년 대비 증감 히트맵. 자산 계정은 MVP에서 뺌, `docs/frontend/canvas-cards.md` D30, 기존 `DART` 탭은 #386에서 통합)과 하위 탭 `LAYOUT.fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `LAYOUT.insights`(연간 인사이트. MVP는 배당 인사이트를 뺀 2개, D30)다.
 
 서버는 차트가 아니라 **지표 값 목록**만 돌려준다. 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `services/frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 캔버스 오른쪽 사이드바: 자료 검색 (하단 도구 "자료 추가", ⌘K)
-// - 위 탭 3개: 회사 재무(주요 지표 · 영업이익 증감 요인 + 손익 · 재무상태 · 현금흐름 · 설비투자 · 동종사 비교) / DART(3사 산점도 · 현금 증감 · CapEx 비율 · 히트맵 · 자산 계정) / 인사이트(3사 비교 + 관련 뉴스)
+// - 위 탭 2개: 회사 재무(주요 지표 · 영업이익 증감 요인 · 3사 산점도 · 현금 증감 · CapEx/감가상각비 · 주요 지표 전년 대비 증감 히트맵 + 손익 · 재무상태 · 현금흐름 · 설비투자 · 동종사 비교) / 인사이트(연간 인사이트 + 관련 뉴스)
 // - 아래 고정 검색창: 입력하는 즉시 통합 검색(공시 재무 데이터 + IR·AR + 뉴스, 실제 서비스는 임베딩 검색 자리). Esc = 검색 지우고 탭 화면으로
 // - 검색창을 고르고 검색어가 없으면 검색창 위에 추천 검색어 3개 팝업(탭 · 탭 내용은 그대로). 입력하거나 선택이 풀리면 사라짐 (검색 결과는 Esc 전까지 유지)
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
@@ -9,7 +9,7 @@ import { ref, watch, computed } from "vue";
 import { api, docTitle, filingAfterCutoff, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { FILING_SYNC_MODE } from "../sync/config";
-import { LAYOUT, panelOf } from "../local/dashboard";
+import { LAYOUT, SOURCE_TABS, panelOf, type SourceTab } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
 import DataInputDialog from "./DataInputDialog.vue";
@@ -22,9 +22,8 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: []; add: [items: Pick[]]; example: [] }>();
 const cv = useCanvas();
 const A = api.analysis;
-const TABS = [["fin", "회사 재무"], ["dash", "DART"], ["insight", "인사이트"]] as const;
-type Tab = typeof TABS[number][0];
-const tab = ref<Tab>("fin"), ftab = ref("pl"), period = ref<"y" | "q">("y");
+const TABS = SOURCE_TABS;
+const tab = ref<SourceTab>("fin"), ftab = ref("pl"), period = ref<"y" | "q">("y");
 const q = ref(""), sq = ref(""), input = ref<HTMLInputElement>(), inputOpen = ref(false), focused = ref(false);
 const dart = ref<SearchResult[]>([]), irar = ref<Doc[]>([]), found = ref<Doc[]>([]);
 const pickedVer = ref<Record<string, string>>({});
@@ -197,18 +196,6 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
             </article>
             <p v-if="st.news === 'error'" class="none">뉴스를 불러오지 못했습니다.</p>
             <p v-else-if="!found.length" class="none">{{ st.news === "loading" ? "찾는 중…" : "맞는 뉴스가 없습니다." }}</p>
-          </div>
-        </template>
-
-        <!-- DART -->
-        <template v-else-if="tab === 'dash'">
-          <div class="sech first"><h3>DART <small>SK텔레콤 017670 · 2021–2025 · DART 공시, 단위 억원</small></h3></div>
-          <div class="dgrid dart">
-            <section v-for="id in LAYOUT.dash" :key="id" class="dk" :class="span(id)" v-bind="pk(dashPick(id))">
-              <span class="lk">대시보드</span>
-              <header><b>{{ panelOf(id)!.title }}</b><span class="tag">{{ panelOf(id)!.sub }}</span></header>
-              <DashPanel :panel="id" />
-            </section>
           </div>
         </template>
 
