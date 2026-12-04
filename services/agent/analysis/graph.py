@@ -16,7 +16,7 @@ from analysis.llm import LLM
 from analysis.nodes.claims import extract_claims
 from analysis.nodes.compute import compute
 from analysis.nodes.expand import expand
-from analysis.nodes.judge import judge
+from analysis.nodes.judge import DEADLINE_WARNING, judge
 from analysis.nodes.search import search
 from analysis.nodes.verify import verify
 from analysis.nodes.write import write
@@ -25,7 +25,6 @@ from analysis.state import MAX_RETRIES, AnalysisState
 
 # 판정 회차의 동시 호출 수와 전체 실행 시간 상한은 [미정](설계 문서 11장). 상한은 기본으로 두지 않는다
 DEFAULT_MAX_CONCURRENCY = 4
-DEADLINE_WARNING = "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다."
 
 
 def retry_ids(state: AnalysisState) -> list[str]:
@@ -45,13 +44,15 @@ def _decide(state: AnalysisState, deadline_seconds: float | None) -> dict[str, A
     return {"pending": pending}
 
 
-def _to_judges(state: AnalysisState) -> list[Send]:
+def _to_judges(state: AnalysisState, deadline_seconds: float | None = None) -> list[Send]:
     user_input = state["payload"].get("user_input")
     lines = state.get("lines") or {}
+    # 판정 노드가 시작할 때 상한을 다시 본다. 한 회차가 동시 호출 수보다 많아 여러 묶음으로 나뉘어도 뒤 묶음은 멈춘다
+    deadline_at = None if deadline_seconds is None else state["started"] + deadline_seconds
     return [
         Send("judge", {"claim": state["claims"][cid],
                        "lines": {c: lines[c] for c in state["claims"][cid]["candidates"]},
-                       "userInput": user_input})
+                       "userInput": user_input, "deadlineAt": deadline_at})
         for cid in state.get("pending") or []
     ]
 
@@ -71,7 +72,7 @@ def build_graph(llm: LLM, sources: Sources, deadline_seconds: float | None = Non
     g.add_edge("expand", "compute")
     g.add_edge("compute", "extract_claims")
     g.add_conditional_edges("extract_claims", lambda s: "search" if s.get("pending") else "write", ["search", "write"])
-    g.add_conditional_edges("search", _to_judges, ["judge"])
+    g.add_conditional_edges("search", partial(_to_judges, deadline_seconds=deadline_seconds), ["judge"])
     g.add_edge("judge", "decide")
     g.add_conditional_edges("decide", lambda s: "search" if s.get("pending") else "write", ["search", "write"])
     g.add_edge("write", "verify")

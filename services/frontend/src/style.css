@@ -6,7 +6,7 @@
   --t-strong:#191F28; --t:#333D4B; --t-sub:#4E5968; --t-cap:#6B7684; --t-ph:#8B95A1;
   --primary:#3617CE; --primary-press:#2A10A8; --primary-text:#3617CE; --primary-weak:rgba(54,23,206,.09); --on-primary:#FFFFFF;
   --red:#D22030; --yel:#8A5A00; --yel-weak:rgba(255,195,66,.30); --green:#027A4A; --green-weak:rgba(3,178,108,.12);
-  --s1:#6250D6; --s2:#EB6834; --s3:#1BAF7A; --s4:#EDA100;
+  --s1:#6250D6; --s2:#EB6834; --s3:#1BAF7A; --s4:#EDA100; --co-lgu:#CC1B74;
   --icon:#A2ABB5; --icon-on:#6B7684; --logo:#7B68E8;  /* 아이콘: 글자보다 연하게 */
   --dim:rgba(0,0,0,.5); --shadow:0 2px 10px rgba(0,27,55,.08); --shadow-pop:0 12px 40px rgba(0,0,0,.18);
   --edge-link:#7B8494; --edge-link-sel:#6D28D9;
@@ -18,7 +18,7 @@
   --t-strong:#F2F2F6; --t:#DADAE2; --t-sub:#B4B4C0; --t-cap:#9696A4; --t-ph:#76768A;
   --primary:#6A55F2; --primary-press:#5A44E6; --primary-text:#A99BFF; --primary-weak:rgba(140,123,255,.16);
   --red:#FF8A8F; --yel:#F5C451; --yel-weak:rgba(255,195,66,.18); --green:#4FD39A; --green-weak:rgba(3,178,108,.18);
-  --s1:#9085E9; --s2:#D95926; --s3:#199E70; --s4:#C98500;
+  --s1:#9085E9; --s2:#D95926; --s3:#199E70; --s4:#C98500; --co-lgu:#F065A8;
   --icon:#6E6E80; --icon-on:#A4A4B2; --logo:#9C8CF5;
   --dim:rgba(0,0,0,.62); --shadow:0 2px 10px rgba(0,0,0,.35); --shadow-pop:0 12px 40px rgba(0,0,0,.5);
   --edge-link:#8C94A6; --edge-link-sel:#A99BFF;
@@ -80,8 +80,8 @@ small{color:var(--t-cap);font-size:12px}
 .cmp{border-top:3px solid var(--primary-text)}
 [data-co="SKT"] .co,.co[data-co="SKT"]{background:color-mix(in srgb,var(--s1) 14%,transparent);color:var(--s1)}
 [data-co="KT"] .co,.co[data-co="KT"]{background:color-mix(in srgb,var(--s2) 14%,transparent);color:var(--s2)}
-[data-co="LGU+"] .co,.co[data-co="LGU+"]{background:color-mix(in srgb,var(--s3) 14%,transparent);color:var(--s3)}
-[data-co="SK브로드밴드"] .co,.co[data-co="SK브로드밴드"]{background:color-mix(in srgb,var(--s4) 16%,transparent);color:var(--s4)}
+[data-co="LGU+"] .co,.co[data-co="LGU+"]{background:color-mix(in srgb,var(--co-lgu) 14%,transparent);color:var(--co-lgu)}
+[data-co="SK브로드밴드"] .co,.co[data-co="SK브로드밴드"],[data-co="SKB"] .co,.co[data-co="SKB"]{background:color-mix(in srgb,var(--s4) 16%,transparent);color:var(--s4)}
 .cmp .co{background:var(--primary-weak);color:var(--primary-text)}
 
 /* 카드 안 표 */
@@ -128,14 +128,29 @@ tr:hover .rm{visibility:visible}
 .overlay>header h2{margin:0;font-size:18px;font-weight:700;color:var(--t-strong)}
 .overlay>header h2 small{margin-left:6px;font-size:13px;font-weight:400}
 .overlay>header p{grid-column:1;margin:2px 0 0;font-size:12.5px;color:var(--t-cap)}
-.overlay>header button{grid-column:2;grid-row:1/3;height:36px;padding:0 14px;border-radius:var(--r-md);background:var(--hover);color:var(--t-sub);font-weight:700;font-size:13px}
-.cols{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 24px 14px;font-size:12.5px;color:var(--t-cap)}
+.overlay>header .x{grid-column:2;grid-row:1/3;width:34px;height:34px;border-radius:var(--r-md);background:none;color:var(--t-cap);font-size:16px}
+.overlay>header .x:hover{background:var(--hover);color:var(--t-strong)}
+.cols{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:0 24px 14px;font-size:12.5px;color:var(--t-cap)}
+.cols .tlab{font-size:12.5px;color:var(--t-cap);white-space:nowrap}
+.cols .per-group,.cols .col-picks{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .cols label{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:999px;background:var(--bg-grey);color:var(--t);cursor:pointer}
 .cols input{accent-color:var(--primary)}
+.cols .unit-seg{margin-left:auto;flex:none;align-items:center;gap:2px}
+.cols .unit-seg button{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 10px;border-radius:var(--r-sm);background:none;color:var(--t-sub);font-size:12px;font-weight:500;white-space:nowrap}
+.cols .unit-seg button[aria-pressed="true"]{background:var(--surface);color:var(--t-strong);font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.09)}
+.overlay-notice{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 24px 12px;padding:9px 12px;border-radius:var(--r-md);background:var(--yel-weak);border:1px solid color-mix(in srgb,var(--yel) 32%,transparent);font-size:12.5px;color:var(--t-strong)}
+.overlay-notice b{color:var(--yel);font-weight:700}
+.overlay-notice span{color:var(--t-sub)}
+.overlay .caps{padding:0 24px 10px}
+.cap{margin:4px 0 0;font-size:12px;color:var(--t-cap)}
 .overlay .body{flex:1;overflow:auto;padding:0 24px 16px;border-top:1px solid var(--line)}
-.cap{margin:12px 0 0;font-size:12px;color:var(--t-cap)}
-table.raw{width:100%;margin-top:12px;font-size:13px;user-select:none}
-table.raw th{position:sticky;top:0;background:var(--side);color:var(--t-cap);font-weight:500;font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}
+.overlay .body .empty{display:grid;justify-items:center;gap:10px;margin:48px auto;text-align:center;font-size:13.5px;color:var(--t-cap)}
+.overlay .body .empty p{margin:0}
+.overlay .body .empty .retry{height:32px;padding:0 14px;border-radius:var(--r-sm);background:var(--hover);color:var(--t-strong);font-size:12.5px;font-weight:700}
+.overlay .body .empty .retry:hover{background:var(--bg-grey)}
+table.raw{width:100%;margin-top:0;border-collapse:separate;border-spacing:0;font-size:13px;user-select:none}
+table.raw thead{position:sticky;top:0;z-index:2}
+table.raw th{background:var(--side);color:var(--t-cap);font-weight:500;font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}
 table.raw th.lab{text-align:left}
 table.raw td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:pre;color:var(--t-strong)}
 table.raw td.lab{text-align:left;color:var(--t)}
@@ -147,8 +162,9 @@ table.raw tr.s td{background:var(--primary-weak)}
 .overlay>footer{display:flex;align-items:center;gap:8px;padding:14px 24px;border-top:1px solid var(--line)}
 .overlay>footer span{margin-right:auto;font-size:13px;color:var(--t-sub)}
 .overlay>footer button{height:38px;padding:0 16px;border-radius:var(--r-md);background:var(--hover);color:var(--t-sub);font-weight:700;font-size:13.5px}
+.overlay>footer button:disabled{opacity:.45;cursor:not-allowed}
 .overlay>footer button.primary{background:var(--primary);color:var(--on-primary)}
-.overlay>footer button.primary:hover{background:var(--primary-press)}
+.overlay>footer button.primary:hover:not(:disabled){background:var(--primary-press)}
 
 /* ---------- 레이아웃: 자료 패널 | 캔버스 | 결과 패널 ---------- */
 .main{flex:1;display:flex;min-height:0}
@@ -589,6 +605,16 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .irow{display:grid;grid-template-columns:minmax(0,1fr) auto 170px auto;align-items:center;gap:16px;padding:12px 10px;background:var(--surface);border-bottom:1px solid var(--line);
   border-top:0 solid transparent;transition:transform .12s,box-shadow .12s}
 .irow:hover{background:var(--side)}
+.ftitle{display:flex;align-items:center;gap:6px;min-width:0}
+.ftitle .tt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.co-tag{flex:none;display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:6px;background:var(--bg-grey);color:var(--t-strong);font-size:11.5px;font-weight:700;line-height:1;white-space:nowrap}
+.co-tag[data-co="SKT"]{background:color-mix(in srgb,var(--s1) 14%,transparent);color:var(--s1)}
+.co-tag[data-co="KT"]{background:color-mix(in srgb,var(--s2) 14%,transparent);color:var(--s2)}
+.co-tag[data-co="LGU+"]{background:color-mix(in srgb,var(--co-lgu) 14%,transparent);color:var(--co-lgu)}
+.co-tag[data-co="SK브로드밴드"],.co-tag[data-co="SKB"]{background:color-mix(in srgb,var(--s4) 16%,transparent);color:var(--s4)}
+.basis-tag{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:6px;background:var(--bg-grey);color:var(--t-sub);font-size:11px;font-weight:600;line-height:1;white-space:nowrap}
+.basis-tag[data-basis="별도"]{background:transparent;border:1px solid var(--line-2);color:var(--t-cap)}
+.overlay>header h2.ftitle{gap:8px}
 .irow .tx{display:grid;gap:2px;min-width:0}
 .irow .tx b{font-size:14px;color:var(--t-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .irow .tx b.has-per{display:flex;align-items:center;gap:6px;min-width:0}
@@ -600,8 +626,23 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .irow .fg span{height:22px;padding:0 6px;border-radius:6px;background:var(--bg-grey);font-size:11px;color:var(--t-sub);display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .irow .fg b{color:var(--t-strong)}
 .irow .meta{font-size:12px;color:var(--t-cap);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.irow>button{height:30px;padding:0 12px;border-radius:var(--r-sm);background:var(--bg-grey);color:var(--t);font-weight:700;font-size:12px}
-.irow>button:disabled{color:var(--t-ph);cursor:default}
+.irow>button,.irow .act-btn{height:30px;padding:0 12px;border-radius:var(--r-sm);background:var(--bg-grey);color:var(--t);font-weight:700;font-size:12px;white-space:nowrap}
+.irow>button:hover:not(:disabled),.irow .act-btn:hover:not(:disabled){background:var(--hover);color:var(--t-strong)}
+.irow>button:disabled,.irow .act-btn:disabled{color:var(--t-ph);cursor:default}
+.irow .iacts{display:inline-flex;align-items:center;gap:6px;justify-self:end}
+.per-wrap{display:inline-flex;align-items:center;position:relative}
+.per-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;min-width:68px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);color:var(--t-strong);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;transition:background .12s,border-color .12s,color .12s}
+.per-btn:hover:not(.static){background:var(--hover);border-color:var(--line-2)}
+.per-btn.open{border-color:var(--primary);background:var(--primary-weak);color:var(--primary-text)}
+.per-btn.static{cursor:default;background:var(--side);color:var(--t-sub);font-weight:600}
+.per-btn svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;color:var(--t-cap);transition:transform .15s}
+.per-btn.open svg{transform:rotate(180deg);color:var(--primary-text)}
+.per-pop{position:fixed;z-index:80;padding:5px;border-radius:12px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow-pop);max-height:240px;overflow-y:auto;display:grid;gap:2px;animation:perPop .12s ease-out}
+@keyframes perPop{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+.per-pop button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;height:32px;padding:0 10px;border-radius:8px;background:none;color:var(--t);font-size:12.5px;font-weight:500;text-align:left;white-space:nowrap}
+.per-pop button:hover{background:var(--hover);color:var(--t-strong)}
+.per-pop button[aria-selected="true"]{background:var(--primary-weak);color:var(--primary-text);font-weight:700}
+.per-pop button svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
 .adder .irow.on{box-shadow:inset 0 0 0 2px var(--t-strong)}
 .adder .irow.on::after{top:50%;right:-10px;transform:translateY(-50%)}
 .adder .irow.lift{border-radius:var(--r-md);border-top:3px solid var(--yel);transform:scale(1.01)}
@@ -1485,7 +1526,12 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .aview [data-card].blink{animation:blinkbg 1.6s ease;border-radius:10px}
 @media (max-width:1000px){.aview .rep{grid-template-columns:minmax(0,1fr);padding:24px 20px 100px}.aview .toc{display:none}.atop{padding:12px 16px 10px 56px}}
 /* 자료 검색 사이드바: v01 카드처럼 그림자 없이 선만. 주요 지표 6개는 처음부터 한 줄 */
-.adder.spanel .dk,.adder.spanel .ncard,.adder.spanel .icard,.adder.spanel .irow,.adder.spanel .icards.row .icard{box-shadow:none!important;border:1px solid var(--line);border-radius:14px}
+.adder.spanel .dk,.adder.spanel .ncard,.adder.spanel .icard,.adder.spanel .icards.row .icard{box-shadow:none!important;border:1px solid var(--line);border-radius:14px}
+.adder.spanel .ilist{border-top:0}
+.adder.spanel .irow{position:relative;box-shadow:none!important;border:1px solid transparent;border-radius:14px;background:transparent;transition:background .12s,border-color .12s}
+.adder.spanel .irow:not(:last-child)::before{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:1px;background:var(--line);pointer-events:none;transition:opacity .12s}
+.adder.spanel .irow:hover{background:var(--side);border-color:var(--line-2)}
+.adder.spanel .irow:hover::before,.adder.spanel .irow:has(+ .irow:hover)::before{opacity:0}
 .adder.spanel .pickable:hover{transform:none;border-color:var(--line-2)}
 .adder.spanel .dk{padding:14px 16px}
 .adder.spanel .dkpis{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}

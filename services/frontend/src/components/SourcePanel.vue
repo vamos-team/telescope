@@ -6,12 +6,13 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed } from "vue";
-import { api, docTitle, filingAfterCutoff, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
+import { api, companyLabel, defaultFilingVersion, docTitle, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { FILING_SYNC_MODE } from "../sync/config";
 import { LAYOUT, SOURCE_TABS, panelOf, type SourceTab } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
+import PeriodPicker from "./PeriodPicker.vue";
 import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
 
@@ -113,11 +114,27 @@ const news = computed(() => api.recommend(companies.value, tags.value, ["news"])
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
 // 요약이 없는 서버 공용 문서(제목·회사·발행일만): 사이드 패널은 메타 줄을 숨기므로 요약 자리에 종류 · 회사 · 발행일
 const docSub = (d: Doc) => [KIND_LABEL[d.kind], d.company, date(d.date)].filter(Boolean).join(" · ");
-// 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로. 페이지 기준 시점보다 뒤 공시는 표시만(빼지 않음)
+// 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로.
+// 기본 버전과 목록 순서는 페이지 기준 시점에 맞는 공시를 먼저 보여 준다(기준 시점 이후 안내는 원본 창에서 표시)
 const filingPeriod = (r: SearchResult) => periodLabel(r.period);
-const activeResult = (r: SearchResult) => r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? r;
+const filingName = (r: SearchResult) => parseTableTitle(r.table_id, r.title, r.title_detail).name;
+const sortedDart = computed(() => sortFilingsByCutoff(dart.value, cv.pageQuarter));
+const activeResult = (r: SearchResult) =>
+  r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? defaultFilingVersion(r, cv.pageQuarter);
+const versionOptions = (r: SearchResult) => {
+  const list = r.versions?.length ? r.versions : [r];
+  const counts = new Map<string, number>();
+  for (const v of list) {
+    const p = filingPeriod(v) || v.period;
+    counts.set(p, (counts.get(p) ?? 0) + 1);
+  }
+  return list.map((v) => {
+    const p = filingPeriod(v) || v.period;
+    const sd = (counts.get(p) ?? 0) > 1 ? parseTableTitle(v.table_id, v.title, v.title_detail).shortDetail : "";
+    return { value: v.table_id, label: sd ? `${p} (${sd})` : p };
+  });
+};
 const pickVersion = (r: SearchResult, tableId: string) => { pickedVer.value = { ...pickedVer.value, [r.table_id]: tableId }; };
-const afterCutoff = (r: SearchResult) => filingAfterCutoff(r, cv.pageQuarter);
 const finPanels = computed(() => { const t = LAYOUT.fin[ftab.value]; return period.value === "q" && t.q ? t.q : t.y; });
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
 
@@ -127,12 +144,17 @@ const tablePick = (r: SearchResult, rows = r.hits.map((h) => h.r), cols?: number
   ({ key: "tbl:" + r.table_id, label: `${r.company} ${r.title}`, tag: "공시", src: "dart", kind: "table", tableId: r.table_id, rows, cols });
 const dashPick = (id: string): Pick => ({ key: "dash:" + id, label: panelOf(id)?.title ?? id, tag: "대시보드", src: "viz", kind: "dash", panel: id });
 
-// 재무 데이터 행 → 원본 창에서 행 고르기 → 캔버스에 바로 올림
-const detail = ref<SearchResult | null>(null);
-function picked(_: string, rows: number[], cols: number[]) { emit("add", [tablePick(detail.value!, rows, cols)]); detail.value = null; }
+// 재무 데이터 행 → 원본 창에서 행 고르기 → 캔버스에 바로 올림 (원본 창 안에서 분기를 바꾸면 그 버전으로 올림)
+const detailGroup = ref<SearchResult | null>(null);
+const detail = computed(() => detailGroup.value ? activeResult(detailGroup.value) : null);
+function picked(tableId: string, rows: number[], cols: number[]) {
+  const target = detailGroup.value?.versions?.find((v) => v.table_id === tableId) ?? detail.value;
+  if (target) emit("add", [tablePick(target, rows, cols)]);
+  detailGroup.value = null;
+}
 
 // ---------- 끌어서 캔버스에 놓기 (두 번 누르면 가운데에 올림). 차트 안 조작 버튼(.nodrag)은 끌기 · 올리기 아님 ----------
-const inner = (e: Event) => !!(e.target as HTMLElement).closest("a,button,input,label,select,.nodrag");
+const inner = (e: Event) => !!(e.target as HTMLElement).closest("a,button,input,label,select,.nodrag,.per-wrap,.per-pop");
 function dragStart(p: Pick, e: DragEvent) {
   if (cv.readOnly || inner(e)) { e.preventDefault(); return; }
   e.dataTransfer!.setData("application/x-canvas", JSON.stringify([p]));
@@ -166,12 +188,30 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
         <template v-if="sq">
           <div class="sech first"><h3>공시 재무 데이터 <small>{{ dart.length }}</small></h3></div>
           <div class="ilist">
-            <article v-for="r in dart" :key="r.table_id" class="irow" v-bind="pk(tablePick(activeResult(r)))">
+            <article v-for="r in sortedDart" :key="r.table_id" class="irow" v-bind="pk(tablePick(activeResult(r)))">
               <span class="lk">공시</span>
               <span class="src" data-src="dart">공시</span>
-              <div class="tx"><b class="has-per"><span class="tt">{{ activeResult(r).company }} {{ activeResult(r).title }}</span><select v-if="r.versions && r.versions.length > 1" class="per-sel" aria-label="공시 시점 선택" :value="activeResult(r).table_id" @click.stop @mousedown.stop @change="pickVersion(r, ($event.target as HTMLSelectElement).value)"><option v-for="v in r.versions" :key="v.table_id" :value="v.table_id">{{ filingPeriod(v) }}</option></select><small v-else-if="filingPeriod(r)" class="per">{{ filingPeriod(r) }}</small><small v-if="afterCutoff(activeResult(r))" class="late" title="페이지 기준 시점보다 뒤에 나온 공시입니다. 분석 근거에서는 빠집니다.">기준 시점 이후</small></b><span>{{ activeResult(r).hits.slice(0, 4).map((h) => h.label).join(", ") }}</span></div>
+              <div class="tx">
+                <div class="ftitle">
+                  <span class="co-tag" :data-co="activeResult(r).company">{{ companyLabel(activeResult(r).company) }}</span>
+                  <b class="tt">{{ filingName(activeResult(r)) }}</b>
+                  <span v-if="activeResult(r).basis" class="basis-tag" :data-basis="activeResult(r).basis">{{ activeResult(r).basis }}</span>
+                </div>
+                <span>{{ activeResult(r).hits.slice(0, 4).map((h) => h.label).join(", ") }}</span>
+              </div>
               <span class="meta">{{ [activeResult(r).basis, activeResult(r).period, activeResult(r).unit].filter(Boolean).join(" · ") }}</span>
-              <button @click.stop="detail = activeResult(r)">행 고르기</button>
+              <div class="iacts">
+                <button type="button" class="act-btn" @click.stop="detailGroup = r">원문</button>
+                <PeriodPicker
+                  v-if="filingPeriod(activeResult(r))"
+                  :model-value="activeResult(r).table_id"
+                  :label="filingPeriod(activeResult(r))"
+                  :options="versionOptions(r)"
+                  align="right"
+                  aria-label="공시 분기 선택"
+                  @update:model-value="(id) => pickVersion(r, id)"
+                />
+              </div>
             </article>
             <p v-if="st.dart === 'error'" class="none">공시를 불러오지 못했습니다.</p>
             <p v-else-if="!dart.length" class="none">{{ st.dart === "loading" ? "찾는 중…" : "일치하는 계정이 없습니다." }}</p>
@@ -269,7 +309,16 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
           @keydown.down.prevent="moveHi(1)" @keydown.up.prevent="moveHi(-1)" @keydown.enter="pickHi" />
       </form>
     </div>
-    <SourceOverlay v-if="detail" :table-id="detail.table_id" :match="detail.hits.map((h) => h.r)" pick @close="detail = null" @add="picked" />
+    <SourceOverlay
+      v-if="detail && detailGroup"
+      :table-id="detail.table_id"
+      :match="detail.hits.map((h) => h.r)"
+      :versions="detailGroup.versions"
+      pick
+      @close="detailGroup = null"
+      @select-version="(id) => detailGroup && pickVersion(detailGroup, id)"
+      @add="picked"
+    />
     <DataInputDialog v-if="inputOpen" @close="inputOpen = false" @add="(ps) => { inputOpen = false; emit('add', ps); }" />
   </aside>
 </template>

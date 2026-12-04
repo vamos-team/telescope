@@ -110,6 +110,6 @@ def verify(state: AnalysisState) -> dict[str, Any]:
             "droppedCites": dropped,
             "blankedTexts": blanked,
             "dataVersionId": (state["payload"].get("data_version") or {}).get("id"),
-            "warnings": state.get("warnings") or [],
+            "warnings": list(dict.fromkeys(state.get("warnings") or [])),  # 판정마다 같은 경고가 올 수 있다
         },
     }}

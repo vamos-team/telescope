@@ -271,7 +271,7 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
 - #144에 적었던 다른 메타데이터는 아래 값으로 대신한다. 따로 두지 않는다.
   - `parser_version`: `encoder`(`docling-<판>/<PARSER_VERSION>/enc-<판>`)와 `doc_version`.
   - `has_table`: `kind = 'table'`(표만 든 조각) 또는 `table_ids`가 비어 있지 않음(표 자리 한 줄이 든 조각).
-  - `note_table`: 주석 표를 빼지 않고 모두 넣는 지금 규칙(5.2)에서는 뜻이 없다. 주석 표인지는 `table_ids`의 묶음 코드(`D8…`)로 안다.
+  - `note_table`: 따로 두지 않는다. 주석 표인지는 `table_ids`의 묶음 코드(`D8…`)나 DuckDB `doc.doc_table.note_no`(5.3)로 안다.
 - 주소: `CHROMA_URL`(예: `http://chroma:8000`). `CHROMA_URL=local`일 때만 `<data_dir>/chroma` 파일을 쓴다. 배치(`loaders.sync.load`)에서
   값이 없으면 문서 적재 단계를 실패로 남긴다(배포의 작업 폴더는 파드가 재시작되면 지워지므로 조용히 로컬에 쓰지 않는다).
   임베딩 모델 환경변수(`PARSER_EMBED_MODEL`)가 없을 때도 같다. 문서 단계를 모두 건너뛰고 `embed`는 비우며 문서 목록은 빈 목록이다(#337).
@@ -294,7 +294,7 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
   묶음이 끝나면 앞의 경로로 되돌린다(`최대주주 변동내역`·`소액주주현황` 같은 표 제목이 장 제목을 덮어쓰지 않게).
 - 긴 문단(주석의 회계정책은 한 문단이 2만 자를 넘는다)은 조각을 만들기 전에 250자 이하 문장 단위로 나눈다(IR도 같다).
 - 원문의 표와 글은 모두 적재한다. 빼는 것은 숫자가 DuckDB에 그대로 있는 표뿐이고, 뺀 자리에는
-  `[공시 표 <접수번호>:<묶음 코드>] <연결|별도> <재무제표 이름>` 한 줄을 남긴다. 이 ID는 retrieval 공시 표 조회의 `tableId`와 같은 형식이고,
+  `[공시 표 <접수번호>:<묶음 코드>] <연결|별도> <재무제표 이름>`(주석은 `<연결|별도> 주석 <묶음 제목>`, 예 `연결 주석 12. 유형자산`) 한 줄을 남긴다. 이 ID는 retrieval 공시 표 조회의 `tableId`와 같은 형식이고,
   조각과 카드 메타데이터 `table_ids`에도 넣는다. 캔버스 JSON에는 `table_pointers`(바꾼 표), `table_links`(남기고 이은 표)로 남긴다.
 - 표가 DuckDB에 있는지는 절 이름이 아니라 원문 XML에 DART가 붙여 둔 표시로 판단한다. 인코더가 이 표시를 남긴다.
   - 블록과 표의 `marks.group`: 표 묶음의 `TABLE-GROUP ACLASS`. XBRL에서 만들어진 묶음은 `{XBRL}`로 시작한다
@@ -306,17 +306,21 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
   (`stmt.statement.doc_table_no`)가 그 묶음이다.
 - 묶음이 그 공시의 `main.role`에 있어야 표를 빼거나 잇는다. retrieval은 `main`만 읽으므로, 정정으로 `main`에서 빠진 최초 공시는
   `stmt`에 재무제표가 있어도 표를 그대로 적재하고 표 ID를 붙이지 않는다.
-- 표를 빼는 묶음은 retrieval이 표 ID로 돌려줄 수 있는 것뿐이다(`_SERVED`). 지금은 재무상태표·손익계산서·포괄손익계산서·현금흐름표
-  (`D2`~`D5`, `services/retrieval/finance/xbrl.py`의 `is_statement`와 같은 범위)다. 자본변동표와 주석 묶음은 DuckDB에 있어도
-  retrieval이 아직 표로 돌려주지 못하므로(#305) 표를 그대로 적재하고 `table_ids`만 붙인다. #305가 들어오면 `_SERVED`를 넓힌다.
-  묶음 코드가 `D` 뒤 숫자 여섯 자리가 아니면(회사 확장 묶음 `U…` 등) 표 ID로 쓸 수 없어 잇지 않고 표를 그대로 적재한다.
+- 표를 빼는 묶음은 retrieval이 표 ID로 돌려줄 수 있는 것뿐이다. 재무상태표·손익계산서·포괄손익계산서·현금흐름표(`D2`~`D5`, `_SERVED`)와
+  표준 주석 중 끝자리가 0·5인 묶음(`D8xxxx0`·`D8xxxx5`, `_SERVED_NOTE`, #305·#423)이다. retrieval `stores/duckdb/xbrl.py`의
+  `is_statement`·`is_note` 범위 안이다. 자본변동표(`D6`), 끝에 글자가 붙은 세부 묶음(`D822100a`), 회사가 만든 주석(`U8…`)은
+  표를 그대로 적재한다. `D6`·`D8`의 나머지는 `table_ids`만 붙이고, `U…`는 retrieval이 표 ID로 돌려주지만 이번 범위가 아니라(적재 쪽 `_TABLE_ID`가 `D` 뒤 숫자 여섯 자리만 받는다) 잇지 않는다.
 - 묶음을 찾았어도 표의 숫자 칸이 모두 retrieval 공시 표 조회가 그 표 ID로 돌려주는 칸에 있을 때만 표를 뺀다
-  (`dart_documents.served`). DB에 사실이 있는 것만으로는 부족하다. retrieval `finance/tables.py`와 같은 규칙으로 칸을 정한다:
+  (`dart_documents.served`). DB에 사실이 있는 것만으로는 부족하다. retrieval `stores/duckdb/tables.py`와 같은 규칙으로 칸을 정한다.
+  재무제표:
   연결/별도 축 말고 다른 축이 붙은 사실은 빼고, 표의 연결/별도와 같은 사실만, 그 묶음 표시 구조에 있는 개념의 행만, 그 묶음에 붙은
   기간의 열만(기간 표의 잔액 행은 기말 또는 기초 전날 값), 같은 개념·기간이 여러 번이면 앞의 것. 칸에 `context`가 있으면
   `(code, context)`로, 없으면 단위를 적용한 값으로 본다. 하나라도 없으면 표를 그대로 적재하고 `table_ids`만 붙인다
   (예: 부문·구성요소 축이 붙은 칸, XML 변환이 옮기지 않는 전기초 열, 주석 번호 열이 있는 재무제표).
-  retrieval의 표 규칙이 바뀌면 `served`도 같이 바꾼다. `loaders/tests/test_table_pointers.py`가 두 규칙이 같은 칸을 내는지 확인한다.
+  주석(`loaders/note_cells.py`, retrieval `_note_table`과 같은 규칙): 연결/별도 축으로 거르고 나머지 축의 멤버로 행을 나눈다. 합계(기본)
+  멤버는 멤버 조합에서 빼 축이 없는 합계 행으로 보고, 하위 표(`…Table`)에 걸린 축과 멤버만, 그 묶음에 붙은 기간의 열에 어느 행에서도 읽히지 않는 시점 값의 열을 더한다.
+  retrieval의 표 규칙이 바뀌면 `served`·`note_cells`도 같이 바꾼다. `loaders/tests/test_table_pointers.py`가 retrieval 코드와 테스트 적재본으로
+  두 규칙이 같은 칸을 내는지 확인한다. 로컬 판(공시 96건)에서도 재무제표 768개, 주석 1,704개 묶음의 칸이 모두 같았다(2026-12-04).
 - 묶음이 그 공시의 DuckDB에 없으면 표를 그대로 적재한다. XBRL에 주석이 없는 2023년 이전 공시의 주석 표, 정정으로 `main`에서
   빠진 공시의 재무제표·주석 표, 표시가 없는 표가 모두 여기에 든다.
 - 수치 번호(`f<번호>`)는 표를 뺐는지와 상관없이 원문의 표 칸 순서로 매긴다. 뺀 표의 번호는 목록에만 없다.
@@ -338,9 +342,24 @@ DuckDB 판에 묶이므로 같은 판이면 같은 표가 나온다.
   조각과 카드 메타데이터 `table_ids`에 이 ID가 들어가, 근거 조각에서 표로 바로 이어진다. XBRL 묶음과 이어진 표는 `xbrl_table_id`도 둔다.
 - `doc.doc_table`: 표 한 줄. `table_id`, `document_key`, `doc_type`, `corp_code`, `rcept_no`, `period`, `published_date`, `valid_to`,
   `block_id`, `table_no`, `page`, `section_path`, `title`, `unit`, `origin`(`code`·`vlm`), `xbrl_table_id`, `parse_status`(칸이 어긋난 표는 `column_misaligned`, 4장), 행·열 수,
-  원문 격자 `rows`, 낱말 검색용 `row_labels`.
+  원문 격자 `rows`, 낱말 검색용 `row_labels`, 주석 키 `note_no`·`note_basis`(아래).
 - `doc.doc_cell`: 코드가 해석한 칸(`tables[].cells`) 한 줄. `row_label`, `row_path`, `col_path`, `text`, `value`, `value_base`, `unit`, `period`, `src_ref`.
   VLM 표는 칸 해석이 없어 격자만 있다.
+- 주석 키(#423): 정기공시 주석 절의 표에 주석 번호 `note_no`(`"12"`, `"19-1"`, 제목 하나가 두 주석이면 `"17, 18"`)와
+  `note_basis`(`consolidated`·`separate`)를 둔다. retrieval이 XBRL 주석이 없는 공시(2023년 3분기까지, SK브로드밴드 전체)에서도
+  `(접수번호, 주석 번호, 연결/별도)`로 원문 주석 표를 찾게 하려는 것이다. 그 밖의 표는 둘 다 `NULL`이다.
+  - 연결/별도: 절 표준 코드 `marks.section_code`가 `D-0-3-3-0`(연결재무제표 주석)이면 연결, `D-0-3-5-0`(재무제표 주석)이면 별도.
+  - 번호: 주석 절의 첫 블록(절 제목)을 뺀 블록을 차례로 읽으며, 글 첫머리나 문장 사이에 지금보다 주 번호가 1~3 큰 `N.`·`N-1`, 또는 같은
+    주석의 하위 번호가 하나 큰 `N-M`이 나오면 다음 주석으로 넘어간다. 표에는 그 시점의 번호를 붙인다. 제목 블록 하나에 번호가 여럿이면 함께 쓴다. 앞 번호보다 작은 번호는 주석이 아니다
+    (원문 변환에서 `21.`의 앞자리가 잘린 `1.` 등).
+  - 다음 주석 번호가 1보다 크게 건너뛰면 그 사이 주석의 제목을 놓친 것이라, 건너뛰기 전 주석 구간의 표에는 키를 붙이지 않는다.
+  - 다음 주석으로 넘어가지 못한 채 글 안에 지금보다 주 번호가 작은 `N.`·`N-M`이 나오면 번호 흐름을 잃은 것이라, 그 뒤 표에는 다음 주석이 나올
+    때까지 키를 붙이지 않는다. 원문에 주석 묶음이 통째로 한 번 더 실린 공시(KT `20220516002517` 별도 주석)에서 마지막 주석 번호가 반복된
+    묶음 전체에 붙던 것을 막는다.
+  - 검증: XBRL 주석이 있는 공시에서 XBRL 표시를 가리고 뽑은 키가 표시된 주석 표 10,396개 모두 묶음 제목의 번호·연결/별도와 같았다.
+    XBRL 주석이 없는 공시는 주석 절 표의 82~99%(KT 82, LG유플러스 94, SK브로드밴드 90, SKT 99%)에 키가 붙는다. 이 공시들에서 회사별
+    40개씩 뽑은 표 160개를 원문만 보고 따로 판정한 번호와 비교하면 158개가 같았고, 다른 2개는 위 반복 묶음의 표로 지금은 키가 붙지 않는다
+    (2026-12-04).
 - 단위 재계산: 쓰기 직전에 표마다 `parsers.tables.recompute_units`로 칸의 `unit`·`value_base`·`note`만 현재 규칙으로 다시 정한다(#353).
   표 구조(머리글 행·라벨 열·칸 위치)와 원문은 저장된 그대로 두고, 캔버스 JSON 파일은 고치지 않는다. 그래서 단위 규칙이 바뀌어도
   다시 인코딩하거나 ChromaDB에 다시 넣지 않고 다음 배치의 DuckDB 판부터 반영된다.
@@ -408,8 +427,9 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
 
 ## 7. 남은 일
 
-- 표를 빼는 묶음 넓히기: retrieval이 주석·자본변동표 표를 돌려주게 되면(#305) `dart_documents._SERVED`를 넓힌다. 지금은 그 표들을
-  ChromaDB에 그대로 두고 `table_ids`만 붙인다.
+- 표를 빼는 묶음 넓히기: retrieval이 자본변동표(`D6`)를 돌려주게 되면 `_SERVED`를 넓힌다. 회사가 만든 주석(`U8…`)은 retrieval이
+  이미 돌려주므로, 칸 비교를 확인한 뒤 `_TABLE_ID`·`_SERVED_NOTE`를 `[DU]`로 넓힐지 정한다.
+- retrieval 주석 찾기(`/filings/notes`)가 XBRL 주석이 없는 공시에서 `doc.doc_table`의 `note_no`·`note_basis`로 원문 주석 표를 돌려주기(#423에서 요청).
 
 - 카드 단위 화면: 절·슬라이드 카드를 캔버스에 띄우는 방식과 retrieval 응답 모양(카드 순위, `unit_id`로 카드 본문 꺼내기)은
   frontend·backend와 정한다. 지금 화면 설계의 문서 카드(`Doc`)에는 절 카드 자리가 없다.

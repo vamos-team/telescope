@@ -243,14 +243,15 @@ def test_openai_failure_is_pipeline_error():
         make_openai_llm(FakeOpenAI(error=TimeoutError()), "m")([], {})
 
 
-def test_register_adds_prediction_only(monkeypatch):
+def test_register_adds_prediction_and_analysis(monkeypatch):
+    """agent 서버의 등록 함수는 하나라 검토(ANALYSIS)도 함께 붙인다(#357)."""
     monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://r:8000/")
     monkeypatch.setenv("INTERNAL_API_KEY", "k")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(R, "load_predictor", lambda: ("fake", lambda inp: None))
     registry = PipelineRegistry()
     R.register(registry)
-    assert registry.supports(JobType.PREDICTION) and not registry.supports(JobType.ANALYSIS)
+    assert registry.supports(JobType.PREDICTION) and registry.supports(JobType.ANALYSIS)
 
 
 def test_register_fails_at_startup_without_retrieval_settings(monkeypatch):
