@@ -165,7 +165,7 @@ class HttpRetrievalClientTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"\"20260401000001:D210000\"", "null"})
+    @ValueSource(strings = {"\"20260401000001:D210000\"", "\"20260401000001:U800100\"", "null"})
     void 정정본_표가_없으면_null이고_있으면_표번호를_보존한다(String replacement) {
         server.expect(requestTo("http://retrieval/internal/v1/filings/tables/" + TABLE_ID.replace(":", "%3A")))
                 .andRespond(withStatus(HttpStatusCode.valueOf(410)).contentType(MediaType.APPLICATION_JSON)
@@ -173,7 +173,7 @@ class HttpRetrievalClientTest {
         assertThatThrownBy(() -> client.table(VERSION, TABLE_ID)).isInstanceOfSatisfying(BusinessException.class, e -> {
             assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FILING_TABLE_GONE);
             assertThat(e.getData()).isEqualTo(new TableGoneResponse(TABLE_ID,
-                    replacement.equals("null") ? null : "20260401000001:D210000"));
+                    replacement.equals("null") ? null : replacement.replace("\"", "")));
         });
     }
 

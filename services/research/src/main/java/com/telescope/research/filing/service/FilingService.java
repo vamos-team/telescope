@@ -19,7 +19,7 @@ public class FilingService {
     private final RetrievalClient retrieval;
 
     public FilingTableResponse table(String tableId) {
-        if (!tableId.matches("[0-9]{14}:D[0-9]{6}")) {
+        if (!FilingTableResponse.isTableId(tableId)) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         return retrieval.table(version(), tableId);
