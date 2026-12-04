@@ -33,7 +33,7 @@ const DEMO_QUARTER = quarterIndex("1Q26");
 const CUR = /^당분기|^제 10 기 1분기/;  // 1Q26 공시 데이터의 상대 기간 표기
 const num = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
 const pctTxt = (a: number, b: number) => `${b >= a ? "+" : ""}${((b - a) / Math.abs(a) * 100).toFixed(1)}%`;
-const SRC_OF: Record<Doc["kind"], string> = { ir: "IR", ar: "AR", news: "뉴스", internal: "사내" };
+const SRC_OF: Record<Doc["kind"], string> = { dart: "공시", ir: "IR", prelim: "IR", ar: "AR", news: "뉴스", internal: "사내" };
 
 export interface NoteInput { canvas: string; quarter: string; cards: Card[]; links: Link[]; memos: MemoCard[]; notes: Note[]; sessionId: string;
   title: (id: string) => string }
@@ -51,7 +51,7 @@ export async function contextNote(x: NoteInput): Promise<string> {
   const hint = (id: string) => x.notes.filter((n) => n.kind === "card" && n.cardId === id).map((n) => `  - 메모: ${n.text}`);
   const by = (k: Card["kind"]) => x.cards.filter((c) => c.kind === k);
   const docs = by("doc").flatMap((c) => { const d = c.kind === "doc" ? api.docs.get(c.docId) : undefined; return d && withinQuarter(d.date, cutoff) ? [{ c, d }] : []; });
-  const count = [["공시 표", by("table").length], ["대시보드", by("dash").length], ["IR·AR", docs.filter(({ d }) => d.kind === "ir" || d.kind === "ar").length],
+  const count = [["공시 표", by("table").length], ["대시보드", by("dash").length], ["IR·AR", docs.filter(({ d }) => d.kind === "ir" || d.kind === "ar" || d.kind === "prelim").length],
     ["뉴스", docs.filter(({ d }) => d.kind === "news").length], ["사내 자료", docs.filter(({ d }) => d.kind === "internal").length], ["비교", by("compare").length], ["메모", x.notes.length]]
     .filter(([, n]) => n).map(([l, n]) => `${l} ${n}`).join(", ");
   const out: string[] = [`# ${x.canvas} 캔버스 정리`, "",

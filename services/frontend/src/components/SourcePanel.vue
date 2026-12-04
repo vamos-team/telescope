@@ -8,6 +8,7 @@
 import { ref, watch, computed } from "vue";
 import { api, docTitle, filingAfterCutoff, KIND_LABEL, periodLabel, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
+import { FILING_SYNC_MODE } from "../sync/config";
 import { LAYOUT, panelOf } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
@@ -27,6 +28,11 @@ const tab = ref<Tab>("fin"), ftab = ref("pl"), period = ref<"y" | "q">("y");
 const q = ref(""), sq = ref(""), input = ref<HTMLInputElement>(), inputOpen = ref(false), focused = ref(false);
 const dart = ref<SearchResult[]>([]), irar = ref<Doc[]>([]), found = ref<Doc[]>([]);
 const pickedVer = ref<Record<string, string>>({});
+// 서버 공시 모드: IR·AR 묶음은 서버 공용 문서(공시 원문·잠정실적 포함), 뉴스·추천은 예시 데이터(서버 API 전)
+const SERVER_DOCS = FILING_SYNC_MODE === "server";
+const IRAR: Doc["kind"][] = SERVER_DOCS ? ["ir", "prelim", "ar", "dart"] : ["ir", "ar"];
+type Sec = "dart" | "irar" | "news";
+const st = ref<Record<Sec, "" | "loading" | "error">>({ dart: "", irar: "", news: "" });
 const nf = ref("전체");
 
 // 추천 기준: 캔버스 표·문서 카드의 회사, 카드 개념 태그. 캔버스가 비면 분석 대상 회사(focus)
@@ -46,10 +52,17 @@ let timer = 0;
 async function search() {
   const s = q.value.trim(); sq.value = s;
   if (!s) return;
-  const [d, ir, nw] = await Promise.all([api.searchQuestion(s), api.searchDocs(s, ["ir", "ar"]), api.searchDocs(s, ["news"])]);
-  if (q.value.trim() !== s) return;  // 그사이 입력이 바뀜
-  pickedVer.value = {};
-  dart.value = d; irar.value = ir.map((x) => x.doc); found.value = nw.map((x) => x.doc);
+  st.value = { dart: "loading", irar: "loading", news: "loading" };
+  // 묶음마다 따로 받는다: 하나가 실패해도 나머지는 보이고, 실패한 묶음만 오류 표시. 그사이 입력이 바뀌면 버림
+  const live = () => q.value.trim() === s;
+  const run = <T>(k: Sec, req: Promise<T>, set: (x: T | null) => void) => req.then(
+    (x) => { if (live()) { set(x); st.value[k] = ""; } },
+    () => { if (live()) { set(null); st.value[k] = "error"; } });
+  await Promise.all([
+    run("dart", api.searchQuestion(s), (d) => { pickedVer.value = {}; dart.value = d ?? []; }),
+    run("irar", api.searchDocs(s, IRAR), (x) => { irar.value = x?.map((y) => y.doc) ?? []; }),
+    run("news", api.searchDocs(s, ["news"]), (x) => { found.value = x?.map((y) => y.doc) ?? []; }),
+  ]);
 }
 watch(q, () => { clearTimeout(timer); if (!q.value.trim()) { sq.value = ""; return; } timer = window.setTimeout(search, 150); });
 // Esc: 검색어를 지우고 입력창 선택을 풀어 탭 화면으로 (캔버스 Esc 처리로 넘기지 않음)
@@ -62,7 +75,8 @@ async function suggest() {
   const names = (tags.value.length ? tags.value : Object.keys(A.tag_names)).map(api.tagName);
   const cands = [...new Set(companies.value.flatMap((co) => names.map((n) => `${co} ${n}`)))].slice(0, 16);  // ponytail: 후보 16개만 검사, 개념이 많아져 추천이 빈약하면 늘리기
   const hits = await Promise.all(cands.map(async (t) => {
-    const [d, ir, nw] = await Promise.all([api.searchQuestion(t), api.searchDocs(t, ["ir", "ar"]), api.searchDocs(t, ["news"])]);
+    const none = () => [];  // 추천 검색어 확인 실패는 결과 없음으로
+    const [d, ir, nw] = await Promise.all([api.searchQuestion(t).catch(none), api.searchDocs(t, IRAR).catch(none), api.searchDocs(t, ["news"]).catch(none)]);
     return { t, dart: d.length, irar: ir.length, news: nw.length };
   }));
   const used = new Set<string>();
@@ -137,20 +151,22 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
               <span class="meta">{{ [activeResult(r).basis, activeResult(r).period, activeResult(r).unit].filter(Boolean).join(" · ") }}</span>
               <button @click.stop="detail = activeResult(r)">행 고르기</button>
             </article>
-            <p v-if="!dart.length" class="none">일치하는 계정이 없습니다.</p>
+            <p v-if="st.dart === 'error'" class="none">공시를 불러오지 못했습니다.</p>
+            <p v-else-if="!dart.length" class="none">{{ st.dart === "loading" ? "찾는 중…" : "일치하는 계정이 없습니다." }}</p>
           </div>
           <div class="sech"><h3>IR·AR <small>{{ irar.length }}</small></h3></div>
           <div class="ilist">
             <article v-for="d in irar" :key="d.id" class="irow" v-bind="pk(docPick(d))">
               <span class="lk">{{ KIND_LABEL[d.kind] }}</span>
               <span class="src" :data-src="d.kind">{{ KIND_LABEL[d.kind] }}</span>
-              <div class="tx"><b :title="d.title">{{ docTitle(d) }}</b><span>{{ d.summary }}</span></div>
-              <span class="meta">{{ d.company }} · {{ d.publisher }} · {{ date(d.date) }}</span>
+              <div class="tx"><b :title="d.title">{{ docTitle(d) }}</b><span v-if="d.summary">{{ d.summary }}</span></div>
+              <span class="meta">{{ [d.company, d.publisher, date(d.date)].filter(Boolean).join(" · ") }}</span>
               <a v-if="d.url" :href="d.url" target="_blank" rel="noopener" draggable="false">원본</a>
             </article>
-            <p v-if="!irar.length" class="none">맞는 IR·AR 자료가 없습니다.</p>
+            <p v-if="st.irar === 'error'" class="none">IR·AR 자료를 불러오지 못했습니다.</p>
+            <p v-else-if="!irar.length" class="none">{{ st.irar === "loading" ? "찾는 중…" : "맞는 IR·AR 자료가 없습니다." }}</p>
           </div>
-          <div class="sech"><h3>뉴스 <small>{{ found.length }}</small></h3></div>
+          <div class="sech"><h3>뉴스 <small>{{ found.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3></div>
           <div class="news">
             <article v-for="d in found" :key="d.id" class="ncard" v-bind="pk(docPick(d))">
               <span class="lk">뉴스</span>
@@ -159,7 +175,8 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
                 <div class="nt" :title="d.title">{{ d.title }}</div>
                 <div class="nft"><span class="tag">{{ /3사|업계/.test(d.company) ? "3사 공통" : d.company }}</span><a v-if="d.url" :href="d.url" target="_blank" rel="noopener" draggable="false">원본</a></div></div>
             </article>
-            <p v-if="!found.length" class="none">맞는 뉴스가 없습니다.</p>
+            <p v-if="st.news === 'error'" class="none">뉴스를 불러오지 못했습니다.</p>
+            <p v-else-if="!found.length" class="none">{{ st.news === "loading" ? "찾는 중…" : "맞는 뉴스가 없습니다." }}</p>
           </div>
         </template>
 
@@ -211,7 +228,7 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
               <DashPanel :panel="id" />
             </section>
           </div>
-          <div class="sech"><h3>관련 뉴스 <small>{{ news.length }}</small></h3>
+          <div class="sech"><h3>관련 뉴스 <small>{{ news.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3>
             <div class="seg" role="radiogroup" aria-label="뉴스 회사"><button v-for="x in NF" :key="x" :aria-pressed="nf === x" @click="nf = x">{{ x }}</button></div></div>
           <div class="news">
             <article v-for="d in news" :key="d.id" class="ncard" v-bind="pk(docPick(d))">
