@@ -256,7 +256,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | `kind`    | 필드                                                                              | 설명                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | --------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort`, `rowKeys`, `datasetVersion` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null`. `rowKeys`는 `rows` 순서의 행 식별자(`conceptId`, 차원 행은 `conceptId\|멤버`), `datasetVersion`은 그 행 번호를 딴 적재 판이다 — 적재 판이 바뀌어 행 순서가 달라졌을 때 `r`을 다시 맞추는 데 쓴다(4.2 행 위치 안정성). 예전 저장본에는 둘이 없다. **`rowKeys` · `datasetVersion`은 제안이다**: 저장하려면 3.6 `add_card` · `add_rows` · `remove_row`에 필드를 더하고 canvas가 저장해야 해서 canvas 이벤트 계약 변경이 필요하다(9장). 화면 코드도 아직 보내지 않는다 |
+| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort`, `rowKeys`, `datasetVersion` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null`. `rowKeys`는 `rows` 순서의 행 식별자(응답 행의 `rowKey`, 형식은 4.2), `datasetVersion`은 그 행 번호를 딴 적재 판이다 — 적재 판이 바뀌어 행 순서가 달라졌을 때 `r`을 다시 맞추는 데 쓴다(4.2 행 위치 안정성). 예전 저장본에는 둘이 없다. **`rowKeys` · `datasetVersion`은 제안이다**: 저장하려면 3.6 `add_card` · `add_rows` · `remove_row`에 필드를 더하고 canvas가 저장해야 해서 canvas 이벤트 계약 변경이 필요하다(9장). 화면 코드도 아직 보내지 않는다 |
 | `compare` | `sources`                                                                       | 비교 카드(표 생성). 원본 표 카드 ID 목록                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `chart`   | `sources`, `compareId?`                                                         | 예전 저장본의 시각화 카드. 시각화는 비교 카드에 합쳐 새로 만들지 않고, 화면은 시각화를 펼친 비교 카드로 보여 준다(`docs/frontend/canvas-cards.md` D35). 예전에는 `create_compare`(`view: chart`)로 등록해 같은 비교 계산을 썼다. `compareId`는 비교 카드에서 만들었을 때                                                                                                                                                                                                                                                                                                                                         |
 | `doc`     | `docId`                                                                         | IR·AR·뉴스·사내 자료 카드                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -446,21 +446,21 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 응답과 다름 · 없음(예전 저장본)  | 저장해 둔 행 식별자 `rowKeys`(3.5)로 행을 다시 찾아 `r`을 옮기고, `edits` 키도 새 `r`로 바꿔 쓴다 |
 
 
-행 식별자는 행의 `conceptId`이고, 차원이 있는 행은 `conceptId|멤버`다. 옮길 행을 찾지 못하면 그 행과 수정값을 **버리지 않는다**: 카드에 "행 {n}개를 찾지 못했습니다" · "수정한 값 {n}개를 옮기지 못했습니다"를 표시하고, 사용자가 지우거나 다시 고를 때까지 저장된 값을 남긴다(8장). `rowKeys`가 없는 예전 저장본은 행을 옮기지 못하므로 같은 안내만 보인다.
+행 식별자는 응답 행의 `rowKey`다: `conceptId|축=멤버|축=멤버`(축 이름순, 합계(기본) 멤버는 뺀다. 합계 멤버만 있는 행은 `conceptId` 그대로). 예: `ifrs-full_PropertyPlantAndEquipment|ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis=ifrs-full_LandMember`. 같은 개념이 기초 · 기말처럼 다른 라벨로 두 번 나오면 `rowKey`가 같은 행이 둘일 수 있다. 이때는 같은 키 안에서 나온 순서(`r` 순)로 짝짓는다. 옮길 행을 찾지 못하면 그 행과 수정값을 **버리지 않는다**: 카드에 "행 {n}개를 찾지 못했습니다" · "수정한 값 {n}개를 옮기지 못했습니다"를 표시하고, 사용자가 지우거나 다시 고를 때까지 저장된 값을 남긴다(8장). `rowKeys`가 없는 예전 저장본은 행을 옮기지 못하므로 같은 안내만 보인다.
 
 화면 구현 상태: `rowKeys` · `datasetVersion`은 아직 저장 · 비교하지 않는다(3.5 제안). 지금 화면은 저장한 행 번호가 받은 표의 행 범위를 벗어난 경우만 "찾지 못한 행"으로 보고, 그 행의 수정값을 "옮기지 못한 수정값"으로 센다(`components/tableCardStatus.ts`). 행 순서만 바뀐 경우는 아직 알아채지 못한다.
 
 
 | 응답 `data`                                          | 설명                                                                                                         | 타입            |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
-| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(재무제표 본문은 `null`). 옛 공시는 `title`이 영어(`Income statement, by nature of expense - …`)로 올 수 있어 화면이 표 코드로 한글 제목을 쓴다(`api.ts` `tableTitle`, 확인한 코드 `D210000` · `D310000` · `D320000` · `D520000`과 별도 `…5`) | string        |
+| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(`"12"`, `"15-1"` 같은 문자열, 재무제표 본문은 `null`). 옛 공시는 `title`이 영어(`Income statement, by nature of expense - …`)로 올 수 있어 화면이 표 코드로 한글 제목을 쓴다(`api.ts` `tableTitle`, 확인한 코드 `D210000` · `D310000` · `D320000` · `D520000`과 별도 `…5`) | string        |
 | `rceptDate`                                        | 공시 접수일(발행일). 기준 시점 필터에 씀                                                                                   | date          |
 | `reportCode`                                       | DART 보고서 코드(`11011` 사업, `11012` 반기, `11013` 1분기, `11014` 3분기)                                              | string        |
 | `basis`, `period`, `unit`                          | 연결/별도, 보고 기간 끝(`2026-03-31`), 단위(XBRL 표는 `원`). 화면은 `period`를 `1Q26` · `2025`(사업보고서)로 보인다(`api.ts` `periodLabel`) | string        |
 | `caption[]`                                        | 표 위 설명                                                                                                     | string\[\]    |
 | `cols[]`                                           | 열 이름 (`당기`, `전기` 등). 화면은 `colPeriods`로 절대 시점으로 바꿔 쓴다: 3개월 `3Q26`, 누적 `3Q26 누적`, 연간 `2025`, 시점 `4Q25말`(`api.ts` `colLabel`). 그래야 표 카드에서 분기가 보이고 근거의 기준 시점 거르기(`quarterIndex`)가 동작한다 | string\[\]    |
 | `colPeriods[]` | 열마다 `{ type: "instant" \| "duration", start, end }`. 회사·기간 비교에 씀 | object[] |
-| `rows[]`                                           | `{ r, label, path, grp, depth, notes, values, acodes, conceptId, stdConceptId }`. `notes`는 이 행이 가리키는 주석 번호 | Row\[\]       |
+| `rows[]`                                           | `{ r, label, path, grp, depth, notes, values, acodes, conceptId, stdConceptId, rowKey, negated }`. `notes`는 이 행이 가리키는 주석 번호 | Row\[\]       |
 | `headerRows`, `labelCols`, `raw`                   | 원본 표 그리기용. XBRL 표는 원본 셀 위치가 없을 수 있어 `raw: []` 허용. 이때 화면은 `cols`(머리 행)와 `rows`(계정 · 값, `depth` 들여쓰기)로 `raw`를 만들어 원본 보기(행 고르기)에 그린다(`headerRows` = 1) | —             |
 | `dataset`                                          | `{ version, loadedAt }`. 이 표를 읽은 적재 판                                                                      | object        |
 | `supersededBy` | 정정 공시로 바뀐 경우 새 `tableId`, 아니면 `null` | string \| null |
@@ -472,8 +472,10 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 - `acodes[c]`: 셀의 XBRL 개념 ID
 - `conceptId`: 이 행의 XBRL 개념(`ifrs-full_Revenue`, 회사 확장 개념 `entity00159023_…` 포함)
 - `stdConceptId`: 회사가 달라도 같은 계정이면 같은 값(표준 개념). 대응이 없으면 `null`. 비교·시각화는 이 값으로 맞춘다(6.1)
+- `rowKey`: 행 식별자(형식은 위 행 위치 안정성). 없으면 생략될 수 있다
+- `negated`: `true`면 화면에서만 부호를 뒤집어 보인다(표 카드 · 원본 창 · 비교/차트 카드, `api.ts` `shown`). `values`는 원본 값이고, 편집 저장 · 근거 줄 · Agent 입력은 원본 값을 쓴다. 없으면 `false`
 
-이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)다. 차원이 있는 표(자본변동표 등)는 뺀다(9장).
+이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)와 공시 주석 표(차원 있는 표, #305)다. 자본변동표는 뺀다(9장).
 
 
 | HTTP | 코드       | 상황                                  | 화면                                                                                       |
@@ -482,7 +484,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 410  | (제안, 9장) | 적재 판이 바뀌어 이 `tableId`를 더 이상 만들 수 없음 | 위와 같은 상태 + "자료가 바뀌었을 수 있습니다". `supersededBy`가 있으면 새 표 열기를 제안(화면 미구현: 지금은 404와 같은 상태만 보임) |
 
 
-행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`.
+행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`. `noteNo`는 `"15-1"` 같은 하위 번호도 문자열 그대로 비교한다. 화면 구현 상태: research에 이 엔드포인트가 아직 없어 서버 모드에서는 `api.noteTable`이 `null`을 돌려주고 주석 버튼이 보이지 않는다(9장).
 
 #### 참고: 적재 필드 대응 (DuckDB → 응답)
 
@@ -900,6 +902,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 표를 연 뒤 적재 판이 바뀐 상태에서 보낸 `edit_cell` · `add_rows` · `remove_row`(3.6): 이벤트는 `r`만 담고 적재 판 기준이 없어, 4.2 행 위치 안정성의 복원 규칙(저장된 `datasetVersion` 비교)으로도 걸러지지 않는다. 이벤트에 보낸 쪽의 판 기준을 넣고 서버가 다른 판의 조작을 **거절**할지 **새 `r`로 옮길**지 정해야 한다. 이벤트 계약은 backend와 공유하므로(`docs/backend/api-spec.md` 5장) 함께 정한다. 적재기를 바꿔 행 순서가 밀릴 때만 생기는 문제라 서버 연동 전에는 발생하지 않는다
 - 정정 공시(`supersededBy`)가 나왔을 때 표 카드를 자동으로 새 표로 바꿀지, 사용자가 고르게 할지
 - 차원이 있는 표(자본변동표 등)를 언제 지원할지
+- 주석 표 찾기 `GET /api/v1/filings/tables?rceptNo=&noteNo=`(4.2): research에 아직 없다. 생기면 화면 `api.noteTable`을 서버 조회로 바꾼다(#411)
 - CapEx 정의(4.4): 지금은 현금흐름표 유형자산 취득(KT는 투자부동산 포함 회사 확장 개념). IR 자료의 CapEx와 값이 달라 어느 쪽을 쓸지, 무형자산 취득을 더할지
 - 배당(주당 배당금 · 배당성향)처럼 XBRL에 없는 지표를 어디서 받을지(DART 배당 API 등). MVP 대시보드에서는 배당 패널을 뺐다(D30)
 - 표 카드 `rowKeys` · `datasetVersion` 저장(3.5 · 4.2): 3.6 이벤트(`add_card` · `add_rows` · `remove_row`)에 필드를 더하고 canvas가 저장해야 한다. #266(research 조회)의 범위 밖이라 canvas 담당과 별도 이슈로 정한다
