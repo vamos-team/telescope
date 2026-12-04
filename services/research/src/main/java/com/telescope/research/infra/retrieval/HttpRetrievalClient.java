@@ -104,7 +104,7 @@ public class HttpRetrievalClient implements RetrievalClient {
         }
         if (status == 410 && "TABLE_GONE".equals(body.code()) && tableId != null) {
             String replacement = body.supersededBy();
-            if (replacement != null && !replacement.matches("[0-9]{14}:D[0-9]{6}")) {
+            if (replacement != null && !FilingTableResponse.isTableId(replacement)) {
                 return unavailable();
             }
             return new BusinessException(ErrorCode.FILING_TABLE_GONE, ErrorCode.FILING_TABLE_GONE.getMessage(),
