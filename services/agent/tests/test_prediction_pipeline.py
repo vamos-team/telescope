@@ -534,3 +534,13 @@ def test_llm_view_strips_probabilities_weights_and_noise():
     assert "scopeNote" not in cleaned
     assert "내부 텐서 경고" not in json.dumps(cleaned, ensure_ascii=False)
     assert "지속 가능성" in cleaned["stanceGuide"]
+
+
+def test_ar_evidence_enters_model_input():
+    payload = copy.deepcopy(PAYLOAD)
+    payload["review"]["claims"][0]["evidence"].append(
+        {"cite": "[doc:42]", "label": "타사 리포트: AI DC 수익화 지연", "source": "AR", "publishedDate": "2026-03-01"})
+    model = FakeModel()
+    _run(FakeLLM(_draft(_question())), model, payload=payload)
+    assert any(c.source_type == "REPORT_OTHER" and c.text == "타사 리포트: AI DC 수익화 지연"
+               for c in model.seen.input_2_chunks)

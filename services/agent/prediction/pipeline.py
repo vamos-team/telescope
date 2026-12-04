@@ -94,7 +94,7 @@ class Target:
 TAG_ACCOUNT = {"rev": "revenue", "opi": "op_income", "ni": "net_income", "da": "depreciation", "capex": "capex"}
 DEFAULT_ASSUMPTION_TAGS = ("rev", "opi", "da")
 # 주장 근거의 출처 → 모델 문장 종류. 공시 표는 재무 격자에 이미 있고, 사내 자료는 모델 학습에 없던 종류라 넣지 않는다
-EVIDENCE_SOURCE_TYPE: dict[str, SourceType] = {"IR": "IR", "뉴스": "NEWS", "리포트": "REPORT_OTHER"}
+EVIDENCE_SOURCE_TYPE: dict[str, SourceType] = {"IR": "IR", "뉴스": "NEWS", "AR": "REPORT_OTHER"}
 # 지금 공급원이 없어 늘 빠지는 입력(agent-pipeline.md 4.5)
 MISSING_INPUTS = ["주가", "직전 리포트", "잠정실적"]
 NO_TEXT_MESSAGE = "기준 시점 이전 IR·뉴스 문장이 없어 질문을 만들 수 없습니다."
