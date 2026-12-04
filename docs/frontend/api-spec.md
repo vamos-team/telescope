@@ -42,7 +42,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 캔버스 (C10)              | 카드·연결·메모 조작, 표 생성 · 시각화 생성                                | `POST /canvases/{id}/events`                                                | `api.postEvents`                                                     |
 | 왼쪽 사이드바                | 메모 목록 (카드 메모 · 메모 카드 · 선 메모)                              | (캔버스 상태에서 계산, API 없음)                                                       | `cardTitle`, `notes`                                                 |
 | 자료 검색 · 인사이트 탭         | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
-| 자료 검색 · 회사 재무 탭 | 대시보드 패널 (KPI · 차트 · 히트맵 · 표 · 자산 계정) | `GET /dashboard` | `local/dashboard.ts` `panelOf`, `LAYOUT` |
+| 자료 검색 · 회사 재무 탭 | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard` | `local/dashboard.ts` `panelOf`, `LAYOUT` |
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
 | 자료 검색 · 통합 검색          | IR·AR · 뉴스 검색                                             | `GET /documents?kind=ir,ar`, `GET /documents?kind=news`                     | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
