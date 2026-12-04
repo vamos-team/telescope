@@ -1,5 +1,5 @@
 // 홈 화면 캔버스 축소 미리보기(썸네일)의 데이터 모델과 레이아웃 · 연결선 · viewBox 계산 유틸리티.
-import { UNIT_TO_BIL, type Doc, type SourceTable } from "../api";
+import { shown, UNIT_TO_BIL, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair } from "../local/dashboard";
 import type { Card, Link } from "../stores/canvas";
 
@@ -312,7 +312,7 @@ export function buildCompareSummary(
         .filter((r) => t.rows[r])
         .map((r) => {
           const k = `${r},${vcol}`;
-          const raw = c.edits && k in c.edits ? c.edits[k] : t.rows[r].values[vcol];
+          const raw = shown(t.rows[r], c.edits && k in c.edits ? c.edits[k] : t.rows[r].values[vcol]);
           return { label: t.rows[r].label.trim(), val: raw == null ? null : raw * factor };
         });
       return { company: t.company, rows };

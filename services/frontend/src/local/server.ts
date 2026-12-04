@@ -186,7 +186,8 @@ const value = (card: WCard, t: SourceTable, r: number, c: number) => {
 };
 const part = (card: WCard, t: SourceTable, r: number, label: string): Part => {
   const c = card.vcol ?? 0, v = value(card, t, r, c);
-  return { card_id: card.card_id, cell_id: cellId(t, r, c), label, value_bil: v == null ? null : v * UNIT_TO_BIL[t.unit] };
+  return { card_id: card.card_id, cell_id: cellId(t, r, c), label, value_bil: v == null ? null : v * UNIT_TO_BIL[t.unit],
+    ...(t.rows[r].negated ? { negated: true } : {}) };
 };
 function find(g: Group, m: Member, used: Set<string>) {
   for (const cand of alts(m)) for (const [card, t] of g.cards) for (const r of card.rows) {
@@ -197,7 +198,9 @@ function find(g: Group, m: Member, used: Set<string>) {
   }
   return null;
 }
-const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null : ps.reduce((a, p) => a + (p.value_bil ?? 0), 0);
+// 화면 합계(비교 · 차트 카드): negated 셀은 표시 부호로 더한다. Agent 입력은 원본 value_bil을 쓴다(#411)
+export const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null
+  : ps.reduce((a, p) => a + (p.negated ? -(p.value_bil ?? 0) : p.value_bil ?? 0), 0);
 const sameCells = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
 const dedupeParts = (ps: Part[]) => {
   const seen = new Set<string>();
@@ -247,7 +250,9 @@ function compareCard(w: Workspace, cmp: WCard, strict: boolean): CompareResult |
     if (!row?.stdConceptId || row.values.every((v) => v == null)) continue;
     const key = `${card.card_id}|${r}`;
     const role = balanceRole(row.label, row.path);
-    const stdKey = role ? `${row.stdConceptId}|${role}` : row.stdConceptId;
+    // 주석 표 차원 행(rowKey `conceptId|축=멤버…`)은 축 · 멤버까지 키에 넣어 전체와 세부(건물분 등)를 따로 둔다(#411)
+    const dims = row.rowKey?.split("|").slice(1).join("|") ?? "";
+    const stdKey = [row.stdConceptId, dims, role].filter(Boolean).join("|");
     if (!byStd.has(stdKey)) byStd.set(stdKey, G.map(() => ({ keys: [], parts: [], seenCells: new Set<string>() })));
     const bucket = byStd.get(stdKey)![gi];
     bucket.keys.push(key);
