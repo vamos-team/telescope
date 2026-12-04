@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 원본 표 오버레이: 병합 셀 그대로 렌더링하고, 행 드래그/Shift+클릭으로 범위를 고른다.
 import { ref, watch, computed } from "vue";
-import { api, companyLabel, filingAfterCutoff, parseTableTitle, periodLabel, type SearchResult, type SourceTable } from "../api";
+import { api, companyLabel, filingAfterCutoff, isTableMissingError, parseTableTitle, periodLabel, type SearchResult, type SourceTable } from "../api";
 import { useCanvas, type TableCard } from "../stores/canvas";
 import PeriodPicker from "./PeriodPicker.vue";
 import { canConvertTable, displayUnitLabel, formatRawCell } from "./tableUnit";
@@ -22,33 +22,63 @@ const emit = defineEmits<{
   selectVersion: [tableId: string];
 }>();
 const t = ref<SourceTable | null>(null);
+const loading = ref(false);
+const loadError = ref<"missing" | "error" | null>(null);
+const reloadTick = ref(0);
 const sel = ref(new Set<number>()); const cols = ref(new Set<number>());
 let anchor: number | null = null, dragging = false, mode = true, base = new Set<number>(), loadSeq = 0;
 
-watch(() => props.tableId, async (id) => {
+watch([() => props.tableId, reloadTick], async ([id]) => {
   const seq = ++loadSeq;
   anchor = null;  // 이전 표의 Shift+클릭 기준 행이 남지 않게
-  if (!id) { t.value = null; return; }
-  const loaded = await api.table(id);
-  if (seq !== loadSeq) return;
-  t.value = loaded;
-  const card = props.cardId ? cv.cards.find((c) => c.id === props.cardId) as TableCard : null;
-  sel.value = new Set(card?.rows ?? props.match);
-  cols.value = new Set(card?.cols ?? loaded.cols.map((_, i) => i));
+  dragging = false;
+  sel.value = new Set();
+  cols.value = new Set();
+  loadError.value = null;
+  if (!id) { t.value = null; loading.value = false; return; }
+  loading.value = true;
+  try {
+    const loaded = await api.table(id);
+    if (seq !== loadSeq) return;
+    t.value = loaded;
+    const card = props.cardId ? cv.cards.find((c) => c.id === props.cardId) as TableCard : null;
+    sel.value = new Set(card?.rows ?? props.match);
+    cols.value = new Set(card?.cols ?? loaded.cols.map((_, i) => i));
+  } catch (err) {
+    if (seq !== loadSeq) return;
+    t.value = null;
+    const st = api.tableStatus(id);
+    loadError.value = st === "missing" || st === "error" ? st : (isTableMissingError(err) ? "missing" : "error");
+  } finally {
+    if (seq === loadSeq) loading.value = false;
+  }
 }, { immediate: true });
 
+/** 요청한 tableId와 실제 로드된 표가 일치하고 로딩·오류가 없을 때만 표시·추가를 허용한다 */
+const ready = computed(() => !loading.value && !loadError.value && !!t.value && t.value.table_id === props.tableId);
+const activeVersion = computed(() => props.versions?.find((v) => v.table_id === props.tableId) ?? null);
+const headerSource = computed(() => (ready.value && t.value ? t.value : activeVersion.value ?? t.value));
 const matchSet = computed(() => new Set(props.match));
-const convertible = computed(() => !!t.value && canConvertTable(t.value));
-const unitLabel = computed(() => t.value ? displayUnitLabel(t.value.unit, cv.unit, convertible.value) : "");
-const titleInfo = computed(() => t.value ? parseTableTitle(t.value.table_id, t.value.title, t.value.title_detail) : null);
-const currentPeriod = computed(() => t.value ? (periodLabel(t.value.period) || t.value.period) : "");
+const convertible = computed(() => ready.value && !!t.value && canConvertTable(t.value));
+const unitLabel = computed(() => ready.value && t.value ? displayUnitLabel(t.value.unit, cv.unit, convertible.value) : (activeVersion.value?.unit ?? ""));
+const titleInfo = computed(() => headerSource.value
+  ? parseTableTitle(headerSource.value.table_id, headerSource.value.title, headerSource.value.title_detail)
+  : null);
+const currentPeriod = computed(() => {
+  const src = activeVersion.value ?? (ready.value ? t.value : null);
+  return src ? (periodLabel(src.period) || src.period) : "";
+});
 const headerMeta = computed(() => {
-  if (!t.value || !titleInfo.value) return "";
+  const src = ready.value && t.value ? t.value : null;
+  if (!src || !titleInfo.value) {
+    const fb = activeVersion.value;
+    return fb ? [fb.basis ? `${fb.basis} 기준` : "", titleInfo.value?.detail ?? "", fb.unit ? `단위 ${fb.unit}` : ""].filter(Boolean).join(" / ") : "";
+  }
   return [
-    t.value.basis ? `${t.value.basis} 기준` : "",
+    src.basis ? `${src.basis} 기준` : "",
     titleInfo.value.detail,
     unitLabel.value ? `단위 ${unitLabel.value}` : "",
-    t.value.rcept_no ? `접수번호 ${t.value.rcept_no}` : "",
+    src.rcept_no ? `접수번호 ${src.rcept_no}` : "",
   ].filter(Boolean).join(" / ");
 });
 const periodOptions = computed(() => {
@@ -64,10 +94,13 @@ const periodOptions = computed(() => {
       return { value: v.table_id, label: sd ? `${p} (${sd})` : p };
     });
   }
-  return t.value && currentPeriod.value ? [{ value: t.value.table_id, label: currentPeriod.value }] : [];
+  return props.tableId && currentPeriod.value ? [{ value: props.tableId, label: currentPeriod.value }] : [];
 });
-const afterCutoff = computed(() => !!t.value && filingAfterCutoff(t.value, cv.pageQuarter));
+const afterCutoff = computed(() => ready.value && !!t.value && filingAfterCutoff(t.value, cv.pageQuarter));
+const canAdd = computed(() => ready.value && sel.value.size > 0 && cols.value.size > 0);
+function retry() { reloadTick.value++; }
 function down(b: number, e: PointerEvent) {
+  if (!ready.value) return;
   if (e.shiftKey && anchor !== null) { for (let i = Math.min(anchor, b); i <= Math.max(anchor, b); i++) sel.value.add(i); return; }
   dragging = true; anchor = b; mode = !sel.value.has(b); base = new Set(sel.value); over(b);
 }
@@ -78,28 +111,29 @@ function over(b: number) {
   sel.value = s;
 }
 function add() {
-  if (!t.value || !sel.value.size || !cols.value.size) return;
+  if (!canAdd.value || !t.value) return;
   emit("add", t.value.table_id, [...sel.value].sort((a, b) => a - b), [...cols.value].sort((a, b) => a - b));
 }
 </script>
 
 <template>
-  <div v-if="t" class="scrim" :class="{ top: pick }" @pointerup="dragging = false">
-    <div class="overlay" role="dialog" :aria-label="t.title">
+  <div v-if="props.tableId" class="scrim" :class="{ top: pick }" @pointerup="dragging = false">
+    <div class="overlay" role="dialog" :aria-label="titleInfo?.name ?? '공시 원본 표'">
       <header>
-        <h2 class="ftitle">
-          <span class="co-tag" :data-co="t.company">{{ companyLabel(t.company) }}</span>
-          <span class="tt">{{ titleInfo!.name }}</span>
-          <span v-if="t.basis" class="basis-tag" :data-basis="t.basis">{{ t.basis }}</span>
+        <h2 v-if="headerSource && titleInfo" class="ftitle">
+          <span class="co-tag" :data-co="headerSource.company">{{ companyLabel(headerSource.company) }}</span>
+          <span class="tt">{{ titleInfo.name }}</span>
+          <span v-if="headerSource.basis" class="basis-tag" :data-basis="headerSource.basis">{{ headerSource.basis }}</span>
         </h2>
-        <p>{{ headerMeta }}</p>
+        <h2 v-else>공시 원본 표</h2>
+        <p>{{ headerMeta || (loading ? "표를 불러오는 중…" : props.tableId) }}</p>
         <button type="button" class="x" aria-label="닫기" title="닫기" @click="emit('close')">✕</button>
       </header>
       <div class="cols">
-        <div v-if="currentPeriod" class="per-group">
+        <div v-if="currentPeriod && props.tableId" class="per-group">
           <span class="tlab">분기</span>
           <PeriodPicker
-            :model-value="t.table_id"
+            :model-value="props.tableId"
             :label="currentPeriod"
             :options="periodOptions"
             align="left"
@@ -107,7 +141,7 @@ function add() {
             @update:model-value="(id) => emit('selectVersion', id)"
           />
         </div>
-        <div v-if="!cardId" class="col-picks">
+        <div v-if="!cardId && ready && t" class="col-picks">
           <span class="tlab">가져올 열</span>
           <label v-for="(c, i) in t.cols" :key="i"><input type="checkbox" :checked="cols.has(i)"
             @change="cols.has(i) ? cols.delete(i) : cols.add(i)" /> {{ c }}</label>
@@ -121,11 +155,17 @@ function add() {
         <b>기준 시점 이후 공시</b>
         <span>페이지 기준 시점({{ cv.pageQuarter }}) 이후에 공개된 공시입니다. 분석 근거에서는 제외됩니다.</span>
       </div>
-      <div v-if="t.caption.length" class="caps">
+      <div v-if="ready && t && t.caption.length" class="caps">
         <p v-for="c in t.caption" :key="c" class="cap">{{ c }}</p>
       </div>
       <div class="body">
-        <table class="raw">
+        <p v-if="loading" class="empty" role="status">표를 불러오는 중…</p>
+        <p v-else-if="loadError === 'missing'" class="empty" role="alert">원본 표를 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
+        <div v-else-if="loadError === 'error'" class="empty" role="alert">
+          <p>원본 표를 불러오지 못했습니다. 잠시 후 다시 시도하세요.</p>
+          <button type="button" class="retry" @click="retry">다시 시도</button>
+        </div>
+        <table v-else-if="ready && t" class="raw">
           <thead v-if="t.header_rows > 0">
             <tr v-for="(row, r) in t.raw.slice(0, t.header_rows)" :key="'h' + r">
               <component :is="cell[0]" v-for="cell in row" :key="cell[4]" :rowspan="cell[2] > 1 ? cell[2] : undefined" :colspan="cell[3] > 1 ? cell[3] : undefined"
@@ -142,9 +182,9 @@ function add() {
         </table>
       </div>
       <footer><span>선택 {{ sel.size }}행 × {{ cols.size }}열</span>
-        <button @click="t.rows.forEach((_, i) => sel.add(i))">전체 행 선택</button>
-        <button @click="sel.clear()">선택 해제</button>
-        <button class="primary" @click="add">{{ cardId ? "카드에 반영" : "캔버스에 올리기" }}</button></footer>
+        <button type="button" :disabled="!ready || !t" @click="t && t.rows.forEach((_, i) => sel.add(i))">전체 행 선택</button>
+        <button type="button" :disabled="!ready || !sel.size" @click="sel.clear()">선택 해제</button>
+        <button type="button" class="primary" :disabled="!canAdd" @click="add">{{ cardId ? "카드에 반영" : "캔버스에 올리기" }}</button></footer>
     </div>
   </div>
 </template>

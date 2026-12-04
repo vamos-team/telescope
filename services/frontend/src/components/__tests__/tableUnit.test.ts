@@ -112,6 +112,49 @@ describe("공통 숫자 포맷 및 표 카드(TableNode)", () => {
     expect(cellFactor(t, 2, 0, "bil")).toBe(1);
     expect(cellFactor(t, 0, 0, "raw")).toBe(1);
   });
+
+  it("혼합 단위 주석 표(units 미전달)의 발행 보통주식 수 · 내용연수 · 외화 그룹 행은 원화로 환산하지 않는다", () => {
+    const t = toSourceTable({
+      tableId: "20260318000001:D822100",
+      rceptNo: "20260318000001",
+      company: "SKT",
+      title: "자본금 주석",
+      noteNo: "20",
+      basis: "연결",
+      period: "2025-12-31",
+      unit: "원",
+      cols: ["당기말"],
+      raw: [],
+      rows: [
+        makeRow(0, "자본금", [30_493_000_000], { conceptId: "ifrs-full_IssuedCapital" }),
+        makeRow(1, "발행 보통주식 수", [218_833_144], { conceptId: "ifrs-full_NumberOfOrdinarySharesIssued" }),
+        makeRow(2, "가중평균유통보통주식수", [214_790_053]),
+        makeRow(3, "건물 내용연수", [40], { conceptId: "ifrs-full_UsefulLifeMeasuredAsPeriodOfTimePropertyPlantAndEquipment" }),
+        makeRow(4, "차입금", [500_000_000], { grp: "외화차입금 (USD)", path: "차입금 > 외화차입금 (USD)" }),
+      ],
+    });
+
+    // 금액 행은 십억원 환산
+    expect(formatTableCell(t, 0, 0, t.rows[0].values[0], "bil")).toBe("30.5");
+    expect(formatRawCell(t, 1, t.raw[1][1], "bil")).toBe("30.5");
+    expect(cellFactor(t, 0, 0, "bil")).toBe(1e-9);
+
+    // 발행 보통주식 수 (218,833,144주): 원본 창 · 카드 모두 0.2십억원이 아니라 원본 값 유지, 편집 배수도 1
+    expect(formatTableCell(t, 1, 0, t.rows[1].values[0], "bil")).toBe("218,833,144");
+    expect(formatRawCell(t, 2, t.raw[2][1], "bil")).toBe("218,833,144");
+    expect(cellFactor(t, 1, 0, "bil")).toBe(1);
+
+    // 주식수 · 내용연수 · 외화 그룹 행 모두 미환산
+    expect(formatTableCell(t, 2, 0, t.rows[2].values[0], "bil")).toBe("214,790,053");
+    expect(formatRawCell(t, 3, t.raw[3][1], "bil")).toBe("214,790,053");
+    expect(formatTableCell(t, 3, 0, t.rows[3].values[0], "bil")).toBe("40");
+    expect(formatRawCell(t, 4, t.raw[4][1], "bil")).toBe("40");
+    expect(formatTableCell(t, 4, 0, t.rows[4].values[0], "bil")).toBe("500,000,000");
+    expect(formatRawCell(t, 5, t.raw[5][1], "bil")).toBe("500,000,000");
+    expect(cellFactor(t, 2, 0, "bil")).toBe(1);
+    expect(cellFactor(t, 3, 0, "bil")).toBe(1);
+    expect(cellFactor(t, 4, 0, "bil")).toBe(1);
+  });
 });
 
 describe("공시 원본 창(SourceOverlay) 셀 포맷", () => {

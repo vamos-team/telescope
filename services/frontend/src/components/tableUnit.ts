@@ -8,9 +8,9 @@ export type RawCell = SourceTable["raw"][number][number];
 const EMPTY_DASH_RE = /^[-—–]+$/;
 const PLAIN_NUM_RE = /^(?:[+\-△▲]?\s*\d[\d,]*(?:\.\d+)?|\(\s*\d[\d,]*(?:\.\d+)?\s*\))$/;
 const NON_MONETARY_UNIT_PAREN_RE =
-  /\(\s*(?:%|%p|원\/주|원\/shares|주|명|사|년|건|배|㎡|m2|mw|gwh|tco2|usd|eur|jpy|cny|달러|유로|엔|위안)\s*\)/i;
+  /\(\s*(?:단위\s*:\s*)?(?:%|%p|원\/주|원\/shares|주|명|사|년|개월|건|개|배|㎡|m2|mw|gwh|tco2|usd|eur|jpy|cny|달러|유로|엔|위안)\s*\)/i;
 const NON_MONETARY_CONCEPT_RE =
-  /(?:PerShare|NumberOfShares|WeightedAverageShares|SharesOutstanding|Percentage|Ratio)(?=[A-Z_]|$)/;
+  /(?:PerShare|NumberOf[A-Za-z]*Shares|WeightedAverage[A-Za-z]*Shares|Shares(?:Issued|Outstanding|Authorised|Authorized|InIssue)|NumberOfEmployees|UsefulLife|ProportionOfOwnership|InterestRate|DiscountRate|TaxRate|YieldRate|ExchangeRate|ExercisePrice|Percentage|Ratio)(?=[A-Z_]|$)/;
 const NON_MONETARY_COL_SEG = new Set(["직원수", "소속외근로자", "평균근속연수", "출자회사수"]);
 const NON_MONETARY_COL_LEAF = new Set([
   "주석", "주석번호", "주",
@@ -20,6 +20,7 @@ const NON_MONETARY_COL_LEAF = new Set([
 const NON_MONETARY_ROW_EXACT = new Set(["연결에포함된회사수", "연도", "년도", "주석", "주석번호"]);
 const PER_SHARE_ROW_RE =
   /(?:기본|희석|1)?주당(?:순?이익|계속영업이익|중단영업이익|손실|배당|순자산|장부가|액면|가액|매출|현금흐름)|^주당/;
+const COUNT_DURATION_SUFFIX_RE = /(?:주식수|주식총수|직원수|인원수|회사수|건수|수량|내용연수|근속연수|액면가|행사가격)$/;
 const RATE_SUFFIX_RE = /(?:률|율|비율|비중)$/;
 
 /** 십억원으로 환산 가능한 원화 금액 단위인지 확인한다. */
@@ -51,12 +52,17 @@ function isNonMonetaryCol(colLabel: string | null | undefined): boolean {
   return NON_MONETARY_COL_LEAF.has(leaf) || RATE_SUFFIX_RE.test(leaf);
 }
 
-function isNonMonetaryRow(row: Pick<Row, "label" | "conceptId" | "stdConceptId">): boolean {
+function isNonMonetaryRow(row: Pick<Row, "label" | "conceptId" | "stdConceptId"> & Partial<Pick<Row, "grp" | "path">>): boolean {
   if (row.conceptId && NON_MONETARY_CONCEPT_RE.test(row.conceptId)) return true;
   if (row.stdConceptId && NON_MONETARY_CONCEPT_RE.test(row.stdConceptId)) return true;
   if (NON_MONETARY_UNIT_PAREN_RE.test(row.label) || row.label.includes("%")) return true;
+  if (row.grp && NON_MONETARY_UNIT_PAREN_RE.test(row.grp)) return true;
+  if (row.path && NON_MONETARY_UNIT_PAREN_RE.test(row.path)) return true;
   const norm = row.label.replace(/\s+/g, "");
-  return NON_MONETARY_ROW_EXACT.has(norm) || PER_SHARE_ROW_RE.test(norm) || RATE_SUFFIX_RE.test(norm);
+  return NON_MONETARY_ROW_EXACT.has(norm)
+    || PER_SHARE_ROW_RE.test(norm)
+    || COUNT_DURATION_SUFFIX_RE.test(norm)
+    || RATE_SUFFIX_RE.test(norm);
 }
 
 function isNonMonetaryRawText(rawText: string): boolean {

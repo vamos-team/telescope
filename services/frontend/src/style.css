@@ -144,6 +144,10 @@ tr:hover .rm{visibility:visible}
 .overlay .caps{padding:0 24px 10px}
 .cap{margin:4px 0 0;font-size:12px;color:var(--t-cap)}
 .overlay .body{flex:1;overflow:auto;padding:0 24px 16px;border-top:1px solid var(--line)}
+.overlay .body .empty{display:grid;justify-items:center;gap:10px;margin:48px auto;text-align:center;font-size:13.5px;color:var(--t-cap)}
+.overlay .body .empty p{margin:0}
+.overlay .body .empty .retry{height:32px;padding:0 14px;border-radius:var(--r-sm);background:var(--hover);color:var(--t-strong);font-size:12.5px;font-weight:700}
+.overlay .body .empty .retry:hover{background:var(--bg-grey)}
 table.raw{width:100%;margin-top:0;border-collapse:separate;border-spacing:0;font-size:13px;user-select:none}
 table.raw thead{position:sticky;top:0;z-index:2}
 table.raw th{background:var(--side);color:var(--t-cap);font-weight:500;font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}
@@ -158,8 +162,9 @@ table.raw tr.s td{background:var(--primary-weak)}
 .overlay>footer{display:flex;align-items:center;gap:8px;padding:14px 24px;border-top:1px solid var(--line)}
 .overlay>footer span{margin-right:auto;font-size:13px;color:var(--t-sub)}
 .overlay>footer button{height:38px;padding:0 16px;border-radius:var(--r-md);background:var(--hover);color:var(--t-sub);font-weight:700;font-size:13.5px}
+.overlay>footer button:disabled{opacity:.45;cursor:not-allowed}
 .overlay>footer button.primary{background:var(--primary);color:var(--on-primary)}
-.overlay>footer button.primary:hover{background:var(--primary-press)}
+.overlay>footer button.primary:hover:not(:disabled){background:var(--primary-press)}
 
 /* ---------- 레이아웃: 자료 패널 | 캔버스 | 결과 패널 ---------- */
 .main{flex:1;display:flex;min-height:0}

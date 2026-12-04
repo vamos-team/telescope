@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 공시 분기(시점) 선택 토글 팝오버: 검색 결과 줄과 공시 원본 창 툴바에서 공통 사용한다.
-import { ref, computed, nextTick, onUnmounted } from "vue";
+// 키보드 접근성: 열면 선택된 옵션으로 포커스를 옮기고 방향키·Home·End 탐색, Enter/Space 선택, Esc/Tab 닫기 시 트리거로 복귀한다.
+import { ref, computed, nextTick, onBeforeUpdate, onUnmounted, useId } from "vue";
 
 export interface PeriodOption {
   value: string;
@@ -20,12 +21,19 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
+const listId = `per-pop-${useId()}`;
 const open = ref(false);
+const activeIdx = ref(0);
 const btn = ref<HTMLButtonElement | null>(null);
 const menu = ref<HTMLElement | null>(null);
+const optEls = ref<HTMLButtonElement[]>([]);
 const pos = ref<Record<string, string>>({});
 
 const multi = computed(() => props.options.length > 1);
+const selectedIdx = computed(() => {
+  const i = props.options.findIndex((o) => o.value === props.modelValue);
+  return i >= 0 ? i : 0;
+});
 
 function updatePos() {
   const el = btn.value;
@@ -43,60 +51,119 @@ function updatePos() {
   pos.value = style;
 }
 
+function focusOption(idx: number) {
+  const n = props.options.length;
+  if (!n) return;
+  const next = ((idx % n) + n) % n;
+  activeIdx.value = next;
+  nextTick(() => {
+    const el = optEls.value[next];
+    el?.focus();
+    el?.scrollIntoView?.({ block: "nearest" });
+  });
+}
+
 function onDocDown(e: PointerEvent) {
   const target = e.target as Node | null;
   if (btn.value?.contains(target) || menu.value?.contains(target)) return;
-  close();
+  close(false);
 }
 
-function onKey(e: KeyboardEvent) {
+function onDocKey(e: KeyboardEvent) {
   if (e.key === "Escape") {
+    e.preventDefault();
     e.stopPropagation();
-    close();
+    close(true);
   }
 }
 
 function onScroll(e: Event) {
   const target = e.target as Node | null;
   if (menu.value && target && menu.value.contains(target)) return;
-  close();
+  close(false);
 }
 
-function attach() {
-  window.addEventListener("pointerdown", onDocDown, true);
-  window.addEventListener("keydown", onKey, true);
-  window.addEventListener("scroll", onScroll, true);
-  window.addEventListener("resize", close);
-}
+const onResize = () => close(false);
 
 function detach() {
   window.removeEventListener("pointerdown", onDocDown, true);
-  window.removeEventListener("keydown", onKey, true);
+  window.removeEventListener("keydown", onDocKey, true);
   window.removeEventListener("scroll", onScroll, true);
-  window.removeEventListener("resize", close);
+  window.removeEventListener("resize", onResize);
 }
 
-function close() {
+onBeforeUpdate(() => { optEls.value = []; });
+
+function close(restoreFocus = false) {
   if (!open.value) return;
   open.value = false;
   detach();
+  if (restoreFocus) nextTick(() => btn.value?.focus());
+}
+
+function openMenu(initialIdx = selectedIdx.value) {
+  if (!multi.value) return;
+  updatePos();
+  open.value = true;
+  window.addEventListener("pointerdown", onDocDown, true);
+  window.addEventListener("keydown", onDocKey, true);
+  window.addEventListener("scroll", onScroll, true);
+  window.addEventListener("resize", onResize);
+  nextTick(() => {
+    updatePos();
+    focusOption(initialIdx);
+  });
 }
 
 function toggle() {
   if (!multi.value) return;
-  if (open.value) {
-    close();
-    return;
+  if (open.value) close(true);
+  else openMenu();
+}
+
+function onTriggerKey(e: KeyboardEvent) {
+  if (!multi.value) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    openMenu(selectedIdx.value);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    openMenu(selectedIdx.value);
+  } else if (e.key === "Home") {
+    e.preventDefault();
+    openMenu(0);
+  } else if (e.key === "End") {
+    e.preventDefault();
+    openMenu(props.options.length - 1);
   }
-  updatePos();
-  open.value = true;
-  attach();
-  nextTick(updatePos);
+}
+
+function onMenuKey(e: KeyboardEvent) {
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    focusOption(activeIdx.value + 1);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    focusOption(activeIdx.value - 1);
+  } else if (e.key === "Home") {
+    e.preventDefault();
+    focusOption(0);
+  } else if (e.key === "End") {
+    e.preventDefault();
+    focusOption(props.options.length - 1);
+  } else if (e.key === "Tab") {
+    e.preventDefault();
+    close(true);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    close(true);
+  }
 }
 
 function choose(value: string) {
   emit("update:modelValue", value);
-  close();
+  close(true);
 }
 
 onUnmounted(detach);
@@ -111,9 +178,11 @@ onUnmounted(detach);
       class="per-btn"
       :class="{ open }"
       :aria-expanded="open"
+      :aria-controls="open ? listId : undefined"
       aria-haspopup="listbox"
       :aria-label="ariaLabel"
       @click="toggle"
+      @keydown="onTriggerKey"
     >
       <span>{{ label }}</span>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8" /></svg>
@@ -122,6 +191,7 @@ onUnmounted(detach);
     <Teleport to="body">
       <div
         v-if="open"
+        :id="listId"
         ref="menu"
         class="per-pop"
         role="listbox"
@@ -130,14 +200,18 @@ onUnmounted(detach);
         @click.stop
         @mousedown.stop
         @pointerdown.stop
+        @keydown="onMenuKey"
       >
         <button
-          v-for="opt in options"
+          v-for="(opt, idx) in options"
           :key="opt.value"
+          :ref="(el) => { if (el) optEls[idx] = el as HTMLButtonElement; }"
           type="button"
           role="option"
+          :tabindex="idx === activeIdx ? 0 : -1"
           :aria-selected="opt.value === modelValue"
           @click="choose(opt.value)"
+          @focus="activeIdx = idx"
         >
           <span>{{ opt.label }}</span>
           <svg v-if="opt.value === modelValue" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.2 6.5 11.2 12.5 4.8" /></svg>
