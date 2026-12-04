@@ -96,6 +96,8 @@ const NF = ["전체", "SKT", "KT", "LGU+", "3사 공통"];
 const coOk = (co: string) => nf.value === "전체" || (nf.value === "3사 공통" ? /3사|업계/.test(co) : co === nf.value);
 const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc).filter((d) => coOk(d.company)));
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
+// 요약이 없는 서버 공용 문서(제목·회사·발행일만): 사이드 패널은 메타 줄을 숨기므로 요약 자리에 종류 · 회사 · 발행일
+const docSub = (d: Doc) => [KIND_LABEL[d.kind], d.company, date(d.date)].filter(Boolean).join(" · ");
 // 공시 표 시점(periodLabel): 서버 표는 기말 날짜 → 3Q26 · 2025, 로컬 예시는 당분기 · 전분기 그대로. 페이지 기준 시점보다 뒤 공시는 표시만(빼지 않음)
 const filingPeriod = (r: SearchResult) => periodLabel(r.period);
 const activeResult = (r: SearchResult) => r.versions?.find((v) => v.table_id === pickedVer.value[r.table_id]) ?? r;
@@ -159,7 +161,7 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
             <article v-for="d in irar" :key="d.id" class="irow" v-bind="pk(docPick(d))">
               <span class="lk">{{ KIND_LABEL[d.kind] }}</span>
               <span class="src" :data-src="d.kind">{{ KIND_LABEL[d.kind] }}</span>
-              <div class="tx"><b :title="d.title">{{ docTitle(d) }}</b><span v-if="d.summary">{{ d.summary }}</span></div>
+              <div class="tx"><b :title="d.title">{{ docTitle(d) }}</b><span>{{ d.summary || docSub(d) }}</span></div>
               <span class="meta">{{ [d.company, d.publisher, date(d.date)].filter(Boolean).join(" · ") }}</span>
               <a v-if="d.url" :href="d.url" target="_blank" rel="noopener" draggable="false">원본</a>
             </article>
