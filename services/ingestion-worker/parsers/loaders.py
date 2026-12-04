@@ -257,6 +257,12 @@ def load_html(raw: bytes, file_type: str = "html") -> Document:
                 continue
             walk(ch)
 
+    for tag in ("document-name", "cover-title"):
+        el = root.find(f".//{tag}")
+        name = clean(el.text_content()) if el is not None else ""
+        if name:
+            b.doc.title = name if tag == "document-name" else re.sub(r"\s+", "", name)
+            break
     body = root.find(".//body")
     walk(body if body is not None else root)
     return b.doc
