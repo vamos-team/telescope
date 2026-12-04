@@ -31,7 +31,7 @@ class RetrievalClientConfigTest {
     @ParameterizedTest
     @ValueSource(strings = {"infra.retrieval-client.api-key=", "infra.retrieval-client.base-url=",
             "infra.retrieval-client.base-url=file:///tmp/db", "infra.retrieval-client.read-timeout=0s",
-            "infra.retrieval-client.mode=typo"})
+            "infra.retrieval-client.mode=typo", "infra.retrieval-client.max-concurrent=0", "infra.retrieval-client.max-wait=-1s"})
     void 잘못된_설정은_가짜구현으로_대신하지_않고_기동을_실패시킨다(String property) {
         http().withPropertyValues(property).run(context -> assertThat(context).hasFailed());
     }

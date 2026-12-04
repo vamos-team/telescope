@@ -25,26 +25,27 @@ import java.util.concurrent.TimeUnit;
  * retrieval 오류의 code를 해석한다. 내부 경로와 예외 원문은 화면에 전달하지 않는다.
  *
  * <p>동시에 기다리는 요청 수를 제한한다(#404). retrieval이 느리거나 멈춰도 이 서버의 요청 처리 자리(기본 200개)를
- * 모두 차지하지 않아, 다른 기능은 계속 동작한다. 자리가 없으면 잠깐 기다린 뒤 {@code F002}로 거절한다.
+ * 모두 차지하지 않아, 다른 기능은 계속 동작한다. 자리가 없으면 잠깐 기다린 뒤 {@code F002}로 거절한다. 기다리는 요청도
+ * 처리 자리를 쓰므로 동시 요청 수만큼만 기다리게 하고, 넘치면 바로 거절한다.
  */
 @Slf4j
 public class HttpRetrievalClient implements RetrievalClient {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final int MAX_CONCURRENT = 50;
-    private static final Duration MAX_WAIT = Duration.ofSeconds(2);
-
     private final RestClient client;
     private final Semaphore slots;
+    private final int maxWaiting;
     private final Duration maxWait;
 
-    public HttpRetrievalClient(RestClient client) {
-        this(client, MAX_CONCURRENT, MAX_WAIT);
-    }
-
-    /** 테스트에서 동시 요청 수와 기다리는 시간을 바꿀 때 쓴다. */
-    HttpRetrievalClient(RestClient client, int maxConcurrent, Duration maxWait) {
+    /**
+     * 동시 요청 수를 제한하는 클라이언트를 만든다.
+     *
+     * @param maxConcurrent 동시에 보내는 요청 수. 자리를 기다릴 수 있는 요청 수도 같다
+     * @param maxWait       자리를 기다리는 최대 시간
+     */
+    public HttpRetrievalClient(RestClient client, int maxConcurrent, Duration maxWait) {
         this.client = client;
         this.slots = new Semaphore(maxConcurrent);
+        this.maxWaiting = maxConcurrent;
         this.maxWait = maxWait;
     }
 
@@ -110,10 +111,11 @@ public class HttpRetrievalClient implements RetrievalClient {
         }
     }
 
-    /** 요청 자리를 하나 잡는다. 정해진 시간 안에 자리가 나지 않으면 {@code F002}. */
+    /** 요청 자리를 하나 잡는다. 정해진 시간 안에 자리가 나지 않거나 기다리는 요청이 이미 많으면 {@code F002}. */
     private void acquireSlot() {
         try {
-            if (slots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS)) {
+            if (slots.tryAcquire() || (slots.getQueueLength() < maxWaiting
+                    && slots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS))) {
                 return;
             }
             log.warn("retrieval 동시 요청이 가득 차 거절");
