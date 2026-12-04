@@ -214,3 +214,31 @@ def test_opened_version_applies_memory_and_thread_limits(tmp_path: Path) -> None
     limit = con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
     assert limit.endswith("MiB") and float(limit.split()[0]) <= 128
     store.close()
+
+
+def test_slow_memo_does_not_block_other_keys(tmp_path: Path) -> None:
+    """검색 색인을 만드는 동안 다른 준비는 기다리지 않고, 같은 이름은 한 번만 만든다(#402)."""
+    _make_db(tmp_path / "a.duckdb", "a")
+    store = DataVersionStore(Settings(internal_api_key="k", duckdb_local_root=str(tmp_path)))
+    with store.lease(DataVersion(id=1, duckdb_path="a.duckdb")) as opened:
+        building, release, calls, results = threading.Event(), threading.Event(), [], []
+
+        def slow() -> str:
+            calls.append(1)
+            building.set()
+            assert release.wait(5)
+            return opened.memo("inner", lambda: "색인")     # 준비 중에 다른 이름을 불러도 된다
+
+        threads = [threading.Thread(target=lambda: results.append(opened.memo("slow", slow))) for _ in range(3)]
+        for t in threads:
+            t.start()
+        assert building.wait(5)
+        fast = threading.Thread(target=lambda: results.append(opened.memo("fast", lambda: "대시보드")))
+        fast.start()
+        fast.join(5)
+        assert results == ["대시보드"]
+        release.set()
+        for t in threads:
+            t.join(5)
+        assert results == ["대시보드", "색인", "색인", "색인"] and calls == [1]
+    store.close()
