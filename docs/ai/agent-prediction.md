@@ -135,7 +135,7 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 | 적재 문서 종류(`doc_type`) | 모델 문장 종류 | 바꾸는 방법 |
 |---|---|---|
 | `IR` 글 조각 | `IR` | 조각(250자 이하)을 문장으로 나눠 한 문장씩 |
-| `IR` 조각에 걸린 원문 표 | `IR_TABLE` | `get_document_table`로 열어 행마다 `text`=항목명, `values`=그 행의 나머지 칸 |
+| `IR` 조각에 걸린 원문 표 | `IR_TABLE` | `get_document_table`로 열어 행마다 `text`=항목명, `values`=그 행의 나머지 칸. LLM·`citable`에는 `항목명 값…`으로 이어 붙여 넘긴다(항목명만 가면 값을 인용할 수 없다). 같은 항목명이라도 값이 다르면 다른 문장으로 본다 |
 | `NEWS` | `NEWS` | 첫 문장(헤드라인)만. 뉴스 적재는 아직 없다 |
 | `DART`(공시 본문), `PRELIM`(잠정실적 글) | 넣지 않음 | 학습 때 문장 입력에 없었다. 공시 수치는 재무 격자로 들어간다. 개수만 `meta.warnings`에 남긴다 |
 
@@ -144,13 +144,13 @@ result = { schemaVersion, questions, assumptions, meta: { signals(신호 보고�
 - 범위(기준 시점·판·허용 문서·임베딩 모델)는 `JobContext.retrieval_scope_headers()`의 헤더로만 보낸다. retrieval이 비어 있다고 답해도 다른 범위로 다시 찾지 않는다.
 - retrieval 오류(연결 실패, `INVALID_SCOPE`, `EMBED_MISMATCH` 등)는 "근거 자료를 조회하지 못했습니다."로 실패한다.
 
-- **예측모델 우회(#364)**: 문장 수 n이 우회 기준 T(`PREDICTION_BYPASS_MAX_CHUNKS`, 기본 160)를 넘으면 ②를 건너뛴다. 문장을 자르지 않고 모두 `citable`에 넣어 LLM이 바로 질문을 만든다. ④는 `signals.bypass_report`로 같은 키에 값만 비운 보고서를 만들고, `missingInputs`에 "예측모델 신호"를, `bypass`에 `{reason, backend, chunks, limit}`를 싣는다. 우회 사실은 `meta.warnings`에도 남는다. 가정·확인 단계는 두 경로가 같다.
+- **예측모델 우회(#364)**: 문장 수 n이 우회 기준 T(`PREDICTION_BYPASS_MAX_CHUNKS`, 기본 160)를 넘으면 ②를 건너뛴다. 문장은 LLM 상한(`LLM_MAX_CHUNKS`, 400)까지 같은 규칙(`select_chunks`)으로 골라 `citable`에 넣고 LLM이 바로 질문을 만든다. ④는 `signals.bypass_report`로 같은 키에 값만 비운 보고서를 만들고, `missingInputs`에 "예측모델 신호"를, `bypass`에 `{reason, backend, chunks(자르기 전 후보 수), limit}`를 싣는다. "예측모델 신호"는 화면용이라 LLM 지침(`scopeNote`)에는 넣지 않는다(프롬프트가 금지한 시스템 용어). 우회 사실은 `meta.warnings`에도 남는다. 가정·확인 단계는 두 경로가 같다.
 - 우회하지 않았는데 문장이 160개(학습 때 상한)를 넘으면(T를 160보다 크게 둔 경우) 최근 순으로 160개만 넣고 `meta.warnings`에 남긴다. 다른 증권사 리포트(`REPORT_OTHER`)는 50일 더 오래된 것으로 친다(`pipeline.select_chunks`, 학습 규칙과 같음).
 
 ```mermaid
 flowchart LR
   N["후보 문장 n개"] --> D{"n > T?"}
-  D -- 예 --> BY["② 건너뜀<br/>전체 문장 → citable<br/>bypass_report"]
+  D -- 예 --> BY["② 건너뜀<br/>최근 400개 → citable<br/>bypass_report"]
   D -- 아니오 --> C{"n > 160?"}
   C -- 예 --> SEL["select_chunks 160개"] --> JP["② Jupeter"]
   C -- 아니오 --> JP
@@ -413,7 +413,8 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 | 뉴스 | 뉴스 적재가 아직 없다. 지금은 캔버스에서 고른 뉴스 근거만 들어간다 | 뉴스 적재(`doc_type = NEWS`)가 생기면 검색에 바로 포함된다 |
 | 문서 근거 본문 | 검토 결과의 문서 근거 `label`이 제목뿐이다(3.9) | 검토 결과 근거에 본문 발췌를 싣는다. 검토 결과 계약이 바뀌므로 research·frontend와 합의 |
 | 인사이트 사실 전달 | research가 `insights`를 넘기지 않는다(A20) | research(`ClaimSelection`)와 논의 |
-| 우회 때 LLM 입력 상한 | 우회하면 문장을 자르지 않고 모두 `citable`에 넣는다 | 응답 지연·토큰 초과가 보이면 글자 수 예산으로 자른다 |
+| 우회 때 LLM 입력 상한 | 지금은 문장 수 상한(400개)이다 | 문장 길이가 크게 늘어 응답 지연·토큰 초과가 보이면 글자 수 예산으로 바꾼다 |
+| IR 문장 잡음 | 실제 배포 Chroma로 확인하니 `ㅣ AIX 매출` 같은 제목 조각, `기간`·`3Q24` 같은 표 머리·기간 행이 문장으로 들어간다 | 적재 쪽 조각 나누기·표 행 이름 정리와 함께 본다 |
 
 등록은 `PIPELINE_ENTRYPOINT=prediction.register:register`다(#336). 서버를 켤 때 예측모델을 한 번 올리고 질문 생성(`PREDICTION`)만 붙인다. 설정이 빠지면 서버가 켜지지 않는다.
 
@@ -439,6 +440,9 @@ pytest                                  # 가짜 모델·가짜 LLM. 네트워�
 PREDICTION_JUPETER_TEST=1 pytest tests/test_prediction_jupeter.py   # Jupeter-v1.1 실제 가중치(약 213MB 받음)
 # 로컬 retrieval에 실제로 연결(DUCKDB_LOCAL_ROOT로 띄운 retrieval, 판 파일은 그 폴더 기준 상대 경로)
 RETRIEVAL_TEST_URL=http://127.0.0.1:8765 RETRIEVAL_TEST_DUCKDB_PATH=finance-….duckdb pytest tests/test_prediction_sources.py -k live
+# 문서 검색(Chroma)까지: 판의 임베딩 모델과 허용 문서(번호=doc_version)를 더 준다. 판에는 doc 스키마(IR 표)가 있어야 한다
+RETRIEVAL_TEST_EMBED=skala3-telescope/kf_deberta_ft-finale@… RETRIEVAL_TEST_DOC_KEYS=901=ir:00159023:2025Q4@… \
+  RETRIEVAL_TEST_AS_OF=2026-03-31 pytest tests/test_prediction_sources.py -k live
 ```
 
 | 파일 | 확인하는 것 |
