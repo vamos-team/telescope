@@ -128,6 +128,11 @@ function dragStart(p: Pick, e: DragEvent) {
 }
 const pk = (p: Pick) => ({ class: "pickable", draggable: !cv.readOnly, "data-src": p.src, title: "캔버스로 끌어 놓기 (두 번 누르면 가운데에 올림)",
   onDragstart: (e: DragEvent) => dragStart(p, e), onDblclick: (e: MouseEvent) => { if (!inner(e) && !cv.readOnly) emit("add", [p]); } });
+// 문서 항목: 캔버스에 올리는 순간(끌기 시작 · 두 번 누르기) 화면에 보이는 그 문서를 docs에 등록한다. 서버 문서는 cacheServerDoc(다시 열 때 재조회 대상)
+const pkDoc = (d: Doc) => {
+  const h = pk(docPick(d)), keep = () => { if (api.docs.get(d.id) !== d) cv.cacheServerDoc(d); };  // 로컬 예시 문서는 이미 같은 객체
+  return { ...h, onDragstart: (e: DragEvent) => { keep(); h.onDragstart(e); }, onDblclick: (e: MouseEvent) => { keep(); h.onDblclick(e); } };
+};
 const noImg = (e: Event) => { const el = e.target as HTMLImageElement; el.parentElement?.classList.add("noimg"); el.remove(); };
 
 const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비)";
@@ -161,7 +166,7 @@ const PH = "공시 · IR · AR · 뉴스 통합 검색 (예: SKT 감가상각비
           </div>
           <div class="sech"><h3>IR·AR <small>{{ irar.length }}</small></h3></div>
           <div class="ilist">
-            <article v-for="d in irar" :key="d.id" class="irow" v-bind="pk(docPick(d))">
+            <article v-for="d in irar" :key="d.id" class="irow" v-bind="pkDoc(d)">
               <span class="lk">{{ KIND_LABEL[d.kind] }}</span>
               <span class="src" :data-src="d.kind">{{ KIND_LABEL[d.kind] }}</span>
               <div class="tx"><b :title="d.title">{{ docTitle(d) }}</b><span>{{ d.summary || docSub(d) }}</span></div>

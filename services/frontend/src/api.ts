@@ -174,10 +174,10 @@ export const api = {
   warmup: (_sid: string) => Promise.resolve(null),  // LLM 없음
   docs: local.docs,
   registerDoc: local.registerDoc,
-  // 서버 공시 모드: 공용 문서 목록 API(#382). 받은 문서는 docs에 넣어 캔버스에 끌어 놓은 카드가 찾게 한다.
-  // 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
+  // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
+  // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
   searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")
-    ? listDocuments({ kind: kinds, q }).then((xs) => xs.map((x) => ({ ...x, doc: local.registerDoc(x.doc) })))
+    ? listDocuments({ kind: kinds, q })
     : p(() => local.searchDocs(q, kinds)),
   searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => latestPerTable(xs.map(toSearchResult))) : p(() => local.searchQuestion(q)),
   recommend: local.recommend,
