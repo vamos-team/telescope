@@ -295,7 +295,8 @@ def test_find_note_tables_falls_back_to_doc_tables(cur) -> None:
 
 
 def test_doc_note_tables_follow_as_of_and_do_not_mix_with_xbrl(cur) -> None:
-    """기준 시점: published_date <= 기준일 < valid_to. XBRL 주석이 있는 공시는 원문 표를 섞지 않는다."""
+    """기준 시점: published_date <= 기준일만 본다. 접수번호를 정한 조회라 정정본이 나온 뒤(valid_to 이후)에도
+    그 접수번호의 표를 준다. XBRL 주석이 있는 공시는 원문 표를 섞지 않는다."""
     from datetime import date
 
     from stores.duckdb.tables import find_note_tables
@@ -303,7 +304,8 @@ def test_doc_note_tables_follow_as_of_and_do_not_mix_with_xbrl(cur) -> None:
     assert ids("20220316000250") == ["dart:20220316000250#t9", "dart:20220316000250#t10"]   # XBRL도 filing도 없는 공시
     assert ids("20220316000250", date(2022, 3, 15)) == []
     assert ids("20220316000250", date(2022, 4, 30)) == ["dart:20220316000250#t9", "dart:20220316000250#t10"]
-    assert ids("20220316000250", date(2022, 5, 1)) == ["dart:20220316000250#t10"]
+    assert ids("20220316000250", date(2022, 5, 1)) == ["dart:20220316000250#t9", "dart:20220316000250#t10"]
+    assert ids("20220316000250", date(2026, 1, 1)) == ["dart:20220316000250#t9", "dart:20220316000250#t10"]
     assert find_note_tables(cur, "20251114000001", "12", "consolidated", as_of=date(2025, 11, 13)) == []
     assert all(t["source"] == "xbrl" for t in find_note_tables(cur, "20260318000001", "12", "consolidated"))
     assert find_note_tables(cur, "20260318000001", "13", "consolidated") == []      # 원문에만 있는 번호도 섞지 않는다
