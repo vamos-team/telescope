@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,7 +17,7 @@ from auth import verify_internal_api_key
 from stores.duckdb import xbrl
 from stores.duckdb.metrics import query_metrics
 from stores.duckdb.search import TableIndex, search_tables
-from stores.duckdb.tables import get_table
+from stores.duckdb.tables import find_note_tables, get_table
 from stores.duckdb.version import DataVersion, OpenVersion
 
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
@@ -46,6 +46,22 @@ def filing_table(table_id: str, body: TableRequest, request: Request) -> dict[st
     with lease_version(request, body.data_version) as opened:
         table = get_table(opened.cursor(), table_id, as_of=body.as_of_date, same=xbrl.cached_same_matches(opened))
     return {**table, "dataset": {**table["dataset"], "dataVersionId": opened.version.id}}
+
+
+class NoteTablesRequest(ScopedRequest):
+    rcept_no: str = Field(pattern=r"^\d{14}$")
+    note_no: str = Field(pattern=r"^\d{1,3}(-\d{1,3})?$")     # 표 응답의 noteNo('12', '15-1')
+    basis: Literal["연결", "별도"]                               # 표 응답의 basis. 한 공시에 연결·별도 주석이 같은 번호로 있다
+
+
+@router.post("/filings/notes")
+def filing_note_tables(body: NoteTablesRequest, request: Request) -> dict[str, Any]:
+    """행의 주석 번호로 주석 표 찾기. 한 번호에 표가 둘일 수 있어 목록, 없으면 빈 목록."""
+    basis = {v: k for k, v in xbrl.BASIS_KO.items()}[body.basis]
+    with lease_version(request, body.data_version) as opened:
+        data = find_note_tables(opened.cursor(), body.rcept_no, body.note_no, basis, as_of=body.as_of_date,
+                                same=xbrl.cached_same_matches(opened))
+    return {"data": data, "dataset": {"dataVersionId": opened.version.id}}
 
 
 class MetricsRequest(ScopedRequest):
