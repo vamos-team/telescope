@@ -125,6 +125,8 @@ class DocumentServiceTest {
         assertThat(sent.documentId()).isEqualTo(documentId.toString());
         assertThat(sent.documentVersionId()).isEqualTo(version.getId().toString());
         assertThat(sent.fileStorageKey()).isEqualTo(version.getFileStorageKey());
+        assertThat(sent.title()).isEqualTo("2026 예산서");
+        assertThat(sent.publishedDate()).isEqualTo(LocalDate.of(2026, 6, 30));
         Job job = jobRepository.findById(response.jobId()).orElseThrow();
         assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
         assertThat(job.getExternalJobId()).isEqualTo("ext-1");

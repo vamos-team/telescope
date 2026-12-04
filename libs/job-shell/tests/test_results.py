@@ -29,9 +29,6 @@ QUESTIONS_RESULT = {"schemaVersion": 1, "report": {"title": "t", "summary": "s",
         (JobType.PREDICTION, {"schemaVersion": 1, "questions": [], "assumptions": []}, False),
         (JobType.PREDICTION, {**QUESTIONS_RESULT, "report": "리포트"}, False),
         (JobType.PREDICTION, ["질문"], False),
-        # 자료 준비는 모양이 정해질 때까지(#134) 객체인지만 본다
-        (JobType.DOCUMENT_PREPARATION, {"anything": 1}, True),
-        (JobType.DOCUMENT_PREPARATION, None, False),
     ],
 )
 def test_check_result(job_type, result, ok):
@@ -83,7 +80,7 @@ def test_wrong_shaped_result_fails_with_a_plain_message(client, path, body, key,
 def test_fake_mode_is_not_checked(db_path):
     with TestClient(create_app(make_settings(db_path))) as c:
         job_id = c.post(f"{JOBS}/document-preparation",
-                        json={"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k"},
+                        json={"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k", "title": "예산서", "publishedDate": "2026-03-02"},
                         headers=HEADERS).json()["jobId"]
         done = wait_for(c, job_id, {"SUCCEEDED", "FAILED"})
     assert done["status"] == "SUCCEEDED" and done["result"] == {"fake": True}
