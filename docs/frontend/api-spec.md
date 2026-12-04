@@ -424,7 +424,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `score`                                                  | 점수                                          | number     |
 | `hits[]`                                                 | 찾은 행 `{ r, label, grp, why }`. `why`는 찾은 이유 | object\[\] |
 
-서버는 공시(분기 · 반기 · 사업보고서)마다 같은 표를 따로 돌려준다(예: `SKT 현금흐름표, 간접법` × 공시 수). 화면(`api.ts` `latestPerTable`)은 로컬 예시처럼 표당 한 줄로 묶되(점수 순서 유지, 제목 앞에 기준을 붙임: `연결 현금흐름표, 간접법`), `company · basis · title`이 같은 이전 공시들도 `versions`(최신 순)에 보존한다. 기본 선택은 `period`가 가장 늦은 최신 공시이며, `SourcePanel` 줄에서 다른 공시 시점(`period` → `3Q26` · `2025`)으로 바꾸면 해당 공시의 표(`tableId`)와 검색 행(`hits`)을 사용한다. 공시 접수일(`tableId`의 14자리 접수번호 앞 8자리) 또는 보고기간이 페이지 기준 시점보다 뒤면 빼지 않고 `기준 시점 이후`를 표시한다. research가 `limit`을 넘기지 않아 retrieval 기본 20개에서 잘리므로, 같은 표 반복이 20칸을 채우면 다른 표가 안 올 수 있다(backend와 논의).
+서버는 공시(분기 · 반기 · 사업보고서)마다 같은 표를 따로 돌려준다(예: `SKT 현금흐름표, 간접법` × 공시 수). 화면(`api.ts` `latestPerTable`)은 `parseTableTitle`로 표 이름을 간결하게 정규화(`재무상태표` · `손익계산서` · `포괄손익계산서` · `현금흐름표`)해 `company · basis · title` 기준으로 한 줄로 묶고(점수 순서 유지, 시기별 표기 차이 통합), 이전 공시들은 `versions`(최신 순)에 보존한다. 기본 선택과 목록 순서는 `defaultFilingVersion` · `sortFilingsByCutoff`로 페이지 기준 시점에 맞는 공시를 우선 노출하며, `SourcePanel` 줄은 `[회사]`(`SK브로드밴드`→`SKB`) · 표 이름 · `[연결/별도]` 태그와 우측 `원문` · 분기 토글 팝오버를 표시한다. 공시 접수일(`tableId`의 14자리 접수번호 앞 8자리) 또는 보고기간이 페이지 기준 시점보다 뒤면 검색 목록에서는 빼지 않고, `SourceOverlay`(원본 창)에 진입했을 때 상단 `기준 시점 이후 공시` 안내 배너로 알린다. research가 `limit`을 넘기지 않아 retrieval 기본 20개에서 잘리므로, 같은 표 반복이 20칸을 채우면 다른 표가 안 올 수 있다(backend와 논의).
 
 
 ### 4.2 `GET /api/v1/filings/tables/{tableId}`
@@ -453,7 +453,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 응답 `data`                                          | 설명                                                                                                         | 타입            |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
-| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(`"12"`, `"15-1"` 같은 문자열, 재무제표 본문은 `null`). 옛 공시는 `title`이 영어(`Income statement, by nature of expense - …`)로 올 수 있어 화면이 표 코드로 한글 제목을 쓴다(`api.ts` `tableTitle`, 확인한 코드 `D210000` · `D310000` · `D320000` · `D520000`과 별도 `…5`) | string        |
+| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(`"12"`, `"15-1"` 같은 문자열, 재무제표 본문은 `null`). 화면(`api.ts` `parseTableTitle` · `tableTitle`)은 XBRL 표 코드(`D2`~`D5`, 별도 `…5`)와 옛 공시 영어 제목·시기별 표기 차이를 간결한 한글 표 이름(`재무상태표` · `손익계산서` · `포괄손익계산서` · `현금흐름표`)과 회계 분류 상세(`성격별 분류` · `기능별 분류` · `유동/비유동법` · `간접법`)로 분리해 표시한다. 회사명은 `companyLabel`로 `SK브로드밴드`→`SKB`로 표기한다 | string        |
 | `rceptDate`                                        | 공시 접수일(발행일). 기준 시점 필터에 씀                                                                                   | date          |
 | `reportCode`                                       | DART 보고서 코드(`11011` 사업, `11012` 반기, `11013` 1분기, `11014` 3분기)                                              | string        |
 | `basis`, `period`, `unit`                          | 연결/별도, 보고 기간 끝(`2026-03-31`), 단위(XBRL 표는 `원`). 화면은 `period`를 `1Q26` · `2025`(사업보고서)로 보인다(`api.ts` `periodLabel`) | string        |

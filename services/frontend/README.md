@@ -92,11 +92,11 @@ TEMPLATE_BACKEND=$T $T/.venv/bin/python scripts/make_data.py
 | `src/components/LoginView.vue`, `SignupForm.vue` | 로그인 및 승인제 회원가입 |
 | `src/components/HomeView.vue`, `MembersView.vue`, `TutorialDialog.vue` | 페이지 홈, 관리자 회원 승인(`C01`), 튜토리얼(`C02`) |
 | `src/components/NewCanvasDialog.vue`, `PageInfo.vue`, `PresenceMenu.vue` | 새 페이지 생성, 페이지 정보·협업자 권한, 접속자 목록·커서 따라가기 |
-| `src/components/LeftPanel.vue`, `SourcePanel.vue`, `SourceOverlay.vue` | 왼쪽 사이드바(근거·메모), 오른쪽 자료 검색, 원본 표 행 고르기 |
+| `src/components/LeftPanel.vue`, `SourcePanel.vue`, `SourceOverlay.vue`, `PeriodPicker.vue` | 왼쪽 사이드바(근거·메모), 오른쪽 자료 검색, 원본 표 행 고르기, 공시 분기 선택 토글 |
 | `src/components/DataInputDialog.vue`, `MemoEditor.vue`, `DashPanel.vue` | 파일 업로드 검증, 공용 메모 입력기, 대시보드 패널 본문(DART 히트맵 표 렌더링 포함) |
 | `src/components/AnalysisView.vue`, `AnalyzeCriteria.vue` | 분석 화면(검토·질문 리포트·평가) 및 검토 기준 입력 |
 | `src/components/CanvasThumbnail.vue`, `canvasThumbnail.ts` | 페이지 홈 캔버스 미리보기 썸네일 렌더링 |
-| `src/components/edgeRouting.ts`, `memoDraft.ts`, `tableCardStatus.ts`, `usePeopleSearch.ts` | 연결선 라우팅, 메모 초안, 표 카드 상태, 사내 사용자 검색 훅 |
+| `src/components/edgeRouting.ts`, `memoDraft.ts`, `tableCardStatus.ts`, `tableUnit.ts`, `usePeopleSearch.ts` | 연결선 라우팅, 메모 초안, 표 카드 상태, 표·원본 공통 표시 단위 환산, 사내 사용자 검색 훅 |
 | `src/components/dash/SvgChart.vue` | 막대·선·워터폴·산점도 등 SVG 차트 |
 | `src/components/nodes/` | 카드 노드(`TableNode`, `CompareNode`, `DashNode`, `DocNode`, `MemoNode`), 연결선(`LinkEdge`), 공통 장식(`CardChrome`, `CardMemo`, `SideHandles`) |
 | `src/sync/` | 서버 연동 계층(`config.ts`, `http.ts`, `protocol.ts`, `outbox.ts`, `realtime.ts`, `apply.ts`, `seq.ts`, `snapshot.ts`, `analysisSessions.ts`) |
