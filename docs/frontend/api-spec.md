@@ -491,7 +491,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 응답                                  | DuckDB                                                                                       |
 | ----------------------------------- | -------------------------------------------------------------------------------------------- |
-| `tableId`                           | `filing.rcept_no` + `role.role_uri`의 `[DU]\d+`                                              |
+| `tableId`                           | `filing.rcept_no`(14자리) + `role.role_uri` 끝의 `[DU]\d{6}` → `{접수번호}:[DU]\d{6}` (`role-D822100a` · `role-U801300a`처럼 끝에 영문 접미사가 붙은 정의 전용 role은 표 ID 생성 대상에서 제외) |
 | `title`, `basis`                    | `role.definition` 한국어 부분, role 코드 끝자리 0=연결 · 5=별도                                            |
 | `rceptDate`, `reportCode`, `period` | `filing.rcept_date`, `report_code`, `period_end`                                             |
 | `rows[].label`, 순서, `depth`         | `fact_annotation.concept_label`, `display_order`, `presentation` 트리                          |
