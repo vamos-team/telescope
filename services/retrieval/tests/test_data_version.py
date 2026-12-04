@@ -8,7 +8,7 @@ import pytest
 
 from config import Settings
 from errors import DataVersionNotFound, InvalidDataVersion
-from stores.duckdb.version import DataVersion, DataVersionStore
+from stores.duckdb.version import DataVersion, DataVersionStore, LimitedCursor
 
 
 def _make_db(path: Path, marker: str) -> Path:
@@ -258,3 +258,48 @@ def test_limits_concurrent_queries(tmp_path: Path) -> None:
         t.join(5)
         assert done == ["a"]
     store.close()
+
+
+class _FakeCursor:
+    """실행과 결과 읽기를 할 때 자리가 잡혀 있는지 적어 둔다."""
+
+    def __init__(self, slots: threading.Semaphore, fail: bool = False) -> None:
+        self.slots, self.fail, self.held = slots, fail, []
+
+    def _note(self) -> None:
+        free = self.slots.acquire(blocking=False)
+        if free:
+            self.slots.release()
+        self.held.append(not free)
+
+    def execute(self, *args) -> "_FakeCursor":
+        self._note()
+        return self
+
+    def fetchall(self) -> list[tuple[int]]:
+        self._note()
+        if self.fail:
+            raise duckdb.Error("late")
+        return [(1,), (2,)]
+
+
+def test_holds_slot_until_rows_are_read() -> None:
+    """결과를 다 읽을 때까지 자리를 쓴다. 일부만 꺼내도 다음 조회가 멈추지 않는다(#426)."""
+    slots = threading.Semaphore(1)
+    fake = _FakeCursor(slots)
+    cur = LimitedCursor(fake, slots)
+    rows = cur.execute("SELECT 1")
+    assert fake.held == [True, True]
+    assert slots.acquire(blocking=False)
+    slots.release()
+    assert rows.fetchone() == (1,)
+    assert cur.execute("SELECT 1").fetchall() == [(1,), (2,)]
+    assert rows.fetchall() == [(2,)] and rows.fetchone() is None
+
+
+def test_releases_slot_when_reading_fails() -> None:
+    """결과를 읽다가 오류가 나도 자리를 놓는다(#426)."""
+    slots = threading.Semaphore(1)
+    with pytest.raises(duckdb.Error):
+        LimitedCursor(_FakeCursor(slots, fail=True), slots).execute("SELECT 1")
+    assert slots.acquire(blocking=False)

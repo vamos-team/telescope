@@ -40,16 +40,31 @@ class DataVersion(BaseModel):
     duckdb_path: str = Field(min_length=1, max_length=512)
 
 
+class Rows:
+    """다 읽어 둔 조회 결과. DuckDB 커서처럼 fetchall()·fetchone()으로 꺼낸다."""
+
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self._rows = iter(rows)
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        """남은 행을 모두 돌려준다."""
+        return list(self._rows)
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        """다음 행 하나를 돌려준다. 없으면 None."""
+        return next(self._rows, None)
+
+
 class LimitedCursor:
-    """동시에 실행하는 조회 수를 제한하는 커서. 여러 조회가 겹치면 DuckDB 메모리 상한을 넘겨 실패한다(#426).
-    실행(execute)하는 동안만 자리를 쓰고, 결과를 읽는 동안은 쓰지 않는다."""
+    """동시에 실행하는 조회 수를 제한하는 커서. 여러 조회가 겹치면 DuckDB 메모리 상한을 넘겨 실패한다(#426)."""
 
     def __init__(self, cursor: duckdb.DuckDBPyConnection, slots: threading.Semaphore) -> None:
         self._cursor, self._slots = cursor, slots
 
-    def execute(self, *args: Any) -> duckdb.DuckDBPyConnection:
+    def execute(self, *args: Any) -> Rows:
+        """조회를 실행하고 결과를 다 읽은 뒤 자리를 놓는다. DuckDB는 결과가 크면 읽는 동안에도 조회를 계속 실행한다."""
         with self._slots:
-            return self._cursor.execute(*args)
+            return Rows(self._cursor.execute(*args).fetchall())
 
 
 @dataclass
