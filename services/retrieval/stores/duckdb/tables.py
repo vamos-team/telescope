@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
@@ -43,20 +44,22 @@ def get_table(cur, table_id: str, as_of: date | None = None, same: dict[str, str
 
 def find_note_tables(cur, rcept_no: str, note_no: str, basis: str, as_of: date | None = None,
                      same: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """공시 하나에서 주석 번호와 연결/별도(consolidated · separate)가 같은 주석 표들(행의 주석 번호 → 표 이동).
-    한 번호에 표가 둘일 수 있어 목록이다. 값이 있는 행이 없는 주석(글 주석)과 없는 공시·기준 시점 뒤 공시는 빈 목록."""
+    """공시 하나에서 행이 가리키는 주석 번호(note_no)와 연결/별도(consolidated · separate)가 맞는 주석 표들.
+    번호 하나가 여러 묶음으로 나뉘거나('9' → '9-1' · '9-2') 묶음 하나에 번호가 여럿이어도('18, 19') 찾는다(xbrl.note_matches).
+    그래서 목록이다(번호순, 같으면 코드순). 값이 있는 행이 없는 주석(글 주석)과 없는 공시·기준 시점 뒤 공시는 빈 목록."""
     filing = _filing(cur, rcept_no)
     if filing is None or (as_of is not None and filing["rcept_date"] > as_of):
         return []
     codes = set()
     for uri, definition in cur.execute("SELECT role_uri, definition FROM role WHERE rcept_no = ?", [rcept_no]).fetchall():
         code = xbrl.role_code(uri)
-        if xbrl.is_note(code) and xbrl.basis_of(code) == basis and xbrl.note_title(definition)[0] == note_no:
+        if xbrl.is_note(code) and xbrl.basis_of(code) == basis and xbrl.note_matches(xbrl.note_title(definition)[0], note_no):
             codes.add(code)
     if not codes:
         return []
-    return [{k: t[k] for k in ("tableId", "title", "noteNo", "basis")}
-            for t in build_tables(cur, filing, codes=codes, same=same)]
+    found = [{k: t[k] for k in ("tableId", "title", "noteNo", "basis")}
+             for t in build_tables(cur, filing, codes=codes, same=same)]
+    return sorted(found, key=lambda t: ([int(x) for x in re.findall(r"\d+", t["noteNo"] or "")], t["tableId"]))
 
 
 def superseded_by(cur, old_rcept_no: str, code: str, same: dict[str, str] | None = None) -> dict[str, Any] | None:

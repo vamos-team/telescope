@@ -16,7 +16,10 @@ _ROLE_CODE = re.compile(r"role-([DU]\d{6}[a-z]?)$")
 # 'D822100a' · 'U801300a'처럼 끝에 글자가 붙은 묶음은 정의 구조(하위 표의 축)만 있다. 자본변동표(D6)는 뺀다.
 _STATEMENT = re.compile(r"D[2-5]\d{4}[05]")
 _NOTE = re.compile(r"[DU]8\d{4}[05]")
-_NOTE_NO = re.compile(r"^(\d+(?:-\d+)?)\.?\s+(.*)$")   # '12. 유형자산', '15-1 차입금_사채', '19-1. 담보'
+# '12. 유형자산', '15-1 차입금_사채', '19-1. 담보', 번호가 여럿인 '18, 19 사채 및 차입금' · '18 및 19. …'
+_ONE_NO = r"\d+(?:-\d+)?"
+_NOTE_NO = re.compile(rf"^({_ONE_NO}(?:\s*(?:,|·|및|와|과)\s*{_ONE_NO})*)\.?\s+(.*)$")
+_NOTE_NO_PART = re.compile(_ONE_NO)
 _TABLE_ID = re.compile(r"(\d{14}):([DU]\d{6})")
 _STRUCTURAL = ("Table", "Axis", "Domain", "Member", "LineItems")
 _LABEL_SUFFIX = re.compile(r"\s*\[\s*(구성요소|member|개요|항목|문장영역)\s*\]\s*$", re.I)
@@ -65,11 +68,22 @@ def title_of(definition: str) -> str:
 
 
 def note_title(definition: str) -> tuple[str | None, str]:
-    """'[D822100] 12. 유형자산 | …' → ('12', '유형자산'), '15-1 차입금_사채' → ('15-1', '차입금_사채').
-    번호가 없으면(예: '특수관계자거래') (None, 제목)."""
+    """'[D822100] 12. 유형자산 | …' → ('12', '유형자산'), '15-1 차입금_사채' → ('15-1', '차입금_사채'),
+    '18, 19 사채 및 차입금' → ('18, 19', '사채 및 차입금'). 번호가 없으면(예: '특수관계자거래') (None, 제목)."""
     title = title_of(definition)
     m = _NOTE_NO.match(title)
-    return (m.group(1), m.group(2)) if m else (None, title)
+    return (", ".join(note_numbers(m.group(1))), m.group(2)) if m else (None, title)
+
+
+def note_numbers(note_no: str | None) -> list[str]:
+    """'18, 19' → ['18', '19'], '9-1' → ['9-1']."""
+    return _NOTE_NO_PART.findall(note_no or "")
+
+
+def note_matches(note_no: str | None, ref: str) -> bool:
+    """행이 가리키는 번호(ref)가 이 묶음의 번호인지. 원본 번호 하나가 여러 묶음으로 나뉘면('9' → '9-1' · '9-2')
+    모두 걸리고, 묶음 하나에 번호가 여럿이면('18, 19') 어느 번호로도 걸린다. '9-1'은 '9'나 '9-2'에 걸리지 않는다."""
+    return any(n == ref or n.startswith(f"{ref}-") for n in note_numbers(note_no))
 
 
 def negated(preferred_label: str | None) -> bool:

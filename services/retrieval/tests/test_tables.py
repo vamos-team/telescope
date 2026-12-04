@@ -246,13 +246,22 @@ def test_http_note_table(api) -> None:
 
 
 def test_find_note_tables_by_number_and_basis(cur) -> None:
-    """번호가 같은 주석 표는 모두(코드순), 값이 없는 글 주석은 빼고, 연결/별도가 다르면 없다."""
+    """번호가 맞는 주석 표는 모두(번호순, 같으면 코드순): 같은 번호, 나뉜 묶음('12' → '12-1'), 번호가 여럿인 묶음('18, 19').
+    값이 없는 글 주석은 빼고, 연결/별도가 다르면 없다."""
     from datetime import date
 
     from stores.duckdb.tables import find_note_tables
     assert find_note_tables(cur, "20260318000001", "12", "consolidated") == [
         {"tableId": "20260318000001:D822100", "title": "유형자산", "noteNo": "12", "basis": "연결"},
-        {"tableId": "20260318000001:U801500", "title": "유형자산 - 담보", "noteNo": "12", "basis": "연결"}]
+        {"tableId": "20260318000001:U801500", "title": "유형자산 - 담보", "noteNo": "12", "basis": "연결"},
+        {"tableId": "20260318000001:U801800", "title": "유형자산 - 재평가", "noteNo": "12-1", "basis": "연결"},
+        {"tableId": "20260318000001:U801700", "title": "유형자산 - 손상", "noteNo": "12-2", "basis": "연결"}]
+    ids = lambda no: [t["tableId"].split(":")[1] for t in find_note_tables(cur, "20260318000001", no, "consolidated")]
+    assert ids("12-1") == ["U801800"]
+    assert ids("12-2") == ["U801700"]
+    assert ids("12-3") == [] and ids("1") == []          # 나뉜 번호끼리, '1'과 '12'는 서로 걸리지 않는다
+    assert ids("18") == ids("19") == ["U801900"]
+
     assert [t["tableId"] for t in find_note_tables(cur, "20260318000001", "7", "consolidated")] == [
         "20260318000001:U801300"]
     assert find_note_tables(cur, "20260318000001", "12", "separate") == []
@@ -268,7 +277,8 @@ def test_http_note_tables(api) -> None:
                    json={"dataVersion": VERSION, "rceptNo": "20260318000001", "noteNo": "12", "basis": "연결"})
     assert res.status_code == 200
     body = res.json()
-    assert [t["tableId"] for t in body["data"]] == ["20260318000001:D822100", "20260318000001:U801500"]
+    assert [t["tableId"] for t in body["data"]] == ["20260318000001:D822100", "20260318000001:U801500",
+                                                    "20260318000001:U801800", "20260318000001:U801700"]
     assert body["dataset"]["dataVersionId"]
     empty = api.post("/internal/v1/filings/notes",
                      json={"dataVersion": VERSION, "rceptNo": "20260318000001", "noteNo": "12", "basis": "별도"})
@@ -285,3 +295,16 @@ def test_http_note_tables(api) -> None:
 def test_http_note_tables_rejects_bad_input(api, change) -> None:
     body = {"dataVersion": VERSION, "rceptNo": "20260318000001", "noteNo": "12", "basis": "연결", **change}
     assert api.post("/internal/v1/filings/notes", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("definition, expected", [
+    ("[D822100] 12. 유형자산 | …", ("12", "유형자산")),
+    ("[D822300] 15-1 차입금_사채 | …", ("15-1", "차입금_사채")),
+    ("[D822400] 19-1. 담보 | …", ("19-1", "담보")),
+    ("[U801900] 18, 19 사채 및 차입금 | …", ("18, 19", "사채 및 차입금")),
+    ("[U801900] 18 및 19. 사채 | …", ("18, 19", "사채")),
+    ("[D836500] 특수관계자거래 | …", (None, "특수관계자거래")),
+])
+def test_note_title(definition, expected) -> None:
+    from stores.duckdb import xbrl
+    assert xbrl.note_title(definition) == expected

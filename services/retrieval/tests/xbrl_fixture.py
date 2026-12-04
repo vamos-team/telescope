@@ -13,7 +13,8 @@ retrieval이 읽는 열만 같다. SKT(00159023) 공시 셋과 KT(00190321) 사�
     하위 표 2  변동내역: 축 1개(유형자산 종류), 기초·기말은 같은 개념(유형자산)의 다른 라벨, 감가상각비는 부호 뒤집기 라벨
 회사가 만든 주석(U801300 선급비용)은 SKT 2025 사업보고서에만 있다. role 주소가 회사 고유번호로 시작하고,
 글자가 붙은 'U801300a'에는 정의 구조만 있다. 같은 공시에 번호가 겹치는 주석도 둔다:
-    U801500 '12. 유형자산 - 담보'(값 있음, 12번 두 번째 표), U801600 '7. 선급비용 - 설명'(값 없는 글 주석)
+    U801500 '12. 유형자산 - 담보'(값 있음, 12번 두 번째 표), U801600 '7. 선급비용 - 설명'(값 없는 글 주석),
+    U801800 '12-1. 유형자산 - 재평가' · U801700 '12-2 유형자산 - 손상'(12번이 나뉜 묶음, 코드순과 번호순이 다르다), U801900 '18, 19 사채 및 차입금'(번호가 둘인 묶음)
 """
 from __future__ import annotations
 
@@ -38,6 +39,9 @@ DEF = {
     "U801300a": "[U801300a] 7. 선급비용 | 7. Prepaid expenses",
     "U801500": "[U801500] 12. 유형자산 - 담보 | 12. Pledged property, plant and equipment",
     "U801600": "[U801600] 7. 선급비용 - 설명 | 7. Prepaid expenses - text",
+    "U801700": "[U801700] 12-2 유형자산 - 손상 | 12-2 Impairment",
+    "U801800": "[U801800] 12-1. 유형자산 - 재평가 | 12-1. Revaluation",
+    "U801900": "[U801900] 18, 19 사채 및 차입금 | 18, 19 Bonds and borrowings",
 }
 LABELS = {
     "ifrs-full_Revenue": "영업수익",
@@ -233,6 +237,11 @@ def _prepaid_note(f, end, prev_end):
     f.labels([(PLEDGED, "label", "담보로 제공된 유형자산")])
     f.fact(PLEDGED, 50, end, role=pledged)
     f.role("U801600", [("entity00159023_PrepaidTextAbstract", "ifrs-full_DisclosureOfPrepaymentsExplanatory")])
+    for code, concept, value in (("U801700", "entity00159023_PPEImpairment", 20),
+                                 ("U801800", "ifrs-full_RevaluationSurplus", 30), ("U801900", "entity00159023_BondsAndBorrowings", 800)):
+        u = f.role(code, [(f"entity00159023_{code}Abstract", f"entity00159023_{code}LineItems"),
+                          (f"entity00159023_{code}LineItems", concept)])
+        f.fact(concept, value, end, role=u)
     return uri
 
 
