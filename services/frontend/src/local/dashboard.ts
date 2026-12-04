@@ -185,8 +185,8 @@ const PANELS: Panel[] = [
   })),
 ];
 export const panelOf = (id: string) => PANELS.find((p) => p.id === id);
-// 자료 검색 화면 배치: 위 탭(회사 재무 · IR·공시 · 인사이트)과 패널 id
-export const SOURCE_TABS = [["fin", "회사 재무"], ["docs", "IR·공시"], ["insight", "인사이트"]] as const;
+// 자료 검색 화면 배치(#400): 위 탭 둘러보기(회사 재무 · 연간 인사이트 · 뉴스) | 공시(재무제표 · 보고서 · IR)와 패널 id
+export const SOURCE_TABS = [["browse", "둘러보기"], ["docs", "공시"]] as const;
 export type SourceTab = typeof SOURCE_TABS[number][0];
 
 export const LAYOUT = {

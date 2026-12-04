@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { docAfterCutoff, docQuarter, docRceptNo, docTitle, groupDocsByKind, type Doc } from "../api";
+import { defaultDocQuarter, docAfterCutoff, docQuarter, docQuarters, docRceptNo, docTitle, groupDocsByKind, type Doc } from "../api";
 
 const makeDoc = (patch: Partial<Doc>): Doc => ({
   id: "1",
@@ -60,4 +60,19 @@ it("통합 검색 IR·AR 묶기는 회사 + 종류 한 줄로 묶고 최신 분�
   expect(groups[0].doc.id).toBe("c");
   expect(groups[0].versions.map((v) => v.id)).toEqual(["c", "a"]);
   expect(groups[1].versions).toHaveLength(1);
+});
+
+it("IR·공시 탭 분기 목록은 최신순 + 기타를 끝에 두고, 기본은 기준 시점 분기 → 그 이하 최신 분기", () => {
+  const qs = docQuarters([
+    makeDoc({ title: "1Q26 실적발표" }),
+    makeDoc({ kind: "dart", title: "분기보고서 (2026.09)" }),
+    makeDoc({ title: "4Q25 실적발표" }),
+    makeDoc({ kind: "ar", title: "분기 없는 리포트" }),
+    makeDoc({ title: "SK텔레콤 2026년 1분기 실적발표" }),
+  ]);
+  expect(qs).toEqual(["3Q26", "1Q26", "4Q25", "기타"]);
+  expect(defaultDocQuarter(qs, "1Q26")).toBe("1Q26");
+  expect(defaultDocQuarter(qs, "2Q26")).toBe("1Q26");
+  expect(defaultDocQuarter(qs)).toBe("3Q26");
+  expect(defaultDocQuarter([], "1Q26")).toBeUndefined();
 });

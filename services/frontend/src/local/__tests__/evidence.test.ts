@@ -164,8 +164,8 @@ it("적재 자료에 없는 칸은 비워 두고 개수를 세며 근거에서 �
   expect(missingOf(panelOf("pl_rev")!)).toBe(0);
 });
 
-it("자료 검색 탭은 회사 재무·IR·공시·인사이트 세 개이고 yoy_heat가 회사 재무 상단에 중복 없이 배치된다", () => {
-  expect(SOURCE_TABS).toEqual([["fin", "회사 재무"], ["docs", "IR·공시"], ["insight", "인사이트"]]);
+it("자료 검색 탭은 둘러보기·공시 두 개이고 yoy_heat가 회사 재무 상단에 중복 없이 배치된다", () => {
+  expect(SOURCE_TABS).toEqual([["browse", "둘러보기"], ["docs", "공시"]]);
   expect("dash" in LAYOUT).toBe(false);
   expect(LAYOUT.finTop).toContain("yoy_heat");
 

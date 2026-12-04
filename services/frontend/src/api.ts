@@ -69,7 +69,7 @@ import { shallowReactive } from "vue";
 import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchFilingTable, listDocuments, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
@@ -273,7 +273,49 @@ export function groupDocsByKind(xs: Doc[]): DocGroup[] {
   });
 }
 
-export type TableFetchStatus = "ready" | "loading" | "missing" | "error" | "idle";
+// IR·공시 탭 분기 구획(#400): 문서에 있는 분기를 최신순으로, 분기를 모르는 문서가 있으면 끝에 "기타"
+export function docQuarters(xs: Pick<Doc, "title" | "documentKey">[]): string[] {
+  const qs = new Set(xs.map((d) => docQuarter(d) ?? "기타"));
+  const known = [...qs].filter((q) => q !== "기타").sort((a, b) => (quarterIndex(b) ?? 0) - (quarterIndex(a) ?? 0));
+  return qs.has("기타") ? [...known, "기타"] : known;
+}
+// 기본 분기: 페이지 기준 시점과 같은 분기 → 기준 시점 이하 최신 분기 → 가장 최신 분기
+export function defaultDocQuarter(qs: string[], pageQuarter?: string): string | undefined {
+  const cutoff = quarterIndex(pageQuarter);
+  const known = qs.filter((q) => q !== "기타");
+  if (cutoff === undefined) return qs[0];
+  return known.find((q) => quarterIndex(q) === cutoff) ?? known.find((q) => (quarterIndex(q) ?? 0) <= cutoff) ?? qs[0];
+}
+
+// 문서 카드 원문(#400): 서버 공용 문서(공시 원문 · IR · 잠정실적)만 단위별 원문이 있다. 로컬 예시는 요약을 원문 한 단위로 대신한다
+export const SOURCE_TEXT_KINDS: Doc["kind"][] = ["dart", "ir", "prelim"];
+const unitLists = new Map<string, Promise<DocUnit[]>>();
+const unitTexts = new Map<string, Promise<DocUnitText>>();
+// 원문 API가 아직 없거나(404 · 405 · 501) 문서 JSON이 없으면 빈 목록 → 카드는 "…"
+const noUnits = (err: unknown) => err instanceof SyncError && [404, 405, 501].includes(err.status);
+function docUnits(d: Doc): Promise<DocUnit[]> {
+  if (!SOURCE_TEXT_KINDS.includes(d.kind)) return Promise.resolve([]);
+  if (FILING_SYNC_MODE !== "server")
+    return Promise.resolve(d.summary ? [{ unitId: "0", page: null, title: "요약(예시)", preview: d.summary.slice(0, 120) }] : []);
+  let req = unitLists.get(d.id);
+  if (!req) {
+    req = listDocUnits(d.id).catch((err) => { if (noUnits(err)) return []; unitLists.delete(d.id); throw err; });
+    unitLists.set(d.id, req);
+  }
+  return req;
+}
+function docUnitText(d: Doc, unitId: string): Promise<DocUnitText> {
+  if (FILING_SYNC_MODE !== "server") return Promise.resolve({ unitId, page: null, title: "요약(예시)", text: d.summary, tableIds: [] });
+  const k = `${d.id}|${unitId}`;
+  let req = unitTexts.get(k);
+  if (!req) {
+    req = getDocUnit(d.id, unitId).catch((err) => { unitTexts.delete(k); throw err; });
+    unitTexts.set(k, req);
+  }
+  return req;
+}
+
+export type TableFetchStatus ="ready" | "loading" | "missing" | "error" | "idle";
 export const isTableMissingError = (err: unknown): boolean =>
   err instanceof SyncError && (err.status === 404 || err.status === 410);
 const inFlightTables = new Map<string, Promise<SourceTable>>();
@@ -320,6 +362,8 @@ export const api = {
   warmup: (_sid: string) => Promise.resolve(null),  // LLM 없음
   docs: local.docs,
   registerDoc: local.registerDoc,
+  docUnits,
+  docUnitText,
   // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
   // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
   searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")

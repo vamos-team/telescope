@@ -232,6 +232,18 @@ export async function getDocument(id: string | number, signal?: AbortSignal): Pr
   return toDoc(await call<ServerDoc>("GET", `/documents/${id}`, undefined, signal));
 }
 
+// 공용 문서 원문 단위(IR 페이지 · DART 섹션). backend가 파일 저장소의 문서 JSON(units)을 읽어 준다(백엔드 이슈 예정)
+export interface DocUnit { unitId: string; page: number | null; title: string; preview: string }
+export interface DocUnitText { unitId: string; page: number | null; title: string; text: string; tableIds: string[] }
+/** GET /documents/{id}/units: 단위 목록(본문 없이 앞 120자 preview). */
+export async function listDocUnits(id: string, signal?: AbortSignal): Promise<DocUnit[]> {
+  return (await call<DocUnit[]>("GET", `/documents/${id}/units`, undefined, signal)) ?? [];
+}
+/** GET /documents/{id}/units/{unitId}: 단위 하나의 원문. */
+export async function getDocUnit(id: string, unitId: string, signal?: AbortSignal): Promise<DocUnitText> {
+  return call<DocUnitText>("GET", `/documents/${id}/units/${encodeURIComponent(unitId)}`, undefined, signal);
+}
+
 /** GET /documents?kind=&company=&q=: 적재된 공용 문서(공시 원문·IR·잠정실적) 목록·검색. 제목·회사만 찾는다(api-spec 7.3). */
 export async function listDocuments(query: { kind?: Doc["kind"][]; company?: string; q?: string }, signal?: AbortSignal): Promise<{ doc: Doc; why: string }[]> {
   const params = new URLSearchParams();
