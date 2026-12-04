@@ -484,7 +484,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 410  | (제안, 9장) | 적재 판이 바뀌어 이 `tableId`를 더 이상 만들 수 없음 | 위와 같은 상태 + "자료가 바뀌었을 수 있습니다". `supersededBy`가 있으면 새 표 열기를 제안(화면 미구현: 지금은 404와 같은 상태만 보임) |
 
 
-행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`. `noteNo`는 `"15-1"` 같은 하위 번호도 문자열 그대로 비교한다. 화면 구현 상태: research에 이 엔드포인트가 아직 없어 서버 모드에서는 `api.noteTable`이 `null`을 돌려주고 주석 버튼이 보이지 않는다(9장).
+행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`. `noteNo`는 `"15-1"` 같은 하위 번호도 문자열 그대로 비교한다. 화면 구현 상태: research에 이 엔드포인트가 아직 없어 서버 모드에서는 `api.noteTable`이 `null`을 돌려주고 주석 버튼이 보이지 않는다(9장, #418).
 
 #### 참고: 적재 필드 대응 (DuckDB → 응답)
 
@@ -902,7 +902,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - 표를 연 뒤 적재 판이 바뀐 상태에서 보낸 `edit_cell` · `add_rows` · `remove_row`(3.6): 이벤트는 `r`만 담고 적재 판 기준이 없어, 4.2 행 위치 안정성의 복원 규칙(저장된 `datasetVersion` 비교)으로도 걸러지지 않는다. 이벤트에 보낸 쪽의 판 기준을 넣고 서버가 다른 판의 조작을 **거절**할지 **새 `r`로 옮길**지 정해야 한다. 이벤트 계약은 backend와 공유하므로(`docs/backend/api-spec.md` 5장) 함께 정한다. 적재기를 바꿔 행 순서가 밀릴 때만 생기는 문제라 서버 연동 전에는 발생하지 않는다
 - 정정 공시(`supersededBy`)가 나왔을 때 표 카드를 자동으로 새 표로 바꿀지, 사용자가 고르게 할지
 - 차원이 있는 표(자본변동표 등)를 언제 지원할지
-- 주석 표 찾기 `GET /api/v1/filings/tables?rceptNo=&noteNo=`(4.2): research에 아직 없다. 생기면 화면 `api.noteTable`을 서버 조회로 바꾼다(#411)
+- 주석 표 찾기 `GET /api/v1/filings/tables?rceptNo=&noteNo=`(4.2): research에 아직 없다. 생기면 화면 `api.noteTable`을 서버 조회로 바꾼다(#418)
 - CapEx 정의(4.4): 지금은 현금흐름표 유형자산 취득(KT는 투자부동산 포함 회사 확장 개념). IR 자료의 CapEx와 값이 달라 어느 쪽을 쓸지, 무형자산 취득을 더할지
 - 배당(주당 배당금 · 배당성향)처럼 XBRL에 없는 지표를 어디서 받을지(DART 배당 API 등). MVP 대시보드에서는 배당 패널을 뺐다(D30)
 - 표 카드 `rowKeys` · `datasetVersion` 저장(3.5 · 4.2): 3.6 이벤트(`add_card` · `add_rows` · `remove_row`)에 필드를 더하고 canvas가 저장해야 한다. #266(research 조회)의 범위 밖이라 canvas 담당과 별도 이슈로 정한다
