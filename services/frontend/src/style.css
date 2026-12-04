@@ -1536,10 +1536,10 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 /* 3사 비교 인사이트 카드: 사이드바 폭에 맞춰 늘어남 (한 화면에 약 3장, 최소 280px) */
 .adder.spanel .icards.row{grid-auto-columns:max(280px,calc((100% - 20px) / 3))}
 .adder.spanel .news{grid-auto-columns:max(240px,calc((100% - 36px) / 4))}
-/* 사이드바 패널은 한 줄에 2개 이상 (주요 지표 줄만 전체 폭). 넓으면 3개 */
+/* 사이드바 패널은 한 줄에 2개 이상 (주요 지표 · 히트맵 줄은 전체 폭). 넓으면 3개 */
 .adder.spanel .dgrid{grid-template-columns:repeat(auto-fill,minmax(min(320px,calc((100% - 12px) / 2)),1fr))}
 .adder.spanel .dk.s7,.adder.spanel .dk.s8,.adder.spanel .dk.s12{grid-column:auto}
-.adder.spanel .dk:has(.dkpis){grid-column:1/-1}
+.adder.spanel .dk:has(.dkpis),.adder.spanel .dk:has(.heat){grid-column:1/-1}
 /* 사이드바 검색창: 폭 고정(가운데), 높이 낮게 */
 .adder.spanel .dock{display:flex;justify-content:center}
 .adder.spanel .cin{width:min(520px,100%);flex:none;padding:4px 6px;gap:6px;border-radius:12px}
@@ -1703,8 +1703,6 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .lp .mi .mt b{font-size:12.5px;color:var(--t-strong)}
 .lp .mi .tx{font-size:13px;color:var(--t);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .lp .mi small{font-size:11.5px;color:var(--t-cap);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* DART 탭: 히트맵 · 자산 계정은 서로 다른 항목이라 각각 한 줄 전체 */
-.adder.spanel .dgrid.dart .dk{grid-column:1/-1}
 /* 3사 비교 인사이트: 사실 표는 접고 "표 보기" → 가운데 팝업 */
 .adder .icard .lab2{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .adder .icard .lab2 small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
