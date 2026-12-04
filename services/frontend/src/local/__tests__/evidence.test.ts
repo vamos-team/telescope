@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { api } from "../../api";
 import { askContext, assumptions, contextNote, questions, review, type Claim, type Review } from "../ai";
-import { dashColumnIndices, dashEvidence, dashPeriod, missingOf, panelOf, tableOf } from "../dashboard";
+import { LAYOUT, SOURCE_TABS, dashColumnIndices, dashEvidence, dashPeriod, missingOf, panelEvidenceSources, panelOf, tableOf } from "../dashboard";
 import { quarterIndex } from "../period";
 import { checkUpload } from "../validate";
 import { DEFAULT_QUARTER } from "../../stores/canvas";
@@ -162,4 +162,23 @@ it("적재 자료에 없는 칸은 비워 두고 개수를 세며 근거에서 �
   expect(tableOf(pl).rows.find((r) => r.n === "이동전화수익")!.v).toEqual([null, null, null, null, null]);
   expect(dashEvidence("pl_table").some((e) => e.label === "이동전화수익")).toBe(false);
   expect(missingOf(panelOf("pl_rev")!)).toBe(0);
+});
+
+it("자료 검색 탭은 회사 재무·인사이트 두 개이고 yoy_heat가 회사 재무 상단에 중복 없이 배치된다", () => {
+  expect(SOURCE_TABS).toEqual([["fin", "회사 재무"], ["insight", "인사이트"]]);
+  expect("dash" in LAYOUT).toBe(false);
+  expect(LAYOUT.finTop).toContain("yoy_heat");
+
+  const allIds = [
+    ...LAYOUT.finTop,
+    ...Object.values(LAYOUT.fin).flatMap((t) => [...t.y, ...(t.q ?? [])]),
+    ...LAYOUT.insights,
+  ];
+  expect(new Set(allIds).size).toBe(allIds.length);
+  for (const id of allIds) expect(panelOf(id)).toBeDefined();
+
+  // 히트맵 패널이 회사 재무 탭으로 옮겨진 뒤에도 근거 추출·출처 추적이 유지된다
+  const heatEv = dashEvidence("yoy_heat");
+  expect(heatEv.map((e) => e.tag)).toEqual(["rev", "opi", "opm", "ni", "debt_ratio"]);
+  expect(panelEvidenceSources("yoy_heat").tables.length).toBeGreaterThan(0);
 });
