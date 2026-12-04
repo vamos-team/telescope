@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 캔버스 위 원본 슬라이스 카드. 원본 값은 store의 SourceTable, 편집은 card.edits 레이어.
 import { computed, ref, watch } from "vue";
-import { api, isTableMissingError, periodLabel, UNIT_TO_BIL, type SourceTable } from "../../api";
+import { api, isTableMissingError, periodLabel, shown, UNIT_TO_BIL, type SourceTable } from "../../api";
 import { finVersion } from "../../local/dart";
 import { useCanvas, type TableCard } from "../../stores/canvas";
 import CardMemo from "./CardMemo.vue";
@@ -37,9 +37,10 @@ watch(() => card.value?.tableId, async (id) => {
   }
 }, { immediate: true });
 
+// 화면 표시값: negated 행은 부호를 뒤집어 보인다(#411). 저장 · 수정값은 원본 부호
 const val = (r: number, c: number) => {
-  const k = `${r},${c}`;
-  return k in card.value.edits ? card.value.edits[k] : t.value!.rows[r].values[c];
+  const k = `${r},${c}`, row = t.value!.rows[r];
+  return shown(row, k in card.value.edits ? card.value.edits[k] : row.values[c]);
 };
 // 적재 판이 바뀌어 저장한 행이 표에 없을 수 있어 있는 행만 그림
 const rows = computed(() => {
@@ -70,7 +71,7 @@ function edit(r: number, c: number, e: Event) {
   if (s === fmt(val(r, c)) || (!s && val(r, c) == null)) return;  // 포커스만 두었다 벗어나면 저장하지 않음 (표시용 반올림이 원본을 바꾸지 않게)
   const neg = /^\(.*\)$/.test(s) || s.startsWith("-");
   const n = s ? parseFloat(s.replace(/[(),\s-]/g, "")) : null;
-  if (n === null || !Number.isNaN(n)) cv.editCell(card.value.id, r, c, n === null ? null : (neg ? -n : n) / factor.value);
+  if (n === null || !Number.isNaN(n)) cv.editCell(card.value.id, r, c, shown(t.value!.rows[r], n === null ? null : (neg ? -n : n) / factor.value));
 }
 </script>
 
@@ -101,7 +102,7 @@ function edit(r: number, c: number, e: Event) {
               @click="cv.openSource(noteId(n))">주{{ n }}</button></template>
             <button class="rm" @click="cv.removeRow(card.id, r)" aria-label="행 제거">✕</button></td>
           <td v-for="c in card.cols" :key="c" class="v" :class="{ edited: `${r},${c}` in card.edits }" contenteditable
-              :title="`${r},${c}` in card.edits ? '원본: ' + fmt(t.rows[r].values[c]) : ''" @blur="edit(r, c, $event)">{{ fmt(val(r, c)) }}</td>
+              :title="`${r},${c}` in card.edits ? '원본: ' + fmt(shown(t.rows[r], t.rows[r].values[c])) : ''" @blur="edit(r, c, $event)">{{ fmt(val(r, c)) }}</td>
         </tr>
       </tbody></table>
     </div>

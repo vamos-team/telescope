@@ -185,12 +185,13 @@ const PANELS: Panel[] = [
   })),
 ];
 export const panelOf = (id: string) => PANELS.find((p) => p.id === id);
-// 자료 검색 화면 배치: 탭(대시보드 · 회사 재무 하위 탭 · 인사이트) → 패널 id
+// 자료 검색 화면 배치: 위 탭(회사 재무 · 인사이트)과 패널 id
+export const SOURCE_TABS = [["fin", "회사 재무"], ["insight", "인사이트"]] as const;
+export type SourceTab = typeof SOURCE_TABS[number][0];
+
 export const LAYOUT = {
-  // DART 탭: 주요 지표 전년 대비 히트맵
-  dash: ["yoy_heat"],
-  // 회사 재무 탭 맨 위(하위 탭과 상관없이): 주요 지표, 영업이익 증감 요인, 3사 영업이익률 · 부채비율, 현금 증감, CapEx/감가상각비
-  finTop: ["kpis", "op_bridge", "peer_scatter", "cash_bridge", "capex_ratio"],
+  // 회사 재무 탭 맨 위(하위 탭과 상관없이): 주요 지표, 영업이익 증감 요인, 3사 영업이익률 · 부채비율, 현금 증감, CapEx/감가상각비, 주요 지표 전년 대비 증감 히트맵
+  finTop: ["kpis", "op_bridge", "peer_scatter", "cash_bridge", "capex_ratio", "yoy_heat"],
   fin: {
     pl: { label: "손익", y: ["pl_rev", "pl_op", "pl_opm", "pl_opex_mix", "pl_opex_tree", "pl_table"], q: ["plq_rev", "plq_op", "plq_opm", "plq_sep"] },
     bs: { label: "재무상태", y: ["bs_le", "bs_dr", "bs_cur", "bs_assets", "bs_sep_dr", "bs_table"] },

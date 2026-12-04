@@ -36,6 +36,8 @@ ACCOUNT_NAMES = {
     "total_equity": "자본총계", "cash": "현금성자산", "ppe": "유형자산", "borrowings": "차입금",
     "net_income_controlling": "지배주주순이익",
 }
+# 우회한 실행에서 missingInputs에 붙는 항목. 화면에는 보이지만 LLM 지침(scopeNote)에는 넣지 않는다(프롬프트가 금지한 시스템 용어)
+MODEL_SIGNAL = "예측모델 신호"
 EVIDENCE_TOP = 3
 FOCUS_TOP = 3
 # 이보다 가벼운 칸·조각은 모델이 사실상 보지 않은 것이라 보고서에 싣지 않는다
@@ -92,6 +94,20 @@ def build_report(
     }
 
 
+def bypass_report(backend: str, missing_inputs: list[str], chunks: int, limit: int) -> dict[str, Any]:
+    """예측모델을 건너뛴 실행의 신호 보고서. build_report와 같은 키에 값만 비운다.
+
+    화면은 missingInputs를 "반영되지 않았습니다" 줄로 그리므로, 예측모델 신호가 빠진 것도 거기에 보인다.
+    """
+    return {
+        "model": None, "opinion": None, "targetDirection": None, "expectedReturnPct": None, "surprise": None,
+        "analysisType": None, "evidenceTypes": [], "agenda": [], "focusCells": [], "focusChunks": [],
+        "missingInputs": [*missing_inputs, MODEL_SIGNAL],
+        "warnings": [],
+        "bypass": {"reason": "chunks_over_limit", "backend": backend, "chunks": chunks, "limit": limit},
+    }
+
+
 def _clean_agenda(agenda: list[dict[str, Any]]) -> list[str]:
     """의제 키워드에서 1글자·숫자·조사 파편과 중복을 뺀다."""
     out: list[str] = []
@@ -144,6 +160,6 @@ def llm_view(report: dict[str, Any]) -> dict[str, Any]:
             for c in report.get("focusChunks", [])
         ],
     }
-    if report.get("missingInputs"):
-        view["scopeNote"] = f"{'·'.join(report['missingInputs'])} 미반영(공시·캔버스 자료 기준)"
+    if scope := [m for m in report.get("missingInputs", []) if m != MODEL_SIGNAL]:
+        view["scopeNote"] = f"{'·'.join(scope)} 미반영(공시·캔버스 자료 기준)"
     return view

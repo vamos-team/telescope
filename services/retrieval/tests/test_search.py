@@ -72,8 +72,8 @@ def test_company_filter_applies_before_cutting_candidates(cur) -> None:
 def test_statements_loaded_at_once_build_the_same_tables(cur) -> None:
     """한 번에 읽어 만든 표는 공시마다 읽어 만든 표와 같다(#402)."""
     same = xbrl.same_matches(cur)
-    statements = load_statements(cur)
-    built = [(build_tables(cur, f, same=same), build_tables(cur, f, same=same, statements=statements)) for f in filings(cur)]
+    loaded = load_statements(cur)
+    built = [(build_tables(cur, f, same=same), build_tables(cur, f, same=same, loaded=loaded)) for f in filings(cur)]
     assert any(one for one, _ in built)
     assert all(one == at_once for one, at_once in built)
 

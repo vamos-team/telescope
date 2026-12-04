@@ -1,6 +1,7 @@
 """retrieval 응답 → 예측모델 입력 변환과 MCP 클라이언트·LLM·등록을 확인한다. 네트워크와 모델을 쓰지 않는다.
 
 실제 retrieval 연결은 RETRIEVAL_TEST_URL(예: http://127.0.0.1:8765)과 RETRIEVAL_TEST_DUCKDB_PATH가 있을 때만 돈다.
+문서 검색(Chroma)까지 실제로 보려면 RETRIEVAL_TEST_EMBED(`모델@커밋`)와 RETRIEVAL_TEST_DOC_KEYS(`번호=doc_version,…`)도 준다.
 """
 
 import asyncio
@@ -130,6 +131,36 @@ def test_table_rows_become_ir_table_chunks():
     chunks = S.table_chunks(TABLE)
     assert [(c.source_type, c.text, c.values) for c in chunks] == [
         ("IR_TABLE", "매출", ["44,000", "45,100"]), ("IR_TABLE", "영업이익", ["2,400"])]
+    # LLM·인용 가능 목록에는 칸마다 열(분기)과 표 단위를 붙인다. 빈 칸(영업이익 4Q25)은 만들지 않는다
+    assert [c.cite_text for c in chunks] == ["매출 4Q24 44,000억원, 4Q25 45,100억원", "영업이익 4Q24 2,400억원"]
+
+
+def test_table_cells_give_column_and_unit_first():
+    """retrieval이 cells(열 경로·칸 단위)를 주면 그것을 쓴다. 비율 열에는 표 단위를 붙이지 않는다."""
+    table = {**TABLE, "unit": "십억원", "row_labels": ["", "매출"], "rows": [["", "3Q25", "YoY"], ["매출", "4,510", "1.2"]],
+             "cells": [{"r": 1, "c": 1, "col_path": ["2025", "3Q25"], "unit": None, "value": 4510.0},
+                       {"r": 1, "c": 2, "col_path": ["YoY"], "unit": "%", "value": 1.2}]}
+    assert [c.cite_text for c in S.table_chunks(table)] == ["매출 2025년 3Q25 4,510십억원, YoY 1.2%"]
+
+
+# retrieval tests/conftest.py의 문서 표와 같은 모양: 머리 행 칸은 value가 없고, 값 칸만 value·단위·열 경로가 있다
+RETRIEVAL_ROWS = [["구분", "2025"], ["AI 데이터센터", "3,500"]]
+RETRIEVAL_TABLE = {
+    "doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]", "unit": "억원",
+    "row_labels": [r[0] for r in RETRIEVAL_ROWS], "rows": RETRIEVAL_ROWS,
+    "cells": [{"r": r, "c": c, "col_path": [RETRIEVAL_ROWS[0][c]], "unit": "억원", "period": "2025",
+               "value": float(t.replace(",", "")) if r and c else None}
+              for r, row in enumerate(RETRIEVAL_ROWS) for c, t in enumerate(row)]}
+
+
+@pytest.mark.parametrize("table", [RETRIEVAL_TABLE, {k: v for k, v in RETRIEVAL_TABLE.items() if k != "cells"}],
+                         ids=["cells", "no-cells"])
+def test_header_row_is_not_an_amount(table):
+    """리뷰 #403: 머리 행 ["구분", "2025"]이 "구분 2025 2025억원"이 되면 표에 없는 2025억원이 근거가 된다."""
+    chunks = S.table_chunks(table)
+    assert [c.cite_text for c in chunks] == ["구분", "AI 데이터센터 2025년 3,500억원"]
+    # 모델 입력은 학습 때 형태 그대로다
+    assert [(c.text, c.values) for c in chunks] == [("구분", ["2025"]), ("AI 데이터센터", ["3,500"])]
 
 
 def test_doc_source_searches_each_claim_once_in_target_company_and_opens_tables():
@@ -228,6 +259,17 @@ def test_register_fails_at_startup_without_retrieval_settings(monkeypatch):
         R.register(PipelineRegistry())
 
 
+@pytest.mark.parametrize("value", ["abc", "0", "-3", "1e3"])
+def test_register_names_the_bad_bypass_setting(monkeypatch, value):
+    monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://r:8000/")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("PREDICTION_BYPASS_MAX_CHUNKS", value)
+    monkeypatch.setattr(R, "load_predictor", lambda: ("fake", lambda inp: None))
+    with pytest.raises(ValueError, match="PREDICTION_BYPASS_MAX_CHUNKS"):
+        R.register(PipelineRegistry())
+
+
 LIVE_URL = os.environ.get("RETRIEVAL_TEST_URL")
 LIVE_PATH = os.environ.get("RETRIEVAL_TEST_DUCKDB_PATH")
 
@@ -240,3 +282,28 @@ def test_live_query_financials():
     got = S.make_fin_source(client, TARGET)(ctx, None)
     assert got.items and all(r.published_date <= ctx.as_of_date for r in got.items)
     assert {r.account for r in got.items} >= {"revenue", "op_income"}
+
+
+LIVE_EMBED = os.environ.get("RETRIEVAL_TEST_EMBED")
+LIVE_DOC_KEYS = dict(kv.split("=", 1) for kv in (os.environ.get("RETRIEVAL_TEST_DOC_KEYS") or "").split(",") if kv)
+
+
+@pytest.mark.skipif(not (LIVE_URL and LIVE_PATH and LIVE_EMBED and LIVE_DOC_KEYS),
+                    reason="RETRIEVAL_TEST_URL·DUCKDB_PATH·EMBED·DOC_KEYS가 없다")
+def test_live_doc_source_searches_chroma_and_opens_ir_tables():
+    """주장 문장 → 임베딩 → search_documents(Chroma) → get_document_table(DuckDB) → 모델 문장(IR·IR_TABLE)."""
+    from prediction.embed import QueryEmbedder
+
+    as_of = date.fromisoformat(os.environ.get("RETRIEVAL_TEST_AS_OF") or "2026-03-31")
+    ctx = JobContext(job_id="live", as_of_date=as_of, allowed_document_version_ids=frozenset(LIVE_DOC_KEYS),
+                     data_version=DataVersionScope(id=1, duckdb_path=LIVE_PATH, embed=LIVE_EMBED),
+                     allowed_document_keys=MappingProxyType(LIVE_DOC_KEYS))
+    client = RetrievalClient(LIVE_URL, os.environ.get("RETRIEVAL_TEST_API_KEY") or "local-key")
+    claims = [{"text": "AI 데이터센터 매출이 성장하며 수익성이 개선된다"}, {"text": "감가상각비와 설비투자(CAPEX) 부담이 커진다"}]
+    got = S.make_doc_source(client, QueryEmbedder(), TARGET)(ctx, [], claims)
+
+    kinds = {c.source_type for c in got.items}
+    assert {"IR", "IR_TABLE"} <= kinds, kinds
+    assert all(c.cite.strip("[]").removeprefix("doc:") in LIVE_DOC_KEYS for c in got.items)
+    assert all(c.published_date <= as_of for c in got.items)  # 기준 시점 뒤 문서는 retrieval이 거른다
+    assert all(c.values for c in got.items if c.source_type == "IR_TABLE")

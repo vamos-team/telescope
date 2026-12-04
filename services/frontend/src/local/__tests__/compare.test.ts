@@ -63,6 +63,31 @@ describe("비교 계산 (D34 · D36)", () => {
     expect(res.unmatched[0].label).toBe("SKT전용항목");
   });
 
+  it("주석 표 차원 행은 rowKey 축 · 멤버로 따로 묶고, negated는 화면 합계만 뒤집는다(#411)", async () => {
+    const da = "ifrs-full_DepreciationExpense";
+    const bld = `${da}|ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis=ifrs-full_BuildingsMember`;
+    const note = (co: string, all: number, building: number): SourceTable => ({
+      table_id: `TEST_${co}:D822105`, rcept_no: "20260318000001", company: co, title: "유형자산", note_no: "15-1",
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"], raw: [],
+      rows: [
+        { r: 0, label: "감가상각비", path: "", grp: "", depth: 0, notes: [], values: [all], acodes: [null], conceptId: da, stdConceptId: da, rowKey: da, negated: true },
+        { r: 1, label: "건물", path: "", grp: "", depth: 1, notes: [], values: [building], acodes: [null], conceptId: da, stdConceptId: da, rowKey: bld, negated: true },
+      ],
+    });
+    cacheTable(note("SKT", 200, 100));
+    cacheTable(note("KT", 150, 60));
+    const sid = crypto.randomUUID();
+    await api.postEvents(sid, [
+      { type: "add_card", card_id: "c1", table_id: "TEST_SKT:D822105", rows: [0, 1], cols: [0] },
+      { type: "add_card", card_id: "c2", table_id: "TEST_KT:D822105", rows: [0, 1], cols: [0] },
+      { type: "create_compare", card_id: "cmp", sources: ["c1", "c2"] },
+    ]);
+    const res = await api.compare(sid, "cmp");
+    expect(res.lines.map((l) => [l.concept_id, l.totals])).toEqual([[da, [-20, -15]], [bld, [-10, -6]]]);
+    expect(res.lines[0].values[0]![0].value_bil).toBe(20);  // Agent 입력은 원본 부호
+  });
+
   it("확인 ✓는 cells 일치 시 confirmed, 불일치 시 recheck, 예전 거부(false)는 무시한다", async () => {
     const sid = crypto.randomUUID();
     await api.postEvents(sid, [

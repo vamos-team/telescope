@@ -84,9 +84,9 @@ class TableIndex:
 
     def __init__(self, cur, same: dict[str, str]) -> None:
         self.rows: list[_Row] = []
-        statements = load_statements(cur)
+        loaded = load_statements(cur)
         for f in filings(cur):
-            for t in build_tables(cur, f, same=same, statements=statements):
+            for t in build_tables(cur, f, same=same, loaded=loaded):
                 meta = {k: t[k] for k in ("tableId", "company", "title", "basis", "period", "unit", "rceptDate")}
                 for row in t["rows"]:
                     self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],

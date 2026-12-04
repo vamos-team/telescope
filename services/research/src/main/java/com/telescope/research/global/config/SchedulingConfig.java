@@ -17,11 +17,11 @@ import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 @EnableScheduling
 public class SchedulingConfig implements SchedulingConfigurer {
 
-    /** 배치 전용 스케줄러. 시작 신호와 결과 확인이 겹쳐도 서로 기다리지 않게 스레드 두 개. */
+    /** 배치 전용 스케줄러. 시작 신호·결과 확인·대시보드 준비가 겹쳐도 서로 기다리지 않게 스레드 세 개. */
     @Bean(destroyMethod = "shutdown")
     ThreadPoolTaskScheduler batchTaskScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(2);
+        scheduler.setPoolSize(3);
         scheduler.setThreadNamePrefix("batch-");
         scheduler.initialize();
         return scheduler;

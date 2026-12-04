@@ -1,6 +1,8 @@
 package com.telescope.research.filing.controller;
 
 import com.telescope.common.response.ApiResponse;
+import com.telescope.research.filing.dto.FilingNoteQuery;
+import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingSearchQuery;
 import com.telescope.research.filing.dto.FilingTableResponse;
@@ -25,6 +27,12 @@ public class FilingController {
     @GetMapping("/tables/{tableId}")
     public ApiResponse<FilingTableResponse> table(@PathVariable String tableId) {
         return ApiResponse.success(service.table(tableId));
+    }
+
+    /** 주석 번호로 주석 표를 찾는다. 한 번호에 표가 여럿일 수 있어 목록이고, 없으면 빈 목록이다(#418). */
+    @GetMapping("/tables")
+    public ApiResponse<List<FilingNoteTable>> noteTables(@Valid @ModelAttribute FilingNoteQuery query) {
+        return ApiResponse.success(service.noteTables(query));
     }
 
     @GetMapping("/search")

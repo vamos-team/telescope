@@ -31,6 +31,13 @@ public record DashboardQuery(
         }
     }
 
+    /** 기간(연간 {@code 2025}, 분기 {@code 2025Q1})이 요청한 범위 안인지. retrieval의 범위 규칙과 같다. */
+    public boolean contains(String period) {
+        // 연간 값은 그해 4분기 뒤에 둔다
+        int key = period.length() == 4 ? bound(period, true) + 5 : bound(period, true);
+        return (from == null || bound(from, true) <= key) && (to == null || key <= bound(to, false));
+    }
+
     private static int bound(String period, boolean low) {
         return Integer.parseInt(period.substring(0, 4)) * 10
                 + (period.length() == 4 ? (low ? 0 : 9) : period.charAt(5) - '0');
