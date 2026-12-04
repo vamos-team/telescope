@@ -77,8 +77,8 @@ def judge(task: dict[str, Any], llm: LLM) -> dict[str, Any]:
         "userInput": task.get("userInput"),
         "claim": {k: claim[k] for k in ("id", "text", "source", "company", "tags")},
         "candidates": [
-            {"cite": c, **{k: lines[c].get(k) for k in ("source", "company", "label", "text", "value", "unit", "period", "change",
-                                                "edited")},
+            {"cite": c, **{k: lines[c].get(k) for k in ("source", "company", "label", "text", "value", "unit", "period", "months",
+                                                "change", "edited")},
              **flags.get(c, {})}
             for c in cites
         ],

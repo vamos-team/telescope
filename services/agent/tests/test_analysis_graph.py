@@ -322,6 +322,7 @@ def test_disclosure_with_change_alone_is_sufficient():
     assert judged and all(c["verdict"] == "충분" for c in judged)
     cand = next(c for s, d in llm.calls if s == "judge" for c in d["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]")
     assert cand["change"] == {"vs": "2025Q1", "prev": 951.0, "diff": -45.8, "pct": -4.8, "direction": "감소"}
+    assert "months" in cand  # 3개월 값과 누적 값을 LLM이 구분하게 넘긴다
 
 
 def test_disclosure_without_year_ago_value_stays_moderate():
@@ -335,9 +336,10 @@ def test_disclosure_without_year_ago_value_stays_moderate():
     assert cand["change"] is None
 
 
-def _line(row, col, period, value, months=None, edited=False, source="공시", table="T"):
+def _line(row, col, period, value, months=None, edited=False, source="공시", table="T", raw=None, raw_unit="십억원"):
     return {"cite": f"[{table}#r{row}c{col}]", "source": source, "row": row, "period": period, "value": value,
-            "unit": "십억원", "months": months, "edited": edited}
+            "unit": "십억원", "months": months, "edited": edited,
+            "raw": None if edited else (value if raw is None else raw), "rawUnit": raw_unit}
 
 
 def test_change_compares_same_length_year_ago_only():
@@ -355,6 +357,16 @@ def test_change_compares_same_length_year_ago_only():
     assert lines["[T#r1c1]"]["change"] is None  # 직전 분기(2025Q1)는 1년 전이 아니다
     assert lines["[T#r2c0]"]["change"]["pct"] is None  # 기준 값 0이면 증감률 없음
     assert lines["[T#r3c0]"]["change"] is None  # 담당자가 고친 값과는 견주지 않는다
+
+
+def test_change_uses_unrounded_values():
+    """100백만원 → 140백만원은 둘 다 0.1십억원으로 보이지만 40% 증가다(리뷰 지적)."""
+    from analysis.nodes.expand import _add_changes
+
+    lines = {l["cite"]: l for l in [_line(1, 0, "2026Q2", 0.1, raw=140.0, raw_unit="백만원"),
+                                    _line(1, 1, "2025Q2", 0.1, raw=100.0, raw_unit="백만원")]}
+    _add_changes(lines)
+    assert lines["[T#r1c0]"]["change"] == {"vs": "2025Q2", "prev": 0.1, "diff": 0.0, "pct": 40.0, "direction": "증가"}
 
 
 @pytest.mark.parametrize(("evidence", "expected"), [

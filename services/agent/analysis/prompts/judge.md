@@ -18,7 +18,7 @@
   "candidates": [
     { "cite": "[doc:52]", "source": "사내 자료", "company": "SKT", "label": "2026 망·AI DC 설비투자 예산안 요약", "text": "AI DC 투자로 연간 감가상각비가 약 450억 늘어날 것으로 추정.", "value": null, "unit": null, "period": null, "change": null, "edited": false, "sameTag": true, "linked": true, "sameCompany": true },
     { "cite": "[doc:41]", "source": "IR", "company": "SKT", "label": "1Q26 실적발표 — 설비투자와 가이던스", "text": "감가상각비는 5G 투자 사이클 종료로 감소 추세.", "value": null, "unit": null, "period": null, "change": null, "edited": false, "sameTag": true, "linked": false, "sameCompany": true },
-    { "cite": "[SKT_2026Q1:1:1#r7c0]", "source": "공시", "company": "SKT", "label": "감가상각비", "text": null, "value": 905.2, "unit": "십억원", "period": "2026Q1", "change": { "vs": "2025Q1", "prev": 951.0, "diff": -45.8, "pct": -4.8, "direction": "감소" }, "edited": false, "sameTag": true, "linked": false, "sameCompany": true }
+    { "cite": "[SKT_2026Q1:1:1#r7c0]", "source": "공시", "company": "SKT", "label": "감가상각비", "text": null, "value": 905.2, "unit": "십억원", "period": "2026Q1", "months": 3, "change": { "vs": "2025Q1", "prev": 951.0, "diff": -45.8, "pct": -4.8, "direction": "감소" }, "edited": false, "sameTag": true, "linked": false, "sameCompany": true }
   ],
   "queries": ["AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다"],
   "retriesLeft": 3
@@ -30,6 +30,7 @@
 | `claim.source` | 주장이 나온 곳. `사용자 주장`이면 메모, 그 밖에는 문서 카드의 출처다 |
 | `candidates` | 코드가 모은 근거 후보. 이 목록 밖의 근거는 쓸 수 없다 |
 | `candidates[].value`, `unit`, `period` | 공시 셀의 값. 코드가 단위를 바꾼 값이다. 문서 문장이면 `null` |
+| `candidates[].months` | 공시 값의 기간 길이. `3`은 그 분기 3개월, `6` · `9` · `12`는 연초부터의 누적, `null`은 시점 값(재무상태표)이다. 주장이 "3분기"면 3개월 값, "3분기 누적"이면 누적 값만 근거가 된다 |
 | `candidates[].change` | 같은 표 · 같은 계정 · 같은 기간 길이의 1년 전 값과 견준 증감. 코드가 계산했다. `vs`(견준 기간), `prev`(그 기간 값), `diff`(차이), `pct`(증감률 %), `direction`(`증가` · `감소` · `같음`). 견줄 값이 없거나 문서 문장이면 `null` |
 | `candidates[].text` | 문서 조각의 문장. 공시 셀이면 `null` |
 | `candidates[].edited` | 담당자가 캔버스에서 고친 셀이면 `true` |
@@ -98,7 +99,8 @@
 
 - 관련 근거가 많아도 주장의 핵심을 보여 주는 근거(`ok: true`)가 없으면 `부족`이다. 이때 고른 근거는 그대로 적는다. 다음 검색에서 핵심을 보여 줄 자료를 찾는다.
 - 반대 방향 근거와 같은 방향 근거가 함께 있으면, 같은 방향 근거로 판정하고 `need`에 반대 근거가 있음을 적는다.
-- 예: 주장 "감가상각비가 전년보다 줄었다"에 당기 감가상각비 공시 값의 `change.direction`이 `감소`면 공시 근거 하나로 `충분`이다. 같은 값이라도 `change`가 `null`이면(견줄 1년 전 값이 없으면) `보통`이다.
+- 예: 주장 "감가상각비가 전년보다 줄었다"에 당기 감가상각비 공시 값의 `change.direction`이 `감소`면 공시 근거 하나로 `충분`이다. 같은 값이라도 `change`가 `null`이고 전년 값도 후보에 없으면 감소를 보여 주지 못하므로 `ok: false`, `부족`이다. 다음 검색어로 비교 자료를 찾는다.
+- 예: 주장 "감가상각비는 연 3조원대다"처럼 증감이 아닌 주장은 `change`가 `null`이어도 당기 값이 직접 근거(`ok: true`)다. 다른 조건을 채우지 못하면 `보통`이다.
 - 코드는 고른 근거로 판정을 다시 확인한다. 조건을 채우지 못하면 판정을 낮춘다.
 
 ### `need`: 판정을 올리려면 무엇이 필요한가
