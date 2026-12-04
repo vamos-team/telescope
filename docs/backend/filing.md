@@ -92,10 +92,9 @@ retrieval이 재시작하거나 새 데이터 판이 켜진 직후에는 첫 조
 - **다시 볼 때:** 사람마다 다른 결과를 저장하거나, 저장할 결과가 많아져 서버 메모리가 부담되면 Redis를 다시 검토한다.
 - **한계:** retrieval만 재시작하면 공시 검색은 첫 검색 때 색인을 다시 만든다. 대시보드는 저장한 결과가 있어 영향이 없다.
 
-## 공시·IR 원문과 원문 주석 표 조회 [제안] (#436)
+## 공시·IR 원문과 원문 주석 표 조회 [현재] (#436)
 
-문서 카드에서 원문을 펼쳐 읽고(#400), XBRL 주석이 없는 공시의 주석 표를 여는(#433) 조회다. 데이터는 적재돼 있지만 화면용 조회가 없다.
-retrieval 담당(ai)과 frontend의 확인을 받으면 `[제안]`을 지운다.
+문서 카드에서 원문을 펼쳐 읽고(#400), XBRL 주석이 없는 공시의 주석 표를 여는(#433) 조회다.
 
 ### 화면 → research
 
@@ -105,9 +104,9 @@ retrieval 담당(ai)과 frontend의 확인을 받으면 `[제안]`을 지운다.
 | `GET /api/v1/documents/{id}/units/{unitId}` | 본문 `{ unitId, title, page, text, tableIds }` |
 | `GET /api/v1/filings/document-tables/{tableId}` | 원문 표 `{ tableId, title, unit, origin, rows }`. `rows`는 원문 글자 그대로의 행·열 |
 
-- `unitId`는 `s12`(공시 절), `p3`(IR 쪽)처럼 짧은 값이다. 저장된 값은 `dart:20260318000532#s12`이고 앞부분은 research가 붙인다.
+- `unitId`는 `s12`(공시 절), `p3`(IR 쪽)처럼 짧은 값이다. 저장된 값은 `dart:20260318000532#s12`이고 앞부분은 retrieval이 붙인다.
 - `tableId`는 `dart:20251114000001#t12` 형식이다. `#`이 있어 주소에 넣을 때 인코딩한다(`%23`).
-- `GET /api/v1/filings/tables`(주석 번호로 찾기) 응답에 `source`(`xbrl`, `doc`)와 `origin`(`code`, `vlm`)을 더한다. `doc`이면 위의 원문 표 경로로 연다.
+- `GET /api/v1/filings/tables`(주석 번호로 찾기) 응답에 `source`(`xbrl`, `doc`)와 `origin`(`code`, `vlm`)이 함께 온다. `doc`이면 위의 원문 표 경로로 연다. 두 값은 retrieval이 보낼 때만 있다(#433).
 - 사용자가 올린 문서는 저장된 원문이 없어 목록이 비어 있다. 캔버스 권한은 `GET /documents/{id}`와 같이 확인한다.
 - 없는 문서·단위·표는 `404 C002`, retrieval 장애는 `503 F002`다.
 
@@ -131,7 +130,6 @@ retrieval 담당(ai)과 frontend의 확인을 받으면 `[제안]`을 지운다.
 
 ### 확인할 것
 
-- ai: 위 내부 조회 세 개의 형식, retrieval 작업을 누가 할지
 - frontend: 원문 표를 글자 그대로의 격자로 보여 줘도 되는지
 
 ## 후속·보류
