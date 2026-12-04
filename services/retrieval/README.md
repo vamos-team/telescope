@@ -103,6 +103,11 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 번호가 여럿인 묶음(`18, 19`는 `18`로도 `19`로도 찾는다). `15-1`로 찾으면 `15-1`만 나온다.
 값이 있는 행이 없는 글 주석, 없는 공시, 기준 시점 뒤 공시는 빈 목록이다.
 
+공용 문서(공시·IR)의 원문 조회(#436). 형식은 docs/backend/filing.md.
+
+- `POST /documents/units` · `/documents/unit`: 절(공시)·쪽(IR) 목록과 본문. Chroma `document_units`에서 읽고 `docVersion`으로 고른다
+- `POST /documents/table`: 원문 표를 글자 그대로. 판 DuckDB의 `doc.doc_table`에서 읽는다
+
 ## 설정
 
 | 환경변수 | 기본 | |

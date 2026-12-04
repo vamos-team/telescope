@@ -26,6 +26,18 @@ def is_table_id(table_id: str) -> bool:
     return bool(_TABLE_ID.fullmatch(table_id))
 
 
+def get_screen_table(cur, table_id: str) -> dict[str, Any]:
+    """화면용 원문 표. 글자 그대로의 행·열만 준다. 숫자를 검산하지 않아 값(value)은 주지 않는다(#436).
+    판에 들어 있는 공용 문서의 표라 허용 목록을 보지 않는다."""
+    row = None
+    if is_table_id(table_id) and _has_doc_schema(cur):
+        row = cur.execute("SELECT title, unit, origin, rows FROM doc.doc_table WHERE table_id = ?", [table_id]).fetchone()
+    if row is None:
+        raise TableNotFound("원문 표를 찾을 수 없습니다.", tableId=table_id)
+    title, unit, origin, rows = row
+    return {"tableId": table_id, "title": title or "", "unit": unit, "origin": origin, "rows": [list(r) for r in rows or []]}
+
+
 def get_document_table(cur, table_id: str, keys: dict[str, str], as_of: date,
                        max_rows: int | None = None) -> dict[str, Any]:
     """keys는 허용 문서 번호 → doc_version. 표가 없거나 기준 시점 뒤면 TableNotFound,

@@ -15,6 +15,7 @@ from pydantic.alias_generators import to_camel
 
 from auth import verify_internal_api_key
 from stores.duckdb import xbrl
+from stores.duckdb.doc_tables import get_screen_table
 from stores.duckdb.metrics import query_metrics
 from stores.duckdb.search import TableIndex, search_tables
 from stores.duckdb.tables import find_note_tables, get_table
@@ -62,6 +63,43 @@ def filing_note_tables(body: NoteTablesRequest, request: Request) -> dict[str, A
         data = find_note_tables(opened.cursor(), body.rcept_no, body.note_no, basis, as_of=body.as_of_date,
                                 same=xbrl.cached_same_matches(opened))
     return {"data": data, "dataset": {"dataVersionId": opened.version.id}}
+
+
+class DocumentTableRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    data_version: DataVersion
+    table_id: str = Field(max_length=300)
+
+
+@router.post("/documents/table")
+def document_table(body: DocumentTableRequest, request: Request) -> dict[str, Any]:
+    """공시 원문·IR 자료 안의 표 하나를 글자 그대로 준다."""
+    with lease_version(request, body.data_version) as opened:
+        table = get_screen_table(opened.cursor(), body.table_id)
+    return {**table, "dataset": {"dataVersionId": opened.version.id}}
+
+
+class UnitsRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    doc_version: str = Field(pattern=r"^[^|]+@[^|@]+$", max_length=255)     # 문서 내용 버전 '문서 키@지문'
+
+
+class UnitRequest(UnitsRequest):
+    unit_id: str = Field(pattern=r"^[sp]\d{1,6}$")
+
+
+@router.post("/documents/units")
+def document_units(body: UnitsRequest, request: Request) -> dict[str, Any]:
+    """공용 문서의 원문 단위 목록. 공시는 절, IR은 쪽 하나가 한 단위다."""
+    return {"data": request.state.documents.units(body.doc_version)}
+
+
+@router.post("/documents/unit")
+def document_unit(body: UnitRequest, request: Request) -> dict[str, Any]:
+    """원문 단위 하나의 본문."""
+    return request.state.documents.unit(body.doc_version, body.unit_id)
 
 
 class MetricsRequest(ScopedRequest):

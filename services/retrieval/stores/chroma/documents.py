@@ -9,17 +9,18 @@ from typing import Any
 from urllib.parse import urlparse
 
 from config import Settings
-from errors import DocumentsUnavailable, EmbedMismatch, InvalidQuery
+from errors import DocumentsUnavailable, EmbedMismatch, InvalidQuery, UnitNotFound
 from stores.companies import corp_code_of
 
 COLLECTION = "documents"
+UNITS = "document_units"     # 원문 단위(공시는 절, IR은 쪽)마다 본문 하나
 
 
 class DocumentStore:
     def __init__(self, settings: Settings) -> None:
         self._url = settings.chroma_url
         self._path = settings.chroma_local_path
-        self._collection = None
+        self._collections: dict[str, Any] = {}
         self._embeds: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -91,16 +92,38 @@ class DocumentStore:
                 self._embeds[v] = got["metadatas"][0].get("embed", "")
         return {v: self._embeds[v] for v in versions if v in self._embeds}
 
-    def _open(self):
+    def units(self, doc_version: str) -> list[dict[str, Any]]:
+        """문서 내용 버전의 원문 단위 목록(본문 없음). 문서에 나오는 순서다. 저장된 것이 없으면 빈 목록."""
+        got = self._get_units(where={"doc_version": doc_version}, include=["metadatas"])
+        return sorted((_unit(m) for m in got["metadatas"]), key=lambda u: int(u["unitId"][1:]))
+
+    def unit(self, doc_version: str, unit_id: str) -> dict[str, Any]:
+        """원문 단위 하나의 본문과 그 안의 표 번호. unit_id는 문서 키를 뺀 's12'(절)·'p3'(쪽)이다."""
+        key = doc_version.rpartition("@")[0]
+        got = self._get_units(ids=[f"{doc_version}|{key}#{unit_id}"], include=["documents", "metadatas"])
+        if not got["ids"]:
+            raise UnitNotFound("원문을 찾을 수 없습니다.", unitId=unit_id)
+        meta = got["metadatas"][0]
+        return {**_unit(meta), "text": got["documents"][0],
+                "tableIds": [t for t in (meta.get("table_ids") or "").split(",") if t]}
+
+    def _get_units(self, **query: Any) -> dict[str, Any]:
+        collection = self._open(UNITS)
+        try:
+            return collection.get(**query)
+        except Exception as e:
+            raise DocumentsUnavailable("문서 원문 저장소를 읽지 못했습니다.") from e
+
+    def _open(self, name: str = COLLECTION):
         with self._lock:
-            if self._collection is None:
+            if name not in self._collections:
                 try:
-                    self._collection = self._client().get_collection(COLLECTION)
+                    self._collections[name] = self._client().get_collection(name)
                 except DocumentsUnavailable:
                     raise
                 except Exception as e:
                     raise DocumentsUnavailable("문서 검색 저장소를 열지 못했습니다.") from e
-            return self._collection
+            return self._collections[name]
 
     def _client(self):
         import chromadb
@@ -113,6 +136,10 @@ class DocumentStore:
         return chromadb.HttpClient(
             host=u.hostname, port=u.port or 8000, ssl=u.scheme == "https"
         )
+
+
+def _unit(m: dict[str, Any]) -> dict[str, Any]:
+    return {"unitId": m["unit_id"].rpartition("#")[2], "title": m.get("unit_title") or "", "page": m.get("page") or None}
 
 
 def _hit(doc_id: str, text: str, m: dict[str, Any], score: float) -> dict[str, Any]:
