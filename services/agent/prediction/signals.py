@@ -92,6 +92,20 @@ def build_report(
     }
 
 
+def bypass_report(backend: str, missing_inputs: list[str], chunks: int, limit: int) -> dict[str, Any]:
+    """예측모델을 건너뛴 실행의 신호 보고서. build_report와 같은 키에 값만 비운다.
+
+    화면은 missingInputs를 "반영되지 않았습니다" 줄로 그리므로, 예측모델 신호가 빠진 것도 거기에 보인다.
+    """
+    return {
+        "model": None, "opinion": None, "targetDirection": None, "expectedReturnPct": None, "surprise": None,
+        "analysisType": None, "evidenceTypes": [], "agenda": [], "focusCells": [], "focusChunks": [],
+        "missingInputs": [*missing_inputs, "예측모델 신호"],
+        "warnings": [],
+        "bypass": {"reason": "chunks_over_limit", "backend": backend, "chunks": chunks, "limit": limit},
+    }
+
+
 def _clean_agenda(agenda: list[dict[str, Any]]) -> list[str]:
     """의제 키워드에서 1글자·숫자·조사 파편과 중복을 뺀다."""
     out: list[str] = []

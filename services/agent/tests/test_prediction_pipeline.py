@@ -536,6 +536,64 @@ def test_llm_view_strips_probabilities_weights_and_noise():
     assert "지속 가능성" in cleaned["stanceGuide"]
 
 
+# ---------- 예측모델 우회(#364)
+
+
+def _many_docs(n):
+    def docs(ctx, allowed, claims):
+        return [DocChunk(cite="[doc:41]", source_type="NEWS", published_date=AS_OF - timedelta(days=i), text=f"기사 문장 {i}번")
+                for i in range(n)]
+    return docs
+
+
+def _run_limit(llm, model, n, limit):
+    return P.run_prediction(CTX, PAYLOAD, predict=model, backend="fake", llm=llm, fin_source=lambda ctx, dv: _rows(),
+                            doc_source=_many_docs(n), target=TARGET, bypass_max_chunks=limit)
+
+
+class NoModel:
+    def __call__(self, inp):
+        raise AssertionError("우회 경로에서 예측모델을 부르면 안 된다")
+
+
+def _citable(llm) -> dict[str, str]:
+    return {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
+
+
+def test_bypass_over_limit_skips_model():
+    llm = FakeLLM(_draft(_question()))
+    result = _run_limit(llm, NoModel(), 10, 5)
+
+    signals = result["meta"]["signals"]
+    assert signals["bypass"]["chunks"] > 5 and signals["bypass"]["limit"] == 5
+    assert "예측모델 신호" in signals["missingInputs"]
+    assert any("예측모델을 거치지 않고" in w for w in result["meta"]["warnings"])
+    assert result["questions"] and result["questions"][0]["cite"] == [CLAIM_CITE]
+    # LLM에는 빈 신호로 정성 지침만 간다
+    view = json.loads(llm.calls[0][1]["content"])["signals"]
+    assert view["focusAngles"] == [] and view["focusEvidence"] == [] and "scopeNote" in view
+
+
+def test_bypass_citable_includes_every_chunk_past_the_cap():
+    llm = FakeLLM(_draft(_question()))
+    _run_limit(llm, NoModel(), P.MAX_CHUNKS + 20, P.MAX_CHUNKS)
+    assert f"기사 문장 {P.MAX_CHUNKS + 19}번" in _citable(llm)["[doc:41]"]
+
+
+def test_under_limit_uses_model():
+    model = FakeModel()
+    result = _run_limit(FakeLLM(_draft(_question())), model, 3, 5)
+    assert model.seen is not None
+    assert "bypass" not in result["meta"]["signals"]
+
+
+def test_limit_above_cap_truncates_then_uses_model():
+    model = FakeModel()
+    result = _run_limit(FakeLLM(_draft(_question())), model, P.MAX_CHUNKS + 10, P.MAX_CHUNKS + 100)
+    assert len(model.seen.input_2_chunks) == P.MAX_CHUNKS
+    assert any(f"{P.MAX_CHUNKS}개만 모델에" in w for w in result["meta"]["warnings"])
+
+
 def test_ar_evidence_enters_model_input():
     payload = copy.deepcopy(PAYLOAD)
     payload["review"]["claims"][0]["evidence"].append(

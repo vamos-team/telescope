@@ -5,6 +5,7 @@
 """
 
 import logging
+import os
 from typing import Any
 
 from job_shell.jobs.models import JobType
@@ -13,7 +14,7 @@ from job_shell.jobs.registry import PipelineRegistry
 
 from prediction.embed import QueryEmbedder
 from prediction.llm import openai_llm_from_env
-from prediction.pipeline import Target, load_predictor, run_prediction
+from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, run_prediction
 from prediction.retrieval import RetrievalClient
 from prediction.sources import make_doc_source, make_fin_source
 
@@ -25,13 +26,17 @@ def register(registry: PipelineRegistry) -> None:
     client = RetrievalClient.from_env()
     llm = openai_llm_from_env()
     target = Target.from_env()
+    bypass_max_chunks = int(os.environ.get("PREDICTION_BYPASS_MAX_CHUNKS") or BYPASS_MAX_CHUNKS)
+    if bypass_max_chunks < 1:
+        raise ValueError("PREDICTION_BYPASS_MAX_CHUNKS는 1 이상이어야 합니다.")
     backend, predict = load_predictor()
     fin_source = make_fin_source(client, target)
     doc_source = make_doc_source(client, QueryEmbedder(), target)
 
     def prediction(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         return run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,
-                              fin_source=fin_source, doc_source=doc_source, target=target)
+                              fin_source=fin_source, doc_source=doc_source, target=target,
+                              bypass_max_chunks=bypass_max_chunks)
 
     registry.register(JobType.PREDICTION, prediction)
     log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 대상 %s", backend, target.stock_name)

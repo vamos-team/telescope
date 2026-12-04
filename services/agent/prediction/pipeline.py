@@ -1,5 +1,7 @@
 """PREDICTION(질문) 파이프라인: ① 입력 조립 → ② 예측모델 → ③ 가정 → ④ 신호 보고서 → ⑤ 질문(LLM) → ⑥ 확인.
 
+문장이 우회 기준(BYPASS_MAX_CHUNKS)을 넘으면 ②를 건너뛰고 ④는 빈 신호 보고서(bypass_report)로 둔다.
+
 설계: docs/ai/agent-prediction.md. 재무 수치와 문서 조각은 retrieval이 주는 함수로 받는다(이 모듈은 DuckDB·Chroma를 열지 않는다).
 기준 시점은 JobContext에서만 읽고, 그 이후 자료는 쓰지 않는다. 빈 결과를 전체 자료로 되돌리지 않는다.
 """
@@ -17,13 +19,15 @@ from pydantic import BaseModel, Field
 
 from prediction.questions import LLM, Question, Report, generate_questions
 from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, PredictionInput, PredictionOutput, SourceType
-from prediction.signals import ACCOUNT_NAMES, build_report, llm_view
+from prediction.signals import ACCOUNT_NAMES, build_report, bypass_report, llm_view
 
 log = logging.getLogger(__name__)
 
 RESULT_SCHEMA_VERSION = 1
 # 학습 때 문장 상한. 넘으면 최근 순으로 고르고, 다른 증권사 리포트는 50일 더 오래된 것으로 친다
 MAX_CHUNKS = 160
+# 문장이 이 수를 넘으면 예측모델을 거치지 않고 LLM에 바로 넘긴다(PREDICTION_BYPASS_MAX_CHUNKS, 기본 MAX_CHUNKS)
+BYPASS_MAX_CHUNKS = MAX_CHUNKS
 REPORT_OTHER_PENALTY_DAYS = 50
 
 Predict = Callable[[PredictionInput], PredictionOutput]
@@ -196,6 +200,7 @@ class Assembled:
     rows: dict[tuple[str, str], FinRow]  # (계정, 분기) → 격자에 넣은 수치
     warnings: list[str]
     dropped_docs: int = 0
+    bypassed: bool = False  # 문장이 우회 기준을 넘어 예측모델을 거치지 않는다. chunks는 자르지 않은 전체다
 
 
 def assemble(
@@ -205,6 +210,7 @@ def assemble(
     rows: list[FinRow],
     docs: list[DocChunk],
     target: Target,
+    bypass_max_chunks: int = BYPASS_MAX_CHUNKS,
 ) -> Assembled:
     as_of = ctx.as_of_date
     if as_of is None:
@@ -256,7 +262,10 @@ def assemble(
     # 최소 입력은 표(재무 격자) 하나와 글 하나다(모델 담당 합의). 글이 없으면 실패시키고 다른 자료로 채우지 않는다
     if not model_chunks:
         raise PipelineError(NO_TEXT_MESSAGE)
-    if len(model_chunks) > MAX_CHUNKS:
+    bypassed = len(model_chunks) > bypass_max_chunks
+    if bypassed:
+        warnings.append(f"근거 문장 {len(model_chunks)}개가 기준 {bypass_max_chunks}개를 넘어 예측모델을 거치지 않고 질문을 만들었습니다")
+    elif len(model_chunks) > MAX_CHUNKS:
         warnings.append(f"문장 {len(model_chunks)}개 중 {MAX_CHUNKS}개만 모델에 들어갑니다")
         model_chunks = select_chunks(model_chunks, as_of)
         chunks = {c["chunk_id"]: chunks[c["chunk_id"]] for c in model_chunks}
@@ -271,7 +280,7 @@ def assemble(
         # 기준 시점이 분기 말일이라 그 분기 실적이 아직 없다(agent-pipeline.md 4.2 (가))
         "lever": {"mode": "EARN_PREVIEW"},
     })
-    return Assembled(inp, chunks, picked, warnings, len(outside))
+    return Assembled(inp, chunks, picked, warnings, len(outside), bypassed)
 
 
 # ---------- ③ 가정
@@ -476,6 +485,7 @@ def run_prediction(
     doc_source: DocSource,
     target: Target | None = None,
     assumption_tags: tuple[str, ...] = DEFAULT_ASSUMPTION_TAGS,
+    bypass_max_chunks: int = BYPASS_MAX_CHUNKS,
 ) -> dict[str, Any]:
     target = target or Target.from_env()
     if ctx.as_of_date is None:
@@ -487,24 +497,27 @@ def run_prediction(
 
     rows, fin_warnings = _unpack(fin_source(ctx, data_version))
     docs, doc_warnings = _unpack(doc_source(ctx, payload.get("allowed_documents", []), claims))
-    a = assemble(ctx, claims, reviewed, rows, docs, target)
+    a = assemble(ctx, claims, reviewed, rows, docs, target, bypass_max_chunks)
     a.warnings.extend(fin_warnings + doc_warnings)
     if dropped_review:
         a.warnings.append(f"발행일이 없거나 기준 시점 뒤인 검토 근거 {dropped_review}개를 뺐습니다")
     if outside_review:
         a.warnings.append(f"허용 문서 밖의 검토 근거 {outside_review}개를 뺐습니다")
 
-    try:
-        out = predict(a.inp)
-    except PipelineError:
-        raise
-    except Exception:
-        log.exception("예측모델 실행 실패")
-        raise PipelineError("예측 모델을 실행하지 못했습니다.") from None
-
-    # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(agent-prediction.md 3.8)
-    cell_cites = {k: r.cite for k, r in a.rows.items() if r.cite in reviewed}
-    signals = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
+    if a.bypassed:
+        # ponytail: 우회 때 LLM 입력(citable)에 문장 상한이 없다. 응답 지연·토큰 초과가 보이면 글자 수 예산으로 자른다
+        signals = bypass_report(backend, MISSING_INPUTS, len(a.chunks), bypass_max_chunks)
+    else:
+        try:
+            out = predict(a.inp)
+        except PipelineError:
+            raise
+        except Exception:
+            log.exception("예측모델 실행 실패")
+            raise PipelineError("예측 모델을 실행하지 못했습니다.") from None
+        # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(agent-prediction.md 3.8)
+        cell_cites = {k: r.cite for k, r in a.rows.items() if r.cite in reviewed}
+        signals = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
     assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags, reviewed)
 
     # 인용할 수 있는 근거: 검토 결과의 cite + 모델에 넣은 허용 문서 조각. 모두 발행일이 기준 시점 이하다
