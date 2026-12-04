@@ -264,6 +264,7 @@ def analyze(grid: list[list[RawCell]], context: list[str] | None = None) -> Tabl
     # 표 단위가 없는데 두 행 이상이 같은 '원화 아닌 단위'를 라벨로 밝힌 표(예: 첫 행·끝 행이 '…수량'인
     # 증감표)는 단위 없는 나머지 행도 그 단위로 본다. 원화 단위는 이렇게 물려주지 않는다(틀리면 값이 어긋난다).
     unit_missing -= _inherit_row_units(ta.cells, ta.unit, list(row_label_units.values()))
+    unit_missing -= _note_ref_columns(ta.cells)
     ta.period_source = "header" if any_period else ("context" if period_hint else "none")
     if unit_missing:
         ta.warnings.append(_unit_missing_warning(unit_missing))
@@ -287,10 +288,66 @@ def row_label_unit(leaf: str) -> str:
     return quantity_unit(leaf)
 
 
+_FORM_COL = {"직원수": "명", "소속외근로자": "명", "출자회사수": "사"}
+_FORM_COL_LEAF = {"평균근속연수": "년"}
+_FORM_ROW = {"연결에포함된회사수": "사"}
+_NOTE_REF = "주석"
+_NOTE_REF_VALUE = re.compile(r"^\d{1,3}$")
+_HEAD_NORM = re.compile(r"&cr;|\s")
+_DASH_TEXT = re.compile(r"[-−–—]+")
+
+
+def _head(s: str) -> str:
+    return _HEAD_NORM.sub("", s or "")
+
+
+def form_unit(col_path: list[str], leaf: str) -> str:
+    """공시서식이 정한 비금액 머리글의 단위. 없으면 ''. docs/ai/unit-keyword-exceptions.md"""
+    heads = [_head(p) for p in col_path]
+    if heads and heads[-1] in _FORM_COL_LEAF:
+        return _FORM_COL_LEAF[heads[-1]]
+    for h in heads:
+        if h in _FORM_COL:
+            return _FORM_COL[h]
+    return _FORM_ROW.get(_head(leaf), "")
+
+
+def _note_number(c) -> bool:
+    if _get(c, "number_format"):
+        v = _get(c, "value")
+        return v is not None and float(v).is_integer() and 0 < v < 1000
+    t = clean(_get(c, "text"))
+    return bool(_NOTE_REF_VALUE.match(t)) and int(t) > 0
+
+
+def _note_ref_columns(cells: list) -> int:
+    cols: dict[int, list] = {}
+    for c in cells:
+        path = _get(c, "col_path") or []
+        if path and _head(path[-1]) == _NOTE_REF:
+            cols.setdefault(_get(c, "c"), []).append(c)
+    if not cols:
+        return 0
+    money = any(is_money_unit(_get(c, "unit")) for c in cells if _get(c, "c") not in cols)
+    if not money:
+        return 0
+    n = 0
+    for col in cols.values():
+        nums = [c for c in col if not _DASH_TEXT.fullmatch(clean(_get(c, "text")))]
+        if not nums or not all(_note_number(c) for c in nums):
+            continue
+        for c in col:
+            n += _get(c, "note").startswith("unit_missing")
+            _set(c, unit="", value_base=None, note="note_ref")
+    return n
+
+
 def resolve_unit(v: float, pct: str, number: Optional[float], number_format: str, col_path: list[str],
                  leaf: str, unit: str, mult: float) -> tuple[float, str, Optional[float], str]:
     """셀 하나의 (값, 단위, value_base, note). 칸의 % → 열 머리글 → 행 라벨 → 표 단위 순."""
     note = ""
+    if not pct and (fu := form_unit(col_path, leaf)):
+        return v, fu, v, "form_label"
     col_leaf = col_path[-1] if col_path else ""
     row_unit, row_mult = detect_unit([leaf]) if leaf else ("", 1.0)
     row_qty = "" if row_unit else quantity_unit(leaf)
@@ -375,6 +432,7 @@ def recompute_units(table: dict) -> int:
         if row_label_unit(c.get("row_label") or ""):
             label_units[c["r"]] = row_label_unit(c.get("row_label") or "")
     missing -= _inherit_row_units(table["cells"], unit, list(label_units.values()))
+    missing -= _note_ref_columns(table["cells"])
     table["warnings"] = [w for w in table.get("warnings") or [] if not w.startswith("단위를 찾지 못한 값")]
     if missing:
         table["warnings"].append(_unit_missing_warning(missing))

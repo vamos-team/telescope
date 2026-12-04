@@ -96,13 +96,17 @@ chunks = split_markdown(res, max_chars=4000)   # [{"index", "text", "chars", "se
 | `value_base` | 원화 금액이면 원 단위 환산값. 외화면 그 통화 단위 환산값(`[USD, 천]`의 400,000 → 400,000,000 USD). 그 밖의 단위면 원래 값 그대로. 단위 미상이면 `None` |
 | `period` | `2025Q3`, `current`(당기), `prior`(전기), 연도 등 |
 | `src_ref` | 원본 좌표. Excel은 `시트!D14`, 그 외는 표 안 `R6C9` |
-| `note` | 판단 근거: `unit_missing`, `quantity_label`, `unit_inherited_rows`, `ratio_label`, `pct_format`, `ratio_fraction_assumed`, `display_scale_mixed` |
+| `note` | 판단 근거: `unit_missing`, `form_label`, `note_ref`, `quantity_label`, `unit_inherited_rows`, `ratio_label`, `pct_format`, `ratio_fraction_assumed`, `display_scale_mixed` |
 | `origin` | `disclosed_code`(코드가 읽음) 또는 `vision_llm`(VLM 처리기가 읽음). `vision_llm` 값은 근거 수치로 쓰지 않는다 |
 
 - 원화 금액인지는 `universal_parser.numbers.is_money_unit(unit)`으로 구분한다.
 - 셀 단위는 칸의 `%` → 열 머리글 단위(`금액(백만원)`) → 열 머리글의 통화 표시(`[USD, 천]`, `(USD)`) → 열 머리글의 물리량(`(㎡)`, `(TJ)`)
   → 행 라벨 단위 → 행 라벨의 통화 표시 → 행 라벨의 물리량 → 수량 라벨 → 표 단위 순으로 정한다(`tables.resolve_unit`).
   `ROE(%)`처럼 `(%)`로 끝나는 라벨은 비율이다. 물리량은 그 열·행에만 쓰고 표 단위로 올리지 않는다.
+- 공시서식이 정한 비금액 머리글(`직원수`·`소속외근로자`·`출자회사수` 열, `평균근속연수` 열, `연결에 포함된 회사수` 행)은
+  위 순서보다 먼저 `명`·`년`·`사`로 정한다(`note="form_label"`). 맨 아래 열 제목이 `주석`이고 숫자가 모두 1~3자리 양의 정수이며
+  같은 표에 원화 열이 따로 있으면 주석 번호로 보고 단위와 `value_base`를 비운다(`note="note_ref"`).
+  공백과 `&cr;`만 지우고 전체가 같을 때만 적용한다. 근거와 검증: `docs/ai/unit-keyword-exceptions.md`.
 - `(단위: 개, 백만원)`처럼 단위가 여럿 적힌 표는 어느 열이 어느 단위인지 알 수 없어 단위 미상으로 둔다.
   `(단위: 백만원, 주)`처럼 원화가 먼저 오면 원화를 표 단위로 읽는다(#353에서 바꾸지 않음).
 - 단위를 못 찾으면 원 단위로 가정하지 않고 `value_base=None`, `note="unit_missing"`으로 둔다.
