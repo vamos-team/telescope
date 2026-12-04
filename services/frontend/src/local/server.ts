@@ -185,8 +185,9 @@ const value = (card: WCard, t: SourceTable, r: number, c: number) => {
   const k = `${r},${c}`; return k in card.edits ? card.edits[k] : t.rows[r].values[c];
 };
 const part = (card: WCard, t: SourceTable, r: number, label: string): Part => {
-  const c = card.vcol ?? 0, x = value(card, t, r, c), v = x != null && t.rows[r].negated ? -x : x;  // 비교 · 차트는 표시 부호(#411)
-  return { card_id: card.card_id, cell_id: cellId(t, r, c), label, value_bil: v == null ? null : v * UNIT_TO_BIL[t.unit] };
+  const c = card.vcol ?? 0, v = value(card, t, r, c);
+  return { card_id: card.card_id, cell_id: cellId(t, r, c), label, value_bil: v == null ? null : v * UNIT_TO_BIL[t.unit],
+    ...(t.rows[r].negated ? { negated: true } : {}) };
 };
 function find(g: Group, m: Member, used: Set<string>) {
   for (const cand of alts(m)) for (const [card, t] of g.cards) for (const r of card.rows) {
@@ -197,7 +198,9 @@ function find(g: Group, m: Member, used: Set<string>) {
   }
   return null;
 }
-const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null : ps.reduce((a, p) => a + (p.value_bil ?? 0), 0);
+// 화면 합계(비교 · 차트 카드): negated 셀은 표시 부호로 더한다. Agent 입력은 원본 value_bil을 쓴다(#411)
+export const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null
+  : ps.reduce((a, p) => a + (p.negated ? -(p.value_bil ?? 0) : p.value_bil ?? 0), 0);
 const sameCells = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
 const dedupeParts = (ps: Part[]) => {
   const seen = new Set<string>();

@@ -11,7 +11,8 @@ export interface SourceTable { table_id: string; rcept_no: string; company: stri
   cols: string[]; col_periods?: (ColPeriod | null)[]; rows: Row[]; raw: [string, string, number, number, number][][] }
 export interface SearchResult { table_id: string; company: string; title: string; basis: string; period: string;
   unit: string; score: number; hits: { r: number; label: string; grp: string; why: string }[]; versions?: SearchResult[] }
-export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null }
+// value_bil은 원본 부호. negated는 화면 합계(totals)에서만 부호를 뒤집는다(#411)
+export interface Part { card_id: string; cell_id: string; label: string; value_bil: number | null; negated?: boolean }
 export interface CompareLine { label: string; why: string; values: (Part[] | null)[]; concept_id: string | null;
   note: string | null; totals?: (number | null)[]; confirmed?: boolean; recheck?: boolean }
 export interface CompareResult { groups: { company: string; basis: string }[]; lines: CompareLine[];
