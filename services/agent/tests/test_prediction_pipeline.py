@@ -572,6 +572,8 @@ def test_bypass_over_limit_skips_model():
     # LLM에는 빈 신호로 정성 지침만 간다
     view = json.loads(llm.calls[0][1]["content"])["signals"]
     assert view["focusAngles"] == [] and view["focusEvidence"] == [] and "scopeNote" in view
+    # 화면용 missingInputs에는 있지만, LLM 지침에는 시스템 용어가 들어가지 않는다
+    assert "예측모델" not in view["scopeNote"] and "신호" not in view["scopeNote"]
 
 
 def test_bypass_citable_includes_every_chunk_past_the_cap():
