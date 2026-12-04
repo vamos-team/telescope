@@ -548,9 +548,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ```json
 { "data": [ { "doc": { "id": 41, "kind": "ir", "company": "SKT", "title": "SK텔레콤 2026년 1분기 실적발표", "publisher": "회사 IR",
-  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
+  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false,
+  "documentKey": "ir:00126380:2026Q1" }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
 ```
 
+- `documentKey`는 문서의 고유 키다(#399): 공시 원문 `dart:접수번호`, 잠정실적 `prelim:접수번호`, IR `ir:고유번호:2026Q1`. 단건 조회(`GET /documents/{id}`)도 같고, 사용자가 올린 문서는 `null`이다.
+- `url`은 공시 원문과 잠정실적만 DART 원문 주소가 있다. IR은 빈 값이다.
 - 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
 - 적재된 문서가 없으면 `200`과 빈 목록이다. 문서 내용(본문)은 검색하지 않는다.
 
