@@ -13,12 +13,16 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 
 import java.math.BigDecimal;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static com.telescope.research.infra.retrieval.RetrievalFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,9 +32,10 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class HttpRetrievalClientTest {
     private final org.springframework.web.client.RestClient.Builder builder = RetrievalClientConfig.builder(
-            new RetrievalClientProperties("http", "http://retrieval", "test-key", Duration.ofSeconds(2), Duration.ofSeconds(60)));
+            new RetrievalClientProperties("http", "http://retrieval", "test-key", Duration.ofSeconds(2), Duration.ofSeconds(60),
+                    50, Duration.ofSeconds(2)));
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-    private final HttpRetrievalClient client = new HttpRetrievalClient(builder.build());
+    private final HttpRetrievalClient client = new HttpRetrievalClient(builder.build(), 50, Duration.ofSeconds(2));
 
     @AfterEach
     void verifyRequests() {
@@ -55,6 +60,66 @@ class HttpRetrievalClientTest {
         assertThat(table.rows().getFirst().negated()).isTrue();
         assertThat(table.dataset().version()).isEqualTo("loader-1");
         assertThat(table.dataset().dataVersionId()).isEqualTo(3L);
+    }
+
+    @Test
+    void 동시_요청이_가득_차면_부르지_않고_거절하고_끝난_자리는_다시_쓴다() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        respondAfter(2, started, release);
+        HttpRetrievalClient limited = new HttpRetrievalClient(builder.build(), 1, Duration.ofMillis(50));
+        CompletableFuture<Void> first = CompletableFuture.runAsync(() -> searchFails(limited));
+        try {
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            searchFails(limited);
+        } finally {
+            release.countDown();
+        }
+        first.get(5, TimeUnit.SECONDS);
+
+        searchFails(limited);
+    }
+
+    @Test
+    void 기다리는_요청이_가득_차면_기다리지_않고_바로_거절한다() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        respondAfter(2, started, release);
+        HttpRetrievalClient limited = new HttpRetrievalClient(builder.build(), 1, Duration.ofSeconds(30));
+        CompletableFuture<Void> running = CompletableFuture.runAsync(() -> searchFails(limited));
+        Thread waiting = new Thread(() -> searchFails(limited));
+        try {
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            waiting.start();
+            for (int i = 0; i < 500 && waiting.getState() != Thread.State.TIMED_WAITING; i++) {
+                Thread.sleep(10);
+            }
+            assertThat(waiting.getState()).isEqualTo(Thread.State.TIMED_WAITING);
+
+            CompletableFuture.runAsync(() -> searchFails(limited)).get(5, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+        }
+        running.get(5, TimeUnit.SECONDS);
+        waiting.join(5_000);
+        assertThat(waiting.isAlive()).isFalse();
+    }
+
+    /** 검색 요청을 정해진 횟수만큼 받고, release가 풀릴 때까지 잡아 둔 뒤 실패로 답한다. 실패한 요청도 자리를 돌려줘야 한다. */
+    private void respondAfter(int times, CountDownLatch started, CountDownLatch release) {
+        server.expect(ExpectedCount.times(times), requestTo("http://retrieval/internal/v1/filings/search")).andRespond(request -> {
+            started.countDown();
+            try {
+                assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            return withServerError().createResponse(request);
+        });
+    }
+
+    private static void searchFails(HttpRetrievalClient client) {
+        assertThatThrownBy(() -> client.search(VERSION, "자산")).extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 
     @Test
