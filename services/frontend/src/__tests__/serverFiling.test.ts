@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { colLabel, latestPerTable, toSourceTable, type SearchResult } from "../api";
+import { colLabel, latestPerTable, shown, toSourceTable, type SearchResult } from "../api";
 import { quarterIndex } from "../local/period";
 
 // #379 서버(XBRL) 공시 표를 로컬 예시 모양으로: 절대 시점 열 이름, raw 합성, 표당 한 줄
@@ -158,4 +158,23 @@ it("검색 결과 기준 시점 이후 경고는 공시 접수일(tableId 앞 8�
   expect(filingAfterCutoff(annual2024, "2025년 1분기")).toBe(false);
   // 로컬 표(14자리 접수번호 아님)는 보고기간 기준
   expect(filingAfterCutoff({ table_id: "SKT_2026Q1_PL", period: "당분기" }, "2026년 1분기")).toBe(false);
+});
+
+// #411 주석 표: 차원 있는 행 · 같은 rowKey 두 행 · negated 행
+it("주석 표 행의 rowKey는 그대로, 같은 키 두 행은 r로 구분, negated는 표시만 뒤집는다", () => {
+  const ppe = "ifrs-full_PropertyPlantAndEquipment";
+  const land = `${ppe}|ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis=ifrs-full_LandMember`;
+  const row = (r: number, label: string, rowKey: string, values: number[], negated?: boolean) =>
+    ({ r, label, path: "", grp: "", depth: 1, notes: [], values, acodes: [], conceptId: ppe, rowKey, negated });
+  const t = toSourceTable({
+    tableId: "x:D822105", rceptNo: "x", company: "SKT", title: "유형자산", noteNo: "15-1", basis: "연결", period: "2026-09-30", unit: "원",
+    cols: ["당기"], raw: [],
+    rows: [row(0, "기초", land, [100]), row(1, "감가상각", land, [30], true), row(2, "기말", land, [70])],
+  });
+  expect(t.note_no).toBe("15-1");
+  expect(t.rows.map((x) => [x.r, x.rowKey])).toEqual([[0, land], [1, land], [2, land]]);
+  expect(t.rows[1].values).toEqual([30]);  // 원본 값 유지
+  expect(t.rows.map((x) => shown(x, x.values[0]))).toEqual([100, -30, 70]);
+  expect(shown(t.rows[1], null)).toBeNull();
+  expect(t.raw.slice(1).map((x) => x[1][1])).toEqual(["100", "-30", "70"]);  // 원본 창 폴백도 표시 부호
 });
