@@ -48,18 +48,21 @@ const companies = computed(() => {
 });
 const tags = computed(() => [...new Set(Object.values(cv.tags).flat())]);
 // 통합 검색: 입력하는 즉시(짧게 묶어서) 공시 · IR·AR · 뉴스를 함께 찾음. 입력을 다 지우면 탭 화면으로
-let timer = 0;
+let timer = 0, runId = 0;
 async function search() {
   const s = q.value.trim(); sq.value = s;
   if (!s) return;
+  // 새 검색은 이전 결과를 비우고 묶음마다 찾는 중으로 시작한다
+  const id = ++runId;
+  dart.value = []; irar.value = []; found.value = []; pickedVer.value = {};
   st.value = { dart: "loading", irar: "loading", news: "loading" };
-  // 묶음마다 따로 받는다: 하나가 실패해도 나머지는 보이고, 실패한 묶음만 오류 표시. 그사이 입력이 바뀌면 버림
-  const live = () => q.value.trim() === s;
+  // 묶음마다 따로 받는다: 하나가 실패해도 나머지는 보이고, 실패한 묶음만 오류 표시. 더 새 검색이 시작되면 버림(같은 검색어 재검색 포함)
+  const live = () => id === runId && q.value.trim() === s;
   const run = <T>(k: Sec, req: Promise<T>, set: (x: T | null) => void) => req.then(
     (x) => { if (live()) { set(x); st.value[k] = ""; } },
     () => { if (live()) { set(null); st.value[k] = "error"; } });
   await Promise.all([
-    run("dart", api.searchQuestion(s), (d) => { pickedVer.value = {}; dart.value = d ?? []; }),
+    run("dart", api.searchQuestion(s), (d) => { dart.value = d ?? []; }),
     run("irar", api.searchDocs(s, IRAR), (x) => { irar.value = x?.map((y) => y.doc) ?? []; }),
     run("news", api.searchDocs(s, ["news"]), (x) => { found.value = x?.map((y) => y.doc) ?? []; }),
   ]);
