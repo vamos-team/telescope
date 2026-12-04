@@ -12,6 +12,7 @@ import { FILING_SYNC_MODE } from "../sync/config";
 import { LAYOUT, SOURCE_TABS, panelOf, type SourceTab } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
+import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
 
 // 캔버스로 보내는 항목. 끌기 데이터(application/x-canvas)와 "추가하기"가 같은 모양을 씀
@@ -90,9 +91,7 @@ function hitsOf(t: string): Promise<Hits> {
 async function suggest() {
   const names = (tags.value.length ? tags.value : Object.keys(A.tag_names)).map(api.tagName);
   const cands = [...new Set(companies.value.flatMap((co) => names.map((n) => `${co} ${n}`)))].slice(0, 16);  // ponytail: 후보 16개만 검사, 개념이 많아져 추천이 빈약하면 늘리기
-  const hits = await Promise.all(cands.map(hitsOf));
-  const used = new Set<string>();
-  sugg.value = SUGG.flatMap(([k, kind]) => { const h = hits.find((x) => x[k] && !used.has(x.t)); if (!h) return []; used.add(h.t); return [{ t: h.t, kind }]; });
+  sugg.value = await pickSuggestions(cands, hitsOf, SUGG);
 }
 function onFocus() { focused.value = true; hi.value = -1; suggest(); }
 // 추천 검색어는 입력창 포커스를 둔 채 ↑ · ↓로 고르고 Enter로 검색 (Tab은 기본 포커스 이동)
