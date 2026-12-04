@@ -277,11 +277,16 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 
 /* 문서·메모 카드 */
 .card.doc{width:360px;min-width:0;border-top:3px solid var(--line-2)}
-.card.doc[data-kind="ir"]{border-top-color:var(--primary-text)} .card.doc[data-kind="news"]{border-top-color:var(--green)} .card.doc[data-kind="internal"]{border-top-color:var(--yel)}
 .card.doc .sum{margin:0;padding:0 14px 10px;font-size:13px;color:var(--t)}
+.card.doc .sum.empty{color:var(--t-cap);font-size:12px}
+.card.doc .stmt-err{margin:0;padding:0 14px 8px;font-size:11.5px;color:var(--red)}
 .card.doc table.g td.fid{color:var(--t-cap);font-size:11.5px;width:1%}
 .card.doc table.g td small{display:block;margin:0}
 .card.doc footer a{color:var(--primary-text);font-weight:700}
+.card.doc footer .factions{display:inline-flex;align-items:center;gap:10px;margin-left:auto}
+.card.doc footer .stmt-btn{padding:2px 8px;height:22px;border-radius:5px;background:var(--bg-grey);color:var(--t);font-size:11.5px;font-weight:700;cursor:pointer}
+.card.doc footer .stmt-btn:hover:not(:disabled){background:var(--hover);color:var(--t-strong)}
+.card.doc footer .stmt-btn:disabled{color:var(--t-ph);cursor:default}
 .tags{display:flex;flex-wrap:wrap;gap:4px}
 .tag{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:5px;background:var(--bg-grey);color:var(--t-sub);font-size:11px}
 .card.focus{box-shadow:0 0 0 3px var(--primary-text),var(--shadow-pop)}
@@ -853,6 +858,7 @@ table.g.facts tr.b td{font-weight:700;color:var(--t-strong);background:var(--pri
 .card[data-src="dart"] .co{background:color-mix(in srgb,var(--c-dart) 18%,transparent);color:var(--t-sub)}
 .card.doc[data-kind]{border-top:3px solid var(--src)}
 .kind[data-kind]{background:color-mix(in srgb,var(--src) 15%,transparent);color:var(--src)}
+.kind[data-kind="dart"]{color:var(--t-sub)}
 .kind[data-kind="internal"]{background:var(--c-int);color:var(--bg)}
 .cmp,.card.chart{background:var(--glass);border:1px solid color-mix(in srgb,var(--surface) 70%,transparent);border-top:1px solid color-mix(in srgb,var(--surface) 70%,transparent);
   backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 10px 30px rgba(0,20,60,.14),inset 0 0 0 1px rgba(255,255,255,.35)}
@@ -1221,8 +1227,29 @@ svg.dchart rect:hover,svg.dchart circle:hover{opacity:.82}
 .adder.spanel{position:relative;inset:auto;z-index:auto;width:520px;min-width:360px;flex:none;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);min-height:0}
 .adder.spanel .sph{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);min-height:57px}
 .adder.spanel .sph .tabs3{box-shadow:none;border:0;background:var(--bg-grey)}
-.adder.spanel .sph .tabs3 button{height:32px;padding:0 13px;font-size:13px}
+.adder.spanel .sph .tabs3 button{height:32px;padding:0 11px;font-size:12.5px;white-space:nowrap}
 .adder.spanel .sph .sqt{font-size:14px;color:var(--t-strong)}
+/* IR·공시 탭: 회사 × 분기 둘러보기 표 */
+.adder .retry-btn{margin-left:8px;height:26px;padding:0 10px;border-radius:var(--r-sm);background:var(--bg-grey);color:var(--t);font-size:12px;font-weight:700;cursor:pointer}
+.adder .retry-btn:hover{background:var(--hover)}
+.doc-grid{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.doc-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.doc-tbl th,.doc-tbl td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.doc-tbl thead th{background:var(--side);color:var(--t-sub);font-size:12px;font-weight:700;white-space:nowrap}
+.doc-tbl tbody tr:last-child th,.doc-tbl tbody tr:last-child td{border-bottom:0}
+.doc-tbl .qcol{width:1%;white-space:nowrap;color:var(--t-strong);font-weight:700}
+.doc-tbl .qcol span{display:block}
+.doc-tbl .late-row{background:color-mix(in srgb,var(--yel) 6%,transparent)}
+.doc-tbl .late-badge{display:inline-block;margin-top:2px;font-size:10.5px;font-weight:700;color:var(--yel)}
+.doc-chips{display:flex;flex-wrap:wrap;gap:6px}
+.doc-chip{position:relative;display:inline-flex;align-items:center;gap:4px;padding:2px;border-radius:7px;border:1px solid var(--line);background:var(--bg);transition:background .12s,border-color .12s}
+.doc-chip:hover{background:var(--side);border-color:var(--line-2)}
+.doc-chip.is-late{border-color:color-mix(in srgb,var(--yel) 45%,var(--line))}
+.doc-chip .src{height:20px;padding:0 7px;font-size:11px}
+.doc-chip .late-dot{padding-right:4px;font-size:10.5px;font-weight:700;color:var(--yel)}
+.doc-chip .chip-link{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;font-size:11px;color:var(--t-cap);text-decoration:none}
+.doc-chip .chip-link:hover{background:var(--hover);color:var(--t-strong)}
+.doc-empty{color:var(--t-ph);font-size:12px}
 /* 추천 검색어: 검색창 바로 위, 그라데이션 블러 바탕에 3줄이 아래부터 차례로 올라옴 (상자 없이) */
 .adder.spanel .sugg{position:absolute;left:0;right:0;bottom:calc(100% - 30px);z-index:-1;margin:0;padding:48px 12px 34px;list-style:none;display:grid;justify-items:center;gap:2px;
   background:linear-gradient(transparent,var(--bg) 40%);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);

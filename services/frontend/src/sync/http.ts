@@ -224,7 +224,7 @@ export async function waitJob(jobId: number, signal?: AbortSignal): Promise<Job>
 }
 
 // 서버 문서는 id가 숫자이고, 준비 전·공용 문서는 summary가 null로 올 수 있다 → 화면 Doc 모양으로 맞춘다
-type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null };
+type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null; documentKey?: string | null };
 const toDoc = (d: ServerDoc): Doc => ({ ...d, id: String(d.id), summary: d.summary ?? "", figures: d.figures ?? [], tags: d.tags ?? [] });
 
 /** GET /documents/{id}: 카드 데이터(Doc 모양). 업로드 문서는 그 캔버스 권한자만 조회. */

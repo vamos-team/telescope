@@ -22,14 +22,33 @@ export const UNIT_TO_BIL: Record<string, number> = { 원: 1e-9, 천원: 1e-6, �
 export type CanvasEvent = { type: string; [k: string]: unknown };
 // 캔버스에 올리는 비정형 자료 (IR·뉴스·사내 자료). 사내 자료는 파서 모델이 만든 요약본
 export interface DocFigure { label: string; value: number; unit: string; period: string }
-// dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다
+// dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다. documentKey는 서버 공용 문서 키(#399: dart:<rcept>, ir:<corp>:<YYYY>Q<n>, prelim:<rcept>)
 export interface Doc { id: string; kind: "dart" | "ir" | "prelim" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
-  summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string }  // img: 뉴스 썸네일(og:image)
+  summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string; documentKey?: string | null }  // img: 뉴스 썸네일(og:image)
 // 자료 종류 표시 이름. 색은 data-src(공시 회색, IR·AR 초록, 뉴스 주황, 사내 검정)
 export const KIND_LABEL: Record<Doc["kind"], string> = { dart: "공시 원문", ir: "IR", prelim: "잠정실적", ar: "AR", news: "뉴스", internal: "사내 자료" };
-// IR·잠정실적 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 서버 제목 "2026년 1분기"도 1Q26으로. 그 밖은 원래 제목
-const quarterOf = (t: string) => t.match(/[1-4]Q\d{2}/)?.[0] ?? t.match(/\d{2}(\d{2})년\s*([1-4])분기/)?.slice(1).reverse().join("Q");
-export const docTitle = (d: Doc) => d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${quarterOf(d.title) ?? d.date.slice(0, 7)}` : d.title;
+// 문서 분기 판정(#400): documentKey(#399)가 있으면 우선, 없으면 IR 제목(1Q26 · 2026Q1 · 2026년 1분기)·공시 원문 제목((2026.09))에서 읽는다
+export function docQuarter(d: Pick<Doc, "title" | "documentKey">): string | null {
+  const fromKey = d.documentKey ? /(?:^|:)(\d{4})Q([1-4])(?=$|[^0-9])/i.exec(d.documentKey) : null;
+  if (fromKey) return `${fromKey[2]}Q${fromKey[1].slice(2)}`;
+  const t = d.title ?? "";
+  const qFirst = /([1-4])Q(\d{2})(?!\d)/i.exec(t);
+  if (qFirst) return `${qFirst[1]}Q${qFirst[2]}`;
+  const isoQ = /(\d{4})Q([1-4])(?!\d)/i.exec(t);
+  if (isoQ) return `${isoQ[2]}Q${isoQ[1].slice(2)}`;
+  const koQ = /(?:\d{2})?(\d{2})년\s*([1-4])분기/.exec(t);
+  if (koQ) return `${koQ[2]}Q${koQ[1]}`;
+  const dartYm = /\((\d{4})\.(0[1-9]|1[0-2])\)/.exec(t);
+  if (dartYm) return `${Math.ceil(Number(dartYm[2]) / 3)}Q${dartYm[1].slice(2)}`;
+  return null;
+}
+// 공시 원문(dart) 문서의 14자리 DART 접수번호(#399). 재무제표 표 열기에 쓴다
+export function docRceptNo(d: Pick<Doc, "kind" | "documentKey">): string | null {
+  if (d.kind !== "dart" || !d.documentKey) return null;
+  return /^dart:(\d{14})$/.exec(d.documentKey)?.[1] ?? null;
+}
+// IR·잠정실적 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 그 밖은 원래 제목
+export const docTitle = (d: Doc) => d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${docQuarter(d) ?? d.date.slice(0, 7)}` : d.title;
 // 근거 한 줄: 표 셀(공시) 또는 문서 수치·요약. cite가 프롬프트·초안에서 쓰는 근거 ID
 export interface Evidence { tag: string; company: string; label: string; value: number | null; unit: string; period: string;
   cite: string; card_id: string; source: "공시" | "IR" | "AR" | "뉴스" | "사내"; text?: string; edited?: boolean;
@@ -155,6 +174,15 @@ export function sortFilingsByCutoff(xs: SearchResult[], pageQuarter?: string): S
   return xs.map((x, i) => ({ x, i, k: rank(x) })).sort((a, b) => a.k - b.k || a.i - b.i).map((e) => e.x);
 }
 
+// 문서가 페이지 기준 시점보다 뒤에 발행되었거나 대상 분기가 뒤인지 판정(분석 필터 withinQuarter와 같은 기준)
+export function docAfterCutoff(d: Pick<Doc, "date" | "title" | "documentKey">, pageQuarter?: string): boolean {
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return false;
+  if (d.date && !withinQuarter(d.date, cutoff)) return true;
+  const q = docQuarter(d);
+  return q ? !withinQuarter(q, cutoff) : false;
+}
+
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   const info = parseTableTitle(r.tableId, r.title);
   return {
@@ -225,6 +253,23 @@ export function latestPerTable(xs: SearchResult[]): SearchResult[] {
   return [...groups.values()].map((list) => {
     const sorted = [...list].sort((a, b) => b.period.localeCompare(a.period));
     return sorted.length > 1 ? { ...sorted[0], versions: sorted } : sorted[0];
+  });
+}
+
+// 통합 검색 IR·AR 묶기(#400): 회사 + 종류 한 줄로 묶고, 묶음 안은 최신 분기 · 발행일 순으로 정렬해 versions에 보존한다.
+export interface DocGroup { key: string; doc: Doc; versions: Doc[] }
+export function groupDocsByKind(xs: Doc[]): DocGroup[] {
+  const groups = new Map<string, Doc[]>();
+  for (const d of xs) {
+    const k = `${d.company}|${d.kind}`;
+    const list = groups.get(k);
+    if (!list) groups.set(k, [d]);
+    else if (!list.some((y) => y.id === d.id)) list.push(d);
+  }
+  const qOf = (d: Doc) => quarterIndex(docQuarter(d) ?? undefined) ?? -1;
+  return [...groups.entries()].map(([key, list]) => {
+    const versions = [...list].sort((a, b) => qOf(b) - qOf(a) || b.date.localeCompare(a.date));
+    return { key, doc: versions[0], versions };
   });
 }
 
