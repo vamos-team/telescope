@@ -91,8 +91,17 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 
 ## 화면용 HTTP (`/internal/v1`)
 
-`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`.
+`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`, `POST /filings/notes`.
 본문에 `dataVersion {id, duckdbPath}`(필수)와 `asOfDate`(선택). 응답은 docs/frontend/api-spec.md 4.1·4.2·4.4.
+
+`POST /filings/notes`는 행의 주석 번호로 주석 표를 찾는다(api-spec 4.2 `noteTable`). 본문에 `rceptNo`(14자리),
+`noteNo`(번호 하나, `"12"` · `"15-1"`), `basis`(`연결` · `별도`, 한 공시에 같은 번호의 연결·별도 주석이 따로 있다).
+행이 가리키는 주석 번호는 행의 `notes` 목록(번호 하나씩)이고, 지금은 비어 있다. 주석 표의 `noteNo`는 제목의 번호 그대로라
+번호가 여럿이면 `"18, 19"`처럼 온다.
+응답 `data`는 `[{tableId, title, noteNo, basis}]`(번호순, 같으면 코드순). 한 번호에 표가 여럿일 수 있다:
+같은 번호의 표(예: `자본`, `자본 - 이익잉여금처분계산서`), 나뉜 묶음(`15` → `15-1` · `15-2`),
+번호가 여럿인 묶음(`18, 19`는 `18`로도 `19`로도 찾는다). `15-1`로 찾으면 `15-1`만 나온다.
+값이 있는 행이 없는 글 주석, 없는 공시, 기준 시점 뒤 공시는 빈 목록이다.
 
 ## 설정
 

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.filing.dto.FilingNoteQuery;
+import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
 import com.telescope.research.filing.dto.TableGoneResponse;
@@ -15,17 +17,38 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
-/** retrieval 오류의 code를 해석한다. 내부 경로와 예외 원문은 화면에 전달하지 않는다. */
+/**
+ * retrieval 오류의 code를 해석한다. 내부 경로와 예외 원문은 화면에 전달하지 않는다.
+ *
+ * <p>동시에 기다리는 요청 수를 제한한다(#404). retrieval이 느리거나 멈춰도 이 서버의 요청 처리 자리(기본 200개)를
+ * 모두 차지하지 않아, 다른 기능은 계속 동작한다. 자리가 없으면 잠깐 기다린 뒤 {@code F002}로 거절한다. 기다리는 요청도
+ * 처리 자리를 쓰므로 동시 요청 수만큼만 기다리게 하고, 넘치면 바로 거절한다.
+ */
 @Slf4j
 public class HttpRetrievalClient implements RetrievalClient {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final RestClient client;
+    private final Semaphore slots;
+    private final int maxWaiting;
+    private final Duration maxWait;
 
-    public HttpRetrievalClient(RestClient client) {
+    /**
+     * 동시 요청 수를 제한하는 클라이언트를 만든다.
+     *
+     * @param maxConcurrent 동시에 보내는 요청 수. 자리를 기다릴 수 있는 요청 수도 같다
+     * @param maxWait       자리를 기다리는 최대 시간
+     */
+    public HttpRetrievalClient(RestClient client, int maxConcurrent, Duration maxWait) {
         this.client = client;
+        this.slots = new Semaphore(maxConcurrent);
+        this.maxWaiting = maxConcurrent;
+        this.maxWait = maxWait;
     }
 
     @Override
@@ -41,6 +64,17 @@ public class HttpRetrievalClient implements RetrievalClient {
             throw unavailable();
         }
         return result;
+    }
+
+    @Override
+    public List<FilingNoteTable> noteTables(RetrievalVersion version, FilingNoteQuery query) {
+        NotesResponse result = post("/internal/v1/filings/notes",
+                new NotesRequest(version, query.rceptNo(), query.noteNo(), query.basis()), NotesResponse.class, null);
+        requireVersion(result.dataset(), version);
+        if (result.data() == null || result.data().stream().anyMatch(t -> t == null || t.tableId() == null)) {
+            throw unavailable();
+        }
+        return result.data();
     }
 
     @Override
@@ -69,6 +103,7 @@ public class HttpRetrievalClient implements RetrievalClient {
     }
 
     private <T> T post(String path, Object request, Class<T> type, String tableId) {
+        acquireSlot();
         try {
             T result = client.post().uri(path, tableId == null ? new Object[0] : new Object[]{tableId})
                     .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
@@ -84,7 +119,23 @@ public class HttpRetrievalClient implements RetrievalClient {
         } catch (RuntimeException e) {
             log.warn("retrieval 조회 실패: {}", e.getClass().getSimpleName());
             throw unavailable();
+        } finally {
+            slots.release();
         }
+    }
+
+    /** 요청 자리를 하나 잡는다. 정해진 시간 안에 자리가 나지 않거나 기다리는 요청이 이미 많으면 {@code F002}. */
+    private void acquireSlot() {
+        try {
+            if (slots.tryAcquire() || (slots.getQueueLength() < maxWaiting
+                    && slots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS))) {
+                return;
+            }
+            log.warn("retrieval 동시 요청이 가득 차 거절");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        throw unavailable();
     }
 
     private static BusinessException translate(RestClientResponseException error, String tableId) {
@@ -104,7 +155,7 @@ public class HttpRetrievalClient implements RetrievalClient {
         }
         if (status == 410 && "TABLE_GONE".equals(body.code()) && tableId != null) {
             String replacement = body.supersededBy();
-            if (replacement != null && !replacement.matches("[0-9]{14}:D[0-9]{6}")) {
+            if (replacement != null && !FilingTableResponse.isTableId(replacement)) {
                 return unavailable();
             }
             return new BusinessException(ErrorCode.FILING_TABLE_GONE, ErrorCode.FILING_TABLE_GONE.getMessage(),
@@ -132,11 +183,18 @@ public class HttpRetrievalClient implements RetrievalClient {
     record TableRequest(RetrievalVersion dataVersion) {
     }
 
+    record NotesRequest(RetrievalVersion dataVersion, String rceptNo, String noteNo, String basis) {
+    }
+
     record SearchRequest(RetrievalVersion dataVersion, String q, int limit) {
     }
 
     record MetricsRequest(RetrievalVersion dataVersion, List<String> companies, List<String> metrics,
                           @JsonProperty("from") String periodFrom, @JsonProperty("to") String periodTo) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record NotesResponse(List<FilingNoteTable> data, DatasetResponse dataset) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

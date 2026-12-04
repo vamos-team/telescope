@@ -186,8 +186,7 @@ const value = (card: WCard, t: SourceTable, r: number, c: number) => {
 };
 const part = (card: WCard, t: SourceTable, r: number, label: string): Part => {
   const c = card.vcol ?? 0, v = value(card, t, r, c);
-  return { card_id: card.card_id, cell_id: cellId(t, r, c), label, value_bil: v == null ? null : v * UNIT_TO_BIL[t.unit],
-    ...(t.rows[r].negated ? { negated: true } : {}) };
+  return { card_id: card.card_id, cell_id: cellId(t, r, c), label, value_bil: v == null ? null : v * UNIT_TO_BIL[t.unit] };
 };
 function find(g: Group, m: Member, used: Set<string>) {
   for (const cand of alts(m)) for (const [card, t] of g.cards) for (const r of card.rows) {
@@ -198,9 +197,9 @@ function find(g: Group, m: Member, used: Set<string>) {
   }
   return null;
 }
-// 화면 합계(비교 · 차트 카드): negated 셀은 표시 부호로 더한다. Agent 입력은 원본 value_bil을 쓴다(#411)
+// 비교 · 차트 합계: 공시·표마다 negated 여부가 다르므로 원본 값(value_bil)으로 더한다(#305, #421)
 export const total = (ps: Part[] | null) => !ps || ps.every((p) => p.value_bil == null) ? null
-  : ps.reduce((a, p) => a + (p.negated ? -(p.value_bil ?? 0) : p.value_bil ?? 0), 0);
+  : ps.reduce((a, p) => a + (p.value_bil ?? 0), 0);
 const sameCells = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
 const dedupeParts = (ps: Part[]) => {
   const seen = new Set<string>();

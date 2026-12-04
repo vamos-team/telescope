@@ -13,6 +13,7 @@ import { LAYOUT, SOURCE_TABS, panelOf, type SourceTab } from "../local/dashboard
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
 import PeriodPicker from "./PeriodPicker.vue";
+import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
 
 // 캔버스로 보내는 항목. 끌기 데이터(application/x-canvas)와 "추가하기"가 같은 모양을 씀
@@ -76,24 +77,26 @@ const SUGG = [["dart", "공시"], ["irar", "IR·AR"], ["news", "뉴스"]] as con
 const sugg = ref<{ t: string; kind: string }[]>([]);
 // 후보 검색어별 결과 개수는 패널이 떠 있는 동안 재사용한다: 입력창을 다시 열 때 같은 회사 · 개념 조합으로 서버를 또 부르지 않음.
 // 실패는 캐시하지 않고 결과 없음으로 본다. ponytail: 데이터 판이 바뀌어도 패널을 다시 만들 때까지 개수 유지(추천 노출 여부에만 쓰임)
-type Hits = { t: string; dart: number; irar: number; news: number };
-const suggHits = new Map<string, Promise<Hits>>();
-function hitsOf(t: string): Promise<Hits> {
-  let h = suggHits.get(t);
+// 칸(공시 · IR·AR · 뉴스)별로 따로 부르고 캐시한다: 이미 찬 칸은 뒤 후보에서 검색하지 않음(#417)
+type SuggKind = (typeof SUGG)[number][0];
+const SUGG_SEARCH: Record<SuggKind, (t: string) => Promise<unknown[]>> = {
+  dart: (t) => api.searchQuestion(t), irar: (t) => api.searchDocs(t, IRAR), news: (t) => api.searchDocs(t, ["news"]),
+};
+const suggHits = new Map<string, Promise<number>>();
+function countOf(t: string, k: SuggKind): Promise<number> {
+  const key = `${k}|${t}`;
+  let h = suggHits.get(key);
   if (!h) {
-    h = Promise.all([api.searchQuestion(t), api.searchDocs(t, IRAR), api.searchDocs(t, ["news"])])
-      .then(([d, ir, nw]) => ({ t, dart: d.length, irar: ir.length, news: nw.length }));
-    suggHits.set(t, h);
-    h.catch(() => suggHits.delete(t));
+    h = SUGG_SEARCH[k](t).then((xs) => xs.length);
+    suggHits.set(key, h);
+    h.catch(() => suggHits.delete(key));
   }
-  return h.catch(() => ({ t, dart: 0, irar: 0, news: 0 }));
+  return h.catch(() => 0);
 }
 async function suggest() {
   const names = (tags.value.length ? tags.value : Object.keys(A.tag_names)).map(api.tagName);
   const cands = [...new Set(companies.value.flatMap((co) => names.map((n) => `${co} ${n}`)))].slice(0, 16);  // ponytail: 후보 16개만 검사, 개념이 많아져 추천이 빈약하면 늘리기
-  const hits = await Promise.all(cands.map(hitsOf));
-  const used = new Set<string>();
-  sugg.value = SUGG.flatMap(([k, kind]) => { const h = hits.find((x) => x[k] && !used.has(x.t)); if (!h) return []; used.add(h.t); return [{ t: h.t, kind }]; });
+  sugg.value = await pickSuggestions(cands, countOf, SUGG);
 }
 function onFocus() { focused.value = true; hi.value = -1; suggest(); }
 // 추천 검색어는 입력창 포커스를 둔 채 ↑ · ↓로 고르고 Enter로 검색 (Tab은 기본 포커스 이동)

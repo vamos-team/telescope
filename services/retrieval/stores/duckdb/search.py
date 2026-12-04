@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any
 
 from stores.duckdb.metrics import METRICS, Metric
-from stores.duckdb.tables import build_tables, filings
+from stores.duckdb.tables import build_tables, filings, load_statements
 
 _COMPANIES = ((re.compile(r"^(sk브로드밴드|skb(?![a-z]))", re.I), "SK브로드밴드"),
               (re.compile(r"^(skt|sk텔레콤)", re.I), "SKT"), (re.compile(r"^(kt(?![a-z])|케이티)", re.I), "KT"),
@@ -84,8 +84,9 @@ class TableIndex:
 
     def __init__(self, cur, same: dict[str, str]) -> None:
         self.rows: list[_Row] = []
+        loaded = load_statements(cur)
         for f in filings(cur):
-            for t in build_tables(cur, f, same=same):
+            for t in build_tables(cur, f, same=same, loaded=loaded):
                 meta = {k: t[k] for k in ("tableId", "company", "title", "basis", "period", "unit", "rceptDate")}
                 for row in t["rows"]:
                     self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],

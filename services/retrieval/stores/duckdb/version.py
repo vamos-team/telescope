@@ -48,7 +48,8 @@ class OpenVersion:
     connection: duckdb.DuckDBPyConnection
     downloaded: bool
     cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
-    lock: threading.RLock = field(default_factory=threading.RLock)   # memo 안에서 다른 memo를 불러도 막히지 않게
+    lock: threading.Lock = field(default_factory=threading.Lock)     # memo_locks를 고칠 때만 잡는다
+    memo_locks: dict[str, threading.Lock] = field(default_factory=dict)
     users: int = 0          # 지금 이 판을 쓰는 조회 수(DataVersionStore._lock 안에서만 바꾼다)
     retired: bool = False   # 목록에서 빠졌다. 쓰는 조회가 끝나면 닫는다
 
@@ -56,7 +57,11 @@ class OpenVersion:
         return self.connection.cursor()
 
     def memo(self, key: str, build: Callable[[], Any]) -> Any:
+        """이름(key)마다 한 번만 만들어 다시 쓴다. 잠금도 이름마다 따로라, 오래 걸리는 것(검색 색인)을 만드는 동안
+        다른 조회(대시보드 등)가 기다리지 않는다(#402). build 안에서 다른 이름의 memo를 불러도 된다."""
         with self.lock:
+            memo_lock = self.memo_locks.setdefault(key, threading.Lock())
+        with memo_lock:
             if key not in self.cache:
                 self.cache[key] = build()
             return self.cache[key]

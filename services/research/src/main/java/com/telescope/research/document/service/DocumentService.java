@@ -122,12 +122,15 @@ public class DocumentService {
         if (version.getCanvasId() != null) {
             canvasAccess.requireView(version.getCanvasId(), userId);
         }
+        if (!version.isUploaded()) {
+            return DocumentResponse.publicOf(version);
+        }
         Map<String, Object> result = resultRepository.findByDocumentVersionId(version.getId())
                 .map(r -> DocumentJson.readMap(r.getResult()))
                 .orElse(Map.of());
         return new DocumentResponse(
                 document.getId(),
-                version.isUploaded() ? UPLOAD_KIND : document.getDocumentType().toLowerCase(),
+                UPLOAD_KIND,
                 document.getCompany(),
                 document.getTitle(),
                 version.getSource(),
@@ -136,7 +139,8 @@ public class DocumentService {
                 listOf(result.get("figures")),
                 listOf(result.get("tags")),
                 "",
-                version.isUploaded());
+                true,
+                null);
     }
 
     /**
