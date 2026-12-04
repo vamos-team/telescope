@@ -91,8 +91,13 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 
 ## 화면용 HTTP (`/internal/v1`)
 
-`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`.
+`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`, `POST /filings/notes`.
 본문에 `dataVersion {id, duckdbPath}`(필수)와 `asOfDate`(선택). 응답은 docs/frontend/api-spec.md 4.1·4.2·4.4.
+
+`POST /filings/notes`는 행의 주석 번호로 주석 표를 찾는다(api-spec 4.2 `noteTable`). 본문에 `rceptNo`(14자리),
+`noteNo`(표 응답의 `"12"` · `"15-1"`), `basis`(`연결` · `별도`, 한 공시에 같은 번호의 연결·별도 주석이 따로 있다).
+응답 `data`는 `[{tableId, title, noteNo, basis}]`(코드순). 한 번호에 표가 둘일 수 있다(예: `자본`, `자본 - 이익잉여금처분계산서`).
+값이 있는 행이 없는 글 주석, 없는 공시, 기준 시점 뒤 공시는 빈 목록이다.
 
 ## 설정
 

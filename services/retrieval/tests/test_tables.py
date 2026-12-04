@@ -243,3 +243,45 @@ def test_http_note_table(api) -> None:
     assert res.status_code == 200
     row = res.json()["rows"][0]
     assert row["rowKey"] == PPE and row["negated"] is False
+
+
+def test_find_note_tables_by_number_and_basis(cur) -> None:
+    """번호가 같은 주석 표는 모두(코드순), 값이 없는 글 주석은 빼고, 연결/별도가 다르면 없다."""
+    from datetime import date
+
+    from stores.duckdb.tables import find_note_tables
+    assert find_note_tables(cur, "20260318000001", "12", "consolidated") == [
+        {"tableId": "20260318000001:D822100", "title": "유형자산", "noteNo": "12", "basis": "연결"},
+        {"tableId": "20260318000001:U801500", "title": "유형자산 - 담보", "noteNo": "12", "basis": "연결"}]
+    assert [t["tableId"] for t in find_note_tables(cur, "20260318000001", "7", "consolidated")] == [
+        "20260318000001:U801300"]
+    assert find_note_tables(cur, "20260318000001", "12", "separate") == []
+    assert find_note_tables(cur, "20260318000001", "99", "consolidated") == []
+    assert find_note_tables(cur, "29990101000001", "12", "consolidated") == []      # 없는 공시
+    assert find_note_tables(cur, "20260515000001", "12", "consolidated", as_of=date(2026, 5, 14)) == []
+    assert [t["tableId"] for t in find_note_tables(cur, "20260515000001", "12", "consolidated",
+                                                   as_of=date(2026, 5, 15))] == ["20260515000001:D822100"]
+
+
+def test_http_note_tables(api) -> None:
+    res = api.post("/internal/v1/filings/notes",
+                   json={"dataVersion": VERSION, "rceptNo": "20260318000001", "noteNo": "12", "basis": "연결"})
+    assert res.status_code == 200
+    body = res.json()
+    assert [t["tableId"] for t in body["data"]] == ["20260318000001:D822100", "20260318000001:U801500"]
+    assert body["dataset"]["dataVersionId"]
+    empty = api.post("/internal/v1/filings/notes",
+                     json={"dataVersion": VERSION, "rceptNo": "20260318000001", "noteNo": "12", "basis": "별도"})
+    assert empty.status_code == 200 and empty.json()["data"] == []
+
+
+@pytest.mark.parametrize("change", [
+    {"rceptNo": "2026031800000"},          # 13자리
+    {"noteNo": "12."},
+    {"noteNo": ""},
+    {"basis": "consolidated"},             # 표 응답과 같은 한국어 값만
+    {"basis": None},
+])
+def test_http_note_tables_rejects_bad_input(api, change) -> None:
+    body = {"dataVersion": VERSION, "rceptNo": "20260318000001", "noteNo": "12", "basis": "연결", **change}
+    assert api.post("/internal/v1/filings/notes", json=body).status_code == 422

@@ -12,7 +12,8 @@ retrieval이 읽는 열만 같다. SKT(00159023) 공시 셋과 KT(00190321) 사�
     하위 표 1  장부금액: 축 2개(유형자산 종류 × 장부금액 구성)
     하위 표 2  변동내역: 축 1개(유형자산 종류), 기초·기말은 같은 개념(유형자산)의 다른 라벨, 감가상각비는 부호 뒤집기 라벨
 회사가 만든 주석(U801300 선급비용)은 SKT 2025 사업보고서에만 있다. role 주소가 회사 고유번호로 시작하고,
-글자가 붙은 'U801300a'에는 정의 구조만 있다.
+글자가 붙은 'U801300a'에는 정의 구조만 있다. 같은 공시에 번호가 겹치는 주석도 둔다:
+    U801500 '12. 유형자산 - 담보'(값 있음, 12번 두 번째 표), U801600 '7. 선급비용 - 설명'(값 없는 글 주석)
 """
 from __future__ import annotations
 
@@ -35,6 +36,8 @@ DEF = {
     "D822100b": "[D822100b] 유형자산에 대한 세부 정보 공시 | Disclosure of detailed information",
     "U801300": "[U801300] 7. 선급비용 | 7. Prepaid expenses",
     "U801300a": "[U801300a] 7. 선급비용 | 7. Prepaid expenses",
+    "U801500": "[U801500] 12. 유형자산 - 담보 | 12. Pledged property, plant and equipment",
+    "U801600": "[U801600] 7. 선급비용 - 설명 | 7. Prepaid expenses - text",
 }
 LABELS = {
     "ifrs-full_Revenue": "영업수익",
@@ -212,6 +215,7 @@ def _ppe_note(f, end, prev_end, start, scale=1):
 
 
 PREPAID = "ifrs-full_CurrentPrepaidExpenses"
+PLEDGED = "ifrs-full_PropertyPlantAndEquipmentPledgedAsSecurityForLiabilities"
 PREPAID_EDGES = [("entity00159023_PrepaidExpensesAbstract", "entity00159023_PrepaidExpensesTable"),
                  ("entity00159023_PrepaidExpensesAbstract", "entity00159023_PrepaidExpensesLineItems"),
                  ("entity00159023_PrepaidExpensesLineItems", PREPAID)]
@@ -224,6 +228,11 @@ def _prepaid_note(f, end, prev_end):
     f.labels([(PREPAID, "label", "유동 선급비용")])
     f.fact(PREPAID, 120, end, role=uri)
     f.fact(PREPAID, 110, prev_end, role=uri)
+    pledged = f.role("U801500", [("entity00159023_PledgedAbstract", "entity00159023_PledgedLineItems"),
+                                 ("entity00159023_PledgedLineItems", PLEDGED)])
+    f.labels([(PLEDGED, "label", "담보로 제공된 유형자산")])
+    f.fact(PLEDGED, 50, end, role=pledged)
+    f.role("U801600", [("entity00159023_PrepaidTextAbstract", "ifrs-full_DisclosureOfPrepaymentsExplanatory")])
     return uri
 
 
