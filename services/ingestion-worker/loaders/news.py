@@ -69,7 +69,7 @@ def _day_keys(name: str, tk: str, when) -> list[tuple[str, str, str]]:
     return [(name, tk, x.isoformat()) for x in (d, d - timedelta(days=1), d + timedelta(days=1))]
 
 
-def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[dict], list[dict], list[dict], dict]:
+def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[dict], list[dict], list[dict], list[dict], dict]:
     raw_dir = Path(raw_dir)
     bad: list[str] = []
     items = [i for i in news_pages.raw_items(raw_dir, bad=bad) if corp_codes is None or i["corp_code"] in corp_codes]
