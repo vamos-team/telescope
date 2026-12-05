@@ -5,8 +5,9 @@
 
 from datetime import date
 from typing import Any
+from urllib.parse import quote
 
-from analysis.common import doc_cite, quarter_end, sentences, table_cite, to_bil, year_ago
+from analysis.common import UNIT, doc_cite, quarter_end, sentences, table_cite, to_bil, year_ago
 from analysis.sources import CardSkipped, Sources
 from analysis.state import AnalysisState
 
@@ -14,8 +15,76 @@ KIND_TITLE = {"table": "표 카드", "compare": "비교 카드", "chart": "시�
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
 
 
+# build_chart가 그리는 프리셋(docs/ai/visualization.md 4장). 둘러보기의 나머지 패널은 건너뛴다
+CHART_KINDS = frozenset({"kpis", "perf_combo", "margin_lines", "growth_rev_op", "stab_ratios", "bs_le", "cf_act",
+                         "capex_combo", "peer_opm"})
+# 분기를 그리는 프리셋. 나머지는 화면 둘러보기가 연간 전용이라 패널 ID가 q여도 연간으로 계산한다(#453과 같은 규칙)
+QUARTER_KINDS = frozenset({"perf_combo", "margin_lines", "growth_rev_op"})
+ENCODE_SAFE = "!~*'()"  # encodeURIComponent가 그대로 두는 문자(quote 기본 안전 문자 외)
+CHART_COMPANIES = frozenset({"SKT", "KT", "LGU+"})
+CHART_BASIS = {"consolidated": "연결", "separate": "별도"}
+# 계열 이름 → 계정 태그(retrieval METRICS ID). 비율·증감은 분자 계정을 단다
+SERIES_TAGS = {
+    "매출": ["rev"], "매출 성장률": ["rev"], "영업이익": ["op"], "영업이익률": ["op"], "영업이익 성장률": ["op"],
+    "당기순이익": ["ni"], "순이익률": ["ni"], "부채비율": ["L"], "부채총계": ["L"], "자본총계": ["E"],
+    "유동비율": ["curA"], "CapEx": ["capex"], "영업활동": ["cfo"], "투자활동": ["cfi"], "재무활동": ["cff"],
+    "FCF": ["cfo", "capex"], "유형자산 감가상각비": ["ppeDep"], "CapEx/유형자산 감가상각비": ["capex", "ppeDep"],
+}
+
+
 def _within(as_of: date, published: date, period: str | None) -> bool:
     return published <= as_of and (period is None or quarter_end(period) <= as_of)
+
+
+def _chart_args(panel: Any) -> dict[str, str] | None:
+    """패널 ID `v2:{kind}:{company}:{period}:{basis}:{unit}` → build_chart 인자. 프리셋 밖이면 None.
+    단위는 패널 값이 아니라 결과 기본 단위(십억원)로 계산한다. cite의 패널 ID는 카드 값 그대로 쓴다."""
+    parts = panel.split(":") if isinstance(panel, str) else []
+    if len(parts) != 6 or parts[0] != "v2":
+        return None
+    _, kind, company, period, basis, unit = parts
+    if (kind not in CHART_KINDS or company not in CHART_COMPANIES or period not in ("y", "q") or basis not in CHART_BASIS
+            or unit not in ("eok", "bil", "tril")):
+        return None
+    return {"kind": kind, "company": company, "period": period if kind in QUARTER_KINDS else "y", "basis": basis,
+            "unit": "bil"}
+
+
+def dash_cite(panel: str, series: str, col: int) -> str:
+    """`[dash:{패널 ID}#{계열 이름}@{열}]`. 계열 이름은 프론트 dashCite처럼 encodeURIComponent로 인코딩한다."""
+    return f"[dash:{panel}#{quote(series, safe=ENCODE_SAFE)}@{col}]"
+
+
+def _period_end(label: str) -> date:
+    """'2025' → 2025-12-31, '2025Q3' → 2025-09-30."""
+    return quarter_end(label if "Q" in label else f"{label}Q4")
+
+
+def _dash_lines(card: dict[str, Any], args: dict[str, str], spec: dict[str, Any], as_of: date) -> dict[str, dict[str, Any]]:
+    """ChartSpec의 점 → 근거 줄. 값은 retrieval이 계산한 값 그대로다(소수 첫째 자리만 맞춘다).
+    값이 없거나, 접수일이 없거나, 기준 시점 이후 공시·기간인 점은 줄을 만들지 않는다.
+    `group`은 실제로 조회한 차트(build_chart 인자)다. 단위·기간 표기만 다른 패널을 독립 근거로 세지 않게 judge가 쓴다."""
+    peers = spec["kind"] == "peer_opm"
+    group = "chart:" + ":".join(args[k] for k in ("kind", "company", "period", "basis"))
+    out: dict[str, dict[str, Any]] = {}
+    for s in spec["series"]:
+        # peer_opm은 계열 이름이 회사 이름이고 값은 모두 영업이익률이다
+        label = "영업이익률" if peers else s["name"]
+        unit = "%" if s["format"] == "percent" else UNIT
+        for i, (period, pt) in enumerate(zip(spec["labels"], s["points"])):
+            if pt["value"] is None or not pt.get("published_date"):
+                continue
+            if not _within(as_of, date.fromisoformat(pt["published_date"]), None) or _period_end(period) > as_of:
+                continue
+            cite = dash_cite(card["panel"], s["name"], i)
+            out[cite] = {
+                "cite": cite, "cardId": card["id"], "source": "공시", "company": s["company"],
+                "tags": list(SERIES_TAGS.get(label, [])), "label": label, "period": period,
+                "value": round(pt["value"], 1), "unit": unit, "edited": False, "text": None,
+                "publishedDate": pt["published_date"], "basis": CHART_BASIS[spec["basis"]], "change": None,
+                "group": group,
+            }
+    return out
 
 
 def _edited_value(card: dict[str, Any], row: int, col: int) -> tuple[bool, float | None]:
@@ -148,7 +217,20 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
                               "sentence": first[0] if first else info.title, "titleOnly": title_only,
                               "tags": list(info.tags), "versionId": vid})
         elif kind == "dash":
-            skipped.append({"cardId": cid, "reason": "DASH_NOT_SUPPORTED"})
+            args = _chart_args(card.get("panel"))
+            if args is None or sources.charts is None:
+                skipped.append({"cardId": cid, "reason": "DASH_NOT_SUPPORTED"})
+                continue
+            if data_version is None:
+                skipped.append({"cardId": cid, "reason": "NO_DATA_VERSION"})
+                continue
+            try:
+                spec = sources.charts(ctx, args)
+            except CardSkipped as e:
+                skipped.append({"cardId": cid, "reason": e.reason})
+                continue
+            titles[cid]["title"] = f"대시보드 카드 {spec['title']}"
+            lines.update(_dash_lines(card, args, spec, as_of))
 
     memo_sentences = _memo_sentences(cards, links, titles)
     return {"lines": lines, "cards": titles, "memo_sentences": memo_sentences, "doc_cards": doc_cards,

@@ -8,6 +8,7 @@
   비동기 MCP 클라이언트를 한 번 연다.
 - 표를 찾지 못하면(`TABLE_NOT_FOUND`, `TABLE_GONE`) 카드를 건너뛴다. 그 밖의 오류는 작업 실패다. 다른 판이나 다른
   표로 대신 찾지 않는다.
+- 대시보드 카드는 `build_chart`로 패널을 다시 계산한다(#454). 숫자는 retrieval이 계산한 값만 쓴다.
 - 문서 카드는 올린 자료만 `read_uploaded_document`로 읽는다(api-spec 3.7). 준비 결과가 없거나 공용 문서면 카드를 건너뛴다.
 - 계정 태그는 retrieval `METRICS` ID다(`docs/frontend/canvas-cards.md` D29).
 """
@@ -26,7 +27,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
-from analysis.sources import CardSkipped, DocCardSource, DocFigure, DocInfo, TableCell, TableSource
+from analysis.sources import CardSkipped, ChartSource, DocCardSource, DocFigure, DocInfo, TableCell, TableSource
 
 FAILED_MESSAGE = "재무 자료 조회에 실패했습니다."
 DOC_FAILED_MESSAGE = "올린 자료 조회에 실패했습니다."
@@ -243,6 +244,23 @@ def doc_figures(figures: list[dict[str, Any]]) -> list[DocFigure]:
         except ValueError:
             continue
     return out
+
+
+def chart_source(client: RetrievalClient) -> ChartSource:
+    """대시보드 카드 자료 함수(`Sources.charts`). `build_chart`(docs/ai/visualization.md 5장)로 패널을 다시 계산한다.
+    인자가 맞지 않으면(`INVALID_QUERY`) 카드를 건너뛴다. 그 밖의 오류는 작업 실패다."""
+
+    def charts(ctx: JobContext, args: dict[str, str]) -> dict[str, Any]:
+        try:
+            return client.call(ctx, "build_chart", args)
+        except RetrievalError as e:
+            if e.code == "INVALID_QUERY":
+                raise CardSkipped(e.code) from None
+            raise PipelineError(FAILED_MESSAGE) from e
+        except Exception as e:  # 연결 실패, 시간 초과
+            raise PipelineError(FAILED_MESSAGE) from e
+
+    return charts
 
 
 def no_search(ctx: JobContext, query: str, allowed: list[str]) -> list:
