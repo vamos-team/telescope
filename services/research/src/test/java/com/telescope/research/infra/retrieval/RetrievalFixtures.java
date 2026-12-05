@@ -39,4 +39,16 @@ public final class RetrievalFixtures {
                           "reason":"not_in_xbrl"}],
              "dataset":{"version":"loader-1","loadedAt":"2026-12-02T10:00:00","dataVersionId":3}}
             """;
+    /** retrieval /viz/chart 응답 예시(camelCase). null 점과 일부 근거만 있는 점을 포함한다. */
+    public static final String CHART = """
+            {"specVersion":1,"kind":"perf_combo","chartType":"combo","title":"SKT 실적","subtitle":"연결 · 연간 · 억원",
+             "companies":["SKT"],"basis":"consolidated","period":"y","unit":"eok","unitLabel":"억원","asOfDate":null,
+             "labels":["2024","2025"],
+             "series":[{"name":"매출","company":"SKT","format":"amount","mark":"bar","axis":"left","highlight":false,
+                        "points":[{"value":null,"cites":[],"publishedDate":null,"citesComplete":true},
+                                  {"value":170992.13,"cites":["[20260318000001:D320000#r0c0]"],
+                                   "publishedDate":"2026-03-18","citesComplete":false}]}],
+             "referenceLines":[{"value":100,"label":"100%","axis":"left"}],"missingCount":1,
+             "dataset":{"dataVersionId":3}}
+            """;
 }

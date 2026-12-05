@@ -1,5 +1,7 @@
 package com.telescope.research.infra.retrieval;
 
+import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
@@ -30,4 +32,7 @@ public interface RetrievalClient {
 
     DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
                               String from, String to);
+
+    /** 회사 재무 차트(ChartSpec v1). 잘못된 프리셋 인자는 {@code C001}. */
+    ChartSpecResponse chart(RetrievalVersion version, ChartRequest request);
 }

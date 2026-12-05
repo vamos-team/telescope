@@ -2,6 +2,8 @@ package com.telescope.research.dashboard.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardQuery;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.datasync.service.DataSyncService;
@@ -34,12 +36,21 @@ public class DashboardService {
         query.validateRange();
         List<String> companies = query.companyList();
         List<String> metrics = query.metricList();
-        RetrievalVersion version = dataSync.activeVersion().map(v -> new RetrievalVersion(v.getId(), v.getFilePath()))
-                .orElseThrow(() -> new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE));
+        RetrievalVersion version = activeVersion();
         if (query.companies() == null && query.metrics() == null) {
             return inRange(allOf(version, companies), query);
         }
         return retrieval.metrics(version, companies, metrics, query.from(), query.to());
+    }
+
+    /** 활성 판의 회사 재무 차트(ChartSpec v1). 계산은 retrieval이 하고 여기서는 판만 붙인다. */
+    public ChartSpecResponse chart(ChartRequest request) {
+        return retrieval.chart(activeVersion(), request);
+    }
+
+    private RetrievalVersion activeVersion() {
+        return dataSync.activeVersion().map(v -> new RetrievalVersion(v.getId(), v.getFilePath()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE));
     }
 
     /**
