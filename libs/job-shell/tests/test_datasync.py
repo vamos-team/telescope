@@ -179,6 +179,34 @@ def test_uploads_the_new_version_to_s3_and_returns_its_key(tmp_path):
     assert (tmp_path / "raw" / "dart_xbrl").exists()  # 원본은 다음 적재를 위해 남긴다
 
 
+def test_separate_duckdb_dir_builds_the_version_there_and_keeps_raw_in_the_data_dir(tmp_path):
+    # 판만 빠른 로컬 디스크에서 만들고, 원본은 작업 폴더(EFS)에 남는다
+    f = Fakes(tmp_path)
+    data_dir, scratch = tmp_path / "work", tmp_path / "scratch" / "duckdb"
+    built = []
+
+    def upload(path, key):
+        built.append(path.parent)
+
+    run = make_data_sync_pipeline(str(data_dir), f.collect, f.collect_taxonomy, f.load, upload=upload,
+                                  duckdb_dir=str(scratch))
+    result = run(CTX, PAYLOAD)
+
+    assert built == [scratch]
+    assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
+    assert not (scratch / "finance-7.duckdb").exists()  # 올린 뒤 지운다
+    assert not (data_dir / "duckdb").exists()  # 작업 폴더에는 판을 만들지 않는다
+    assert (data_dir / "raw" / "dart_xbrl").exists()
+
+
+def test_separate_duckdb_dir_without_upload_returns_the_local_path(tmp_path):
+    f = Fakes(tmp_path)
+    scratch = tmp_path / "scratch"
+    run = make_data_sync_pipeline(str(tmp_path / "work"), f.collect, f.collect_taxonomy, f.load, duckdb_dir=str(scratch))
+
+    assert run(CTX, PAYLOAD)["duckdbPath"] == str(scratch / "finance-7.duckdb")
+
+
 def test_upload_failure_fails_the_job_and_keeps_the_local_file(tmp_path):
     f = Fakes(tmp_path)
 

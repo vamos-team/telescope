@@ -115,6 +115,22 @@ def test_fake_mode_runs_a_real_data_sync_when_the_data_dir_is_set(db_path, tmp_p
     assert registry.supports(JobType.DOCUMENT_PREPARATION)
 
 
+@pytest.mark.parametrize("value, expected", [("/scratch/duckdb", "/scratch/duckdb"), ("", None)])
+def test_duckdb_dir_setting_is_passed_to_the_data_sync(db_path, tmp_path, monkeypatch, value, expected):
+    from job_shell.jobs import registry as registry_module
+
+    seen = {}
+
+    def fake_pipeline(data_dir, upload=None, duckdb_dir=None):
+        seen.update(data_dir=data_dir, duckdb_dir=duckdb_dir)
+        return lambda ctx, payload: {}
+
+    monkeypatch.setattr(registry_module, "make_data_sync_pipeline", fake_pipeline)
+    build_registry(make_settings(db_path, datasync_data_dir=str(tmp_path), datasync_duckdb_dir=value))
+
+    assert seen == {"data_dir": str(tmp_path), "duckdb_dir": expected}  # 빈 값은 설정이 없는 것으로 본다
+
+
 def test_s3_bucket_makes_the_data_sync_upload_with_the_configured_region(db_path, tmp_path, monkeypatch):
     import boto3
 
