@@ -18,9 +18,13 @@ public record ChartRequest(
         @Pattern(regexp = "eok|bil|tril") String unit
 ) {
     public ChartRequest {
-        period = period == null ? "y" : period;
-        basis = basis == null ? "consolidated" : basis;
-        unit = unit == null ? "eok" : unit;
+        period = orDefault(period, "y");
+        basis = orDefault(basis, "consolidated");
+        unit = orDefault(unit, "eok");
+    }
+
+    private static String orDefault(String value, String fallback) {
+        return value == null || value.isEmpty() ? fallback : value;
     }
 
     /** 동종사 순위 말고는 회사가 있어야 한다. 다른 회사로 대신 그리지 않는다. */

@@ -22,7 +22,7 @@ public record ChartSpecResponse(Integer specVersion, String kind, String chartTy
 
     /** 값이 없으면 {@code value}가 null이다. 0으로 채우지 않는다. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Point(BigDecimal value, List<String> cites, String publishedDate, boolean citesComplete) {
+    public record Point(BigDecimal value, List<String> cites, String publishedDate, Boolean citesComplete) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

@@ -142,11 +142,12 @@ public class HttpRetrievalClient implements RetrievalClient {
         ChartSpecResponse result = post("/internal/v1/viz/chart", new ChartCall(version, request.kind(), request.company(),
                 request.period(), request.basis(), request.unit()), ChartSpecResponse.class, null);
         requireVersion(result.dataset(), version);
-        if (!request.kind().equals(result.kind()) || result.chartType() == null || result.labels() == null
+        if (!Integer.valueOf(1).equals(result.specVersion()) || !request.kind().equals(result.kind())
+                || result.chartType() == null || result.title() == null || result.unit() == null || result.labels() == null
                 || result.series() == null || result.referenceLines() == null || result.missingCount() == null
-                || result.series().stream().anyMatch(s -> s == null || s.name() == null || s.points() == null
-                || s.points().size() != result.labels().size()
-                || s.points().stream().anyMatch(p -> p == null || p.cites() == null))) {
+                || result.series().stream().anyMatch(s -> s == null || s.name() == null || s.format() == null
+                || s.mark() == null || s.points() == null || s.points().size() != result.labels().size()
+                || s.points().stream().anyMatch(p -> p == null || p.cites() == null || p.citesComplete() == null))) {
             throw unavailable();
         }
         return result;

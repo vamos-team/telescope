@@ -218,7 +218,7 @@ class FinancialQueryControllerTest {
         ChartRequest expected = new ChartRequest("perf_combo", "SKT", "y", "consolidated", "eok");
         when(retrieval.chart(VERSION, expected)).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
         mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"kind\":\"perf_combo\",\"company\":\"SKT\"}")
+                        .content("{\"kind\":\"perf_combo\",\"company\":\"SKT\",\"period\":\"\"}")
                         .header(HttpHeaders.AUTHORIZATION, token("USER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.specVersion").value(1))
