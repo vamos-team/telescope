@@ -4,17 +4,18 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
+from errors import InvalidQuery
 from stores.duckdb import xbrl
 from tests.conftest import VERSION
-from viz.presets import PRESETS, V, build_preset, combine, ratio, yoy
-from viz.spec import ChartSpec
+from viz.presets import PRESETS, V, _cell, _Ctx, build_preset, combine, ratio
+from viz.spec import ChartSpec, schema_text, SCHEMA_PATH
 
 REV_2025 = "[20260318000001:D320000#r0c0]"
 
 
-def _build(cur, kind, **kw):
-    kw.setdefault("as_of", None)
-    return build_preset(cur, kind, same=xbrl.same_matches(cur), data_version_id=1, **kw)
+def _build(cur, kind, company="SKT", period="y", basis="consolidated", unit="eok", as_of=None):
+    return build_preset(cur, kind, company, period, basis, unit, as_of=as_of, same=xbrl.same_matches(cur),
+                        data_version_id=1)
 
 
 def _series(spec, name):
@@ -31,10 +32,19 @@ def test_combine_keeps_all_cites_latest_date_and_drops_missing() -> None:
     assert combine(lambda x, y: x - y, a, b)[0].value == 8
 
 
-def test_yoy_uses_lag_and_skips_non_positive_base() -> None:
-    xs = [V(100), V(110), V(-5), V(50)]
-    assert [round(v.value, 6) if v.value is not None else None for v in yoy(xs, 1)] == [None, 10.0, -104.545455, None]
-    assert [v.value for v in yoy(xs, 4)] == [None] * 4
+def _yoy(values: dict[str, float]) -> dict[str, float | None]:
+    labels = sorted(values)
+    ctx = _Ctx({"SKT": {"revenue": {k: V(v) for k, v in values.items()}}}, labels, "SKT", "eok")
+    return {k: None if p.value is None else round(p.value, 6) for k, p in zip(labels, ctx.yoy("revenue"))}
+
+
+def test_yoy_finds_year_ago_by_label_not_position() -> None:
+    # 2023 사업보고서가 빠진 판: 2024는 2022와 견주지 않고 null
+    assert _yoy({"2022": 100, "2024": 150, "2025": 165}) == {"2022": None, "2024": None, "2025": 10.0}
+    # 2025Q2가 빠진 판: 2025Q3은 네 칸 앞(2024Q2)이 아니라 2024Q3과 견준다
+    q = _yoy({"2024Q1": 100, "2024Q2": 100, "2024Q3": 200, "2024Q4": 100, "2025Q1": 110, "2025Q3": 300})
+    assert q["2025Q1"] == 10.0 and q["2025Q3"] == 50.0
+    assert _yoy({"2024": -5, "2025": 50})["2025"] is None    # 전년 값이 0 이하
 
 
 def test_every_preset_builds_valid_spec(cur) -> None:
@@ -89,16 +99,52 @@ def test_spec_rejects_inconsistent_shape(cur) -> None:
         ChartSpec(**{**data, "labels": ["2024", "2025"]})
     with pytest.raises(ValidationError, match="오른쪽 축"):
         ChartSpec(**{**data, "chart_type": "bars"})
+    bars = _build(cur, "bs_le").model_dump()
+    with pytest.raises(ValidationError, match="오른쪽 축"):
+        ChartSpec(**{**bars, "reference_lines": [{"value": 1, "label": "x", "axis": "right"}]})
     with pytest.raises(ValidationError, match="missing_count"):
         ChartSpec(**{**data, "missing_count": 99})
 
 
 def test_screen_endpoint_returns_camel_case(api) -> None:
-    r = api.post("/internal/v1/viz/chart", json={"dataVersion": VERSION, "kind": "perf_combo", "unit": "eok"})
+    r = api.post("/internal/v1/viz/chart", json={"dataVersion": VERSION, "kind": "perf_combo", "company": "SKT"})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["chartType"] == "combo" and body["dataVersionId"] == 1 and body["asOfDate"] is None
+    assert body["chartType"] == "combo" and body["asOfDate"] is None
+    assert body["dataset"] == {"dataVersionId": 1} and "dataVersionId" not in body
     assert body["series"][0]["points"][0]["publishedDate"] == "2026-03-18"
     assert api.post("/internal/v1/viz/chart", json={"dataVersion": VERSION, "kind": "nope"}).status_code == 422
+    no_company = api.post("/internal/v1/viz/chart", json={"dataVersion": VERSION, "kind": "kpis"})
+    assert no_company.status_code == 422 and no_company.json()["code"] == "INVALID_QUERY"
+    assert api.post("/internal/v1/viz/chart", json={"dataVersion": VERSION, "kind": "peer_opm"}).status_code == 200
     assert api.post("/internal/v1/viz/chart",
                     json={"dataVersion": VERSION, "kind": "kpis", "company": "SK브로드밴드"}).status_code == 422
+
+
+def test_company_is_required_except_for_peer_presets(cur) -> None:
+    with pytest.raises(InvalidQuery, match="회사"):
+        _build(cur, "perf_combo", company=None)
+    peer = _build(cur, "peer_opm", company=None)
+    assert not any(s.highlight for s in peer.series)
+
+
+def test_cites_complete_marks_partial_evidence(cur) -> None:
+    q4 = _build(cur, "perf_combo", period="q").series[0].points[1]
+    assert q4.cites_complete and len(q4.cites) == 2       # 4분기 계산 값: 원본 둘 다 근거가 있다
+    row = {"value": 5, "cite": None, "rcept_date": "2026-03-18",
+           "derived": {"inputs": [{"cite": "[a#r0c0]"}, {"cite": None}]}}
+    assert _cell(row) == V(5, ("[a#r0c0]",), "2026-03-18", complete=False)
+    assert not _cell({"value": 5, "cite": None, "rcept_date": "2026-03-18"}).complete   # 주석에만 있는 값
+    assert ratio([_cell(row)], [V(10, ("[b]",))])[0].complete is False
+
+
+def test_schema_file_matches_model() -> None:
+    assert SCHEMA_PATH.read_text(encoding="utf-8") == schema_text(), "python -m viz.spec 으로 다시 만드세요"
+
+
+def test_ppe_depreciation_uses_magnitude() -> None:
+    from viz.presets import _capex_combo
+    data = {"SKT": {"capex": {"2023": V(3e11, ("[c]",))}, "ppe_depreciation": {"2023": V(-2e11, (), complete=False)}}}
+    series, _ = _capex_combo(_Ctx(data, ["2023"], "SKT", "bil"))
+    dep, rat = series[1][-1][0], series[2][-1][0]
+    assert dep.value == pytest.approx(200) and rat.value == pytest.approx(150) and rat.complete is False

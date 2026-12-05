@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, model_validator
@@ -25,6 +27,7 @@ class Point(BaseModel):
     value: float | None                     # 없으면 null. 0으로 채우지 않는다
     cites: list[str]                        # 공시 표 셀 근거. 계산 값은 입력 값들의 cite
     published_date: str | None              # 근거 공시 중 가장 늦은 접수일(yyyy-MM-dd)
+    cites_complete: bool = True             # 값을 만든 입력마다 cite가 있다. false면 cites는 일부 입력의 것뿐(주석 값 등)
 
 
 class Series(BaseModel):
@@ -66,8 +69,20 @@ class ChartSpec(BaseModel):
         for s in self.series:
             if len(s.points) != len(self.labels):
                 raise ValueError(f"계열 '{s.name}'의 점 수({len(s.points)})가 기간 수({len(self.labels)})와 다릅니다.")
-        if self.chart_type != "combo" and any(s.axis == "right" for s in self.series):
-            raise ValueError("오른쪽 축은 combo 차트에서만 씁니다.")
+        if self.chart_type != "combo" and any(x.axis == "right" for x in [*self.series, *self.reference_lines]):
+            raise ValueError("오른쪽 축(계열·기준선)은 combo 차트에서만 씁니다.")
         if self.missing_count != sum(p.value is None for s in self.series for p in s.points):
             raise ValueError("missing_count가 null 점 수와 다릅니다.")
         return self
+
+
+SCHEMA_PATH = Path(__file__).with_name("chart_spec.schema.json")
+
+
+def schema_text() -> str:
+    """MCP 응답(snake_case) 기준 JSON Schema. 화면 HTTP는 같은 구조의 camelCase다."""
+    return json.dumps(ChartSpec.model_json_schema(), ensure_ascii=False, indent=2) + "\n"
+
+
+if __name__ == "__main__":  # python -m viz.spec → chart_spec.schema.json 다시 만들기
+    SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")

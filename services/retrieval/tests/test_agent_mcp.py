@@ -132,12 +132,13 @@ def test_query_financials_last_quarter_follows_as_of(server) -> None:
 
 
 def test_build_chart_follows_scope_as_of(server) -> None:
-    r = _run(_call(server, "build_chart", {"kind": "perf_combo", "unit": "eok"}))
+    r = _run(_call(server, "build_chart", {"kind": "perf_combo", "company": "SKT", "unit": "eok"}))
     out = r.structured_content
     assert out["chart_type"] == "combo" and out["as_of_date"] == "2026-12-31" and out["labels"] == ["2025"]
     assert out["series"][0]["points"][0]["cites"] == ["[20260318000001:D320000#r0c0]"]
-    early = _run(_call(server, "build_chart", {"kind": "perf_combo"}, SCOPE | {"X-Scope-As-Of-Date": "2026-03-01"}))
+    early = _run(_call(server, "build_chart", {"kind": "perf_combo", "company": "SKT"}, SCOPE | {"X-Scope-As-Of-Date": "2026-03-01"}))
     assert early.structured_content["labels"] == []
+    assert _error(_run(_call(server, "build_chart", {"kind": "kpis"})))["code"] == "INVALID_QUERY"
 
 
 def test_two_jobs_at_once_keep_their_own_scope(server) -> None:

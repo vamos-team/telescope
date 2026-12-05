@@ -11,15 +11,15 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Callable
 
+from errors import InvalidQuery
 from stores.companies import CORP_CODES
 from stores.duckdb.grid import query_grid
-from viz.spec import Basis, ChartSpec, ChartType, Company, Format, Period, PresetKind, ReferenceLine, Series, Unit, Point
+from viz.spec import Basis, ChartSpec, ChartType, Company, Format, Period, Point, PresetKind, ReferenceLine, Series, Unit
 
 PEERS: tuple[Company, ...] = ("SKT", "KT", "LGU+")
 SCALE = {"eok": 1e8, "bil": 1e9, "tril": 1e12}
 UNIT_LABEL = {"eok": "억원", "bil": "십억원", "tril": "조원"}
 WINDOW = {"y": 5, "q": 8}                  # 보여 줄 기간 수
-LAG = {"y": 1, "q": 4}                     # 전년 같은 기간과의 거리
 _MAX_QUARTERS = 40
 
 
@@ -28,6 +28,7 @@ class V:
     value: float | None
     cites: tuple[str, ...] = ()
     date: str | None = None
+    complete: bool = True                  # 값을 만든 입력마다 cite가 있다
 
 
 EMPTY = V(None)
@@ -39,9 +40,12 @@ def combine(f: Callable[..., float | None], *xs: list[V]) -> list[V]:
     for vs in zip(*xs):
         vals = [v.value for v in vs]
         value = None if None in vals else f(*vals)
+        if value is None:
+            out.append(EMPTY)
+            continue
         cites = tuple(dict.fromkeys(c for v in vs for c in v.cites))
         dates = [v.date for v in vs if v.date]
-        out.append(V(value, cites, max(dates) if dates else None) if value is not None else EMPTY)
+        out.append(V(value, cites, max(dates) if dates else None, all(v.complete for v in vs)))
     return out
 
 
@@ -50,10 +54,9 @@ def ratio(a: list[V], b: list[V]) -> list[V]:
     return combine(lambda x, y: x / y * 100 if y > 0 else None, a, b)
 
 
-def yoy(xs: list[V], lag: int) -> list[V]:
-    """전년 같은 기간 대비 증감률(%). 이전 값이 0 이하이면 없음."""
-    return [EMPTY] * min(lag, len(xs)) + combine(lambda cur, prev: (cur / prev - 1) * 100 if prev > 0 else None,
-                                                  xs[lag:], xs[:-lag] if lag else xs)
+def growth(cur: list[V], prev: list[V]) -> list[V]:
+    """증감률(%). prev는 같은 자리의 전년 같은 기간 값. 전년 값이 0 이하이면 없음."""
+    return combine(lambda c, p: (c / p - 1) * 100 if p > 0 else None, cur, prev)
 
 
 def minus(a: list[V], b: list[V]) -> list[V]:
@@ -61,7 +64,12 @@ def minus(a: list[V], b: list[V]) -> list[V]:
 
 
 def scale(xs: list[V], unit: Unit) -> list[V]:
-    return [V(v.value / SCALE[unit], v.cites, v.date) if v.value is not None else v for v in xs]
+    return [V(v.value / SCALE[unit], v.cites, v.date, v.complete) if v.value is not None else v for v in xs]
+
+
+def year_ago(label: str) -> str:
+    """'2025' → '2024', '2025Q3' → '2024Q3'. 목록 위치가 아니라 기간으로 찾는다(빠진 공시가 있어도 맞게)."""
+    return f"{int(label[:4]) - 1}{label[4:]}"
 
 
 # ---- 격자 읽기 ----
@@ -69,8 +77,11 @@ def scale(xs: list[V], unit: Unit) -> list[V]:
 def _cell(row: dict) -> V:
     if row["value"] is None:
         return EMPTY
-    cites = [row["cite"]] if row["cite"] else [i["cite"] for i in (row.get("derived") or {}).get("inputs", []) if i["cite"]]
-    return V(row["value"], tuple(cites), row["rcept_date"])
+    if row["cite"]:
+        return V(row["value"], (row["cite"],), row["rcept_date"])
+    inputs = (row.get("derived") or {}).get("inputs", [])   # 4분기 3개월 = 연간 − 3분기 누적
+    cites = tuple(i["cite"] for i in inputs if i["cite"])
+    return V(row["value"], cites, row["rcept_date"], complete=bool(inputs) and len(cites) == len(inputs))
 
 
 def _load(cur, company: str, accounts: list[str], basis: str, period: Period, as_of: date | None,
@@ -93,16 +104,18 @@ def _load(cur, company: str, accounts: list[str], basis: str, period: Period, as
 class _Ctx:
     data: dict[str, dict[str, dict[str, V]]]    # 회사 → 계정 → 기간 → 값
     labels: list[str]
-    company: Company
-    period: Period
+    company: Company | None
     unit: Unit
 
-    def get(self, account: str, company: str | None = None) -> list[V]:
+    def get(self, account: str, company: str | None = None, shift: Callable[[str], str] = lambda x: x) -> list[V]:
         m = self.data[company or self.company][account]
-        return [m.get(label, EMPTY) for label in self.labels]
+        return [m.get(shift(label), EMPTY) for label in self.labels]
 
     def amount(self, account: str) -> list[V]:
         return scale(self.get(account), self.unit)
+
+    def yoy(self, account: str) -> list[V]:
+        return growth(self.get(account), self.get(account, shift=year_ago))
 
     def s(self, name: str, points: list[V], fmt: Format = "amount", mark: str = "bar", axis: str = "left",
           company: str | None = None) -> tuple:
@@ -138,9 +151,8 @@ def _margin_lines(c: _Ctx):
 
 
 def _growth_rev_op(c: _Ctx):
-    lag = LAG[c.period]
-    return [c.s("매출 성장률", yoy(c.get("revenue"), lag), "percent"),
-            c.s("영업이익 성장률", yoy(c.get("op_income"), lag), "percent")], [ReferenceLine(value=0, label="0%")]
+    return [c.s("매출 성장률", c.yoy("revenue"), "percent"),
+            c.s("영업이익 성장률", c.yoy("op_income"), "percent")], [ReferenceLine(value=0, label="0%")]
 
 
 def _stab_ratios(c: _Ctx):
@@ -154,15 +166,19 @@ def _bs_le(c: _Ctx):
 
 
 def _cf_act(c: _Ctx):
-    # FCF = 영업활동 현금흐름 − CapEx(유형자산 취득). 투자활동 전체를 빼지 않는다(#406 결정)
+    # FCF = 영업활동 현금흐름 − CapEx(유형자산 취득). 투자활동 전체를 빼지 않는다(#406 결정).
+    # KT 연결은 현금흐름표에 유형자산만의 취득 줄이 없어 '유형자산 및 투자부동산의 취득'을 쓴다(visualization.md 4장)
     fcf = scale(minus(c.get("ocf"), c.get("capex")), c.unit)
     return [c.s("영업활동", c.amount("ocf")), c.s("투자활동", c.amount("investing_cf")),
             c.s("재무활동", c.amount("financing_cf")), c.s("FCF", fcf, mark="line")], [ReferenceLine(value=0, label="0")]
 
 
 def _capex_combo(c: _Ctx):
-    return [c.s("CapEx", c.amount("capex")), c.s("감가상각비", c.amount("depreciation")),
-            c.s("CapEx/감가상각비", ratio(c.get("capex"), c.get("depreciation")), "percent", "line", "right")], \
+    # 둘러보기 패널과 같은 유형자산 감가상각비(무형자산 상각 제외). 주석에만 있어 cite가 없다.
+    # 주석 변동표는 해에 따라 음수로 적기도 한다(SKT 2022·2023). 비용 크기라 절댓값을 쓴다
+    dep = [V(abs(v.value), v.cites, v.date, v.complete) if v.value is not None else v for v in c.get("ppe_depreciation")]
+    return [c.s("CapEx", c.amount("capex")), c.s("유형자산 감가상각비", scale(dep, c.unit)),
+            c.s("CapEx/유형자산 감가상각비", ratio(c.get("capex"), dep), "percent", "line", "right")], \
         [ReferenceLine(value=100, label="100%", axis="right")]
 
 
@@ -181,27 +197,29 @@ PRESETS: dict[str, Preset] = {
                                                      "current_liabilities"), _stab_ratios),
     "bs_le": Preset("부채·자본", "bars", ("total_liabilities", "total_equity"), _bs_le),
     "cf_act": Preset("활동별 현금흐름·FCF", "combo", ("ocf", "investing_cf", "financing_cf", "capex"), _cf_act),
-    "capex_combo": Preset("CapEx·감가상각비", "combo", ("capex", "depreciation"), _capex_combo),
+    "capex_combo": Preset("CapEx·유형자산 감가상각비", "combo", ("capex", "ppe_depreciation"), _capex_combo),
     "peer_opm": Preset("3사 영업이익률", "lines", ("revenue", "op_income"), _peer_opm, peers=True),
 }
 assert set(PRESETS) == set(PresetKind.__args__)  # spec의 kind 목록과 맞춘다
 
 
-def build_preset(cur, kind: PresetKind, company: Company = "SKT", period: Period = "y",
-                 basis: Basis = "consolidated", unit: Unit = "eok", *, as_of: date | None,
-                 same: dict[str, str], data_version_id: int) -> ChartSpec:
+def build_preset(cur, kind: PresetKind, company: Company | None, period: Period, basis: Basis, unit: Unit, *,
+                 as_of: date | None, same: dict[str, str], data_version_id: int) -> ChartSpec:
+    """기본값은 입구(MCP·화면 HTTP)마다 정한다. 회사는 동종사 프리셋에서만 비울 수 있다(빠뜨려도 SKT로 넘어가지 않게)."""
     p = PRESETS[kind]
+    if company is None and not p.peers:
+        raise InvalidQuery(f"{kind}는 회사(company)가 필요합니다.")
     if p.peers:
         basis = "consolidated"             # 동종사 비교는 각 사 자회사 포함
     companies = list(PEERS) if p.peers else [company]
     data = {co: _load(cur, co, list(p.accounts), basis, period, as_of, same) for co in companies}
-    # 기간: 앞쪽에 증감 계산용 여유(LAG)를 두고 읽은 뒤 마지막 WINDOW개만 보여 준다
+    # 기간은 적재된 것 전부로 계산하고(전년 값은 기간 라벨로 찾음) 마지막 WINDOW개만 보여 준다
     labels = sorted({label for d in data.values() for m in d.values() for label in m})
-    ctx = _Ctx(data, labels, company, period, unit)
-    raw, refs = p.build(ctx)
+    raw, refs = p.build(_Ctx(data, labels, company, unit))
     n = WINDOW[period]
     series = [Series(name=name, company=co, format=fmt, mark=mark, axis=axis, highlight=p.peers and co == company,
-                     points=[Point(value=v.value, cites=list(v.cites), published_date=v.date) for v in pts[-n:]])
+                     points=[Point(value=v.value, cites=list(v.cites), published_date=v.date,
+                                   cites_complete=v.value is None or v.complete) for v in pts[-n:]])
               for name, co, fmt, mark, axis, pts in raw]
     basis_label = "연결" if basis == "consolidated" else "별도"
     period_label = "연간" if period == "y" else "분기(3개월)"

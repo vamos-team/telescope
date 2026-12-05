@@ -135,7 +135,7 @@ def filing_search(body: SearchRequest, request: Request) -> dict[str, Any]:
 
 class ChartRequest(ScopedRequest):
     kind: PresetKind
-    company: Company = "SKT"
+    company: Company | None = None              # peer_opm 말고는 필수
     period: Period = "y"
     basis: Basis = "consolidated"
     unit: Unit = "eok"
@@ -148,7 +148,9 @@ def viz_chart(body: ChartRequest, request: Request) -> dict[str, Any]:
         spec = build_preset(opened.cursor(), body.kind, body.company, body.period, body.basis, body.unit,
                             as_of=body.as_of_date, same=xbrl.cached_same_matches(opened),
                             data_version_id=opened.version.id)
-    return _camel(spec.model_dump())
+    # 다른 화면 응답처럼 판 번호는 dataset.dataVersionId에 둔다
+    body = _camel(spec.model_dump(exclude={"data_version_id"}))
+    return {**body, "dataset": {"dataVersionId": spec.data_version_id}}
 
 
 def _camel(x: Any) -> Any:
