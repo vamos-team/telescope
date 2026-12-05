@@ -3,6 +3,7 @@
 import { ref, computed } from "vue";
 import { api, companyLabel, docTitle, KIND_LABEL, parseTableTitle, periodLabel, type Doc } from "../api";
 import { useCanvas, memberOf } from "../stores/canvas";
+import CompanyTag from "./CompanyTag.vue";
 
 const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: [] }>();
 const cv = useCanvas();
@@ -29,7 +30,7 @@ const groups = computed(() => {
         g["공시 표"].push({ id: c.id, title, sub: c.tableId, src: "dart" });
       }
     }
-    else if (c.kind === "doc") { const d = api.docs.get(c.docId); if (d) g[SRC_GROUP[d.kind]].push({ id: c.id, title: docTitle(d), sub: `${KIND_LABEL[d.kind]} · ${d.publisher} · ${d.date}`, co: d.company, src: d.kind }); }
+    else if (c.kind === "doc") { const d = api.docs.get(c.docId); if (d) g[SRC_GROUP[d.kind]].push({ id: c.id, title: docTitle(d), sub: `${KIND_LABEL[d.kind]} · ${d.publisher} · ${d.date}`, co: d.company ? companyLabel(d.company) : undefined, src: d.kind }); }
     else if (c.kind === "compare" || c.kind === "chart") g["비교·시각화"].push({ id: c.id, title: "계정 대응 비교", sub: `표 ${c.sources.length}개`, src: "viz" });
     else if (c.kind === "dash") g["비교·시각화"].push({ id: c.id, title: cardTitle(c.id), sub: "대시보드", src: "viz" });
   }
@@ -66,7 +67,7 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>{{ g }} <small>{{ xs.length }}</small></button></h3>
         <button v-for="x in folded.has(g) ? [] : xs" :key="x.id" class="ly" :class="{ on: cv.focus === x.id }" @click="emit('focus', x.id)">
           <span class="dot" :data-src="x.src" /><span class="tt"><b>{{ x.title }}</b><small>{{ x.sub }}</small></span>
-          <span v-if="x.co" class="co" :data-src="x.src">{{ x.co }}</span>
+          <CompanyTag v-if="x.co" :company="x.co" size="sm" class="ly-co" />
         </button>
       </div>
     </section>

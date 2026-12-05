@@ -6,15 +6,16 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed, nextTick } from "vue";
-import { api, companyLabel, defaultFilingVersion, docAfterCutoff, defaultDocQuarter, docQuarter, docQuarters, docTitle, filingAfterCutoff, filingQuarter, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
+import { api, companyLabel, defaultFilingVersion, docAfterCutoff, docQuarter, docTitle, filingAfterCutoff, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { FILING_SYNC_MODE } from "../sync/config";
-import { DISPLAY_UNITS, PEERS, finVersion, hasSeparateData, unitLabelOf, type DisplayUnit, type FinBasis, type FinPeriod, type Peer } from "../local/dart";
+import { DISPLAY_UNITS, PEERS, unitLabelOf, type DisplayUnit, type FinPeriod, type Peer } from "../local/dart";
 import { BROWSE_SECTIONS, LAYOUT, SOURCE_TABS, panelOf, v2PanelId, type BrowseParams, type SourceTab, type V2Kind } from "../local/dashboard";
-import { quarterIndex, withinQuarter } from "../local/period";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
 import PeriodPicker from "./PeriodPicker.vue";
+import CompanyTag from "./CompanyTag.vue";
+import NewsCard from "./NewsCard.vue";
 import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
 
@@ -37,13 +38,11 @@ const SERVER_DOCS = FILING_SYNC_MODE === "server";
 const IRAR: Doc["kind"][] = SERVER_DOCS ? ["ir", "prelim", "ar", "dart"] : ["ir", "ar"];
 type Sec = "dart" | "irar" | "news";
 const st = ref<Record<Sec, "" | "loading" | "error">>({ dart: "", irar: "", news: "" });
-// 둘러보기 탭 상태: 상단 고정 파라미터(회사 토글 · 연간/분기 · 연결/별도 · 단위 토글) + 스크롤 섹션 추적 + 요약표 접기/펼치기
+// 둘러보기 탭 상태: 상단 고정 파라미터(회사 토글 · 연간/분기 · 단위 토글) + 스크롤 섹션 추적 + 요약표 접기/펼치기
 const browseCo = ref<Peer>((PEERS as readonly string[]).includes(A.focus) ? (A.focus as Peer) : "SKT");
 const browsePeriod = ref<FinPeriod>("y");
-const browseBasis = ref<FinBasis>("consolidated");
 const browseUnit = ref<DisplayUnit>("eok");
 const expandedTables = ref<Record<string, boolean>>({});
-const includeCommonNews = ref(true);
 const activeSec = ref<string>(BROWSE_SECTIONS[0].id);
 const pickedPanel = ref<string | null>(null);
 const stageEl = ref<HTMLElement | null>(null);
@@ -52,13 +51,9 @@ const unitOptions = DISPLAY_UNITS.map((u) => ({ value: u.key, label: u.label }))
 const browseParams = computed<BrowseParams>(() => ({
   company: browseCo.value,
   period: browsePeriod.value,
-  basis: browseBasis.value,
+  basis: "consolidated",
   unit: browseUnit.value,
 }));
-const canSep = computed(() => { void finVersion.value; return hasSeparateData(browseCo.value); });
-watch([browseCo, finVersion], () => {
-  if (!hasSeparateData(browseCo.value) && browseBasis.value === "separate") browseBasis.value = "consolidated";
-});
 const toggleTable = (k: string) => { expandedTables.value = { ...expandedTables.value, [k]: !expandedTables.value[k] }; };
 const panelId = (kind: V2Kind) => v2PanelId(kind, browseParams.value);
 const selectPanel = (id: string, e: MouseEvent) => { if (!inner(e)) pickedPanel.value = id; };
@@ -84,17 +79,16 @@ const updateActiveSec = () => {
   activeSec.value = current;
 };
 watch([() => props.open, tab, sq, browseCo, browsePeriod], () => { void nextTick(updateActiveSec); }, { immediate: true });
-// IR·공시 탭 둘러보기 상태 (docs에는 쓰지 않고 캔버스에 올릴 때 pkDoc으로 등록)
+// 공시·뉴스 탭 상태 (docs에는 쓰지 않고 캔버스에 올릴 때 pkDoc으로 등록)
 const browseDocs = ref<Doc[]>([]);
 const browseSt = ref<"" | "loading" | "error">("");
 const browseLoaded = ref(false);
-// 회사는 여러 개를 골라 분기마다 나란히 비교한다(기본: 모두). 끈 회사만 기억하고, 마지막 하나는 끌 수 없다
-const hiddenCos = ref<string[]>([]);
-// 공시 탭 전환: 재무제표(공시 원문의 재무상태표 · 손익계산서 · 현금흐름표) · 보고서(공시 원문 · 잠정실적) · IR(IR 자료 + 애널리스트 리포트)
-const DOC_SIDES = { 재무제표: ["dart"], 보고서: ["dart", "prelim"], IR: ["ir", "ar"] } as const satisfies Record<string, readonly Doc["kind"][]>;
+const docCo = ref("전체");
+// 공시·뉴스 탭 전환: 재무제표 · 보고서 · IR · 뉴스
+const DOC_SIDES = { 재무제표: ["dart"], 보고서: ["dart", "prelim"], IR: ["ir", "ar"], 뉴스: ["news"] } as const satisfies Record<string, readonly Doc["kind"][]>;
 const docSide = ref<keyof typeof DOC_SIDES>("재무제표");
-// 재무제표: 공시 표 검색(통합 검색 재무제표와 같은 API)으로 회사마다 재무상태표 · 손익계산서 · 현금흐름표를 찾는다.
-// 표마다 대표 계정으로 찾고, 찾은 표 중 재무제표만 남긴다(주석 표 제외). 원문을 누르면 원본 창에서 행을 골라 올린다
+// 재무제표: 공시 표 검색(통합 검색 재무제표와 같은 API)으로 회사마다 재무상태표 · 손익계산서 · 현금흐름표를 찾고,
+// 통합 검색과 같은 방식(회사 + 표 이름 + 기준 한 줄 + 분기별 토글)으로 묶는다
 const STATEMENT_QUERIES = [["재무상태표", "자산총계"], ["손익계산서", "영업이익"], ["현금흐름표", "영업활동현금흐름"]] as const;
 const STMT_COMPANIES = ["SKT", "KT", "LGU+", "SK브로드밴드"];
 const stmts = ref<SearchResult[]>([]);
@@ -106,18 +100,29 @@ async function loadStatements(force = false) {
   try {
     const got = await Promise.allSettled(STMT_COMPANIES.flatMap((co) => STATEMENT_QUERIES.map(([, q]) => api.searchQuestion(`${co} ${q}`))));
     if (got.every((x) => x.status === "rejected")) throw new Error("statements");
-    const byId = new Map<string, SearchResult>();
-    for (const x of got) if (x.status === "fulfilled") for (const r of x.value) for (const v of r.versions ?? [r]) if (statementOf(v) && !byId.has(v.table_id)) byId.set(v.table_id, v);
-    stmts.value = [...byId.values()];
+    const groups = new Map<string, Map<string, SearchResult>>();
+    for (const x of got) {
+      if (x.status !== "fulfilled") continue;
+      for (const r of x.value) {
+        for (const v of r.versions ?? [r]) {
+          const stName = statementOf(v);
+          if (!stName) continue;
+          const gKey = `${companyLabel(v.company)}|${filingName(v)}|${v.basis}`;
+          let byId = groups.get(gKey);
+          if (!byId) groups.set(gKey, byId = new Map());
+          if (!byId.has(v.table_id)) byId.set(v.table_id, v);
+        }
+      }
+    }
+    const merged: SearchResult[] = [];
+    for (const byId of groups.values()) {
+      const vers = [...byId.values()].sort((a, b) => b.period.localeCompare(a.period) || b.table_id.localeCompare(a.table_id));
+      merged.push({ ...vers[0], versions: vers });
+    }
+    stmts.value = merged;
     stmtLoaded = true;
     stmtSt.value = "";
   } catch { stmtSt.value = "error"; }
-}
-const stmtOpen = ref<SearchResult | null>(null);
-function stmtPicked(tableId: string, rows: number[], cols: number[]) {
-  const v = stmtOpen.value;
-  if (v && v.table_id === tableId) emit("add", [tablePick(v, rows, cols)]);
-  stmtOpen.value = null;
 }
 let browseRun = 0;
 async function loadBrowseDocs(force = false) {
@@ -208,9 +213,9 @@ function pickHi(e: KeyboardEvent) { if (showSugg.value && hi.value >= 0) { e.pre
 // 사이드바를 다시 열면 지난 검색을 지우고 탭 화면부터
 watch(() => props.open, (o) => { if (o) { q.value = ""; sq.value = ""; } });
 
-// 둘러보기 관련 뉴스: 상단 회사 선택과 자동 연동 + 3사 공통 포함 토글
-const coOk = (co: string) => co === browseCo.value || (includeCommonNews.value && /3사|업계/.test(co));
-const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc).filter((d) => coOk(d.company)));
+// 공시·뉴스 탭 관련 뉴스: 회사 토글 필터(전체 · SKT · KT · LGU+ · 3사 공통)
+const newsCoOk = (co: string) => docCo.value === "전체" || (docCo.value === "3사 공통" ? /3사|업계/.test(co) : companyLabel(co) === docCo.value);
+const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc).filter((d) => newsCoOk(d.company)));
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
 // 요약이 없는 서버 공용 문서(제목·회사·발행일만): 사이드 패널은 메타 줄을 숨기므로 요약 자리에 종류 · 회사 · 발행일
 const docSub = (d: Doc) => [KIND_LABEL[d.kind], d.company, date(d.date)].filter(Boolean).join(" · ");
@@ -249,40 +254,37 @@ const docOptLabel = (v: Doc, versions: Doc[]) => {
   const p = docPeriod(v);
   return versions.filter((x) => docPeriod(x) === p).length > 1 ? `${p} · ${v.title.slice(0, 14)}` : p;
 };
-// IR·공시 탭: 최신 분기부터 분기별로 문서 카드(분기 안은 회사 → 종류 순)
+// 공시·뉴스 탭: 재무제표 · 보고서 · IR은 통합 검색과 같은 행(분기 토글 포함), 뉴스는 썸네일 카드
 const CO_ORDER = ["SKT", "SKB", "KT", "LGU+"];
-const KIND_ORDER: Record<Doc["kind"], number> = { ir: 0, prelim: 1, dart: 2, ar: 3, news: 4, internal: 5 };
 const isStmt = computed(() => docSide.value === "재무제표");
-const browseCompanies = computed(() => {
-  const present = new Set((isStmt.value ? stmts.value.map((r) => r.company) : browseDocs.value.map((d) => d.company)).filter(Boolean));
+const isNews = computed(() => docSide.value === "뉴스");
+const docCoOptions = computed(() => {
+  if (isNews.value) return ["전체", "SKT", "KT", "LGU+", "3사 공통"].map((c) => ({ value: c, label: c }));
+  const present = new Set((isStmt.value ? stmts.value.map((r) => companyLabel(r.company)) : browseDocs.value.map((d) => companyLabel(d.company))).filter(Boolean));
   const ordered = CO_ORDER.filter((c) => present.has(c));
   const extra = [...present].filter((c) => !CO_ORDER.includes(c)).sort();
-  return [...ordered, ...extra];
+  return ["전체", ...ordered, ...extra].map((c) => ({ value: c, label: c }));
 });
-const shownCos = computed(() => browseCompanies.value.filter((c) => !hiddenCos.value.includes(c)));
-const toggleCo = (c: string) => {
-  if (hiddenCos.value.includes(c)) hiddenCos.value = hiddenCos.value.filter((x) => x !== c);
-  else if (shownCos.value.length > 1) hiddenCos.value = [...hiddenCos.value, c];
-};
-const coDocs = computed(() => browseDocs.value.filter((d) => (DOC_SIDES[docSide.value] as readonly Doc["kind"][]).includes(d.kind) && shownCos.value.includes(d.company)));
-const coStmts = computed(() => stmts.value.filter((r) => shownCos.value.includes(r.company)));
-const browseQuarters = computed(() => isStmt.value
-  ? docQuarters(coStmts.value.map((r) => ({ title: filingQuarter(r) ?? "", documentKey: null })))
-  : docQuarters(coDocs.value));
-const quarterLate = (q: string) => q !== "기타" && !withinQuarter(q, quarterIndex(cv.pageQuarter));
-const coRank = (c: string) => { const i = CO_ORDER.indexOf(c); return i < 0 ? CO_ORDER.length : i; };
-const byDoc = (a: Doc, b: Doc) => coRank(a.company) - coRank(b.company) || a.company.localeCompare(b.company) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.date.localeCompare(a.date);
-const docQ = ref<string>();  // 툴바에서 고른 분기. 목록에 없으면 기본 분기(페이지 기준 시점 → 그 이하 최신)
-const activeQ = computed(() => docQ.value && browseQuarters.value.includes(docQ.value) ? docQ.value : defaultDocQuarter(browseQuarters.value, cv.pageQuarter) ?? "");
-const quarterOptions = computed(() => browseQuarters.value.map((q) => ({ value: q, label: quarterLate(q) ? `${q} · 기준 시점 이후` : q })));
-const quarterDocs = computed(() => coDocs.value.filter((d) => (docQuarter(d) ?? "기타") === activeQ.value).sort(byDoc));
+watch(docSide, () => {
+  if (!docCoOptions.value.some((o) => o.value === docCo.value)) docCo.value = "전체";
+});
+const coMatch = (co: string) => docCo.value === "전체" || companyLabel(co) === docCo.value;
+const coRank = (c: string) => { const i = CO_ORDER.indexOf(companyLabel(c)); return i < 0 ? CO_ORDER.length : i; };
 const BASIS_ORDER = (b: string) => b === "연결" ? 0 : 1;
-const quarterStmts = computed(() => coStmts.value.filter((r) => (filingQuarter(r) ?? "기타") === activeQ.value)
-  .sort((a, b) => coRank(a.company) - coRank(b.company) || STATEMENT_NAMES.indexOf(statementOf(a)!) - STATEMENT_NAMES.indexOf(statementOf(b)!) || BASIS_ORDER(a.basis) - BASIS_ORDER(b.basis)));
-const shownCount = computed(() => isStmt.value ? quarterStmts.value.length : quarterDocs.value.length);
+const filteredStmts = computed(() =>
+  sortFilingsByCutoff(stmts.value.filter((r) => coMatch(r.company)), cv.pageQuarter)
+    .sort((a, b) => coRank(a.company) - coRank(b.company)
+      || STATEMENT_NAMES.indexOf(statementOf(a)!) - STATEMENT_NAMES.indexOf(statementOf(b)!)
+      || BASIS_ORDER(a.basis) - BASIS_ORDER(b.basis)),
+);
+const filteredDocGroups = computed(() => {
+  const kinds = DOC_SIDES[docSide.value] as readonly Doc["kind"][];
+  return groupDocsByKind(browseDocs.value.filter((d) => kinds.includes(d.kind) && coMatch(d.company)))
+    .sort((a, b) => coRank(a.doc.company) - coRank(b.doc.company) || a.doc.company.localeCompare(b.doc.company));
+});
 const stmtSub = (r: SearchResult) => {
-  const m = /^(\d{4})(\d{2})(\d{2})\d{6}:/.exec(r.table_id);
-  return [parseTableTitle(r.table_id, r.title, r.title_detail).detail, m ? `${m[1].slice(2)}.${m[2]}.${m[3]} 공시` : "", afterCutoff(r) ? "기준 시점 이후" : ""].filter(Boolean).join(" · ");
+  const hits = r.hits.slice(0, 4).map((h) => h.label).join(", ");
+  return [hits || parseTableTitle(r.table_id, r.title, r.title_detail).detail, afterCutoff(r) ? "기준 시점 이후" : ""].filter(Boolean).join(" · ");
 };
 const span = (id: string) => `s${panelOf(id)?.span ?? 12}`;
 
@@ -315,14 +317,13 @@ const pkDoc = (d: Doc) => {
   const h = pk(docPick(d)), keep = () => { if (api.docs.get(d.id) !== d) cv.cacheServerDoc(d); };  // 로컬 예시 문서는 이미 같은 객체
   return { ...h, onDragstart: (e: DragEvent) => { keep(); h.onDragstart(e); }, onDblclick: (e: MouseEvent) => { keep(); h.onDblclick(e); } };
 };
-const noImg = (e: Event) => { const el = e.target as HTMLImageElement; el.parentElement?.classList.add("noimg"); el.remove(); };
 
 const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT 감가상각비)";
 </script>
 <template>
   <aside v-if="open" class="adder spanel" aria-label="자료 검색">
-    <header class="sph" :class="{ 'has-sub': !sq && tab === 'browse' }">
-      <div v-if="!sq" class="tabs3" role="tablist" aria-label="자료 검색 보기">
+    <header class="sph" :class="{ 'has-sub': !sq }">
+      <div v-if="!sq" class="tabs sphtabs" role="tablist" aria-label="자료 검색 보기">
         <button v-for="[k, l] in TABS" :key="k" role="tab" :aria-selected="tab === k" @click="tab = k">{{ l }}</button>
       </div>
       <b class="sph-mid" aria-live="polite">{{ headerMid }}</b>
@@ -347,16 +348,6 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
             <button type="button" :aria-pressed="browsePeriod === 'y'" @click="browsePeriod = 'y'">연간</button>
             <button type="button" :aria-pressed="browsePeriod === 'q'" @click="browsePeriod = 'q'">분기</button>
           </div>
-          <div class="seg unit-seg" role="radiogroup" aria-label="재무 기준">
-            <button type="button" :aria-pressed="browseBasis === 'consolidated'" @click="browseBasis = 'consolidated'">연결</button>
-            <button
-              type="button"
-              :aria-pressed="browseBasis === 'separate'"
-              :disabled="!canSep"
-              :title="canSep ? undefined : `${browseCo} 별도 지표가 아직 적재되지 않았습니다`"
-              @click="browseBasis = 'separate'"
-            >별도</button>
-          </div>
           <PeriodPicker
             :model-value="browseUnit"
             :label="unitLabelOf(browseUnit)"
@@ -369,18 +360,36 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
       </div>
     </div>
 
+    <div v-else-if="!sq && tab === 'docs'" class="browse-sticky">
+      <div class="cols dtool btool doctool">
+        <div class="seg unit-seg" role="group" aria-label="공시·뉴스 자료 종류">
+          <button v-for="x in (Object.keys(DOC_SIDES) as (keyof typeof DOC_SIDES)[])" :key="x" type="button" :aria-pressed="docSide === x" @click="docSide = x">{{ x }}</button>
+        </div>
+        <div class="btool-right">
+          <PeriodPicker
+            :model-value="docCo"
+            :label="docCo"
+            :options="docCoOptions"
+            align="right"
+            aria-label="회사 선택"
+            @update:model-value="(v) => docCo = v"
+          />
+        </div>
+      </div>
+    </div>
+
     <main ref="stageEl" class="stage" @scroll="updateActiveSec">
       <div class="inner dz">
         <!-- 통합 검색 결과 -->
         <template v-if="sq">
           <div class="sech first"><h3>재무제표 <small>{{ dart.length }}</small></h3></div>
           <div class="ilist">
-            <article v-for="r in sortedDart" :key="r.table_id" class="irow" v-bind="pk(tablePick(activeResult(r)))">
+            <article v-for="r in sortedDart" :key="r.table_id" class="irow" :class="{ sel: pickedPanel === `tbl:${r.table_id}` }" v-bind="pk(tablePick(activeResult(r)))" @click="selectPanel(`tbl:${r.table_id}`, $event)">
               <span class="lk">공시</span>
               <span class="src" data-src="dart">공시</span>
               <div class="tx">
                 <div class="ftitle">
-                  <span class="co-tag" :data-co="activeResult(r).company">{{ companyLabel(activeResult(r).company) }}</span>
+                  <CompanyTag :company="activeResult(r).company" />
                   <b class="tt">{{ filingName(activeResult(r)) }}</b>
                   <span v-if="activeResult(r).basis" class="basis-tag" :data-basis="activeResult(r).basis">{{ activeResult(r).basis }}</span>
                 </div>
@@ -406,12 +415,12 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
           <template v-for="sec in docSecs" :key="sec.label">
           <div class="sech"><h3>{{ sec.label }} <small>{{ sec.groups.length }}</small></h3></div>
           <div class="ilist">
-            <article v-for="g in sec.groups" :key="g.key" class="irow" v-bind="pkDoc(activeDoc(g))">
+            <article v-for="g in sec.groups" :key="g.key" class="irow" :class="{ sel: pickedPanel === `doc:${g.key}` }" v-bind="pkDoc(activeDoc(g))" @click="selectPanel(`doc:${g.key}`, $event)">
               <span class="lk">{{ KIND_LABEL[activeDoc(g).kind] }}</span>
               <span class="src" :data-src="activeDoc(g).kind">{{ KIND_LABEL[activeDoc(g).kind] }}</span>
               <div class="tx">
                 <div class="ftitle">
-                  <span class="co-tag" :data-co="activeDoc(g).company">{{ companyLabel(activeDoc(g).company) }}</span>
+                  <CompanyTag :company="activeDoc(g).company" />
                   <b class="tt" :title="activeDoc(g).title">{{ activeDoc(g).title }}</b>
                 </div>
                 <span>{{ [KIND_LABEL[activeDoc(g).kind], activeDoc(g).publisher, date(activeDoc(g).date), docAfterCutoff(activeDoc(g), cv.pageQuarter) ? "기준 시점 이후" : ""].filter(Boolean).join(" · ") }}</span>
@@ -428,60 +437,52 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
           </template>
           <div class="sech"><h3>뉴스 <small>{{ found.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3></div>
           <div class="news">
-            <article v-for="d in found" :key="d.id" class="ncard" v-bind="pk(docPick(d))">
-              <span class="lk">뉴스</span>
-              <div class="nimg"><img v-if="d.img" :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="noImg"><span>{{ d.publisher.slice(0, 1) }}</span></div>
-              <div class="ntext"><div class="nm">{{ d.publisher }}<span class="dotsep">·</span>{{ date(d.date) }}</div>
-                <div class="nt" :title="d.title">{{ d.title }}</div>
-                <div class="nft"><span class="tag">{{ /3사|업계/.test(d.company) ? "3사 공통" : d.company }}</span><a v-if="d.url" :href="d.url" target="_blank" rel="noopener" draggable="false">원본</a></div></div>
-            </article>
+            <NewsCard v-for="d in found" :key="d.id" :doc="d" :selected="pickedPanel === `news:${d.id}`" v-bind="pk(docPick(d))" @click="selectPanel(`news:${d.id}`, $event)" />
             <p v-if="st.news === 'error'" class="none">뉴스를 불러오지 못했습니다.</p>
             <p v-else-if="!found.length" class="none">{{ st.news === "loading" ? "찾는 중…" : "맞는 뉴스가 없습니다." }}</p>
           </div>
         </template>
 
-        <!-- 공시: 원본 창 툴바처럼 [재무제표 | 보고서 | IR] · 분기 · 회사를 고르고, 그 분기 자료를 검색 결과 줄 모양으로 -->
+        <!-- 공시·뉴스: 재무제표 · 보고서 · IR은 통합 검색과 같은 줄 + 분기별 토글, 뉴스는 썸네일 카드 -->
         <template v-else-if="tab === 'docs'">
-          <div class="sech first"><h3>{{ docSide }} <small>{{ shownCount }}</small></h3></div>
-          <div class="cols dtool">
-            <div class="seg unit-seg" role="group" aria-label="공시 자료 종류">
-              <button v-for="x in (Object.keys(DOC_SIDES) as (keyof typeof DOC_SIDES)[])" :key="x" type="button" :aria-pressed="docSide === x" @click="docSide = x">{{ x }}</button>
-            </div>
-            <div v-if="activeQ" class="per-group">
-              <span class="tlab">분기</span>
-              <PeriodPicker :model-value="activeQ" :label="activeQ" :options="quarterOptions" align="left" aria-label="문서 분기 선택" @update:model-value="(q) => docQ = q" />
-            </div>
-            <div v-if="browseCompanies.length" class="col-picks">
-              <span class="tlab">회사</span>
-              <label v-for="c in browseCompanies" :key="c"><input type="checkbox" :checked="shownCos.includes(c)" @change="toggleCo(c)" /> {{ c }}</label>
-            </div>
-          </div>
-          <div v-if="activeQ && quarterLate(activeQ)" class="overlay-notice" role="status">
-            <b>기준 시점 이후 분기</b>
-            <span>페이지 기준 시점({{ cv.pageQuarter }}) 이후 자료입니다. 분석 근거에서는 제외됩니다.</span>
-          </div>
           <template v-if="isStmt">
             <p v-if="stmtSt === 'loading' && !stmts.length" class="none">재무제표를 불러오는 중…</p>
             <div v-else-if="stmtSt === 'error' && !stmts.length" class="none">
               재무제표를 불러오지 못했습니다.
               <button type="button" class="retry-btn" @click="loadStatements(true)">다시 시도</button>
             </div>
-            <p v-else-if="!quarterStmts.length" class="none">{{ `${shownCos.join(" · ")} ${activeQ} 재무제표가 없습니다.` }}</p>
-            <!-- 재무제표: 회사마다 재무상태표 · 손익계산서 · 현금흐름표(연결 · 별도) 한 줄씩. 원문으로 원본 창을 열어 행을 골라 올리고, 끌기 · 두 번 누르기는 찾은 계정 행으로 바로 올림(통합 검색 재무제표와 같음) -->
+            <p v-else-if="!filteredStmts.length" class="none">{{ `${docCo === "전체" ? "" : docCo + " "}재무제표가 없습니다.` }}</p>
             <div v-else class="ilist">
-              <article v-for="r in quarterStmts" :key="r.table_id" class="irow" v-bind="pk(tablePick(r))">
+              <article v-for="r in filteredStmts" :key="r.table_id" class="irow" :class="{ sel: pickedPanel === `stmt:${r.table_id}` }" v-bind="pk(tablePick(activeResult(r)))" @click="selectPanel(`stmt:${r.table_id}`, $event)">
                 <span class="lk">공시</span>
                 <span class="src" data-src="dart">공시</span>
                 <div class="tx">
                   <div class="ftitle">
-                    <span class="co-tag" :data-co="r.company">{{ companyLabel(r.company) }}</span>
-                    <b class="tt">{{ parseTableTitle(r.table_id, r.title, r.title_detail).name }}</b>
-                    <span v-if="r.basis" class="basis-tag" :data-basis="r.basis">{{ r.basis }}</span>
+                    <CompanyTag :company="activeResult(r).company" />
+                    <b class="tt">{{ filingName(activeResult(r)) }}</b>
+                    <span v-if="activeResult(r).basis" class="basis-tag" :data-basis="activeResult(r).basis">{{ activeResult(r).basis }}</span>
                   </div>
-                  <span>{{ stmtSub(r) }}</span>
+                  <span>{{ stmtSub(activeResult(r)) }}</span>
                 </div>
-                <div class="iacts"><button type="button" class="act-btn" @click.stop="stmtOpen = r">원문</button></div>
+                <div class="iacts">
+                  <button type="button" class="act-btn" @click.stop="detailGroup = r">원문</button>
+                  <PeriodPicker
+                    v-if="filingPeriod(activeResult(r))"
+                    :model-value="activeResult(r).table_id"
+                    :label="filingPeriod(activeResult(r))"
+                    :options="versionOptions(r)"
+                    align="right"
+                    aria-label="공시 분기 선택"
+                    @update:model-value="(id) => pickVersion(r, id)"
+                  />
+                </div>
               </article>
+            </div>
+          </template>
+          <template v-else-if="isNews">
+            <div class="news">
+              <NewsCard v-for="d in news" :key="d.id" :doc="d" :selected="pickedPanel === `news:${d.id}`" v-bind="pk(docPick(d))" @click="selectPanel(`news:${d.id}`, $event)" />
+              <p v-if="!news.length" class="none">맞는 뉴스가 없습니다.</p>
             </div>
           </template>
           <p v-else-if="browseSt === 'loading' && !browseDocs.length" class="none">공시 자료를 불러오는 중…</p>
@@ -490,19 +491,23 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
             <button type="button" class="retry-btn" @click="loadBrowseDocs(true)">다시 시도</button>
           </div>
           <p v-else-if="!SERVER_DOCS && docSide !== 'IR'" class="none">공시 원문 · 잠정실적은 서버 공시 모드에서만 보입니다(로컬 예시 데이터에 없음).</p>
-          <p v-else-if="!quarterDocs.length" class="none">{{ `${shownCos.join(" · ")} ${docSide} 자료가 없습니다.` }}</p>
+          <p v-else-if="!filteredDocGroups.length" class="none">{{ `${docCo === "전체" ? "" : docCo + " "}${docSide} 자료가 없습니다.` }}</p>
           <div v-else class="ilist">
-            <article v-for="d in quarterDocs" :key="d.id" class="irow" v-bind="pkDoc(d)">
-              <span class="lk">{{ KIND_LABEL[d.kind] }}</span>
-              <span class="src" :data-src="d.kind">{{ KIND_LABEL[d.kind] }}</span>
+            <article v-for="g in filteredDocGroups" :key="g.key" class="irow" :class="{ sel: pickedPanel === `bdoc:${g.key}` }" v-bind="pkDoc(activeDoc(g))" @click="selectPanel(`bdoc:${g.key}`, $event)">
+              <span class="lk">{{ KIND_LABEL[activeDoc(g).kind] }}</span>
+              <span class="src" :data-src="activeDoc(g).kind">{{ KIND_LABEL[activeDoc(g).kind] }}</span>
               <div class="tx">
                 <div class="ftitle">
-                  <span class="co-tag" :data-co="d.company">{{ companyLabel(d.company) }}</span>
-                  <b class="tt" :title="d.title">{{ d.title }}</b>
+                  <CompanyTag :company="activeDoc(g).company" />
+                  <b class="tt" :title="activeDoc(g).title">{{ activeDoc(g).title }}</b>
                 </div>
-                <span>{{ [KIND_LABEL[d.kind], d.publisher, date(d.date), docAfterCutoff(d, cv.pageQuarter) ? "기준 시점 이후" : ""].filter(Boolean).join(" · ") }}</span>
+                <span>{{ [KIND_LABEL[activeDoc(g).kind], activeDoc(g).publisher, date(activeDoc(g).date), docAfterCutoff(activeDoc(g), cv.pageQuarter) ? "기준 시점 이후" : ""].filter(Boolean).join(" · ") }}</span>
               </div>
-              <div class="iacts"><a v-if="d.url" class="act-btn" :href="d.url" target="_blank" rel="noopener" draggable="false" @click.stop>원본</a></div>
+              <div class="iacts">
+                <a v-if="activeDoc(g).url" class="act-btn" :href="activeDoc(g).url" target="_blank" rel="noopener" draggable="false" @click.stop>원본</a>
+                <PeriodPicker v-if="docQuarter(activeDoc(g)) || g.versions.length > 1" :model-value="activeDoc(g).id" :label="docPeriod(activeDoc(g))"
+                  :options="docVersionOptions(g)" align="right" aria-label="문서 분기 선택" @update:model-value="(id) => pickDoc(g, id)" />
+              </div>
             </article>
           </div>
         </template>
@@ -574,23 +579,6 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
               </section>
             </div>
           </section>
-
-          <section id="bsec-news" data-sec="news" class="bsec">
-            <div class="sech">
-              <h3>{{ browseCo }} 관련 뉴스 <small>{{ news.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3>
-              <label class="news-common-toggle"><input type="checkbox" v-model="includeCommonNews" /> 3사 공통 포함</label>
-            </div>
-            <div class="news">
-              <article v-for="d in news" :key="d.id" class="ncard" :class="{ sel: pickedPanel === `news:${d.id}` }" v-bind="pk(docPick(d))" @click="selectPanel(`news:${d.id}`, $event)">
-                <span class="lk">뉴스</span>
-                <div class="nimg"><img v-if="d.img" :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="noImg"><span>{{ d.publisher.slice(0, 1) }}</span></div>
-                <div class="ntext"><div class="nm">{{ d.publisher }}<span class="dotsep">·</span>{{ date(d.date) }}</div>
-                  <div class="nt" :title="d.title">{{ d.title }}</div>
-                  <div class="nft"><span class="tag">{{ /3사|업계/.test(d.company) ? "3사 공통" : d.company }}</span><a v-if="d.url" :href="d.url" target="_blank" rel="noopener" draggable="false">원본</a></div></div>
-              </article>
-              <p v-if="!news.length" class="none">맞는 뉴스가 없습니다.</p>
-            </div>
-          </section>
         </template>
       </div>
     </main>
@@ -620,7 +608,6 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
       @select-version="(id) => detailGroup && pickVersion(detailGroup, id)"
       @add="picked"
     />
-    <SourceOverlay v-if="stmtOpen" :table-id="stmtOpen.table_id" :match="stmtOpen.hits.map((h) => h.r)" pick @close="stmtOpen = null" @add="stmtPicked" />
     <DataInputDialog v-if="inputOpen" @close="inputOpen = false" @add="(ps) => { inputOpen = false; emit('add', ps); }" />
   </aside>
 </template>

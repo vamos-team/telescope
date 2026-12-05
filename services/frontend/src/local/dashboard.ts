@@ -201,7 +201,7 @@ const PANELS: Panel[] = [
     },
   })),
 ];
-export const SOURCE_TABS = [["browse", "둘러보기"], ["docs", "공시"]] as const;
+export const SOURCE_TABS = [["browse", "둘러보기"], ["docs", "공시·뉴스"]] as const;
 export type SourceTab = typeof SOURCE_TABS[number][0];
 
 export interface BrowseParams { company: Peer; period: FinPeriod; basis: FinBasis; unit: DisplayUnit }
@@ -240,7 +240,6 @@ export const BROWSE_SECTIONS: readonly BrowseSectionMeta[] = [
   { id: "cash", label: "현금·투자", title: "현금흐름 · 설비투자", kinds: ["cf_act", "cash_bridge", "capex_combo"], tableKind: "cf_table", annualOnly: true },
   { id: "peer", label: "동종사", title: "동종사 비교", kinds: ["peer_scatter", "peer_rev_idx", "peer_opm", "peer_op_lines", "peer_table"], annualOnly: true },
   { id: "insights", label: "인사이트", title: "연간 인사이트", annualOnly: true },
-  { id: "news", label: "뉴스", title: "관련 뉴스" },
 ];
 
 export const v2PanelId = (kind: V2Kind, p: BrowseParams): string =>
