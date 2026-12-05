@@ -91,6 +91,9 @@ def test_peer_preset_covers_three_companies_on_consolidated(cur) -> None:
     assert [(s.name, s.highlight) for s in spec.series] == [("SKT", False), ("KT", True), ("LGU+", False)]
     assert _series(spec, "SKT").points[0].value == pytest.approx(10.0)
     assert _series(spec, "KT").points[0].value is None     # KT 영업이익 미적재
+    assert spec.chart_type == "hbars" and spec.labels == ["2025"]   # 마지막 기간 순위
+    assert spec.series[0].name == "SKT"                    # 값 있는 회사가 앞, 값 없는 회사는 뒤
+    assert len(_build(cur, "peer_opm", period="q").labels) == 1
 
 
 def test_spec_rejects_inconsistent_shape(cur) -> None:
@@ -102,6 +105,11 @@ def test_spec_rejects_inconsistent_shape(cur) -> None:
     bars = _build(cur, "bs_le").model_dump()
     with pytest.raises(ValidationError, match="오른쪽 축"):
         ChartSpec(**{**bars, "reference_lines": [{"value": 1, "label": "x", "axis": "right"}]})
+    peer = _build(cur, "peer_opm").model_dump()
+    with pytest.raises(ValidationError, match="hbars"):
+        ChartSpec(**{**peer, "labels": ["2024", "2025"],
+                     "series": [{**x, "points": x["points"] * 2} for x in peer["series"]],
+                     "missing_count": peer["missing_count"] * 2})
     with pytest.raises(ValidationError, match="missing_count"):
         ChartSpec(**{**data, "missing_count": 99})
 
@@ -148,3 +156,9 @@ def test_ppe_depreciation_uses_magnitude() -> None:
     series, _ = _capex_combo(_Ctx(data, ["2023"], "SKT", "bil"))
     dep, rat = series[1][-1][0], series[2][-1][0]
     assert dep.value == pytest.approx(200) and rat.value == pytest.approx(150) and rat.complete is False
+
+
+def test_quarterly_cash_flow_uses_ytd_difference(cur) -> None:
+    spec = _build(cur, "cf_act", period="q")
+    p = _series(spec, "영업활동").points[spec.labels.index("2025Q3")]
+    assert p.value == pytest.approx((9_000 - 5_500) / 1e8) and not p.cites_complete   # 원본에 표 셀 근거 없음

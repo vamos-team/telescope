@@ -13,7 +13,7 @@ KINDS = (
     "kpis 주요 지표(매출·영업이익·영업이익률·순이익·부채비율·CapEx), perf_combo 매출·영업이익+영업이익률, "
     "margin_lines 영업이익률·순이익률, growth_rev_op 매출·영업이익 전년 대비 성장률, stab_ratios 부채비율·유동비율, "
     "bs_le 부채·자본, cf_act 활동별 현금흐름+FCF(영업현금흐름−CapEx), capex_combo CapEx·유형자산 감가상각비+비율, "
-    "peer_opm 3사 영업이익률 비교"
+    "peer_opm 마지막 기간 3사 영업이익률 순위(가로 막대)"
 )
 
 

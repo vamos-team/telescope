@@ -183,7 +183,8 @@ def _capex_combo(c: _Ctx):
 
 
 def _peer_opm(c: _Ctx):
-    return [c.s(p, ratio(c.get("op_income", p), c.get("revenue", p)), "percent", "line", company=p)
+    # 둘러보기 '영업이익률 3사 순위'와 같이 마지막 기간 가로 막대. 순서는 build_preset이 값 내림차순으로 정한다
+    return [c.s(p, ratio(c.get("op_income", p), c.get("revenue", p)), "percent", "bar", company=p)
             for p in PEERS], []
 
 
@@ -198,7 +199,7 @@ PRESETS: dict[str, Preset] = {
     "bs_le": Preset("부채·자본", "bars", ("total_liabilities", "total_equity"), _bs_le),
     "cf_act": Preset("활동별 현금흐름·FCF", "combo", ("ocf", "investing_cf", "financing_cf", "capex"), _cf_act),
     "capex_combo": Preset("CapEx·유형자산 감가상각비", "combo", ("capex", "ppe_depreciation"), _capex_combo),
-    "peer_opm": Preset("3사 영업이익률", "lines", ("revenue", "op_income"), _peer_opm, peers=True),
+    "peer_opm": Preset("3사 영업이익률 순위", "hbars", ("revenue", "op_income"), _peer_opm, peers=True),
 }
 assert set(PRESETS) == set(PresetKind.__args__)  # spec의 kind 목록과 맞춘다
 
@@ -216,11 +217,13 @@ def build_preset(cur, kind: PresetKind, company: Company | None, period: Period,
     # 기간은 적재된 것 전부로 계산하고(전년 값은 기간 라벨로 찾음) 마지막 WINDOW개만 보여 준다
     labels = sorted({label for d in data.values() for m in d.values() for label in m})
     raw, refs = p.build(_Ctx(data, labels, company, unit))
-    n = WINDOW[period]
+    n = 1 if p.chart_type == "hbars" else WINDOW[period]
     series = [Series(name=name, company=co, format=fmt, mark=mark, axis=axis, highlight=p.peers and co == company,
                      points=[Point(value=v.value, cites=list(v.cites), published_date=v.date,
                                    cites_complete=v.value is None or v.complete) for v in pts[-n:]])
               for name, co, fmt, mark, axis, pts in raw]
+    if p.chart_type == "hbars":            # 순위: 값 내림차순, 값 없는 회사는 뒤
+        series.sort(key=lambda s: (s.points[0].value is None, -(s.points[0].value or 0)) if s.points else (True, 0))
     basis_label = "연결" if basis == "consolidated" else "별도"
     period_label = "연간" if period == "y" else "분기(3개월)"
     who = "3사 · 각 사 자회사 포함" if p.peers else f"{company} {basis_label}"

@@ -158,7 +158,8 @@
         "kpis",
         "bars",
         "lines",
-        "combo"
+        "combo",
+        "hbars"
       ],
       "title": "Chart Type",
       "type": "string"

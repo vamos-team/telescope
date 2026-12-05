@@ -15,7 +15,7 @@ PresetKind = Literal[
     "kpis", "perf_combo", "margin_lines", "growth_rev_op",
     "stab_ratios", "bs_le", "cf_act", "capex_combo", "peer_opm",
 ]
-ChartType = Literal["kpis", "bars", "lines", "combo"]
+ChartType = Literal["kpis", "bars", "lines", "combo", "hbars"]  # hbars: 마지막 기간 하나, 계열 하나가 막대 하나(순서 = 순위)
 Company = Literal["SKT", "KT", "LGU+"]
 Period = Literal["y", "q"]                 # 연간 · 분기(3개월 값)
 Unit = Literal["eok", "bil", "tril"]       # 억원 · 십억원 · 조원
@@ -71,6 +71,8 @@ class ChartSpec(BaseModel):
                 raise ValueError(f"계열 '{s.name}'의 점 수({len(s.points)})가 기간 수({len(self.labels)})와 다릅니다.")
         if self.chart_type != "combo" and any(x.axis == "right" for x in [*self.series, *self.reference_lines]):
             raise ValueError("오른쪽 축(계열·기준선)은 combo 차트에서만 씁니다.")
+        if self.chart_type == "hbars" and len(self.labels) > 1:
+            raise ValueError("hbars는 기간 하나만 그립니다.")
         if self.missing_count != sum(p.value is None for s in self.series for p in s.points):
             raise ValueError("missing_count가 null 점 수와 다릅니다.")
         return self
