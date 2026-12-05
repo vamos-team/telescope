@@ -43,10 +43,8 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: OPENDART_API_KEY, optional: true } }
           envFrom:
             - configMapRef: { name: s3-config }
-          # 파싱(docling·torch)과 임베딩은 CPU·메모리를 많이 쓴다.
-          # 상한은 team-quota 여유(다른 Deployment의 롤링 배포 몫)를 남기는 선이다
           resources:
-            requests: { cpu: "1",  memory: 2Gi, ephemeral-storage: 1Gi }
+            requests: { cpu: 500m, memory: 2Gi, ephemeral-storage: 1Gi }
             limits:   { cpu: 1800m, memory: 6Gi, ephemeral-storage: 3Gi }
           startupProbe:
             httpGet: { path: /health, port: 8000 }
