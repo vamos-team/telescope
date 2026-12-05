@@ -254,7 +254,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | 인자 | 타입 | 필수 | 설명 |
 |---|---|---|---|
 | `corp_code` | string | ✓ | DART 고유번호 또는 회사 이름 |
-| `accounts[]` | string | | 계정 키(`revenue` … `borrowings`, 20개). 비우면 전부 |
+| `accounts[]` | string | | 계정 키(`revenue` … `borrowings`, 21개). 비우면 전부 |
 | `basis` | `consolidated` \| `separate` | | 기본 `consolidated` |
 | `max_quarters` | number | | 1 ~ 40, 기본 12. 기준 시점까지의 최근 분기 |
 | `cumulative` | boolean | | 기본 `true`(손익·현금흐름은 연초부터 누적). `false`면 그 분기 3개월 값 |
