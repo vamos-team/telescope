@@ -100,9 +100,10 @@ def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: st
                 picked = _pick(_found(by, cs, y, q, "ytd"), cs)
             else:
                 picked = _pick(_found(by, cs, y, q, "m3"), cs)
-                if picked is None and q == 4:
-                    annual, ytd_q3 = _found(by, cs, y, 4, "ytd"), _found(by, cs, y, 3, "ytd")
-                    rows.append({**row, **_q4(annual, ytd_q3, cs, cites, rcept_dates)})
+                if picked is None:
+                    # 3개월 값을 따로 싣지 않은 분기(현금흐름표 2·3분기, 4분기) = 이번 누적 − 직전 분기 누적
+                    cur_ytd, prev_ytd = _found(by, cs, y, q, "ytd"), _found(by, cs, y, q - 1, "ytd")
+                    rows.append({**row, **_quarter_diff(q, cur_ytd, prev_ytd, cs, cites, rcept_dates)})
                     continue
             rows.append({**row, **_value(picked[0] if picked else None, cites, rcept_dates)})
     return {"corp_code": corp, "company": company_name(corp), "basis": basis, "unit": "원",
@@ -148,17 +149,18 @@ def _value(f: _Fact | None, cites: _Cites, rcept_dates: dict[str, date]) -> dict
             "rcept_date": rcept_dates[f.rcept_no].isoformat(), "cite": cites.of(f)}
 
 
-def _q4(annual_found, ytd_q3_found, cs, cites, rcept_dates) -> dict[str, Any]:
-    """4분기 3개월 = 연간 − 3분기 누적(같은 개념끼리). 계산 값이라 cite는 원본 둘에만 있다."""
-    pair = pick_q4_pair(annual_found, ytd_q3_found, cs)
+def _quarter_diff(q, cur_found, prev_found, cs, cites, rcept_dates) -> dict[str, Any]:
+    """q분기 3개월 = q분기 누적 − (q−1)분기 누적(같은 개념끼리). 4분기 누적은 연간이다.
+    계산 값이라 cite는 원본 둘에만 있다."""
+    pair = pick_q4_pair(cur_found, prev_found, cs)
     if pair is None:
         return _value(None, cites, rcept_dates)
     a, y = pair
     return {"value": a.value - y.value, "concept": a.concept, "rcept_no": a.rcept_no,
             "rcept_date": max(rcept_dates[a.rcept_no], rcept_dates[y.rcept_no]).isoformat(), "cite": None,
             "derived": {"op": "subtract", "inputs": [
-                {"role": "annual", **_value(a, cites, rcept_dates)},
-                {"role": "ytd_q3", **_value(y, cites, rcept_dates)}]}}
+                {"role": "annual" if q == 4 else f"ytd_q{q}", **_value(a, cites, rcept_dates)},
+                {"role": f"ytd_q{q - 1}", **_value(y, cites, rcept_dates)}]}}
 
 
 class _Cites:

@@ -283,6 +283,10 @@ def build(path: Path) -> Path:
         q3.fact("dart_OperatingIncomeLoss", op3, date(y, 9, 30), date(y, 7, 1), is_c)
         q3.fact("dart_OperatingIncomeLoss", opy, date(y, 9, 30), date(y, 1, 1), is_c)
     q3.fact("ifrs-full_Assets", 29_500, date(2025, 9, 30), role=bs)
+    # 현금흐름은 누적 값만 싣는다(3개월 값 없음). 상반기 누적은 분기 3개월 값 계산용
+    cfo = "ifrs-full_CashFlowsFromUsedInOperatingActivities"
+    q3.fact(cfo, 9_000, date(2025, 9, 30), date(2025, 1, 1))
+    q3.fact(cfo, 5_500, date(2025, 6, 30), date(2025, 1, 1))
     q3.fact("ifrs-full_Assets", 29_000, date(2024, 12, 31), role=bs)
 
     # SKT 2026 1분기보고서(정정본)

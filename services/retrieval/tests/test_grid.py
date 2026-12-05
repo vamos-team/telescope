@@ -97,3 +97,12 @@ def test_kt_capex_extension_concept_is_consolidated_only(cur) -> None:
     sep = _cells(query_grid(cur, "00190321", ["capex"], basis="separate", max_quarters=40), "capex")
     assert con["2025Q4"]["value"] == 3596
     assert sep["2025Q4"]["value"] is None
+
+
+def test_quarter_without_three_month_fact_is_ytd_difference(cur) -> None:
+    # 현금흐름표처럼 누적 값만 있는 분기: 3분기 3개월 = 3분기 누적 − 상반기 누적
+    ocf = _cells(query_grid(cur, "00159023", ["ocf"], cumulative=False), "ocf")
+    q3 = ocf["2025Q3"]
+    assert q3["value"] == 9_000 - 5_500 and q3["period_type"] == "quarter" and q3["cite"] is None
+    assert [(i["role"], i["value"]) for i in q3["derived"]["inputs"]] == [("ytd_q3", 9_000), ("ytd_q2", 5_500)]
+    assert ocf["2025Q4"]["value"] is None             # 연간 누적이 없으면 계산하지 않는다
