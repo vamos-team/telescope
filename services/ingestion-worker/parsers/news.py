@@ -42,11 +42,18 @@ def _domain_table() -> list[tuple[str, dict]]:
     return sorted(rows, key=lambda r: -len(r[0]))
 
 
+def _host(url: str | None) -> str:
+    return (urlsplit(url or "").hostname or "").lower()
+
+
+def excluded_url(url: str | None) -> bool:
+    host = _host(url)
+    return bool(host) and any(host == d or host.endswith("." + d) for d in sources().get("exclude_domains") or [])
+
+
 def publisher_for_url(url: str | None) -> dict | None:
-    host = (urlsplit(url or "").hostname or "").lower()
-    if not host:
-        return None
-    if any(host == d or host.endswith("." + d) for d in sources().get("exclude_domains") or []):
+    host = _host(url)
+    if not host or excluded_url(url):
         return None
     for domain, pub in _domain_table():
         if host == domain or host.endswith("." + domain):
@@ -208,7 +215,7 @@ def seed_items(path: Path, rel: str) -> list[dict]:
 def selected_item(record: dict, rel: str) -> dict:
     it = record.get("item") or {}
     url = it.get("originallink") or it.get("url") or it.get("link") or ""
-    when = it.get("pubDate") or it.get("publishedAt") or it.get("date") or ""
+    when = it.get("pubDate") or it.get("publishedAt") or ""
     desc = it.get("description") or it.get("summary") or ""
     return {
         "source": "selected", "corp_code": record.get("corp_code"), "query": record.get("query") or "",
@@ -222,6 +229,8 @@ def selected_item(record: dict, rel: str) -> dict:
 
 
 def item_publisher(item: dict) -> dict | None:
+    if excluded_url(item.get("url")) or excluded_url(item.get("source_url")):
+        return None
     return (publisher_for_url(item.get("url")) or publisher_for_url(item.get("source_url"))
             or publisher_for_name(item.get("source_name")))
 
@@ -247,12 +256,19 @@ def match_lookup(raw: bytes, item: dict, days: int = 2) -> str:
     return ""
 
 
-def _meta(doc, *names: str) -> str:
+def _metas(doc, *names: str) -> list[str]:
+    out = []
     for n in names:
-        v = doc.xpath("//meta[@property=$n or @name=$n or @itemprop=$n]/@content", n=n)
-        if v and v[0].strip():
-            return v[0].strip()
-    return ""
+        out += [v.strip() for v in doc.xpath("//meta[@property=$n or @name=$n or @itemprop=$n]/@content", n=n) if v.strip()]
+    return out
+
+
+def _meta(doc, *names: str) -> str:
+    return next(iter(_metas(doc, *names)), "")
+
+
+def _first_time(*raws) -> datetime | None:
+    return next((t for t in map(parse_exact_time, raws) if t is not None), None)
 
 
 def _ld_objects(doc) -> list[dict]:
@@ -330,7 +346,7 @@ def page_fields(raw: bytes, content_type: str = "") -> dict:
         "canonical": (doc.xpath('//link[@rel="canonical"]/@href') or [_meta(doc, "og:url")])[0],
         "image_url": _meta(doc, "og:image", "twitter:image") or (image or ""),
         "author": _meta(doc, "article:author", "author", "dable:author") or (author or ""),
-        "published_at": parse_exact_time(_meta(doc, "article:published_time", "datePublished", "pubdate") or ld.get("datePublished")),
-        "modified_at": parse_exact_time(_meta(doc, "article:modified_time", "dateModified") or ld.get("dateModified")),
+        "published_at": _first_time(*_metas(doc, "article:published_time", "datePublished", "pubdate"), ld.get("datePublished")),
+        "modified_at": _first_time(*_metas(doc, "article:modified_time", "dateModified"), ld.get("dateModified")),
         "body_text": (ld.get("articleBody") or "").strip() or _body(doc),
     }
