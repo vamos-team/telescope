@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { api } from "../../api";
 import { askContext, assumptions, contextNote, questions, review, type Claim, type Review } from "../ai";
-import { LAYOUT, SOURCE_TABS, dashColumnIndices, dashEvidence, dashPeriod, missingOf, panelEvidenceSources, panelOf, tableOf } from "../dashboard";
+import { BROWSE_SECTIONS, SOURCE_TABS, dashColumnIndices, dashEvidence, dashPeriod, missingOf, panelEvidenceSources, panelOf, tableOf, v2PanelId } from "../dashboard";
 import { quarterIndex } from "../period";
 import { checkUpload } from "../validate";
 import { DEFAULT_QUARTER } from "../../stores/canvas";
@@ -164,18 +164,14 @@ it("적재 자료에 없는 칸은 비워 두고 개수를 세며 근거에서 �
   expect(missingOf(panelOf("pl_rev")!)).toBe(0);
 });
 
-it("자료 검색 탭은 둘러보기·공시·뉴스 두 개이고 yoy_heat가 회사 재무 상단에 중복 없이 배치된다", () => {
+it("자료 검색 탭은 둘러보기·공시·뉴스 두 개이고, 둘러보기 요약 섹션에 히트맵이 있고 섹션 사이에 패널이 겹치지 않는다", () => {
   expect(SOURCE_TABS).toEqual([["browse", "둘러보기"], ["docs", "공시·뉴스"]]);
-  expect("dash" in LAYOUT).toBe(false);
-  expect(LAYOUT.finTop).toContain("yoy_heat");
+  expect(BROWSE_SECTIONS.find((s) => s.id === "overview")?.kinds).toContain("yoy_heat");
 
-  const allIds = [
-    ...LAYOUT.finTop,
-    ...Object.values(LAYOUT.fin).flatMap((t) => [...t.y, ...(t.q ?? [])]),
-    ...LAYOUT.insights,
-  ];
-  expect(new Set(allIds).size).toBe(allIds.length);
-  for (const id of allIds) expect(panelOf(id)).toBeDefined();
+  const kinds = BROWSE_SECTIONS.flatMap((s) => [...(s.kinds ?? []), ...(s.tableKind ? [s.tableKind] : [])]);
+  expect(new Set(kinds).size).toBe(kinds.length);
+  const params = { company: "SKT", period: "y", basis: "consolidated", unit: "eok" } as const;
+  for (const k of kinds) expect(panelOf(v2PanelId(k, params))).toBeDefined();
 
   // 히트맵 패널이 회사 재무 탭으로 옮겨진 뒤에도 근거 추출·출처 추적이 유지된다
   const heatEv = dashEvidence("yoy_heat");
@@ -193,4 +189,33 @@ it("정리 글의 IR · AR 절은 공시 원문·잠정실적 문서도 개수�
   expect(note).toContain("IR·AR 2");
   expect(note).toContain("[doc:9901]");
   expect(note).toContain("[doc:9902]");
+});
+
+it("둘러보기 근거: 활동별 현금흐름은 FCF 계열만 fcf로, 산점도 매출은 고른 단위로 환산, KPI 성장률은 단위와 무관", () => {
+  const P = (unit: "eok" | "bil" | "tril") => ({ company: "SKT", period: "y", basis: "consolidated", unit } as const);
+  const cf = dashEvidence(v2PanelId("cf_act", P("eok")));
+  expect(cf.every((e) => e.tag === "fcf")).toBe(true);
+  expect(cf.map((e) => e.label)).toEqual(["FCF"]);
+
+  const revOf = (unit: "eok" | "bil" | "tril") => dashEvidence(v2PanelId("peer_scatter", P(unit))).filter((e) => e.tag === "rev").map((e) => e.value);
+  const eok = revOf("eok"), bil = revOf("bil"), tril = revOf("tril");
+  expect(eok.length).toBeGreaterThan(0);
+  bil.forEach((v, i) => expect(Math.abs(v - eok[i]) / eok[i]).toBeLessThan(0.01));
+  tril.forEach((v, i) => expect(Math.abs(v - eok[i]) / eok[i]).toBeLessThan(0.01));
+
+  const deltas = (unit: "eok" | "bil" | "tril") => {
+    const c = panelOf(v2PanelId("kpis", P(unit)))!.chart();
+    return c.type === "kpis" ? c.items.map((k) => k.d) : [];
+  };
+  expect(deltas("tril")).toEqual(deltas("eok"));
+});
+
+it("연간 인사이트는 고른 표시 단위로 금액을 보여 준다", () => {
+  const P = (unit: "eok" | "tril") => ({ company: "SKT", period: "y", basis: "consolidated", unit } as const);
+  const eok = panelOf(v2PanelId("ins_op", P("eok")))!, tril = panelOf(v2PanelId("ins_op", P("tril")))!;
+  expect(eok.unit).toBe("억원");
+  expect(tril.unit).toBe("조원");
+  const cell = (p: typeof eok) => { const c = p.chart(); return c.type === "table" ? c.rows[0].v[1] : null; };
+  expect(cell(eok)).not.toEqual(cell(tril));
+  expect(tril.sub).toContain("조원");
 });

@@ -214,19 +214,20 @@ const view = computed(() => {
   }
   if (c.type === "treemap") {
     // 1등은 왼쪽 열, 2·3등은 오른쪽 위 행, 나머지는 오른쪽 아래를 나눔 (v01 배치)
-    const items = c.items.filter(([, v]) => ok(v) && v > 0);
-    const W = 420, H = 250, tot = items.reduce((a, x) => a + x[1], 0);
+    // 색은 필터 전 원래 순번으로 붙인다(빠진 항목이 있어도 범례 DashPanel과 같은 색). 다섯째부터는 마지막 색
+    const items = c.items.map(([n, v], i) => ({ n, v, col: c.colors[Math.min(i, c.colors.length - 1)] })).filter((it) => ok(it.v) && it.v > 0);
+    const W = 420, H = 250, tot = items.reduce((a, x) => a + x.v, 0);
     if (!items.length || tot <= 0) return null;
     const [first, ...rest] = items;
-    const box = (x: number, y: number, w: number, h: number, [n, v]: [string, number], col: string) => {
-      E.push({ t: "rect", a: { x: x + 1, y: y + 1, width: Math.max(0, w - 2), height: Math.max(0, h - 2), rx: 4, style: fill(col) }, tip: `${n} ${com(v)}억원 (${(v / tot * 100).toFixed(1)}%)` });
-      if (w > 70 && h > 34) E.push(text(x + 10, y + 20, n, "tw b"), text(x + 10, y + 36, `${(v / tot * 100).toFixed(1)}%`, "tw"));
+    const box = (x: number, y: number, w: number, h: number, it: { n: string; v: number; col: string }) => {
+      E.push({ t: "rect", a: { x: x + 1, y: y + 1, width: Math.max(0, w - 2), height: Math.max(0, h - 2), rx: 4, style: fill(it.col) }, tip: `${it.n} ${com(it.v)}억원 (${(it.v / tot * 100).toFixed(1)}%)` });
+      if (w > 70 && h > 34) E.push(text(x + 10, y + 20, it.n, "tw b"), text(x + 10, y + 36, `${(it.v / tot * 100).toFixed(1)}%`, "tw"));
     };
-    const w0 = W * first[1] / tot; box(0, 0, w0, H, first, c.colors[0]);
-    const rw = W - w0, rt = tot - first[1]; let y = 0;
-    if (rt > 0) rest.slice(0, 2).forEach((it, i) => { const h = H * it[1] / rt; box(w0, y, rw, h, it, c.colors[i + 1]); y += h; });
-    const rem = rest.slice(2), remT = rem.reduce((a, x) => a + x[1], 0); let x = w0;
-    if (remT > 0) rem.forEach((it) => { const ww = rw * it[1] / remT; box(x, y, ww, H - y, it, c.colors[3]); x += ww; });
+    const w0 = W * first.v / tot; box(0, 0, w0, H, first);
+    const rw = W - w0, rt = tot - first.v; let y = 0;
+    if (rt > 0) rest.slice(0, 2).forEach((it) => { const h = H * it.v / rt; box(w0, y, rw, h, it); y += h; });
+    const rem = rest.slice(2), remT = rem.reduce((a, x) => a + x.v, 0); let x = w0;
+    if (remT > 0) rem.forEach((it) => { const ww = rw * it.v / remT; box(x, y, ww, H - y, it); x += ww; });
     return { W, H, E };
   }
   return null;

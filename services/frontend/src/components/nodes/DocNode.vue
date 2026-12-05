@@ -2,7 +2,7 @@
 // IR·AR·뉴스·사내 자료 카드. 내용은 요약본과 핵심 수치(f번호 = 프롬프트의 [doc:ID#f번호])
 // 공시 원문 · IR · 잠정실적은 요약 대신 원문 첫 문장으로 접어 두고, 원문 펼치기로 카드 안에서 페이지 · 섹션 단위 원문을 읽는다(#400)
 import { computed, ref, watch } from "vue";
-import { api, docRceptNo, docTitle, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
+import { api, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
 import { FILING_SYNC_MODE } from "../../sync/config";
@@ -34,21 +34,25 @@ async function loadUnits() {
 }
 watch(() => d.value?.id, loadUnits, { immediate: true });
 const firstLine = computed(() => (units.value[0]?.preview ?? "").trim().split(/(?<=[.!?。])\s|\n/)[0] ?? "");
+// 단위를 빨리 바꾸면 요청이 겹친다: 가장 최근 요청의 성공 · 실패만 화면에 반영한다
+let unitReq = 0;
 async function loadUnit() {
   const u = units.value[cur.value];
   if (!d.value || !u) return;
+  const req = ++unitReq;
   unitSt.value = "loading"; unit.value = null;
   try {
     const got = await api.docUnitText(d.value, u.unitId);
-    if (units.value[cur.value]?.unitId === u.unitId) { unit.value = got; unitSt.value = ""; }
-  } catch { unitSt.value = "error"; }
+    if (req === unitReq) { unit.value = got; unitSt.value = ""; }
+  } catch { if (req === unitReq) unitSt.value = "error"; }
 }
 watch([open, cur], () => { if (open.value) loadUnit(); });
 const unitLabel = (u: DocUnit) => [u.page ? `p.${u.page}` : "", u.title].filter(Boolean).join(" · ") || u.unitId;
 const rceptNo = computed(() => d.value && FILING_SYNC_MODE === "server" ? docRceptNo(d.value) : null);
 const stmtLoading = ref(false);
 const stmtErr = ref("");
-const STMT_ROLES = ["D320000", "D310000", "D210000", "D520000"] as const;
+// 연결 재무제표 코드를 먼저, 연결이 없는 공시는 별도(끝자리 5) 코드로 찾는다
+const STMT_ROLES = ["D320000", "D310000", "D210000", "D520000", "D320005", "D310005", "D210005", "D520005"] as const;
 async function openStatements() {
   if (!rceptNo.value || stmtLoading.value) return;
   stmtLoading.value = true;
@@ -60,7 +64,10 @@ async function openStatements() {
         await api.table(tableId);
         cv.openSource(tableId);
         return;
-      } catch { /* 다음 재무제표 코드 시도 */ }
+      } catch (err) {
+        // 표가 없을 때(404 · 410)만 다음 코드를 찾는다. 연결 · 서버 오류는 부재로 단정하지 않고 다시 시도하게 함
+        if (!isTableMissingError(err)) { stmtErr.value = "재무제표를 불러오지 못했습니다. 다시 시도해 주세요."; return; }
+      }
     }
     stmtErr.value = "이 공시의 재무제표 표가 없습니다.";
   } finally {
@@ -78,7 +85,9 @@ async function openStatements() {
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div v-if="d.img" class="nimg"><img :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="($event.target as HTMLElement).remove()"><span>{{ d.publisher.slice(0, 1) }}</span></div>
     <template v-if="hasSource">
-      <p v-if="!open" class="sum line" :class="{ empty: !firstLine }">{{ firstLine || "…" }}</p>
+      <!-- 원문이 아직 없으면(원문 API 연결 전 등) 요약이 있을 때 요약을, 없으면 … -->
+      <p v-if="!open && !firstLine && summary" class="sum">{{ summary }}</p>
+      <p v-else-if="!open" class="sum line" :class="{ empty: !firstLine }">{{ firstLine || "…" }}</p>
       <div v-else class="srcx nodrag nowheel">
         <div class="srcnav">
           <button type="button" :disabled="cur === 0" aria-label="이전 단위" @click="cur--">‹</button>

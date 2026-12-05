@@ -24,7 +24,9 @@ const legendUnit = computed(() => {
 });
 function hasChartData(x: Chart): boolean {
   switch (x.type) {
-    case "bars": case "lines": case "stack": return x.series.some((s) => s.v.some(Number.isFinite));
+    case "bars": case "lines": return x.series.some((s) => s.v.some(Number.isFinite));
+    // 누적 막대는 SvgChart처럼 열마다 모든 계열 합계를 본다: 합계가 유한한 열이 하나라도 있어야 그림(구성비는 합계가 양수여야 함)
+    case "stack": return x.labels.some((_, i) => { const t = x.series.reduce((a, s) => a + s.v[i], 0); return Number.isFinite(t) && (!x.norm || t > 0); });
     case "combo": return x.bars.some((s) => s.v.some(Number.isFinite));
     case "donut": return x.items.some(([, v]) => Number.isFinite(v) && v > 0);
     case "waterfall": return x.steps.length > 0 && x.steps.every(([, v]) => Number.isFinite(v));

@@ -6,11 +6,11 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed, nextTick } from "vue";
-import { api, companyLabel, defaultFilingVersion, docAfterCutoff, docQuarter, docTitle, filingAfterCutoff, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
+import { api, companyLabel, defaultDocQuarter, defaultFilingVersion, docAfterCutoff, docQuarter, docQuarters, docTitle, filingAfterCutoff, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import { FILING_SYNC_MODE } from "../sync/config";
-import { DISPLAY_UNITS, PEERS, unitLabelOf, type DisplayUnit, type FinPeriod, type Peer } from "../local/dart";
-import { BROWSE_SECTIONS, LAYOUT, SOURCE_TABS, panelOf, v2PanelId, type BrowseParams, type SourceTab, type V2Kind } from "../local/dashboard";
+import { DISPLAY_UNITS, PEERS, unitLabelOf, type DisplayUnit, type FinBasis, type FinPeriod, type Peer } from "../local/dart";
+import { BROWSE_SECTIONS, SOURCE_TABS, panelOf, v2PanelId, type BrowseParams, type SourceTab, type V2Kind } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
 import PeriodPicker from "./PeriodPicker.vue";
@@ -42,6 +42,10 @@ const st = ref<Record<Sec, "" | "loading" | "error">>({ dart: "", irar: "", news
 const browseCo = ref<Peer>((PEERS as readonly string[]).includes(A.focus) ? (A.focus as Peer) : "SKT");
 const browsePeriod = ref<FinPeriod>("y");
 const browseUnit = ref<DisplayUnit>("eok");
+// 연결 · 별도: SKT만 별도 재무 지표가 적재되어 있어 SKT일 때만 고른다(KT · LGU+는 연결). 별도 값이 없는 패널은 빈 값으로 보임
+const browseBasis = ref<FinBasis>("consolidated");
+const SEPARATE_COS: readonly string[] = ["SKT"];
+watch(browseCo, (co) => { if (!SEPARATE_COS.includes(co)) browseBasis.value = "consolidated"; });
 const expandedTables = ref<Record<string, boolean>>({});
 const activeSec = ref<string>(BROWSE_SECTIONS[0].id);
 const pickedPanel = ref<string | null>(null);
@@ -51,11 +55,13 @@ const unitOptions = DISPLAY_UNITS.map((u) => ({ value: u.key, label: u.label }))
 const browseParams = computed<BrowseParams>(() => ({
   company: browseCo.value,
   period: browsePeriod.value,
-  basis: "consolidated",
+  basis: browseBasis.value,
   unit: browseUnit.value,
 }));
 const toggleTable = (k: string) => { expandedTables.value = { ...expandedTables.value, [k]: !expandedTables.value[k] }; };
 const panelId = (kind: V2Kind) => v2PanelId(kind, browseParams.value);
+// 연간 인사이트도 고른 표시 단위로(화면과 캔버스에 같은 단위 포함 ID를 씀)
+const insightIds = computed(() => (["ins_op", "ins_capex"] as const).map(panelId));
 const selectPanel = (id: string, e: MouseEvent) => { if (!inner(e)) pickedPanel.value = id; };
 const headerMid = computed(() => {
   if (sq.value) return "검색 결과";
@@ -93,14 +99,22 @@ const STATEMENT_QUERIES = [["재무상태표", "자산총계"], ["손익계산�
 const STMT_COMPANIES = ["SKT", "KT", "LGU+", "SK브로드밴드"];
 const stmts = ref<SearchResult[]>([]);
 const stmtSt = ref<"" | "loading" | "error">("");
-let stmtLoaded = false;
+const stmtLoaded = ref(false);
+// 일부 요청만 실패하면 받은 표는 보여 주고, 목록 위에 다시 시도를 띄운다(다시 시도한 결과는 table_id로 합침)
+const stmtPartial = ref(false);
 async function loadStatements(force = false) {
-  if (!force && (stmtLoaded || stmtSt.value === "loading")) return;
+  if (!force && (stmtLoaded.value || stmtSt.value === "loading")) return;
   stmtSt.value = "loading";
   try {
     const got = await Promise.allSettled(STMT_COMPANIES.flatMap((co) => STATEMENT_QUERIES.map(([, q]) => api.searchQuestion(`${co} ${q}`))));
     if (got.every((x) => x.status === "rejected")) throw new Error("statements");
     const groups = new Map<string, Map<string, SearchResult>>();
+    for (const r of stmts.value) for (const v of r.versions ?? [r]) {
+      const gKey = `${companyLabel(v.company)}|${filingName(v)}|${v.basis}`;
+      let byId = groups.get(gKey);
+      if (!byId) groups.set(gKey, byId = new Map());
+      byId.set(v.table_id, v);
+    }
     for (const x of got) {
       if (x.status !== "fulfilled") continue;
       for (const r of x.value) {
@@ -120,7 +134,8 @@ async function loadStatements(force = false) {
       merged.push({ ...vers[0], versions: vers });
     }
     stmts.value = merged;
-    stmtLoaded = true;
+    stmtPartial.value = got.some((x) => x.status === "rejected");
+    stmtLoaded.value = !stmtPartial.value;
     stmtSt.value = "";
   } catch { stmtSt.value = "error"; }
 }
@@ -247,7 +262,12 @@ const irarGroups = computed(() => groupDocsByKind(irar.value));
 const DOC_SECS = (["보고서", "IR"] as const).map((label) => ({ label, kinds: DOC_SIDES[label] as readonly Doc["kind"][] }));
 const docSecs = computed(() => DOC_SECS.map((x) => ({ ...x, groups: irarGroups.value.filter((g) => x.kinds.includes(g.doc.kind)) })));
 const docVersionOptions = (g: DocGroup) => g.versions.map((v) => ({ value: v.id, label: docOptLabel(v, g.versions) }));
-const activeDoc = (g: DocGroup) => g.versions.find((v) => v.id === pickedDoc.value[g.key]) ?? g.doc;
+// 보고서 · IR 묶음의 기본 버전: 사용자가 고른 것 → 기준 시점 분기 → 기준 시점 이하 최신 분기 → 최신(공시 표 기본 버전과 같은 규칙)
+const defaultDocVersion = (g: DocGroup) => {
+  const qd = defaultDocQuarter(docQuarters(g.versions), cv.pageQuarter);
+  return g.versions.find((v) => (docQuarter(v) ?? "기타") === qd) ?? g.doc;
+};
+const activeDoc = (g: DocGroup) => g.versions.find((v) => v.id === pickedDoc.value[g.key]) ?? defaultDocVersion(g);
 const pickDoc = (g: DocGroup, id: string) => { pickedDoc.value = { ...pickedDoc.value, [g.key]: id }; };
 const docPeriod = (d: Doc) => docQuarter(d) ?? d.date.slice(2, 7);
 const docOptLabel = (v: Doc, versions: Doc[]) => {
@@ -265,8 +285,10 @@ const docCoOptions = computed(() => {
   const extra = [...present].filter((c) => !CO_ORDER.includes(c)).sort();
   return ["전체", ...ordered, ...extra].map((c) => ({ value: c, label: c }));
 });
-watch(docSide, () => {
-  if (!docCoOptions.value.some((o) => o.value === docCo.value)) docCo.value = "전체";
+// 고른 회사가 새 종류의 목록에 없으면 전체로. 자료를 받는 중에는 목록이 비어 있으므로, 받은 뒤에 판단한다(받는 시점에 따라 선택이 달라지지 않게)
+const sideReady = computed(() => isNews.value || (isStmt.value ? stmtSt.value !== "loading" && (stmtLoaded.value || stmtPartial.value) : browseSt.value !== "loading" && browseLoaded.value));
+watch([docSide, docCoOptions, sideReady], () => {
+  if (sideReady.value && !docCoOptions.value.some((o) => o.value === docCo.value)) docCo.value = "전체";
 });
 const coMatch = (co: string) => docCo.value === "전체" || companyLabel(co) === docCo.value;
 const coRank = (c: string) => { const i = CO_ORDER.indexOf(companyLabel(c)); return i < 0 ? CO_ORDER.length : i; };
@@ -344,6 +366,10 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
           @update:model-value="(v) => browseCo = v as Peer"
         />
         <div class="btool-right">
+          <div v-if="SEPARATE_COS.includes(browseCo)" class="seg unit-seg" role="radiogroup" aria-label="재무 기준 선택">
+            <button type="button" :aria-pressed="browseBasis === 'consolidated'" @click="browseBasis = 'consolidated'">연결</button>
+            <button type="button" :aria-pressed="browseBasis === 'separate'" @click="browseBasis = 'separate'">별도</button>
+          </div>
           <div class="seg unit-seg" role="radiogroup" aria-label="기간 선택">
             <button type="button" :aria-pressed="browsePeriod === 'y'" @click="browsePeriod = 'y'">연간</button>
             <button type="button" :aria-pressed="browsePeriod === 'q'" @click="browsePeriod = 'q'">분기</button>
@@ -453,6 +479,8 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
             </div>
             <p v-else-if="!filteredStmts.length" class="none">{{ `${docCo === "전체" ? "" : docCo + " "}재무제표가 없습니다.` }}</p>
             <div v-else class="ilist">
+              <div v-if="stmtPartial" class="none">일부 회사의 재무제표를 불러오지 못했습니다.
+                <button type="button" class="retry-btn" :disabled="stmtSt === 'loading'" @click="loadStatements(true)">다시 시도</button></div>
               <article v-for="r in filteredStmts" :key="r.table_id" class="irow" :class="{ sel: pickedPanel === `stmt:${r.table_id}` }" v-bind="pk(tablePick(activeResult(r)))" @click="selectPanel(`stmt:${r.table_id}`, $event)">
                 <span class="lk">공시</span>
                 <span class="src" data-src="dart">공시</span>
@@ -480,6 +508,7 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
             </div>
           </template>
           <template v-else-if="isNews">
+            <p v-if="SERVER_DOCS" class="none"><small class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small> 뉴스는 서버 적재 전이라 예시 데이터입니다.</p>
             <div class="news">
               <NewsCard v-for="d in news" :key="d.id" :doc="d" :selected="pickedPanel === `news:${d.id}`" v-bind="pk(docPick(d))" @click="selectPanel(`news:${d.id}`, $event)" />
               <p v-if="!news.length" class="none">맞는 뉴스가 없습니다.</p>
@@ -560,12 +589,12 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
 
           <section id="bsec-insights" data-sec="insights" class="bsec">
             <div class="sech">
-              <h3>연간 인사이트 <small>2025 · {{ LAYOUT.insights.length }}</small></h3>
+              <h3>연간 인사이트 <small>2025 · {{ insightIds.length }}</small></h3>
               <span v-if="browsePeriod === 'q'" class="tag">연간 기준</span>
             </div>
             <div class="dgrid hrow">
               <section
-                v-for="id in LAYOUT.insights"
+                v-for="id in insightIds"
                 :key="id"
                 class="dk icard2"
                 :class="[span(id), { sel: pickedPanel === id }]"

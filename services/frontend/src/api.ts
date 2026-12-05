@@ -304,7 +304,7 @@ export function defaultDocQuarter(qs: string[], pageQuarter?: string): string | 
 export const SOURCE_TEXT_KINDS: Doc["kind"][] = ["dart", "ir", "prelim"];
 const unitLists = new Map<string, Promise<DocUnit[]>>();
 const unitTexts = new Map<string, Promise<DocUnitText>>();
-// 원문 API가 아직 없거나(404 · 405 · 501) 문서 JSON이 없으면 빈 목록 → 카드는 "…"
+// 원문 API가 아직 없거나(404 · 405 · 501) 문서 JSON이 없으면 빈 목록 → 카드는 요약이 있으면 요약, 없으면 "…"
 const noUnits = (err: unknown) => err instanceof SyncError && [404, 405, 501].includes(err.status);
 function docUnits(d: Doc): Promise<DocUnit[]> {
   if (!SOURCE_TEXT_KINDS.includes(d.kind)) return Promise.resolve([]);

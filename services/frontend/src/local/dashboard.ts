@@ -9,7 +9,8 @@ import {
 import { quarterIndex, withinQuarter } from "./period";
 
 export type Fmt = (v: number) => string;
-export interface Series { name: string; v: number[]; c: string; fade?: boolean; bold?: boolean }
+// tag: 근거 개념 태그. 없으면 계열 이름 · 패널 제목에서 찾고, null이면 근거에서 뺀다(예: 활동별 현금흐름의 영업 · 투자 · 재무)
+export interface Series { name: string; v: number[]; c: string; fade?: boolean; bold?: boolean; tag?: string | null }
 export type Chart =
   | { type: "bars"; labels: string[]; series: Series[]; labelLast?: boolean; fmt?: Fmt; axfmt?: Fmt; W?: number; bw?: number }
   | { type: "lines"; labels: string[]; series: Series[]; fmt?: Fmt; axfmt?: Fmt; min?: number; max?: number; ref?: number; refLabel?: string; W?: number; pr?: number }
@@ -17,7 +18,7 @@ export type Chart =
   | { type: "combo"; labels: string[]; bars: Series[]; lines: Series[]; leftFmt?: Fmt; rightFmt?: Fmt; leftAxFmt?: Fmt; rightAxFmt?: Fmt; leftUnit?: string; rightUnit?: string; ref?: number; refLabel?: string; W?: number; bw?: number }
   | { type: "donut"; items: [string, number][]; colors: string[]; centerLabel?: string; centerValue?: string; fmt?: Fmt; period?: string; W?: number }
   | { type: "waterfall"; steps: [string, number, boolean?][]; fmt?: Fmt; axfmt?: Fmt }
-  | { type: "scatter"; points: { n: string; x: number; y: number; r: number; c: string; bold?: boolean }[]; xr: [number, number]; yr: [number, number]; xl: string; yl: string; rFmt?: Fmt }
+  | { type: "scatter"; points: { n: string; x: number; y: number; r: number; c: string; bold?: boolean }[]; xr: [number, number]; yr: [number, number]; xl: string; yl: string; rFmt?: Fmt; rUnit?: string }
   | { type: "hbars"; items: { n: string; v: number; c: string; bold?: boolean }[]; fmt: Fmt; max: number }
   | { type: "treemap"; items: [string, number][]; colors: string[] }
   | { type: "heat"; cols: string[]; rows: { n: string; v: number[]; pct?: boolean }[]; fmt?: Fmt }
@@ -212,7 +213,8 @@ export type V2Kind =
   | "growth_rev_op" | "growth_ni_cfo"
   | "stab_ratios" | "bs_le" | "bs_assets" | "bs_table"
   | "cf_act" | "cash_bridge" | "capex_combo" | "cf_table"
-  | "peer_scatter" | "peer_rev_idx" | "peer_opm" | "peer_op_lines" | "peer_table";
+  | "peer_scatter" | "peer_rev_idx" | "peer_opm" | "peer_op_lines" | "peer_table"
+  | "ins_op" | "ins_capex";
 
 const V2_KINDS = new Set<V2Kind>([
   "kpis", "yoy_heat", "perf_combo", "op_bridge", "pl_table",
@@ -220,6 +222,7 @@ const V2_KINDS = new Set<V2Kind>([
   "stab_ratios", "bs_le", "bs_assets", "bs_table",
   "cf_act", "cash_bridge", "capex_combo", "cf_table",
   "peer_scatter", "peer_rev_idx", "peer_opm", "peer_op_lines", "peer_table",
+  "ins_op", "ins_capex",
 ]);
 
 export interface BrowseSectionMeta {
@@ -300,9 +303,11 @@ function buildV2Panel(id: string): Panel | undefined {
         const mk = (l: string, rawVals: number[], unitStr = uLab, isPct = false) => {
           const vals = isPct ? rawVals : rawVals.map(sc);
           const cur = last(vals), prev = vals[vals.length - 2];
+          // 금액 성장률은 표시 단위로 반올림하기 전 값으로 계산한다(단위를 바꿔도 성장률이 같게)
+          const rawCur = last(rawVals), rawPrev = rawVals[rawVals.length - 2];
           const delta = isPct
             ? (Number.isFinite(cur) && Number.isFinite(prev) ? sgn(cur - prev, 1, "%p") : "—")
-            : (Number.isFinite(cur) && Number.isFinite(prev) && prev > 0 ? sgn(pct(cur, prev)) : "—");
+            : (Number.isFinite(rawCur) && Number.isFinite(rawPrev) && rawPrev > 0 ? sgn(pct(rawCur, rawPrev)) : "—");
           return {
             l,
             tag: p.basis === "separate" ? "별도" : (l === "CapEx" ? "현금흐름표" : "연결"),
@@ -564,10 +569,10 @@ function buildV2Panel(id: string): Panel | undefined {
         return {
           type: "bars", labels: YR, W: 580, bw: 18, fmt: amtFmt, axfmt: amtAxFmt,
           series: [
-            { name: "영업", v: cfoW.map(sc), c: "--s1" },
-            { name: "투자", v: cfiW.map(sc), c: "--s2" },
-            { name: "재무", v: cffW.map(sc), c: "--s3" },
-            { name: "FCF", v: fcfW.map(sc), c: "--s4" },
+            { name: "영업", v: cfoW.map(sc), c: "--s1", tag: null },
+            { name: "투자", v: cfiW.map(sc), c: "--s2", tag: null },
+            { name: "재무", v: cffW.map(sc), c: "--s3", tag: null },
+            { name: "FCF", v: fcfW.map(sc), c: "--s4", tag: "fcf" },
           ],
         };
       },
@@ -642,7 +647,7 @@ function buildV2Panel(id: string): Panel | undefined {
         const ys = pts.map((pt) => pt.y).filter(Number.isFinite);
         const xr: [number, number] = xs.length ? [Math.min(4, Math.floor(Math.min(...xs) - 1)), Math.max(10, Math.ceil(Math.max(...xs) + 1))] : [4, 10];
         const yr: [number, number] = ys.length ? [Math.min(110, Math.floor((Math.min(...ys) - 5) / 10) * 10), Math.max(140, Math.ceil((Math.max(...ys) + 5) / 10) * 10)] : [110, 140];
-        return { type: "scatter", xr, yr, xl: "영업이익률", yl: "부채비율", points: pts, rFmt: (v) => `${amtFmt(v)}${uLab}` };
+        return { type: "scatter", xr, yr, xl: "영업이익률", yl: "부채비율", points: pts, rFmt: (v) => `${amtFmt(v)}${uLab}`, rUnit: uLab };
       },
     };
     case "peer_rev_idx": return {
@@ -696,6 +701,22 @@ function buildV2Panel(id: string): Panel | undefined {
         }),
       }),
     };
+    // 연간 인사이트: 둘러보기 표시 단위를 따른다(기존 ins_op · ins_capex 패널은 억원 그대로 둠, 이미 캔버스에 올린 카드 호환)
+    case "ins_op": case "ins_capex": {
+      const op = kind === "ins_op", [a, b] = op ? [3, 4] : [2, 4];
+      return {
+        id, get title() { return annualInsightTitle(kind, false)!; },
+        sub: (ANNUAL_INSIGHTS.find((x) => x.id === kind)?.ft ?? "").replace("억원", uLab), span: 6, unit: uLab, insight: true,
+        chart: () => ({
+          type: "table", cols: [YR[a], YR[b], "증감"], hl: uLab,
+          rows: PEERS.map((k) => {
+            const w = won(op ? "op" : "capex", YR, k, "consolidated");
+            const d = Number.isFinite(w[a]) && Number.isFinite(w[b]) && w[a] > 0 ? sgn(pct(w[b], w[a])) : "—";
+            return { n: k, b: k === p.company, v: [amtFmt(sc(w[a])), amtFmt(sc(w[b])), d] };
+          }),
+        }),
+      };
+    }
   }
 }
 
@@ -715,26 +736,26 @@ export const LAYOUT = {
 };
 
 // ---------- 패널 → 표 (컨텍스트 글 · 컨텍스트 층 · 근거 줄이 함께 씀) ----------
-interface PanelRow { n: string; v: (number | string | null)[]; unit?: string }
+interface PanelRow { n: string; v: (number | string | null)[]; unit?: string; tag?: string | null }
 export interface PanelTable { cols: string[]; rows: PanelRow[]; unit: string; metrics?: { tag: string; unit: string }[]; period?: string }
 // 없는 값(NaN)은 null: 컨텍스트 · 근거에서 빠지고 표시는 "—"
 const nn = (x: number) => Number.isNaN(x) ? null : +x.toFixed(2);
 export function tableOf(p: Panel): PanelTable {
   const c = p.chart(), u = p.unit;
   switch (c.type) {
-    case "bars": case "lines": case "stack": return { cols: c.labels, rows: c.series.map((s) => ({ n: s.name || p.title.replace(/ \(.*$/, ""), v: s.v.map(nn) })), unit: u };
+    case "bars": case "lines": case "stack": return { cols: c.labels, rows: c.series.map((s) => ({ n: s.name || p.title.replace(/ \(.*$/, ""), v: s.v.map(nn), tag: s.tag })), unit: u };
     case "combo": return {
       cols: c.labels,
       rows: [
-        ...c.bars.map((s) => ({ n: s.name, v: s.v.map(nn), unit: c.leftUnit })),
-        ...c.lines.map((s) => ({ n: s.name, v: s.v.map(nn), unit: c.rightUnit })),
+        ...c.bars.map((s) => ({ n: s.name, v: s.v.map(nn), unit: c.leftUnit, tag: s.tag })),
+        ...c.lines.map((s) => ({ n: s.name, v: s.v.map(nn), unit: c.rightUnit, tag: s.tag })),
       ],
       unit: c.leftUnit ?? u,
     };
     case "donut": return { cols: [c.period ?? "2025"], rows: c.items.map(([n, v]) => ({ n, v: [nn(v)] })), unit: u, period: c.period };
     case "waterfall": return { cols: ["값"], rows: c.steps.map(([n, v]) => ({ n, v: [v] })), unit: u, period: "2025" };
     case "scatter": return { cols: [c.xl, c.yl, "매출"], rows: c.points.map((x) => ({ n: x.n, v: [+x.x.toFixed(1), +x.y.toFixed(1), x.r] })),
-      unit: "", period: "2025", metrics: [{ tag: "opm", unit: "%" }, { tag: "debt_ratio", unit: "%" }, { tag: "rev", unit: "억원" }] };
+      unit: "", period: "2025", metrics: [{ tag: "opm", unit: "%" }, { tag: "debt_ratio", unit: "%" }, { tag: "rev", unit: c.rUnit ?? "억원" }] };
     case "hbars": return { cols: ["2025"], rows: c.items.map((x) => ({ n: x.n, v: [+x.v.toFixed(1)] })), unit: u };
     case "treemap": return { cols: ["2025"], rows: c.items.map(([n, v]) => ({ n, v: [v] })), unit: u };
     case "heat": return { cols: c.cols, rows: c.rows.map((r) => ({ n: r.n, v: r.v.map(nn), unit: r.pct ? "%" : u })), unit: "" };
@@ -830,6 +851,8 @@ function v2PanelQueries(id: string): MetricQuery[] | null {
     case "peer_opm": return [q(["rev", "op"], PEERS, Y25)];
     case "peer_op_lines": return [q(["op"], PEERS, YR)];
     case "peer_table": return [q(["rev", "op", "L", "E", "capex", "cfo", "cfi"], PEERS, Y25)];
+    case "ins_op": return [q(["op"], PEERS, Y24_25)];
+    case "ins_capex": return [q(["capex"], PEERS, Y23_25)];
   }
 }
 
@@ -924,7 +947,8 @@ export function dashEvidence(id: string, cutoff?: number) {
   const cols = dashColumnIndices(t, cutoff);
   return t.rows.flatMap((r) => dashColumns(t, r, cols).flatMap((i) => {
     const col = t.cols[i], raw = r.v[i];
-    const tag = t.metrics?.[i].tag ?? p.evidenceTag ?? tagOf(r.n) ?? tagOf(p.title);
+    // 계열에 태그를 정했으면 그것만 쓴다(null = 근거에서 뺌). 정하지 않았을 때만 이름 · 패널 제목으로 찾는다
+    const tag = t.metrics?.[i].tag ?? (r.tag !== undefined ? r.tag : p.evidenceTag ?? tagOf(r.n) ?? tagOf(p.title));
     if (!tag || typeof raw !== "number") return [];
     const co = CO(r.n), unit = t.metrics?.[i].unit ?? r.unit ?? t.unit;
     const val = unit === "억원" ? +(raw / 10).toFixed(1) : unit === "조원" ? +(raw * 1000).toFixed(1) : raw;
