@@ -36,8 +36,9 @@ def code_ok(line: dict[str, Any], flags: dict[str, bool]) -> bool:
     return not line.get("edited") and flags.get("sameCompany", True)
 
 
-def _table_of(cite: str) -> str:
-    return cite.split("#", 1)[0]
+def _table_of(cite: str, line: dict[str, Any]) -> str:
+    """독립성을 가르는 원본 단위. 대시보드 줄은 조회한 차트(`group`), 나머지는 cite의 `#` 앞(표 ID)이다."""
+    return line.get("group") or cite.split("#", 1)[0]
 
 
 def sufficient(evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]]) -> bool:
@@ -49,7 +50,7 @@ def sufficient(evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]])
         return False
     kinds = {lines[e["cite"]]["source"] for e in evidence}
     compared = any(lines[c].get("change") for c in ok_disclosure)
-    spread = len({(_table_of(c), lines[c].get("period")) for c in ok_disclosure}) >= 2
+    spread = len({(_table_of(c, lines[c]), lines[c].get("period")) for c in ok_disclosure}) >= 2
     return len(kinds) >= 2 or compared or spread
 
 

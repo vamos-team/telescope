@@ -13,6 +13,7 @@ from job_shell.jobs.results import check_result
 
 from analysis import make_analysis_pipeline
 from analysis.nodes.expand import expand
+from analysis.nodes.judge import sufficient
 from analysis.retrieval import FAILED_MESSAGE, METRIC_TAGS, RetrievalClient, chart_source
 from analysis.sources import Sources
 from test_analysis_graph import FakeLLM
@@ -92,7 +93,8 @@ def test_dash_card_becomes_evidence_lines_with_dash_cites():
     line = out["lines"][f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@1]"]
     assert line == {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@1]", "cardId": "x0", "source": "공시", "company": "SKT",
                     "tags": ["rev"], "label": "매출", "period": "2025", "value": 17_940.6, "unit": "십억원",
-                    "edited": False, "text": None, "publishedDate": "2026-03-10", "basis": "연결", "change": None}
+                    "edited": False, "text": None, "publishedDate": "2026-03-10", "basis": "연결", "change": None,
+                    "group": "chart:perf_combo:SKT:y:consolidated"}
     ratio = out["lines"][f"[dash:{PANEL}#{op}%EB%A5%A0@0]"]
     assert (ratio["value"], ratio["unit"], ratio["tags"]) == (10.0, "%", ["op"])
     assert out["cards"]["x0"]["title"] == "대시보드 카드 SKT 매출·영업이익·영업이익률"
@@ -113,9 +115,10 @@ def test_annual_only_panels_are_built_yearly(kind, period):
 
 
 def test_unsupported_panels_are_skipped_without_calling():
-    out, recorder = expand_dash("v2:op_bridge:SKT:y:consolidated:eok", "kpi", "v2:kpis:SKB:y:consolidated:eok", None)
+    out, recorder = expand_dash("v2:op_bridge:SKT:y:consolidated:eok", "kpi", "v2:kpis:SKB:y:consolidated:eok", None,
+                                "v2:perf_combo:SKT:y:consolidated:INVALID")
     assert recorder.calls == []
-    assert out["skipped"] == [{"cardId": f"x{i}", "reason": "DASH_NOT_SUPPORTED"} for i in range(4)]
+    assert out["skipped"] == [{"cardId": f"x{i}", "reason": "DASH_NOT_SUPPORTED"} for i in range(5)]
 
 
 def test_dash_without_chart_source_or_data_version_is_skipped():
@@ -158,3 +161,15 @@ def test_graph_cites_dash_lines_as_evidence():
     [claim] = result["review"]["claims"]
     assert claim["evidence"] and all(e["cite"].startswith(f"[dash:{PANEL}#") for e in claim["evidence"])
     assert all(e["source"] == "공시" and e["publishedDate"] <= "2026-08-31" for e in claim["evidence"])
+
+
+def test_same_chart_in_other_units_is_not_independent_evidence():
+    # 같은 패널을 억원·십억원 카드로 올려도 조회는 같은 차트다. 두 줄을 서로 다른 근거로 세지 않는다
+    out, _ = expand_dash(PANEL, PANEL.replace(":eok", ":bil"))
+    rev = "#%EB%A7%A4%EC%B6%9C@1]"
+    a, b = f"[dash:{PANEL}{rev}", f"[dash:{PANEL.replace(':eok', ':bil')}{rev}"
+    assert out["lines"][a]["value"] == out["lines"][b]["value"]
+    evidence = [{"cite": a, "ok": True}, {"cite": b, "ok": True}]
+    assert sufficient(evidence, out["lines"]) is False
+    # 같은 차트라도 기간이 다르면 퍼진 근거다
+    assert sufficient([*evidence, {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@0]", "ok": True}], out["lines"]) is True

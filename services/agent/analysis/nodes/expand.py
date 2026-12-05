@@ -42,8 +42,9 @@ def _chart_args(panel: Any) -> dict[str, str] | None:
     parts = panel.split(":") if isinstance(panel, str) else []
     if len(parts) != 6 or parts[0] != "v2":
         return None
-    _, kind, company, period, basis, _unit = parts
-    if kind not in CHART_KINDS or company not in CHART_COMPANIES or period not in ("y", "q") or basis not in CHART_BASIS:
+    _, kind, company, period, basis, unit = parts
+    if (kind not in CHART_KINDS or company not in CHART_COMPANIES or period not in ("y", "q") or basis not in CHART_BASIS
+            or unit not in ("eok", "bil", "tril")):
         return None
     return {"kind": kind, "company": company, "period": period if kind in QUARTER_KINDS else "y", "basis": basis,
             "unit": "bil"}
@@ -59,10 +60,12 @@ def _period_end(label: str) -> date:
     return quarter_end(label if "Q" in label else f"{label}Q4")
 
 
-def _dash_lines(card: dict[str, Any], spec: dict[str, Any], as_of: date) -> dict[str, dict[str, Any]]:
+def _dash_lines(card: dict[str, Any], args: dict[str, str], spec: dict[str, Any], as_of: date) -> dict[str, dict[str, Any]]:
     """ChartSpec의 점 → 근거 줄. 값은 retrieval이 계산한 값 그대로다(소수 첫째 자리만 맞춘다).
-    값이 없거나, 접수일이 없거나, 기준 시점 이후 공시·기간인 점은 줄을 만들지 않는다."""
+    값이 없거나, 접수일이 없거나, 기준 시점 이후 공시·기간인 점은 줄을 만들지 않는다.
+    `group`은 실제로 조회한 차트(build_chart 인자)다. 단위·기간 표기만 다른 패널을 독립 근거로 세지 않게 judge가 쓴다."""
     peers = spec["kind"] == "peer_opm"
+    group = "chart:" + ":".join(args[k] for k in ("kind", "company", "period", "basis"))
     out: dict[str, dict[str, Any]] = {}
     for s in spec["series"]:
         # peer_opm은 계열 이름이 회사 이름이고 값은 모두 영업이익률이다
@@ -79,6 +82,7 @@ def _dash_lines(card: dict[str, Any], spec: dict[str, Any], as_of: date) -> dict
                 "tags": list(SERIES_TAGS.get(label, [])), "label": label, "period": period,
                 "value": round(pt["value"], 1), "unit": unit, "edited": False, "text": None,
                 "publishedDate": pt["published_date"], "basis": CHART_BASIS[spec["basis"]], "change": None,
+                "group": group,
             }
     return out
 
@@ -226,7 +230,7 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
                 skipped.append({"cardId": cid, "reason": e.reason})
                 continue
             titles[cid]["title"] = f"대시보드 카드 {spec['title']}"
-            lines.update(_dash_lines(card, spec, as_of))
+            lines.update(_dash_lines(card, args, spec, as_of))
 
     memo_sentences = _memo_sentences(cards, links, titles)
     return {"lines": lines, "cards": titles, "memo_sentences": memo_sentences, "doc_cards": doc_cards,
