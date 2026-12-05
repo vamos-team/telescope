@@ -28,6 +28,7 @@ MAX_PAGES = 500
 MAX_ATTEMPTS = 3
 SLEEP_SECONDS = 0.5
 TIMEOUT_SECONDS = 20
+MAX_BYTES = 5 * 1024 * 1024
 USER_AGENT = "Mozilla/5.0 (compatible; TelescopeNewsCollector/1.0)"
 
 
@@ -74,14 +75,19 @@ def resolved_url(item: dict, raw_dir: Path) -> str:
     if item.get("url"):
         return item["url"]
     path = Path(raw_dir) / naver_news.LINK_SOURCE / str(item.get("corp_code")) / f"{parse.link_key(item)}.json"
-    return parse.match_lookup(path.read_bytes(), item) if path.exists() else ""
+    try:
+        return parse.match_lookup(path.read_bytes(), item) if path.exists() else ""
+    except (OSError, ValueError, AttributeError):
+        log.warning("원문 주소 찾기 결과를 읽지 못해 주소 없음으로 둠: %s", path)
+        return ""
 
 
 def resolve_links(corp_code: str, raw_dir: Path = RAW_DIR, max_lookups: int = MAX_LOOKUPS, creds=None,
                   fetch=naver_news._fetch, sleep: float = naver_news.SLEEP_SECONDS) -> dict:
-    stats = {"saved": 0, "exists": 0, "left": 0}
+    stats = {"saved": 0, "exists": 0, "failed": 0, "left": 0}
     creds = creds or naver_news.credentials()
     if not creds:
+        log.warning("네이버 키가 없어 원문 주소 찾기를 건너뜀: corp=%s", corp_code)
         return {"skipped": "no_credentials"}
     seen = set()
     for item in raw_items(raw_dir, corp_code):
@@ -91,12 +97,16 @@ def resolve_links(corp_code: str, raw_dir: Path = RAW_DIR, max_lookups: int = MA
         if key in seen:
             continue
         seen.add(key)
-        if stats["saved"] >= max_lookups:
+        if stats["saved"] + stats["failed"] >= max_lookups:
             stats["left"] += 1
             continue
-        got = naver_news.lookup_title(item, raw_dir, creds=creds, fetch=fetch)
+        try:
+            got = naver_news.lookup_title(item, raw_dir, creds=creds, fetch=fetch)
+        except (*_FETCH_ERRORS, naver_news.NaverNewsError) as e:
+            log.warning("원문 주소 찾기 실패, 다음 실행에서 다시 찾음: %s (%s)", key, type(e).__name__)
+            got = "failed"
         stats[got] += 1
-        if got == "saved" and sleep:
+        if got != "exists" and sleep:
             time.sleep(sleep)
     return stats
 
@@ -120,7 +130,7 @@ _FETCH_ERRORS = (urllib.error.URLError, OSError, ValueError, http.client.HTTPExc
 def _robots(base: str) -> urllib.robotparser.RobotFileParser | None:
     rp = urllib.robotparser.RobotFileParser(f"{base}/robots.txt")
     try:
-        raw = _fetch(rp.url)[3]
+        raw = _fetch(rp.url, check_robots=False)[3]
     except urllib.error.HTTPError as e:
         if e.code in (401, 403) or e.code >= 500:
             return None
@@ -150,10 +160,40 @@ def _request_url(url: str) -> str:
                        quote(p.query, safe="=&%+:/,;@!$'()*~?"), ""))
 
 
-def _fetch(url: str) -> tuple[int, str, str, bytes]:
+class RedirectBlocked(urllib.error.URLError):
+    pass
+
+
+class PageTooLarge(ValueError):
+    pass
+
+
+def _fetchable(url: str, check_robots: bool) -> bool:
+    if urlsplit(url).scheme not in ("http", "https") or parse.publisher_for_url(url) is None:
+        return False
+    return not check_robots or _allowed(url) is True
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    def __init__(self, check_robots: bool):
+        self.check_robots = check_robots
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _fetchable(newurl, self.check_robots):
+            raise RedirectBlocked(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, _request_url(newurl))
+
+
+_OPENERS = {c: urllib.request.build_opener(_Redirects(c)) for c in (True, False)}
+
+
+def _fetch(url: str, check_robots: bool = True) -> tuple[int, str, str, bytes]:
     req = urllib.request.Request(_request_url(url), headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as r:
-        return r.status, r.geturl(), r.headers.get("Content-Type", ""), r.read()
+    with _OPENERS[check_robots].open(req, timeout=TIMEOUT_SECONDS) as r:
+        raw = r.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise PageTooLarge(url)
+        return r.status, r.geturl(), r.headers.get("Content-Type", ""), raw
 
 
 def _old(raw_dir: Path, url: str) -> dict:

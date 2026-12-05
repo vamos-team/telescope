@@ -40,6 +40,8 @@ def pin(item: dict, corp_code: str, query: str = "", *, raw_dir: Path, fetch_pag
     key = parse.url_key(url)
     if not key:
         raise ValueError("기사 주소가 없습니다")
+    if parse.publisher_for_url(url) is None:
+        raise ValueError("목록 언론사 기사가 아닙니다")
     rel = f"{SELECTED_SOURCE}/{key}.json"
     record = {"source": SELECTED_SOURCE, "corp_code": corp_code, "query": query, "item": item,
               "collected_at": (now or datetime.now(timezone.utc)).isoformat(), "file": rel}
