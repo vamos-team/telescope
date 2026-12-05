@@ -12,7 +12,7 @@
 |---|---|
 | 인증 | 모든 경로(`/health` 제외)에 `X-Internal-Api-Key` 헤더. 없거나 틀리면 `401` [현재] |
 | 응답 포장 | 평평한 JSON. backend의 `ApiResponse`(`data`/`error`) 포장을 쓰지 않는다(계약 2.4) [현재] |
-| 필드 이름 | agent(job-shell)는 camelCase [현재]. retrieval은 snake_case [현재]. 섞지 않고 서비스마다 지금 규칙을 따른다 |
+| 필드 이름 | agent(job-shell)는 camelCase [현재]. retrieval은 화면용 `/internal/v1`이 camelCase, agent용 `/mcp` 도구가 snake_case [현재](3장 표). 섞지 않고 입구마다 지금 규칙을 따른다 |
 | 날짜 | `yyyy-MM-dd` |
 | 금액 | retrieval은 원 단위 원본값과 `unit`을 그대로 준다. agent 결과의 값은 코드가 바꾼 단위(`unit`, 기본 십억원)로 준다. 단위 변환은 코드가 한다(루트 `AGENTS.md` 4장) |
 | 기준 시점 | `asOfDate`(`as_of_date`)보다 늦게 공시·발행된 자료는 어떤 응답에도 넣지 않는다. 걸러서 비어도 다른 범위로 되돌리지 않는다 |
