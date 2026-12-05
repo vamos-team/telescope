@@ -6,8 +6,10 @@ vi.mock("../sync/config", async (orig) => ({ ...(await orig<typeof import("../sy
 vi.mock("../sync/http", async (orig) => ({ ...(await orig<typeof import("../sync/http")>()), ...http }));
 
 import { resetChartSpecs, specRequest } from "../local/chartSpec";
-import { dashCite, dashEvidence, dashPanelColumns, ensurePanelSpec, panelOf, retryPanelSpec, specToChart, tableOf, v2PanelId } from "../local/dashboard";
+import { dashCite, dashEvidence, dashPanelColumns, ensurePanelSpec, panelEvidenceSources, panelOf, retryPanelSpec, specToChart, tableOf, v2PanelId } from "../local/dashboard";
 import { quarterIndex } from "../local/period";
+import { load as loadDart, type DashboardData } from "../local/dart";
+import FIN from "../local/financials.json";
 
 const pt = (value: number | null) => ({ value, cites: value === null ? [] : ["t#r1c1"], publishedDate: "2026-03-10", citesComplete: true });
 const spec = (over: Partial<ChartSpec>): ChartSpec => ({
@@ -132,4 +134,17 @@ it("스펙 패널: 기준 시점 필터는 스펙 점의 접수일, 실패한 �
   // 2025 값은 2026-05-15 접수 → 기준 시점 2026년 1분기면 빠지고, 2분기면 남는다
   expect(dashPanelColumns(id, t, quarterIndex("1Q26"))).toEqual([0]);
   expect(dashPanelColumns(id, t, quarterIndex("2Q26"))).toEqual([0, 1]);
+});
+
+it("성장률 스펙 패널의 근거는 전년 같은 기간 입력 표도 포함한다", async () => {
+  const growth = spec({ kind: "growth_rev_op", chartType: "bars", labels: ["2025"],
+    series: [{ name: "매출 성장률", company: "SKT", format: "percent", mark: "bar", axis: "left", highlight: false, points: [pt(3)] }] });
+  http.fetchChartSpec.mockResolvedValue(growth);
+  loadDart(FIN as unknown as DashboardData);  // 서버 모드 기본은 빈 지표 값. 근거 표를 찾도록 로컬 적재 값을 넣는다
+  const id = v2PanelId("growth_rev_op", { company: "SKT", period: "y", basis: "consolidated", unit: "eok" });
+  ensurePanelSpec(id);
+  await flush();
+  const periods = panelEvidenceSources(id).tables.flatMap((t) => t.periods);
+  expect(periods).toContain("2024");
+  expect(periods).toContain("2025");
 });

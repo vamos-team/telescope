@@ -915,7 +915,11 @@ const PANEL_QUERIES: Record<string, MetricQuery[]> = {
 const loadedSpec = (id: string) => { const x = useServerSpecs() ? specOf(id) : undefined; return typeof x === "object" ? x : undefined; };
 function v2PanelQueries(id: string): MetricQuery[] | null {
   const qs = v2PanelQueriesFixed(id), sp = loadedSpec(id);
-  return qs && sp ? qs.map((mq) => ({ ...mq, periods: sp.labels })) : qs;
+  if (!qs || !sp) return qs;
+  // 성장률은 전년 같은 기간 값도 입력이다(2025Q1 ← 2024Q1). 그 근거 표도 함께 찾는다
+  const yearAgo = (l: string) => `${Number(l.slice(0, 4)) - 1}${l.slice(4)}`;
+  const periods = sp.kind === "growth_rev_op" ? [...new Set([...sp.labels.map(yearAgo), ...sp.labels])] : sp.labels;
+  return qs.map((mq) => ({ ...mq, periods }));
 }
 function v2PanelQueriesFixed(id: string): MetricQuery[] | null {
   const parsed = parseV2PanelId(id);
