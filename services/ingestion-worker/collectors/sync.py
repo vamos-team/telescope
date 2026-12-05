@@ -25,13 +25,13 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_
         stats[name], left[name] = _each(corp_code, raw_dir, key, listing, pending.get(name, []), fetch, source)
     if corp_code in ir_pdf.CORPS:
         stats["ir"] = _collect_ir(corp_code, start, end, raw_dir)
-    stats["market"] = _collect_market(corp_code, end, raw_dir, key)
-    stats["news"] = _collect_news(corp_code, raw_dir)
     stats["pending"] = {k: len(v) for k, v in left.items()} | {"ir": len(stats.get("ir", {}).get("missing", []))}
     if any(left.values()):
         dart_document._write(pending_path, json.dumps(left, ensure_ascii=False).encode("utf-8"))
     elif pending_path.exists():
         pending_path.unlink()
+    stats["market"] = _collect_market(corp_code, end, raw_dir, key)
+    stats["news"] = _collect_news(corp_code, raw_dir)
     return stats
 
 
