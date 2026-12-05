@@ -6,7 +6,7 @@ import data from "./data.json";
 import dashTables from "./dashTables.json";
 import NEWS from "./news.json";
 import { shallowReactive } from "vue";
-import { panelOf, tableOf, dashColumnIndices, dashText, dashEvidence } from "./dashboard";
+import { panelOf, tableOf, dashPanelColumns, dashText, dashEvidence } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
 import { FILING_SYNC_MODE } from "../sync/config";
 import { UNIT_TO_BIL, type SourceTable, type SearchResult, type CompareResult, type CompareLine, type Part, type CanvasEvent, type Doc, type Evidence, type Context, type Analysis } from "../api";
@@ -402,7 +402,7 @@ function compile(w: Workspace, task: string, cutoff?: number) {
   for (const c of cards) {
     const panel = c.kind === "dash" ? panelOf(c.panel!) : undefined;
     if (!panel) continue;
-    const t = tableOf(panel), cols = dashColumnIndices(t, cutoff);
+    const t = tableOf(panel), cols = dashPanelColumns(panel.id, t, cutoff);
     if (!cols.length) continue;
     const unit = t.unit ? ` | 단위 ${t.unit}` : "";
     const title = cols.length < t.cols.length ? panel.title.replace(/ \([^)]*\)$/, "") : panel.title;

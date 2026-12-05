@@ -224,12 +224,24 @@ export async function waitJob(jobId: number, signal?: AbortSignal): Promise<Job>
 }
 
 // 서버 문서는 id가 숫자이고, 준비 전·공용 문서는 summary가 null로 올 수 있다 → 화면 Doc 모양으로 맞춘다
-type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null };
+type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null; documentKey?: string | null };
 const toDoc = (d: ServerDoc): Doc => ({ ...d, id: String(d.id), summary: d.summary ?? "", figures: d.figures ?? [], tags: d.tags ?? [] });
 
 /** GET /documents/{id}: 카드 데이터(Doc 모양). 업로드 문서는 그 캔버스 권한자만 조회. */
 export async function getDocument(id: string | number, signal?: AbortSignal): Promise<Doc> {
   return toDoc(await call<ServerDoc>("GET", `/documents/${id}`, undefined, signal));
+}
+
+// 공용 문서 원문 단위(IR 페이지 · DART 섹션). backend가 파일 저장소의 문서 JSON(units)을 읽어 준다(백엔드 이슈 예정)
+export interface DocUnit { unitId: string; page: number | null; title: string; preview: string }
+export interface DocUnitText { unitId: string; page: number | null; title: string; text: string; tableIds: string[] }
+/** GET /documents/{id}/units: 단위 목록(본문 없이 앞 120자 preview). */
+export async function listDocUnits(id: string, signal?: AbortSignal): Promise<DocUnit[]> {
+  return (await call<DocUnit[]>("GET", `/documents/${id}/units`, undefined, signal)) ?? [];
+}
+/** GET /documents/{id}/units/{unitId}: 단위 하나의 원문. */
+export async function getDocUnit(id: string, unitId: string, signal?: AbortSignal): Promise<DocUnitText> {
+  return call<DocUnitText>("GET", `/documents/${id}/units/${encodeURIComponent(unitId)}`, undefined, signal);
 }
 
 /** GET /documents?kind=&company=&q=: 적재된 공용 문서(공시 원문·IR·잠정실적) 목록·검색. 제목·회사만 찾는다(api-spec 7.3). */

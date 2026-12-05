@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // 원본 표 오버레이: 병합 셀 그대로 렌더링하고, 행 드래그/Shift+클릭으로 범위를 고른다.
 import { ref, watch, computed } from "vue";
-import { api, companyLabel, filingAfterCutoff, isTableMissingError, parseTableTitle, periodLabel, type SearchResult, type SourceTable } from "../api";
+import { api, filingAfterCutoff, isTableMissingError, parseTableTitle, periodLabel, type SearchResult, type SourceTable } from "../api";
 import { useCanvas, type TableCard } from "../stores/canvas";
+import CompanyTag from "./CompanyTag.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 import { canConvertTable, displayUnitLabel, formatRawCell } from "./tableUnit";
 
@@ -121,7 +122,7 @@ function add() {
     <div class="overlay" role="dialog" :aria-label="titleInfo?.name ?? '공시 원본 표'">
       <header>
         <h2 v-if="headerSource && titleInfo" class="ftitle">
-          <span class="co-tag" :data-co="headerSource.company">{{ companyLabel(headerSource.company) }}</span>
+          <CompanyTag :company="headerSource.company" />
           <span class="tt">{{ titleInfo.name }}</span>
           <span v-if="headerSource.basis" class="basis-tag" :data-basis="headerSource.basis">{{ headerSource.basis }}</span>
         </h2>
