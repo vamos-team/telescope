@@ -192,7 +192,7 @@ retrieval에는 입구가 둘 있다. 같은 앱, 같은 조회 코드(`services
 |---|---|
 | `GET /health` | [현재] |
 | 화면용 `/internal/v1/*` | [현재]. `docs/frontend/api-spec.md`를 따른다 |
-| agent용 `/mcp` 도구 5개 | [현재] |
+| agent용 `/mcp` 도구 6개 | [현재] |
 
 - 옛 `/mcp/v1/*` 경로는 없앴다.
 - 동시에 처리하는 MCP 요청 수에 상한(`MCP_MAX_CONCURRENCY`, 기본 8)을 둬서 agent 요청이 몰려도 화면용 입구가 밀리지 않게 한다.
@@ -206,7 +206,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | `X-Internal-Api-Key` | ✓ | 틀리면 `401` |
 | `X-Scope-Job-Id` | ✓ | 작업 ID. 기록용 |
 | `X-Scope-As-Of-Date` | ✓ | `yyyy-MM-dd`. 이 날짜 뒤에 공시·발행된 자료는 어떤 도구에서도 나오지 않는다 |
-| `X-Scope-Data-Version-Id`, `X-Scope-Duckdb-Path` | 함께 | 데이터 판 `{id, duckdbPath}`. 판이 없는 작업은 둘 다 빼고, DuckDB를 읽는 도구(`get_filing_table`, `query_financials`, `get_document_table`)를 부르지 않는다(C4) |
+| `X-Scope-Data-Version-Id`, `X-Scope-Duckdb-Path` | 함께 | 데이터 판 `{id, duckdbPath}`. 판이 없는 작업은 둘 다 빼고, DuckDB를 읽는 도구(`get_filing_table`, `query_financials`, `get_document_table`, `build_chart`)를 부르지 않는다(C4) |
 | `X-Scope-Allowed-Document-Ids` | 문서 도구에 ✓ | 허용 문서 버전 번호(`document_version.id`)를 쉼표로. 빈 값은 허용 문서 0개 |
 | `X-Scope-Allowed-Document-Keys` | 공용 문서가 있으면 ✓ | 공용 문서(공시 원문·IR 자료)만 `번호=doc_version`을 쉼표로. 번호는 허용 목록 안에 있어야 한다 |
 | `X-Scope-Embed` | `search_documents`에 ✓ | 판의 임베딩 모델 `모델@커밋` |
@@ -226,6 +226,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | `search_documents` | 허용 공용 문서에서 질의 벡터와 가까운 조각 | Chroma |
 | `get_document_table` | 공용 문서 안의 원문 표 하나 | 판 DuckDB `doc` 스키마 |
 | `read_uploaded_document` | 올린 자료의 준비 결과(요약·숫자·태그) | 파일 저장소 |
+| `build_chart` | 회사 재무 차트 스펙(ChartSpec v1). 인자·응답은 [visualization.md](visualization.md) 3·5장 | 판 DuckDB |
 
 - 모든 도구는 읽기 전용(`readOnlyHint`)이다.
 - 오류는 MCP 도구 오류이고 본문은 화면용과 같은 `{ "code", "message", ... }` JSON이다(3.8).
@@ -253,7 +254,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | 인자 | 타입 | 필수 | 설명 |
 |---|---|---|---|
 | `corp_code` | string | ✓ | DART 고유번호 또는 회사 이름 |
-| `accounts[]` | string | | 계정 키(`revenue` … `borrowings`, 16개). 비우면 전부 |
+| `accounts[]` | string | | 계정 키(`revenue` … `borrowings`, 20개). 비우면 전부 |
 | `basis` | `consolidated` \| `separate` | | 기본 `consolidated` |
 | `max_quarters` | number | | 1 ~ 40, 기본 12. 기준 시점까지의 최근 분기 |
 | `cumulative` | boolean | | 기본 `true`(손익·현금흐름은 연초부터 누적). `false`면 그 분기 3개월 값 |
