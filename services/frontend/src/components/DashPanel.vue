@@ -2,7 +2,7 @@
 // 대시보드 패널 본문 하나 (자료 검색 화면과 캔버스 대시보드 카드가 함께 씀). 패널 정의는 local/dashboard.ts
 import { computed, watchEffect } from "vue";
 import { finVersion } from "../local/dart";
-import { ensurePanelSpec, panelOf, com, missingOf, noTableCountOf, type Chart, type Series } from "../local/dashboard";
+import { ensurePanelSpec, retryPanelSpec, panelOf, com, missingOf, noTableCountOf, type Chart, type Series } from "../local/dashboard";
 import SvgChart from "./dash/SvgChart.vue";
 
 const props = defineProps<{ panel: string; compact?: boolean }>();
@@ -80,7 +80,7 @@ const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFm
     </table></div>
 
     <p v-else-if="p.state?.() === 'loading'" class="cap empty-chart">차트를 불러오는 중입니다.</p>
-    <p v-else-if="p.state?.() === 'error'" class="cap empty-chart">차트를 불러오지 못했습니다.</p>
+    <p v-else-if="p.state?.() === 'error'" class="cap empty-chart">차트를 불러오지 못했습니다. <button type="button" class="retry" @click.stop="retryPanelSpec(props.panel)">다시 시도</button></p>
     <SvgChart v-else-if="hasChartData(c)" :chart="c" />
     <p v-else class="cap empty-chart">선택한 조건의 공시 데이터가 없습니다.</p>
 

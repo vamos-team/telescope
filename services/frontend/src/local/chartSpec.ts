@@ -50,5 +50,11 @@ export async function ensureChartSpec(id: string, kind: SpecKind, p: SpecParams)
   }
 }
 
+/** 실패한 패널만 다시 요청한다(다시 시도). 받은 스펙·받는 중인 요청은 그대로 둔다 */
+export function retryChartSpec(id: string, kind: SpecKind, p: SpecParams): Promise<void> {
+  if (SPECS.get(id) === "error") SPECS.delete(id);
+  return ensureChartSpec(id, kind, p);
+}
+
 /** 로그인 사용자·데이터 판이 바뀌면 받은 스펙을 비운다 */
 export function resetChartSpecs() { generation++; SPECS.clear(); }

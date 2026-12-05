@@ -992,6 +992,7 @@ svg.dchart .ref{stroke:var(--t-ph);stroke-dasharray:3 3}
 svg.dchart rect:hover,svg.dchart circle:hover{opacity:.82}
 svg.dchart circle.donut-seg{transition:opacity .15s;cursor:default}
 .dpanel .empty-chart{padding:20px 8px;text-align:center;color:var(--t-cap);font-size:12.5px}
+.dpanel .empty-chart .retry{margin-left:6px;border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
 .dkpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .dkpi{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:2px;justify-items:start}
 .dkpi .l{display:flex;align-items:center;gap:6px;width:100%;font-size:13px;color:var(--t-sub)} .dkpi .l svg{margin-left:auto;width:56px;height:28px}

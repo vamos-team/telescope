@@ -6,7 +6,8 @@ vi.mock("../sync/config", async (orig) => ({ ...(await orig<typeof import("../sy
 vi.mock("../sync/http", async (orig) => ({ ...(await orig<typeof import("../sync/http")>()), ...http }));
 
 import { resetChartSpecs, specRequest } from "../local/chartSpec";
-import { dashCite, dashEvidence, ensurePanelSpec, panelOf, specToChart, tableOf, v2PanelId } from "../local/dashboard";
+import { dashCite, dashEvidence, dashPanelColumns, ensurePanelSpec, panelOf, retryPanelSpec, specToChart, tableOf, v2PanelId } from "../local/dashboard";
+import { quarterIndex } from "../local/period";
 
 const pt = (value: number | null) => ({ value, cites: value === null ? [] : ["t#r1c1"], publishedDate: "2026-03-10", citesComplete: true });
 const spec = (over: Partial<ChartSpec>): ChartSpec => ({
@@ -55,6 +56,12 @@ it("hbars: 계열 순서가 순위, highlight 회사는 굵게, 열은 스펙 �
   const t = tableOf({ id: "x", title: "t", sub: "", span: 6, unit: "%", chart: () => c });
   expect(t.cols).toEqual(["2025"]);
   expect(t.rows[2].v).toEqual([null]);
+});
+
+it("kpis: 전년 값은 기간 라벨로 찾고, 빠진 해가 있으면 증감을 비운다", () => {
+  const c = specToChart(spec({ kind: "kpis", chartType: "kpis", labels: ["2023", "2025"],
+    series: [{ name: "매출", company: "SKT", format: "amount", mark: "bar", axis: "left", highlight: false, points: [pt(100), pt(150)] }] }));
+  expect(c.type === "kpis" && c.items[0].d).toBe("2025 · 전년 대비 —");
 });
 
 it("kpis: 표 열 = 기간 전부 + 전년 대비, 비율은 %p 증감", () => {
@@ -107,4 +114,22 @@ it("9종이 아닌 패널은 서버 모드에서도 지금 계산을 쓰고 스�
   ensurePanelSpec(id);
   expect(http.fetchChartSpec).not.toHaveBeenCalled();
   expect(panelOf(id)!.state).toBeUndefined();
+});
+
+it("스펙 패널: 기준 시점 필터는 스펙 점의 접수일, 실패한 패널만 다시 시도한다", async () => {
+  const late = { ...CF_ACT, series: CF_ACT.series.map((s) => ({ ...s, points: [pt(1), { ...pt(2), publishedDate: "2026-05-15" }] })) };
+  http.fetchChartSpec.mockRejectedValueOnce(new Error("503")).mockResolvedValue(late);
+  const id = v2PanelId("cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
+  ensurePanelSpec(id);
+  await flush();
+  expect(panelOf(id)!.state?.()).toBe("error");
+  ensurePanelSpec(id);
+  expect(http.fetchChartSpec).toHaveBeenCalledTimes(1);
+  retryPanelSpec(id);
+  await flush();
+  expect(http.fetchChartSpec).toHaveBeenCalledTimes(2);
+  const t = tableOf(panelOf(id)!);
+  // 2025 값은 2026-05-15 접수 → 기준 시점 2026년 1분기면 빠지고, 2분기면 남는다
+  expect(dashPanelColumns(id, t, quarterIndex("1Q26"))).toEqual([0]);
+  expect(dashPanelColumns(id, t, quarterIndex("2Q26"))).toEqual([0, 1]);
 });

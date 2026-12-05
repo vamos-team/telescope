@@ -7,7 +7,7 @@ import {
   type Peer, type FinBasis, type FinPeriod, type DisplayUnit,
 } from "./dart";
 import { quarterIndex, withinQuarter } from "./period";
-import { ensureChartSpec, isSpecKind, specOf, useServerSpecs, type ChartSpec, type SpecKind } from "./chartSpec";
+import { ensureChartSpec, retryChartSpec, isSpecKind, specOf, useServerSpecs, type ChartSpec, type SpecKind } from "./chartSpec";
 
 export type Fmt = (v: number) => string;
 // tag: 근거 개념 태그. 없으면 계열 이름 · 패널 제목에서 찾고, null이면 근거에서 뺀다(예: 활동별 현금흐름의 영업 · 투자 · 재무)
@@ -291,8 +291,11 @@ export function specToChart(spec: ChartSpec): Chart {
   switch (spec.chartType) {
     case "kpis": {
       const tagOfKpi = (s: ChartSpec["series"][number]) => spec.basis === "separate" ? "별도" : s.name === "CapEx" ? "현금흐름표" : "연결";
+      // 전년 값은 목록 위치가 아니라 기간 라벨로 찾는다(빠진 해가 있으면 증감을 비움). 2025 → 2024, 2025Q3 → 2024Q3
+      const lastLabel = spec.labels[spec.labels.length - 1] ?? "";
+      const prevIdx = spec.labels.indexOf(`${Number(lastLabel.slice(0, 4)) - 1}${lastLabel.slice(4)}`);
       return { type: "kpis", labels, items: spec.series.map((s, i) => {
-        const v = series[i].v, cur = v[v.length - 1] ?? NaN, prev = v[v.length - 2] ?? NaN, pc = isPct(s);
+        const v = series[i].v, cur = v[v.length - 1] ?? NaN, prev = prevIdx < 0 ? NaN : v[prevIdx], pc = isPct(s);
         const delta = pc ? (Number.isFinite(cur) && Number.isFinite(prev) ? sgn(cur - prev, 1, "%p") : "—")
           : (Number.isFinite(cur) && Number.isFinite(prev) && prev > 0 ? sgn(pct(cur, prev)) : "—");
         return { l: s.name, tag: tagOfKpi(s), s: v, raw: cur, unit: pc ? "%" : spec.unitLabel, v: pc ? fp(cur) : amt(cur),
@@ -334,6 +337,12 @@ function buildV2Panel(id: string): Panel | undefined {
   const panel = localV2Panel(id), parsed = parseV2PanelId(id);
   if (!panel || !parsed || !useServerSpecs() || !isSpecKind(parsed.kind)) return panel;
   return specPanel(panel);
+}
+
+/** 실패한 9종 패널 스펙을 다시 요청한다(패널의 다시 시도 버튼) */
+export function retryPanelSpec(id: string): void {
+  const parsed = parseV2PanelId(id);
+  if (parsed && useServerSpecs() && isSpecKind(parsed.kind)) void retryChartSpec(id, parsed.kind as SpecKind, parsed.params);
 }
 
 /** 서버 모드에서 9종 패널이면 스펙을 받아 둔다(패널을 그리는 쪽이 부름). 다른 패널·로컬 모드는 아무것도 안 함 */
@@ -902,7 +911,13 @@ const PANEL_QUERIES: Record<string, MetricQuery[]> = {
   ins_capex: [q(["capex"], PEERS, Y23_25)],
 };
 
+// 받은 스펙이 있으면 근거 조회 기간을 스펙 기간(labels)으로 맞춘다(화면에 보이는 기간의 원본 표가 빠지지 않게)
+const loadedSpec = (id: string) => { const x = useServerSpecs() ? specOf(id) : undefined; return typeof x === "object" ? x : undefined; };
 function v2PanelQueries(id: string): MetricQuery[] | null {
+  const qs = v2PanelQueriesFixed(id), sp = loadedSpec(id);
+  return qs && sp ? qs.map((mq) => ({ ...mq, periods: sp.labels })) : qs;
+}
+function v2PanelQueriesFixed(id: string): MetricQuery[] | null {
   const parsed = parseV2PanelId(id);
   if (!parsed) return null;
   const { kind, params } = parsed;
@@ -1003,6 +1018,15 @@ export const dashColumnIndices = (t: PanelTable, cutoff?: number) =>
 // 패널 값의 원본 공시 접수일을 기간(분기 번호)별로 모은다: 표 ID 앞 8자리, 계산한 값은 입력 표 전부
 function panelSourceDates(id: string): Map<number, string[]> {
   const out = new Map<number, string[]>();
+  // 스펙 패널은 같은 스펙 점의 접수일(publishedDate)로 거른다. 지표 값(GET /dashboard) 요청 성공 여부와 상관없게
+  const sp = loadedSpec(id);
+  if (sp) {
+    sp.labels.forEach((label, i) => {
+      const k = quarterIndex(label), dates = sp.series.flatMap((s) => s.points[i]?.publishedDate ?? []);
+      if (k !== undefined && dates.length) out.set(k, dates);
+    });
+    return out;
+  }
   const queries = PANEL_QUERIES[id] ?? v2PanelQueries(id);
   if (!queries) return out;
   const add = (period: string, tableId: string | null | undefined) => {
