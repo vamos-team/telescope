@@ -21,7 +21,7 @@ class Account:
     key: str
     concepts: tuple[str, ...]
     stock: bool = False
-    company_concepts: tuple[tuple[str, str], ...] = ()     # (고유번호, 개념): 그 회사는 이 개념을 먼저 본다
+    company_concepts: tuple[tuple[str, str, str], ...] = ()  # (고유번호, 기준, 개념): 그 회사·기준은 이 개념을 먼저 본다
 
 
 ACCOUNTS: dict[str, Account] = {a.key: a for a in (
@@ -34,11 +34,13 @@ ACCOUNTS: dict[str, Account] = {a.key: a for a in (
     Account("depreciation", ("ifrs-full_DepreciationExpense", "ifrs-full_DepreciationAndAmortisationExpense",
                              "ifrs-full_AdjustmentsForDepreciationExpense")),
     Account("interest_expense", ("ifrs-full_InterestExpense", "ifrs-full_FinanceCosts")),
+    # 유형자산 감가상각비는 세 회사 모두 주석(유형자산 변동표)에만 있어 cite가 없다. 범위는 회사마다 같다
+    Account("ppe_depreciation", ("ifrs-full_DepreciationPropertyPlantAndEquipment",)),
     Account("ocf", ("ifrs-full_CashFlowsFromUsedInOperatingActivities",)),
     Account("investing_cf", ("ifrs-full_CashFlowsFromUsedInInvestingActivities",)),
     Account("financing_cf", ("ifrs-full_CashFlowsFromUsedInFinancingActivities",)),
     Account("capex", ("ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
-                      "ifrs-full_PurchaseOfPropertyPlantAndEquipment"), company_concepts=((KT, _KT_CAPEX),)),
+                      "ifrs-full_PurchaseOfPropertyPlantAndEquipment"), company_concepts=((KT, "consolidated", _KT_CAPEX),)),
     Account("total_assets", ("ifrs-full_Assets",), stock=True),
     Account("total_liabilities", ("ifrs-full_Liabilities",), stock=True),
     Account("total_equity", ("ifrs-full_Equity",), stock=True),
@@ -75,7 +77,7 @@ def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: st
     quarters = sorted({(f["period_end"].year, _REPORT_QUARTER[f["report_code"]]) for f in filings
                        if f["report_code"] in _REPORT_QUARTER})[-max_quarters:]
 
-    candidates = {k: _candidates(ACCOUNTS[k], corp, same) for k in keys}
+    candidates = {k: _candidates(ACCOUNTS[k], corp, basis, same) for k in keys}
     concepts = sorted({c for cs in candidates.values() for c in cs})
     scope = xbrl.SCOPE_MEMBER[basis]
     by: dict[tuple, list[tuple[_Fact, str]]] = defaultdict(list)
@@ -108,8 +110,9 @@ def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: st
             "quarters": [f"{y}Q{q}" for y, q in quarters], "rows": rows}
 
 
-def _candidates(acc: Account, corp: str, same: dict[str, str]) -> tuple[str, ...]:
-    fixed = tuple(c for co, c in acc.company_concepts if co == corp)
+def _candidates(acc: Account, corp: str, basis: str, same: dict[str, str]) -> tuple[str, ...]:
+    # 화면 지표(metrics.capex)와 같게 KT 확장 개념은 연결에만 쓴다. 별도 현금흐름표는 표준 개념이 있다
+    fixed = tuple(c for co, b, c in acc.company_concepts if co == corp and b == basis)
     own = tuple(c for c, std in same.items() if c.startswith(f"entity{corp}_") and std in acc.concepts)
     return tuple(dict.fromkeys(fixed + acc.concepts + own))
 

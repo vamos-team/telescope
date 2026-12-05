@@ -89,3 +89,11 @@ def test_borrowings_component_alone_is_not_total(cur) -> None:
     rows = query_grid(cur, "00159023", ["borrowings"], max_quarters=4)["rows"]
     q4 = next(r for r in rows if r["quarter"] == "2025Q4")
     assert q4["value"] is None and q4["concept"] is None
+
+
+def test_kt_capex_extension_concept_is_consolidated_only(cur) -> None:
+    # 화면 지표(metrics.capex)와 같게: KT 확장 개념은 연결에만. 별도는 표준 개념만 본다
+    con = _cells(query_grid(cur, "00190321", ["capex"], max_quarters=40), "capex")
+    sep = _cells(query_grid(cur, "00190321", ["capex"], basis="separate", max_quarters=40), "capex")
+    assert con["2025Q4"]["value"] == 3596
+    assert sep["2025Q4"]["value"] is None
