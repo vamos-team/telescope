@@ -185,7 +185,7 @@ def test_validation_error_does_not_echo_input(make_client):
 @pytest.mark.parametrize(
     "path, body",
     [
-        ("document-preparation", {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k"}),
+        ("document-preparation", {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k", "title": "예산서", "publishedDate": "2026-03-02"}),
         ("prediction", PREDICTION_BODY),
     ],
 )
@@ -337,8 +337,8 @@ def test_public_documents_without_data_version_or_embed_are_rejected(make_client
     ("analysis", ANALYSIS_BODY, {**ANALYSIS_BODY, "analysisRunId": "run-2"}),
     ("prediction", PREDICTION_BODY, {**PREDICTION_BODY, "predictionRunId": "pred-2"}),
     # 자료 준비는 문서 버전이 키다. 다시 올린 파일은 새 버전이라 새로 준비한다(#64)
-    ("document-preparation", {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k"},
-     {"documentId": "d1", "documentVersionId": "v2", "fileStorageKey": "k2"}),
+    ("document-preparation", {"documentId": "d1", "documentVersionId": "v1", "fileStorageKey": "k", "title": "예산서", "publishedDate": "2026-03-02"},
+     {"documentId": "d1", "documentVersionId": "v2", "fileStorageKey": "k2", "title": "예산서", "publishedDate": "2026-03-02"}),
 ])
 def test_same_run_returns_the_same_job(make_client, path, body, other):
     client = make_client(ok)

@@ -63,6 +63,67 @@ describe("비교 계산 (D34 · D36)", () => {
     expect(res.unmatched[0].label).toBe("SKT전용항목");
   });
 
+  it("주석 표 차원 행은 rowKey 축 · 멤버로 따로 묶고, 비교·차트 합계는 negated와 무관하게 원본 값을 쓴다(#411, #421)", async () => {
+    const da = "ifrs-full_DepreciationExpense";
+    const bld = `${da}|ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis=ifrs-full_BuildingsMember`;
+    const note = (co: string, all: number, building: number, negAll: boolean): SourceTable => ({
+      table_id: `TEST_${co}:D822105`, rcept_no: "20260318000001", company: co, title: "유형자산", note_no: "15-1",
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"], raw: [],
+      rows: [
+        { r: 0, label: "감가상각비", path: "", grp: "", depth: 0, notes: [], values: [all], acodes: [null], conceptId: da, stdConceptId: da, rowKey: da, negated: negAll },
+        { r: 1, label: "건물", path: "", grp: "", depth: 1, notes: [], values: [building], acodes: [null], conceptId: da, stdConceptId: da, rowKey: bld, negated: true },
+      ],
+    });
+    // SKT는 감가상각비 전체가 negated: true, KT는 negated: false여도 같은 원본 부호로 비교된다
+    cacheTable(note("SKT", 200, 100, true));
+    cacheTable(note("KT", 150, 60, false));
+    const sid = crypto.randomUUID();
+    await api.postEvents(sid, [
+      { type: "add_card", card_id: "c1", table_id: "TEST_SKT:D822105", rows: [0, 1], cols: [0] },
+      { type: "add_card", card_id: "c2", table_id: "TEST_KT:D822105", rows: [0, 1], cols: [0] },
+      { type: "create_compare", card_id: "cmp", sources: ["c1", "c2"] },
+      { type: "create_compare", card_id: "cht", sources: ["c1", "c2"], view: "chart" },
+    ]);
+    const res = await api.compare(sid, "cmp");
+    const chartRes = await api.compare(sid, "cht");
+    expect(res.lines.map((l) => [l.concept_id, l.totals])).toEqual([[da, [20, 15]], [bld, [10, 6]]]);
+    expect(chartRes.lines.map((l) => [l.concept_id, l.totals])).toEqual([[da, [20, 15]], [bld, [10, 6]]]);
+    expect(res.lines[0].values[0]![0].value_bil).toBe(20);
+  });
+
+  it("한 회사 그룹 안에서 negated 행과 일반 행이 함께 합산될 때도 원본 값 기준으로 더한다(#421)", async () => {
+    const exp = "ifrs-full_DepreciationAndAmortisationExpense";
+    const skt: SourceTable = {
+      table_id: "TEST_SKT_MIX:U801300", rcept_no: "20260318000001", company: "SKT", title: "비용 상세", note_no: "7",
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"], raw: [],
+      rows: [
+        { r: 0, label: "유형자산상각", path: "", grp: "", depth: 0, notes: [], values: [120], acodes: [null], conceptId: exp, stdConceptId: exp, rowKey: exp, negated: false },
+        { r: 1, label: "무형자산상각", path: "", grp: "", depth: 0, notes: [], values: [80], acodes: [null], conceptId: exp, stdConceptId: exp, rowKey: exp, negated: true },
+      ],
+    };
+    const kt: SourceTable = {
+      table_id: "TEST_KT_MIX:D822100", rcept_no: "20260318000002", company: "KT", title: "비용 상세", note_no: "12",
+      rcept_date: "2026-03-18", basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"], raw: [],
+      rows: [
+        { r: 0, label: "감가상각비", path: "", grp: "", depth: 0, notes: [], values: [150], acodes: [null], conceptId: exp, stdConceptId: exp, rowKey: exp, negated: true },
+      ],
+    };
+    cacheTable(skt);
+    cacheTable(kt);
+    const sid = crypto.randomUUID();
+    await api.postEvents(sid, [
+      { type: "add_card", card_id: "c1", table_id: skt.table_id, rows: [0, 1], cols: [0] },
+      { type: "add_card", card_id: "c2", table_id: kt.table_id, rows: [0], cols: [0] },
+      { type: "create_compare", card_id: "cmp", sources: ["c1", "c2"] },
+    ]);
+    const res = await api.compare(sid, "cmp");
+    expect(res.lines).toHaveLength(1);
+    expect(res.lines[0].totals).toEqual([20, 15]);
+  });
+
   it("확인 ✓는 cells 일치 시 confirmed, 불일치 시 recheck, 예전 거부(false)는 무시한다", async () => {
     const sid = crypto.randomUUID();
     await api.postEvents(sid, [

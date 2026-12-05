@@ -54,7 +54,7 @@ flowchart LR
 | 포괄손익계산서 | `D4xxxx` | `D410000` | 같음 | 같음 |
 | 현금흐름표 | `D5xxxx` | `D520000` 현금흐름표, 간접법 | 같음 | 같음 |
 | 자본변동표 | `D6xxxx` | `D610000` | 같음 | 같음 |
-| 주석 표 | `D8xxxx` | `D822100` 유형자산, `D825700` 회사의 개요 | 같음. 운영 판에 연결·별도 합쳐 약 7,300개 | 같음 |
+| 주석 표 | `D8xxxx` · `U8xxxx` | `D822100` 유형자산, `D825700` 회사의 개요, `U801300` 선급비용(회사 작성 주석 `{접수번호}:U8xxxx0` · `U8xxxx5`) | 같음. 운영 판에 표준 주석(`D8`) 연결·별도 합쳐 약 7,300개, 회사가 만든 주석(`U8`) 4사 데이터 80개 표 | 같음 |
 | XBRL 없는 공시의 표 | — | SKB 2021~2023년 원문 XML | 공시 문서 → 재무제표 층(`stmt`, `docs/ai/statement-loading.md`) | 운영 판에 아직 없음 |
 
 - 운영 판(`finance-7`)에서 2021~2023년 상반기 공시는 표 묶음(`role_uri`)이 비어 있어 표 카드로 올릴 수 없다(`docs/ai/agent-pipeline.md` G1-b).
@@ -114,8 +114,7 @@ flowchart LR
 
 | 세부 종류 (탭) | 패널 | 수 | 범위 |
 |---|---|---|---|
-| DART | `yoy_heat` (~~`asset`~~ 제외) | 1 | SKT 연결 |
-| 회사 재무 · 맨 위 | `kpis`, `op_bridge`, `peer_scatter`, `cash_bridge`, `capex_ratio` | 5 | SKT 연결, 산점도만 3사 |
+| 회사 재무 · 맨 위 | `kpis`, `op_bridge`, `peer_scatter`, `cash_bridge`, `capex_ratio`, `yoy_heat` (~~`asset`~~ 제외, 기존 `DART` 탭 통합 #386) | 6 | SKT 연결, 산점도만 3사 |
 | 회사 재무 · 손익 | 연간 `pl_rev`, `pl_op`, `pl_opm`, `pl_opex_mix`, `pl_opex_tree`, `pl_table` / 분기 `plq_rev`, `plq_op`, `plq_opm`, `plq_sep` | 10 | SKT 연결, `plq_sep`만 SKT 단독 |
 | 회사 재무 · 재무상태 | `bs_le`, `bs_dr`, `bs_cur`, `bs_assets`, `bs_sep_dr`, `bs_table` | 6 | SKT 연결, `bs_sep_dr`만 단독 |
 | 회사 재무 · 현금흐름 | `cf_act`, `cf_fcf`, `cf_cash`, `cf_table` (~~`cf_dps`~~ 제외) | 4 | SKT 연결 |
@@ -141,12 +140,15 @@ flowchart LR
 
 | 세부 종류 (`kind`) | 내용 | 데이터 | 상태 |
 |---|---|---|---|
-| `ir` | 회사 IR 자료(실적발표 등) | 수집 `collectors/ir_notice.py`·`ir_pdf.py` → 적재 `loaders/ir_documents.py` | 수집·적재 코드 있음. 태그는 빈 목록(`tags: []`) |
-| `ar` | 애널리스트 리포트(쟁점 요약) | 수집 `collectors/naver_research.py` | 수집 코드 있음 |
+| `dart` | DART 공시 원문(사업·분기·반기보고서) | 적재 `loaders/dart_documents.py` → `GET /api/v1/documents` (#366) | 서버 모드 연결(#382·#400). 캔버스 카드는 원문 첫 문장으로 접어 둠(아래 참고). `documentKey`(#399) 접수번호가 있으면 `재무제표 보기`로 공시 표를 엶(연결 → 별도 순) |
+| `ir` | 회사 IR 자료(실적발표 등) | 수집 `collectors/ir_notice.py`·`ir_pdf.py` → 적재 `loaders/ir_documents.py` | 서버 모드 연결(#382·#400). 태그는 빈 목록(`tags: []`) |
+| `prelim` | 잠정실적 공시 | 적재 `loaders/repair.py` → `GET /api/v1/documents` (#366) | 서버 모드 연결(#382·#400). 캔버스 카드는 원문 첫 문장으로 접어 둠(아래 참고) |
+| `ar` | 애널리스트 리포트(쟁점 요약) | 수집 `collectors/naver_research.py` | 수집 코드 있음(서버 미적재) |
 | `news` | 뉴스 기사 | **수집기 없음** (#322) | 화면 목업(`local/news.json`)만 |
 | `internal` | 사용자가 올린 사내 자료(예산안 등) | 업로드 → 자료 준비 작업(요약·수치·태그) | 서버 모드 업로드 동작(#150) |
 
-- 공통 필드: 요약(`summary`), 수치(`figures`: 라벨·값·단위·기간), 태그(`tags`), 발행일(`date`), 출처(`url`).
+- 공통 필드: 요약(`summary`), 수치(`figures`: 라벨·값·단위·기간), 태그(`tags`), 발행일(`date`), 출처(`url`), 공용 문서 키(`documentKey`, #399).
+- 공시 원문·IR·잠정실적 카드는 요약 자리에 원문 첫 문장을 한 줄로 접어 두고(원문이 없으면 요약, 요약도 없으면 `…`), `원문 펼치기`를 누르면 카드 안에서 단위(IR 페이지·DART 섹션)를 골라 원문을 읽는다(#400). 펼침 상태는 보는 사람 화면에만 있고 공동 편집 상태에 넣지 않는다. 원문은 `GET /documents/{id}/units`(backend 추가 예정)에서 받고, 로컬 모드는 예시 요약을 원문 한 단위로 대신한다. `재무제표 보기`는 연결 재무제표 코드를 먼저, 없으면 별도(끝자리 5) 코드로 찾고, 표가 없을 때(404 · 410)만 다음 코드로 넘어가며 연결 · 서버 오류는 "불러오지 못했습니다"로 따로 알린다. 카드 색은 공시 원문 회색, IR·잠정실적·AR 초록, 뉴스 주황, 사내 자료 검정이다.
 
 ### 3.5 `memo` 메모와 메모 3종
 

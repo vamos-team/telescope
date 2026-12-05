@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # 값이 있으면 PIPELINE_MODE와 상관없이 실제로 적재한다(#215). S3_BUCKET이 있으면 새 판을 S3 duckdb/에 올리고
     # 파드 안 판 파일은 지운다. DART API 키는 수집기가 OPENDART_API_KEY로 직접 읽는다
     datasync_data_dir: str | None = None
+    # DuckDB 판을 만드는 폴더. 없으면 <datasync_data_dir>/duckdb. 작업 폴더가 EFS처럼 무작위 쓰기가 느린 저장소일 때
+    # 판(임시 파일·WAL 포함)만 빠른 로컬 디스크에서 만들려고 둔다. 원본·문서는 datasync_data_dir에 그대로 남는다
+    datasync_duckdb_dir: str | None = None
 
     # 실제 파이프라인이 붙기 전까지 쓰는 가짜 구현의 동작
     fake_pipeline_mode: Literal["success", "fail"] = "success"
@@ -61,6 +64,7 @@ class Settings(BaseSettings):
         self.aws_region = self.aws_region or None
         self.file_storage_dir = self.file_storage_dir or None
         self.datasync_data_dir = self.datasync_data_dir or None
+        self.datasync_duckdb_dir = self.datasync_duckdb_dir or None
         if self.s3_bucket is not None and self.aws_region is None:
             raise ValueError("S3_BUCKET이 설정됐지만 AWS_REGION이 비어 있습니다.")
         # 자료 준비 원본 위치(S3_BUCKET 또는 FILE_STORAGE_DIR)는 자료 준비가 등록될 때 확인한다(jobs.registry)

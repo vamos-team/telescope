@@ -28,6 +28,11 @@ def quarter_end(period: str) -> date:
     return date(year, month, calendar.monthrange(year, month)[1])
 
 
+def year_ago(period: str) -> str:
+    """'2026Q1' → '2025Q1'."""
+    return f"{int(period[:4]) - 1}{period[4:]}"
+
+
 def quarter_label(period: str) -> str:
     """'2026Q1' → '1Q26'."""
     return f"{period[-1]}Q{period[2:4]}"

@@ -10,14 +10,20 @@ SEPARATE_MEMBER = "ifrs-full_SeparateMember"
 SCOPE_MEMBER = {"consolidated": CONSOLIDATED_MEMBER, "separate": SEPARATE_MEMBER}
 BASIS_KO = {"consolidated": "연결", "separate": "별도"}
 
-_ROLE_CODE = re.compile(r"role-(D\d{6}[a-z]?)$")
-# 이번 범위: 재무상태표(D2) · 손익계산서(D3) · 포괄손익계산서(D4) · 현금흐름표(D5), 연결(끝 0) · 별도(끝 5).
-# 자본변동표(D6)처럼 차원이 있는 표와 주석(D8)은 뺀다(api-spec 4.2).
+_ROLE_CODE = re.compile(r"role-([DU]\d{6}[a-z]?)$")
+# 재무제표: 재무상태표(D2) · 손익계산서(D3) · 포괄손익계산서(D4) · 현금흐름표(D5), 연결(끝 0) · 별도(끝 5).
+# 주석: 표준 주석(D8)과 회사가 만든 주석(U8) 묶음 중 표시 구조가 있는 것(끝 0 · 5).
+# 'D822100a' · 'U801300a'처럼 끝에 글자가 붙은 묶음은 정의 구조(하위 표의 축)만 있다. 자본변동표(D6)는 뺀다.
 _STATEMENT = re.compile(r"D[2-5]\d{4}[05]")
-_TABLE_ID = re.compile(r"(\d{14}):(D\d{6})")
+_NOTE = re.compile(r"[DU]8\d{4}[05]")
+# '12. 유형자산', '15-1 차입금_사채', '19-1. 담보', 번호가 여럿인 '18, 19 사채 및 차입금' · '18 및 19. …'
+_ONE_NO = r"\d+(?:-\d+)?"
+_NOTE_NO = re.compile(rf"^({_ONE_NO}(?:\s*(?:,|·|및|와|과)\s*{_ONE_NO})*)\.?\s+(.*)$")
+_NOTE_NO_PART = re.compile(_ONE_NO)
+_TABLE_ID = re.compile(r"(\d{14}):([DU]\d{6})")
 _STRUCTURAL = ("Table", "Axis", "Domain", "Member", "LineItems")
 _LABEL_SUFFIX = re.compile(r"\s*\[\s*(구성요소|member|개요|항목|문장영역)\s*\]\s*$", re.I)
-_DEFINITION = re.compile(r"^\[(D\d{6}[a-z]?)\]\s*(.*?)\s*(?:\|.*)?$")
+_DEFINITION = re.compile(r"^\[([DU]\d{6}[a-z]?)\]\s*(.*?)\s*(?:\|.*)?$")
 _BASIS_SUFFIX = re.compile(r"\s*-\s*(연결|별도)\s*$")
 
 
@@ -28,6 +34,10 @@ def role_code(role_uri: str) -> str | None:
 
 def is_statement(code: str | None) -> bool:
     return bool(code and _STATEMENT.fullmatch(code))
+
+
+def is_note(code: str | None) -> bool:
+    return bool(code and _NOTE.fullmatch(code))
 
 
 def basis_of(code: str) -> str:
@@ -55,6 +65,30 @@ def title_of(definition: str) -> str:
     """'[D210000] 재무상태표, 유동/비유동법 - 연결 | Statement …' → '재무상태표, 유동/비유동법'."""
     m = _DEFINITION.match(definition or "")
     return _BASIS_SUFFIX.sub("", m.group(2)).strip() if m else (definition or "")
+
+
+def note_title(definition: str) -> tuple[str | None, str]:
+    """'[D822100] 12. 유형자산 | …' → ('12', '유형자산'), '15-1 차입금_사채' → ('15-1', '차입금_사채'),
+    '18, 19 사채 및 차입금' → ('18, 19', '사채 및 차입금'). 번호가 없으면(예: '특수관계자거래') (None, 제목)."""
+    title = title_of(definition)
+    m = _NOTE_NO.match(title)
+    return (", ".join(note_numbers(m.group(1))), m.group(2)) if m else (None, title)
+
+
+def note_numbers(note_no: str | None) -> list[str]:
+    """'18, 19' → ['18', '19'], '9-1' → ['9-1']."""
+    return _NOTE_NO_PART.findall(note_no or "")
+
+
+def note_matches(note_no: str | None, ref: str) -> bool:
+    """행이 가리키는 번호(ref)가 이 묶음의 번호인지. 원본 번호 하나가 여러 묶음으로 나뉘면('9' → '9-1' · '9-2')
+    모두 걸리고, 묶음 하나에 번호가 여럿이면('18, 19') 어느 번호로도 걸린다. '9-1'은 '9'나 '9-2'에 걸리지 않는다."""
+    return any(n == ref or n.startswith(f"{ref}-") for n in note_numbers(note_no))
+
+
+def negated(preferred_label: str | None) -> bool:
+    """preferred label이 negatedLabel · negatedTerseLabel 등 부호를 뒤집어 보여 주는 자리인지."""
+    return (preferred_label or "").rsplit("/", 1)[-1].startswith("negated")
 
 
 def std_concept(concept: str, same: dict[str, str]) -> str | None:

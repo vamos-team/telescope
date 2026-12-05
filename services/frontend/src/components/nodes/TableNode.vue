@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // 캔버스 위 원본 슬라이스 카드. 원본 값은 store의 SourceTable, 편집은 card.edits 레이어.
 import { computed, ref, watch } from "vue";
-import { api, isTableMissingError, periodLabel, UNIT_TO_BIL, type SourceTable } from "../../api";
+import { api, companyLabel, isTableMissingError, parseTableTitle, periodLabel, shown, type SourceTable } from "../../api";
 import { finVersion } from "../../local/dart";
 import { useCanvas, type TableCard } from "../../stores/canvas";
 import CardMemo from "./CardMemo.vue";
 import { cardStatus } from "../tableCardStatus";
+import { canConvertTable, cellFactor, displayUnitLabel, formatTableCell } from "../tableUnit";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 
@@ -37,9 +38,10 @@ watch(() => card.value?.tableId, async (id) => {
   }
 }, { immediate: true });
 
+// 화면 표시값: negated 행은 부호를 뒤집어 보인다(#411). 저장 · 수정값은 원본 부호
 const val = (r: number, c: number) => {
-  const k = `${r},${c}`;
-  return k in card.value.edits ? card.value.edits[k] : t.value!.rows[r].values[c];
+  const k = `${r},${c}`, row = t.value!.rows[r];
+  return shown(row, k in card.value.edits ? card.value.edits[k] : row.values[c]);
 };
 // 적재 판이 바뀌어 저장한 행이 표에 없을 수 있어 있는 행만 그림
 const rows = computed(() => {
@@ -53,24 +55,24 @@ function cycleSort(key: string | number) {
   else if (s.desc === (key !== "label")) cv.sortCard(card.value.id, key, !s.desc);
   else cv.sortCard(card.value.id, null);
 }
-// 표시 단위: 원본 그대로 또는 십억원 환산 (편집은 원본 단위로 되돌려 저장)
-const factor = computed(() => cv.unit === "bil" && t.value ? UNIT_TO_BIL[t.value.unit] ?? 1 : 1);
-const unitLabel = computed(() => cv.unit === "bil" ? "십억원" : t.value?.unit);
+// 표시 단위: 원본 그대로 또는 십억원 환산 (편집은 원본 단위로 되돌려 저장, 비금액 셀은 환산 제외)
+const titleInfo = computed(() => t.value ? parseTableTitle(t.value.table_id, t.value.title, t.value.title_detail) : null);
+const cardSub = computed(() => t.value && titleInfo.value
+  ? [t.value.basis, titleInfo.value.shortDetail, periodLabel(t.value.period) || t.value.rcept_no].filter(Boolean).join(" · ")
+  : "");
+const unitLabel = computed(() => t.value ? displayUnitLabel(t.value.unit, cv.unit, canConvertTable(t.value)) : "");
 // 값 없는 칸 · 찾지 못한 행 · 옮기지 못한 수정값 (api-spec 8장, 카드 바닥에 따로 표시)
 const status = computed(() => t.value ? cardStatus(t.value, card.value) : { lostRows: 0, lostEdits: 0, missingCells: 0 });
-const fmt = (v: number | null | undefined) => {
-  if (v == null) return "—";
-  const x = Math.abs(v * factor.value), s = cv.unit === "raw" ? x.toLocaleString("ko-KR")
-    : x.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  return v < 0 ? `(${s})` : s;
-};
+const fmt = (r: number, c: number, v: number | null | undefined) =>
+  t.value ? formatTableCell(t.value, r, c, v, cv.unit) : "—";
 const noteId = (n: string) => api.noteTable(t.value!.rcept_no, n);
 function edit(r: number, c: number, e: Event) {
   const s = (e.target as HTMLElement).innerText.trim();
-  if (s === fmt(val(r, c)) || (!s && val(r, c) == null)) return;  // 포커스만 두었다 벗어나면 저장하지 않음 (표시용 반올림이 원본을 바꾸지 않게)
+  if (s === fmt(r, c, val(r, c)) || (!s && val(r, c) == null)) return;  // 포커스만 두었다 벗어나면 저장하지 않음 (표시용 반올림이 원본을 바꾸지 않게)
   const neg = /^\(.*\)$/.test(s) || s.startsWith("-");
   const n = s ? parseFloat(s.replace(/[(),\s-]/g, "")) : null;
-  if (n === null || !Number.isNaN(n)) cv.editCell(card.value.id, r, c, n === null ? null : (neg ? -n : n) / factor.value);
+  const f = t.value ? cellFactor(t.value, r, c, cv.unit) : 1;
+  if (n === null || !Number.isNaN(n)) cv.editCell(card.value.id, r, c, shown(t.value!.rows[r], n === null ? null : (neg ? -n : n) / f));
 }
 </script>
 
@@ -79,7 +81,7 @@ function edit(r: number, c: number, e: Event) {
   <section v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <template v-if="t"><span class="co">공시 {{ t.company }}</span><div class="t"><b>{{ t.title }}</b><small>{{ t.basis }} / {{ periodLabel(t.period) || t.rcept_no }}</small></div>
+      <template v-if="t"><span class="co">공시 {{ companyLabel(t.company) }}</span><div class="t"><b>{{ titleInfo!.name }}</b><small>{{ cardSub }}</small></div>
         <button class="nodrag txt" @click="cv.openSource(card.tableId, [], card.id)" title="원본 표에서 행 고르기">원본</button></template>
       <template v-else><span class="co">공시</span><div class="t"><b>{{ loadErr === "error" ? "조회 실패" : loadErr === "missing" ? "원본 없음" : "공시 표" }}</b><small>{{ card.tableId }}</small></div></template>
       <button v-if="!isPureDashEvidence" class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>
@@ -101,7 +103,7 @@ function edit(r: number, c: number, e: Event) {
               @click="cv.openSource(noteId(n))">주{{ n }}</button></template>
             <button class="rm" @click="cv.removeRow(card.id, r)" aria-label="행 제거">✕</button></td>
           <td v-for="c in card.cols" :key="c" class="v" :class="{ edited: `${r},${c}` in card.edits }" contenteditable
-              :title="`${r},${c}` in card.edits ? '원본: ' + fmt(t.rows[r].values[c]) : ''" @blur="edit(r, c, $event)">{{ fmt(val(r, c)) }}</td>
+              :title="`${r},${c}` in card.edits ? '원본: ' + fmt(r, c, shown(t.rows[r], t.rows[r].values[c])) : ''" @blur="edit(r, c, $event)">{{ fmt(r, c, val(r, c)) }}</td>
         </tr>
       </tbody></table>
     </div>

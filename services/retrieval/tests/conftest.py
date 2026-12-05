@@ -100,6 +100,25 @@ DOC_TABLES = [
     ("ir:skt-2023q4#v12-0", "ir:skt-2023q4@9999aaaa0000", "2024-02-10", "vlm", [["구분", "2023"]]),
 ]
 
+# 정기공시 원문 주석 표(적재 #423이 note_no · note_basis를 붙인 표).
+#   20251114000001  XBRL에 재무제표만 있고 주석이 없는 공시 → 원문 표로 찾는다
+#   20220316000250  XBRL이 없는 공시(filing에도 없다). 2022-05-01에 정정본이 나와 문서 전체에 valid_to가 있다
+#   20260318000001  XBRL 주석이 있는 공시 → 원문 표는 섞지 않는다
+NOTE_DOC_TABLES = [
+    # table_id, rcept_no, published_date, valid_to, note_no, note_basis, origin
+    ("dart:20251114000001#t40", "20251114000001", "2025-11-14", None, "12", "consolidated", "code"),
+    ("dart:20251114000001#t12", "20251114000001", "2025-11-14", None, "12", "consolidated", "code"),
+    ("dart:20251114000001#t41", "20251114000001", "2025-11-14", None, "12-1", "consolidated", "code"),
+    ("dart:20251114000001#t42", "20251114000001", "2025-11-14", None, "12", "separate", "code"),
+    ("dart:20251114000001#t50", "20251114000001", "2025-11-14", None, "17, 18", "consolidated", "code"),
+    ("dart:20251114000001#v8-1", "20251114000001", "2025-11-14", None, "2", "consolidated", "vlm"),
+    ("dart:20251114000001#t3", "20251114000001", "2025-11-14", None, None, None, "code"),
+    ("dart:20220316000250#t9", "20220316000250", "2022-03-16", "2022-05-01", "9", "consolidated", "code"),
+    ("dart:20220316000250#t10", "20220316000250", "2022-03-16", "2022-05-01", "9", "consolidated", "code"),
+    ("dart:20260318000001#t30", "20260318000001", "2026-03-18", None, "12", "consolidated", "code"),
+    ("dart:20260318000001#t31", "20260318000001", "2026-03-18", None, "13", "consolidated", "code"),
+]
+
 
 def _doc_tables(path: Path) -> None:
     con = duckdb.connect(str(path))
@@ -109,13 +128,14 @@ def _doc_tables(path: Path) -> None:
             doc_type VARCHAR, corp_code VARCHAR, rcept_no VARCHAR, period VARCHAR, published_date DATE,
             valid_to DATE, block_id VARCHAR, table_no INTEGER, page INTEGER, section_path VARCHAR[],
             title VARCHAR, unit VARCHAR, origin VARCHAR, xbrl_table_id VARCHAR, parse_status VARCHAR,
-            encoder VARCHAR, n_rows INTEGER, n_cols INTEGER, rows VARCHAR[][], row_labels VARCHAR[]);
+            encoder VARCHAR, n_rows INTEGER, n_cols INTEGER, rows VARCHAR[][], row_labels VARCHAR[],
+            note_no VARCHAR, note_basis VARCHAR);
         CREATE TABLE doc.doc_cell(table_id VARCHAR, r INTEGER, c INTEGER, row_label VARCHAR,
             row_path VARCHAR[], col_path VARCHAR[], text VARCHAR, value DOUBLE, value_base DOUBLE,
             unit VARCHAR, period VARCHAR, src_ref VARCHAR, PRIMARY KEY(table_id, r, c));""")
     for tid, version, published, origin, rows in DOC_TABLES:
         con.execute("""INSERT INTO doc.doc_table VALUES (?, ?, ?, 'IR', '00159023', NULL, '2025Q4', ?, NULL,
-            NULL, 3, 7, ['실적', '사업별'], '사업별 매출', '억원', ?, NULL, 'ok', 'enc-1', ?, 2, ?, ?)""",
+            NULL, 3, 7, ['실적', '사업별'], '사업별 매출', '억원', ?, NULL, 'ok', 'enc-1', ?, 2, ?, ?, NULL, NULL)""",
                     [tid, version, version.split("@")[0], published, origin, len(rows), rows,
                      [r[0] for r in rows]])
         for r, row in enumerate(rows):
@@ -124,6 +144,12 @@ def _doc_tables(path: Path) -> None:
                 con.execute("INSERT INTO doc.doc_cell VALUES (?, ?, ?, ?, [?], [?], ?, ?, ?, '억원', '2025', NULL)",
                             [tid, r, c, row[0], row[0], rows[0][c], text, value,
                              value * 1e8 if value is not None else None])
+    for tid, rcept_no, published, valid_to, no, basis, origin in NOTE_DOC_TABLES:
+        document_key, table_no = tid.split("#")
+        con.execute("""INSERT INTO doc.doc_table VALUES (?, ?, ?, 'DART', '00159023', ?, NULL, ?, ?,
+            NULL, ?, NULL, ['연결재무제표 주석'], ?, '백만원', ?, NULL, 'ok', 'enc-1', 1, 1, [['구분']], ['구분'], ?, ?)""",
+                    [tid, f"{document_key}@0000", document_key, rcept_no, published, valid_to,
+                     int(table_no.lstrip("tv").split("-")[-1]), f"주석 {no} 표", origin, no, basis])
     con.close()
 
 

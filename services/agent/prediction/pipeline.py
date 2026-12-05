@@ -1,5 +1,7 @@
 """PREDICTION(질문) 파이프라인: ① 입력 조립 → ② 예측모델 → ③ 가정 → ④ 신호 보고서 → ⑤ 질문(LLM) → ⑥ 확인.
 
+문장이 우회 기준(BYPASS_MAX_CHUNKS)을 넘으면 ②를 건너뛰고 ④는 빈 신호 보고서(bypass_report)로 둔다.
+
 설계: docs/ai/agent-prediction.md. 재무 수치와 문서 조각은 retrieval이 주는 함수로 받는다(이 모듈은 DuckDB·Chroma를 열지 않는다).
 기준 시점은 JobContext에서만 읽고, 그 이후 자료는 쓰지 않는다. 빈 결과를 전체 자료로 되돌리지 않는다.
 """
@@ -17,13 +19,18 @@ from pydantic import BaseModel, Field
 
 from prediction.questions import LLM, Question, Report, generate_questions
 from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, PredictionInput, PredictionOutput, SourceType
-from prediction.signals import ACCOUNT_NAMES, build_report, llm_view
+from prediction.signals import ACCOUNT_NAMES, build_report, bypass_report, llm_view
 
 log = logging.getLogger(__name__)
 
 RESULT_SCHEMA_VERSION = 1
 # 학습 때 문장 상한. 넘으면 최근 순으로 고르고, 다른 증권사 리포트는 50일 더 오래된 것으로 친다
 MAX_CHUNKS = 160
+# 문장이 이 수를 넘으면 예측모델을 거치지 않고 LLM에 바로 넘긴다(PREDICTION_BYPASS_MAX_CHUNKS, 기본 MAX_CHUNKS)
+BYPASS_MAX_CHUNKS = MAX_CHUNKS
+# 우회 때 LLM에 넘기는 문장 상한. 실제 IR 문장·표 행이 평균 60자 안팎이라 400개면 약 2만 4천 자다
+# ponytail: 문장 수 상한. 문장 길이가 크게 늘면 글자 수 예산으로 바꾼다
+LLM_MAX_CHUNKS = 400
 REPORT_OTHER_PENALTY_DAYS = 50
 
 Predict = Callable[[PredictionInput], PredictionOutput]
@@ -50,6 +57,9 @@ class DocChunk(BaseModel):
     published_date: date
     text: str = Field(min_length=1)
     values: list[str] | None = None
+    # LLM·인용 가능 목록에 넘길 글. 표 행은 항목·열(분기)·단위를 값에 붙인다(예: "영업이익 4Q24 2,400억원").
+    # 없으면 text와 values를 이어 쓴다. 모델 입력(text·values)은 학습 때 형태 그대로 둔다
+    cite_text: str | None = None
 
 
 class Fetched(NamedTuple):
@@ -94,7 +104,7 @@ class Target:
 TAG_ACCOUNT = {"rev": "revenue", "opi": "op_income", "ni": "net_income", "da": "depreciation", "capex": "capex"}
 DEFAULT_ASSUMPTION_TAGS = ("rev", "opi", "da")
 # 주장 근거의 출처 → 모델 문장 종류. 공시 표는 재무 격자에 이미 있고, 사내 자료는 모델 학습에 없던 종류라 넣지 않는다
-EVIDENCE_SOURCE_TYPE: dict[str, SourceType] = {"IR": "IR", "뉴스": "NEWS", "리포트": "REPORT_OTHER"}
+EVIDENCE_SOURCE_TYPE: dict[str, SourceType] = {"IR": "IR", "뉴스": "NEWS", "AR": "REPORT_OTHER"}
 # 지금 공급원이 없어 늘 빠지는 입력(agent-pipeline.md 4.5)
 MISSING_INPUTS = ["주가", "직전 리포트", "잠정실적"]
 NO_TEXT_MESSAGE = "기준 시점 이전 IR·뉴스 문장이 없어 질문을 만들 수 없습니다."
@@ -163,7 +173,7 @@ def review_cites(
             continue
         d = published_on(published, as_of)
         prev = out.get(cite)
-        out[cite] = ReviewCite(f"{prev.text} {text or ''}" if prev else (text or ""), max(d, prev.published_date) if prev else d)
+        out[cite] = ReviewCite(f"{prev.text}\n{text or ''}" if prev else (text or ""), max(d, prev.published_date) if prev else d)
     return out, claims, dropped, outside
 
 
@@ -180,13 +190,13 @@ def bn(value_won: float) -> float:
 # ---------- ① 입력 조립
 
 
-def select_chunks(model_chunks: list[dict[str, Any]], as_of: date) -> list[dict[str, Any]]:
-    """상한을 넘는 문장 중 최근 것부터 MAX_CHUNKS개. 학습 때 규칙(jupeter_v1/dataset.py)과 같다."""
+def select_chunks(model_chunks: list[dict[str, Any]], as_of: date, limit: int = MAX_CHUNKS) -> list[dict[str, Any]]:
+    """상한을 넘는 문장 중 최근 것부터 limit개. 학습 때 규칙(jupeter_v1/dataset.py)과 같다."""
     def age(c: dict[str, Any]) -> int:
         days = (as_of - c["published_date"]).days
         return days + REPORT_OTHER_PENALTY_DAYS if c["source_type"] == "REPORT_OTHER" else days
 
-    return sorted(model_chunks, key=age)[:MAX_CHUNKS]
+    return sorted(model_chunks, key=age)[:limit]
 
 
 @dataclass
@@ -196,6 +206,8 @@ class Assembled:
     rows: dict[tuple[str, str], FinRow]  # (계정, 분기) → 격자에 넣은 수치
     warnings: list[str]
     dropped_docs: int = 0
+    bypassed: bool = False  # 문장이 우회 기준을 넘어 예측모델을 거치지 않는다. chunks는 LLM 상한까지 남긴 것이다
+    candidates: int = 0  # 자르기 전 후보 문장 수
 
 
 def assemble(
@@ -205,6 +217,7 @@ def assemble(
     rows: list[FinRow],
     docs: list[DocChunk],
     target: Target,
+    bypass_max_chunks: int = BYPASS_MAX_CHUNKS,
 ) -> Assembled:
     as_of = ctx.as_of_date
     if as_of is None:
@@ -243,22 +256,31 @@ def assemble(
         warnings.append(f"허용 문서 밖의 문서 조각 {len(outside)}개를 뺐습니다")
     candidates += [d for d in docs if allowed_doc_cite(d.cite, ctx.allowed_document_version_ids)]
     chunks: dict[str, dict[str, Any]] = {}
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
     model_chunks = []
     for d in candidates:
-        if d.published_date > as_of or (d.cite, d.text) in seen:
+        # 표 행은 항목명이 같아도(3Q24 등) 값이 다르면 다른 문장이다. IR 문서는 cite가 문서마다 하나다
+        key = (d.cite, d.text, tuple(d.values or ()))
+        if d.published_date > as_of or key in seen:
             continue
-        seen.add((d.cite, d.text))
+        seen.add(key)
         cid = f"c_{len(model_chunks) + 1:03d}"
-        chunks[cid] = {"cite": d.cite, "text": d.text}
+        # LLM·인용 가능 목록에는 표 행의 값까지 붙여 넘긴다. 항목명만 가면 값을 쓸 수도, 숫자 확인을 통과할 수도 없다
+        chunks[cid] = {"cite": d.cite, "text": d.cite_text or " ".join([d.text, *(d.values or [])])}
         model_chunks.append({"chunk_id": cid, "source_type": d.source_type, "published_date": d.published_date,
                              "text": d.text, "values": d.values})
     # 최소 입력은 표(재무 격자) 하나와 글 하나다(모델 담당 합의). 글이 없으면 실패시키고 다른 자료로 채우지 않는다
     if not model_chunks:
         raise PipelineError(NO_TEXT_MESSAGE)
-    if len(model_chunks) > MAX_CHUNKS:
-        warnings.append(f"문장 {len(model_chunks)}개 중 {MAX_CHUNKS}개만 모델에 들어갑니다")
-        model_chunks = select_chunks(model_chunks, as_of)
+    candidates = len(model_chunks)
+    bypassed = candidates > bypass_max_chunks
+    # 우회하면 LLM 상한, 아니면 모델 학습 상한까지만 남긴다
+    limit = LLM_MAX_CHUNKS if bypassed else MAX_CHUNKS
+    if bypassed:
+        warnings.append(f"근거 문장 {len(model_chunks)}개가 기준 {bypass_max_chunks}개를 넘어 예측모델을 거치지 않고 질문을 만들었습니다")
+    if len(model_chunks) > limit:
+        warnings.append(f"문장 {len(model_chunks)}개 중 {limit}개만 {'LLM' if bypassed else '모델'}에 들어갑니다")
+        model_chunks = select_chunks(model_chunks, as_of, limit)
         chunks = {c["chunk_id"]: chunks[c["chunk_id"]] for c in model_chunks}
 
     inp = PredictionInput.model_validate({
@@ -271,7 +293,7 @@ def assemble(
         # 기준 시점이 분기 말일이라 그 분기 실적이 아직 없다(agent-pipeline.md 4.2 (가))
         "lever": {"mode": "EARN_PREVIEW"},
     })
-    return Assembled(inp, chunks, picked, warnings, len(outside))
+    return Assembled(inp, chunks, picked, warnings, len(outside), bypassed, candidates)
 
 
 # ---------- ③ 가정
@@ -322,11 +344,55 @@ _DIR_AFTER_RE = re.compile(r"[^\d,.;·)\n]{0,12}")
 _AFTER_CUT_RE = re.compile(r"지만|으나|반면|는데|에도|면서")
 # 숫자 앞은 같은 절만 본다. 문장부호와 대조 연결어(에도·지만·으나·는데·면서) 뒤부터, 20자
 _CLAUSE_CUT_RE = re.compile(r"[\d,.;·(\n]|에도|지만|으나|는데|면서")
+# 숫자 뒤 기간을 찾을 때 넘지 않는 곳. 괄호 안 기간(2,400억원(4Q24))은 같은 숫자의 기간이다
+_PERIOD_AFTER_CUT_RE = re.compile(r"[\d,.;·\n]|에도|지만|으나|는데|면서|반면")
 _NEG = {"-", "−", "△"}
 CONFLICT = "!"  # 명시 부호와 바로 뒤 증감 표현이 반대(-12.9% 증가). 어떤 근거와도 맞지 않는다
 
-# (방향 +/-/!, 값, 단위, 방향이 명시 부호인지). 글에 없으면 None
-Num = tuple[str | None, float, str | None, bool]
+# 숫자 바로 앞 기간(연도, 분기). 모르는 칸은 None
+Period = tuple[int | None, int | None] | None
+# (방향 +/-/!, 값, 단위, 방향이 명시 부호인지, 기간). 글에 없으면 None
+Num = tuple[str | None, float, str | None, bool, Period]
+# 기간 표기와 숫자 사이 최대 글자 수("4Q25 영업이익 2,400억원")
+_PERIOD_SPAN = 20
+_PERIOD_MARK = "\x00"
+
+
+def _period_key(token: str) -> Period:
+    """기간 표기 → (연도, 분기). 날짜(2026-03-18)는 기간으로 보지 않는다."""
+    t = token.replace(" ", "")
+    if m := re.fullmatch(r"(\d{4})Q([1-4])", t):
+        return int(m[1]), int(m[2])
+    if m := re.fullmatch(r"([1-4])Q(\d{2})", t):
+        return 2000 + int(m[2]), int(m[1])
+    if m := re.fullmatch(r"(\d{2}|\d{4})년", t):
+        return (int(m[1]) if len(m[1]) == 4 else 2000 + int(m[1])), None
+    if m := re.fullmatch(r"([1-4])분기", t):
+        return None, int(m[1])
+    return None
+
+
+def _mark_periods(text: str) -> tuple[str, list[tuple[int, Period]]]:
+    """기간 표기를 한 칸으로 지우고(예전과 같은 글), 지운 자리와 기간을 돌려준다.
+
+    붙어 있는 연도·분기(2025년 4분기)는 하나로 합친다.
+    """
+    keys = [_period_key(m.group()) for m in _PERIOD_RE.finditer(text)]
+    marked = re.sub(f" ?{_PERIOD_MARK} ?", _PERIOD_MARK, _HSPACE_RE.sub(" ", _PERIOD_RE.sub(_PERIOD_MARK, text)))
+    spots: list[tuple[int, Period]] = []
+    for pos, key in zip((i for i, ch in enumerate(marked) if ch == _PERIOD_MARK), keys):
+        if spots and spots[-1][0] >= pos - 2 and spots[-1][1] and key:
+            prev = spots.pop()[1]
+            key = (key[0] or prev[0], key[1] or prev[1])
+        spots.append((pos, key))
+    return marked.replace(_PERIOD_MARK, " "), spots
+
+
+def _same_period(p: Period, ap: Period) -> bool:
+    """글과 근거 모두 기간을 적었으면 연도·분기 중 양쪽에 있는 칸이 같아야 한다."""
+    if p is None or ap is None:
+        return True
+    return all(a is None or b is None or a == b for a, b in zip(p, ap))
 
 
 def _unit(rest: str) -> tuple[str | None, int]:
@@ -361,10 +427,22 @@ def numbers(text: str) -> set[Num]:
 
     방향: 명시 부호가 먼저다. 바로 뒤 증감 표현이 부호와 반대면 CONFLICT다.
     부호가 없으면 숫자 뒤 증감 표현, 없으면 같은 절 안 숫자 앞의 증감 표현(증가해 12.9%)을 쓴다.
+    기간: 숫자 바로 앞(20자 안, 사이에 다른 숫자 없음)의 기간 표기(4Q25, 2025Q4, 2025년 4분기).
+    앞에 없으면 같은 절 안 숫자 뒤(20자 안, 쉼표·마침표·대조 연결어를 넘지 않음)의 기간
+    ("2,400억원을 기록한 4Q25").
     """
-    text = _HSPACE_RE.sub(" ", _PERIOD_RE.sub(" ", text))
+    text, spots = _mark_periods(text)
     out: set[Num] = set()
-    for m in _NUM_RE.finditer(text):
+    matches = list(_NUM_RE.finditer(text))
+    for i, m in enumerate(matches):
+        prev_end = matches[i - 1].end() if i else 0
+        # 매치는 숫자 앞 공백부터 잡힐 수 있어 숫자 자체(그룹 4)의 시작으로 본다
+        period = next((k for pos, k in reversed(spots)
+                       if prev_end <= pos < m.start(4) and m.start(4) - pos <= _PERIOD_SPAN), None)
+        if period is None:
+            period = next((k for pos, k in spots
+                           if m.end() <= pos and pos - m.end() <= _PERIOD_SPAN
+                           and not _PERIOD_AFTER_CUT_RE.search(text[m.end():pos])), None)
         sign1, currency, sign2, value = m.groups()
         sign = sign1 or sign2
         rest = text[m.end():]
@@ -379,7 +457,7 @@ def numbers(text: str) -> set[Num]:
             before = text[: m.start()]
             cut = max((c.end() for c in _CLAUSE_CUT_RE.finditer(before)), default=0)
             direction = after or _word_direction(before[cut:][-20:], last=True)
-        out.add((direction, float(value.replace(",", "")), unit, explicit))
+        out.add((direction, float(value.replace(",", "")), unit, explicit, period))
     return out
 
 
@@ -400,12 +478,14 @@ def unsupported(text: str, allowed: set[Num]) -> bool:
     값이 같아야 한다. 글과 근거 모두 방향이 있으면 같아야 하고(-12.9% ↔ 12.9% 감소·감소해 12.9%는 같음,
     12.9% 증가·증가해 12.9%는 다름), 부호와 증감 표현이 서로 반대인 글(-12.9% 증가)은 늘 걸린다.
     부호 없는 근거(양수)에 명시적 음수(-590.7)를 쓰면 다르다.
+    글과 근거 모두 숫자 앞에 기간을 적었으면 같아야 한다(근거 "4Q24 2,400억원"으로 "4Q25 2,400억원"을 쓸 수 없다).
     글에 단위를 쓰면 근거의 단위 전체와 같아야 한다(모르는 단위·띄어 쓴 단위·앞에 붙은 통화 기호도 단위로 본다).
     ponytail: 단위 환산은 하지 않는다(590.7십억원 ≠ 5,907억원). 근거와 같은 단위로 쓰게 프롬프트가 지시한다.
     """
     return any(
-        not any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) for ad, av, au, _ in allowed)
-        for d, v, u, ex in numbers(text)
+        not any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) and _same_period(p, ap)
+                for ad, av, au, _, ap in allowed)
+        for d, v, u, ex, p in numbers(text)
     )
 
 
@@ -476,6 +556,7 @@ def run_prediction(
     doc_source: DocSource,
     target: Target | None = None,
     assumption_tags: tuple[str, ...] = DEFAULT_ASSUMPTION_TAGS,
+    bypass_max_chunks: int = BYPASS_MAX_CHUNKS,
 ) -> dict[str, Any]:
     target = target or Target.from_env()
     if ctx.as_of_date is None:
@@ -487,36 +568,39 @@ def run_prediction(
 
     rows, fin_warnings = _unpack(fin_source(ctx, data_version))
     docs, doc_warnings = _unpack(doc_source(ctx, payload.get("allowed_documents", []), claims))
-    a = assemble(ctx, claims, reviewed, rows, docs, target)
+    a = assemble(ctx, claims, reviewed, rows, docs, target, bypass_max_chunks)
     a.warnings.extend(fin_warnings + doc_warnings)
     if dropped_review:
         a.warnings.append(f"발행일이 없거나 기준 시점 뒤인 검토 근거 {dropped_review}개를 뺐습니다")
     if outside_review:
         a.warnings.append(f"허용 문서 밖의 검토 근거 {outside_review}개를 뺐습니다")
 
-    try:
-        out = predict(a.inp)
-    except PipelineError:
-        raise
-    except Exception:
-        log.exception("예측모델 실행 실패")
-        raise PipelineError("예측 모델을 실행하지 못했습니다.") from None
-
-    # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(agent-prediction.md 3.8)
-    cell_cites = {k: r.cite for k, r in a.rows.items() if r.cite in reviewed}
-    signals = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
+    if a.bypassed:
+        signals = bypass_report(backend, MISSING_INPUTS, a.candidates, bypass_max_chunks)
+    else:
+        try:
+            out = predict(a.inp)
+        except PipelineError:
+            raise
+        except Exception:
+            log.exception("예측모델 실행 실패")
+            raise PipelineError("예측 모델을 실행하지 못했습니다.") from None
+        # 재무 칸은 검토 결과에 같은 cite가 있을 때만 근거가 된다(agent-prediction.md 3.8)
+        cell_cites = {k: r.cite for k, r in a.rows.items() if r.cite in reviewed}
+        signals = build_report(out, a.chunks, cell_cites, backend, MISSING_INPUTS)
     assumptions, assume_warnings = build_assumptions(a.rows, assumption_tags, reviewed)
 
-    # 인용할 수 있는 근거: 검토 결과의 cite + 모델에 넣은 허용 문서 조각. 모두 발행일이 기준 시점 이하다
+    # 인용할 수 있는 근거: 검토 결과의 cite + 모델에 넣은 허용 문서 조각. 모두 발행일이 기준 시점 이하다.
+    # 같은 cite의 근거끼리는 줄을 바꿔 잇는다. 숫자 확인이 앞 근거의 숫자에 뒤 근거의 기간을 붙이지 않게 한다
     citable = {cite: rc.text for cite, rc in reviewed.items()}
     for x in assumptions:
-        citable[x["cite"]] += f" {x['name']} {x['period']} {x['value']}십억원"
+        citable[x["cite"]] += f"\n{x['name']} {x['period']} {x['value']}십억원"
     # 검토에 이미 있는 cite라도 모델에 넣은 문서 조각의 본문을 합친다(신호가 그 본문의 숫자를 가리킬 수 있다).
     # 검토 근거 문장과 완전히 같은 조각만 건너뛴다. 부분 문자열로 비교하면 180% 안의 80%가 빠진다
     labels = {(e.get("cite"), e.get("label")) for c in claims for e in c["evidence"]}
     for ch in a.chunks.values():
         if (ch["cite"], ch["text"]) not in labels:
-            citable[ch["cite"]] = f"{citable.get(ch['cite'], '')} {ch['text']}".strip()
+            citable[ch["cite"]] = f"{citable.get(ch['cite'], '')}\n{ch['text']}".strip()
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),

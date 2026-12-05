@@ -14,11 +14,11 @@
 ```json
 {
   "userInput": "AI DC 투자 회수 기간을 중점으로 봐 주세요",
-  "claim": { "id": "m3.0", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다", "source": "사용자 주장", "company": "SKT", "tags": ["da", "ai_dc"] },
+  "claim": { "id": "m3.0", "text": "AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다", "source": "사용자 주장", "company": "SKT", "tags": ["dep", "ai_dc"] },
   "candidates": [
-    { "cite": "[doc:52]", "source": "사내 자료", "company": "SKT", "label": "2026 망·AI DC 설비투자 예산안 요약", "text": "AI DC 투자로 연간 감가상각비가 약 450억 늘어날 것으로 추정.", "value": null, "unit": null, "period": null, "edited": false, "sameTag": true, "linked": true, "sameCompany": true },
-    { "cite": "[doc:41]", "source": "IR", "company": "SKT", "label": "1Q26 실적발표 — 설비투자와 가이던스", "text": "감가상각비는 5G 투자 사이클 종료로 감소 추세.", "value": null, "unit": null, "period": null, "edited": false, "sameTag": true, "linked": false, "sameCompany": true },
-    { "cite": "[SKT_2026Q1:1:1#r7c0]", "source": "공시", "company": "SKT", "label": "감가상각비", "text": null, "value": 905.2, "unit": "십억원", "period": "2026Q1", "edited": false, "sameTag": true, "linked": false, "sameCompany": true }
+    { "cite": "[doc:52]", "source": "사내 자료", "company": "SKT", "label": "2026 망·AI DC 설비투자 예산안 요약", "text": "AI DC 투자로 연간 감가상각비가 약 450억 늘어날 것으로 추정.", "value": null, "unit": null, "period": null, "change": null, "edited": false, "sameTag": true, "linked": true, "sameCompany": true },
+    { "cite": "[doc:41]", "source": "IR", "company": "SKT", "label": "1Q26 실적발표 — 설비투자와 가이던스", "text": "감가상각비는 5G 투자 사이클 종료로 감소 추세.", "value": null, "unit": null, "period": null, "change": null, "edited": false, "sameTag": true, "linked": false, "sameCompany": true },
+    { "cite": "[SKT_2026Q1:1:1#r7c0]", "source": "공시", "company": "SKT", "label": "감가상각비", "text": null, "value": 905.2, "unit": "십억원", "period": "2026Q1", "months": 3, "change": { "vs": "2025Q1", "prev": 951.0, "diff": -45.8, "pct": -4.8, "direction": "감소" }, "edited": false, "sameTag": true, "linked": false, "sameCompany": true }
   ],
   "queries": ["AI DC 감가상각 증가분은 하반기부터 반영될 것으로 예상된다"],
   "retriesLeft": 3
@@ -30,6 +30,8 @@
 | `claim.source` | 주장이 나온 곳. `사용자 주장`이면 메모, 그 밖에는 문서 카드의 출처다 |
 | `candidates` | 코드가 모은 근거 후보. 이 목록 밖의 근거는 쓸 수 없다 |
 | `candidates[].value`, `unit`, `period` | 공시 셀의 값. 코드가 단위를 바꾼 값이다. 문서 문장이면 `null` |
+| `candidates[].months` | 공시 값의 기간 길이. `3`은 그 분기 3개월, `6` · `9` · `12`는 연초부터의 누적, `null`은 시점 값(재무상태표)이다. 주장이 "3분기"면 3개월 값, "3분기 누적"이면 누적 값만 근거가 된다 |
+| `candidates[].change` | 같은 표 · 같은 계정 · 같은 기간 길이의 1년 전 값과 견준 증감. 코드가 계산했다. `vs`(견준 기간), `prev`(그 기간 값), `diff`(차이), `pct`(증감률 %), `direction`(`증가` · `감소` · `같음`). 견줄 값이 없거나 문서 문장이면 `null` |
 | `candidates[].text` | 문서 조각의 문장. 공시 셀이면 `null` |
 | `candidates[].edited` | 담당자가 캔버스에서 고친 셀이면 `true` |
 | `candidates[].sameTag` | 주장과 같은 개념(태그)의 근거인지. 코드가 계산했다 |
@@ -50,7 +52,8 @@
 
 1. 주장과 같은 대상(계정, 사업, 지표)을 다룬다. 대개 `sameTag`가 `true`다.
 2. 같은 회사의 자료다(`sameCompany`가 `true`).
-3. 주장과 같은 방향이다. 주장이 "증가"인데 근거가 "감소"면 같은 방향이 아니다.
+3. 주장과 같은 방향이다. 주장이 "증가"인데 근거가 "감소"면 같은 방향이 아니다. 공시 값의 증감은 직접 계산하지 말고 `change.direction`을 따른다. 주장이 "전년보다 늘었다"인데 `change.direction`이 `감소`면 그 근거와 견준 기간의 근거는 모두 `ok: false`다.
+   - 주장이 기간을 밝히지 않으면 후보 중 **가장 최근 기간**의 값을 말하는 것으로 본다. 그보다 앞 기간 값의 `change`는 그 앞 해의 증감이라 이 주장의 근거가 아니다(`ok: false`). 예: 주장 "영업수익이 전년보다 늘었다", 2025Q4 값의 `change.direction`이 `감소`, 2024Q4 값의 `change.direction`이 `증가` → 주장과 반대이고, 2024Q4 값은 근거가 아니다.
 4. 담당자가 고친 값이 아니다(`edited`가 `false`).
 5. 주장의 **주된 내용**을 실제로 보여 준다.
 
@@ -61,8 +64,11 @@
 | "감가상각비는 투자 사이클 종료로 감소 추세다" | 감가상각비 감소 | 투자 사이클 종료(원인) |
 | "AI DC 감가상각 증가분은 하반기부터 반영된다" | 하반기부터 반영(시점) | — |
 | "1분기 CapEx는 줄었고 연간 가이던스는 유지한다" | 1분기 CapEx 감소, 연간 가이던스 유지 | — |
+| "영업이익 감소는 마케팅 비용 증가 때문이다" | 마케팅 비용 증가가 원인이라는 것 | 영업이익 감소 |
 
-- 주된 내용을 보여 주면 `ok: true`다. 덧붙인 설명까지 보여 주지 않아도 된다. 예: 감가상각비가 951.0 → 905.2로 줄어든 공시 값은 "감소 추세다" 주장의 직접 근거다.
+주장의 서술어가 원인을 말하면("A는 B 때문이다", "A는 B 덕분이다") 원인 B가 주된 내용이다. A만 보여 주는 근거는 `ok: false`다. 원인이 꾸미는 말로 붙은 경우("B로 A가 감소 추세다")는 A가 주된 내용이다.
+
+- 주된 내용을 보여 주면 `ok: true`다. 덧붙인 설명까지 보여 주지 않아도 된다. 예: 감가상각비 905.2의 `change.direction`이 `감소`(951.0 → 905.2)면 "감소 추세다" 주장의 직접 근거다.
 - 덧붙인 설명을 보여 주지 않으면 `fit`에 그 점을 적고, `need`에 그 설명을 뒷받침할 자료를 적는다.
 - 주된 내용이 여러 개면, 하나라도 보여 주는 근거는 `ok: true`다. 보여 주지 못한 내용은 `need`에 적는다.
 - 주장이 "시점"을 말하면 시점이 주된 내용이다. 같은 계정의 값이 있어도 시점을 보여 주지 않으면 `ok: false`다.
@@ -87,12 +93,14 @@
 
 | `verdict` | 기준 |
 |---|---|
-| `충분` | `ok: true`인 **공시** 근거가 하나 이상 있고, 고른 근거의 출처(`source`)가 두 종류 이상이다 |
+| `충분` | `ok: true`인 **공시** 근거가 하나 이상 있고, 다음 중 하나를 채운다. ① 고른 근거의 출처(`source`)가 두 종류 이상이다. ② `ok: true`인 공시 근거에 증감(`change`)이 있다. ③ `ok: true`인 공시 근거가 두 개 이상이고, 서로 표나 기간(`period`)이 다르다 |
 | `보통` | `ok: true`인 근거가 하나 이상 있지만 `충분`의 조건을 채우지 못한다 |
 | `부족` | `ok: true`인 근거가 없다. 고를 근거가 없거나, 고른 근거가 모두 간접 근거·비교 값·반대 방향이다 |
 
 - 관련 근거가 많아도 주장의 핵심을 보여 주는 근거(`ok: true`)가 없으면 `부족`이다. 이때 고른 근거는 그대로 적는다. 다음 검색에서 핵심을 보여 줄 자료를 찾는다.
 - 반대 방향 근거와 같은 방향 근거가 함께 있으면, 같은 방향 근거로 판정하고 `need`에 반대 근거가 있음을 적는다.
+- 예: 주장 "감가상각비가 전년보다 줄었다"에 당기 감가상각비 공시 값의 `change.direction`이 `감소`면 공시 근거 하나로 `충분`이다. 같은 값이라도 `change`가 `null`이고 전년 값도 후보에 없으면 감소를 보여 주지 못하므로 `ok: false`, `부족`이다. 다음 검색어로 비교 자료를 찾는다.
+- 예: 주장 "감가상각비는 연 3조원대다"처럼 증감이 아닌 주장은 `change`가 `null`이어도 당기 값이 직접 근거(`ok: true`)다. 다른 조건을 채우지 못하면 `보통`이다.
 - 코드는 고른 근거로 판정을 다시 확인한다. 조건을 채우지 못하면 판정을 낮춘다.
 
 ### `need`: 판정을 올리려면 무엇이 필요한가

@@ -1,6 +1,15 @@
 // 홈 화면 캔버스 축소 썸네일 레이아웃 · 비율 · 연결선 계산 테스트(#242).
 import { describe, expect, it } from "vitest";
-import { buildCanvasPreview, computeThumbnailLayout, estimateCardSize, previewSrcOf, type CanvasPreview } from "../canvasThumbnail";
+import {
+  buildCanvasPreview,
+  buildCompareSummary,
+  computeThumbnailLayout,
+  estimateCardSize,
+  previewSrcOf,
+  type CanvasPreview,
+  type PreviewCard,
+} from "../canvasThumbnail";
+import type { SourceTable } from "../../api";
 import { panelEvidenceSources } from "../../local/dashboard";
 import type { Card, Link } from "../../stores/canvas";
 
@@ -118,5 +127,42 @@ describe("canvasThumbnail", () => {
     expect(layout.edges.find((e) => e.id === "src-l-ev")?.kind).toBe("src");
     expect(layout.edges.find((e) => e.id === "lnk-l-memo")?.kind).toBe("link");
     expect(layout.edges.find((e) => e.id === "lnk-l-other")?.kind).toBe("link");
+  });
+
+  it("buildCompareSummary는 negated 행이 섞여도 원본 값(편집값 포함)을 그대로 사용한다(#421)", () => {
+    const mkTable = (id: string, company: string, rows: { label: string; value: number; negated?: boolean }[]): SourceTable => ({
+      table_id: id, rcept_no: "20260318000001", company, title: "유형자산", note_no: "15-1",
+      basis: "연결", period: "2025", unit: "억원", caption: [], header_rows: 1, label_cols: 1,
+      cols: ["2025"], raw: [],
+      rows: rows.map((row, r) => ({
+        r, label: row.label, path: "", grp: "", depth: 0, notes: [], values: [row.value], acodes: [null], negated: row.negated,
+      })),
+    });
+    const tables: Record<string, SourceTable> = {
+      "SKT:D822100": mkTable("SKT:D822100", "SKT", [
+        { label: "감가상각비", value: 200, negated: true },
+        { label: "건물", value: 100, negated: true },
+        { label: "토지", value: 50, negated: true },
+      ]),
+      "KT:D822100": mkTable("KT:D822100", "KT", [
+        { label: "감가상각비", value: 150, negated: false },
+        { label: "건물", value: 60, negated: true },
+        { label: "토지", value: 40, negated: false },
+      ]),
+    };
+    const cards: PreviewCard[] = [
+      // edits는 원본 부호로 저장된다(건물 100 → 120, 토지 50 → null)
+      { id: "t1", kind: "table", x: 0, y: 0, tableId: "SKT:D822100", rows: [0, 1, 2], cols: [0], vcol: 0, edits: { "1,0": 120, "2,0": null } },
+      { id: "t2", kind: "table", x: 300, y: 0, tableId: "KT:D822100", rows: [0, 1, 2], cols: [0], vcol: 0, edits: {} },
+    ];
+
+    const summary = buildCompareSummary(["t1", "t2"], cards, (id) => tables[id] ?? null);
+    expect(summary.companies).toEqual(["SKT", "KT"]);
+    expect(summary.lines).toEqual([
+      { label: "감가상각비", values: [20, 15] },
+      { label: "건물", values: [12, 6] },
+      { label: "토지", values: [null, 4] },
+    ]);
+    expect(summary.maxAbs).toBe(20);
   });
 });

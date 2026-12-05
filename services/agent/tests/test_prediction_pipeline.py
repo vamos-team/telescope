@@ -368,7 +368,7 @@ def test_allowed_doc_text_is_citable_even_when_review_has_the_cite():
     result = _run(llm, docs=docs, payload=payload)
     assert [q["q"] for q in result["questions"]] == ["AI DC 가동률 80%는 언제까지 유지되나요?"]
     citable = {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
-    assert citable["[doc:41]"] == "AI DC 가동률 상승 AI DC 가동률 80%"  # 검토 label은 그대로 두고 본문을 합친다
+    assert citable["[doc:41]"] == "AI DC 가동률 상승\nAI DC 가동률 80%"  # 검토 label은 그대로 두고 본문을 줄 바꿔 합친다
 
 
 def test_currency_symbol_in_source_is_a_unit_too():
@@ -389,7 +389,7 @@ def test_allowed_doc_text_that_is_a_substring_of_the_review_label_is_still_merge
     result = _run(llm, docs=docs, payload=payload)
     assert [q["q"] for q in result["questions"]] == ["클라우드 성장률 80%는 지속 가능한가요?"]
     citable = {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
-    assert citable["[doc:41]"] == "클라우드 성장률 180% 80%"
+    assert citable["[doc:41]"] == "클라우드 성장률 180%\n80%"
 
 
 def test_exact_duplicate_of_review_label_is_not_merged_twice():
@@ -534,3 +534,183 @@ def test_llm_view_strips_probabilities_weights_and_noise():
     assert "scopeNote" not in cleaned
     assert "내부 텐서 경고" not in json.dumps(cleaned, ensure_ascii=False)
     assert "지속 가능성" in cleaned["stanceGuide"]
+
+
+# ---------- 예측모델 우회(#364)
+
+
+def _many_docs(n):
+    def docs(ctx, allowed, claims):
+        return [DocChunk(cite="[doc:41]", source_type="NEWS", published_date=AS_OF - timedelta(days=i), text=f"기사 문장 {i}번")
+                for i in range(n)]
+    return docs
+
+
+def _run_limit(llm, model, n, limit):
+    return P.run_prediction(CTX, PAYLOAD, predict=model, backend="fake", llm=llm, fin_source=lambda ctx, dv: _rows(),
+                            doc_source=_many_docs(n), target=TARGET, bypass_max_chunks=limit)
+
+
+class NoModel:
+    def __call__(self, inp):
+        raise AssertionError("우회 경로에서 예측모델을 부르면 안 된다")
+
+
+def _citable(llm) -> dict[str, str]:
+    return {c["cite"]: c["label"] for c in json.loads(llm.calls[0][1]["content"])["citable"]}
+
+
+def test_bypass_over_limit_skips_model():
+    llm = FakeLLM(_draft(_question()))
+    result = _run_limit(llm, NoModel(), 10, 5)
+
+    signals = result["meta"]["signals"]
+    assert signals["bypass"]["chunks"] > 5 and signals["bypass"]["limit"] == 5
+    assert "예측모델 신호" in signals["missingInputs"]
+    assert any("예측모델을 거치지 않고" in w for w in result["meta"]["warnings"])
+    assert result["questions"] and result["questions"][0]["cite"] == [CLAIM_CITE]
+    # LLM에는 빈 신호로 정성 지침만 간다
+    view = json.loads(llm.calls[0][1]["content"])["signals"]
+    assert view["focusAngles"] == [] and view["focusEvidence"] == [] and "scopeNote" in view
+    # 화면용 missingInputs에는 있지만, LLM 지침에는 시스템 용어가 들어가지 않는다
+    assert "예측모델" not in view["scopeNote"] and "신호" not in view["scopeNote"]
+
+
+def test_bypass_citable_includes_every_chunk_past_the_cap():
+    llm = FakeLLM(_draft(_question()))
+    _run_limit(llm, NoModel(), P.MAX_CHUNKS + 20, P.MAX_CHUNKS)
+    assert f"기사 문장 {P.MAX_CHUNKS + 19}번" in _citable(llm)["[doc:41]"]
+
+
+def test_under_limit_uses_model():
+    model = FakeModel()
+    result = _run_limit(FakeLLM(_draft(_question())), model, 3, 5)
+    assert model.seen is not None
+    assert "bypass" not in result["meta"]["signals"]
+
+
+def test_limit_above_cap_truncates_then_uses_model():
+    model = FakeModel()
+    result = _run_limit(FakeLLM(_draft(_question())), model, P.MAX_CHUNKS + 10, P.MAX_CHUNKS + 100)
+    assert len(model.seen.input_2_chunks) == P.MAX_CHUNKS
+    assert any(f"{P.MAX_CHUNKS}개만 모델에" in w for w in result["meta"]["warnings"])
+
+
+def test_ar_evidence_enters_model_input():
+    payload = copy.deepcopy(PAYLOAD)
+    payload["review"]["claims"][0]["evidence"].append(
+        {"cite": "[doc:42]", "label": "타사 리포트: AI DC 수익화 지연", "source": "AR", "publishedDate": "2026-03-01"})
+    model = FakeModel()
+    _run(FakeLLM(_draft(_question())), model, payload=payload)
+    assert any(c.source_type == "REPORT_OTHER" and c.text == "타사 리포트: AI DC 수익화 지연"
+               for c in model.seen.input_2_chunks)
+
+
+def test_ir_table_row_values_reach_the_llm_and_same_label_rows_are_kept():
+    def docs(ctx, allowed, claims):
+        row = dict(cite="[doc:41]", source_type="IR_TABLE", published_date=date(2026, 2, 10), text="3Q24")
+        return [DocChunk(**row, values=["54.0"]), DocChunk(**row, values=["1,234"])]
+
+    model, llm = FakeModel(), FakeLLM(_draft(_question()))
+    _run(llm, model, docs=docs)
+    rows = [c for c in model.seen.input_2_chunks if c.source_type == "IR_TABLE"]
+    assert [r.values for r in rows] == [["54.0"], ["1,234"]]
+    cited = _citable(llm)["[doc:41]"]
+    assert "3Q24 54.0" in cited and "3Q24 1,234" in cited
+
+
+def test_bypass_keeps_only_most_recent_llm_max_chunks():
+    llm = FakeLLM(_draft(_question()))
+    result = _run_limit(llm, NoModel(), P.LLM_MAX_CHUNKS + 5, P.MAX_CHUNKS)
+    cited = _citable(llm)["[doc:41]"]
+    # 주장 근거 문장 1개가 한 자리를 차지하므로 기사는 최근 399개(0~398번)만 남는다
+    assert f"기사 문장 {P.LLM_MAX_CHUNKS - 2}번" in cited and f"기사 문장 {P.LLM_MAX_CHUNKS - 1}번" not in cited
+    assert result["meta"]["signals"]["bypass"]["chunks"] == P.LLM_MAX_CHUNKS + 6  # 자르기 전 후보 수
+    assert any(f"{P.LLM_MAX_CHUNKS}개만 LLM에" in w for w in result["meta"]["warnings"])
+
+
+def test_ir_table_numbers_are_bound_to_their_quarter_and_unit():
+    """리뷰 #403 Major 1: 다른 분기 값을 쓴 질문은 빠지고, 단위까지 정확히 쓴 질문은 남는다."""
+    from prediction.sources import table_chunks
+
+    table = {"doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]",
+             "row_labels": ["", "매출", "영업이익", "(단위: 억원)"],
+             "rows": [["", "4Q24", "4Q25"], ["매출", "44,000", "45,100"], ["영업이익", "2,400", ""], ["(단위: 억원)", "", ""]]}
+    wrong = _question(topic="수익성", q="4Q25 영업이익 2,400억원의 지속 가능성은?", why="", cite=["[doc:41]"])
+    right = _question(topic="외형 성장", q="4Q25 매출 45,100억원 성장의 동인은?", why="", cite=["[doc:41]"])
+    llm = FakeLLM(_draft(wrong, right))
+    result = P.run_prediction(
+        CTX, PAYLOAD, predict=NoModel(), backend="fake", llm=llm, fin_source=lambda ctx, dv: _rows(),
+        doc_source=lambda ctx, allowed, claims: table_chunks(table), target=TARGET, bypass_max_chunks=1)
+    assert [q["q"] for q in result["questions"]] == [right["q"]]
+    assert result["meta"]["droppedQuestions"] == 1
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("4Q25 매출 45,100억원", True),
+    ("2025년 4분기 매출 45,100억원", True),  # 붙어 있는 연도·분기는 하나로 읽는다
+    ("매출 45,100억원", True),  # 글에 기간이 없으면 기간은 보지 않는다
+    ("4Q24 매출 45,100억원", False),
+    ("2024년 4분기 매출 45,100억원", False),
+    ("4Q24 대비 4Q25 매출 45,100억원", True),  # 숫자 바로 앞 기간을 본다
+    ("4Q25 영업이익 2,400억원", False),
+])
+def test_number_period_must_match_when_both_sides_have_one(text, ok):
+    allowed = P.numbers("영업이익 4Q24 2,400억원, 매출 4Q24 44,000억원, 4Q25 45,100억원")
+    assert P.unsupported(text, allowed) is not ok
+
+
+def test_retrieval_header_row_cannot_support_an_amount():
+    """리뷰 #403 Major 1: 머리 행 연도(2025)로 표에 없는 "2025억원"을 쓴 질문은 빠진다."""
+    from prediction.sources import table_chunks
+
+    rows = [["구분", "2025"], ["AI 데이터센터", "3,500"]]
+    table = {"doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]", "unit": "억원",
+             "row_labels": [r[0] for r in rows], "rows": rows,
+             "cells": [{"r": r, "c": c, "col_path": [rows[0][c]], "unit": "억원", "period": "2025",
+                        "value": float(t.replace(",", "")) if r and c else None}
+                       for r, row in enumerate(rows) for c, t in enumerate(row)]}
+    wrong = _question(topic="사업 구성", q="사업별 매출 2025억원의 구성은?", why="", cite=["[doc:41]"])
+    right = _question(topic="AI DC", q="2025년 AI 데이터센터 매출 3,500억원의 성장 동인은?", why="", cite=["[doc:41]"])
+    result = P.run_prediction(
+        CTX, PAYLOAD, predict=NoModel(), backend="fake", llm=FakeLLM(_draft(wrong, right)), fin_source=lambda ctx, dv: _rows(),
+        doc_source=lambda ctx, allowed, claims: table_chunks(table), target=TARGET, bypass_max_chunks=1)
+    assert [q["q"] for q in result["questions"]] == [right["q"]]
+
+
+@pytest.mark.parametrize("q, kept", [
+    ("4Q25 영업이익 2,400억원의 지속 가능성은?", False),  # 기간이 숫자 앞
+    ("영업이익 2,400억원을 기록한 4Q25의 성장 요인은?", False),  # 기간이 숫자 뒤(리뷰 #403 Major 2)
+    ("영업이익 2,400억원(4Q25)의 지속 가능성은?", False),
+    ("4Q24 영업이익 2,400억원의 지속 가능성은?", True),
+    ("영업이익 2,400억원을 기록한 4Q24의 수익성은?", True),
+    ("영업이익 2,400억원, 4Q25 매출 45,100억원의 관계는?", True),  # 쉼표 건너 기간은 다른 숫자의 것
+])
+def test_quarter_mismatch_is_caught_before_or_after_the_amount(q, kept):
+    from prediction.sources import table_chunks
+
+    table = {"doc_type": "IR", "published_date": "2026-02-10", "cite": "[doc:41]",
+             "row_labels": ["", "매출", "영업이익", "(단위: 억원)"],
+             "rows": [["", "4Q24", "4Q25"], ["매출", "44,000", "45,100"], ["영업이익", "2,400", ""], ["(단위: 억원)", "", ""]]}
+    anchor = _question(topic="외형 성장", q="4Q25 매출 45,100억원 성장의 동인은?", why="", cite=["[doc:41]"])
+    probe = _question(topic="수익성", q=q, why="", cite=["[doc:41]"])
+    result = P.run_prediction(
+        CTX, PAYLOAD, predict=NoModel(), backend="fake", llm=FakeLLM(_draft(anchor, probe)), fin_source=lambda ctx, dv: _rows(),
+        doc_source=lambda ctx, allowed, claims: table_chunks(table), target=TARGET, bypass_max_chunks=1)
+    assert (q in [x["q"] for x in result["questions"]]) is kept
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("영업이익 2,400억원을 기록한 4Q25", False),
+    ("영업이익 2,400억원을 기록한 4Q24", True),
+    ("영업이익 2,400억원이지만 4Q25에는", True),  # 대조 연결어 건너 기간은 이 숫자의 것이 아니다
+])
+def test_number_period_after_the_amount_in_the_same_clause(text, ok):
+    allowed = P.numbers("영업이익 4Q24 2,400억원")
+    assert P.unsupported(text, allowed) is not ok
+
+
+def test_joined_citable_pieces_do_not_lend_their_period():
+    """같은 cite의 근거를 이을 때 뒤 근거의 기간이 앞 근거의 숫자에 붙지 않는다."""
+    allowed = P.numbers("SKT 감가상각비 590.7십억원\n감가상각비 2025Q4 3467.1십억원")
+    assert not P.unsupported("2025년 3분기 감가상각비 590.7십억원", allowed)

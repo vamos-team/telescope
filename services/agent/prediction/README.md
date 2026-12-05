@@ -26,7 +26,7 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 | `sources.py` | retrieval 응답 → 재무 수치(`FinRow`)·모델 문장(`DocChunk`, 학습 때 형태) |
 | `embed.py` | 문서 검색 질의 임베딩(판의 임베딩 모델, 적재와 같은 방식) |
 | `llm.py` | 질문·리포트 LLM(OpenAI) |
-| `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`) |
+| `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`). 검토(`analysis.register`)도 함께 붙인다 |
 | `model_pins.py` | 모델 버전(`services/agent/models.env`) 읽기와 내려받기. agent base 이미지가 이 파일과 models.env만으로 모델을 미리 받는다 |
 
 ## 2. 입력 (`PredictionInput`)
@@ -93,7 +93,7 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 | `text` | string | ✓ | 문장 하나. `IR_TABLE`이면 행의 항목명 |
 | `values` | string[] | | `IR_TABLE` 행의 셀 값. 숫자 추출에만 쓴다 |
 
-모델에는 상한이 없다. 학습 때 상한이 160개였으므로 파이프라인(`pipeline.select_chunks`)이 160개로 자른다. 넘으면 발행일이 최근인 순으로 고르고, `REPORT_OTHER`는 50일 더 오래된 것으로 친다.
+모델에는 상한이 없다. 학습 때 상한이 160개였으므로 파이프라인(`pipeline.select_chunks`)이 160개로 자른다. 넘으면 발행일이 최근인 순으로 고르고, `REPORT_OTHER`는 50일 더 오래된 것으로 친다. 단, 문장 수가 `PREDICTION_BYPASS_MAX_CHUNKS`(기본 160)를 넘으면 자르지 않고 이 모델을 건너뛴다(docs/ai/agent-prediction.md 3.1).
 
 ### 2.4 `lever`
 

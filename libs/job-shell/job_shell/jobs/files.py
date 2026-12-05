@@ -1,4 +1,4 @@
-"""자료 준비 작업의 원본 파일을 파이프라인이 읽을 수 있는 로컬 경로로 준비한다.
+"""자료 준비 작업의 원본 파일을 파이프라인이 읽을 수 있는 로컬 경로로 준비하고, 준비 결과를 같은 저장소에 쓴다.
 
 backend가 넘기는 `fileStorageKey`는 backend `FileStorage`가 발급한 키다(형식 `<UUID><확장자>`).
 - 배포: 사용자 입력 파일은 S3 버킷 최상위에 있다(ai-contract 2.11). 임시 파일로 내려받고 끝나면 지운다.
@@ -8,6 +8,7 @@ backend가 넘기는 `fileStorageKey`는 backend `FileStorage`가 발급한 키�
 """
 
 import logging
+import os
 import shutil
 import tempfile
 from collections.abc import Iterator
@@ -22,15 +23,18 @@ logger = logging.getLogger(__name__)
 # 사용자에게 보이는 문구. 키·버킷·경로를 넣지 않는다(ai-contract 2.5)
 MISSING_FILE_MESSAGE = "원본 파일을 찾을 수 없습니다."
 READ_FAILED_MESSAGE = "원본 파일을 읽지 못했습니다."
+SAVE_FAILED_MESSAGE = "자료 준비 결과를 저장하지 못했습니다."
 
 FILE_PATH_FIELD = "file_path"
 FILE_STORAGE_KEY_FIELD = "file_storage_key"
 
 
 class FileSource(Protocol):
-    """키로 원본을 찾아 로컬 경로를 빌려준다. 블록이 끝나면 정리한다."""
+    """원본 파일 저장소. local_file은 원본의 로컬 경로를 빌려주고(블록이 끝나면 정리), save는 JSON 파일을 쓴다."""
 
     def local_file(self, key: str) -> AbstractContextManager[Path]: ...
+
+    def save(self, key: str, content: bytes) -> None: ...
 
 
 def _validate_key(key: str) -> str:
@@ -55,6 +59,18 @@ class LocalFileSource:
             raise PipelineError(MISSING_FILE_MESSAGE)
         yield path
 
+    def save(self, key: str, content: bytes) -> None:
+        """파일을 쓴다. 다 쓴 뒤에 이름을 바꿔, 반쯤 쓴 파일이 읽히지 않게 한다."""
+        path = self._base_dir / key
+        partial = path.with_name(path.name + ".part")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial.write_bytes(content)
+            os.replace(partial, path)
+        except OSError as e:
+            logger.exception("준비 결과를 저장하지 못했다")
+            raise PipelineError(SAVE_FAILED_MESSAGE) from e
+
 
 class S3FileSource:
     """S3 버킷에서 원본을 임시 파일로 내려받는다.
@@ -78,6 +94,16 @@ class S3FileSource:
             yield target
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
+
+    def save(self, key: str, content: bytes) -> None:
+        """JSON 객체를 올린다."""
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            self._client.put_object(Bucket=self._bucket, Key=key, Body=content, ContentType="application/json")
+        except (BotoCoreError, ClientError) as e:
+            logger.exception("준비 결과를 S3에 저장하지 못했다")
+            raise PipelineError(SAVE_FAILED_MESSAGE) from e
 
     def _download(self, key: str, target: Path) -> None:
         """객체를 스트림으로 받아 파일에 쓴다. 없는 키와 그 밖의 오류를 사용자용 문구로 바꾼다."""

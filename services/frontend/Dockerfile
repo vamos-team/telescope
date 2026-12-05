@@ -10,6 +10,9 @@ ENV VITE_CANVAS_SYNC=$VITE_CANVAS_SYNC
 # 공시 검색·표·대시보드도 서버(research API)에서 받는다. 예시 데이터로 되돌리려면 --build-arg VITE_FILING_SYNC=local
 ARG VITE_FILING_SYNC=server
 ENV VITE_FILING_SYNC=$VITE_FILING_SYNC
+# 분석·질문 생성도 서버(research 분석 API)로 보낸다. 브라우저 목업으로 되돌리려면 --build-arg VITE_ANALYSIS_SYNC=local
+ARG VITE_ANALYSIS_SYNC=server
+ENV VITE_ANALYSIS_SYNC=$VITE_ANALYSIS_SYNC
 RUN npm run build
 
 FROM nginx:1.27-alpine

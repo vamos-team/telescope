@@ -144,7 +144,7 @@ K8s에 올릴 때는 `terminationGracePeriodSeconds`를 `SHUTDOWN_TIMEOUT_SECOND
 
 | 작업 | 임시 요청 필드 |
 |---|---|
-| 자료 준비 | `documentId`, `documentVersionId`, `fileStorageKey` |
+| 자료 준비 | `documentId`, `documentVersionId`, `fileStorageKey`, `title`, `publishedDate` — 확정(`ai-contract.md` 2.15, #431) |
 | 분석 | `analysisRunId`, `asOfDate`, `userInput`(선택), `dataVersion`(없으면 `null`), `allowedDocuments`(0개 이상), `canvas` — 확정(`ai-contract.md` 2.14, #216) |
 | 예측 | `predictionRunId`, `analysisRunId`, `asOfDate`, `dataVersion`, `allowedDocuments`, `review` — 확정(2.14, #216) |
 

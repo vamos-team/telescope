@@ -4,6 +4,7 @@ metadata: { name: canvas, labels: { app: canvas } }
 spec:
   replicas: 2
   revisionHistoryLimit: 3
+  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
   selector: { matchLabels: { app: canvas } }
   template:
     metadata: { labels: { app: canvas } }
@@ -27,7 +28,7 @@ spec:
             - secretRef: { name: backend-secrets }
           resources:
             requests: { cpu: 200m, memory: 512Mi }
-            limits:   { cpu: 500m, memory: 768Mi }
+            limits:   { cpu: "1", memory: 1Gi }
           startupProbe:
             httpGet: { path: /actuator/health, port: 8080 }
             periodSeconds: 10

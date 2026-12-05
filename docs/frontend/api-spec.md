@@ -20,7 +20,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 오래 걸리는 작업 | `202` + `{ jobId }`를 받고 `GET /api/v1/jobs/{id}`를 `SUCCEEDED`·`FAILED`까지 폴링한 뒤 결과 조회 API를 부름. 콜백 없음                                                                                                                                                                                                                 |
 | 권한        | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 서버 분석 모드에서 캔버스 권한자 모두의 분석을 보여 주고(#220, 7.1), 로컬 모드(데모)는 브라우저 저장이라 본인 것만 보여 준다. 공용 문서 수집·삭제는 관리자만                                                                                                                                                      |
 | 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
-| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`services/frontend/Dockerfile`)는 `server`로 빌드한다**(#179, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
+| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`services/frontend/Dockerfile`)는 세 값(`VITE_CANVAS_SYNC`·`VITE_FILING_SYNC`·`VITE_ANALYSIS_SYNC`) 모두 `server`로 빌드한다**(#179, #441, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
 | 용어        | 화면의 "페이지" = 캔버스 + 분석. API 경로는 `canvases`를 그대로 쓴다                                                                                                                                                                                                                                                                   |
 
 
@@ -41,10 +41,12 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 캔버스 (C10)              | 페이지 열기                                                    | `GET /canvases/{id}`                                                        | `canvas.open`                                                        |
 | 캔버스 (C10)              | 카드·연결·메모 조작, 표 생성 · 시각화 생성                                | `POST /canvases/{id}/events`                                                | `api.postEvents`                                                     |
 | 왼쪽 사이드바                | 메모 목록 (카드 메모 · 메모 카드 · 선 메모)                              | (캔버스 상태에서 계산, API 없음)                                                       | `cardTitle`, `notes`                                                 |
-| 자료 검색 · 인사이트 탭         | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
-| 자료 검색 · 회사 재무 · DART 탭 | 대시보드 패널 (KPI · 차트 · 표 · 자산 계정)                            | `GET /dashboard`                                                            | `local/dashboard.ts` `panelOf`, `LAYOUT`                             |
+| 자료 검색 · 둘러보기 탭        | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
+| 자료 검색 · 둘러보기 탭(회사 재무) | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard` | `local/dashboard.ts` `panelOf`, `LAYOUT` |
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
-| 자료 검색 · 통합 검색          | IR·AR · 뉴스 검색                                             | `GET /documents?kind=ir,ar`, `GET /documents?kind=news`                     | `api.searchDocs`                                                     |
+| 자료 검색 · 공시 탭             | 툴바(재무제표 · 보고서 · IR · 분기 · 회사) + 문서 줄 목록            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
+| 캔버스 · 문서 카드 원문 펼치기    | 원문 단위 목록 · 단위 원문 (backend 추가 예정)                     | `GET /documents/{id}/units`, `GET /documents/{id}/units/{unitId}`           | `api.docUnits`, `api.docUnitText`                                    |
+| 자료 검색 · 통합 검색          | 보고서 · IR · 뉴스 검색                                        | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news`      | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
 | 자료 검색 · 인사이트           | 3사 비교 인사이트(분기)                                            | `GET /insights`                                                             | `api.analysis.insights`, `api.peerFacts`                             |
 | 자료 검색 · 인사이트           | 연간 인사이트                                                   | `GET /dashboard` (인사이트 패널)                                                  | `local/dart.ts` `ANNUAL_INSIGHTS`                                    |
@@ -256,7 +258,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | `kind`    | 필드                                                                              | 설명                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | --------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort`, `rowKeys`, `datasetVersion` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null`. `rowKeys`는 `rows` 순서의 행 식별자(`conceptId`, 차원 행은 `conceptId\|멤버`), `datasetVersion`은 그 행 번호를 딴 적재 판이다 — 적재 판이 바뀌어 행 순서가 달라졌을 때 `r`을 다시 맞추는 데 쓴다(4.2 행 위치 안정성). 예전 저장본에는 둘이 없다. **`rowKeys` · `datasetVersion`은 제안이다**: 저장하려면 3.6 `add_card` · `add_rows` · `remove_row`에 필드를 더하고 canvas가 저장해야 해서 canvas 이벤트 계약 변경이 필요하다(9장). 화면 코드도 아직 보내지 않는다 |
+| `table` | `tableId`, `rows`, `cols`, `vcol`, `edits`, `sort`, `rowKeys`, `datasetVersion` | 공시 표 카드. `vcol`은 비교 기준 열(없으면 `cols[0]`), `edits`는 `"r,c": 값`, `sort`는 `[key, desc]` 또는 `null`. `rowKeys`는 `rows` 순서의 행 식별자(응답 행의 `rowKey`, 형식은 4.2), `datasetVersion`은 그 행 번호를 딴 적재 판이다 — 적재 판이 바뀌어 행 순서가 달라졌을 때 `r`을 다시 맞추는 데 쓴다(4.2 행 위치 안정성). 예전 저장본에는 둘이 없다. **`rowKeys` · `datasetVersion`은 제안이다**: 저장하려면 3.6 `add_card` · `add_rows` · `remove_row`에 필드를 더하고 canvas가 저장해야 해서 canvas 이벤트 계약 변경이 필요하다(9장). 화면 코드도 아직 보내지 않는다 |
 | `compare` | `sources`                                                                       | 비교 카드(표 생성). 원본 표 카드 ID 목록                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `chart`   | `sources`, `compareId?`                                                         | 예전 저장본의 시각화 카드. 시각화는 비교 카드에 합쳐 새로 만들지 않고, 화면은 시각화를 펼친 비교 카드로 보여 준다(`docs/frontend/canvas-cards.md` D35). 예전에는 `create_compare`(`view: chart`)로 등록해 같은 비교 계산을 썼다. `compareId`는 비교 카드에서 만들었을 때                                                                                                                                                                                                                                                                                                                                         |
 | `doc`     | `docId`                                                                         | IR·AR·뉴스·사내 자료 카드                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -424,7 +426,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `score`                                                  | 점수                                          | number     |
 | `hits[]`                                                 | 찾은 행 `{ r, label, grp, why }`. `why`는 찾은 이유 | object\[\] |
 
-서버는 공시(분기 · 반기 · 사업보고서)마다 같은 표를 따로 돌려준다(예: `SKT 현금흐름표, 간접법` × 공시 수). 화면(`api.ts` `latestPerTable`)은 로컬 예시처럼 표당 한 줄로 묶되(점수 순서 유지, 제목 앞에 기준을 붙임: `연결 현금흐름표, 간접법`), `company · basis · title`이 같은 이전 공시들도 `versions`(최신 순)에 보존한다. 기본 선택은 `period`가 가장 늦은 최신 공시이며, `SourcePanel` 줄에서 다른 공시 시점(`period` → `3Q26` · `2025`)으로 바꾸면 해당 공시의 표(`tableId`)와 검색 행(`hits`)을 사용한다. 공시 접수일(`tableId`의 14자리 접수번호 앞 8자리) 또는 보고기간이 페이지 기준 시점보다 뒤면 빼지 않고 `기준 시점 이후`를 표시한다. research가 `limit`을 넘기지 않아 retrieval 기본 20개에서 잘리므로, 같은 표 반복이 20칸을 채우면 다른 표가 안 올 수 있다(backend와 논의).
+서버는 공시(분기 · 반기 · 사업보고서)마다 같은 표를 따로 돌려준다(예: `SKT 현금흐름표, 간접법` × 공시 수). 화면(`api.ts` `latestPerTable`)은 `parseTableTitle`로 표 이름을 간결하게 정규화(`재무상태표` · `손익계산서` · `포괄손익계산서` · `현금흐름표`)해 `company · basis · title` 기준으로 한 줄로 묶고(점수 순서 유지, 시기별 표기 차이 통합), 이전 공시들은 `versions`(최신 순)에 보존한다. 기본 선택과 목록 순서는 `defaultFilingVersion` · `sortFilingsByCutoff`로 페이지 기준 시점에 맞는 공시를 우선 노출하며, `SourcePanel` 줄은 `[회사]`(`SK브로드밴드`→`SKB`) · 표 이름 · `[연결/별도]` 태그와 우측 `원문` · 분기 토글 팝오버를 표시한다. 공시 접수일(`tableId`의 14자리 접수번호 앞 8자리) 또는 보고기간이 페이지 기준 시점보다 뒤면 검색 목록에서는 빼지 않고, `SourceOverlay`(원본 창)에 진입했을 때 상단 `기준 시점 이후 공시` 안내 배너로 알린다. research가 `limit`을 넘기지 않아 retrieval 기본 20개에서 잘리므로, 같은 표 반복이 20칸을 채우면 다른 표가 안 올 수 있다(backend와 논의).
 
 
 ### 4.2 `GET /api/v1/filings/tables/{tableId}`
@@ -446,22 +448,22 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 응답과 다름 · 없음(예전 저장본)  | 저장해 둔 행 식별자 `rowKeys`(3.5)로 행을 다시 찾아 `r`을 옮기고, `edits` 키도 새 `r`로 바꿔 쓴다 |
 
 
-행 식별자는 행의 `conceptId`이고, 차원이 있는 행은 `conceptId|멤버`다. 옮길 행을 찾지 못하면 그 행과 수정값을 **버리지 않는다**: 카드에 "행 {n}개를 찾지 못했습니다" · "수정한 값 {n}개를 옮기지 못했습니다"를 표시하고, 사용자가 지우거나 다시 고를 때까지 저장된 값을 남긴다(8장). `rowKeys`가 없는 예전 저장본은 행을 옮기지 못하므로 같은 안내만 보인다.
+행 식별자는 응답 행의 `rowKey`다: `conceptId|축=멤버|축=멤버`(축 이름순, 합계(기본) 멤버는 뺀다. 합계 멤버만 있는 행은 `conceptId` 그대로). 예: `ifrs-full_PropertyPlantAndEquipment|ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis=ifrs-full_LandMember`. 같은 개념이 기초 · 기말처럼 다른 라벨로 두 번 나오면 `rowKey`가 같은 행이 둘일 수 있다. 이때는 같은 키 안에서 나온 순서(`r` 순)로 짝짓는다. 옮길 행을 찾지 못하면 그 행과 수정값을 **버리지 않는다**: 카드에 "행 {n}개를 찾지 못했습니다" · "수정한 값 {n}개를 옮기지 못했습니다"를 표시하고, 사용자가 지우거나 다시 고를 때까지 저장된 값을 남긴다(8장). `rowKeys`가 없는 예전 저장본은 행을 옮기지 못하므로 같은 안내만 보인다.
 
 화면 구현 상태: `rowKeys` · `datasetVersion`은 아직 저장 · 비교하지 않는다(3.5 제안). 지금 화면은 저장한 행 번호가 받은 표의 행 범위를 벗어난 경우만 "찾지 못한 행"으로 보고, 그 행의 수정값을 "옮기지 못한 수정값"으로 센다(`components/tableCardStatus.ts`). 행 순서만 바뀐 경우는 아직 알아채지 못한다.
 
 
 | 응답 `data`                                          | 설명                                                                                                         | 타입            |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
-| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(재무제표 본문은 `null`). 옛 공시는 `title`이 영어(`Income statement, by nature of expense - …`)로 올 수 있어 화면이 표 코드로 한글 제목을 쓴다(`api.ts` `tableTitle`, 확인한 코드 `D210000` · `D310000` · `D320000` · `D520000`과 별도 `…5`) | string        |
+| `tableId`, `rceptNo`, `company`, `title`, `noteNo` | 표 식별. `rceptNo`는 DART 접수번호, `noteNo`는 주석 번호(`"12"`, `"15-1"` 같은 문자열, 재무제표 본문은 `null`). 화면(`api.ts` `parseTableTitle` · `tableTitle`)은 XBRL 표 코드(`D2`~`D5`, 별도 `…5`)와 옛 공시 영어 제목·시기별 표기 차이를 간결한 한글 표 이름(`재무상태표` · `손익계산서` · `포괄손익계산서` · `현금흐름표`)과 회계 분류 상세(`성격별 분류` · `기능별 분류` · `유동/비유동법` · `간접법`)로 분리해 표시한다. 회사명은 `companyLabel`로 `SK브로드밴드`→`SKB`로 표기한다 | string        |
 | `rceptDate`                                        | 공시 접수일(발행일). 기준 시점 필터에 씀                                                                                   | date          |
 | `reportCode`                                       | DART 보고서 코드(`11011` 사업, `11012` 반기, `11013` 1분기, `11014` 3분기)                                              | string        |
 | `basis`, `period`, `unit`                          | 연결/별도, 보고 기간 끝(`2026-03-31`), 단위(XBRL 표는 `원`). 화면은 `period`를 `1Q26` · `2025`(사업보고서)로 보인다(`api.ts` `periodLabel`) | string        |
 | `caption[]`                                        | 표 위 설명                                                                                                     | string\[\]    |
 | `cols[]`                                           | 열 이름 (`당기`, `전기` 등). 화면은 `colPeriods`로 절대 시점으로 바꿔 쓴다: 3개월 `3Q26`, 누적 `3Q26 누적`, 연간 `2025`, 시점 `4Q25말`(`api.ts` `colLabel`). 그래야 표 카드에서 분기가 보이고 근거의 기준 시점 거르기(`quarterIndex`)가 동작한다 | string\[\]    |
 | `colPeriods[]` | 열마다 `{ type: "instant" \| "duration", start, end }`. 회사·기간 비교에 씀 | object[] |
-| `rows[]`                                           | `{ r, label, path, grp, depth, notes, values, acodes, conceptId, stdConceptId }`. `notes`는 이 행이 가리키는 주석 번호 | Row\[\]       |
-| `headerRows`, `labelCols`, `raw`                   | 원본 표 그리기용. XBRL 표는 원본 셀 위치가 없을 수 있어 `raw: []` 허용. 이때 화면은 `cols`(머리 행)와 `rows`(계정 · 값, `depth` 들여쓰기)로 `raw`를 만들어 원본 보기(행 고르기)에 그린다(`headerRows` = 1) | —             |
+| `rows[]`                                           | `{ r, label, path, grp, depth, notes, values, acodes, conceptId, stdConceptId, rowKey, negated }`. `notes`는 이 행이 가리키는 주석 번호 | Row\[\]       |
+| `headerRows`, `labelCols`, `raw`                   | 원본 표 그리기용. XBRL 표는 원본 셀 위치가 없을 수 있어 `raw: []` 허용. 이때 화면은 `cols`(머리 행)와 `rows`(계정 · 값, `depth` 들여쓰기)로 `raw`를 만들어 원본 보기(행 고르기)에 그린다(`headerRows` = 1). 원본 보기에서 표시 단위(`원본 단위` · `십억원`)를 바꿀 때는 금액 셀에 한해 `rows[].values`를 환산해 표시하고 저장·올리기 값은 원본을 유지한다 | —             |
 | `dataset`                                          | `{ version, loadedAt }`. 이 표를 읽은 적재 판                                                                      | object        |
 | `supersededBy` | 정정 공시로 바뀐 경우 새 `tableId`, 아니면 `null` | string \| null |
 
@@ -472,24 +474,26 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 - `acodes[c]`: 셀의 XBRL 개념 ID
 - `conceptId`: 이 행의 XBRL 개념(`ifrs-full_Revenue`, 회사 확장 개념 `entity00159023_…` 포함)
 - `stdConceptId`: 회사가 달라도 같은 계정이면 같은 값(표준 개념). 대응이 없으면 `null`. 비교·시각화는 이 값으로 맞춘다(6.1)
+- `rowKey`: 행 식별자(형식은 위 행 위치 안정성). 없으면 생략될 수 있다
+- `negated`: `true`면 화면에서만 부호를 뒤집어 보인다(표 카드 · 원본 창, `api.ts` `shown`). `values`는 원본 값이고, 편집 저장 · 비교·차트 합계 · 근거 줄 · Agent 입력은 원본 값을 쓴다(공시·표마다 `negated` 여부가 달라 계산·비교는 원본 값 기준). 없으면 `false`
 
-이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)다. 차원이 있는 표(자본변동표 등)는 뺀다(9장).
+이번 범위의 표는 재무상태표 · 손익계산서 · 포괄손익계산서 · 현금흐름표(연결 · 별도)와 공시 주석 표(차원 있는 표, #305)다. 주석 표는 표준 주석(`{접수번호}:D8xxxx0` · `D8xxxx5`)과 회사가 만든 주석(`{접수번호}:U8xxxx0` · `U8xxxx5`, 4사 데이터 80개 표)을 모두 포함한다. 자본변동표는 뺀다(9장).
 
 
 | HTTP | 코드       | 상황                                  | 화면                                                                                       |
 | ---- | -------- | ----------------------------------- | ---------------------------------------------------------------------------------------- |
-| 404  | `C002`   | 없는 표                                | 표 카드에 "원본을 찾을 수 없습니다"와 저장된 `tableId`를 표시. 카드는 지우지 않음                                     |
+| 404  | `C002`   | 없는 표                                | 표 카드에 "원본을 찾을 수 없습니다"와 저장된 `tableId`를 표시. 카드는 지우지 않음. 404 · 410 난 표는 새로고침 전까지 다시 요청하지 않는다(#417). 다른 오류는 다시 시도                                     |
 | 410  | (제안, 9장) | 적재 판이 바뀌어 이 `tableId`를 더 이상 만들 수 없음 | 위와 같은 상태 + "자료가 바뀌었을 수 있습니다". `supersededBy`가 있으면 새 표 열기를 제안(화면 미구현: 지금은 404와 같은 상태만 보임) |
 
 
-행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`.
+행의 주석 번호를 눌러 주석 표로 갈 때(데모 `api.noteTable(rceptNo, noteNo)`)는 `GET /api/v1/filings/tables?rceptNo=&noteNo=`로 `tableId`를 찾는다. 없으면 `data: null`. `noteNo`는 `"15-1"` 같은 하위 번호도 문자열 그대로 비교한다. 화면 구현 상태: research에 이 엔드포인트가 아직 없어 서버 모드에서는 `api.noteTable`이 `null`을 돌려주고 주석 버튼이 보이지 않는다(9장, #418).
 
 #### 참고: 적재 필드 대응 (DuckDB → 응답)
 
 
 | 응답                                  | DuckDB                                                                                       |
 | ----------------------------------- | -------------------------------------------------------------------------------------------- |
-| `tableId`                           | `filing.rcept_no` + `role.role_uri`의 `D\d+`                                                  |
+| `tableId`                           | `filing.rcept_no`(14자리) + `role.role_uri` 끝의 `[DU]\d{6}` → `{접수번호}:[DU]\d{6}` (`role-D822100a` · `role-U801300a`처럼 끝에 영문 접미사가 붙은 정의 전용 role은 표 ID 생성 대상에서 제외) |
 | `title`, `basis`                    | `role.definition` 한국어 부분, role 코드 끝자리 0=연결 · 5=별도                                            |
 | `rceptDate`, `reportCode`, `period` | `filing.rcept_date`, `report_code`, `period_end`                                             |
 | `rows[].label`, 순서, `depth`         | `fact_annotation.concept_label`, `display_order`, `presentation` 트리                          |
@@ -509,11 +513,11 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 쿼리         | 설명                                                                    | 타입      |
 | ---------- | --------------------------------------------------------------------- | ------- |
-| `q`        | 주제. 있으면 그 낱말이 닿는 개념의 카드만 (화면은 지금 보내지 않음: 인사이트 탭은 캔버스 개념과 겹치는 순으로만 정렬) | string? |
+| `q`        | 주제. 있으면 그 낱말이 닿는 개념의 카드만 (화면은 지금 보내지 않음: `공시·뉴스` → `뉴스`는 캔버스 개념과 겹치는 순으로만 정렬) | string? |
 | `asOfDate` | 기준 시점. 이 시점 이전 공시·뉴스만                                                 | string  |
 
 
-화면 구현 상태: 목업 3사 비교 인사이트(`peerFacts`, 1Q26)는 화면에서 제거했다(#324). 인사이트 탭은 연간 인사이트(4.4)와 관련 뉴스만 표시하며, 연간 인사이트의 `ai` · `news[]` 칸에는 아직 가져오지 못했다는 안내 문구를 띄운다.
+화면 구현 상태: 목업 3사 비교 인사이트(`peerFacts`, 1Q26)는 화면에서 제거했다(#324). 둘러보기 탭은 연간 인사이트(4.4)만 표시하고(관련 뉴스는 `공시·뉴스` → `뉴스`), 연간 인사이트의 `ai` · `news[]` 칸에는 아직 가져오지 못했다는 안내 문구를 띄운다.
 
 
 | 응답 `data[]`   | 설명                                                                   | 타입         |
@@ -528,7 +532,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 4.4 `GET /api/v1/dashboard`
 
-자료 검색 `회사 재무` · `DART` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. 화면 탭 `DART`는 `layout.dash`(히트맵. 자산 계정은 MVP에서 뺌, `docs/frontend/canvas-cards.md` D30), `회사 재무`는 맨 위 고정 `layout.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비)과 하위 탭 `fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `layout.insights`(연간 인사이트. MVP는 배당 인사이트를 뺀 2개, D30)다.
+자료 검색 `회사 재무` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. `회사 재무`는 맨 위 고정 `LAYOUT.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비 · 주요 지표 전년 대비 증감 히트맵. 자산 계정은 MVP에서 뺌, `docs/frontend/canvas-cards.md` D30, 기존 `DART` 탭은 #386에서 통합)과 하위 탭 `LAYOUT.fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `LAYOUT.insights`(연간 인사이트. MVP는 배당 인사이트를 뺀 2개, D30)다.
 
 서버는 차트가 아니라 **지표 값 목록**만 돌려준다. 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `services/frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
 
@@ -607,27 +611,38 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 5.1 `GET /api/v1/documents`
 
+적재된 공용 문서(공시 원문 · IR · 잠정실적)의 목록과 검색. 백엔드 계약은 `docs/backend/api-spec.md` 7.3(#366).
 
-| 쿼리         | 설명                                                                 | 타입      |
-| ---------- | ------------------------------------------------------------------ | ------- |
-| `kind`     | `ir`, `ar`(애널리스트 리포트, 쟁점 요약만), `news`, `internal` 중 하나 이상 (쉼표로 구분) | string  |
-| `q`        | 검색어. 회사가 나오면 그 회사와 3사 공통 자료만                                       | string? |
-| `company`  | 회사 필터 (`SKT`, `KT`, `LGU+`)                                        | string? |
-| `canvasId` | `q`가 없을 때 이 캔버스의 회사·개념과 겹치는 순으로 추천                                 | string? |
+| 쿼리        | 설명                                                                                       | 타입      |
+| --------- | ---------------------------------------------------------------------------------------- | ------- |
+| `kind`    | `dart`(공시 원문), `ir`, `prelim`(잠정실적), `ar`, `news` 중 하나 이상 (쉼표로 구분). 없으면 전체. `internal`은 `400` | string? |
+| `q`       | 검색어. 회사 이름이 있으면 그 회사만, 나머지 낱말은 **제목**에 하나라도 있어야 한다(본문은 찾지 않음)                       | string? |
+| `company` | 회사 필터 (`SKT`, `SKB`, `KT`, `LGU+`)                                                       | string? |
 
+| 응답 `data[]` | 설명                             | 타입     |
+| ----------- | ------------------------------ | ------ |
+| `doc`       | 문서 (아래)                        | Doc    |
+| `why`       | 찾은 이유 (`회사 SKT · 제목: 1분기`)     | string |
 
+`Doc`: `{ id, kind, company, title, publisher, date, summary, figures: [{ label, value, unit, period }], url, tags, uploaded, img?, documentKey? }`. `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `documentKey`(#399)는 공용 문서 키(`dart:<rceptNo>`, `ir:<corpCode>:<YYYY>Q<n>`, `prelim:<rceptNo>`, 업로드는 `null`)로, 화면이 분기 판정과 공시 원문 카드의 `재무제표 보기`(접수번호로 4.2 표 조회)에 우선 사용한다. `documentKey`가 없으면 제목(`1Q26`, `2026년 1분기`, `(2026.09)` 등)에서 분기를 읽는다. `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR · 잠정실적은 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`).
 
-| 응답 `data[]` | 설명                                       | 타입     |
-| ----------- | ---------------------------------------- | ------ |
-| `doc`       | 문서 (아래)                                  | Doc    |
-| `why`       | 찾은·추천 이유 (`본문: 감가`, `회사 SKT · 개념 감가상각비`) | string |
+서버는 `id`를 숫자로, 공용 문서의 `summary`를 `null`로 줄 수 있다. 화면은 받은 곳(`sync/http.ts` `toDoc`) 한 군데에서 `id`를 문자열로, 빈 `summary` · `figures` · `tags`를 `""` · `[]`로 맞춘다. 요약이 없으면 목록은 제목 · 회사 · 발행일을 보여 준다. 공시 원문 · IR · 잠정실적 문서 카드는 요약 대신 원문을 쓴다(아래 원문 단위).
 
+**원문 단위 (backend 추가 예정).** `GET /documents/{id}/units` → `[{ unitId, page, title, preview }]`(단위 순서, `preview`는 앞 120자), `GET /documents/{id}/units/{unitId}` → `{ unitId, page, title, text, tableIds }`. 단위는 IR 페이지 · DART 섹션이며, backend가 파일 저장소의 문서 JSON(`units`)을 읽어 준다. 화면은 목록 응답이 404 · 405 · 501이면 원문이 없는 것으로 보고, 카드에 요약이 있으면 요약을, 없으면 `…`를 표시한다(`api.docUnits`, `DocNode`).
 
-`Doc`: `{ id, kind, company, title, publisher, date, summary, figures: [{ label, value, unit, period }], url, tags, uploaded, img? }`. `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR 자료는 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`).
+**연결 상태 (#382 · #400).** 서버 공시 모드(`VITE_FILING_SYNC=server`)에서:
 
-`q`도 `canvasId`도 없으면 발행일 최신 순. 데모 점수: 낱말이 제목 · 요약에 있으면 2점(`본문: {낱말}`), 개념 태그로 닿으면 1점(`개념: {이름}`). 추천(`api.recommend`)은 캔버스 회사와 같으면 2점, 3사 공통이면 1점에 겹치는 개념 수를 더한다. 캔버스에 표 · 문서 카드가 없으면 분석 대상 회사(`SKT`)를 기준 회사로 본다.
+| 화면 | 호출 | 상태 |
+| --- | --- | --- |
+| `공시·뉴스` 탭(툴바 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 전환 · 회사 단일 선택(`전체` 포함) · 분기는 줄마다 선택(PeriodPicker, 기본은 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
+| 통합 검색 · 추천 검색어의 보고서 · IR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 공시 탭과 같게 보고서(공시 원문 · 잠정실적) · IR(IR · AR) 두 묶음으로 나누고, 각각 `회사 + 종류` 한 줄로 묶어 (묶음의 기본 분기는 공시·뉴스 탭과 같게 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 사용자가 고르면 그 분기) 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
+| 문서 카드 `원문 펼치기` | `GET /documents/{id}/units`, `/units/{unitId}` | 미연결(backend API 추가 예정). 그 전에는 펼치기 버튼이 없고, 카드는 요약이 있으면 요약, 없으면 `…`로 접혀 있다 |
+| 통합 검색의 뉴스 묶음 | 없음 | 예시 데이터(`local/data.json`). 서버 뉴스 적재(#322) 전. 제목 옆 `예시` 표시 |
+| `공시·뉴스` → `뉴스`(`api.recommend`) | 없음 | 예시 데이터. 서버에 캔버스 기준 추천(`canvasId`)이 없다. 제목 옆 `예시` 표시 |
 
-자료 검색 입력창은 탭과 무관한 통합 검색이다. 화면은 입력하는 즉시(약 150ms 묶음) 같은 `q`로 4.1(공시)과 이 API(`kind=ir,ar`, `kind=news`)를 함께 부른다. 임베딩 검색(F-04)이 들어오면 서버가 한 번에 돌려주는 `GET /search?q=`로 합칠 수 있다(backend·ai와 결정).
+로컬 모드는 모두 예시 데이터다. 예시 데이터 점수: 낱말이 제목 · 요약에 있으면 2점(`본문: {낱말}`), 개념 태그로 닿으면 1점(`개념: {이름}`). 추천은 캔버스 회사와 같으면 2점, 3사 공통이면 1점에 겹치는 개념 수를 더한다. 캔버스에 표 · 문서 카드가 없으면 분석 대상 회사(`SKT`)를 기준 회사로 본다.
+
+자료 검색 입력창은 탭과 무관한 통합 검색이다. 화면은 입력하는 즉시(약 150ms 묶음) 같은 `q`로 4.1(공시)과 이 API(IR·AR 묶음), 뉴스를 함께 부른다. 묶음마다 따로 받아 하나가 실패해도 나머지는 보이고, 묶음별로 `찾는 중…` · `불러오지 못했습니다` · 빈 결과를 표시한다. 임베딩 검색(F-04)이 들어오면 서버가 한 번에 돌려주는 `GET /search?q=`로 합칠 수 있다(backend·ai와 결정).
 
 ### 5.2 `GET /api/v1/documents/{id}`
 
@@ -710,7 +725,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 공시 표 카드               | 그 공시의 공개일이 기준 시점 이전이고, 쓰는 열의 기간도 기준 시점 이전. 공개일을 모르는 공시는 뺀다(데모는 접수 ID별 공개일 표 `filingDates`). 열 이름이 `당분기`처럼 상대 기간이면 접수 ID의 분기(`_2026Q1`)로 본다 |
 | 근거 줄(7.6) · 가정 · 정리 글 | 카드의 비교 열(`vcol`)이 위 조건을 통과할 때만                                                                                                             |
 | 문서 카드                 | 발행일이 기준 시점 이전. 문서 수치(`figures`)는 각 `period`로 한 번 더 거름                                                                                      |
-| 대시보드 카드               | 기준 시점 이전 기간의 열만(4.4)                                                                                                                       |
+| 대시보드 카드               | 기준 시점 이전 기간의 열 중, 그 기간 값의 원본 공시(계산값은 입력 표 전부)도 기준 시점 이전에 접수된 열만(4.4, `dashPanelColumns`). 원본 표가 없는 값은 기간으로만 판단 |
 | AI 인사이트               | 3사 비교 인사이트(1Q26)는 기준 시점이 2026년 1분기 이후일 때만 · 위 조건을 통과한 값만, 연간 인사이트(2025)는 2025년 4분기 이후일 때만, 캔버스 표 변화는 두 열이 모두 조건을 통과할 때만                    |
 | 평가(7.5)               | 기준 시점 이후 자료(다음 분기 실적 · 리포트)는 평가에만 쓴다                                                                                                       |
 
@@ -886,13 +901,14 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - ~~기준 시점 전달 형식~~: 화면은 보내지 않고 서버가 캔버스 분기의 마지막 날로 계산한다(`docs/backend/ai-contract.md` 2.14 C2, 7.2)
 - 로그인 연동: `LoginView`가 2.1을 부르고 토큰 · 사용자(숫자 `id`)를 저장하도록 바꾸는 시점. 그 전까지 서버 모드는 토큰이 없음
 - 캔버스 목록 · 생성 · 이름 변경 · 삭제 · 공유(3.1~3.3, 3.9)를 서버 모드에서 부를 시점 (지금은 서버 모드에서도 `localStorage`)
-- 자료 검색 인사이트 탭에도 기준 시점 필터를 걸지 (지금은 분석에서만)
+- 자료 검색 둘러보기 탭(인사이트 · 뉴스)에도 기준 시점 필터를 걸지 (지금은 분석에서만)
 - 메모 분류 · 주장 판정을 LLM으로 바꿀 때 판정 기준과 검증
 - 통합 검색을 서버 한 API(`GET /search`)로 합칠지, 화면이 공시 · 문서 검색을 나눠 부를지
 - 적재 판이 바뀌어 표를 만들 수 없을 때의 응답(4.2): `410`을 쓸지와 오류 코드(`docs/backend/api-spec.md` 2장 목록과 맞춤)
 - 표를 연 뒤 적재 판이 바뀐 상태에서 보낸 `edit_cell` · `add_rows` · `remove_row`(3.6): 이벤트는 `r`만 담고 적재 판 기준이 없어, 4.2 행 위치 안정성의 복원 규칙(저장된 `datasetVersion` 비교)으로도 걸러지지 않는다. 이벤트에 보낸 쪽의 판 기준을 넣고 서버가 다른 판의 조작을 **거절**할지 **새 `r`로 옮길**지 정해야 한다. 이벤트 계약은 backend와 공유하므로(`docs/backend/api-spec.md` 5장) 함께 정한다. 적재기를 바꿔 행 순서가 밀릴 때만 생기는 문제라 서버 연동 전에는 발생하지 않는다
 - 정정 공시(`supersededBy`)가 나왔을 때 표 카드를 자동으로 새 표로 바꿀지, 사용자가 고르게 할지
 - 차원이 있는 표(자본변동표 등)를 언제 지원할지
+- 주석 표 찾기 `GET /api/v1/filings/tables?rceptNo=&noteNo=`(4.2): research에 아직 없다. 생기면 화면 `api.noteTable`을 서버 조회로 바꾼다(#418)
 - CapEx 정의(4.4): 지금은 현금흐름표 유형자산 취득(KT는 투자부동산 포함 회사 확장 개념). IR 자료의 CapEx와 값이 달라 어느 쪽을 쓸지, 무형자산 취득을 더할지
 - 배당(주당 배당금 · 배당성향)처럼 XBRL에 없는 지표를 어디서 받을지(DART 배당 API 등). MVP 대시보드에서는 배당 패널을 뺐다(D30)
 - 표 카드 `rowKeys` · `datasetVersion` 저장(3.5 · 4.2): 3.6 이벤트(`add_card` · `add_rows` · `remove_row`)에 필드를 더하고 canvas가 저장해야 한다. #266(research 조회)의 범위 밖이라 canvas 담당과 별도 이슈로 정한다

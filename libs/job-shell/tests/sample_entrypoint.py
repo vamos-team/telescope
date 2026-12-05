@@ -12,7 +12,7 @@ def prepare(ctx, payload):
     """받은 file_path의 내용을 읽어 돌려준다. 실행 중에 파일이 실제로 있는지 확인하는 용도."""
     path = Path(payload["file_path"])
     CALLS.append({**payload, "existed": path.exists(), "suffix": path.suffix})
-    return {"content": path.read_text(encoding="utf-8")}
+    return {"summary": path.read_text(encoding="utf-8"), "figures": [], "tags": []}
 
 
 def register(registry):

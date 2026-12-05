@@ -40,7 +40,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=exc.status_code, content=exc.body())
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    async def health() -> dict[str, str]:
+        """살아 있는지 확인. async라 조회가 밀려 스레드가 모두 차도 답한다(#426)."""
         return {"status": "ok"}
 
     return app

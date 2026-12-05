@@ -3,6 +3,7 @@
 LLM이 고른 근거 중 후보에 없는 cite는 뺀다. 판정은 코드 규칙(recheck)으로 한 번 더 본다.
 """
 
+import time
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +13,7 @@ from analysis.nodes.search import ranked
 from analysis.state import MAX_EVIDENCE, MAX_RETRIES
 
 Verdict = Literal["충분", "보통", "부족"]
+DEADLINE_WARNING = "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다."
 
 
 class EvidenceOut(BaseModel):
@@ -34,21 +36,40 @@ def code_ok(line: dict[str, Any], flags: dict[str, bool]) -> bool:
     return not line.get("edited") and flags.get("sameCompany", True)
 
 
+def _table_of(cite: str) -> str:
+    return cite.split("#", 1)[0]
+
+
+def sufficient(evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]]) -> bool:
+    """충분 조건(judge.md 2절, 설계 문서 6장 ⑤). ok: true 공시 근거가 있고, 다음 중 하나를 채운다.
+    ① 고른 근거의 출처가 두 종류 이상 ② ok 공시 근거에 코드가 계산한 증감(change)이 있다
+    ③ ok 공시 근거가 둘 이상이고 표나 기간이 다르다."""
+    ok_disclosure = [e["cite"] for e in evidence if e["ok"] and lines[e["cite"]]["source"] == "공시"]
+    if not ok_disclosure:
+        return False
+    kinds = {lines[e["cite"]]["source"] for e in evidence}
+    compared = any(lines[c].get("change") for c in ok_disclosure)
+    spread = len({(_table_of(c), lines[c].get("period")) for c in ok_disclosure}) >= 2
+    return len(kinds) >= 2 or compared or spread
+
+
 def recheck(verdict: str, evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]]) -> str:
     """남은 근거로 판정을 다시 본다. LLM 판정보다 높이지 않는다(설계 문서 6장 ⑦-3).
     ok: true 근거가 없으면 부족이다(judge.md 2절). 그래야 다시 찾기가 돈다."""
     if not any(e["ok"] for e in evidence):
         return "부족"
-    ok_disclosure = any(e["ok"] and lines[e["cite"]]["source"] == "공시" for e in evidence)
-    kinds = {lines[e["cite"]]["source"] for e in evidence}
-    if verdict == "충분" and not (ok_disclosure and len(kinds) >= 2):
+    if verdict == "충분" and not sufficient(evidence, lines):
         return "보통"
     return verdict
 
 
 def judge(task: dict[str, Any], llm: LLM) -> dict[str, Any]:
-    """task: Send가 넘긴 {"claim", "lines", "userInput"}. lines는 이 주장의 후보 줄만 담는다."""
+    """task: Send가 넘긴 {"claim", "lines", "userInput", "deadlineAt"}. lines는 이 주장의 후보 줄만 담는다."""
     claim, lines = task["claim"], task["lines"]
+    deadline_at = task.get("deadlineAt")
+    if claim["retries"] > 0 and deadline_at is not None and time.monotonic() > deadline_at:
+        # 상한이 지난 다시 찾기는 LLM을 부르지 않고 이전 판정을 둔다. 첫 판정은 결과에 판정이 있어야 해서 그대로 부른다
+        return {"claims": {claim["id"]: {"nextQuery": None}}, "warnings": [DEADLINE_WARNING]}
     flags = claim["flags"]
     cites = ranked(claim["candidates"], flags)
     retries_left = MAX_RETRIES - claim["retries"]
@@ -56,7 +77,8 @@ def judge(task: dict[str, Any], llm: LLM) -> dict[str, Any]:
         "userInput": task.get("userInput"),
         "claim": {k: claim[k] for k in ("id", "text", "source", "company", "tags")},
         "candidates": [
-            {"cite": c, **{k: lines[c].get(k) for k in ("source", "company", "label", "text", "value", "unit", "period", "edited")},
+            {"cite": c, **{k: lines[c].get(k) for k in ("source", "company", "label", "text", "value", "unit", "period", "months",
+                                                "change", "edited")},
              **flags.get(c, {})}
             for c in cites
         ],

@@ -5,6 +5,8 @@
 
 - 판마다 다른 파일을 만든다: `<data_dir>/duckdb/finance-<dataSyncRunId>.duckdb`. 기존 판 파일은 건드리지 않는다
   (적재기가 `.tmp`로 만들고 검증한 뒤 이름을 바꾼다). 지금 쓸 판은 backend가 정한다(`DataVersion`).
+  판 폴더(`duckdb_dir`)를 따로 주면 그 폴더에 만든다(#446). 판은 무작위 쓰기가 많아 EFS 같은 네트워크 저장소에서는
+  크게 느려지므로, 운영은 노드 로컬 디스크에서 만들고 S3로 올린다. 원본·문서 위치는 바뀌지 않는다.
 - 원본은 `<data_dir>/raw/`에 쌓는다. 이미 받은 파일은 수집기가 다시 받지 않는다.
 - 한 프로세스에서 적재는 한 번에 하나만 돈다(잠금). 실행끼리 같은 원본 폴더와 같은 임시 파일 이름(`.part`)을 쓰므로
   둘이 겹치면 한쪽이 파일을 못 찾아 실패한다. backend가 한 번에 한 건만 시작하지만, 시작 응답을 못 받은 사이 다음
@@ -185,8 +187,10 @@ def make_data_sync_pipeline(
     collect_taxonomy: TaxonomyCollector = _default_collect_taxonomy,
     load: Loader = _default_load,
     upload: Uploader | None = None,
+    duckdb_dir: str | None = None,
 ) -> PipelineFn:
     """데이터 적재 파이프라인을 만든다. 수집기·적재기·업로드는 테스트에서 가짜로 바꿔 끼운다.
+    `duckdb_dir`가 없으면 판은 `<data_dir>/duckdb`에 만든다.
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`).
     결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
@@ -194,6 +198,7 @@ def make_data_sync_pipeline(
     `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
     root = Path(data_dir)
+    versions_dir = Path(duckdb_dir) if duckdb_dir else root / "duckdb"
     lock = threading.Lock()
 
     def run(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
@@ -204,7 +209,7 @@ def make_data_sync_pipeline(
     def _run(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         """회사별 수집 → 택소노미 → 받아 둔 zip 전체로 새 DuckDB 파일."""
         raw_dir = root / "raw"
-        out = root / "duckdb" / f"finance-{payload['data_sync_run_id']}.duckdb"
+        out = versions_dir / f"finance-{payload['data_sync_run_id']}.duckdb"
         start = str(payload["start"]).replace("-", "")
         end = str(payload["end"]).replace("-", "")
         if upload is not None:  # 없으면(로컬) 이 폴더의 파일이 실제 판이다
