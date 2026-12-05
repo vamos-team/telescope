@@ -21,7 +21,7 @@ export type Chart =
   | { type: "scatter"; points: { n: string; x: number; y: number; r: number; c: string; bold?: boolean }[]; xr: [number, number]; yr: [number, number]; xl: string; yl: string; rFmt?: Fmt; rUnit?: string }
   | { type: "hbars"; items: { n: string; v: number; c: string; bold?: boolean }[]; fmt: Fmt; max: number }
   | { type: "treemap"; items: [string, number][]; colors: string[] }
-  | { type: "heat"; cols: string[]; rows: { n: string; v: number[]; pct?: boolean }[]; fmt?: Fmt }
+  | { type: "heat"; cols: string[]; rows: { n: string; v: number[]; pct?: boolean; base?: number[] }[]; fmt?: Fmt }  // base: 증감률 계산용 환산 전 값
   | { type: "table"; cols: string[]; rows: { n: string; v: (number | string)[]; b?: boolean; unit?: string }[]; hl?: string; metrics?: { tag: string; unit: string }[]; period?: string; fmt?: Fmt }
   | { type: "kpis"; items: { l: string; tag: string; v: string; d: string; s: number[]; raw: number; unit: string }[] };
 export interface Panel { id: string; title: string; sub: string; span: number; unit: string; chart: () => Chart; cap?: () => string; evidenceTag?: string;
@@ -340,14 +340,15 @@ function buildV2Panel(id: string): Panel | undefined {
         return {
           type: "heat", cols: YR, fmt: amtFmt,
           rows: [
-            { n: "매출", v: revW.map(sc) },
-            { n: "영업이익", v: opW.map(sc) },
+            // 금액 행의 전년 대비 증감률은 표시 단위로 반올림하기 전 원 단위 값(base)으로 계산한다
+            { n: "매출", v: revW.map(sc), base: revW },
+            { n: "영업이익", v: opW.map(sc), base: opW },
             { n: "영업이익률", v: calcMargin(opW, revW), pct: true },
-            { n: "당기순이익", v: niW.map(sc) },
-            { n: "영업활동 현금흐름", v: cfoW.map(sc) },
+            { n: "당기순이익", v: niW.map(sc), base: niW },
+            { n: "영업활동 현금흐름", v: cfoW.map(sc), base: cfoW },
             { n: "부채비율", v: calcMargin(lW, eW), pct: true },
-            { n: "자산총계", v: aW.map(sc) },
-            { n: "현금및현금성자산", v: cashW.map(sc) },
+            { n: "자산총계", v: aW.map(sc), base: aW },
+            { n: "현금및현금성자산", v: cashW.map(sc), base: cashW },
           ],
         };
       },
@@ -918,6 +919,33 @@ export function dashPeriod(t: PanelTable, i: number): string {
 }
 export const dashColumnIndices = (t: PanelTable, cutoff?: number) =>
   t.cols.map((_, i) => i).filter((i) => withinQuarter(dashPeriod(t, i), cutoff));
+// 패널 값의 원본 공시 접수일을 기간(분기 번호)별로 모은다: 표 ID 앞 8자리, 계산한 값은 입력 표 전부
+function panelSourceDates(id: string): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  const queries = PANEL_QUERIES[id] ?? v2PanelQueries(id);
+  if (!queries) return out;
+  const add = (period: string, tableId: string | null | undefined) => {
+    const m = /^(\d{4})(\d{2})(\d{2})\d{6}:/.exec(tableId ?? ""), k = quarterIndex(period);
+    if (!m || k === undefined) return;
+    out.set(k, [...(out.get(k) ?? []), `${m[1]}-${m[2]}-${m[3]}`]);
+  };
+  for (const mq of queries) for (const v of findMetricValues(mq.metrics, mq.companies, mq.periods, mq.basis)) {
+    add(v.period, v.tableId);
+    for (const inp of v.derived?.inputs ?? []) add(v.period, inp.tableId);
+  }
+  return out;
+}
+/** 근거 · 컨텍스트에 넣을 열: 표시 기간이 기준 시점 이내이고, 그 기간 값의 원본 공시(계산값은 입력 전부)도 기준 시점 이내에 접수된 열만.
+ *  기간이 같은 열은 회사 · 지표를 가리지 않고 함께 거른다(하나라도 늦게 접수됐으면 그 열을 뺌). 원본 표가 없는 값(2021~2022 등)은 기간으로만 판단 */
+export function dashPanelColumns(id: string, t: PanelTable, cutoff?: number): number[] {
+  const cols = dashColumnIndices(t, cutoff);
+  if (cutoff === undefined) return cols;
+  const dates = panelSourceDates(id);
+  return cols.filter((i) => {
+    const k = quarterIndex(dashPeriod(t, i));
+    return k === undefined || (dates.get(k) ?? []).every((d) => withinQuarter(d, cutoff));
+  });
+}
 export function dashText(t: PanelTable, cols = dashColumnIndices(t)) {
   const headings = cols.map((i) => t.metrics ? `${t.cols[i]}(${t.metrics[i].unit})` : t.cols[i]);
   return [`항목\t${headings.join("\t")}`, ...t.rows.map((r) => {
@@ -944,7 +972,7 @@ const CO = (n: string) => (/^SKT/.test(n) ? "SKT" : /^KT/.test(n) ? "KT" : /^LG/
 export function dashEvidence(id: string, cutoff?: number) {
   const p = panelOf(id); if (!p) return [];
   const t = tableOf(p);
-  const cols = dashColumnIndices(t, cutoff);
+  const cols = dashPanelColumns(id, t, cutoff);
   return t.rows.flatMap((r) => dashColumns(t, r, cols).flatMap((i) => {
     const col = t.cols[i], raw = r.v[i];
     // 계열에 태그를 정했으면 그것만 쓴다(null = 근거에서 뺌). 정하지 않았을 때만 이름 · 패널 제목으로 찾는다

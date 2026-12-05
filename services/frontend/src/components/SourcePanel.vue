@@ -472,6 +472,9 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
         <!-- 공시·뉴스: 재무제표 · 보고서 · IR은 통합 검색과 같은 줄 + 분기별 토글, 뉴스는 썸네일 카드 -->
         <template v-else-if="tab === 'docs'">
           <template v-if="isStmt">
+            <!-- 일부 조회 실패: 표시할 줄이 있든 없든 안내와 다시 시도를 함께 띄운다(빈 목록이 실패 때문인지 알 수 있게) -->
+            <div v-if="stmtPartial" class="none">일부 회사의 재무제표를 불러오지 못했습니다.
+              <button type="button" class="retry-btn" :disabled="stmtSt === 'loading'" @click="loadStatements(true)">다시 시도</button></div>
             <p v-if="stmtSt === 'loading' && !stmts.length" class="none">재무제표를 불러오는 중…</p>
             <div v-else-if="stmtSt === 'error' && !stmts.length" class="none">
               재무제표를 불러오지 못했습니다.
@@ -479,8 +482,6 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
             </div>
             <p v-else-if="!filteredStmts.length" class="none">{{ `${docCo === "전체" ? "" : docCo + " "}재무제표가 없습니다.` }}</p>
             <div v-else class="ilist">
-              <div v-if="stmtPartial" class="none">일부 회사의 재무제표를 불러오지 못했습니다.
-                <button type="button" class="retry-btn" :disabled="stmtSt === 'loading'" @click="loadStatements(true)">다시 시도</button></div>
               <article v-for="r in filteredStmts" :key="r.table_id" class="irow" :class="{ sel: pickedPanel === `stmt:${r.table_id}` }" v-bind="pk(tablePick(activeResult(r)))" @click="selectPanel(`stmt:${r.table_id}`, $event)">
                 <span class="lk">공시</span>
                 <span class="src" data-src="dart">공시</span>

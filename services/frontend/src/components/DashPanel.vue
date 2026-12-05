@@ -68,9 +68,9 @@ const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFm
     <div v-else-if="c.type === 'heat'" class="tbl"><table class="heat">
       <thead><tr><th /><th v-for="y in c.cols" :key="y">{{ y }}</th></tr></thead>
       <tbody><tr v-for="r in c.rows" :key="r.n"><td>{{ r.n }}</td>
-        <td v-for="(x, i) in r.v" :key="i"><span class="cell" :style="{ background: `color-mix(in srgb,var(--s1) ${Math.round(Math.min(Math.abs(yoy(r.v, r.pct)[i] ?? 0) / 30, 1) * 38)}%,transparent)` }">
-          {{ Number.isNaN(x) ? "—" : r.pct ? x.toFixed(1) + "%" : (c.fmt ? c.fmt(x) : com(x)) }}<small v-if="yoy(r.v, r.pct)[i] === null">&nbsp;</small>
-          <small v-else>{{ yoy(r.v, r.pct)[i]! >= 0 ? "▲" : "▼" }} {{ Math.abs(yoy(r.v, r.pct)[i]!).toFixed(1) }}{{ r.pct ? "%p" : "%" }}</small></span></td></tr></tbody>
+        <td v-for="(x, i) in r.v" :key="i"><span class="cell" :style="{ background: `color-mix(in srgb,var(--s1) ${Math.round(Math.min(Math.abs(yoy(r.base ?? r.v, r.pct)[i] ?? 0) / 30, 1) * 38)}%,transparent)` }">
+          {{ Number.isNaN(x) ? "—" : r.pct ? x.toFixed(1) + "%" : (c.fmt ? c.fmt(x) : com(x)) }}<small v-if="yoy(r.base ?? r.v, r.pct)[i] === null">&nbsp;</small>
+          <small v-else>{{ yoy(r.base ?? r.v, r.pct)[i]! >= 0 ? "▲" : "▼" }} {{ Math.abs(yoy(r.base ?? r.v, r.pct)[i]!).toFixed(1) }}{{ r.pct ? "%p" : "%" }}</small></span></td></tr></tbody>
     </table></div>
 
     <div v-else-if="c.type === 'table'" class="tbl"><table class="ftbl">
