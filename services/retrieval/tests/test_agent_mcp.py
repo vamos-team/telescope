@@ -65,7 +65,7 @@ def test_tools_have_no_scope_arguments(server) -> None:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
-                          "read_uploaded_document"}
+                          "read_uploaded_document", "build_chart"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
         assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",
@@ -129,6 +129,15 @@ def test_query_financials_last_quarter_follows_as_of(server) -> None:
     assert out["quarters"][-1] == "2025Q4" and out["data_version_id"] == 1
     assert out["rows"][-1] == {"quarter": "2025Q4", "account": "revenue", "value": 17000,
                                "cite": "[20260318000001:D320000#r0c0]"}
+
+
+def test_build_chart_follows_scope_as_of(server) -> None:
+    r = _run(_call(server, "build_chart", {"kind": "perf_combo", "unit": "eok"}))
+    out = r.structured_content
+    assert out["chart_type"] == "combo" and out["as_of_date"] == "2026-12-31" and out["labels"] == ["2025"]
+    assert out["series"][0]["points"][0]["cites"] == ["[20260318000001:D320000#r0c0]"]
+    early = _run(_call(server, "build_chart", {"kind": "perf_combo"}, SCOPE | {"X-Scope-As-Of-Date": "2026-03-01"}))
+    assert early.structured_content["labels"] == []
 
 
 def test_two_jobs_at_once_keep_their_own_scope(server) -> None:
