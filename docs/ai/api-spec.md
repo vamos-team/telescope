@@ -273,7 +273,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | `cite` | string \| null | 공시 표 셀 근거 ID |
 | `period_end`, `period_type` | date, `ytd` \| `quarter` \| `instant` | |
 | `concept`, `rcept_no`, `rcept_date` | string | 실제로 쓴 계정과 값을 낸 공시 |
-| `derived` | `{ op, inputs[] }` \| null | 4분기 3개월 값처럼 계산한 값. `연간 − 3분기 누적`이고 `inputs`에 각 값의 cite |
+| `derived` | `{ op, inputs[] }` \| null | 3개월 값을 따로 싣지 않은 분기(현금흐름표 2·3분기, 4분기)의 계산 값. `이번 분기 누적 − 직전 분기 누적`이고 `inputs`에 각 값의 cite. `role`은 이번 누적(`ytd_q2`·`ytd_q3`, 4분기는 `annual`)과 직전 누적(`ytd_q1`·`ytd_q2`·`ytd_q3`) |
 
 - 계정 키 → 표준 계정 대응표는 retrieval이 가진다(`stores/duckdb/grid.py`, agent-pipeline.md 4.3).
 - 모르는 회사·계정 키는 `INVALID_QUERY`다. 계정 키가 틀리면 본문 `accounts`에 쓸 수 있는 키가 나온다.

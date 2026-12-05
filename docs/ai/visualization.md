@@ -24,7 +24,7 @@ DuckDB 판 ─ stores/duckdb/grid.py(query_grid: 값·cite·접수일, 기준 �
 ```
 
 - 값은 재무 격자(`query_financials`와 같은 코드)에서 읽는다. 셀 근거 `cite`와 공시 접수일이 함께 온다.
-- 연간 값은 4분기 누적(손익·현금흐름) 또는 연말 잔액, 분기 값은 3개월 값(4분기는 `연간 − 3분기 누적`)과 분기말 잔액이다.
+- 연간 값은 4분기 누적(손익·현금흐름) 또는 연말 잔액, 분기 값은 3개월 값과 분기말 잔액이다. 3개월 값을 따로 싣지 않은 분기(현금흐름표의 2·3분기, 4분기)는 `이번 분기 누적 − 직전 분기 누적`으로 계산하고 두 원본의 근거를 단다.
 - 기간은 판에 적재된 공시의 분기만 쓴다. 비교 열에만 있는 옛 기간은 나오지 않는다(화면 지표 `/financials/metrics`와 다른 점).
 - 기준 시점으로 걸러 비면 빈 차트(`labels: []`)를 돌려준다. 다른 범위로 되돌리지 않는다.
 
@@ -37,7 +37,7 @@ JSON Schema는 `services/retrieval/viz/chart_spec.schema.json`(snake_case)이고
 |---|---|---|
 | `spec_version` | `1` | |
 | `kind` | 프리셋 이름 | 4장 |
-| `chart_type` | `kpis` \| `bars` \| `lines` \| `combo` | 그리는 모양 |
+| `chart_type` | `kpis` \| `bars` \| `lines` \| `combo` \| `hbars` | 그리는 모양. `hbars`는 기간 하나(`labels` 1개)에 계열 하나가 가로 막대 하나이고, 계열 순서가 순위다 |
 | `title`, `subtitle` | string | 코드가 만든 제목·기준 설명 |
 | `companies` | string[] | `SKT`·`KT`·`LGU+` |
 | `basis` | `consolidated` \| `separate` | 동종사 프리셋은 늘 `consolidated` |
@@ -78,7 +78,7 @@ JSON Schema는 `services/retrieval/viz/chart_spec.schema.json`(snake_case)이고
 | `bs_le` | bars | 부채총계·자본총계 | |
 | `cf_act` | combo | 영업·투자·재무활동 현금흐름(막대) + FCF(선) | **FCF = 영업활동 현금흐름 − CapEx(유형자산 취득)** |
 | `capex_combo` | combo | CapEx·유형자산 감가상각비(막대) + CapEx/유형자산 감가상각비(선, 오른쪽) | 둘러보기 패널과 같은 유형자산 감가상각비(무형자산 상각 제외). 주석에만 있어 `cites_complete: false`. 주석이 음수로 적은 해가 있어 절댓값을 쓴다 |
-| `peer_opm` | lines | 3사 영업이익률 | 각 사 연결 |
+| `peer_opm` | hbars | 3사 영업이익률 순위(마지막 기간) | 각 사 연결. 값 내림차순, 값 없는 회사는 뒤. 둘러보기 '영업이익률 3사 순위'와 같은 모양 |
 
 - 비율의 분모가 0 이하이거나 입력이 하나라도 없으면 null이다.
 - FCF는 애널리스트 관행에 맞춰 `영업현금흐름 − CapEx`로 정했다. 프론트 둘러보기는 아직 `영업현금흐름 + 투자활동 현금흐름`이다 [후속].

@@ -49,7 +49,7 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 | `build_chart` | `kind`, `company`, `period`, `basis`, `unit` | 회사 재무 차트 스펙(ChartSpec v1). 점마다 값·cite·공시일. docs/ai/visualization.md |
 
 - 계정 키와 표준 계정 대응은 `stores/duckdb/grid.py`의 `ACCOUNTS`.
-- 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(4분기는 `연간 − 3분기 누적`을 `derived`로).
+- 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(3개월 값이 없는 분기는 `이번 누적 − 직전 분기 누적`을 `derived`로).
 - 공용 문서는 적재(#306)가 `doc_version = {문서 키}@{내용 지문 12자}`로 쌓는다. 버전은 바뀌지 않고, 내용이 바뀌면
   새 버전이 생긴다. 판에 어떤 버전이 들어가는지는 backend(PostgreSQL)가 정해 헤더로 알려 준다.
 - 문서 검색은 Chroma 벡터 검색이다. 허용 문서 내용 버전(`doc_version`) ∩ 발행일 ≤ 기준 시점 안에서만 찾는다.
