@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 
-from collectors import dart_document, dart_prelim, dart_xbrl, ir_notice, ir_pdf
+from collectors import dart_company, dart_document, dart_prelim, dart_xbrl, google_news, ir_notice, ir_pdf, naver_news, news_pages, stock_price
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,36 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_
         dart_document._write(pending_path, json.dumps(left, ensure_ascii=False).encode("utf-8"))
     elif pending_path.exists():
         pending_path.unlink()
+    stats["market"] = _collect_market(corp_code, end, raw_dir, key)
+    stats["news"] = _collect_news(corp_code, raw_dir)
     return stats
+
+
+def _collect_market(corp_code: str, end: str, raw_dir: Path, key: str) -> dict:
+    out = {}
+    for name, run in (("company", lambda: dart_company.fetch(corp_code, raw_dir, key)),
+                      ("price", lambda: stock_price.collect([*stock_price.symbols_for([corp_code]), *stock_price.INDICES],
+                                                            end=end, raw_dir=raw_dir))):
+        try:
+            out[name] = run()
+        except Exception as e:
+            log.warning("%s 수집 실패, 다음 실행에서 다시 받음: corp=%s (%s)", name, corp_code, type(e).__name__)
+            out[name] = {"error": type(e).__name__}
+    return out
+
+
+def _collect_news(corp_code: str, raw_dir: Path) -> dict:
+    out = {}
+    for name, run in (("naver", lambda: naver_news.collect_corp(corp_code, raw_dir)),
+                      ("google", lambda: google_news.collect_corp(corp_code, raw_dir)),
+                      ("links", lambda: news_pages.resolve_links(corp_code, raw_dir)),
+                      ("pages", lambda: news_pages.fetch_pages(corp_code, raw_dir))):
+        try:
+            out[name] = run()
+        except Exception as e:
+            log.warning("뉴스 %s 수집 실패, 다음 실행에서 이어 받음: corp=%s (%s)", name, corp_code, type(e).__name__)
+            out[name] = {"error": type(e).__name__}
+    return out
 
 
 def _each(corp_code: str, raw_dir: Path, key: str, listing, waiting: list[dict], fetch, source: str) -> tuple[dict, list[dict]]:
