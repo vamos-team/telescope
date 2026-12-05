@@ -63,9 +63,9 @@ def fetch_symbol(symbol: str, start: str = START, end: str | None = None, raw_di
         raise PriceCollectError(f"시세 행이 없는 응답: {symbol}")
     digest = hashlib.sha256(raw).hexdigest()
     folder = raw_dir / SOURCE / symbol
-    for meta in folder.glob("*.meta.json"):
-        if json.loads(meta.read_text(encoding="utf-8")).get("sha256") == digest:
-            return "unchanged"
+    latest = max(folder.glob("*.meta.json"), default=None)
+    if latest and json.loads(latest.read_text(encoding="utf-8")).get("sha256") == digest:
+        return "unchanged"
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     rel = f"{SOURCE}/{symbol}/{stamp:%Y%m%dT%H%M%SZ}.txt"
     _write(raw_dir / rel, raw)
