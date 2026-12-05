@@ -2,7 +2,7 @@
 // 여기서는 같은 입력(캔버스 카드 · 연결 · 메모 + data/demo/analysis.json 양식)으로 항상 같은 결과를 만든다.
 // 분석하기 = ① 검토(메모 분류 · 주장 추출 · 근거 충분/부족 · 점검 지적 · AI 인사이트) → ② 예상 질문(애널리스트 리포트) → ③ 평가(다음 분기 자료가 들어온 뒤)
 import { api, docTitle, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
-import { annualInsightTitle, panelOf, tableOf, dashCite, dashColumnIndices, dashColumns, dashPeriod } from "./dashboard";
+import { annualInsightTitle, panelOf, tableOf, dashCite, dashPanelColumns, dashColumns, dashPeriod } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
 import { ANNUAL_INSIGHTS } from "./dart";
 import { FILING_SYNC_MODE } from "../sync/config";
@@ -82,7 +82,7 @@ export async function contextNote(x: NoteInput): Promise<string> {
   const db: string[] = [];
   for (const c of by("dash")) {
     const p = c.kind === "dash" ? panelOf(c.panel) : undefined; if (!p) continue;
-    const t = tableOf(p), cols = dashColumnIndices(t, cutoff);
+    const t = tableOf(p), cols = dashPanelColumns(p.id, t, cutoff);
     if (!cols.length) continue;
     const hideInsight = !!p.insight && !withinQuarter("2025", cutoff);
     const title = cols.length < t.cols.length ? p.title.replace(/ \([^)]*\)$/, "") : p.title;

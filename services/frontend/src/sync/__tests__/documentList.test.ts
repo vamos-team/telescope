@@ -12,11 +12,11 @@ const ok = (data: unknown) => Response.json({ data, error: null });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it("쿼리를 만들고 서버 문서를 화면 Doc 모양으로 맞춘다", async () => {
-  const fetch = vi.fn(async (_url: string) => ok([{ doc: ir, why: "회사 SKT · 제목: 1분기" }]));
+  const fetch = vi.fn(async (_url: string) => ok([{ doc: { ...ir, documentKey: "ir:0159023:2026Q1" }, why: "회사 SKT · 제목: 1분기" }]));
   vi.stubGlobal("fetch", fetch);
   const [x] = await listDocuments({ kind: ["ir", "prelim"], company: "SKT", q: "SKT 1분기" });
   expect(fetch.mock.calls[0][0]).toBe("/api/v1/documents?kind=ir%2Cprelim&company=SKT&q=SKT+1%EB%B6%84%EA%B8%B0");
-  expect(x.doc).toMatchObject({ id: "41", summary: "", figures: [], tags: [] });
+  expect(x.doc).toMatchObject({ id: "41", summary: "", figures: [], tags: [], documentKey: "ir:0159023:2026Q1" });
   expect(x.why).toBe("회사 SKT · 제목: 1분기");
   expect(docTitle(x.doc)).toBe("SKT 1Q26");
 });

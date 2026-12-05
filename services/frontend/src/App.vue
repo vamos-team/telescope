@@ -36,7 +36,7 @@ const view = ref<"canvas" | "analysis">("canvas");
 const lpOpen = ref(true), spOpen = ref(false);  // 캔버스 왼쪽(근거 데이터 · 메모) / 오른쪽(자료 검색) 사이드바. 오른쪽은 캔버스를 열 때마다 닫힌 채 시작
 // 오른쪽 사이드바 폭: 처음 열면 캔버스 영역의 절반, 왼쪽 경계선을 끌어 조정 (360px ~ 화면의 75%)
 const cview = ref<HTMLElement>(), spW = ref(0);
-const fitSp = () => { if (!spW.value && cview.value) spW.value = Math.round(cview.value.clientWidth / 2); };
+const fitSp = () => { if (!spW.value && cview.value) spW.value = Math.max(360, Math.round(cview.value.clientWidth / 3)); };
 function resizeSp(e: PointerEvent) {
   const x0 = e.clientX, w0 = spW.value, max = (cview.value?.clientWidth ?? 1200) * 0.75;
   const move = (m: PointerEvent) => { spW.value = Math.round(Math.min(max, Math.max(360, w0 + x0 - m.clientX))); };

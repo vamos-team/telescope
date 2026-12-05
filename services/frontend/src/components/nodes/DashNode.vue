@@ -18,7 +18,7 @@ const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => voi
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as DashCard);
-const p = computed(() => panelOf(card.value?.panel ?? ""));
+const p = computed(() => { void finVersion.value; return panelOf(card.value?.panel ?? ""); });
 const evidence = computed(() => { void finVersion.value; return p.value ? panelEvidenceSources(p.value.id) : { tables: [], noTableCount: 0 }; });
 const evTableIds = computed(() => new Set(evidence.value.tables.map((t) => t.tableId)));
 const linkedEvCount = computed(() => {

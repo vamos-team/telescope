@@ -17,19 +17,76 @@ export interface DashboardData {
   dataset?: Record<string, unknown>;
 }
 
+export type FinBasis = "consolidated" | "separate";
+export type FinPeriod = "y" | "q";
+export type DisplayUnit = "eok" | "bil" | "tril";
+
+export const DISPLAY_UNITS: readonly { key: DisplayUnit; label: string; divisor: number }[] = [
+  { key: "eok", label: "억원", divisor: 1e8 },
+  { key: "bil", label: "십억원", divisor: 1e9 },
+  { key: "tril", label: "조원", divisor: 1e12 },
+];
+
+export const unitLabelOf = (u: DisplayUnit): string =>
+  DISPLAY_UNITS.find((x) => x.key === u)?.label ?? "억원";
+
+export function scaleWon(won: number, unit: DisplayUnit): number {
+  if (!Number.isFinite(won)) return NaN;
+  if (unit === "eok") return Math.round(won / 1e8);
+  if (unit === "bil") return +(won / 1e9).toFixed(1);
+  return +(won / 1e12).toFixed(2);
+}
+
+export function formatAmount(v: number, unit: DisplayUnit): string {
+  if (!Number.isFinite(v)) return "—";
+  const sign = v < 0 ? "−" : "";
+  const abs = Math.abs(v);
+  if (unit === "eok") return sign + Math.round(abs).toLocaleString("ko-KR");
+  if (unit === "bil") return sign + abs.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
+  return sign + abs.toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+export function formatAxisAmount(v: number, unit: DisplayUnit): string {
+  if (!Number.isFinite(v)) return "—";
+  const sign = v < 0 ? "−" : "";
+  const abs = Math.abs(v);
+  if (unit === "eok") {
+    if (abs >= 10000) return sign + (abs / 10000).toFixed(abs % 10000 ? 1 : 0) + "만";
+    return Number.isInteger(v) ? formatAmount(v, "eok") : sign + (+abs.toFixed(2));
+  }
+  if (unit === "bil") {
+    if (abs >= 1000) return sign + (abs / 1000).toFixed(abs % 1000 ? 1 : 0) + "천";
+    return Number.isInteger(v) ? sign + Math.round(abs).toLocaleString("ko-KR") : sign + (+abs.toFixed(1));
+  }
+  return sign + (+abs.toFixed(1));
+}
+
 export const YEARS = ["2021", "2022", "2023", "2024", "2025"];
 export const PEERS = ["SKT", "KT", "LGU+"] as const;
 export type Peer = typeof PEERS[number];
 export const QP = ["2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4", "2026Q1", "2026Q2", "2026Q3"];
+export const QTR_LABELS = QP.map((p) => `${p.slice(2, 4)}.${p.slice(5)}Q`);
 const sub = (a: number[], b: number[]) => a.map((x, i) => x - b[i]);
 
 let VALUES: MetricValue[] = [];
-/** 지표 하나를 기간 순서대로 억원(정수, 공시 원 단위에서 반올림)으로. 없는 칸은 NaN */
-export const series = (metric: string, company: string, periods: readonly string[], basis = "consolidated", member?: string) =>
+/** 지표 하나를 기간 순서대로 원 단위로. 없는 칸은 NaN */
+export const seriesWon = (metric: string, company: string, periods: readonly string[], basis: FinBasis = "consolidated", member?: string): number[] =>
   periods.map((p) => {
     const found = VALUES.find((x) => x.metric === metric && x.company === company && x.basis === basis && x.period === p && (x.member ?? undefined) === member);
     return found ? Number(found.value) : NaN;
-  }).map((v) => Math.round(v / 1e8));
+  });
+
+/** 지표 하나를 기간 순서대로 지정 표시 단위(억원 · 십억원 · 조원)로 환산. 없는 칸은 NaN */
+export const seriesScaled = (metric: string, company: string, periods: readonly string[], unit: DisplayUnit = "eok", basis: FinBasis = "consolidated"): number[] =>
+  seriesWon(metric, company, periods, basis).map((v) => scaleWon(v, unit));
+
+/** 지표 하나를 기간 순서대로 억원(정수, 공시 원 단위에서 반올림)으로. 없는 칸은 NaN */
+export const series = (metric: string, company: string, periods: readonly string[], basis: FinBasis = "consolidated", member?: string) =>
+  seriesWon(metric, company, periods, basis, member).map((v) => scaleWon(v, "eok"));
+
+export function hasSeparateData(company: Peer): boolean {
+  return VALUES.some((x) => x.company === company && x.basis === "separate" && !x.member);
+}
 
 /** 지표·회사·기간·기준에 해당하는 원본 MetricValue 목록을 돌려준다(D31·D32 출처 추적용). */
 export function findMetricValues(metrics: readonly string[], companies: readonly string[], periods: readonly string[], basis = "consolidated"): MetricValue[] {
@@ -37,7 +94,7 @@ export function findMetricValues(metrics: readonly string[], companies: readonly
   return VALUES.filter((x) => ms.has(x.metric) && cs.has(x.company) && x.basis === basis && ps.has(x.period) && !x.member);
 }
 
-const of = (co: string, keys: readonly string[], basis = "consolidated") => Object.fromEntries(keys.map((k) => [k, series(k, co, YEARS, basis)]));
+const of = (co: string, keys: readonly string[], basis: FinBasis = "consolidated") => Object.fromEntries(keys.map((k) => [k, series(k, co, YEARS, basis)]));
 
 export const finVersion = ref(0);
 export let DATASET: Record<string, unknown> | undefined;

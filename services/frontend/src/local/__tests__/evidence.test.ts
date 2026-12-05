@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { api } from "../../api";
 import { askContext, assumptions, contextNote, questions, review, type Claim, type Review } from "../ai";
-import { LAYOUT, SOURCE_TABS, dashColumnIndices, dashEvidence, dashPeriod, missingOf, panelEvidenceSources, panelOf, tableOf } from "../dashboard";
+import { BROWSE_SECTIONS, SOURCE_TABS, dashColumnIndices, dashEvidence, dashPeriod, missingOf, panelEvidenceSources, panelOf, tableOf, v2PanelId } from "../dashboard";
 import { quarterIndex } from "../period";
 import { checkUpload } from "../validate";
 import { DEFAULT_QUARTER } from "../../stores/canvas";
@@ -46,7 +46,7 @@ it("같은 회사의 두 표에서 반복되는 계정을 빠뜨리지 않는다
   expect(parts.filter((part) => part?.label.includes("종업원급여")).map((part) => part?.card_id).sort()).toEqual(sources);
 });
 
-it("기준 분기까지의 값만 정리 글과 근거에 사용하고 원래 열 인용을 유지한다", async () => {
+it("기준 분기까지 공개된 값만 정리 글과 근거에 사용하고 원래 열 인용을 유지한다", async () => {
   const sessionId = crypto.randomUUID();
   const cards = [{ id: "q", kind: "dash" as const, panel: "plq_op", x: 0, y: 0 }];
   await api.postEvents(sessionId, [{ type: "add_dash", card_id: "q", panel: "plq_op" }]);
@@ -58,15 +58,17 @@ it("기준 분기까지의 값만 정리 글과 근거에 사용하고 원래 �
   expect(dashEvidence("plq_op")[0].period).toBe("26.3Q");  // 적재 판의 마지막 분기
   const ev = await api.evidence(sessionId, cutoff);
   expect(ev).toHaveLength(1);
-  expect(ev[0]).toMatchObject({ period: "26.1Q", cite: expect.stringMatching(/@8$/) });
-  expect(assumptions(api.analysis, ev).some((a) => a.cite === ev[0].cite)).toBe(true);
+  // 26.1Q 분기보고서는 2026년 5월 접수라 기준 시점(1Q26) 이후 → 근거는 사업보고서(2026년 3월)로 계산한 25.4Q
+  expect(ev[0]).toMatchObject({ period: "25.4Q", cite: expect.stringMatching(/@7$/) });
+  // 가정(평가 분기 직전 1Q26 값)도 기준 시점 이후 접수된 값으로 만들지 않는다
+  expect(assumptions(api.analysis, ev).some((a) => a.period === "26.1Q")).toBe(false);
   const note = await contextNote({ canvas: "예산", quarter: "2026년 1분기", sessionId, cards,
     links: [], memos: [], notes: [], title: (id) => id });
-  expect(note).toContain(`(26.1Q) [${ev[0].cite}]`);
-  expect(note).not.toContain("26.2Q");
+  expect(note).toContain(`(25.4Q) [${ev[0].cite}]`);
+  expect(note).not.toMatch(/26\.[12]Q/);
   const context = (await api.context(sessionId, "", cutoff)).layers.L2_workspace;
-  expect(context).toContain("26.1Q");
-  expect(context).not.toContain("26.2Q");
+  expect(context).toContain("25.4Q");
+  expect(context).not.toMatch(/26\.[12]Q/);
   expect(await api.evidence(sessionId, quarterIndex("2023년 4분기"))).toEqual([]);
 });
 
@@ -100,8 +102,9 @@ it("동종사 표는 다섯 지표를 근거로 내보내고 지수·누적액�
   expect(dashEvidence("peer_capex")[0].tag).toBe("capex");
 });
 
-it("2024년 정리 글은 연간 인사이트의 2025년 증감과 해석을 숨긴다", async () => {
-  const quarter = "2024년 4분기", cutoff = quarterIndex(quarter), sid = crypto.randomUUID();
+// 2024년 사업보고서는 2025년 3월 접수라, 2024 열을 쓰려면 기준 시점이 2025년 1분기 이상이어야 한다
+it("2025년 1분기 정리 글은 연간 인사이트의 2025년 증감과 해석을 숨긴다", async () => {
+  const quarter = "2025년 1분기", cutoff = quarterIndex(quarter), sid = crypto.randomUUID();
   const panels = ["ins_op", "ins_capex"];
   const cards = panels.map((panel) => ({ id: panel, panel, kind: "dash" as const, x: 0, y: 0 }));
   const [op, capex] = panels.map((id) => tableOf(panelOf(id)!));
@@ -117,7 +120,7 @@ it("2024년 정리 글은 연간 인사이트의 2025년 증감과 해석을 숨
   const note = await contextNote({ canvas: "예산", quarter, sessionId: sid, cards, links: [], memos: [], notes: [], title: (id) => id });
   expect(note).toMatch(/\(2024\).*\[dash:ins_op#/);
   expect(note).toMatch(/\(2023\).*\[dash:ins_capex#/);
-  expect(note).not.toMatch(/2025|AI 해석|2년째/);
+  expect(note).not.toMatch(/\(2025\)|증감|AI 해석|2년째/);
 });
 
 it("과거 실적 열도 해당 공시가 공개된 분기부터 근거에 포함한다", async () => {
@@ -164,18 +167,14 @@ it("적재 자료에 없는 칸은 비워 두고 개수를 세며 근거에서 �
   expect(missingOf(panelOf("pl_rev")!)).toBe(0);
 });
 
-it("자료 검색 탭은 회사 재무·인사이트 두 개이고 yoy_heat가 회사 재무 상단에 중복 없이 배치된다", () => {
-  expect(SOURCE_TABS).toEqual([["fin", "회사 재무"], ["insight", "인사이트"]]);
-  expect("dash" in LAYOUT).toBe(false);
-  expect(LAYOUT.finTop).toContain("yoy_heat");
+it("자료 검색 탭은 둘러보기·공시·뉴스 두 개이고, 둘러보기 요약 섹션에 히트맵이 있고 섹션 사이에 패널이 겹치지 않는다", () => {
+  expect(SOURCE_TABS).toEqual([["browse", "둘러보기"], ["docs", "공시·뉴스"]]);
+  expect(BROWSE_SECTIONS.find((s) => s.id === "overview")?.kinds).toContain("yoy_heat");
 
-  const allIds = [
-    ...LAYOUT.finTop,
-    ...Object.values(LAYOUT.fin).flatMap((t) => [...t.y, ...(t.q ?? [])]),
-    ...LAYOUT.insights,
-  ];
-  expect(new Set(allIds).size).toBe(allIds.length);
-  for (const id of allIds) expect(panelOf(id)).toBeDefined();
+  const kinds = BROWSE_SECTIONS.flatMap((s) => [...(s.kinds ?? []), ...(s.tableKind ? [s.tableKind] : [])]);
+  expect(new Set(kinds).size).toBe(kinds.length);
+  const params = { company: "SKT", period: "y", basis: "consolidated", unit: "eok" } as const;
+  for (const k of kinds) expect(panelOf(v2PanelId(k, params))).toBeDefined();
 
   // 히트맵 패널이 회사 재무 탭으로 옮겨진 뒤에도 근거 추출·출처 추적이 유지된다
   const heatEv = dashEvidence("yoy_heat");
@@ -193,4 +192,48 @@ it("정리 글의 IR · AR 절은 공시 원문·잠정실적 문서도 개수�
   expect(note).toContain("IR·AR 2");
   expect(note).toContain("[doc:9901]");
   expect(note).toContain("[doc:9902]");
+});
+
+it("둘러보기 근거: 활동별 현금흐름은 FCF 계열만 fcf로, 산점도 매출은 고른 단위로 환산, KPI 성장률은 단위와 무관", () => {
+  const P = (unit: "eok" | "bil" | "tril") => ({ company: "SKT", period: "y", basis: "consolidated", unit } as const);
+  const cf = dashEvidence(v2PanelId("cf_act", P("eok")));
+  expect(cf.every((e) => e.tag === "fcf")).toBe(true);
+  expect(cf.map((e) => e.label)).toEqual(["FCF"]);
+
+  const revOf = (unit: "eok" | "bil" | "tril") => dashEvidence(v2PanelId("peer_scatter", P(unit))).filter((e) => e.tag === "rev").map((e) => e.value);
+  const eok = revOf("eok"), bil = revOf("bil"), tril = revOf("tril");
+  expect(eok.length).toBeGreaterThan(0);
+  bil.forEach((v, i) => expect(Math.abs(v - eok[i]) / eok[i]).toBeLessThan(0.01));
+  tril.forEach((v, i) => expect(Math.abs(v - eok[i]) / eok[i]).toBeLessThan(0.01));
+
+  const deltas = (unit: "eok" | "bil" | "tril") => {
+    const c = panelOf(v2PanelId("kpis", P(unit)))!.chart();
+    return c.type === "kpis" ? c.items.map((k) => k.d) : [];
+  };
+  expect(deltas("tril")).toEqual(deltas("eok"));
+});
+
+it("연간 인사이트는 고른 표시 단위로 금액을 보여 준다", () => {
+  const P = (unit: "eok" | "tril") => ({ company: "SKT", period: "y", basis: "consolidated", unit } as const);
+  const eok = panelOf(v2PanelId("ins_op", P("eok")))!, tril = panelOf(v2PanelId("ins_op", P("tril")))!;
+  expect(eok.unit).toBe("억원");
+  expect(tril.unit).toBe("조원");
+  const cell = (p: typeof eok) => { const c = p.chart(); return c.type === "table" ? c.rows[0].v[1] : null; };
+  expect(cell(eok)).not.toEqual(cell(tril));
+  expect(tril.sub).toContain("조원");
+});
+
+it("둘러보기 근거는 기준 시점 이후에 접수된 원본 공시의 값을 넣지 않는다", () => {
+  // KT 2025 매출 원본은 2026-03-23 접수 → 기준 시점 4Q25이면 2025 열은 근거에서 빠지고, 2024 열(2025-03-21 접수)은 남는다
+  const id = v2PanelId("perf_combo", { company: "KT", period: "y", basis: "consolidated", unit: "bil" });
+  const ev = dashEvidence(id, quarterIndex("4Q25"));
+  expect(ev.some((e) => e.period === "2025")).toBe(false);
+  expect(dashEvidence(id, quarterIndex("1Q26")).some((e) => e.period === "2025")).toBe(true);
+});
+
+it("히트맵 금액 행의 증감률은 표시 단위와 관계없이 원 단위 값으로 계산한다", () => {
+  const P = (unit: "eok" | "tril") => ({ company: "KT", period: "y", basis: "consolidated", unit } as const);
+  const rows = (unit: "eok" | "tril") => { const c = panelOf(v2PanelId("yoy_heat", P(unit)))!.chart(); return c.type === "heat" ? c.rows : []; };
+  const ni = (unit: "eok" | "tril") => rows(unit).find((r) => r.n === "당기순이익")!;
+  expect(ni("eok").base).toEqual(ni("tril").base);
 });

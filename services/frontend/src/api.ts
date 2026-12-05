@@ -22,14 +22,33 @@ export const UNIT_TO_BIL: Record<string, number> = { 원: 1e-9, 천원: 1e-6, �
 export type CanvasEvent = { type: string; [k: string]: unknown };
 // 캔버스에 올리는 비정형 자료 (IR·뉴스·사내 자료). 사내 자료는 파서 모델이 만든 요약본
 export interface DocFigure { label: string; value: number; unit: string; period: string }
-// dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다
+// dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다. documentKey는 서버 공용 문서 키(#399: dart:<rcept>, ir:<corp>:<YYYY>Q<n>, prelim:<rcept>)
 export interface Doc { id: string; kind: "dart" | "ir" | "prelim" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
-  summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string }  // img: 뉴스 썸네일(og:image)
+  summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string; documentKey?: string | null }  // img: 뉴스 썸네일(og:image)
 // 자료 종류 표시 이름. 색은 data-src(공시 회색, IR·AR 초록, 뉴스 주황, 사내 검정)
 export const KIND_LABEL: Record<Doc["kind"], string> = { dart: "공시 원문", ir: "IR", prelim: "잠정실적", ar: "AR", news: "뉴스", internal: "사내 자료" };
-// IR·잠정실적 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 서버 제목 "2026년 1분기"도 1Q26으로. 그 밖은 원래 제목
-const quarterOf = (t: string) => t.match(/[1-4]Q\d{2}/)?.[0] ?? t.match(/\d{2}(\d{2})년\s*([1-4])분기/)?.slice(1).reverse().join("Q");
-export const docTitle = (d: Doc) => d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${quarterOf(d.title) ?? d.date.slice(0, 7)}` : d.title;
+// 문서 분기 판정(#400): documentKey(#399)가 있으면 우선, 없으면 IR 제목(1Q26 · 2026Q1 · 2026년 1분기)·공시 원문 제목((2026.09))에서 읽는다
+export function docQuarter(d: Pick<Doc, "title" | "documentKey">): string | null {
+  const fromKey = d.documentKey ? /(?:^|:)(\d{4})Q([1-4])(?=$|[^0-9])/i.exec(d.documentKey) : null;
+  if (fromKey) return `${fromKey[2]}Q${fromKey[1].slice(2)}`;
+  const t = d.title ?? "";
+  const qFirst = /([1-4])Q(\d{2})(?!\d)/i.exec(t);
+  if (qFirst) return `${qFirst[1]}Q${qFirst[2]}`;
+  const isoQ = /(\d{4})Q([1-4])(?!\d)/i.exec(t);
+  if (isoQ) return `${isoQ[2]}Q${isoQ[1].slice(2)}`;
+  const koQ = /(?:\d{2})?(\d{2})년\s*([1-4])분기/.exec(t);
+  if (koQ) return `${koQ[2]}Q${koQ[1]}`;
+  const dartYm = /\((\d{4})\.(0[1-9]|1[0-2])\)/.exec(t);
+  if (dartYm) return `${Math.ceil(Number(dartYm[2]) / 3)}Q${dartYm[1].slice(2)}`;
+  return null;
+}
+// 공시 원문(dart) 문서의 14자리 DART 접수번호(#399). 재무제표 표 열기에 쓴다
+export function docRceptNo(d: Pick<Doc, "kind" | "documentKey">): string | null {
+  if (d.kind !== "dart" || !d.documentKey) return null;
+  return /^dart:(\d{14})$/.exec(d.documentKey)?.[1] ?? null;
+}
+// IR·잠정실적 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 그 밖은 원래 제목
+export const docTitle = (d: Doc) => d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${docQuarter(d) ?? d.date.slice(0, 7)}` : d.title;
 // 근거 한 줄: 표 셀(공시) 또는 문서 수치·요약. cite가 프롬프트·초안에서 쓰는 근거 ID
 export interface Evidence { tag: string; company: string; label: string; value: number | null; unit: string; period: string;
   cite: string; card_id: string; source: "공시" | "IR" | "AR" | "뉴스" | "사내"; text?: string; edited?: boolean;
@@ -50,7 +69,7 @@ import { shallowReactive } from "vue";
 import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchFilingTable, listDocuments, searchFilings, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
@@ -155,6 +174,15 @@ export function sortFilingsByCutoff(xs: SearchResult[], pageQuarter?: string): S
   return xs.map((x, i) => ({ x, i, k: rank(x) })).sort((a, b) => a.k - b.k || a.i - b.i).map((e) => e.x);
 }
 
+// 문서가 페이지 기준 시점보다 뒤에 발행되었거나 대상 분기가 뒤인지 판정(분석 필터 withinQuarter와 같은 기준)
+export function docAfterCutoff(d: Pick<Doc, "date" | "title" | "documentKey">, pageQuarter?: string): boolean {
+  const cutoff = quarterIndex(pageQuarter);
+  if (cutoff === undefined) return false;
+  if (d.date && !withinQuarter(d.date, cutoff)) return true;
+  const q = docQuarter(d);
+  return q ? !withinQuarter(q, cutoff) : false;
+}
+
 export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
   const info = parseTableTitle(r.tableId, r.title);
   return {
@@ -168,6 +196,19 @@ export function toSearchResult(r: ServerFilingSearchItem): SearchResult {
 // 서버(XBRL) 공시 표를 로컬 예시 표 모양으로 맞춘다 (#379).
 // 서버 열 이름은 공시 기준 상대 표기(당기 누적 · 전기말)라 어느 분기인지 모르고 기준 시점으로 거를 수 없다 → 날짜로 절대 시점(3Q26 · 3Q26 누적 · 4Q25말 · 2025)
 export const quarterLabel = (iso: string) => `${Math.ceil(Number(iso.slice(5, 7)) / 3)}Q${iso.slice(2, 4)}`;
+// 공시 표의 분기(1Q26): 기말 날짜(서버) 또는 표 ID의 2026Q1(로컬 예시)에서 읽는다(#400 공시 탭 재무제표)
+export function filingQuarter(r: Pick<SearchResult, "table_id" | "period">): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(r.period)) return quarterLabel(r.period);
+  const m = /(\d{4})Q([1-4])/.exec(r.table_id);
+  return m ? `${m[2]}Q${m[1].slice(2)}` : null;
+}
+// 공시 표가 어느 재무제표인지(재무상태표 · 손익계산서 · 현금흐름표). 포괄손익계산서는 손익계산서로 본다. 그 밖의 표(주석 등)는 null
+export const STATEMENT_NAMES = ["재무상태표", "손익계산서", "현금흐름표"] as const;
+export function statementOf(r: Pick<SearchResult, "table_id" | "title" | "title_detail">): typeof STATEMENT_NAMES[number] | null {
+  const name = parseTableTitle(r.table_id, r.title, r.title_detail).name;
+  if (/주석|\d+\.\s*\(?주/.test(name)) return null;
+  return STATEMENT_NAMES.find((s) => name.includes(s) || (s === "손익계산서" && name.includes("포괄손익"))) ?? null;
+}
 export function colLabel(p: ColPeriod | null | undefined, fallback: string): string {
   if (!p?.end) return fallback;
   if (p.type !== "duration" || !p.start) return `${quarterLabel(p.end)}말`;
@@ -228,7 +269,66 @@ export function latestPerTable(xs: SearchResult[]): SearchResult[] {
   });
 }
 
-export type TableFetchStatus = "ready" | "loading" | "missing" | "error" | "idle";
+// 통합 검색 IR·AR 묶기(#400): 회사 + 종류 한 줄로 묶고, 묶음 안은 최신 분기 · 발행일 순으로 정렬해 versions에 보존한다.
+export interface DocGroup { key: string; doc: Doc; versions: Doc[] }
+export function groupDocsByKind(xs: Doc[]): DocGroup[] {
+  const groups = new Map<string, Doc[]>();
+  for (const d of xs) {
+    const k = `${d.company}|${d.kind}`;
+    const list = groups.get(k);
+    if (!list) groups.set(k, [d]);
+    else if (!list.some((y) => y.id === d.id)) list.push(d);
+  }
+  const qOf = (d: Doc) => quarterIndex(docQuarter(d) ?? undefined) ?? -1;
+  return [...groups.entries()].map(([key, list]) => {
+    const versions = [...list].sort((a, b) => qOf(b) - qOf(a) || b.date.localeCompare(a.date));
+    return { key, doc: versions[0], versions };
+  });
+}
+
+// IR·공시 탭 분기 구획(#400): 문서에 있는 분기를 최신순으로, 분기를 모르는 문서가 있으면 끝에 "기타"
+export function docQuarters(xs: Pick<Doc, "title" | "documentKey">[]): string[] {
+  const qs = new Set(xs.map((d) => docQuarter(d) ?? "기타"));
+  const known = [...qs].filter((q) => q !== "기타").sort((a, b) => (quarterIndex(b) ?? 0) - (quarterIndex(a) ?? 0));
+  return qs.has("기타") ? [...known, "기타"] : known;
+}
+// 기본 분기: 페이지 기준 시점과 같은 분기 → 기준 시점 이하 최신 분기 → 가장 최신 분기
+export function defaultDocQuarter(qs: string[], pageQuarter?: string): string | undefined {
+  const cutoff = quarterIndex(pageQuarter);
+  const known = qs.filter((q) => q !== "기타");
+  if (cutoff === undefined) return qs[0];
+  return known.find((q) => quarterIndex(q) === cutoff) ?? known.find((q) => (quarterIndex(q) ?? 0) <= cutoff) ?? qs[0];
+}
+
+// 문서 카드 원문(#400): 서버 공용 문서(공시 원문 · IR · 잠정실적)만 단위별 원문이 있다. 로컬 예시는 요약을 원문 한 단위로 대신한다
+export const SOURCE_TEXT_KINDS: Doc["kind"][] = ["dart", "ir", "prelim"];
+const unitLists = new Map<string, Promise<DocUnit[]>>();
+const unitTexts = new Map<string, Promise<DocUnitText>>();
+// 원문 API가 아직 없거나(404 · 405 · 501) 문서 JSON이 없으면 빈 목록 → 카드는 요약이 있으면 요약, 없으면 "…"
+const noUnits = (err: unknown) => err instanceof SyncError && [404, 405, 501].includes(err.status);
+function docUnits(d: Doc): Promise<DocUnit[]> {
+  if (!SOURCE_TEXT_KINDS.includes(d.kind)) return Promise.resolve([]);
+  if (FILING_SYNC_MODE !== "server")
+    return Promise.resolve(d.summary ? [{ unitId: "0", page: null, title: "요약(예시)", preview: d.summary.slice(0, 120) }] : []);
+  let req = unitLists.get(d.id);
+  if (!req) {
+    req = listDocUnits(d.id).catch((err) => { if (noUnits(err)) return []; unitLists.delete(d.id); throw err; });
+    unitLists.set(d.id, req);
+  }
+  return req;
+}
+function docUnitText(d: Doc, unitId: string): Promise<DocUnitText> {
+  if (FILING_SYNC_MODE !== "server") return Promise.resolve({ unitId, page: null, title: "요약(예시)", text: d.summary, tableIds: [] });
+  const k = `${d.id}|${unitId}`;
+  let req = unitTexts.get(k);
+  if (!req) {
+    req = getDocUnit(d.id, unitId).catch((err) => { unitTexts.delete(k); throw err; });
+    unitTexts.set(k, req);
+  }
+  return req;
+}
+
+export type TableFetchStatus ="ready" | "loading" | "missing" | "error" | "idle";
 export const isTableMissingError = (err: unknown): boolean =>
   err instanceof SyncError && (err.status === 404 || err.status === 410);
 const inFlightTables = new Map<string, Promise<SourceTable>>();
@@ -275,6 +375,8 @@ export const api = {
   warmup: (_sid: string) => Promise.resolve(null),  // LLM 없음
   docs: local.docs,
   registerDoc: local.registerDoc,
+  docUnits,
+  docUnitText,
   // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
   // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
   searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")

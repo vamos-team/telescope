@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 
-from loaders import dart_documents, doc_tables, ir_documents, prelim, repair, xbrl
+from loaders import dart_documents, doc_tables, ir_documents, market, news, prelim, repair, xbrl
 from loaders.statements.store import load_zips
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,13 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     chroma = str(data_dir / "chroma") if chroma == "local" else chroma
     model = ir_documents._env(ir_documents.MODEL_ENV)
     stats["prelim"] = _prelim(out, raw_dir, corps)
+    for name, step in (("market", market.load), ("news", news.load)):
+        try:
+            stats[name] = step(out, raw_dir, corps)
+            log.info("%s 적재: %s", name, stats[name])
+        except Exception as e:
+            log.exception("%s 적재 실패", name)
+            stats[name] = {"error": type(e).__name__}
     if not chroma or not model:
         log.error("%s이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)",
                   "CHROMA_URL" if not chroma else ir_documents.MODEL_ENV)

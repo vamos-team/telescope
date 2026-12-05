@@ -308,6 +308,95 @@ def test_sufficient_needs_disclosure_and_two_sources():
         assert c["verdict"] in ("보통", "부족")
 
 
+def disclosure_only(data, _):
+    """공시 셀 중 당기 값(r7c0)만 ok로 고르고 충분이라 답한다."""
+    cells = [c for c in data["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]"]
+    return {"evidence": [{"cite": c["cite"], "fit": "같은 계정의 공시 값, 직접 근거", "ok": True} for c in cells],
+            "verdict": "충분" if cells else "부족", "need": None, "nextQuery": None}
+
+
+def test_disclosure_with_change_alone_is_sufficient():
+    """문서 근거 없이도, 코드가 1년 전 값과 견준 증감이 있는 ok 공시 근거면 충분이다(#434)."""
+    result, llm, _ = run(llm=FakeLLM(judge=disclosure_only))
+    judged = [c for c in result["review"]["claims"] if c["evidence"]]
+    assert judged and all(c["verdict"] == "충분" for c in judged)
+    cand = next(c for s, d in llm.calls if s == "judge" for c in d["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]")
+    assert cand["change"] == {"vs": "2025Q1", "prev": 951.0, "diff": -45.8, "pct": -4.8, "direction": "감소"}
+    assert "months" in cand  # 3개월 값과 누적 값을 LLM이 구분하게 넘긴다
+
+
+def test_disclosure_without_year_ago_value_stays_moderate():
+    """견줄 1년 전 값이 카드에 없으면 공시 근거 하나로는 보통이다."""
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"][0]["cols"] = [0]
+    result, llm, _ = run(llm=FakeLLM(judge=disclosure_only), payload=payload)
+    judged = [c for c in result["review"]["claims"] if c["evidence"]]
+    assert judged and all(c["verdict"] == "보통" for c in judged)
+    cand = next(c for s, d in llm.calls if s == "judge" for c in d["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]")
+    assert cand["change"] is None
+
+
+def _line(row, col, period, value, months=None, edited=False, source="공시", table="T", raw=None, raw_unit="십억원"):
+    return {"cite": f"[{table}#r{row}c{col}]", "source": source, "row": row, "period": period, "value": value,
+            "unit": "십억원", "months": months, "edited": edited,
+            "raw": None if edited else (value if raw is None else raw), "rawUnit": raw_unit}
+
+
+def test_change_compares_same_length_year_ago_only():
+    from analysis.nodes.expand import _add_changes
+
+    lines = {l["cite"]: l for l in [
+        _line(1, 0, "2026Q2", 120.0, months=3), _line(1, 1, "2025Q2", 100.0, months=3),
+        _line(1, 2, "2026Q2", 200.0, months=6), _line(1, 3, "2025Q1", 90.0, months=3),  # 6개월 누적: 견줄 값 없음
+        _line(2, 0, "2026Q2", 50.0, months=3), _line(2, 1, "2025Q2", 0.0, months=3),
+        _line(3, 0, "2026Q2", 10.0, months=3), _line(3, 1, "2025Q2", 12.0, months=3, edited=True),
+    ]}
+    _add_changes(lines)
+    assert lines["[T#r1c0]"]["change"] == {"vs": "2025Q2", "prev": 100.0, "diff": 20.0, "pct": 20.0, "direction": "증가"}
+    assert lines["[T#r1c2]"]["change"] is None  # 길이가 다른 3개월 값과 견주지 않는다
+    assert lines["[T#r1c1]"]["change"] is None  # 직전 분기(2025Q1)는 1년 전이 아니다
+    assert lines["[T#r2c0]"]["change"]["pct"] is None  # 기준 값 0이면 증감률 없음
+    assert lines["[T#r3c0]"]["change"] is None  # 담당자가 고친 값과는 견주지 않는다
+
+
+def test_change_uses_unrounded_values():
+    """100백만원 → 140백만원은 둘 다 0.1십억원으로 보이지만 40% 증가다(리뷰 지적)."""
+    from analysis.nodes.expand import _add_changes
+
+    lines = {l["cite"]: l for l in [_line(1, 0, "2026Q2", 0.1, raw=140.0, raw_unit="백만원"),
+                                    _line(1, 1, "2025Q2", 0.1, raw=100.0, raw_unit="백만원")]}
+    _add_changes(lines)
+    assert lines["[T#r1c0]"]["change"] == {"vs": "2025Q2", "prev": 0.1, "diff": 0.0, "pct": 40.0, "direction": "증가"}
+
+
+@pytest.mark.parametrize(("evidence", "expected"), [
+    # ③ 표나 기간이 다른 ok 공시 근거 둘
+    ([("[T#r1c0]", True), ("[T#r1c1]", True)], "충분"),
+    ([("[T#r1c0]", True), ("[U#r5c0]", True)], "충분"),
+    # 같은 표 · 같은 기간의 다른 행 둘은 하나로 센다
+    ([("[T#r1c0]", True), ("[T#r2c0]", True)], "보통"),
+    # ok 공시 근거 하나, 증감 없음
+    ([("[T#r1c0]", True), ("[T#r1c1]", False)], "보통"),
+    # ② 증감이 있는 ok 공시 근거 하나
+    ([("[T#r9c0]", True)], "충분"),
+    # ① 출처 두 종류(기존 기준)
+    ([("[T#r1c0]", True), ("[doc:1]", False)], "충분"),
+    # ok 공시 근거가 없으면 출처가 여럿이어도 보통
+    ([("[T#r1c0]", False), ("[doc:1]", True)], "보통"),
+])
+def test_recheck_sufficient_rules(evidence, expected):
+    from analysis.nodes.judge import recheck
+
+    lines = {l["cite"]: l for l in [
+        _line(1, 0, "2026Q2", 1.0), _line(1, 1, "2025Q4", 1.0), _line(2, 0, "2026Q2", 1.0),
+        _line(5, 0, "2026Q2", 1.0, table="U"), {**_line(9, 0, "2026Q2", 1.0), "change": {"direction": "감소"}},
+        _line(0, 0, None, None, source="IR") | {"cite": "[doc:1]"},
+    ]}
+    ev = [{"cite": c, "ok": ok} for c, ok in evidence]
+    assert recheck("충분", ev, lines) == expected
+    assert recheck("보통", ev, lines) == "보통"  # LLM 판정보다 높이지 않는다
+
+
 def test_no_direct_evidence_is_insufficient_and_retries():
     """ok: true 근거가 없으면 LLM이 보통이라 해도 부족이고, 검색어가 있으면 다시 찾는다."""
     def indirect_only(data, _):
