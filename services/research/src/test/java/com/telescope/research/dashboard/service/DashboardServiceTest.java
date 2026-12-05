@@ -2,6 +2,7 @@ package com.telescope.research.dashboard.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.DashboardQuery;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.datasync.entity.DataVersion;
@@ -139,5 +140,22 @@ class DashboardServiceTest {
                         "원", "c", null, null, null)).toList(),
                 Stream.of(periods).map(p -> new DashboardResponse.Missing("dps", "SKT", "consolidated", p, "not_in_xbrl")).toList(),
                 null);
+    }
+
+    @Test
+    void 차트는_저장하지_않고_요청마다_그때의_활성판으로_부른다() {
+        ChartRequest request = new ChartRequest("kpis", "SKT", null, null, null);
+        RetrievalVersion old = activate(3L);
+        when(retrieval.chart(old, request)).thenThrow(new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE));
+        assertThatThrownBy(() -> service.chart(request)).extracting("errorCode")
+                .isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+        reset(retrieval);
+        service.chart(request);
+        verify(retrieval).chart(old, request);
+
+        RetrievalVersion next = activate(4L);
+        service.chart(request);
+        verify(retrieval).chart(next, request);
+        verify(retrieval, never()).metrics(any(), any(), any(), any(), any());
     }
 }

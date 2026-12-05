@@ -607,6 +607,45 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 패널 열의 기간은 `period`(예: KPI · 워터폴 · 산점도 `2025`)가 있으면 그 값, 없으면 열 이름(`2021`~`2025`, 분기)이다. 분석은 기준 시점 이후 기간의 열을 빼고 인용하며, 남는 열이 없는 패널은 컨텍스트에서 뺀다. 연간 수치(예: `2025`)는 그해 4분기로 본다. 연간 인사이트 패널은 기준 시점이 2025년 4분기보다 앞서면 AI 해석을 빼고 부제만 남긴다.
 
+### 4.5 `POST /api/v1/dashboard/charts` (#452)
+
+회사 재무 차트 하나를 **ChartSpec v1**(`docs/ai/visualization.md` 3장)로 받는다. 4.4와 달리 비율·증감·단위 환산·근거 부착을 서버(retrieval `viz/`)가 끝내서 주고, 화면은 그리기만 한다. agent의 `build_chart`와 같은 계산이다. research가 활성 데이터 판을 붙여 retrieval `POST /internal/v1/viz/chart`로 넘긴다(`docs/backend/filing.md`).
+
+| 요청 본문 | 설명 | 타입 |
+| --- | --- | --- |
+| `kind` | 프리셋(필수): `kpis` · `perf_combo` · `margin_lines` · `growth_rev_op` · `stab_ratios` · `bs_le` · `cf_act` · `capex_combo` · `peer_opm` (visualization.md 4장) | string |
+| `company` | `SKT` · `KT` · `LGU+`. `peer_opm` 말고는 필수. `peer_opm`에 주면 그 회사가 `highlight` | string? |
+| `period` | `y`(기본, 최근 5년) · `q`(최근 8분기) | string? |
+| `basis` | `consolidated`(기본) · `separate`. `peer_opm`은 늘 연결 | string? |
+| `unit` | `eok`(기본, 억원) · `bil`(십억원) · `tril`(조원) | string? |
+
+기준 시점은 보내지 않는다(화면용 공용 조회). 응답의 `asOfDate`는 `null`이다.
+
+| 응답 `data` | 설명 | 타입 |
+| --- | --- | --- |
+| `specVersion` | `1` | number |
+| `kind`, `chartType` | 프리셋, 그리는 모양 `kpis` · `bars` · `lines` · `combo` · `hbars` | string |
+| `title`, `subtitle` | 서버가 만든 제목 · 기준 설명 | string |
+| `companies`, `basis`, `period` | 조회 범위 | string\[\], string, string |
+| `unit`, `unitLabel` | 금액 계열 단위 `eok` · `bil` · `tril`, `억원` · `십억원` · `조원`. 환산은 서버가 끝냄 | string |
+| `asOfDate` | 화면 조회는 `null` | string? |
+| `labels` | 가로축 기간. 연간 `2025`, 분기 `2025Q3`. 기준 시점으로 비면 `[]` | string\[\] |
+| `series[]` | `{ name, company, format, mark, axis, highlight, points[] }` | object\[\] |
+| `referenceLines[]` | `{ value, label, axis }` 기준선(부채비율 100% 등) | object\[\] |
+| `missingCount` | 값이 `null`인 점 수(카드 바닥 "값 {n}개 없음") | number |
+| `dataset` | `{ version: null, loadedAt: null, dataVersionId }`. 값을 읽은 판 번호 | object |
+
+- `series[].format`: `amount`(`unit` 단위 금액) · `percent`(% 값, 150 = 150%). `mark`: `bar` · `line`. `axis`: `left` · `right`(`combo`만). `highlight`: 동종사 차트에서 고른 회사. 계열 이름(`name`)은 서버 프리셋이 정한 그대로다.
+- `points[]`: `labels`와 같은 길이. `{ value, cites, publishedDate, citesComplete }`. `value`가 `null`이면 값 없음(0으로 채우지 않음). `cites`는 공시 표 셀 근거(`[{tableId}#r{행}c{열}]`, 1.1). `publishedDate`는 근거 공시 중 가장 늦은 접수일. `citesComplete: false`면 근거가 일부 입력의 것뿐이다(주석에만 있는 값).
+- 반올림하지 않는다. 소수 자릿수 · 쉼표는 화면이 정한다.
+
+| 오류 | 상황 |
+| --- | --- |
+| `400 C001` | `kind` · `company` · `period` · `basis` · `unit` 값이 틀림, `company` 누락(`peer_opm` 제외) |
+| `401` | 토큰 없음 · 만료 |
+| `503 F002` | 활성 판 없음, 조회 연결 꺼짐 · 장애 · 시간 초과, 응답 모양 틀림 |
+| `500 C999` | 서버 간 계약 오류 |
+
 ## 5. 문서 (IR·AR·뉴스·사내 자료)
 
 ### 5.1 `GET /api/v1/documents`
