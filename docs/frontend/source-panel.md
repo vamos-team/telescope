@@ -3,7 +3,7 @@
 캔버스 오른쪽 사이드바 **자료 검색(C11)**의 탭 구조, `둘러보기` 탭의 토스증권형 다중 시각화 전략, `공시` 탭과 통합 검색, 차트 스펙 및 캔버스 카드 연동 규칙을 정리한다([이슈 #400](https://github.com/vamos-team/telescope/issues/400), [이슈 #406](https://github.com/vamos-team/telescope/issues/406)).
 
 - 전체 화면 IA와 인터랙션은 [화면별 IA](ia.md) 4.5장, API 호출 계약은 [프런트엔드 API 명세](api-spec.md) 4·5장, 캔버스 카드 구조는 [캔버스 카드 구조와 카드 사이 관계](canvas-cards.md)를 따른다.
-- 모든 재무 수치 환산(원 → 억원·십억원·조원)과 파생 지표(이익률, YoY 성장률, 부채비율, 유동비율, FCF, CapEx/감가상각비 등)는 **프런트엔드 코드에서 계산**하며 LLM에 맡기지 않는다.
+- 모든 재무 수치 환산(원 → 억원·십억원·조원)과 파생 지표(이익률, YoY 성장률, 부채비율, 유동비율, FCF, CapEx/감가상각비 등)는 **코드에서 계산**하며 LLM에 맡기지 않는다. 서버 모드의 9종 패널은 retrieval이 계산한 `ChartSpec v1`을 받아 그대로 그리고(6.3), 나머지 패널과 로컬 모드는 프런트엔드 코드가 계산한다.
 
 ---
 
@@ -102,7 +102,7 @@ flowchart TB
 | 패널 | 폭 | 차트 타입 | 지표 및 계산식 | 비고 |
 |---|---|---|---|---|
 | **부채비율 · 유동비율 추이** | 6 | `lines` | 부채비율(`L/E×100`), 유동비율(`curA/curL×100`) | 기준선 `100%` 점선 표시 |
-| **부채 · 자본 구조** | 6 | `stack` | 부채총계(`L`), 자본총계(`E`) | 연도별 총자산 규모 및 자본 비중 |
+| **부채 · 자본 구조** | 6 | `stack` (서버 `bars`) | 부채총계(`L`), 자본총계(`E`) | 연도별 총자산 규모 및 자본 비중 |
 | **자산 구성 추이** | 12 | `lines` | 유형자산(`ppe`), 무형자산(`intg`), 현금및현금성자산(`cash`) | 0 기준 축 |
 | **요약 재무상태표** *(접힘)* | 12 | `table` | 자산총계, 유동/비유동자산, 현금, 유형/무형자산, 부채총계, 유동/비유동부채, 자본총계, 부채비율, 유동비율 | 기본 접힘, `표 보기` 토글 |
 
@@ -110,9 +110,9 @@ flowchart TB
 
 | 패널 | 폭 | 차트 타입 | 지표 및 계산식 | 비고 |
 |---|---|---|---|---|
-| **활동별 현금흐름 · 잉여현금흐름(FCF)** | 7 | `bars` | 영업(`cfo`), 투자(`cfi`), 재무(`cff`), 잉여현금흐름(`cfo + cfi`) | 0 기준선 |
+| **활동별 현금흐름 · 잉여현금흐름(FCF)** | 7 | `bars` (서버 `combo`) | 영업활동(`cfo`), 투자활동(`cfi`), 재무활동(`cff`), FCF(`cfo − capex`) | 0 기준선. 서버 모드는 FCF를 왼쪽 축 선으로 그림 |
 | **현금 증감 브릿지** | 5 | `waterfall` | 기초 현금 → 영업 → 투자 → 재무 → 환율 효과 등 → 기말 현금 | 최신 연도 기준 |
-| **CapEx vs 감가상각비 · 투자 비율** | 12 | **`combo`** | 막대: CapEx(`capex`), 유형자산 감가상각비(`ppeDep`) / 우측 보조축 선: `CapEx / ppeDep` (배) | 우측축 기준선 `1.0배` 표시 |
+| **CapEx vs 감가상각비 · 투자 비율** | 12 | **`combo`** | 막대: CapEx(`capex`), 유형자산 감가상각비(`ppeDep`) / 우측 보조축 선: CapEx/유형자산 감가상각비(`capex / ppeDep × 100`, %) | 우측축 기준선 `100%` 표시 |
 | **요약 현금흐름 · 설비투자 표** *(접힘)* | 12 | `table` | 영업/투자/재무 현금흐름, FCF, 기말 현금, CapEx, 유형자산 감가상각비, CapEx/감가상각비 | 기본 접힘, `표 보기` 토글 |
 
 ### 섹션 7. 동종사 비교 (Peer Comparison)
@@ -151,18 +151,19 @@ flowchart TB
 기존 [`SvgChart.vue`](../../services/frontend/src/components/dash/SvgChart.vue)가 지원하는 7종(`bars`, `lines`, `stack`, `waterfall`, `scatter`, `hbars`, `treemap`)에 **2종(`combo`, `donut`)**을 추가한다. 추후 #406 `ChartSpec v1`과 1:1 대응할 수 있도록 선언적 JSON 구조를 유지한다.
 
 ```ts
-// combo: 막대(좌측 주축) + 선(우측 보조축)
+// combo: 막대(좌측 주축) + 선(우측 보조축, left: true인 선은 좌측 주축)
 type ComboChart = {
   type: "combo";
   labels: string[];
   bars: Series[];          // 좌측 Y축 (예: 매출, 영업이익)
-  lines: Series[];         // 우측 Y축 (예: 영업이익률 %, CapEx/감가상각비 배)
+  lines: Series[];         // 우측 Y축 (예: 영업이익률 %, CapEx/유형자산 감가상각비 %). left: true면 좌측 Y축 (예: FCF)
   leftFmt?: Fmt;
   rightFmt?: Fmt;
   leftAxFmt?: Fmt;
   rightAxFmt?: Fmt;
-  ref?: number;            // 우측 보조축 기준선 (예: 1.0배)
+  ref?: number;            // 기준선 (예: 100%). 기본은 우측 보조축
   refLabel?: string;
+  refLeft?: boolean;       // 기준선을 좌측 주축에 그림 (예: 활동별 현금흐름 0)
   W?: number;
 };
 
@@ -199,6 +200,16 @@ type DonutChart = {
   - 형식: `v2:{kind}:{company}:{period}:{basis}:{unit}` (예: `v2:perf_combo:KT:y:consolidated:bil`)
   - `panelOf(id)`가 이를 파싱해 동일한 `Panel` 객체를 반환하며, `panelEvidenceSources(id)`도 파싱된 `company`·`period`·`basis`로 `findMetricValues`를 조회해 **어느 회사 카드를 올려도 `근거 펼치기`가 정확히 동작**하게 한다.
 
+### 6.3 서버 모드 9종 패널: `ChartSpec v1` 그대로 그리기 (#453)
+
+- 대상: `kpis` · `perf_combo` · `margin_lines` · `growth_rev_op` · `stab_ratios` · `bs_le` · `cf_act` · `capex_combo` · `peer_opm` ([`docs/ai/visualization.md`](../ai/visualization.md) 4장 프리셋).
+- 서버 모드(`VITE_FILING_SYNC=server`)에서 이 패널은 `POST /api/v1/dashboard/charts`(research → retrieval `/internal/v1/viz/chart`)로 스펙을 받는다([`local/chartSpec.ts`](../../services/frontend/src/local/chartSpec.ts)). 패널을 그릴 때 한 번 받고, 로그인 사용자가 바뀌면 다시 받는다. 받는 중에는 `차트를 불러오는 중입니다.`, 실패하면 `차트를 불러오지 못했습니다.`를 보이고 로컬 계산으로 되돌아가지 않는다.
+- 요청: 카드 ID의 `kind` · `company` · `basis` · `unit`. `period`는 `perf_combo` · `margin_lines` · `growth_rev_op`만 카드 값을 따르고, 연간 전용 섹션 패널(`kpis` · `stab_ratios` · `bs_le` · `cf_act` · `capex_combo` · `peer_opm`)은 늘 `y`로 요청한다. 검토 Agent(#454)도 같은 규칙으로 `build_chart`를 부른다.
+- 변환(`specToChart`): `chartType`은 같은 이름의 `Chart`로 옮긴다. `format: amount`는 표시 단위 금액, `percent`는 `%`로 표시하고, `null`은 빈 칸(`NaN`), `axis: left`인 선(FCF)은 왼쪽 축, `referenceLines`는 기준선, `highlight`는 굵게. 분기 라벨 `2025Q3`은 `25.3Q`로 보인다. 숫자는 반올림하지 않고 표시 자릿수만 정한다.
+- 나머지 패널(`yoy_heat` · `op_bridge` · `pl_table` · `opex_donut` · `opex_mix` · `growth_ni_cfo` · `bs_assets` · `bs_table` · `cash_bridge` · `cf_table` · `peer_scatter` · `peer_rev_idx` · `peer_op_lines` · `peer_table` · 인사이트)은 지금처럼 `GET /api/v1/dashboard` 값으로 프런트엔드가 계산한다.
+- **인용 행 이름**: 9종 패널의 표(`tableOf`) 행 이름은 스펙 계열 이름(`series[].name`, `peer_opm`은 회사명)과 같고 열은 `labels` 순서다. `kpis` 표는 기간 열 뒤에 `전년 대비` 열을 붙인다. agent가 단 인용 `dash:{패널 ID}#{계열 이름}@{열}`(계열 이름은 `encodeURIComponent`, 열은 `labels`의 0부터 시작하는 순서)이 화면 표의 같은 칸을 가리킨다. 로컬 모드 패널도 같은 행 이름을 쓴다(`영업활동` · `투자활동` · `재무활동` · `FCF`, `부채총계` · `자본총계`, `CapEx/유형자산 감가상각비`).
+- **FCF 산식**: 화면 전체(둘러보기 · 옛 대시보드 · 3사 비교표)에서 `영업활동 현금흐름 − CapEx(유형자산 취득)`(`calcFcf`)로 retrieval과 맞췄다(#406 결정).
+
 ---
 
 ## 7. 구현 단계 및 범위 밖
@@ -213,6 +224,6 @@ type DonutChart = {
 
 ### 범위 밖 (별도 이슈)
 
-- 서버 공통 시각화 도구 및 `ChartSpec v1` 백엔드/MCP 구현 (#406)
+- 서버 공통 시각화 도구 및 `ChartSpec v1` 백엔드/MCP 구현 (#406, 머지됨). 화면 연결은 6.3(#453)
 - 정리 Agent 요약 생성 (#316) 및 뉴스 서버 적재 (#322)
 - 4사 전체(SKB 포함) 분기 세부 지표의 서버 대시보드 적재
