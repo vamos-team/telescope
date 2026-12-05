@@ -28,6 +28,7 @@ spec:
             # 재무 데이터 적재 작업 폴더. 값이 있으면 PIPELINE_MODE와 상관없이 적재가 실제로 돈다.
             # 원본(<dir>/raw)과 처리 결과(<dir>/documents)는 공용 EFS(shared-efs)에 남기고, DuckDB 판은 S3로 올린다
             - { name: DATASYNC_DATA_DIR, value: /work }
+            - { name: DATASYNC_DUCKDB_DIR, value: /scratch/duckdb }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
             # 적재기가 항목 이름을 맞출 때 쓰는 임베딩 모델(공개 모델이라 토큰 없이 실행 시 Hugging Face에서 받는다).
             # 값이 없으면 적재가 실패한다
@@ -42,11 +43,9 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: OPENDART_API_KEY, optional: true } }
           envFrom:
             - configMapRef: { name: s3-config }
-          # 파싱(docling·torch)과 임베딩은 CPU·메모리를 많이 쓴다.
-          # 상한은 team-quota 여유(다른 Deployment의 롤링 배포 몫)를 남기는 선이다
           resources:
-            requests: { cpu: "1",  memory: 2Gi }
-            limits:   { cpu: 1800m, memory: 6Gi }
+            requests: { cpu: 500m, memory: 2Gi, ephemeral-storage: 1Gi }
+            limits:   { cpu: 1800m, memory: 6Gi, ephemeral-storage: 3Gi }
           startupProbe:
             httpGet: { path: /health, port: 8000 }
             periodSeconds: 5
@@ -60,9 +59,12 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /data }   # 작업 기록(jobs.db, SQLite). NFS에서는 잠금이 불안정해 EBS에 둔다
             - { name: work, mountPath: /work, subPath: ingestion-worker/work }   # 쌓이는 원본·문서는 크기 제한이 없는 EFS에 둔다
+            - { name: scratch, mountPath: /scratch }   # 만드는 중인 DuckDB 판. 노드 로컬 디스크
       volumes:
         - name: work
           persistentVolumeClaim: { claimName: shared-efs }
+        - name: scratch
+          emptyDir: { sizeLimit: 2Gi }   # 넘으면 pod가 쫓겨난다. 판 하나 약 250MB
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

@@ -138,7 +138,8 @@ def attach_data_sync(registry: PipelineRegistry, settings: "Settings") -> None:
         import boto3
 
         upload = make_s3_uploader(boto3.client("s3", region_name=settings.aws_region), settings.s3_bucket)
-    registry.register(JobType.DATA_SYNC, make_data_sync_pipeline(settings.datasync_data_dir, upload=upload))
+    registry.register(JobType.DATA_SYNC, make_data_sync_pipeline(settings.datasync_data_dir, upload=upload,
+                                                                 duckdb_dir=settings.datasync_duckdb_dir))
 
 
 def build_registry(settings: "Settings") -> PipelineRegistry:

@@ -4,8 +4,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: retrieval, labels: { app: retrieval } }
 spec:
-  replicas: 1
+  replicas: 2
   revisionHistoryLimit: 3
+  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
   selector: { matchLabels: { app: retrieval } }
   template:
     metadata: { labels: { app: retrieval } }
@@ -20,6 +21,8 @@ spec:
           env:
             - { name: TZ, value: Asia/Seoul }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
+            - { name: DUCKDB_MEMORY_LIMIT, value: 512MB }
+            - { name: DUCKDB_MAX_QUERIES, value: "2" }
             - name: FILE_STORAGE_S3_BUCKET   # 업로드 원본과 같은 버킷(research의 S3_BUCKET)
               valueFrom: { configMapKeyRef: { name: s3-config, key: S3_BUCKET } }
             - name: INTERNAL_API_KEY
@@ -27,8 +30,8 @@ spec:
           envFrom:
             - configMapRef: { name: s3-config }
           resources:
-            requests: { cpu: 100m, memory: 512Mi }
-            limits:   { cpu: 500m, memory: 1Gi }   # DuckDB 상한(DUCKDB_MEMORY_LIMIT, 판마다 256MB)을 담는다(#370)
+            requests: { cpu: 300m, memory: 1Gi }
+            limits:   { cpu: "1", memory: 2560Mi }
           startupProbe:
             httpGet: { path: /health, port: 8000 }
             periodSeconds: 5
