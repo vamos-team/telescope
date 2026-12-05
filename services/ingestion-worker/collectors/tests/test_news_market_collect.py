@@ -38,7 +38,7 @@ class NaverTest(unittest.TestCase):
             return naver_page(100 if start == 1 else 50, start)
         with tempfile.TemporaryDirectory() as d:
             stats = naver_news.collect_corp("00159023", Path(d), creds=CREDS, fetch=fetch, now=NOW, sleep=0)
-            files = sorted(Path(d, "naver_news", "00159023").glob("*.json"))
+            files = sorted(Path(d, "naver_news", "00159023").glob("*_p*.json"))
             self.assertEqual(stats, {"pages": 2, "items": 150})
             self.assertEqual(calls, [1, 101])
             self.assertEqual(Path(files[0]).read_bytes(), naver_page(100, 1))
@@ -54,6 +54,27 @@ class NaverTest(unittest.TestCase):
                                             now=datetime(2026, 12, 5, tzinfo=timezone.utc), sleep=0)
             self.assertEqual(stats, {"pages": 0, "items": 0})
             self.assertEqual(len(list(Path(d, "naver_news", "00159023").glob("*.meta.json"))), 1)
+
+    def test_interrupted_run_resumes_past_known_pages(self):
+        def broken(url, creds):
+            start = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["start"][0])
+            if start > 1:
+                raise OSError("끊김")
+            return naver_page(100, start, total=300)
+
+        def whole(url, creds):
+            start = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["start"][0])
+            return naver_page(100, start, total=300)
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(naver_news.parse, "corp_queries", return_value=["SK텔레콤"]):
+            with self.assertRaises(OSError):
+                naver_news.collect_corp("00159023", Path(d), creds=CREDS, fetch=broken, now=NOW, sleep=0)
+            later = datetime(2026, 12, 5, tzinfo=timezone.utc)
+            self.assertEqual(naver_news.collect_corp("00159023", Path(d), creds=CREDS, fetch=whole, now=later, sleep=0),
+                             {"pages": 2, "items": 200})
+            self.assertEqual(naver_news.collect_corp("00159023", Path(d), creds=CREDS, fetch=whole,
+                                                     now=datetime(2026, 12, 6, tzinfo=timezone.utc), sleep=0),
+                             {"pages": 0, "items": 0})
 
     def test_credentials_from_hub_names_in_env(self):
         with mock.patch.dict("os.environ", {"NAVER_API_KEY_ID": "a", "NAVER_API_KEY": "b"}):
@@ -135,7 +156,7 @@ class PageTest(unittest.TestCase):
             self.assertEqual((got, meta["error"], meta.get("robots")), ("failed", "robots_unavailable", None))
 
     def test_robots_server_error_is_not_cached(self):
-        def fail(url):
+        def fail(url, **kw):
             raise urllib.error.HTTPError(url, 503, "x", {}, None)
         news_pages._ROBOTS.clear()
         with mock.patch.object(news_pages, "_fetch", fail):
@@ -162,6 +183,40 @@ class PageTest(unittest.TestCase):
             bad = []
             self.assertEqual(news_pages.raw_items(Path(d), bad=bad), [])
             self.assertEqual(len(bad), 1)
+
+    def test_redirect_target_is_checked(self):
+        with mock.patch.object(news_pages, "_allowed", return_value=True):
+            self.assertTrue(news_pages._fetchable("https://www.etnews.com/2", True))
+            self.assertFalse(news_pages._fetchable("http://169.254.169.254/latest", True))
+            self.assertFalse(news_pages._fetchable("file:///etc/passwd", False))
+            with self.assertRaises(news_pages.RedirectBlocked):
+                news_pages._Redirects(True).redirect_request(None, None, 302, "", {}, "https://example.com/x")
+        with mock.patch.object(news_pages, "_allowed", return_value=False):
+            self.assertFalse(news_pages._fetchable("https://www.etnews.com/2", True))
+            self.assertTrue(news_pages._fetchable("https://www.etnews.com/robots.txt", False))
+
+    def _google_raw(self, d):
+        f = Path(d, "google_news/00190321/daily/x/a.xml")
+        f.parent.mkdir(parents=True)
+        f.write_bytes(rss(2))
+        f.with_suffix(".meta.json").write_text(json.dumps({"corp_code": "00190321", "file": "google_news/00190321/daily/x/a.xml"}))
+
+    def test_lookup_failure_is_counted_and_rest_continue(self):
+        def fail(url, creds):
+            raise urllib.error.URLError("down")
+        with tempfile.TemporaryDirectory() as d:
+            self._google_raw(d)
+            stats = news_pages.resolve_links("00190321", Path(d), creds=CREDS, fetch=fail, sleep=0)
+            self.assertEqual((stats["failed"], stats["saved"]), (2, 0))
+
+    def test_broken_lookup_file_means_no_url(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._google_raw(d)
+            item = news_pages.raw_items(Path(d))[0]
+            path = Path(d, "news_link", "00190321", f"{news_pages.parse.link_key(item)}.json")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"{broken")
+            self.assertEqual(news_pages.resolved_url(item, Path(d)), "")
 
     def test_saved_page_has_meta(self):
         with tempfile.TemporaryDirectory() as d:
@@ -191,6 +246,13 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(rec["item"], item)
             self.assertEqual(f"news:{got['articleId']}", card["id"])
 
+    def test_pin_needs_listed_publisher_url(self):
+        with tempfile.TemporaryDirectory() as d:
+            for url in ("http://169.254.169.254/latest", "https://www.sktnewsroom.com/1", "file:///etc/passwd"):
+                with self.assertRaises(ValueError):
+                    news_live.pin({"originallink": url}, "00159023", raw_dir=Path(d), fetch_page=False)
+            self.assertFalse(Path(d, "news_selected").exists())
+
     def test_pin_needs_registered_company(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
             news_live.pin({"originallink": "https://www.etnews.com/1"}, None, raw_dir=Path(d), fetch_page=False)
@@ -207,6 +269,15 @@ class PriceTest(unittest.TestCase):
                                          now=datetime(2026, 12, 5, tzinfo=timezone.utc))
             self.assertEqual((a, b, c), ("saved", "unchanged", "saved"))
             self.assertEqual(len(list(Path(d, "stock_price", "017670").glob("*.txt"))), 2)
+
+    def test_return_to_earlier_response_is_saved(self):
+        a = b"[['\xeb\x82\xa0\xec\xa7\x9c'], [\"20261120\"]]"
+        b = a.replace(b"]]", b"], [\"20261123\"]]")
+        with tempfile.TemporaryDirectory() as d:
+            got = [stock_price.fetch_symbol("017670", raw_dir=Path(d), fetch=lambda u, body=body: body,
+                                            now=datetime(2026, 12, n, tzinfo=timezone.utc))
+                   for n, body in ((1, a), (2, b), (3, a))]
+            self.assertEqual(got, ["saved", "saved", "saved"])
 
     def test_unparseable_snapshot_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:

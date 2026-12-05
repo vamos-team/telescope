@@ -45,6 +45,11 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(N.publisher_for_name("Chosunbiz")["name"], "조선비즈")
         self.assertIsNone(N.publisher_for_name("점프볼"))
 
+    def test_excluded_host_is_not_matched_by_name(self):
+        self.assertIsNone(N.item_publisher({"source_url": "https://sports.news1.kr", "source_name": "뉴스1"}))
+        self.assertIsNone(N.item_publisher({"url": "https://sports.news1.kr/a", "source_name": "뉴스1"}))
+        self.assertEqual(N.item_publisher({"source_url": "", "source_name": "뉴스1"})["name"], "뉴스1")
+
 
 class NewsItemTest(unittest.TestCase):
     def test_naver_keeps_raw_and_clean(self):
@@ -104,12 +109,22 @@ class PageTest(unittest.TestCase):
             page = f'<html><head><meta property="article:published_time" content="{raw}"></head><body><p>x</p></body></html>'
             self.assertIsNone(N.page_fields(page.encode())["published_at"], raw)
 
+    def test_page_time_tries_each_candidate(self):
+        page = ('<html><head><meta property="article:published_time" content="2021-03-02">'
+                '<script type="application/ld+json">{"@type": "NewsArticle", "datePublished": "2021-03-02T16:40:00+09:00"}'
+                '</script></head><body><p>x</p></body></html>')
+        self.assertEqual(N.page_fields(page.encode())["published_at"].hour, 16)
+
     def test_selected_card_keeps_time_and_summary(self):
         rec = {"corp_code": "00159023", "item": {"title": "t", "url": "https://www.etnews.com/1",
                                                  "publishedAt": "2026-12-04T16:20:14+09:00", "date": "2026-12-04",
                                                  "summary": "요약"}}
         it = N.selected_item(rec, "news_selected/x.json")
         self.assertEqual((it["published_at"].hour, it["description"]), (16, "요약"))
+
+    def test_selected_date_only_has_no_time(self):
+        rec = {"corp_code": "00159023", "item": {"title": "t", "url": "https://www.etnews.com/1", "date": "2026-12-04"}}
+        self.assertIsNone(N.selected_item(rec, "news_selected/x.json")["published_at"])
 
     def test_bad_seed_line_is_skipped(self):
         import tempfile
