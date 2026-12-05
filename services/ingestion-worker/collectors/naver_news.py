@@ -90,45 +90,60 @@ def _item_key(it: dict) -> str:
     return it.get("link") or it.get("originallink") or ""
 
 
-def _known(raw_dir: Path, corp_code: str, query: str) -> set[str]:
-    out: set[str] = set()
-    for meta in (raw_dir / SOURCE / corp_code).glob("*.meta.json"):
+def _history(raw_dir: Path, corp_code: str, query: str) -> tuple[set[str], bool]:
+    keys: set[str] = set()
+    saved = done = ""
+    folder = raw_dir / SOURCE / corp_code
+    for meta in folder.glob("*.meta.json"):
         try:
             m = json.loads(meta.read_text(encoding="utf-8"))
-            if m.get("query") == query:
-                out |= {_item_key(it) for it in json.loads((raw_dir / m["file"]).read_bytes()).get("items") or []}
+            if m.get("query") != query:
+                continue
+            saved = max(saved, m.get("collected_at") or "")
+            keys |= {_item_key(it) for it in json.loads((raw_dir / m["file"]).read_bytes()).get("items") or []}
         except (OSError, ValueError, KeyError):
             continue
-    return out
+    for mark in folder.glob("*.done.json"):
+        try:
+            m = json.loads(mark.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if m.get("query") == query:
+            done = max(done, m.get("collected_at") or "")
+    return keys, saved <= done
 
 
 def collect_corp(corp_code: str, raw_dir: Path = RAW_DIR, creds: tuple[str, str] | None = None, fetch=_fetch,
                  now: datetime | None = None, sleep: float = SLEEP_SECONDS) -> dict:
     creds = creds or credentials()
     if not creds:
+        log.warning("네이버 키가 없어 네이버 뉴스 수집을 건너뜀: corp=%s", corp_code)
         return {"skipped": "no_credentials"}
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     stats = {"pages": 0, "items": 0}
     for qi, query in enumerate(parse.corp_queries(corp_code)):
-        known = _known(raw_dir, corp_code, query)
+        known, caught_up = _history(raw_dir, corp_code, query)
         for start in range(1, LAST_START + 1, DISPLAY):
             url, raw, data = request(query, start, creds=creds, fetch=fetch)
             items = data["items"]
             new = [it for it in items if _item_key(it) not in known]
-            if items and not new:
-                break
-            rel = f"{SOURCE}/{corp_code}/{stamp:%Y%m%dT%H%M%SZ}_q{qi}_p{start // DISPLAY + 1:02d}.json"
-            _save(raw_dir / rel, raw, {"source": SOURCE, "corp_code": corp_code, "query": query, "start": start,
-                                       "display": DISPLAY, "sort": "date", "total": data.get("total"),
-                                       "returned": len(items), "url": url.split("?")[0],
-                                       "collected_at": stamp.isoformat(), "sha256": hashlib.sha256(raw).hexdigest(),
-                                       "file": rel})
-            stats["pages"] += 1
-            stats["items"] += len(new)
-            if len(new) < len(items) or len(items) < DISPLAY or start + DISPLAY > min(LAST_START, int(data.get("total") or 0)):
+            if new:
+                rel = f"{SOURCE}/{corp_code}/{stamp:%Y%m%dT%H%M%SZ}_q{qi}_p{start // DISPLAY + 1:02d}.json"
+                _save(raw_dir / rel, raw, {"source": SOURCE, "corp_code": corp_code, "query": query, "start": start,
+                                           "display": DISPLAY, "sort": "date", "total": data.get("total"),
+                                           "returned": len(items), "url": url.split("?")[0],
+                                           "collected_at": stamp.isoformat(),
+                                           "sha256": hashlib.sha256(raw).hexdigest(), "file": rel})
+                stats["pages"] += 1
+                stats["items"] += len(new)
+            if ((caught_up and len(new) < len(items)) or len(items) < DISPLAY
+                    or start + DISPLAY > min(LAST_START, int(data.get("total") or 0))):
                 break
             if sleep:
                 time.sleep(sleep)
+        _write(raw_dir / SOURCE / corp_code / f"{stamp:%Y%m%dT%H%M%SZ}_q{qi}.done.json",
+               json.dumps({"source": SOURCE, "corp_code": corp_code, "query": query,
+                           "collected_at": stamp.isoformat()}, ensure_ascii=False, indent=2).encode("utf-8"))
     return stats
 
 
