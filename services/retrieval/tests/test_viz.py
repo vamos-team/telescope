@@ -242,3 +242,91 @@ def test_cached_preset_drops_with_open_version_and_caps_entries(data_root, monke
             assert spec.data_version_id == 2 and calls == 5
     finally:
         store.close()
+
+
+def test_memo_keeps_lock_while_waiters_exist_and_times_out_with_busy(data_root) -> None:
+    import threading
+    import time
+
+    from config import Settings
+    from errors import Busy
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                      duckdb_max_queries=1, duckdb_max_wait_seconds=0.25))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+            # 1) 빌드 실패 시 대기자가 남아 있으면 같은 잠금을 유지해 중복 동시 빌드를 막는다
+            entered = threading.Event()
+            release_fail = threading.Event()
+            active = 0
+            max_active = 0
+            attempt = 0
+
+            def flaky() -> str:
+                nonlocal active, max_active, attempt
+                active += 1
+                max_active = max(max_active, active)
+                attempt += 1
+                cur_attempt = attempt
+                try:
+                    if cur_attempt == 1:
+                        entered.set()
+                        assert release_fail.wait(5)
+                        raise RuntimeError("boom")
+                    time.sleep(0.05)
+                    return "ok"
+                finally:
+                    active -= 1
+
+            outcomes: list[object] = []
+
+            def run_flaky():
+                try:
+                    outcomes.append(opened.memo("flaky", flaky))
+                except RuntimeError as e:
+                    outcomes.append(str(e))
+
+            t1 = threading.Thread(target=run_flaky)
+            t1.start()
+            assert entered.wait(5)
+            t2 = threading.Thread(target=run_flaky)
+            t2.start()
+            # t2가 잠금 대기 진입할 시간
+            time.sleep(0.05)
+            release_fail.set()
+            t3 = threading.Thread(target=run_flaky)
+            t3.start()
+            for t in (t1, t2, t3):
+                t.join(5)
+            assert max_active == 1 and attempt == 2
+            assert sorted(map(str, outcomes)) == ["boom", "ok", "ok"]
+            assert opened.memo_locks == {}
+
+            # 2) 캐시 적중은 SQL 슬롯이 차 있어도 즉시 반환되고, 미캐시 동시 요청은 max_wait 안에 모두 Busy로 실패한다
+            hit = presets.cached_preset(opened, "kpis", "SKT", "y", "consolidated", "eok", as_of=None)
+            with opened.slots:
+                assert presets.cached_preset(opened, "kpis", "SKT", "y", "consolidated", "eok", as_of=None) is hit
+
+                errors: list[Exception] = []
+
+                def miss():
+                    try:
+                        presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+                    except Exception as e:
+                        errors.append(e)
+
+                t0 = time.monotonic()
+                threads = [threading.Thread(target=miss) for _ in range(3)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(5)
+                elapsed = time.monotonic() - t0
+                assert len(errors) == 3 and all(isinstance(e, Busy) for e in errors)
+                assert elapsed < 0.6            # 3 * 0.25s로 누적되지 않고 1회 max_wait 안에 끝난다
+                assert opened.memo_locks == {}
+    finally:
+        store.close()

@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -84,43 +85,56 @@ class OpenVersion:
     max_wait: float = 10.0
     cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
     lock: threading.Lock = field(default_factory=threading.Lock)     # cache·memo_locks를 고칠 때만 잡는다
-    memo_locks: dict[str, threading.Lock] = field(default_factory=dict)
+    memo_locks: dict[str, list[Any]] = field(default_factory=dict)  # key -> [Lock, waiters]
     users: int = 0          # 지금 이 판을 쓰는 조회 수(DataVersionStore._lock 안에서만 바꾼다)
     retired: bool = False   # 목록에서 빠졌다. 쓰는 조회가 끝나면 닫는다
 
-    def cursor(self) -> LimitedCursor:
-        return LimitedCursor(self.connection.cursor(), self.slots, self.max_wait)
+    def cursor(self, max_wait: float | None = None) -> LimitedCursor:
+        return LimitedCursor(self.connection.cursor(), self.slots,
+                             self.max_wait if max_wait is None else max_wait)
 
     def memo(self, key: str, build: Callable[[], Any], *,
-             prefix_limit: tuple[str, int] | None = None) -> Any:
+             prefix_limit: tuple[str, int] | None = None,
+             wait_timeout: float | None = None) -> Any:
         """이름(key)마다 한 번만 만들어 다시 쓴다. 잠금도 이름마다 따로라, 오래 걸리는 것(검색 색인)을 만드는 동안
         다른 조회(대시보드 등)가 기다리지 않는다(#402). build 안에서 다른 이름의 memo를 불러도 된다.
-        prefix_limit=(접두어, 상한)을 주면 그 접두어 키가 상한을 넘길 때 가장 오래 안 쓴 것부터 비운다(#461)."""
+        prefix_limit=(접두어, 상한)을 주면 그 접두어 키가 상한을 넘길 때 가장 오래 안 쓴 것부터 비운다(#461).
+        wait_timeout을 주면 같은 키의 계산을 기다리는 시간을 제한하고, 넘기면 Busy로 거절한다."""
         if prefix_limit is not None and prefix_limit[1] < 1:
             raise ValueError("prefix_limit 상한은 1 이상이어야 합니다.")
+        deadline = None if wait_timeout is None else time.monotonic() + wait_timeout
         with self.lock:
             if key in self.cache:
                 val = self.cache.pop(key)
                 self.cache[key] = val
                 return val
-            memo_lock = self.memo_locks.setdefault(key, threading.Lock())
-        with memo_lock:
+            entry = self.memo_locks.get(key)
+            if entry is None:
+                entry = [threading.Lock(), 0]
+                self.memo_locks[key] = entry
+            entry[1] += 1
+        memo_lock: threading.Lock = entry[0]
+        acquired = False
+        try:
+            if deadline is None:
+                memo_lock.acquire()
+                acquired = True
+            else:
+                acquired = memo_lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+                if not acquired:
+                    logger.warning("DuckDB 캐시 계산 대기가 밀려 거절했습니다(key=%s).", key)
+                    raise Busy("조회가 많아 지금은 처리할 수 없습니다.")
             with self.lock:
                 if key in self.cache:
                     val = self.cache.pop(key)
                     self.cache[key] = val
                     return val
-            try:
-                value = build()
-            except BaseException:
-                with self.lock:
-                    if self.memo_locks.get(key) is memo_lock:
-                        self.memo_locks.pop(key, None)
-                raise
+            if deadline is not None and time.monotonic() >= deadline:
+                logger.warning("DuckDB 캐시 계산 대기 시간이 초과되어 거절했습니다(key=%s).", key)
+                raise Busy("조회가 많아 지금은 처리할 수 없습니다.")
+            value = build()
             with self.lock:
                 self.cache[key] = value
-                if self.memo_locks.get(key) is memo_lock:
-                    self.memo_locks.pop(key, None)
                 if prefix_limit is not None:
                     prefix, limit = prefix_limit
                     keys = [k for k in self.cache if k.startswith(prefix)]
@@ -128,6 +142,13 @@ class OpenVersion:
                     for old_key in keys[:max(0, excess)]:
                         self.cache.pop(old_key, None)
             return value
+        finally:
+            if acquired:
+                memo_lock.release()
+            with self.lock:
+                entry[1] -= 1
+                if entry[1] == 0 and self.memo_locks.get(key) is entry:
+                    self.memo_locks.pop(key, None)
 
 
 class DataVersionStore:

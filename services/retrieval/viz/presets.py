@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+import time
 from typing import Callable
 
 from errors import InvalidQuery
@@ -255,10 +256,13 @@ def cached_preset(opened: OpenVersion, kind: PresetKind, company: Company | None
     if company is None and not p.peers:
         raise InvalidQuery(f"{kind}는 회사(company)가 필요합니다.")
     key = chart_cache_key(kind, company, period, basis, unit, as_of)
+    deadline = time.monotonic() + opened.max_wait
     return opened.memo(
         key,
-        lambda: build_preset(opened.cursor(), kind, company, period, basis, unit,
+        lambda: build_preset(opened.cursor(max_wait=max(0.0, deadline - time.monotonic())),
+                             kind, company, period, basis, unit,
                              as_of=as_of, same=xbrl.cached_same_matches(opened),
                              data_version_id=opened.version.id),
         prefix_limit=(CHART_CACHE_PREFIX, CHART_CACHE_MAX),
+        wait_timeout=opened.max_wait,
     )
