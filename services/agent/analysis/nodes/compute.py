@@ -67,7 +67,8 @@ def _findings(cards: list[dict[str, Any]], links: list[dict[str, Any]], lines: d
     basis_of: dict[str, set[str]] = {}
     for line in lines.values():
         if line["source"] == "공시" and line.get("basis"):
-            basis_of.setdefault(line["cardId"], set()).add(line["basis"])
+            for cid in line.get("cardIds") or ():
+                basis_of.setdefault(cid, set()).add(line["basis"])
 
     out: list[dict[str, Any]] = []
     for card in cards:

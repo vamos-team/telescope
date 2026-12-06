@@ -549,3 +549,47 @@ def test_claims_from_wrong_place_are_dropped():
 def test_missing_as_of_date_is_rejected():
     with pytest.raises(PipelineError, match="기준 시점"):
         run(context=JobContext(job_id="j1", as_of_date=None, allowed_document_version_ids=frozenset()))
+
+
+def test_duplicate_table_cards_preserve_ownership_regardless_of_order():
+    # 같은 표를 카드 두 개(t1, t2)로 올려도 cite는 중복 생성하지 않고 두 카드의 태그 없는 주장이 모두 같은 근거를 찾는다(#459)
+    t1 = {"id": "t1", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0,
+          "memo": "첫 번째 표 카드 메모 주장이다."}
+    t2 = {"id": "t2", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0], "vcol": 0,
+          "memo": "두 번째 표 카드 메모 주장이다."}
+
+    def run_order(cards):
+        payload = copy.deepcopy(PAYLOAD)
+        payload["canvas"] = {"cards": cards, "links": []}
+        payload["allowed_documents"] = []
+        seen: dict[str, list[tuple[str, bool, bool]]] = {}
+
+        def extract(data, _):
+            return {
+                "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+                "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": None}
+                           for m in data["memoSentences"]],
+            }
+
+        def judge(data, _):
+            seen[data["claim"]["text"]] = [(c["cite"], c["linked"], c["change"] is not None)
+                                           for c in data["candidates"]]
+            ev = [{"cite": c["cite"], "fit": "같은 카드 공시 셀", "ok": True} for c in data["candidates"]]
+            return {"evidence": ev, "verdict": "충분", "need": None, "nextQuery": None}
+
+        result, *_ = run(llm=FakeLLM(extract=extract, judge=judge), payload=payload, context=ctx(allowed=()))
+        assert check_result(JobType.ANALYSIS, result) is None
+        by_card = {c["cardId"]: (set(e["cite"] for e in c["evidence"]), c["verdict"]) for c in result["review"]["claims"]}
+        return seen, by_card
+
+    seen_12, res_12 = run_order([t1, t2])
+    seen_21, res_21 = run_order([t2, t1])
+
+    assert res_12 == res_21
+    for text in ("첫 번째 표 카드 메모 주장이다.", "두 번째 표 카드 메모 주장이다."):
+        assert dict((cite, (linked, has_change)) for cite, linked, has_change in seen_12[text]) == \
+               dict((cite, (linked, has_change)) for cite, linked, has_change in seen_21[text])
+        assert ("[SKT_2026Q1_is#r7c0]", True, True) in seen_12[text]
+    for cid in ("t1", "t2"):
+        cites, verdict = res_12[cid]
+        assert "[SKT_2026Q1_is#r7c0]" in cites and verdict == "충분"
