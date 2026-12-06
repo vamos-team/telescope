@@ -27,6 +27,7 @@ from analysis.retrieval import (
     METRIC_TAGS,
     NO_SEARCH_WARNING,
     RetrievalClient,
+    chart_source,
     filing_table_source,
     no_search,
     uploaded_document_source,
@@ -107,6 +108,7 @@ def register(registry: PipelineRegistry) -> None:
         search=no_search,
         tags=METRIC_TAGS,
         notices=(NO_SEARCH_WARNING,),
+        charts=chart_source(client),
     )
     registry.register(JobType.ANALYSIS, make_analysis_pipeline(llm, sources, concurrency, deadline))
     log.info("검토(ANALYSIS)를 등록했습니다: 상한 %g초, LLM 시간 제한 %g초, 동시 %d", deadline, llm_timeout, concurrency)
