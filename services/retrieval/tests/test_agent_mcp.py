@@ -254,3 +254,43 @@ def test_lease_enters_and_exits_off_the_event_loop() -> None:
 
     loop_thread = _run(go())
     assert seen["enter"] != loop_thread and seen["exit"] != loop_thread
+
+
+def test_screen_and_mcp_share_cached_chart(server, monkeypatch) -> None:
+    from viz import presets
+
+    calls = 0
+    orig = presets.build_preset
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(presets, "build_preset", spy)
+    # 화면 HTTP 입구에서 먼저 계산(as_of=2026-12-31, unit=bil — SCOPE·MCP와 같은 인자)
+    res = httpx.post(
+        f"{server}/internal/v1/viz/chart",
+        headers={"X-Internal-Api-Key": API_KEY},
+        json={"dataVersion": {"id": 1, "duckdbPath": FIXTURE}, "asOfDate": "2026-12-31",
+              "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "bil"},
+    )
+    assert res.status_code == 200, res.text
+    assert calls == 1
+
+    # 같은 인자로 MCP build_chart를 부르면 다시 계산하지 않고 저장한 결과를 돌려준다
+    mcp_res = _run(_call(server, "build_chart", {
+        "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "bil",
+    }))
+    assert not mcp_res.is_error and calls == 1
+    assert mcp_res.structured_content["labels"] == res.json()["labels"]
+    assert mcp_res.structured_content["series"][0]["points"][0]["value"] == res.json()["series"][0]["points"][0]["value"]
+
+    # 인자(unit)가 다르면 따로 계산한다
+    res2 = httpx.post(
+        f"{server}/internal/v1/viz/chart",
+        headers={"X-Internal-Api-Key": API_KEY},
+        json={"dataVersion": {"id": 1, "duckdbPath": FIXTURE}, "asOfDate": "2026-12-31",
+              "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "eok"},
+    )
+    assert res2.status_code == 200 and calls == 2

@@ -162,3 +162,255 @@ def test_quarterly_cash_flow_uses_ytd_difference(cur) -> None:
     spec = _build(cur, "cf_act", period="q")
     p = _series(spec, "영업활동").points[spec.labels.index("2025Q3")]
     assert p.value == pytest.approx((9_000 - 5_500) / 1e8) and not p.cites_complete   # 원본에 표 셀 근거 없음
+
+
+def test_cached_preset_reuses_same_args_and_separates_different_args(data_root, monkeypatch) -> None:
+    from config import Settings
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    calls = 0
+    orig = presets.build_preset
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(presets, "build_preset", spy)
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root)))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+            first = presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+            second = presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+            assert first is second and calls == 1
+
+            # 인자(kind·company·period·basis·unit·as_of) 중 하나라도 다르면 새로 계산한다
+            presets.cached_preset(opened, "kpis", "SKT", "y", "consolidated", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "KT", "y", "consolidated", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "q", "consolidated", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "y", "separate", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "bil", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 1))
+            assert calls == 7
+
+            # peer_opm은 늘 연결이므로 separate·consolidated가 같은 저장 결과를 공유한다
+            p1 = presets.cached_preset(opened, "peer_opm", "SKT", "y", "consolidated", "eok", as_of=None)
+            p2 = presets.cached_preset(opened, "peer_opm", "SKT", "y", "separate", "eok", as_of=None)
+            assert p1 is p2 and calls == 8
+    finally:
+        store.close()
+
+
+def test_cached_preset_drops_with_open_version_and_caps_entries(data_root, monkeypatch) -> None:
+    from config import Settings
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    calls = 0
+    orig = presets.build_preset
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(presets, "build_preset", spy)
+    monkeypatch.setattr(presets, "CHART_CACHE_MAX", 3)
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                      duckdb_cache_max_versions=1))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as v1:
+            for day in (1, 2, 3):
+                presets.cached_preset(v1, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, day))
+            # day=1을 다시 읽어 최근 사용으로 올린 뒤 day=4를 넣으면 day=2가 빠진다
+            presets.cached_preset(v1, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 1))
+            presets.cached_preset(v1, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 4))
+            chart_keys = [k for k in v1.cache if k.startswith(presets.CHART_CACHE_PREFIX)]
+            assert len(chart_keys) == 3 and calls == 4
+            assert "same_matches" in v1.cache          # 차트 상한 정리가 다른 memo 키는 지우지 않는다
+            assert presets.chart_cache_key("perf_combo", "SKT", "y", "consolidated", "eok", date(2026, 3, 2)) not in v1.cache
+            assert presets.chart_cache_key("perf_combo", "SKT", "y", "consolidated", "eok", date(2026, 3, 1)) in v1.cache
+            assert v1.memo_locks == {}
+
+        # 다른 판(id=2)을 열면 판 1은 닫히며 저장 결과가 함께 사라지고, 판 2는 새로 계산한다
+        with store.lease(DataVersion(id=2, duckdb_path=FIXTURE)) as v2:
+            assert v1.cache == {} and v1.memo_locks == {}
+            spec = presets.cached_preset(v2, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 1))
+            assert spec.data_version_id == 2 and calls == 5
+    finally:
+        store.close()
+
+
+def test_memo_keeps_lock_while_waiters_exist_and_times_out_with_busy(data_root) -> None:
+    import threading
+    import time
+
+    from config import Settings
+    from errors import Busy
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                      duckdb_max_queries=1, duckdb_max_wait_seconds=0.25))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+            # 1) 빌드 실패 시 대기자가 남아 있으면 같은 잠금을 유지해 중복 동시 빌드를 막는다
+            entered = threading.Event()
+            release_fail = threading.Event()
+            active = 0
+            max_active = 0
+            attempt = 0
+
+            def flaky() -> str:
+                nonlocal active, max_active, attempt
+                active += 1
+                max_active = max(max_active, active)
+                attempt += 1
+                cur_attempt = attempt
+                try:
+                    if cur_attempt == 1:
+                        entered.set()
+                        assert release_fail.wait(5)
+                        raise RuntimeError("boom")
+                    time.sleep(0.05)
+                    return "ok"
+                finally:
+                    active -= 1
+
+            outcomes: list[object] = []
+
+            def run_flaky():
+                try:
+                    outcomes.append(opened.memo("flaky", flaky))
+                except RuntimeError as e:
+                    outcomes.append(str(e))
+
+            t1 = threading.Thread(target=run_flaky)
+            t1.start()
+            assert entered.wait(5)
+            t2 = threading.Thread(target=run_flaky)
+            t2.start()
+            # t2가 잠금 대기 진입할 시간
+            time.sleep(0.05)
+            release_fail.set()
+            t3 = threading.Thread(target=run_flaky)
+            t3.start()
+            for t in (t1, t2, t3):
+                t.join(5)
+            assert max_active == 1 and attempt == 2
+            assert sorted(map(str, outcomes)) == ["boom", "ok", "ok"]
+            assert opened.memo_locks == {}
+
+            # 2) 캐시 적중은 SQL 슬롯이 차 있어도 즉시 반환되고, 미캐시 동시 요청은 max_wait 안에 모두 Busy로 실패한다
+            hit = presets.cached_preset(opened, "kpis", "SKT", "y", "consolidated", "eok", as_of=None)
+            with opened.slots:
+                assert presets.cached_preset(opened, "kpis", "SKT", "y", "consolidated", "eok", as_of=None) is hit
+
+                errors: list[Exception] = []
+
+                def miss():
+                    try:
+                        presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+                    except Exception as e:
+                        errors.append(e)
+
+                t0 = time.monotonic()
+                threads = [threading.Thread(target=miss) for _ in range(3)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(5)
+                elapsed = time.monotonic() - t0
+                assert len(errors) == 3 and all(isinstance(e, Busy) for e in errors)
+                assert elapsed < 0.6            # 3 * 0.25s로 누적되지 않고 1회 max_wait 안에 끝난다
+                assert opened.memo_locks == {}
+    finally:
+        store.close()
+
+
+def test_chart_wait_budget_shared_across_same_matches_and_sql_slots(data_root, monkeypatch):
+    """한 차트 요청의 대기 예산이 콜드 same_matches와 후속 SQL 슬롯 전체에서 공유된다."""
+    import threading
+    import time
+
+    from config import Settings
+    from errors import Busy
+    from stores.duckdb import xbrl
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    class _ControlledSlots:
+        def __init__(self, clock: list[float], first_delay: float) -> None:
+            self._clock = clock
+            self._first_delay = first_delay
+            self.calls: list[float] = []
+
+        def acquire(self, timeout: float = -1) -> bool:
+            self.calls.append(timeout)
+            if len(self.calls) == 1:
+                assert timeout >= self._first_delay
+                self._clock[0] += self._first_delay
+                return True
+            self._clock[0] += max(0.0, timeout)
+            return False
+
+        def release(self) -> None:
+            pass
+
+    # 1) 콜드·웜 same_matches 모두 첫 슬롯 0.75초 대기 후 다음 슬롯이 막히면 남은 0.25초만 기다리고 총 1.0초에 Busy
+    for warm_same_matches in (False, True):
+        store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                          duckdb_max_queries=1, duckdb_max_wait_seconds=1.0))
+        try:
+            with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+                if warm_same_matches:
+                    xbrl.cached_same_matches(opened)
+                clock = [100.0]
+                slots = _ControlledSlots(clock, first_delay=0.75)
+                monkeypatch.setattr(opened, "slots", slots)
+                monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+                with pytest.raises(Busy):
+                    presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+
+                assert len(slots.calls) == 2
+                assert slots.calls[0] == pytest.approx(1.0)
+                assert slots.calls[1] == pytest.approx(0.25)
+                assert clock[0] - 100.0 == pytest.approx(1.0)
+                assert opened.memo_locks == {}
+        finally:
+            monkeypatch.undo()
+            store.close()
+
+    # 2) 콜드 same_matches 잠금이 다른 스레드에 잡혀 있어도 차트 요청은 max_wait 안에 Busy로 종료된다
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                      duckdb_max_queries=1, duckdb_max_wait_seconds=0.2))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+            entered = threading.Event()
+            release = threading.Event()
+
+            def slow_same():
+                entered.set()
+                assert release.wait(5)
+                return {}
+
+            holder = threading.Thread(target=lambda: opened.memo("same_matches", slow_same))
+            holder.start()
+            assert entered.wait(5)
+            try:
+                t0 = time.monotonic()
+                with pytest.raises(Busy):
+                    presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+                assert time.monotonic() - t0 < 0.6
+            finally:
+                release.set()
+                holder.join(5)
+            assert opened.memo_locks == {}
+    finally:
+        store.close()
