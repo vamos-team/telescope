@@ -8,6 +8,8 @@ import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.exception.GlobalExceptionHandler;
 import com.telescope.research.dashboard.controller.DashboardController;
+import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.dashboard.service.DashboardService;
 import com.telescope.research.datasync.entity.DataVersion;
@@ -38,6 +40,8 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import org.springframework.http.MediaType;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** 실제 서비스와 JWT 필터를 거쳐, 화면용 응답과 조회 판 선택을 확인한다. */
@@ -206,5 +210,64 @@ class FinancialQueryControllerTest {
                 .andExpect(status().isGone()).andExpect(jsonPath("$.error.code").value("F001"))
                 .andExpect(jsonPath("$.data.tableId").value(TABLE_ID))
                 .andExpect(jsonPath("$.data.supersededBy").value(nullValue()));
+    }
+
+    @Test
+    void 차트는_활성판으로_기본값을_채워_중계하고_스펙을_camelCase로_돌려준다() throws Exception {
+        activeVersion();
+        ChartRequest expected = new ChartRequest("perf_combo", "SKT", "y", "consolidated", "eok");
+        when(retrieval.chart(VERSION, expected)).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"perf_combo\",\"company\":\"SKT\",\"period\":\"\"}")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.specVersion").value(1))
+                .andExpect(jsonPath("$.data.chartType").value("combo"))
+                .andExpect(jsonPath("$.data.unitLabel").value("억원"))
+                .andExpect(jsonPath("$.data.series[0].points[0].value").value(nullValue()))
+                .andExpect(jsonPath("$.data.series[0].points[1].value").value(170992.13))
+                .andExpect(jsonPath("$.data.series[0].points[1].publishedDate").value("2026-03-18"))
+                .andExpect(jsonPath("$.data.series[0].points[1].citesComplete").value(false))
+                .andExpect(jsonPath("$.data.referenceLines[0].label").value("100%"))
+                .andExpect(jsonPath("$.data.missingCount").value(1))
+                .andExpect(jsonPath("$.data.dataset.dataVersionId").value(3))
+                .andExpect(jsonPath("$.data.companyGiven").doesNotExist());
+        verify(dataSync, times(1)).activeVersion();
+        verify(retrieval).chart(VERSION, expected);
+    }
+
+    @Test
+    void 동종사_순위는_회사없이_부를_수_있다() throws Exception {
+        activeVersion();
+        when(retrieval.chart(any(), any())).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"peer_opm\",\"period\":\"q\"}")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk());
+        verify(retrieval).chart(VERSION, new ChartRequest("peer_opm", null, "q", "consolidated", "eok"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"kind\":\"waterfall\",\"company\":\"SKT\"}", "{\"kind\":\"kpis\"}",
+            "{\"kind\":\"kpis\",\"company\":\"SK브로드밴드\"}", "{\"kind\":\"kpis\",\"company\":\"SKT\",\"period\":\"m\"}",
+            "{\"kind\":\"kpis\",\"company\":\"SKT\",\"basis\":\"연결\"}", "{\"kind\":\"kpis\",\"company\":\"SKT\",\"unit\":\"won\"}"})
+    void 차트_인자가_틀리면_400이고_조회하지_않는다(String body) throws Exception {
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("C001"));
+        verifyNoInteractions(dataSync, retrieval);
+    }
+
+    @Test
+    void 차트도_토큰이_없으면_401이고_활성판이_없으면_503이다() throws Exception {
+        String body = "{\"kind\":\"kpis\",\"company\":\"SKT\"}";
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(dataSync, retrieval);
+        when(dataSync.activeVersion()).thenReturn(Optional.empty());
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.error.code").value("F002"));
+        verifyNoInteractions(retrieval);
     }
 }

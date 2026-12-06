@@ -16,7 +16,7 @@
 | 공시 표 셀 | `[{tableId}#r{행}c{열}]` | `{tableId}#r{행}c{열}` | 클릭 시 대괄호를 벗겨 해당 표 카드로 이동·강조 |
 | 문서 본문 | `[doc:{documentVersionId}]` | `doc:{docId}` | 클릭 시 해당 문서 카드로 이동·강조 |
 | 문서 수치 | `[doc:{documentVersionId}#f{번호}]` | `doc:{docId}#f{번호}` | 클릭 시 해당 문서 카드로 이동·강조 |
-| 대시보드 값 | `[dash:{panelId}#{행}@{열}]` | `dash:{panelId}#{행}@{열}` | 클릭 시 해당 대시보드 카드로 이동·강조 |
+| 대시보드 값 | `[dash:{panelId}#{행}@{기간 라벨}]` | `dash:{panelId}#{행}@{기간 라벨}` (열 번호가 아니라 열 머리, 예 `@2025` · `@2025Q3`) | 클릭 시 해당 대시보드 카드로 이동·강조 |
 
 - 프런트엔드는 대괄호 유무를 모두 수용한다(`stripCiteBrackets`).
 - Markdown 내보내기에서는 `formatCiteBracket`으로 항상 단일 대괄호(`[...]`)로 정규화해 이중 대괄호(`[[...]]`)가 나오지 않게 한다.

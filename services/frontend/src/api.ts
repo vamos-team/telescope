@@ -68,6 +68,7 @@ export interface Context { layers: Record<string, string>; hashes: Record<string
 import { shallowReactive } from "vue";
 import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
+import { loadPanelSpecs } from "./local/dashboard";
 import { FILING_SYNC_MODE } from "./sync/config";
 import { fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
@@ -386,9 +387,10 @@ export const api = {
   recommend: local.recommend,
   tagName: local.tagName,
   conceptsFor: local.conceptsFor,
-  context: (sid: string, task: string, cutoff?: number) => p(() => local.context(sid, task, cutoff)),
-  evidence: (sid: string, cutoff?: number) => p(() => local.evidence(sid, cutoff)),
-  cardTags: (sid: string) => p(() => local.cardTags(sid)),
+  // 서버 모드 대시보드 카드는 스펙을 다 받은 뒤 읽는다(받기 전·실패면 근거가 조용히 빠지므로 기다리고 실패는 그대로 던짐)
+  context: (sid: string, task: string, cutoff?: number) => loadPanelSpecs(local.dashPanelsOf(sid)).then(() => local.context(sid, task, cutoff)),
+  evidence: (sid: string, cutoff?: number) => loadPanelSpecs(local.dashPanelsOf(sid)).then(() => local.evidence(sid, cutoff)),
+  cardTags: (sid: string) => loadPanelSpecs(local.dashPanelsOf(sid)).then(() => local.cardTags(sid)),
   analysis: local.analysis,
   ask: (_sid: string, _q: string) => Promise.reject(new Error("정적 HTML 버전에서는 LLM 질의를 지원하지 않습니다")),
 };

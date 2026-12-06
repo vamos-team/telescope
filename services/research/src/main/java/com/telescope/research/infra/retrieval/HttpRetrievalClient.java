@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
@@ -135,6 +137,23 @@ public class HttpRetrievalClient implements RetrievalClient {
         return result;
     }
 
+    @Override
+    public ChartSpecResponse chart(RetrievalVersion version, ChartRequest request) {
+        ChartSpecResponse result = post("/internal/v1/viz/chart", new ChartCall(version, request.kind(), request.company(),
+                request.period(), request.basis(), request.unit()), ChartSpecResponse.class, null);
+        requireVersion(result.dataset(), version);
+        if (!Integer.valueOf(1).equals(result.specVersion()) || !request.kind().equals(result.kind())
+                || result.chartType() == null || result.title() == null || result.unit() == null
+                || result.companies() == null || result.labels() == null
+                || result.series() == null || result.referenceLines() == null || result.missingCount() == null
+                || result.series().stream().anyMatch(s -> s == null || s.name() == null || s.format() == null
+                || s.mark() == null || s.points() == null || s.points().size() != result.labels().size()
+                || s.points().stream().anyMatch(p -> p == null || p.cites() == null || p.citesComplete() == null))) {
+            throw unavailable();
+        }
+        return result;
+    }
+
     private <T> T post(String path, Object request, Class<T> type, String tableId) {
         acquireSlot();
         try {
@@ -234,6 +253,10 @@ public class HttpRetrievalClient implements RetrievalClient {
 
     record MetricsRequest(RetrievalVersion dataVersion, List<String> companies, List<String> metrics,
                           @JsonProperty("from") String periodFrom, @JsonProperty("to") String periodTo) {
+    }
+
+    /** {@code company}는 동종사 순위에서 null일 수 있다. retrieval은 null을 '회사 없음'으로 받는다. */
+    record ChartCall(RetrievalVersion dataVersion, String kind, String company, String period, String basis, String unit) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

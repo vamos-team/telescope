@@ -2,6 +2,8 @@ package com.telescope.research.infra.retrieval;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
@@ -48,6 +50,11 @@ public class RetrievalClientStub implements RetrievalClient {
     @Override
     public DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
                                      String from, String to) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Override
+    public ChartSpecResponse chart(RetrievalVersion version, ChartRequest request) {
         throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 }
