@@ -46,6 +46,9 @@ spec:
                 - job_name: agent
                   static_configs:
                     - targets: [agent:8000]
+                - job_name: model-server
+                  static_configs:
+                    - targets: [model-server:8000]
                 - job_name: ingestion-worker
                   static_configs:
                     - targets: [ingestion-worker:8000]

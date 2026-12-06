@@ -1,0 +1,43 @@
+# 모델 서빙(예측모델 Jupeter, 문장 임베더). 클러스터 내부 전용: http://model-server:8000
+# agent의 예측·질의 임베딩과 ingestion-worker의 항목 매칭·문서 조각 임베딩이 여기로 온다. 모델은 이미지에 들어 있다.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: model-server, labels: { app: model-server } }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
+  selector: { matchLabels: { app: model-server } }
+  template:
+    metadata: { labels: { app: model-server } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: model-server
+          image: skala-registry.skala-ai.com/p3-1/model-server
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: TZ, value: Asia/Seoul }
+            - { name: OMP_NUM_THREADS, value: "2" }
+          resources:
+            requests: { cpu: 500m, memory: 2Gi }
+            limits:   { cpu: "2", memory: 4Gi }
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata: { name: model-server }
+spec:
+  selector: { app: model-server }
+  ports: [{ port: 8000, targetPort: 8000 }]
