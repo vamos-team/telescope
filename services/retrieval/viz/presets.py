@@ -13,7 +13,9 @@ from typing import Callable
 
 from errors import InvalidQuery
 from stores.companies import CORP_CODES
+from stores.duckdb import xbrl
 from stores.duckdb.grid import query_grid
+from stores.duckdb.version import OpenVersion
 from viz.spec import Basis, ChartSpec, ChartType, Company, Format, Period, Point, PresetKind, ReferenceLine, Series, Unit
 
 PEERS: tuple[Company, ...] = ("SKT", "KT", "LGU+")
@@ -21,6 +23,8 @@ SCALE = {"eok": 1e8, "bil": 1e9, "tril": 1e12}
 UNIT_LABEL = {"eok": "억원", "bil": "십억원", "tril": "조원"}
 WINDOW = {"y": 5, "q": 8}                  # 보여 줄 기간 수
 _MAX_QUARTERS = 40
+CHART_CACHE_PREFIX = "chart:"
+CHART_CACHE_MAX = 512                     # 기준 시점 없는 전체 조합(312건) + 기준 시점 조회 여유분
 
 
 @dataclass(frozen=True)
@@ -233,4 +237,28 @@ def build_preset(cur, kind: PresetKind, company: Company | None, period: Period,
         unit_label=UNIT_LABEL[unit], as_of_date=as_of.isoformat() if as_of else None,
         data_version_id=data_version_id, labels=labels[-n:], series=series, reference_lines=refs,
         missing_count=sum(pt.value is None for s in series for pt in s.points),
+    )
+
+
+def chart_cache_key(kind: PresetKind, company: Company | None, period: Period, basis: Basis, unit: Unit,
+                    as_of: date | None) -> str:
+    """판 단위 차트 저장 키. peer_opm은 늘 연결이라 basis를 통일해 같은 결과를 공유한다."""
+    if PRESETS[kind].peers:
+        basis = "consolidated"
+    return f"{CHART_CACHE_PREFIX}{kind}:{company or ''}:{period}:{basis}:{unit}:{as_of.isoformat() if as_of else ''}"
+
+
+def cached_preset(opened: OpenVersion, kind: PresetKind, company: Company | None, period: Period, basis: Basis,
+                  unit: Unit, *, as_of: date | None) -> ChartSpec:
+    """판(OpenVersion)마다 차트 결과를 한 번만 계산해 화면·MCP 입구가 함께 쓴다(#461)."""
+    p = PRESETS[kind]
+    if company is None and not p.peers:
+        raise InvalidQuery(f"{kind}는 회사(company)가 필요합니다.")
+    key = chart_cache_key(kind, company, period, basis, unit, as_of)
+    return opened.memo(
+        key,
+        lambda: build_preset(opened.cursor(), kind, company, period, basis, unit,
+                             as_of=as_of, same=xbrl.cached_same_matches(opened),
+                             data_version_id=opened.version.id),
+        prefix_limit=(CHART_CACHE_PREFIX, CHART_CACHE_MAX),
     )

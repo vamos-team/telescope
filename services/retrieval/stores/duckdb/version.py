@@ -83,7 +83,7 @@ class OpenVersion:
     slots: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(1))
     max_wait: float = 10.0
     cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
-    lock: threading.Lock = field(default_factory=threading.Lock)     # memo_locks를 고칠 때만 잡는다
+    lock: threading.Lock = field(default_factory=threading.Lock)     # cache·memo_locks를 고칠 때만 잡는다
     memo_locks: dict[str, threading.Lock] = field(default_factory=dict)
     users: int = 0          # 지금 이 판을 쓰는 조회 수(DataVersionStore._lock 안에서만 바꾼다)
     retired: bool = False   # 목록에서 빠졌다. 쓰는 조회가 끝나면 닫는다
@@ -91,15 +91,43 @@ class OpenVersion:
     def cursor(self) -> LimitedCursor:
         return LimitedCursor(self.connection.cursor(), self.slots, self.max_wait)
 
-    def memo(self, key: str, build: Callable[[], Any]) -> Any:
+    def memo(self, key: str, build: Callable[[], Any], *,
+             prefix_limit: tuple[str, int] | None = None) -> Any:
         """이름(key)마다 한 번만 만들어 다시 쓴다. 잠금도 이름마다 따로라, 오래 걸리는 것(검색 색인)을 만드는 동안
-        다른 조회(대시보드 등)가 기다리지 않는다(#402). build 안에서 다른 이름의 memo를 불러도 된다."""
+        다른 조회(대시보드 등)가 기다리지 않는다(#402). build 안에서 다른 이름의 memo를 불러도 된다.
+        prefix_limit=(접두어, 상한)을 주면 그 접두어 키가 상한을 넘길 때 가장 오래 안 쓴 것부터 비운다(#461)."""
+        if prefix_limit is not None and prefix_limit[1] < 1:
+            raise ValueError("prefix_limit 상한은 1 이상이어야 합니다.")
         with self.lock:
+            if key in self.cache:
+                val = self.cache.pop(key)
+                self.cache[key] = val
+                return val
             memo_lock = self.memo_locks.setdefault(key, threading.Lock())
         with memo_lock:
-            if key not in self.cache:
-                self.cache[key] = build()
-            return self.cache[key]
+            with self.lock:
+                if key in self.cache:
+                    val = self.cache.pop(key)
+                    self.cache[key] = val
+                    return val
+            try:
+                value = build()
+            except BaseException:
+                with self.lock:
+                    if self.memo_locks.get(key) is memo_lock:
+                        self.memo_locks.pop(key, None)
+                raise
+            with self.lock:
+                self.cache[key] = value
+                if self.memo_locks.get(key) is memo_lock:
+                    self.memo_locks.pop(key, None)
+                if prefix_limit is not None:
+                    prefix, limit = prefix_limit
+                    keys = [k for k in self.cache if k.startswith(prefix)]
+                    excess = len(keys) - limit
+                    for old_key in keys[:max(0, excess)]:
+                        self.cache.pop(old_key, None)
+            return value
 
 
 class DataVersionStore:
@@ -222,6 +250,9 @@ class DataVersionStore:
 
     @staticmethod
     def _drop(old: OpenVersion) -> None:
+        with old.lock:
+            old.cache.clear()
+            old.memo_locks.clear()
         old.connection.close()
         if old.downloaded:
             old.local_path.unlink(missing_ok=True)

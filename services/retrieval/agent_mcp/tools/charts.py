@@ -4,9 +4,8 @@ from fastmcp.dependencies import Depends
 from pydantic import Field
 
 from agent_mcp.deps import Scope, current_scope, leased_version
-from stores.duckdb import xbrl
 from stores.duckdb.version import OpenVersion
-from viz.presets import build_preset
+from viz.presets import cached_preset
 from viz.spec import Basis, ChartSpec, Company, Period, PresetKind, Unit
 
 KINDS = (
@@ -31,5 +30,4 @@ def build_chart(
     """회사 재무 차트 스펙(ChartSpec v1)을 만든다. 화면 차트와 같은 계산이다.
     숫자·비율·증감·단위 환산은 코드가 끝냈으니 다시 계산하지 말고 그대로 쓰세요. 점마다 cites(공시 표 셀)와
     published_date가 붙는다. 값이 없는 점은 null이다. cites_complete가 false인 점은 근거가 일부 입력의 것뿐이다."""
-    return build_preset(opened.cursor(), kind, company, period, basis, unit, as_of=scope.as_of,
-                        same=xbrl.cached_same_matches(opened), data_version_id=opened.version.id)
+    return cached_preset(opened, kind, company, period, basis, unit, as_of=scope.as_of)

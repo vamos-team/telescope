@@ -162,3 +162,83 @@ def test_quarterly_cash_flow_uses_ytd_difference(cur) -> None:
     spec = _build(cur, "cf_act", period="q")
     p = _series(spec, "영업활동").points[spec.labels.index("2025Q3")]
     assert p.value == pytest.approx((9_000 - 5_500) / 1e8) and not p.cites_complete   # 원본에 표 셀 근거 없음
+
+
+def test_cached_preset_reuses_same_args_and_separates_different_args(data_root, monkeypatch) -> None:
+    from config import Settings
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    calls = 0
+    orig = presets.build_preset
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(presets, "build_preset", spy)
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root)))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+            first = presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+            second = presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+            assert first is second and calls == 1
+
+            # 인자(kind·company·period·basis·unit·as_of) 중 하나라도 다르면 새로 계산한다
+            presets.cached_preset(opened, "kpis", "SKT", "y", "consolidated", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "KT", "y", "consolidated", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "q", "consolidated", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "y", "separate", "eok", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "bil", as_of=None)
+            presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 1))
+            assert calls == 7
+
+            # peer_opm은 늘 연결이므로 separate·consolidated가 같은 저장 결과를 공유한다
+            p1 = presets.cached_preset(opened, "peer_opm", "SKT", "y", "consolidated", "eok", as_of=None)
+            p2 = presets.cached_preset(opened, "peer_opm", "SKT", "y", "separate", "eok", as_of=None)
+            assert p1 is p2 and calls == 8
+    finally:
+        store.close()
+
+
+def test_cached_preset_drops_with_open_version_and_caps_entries(data_root, monkeypatch) -> None:
+    from config import Settings
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    calls = 0
+    orig = presets.build_preset
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(presets, "build_preset", spy)
+    monkeypatch.setattr(presets, "CHART_CACHE_MAX", 3)
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                      duckdb_cache_max_versions=1))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as v1:
+            for day in (1, 2, 3):
+                presets.cached_preset(v1, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, day))
+            # day=1을 다시 읽어 최근 사용으로 올린 뒤 day=4를 넣으면 day=2가 빠진다
+            presets.cached_preset(v1, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 1))
+            presets.cached_preset(v1, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 4))
+            chart_keys = [k for k in v1.cache if k.startswith(presets.CHART_CACHE_PREFIX)]
+            assert len(chart_keys) == 3 and calls == 4
+            assert "same_matches" in v1.cache          # 차트 상한 정리가 다른 memo 키는 지우지 않는다
+            assert presets.chart_cache_key("perf_combo", "SKT", "y", "consolidated", "eok", date(2026, 3, 2)) not in v1.cache
+            assert presets.chart_cache_key("perf_combo", "SKT", "y", "consolidated", "eok", date(2026, 3, 1)) in v1.cache
+            assert v1.memo_locks == {}
+
+        # 다른 판(id=2)을 열면 판 1은 닫히며 저장 결과가 함께 사라지고, 판 2는 새로 계산한다
+        with store.lease(DataVersion(id=2, duckdb_path=FIXTURE)) as v2:
+            assert v1.cache == {} and v1.memo_locks == {}
+            spec = presets.cached_preset(v2, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=date(2026, 3, 1))
+            assert spec.data_version_id == 2 and calls == 5
+    finally:
+        store.close()
