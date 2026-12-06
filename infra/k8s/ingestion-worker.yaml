@@ -30,6 +30,7 @@ spec:
             - { name: DATASYNC_DATA_DIR, value: /work }
             - { name: DATASYNC_DUCKDB_DIR, value: /scratch/duckdb }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
+            - { name: MODEL_SERVER_URL, value: "http://model-server:8000" }
             # 적재기가 항목 이름을 맞출 때 쓰는 임베딩 모델(공개 모델이라 토큰 없이 실행 시 Hugging Face에서 받는다).
             # 값이 없으면 적재가 실패한다
             - { name: PARSER_EMBED_MODEL, value: skala3-telescope/kf_deberta_ft-finale }

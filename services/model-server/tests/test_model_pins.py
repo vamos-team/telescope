@@ -1,8 +1,8 @@
-"""모델 버전 파일(models.env) 읽기. 내려받기는 test_prediction_jupeter.py가 실제로 확인한다."""
+"""모델 버전 파일(models.env) 읽기. 내려받기는 test_jupeter.py가 실제로 확인한다."""
 
 import pytest
 
-from prediction.model_pins import PINS_FILE, ModelPins, read_file
+from model_pins import PINS_FILE, ModelPins, read_file
 
 GOOD = """# 주석은 건너뛴다
 PREDICTION_MODEL_REPO=org/model

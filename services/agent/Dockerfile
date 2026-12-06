@@ -1,4 +1,4 @@
-# 무거운 의존성과 모델은 base 이미지(base.Dockerfile)에 있고, 여기선 job-shell과 코드만 얹는다.
+# 무거운 의존성은 base 이미지(base.Dockerfile)에 있고, 여기선 job-shell과 코드만 얹는다.
 # AGENT_BASE는 CI/CD가 GHCR의 base 태그로 넘긴다.
 # 로컬: docker build -f services/agent/base.Dockerfile -t telescope-agent-base:local . 를 먼저 한 뒤 빌드.
 # 빌드 컨텍스트는 저장소 루트.

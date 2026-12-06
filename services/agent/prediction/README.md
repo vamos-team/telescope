@@ -8,12 +8,13 @@
 ## 1. 범위
 
 이 명세는 HTTP 경로가 아니라 파이썬 함수의 입출력이다. HTTP 경로와 작업 관리는 `libs/job-shell`과 `docs/backend/ai-contract.md`가 정한다.
+모델은 모델 서빙(`services/model-server`)이 올려 두고, agent는 `MODEL_SERVER_URL`로 호출한다.
 
 ```python
-from prediction.jupeter import JupeterBackend
+from prediction.model_client import ModelServerClient
 
-backend = JupeterBackend.load()       # 코드·체크포인트·임베더를 커밋 고정으로 한 번 받아 둔다
-output = backend.predict(payload)     # dict 또는 PredictionInput → PredictionOutput
+client = ModelServerClient.from_env()
+output = client.predict(payload)      # dict 또는 PredictionInput → PredictionOutput
 ```
 
 이 출력은 계약 2.14의 예측 결과(`questions`, `assumptions`)가 아니다. 질문 생성 단계가 쓰는 중간 신호다.
@@ -24,10 +25,10 @@ output = backend.predict(payload)     # dict 또는 PredictionInput → Predicti
 |---|---|
 | `retrieval.py` | retrieval `/mcp` 클라이언트. 범위 헤더는 `JobContext`에서만 만든다 |
 | `sources.py` | retrieval 응답 → 재무 수치(`FinRow`)·모델 문장(`DocChunk`, 학습 때 형태) |
-| `embed.py` | 문서 검색 질의 임베딩(판의 임베딩 모델, 적재와 같은 방식) |
+| `embed.py` | 문서 검색 질의 임베딩(판의 임베딩 모델, 적재와 같은 방식). 벡터는 모델 서빙이 만든다 |
+| `model_client.py` | 모델 서빙 호출(`/predict`, `/embed`). 서버 오류는 재시도하고 4xx는 바로 실패한다 |
 | `llm.py` | 질문·리포트 LLM(OpenAI) |
 | `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`). 검토(`analysis.register`)도 함께 붙인다 |
-| `model_pins.py` | 모델 버전(`services/agent/models.env`) 읽기와 내려받기. agent base 이미지가 이 파일과 models.env만으로 모델을 미리 받는다 |
 
 ## 2. 입력 (`PredictionInput`)
 
@@ -303,7 +304,7 @@ sample 97703(SK텔레콤, 기준일 2026-11-05)을 실제로 돌린 결과다. �
 
 ## 6. 설정
 
-모델 버전은 환경변수가 아니라 `services/agent/models.env` 한 파일에 둔다.
+모델 버전은 환경변수가 아니라 `services/model-server/models.env` 한 파일에 둔다. agent의 설정은 `MODEL_SERVER_URL`(모델 서빙 주소)뿐이다.
 
 | 키 | 값 |
 |---|---|
@@ -312,7 +313,7 @@ sample 97703(SK텔레콤, 기준일 2026-11-05)을 실제로 돌린 결과다. �
 | `PREDICTION_EMBED_MODEL` | `skala3-telescope/kf_deberta_ft-finale` |
 | `PREDICTION_EMBED_REVISION` | 40자리 커밋 해시 |
 
-모델을 바꿀 때는 이 파일에서 저장소와 revision을 함께 바꾼다. 모델 코드도 그 커밋에서 받으므로 학습 코드와 서빙 코드가 어긋나지 않는다. 출력의 `model`에 실제로 쓴 값이 실린다. 장치는 cuda → mps → cpu 순으로 고른다.
+모델을 바꿀 때는 이 파일에서 저장소와 revision을 함께 바꾼다. 모델 코드도 그 커밋에서 받으므로 학습 코드와 서빙 코드가 어긋나지 않는다. 출력의 `model`에 실제로 쓴 값이 실린다. 장치는 모델 서빙이 cuda → mps → cpu 순으로 고른다.
 
 ## 7. 알려진 한계
 

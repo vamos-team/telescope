@@ -56,6 +56,7 @@ jobs:
           AGENT="agent-$(combined services/agent libs/job-shell)"
           INGESTION="ingestion-worker-$(combined services/ingestion-worker libs/job-shell)"
           RETRIEVAL="retrieval-$(tree services/retrieval)"
+          MODEL_SERVER="model-server-$(tree services/model-server)"
           {
             echo "research=$RESEARCH"; echo "build_research=$(need_build "$RESEARCH")"
             echo "auth=$AUTH"; echo "build_auth=$(need_build "$AUTH")"
@@ -64,6 +65,7 @@ jobs:
             echo "agent=$AGENT"; echo "build_agent=$(need_build "$AGENT")"
             echo "ingestion=$INGESTION"; echo "build_ingestion=$(need_build "$INGESTION")"
             echo "retrieval=$RETRIEVAL"; echo "build_retrieval=$(need_build "$RETRIEVAL")"
+            echo "model_server=$MODEL_SERVER"; echo "build_model_server=$(need_build "$MODEL_SERVER")"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: 변경 감지(바뀐 백엔드 모듈)
@@ -115,6 +117,7 @@ jobs:
           AGENT: ${{ steps.tags.outputs.agent }}
           INGESTION: ${{ steps.tags.outputs.ingestion }}
           RETRIEVAL: ${{ steps.tags.outputs.retrieval }}
+          MODEL_SERVER: ${{ steps.tags.outputs.model_server }}
           AUTH: ${{ steps.tags.outputs.auth }}
           CANVAS: ${{ steps.tags.outputs.canvas }}
           BUILD_RESEARCH: ${{ steps.tags.outputs.build_research }}
@@ -124,8 +127,10 @@ jobs:
           BUILD_AGENT: ${{ steps.tags.outputs.build_agent }}
           BUILD_INGESTION: ${{ steps.tags.outputs.build_ingestion }}
           BUILD_RETRIEVAL: ${{ steps.tags.outputs.build_retrieval }}
+          BUILD_MODEL_SERVER: ${{ steps.tags.outputs.build_model_server }}
           BASE_IMAGE: ghcr.io/${{ github.repository }}/ingestion-worker-base
           AGENT_BASE_IMAGE: ghcr.io/${{ github.repository }}/agent-base
+          MODEL_SERVER_BASE_IMAGE: ghcr.io/${{ github.repository }}/model-server-base
         run: |
           # 역할이 push(PutImage)는 되나 read(DescribeImages/manifest inspect)는 막혀 있어, 이미 있는 태그를 미리
           # 가려낼 수 없다. 그래서 그냥 빌드·push하고, ECR이 immutable 태그라 "이미 같은 내용으로 있음"으로 거부하면
@@ -146,7 +151,7 @@ jobs:
           build "$BUILD_CANVAS" "$CANVAS" infra/docker/Dockerfile.jvm . --build-arg MODULE=canvas
           build "$BUILD_FRONTEND" "$FRONTEND" services/frontend/Dockerfile services/frontend
           if [ "$BUILD_AGENT" = true ]; then
-            AGENT_BASE_REF="$AGENT_BASE_IMAGE:$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/models.env; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
+            AGENT_BASE_REF="$AGENT_BASE_IMAGE:$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; } | sha256sum | cut -c1-12)"
             docker manifest inspect "$AGENT_BASE_REF" >/dev/null 2>&1 || docker buildx build --platform linux/amd64 -f services/agent/base.Dockerfile -t "$AGENT_BASE_REF" --push .
             build "$BUILD_AGENT" "$AGENT" services/agent/Dockerfile . --build-arg AGENT_BASE="$AGENT_BASE_REF"
           fi
@@ -154,6 +159,11 @@ jobs:
             BASE_REF="$BASE_IMAGE:$( { git rev-parse HEAD:services/ingestion-worker/requirements.txt; git rev-parse HEAD:services/ingestion-worker/base.Dockerfile; } | sha256sum | cut -c1-12)"
             docker manifest inspect "$BASE_REF" >/dev/null 2>&1 || docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_REF" --push .
             build "$BUILD_INGESTION" "$INGESTION" services/ingestion-worker/Dockerfile . --build-arg INGEST_BASE="$BASE_REF"
+          fi
+          if [ "$BUILD_MODEL_SERVER" = true ]; then
+            MODEL_SERVER_BASE_REF="$MODEL_SERVER_BASE_IMAGE:$( { git rev-parse HEAD:services/model-server/requirements.txt; git rev-parse HEAD:services/model-server/base.Dockerfile; git rev-parse HEAD:services/model-server/models.env; git rev-parse HEAD:services/model-server/model_pins.py; } | sha256sum | cut -c1-12)"
+            docker manifest inspect "$MODEL_SERVER_BASE_REF" >/dev/null 2>&1 || docker buildx build --platform linux/amd64 -f services/model-server/base.Dockerfile -t "$MODEL_SERVER_BASE_REF" --push .
+            build "$BUILD_MODEL_SERVER" "$MODEL_SERVER" services/model-server/Dockerfile . --build-arg MODEL_SERVER_BASE="$MODEL_SERVER_BASE_REF"
           fi
           build "$BUILD_RETRIEVAL" "$RETRIEVAL" services/retrieval/Dockerfile services/retrieval
           echo "REGISTRY=$REGISTRY" >> "$GITHUB_ENV"
@@ -176,7 +186,8 @@ jobs:
             "skala-registry.skala-ai.com/p3-1/frontend=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.frontend }}" \
             "skala-registry.skala-ai.com/p3-1/agent=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.agent }}" \
             "skala-registry.skala-ai.com/p3-1/ingestion-worker=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.ingestion }}" \
-            "skala-registry.skala-ai.com/p3-1/retrieval=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.retrieval }}"
+            "skala-registry.skala-ai.com/p3-1/retrieval=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.retrieval }}" \
+            "skala-registry.skala-ai.com/p3-1/model-server=$REGISTRY/$ECR_REPOSITORY:${{ steps.tags.outputs.model_server }}"
 
       # Ingress 의 허용 IP 는 저장소에 두지 않고 시크릿 ALLOWED_IPS에서 받아 배포 때만 넣는다.
       - name: 허용 IP 주입
@@ -248,3 +259,4 @@ jobs:
           kubectl -n "$NAMESPACE" rollout status statefulset/agent --timeout=300s
           kubectl -n "$NAMESPACE" rollout status statefulset/ingestion-worker --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/retrieval --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status deployment/model-server --timeout=300s
