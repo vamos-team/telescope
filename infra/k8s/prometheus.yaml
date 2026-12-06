@@ -49,6 +49,9 @@ spec:
                 - job_name: model-server
                   static_configs:
                     - targets: [model-server:8000]
+                - job_name: model-server-gpu
+                  static_configs:
+                    - targets: [model-server-gpu:8000]
                 - job_name: ingestion-worker
                   static_configs:
                     - targets: [ingestion-worker:8000]

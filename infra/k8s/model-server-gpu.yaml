@@ -1,0 +1,50 @@
+# 적재 시간대에만 뜨는 GPU 모델 서빙. 클러스터 내부 전용: http://model-server-gpu:8000
+# ingestion-worker가 적재를 시작할 때 /health가 준비돼 있으면 임베딩을 여기로 보내고, 아니면 CPU 서빙(model-server)을 쓴다.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: model-server-gpu, labels: { app: model-server-gpu } }
+spec:
+  schedule: "50 2 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 10800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata: { labels: { app: model-server-gpu } }
+        spec:
+          restartPolicy: Never
+          enableServiceLinks: false
+          priorityClassName: finalproj-gpu
+          nodeSelector: { workload: gpu-team }
+          tolerations:
+            - { key: finalproj.skala-ai.com/gpu, operator: Exists }
+          containers:
+            - name: model-server
+              image: skala-registry.skala-ai.com/p3-1/model-server
+              ports: [{ containerPort: 8000 }]
+              env:
+                - { name: TZ, value: Asia/Seoul }
+                - { name: MODEL_SERVER_IDLE_EXIT_SECONDS, value: "900" }
+              resources:
+                requests: { cpu: "1", memory: 4Gi, nvidia.com/gpu: "1" }
+                limits:   { cpu: "3", memory: 10Gi, nvidia.com/gpu: "1" }
+              startupProbe:
+                httpGet: { path: /health, port: 8000 }
+                periodSeconds: 5
+                failureThreshold: 120
+              readinessProbe:
+                httpGet: { path: /health, port: 8000 }
+                periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata: { name: model-server-gpu }
+spec:
+  selector: { app: model-server-gpu }
+  ports: [{ port: 8000, targetPort: 8000 }]
