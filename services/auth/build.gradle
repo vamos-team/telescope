@@ -6,5 +6,6 @@ dependencies {
 	testImplementation testFixtures(project(':backend-common'))
 	api project(':backend-common')
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 	runtimeOnly 'org.postgresql:postgresql'
 }

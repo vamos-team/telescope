@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from agent_mcp import create_server, mount
 from config import Settings
 from errors import RetrievalError
+from http_metrics import install_metrics
 from screen import router as screen_router
 from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersionStore
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(screen_router)
+    install_metrics(app)
     mcp_lifespan = mount(app, create_server())
 
     @app.exception_handler(RetrievalError)
