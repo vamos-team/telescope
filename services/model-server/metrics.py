@@ -64,3 +64,15 @@ def install_metrics(app: FastAPI) -> None:
 EMBED_TEXTS = Counter("model_embed_texts_total", "임베딩한 문장 수", ("model", "device"))
 EMBED_SECONDS = Histogram("model_embed_seconds", "임베딩 요청 처리 시간", ("model", "device"), buckets=_BUCKETS)
 PREDICT_SECONDS = Histogram("model_predict_seconds", "예측 요청 처리 시간", ("device",), buckets=_BUCKETS)
+
+
+def _cuda_bytes(fn: str) -> float:
+    try:
+        import torch
+        return float(getattr(torch.cuda, fn)()) if torch.cuda.is_available() else 0.0
+    except Exception:
+        return 0.0
+
+
+Gauge("model_gpu_memory_allocated_bytes", "GPU 메모리 사용량(GPU가 없으면 0)").set_function(lambda: _cuda_bytes("memory_allocated"))
+Gauge("model_gpu_memory_reserved_bytes", "GPU 메모리 예약량(GPU가 없으면 0)").set_function(lambda: _cuda_bytes("memory_reserved"))
