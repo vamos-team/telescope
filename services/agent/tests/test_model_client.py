@@ -98,3 +98,100 @@ def test_gives_up_after_retries(server):
         server.embed("m", None, ["a"])
 
     assert len(_Server.seen) == M.RETRIES
+
+
+class _Gpu(BaseHTTPRequestHandler):
+    healthy = True
+    down = False
+    seen: list[str] = []
+
+    def do_GET(self):
+        self.send_response(200 if type(self).healthy else 503)
+        self.end_headers()
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        type(self).seen.append(self.path)
+        if type(self).down:
+            self.send_response(503)
+            self.end_headers()
+            return
+        flat = array.array("f", [0.5, 1.0])
+        data = json.dumps({"device": "cuda", "shape": [1, 2], "vectors": base64.b64encode(flat.tobytes()).decode()}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def gpu_pair(monkeypatch):
+    _Server.seen, _Server.status, _Server.fail_first = [], 200, 0
+    _Gpu.healthy, _Gpu.down, _Gpu.seen = True, False, []
+    cpu = HTTPServer(("127.0.0.1", 0), _Server)
+    gpu = HTTPServer(("127.0.0.1", 0), _Gpu)
+    for s in (cpu, gpu):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    monkeypatch.setattr(M.time, "sleep", lambda s: None)
+    now = [0.0]
+    client = ModelServerClient(f"http://127.0.0.1:{cpu.server_port}", f"http://127.0.0.1:{gpu.server_port}",
+                               gpu_check_seconds=30, clock=lambda: now[0])
+    yield client, now
+    cpu.shutdown()
+    gpu.shutdown()
+
+
+def test_uses_gpu_when_it_is_ready(gpu_pair):
+    client, _ = gpu_pair
+
+    client.embed("m", None, ["a"])
+
+    assert _Gpu.seen == ["/embed"] and _Server.seen == [] and client.last_device == "cuda"
+
+
+def test_uses_cpu_when_gpu_is_not_ready(gpu_pair):
+    client, _ = gpu_pair
+    _Gpu.healthy = False
+
+    client.embed("m", None, ["a", "b"])
+
+    assert _Gpu.seen == [] and len(_Server.seen) == 1
+
+
+def test_falls_back_to_cpu_when_gpu_fails_and_rechecks_later(gpu_pair):
+    client, now = gpu_pair
+    _Gpu.down = True
+
+    client.embed("m", None, ["a", "b"])
+    client.embed("m", None, ["a", "b"])
+
+    assert _Gpu.seen == ["/embed"] and len(_Server.seen) == 2
+    _Gpu.down = False
+    now[0] = 31
+    client.embed("m", None, ["a"])
+    assert _Gpu.seen == ["/embed", "/embed"]
+
+
+def test_gpu_health_is_checked_once_per_interval(gpu_pair):
+    client, now = gpu_pair
+    _Gpu.healthy = False
+    client.embed("m", None, ["a", "b"])
+    _Gpu.healthy = True
+    client.embed("m", None, ["a", "b"])
+
+    assert _Gpu.seen == []
+    now[0] = 31
+    client.embed("m", None, ["a"])
+    assert _Gpu.seen == ["/embed"]
+
+
+def test_from_env_reads_gpu_url(monkeypatch):
+    monkeypatch.setenv("MODEL_SERVER_URL", "http://cpu:8000")
+    monkeypatch.setenv("MODEL_SERVER_GPU_URL", "http://gpu:8000/")
+    c = ModelServerClient.from_env()
+    assert c._gpu == "http://gpu:8000"
+    monkeypatch.delenv("MODEL_SERVER_GPU_URL")
+    assert ModelServerClient.from_env()._gpu is None
