@@ -35,7 +35,7 @@ spec:
       spec:
         accessModes: [ReadWriteOnce]
         storageClassName: gp3
-        resources: { requests: { storage: 10Gi } }
+        resources: { requests: { storage: 4Gi } }
 ---
 apiVersion: v1
 kind: Service
