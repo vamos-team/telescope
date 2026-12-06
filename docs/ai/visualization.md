@@ -27,6 +27,7 @@ DuckDB 판 ─ stores/duckdb/grid.py(query_grid: 값·cite·접수일, 기준 �
 - 연간 값은 4분기 누적(손익·현금흐름) 또는 연말 잔액, 분기 값은 3개월 값과 분기말 잔액이다. 3개월 값을 따로 싣지 않은 분기(현금흐름표의 2·3분기, 4분기)는 `이번 분기 누적 − 직전 분기 누적`으로 계산하고 두 원본의 근거를 단다.
 - 기간은 판에 적재된 공시의 분기만 쓴다. 비교 열에만 있는 옛 기간은 나오지 않는다(화면 지표 `/financials/metrics`와 다른 점).
 - 기준 시점으로 걸러 비면 빈 차트(`labels: []`)를 돌려준다. 다른 범위로 되돌리지 않는다.
+- **판 단위 결과 저장(#461)**: 데이터 판은 한 번 올라가면 바뀌지 않으므로, 계산한 `ChartSpec`을 열린 판(`OpenVersion.memo`)에 `chart:{kind}:{company}:{period}:{basis}:{unit}:{as_of}` 키로 저장해 재사용한다(`peer_opm`은 늘 `consolidated`로 정규화). 화면 HTTP(`/internal/v1/viz/chart`)와 agent MCP(`build_chart`)가 같은 저장 결과를 공유한다. 판이 바뀌거나 닫히면(`DataVersionStore` 상한 정리·종료) 저장 결과도 함께 사라지며, 기준 시점처럼 값이 많은 인자로 메모리가 무한히 늘지 않도록 판당 최대 512건(LRU)으로 제한한다.
 
 ## 3. ChartSpec v1 [현재]
 
