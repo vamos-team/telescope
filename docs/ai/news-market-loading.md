@@ -29,7 +29,7 @@
 - 공식 RSS는 쓰지 않는다. 일반 경제·IT 피드라 회사를 붙이려면 낱말 판별이 필요해서다.
 - 네이버 키 이름: 환경변수 `NAVER_API_KEY_ID`, `NAVER_API_KEY`. 로컬은 저장소 루트 `.env`의 `X-NCP-APIGW-API-KEY-ID`,
   `X-NCP-APIGW-API-KEY`도 읽는다. 예전 개발자센터 주소(`openapi.naver.com`)와 키는 쓰지 않는다.
-  배포에서는 `ai-server-secrets`에서 읽도록 `infra/k8s/ingestion-worker.yaml`에 넣어야 한다(인프라 담당). 키가 없으면 네이버 수집과
+  배포에서는 `infra/k8s/ingestion-worker.yaml`이 `ai-server-secrets`의 같은 이름 키를 읽는다(`optional: true`). 키가 없으면 네이버 수집과
   원문 주소 찾기가 `{"skipped": "no_credentials"}`로 건너뛰어, 기사가 원문 주소·본문 없이 구글·시드 것만 남는다.
 
 ## 3. 수집 순서와 상한
