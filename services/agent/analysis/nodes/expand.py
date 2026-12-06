@@ -148,6 +148,7 @@ def _add_changes(lines: dict[str, dict[str, Any]]) -> None:
             "pct": round(raw_diff / abs(prev["raw"]) * 100, 1) if prev["raw"] else None,
             "direction": "증가" if raw_diff > 0 else "감소" if raw_diff < 0 else "같음",
         }
+        line["changePrevCite"] = prev["cite"]
 
 
 def _doc_lines(card: dict[str, Any], vid: str, info, published: date) -> dict[str, dict[str, Any]]:
@@ -182,6 +183,8 @@ def _merge_lines(lines: dict[str, dict[str, Any]], added: dict[str, dict[str, An
             merged["unit"] = line["unit"]
         if merged.get("change") is None and line.get("change") is not None:
             merged["change"] = line["change"]
+            if "changePrevCite" in line:
+                merged["changePrevCite"] = line["changePrevCite"]
         lines[cite] = merged
 
 

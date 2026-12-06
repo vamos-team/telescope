@@ -643,3 +643,136 @@ def test_duplicate_table_cards_preserve_per_card_edits_regardless_of_order(edits
     res_12 = run_order([t1, t2])
     res_21 = run_order([t2, t1])
     assert res_12 == res_21 == expected
+
+
+def test_prev_year_edit_clears_change_only_for_edited_card_regardless_of_order():
+    # A(t1)만 전년 셀(7,1)을 수정하고 B(t2)는 수정하지 않으면, t1(및 t1에 연결된 메모)의 당기 셀은 B의 원본 증감을 물려받지 않는다(#459)
+    t1 = {"id": "t1", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0,
+          "edits": {"7,1": 850_000}, "memo": "t1 전년 수정 주장이다."}
+    t2 = {"id": "t2", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0,
+          "edits": {}, "memo": "t2 무수정 주장이다."}
+    m1 = {"id": "m1", "kind": "memo", "text": "t1 연결 메모 주장이다."}
+    links = [{"id": "l1", "source": "m1", "target": "t1", "memo": None}]
+
+    def run_order(cards):
+        payload = copy.deepcopy(PAYLOAD)
+        payload["canvas"] = {"cards": cards, "links": links}
+        payload["allowed_documents"] = []
+        seen_change: dict[str, bool] = {}
+
+        def extract(data, _):
+            return {
+                "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+                "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": None}
+                           for m in data["memoSentences"]],
+            }
+
+        def judge(data, _):
+            [target] = [c for c in data["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]"]
+            seen_change[data["claim"]["text"]] = target["change"] is not None
+            return {"evidence": [{"cite": target["cite"], "fit": "당기 셀", "ok": True}],
+                    "verdict": "충분", "need": None, "nextQuery": None}
+
+        result, *_ = run(llm=FakeLLM(extract=extract, judge=judge), payload=payload, context=ctx(allowed=()))
+        assert check_result(JobType.ANALYSIS, result) is None
+        verdicts = {c["cardId"]: c["verdict"] for c in result["review"]["claims"]}
+        return seen_change, verdicts
+
+    ch_12, v_12 = run_order([t1, t2, m1])
+    ch_21, v_21 = run_order([t2, t1, m1])
+
+    assert ch_12 == ch_21 == {"t1 전년 수정 주장이다.": False, "t2 무수정 주장이다.": True, "t1 연결 메모 주장이다.": False}
+    assert v_12 == v_21 == {"t1": "보통", "t2": "충분", "m1": "보통"}
+
+
+def test_candidate_cap_is_independent_of_card_order_with_over_40_tied_cells():
+    # 동일 우선순위 셀이 40개를 넘어도 카드 순서에 따라 후보 40개와 판정이 달라지지 않는다(#459)
+    big_cells = [
+        TableCell(row=r, col=0, label=f"계정{r}", tag="", company="SKT", period="2026Q1", value=100_000 + r * 1_000,
+                  unit="백만원", basis="연결", published_date=date(2026, 5, 15))
+        for r in range(41)
+    ]
+
+    class BigSources(FakeSources):
+        def tables(self, ctx_, data_version, card):
+            return big_cells
+
+    t1 = {"id": "t1", "kind": "table", "tableId": "SKT_BIG", "rows": [40], "cols": [0], "vcol": 0}
+    t2 = {"id": "t2", "kind": "table", "tableId": "SKT_BIG", "rows": list(range(41)), "cols": [0], "vcol": 0,
+          "memo": "40번 행 계정을 확인한다."}
+
+    def run_order(cards):
+        payload = copy.deepcopy(PAYLOAD)
+        payload["canvas"] = {"cards": cards, "links": []}
+        payload["allowed_documents"] = []
+        seen_cites: list[str] = []
+
+        def extract(data, _):
+            return {
+                "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+                "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": None}
+                           for m in data["memoSentences"]],
+            }
+
+        def judge(data, _):
+            seen_cites[:] = [c["cite"] for c in data["candidates"]]
+            hit = [c for c in data["candidates"] if c["cite"] == "[SKT_BIG#r40c0]"]
+            if hit:
+                return {"evidence": [{"cite": hit[0]["cite"], "fit": "40번 행", "ok": True}],
+                        "verdict": "보통", "need": None, "nextQuery": None}
+            return {"evidence": [], "verdict": "부족", "need": "40번 행 없음", "nextQuery": None}
+
+        result, *_ = run(llm=FakeLLM(extract=extract, judge=judge), sources=BigSources(),
+                         payload=payload, context=ctx(allowed=()))
+        assert check_result(JobType.ANALYSIS, result) is None
+        return seen_cites, result["review"]["claims"][0]["verdict"]
+
+    cites_12, verdict_12 = run_order([t1, t2])
+    cites_21, verdict_21 = run_order([t2, t1])
+
+    assert cites_12 == cites_21 == [f"[SKT_BIG#r{r}c0]" for r in range(40)]
+    assert verdict_12 == verdict_21 == "부족"
+
+
+def test_write_receives_per_card_resolved_evidence_labels():
+    # 총평 단계도 공통 원본이 아닌 주장 카드별 수정값 라벨을 전달받는다(#459)
+    t1 = {"id": "t1", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0,
+          "edits": {}, "memo": "t1 주장이다."}
+    t2 = {"id": "t2", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0,
+          "edits": {"7,0": 900_000}, "memo": "t2 주장이다."}
+
+    def run_order(cards):
+        payload = copy.deepcopy(PAYLOAD)
+        payload["canvas"] = {"cards": cards, "links": []}
+        payload["allowed_documents"] = []
+
+        def extract(data, _):
+            return {
+                "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+                "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": None}
+                           for m in data["memoSentences"]],
+            }
+
+        def judge(data, _):
+            [target] = [c for c in data["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]"]
+            return {"evidence": [{"cite": target["cite"], "fit": "같은 카드 셀", "ok": True}],
+                    "verdict": "충분", "need": None, "nextQuery": None}
+
+        llm = FakeLLM(extract=extract, judge=judge)
+        result, *_ = run(llm=llm, payload=payload, context=ctx(allowed=()))
+        assert check_result(JobType.ANALYSIS, result) is None
+        [write_data] = [data for step, data in llm.calls if step == "write"]
+        write_labels = {
+            c["cardId"]: [e["label"] for e in c["evidence"] if e["cite"] == "[SKT_2026Q1_is#r7c0]"][0]
+            for c in write_data["claims"]
+        }
+        final_labels = {
+            c["cardId"]: [e["label"] for e in c["evidence"] if e["cite"] == "[SKT_2026Q1_is#r7c0]"][0]
+            for c in result["review"]["claims"]
+        }
+        return write_labels, final_labels
+
+    w12, f12 = run_order([t1, t2])
+    w21, f21 = run_order([t2, t1])
+    expected = {"t1": "SKT 감가상각비 905.2십억원", "t2": "SKT 감가상각비 900.0십억원"}
+    assert w12 == w21 == f12 == f21 == expected

@@ -43,7 +43,7 @@ def verify(state: AnalysisState) -> dict[str, Any]:
         c = state["claims"][cid]
         near = near_cards(c, links)
         candidates = set(c["candidates"])
-        claim_lines = {cite: resolve_line(lines[cite], card_id=c.get("cardId"), near=near)
+        claim_lines = {cite: resolve_line(lines[cite], card_id=c.get("cardId"), near=near, lines=lines)
                        for cite in candidates if cite in lines}
         kept = [e for e in c["evidence"] if e["cite"] in claim_lines]
         dropped += c["dropped"] + len(c["evidence"]) - len(kept)

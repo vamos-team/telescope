@@ -34,6 +34,13 @@ def _card_ids(line: dict[str, Any]) -> list[str]:
     return line.get("cardIds") or []
 
 
+def _canvas_hit_key(cite: str, line: dict[str, Any]) -> tuple:
+    """캔버스 근거의 카드 순서 독립 정렬 키. 표 셀은 (표 ID, 행, 열), 나머지는 cite 순."""
+    if "row" in line and "col" in line:
+        return (0, cite.split("#", 1)[0], line["row"], line["col"], cite)
+    return (1, cite, 0, 0, cite)
+
+
 def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
     ctx, payload = state["ctx"], state["payload"]
     as_of = ctx.as_of_date
@@ -74,12 +81,15 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             new_lines[cite] = line
             found.append(cite)
 
-        canvas_hits = [
-            c for c, line in lines.items()
-            if (card_ids := _card_ids(line)) and claim.get("originCard") not in card_ids and c != own_cite
-            and (set(claim["tags"]) & set(line["tags"]) if claim["tags"] else bool(near.intersection(card_ids)))
-            and company_ok(claim["company"], line["company"])
-        ]
+        canvas_hits = sorted(
+            [
+                c for c, line in lines.items()
+                if (card_ids := _card_ids(line)) and claim.get("originCard") not in card_ids and c != own_cite
+                and (set(claim["tags"]) & set(line["tags"]) if claim["tags"] else bool(near.intersection(card_ids)))
+                and company_ok(claim["company"], line["company"])
+            ],
+            key=lambda c: _canvas_hit_key(c, lines[c]),
+        )
         candidates = list(dict.fromkeys([*claim["candidates"], *found, *canvas_hits]))
         merged = {**lines, **new_lines}
         flags = {c: {"sameTag": bool(set(claim["tags"]) & set(merged[c]["tags"])),

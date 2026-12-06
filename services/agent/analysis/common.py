@@ -76,26 +76,40 @@ def company_ok(claim_company: str | None, line_company: str | None) -> bool:
     return line_company == claim_company or (claim_company == "SKB" and line_company == "SKT")
 
 
-def resolve_line(line: dict, *, card_id: str | None = None, near: set[str] | None = None) -> dict:
-    """같은 cite를 여러 카드가 공유할 때, 대상 카드(또는 주장과 가까운 카드)의 수정값을 적용한 줄을 돌려준다(#459)."""
+def resolve_line(
+    line: dict,
+    *,
+    card_id: str | None = None,
+    near: set[str] | None = None,
+    lines: dict[str, dict] | None = None,
+) -> dict:
+    """같은 cite를 여러 카드가 공유할 때, 대상 카드(또는 주장과 가까운 카드)의 수정값을 적용한 줄을 돌려준다(#459).
+
+    전년 비교 셀(`changePrevCite`)이 대상 카드에서 수정된 경우 다른 카드의 원본 증감(`change`)을 제거한다.
+    """
     edits: dict[str, dict] = line.get("cardEdits") or {}
-    if not edits:
-        return line
-    if card_id and card_id in edits:
-        e = edits[card_id]
-        return {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
-    card_ids = line.get("cardIds") or []
-    if card_id and card_id in card_ids:
-        return {**line, "edited": False}
-    if near:
-        near_owners = sorted(cid for cid in card_ids if cid in near)
-        if near_owners:
+    resolved = line
+    if edits:
+        card_ids = line.get("cardIds") or []
+        if card_id and card_id in edits:
+            e = edits[card_id]
+            resolved = {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
+        elif card_id and card_id in card_ids:
+            resolved = {**line, "edited": False}
+        elif near and (near_owners := sorted(cid for cid in card_ids if cid in near)):
             edited_near = [cid for cid in near_owners if cid in edits]
             if edited_near:
                 e = edits[edited_near[0]]
-                return {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
-            return {**line, "edited": False}
-    if card_ids and all(cid in edits for cid in card_ids):
-        e = edits[sorted(edits)[0]]
-        return {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
-    return {**line, "edited": False}
+                resolved = {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
+            else:
+                resolved = {**line, "edited": False}
+        elif card_ids and all(cid in edits for cid in card_ids):
+            e = edits[sorted(edits)[0]]
+            resolved = {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
+        else:
+            resolved = {**line, "edited": False}
+    prev_cite = resolved.get("changePrevCite")
+    if lines and resolved.get("change") is not None and prev_cite and prev_cite in lines:
+        if resolve_line(lines[prev_cite], card_id=card_id, near=near).get("edited"):
+            resolved = {**resolved, "change": None}
+    return resolved
