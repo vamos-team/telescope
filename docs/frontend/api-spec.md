@@ -603,25 +603,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 `asset` 패널(자산 계정)의 `evidence`(근거 칸 상태 `{ lv, n, unx, later }`)는 지표 값이 아니라 분석 결과다. 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
 
-캔버스 대시보드 카드(`dash`)의 컨텍스트 · 근거는 패널의 표 형태(행 이름 × 열)에서 만든다. 근거 ID는 `dash:{panelId}#{인코딩된 행 이름}@{열 인덱스}`다. 정리 글과 근거 검토는 같은 숫자 열을 사용한다. 산점도와 `주요 지표 3사 비교`는 열마다 지표(`metrics[{ tag, unit }]`: 매출 · 영업이익 · 영업이익률 · 부채비율 · CapEx)를 따로 인용하며, 근거 목록의 억원 값은 십억원으로 환산한다.
+캔버스 대시보드 카드(`dash`)의 컨텍스트 · 근거는 패널의 표 형태(행 이름 × 열)에서 만든다. 근거 ID는 `dash:{panelId}#{인코딩된 행 이름}@{열 머리}`다. 열 머리는 기간 라벨(`2025`, 분기 `2025Q3` · 로컬 분기 패널 `25.4Q`)이고, 열마다 지표가 다른 표는 지표 이름이다. 열 번호를 쓰지 않아 화면(최신 판)과 agent(기준 시점으로 거른 판)의 열 순서가 달라도 같은 기간을 가리킨다(#453, #454). 예전 숫자 인용(`@0`)은 칸을 찾지 못하면 패널만 연다. 정리 글과 근거 검토는 같은 숫자 열을 사용한다. 산점도와 `주요 지표 3사 비교`는 열마다 지표(`metrics[{ tag, unit }]`: 매출 · 영업이익 · 영업이익률 · 부채비율 · CapEx)를 따로 인용하며, 근거 목록의 억원 값은 십억원으로 환산한다.
 
 패널 열의 기간은 `period`(예: 옛 KPI · 워터폴 · 산점도 `2025`)가 있으면 그 값, 없으면 열 이름(`2021`~`2025`, 분기)이다. 둘러보기 KPI(`v2:kpis:…`) 표는 기간 열 뒤에 `전년 대비` 열을 둔다. 분석은 기준 시점 이후 기간의 열을 빼고 인용하며, 남는 열이 없는 패널은 컨텍스트에서 뺀다. 연간 수치(예: `2025`)는 그해 4분기로 본다. 연간 인사이트 패널은 기준 시점이 2025년 4분기보다 앞서면 AI 해석을 빼고 부제만 남긴다.
-
-### 4.5 `POST /api/v1/dashboard/charts`
-
-둘러보기(자료 검색) 9종 패널과 그 캔버스 대시보드 카드가 쓰는 **공통 시각화 스펙 `ChartSpec v1`**(#452, research → retrieval `POST /internal/v1/viz/chart`, [`docs/ai/visualization.md`](../ai/visualization.md) 3·4장). 숫자·비율·증감·단위 환산은 retrieval이 코드로 끝내고 화면은 그대로 그린다. 검토 Agent(#454)는 같은 엔진(MCP `build_chart`)을 써서 화면과 같은 숫자를 받는다.
-
-| 요청 본문 | 설명 | 타입 |
-| --- | --- | --- |
-| `kind` | `kpis` · `perf_combo` · `margin_lines` · `growth_rev_op` · `stab_ratios` · `bs_le` · `cf_act` · `capex_combo` · `peer_opm` | string |
-| `company` | `SKT` · `KT` · `LGU+`. `peer_opm` 말고는 필수(`peer_opm`은 `highlight` 대상) | string? |
-| `period` | `y`(기본, 최근 5년) · `q`(최근 8분기) | string? |
-| `basis` | `consolidated`(기본) · `separate` | string? |
-| `unit` | `eok`(기본) · `bil` · `tril` | string? |
-
-응답 `data`는 ChartSpec v1 camelCase(`specVersion` · `kind` · `chartType` · `title` · `subtitle` · `companies` · `basis` · `period` · `unit` · `unitLabel` · `asOfDate` · `labels` · `series[]` · `referenceLines[]` · `missingCount`)와 `dataset.dataVersionId`다. `series[]`는 `{ name, company, format, mark, axis, highlight, points[] }`, `points[]`는 `{ value, cites, publishedDate, citesComplete }`이고 값 없음은 `null`이다. 기준 데이터가 비면 `labels: []`인 빈 차트(200). 오류는 `400 C001`(잘못된 값·회사 누락) · `401` · `503 F002`(활성 데이터 판 없음·retrieval 장애) · `500 C999`.
-
-화면 구현 상태(#453): 서버 공시 모드에서 9종 패널을 그릴 때 패널 ID(`v2:{kind}:{company}:{period}:{basis}:{unit}`)마다 한 번 요청하고(`local/chartSpec.ts`), 로그인 사용자가 바뀌면 다시 받는다. `period`는 `perf_combo` · `margin_lines` · `growth_rev_op`만 카드 값을 따르고 나머지(연간 전용 섹션)는 `y`로 보낸다. 실패하면 패널에 `차트를 불러오지 못했습니다.`를 띄우고 로컬 계산으로 되돌아가지 않는다. 나머지 패널과 로컬 모드는 4.4 값으로 화면이 계산한다. 9종 패널 표의 행 이름은 `series[].name`, 열은 `labels` 순서라 agent 인용 `dash:{패널 ID}#{계열 이름}@{열}`이 같은 칸을 가리킨다(`docs/frontend/source-panel.md` 6.3). FCF는 화면 전체에서 `영업활동 현금흐름 − CapEx`로 retrieval과 같다.
 
 ### 4.5 `POST /api/v1/dashboard/charts` (#452)
 
@@ -661,6 +645,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `401` | 토큰 없음 · 만료 |
 | `503 F002` | 활성 판 없음, 조회 연결 꺼짐 · 장애 · 시간 초과, 응답 모양 틀림 |
 | `500 C999` | 서버 간 계약 오류 |
+
+화면 구현 상태(#453): 서버 공시 모드에서 9종 패널을 그릴 때 패널 ID(`v2:{kind}:{company}:{period}:{basis}:{unit}`)마다 한 번 요청하고(`local/chartSpec.ts`), 로그인 사용자가 바뀌면 다시 받는다. `period`는 `perf_combo` · `margin_lines` · `growth_rev_op`만 카드 값을 따르고 나머지(연간 전용 섹션)는 `y`로 보낸다. 실패하면 패널에 `차트를 불러오지 못했습니다.`를 띄우고 로컬 계산으로 되돌아가지 않는다. 나머지 패널과 로컬 모드는 4.4 값으로 화면이 계산한다. 9종 패널 표의 행 이름은 `series[].name`, 열 머리는 `labels` 원문이라 agent 인용 `dash:{패널 ID}#{계열 이름}@{기간 라벨}`이 같은 칸을 가리킨다. 근거 수집(`api.evidence` · `context` · `cardTags`)은 캔버스 대시보드 카드의 스펙을 다 받은 뒤 읽고, 끝내 못 받으면 오류를 낸다. 스펙 패널의 원본 표 근거와 기준 시점 접수일은 `points[].cites` · `publishedDate`에서 읽는다(`docs/frontend/source-panel.md` 6.3). FCF는 화면 전체에서 `영업활동 현금흐름 − CapEx`로 retrieval과 같다.
 
 ## 5. 문서 (IR·AR·뉴스·사내 자료)
 
@@ -859,7 +845,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `L4_task`      | 요청                                                      |
 
 
-근거 ID 형식: 표 셀 `[{tableId}#r{행}c{열}]`, 대시보드 값 `[dash:{panelId}#{인코딩된 행 이름}@{열 인덱스}]`, 문서 수치 `[doc:{문서ID}#f{번호}]`, 문서 내용 `[doc:{문서ID}]`. 앞 층이 같으면 LLM prefix 캐시를 재사용한다.
+근거 ID 형식: 표 셀 `[{tableId}#r{행}c{열}]`, 대시보드 값 `[dash:{panelId}#{인코딩된 행 이름}@{기간 라벨}]`, 문서 수치 `[doc:{문서ID}#f{번호}]`, 문서 내용 `[doc:{문서ID}]`. 앞 층이 같으면 LLM prefix 캐시를 재사용한다.
 
 ### 7.4 `POST /api/v1/analyses/{id}/questions` (질문 · 애널리스트 리포트)
 

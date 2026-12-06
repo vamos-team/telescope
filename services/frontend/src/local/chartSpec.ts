@@ -38,16 +38,19 @@ export const useServerSpecs = () => FILING_SYNC_MODE === "server";
 export const specOf = (id: string): SpecState | undefined => SPECS.get(id);
 
 /** 서버 모드에서 패널 스펙을 한 번 받는다. 이미 받았거나 받는 중이면 다시 부르지 않는다. 실패해도 로컬 계산으로 되돌아가지 않는다 */
-export async function ensureChartSpec(id: string, kind: SpecKind, p: SpecParams): Promise<void> {
-  if (!useServerSpecs() || SPECS.has(id)) return;
+// 받는 중인 요청. 근거 수집처럼 결과를 기다려야 하는 쪽이 같은 요청을 기다린다
+const PENDING = new Map<string, Promise<void>>();
+export function ensureChartSpec(id: string, kind: SpecKind, p: SpecParams): Promise<void> {
+  if (!useServerSpecs()) return Promise.resolve();
+  if (SPECS.has(id)) return PENDING.get(id) ?? Promise.resolve();
   const g = generation;
   SPECS.set(id, "loading");
-  try {
-    const spec = await fetchChartSpec(specRequest(kind, p));
-    if (g === generation) SPECS.set(id, spec);
-  } catch {
-    if (g === generation) SPECS.set(id, "error");
-  }
+  const run = fetchChartSpec(specRequest(kind, p)).then(
+    (spec) => { if (g === generation) SPECS.set(id, spec); },
+    () => { if (g === generation) SPECS.set(id, "error"); },
+  ).finally(() => { if (PENDING.get(id) === run) PENDING.delete(id); });
+  PENDING.set(id, run);
+  return run;
 }
 
 /** 실패한 패널만 다시 요청한다(다시 시도). 받은 스펙·받는 중인 요청은 그대로 둔다 */
@@ -57,4 +60,4 @@ export function retryChartSpec(id: string, kind: SpecKind, p: SpecParams): Promi
 }
 
 /** 로그인 사용자·데이터 판이 바뀌면 받은 스펙을 비운다 */
-export function resetChartSpecs() { generation++; SPECS.clear(); }
+export function resetChartSpecs() { generation++; SPECS.clear(); PENDING.clear(); }

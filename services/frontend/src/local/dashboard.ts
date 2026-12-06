@@ -275,7 +275,8 @@ const PEER_COLORS: Record<Peer, string> = { SKT: "--s1", KT: "--s2", "LGU+": "--
 const COLORS = ["--s1", "--s2", "--s3", "--s4"];
 const quarterLabel = (l: string) => /^\d{4}Q[1-4]$/.test(l) ? `${l.slice(2, 4)}.${l.slice(5)}Q` : l;
 export function specToChart(spec: ChartSpec): Chart {
-  const unit = spec.unit, labels = spec.labels.map(quarterLabel);
+  // 열 머리 = 스펙 labels 원문(2025, 2025Q3). 인용 @{기간 라벨}이 같은 칸을 찾는다
+  const unit = spec.unit, labels = spec.labels;
   const amt: Fmt = (v) => formatAmount(v, unit), amtAx: Fmt = (v) => formatAxisAmount(v, unit);
   const pctAx: Fmt = (v) => (+v.toFixed(1)) + "%";
   const vals = (s: ChartSpec["series"][number]) => s.points.map((x) => x.value ?? NaN);
@@ -343,6 +344,17 @@ function buildV2Panel(id: string): Panel | undefined {
 export function retryPanelSpec(id: string): void {
   const parsed = parseV2PanelId(id);
   if (parsed && useServerSpecs() && isSpecKind(parsed.kind)) void retryChartSpec(id, parsed.kind as SpecKind, parsed.params);
+}
+
+/** 근거·컨텍스트를 만들기 전에 패널 스펙을 모두 받는다. 실패한 것은 한 번 다시 받고, 그래도 없으면 오류를 던진다(빈 근거로 넘어가지 않게) */
+export async function loadPanelSpecs(ids: readonly string[]): Promise<void> {
+  if (!useServerSpecs()) return;
+  const targets = ids.map((id) => ({ id, parsed: parseV2PanelId(id) }))
+    .filter((x): x is { id: string; parsed: NonNullable<ReturnType<typeof parseV2PanelId>> } => !!x.parsed && isSpecKind(x.parsed.kind));
+  await Promise.all(targets.map(({ id, parsed }) => ensureChartSpec(id, parsed.kind as SpecKind, parsed.params)));
+  await Promise.all(targets.filter(({ id }) => specOf(id) === "error").map(({ id, parsed }) => retryChartSpec(id, parsed.kind as SpecKind, parsed.params)));
+  const failed = targets.filter(({ id }) => typeof specOf(id) !== "object");
+  if (failed.length) throw new Error(`대시보드 차트를 불러오지 못했습니다: ${failed.map((x) => panelOf(x.id)?.title ?? x.id).join(", ")}`);
 }
 
 /** 서버 모드에서 9종 패널이면 스펙을 받아 둔다(패널을 그리는 쪽이 부름). 다른 패널·로컬 모드는 아무것도 안 함 */
@@ -911,17 +923,23 @@ const PANEL_QUERIES: Record<string, MetricQuery[]> = {
   ins_capex: [q(["capex"], PEERS, Y23_25)],
 };
 
-// 받은 스펙이 있으면 근거 조회 기간을 스펙 기간(labels)으로 맞춘다(화면에 보이는 기간의 원본 표가 빠지지 않게)
+// 받은 스펙. 스펙 패널의 근거 표·접수일은 GET /dashboard 값이 아니라 같은 스펙 점(cites·publishedDate)에서 읽는다
 const loadedSpec = (id: string) => { const x = useServerSpecs() ? specOf(id) : undefined; return typeof x === "object" ? x : undefined; };
-function v2PanelQueries(id: string): MetricQuery[] | null {
-  const qs = v2PanelQueriesFixed(id), sp = loadedSpec(id);
-  if (!qs || !sp) return qs;
-  // 성장률은 전년 같은 기간 값도 입력이다(2025Q1 ← 2024Q1). 그 근거 표도 함께 찾는다
-  const yearAgo = (l: string) => `${Number(l.slice(0, 4)) - 1}${l.slice(4)}`;
-  const periods = sp.kind === "growth_rev_op" ? [...new Set([...sp.labels.map(yearAgo), ...sp.labels])] : sp.labels;
-  return qs.map((mq) => ({ ...mq, periods }));
+// 스펙 점의 근거 표 셀 `{tableId}#r{행}c{열}` → 원본 표 목록(기간별). cites가 없는 값은 근거 표 없는 값으로 센다
+function specEvidenceSources(sp: ChartSpec): PanelEvidenceSources {
+  const byTable = new Map<string, Set<string>>();
+  let noTableCount = 0;
+  for (const s of sp.series) s.points.forEach((pt, i) => {
+    if (pt.value === null) return;
+    if (!pt.cites.length) { noTableCount++; return; }
+    for (const c of pt.cites) {
+      const tableId = c.replace(/^\[|\]$/g, "").split("#")[0];
+      if (tableId) (byTable.get(tableId) ?? byTable.set(tableId, new Set()).get(tableId)!).add(sp.labels[i]);
+    }
+  });
+  return { tables: [...byTable].map(([tableId, periods]) => ({ tableId, conceptIds: [], periods: [...periods], exprs: [] })), noTableCount };
 }
-function v2PanelQueriesFixed(id: string): MetricQuery[] | null {
+function v2PanelQueries(id: string): MetricQuery[] | null {
   const parsed = parseV2PanelId(id);
   if (!parsed) return null;
   const { kind, params } = parsed;
@@ -959,6 +977,8 @@ function v2PanelQueriesFixed(id: string): MetricQuery[] | null {
 
 /** 패널이 쓰는 지표 값에서 원본 공시 표 목록(tableId 기준 묶음)과 근거 표가 없는 값 수를 계산한다(D31·D32). */
 export function panelEvidenceSources(id: string): PanelEvidenceSources {
+  const sp = loadedSpec(id);
+  if (sp) return specEvidenceSources(sp);
   const queries = PANEL_QUERIES[id] ?? v2PanelQueries(id);
   if (!queries) return { tables: [], noTableCount: 0 };
   const byTable = new Map<string, { conceptIds: Set<string>; periods: Set<string>; exprs: Set<string> }>();
@@ -1011,7 +1031,17 @@ export function matchDashEvidencePair<
   return ev.tables.some((t) => t.tableId === pair.table.tableId) ? pair : null;
 }
 // 인용 ID = 패널#행@열. 카드 이동은 패널만 봄, 같은 행의 다른 열(값 · 증감)을 구분
-export const dashCite = (id: string, row: string, col: number) => `dash:${id}#${encodeURIComponent(row)}@${col}`;
+// 열은 번호가 아니라 열 머리(기간 라벨, 예 2025 · 2025Q3)로 적는다. 화면(최신 스펙)과 agent(기준 시점으로 거른 스펙)의 열 순서가 달라도 같은 기간을 가리키게
+export const dashCite = (id: string, row: string, period: string) => `dash:${id}#${encodeURIComponent(row)}@${period}`;
+/** 인용 → 지금 패널 표의 칸. 기간 라벨이 표에 없거나 예전 숫자 인용(@0)이면 col은 null(패널만 연다) */
+export function dashCiteCell(cite: string): { panel: string; row: string; col: number | null } | null {
+  const m = /^dash:([^#]+)#([^@]*)@(.+)$/.exec(cite.replace(/^\[|\]$/g, ""));
+  if (!m) return null;
+  const [, panel, rawRow, period] = m, row = decodeURIComponent(rawRow), p = panelOf(panel);
+  if (!p) return { panel, row, col: null };
+  const t = tableOf(p), i = t.cols.indexOf(period);
+  return { panel, row, col: i >= 0 && t.rows.some((r) => r.n === row) ? i : null };
+}
 export function dashPeriod(t: PanelTable, i: number): string {
   const col = t.cols[i];
   if (col === "증감" || col === "전년 대비") return t.cols[i - 1];
@@ -1052,7 +1082,10 @@ export function dashPanelColumns(id: string, t: PanelTable, cutoff?: number): nu
   const dates = panelSourceDates(id);
   return cols.filter((i) => {
     const k = quarterIndex(dashPeriod(t, i));
-    return k === undefined || (dates.get(k) ?? []).every((d) => withinQuarter(d, cutoff));
+    if (k === undefined) return true;
+    // 전년 대비 열은 이번 기간과 전년 같은 기간 값을 함께 쓴다. 두 입력의 접수일을 모두 본다
+    const ks = t.cols[i] === "전년 대비" ? [k, k - 4] : [k];
+    return ks.every((x) => (dates.get(x) ?? []).every((d) => withinQuarter(d, cutoff)));
   });
 }
 export function dashText(t: PanelTable, cols = dashColumnIndices(t)) {
@@ -1092,6 +1125,6 @@ export function dashEvidence(id: string, cutoff?: number) {
     const outUnit = unit === "억원" || unit === "조원" ? "십억원" : unit;
     const label = t.metrics ? `${r.n} ${col}` : co ? p.title.replace(/ \(.*$/, "") : r.n;
     return [{ tag, company: co ?? p.company ?? "SKT", label, value: val, unit: outUnit,
-      period: dashPeriod(t, i), cite: dashCite(id, r.n, i) }];
+      period: dashPeriod(t, i), cite: dashCite(id, r.n, col) }];
   }));
 }

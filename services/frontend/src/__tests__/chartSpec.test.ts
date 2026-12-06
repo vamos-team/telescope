@@ -6,10 +6,9 @@ vi.mock("../sync/config", async (orig) => ({ ...(await orig<typeof import("../sy
 vi.mock("../sync/http", async (orig) => ({ ...(await orig<typeof import("../sync/http")>()), ...http }));
 
 import { resetChartSpecs, specRequest } from "../local/chartSpec";
-import { dashCite, dashEvidence, dashPanelColumns, ensurePanelSpec, panelEvidenceSources, panelOf, retryPanelSpec, specToChart, tableOf, v2PanelId } from "../local/dashboard";
+import { dashCite, dashCiteCell, dashEvidence, dashPanelColumns, ensurePanelSpec, loadPanelSpecs, panelEvidenceSources, panelOf, retryPanelSpec, specToChart, tableOf, v2PanelId } from "../local/dashboard";
 import { quarterIndex } from "../local/period";
-import { load as loadDart, type DashboardData } from "../local/dart";
-import FIN from "../local/financials.json";
+import { load as loadDart } from "../local/dart";
 
 const pt = (value: number | null) => ({ value, cites: value === null ? [] : ["t#r1c1"], publishedDate: "2026-03-10", citesComplete: true });
 const spec = (over: Partial<ChartSpec>): ChartSpec => ({
@@ -96,8 +95,13 @@ it("서버 모드 9종 패널은 POST /dashboard/charts 스펙으로 그리고, 
   expect(p.state?.()).toBeUndefined();
   expect(p.title).toBe("SKT 활동별 현금흐름·FCF (2024–2025)");
   const ev = dashEvidence(id);
-  expect(ev.map((e) => [e.tag, e.cite])).toEqual([["fcf", dashCite(id, "FCF", 1)]]);
-  expect(dashCite(id, "FCF", 1)).toBe(`dash:${id}#FCF@1`);
+  expect(ev.map((e) => [e.tag, e.cite])).toEqual([["fcf", dashCite(id, "FCF", "2025")]]);
+  expect(dashCite(id, "FCF", "2025")).toBe(`dash:${id}#FCF@2025`);
+  // 인용은 기간 라벨로 칸을 찾고, 표에 없는 기간·예전 숫자 인용은 칸 없이 패널만
+  expect(dashCiteCell(`[dash:${id}#FCF@2025]`)).toEqual({ panel: id, row: "FCF", col: 1 });
+  expect(dashCiteCell(`dash:${id}#${encodeURIComponent("영업활동")}@2024`)).toEqual({ panel: id, row: "영업활동", col: 0 });
+  expect(dashCiteCell(`dash:${id}#FCF@2023`)).toEqual({ panel: id, row: "FCF", col: null });
+  expect(dashCiteCell(`dash:${id}#FCF@1`)).toEqual({ panel: id, row: "FCF", col: null });
 });
 
 it("요청 실패는 오류 상태로 두고 로컬 계산으로 되돌아가지 않는다", async () => {
@@ -136,15 +140,48 @@ it("스펙 패널: 기준 시점 필터는 스펙 점의 접수일, 실패한 �
   expect(dashPanelColumns(id, t, quarterIndex("2Q26"))).toEqual([0, 1]);
 });
 
-it("성장률 스펙 패널의 근거는 전년 같은 기간 입력 표도 포함한다", async () => {
-  const growth = spec({ kind: "growth_rev_op", chartType: "bars", labels: ["2025"],
-    series: [{ name: "매출 성장률", company: "SKT", format: "percent", mark: "bar", axis: "left", highlight: false, points: [pt(3)] }] });
+it("스펙 패널의 원본 표 근거는 스펙 점의 cites에서 읽는다(GET /dashboard 값과 무관)", async () => {
+  const growth = spec({ kind: "growth_rev_op", chartType: "bars", labels: ["2025Q1"],
+    series: [{ name: "매출 성장률", company: "SKT", format: "percent", mark: "bar", axis: "left", highlight: false,
+      points: [{ value: 3, cites: ["[T25Q1#r1c1]", "[T24Q1#r1c1]"], publishedDate: "2025-05-15", citesComplete: true }] },
+    { name: "영업이익 성장률", company: "SKT", format: "percent", mark: "bar", axis: "left", highlight: false,
+      points: [{ value: 5, cites: [], publishedDate: null, citesComplete: false }] }] });
   http.fetchChartSpec.mockResolvedValue(growth);
-  loadDart(FIN as unknown as DashboardData);  // 서버 모드 기본은 빈 지표 값. 근거 표를 찾도록 로컬 적재 값을 넣는다
-  const id = v2PanelId("growth_rev_op", { company: "SKT", period: "y", basis: "consolidated", unit: "eok" });
+  loadDart({ values: [], missing: [] });  // 지표 값 요청이 실패해 빈 값이어도
+  const id = v2PanelId("growth_rev_op", { company: "SKT", period: "q", basis: "consolidated", unit: "eok" });
   ensurePanelSpec(id);
   await flush();
-  const periods = panelEvidenceSources(id).tables.flatMap((t) => t.periods);
-  expect(periods).toContain("2024");
-  expect(periods).toContain("2025");
+  expect(panelEvidenceSources(id)).toEqual({
+    tables: [{ tableId: "T25Q1", conceptIds: [], periods: ["2025Q1"], exprs: [] }, { tableId: "T24Q1", conceptIds: [], periods: ["2025Q1"], exprs: [] }],
+    noTableCount: 1,
+  });
+});
+
+it("KPI 전년 대비 열은 전년 값의 접수일도 기준 시점 안이어야 남는다", async () => {
+  const kp = spec({ kind: "kpis", chartType: "kpis", labels: ["2024", "2025"],
+    series: [{ name: "매출", company: "SKT", format: "amount", mark: "bar", axis: "left", highlight: false,
+      points: [{ ...pt(100), publishedDate: "2026-08-07" }, { ...pt(150), publishedDate: "2026-03-15" }] }] });
+  http.fetchChartSpec.mockResolvedValue(kp);
+  const id = v2PanelId("kpis", { company: "KT", period: "y", basis: "consolidated", unit: "eok" });
+  ensurePanelSpec(id);
+  await flush();
+  const t = tableOf(panelOf(id)!);
+  expect(t.cols).toEqual(["2024", "2025", "전년 대비"]);
+  expect(dashPanelColumns(id, t, quarterIndex("1Q26"))).toEqual([1]);
+  expect(dashPanelColumns(id, t, quarterIndex("3Q26"))).toEqual([0, 1, 2]);
+});
+
+it("근거 수집은 대시보드 스펙을 기다리고, 끝내 못 받으면 오류를 던진다", async () => {
+  http.fetchChartSpec.mockRejectedValue(new Error("503"));
+  const id = v2PanelId("bs_le", { company: "SKT", period: "y", basis: "consolidated", unit: "eok" });
+  await expect(loadPanelSpecs([id, "kpis"])).rejects.toThrow("대시보드 차트를 불러오지 못했습니다");
+  expect(http.fetchChartSpec).toHaveBeenCalledTimes(2);  // 실패한 것은 한 번 다시 받는다
+  http.fetchChartSpec.mockReset();
+  http.fetchChartSpec.mockResolvedValue(CF_ACT);
+  resetChartSpecs();
+  const cf = v2PanelId("cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "eok" });
+  ensurePanelSpec(cf);  // 화면이 먼저 요청 중이어도 같은 요청을 기다린다
+  await loadPanelSpecs([cf]);
+  expect(http.fetchChartSpec).toHaveBeenCalledTimes(1);
+  expect(panelOf(cf)!.state?.()).toBeUndefined();
 });
