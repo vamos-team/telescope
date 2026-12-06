@@ -12,12 +12,13 @@ from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
+from analysis.common import resolve_line
 from analysis.llm import LLM
 from analysis.nodes.claims import extract_claims
 from analysis.nodes.compute import compute
 from analysis.nodes.expand import expand
 from analysis.nodes.judge import DEADLINE_WARNING, judge
-from analysis.nodes.search import search
+from analysis.nodes.search import near_cards, search
 from analysis.nodes.verify import verify
 from analysis.nodes.write import write
 from analysis.sources import Sources
@@ -46,15 +47,18 @@ def _decide(state: AnalysisState, deadline_seconds: float | None) -> dict[str, A
 
 def _to_judges(state: AnalysisState, deadline_seconds: float | None = None) -> list[Send]:
     user_input = state["payload"].get("user_input")
+    links = (state["payload"].get("canvas") or {}).get("links") or []
     lines = state.get("lines") or {}
     # 판정 노드가 시작할 때 상한을 다시 본다. 한 회차가 동시 호출 수보다 많아 여러 묶음으로 나뉘어도 뒤 묶음은 멈춘다
     deadline_at = None if deadline_seconds is None else state["started"] + deadline_seconds
-    return [
-        Send("judge", {"claim": state["claims"][cid],
-                       "lines": {c: lines[c] for c in state["claims"][cid]["candidates"]},
-                       "userInput": user_input, "deadlineAt": deadline_at})
-        for cid in state.get("pending") or []
-    ]
+    sends: list[Send] = []
+    for cid in state.get("pending") or []:
+        claim = state["claims"][cid]
+        near = near_cards(claim, links)
+        claim_lines = {c: resolve_line(lines[c], card_id=claim.get("cardId"), near=near) for c in claim["candidates"]}
+        sends.append(Send("judge", {"claim": claim, "lines": claim_lines, "userInput": user_input,
+                                    "deadlineAt": deadline_at}))
+    return sends
 
 
 def build_graph(llm: LLM, sources: Sources, deadline_seconds: float | None = None):

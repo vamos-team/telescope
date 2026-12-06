@@ -8,8 +8,9 @@ from typing import Any
 
 from prediction.pipeline import numbers, unsupported
 
-from analysis.common import evidence_label, overall_verdict
+from analysis.common import evidence_label, overall_verdict, resolve_line
 from analysis.nodes.judge import recheck
+from analysis.nodes.search import near_cards
 from analysis.nodes.write import insights_of
 from analysis.state import AnalysisState
 
@@ -34,17 +35,23 @@ def verify(state: AnalysisState) -> dict[str, Any]:
     lines = state.get("lines") or {}
     cards = state.get("cards") or {}
     texts = state.get("texts") or {}
+    links = (state["payload"].get("canvas") or {}).get("links") or []
 
     claims_out: list[dict[str, Any]] = []
     dropped = 0
     for cid in state.get("order") or []:
         c = state["claims"][cid]
+        near = near_cards(c, links)
         candidates = set(c["candidates"])
-        kept = [e for e in c["evidence"] if e["cite"] in candidates and e["cite"] in lines]
+        claim_lines = {cite: resolve_line(lines[cite], card_id=c.get("cardId"), near=near)
+                       for cite in candidates if cite in lines}
+        kept = [e for e in c["evidence"] if e["cite"] in claim_lines]
         dropped += c["dropped"] + len(c["evidence"]) - len(kept)
-        verdict = recheck(c["verdict"] or "부족", kept, lines)
-        evidence = [{"cite": e["cite"], "label": evidence_label(lines[e["cite"]]), "source": lines[e["cite"]]["source"],
-                     "publishedDate": lines[e["cite"]]["publishedDate"], "fit": e["fit"], "ok": e["ok"]} for e in kept]
+        verdict = recheck(c["verdict"] or "부족", kept, claim_lines)
+        evidence = [{"cite": e["cite"], "label": evidence_label(claim_lines[e["cite"]]),
+                     "source": claim_lines[e["cite"]]["source"],
+                     "publishedDate": claim_lines[e["cite"]]["publishedDate"], "fit": e["fit"], "ok": e["ok"]}
+                    for e in kept]
         out = {"id": c["id"], "text": c["text"], "from": c["from"], "source": c["source"], "tags": c["tags"],
                "verdict": verdict, "evidence": evidence}
         if c.get("cardId"):

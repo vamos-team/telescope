@@ -14,7 +14,7 @@ MAX_CANDIDATES = 40
 MAX_TEXT = 800
 
 
-def _near(claim: dict[str, Any], links: list[dict[str, Any]]) -> set[str]:
+def near_cards(claim: dict[str, Any], links: list[dict[str, Any]]) -> set[str]:
     """주장 카드와 선으로 이어진 카드. 선 메모 주장은 그 선의 양 끝 카드다."""
     near: set[str] = set()
     cid = claim.get("cardId")
@@ -52,7 +52,7 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
         claim = state["claims"][cid]
         first = not claim["queries"]
         query = claim["text"] if first else claim["nextQuery"]
-        near = _near(claim, links)
+        near = near_cards(claim, links)
         own_cite = doc_cite(claim["originVersionId"]) if claim.get("originVersionId") else None
         found: list[str] = []
 

@@ -74,3 +74,28 @@ def company_ok(claim_company: str | None, line_company: str | None) -> bool:
     if not claim_company:
         return True
     return line_company == claim_company or (claim_company == "SKB" and line_company == "SKT")
+
+
+def resolve_line(line: dict, *, card_id: str | None = None, near: set[str] | None = None) -> dict:
+    """같은 cite를 여러 카드가 공유할 때, 대상 카드(또는 주장과 가까운 카드)의 수정값을 적용한 줄을 돌려준다(#459)."""
+    edits: dict[str, dict] = line.get("cardEdits") or {}
+    if not edits:
+        return line
+    if card_id and card_id in edits:
+        e = edits[card_id]
+        return {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
+    card_ids = line.get("cardIds") or []
+    if card_id and card_id in card_ids:
+        return {**line, "edited": False}
+    if near:
+        near_owners = sorted(cid for cid in card_ids if cid in near)
+        if near_owners:
+            edited_near = [cid for cid in near_owners if cid in edits]
+            if edited_near:
+                e = edits[edited_near[0]]
+                return {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
+            return {**line, "edited": False}
+    if card_ids and all(cid in edits for cid in card_ids):
+        e = edits[sorted(edits)[0]]
+        return {**line, "value": e["value"], "unit": e["unit"], "edited": True, "change": None}
+    return {**line, "edited": False}

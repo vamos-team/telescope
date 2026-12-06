@@ -103,14 +103,21 @@ def _table_lines(card: dict[str, Any], cells: list, as_of: date) -> dict[str, di
         if cell.row not in rows or cell.col not in cols or not _within(as_of, cell.published_date, cell.period):
             continue
         edited, edit_value = _edited_value(card, cell.row, cell.col)
-        value, unit = to_bil(edit_value if edited else cell.value, cell.unit)
-        if value is None and not edited:
+        orig_value, orig_unit = to_bil(cell.value, cell.unit)
+        if orig_value is None and not edited:
             continue  # 값 없는 머리 행
+        card_edits: dict[str, dict[str, Any]] = {}
+        if edited:
+            edit_val, edit_unit = to_bil(edit_value, cell.unit)
+            card_edits[card["id"]] = {"value": edit_val, "unit": edit_unit}
+            value, unit = (edit_val, edit_unit) if orig_value is None else (orig_value, orig_unit)
+        else:
+            value, unit = orig_value, orig_unit
         cite = table_cite(card["tableId"], cell.row, cell.col)
         out[cite] = {
-            "cite": cite, "cardIds": [card["id"]], "source": "공시", "company": cell.company,
+            "cite": cite, "cardIds": [card["id"]], "cardEdits": card_edits, "source": "공시", "company": cell.company,
             "tags": [cell.tag] if cell.tag else [], "label": cell.label, "period": cell.period,
-            "value": value, "unit": unit, "edited": edited, "text": None,
+            "value": value, "unit": unit, "edited": False, "text": None,
             "publishedDate": cell.published_date.isoformat(), "basis": cell.basis, "row": cell.row, "col": cell.col,
             "months": cell.months,
             # 증감은 반올림 전 원래 값으로 계산한다. 십억원 소수 첫째 자리로 반올림하면 작은 계정의 증감이 사라진다
@@ -159,7 +166,7 @@ def _doc_lines(card: dict[str, Any], vid: str, info, published: date) -> dict[st
 
 
 def _merge_lines(lines: dict[str, dict[str, Any]], added: dict[str, dict[str, Any]]) -> None:
-    """같은 cite의 근거 줄을 덮어쓰지 않고 소속 카드 ID(`cardIds`)를 모은다(#459)."""
+    """같은 cite의 근거 줄을 덮어쓰지 않고 소속 카드 ID(`cardIds`)와 카드별 수정값(`cardEdits`)을 모은다(#459)."""
     for cite, line in added.items():
         existing = lines.get(cite)
         if existing is None:
@@ -167,7 +174,13 @@ def _merge_lines(lines: dict[str, dict[str, Any]], added: dict[str, dict[str, An
             continue
         card_ids = list(dict.fromkeys([*existing.get("cardIds", ()), *line.get("cardIds", ())]))
         merged = {**existing, "cardIds": card_ids}
-        if not merged.get("edited") and merged.get("change") is None and line.get("change") is not None:
+        if existing.get("cardEdits") or line.get("cardEdits"):
+            merged["cardEdits"] = {**(existing.get("cardEdits") or {}), **(line.get("cardEdits") or {})}
+        if merged.get("raw") is None and line.get("raw") is not None:
+            merged["raw"] = line["raw"]
+            merged["value"] = line["value"]
+            merged["unit"] = line["unit"]
+        if merged.get("change") is None and line.get("change") is not None:
             merged["change"] = line["change"]
         lines[cite] = merged
 

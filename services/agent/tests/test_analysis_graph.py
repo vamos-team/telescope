@@ -593,3 +593,53 @@ def test_duplicate_table_cards_preserve_ownership_regardless_of_order():
     for cid in ("t1", "t2"):
         cites, verdict = res_12[cid]
         assert "[SKT_2026Q1_is#r7c0]" in cites and verdict == "충분"
+
+
+@pytest.mark.parametrize(
+    ("edits_1", "edits_2", "expected"),
+    [
+        # 수정 없음: 두 카드 모두 원본 공시값 + ok: True + 충분(change 있음)
+        ({}, {}, {"t1": ("SKT 감가상각비 905.2십억원", True, "충분"),
+                  "t2": ("SKT 감가상각비 905.2십억원", True, "충분")}),
+        # 한 카드만 수정: t1은 원본 ok: True, t2는 수정값 ok: False(부족)
+        ({}, {"7,0": 900_000}, {"t1": ("SKT 감가상각비 905.2십억원", True, "충분"),
+                                "t2": ("SKT 감가상각비 900.0십억원", False, "부족")}),
+        # 두 카드가 서로 다른 값으로 수정: 각 카드 수정값을 보존하고 둘 다 ok: False(부족)
+        ({"7,0": 800_000}, {"7,0": 900_000}, {"t1": ("SKT 감가상각비 800.0십억원", False, "부족"),
+                                              "t2": ("SKT 감가상각비 900.0십억원", False, "부족")}),
+    ],
+)
+def test_duplicate_table_cards_preserve_per_card_edits_regardless_of_order(edits_1, edits_2, expected):
+    t1 = {"id": "t1", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0,
+          "edits": edits_1, "memo": "t1 카드 주장이다."}
+    t2 = {"id": "t2", "kind": "table", "tableId": "SKT_2026Q1_is", "rows": [7], "cols": [0, 1], "vcol": 0,
+          "edits": edits_2, "memo": "t2 카드 주장이다."}
+
+    def run_order(cards):
+        payload = copy.deepcopy(PAYLOAD)
+        payload["canvas"] = {"cards": cards, "links": []}
+        payload["allowed_documents"] = []
+
+        def extract(data, _):
+            return {
+                "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+                "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": None}
+                           for m in data["memoSentences"]],
+            }
+
+        def judge(data, _):
+            target = [c for c in data["candidates"] if c["cite"] == "[SKT_2026Q1_is#r7c0]"]
+            ev = [{"cite": c["cite"], "fit": "같은 카드 셀", "ok": True} for c in target]
+            return {"evidence": ev, "verdict": "충분", "need": None, "nextQuery": None}
+
+        result, *_ = run(llm=FakeLLM(extract=extract, judge=judge), payload=payload, context=ctx(allowed=()))
+        assert check_result(JobType.ANALYSIS, result) is None
+        out = {}
+        for c in result["review"]["claims"]:
+            [e] = [e for e in c["evidence"] if e["cite"] == "[SKT_2026Q1_is#r7c0]"]
+            out[c["cardId"]] = (e["label"], e["ok"], c["verdict"])
+        return out
+
+    res_12 = run_order([t1, t2])
+    res_21 = run_order([t2, t1])
+    assert res_12 == res_21 == expected
