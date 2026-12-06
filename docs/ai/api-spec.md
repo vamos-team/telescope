@@ -26,7 +26,7 @@
 | 공시 표 셀 | `[{tableId}#r{행}c{열}]` | `[20260318000532:D320000#r5c1]` | 형식 [현재], `tableId` 정의 [제안](agent-pipeline.md 3.5) |
 | 문서(문서 조각·원문 표 포함) | `[doc:{documentVersionId}]` | `[doc:41]` | [현재] |
 | 문서 수치 | `[doc:{documentVersionId}#f{번호}]` | `[doc:41#f2]` | [현재] |
-| 대시보드 값 | `[dash:{panelId}#{행 이름}@{열}]` | — | 계약은 허용. agent는 MVP에서 만들지 않는다 [제안] |
+| 대시보드 값 | `[dash:{panelId}#{행 이름}@{기간 라벨}]` | `[dash:v2:perf_combo:SKT:y:consolidated:bil#%EB%A7%A4%EC%B6%9C@2025]` | 검토 Agent가 `build_chart` 계열 이름(인코딩)·`labels` 원문으로 만든다 [현재](agent-analysis.md 6장 ①, #454). 질문 생성은 만들지 않는다 |
 | 뉴스 기사 | `[news:{articleId}]` | `[news:2226f8ed482eee86]` | [제안](3.9). research C6·C10에 형식 추가 필요 |
 
 - `tableId` = `{접수번호}:{묶음 키}`. 행 번호는 그 표 안에서 표시 순서로, 열 번호는 기간(끝 날짜, 시작 날짜) 순으로 0부터 매긴다 [제안].
