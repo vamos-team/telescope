@@ -1,6 +1,7 @@
 fastapi==0.165.0
 uvicorn==0.54.0         # fastmcp가 0.35 이상을 요구한다
 pydantic-settings==2.7.0
+prometheus-client==0.26.0
 duckdb==2.0.0           # 재무 수치 판을 읽기 전용으로 연다
 chromadb==1.5.9         # 문서 검색(읽기)
 fastmcp==4.2.6          # agent용 MCP 입구(/mcp)
