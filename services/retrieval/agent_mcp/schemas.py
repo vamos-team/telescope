@@ -104,7 +104,7 @@ class Source(BaseModel):
 
 
 class DerivedInput(Source):
-    role: Literal["annual", "ytd_q3"]
+    role: Literal["annual", "ytd_q3", "ytd_q2", "ytd_q1"]  # 이번 누적(4분기는 annual)과 직전 분기 누적
 
 
 class Derived(BaseModel):

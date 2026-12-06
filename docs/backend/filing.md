@@ -13,6 +13,7 @@
 | `GET /api/v1/filings/tables/{tableId}` | `POST /internal/v1/filings/tables/{tableId}` | `{ dataVersion }` |
 | `GET /api/v1/filings/search?q=` | `POST /internal/v1/filings/search` | `{ dataVersion, q, limit: 20 }` |
 | `GET /api/v1/dashboard?companies=&metrics=&from=&to=` | `POST /internal/v1/financials/metrics` | `{ dataVersion, companies, metrics, from, to }` |
+| `POST /api/v1/dashboard/charts` | `POST /internal/v1/viz/chart` | `{ dataVersion, kind, company, period, basis, unit }` (#452) |
 
 - 요청·응답 필드는 camelCase다. 내부 인증은 `X-Internal-Api-Key`, 추적은 `X-Request-ID`를 쓴다.
 - `dataVersion`은 `{ id, duckdbPath }`다. 파일 키는 `DataVersion.filePath`에서 가져오며 화면이 지정할 수 없다. 활성 판은 요청마다 한 번만 선택하며 HTTP 호출 중에는 DB 트랜잭션을 유지하지 않는다.
@@ -47,6 +48,18 @@
 
 상태와 오류 코드를 함께 확인한다. 내부 경로·키·예외 원문은 화면 응답에 넣지 않는다. 다른 판이나 가짜 자료로 대신 읽지 않는다. 정정본을 자동 선택하지 않으며 `supersededBy`가 없으면 `null`로 알린다.
 
+## 회사 재무 차트 중계 (#452)
+
+retrieval의 공통 시각화 API(`docs/ai/visualization.md` 3~5장)를 화면에 그대로 전달한다. 차트 계산·단위 환산·근거 부착은 retrieval이 하고, research는 활성 판을 붙이고 인자를 검증만 한다. agent의 `build_chart`와 같은 계산·같은 스펙(ChartSpec v1)이다.
+
+- 요청 본문 `{ kind, company?, period?, basis?, unit? }`. 값은 retrieval의 목록과 같다(`kind` 프리셋 9종, `company` `SKT`·`KT`·`LGU+`, `period` `y`·`q`, `basis` `consolidated`·`separate`, `unit` `eok`·`bil`·`tril`). 틀린 값은 retrieval을 부르기 전에 `400 C001`로 거절한다.
+- 빠지거나 빈 문자열인 `period`·`basis`·`unit`은 화면 기본값 `y`·`consolidated`·`eok`으로 채워 보낸다. `company`는 `peer_opm` 말고는 필수이고, 빠지면 `400 C001`이다(다른 회사로 대신 그리지 않음).
+- 기준 시점(`asOfDate`)은 받지도 보내지도 않는다. 화면용 공용 조회 규칙(위 호출 계약)과 같다.
+- 응답은 retrieval의 camelCase ChartSpec을 그대로 `ApiResponse`로 감싼다. 점의 `null` 값, `cites`, `publishedDate`, `citesComplete`, 계열 이름을 바꾸지 않는다. 숫자는 BigDecimal로 받아 정밀도를 유지한다.
+- 응답 검증: `specVersion`이 `1`, `dataset.dataVersionId`가 요청 판과 같고, `kind`가 요청과 같고, 계열마다 점 수가 `labels` 수와 같아야 한다. 필수 필드(`title`·`unit`·`companies`·계열 `name`·`format`·`mark`·점 `cites`·`citesComplete`)가 빠져도 `503 F002`다. 점 `value`·`publishedDate`의 `null`은 정상이다.
+- 오류 변환은 위 표를 따른다. retrieval의 `422 INVALID_QUERY`(회사 누락 등)는 `400 C001`이다.
+- 대시보드 지표(`GET /api/v1/dashboard`)와 달리 판별 결과를 저장하지 않는다. 화면이 차트마다 부른다.
+
 ## 실행 설정
 
 | research 환경변수 | 값·기본값 |
@@ -67,7 +80,7 @@
 | (b) 응답 대기 시간(60초)을 줄임 | 새 판을 처음 열 때 걸리는 시간이 필요해 줄이기 어렵다 |
 | (c) 가상 스레드 사용 | 서버 전체의 동작이 바뀌고, CPU 0.7코어에서는 막히는 코드 하나가 전체를 멈출 수 있다 |
 
-`http` 모드의 주소·키 누락, 잘못된 주소·모드, 양수가 아닌 timeout은 기동 시 실패한다. `disabled`에서는 앱은 기동하지만 세 조회 API는 `503 F002`로 응답한다. 샘플 재무 자료를 반환하지 않는다.
+`http` 모드의 주소·키 누락, 잘못된 주소·모드, 양수가 아닌 timeout은 기동 시 실패한다. `disabled`에서는 앱은 기동하지만 조회 API는 `503 F002`로 응답한다. 샘플 재무 자료를 반환하지 않는다.
 
 인프라는 research에 mode·주소·내부 키를 주입하고 research → retrieval 네트워크 접근, retrieval의 S3 버킷·읽기 권한을 확인해야 한다. 이 작업은 인프라 매니페스트를 변경하지 않는다. 실제 운영 S3·실데이터 연동 검증은 #311에서 수행한다.
 

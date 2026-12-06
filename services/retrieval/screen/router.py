@@ -20,6 +20,8 @@ from stores.duckdb.metrics import query_metrics
 from stores.duckdb.search import TableIndex, search_tables
 from stores.duckdb.tables import find_note_tables, get_table
 from stores.duckdb.version import DataVersion, OpenVersion
+from viz.presets import cached_preset
+from viz.spec import Basis, Company, Period, PresetKind, Unit
 
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
 
@@ -129,3 +131,30 @@ def filing_search(body: SearchRequest, request: Request) -> dict[str, Any]:
         index = opened.memo("table_index", lambda: TableIndex(opened.cursor(), xbrl.cached_same_matches(opened)))
         data = search_tables(index, body.q, as_of=body.as_of_date, limit=body.limit)
     return {"data": data, "dataset": {"dataVersionId": opened.version.id}}
+
+
+class ChartRequest(ScopedRequest):
+    kind: PresetKind
+    company: Company | None = None              # peer_opm 말고는 필수
+    period: Period = "y"
+    basis: Basis = "consolidated"
+    unit: Unit = "eok"
+
+
+@router.post("/viz/chart")
+def viz_chart(body: ChartRequest, request: Request) -> dict[str, Any]:
+    """회사 재무 차트 스펙(ChartSpec v1, docs/ai/visualization.md). agent MCP build_chart와 같은 계산이다."""
+    with lease_version(request, body.data_version) as opened:
+        spec = cached_preset(opened, body.kind, body.company, body.period, body.basis, body.unit,
+                             as_of=body.as_of_date)
+    # 다른 화면 응답처럼 판 번호는 dataset.dataVersionId에 둔다
+    body = _camel(spec.model_dump(exclude={"data_version_id"}))
+    return {**body, "dataset": {"dataVersionId": spec.data_version_id}}
+
+
+def _camel(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {to_camel(k): _camel(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_camel(v) for v in x]
+    return x

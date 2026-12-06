@@ -21,7 +21,7 @@ class Account:
     key: str
     concepts: tuple[str, ...]
     stock: bool = False
-    company_concepts: tuple[tuple[str, str], ...] = ()     # (고유번호, 개념): 그 회사는 이 개념을 먼저 본다
+    company_concepts: tuple[tuple[str, str, str], ...] = ()  # (고유번호, 기준, 개념): 그 회사·기준은 이 개념을 먼저 본다
 
 
 ACCOUNTS: dict[str, Account] = {a.key: a for a in (
@@ -34,12 +34,18 @@ ACCOUNTS: dict[str, Account] = {a.key: a for a in (
     Account("depreciation", ("ifrs-full_DepreciationExpense", "ifrs-full_DepreciationAndAmortisationExpense",
                              "ifrs-full_AdjustmentsForDepreciationExpense")),
     Account("interest_expense", ("ifrs-full_InterestExpense", "ifrs-full_FinanceCosts")),
+    # 유형자산 감가상각비는 세 회사 모두 주석(유형자산 변동표)에만 있어 cite가 없다. 범위는 회사마다 같다
+    Account("ppe_depreciation", ("ifrs-full_DepreciationPropertyPlantAndEquipment",)),
     Account("ocf", ("ifrs-full_CashFlowsFromUsedInOperatingActivities",)),
+    Account("investing_cf", ("ifrs-full_CashFlowsFromUsedInInvestingActivities",)),
+    Account("financing_cf", ("ifrs-full_CashFlowsFromUsedInFinancingActivities",)),
     Account("capex", ("ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
-                      "ifrs-full_PurchaseOfPropertyPlantAndEquipment"), company_concepts=((KT, _KT_CAPEX),)),
+                      "ifrs-full_PurchaseOfPropertyPlantAndEquipment"), company_concepts=((KT, "consolidated", _KT_CAPEX),)),
     Account("total_assets", ("ifrs-full_Assets",), stock=True),
     Account("total_liabilities", ("ifrs-full_Liabilities",), stock=True),
     Account("total_equity", ("ifrs-full_Equity",), stock=True),
+    Account("current_assets", ("ifrs-full_CurrentAssets",), stock=True),
+    Account("current_liabilities", ("ifrs-full_CurrentLiabilities",), stock=True),
     Account("cash", ("ifrs-full_CashAndCashEquivalents",), stock=True),
     Account("ppe", ("ifrs-full_PropertyPlantAndEquipment",), stock=True),
     # 전체 차입금만. 단기·장기 같은 구성 항목 하나를 전체로 내지 않는다(전체가 없는 분기는 null)
@@ -71,7 +77,7 @@ def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: st
     quarters = sorted({(f["period_end"].year, _REPORT_QUARTER[f["report_code"]]) for f in filings
                        if f["report_code"] in _REPORT_QUARTER})[-max_quarters:]
 
-    candidates = {k: _candidates(ACCOUNTS[k], corp, same) for k in keys}
+    candidates = {k: _candidates(ACCOUNTS[k], corp, basis, same) for k in keys}
     concepts = sorted({c for cs in candidates.values() for c in cs})
     scope = xbrl.SCOPE_MEMBER[basis]
     by: dict[tuple, list[tuple[_Fact, str]]] = defaultdict(list)
@@ -94,9 +100,10 @@ def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: st
                 picked = _pick(_found(by, cs, y, q, "ytd"), cs)
             else:
                 picked = _pick(_found(by, cs, y, q, "m3"), cs)
-                if picked is None and q == 4:
-                    annual, ytd_q3 = _found(by, cs, y, 4, "ytd"), _found(by, cs, y, 3, "ytd")
-                    rows.append({**row, **_q4(annual, ytd_q3, cs, cites, rcept_dates)})
+                if picked is None:
+                    # 3개월 값을 따로 싣지 않은 분기(현금흐름표 2·3분기, 4분기) = 이번 누적 − 직전 분기 누적
+                    cur_ytd, prev_ytd = _found(by, cs, y, q, "ytd"), _found(by, cs, y, q - 1, "ytd")
+                    rows.append({**row, **_quarter_diff(q, cur_ytd, prev_ytd, cs, cites, rcept_dates)})
                     continue
             rows.append({**row, **_value(picked[0] if picked else None, cites, rcept_dates)})
     return {"corp_code": corp, "company": company_name(corp), "basis": basis, "unit": "원",
@@ -104,8 +111,9 @@ def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: st
             "quarters": [f"{y}Q{q}" for y, q in quarters], "rows": rows}
 
 
-def _candidates(acc: Account, corp: str, same: dict[str, str]) -> tuple[str, ...]:
-    fixed = tuple(c for co, c in acc.company_concepts if co == corp)
+def _candidates(acc: Account, corp: str, basis: str, same: dict[str, str]) -> tuple[str, ...]:
+    # 화면 지표(metrics.capex)와 같게 KT 확장 개념은 연결에만 쓴다. 별도 현금흐름표는 표준 개념이 있다
+    fixed = tuple(c for co, b, c in acc.company_concepts if co == corp and b == basis)
     own = tuple(c for c, std in same.items() if c.startswith(f"entity{corp}_") and std in acc.concepts)
     return tuple(dict.fromkeys(fixed + acc.concepts + own))
 
@@ -141,17 +149,18 @@ def _value(f: _Fact | None, cites: _Cites, rcept_dates: dict[str, date]) -> dict
             "rcept_date": rcept_dates[f.rcept_no].isoformat(), "cite": cites.of(f)}
 
 
-def _q4(annual_found, ytd_q3_found, cs, cites, rcept_dates) -> dict[str, Any]:
-    """4분기 3개월 = 연간 − 3분기 누적(같은 개념끼리). 계산 값이라 cite는 원본 둘에만 있다."""
-    pair = pick_q4_pair(annual_found, ytd_q3_found, cs)
+def _quarter_diff(q, cur_found, prev_found, cs, cites, rcept_dates) -> dict[str, Any]:
+    """q분기 3개월 = q분기 누적 − (q−1)분기 누적(같은 개념끼리). 4분기 누적은 연간이다.
+    계산 값이라 cite는 원본 둘에만 있다."""
+    pair = pick_q4_pair(cur_found, prev_found, cs)
     if pair is None:
         return _value(None, cites, rcept_dates)
     a, y = pair
     return {"value": a.value - y.value, "concept": a.concept, "rcept_no": a.rcept_no,
             "rcept_date": max(rcept_dates[a.rcept_no], rcept_dates[y.rcept_no]).isoformat(), "cite": None,
             "derived": {"op": "subtract", "inputs": [
-                {"role": "annual", **_value(a, cites, rcept_dates)},
-                {"role": "ytd_q3", **_value(y, cites, rcept_dates)}]}}
+                {"role": "annual" if q == 4 else f"ytd_q{q}", **_value(a, cites, rcept_dates)},
+                {"role": f"ytd_q{q - 1}", **_value(y, cites, rcept_dates)}]}}
 
 
 class _Cites:

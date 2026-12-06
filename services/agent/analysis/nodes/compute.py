@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from analysis.common import fmt, quarter_label, table_cite
+from analysis.common import fmt, quarter_label, resolve_line, table_cite
 from analysis.state import AnalysisState
 
 MAX_MOVES = 5
@@ -28,9 +28,12 @@ def compute(state: AnalysisState) -> dict[str, Any]:
         vcol = card.get("vcol") if card.get("vcol") in cols else cols[0]
         for row in card.get("rows") or []:
             cur = lines.get(table_cite(card["tableId"], row, vcol))
-            if not cur or cur["value"] is None:
+            if not cur:
                 continue
-            prv = _base(card["tableId"], row, [c for c in cols if c != vcol], cur, lines)
+            cur = resolve_line(cur, card_id=card["id"])
+            if cur["value"] is None:
+                continue
+            prv = _base(card["tableId"], row, [c for c in cols if c != vcol], cur, lines, card["id"])
             if prv is None:
                 continue
             # 두 공시를 섞으면 발행일이 가장 늦은 근거를 cite로 붙인다(K6)
@@ -47,12 +50,15 @@ def compute(state: AnalysisState) -> dict[str, Any]:
 
 
 def _base(table_id: str, row: int, others: list[int], cur: dict[str, Any],
-          lines: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+          lines: dict[str, dict[str, Any]], card_id: str) -> dict[str, Any] | None:
     """증감의 기준 값. 카드 열 순서대로 보아, 기간 길이(3개월·누적·시점)와 단위가 같고 기간이 다른 첫 값을 고른다.
     3개월 값과 누적 값을 서로 빼면 틀린 증감률이 나온다."""
     for col in others:
         prv = lines.get(table_cite(table_id, row, col))
-        if (prv and prv["value"] and prv["unit"] == cur["unit"] and prv.get("months") == cur.get("months")
+        if not prv:
+            continue
+        prv = resolve_line(prv, card_id=card_id)
+        if (prv["value"] and prv["unit"] == cur["unit"] and prv.get("months") == cur.get("months")
                 and prv["period"] != cur["period"]):
             return prv
     return None
@@ -67,7 +73,8 @@ def _findings(cards: list[dict[str, Any]], links: list[dict[str, Any]], lines: d
     basis_of: dict[str, set[str]] = {}
     for line in lines.values():
         if line["source"] == "공시" and line.get("basis"):
-            basis_of.setdefault(line["cardId"], set()).add(line["basis"])
+            for cid in line.get("cardIds") or ():
+                basis_of.setdefault(cid, set()).add(line["basis"])
 
     out: list[dict[str, Any]] = []
     for card in cards:

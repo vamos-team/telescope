@@ -3,6 +3,7 @@ package com.telescope.research.infra.retrieval;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.web.RequestIdFilter;
+import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.TableGoneResponse;
@@ -188,6 +189,57 @@ class HttpRetrievalClientTest {
         assertThat(result.values().getFirst().derived().inputs()).hasSize(2);
         assertThat(result.values().getFirst().tableId()).isNull();
         assertThat(result.missing().getFirst().reason()).isEqualTo("not_in_xbrl");
+    }
+
+    @Test
+    void 차트는_기본값을_채워_보내고_null점과_근거를_보존한다() {
+        server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},
+                         "kind":"perf_combo","company":"SKT","period":"y","basis":"consolidated","unit":"eok"}
+                        """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess(CHART, MediaType.APPLICATION_JSON));
+        var chart = client.chart(VERSION, new ChartRequest("perf_combo", "SKT", null, null, null));
+        var points = chart.series().getFirst().points();
+        assertThat(points.getFirst().value()).isNull();
+        assertThat(points.get(1).value()).isEqualByComparingTo("170992.13");
+        assertThat(points.get(1).cites()).containsExactly("[20260318000001:D320000#r0c0]");
+        assertThat(points.get(1).citesComplete()).isFalse();
+        assertThat(chart.missingCount()).isEqualTo(1);
+        assertThat(chart.dataset().dataVersionId()).isEqualTo(3L);
+    }
+
+    @Test
+    void 회사없이_부르는_동종사_차트는_company를_null로_보낸다() {
+        server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
+                .andExpect(content().json("""
+                        {"kind":"peer_opm","company":null,"period":"q","basis":"consolidated","unit":"bil"}
+                        """))
+                .andRespond(withSuccess(CHART.replace("perf_combo", "peer_opm"), MediaType.APPLICATION_JSON));
+        assertThat(client.chart(VERSION, new ChartRequest("peer_opm", null, "q", null, "bil")).kind()).isEqualTo("peer_opm");
+    }
+
+    @Test
+    void 차트의_잘못된_인자는_입력오류다() {
+        server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(422)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"INVALID_QUERY\",\"message\":\"kpis는 회사(company)가 필요합니다.\"}"));
+        assertThatThrownBy(() -> client.chart(VERSION, new ChartRequest("kpis", "SKT", null, null, null)))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"dataVersionId\":3}->\"dataVersionId\":4}", "\"labels\":[\"2024\",\"2025\"]->\"labels\":[\"2025\"]",
+            "\"kind\":\"perf_combo\"->\"kind\":\"kpis\"", "\"series\":[->\"x\":[", "\"cites\":[]->\"cites\":null",
+            "\"specVersion\":1->\"specVersion\":2", "\"specVersion\":1,->", "\"title\":\"SKT 실적\"->\"title\":null",
+            "\"format\":\"amount\"->\"format\":null", "\"companies\":[\"SKT\"],->", ",\"citesComplete\":true->"})
+    void 차트_모양이_틀리거나_다른_판이면_조회불가다(String change) {
+        String[] fromTo = change.split("->", -1);
+        server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
+                .andRespond(withSuccess(CHART.replace(fromTo[0], fromTo[1]), MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.chart(VERSION, new ChartRequest("perf_combo", "SKT", null, null, null)))
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 
     @ParameterizedTest

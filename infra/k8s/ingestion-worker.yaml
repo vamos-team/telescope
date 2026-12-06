@@ -41,6 +41,10 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: HF_TOKEN, optional: true } }
             - name: OPENDART_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: OPENDART_API_KEY, optional: true } }
+            - name: NAVER_API_KEY_ID
+              valueFrom: { secretKeyRef: { name: ai-server-secrets, key: NAVER_API_KEY_ID, optional: true } }
+            - name: NAVER_API_KEY
+              valueFrom: { secretKeyRef: { name: ai-server-secrets, key: NAVER_API_KEY, optional: true } }
           envFrom:
             - configMapRef: { name: s3-config }
           resources:

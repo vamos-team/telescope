@@ -1,0 +1,271 @@
+{
+  "$defs": {
+    "Point": {
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "cites": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "published_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Published Date"
+        },
+        "cites_complete": {
+          "default": true,
+          "title": "Cites Complete",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "cites",
+        "published_date"
+      ],
+      "title": "Point",
+      "type": "object"
+    },
+    "ReferenceLine": {
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "axis": {
+          "default": "left",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "title": "Axis",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "title": "ReferenceLine",
+      "type": "object"
+    },
+    "Series": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "company": {
+          "title": "Company",
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "amount",
+            "percent"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "mark": {
+          "enum": [
+            "bar",
+            "line"
+          ],
+          "title": "Mark",
+          "type": "string"
+        },
+        "axis": {
+          "default": "left",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "title": "Axis",
+          "type": "string"
+        },
+        "highlight": {
+          "default": false,
+          "title": "Highlight",
+          "type": "boolean"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "company",
+        "format",
+        "mark",
+        "points"
+      ],
+      "title": "Series",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "spec_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Spec Version",
+      "type": "integer"
+    },
+    "kind": {
+      "enum": [
+        "kpis",
+        "perf_combo",
+        "margin_lines",
+        "growth_rev_op",
+        "stab_ratios",
+        "bs_le",
+        "cf_act",
+        "capex_combo",
+        "peer_opm"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "chart_type": {
+      "enum": [
+        "kpis",
+        "bars",
+        "lines",
+        "combo",
+        "hbars"
+      ],
+      "title": "Chart Type",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "subtitle": {
+      "title": "Subtitle",
+      "type": "string"
+    },
+    "companies": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Companies",
+      "type": "array"
+    },
+    "basis": {
+      "enum": [
+        "consolidated",
+        "separate"
+      ],
+      "title": "Basis",
+      "type": "string"
+    },
+    "period": {
+      "enum": [
+        "y",
+        "q"
+      ],
+      "title": "Period",
+      "type": "string"
+    },
+    "unit": {
+      "enum": [
+        "eok",
+        "bil",
+        "tril"
+      ],
+      "title": "Unit",
+      "type": "string"
+    },
+    "unit_label": {
+      "title": "Unit Label",
+      "type": "string"
+    },
+    "as_of_date": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "As Of Date"
+    },
+    "data_version_id": {
+      "title": "Data Version Id",
+      "type": "integer"
+    },
+    "labels": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Labels",
+      "type": "array"
+    },
+    "series": {
+      "items": {
+        "$ref": "#/$defs/Series"
+      },
+      "title": "Series",
+      "type": "array"
+    },
+    "reference_lines": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ReferenceLine"
+      },
+      "title": "Reference Lines",
+      "type": "array"
+    },
+    "missing_count": {
+      "title": "Missing Count",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "kind",
+    "chart_type",
+    "title",
+    "subtitle",
+    "companies",
+    "basis",
+    "period",
+    "unit",
+    "unit_label",
+    "as_of_date",
+    "data_version_id",
+    "labels",
+    "series",
+    "missing_count"
+  ],
+  "title": "ChartSpec",
+  "type": "object"
+}

@@ -471,6 +471,9 @@ export function context(sid: string, task: string, cutoff?: number): Context {
 const rowTags = (t: SourceTable, r: number) =>
   CONCEPTS.filter((c) => (c.members[t.company] ?? []).some((m) => alts(m).some((a) => memberMatches(a, t, r)))).map((c) => c.id);
 
+/** 세션 캔버스의 대시보드 카드 패널 ID(근거 수집 전에 서버 스펙을 받아 두려고) */
+export const dashPanelsOf = (sid: string): string[] => [...ws(sid).cards.values()].flatMap((c) => c.kind === "dash" && c.panel ? [c.panel] : []);
+
 export function evidence(sid: string, cutoff?: number): Evidence[] {
   const out: Evidence[] = [];
   for (const c of [...ws(sid).cards.values()].sort((a, b) => a.seq - b.seq)) {
