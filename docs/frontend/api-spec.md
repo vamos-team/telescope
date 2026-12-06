@@ -20,7 +20,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 오래 걸리는 작업 | `202` + `{ jobId }`를 받고 `GET /api/v1/jobs/{id}`를 `SUCCEEDED`·`FAILED`까지 폴링한 뒤 결과 조회 API를 부름. 콜백 없음                                                                                                                                                                                                                 |
 | 권한        | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 서버 분석 모드에서 캔버스 권한자 모두의 분석을 보여 주고(#220, 7.1), 로컬 모드(데모)는 브라우저 저장이라 본인 것만 보여 준다. 공용 문서 수집·삭제는 관리자만                                                                                                                                                      |
 | 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
-| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`services/frontend/Dockerfile`)는 세 값(`VITE_CANVAS_SYNC`·`VITE_FILING_SYNC`·`VITE_ANALYSIS_SYNC`) 모두 `server`로 빌드한다**(#179, #441, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
+| 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`, `/api/v1/dashboard/charts`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`services/frontend/Dockerfile`)는 세 값(`VITE_CANVAS_SYNC`·`VITE_FILING_SYNC`·`VITE_ANALYSIS_SYNC`) 모두 `server`로 빌드한다**(#179, #441, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
 | 용어        | 화면의 "페이지" = 캔버스 + 분석. API 경로는 `canvases`를 그대로 쓴다                                                                                                                                                                                                                                                                   |
 
 
@@ -42,7 +42,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 캔버스 (C10)              | 카드·연결·메모 조작, 표 생성 · 시각화 생성                                | `POST /canvases/{id}/events`                                                | `api.postEvents`                                                     |
 | 왼쪽 사이드바                | 메모 목록 (카드 메모 · 메모 카드 · 선 메모)                              | (캔버스 상태에서 계산, API 없음)                                                       | `cardTitle`, `notes`                                                 |
 | 자료 검색 · 둘러보기 탭        | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
-| 자료 검색 · 둘러보기 탭(회사 재무) | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard` | `local/dashboard.ts` `panelOf`, `LAYOUT` |
+| 자료 검색 · 둘러보기 탭(회사 재무) | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard`, 9종 패널은 `POST /dashboard/charts`(4.5) | `local/dashboard.ts` `panelOf`, `LAYOUT`, `local/chartSpec.ts` |
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
 | 자료 검색 · 공시 탭             | 툴바(재무제표 · 보고서 · IR · 분기 · 회사) + 문서 줄 목록            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
 | 캔버스 · 문서 카드 원문 펼치기    | 원문 단위 목록 · 단위 원문 (backend 추가 예정)                     | `GET /documents/{id}/units`, `GET /documents/{id}/units/{unitId}`           | `api.docUnits`, `api.docUnitText`                                    |
@@ -534,7 +534,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 자료 검색 `회사 재무` · `인사이트`(연간 인사이트) 탭의 패널과 캔버스 대시보드 카드(`dash`)가 쓰는 **재무 지표 값**. `회사 재무`는 맨 위 고정 `LAYOUT.finTop`(KPI · 영업이익 증감 · 3사 산점도 · 현금 증감 · CapEx/감가상각비 · 주요 지표 전년 대비 증감 히트맵. 자산 계정은 MVP에서 뺌, `docs/frontend/canvas-cards.md` D30, 기존 `DART` 탭은 #386에서 통합)과 하위 탭 `LAYOUT.fin.{pl,bs,cf,capex,peer}`(손익만 연간 · 분기), `인사이트`는 `LAYOUT.insights`(연간 인사이트. MVP는 배당 인사이트를 뺀 2개, D30)다.
 
-서버는 차트가 아니라 **지표 값 목록**만 돌려준다. 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `services/frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
+서버는 차트가 아니라 **지표 값 목록**만 돌려준다(둘러보기 9종 패널은 4.5의 차트 스펙을 쓴다). 패널 구성 · 배치 · 색과 비율 · 합계 · 증감 · 억원 환산은 화면 코드(`local/dashboard.ts`)가 계산한다(LLM에 맡기지 않음). 원본은 DuckDB 재무 수치 판이고 DuckDB는 `services/retrieval`만 읽는다. 데모는 같은 모양의 고정 파일 `services/frontend/src/local/financials.json`(로컬 적재 판에서 한 번 뽑은 값)을 `local/dart.ts`가 읽는다.
 
 
 | 쿼리           | 설명                            | 타입      |
@@ -603,9 +603,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 `asset` 패널(자산 계정)의 `evidence`(근거 칸 상태 `{ lv, n, unx, later }`)는 지표 값이 아니라 분석 결과다. 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
 
-캔버스 대시보드 카드(`dash`)의 컨텍스트 · 근거는 패널의 표 형태(행 이름 × 열)에서 만든다. 근거 ID는 `dash:{panelId}#{인코딩된 행 이름}@{열 인덱스}`다. 정리 글과 근거 검토는 같은 숫자 열을 사용한다. 산점도와 `주요 지표 3사 비교`는 열마다 지표(`metrics[{ tag, unit }]`: 매출 · 영업이익 · 영업이익률 · 부채비율 · CapEx)를 따로 인용하며, 근거 목록의 억원 값은 십억원으로 환산한다.
+캔버스 대시보드 카드(`dash`)의 컨텍스트 · 근거는 패널의 표 형태(행 이름 × 열)에서 만든다. 근거 ID는 `dash:{panelId}#{인코딩된 행 이름}@{열 머리}`다. 열 머리는 기간 라벨(`2025`, 분기 `2025Q3` · 로컬 분기 패널 `25.4Q`)이고, 열마다 지표가 다른 표는 지표 이름이다. 열 번호를 쓰지 않아 화면(최신 판)과 agent(기준 시점으로 거른 판)의 열 순서가 달라도 같은 기간을 가리킨다(#453, #454). 예전 숫자 인용(`@0`)은 칸을 찾지 못하면 패널만 연다. 정리 글과 근거 검토는 같은 숫자 열을 사용한다. 산점도와 `주요 지표 3사 비교`는 열마다 지표(`metrics[{ tag, unit }]`: 매출 · 영업이익 · 영업이익률 · 부채비율 · CapEx)를 따로 인용하며, 근거 목록의 억원 값은 십억원으로 환산한다.
 
-패널 열의 기간은 `period`(예: KPI · 워터폴 · 산점도 `2025`)가 있으면 그 값, 없으면 열 이름(`2021`~`2025`, 분기)이다. 분석은 기준 시점 이후 기간의 열을 빼고 인용하며, 남는 열이 없는 패널은 컨텍스트에서 뺀다. 연간 수치(예: `2025`)는 그해 4분기로 본다. 연간 인사이트 패널은 기준 시점이 2025년 4분기보다 앞서면 AI 해석을 빼고 부제만 남긴다.
+패널 열의 기간은 `period`(예: 옛 KPI · 워터폴 · 산점도 `2025`)가 있으면 그 값, 없으면 열 이름(`2021`~`2025`, 분기)이다. 둘러보기 KPI(`v2:kpis:…`) 표는 기간 열 뒤에 `전년 대비` 열을 둔다. 분석은 기준 시점 이후 기간의 열을 빼고 인용하며, 남는 열이 없는 패널은 컨텍스트에서 뺀다. 연간 수치(예: `2025`)는 그해 4분기로 본다. 연간 인사이트 패널은 기준 시점이 2025년 4분기보다 앞서면 AI 해석을 빼고 부제만 남긴다.
 
 ### 4.5 `POST /api/v1/dashboard/charts` (#452)
 
@@ -645,6 +645,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `401` | 토큰 없음 · 만료 |
 | `503 F002` | 활성 판 없음, 조회 연결 꺼짐 · 장애 · 시간 초과, 응답 모양 틀림 |
 | `500 C999` | 서버 간 계약 오류 |
+
+화면 구현 상태(#453): 서버 공시 모드에서 9종 패널을 그릴 때 패널 ID(`v2:{kind}:{company}:{period}:{basis}:{unit}`)마다 한 번 요청하고(`local/chartSpec.ts`), 로그인 사용자가 바뀌면 다시 받는다. `period`는 `perf_combo` · `margin_lines` · `growth_rev_op`만 카드 값을 따르고 나머지(연간 전용 섹션)는 `y`로 보낸다. 실패하면 패널에 `차트를 불러오지 못했습니다.`를 띄우고 로컬 계산으로 되돌아가지 않는다. 나머지 패널과 로컬 모드는 4.4 값으로 화면이 계산한다. 9종 패널 표의 행 이름은 `series[].name`, 열 머리는 `labels` 원문이라 agent 인용 `dash:{패널 ID}#{계열 이름}@{기간 라벨}`이 같은 칸을 가리킨다. 근거 수집(`api.evidence` · `context` · `cardTags`)은 캔버스 대시보드 카드의 스펙을 다 받은 뒤 읽고, 끝내 못 받으면 오류를 낸다. 스펙 패널의 원본 표 근거와 기준 시점 접수일은 `points[].cites` · `publishedDate`에서 읽는다(`docs/frontend/source-panel.md` 6.3). FCF는 화면 전체에서 `영업활동 현금흐름 − CapEx`로 retrieval과 같다.
 
 ## 5. 문서 (IR·AR·뉴스·사내 자료)
 
@@ -843,7 +845,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `L4_task`      | 요청                                                      |
 
 
-근거 ID 형식: 표 셀 `[{tableId}#r{행}c{열}]`, 대시보드 값 `[dash:{panelId}#{인코딩된 행 이름}@{열 인덱스}]`, 문서 수치 `[doc:{문서ID}#f{번호}]`, 문서 내용 `[doc:{문서ID}]`. 앞 층이 같으면 LLM prefix 캐시를 재사용한다.
+근거 ID 형식: 표 셀 `[{tableId}#r{행}c{열}]`, 대시보드 값 `[dash:{panelId}#{인코딩된 행 이름}@{기간 라벨}]`, 문서 수치 `[doc:{문서ID}#f{번호}]`, 문서 내용 `[doc:{문서ID}]`. 앞 층이 같으면 LLM prefix 캐시를 재사용한다.
 
 ### 7.4 `POST /api/v1/analyses/{id}/questions` (질문 · 애널리스트 리포트)
 

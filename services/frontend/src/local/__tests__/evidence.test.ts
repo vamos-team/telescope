@@ -59,7 +59,7 @@ it("기준 분기까지 공개된 값만 정리 글과 근거에 사용하고 �
   const ev = await api.evidence(sessionId, cutoff);
   expect(ev).toHaveLength(1);
   // 26.1Q 분기보고서는 2026년 5월 접수라 기준 시점(1Q26) 이후 → 근거는 사업보고서(2026년 3월)로 계산한 25.4Q
-  expect(ev[0]).toMatchObject({ period: "25.4Q", cite: expect.stringMatching(/@7$/) });
+  expect(ev[0]).toMatchObject({ period: "25.4Q", cite: expect.stringMatching(/@25\.4Q$/) });  // 인용 열은 번호가 아니라 기간 라벨
   // 가정(평가 분기 직전 1Q26 값)도 기준 시점 이후 접수된 값으로 만들지 않는다
   expect(assumptions(api.analysis, ev).some((a) => a.period === "26.1Q")).toBe(false);
   const note = await contextNote({ canvas: "예산", quarter: "2026년 1분기", sessionId, cards,

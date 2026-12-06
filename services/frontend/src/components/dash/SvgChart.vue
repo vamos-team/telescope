@@ -84,15 +84,18 @@ const view = computed(() => {
   if (c.type === "combo") {
     const W = c.W ?? 640, H = 230, pl = 48, pr = 50, pt = 20, pb = 26, n = c.labels.length, k = c.bars.length;
     const lf = c.leftFmt ?? com, rf = c.rightFmt ?? ((v: number) => v.toFixed(1) + "%");
-    const allL = finite(c.bars.flatMap((s) => s.v));
+    // 왼쪽 축: 막대 + 왼쪽 선(FCF 등) + 왼쪽 기준선. 오른쪽 축: 나머지 선 + 오른쪽 기준선
+    const leftLines = c.lines.filter((s) => s.left), rightLines = c.lines.filter((s) => !s.left);
+    const allL = finite([...c.bars, ...leftLines].flatMap((s) => s.v));
     if (!n || !k || !allL.length) return null;
-    const ltk = ticks(Math.min(0, ...allL), Math.max(0, ...allL)), lmn = ltk[0], lmx = ltk[ltk.length - 1] === ltk[0] ? ltk[0] + 1 : ltk[ltk.length - 1];
+    const lPool = c.ref !== undefined && c.refLeft ? [...allL, c.ref] : allL;
+    const ltk = ticks(Math.min(0, ...lPool), Math.max(0, ...lPool)), lmn = ltk[0], lmx = ltk[ltk.length - 1] === ltk[0] ? ltk[0] + 1 : ltk[ltk.length - 1];
     const Yl = (v: number) => pt + (lmx - v) / (lmx - lmn) * (H - pt - pb);
     const gw = (W - pl - pr) / n, bw = Math.min(c.bw ?? 32, Math.max(4, (gw - 16) / k - 3));
     E.push(...frame(W, pl, pr, ltk, Yl, c.leftAxFmt ?? fmtAx));
 
-    const allR = finite(c.lines.flatMap((s) => s.v));
-    const rPool = c.ref !== undefined ? [...allR, c.ref] : allR;
+    const allR = finite(rightLines.flatMap((s) => s.v));
+    const rPool = c.ref !== undefined && !c.refLeft ? [...allR, c.ref] : allR;
     let Yr = (v: number) => Yl(v);
     if (rPool.length) {
       let rLo = Math.min(...rPool), rHi = Math.max(...rPool);
@@ -114,20 +117,22 @@ const view = computed(() => {
     });
     E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Yl(0), y2: Yl(0), class: "axis" } });
 
-    if (rPool.length && c.ref !== undefined) {
-      E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Yr(c.ref), y2: Yr(c.ref), class: "ref" } });
-      E.push(text(W - pr - 4, Yr(c.ref) - 4, c.refLabel ?? String(c.ref), "m", "end"));
+    if (c.ref !== undefined && (c.refLeft || rPool.length)) {
+      const Yref = c.refLeft ? Yl : Yr;
+      E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Yref(c.ref), y2: Yref(c.ref), class: "ref" } });
+      E.push(text(W - pr - 4, Yref(c.ref) - 4, c.refLabel ?? String(c.ref), "m", "end"));
     }
 
-    if (allR.length) {
+    {
       const Xc = (i: number) => pl + (i + 0.5) * gw;
       for (const s of c.lines) {
-        const pts = s.v.map((v, i) => [Xc(i), Yr(v)]);
+        const Y = s.left ? Yl : Yr, f = s.left ? lf : rf;
+        const pts = s.v.map((v, i) => [Xc(i), Y(v)]);
         const segs: string[][] = [[]];
         s.v.forEach((v, i) => ok(v) ? segs[segs.length - 1].push(pts[i].join(",")) : segs.push([]));
         for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold ? 2.8 : 2.2};stroke-linejoin:round;stroke-linecap:round` } });
         const lastIdx = s.v.map((v, i) => (ok(v) ? i : -1)).filter((i) => i >= 0).pop();
-        pts.forEach((p, i) => ok(s.v[i]) && E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === lastIdx ? 4.5 : 3.2, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${rf(s.v[i])}` }));
+        pts.forEach((p, i) => ok(s.v[i]) && E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === lastIdx ? 4.5 : 3.2, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` }));
       }
     }
     return { W, H, E };

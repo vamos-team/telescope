@@ -4,6 +4,7 @@ import { SyncError, type Batch } from "./outbox";
 import type { AnalystReport, Doc } from "../api";
 import type { Assumption, Question, Review, Session } from "../local/ai";
 import type { MetricValue } from "../local/dart";
+import type { ChartSpec } from "../local/chartSpec";
 import type { UploadCode } from "../local/validate";
 import type { EventsResponse, TextVersions, UserRef } from "./protocol";
 
@@ -367,6 +368,13 @@ export function searchFilings(q: string, signal?: AbortSignal): Promise<ServerFi
 /** GET /filings/tables/{id}: 공시 표 본문(research → retrieval /internal/v1/filings/tables/{id}). */
 export function fetchFilingTable(tableId: string, signal?: AbortSignal): Promise<ServerFilingTable> {
   return call("GET", `/filings/tables/${encodeURIComponent(tableId)}`, undefined, signal);
+}
+
+/** POST /dashboard/charts 요청 본문(#452). asOfDate는 받지 않고 research가 활성 데이터 판을 붙인다. */
+export interface ChartSpecRequest { kind: string; company?: string; period?: "y" | "q"; basis?: "consolidated" | "separate"; unit?: "eok" | "bil" | "tril" }
+/** POST /dashboard/charts: 공통 시각화 스펙 ChartSpec v1(research → retrieval /internal/v1/viz/chart, docs/ai/visualization.md 3장). */
+export function fetchChartSpec(req: ChartSpecRequest, signal?: AbortSignal): Promise<ChartSpec> {
+  return call("POST", "/dashboard/charts", req, signal);
 }
 
 /** GET /dashboard?from=&to=: 대시보드 지표 값(research → retrieval /internal/v1/financials/metrics). */

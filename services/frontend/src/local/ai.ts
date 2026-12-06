@@ -91,7 +91,7 @@ export async function contextNote(x: NoteInput): Promise<string> {
       const v = r.v[i], unit = t.metrics?.[i].unit ?? r.unit ?? t.unit;
       if (v == null) continue;
       const label = t.metrics ? `${r.n} ${t.cols[i]}` : r.n;
-      db.push(`- ${label}: ${typeof v === "number" ? num(v) + unit : v}${t.cols.length > 1 ? ` (${dashPeriod(t, i)})` : ""} [${dashCite(p.id, r.n, i)}]`);
+      db.push(`- ${label}: ${typeof v === "number" ? num(v) + unit : v}${t.cols.length > 1 ? ` (${dashPeriod(t, i)})` : ""} [${dashCite(p.id, r.n, t.cols[i])}]`);
     }
     db.push(...hint(c.id));
   }
