@@ -259,10 +259,10 @@ def cached_preset(opened: OpenVersion, kind: PresetKind, company: Company | None
     deadline = time.monotonic() + opened.max_wait
     return opened.memo(
         key,
-        lambda: build_preset(opened.cursor(max_wait=max(0.0, deadline - time.monotonic())),
+        lambda: build_preset(opened.cursor(deadline=deadline),
                              kind, company, period, basis, unit,
-                             as_of=as_of, same=xbrl.cached_same_matches(opened),
+                             as_of=as_of, same=xbrl.cached_same_matches(opened, wait_deadline=deadline),
                              data_version_id=opened.version.id),
         prefix_limit=(CHART_CACHE_PREFIX, CHART_CACHE_MAX),
-        wait_timeout=opened.max_wait,
+        wait_deadline=deadline,
     )

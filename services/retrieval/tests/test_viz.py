@@ -330,3 +330,87 @@ def test_memo_keeps_lock_while_waiters_exist_and_times_out_with_busy(data_root) 
                 assert opened.memo_locks == {}
     finally:
         store.close()
+
+
+def test_chart_wait_budget_shared_across_same_matches_and_sql_slots(data_root, monkeypatch):
+    """한 차트 요청의 대기 예산이 콜드 same_matches와 후속 SQL 슬롯 전체에서 공유된다."""
+    import threading
+    import time
+
+    from config import Settings
+    from errors import Busy
+    from stores.duckdb import xbrl
+    from stores.duckdb.version import DataVersion, DataVersionStore
+    from tests.conftest import API_KEY, FIXTURE
+    from viz import presets
+
+    class _ControlledSlots:
+        def __init__(self, clock: list[float], first_delay: float) -> None:
+            self._clock = clock
+            self._first_delay = first_delay
+            self.calls: list[float] = []
+
+        def acquire(self, timeout: float = -1) -> bool:
+            self.calls.append(timeout)
+            if len(self.calls) == 1:
+                assert timeout >= self._first_delay
+                self._clock[0] += self._first_delay
+                return True
+            self._clock[0] += max(0.0, timeout)
+            return False
+
+        def release(self) -> None:
+            pass
+
+    # 1) 콜드·웜 same_matches 모두 첫 슬롯 0.75초 대기 후 다음 슬롯이 막히면 남은 0.25초만 기다리고 총 1.0초에 Busy
+    for warm_same_matches in (False, True):
+        store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                          duckdb_max_queries=1, duckdb_max_wait_seconds=1.0))
+        try:
+            with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+                if warm_same_matches:
+                    xbrl.cached_same_matches(opened)
+                clock = [100.0]
+                slots = _ControlledSlots(clock, first_delay=0.75)
+                monkeypatch.setattr(opened, "slots", slots)
+                monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+                with pytest.raises(Busy):
+                    presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+
+                assert len(slots.calls) == 2
+                assert slots.calls[0] == pytest.approx(1.0)
+                assert slots.calls[1] == pytest.approx(0.25)
+                assert clock[0] - 100.0 == pytest.approx(1.0)
+                assert opened.memo_locks == {}
+        finally:
+            monkeypatch.undo()
+            store.close()
+
+    # 2) 콜드 same_matches 잠금이 다른 스레드에 잡혀 있어도 차트 요청은 max_wait 안에 Busy로 종료된다
+    store = DataVersionStore(Settings(internal_api_key=API_KEY, duckdb_local_root=str(data_root),
+                                      duckdb_max_queries=1, duckdb_max_wait_seconds=0.2))
+    try:
+        with store.lease(DataVersion(id=1, duckdb_path=FIXTURE)) as opened:
+            entered = threading.Event()
+            release = threading.Event()
+
+            def slow_same():
+                entered.set()
+                assert release.wait(5)
+                return {}
+
+            holder = threading.Thread(target=lambda: opened.memo("same_matches", slow_same))
+            holder.start()
+            assert entered.wait(5)
+            try:
+                t0 = time.monotonic()
+                with pytest.raises(Busy):
+                    presets.cached_preset(opened, "perf_combo", "SKT", "y", "consolidated", "eok", as_of=None)
+                assert time.monotonic() - t0 < 0.6
+            finally:
+                release.set()
+                holder.join(5)
+            assert opened.memo_locks == {}
+    finally:
+        store.close()

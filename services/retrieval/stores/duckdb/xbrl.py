@@ -110,9 +110,13 @@ def same_matches(cur) -> dict[str, str]:
     return out
 
 
-def cached_same_matches(opened) -> dict[str, str]:
+def cached_same_matches(opened, *, wait_deadline: float | None = None) -> dict[str, str]:
     """판마다 한 번만 읽는다(OpenVersion.memo)."""
-    return opened.memo("same_matches", lambda: same_matches(opened.cursor()))
+    return opened.memo(
+        "same_matches",
+        lambda: same_matches(opened.cursor(deadline=wait_deadline)),
+        wait_deadline=wait_deadline,
+    )
 
 
 def display_order(edges: list[tuple[str, str, float, bool]]) -> tuple[list[tuple[str, bool]], dict[str, str]]:
