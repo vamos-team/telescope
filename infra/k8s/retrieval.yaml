@@ -49,3 +49,12 @@ metadata: { name: retrieval }
 spec:
   selector: { app: retrieval }
   ports: [{ port: 8000, targetPort: 8000 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: retrieval-headless }
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app: retrieval }
+  ports: [{ name: http, port: 8000, targetPort: 8000 }]
