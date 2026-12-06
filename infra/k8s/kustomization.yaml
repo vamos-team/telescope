@@ -13,6 +13,7 @@ resources:
   - agent.yaml
   - ingestion-worker.yaml
   - model-server.yaml
+  - model-server-gpu.yaml
   - retrieval.yaml
   - prometheus.yaml
   - grafana.yaml

@@ -1,5 +1,8 @@
+import asyncio
 import base64
 import logging
+import os
+import signal
 import time
 from contextlib import asynccontextmanager
 from typing import Any
@@ -16,6 +19,8 @@ from model_pins import read_file
 log = logging.getLogger(__name__)
 
 MAX_TEXTS = 20000
+IDLE_ENV = "MODEL_SERVER_IDLE_EXIT_SECONDS"
+WORK_PATHS = ("/embed", "/predict")
 
 
 class EmbedRequest(BaseModel):
@@ -28,7 +33,27 @@ class PredictRequest(BaseModel):
     input: dict[str, Any]
 
 
-def create_app(embedders: Embedders | None = None, predictor: JupeterBackend | None = None) -> FastAPI:
+def idle_seconds_from_env() -> float:
+    try:
+        return max(float(os.environ.get(IDLE_ENV, "0")), 0.0)
+    except ValueError:
+        return 0.0
+
+
+async def _watch_idle(app: FastAPI, idle_seconds: float) -> None:
+    while True:
+        await asyncio.sleep(min(idle_seconds, 10))
+        if app.state.working == 0 and time.monotonic() - app.state.last_work >= idle_seconds:
+            log.info("%s초 동안 요청이 없어 종료합니다", idle_seconds)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+
+
+def create_app(embedders: Embedders | None = None, predictor: JupeterBackend | None = None,
+               idle_seconds: float | None = None) -> FastAPI:
+    if idle_seconds is None:
+        idle_seconds = idle_seconds_from_env()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.embedders = embedders or Embedders()
@@ -36,10 +61,27 @@ def create_app(embedders: Embedders | None = None, predictor: JupeterBackend | N
         pins = read_file()
         app.state.embedders.encode(pins.embed_model, pins.embed_revision, ["warmup"])
         log.info("모델 서빙 준비 완료: device=%s", app.state.embedders.device)
+        app.state.last_work = time.monotonic()
+        app.state.working = 0
+        watcher = _watch_idle(app, idle_seconds) if idle_seconds else None
+        task = asyncio.create_task(watcher) if watcher else None
         yield
+        if task:
+            task.cancel()
 
     app = FastAPI(title="telescope-model-server", lifespan=lifespan)
     install_metrics(app)
+
+    @app.middleware("http")
+    async def mark_work(request, call_next):
+        if request.url.path not in WORK_PATHS:
+            return await call_next(request)
+        app.state.working += 1
+        try:
+            return await call_next(request)
+        finally:
+            app.state.working -= 1
+            app.state.last_work = time.monotonic()
 
     @app.get("/health")
     def health() -> dict[str, str]:

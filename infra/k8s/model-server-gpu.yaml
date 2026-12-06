@@ -1,0 +1,8 @@
+# GPU 모델 서빙 접속 주소: http://model-server-gpu:8000
+# 서빙 Job(infra/k8s/gpu/model-server-gpu-job.yaml)을 사람이 띄웠을 때만 뒤에 pod가 붙는다. 평소에는 연결할 곳이 없다.
+apiVersion: v1
+kind: Service
+metadata: { name: model-server-gpu }
+spec:
+  selector: { app: model-server-gpu }
+  ports: [{ port: 8000, targetPort: 8000 }]
