@@ -55,6 +55,10 @@ SERVER_ENV = "MODEL_SERVER_URL"   # 있으면 임베딩을 모델 서빙에 맡�
 REMOTE_CHUNK = 4096
 REMOTE_RETRIES = 4
 REMOTE_TIMEOUT = 900
+GPU_ENV = "MODEL_SERVER_GPU_URL"   # 있으면 적재 시작 때 GPU 서빙이 준비됐는지 보고, 되면 그쪽으로 보낸다
+GPU_WAIT_ENV = "MODEL_SERVER_GPU_WAIT_SECONDS"
+GPU_RETRIES = 2
+_route: dict = {"gpu": None, "devices": {}, "fallback": None}
 DEFAULT_REVISIONS = {"skala3-telescope/kf_deberta_ft-finale": "7dbdb04d3160a185b40ddcce1ccffb9bb328d7aa"}
 ALPHA = 0.1                     # 글자 유사도 비중. 튜닝에 안 쓴 회사로 나눠 세 번 골라 세 번 모두 0.1
 _NO = re.compile(r"^\s*(\d{1,2}(-\d)?\s*[.)]|[-·]\s)\s*")
@@ -79,6 +83,38 @@ def revision_of(model: str) -> str:
     return _setting(REVISION_ENV) or DEFAULT_REVISIONS.get(model) or ""
 
 
+def _gpu_ready(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=5) as res:
+            return res.status == 200
+    except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+        return False
+
+
+def begin_embed_route(sleep=time.sleep, clock=time.monotonic) -> None:
+    """적재가 임베딩을 시작하기 전에 한 번 부른다. GPU 서빙이 준비될 때까지 정해진 시간만 기다리고, 안 되면 CPU 서빙으로 간다."""
+    _route.update(gpu=None, devices={}, fallback=None)
+    gpu = _setting(GPU_ENV)
+    if not gpu or not _setting(SERVER_ENV):
+        return
+    try:
+        wait = float(_setting(GPU_WAIT_ENV) or 0)
+    except ValueError:
+        wait = 0.0
+    deadline = clock() + wait
+    while not _gpu_ready(gpu):
+        if clock() >= deadline:
+            _route["fallback"] = "gpu_not_ready"
+            return
+        sleep(10)
+    _route["gpu"] = gpu
+
+
+def embed_route_report() -> dict:
+    """이번 적재에서 문장을 어느 장치가 몇 개 처리했는지, CPU로 넘어갔다면 이유."""
+    return {"devices": dict(_route["devices"]), "fallback": _route["fallback"]}
+
+
 def _embed(texts: list[str], model: str):
     # 같은 후보 목록(XBRL 계정·항목 이름표)을 표마다 다시 넣으므로 문장별로 한 번만 계산한다
     cache = _vecs.setdefault(model, {})
@@ -97,18 +133,33 @@ def _encode_remote(texts: list[str], model: str, server: str) -> np.ndarray:
     parts = []
     for i in range(0, len(texts), REMOTE_CHUNK):
         body = json.dumps({"model": model, "revision": revision, "texts": texts[i:i + REMOTE_CHUNK]}).encode()
-        parts.append(_post_embed(url, body))
+        parts.append(_embed_chunk(url, body, len(texts[i:i + REMOTE_CHUNK])))
     return np.concatenate(parts) if parts else np.zeros((0, 0), dtype=np.float32)
 
 
-def _post_embed(url: str, body: bytes) -> np.ndarray:
+def _embed_chunk(cpu_url: str, body: bytes, count: int) -> np.ndarray:
+    gpu = _route["gpu"]
+    if gpu:
+        try:
+            vectors, device = _post_embed(gpu.rstrip("/") + "/embed", body, GPU_RETRIES)
+            _route["devices"][device] = _route["devices"].get(device, 0) + count
+            return vectors
+        except RuntimeError:
+            _route["gpu"], _route["fallback"] = None, "gpu_failed"
+    vectors, device = _post_embed(cpu_url, body, REMOTE_RETRIES)
+    _route["devices"][device] = _route["devices"].get(device, 0) + count
+    return vectors
+
+
+def _post_embed(url: str, body: bytes, retries: int = REMOTE_RETRIES) -> tuple[np.ndarray, str]:
     last: Exception | None = None
-    for attempt in range(REMOTE_RETRIES):
+    for attempt in range(retries):
         try:
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=REMOTE_TIMEOUT) as res:
                 out = json.loads(res.read())
-            return np.frombuffer(base64.b64decode(out["vectors"]), dtype=np.float32).reshape(out["shape"])
+            vectors = np.frombuffer(base64.b64decode(out["vectors"]), dtype=np.float32).reshape(out["shape"])
+            return vectors, out.get("device") or "unknown"
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             last = e
             time.sleep(2 ** attempt)

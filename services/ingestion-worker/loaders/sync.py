@@ -7,6 +7,7 @@ from pathlib import Path
 
 from loaders import dart_documents, doc_tables, ir_documents, market, news, prelim, repair, xbrl
 from loaders.statements.store import load_zips
+from parsers.align import begin_embed_route, embed_route_report
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
         stats["failedSteps"] = ["documents", "dart_documents", "repair"]
         stats["embed"], stats["documentList"] = None, []
         return _tally(stats, raw_dir)
+    begin_embed_route()
     _documents(stats, out, raw_dir, data_dir, chroma, corps)
     try:
         repair.sync_statements(raw_dir, out)
@@ -73,6 +75,8 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     stats["failedSteps"] = [k for k in ("documents", "dart_documents", "repair", "prelim_documents")
                             if isinstance(stats.get(k), dict) and "error" in stats[k]]
     stats["embed"] = f"{model}@{ir_documents.revision_of(model)}"
+    stats["embedRoute"] = embed_route_report()
+    log.info("임베딩 장치: %s", stats["embedRoute"])
     stats["documentList"] = items
     return _tally(stats, raw_dir)
 
