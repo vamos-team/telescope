@@ -233,7 +233,7 @@ class HttpRetrievalClientTest {
     @ValueSource(strings = {"\"dataVersionId\":3}->\"dataVersionId\":4}", "\"labels\":[\"2024\",\"2025\"]->\"labels\":[\"2025\"]",
             "\"kind\":\"perf_combo\"->\"kind\":\"kpis\"", "\"series\":[->\"x\":[", "\"cites\":[]->\"cites\":null",
             "\"specVersion\":1->\"specVersion\":2", "\"specVersion\":1,->", "\"title\":\"SKT 실적\"->\"title\":null",
-            "\"format\":\"amount\"->\"format\":null", ",\"citesComplete\":true->"})
+            "\"format\":\"amount\"->\"format\":null", "\"companies\":[\"SKT\"],->", ",\"citesComplete\":true->"})
     void 차트_모양이_틀리거나_다른_판이면_조회불가다(String change) {
         String[] fromTo = change.split("->", -1);
         server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))

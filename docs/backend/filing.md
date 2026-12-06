@@ -56,7 +56,7 @@ retrieval의 공통 시각화 API(`docs/ai/visualization.md` 3~5장)를 화면�
 - 빠지거나 빈 문자열인 `period`·`basis`·`unit`은 화면 기본값 `y`·`consolidated`·`eok`으로 채워 보낸다. `company`는 `peer_opm` 말고는 필수이고, 빠지면 `400 C001`이다(다른 회사로 대신 그리지 않음).
 - 기준 시점(`asOfDate`)은 받지도 보내지도 않는다. 화면용 공용 조회 규칙(위 호출 계약)과 같다.
 - 응답은 retrieval의 camelCase ChartSpec을 그대로 `ApiResponse`로 감싼다. 점의 `null` 값, `cites`, `publishedDate`, `citesComplete`, 계열 이름을 바꾸지 않는다. 숫자는 BigDecimal로 받아 정밀도를 유지한다.
-- 응답 검증: `specVersion`이 `1`, `dataset.dataVersionId`가 요청 판과 같고, `kind`가 요청과 같고, 계열마다 점 수가 `labels` 수와 같아야 한다. 필수 필드(`title`·`unit`·계열 `name`·`format`·`mark`·점 `cites`·`citesComplete`)가 빠져도 `503 F002`다. 점 `value`·`publishedDate`의 `null`은 정상이다.
+- 응답 검증: `specVersion`이 `1`, `dataset.dataVersionId`가 요청 판과 같고, `kind`가 요청과 같고, 계열마다 점 수가 `labels` 수와 같아야 한다. 필수 필드(`title`·`unit`·`companies`·계열 `name`·`format`·`mark`·점 `cites`·`citesComplete`)가 빠져도 `503 F002`다. 점 `value`·`publishedDate`의 `null`은 정상이다.
 - 오류 변환은 위 표를 따른다. retrieval의 `422 INVALID_QUERY`(회사 누락 등)는 `400 C001`이다.
 - 대시보드 지표(`GET /api/v1/dashboard`)와 달리 판별 결과를 저장하지 않는다. 화면이 차트마다 부른다.
 

@@ -143,7 +143,8 @@ public class HttpRetrievalClient implements RetrievalClient {
                 request.period(), request.basis(), request.unit()), ChartSpecResponse.class, null);
         requireVersion(result.dataset(), version);
         if (!Integer.valueOf(1).equals(result.specVersion()) || !request.kind().equals(result.kind())
-                || result.chartType() == null || result.title() == null || result.unit() == null || result.labels() == null
+                || result.chartType() == null || result.title() == null || result.unit() == null
+                || result.companies() == null || result.labels() == null
                 || result.series() == null || result.referenceLines() == null || result.missingCount() == null
                 || result.series().stream().anyMatch(s -> s == null || s.name() == null || s.format() == null
                 || s.mark() == null || s.points() == null || s.points().size() != result.labels().size()
