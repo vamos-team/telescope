@@ -50,9 +50,11 @@ def _chart_args(panel: Any) -> dict[str, str] | None:
             "unit": "bil"}
 
 
-def dash_cite(panel: str, series: str, col: int) -> str:
-    """`[dash:{패널 ID}#{계열 이름}@{열}]`. 계열 이름은 프론트 dashCite처럼 encodeURIComponent로 인코딩한다."""
-    return f"[dash:{panel}#{quote(series, safe=ENCODE_SAFE)}@{col}]"
+def dash_cite(panel: str, series: str, label: str) -> str:
+    """`[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`. 계열 이름은 프론트 dashCite처럼 encodeURIComponent로 인코딩하고,
+    기간 라벨은 ChartSpec labels 원문(`2025`, `2025Q3`)이다. 화면과 agent의 스펙이 기준 시점에 따라 기간 수가 달라도
+    같은 기간을 가리키게 열 번호가 아니라 라벨을 쓴다."""
+    return f"[dash:{panel}#{quote(series, safe=ENCODE_SAFE)}@{label}]"
 
 
 def _period_end(label: str) -> date:
@@ -63,7 +65,8 @@ def _period_end(label: str) -> date:
 def _dash_lines(card: dict[str, Any], args: dict[str, str], spec: dict[str, Any], as_of: date) -> dict[str, dict[str, Any]]:
     """ChartSpec의 점 → 근거 줄. 값은 retrieval이 계산한 값 그대로다(소수 첫째 자리만 맞춘다).
     값이 없거나, 접수일이 없거나, 기준 시점 이후 공시·기간인 점은 줄을 만들지 않는다.
-    `group`은 실제로 조회한 차트(build_chart 인자)다. 단위·기간 표기만 다른 패널을 독립 근거로 세지 않게 judge가 쓴다."""
+    `cells`는 점의 공시 표 셀 근거, `group`은 실제로 조회한 차트(build_chart 인자)다. judge가 같은 원본 값을 독립 근거로
+    두 번 세지 않게 쓴다(셀 근거가 없는 점은 차트로 가른다)."""
     peers = spec["kind"] == "peer_opm"
     group = "chart:" + ":".join(args[k] for k in ("kind", "company", "period", "basis"))
     out: dict[str, dict[str, Any]] = {}
@@ -71,18 +74,18 @@ def _dash_lines(card: dict[str, Any], args: dict[str, str], spec: dict[str, Any]
         # peer_opm은 계열 이름이 회사 이름이고 값은 모두 영업이익률이다
         label = "영업이익률" if peers else s["name"]
         unit = "%" if s["format"] == "percent" else UNIT
-        for i, (period, pt) in enumerate(zip(spec["labels"], s["points"])):
+        for period, pt in zip(spec["labels"], s["points"]):
             if pt["value"] is None or not pt.get("published_date"):
                 continue
             if not _within(as_of, date.fromisoformat(pt["published_date"]), None) or _period_end(period) > as_of:
                 continue
-            cite = dash_cite(card["panel"], s["name"], i)
+            cite = dash_cite(card["panel"], s["name"], period)
             out[cite] = {
                 "cite": cite, "cardId": card["id"], "source": "공시", "company": s["company"],
                 "tags": list(SERIES_TAGS.get(label, [])), "label": label, "period": period,
                 "value": round(pt["value"], 1), "unit": unit, "edited": False, "text": None,
                 "publishedDate": pt["published_date"], "basis": CHART_BASIS[spec["basis"]], "change": None,
-                "group": group,
+                "group": group, "cells": list(pt.get("cites") or []),
             }
     return out
 

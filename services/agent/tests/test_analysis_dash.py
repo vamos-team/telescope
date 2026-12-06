@@ -12,7 +12,7 @@ from job_shell.jobs.pipeline import PipelineError
 from job_shell.jobs.results import check_result
 
 from analysis import make_analysis_pipeline
-from analysis.nodes.expand import expand
+from analysis.nodes.expand import dash_cite, expand
 from analysis.nodes.judge import sufficient
 from analysis.retrieval import FAILED_MESSAGE, METRIC_TAGS, RetrievalClient, chart_source
 from analysis.sources import Sources
@@ -22,8 +22,10 @@ from test_analysis_retrieval import ctx, payload
 PANEL = "v2:perf_combo:SKT:y:consolidated:eok"
 
 
-def point(value, published="2026-03-10", cites=("[t#r0c0]",)):
-    return {"value": value, "cites": list(cites), "published_date": published, "cites_complete": True}
+def point(value, published="2026-03-10", cites=None):
+    # 점마다 다른 공시 셀(값으로 구분). 같은 값을 다른 패널로 보여 줘도 셀은 같다
+    cites = [f"[IS_{published[:4]}#r0c{int(value or 0)}]"] if cites is None else list(cites)
+    return {"value": value, "cites": cites, "published_date": published, "cites_complete": True}
 
 
 def spec(kind="perf_combo", basis="consolidated"):
@@ -87,15 +89,15 @@ def test_dash_card_becomes_evidence_lines_with_dash_cites():
     assert out["skipped"] == []
     op = "%EC%98%81%EC%97%85%EC%9D%B4%EC%9D%B5"  # encodeURIComponent("영업이익")
     assert set(out["lines"]) == {
-        f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@0]", f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@1]", f"[dash:{PANEL}#{op}@0]",
-        f"[dash:{PANEL}#{op}%EB%A5%A0@0]",
+        f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2024]", f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2025]", f"[dash:{PANEL}#{op}@2024]",
+        f"[dash:{PANEL}#{op}%EB%A5%A0@2024]",
     }
-    line = out["lines"][f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@1]"]
-    assert line == {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@1]", "cardId": "x0", "source": "공시", "company": "SKT",
+    line = out["lines"][f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2025]"]
+    assert line == {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2025]", "cardId": "x0", "source": "공시", "company": "SKT",
                     "tags": ["rev"], "label": "매출", "period": "2025", "value": 17_940.6, "unit": "십억원",
                     "edited": False, "text": None, "publishedDate": "2026-03-10", "basis": "연결", "change": None,
-                    "group": "chart:perf_combo:SKT:y:consolidated"}
-    ratio = out["lines"][f"[dash:{PANEL}#{op}%EB%A5%A0@0]"]
+                    "group": "chart:perf_combo:SKT:y:consolidated", "cells": ["[IS_2026#r0c17940]"]}
+    ratio = out["lines"][f"[dash:{PANEL}#{op}%EB%A5%A0@2024]"]
     assert (ratio["value"], ratio["unit"], ratio["tags"]) == (10.0, "%", ["op"])
     assert out["cards"]["x0"]["title"] == "대시보드 카드 SKT 매출·영업이익·영업이익률"
 
@@ -103,7 +105,7 @@ def test_dash_card_becomes_evidence_lines_with_dash_cites():
 def test_peer_chart_lines_use_series_company():
     out, _ = expand_dash("v2:peer_opm:LGU+:y:consolidated:bil")
     [(cite, line)] = out["lines"].items()
-    assert cite == "[dash:v2:peer_opm:LGU+:y:consolidated:bil#LGU%2B@0]"
+    assert cite == "[dash:v2:peer_opm:LGU+:y:consolidated:bil#LGU%2B@2025]"
     assert (line["company"], line["label"], line["value"], line["tags"]) == ("LGU+", "영업이익률", 7.2, ["op"])
 
 
@@ -166,10 +168,28 @@ def test_graph_cites_dash_lines_as_evidence():
 def test_same_chart_in_other_units_is_not_independent_evidence():
     # 같은 패널을 억원·십억원 카드로 올려도 조회는 같은 차트다. 두 줄을 서로 다른 근거로 세지 않는다
     out, _ = expand_dash(PANEL, PANEL.replace(":eok", ":bil"))
-    rev = "#%EB%A7%A4%EC%B6%9C@1]"
+    rev = "#%EB%A7%A4%EC%B6%9C@2025]"
     a, b = f"[dash:{PANEL}{rev}", f"[dash:{PANEL.replace(':eok', ':bil')}{rev}"
     assert out["lines"][a]["value"] == out["lines"][b]["value"]
     evidence = [{"cite": a, "ok": True}, {"cite": b, "ok": True}]
     assert sufficient(evidence, out["lines"]) is False
     # 같은 차트라도 기간이 다르면 퍼진 근거다
-    assert sufficient([*evidence, {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@0]", "ok": True}], out["lines"]) is True
+    assert sufficient([*evidence, {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2024]", "ok": True}], out["lines"]) is True
+
+
+def test_same_disclosure_cell_in_other_presets_counts_once():
+    # kpis와 perf_combo의 2025 매출은 같은 공시 셀이다. 다른 패널로 보여 줘도 한 근거다
+    kpis = "v2:kpis:SKT:y:consolidated:bil"
+    out, _ = expand_dash(PANEL, kpis)
+    a, b = f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2025]", f"[dash:{kpis}#%EB%A7%A4%EC%B6%9C@2025]"
+    assert sufficient([{"cite": a, "ok": True}, {"cite": b, "ok": True}], out["lines"]) is False
+    # 같은 공시 셀을 표 카드로 올린 줄과도 겹친다
+    table = {"[IS_2026#r0c17940]": {"source": "공시", "period": "2025Q4", "change": None}}
+    lines = {**out["lines"], **table}
+    assert sufficient([{"cite": a, "ok": True}, {"cite": "[IS_2026#r0c17940]", "ok": True}], lines) is False
+
+
+def test_dash_cite_uses_period_label_not_column():
+    # 기준 시점으로 기간 수가 달라져도 같은 기간을 가리킨다(화면은 최신 스펙, agent는 기준 시점 스펙)
+    assert dash_cite("v2:perf_combo:SKT:q:consolidated:eok", "매출", "2025Q3") == \
+        "[dash:v2:perf_combo:SKT:q:consolidated:eok#%EB%A7%A4%EC%B6%9C@2025Q3]"

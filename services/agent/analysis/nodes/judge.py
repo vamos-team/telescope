@@ -36,9 +36,23 @@ def code_ok(line: dict[str, Any], flags: dict[str, bool]) -> bool:
     return not line.get("edited") and flags.get("sameCompany", True)
 
 
-def _table_of(cite: str, line: dict[str, Any]) -> str:
-    """독립성을 가르는 원본 단위. 대시보드 줄은 조회한 차트(`group`), 나머지는 cite의 `#` 앞(표 ID)이다."""
-    return line.get("group") or cite.split("#", 1)[0]
+def _table_of(cite: str) -> str:
+    return cite.split("#", 1)[0]
+
+
+def _origin(cite: str, line: dict[str, Any]) -> tuple[frozenset[str], tuple]:
+    """근거 줄의 원본 (공시 표 셀 집합, 표·기간 키). 대시보드 줄은 점의 셀 근거(`cells`)를 쓰고, 셀 근거가 없으면
+    조회한 차트(`group`)로 가른다. 표 셀 줄은 자기 cite가 셀이다."""
+    if "cells" in line:
+        cells = frozenset(line["cells"])
+        tables = frozenset(_table_of(c) for c in cells) or frozenset({line["group"]})
+        return cells, (tables, line.get("period"))
+    return frozenset({cite}), (frozenset({_table_of(cite)}), line.get("period"))
+
+
+def _independent(a: tuple, b: tuple) -> bool:
+    """원본 셀이 겹치지 않고, 표나 기간이 다르다. 같은 공시 셀을 다른 패널·단위로 보여 준 값은 한 근거다."""
+    return not (a[0] & b[0]) and a[1] != b[1]
 
 
 def sufficient(evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]]) -> bool:
@@ -50,7 +64,8 @@ def sufficient(evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]])
         return False
     kinds = {lines[e["cite"]]["source"] for e in evidence}
     compared = any(lines[c].get("change") for c in ok_disclosure)
-    spread = len({(_table_of(c, lines[c]), lines[c].get("period")) for c in ok_disclosure}) >= 2
+    origins = [_origin(c, lines[c]) for c in ok_disclosure]
+    spread = any(_independent(a, b) for i, a in enumerate(origins) for b in origins[i + 1:])
     return len(kinds) >= 2 or compared or spread
 
 
