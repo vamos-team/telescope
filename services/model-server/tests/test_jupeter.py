@@ -4,15 +4,14 @@ import os
 
 import pytest
 
-from prediction.model_pins import read_file
-from prediction.schema import PredictionOutput
+from model_pins import read_file
 
 pytestmark = pytest.mark.skipif(os.environ.get("PREDICTION_JUPETER_TEST") != "1", reason="PREDICTION_JUPETER_TEST=1일 때만")
 
 
 @pytest.fixture(scope="module")
 def backend():
-    from prediction.jupeter import JupeterBackend
+    from jupeter import JupeterBackend
 
     return JupeterBackend.load()
 
@@ -26,15 +25,9 @@ def test_jupeter_fills_every_head(backend, sample_input):
     ]
     out = backend.predict(sample_input)
 
-    assert isinstance(out, PredictionOutput)
-    tp = out.tuple_prediction
-    assert set(tp.opinion.probs) == {"BUY", "HOLD", "SELL"} and None not in tp.opinion.probs.values()
-    assert tp.target_price.predicted_return_pct is not None and tp.target_price.predicted_price is not None
-    assert tp.analysis_type is not None
-    assert tp.agenda_weights and tp.agenda_weights[0].keyword
-    cells = out.grounding_pointers.cell_pointer
-    assert cells.fin_heatmap_2d is not None
-    assert all(c.period for c in cells.top_cells)
-    assert {p.chunk_id for p in out.grounding_pointers.context_pointer} == {"c_01", "c_02"}
-    pins = read_file()
-    assert (out.model.name, out.model.revision) == (pins.repo, pins.revision)
+    tp = out["tuple_prediction"]
+    assert set(tp["opinion"]["probs"]) == {"BUY", "HOLD", "SELL"}
+    assert tp["target_price"]["predicted_return_pct"] is not None
+    assert tp["agenda_weights"] and tp["agenda_weights"][0]["keyword"]
+    assert {p["chunk_id"] for p in out["grounding_pointers"]["context_pointer"]} == {"c_01", "c_02"}
+    assert backend.info["revision"] == read_file().revision

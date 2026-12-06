@@ -1,0 +1,37 @@
+# 대량 적재처럼 GPU가 필요할 때 사람이 직접 띄우는 GPU 모델 서빙 Job. kustomization에 넣지 않는다.
+# 15분 동안 요청이 없으면 스스로 종료하고, 3시간이 지나면 강제 종료된다. 사용법은 아래 명령 두 줄이다.
+#   IMG=$(kubectl -n p3-1 get deploy model-server -o jsonpath='{.spec.template.spec.containers[0].image}')
+#   sed "s#skala-registry.skala-ai.com/p3-1/model-server#$IMG#" infra/k8s/gpu/model-server-gpu-job.yaml | kubectl create -f -
+apiVersion: batch/v1
+kind: Job
+metadata: { generateName: model-server-gpu-, labels: { app: model-server-gpu } }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 10800
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: { labels: { app: model-server-gpu } }
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      priorityClassName: finalproj-gpu
+      nodeSelector: { workload: gpu-team }
+      tolerations:
+        - { key: finalproj.skala-ai.com/gpu, operator: Exists }
+      containers:
+        - name: model-server
+          image: skala-registry.skala-ai.com/p3-1/model-server
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: TZ, value: Asia/Seoul }
+            - { name: MODEL_SERVER_IDLE_EXIT_SECONDS, value: "900" }
+          resources:
+            requests: { cpu: "1", memory: 4Gi, nvidia.com/gpu: "1" }
+            limits:   { cpu: "3", memory: 10Gi, nvidia.com/gpu: "1" }
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10

@@ -248,10 +248,20 @@ def test_register_adds_prediction_and_analysis(monkeypatch):
     monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://r:8000/")
     monkeypatch.setenv("INTERNAL_API_KEY", "k")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    monkeypatch.setattr(R, "load_predictor", lambda: ("fake", lambda inp: None))
+    monkeypatch.setenv("MODEL_SERVER_URL", "http://m:8000")
+    monkeypatch.setattr(R, "load_predictor", lambda client=None: ("fake", lambda inp: None))
     registry = PipelineRegistry()
     R.register(registry)
     assert registry.supports(JobType.PREDICTION) and registry.supports(JobType.ANALYSIS)
+
+
+def test_register_fails_at_startup_without_model_server_url(monkeypatch):
+    monkeypatch.setenv("RETRIEVAL_SERVICE_BASE_URL", "http://r:8000/")
+    monkeypatch.setenv("INTERNAL_API_KEY", "k")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.delenv("MODEL_SERVER_URL", raising=False)
+    with pytest.raises(ValueError, match="MODEL_SERVER_URL"):
+        R.register(PipelineRegistry())
 
 
 def test_register_fails_at_startup_without_retrieval_settings(monkeypatch):
@@ -266,7 +276,7 @@ def test_register_names_the_bad_bypass_setting(monkeypatch, value):
     monkeypatch.setenv("INTERNAL_API_KEY", "k")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("PREDICTION_BYPASS_MAX_CHUNKS", value)
-    monkeypatch.setattr(R, "load_predictor", lambda: ("fake", lambda inp: None))
+    monkeypatch.setattr(R, "load_predictor", lambda client=None: ("fake", lambda inp: None))
     with pytest.raises(ValueError, match="PREDICTION_BYPASS_MAX_CHUNKS"):
         R.register(PipelineRegistry())
 

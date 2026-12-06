@@ -25,6 +25,7 @@ jobs:
       ai_agent: ${{ steps.diff.outputs.ai_agent }}
       ai_ingest: ${{ steps.diff.outputs.ai_ingest }}
       ai_mcp: ${{ steps.diff.outputs.ai_mcp }}
+      ai_model: ${{ steps.diff.outputs.ai_model }}
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -51,12 +52,13 @@ jobs:
             echo "be_auth=$(be_module '^services/auth/')"
             echo "be_canvas=$(be_module '^services/canvas/')"
             echo "frontend=$(changed '^services/frontend/')"
-            echo "ai-server=$(changed '^(services/(agent|ingestion-worker|retrieval)/|libs/job-shell/)')"
+            echo "ai-server=$(changed '^(services/(agent|ingestion-worker|retrieval|model-server)/|libs/job-shell/)')"
             # ai 이미지별 세분: agent=services/agent+job-shell, ingest=ingestion-worker+job-shell, mcp=retrieval
             # job-shell(공유 셸)이 바뀌면 agent·ingest 둘 다 빌드된다
             echo "ai_agent=$(changed '^(services/agent/|libs/job-shell/)')"
             echo "ai_ingest=$(changed '^(services/ingestion-worker/|libs/job-shell/)')"
             echo "ai_mcp=$(changed '^services/retrieval/')"
+            echo "ai_model=$(changed '^services/model-server/')"
           } | tee -a "$GITHUB_OUTPUT"
 
   backend:
@@ -146,6 +148,7 @@ jobs:
     env:
       BASE_IMAGE: ghcr.io/${{ github.repository }}/ingestion-worker-base
       AGENT_BASE_IMAGE: ghcr.io/${{ github.repository }}/agent-base
+      MODEL_SERVER_BASE_IMAGE: ghcr.io/${{ github.repository }}/model-server-base
       CACHE_IMAGE: ghcr.io/${{ github.repository }}/buildcache
     steps:
       - uses: actions/checkout@v4
@@ -158,6 +161,7 @@ jobs:
             libs/job-shell/requirements.txt
             services/retrieval/requirements.txt
             services/retrieval/requirements-dev.txt
+            services/model-server/requirements-test.txt
       - name: job-shell Test
         # 공유 셸(job-shell)·agent·ingestion 중 하나라도 바뀌면 실행. retrieval은 아래 전용 스텝에서 돈다
         if: ${{ needs.changes.outputs.ai_agent == 'true' || needs.changes.outputs.ai_ingest == 'true' }}
@@ -171,6 +175,12 @@ jobs:
         working-directory: services/retrieval
         run: |
           pip install -r requirements.txt -r requirements-dev.txt
+          python -m pytest -q
+      - name: model-server Test
+        if: ${{ needs.changes.outputs.ai_model == 'true' }}
+        working-directory: services/model-server
+        run: |
+          pip install -r requirements-test.txt
           python -m pytest -q
       - uses: docker/login-action@v3
         with:
@@ -189,16 +199,27 @@ jobs:
             echo "base 빌드·푸시: $BASE_TAG"
             docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_IMAGE:$BASE_TAG" --push .
           fi
-      - name: agent base 이미지 준비(requirements·models.env가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
+      - name: agent base 이미지 준비(requirements가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         run: |
-          AGENT_BASE_TAG="$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; git rev-parse HEAD:services/agent/models.env; git rev-parse HEAD:services/agent/prediction/model_pins.py; } | sha256sum | cut -c1-12)"
+          AGENT_BASE_TAG="$( { git rev-parse HEAD:services/agent/requirements.txt; git rev-parse HEAD:services/agent/base.Dockerfile; } | sha256sum | cut -c1-12)"
           echo "AGENT_BASE_REF=$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" >> "$GITHUB_ENV"
           if docker manifest inspect "$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" >/dev/null 2>&1; then
             echo "agent base 이미 있음: $AGENT_BASE_TAG"
           else
             echo "agent base 빌드·푸시: $AGENT_BASE_TAG"
             docker buildx build --platform linux/amd64 -f services/agent/base.Dockerfile -t "$AGENT_BASE_IMAGE:$AGENT_BASE_TAG" --push .
+          fi
+      - name: model-server base 이미지 준비(requirements·models.env가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
+        if: ${{ needs.changes.outputs.ai_model == 'true' }}
+        run: |
+          MODEL_BASE_TAG="$( { git rev-parse HEAD:services/model-server/requirements.txt; git rev-parse HEAD:services/model-server/base.Dockerfile; git rev-parse HEAD:services/model-server/models.env; git rev-parse HEAD:services/model-server/model_pins.py; } | sha256sum | cut -c1-12)"
+          echo "MODEL_BASE_REF=$MODEL_SERVER_BASE_IMAGE:$MODEL_BASE_TAG" >> "$GITHUB_ENV"
+          if docker manifest inspect "$MODEL_SERVER_BASE_IMAGE:$MODEL_BASE_TAG" >/dev/null 2>&1; then
+            echo "model-server base 이미 있음: $MODEL_BASE_TAG"
+          else
+            echo "model-server base 빌드·푸시: $MODEL_BASE_TAG"
+            docker buildx build --platform linux/amd64 -f services/model-server/base.Dockerfile -t "$MODEL_SERVER_BASE_IMAGE:$MODEL_BASE_TAG" --push .
           fi
       - name: agent Image Build
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
@@ -211,6 +232,17 @@ jobs:
           build-args: AGENT_BASE=${{ env.AGENT_BASE_REF }}
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:agent
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:agent,mode=max
+      - name: model-server Image Build
+        if: ${{ needs.changes.outputs.ai_model == 'true' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/model-server/Dockerfile
+          platforms: linux/amd64
+          push: false
+          build-args: MODEL_SERVER_BASE=${{ env.MODEL_BASE_REF }}
+          cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:model-server
+          cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:model-server,mode=max
       - name: ingestion-worker Image Build
         if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
         uses: docker/build-push-action@v6

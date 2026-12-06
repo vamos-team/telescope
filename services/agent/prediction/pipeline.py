@@ -17,6 +17,7 @@ from typing import Any, NamedTuple
 from job_shell.jobs.pipeline import JobContext, PipelineError
 from pydantic import BaseModel, Field
 
+from prediction.model_client import ModelServerClient
 from prediction.questions import LLM, Question, Report, generate_questions
 from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, PredictionInput, PredictionOutput, SourceType
 from prediction.signals import ACCOUNT_NAMES, build_report, bypass_report, llm_view
@@ -110,11 +111,9 @@ MISSING_INPUTS = ["주가", "직전 리포트", "잠정실적"]
 NO_TEXT_MESSAGE = "기준 시점 이전 IR·뉴스 문장이 없어 질문을 만들 수 없습니다."
 
 
-def load_predictor() -> tuple[str, Predict]:
-    """예측모델 Jupeter-v1.1(prediction/jupeter.py)을 올린다. (백엔드 이름, 예측 함수)."""
-    from prediction.jupeter import JupeterBackend
-
-    return "jupeter-v1.1", JupeterBackend.load().predict
+def load_predictor(client: ModelServerClient | None = None) -> tuple[str, Predict]:
+    """예측모델 Jupeter-v1.1은 모델 서빙이 올려 둔다. (백엔드 이름, 예측 함수)."""
+    return "jupeter-v1.1", (client or ModelServerClient.from_env()).predict
 
 
 _DOC_CITE_RE = re.compile(r"^\[doc:([^\]#]+)(?:#[^\]]*)?\]$")

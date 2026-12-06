@@ -1,6 +1,6 @@
 """job-shell 등록 함수: `PIPELINE_ENTRYPOINT=prediction.register:register`.
 
-서버를 켤 때 예측모델(Jupeter)과 공급원을 한 번만 만들고 질문 생성(`PREDICTION`)을 붙인다.
+서버를 켤 때 모델 서빙 클라이언트와 공급원을 한 번만 만들고 질문 생성(`PREDICTION`)을 붙인다.
 검토(`ANALYSIS`)는 `analysis.register`를 불러 함께 붙인다(#357). 서버의 등록 함수가 하나이기 때문이다.
 """
 
@@ -15,6 +15,7 @@ from job_shell.jobs.registry import PipelineRegistry
 from analysis.register import register as register_analysis
 from prediction.embed import QueryEmbedder
 from prediction.llm import openai_llm_from_env
+from prediction.model_client import ModelServerClient
 from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, run_prediction
 from prediction.retrieval import RetrievalClient
 from prediction.sources import make_doc_source, make_fin_source
@@ -40,9 +41,10 @@ def register(registry: PipelineRegistry) -> None:
     llm = openai_llm_from_env()
     target = Target.from_env()
     bypass_max_chunks = _positive_int("PREDICTION_BYPASS_MAX_CHUNKS", BYPASS_MAX_CHUNKS)
-    backend, predict = load_predictor()
+    model_client = ModelServerClient.from_env()
+    backend, predict = load_predictor(model_client)
     fin_source = make_fin_source(client, target)
-    doc_source = make_doc_source(client, QueryEmbedder(), target)
+    doc_source = make_doc_source(client, QueryEmbedder(model_client), target)
 
     def prediction(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         return run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,

@@ -1,6 +1,5 @@
 # 에이전트(job-shell 공유 셸 + 에이전트 코드). 클러스터 내부 전용: http://agent:8000
 # 분석·예측을 맡는다(문서 파싱·재무 적재는 ingestion-worker). 실제 모드: 등록 함수가 붙인 작업만 받고 나머지는 501.
-# 예측모델·임베더는 base 이미지에 들어 있어 시작할 때 받지 않는다(services/agent/base.Dockerfile).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata: { name: agent, labels: { app: agent } }
@@ -24,6 +23,8 @@ spec:
             - { name: PIPELINE_MODE, value: real }
             - { name: PIPELINE_ENTRYPOINT, value: "prediction.register:register" }
             - { name: RETRIEVAL_SERVICE_BASE_URL, value: "http://retrieval:8000" }
+            - { name: MODEL_SERVER_URL, value: "http://model-server:8000" }
+            - { name: MODEL_SERVER_GPU_URL, value: "http://model-server-gpu:8000" }
             - name: INTERNAL_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
             - name: OPENAI_API_KEY
@@ -31,7 +32,6 @@ spec:
           envFrom:
             - configMapRef: { name: s3-config }
           resources:
-            # 예측모델 임베더와 검색 질의 임베더가 각각 올라간다(둘 다 올린 최대 사용량 약 1.7GiB)
             requests: { cpu: 250m, memory: 1536Mi }
             limits:   { cpu: 500m, memory: 3Gi }
           startupProbe:

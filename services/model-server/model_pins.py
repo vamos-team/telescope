@@ -1,6 +1,6 @@
-"""예측모델·문장 임베더의 버전 읽기와 내려받기. 버전 값은 `services/agent/models.env`에만 둔다.
+"""예측모델·문장 임베더의 버전 읽기와 내려받기. 버전 값은 `services/model-server/models.env`에만 둔다.
 
-agent base 이미지(`services/agent/base.Dockerfile`)가 이 파일과 models.env만 복사해 실행해서 모델을 이미지에 미리 받아 둔다.
+model-server base 이미지(`services/model-server/base.Dockerfile`)가 이 파일과 models.env만 복사해 실행해서 모델을 이미지에 미리 받아 둔다.
 그래서 이 파일은 표준 라이브러리 밖의 모듈을 맨 위에서 import하지 않는다.
 """
 
@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-PINS_FILE = Path(__file__).resolve().parents[1] / "models.env"
+PINS_FILE = Path(__file__).resolve().parent / "models.env"
 CHECKPOINT_FILE = "best_jupeter_v1.pt"
 MODEL_PATTERNS = ["jupeter_v1/*", CHECKPOINT_FILE]
 _FIELDS = {
