@@ -4,9 +4,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from analysis.common import evidence_label, overall_verdict
+from analysis.common import evidence_label, overall_verdict, resolve_line
 from analysis.llm import LLM, call_json
 from analysis.nodes.compute import MOVES_TITLE
+from analysis.nodes.search import near_cards
 from analysis.state import AnalysisState
 
 NO_CLAIMS_TEXT = "검토할 주장이 없습니다. 의견 메모나 IR · 뉴스 카드를 올리면 주장으로 검토합니다."
@@ -51,16 +52,26 @@ def write(state: AnalysisState, llm: LLM) -> dict[str, Any]:
     if not claims and not insights:
         return {"texts": {"overall": {"verdict": "부족", "text": NO_CLAIMS_TEXT}, "note": "", "insights": {}, "findings": []}}
 
+    links = (state["payload"].get("canvas") or {}).get("links") or []
     cards = state.get("cards") or {}
+    claims_data = []
+    for c in claims:
+        near = near_cards(c, links)
+        claims_data.append({
+            "id": c["id"], "text": c["text"], "source": c["source"], "cardId": c.get("cardId"),
+            "verdict": c["verdict"], "need": c.get("need"),
+            "evidence": [
+                {
+                    "cite": e["cite"],
+                    "label": evidence_label(resolve_line(lines[e["cite"]], card_id=c.get("cardId"), near=near, lines=lines)),
+                    "fit": e["fit"], "ok": e["ok"],
+                }
+                for e in c["evidence"]
+            ],
+        })
     data = {
         "userInput": state["payload"].get("user_input"),
-        "claims": [
-            {"id": c["id"], "text": c["text"], "source": c["source"], "cardId": c.get("cardId"), "verdict": c["verdict"],
-             "need": c.get("need"),
-             "evidence": [{"cite": e["cite"], "label": evidence_label(lines[e["cite"]]), "fit": e["fit"], "ok": e["ok"]}
-                          for e in c["evidence"]]}
-            for c in claims
-        ],
+        "claims": claims_data,
         "insights": [{"id": i["id"], "title": i["title"], "facts": [{"text": f["text"], "cite": f["cite"]} for f in i["facts"]]}
                      for i in insights],
         "codeFindings": [{k: f[k] for k in ("cardId", "level", "text")} for f in state.get("code_findings") or []],

@@ -93,7 +93,7 @@ def test_dash_card_becomes_evidence_lines_with_dash_cites():
         f"[dash:{PANEL}#{op}%EB%A5%A0@2024]",
     }
     line = out["lines"][f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2025]"]
-    assert line == {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2025]", "cardId": "x0", "source": "공시", "company": "SKT",
+    assert line == {"cite": f"[dash:{PANEL}#%EB%A7%A4%EC%B6%9C@2025]", "cardIds": ["x0"], "source": "공시", "company": "SKT",
                     "tags": ["rev"], "label": "매출", "period": "2025", "value": 17_940.6, "unit": "십억원",
                     "edited": False, "text": None, "publishedDate": "2026-03-10", "basis": "연결", "change": None,
                     "group": "chart:perf_combo:SKT:y:consolidated", "cells": ["[IS_2026#r0c17940]"]}
@@ -193,3 +193,50 @@ def test_dash_cite_uses_period_label_not_column():
     # 기준 시점으로 기간 수가 달라져도 같은 기간을 가리킨다(화면은 최신 스펙, agent는 기준 시점 스펙)
     assert dash_cite("v2:perf_combo:SKT:q:consolidated:eok", "매출", "2025Q3") == \
         "[dash:v2:perf_combo:SKT:q:consolidated:eok#%EB%A7%A4%EC%B6%9C@2025Q3]"
+
+
+def test_duplicate_dash_cards_preserve_ownership_regardless_of_order():
+    # 같은 패널을 카드 두 개(a, b)로 올려도 cite는 중복 생성하지 않고 두 카드 소속을 모두 보존한다(#459)
+    card_a = {"id": "a", "kind": "dash", "panel": PANEL, "memo": "A 카드 관점 주장이다."}
+    card_b = {"id": "b", "kind": "dash", "panel": PANEL, "memo": "B 카드 관점 주장이다."}
+
+    def run_order(cards):
+        client = RetrievalClient("http://unused/mcp/", "k", connect=Recorder())
+        sources = Sources(tables=lambda *a: [], doc_card=lambda *a: None, search=lambda *a: [], tags=METRIC_TAGS,
+                          charts=chart_source(client))
+        body = payload(*cards)
+        expanded = expand({"ctx": ctx(), "payload": body}, sources)
+        assert expanded["lines"]
+        for line in expanded["lines"].values():
+            assert set(line["cardIds"]) == {"a", "b"}
+
+        seen: dict[str, list[tuple[str, bool]]] = {}
+
+        def extract(data, _):
+            return {
+                "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+                "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": None}
+                           for m in data["memoSentences"]],
+            }
+
+        def judge(data, _):
+            seen[data["claim"]["text"]] = [(c["cite"], c["linked"]) for c in data["candidates"]]
+            ev = [{"cite": c["cite"], "fit": "같은 카드 대시보드", "ok": True} for c in data["candidates"][:2]]
+            return {"evidence": ev, "verdict": "충분", "need": None, "nextQuery": None}
+
+        result = make_analysis_pipeline(FakeLLM(extract=extract, judge=judge), sources)(ctx(), body)
+        assert check_result(JobType.ANALYSIS, result) is None
+        by_card = {c["cardId"]: ([e["cite"] for e in c["evidence"]], c["verdict"]) for c in result["review"]["claims"]}
+        return seen, by_card
+
+    seen_ab, res_ab = run_order([card_a, card_b])
+    seen_ba, res_ba = run_order([card_b, card_a])
+
+    assert seen_ab == seen_ba
+    assert res_ab == res_ba
+    for text in ("A 카드 관점 주장이다.", "B 카드 관점 주장이다."):
+        assert seen_ab[text]
+        assert all(cite.startswith(f"[dash:{PANEL}#") and linked for cite, linked in seen_ab[text])
+    for cid in ("a", "b"):
+        cites, verdict = res_ab[cid]
+        assert len(cites) == 2 and verdict == "충분"

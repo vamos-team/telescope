@@ -81,7 +81,7 @@ def _dash_lines(card: dict[str, Any], args: dict[str, str], spec: dict[str, Any]
                 continue
             cite = dash_cite(card["panel"], s["name"], period)
             out[cite] = {
-                "cite": cite, "cardId": card["id"], "source": "공시", "company": s["company"],
+                "cite": cite, "cardIds": [card["id"]], "source": "공시", "company": s["company"],
                 "tags": list(SERIES_TAGS.get(label, [])), "label": label, "period": period,
                 "value": round(pt["value"], 1), "unit": unit, "edited": False, "text": None,
                 "publishedDate": pt["published_date"], "basis": CHART_BASIS[spec["basis"]], "change": None,
@@ -103,14 +103,21 @@ def _table_lines(card: dict[str, Any], cells: list, as_of: date) -> dict[str, di
         if cell.row not in rows or cell.col not in cols or not _within(as_of, cell.published_date, cell.period):
             continue
         edited, edit_value = _edited_value(card, cell.row, cell.col)
-        value, unit = to_bil(edit_value if edited else cell.value, cell.unit)
-        if value is None and not edited:
+        orig_value, orig_unit = to_bil(cell.value, cell.unit)
+        if orig_value is None and not edited:
             continue  # 값 없는 머리 행
+        card_edits: dict[str, dict[str, Any]] = {}
+        if edited:
+            edit_val, edit_unit = to_bil(edit_value, cell.unit)
+            card_edits[card["id"]] = {"value": edit_val, "unit": edit_unit}
+            value, unit = (edit_val, edit_unit) if orig_value is None else (orig_value, orig_unit)
+        else:
+            value, unit = orig_value, orig_unit
         cite = table_cite(card["tableId"], cell.row, cell.col)
         out[cite] = {
-            "cite": cite, "cardId": card["id"], "source": "공시", "company": cell.company,
+            "cite": cite, "cardIds": [card["id"]], "cardEdits": card_edits, "source": "공시", "company": cell.company,
             "tags": [cell.tag] if cell.tag else [], "label": cell.label, "period": cell.period,
-            "value": value, "unit": unit, "edited": edited, "text": None,
+            "value": value, "unit": unit, "edited": False, "text": None,
             "publishedDate": cell.published_date.isoformat(), "basis": cell.basis, "row": cell.row, "col": cell.col,
             "months": cell.months,
             # 증감은 반올림 전 원래 값으로 계산한다. 십억원 소수 첫째 자리로 반올림하면 작은 계정의 증감이 사라진다
@@ -141,10 +148,11 @@ def _add_changes(lines: dict[str, dict[str, Any]]) -> None:
             "pct": round(raw_diff / abs(prev["raw"]) * 100, 1) if prev["raw"] else None,
             "direction": "증가" if raw_diff > 0 else "감소" if raw_diff < 0 else "같음",
         }
+        line["changePrevCite"] = prev["cite"]
 
 
 def _doc_lines(card: dict[str, Any], vid: str, info, published: date) -> dict[str, dict[str, Any]]:
-    base = {"cardId": card["id"], "source": info.source, "company": info.company, "tags": list(info.tags),
+    base = {"cardIds": [card["id"]], "source": info.source, "company": info.company, "tags": list(info.tags),
             "edited": False, "publishedDate": published.isoformat()}
     summary = (info.summary or "").strip()
     cite = doc_cite(vid)
@@ -156,6 +164,28 @@ def _doc_lines(card: dict[str, Any], vid: str, info, published: date) -> dict[st
         fc = doc_cite(vid, i if f.index is None else f.index)
         out[fc] = {**base, "cite": fc, "label": f.label, "period": f.period, "value": value, "unit": unit, "text": None}
     return out
+
+
+def _merge_lines(lines: dict[str, dict[str, Any]], added: dict[str, dict[str, Any]]) -> None:
+    """같은 cite의 근거 줄을 덮어쓰지 않고 소속 카드 ID(`cardIds`)와 카드별 수정값(`cardEdits`)을 모은다(#459)."""
+    for cite, line in added.items():
+        existing = lines.get(cite)
+        if existing is None:
+            lines[cite] = line
+            continue
+        card_ids = list(dict.fromkeys([*existing.get("cardIds", ()), *line.get("cardIds", ())]))
+        merged = {**existing, "cardIds": card_ids}
+        if existing.get("cardEdits") or line.get("cardEdits"):
+            merged["cardEdits"] = {**(existing.get("cardEdits") or {}), **(line.get("cardEdits") or {})}
+        if merged.get("raw") is None and line.get("raw") is not None:
+            merged["raw"] = line["raw"]
+            merged["value"] = line["value"]
+            merged["unit"] = line["unit"]
+        if merged.get("change") is None and line.get("change") is not None:
+            merged["change"] = line["change"]
+            if "changePrevCite" in line:
+                merged["changePrevCite"] = line["changePrevCite"]
+        lines[cite] = merged
 
 
 def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
@@ -193,7 +223,7 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             except CardSkipped as e:
                 skipped.append({"cardId": cid, "reason": e.reason})
                 continue
-            lines.update(_table_lines(card, cells, as_of))
+            _merge_lines(lines, _table_lines(card, cells, as_of))
         elif kind == "doc":
             doc = allowed.get(card.get("docId"))
             if doc is None:
@@ -210,7 +240,7 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             published = date.fromisoformat(str(doc["published_date"]))
             vid = doc["document_version_id"]
             titles[cid]["title"] = info.title
-            lines.update(_doc_lines(card, vid, info, published))
+            _merge_lines(lines, _doc_lines(card, vid, info, published))
             if info.skipped_figures:
                 warnings.append(f"{info.title}의 수치 {info.skipped_figures}개는 값이 없거나 형식이 맞지 않아 뺐습니다.")
             summary = (info.summary or "").strip()
@@ -233,7 +263,7 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
                 skipped.append({"cardId": cid, "reason": e.reason})
                 continue
             titles[cid]["title"] = f"대시보드 카드 {spec['title']}"
-            lines.update(_dash_lines(card, args, spec, as_of))
+            _merge_lines(lines, _dash_lines(card, args, spec, as_of))
 
     memo_sentences = _memo_sentences(cards, links, titles)
     return {"lines": lines, "cards": titles, "memo_sentences": memo_sentences, "doc_cards": doc_cards,
