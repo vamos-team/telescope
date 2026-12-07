@@ -51,16 +51,24 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   }
   const json = await res.json().catch(() => null);
   if (!res.ok) {
+    // 토큰을 붙여 보낸 요청이 강퇴(A009)로 거절되면 로그아웃한다(#517). 로그인 응답의 A009는 토큰이 없어 해당 없음
+    if (token && json?.error?.code === "A009" && accessToken() === token) accountRemovedHandler?.();
     throw new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
   }
   return json?.data as T;
 }
 
+let accountRemovedHandler: (() => void) | null = null;
+/** 사용 중에 강퇴(A009) 응답을 받으면 부를 함수를 건다(스토어가 로그아웃하고 안내를 띄움, #517). 하나만 걸린다 */
+export function onAccountRemoved(handler: (() => void) | null) { accountRemovedHandler = handler; }
+
 // ---------- 인증 (docs/backend/api-spec.md 3장) ----------
 /** 로그인한 사용자. `id`는 서버 숫자 ID, 사번은 `employeeNo`. */
 export interface AuthUser { id: number; employeeNo: string; name: string; dept: string | null; job: string | null; role: "ADMIN" | "USER";
-  /** 가입 승인 상태(#228). 승인 대기면 로그인할 수 없다 */
-  status?: "PENDING" | "APPROVED" }
+  /** 회원 상태(#228, #515). 승인됨(APPROVED)만 로그인할 수 있다 */
+  status?: MemberStatus }
+/** 회원 상태: 승인 대기 · 승인됨 · 거절됨 · 강퇴됨(backend api-spec 3.6, #515) */
+export type MemberStatus = "PENDING" | "APPROVED" | "REJECTED" | "REMOVED";
 /** 로그인 응답의 data. */
 export interface AuthResult { accessToken: string; tokenType: "Bearer"; expiresIn: number; user: AuthUser }
 export interface SignupInput { employeeNo: string; password: string; name: string; dept?: string; job?: string }
@@ -73,6 +81,7 @@ export function login(employeeNo: string, password: string): Promise<AuthResult>
 /**
  * 회원가입한다(#228). 승인 대기(`PENDING`)로 저장되고 토큰은 받지 않는다. 관리자가 승인한 뒤 로그인할 수 있다.
  * 역할은 서버가 항상 USER로 정한다. 중복 사번은 409 A005.
+ * 거절 · 강퇴된 사번이면 같은 계정을 새 정보로 덮어 다시 승인 대기로 신청한다(#515, 응답은 같음).
  */
 export function signup(input: SignupInput): Promise<AuthUser> {
   return call("POST", "/auth/signup", input);
@@ -83,6 +92,10 @@ export function fetchMe(): Promise<AuthUser> {
   return call("GET", "/users/me");
 }
 
+/** 거절(A008) · 강퇴(A009) 계정 안내. 같은 사번으로 다시 가입 신청할 수 있다(#515) */
+export const ACCOUNT_REJECTED_MESSAGE = "가입이 거절되었습니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
+export const ACCOUNT_REMOVED_MESSAGE = "이용이 중지된 계정입니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
+
 /** 인증 실패를 화면 문구로 바꾼다. 검증 실패(C001)는 서버 메시지를 그대로 쓴다. */
 export function authErrorMessage(err: unknown): string {
   if (!(err instanceof SyncError)) return err instanceof Error && err.message ? err.message : "요청을 처리하지 못했습니다.";
@@ -90,6 +103,8 @@ export function authErrorMessage(err: unknown): string {
   if (err.code === "A001") return "사번 또는 비밀번호가 올바르지 않습니다.";
   if (err.code === "A005") return "이미 가입된 사번입니다.";
   if (err.code === "A007") return "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다.";
+  if (err.code === "A008") return ACCOUNT_REJECTED_MESSAGE;
+  if (err.code === "A009") return ACCOUNT_REMOVED_MESSAGE;
   return err.message || "요청을 처리하지 못했습니다.";
 }
 
@@ -131,10 +146,10 @@ export function putShares(canvasId: string, members: { userId: number; role: "ed
   return call("PUT", `/canvases/${canvasId}/shares`, { members });
 }
 
-// ---------- 회원 관리 (관리자, backend api-spec 3.6, #228 · #230) ----------
+// ---------- 회원 관리 (관리자, backend api-spec 3.6, #228 · #230 · #515) ----------
 /** 회원 관리 목록의 한 명. 관리자만 받는다. `createdAt`은 가입 시각 */
 export interface Member { id: number; employeeNo: string; name: string; dept: string | null; job: string | null;
-  role: "ADMIN" | "USER"; status: "PENDING" | "APPROVED"; createdAt: string }
+  role: "ADMIN" | "USER"; status: MemberStatus; createdAt: string }
 
 /** 회원 목록(최근 가입순). 상태를 주면 그 상태만. 관리자가 아니면 403 A004. */
 export function fetchMembers(status?: Member["status"]): Promise<Member[]> {
@@ -144,6 +159,16 @@ export function fetchMembers(status?: Member["status"]): Promise<Member[]> {
 /** 가입을 승인한다. 이미 승인됐으면 그대로 돌려준다. 없는 회원은 404 C002. */
 export function approveMember(id: number): Promise<Member> {
   return call("POST", `/users/${id}/approve`);
+}
+
+/** 가입을 거절한다(승인 대기만). 이미 거절됐으면 그대로. 그 밖의 상태는 409 A010, 없는 회원은 404 C002. */
+export function rejectMember(id: number): Promise<Member> {
+  return call("POST", `/users/${id}/reject`);
+}
+
+/** 강퇴한다(승인된 일반 회원만, 관리자 · 본인 제외). 이미 강퇴됐으면 그대로. 그 밖은 409 A010, 없는 회원은 404 C002. */
+export function removeMember(id: number): Promise<Member> {
+  return call("POST", `/users/${id}/remove`);
 }
 
 /** 사번·이름·부서 일부로 사람을 찾는다(최대 6명). 빈 검색어면 서버가 빈 목록을 준다. */
