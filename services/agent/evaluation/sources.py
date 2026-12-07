@@ -21,16 +21,16 @@ NO_DATA_VERSION = "재무 데이터 판이 없어 가정을 대조하지 않았�
 
 
 def to_quarter_values(resp: dict[str, Any]) -> list[QuarterValue]:
-    """값이 없는 칸은 뺀다. 계산한 3개월 값(derived)은 이번 분기 누적 칸을 근거로 단다."""
+    """값이 없는 칸은 뺀다. 계산한 3개월 값(derived)은 차감에 쓴 칸을 모두 근거로 단다(cite는 그중 첫 칸)."""
     out = []
     for r in resp.get("rows") or []:
         if r.get("value") is None or not r.get("quarter") or not r.get("account"):
             continue
         cite = r.get("cite")
-        if not cite:
-            inputs = ((r.get("derived") or {}).get("inputs")) or []
-            cite = next((i.get("cite") for i in inputs if isinstance(i, dict) and i.get("cite")), None)
-        out.append(QuarterValue(account=r["account"], period=r["quarter"], value=float(r["value"]), cite=cite))
+        inputs = ((r.get("derived") or {}).get("inputs")) or []
+        cells = tuple(i["cite"] for i in inputs if isinstance(i, dict) and i.get("cite"))
+        out.append(QuarterValue(account=r["account"], period=r["quarter"], value=float(r["value"]),
+                                cite=cite or (cells[0] if cells else None), cites=() if cite else cells))
     return out
 
 

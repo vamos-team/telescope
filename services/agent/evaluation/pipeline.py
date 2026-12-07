@@ -38,6 +38,7 @@ class QuarterValue:
     period: str
     value: float
     cite: str | None
+    cites: tuple[str, ...] = ()  # 3개월 값을 만든 모든 칸(누계 차감이면 두 칸). 비면 cite 하나
 
 
 # (ctx, 계정 키 목록) → 3개월 값. 목록만 줘도 되고 Fetched로 경고를 함께 줘도 된다
@@ -126,6 +127,10 @@ def claim_list(review: Any) -> list[dict[str, Any]]:
 # ---------- ③ 가정 대조
 
 
+def _cells(v: QuarterValue) -> list[str]:
+    return list(v.cites) or ([v.cite] if v.cite else [])
+
+
 def build_checks(
     assumptions: list[dict[str, Any]], rows: dict[tuple[str, str], QuarterValue], quarter: str
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -151,7 +156,8 @@ def build_checks(
         checks.append({"assumptionId": a["id"], "tag": a.get("tag"), "name": a.get("name") or a.get("tag"),
                        "period": period, "value": value, "actualPeriod": quarter, "actual": act, "unit": "십억원",
                        "diff": diff, "ok": abs(diff) <= CHECK_TOLERANCE,
-                       "cite": a.get("cite") or base.cite, "actualCite": actual.cite})
+                       "cite": base.cite, "cites": _cells(base), "assumptionCite": a.get("cite"),
+                       "actualCite": actual.cite, "actualCites": _cells(actual)})
     warnings = []
     if no_actual:
         warnings.append(f"{quarter_label(quarter)} 실적이 아직 없어 가정({', '.join(no_actual)})을 대조하지 않았습니다")

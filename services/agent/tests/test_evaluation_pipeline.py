@@ -138,6 +138,7 @@ def test_checks_compare_quarter_values():
     assert by["rev"]["diff"] == 2.3 and by["rev"]["ok"] is True
     assert by["opi"]["diff"] == -40.0 and by["opi"]["ok"] is False
     assert by["rev"]["assumptionId"] == "a1" and by["rev"]["actualCite"] == "[u#r0c0]" and by["rev"]["cite"] == "[t#r0c0]"
+    assert by["rev"]["assumptionCite"] == "[t#r0c0]" and by["rev"]["cites"] == ["[t#r0c0]"] and by["rev"]["actualCites"] == ["[u#r0c0]"]
 
 
 def test_missing_actual_warns_without_failing():
@@ -223,7 +224,7 @@ def test_to_quarter_values_uses_derived_cite():
          "derived": {"op": "sub", "inputs": [{"role": "ytd_q2", "cite": "[a#r0c0]"}, {"role": "ytd_q1", "cite": "[b#r0c0]"}]}},
         {"quarter": "2026Q1", "account": "revenue", "value": None, "cite": "[c]"},
     ]}
-    assert to_quarter_values(resp) == [QuarterValue("revenue", "2026Q2", 4.4e12, "[a#r0c0]")]
+    assert to_quarter_values(resp) == [QuarterValue("revenue", "2026Q2", 4.4e12, "[a#r0c0]", ("[a#r0c0]", "[b#r0c0]"))]
 
 
 def test_zero_actual_warns():

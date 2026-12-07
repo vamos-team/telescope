@@ -239,7 +239,9 @@ def self_evaluate(inp: EvaluationInput) -> IssueSection | None: ...
   "missed": [ { "issueId": "i2", "kind": "not_asked", "claims": ["c3"], "reason": "…" } ],
   "checks": [ { "assumptionId": "a1", "tag": "rev", "name": "매출액", "period": "2025Q4", "value": 4300.1,
                 "actualPeriod": "2026Q2", "actual": 4420.5, "unit": "십억원", "diff": -2.7, "ok": true,
-                "cite": "[20260318000532:D320000#r0c1]", "actualCite": "[20260814000321:D310000#r0c0]" } ],
+                "cite": "[20260814000321:D310000#r3c0]", "cites": ["[20260814000321:D310000#r3c0]"],
+                "assumptionCite": "[20260318000532:D320000#r0c1]",
+                "actualCite": "[20260814000321:D310000#r0c0]", "actualCites": ["[20260814000321:D310000#r0c0]"] } ],
   "precision": 50,
   "recall": 40,
   "meta": { "warnings": [], "blankedTexts": [], "droppedIds": 0, "reportsRead": 12, "pdfRead": 8, "dataVersionId": 7 }
@@ -254,7 +256,7 @@ def self_evaluate(inp: EvaluationInput) -> IssueSection | None: ...
 | `issues[]` | 쟁점. `reports`(리포트 ID) 또는 `cites`(자체 평가의 근거 ID) |
 | `matches[]` | 질문마다 하나. `verdict`: `hit`(맞힘) \| `off`(빗나감). `question`은 질문 문장(화면이 번호를 맞추지 않아도 되게) |
 | `missed[]` | 놓친 쟁점과 이유. `kind`: `no_evidence` \| `not_asked` |
-| `checks[]` | 가정 대조(2.3). 값은 3개월 값, 단위는 십억원 |
+| `checks[]` | 가정 대조(2.3). 값은 3개월 값, 단위는 십억원. `cite`·`actualCite`는 그 3개월 값의 원표 셀 하나(누계 차감이면 첫 칸), `cites`·`actualCites`는 쓴 모든 칸, `assumptionCite`는 질문 생성 때 가정에 붙은 근거 |
 | `precision`, `recall` | % 정수 또는 `null` |
 | `meta` | 경고, 숫자 검사로 비운 글 위치, 버린 ID 수, 읽은 리포트·PDF 수, 읽은 판 |
 
@@ -313,7 +315,7 @@ agent의 등록 함수는 `JobType`에 `EVALUATION`이 생긴 뒤에 평가를 �
 |---|---|
 | 저장 | 평가 실행 한 줄(`evaluation_run`: 분석·질문 생성 번호, 평가 분기, 기간, 기준 시점, 판, 작업 번호, 결과 JSONB, 만든 사람, 시각). 쓰지 않는 `predicted_question`·`prediction_evaluation` 테이블 정리(#289) |
 | 근거 확인(C6·C10) | 새 근거 ID `[report:{nid}]`를 받는다. `result.reports[].cite`에 있는 것만 유효하고, 그 `publishedDate`는 `window.from ≤ 발행일 ≤ asOfDate`여야 한다. 어긋난 리포트는 빼고 그 리포트만 가리키는 쟁점도 뺀다 |
-| 가정 대조 | `checks[].cite`는 질문 생성 결과의 가정 cite, `actualCite`는 판의 표 셀(발행일 ≤ `asOfDate`) |
+| 가정 대조 | `cite`·`cites`는 평가 시점 판에서 읽은 가정 분기 3개월 값의 셀, `actualCite`·`actualCites`는 평가 분기 3개월 값의 셀(누계 차감이면 차감에 쓴 두 칸). 모두 판의 표 셀이라 발행일 ≤ `asOfDate`를 확인한다. `assumptionCite`는 질문 생성 결과의 가정 cite를 그대로 보존한 것이라 질문 생성 시점의 판 기준이다. 문자열 필드는 그대로, 배열·`assumptionCite`는 추가 필드(결과 JSONB 그대로 저장하면 변경 없음) |
 | `JobType`·조회 권한 | 평가 작업도 #151 방식(그 캔버스 권한자만 `GET /jobs/{id}`) |
 
 ### 7.4 문서
