@@ -156,7 +156,7 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | 속성 | 설명 | 타입 |
 | --- | --- | --- |
 | `data.id` | 작업 ID | number |
-| `data.jobType` | `DOCUMENT_PREPARATION` / `ANALYSIS` / `PREDICTION` / `DATA_SYNC` | string |
+| `data.jobType` | `DOCUMENT_PREPARATION` / `ANALYSIS` / `PREDICTION` / `DATA_SYNC` / `CLAIM` | string |
 | `data.status` | `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` | string |
 | `data.startedAt` | 시작 시각. 시작 전이면 `null` | string \| null |
 | `data.finishedAt` | 종료 시각. 끝나지 않았으면 `null` | string \| null |
@@ -335,6 +335,7 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | 재무 데이터 적재 | 관리자 | `DataSyncJobAccessPolicy` |
 | 분석 | 분석한 캔버스의 보기 권한 이상 | `AnalysisJobAccessPolicy` |
 | 질문 생성 | 바탕 분석을 한 캔버스의 보기 권한 이상. 질문 생성 실행에는 캔버스가 없어 바탕 분석(`AnalysisService.canvasIdOf`)에서 찾는다 | `PredictionJobAccessPolicy`(#219) |
+| 주장 만들기 | 주장 실행 캔버스의 보기 권한 이상. 실행이 없으면 `A004` | `ClaimJobAccessPolicy`(#498) |
 | 규칙이 없는 종류 | 아무도 볼 수 없다(`403 A004`) | 모르면 막는다 |
 
 - 관리자라도 캔버스 기준 작업은 캔버스 권한이 있어야 본다. 캔버스에는 관리자 예외가 없다(`api-spec.md` 4장).

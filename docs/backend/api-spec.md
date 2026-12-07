@@ -465,6 +465,9 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/analyses` | 분석 시작 | 7.5 |
 | `GET /api/v1/analyses/{id}` | 분석 결과 | 7.5 |
 | `POST /api/v1/analyses/{id}/questions` | 질문 생성 시작 | 7.6 |
+| `POST /api/v1/claims` | 주장 만들기 시작 | 7.7 |
+| `GET /api/v1/claims` | 주장 목록 | 7.7 |
+| `GET /api/v1/claims/{id}` | 주장 결과 | 7.7 |
 | `GET /api/v1/jobs/{id}` | 작업 상태 | 7.2 |
 | `POST /api/v1/data-sync-runs` | 데이터 적재 시작(관리자) | 7.4 |
 | `GET /api/v1/data-sync-runs` | 데이터 적재 이력(관리자) | 7.4 |
@@ -707,6 +710,49 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 애널리스트 리포트 본문(`report`)은 PR #284(#273)에서 ai 정식 결과 필드가 되어 응답에 싣는다(#332). 저장할 때 절의 근거 ID(`sections[].cite`)를 질문과 같은 규칙으로 거르고, 근거가 남지 않은 절은 뺀다. 제목·요지는 근거 ID가 없어 고치지 않는다(숫자 확인은 ai가 한다). 뺀 수는 `droppedCiteCount`에 더하지 않고 질문 생성 실행에 남는다.
 - 평가(`/api/v1/analyses/{id}/evaluations`)는 계약이 정해지지 않아 별도 이슈로 둔다.
 
+### 7.7 주장 만들기 [현재] (#498)
+
+캔버스에서 고른 카드와 사용자가 적은 주장 방향으로 근거 있는 주장을 만든다. 설계는 `docs/ai/agent-claim.md`(#505), ai 호출 계약은 `ai-contract.md` 2.16 `CLAIM`(#513). 인그레스가 `/api`의 나머지 경로를 research로 보내므로 경로 추가에 인프라 변경은 없다.
+
+**시작** `POST /api/v1/claims`
+
+```json
+{ "canvasId": 3, "selectedCardIds": ["c1", "c2"], "userPrompt": "설비투자 증가가 과하다" }
+```
+
+- 캔버스에 편집 권한(소유자 · 편집)이 있어야 한다.
+- `selectedCardIds`는 1~50개, 중복 없이, 지금 캔버스에 있는 카드여야 한다. `userPrompt`는 앞뒤 공백을 뺀 뒤 1~2000자.
+- 기준 시점 · 재무 데이터 판 · 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다(캔버스 분기 → 기준 시점, 활성 판, 기준 시점 이하 허용 문서). 캔버스 스냅샷과 마지막 순번도 함께 저장한다.
+- 결과는 쌓인다. 같은 카드 · 같은 방향으로 다시 눌러도 새 실행이 생긴다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, claimId }` | 접수. ai가 거절하면 작업이 `FAILED`, 응답을 못 받으면 `QUEUED`로 두고 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `400` `C001` | 형식 오류, 주장 방향이 비었음, 같은 카드를 두 번 고름, 캔버스에 없는 카드 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 캔버스 |
+
+**목록** `GET /api/v1/claims?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, userPrompt, selectedCardIds, statement, requestedBy, createdAt }`. `statement`는 끝난 실행만 있다. 결과 본문은 싣지 않는다.
+
+**하나** `GET /api/v1/claims/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, userPrompt, selectedCardIds, requestedBy, canvasLastSeq, createdAt, warnings, skippedCards, droppedCiteCount, claim }`. `claim`은 계약 2.16의 주장 객체(근거 재확인 뒤). 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 실행은 `C002`.
+
+진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `ClaimJobAccessPolicy`)로 본다.
+
+**저장 때 근거 재확인** (`ClaimResultHandler`)
+
+- 범위는 research가 직접 계산한다: 고른 카드 ∪ 고른 비교 · 차트 카드의 `sources`(`ClaimScope`) 안의 카드 근거 + 허용 문서. 워커가 보낸 `meta.usedCardIds`가 고른 카드 밖이거나 `meta.expandedSourceCardIds`가 이 범위 밖이면 결과를 저장하지 않고 작업을 실패로 둔다.
+- `claim.cites[]`는 범위 안이고 `publishedDate`가 기준 시점 이하인 것만 남긴다. `support[]` · `against[]` 항목의 근거 ID는 남은 cite만 남기고, 근거가 하나도 남지 않은 항목은 뺀다. 뺀 근거 수는 `droppedCiteCount`. 목록 자리에 목록이 아닌 값이 오면 빈 목록으로 바꾸고 1을 더한다(분석과 같은 규칙).
+- 본문(`body`)의 인용 표시(`[doc:…]` · `[dash:…]` · `[카드#r1c1]`)가 남은 cite에 없으면 본문을 고칠 수 없으므로 저장하지 않고 작업을 실패로 둔다.
+
+**결정 (#498)**
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 근거 범위 | (a) 워커 `meta`의 카드 목록을 믿는다 (b) research가 스냅샷에서 직접 계산한다 | **(b)** — 범위는 서버가 강제한다는 원칙(AGENTS.md 4장). `meta`는 범위 안인지 확인하는 데만 쓴다 | (a): 워커가 범위를 넓혀도 막을 수 없다 |
+| 본문의 범위 밖 인용 | (a) 인용 표시만 지우고 저장 (b) 작업 실패 | **(b)** — 근거가 빠진 문장이 근거 있는 것처럼 남는다. 문장을 고치는 일은 research가 하지 않는다 | (a): 주장 글의 뜻이 바뀔 수 있다 |
+| 결과 저장 | (a) 항목별 테이블 (b) JSONB 통째로 | **(b)** — 분석 · 질문 생성과 같은 방식(7.5 C7). 결과 모양은 계약 2.16을 따른다 | (a): 모양이 바뀔 때마다 마이그레이션이 필요하다 |
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -720,6 +766,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.3 문서 | `services/research`의 `document` |
 | 7.4 데이터 적재 | `services/research`의 `datasync` |
 | 7.5 분석, 7.6 질문 생성 | `services/research`의 `analysis`, `prediction` |
+| 7.7 주장 만들기 | `services/research`의 `claim` |
 
 ## 9. 프론트 명세와 다른 것
 
