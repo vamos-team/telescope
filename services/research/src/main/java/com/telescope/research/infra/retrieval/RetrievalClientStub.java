@@ -13,6 +13,7 @@ import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /** 연결을 켜기 전에는 명시적으로 거절한다. 빈 결과를 실제 조회 결과처럼 반환하지 않는다. */
@@ -54,7 +55,7 @@ public class RetrievalClientStub implements RetrievalClient {
     }
 
     @Override
-    public ChartSpecResponse chart(RetrievalVersion version, ChartRequest request) {
+    public ChartSpecResponse chart(RetrievalVersion version, LocalDate asOfDate, ChartRequest request) {
         throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 }

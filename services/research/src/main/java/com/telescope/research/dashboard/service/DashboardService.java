@@ -2,13 +2,17 @@ package com.telescope.research.dashboard.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.analysis.dto.AnalysisChartScope;
+import com.telescope.research.analysis.service.AnalysisService;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardQuery;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.infra.retrieval.RetrievalClient;
 import com.telescope.research.infra.retrieval.RetrievalVersion;
+import com.telescope.research.infra.retrieval.RetrievalVersionNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -28,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class DashboardService {
     private final DataSyncService dataSync;
     private final RetrievalClient retrieval;
+    private final AnalysisService analyses;
     /** 가장 최근 판의 결과. 아직 받는 중일 수도 있다. */
     private final AtomicReference<Stored> stored = new AtomicReference<>();
 
@@ -43,14 +48,37 @@ public class DashboardService {
         return retrieval.metrics(version, companies, metrics, query.from(), query.to());
     }
 
-    /** 활성 판의 회사 재무 차트(ChartSpec v1). 계산은 retrieval이 하고 여기서는 판만 붙인다. */
-    public ChartSpecResponse chart(ChartRequest request) {
-        return retrieval.chart(activeVersion(), request);
+    /**
+     * 회사 재무 차트(ChartSpec v1). 계산은 retrieval이 하고 여기서는 판(과 기준 시점)만 붙인다.
+     *
+     * <p>분석 번호가 없으면 활성 판으로, 기준 시점 없이 그린다(둘러보기). 있으면 그 분석을 시작할 때 고정한 판과 기준 시점으로
+     * 그려, 검토 근거를 열었을 때 검토가 본 값과 같은 값을 보여 준다(#482). 이때 다른 판이나 최신 값으로 대신 그리지 않는다.
+     *
+     * @throws BusinessException 분석이 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 분석에 판이 없거나 그 판 파일이
+     *                           지워졌으면 {@code F003}, 활성 판이 없거나 조회하지 못하면 {@code F002}
+     */
+    public ChartSpecResponse chart(Long userId, ChartRequest request) {
+        if (request.analysisId() == null) {
+            return retrieval.chart(activeVersion(), null, request);
+        }
+        AnalysisChartScope scope = analyses.chartScope(userId, request.analysisId());
+        RetrievalVersion version = dataSync.version(scope.dataVersionId()).map(DashboardService::toRetrieval)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ANALYSIS_FINANCIAL_DATA_GONE));
+        try {
+            return retrieval.chart(version, scope.asOfDate(), request);
+        } catch (RetrievalVersionNotFoundException e) {
+            throw new BusinessException(ErrorCode.ANALYSIS_FINANCIAL_DATA_GONE);
+        }
     }
 
     private RetrievalVersion activeVersion() {
-        return dataSync.activeVersion().map(v -> new RetrievalVersion(v.getId(), v.getFilePath()))
+        return dataSync.activeVersion().map(DashboardService::toRetrieval)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE));
+    }
+
+    /** 판 기록을 retrieval에 넘길 판으로 바꾼다. 파일 위치는 화면 입력이 아니라 DB에서만 온다. */
+    private static RetrievalVersion toRetrieval(DataVersion version) {
+        return new RetrievalVersion(version.getId(), version.getFilePath());
     }
 
     /**

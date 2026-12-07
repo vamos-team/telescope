@@ -37,7 +37,13 @@ spec:
                     exec 3>&-
                   }
                   for n in documents document_units; do
-                    id=$(req GET "$B/$n" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
+                    r=$(req GET "$B/$n") || exit 1
+                    case "$(printf '%s' "$r" | head -1)" in
+                      *' 404 '*) continue ;;
+                      *' 200 '*) ;;
+                      *) exit 1 ;;
+                    esac
+                    id=$(printf '%s' "$r" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
                     [ -n "$id" ] || exit 1
                     req POST "$B/$id/get" '{"limit":1,"include":["embeddings"]}' | head -1 | grep -q ' 200 ' || exit 1
                   done

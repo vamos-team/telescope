@@ -618,8 +618,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `period` | `y`(기본, 최근 5년) · `q`(최근 8분기) | string? |
 | `basis` | `consolidated`(기본) · `separate`. `peer_opm`은 늘 연결 | string? |
 | `unit` | `eok`(기본, 억원) · `bil`(십억원) · `tril`(조원) | string? |
+| `analysisId` | 검토 근거(`dash:` 인용)를 열 때 근거가 나온 분석 ID(#482). 주면 서버가 그 분석 당시의 판 · 기준 시점으로 그린다. 둘러보기는 보내지 않는다. 양수가 아니면 `400 C001` | number? |
 
-기준 시점은 보내지 않는다(화면용 공용 조회). 응답의 `asOfDate`는 `null`이다.
+기준 시점과 판은 보내지 않는다. `analysisId`가 없으면 활성 판 · 기준 시점 없음(화면용 공용 조회)이고 응답의 `asOfDate`는 `null`이다. `analysisId`가 있으면 그 분석을 시작할 때 고정한 판 · 기준 시점으로 그리고, 응답의 `asOfDate`는 분석의 기준 시점, `dataset.dataVersionId`는 분석 당시 판이다. 권한은 그 분석이 속한 캔버스의 보기 권한 이상이다.
 
 | 응답 `data` | 설명 | 타입 |
 | --- | --- | --- |
@@ -628,7 +629,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `title`, `subtitle` | 서버가 만든 제목 · 기준 설명 | string |
 | `companies`, `basis`, `period` | 조회 범위 | string\[\], string, string |
 | `unit`, `unitLabel` | 금액 계열 단위 `eok` · `bil` · `tril`, `억원` · `십억원` · `조원`. 환산은 서버가 끝냄 | string |
-| `asOfDate` | 화면 조회는 `null` | string? |
+| `asOfDate` | 둘러보기는 `null`, `analysisId`로 부르면 분석의 기준 시점 | string? |
 | `labels` | 가로축 기간. 연간 `2025`, 분기 `2025Q3`. 기준 시점으로 비면 `[]` | string\[\] |
 | `series[]` | `{ name, company, format, mark, axis, highlight, points[] }` | object\[\] |
 | `referenceLines[]` | `{ value, label, axis }` 기준선(부채비율 100% 등) | object\[\] |
@@ -641,10 +642,15 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 오류 | 상황 |
 | --- | --- |
-| `400 C001` | `kind` · `company` · `period` · `basis` · `unit` 값이 틀림, `company` 누락(`peer_opm` 제외) |
+| `400 C001` | `kind` · `company` · `period` · `basis` · `unit` 값이 틀림, `company` 누락(`peer_opm` 제외), `analysisId`가 양수가 아님 |
 | `401` | 토큰 없음 · 만료 |
-| `503 F002` | 활성 판 없음, 조회 연결 꺼짐 · 장애 · 시간 초과, 응답 모양 틀림 |
+| `403 K001` | `analysisId`의 분석이 속한 캔버스를 볼 권한이 없음 |
+| `404 C002` | `analysisId`의 분석이 없음 |
+| `410 F003` | `analysisId`의 분석에 판이 없음(판 없이 시작한 분석), 또는 분석 당시 판 파일이 지워짐. 다시 시도해도 같다 |
+| `503 F002` | 활성 판 없음, 조회 연결 꺼짐 · 장애 · 시간 초과, 응답 모양 틀림. 일시 오류라 다시 시도할 수 있다 |
 | `500 C999` | 서버 간 계약 오류 |
+
+`analysisId`로 부를 때는 어떤 오류에서도 최신 차트(`analysisId` 없는 요청)로 대신 그리지 않는다. 근거와 다른 값이 보이는 문제(#482)가 다시 생긴다. 근거 미리보기 창의 처리는 #483에서 정한다.
 
 화면 구현 상태(#453): 서버 공시 모드에서 9종 패널을 그릴 때 패널 ID(`v2:{kind}:{company}:{period}:{basis}:{unit}`)마다 한 번 요청하고(`local/chartSpec.ts`), 로그인 사용자가 바뀌면 다시 받는다. `period`는 `perf_combo` · `margin_lines` · `growth_rev_op`만 카드 값을 따르고 나머지(연간 전용 섹션)는 `y`로 보낸다. 실패하면 패널에 `차트를 불러오지 못했습니다.`를 띄우고 로컬 계산으로 되돌아가지 않는다. 나머지 패널과 로컬 모드는 4.4 값으로 화면이 계산한다. 9종 패널 표의 행 이름은 `series[].name`, 열 머리는 `labels` 원문이라 agent 인용 `dash:{패널 ID}#{계열 이름}@{기간 라벨}`이 같은 칸을 가리킨다. 근거 수집(`api.evidence` · `context` · `cardTags`)은 캔버스 대시보드 카드의 스펙을 다 받은 뒤 읽고, 끝내 못 받으면 오류를 낸다. 스펙 패널의 원본 표 근거와 기준 시점 접수일은 `points[].cites` · `publishedDate`에서 읽는다(`docs/frontend/source-panel.md` 6.3). FCF는 화면 전체에서 `영업활동 현금흐름 − CapEx`로 retrieval과 같다.
 

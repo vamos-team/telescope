@@ -23,6 +23,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import java.math.BigDecimal;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -200,7 +201,7 @@ class HttpRetrievalClientTest {
                          "kind":"perf_combo","company":"SKT","period":"y","basis":"consolidated","unit":"eok"}
                         """, JsonCompareMode.STRICT))
                 .andRespond(withSuccess(CHART, MediaType.APPLICATION_JSON));
-        var chart = client.chart(VERSION, new ChartRequest("perf_combo", "SKT", null, null, null));
+        var chart = client.chart(VERSION, null, new ChartRequest("perf_combo", "SKT", null, null, null));
         var points = chart.series().getFirst().points();
         assertThat(points.getFirst().value()).isNull();
         assertThat(points.get(1).value()).isEqualByComparingTo("170992.13");
@@ -211,13 +212,36 @@ class HttpRetrievalClientTest {
     }
 
     @Test
+    void 분석_당시_차트는_기준_시점을_날짜_문자열로_보낸다() {
+        server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},"asOfDate":"2025-09-30",
+                         "kind":"perf_combo","company":"SKT","period":"y","basis":"consolidated","unit":"eok"}
+                        """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess(CHART, MediaType.APPLICATION_JSON));
+        assertThat(client.chart(VERSION, LocalDate.of(2025, 9, 30),
+                new ChartRequest("perf_combo", "SKT", null, null, null, 42L)).kind()).isEqualTo("perf_combo");
+    }
+
+    @Test
+    void 판_파일이_없으면_구분되는_예외지만_코드는_F002다() {
+        server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(422)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"DATA_VERSION_NOT_FOUND\",\"message\":\"판 파일이 없습니다.\"}"));
+        assertThatThrownBy(() -> client.chart(VERSION, LocalDate.of(2025, 9, 30),
+                new ChartRequest("kpis", "SKT", null, null, null, 42L)))
+                .isInstanceOf(RetrievalVersionNotFoundException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
     void 회사없이_부르는_동종사_차트는_company를_null로_보낸다() {
         server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
                 .andExpect(content().json("""
                         {"kind":"peer_opm","company":null,"period":"q","basis":"consolidated","unit":"bil"}
                         """))
                 .andRespond(withSuccess(CHART.replace("perf_combo", "peer_opm"), MediaType.APPLICATION_JSON));
-        assertThat(client.chart(VERSION, new ChartRequest("peer_opm", null, "q", null, "bil")).kind()).isEqualTo("peer_opm");
+        assertThat(client.chart(VERSION, null, new ChartRequest("peer_opm", null, "q", null, "bil")).kind()).isEqualTo("peer_opm");
     }
 
     @Test
@@ -225,7 +249,7 @@ class HttpRetrievalClientTest {
         server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
                 .andRespond(withStatus(HttpStatusCode.valueOf(422)).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"code\":\"INVALID_QUERY\",\"message\":\"kpis는 회사(company)가 필요합니다.\"}"));
-        assertThatThrownBy(() -> client.chart(VERSION, new ChartRequest("kpis", "SKT", null, null, null)))
+        assertThatThrownBy(() -> client.chart(VERSION, null, new ChartRequest("kpis", "SKT", null, null, null)))
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
     }
 
@@ -238,7 +262,7 @@ class HttpRetrievalClientTest {
         String[] fromTo = change.split("->", -1);
         server.expect(requestTo("http://retrieval/internal/v1/viz/chart"))
                 .andRespond(withSuccess(CHART.replace(fromTo[0], fromTo[1]), MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> client.chart(VERSION, new ChartRequest("perf_combo", "SKT", null, null, null)))
+        assertThatThrownBy(() -> client.chart(VERSION, null, new ChartRequest("perf_combo", "SKT", null, null, null)))
                 .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 
