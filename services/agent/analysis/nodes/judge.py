@@ -10,10 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from analysis.llm import LLM, call_json
 from analysis.nodes.search import ranked
-from analysis.state import MAX_EVIDENCE, MAX_RETRIES
+from analysis.state import DEADLINE_WARNING, MAX_EVIDENCE, MAX_RETRIES
 
 Verdict = Literal["충분", "보통", "부족"]
-DEADLINE_WARNING = "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다."
 
 
 class EvidenceOut(BaseModel):
@@ -58,8 +57,10 @@ def _independent(a: tuple, b: tuple) -> bool:
 def sufficient(evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]]) -> bool:
     """충분 조건(judge.md 2절, 설계 문서 6장 ⑤). ok: true 공시 근거가 있고, 다음 중 하나를 채운다.
     ① 고른 근거의 출처가 두 종류 이상 ② ok 공시 근거에 코드가 계산한 증감(change)이 있다
-    ③ ok 공시 근거가 둘 이상이고 표나 기간이 다르다."""
-    ok_disclosure = [e["cite"] for e in evidence if e["ok"] and lines[e["cite"]]["source"] == "공시"]
+    ③ ok 공시 근거가 둘 이상이고 표나 기간이 다르다.
+    여기서 공시 근거는 공시 숫자(표 셀·대시보드)만이다. 공시 원문·잠정실적 조각(`[doc:` cite)은 출처 종류로만 센다(#450)."""
+    ok_disclosure = [e["cite"] for e in evidence
+                     if e["ok"] and lines[e["cite"]]["source"] == "공시" and not e["cite"].startswith("[doc:")]
     if not ok_disclosure:
         return False
     kinds = {lines[e["cite"]]["source"] for e in evidence}
@@ -80,7 +81,7 @@ def recheck(verdict: str, evidence: list[dict[str, Any]], lines: dict[str, dict[
 
 
 def kind_of(line: dict[str, Any]) -> str:
-    """근거 후보의 형태(judge.md 입력 `kind`). 공시 표 셀·대시보드 점·문서 수치·문서 글(공시 본문·주석, IR, 뉴스 등)."""
+    """근거 후보의 형태(judge.md 입력 `kind`). 공시 표 셀·대시보드 점·문서 수치·문서 글(공시 원문·주석, IR, 뉴스 등)."""
     if "cells" in line or "group" in line:
         return "차트"
     if "row" in line and "col" in line:

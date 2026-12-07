@@ -47,18 +47,26 @@ def _decide(state: AnalysisState, deadline_seconds: float | None) -> dict[str, A
     return {"pending": pending}
 
 
-def _to_judges(state: AnalysisState, deadline_seconds: float | None = None) -> list[Send]:
+def _to_judges(state: AnalysisState, deadline_seconds: float | None = None) -> list[Send] | str:
+    pending = state.get("pending") or []
+    if not pending:
+        return "write"
     user_input = state["payload"].get("user_input")
     links = (state["payload"].get("canvas") or {}).get("links") or []
     lines = state.get("lines") or {}
     # 판정 노드가 시작할 때 상한을 다시 본다. 한 회차가 동시 호출 수보다 많아 여러 묶음으로 나뉘어도 뒤 묶음은 멈춘다
     deadline_at = None if deadline_seconds is None else state["started"] + deadline_seconds
     sends: list[Send] = []
-    for cid in state.get("pending") or []:
+    for cid in pending:
         claim = state["claims"][cid]
         near = near_cards(claim, links)
-        claim_lines = {c: resolve_line(lines[c], card_id=claim.get("cardId"), near=near, lines=lines)
-                       for c in claim["candidates"]}
+        chunk_texts = claim.get("chunkTexts") or {}
+        claim_lines: dict[str, dict[str, Any]] = {}
+        for c in claim["candidates"]:
+            resolved = resolve_line(lines[c], card_id=claim.get("cardId"), near=near, lines=lines)
+            if c in chunk_texts:
+                resolved = {**resolved, "text": chunk_texts[c]}
+            claim_lines[c] = resolved
         sends.append(Send("judge", {"claim": claim, "lines": claim_lines, "userInput": user_input,
                                     "deadlineAt": deadline_at}))
     return sends
@@ -92,7 +100,7 @@ def build_graph(llm: LLM, sources: Sources, deadline_seconds: float | None = Non
     g.add_node("expand", partial(expand, sources=sources))
     g.add_node("compute", compute)
     g.add_node("extract_claims", partial(extract_claims, llm=llm, sources=sources))
-    g.add_node("search", partial(search, sources=sources))
+    g.add_node("search", partial(search, sources=sources, deadline_seconds=deadline_seconds))
     g.add_node("judge", partial(judge, llm=llm))
     g.add_node("decide", partial(_decide, deadline_seconds=deadline_seconds))
     g.add_node("estimate", partial(estimate, llm=llm))
@@ -103,7 +111,7 @@ def build_graph(llm: LLM, sources: Sources, deadline_seconds: float | None = Non
     g.add_edge("expand", "compute")
     g.add_edge("compute", "extract_claims")
     g.add_conditional_edges("extract_claims", lambda s: "search" if s.get("pending") else "write", ["search", "write"])
-    g.add_conditional_edges("search", partial(_to_judges, deadline_seconds=deadline_seconds), ["judge"])
+    g.add_conditional_edges("search", partial(_to_judges, deadline_seconds=deadline_seconds), ["judge", "write"])
     g.add_edge("judge", "decide")
     g.add_conditional_edges("decide", partial(_after_decide, deadline_seconds=deadline_seconds),
                             ["search", "estimate", "write"])

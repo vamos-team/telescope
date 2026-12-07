@@ -1,7 +1,6 @@
 """그래프에 주입하는 자료 함수의 모양.
 
-표 카드는 retrieval MCP의 공시 표 조회로, 문서 검색은 retrieval `search_documents`·`get_document_table`로 채운다
-(`analysis/retrieval.py`, #497). 시험은 가짜 함수를 넣는다.
+실제 함수는 `analysis/retrieval.py`에 있다(공시 표 조회, 올린 자료 읽기, 공용 문서 조각 검색). 시험은 가짜 함수를 넣는다.
 """
 
 from collections.abc import Callable
@@ -12,8 +11,7 @@ from typing import Any, Literal
 from job_shell.jobs.pipeline import JobContext
 from pydantic import BaseModel, ConfigDict, Field
 
-# "공시"는 문서 검색이 찾은 DART 공시 본문·주석 조각이다(#497). 공시 표 셀 줄도 출처가 "공시"다
-DocSourceName = Literal["공시", "IR", "AR", "뉴스", "사내 자료"]
+DocSourceName = Literal["IR", "AR", "뉴스", "사내 자료"]
 
 
 class CardSkipped(Exception):
@@ -22,6 +20,10 @@ class CardSkipped(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+class SearchDeadlineExceeded(TimeoutError):
+    """재검색이 남은 시간 예산을 넘겨 멈췄을 때 던진다."""
 
 
 class TableCell(BaseModel):
@@ -80,7 +82,8 @@ class Chunk(BaseModel):
 
     document_version_id: str = Field(min_length=1)
     title: str = Field(min_length=1)
-    source: DocSourceName
+    # 공시 원문·잠정실적 조각은 "공시"다. 충분 판정의 공시 숫자는 표 셀만 센다(judge.sufficient)
+    source: Literal["공시", "IR", "AR", "뉴스", "사내 자료"]
     company: str | None = None
     text: str = Field(min_length=1)
     published_date: date
@@ -91,8 +94,9 @@ class Chunk(BaseModel):
 TableSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], list[TableCell]]
 # (ctx, 허용 문서 한 건, 문서 카드) → 문서 내용. 찾지 못하면 None, 사유가 있으면 CardSkipped
 DocCardSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], DocInfo | None]
-# (ctx, 검색어, 허용 문서 버전 ID 목록(1개 이상), 주장 회사(캔버스 이름, 없으면 None)) → 조각 목록
-SearchSource = Callable[[JobContext, str, list[str], str | None], list[Chunk]]
+# (ctx, 검색어, 주장 회사, 문서 버전 ID 목록[, timeout=...]) → 조각 목록.
+# 목록이 None이면 허용된 공용 문서 전체, 있으면 그 문서들로 좁힌다. timeout은 재검색 시 남은 시간 예산(초)이다
+SearchSource = Callable[..., list[Chunk]]
 # (ctx, build_chart 인자 {kind, company, period, basis, unit}) → ChartSpec v1(snake_case, docs/ai/visualization.md 3장).
 # 그릴 수 없는 패널이면 CardSkipped
 ChartSource = Callable[[JobContext, dict[str, str]], dict[str, Any]]
@@ -106,7 +110,5 @@ class Sources:
     # 개념 태그 목록 [{"tag": "dep", "name": "감가상각비"}, ...]. 계정은 retrieval METRICS ID(D29), 주제 태그는 P8
     tags: tuple[dict[str, str], ...]
     companies: tuple[str, ...] = ("SKT", "KT", "LGU+", "SKB")
-    # 자료 함수가 비어 있는 등 결과에 늘 남길 경고. expand가 meta.warnings에 넣는다
-    notices: tuple[str, ...] = ()
     # 대시보드 카드 자료 함수. 없으면 대시보드 카드를 DASH_NOT_SUPPORTED로 건너뛴다
     charts: ChartSource | None = None

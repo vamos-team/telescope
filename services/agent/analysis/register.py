@@ -2,7 +2,6 @@
 
 agent 서버의 `PIPELINE_ENTRYPOINT`는 하나라서 질문 생성과 검토가 한 등록 함수를 쓴다(#357).
 설정이 틀리면 첫 작업이 아니라 서버를 켤 때, 어느 변수인지 밝혀 실패한다.
-문서 검색(#497)은 질문 생성과 같은 retrieval 주소와 모델 서빙(`MODEL_SERVER_URL`, 검색어 임베딩)을 쓴다.
 
 | 변수 | 기본 | 뜻 |
 |---|---|---|
@@ -28,11 +27,13 @@ from analysis.retrieval import (
     METRIC_TAGS,
     RetrievalClient,
     chart_source,
-    document_search_source,
+    document_search,
     filing_table_source,
     uploaded_document_source,
 )
 from analysis.sources import Sources
+from prediction.embed import QueryEmbedder
+from prediction.model_client import ModelServerClient
 
 log = logging.getLogger(__name__)
 
@@ -94,22 +95,19 @@ def with_message(llm: LLM, message: str) -> LLM:
     return call
 
 
-def register(registry: PipelineRegistry) -> None:
+def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) -> None:
+    """embedder: 질문 생성과 같은 인스턴스를 넘기면 임베딩 모델을 한 번만 올린다."""
     llm_timeout = _number("ANALYSIS_LLM_TIMEOUT_SECONDS", DEFAULT_LLM_TIMEOUT_SECONDS)
     deadline = _number("ANALYSIS_DEADLINE_SECONDS", DEFAULT_DEADLINE_SECONDS)
     concurrency = int(_number("ANALYSIS_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY, integer=True))
     check_deadline(deadline, llm_timeout, _number("ANALYSIS_TIMEOUT_SECONDS", JOB_TIMEOUT_SECONDS))
 
-    from prediction.embed import QueryEmbedder
-    from prediction.model_client import ModelServerClient
-
     client = RetrievalClient.from_env()
     llm = analysis_llm_from_env(llm_timeout)
-    encoder = QueryEmbedder(ModelServerClient.from_env())
     sources = Sources(
         tables=filing_table_source(client),
         doc_card=uploaded_document_source(client),
-        search=document_search_source(client, encoder),
+        search=document_search(client, embedder or QueryEmbedder(ModelServerClient.from_env())),
         tags=METRIC_TAGS,
         charts=chart_source(client),
     )

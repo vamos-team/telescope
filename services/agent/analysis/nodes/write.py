@@ -10,7 +10,7 @@ from analysis.nodes.compute import MOVES_TITLE
 from analysis.nodes.search import near_cards
 from analysis.state import AnalysisState
 
-NO_CLAIMS_TEXT = "검토할 주장이 없습니다. 의견 메모나 IR · 뉴스 카드를 올리면 주장으로 검토합니다."
+NO_CLAIMS_TEXT = "검토할 주장이 없습니다. 의견 메모나 올린 자료 카드를 올리면 주장으로 검토합니다."
 
 
 class OverallOut(BaseModel):

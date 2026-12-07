@@ -9,27 +9,32 @@
 - 표를 찾지 못하면(`TABLE_NOT_FOUND`, `TABLE_GONE`) 카드를 건너뛴다. 그 밖의 오류는 작업 실패다. 다른 판이나 다른
   표로 대신 찾지 않는다.
 - 대시보드 카드는 `build_chart`로 패널을 다시 계산한다(#454). 숫자는 retrieval이 계산한 값만 쓴다.
-- 문서 카드는 올린 자료만 `read_uploaded_document`로 읽는다(api-spec 3.7). 준비 결과가 없거나 공용 문서면 카드를 건너뛴다.
-- 문서 검색은 `search_documents`(api-spec 3.5)로 허용 공용 문서(IR·공시 본문·뉴스)에서 찾고, 조각에 걸린 원문 표는
-  `get_document_table`(3.6)로 열어 열 이름·단위를 붙인 글로 잇는다(#497). 검색어 벡터는 판의 임베딩 모델
-  (`ctx.data_version.embed`)로 agent가 만든다. 공용 문서가 허용되지 않았거나 모델이 없으면 검색하지 않는다(폴백 없음).
+- 문서 카드는 올린 자료만 `read_uploaded_document`로 읽는다(api-spec 3.7). 준비 결과가 없으면 카드를 건너뛴다.
+  공용 문서 카드는 expand가 검색 범위 카드로 따로 다룬다.
+- 문서 검색은 `search_documents`로 허용된 공용 문서 조각을 찾는다. 질의 임베딩은 예측과 같은 `QueryEmbedder`다.
+  조각에 걸린 원문 표는 `get_document_table`로 열어 열 이름·단위를 붙인 글로 잇는다(#497).
 - 계정 태그는 retrieval `METRICS` ID다(`docs/frontend/canvas-cards.md` D29).
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import logging
 import os
+import time
+import urllib.error
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
-from typing import Any, Protocol
+from types import MappingProxyType
+from typing import Any
 
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from job_shell.jobs.pipeline import JobContext, PipelineError
-from prediction.sources import is_table_text, table_rows
 
 from analysis.sources import (
     CardSkipped,
@@ -38,32 +43,40 @@ from analysis.sources import (
     DocCardSource,
     DocFigure,
     DocInfo,
+    SearchDeadlineExceeded,
     SearchSource,
     TableCell,
     TableSource,
 )
+from prediction.embed import QueryEmbedder
+from prediction.model_client import EMBED_TIMEOUT
+from prediction.sources import is_table_text, table_rows
+
+log = logging.getLogger(__name__)
 
 FAILED_MESSAGE = "재무 자료 조회에 실패했습니다."
-SEARCH_FAILED_MESSAGE = "문서 검색에 실패했습니다."
 DOC_FAILED_MESSAGE = "올린 자료 조회에 실패했습니다."
 SKIP_CODES = ("TABLE_NOT_FOUND", "TABLE_GONE")
 # 올린 자료에서 카드만 건너뛸 오류. 저장소 연결 실패(UPLOAD_STORE_UNAVAILABLE) 등 그 밖의 오류는 작업 실패다
 DOC_SKIP_CODES = ("UPLOAD_NOT_READY", "UPLOAD_INVALID", "DOCUMENT_NOT_ALLOWED")
 TIMEOUT_SECONDS = 60.0  # 질문 생성 클라이언트와 같은 기본값
+SEARCH_FAILED = "문서 검색에 실패했습니다."
+SEARCH_TOP_K = 8  # 질문 생성과 같다
+# 캔버스 회사 이름 → DART 고유번호(retrieval `stores/companies.py`). SKB는 넣지 않는다: SKB 주장은 SKT 값도
+# 근거로 보므로(company_ok) 회사로 좁히지 않고, 다른 회사 조각은 sameCompany 플래그가 막는다
+CORP_CODES = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363"}
+# 조각 doc_type → 근거 줄 출처. 공시 원문·잠정실적도 "공시"지만 충분 판정의 공시 숫자로는 세지 않는다(judge.sufficient)
+DOC_SOURCE = {"IR": "IR", "DART": "공시", "PRELIM": "공시"}
+DOC_KIND = {"IR": "IR 자료", "DART": "공시 원문", "PRELIM": "잠정실적"}
+# 조각에 걸린 원문 표(#497). 검색 한 번에 앞에서부터 이만큼 열고, 표마다 이만큼 행을 읽는다
+MAX_TABLES_PER_SEARCH = 3
+MAX_TABLE_ROWS = 40
+MAX_TABLE_TEXT = 800
+# 표를 찾지 못하거나 허용 범위 밖이면 그 표만 건너뛴다. 그 밖의 오류는 검색 실패다
+DOC_TABLE_SKIP_CODES = ("TABLE_NOT_FOUND", "DOCUMENT_NOT_ALLOWED")
 
 # retrieval 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
-COMPANY = {"SK브로드밴드": "SKB", "SK텔레콤": "SKT", "LG유플러스": "LGU+"}
-# 캔버스 회사 이름 → 문서 검색의 회사 거르기(DART 고유번호). SKB 주장은 SKT 자료도 근거라(company_ok) 거르지 않는다
-SEARCH_CORP_CODE = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363"}
-# 적재의 doc_type → 근거 출처. 모르는 종류는 쓰지 않는다
-DOC_TYPE_SOURCE = {"IR": "IR", "DART": "공시", "PRELIM": "공시", "NEWS": "뉴스"}
-DOC_TYPE_TITLE = {"IR": "IR 자료", "DART": "공시", "PRELIM": "잠정실적 공시", "NEWS": "뉴스"}
-# 표를 찾지 못하거나 허용 범위 밖이면 그 표만 건너뛴다. 그 밖의 오류는 작업 실패다
-DOC_TABLE_SKIP_CODES = ("TABLE_NOT_FOUND", "DOCUMENT_NOT_ALLOWED")
-SEARCH_TOP_K = 8
-MAX_TABLES_PER_QUERY = 3
-MAX_TABLE_ROWS = 40
-MAX_CHUNK_TEXT = 800
+COMPANY = {"SK브로드밴드": "SKB"}
 BASIS = {"consolidated": "연결", "separate": "별도"}
 _QUARTER_END = {(3, 31): 1, (6, 30): 2, (9, 30): 3, (12, 31): 4}
 
@@ -139,15 +152,23 @@ class RetrievalClient:
         timeout = float(os.environ.get("RETRIEVAL_TIMEOUT_SECONDS") or TIMEOUT_SECONDS)
         return cls(f"{base.rstrip('/')}/mcp", key, timeout=timeout)
 
-    def call(self, ctx: JobContext, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    def call(
+        self, ctx: JobContext, tool: str, args: dict[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
         """도구 하나를 부르고 구조화된 응답을 돌려준다. 도구 오류는 RetrievalError다."""
+        eff_timeout = self.timeout if timeout is None else min(self.timeout, timeout)
+        if eff_timeout <= 0:
+            raise TimeoutError("남은 시간 예산을 넘겼습니다.")
         target = self._connect(scope_headers(ctx, self.api_key))
-        return asyncio.run(self._call(target, tool, args))
+        return asyncio.run(self._call(target, tool, args, eff_timeout))
 
-    async def _call(self, target: Any, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _call(self, target: Any, tool: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
+        async def _run() -> Any:
+            async with Client(target, timeout=timeout) as client:
+                return await client.call_tool(tool, args)
+
         try:
-            async with Client(target, timeout=self.timeout) as client:
-                result = await client.call_tool(tool, args)
+            result = await asyncio.wait_for(_run(), timeout=timeout)
         except ToolError as e:
             raise _retrieval_error(str(e)) from None
         if not isinstance(result.structured_content, dict):
@@ -231,14 +252,11 @@ def _period(col: dict[str, Any]) -> tuple[str | None, int | None]:
 def uploaded_document_source(client: RetrievalClient) -> DocCardSource:
     """문서 카드 자료 함수(`Sources.doc_card`). 올린 자료의 준비 결과를 `read_uploaded_document`로 읽는다.
 
-    - 공용 문서(`doc_version`이 있음)는 이 도구로 읽지 않는다. 공용 문서 요약 경로(설계 문서 P7)가 정해질 때까지 건너뛴다.
     - 준비 결과의 제목·회사는 응답에 없어 허용 문서에서 가져온다. 제목은 요청에 없어(#134 댓글) 문서 번호로 만든다.
     - 발행일은 허용 문서의 값을 쓴다(expand). 응답의 발행일은 retrieval이 기준 시점과 견줬다.
     """
 
     def doc_card(ctx: JobContext, doc: dict[str, Any], card: dict[str, Any]) -> DocInfo | None:
-        if doc.get("doc_version"):
-            raise CardSkipped("PUBLIC_DOC_NOT_SUPPORTED")
         try:
             body = client.call(ctx, "read_uploaded_document", {"document_version_id": doc["document_version_id"]})
         except RetrievalError as e:
@@ -289,71 +307,141 @@ def chart_source(client: RetrievalClient) -> ChartSource:
     return charts
 
 
-def no_search(ctx: JobContext, query: str, allowed: list[str], company: str | None = None) -> list:
-    """빈 문서 검색 자료 함수. 시험과 문서 검색을 쓰지 않는 구성에서 쓴다. 등록(register)은 document_search_source를 쓴다."""
-    return []
+def _accepts_timeout(fn: Any) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "timeout" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
 
 
-NO_SEARCH_WARNING = "문서 검색을 연결하지 않아 캔버스 카드만 근거로 썼습니다."
+def _is_timeout(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, TimeoutError):
+            return True
+        if isinstance(cur, urllib.error.URLError) and isinstance(cur.reason, TimeoutError):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
 
 
-class QueryEncoder(Protocol):
-    """검색어 벡터를 만드는 쪽의 모양. `prediction.embed.QueryEmbedder`가 이 모양이다."""
+def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchSource:
+    """문서 검색 자료 함수(`Sources.search`). 허용된 공용 문서 조각을 `search_documents`로 찾는다.
 
-    def encode(self, embed: str, texts: list[str]) -> list[list[float]]: ...
-
-
-def document_search_source(client: RetrievalClient, encoder: QueryEncoder) -> SearchSource:
-    """문서 검색 자료 함수(`Sources.search`, #497). 허용 공용 문서에서 검색어와 가까운 조각을 찾는다.
-
-    - 범위(허용 문서 키·기준 시점·판·임베딩 모델)는 연결 헤더로만 정한다. 결과가 비어도 다른 범위로 다시 찾지 않는다.
-    - 공용 문서가 허용되지 않았거나(`ctx.allowed_document_keys`가 빔) 판의 임베딩 모델이 없으면 검색하지 않는다.
-    - 조각에 걸린 원문 표는 앞에서부터 `MAX_TABLES_PER_QUERY`개까지 열어, 행마다 열 이름·단위를 붙인 글을 잇는다.
-      표만 담은 조각은 그 글로 바꾼다. 숫자 판단은 이 글을 근거로 코드(verify·estimate)가 한다.
+    - 허용 공용 문서가 없거나 판에 임베딩 모델이 없으면 부르지 않는다(경고는 expand가 남긴다). 다른 범위로 되돌리지 않는다.
+    - versions가 있으면 허용 keys를 그 부분집합으로 줄인 ctx로 범위 헤더를 만든다. 줄이기만 하므로 범위 강제는 그대로다.
+      사용자가 이은 문서라 회사로 다시 거르지 않는다.
+    - timeout(재검색 남은 시간 예산)이 있으면 임베딩·MCP 호출 전에 확인하고 각 호출 제한 시간에도 반영한다.
+      예산 소진으로 멈추면 SearchDeadlineExceeded를 던져 기존 판정으로 마무리하게 한다.
+    - 그 밖의 임베딩·retrieval 오류는 모두 작업 실패다.
     """
-    def search(ctx: JobContext, query: str, allowed: list[str], company: str | None = None) -> list[Chunk]:
+    embed_with_timeout = _accepts_timeout(embedder.encode)
+    call_with_timeout = _accepts_timeout(client.call)
+
+    def search(
+        ctx: JobContext,
+        query: str,
+        company: str | None,
+        versions: list[str] | None,
+        *,
+        timeout: float | None = None,
+    ) -> list[Chunk]:
+        keys = ctx.allowed_document_keys
+        if versions is not None:
+            keys = {v: keys[v] for v in versions if v in keys}
         dv = ctx.data_version
-        if not ctx.allowed_document_keys or dv is None or not dv.embed or not query.strip():
+        if not keys or dv is None or not dv.embed:
             return []
+        deadline_at = None if timeout is None else time.monotonic() + timeout
+        embed_rem: float | None = None
+        if deadline_at is not None:
+            embed_rem = deadline_at - time.monotonic()
+            if embed_rem <= 0:
+                raise SearchDeadlineExceeded()
         try:
-            vector = encoder.encode(dv.embed, [query])[0]
-        except Exception as e:  # 모델 서빙 연결 실패 등
-            raise PipelineError(SEARCH_FAILED_MESSAGE) from e
-        args: dict[str, Any] = {"query_embedding": vector, "top_k": SEARCH_TOP_K}
-        if company in SEARCH_CORP_CODE:
-            args["corp_code"] = SEARCH_CORP_CODE[company]
-        hits = _call_or_fail(client, ctx, "search_documents", args).get("hits") or []
-
-        tables: dict[str, dict[str, Any]] = {}
-        for tid in list(dict.fromkeys(t for h in hits for t in h.get("table_ids") or []))[:MAX_TABLES_PER_QUERY]:
-            try:
-                tables[tid] = client.call(ctx, "get_document_table", {"table_id": tid, "max_rows": MAX_TABLE_ROWS})
-            except RetrievalError as e:
-                if e.code in DOC_TABLE_SKIP_CODES:
-                    continue
-                raise PipelineError(SEARCH_FAILED_MESSAGE) from e
-            except Exception as e:  # 연결 실패, 시간 초과
-                raise PipelineError(SEARCH_FAILED_MESSAGE) from e
-
-        out: list[Chunk] = []
-        for h in hits:
-            chunk = hit_chunk(h, [tables[t] for t in h.get("table_ids") or [] if t in tables])
-            if chunk is not None:
-                out.append(chunk)
-        return out
+            if embed_rem is not None and embed_with_timeout:
+                vec = embedder.encode(dv.embed, [query], timeout=embed_rem)[0]
+            else:
+                vec = embedder.encode(dv.embed, [query])[0]
+        except Exception as e:
+            if deadline_at is not None and (
+                isinstance(e, SearchDeadlineExceeded)
+                or (_is_timeout(e) and ((embed_rem is not None and embed_rem < EMBED_TIMEOUT) or time.monotonic() >= deadline_at))
+            ):
+                raise SearchDeadlineExceeded() from e
+            log.exception("검색어 임베딩 실패(작업 %s)", ctx.job_id)
+            raise PipelineError(SEARCH_FAILED) from e
+        args: dict[str, Any] = {"query_embedding": vec, "top_k": SEARCH_TOP_K}
+        scoped = ctx
+        if versions is not None:
+            scoped = replace(ctx, allowed_document_keys=MappingProxyType(keys))
+        elif company in CORP_CODES:
+            args["corp_code"] = CORP_CODES[company]
+        call_rem: float | None = None
+        if deadline_at is not None:
+            call_rem = deadline_at - time.monotonic()
+            if call_rem <= 0:
+                raise SearchDeadlineExceeded()
+        try:
+            if call_rem is not None and call_with_timeout:
+                body = client.call(scoped, "search_documents", args, timeout=call_rem)
+            else:
+                body = client.call(scoped, "search_documents", args)
+            raw_hits = body.get("hits")
+            if not isinstance(raw_hits, list):
+                raise ValueError("search_documents 응답에 hits 목록이 없습니다.")
+            tables = _open_tables(client, scoped, raw_hits, deadline_at, call_with_timeout)
+            return [c for h in raw_hits
+                    if (c := hit_chunk(h, [tables[t] for t in _table_ids(h) if t in tables]))]
+        except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 응답 계약 위반, 연결 실패, 시간 초과
+            client_timeout = getattr(client, "timeout", TIMEOUT_SECONDS)
+            if deadline_at is not None and (
+                isinstance(e, SearchDeadlineExceeded)
+                or (_is_timeout(e) and ((call_rem is not None and call_rem < client_timeout) or time.monotonic() >= deadline_at))
+            ):
+                raise SearchDeadlineExceeded() from e
+            log.warning("문서 검색 실패(작업 %s): %s", ctx.job_id, e)
+            raise PipelineError(SEARCH_FAILED) from e
 
     return search
 
 
-def _call_or_fail(client: RetrievalClient, ctx: JobContext, tool: str, args: dict[str, Any]) -> dict[str, Any]:
-    try:
-        return client.call(ctx, tool, args)
-    except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 연결 실패, 시간 초과
-        raise PipelineError(SEARCH_FAILED_MESSAGE) from e
+def _table_ids(hit: Any) -> list[str]:
+    ids = hit.get("table_ids") if isinstance(hit, dict) else None
+    return [t for t in ids if isinstance(t, str) and t] if isinstance(ids, list) else []
+
+
+def _open_tables(client: RetrievalClient, ctx: JobContext, hits: list[Any], deadline_at: float | None,
+                 with_timeout: bool) -> dict[str, dict[str, Any]]:
+    """조각에 걸린 원문 표를 `get_document_table`(api-spec 3.6)로 연다(#497). 검색 범위와 같은 ctx로 부른다.
+
+    표는 근거 글을 보태는 것이라, 재검색 시간 예산이 다 되면 남은 표를 열지 않고 멈춘다(작업 실패가 아니다).
+    없는 표·허용 범위 밖 표는 건너뛴다. 그 밖의 오류는 부르는 쪽이 검색 실패로 바꾼다.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for tid in list(dict.fromkeys(t for h in hits if isinstance(h, dict) and h.get("doc_type") in DOC_SOURCE
+                                  for t in _table_ids(h)))[:MAX_TABLES_PER_SEARCH]:
+        args = {"table_id": tid, "max_rows": MAX_TABLE_ROWS}
+        try:
+            if deadline_at is not None:
+                rem = deadline_at - time.monotonic()
+                if rem <= 0:
+                    break
+                out[tid] = client.call(ctx, "get_document_table", args, timeout=rem) if with_timeout \
+                    else client.call(ctx, "get_document_table", args)
+            else:
+                out[tid] = client.call(ctx, "get_document_table", args)
+        except RetrievalError as e:
+            if e.code not in DOC_TABLE_SKIP_CODES:
+                raise
+    return out
 
 
 def table_text(table: dict[str, Any]) -> str:
-    """원문 표 → "표 {제목}: 행 열 값단위, …; 행 …". 값은 표 글자 그대로이고 단위만 붙인다."""
+    """원문 표 → "표 {제목}: 행 열 값단위, …; 행 …". 값은 표 글자 그대로이고 열 이름과 단위만 붙인다(#497)."""
     body = "; ".join(r.cite_text for r in table_rows(table))
     if not body:
         return ""
@@ -361,23 +449,22 @@ def table_text(table: dict[str, Any]) -> str:
     return f"표 {title}: {body}" if title else f"표: {body}"
 
 
-def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]]) -> Chunk | None:
-    """`search_documents` 조각 하나 → `Chunk`. 모르는 문서 종류, 발행일·cite가 없는 조각은 None이다."""
-    doc_type = hit.get("doc_type") or ""
-    source = DOC_TYPE_SOURCE.get(doc_type)
-    vid = str(hit.get("document_version_id") or "")
-    if source is None or not vid or not hit.get("published_date"):
+def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]] | None = None) -> Chunk | None:
+    """`search_documents` hit(api-spec 3.5) → 조각. 모르는 종류(뉴스 등)나 빈 글은 None.
+
+    tables는 이 조각에 걸린 원문 표다(#497). 열 이름·단위를 붙인 표 글을 잇고, 표만 담은 조각(행을 " | "로 이은 글)은
+    그 표 글로 바꾼다. 숫자가 어느 기간·단위인지 남아야 판정과 분해추정이 쓸 수 있다.
+    """
+    if not isinstance(hit, dict):
+        raise ValueError("search_documents hit 형식이 잘못되었습니다.")
+    doc_type = hit.get("doc_type")
+    if doc_type not in DOC_SOURCE or not (hit.get("text") or "").strip():
         return None
-    text = " ".join((hit.get("text") or "").split())
-    table_texts = [t for t in (table_text(tb) for tb in tables) if t]
-    if table_texts:
-        text = " … ".join(table_texts) if is_table_text(hit) else " … ".join([text, *table_texts])
-    text = text[:MAX_CHUNK_TEXT].strip()
-    if not text:
-        return None
-    company = hit.get("company")
-    company = COMPANY.get(company, company) if company else None
-    section = " ".join(str(hit.get("section") or "").split())
-    head = " ".join(x for x in (company, hit.get("period"), DOC_TYPE_TITLE[doc_type]) if x)
-    return Chunk(document_version_id=vid, title=f"{head} · {section}" if section else head, source=source,
-                 company=company, text=text, published_date=date.fromisoformat(hit["published_date"]))
+    text = hit["text"]
+    extra = [t for t in (table_text(tb) for tb in tables or []) if t]
+    if extra:
+        joined = " … ".join(extra)[:MAX_TABLE_TEXT]
+        text = joined if is_table_text(hit) else f"{text} … {joined}"
+    title = " ".join(filter(None, [hit.get("company"), DOC_KIND[doc_type], hit.get("period")]))
+    return Chunk(document_version_id=hit["document_version_id"], title=title, source=DOC_SOURCE[doc_type],
+                 company=hit.get("company"), text=text, published_date=date.fromisoformat(hit["published_date"]))

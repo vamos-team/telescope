@@ -57,4 +57,4 @@ def register(registry: PipelineRegistry) -> None:
     log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 기본 대상 %s", backend, default_target.stock_name)
 
     # agent 서버의 등록 함수는 하나라 검토도 여기서 붙인다(#357)
-    register_analysis(registry)
+    register_analysis(registry, embedder)  # 모델 서빙 클라이언트를 함께 쓰게 같은 임베더를 넘긴다

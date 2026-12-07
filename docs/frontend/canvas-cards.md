@@ -140,9 +140,9 @@ flowchart LR
 
 | 세부 종류 (`kind`) | 내용 | 데이터 | 상태 |
 |---|---|---|---|
-| `dart` | DART 공시 원문(사업·분기·반기보고서) | 적재 `loaders/dart_documents.py` → `GET /api/v1/documents` (#366) | 서버 모드 연결(#382·#400). 캔버스 카드는 원문 첫 문장으로 접어 둠(아래 참고). `documentKey`(#399) 접수번호가 있으면 `재무제표 보기`로 공시 표를 엶(연결 → 별도 순) |
-| `ir` | 회사 IR 자료(실적발표 등) | 수집 `collectors/ir_notice.py`·`ir_pdf.py` → 적재 `loaders/ir_documents.py` | 서버 모드 연결(#382·#400). 태그는 빈 목록(`tags: []`) |
-| `prelim` | 잠정실적 공시 | 적재 `loaders/repair.py` → `GET /api/v1/documents` (#366) | 서버 모드 연결(#382·#400). 캔버스 카드는 원문 첫 문장으로 접어 둠(아래 참고) |
+| `dart` | DART 공시 원문(사업·분기·반기보고서) | 적재 `loaders/dart_documents.py` → `GET /api/v1/documents` (#366) | 서버 모드 연결(#382·#400). 캔버스 카드는 원문 첫 문장으로 접어 둠(아래 참고). `documentKey`(#399) 접수번호가 있으면 `재무제표 보기`로 공시 표를 엶(연결 → 별도 순). 검토에서는 검색 범위 카드로 씀(이어진 주장은 이 문서로 좁혀 찾음, #450) |
+| `ir` | 회사 IR 자료(실적발표 등) | 수집 `collectors/ir_notice.py`·`ir_pdf.py` → 적재 `loaders/ir_documents.py` | 서버 모드 연결(#382·#400). 태그는 빈 목록(`tags: []`). 검토에서는 검색 범위 카드로 씀(이어진 주장은 이 문서로 좁혀 찾음, #450) |
+| `prelim` | 잠정실적 공시 | 적재 `loaders/repair.py` → `GET /api/v1/documents` (#366) | 서버 모드 연결(#382·#400). 캔버스 카드는 원문 첫 문장으로 접어 둠(아래 참고). 검토에서는 검색 범위 카드로 씀(이어진 주장은 이 문서로 좁혀 찾음, #450) |
 | `ar` | 애널리스트 리포트(쟁점 요약) | 수집 `collectors/naver_research.py` | 수집 코드 있음(서버 미적재) |
 | `news` | 뉴스 기사 | **수집기 없음** (#322) | 화면 목업(`local/news.json`)만 |
 | `internal` | 사용자가 올린 사내 자료(예산안 등) | 업로드 → 자료 준비 작업(요약·수치·태그) | 서버 모드 업로드 동작(#150) |
