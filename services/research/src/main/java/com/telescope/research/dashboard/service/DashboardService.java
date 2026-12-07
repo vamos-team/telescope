@@ -62,7 +62,7 @@ public class DashboardService {
     /**
      * 쓸 수 있는 계정 키 목록(#540). 키 사전은 retrieval에만 있어 그대로 전달한다(판과 상관없다).
      *
-     * @throws BusinessException retrieval에서 받지 못하면 {@code F002}
+     * @throws BusinessException retrieval에서 받지 못하면 {@code F002}, 내부 인증 실패는 {@code C999}
      */
     public List<MetricKeyResponse> metricKeys() {
         return retrieval.metricKeys();

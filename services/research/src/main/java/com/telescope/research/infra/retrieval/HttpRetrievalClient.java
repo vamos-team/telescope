@@ -161,6 +161,7 @@ public class HttpRetrievalClient implements RetrievalClient {
     /**
      * 계정 키 목록(#540). retrieval 계약: {@code GET /internal/v1/financials/metrics/keys} →
      * {@code { keys: [{ id, name, kind, quarterly, separateFor }] }}. 모양이 틀리거나 받지 못하면 {@code F002}.
+     * 내부 인증 실패는 다른 retrieval 조회와 같이 설정 오류라 {@code C999}다(api-spec 6.1).
      */
     @Override
     public List<MetricKeyResponse> metricKeys() {
@@ -168,7 +169,8 @@ public class HttpRetrievalClient implements RetrievalClient {
                 .accept(MediaType.APPLICATION_JSON).retrieve().body(MetricKeysResponse.class), null);
         if (result.keys() == null || result.keys().isEmpty()
                 || result.keys().stream().anyMatch(k -> k == null || k.id() == null || k.id().isBlank()
-                || k.name() == null || k.kind() == null)) {
+                || k.name() == null || k.kind() == null
+                || (k.separateFor() != null && k.separateFor().stream().anyMatch(c -> c == null || c.isBlank())))) {
             throw unavailable();
         }
         return result.keys().stream().map(k -> new MetricKeyResponse(k.id(), k.name(), k.kind(), k.quarterly(),

@@ -226,7 +226,7 @@ retrieval은 CPU 0.5코어, 메모리 1Gi이고 DuckDB 메모리 한도는 판�
 
 - `METRICS`의 순서 그대로, 모든 키를 싣는다(`kind: none`도 포함해 클라이언트가 값이 오지 않는 키를 알게 한다).
 - `separateFor`는 회사 표시 이름(`SKT` 등)으로 준다(고유번호가 아니라 `companies` 쿼리에 그대로 쓸 수 있게).
-- research는 목록이 비었거나 `id`·`name`·`kind`가 없으면 `F002`로 본다. 모르는 필드(`aliases` 등)는 무시한다.
+- research는 목록이 비었거나 `id`·`name`·`kind`가 없거나 `separateFor`에 빈 값이 있으면 `F002`로 본다. 모르는 필드(`aliases` 등)는 무시한다. 내부 인증 실패(`401`)는 다른 retrieval 조회와 같이 `500 C999`다(설정 오류).
 - 이 경로가 생기기 전에는 retrieval이 `404`를 주고 research는 `503 F002`를 돌려준다.
 
 ## 후속·보류
