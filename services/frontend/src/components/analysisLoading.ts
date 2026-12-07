@@ -39,6 +39,11 @@ export interface ReviewResume {
   jobId: number;
   analysisId: number;
   jobDone: boolean;
+  /** 첫 POST /analyses 시점의 캔버스 스냅샷 메타데이터(재개 시 현재 캔버스 서명으로 덮어쓰지 않게) */
+  sig: string;
+  cards: number;
+  quarter: string;
+  base?: string;
 }
 
 export interface QuestionsResume {
@@ -56,4 +61,35 @@ export function matchesFailedSession(failed: FailedAnalysisAction | null, curren
   if (failed.kind === "questions") return failed.sessionId === currentSessionId;
   if (failed.mode === "update") return failed.sessionId !== null && failed.sessionId === currentSessionId;
   return true;
+}
+
+/** 재시도 버튼이 실제로 실행 가능한지(클릭 시 무반응 방지)와 차단 안내 문구를 계산한다. */
+export function retryAvailability(
+  failed: FailedAnalysisAction | null,
+  ctx: {
+    currentSessionId: string | null;
+    doing: boolean;
+    hasCards: boolean;
+    hasQuestions: boolean;
+    stale: boolean;
+    canAsk: boolean;
+    canQuestion: boolean;
+  },
+): { enabled: boolean; reason: string } {
+  if (!failed || ctx.doing || !matchesFailedSession(failed, ctx.currentSessionId)) {
+    return { enabled: false, reason: "" };
+  }
+  if (failed.kind === "review") {
+    return { enabled: !!failed.resume || ctx.hasCards, reason: "" };
+  }
+  if (ctx.hasQuestions || !ctx.canAsk || !ctx.canQuestion) {
+    return { enabled: false, reason: "" };
+  }
+  if (!failed.resume && ctx.stale) {
+    return {
+      enabled: false,
+      reason: "캔버스가 변경되어 바로 다시 질문할 수 없어요. 먼저 업데이트하거나 새로 분석한 뒤 질문해 주세요.",
+    };
+  }
+  return { enabled: true, reason: "" };
 }

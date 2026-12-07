@@ -2044,6 +2044,7 @@ svg.dchart .hl-donut{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--t-strong
 
 /* 분석 화면 스켈레톤 */
 .askel{display:grid;gap:24px;margin-top:24px}
+.askel-body{display:grid;gap:24px}
 .askel-status{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--r-md);
   background:var(--side);border:1px solid var(--line);font-size:13.5px;color:var(--t-sub)}
 .askel-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--primary);animation:pulse 1.2s ease-in-out infinite}

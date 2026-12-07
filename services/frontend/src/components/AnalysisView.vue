@@ -10,12 +10,13 @@ import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
 import { ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
 import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
-import { normalizeReview } from "../sync/analysisSessions";
+import { normalizeReview, quarterOfAsOf } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
 import AnalysisSkeleton from "./AnalysisSkeleton.vue";
 import {
   analysisLoadingMessage,
   matchesFailedSession,
+  retryAvailability,
   type AnalysisJobState,
   type FailedAnalysisAction,
   type QuestionsResume,
@@ -56,6 +57,19 @@ const visibleActionError = computed(() => {
   if (lastFailedAction.value && !canRetryFailed.value) return "";
   return actionError.value;
 });
+const retryState = computed(() => retryAvailability(lastFailedAction.value, {
+  currentSessionId: curId.value,
+  doing: !!doing.value,
+  hasCards: cv.cards.length > 0,
+  hasQuestions: !!cur.value?.questions,
+  stale: stale.value,
+  canAsk: canAsk.value,
+  canQuestion: canQuestion.value,
+}));
+// aria-busy 바깥에 미리 마운트해 두는 상태 라이브 영역 문구(경과 초는 넣지 않아 1초마다 반복 낭독을 피함)
+const liveStatusText = computed(() =>
+  doing.value ? loadingMsg.value : listLoading.value ? "분석 목록을 불러오는 중…" : "",
+);
 const cur = computed<Session | null>(() => cv.analyses.find((s) => s.id === curId.value) ?? null);
 const rv = computed(() => doing.value ? live.value.review : cur.value?.review ?? null);
 const qs = computed(() => doing.value ? live.value.questions : cur.value?.questions ?? null);
@@ -110,7 +124,7 @@ watch(doing, (d) => {
 });
 function retryFailed() {
   const failed = lastFailedAction.value;
-  if (!failed || doing.value || !matchesFailedSession(failed, curId.value)) return;
+  if (!failed || !retryState.value.enabled) return;
   if (failed.kind === "questions") void ask(failed.resume);
   else void start(failed.mode, failed.userInput, failed.resume);
 }
@@ -138,7 +152,10 @@ async function start(mode: "new" | "update" = "new", userInput = "", resume?: Re
     if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
     if (!flushed) { doing.value = null; return; }  // 보내지 못한 조작이 남으면 sig를 기록하지 않고 멈춤 (안내는 cv.error)
   }
-  const sig = cv.sig, quarter = cv.pageQuarter;
+  const sig = resume?.sig ?? cv.sig;
+  const cardsCount = resume?.cards ?? cv.cards.length;
+  const quarter = resume?.quarter ?? cv.pageQuarter;
+  const baseLine = resume ? resume.base : target ? lineOf(target) : undefined;
   const staleRun = () => {
     const sameSession = mounted && sid === cv.sessionId;
     if (sameSession && sig === cv.sig && quarter === cv.pageQuarter) return false;
@@ -154,7 +171,15 @@ async function start(mode: "new" | "update" = "new", userInput = "", resume?: Re
     try {
       if (!startedJob) {
         const created = await startAnalysis(cv.canvasId, { userInput }, controller.signal);
-        startedJob = { jobId: created.jobId, analysisId: created.analysisId, jobDone: false };
+        startedJob = {
+          jobId: created.jobId,
+          analysisId: created.analysisId,
+          jobDone: false,
+          sig,
+          cards: cardsCount,
+          quarter,
+          base: baseLine,
+        };
       }
       if (!startedJob.jobDone) {
         const job = await waitJob(startedJob.jobId, controller.signal, (j) => {
@@ -176,11 +201,11 @@ async function start(mode: "new" | "update" = "new", userInput = "", resume?: Re
         id: "a" + String(res.id),
         serverId: String(res.id),
         asOfDate: res.asOfDate,
-        base: target ? lineOf(target) : undefined,
+        base: startedJob.base,
         at: res.createdAt || new Date().toISOString(),
-        sig,
-        cards: cv.cards.length,
-        quarter,
+        sig: startedJob.sig,
+        cards: startedJob.cards,
+        quarter: res.asOfDate ? quarterOfAsOf(res.asOfDate) : startedJob.quarter,
         review,
         questions: null,
         assume: res.assumptions ?? [],
@@ -448,6 +473,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
 
     <main class="abody">
+      <p class="sr" role="status" aria-live="polite" aria-atomic="true">{{ liveStatusText }}</p>
       <div v-if="stale || analysisInterrupted" class="stalebar" role="status">
         {{ analysisInterrupted ? '분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.' : '캔버스가 변경되었습니다.' }}
         <button v-if="cur" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="begin('update')">업데이트</button>
@@ -457,9 +483,10 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <div v-if="visibleActionError" class="stalebar" role="alert">
         {{ visibleActionError }}
         <button @click="actionError = ''; lastFailedAction = null">닫기</button>
-        <button v-if="canRetryFailed && lastFailedAction" :disabled="!!doing" @click="retryFailed">
+        <button v-if="canRetryFailed && lastFailedAction" :disabled="!retryState.enabled" @click="retryFailed">
           {{ lastFailedAction.kind === "questions" ? "다시 질문하기" : "다시 시도" }}
         </button>
+        <small v-if="retryState.reason" class="ai-notice-inline">{{ retryState.reason }}</small>
       </div>
 
       <AnalysisSkeleton v-if="!cur && !doing && listLoading" mode="list-body" />

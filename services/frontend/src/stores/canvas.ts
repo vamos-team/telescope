@@ -1393,10 +1393,29 @@ export const useCanvas = defineStore("canvas", {
         for (const m of shares.members) this.rememberPerson({ id: m.userId, name: m.name, dept: m.dept });
       } catch { /* 이름 없이 표시 */ }
     },
-    // 새로 분석하기 · 업데이트 모두 새 결과를 앞에 쌓는다 (업데이트는 base로 같은 세션의 새 버전)
+    // 새로 분석하기 · 업데이트 모두 새 결과를 앞에 쌓는다 (업데이트는 base로 같은 세션의 새 버전).
+    // 재접속으로 같은 서버 분석이 이미 들어왔다면 중복 추가하지 않고 기존 항목을 갱신하며 버전 묶음(base)을 보존한다.
     pushAnalysis(s: Session) {
-      this.analyses = [s, ...this.analyses];
-      const all = readA(); all[this.akey()] = [s, ...(all[this.akey()] ?? [])]; writeA(all);
+      const same = (x: Session) => x.id === s.id || (!!s.serverId && x.serverId === s.serverId);
+      const merge = (prev: Session): Session => ({
+        ...prev,
+        ...s,
+        base: s.base ?? prev.base,
+        questions: s.questions ?? prev.questions,
+        report: s.report ?? prev.report,
+        eval: s.eval ?? prev.eval,
+      });
+      const idx = this.analyses.findIndex(same);
+      this.analyses = idx >= 0
+        ? this.analyses.map((x, i) => (i === idx ? merge(x) : x))
+        : [s, ...this.analyses];
+      const all = readA();
+      const saved = all[this.akey()] ?? [];
+      const sidx = saved.findIndex(same);
+      all[this.akey()] = sidx >= 0
+        ? saved.map((x, i) => (i === sidx ? merge(x) : x))
+        : [s, ...saved];
+      writeA(all);
     },
     // 세션 지우기 = 내 목록에서 숨김. 결과(모든 버전)는 저장소에 그대로 둔다
     hideAnalysis(base: string) {

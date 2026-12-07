@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { analysisLoadingMessage, formatElapsed, matchesFailedSession } from "../analysisLoading";
+import { analysisLoadingMessage, formatElapsed, matchesFailedSession, retryAvailability } from "../analysisLoading";
 import { waitJob, type Job } from "../../sync/http";
 
 describe("analysisLoadingMessage", () => {
@@ -81,5 +81,38 @@ describe("matchesFailedSession", () => {
     expect(matchesFailedSession({ kind: "review", mode: "new", userInput: "", sessionId: null }, null)).toBe(true);
     expect(matchesFailedSession({ kind: "review", mode: "new", userInput: "", sessionId: null }, "a1")).toBe(true);
     expect(matchesFailedSession(null, "a1")).toBe(false);
+  });
+});
+
+describe("retryAvailability", () => {
+  const baseCtx = {
+    currentSessionId: "a1",
+    doing: false,
+    hasCards: true,
+    hasQuestions: false,
+    stale: false,
+    canAsk: true,
+    canQuestion: true,
+  };
+
+  it("질문 생성이 resume 없이 stale 상태면 비활성화하고 업데이트 안내를 돌려준다", () => {
+    const res = retryAvailability({ kind: "questions", sessionId: "a1" }, { ...baseCtx, stale: true });
+    expect(res.enabled).toBe(false);
+    expect(res.reason).toContain("업데이트");
+  });
+
+  it("질문 생성이 resume이 있으면 stale 상태여도 재개를 허용한다", () => {
+    const res = retryAvailability(
+      { kind: "questions", sessionId: "a1", resume: { jobId: 9, jobDone: false } },
+      { ...baseCtx, stale: true },
+    );
+    expect(res.enabled).toBe(true);
+    expect(res.reason).toBe("");
+  });
+
+  it("이미 질문이 붙었거나 권한·근거가 없으면 비활성화한다", () => {
+    expect(retryAvailability({ kind: "questions", sessionId: "a1" }, { ...baseCtx, hasQuestions: true }).enabled).toBe(false);
+    expect(retryAvailability({ kind: "questions", sessionId: "a1" }, { ...baseCtx, canAsk: false }).enabled).toBe(false);
+    expect(retryAvailability({ kind: "questions", sessionId: "a1" }, { ...baseCtx, canQuestion: false }).enabled).toBe(false);
   });
 });
