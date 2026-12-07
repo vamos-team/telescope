@@ -312,3 +312,8 @@ def test_search_news_needs_data_version(server) -> None:
 def test_search_news_unknown_company_is_invalid_query(server) -> None:
     body = _error(_run(_call(server, "search_news", {"corp_code": "삼성", "keywords": ["해킹"]})))
     assert body["code"] == "INVALID_QUERY"
+
+
+def test_search_news_accepts_date_from_string_and_corp_code(server) -> None:
+    r = _run(_call(server, "search_news", {"corp_code": "00159023", "keywords": ["해킹"], "date_from": "2025-06-01"}))
+    assert [a["article_id"] for a in r.structured_content["articles"]] == ["a2"]
