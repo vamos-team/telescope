@@ -14,12 +14,14 @@ import org.springframework.stereotype.Component;
 /**
  * STOMP 연결 인증. {@code CONNECT} 프레임의 {@code Authorization: Bearer {token}} 헤더로 사용자를 정하고 세션에 붙인다.
  * 토큰을 주소(쿼리)로 받지 않는다(로그 노출 방지). 연결 뒤의 프레임은 인증된 사용자가 있어야만 통과한다.
+ * 연결 · 구독 · 보내기마다 회원 상태({@link AccountStatusGuard})도 확인해 강퇴된 회원을 막는다(#516, {@code A009}).
  */
 @Component
 @RequiredArgsConstructor
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private final AccessTokenVerifier verifier;
+    private final AccountStatusGuard accountStatusGuard;
 
     /**
      * 들어오는 프레임을 인증한다. {@code CONNECT}·{@code STOMP}면 토큰을 검증해 사용자를 붙이고, 그 밖의 프레임은 사용자가 없으면 막는다.
@@ -34,13 +36,28 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         }
         // STOMP 1.2는 STOMP 명령을 CONNECT와 같게 다룬다
         if (accessor.getCommand() == StompCommand.CONNECT || accessor.getCommand() == StompCommand.STOMP) {
-            accessor.setUser(new UserPrincipal(verify(accessor.getFirstNativeHeader("Authorization"))));
+            Long userId = verify(accessor.getFirstNativeHeader("Authorization"));
+            checkAccount(userId);
+            accessor.setUser(new UserPrincipal(userId));
             return message;
         }
-        if (accessor.getCommand() != StompCommand.DISCONNECT && !(accessor.getUser() instanceof UserPrincipal)) {
+        if (accessor.getCommand() == StompCommand.DISCONNECT) {
+            return message;
+        }
+        if (!(accessor.getUser() instanceof UserPrincipal user)) {
             throw new MessageDeliveryException("A002 인증이 필요합니다.");
         }
+        // 연결한 뒤 강퇴된 회원의 구독 · 보내기를 막는다(#516). 결과를 잠깐 기억하므로 커서처럼 잦은 프레임도 auth를 매번 부르지 않는다
+        checkAccount(user.id());
         return message;
+    }
+
+    private void checkAccount(Long userId) {
+        try {
+            accountStatusGuard.check(userId);
+        } catch (BusinessException e) {
+            throw new MessageDeliveryException(e.getErrorCode().getCode() + " " + e.getMessage());
+        }
     }
 
     private Long verify(String header) {

@@ -187,6 +187,24 @@ class MemberApiIntegrationTest {
         assertThat(again.getStatus()).isEqualTo(UserStatus.PENDING);
     }
 
+    /** 강퇴하면 그 전에 받은 토큰도 바로 막힌다(#516). auth는 요청마다 DB로 회원 상태를 본다 */
+    @Test
+    void 강퇴된_회원은_이미_받은_토큰으로도_바로_막힌다() throws Exception {
+        Long id = userRepository.findByEmployeeNo("MU001").orElseThrow().getId();
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken)).andExpect(status().isOk());
+
+        mvc.perform(post("/api/v1/users/{id}/remove", id).header(HttpHeaders.AUTHORIZATION, adminToken));
+
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("A009"));
+        mvc.perform(get("/api/v1/users").param("q", "회원").header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(jsonPath("$.error.code").value("A009"));
+        // 다시 승인하면 같은 토큰으로 다시 쓸 수 있다(토큰은 그대로 유효하다)
+        mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken));
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken)).andExpect(status().isOk());
+    }
+
     /** 승인된 회원은 거절하지 않고(강퇴로), 승인 대기 회원은 강퇴하지 않으며(거절로), 관리자는 본인 포함 강퇴할 수 없다. 409 A010. */
     @Test
     void 지금_상태에서_할_수_없는_거절_강퇴는_409_A010() throws Exception {

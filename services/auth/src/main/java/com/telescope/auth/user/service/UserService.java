@@ -5,6 +5,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.auth.user.dto.MemberResponse;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.dto.UserSearchResponse;
+import com.telescope.auth.user.dto.UserStatusResponse;
 import com.telescope.auth.user.dto.UserSummary;
 import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserStatus;
@@ -41,6 +42,17 @@ public class UserService {
         return userRepository.findById(userId)
                 .map(UserResponse::from)
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHENTICATED));
+    }
+
+    /**
+     * 회원 상태(#516). 다른 서비스가 토큰을 받은 회원이 지금 쓸 수 있는지 볼 때 쓴다. 권한: 서버 안에서만(내부 API).
+     *
+     * @throws BusinessException 없는 회원이면 {@code C002}
+     */
+    @Transactional(readOnly = true)
+    public UserStatusResponse status(Long userId) {
+        User user = member(userId);
+        return new UserStatusResponse(user.getId(), user.getStatus().name());
     }
 
     /**

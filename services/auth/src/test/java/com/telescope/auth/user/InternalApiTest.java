@@ -3,6 +3,10 @@ package com.telescope.auth.user;
 import com.telescope.common.auth.InternalApiKeyFilter;
 
 import com.telescope.auth.AuthApplication;
+import com.telescope.auth.user.entity.User;
+import com.telescope.auth.user.entity.UserRole;
+import com.telescope.auth.user.repository.UserRepository;
+
 import com.telescope.common.test.TestcontainersConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +30,7 @@ class InternalApiTest {
     private static final String KEY = "test-internal-key";
 
     @Autowired MockMvc mvc;
+    @Autowired UserRepository userRepository;
 
     @Test
     void 내부_키가_없으면_401() throws Exception {
@@ -53,5 +58,22 @@ class InternalApiTest {
         mvc.perform(get("/internal/v1/users/summaries").param("ids", ids).header(InternalApiKeyFilter.HEADER, KEY))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("C001"));
+    }
+
+    /** 회원 상태(#516). canvas · research가 강퇴된 회원의 토큰을 막을 때 부른다. 없는 회원은 404 */
+    @Test
+    void 회원_상태는_내부_키로_조회되고_없는_회원은_404() throws Exception {
+        User user = userRepository.save(User.create("IS001", "hash", "상태확인", null, null, UserRole.USER));
+
+        mvc.perform(get("/internal/v1/users/{id}/status", user.getId()).header(InternalApiKeyFilter.HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(user.getId()))
+                .andExpect(jsonPath("$.data.status").value("APPROVED"));
+        mvc.perform(get("/internal/v1/users/{id}/status", 987_654_321L).header(InternalApiKeyFilter.HEADER, KEY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("C002"));
+        mvc.perform(get("/internal/v1/users/{id}/status", user.getId()))
+                .andExpect(status().isUnauthorized());
+        userRepository.delete(user);
     }
 }
