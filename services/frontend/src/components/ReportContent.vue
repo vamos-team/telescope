@@ -51,12 +51,15 @@ const extraTables = computed(() => extraUnitTables(props.tableIds, blocks.value)
 
       <component :is="b.ordered ? 'ol' : 'ul'" v-else-if="b.type === 'list'" class="docrep-list" :class="{ ordered: b.ordered }">
         <li v-for="(it, li) in b.items" :key="li">
-          <template v-for="(tk, ti) in parseInline(it.text)" :key="ti">
-            <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
-            <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
-            <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
-            <template v-else>{{ tk.text }}</template>
-          </template>
+          <span class="docrep-list-mk">{{ it.marker }}</span>
+          <span class="docrep-list-tx">
+            <template v-for="(tk, ti) in parseInline(it.text)" :key="ti">
+              <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+              <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+              <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+              <template v-else>{{ tk.text }}</template>
+            </template>
+          </span>
         </li>
       </component>
 

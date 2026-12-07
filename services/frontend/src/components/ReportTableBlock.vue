@@ -5,6 +5,7 @@ import { api, shown, type SourceTable } from "../api";
 import type { ServerDocumentTable } from "../sync/http";
 import { useCanvas } from "../stores/canvas";
 import { isNumericCell } from "./docReport";
+import { formatTableCell } from "./tableUnit";
 
 const props = defineProps<{
   tableId: string;
@@ -60,12 +61,9 @@ const grid = computed<{ headers: string[]; rows: string[][] }>(() => {
   if (props.xbrl && xbrlTbl.value) {
     const t = xbrlTbl.value;
     const headers = ["항목", ...t.cols];
-    const rows = t.rows.map((r) => [
+    const rows = t.rows.map((r, ri) => [
       `${"  ".repeat(Math.max(0, r.depth - 1))}${r.label}`,
-      ...t.cols.map((_, ci) => {
-        const v = shown(r, r.values[ci]);
-        return v == null ? "—" : v.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
-      }),
+      ...t.cols.map((_, ci) => formatTableCell(t, ri, ci, shown(r, r.values[ci]), "raw")),
     ]);
     return { headers, rows };
   }
