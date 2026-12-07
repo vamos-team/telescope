@@ -174,7 +174,7 @@ const QUOTE_RE = /^>\s?(.*)$/;
 const FOOTNOTE_RE = /^(?:※|주\s*\d*\)|\(주\s*\d*\)|\(?\s*단위\s*[:：])/;
 const UNORDERED_RE = /^([-*•▪◦·])\s+(.+)$/;
 const ORDERED_RE = /^(\d+\.|\(\d+\)|[가-힣]\.|[①-⑳])\s+(.+)$/;
-const MD_TABLE_SEP_RE = /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/;
+const MD_TABLE_SEP_RE = /^(?:\|\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\||:?-+(?:-):?\s*(?:\|\s*:?-{2,}:?\s*)+)$/;
 
 function splitPipeRow(line: string): string[] {
   let s = line.trim();
@@ -187,7 +187,8 @@ function isPipeTableLine(line: string): boolean {
   if (!line.includes("|")) return false;
   if (TABLE_LINE_RE.test(line) || VISION_PREFIX_RE.test(line) || CHART_LINE_RE.test(line)) return false;
   const cells = splitPipeRow(line);
-  return cells.length >= 2 && cells.some((c) => c.length > 0);
+  const enclosedSingle = line.startsWith("|") && line.endsWith("|") && cells.length === 1;
+  return (cells.length >= 2 || enclosedSingle) && cells.some((c) => c.length > 0);
 }
 
 function endsSentence(line: string): boolean {
@@ -411,6 +412,7 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
           CHART_LINE_RE.test(cur) ||
           LLM_NOTE_RE.test(cur) ||
           MD_HEADING_RE.test(cur) ||
+          (ROMAN_HEADING_RE.test(cur) && cur.length <= 70 && !/[.!?]$/.test(cur)) ||
           (KO_HEADING_2_RE.test(cur) && cur.length <= 80 && !/[.!?]$/.test(cur)) ||
           (KO_HEADING_3_RE.test(cur) && cur.length <= 70 && !/[.!?]$/.test(cur)) ||
           QUOTE_RE.test(cur) ||

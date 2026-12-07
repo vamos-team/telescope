@@ -208,6 +208,26 @@ describe("docReport 유틸", () => {
     ]);
   });
 
+  it("단일 열 GFM 표와 본문 중간 로마숫자 제목을 정확히 분리한다", () => {
+    const raw = [
+      "| 항목 |",
+      "|---|",
+      "| **매출액** |",
+      "",
+      "매출 증가",
+      "II. 사업의 내용",
+      "사업 현황입니다.",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "mdtable", headers: ["항목"], rows: [["**매출액**"]] },
+      { type: "paragraph", text: "매출 증가" },
+      { type: "heading", level: 1, text: "II. 사업의 내용" },
+      { type: "paragraph", text: "사업 현황입니다." },
+    ]);
+  });
+
   it("doc 근거 ID에서 문서 ID · 수치 번호 · 단위 ID를 해석한다", () => {
     expect(parseDocCite("[doc:41]")).toEqual({ docId: "41" });
     expect(parseDocCite("[doc:41#f2]")).toEqual({ docId: "41", figureIdx: 2 });

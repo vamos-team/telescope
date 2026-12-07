@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 보고서 본문 인라인 표(#524): 에이전트 보고서(.aview .tbl)와 동일한 미니멀 테이블 디자인
 import { computed, ref, watch } from "vue";
-import { api, shown, type SourceTable } from "../api";
+import { api, isTableMissingError, shown, type SourceTable } from "../api";
 import type { ServerDocumentTable } from "../sync/http";
 import { useCanvas } from "../stores/canvas";
 import { isNumericCell } from "./docReport";
@@ -16,7 +16,7 @@ const props = defineProps<{
 }>();
 
 const cv = useCanvas();
-const status = ref<"loading" | "ready" | "error">("loading");
+const status = ref<"loading" | "ready" | "missing" | "error">("loading");
 const docTbl = ref<ServerDocumentTable | null>(null);
 const xbrlTbl = ref<SourceTable | null>(null);
 const expanded = ref(false);
@@ -40,9 +40,9 @@ async function load() {
       docTbl.value = got;
     }
     status.value = "ready";
-  } catch {
+  } catch (err) {
     if (seq !== reqSeq) return;
-    status.value = "error";
+    status.value = props.xbrl && isTableMissingError(err) ? "missing" : "error";
   }
 }
 
@@ -101,6 +101,9 @@ const hiddenCount = computed(() => Math.max(0, grid.value.rows.length - visibleR
     </div>
 
     <p v-if="status === 'loading'" class="cap">표를 불러오는 중…</p>
+    <p v-else-if="status === 'missing'" class="cap">
+      공시 표를 찾을 수 없습니다. 자료가 바뀌었으면 페이지를 새로고침해 주세요.
+    </p>
     <p v-else-if="status === 'error'" class="cap">
       표를 불러오지 못했습니다.
       <button type="button" class="docrep-link" @click="load">다시 시도</button>

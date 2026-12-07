@@ -67,12 +67,26 @@ const extraTables = computed(() => extraUnitTables(props.tableIds, blocks.value)
         <table>
           <thead>
             <tr>
-              <th v-for="(h, hi) in b.headers" :key="hi" :class="{ n: hi > 0 && isNumericCell(h) }">{{ h }}</th>
+              <th v-for="(h, hi) in b.headers" :key="hi" :class="{ n: hi > 0 && isNumericCell(h) }">
+                <template v-for="(tk, ti) in parseInline(h)" :key="ti">
+                  <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+                  <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+                  <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+                  <template v-else>{{ tk.text }}</template>
+                </template>
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(row, ri) in b.rows" :key="ri">
-              <td v-for="(cell, ci) in row" :key="ci" :class="{ n: ci > 0 && isNumericCell(cell) }">{{ cell }}</td>
+              <td v-for="(cell, ci) in row" :key="ci" :class="{ n: ci > 0 && isNumericCell(cell) }">
+                <template v-for="(tk, ti) in parseInline(cell)" :key="ti">
+                  <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+                  <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+                  <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+                  <template v-else>{{ tk.text }}</template>
+                </template>
+              </td>
             </tr>
           </tbody>
         </table>
