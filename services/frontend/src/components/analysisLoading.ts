@@ -1,0 +1,36 @@
+// 분석 화면 로딩 중 진행 안내 문구 및 경과 시간 포맷(#495)
+export type AnalysisLoadingMode = "review" | "questions";
+export type AnalysisJobState = "QUEUED" | "RUNNING" | null;
+
+/**
+ * 실제 서버 작업 상태(QUEUED/RUNNING)와 경과 시간(초)을 바탕으로 진행 안내 문구를 돌려준다.
+ * 백엔드가 세부 파이프라인 단계를 내려주지 않으므로, 실제 완료된 것처럼 오해하지 않게 부드러운 안내 문구를 쓴다.
+ */
+export function analysisLoadingMessage(
+  mode: AnalysisLoadingMode,
+  jobStatus: AnalysisJobState,
+  elapsedSec: number,
+): string {
+  if (jobStatus === "QUEUED") {
+    return mode === "questions"
+      ? "질문 생성 요청을 순서대로 준비하는 중…"
+      : "분석 요청을 순서대로 준비하는 중…";
+  }
+  if (mode === "questions") {
+    if (elapsedSec < 12) return "근거가 충분한 주장을 모으는 중…";
+    if (elapsedSec < 35) return "애널리스트 관점의 핵심 쟁점을 정리하는 중…";
+    return "예상 질문과 리포트를 마무리하는 중… (잠시만 기다려 주세요)";
+  }
+  if (elapsedSec < 12) return "캔버스의 카드 · 연결 · 메모를 정리하는 중…";
+  if (elapsedSec < 35) return "공시 · 문서 근거를 대조하고 판정하는 중…";
+  return "AI 인사이트와 보완 근거를 정리하는 중… (잠시만 기다려 주세요)";
+}
+
+/** 경과 시간(초)을 "12초" 또는 "1분 5초" 형식으로 바꾼다. */
+export function formatElapsed(elapsedSec: number): string {
+  const sec = Math.max(0, Math.floor(elapsedSec));
+  if (sec < 60) return `${sec}초`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${min}분 ${rem}초`;
+}
