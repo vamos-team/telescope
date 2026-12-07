@@ -41,19 +41,16 @@ export type SpecState = ChartSpec | "loading" | "error";
 const SPECS = reactive(new Map<string, SpecState>());
 let generation = 0;  // 비운 뒤 늦게 도착한 이전 응답을 버린다
 
-/** 분석 당시 차트(#483) 오류 코드 → 화면 문구 매핑. #482 오류 코드 확정 시 이 테이블만 맞추면 된다 */
+/** 분석 당시 차트(#482 · #483) 확정 오류 코드 → 화면 문구 매핑 */
 export const ANALYSIS_CHART_ERROR_MESSAGES: Record<string, string> = {
   A002: "로그인이 필요합니다. 다시 로그인해 주세요.",
   A003: "로그인이 만료되었습니다. 다시 로그인해 주세요.",
-  A004: "이 분석의 근거 차트를 볼 권한이 없습니다.",
-  K001: "이 캔버스와 분석 결과를 볼 권한이 없습니다.",
-  C001: "차트 요청 형식이 올바르지 않습니다.",
-  C002: "해당 분석 결과를 찾을 수 없습니다.",
-  F001: "분석 당시 데이터 판을 더 이상 열 수 없습니다.",
-  F002: "분석 당시 재무 자료를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.",
-  // 아래 두 코드는 #482 계약 확정 전 가정 코드(dataVersionId 없음 / 이전 판 파일 열기 불가)
-  F003: "이 분석에는 저장된 데이터 판 정보가 없어 당시 차트를 보여 줄 수 없습니다.",
-  F004: "분석 당시 데이터 판 파일을 열 수 없습니다.",
+  C001: "잘못된 차트 요청입니다.",
+  C002: "분석을 찾을 수 없습니다.",
+  K001: "이 분석을 볼 권한이 없습니다.",
+  F003: "분석 당시 재무 자료를 볼 수 없습니다.",
+  F002: "차트를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+  C999: "분석 당시 차트를 불러오지 못했습니다.",
 };
 
 export interface AnalysisSpecError {
@@ -76,27 +73,28 @@ export function toAnalysisChartError(err: unknown): AnalysisSpecError {
     }
     const mapped = err.code ? ANALYSIS_CHART_ERROR_MESSAGES[err.code] : undefined;
     if (mapped) {
-      const retryable = err.code === "F002" || err.status >= 500;
-      return { code: err.code, httpStatus: err.status, message: mapped, retryable };
+      return { code: err.code, httpStatus: err.status, message: mapped, retryable: err.code === "F002" };
     }
     const serverMsg = err.message?.trim();
     if (err.status === 401) {
       return { code: err.code, httpStatus: err.status, message: "로그인이 만료되었습니다. 다시 로그인해 주세요.", retryable: false };
     }
     if (err.status === 403) {
-      return { code: err.code, httpStatus: err.status, message: serverMsg || "이 분석의 근거 차트를 볼 권한이 없습니다.", retryable: false };
+      return { code: err.code, httpStatus: err.status, message: serverMsg || "이 분석을 볼 권한이 없습니다.", retryable: false };
     }
     if (err.status === 404) {
-      return { code: err.code, httpStatus: err.status, message: serverMsg || "해당 분석 결과를 찾을 수 없습니다.", retryable: false };
-    }
-    if (err.status === 409) {
-      return { code: err.code, httpStatus: err.status, message: serverMsg || "이 분석에는 저장된 데이터 판 정보가 없어 당시 차트를 보여 줄 수 없습니다.", retryable: false };
+      return { code: err.code, httpStatus: err.status, message: serverMsg || "분석을 찾을 수 없습니다.", retryable: false };
     }
     if (err.status === 410) {
-      return { code: err.code, httpStatus: err.status, message: serverMsg || "분석 당시 데이터 판을 더 이상 열 수 없습니다.", retryable: false };
+      return { code: err.code, httpStatus: err.status, message: serverMsg || "분석 당시 재무 자료를 볼 수 없습니다.", retryable: false };
     }
     if (err.status >= 500) {
-      return { code: err.code, httpStatus: err.status, message: serverMsg || "분석 당시 재무 자료를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.", retryable: true };
+      return {
+        code: err.code,
+        httpStatus: err.status,
+        message: serverMsg || "차트를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        retryable: !err.code,
+      };
     }
     return { code: err.code, httpStatus: err.status, message: serverMsg || "분석 당시 차트를 불러오지 못했습니다.", retryable: false };
   }

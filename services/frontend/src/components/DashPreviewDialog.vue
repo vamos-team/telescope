@@ -68,7 +68,21 @@ const serverState = computed<AnalysisSpecState | null>(() => {
       retryable: false,
     };
   }
-  return analysisSpecOf(props.target.analysisId, props.target.panel) ?? { status: "loading" };
+  const state = analysisSpecOf(props.target.analysisId, props.target.panel) ?? { status: "loading" as const };
+  // #482 미배포 서버가 analysisId를 무시하고 최신 차트(asOfDate: null)를 돌려주거나 기준 시점이 다르면 오류로 막는다
+  if (state.status === "ok") {
+    const resAsOf = state.spec.asOfDate;
+    if (!resAsOf || (props.target.asOfDate && resAsOf !== props.target.asOfDate)) {
+      return {
+        status: "error",
+        code: null,
+        httpStatus: 0,
+        message: "분석 당시 차트를 확인할 수 없습니다.",
+        retryable: false,
+      };
+    }
+  }
+  return state;
 });
 
 const spec = computed<ChartSpec | null>(() =>
@@ -239,7 +253,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <header class="dpv-head">
         <div class="dpv-title-wrap">
           <div class="dpv-badges">
-            <span class="dpv-badge">분석 당시 값</span>
+            <span class="dpv-badge">{{ serverMode ? "분석 당시 값" : "로컬 계산" }}</span>
             <span v-if="asOfLabel" class="dpv-meta">기준 시점 {{ asOfLabel }}</span>
             <span v-if="dataVersionId !== null" class="dpv-meta">데이터 판 #{{ dataVersionId }}</span>
           </div>

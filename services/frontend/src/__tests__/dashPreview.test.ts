@@ -117,24 +117,29 @@ describe("분석 당시 ChartSpec 요청 및 캐시 분리", () => {
   });
 
   it("오류 코드별로 명확한 문구를 매핑하고 최신 값으로 폴백하지 않는다", async () => {
+    expect(toAnalysisChartError(new SyncError(400, "C001", null, "bad"))).toMatchObject({
+      code: "C001", retryable: false, message: "잘못된 차트 요청입니다.",
+    });
     expect(toAnalysisChartError(new SyncError(403, "K001", null, "denied"))).toMatchObject({
-      code: "K001", retryable: false, message: "이 캔버스와 분석 결과를 볼 권한이 없습니다.",
+      code: "K001", retryable: false, message: "이 분석을 볼 권한이 없습니다.",
     });
     expect(toAnalysisChartError(new SyncError(404, "C002", null, "not found"))).toMatchObject({
-      code: "C002", retryable: false, message: "해당 분석 결과를 찾을 수 없습니다.",
+      code: "C002", retryable: false, message: "분석을 찾을 수 없습니다.",
     });
-    expect(toAnalysisChartError(new SyncError(409, "F003", null, "no version"))).toMatchObject({
-      code: "F003", retryable: false, message: "이 분석에는 저장된 데이터 판 정보가 없어 당시 차트를 보여 줄 수 없습니다.",
-    });
-    expect(toAnalysisChartError(new SyncError(410, "F004", null, "gone"))).toMatchObject({
-      code: "F004", retryable: false, message: "분석 당시 데이터 판 파일을 열 수 없습니다.",
+    expect(toAnalysisChartError(new SyncError(410, "F003", null, "no version"))).toMatchObject({
+      code: "F003", retryable: false, message: "분석 당시 재무 자료를 볼 수 없습니다.",
     });
     expect(toAnalysisChartError(new SyncError(503, "F002", null, "unavailable"))).toMatchObject({
-      code: "F002", retryable: true,
+      code: "F002", retryable: true, message: "차트를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
     });
-    // 확정 전 미등록 코드가 오면 서버 메시지를 그대로 보존한다
-    expect(toAnalysisChartError(new SyncError(409, "F099", null, "이전 판을 찾을 수 없습니다."))).toMatchObject({
-      code: "F099", retryable: false, message: "이전 판을 찾을 수 없습니다.",
+    expect(toAnalysisChartError(new SyncError(500, "C999", null, "contract"))).toMatchObject({
+      code: "C999", retryable: false, message: "분석 당시 차트를 불러오지 못했습니다.",
+    });
+    expect(toAnalysisChartError(new SyncError(0, null, null, "network"))).toMatchObject({
+      code: null, retryable: true,
+    });
+    expect(toAnalysisChartError(new SyncError(502, null, null, ""))).toMatchObject({
+      code: null, retryable: true,
     });
 
     const panelId = v2PanelId("cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
@@ -256,7 +261,7 @@ describe("DashPreviewDialog 렌더링", () => {
     const latestSpec = makeSpec({ asOfDate: null, dataset: { dataVersionId: 9 } });
     http.fetchChartSpec
       .mockResolvedValueOnce(latestSpec)
-      .mockRejectedValueOnce(new SyncError(409, "F003", null, "no version"));
+      .mockRejectedValueOnce(new SyncError(410, "F003", null, "분석 당시 재무 자료를 볼 수 없습니다."));
 
     const params = { company: "SKT", period: "y" as const, basis: "consolidated" as const, unit: "bil" as const };
     await ensureChartSpec(panelId, "cf_act", params);
@@ -266,10 +271,32 @@ describe("DashPreviewDialog 렌더링", () => {
     const html = await renderToString(
       createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget(), liveCardId: "c-dash-1" }) }),
     );
-    expect(html).toContain("이 분석에는 저장된 데이터 판 정보가 없어 당시 차트를 보여 줄 수 없습니다.");
+    expect(html).toContain("분석 당시 재무 자료를 볼 수 없습니다.");
     expect(html).toContain("최신 값으로 대신 표시하지 않습니다.");
+    expect(html).not.toContain("다시 시도");
     expect(html).not.toContain("데이터 판 #9");
     expect(html).not.toContain("svg class=\"dchart\"");
+  });
+
+  it("백엔드가 analysisId를 무시하고 asOfDate가 없거나 다른 차트를 주면 오류로 막는다", async () => {
+    const params = { company: "SKT", period: "y" as const, basis: "consolidated" as const, unit: "bil" as const };
+    http.fetchChartSpec
+      .mockResolvedValueOnce(makeSpec({ asOfDate: null, dataset: { dataVersionId: 9 } }))
+      .mockResolvedValueOnce(makeSpec({ asOfDate: "2025-12-31", dataset: { dataVersionId: 1 } }));
+
+    await ensureAnalysisChartSpec(51, panelId, "cf_act", params);
+    const nullAsOfHtml = await renderToString(
+      createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget({ analysisId: 51 }), liveCardId: "c-dash-1" }) }),
+    );
+    expect(nullAsOfHtml).toContain("분석 당시 차트를 확인할 수 없습니다.");
+    expect(nullAsOfHtml).not.toContain("svg class=\"dchart\"");
+
+    await ensureAnalysisChartSpec(52, panelId, "cf_act", params);
+    const mismatchHtml = await renderToString(
+      createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget({ analysisId: 52, asOfDate: "2026-03-31" }), liveCardId: "c-dash-1" }) }),
+    );
+    expect(mismatchHtml).toContain("분석 당시 차트를 확인할 수 없습니다.");
+    expect(mismatchHtml).not.toContain("svg class=\"dchart\"");
   });
 
   it("serverSession이 asOfDate를 보존한다", () => {
