@@ -12,6 +12,7 @@ import { ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
 import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
 import { normalizeReview } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
+import NoticeBanner from "./NoticeBanner.vue";
 
 // run: 헤더 분석하기(n 누른 횟수, userInput 검토 기준), flag: 캔버스 지적 라벨에서 넘어옴
 const props = defineProps<{ run: { n: number; userInput: string }; flag: { id: string; n: number } | null }>();
@@ -341,16 +342,17 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
 
     <main class="abody">
-      <div v-if="stale || analysisInterrupted" class="stalebar" role="status">
+      <NoticeBanner v-if="stale || analysisInterrupted" variant="bar" tone="warn">
         {{ analysisInterrupted ? '분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.' : '캔버스가 변경되었습니다.' }}
-        <button v-if="cur" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="begin('update')">업데이트</button>
-        <button :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="begin('new')">새로 분석하기</button>
-        <small class="ai-notice-inline">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</small>
-      </div>
-      <div v-if="actionError" class="stalebar" role="alert">
+        <template #actions>
+          <button v-if="cur" type="button" class="btn line sm" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="begin('update')">업데이트</button>
+          <button type="button" class="btn fill sm" :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="begin('new')">새로 분석하기</button>
+        </template>
+        <template #sub>{{ EXTERNAL_AI_ANALYZE_NOTICE }}</template>
+      </NoticeBanner>
+      <NoticeBanner v-if="actionError" variant="bar" tone="error" dismissible @dismiss="actionError = ''">
         {{ actionError }}
-        <button @click="actionError = ''">닫기</button>
-      </div>
+      </NoticeBanner>
 
       <div v-if="!cur && !doing && listLoading" class="aempty" aria-busy="true"><p>분석 목록을 불러오는 중…</p></div>
       <div v-else-if="!cur && !doing" class="aempty">
@@ -409,12 +411,12 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <h2 id="r2">2. 근거 검토</h2>
               <!-- 지적이 있으면 먼저 표로 -->
               <div v-if="rv.findings.length" class="tbl"><table><thead><tr><th>카드</th><th>지적</th><th /></tr></thead>
-                <tbody><tr v-for="g in findingsByCard" :key="g.id" :data-card="g.id"><td>{{ g.title }}</td><td><span v-for="(f, i) in g.items" :key="i" class="tag bad">{{ f.text }}</span></td>
+                <tbody><tr v-for="g in findingsByCard" :key="g.id" :data-card="g.id"><td>{{ g.title }}</td><td><span v-for="(f, i) in g.items" :key="i" class="tag" :class="f.level === 'warn' ? 'mid' : 'bad'">{{ f.text }}</span></td>
                   <td class="n"><button class="link" @click="emit('card', g.id)">캔버스에서 보기</button></td></tr></tbody></table></div>
               <p v-if="!rv.claims.length" class="none">검토할 주장이 없어요. 의견 메모나 IR · 뉴스 카드를 올리면 주장으로 검토해요.</p>
               <section v-for="c in rv.claims" :key="c.id" class="cbox" :data-card="c.cardId">
                 <header><b>{{ c.from }}</b><span class="tag" :class="VCLS[c.verdict]">근거 {{ c.verdict }}</span>
-                  <span v-for="f in (rv.findings.filter((x) => x.cardId === c.cardId && x.text !== '근거 부족'))" :key="f.text" class="tag bad">{{ f.text }}</span>
+                  <span v-for="f in (rv.findings.filter((x) => x.cardId === c.cardId && x.text !== '근거 부족'))" :key="f.text" class="tag" :class="f.level === 'warn' ? 'mid' : 'bad'">{{ f.text }}</span>
                   <button v-if="c.cardId" class="srcbox" @click="emit('card', c.cardId)">캔버스에서 보기</button></header>
                 <p class="ctext">{{ c.text }}</p>
                 <div class="blk"><div class="lab">근거별 평가</div>

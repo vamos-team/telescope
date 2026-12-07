@@ -22,6 +22,7 @@ import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
+import NoticeBanner from "./components/NoticeBanner.vue";
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { api } from "./api";
@@ -766,9 +767,9 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
   <template v-if="!cv.canvasId">
   <HomeView />
   <!-- 홈에서도 오류를 보인다(없는 · 권한 없는 캔버스로 밀려난 안내, 목록 · 지우기 실패 등, #360) -->
-  <div v-if="cv.error" class="linkbar err-bar home-err" role="alert">
-    <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
-  </div>
+  <NoticeBanner v-if="cv.error" variant="toast" tone="error" class="home-err" dismissible @dismiss="cv.error = ''">
+    {{ cv.error }}
+  </NoticeBanner>
   </template>
   <template v-else>
   <div class="bar">
@@ -829,8 +830,10 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <template #node-dash="p"><DashNode v-bind="p" /></template>
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
-          <Panel v-if="cv.error" position="top-center" class="linkbar err-bar" role="alert">
-            <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
+          <Panel v-if="cv.error" position="top-center">
+            <NoticeBanner variant="toast" tone="error" dismissible @dismiss="cv.error = ''">
+              {{ cv.error }}
+            </NoticeBanner>
           </Panel>
           <Panel v-else-if="cv.followingUser" position="top-center" class="followbar" role="status" aria-live="polite">
             <i class="fdot" :style="{ background: cv.followingUser.color }" aria-hidden="true" />

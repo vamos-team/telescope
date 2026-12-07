@@ -5,6 +5,7 @@ import { api, filingAfterCutoff, isTableMissingError, parseTableTitle, periodLab
 import { useCanvas, type TableCard } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 import PeriodPicker from "./PeriodPicker.vue";
+import NoticeBanner from "./NoticeBanner.vue";
 import { canConvertTable, displayUnitLabel, formatRawCell } from "./tableUnit";
 
 // pick: 자료 검색 사이드바에서 열면 위에 띄움 (고른 행을 캔버스에 바로 올림)
@@ -152,10 +153,9 @@ function add() {
           <button type="button" :aria-pressed="cv.unit === 'bil'" @click="cv.unit = 'bil'">십억원</button>
         </div>
       </div>
-      <div v-if="afterCutoff" class="overlay-notice" role="status">
-        <b>기준 시점 이후 공시</b>
-        <span>페이지 기준 시점({{ cv.pageQuarter }}) 이후에 공개된 공시입니다. 분석 근거에서는 제외됩니다.</span>
-      </div>
+      <NoticeBanner v-if="afterCutoff" tone="warn" title="기준 시점 이후 공시">
+        페이지 기준 시점({{ cv.pageQuarter }}) 이후에 공개된 공시입니다. 분석 근거에서는 제외됩니다.
+      </NoticeBanner>
       <div v-if="ready && t && t.caption.length" class="caps">
         <p v-for="c in t.caption" :key="c" class="cap">{{ c }}</p>
       </div>
