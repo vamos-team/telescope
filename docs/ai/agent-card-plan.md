@@ -119,24 +119,36 @@ flowchart LR
 
 | 후보 종류 | 부르는 도구 | 만드는 방법 |
 |---|---|---|
-| 재무표 `table` | `query_financials(corp_code, accounts, basis=consolidated, cumulative=false)` | 값의 cite `[table_id#r{행}c{열}]`를 표 ID로 묶는다. 표마다 쓰인 행 번호가 `rows`, 열 번호가 `cols`다. 해석한 기간과 그 전년 같은 기간의 값만 쓴다. 두 기간은 보통 다른 공시라 표 카드가 따로 생긴다 |
-| 시각화 `dash` | `build_chart(kind, company, period, basis, unit)` | 계정 → 프리셋 표(아래)로 프리셋을 고른다. 모든 점이 `null`이면 후보에서 뺀다. 패널 ID는 `v2:{kind}:{company}:{period}:{basis}:{unit}`로 코드가 만든다(9장 N6) |
-| 공용 문서 `doc` | `search_documents(query_embedding, top_k, corp_code)` | `query`와 `keywords`를 이어 임베딩한다. 조각을 문서 버전으로 묶고, `allowedDocuments`에서 그 버전의 `documentId`를 찾는다. 허용 목록에 없는 버전은 버린다 |
+| 재무표 `table` | `query_financials(corp_code, accounts, basis=consolidated, cumulative=false)` | 값의 cite `[table_id#r{행}c{열}]`를 표 ID로 묶는다. 표마다 쓰인 행 번호가 `rows`, 열 번호가 `cols`다. 기간은 아래 "기간 정하기"로 정한 분기와 그 전년 같은 분기만 쓴다. 분기마다 보통 다른 공시라 표 카드가 따로 생긴다 |
+| 시각화 `dash` | `build_chart(kind, company, period, basis, unit)`(값 확인용) | 계정 → MVP 패널 표(아래)로 패널을 고른다. 패널과 같은 계산의 프리셋을 불러 모든 점이 `null`이면 후보에서 뺀다. 패널 ID는 research가 받는 MVP 대시보드 패널 ID다(9장 N6) |
+| 공용 문서 `doc` | `search_documents(query_embedding, top_k, corp_code)` | 먼저 그 기간의 해당 회사 IR과 공시 원문을 허용 문서 목록에서 찾아 둔다(아래 "기간 문서"). 그 문서들 안에서 검색해 짧은 내용을 붙인다. 그다음 전체 허용 문서에서 `query`와 `keywords`로 검색한 결과를 뒤에 더한다. 조각을 문서 버전으로 묶고 `allowedDocuments`에서 `documentId`를 찾는다. 허용 목록에 없는 버전은 버린다 |
 | 뉴스(카드 아님) | `search_news(corp_code, keywords, date_from, limit)` | 기사 제목, 언론사, 발행일, 요약을 ③의 참고 자료로만 준다 |
 
-계정 → 프리셋 표 [제안]:
+기간 정하기 [제안]:
+- ① 해석은 시작한 기간만 남긴다. 예: 기준 시점 2025-09-30에 "2025년"은 남는다.
+- 연도는 그해 네 분기로 편다. 그중 retrieval이 돌려준 분기(기준 시점까지 공시된 분기)만 쓴다. 예: 2025년 → 2025Q1, 2025Q2.
+- 물은 분기가 모두 아직 공시 전이면 공시된 최신 분기 하나를 쓰고 경고 `"{물은 분기} 실적은 기준 시점에 아직 공시되지 않아 {쓴 분기} 자료를 씁니다."`를 남긴다. 예: 기준 시점 2025-09-30에 2025Q3을 물으면 2025Q2를 쓴다(3분기 보고서는 11월에 나온다).
 
-| 계정 키(`grid.ACCOUNTS`) | 프리셋 |
-|---|---|
-| `revenue`, `op_income` | `perf_combo`, `growth_rev_op` |
-| `net_income` | `margin_lines` |
-| `total_liabilities`, `total_equity`, `current_assets`, `current_liabilities` | `stab_ratios`, `bs_le` |
-| `ocf`, `investing_cf`, `financing_cf` | `cf_act` |
-| `capex`, `ppe_depreciation`, `depreciation` | `capex_combo` |
-| 문장에 "3사", "경쟁사", "업계", "타사"가 있을 때 | `peer_opm` 추가(이때만 문장에 없는 회사가 들어간다) |
+계정 → MVP 패널 표 [제안] (괄호 안은 값 확인용 프리셋):
 
-- 차트 프리셋은 SKT·KT·LGU+만 지원한다. SK브로드밴드는 시각화 후보를 만들지 않는다.
-- 기간이 분기면 `period=q`, 연간이면 `period=y`로 부른다(`peer_opm`은 `y`). `unit`은 `eok`(억원)이다.
+| 계정 키(`grid.ACCOUNTS`) | 분기일 때 | 연간일 때 |
+|---|---|---|
+| `revenue` | `plq_rev` | `pl_rev` (`perf_combo`) |
+| `op_income` | `plq_op`, `plq_opm` | `pl_op`, `pl_opm` (`perf_combo`) |
+| `net_income` | `kpis` | `kpis` (`kpis`) |
+| `total_liabilities`, `total_equity` | `bs_le`, `bs_dr` | 같음 (`bs_le`, `stab_ratios`) |
+| `current_assets`, `current_liabilities` | `bs_cur` | 같음 (`stab_ratios`) |
+| `ocf`, `investing_cf`, `financing_cf` | `cf_act`(`ocf`는 `cf_fcf`도) | 같음 (`cf_act`) |
+| `capex`, `ppe_depreciation`, `depreciation` | `capex`, `capex_ratio` | 같음 (`capex_combo`) |
+| 문장에 "3사", "경쟁사", "업계", "타사"가 있을 때 | `peer_opm` 추가 | 같음 (`peer_opm`) |
+
+- MVP 회사 패널은 SKT 연결 기준으로 고정되어 있다(`services/frontend/src/local/dashboard.ts`). 그래서 회사 패널은 SKT일 때만 낸다. `peer_opm`은 3사를 함께 보여 주므로 회사와 상관없이 낸다(이때만 문장에 없는 회사가 들어간다).
+- 물은 기간에 분기가 있거나 올해가 들어 있으면 분기 패널을, 아니면 연간 패널을 쓴다. 손익 말고는 연간 패널만 있다.
+
+기간 문서 [제안]:
+- IR은 허용 문서 키 `ir:{DART 고유번호}:{YYYY}Q{n}`의 분기로 찾는다. 물은 분기의 IR이 없으면 그 회사의 최신 IR 분기를 쓴다.
+- 공시 원문은 그 분기 끝 뒤 100일 안에 발행된 그 회사의 `dart:` 문서다(분기·반기·사업보고서).
+- 허용 문서 목록 안에서만 고르므로 범위를 넓히지 않는다.
 - 뉴스 기간 시작(`date_from`)은 해석한 첫 기간의 시작일에서 한 분기 앞이다. 끝은 retrieval이 기준 시점으로 자른다. [제안]
 - 후보 상한: 재무표 6, 시각화 4, 문서 6, 뉴스 10. LLM에 보내는 입력 길이를 묶기 위해서다. [제안]
 - 활성 데이터 판이 없으면 재무표·시각화·뉴스 후보 없이 진행하고 경고를 남긴다. 판에 임베딩 모델이 없으면 문서 후보 없이 진행한다(검토와 같은 방식).
@@ -186,7 +198,7 @@ flowchart LR
     { "key": "p1", "kind": "table", "tableId": "20251114000123:D320000", "rows": [4], "cols": [0], "reason": "3분기 영업이익 감소를 보여 주는 손익계산서" },
     { "key": "p2", "kind": "table", "tableId": "20241114000456:D320000", "rows": [4], "cols": [0], "reason": "전년 같은 분기 손익계산서" },
     { "key": "p3", "kind": "compare", "sources": ["p1", "p2"], "reason": "SKT 2025Q3, 2024Q3 비교" },
-    { "key": "p4", "kind": "dash", "panel": "v2:perf_combo:SKT:q:consolidated:eok", "reason": "분기 매출·영업이익 추이" },
+    { "key": "p4", "kind": "dash", "panel": "plq_op", "reason": "분기 영업이익 추이" },
     { "key": "p5", "kind": "doc", "documentId": "41", "reason": "해킹 대응 비용을 설명한 IR" }
   ],
   "links": [ { "source": "p5", "target": "p3" } ],
@@ -219,7 +231,7 @@ flowchart LR
 | N3 | 연결을 그을 곳. 계약에 메모 카드가 없어 사용자 문장 카드를 둘 수 없다. 문서 → 비교(없으면 표) 카드로 잇는다(6장 ④-7). 버린 안: backend에 `memo` 카드 종류를 더해 달라고 요청 — 세 영역 작업이 늘어난다 | 이슈 담당자 | [결정] |
 | N4 | 기준 시점 입력 칸 삭제 | frontend(#528) | [결정] 반영됨 |
 | N5 | 기준 시점 이후라 빠진 자료가 있을 때 사용자에게 알릴지 | frontend | [미정] |
-| N6 | 시각화 패널 ID. research 재확인은 "MVP 패널 목록(D30)"만 통과시킨다. 차트 프리셋 패널 `v2:{kind}:{company}:{period}:{basis}:{unit}`도 통과하는지 backend에 확인한다. 통과하지 않으면 시각화 카드는 저장 때 빠진다 | backend(#527) | [미정] |
+| N6 | 시각화 패널 ID. research 재확인은 MVP 패널 ID 39개(`CardPlanCheck.DASH_PANELS`)만 통과시킨다. 로컬 실험에서 `v2:` 패널 카드가 모두 빠졌다. 그래서 MVP 패널 ID를 쓴다(6장 ②). 회사별·분기별 차트가 더 필요하면 backend에 `v2:` 패널 허용을 요청한다 | 이슈 담당자 | [결정] MVP 패널 |
 
 ## 10. 코드 위치와 시험 [제안]
 

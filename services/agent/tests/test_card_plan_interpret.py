@@ -31,8 +31,9 @@ def test_confirm_drops_future_periods_and_defaults_to_latest_quarter():
     assert confirm(raw, date(2025, 8, 15), ACC).periods == ["2025Q2"]
 
 
-def test_confirm_keeps_past_year():
-    assert confirm(_raw(periods=["2024", "2025"]), AS_OF, ACC).periods == ["2024"]
+def test_confirm_keeps_past_and_current_year():
+    # 2025년은 기준 시점(2025-09-30)에 진행 중이다. 공시된 분기만 쓰는 일은 후보 찾기가 한다
+    assert confirm(_raw(periods=["2024", "2025", "2026"]), AS_OF, ACC).periods == ["2024", "2025"]
 
 
 def test_confirm_drops_malformed_periods():

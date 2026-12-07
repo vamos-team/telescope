@@ -30,6 +30,13 @@ def period_end(period: str) -> date | None:
     return None
 
 
+def period_start(period: str) -> date | None:
+    end = period_end(period)
+    if end is None:
+        return None
+    return date(end.year, end.month - 2, 1) if "Q" in period else date(end.year, 1, 1)
+
+
 def latest_quarter(as_of: date) -> str:
     """as_of 이하에서 끝난 가장 늦은 분기."""
     y, q = as_of.year, (as_of.month - 1) // 3 + 1
@@ -44,7 +51,8 @@ def confirm(raw: Interpretation, as_of: date, accounts: list[str]) -> Interpreta
     dropped = [x for x in raw.companies if ALIASES.get(x.strip(), x.strip()) not in COMPANIES]
     allowed = set(accounts)
     accs = list(dict.fromkeys(a for a in raw.accounts if a in allowed))
-    periods = list(dict.fromkeys(p for p in raw.periods if (end := period_end(p)) is not None and end <= as_of))
+    # 시작한 기간만 남긴다. 진행 중인 기간(예: 기준 시점 9월의 2025년)은 공시된 분기로 후보 찾기가 좁힌다
+    periods = list(dict.fromkeys(p for p in raw.periods if (start := period_start(p)) is not None and start <= as_of))
     if dropped or len(accs) < len(raw.accounts) or len(periods) < len(raw.periods):
         log.info("해석에서 버린 값: 회사 %s, 계정 %s, 기간 %s", dropped,
                  [a for a in raw.accounts if a not in allowed], [p for p in raw.periods if p not in periods])
