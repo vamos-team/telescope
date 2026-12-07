@@ -149,7 +149,9 @@ export function putShares(canvasId: string, members: { userId: number; role: "ed
 // ---------- 회원 관리 (관리자, backend api-spec 3.6, #228 · #230 · #515) ----------
 /** 회원 관리 목록의 한 명. 관리자만 받는다. `createdAt`은 가입 시각 */
 export interface Member { id: number; employeeNo: string; name: string; dept: string | null; job: string | null;
-  role: "ADMIN" | "USER"; status: MemberStatus; createdAt: string }
+  role: "ADMIN" | "USER"; status: MemberStatus; createdAt: string;
+  /** 거절 · 강퇴 뒤 마지막으로 다시 신청한 시각(#535). 처음 가입이면 null, 필드가 없는 예전 서버는 undefined */
+  reappliedAt?: string | null }
 
 /** 회원 목록(최근 가입순). 상태를 주면 그 상태만. 관리자가 아니면 403 A004. */
 export function fetchMembers(status?: Member["status"]): Promise<Member[]> {
