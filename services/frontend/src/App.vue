@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 페이지 = 캔버스(사용자가 근거를 모음) + 분석(AI 검토 · 질문 · 평가). 최좌측 아이콘 레일로 두 화면을 오감
 // 헤더: 로고(누르면 홈) · 페이지 제목 · 기준 시점 · 오른쪽 페이지 정보(협업자 편집)
-import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
+import { computed, defineAsyncComponent, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
@@ -33,8 +33,11 @@ import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
+import { withinQuarter, quarterIndex } from "./local/period";
 import { parse, sync, type Route } from "./router";
 
+const prototypeMode = import.meta.env.MODE === "prototype";
+const CanvasPromptBar = defineAsyncComponent(() => import("./prototype/CanvasPromptBar.vue"));
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
 const view = ref<"canvas" | "analysis">("canvas");
@@ -288,6 +291,58 @@ function openSearch() { spOpen.value = true; nextTick(fitSp); }
 function analyze(userInput = "") { if (!cv.cards.length) return; view.value = "analysis"; run.value = { n: run.value.n + 1, userInput }; }
 // 서버 분석 모드는 버튼 아래에 검토 기준 입력창을 띄우고, 로컬 목업은 검토 기준을 쓰지 않아 바로 시작
 const anReady = computed(() => !cv.readOnly && cv.cards.length > 0 && !cv.analyzing);
+function openAnalysis() {
+  if (prototypeMode && anReady.value && !cv.analyses.length) analyze();
+  else view.value = "analysis";
+}
+
+const promptOpen = ref(false), promptBusy = ref(false), promptFeedback = ref("");
+const promptTrigger = ref<HTMLButtonElement>();
+let promptRequest = 0;
+let restorePromptFocus = false;
+
+function closePrompt(restoreFocus = false) {
+  restorePromptFocus = restoreFocus && promptOpen.value;
+  promptRequest++;
+  promptOpen.value = false;
+  promptBusy.value = false;
+  promptFeedback.value = "";
+}
+
+function onDockEnter() {
+  if (restorePromptFocus && !promptOpen.value) promptTrigger.value?.focus();
+  restorePromptFocus = false;
+}
+
+async function submitPrototypePrompt(prompt: string) {
+  if (!prototypeMode || !cv.canEdit || promptBusy.value) return;
+  const capex = /capex|설비\s*투자|감가상각/i.test(prompt);
+  if ((!capex && !/영업\s*이익/.test(prompt)) || !withinQuarter("2026Q1", quarterIndex(cv.pageQuarter))) {
+    promptFeedback.value = "기준 시점에 맞는 예시가 없어요. ‘SKT 영업이익’ 또는 ‘설비투자’로 시도해 보세요.";
+    return;
+  }
+
+  const request = ++promptRequest;
+  const same = sameCanvas(cv.sessionId);
+  promptBusy.value = true;
+  promptFeedback.value = "";
+  try {
+    const tableId = capex ? "SKT_2026Q1:2:1" : "SKT_2026Q1:1:1";
+    const table = await api.table(tableId);
+    if (request !== promptRequest || !same() || !cv.canEdit) return;
+    const x = Math.max(0, ...cv.cards.map((card) => card.x + (flow.findNode(card.id)?.dimensions.width || 420))) + 48;
+    const cols = table.cols.map((_, index) => index);
+    const source = cv.addTableCard(tableId, table.rows.map((row) => row.r), cols, cols[0], { x, y: 0 });
+    const dash = cv.addDash(capex ? "capex" : "opi", { x: x + 430, y: 0 });
+    if (source && dash) cv.addLink(source, dash);
+    closePrompt(true);
+    if (source) focusCard(source);
+  } catch {
+    if (request === promptRequest) promptFeedback.value = "예시 자료를 불러오지 못했어요. 다시 실행해 주세요.";
+  } finally {
+    if (request === promptRequest) promptBusy.value = false;
+  }
+}
 const anTip = computed(() => cv.readOnly ? "보기 전용 계정입니다." : !cv.cards.length ? "카드를 올린 뒤 분석할 수 있어요"
   : cv.analyzing ? "분석이 진행 중이에요. 끝난 뒤 다시 시작할 수 있어요." : `지금 캔버스로 새 분석을 시작해요. ${EXTERNAL_AI_ANALYZE_NOTICE}`);
 function onAnalyzeClick() {
@@ -721,9 +776,14 @@ const key = (e: KeyboardEvent) => {
     e.preventDefault();
     if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
   }
-  // /: 마우스 커서 위치에 메모 카드
+  // /: 캔버스 단축키
   if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas" && cv.canEdit) {
-    e.preventDefault(); addMemo(pointer ?? undefined);
+    e.preventDefault();
+    if (prototypeMode) promptOpen.value = true;
+    else addMemo(pointer ?? undefined);
+  }
+  if (prototypeMode && e.code === "KeyM" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && !promptOpen.value && view.value === "canvas" && cv.canEdit) {
+    addMemo(pointer ?? undefined);
   }
   // Shift+1: 전체 맞추기, Shift+2: 고른 카드에 맞추기 (e.code라 자판 배열과 무관)
   if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.code === "Digit1" || e.code === "Digit2") && view.value === "canvas" && !typing()) {
@@ -762,9 +822,13 @@ const key = (e: KeyboardEvent) => {
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
 watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+  if (prototypeMode) closePrompt();
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
-watch(view, (v) => { if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); }); });
+watch(view, (v) => {
+  if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); });
+  else if (prototypeMode) closePrompt();
+});
 watch(() => cv.canvasId, () => nextTick(fitSp));
 // 열어 둔 페이지에 대한 권한이 사라지면(정보 창에서 내 권한 삭제 등) 홈으로
 watch(() => !realtime && !!cv.canvasId && !cv.meta, (lost) => { if (lost) { infoOpen.value = false; cv.goHome(true); } });
@@ -781,7 +845,8 @@ async function applyRoute(r: Route) {
     if (stale()) return;
     await nextTick();  // 캔버스가 바뀌면 위 watch가 탭을 캔버스로 되돌리므로 그 뒤에 맞춘다
     if (stale()) return;
-    if (cv.canvasId) view.value = r.view;
+    if (cv.canvasId && r.view === "analysis") openAnalysis();
+    else if (cv.canvasId) view.value = "canvas";
     else cv.homePage = r.homePage === "members" && SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? "members" : "pages";
     await nextTick();
     if (stale()) return;
@@ -800,7 +865,10 @@ watch(() => [cv.canvasId, cv.homePage, view.value], () => {
 });
 // 로그인 뒤 첫 화면을 복원하는 중이어도 받는다. 새 차례가 진행 중인 복원을 무효로 만든다(navSeq)
 const onPop = () => { if (cv.user) void applyRoute(parse(location.hash)); };
-onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("popstate", onPop); window.addEventListener("keydown", key);
+onMounted(() => { nextTick(fitSp);
+  if (prototypeMode && cv.user) void applyRoute(parse(location.hash));
+  else cv.restoreUser();
+  window.addEventListener("popstate", onPop); window.addEventListener("keydown", key);
   window.addEventListener("keydown", trackSpace); window.addEventListener("pointerdown", rememberPressed, true); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
@@ -835,7 +903,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
       <div class="vsw" role="tablist" aria-label="페이지 화면">
         <button role="tab" :aria-selected="view === 'canvas'" @click="view = 'canvas'">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="6" height="6" rx="1.5" /><rect x="11.5" y="11" width="6" height="6" rx="1.5" /><path d="M8.5 6h3a2 2 0 0 1 2 2v3" /></svg>캔버스</button>
-        <button role="tab" :aria-selected="view === 'analysis'" @click="view = 'analysis'">
+        <button role="tab" :aria-selected="view === 'analysis'" @click="openAnalysis">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16.5h14M5.5 13V9M10 13V4.5M14.5 13V7.5" /></svg>분석<i v-if="staleDot" class="sdot" title="캔버스가 바뀜" /></button>
       </div>
       <!-- 분석하기: 누를 때마다 새 분석(검토). 보기 권한(서버 403 K002) · 진행 중이면 비활성 + 이유.
@@ -931,18 +999,26 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               <button :aria-pressed="cv.unit === 'bil'" @click="cv.unit = 'bil'">십억원</button>
             </div>
           </Panel>
-          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모. 분석하기는 헤더 오른쪽(#220) -->
-          <!-- 하단 도구: 아이콘만, 마우스를 올리면 설명 -->
-          <Panel position="bottom-center" class="dockbar">
-            <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
-            <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
-            <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
-            <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
-            <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (/)" aria-label="메모 카드 추가" @click="addMemo()">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
+          <!-- 하단 도구: 프로토타입에서만 같은 자리에 AI 입력창을 연다. -->
+          <Panel position="bottom-center" class="dock-slot">
+            <Transition name="dock-morph" mode="out-in" @after-enter="onDockEnter">
+              <CanvasPromptBar v-if="prototypeMode && promptOpen && cv.canEdit" :busy="promptBusy" :feedback="promptFeedback"
+                @submit="submitPrototypePrompt" @close="closePrompt" @clear-feedback="promptFeedback = ''" />
+              <div v-else class="dockbar">
+                <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
+                <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
+                <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
+                <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
+                <button v-if="!cv.readOnly" :data-tip="prototypeMode ? '메모 카드 추가 (M)' : '메모 카드 추가 (/)'" aria-label="메모 카드 추가" @click="addMemo()">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
+                <button v-if="prototypeMode && cv.canEdit" ref="promptTrigger" class="primary ai-trigger" data-tip="AI로 카드 배치 (/)" aria-label="AI 프롬프트 입력창 열기" @click="promptOpen = true">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6z" /></svg>
+                </button>
+              </div>
+            </Transition>
           </Panel>
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
           <div v-if="box" class="selbox" :style="boxStyle" aria-hidden="true" />

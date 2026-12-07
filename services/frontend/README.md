@@ -28,6 +28,8 @@ npm run dev          # 브라우저 개발 서버 (http://localhost:5173, HMR)
 
 - `5173`을 이미 다른 앱이 쓰고 있으면 다음 빈 포트로 뜹니다. 터미널에 나온 주소를 엽니다. 포트가 다르면 출처가 달라 `5173`에서 쓰던 `localStorage`(로컬 모드 캔버스)와 `sessionStorage`(로그인 토큰)가 보이지 않습니다. 기존 데이터를 쓰려면 `5173`을 비우고 `npm run dev`를 다시 실행합니다.
 
+토스증권 화면을 참고한 디자인 시안을 보려면 `npm run dev -- --mode prototype`으로 실행하고 주소 마지막에 `/prototype.html`을 붙입니다. 변경한 디자인 토큰과 빌드 방법은 [리서치 프로토타입 명세](src/prototype/README.md)를 참고하세요.
+
 ### 1.2 빌드 및 테스트
 
 | 명령 | 결과 | 용도 |
