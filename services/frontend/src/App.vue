@@ -9,6 +9,8 @@ import AnalysisView, { type CiteContext } from "./components/AnalysisView.vue";
 import AnalyzeCriteria from "./components/AnalyzeCriteria.vue";
 import DashPreviewDialog, { type DashPreviewTarget } from "./components/DashPreviewDialog.vue";
 import SourceOverlay from "./components/SourceOverlay.vue";
+import DocOverlay from "./components/DocOverlay.vue";
+import { parseDocCite } from "./components/docReport";
 import TableNode from "./components/nodes/TableNode.vue";
 import CompareNode from "./components/nodes/CompareNode.vue";
 import DocNode from "./components/nodes/DocNode.vue";
@@ -301,7 +303,8 @@ const dashPreviewLiveCardId = computed(() =>
 );
 watch(() => cv.canvasId, () => { dashPreview.value = null; });
 
-// 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조
+// 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조(#494)
+let docHlTimer = 0;
 function focusCite(raw: string, ctx?: CiteContext) {
   const c = stripCiteBrackets(raw);
   if (c.startsWith("dash:")) {
@@ -325,10 +328,19 @@ function focusCite(raw: string, ctx?: CiteContext) {
     return;
   }
   let id: string | undefined;
-  if (c.startsWith("doc:")) { const doc = c.slice(4).split("#")[0]; id = cv.cards.find((x) => x.kind === "doc" && x.docId === doc)?.id; }
+  const parsedDoc = parseDocCite(c);
+  if (parsedDoc) { id = cv.cards.find((x) => x.kind === "doc" && x.docId === parsedDoc.docId)?.id; }
   else { const [tid, cell] = c.split("#"), r = +(cell?.match(/r(\d+)/)?.[1] ?? -1);
     id = (cv.cards.find((x) => x.kind === "table" && x.tableId === tid && x.rows.includes(r)) ?? cv.cards.find((x) => x.kind === "table" && x.tableId === tid))?.id; }
-  if (id) focusCard(id);
+  if (id) {
+    focusCard(id);
+    if (parsedDoc && (parsedDoc.figureIdx !== undefined || parsedDoc.unitId)) {
+      const hl = { cardId: id, figureIdx: parsedDoc.figureIdx, unitId: parsedDoc.unitId };
+      cv.setDocHighlight(hl);
+      clearTimeout(docHlTimer);
+      docHlTimer = window.setTimeout(() => { if (cv.docHighlight === hl) cv.setDocHighlight(null); }, 4500);
+    }
+  }
 }
 function jumpFromDashPreview(cardId: string) {
   dashPreview.value = null;
@@ -945,6 +957,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
   </div>
   <DashPreviewDialog v-if="dashPreview" :target="dashPreview" :live-card-id="dashPreviewLiveCardId"
     @close="dashPreview = null" @jump="jumpFromDashPreview" />
+  <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" @close="cv.openDocReport(null)" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
   <PageInfo v-if="infoOpen" @close="infoOpen = false" />
