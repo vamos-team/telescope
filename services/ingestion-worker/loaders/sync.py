@@ -17,9 +17,10 @@ log = logging.getLogger(__name__)
 
 @contextmanager
 def _timed(timings: list[dict], step: str):
-    """단계 하나의 시작·종료 시각과 걸린 시간을 남긴다(#487·#488). 적재 동작은 바꾸지 않고 예외도 그대로 올린다.
+    """단계 하나의 시작·종료 시각과 걸린 시간을 남긴다. 적재 동작은 바꾸지 않고 예외도 그대로 올린다.
 
-    항목: `{ step, startedAt, finishedAt(UTC ISO-8601), seconds, ok }`. 예외로 끝나면 `ok`가 false다."""
+    항목: `{ step, startedAt, finishedAt(UTC ISO-8601), seconds, ok }`. `ok`는 예외가 이 블록 밖으로 나오지 않았다는
+    뜻이다(안에서 잡아 `stats[단계]["error"]`로 남긴 실패는 true). 건너뛴 단계는 `skipped: true`를 더한다(없으면 false)."""
     started = datetime.now(timezone.utc)
     t0 = time.monotonic()
     ok = False
