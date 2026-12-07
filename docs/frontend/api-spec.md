@@ -823,7 +823,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `report` | 7.4 애널리스트 리포트 본문 `{ title, summary, sections[] }` (#219 질문 생성 연동 필드) | object \| null |
 | `questions[]`, `assumptions[]` | 7.4 응답 (#219 질문 생성 연동 필드) | object[] \| null |
 | `missingInputs` | 미반영 입력 목록. backend는 `meta.signals`(예측모델 이름·버전·신호)를 저장만 하고 내리지 않으며 이 목록만 최상위로 내린다(#219). 질문 생성 전 `null` | string[] \| null |
-| `evaluation` | 7.5 응답. 평가 계약 확정 전까지 backend는 필드를 넣지 않으며, 없으면(`undefined`) 화면은 평가 대기로 둔다 | object \| null? |
+| `evaluation` | 7.5 결과(가장 최근 성공한 평가). 없거나 예전 모양이면 화면은 평가 대기로 둔다 | object \| null? |
 
 
 숨김 처리(목록에서 숨기고 결과는 보존): 두 모드 모두 `canvas.hideAnalysis`로 **내 브라우저 목록에서만** 숨긴다(`localStorage` `telescope-analyses-hidden:v1`). 서버 분석은 지우지 않고 다른 권한자에게는 계속 보인다. 서버 숨김 API는 없다(#220).
@@ -878,21 +878,26 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.5 `POST /api/v1/analyses/{id}/evaluations`
 
-다음 분기 자료(실적 · 애널리스트 리포트)가 들어온 뒤 그 세션의 질문 · 가정을 평가한다. 데모는 C23 `다음 분기 자료 반영 (데모)` 버튼이 이 호출을 대신한다. 다음 분기 자료가 "들어왔다"를 무엇으로 판단할지(리포트 수집 시점, 관리자 등록)는 정하지 않았다.
+그 세션의 질문 · 가정을 평가 분기(캔버스 분기 + 1) 실적과 그 기간에 나온 애널리스트 리포트로 평가한다. 응답은 `202 { jobId, evaluationId }`이고, 작업이 끝나면 `GET /analyses/{id}`의 `evaluation`을 읽는다. 결과 모양 · 기간 계산 · 오류는 `docs/ai/agent-evaluation.md` 5 · 7장을 따른다. 데모(`ANALYSIS_SYNC_MODE`가 server가 아님)는 C23 `다음 분기 자료 반영 (데모)` 버튼이 같은 모양의 결과를 만든다(`ai.evaluate`).
 
 
-| 응답 `data` (`evaluation`)     | 설명                                                                         | 타입         |
-| ---------------------------- | -------------------------------------------------------------------------- | ---------- |
-| `target`                     | `{ label, date, company }` 평가 기준 분기 (예: 2Q26)                              | object     |
-| `hit[]`, `off[]`, `missed[]` | 맞은 질문(쟁점 링크) · 리포트에 없던 질문 · 놓친 쟁점                                          | object\[\] |
-| `checks[]`                   | 가정 대조 `{ tag, name, value, actual, diff, ok, cite, period }`. 차이 5% 이내면 유지 | object\[\] |
-| `precision`, `recall`        | 정밀도·재현율 (%)                                                                | number     |
+| `evaluation` 주요 필드                         | 설명                                                                         | 타입         |
+| ---------------------------------------- | -------------------------------------------------------------------------- | ---------- |
+| `target`                                 | `{ quarter, label, company, from, to, asOfDate }` 평가 분기와 기간 (예: 2Q26)      | object     |
+| `issueBasis`                             | `report` \| `self` \| `null`. `null`이면 질문 대조 없이 총평 · 가정과 실적만 보인다          | string \| null |
+| `summary`                                | 총평. 비면 화면이 판정 수로 만든다                                                       | string     |
+| `reports[]`                              | 읽은 리포트 `{ id, broker, publishedDate, title, url, … }`. 출처는 "증권사 · 발행일"로 보인다 | object\[\] |
+| `issues[]`, `matches[]`, `missed[]`      | 쟁점, 질문별 판정(`hit` · `off`), 놓친 쟁점과 이유(`no_evidence` · `not_asked`)        | object\[\] |
+| `checks[]`                               | 가정 대조 `{ tag, name, period, value, actual, diff, ok, cite, actualCite }`. 3개월 값, 차이 5% 이내면 유지 | object\[\] |
+| `precision`, `recall`                    | 정밀도·재현율 (%)                                                                | number \| null |
+| `meta.warnings`                          | 경고(실적 없음 등). 총평 아래 작게 보인다                                                  | string\[\] |
 
 
 
 | HTTP | 상황              | 화면           |
 | ---- | --------------- | ------------ |
-| 409  | 다음 분기 자료가 아직 없음 | C23 회색 대기 유지 |
+| 409  | 평가 기간 전(다음 분기 자료가 아직 없음) · 질문 결과 없음 | C23 대기 화면 유지, 서버 문구 표시 |
+| 403  | 보기 권한만 있음 | "편집 권한이 있어야 평가할 수 있습니다." |
 
 
 ### 7.6 `GET /api/v1/canvases/{id}/evidence`

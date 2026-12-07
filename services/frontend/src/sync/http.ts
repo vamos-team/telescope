@@ -2,7 +2,7 @@
 import { accessToken, API_BASE } from "./config";
 import { SyncError, type Batch } from "./outbox";
 import type { AnalystReport, Doc } from "../api";
-import type { Assumption, Question, Review, Session } from "../local/ai";
+import type { Assumption, Question, Review } from "../local/ai";
 import type { MetricValue } from "../local/dart";
 import type { ChartSpec } from "../local/chartSpec";
 import type { UploadCode } from "../local/validate";
@@ -307,7 +307,8 @@ export interface ServerAnalysis extends ServerAnalysisSummary {
   assumptions?: Assumption[] | null;
   /** 미반영 입력 목록. backend는 meta.signals를 내리지 않고 이 목록만 최상위로 내린다(#219). 질문 생성 전 null */
   missingInputs?: string[] | null;
-  evaluation?: Session["eval"] | null;
+  /** 가장 최근 성공한 평가 결과(docs/ai/agent-evaluation.md 5장, 7.1). 화면은 normalizeEvaluation으로 읽는다 */
+  evaluation?: unknown;
 }
 
 /** POST /analyses: 검토 작업 시작(202 + { jobId, analysisId }). 기준 시점은 서버가 캔버스 분기로 계산한다(A12). */
@@ -337,6 +338,18 @@ export function getAnalysis(analysisId: string | number, signal?: AbortSignal): 
 /** POST /analyses/{id}/questions: 질문 생성 작업 시작(202 + { jobId }). 근거 충분 주장이 없으면 409(A10). */
 export function startPrediction(analysisId: string | number, signal?: AbortSignal): Promise<{ jobId: number }> {
   return call("POST", `/analyses/${encodeURIComponent(String(analysisId))}/questions`, undefined, signal);
+}
+
+/** POST /analyses/{id}/evaluations: 예측 평가 작업 시작(202 + { jobId, evaluationId }). 평가 기간 전이거나 질문이 없으면 409. */
+export function startEvaluation(analysisId: string | number, signal?: AbortSignal): Promise<{ jobId: number; evaluationId: number }> {
+  return call("POST", `/analyses/${encodeURIComponent(String(analysisId))}/evaluations`, undefined, signal);
+}
+
+/** 평가 요청 실패를 화면 안내 문구로 바꾼다. */
+export function evaluationErrorMessage(err: unknown): string {
+  if (err instanceof SyncError && err.code === "K002") return "편집 권한이 있어야 평가할 수 있습니다.";
+  if (err instanceof SyncError && err.status === 409) return err.message || "다음 분기 자료가 아직 없습니다.";
+  return predictionErrorMessage(err);
 }
 
 /** 분석·질문 요청 실패를 화면 안내 문구로 바꾼다. */

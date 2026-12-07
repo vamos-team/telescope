@@ -11,6 +11,9 @@ export const SYNC_MODE: SyncMode = import.meta.env.VITE_CANVAS_SYNC === "server"
 /** 분석·질문 서버 연동 방식. backend research 분석·질문 API(#218·#219)가 준비된 환경에서 VITE_ANALYSIS_SYNC=server 로 켠다. */
 export const ANALYSIS_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_ANALYSIS_SYNC === "server" ? "server" : "local";
 
+/** 예측 평가 서버 연동. research 평가 API(#289)와 Agent 평가 작업이 준비된 환경에서 VITE_EVALUATION_SYNC=server 로 켠다. 꺼져 있으면 서버 모드에서도 평가 실행 버튼이 데모 반영으로 남는다. */
+export const EVALUATION_SYNC_MODE: SyncMode = ANALYSIS_SYNC_MODE === "server" && import.meta.env.VITE_EVALUATION_SYNC === "server" ? "server" : "local";
+
 /** 공시 검색·표·대시보드 서버 연동 방식. research API(/api/v1/filings, /api/v1/dashboard)가 준비된 환경에서 VITE_FILING_SYNC=server 로 켠다. */
 export const FILING_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_FILING_SYNC === "server" ? "server" : "local";
 
@@ -41,3 +44,5 @@ export function accessToken(): string | null {
 export function setAccessToken(token: string | null) {
   try { if (token) sessionStorage.setItem(TOKEN_KEY, token); else sessionStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
 }
+export const EXTERNAL_AI_EVALUATION_NOTICE =
+  `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
