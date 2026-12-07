@@ -862,7 +862,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <template #node-dash="p"><DashNode v-bind="p" /></template>
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
-          <Panel v-if="cv.error" position="top-center">
+          <Panel v-if="cv.error" position="top-center" class="err-panel">
             <NoticeBanner variant="toast" tone="error" dismissible @dismiss="cv.error = ''">
               {{ cv.error }}
             </NoticeBanner>
