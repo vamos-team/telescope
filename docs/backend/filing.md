@@ -42,7 +42,7 @@
 | `422 INVALID_QUERY` | `400 C001` |
 | `422 INVALID_DATA_VERSION` | `500 C999` (research가 보낸 계약 오류) |
 | 내부 `401`·`403` | `500 C999` (서비스 인증 오류, 사용자의 재로그인 문제로 바꾸지 않음) |
-| `DATA_VERSION_NOT_FOUND`·다운로드 실패·시간 초과·`5xx` | `503 F002` |
+| `DATA_VERSION_NOT_FOUND`·다운로드 실패·시간 초과·`5xx` | `503 F002` (분석 당시 차트의 `DATA_VERSION_NOT_FOUND`만 `410 F003`, #482) |
 | 빈 응답·잘못된 JSON·필수 구조 누락·판 번호 불일치 | `503 F002` |
 | 활성 판 없음·빈 파일 키·조회 연결 꺼짐 | `503 F002` |
 
@@ -54,7 +54,7 @@ retrieval의 공통 시각화 API(`docs/ai/visualization.md` 3~5장)를 화면�
 
 - 요청 본문 `{ kind, company?, period?, basis?, unit? }`. 값은 retrieval의 목록과 같다(`kind` 프리셋 9종, `company` `SKT`·`KT`·`LGU+`, `period` `y`·`q`, `basis` `consolidated`·`separate`, `unit` `eok`·`bil`·`tril`). 틀린 값은 retrieval을 부르기 전에 `400 C001`로 거절한다.
 - 빠지거나 빈 문자열인 `period`·`basis`·`unit`은 화면 기본값 `y`·`consolidated`·`eok`으로 채워 보낸다. `company`는 `peer_opm` 말고는 필수이고, 빠지면 `400 C001`이다(다른 회사로 대신 그리지 않음).
-- 기준 시점(`asOfDate`)은 받지도 보내지도 않는다. 화면용 공용 조회 규칙(위 호출 계약)과 같다.
+- 기준 시점(`asOfDate`)은 화면에서 받지 않는다. 화면용 공용 조회 규칙(위 호출 계약)과 같다. 단, 검토 근거를 열 때 `analysisId`를 주면 서버가 그 분석의 판·기준 시점을 붙인다(아래 "분석 당시 차트").
 - 응답은 retrieval의 camelCase ChartSpec을 그대로 `ApiResponse`로 감싼다. 점의 `null` 값, `cites`, `publishedDate`, `citesComplete`, 계열 이름을 바꾸지 않는다. 숫자는 BigDecimal로 받아 정밀도를 유지한다.
 - 응답 검증: `specVersion`이 `1`, `dataset.dataVersionId`가 요청 판과 같고, `kind`가 요청과 같고, 계열마다 점 수가 `labels` 수와 같아야 한다. 필수 필드(`title`·`unit`·`companies`·계열 `name`·`format`·`mark`·점 `cites`·`citesComplete`)가 빠져도 `503 F002`다. 점 `value`·`publishedDate`의 `null`은 정상이다.
 - 오류 변환은 위 표를 따른다. retrieval의 `422 INVALID_QUERY`(회사 누락 등)는 `400 C001`이다.
@@ -144,6 +144,34 @@ retrieval이 재시작하거나 새 데이터 판이 켜진 직후에는 첫 조
 ### 확인할 것
 
 - frontend: 원문 표를 글자 그대로의 격자로 보여 줘도 되는지
+
+## 분석 당시 차트 [현재] (#482)
+
+검토 결과의 대시보드 근거(`[dash:{패널 ID}#{계열}@{기간}]`)는 분석을 시작할 때의 판과 기준 시점으로 계산한 값이다. 근거를 열 때 최신 판으로 그리면 판이 바뀌거나 정정공시가 들어온 뒤 다른 값이 보인다. 그래서 차트 중계에 분석 번호를 받아, 그 분석 당시의 판·기준 시점으로 그린다. 화면은 근거를 누르면 별도 미리보기 창에 이 차트를 띄운다(#483).
+
+- 요청: `POST /api/v1/dashboard/charts` 본문에 선택 값 `analysisId`(양수, 아니면 `400 C001`)를 더한다. 나머지 인자와 응답 모양은 위 "회사 재무 차트 중계"와 같다.
+- 범위: 서버가 분석(`analysis_run`)의 `dataVersionId`·`asOfDate`를 찾아 retrieval `POST /internal/v1/viz/chart` 본문에 `dataVersion`과 `asOfDate`(yyyy-MM-dd)로 싣는다. 화면은 판·기준 시점을 보내지 않는다. 판 파일 위치는 DB의 판 기록에서만 온다.
+- 권한: 그 분석이 속한 캔버스의 보기 권한 이상(`analysis.md` A6). canvas 서비스에 물어본다.
+- `analysisId`가 없으면 지금처럼 활성 판, 기준 시점 없음이다.
+
+| 상황 | 화면 응답 |
+|---|---|
+| 분석이 없음 | `404 C002` |
+| 분석이 속한 캔버스를 볼 권한이 없음 | `403 K001` |
+| 분석에 판이 없음(판 없이 시작한 분석), 판 기록이 없음, 판 파일이 저장소에 없음(`422 DATA_VERSION_NOT_FOUND`) | `410 F003` |
+| 조회 서버 일시 장애·시간 초과·응답 계약 오류 | `503 F002` |
+
+### 결정 기록
+
+| 결정 | 이유 | 버린 안 |
+|---|---|---|
+| 화면은 `analysisId`만 보내고 서버가 판·기준 시점을 찾는다 | 범위는 서버가 강제한다(`AGENTS.md` 4장). 권한도 분석의 캔버스로 함께 확인한다 | 화면이 `dataVersionId`·`asOfDate`를 보냄: 아무 판·기준 시점이나 요청할 수 있다 |
+| 분석 당시 판을 열 수 없으면 `410 F003`으로 따로 알린다 | 분석 당시 판은 지워지면 다시 시도해도 열리지 않는다. 일시 장애(`F002`, 다시 시도)와 나눠야 화면이 재시도를 안내하지 않는다 | `503 F002` 그대로: 영구 상태를 "잠시 후 다시 시도"로 안내한다 |
+| 어떤 오류에도 최신 판으로 대신 그리지 않는다 | 근거와 다른 값을 보여 주는 문제가 그대로 다시 생긴다 | 최신 판으로 대신 그리기 |
+| `DATA_VERSION_NOT_FOUND`는 클라이언트에서 별도 예외로 구분하되 코드는 `F002`로 둔다 | 활성 판 조회(둘러보기·공시 표 등)는 지금처럼 `F002`이고, 분석 당시 차트만 `F003`으로 바꾼다 | 모든 조회에서 `F003`: 활성 판은 다음 적재로 다시 생길 수 있어 영구 상태가 아니다 |
+
+- 지금은 판 파일을 지우는 정책이 없어(`AGENTS.md` 7장 미정) `F003`은 주로 판 없이 시작한 분석에서 나온다.
+- 구현: `DashboardService.chart`, `AnalysisService.chartScope`, `HttpRetrievalClient`(`RetrievalVersionNotFoundException`), `ErrorCode.ANALYSIS_FINANCIAL_DATA_GONE`.
 
 ## 후속·보류
 
