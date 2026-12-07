@@ -702,3 +702,21 @@ def test_growth_rate_extra_value_keeps_its_period():
     result = build_claim(_ctx(), _payload(selected=["d"], cards=[{"id": "d", "kind": "dash", "panel": panel}]),
                          sources=sources, llm=fake_llm)
     assert [p["text"] for p in result["claim"]["support"]] == ["SKT 2024년 매출이 3.2% 증가했다"]
+
+
+def test_loss_word_inside_other_word_does_not_unlock_negative():
+    """#4820881021 '실적자료'의 '적자'로 음수 근거를 부호 없이 쓸 수 없다. '영업손실'·'적자'는 계속 허용한다."""
+    loss = {SKT: [_cell(6, 0, "영업이익", "op", "SKT", "2025Q4", -10.0, "2026-03-18")]}
+    cite = f"[{SKT}#r6c0]"
+
+    def fake_llm(messages, schema):
+        return _draft(statement="SKT 영업이익이 적자다", support=[
+            {"text": "실적자료에 따르면 SKT 4Q25 영업이익은 10.0십억원이다", "cites": [cite]},
+            {"text": "SKT는 4Q25 영업손실 10.0십억원을 냈다", "cites": [cite]},
+            {"text": "SKT 4Q25 영업이익은 10.0십억원 적자다", "cites": [cite]},
+        ])
+
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [6], "cols": [0]}]
+    result = build_claim(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=loss), llm=fake_llm)
+    assert [p["text"] for p in result["claim"]["support"]] == [
+        "SKT는 4Q25 영업손실 10.0십억원을 냈다", "SKT 4Q25 영업이익은 10.0십억원 적자다"]
