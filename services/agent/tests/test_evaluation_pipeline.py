@@ -120,6 +120,16 @@ def test_report_based_result():
     assert "삼성증권" in sent and "판매수수료 증가가 2분기에도" in sent and "c1" in sent
 
 
+def test_issue_ids_are_renumbered_even_if_llm_reuses_report_ids():
+    draft = {"issues": [{"id": "r2", "title": "판매수수료 증가로 이익 둔화", "reports": ["r1", "r2"]},
+                        {"id": "r1", "title": "배당 지속 가능성", "reports": ["r2"]}],
+             "matches": [{"question": "q1", "issue": "r2", "reason": "맞다."}, {"question": "q2", "issue": "r1", "reason": "맞다."}],
+             "missed": [], "summary": ""}
+    r, *_ = run(llm_outputs=[draft])
+    assert [(x["id"], x["reports"]) for x in r["issues"]] == [("i1", ["r1", "r2"]), ("i2", ["r2"])]
+    assert [(m["questionId"], m["issueId"]) for m in r["matches"]] == [("q1", "i1"), ("q2", "i2")]
+
+
 def test_checks_compare_quarter_values():
     r, *_ = run()
     by = {c["tag"]: c for c in r["checks"]}

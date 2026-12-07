@@ -210,7 +210,10 @@ def check_draft(
             blanked.append(f"issues[{i}].title")
             title = texts[refs[0]].split("\n", 1)[0]
         issues.append({"id": x.id, "title": title, "reports": refs, "cites": []})
-    issue_ids = {x["id"] for x in issues}
+    rename = {x["id"]: f"i{k}" for k, x in enumerate(issues, 1)}
+    for x in issues:
+        x["id"] = rename[x["id"]]
+    issue_ids = set(rename.values())
 
     q_ids = {q["id"] for q in questions}
     matches: dict[str, dict[str, Any]] = {}
@@ -218,7 +221,7 @@ def check_draft(
         if m.question not in q_ids or m.question in matches:
             dropped += 1
             continue
-        issue = m.issue if m.issue in issue_ids else None
+        issue = rename.get(m.issue) if m.issue is not None else None
         if m.issue is not None and issue is None:
             dropped += 1
         reason = m.reason
@@ -230,7 +233,7 @@ def check_draft(
     claim_ids = {c["id"] for c in claims}
     missed = []
     for i, m in enumerate(draft.missed):
-        if m.issue not in issue_ids:
+        if m.issue not in rename:
             dropped += 1
             continue
         refs = [c for c in dict.fromkeys(m.claims) if c in claim_ids]
@@ -239,7 +242,7 @@ def check_draft(
         if unsupported(reason, every):
             blanked.append(f"missed[{i}].reason")
             reason = ""
-        missed.append({"issueId": m.issue, "kind": kind, "claims": refs if kind == "not_asked" else [], "reason": reason})
+        missed.append({"issueId": rename[m.issue], "kind": kind, "claims": refs if kind == "not_asked" else [], "reason": reason})
 
     summary = draft.summary
     if unsupported(summary, every):
