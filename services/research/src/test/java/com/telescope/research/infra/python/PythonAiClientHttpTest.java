@@ -67,6 +67,32 @@ class PythonAiClientHttpTest {
     }
 
     @Test
+    void 적재_시작은_비교_기준_판과_다시_만들기_여부를_보낸다() {
+        server.expect(requestTo(BASE + "/internal/v1/jobs/data-sync"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().json("""
+                        {"dataSyncRunId":"7","corpCodes":["00159023"],"start":"2021-12-07","end":"2026-12-07",
+                         "activeVersion":{"dataVersionId":3,"duckdbPath":"duckdb/finance-5.duckdb",
+                                          "stageFingerprints":{"financials":"f1"}},
+                         "force":false}""", JsonCompareMode.STRICT))
+                .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"jobId\":\"job-7\"}"));
+        server.expect(requestTo(BASE + "/internal/v1/jobs/data-sync"))
+                .andExpect(content().json("""
+                        {"dataSyncRunId":"8","activeVersion":null,"force":true}"""))
+                .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"jobId\":\"job-8\"}"));
+
+        LocalDate start = LocalDate.of(2021, 12, 7), end = LocalDate.of(2026, 12, 7);
+        assertThat(client.startDataSync(new DataSyncRequest("7", List.of("00159023"), start, end,
+                new DataSyncRequest.ActiveVersion(3L, "duckdb/finance-5.duckdb", Map.of("financials", "f1")), false))
+                .jobId()).isEqualTo("job-7");
+        assertThat(client.startDataSync(new DataSyncRequest("8", List.of("00159023"), start, end, null, true))
+                .jobId()).isEqualTo("job-8");
+        server.verify();
+    }
+
+    @Test
     void 분석_시작은_기준_시점을_날짜_문자열로_보낸다() {
         server.expect(requestTo(BASE + "/internal/v1/jobs/analysis"))
                 .andExpect(content().json("""

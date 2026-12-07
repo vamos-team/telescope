@@ -14,6 +14,7 @@ from job_shell.jobs.datasync import (
     NOTHING_TO_LOAD_MESSAGE,
     UPLOAD_FAILED_MESSAGE,
     make_data_sync_pipeline,
+    make_s3_downloader,
     make_s3_uploader,
 )
 from job_shell.jobs.pipeline import JobContext, PipelineError
@@ -113,7 +114,8 @@ def test_data_sync_route_validates_and_starts_a_job(make_client):
     assert res.status_code == 202
     body = wait_for(client, res.json()["jobId"], {"SUCCEEDED", "FAILED"})
     assert body["status"] == "SUCCEEDED"
-    assert seen[0] == {"data_sync_run_id": "7", "corp_codes": ["00159023"], "start": "2021-01-01", "end": "2026-11-27"}
+    assert seen[0] == {"data_sync_run_id": "7", "corp_codes": ["00159023"], "start": "2021-01-01", "end": "2026-11-27",
+                       "active_version": None, "force": False}  # 이전 backend는 두 값을 보내지 않는다(#487)
 
 
 def test_same_data_sync_run_returns_the_same_job_without_running_twice(make_client):
@@ -581,3 +583,237 @@ def test_failed_step_is_logged_with_its_time(tmp_path, caplog):
     with pytest.raises(PipelineError):
         make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
     assert any("step=load" in r.getMessage() and "ok=False" in r.getMessage() for r in caplog.records)
+
+
+
+# ---- 바뀌지 않은 단계 건너뛰기(#487) ----
+
+ACTIVE = {"data_version_id": 3, "duckdb_path": "duckdb/finance-5.duckdb", "stage_fingerprints": {"financials": "f1"}}
+
+
+def test_data_sync_route_forwards_active_version_and_force(make_client):
+    seen = []
+    client = make_client(lambda ctx, payload: seen.append(payload) or {"duckdbPath": "/x"})
+    body = {"dataSyncRunId": "11", "corpCodes": ["00159023"], "start": "2021-01-01", "end": "2026-11-27",
+            "activeVersion": {"dataVersionId": 3, "duckdbPath": "duckdb/finance-5.duckdb",
+                              "stageFingerprints": {"financials": "f1"}},
+            "force": True}
+
+    res = client.post("/internal/v1/jobs/data-sync", headers=HEADERS, json=body)
+    wait_for(client, res.json()["jobId"], {"SUCCEEDED"})
+    assert seen[0]["active_version"] == ACTIVE
+    assert seen[0]["force"] is True
+
+    bad = client.post("/internal/v1/jobs/data-sync", headers=HEADERS,
+                      json={**body, "dataSyncRunId": "12", "activeVersion": {"dataVersionId": 0, "duckdbPath": "x"}})
+    assert bad.status_code == 422
+
+
+class PreviousAwareLoader:
+    """건너뛰기를 지원하는 적재기 대역. 받은 previous와 지난 판 파일 경로를 남기고, 정한 결과를 돌려준다."""
+
+    def __init__(self, result=None, fetch=False):
+        self.previous = "not called"
+        self.fetched = None
+        self.result = result or {"filings": 1, "replaced": 0, "stageFingerprints": {"financials": "f2"},
+                                 "stages": {"financials": "rebuilt"}}
+        self.fetch = fetch
+
+    def __call__(self, out, zips, taxonomy_dir, corp_codes, previous=None):
+        self.previous = previous
+        if previous is not None and self.fetch:
+            self.fetched = previous["fetchDuckdb"]()
+            assert self.fetched.exists()
+        if not self.result.get("unchanged"):
+            out.write_bytes(b"duckdb")
+        return dict(self.result)
+
+
+def test_previous_version_is_passed_to_a_loader_that_supports_it(tmp_path):
+    f = Fakes(tmp_path)
+    load = PreviousAwareLoader()
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(
+        CTX, {**PAYLOAD, "active_version": ACTIVE, "force": False})
+
+    assert load.previous["dataVersionId"] == 3
+    assert load.previous["stageFingerprints"] == {"financials": "f1"}
+    assert callable(load.previous["fetchDuckdb"])
+    assert result["stageFingerprints"] == {"financials": "f2"}
+    assert result["stages"] == {"financials": "rebuilt"}
+    assert result["duckdbPath"].endswith("finance-7.duckdb")
+
+
+@pytest.mark.parametrize("payload", [
+    {"active_version": ACTIVE, "force": True},                                  # 관리자 다시 만들기
+    {"active_version": {**ACTIVE, "stage_fingerprints": None}, "force": False},  # 지문 없이 만든 판
+    {"active_version": None, "force": False},                                   # 첫 적재
+    {},                                                                         # 이전 backend
+])
+def test_no_previous_version_means_a_full_rebuild(tmp_path, payload):
+    f = Fakes(tmp_path)
+    load = PreviousAwareLoader()
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, {**PAYLOAD, **payload})
+
+    assert load.previous is None
+
+
+def test_loader_without_skip_support_still_builds_everything(tmp_path):
+    """건너뛰기를 붙이기 전의 적재기(previous 인자 없음)는 지금처럼 전체를 다시 만든다."""
+    f = Fakes(tmp_path)
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(
+        CTX, {**PAYLOAD, "active_version": ACTIVE})
+
+    assert result["duckdbPath"].endswith("finance-7.duckdb")
+    assert result["stageFingerprints"] is None
+    assert "unchanged" not in result
+
+
+def test_previous_version_is_downloaded_only_when_the_loader_asks_and_removed_after(tmp_path):
+    f = Fakes(tmp_path)
+    downloads, uploads = [], []
+
+    def download(key, path):
+        downloads.append((key, path.name))
+        path.write_bytes(b"old")
+
+    lazy = PreviousAwareLoader(fetch=False)
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, lazy, upload=lambda p, k: uploads.append(k),
+                            download=download)(CTX, {**PAYLOAD, "active_version": ACTIVE})
+    assert downloads == []  # 지난 판이 필요 없으면 받지 않는다
+
+    eager = PreviousAwareLoader(fetch=True)
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, eager, upload=lambda p, k: uploads.append(k),
+                            download=download)(CTX, {**PAYLOAD, "active_version": ACTIVE})
+    assert downloads == [("duckdb/finance-5.duckdb", "base-3.duckdb")]
+    assert not eager.fetched.exists()  # 받은 지난 판은 적재가 끝나면 지운다
+
+
+def test_local_previous_version_is_read_in_place(tmp_path):
+    f = Fakes(tmp_path)
+    old = tmp_path / "duckdb" / "finance-5.duckdb"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"old")
+    load = PreviousAwareLoader(fetch=True)
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(
+        CTX, {**PAYLOAD, "active_version": {**ACTIVE, "duckdb_path": str(old)}})
+
+    assert load.fetched == old
+    assert old.exists()  # 로컬의 실제 판은 지우지 않는다
+
+
+def test_unchanged_returns_no_version_and_uploads_nothing(tmp_path):
+    f = Fakes(tmp_path)
+    uploads = []
+    load = PreviousAwareLoader(result={"unchanged": True, "filings": 0, "replaced": 0,
+                                       "stageFingerprints": {"financials": "f1"},
+                                       "stages": {"financials": "skipped"}, "failedSteps": []})
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+                                     upload=lambda p, k: uploads.append(k))(CTX, {**PAYLOAD, "active_version": ACTIVE})
+
+    assert uploads == []
+    assert result["unchanged"] is True
+    assert result["basedOnDataVersionId"] == 3
+    assert "duckdbPath" not in result
+    assert result["stages"] == {"financials": "skipped"}
+    assert [t["step"] for t in result["timings"]] == ["collect", "taxonomy", "load"]
+    assert not (tmp_path / "duckdb" / "finance-7.duckdb").exists()
+
+
+def test_unchanged_without_a_previous_version_fails_the_load(tmp_path):
+    """비교할 판을 주지 않았는데 변경 없음이면 계약 위반이다(다른 판을 유지하지 않게)."""
+    f = Fakes(tmp_path)
+
+    def load(out, zips, taxonomy_dir, corp_codes):
+        return {"unchanged": True}
+
+    with pytest.raises(PipelineError) as e:
+        make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    assert str(e.value) == LOAD_FAILED_MESSAGE
+
+
+@pytest.mark.parametrize("bad", [{}, {"financials": ""}, {"": "f"}, {"financials": 1}, ["f"], "f"])
+def test_malformed_fingerprints_are_dropped_so_the_next_run_rebuilds(tmp_path, bad):
+    f = Fakes(tmp_path)
+    load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": bad,
+                                       "stages": {"financials": "maybe"}})
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["stageFingerprints"] is None
+    assert result["stages"] is None
+    assert result["duckdbPath"].endswith("finance-7.duckdb")
+
+
+def test_s3_downloader_gets_the_key_into_the_path(tmp_path):
+    calls = []
+
+    class Client:
+        def download_file(self, bucket, key, filename):
+            calls.append((bucket, key, filename))
+
+    path = tmp_path / "base-3.duckdb"
+    make_s3_downloader(Client(), "telescope-bucket")("duckdb/finance-5.duckdb", path)
+
+    assert calls == [("telescope-bucket", "duckdb/finance-5.duckdb", str(path))]
+
+
+# ---- PR #501 리뷰 회귀 ----
+
+@pytest.mark.parametrize("bad_stages", [{"financials": []}, {"financials": {}}, {"financials": 1}])
+def test_unhashable_stage_results_are_dropped_without_failing_the_load(tmp_path, bad_stages):
+    """단계 결과 값이 목록·객체여도 예외로 작업을 실패시키지 않고 버린다(지문은 그대로 넘긴다)."""
+    f = Fakes(tmp_path)
+    load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": {"financials": "f2"},
+                                       "stages": bad_stages})
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["stages"] is None
+    assert result["stageFingerprints"] == {"financials": "f2"}
+    assert result["duckdbPath"].endswith("finance-7.duckdb")
+
+
+def test_relative_local_version_path_is_read_as_returned(tmp_path, monkeypatch):
+    """작업 폴더가 상대 경로면 판 위치도 상대 경로로 돌려준다. 다음 적재는 그 경로를 그대로 읽고 작업 폴더를 다시 붙이지 않는다."""
+    monkeypatch.chdir(tmp_path)
+    f = Fakes(tmp_path)
+    first = make_data_sync_pipeline("data", f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+    assert first["duckdbPath"] == str(Path("data") / "duckdb" / "finance-7.duckdb")
+
+    load = PreviousAwareLoader(fetch=True)
+    make_data_sync_pipeline("data", f.collect, f.collect_taxonomy, load)(
+        CTX, {**PAYLOAD, "data_sync_run_id": "8", "active_version": {**ACTIVE, "duckdb_path": first["duckdbPath"]}})
+
+    assert load.fetched == Path("data") / "duckdb" / "finance-7.duckdb"
+    assert load.fetched.exists()
+
+
+def test_downloaded_previous_versions_left_by_a_crash_are_removed_later(tmp_path):
+    """받은 지난 판(base-<판 번호>)이 강제 종료로 남아도 하루가 지나면 다음 적재가 지운다(S3 모드)."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+    stale = folder / "base-3.duckdb"
+    stale.write_bytes(b"old")
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    os.utime(stale, (two_days_ago, two_days_ago))
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert not stale.exists()
+
+
+def test_valid_document_skip_survives_a_malformed_other_stage(tmp_path):
+    """다른 단계 값이 틀려도 `documents: skipped`는 남아 research가 문서를 승계한다(PR #501 리뷰)."""
+    f = Fakes(tmp_path)
+    load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": {"financials": "f2"},
+                                       "stages": {"documents": "skipped", "financials": [], "news": "maybe"}})
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["stages"] == {"documents": "skipped"}
+    assert result["stageFingerprints"] == {"financials": "f2"}

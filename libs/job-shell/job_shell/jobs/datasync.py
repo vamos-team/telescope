@@ -19,6 +19,7 @@
   같은 실행 번호로 다시 돌면 같은 키에 다시 올린다.
 """
 
+import inspect
 import logging
 import re
 import shutil
@@ -39,8 +40,9 @@ LOAD_FAILED_MESSAGE = "재무 데이터를 적재하지 못했습니다."
 NOTHING_TO_LOAD_MESSAGE = "적재할 공시가 없습니다."
 UPLOAD_FAILED_MESSAGE = "재무 데이터 판을 저장하지 못했습니다."
 
-# 실패하거나 멈춘 실행이 남긴 판 파일·임시 파일. 실행 번호가 아닌 이름(사람이 둔 파일)은 맞지 않는다
-LEFTOVER_PATTERN = re.compile(r"finance-\d+\.duckdb(\..+)?")
+# 실패하거나 멈춘 실행이 남긴 판 파일·임시 파일과, 건너뛰기에서 받다 남은 지난 판(`base-<판 번호>`, #487).
+# 실행·판 번호가 아닌 이름(사람이 둔 파일)은 맞지 않는다
+LEFTOVER_PATTERN = re.compile(r"(?:finance|base)-\d+\.duckdb(\..+)?")
 # 이보다 최근에 바뀐 파일은 다른 프로세스가 쓰는 중일 수 있어 지우지 않는다
 LEFTOVER_AGE_SECONDS = 24 * 60 * 60
 
@@ -49,9 +51,14 @@ DUCKDB_KEY_PREFIX = "duckdb/"
 
 Collector = Callable[[str, str, str, Path], dict]
 TaxonomyCollector = Callable[[Path], dict]
-Loader = Callable[[Path, list[Path], Path, list[str]], dict]
+Loader = Callable[..., dict]
 # 로컬 판 파일을 저장소 키로 올린다. 실패하면 예외를 던진다
 Uploader = Callable[[Path, str], None]
+# 저장소 키의 판을 로컬 파일로 받는다(#487, 건너뛰기에서 지난 판을 쓸 때). 실패하면 예외를 던진다
+Downloader = Callable[[str, Path], None]
+
+# 적재기가 단계별로 돌려주는 처리 결과(#487)
+STAGE_RESULTS = frozenset({"skipped", "rebuilt"})
 
 
 def _default_collect(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
@@ -68,11 +75,58 @@ def _default_collect_taxonomy(raw_dir: Path) -> dict:
     return collect_taxonomy(raw_dir)
 
 
-def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path, corp_codes: list[str]) -> dict:
-    """ai 담당 통합 적재기를 부른다(DuckDB 판·ChromaDB 문서)."""
+def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path, corp_codes: list[str],
+                  previous: dict[str, Any] | None = None) -> dict:
+    """ai 담당 통합 적재기를 부른다(DuckDB 판·ChromaDB 문서).
+
+    `previous`(#487)는 적재기가 그 인자를 받을 때만 넘긴다. 건너뛰기를 붙이기 전의 적재기는 지금처럼 전체를 다시 만든다."""
     from loaders.sync import load
 
+    if previous is not None and _accepts_previous(load):
+        return load(out, zips, taxonomy_dir, corp_codes, previous=previous)
     return load(out, zips, taxonomy_dir, corp_codes)
+
+
+def _accepts_previous(fn: Callable[..., Any]) -> bool:
+    """적재기가 `previous` 키워드 인자를 받는지. 받지 않으면 지난 판 정보를 넘기지 않는다(전체를 다시 만듦)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "previous" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _stage_fingerprints(stats: dict, job_id: str) -> dict[str, str] | None:
+    """적재기가 돌려준 단계별 입력 지문(#487). 모양이 틀리면 버린다(다음 적재가 전체를 다시 만들어 안전하다)."""
+    raw = stats.get("stageFingerprints")
+    if raw is None:
+        return None
+    if (not isinstance(raw, dict) or not raw
+            or any(not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip()
+                   for k, v in raw.items())):
+        logger.warning("적재기 단계별 지문이 계약과 달라 버림: job_id=%s", job_id)
+        return None
+    return dict(raw)
+
+
+def _stages(stats: dict, job_id: str) -> dict[str, str] | None:
+    """적재기가 돌려준 단계별 처리(`skipped`·`rebuilt`, #487). 계약과 다른 항목만 버리고 나머지는 남긴다.
+
+    research는 `documents: skipped`로 문서 승계를 정하므로, 다른 단계 값이 틀렸다고 이 표시까지 버리지 않는다.
+    남는 항목이 없으면 `None`.
+    """
+    raw = stats.get("stages")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        logger.warning("적재기 단계별 처리 결과가 계약과 달라 버림: job_id=%s", job_id)
+        return None
+    # 값이 목록·객체처럼 해시할 수 없으면 집합 조회가 예외를 내므로 문자열인지 먼저 본다
+    kept = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v in STAGE_RESULTS}
+    if len(kept) != len(raw):
+        logger.warning("적재기 단계별 처리 결과 중 계약과 다른 항목을 버림: job_id=%s, 버린 수=%d",
+                       job_id, len(raw) - len(kept))
+    return kept or None
 
 
 # 경고로 보이는 단계. 앞의 넷은 공용 문서, 뒤의 둘은 판의 뉴스·시세(#506)
@@ -152,6 +206,16 @@ def make_s3_uploader(client: Any, bucket: str) -> Uploader:
         client.upload_file(str(path), bucket, key)
 
     return upload
+
+
+def make_s3_downloader(client: Any, bucket: str) -> Downloader:
+    """S3의 판을 로컬 파일로 받는 함수를 만든다(#487, 일부 단계만 건너뛸 때 지난 판을 바탕으로 쓴다)."""
+
+    def download(key: str, path: Path) -> None:
+        """키의 판 하나를 로컬 파일로 받는다."""
+        client.download_file(bucket, key, str(path))
+
+    return download
 
 
 def duckdb_key(data_sync_run_id: str) -> str:
@@ -256,11 +320,19 @@ def make_data_sync_pipeline(
     load: Loader = _default_load,
     upload: Uploader | None = None,
     duckdb_dir: str | None = None,
+    download: Downloader | None = None,
 ) -> PipelineFn:
     """데이터 적재 파이프라인을 만든다. 수집기·적재기·업로드는 테스트에서 가짜로 바꿔 끼운다.
     `duckdb_dir`가 없으면 판은 `<data_dir>/duckdb`에 만든다.
 
-    payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`).
+    payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`), 선택 `active_version`
+    (`data_version_id`·`duckdb_path`·`stage_fingerprints`, 비교 기준 판)·`force`(#487).
+
+    비교 기준 판과 지문이 있고 `force`가 아니면 적재기에 `previous`(`dataVersionId`·`stageFingerprints`·`fetchDuckdb`)를
+    넘긴다. `fetchDuckdb()`는 지난 판 파일을 로컬로 받아 그 경로를 돌려주며, 부를 때만 받는다(다 건너뛰는 날은 받지 않음).
+    돌려준 파일은 읽기 전용이다(로컬은 활성 판 파일 그 자체). 바뀐 부분은 새 판 파일에만 쓴다.
+    적재기가 `unchanged: true`를 돌려주면 새 판을 올리지 않고 `{ "unchanged": true, "basedOnDataVersionId", ... }`를
+    돌려준다. 새 판이면 적재기의 `stageFingerprints`·`stages`를 결과에 함께 싣는다.
     결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
     "documentList", "timings" }`. `timings`는 단계별 시간 목록이다(job-shell 단계 `collect`·`taxonomy`·`load`·`upload`와
     적재기 세부 단계 `load.<단계>`, #487).
@@ -304,15 +376,46 @@ def make_data_sync_pipeline(
         if not zips:
             raise PipelineError(NOTHING_TO_LOAD_MESSAGE)
         out.parent.mkdir(parents=True, exist_ok=True)
+        previous, base_file = _previous(payload, out, download)
         try:
             with timings.step("load"):
-                stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
+                if previous is not None and _accepts_previous(load):
+                    stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]), previous=previous)
+                else:
+                    if previous is not None:
+                        logger.info("적재기가 건너뛰기를 지원하지 않아 전체를 다시 만든다: job_id=%s", ctx.job_id)
+                    stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
             timings.add_loader(stats)
             warnings = _document_warnings(stats)
-            documents = _documents(stats)
+            unchanged = stats.get("unchanged") is True
+            if unchanged and previous is None:
+                raise ValueError("unchanged without a previous version")
+            documents = {} if unchanged else _documents(stats)
         except (Exception, SystemExit) as e:
             logger.exception("DuckDB 적재 실패: job_id=%s", ctx.job_id)
             raise PipelineError(LOAD_FAILED_MESSAGE) from e
+        finally:
+            _remove_quietly(base_file, ctx.job_id)
+        fingerprints = _stage_fingerprints(stats, ctx.job_id)
+        stages = _stages(stats, ctx.job_id)
+
+        if unchanged:
+            # 새 판이 없으니 올리지 않는다. 적재기가 만들다 만 파일이 있으면 지운다
+            _remove_quietly(out, ctx.job_id)
+            logger.info("단계별 입력이 모두 지난 판과 같아 새 판을 만들지 않음: job_id=%s, basedOn=%s",
+                        ctx.job_id, previous["dataVersionId"])
+            logger.info("적재 단계 시간 요약: job_id=%s %s", ctx.job_id, timings.summary())
+            return {
+                "unchanged": True,
+                "basedOnDataVersionId": previous["dataVersionId"],
+                "filings": stats.get("filings"),
+                "replaced": stats.get("replaced"),
+                "collected": collected,
+                **warnings,
+                "stageFingerprints": fingerprints,
+                "stages": stages,
+                "timings": timings.items,
+            }
 
         location = str(out)
         if upload is not None:
@@ -339,7 +442,46 @@ def make_data_sync_pipeline(
             "collected": collected,
             **warnings,
             **documents,
+            "stageFingerprints": fingerprints,
+            "stages": stages,
             "timings": timings.items,
         }
 
+    def _previous(payload: dict[str, Any], out: Path,
+                  download: Downloader | None) -> tuple[dict[str, Any] | None, list[Path]]:
+        """적재기에 넘길 지난 판 정보와, 받은 지난 판 파일을 담을 목록(끝나면 지운다).
+
+        `force`이거나 비교 기준 판·지문이 없으면 None이라 적재기가 전체를 다시 만든다."""
+        active = payload.get("active_version")
+        fetched: list[Path] = []
+        if payload.get("force") or not active or not active.get("stage_fingerprints"):
+            return None, fetched
+        version_id = int(active["data_version_id"])
+        location = str(active["duckdb_path"])
+
+        def fetch_duckdb() -> Path:
+            """지난 판 파일의 로컬 경로. 운영(S3)은 이번 판 옆에 받아 오고, 로컬은 그 파일을 그대로 쓴다.
+
+            로컬의 판 위치는 만들 때 돌려준 경로(`str(out)`) 그대로라, 상대 경로여도 같은 작업 디렉터리 기준이다.
+            작업 폴더를 다시 붙이지 않는다(`data`면 `data/data/...`가 된다)."""
+            if download is None:
+                return Path(location)
+            target = out.parent / f"base-{version_id}.duckdb"
+            if target not in fetched:
+                download(location, target)
+                fetched.append(target)
+            return target
+
+        return {"dataVersionId": version_id, "stageFingerprints": dict(active["stage_fingerprints"]),
+                "fetchDuckdb": fetch_duckdb}, fetched
+
     return run
+
+
+def _remove_quietly(paths: Path | list[Path], job_id: str) -> None:
+    """임시로 받은 지난 판·쓰지 않을 판 파일을 지운다. 지우지 못해도 작업 결과에는 영향이 없어 로그만 남긴다."""
+    for path in paths if isinstance(paths, list) else [paths]:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("임시 판 파일을 지우지 못함: job_id=%s, file=%s", job_id, path.name, exc_info=True)
