@@ -5,7 +5,7 @@ import { api, docAfterCutoff, docQuarter, KIND_LABEL } from "../api";
 import type { DocUnit, DocUnitText } from "../sync/http";
 import { useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
-import { buildDocToc, isXbrlTableId, parseReportBlocks, splitUnitTitle } from "./docReport";
+import { buildDocToc, extraUnitTables, parseReportBlocks, splitUnitTitle } from "./docReport";
 
 const props = defineProps<{
   docId: string | null;
@@ -22,6 +22,9 @@ const unit = ref<DocUnitText | null>(null);
 const unitSt = ref<"" | "loading" | "error">("");
 const tocQuery = ref("");
 const paperEl = ref<HTMLElement | null>(null);
+const dialogRef = ref<HTMLElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
+let previousFocus: HTMLElement | null = null;
 
 let unitsReq = 0;
 let unitReq = 0;
@@ -75,7 +78,12 @@ watch([() => props.docId, () => props.initialUnitId], ([id], [prevId]) => {
     unit.value = null;
     unitsSt.value = "";
     unitSt.value = "";
+    if (prevId) restoreFocus();
     return;
+  }
+  if (!prevId) {
+    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    void nextTick(() => closeBtnRef.value?.focus());
   }
   if (id !== prevId) {
     void loadUnits();
@@ -109,11 +117,7 @@ const filteredToc = computed(() => {
 const currentUnit = computed(() => units.value[cur.value] ?? null);
 const currentSplit = computed(() => splitUnitTitle(unit.value?.title || currentUnit.value?.title || ""));
 const blocks = computed(() => (unit.value ? parseReportBlocks(unit.value.text) : []));
-const extraXbrlTables = computed(() => {
-  if (!unit.value?.tableIds?.length) return [];
-  const inText = new Set(blocks.value.filter((b) => b.type === "table").map((b) => b.tableId));
-  return unit.value.tableIds.filter((id) => isXbrlTableId(id) && !inText.has(id));
-});
+const extraTables = computed(() => extraUnitTables(unit.value?.tableIds, blocks.value));
 
 const quarter = computed(() => (doc.value ? docQuarter(doc.value) : null));
 const afterCutoff = computed(() => !!doc.value && docAfterCutoff(doc.value, cv.pageQuarter));
@@ -135,19 +139,56 @@ const highlightedUnitId = computed(() => {
 });
 const isCurrentHighlighted = computed(() => !!currentUnit.value && highlightedUnitId.value === currentUnit.value.unitId);
 
+function restoreFocus() {
+  const prev = previousFocus;
+  previousFocus = null;
+  if (prev && prev.isConnected) void nextTick(() => prev.focus());
+}
+
+function close() {
+  emit("close");
+  restoreFocus();
+}
+
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === "Escape" && props.docId) {
+  if (!props.docId || !doc.value) return;
+  if (cv.overlay.tableId) return;  // 위에 공시 원본 표 창이 열려 있으면 그쪽 키 처리를 우선한다
+  if (e.key === "Escape") {
+    e.preventDefault();
     e.stopPropagation();
-    emit("close");
+    close();
+    return;
+  }
+  if (e.key === "Tab" && dialogRef.value) {
+    const focusables = [...dialogRef.value.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )];
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (!dialogRef.value.contains(active)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 }
 onMounted(() => window.addEventListener("keydown", onKeydown));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  restoreFocus();
+});
 </script>
 
 <template>
-  <div v-if="props.docId && doc" class="scrim doc-scrim" @click.self="emit('close')">
-    <div class="overlay doc-overlay" role="dialog" aria-modal="true" :aria-label="doc.title">
+  <div v-if="props.docId && doc" class="scrim doc-scrim" @click.self="close">
+    <div ref="dialogRef" class="overlay doc-overlay" role="dialog" aria-modal="true" :aria-label="doc.title">
       <header>
         <h2 class="ftitle">
           <span class="kind" :data-kind="doc.kind">{{ KIND_LABEL[doc.kind] }}</span>
@@ -157,7 +198,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         <p>{{ headerMeta }}</p>
         <div class="doc-ov-hacts">
           <a v-if="doc.url" class="doc-ov-ext" :href="doc.url" target="_blank" rel="noopener">출처 열기</a>
-          <button type="button" class="x" aria-label="닫기" title="닫기" @click="emit('close')">✕</button>
+          <button ref="closeBtnRef" type="button" class="x" aria-label="닫기" title="닫기" @click="close">✕</button>
         </div>
       </header>
 
@@ -222,14 +263,20 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                 </div>
                 <div v-else-if="b.type === 'table'" class="rep-tbl">
                   <span class="rep-tbl-tag">{{ b.xbrl ? "공시 표" : "원문 표" }}</span>
-                  <span class="rep-tbl-title">{{ b.title }}</span>
+                  <div class="rep-tbl-meta">
+                    <span v-if="b.title && b.title !== b.tableId" class="rep-tbl-title" :title="b.title">{{ b.title }}</span>
+                    <code class="rep-tbl-id">{{ b.tableId }}</code>
+                  </div>
                   <button v-if="b.xbrl" type="button" class="rep-tbl-btn" @click="cv.openSource(b.tableId)">표 열기</button>
                 </div>
               </template>
 
-              <div v-if="extraXbrlTables.length" class="rep-rel-tables">
-                <span class="rep-rel-lab">연결된 공시 표</span>
-                <button v-for="tid in extraXbrlTables" :key="tid" type="button" class="rep-tbl-btn" @click="cv.openSource(tid)">{{ tid }}</button>
+              <div v-if="extraTables.length" class="rep-rel-tables">
+                <span class="rep-rel-lab">포함된 표</span>
+                <template v-for="tbl in extraTables" :key="tbl.tableId">
+                  <button v-if="tbl.xbrl" type="button" class="rep-tbl-btn" @click="cv.openSource(tbl.tableId)">공시 표 · {{ tbl.tableId }}</button>
+                  <span v-else class="rep-tbl-chip"><span class="rep-tbl-tag">원문 표</span><code class="rep-tbl-id">{{ tbl.tableId }}</code></span>
+                </template>
               </div>
             </div>
           </template>
@@ -247,7 +294,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           <button type="button" :disabled="cur === 0" @click="cur--">‹ 이전</button>
           <button type="button" :disabled="cur >= units.length - 1" @click="cur++">다음 ›</button>
         </template>
-        <button type="button" class="primary" @click="emit('close')">닫기</button>
+        <button type="button" class="primary" @click="close">닫기</button>
       </footer>
     </div>
   </div>

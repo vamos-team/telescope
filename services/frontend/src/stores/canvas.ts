@@ -851,6 +851,8 @@ export const useCanvas = defineStore("canvas", {
       this.closeServer();
       Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null, followingUserId: null, followNotice: "" });
       this.overlay = { tableId: null, match: [], cardId: null };
+      this.docOverlay = null;
+      this.docHighlight = null;
     },
     defaultName() { return `${this.user?.dept ?? ""} 페이지 ${this.canvases.filter((m) => roleOf(m, this.user) === "owner").length + 1}`; },
     // 새 캔버스: 이름, 분기, 초대할 사람과 권한(편집 · 보기)을 받아 만들고 엶

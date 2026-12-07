@@ -301,10 +301,16 @@ const dashPreview = ref<DashPreviewTarget | null>(null);
 const dashPreviewLiveCardId = computed(() =>
   dashPreview.value ? (cv.cards.find((x) => x.kind === "dash" && x.panel === dashPreview.value!.panel)?.id ?? null) : null,
 );
-watch(() => cv.canvasId, () => { dashPreview.value = null; });
+watch(() => cv.canvasId, () => {
+  dashPreview.value = null;
+  clearTimeout(docHlTimer);
+  cv.openDocReport(null);
+  cv.setDocHighlight(null);
+});
 
 // 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조(#494)
 let docHlTimer = 0;
+let docHlSeq = 0;
 function focusCite(raw: string, ctx?: CiteContext) {
   const c = stripCiteBrackets(raw);
   if (c.startsWith("dash:")) {
@@ -335,10 +341,10 @@ function focusCite(raw: string, ctx?: CiteContext) {
   if (id) {
     focusCard(id);
     if (parsedDoc && (parsedDoc.figureIdx !== undefined || parsedDoc.unitId)) {
-      const hl = { cardId: id, figureIdx: parsedDoc.figureIdx, unitId: parsedDoc.unitId };
-      cv.setDocHighlight(hl);
+      const seq = ++docHlSeq;
+      cv.setDocHighlight({ cardId: id, figureIdx: parsedDoc.figureIdx, unitId: parsedDoc.unitId });
       clearTimeout(docHlTimer);
-      docHlTimer = window.setTimeout(() => { if (cv.docHighlight === hl) cv.setDocHighlight(null); }, 4500);
+      docHlTimer = window.setTimeout(() => { if (seq === docHlSeq) cv.setDocHighlight(null); }, 4500);
     }
   }
 }
@@ -696,14 +702,14 @@ const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Elem
 const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
 const trackSpace = (e: KeyboardEvent) => {
   if (e.code !== "Space") return;
-  if (dashPreview.value) return;
+  if (dashPreview.value || cv.docOverlay) return;
   if (mouseFocusedButton()) e.preventDefault();
   if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
 };
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
-  if (dashPreview.value) return;  // 분석 당시 근거 미리보기가 열린 동안 캔버스 단축키 중지
+  if (dashPreview.value || cv.docOverlay) return;  // 분석 당시 근거 미리보기 · 문서 보고서 창이 열린 동안 캔버스 단축키 중지
   // V: 선택 도구, H: 손 도구
   if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
     tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
