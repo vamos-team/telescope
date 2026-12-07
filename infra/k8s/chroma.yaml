@@ -20,8 +20,29 @@ spec:
             requests: { cpu: 500m, memory: 1536Mi }
             limits:   { cpu: "1", memory: 3Gi }
           startupProbe:
-            httpGet: { path: /api/v2/heartbeat, port: 8000 }
+            exec:
+              command:
+                - bash
+                - -c
+                - |
+                  B=/api/v2/tenants/default_tenant/databases/default_database/collections
+                  req() {
+                    exec 3<>/dev/tcp/127.0.0.1/8000 || return 1
+                    if [ -n "$3" ]; then
+                      printf '%s %s HTTP/1.0\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' "$1" "$2" "${#3}" "$3" >&3
+                    else
+                      printf '%s %s HTTP/1.0\r\nHost: x\r\n\r\n' "$1" "$2" >&3
+                    fi
+                    cat <&3
+                    exec 3>&-
+                  }
+                  for n in documents document_units; do
+                    id=$(req GET "$B/$n" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
+                    [ -n "$id" ] || exit 1
+                    req POST "$B/$id/get" '{"limit":1,"include":["embeddings"]}' | head -1 | grep -q ' 200 ' || exit 1
+                  done
             periodSeconds: 5
+            timeoutSeconds: 60
             failureThreshold: 30
           readinessProbe:
             httpGet: { path: /api/v2/heartbeat, port: 8000 }

@@ -15,6 +15,7 @@ resources:
   - model-server.yaml
   - model-server-gpu.yaml
   - retrieval.yaml
+  - retrieval-hpa.yaml
   - prometheus.yaml
   - grafana.yaml
 images:
