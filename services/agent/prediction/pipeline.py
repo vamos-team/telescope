@@ -9,10 +9,11 @@
 import logging
 import os
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from job_shell.jobs.pipeline import JobContext, PipelineError
 from pydantic import BaseModel, Field
@@ -35,6 +36,11 @@ LLM_MAX_CHUNKS = 400
 REPORT_OTHER_PENALTY_DAYS = 50
 
 Predict = Callable[[PredictionInput], PredictionOutput]
+# 모델에 넣지 않고 LLM 인용 가능 목록(citable)에만 넣는 조각 종류: DART 공시 본문·주석(#497)
+CITE_ONLY = "DART"
+ChunkType = SourceType | Literal["DART"]
+# 인용만 하는 조각을 LLM 인용 가능 목록에 넣는 상한
+MAX_CITE_ONLY = 40
 
 
 class FinRow(BaseModel):
@@ -51,10 +57,13 @@ class FinRow(BaseModel):
 
 
 class DocChunk(BaseModel):
-    """모델에 넣을 문장 한 개(retrieval). cite는 결과에 나갈 근거 ID다."""
+    """모델에 넣을 문장 한 개(retrieval). cite는 결과에 나갈 근거 ID다.
+
+    source_type이 `DART`(CITE_ONLY)면 모델에 넣지 않고 LLM 인용 가능 목록에만 넣는다(#497).
+    """
 
     cite: str
-    source_type: SourceType
+    source_type: ChunkType
     published_date: date
     text: str = Field(min_length=1)
     values: list[str] | None = None
@@ -99,6 +108,39 @@ class Target:
             induty_code=os.environ.get("PREDICTION_INDUTY_CODE") or "61220",
             corp_code=os.environ.get("PREDICTION_CORP_CODE") or "00159023",
         )
+
+
+# 캔버스 회사 이름 → 대상 회사(#497). SKB는 비상장이라 모회사 SKT로 예측한다(검토의 company_ok와 같은 묶음).
+# 종목코드·DART 고유번호·업종코드(induty_code)는 DART 기업개황 값이다. KT 업종코드는 DART에 세 자리(612)로 있다
+COMPANY_TARGETS: dict[str, Target] = {
+    "SKT": Target("017670", "SK텔레콤", "61220", "00159023"),
+    "SKB": Target("017670", "SK텔레콤", "61220", "00159023"),
+    "KT": Target("030200", "KT", "612", "00190321"),
+    "LGU+": Target("032640", "LG유플러스", "61220", "00231363"),
+}
+# 다른 표기 → 캔버스 회사 이름
+COMPANY_ALIASES = {"SK텔레콤": "SKT", "SK브로드밴드": "SKB", "LG유플러스": "LGU+", "LGU": "LGU+", "LG U+": "LGU+"}
+
+
+def _company_key(name: Any) -> str | None:
+    if not isinstance(name, str) or not name.strip():
+        return None
+    key = COMPANY_ALIASES.get(name.strip(), name.strip())
+    return key if key in COMPANY_TARGETS else None
+
+
+def resolve_target(payload: dict[str, Any], default: Target) -> Target:
+    """작업의 대상 회사(#497). 검토 주장의 회사 중 가장 많은 것, 없으면 허용 문서의 회사 중 가장 많은 것이다.
+
+    같은 수면 먼저 나온 회사다. 둘 다 없으면 default(설정 `PREDICTION_*`)를 쓴다. 모르는 회사 이름은 세지 않는다.
+    """
+    review = payload.get("review") or {}
+    for names in ([c.get("company") for c in review.get("claims") or [] if isinstance(c, dict)],
+                  [d.get("company") for d in payload.get("allowed_documents") or [] if isinstance(d, dict)]):
+        votes = Counter(k for k in map(_company_key, names) if k)
+        if votes:
+            return COMPANY_TARGETS[votes.most_common(1)[0][0]]
+    return default
 
 
 # 가정에 쓸 수 있는 태그(재무 격자 계정이 있는 것만). opex·labor·comm은 16계정에 없어 가정을 만들 수 없다
@@ -167,6 +209,7 @@ def review_cites(
     out: dict[str, ReviewCite] = {}
     items = [(e.get("cite"), e.get("label"), e["publishedDate"]) for c in claims for e in c["evidence"]]
     items += [(f.get("cite"), f.get("text"), f["publishedDate"]) for f in facts]
+    items += estimate_items(review.get("claims", []), as_of, allowed_ids)
     for cite, text, published in items:
         if not cite:
             continue
@@ -174,6 +217,32 @@ def review_cites(
         prev = out.get(cite)
         out[cite] = ReviewCite(f"{prev.text}\n{text or ''}" if prev else (text or ""), max(d, prev.published_date) if prev else d)
     return out, claims, dropped, outside
+
+
+ESTIMATE_MARK = "(추정)"
+
+
+def estimate_items(
+    claims: list[dict[str, Any]], as_of: date, allowed_ids: frozenset[str] | None
+) -> list[tuple[str, str, Any]]:
+    """검토의 분해추정(`claims[].estimate`, #497) → 인용 가능 목록 항목 (cite, 글, 발행일).
+
+    추정 결과는 검토 코드가 피연산자 근거로 계산한 숫자다. 그 숫자를 피연산자 cite의 글에 "(추정)"을 붙여 잇는다.
+    숫자 확인이 추정 결과를 허용하되, LLM은 공시 값이 아니라 추정임을 안다. 피연산자 중 하나라도 발행일·허용 문서
+    확인을 통과하지 못하면 그 추정 전체를 쓰지 않는다.
+    """
+    out: list[tuple[str, str, Any]] = []
+    for c in claims:
+        est = c.get("estimate") if isinstance(c, dict) else None
+        if not isinstance(est, dict) or not est.get("text"):
+            continue
+        operands = [o for o in est.get("operands") or [] if isinstance(o, dict)]
+        if not operands or not all(o.get("cite") and published_on(o.get("publishedDate"), as_of)
+                                   and in_doc_scope(o.get("cite"), allowed_ids) for o in operands):
+            continue
+        for o in operands:
+            out.append((o["cite"], f"{ESTIMATE_MARK} {est['text']}", o["publishedDate"]))
+    return out
 
 
 def allowed_doc_cite(cite: str, allowed_ids: frozenset[str] | None) -> bool:
@@ -207,6 +276,8 @@ class Assembled:
     dropped_docs: int = 0
     bypassed: bool = False  # 문장이 우회 기준을 넘어 예측모델을 거치지 않는다. chunks는 LLM 상한까지 남긴 것이다
     candidates: int = 0  # 자르기 전 후보 문장 수
+    # 모델에 넣지 않고 인용 가능 목록에만 넣는 조각(공시 본문·주석): cite → 글. 줄을 바꿔 잇는다(#497)
+    cite_only: dict[str, str] | None = None
 
 
 def assemble(
@@ -253,7 +324,19 @@ def assemble(
     outside = [d for d in docs if not allowed_doc_cite(d.cite, ctx.allowed_document_version_ids)]
     if outside:
         warnings.append(f"허용 문서 밖의 문서 조각 {len(outside)}개를 뺐습니다")
-    candidates += [d for d in docs if allowed_doc_cite(d.cite, ctx.allowed_document_version_ids)]
+    in_scope = [d for d in docs if allowed_doc_cite(d.cite, ctx.allowed_document_version_ids)]
+    candidates += [d for d in in_scope if d.source_type != CITE_ONLY]
+    # 공시 본문·주석은 모델 학습에 없던 입력이라 모델에 넣지 않고, 기준 시점을 지난 것만 인용 가능 목록에 넣는다
+    cite_only: dict[str, str] = {}
+    seen_cite_only: set[tuple[str, str]] = set()
+    for d in in_scope:
+        text = d.cite_text or " ".join([d.text, *(d.values or [])])
+        if d.source_type != CITE_ONLY or d.published_date > as_of or (d.cite, text) in seen_cite_only:
+            continue
+        if len(seen_cite_only) >= MAX_CITE_ONLY:
+            break
+        seen_cite_only.add((d.cite, text))
+        cite_only[d.cite] = f"{cite_only[d.cite]}\n{text}" if d.cite in cite_only else text
     chunks: dict[str, dict[str, Any]] = {}
     seen: set[tuple[str, str, tuple[str, ...]]] = set()
     model_chunks = []
@@ -292,7 +375,7 @@ def assemble(
         # 기준 시점이 분기 말일이라 그 분기 실적이 아직 없다(agent-pipeline.md 4.2 (가))
         "lever": {"mode": "EARN_PREVIEW"},
     })
-    return Assembled(inp, chunks, picked, warnings, len(outside), bypassed, candidates)
+    return Assembled(inp, chunks, picked, warnings, len(outside), bypassed, candidates, cite_only)
 
 
 # ---------- ③ 가정
@@ -600,6 +683,9 @@ def run_prediction(
     for ch in a.chunks.values():
         if (ch["cite"], ch["text"]) not in labels:
             citable[ch["cite"]] = f"{citable.get(ch['cite'], '')}\n{ch['text']}".strip()
+    # 공시 본문·주석 조각(모델 입력 아님)도 인용할 수 있다(#497). 허용 문서·기준 시점은 assemble이 확인했다
+    for cite, text in (a.cite_only or {}).items():
+        citable[cite] = f"{citable.get(cite, '')}\n{text}".strip()
 
     context = {
         "claims": [{"id": c.get("id"), "text": c.get("text"), "tags": c.get("tags", []),
