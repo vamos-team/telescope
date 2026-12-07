@@ -886,3 +886,44 @@ def test_write_receives_per_card_resolved_evidence_labels():
     w21, f21 = run_order([t2, t1])
     expected = {"t1": "SKT 감가상각비 905.2십억원", "t2": "SKT 감가상각비 900.0십억원"}
     assert w12 == w21 == f12 == f21 == expected
+
+
+def test_duplicate_public_doc_scope_cards_keep_all_card_ids():
+    # 같은 공용 문서를 가리키는 검색 범위 카드가 둘 이상이어도 어느 카드와 이어진 주장이든 linked가 참이다(#450 + #459)
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"] = [
+        {"id": "p1", "kind": "doc", "docId": "pub-70"},
+        {"id": "p2", "kind": "doc", "docId": "pub-70"},
+        {"id": "m1", "kind": "memo", "text": "첫 번째 카드와 이어진 주장이다."},
+        {"id": "m2", "kind": "memo", "text": "두 번째 카드와 이어진 주장이다."},
+    ]
+    payload["canvas"]["links"] = [
+        {"id": "l1", "source": "m1", "target": "p1", "memo": None},
+        {"id": "l2", "source": "m2", "target": "p2", "memo": None},
+    ]
+    payload["allowed_documents"] = [
+        {"document_id": "pub-70", "document_version_id": "70", "doc_version": "dart:skt-2026q1@1",
+         "company": "SKT", "published_date": "2026-05-15"},
+    ]
+    linked_by_claim: dict[str, bool] = {}
+
+    def extract(data, _):
+        return {
+            "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+            "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": "SKT"}
+                       for m in data["memoSentences"]],
+        }
+
+    def judge(data, _):
+        cand = next(c for c in data["candidates"] if c["cite"] == "[doc:70]")
+        linked_by_claim[data["claim"]["text"]] = cand["linked"]
+        return {"evidence": [{"cite": "[doc:70]", "fit": "공시 원문 조각", "ok": True}],
+                "verdict": "보통", "need": None, "nextQuery": None}
+
+    result, *_ = run(llm=FakeLLM(extract=extract, judge=judge), sources=ScopeSources(),
+                     payload=payload, context=scope_ctx())
+    assert check_result(JobType.ANALYSIS, result) is None
+    assert linked_by_claim == {
+        "첫 번째 카드와 이어진 주장이다.": True,
+        "두 번째 카드와 이어진 주장이다.": True,
+    }
