@@ -473,6 +473,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables` | 주석 번호로 주석 표 찾기 | 6.1 |
 | `GET /api/v1/filings/document-tables/{tableId}` | 원문 표 하나 | [filing.md](filing.md) |
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
+| `GET /api/v1/documents/search` | 공용 문서(IR·공시 원문) 내용 검색(#539) | 6.1 |
 | `POST /api/v1/dashboard/charts` | 회사 재무 차트(ChartSpec v1) | 6.1, [filing.md](filing.md) |
 | `GET /api/v1/documents` | 공시·IR 목록과 검색 | 7.3 |
 | `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
@@ -511,6 +512,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}`(표준 표) 또는 `{접수번호 14자리}:U{6자리}`(회사가 만든 주석 표, #412) | 화면 명세 4.2의 표 객체 |
 | `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
+| `GET /api/v1/documents/search` (#539) | `q`: 1~200자 질문 문장(필수), `limit`: 1~50(기본 8), `corpCode`: 회사(선택) | `{ asOfDate, hits: [{ documentId, documentVersionId, documentKey, company, docType, period, publishedDate, unitId, page, section, tableIds, text, score }], missingDocuments }` |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
 | `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
 
@@ -520,6 +522,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 - 원본 숫자·단위·부호·`null` 셀·행 번호와 선택 필드 `rowKey`·`negated`를 보존한다. `negated`에 따른 표시 변경은 화면의 책임이다.
 - 없는 표는 `404 C002`, 정정된 표는 `410 F001`이며 `data: { tableId, supersededBy }`를 준다. 대체표가 없어도 `supersededBy: null`을 유지한다. 활성 판 없음·조회 장애는 빈 성공 응답 대신 `503 F002`다. 내부 인증 실패나 잘못 보낸 판 계약은 `500 C999`다.
 - 주석 번호로 찾을 때(#418) 한 번호에 표가 둘 이상일 수 있어 목록으로 준다. 한 공시에 연결·별도 주석이 같은 번호로 있어 `basis`가 필요하다. 글만 있는 주석은 표가 없어 빈 목록이다. retrieval에 이 조회가 없는 동안(#305 배포 전)은 `503 F002`다.
+
+- **문서 내용 검색 (#539)**: 활성 판의 공용 문서(공시·IR) 중 오늘까지 발행된 것에서만 찾는다. 사용자가 올린 문서는 넣지 않는다. 허용 문서가 없으면 빈 결과이고 전체 문서로 되돌리지 않는다. 활성 판이 없거나 그 판에 문서 임베딩(`embed`)이 없으면 `503 F002`. 조각의 `documentId`·`unitId`로 `GET /documents/{id}/units/{unitId}`, `tableIds`로 `GET /filings/document-tables/{tableId}`를 열 수 있다. `missingDocuments`는 허용됐지만 검색 저장소에 조각이 없는 문서 수다. retrieval에 검색 경로가 생기기 전에는 `503 F002`다.
 
 요청·오류 매핑, 실행 설정과 후속 작업은 [공시·재무 조회](filing.md)를 따른다.
 공시·IR 원문과 원문 주석 표 조회(#436)의 형식도 같은 문서에 있다.

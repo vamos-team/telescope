@@ -14,6 +14,7 @@
 | `GET /api/v1/filings/search?q=` | `POST /internal/v1/filings/search` | `{ dataVersion, q, limit: 20 }` |
 | `GET /api/v1/dashboard?companies=&metrics=&from=&to=` | `POST /internal/v1/financials/metrics` | `{ dataVersion, companies, metrics, from, to }` |
 | `POST /api/v1/dashboard/charts` | `POST /internal/v1/viz/chart` | `{ dataVersion, kind, company, period, basis, unit }` (#452) |
+| `GET /api/v1/documents/search?q=&limit=&corpCode=` (#539) | `POST /internal/v1/documents/search` **[제안, retrieval 미구현]** | `{ dataVersion, asOfDate, embed, q, limit, corpCode?, documents }` |
 
 - 요청·응답 필드는 camelCase다. 내부 인증은 `X-Internal-Api-Key`, 추적은 `X-Request-ID`를 쓴다.
 - `dataVersion`은 `{ id, duckdbPath }`다. 파일 키는 `DataVersion.filePath`에서 가져오며 화면이 지정할 수 없다. 활성 판은 요청마다 한 번만 선택하며 HTTP 호출 중에는 DB 트랜잭션을 유지하지 않는다.
@@ -201,6 +202,46 @@ retrieval은 CPU 0.5코어, 메모리 1Gi이고 DuckDB 메모리 한도는 판�
 
 - 지금은 판 파일을 지우는 정책이 없어(`AGENTS.md` 7장 미정) `F003`은 주로 판 없이 시작한 분석에서 나온다.
 - 구현: `DashboardService.chart`, `AnalysisService.chartScope`, `HttpRetrievalClient`(`RetrievalVersionNotFoundException`), `ErrorCode.ANALYSIS_FINANCIAL_DATA_GONE`.
+
+## 공용 문서 내용 검색 (#539)
+
+### 정한 것
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 검색 범위를 정하는 쪽 | (a) retrieval이 판만 받고 저장소 전체에서 찾음(이슈 첫 안 "`ScopedRequest` 그대로") (b) research가 활성 판의 공용 문서 목록(문서 버전 번호 → 내용 버전)과 임베딩 모델을 함께 보냄 | **(b)** — ChromaDB에는 내용 버전마다 조각이 쌓이고 지우지 않아, 판만으로는 지난 판의 문서까지 섞인다. 허용 문서는 research(PostgreSQL)만 안다. 분석 도구(`search_documents`)도 같은 방식으로 허용 키를 받는다 | (a): 범위를 서버가 강제하지 못한다 |
+| 기준 시점 | (a) 없음 (b) 오늘 | **(b)** — 저장소 검색이 발행일 상한을 필수로 받는다. 공개 조회라 캔버스 분기가 없어 오늘까지 발행된 문서로 둔다 | — |
+| 허용 문서가 없을 때 | (a) retrieval에 빈 목록으로 보냄 (b) 부르지 않고 빈 결과 | **(b)** — 결과가 같고 호출을 아낀다. 전체 문서로 되돌리지 않는다 | — |
+| 응답 | (a) retrieval 결과 그대로 (b) research 문서 번호를 붙이고 허용 목록 밖 조각은 버림 | **(b)** — 클라이언트가 문서 번호로 원문을 바로 열 수 있다. retrieval이 범위를 넓혀도 내보내지 않는다. 내용 버전 같은 내부 키는 빼고 빠진 문서는 수만 준다 | (a): 문서를 열려면 다시 찾아야 한다 |
+
+### retrieval에 요청한 계약 [제안]
+
+`POST /internal/v1/documents/search`(내부 키 필요) 요청:
+
+```json
+{ "dataVersion": { "id": 7, "duckdbPath": "duckdb/finance-7.duckdb" },
+  "asOfDate": "2026-12-07", "embed": "model@rev",
+  "q": "해킹 대응 비용", "limit": 8, "corpCode": "SKT",
+  "documents": [ { "documentVersionId": "88", "docVersion": "ir:00159023:2025Q4@a1b2c3" } ] }
+```
+
+- `q`를 model-server `/embed`로 벡터로 바꿀 때 `embed`(판의 `모델@커밋`)를 쓴다. 저장된 조각의 모델과 다르면 오류로 답한다(`EmbedMismatch`).
+- 검색은 `DocumentStore.search(벡터, documents를 {documentVersionId: docVersion}으로, embed, asOfDate, limit, corpCode)` 그대로다. `corpCode`는 없으면 본문에 싣지 않는다.
+
+응답(MCP `DocumentHits`를 camelCase로):
+
+```json
+{ "asOfDate": "2026-12-07",
+  "hits": [ { "documentVersionId": "88", "docVersion": "ir:00159023:2025Q4@a1b2c3", "documentKey": "ir:00159023:2025Q4",
+              "company": "SKT", "docType": "IR", "period": "2025Q4", "publishedDate": "2026-02-05",
+              "unitId": "p3", "page": 3, "section": null, "tableIds": ["ir:00159023:2025Q4:t1"],
+              "text": "…", "score": 0.82, "cite": "[doc:88]" } ],
+  "missingDocuments": [ { "documentVersionId": "90", "docVersion": "dart:…@…" } ],
+  "dataset": { "dataVersionId": 7 } }
+```
+
+- research는 `dataset.dataVersionId`가 요청과 다르거나 `hits`·`missingDocuments`가 없거나 조각에 `documentVersionId`·`text`가 없으면 `F002`로 본다. 모르는 필드는 무시한다.
+- 이 경로가 생기기 전에는 retrieval이 `404`를 주고 research는 `503 F002`를 돌려준다.
 
 ## 후속·보류
 
