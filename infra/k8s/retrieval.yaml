@@ -22,6 +22,7 @@ spec:
             - { name: CHROMA_URL, value: "http://chroma:8000" }
             - { name: DUCKDB_MEMORY_LIMIT, value: 512MB }
             - { name: DUCKDB_MAX_QUERIES, value: "2" }
+            - { name: DUCKDB_MAX_WAIT_SECONDS, value: "30" }
             - name: FILE_STORAGE_S3_BUCKET   # 업로드 원본과 같은 버킷(research의 S3_BUCKET)
               valueFrom: { configMapKeyRef: { name: s3-config, key: S3_BUCKET } }
             - name: INTERNAL_API_KEY
