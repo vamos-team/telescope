@@ -1,6 +1,6 @@
 // 서버 분석(#218 · #219)을 분석 화면의 세션 모양으로 바꾼다(#220). 목록 · 단건 응답만으로 만들 수 없는 값(캔버스 서명, 업데이트 묶음)은
 // 이 브라우저에서 만든 세션이 있으면 그 값을 쓴다
-import { normalizePredictionResult, type Review, type Session } from "../local/ai";
+import { normalizeEvaluation, normalizePredictionResult, type Review, type Session } from "../local/ai";
 import type { ServerAnalysis } from "./http";
 
 export interface ServerSessionContext {
@@ -85,7 +85,7 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
     report: parsed?.report,
     questions: parsed ? parsed.questions : null,
     assume: parsed?.assumptions ?? local?.assume ?? [],
-    eval: d.evaluation ?? local?.eval ?? null,
+    eval: normalizeEvaluation(d.evaluation) ?? local?.eval ?? null,
     missingInputs: d.missingInputs ?? undefined,
     by: ctx.creator,
     userInput: d.userInput?.trim() || undefined,

@@ -4,12 +4,12 @@
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { api, docTitle, isTableMissingError } from "../api";
-import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
+import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, normalizeEvaluation, evalSummary, issueReports, MISSED_KIND, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
 import { ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
-import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, waitJob } from "../sync/http";
+import { evaluationErrorMessage, getAnalysis, predictionErrorMessage, startAnalysis, startEvaluation, startPrediction, waitJob } from "../sync/http";
 import { normalizeReview } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
 
@@ -38,7 +38,15 @@ const curId = ref<string | null>(cv.analyses[0]?.id ?? null);
 const cur = computed<Session | null>(() => cv.analyses.find((s) => s.id === curId.value) ?? null);
 const rv = computed(() => doing.value ? live.value.review : cur.value?.review ?? null);
 const qs = computed(() => doing.value ? live.value.questions : cur.value?.questions ?? null);
-const ev = computed(() => cur.value?.eval ?? null);
+const ev = computed(() => normalizeEvaluation(cur.value?.eval));
+const evaluating = ref(false);
+// 평가 분기: 캔버스 분기의 다음 분기(agent-evaluation.md 2.2). 서버 평가는 결과의 target.label을 쓴다
+const nextLabel = computed(() => {
+  if (ev.value?.target.label) return ev.value.target.label;
+  if (ANALYSIS_SYNC_MODE !== "server") return A.next_quarter.label;
+  const i = quarterIndex(cur.value?.quarter);
+  return i === undefined ? "다음 분기" : `${((i) % 4) + 1}Q${String(Math.floor(i / 4)).slice(-2)}`;
+});
 function openCite(c: string) {
   const sid = cur.value?.serverId;
   const analysisId = sid && /^[1-9]\d*$/.test(sid) ? Number(sid) : null;
@@ -123,7 +131,7 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
         review,
         questions: null,
         assume: res.assumptions ?? [],
-        eval: res.evaluation ?? null,
+        eval: normalizeEvaluation(res.evaluation),
         userInput: res.userInput?.trim() || undefined,
         by: cv.user?.name ?? "나",  // 서버 목록과 같게 만든 사람 표시(#220)
       };
@@ -293,6 +301,33 @@ function delSession(key: string) {
   if (was) { curId.value = cv.analyses[0]?.id ?? null; part.value = "review"; }
 }
 function applyNext() { if (cur.value?.questions) { cv.attachEval(cur.value.id, evaluate(A, cur.value.questions, cur.value.assume)); part.value = "eval"; } }
+// 서버 평가: 다음 분기 실적과 그 기간의 애널리스트 리포트로 이 세션의 질문·가정을 대조한다. 결과는 쌓이고 가장 최근 것을 보여 준다
+async function runEvaluation() {
+  const s = cur.value;
+  if (!s?.questions || !s.serverId || evaluating.value || doing.value) return;
+  const sid = cv.sessionId;
+  abortActive();
+  const controller = activeController = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
+  evaluating.value = true; actionError.value = "";
+  try {
+    const { jobId } = await startEvaluation(s.serverId, controller.signal);
+    const job = await waitJob(jobId, controller.signal);
+    if (job.status === "FAILED") throw new Error(job.errorMessage || "평가 결과를 만들지 못했습니다.");
+    const updated = await getAnalysis(s.serverId, controller.signal);
+    const result = normalizeEvaluation(updated.evaluation);
+    if (!result) throw new Error("서버에서 평가 결과를 받지 못했습니다.");
+    if (!mounted || sid !== cv.sessionId) return;
+    cv.attachEval(s.id, result);
+  } catch (e) {
+    if (mounted) actionError.value = evaluationErrorMessage(e);
+  } finally {
+    clearTimeout(timer);
+    if (activeController === controller) activeController = null;
+    evaluating.value = false;
+  }
+}
+const evalLabel = (iso: string) => iso ? iso.replaceAll("-", ".") : "발행일 미상";
 
 // ---------- 보기 도우미 ----------
 const when = (iso: string) => new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -511,28 +546,40 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
 
           <!-- 예측 평가 -->
           <article v-else-if="cur?.questions" class="doc">
-            <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ cur.quarter }} 이전 자료로 예측 / 비교 대상 {{ A.next_quarter.label }} 실적 · 리포트 ({{ A.next_quarter.date }} 이후)</span></div></div>
-            <div v-if="!ev" class="ewait">
-              <b>다음 분기 자료를 기다리는 중이에요</b>
-              <p>{{ A.next_quarter.label }} 실적과 애널리스트 리포트가 올라오면 이 세션의 질문 {{ cur.questions.length }}개와 가정 {{ cur.assume.length }}개를 대조해요. 기준 시점 이후 자료는 평가에만 써요.</p>
-              <button class="btn fill" @click="applyNext">다음 분기 자료 반영 (데모)</button>
+            <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ cur.quarter }} 이전 자료로 예측 / 비교 대상 {{ nextLabel }} 실적 · 리포트<template v-if="ev?.target.from"> ({{ evalLabel(ev.target.from) }} ~ {{ evalLabel(ev.target.asOfDate ?? ev.target.to ?? "") }})</template><template v-else-if="!serverList"> ({{ A.next_quarter.date }} 이후)</template></span></div></div>
+            <div v-if="!ev || evaluating" class="ewait">
+              <b>{{ evaluating ? "다음 분기 자료를 읽고 평가하는 중이에요" : "다음 분기 자료를 기다리는 중이에요" }}</b>
+              <p>{{ nextLabel }} 실적과 그 기간에 나온 애널리스트 리포트로 이 세션의 질문 {{ cur.questions.length }}개와 가정 {{ cur.assume.length }}개를 대조해요. 기준 시점 이후 자료는 평가에만 써요.</p>
+              <button v-if="serverList && cur.serverId" class="btn fill" :disabled="evaluating || !!doing" @click="runEvaluation">{{ evaluating ? "평가 중…" : "평가하기" }}</button>
+              <button v-else class="btn fill" @click="applyNext">다음 분기 자료 반영 (데모)</button>
             </div>
             <template v-else>
               <h2 id="e1">1. 총평</h2>
-              <p>예상 질문 {{ cur.questions.length }}개 중 {{ ev.hit.length }}개를 맞혔고 {{ ev.off.length }}개는 리포트에서 다루지 않았어요. 반대로 리포트 쟁점 {{ ev.hit.length + ev.missed.length }}개 중 {{ ev.missed.length }}개는 예측하지 못했어요. 정밀도는 {{ ev.precision }}%, 재현율은 {{ ev.recall }}%예요.</p>
-              <h2 id="e2">2. 질문별 판정</h2>
-              <div class="tbl"><table><thead><tr><th>예상 질문</th><th>대응한 리포트 쟁점</th><th>판정</th></tr></thead>
-                <tbody><tr v-for="h in ev.hit" :key="h.q.topic"><td>{{ h.q.q }}</td><td><a :href="h.issue.url" target="_blank" rel="noopener">{{ h.issue.title }}</a> <span class="cap">{{ h.issue.publisher }}</span></td><td class="v-hit">맞힘</td></tr>
-                  <tr v-for="q in ev.off" :key="q.topic"><td>{{ q.q }}</td><td class="cap">없음</td><td class="v-miss">빗나감</td></tr></tbody></table></div>
-              <h2 id="e3">3. 놓친 쟁점</h2>
-              <p v-if="!ev.missed.length" class="none">놓친 쟁점이 없어요.</p>
-              <div v-else class="tbl"><table><thead><tr><th>리포트 쟁점</th><th>출처</th><th>놓친 이유</th></tr></thead>
-                <tbody><tr v-for="i in ev.missed" :key="i.id"><td>{{ i.title }}</td><td class="cap"><a :href="i.url" target="_blank" rel="noopener">{{ i.publisher }}</a></td><td>캔버스에 관련 근거가 없음</td></tr></tbody></table></div>
-              <h2 id="e4">4. 가정과 실적</h2>
-              <div v-if="ev.checks.length" class="tbl"><table><thead><tr><th>항목</th><th class="n">기준 분기 값 유지 가정</th><th class="n">{{ A.next_quarter.label }} 실적</th><th class="n">차이</th><th>판정</th></tr></thead>
+              <p>{{ evalSummary(ev) }}<template v-if="ev.precision != null && ev.recall != null"> 정밀도는 {{ ev.precision }}%, 재현율은 {{ ev.recall }}%예요.</template></p>
+              <p v-if="ev.issueBasis === 'report' && ev.reports.length" class="cap">애널리스트 리포트 {{ ev.reports.length }}건({{ [...new Set(ev.reports.map((r) => r.broker))].join(", ") }})을 읽고 대조했어요.</p>
+              <ul v-if="ev.warnings.length" class="cap"><li v-for="(w, k) in ev.warnings" :key="k">{{ w }}</li></ul>
+              <template v-if="ev.issueBasis">
+                <h2 id="e2">2. 질문별 판정</h2>
+                <div class="tbl"><table><thead><tr><th>예상 질문</th><th>대응한 리포트 쟁점</th><th>판정</th></tr></thead>
+                  <tbody><tr v-for="m in ev.matches" :key="m.questionId"><td>{{ m.question }}<div v-if="m.reason" class="cap">{{ m.reason }}</div></td>
+                    <td v-if="m.issueId">{{ ev.issues.find((x) => x.id === m.issueId)?.title }}
+                      <div class="cap"><template v-for="(r, k) in issueReports(ev, m.issueId)" :key="r.id"><template v-if="k">, </template><a :href="r.url" target="_blank" rel="noopener">{{ r.broker }} · {{ evalLabel(r.publishedDate) }}</a></template></div></td>
+                    <td v-else class="cap">없음</td>
+                    <td :class="m.verdict === 'hit' ? 'v-hit' : 'v-miss'">{{ m.verdict === "hit" ? "맞힘" : "빗나감" }}</td></tr></tbody></table></div>
+                <h2 id="e3">3. 놓친 쟁점</h2>
+                <p v-if="!ev.missed.length" class="none">놓친 쟁점이 없어요.</p>
+                <div v-else class="tbl"><table><thead><tr><th>리포트 쟁점</th><th>출처</th><th>놓친 이유</th></tr></thead>
+                  <tbody><tr v-for="m in ev.missed" :key="m.issueId"><td>{{ ev.issues.find((x) => x.id === m.issueId)?.title }}</td>
+                    <td class="cap"><template v-for="(r, k) in issueReports(ev, m.issueId)" :key="r.id"><template v-if="k">, </template><a :href="r.url" target="_blank" rel="noopener">{{ r.broker }} · {{ evalLabel(r.publishedDate) }}</a></template></td>
+                    <td>{{ MISSED_KIND[m.kind] }}<div v-if="m.reason && m.reason !== MISSED_KIND[m.kind]" class="cap">{{ m.reason }}</div></td></tr></tbody></table></div>
+              </template>
+              <h2 :id="ev.issueBasis ? 'e4' : 'e2'">{{ ev.issueBasis ? 4 : 2 }}. 가정과 실적</h2>
+              <div v-if="ev.checks.length" class="tbl"><table><thead><tr><th>항목</th><th class="n">기준 분기 값 유지 가정</th><th class="n">{{ ev.target.label || nextLabel }} 실적</th><th class="n">차이</th><th>판정</th></tr></thead>
                 <tbody><tr v-for="c in ev.checks" :key="c.tag"><td>{{ c.name }}</td><td class="n">{{ c.value.toLocaleString("ko-KR") }}</td><td class="n">{{ c.actual.toLocaleString("ko-KR") }}</td>
                   <td class="n">{{ c.diff > 0 ? "+" : "" }}{{ c.diff.toFixed(1) }}%</td><td :class="c.ok ? 'v-hit' : 'v-miss'">{{ c.ok ? "유지" : "재검토" }}</td></tr></tbody></table></div>
-              <p v-else class="none">캔버스에 {{ A.focus }} 기준 분기 공시값이 없어 가정을 대조하지 않았어요.</p>
+              <p v-else-if="!cur.assume.length" class="none">캔버스에 {{ ev.target.company || A.focus }} 기준 분기 공시값이 근거로 인용되지 않아 가정을 대조하지 않았어요. 손익계산서 표 카드를 캔버스에 두고 검토 근거로 연결하면 대조해요.</p>
+              <p v-else class="none">{{ nextLabel }} 실적을 아직 찾지 못해 가정을 대조하지 않았어요.</p>
+              <button v-if="serverList && cur.serverId" class="btn" :disabled="evaluating || !!doing" @click="runEvaluation">다시 평가하기</button>
             </template>
           </article>
         </div>
