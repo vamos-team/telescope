@@ -100,9 +100,8 @@ def write_claim(
     for attempt in range(2):
         try:
             raw = llm(messages, schema)
-        except PipelineError:
-            raise
         except Exception as e:
+            # 공급자 어댑터(prediction.llm)는 자기 작업의 문구로 PipelineError를 낸다. 주장 만들기 문구로 바꾼다
             log.warning("CLAIM LLM 호출 실패: %s", type(e).__name__)
             raise PipelineError(LLM_FAILED_MESSAGE) from None
 

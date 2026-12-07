@@ -518,3 +518,15 @@ def test_memo_on_skipped_card_is_still_passed():
     result = build_claim(_ctx(), _payload(selected=["d-x"], cards=cards), sources=_sources(), llm=fake_llm)
     assert captured["memos"] == [{"where": "카드 메모 · 문서 카드", "cardId": "d-x", "text": "투자 계획 재검토 필요"}]
     assert result["meta"]["skippedCards"] == [{"cardId": "d-x", "reason": "DOC_NOT_ALLOWED"}]
+
+
+def test_llm_adapter_error_is_mapped_to_claim_message():
+    """(9) 공급자 어댑터가 낸 다른 작업의 PipelineError 문구를 주장 만들기 문구로 바꾼다."""
+    from claim.write import LLM_FAILED_MESSAGE
+
+    def failing(messages, schema):
+        raise PipelineError("질문을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.")
+
+    with pytest.raises(PipelineError) as e:
+        build_claim(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(), llm=failing)
+    assert e.value.user_message == LLM_FAILED_MESSAGE
