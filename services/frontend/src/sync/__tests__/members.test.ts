@@ -144,6 +144,19 @@ it("새로고침 때 본인 조회가 강퇴(A009)면 토큰을 지우고 안내
   expect(cv.authNotice).toBe(ACCOUNT_REMOVED_MESSAGE);
 });
 
+it("새로고침 때 본인 조회가 200이어도 상태가 강퇴(REMOVED)면 들어가지 않고 토큰을 지우고 안내를 남긴다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () =>
+    ok({ id: 6, employeeNo: "U2", name: "강퇴됨", dept: null, job: null, role: "USER", status: "REMOVED" })));
+  token = "jwt-old";
+  const cv = useCanvas();
+
+  await cv.restoreUser();
+
+  expect(cv.user).toBeNull();
+  expect(token).toBeNull();
+  expect(cv.authNotice).toBe(ACCOUNT_REMOVED_MESSAGE);
+});
+
 it("관리자 상태 충돌(409 A010) 등 다른 403은 로그아웃하지 않는다", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => fail(409, "A010", "지금 회원 상태에서는 할 수 없습니다.")));
   const cv = useCanvas();

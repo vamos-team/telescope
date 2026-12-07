@@ -843,6 +843,8 @@ export const useCanvas = defineStore("canvas", {
         }
         this.restoring = false;
         if (accessToken() !== token) return;
+        // 본인 조회는 상태를 보지 않고 200을 준다(#515). 승인됨이 아니면(강퇴) A009와 같이 토큰을 지우고 알린다(#517 리뷰)
+        if (me.status && me.status !== "APPROVED") { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; return; }
         this.setServerUser(me);
       }
       // 예전 저장분은 { id: 사번 } 모양
