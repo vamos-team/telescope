@@ -10,16 +10,17 @@ from fastmcp.exceptions import ToolError
 from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
 
 from analysis import make_analysis_pipeline
-from analysis.nodes.expand import expand
+from analysis.nodes.expand import NO_PUBLIC_DOC_WARNING, expand
 from analysis.retrieval import (
     DOC_FAILED_MESSAGE,
     FAILED_MESSAGE,
     METRIC_OF_CONCEPT,
     METRIC_TAGS,
-    NO_SEARCH_WARNING,
+    SEARCH_FAILED,
     RetrievalClient,
+    document_search,
     filing_table_source,
-    no_search,
+    hit_chunk,
     scope_headers,
     table_cells,
     uploaded_document_source,
@@ -62,8 +63,25 @@ UPLOAD = {"document_version_id": "51", "published_date": "2026-03-02", "summary"
           "tags": ["capex", "dep"], "cite": "[doc:51]"}
 
 
-def fake_retrieval() -> FastMCP:
+def _hit(vid, doc_type, text="조각 글", company="SKT", period="2026Q1", published="2026-05-08"):
+    return {"document_version_id": vid, "doc_version": f"k{vid}@1", "document_key": f"k{vid}", "company": company,
+            "doc_type": doc_type, "period": period, "published_date": published, "unit_id": None, "page": 3,
+            "section": None, "table_ids": [], "text": text, "score": 0.9, "cite": f"[doc:{vid}]"}
+
+
+HITS = [_hit("41", "IR"), _hit("42", "DART"), _hit("43", "PRELIM", period=None), _hit("44", "NEWS"), _hit("45", "IR", text=" ")]
+
+
+def fake_retrieval(searches: list[dict] | None = None) -> FastMCP:
     server = FastMCP("fake-retrieval")
+
+    @server.tool
+    def search_documents(query_embedding: list[float], top_k: int = 8, corp_code: str | None = None) -> dict:
+        if searches is not None:
+            searches.append({"query_embedding": query_embedding, "top_k": top_k, "corp_code": corp_code})
+        if corp_code == "00190321":  # KT: 임베딩 모델 불일치를 흉내 낸다
+            raise ToolError(json.dumps({"code": "EMBED_MISMATCH", "message": "가짜 오류"}, ensure_ascii=False))
+        return {"as_of_date": "2026-08-31", "hits": HITS, "missing_documents": []}
 
     @server.tool
     def read_uploaded_document(document_version_id: str) -> dict:
@@ -87,7 +105,8 @@ class Recorder:
     """MCP 대상 대신 메모리 서버를 돌려주고, 붙인 헤더를 남긴다."""
 
     def __init__(self):
-        self.server = fake_retrieval()
+        self.searches: list[dict] = []
+        self.server = fake_retrieval(self.searches)
         self.headers: list[dict[str, str]] = []
 
     def __call__(self, headers):
@@ -302,23 +321,16 @@ def test_unready_upload_skips_card(vid, reason):
     assert e.value.reason == reason
 
 
-def test_public_document_is_not_read_as_upload():
-    recorder = Recorder()
-    with pytest.raises(CardSkipped) as e:
-        read_doc(upload_doc(doc_version="dart:20260310000412@3f9a1c2b7d4e"), recorder)
-    assert e.value.reason == "PUBLIC_DOC_NOT_SUPPORTED" and recorder.headers == []
-
-
 def test_upload_store_failure_fails_job():
     with pytest.raises(PipelineError) as e:
         read_doc(upload_doc("54"))
     assert e.value.user_message == DOC_FAILED_MESSAGE
 
 
-def test_expand_keeps_figure_cite_numbers_and_notices():
+def test_expand_keeps_figure_cite_numbers():
     client = RetrievalClient("http://unused/mcp/", "k", connect=Recorder())
-    sources = Sources(tables=lambda *a: [], doc_card=uploaded_document_source(client), search=no_search, tags=METRIC_TAGS,
-                      notices=(NO_SEARCH_WARNING,))
+    sources = Sources(tables=lambda *a: [], doc_card=uploaded_document_source(client), search=lambda *a: [],
+                      tags=METRIC_TAGS)
     body = payload({"id": "d1", "kind": "doc", "docId": "up-51"}, {"id": "d2", "kind": "doc", "docId": "up-52"})
     body["allowed_documents"] = [upload_doc("51"), upload_doc("52")]
     job = JobContext(job_id="j", as_of_date=date(2026, 6, 30), allowed_document_version_ids=frozenset({"51", "52"}))
@@ -326,4 +338,83 @@ def test_expand_keeps_figure_cite_numbers_and_notices():
     assert {"[doc:51]", "[doc:51#f0]", "[doc:51#f2]"} == set(out["lines"])
     assert out["lines"]["[doc:51#f2]"]["value"] == 900.0
     assert out["skipped"] == [{"cardId": "d2", "reason": "UPLOAD_NOT_READY"}]
-    assert out["warnings"] == [NO_SEARCH_WARNING, "올린 자료 up-51의 수치 2개는 값이 없거나 형식이 맞지 않아 뺐습니다."]
+    # 공용 문서가 허용되지 않은 작업이라 검색 꺼짐 경고가 함께 남는다
+    assert out["warnings"] == ["올린 자료 up-51의 수치 2개는 값이 없거나 형식이 맞지 않아 뺐습니다.", NO_PUBLIC_DOC_WARNING]
+
+
+# ---------- 공용 문서 검색 ----------
+
+KEYS = {"41": "k41@1", "42": "k42@1", "43": "k43@1"}
+
+
+class FakeEmbedder:
+    def __init__(self, fail=False):
+        self.calls: list[tuple[str, list[str]]] = []
+        self.fail = fail
+
+    def encode(self, embed, texts):
+        self.calls.append((embed, texts))
+        if self.fail:
+            raise RuntimeError("모델을 받지 못함")
+        return [[0.1, 0.2] for _ in texts]
+
+
+def search_ctx(keys=KEYS, embed="m@c"):
+    return JobContext(job_id="job-9", as_of_date=AS_OF, allowed_document_version_ids=frozenset({*keys, "51"}),
+                      data_version=DataVersionScope(7, "duckdb/finance-7.duckdb", embed), allowed_document_keys=keys)
+
+
+def do_search(company="SKT", versions=None, job=None, embedder=None):
+    recorder = Recorder()
+    embedder = embedder or FakeEmbedder()
+    client = RetrievalClient("http://unused/mcp/", "k", connect=recorder)
+    chunks = document_search(client, embedder)(job or search_ctx(), "감가상각비가 늘었다", company, versions)
+    return chunks, recorder, embedder
+
+
+def test_hit_chunk_maps_doc_type():
+    ir, dart, prelim = (hit_chunk(h) for h in HITS[:3])
+    assert (ir.source, ir.title, ir.document_version_id) == ("IR", "SKT IR 자료 2026Q1", "41")
+    assert (dart.source, dart.title) == ("공시", "SKT 공시 원문 2026Q1")
+    assert (prelim.source, prelim.title) == ("공시", "SKT 잠정실적")
+    assert ir.published_date == date(2026, 5, 8) and ir.company == "SKT" and ir.tags == []
+    assert hit_chunk(HITS[3]) is None and hit_chunk(HITS[4]) is None  # 뉴스(#322)·빈 글
+    assert hit_chunk({**HITS[0], "doc_type": None}) is None
+
+
+def test_search_sends_embedding_and_corp_code():
+    chunks, recorder, embedder = do_search("SKT")
+    assert [c.document_version_id for c in chunks] == ["41", "42", "43"]
+    assert embedder.calls == [("m@c", ["감가상각비가 늘었다"])]
+    assert recorder.searches == [{"query_embedding": [0.1, 0.2], "top_k": 8, "corp_code": "00159023"}]
+    assert recorder.headers[0]["X-Scope-Allowed-Document-Keys"] == "41=k41@1,42=k42@1,43=k43@1"
+    for company in ("SKB", None):  # SKB는 SKT 근거도 보므로 회사로 좁히지 않는다
+        _, recorder, _ = do_search(company)
+        assert recorder.searches[0]["corp_code"] is None
+
+
+def test_narrowed_search_sends_subset_keys():
+    _, recorder, _ = do_search("SKT", versions=["42", "99"])
+    h = recorder.headers[0]
+    assert h["X-Scope-Allowed-Document-Keys"] == "42=k42@1"  # 허용 밖 번호(99)는 넣지 않는다
+    assert h["X-Scope-Allowed-Document-Ids"] == "41,42,43,51"  # 허용 목록은 그대로
+    assert recorder.searches[0]["corp_code"] is None  # 사용자가 이은 문서는 회사로 다시 거르지 않는다
+
+
+@pytest.mark.parametrize(("job", "versions"), [(search_ctx(keys={}), None), (search_ctx(embed=None), None),
+                                               (search_ctx(), ["51", "99"])])
+def test_search_without_keys_or_embed_does_not_call(job, versions):
+    chunks, recorder, embedder = do_search(versions=versions, job=job)
+    assert chunks == [] and recorder.headers == [] and embedder.calls == []
+
+
+def test_search_retrieval_error_fails_job():
+    with pytest.raises(PipelineError) as e:
+        do_search("KT")
+    assert e.value.user_message == SEARCH_FAILED
+
+
+def test_embed_failure_fails_job():
+    with pytest.raises(PipelineError) as e:
+        do_search(embedder=FakeEmbedder(fail=True))
+    assert e.value.user_message == SEARCH_FAILED
