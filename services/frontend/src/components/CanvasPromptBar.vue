@@ -40,7 +40,8 @@ const box = ref<HTMLTextAreaElement | null>(null);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 
 const trimmedLen = computed(() => props.prompt.trim().length);
-const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && trimmedLen.value <= PROMPT_MAX);
+const overLimit = computed(() => trimmedLen.value > PROMPT_MAX);
+const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && !overLimit.value);
 
 const progressMessage = computed(() => {
   if (props.jobStatus === "QUEUED") return "카드 구성 요청을 순서대로 준비하는 중…";
@@ -61,7 +62,7 @@ function resizeBox() {
 }
 
 function onInput(e: Event) {
-  const value = (e.target as HTMLTextAreaElement).value.slice(0, PROMPT_MAX);
+  const value = (e.target as HTMLTextAreaElement).value;
   emit("update:prompt", value);
   if (props.feedback) emit("clearFeedback");
   nextTick(resizeBox);
@@ -156,10 +157,10 @@ onUnmounted(() => {
           ref="box"
           class="cpbar-in"
           :value="prompt"
-          :maxlength="PROMPT_MAX"
           rows="1"
           :placeholder="EXAMPLE_PROMPT"
           aria-label="AI 카드 배치 문장 입력"
+          :aria-invalid="overLimit || undefined"
           aria-describedby="cpbar-ai-note"
           @input="onInput"
           @keydown="onKeydown"
@@ -177,6 +178,9 @@ onUnmounted(() => {
       </div>
     </form>
 
+    <p v-if="overLimit" class="cpbar-over" role="alert">
+      문장은 앞뒤 공백 제외 {{ PROMPT_MAX }}자 이하로 입력해 주세요. (현재 {{ trimmedLen }}자)
+    </p>
     <p id="cpbar-ai-note" class="cpbar-note" role="note">{{ EXTERNAL_AI_PROMPT_NOTICE }}</p>
   </div>
 </template>
@@ -221,6 +225,9 @@ onUnmounted(() => {
 .cpbar-send:disabled{background:var(--hover);color:var(--t-ph);cursor:not-allowed}
 .cpbar-send svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
+.cpbar-over{
+  margin:0;text-align:center;font-size:12px;font-weight:600;line-height:1.35;color:var(--red);
+}
 .cpbar-note{
   margin:0;text-align:center;font-size:11.5px;line-height:1.35;color:var(--t-cap);
 }
