@@ -805,3 +805,15 @@ def test_downloaded_previous_versions_left_by_a_crash_are_removed_later(tmp_path
     make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
 
     assert not stale.exists()
+
+
+def test_valid_document_skip_survives_a_malformed_other_stage(tmp_path):
+    """다른 단계 값이 틀려도 `documents: skipped`는 남아 research가 문서를 승계한다(PR #501 리뷰)."""
+    f = Fakes(tmp_path)
+    load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": {"financials": "f2"},
+                                       "stages": {"documents": "skipped", "financials": [], "news": "maybe"}})
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["stages"] == {"documents": "skipped"}
+    assert result["stageFingerprints"] == {"financials": "f2"}

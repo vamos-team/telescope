@@ -110,16 +110,23 @@ def _stage_fingerprints(stats: dict, job_id: str) -> dict[str, str] | None:
 
 
 def _stages(stats: dict, job_id: str) -> dict[str, str] | None:
-    """적재기가 돌려준 단계별 처리(`skipped`·`rebuilt`, #487). 진단용이라 모양이 틀리면 버린다."""
+    """적재기가 돌려준 단계별 처리(`skipped`·`rebuilt`, #487). 계약과 다른 항목만 버리고 나머지는 남긴다.
+
+    research는 `documents: skipped`로 문서 승계를 정하므로, 다른 단계 값이 틀렸다고 이 표시까지 버리지 않는다.
+    남는 항목이 없으면 `None`.
+    """
     raw = stats.get("stages")
     if raw is None:
         return None
-    # 값이 목록·객체처럼 해시할 수 없으면 집합 조회가 예외를 내므로 문자열인지 먼저 본다
-    if not isinstance(raw, dict) or any(not isinstance(k, str) or not isinstance(v, str) or v not in STAGE_RESULTS
-                                        for k, v in raw.items()):
+    if not isinstance(raw, dict):
         logger.warning("적재기 단계별 처리 결과가 계약과 달라 버림: job_id=%s", job_id)
         return None
-    return dict(raw)
+    # 값이 목록·객체처럼 해시할 수 없으면 집합 조회가 예외를 내므로 문자열인지 먼저 본다
+    kept = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v in STAGE_RESULTS}
+    if len(kept) != len(raw):
+        logger.warning("적재기 단계별 처리 결과 중 계약과 다른 항목을 버림: job_id=%s, 버린 수=%d",
+                       job_id, len(raw) - len(kept))
+    return kept or None
 
 
 # 경고로 보이는 단계. 앞의 넷은 공용 문서, 뒤의 둘은 판의 뉴스·시세(#506)
