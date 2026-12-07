@@ -583,3 +583,20 @@ def test_memo_numbers_not_allowed_in_sentence_with_filing_cite():
     result = build_claim(_ctx(), _payload(selected=["c-skt", "c-memo"], cards=cards), sources=_sources(), llm=fake_llm)
     assert result["claim"]["body"] == "목표 투자비는 500십억원으로 본다 (메모)."
     assert result["meta"]["blankedSentences"] == 1
+
+
+def test_written_publication_date_must_match_cited_evidence():
+    """#4820471424 사실 칸에 적은 공시일은 인용한 근거의 공시일이어야 한다. 기간 끝 날짜는 공시일로 보지 않는다."""
+    cite = f"[{SKT}#r5c0]"
+
+    def fake_llm(messages, schema):
+        return _draft(support=[
+            {"text": "감가상각비 590.7십억원은 2027-05-15 공시됐다", "cites": [cite]},
+            {"text": "감가상각비 590.7십억원은 2026년 3월 18일 공시됐다", "cites": [cite]},
+        ], body=(f"SKT 감가상각비 590.7십억원은 2026.03.20에 공시됐다 [{cite[1:-1]}]. "
+                 f"2025년 12월 31일 기준 SKT 감가상각비는 590.7십억원이다 {cite}."))
+
+    cards = [{"id": "c-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]}]
+    result = build_claim(_ctx(), _payload(selected=["c-skt"], cards=cards), sources=_sources(), llm=fake_llm)
+    assert [p["text"] for p in result["claim"]["support"]] == ["감가상각비 590.7십억원은 2026년 3월 18일 공시됐다"]
+    assert result["claim"]["body"] == f"2025년 12월 31일 기준 SKT 감가상각비는 590.7십억원이다 {cite}."

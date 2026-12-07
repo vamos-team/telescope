@@ -41,6 +41,11 @@ COMPANY_COUNT_RE = re.compile(r"(?<![\d.,])[2-4]사(?!업)")
 # ponytail: 문장 단위로 본다(숫자마다 잇지 않음). 한 문장에 손익이 섞인 글이 많아지면 숫자 주변으로 좁힌다
 LOSS_RE = re.compile(r"손실|적자|마이너스")
 # "590.7십억원으로 늘었다"는 시점 값(~으로), "590.7십억원 늘었다"는 증감 금액(~만큼)이다
+# 공시·발행일로 적은 날짜. 숫자 검사(numbers)는 날짜를 보지 않으므로 인용한 근거의 publishedDate와 따로 대조한다.
+# 기간 끝(2025년 12월 31일 기준 등)은 공시일이 아니므로 공시·발행·접수·제출 표현이 바로 붙은 날짜만 본다
+_DATE = r"(\d{4})\s*(?:-|\.|/|년)\s*(\d{1,2})\s*(?:-|\.|/|월)\s*(\d{1,2})\s*일?"
+DATE_RE = re.compile(_DATE)
+PUB_DATE_RE = re.compile(rf"(?:공시|발행|접수|제출)[일자]?\S{{0,3}}\s*{_DATE}|{_DATE}[^\d\n]{{0,6}}?(?:공시|발행|접수|제출)")
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로)")
 
 
@@ -49,6 +54,9 @@ def _for_check(text: str) -> str:
     기간 표기(4Q25, 2026년 1분기 등)는 prediction.pipeline.numbers()의 기간 매칭(#364)을 위해 보존한다.
     """
     cleaned = COMPANY_COUNT_RE.sub("사", CITE_RE.sub(" ", text))
+    # 공시·발행일은 dates_ok가 따로 대조하므로 숫자 검사에서 뺀다. 나머지 날짜(기간 끝)는 분기 표기로 바꿔 기간 대조(#364)에 쓴다
+    cleaned = PUB_DATE_RE.sub(lambda m: DATE_RE.sub(" ", m.group(0)), cleaned)
+    cleaned = DATE_RE.sub(lambda m: f"{(int(m.group(2)) - 1) // 3 + 1}Q{m.group(1)[2:]}", cleaned)
     return UNIT_PARTICLE_RE.sub(r"\1\2 ", cleaned)
 
 
@@ -79,6 +87,14 @@ def _passes(segment: str, allowed: set) -> bool:
     )
 
 
+def _pub_dates(text: str) -> set[str]:
+    out = set()
+    for m in PUB_DATE_RE.finditer(text):
+        y, mo, d = (g for g in m.groups() if g is not None)
+        out.add(f"{int(y):04d}-{int(mo):02d}-{int(d):02d}")
+    return out
+
+
 class _Allowed:
     """cite별 허용 숫자. 항목·문장이 인용한 cite로만 숫자를 허용한다."""
 
@@ -93,6 +109,11 @@ class _Allowed:
                 texts.append(f"{'+' if line['value'] >= 0 else ''}{line['value']}{line['unit']}")
             self.by_cite[cite] = _nums(texts)
         self.facts = [(f, _nums([f["text"]])) for f in facts if f.get("text")]
+        self.published = {cite: line.get("publishedDate") for cite, line in lines.items()}
+
+    def dates_ok(self, text: str, cites: set[str]) -> bool:
+        """글에 적은 공시·발행일이 모두 인용한 근거의 공시일인지."""
+        return _pub_dates(text) <= {self.published.get(c) for c in cites}
 
     def for_cites(self, cites: set[str]) -> set:
         out = set().union(*(self.by_cite.get(c, set()) for c in cites)) if cites else set()
@@ -129,7 +150,8 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed, mem
         return None, dropped  # 근거라며 단 cite가 모두 범위 밖이면 그 사실을 믿을 수 없다
     # 메모 숫자는 cite 없는 (메모) 문장에만 허용한다. 공시 cite가 달린 문장에 메모 숫자를 쓰면 공시가 그 숫자의 출처처럼 보인다
     nums = allowed.for_cites(valid) if valid else (memo_nums if "(메모)" in sentence else set())
-    return (cleaned if cleaned and _passes(cleaned, nums) else None), dropped
+    ok = cleaned and _passes(cleaned, nums) and allowed.dates_ok(cleaned, valid)
+    return (cleaned if ok else None), dropped
 
 
 def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed, memo_nums: set) -> tuple[str, int, int]:
@@ -192,7 +214,8 @@ def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: 
         cites = [c for c in raw_cites if c in valid_cites]
         dropped_cites += len(raw_cites) - len(cites)
         text = _tidy(CITE_RE.sub(" ", p.text))
-        if not text or not cites or not _passes(text, allowed.for_cites(set(cites))):
+        if (not text or not cites or not _passes(text, allowed.for_cites(set(cites)))
+                or not allowed.dates_ok(text, set(cites))):
             dropped_items += 1
             continue
         kept.append({"text": text, "cites": cites})
