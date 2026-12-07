@@ -257,7 +257,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
   - 출처: IR → `IR`, 공시 원문(DART)·잠정실적(PRELIM) → `공시`. 뉴스 등 그 밖의 종류는 아직 쓰지 않는다(#322). 제목은 `{회사} {IR 자료|공시 원문|잠정실적} {기간}`이다.
   - 검색하지 않는 경우는 둘이다. 허용 공용 문서가 없거나, 판에 임베딩 모델이 없다. 이때 `meta.warnings`에 경고 하나를 남기고 캔버스 카드만 근거로 쓴다. 다른 범위로 되돌리지 않는다.
   - 임베딩 실패와 retrieval 오류(`EMBED_MISMATCH`, `DOCUMENTS_UNAVAILABLE` 등)는 작업 실패다("문서 검색에 실패했습니다.").
-- 검색 결과의 조각마다 문서 근거 줄을 만든다(`[doc:{documentVersionId}]`, `text`, `publishedDate`). 같은 문서의 조각은 한 줄로 이어 붙인다(800자). 발행일이 기준 시점보다 늦거나 허용 공용 문서 밖이면 버린다. retrieval이 이미 거르지만 agent도 한 번 더 확인한다(C9 "둘 다").
+- 검색 결과의 조각마다 문서 근거 줄을 만든다(`[doc:{documentVersionId}]`, `text`, `publishedDate`). 같은 문서의 조각은 주장별로 모아 800자 안에 담으며, 이어진 공용 문서로 좁힌 검색과 최신 회차 결과를 앞에 둔다. 발행일이 기준 시점보다 늦거나 허용 공용 문서 밖이면 버린다. retrieval이 이미 거르지만 agent도 한 번 더 확인한다(C9 "둘 다").
 - 공시 셀 후보: 주장의 `tags`와 같은 계정의 줄, 주장 카드와 연결된 카드의 줄을 `candidates`에 더한다. 회사가 있으면 그 회사 줄만 더한다(SKB 주장은 SKT 연결 값 포함).
 - 문서 카드 주장은 그 카드 자신의 줄을 후보에서 뺀다(화면 목업과 같다). 카드 메모 주장은 메모를 단 카드의 줄을 후보로 둔다. 그 카드가 주장의 대상이기 때문이다(#314) [결정].
 - 후보마다 `sameTag`(주장과 같은 태그), `linked`(주장 카드와 선으로 이어짐), `sameCompany`(주장과 같은 회사)를 계산해 ⑤에 넘긴다. LLM이 직접 근거를 가릴 때 쓴다.
@@ -274,7 +274,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
     2. 직접 근거인 공시 숫자에 코드가 계산한 증감(`change`)이 있다(1년 전 같은 기간 값과 견줌).
     3. 직접 근거인 공시 숫자가 둘 이상이고, 서로 표나 기간이 다르다.
   - **보통**: 직접 근거(`ok: true`)가 있지만 "충분"의 조건을 채우지 못한다. 예: 공시 직접 근거가 없거나, 견줄 1년 전 값이 없는 공시 숫자 하나뿐이다.
-  - "직접 근거인 공시 숫자"는 공시 표 셀 줄이다. 공시 원문·잠정실적 조각(`[doc:` cite)은 `source`가 `공시`여도 공시 숫자가 아니다. 출처 종류를 셀 때만 `공시`로 센다. 그래서 공시 원문 문장만으로는 "충분"이 되지 않는다(#450 결정).
+  - "직접 근거인 공시 숫자"는 공시 숫자 줄(표 셀·대시보드)이다. 공시 원문·잠정실적 조각(`[doc:` cite)은 `source`가 `공시`여도 공시 숫자가 아니다. 출처 종류를 셀 때만 `공시`로 센다. 그래서 공시 원문 문장만으로는 "충분"이 되지 않는다(#450 결정).
   - 2·3번은 문서 검색이 연결되지 않아 근거가 공시뿐일 때도 공시 숫자로 확인된 주장을 "충분"으로 보아 질문 예측까지 이어지게 하려고 더했다. "충분"은 "여러 출처로 교차 확인됨"뿐 아니라 "공시 숫자의 기간 비교로 확인됨"도 뜻한다.
   - 판정 방안 실험(#434, SKT 2025 사업보고서 표 2개 · 메모 8개 · 방안마다 4~6번): 처음 안(3번만 더함)은 LLM이 증감 방향을 잘못 읽어 틀린 주장을 "충분"으로 넘긴 경우가 있었다(2/16). 증감을 코드로 계산해 넘기고(2번), 원인 주장 규칙을 지침에 넣은 뒤 사실 주장 24/24가 "충분", 틀린 주장 0/24가 "충분"이었다.
   - **부족**: 직접 근거가 없다. 간접 근거·비교 값만 있어도 부족이다. 그래야 다시 찾기로 핵심 근거를 찾는다(#314 실제 LLM 실험에서 바꿈, 화면 목업보다 엄격하다) [결정].
@@ -369,7 +369,7 @@ P1~P8이 풀리기 전에도 그래프와 지침은 만들 수 있다. retrieval
 
 - 코드: `services/agent/analysis/`(`graph.py` 그래프 조립, `state.py` 상태, `nodes/` 노드, `prompts/` 지침 md). 질문 예측(`services/agent/prediction/`)과 나란히 둔다.
 - 등록 [결정, #357]: agent 서버의 등록 함수는 하나라 질문 예측 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`)가 `analysis.register.register`를 함께 부른다. `PIPELINE_ENTRYPOINT` 값은 그대로다. 검토 쪽 조립(LLM, 표·문서 자료 함수, 문서 검색(`document_search`, 질문 생성과 임베더 공유), 계정 태그, 시간 상한)은 `analysis/register.py`에 있다.
-- 설정: `OPENAI_API_KEY`, `RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY`(질문 예측과 같이 씀). 선택: `ANALYSIS_LLM_MODEL`(없으면 `PREDICTION_LLM_MODEL`), `ANALYSIS_LLM_TIMEOUT_SECONDS`, `ANALYSIS_DEADLINE_SECONDS`, `ANALYSIS_MAX_CONCURRENCY`. 틀리면 서버를 켤 때 실패한다.
+- 설정: `OPENAI_API_KEY`, `RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY`, `MODEL_SERVER_URL`(질문 예측과 같이 씀). 선택: `ANALYSIS_LLM_MODEL`(없으면 `PREDICTION_LLM_MODEL`), `ANALYSIS_LLM_TIMEOUT_SECONDS`, `ANALYSIS_DEADLINE_SECONDS`, `ANALYSIS_MAX_CONCURRENCY`. 틀리면 서버를 켤 때 실패한다.
 - 시험(pytest):
   - 코드 노드(①②④⑦)는 입력과 출력을 고정해 시험한다.
   - LLM 노드는 가짜 LLM(고정 응답)으로 시험한다. 지어낸 cite, 틀린 숫자, 반대 방향 근거, 빈 `nextQuery`를 넣어 ⑦과 다시 찾기가 맞게 처리하는지 본다.

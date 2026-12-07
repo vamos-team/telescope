@@ -273,11 +273,12 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             titles[cid]["title"] = f"대시보드 카드 {spec['title']}"
             _merge_lines(lines, _dash_lines(card, args, spec, as_of))
 
-    # 문서 검색이 실제로 꺼지는 두 경우만 알린다(search가 같은 조건으로 검색을 건너뛴다)
-    if not ctx.allowed_document_keys:
-        warnings.append(NO_PUBLIC_DOC_WARNING)
-    elif ctx.data_version is None or not ctx.data_version.embed:
+    # 문서 검색이 실제로 꺼지는 두 경우만 알린다(search가 같은 조건으로 검색을 건너뛴다).
+    # AnalysisJobRequest는 임베딩 없는 판에 공용 문서를 함께 보내지 못하므로 판·임베딩 유무를 먼저 본다
+    if ctx.data_version is None or not ctx.data_version.embed:
         warnings.append(NO_EMBED_WARNING)
+    elif not ctx.allowed_document_keys:
+        warnings.append(NO_PUBLIC_DOC_WARNING)
     memo_sentences = _memo_sentences(cards, links, titles)
     return {"lines": lines, "cards": titles, "memo_sentences": memo_sentences, "doc_cards": doc_cards,
             "scope_cards": scope_cards, "skipped": skipped, "warnings": warnings}

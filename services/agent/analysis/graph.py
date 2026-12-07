@@ -55,8 +55,13 @@ def _to_judges(state: AnalysisState, deadline_seconds: float | None = None) -> l
     for cid in state.get("pending") or []:
         claim = state["claims"][cid]
         near = near_cards(claim, links)
-        claim_lines = {c: resolve_line(lines[c], card_id=claim.get("cardId"), near=near, lines=lines)
-                       for c in claim["candidates"]}
+        chunk_texts = claim.get("chunkTexts") or {}
+        claim_lines: dict[str, dict[str, Any]] = {}
+        for c in claim["candidates"]:
+            resolved = resolve_line(lines[c], card_id=claim.get("cardId"), near=near, lines=lines)
+            if c in chunk_texts:
+                resolved = {**resolved, "text": chunk_texts[c]}
+            claim_lines[c] = resolved
         sends.append(Send("judge", {"claim": claim, "lines": claim_lines, "userInput": user_input,
                                     "deadlineAt": deadline_at}))
     return sends

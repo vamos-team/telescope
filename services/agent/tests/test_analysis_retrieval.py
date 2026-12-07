@@ -338,8 +338,9 @@ def test_expand_keeps_figure_cite_numbers():
     assert {"[doc:51]", "[doc:51#f0]", "[doc:51#f2]"} == set(out["lines"])
     assert out["lines"]["[doc:51#f2]"]["value"] == 900.0
     assert out["skipped"] == [{"cardId": "d2", "reason": "UPLOAD_NOT_READY"}]
-    # 공용 문서가 허용되지 않은 작업이라 검색 꺼짐 경고가 함께 남는다
-    assert out["warnings"] == ["올린 자료 up-51의 수치 2개는 값이 없거나 형식이 맞지 않아 뺐습니다.", NO_PUBLIC_DOC_WARNING]
+    # 데이터 판이 없어 임베딩 모델이 없는 작업이라 검색 꺼짐 경고가 함께 남는다
+    from analysis.nodes.expand import NO_EMBED_WARNING
+    assert out["warnings"] == ["올린 자료 up-51의 수치 2개는 값이 없거나 형식이 맞지 않아 뺐습니다.", NO_EMBED_WARNING]
 
 
 # ---------- 공용 문서 검색 ----------
@@ -418,3 +419,28 @@ def test_embed_failure_fails_job():
     with pytest.raises(PipelineError) as e:
         do_search(embedder=FakeEmbedder(fail=True))
     assert e.value.user_message == SEARCH_FAILED
+
+
+def test_search_empty_hits_is_valid_while_invalid_response_fails():
+    class StaticClient:
+        def __init__(self, body):
+            self.body = body
+
+        def call(self, ctx, tool, args):
+            return self.body
+
+    ok_chunks = document_search(StaticClient({"hits": []}), FakeEmbedder())(search_ctx(), "질의", "SKT", None)
+    assert ok_chunks == []
+
+    bad_bodies = [
+        {},
+        {"hits": None},
+        {"hits": "not-a-list"},
+        {"hits": ["bad-hit"]},
+        {"hits": [{**HITS[0], "published_date": "not-a-date"}]},
+        {"hits": [{k: v for k, v in HITS[0].items() if k != "document_version_id"}]},
+    ]
+    for body in bad_bodies:
+        with pytest.raises(PipelineError) as e:
+            document_search(StaticClient(body), FakeEmbedder())(search_ctx(), "질의", "SKT", None)
+        assert e.value.user_message == SEARCH_FAILED

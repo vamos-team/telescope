@@ -315,16 +315,21 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
             args["corp_code"] = CORP_CODES[company]
         try:
             body = client.call(scoped, "search_documents", args)
-        except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 연결 실패, 시간 초과
+            raw_hits = body.get("hits")
+            if not isinstance(raw_hits, list):
+                raise ValueError("search_documents 응답에 hits 목록이 없습니다.")
+            return [c for h in raw_hits if (c := hit_chunk(h))]
+        except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 응답 계약 위반, 연결 실패, 시간 초과
             log.warning("문서 검색 실패(작업 %s): %s", ctx.job_id, e)
             raise PipelineError(SEARCH_FAILED) from e
-        return [c for h in body.get("hits") or [] if (c := hit_chunk(h))]
 
     return search
 
 
 def hit_chunk(hit: dict[str, Any]) -> Chunk | None:
     """`search_documents` hit(api-spec 3.5) → 조각. 모르는 종류(뉴스 등)나 빈 글은 None."""
+    if not isinstance(hit, dict):
+        raise ValueError("search_documents hit 형식이 잘못되었습니다.")
     doc_type = hit.get("doc_type")
     if doc_type not in DOC_SOURCE or not (hit.get("text") or "").strip():
         return None
