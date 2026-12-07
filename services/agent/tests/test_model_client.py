@@ -195,3 +195,25 @@ def test_from_env_reads_gpu_url(monkeypatch):
     assert c._gpu == "http://gpu:8000"
     monkeypatch.delenv("MODEL_SERVER_GPU_URL")
     assert ModelServerClient.from_env()._gpu is None
+
+
+def test_embed_respects_timeout_budget_without_sleeping_past_deadline(monkeypatch):
+    now = [0.0]
+    seen_timeouts: list[float] = []
+    slept: list[float] = []
+
+    def fake_urlopen(req, timeout):
+        seen_timeouts.append(timeout)
+        now[0] += 0.6
+        raise TimeoutError("slow")
+
+    monkeypatch.setattr(M.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(M.time, "sleep", lambda s: slept.append(s))
+    client = ModelServerClient("http://cpu:8000", clock=lambda: now[0])
+
+    with pytest.raises(TimeoutError):
+        client.embed("m", None, ["a"], timeout=1.5)
+
+    # 남은 0.9초가 재시도 대기(1초)보다 짧아 sleep 없이 바로 중단한다
+    assert seen_timeouts == [1.5]
+    assert slept == []

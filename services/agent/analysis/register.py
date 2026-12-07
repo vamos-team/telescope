@@ -25,14 +25,15 @@ from analysis.graph import DEFAULT_MAX_CONCURRENCY, make_analysis_pipeline
 from analysis.llm import LLM
 from analysis.retrieval import (
     METRIC_TAGS,
-    NO_SEARCH_WARNING,
     RetrievalClient,
     chart_source,
+    document_search,
     filing_table_source,
-    no_search,
     uploaded_document_source,
 )
 from analysis.sources import Sources
+from prediction.embed import QueryEmbedder
+from prediction.model_client import ModelServerClient
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +95,8 @@ def with_message(llm: LLM, message: str) -> LLM:
     return call
 
 
-def register(registry: PipelineRegistry) -> None:
+def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) -> None:
+    """embedder: 질문 생성과 같은 인스턴스를 넘기면 임베딩 모델을 한 번만 올린다."""
     llm_timeout = _number("ANALYSIS_LLM_TIMEOUT_SECONDS", DEFAULT_LLM_TIMEOUT_SECONDS)
     deadline = _number("ANALYSIS_DEADLINE_SECONDS", DEFAULT_DEADLINE_SECONDS)
     concurrency = int(_number("ANALYSIS_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY, integer=True))
@@ -105,9 +107,8 @@ def register(registry: PipelineRegistry) -> None:
     sources = Sources(
         tables=filing_table_source(client),
         doc_card=uploaded_document_source(client),
-        search=no_search,
+        search=document_search(client, embedder or QueryEmbedder(ModelServerClient.from_env())),
         tags=METRIC_TAGS,
-        notices=(NO_SEARCH_WARNING,),
         charts=chart_source(client),
     )
     registry.register(JobType.ANALYSIS, make_analysis_pipeline(llm, sources, concurrency, deadline))

@@ -4,6 +4,7 @@ import { computed, watchEffect } from "vue";
 import { finVersion } from "../local/dart";
 import { ensurePanelSpec, retryPanelSpec, panelOf, com, missingOf, noTableCountOf, type Chart, type Series } from "../local/dashboard";
 import SvgChart from "./dash/SvgChart.vue";
+import SkeletonBlock from "./SkeletonBlock.vue";
 
 const props = defineProps<{ panel: string; compact?: boolean }>();
 watchEffect(() => ensurePanelSpec(props.panel));  // 서버 모드 9종 패널은 ChartSpec을 받아 그린다
@@ -79,7 +80,15 @@ const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFm
       <tbody><tr v-for="r in c.rows" :key="r.n" :class="{ b: r.b }"><td>{{ r.n }}</td><td v-for="(x, i) in r.v" :key="i" class="n">{{ fmtCell(x, r.unit, c.metrics?.[i]?.unit, c.fmt) }}</td></tr></tbody>
     </table></div>
 
-    <p v-else-if="p.state?.() === 'loading'" class="cap empty-chart">차트를 불러오는 중입니다.</p>
+    <div v-else-if="p.state?.() === 'loading'" class="dskel" aria-busy="true" role="status" aria-label="차트를 불러오는 중">
+      <div class="dskel-leg" aria-hidden="true">
+        <SkeletonBlock width="52px" height="11px" />
+        <SkeletonBlock width="64px" height="11px" />
+      </div>
+      <div class="dskel-bars" aria-hidden="true">
+        <SkeletonBlock v-for="(h, i) in [54, 72, 64, 86, 78, 92]" :key="i" width="100%" :height="`${h}%`" radius="6px 6px 2px 2px" />
+      </div>
+    </div>
     <p v-else-if="p.state?.() === 'error'" class="cap empty-chart">차트를 불러오지 못했습니다. <button type="button" class="retry" @click.stop="retryPanelSpec(props.panel)">다시 시도</button></p>
     <SvgChart v-else-if="hasChartData(c)" :chart="c" />
     <p v-else class="cap empty-chart">선택한 조건의 공시 데이터가 없습니다.</p>
