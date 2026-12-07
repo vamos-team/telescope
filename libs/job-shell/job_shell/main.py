@@ -41,6 +41,7 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
             time_limits={
                 JobType.ANALYSIS: resolved.analysis_timeout_seconds,
                 JobType.PREDICTION: resolved.prediction_timeout_seconds,
+                JobType.CARD_PLAN: resolved.card_plan_timeout_seconds,
             },
         )
         service = JobService(repository, worker)

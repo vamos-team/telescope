@@ -7,8 +7,8 @@ import logging
 import shutil
 from pathlib import Path
 
-from collectors import naver_news, news_pages
-from loaders import ir_documents, market, news, repair
+from collectors import dart_disclosure, naver_news, news_pages
+from loaders import disclosures, ir_documents, market, news, repair
 from loaders.dart_documents import RULE_VERSION
 from loaders.ir_documents import CHUNK_RULE, IR_CORPS
 from loaders.statements.store import LOADER_VERSION
@@ -17,14 +17,15 @@ from parsers.encoder import ENCODER_VERSION
 
 log = logging.getLogger(__name__)
 
-STAGES = ("financials", "prelim", "market", "news", "documents")
+STAGES = ("financials", "prelim", "market", "news", "disclosures", "documents")
 RULES = {"financials": "financials-1", "prelim": "prelim-1", "market": "market-1", "news": "news-1",
-         "documents": "documents-1"}
+         "disclosures": "disclosures-1", "documents": "documents-1"}
 UNCLEAN = "!"
 MARKERS = {"financials": "stmt.report", "prelim": "main.prelim_filing", "market": "market.company",
-           "news": "news.article", "documents": "doc.doc_table"}
+           "news": "news.article", "disclosures": "disc.filing", "documents": "doc.doc_table"}
 CARRY = {"market": (market.SCHEMA, ("market.company", "market.price_daily")),
-         "news": (news.SCHEMA, ("news.article", "news.article_corp", "news.article_source", "news.article_alias"))}
+         "news": (news.SCHEMA, ("news.article", "news.article_corp", "news.article_source", "news.article_alias")),
+         "disclosures": (disclosures.SCHEMA, ("disc.filing", "disc.field"))}
 
 
 def _sha(path: Path, cache: dict) -> str:
@@ -78,12 +79,17 @@ def fingerprints(raw_dir, corps: list[str], taxonomy_dir, model: str) -> dict[st
     news_fp = _digest(RULES["news"], PARSER_VERSION, corps,
                       _files(raw_dir, [f"{naver_news.SOURCE}/*/*", f"{naver_news.LINK_SOURCE}/*/*", "google_news/*/*/*/*",
                                        f"{news_pages.PAGE_SOURCE}/*.meta.json"], cache))
+    # 수시공시(#512): 공시 목록·원문, 원문을 빌려 쓰는 잠정실적 zip, 분기 끝 날짜를 정하는 결산월(회사 정보)
+    disclosures_fp = _digest(RULES["disclosures"], PARSER_VERSION, corps,
+                             _files(raw_dir, [f"{dart_disclosure.SOURCE}/{c}/*" for c in corps]
+                                    + ["dart_prelim/*/*", "dart_company/*/*"], cache))
     documents = _digest(RULES["documents"], PARSER_VERSION, ENCODER_VERSION, CHUNK_RULE, RULE_VERSION, embed, corps,
                         financials,
                         _files(raw_dir, [f"ir/{c}/*" for c in corps if c in IR_CORPS]
                                + [f"dart_document/{c}/*" for c in corps] + ["dart_prelim/*/*"], cache),
                         _repair_state(raw_dir, repair.KINDS))
-    return {"financials": financials, "prelim": prelim, "market": market_fp, "news": news_fp, "documents": documents}
+    return {"financials": financials, "prelim": prelim, "market": market_fp, "news": news_fp,
+            "disclosures": disclosures_fp, "documents": documents}
 
 
 def decide(fps: dict[str, str], previous: dict | None) -> dict[str, bool]:
@@ -172,7 +178,7 @@ def _documents_clean(stats: dict) -> bool:
 
 
 def clean(stage: str, stats: dict) -> bool:
-    if stage in ("market", "news"):
+    if stage in ("market", "news", "disclosures"):
         return "error" not in (stats.get(stage) or {})
     return _documents_clean(stats) if stage == "documents" else True
 

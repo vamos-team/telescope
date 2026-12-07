@@ -484,6 +484,9 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/analyses` | 분석 시작 | 7.5 |
 | `GET /api/v1/analyses/{id}` | 분석 결과 | 7.5 |
 | `POST /api/v1/analyses/{id}/questions` | 질문 생성 시작 | 7.6 |
+| `POST /api/v1/card-plans` | 프롬프트 카드 구성 시작 | 7.7 |
+| `GET /api/v1/card-plans` | 카드 구성 목록 | 7.7 |
+| `GET /api/v1/card-plans/{id}` | 카드 구성 결과(배치안) | 7.7 |
 | `GET /api/v1/jobs/{id}` | 작업 상태 | 7.2 |
 | `POST /api/v1/data-sync-runs` | 데이터 적재 시작(관리자) | 7.4 |
 | `GET /api/v1/data-sync-runs` | 데이터 적재 이력(관리자) | 7.4 |
@@ -726,6 +729,38 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 애널리스트 리포트 본문(`report`)은 PR #284(#273)에서 ai 정식 결과 필드가 되어 응답에 싣는다(#332). 저장할 때 절의 근거 ID(`sections[].cite`)를 질문과 같은 규칙으로 거르고, 근거가 남지 않은 절은 뺀다. 제목·요지는 근거 ID가 없어 고치지 않는다(숫자 확인은 ai가 한다). 뺀 수는 `droppedCiteCount`에 더하지 않고 질문 생성 실행에 남는다.
 - 평가(`/api/v1/analyses/{id}/evaluations`)는 계약이 정해지지 않아 별도 이슈로 둔다.
 
+### 7.7 프롬프트 카드 구성 [현재] (#527)
+
+캔버스 입력창의 문장으로 관련 카드·연결 배치안을 만든다. 설계와 결정 기록은 `docs/backend/card-plan.md`(P1~P12), job-shell 호출 계약은 `ai-contract.md` 2.16. research는 배치안만 돌려주고 캔버스에 쓰지 않는다. 화면이 고른 카드를 기존 캔버스 이벤트로 저장한다(5장, `card-plan.md` 7.3).
+
+**시작** `POST /api/v1/card-plans` `{ "canvasId": 3, "prompt": "SKT 해킹 사태로 영업이익 감소" }`
+
+- 캔버스 편집 권한(소유자 · 편집)이 있어야 한다.
+- `prompt`는 앞뒤 공백을 뺀 뒤 1~500자. 기준 시점은 받지 않고 캔버스 분기로 서버가 정한다(P1). 활성 판 · 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다. 필터 결과가 비어도 전체로 되돌리지 않는다.
+- 결과는 쌓인다. 같은 문장으로 다시 눌러도 새 실행이 생긴다(P7).
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, planId }` | 접수. ai가 거절하면 작업이 `FAILED`, 응답을 못 받으면 `QUEUED`로 두고 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `400` `C001` | 형식 오류, 문장이 비었거나 500자 초과 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 캔버스 |
+
+**목록** `GET /api/v1/card-plans?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, prompt, cardCount, requestedBy, createdAt }`. `cardCount`는 남은 제안 카드 수이고 끝나기 전에는 `null`. 배치안 본문은 싣지 않는다.
+
+**하나** `GET /api/v1/card-plans/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan }`. `plan`은 `{ cards, links }`(`card-plan.md` 7.2 모양, 재확인 뒤)이고 끝나기 전에는 `null`. 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 실행은 `C002`.
+
+진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `CardPlanJobAccessPolicy`)로 본다.
+
+**저장 때 범위 재확인** (`CardPlanCheck`, `card-plan.md` 3장)
+
+- 표: 활성 판이 있고, `tableId`가 `접수번호:표코드` 모양이고 접수일 ≤ 기준 시점, 행 · 열이 비지 않은 0 이상 정수. 행 · 열이 실제 표 범위 안인지는 화면이 올릴 때 확인한다(P12).
+- 문서: 실행에 고정한 허용 문서이고 발행일 ≤ 기준 시점. 대시보드: 활성 판이 있고 MVP 패널 39개 중 하나. 비교: 남은 표 원본이 2개 이상. 뉴스 · 모르는 종류 · 키가 없거나 겹치는 카드는 뺀다(P9).
+- 연결: 양 끝 카드가 남고 서로 다름. `memo` · `reason`은 1~200자 문자열이 아니면 그 값만 지운다. 계약에 없는 필드는 남기지 않는다.
+- 뺀 카드 · 연결과 지운 `memo` · `reason` 수가 `droppedCount`. 남은 카드가 없으면 성공 + 빈 배치안으로 두고 `warnings`에 "기준 시점·범위 안의 자료를 찾지 못했습니다."를 더한다(P10).
+- `cards` · `links`가 목록이 아니면 저장하지 않는다. 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다(job-shell이 실제 모드에서 먼저 막는다).
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -739,6 +774,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.3 문서 | `services/research`의 `document` |
 | 7.4 데이터 적재 | `services/research`의 `datasync` |
 | 7.5 분석, 7.6 질문 생성 | `services/research`의 `analysis`, `prediction` |
+| 7.7 프롬프트 카드 구성 | `services/research`의 `cardplan` |
 
 ## 9. 프론트 명세와 다른 것
 
