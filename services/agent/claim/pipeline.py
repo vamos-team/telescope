@@ -59,7 +59,6 @@ def build_claim(
         user_prompt=user_prompt,
     )
 
-    data_version = payload.get("data_version") or {}
     return verify(
         draft,
         lines=expanded["lines"],
@@ -70,6 +69,6 @@ def build_claim(
         expanded_source_card_ids=expanded["expanded_source_card_ids"],
         skipped=expanded["skipped"],
         warnings=expanded["warnings"],
-        data_version_id=data_version.get("id"),
+        data_version_id=ctx.data_version.id if ctx.data_version else None,  # K1: 서버가 고정한 판
         prompt_hash=prompt_hash,
     )

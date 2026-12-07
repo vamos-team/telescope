@@ -398,6 +398,22 @@ def test_body_sentence_losing_all_cites_or_citing_nothing_with_numbers_is_droppe
     assert result["meta"]["droppedCites"] == 1
 
 
+def test_same_cell_edited_differently_on_two_cards_is_dropped_in_any_order():
+    """(3) 같은 셀을 두 카드가 다르게 고치면 순서와 관계없이 그 셀을 빼고 경고한다."""
+    a = {"id": "a", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0], "edits": {"5,0": 700.0}}
+    b = {"id": "b", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0, 1], "edits": {"5,0": 100.0}}
+    for order in (["a", "b"], ["b", "a"]):
+        seen: dict[str, Any] = {}
+
+        def fake_llm(messages, schema):
+            seen["cites"] = {ln["cite"] for ln in _evidence(messages)["lines"]}
+            return _draft(support=[{"text": "SKT 4Q24 감가상각비는 620.0십억원이다", "cites": [f"[{SKT}#r5c1]"]}])
+
+        result = build_claim(_ctx(), _payload(selected=order, cards=[a, b]), sources=_sources(), llm=fake_llm)
+        assert seen["cites"] == {f"[{SKT}#r5c1]"}
+        assert any("다른 값으로 고친 셀" in w for w in result["meta"]["warnings"])
+
+
 def _cf_spec(company: str, cfo: float, fcf: float, fcf_pub: str) -> dict[str, Any]:
     pt = lambda v, pub: {"value": v, "cites": [], "published_date": pub, "cites_complete": True}
     return {"kind": "cf_act", "title": f"{company} 현금흐름", "basis": "consolidated", "labels": ["2025"],
@@ -465,3 +481,40 @@ def test_period_change_uses_raw_base_even_when_rounded_to_zero():
     assert any("+100.0%" in f for f in facts_for(40_000_000.0, 80_000_000.0))
     zero_base = facts_for(0.0, 80_000_000.0)
     assert len(zero_base) == 1 and "증감 +0.1십억원)" in zero_base[0] and "%" not in zero_base[0]
+
+
+def test_data_version_comes_from_ctx_not_payload():
+    """(7) 판 유무와 결과 dataVersionId는 서버가 고정한 ctx를 따른다(K1)."""
+    calls: list[dict[str, Any]] = []
+
+    def tables(ctx, dv, card):
+        calls.append(dv)
+        return list(_sample_cells()[card["tableId"]])
+
+    sources = ClaimSources(tables=tables, doc_card=lambda c, d, card: None)
+    llm = lambda m, s: _draft(support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}])
+
+    no_dv_ctx = JobContext(job_id="j", as_of_date=date(2026, 3, 31), allowed_document_version_ids=frozenset())
+    with pytest.raises(PipelineError):  # payload에 판이 있어도 ctx에 없으면 표를 펼치지 않는다
+        build_claim(no_dv_ctx, _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=sources, llm=llm)
+    assert calls == []
+
+    payload = _payload(selected=["c-skt"], cards=[TABLE_SKT])
+    payload["data_version"] = None
+    result = build_claim(_ctx(), payload, sources=sources, llm=llm)
+    assert calls == [{"id": 3, "duckdbPath": "duckdb/finance-7.duckdb"}]
+    assert result["meta"]["dataVersionId"] == 3
+
+
+def test_memo_on_skipped_card_is_still_passed():
+    """(8) 근거를 펼치지 못한 카드에 단 메모도 맥락으로 넘기고, 메모가 있으면 '근거 없음'으로 실패하지 않는다."""
+    captured: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        captured["memos"] = _evidence(messages)["memos"]
+        return _draft(statement="SKT 투자 계획을 다시 봐야 한다", gaps=["고른 근거에 수치가 없다"])
+
+    cards = [{"id": "d-x", "kind": "doc", "docId": "99", "memo": "투자 계획 재검토 필요"}]
+    result = build_claim(_ctx(), _payload(selected=["d-x"], cards=cards), sources=_sources(), llm=fake_llm)
+    assert captured["memos"] == [{"where": "카드 메모 · 문서 카드", "cardId": "d-x", "text": "투자 계획 재검토 필요"}]
+    assert result["meta"]["skippedCards"] == [{"cardId": "d-x", "reason": "DOC_NOT_ALLOWED"}]

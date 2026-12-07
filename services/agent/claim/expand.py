@@ -19,6 +19,7 @@ MAX_LINES = 300
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
 EMPTY_EVIDENCE_MESSAGE = "주장의 근거로 쓸 자료가 없습니다. 표·문서 카드를 골라 주세요."
 TOO_MANY_LINES_MESSAGE = "고른 근거가 너무 많습니다. 카드를 줄여 주세요."
+EDIT_CONFLICT_WARNING = "같은 공시 셀을 카드마다 다른 값으로 고친 셀은 어느 값인지 정할 수 없어 근거에서 뺐습니다."
 
 KIND_TITLE = {
     "table": "표 카드",
@@ -138,7 +139,10 @@ def expand(
         for d in payload.get("allowed_documents") or []
         if d.get("document_version_id") in allowed_ids
     }
-    data_version = payload.get("data_version")
+    # 데이터 판은 서버가 고정한 ctx에서만 읽는다(K1). 자료 함수에는 그 값을 넘긴다
+    data_version = (
+        {"id": ctx.data_version.id, "duckdbPath": ctx.data_version.duckdb_path} if ctx.data_version else None
+    )
 
     lines: dict[str, dict[str, Any]] = {}
     memos: list[dict[str, Any]] = []
@@ -148,6 +152,22 @@ def expand(
     expanded_source_ids: list[str] = []
     titles: dict[str, str] = {}
     fetched_table_ids: set[str] = set()
+    conflicted: set[str] = set()
+
+    def merge_table_lines(added: dict[str, dict[str, Any]]) -> None:
+        """같은 셀을 여러 표 카드가 담으면 값이 같을 때만 하나로 둔다. 카드마다 다르게 고쳤으면 그 셀을 뺀다.
+        cite가 카드를 가리지 않아(K3) 어느 카드의 값인지 결과에 남길 수 없고, 고른 순서로 정하면 결과가 순서에 따라 바뀐다."""
+        for cite, line in added.items():
+            if cite in conflicted:
+                continue
+            old = lines.get(cite)
+            if old is None:
+                lines[cite] = line
+            elif (old["value"], old["edited"]) != (line["value"], line["edited"]):
+                del lines[cite]
+                conflicted.add(cite)
+                if EDIT_CONFLICT_WARNING not in warnings:
+                    warnings.append(EDIT_CONFLICT_WARNING)
 
     def expand_table(table_card: dict[str, Any], owner_card_id: str, *, is_expanded_source: bool = False) -> bool:
         tid = table_card["id"]
@@ -168,7 +188,7 @@ def expand(
             except CardSkipped as e:
                 skipped.append({"cardId": owner_card_id, "reason": e.reason})
                 return False
-            lines.update(_table_lines(table_card, cells, as_of))
+            merge_table_lines(_table_lines(table_card, cells, as_of))
             companies = sorted({c.company for c in cells})
             if companies:
                 titles[tid] = "·".join(companies) + " 표 카드"
@@ -261,8 +281,10 @@ def expand(
             skipped.append({"cardId": cid, "reason": "UNSUPPORTED_KIND"})
             continue
 
-        # 고른 카드에 달린 카드 메모는 근거 줄이 아니라 맥락(memos)으로 넘긴다
-        card_memo = (card.get("memo") or "").strip()
+    # 고른 카드에 달린 카드 메모는 근거 줄이 아니라 맥락(memos)으로 넘긴다.
+    # 근거를 펼치지 못해 건너뛴 카드의 메모도 사용자가 적은 맥락이므로 넘긴다
+    for cid in selected_ids:
+        card_memo = (by_id.get(cid, {}).get("memo") or "").strip()
         if card_memo:
             memos.append({"where": f"카드 메모 · {titles[cid]}", "cardId": cid, "text": card_memo})
             if cid not in used_card_ids:
