@@ -80,7 +80,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 
 | 응답 `data`     | 설명                                                                                                                                          | 타입     |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| `accessToken` | JWT. 만료 1시간, 리프레시 토큰 없음                                                                                                                     | string |
+| `accessToken` | JWT. 만료 1시간. 응답에 `refreshToken` · `refreshExpiresIn`도 오지만 웹 화면은 아직 쓰지 않는다(#541, 만료 처리 #546)                                                                                                                     | string |
 | `tokenType`   | `Bearer`                                                                                                                                    | string |
 | `expiresIn`   | 만료까지 남은 초                                                                                                                                   | number |
 | `user`        | `{ id, employeeNo, name, dept, job, role, status }`. `id`는 숫자 PK, `role`은 `ADMIN` / `USER`, `status`는 회원 상태 `PENDING` / `APPROVED` / `REJECTED` / `REMOVED`(#228, #515) | object |
