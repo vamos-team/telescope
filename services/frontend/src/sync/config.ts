@@ -17,6 +17,16 @@ export const EVALUATION_SYNC_MODE: SyncMode = ANALYSIS_SYNC_MODE === "server" &&
 /** 공시 검색·표·대시보드 서버 연동 방식. research API(/api/v1/filings, /api/v1/dashboard)가 준비된 환경에서 VITE_FILING_SYNC=server 로 켠다. */
 export const FILING_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_FILING_SYNC === "server" ? "server" : "local";
 
+/** 캔버스 AI 프롬프트 카드 배치 서버 연동(#527·#528). research 프롬프트 배치 API가 준비된 환경에서 VITE_PROMPT_SYNC=server 로 켠다. */
+export const PROMPT_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_PROMPT_SYNC === "server" ? "server" : "local";
+
+/**
+ * 캔버스 AI 프롬프트 실행 가능 여부.
+ * 로컬 데모(SYNC_MODE=local)에서는 고정 예시로 동작하고, 서버 모드(SYNC_MODE=server)에서는
+ * VITE_PROMPT_SYNC=server로 실제 backend(#527)에 연결된 경우에만 실행한다(공유 캔버스에 목업 데이터 저장 차단).
+ */
+export const PROMPT_ENABLED: boolean = SYNC_MODE === "local" || PROMPT_SYNC_MODE === "server";
+
 /** 외부 AI 전송 사용자 안내(#290). 공급자가 바뀌면 EXTERNAL_AI_PROVIDER만 고친다. */
 export const EXTERNAL_AI_PROVIDER = "OpenAI";
 export const EXTERNAL_AI_UPLOAD_NOTICE =
@@ -46,3 +56,5 @@ export function setAccessToken(token: string | null) {
 }
 export const EXTERNAL_AI_EVALUATION_NOTICE =
   `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
+export const EXTERNAL_AI_PROMPT_NOTICE =
+  `입력한 문장은 관련 카드 구성을 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송됩니다.`;
