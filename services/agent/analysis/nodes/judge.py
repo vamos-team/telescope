@@ -58,8 +58,10 @@ def _independent(a: tuple, b: tuple) -> bool:
 def sufficient(evidence: list[dict[str, Any]], lines: dict[str, dict[str, Any]]) -> bool:
     """충분 조건(judge.md 2절, 설계 문서 6장 ⑤). ok: true 공시 근거가 있고, 다음 중 하나를 채운다.
     ① 고른 근거의 출처가 두 종류 이상 ② ok 공시 근거에 코드가 계산한 증감(change)이 있다
-    ③ ok 공시 근거가 둘 이상이고 표나 기간이 다르다."""
-    ok_disclosure = [e["cite"] for e in evidence if e["ok"] and lines[e["cite"]]["source"] == "공시"]
+    ③ ok 공시 근거가 둘 이상이고 표나 기간이 다르다.
+    여기서 공시 근거는 공시 숫자(표 셀·대시보드)만이다. 공시 원문·잠정실적 조각(`[doc:` cite)은 출처 종류로만 센다(#450)."""
+    ok_disclosure = [e["cite"] for e in evidence
+                     if e["ok"] and lines[e["cite"]]["source"] == "공시" and not e["cite"].startswith("[doc:")]
     if not ok_disclosure:
         return False
     kinds = {lines[e["cite"]]["source"] for e in evidence}

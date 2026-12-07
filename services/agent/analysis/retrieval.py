@@ -9,7 +9,9 @@
 - 표를 찾지 못하면(`TABLE_NOT_FOUND`, `TABLE_GONE`) 카드를 건너뛴다. 그 밖의 오류는 작업 실패다. 다른 판이나 다른
   표로 대신 찾지 않는다.
 - 대시보드 카드는 `build_chart`로 패널을 다시 계산한다(#454). 숫자는 retrieval이 계산한 값만 쓴다.
-- 문서 카드는 올린 자료만 `read_uploaded_document`로 읽는다(api-spec 3.7). 준비 결과가 없거나 공용 문서면 카드를 건너뛴다.
+- 문서 카드는 올린 자료만 `read_uploaded_document`로 읽는다(api-spec 3.7). 준비 결과가 없으면 카드를 건너뛴다.
+  공용 문서 카드는 expand가 검색 범위 카드로 따로 다룬다.
+- 문서 검색은 `search_documents`로 허용된 공용 문서 조각을 찾는다. 질의 임베딩은 예측과 같은 `QueryEmbedder`다.
 - 계정 태그는 retrieval `METRICS` ID다(`docs/frontend/canvas-cards.md` D29).
 """
 
@@ -17,9 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
+from types import MappingProxyType
 from typing import Any
 
 from fastmcp import Client
@@ -27,7 +32,20 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
-from analysis.sources import CardSkipped, ChartSource, DocCardSource, DocFigure, DocInfo, TableCell, TableSource
+from analysis.sources import (
+    CardSkipped,
+    ChartSource,
+    Chunk,
+    DocCardSource,
+    DocFigure,
+    DocInfo,
+    SearchSource,
+    TableCell,
+    TableSource,
+)
+from prediction.embed import QueryEmbedder
+
+log = logging.getLogger(__name__)
 
 FAILED_MESSAGE = "재무 자료 조회에 실패했습니다."
 DOC_FAILED_MESSAGE = "올린 자료 조회에 실패했습니다."
@@ -35,6 +53,14 @@ SKIP_CODES = ("TABLE_NOT_FOUND", "TABLE_GONE")
 # 올린 자료에서 카드만 건너뛸 오류. 저장소 연결 실패(UPLOAD_STORE_UNAVAILABLE) 등 그 밖의 오류는 작업 실패다
 DOC_SKIP_CODES = ("UPLOAD_NOT_READY", "UPLOAD_INVALID", "DOCUMENT_NOT_ALLOWED")
 TIMEOUT_SECONDS = 60.0  # 질문 생성 클라이언트와 같은 기본값
+SEARCH_FAILED = "문서 검색에 실패했습니다."
+SEARCH_TOP_K = 8  # 질문 생성과 같다
+# 캔버스 회사 이름 → DART 고유번호(retrieval `stores/companies.py`). SKB는 넣지 않는다: SKB 주장은 SKT 값도
+# 근거로 보므로(company_ok) 회사로 좁히지 않고, 다른 회사 조각은 sameCompany 플래그가 막는다
+CORP_CODES = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363"}
+# 조각 doc_type → 근거 줄 출처. 공시 원문·잠정실적도 "공시"지만 충분 판정의 공시 숫자로는 세지 않는다(judge.sufficient)
+DOC_SOURCE = {"IR": "IR", "DART": "공시", "PRELIM": "공시"}
+DOC_KIND = {"IR": "IR 자료", "DART": "공시 원문", "PRELIM": "잠정실적"}
 
 # retrieval 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
 COMPANY = {"SK브로드밴드": "SKB"}
@@ -205,14 +231,11 @@ def _period(col: dict[str, Any]) -> tuple[str | None, int | None]:
 def uploaded_document_source(client: RetrievalClient) -> DocCardSource:
     """문서 카드 자료 함수(`Sources.doc_card`). 올린 자료의 준비 결과를 `read_uploaded_document`로 읽는다.
 
-    - 공용 문서(`doc_version`이 있음)는 이 도구로 읽지 않는다. 공용 문서 요약 경로(설계 문서 P7)가 정해질 때까지 건너뛴다.
     - 준비 결과의 제목·회사는 응답에 없어 허용 문서에서 가져온다. 제목은 요청에 없어(#134 댓글) 문서 번호로 만든다.
     - 발행일은 허용 문서의 값을 쓴다(expand). 응답의 발행일은 retrieval이 기준 시점과 견줬다.
     """
 
     def doc_card(ctx: JobContext, doc: dict[str, Any], card: dict[str, Any]) -> DocInfo | None:
-        if doc.get("doc_version"):
-            raise CardSkipped("PUBLIC_DOC_NOT_SUPPORTED")
         try:
             body = client.call(ctx, "read_uploaded_document", {"document_version_id": doc["document_version_id"]})
         except RetrievalError as e:
@@ -263,9 +286,48 @@ def chart_source(client: RetrievalClient) -> ChartSource:
     return charts
 
 
-def no_search(ctx: JobContext, query: str, allowed: list[str]) -> list:
-    """문서 검색 자료 함수(`Sources.search`). 문서 검색 연결 전까지 빈 결과다(#357 범위 밖)."""
-    return []
+def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchSource:
+    """문서 검색 자료 함수(`Sources.search`). 허용된 공용 문서 조각을 `search_documents`로 찾는다.
+
+    - 허용 공용 문서가 없거나 판에 임베딩 모델이 없으면 부르지 않는다(경고는 expand가 남긴다). 다른 범위로 되돌리지 않는다.
+    - versions가 있으면 허용 keys를 그 부분집합으로 줄인 ctx로 범위 헤더를 만든다. 줄이기만 하므로 범위 강제는 그대로다.
+      사용자가 이은 문서라 회사로 다시 거르지 않는다.
+    - 임베딩·retrieval 오류는 모두 작업 실패다.
+    """
+
+    def search(ctx: JobContext, query: str, company: str | None, versions: list[str] | None) -> list[Chunk]:
+        keys = ctx.allowed_document_keys
+        if versions is not None:
+            keys = {v: keys[v] for v in versions if v in keys}
+        dv = ctx.data_version
+        if not keys or dv is None or not dv.embed:
+            return []
+        try:
+            vec = embedder.encode(dv.embed, [query])[0]
+        except Exception as e:
+            log.exception("검색어 임베딩 실패(작업 %s)", ctx.job_id)
+            raise PipelineError(SEARCH_FAILED) from e
+        args: dict[str, Any] = {"query_embedding": vec, "top_k": SEARCH_TOP_K}
+        scoped = ctx
+        if versions is not None:
+            scoped = replace(ctx, allowed_document_keys=MappingProxyType(keys))
+        elif company in CORP_CODES:
+            args["corp_code"] = CORP_CODES[company]
+        try:
+            body = client.call(scoped, "search_documents", args)
+        except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 연결 실패, 시간 초과
+            log.warning("문서 검색 실패(작업 %s): %s", ctx.job_id, e)
+            raise PipelineError(SEARCH_FAILED) from e
+        return [c for h in body.get("hits") or [] if (c := hit_chunk(h))]
+
+    return search
 
 
-NO_SEARCH_WARNING = "문서 검색을 아직 연결하지 않아 캔버스 카드만 근거로 썼습니다."
+def hit_chunk(hit: dict[str, Any]) -> Chunk | None:
+    """`search_documents` hit(api-spec 3.5) → 조각. 모르는 종류(뉴스 등)나 빈 글은 None."""
+    doc_type = hit.get("doc_type")
+    if doc_type not in DOC_SOURCE or not (hit.get("text") or "").strip():
+        return None
+    title = " ".join(filter(None, [hit.get("company"), DOC_KIND[doc_type], hit.get("period")]))
+    return Chunk(document_version_id=hit["document_version_id"], title=title, source=DOC_SOURCE[doc_type],
+                 company=hit.get("company"), text=hit["text"], published_date=date.fromisoformat(hit["published_date"]))

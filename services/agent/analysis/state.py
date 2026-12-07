@@ -33,6 +33,7 @@ class AnalysisState(TypedDict, total=False):
     cards: dict[str, dict[str, Any]]  # cardId → {kind, title}
     memo_sentences: list[dict[str, Any]]
     doc_cards: list[dict[str, Any]]
+    scope_cards: list[dict[str, Any]]  # 공용 문서 카드 {cardId, versionId}. 이어진 주장의 검색을 좁힌다
     skipped: list[dict[str, str]]
 
     facts: list[dict[str, Any]]

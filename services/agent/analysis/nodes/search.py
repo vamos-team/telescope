@@ -1,7 +1,8 @@
 """④ search: 주장마다 근거 후보를 모은다(설계 문서 6장 ④, 5.5).
 
 첫 회차 검색어는 주장 문장, 다시 찾을 때는 판정이 준 nextQuery다. 다시 찾을 때마다 retries를 1 올린다.
-허용 문서가 없으면 검색하지 않는다(전체 문서로 되돌리지 않는다).
+주장마다 허용된 공용 문서 전체에서 한 번 찾고, 주장과 이어진 공용 문서 카드가 있으면 그 문서들로 좁혀 한 번 더 찾는다.
+허용 공용 문서나 판의 임베딩 모델이 없으면 검색하지 않는다(전체 문서로 되돌리지 않는다).
 """
 
 from typing import Any
@@ -44,11 +45,15 @@ def _canvas_hit_key(cite: str, line: dict[str, Any]) -> tuple:
 def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
     ctx, payload = state["ctx"], state["payload"]
     as_of = ctx.as_of_date
-    allowed = sorted(ctx.allowed_document_version_ids or [])
+    keys = ctx.allowed_document_keys
+    dv = ctx.data_version
+    can_search = bool(keys) and dv is not None and bool(dv.embed)
     links = (payload.get("canvas") or {}).get("links") or []
     lines: dict[str, dict[str, Any]] = dict(state.get("lines") or {})
+    scope_of = {d["cardId"]: d["versionId"] for d in state.get("scope_cards") or []}
+    # 조각 줄이 소속 카드 목록(cardIds)을 갖게 한다(이어진 범위 카드면 linked 플래그가 붙는다)
     cards_of_version: dict[str, list[str]] = {}
-    for d in state.get("doc_cards") or []:
+    for d in [*(state.get("scope_cards") or []), *(state.get("doc_cards") or [])]:
         cards = cards_of_version.setdefault(d["versionId"], [])
         if d["cardId"] not in cards:
             cards.append(d["cardId"])
@@ -63,8 +68,12 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
         own_cite = doc_cite(claim["originVersionId"]) if claim.get("originVersionId") else None
         found: list[str] = []
 
-        for chunk in sources.search(ctx, query, allowed) if allowed else []:
-            if chunk.published_date > as_of or chunk.document_version_id not in allowed:
+        chunks = sources.search(ctx, query, claim["company"], None) if can_search else []
+        narrow = sorted({scope_of[c] for c in near if c in scope_of})
+        if can_search and narrow:
+            chunks += sources.search(ctx, query, None, narrow)
+        for chunk in chunks:
+            if chunk.published_date > as_of or chunk.document_version_id not in keys:
                 continue  # retrieval이 거르지만 한 번 더 본다(C9)
             cite = doc_cite(chunk.document_version_id)
             if cite == own_cite:
