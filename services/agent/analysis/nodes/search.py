@@ -5,14 +5,45 @@
 허용 공용 문서나 판의 임베딩 모델이 없으면 검색하지 않는다(전체 문서로 되돌리지 않는다).
 """
 
+import inspect
+import time
 from typing import Any
 
 from analysis.common import company_ok, doc_cite
-from analysis.sources import Sources
-from analysis.state import AnalysisState
+from analysis.sources import SearchDeadlineExceeded, SearchSource, Sources
+from analysis.state import DEADLINE_WARNING, AnalysisState
 
 MAX_CANDIDATES = 40
 MAX_TEXT = 800
+
+
+def _accepts_timeout(fn: SearchSource) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "timeout" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+
+
+def _search_call(
+    fn: SearchSource,
+    ctx: Any,
+    query: str,
+    company: str | None,
+    versions: list[str] | None,
+    deadline_at: float | None,
+    *,
+    bounded: bool,
+    with_timeout: bool,
+) -> list[Any]:
+    if not bounded or deadline_at is None:
+        return fn(ctx, query, company, versions)
+    remaining = deadline_at - time.monotonic()
+    if remaining <= 0:
+        raise SearchDeadlineExceeded()
+    if with_timeout:
+        return fn(ctx, query, company, versions, timeout=remaining)
+    return fn(ctx, query, company, versions)
 
 
 def near_cards(claim: dict[str, Any], links: list[dict[str, Any]]) -> set[str]:
@@ -53,7 +84,7 @@ def _join_snippets(snippets: list[str], prev: str | None) -> str:
     return " … ".join(parts)[:MAX_TEXT]
 
 
-def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
+def search(state: AnalysisState, sources: Sources, deadline_seconds: float | None = None) -> dict[str, Any]:
     ctx, payload = state["ctx"], state["payload"]
     as_of = ctx.as_of_date
     keys = ctx.allowed_document_keys
@@ -68,12 +99,19 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
         cards = cards_of_version.setdefault(d["versionId"], [])
         if d["cardId"] not in cards:
             cards.append(d["cardId"])
+    deadline_at = None if deadline_seconds is None or "started" not in state else state["started"] + deadline_seconds
+    with_timeout = _accepts_timeout(sources.search)
     new_lines: dict[str, dict[str, Any]] = {}
     updates: dict[str, dict[str, Any]] = {}
+    timed_out = False
 
     for cid in state.get("pending") or []:
         claim = state["claims"][cid]
         first = not claim["queries"]
+        bounded = not first and deadline_at is not None
+        if bounded and timed_out:
+            updates[cid] = {"nextQuery": None}
+            continue
         query = claim["text"] if first else claim["nextQuery"]
         near = near_cards(claim, links)
         own_cite = doc_cite(claim["originVersionId"]) if claim.get("originVersionId") else None
@@ -83,9 +121,19 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
 
         # 이어진 공용 문서로 좁힌 검색을 먼저 넣어 800자 한도 안에서 일반 검색에 밀리지 않게 한다
         narrow = sorted({scope_of[c] for c in near if c in scope_of})
-        chunks = sources.search(ctx, query, None, narrow) if can_search and narrow else []
-        if can_search:
-            chunks += sources.search(ctx, query, claim["company"], None)
+        try:
+            chunks = (
+                _search_call(sources.search, ctx, query, None, narrow, deadline_at,
+                             bounded=bounded, with_timeout=with_timeout)
+                if can_search and narrow else []
+            )
+            if can_search:
+                chunks += _search_call(sources.search, ctx, query, claim["company"], None, deadline_at,
+                                       bounded=bounded, with_timeout=with_timeout)
+        except SearchDeadlineExceeded:
+            timed_out = True
+            updates[cid] = {"nextQuery": None}
+            continue
         for chunk in chunks:
             if chunk.published_date > as_of or chunk.document_version_id not in keys:
                 continue  # retrieval이 거르지만 한 번 더 본다(C9)
@@ -97,7 +145,7 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
                 line = {"cite": cite, "cardIds": list(cards_of_version.get(chunk.document_version_id, ())),
                         "source": chunk.source, "company": chunk.company, "tags": list(chunk.tags), "label": chunk.title,
                         "period": None, "value": None, "unit": None, "edited": False, "text": chunk.text[:MAX_TEXT],
-                        "publishedDate": chunk.published_date.isoformat()}
+                        "publishedDate": chunk.published_date.isoformat(), "fromSearch": True}
                 new_lines[cite] = line
             elif chunk.text not in (line["text"] or ""):
                 # 같은 문서의 다른 조각은 cite가 같다. 공용 메타 줄에도 문장을 이어 둔다
@@ -111,7 +159,8 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
         canvas_hits = sorted(
             [
                 c for c, line in lines.items()
-                if (card_ids := _card_ids(line)) and claim.get("originCard") not in card_ids and c != own_cite
+                if not line.get("fromSearch")
+                and (card_ids := _card_ids(line)) and claim.get("originCard") not in card_ids and c != own_cite
                 and (set(claim["tags"]) & set(line["tags"]) if claim["tags"] else bool(near.intersection(card_ids)))
                 and company_ok(claim["company"], line["company"])
             ],
@@ -130,6 +179,8 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             "flags": flags,
             "chunkTexts": claim_texts,
         }
+    if timed_out:
+        return {"lines": new_lines, "claims": updates, "pending": [], "warnings": [DEADLINE_WARNING]}
     return {"lines": new_lines, "claims": updates}
 
 

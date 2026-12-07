@@ -22,6 +22,10 @@ class CardSkipped(Exception):
         self.reason = reason
 
 
+class SearchDeadlineExceeded(TimeoutError):
+    """재검색이 남은 시간 예산을 넘겨 멈췄을 때 던진다."""
+
+
 class TableCell(BaseModel):
     """표 카드의 셀 하나. 값은 표 단위 그대로이고, 십억원 변환은 그래프 코드가 한다(K7)."""
 
@@ -90,8 +94,9 @@ class Chunk(BaseModel):
 TableSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], list[TableCell]]
 # (ctx, 허용 문서 한 건, 문서 카드) → 문서 내용. 찾지 못하면 None, 사유가 있으면 CardSkipped
 DocCardSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], DocInfo | None]
-# (ctx, 검색어, 주장 회사, 문서 버전 ID 목록) → 조각 목록. 목록이 None이면 허용된 공용 문서 전체, 있으면 그 문서들로 좁힌다
-SearchSource = Callable[[JobContext, str, str | None, list[str] | None], list[Chunk]]
+# (ctx, 검색어, 주장 회사, 문서 버전 ID 목록[, timeout=...]) → 조각 목록.
+# 목록이 None이면 허용된 공용 문서 전체, 있으면 그 문서들로 좁힌다. timeout은 재검색 시 남은 시간 예산(초)이다
+SearchSource = Callable[..., list[Chunk]]
 # (ctx, build_chart 인자 {kind, company, period, basis, unit}) → ChartSpec v1(snake_case, docs/ai/visualization.md 3장).
 # 그릴 수 없는 패널이면 CardSkipped
 ChartSource = Callable[[JobContext, dict[str, str]], dict[str, Any]]

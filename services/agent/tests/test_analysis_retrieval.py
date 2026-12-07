@@ -444,3 +444,60 @@ def test_search_empty_hits_is_valid_while_invalid_response_fails():
         with pytest.raises(PipelineError) as e:
             document_search(StaticClient(body), FakeEmbedder())(search_ctx(), "질의", "SKT", None)
         assert e.value.user_message == SEARCH_FAILED
+
+
+def test_document_search_enforces_timeout_budget(monkeypatch):
+    from analysis.retrieval import RetrievalError
+    from analysis.sources import SearchDeadlineExceeded
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr("analysis.retrieval.time.monotonic", lambda: clock["now"])
+    seen_timeouts: dict[str, list[float | None]] = {"embed": [], "call": []}
+
+    class TimedEmbedder:
+        def __init__(self, advance: float = 0.0, raise_exc: Exception | None = None):
+            self.advance = advance
+            self.raise_exc = raise_exc
+
+        def encode(self, embed, texts, *, timeout=None):
+            seen_timeouts["embed"].append(timeout)
+            clock["now"] += self.advance
+            if self.raise_exc is not None:
+                raise self.raise_exc
+            return [[0.1, 0.2] for _ in texts]
+
+    class TimedClient:
+        timeout = 60.0
+
+        def __init__(self, raise_exc: Exception | None = None):
+            self.raise_exc = raise_exc
+
+        def call(self, ctx, tool, args, *, timeout=None):
+            seen_timeouts["call"].append(timeout)
+            if self.raise_exc is not None:
+                raise self.raise_exc
+            return {"hits": []}
+
+    # 임베딩이 12초를 쓰면 남은 8초만 retrieval call 제한 시간으로 전달된다
+    fn = document_search(TimedClient(), TimedEmbedder(advance=12.0))
+    assert fn(search_ctx(), "질의", "SKT", None, timeout=20.0) == []
+    assert seen_timeouts == {"embed": [20.0], "call": [8.0]}
+
+    # 임베딩이 예산을 모두 쓰면 retrieval call을 부르지 않고 SearchDeadlineExceeded를 던진다
+    seen_timeouts["embed"].clear()
+    seen_timeouts["call"].clear()
+    fn2 = document_search(TimedClient(), TimedEmbedder(advance=25.0))
+    with pytest.raises(SearchDeadlineExceeded):
+        fn2(search_ctx(), "질의", "SKT", None, timeout=20.0)
+    assert seen_timeouts == {"embed": [20.0], "call": []}
+
+    # 예산으로 줄어든 호출이 TimeoutError로 끝나면 PipelineError가 아니라 SearchDeadlineExceeded로 전파된다
+    fn3 = document_search(TimedClient(raise_exc=TimeoutError("deadline")), TimedEmbedder())
+    with pytest.raises(SearchDeadlineExceeded):
+        fn3(search_ctx(), "질의", "SKT", None, timeout=15.0)
+
+    # 예산이 있어도 시간 초과가 아닌 도구 오류는 그대로 PipelineError(SEARCH_FAILED)다
+    fn4 = document_search(TimedClient(raise_exc=RetrievalError("EMBED_MISMATCH", {})), TimedEmbedder())
+    with pytest.raises(PipelineError) as e:
+        fn4(search_ctx(), "질의", "SKT", None, timeout=15.0)
+    assert e.value.user_message == SEARCH_FAILED

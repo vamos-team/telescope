@@ -18,9 +18,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
+import time
+import urllib.error
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
@@ -39,11 +42,13 @@ from analysis.sources import (
     DocCardSource,
     DocFigure,
     DocInfo,
+    SearchDeadlineExceeded,
     SearchSource,
     TableCell,
     TableSource,
 )
 from prediction.embed import QueryEmbedder
+from prediction.model_client import EMBED_TIMEOUT
 
 log = logging.getLogger(__name__)
 
@@ -139,15 +144,23 @@ class RetrievalClient:
         timeout = float(os.environ.get("RETRIEVAL_TIMEOUT_SECONDS") or TIMEOUT_SECONDS)
         return cls(f"{base.rstrip('/')}/mcp", key, timeout=timeout)
 
-    def call(self, ctx: JobContext, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    def call(
+        self, ctx: JobContext, tool: str, args: dict[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
         """도구 하나를 부르고 구조화된 응답을 돌려준다. 도구 오류는 RetrievalError다."""
+        eff_timeout = self.timeout if timeout is None else min(self.timeout, timeout)
+        if eff_timeout <= 0:
+            raise TimeoutError("남은 시간 예산을 넘겼습니다.")
         target = self._connect(scope_headers(ctx, self.api_key))
-        return asyncio.run(self._call(target, tool, args))
+        return asyncio.run(self._call(target, tool, args, eff_timeout))
 
-    async def _call(self, target: Any, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _call(self, target: Any, tool: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
+        async def _run() -> Any:
+            async with Client(target, timeout=timeout) as client:
+                return await client.call_tool(tool, args)
+
         try:
-            async with Client(target, timeout=self.timeout) as client:
-                result = await client.call_tool(tool, args)
+            result = await asyncio.wait_for(_run(), timeout=timeout)
         except ToolError as e:
             raise _retrieval_error(str(e)) from None
         if not isinstance(result.structured_content, dict):
@@ -286,25 +299,71 @@ def chart_source(client: RetrievalClient) -> ChartSource:
     return charts
 
 
+def _accepts_timeout(fn: Any) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "timeout" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, TimeoutError):
+            return True
+        if isinstance(cur, urllib.error.URLError) and isinstance(cur.reason, TimeoutError):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
 def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchSource:
     """문서 검색 자료 함수(`Sources.search`). 허용된 공용 문서 조각을 `search_documents`로 찾는다.
 
     - 허용 공용 문서가 없거나 판에 임베딩 모델이 없으면 부르지 않는다(경고는 expand가 남긴다). 다른 범위로 되돌리지 않는다.
     - versions가 있으면 허용 keys를 그 부분집합으로 줄인 ctx로 범위 헤더를 만든다. 줄이기만 하므로 범위 강제는 그대로다.
       사용자가 이은 문서라 회사로 다시 거르지 않는다.
-    - 임베딩·retrieval 오류는 모두 작업 실패다.
+    - timeout(재검색 남은 시간 예산)이 있으면 임베딩·MCP 호출 전에 확인하고 각 호출 제한 시간에도 반영한다.
+      예산 소진으로 멈추면 SearchDeadlineExceeded를 던져 기존 판정으로 마무리하게 한다.
+    - 그 밖의 임베딩·retrieval 오류는 모두 작업 실패다.
     """
+    embed_with_timeout = _accepts_timeout(embedder.encode)
+    call_with_timeout = _accepts_timeout(client.call)
 
-    def search(ctx: JobContext, query: str, company: str | None, versions: list[str] | None) -> list[Chunk]:
+    def search(
+        ctx: JobContext,
+        query: str,
+        company: str | None,
+        versions: list[str] | None,
+        *,
+        timeout: float | None = None,
+    ) -> list[Chunk]:
         keys = ctx.allowed_document_keys
         if versions is not None:
             keys = {v: keys[v] for v in versions if v in keys}
         dv = ctx.data_version
         if not keys or dv is None or not dv.embed:
             return []
+        deadline_at = None if timeout is None else time.monotonic() + timeout
+        embed_rem: float | None = None
+        if deadline_at is not None:
+            embed_rem = deadline_at - time.monotonic()
+            if embed_rem <= 0:
+                raise SearchDeadlineExceeded()
         try:
-            vec = embedder.encode(dv.embed, [query])[0]
+            if embed_rem is not None and embed_with_timeout:
+                vec = embedder.encode(dv.embed, [query], timeout=embed_rem)[0]
+            else:
+                vec = embedder.encode(dv.embed, [query])[0]
         except Exception as e:
+            if deadline_at is not None and (
+                isinstance(e, SearchDeadlineExceeded)
+                or (_is_timeout(e) and ((embed_rem is not None and embed_rem < EMBED_TIMEOUT) or time.monotonic() >= deadline_at))
+            ):
+                raise SearchDeadlineExceeded() from e
             log.exception("검색어 임베딩 실패(작업 %s)", ctx.job_id)
             raise PipelineError(SEARCH_FAILED) from e
         args: dict[str, Any] = {"query_embedding": vec, "top_k": SEARCH_TOP_K}
@@ -313,13 +372,27 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
             scoped = replace(ctx, allowed_document_keys=MappingProxyType(keys))
         elif company in CORP_CODES:
             args["corp_code"] = CORP_CODES[company]
+        call_rem: float | None = None
+        if deadline_at is not None:
+            call_rem = deadline_at - time.monotonic()
+            if call_rem <= 0:
+                raise SearchDeadlineExceeded()
         try:
-            body = client.call(scoped, "search_documents", args)
+            if call_rem is not None and call_with_timeout:
+                body = client.call(scoped, "search_documents", args, timeout=call_rem)
+            else:
+                body = client.call(scoped, "search_documents", args)
             raw_hits = body.get("hits")
             if not isinstance(raw_hits, list):
                 raise ValueError("search_documents 응답에 hits 목록이 없습니다.")
             return [c for h in raw_hits if (c := hit_chunk(h))]
         except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 응답 계약 위반, 연결 실패, 시간 초과
+            client_timeout = getattr(client, "timeout", TIMEOUT_SECONDS)
+            if deadline_at is not None and (
+                isinstance(e, SearchDeadlineExceeded)
+                or (_is_timeout(e) and ((call_rem is not None and call_rem < client_timeout) or time.monotonic() >= deadline_at))
+            ):
+                raise SearchDeadlineExceeded() from e
             log.warning("문서 검색 실패(작업 %s): %s", ctx.job_id, e)
             raise PipelineError(SEARCH_FAILED) from e
 

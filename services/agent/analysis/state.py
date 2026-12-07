@@ -6,6 +6,7 @@ from job_shell.jobs.pipeline import JobContext
 
 MAX_RETRIES = 3  # 주장마다 다시 찾는 최대 횟수(5.5). 첫 검색은 세지 않는다
 MAX_EVIDENCE = 4
+DEADLINE_WARNING = "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다."
 
 
 def merge_dict(old: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str, Any]:

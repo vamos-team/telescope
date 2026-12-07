@@ -10,10 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from analysis.llm import LLM, call_json
 from analysis.nodes.search import ranked
-from analysis.state import MAX_EVIDENCE, MAX_RETRIES
+from analysis.state import DEADLINE_WARNING, MAX_EVIDENCE, MAX_RETRIES
 
 Verdict = Literal["충분", "보통", "부족"]
-DEADLINE_WARNING = "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다."
 
 
 class EvidenceOut(BaseModel):
