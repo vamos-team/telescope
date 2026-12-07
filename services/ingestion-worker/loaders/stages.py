@@ -106,8 +106,13 @@ def _present(db_path: Path) -> set[str]:
 def base_file(rebuild: dict[str, bool], previous: dict) -> Path | None:
     if all(rebuild.values()):
         return None
-    base = Path(previous["fetchDuckdb"]())
-    have = _present(base)
+    try:
+        base = Path(previous["fetchDuckdb"]())
+        have = _present(base)
+    except Exception:
+        log.exception("지난 판을 받거나 읽지 못해 전체를 다시 만듦")
+        rebuild.update({s: True for s in STAGES})
+        return None
     missing = [s for s in STAGES if not rebuild[s] and MARKERS[s] not in have]
     if "financials" in missing:
         rebuild.update({s: True for s in STAGES})

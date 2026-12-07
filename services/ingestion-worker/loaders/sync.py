@@ -89,6 +89,9 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
 def _finish(stats: dict, raw_dir: Path, fps: dict, rebuild: dict, previous: dict | None, timings: list[dict]) -> dict:
     stats["stageFingerprints"] = stages.stored(fps, rebuild, stats, previous)
     stats["stages"] = stages.results(rebuild)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    timings += [{"step": s, "startedAt": now, "finishedAt": now, "seconds": 0, "ok": True, "skipped": True}
+                for s in stages.STAGES if not rebuild[s]]
     stats["timings"] = timings
     return _tally(stats, raw_dir)
 

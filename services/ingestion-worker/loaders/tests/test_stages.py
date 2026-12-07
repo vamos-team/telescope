@@ -221,6 +221,25 @@ class SkipFlowTest(unittest.TestCase):
         self.assertEqual(set(stats["stages"].values()), {"rebuilt"})
         self.calls["load_zips"].assert_called_once()
 
+    def test_unreadable_base_rebuilds_everything(self):
+        prev = self.previous(market="old")
+        prev["fetchDuckdb"] = mock.Mock(side_effect=OSError)
+        stats = self.run_load(prev)
+        self.assertEqual(set(stats["stages"].values()), {"rebuilt"})
+        self.calls["load_zips"].assert_called_once()
+        self.calls["documents"].assert_called_once()
+
+    def test_skipped_stages_are_listed_in_timings(self):
+        stats = self.run_load(self.previous(market="old"))
+        skipped = {t["step"]: t for t in stats["timings"] if t.get("skipped")}
+        self.assertEqual(set(skipped), {"financials", "prelim", "news", "documents"})
+        self.assertTrue(all(t["ok"] and t["seconds"] == 0 for t in skipped.values()))
+        self.assertFalse(any(t.get("skipped") for t in stats["timings"] if t["step"] == "market"))
+
+    def test_unchanged_run_lists_every_stage_as_skipped(self):
+        stats = self.run_load(self.previous())
+        self.assertEqual({t["step"] for t in stats["timings"] if t.get("skipped")}, set(stages.STAGES))
+
     def test_failed_carry_rebuilds_that_stage(self):
         with mock.patch.object(stages, "carry", side_effect=RuntimeError):
             stats = self.run_load(self.previous(financials="old"))
