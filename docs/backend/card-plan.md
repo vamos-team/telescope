@@ -47,14 +47,17 @@ sequenceDiagram
 
 | 카드 종류 | 남기는 조건 |
 |---|---|
-| `table` | `tableId`가 `접수번호:표코드` 모양이고 접수번호 앞 8자리 날짜가 기준 시점 이하. 행·열은 0 이상 정수 |
+| `table` | 활성 판이 있음(요청의 `dataVersion`이 `null`이면 뺀다). `tableId`가 `접수번호:표코드` 모양이고 접수번호 앞 8자리 날짜가 기준 시점 이하. 행·열은 비지 않은 0 이상 정수 |
 | `doc` | `documentId`가 허용 문서이고 그 발행일이 기준 시점 이하. 화면에는 이 값을 `docId`로 올린다 |
 | `news` | 첫 단계에서는 뺀다(P9). 나중에 넣으면 형식(`news:<기사 ID>`)과 `publishedDate` ≤ 기준 시점만 본다(#509 C10 (a)와 같음) |
-| `dash` | 패널 ID가 MVP 패널 목록(`docs/frontend/canvas-cards.md` D30)에 있음. 값은 판에서 오므로 따로 확인하지 않는다(`analysis.md` A8) |
+| `dash` | 활성 판이 있음(`dataVersion`이 `null`이면 뺀다). 패널 ID가 MVP 패널 목록(`docs/frontend/canvas-cards.md` D30, 예: `pl_opm`)에 있음. 값은 판에서 오므로 따로 확인하지 않는다(`analysis.md` A8) |
 | `compare` | `sources`가 이 배치안에서 남은 `table` 카드의 임시 키. 남은 원본이 2개 미만이면 뺀다 |
 | 연결 | `source`·`target`이 남은 카드의 임시 키이고 서로 다름. 한쪽이 빠지면 연결도 뺀다 |
+| 연결 `memo` | 있으면 앞뒤 공백을 뺀 1~200자 문자열. 아니면(숫자·객체·빈 값·초과) **연결은 남기고 `memo`만 지운다**. 화면이 문자열이 아닌 값을 `set_link_memo`로 보내 묶음 전체가 실패하는 일을 막는다 |
+| 카드 `reason` | 있으면 앞뒤 공백을 뺀 1~200자 문자열. 아니면 `reason`만 지운다 |
 
-- 모르는 카드 종류는 뺀다. 뺀 카드·연결 수는 `droppedCount`로 남긴다.
+- 모르는 카드 종류는 뺀다. 뺀 카드·연결과 지운 `memo`·`reason` 수를 합쳐 `droppedCount`로 남긴다.
+- 이 확인은 research가 한다. job-shell은 모양(목록인지, `key`·`kind`, 상한)만 본다(5장).
 - 숫자를 계산하지 않는 작업이라 숫자 대조는 하지 않는다(문장 속 숫자 판정은 검토 에이전트, #526 범위 밖).
 
 ## 4. API [제안]
@@ -76,7 +79,7 @@ sequenceDiagram
 
 - 작업 종류 `CARD_PLAN`, 경로 `POST /internal/v1/jobs/card-plan`. 요청: `cardPlanRunId`, `asOfDate`, `prompt`, `dataVersion`, `allowedDocuments`, `canvas`(카드 목록, `lastSeq`).
 - `JobContext`로 기준 시점·허용 문서·판을 고정한다(2.14와 같음). `prompt`는 범위를 바꾸지 못한다.
-- 결과 모양 확인: `cards`·`links`가 목록인지, 카드마다 `key`·`kind`가 있는지만 본다. 범위 확인은 research가 한다(3장).
+- 결과 모양 확인: `cards`·`links`가 목록인지, 카드마다 `key`·`kind`가 있는지만 본다. 범위와 필드 값(`memo`·`reason` 포함) 확인은 research가 한다(3장).
 - 상한: 카드 30장, 연결 60개(넘으면 작업 실패). 시간 상한 임시 300초(`CARD_PLAN_TIMEOUT_SECONDS`), 운영 측정 뒤 정한다.
 - 가짜 모드 결과: 캔버스 분기의 표 카드 하나와 연결 없는 배치안.
 
@@ -120,12 +123,12 @@ sequenceDiagram
 ```json
 {
   "cards": [
-    { "key": "p1", "kind": "table", "tableId": "20260515000123:D310000", "rows": [3, 5], "cols": [0, 1],
-      "reason": "영업이익이 있는 손익계산서" },
-    { "key": "p2", "kind": "table", "tableId": "20250514000456:D310000", "rows": [3, 5], "cols": [0, 1] },
-    { "key": "p3", "kind": "compare", "sources": ["p1", "p2"], "reason": "전년 동기 비교" },
+    { "key": "p1", "kind": "table", "tableId": "20260310000123:D310000", "rows": [3, 5], "cols": [0, 1],
+      "reason": "영업이익이 있는 2025년 손익계산서" },
+    { "key": "p2", "kind": "table", "tableId": "20250311000456:D310000", "rows": [3, 5], "cols": [0, 1] },
+    { "key": "p3", "kind": "compare", "sources": ["p1", "p2"], "reason": "전년 비교" },
     { "key": "p4", "kind": "doc", "documentId": "41", "reason": "해킹 사태 비용을 설명한 IR" },
-    { "key": "p5", "kind": "dash", "panel": "opm" }
+    { "key": "p5", "kind": "dash", "panel": "pl_opm" }
   ],
   "links": [
     { "source": "p4", "target": "p3", "memo": "영업이익 감소 원인(해킹 대응 비용)" }
@@ -142,8 +145,8 @@ sequenceDiagram
 | `compare`: `sources` | string[] (임시 키) | 같은 배치안의 `table` 카드 2개 이상 |
 | `doc`: `documentId` | string | 요청 `allowedDocuments[].documentId` 중 하나 |
 | `dash`: `panel` | string | MVP 패널 ID |
-| `cards[].reason` | string, 선택 | 화면이 카드 옆에 보여 줄 짧은 이유 |
-| `links[]` | `{ source, target, memo? }` | 임시 키. `memo`는 연결 이유(선 메모), 200자 이하 |
+| `cards[].reason` | string, 선택 | 화면이 카드 옆에 보여 줄 짧은 이유. 1~200자(research가 확인, 3장) |
+| `links[]` | `{ source, target, memo? }` | 임시 키. `memo`는 연결 이유(선 메모), 문자열 1~200자(research가 확인, 3장) |
 | `meta.warnings[]` | string[] | 빈 배치안일 때 이유(P10) 등 사용자에게 보일 짧은 문장 |
 
 - 상한: 카드 30장, 연결 60개. 넘거나 `key`가 겹치면 job-shell이 작업을 실패로 둔다.
@@ -155,13 +158,16 @@ sequenceDiagram
 { "data": {
   "id": 12, "canvasId": 5, "jobId": 301, "status": "SUCCEEDED", "errorMessage": null,
   "asOfDate": "2026-03-31", "prompt": "SKT 해킹 사태로 …", "requestedBy": 7, "canvasLastSeq": 12,
-  "createdAt": "2026-12-07T17:00:00", "droppedCount": 1, "warnings": [],
+  "createdAt": "2026-12-07T17:00:00", "droppedCount": 0, "warnings": [],
   "plan": { "cards": [ … 7.2와 같은 모양(재확인 뒤) … ], "links": [ … ] }
 } }
 ```
 
-- `plan`은 작업이 끝나기 전에는 `null`. `droppedCount`는 재확인에서 뺀 카드·연결 수.
+- `plan`은 작업이 끝나기 전에는 `null`. `droppedCount`는 재확인에서 뺀 카드·연결과 지운 `memo`·`reason` 수(7.2 예시는 모두 기준 시점 이전이라 0).
 - 화면이 올릴 때: `table` → `add_card`, `doc` → `add_doc`(`docId` = `documentId`), `dash` → `add_dash`, `compare` → `create_compare`(`sources`를 새 UUID로 바꿈), 연결 → `add_link` 뒤 `memo`가 있으면 `set_link_memo`(`baseVersion: 0`). 한 묶음(`requestId` 하나)으로 보내면 일부만 저장되는 일이 없다.
+- **비교 카드의 원본은 화면이 보장한다.** canvas의 `create_compare`는 없는 원본 표를 조용히 빼고 저장하므로(`CanvasEventService.addCompare`), 한 묶음이어도 원본 없는 비교 카드가 남을 수 있다.
+  - 고르기: 비교 카드를 고르면 그 `sources`의 표 카드도 함께 고른 것으로 한다. 원본 표를 빼서 남은 원본이 2개 미만이 되면 비교 카드도 뺀다.
+  - 순서: 묶음 안에서 표·문서·대시보드 카드(`add_card`·`add_doc`·`add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`, `set_link_memo`) 순으로 넣는다.
 
 ## 8. 다른 담당과 맞출 것
 
