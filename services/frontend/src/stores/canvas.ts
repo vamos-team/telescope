@@ -1230,11 +1230,12 @@ export const useCanvas = defineStore("canvas", {
       this.emit({ type: "remove_card", card_id: id });
     },
     // 비교표: 고른 표 카드(ids, Shift 다중 선택) 또는 체크한 표 카드(예시 불러오기)
-    createCompare(ids?: string[], openChart = false) {
+    createCompare(ids?: string[], openChart = false, pos?: { x: number; y: number }) {
       if (this.blocked()) return null;
       const src = ids ? this.cards.filter((c): c is TableCard => c.kind === "table" && ids.includes(c.id)) : this.checked; if (src.length < 2) return null;
       const id = this.newId();
-      const x = Math.max(...src.map((c) => c.x)) + 620, y = Math.min(...src.map((c) => c.y));
+      const x = pos?.x ?? (Math.max(...src.map((c) => c.x)) + 620);
+      const y = pos?.y ?? Math.min(...src.map((c) => c.y));
       if (openChart) this.openCharts.add(id);
       this.cards.push({ id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
       src.forEach((c) => (c.checked = false));

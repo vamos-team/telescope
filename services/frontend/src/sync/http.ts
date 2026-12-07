@@ -427,3 +427,66 @@ export function fetchChartSpec(req: ChartSpecRequest, signal?: AbortSignal): Pro
 export function fetchDashboard(from: string, to: string, signal?: AbortSignal): Promise<ServerDashboardResponse> {
   return call("GET", `/dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, signal);
 }
+
+// ---------- 캔버스 AI 프롬프트 카드 배치 (#526 · #527 · #528, PR #532 계약) ----------
+export type ServerCardPlanCard =
+  | { key: string; kind: "table"; tableId: string; rows?: number[] | null; cols?: number[] | null; vcol?: number | null; reason?: string | null }
+  | { key: string; kind: "compare"; sources: string[]; openChart?: boolean; reason?: string | null }
+  | { key: string; kind: "dash"; panel: string; reason?: string | null }
+  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null };
+
+export interface ServerCardPlanLink {
+  source: string;
+  target: string;
+  memo?: string | null;
+}
+
+export interface ServerCardPlanResponse {
+  id: number;
+  canvasId: number;
+  jobId: number;
+  status: Job["status"];
+  errorMessage: string | null;
+  asOfDate: string | null;
+  prompt: string;
+  requestedBy: number;
+  canvasLastSeq: number;
+  createdAt: string;
+  droppedCount?: number;
+  warnings: string[];
+  plan: { cards: ServerCardPlanCard[]; links: ServerCardPlanLink[] } | null;
+}
+
+/** POST /card-plans: 프롬프트 카드 배치안 작업 시작(202 + { jobId, planId }). 기준 시점은 서버가 캔버스 분기에서 계산한다. 편집 권한이 없으면 403 K002. */
+export function startCardPlan(
+  canvasId: string,
+  prompt: string,
+  signal?: AbortSignal,
+): Promise<{ jobId: number; planId: number }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", "/card-plans", {
+    canvasId: Number(canvasId),
+    prompt: prompt.trim(),
+  }, signal);
+}
+
+/** GET /card-plans/{planId}: 프롬프트 카드 배치안 결과 조회(캔버스 권한자만 조회). */
+export function getCardPlan(planId: string | number, signal?: AbortSignal): Promise<ServerCardPlanResponse> {
+  return call("GET", `/card-plans/${encodeURIComponent(String(planId))}`, undefined, signal);
+}
+
+/** 프롬프트 카드 배치 요청 실패를 화면 안내 문구로 바꾼다. */
+export function promptLayoutErrorMessage(err: unknown): string {
+  if (err instanceof DOMException && err.name === "AbortError") {
+    return "요청이 취소되었거나 시간이 초과되었습니다.";
+  }
+  if (err instanceof SyncError) {
+    if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+    if (err.code === "K002") return "편집 권한이 있어야 AI 카드 배치를 실행할 수 있습니다.";
+    if (err.code === "K001") return "이 캔버스를 볼 권한이 없습니다.";
+    if (err.status === 403) return "작업 상태를 확인할 권한이 없습니다.";
+    if (err.code === "C001") return err.message || "문장은 공백 제외 1~500자로 입력해 주세요.";
+    return err.message || "카드를 구성하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+  }
+  return err instanceof Error && err.message ? err.message : "카드를 구성하지 못했습니다.";
+}

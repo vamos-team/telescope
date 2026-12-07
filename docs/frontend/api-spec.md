@@ -40,6 +40,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 캔버스 (C10)              | 활동 로그(열 때 읽음)                                             | `GET /canvases/{id}/activities`                                             | `loadActivities`                                                     |
 | 캔버스 (C10)              | 페이지 열기                                                    | `GET /canvases/{id}`                                                        | `canvas.open`                                                        |
 | 캔버스 (C10)              | 카드·연결·메모 조작, 표 생성 · 시각화 생성                                | `POST /canvases/{id}/events`                                                | `api.postEvents`                                                     |
+| 캔버스 (C10) · AI 프롬프트  | 문장으로 관련 카드 배치안 생성 및 자동 배치(#528, #527 PR #532)                | `POST /card-plans` → job → `GET /card-plans/{planId}` + `POST /canvases/{id}/events` | `CanvasPromptBar.vue`, `sync/promptLayout.ts`, `local/promptMock.ts` |
 | 왼쪽 사이드바                | 메모 목록 (카드 메모 · 메모 카드 · 선 메모)                              | (캔버스 상태에서 계산, API 없음)                                                       | `cardTitle`, `notes`                                                 |
 | 자료 검색 · 둘러보기 탭        | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
 | 자료 검색 · 둘러보기 탭(회사 재무) | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard`, 9종 패널은 `POST /dashboard/charts`(4.5) | `local/dashboard.ts` `panelOf`, `LAYOUT`, `local/chartSpec.ts` |
@@ -917,6 +918,17 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 ### 7.7 `GET /api/v1/deliverables` (화면에서 쓰지 않음)
 
 양식 정의 `{ focus, tagNames, deliverables[] }`. 화면은 양식을 고르지 않고, 서버가 `assume` 합집합(7.4)과 개념 이름에 쓴다.
+
+### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
+
+캔버스 하단 중앙바(`.dockbar`)의 AI 프롬프트 아이콘(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리가 입력창(`CanvasPromptBar.vue`)으로 펼쳐진다. 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 실행 버튼 툴팁으로 제공하며, `Esc` · 바깥 클릭 · 배치 완료 시 원래 하단 중앙바로 돌아간다.
+
+- **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출하고, 그 외(기본 `local`)에는 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
+- **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
+- **폴링 (`GET /api/v1/jobs/{jobId}`)**: 기존 `waitJob`과 같은 간격(2초, RUNNING 1분 초과 시 5초)으로 `SUCCEEDED`·`FAILED`까지 폴링하며 경과 시간과 진행 상태를 표시한다.
+- **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`), 뉴스 카드는 제외), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
+- **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한 뒤, 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`, `memo`가 있으면 `set_link_memo` `baseVersion: 0`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)에 담아 저장해 다른 접속자 화면에도 실시간 반영한다. 응답의 `asOfDate`는 배치 완료 토스트에 `"기준: YYYY-MM-DD"`로 표시한다.
+- **실패와 빈 결과 구분**: 작업 `FAILED`·권한/네트워크 오류는 `errorMessage`와 함께 오류 배너 + `다시 시도`로 안내하고, `SUCCEEDED`이지만 `plan.cards`가 비면 `warnings[0]`을 경고 배너로 표시해 구분한다(전체 문서 폴백 없음).
 
 ## 8. 오류 처리 (화면)
 
