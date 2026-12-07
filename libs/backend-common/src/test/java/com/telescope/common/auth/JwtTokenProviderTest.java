@@ -31,7 +31,8 @@ class JwtTokenProviderTest {
 
         AuthenticatedUser user = provider(SECRET, T0.plusSeconds(10)).authenticate(issued.accessToken());
 
-        assertThat(user).isEqualTo(new AuthenticatedUser(7L, "ADMIN"));
+        // 발급 시각(iat)은 초 단위로 담긴다. 강퇴 전 토큰을 가려낼 때 쓴다(#516)
+        assertThat(user).isEqualTo(new AuthenticatedUser(7L, "ADMIN", T0));
         assertThat(issued.expiresInSeconds()).isEqualTo(3600);
     }
 

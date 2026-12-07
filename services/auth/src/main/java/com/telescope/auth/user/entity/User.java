@@ -14,6 +14,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.DynamicUpdate;
 
+import java.time.Instant;
+
 /**
  * 로그인 사용자. 다른 테이블은 숫자 {@code id}로 참조한다.
  *
@@ -56,6 +58,12 @@ public class User extends BaseTimeEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private UserStatus status;
+
+    /**
+     * 마지막으로 강퇴된 시각(#516). 이보다 먼저 발급한 토큰은 다시 승인돼도 쓰지 못한다. 재신청 · 승인 뒤에도 지우지 않는다.
+     * 강퇴된 적이 없으면 {@code null}.
+     */
+    private Instant removedAt;
 
     private User(String employeeNo, String passwordHash, String name, String dept, String job, UserRole role,
                  UserStatus status) {
@@ -107,14 +115,20 @@ public class User extends BaseTimeEntity {
      * 내보낸다(강퇴, #515). 승인된 일반 회원만 내보낼 수 있고, 이미 강퇴됐으면 그대로 둔다.
      * 관리자는 내보내지 않는다(관리자를 내리는 기능이 없어 관리자끼리 서로 내보내지 못하게 한다).
      *
+     * <p>강퇴한 시각을 남겨, 강퇴 전에 받은 토큰이 다시 승인된 뒤에도 쓰이지 않게 한다(#516).
+     *
+     * @param now 강퇴 시각
      * @throws IllegalStateException 관리자이거나 승인된 회원·강퇴된 회원이 아닐 때
      */
-    public void remove() {
+    public void remove(Instant now) {
         if (role == UserRole.ADMIN) {
             throw new IllegalStateException("관리자는 강퇴할 수 없습니다.");
         }
         if (status != UserStatus.APPROVED && status != UserStatus.REMOVED) {
             throw new IllegalStateException("승인된 회원만 강퇴할 수 있습니다.");
+        }
+        if (status == UserStatus.APPROVED) {
+            removedAt = now;
         }
         status = UserStatus.REMOVED;
     }
