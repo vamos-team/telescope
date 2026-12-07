@@ -27,11 +27,15 @@ import java.util.Optional;
  *
  * <p>공시·IR 적재가 통째로 실패했고 지금 판에 공시·IR이 있으면 판을 바꾸지 않는다(#339, datasync.md S20).
  * 단계별 입력이 모두 기준 판과 같아 워커가 "변경 없음"을 돌려주면 판을 바꾸지 않는다(#487, S22).
+ * 문서 단계만 건너뛰었으면 기준 판의 문서 목록과 임베딩 모델을 새 판에 옮긴다(S22).
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class DataSyncResultHandler implements JobResultHandler {
+
+    /** 공용 문서 적재(대체 루프·원문 표·잠정실적 글 포함)를 묶은 단계 이름. ai와 맞춘 지문 단계 이름이다. */
+    private static final String DOCUMENTS_STAGE = "documents";
 
     private final DataSyncRunRepository runRepository;
     private final DataVersionRepository versionRepository;
@@ -64,6 +68,10 @@ public class DataSyncResultHandler implements JobResultHandler {
         }
         String fingerprints = DataSyncJson.fingerprintsJson(map.get("stageFingerprints"));
         DataSyncDocuments documents = DataSyncDocuments.from(map, properties.companyNames());
+        if (documentsSkipped(map)) {
+            activateCarryingDocuments(run, path, fingerprints, documents, map);
+            return;
+        }
         Optional<DataVersion> current = versionRepository.findByActiveTrue();
         boolean keepCurrent = current.isPresent()
                 && publicDocumentRegistrar.wouldLoseFilings(current.get().getId(), documents.ready());
@@ -105,5 +113,45 @@ public class DataSyncResultHandler implements JobResultHandler {
         run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), DataSyncWarnings.KEPT_UNCHANGED));
         run.recordDocuments(DataSyncJson.documentsJson(List.of()));
         log.info("단계별 입력이 모두 같아 지금 판을 유지한다: runId={}, dataVersionId={}", run.getId(), current);
+    }
+
+    /** 워커가 문서 단계를 건너뛰었는지({@code stages.documents == "skipped"}, #487·#488). */
+    private static boolean documentsSkipped(Map<?, ?> result) {
+        return result.get("stages") instanceof Map<?, ?> stages && "skipped".equals(stages.get(DOCUMENTS_STAGE));
+    }
+
+    /**
+     * 문서는 바뀌지 않고 재무 판 등 다른 단계만 바뀌었다(datasync.md S22). 워커는 이전 문서 목록을 모르므로
+     * {@code documentList}·{@code embed}를 비워 보내고, 기준 판의 문서 목록과 임베딩 모델을 새 판에 그대로 옮긴다.
+     * 문서가 그대로이므로 공시·IR이 모두 실패했다는 판단(S20)은 하지 않는다.
+     *
+     * @throws IllegalStateException 기준 판이 없거나 지금 활성 판이 아니거나 다시 만들기 실행일 때, 또는 건너뛰었다면서
+     *                               문서 목록을 보냈을 때(옮길 목록과 받은 목록이 섞이지 않게)
+     */
+    private void activateCarryingDocuments(DataSyncRun run, String path, String fingerprints, DataSyncDocuments documents,
+                                           Map<?, ?> result) {
+        Long base = run.getBaseDataVersionId();
+        Optional<DataVersion> current = versionRepository.findByActiveTrue();
+        if (run.isForceRebuild() || base == null || current.isEmpty() || !base.equals(current.get().getId())) {
+            throw new IllegalStateException("문서 단계를 건너뛴 결과가 실행의 기준 판과 맞지 않습니다: runId=" + run.getId()
+                    + ", base=" + base + ", active=" + current.map(DataVersion::getId).orElse(null)
+                    + ", force=" + run.isForceRebuild());
+        }
+        if (!documents.ready().isEmpty() || !documents.notReady().isEmpty()) {
+            throw new IllegalStateException("문서 단계를 건너뛰었는데 문서 목록이 왔습니다: runId=" + run.getId());
+        }
+        DataVersion previous = current.get();
+        List<DataVersionDocument> carried = versionDocumentRepository.findByDataVersionId(previous.getId());
+        run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), null));
+        run.recordDocuments(DataSyncJson.documentsJson(List.of()));
+        previous.deactivate();
+        versionRepository.saveAndFlush(previous);
+        DataVersion version = versionRepository.save(
+                DataVersion.activeOf(run.getId(), path, previous.getEmbed(), fingerprints));
+        versionDocumentRepository.saveAll(carried.stream()
+                .map(d -> DataVersionDocument.of(version.getId(), d.getDocumentVersionId(), d.getValidTo()))
+                .toList());
+        log.info("문서 단계를 건너뛰어 기준 판의 문서 목록을 새 판에 옮겼다: runId={}, from={}, to={}, documents={}",
+                run.getId(), previous.getId(), version.getId(), carried.size());
     }
 }

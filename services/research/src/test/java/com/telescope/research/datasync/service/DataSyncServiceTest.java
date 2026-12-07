@@ -390,6 +390,72 @@ class DataSyncServiceTest {
         assertThat(service.activeVersion()).isEmpty();
     }
 
+    @Test
+    void 문서_단계를_건너뛰면_기준_판의_문서_목록과_임베딩_모델을_새_판에_옮긴다() {
+        service.start(admin);
+        ai.status = withDocuments("duckdb/finance-1.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true),
+                document("ir:B", "ir:B@v1", "00159023", "IR", "2026-02-01", "2026-05-01", true)));
+        service.pollUnfinished();
+        DataVersion first = service.activeVersion().orElseThrow();
+        List<DataVersionDocument> before = versionDocumentRepository.findByDataVersionId(first.getId());
+        assertThat(before).hasSize(2);
+
+        // 재무 판만 바뀌고 문서는 건너뜀: 워커는 문서 목록·임베딩 모델을 비워 보낸다
+        DataSyncRun run = service.start(admin).run();
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("duckdbPath", "duckdb/finance-2.duckdb");
+        result.put("embed", null);
+        result.put("documentList", null);
+        result.put("stageFingerprints", Map.of("financials", "f2", "documents", "d1"));
+        result.put("stages", Map.of("financials", "rebuilt", "documents", "skipped"));
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, result, null);
+        service.pollUnfinished();
+
+        DataVersion second = service.activeVersion().orElseThrow();
+        assertThat(second.getDataSyncRunId()).isEqualTo(run.getId());  // 공시·IR이 비었다고 판을 유지하지 않는다(S20 아님)
+        assertThat(second.getEmbed()).isEqualTo("m@c1");
+        assertThat(versionDocumentRepository.findByDataVersionId(second.getId()))
+                .extracting(DataVersionDocument::getDocumentVersionId, DataVersionDocument::getValidTo)
+                .containsExactlyInAnyOrderElementsOf(before.stream()
+                        .map(d -> org.assertj.core.groups.Tuple.tuple(d.getDocumentVersionId(), d.getValidTo())).toList());
+        assertThat(service.recentRuns().getFirst().warnings().versionKept()).isFalse();
+    }
+
+    @Test
+    void 문서를_건너뛰었다면서_문서_목록을_보내면_완료하지_않는다() {
+        service.start(admin);
+        ai.status = withDocuments("duckdb/finance-1.duckdb", "m@c1", List.of(
+                document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true)));
+        service.pollUnfinished();
+        Long first = service.activeVersion().orElseThrow().getId();
+
+        DataSyncRun run = service.start(admin).run();
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("duckdbPath", "duckdb/finance-2.duckdb");
+        result.put("embed", "m@c1");
+        result.put("documentList", List.of(document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true)));
+        result.put("stages", Map.of("documents", "skipped"));
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, result, null);
+        service.pollUnfinished();
+
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+        assertThat(service.activeVersion().orElseThrow().getId()).isEqualTo(first);
+    }
+
+    @Test
+    void 지문이_없는_새_판도_완료하고_다음_적재는_전체를_다시_만든다() {
+        service.start(null);
+        ai.status = succeeded("duckdb/finance-1.duckdb");
+        service.pollUnfinished();
+        DataVersion version = service.activeVersion().orElseThrow();
+        assertThat(version.getStageFingerprints()).isNull();
+
+        service.start(null);
+        DataSyncRequest sent = ai.started.getLast();
+        assertThat(sent.activeVersion().stageFingerprints()).isNull();  // 워커는 지문이 없으면 전체를 다시 만든다
+    }
+
     private static JobStatusResponse succeeded(String path) {
         return new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of("duckdbPath", path, "filings", 12), null);
     }
