@@ -11,3 +11,6 @@ app:
   internal-api-key: ${INTERNAL_API_KEY:}
   auth-service:
     base-url: http://localhost:8081
+    # 테스트에는 auth가 없다. 회원 상태 검사(#516)는 끄고 backend-common · auth 테스트에서 확인한다
+    account-check:
+      enabled: false

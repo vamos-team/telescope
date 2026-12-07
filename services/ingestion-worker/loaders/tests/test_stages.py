@@ -5,7 +5,7 @@ from unittest import mock
 
 import duckdb
 
-from loaders import market, news, stages, sync
+from loaders import disclosures, market, news, stages, sync
 
 CORP = "00190321"
 
@@ -13,7 +13,8 @@ CORP = "00190321"
 def make_raw(root: Path) -> list[Path]:
     files = {f"dart_xbrl/{CORP}/x.zip": b"xbrl", f"dart_document/{CORP}/1_11011.zip": b"doc",
              f"dart_prelim/{CORP}/p.zip": b"prelim", "stock_price/005930/a.meta.json": b"price",
-             "naver_news/005930/n.meta.json": b"news", f"ir/{CORP}/2024Q1.pdf": b"pdf"}
+             "naver_news/005930/n.meta.json": b"news", f"ir/{CORP}/2024Q1.pdf": b"pdf",
+             f"dart_disclosure/{CORP}/d.json": b"disclosure"}
     for rel, body in files.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,6 +29,9 @@ def make_base(path: Path, market_rows: int = 1) -> None:
     con.execute("CREATE TABLE main.prelim_filing (a INTEGER); CREATE SCHEMA doc; CREATE TABLE doc.doc_table (a INTEGER)")
     con.execute(market.SCHEMA)
     con.execute(news.SCHEMA)
+    con.execute(disclosures.SCHEMA)
+    con.execute("INSERT INTO disc.filing (rcept_no, corp_code, pblntf_ty, report_nm, published_date, n_fields, parse_status) "
+                "VALUES ('d1', ?, 'B', '배당결정', DATE '2026-01-02', 0, 'parsed')", [CORP])
     for i in range(market_rows):
         con.execute("INSERT INTO market.company (corp_code, raw_json, source_file, collected_at) "
                     "VALUES (?, '{}', 'f', now())", [f"c{i}"])
@@ -63,8 +67,12 @@ class FingerprintTest(unittest.TestCase):
     def test_xbrl_change_touches_financials_and_dependents(self):
         self.assertEqual(self.changed(f"dart_xbrl/{CORP}/x.zip", b"new"), {"financials", "prelim", "documents"})
 
-    def test_prelim_change_touches_prelim_and_documents(self):
-        self.assertEqual(self.changed(f"dart_prelim/{CORP}/p.zip", b"new"), {"prelim", "documents"})
+    def test_prelim_change_touches_prelim_documents_and_disclosures(self):
+        # 수시공시는 잠정실적 원문 zip을 빌려 쓰므로 함께 바뀐다(#512)
+        self.assertEqual(self.changed(f"dart_prelim/{CORP}/p.zip", b"new"), {"prelim", "documents", "disclosures"})
+
+    def test_disclosure_change_touches_only_disclosures(self):
+        self.assertEqual(self.changed(f"dart_disclosure/{CORP}/d.json", b"new"), {"disclosures"})
 
     def test_embed_revision_change_touches_everything_but_market_and_news(self):
         before = self.fps()
@@ -138,6 +146,8 @@ class SkipFlowTest(unittest.TestCase):
             "documents": mock.patch.object(sync, "_load_documents"),
             "market": mock.patch.object(sync.market, "load", return_value={}),
             "news": mock.patch.object(sync.news, "load", return_value={}),
+            "disclosures": mock.patch.object(sync.disclosures, "load", return_value={}),
+            "links": mock.patch.object(sync.links, "load", return_value={}),
             "tally": mock.patch.object(sync, "_tally", side_effect=lambda stats, raw_dir: stats),
             "env": mock.patch.object(sync.ir_documents, "_env", side_effect=lambda k: "m" if k.endswith("MODEL") or k == sync.ir_documents.MODEL_ENV else ""),
             "rev": mock.patch.object(stages.ir_documents, "revision_of", return_value="r"),
@@ -166,7 +176,7 @@ class SkipFlowTest(unittest.TestCase):
         self.assertTrue(stats["unchanged"])
         self.assertEqual(self.fetches, 0)
         self.assertFalse(self.out.exists())
-        for name in ("load_zips", "prelim", "documents", "market", "news"):
+        for name in ("load_zips", "prelim", "documents", "market", "news", "disclosures", "links"):
             self.calls[name].assert_not_called()
         self.assertEqual(stats["stageFingerprints"], prev["stageFingerprints"])
         self.assertEqual(set(stats["stages"].values()), {"skipped"})
@@ -187,8 +197,10 @@ class SkipFlowTest(unittest.TestCase):
         self.calls["documents"].assert_not_called()
         self.calls["news"].assert_not_called()
         self.calls["market"].assert_called_once()
+        self.calls["disclosures"].assert_not_called()
+        self.calls["links"].assert_called_once()
         self.assertEqual(stats["stages"], {"financials": "skipped", "prelim": "skipped", "market": "rebuilt",
-                                           "news": "skipped", "documents": "skipped"})
+                                           "news": "skipped", "disclosures": "skipped", "documents": "skipped"})
         self.assertEqual((stats["filings"], stats["documentList"], stats["embed"]), (3, None, None))
         con = duckdb.connect(str(self.out), read_only=True)
         self.assertEqual(con.execute("SELECT count(*) FROM market.company").fetchone()[0], 1)
@@ -206,9 +218,12 @@ class SkipFlowTest(unittest.TestCase):
         self.calls["documents"].assert_called_once()
         self.calls["market"].assert_not_called()
         self.calls["news"].assert_not_called()
+        self.calls["disclosures"].assert_not_called()
         self.assertEqual(stats["stages"]["market"], "skipped")
+        self.assertEqual(stats["stages"]["disclosures"], "skipped")
         con = duckdb.connect(str(self.out), read_only=True)
         self.assertEqual(con.execute("SELECT count(*) FROM market.company").fetchone()[0], 1)
+        self.assertEqual(con.execute("SELECT count(*) FROM disc.filing").fetchone()[0], 1)  # 지난 판에서 옮김(#512)
         con.close()
 
     def test_base_without_needed_tables_falls_back_to_rebuild(self):
@@ -232,7 +247,7 @@ class SkipFlowTest(unittest.TestCase):
     def test_skipped_stages_are_listed_in_timings(self):
         stats = self.run_load(self.previous(market="old"))
         skipped = {t["step"]: t for t in stats["timings"] if t.get("skipped")}
-        self.assertEqual(set(skipped), {"financials", "prelim", "news", "documents"})
+        self.assertEqual(set(skipped), {"financials", "prelim", "news", "disclosures", "documents"})
         self.assertTrue(all(t["ok"] and t["seconds"] == 0 for t in skipped.values()))
         self.assertFalse(any(t.get("skipped") for t in stats["timings"] if t["step"] == "market"))
 
@@ -245,6 +260,7 @@ class SkipFlowTest(unittest.TestCase):
             stats = self.run_load(self.previous(financials="old"))
         self.calls["market"].assert_called_once()
         self.calls["news"].assert_called_once()
+        self.calls["disclosures"].assert_called_once()
         self.assertEqual(set(stats["stages"].values()), {"rebuilt"})
 
     def test_failed_stage_is_stored_unclean(self):
@@ -253,6 +269,51 @@ class SkipFlowTest(unittest.TestCase):
         self.assertTrue(stats["stageFingerprints"]["news"].endswith(stages.UNCLEAN))
         self.assertEqual(stats["news"], {"error": "RuntimeError"})
 
+
+    # ---- 수시공시·선(#512) ----
+
+    def test_only_disclosures_changed_rebuilds_disclosures_then_links(self):
+        stats = self.run_load(self.previous(disclosures="old"))
+        self.calls["load_zips"].assert_not_called()
+        self.calls["market"].assert_not_called()
+        self.calls["disclosures"].assert_called_once()
+        self.calls["links"].assert_called_once()
+        self.assertEqual(stats["stages"]["disclosures"], "rebuilt")
+        steps = [t["step"] for t in stats["timings"] if not t.get("skipped")]
+        self.assertEqual(steps[-1], "links")  # 선은 앞 단계 결과를 모두 읽으므로 맨 뒤
+        self.assertLess(steps.index("disclosures"), steps.index("links"))
+
+    def test_links_run_after_news_disclosures_and_documents_when_everything_rebuilds(self):
+        order = []
+        for name in ("news", "disclosures", "links"):
+            self.calls[name].side_effect = lambda *a, n=name, **k: order.append(n) or {}
+        self.calls["documents"].side_effect = lambda *a, **k: order.append("documents")
+        self.run_load(None)
+        self.assertEqual(order, ["news", "disclosures", "documents", "links"])
+
+    def test_failed_disclosures_is_stored_unclean_and_keeps_the_run(self):
+        self.calls["disclosures"].side_effect = RuntimeError
+        stats = self.run_load(self.previous(disclosures="old"))
+        self.assertEqual(stats["disclosures"], {"error": "RuntimeError"})
+        self.assertTrue(stats["stageFingerprints"]["disclosures"].endswith(stages.UNCLEAN))
+        self.calls["links"].assert_called_once()  # 수시공시가 없어도 다른 종류의 선은 만든다
+
+    def test_failed_links_is_an_error_but_not_a_stage(self):
+        self.calls["links"].side_effect = RuntimeError
+        stats = self.run_load(self.previous(market="old"))
+        self.assertEqual(stats["links"], {"error": "RuntimeError"})
+        self.assertNotIn("links", stats["stages"])
+        self.assertNotIn("links", stats["stageFingerprints"])
+        self.assertFalse(next(t for t in stats["timings"] if t["step"] == "links")["ok"])
+
+    def test_base_without_disclosure_tables_rebuilds_only_disclosures(self):
+        con = duckdb.connect(str(self.base))
+        con.execute("DROP TABLE disc.field; DROP TABLE disc.filing")
+        con.close()
+        stats = self.run_load(self.previous(market="old"))
+        self.assertEqual(stats["stages"]["disclosures"], "rebuilt")
+        self.assertEqual(stats["stages"]["financials"], "skipped")
+        self.calls["disclosures"].assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

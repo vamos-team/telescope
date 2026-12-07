@@ -20,7 +20,38 @@ REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
     JobType.ANALYSIS: {"schemaVersion": int, "review": dict},
     # report(애널리스트 리포트 본문)는 PR #284에서 정식 결과 필드가 됐다(docs/ai/agent-prediction.md, #332)
     JobType.PREDICTION: {"schemaVersion": int, "report": dict, "questions": list, "assumptions": list},
+    # 프롬프트 카드 구성(#527, docs/backend/card-plan.md 7.2). 카드별 범위·필드 값은 research가 저장할 때 확인한다
+    JobType.CARD_PLAN: {"cards": list, "links": list},
 }
+
+# 카드 구성 결과 상한(card-plan.md 5장). 넘으면 작업을 실패로 둔다
+CARD_PLAN_MAX_CARDS = 30
+CARD_PLAN_MAX_LINKS = 60
+
+
+def _check_card_plan(result: dict[str, Any]) -> str | None:
+    """카드 구성 결과의 모양만 본다: 상한, 카드마다 비지 않은 `key`·`kind`, 임시 키 중복, 연결이 객체인지.
+    종류별 필드·범위·`memo`·`reason`은 research가 확인한다(card-plan.md 3장)."""
+    cards, links = result["cards"], result["links"]
+    if len(cards) > CARD_PLAN_MAX_CARDS or len(links) > CARD_PLAN_MAX_LINKS:
+        return "카드·연결 상한 초과"
+    keys = []
+    for card in cards:
+        if not isinstance(card, dict):
+            return "카드가 객체가 아님"
+        key, kind = card.get("key"), card.get("kind")
+        if not isinstance(key, str) or not key.strip() or not isinstance(kind, str) or not kind.strip():
+            return "카드의 key·kind가 없음"
+        keys.append(key)
+    if len(set(keys)) != len(keys):
+        return "임시 키 중복"
+    if any(not isinstance(link, dict) for link in links):
+        return "연결이 객체가 아님"
+    return None
+
+
+# 필수 키 확인 뒤 더 보는 모양 확인
+EXTRA_CHECKS = {JobType.CARD_PLAN: _check_card_plan}
 
 
 def check_result(job_type: JobType, result: Any) -> str | None:
@@ -37,7 +68,8 @@ def check_result(job_type: JobType, result: Any) -> str | None:
         return "타입이 다른 키: " + ", ".join(wrong)
     if "schemaVersion" in fields and result["schemaVersion"] not in SUPPORTED_SCHEMA_VERSIONS:
         return "지원하지 않는 schemaVersion"
-    return None
+    extra = EXTRA_CHECKS.get(job_type)
+    return extra(result) if extra else None
 
 
 def with_result_check(fn: PipelineFn, job_type: JobType) -> PipelineFn:
