@@ -318,4 +318,33 @@ class HttpRetrievalClientTest {
         assertThatThrownBy(() -> client.search(VERSION, "자산")).hasMessageNotContaining("private-address")
                 .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
+
+    @Test
+    void 계정_키_목록은_GET으로_받아_그대로_돌려준다() {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics/keys"))
+                .andExpect(method(HttpMethod.GET)).andExpect(header("X-Internal-Api-Key", "test-key"))
+                .andRespond(withSuccess("""
+                        {"keys":[{"id":"rev","name":"매출(영업수익)","kind":"flow","quarterly":true,"separateFor":["SKT"],"aliases":["매출"]},
+                                 {"id":"dps","name":"주당 배당금","kind":"none","quarterly":false}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(client.metricKeys()).containsExactly(
+                new com.telescope.research.dashboard.dto.MetricKeyResponse("rev", "매출(영업수익)", "flow", true, List.of("SKT")),
+                new com.telescope.research.dashboard.dto.MetricKeyResponse("dps", "주당 배당금", "none", false, List.of()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"keys\":[]}", "{\"keys\":[{\"id\":\"rev\",\"kind\":\"flow\"}]}", "{}"})
+    void 계정_키_목록의_모양이_틀리면_F002(String body) {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics/keys"))
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.metricKeys()).extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
+    void 계정_키_경로가_아직_없으면_F002() {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics/keys"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"Not Found\"}"));
+        assertThatThrownBy(() -> client.metricKeys()).extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
 }
