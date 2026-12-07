@@ -1906,6 +1906,12 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .members td .primary{height:30px;padding:0 14px;border-radius:var(--r-sm);background:var(--primary);color:var(--on-primary);font-weight:700;font-size:13px}
 .members td .primary:hover:not(:disabled){background:var(--primary-press)}
 .members td .primary:disabled{opacity:.55;cursor:default}
+/* 거절 · 강퇴(#517): 되돌리기 어려운 동작이라 승인과 구분되는 빨간 테두리 버튼. 거절 · 강퇴 상태 배지는 빨간 점 */
+.members .acts{display:flex;gap:6px}
+.members td .danger{height:30px;padding:0 12px;border-radius:var(--r-sm);border:1px solid var(--red-line);background:var(--surface);color:var(--red);font-weight:700;font-size:13px}
+.members td .danger:hover:not(:disabled){background:var(--red-weak)}
+.members td .danger:disabled{opacity:.55;cursor:default}
+.members .badge[data-status="REJECTED"]::before,.members .badge[data-status="REMOVED"]::before{background:var(--red)}
 @media (max-width:860px){.members table{display:block;overflow-x:auto}}
 
 /* 협업자 따라가기 (#244): 헤더 접속자 버튼 · 팝오버 · 상단 활성/안내 배너 · 대상 커서 강조 */

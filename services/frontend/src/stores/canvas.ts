@@ -13,7 +13,7 @@ import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
-import { canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, openCanvas,
+import { ACCOUNT_REMOVED_MESSAGE, canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAccountRemoved, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -352,6 +352,7 @@ export const useCanvas = defineStore("canvas", {
     homePage: "pages" as "pages" | "members",  // 홈 오른쪽에 보일 것: 페이지 목록 또는 회원 관리(관리자, #230)
     kickedOut: false,  // 삭제·권한 없음으로 홈에 밀려남: 주소 기록을 쌓지 않고 바꿔 뒤로가기가 그 캔버스로 되돌아가지 않게(#360)
     pendingMembers: null as number | null,  // 승인 대기 인원(관리자). 모르면 null
+    authNotice: "",  // 로그인 화면에 띄울 안내(사용 중 강퇴되어 로그아웃됨, #517). 다시 로그인을 시도하면 지움
     log: [] as CanvasEvent[],  // 이 캔버스에서 서버로 보낸 이벤트 전체 (저장·재생용)
     saved: 0,  // 저장할 때마다 올려 목록을 다시 읽게 함
     rev: 0,  // 근거에 영향을 주는 조작마다 오름 (결과 패널의 "다시 생성" 안내 기준)
@@ -760,6 +761,9 @@ export const useCanvas = defineStore("canvas", {
       this.setServerUser(result.user);
     },
     setServerUser(u: AuthUser) {
+      // 사용 중 강퇴(A009) 응답을 받으면 로그아웃하고 로그인 화면에 알린다(#517). 강퇴는 #516 이후 서버가 바로 막는다
+      onAccountRemoved(() => void this.accountRemoved());
+      this.authNotice = "";
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
       this.author = u.name;
       void this.loadDashboard();
@@ -803,6 +807,13 @@ export const useCanvas = defineStore("canvas", {
       await this.flush(); if (n !== navAttempt) return;  // 저장은 끝까지 하되, 그 사이 다른 이동이 있었으면 화면을 닫지 않는다
       this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked && !!this.canvasId; this.canvasId = ""; this.canvasName = "";
     },
+    /** 강퇴되어 쫓겨남(#517). 처리 중 다시 불리지 않게 먼저 떼고, 로그아웃한 뒤 로그인 화면 안내를 남긴다 */
+    async accountRemoved() {
+      if (!this.user) return;
+      onAccountRemoved(null);
+      await this.logout();
+      this.authNotice = ACCOUNT_REMOVED_MESSAGE;
+    },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
@@ -810,7 +821,7 @@ export const useCanvas = defineStore("canvas", {
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
-      if (SYNC_MODE === "server") setAccessToken(null);
+      if (SYNC_MODE === "server") { setAccessToken(null); onAccountRemoved(null); }
       try { sessionStorage.removeItem(KEY + ":user"); } catch { /* 무시 */ }
     },
     async restoreUser() {  // 새로고침: server 모드는 저장된 토큰으로 본인 조회, local 모드는 저장된 사번
@@ -825,11 +836,15 @@ export const useCanvas = defineStore("canvas", {
         } catch (err) {
           // 만료·위조: 다시 로그인. 네트워크 오류면 토큰을 남김. 그 사이 새로 받은 토큰은 지우지 않는다
           if (err instanceof SyncError && err.status === 401 && accessToken() === token) setAccessToken(null);
+          // 강퇴된 계정(A009, #517): 토큰을 지우고 로그인 화면에 알린다
+          if (err instanceof SyncError && err.code === "A009" && accessToken() === token) { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; }
           this.restoring = false;
           return;
         }
         this.restoring = false;
         if (accessToken() !== token) return;
+        // 본인 조회는 상태를 보지 않고 200을 준다(#515). 승인됨이 아니면(강퇴) A009와 같이 토큰을 지우고 알린다(#517 리뷰)
+        if (me.status && me.status !== "APPROVED") { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; return; }
         this.setServerUser(me);
       }
       // 예전 저장분은 { id: 사번 } 모양
