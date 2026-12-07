@@ -1,9 +1,12 @@
 """④ verify: 주장 초안의 cite와 숫자를 근거 줄·사실과 대조한다(docs/ai/agent-claim.md 6장 ④).
 
-칸마다 허용하는 숫자가 다르다.
-- 뒷받침·반대(support·against): 근거 줄·사실의 숫자만. 남은 cite가 없으면 그 항목을 뺀다.
-- 주장 문장(statement)·빈 곳(gaps): 근거 줄·사실·메모 숫자에 사용자가 적은 방향의 숫자까지. 주장은 사용자의 것이기 때문이다.
-- 단락(body): 근거 줄·사실의 숫자만. `(메모)`가 붙은 문장만 메모 숫자를 허용한다. 맞지 않는 문장만 지운다.
+숫자는 그 항목·문장이 **실제로 인용한 근거**와만 대조한다. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을
+엉뚱한 cite에 붙여도 통과하기 때문이다.
+- 뒷받침·반대(support·against): 항목의 cite가 가리키는 근거 줄과 그 cite로 만든 계산 사실의 숫자만. 남은 cite가 없으면 뺀다.
+- 단락(body): 문장마다 그 문장의 cite로 같은 확인을 한다. cite를 달았는데 모두 근거 범위 밖이면 그 문장을 뺀다.
+  cite 없이 숫자를 쓴 문장도 뺀다. `(메모)` 문장만 메모 숫자를 허용한다.
+- 주장 문장(statement)·빈 곳(gaps): 사실 칸이 아니므로 고른 근거 전체·메모·사용자가 적은 숫자까지 허용한다.
+- 음수 근거는 부호·감소 표현·손실 표현이 있을 때만 맞는 것으로 본다(-10을 "10"으로 쓰면 다르다).
 """
 
 from __future__ import annotations
@@ -11,10 +14,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from analysis.common import evidence_label, quarter_label
+from analysis.common import evidence_label
 from job_shell.jobs.pipeline import PipelineError
-from prediction.pipeline import numbers, unsupported
+from prediction.pipeline import _same_direction, _same_period, numbers
 
+from claim.compute import period_text
 from claim.write import ClaimDraft, EvidencePoint
 
 SCHEMA_VERSION = 1
@@ -22,6 +26,7 @@ STATEMENT_UNSUPPORTED_MESSAGE = "주장 문장에 근거·요청에 없는 숫�
 EMPTY_AFTER_VERIFY_MESSAGE = "근거로 확인되는 주장을 만들지 못했습니다."
 
 CITE_RE = re.compile(r"\[[^\[\]\s]+\]")
+LEADING_CITES_RE = re.compile(r"^((?:\[[^\[\]\s]+\]\s*)+)(.*)$", re.S)
 UNIT_PARTICLE_RE = re.compile(r"(\d)\s*(조원|십억원|백만원|천원|억원|원|개|건|명)(?=[가-힣])")
 MD_HEADER_PREFIX_RE = re.compile(r"^(\s*#{1,6}\s+)(?:\d+[.)]\s*)?")
 MD_LIST_PREFIX_RE = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+)")
@@ -31,6 +36,9 @@ SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。])\s+")
 # '통신 3사'·'2사' 같은 회사 수 표기. 값이 아니라 대상 범위라 숫자 검사에서 뺀다
 # ponytail: 2~4사만 본다. 회사 수가 늘면 범위를 넓힌다
 COMPANY_COUNT_RE = re.compile(r"(?<![\d.,])[2-4]사(?!업)")
+# 음수 근거를 부호 없이 쓸 때 손실임을 밝히는 표현
+# ponytail: 문장 단위로 본다(숫자마다 잇지 않음). 한 문장에 손익이 섞인 글이 많아지면 숫자 주변으로 좁힌다
+LOSS_RE = re.compile(r"손실|적자|마이너스")
 
 
 def _for_check(text: str) -> str:
@@ -47,74 +55,76 @@ def _tidy(text: str) -> str:
     return out.strip()
 
 
-def _strip_invalid_cites(text: str, valid_cites: set[str]) -> tuple[str, int]:
-    dropped = 0
-
-    def repl(match: re.Match[str]) -> str:
-        nonlocal dropped
-        token = match.group(0)
-        if token in valid_cites:
-            return token
-        dropped += 1
-        return ""
-
-    return _tidy(CITE_RE.sub(repl, text)), dropped
-
-
-def _period_prefix(period: str | None) -> str:
-    if not period:
-        return ""
-    if len(period) == 6 and period[4] == "Q":
-        return f"{quarter_label(period)} "
-    if len(period) == 4 and period.isdigit():
-        return f"{period}년 "
-    return f"{period} "
-
-
 def _nums(texts: list[str]) -> set:
     return set().union(*(numbers(_for_check(t)) for t in texts)) if texts else set()
 
 
-def _allowed_numbers(
-    lines: dict[str, dict[str, Any]],
-    facts: list[dict[str, Any]],
-    memos: list[dict[str, Any]],
-    user_prompt: str,
-) -> tuple[set, set, set]:
-    """(사실 숫자, 사실+메모 숫자, 사실+메모+사용자 방향 숫자)."""
-    fact_texts: list[str] = []
-    for line in lines.values():
-        fact_texts.append(f"{_period_prefix(line.get('period'))}{evidence_label(line)}")
-        if line.get("text"):
-            fact_texts.append(line["text"])
-    fact_texts.extend(f["text"] for f in facts if f.get("text"))
-    # 메모의 출처 이름(where)도 메모 문장에 함께 옮겨질 수 있어 허용한다
-    memo_texts = [m[k] for m in memos for k in ("text", "where") if m.get(k)]
-
-    fact_allowed = _nums(fact_texts)
-    memo_allowed = fact_allowed | _nums(memo_texts)
-    return fact_allowed, memo_allowed, memo_allowed | _nums([user_prompt])
-
-
 def _passes(segment: str, allowed: set) -> bool:
-    return not unsupported(_for_check(segment), allowed)
+    """글의 숫자가 모두 허용 숫자에 있는지. 값·단위·방향·기간이 같아야 하고,
+    부호로 적힌 음수 근거(-10.0)는 부호·감소 표현·손실 표현 없이 쓸 수 없다(공유 함수 numbers()는 방향 없는 글을 통과시킨다)."""
+    text = _for_check(segment)
+    loss = bool(LOSS_RE.search(text))
+    return all(
+        any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) and _same_period(p, ap)
+            and not (ad == "-" and aex and d is None and not loss)
+            for ad, av, au, aex, ap in allowed)
+        for d, v, u, ex, p in numbers(text)
+    )
 
 
-def _filter_sentences(text: str, fact_allowed: set, memo_allowed: set) -> tuple[str, int]:
-    kept: list[str] = []
-    blanked = 0
-    for sentence in SENTENCE_SPLIT_RE.split(text.strip()):
-        s = sentence.strip()
-        if not s:
-            continue
-        if _passes(s, memo_allowed if "(메모)" in s else fact_allowed):
-            kept.append(s)
-        else:
-            blanked += 1
-    return " ".join(kept), blanked
+class _Allowed:
+    """cite별 허용 숫자. 항목·문장이 인용한 cite로만 숫자를 허용한다."""
+
+    def __init__(self, lines: dict[str, dict[str, Any]], facts: list[dict[str, Any]]):
+        self.by_cite = {}
+        for cite, line in lines.items():
+            texts = [f"{period_text(line['period']) + ' ' if line.get('period') else ''}{evidence_label(line)}"]
+            if line.get("text"):
+                texts.append(line["text"])
+            self.by_cite[cite] = _nums(texts)
+        self.facts = [(f, _nums([f["text"]])) for f in facts if f.get("text")]
+
+    def for_cites(self, cites: set[str]) -> set:
+        out = set().union(*(self.by_cite.get(c, set()) for c in cites)) if cites else set()
+        for fact, nums in self.facts:
+            inputs = set(fact.get("inputs") or [fact["cite"]])
+            # 회사 간 비교는 두 회사의 값을 모두 담으므로 두 근거를 다 인용해야 쓸 수 있다.
+            # 기간 간 증감은 같은 회사·계정이고 숫자마다 기간이 붙어 있어 한쪽만 인용해도 된다
+            usable = inputs <= cites if fact.get("kind") == "company" else bool(inputs & cites)
+            if usable:
+                out |= nums
+        return out
+
+    def everything(self) -> set:
+        return self.for_cites(set(self.by_cite))
 
 
-def _verify_body(body: str, valid_cites: set[str], fact_allowed: set, memo_allowed: set) -> tuple[str, int, int]:
+def _split_sentences(text: str) -> list[str]:
+    """문장으로 나누되, 마침표 뒤에 따로 붙은 cite(`…줄었다. [cite]`)는 앞 문장에 붙인다."""
+    out: list[str] = []
+    for part in SENTENCE_SPLIT_RE.split(text.strip()):
+        m = LEADING_CITES_RE.match(part)
+        if m and out:
+            out[-1] = f"{out[-1]} {m.group(1).strip()}"
+            part = m.group(2)
+        if part.strip():
+            out.append(part.strip())
+    return out
+
+
+def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed, memo_nums: set) -> tuple[str | None, int]:
+    """(남길 문장 또는 None, 지운 cite 수). 문장의 cite로 숫자를 확인한다."""
+    raw = CITE_RE.findall(sentence)
+    valid = {c for c in raw if c in valid_cites}
+    dropped = len(raw) - len([c for c in raw if c in valid_cites])
+    cleaned = _tidy(CITE_RE.sub(lambda m: m.group(0) if m.group(0) in valid_cites else "", sentence))
+    if raw and not valid:
+        return None, dropped  # 근거라며 단 cite가 모두 범위 밖이면 그 사실을 믿을 수 없다
+    nums = allowed.for_cites(valid) | (memo_nums if "(메모)" in sentence else set())
+    return (cleaned if cleaned and _passes(cleaned, nums) else None), dropped
+
+
+def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed, memo_nums: set) -> tuple[str, int, int]:
     """단락을 줄·문장 단위로 확인한다. 마크다운 번호·헤더 번호는 숫자 검사에서 뺀다."""
     dropped_cites = 0
     blanked = 0
@@ -129,16 +139,15 @@ def _verify_body(body: str, valid_cites: set[str], fact_allowed: set, memo_allow
             continue
 
         if raw_line.strip().startswith("|") and raw_line.strip().endswith("|"):
-            row, d = _strip_invalid_cites(raw_line, valid_cites)
+            row, d = _check_sentence(raw_line, valid_cites, allowed, memo_nums)
             dropped_cites += d
-            if _passes(row, memo_allowed if "(메모)" in row else fact_allowed):
+            if row:
                 out_lines.append(row)
             else:
                 blanked += 1
             continue
 
-        prefix = ""
-        rest = raw_line
+        prefix, rest = "", raw_line
         hdr = MD_HEADER_PREFIX_RE.match(raw_line)
         lst = MD_LIST_PREFIX_RE.match(raw_line)
         if hdr:
@@ -146,12 +155,16 @@ def _verify_body(body: str, valid_cites: set[str], fact_allowed: set, memo_allow
         elif lst:
             prefix, rest = lst.group(1), raw_line[lst.end():]
 
-        cleaned, d = _strip_invalid_cites(rest, valid_cites)
-        dropped_cites += d
-        kept, b = _filter_sentences(cleaned, fact_allowed, memo_allowed)
-        blanked += b
+        kept: list[str] = []
+        for sentence in _split_sentences(rest):
+            s, d = _check_sentence(sentence, valid_cites, allowed, memo_nums)
+            dropped_cites += d
+            if s:
+                kept.append(s)
+            else:
+                blanked += 1
         if kept:
-            out_lines.append(f"{prefix}{kept}")
+            out_lines.append(f"{prefix}{' '.join(kept)}")
 
     normalized: list[str] = []
     for ln in out_lines:
@@ -161,10 +174,8 @@ def _verify_body(body: str, valid_cites: set[str], fact_allowed: set, memo_allow
     return "\n".join(normalized).strip(), dropped_cites, blanked
 
 
-def _verify_points(
-    points: list[EvidencePoint], valid_cites: set[str], fact_allowed: set
-) -> tuple[list[dict[str, Any]], int, int]:
-    """뒷받침·반대 항목: 문장 안의 cite는 cites로 옮기고, 남은 cite가 없거나 숫자가 맞지 않으면 항목을 뺀다."""
+def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int]:
+    """뒷받침·반대 항목: 문장 안의 cite는 cites로 옮기고, 남은 cite가 없거나 그 cite의 숫자와 맞지 않으면 항목을 뺀다."""
     kept: list[dict[str, Any]] = []
     dropped_cites = 0
     dropped_items = 0
@@ -173,7 +184,7 @@ def _verify_points(
         cites = [c for c in raw_cites if c in valid_cites]
         dropped_cites += len(raw_cites) - len(cites)
         text = _tidy(CITE_RE.sub(" ", p.text))
-        if not text or not cites or not _passes(text, fact_allowed):
+        if not text or not cites or not _passes(text, allowed.for_cites(set(cites))):
             dropped_items += 1
             continue
         kept.append({"text": text, "cites": cites})
@@ -195,15 +206,18 @@ def verify(
     prompt_hash: str,
 ) -> dict[str, Any]:
     """초안을 확인하고 계약 7.3 모양의 결과 dict를 돌려준다."""
-    valid_cites = set(lines) | {f["cite"] for f in facts if f.get("cite")}
-    fact_allowed, memo_allowed, claim_allowed = _allowed_numbers(lines, facts, memos, user_prompt)
+    valid_cites = set(lines)
+    allowed = _Allowed(lines, facts)
+    # 메모의 출처 이름(where)도 메모 문장에 함께 옮겨질 수 있어 허용한다
+    memo_nums = _nums([m[k] for m in memos for k in ("text", "where") if m.get(k)])
+    claim_allowed = allowed.everything() | memo_nums | _nums([user_prompt])
 
     statement = _tidy(CITE_RE.sub(" ", draft.statement))
     if not statement or not _passes(statement, claim_allowed):
         raise PipelineError(STATEMENT_UNSUPPORTED_MESSAGE)
 
-    support, dc_s, di_s = _verify_points(draft.support, valid_cites, fact_allowed)
-    against, dc_a, di_a = _verify_points(draft.against, valid_cites, fact_allowed)
+    support, dc_s, di_s = _verify_points(draft.support, valid_cites, allowed)
+    against, dc_a, di_a = _verify_points(draft.against, valid_cites, allowed)
 
     gaps: list[str] = []
     dropped_gaps = 0
@@ -214,7 +228,7 @@ def verify(
         elif text:
             dropped_gaps += 1
 
-    body, dc_b, blanked = _verify_body(draft.body, valid_cites, fact_allowed, memo_allowed)
+    body, dc_b, blanked = _verify_body(draft.body, valid_cites, allowed, memo_nums)
 
     if not (support or against or gaps or body):
         raise PipelineError(EMPTY_AFTER_VERIFY_MESSAGE)

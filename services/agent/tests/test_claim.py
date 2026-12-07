@@ -189,7 +189,7 @@ def test_compare_expands_sources_and_skips_dash_and_claim_cards():
 
     def fake_llm(messages, schema):
         captured["evidence"] = _evidence(messages)
-        return _draft(support=[{"text": "4Q25 감가상각비 차이는 170.4십억원이다", "cites": [f"[{KT}#r5c0]"]}])
+        return _draft(support=[{"text": "4Q25 감가상각비 차이는 170.4십억원이다", "cites": [f"[{SKT}#r5c0]", f"[{KT}#r5c0]"]}])
 
     cards = [
         {"id": "t-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]},
@@ -347,9 +347,9 @@ def test_dash_card_expands_through_build_chart_like_analysis():
 
     def fake_llm(messages, schema):
         captured["lines"] = _evidence(messages)["lines"]
-        cite = next(ln["cite"] for ln in captured["lines"] if ln["period"] == "2025")
+        cites = sorted(ln["cite"] for ln in captured["lines"])
         return _draft(statement="SKT 영업이익률이 개선됐다",
-                      support=[{"text": "SKT 영업이익률은 2024년 8.1%에서 2025년 9.4%로 올랐다", "cites": [cite]}])
+                      support=[{"text": "SKT 영업이익률은 2024년 8.1%에서 2025년 9.4%로 올랐다", "cites": cites}])
 
     sources = ClaimSources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None, charts=charts)
     result = build_claim(_ctx(), _payload(selected=["d1"], cards=[{"id": "d1", "kind": "dash", "panel": panel}]),
@@ -358,13 +358,44 @@ def test_dash_card_expands_through_build_chart_like_analysis():
     assert seen_args == [{"kind": "perf_combo", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "bil"}]
     assert {ln["period"] for ln in captured["lines"]} == {"2024", "2025"}  # 2026 점(2027 공시)은 기준 시점 이후
     claim = result["claim"]
-    assert claim["support"][0]["cites"] == [f"[dash:{panel}#%EC%98%81%EC%97%85%EC%9D%B4%EC%9D%B5%EB%A5%A0@2025]"]
+    assert f"[dash:{panel}#%EC%98%81%EC%97%85%EC%9D%B4%EC%9D%B5%EB%A5%A0@2025]" in claim["support"][0]["cites"]
     assert claim["cites"][0]["cardId"] == "d1"
     assert result["meta"]["usedCardIds"] == ["d1"]
 
 
-
 # ── Codex 리뷰 회귀 테스트(#316) ──────────────────────────────────────────
+
+
+def test_numbers_are_checked_against_cited_evidence_only():
+    """(1) 숫자는 그 항목이 인용한 근거와만 대조한다. KT cite에 SKT 값을 붙이면 뺀다."""
+    def fake_llm(messages, schema):
+        return _draft(statement="KT 감가상각비가 줄었다", support=[
+            {"text": "KT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{KT}#r5c0]"]},  # SKT 값 → 뺌
+            {"text": "KT 4Q25 감가상각비는 420.3십억원이다", "cites": [f"[{KT}#r5c0]"]},
+            {"text": "4Q25 감가상각비 차이는 170.4십억원이다", "cites": [f"[{KT}#r5c0]"]},  # 회사 비교에 한쪽 cite만 → 뺌
+        ])
+
+    result = build_claim(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]),
+                         sources=_sources(), llm=fake_llm)
+    assert [p["text"] for p in result["claim"]["support"]] == ["KT 4Q25 감가상각비는 420.3십억원이다"]
+    assert result["meta"]["droppedItems"] == 2
+
+
+def test_body_sentence_losing_all_cites_or_citing_nothing_with_numbers_is_dropped():
+    """(2) 범위 밖 cite만 달린 문장과 cite 없이 숫자를 쓴 문장은 뺀다. 숫자 없는 연결 문장은 남긴다."""
+    def fake_llm(messages, schema):
+        return _draft(support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}], body=(
+            f"SKT 4Q25 감가상각비는 590.7십억원이다. [{SKT}#r5c0] "
+            "SKT가 경쟁사를 인수했다 [doc:999]. "
+            "SKT 4Q25 감가상각비는 590.7십억원이다. "
+            "다만 원인은 고른 근거로 확인되지 않는다."
+        ))
+
+    result = build_claim(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(), llm=fake_llm)
+    body = result["claim"]["body"]
+    assert body == f"SKT 4Q25 감가상각비는 590.7십억원이다. [{SKT}#r5c0] 다만 원인은 고른 근거로 확인되지 않는다."
+    assert result["meta"]["blankedSentences"] == 2
+    assert result["meta"]["droppedCites"] == 1
 
 
 def _cf_spec(company: str, cfo: float, fcf: float, fcf_pub: str) -> dict[str, Any]:
@@ -395,6 +426,25 @@ def test_company_diff_needs_same_series_and_keeps_year_label():
         "2025년 FCF 회사 간 비교: SKT 300.0십억원 vs KT 200.0십억원 (차이 100.0십억원)",
         "2025년 영업활동 회사 간 비교: SKT 900.0십억원 vs KT 480.0십억원 (차이 420.0십억원)",
     ]
+
+
+def test_negative_evidence_cannot_be_written_without_sign_or_loss_word():
+    """(5) 근거가 -10.0이면 '10십억원'은 빼고, 부호나 손실 표현으로 쓴 글은 남긴다."""
+    loss = {SKT: [_cell(6, 0, "영업이익", "op", "SKT", "2025Q4", -10.0, "2026-03-18")]}
+    cite = f"[{SKT}#r6c0]"
+
+    def fake_llm(messages, schema):
+        return _draft(statement="SKT 영업이익이 적자다", support=[
+            {"text": "SKT 4Q25 영업이익은 10.0십억원이다", "cites": [cite]},
+            {"text": "SKT 4Q25 영업이익은 -10.0십억원이다", "cites": [cite]},
+            {"text": "SKT는 4Q25 영업손실 10.0십억원을 냈다", "cites": [cite]},
+        ])
+
+    cards = [{"id": "c-loss", "kind": "table", "tableId": SKT, "rows": [6], "cols": [0]}]
+    result = build_claim(_ctx(), _payload(selected=["c-loss"], cards=cards),
+                         sources=_sources(cells_by_table=loss), llm=fake_llm)
+    assert [p["text"] for p in result["claim"]["support"]] == [
+        "SKT 4Q25 영업이익은 -10.0십억원이다", "SKT는 4Q25 영업손실 10.0십억원을 냈다"]
 
 
 def test_period_change_uses_raw_base_even_when_rounded_to_zero():

@@ -62,7 +62,8 @@ def build_user_message(
     evidence_payload = {
         "quarter": quarter,
         "lines": [{k: line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None} for line in lines.values()],
-        "facts": [{"text": f["text"], "cite": f["cite"]} for f in facts],
+        # 사실은 계산에 쓴 근거 cite를 모두 보인다. 사실의 숫자를 쓰려면 그 cite를 함께 달아야 한다(④ verify)
+        "facts": [{"text": f["text"], "cites": f.get("inputs") or [f["cite"]]} for f in facts],
         "memos": memos,
         "links": links,
     }
