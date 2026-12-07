@@ -28,6 +28,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +46,9 @@ import static org.mockito.Mockito.when;
 /** 로그인(A001, 타이밍 방어, 실패 잠금 연결)과 회원가입(역할 고정, 중복 A005)을 확인한다. */
 class AuthServiceTest {
 
+    /** 재신청 시각(#535)을 확인하려고 고정한다 */
+    static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-07T01:00:00Z"), ZoneOffset.UTC);
+
     UserRepository userRepository = Mockito.mock(UserRepository.class);
     // 테스트 속도를 위해 해시 강도를 최소로 둔다
     PasswordEncoder passwordEncoder = Mockito.spy(new BCryptPasswordEncoder(4));
@@ -57,7 +63,7 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         authService = new AuthService(userRepository, passwordEncoder, tokenIssuer,
-                new AdminProperties(" A0001 ", "admin-password", null, null), loginAttemptService, refreshTokenService);
+                new AdminProperties(" A0001 ", "admin-password", null, null), loginAttemptService, refreshTokenService, CLOCK);
         when(refreshTokenService.issue(any())).thenReturn(new RefreshTokenService.Issued("refresh-1", 1_209_600));
         kim = User.create("E1001", passwordEncoder.encode("pw-1234"), "김예산", "재무팀", "재무기획", UserRole.ADMIN);
         ReflectionTestUtils.setField(kim, "id", 7L);
@@ -196,7 +202,7 @@ class AuthServiceTest {
     @Test
     void 관리자로_지정할_사번으로는_가입할_수_없고_A005() {
         authService = new AuthService(userRepository, passwordEncoder, tokenIssuer,
-                new AdminProperties(null, null, null, java.util.List.of(" M2001 ")), loginAttemptService, refreshTokenService);
+                new AdminProperties(null, null, null, java.util.List.of(" M2001 ")), loginAttemptService, refreshTokenService, CLOCK);
 
         assertError(() -> authService.signup(new SignupRequest("M2001", "password-1", "선점", null, null)),
                 ErrorCode.EMPLOYEE_NO_DUPLICATED);
@@ -241,6 +247,8 @@ class AuthServiceTest {
         assertThat(old.getDept()).isNull();
         assertThat(old.getJob()).isEqualTo("새직무");
         assertThat(passwordEncoder.matches("new-pw-1", old.getPasswordHash())).isTrue();
+        // 관리자가 처음 가입과 구분하도록 재신청 시각을 남긴다(#535)
+        assertThat(old.getReappliedAt()).isEqualTo(LocalDateTime.of(2026, 12, 7, 1, 0));
     }
 
     @ParameterizedTest

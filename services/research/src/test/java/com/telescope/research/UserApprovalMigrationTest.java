@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * V18(가입 승인 상태, #228)이 이미 가입된 계정을 모두 승인됨으로 채우고, 이후 행은 상태를 꼭 넣게 하는지.
- * V25(거절·강퇴 상태, #515)가 새 상태를 받는지, V26(강퇴 시각, #516)이 기존 회원을 비워 두는지,
+ * V25(거절·강퇴 상태, #515)가 새 상태를 받는지, V26(강퇴 시각, #516) · V28(재신청 시각, #535)이 기존 회원을 비워 두는지,
  * V29(리프레시 토큰, #541)이 해시 중복을 막고 회원을 지우면 토큰도 지우는지.
  *
  * <p>V17이 {@code auth} 스키마 이름을 고정해 쓰므로 임시 스키마 대신 같은 컨테이너에 임시 데이터베이스를 만들어
@@ -98,6 +98,19 @@ class UserApprovalMigrationTest {
         db.update("update auth.users set removed_at = '2026-12-07T10:00:00.5+09:00' where employee_no = 'R1'");
         assertThat(db.queryForObject("select extract(epoch from removed_at) from auth.users where employee_no = 'R1'", Double.class))
                 .isEqualTo(Instant.parse("2026-12-07T01:00:00.5Z").toEpochMilli() / 1000.0);
+    }
+
+    /** V28(#535)이 재신청 시각을 기존 회원에게 비워 둔 채 추가하는지. */
+    @Test
+    void 재신청_시각은_기존_회원에게_비어_있다() {
+        JdbcTemplate db = scratchDatabase();
+        migrate("27");
+        db.update("insert into auth.users (employee_no, password_hash, name, role, status) values ('P1', 'x', '대기', 'USER', 'PENDING')");
+
+        migrate("28");
+
+        assertThat(db.queryForObject("select reapplied_at from auth.users where employee_no = 'P1'", Object.class)).isNull();
+        db.update("update auth.users set reapplied_at = '2026-12-07T10:00:00' where employee_no = 'P1'");
     }
 
     /** V29(#541): 같은 해시는 한 번만, 없는 회원의 토큰은 막고, 회원 행을 지우면 토큰도 함께 지운다. */
