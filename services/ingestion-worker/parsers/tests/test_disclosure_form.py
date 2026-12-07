@@ -43,6 +43,30 @@ RESULT = """<?xml version="1.0" encoding="utf-8"?>
 </BODY>
 </DOCUMENT>""".encode("utf-8")
 
+CORRECTION = """<?xml version="1.0" encoding="utf-8"?>
+<DOCUMENT>
+<DOCUMENT-NAME ACODE="11333">주요사항보고서(자기주식 처분 결정)</DOCUMENT-NAME>
+<BODY><LIBRARY><CORRECTION>
+<TITLE ATOC="Y" AASSOCNOTE="CORRECTION">정 정 신 고 (보고)</TITLE>
+<TABLE><TBODY><TR><TD>2026 년 4 월 14 일</TD></TR></TBODY></TABLE>
+<P>※ 정기주주총회('26.3.31일) 승인에 따른 정정입니다.</P>
+<P>1. 정정대상 공시서류 : 주요사항보고서(자기주식처분결정)</P>
+<P>2. 정정대상 공시서류의 최초제출일 : 2026.3.10</P>
+<TABLE><TBODY><TR><TD>처분예정기간</TD><TD>2026년 5월 1일</TD></TR></TBODY></TABLE>
+</CORRECTION></LIBRARY>
+<TABLE><TBODY><TR><TD>처분결정일</TD><TU AUNIT="SEL_DATE" AUNITVALUE="20260414">2026년 04월 14일</TU></TR></TBODY></TABLE>
+</BODY></DOCUMENT>""".encode("utf-8")
+
+KRX_CORRECTION = """<html><body><div class="xforms"><div id="LIB_LC000">
+<span>정정신고(보고)</span>
+<table><tbody><tr><td><span>정정일자</span></td><td><span class="xforms_input">2026-07-23</span></td></tr></tbody></table>
+<table><tbody>
+<tr><td><span>1. 정정관련 공시서류</span></td><td><span class="xforms_input">타법인 주식 및 출자증권 취득결정</span></td></tr>
+<tr><td><span>2. 정정관련 공시서류제출일</span></td><td><span class="xforms_input">2026년 6월 29일</span></td></tr>
+</tbody></table></div>
+<table><tbody><tr><td><span>취득예정일자</span></td><td><span class="xforms_input">2026-08-01</span></td></tr></tbody></table>
+</div></body></html>""".encode("utf-8")
+
 KRX = """<html><head><meta content="text/html; charset=euc-kr" http-equiv="Content-Type"><title>케이티/배당</title></head>
 <body><div class="xforms">
 <div class="xforms_title"><span class="noprint" style="display:none;">숨은 글</span><div><span>현금ㆍ현물배당 결정</span></div></div>
@@ -124,6 +148,18 @@ class KrxHtmlTest(unittest.TestCase):
 
     def test_utf8_bytes_with_euckr_meta(self):
         self.assertEqual(self.form["fields"][0]["text"], "결산배당")
+
+
+class CorrectionTest(unittest.TestCase):
+    def test_dart_correction_block_gives_original_date(self):
+        self.assertEqual(disclosure_form.read(CORRECTION)["corrects_date"], date(2026, 3, 10))
+
+    def test_krx_correction_block_gives_original_date(self):
+        self.assertEqual(disclosure_form.read(KRX_CORRECTION)["corrects_date"], date(2026, 6, 29))
+
+    def test_no_correction_block(self):
+        self.assertIsNone(disclosure_form.read(DART)["corrects_date"])
+        self.assertIsNone(disclosure_form.read(KRX)["corrects_date"])
 
 
 class OtherTest(unittest.TestCase):

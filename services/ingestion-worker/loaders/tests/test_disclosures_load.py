@@ -78,6 +78,23 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(disclosures.load(self.db, self.root, [SKT])["filings"], 1)
         self.assertEqual(self.rows("SELECT count(*), count(DISTINCT corp_code) FROM disc.filing"), [(1, 1)])
 
+    def test_quarter_end_follows_the_fiscal_year_end_month(self):
+        self.assertEqual(disclosures.quarter_end(date(2026, 2, 10), 12), date(2026, 3, 31))
+        self.assertEqual(disclosures.quarter_end(date(2026, 4, 1), 12), date(2026, 6, 30))
+        self.assertEqual(disclosures.quarter_end(date(2026, 4, 1), 3), date(2026, 6, 30))
+        self.assertEqual(disclosures.quarter_end(date(2026, 11, 5), 6), date(2026, 12, 31))
+        self.assertEqual(disclosures.quarter_end(date(2024, 1, 15), 2), date(2024, 2, 29))
+
+    def test_quarter_end_needs_company_info(self):
+        folder = self.root / "dart_company" / KT
+        folder.mkdir(parents=True)
+        (folder / "a.json").write_text(json.dumps({"corp_code": KT, "acc_mt": "12"}))
+        (folder / "a.meta.json").write_text(json.dumps({"file": f"dart_company/{KT}/a.json", "collected_at": "2026-12-01T00:00:00+00:00"}))
+        disclosures.load(self.db, self.root)
+        self.assertEqual(self.rows("SELECT corp_code, quarter_end FROM disc.filing WHERE rcept_no IN "
+                                   "('20260120000144', '20260305000001') ORDER BY 1"),
+                         [(SKT, None), (KT, date(2026, 3, 31))])
+
     def test_no_raw_folder(self):
         stats = disclosures.load(self.db, self.root / "none")
         self.assertEqual(stats["filings"], 0)

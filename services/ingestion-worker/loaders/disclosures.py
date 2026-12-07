@@ -5,10 +5,12 @@ import hashlib
 import json
 import logging
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 
 from collectors.dart_disclosure import SOURCE
 from parsers import disclosure_form
+from parsers import market
 from parsers.numbers import clean
 
 log = logging.getLogger(__name__)
@@ -17,8 +19,9 @@ SCHEMA = """
 CREATE SCHEMA IF NOT EXISTS disc;
 CREATE OR REPLACE TABLE disc.filing (
     rcept_no VARCHAR PRIMARY KEY, corp_code VARCHAR NOT NULL, pblntf_ty VARCHAR NOT NULL, report_nm VARCHAR NOT NULL,
-    flr_nm VARCHAR, rm VARCHAR, published_date DATE NOT NULL, raw_file VARCHAR, raw_sha256 VARCHAR,
-    format VARCHAR, form_code VARCHAR, form_name VARCHAR, n_fields INTEGER NOT NULL, parse_status VARCHAR NOT NULL
+    flr_nm VARCHAR, rm VARCHAR, published_date DATE NOT NULL, quarter_end DATE, raw_file VARCHAR, raw_sha256 VARCHAR,
+    format VARCHAR, form_code VARCHAR, form_name VARCHAR, corrects_date DATE, n_fields INTEGER NOT NULL,
+    parse_status VARCHAR NOT NULL
 );
 CREATE OR REPLACE TABLE disc.field (
     rcept_no VARCHAR NOT NULL, seq INTEGER NOT NULL, section VARCHAR, table_no INTEGER, r INTEGER NOT NULL, c INTEGER,
@@ -29,6 +32,25 @@ CREATE OR REPLACE TABLE disc.field (
 NO_FILE, PARSED, UNREADABLE = "no_file", "parsed", "unreadable"
 
 
+def year_end_months(raw_dir: Path) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for meta, raw in sorted(market.companies(raw_dir), key=lambda x: x[0]["collected_at"]):
+        try:
+            row = market.company(raw)
+            out[row["corp_code"]] = int(row["acc_mt"])
+        except (ValueError, TypeError, KeyError):
+            continue
+    return {corp: month for corp, month in out.items() if 1 <= month <= 12}
+
+
+def quarter_end(day: date, year_end_month: int) -> date:
+    months = sorted(((year_end_month + 3 * k - 1) % 12) + 1 for k in range(4))
+    month = next((m for m in months if m >= day.month), None)
+    year = day.year if month else day.year + 1
+    month = month or months[0]
+    return date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+
+
 def _original(raw_dir: Path, row: dict) -> bytes:
     with zipfile.ZipFile(raw_dir / row["file"]) as z:
         names = z.namelist()
@@ -37,7 +59,7 @@ def _original(raw_dir: Path, row: dict) -> bytes:
 
 
 def _read(raw_dir: Path, row: dict) -> tuple[str, str | None, dict]:
-    empty = {"format": None, "form_code": None, "form_name": None, "fields": []}
+    empty = {"format": None, "form_code": None, "form_name": None, "corrects_date": None, "fields": []}
     if not row.get("file"):
         return NO_FILE, None, empty
     try:
@@ -53,14 +75,17 @@ def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
     folders = sorted(p for p in (raw_dir / SOURCE).glob("*") if p.is_dir() and (not corp_codes or p.name in corp_codes))
     filings, fields = [], []
     stats = {"filings": 0, "fields": 0, NO_FILE: 0, UNREADABLE: 0}
+    year_ends = year_end_months(raw_dir)
     for folder in folders:
         for path in sorted(folder.glob("*.json")):
             row = json.loads(path.read_text(encoding="utf-8"))
             status, sha, form = _read(raw_dir, row)
             day = row["rcept_dt"]
+            published = date(int(day[:4]), int(day[4:6]), int(day[6:8]))
+            quarter = quarter_end(published, year_ends[folder.name]) if folder.name in year_ends else None
             filings.append([row["rcept_no"], folder.name, row["pblntf_ty"], clean(row.get("report_nm")), clean(row.get("flr_nm")) or None,
-                            clean(row.get("rm")) or None, f"{day[:4]}-{day[4:6]}-{day[6:8]}", row.get("file"), sha,
-                            form["format"], form["form_code"], form["form_name"], len(form["fields"]), status])
+                            clean(row.get("rm")) or None, published, quarter, row.get("file"), sha,
+                            form["format"], form["form_code"], form["form_name"], form["corrects_date"], len(form["fields"]), status])
             fields += [[row["rcept_no"], seq, f["section"], f["table_no"], f["r"], f["c"], f["code"], f["labels"], f["heads"], f["text"],
                         f["value"], f["date"]] for seq, f in enumerate(form["fields"])]
             stats["filings"] += 1
@@ -69,7 +94,7 @@ def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
                 stats[status] += 1
     con.execute(SCHEMA)
     if filings:
-        con.executemany(f"INSERT INTO disc.filing VALUES ({', '.join('?' * 14)})", filings)
+        con.executemany(f"INSERT INTO disc.filing VALUES ({', '.join('?' * 16)})", filings)
     if fields:
         con.executemany(f"INSERT INTO disc.field VALUES ({', '.join('?' * 12)})", fields)
     return stats

@@ -15,12 +15,21 @@ SCHEMA = """
 CREATE SCHEMA IF NOT EXISTS rel;
 CREATE TABLE IF NOT EXISTS rel.link (
     kind VARCHAR NOT NULL, src VARCHAR NOT NULL, seq INTEGER NOT NULL, dst VARCHAR NOT NULL, corp_code VARCHAR,
-    src_part VARCHAR, src_label VARCHAR, note VARCHAR, known_date DATE NOT NULL,
+    src_part VARCHAR, src_label VARCHAR, basis VARCHAR NOT NULL, note VARCHAR, known_date DATE NOT NULL,
     PRIMARY KEY (kind, src, seq)
 );
 """
 REPORT_CITES_FILING = "report_cites_filing"
 RESULT_OF_DECISION = "result_of_decision"
+CORRECTS = "corrects"
+RELEASE_OF_REPORT = "release_of_report"
+FOLLOWS_REPORT = "follows_report"
+NEWS_MENTIONS_FILING = "news_mentions_filing"
+SAME_VALUE_AND_DATE = "same_value_and_date"
+NEWS_DAYS_BEFORE, NEWS_DAYS_AFTER = 1, 7
+NEWS_MIN_VALUE = 1_000_000
+EOK, JO = 100_000_000, 1_000_000_000_000
+COMPANY_LINK, STATED_DATE, SAME_NAME, SAME_QUARTER, SEQUENCE = "company_link", "stated_date", "same_name", "same_quarter", "sequence"
 DECISION_FORMS = {"00681": ("11332",), "00683": ("11333",), "00691": ("11334",), "00693": ("11335", "11334")}
 DECISION_DATE_PARAGRAPH = 2
 LATE_RECEIPT_DAYS = 7
@@ -34,7 +43,7 @@ def replace(con, kind: str, rows: list[list]) -> None:
     con.execute(SCHEMA)
     con.execute("DELETE FROM rel.link WHERE kind = ?", [kind])
     if rows:
-        con.executemany(f"INSERT INTO rel.link VALUES ({', '.join('?' * 9)})", rows)
+        con.executemany(f"INSERT INTO rel.link VALUES ({', '.join('?' * 10)})", rows)
 
 
 def report_citations(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
@@ -56,7 +65,7 @@ def report_citations(con, raw_dir: Path, corp_codes: list[str] | None = None) ->
             stats["reports"] += 1
             stats["links"] += len(found)
             rows += [[REPORT_CITES_FILING, filing_key(rcept_no), seq, filing_key(f["rcept_no"]), folder.name,
-                      f["section_code"], f["section_title"], f["text"] or None, dart_document.rcept_date(rcept_no)]
+                      f["section_code"], f["section_title"], COMPANY_LINK, f["text"] or None, dart_document.rcept_date(rcept_no)]
                      for seq, f in enumerate(found)]
     replace(con, REPORT_CITES_FILING, rows)
     return stats
@@ -83,8 +92,133 @@ def decision_results(con) -> dict:
                 stats["no_decision"] += 1
             else:
                 stats["links"] += 1
-                rows.append([RESULT_OF_DECISION, filing_key(rcept_no), 0, filing_key(decision), corp, None, label, text, published])
+                rows.append([RESULT_OF_DECISION, filing_key(rcept_no), 0, filing_key(decision), corp, None, label, STATED_DATE, text,
+                             published])
     replace(con, RESULT_OF_DECISION, rows)
+    return stats
+
+
+def corrections(con) -> dict:
+    found = con.execute("""
+        WITH f AS (SELECT *, regexp_replace(report_nm, '^(\\[[^\\]]*\\])+', '') AS base FROM disc.filing)
+        SELECT a.rcept_no, a.corp_code, a.published_date, a.corrects_date,
+               (SELECT min(b.rcept_no) FROM f b
+                WHERE b.corp_code = a.corp_code AND b.base = a.base AND b.flr_nm IS NOT DISTINCT FROM a.flr_nm
+                  AND b.rcept_no < a.rcept_no AND b.published_date BETWEEN a.corrects_date AND a.corrects_date + ?),
+               (SELECT max(b.rcept_no) FROM f b
+                WHERE b.corp_code = a.corp_code AND b.base = a.base AND b.flr_nm IS NOT DISTINCT FROM a.flr_nm
+                  AND b.rcept_no < a.rcept_no AND b.report_nm = b.base)
+        FROM f a WHERE a.report_nm <> a.base ORDER BY a.rcept_no""", [LATE_RECEIPT_DAYS]).fetchall()
+    rows, stats = [], {"corrections": len(found), STATED_DATE: 0, SAME_NAME: 0, "no_original": 0}
+    for rcept_no, corp, published, stated, dated, named in found:
+        original, basis = (dated, STATED_DATE) if dated else (named, SAME_NAME)
+        if original is None:
+            stats["no_original"] += 1
+            continue
+        stats[basis] += 1
+        rows.append([CORRECTS, filing_key(rcept_no), 0, filing_key(original), corp, None, None, basis,
+                     stated.isoformat() if stated else None, published])
+    replace(con, CORRECTS, rows)
+    return stats
+
+
+def _has(con, schema: str, table: str) -> bool:
+    return bool(con.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+                            [schema, table]).fetchone()[0])
+
+
+def earnings_releases(con) -> dict:
+    rows = [[RELEASE_OF_REPORT, filing_key(src), 0, filing_key(dst), corp, basis, None, SAME_QUARTER, period, known]
+            for src, dst, corp, basis, period, known in con.execute("""
+                SELECT p.rcept_no, r.rcept_no, p.corp_code, p.basis, p.period, greatest(p.published_date, r.rcept_date)
+                FROM prelim_filing p JOIN stmt.filing r
+                  ON r.corp_code = p.corp_code AND r.period_end = p.period_end AND r.amends IS NULL
+                ORDER BY p.rcept_no""").fetchall()]
+    stats = {"prelim": len(rows), "ir": 0}
+    if _has(con, "doc", "doc_table"):
+        found = con.execute("""
+            SELECT i.document_key, r.rcept_no, i.corp_code, i.period, greatest(i.published_date, r.rcept_date)
+            FROM (SELECT DISTINCT document_key, corp_code, period, published_date FROM doc.doc_table WHERE doc_type = 'IR') i
+            JOIN (SELECT DISTINCT corp_code, period, period_end FROM prelim_filing) p
+              ON p.corp_code = i.corp_code AND p.period = i.period
+            JOIN stmt.filing r ON r.corp_code = i.corp_code AND r.period_end = p.period_end AND r.amends IS NULL
+            ORDER BY i.document_key""").fetchall()
+        rows += [[RELEASE_OF_REPORT, src, 0, filing_key(dst), corp, None, None, SAME_QUARTER, period, known]
+                 for src, dst, corp, period, known in found]
+        stats["ir"] = len(found)
+    replace(con, RELEASE_OF_REPORT, rows)
+    return stats
+
+
+def report_sequence(con) -> dict:
+    found = con.execute("""
+        SELECT rcept_no, lag(rcept_no) OVER w, corp_code, lag(period) OVER w, rcept_date
+        FROM stmt.filing WHERE amends IS NULL
+        WINDOW w AS (PARTITION BY corp_code ORDER BY period_end, rcept_no) ORDER BY rcept_no""").fetchall()
+    rows = [[FOLLOWS_REPORT, filing_key(src), 0, filing_key(dst), corp, None, None, SEQUENCE, period, known]
+            for src, dst, corp, period, known in found if dst]
+    replace(con, FOLLOWS_REPORT, rows)
+    return {"links": len(rows)}
+
+
+def article_key(article_id: str) -> str:
+    return f"news:{article_id}"
+
+
+def number_texts(value: float) -> list[str]:
+    if value != int(value) or value <= 0:
+        return []
+    n, out = int(value), []
+    if n >= NEWS_MIN_VALUE:
+        out.append(f"{n:,}")
+    for unit, name in ((JO, "조"), (EOK, "억")):
+        if n % unit == 0:
+            out += list(dict.fromkeys((f"{n // unit:,}{name}", f"{n // unit}{name}")))
+    return out
+
+
+def date_texts(day) -> list[str]:
+    return [f"{day.month}월 {day.day}일", f"{day.month}월{day.day}일", day.isoformat(),
+            f"{day.year}.{day.month:02d}.{day.day:02d}", f"{day.year}.{day.month}.{day.day}"]
+
+
+def _standalone(text: str, piece: str) -> bool:
+    start = text.find(piece)
+    while start >= 0:
+        before, after = text[start - 1:start], text[start + len(piece):start + len(piece) + 1]
+        if not (before.isdigit() or before in (",", ".")) and not (after.isdigit() or (after == "," and piece[-1].isdigit())):
+            return True
+        start = text.find(piece, start + 1)
+    return False
+
+
+def news_mentions(con) -> dict:
+    filings: dict[str, list] = {}
+    for rcept_no, corp, published, values, dates in con.execute("""
+            SELECT f.rcept_no, f.corp_code, f.published_date,
+                   list(DISTINCT d.value) FILTER (WHERE d.value IS NOT NULL), list(DISTINCT d.date) FILTER (WHERE d.date IS NOT NULL)
+            FROM disc.filing f JOIN disc.field d USING (rcept_no) GROUP BY ALL""").fetchall():
+        numbers = [t for v in values or [] for t in number_texts(v)]
+        if numbers and dates:
+            filings.setdefault(corp, []).append((published, rcept_no, numbers, [t for d in dates for t in date_texts(d)]))
+    rows, stats = [], {"articles": 0, "links": 0}
+    for article_id, corp, published, text in con.execute("""
+            SELECT a.article_id, c.corp_code, a.published_date,
+                   concat_ws(' ', a.title, a.description, a.body_text)
+            FROM news.article a JOIN news.article_corp c USING (article_id) ORDER BY a.article_id, c.corp_code""").fetchall():
+        stats["articles"] += 1
+        seq = sum(1 for r in rows if r[1] == article_key(article_id))
+        for filed, rcept_no, numbers, dates in sorted(filings.get(corp, [])):
+            if not -NEWS_DAYS_BEFORE <= (published - filed).days <= NEWS_DAYS_AFTER:
+                continue
+            number = next((n for n in numbers if _standalone(text, n)), None)
+            day = next((d for d in dates if _standalone(text, d)), None)
+            if number and day:
+                rows.append([NEWS_MENTIONS_FILING, article_key(article_id), seq, filing_key(rcept_no), corp, None, None,
+                             SAME_VALUE_AND_DATE, f"{number} / {day}", published])
+                seq += 1
+    stats["links"] = len(rows)
+    replace(con, NEWS_MENTIONS_FILING, rows)
     return stats
 
 
@@ -94,8 +228,15 @@ def load(db_path: str | Path, raw_dir: Path, corp_codes: list[str] | None = None
     try:
         con.execute("BEGIN")
         stats = {REPORT_CITES_FILING: report_citations(con, raw_dir, corp_codes)}
-        if con.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'disc' AND table_name = 'field'").fetchone()[0]:
+        if _has(con, "disc", "field"):
             stats[RESULT_OF_DECISION] = decision_results(con)
+            stats[CORRECTS] = corrections(con)
+            if _has(con, "news", "article"):
+                stats[NEWS_MENTIONS_FILING] = news_mentions(con)
+        if _has(con, "stmt", "filing"):
+            stats[FOLLOWS_REPORT] = report_sequence(con)
+            if _has(con, "main", "prelim_filing"):
+                stats[RELEASE_OF_REPORT] = earnings_releases(con)
         con.execute("COMMIT")
         return stats
     except Exception:

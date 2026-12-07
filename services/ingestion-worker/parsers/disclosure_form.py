@@ -10,13 +10,14 @@ DART_XML, KRX_HTML, UNKNOWN = "dart_xml", "krx_html", "unknown"
 _CELLS = {"td", "th", "te", "tu"}
 _HIDDEN = re.compile(r"display\s*:\s*none", re.I)
 _DIGITS = re.compile(r"\D")
+_ANY_DATE = re.compile(r"(?<!\d)(\d{4}) ?[년.\-] ?(\d{1,2}) ?[월.\-] ?(\d{1,2})(?!\d)")
 
 
 def read(raw: bytes) -> dict:
     from lxml import html as lhtml
 
     text = re.sub(r"^<\?xml[^>]*\?>", "", decode(raw).lstrip())
-    out = {"format": UNKNOWN, "form_code": None, "form_name": None, "fields": []}
+    out = {"format": UNKNOWN, "form_code": None, "form_name": None, "corrects_date": None, "fields": []}
     if not text.strip():
         return out
     root = lhtml.fromstring(re.sub(r"<br\s*/?>|&cr;", "\n", text, flags=re.I))
@@ -28,6 +29,10 @@ def read(raw: bytes) -> dict:
         out.update(format=KRX_HTML, form_name=(_visible(title[0]) or None) if title else None)
     else:
         return out
+    block = root.find(".//correction") if out["format"] == DART_XML else next(iter(root.xpath("//*[@id='LIB_LC000']")), None)
+    if block is not None:
+        dates = [d for d in (_ymd(*m.groups()) for m in _ANY_DATE.finditer(_visible(block))) if d]
+        out["corrects_date"] = dates[1] if len(dates) > 1 else None
     section, table_no, titled = None, 0, 0
     for el in root.iter():
         if not isinstance(el.tag, str):
@@ -110,6 +115,13 @@ def _date(value: str | None) -> date | None:
         return None
     try:
         return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    except ValueError:
+        return None
+
+
+def _ymd(y: str, m: str, d: str) -> date | None:
+    try:
+        return date(int(y), int(m), int(d))
     except ValueError:
         return None
 
