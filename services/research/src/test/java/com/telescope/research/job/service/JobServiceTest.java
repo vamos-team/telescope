@@ -603,6 +603,15 @@ class JobServiceTest {
         }
 
         @Override
+
+        public JobStartResponse startClaim(com.telescope.research.infra.python.ClaimRequest request) {
+
+            throw new UnsupportedOperationException();
+
+        }
+
+
+        @Override
         public JobStartResponse startDataSync(com.telescope.research.infra.python.DataSyncRequest request) {
             throw new UnsupportedOperationException();
         }

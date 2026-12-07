@@ -607,6 +607,15 @@ class DataSyncServiceTest {
         }
 
         @Override
+
+        public JobStartResponse startClaim(com.telescope.research.infra.python.ClaimRequest request) {
+
+            throw new UnsupportedOperationException();
+
+        }
+
+
+        @Override
         public JobStartResponse startDataSync(DataSyncRequest request) {
             started.add(request);
             if (startError != null) {

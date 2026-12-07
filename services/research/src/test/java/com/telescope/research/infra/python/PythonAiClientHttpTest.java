@@ -104,6 +104,26 @@ class PythonAiClientHttpTest {
     }
 
     @Test
+    void 주장_시작은_주장_경로로_고른_카드와_주장_방향을_보낸다() {
+        server.expect(requestTo(BASE + "/internal/v1/jobs/claim"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Api-Key", KEY))
+                .andExpect(content().json("""
+                        {"claimRunId":"claim-1","asOfDate":"2026-06-30","userPrompt":"설비투자 증가가 과하다",
+                         "selectedCardIds":["c1"],"dataVersion":null,"allowedDocuments":[],
+                         "canvas":{"canvasId":5,"lastSeq":12,"quarter":"2026년 2분기",
+                                   "cards":[{"id":"c1","type":"memo"}],"links":[]}}""", JsonCompareMode.STRICT))
+                .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"jobId\":\"job-4\"}"));
+
+        assertThat(client.startClaim(new ClaimRequest("claim-1", LocalDate.of(2026, 6, 30), "설비투자 증가가 과하다",
+                List.of("c1"), null, List.of(), new AnalysisRequest.CanvasSnapshot(5L, 12L, "2026년 2분기",
+                        List.of(Map.of("id", "c1", "type", "memo")), List.of()))).jobId())
+                .isEqualTo("job-4");
+        server.verify();
+    }
+
+    @Test
     void 미등록_작업의_501은_시작_실패로_알린다() {
         server.expect(requestTo(BASE + "/internal/v1/jobs/analysis"))
                 .andRespond(withStatus(HttpStatus.NOT_IMPLEMENTED).contentType(MediaType.APPLICATION_JSON)
