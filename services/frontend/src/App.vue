@@ -309,9 +309,17 @@ watch(() => cv.canvasId, () => {
   cv.setDocHighlight(null);
 });
 
-// 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조(#494)
+// 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조(#494, #524)
 let docHlTimer = 0;
 let docHlSeq = 0;
+watch(() => cv.docHighlight, (hl) => {
+  clearTimeout(docHlTimer);
+  if (!hl) return;
+  const seq = ++docHlSeq;
+  // 단위 로딩 완료(ready) 시점부터 4.5초 강조. 로딩 중(ready === false)엔 안전망 20초 뒤 해제
+  const ms = hl.ready === false ? 20_000 : 4500;
+  docHlTimer = window.setTimeout(() => { if (seq === docHlSeq) cv.setDocHighlight(null); }, ms);
+});
 function focusCite(raw: string, ctx?: CiteContext) {
   const c = stripCiteBrackets(raw);
   if (c.startsWith("dash:")) {
@@ -342,10 +350,12 @@ function focusCite(raw: string, ctx?: CiteContext) {
   if (id) {
     focusCard(id);
     if (parsedDoc && (parsedDoc.figureIdx !== undefined || parsedDoc.unitId)) {
-      const seq = ++docHlSeq;
-      cv.setDocHighlight({ cardId: id, figureIdx: parsedDoc.figureIdx, unitId: parsedDoc.unitId });
-      clearTimeout(docHlTimer);
-      docHlTimer = window.setTimeout(() => { if (seq === docHlSeq) cv.setDocHighlight(null); }, 4500);
+      cv.setDocHighlight({
+        cardId: id,
+        figureIdx: parsedDoc.figureIdx,
+        unitId: parsedDoc.unitId,
+        ready: !parsedDoc.unitId,
+      });
     }
   }
 }

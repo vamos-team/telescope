@@ -33,6 +33,34 @@ const bodyEl = ref<HTMLElement | null>(null);
 const BATCH = 8;
 let loadRun = 0;
 
+async function fetchSingleUnit(u: DocUnit, run = loadRun): Promise<boolean> {
+  const doc = d.value;
+  if (!doc) return false;
+  if (unitMap.value[u.unitId]) return true;
+  try {
+    const got = await api.docUnitText(doc, u.unitId);
+    if (run !== loadRun) return false;
+    unitMap.value = { ...unitMap.value, [u.unitId]: got };
+    if (unitErr.value[u.unitId]) {
+      const next = { ...unitErr.value };
+      delete next[u.unitId];
+      unitErr.value = next;
+    }
+    return true;
+  } catch {
+    if (run !== loadRun) return false;
+    unitErr.value = { ...unitErr.value, [u.unitId]: true };
+    return false;
+  }
+}
+
+async function retryUnit(u: DocUnit) {
+  const nextErr = { ...unitErr.value };
+  delete nextErr[u.unitId];
+  unitErr.value = nextErr;
+  await fetchSingleUnit(u, loadRun);
+}
+
 async function fetchRange(start: number, end: number, run = loadRun) {
   const doc = d.value;
   if (!doc) return;
@@ -42,24 +70,7 @@ async function fetchRange(start: number, end: number, run = loadRun) {
   for (let i = 0; i < slice.length; i += 4) {
     if (run !== loadRun) return;
     const chunk = slice.slice(i, i + 4);
-    await Promise.all(
-      chunk.map(async (u) => {
-        if (unitMap.value[u.unitId]) return;
-        try {
-          const got = await api.docUnitText(doc, u.unitId);
-          if (run !== loadRun) return;
-          unitMap.value = { ...unitMap.value, [u.unitId]: got };
-          if (unitErr.value[u.unitId]) {
-            const next = { ...unitErr.value };
-            delete next[u.unitId];
-            unitErr.value = next;
-          }
-        } catch {
-          if (run !== loadRun) return;
-          unitErr.value = { ...unitErr.value, [u.unitId]: true };
-        }
-      }),
-    );
+    await Promise.all(chunk.map((u) => fetchSingleUnit(u, run)));
   }
   if (run === loadRun) {
     loadedCount.value = Math.max(loadedCount.value, Math.min(end, units.value.length));
@@ -82,12 +93,18 @@ async function loadUnits() {
     if (!list.length) return;
     const uid = myHighlight.value?.unitId;
     const targetIdx = uid ? list.findIndex((u) => u.unitId === uid) : -1;
-    const initialEnd = Math.min(list.length, Math.max(BATCH, targetIdx >= 0 ? targetIdx + 2 : BATCH));
-    await fetchRange(0, initialEnd, run);
-    if (run === loadRun && targetIdx >= 0) {
+    if (targetIdx >= 0) {
+      // 뒤쪽 근거로 이동할 때는 대상 섹션을 최우선 로드하고 완료 시점에 강조 수명을 시작한다(#524)
+      await fetchSingleUnit(list[targetIdx], run);
+      if (run !== loadRun) return;
+      loadedCount.value = Math.max(loadedCount.value, targetIdx + 1);
       await nextTick();
       bodyEl.value?.querySelector(`[data-uid="${CSS.escape(list[targetIdx].unitId)}"]`)?.scrollIntoView({ block: "start" });
+      if (card.value) cv.markDocHighlightReady(card.value.id, list[targetIdx].unitId);
+      void fetchRange(0, Math.min(list.length, Math.max(BATCH, targetIdx + 2)), run);
+      return;
     }
+    await fetchRange(0, Math.min(list.length, BATCH), run);
   } catch {
     if (run !== loadRun) return;
     unitsSt.value = "error";
@@ -136,17 +153,21 @@ function openReportModal(unitId?: string) {
   cv.openDocReport(d.value.id, unitId);
 }
 
-// 근거 클릭 연동(#494): 해당 카드의 수치(f번호) 또는 단위(unitId)를 강조
+// 근거 클릭 연동(#494, #524): 대상 섹션을 최우선 로드하고 로딩 완료 시점에 강조 수명을 시작한다
 const myHighlight = computed(() => (card.value && cv.docHighlight?.cardId === card.value.id ? cv.docHighlight : null));
 async function scrollToHighlight() {
   const uid = myHighlight.value?.unitId;
   if (!uid || !units.value.length) return;
   const idx = units.value.findIndex((u) => u.unitId === uid);
   if (idx < 0) return;
-  const need = idx + 2;
-  if (need > loadedCount.value) await fetchRange(loadedCount.value, need, loadRun);
+  const run = loadRun;
+  await fetchSingleUnit(units.value[idx], run);
+  if (run !== loadRun) return;
+  loadedCount.value = Math.max(loadedCount.value, idx + 1);
   await nextTick();
   bodyEl.value?.querySelector(`[data-uid="${CSS.escape(uid)}"]`)?.scrollIntoView({ block: "start" });
+  if (card.value) cv.markDocHighlightReady(card.value.id, uid);
+  if (idx > 0) void fetchRange(0, Math.min(units.value.length, idx + 2), run);
 }
 watch(() => myHighlight.value?.unitId, () => { void scrollToHighlight(); });
 
@@ -180,11 +201,11 @@ async function openStatements() {
 
 <template>
   <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, report: hasSource }">
+  <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
     <SideHandles />
     <header class="drag-handle"><span class="kind" :data-kind="d.kind">{{ KIND_LABEL[d.kind] }}</span>
       <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small>{{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
-      <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal()">⤢</button>
+      <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal()"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div v-if="d.img" class="nimg"><img :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="($event.target as HTMLElement).remove()"><span>{{ d.publisher.slice(0, 1) }}</span></div>
 
@@ -213,7 +234,10 @@ async function openStatements() {
               <component :is="s.hasChapter ? 'h3' : 'h2'" v-if="s.section" class="docrep-sh">
                 {{ s.section }}
               </component>
-              <p v-if="s.error" class="cap">내용을 불러오지 못했습니다.</p>
+              <p v-if="s.error" class="cap">
+                내용을 불러오지 못했습니다.
+                <button type="button" class="docrep-link" @click="retryUnit(s.unit)">다시 시도</button>
+              </p>
               <ReportContent
                 v-else-if="s.data"
                 :text="s.data.text"
@@ -224,6 +248,11 @@ async function openStatements() {
               <p v-else class="cap">불러오는 중…</p>
             </section>
             <p v-if="loadingMore" class="cap">이어서 불러오는 중…</p>
+            <div v-else-if="loadedCount < units.length" class="docrep-loadmore">
+              <button type="button" class="docrep-link" @click="fetchRange(loadedCount, loadedCount + BATCH, loadRun)">
+                내용 더 불러오기 ({{ loadedCount }} / {{ units.length }})
+              </button>
+            </div>
           </template>
           <ReportContent v-else-if="summary" :text="summary" />
           <p v-else class="cap">표시할 보고서 내용이 없습니다.</p>
@@ -239,8 +268,8 @@ async function openStatements() {
     <p v-if="stmtErr" class="stmt-err">{{ stmtErr }}</p>
     <footer><span class="tags"><span v-for="t in d.tags" :key="t" class="tag">{{ api.analysis.tag_names[t] ?? t }}</span></span>
       <span class="factions">
-        <button v-if="rceptNo" type="button" class="nodrag stmt-btn" :disabled="stmtLoading" @click="openStatements">{{ stmtLoading ? "여는 중…" : "재무제표 보기" }}</button>
-        <a v-if="d.url" class="nodrag" :href="d.url" target="_blank" rel="noopener">출처 열기</a>
+        <button v-if="rceptNo" type="button" class="nodrag act-btn" :disabled="stmtLoading" @click="openStatements">{{ stmtLoading ? "여는 중…" : "재무제표 보기" }}</button>
+        <a v-if="d.url" class="nodrag act-btn" :href="d.url" target="_blank" rel="noopener">출처 열기</a>
         <span v-else-if="d.kind === 'internal' || d.uploaded">사내 보관</span>
       </span></footer>
     <CardMemo :id="card.id" :text="card.memo" />

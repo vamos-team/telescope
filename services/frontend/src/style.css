@@ -2020,20 +2020,22 @@ svg.dchart .hl-donut{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--t-strong
 .dpanel td.cited-cell{background:var(--primary-weak);color:var(--primary-text);font-weight:700;border-radius:4px}
 
 /* ================= #494/#524 IR·공시 문서 보고서 (에이전트 보고서 .aview .doc 디자인 통일) ================= */
-.card.doc.report{width:620px;min-width:420px}
-.card.doc footer .factions{flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.card.doc.doc-report{width:620px;min-width:420px}
+.card.doc>header>button.docrep-expand svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.card.doc footer .factions{flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.card.doc footer a.act-btn{color:var(--t);font-weight:600;text-decoration:none}
+.card.doc footer a.act-btn:hover{color:var(--t-strong)}
 .card.doc table.g tr.hl td{background:var(--yel-weak);color:var(--t-strong);font-weight:700}
 
 /* 보고서 원본 창 (DocOverlay — .aview .rep / .aview .doc 단일 연속 문서 레이아웃) */
 .docrep-overlay{width:min(960px,calc(100vw - 32px));height:88vh}
 .docrep-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--surface)}
 .docrep-bar-l,.docrep-bar-r{display:inline-flex;align-items:center;gap:8px}
-.docrep-ext{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:var(--r-sm);background:var(--primary-weak);color:var(--primary-text);font-size:12.5px;font-weight:700;text-decoration:none;white-space:nowrap}
-.docrep-ext:hover{background:color-mix(in srgb,var(--primary) 16%,transparent)}
+.docrep-ext{height:30px;padding:0 12px;font-size:12.5px}
 .docrep-bar .x{width:34px;height:34px;border-radius:var(--r-md);color:var(--t-cap);font-size:16px}
 .docrep-bar .x:hover{background:var(--hover);color:var(--t-strong)}
 .docrep-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:none;padding:36px 40px 88px;background:var(--surface)}
-.docrep-card-scroll{height:520px;min-height:240px;max-height:76vh;overflow:auto;resize:both;padding:24px 28px 36px;border-top:1px solid var(--line);background:var(--surface);cursor:auto;user-select:text}
+.docrep-card-scroll{width:100%;height:520px;min-height:240px;max-height:76vh;overflow-y:auto;overflow-x:hidden;resize:vertical;padding:24px 28px 36px;border-top:1px solid var(--line);background:var(--surface);cursor:auto;user-select:text}
 
 /* 에이전트 보고서(.aview .doc) 동일 타이포그래피 · 표 · 여백 */
 .docrep-doc{min-width:0;width:100%;max-width:780px;margin:0 auto;color:var(--t)}
@@ -2045,9 +2047,12 @@ svg.dchart .hl-donut{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--t-strong
 .docrep-doc h3{font-size:16px;margin:24px 0 8px;color:var(--t-strong);line-height:1.45}
 .docrep-doc h4{font-size:14.5px;margin:16px 0 6px;color:var(--t-strong);line-height:1.45}
 .docrep-doc .docrep-section:first-of-type>h2:first-child{margin-top:28px}
-.docrep-doc .docrep-p{margin:0 0 12px;line-height:1.8;font-size:15px;word-break:keep-all;overflow-wrap:break-word}
+.docrep-doc .docrep-p{margin:0 0 12px;line-height:1.8;font-size:15px;word-break:normal;overflow-wrap:anywhere}
 .docrep-doc .docrep-p strong,.docrep-doc .docrep-list strong,.docrep-doc .docrep-note strong{color:var(--t-strong);font-weight:700}
-.docrep-doc .docrep-list{margin:0 0 14px;padding-left:20px;display:grid;gap:5px;font-size:14.5px;line-height:1.75}
+.docrep-doc .docrep-list{list-style:none;margin:0 0 14px;padding-left:0;display:grid;gap:5px;font-size:14.5px;line-height:1.75}
+.docrep-doc .docrep-list li{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:baseline}
+.docrep-doc .docrep-list-mk{color:var(--t-sub);font-variant-numeric:tabular-nums;min-width:16px}
+.docrep-doc .docrep-list-tx{min-width:0;overflow-wrap:anywhere}
 .docrep-doc .docrep-code{padding:1px 5px;border-radius:4px;background:var(--chip-bg);color:var(--t-strong);font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
 .docrep-doc .docrep-hr{border:0;border-top:1px solid var(--line);margin:20px 0}
 .docrep-doc .cap{color:var(--t-cap);font-size:12.5px;margin:4px 0 10px}

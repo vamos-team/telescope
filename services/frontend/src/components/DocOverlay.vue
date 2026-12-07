@@ -243,7 +243,7 @@ onBeforeUnmount(() => {
           <CompanyTag :company="doc.company" />
         </div>
         <div class="docrep-bar-r">
-          <a v-if="doc.url" class="docrep-ext" :href="doc.url" target="_blank" rel="noopener">출처 열기</a>
+          <a v-if="doc.url" class="act-btn docrep-ext" :href="doc.url" target="_blank" rel="noopener">출처 열기</a>
           <button ref="closeBtnRef" type="button" class="x" aria-label="닫기" title="닫기" @click="close">✕</button>
         </div>
       </div>
