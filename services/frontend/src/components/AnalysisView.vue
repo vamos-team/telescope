@@ -13,9 +13,15 @@ import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, wa
 import { normalizeReview } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
 
+export interface CiteContext {
+  analysisId: number | null;
+  asOfDate: string | null;
+  quarter: string | null;
+}
+
 // run: 헤더 분석하기(n 누른 횟수, userInput 검토 기준), flag: 캔버스 지적 라벨에서 넘어옴
 const props = defineProps<{ run: { n: number; userInput: string }; flag: { id: string; n: number } | null }>();
-const emit = defineEmits<{ cite: [c: string]; card: [id: string] }>();
+const emit = defineEmits<{ cite: [c: string, ctx: CiteContext]; card: [id: string] }>();
 const cv = useCanvas();
 const A = api.analysis;
 const PREDICTION_URL: string | undefined = import.meta.env.VITE_PREDICTION_URL;  // 로컬 예측 브리지
@@ -33,6 +39,15 @@ const cur = computed<Session | null>(() => cv.analyses.find((s) => s.id === curI
 const rv = computed(() => doing.value ? live.value.review : cur.value?.review ?? null);
 const qs = computed(() => doing.value ? live.value.questions : cur.value?.questions ?? null);
 const ev = computed(() => cur.value?.eval ?? null);
+function openCite(c: string) {
+  const sid = cur.value?.serverId;
+  const analysisId = sid && /^[1-9]\d*$/.test(sid) ? Number(sid) : null;
+  emit("cite", c, {
+    analysisId,
+    asOfDate: cur.value?.asOfDate ?? null,
+    quarter: cur.value?.quarter ?? cv.pageQuarter ?? null,
+  });
+}
 // 세션 = 처음 분석과 그 업데이트 버전들(base로 묶음). 결과는 고치지 않고 버전으로 쌓는다. 목록은 최근에 바뀐 세션이 위
 const lineOf = (s: Session) => s.base ?? s.id;
 const lines = computed(() => { const m = new Map<string, Session[]>();
@@ -99,6 +114,7 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
       const s: Session = {
         id: "a" + String(res.id),
         serverId: String(res.id),
+        asOfDate: res.asOfDate,
         base: target ? lineOf(target) : undefined,
         at: res.createdAt || new Date().toISOString(),
         sig,
@@ -420,7 +436,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <div class="blk"><div class="lab">근거별 평가</div>
                   <div v-if="c.evidence.length" class="evl">
                     <div v-for="e in c.evidence" :key="e.cite"><span class="el"><b>{{ e.label }}</b><small :class="{ okf: e.ok }">{{ e.fit ?? "" }}</small></span>
-                      <span><span class="tag">{{ e.source }}</span><button class="cite" @click="emit('cite', e.cite)">{{ e.cite }}</button></span></div></div>
+                      <span><span class="tag">{{ e.source }}</span><button class="cite" @click="openCite(e.cite)">{{ e.cite }}</button></span></div></div>
                   <p v-else class="none">캔버스에 이 주장을 받칠 근거가 없어요</p></div>
                 <div v-if="c.need" class="aip"><div class="ai-lab">{{ c.verdict === "부족" ? "부족한 근거" : "보완하면 좋을 근거" }} · AI 판단</div><p>{{ c.need }}</p></div>
               </section>
@@ -430,7 +446,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <section v-for="i in rv.insights" :key="i.id" class="ins">
                 <h3>{{ i.title }}</h3>
                 <div class="blk"><div class="lab">사실 <span class="tag">공시</span><span class="tag">계산</span></div>
-                  <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <button v-if="f.cite" class="cite" @click="emit('cite', f.cite)">{{ f.cite }}</button></li></ul></div>
+                  <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <button v-if="f.cite" class="cite" @click="openCite(f.cite)">{{ f.cite }}</button></li></ul></div>
                 <div v-if="i.ai" class="aip"><div class="ai-lab">AI 해석</div><p>{{ i.ai }}</p>
                   <div v-if="i.news.length" class="srcs"><template v-for="n in i.news" :key="n"><a v-if="newsOf(n)" :href="newsOf(n)!.url || undefined" target="_blank" rel="noopener">{{ newsOf(n)!.publisher }} · {{ docTitle(newsOf(n)!) }}</a></template></div></div>
               </section>
@@ -463,7 +479,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <div class="tbl"><table><thead><tr><th>항목</th><th>기준 분기</th><th class="n">공시 값 (십억원)</th><th>근거</th></tr></thead>
                   <tbody><tr v-for="a in cur.assume" :key="`${a.tag}-${a.cite}`"><td>{{ a.name }}</td><td>{{ a.period }}</td>
                     <td class="n">{{ fmtNum(a.value) }}</td>
-                    <td><button class="cite" @click="emit('cite', a.cite)">{{ a.cite }}</button></td></tr></tbody></table></div>
+                    <td><button class="cite" @click="openCite(a.cite)">{{ a.cite }}</button></td></tr></tbody></table></div>
               </template>
 
               <!-- 쟁점별 본문과 cite 링크 -->
@@ -473,7 +489,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                   <h3>{{ sec.heading }}</h3>
                   <p>{{ sec.body }}</p>
                   <div v-if="sec.cite.length" class="blk"><div class="lab">근거</div>
-                    <p><button v-for="c in sec.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p></div>
+                    <p><button v-for="c in sec.cite" :key="c" class="cite" @click="openCite(c)">{{ c }}</button></p></div>
                 </section>
               </template>
 
@@ -485,7 +501,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <div class="qt">{{ q.q }}</div>
                 <div v-if="q.why" class="blk"><div class="lab">애널리스트 관점</div><p>{{ q.why }}</p></div>
                 <div class="blk"><div class="lab">미리 준비할 근거</div>
-                  <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="emit('cite', c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
+                  <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="openCite(c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
               </div>
 
               <!-- 미반영 입력 안내 각주 (내부 신호·기술 경고는 기본 화면에서 숨김) -->

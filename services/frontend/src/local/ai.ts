@@ -26,7 +26,7 @@ export type Evaluation = ReturnType<typeof evaluate>;
 // base: 업데이트로 만든 버전이면 처음 세션의 ID (같은 세션의 버전끼리 묶음). 결과는 고치지 않고 버전으로 쌓는다
 // by: 분석을 만든 사람(서버 모드, 캔버스 권한자 모두 보므로 표시). 브라우저에서 만든 세션은 없음
 // userInput: 이번 실행의 검토 기준(서버 분석 모드, #220). 비웠거나 로컬 목업이면 없음
-export interface Session { id: string; serverId?: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review;
+export interface Session { id: string; serverId?: string; asOfDate?: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review;
   report?: AnalystReport; questions: Question[] | null; assume: Assumption[]; eval: Evaluation | null; missingInputs?: string[]; by?: string; userInput?: string }
 
 const DEMO_QUARTER = quarterIndex("1Q26");

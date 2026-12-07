@@ -75,6 +75,7 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
   return {
     id: "a" + String(d.id),
     serverId: String(d.id),
+    asOfDate: d.asOfDate,
     base: local?.base,
     at: d.createdAt,
     sig: local?.sig ?? (sameCanvas ? ctx.sig : `server:${d.canvasLastSeq}`),
