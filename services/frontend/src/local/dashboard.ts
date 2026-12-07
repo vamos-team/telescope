@@ -320,14 +320,19 @@ export function specToChart(spec: ChartSpec): Chart {
   }
 }
 
+export function specTitle(spec: ChartSpec): string {
+  const range = spec.labels.length > 1
+    ? ` (${quarterLabel(spec.labels[0])}–${quarterLabel(spec.labels[spec.labels.length - 1])})`
+    : spec.labels.length ? ` (${quarterLabel(spec.labels[0])})` : "";
+  return spec.title + range;
+}
+
 /** 서버 모드 9종 패널: 제목·기준·차트를 받은 스펙으로 바꾼다. 받기 전·실패하면 빈 차트(로컬 계산으로 되돌아가지 않음) */
 function specPanel(local: Panel): Panel {
   const spec = () => { const x = specOf(local.id); return typeof x === "object" ? x : undefined; };
-  const range = (sp: ChartSpec) => sp.labels.length > 1 ? ` (${quarterLabel(sp.labels[0])}–${quarterLabel(sp.labels[sp.labels.length - 1])})`
-    : sp.labels.length ? ` (${quarterLabel(sp.labels[0])})` : "";
   return {
     ...local,
-    get title() { const sp = spec(); return sp ? sp.title + range(sp) : local.title; },
+    get title() { const sp = spec(); return sp ? specTitle(sp) : local.title; },
     get sub() { return spec()?.subtitle ?? local.sub; },
     chart: () => { const sp = spec(); return sp ? specToChart(sp) : { type: "bars", labels: [], series: [] }; },
     state: () => { const x = specOf(local.id); return x === "loading" || x === "error" ? x : x ? undefined : "loading"; },
@@ -1033,11 +1038,33 @@ export function matchDashEvidencePair<
 // 인용 ID = 패널#행@열. 카드 이동은 패널만 봄, 같은 행의 다른 열(값 · 증감)을 구분
 // 열은 번호가 아니라 열 머리(기간 라벨, 예 2025 · 2025Q3)로 적는다. 화면(최신 스펙)과 agent(기준 시점으로 거른 스펙)의 열 순서가 달라도 같은 기간을 가리키게
 export const dashCite = (id: string, row: string, period: string) => `dash:${id}#${encodeURIComponent(row)}@${period}`;
+export interface ParsedDashCite { panel: string; row: string | null; period: string | null }
+/** 대시보드 인용 문자열을 파싱한다. 최신 패널 표를 조회하지 않으므로 삭제된 카드나 분석 당시 스펙에도 안전하다 */
+export function parseDashCite(cite: string): ParsedDashCite | null {
+  const raw = cite.trim().replace(/^\[|\]$/g, "");
+  if (!raw.startsWith("dash:")) return null;
+  const body = raw.slice(5);
+  if (!body) return null;
+  const hashIdx = body.indexOf("#");
+  if (hashIdx < 0) return { panel: body, row: null, period: null };
+  const panel = body.slice(0, hashIdx);
+  if (!panel) return null;
+  const rest = body.slice(hashIdx + 1);
+  const atIdx = rest.lastIndexOf("@");
+  const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+  if (atIdx < 0) {
+    const row = decode(rest);
+    return { panel, row: row || null, period: null };
+  }
+  const row = decode(rest.slice(0, atIdx));
+  const period = rest.slice(atIdx + 1);
+  return { panel, row: row || null, period: period || null };
+}
 /** 인용 → 지금 패널 표의 칸. 기간 라벨이 표에 없거나 예전 숫자 인용(@0)이면 col은 null(패널만 연다) */
 export function dashCiteCell(cite: string): { panel: string; row: string; col: number | null } | null {
-  const m = /^dash:([^#]+)#([^@]*)@(.+)$/.exec(cite.replace(/^\[|\]$/g, ""));
-  if (!m) return null;
-  const [, panel, rawRow, period] = m, row = decodeURIComponent(rawRow), p = panelOf(panel);
+  const parsed = parseDashCite(cite);
+  if (!parsed || parsed.row === null || parsed.period === null) return null;
+  const { panel, row, period } = parsed, p = panelOf(panel);
   if (!p) return { panel, row, col: null };
   const t = tableOf(p), i = t.cols.indexOf(period);
   return { panel, row, col: i >= 0 && t.rows.some((r) => r.n === row) ? i : null };

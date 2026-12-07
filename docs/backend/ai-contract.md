@@ -418,7 +418,9 @@ backend                                   ai
 - 읽기 연결(#266): research가 조회 순간의 활성 판 `{ id, duckdbPath }`를 retrieval에 전달한다. `duckdbPath`는 업로드가 끝난 S3 키이며 retrieval이 같은 버킷에서 내려받아 읽기 전용으로 연다. 화면용 HTTP 계약·오류 변환은 [공시·재무 조회](filing.md)를 따른다. 분석의 기준 시점·허용 문서 계약(2.14)은 별도로 유지한다.
 - 열린 것: 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
 
-### 2.14 분석·예측 호출 계약 (#216) — 초안 v0.1, ai 확인 대기
+### 2.14 분석·예측 호출 계약 (#216) — 구현됨 (공용 문서 근거는 아직)
+
+> **구현 범위:** 요청·결과 봉투, 결과 확인, 근거 범위·발행일 검증은 구현됐다. 다만 지금 검토 Agent는 허용 문서 중 **공용 문서(공시·IR) 카드를 `PUBLIC_DOC_NOT_SUPPORTED`로 건너뛰고**(`services/agent/analysis/retrieval.py`), 문서 조각 검색은 빈 결과를 주는 `no_search`로 등록돼 있다(`analysis/register.py`). 그래서 공용 문서는 허용 문서로 넘어가도 아직 분석 근거로 쓰이지 않는다. 연결은 #450에서 한다.
 
 담당: `libs/job-shell`(작업 종류·경로·요청·결과 봉투)과 research(무엇을 보내고 어떻게 검증·저장할지)는 **backend**가 정한다. 파이프라인 함수 안쪽(분석·예측 로직, LLM, 근거 찾기)은 **ai**다. 그래서 이 절은 backend가 정하고 ai에는 "이 모양으로 만들 수 있는지"만 확인받는다(2026-11-30).
 
@@ -557,9 +559,9 @@ backend                                   ai
 | `libs/job-shell` `AllowedDocument`, research `AllowedDocument` | `documentId`(필수) 추가 — **반영**. ai 설계 PR #264 G2·K3 | #216 |
 | `libs/job-shell` 실제 모드 등록 | 등록된 자료 준비·검토·질문 생성의 반환 모양 확인(`jobs/results.py`) — **반영**. 2.15 | #216 |
 
-### 2.15 파이프라인과 등록은 ai, 그 앞뒤 연결은 backend (#216) — 초안, ai 확인 대기
+### 2.15 파이프라인과 등록은 ai, 그 앞뒤 연결은 backend (#216) — 구현됨
 
-담당 구분: 사용자 결정(2026-11-30). ai 담당과 합의한 뒤 "초안"을 지운다.
+담당 구분: 사용자 결정(2026-11-30). 질문 생성(#284)과 분석(#428)이 이 방식으로 구현됐다.
 
 #### 담당 결정
 
@@ -586,7 +588,7 @@ def register(registry: PipelineRegistry) -> None:
     registry.register(JobType.PREDICTION, generate_questions)
 ```
 
-#### 파이프라인 함수 입출력 (초안)
+#### 파이프라인 함수 입출력
 
 파이프라인 함수는 지금과 같은 `(ctx, payload) -> dict` 모양이다. `ctx`는 `JobContext`(기준 시점, 허용 문서 ID, 데이터 판·임베딩 모델, 공용 문서 내용 버전, 읽기 전용)이고 `payload`는 작업별 요청에서 기준 시점을 뺀 나머지다(`jobs/pipeline.py`). 실패 사유를 사용자에게 보이려면 `PipelineError`를 던진다.
 
@@ -605,7 +607,7 @@ def register(registry: PipelineRegistry) -> None:
 
 #### 열린 것
 
-- 서비스별 등록 함수 위치(`PIPELINE_ENTRYPOINT` 값)와 파이프라인 함수 이름
+- 자료 준비의 등록 함수 위치(ingestion-worker). agent는 `prediction.register:register`로 정해졌다(#428)
 - 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번, PR #264 5.2에서 "만들 수 있다"로 답함)
 - 각 함수가 필요한 의존성(torch, 임베더, LLM 키 등)을 어느 서비스 이미지에 넣을지(infra와 함께)
 
@@ -621,10 +623,11 @@ def register(registry: PipelineRegistry) -> None:
 | 결과를 "언제" 대상 도메인에 저장하는지(`getJob`과 결과 저장의 관계) | 2.7 | 지금 `getJob`은 `Job.status`만 동기화. 저장 성공 후에만 종료 확정하도록 재구성 필요 |
 | ~~`PredictionRequest`에 `allowedDocumentVersionIds` 추가 여부~~ | 2.9, 2.14 | 2.14에서 추가로 정함(#216) |
 | ~~허용 목록 밖 근거를 걸러낼 때 분석 전체 실패 여부~~ | 2.9, 2.14 | 2.14 C6: 그 근거만 뺌(#216) |
-| 분석·예측 결과 모양을 파이프라인이 만들 수 있는지 | 2.14 | ai 확인 대기 |
-| 파이프라인과 등록은 ai, 앞뒤 연결은 backend로 나누는 것과 파이프라인 함수 입출력·등록 위치 | 2.15 | ai 확인 대기(#216) |
-| retrieval의 기준 시점 필터, 근거별 발행일 | 2.14 C9 | ai 확인 대기 |
-| ai/server K8s 매니페스트와 S3 읽기 권한(IRSA) 구성 | 2.11 | infra 담당 영역과 협의 |
+| ~~분석·예측 결과 모양을 파이프라인이 만들 수 있는지~~ | 2.14 | 구현됨(#284, #428) |
+| ~~파이프라인과 등록은 ai, 앞뒤 연결은 backend로 나누는 것과 파이프라인 함수 입출력, agent 등록 위치~~ | 2.15 | 구현됨(#284, #428) |
+| 자료 준비의 등록 함수 위치(ingestion-worker) | 2.15 | 열린 것. 배포된 ingestion-worker는 자료 준비가 가짜 모드다 |
+| ~~retrieval의 기준 시점 필터~~ | 2.14 C9 | 구현됨(#300) |
+| ~~K8s 매니페스트~~ | 2.11 | 배포됨(`infra/k8s/agent.yaml`, `ingestion-worker.yaml`) |
 | 파이프라인 호출 방식(HTTP 최종 확정) | 2.12 | ai 담당자 합의 필요 |
 | 재무 데이터 적재·예측 평가가 이 폴링 패턴을 그대로 쓸지 | 2.4 | 작업별 이슈(datasync, prediction)에서 결정 |
 
