@@ -216,19 +216,12 @@ def expand(
                 used_card_ids.append(cid)
         elif kind in ("compare", "chart"):
             src_ids = [s for s in card.get("sources") or [] if isinstance(s, str)]
-            any_ok = False
-            missing = False
-            for sid in src_ids:
-                src_card = by_id.get(sid)
-                if src_card is None or src_card.get("kind") != "table":
-                    missing = True
-                    continue
-                if expand_table(src_card, cid, is_expanded_source=True):
-                    any_ok = True
-            if not src_ids or (missing and not any_ok):
+            src_cards = [by_id.get(sid) for sid in src_ids]
+            # 원본이 하나라도 사라졌으면 비교 카드를 쓰지 않는다. 남은 회사만으로 비교 카드를 펼치면 빠진 쪽을 알 수 없다
+            if not src_cards or any(c is None or c.get("kind") != "table" for c in src_cards):
                 skipped.append({"cardId": cid, "reason": "SOURCE_MISSING"})
                 continue
-            if any_ok:
+            if any([expand_table(c, cid, is_expanded_source=True) for c in src_cards]):
                 used_card_ids.append(cid)
         elif kind == "doc":
             doc = allowed.get(card.get("docId"))

@@ -647,3 +647,19 @@ def test_edited_values_keep_raw_for_change_and_conflict():
                          sources=_sources(cells_by_table=cells), llm=fake_llm)
     assert f"[{SKT}#r1c0]" not in captured["cites"]
     assert any("다른 값으로 고친 셀" in w for w in result["meta"]["warnings"])
+
+
+def test_compare_card_with_missing_source_is_skipped_entirely():
+    """#4820471440 비교 카드의 원본 표 중 하나라도 사라졌으면 남은 원본도 펼치지 않고 SOURCE_MISSING으로 건너뛴다."""
+    cards = [{"id": "t-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]},
+             {"id": "cmp", "kind": "compare", "sources": ["t-skt", "t-gone"], "memo": "두 회사 비교"}]
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen["lines"] = _evidence(messages)["lines"]
+        return _draft(statement="SKT 감가상각비가 줄었다", gaps=["비교할 원본 표가 없다"])
+
+    result = build_claim(_ctx(), _payload(selected=["cmp"], cards=cards), sources=_sources(), llm=fake_llm)
+    assert seen["lines"] == []
+    assert result["meta"]["skippedCards"] == [{"cardId": "cmp", "reason": "SOURCE_MISSING"}]
+    assert result["meta"]["expandedSourceCardIds"] == []
