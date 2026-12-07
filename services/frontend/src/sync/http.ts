@@ -54,10 +54,8 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
     // 토큰을 붙여 보낸 요청이 강퇴(A009, #517)나 인증 실패(401: 만료 A003 · 무효 A002, #546)로 거절되면 로그아웃한다.
     // 로그인 응답은 토큰이 없어 해당 없다. 그 사이 새로 받은 토큰이면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다
     const code = json?.error?.code;
-    if (token && accessToken() === token) {
-      if (code === "A009") authLostHandler?.("removed");
-      else if (res.status === 401 && code !== "A001") authLostHandler?.("expired");
-    }
+    if (code === "A009") notifyAuthLost(token, "removed");
+    else if (res.status === 401 && code !== "A001") notifyAuthLost(token, "expired");
     throw new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
   }
   return json?.data as T;
@@ -68,6 +66,17 @@ export type AuthLostReason = "removed" | "expired";
 let authLostHandler: ((reason: AuthLostReason) => void) | null = null;
 /** 사용 중에 로그인이 끊기면 부를 함수를 건다(스토어가 로그아웃하고 로그인 화면에 안내를 띄움). 하나만 걸린다 */
 export function onAuthLost(handler: ((reason: AuthLostReason) => void) | null) { authLostHandler = handler; }
+
+/**
+ * 보낸 토큰이 인증 오류로 거절됐다고 알린다(HTTP · 실시간 연결 공통, #546).
+ * 그 사이 로그아웃했거나 새로 로그인해 토큰이 바뀌었으면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다.
+ * @returns 지금 토큰이 거절된 것이면 true(실시간 연결은 다시 붙지 않는다)
+ */
+export function notifyAuthLost(sentToken: string | null, reason: AuthLostReason): boolean {
+  if (!sentToken || accessToken() !== sentToken) return false;
+  authLostHandler?.(reason);
+  return true;
+}
 
 // ---------- 인증 (docs/backend/api-spec.md 3장) ----------
 /** 로그인한 사용자. `id`는 서버 숫자 ID, 사번은 `employeeNo`. */
