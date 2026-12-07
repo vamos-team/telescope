@@ -314,20 +314,25 @@
 
 - 위치(`move_card`)와 글은 다른 필드라 서로 덮어쓰지 않는다. 한 사람이 카드를 옮기는 동안 다른 사람이 같은 카드의 메모를 고쳐도 둘 다 남는다.
 - 위치는 나중에 저장된 값이 이긴다.
-- 여러 사람이 고칠 수 있는 글은 세 가지이고, 글마다 버전을 따로 둔다. 바뀔 때마다 1씩 오른다.
+- 여러 사람이 고칠 수 있는 글은 네 가지이고, 글마다 버전을 따로 둔다. 바뀔 때마다 1씩 오른다.
 
   | 글 | 이벤트 | 버전 필드 (캔버스 열기 응답) |
   |---|---|---|
   | 메모 카드 본문 | `edit_memo` (`cardId`, `text`, `baseVersion`) | 카드의 `textVersion` |
   | 카드 메모 (메모 카드 외 모든 카드) | `set_card_memo` (`cardId`, `text`, `baseVersion`) | 카드의 `memoVersion` |
   | 선 메모 | `set_link_memo` (`linkId`, `text`, `baseVersion`) | 연결의 `memoVersion` (마지막으로 고친 사람 `memoBy`) |
+  | 주장 카드 문장 (#498) | `edit_claim` (`cardId`, `statement`, `baseVersion`) | 카드의 `textVersion` |
 
-- 세 이벤트는 고치기 시작한 시점의 버전을 `baseVersion`으로 보낸다. 현재 버전과 다르면 묶음 전체를 `409 K003`으로 거절하고,
-  `data`에 현재 글 `{ targetId, field, text, version }`(`field`는 `text` 또는 `memo`)을 담는다.
+- 네 이벤트는 고치기 시작한 시점의 버전을 `baseVersion`으로 보낸다. 현재 버전과 다르면 묶음 전체를 `409 K003`으로 거절하고,
+  `data`에 현재 글 `{ targetId, field, text, version }`(`field`는 `text`, `statement`(주장 카드 문장) 또는 `memo`)을 담는다.
   화면은 최신 글을 보여 주고 다시 고치게 하며, 나머지 이벤트는 새 `requestId`로 다시 보낸다.
 - 새로 만든 메모 카드(`add_memo`)의 본문 버전은 1이다. 성공 응답의 `textVersions`로 새 버전을 알려 준다. 작성자는 토큰의 사용자다(화면이 보낸 `author`는 쓰지 않는다).
 - 비교 카드와 시각화 카드는 `create_compare`(`cardId`, `sources`, `view?`, `x`, `y`)로 만든다. `view`는 `compare`(기본) 또는 `chart`다. 시각화를 비교 카드에 합친 뒤(#313, `docs/frontend/canvas-cards.md` D35) 화면은 `chart`를 보내지 않는다. `chart`는 예전 저장본 호환용으로만 받는다.
   둘 다 원본 표 카드 목록(`sources`)을 갖는다. 비교 카드를 지워도 시각화 카드는 남고, 원본 표를 지우면 두 카드의 `sources`에서 빠진다.
+- **주장 카드 [현재] (#498)**: `add_claim`(`cardId`, `claimRunId`, `statement`, `x`, `y`)으로 만든다. `claimRunId`는 research 주장 실행 ID(7.7, 양의 정수), `statement`는 그 결과의 주장 문장이다. 앞뒤 공백을 빼고 1~500자여야 하고 어기면 `400 C001`. 새 카드의 문장 버전은 1이다.
+  - 캔버스 열기 · 분석용 상태 응답의 카드: `{ kind: "claim", claimRunId, statement, textVersion, edited, memo, memoVersion, memoBy, … }`. 뒷받침 · 반대 근거 · 빈 곳 · 단락은 카드에 없고 `GET /api/v1/claims/{claimRunId}`로 읽는다.
+  - 문장은 편집 권한이 있으면 누구나 `edit_claim`으로 고친다(메모와 달리 작성자 제한 없음). 고치면 `edited`가 `true`가 되어 화면이 "수정됨"을 보인다. 근거 목록은 처음 결과 그대로다.
+  - canvas는 `claimRunId`가 이 캔버스의 실행인지 확인하지 않는다. research가 결과를 그 실행의 캔버스 권한으로만 보여 주므로, 다른 캔버스의 실행 ID를 넣어도 문장 말고는 볼 수 없다(`canvas.md` D29).
 - 연결(`add_link`)은 `linkId`, `source`, `target`만 받는다. 관계 종류(`rel`)는 저장하지 않고 분석에서 판단한다. 예전 화면이 보낸 `rel`은 무시한다.
 - 계정 대응(`confirm_mapping`)의 `accepted`는 `true`(확정)·`false`(거부)·`null`(취소)이다. 취소는 그 개념·회사의 대응 기록을 지운다. ✗ 거부를 없앤 뒤(#313, `docs/frontend/canvas-cards.md` D34) 화면은 `false`를 보내지 않고 예전 거부 기록을 쓰지 않는다. `false`는 예전 저장본 호환용으로만 받는다.
 - #123에서 이름을 바꿨다(`add_prompt`·`edit_prompt`·`set_card_prompt`·`set_link_prompt` → `*_memo`, 카드 종류 `prompt` → `memo`). `add_chart`, `set_link`는 없앴고, 옛 이름은 `400 C001`로 거절한다.

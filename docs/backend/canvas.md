@@ -41,6 +41,7 @@
 | `dash` | `panel` | `memo` |
 | `chart` | `sources`(원본 표 카드 ID) | `memo` |
 | `memo` | — | `text` (메모 카드 본문) |
+| `claim` (#498) | `claimRunId`(research 주장 실행 ID), `edited`(문장을 고쳤는지) | `text` (주장 문장, 응답에서는 `statement`), `memo` |
 
 ## 3. 이벤트 묶음 처리 순서 (`CanvasEventService.apply`)
 
@@ -84,7 +85,7 @@
   A: "… 추이와 CapEx 비교" 저장 → 버전 4
   B: (버전 3을 보고 고침) "… 추이 확인, 출처 표기" 저장 → A의 "CapEx 비교"가 사라짐
   ```
-- **대상**: 동시에 고칠 수 있는 글 3가지 — 메모 카드 본문(`edit_memo`), 카드 메모(`set_card_memo`), 선 메모(`set_link_memo`). (#123 전 이름은 `*_prompt`) 글마다 버전을 따로 둔다.
+- **대상**: 동시에 고칠 수 있는 글 4가지 — 메모 카드 본문(`edit_memo`), 카드 메모(`set_card_memo`), 선 메모(`set_link_memo`), 주장 카드 문장(`edit_claim`, #498). (#123 전 이름은 `*_prompt`) 글마다 버전을 따로 둔다.
 - **선택지**
 
   | 방식 | 장점 | 단점 |
@@ -173,7 +174,7 @@
 | 층 | 이벤트 |
 |---|---|
 | `L1_sources` | `add_card`, `add_doc`, `add_dash`, `remove_card` |
-| `L2_workspace` | `add_memo`, `edit_memo`, `set_card_memo`, `set_link_memo`, `add_rows`, `remove_row`, `create_compare`, `add_link`, `remove_link` |
+| `L2_workspace` | `add_memo`, `edit_memo`, `set_card_memo`, `set_link_memo`, `add_rows`, `remove_row`, `create_compare`, `add_link`, `remove_link`, `add_claim`, `edit_claim` |
 | `L3_edits` | `edit_cell`, `revert_card`, `select_period`, `sort_card`, `confirm_mapping` |
 | 영향 없음 | `move_card` |
 
@@ -319,6 +320,22 @@ backend를 화면 규약(`docs/frontend/api-spec.md` 3.5·3.6)에 맞췄다. 바
 
 - `CanvasEventServiceTest`: 이름 바뀐 이벤트 전체, 선 메모 작성자(고친 사람·지우면 비움), `rel` 무시, 메모 카드 종류와 카드 메모 거절, `view: chart` 생성(없는 원본 빼기, 잘못된 `view` 거절), 비교 카드 삭제 뒤 시각화 유지·원본 표 삭제 시 `sources`에서 제외, 옛 이벤트 이름 거절, 대응 취소
 - `CanvasMemoMigrationTest`: 임시 스키마를 V11까지 올려 예전 모양의 카드·연결·이벤트를 넣고 V12를 적용 → 카드 종류·칼럼 이름·시각화 `sources`·`rel` 삭제·`memo_by`·이벤트 이름(칼럼과 `payload` 모두) 확인
+
+#### D29. 주장 카드(`claim`, #498)
+
+설계는 `docs/ai/agent-claim.md` 8.1. research가 만든 주장(`api-spec.md` 7.7)을 캔버스에 카드로 놓는다.
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 문장을 어디에 둘지 | (a) `props.statement` (b) 메모 카드처럼 `text` 컬럼 | **(b)** — 여러 사람이 고칠 수 있는 글이라 버전 비교(409 `K003`)와 `textVersions` 응답을 그대로 쓴다. 응답에서는 `statement`로 보인다 | (a): 버전 없이 나중 저장이 덮어쓴다 |
+| 누가 고칠지 | (a) 만든 사람만(메모와 같게) (b) 편집 권한이 있으면 누구나 | **(b)** — 주장은 캔버스에서 함께 다듬는 결과물이고, 설계(8.1)가 "사용자가 고칠 수 있다"로 정했다. 동시 수정은 버전 비교로 막는다 | (a): 만든 사람이 없으면 아무도 문장을 못 고친다 |
+| "수정됨" 표시 | (a) 처음 문장을 저장해 비교 (b) `edited` 플래그 | **(b)** — 처음 문장은 research 결과(`claim.statement`)에 남아 있어 canvas에 두 번 둘 필요가 없다 | (a): 같은 문장을 두 곳에 둔다 |
+| `claimRunId` 확인 | (a) canvas가 research에 물어 이 캔버스의 실행인지 확인 (b) 확인하지 않음 | **(b)** — research가 결과를 실행의 캔버스 권한으로만 보여 주므로 다른 캔버스 실행 ID를 넣어도 새는 것이 없다. canvas → research 호출을 새로 만들지 않는다 | (a): 이벤트 저장이 research 장애에 묶인다 |
+| 문장 길이 | — | 앞뒤 공백 제거 뒤 1~500자. 검토가 판정할 한 문장이라 짧게 둔다 | — |
+
+- 지운 주장 카드를 가리키는 `edit_claim`은 다른 수정 이벤트처럼 무시하고 기록하지 않는다.
+- 분석용 상태(12장)에도 같은 모양으로 들어간다. 검토 에이전트가 주장 카드를 주장으로 받는 연결은 설계 8.2(S5) 후속이다.
+- 확인: `CanvasEventServiceTest`(만들기·고치기·수정됨, 다른 편집자 수정, 버전 충돌 `field: statement`, 형식 오류·메모 카드 거절·보기 권한, 지운 카드 수정 무시).
 
 ## 8. 사람 이름·부서 채우기 (#149)
 
