@@ -70,11 +70,14 @@ public class AuthService {
         }
         loginAttemptService.reset(employeeNo);
         User user = found.get();
-        switch (user.getStatus()) {
-            case APPROVED -> { }
-            case PENDING -> throw new BusinessException(ErrorCode.ACCOUNT_PENDING_APPROVAL);
-            case REJECTED -> throw new BusinessException(ErrorCode.ACCOUNT_REJECTED);
-            case REMOVED -> throw new BusinessException(ErrorCode.ACCOUNT_REMOVED);
+        // 승인됨이 아니면 막는다. 상태별 코드는 switch 식으로 골라, 상태가 늘면 case를 빠뜨렸을 때 컴파일 오류가 난다
+        if (!user.isApproved()) {
+            throw new BusinessException(switch (user.getStatus()) {
+                case PENDING -> ErrorCode.ACCOUNT_PENDING_APPROVAL;
+                case REJECTED -> ErrorCode.ACCOUNT_REJECTED;
+                case REMOVED -> ErrorCode.ACCOUNT_REMOVED;
+                case APPROVED -> throw new IllegalStateException("승인된 계정은 위에서 걸렀다");
+            });
         }
         return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()), UserResponse.from(user));
     }
