@@ -1,5 +1,4 @@
 {
-  "backfill_start": "2020-01-01",
   "corps": {
     "00159023": {"name": "SK텔레콤", "short": "SKT", "stock_code": "017670", "queries": ["SK텔레콤"]},
     "00190321": {"name": "KT", "short": "KT", "stock_code": "030200", "queries": ["KT"]},

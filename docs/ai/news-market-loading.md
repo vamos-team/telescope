@@ -17,9 +17,8 @@
 
 | 출처 | 쓰는 곳 | 닿는 범위 | 원본 위치(`data/raw/` 아래) |
 |---|---|---|---|
-| 네이버 뉴스 검색(NAVER API HUB) | 최근 기사, 실시간 검색, 구글·시드 기사의 원문 주소 찾기 | 검색어당 최신 1,000건(KT는 약 이틀치) | `naver_news/<회사>/<수집시각>_q<n>_p<쪽>.json`, `news_link/<회사>/<키>.json` |
-| 구글 뉴스 RSS 기간 검색 | 과거 기사(2020-01-01부터) | 기간 창마다 최대 100건 | `google_news/<회사>/<언론사 묶음>/<검색어 지문>/<시작>_<끝>_<수집시각>.xml` |
-| 과거 시드(JSONL) | 예전에 모아 둔 구글 뉴스 결과 | 2020-12 ~ 2026-08 | `news_seed/*.jsonl` (직접 넣는다) |
+| 네이버 뉴스 검색(NAVER API HUB) | 최근 기사, 실시간 검색, 시드 기사의 원문 주소 찾기 | 검색어당 최신 1,000건(KT는 약 이틀치) | `naver_news/<회사>/<수집시각>_q<n>_p<쪽>.json`, `news_link/<회사>/<키>.json` |
+| 과거 시드(JSONL) | 과거 기사. 예전에 모아 둔 구글 뉴스 결과 | 2021-01 ~ 2026-08 (KT 1,274건, LG유플러스 566건, SKT 550건. SK브로드밴드 없음) | `news_seed/*.jsonl` (직접 넣는다) |
 | 언론사 원문 페이지 | 본문·썸네일·기자·정확한 발행 시각 | 목록 언론사만 | `news_page/<주소 키>.html.gz` |
 | 사용자가 고른 기사 | 실시간 검색에서 고른 것 | | `news_selected/<주소 키>.json` |
 | 네이버 금융 일별 시세 | 종목 3개 + KOSPI | 2019-01-01부터 | `stock_price/<종목>/<수집시각>.txt` |
@@ -30,7 +29,7 @@
 - 네이버 키 이름: 환경변수 `NAVER_API_KEY_ID`, `NAVER_API_KEY`. 로컬은 저장소 루트 `.env`의 `X-NCP-APIGW-API-KEY-ID`,
   `X-NCP-APIGW-API-KEY`도 읽는다. 예전 개발자센터 주소(`openapi.naver.com`)와 키는 쓰지 않는다.
   배포에서는 `infra/k8s/ingestion-worker.yaml`이 `ai-server-secrets`의 같은 이름 키를 읽는다(`optional: true`). 키가 없으면 네이버 수집과
-  원문 주소 찾기가 `{"skipped": "no_credentials"}`로 건너뛰어, 기사가 원문 주소·본문 없이 구글·시드 것만 남는다.
+  원문 주소 찾기가 `{"skipped": "no_credentials"}`로 건너뛰어, 기사가 원문 주소·본문 없이 시드 것만 남는다.
 
 ## 3. 수집 순서와 상한
 
@@ -41,9 +40,8 @@
 | 1 | `dart_company.fetch` | 마지막 확인 후 30일 지났을 때만 요청. 직전 수집본과 같으면 새 파일 없이 확인 시각만 남김 |
 | 2 | `stock_price.collect` (종목 + KOSPI) | 직전 수집본과 응답이 같으면 저장 안 함. 시세 표로 읽히지 않거나 행이 없는 응답은 저장 안 함 |
 | 3 | `naver_news.collect_corp` | 검색어당 10쪽(1,000건). 새 항목이 없는 쪽은 저장 안 함. 직전 실행이 끝까지 갔으면 이미 받은 항목에 닿을 때 멈추고, 중간에 끊겼으면 10쪽 끝까지 다시 훑음 |
-| 4 | `google_news.collect_corp` | 요청 300회. 기간 창 31일, 100건이 차면 반으로 나눠 다시 받음. 끝난 창은 다시 받지 않고, 최근 7일에 걸친 창만 매번 다시 받아 수집본마다 따로 남김. RSS로 읽히지 않는 응답은 저장하지 않고 다음 실행에서 다시 받음 |
-| 5 | `news_pages.resolve_links` | 네이버 제목 검색 500회(실패 포함). 실패한 검색은 `failed`로 세고 다음 실행에서 다시 찾음 |
-| 6 | `news_pages.fetch_pages` | 원문 500쪽. robots.txt를 지키고, 실패는 3번까지 다시 시도 |
+| 4 | `news_pages.resolve_links` | 네이버 제목 검색 500회(실패 포함). 실패한 검색은 `failed`로 세고 다음 실행에서 다시 찾음 |
+| 5 | `news_pages.fetch_pages` | 원문 500쪽. robots.txt를 지키고, 실패는 3번까지 다시 시도 |
 
 - robots.txt는 수집기 User-Agent로, 시간 제한(20초)을 두고 받는다. 규칙이 막을 때만 영구히 건너뛴다(`robots: "disallow"`).
   robots.txt가 401·403·5xx이거나 연결이 안 되면 일시 실패로 보고(`error: "robots_unavailable"`) 시도 횟수에 넣는다.
@@ -52,11 +50,12 @@
   응답은 5MB까지만 받고 넘으면 실패(`error: "PageTooLarge"`)로 남긴다.
 - 네이버 수집은 검색어마다 실행이 끝나면 `naver_news/<회사>/<시각>_q<번호>.done.json`을 남긴다. 다음 실행은 이것으로 직전 실행이 끝까지 갔는지 본다.
 - 원문 주소에 한글·공백이 있으면 요청할 때만 퍼센트 인코딩한다(저장 키는 원래 주소). 요청 단계의 어떤 오류도 그 주소 하나의 실패로 남고 다음 주소로 넘어간다.
-- 읽을 수 없는 원본 파일(깨진 JSON·XML)은 건너뛰고 `stats["news"]["unreadable_raw"]`에 경로를 남긴다.
+- 읽을 수 없는 원본 파일(깨진 JSON)은 건너뛰고 `stats["news"]["unreadable_raw"]`에 경로를 남긴다.
 
-- 구글 기간 창은 언론사 묶음(종합일간·방송·종편·통신사·경제지·IT 전문지)마다 `site:` 조건을 OR로 묶는다.
-  2020-01부터 지금까지 회사 하나에 약 500번 요청이 필요하다(쪼개기 전). 상한 300회라 처음 몇 번의 배치에 나눠 받는다.
-- 원문 주소 찾기: 구글·시드 기사는 링크가 구글 리다이렉트라서, 제목으로 네이버를 검색해 정규화한 제목이 같고 언론사 도메인이
+- 구글 뉴스 RSS 기간 수집은 뺐다(#484). 기간 조건(`after:`·`before:`)이 듣지 않아 기간 창마다 같은 기사 100건이 돌아왔고
+  (배포 원본 기준 SKT 기간 창 58개, 5,800건 중 서로 다른 기사 132건), 창을 쪼개며 같은 결과를 받다가 호출 제한으로 끝났다.
+  이미 받아 둔 `google_news/` 원본은 읽지 않는다. 과거 기사는 시드로 채운다.
+- 원문 주소 찾기: 시드 기사는 링크가 구글 리다이렉트라서, 제목으로 네이버를 검색해 정규화한 제목이 같고 언론사 도메인이
   같고 발행 시각이 이틀 안인 결과의 `originallink`를 쓴다. 표본 12건 중 6건이 바로 맞았고, 따옴표 모양 차이를 정규화해 더 맞춘다.
   못 찾으면 원문 주소 없이 제목·언론사·발행 시각·구글 링크로 적재한다.
 - 구글 내부 API로 리다이렉트를 푸는 방법은 쓰지 않는다.
@@ -87,8 +86,8 @@
 - 주소 없는 기사의 ID는 임시다. 나중 배치에서 원문 주소를 찾으면 ID가 주소 키로 바뀌고, 예전 ID는 `news.article_alias`에
   새 ID로 남는다. 조회 쪽은 ID가 `news.article`에 없으면 `news.article_alias`로 한 번 더 찾는다.
 - 원본 항목은 `news.article_source`에 남는다(어느 파일의 몇 번째 항목인지, 원래 제목·요약·링크·발행 시각 문자열). 같은 항목이
-  여러 수집본에 있으면(최근 구글 창을 다시 받은 경우 등) 가장 늦게 받은 것 한 줄만 둔다. 원본 파일은 모두 남아 있다.
-- 발행 시각은 원문 페이지 → 네이버·구글·시드 순으로 고른다. 원문 페이지 시각은 시·분과 시간대가 모두 있을 때만 쓴다.
+  여러 수집본에 있으면 가장 늦게 받은 것 한 줄만 둔다. 원본 파일은 모두 남아 있다.
+- 발행 시각은 원문 페이지 → 네이버·시드 순으로 고른다. 원문 페이지 시각은 시·분과 시간대가 모두 있을 때만 쓴다.
   발행 시각이 전혀 없는 기사는 적재하지 않는다(`no_time`).
 
 ## 6. 적재 테이블
@@ -104,7 +103,7 @@
 | `url` | 원문 주소. 못 찾았으면 null |
 | `publisher`, `publisher_group` | 설정 파일의 이름과 묶음 키(`daily`, `broadcast`, `cable`, `wire`, `economy`, `it`) |
 | `published_at`, `published_date`, `modified_at` | UTC 시각, KST 날짜, 원문 페이지의 수정 시각 |
-| `title`, `description` | 태그를 벗긴 제목, 네이버 요약(구글·시드는 원문 페이지 `og:description`) |
+| `title`, `description` | 태그를 벗긴 제목, 네이버 요약(시드는 원문 페이지 `og:description`) |
 | `body_text` | 원문 페이지 본문(문단은 줄바꿈). 못 받았으면 null |
 | `image_url`, `author` | `og:image`, 기자 |
 | `naver_link`, `google_link` | 네이버·구글 쪽 링크 |
@@ -116,7 +115,7 @@
 
 `news.article_alias` (`alias_id`, `article_id`): 예전 임시 ID → 지금 ID(5장).
 
-`news.article_source`: 원본 항목 하나에 한 행. `source`(`naver`·`google`·`seed`·`selected`), `corp_code`, `query`, `raw_file`,
+`news.article_source`: 원본 항목 하나에 한 행. `source`(`naver`·`seed`·`selected`), `corp_code`, `query`, `raw_file`,
 `raw_index`, `title_raw`, `description_raw`, `link_raw`, `pub_raw`, `source_name`, `source_url`, `collected_at`.
 
 `market.company`: 기업개황 필드 전체(`corp_code`, `corp_name`, `stock_code`, `induty_code`, `acc_mt` 등 17개)와 응답 원문 `raw_json`,
@@ -178,5 +177,8 @@ JSON-LD를 읽은 뒤, 본문은 `itemprop="articleBody"`가 있으면 그것, �
   `test_news_market.py` 15개, `test_news_market_load.py` 7개).
 - 표본 실행(KT, 구글 요청 5회, 제목 검색 10회, 원문 10쪽, 시드 `news_legacy.jsonl`):
   원본 항목 2,725개 → 목록 밖 언론사 866개 제외 → 기사 1,581건. 시세는 KT·KOSPI 2019-01-02 ~ 2026-12-04 각 1,946일.
-- 알려진 점: 구글 기간 검색 결과에 기간 밖 기사가 가끔 섞인다(원본 그대로 둠). `KT` 검색어는 "KT 대전인재개발원"처럼
+- 알려진 점: `KT` 검색어는 "KT 대전인재개발원"처럼
   회사가 장소로만 나오는 기사도 가져온다(거르지 않음).
+- 빈 구간: 시드가 끝나는 2026-08 중순부터 네이버가 닿는 시점(회사별 2026-10-28 ~ 12-03)까지는 받을 출처가 없다.
+  네이버 검색은 최신 1,000건까지만 주고 기간 인자가 없다.
+- 시드 기사의 원문 주소 찾기는 회사당 배치마다 500건까지라, 주소와 본문이 다 붙으려면 배치가 2~3번 지나야 한다.

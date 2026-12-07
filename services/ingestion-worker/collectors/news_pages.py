@@ -13,7 +13,6 @@ import urllib.robotparser
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
-from xml.etree.ElementTree import ParseError
 
 from collectors import naver_news
 from parsers import news as parse
@@ -39,23 +38,21 @@ def _write(path: Path, data: bytes) -> None:
     tmp.replace(path)
 
 
-_UNREADABLE = (OSError, ValueError, KeyError, ParseError)
+_UNREADABLE = (OSError, ValueError, KeyError)
 
 
 def raw_items(raw_dir: Path, corp_code: str | None = None, bad: list | None = None) -> list[dict]:
     out: list[dict] = []
     root = Path(raw_dir)
-    for pattern, parser in ((f"{naver_news.SOURCE}/*/*.meta.json", parse.naver_items),
-                            ("google_news/*/*/*/*.meta.json", parse.google_items)):
-        for meta in sorted(root.glob(pattern)):
-            try:
-                m = json.loads(meta.read_text(encoding="utf-8"))
-                if corp_code is None or m.get("corp_code") == corp_code:
-                    out += parser((root / m["file"]).read_bytes(), m)
-            except _UNREADABLE:
-                log.warning("뉴스 원본을 읽지 못해 건너뜀: %s", meta)
-                if bad is not None:
-                    bad.append(str(meta.relative_to(root)))
+    for meta in sorted(root.glob(f"{naver_news.SOURCE}/*/*.meta.json")):
+        try:
+            m = json.loads(meta.read_text(encoding="utf-8"))
+            if corp_code is None or m.get("corp_code") == corp_code:
+                out += parse.naver_items((root / m["file"]).read_bytes(), m)
+        except _UNREADABLE:
+            log.warning("뉴스 원본을 읽지 못해 건너뜀: %s", meta)
+            if bad is not None:
+                bad.append(str(meta.relative_to(root)))
     for seed in sorted((root / "news_seed").glob("*.jsonl")):
         out += [i for i in parse.seed_items(seed, f"news_seed/{seed.name}") if corp_code is None or i["corp_code"] == corp_code]
     for sel in sorted((root / "news_selected").glob("*.json")):
