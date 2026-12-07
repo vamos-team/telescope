@@ -49,6 +49,14 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(got[0][5:8], (None, None, "절 앞의 링크"))
         self.assertEqual(got[3][5:8], ("D-0-3-6-0", "6. 배당에 관한 사항", None))
 
+    def test_link_to_a_later_filing_is_known_from_that_filing_date(self):
+        put(self.root, "20260110000001", "11013", REPORT.encode("utf-8"))
+        links.load(self.db, self.root)
+        self.assertEqual(self.rows("SELECT DISTINCT known_date FROM rel.link WHERE src = 'dart:20260110000001' "
+                                   "AND dst = 'dart:20260210000480'"), [(date(2026, 2, 10),)])
+        self.assertEqual(self.rows("SELECT known_date FROM rel.link WHERE src = 'dart:20260110000001' "
+                                   "AND dst = 'dart:20250101000001'"), [(date(2026, 1, 10),)])
+
     def test_reload_replaces_only_this_kind(self):
         links.load(self.db, self.root)
         con = duckdb.connect(self.db)
@@ -237,7 +245,7 @@ class NewsMentionTest(unittest.TestCase):
         self.article("other", "2026-02-11", body, corp="00159023")
         self.article("eve", "2026-02-09", body)
         self.article("week", "2026-02-17", body)
-        self.assertEqual([r[0] for r in self.links()[1]], ["news:eve", "news:week"])
+        self.assertEqual([(r[0], r[4]) for r in self.links()[1]], [("news:eve", date(2026, 2, 10)), ("news:week", date(2026, 2, 17))])
 
     def test_number_texts(self):
         self.assertEqual(links.number_texts(250000000000), ["250,000,000,000", "2,500억", "2500억"])

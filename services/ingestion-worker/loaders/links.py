@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import zipfile
+from datetime import date
 from pathlib import Path
 
 from collectors import dart_document
@@ -39,6 +40,13 @@ def filing_key(rcept_no: str) -> str:
     return f"dart:{rcept_no}"
 
 
+def _later(day: str, rcept_no: str) -> str:
+    try:
+        return max(day, date.fromisoformat(dart_document.rcept_date(rcept_no)).isoformat())
+    except ValueError:
+        return day
+
+
 def replace(con, kind: str, rows: list[list]) -> None:
     con.execute(SCHEMA)
     con.execute("DELETE FROM rel.link WHERE kind = ?", [kind])
@@ -65,7 +73,8 @@ def report_citations(con, raw_dir: Path, corp_codes: list[str] | None = None) ->
             stats["reports"] += 1
             stats["links"] += len(found)
             rows += [[REPORT_CITES_FILING, filing_key(rcept_no), seq, filing_key(f["rcept_no"]), folder.name,
-                      f["section_code"], f["section_title"], COMPANY_LINK, f["text"] or None, dart_document.rcept_date(rcept_no)]
+                      f["section_code"], f["section_title"], COMPANY_LINK, f["text"] or None,
+                      _later(dart_document.rcept_date(rcept_no), f["rcept_no"])]
                      for seq, f in enumerate(found)]
     replace(con, REPORT_CITES_FILING, rows)
     return stats
@@ -215,7 +224,7 @@ def news_mentions(con) -> dict:
             day = next((d for d in dates if _standalone(text, d)), None)
             if number and day:
                 rows.append([NEWS_MENTIONS_FILING, article_key(article_id), seq, filing_key(rcept_no), corp, None, None,
-                             SAME_VALUE_AND_DATE, f"{number} / {day}", published])
+                             SAME_VALUE_AND_DATE, f"{number} / {day}", max(published, filed)])
                 seq += 1
     stats["links"] = len(rows)
     replace(con, NEWS_MENTIONS_FILING, rows)
