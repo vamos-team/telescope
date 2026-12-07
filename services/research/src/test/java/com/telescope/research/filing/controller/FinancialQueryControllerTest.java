@@ -7,6 +7,8 @@ import com.telescope.common.config.ClockConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.exception.GlobalExceptionHandler;
+import com.telescope.research.analysis.dto.AnalysisChartScope;
+import com.telescope.research.analysis.service.AnalysisService;
 import com.telescope.research.dashboard.controller.DashboardController;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
@@ -21,6 +23,7 @@ import com.telescope.research.filing.dto.FilingTableResponse;
 import com.telescope.research.filing.dto.TableGoneResponse;
 import com.telescope.research.filing.service.FilingService;
 import com.telescope.research.infra.retrieval.RetrievalClient;
+import com.telescope.research.infra.retrieval.RetrievalVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -32,6 +35,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -53,6 +57,7 @@ class FinancialQueryControllerTest {
     @Autowired JwtTokenProvider tokens;
     @MockitoBean DataSyncService dataSync;
     @MockitoBean RetrievalClient retrieval;
+    @MockitoBean AnalysisService analyses;
     private final JsonMapper json = JsonMapper.builder().build();
 
     private String token(String role) {
@@ -216,7 +221,7 @@ class FinancialQueryControllerTest {
     void 차트는_활성판으로_기본값을_채워_중계하고_스펙을_camelCase로_돌려준다() throws Exception {
         activeVersion();
         ChartRequest expected = new ChartRequest("perf_combo", "SKT", "y", "consolidated", "eok");
-        when(retrieval.chart(VERSION, expected)).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
+        when(retrieval.chart(VERSION, null, expected)).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
         mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"kind\":\"perf_combo\",\"company\":\"SKT\",\"period\":\"\"}")
                         .header(HttpHeaders.AUTHORIZATION, token("USER")))
@@ -233,29 +238,30 @@ class FinancialQueryControllerTest {
                 .andExpect(jsonPath("$.data.dataset.dataVersionId").value(3))
                 .andExpect(jsonPath("$.data.companyGiven").doesNotExist());
         verify(dataSync, times(1)).activeVersion();
-        verify(retrieval).chart(VERSION, expected);
+        verify(retrieval).chart(VERSION, null, expected);
     }
 
     @Test
     void 동종사_순위는_회사없이_부를_수_있다() throws Exception {
         activeVersion();
-        when(retrieval.chart(any(), any())).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
+        when(retrieval.chart(any(), any(), any())).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
         mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"kind\":\"peer_opm\",\"period\":\"q\"}")
                         .header(HttpHeaders.AUTHORIZATION, token("USER")))
                 .andExpect(status().isOk());
-        verify(retrieval).chart(VERSION, new ChartRequest("peer_opm", null, "q", "consolidated", "eok"));
+        verify(retrieval).chart(VERSION, null, new ChartRequest("peer_opm", null, "q", "consolidated", "eok"));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"kind\":\"waterfall\",\"company\":\"SKT\"}", "{\"kind\":\"kpis\"}",
             "{\"kind\":\"kpis\",\"company\":\"SK브로드밴드\"}", "{\"kind\":\"kpis\",\"company\":\"SKT\",\"period\":\"m\"}",
-            "{\"kind\":\"kpis\",\"company\":\"SKT\",\"basis\":\"연결\"}", "{\"kind\":\"kpis\",\"company\":\"SKT\",\"unit\":\"won\"}"})
+            "{\"kind\":\"kpis\",\"company\":\"SKT\",\"basis\":\"연결\"}", "{\"kind\":\"kpis\",\"company\":\"SKT\",\"unit\":\"won\"}",
+            "{\"kind\":\"kpis\",\"company\":\"SKT\",\"analysisId\":0}"})
     void 차트_인자가_틀리면_400이고_조회하지_않는다(String body) throws Exception {
         mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON).content(body)
                         .header(HttpHeaders.AUTHORIZATION, token("USER")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("C001"));
-        verifyNoInteractions(dataSync, retrieval);
+        verifyNoInteractions(dataSync, retrieval, analyses);
     }
 
     @Test
@@ -268,6 +274,41 @@ class FinancialQueryControllerTest {
         mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON).content(body)
                         .header(HttpHeaders.AUTHORIZATION, token("USER")))
                 .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.error.code").value("F002"));
+        verifyNoInteractions(retrieval);
+    }
+
+    @Test
+    void 분석_번호가_있으면_분석_당시_판과_기준_시점으로_그리고_사용자_권한으로_확인한다() throws Exception {
+        activeVersion();
+        LocalDate asOf = LocalDate.of(2025, 9, 30);
+        DataVersion pinned = mock(DataVersion.class);
+        when(pinned.getId()).thenReturn(2L);
+        when(pinned.getFilePath()).thenReturn("duckdb/finance-5.duckdb");
+        when(analyses.chartScope(7L, 42L)).thenReturn(new AnalysisChartScope(2L, asOf));
+        when(dataSync.version(2L)).thenReturn(Optional.of(pinned));
+        when(retrieval.chart(any(), any(), any())).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
+
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"perf_combo\",\"company\":\"SKT\",\"analysisId\":42}")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.kind").value("perf_combo"));
+        verify(retrieval).chart(new RetrievalVersion(2L, "duckdb/finance-5.duckdb"), asOf,
+                new ChartRequest("perf_combo", "SKT", "y", "consolidated", "eok", 42L));
+        verify(dataSync, never()).activeVersion();
+    }
+
+    @Test
+    void 분석_당시_자료가_없으면_410_F003이고_볼_권한이_없으면_403_K001이다() throws Exception {
+        String body = "{\"kind\":\"kpis\",\"company\":\"SKT\",\"analysisId\":42}";
+        when(analyses.chartScope(7L, 42L)).thenReturn(new AnalysisChartScope(null, LocalDate.of(2025, 9, 30)));
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isGone()).andExpect(jsonPath("$.error.code").value("F003"));
+
+        when(analyses.chartScope(7L, 42L)).thenThrow(new BusinessException(ErrorCode.CANVAS_ACCESS_DENIED));
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.code").value("K001"));
         verifyNoInteractions(retrieval);
     }
 }

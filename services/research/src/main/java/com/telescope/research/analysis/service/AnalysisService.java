@@ -2,6 +2,7 @@ package com.telescope.research.analysis.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.analysis.dto.AnalysisChartScope;
 import com.telescope.research.analysis.dto.AnalysisResponse;
 import com.telescope.research.analysis.dto.AnalysisSource;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
@@ -159,6 +160,19 @@ public class AnalysisService {
                 run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
                 run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")),
                 questions.report(), questions.questions(), questions.assumptions(), questions.missingInputs());
+    }
+
+    /**
+     * 분석 당시 차트(#482)를 그릴 판과 기준 시점을 돌려준다. 검토 근거를 열 때 쓴다. 그 캔버스를 볼 수 있는 사람 모두가 본다(A6).
+     *
+     * @throws BusinessException 분석이나 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}
+     */
+    public AnalysisChartScope chartScope(Long userId, Long analysisId) {
+        AnalysisRun run = runRepository.findById(analysisId).orElseThrow(() ->
+                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "분석을 찾을 수 없습니다: " + analysisId));
+        // 권한 확인은 외부 호출이라 트랜잭션 밖에서 한다
+        canvasClient.requireView(run.getCanvasId(), userId);
+        return new AnalysisChartScope(run.getDataVersionId(), run.getAsOfDate());
     }
 
     /**
