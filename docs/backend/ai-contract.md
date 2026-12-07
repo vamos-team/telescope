@@ -611,6 +611,21 @@ def register(registry: PipelineRegistry) -> None:
 - 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번, PR #264 5.2에서 "만들 수 있다"로 답함)
 - 각 함수가 필요한 의존성(torch, 임베더, LLM 키 등)을 어느 서비스 이미지에 넣을지(infra와 함께)
 
+### 2.16 주장 만들기(`CLAIM`) 호출 계약 (#498) — job-shell 구현, research·canvas는 후속
+
+설계는 `docs/ai/agent-claim.md`(#316, PR #505) 7·8장이다. 이 절은 backend가 정한 job-shell 쪽 계약을 남긴다. research 실행 API·저장·근거 재확인과 canvas 주장 카드는 #498의 다음 단계(S2·S3)에서 이 절에 더한다.
+
+| 호출 | 메서드/경로 | 요청 | 결과(`result`) |
+|---|---|---|---|
+| 주장 만들기 시작 | `POST /internal/v1/jobs/claim` → `202 { jobId }` | `{ claimRunId, asOfDate, userPrompt, selectedCardIds, dataVersion, allowedDocuments, canvas }` | `{ schemaVersion: 1, claim: {…}, meta: {…} }`(설계 7.3) |
+
+- **범위 고정**: `asOfDate`·허용 문서 ID·`dataVersion`(판·`embed`·공용 문서 내용 버전)은 분석과 같이 `JobContext`로 고정한다(2.14). `userPrompt`는 payload에만 있고 범위를 바꾸지 못한다.
+- **요청 확인**(어긋나면 `422`): `userPrompt`는 앞뒤 공백을 지운 뒤 1~2,000자, `selectedCardIds`는 1~50개·중복 없음·모두 `canvas.cards`의 `id`에 있어야 한다. 허용 문서는 분석과 같은 규칙(기준 시점 뒤 발행 금지, 예산서 하나까지, 중복 금지, 공용 문서면 판과 `embed` 필요)이다. research가 같은 조건을 먼저 확인해 화면에 `400`으로 돌려준다(S2).
+- **멱등**: 같은 `claimRunId`로 다시 오면 처음 작업의 `jobId`를 돌려준다(C8과 같음).
+- **결과 확인**(`jobs/results.py`): `schemaVersion`(정수 1)과 `claim`(객체)이 있어야 한다. 칸별 확인과 근거 재확인(C6·C9·C10)은 research가 저장할 때 한다.
+- **실행 시간 상한**: `CLAIM_TIMEOUT_SECONDS`(기본 600초, 분석과 같음). 넘기면 `FAILED`.
+- **등록**: 실제 모드는 ai 등록 함수가 `registry.register(JobType.CLAIM, …)`로 붙인다(2.15). 가짜 모드는 고른 표 카드의 첫 셀만 근거로 단 계약 모양 결과를 돌려준다(`fake_claim_result`, 가짜임을 `gaps`·`meta.warnings`에 밝힘).
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |
