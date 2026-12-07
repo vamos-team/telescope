@@ -1,4 +1,4 @@
-"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION) 결과(#218, #219).
+"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·주장 만들기(CLAIM) 결과(#218, #219, #498).
 
 실제 파이프라인이 붙기 전에 research의 시작 → 결과 저장(근거 확인) → 조회와 화면(#220)을 이어 볼 수 있도록,
 계약(ai-contract 2.14, docs/ai/api-spec.md 2.4·2.6) 모양의 결과를 받은 요청으로 만든다.
@@ -92,4 +92,48 @@ def fake_prediction_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str
         "assumptions": assumptions,
         "meta": {"droppedCites": 0, "blankedTexts": [], "warnings": [FAKE_NOTICE],
                  "dataVersionId": (payload.get("data_version") or {}).get("id")},
+    }
+
+
+def fake_claim_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """고른 카드로 계약 모양(docs/ai/agent-claim.md 7.3)의 주장 결과를 만든다(#498).
+
+    주장 문장은 사용자가 적은 방향을 그대로 쓰고, 뒷받침은 고른 표 카드의 첫 셀 하나만 근거로 단다(고른 카드 밖 근거 없음).
+    근거 발행일은 기준 시점이라 research의 근거 확인을 통과한다. 고른 표 카드가 없으면 빈 곳(gaps)만 채운다."""
+    selected = payload.get("selected_card_ids") or []
+    cards = {c.get("id"): c for c in (payload.get("canvas") or {}).get("cards") or [] if isinstance(c, dict)}
+    as_of = ctx.as_of_date.isoformat() if ctx.as_of_date else None
+    table = next((cards[i] for i in selected if i in cards and cards[i].get("kind") == "table"
+                  and isinstance(cards[i].get("tableId"), str) and cards[i]["tableId"].strip()
+                  and cards[i].get("rows") and cards[i].get("cols")), None)
+    support: list[dict[str, Any]] = []
+    cites: list[dict[str, Any]] = []
+    if table is not None and as_of is not None:
+        cite = f"[{table['tableId']}#r{table['rows'][0]}c{table['cols'][0]}]"
+        support.append({"text": "고른 표 카드의 첫 셀(가짜 사실)", "cites": [cite]})
+        cites.append({"cite": cite, "cardId": table["id"], "label": "고른 표 카드의 첫 셀", "source": "공시",
+                      "publishedDate": as_of})
+    return {
+        "schemaVersion": 1,
+        "claim": {
+            "statement": str(payload.get("user_prompt") or "").strip(),
+            "support": support,
+            "against": [],
+            "gaps": [FAKE_NOTICE],
+            "body": FAKE_NOTICE,
+            "companies": [],
+            "tags": [],
+            "cites": cites,
+        },
+        "meta": {
+            "usedCardIds": [i for i in selected if i in cards],
+            "expandedSourceCardIds": [],
+            "skippedCards": [],
+            "droppedCites": 0,
+            "droppedItems": 0,
+            "blankedSentences": 0,
+            "dataVersionId": ctx.data_version.id if ctx.data_version else None,
+            "promptHash": "fake",
+            "warnings": [FAKE_NOTICE],
+        },
     }

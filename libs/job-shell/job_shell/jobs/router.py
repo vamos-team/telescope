@@ -130,6 +130,38 @@ class PredictionJobRequest(CamelModel):
         return self
 
 
+# 주장 만들기 입력 상한(docs/ai/agent-claim.md 7.2). research가 먼저 400으로 거르고, 여기서 한 번 더 막는다
+CLAIM_PROMPT_MAX = 2000
+CLAIM_CARDS_MAX = 50
+
+
+class ClaimJobRequest(CamelModel):
+    """주장 만들기(CLAIM) 요청(#498). 계약은 docs/backend/ai-contract.md 2.14, 설계는 docs/ai/agent-claim.md 7장.
+
+    기준 시점·허용 문서·판은 JobContext로 고정한다. `user_prompt`는 payload에만 있고 범위를 바꾸지 못한다.
+    고른 카드는 모두 캔버스 스냅샷에 있어야 한다(agent가 고른 카드만 펼친다)."""
+
+    claim_run_id: NonEmptyStr
+    as_of_date: date
+    user_prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=CLAIM_PROMPT_MAX)]
+    selected_card_ids: list[NonEmptyStr] = Field(min_length=1, max_length=CLAIM_CARDS_MAX)
+    data_version: DataVersionRef | None = None
+    allowed_documents: list[AllowedDocument] = Field(default_factory=list)
+    canvas: CanvasSnapshot
+
+    @model_validator(mode="after")
+    def _check(self) -> "ClaimJobRequest":
+        """허용 문서 규칙과, 고른 카드가 중복 없이 모두 캔버스에 있는지 확인한다."""
+        _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        _check_public_scope(self.data_version, self.allowed_documents)
+        if len(set(self.selected_card_ids)) != len(self.selected_card_ids):
+            raise ValueError("같은 카드를 두 번 고를 수 없습니다.")
+        card_ids = {c.get("id") for c in self.canvas.cards}
+        if any(card_id not in card_ids for card_id in self.selected_card_ids):
+            raise ValueError("고른 카드가 캔버스에 없습니다.")
+        return self
+
+
 class DataSyncJobRequest(CamelModel):
     """재무 데이터 적재 요청(#135). 대상 회사와 기간은 backend가 설정에서 정해 보낸다."""
 
@@ -186,6 +218,20 @@ def start_analysis(body: AnalysisJobRequest, service: ServiceDep) -> JobStartRes
         as_of_date=body.as_of_date,
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.analysis_run_id,
+        **_scope(body.data_version, body.allowed_documents),
+    )
+    return JobStartResponse(job_id=job_id)
+
+
+@router.post("/claim", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
+def start_claim(body: ClaimJobRequest, service: ServiceDep) -> JobStartResponse:
+    """주장 만들기를 시작한다(#498). 같은 claimRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
+    job_id = service.create_job(
+        JobType.CLAIM,
+        _payload(body),
+        as_of_date=body.as_of_date,
+        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
+        idempotency_key=body.claim_run_id,
         **_scope(body.data_version, body.allowed_documents),
     )
     return JobStartResponse(job_id=job_id)

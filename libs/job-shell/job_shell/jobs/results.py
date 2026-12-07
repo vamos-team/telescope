@@ -20,6 +20,8 @@ REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
     JobType.ANALYSIS: {"schemaVersion": int, "review": dict},
     # report(애널리스트 리포트 본문)는 PR #284에서 정식 결과 필드가 됐다(docs/ai/agent-prediction.md, #332)
     JobType.PREDICTION: {"schemaVersion": int, "report": dict, "questions": list, "assumptions": list},
+    # 주장 만들기(#498, docs/ai/agent-claim.md 7.3). 칸별 확인과 근거 재확인은 research가 저장할 때 한다
+    JobType.CLAIM: {"schemaVersion": int, "claim": dict},
 }
 
 
