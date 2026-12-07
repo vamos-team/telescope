@@ -18,7 +18,6 @@ const props = defineProps<{
   versions?: SearchResult[];
 }>();
 const cv = useCanvas();
-const prototypeMode = import.meta.env.MODE === "prototype";
 const emit = defineEmits<{
   close: [];
   add: [tableId: string, rows: number[], cols: number[]];
@@ -208,8 +207,8 @@ function add() {
             @change="cols.has(i) ? cols.delete(i) : cols.add(i)" /> {{ c }}</label>
         </div>
         <div v-if="convertible" class="seg unit-seg" role="group" aria-label="표시 단위">
-          <button type="button" :aria-pressed="cv.unit === 'raw'" @click="cv.unit = 'raw'">{{ prototypeMode ? "원본" : "원본 단위" }}</button>
-          <button type="button" :aria-pressed="cv.unit === (prototypeMode ? 'eok' : 'bil')" @click="cv.unit = prototypeMode ? 'eok' : 'bil'">{{ prototypeMode ? "억원" : "십억원" }}</button>
+          <button type="button" :aria-pressed="cv.unit === 'raw'" @click="cv.unit = 'raw'">원본</button>
+          <button type="button" :aria-pressed="cv.unit === 'eok'" @click="cv.unit = 'eok'">억원</button>
         </div>
       </div>
       <NoticeBanner v-if="afterCutoff" tone="warn" title="기준 시점 이후 공시">

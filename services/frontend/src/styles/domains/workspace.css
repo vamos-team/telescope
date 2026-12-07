@@ -1,7 +1,7 @@
 /* Visual reference for the original Telescope layout:
  * https://www.tossinvest.com/stocks/A034730/news?symbol-or-stock-code=A034730
  */
-:root.wts-prototype {
+:root {
   /* Reference palette */
   --wts-gray-50: #f8f9fa;
   --wts-gray-100: #eef0f2;
@@ -22,7 +22,7 @@
   --input-border-focus: var(--p-gray-600);
 }
 
-.wts-prototype .cview {
+.cview {
   /* Semantic roles */
   --surface-page: var(--wts-gray-50);
   --surface-elevated: var(--wts-gray-50);
@@ -40,7 +40,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root.wts-prototype:not([data-theme="light"]) {
+  :root:not([data-theme="light"]) {
     --wts-gray-50: #232425;
     --wts-gray-100: #171819;
     --wts-gray-200: #303235;
@@ -56,16 +56,16 @@
   }
 }
 
-.wts-prototype .bar:has(.vsw button:first-child[aria-selected="true"]) {
+.bar:has(.vsw button:first-child[aria-selected="true"]) {
   background: var(--wts-gray-100);
   border-bottom-color: transparent;
 }
 
-.wts-prototype .bar .anbtn svg {
+.bar .anbtn svg {
   display: none;
 }
 
-.wts-prototype .cview > :is(.lp, .adder.spanel) {
+.cview > :is(.lp, .adder.spanel) {
   --surface-page: var(--wts-sidebar-surface);
   --surface-elevated: var(--wts-sidebar-surface);
   margin-inline: var(--p-space-2);
@@ -73,66 +73,66 @@
   border-radius: var(--card-radius);
 }
 
-.wts-prototype .cview > .sresize {
+.cview > .sresize {
   width: var(--p-space-2);
   margin: 0;
 }
 
-.wts-prototype .cview > .sresize + .adder.spanel {
+.cview > .sresize + .adder.spanel {
   margin-inline-start: 0;
 }
 
-.wts-prototype .cview > .adder.spanel .sph {
+.cview > .adder.spanel .sph {
   border-radius: var(--card-radius) var(--card-radius) 0 0;
 }
 
-.wts-prototype .cview .lp .who {
+.cview .lp .who {
   border-top-color: transparent;
 }
 
-.wts-prototype .cview .adder.spanel .irow::before {
+.cview .adder.spanel .irow::before {
   background: transparent;
 }
 
-.wts-prototype .cview .seg {
+.cview .seg {
   background: var(--surface-subtle);
 }
 
-.wts-prototype .cview .seg button[aria-pressed="true"],
-.wts-prototype .cview .seg button[aria-selected="true"] {
+.cview .seg button[aria-pressed="true"],
+.cview .seg button[aria-selected="true"] {
   background: var(--surface-page);
   color: var(--text-strong);
   box-shadow: none;
 }
 
-.wts-prototype .cview :is(.tools, .zoom) {
+.cview :is(.tools, .zoom) {
   --surface-elevated: var(--p-white);
   --surface-canvas: var(--p-gray-100);
   --border-default: var(--p-gray-200);
 }
 
-.wts-prototype .cview .tools .seg {
+.cview .tools .seg {
   background: var(--surface-elevated);
 }
 
-.wts-prototype .cview .tools .seg button[aria-pressed="true"] {
+.cview .tools .seg button[aria-pressed="true"] {
   background: var(--surface-canvas);
   color: var(--text-strong);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root.wts-prototype:not([data-theme="light"]) .cview :is(.tools, .zoom) {
+  :root:not([data-theme="light"]) .cview :is(.tools, .zoom) {
     --surface-elevated: var(--p-dark-800);
     --surface-canvas: var(--p-dark-850);
     --border-default: var(--p-dark-700);
   }
 }
 
-.wts-prototype .flow {
+.flow {
   background-image: none;
 }
 
-.wts-prototype .flow-wrap::before {
+.flow-wrap::before {
   content: "";
   position: absolute;
   inset: 0 0 auto;
@@ -144,7 +144,7 @@
   mask-image: linear-gradient(#000, transparent);
 }
 
-.wts-prototype .vue-flow__node .card {
+.vue-flow__node .card {
   --card-bg: var(--p-white);
   --card-shadow: 0 2px 8px rgb(0 27 55 / 0.045);
   --surface-page: var(--card-bg);
@@ -156,21 +156,21 @@
   border-color: var(--wts-card-border);
 }
 
-.wts-prototype .vue-flow__node.dim {
+.vue-flow__node.dim {
   opacity: 1;
 }
 
-.wts-prototype .vue-flow__node .card :is(footer, .cf, .cmp-chart, .cmp-toggle) {
+.vue-flow__node .card :is(footer, .cf, .cmp-chart, .cmp-toggle) {
   border-top-color: transparent;
   border-bottom-color: transparent;
 }
 
-.wts-prototype .vue-flow__node .card table.g thead th {
+.vue-flow__node .card table.g thead th {
   border-bottom-color: var(--border-default);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root.wts-prototype:not([data-theme="light"]) .vue-flow__node .card {
+  :root:not([data-theme="light"]) .vue-flow__node .card {
     color-scheme: light;
     --card-shadow: 0 2px 8px rgb(0 0 0 / 0.16);
     --text-strong: var(--p-gray-900);
@@ -198,62 +198,62 @@
   }
 }
 
-.wts-prototype .vue-flow__node .card.doc.missing {
+.vue-flow__node .card.doc.missing {
   border-top-color: var(--status-danger);
 }
 
-.wts-prototype .vue-flow__node.act .card,
-.wts-prototype .vue-flow__node.picked .card,
-.wts-prototype .vue-flow__node .card.focus {
+.vue-flow__node.act .card,
+.vue-flow__node.picked .card,
+.vue-flow__node .card.focus {
   margin: 0;
   border-width: 1px;
   border-color: var(--brand-primary-text);
   box-shadow: 0 0 0 1px var(--brand-primary-text), var(--card-shadow);
 }
 
-.wts-prototype .lp .ly.on,
-.wts-prototype .ncard.sel {
+.lp .ly.on,
+.ncard.sel {
   background: var(--surface-subtle);
 }
 
-.wts-prototype .ncard {
+.ncard {
   border-radius: 8px;
 }
 
-.wts-prototype .nimg {
+.nimg {
   border-radius: 6px;
 }
 
-.wts-prototype .ntext .nt {
+.ntext .nt {
   color: var(--text-strong);
   font-weight: var(--p-weight-semibold);
   letter-spacing: -.015em;
 }
 
-.wts-prototype .adder.spanel .cin:focus-within {
+.adder.spanel .cin:focus-within {
   outline: 2px solid var(--input-border-focus);
   outline-offset: 1px;
 }
 
-.wts-prototype :is(input, textarea, select):focus-visible {
+:is(input, textarea, select):focus-visible {
   outline-color: var(--input-border-focus);
 }
 
-.wts-prototype .crit textarea:focus {
+.crit textarea:focus {
   border-color: var(--input-border-focus);
   box-shadow: none;
 }
 
-.wts-prototype .float {
+.float {
   box-shadow: none;
 }
 
-.wts-prototype .dock-slot {
+.dock-slot {
   --input-bg: var(--wts-sidebar-surface);
   max-width: calc(100% - var(--p-space-6));
 }
 
-.wts-prototype .dockbar {
+.dockbar {
   gap: var(--p-space-1);
   padding: var(--p-space-1-5);
   border-radius: var(--radius-xl);
@@ -261,32 +261,32 @@
   box-shadow: var(--shadow-sm);
 }
 
-.wts-prototype .dockbar button {
+.dockbar button {
   height: 40px;
 }
 
-.wts-prototype .dockbar .ai-trigger svg {
+.dockbar .ai-trigger svg {
   fill: currentColor;
   stroke: none;
 }
 
-.wts-prototype .dock-morph-enter-active,
-.wts-prototype .dock-morph-leave-active {
+.dock-morph-enter-active,
+.dock-morph-leave-active {
   transition: opacity var(--dur-base), transform var(--dur-base) var(--ease-standard);
   transform-origin: bottom center;
 }
 
-.wts-prototype .dock-morph-enter-from,
-.wts-prototype .dock-morph-leave-to {
+.dock-morph-enter-from,
+.dock-morph-leave-to {
   opacity: 0;
   transform: translateY(4px) scaleX(.88);
 }
 
-.wts-prototype :is(.card, .adder) table {
+:is(.card, .adder) table {
   font-variant-numeric: tabular-nums;
 }
 
-.wts-prototype :is(.tag, .tags > span, .co, .co-tag, .basis-tag, .kind, .flag, .badge, .ex-tag, .dpv-badge, .dpv-cite-period, .alist .st, .bar .asof) {
+:is(.tag, .tags > span, .co, .co-tag, .basis-tag, .kind, .flag, .badge, .ex-tag, .dpv-badge, .dpv-cite-period, .alist .st, .bar .asof) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -296,26 +296,26 @@
 }
 
 /* Center the visible glyphs within the compact controls. */
-.wts-prototype :is(.tag, .co, .co-tag, .basis-tag, .kind, .flag, .card .per-btn, .bar .asof) {
+:is(.tag, .co, .co-tag, .basis-tag, .kind, .flag, .card .per-btn, .bar .asof) {
   padding-block: 4px 0;
 }
 
-.wts-prototype :is(.seg > button, .tabs > button, .tools > button, .who .lo, .medit .done, .medit .ed) {
+:is(.seg > button, .tabs > button, .tools > button, .who .lo, .medit .done, .medit .ed) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-.wts-prototype .adder.spanel .sph > .sphtabs button {
+.adder.spanel .sph > .sphtabs button {
   min-height: 31px;
   padding: 0;
 }
 
-.wts-prototype .vue-flow__node .card > header {
+.vue-flow__node .card > header {
   padding-block: calc((var(--p-space-3) + var(--p-space-2-5)) / 2);
 }
 
-.wts-prototype :is(.vue-flow__node .card > header, .docrep-overlay > .docrep-bar) {
+:is(.vue-flow__node .card > header, .docrep-overlay > .docrep-bar) {
   position: sticky;
   top: 0;
   z-index: calc(var(--z-base) + 1);
@@ -324,73 +324,73 @@
   backdrop-filter: blur(8px);
 }
 
-.wts-prototype .vue-flow__node .docrep-card-scroll {
+.vue-flow__node .docrep-card-scroll {
   border-top-color: transparent;
 }
 
-.wts-prototype :is(.card, .adder, .overlay, .aview .tbl) :is(th, td) {
+:is(.card, .adder, .overlay, .aview .tbl) :is(th, td) {
   vertical-align: middle;
 }
 
-.wts-prototype .aview .tbl td .tag {
+.aview .tbl td .tag {
   margin-block: 1px;
 }
 
-.wts-prototype .flag::before {
+.flag::before {
   content: none;
 }
 
-.wts-prototype .bar .vsw {
+.bar .vsw {
   padding: 0;
   gap: var(--p-space-1);
   background: transparent;
 }
 
-.wts-prototype .bar .vsw button {
+.bar .vsw button {
   height: var(--btn-h-md);
   border-radius: var(--radius-full);
   color: var(--text-caption);
 }
 
-.wts-prototype .bar .vsw button:hover {
+.bar .vsw button:hover {
   color: var(--text-strong);
 }
 
-.wts-prototype .bar .vsw button[aria-selected="true"],
-.wts-prototype .dockbar button[aria-pressed="true"] {
+.bar .vsw button[aria-selected="true"],
+.dockbar button[aria-pressed="true"] {
   background: var(--wts-gray-200);
   color: var(--text-strong);
   box-shadow: none;
 }
 
-.wts-prototype .bar .vsw button[aria-selected="true"] {
+.bar .vsw button[aria-selected="true"] {
   background: color-mix(in srgb, var(--wts-gray-200), black 3%);
 }
 
-.wts-prototype .compare-column {
+.compare-column {
   display: inline-flex;
   align-items: center;
   gap: var(--p-space-1);
   white-space: nowrap;
 }
 
-.wts-prototype .compare-column .per-btn {
+.compare-column .per-btn {
   min-width: 0;
   padding-inline: var(--p-space-1-5);
   border: 0;
   background: transparent;
 }
 
-.wts-prototype :is(.compare-column, .card.cmp .periods) .per-btn > svg {
+:is(.compare-column, .card.cmp .periods) .per-btn > svg {
   display: none;
 }
 
-.wts-prototype .compare-column .per-btn:is(:hover:not(.static), .open) {
+.compare-column .per-btn:is(:hover:not(.static), .open) {
   background: var(--state-hover);
   color: var(--text-strong);
 }
 
-.wts-prototype .who .ibtn {
+.who .ibtn {
   display: grid;
   place-items: center;
   width: 28px;
@@ -400,13 +400,13 @@
   color: var(--icon-default);
 }
 
-.wts-prototype .who .ibtn:hover {
+.who .ibtn:hover {
   background: var(--state-hover);
 }
 
-.wts-prototype .who .ibtn svg,
-.wts-prototype .tools > button > svg,
-.wts-prototype .tools .seg button svg {
+.who .ibtn svg,
+.tools > button > svg,
+.tools .seg button svg {
   width: 17px;
   height: 17px;
   fill: none;
@@ -416,137 +416,137 @@
   stroke-linejoin: round;
 }
 
-.wts-prototype .lp .gt svg {
+.lp .gt svg {
   order: 1;
   margin-left: auto;
 }
 
-.wts-prototype .sidebar-context {
+.sidebar-context {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
 }
 
-.wts-prototype .sidebar-context .per-pop {
+.sidebar-context .per-pop {
   min-width: 100px;
 }
 
-.wts-prototype .flow-wrap .canvas-organize {
+.flow-wrap .canvas-organize {
   justify-content: flex-start;
   margin: var(--p-space-3);
 }
 
-.wts-prototype .flow-wrap:has(.float.fl) .canvas-organize {
+.flow-wrap:has(.float.fl) .canvas-organize {
   margin-left: 56px;
 }
 
-.wts-prototype .canvas-organize > button {
+.canvas-organize > button {
   width: var(--btn-h-md);
   height: var(--btn-h-md);
   padding: 0;
 }
 
-.wts-prototype .canvas-organize > button,
-.wts-prototype .tools .edge-style > button {
+.canvas-organize > button,
+.tools .edge-style > button {
   display: inline-grid;
   place-items: center;
 }
 
-.wts-prototype .tools .edge-style {
+.tools .edge-style {
   --edge-style-spacing: 3px;
   padding: var(--edge-style-spacing);
   gap: var(--edge-style-spacing);
 }
 
-.wts-prototype .tools .edge-style > button {
+.tools .edge-style > button {
   flex: none;
   width: var(--btn-h-sm);
   padding: 0;
 }
 
-.wts-prototype .canvas-organize .tmenu {
+.canvas-organize .tmenu {
   top: calc(100% + var(--p-space-2));
   bottom: auto;
 }
 
-.wts-prototype .vue-flow__node .tw {
+.vue-flow__node .tw {
   resize: none;
 }
 
-.wts-prototype .flow-wrap.card-resize-cursor :is(.flow, .flow *) {
+.flow-wrap.card-resize-cursor :is(.flow, .flow *) {
   cursor: var(--card-resize-cursor);
 }
 
-.wts-prototype .vue-flow__node .card[style*="height"] {
+.vue-flow__node .card[style*="height"] {
   overflow: auto;
 }
 
-.wts-prototype .card.memo .co,
-.wts-prototype .addmemo,
-.wts-prototype .addmemo:hover,
-.wts-prototype .medit .done,
-.wts-prototype .medit .done:hover:not(:disabled),
-.wts-prototype .linkbar .lacts button[aria-pressed="true"] {
+.card.memo .co,
+.addmemo,
+.addmemo:hover,
+.medit .done,
+.medit .done:hover:not(:disabled),
+.linkbar .lacts button[aria-pressed="true"] {
   background: var(--p-white);
   border-color: var(--p-gray-200);
   color: var(--p-gray-700);
 }
 
-.wts-prototype .medit .done:hover:not(:disabled),
-.wts-prototype .addmemo:hover {
+.medit .done:hover:not(:disabled),
+.addmemo:hover {
   background: var(--p-gray-100);
 }
 
-.wts-prototype .linkbar .lhead .lx {
+.linkbar .lhead .lx {
   width: auto;
   padding-inline: 8px;
   white-space: nowrap;
 }
 
-.wts-prototype .linkbar .lacts {
+.linkbar .lacts {
   grid-template-columns: minmax(36px, auto);
   justify-content: start;
 }
 
-.wts-prototype .adder.spanel .sph.has-sub::after {
+.adder.spanel .sph.has-sub::after {
   display: block;
   height: 15px;
 }
 
-.wts-prototype .adder.spanel .sph {
+.adder.spanel .sph {
   grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
   column-gap: 6px;
   padding-inline: var(--source-content-gutter);
 }
 
-.wts-prototype .adder.spanel .sph .source-filter .per-btn,
-.wts-prototype .adder.spanel .sph .source-contents .per-btn {
+.adder.spanel .sph .source-filter .per-btn,
+.adder.spanel .sph .source-contents .per-btn {
   min-width: 0;
   border: 0;
 }
 
-.wts-prototype .adder.spanel .sph .source-filter .per-btn {
+.adder.spanel .sph .source-filter .per-btn {
   background: transparent;
   padding-inline: 4px;
 }
 
-.wts-prototype .adder.spanel .sph .source-contents .per-btn {
+.adder.spanel .sph .source-contents .per-btn {
   max-width: 100%;
   background: transparent;
   color: var(--text-strong);
   padding-inline: 6px;
 }
 
-.wts-prototype :is(.source-contents, .source-filter) .per-btn > svg {
+:is(.source-contents, .source-filter) .per-btn > svg {
   display: none;
 }
 
-.wts-prototype .source-contents .per-btn span {
+.source-contents .per-btn span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.wts-prototype .cview .sph .browse-period {
+.cview .sph .browse-period {
   display: inline-grid;
   grid-template-columns: repeat(2, 40px);
   gap: 3px;
@@ -556,7 +556,7 @@
   border-radius: var(--radius-lg);
 }
 
-.wts-prototype .sph .browse-period button {
+.sph .browse-period button {
   height: 26px;
   padding: 0;
   border-radius: var(--radius-md);
@@ -565,108 +565,108 @@
   color: var(--text-secondary);
 }
 
-.wts-prototype .cview .sph .browse-period button[aria-pressed="true"] {
+.cview .sph .browse-period button[aria-pressed="true"] {
   background: var(--surface-page);
   color: var(--text-strong);
   box-shadow: var(--shadow-xs);
 }
 
-.wts-prototype .adder.spanel {
+.adder.spanel {
   --source-gutter-scale: 1.3;
   --source-content-gutter: calc(var(--p-space-4) * var(--source-gutter-scale));
   --source-card-inset: calc(var(--p-space-2) * var(--source-gutter-scale));
   border-inline-width: 0;
 }
 
-.wts-prototype .adder.spanel .stage .inner {
+.adder.spanel .stage .inner {
   padding-inline: var(--source-content-gutter);
 }
 
-.wts-prototype .adder.spanel :is(.dock, .sugg) {
+.adder.spanel :is(.dock, .sugg) {
   padding-inline: calc(var(--p-space-3) * var(--source-gutter-scale));
 }
 
-.wts-prototype .adder.spanel .stage :is(.dk, .irow, .news-placeholder) {
+.adder.spanel .stage :is(.dk, .irow, .news-placeholder) {
   margin-inline: calc(-1 * var(--source-card-inset));
   padding-inline: calc(var(--source-card-inset) - 1px);
 }
 
-.wts-prototype .adder.spanel .dpanel:has(> .dkpis) {
+.adder.spanel .dpanel:has(> .dkpis) {
   container: source-kpis / inline-size;
 }
 
-.wts-prototype .adder.spanel .dkpis {
+.adder.spanel .dkpis {
   grid-template-columns: repeat(var(--source-kpi-columns, 1), minmax(0, 1fr));
   margin-inline: calc(-1 * var(--p-space-1));
 }
 
 @container source-kpis (min-width: 320px) {
-  .wts-prototype .adder.spanel .dkpis {
+  .adder.spanel .dkpis {
     --source-kpi-columns: 2;
   }
 }
 
 @container source-kpis (min-width: 400px) {
-  .wts-prototype .adder.spanel .dkpis {
+  .adder.spanel .dkpis {
     --source-kpi-columns: 3;
   }
 }
 
 @container source-kpis (min-width: 760px) {
-  .wts-prototype .adder.spanel .dkpis {
+  .adder.spanel .dkpis {
     --source-kpi-columns: 6;
   }
 }
 
-.wts-prototype .adder.spanel .dkpi {
+.adder.spanel .dkpi {
   padding-inline: var(--p-space-1);
 }
 
-.wts-prototype .adder.spanel .dk .cap.miss {
+.adder.spanel .dk .cap.miss {
   position: relative;
 }
 
-.wts-prototype .adder.spanel .dk .cap.miss::before {
+.adder.spanel .dk .cap.miss::before {
   position: absolute;
   inset-inline-end: calc(100% + 2px);
 }
 
-.wts-prototype .adder.spanel .bsec .sech h3,
-.wts-prototype .adder.spanel .doc-section .sech h3 {
+.adder.spanel .bsec .sech h3,
+.adder.spanel .doc-section .sech h3 {
   font-size: var(--text-xl);
 }
 
-.wts-prototype .adder.spanel .doc-section {
+.adder.spanel .doc-section {
   display: grid;
   gap: var(--p-space-2-5);
   scroll-margin-top: 14px;
 }
 
-.wts-prototype .adder.spanel .news:has(.news-placeholder) {
+.adder.spanel .news:has(.news-placeholder) {
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
-.wts-prototype .adder.spanel .news-placeholder {
+.adder.spanel .news-placeholder {
   flex-direction: row-reverse;
   align-items: center;
 }
 
-.wts-prototype .adder.spanel .news-placeholder .nimg {
+.adder.spanel .news-placeholder .nimg {
   width: 76px;
   aspect-ratio: 1;
 }
 
-.wts-prototype .adder.spanel .news-placeholder .ntext {
+.adder.spanel .news-placeholder .ntext {
   flex: 1;
   min-width: 0;
 }
 
-.wts-prototype .cview .cmp .legend2 [data-company="LGU+"],
-.wts-prototype .cview .cmp .fill[data-company="LGU+"] {
+.cview .cmp .legend2 [data-company="LGU+"],
+.cview .cmp .fill[data-company="LGU+"] {
   background: var(--company-lgu);
 }
 
-.wts-prototype .dpanel[data-company="LGU+"] {
+.dpanel[data-company="LGU+"] {
   --s1: var(--company-lgu);
 }

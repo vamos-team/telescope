@@ -12,7 +12,6 @@ import SideHandles from "./SideHandles.vue";
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
 const cv = useCanvas();
-const prototypeMode = import.meta.env.MODE === "prototype";
 const card = computed(() => cv.cards.find((c): c is CompareCard | ChartCard => c.id === props.data.cardId && (c.kind === "compare" || c.kind === "chart")));
 const sources = computed(() => (card.value?.sources ?? []).map((id) => cv.cards.find((c): c is TableCard => c.id === id && c.kind === "table")).filter((c) => c !== undefined));
 const srcTables = ref<Record<string, SourceTable>>({});
@@ -123,12 +122,10 @@ function toggleViz() {
       <p v-if="loadError" class="cempty" role="status">원본 표를 불러오지 못했습니다.</p>
       <div class="periods nodrag">
         <label v-for="s in sources" :key="s.id"><span>{{ srcTables[s.tableId]?.company }} {{ srcTables[s.tableId]?.title }}</span>
-          <PeriodPicker v-if="prototypeMode" :model-value="String(s.vcol)"
+          <PeriodPicker :model-value="String(s.vcol)"
             :label="srcTables[s.tableId]?.cols[s.vcol] ?? '비교 열'"
             :options="s.cols.map((c) => ({ value: String(c), label: srcTables[s.tableId]?.cols[c] ?? String(c + 1) }))"
-            aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(s.id, Number(c))" />
-          <select v-else :value="s.vcol" @change="cv.setPeriod(s.id, +($event.target as HTMLSelectElement).value)">
-            <option v-for="c in s.cols" :key="c" :value="c">{{ srcTables[s.tableId]?.cols[c] }}</option></select></label>
+            aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(s.id, Number(c))" /></label>
       </div>
       <div class="tw nodrag nowheel"><table class="g">
         <thead><tr><th>{{ plain ? "계정" : `비교 계정 (${confirmedLines.length})` }}</th><th v-for="g in res.groups" :key="g.company + g.basis">{{ g.company }}</th>

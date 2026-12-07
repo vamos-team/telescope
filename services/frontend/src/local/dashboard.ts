@@ -32,7 +32,7 @@ export interface Panel { id: string; title: string; sub: string; span: number; u
 
 // ---------- 계산 ----------
 // 없는 값(NaN)은 "—" (api-spec 4.4 missing)
-const LGU_CHART_COLOR = import.meta.env.MODE === "prototype" ? "--company-lgu" : "--s3";
+const LGU_CHART_COLOR = "--company-lgu";
 
 export const com = (v: number) => Number.isNaN(v) ? "—" : (v < 0 ? "−" : "") + Math.round(Math.abs(v)).toLocaleString("ko-KR");
 export const pct = (a: number, b: number) => (a / b - 1) * 100;

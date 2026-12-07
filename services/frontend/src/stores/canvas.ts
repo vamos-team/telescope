@@ -278,14 +278,13 @@ export function roleOf(m: CanvasMeta, u: { id: number } | null): Role | null {
 }
 // uploads: 이 캔버스 카드가 쓰는 업로드 문서(파서 요약본). 새로고침 뒤 같은 ID로 다시 등록해 카드가 사라지지 않게 함
 interface Saved { meta: CanvasMeta; cards: Card[]; links: Link[]; seq: number; activity: { author: string; text: string; time: string }[]; log: CanvasEvent[]; uploads?: Doc[] }
-const localPrefix = import.meta.env.MODE === "prototype" ? "telescope-prototype" : "telescope";
-const KEY = `${localPrefix}-canvas:v1`;
+const KEY = "telescope-canvas:v1";
 // 분석 세션: 페이지 · 사용자별로 따로 저장하고, 결과는 고치지 않고 새로 쌓는다. 공유 결과의 조회 범위는 캔버스 권한을 따른다(docs/backend/api-spec.md 4장)
-const AKEY = `${localPrefix}-analyses:v1`;
+const AKEY = "telescope-analyses:v1";
 const readA = (): Record<string, Session[]> => { try { return JSON.parse(localStorage.getItem(AKEY) ?? "{}"); } catch { return {}; } };
 const writeA = (all: Record<string, Session[]>) => { try { localStorage.setItem(AKEY, JSON.stringify(all)); } catch { /* 저장 불가: 화면에서만 유지 */ } };
 // 지운 세션: 결과는 그대로 두고 내 목록에서 숨길 세션(처음 세션 ID)만 따로 적는다
-const HKEY = `${localPrefix}-analyses-hidden:v1`;
+const HKEY = "telescope-analyses-hidden:v1";
 const readH = (): Record<string, string[]> => { try { return JSON.parse(localStorage.getItem(HKEY) ?? "{}"); } catch { return {}; } };
 const writeH = (all: Record<string, string[]>) => { try { localStorage.setItem(HKEY, JSON.stringify(all)); } catch { /* 저장 불가 */ } };
 // 서버 분석 목록에서 결과를 읽을 최근 분석 수(분석마다 단건 조회 한 번). 넘는 오래된 분석은 목록에 보이지 않는다
@@ -327,7 +326,7 @@ export const useCanvas = defineStore("canvas", {
     seq: 0,
     lastChangedLayer: null as string | null,
     timer: 0 as number,
-    unit: (import.meta.env.MODE === "prototype" ? "eok" : "raw") as "raw" | "bil" | "eok",  // 표시 단위만 바꿈 (이벤트 아님)
+    unit: "eok" as "raw" | "bil" | "eok",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
     docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
     docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494, #524)

@@ -2,10 +2,9 @@
 // 캔버스 왼쪽 사이드바: 근거 데이터(캔버스에 올라간 자료) / 메모(카드 메모 · 메모 카드 · 선 메모). 헤더 아래 플로팅 버튼으로 열고 닫음
 import { ref, computed } from "vue";
 import { api, companyLabel, docTitle, KIND_LABEL, parseTableTitle, periodLabel, type Doc } from "../api";
-import { useCanvas, memberOf } from "../stores/canvas";
+import { useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 
-const prototypeMode = import.meta.env.MODE === "prototype";
 defineProps<{ infoOpen?: boolean }>();
 const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: []; info: [] }>();
 const cv = useCanvas();
@@ -16,7 +15,6 @@ function fold(g: string) { const s = new Set(folded.value); s.has(g) ? s.delete(
 // 공시 원문·잠정실적 문서는 자료 검색과 같이 IR·AR 묶음에
 const SRC_GROUP: Record<Doc["kind"], string> = { dart: "IR·AR", ir: "IR·AR", prelim: "IR·AR", ar: "IR·AR", news: "뉴스", internal: "사내 자료" };
 const cardTitle = cv.cardTitle;
-const myJob = computed(() => cv.user?.job ?? memberOf(cv.user!.name)?.job);  // 내 직무: 서버 로그인은 응답 값, local은 목업 구성원
 const groups = computed(() => {
   const g: Record<string, { id: string; title: string; sub: string; co?: string; src: string }[]> = { "공시 표": [], "IR·AR": [], "뉴스": [], "사내 자료": [], "비교·시각화": [] };
   for (const c of cv.cards) {
@@ -47,9 +45,8 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
 <template>
   <aside class="lp" aria-label="캔버스와 근거 데이터">
     <div class="lphead">
-      <button v-if="!prototypeMode" class="pclose" data-tip="사이드바 접기" aria-label="왼쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
       <div class="lptabs tabs" role="tablist">
-        <button role="tab" :aria-selected="view === 'layers'" @click="view = 'layers'">{{ prototypeMode ? "근거 카드" : "근거 데이터" }}</button>
+        <button role="tab" :aria-selected="view === 'layers'" @click="view = 'layers'">근거 카드</button>
         <button role="tab" :aria-selected="view === 'memos'" @click="view = 'memos'">메모 <small>{{ notes.length }}</small></button>
       </div>
     </div>
@@ -66,7 +63,7 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
       <div v-for="[g, xs] in groups" :key="g" class="lg">
         <!-- 데이터 유형별로 접고 펴기 -->
         <h3><button class="gt" :aria-expanded="!folded.has(g)" @click="fold(g)">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>{{ prototypeMode && g === "비교·시각화" ? "비교" : g }} <small>{{ xs.length }}</small></button></h3>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>{{ g === "비교·시각화" ? "비교" : g }} <small>{{ xs.length }}</small></button></h3>
         <button v-for="x in folded.has(g) ? [] : xs" :key="x.id" class="ly" :class="{ on: cv.focus === x.id }" @click="emit('focus', x.id)">
           <span class="dot" :data-src="x.src" /><span class="tt"><b>{{ x.title }}</b><small>{{ x.sub }}</small></span>
           <CompanyTag v-if="x.co" :company="x.co" size="sm" class="ly-co" />
@@ -75,8 +72,8 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
     </section>
 
     <div class="who"><span class="av" data-me="true">{{ cv.user!.name[0] }}</span>
-      <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small><small v-if="!prototypeMode && myJob">{{ myJob }}</small></div>
-      <button v-if="prototypeMode" class="ibtn" :aria-pressed="infoOpen" aria-label="캔버스 및 사용자 정보" title="캔버스 및 사용자 정보" @click="emit('info')">
+      <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small></div>
+      <button class="ibtn" :aria-pressed="infoOpen" aria-label="캔버스 및 사용자 정보" title="캔버스 및 사용자 정보" @click="emit('info')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg>
       </button>
       <button class="lo" @click="cv.logout()">로그아웃</button></div>

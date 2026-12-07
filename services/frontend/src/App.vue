@@ -37,11 +37,9 @@ import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
-import { withinQuarter, quarterIndex, displayQuarter } from "./local/period";
+import { displayQuarter } from "./local/period";
 import { parse, sync, type Route } from "./router";
-import PrototypeCanvasPromptBar from "./prototype/CanvasPromptBar.vue";
 
-const prototypeMode = import.meta.env.MODE === "prototype";
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
 const view = ref<"canvas" | "analysis">("canvas");
@@ -60,7 +58,6 @@ function toggleLinkMemo() { linkMemo.value = linkEdit.value = !linkMemo.value; }
 const infoOpen = ref(false); // 페이지 정보 팝오버
 const sidebarMenu = ref<{ side: "left" | "right"; x: number; y: number }>();
 function openSidebarMenu(event: MouseEvent, side: "left" | "right") {
-  if (!prototypeMode) return;
   event.preventDefault();
   sidebarMenu.value = {
     side,
@@ -81,7 +78,7 @@ function hideSidebar() {
 const cardResizeCursor = ref<"col-resize" | "row-resize" | "nwse-resize">();
 const resizingCard = ref(false);
 function cardResizeEdge(event: MouseEvent, target = event.target as Element | null) {
-  if (!prototypeMode || !cv.canEdit) return;
+  if (!cv.canEdit) return;
   if (!target || target.closest(".vue-flow__handle")) return;
   const node = target.closest<HTMLElement>(".vue-flow__node");
   const card = node?.querySelector<HTMLElement>(".card");
@@ -190,7 +187,7 @@ const allEdges = computed<Edge[]>(() => {
     out.push({
       id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target),
       data: { kind: LINK_KIND, style, memo: l.memo, by: l.memoBy ?? (l.memo ? cv.author : undefined), onOpen: selectLink },
-      updatable: !prototypeMode && !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
+      updatable: !cv.readOnly && (!l.memo || cv.ownsMemo(l.memoById, l.memoBy)),  // 끝점을 끌어 다른 카드로 다시 잇기 (남의 선 메모가 있으면 불가)
       class: [selected ? "sel" : "", l.memo ? "hasm" : "nomemo"].filter(Boolean).join(" "), style: { strokeWidth: 2, opacity: 1 },
     });
   }
@@ -358,41 +355,7 @@ function analyze(userInput = "") { if (!cv.cards.length) return; view.value = "a
 // 서버 분석 모드는 버튼 아래에 검토 기준 입력창을 띄우고, 로컬 목업은 검토 기준을 쓰지 않아 바로 시작
 const anReady = computed(() => !cv.readOnly && cv.cards.length > 0 && !cv.analyzing);
 function openAnalysis() {
-  if (prototypeMode && anReady.value && !cv.analyses.length) analyze();
-  else view.value = "analysis";
-}
-
-const protoPromptBusy = ref(false), protoPromptFeedback = ref("");
-let protoPromptRequest = 0;
-
-async function submitPrototypePrompt(prompt: string) {
-  if (!prototypeMode || !cv.canEdit || protoPromptBusy.value) return;
-  const capex = /capex|설비\s*투자|감가상각/i.test(prompt);
-  if ((!capex && !/영업\s*이익/.test(prompt)) || !withinQuarter("2026Q1", quarterIndex(cv.pageQuarter))) {
-    protoPromptFeedback.value = "기준 시점에 맞는 예시가 없어요. ‘SKT 영업이익’ 또는 ‘설비투자’로 시도해 보세요.";
-    return;
-  }
-
-  const request = ++protoPromptRequest;
-  const same = sameCanvas(cv.sessionId);
-  protoPromptBusy.value = true;
-  protoPromptFeedback.value = "";
-  try {
-    const tableId = capex ? "SKT_2026Q1:2:1" : "SKT_2026Q1:1:1";
-    const table = await api.table(tableId);
-    if (request !== protoPromptRequest || !same() || !cv.canEdit) return;
-    const x = Math.max(0, ...cv.cards.map((card) => card.x + (flow.findNode(card.id)?.dimensions.width || 420))) + 48;
-    const cols = table.cols.map((_, index) => index);
-    const source = cv.addTableCard(tableId, table.rows.map((row) => row.r), cols, cols[0], { x, y: 0 });
-    const dash = cv.addDash(capex ? "capex" : "opi", { x: x + 430, y: 0 });
-    if (source && dash) cv.addLink(source, dash);
-    closePrompt(true);
-    if (source) focusCard(source);
-  } catch {
-    if (request === protoPromptRequest) protoPromptFeedback.value = "예시 자료를 불러오지 못했어요. 다시 실행해 주세요.";
-  } finally {
-    if (request === protoPromptRequest) protoPromptBusy.value = false;
-  }
+  view.value = "analysis";
 }
 const anTip = computed(() => cv.readOnly ? "보기 전용 계정입니다." : !cv.cards.length ? "카드를 올린 뒤 분석할 수 있어요"
   : cv.analyzing ? "분석이 진행 중이에요. 끝난 뒤 다시 시작할 수 있어요." : `지금 캔버스로 새 분석을 시작해요. ${EXTERNAL_AI_ANALYZE_NOTICE}`);
@@ -506,7 +469,6 @@ function arrange() {
 }
 
 // ---- 하단 중앙바 ↔ AI 프롬프트 입력창 (#528, #527 PR #532 계약) ----
-const promptAvailable = computed(() => prototypeMode || PROMPT_ENABLED);
 const promptOpen = ref(false);
 const promptText = ref("");
 const promptBusy = ref(false);
@@ -567,15 +529,12 @@ function finalizePromptPlacement(
   }, 200);
 }
 function openPrompt() {
-  if (cv.readOnly || !promptAvailable.value) return;
+  if (cv.readOnly || !PROMPT_ENABLED) return;
   view.value = "canvas";
   promptOpen.value = true;
 }
 function closePrompt(restoreFocus = true) {
   restorePromptFocus = restoreFocus && promptOpen.value;
-  protoPromptRequest++;
-  protoPromptBusy.value = false;
-  protoPromptFeedback.value = "";
   promptOpen.value = false;
 }
 function onDockAfterEnter() {
@@ -788,7 +747,7 @@ function flashZoom() {
   if (!editingZoom.value) zoomTimer = setTimeout(() => { showZoom.value = false; }, 950);
 }
 watch(zoom, () => {
-  if (prototypeMode) flashZoom();
+  flashZoom();
 });
 onUnmounted(() => clearTimeout(zoomTimer));
 
@@ -983,7 +942,7 @@ const key = (e: KeyboardEvent) => {
     if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
   }
   // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
-  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && promptAvailable.value) {
+  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
     if ((e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (view.value === "canvas" && promptOpen.value) closePrompt(true);
@@ -1035,12 +994,12 @@ const key = (e: KeyboardEvent) => {
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
 watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
-  cancelPromptJob(); protoPromptRequest++; protoPromptBusy.value = false; protoPromptFeedback.value = ""; promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
+  cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
 watch(view, (v) => {
   if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); });
-  else if (prototypeMode) closePrompt();
+  else closePrompt(false);
 });
 watch(() => cv.canvasId, () => nextTick(fitSp));
 // 열어 둔 페이지에 대한 권한이 사라지면(정보 창에서 내 권한 삭제 등) 홈으로
@@ -1079,8 +1038,7 @@ watch(() => [cv.canvasId, cv.homePage, view.value], () => {
 // 로그인 뒤 첫 화면을 복원하는 중이어도 받는다. 새 차례가 진행 중인 복원을 무효로 만든다(navSeq)
 const onPop = () => { if (cv.user) void applyRoute(parse(location.hash)); };
 onMounted(() => { nextTick(fitSp);
-  if (prototypeMode && cv.user) void applyRoute(parse(location.hash));
-  else cv.restoreUser();
+  cv.restoreUser();
   window.addEventListener("popstate", onPop); window.addEventListener("keydown", key);
   window.addEventListener("keydown", trackSpace); window.addEventListener("pointerdown", rememberPressed, true); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
@@ -1115,20 +1073,15 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
       <PresenceMenu v-if="realtime && cv.present.length" @follow="onFollowStart" />
       <!-- 화면 전환: 캔버스(사용자) / 분석(AI) -->
       <div class="vsw" role="tablist" aria-label="페이지 화면">
-        <button role="tab" :aria-selected="view === 'canvas'" @click="view = 'canvas'">
-          <svg v-if="!prototypeMode" viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="6" height="6" rx="1.5" /><rect x="11.5" y="11" width="6" height="6" rx="1.5" /><path d="M8.5 6h3a2 2 0 0 1 2 2v3" /></svg>캔버스</button>
-        <button role="tab" :aria-selected="view === 'analysis'" @click="openAnalysis">
-          <svg v-if="!prototypeMode" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16.5h14M5.5 13V9M10 13V4.5M14.5 13V7.5" /></svg>분석<i v-if="staleDot" class="sdot" title="캔버스가 바뀜" /></button>
+        <button role="tab" :aria-selected="view === 'canvas'" @click="view = 'canvas'">캔버스</button>
+        <button role="tab" :aria-selected="view === 'analysis'" @click="openAnalysis">분석<i v-if="staleDot" class="sdot" title="캔버스가 바뀜" /></button>
       </div>
       <!-- 분석하기: 누를 때마다 새 분석(검토). 보기 권한(서버 403 K002) · 진행 중이면 비활성 + 이유.
            설명은 감싼 span의 title: 헤더 오른쪽이 가로 스크롤이라 data-tip 말풍선이 잘리고, 비활성 버튼은 브라우저에 따라 title이 뜨지 않음 -->
       <span class="anwrap" :title="anTip">
-        <button ref="anBtn" class="primary anbtn" :disabled="!anReady" :aria-expanded="!!critAt" :aria-label="anReady ? undefined : `분석하기 (${anTip})`" @click="onAnalyzeClick">
-          <svg v-if="!prototypeMode" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6z" /></svg>분석하기</button>
+        <button ref="anBtn" class="primary anbtn" :disabled="!anReady" :aria-expanded="!!critAt" :aria-label="anReady ? undefined : `분석하기 (${anTip})`" @click="onAnalyzeClick">분석하기</button>
       </span>
       <AnalyzeCriteria v-if="critAt" :at="critAt" @submit="onCriteria" @cancel="critAt = null" />
-      <button v-if="!prototypeMode" class="ibtn" :aria-pressed="infoOpen" title="페이지 정보 · 협업자" aria-label="페이지 정보" @click="infoOpen = !infoOpen">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg></button>
     </div>
   </div>
   <div class="main">
@@ -1157,7 +1110,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
         </div></div>
         <VueFlow id="canvas" class="flow" :nodes-draggable="!cv.readOnly" :nodes-connectable="!cv.readOnly" :connection-mode="ConnectionMode.Loose" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="2" :default-edge-options="{ type: 'default' }" :delete-key-code="null"
           :elements-selectable="false" :selection-key-code="null" :multi-selection-key-code="null"
-          :connection-radius="40" :edges-updatable="!cv.readOnly && !prototypeMode" :pan-on-drag="tool === 'hand' || spaceDown ? true : [1, 2]" :pan-activation-key-code="null"
+          :connection-radius="40" :edges-updatable="!cv.readOnly" :pan-on-drag="tool === 'hand' || spaceDown ? true : [1, 2]" :pan-activation-key-code="null"
           @node-drag-start="onNodeDragStart" @node-drag="onDrag" @node-drag-stop="onDragStop" @edge-click="onEdgeClick" @edge-double-click="onEdgeDblClick" @node-click="onNodeClick" @pane-click="onPaneClick">
           <template #node-table="p"><TableNode v-bind="p" /></template>
           <template #node-compare="p"><CompareNode v-bind="p" /></template>
@@ -1196,20 +1149,17 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
             <div class="lhead"><b class="lfrom">{{ cv.cardTitle(link.source) }}</b><span class="arr" aria-label="에서">→</span><b class="lto">{{ cv.cardTitle(link.target) }}</b>
-              <button v-if="prototypeMode && cv.canEdit && linkOwn" class="lx" @click="cv.removeLink(link.id); selLink = null">연결해제</button>
-              <button v-if="!prototypeMode" class="lx" aria-label="닫기" @click="selLink = null">✕</button></div>
+              <button v-if="cv.canEdit && linkOwn" class="lx" @click="cv.removeLink(link.id); selLink = null">연결해제</button></div>
             <div v-if="cv.canEdit" class="lacts">
-              <button v-if="!prototypeMode && linkOwn" title="연결 해제 (Delete)" @click="cv.removeLink(link.id); selLink = null">연결 해제</button>
-              <button :aria-pressed="linkMemo" :aria-label="link.memo ? '메모 보기' : '메모 입력'" @click="toggleLinkMemo">{{ prototypeMode ? (linkMemo ? "−" : "+") : link.memo ? "메모 보기" : "메모 입력" }}</button>
+              <button :aria-pressed="linkMemo" :aria-label="link.memo ? '메모 보기' : '메모 입력'" @click="toggleLinkMemo">{{ linkMemo ? "−" : "+" }}</button>
             </div>
             <div v-if="linkMemo || (cv.readOnly && link.memo)" class="lmemo">
               <MemoEditor :key="`${link.id}:${linkEdit}`" :text="link.memo" :readonly="cv.readOnly || !linkOwn" :edit-now="linkEdit" autofocus placeholder="메모" @save="(t) => cv.setLinkMemo(link!.id, t)" /></div>
           </Panel>
           <!-- 자동 배치와 휴지통 -->
-          <Panel v-if="!cv.readOnly" :position="prototypeMode ? 'top-left' : 'bottom-left'" class="tools canvas-organize">
+          <Panel v-if="!cv.readOnly" position="top-left" class="tools canvas-organize">
             <button :disabled="!cv.cards.length" aria-label="자동 배치" title="자동 배치" @click="arrange">
-              <svg v-if="prototypeMode" viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="7" width="5" height="6" rx="1" /><rect x="12.5" y="2.5" width="5" height="5" rx="1" /><rect x="12.5" y="12.5" width="5" height="5" rx="1" /><path d="M7.5 10h2.5m0-5v10m0-10h2.5m-2.5 10h2.5" /></svg>
-              <template v-else>자동 배치</template>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="7" width="5" height="6" rx="1" /><rect x="12.5" y="2.5" width="5" height="5" rx="1" /><rect x="12.5" y="12.5" width="5" height="5" rx="1" /><path d="M7.5 10h2.5m0-5v10m0-10h2.5m-2.5 10h2.5" /></svg>
             </button>
             <div class="trash">
               <button class="tbtn" :disabled="!cv.cards.length" :aria-expanded="trashOpen" data-tip="지우기" aria-label="지우기" @click="trashOpen = !trashOpen">
@@ -1223,31 +1173,22 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <Panel position="top-right" class="tools">
             <div class="seg edge-style" role="group" aria-label="연결선 모양">
               <button aria-label="곡선" title="곡선" :aria-pressed="edgeStyle === 'curve'" @click="edgeStyle = 'curve'">
-                <svg v-if="prototypeMode" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15c9 0 5-10 14-10" /></svg><template v-else>곡선</template>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15c9 0 5-10 14-10" /></svg>
               </button>
               <button aria-label="직각" title="직각" :aria-pressed="edgeStyle === 'step'" @click="edgeStyle = 'step'">
-                <svg v-if="prototypeMode" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15h7V5h7" /></svg><template v-else>직각</template>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15h7V5h7" /></svg>
               </button>
             </div>
             <div class="seg" role="group" aria-label="표시 단위">
-              <button :aria-pressed="cv.unit === 'raw'" @click="cv.unit = 'raw'">{{ prototypeMode ? "원본" : "원본 단위" }}</button>
-              <button :aria-pressed="cv.unit === (prototypeMode ? 'eok' : 'bil')" @click="cv.unit = prototypeMode ? 'eok' : 'bil'">{{ prototypeMode ? "억원" : "십억원" }}</button>
+              <button :aria-pressed="cv.unit === 'raw'" @click="cv.unit = 'raw'">원본</button>
+              <button :aria-pressed="cv.unit === 'eok'" @click="cv.unit = 'eok'">억원</button>
             </div>
           </Panel>
           <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 · AI 프롬프트. AI 입력창이 열리면 같은 자리를 부드럽게 대체한다(#528) -->
           <Panel position="bottom-center" class="dock-slot">
             <Transition name="dock-morph" mode="out-in" @after-enter="onDockAfterEnter">
-              <PrototypeCanvasPromptBar
-                v-if="prototypeMode && promptOpen && cv.canEdit"
-                key="proto-prompt"
-                :busy="protoPromptBusy"
-                :feedback="protoPromptFeedback"
-                @submit="submitPrototypePrompt"
-                @close="closePrompt"
-                @clear-feedback="protoPromptFeedback = ''"
-              />
               <CanvasPromptBar
-                v-else-if="promptOpen && !cv.readOnly"
+                v-if="promptOpen && !cv.readOnly"
                 key="prompt"
                 v-model:prompt="promptText"
                 :page-quarter="cv.pageQuarter"
@@ -1272,7 +1213,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <button v-if="!cv.readOnly" ref="promptBtn" class="primary ai-trigger" :class="{ busy: promptBusy || protoPromptBusy }" :disabled="!promptAvailable" :data-tip="promptAvailable ? 'AI로 카드 배치 (/)' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
+                <button v-if="!cv.readOnly" ref="promptBtn" class="primary ai-trigger" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'AI로 카드 배치 (/)' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6z" /></svg></button>
               </div>
             </Transition>
@@ -1284,18 +1225,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               <svg width="14" height="18" viewBox="0 0 14 18"><path d="M1 1l12 7-5 1.5L5.5 17z" /></svg><span>{{ c.label }}</span>
             </div>
           </div>
-          <Panel v-if="!prototypeMode || showZoom" position="bottom-right" class="zoom">
-            <template v-if="prototypeMode">
-              <input v-if="editingZoom" ref="zoomInput" class="zoom-input" type="number" inputmode="decimal"
-                :value="zoomDraft" aria-label="배율 입력 (%)" @pointerdown.stop
-                @blur="finishZoomEdit(true)" @keydown.enter.prevent="finishZoomEdit(true)" @keydown.esc.stop.prevent="finishZoomEdit(false)" />
-              <button v-else type="button" :aria-label="`배율 ${zoom}%, 클릭하여 변경`" @click="editZoom">{{ zoom }}%</button>
-            </template>
-            <template v-else>
-              <button aria-label="축소" @click="zoomOutCanvas">−</button>
-              <button title="화면에 맞추기" @click="fitCanvas">{{ zoom }}%</button>
-              <button aria-label="확대" @click="zoomInCanvas">+</button>
-            </template>
+          <Panel v-if="showZoom" position="bottom-right" class="zoom">
+            <input v-if="editingZoom" ref="zoomInput" class="zoom-input" type="number" inputmode="decimal"
+              :value="zoomDraft" aria-label="배율 입력 (%)" @pointerdown.stop
+              @blur="finishZoomEdit(true)" @keydown.enter.prevent="finishZoomEdit(true)" @keydown.esc.stop.prevent="finishZoomEdit(false)" />
+            <button v-else type="button" :aria-label="`배율 ${zoom}%, 클릭하여 변경`" @click="editZoom">{{ zoom }}%</button>
           </Panel>
         </VueFlow>
       </div>

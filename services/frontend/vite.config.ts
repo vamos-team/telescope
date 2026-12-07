@@ -15,16 +15,9 @@ export default defineConfig(({ mode }) => ({
   ...(mode === 'html' && {
     build: { cssCodeSplit: false, assetsInlineLimit: 1e8, rollupOptions: { output: { inlineDynamicImports: true } } },
   }),
-  ...(mode === 'prototype' && {
-    define: { 'import.meta.env.VITE_CANVAS_SYNC': JSON.stringify('local') },
-    build: {
-      outDir: 'dist/prototype',
-      rolldownOptions: { input: fileURLToPath(new URL('./prototype.html', import.meta.url)) },
-    },
-  }),
   plugins: [
     vue(),
-    mode !== 'prototype' && vueDevTools(),
+    vueDevTools(),
   ],
   resolve: {
     alias: {
