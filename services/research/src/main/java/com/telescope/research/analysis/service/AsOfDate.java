@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * 기준 시점은 그 분기의 마지막 날이다. 예: "2026년 1분기" → 2026-03-31.
  * C2가 바뀌면 여기만 고친다.
  */
-final class AsOfDate {
+public final class AsOfDate {
 
     /** canvas가 보장하는 분기 형식(canvas.md 12장 S4). */
     private static final Pattern QUARTER = Pattern.compile("^(\\d{4})년 ([1-4])분기$");
@@ -20,7 +20,7 @@ final class AsOfDate {
     }
 
     /** 분기의 마지막 날. 형식이 다르면 비어 있다. */
-    static Optional<LocalDate> fromQuarter(String quarter) {
+    public static Optional<LocalDate> fromQuarter(String quarter) {
         if (quarter == null) {
             return Optional.empty();
         }

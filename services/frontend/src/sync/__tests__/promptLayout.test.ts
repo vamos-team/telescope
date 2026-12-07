@@ -1,0 +1,289 @@
+import { describe, expect, it, vi } from "vitest";
+import type { SourceTable } from "../../api";
+import { LAYOUT_COL_GAP, LAYOUT_GAP, type LayoutRect } from "../../components/canvasLayout";
+import { LOCAL_DEMO_AS_OF_DATE, quarterToAsOfDate, runLocalPromptLayout } from "../../local/promptMock";
+import {
+  applyPromptLayout,
+  estimatePromptCardSize,
+  normalizePromptLayout,
+  requestPromptLayout,
+  type PromptCanvasTarget,
+} from "../promptLayout";
+
+function fakeTable(tableId: string, rowCount = 2): SourceTable {
+  return {
+    table_id: tableId,
+    rcept_no: "20260318000001",
+    company: "SKT",
+    title: "손익계산서",
+    note_no: null,
+    basis: "연결",
+    period: "2026Q1",
+    unit: "백만원",
+    caption: [],
+    header_rows: 1,
+    label_cols: 1,
+    cols: ["2026Q1", "2025Q1"],
+    rows: Array.from({ length: rowCount }, (_, i) => ({
+      r: i,
+      label: `계정 ${i}`,
+      path: `계정 ${i}`,
+      grp: "",
+      depth: 0,
+      notes: [],
+      values: [4000 - i * 10, 4200 - i * 10],
+      acodes: [null, null],
+    })),
+    raw: [],
+  };
+}
+
+describe("promptLayout", () => {
+  it("maps canvas quarter strings to quarter-end YYYY-MM-DD dates", () => {
+    expect(quarterToAsOfDate("2026년 1분기")).toBe("2026-03-31");
+    expect(quarterToAsOfDate("2025년 4분기")).toBe("2025-12-31");
+    expect(quarterToAsOfDate("unknown")).toBe("2026-03-31");
+  });
+
+  it("blocks mock execution on shared server canvases when VITE_PROMPT_SYNC is not server", async () => {
+    await expect(
+      requestPromptLayout("5", "SKT 영업이익", { syncMode: "server", mode: "local" }),
+    ).rejects.toThrow("서버 연동(#527)");
+  });
+
+  it("returns empty result with warning for quarters earlier than 1Q26 local fixture (no future tables/compare)", async () => {
+    const q1 = await runLocalPromptLayout("SKT 영업이익 감소", { delayMs: 0, pageQuarter: "2026년 1분기" });
+    expect(q1.asOfDate).toBe(LOCAL_DEMO_AS_OF_DATE);
+    expect(q1.cards.some((c) => c.kind === "doc" && c.documentId === "ir-skt-1q26")).toBe(true);
+
+    const earlier = await runLocalPromptLayout("SKT 영업이익 감소", { delayMs: 0, pageQuarter: "2025년 4분기" });
+    expect(earlier.asOfDate).toBe("2025-12-31");
+    expect(earlier.cards).toEqual([]);
+    expect(earlier.links).toEqual([]);
+    expect(earlier.warnings[0]).toContain("2025-12-31");
+  });
+
+  it("normalizes GET /api/v1/card-plans/{id} responses (key, documentId, memo, plan) and filters invalid links", () => {
+    const plan = normalizePromptLayout({
+      id: 12,
+      canvasId: 5,
+      jobId: 301,
+      status: "SUCCEEDED",
+      errorMessage: null,
+      asOfDate: "2026-03-31",
+      prompt: "SKT 해킹 사태로 …",
+      requestedBy: 7,
+      canvasLastSeq: 12,
+      createdAt: "2026-12-07T17:00:00",
+      droppedCount: 1,
+      warnings: [],
+      plan: {
+        cards: [
+          { key: "p1", kind: "table", tableId: "20260515000123:D310000", rows: [3, 5], cols: [0, 1], reason: "손익계산서" },
+          { key: "p2", kind: "table", tableId: "20250514000456:D310000", rows: [3, 5], cols: [0, 1] },
+          { key: "p3", kind: "compare", sources: ["p1", "p2"], reason: "전년 동기 비교" },
+          { key: "p4", kind: "doc", documentId: "41", reason: "IR 설명" },
+          { key: "p5", kind: "dash", panel: "opm" },
+        ],
+        links: [
+          { source: "p4", target: "p3", memo: "영업이익 감소 원인(해킹 대응 비용)" },
+          { source: "p4", target: "missing", memo: "무시되어야 함" },
+          { source: "p1", target: "p1", memo: "자기 연결 무시" },
+        ],
+      },
+    });
+    expect(plan.asOfDate).toBe("2026-03-31");
+    expect(plan.droppedCount).toBe(1);
+    expect(plan.cards).toHaveLength(5);
+    expect(plan.cards[3]).toMatchObject({ key: "p4", kind: "doc", documentId: "41" });
+    expect(plan.links).toEqual([{ source: "p4", target: "p3", memo: "영업이익 감소 원인(해킹 대응 비용)" }]);
+  });
+
+  it("places cards -> compare -> links without saving link memos and returns linkReasons for display", async () => {
+    let seq = 0;
+    const calls: string[] = [];
+    const positions = new Map<string, { x: number; y: number }>();
+
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {}),
+      addTableCard: vi.fn((tableId, _rows, _cols, _vcol, pos) => {
+        const id = `uuid-${++seq}`;
+        calls.push(`table:${tableId}`);
+        if (pos) positions.set(id, pos);
+        return id;
+      }),
+      addDocCard: vi.fn((docId, pos) => {
+        const id = `uuid-${++seq}`;
+        calls.push(`doc:${docId}`);
+        if (pos) positions.set(id, pos);
+        return id;
+      }),
+      addDash: vi.fn((panel, pos) => {
+        const id = `uuid-${++seq}`;
+        calls.push(`dash:${panel}`);
+        if (pos) positions.set(id, pos);
+        return id;
+      }),
+      createCompare: vi.fn((sources, _openChart, pos) => {
+        const id = `uuid-${++seq}`;
+        calls.push(`compare:${(sources ?? []).join(",")}`);
+        if (pos) positions.set(id, pos);
+        return id;
+      }),
+      addLink: vi.fn((source, target) => {
+        const id = `link-${++seq}`;
+        calls.push(`link:${source}->${target}`);
+        return id;
+      }),
+    };
+
+    const plan = await runLocalPromptLayout("SKT 영업이익 감소", { delayMs: 0, pageQuarter: "2026년 1분기" });
+    const t15 = fakeTable("SKT_2026Q1:1:1", 15);
+    const res = await applyPromptLayout(cv, plan, {
+      existingRects: [{ x: 40, y: 40, width: 420, height: 300 }],
+      fetchTable: async (tid) => fakeTable(tid, 15),
+      hasDoc: () => true,
+    });
+
+    expect(res.cardIds).toHaveLength(5);
+    expect(res.linkIds).toHaveLength(2);
+    expect(res.linkReasons).toHaveLength(2);
+    expect(res.linkReasons[0].reason).toContain("영업이익 변동 원인");
+    expect(res.skipped).toBe(0);
+    // table/doc/dash -> compare -> link order
+    const compareIdx = calls.findIndex((c) => c.startsWith("compare:"));
+    const firstLinkIdx = calls.findIndex((c) => c.startsWith("link:"));
+    expect(compareIdx).toBeGreaterThan(0);
+    expect(firstLinkIdx).toBeGreaterThan(compareIdx);
+    expect(calls[compareIdx]).toBe("compare:uuid-1,uuid-2");
+
+    // Two 15-row tables in the same column do not overlap vertically; compare card height >= 540
+    const p1Pos = positions.get("uuid-1")!;
+    const p2Pos = positions.get("uuid-2")!;
+    const estH = estimatePromptCardSize(plan.cards[0], t15).height;
+    expect(estH).toBeGreaterThanOrEqual(530);
+    const compareCard = plan.cards.find((c) => c.kind === "compare")!;
+    expect(estimatePromptCardSize(compareCard).height).toBeGreaterThanOrEqual(540);
+    expect(Math.abs(p2Pos.y - p1Pos.y)).toBeGreaterThanOrEqual(estH + LAYOUT_GAP);
+    for (const p of positions.values()) {
+      expect(p.x).toBeGreaterThanOrEqual(40 + 420 + LAYOUT_COL_GAP);
+    }
+  });
+
+  it("skips table cards whose requested rows or cols do not exist in the source table along with dependent compare/links", async () => {
+    let seq = 0;
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {}),
+      addTableCard: vi.fn(() => `uuid-${++seq}`),
+      addDocCard: vi.fn(() => `uuid-${++seq}`),
+      addDash: vi.fn(() => `uuid-${++seq}`),
+      createCompare: vi.fn(() => `uuid-${++seq}`),
+      addLink: vi.fn(() => `link-${++seq}`),
+    };
+
+    const res = await applyPromptLayout(
+      cv,
+      {
+        cards: [
+          { key: "p1", kind: "table", tableId: "T1", rows: [0], cols: [2] }, // out-of-range col on 2-col table
+          { key: "p2", kind: "table", tableId: "T2", rows: [999], cols: [0] }, // out-of-range row on 2-row table
+          { key: "p3", kind: "compare", sources: ["p1", "p2"] },
+          { key: "p4", kind: "dash", panel: "opi" },
+        ],
+        links: [{ source: "p1", target: "p4", memo: "제외되어야 할 연결" }],
+        warnings: [],
+      },
+      {
+        existingRects: [],
+        fetchTable: async (tid) => fakeTable(tid, 2),
+      },
+    );
+
+    expect(cv.addTableCard).not.toHaveBeenCalled();
+    expect(cv.createCompare).not.toHaveBeenCalled();
+    expect(cv.addLink).not.toHaveBeenCalled();
+    expect(res.cardIds).toHaveLength(1); // only p4(dash) survives
+    expect(res.skipped).toBe(3); // p1, p2, p3
+  });
+
+  it("skips doc cards whose metadata failed to load and drops their links", async () => {
+    let seq = 0;
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {}),
+      addTableCard: vi.fn(() => `uuid-${++seq}`),
+      addDocCard: vi.fn(() => `uuid-${++seq}`),
+      addDash: vi.fn(() => `uuid-${++seq}`),
+      createCompare: vi.fn(() => `uuid-${++seq}`),
+      addLink: vi.fn(() => `link-${++seq}`),
+    };
+    const plan = await runLocalPromptLayout("SKT 영업이익 감소", { delayMs: 0, pageQuarter: "2026년 1분기" });
+    const res = await applyPromptLayout(cv, plan, {
+      existingRects: [],
+      fetchTable: async (tid) => fakeTable(tid),
+      hasDoc: () => false,
+    });
+
+    expect(cv.addDocCard).not.toHaveBeenCalled();
+    expect(res.cardIds).toHaveLength(4);
+    expect(res.linkIds).toHaveLength(0);
+    expect(res.skipped).toBe(1);
+  });
+
+  it("reads latest existingRects after async metadata fetch so concurrent remote cards are not overlapped", async () => {
+    const liveRects: LayoutRect[] = [{ x: 40, y: 40, width: 420, height: 300 }];
+    const positions: { x: number; y: number }[] = [];
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {
+        liveRects.push({ x: 900, y: 40, width: 500, height: 300 });
+      }),
+      addTableCard: vi.fn((_t, _r, _c, _v, pos) => { if (pos) positions.push(pos); return "u1"; }),
+      addDocCard: vi.fn((_d, pos) => { if (pos) positions.push(pos); return "u2"; }),
+      addDash: vi.fn((_p, pos) => { if (pos) positions.push(pos); return "u3"; }),
+      createCompare: vi.fn(() => null),
+      addLink: vi.fn(() => "l1"),
+    };
+    const plan = await runLocalPromptLayout("SKT 영업이익 감소", { delayMs: 0, pageQuarter: "2026년 1분기" });
+    await applyPromptLayout(cv, plan, {
+      existingRects: () => [...liveRects],
+      fetchTable: async (tid) => fakeTable(tid),
+      hasDoc: () => true,
+    });
+    for (const p of positions) {
+      expect(p.x).toBeGreaterThanOrEqual(900 + 500 + LAYOUT_COL_GAP);
+    }
+  });
+
+  it("drops orphan links and compare cards with fewer than 2 remaining sources when partially selecting", async () => {
+    let seq = 0;
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {}),
+      addTableCard: vi.fn(() => `uuid-${++seq}`),
+      addDocCard: vi.fn(() => `uuid-${++seq}`),
+      addDash: vi.fn(() => `uuid-${++seq}`),
+      createCompare: vi.fn(() => `uuid-${++seq}`),
+      addLink: vi.fn(() => `link-${++seq}`),
+    };
+    const plan = await runLocalPromptLayout("SKT 영업이익 감소", { delayMs: 0, pageQuarter: "2026년 1분기" });
+    const res = await applyPromptLayout(cv, plan, {
+      existingRects: [],
+      selectedKeys: new Set(["p1", "p3", "p4", "p5"]),
+      fetchTable: async (tid) => fakeTable(tid),
+      hasDoc: () => true,
+    });
+    expect(cv.createCompare).not.toHaveBeenCalled();
+    expect(res.cardIds).toHaveLength(3);
+    expect(res.linkIds).toHaveLength(1);
+  });
+
+  it("distinguishes empty results (with warnings[0]) and failures in local mock", async () => {
+    const empty = await runLocalPromptLayout("빈결과 테스트", { delayMs: 0, pageQuarter: "2026년 1분기" });
+    expect(empty.cards).toEqual([]);
+    expect(empty.warnings[0]).toContain(LOCAL_DEMO_AS_OF_DATE);
+    await expect(runLocalPromptLayout("실패 테스트", { delayMs: 0 })).rejects.toThrow();
+  });
+});

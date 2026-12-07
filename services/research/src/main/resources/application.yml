@@ -63,6 +63,10 @@ app:
   # 캔버스 권한을 확인하는 canvas 서비스 주소(내부)
   canvas-service:
     base-url: ${CANVAS_SERVICE_BASE_URL:http://localhost:8082}
+  # 회원 상태를 확인하는 auth 서비스 주소(내부, #516). 강퇴된 회원의 토큰을 막는다(docs/backend/auth.md 8장).
+  # 배포(K8s · compose)는 서비스 이름으로 닿으므로 기본값을 클러스터 주소로 둔다. 로컬에서 따로 띄우면 AUTH_SERVICE_BASE_URL로 바꾼다
+  auth-service:
+    base-url: ${AUTH_SERVICE_BASE_URL:http://auth:8080}
   # 재무 데이터 적재 배치(#135). 시작은 cron(서울 시간), "-"이면 꺼짐(로컬·테스트 기본). 배포는 DATASYNC_CRON="0 0 3 * * *"
   datasync:
     cron: ${DATASYNC_CRON:-}

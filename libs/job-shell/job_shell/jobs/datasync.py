@@ -129,10 +129,10 @@ def _stages(stats: dict, job_id: str) -> dict[str, str] | None:
     return kept or None
 
 
-# 경고로 보이는 단계. 앞의 넷은 공용 문서, 뒤의 둘은 판의 뉴스·시세(#506)
-DOCUMENT_STEPS = ("documents", "dart_documents", "repair", "prelim_documents", "news", "market")
-# 적재기가 단계 전체 예외를 잡아 `{"error": 예외 이름}`만 남기고 `failedSteps`에는 넣지 않을 수 있는 단계(#506)
-ERROR_ONLY_STEPS = frozenset({"news", "market"})
+# 경고로 보이는 단계. 앞의 넷은 공용 문서, 그다음 둘은 판의 뉴스·시세(#506), 마지막 둘은 판의 수시공시·선(#512)
+DOCUMENT_STEPS = ("documents", "dart_documents", "repair", "prelim_documents", "news", "market", "disclosures", "links")
+# 적재기가 단계 전체 예외를 잡아 `{"error": 예외 이름}`만 남기고 `failedSteps`에는 넣지 않을 수 있는 단계(#506, #512)
+ERROR_ONLY_STEPS = frozenset({"news", "market", "disclosures", "links"})
 
 
 def _document_warnings(stats: dict) -> dict:
@@ -142,7 +142,7 @@ def _document_warnings(stats: dict) -> dict:
         raise ValueError("invalid failedSteps")
     failed = set(failed)
     # AI 적재기는 개별 문서 오류를 잡고 계속한다. 단계 전체 예외가 없어도 해당 단계를 경고로 표시한다.
-    # 뉴스·시세는 판 적재가 예외로 끝나면 `error`만 남으므로 그것으로 경고를 표시한다(재무 판은 그대로 켠다).
+    # 뉴스·시세·수시공시·선은 판 적재가 예외로 끝나면 `error`만 남으므로 그것으로 경고를 표시한다(재무 판은 그대로 켠다).
     for step in DOCUMENT_STEPS:
         details = stats.get(step, {})
         if not isinstance(details, dict):

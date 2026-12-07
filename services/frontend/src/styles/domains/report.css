@@ -187,12 +187,31 @@
 }
 
 .docrep-doc .docrep-list {
+  list-style: none;
   margin: 0 0 14px;
-  padding-left: 20px;
+  padding-left: 0;
   display: grid;
   gap: 5px;
   font-size: 14.5px;
   line-height: 1.75;
+}
+
+.docrep-doc .docrep-list li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.docrep-doc .docrep-list-mk {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  min-width: 16px;
+}
+
+.docrep-doc .docrep-list-tx {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .docrep-doc .docrep-code {

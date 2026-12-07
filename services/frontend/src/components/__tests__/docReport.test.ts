@@ -110,12 +110,11 @@ describe("docReport 유틸", () => {
     ]);
   });
 
-  it("적재기의 무구분선 파이프 표, VLM 판독 표·그림, 차트 텍스트, 한국어 소제목을 파싱한다", () => {
+  it("구분선 없는 일반 파이프 행은 표로 오배치하지 않고 안전한 텍스트로 유지하며 VLM 표·그림·차트를 파싱한다", () => {
     const raw = [
-      "■ 이사회 구성 현황",
-      "성명 | 직위 | 선임일",
-      "홍길동 | 대표이사 | 2024-03-26",
-      "김철수 | 사외이사 | 2025-03-25",
+      "■ 주요 재무 요약",
+      "항목 | 당기 | 전기",
+      "매출액 | 200",
       "[VLM 판독, 확인 필요] [원문 표 ir:0159023:2026Q1#vb1-1] 1Q26 실적 요약",
       "[VLM 판독, 확인 필요] [그림 설명] 분기별 AI 매출 추이 막대 그래프",
       "[차트 안 글자] 2025 4.2조 / 2026E 4.5조",
@@ -123,15 +122,9 @@ describe("docReport 유틸", () => {
 
     const blocks = parseReportBlocks(raw);
     expect(blocks).toEqual([
-      { type: "heading", level: 2, text: "이사회 구성 현황" },
-      {
-        type: "mdtable",
-        headers: ["성명", "직위", "선임일"],
-        rows: [
-          ["홍길동", "대표이사", "2024-03-26"],
-          ["김철수", "사외이사", "2025-03-25"],
-        ],
-      },
+      { type: "heading", level: 2, text: "주요 재무 요약" },
+      { type: "paragraph", text: "항목 | 당기 | 전기" },
+      { type: "paragraph", text: "매출액 | 200" },
       { type: "table", tableId: "ir:0159023:2026Q1#vb1-1", title: "1Q26 실적 요약", xbrl: false, vlm: true },
       { type: "callout", kind: "figure", label: "그림 설명 · VLM", text: "분기별 AI 매출 추이 막대 그래프" },
       { type: "callout", kind: "chart", label: "차트 텍스트", text: "2025 4.2조 / 2026E 4.5조" },
@@ -139,6 +132,36 @@ describe("docReport 유틸", () => {
     expect(isNumericCell("1,234.5")).toBe(true);
     expect(isNumericCell("-3.2%")).toBe(true);
     expect(isNumericCell("홍길동")).toBe(false);
+  });
+
+  it("원문 목록의 비연속 번호(①·③, 3.·4.) marker를 그대로 보존한다", () => {
+    const raw = [
+      "① 첫째 항목",
+      "③ 셋째 항목",
+      "",
+      "3. 세 번째 정책",
+      "4. 네 번째 정책",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      {
+        type: "list",
+        ordered: true,
+        items: [
+          { marker: "①", text: "첫째 항목" },
+          { marker: "③", text: "셋째 항목" },
+        ],
+      },
+      {
+        type: "list",
+        ordered: true,
+        items: [
+          { marker: "3.", text: "세 번째 정책" },
+          { marker: "4.", text: "네 번째 정책" },
+        ],
+      },
+    ]);
   });
 
   it("DART 적재기의 [공시 표 ID]와 IR [원문 표 ID]를 인식하고 tableIds 중복을 제거한다", () => {
@@ -182,6 +205,26 @@ describe("docReport 유틸", () => {
       { type: "paragraph", text: "당사는 5G 가입자 확대와 AI 데이터센터 투자에 집중하고 있습니다." },
       { type: "heading", level: 3, text: "주요 실적 요약" },
       { type: "table", tableId: "ir:0159023:2026Q1#t1", title: "연결 손익", xbrl: false, vlm: false },
+    ]);
+  });
+
+  it("단일 열 GFM 표와 본문 중간 로마숫자 제목을 정확히 분리한다", () => {
+    const raw = [
+      "| 항목 |",
+      "|---|",
+      "| **매출액** |",
+      "",
+      "매출 증가",
+      "II. 사업의 내용",
+      "사업 현황입니다.",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "mdtable", headers: ["항목"], rows: [["**매출액**"]] },
+      { type: "paragraph", text: "매출 증가" },
+      { type: "heading", level: 1, text: "II. 사업의 내용" },
+      { type: "paragraph", text: "사업 현황입니다." },
     ]);
   });
 

@@ -40,7 +40,7 @@ ARTICLE_COLS = ("article_id", "url", "publisher", "publisher_group", "published_
                 "content_type", "page_sha256")
 SOURCE_COLS = ("article_id", "source", "corp_code", "query", "raw_file", "raw_index", "title_raw", "description_raw",
                "link_raw", "pub_raw", "source_name", "source_url", "collected_at")
-RANK = {"selected": 0, "naver": 1, "google": 2, "seed": 3}
+RANK = {"selected": 0, "naver": 1, "seed": 2}
 SOURCE_KEY = ("article_id", "source", "corp_code", "query", "link_raw", "title_raw", "pub_raw")
 
 

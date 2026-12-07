@@ -78,6 +78,7 @@ public class JwtTokenProvider implements AccessTokenVerifier {
      *
      * @throws BusinessException 만료면 {@code A003}, 형식 오류·서명 위조·필수 값 누락이면 {@code A002}
      */
+    @Override
     public AuthenticatedUser authenticate(String token) {
         Jwt jwt = decode(token);
         String role = jwt.getClaimAsString(ROLE_CLAIM);
@@ -85,7 +86,7 @@ public class JwtTokenProvider implements AccessTokenVerifier {
             throw new BusinessException(ErrorCode.UNAUTHENTICATED);
         }
         try {
-            return new AuthenticatedUser(Long.valueOf(jwt.getSubject()), role);
+            return new AuthenticatedUser(Long.valueOf(jwt.getSubject()), role, jwt.getIssuedAt());
         } catch (NumberFormatException e) {
             throw new BusinessException(ErrorCode.UNAUTHENTICATED);
         }

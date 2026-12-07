@@ -8,10 +8,14 @@ import org.apache.kafka.common.TopicPartition;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.config.ContainerPostProcessor;
+import org.springframework.kafka.listener.AbstractMessageListenerContainer;
 import org.springframework.kafka.listener.ConsumerSeekAware;
+import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
@@ -35,6 +39,7 @@ import java.util.concurrent.ScheduledFuture;
 @ConditionalOnKafka
 public class CanvasRelayListener implements ConsumerSeekAware {
 
+    public static final String LISTENER_ID = "canvas-relay";
     static final Duration SYNC_INTERVAL = Duration.ofSeconds(10);
 
     private final CanvasRealtimeNotifier notifier;
@@ -55,8 +60,8 @@ public class CanvasRelayListener implements ConsumerSeekAware {
     }
 
     /** 다른 파드의 메시지를 이 파드 구독자에게 보낸다. 자기가 보낸 것과 읽을 수 없는 것은 버린다. */
-    @KafkaListener(topics = CanvasRelayMessage.TOPIC, groupId = "canvas-realtime-#{@canvasInstance.id()}",
-            properties = "auto.offset.reset=latest")
+    @KafkaListener(id = LISTENER_ID, topics = CanvasRelayMessage.TOPIC, groupId = "canvas-realtime-#{@canvasInstance.id()}",
+            properties = "auto.offset.reset=latest", containerPostProcessor = "relayBatchAck")
     public void onMessage(String value) {
         CanvasRelayMessage message;
         try {
@@ -69,6 +74,11 @@ public class CanvasRelayListener implements ConsumerSeekAware {
             return;
         }
         notifier.onRemote(message);
+    }
+
+    @Bean
+    static ContainerPostProcessor<String, String, AbstractMessageListenerContainer<String, String>> relayBatchAck() {
+        return container -> container.getContainerProperties().setAckMode(ContainerProperties.AckMode.BATCH);
     }
 
     /** 파티션을 받은 뒤(이후 메시지를 받을 수 있을 때) 다른 파드들에게 접속자 전체를 요청한다. */

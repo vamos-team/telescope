@@ -414,9 +414,9 @@ backend                                   ai
   - **문서만 건너뛴 날**(`stages.documents == "skipped"`, 재무 판 등은 다시 만듦): 워커는 이전 문서 목록을 모르므로 `documentList`·`embed`를 `null`로 보낸다. research가 기준 판의 문서 목록(`DataVersionDocument`, `validTo` 포함)과 `embed`를 새 판에 옮긴다. 원문 표(`doc.doc_table`)는 ai가 지난 판 DuckDB에서 새 판으로 옮긴다. 이때 문서 목록을 보내면 계약 위반으로 완료하지 않는다(옮길 목록과 섞이지 않게). 공시·IR이 비었다고 판을 유지(S20)하지 않는다.
   - job-shell → research: `unchanged`면 S3에 올리지 않고 `duckdbPath` 없이 `basedOnDataVersionId`(비교 기준 판 번호)를 돌려준다. 기준 판 없이 `unchanged`를 받으면 계약 위반으로 적재 실패다. 모양이 틀린 값은 버린다. 지문(`stageFingerprints`)이 틀리면 새 판은 지문 없이 저장되고 다음 적재가 전체를 다시 만든다. 단계 결과(`stages`)는 틀린 항목만 버리고 맞는 항목은 남긴다. research가 `documents: skipped`로 문서 승계를 정하므로, 다른 단계 값이 틀렸다고 이 표시까지 버리면 문서 연결 없는 판이 활성화될 수 있다. 지문이 맞으면 다음 적재는 그대로 건너뛸 수 있다(다시 만드는 범위는 지문만으로 정한다).
   - research: 새 판이면 `stageFingerprints`를 `data_version.stage_fingerprints`(JSONB)에 저장한다. 모양이 틀리면 완료하지 않는다. job-shell이 틀린 지문을 버려 `null`로 오면(또는 적재기가 지문을 주지 않으면) **새 판은 지문 없이 그대로 완료**하고, 다음 적재는 기준 판에 지문이 없어 전체를 다시 만든다. `unchanged`면 결과의 기준 판이 실행의 기준 판·지금 활성 판과 같고 `force`가 아닐 때만 판을 유지하고 성공으로 남긴다(`warnings.keptReason: unchanged`). 아니면 완료하지 않는다.
-  - 단계 이름(확정, 2026-12-07 ai 담당): `financials`, `prelim`, `market`, `news`, `documents`. 대체 루프·원문 표(`doc_tables`)·잠정실적 글(`prelim_documents`)은 `documents`에 들어간다. 시간 기록(`timings`, S21)의 세부 단계와 지문 단계는 같은 이름을 쓰되, 시간 기록이 더 잘게 나뉜다.
+  - 단계 이름(확정, 2026-12-07 ai 담당): `financials`, `prelim`, `market`, `news`, `disclosures`(#512), `documents`. 대체 루프·원문 표(`doc_tables`)·잠정실적 글(`prelim_documents`)은 `documents`에 들어간다. 시간 기록(`timings`, S21)의 세부 단계와 지문 단계는 같은 이름을 쓰되, 시간 기록이 더 잘게 나뉜다.
 - 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`를 호출한다. 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
-- 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`, `news`, `market`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)와 뉴스·시세 판 적재 오류(`stats["news"|"market"].error`, #506)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
+- 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`, `news`, `market`, `disclosures`, `links`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)와 뉴스·시세·수시공시·선 판 적재 오류(`stats["news"|"market"|"disclosures"|"links"].error`, #506·#512)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
 - 공용 문서 목록(#288·#325): `embed`는 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`(문서 적재가 없으면 `null`), `documentList`는 판에 들어간 문서(재사용 포함)다. 항목은 `documentKey`, `docVersion`(`문서 키@지문`), `corpCode`, `docType`(`DART`/`IR`/`PRELIM`), `title`, `publishedDate`, `validTo`, `sha256`, `parseStatus`, `ready`, `reason`, `chunks`·`units`·`storedChunks`·`storedUnits`, `sourceFile`·`docJson`(각각 `raw/`·`documents/` 기준 상대 위치, 절대 경로는 job-shell이 비움)이다. research는 `ready=true`만 `Document`·`DocumentVersion`으로 등록해 새 판의 문서 목록(`DataVersionDocument`)에 묶고, 나머지는 `warnings.notReadyDocuments`(문서 키·사유 코드)로 남긴다. 받은 목록 전체는 `data_sync_run.documents`에 추적용으로 남긴다. 목록 모양이 다르거나 준비된 문서가 있는데 `embed`가 없으면 판을 올리지 않는다(job-shell)·완료하지 않는다(research). 설계는 `document.md` 8장.
 
 - 상태 조회 규약은 다른 작업과 같다(2.4). 화면이 폴링하지 않으므로 backend 스케줄러가 1분마다 확인한다.
@@ -621,6 +621,18 @@ def register(registry: PipelineRegistry) -> None:
 - 자료 준비의 등록 함수 위치(ingestion-worker). agent는 `prediction.register:register`로 정해졌다(#428)
 - 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번, PR #264 5.2에서 "만들 수 있다"로 답함)
 - 각 함수가 필요한 의존성(torch, 임베더, LLM 키 등)을 어느 서비스 이미지에 넣을지(infra와 함께)
+
+### 2.16 프롬프트 카드 구성 호출 계약 (#527) — job-shell 구현됨
+
+설계와 결정 기록은 `docs/backend/card-plan.md`(PR #532). 여기에는 job-shell 쪽 구현만 적는다.
+
+- 작업 종류 `CARD_PLAN`, 경로 `POST /internal/v1/jobs/card-plan` → `202 { jobId }`. 같은 `cardPlanRunId`면 처음 작업을 돌려준다(멱등, C8).
+- 요청(`card-plan.md` 7.1): `cardPlanRunId`, `asOfDate`(필수), `prompt`(앞뒤 공백 제외 1~500자), `dataVersion`, `allowedDocuments`, `canvas`(필수). 허용 문서는 분석과 같은 규칙으로 다시 확인한다(기준 시점 이후 문서·중복 거절, 공용 문서 범위). 어기면 `422`.
+- `JobContext`로 기준 시점·허용 문서·판을 고정한다. `prompt`와 캔버스 상태는 payload에만 있어 범위를 바꾸지 못한다.
+- 결과 확인(`results.py`, 실제 모드에서만): `cards`·`links`가 목록, 카드마다 비지 않은 `key`·`kind`, 임시 키 중복 없음, 연결은 객체, 카드 30장·연결 60개 이하. 어기면 작업 실패("결과 형식이 올바르지 않습니다."). 종류별 필드·범위·`memo`·`reason`은 research가 저장할 때 확인한다(`card-plan.md` 3장).
+- 시간 상한 `CARD_PLAN_TIMEOUT_SECONDS`(기본 300초, 임시).
+- 가짜 모드: 캔버스에 있는 첫 표 카드를 같은 표로 한 장 제안한다(활성 판이 있을 때만). 없으면 빈 배치안과 이유를 `meta.warnings`에 싣는다.
+- 실제 모드에서 ai 등록 함수가 `CARD_PLAN`을 붙이지 않으면 `501`(아직 지원하지 않는 작업)이다. 파이프라인은 ai(#526) 담당이다.
 
 ## 3. 아직 정해지지 않은 것 (요약)
 

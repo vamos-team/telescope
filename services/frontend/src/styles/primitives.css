@@ -932,6 +932,12 @@
   max-width: min(560px, calc(100vw - var(--p-space-8)));
 }
 
+.presult-line {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
 .nbanner--toast .nb-ico {
   margin-top: 0;
 }

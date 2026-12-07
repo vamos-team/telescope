@@ -130,6 +130,26 @@ class PythonAiClientHttpTest {
     }
 
     @Test
+    void 카드_구성_시작은_카드_구성_경로로_문장과_범위를_보낸다() {
+        server.expect(requestTo(BASE + "/internal/v1/jobs/card-plan"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Api-Key", KEY))
+                .andExpect(content().json("""
+                        {"cardPlanRunId":"plan-1","asOfDate":"2026-03-31","prompt":"SKT 해킹 사태",
+                         "dataVersion":null,"allowedDocuments":[],
+                         "canvas":{"canvasId":5,"lastSeq":12,"quarter":"2026년 1분기",
+                                   "cards":[{"id":"c1","type":"memo"}],"links":[]}}""", JsonCompareMode.STRICT))
+                .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"jobId\":\"job-5\"}"));
+
+        assertThat(client.startCardPlan(new CardPlanRequest("plan-1", LocalDate.of(2026, 3, 31), "SKT 해킹 사태", null,
+                List.of(), new AnalysisRequest.CanvasSnapshot(5L, 12L, "2026년 1분기",
+                        List.of(Map.of("id", "c1", "type", "memo")), List.of()))).jobId())
+                .isEqualTo("job-5");
+        server.verify();
+    }
+
+    @Test
     void 미등록_작업의_501은_시작_실패로_알린다() {
         server.expect(requestTo(BASE + "/internal/v1/jobs/analysis"))
                 .andRespond(withStatus(HttpStatus.NOT_IMPLEMENTED).contentType(MediaType.APPLICATION_JSON)

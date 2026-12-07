@@ -5,7 +5,6 @@ import hashlib
 import html
 import json
 import re
-import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -156,28 +155,6 @@ def naver_items(raw: bytes, meta: dict) -> list[dict]:
             "title": clean(it.get("title")), "description": clean(it.get("description")),
             "url": url, "naver_link": it.get("link") or "", "google_link": "", "source_name": "", "source_url": "",
             "published_at": parse_time(it.get("pubDate")),
-        })
-    return out
-
-
-def google_items(raw: bytes, meta: dict) -> list[dict]:
-    root = ET.fromstring(raw)
-    out = []
-    for i, it in enumerate(root.iter("item")):
-        src = it.find("source")
-        name = (src.text or "").strip() if src is not None else ""
-        title_raw = it.findtext("title") or ""
-        title = clean(title_raw)
-        if name and title.endswith(f" - {name}"):
-            title = title[: -len(name) - 3].rstrip()
-        out.append({
-            "source": "google", "corp_code": meta.get("corp_code"), "query": meta.get("query"),
-            "raw_file": meta.get("file"), "raw_index": i, "collected_at": meta.get("collected_at"),
-            "title_raw": title_raw, "description_raw": it.findtext("description") or "",
-            "link_raw": it.findtext("link") or "", "pub_raw": it.findtext("pubDate") or "",
-            "title": title, "description": "", "url": "", "naver_link": "", "google_link": it.findtext("link") or "",
-            "source_name": name, "source_url": src.get("url", "") if src is not None else "",
-            "published_at": parse_time(it.findtext("pubDate")),
         })
     return out
 

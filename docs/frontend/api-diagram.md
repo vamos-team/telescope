@@ -255,7 +255,7 @@ sequenceDiagram
   opt 다음 분기 자료가 들어온 뒤 (데모: 버튼)
     U->>F: 다음 분기 자료 반영
     F->>B: POST /api/v1/analyses/{analysisId}/evaluations
-    B-->>F: hit, off, missed, checks, precision, recall
+    B-->>F: 작업 상태(job). 끝나면 GET /api/v1/analyses/{analysisId}의 evaluation: summary, reports, issues, matches(질문별 판정), missed, checks, precision, recall
   end
 
   opt 화면에서만

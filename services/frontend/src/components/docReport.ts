@@ -174,7 +174,7 @@ const QUOTE_RE = /^>\s?(.*)$/;
 const FOOTNOTE_RE = /^(?:※|주\s*\d*\)|\(주\s*\d*\)|\(?\s*단위\s*[:：])/;
 const UNORDERED_RE = /^([-*•▪◦·])\s+(.+)$/;
 const ORDERED_RE = /^(\d+\.|\(\d+\)|[가-힣]\.|[①-⑳])\s+(.+)$/;
-const MD_TABLE_SEP_RE = /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/;
+const MD_TABLE_SEP_RE = /^(?:\|\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\||:?-+(?:-):?\s*(?:\|\s*:?-{2,}:?\s*)+)$/;
 
 function splitPipeRow(line: string): string[] {
   let s = line.trim();
@@ -187,7 +187,8 @@ function isPipeTableLine(line: string): boolean {
   if (!line.includes("|")) return false;
   if (TABLE_LINE_RE.test(line) || VISION_PREFIX_RE.test(line) || CHART_LINE_RE.test(line)) return false;
   const cells = splitPipeRow(line);
-  return cells.length >= 2 && cells.some((c) => c.length > 0);
+  const enclosedSingle = line.startsWith("|") && line.endsWith("|") && cells.length === 1;
+  return (cells.length >= 2 || enclosedSingle) && cells.some((c) => c.length > 0);
 }
 
 function endsSentence(line: string): boolean {
@@ -195,8 +196,9 @@ function endsSentence(line: string): boolean {
 }
 
 /** 짧은 독립 소제목 줄인지 판별(다음 줄이 본문·표·목록이고, 마침표로 끝나지 않는 짧은 명사형 줄) */
-function isStandaloneSubheading(line: string, nextLine: string): boolean {
+function isStandaloneSubheading(line: string, nextLine: string, nextNextLine = ""): boolean {
   if (!nextLine || line.length < 3 || line.length > 34) return false;
+  if (line.includes("|")) return false;
   if (/[.!?。,:;]$/.test(line)) return false;
   if (isNumericCell(line) || /^\d[\d,.\s%-]*$/.test(line)) return false;
   // 다음 줄이 더 긴 본문이거나 표/목록/표식일 때만 소제목으로 승격
@@ -205,7 +207,7 @@ function isStandaloneSubheading(line: string, nextLine: string): boolean {
     || VISION_PREFIX_RE.test(nextLine)
     || UNORDERED_RE.test(nextLine)
     || ORDERED_RE.test(nextLine)
-    || isPipeTableLine(nextLine);
+    || (isPipeTableLine(nextLine) && MD_TABLE_SEP_RE.test(nextNextLine));
 }
 
 /**
@@ -331,14 +333,13 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
       continue;
     }
 
-    // 7. 마크다운 표(| a | b | + |---|---|) 또는 적재기 파이프 표(a | b | c 2줄 이상)
+    // 7. GFM 마크다운 표(| a | b | + |---|---|)만 mdtable로 파싱한다.
+    // 구분선이 없는 적재기 파이프 행은 빈 셀이 이미 제거돼 열이 밀릴 수 있으므로 억지로 표 재구성하지 않고 안전 텍스트로 유지한다(#524).
     if (isPipeTableLine(line)) {
       const nextLine = (lines[i + 1] ?? "").trim();
-      const isGfm = MD_TABLE_SEP_RE.test(nextLine);
-      const isPlainPipeTable = !isGfm && isPipeTableLine(nextLine);
-      if (isGfm || isPlainPipeTable) {
+      if (MD_TABLE_SEP_RE.test(nextLine)) {
         const headers = splitPipeRow(line);
-        i += isGfm ? 2 : 1;
+        i += 2;
         const rows: string[][] = [];
         while (i < lines.length) {
           const cur = lines[i].trim();
@@ -389,40 +390,44 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
     }
 
     // 10. 짧은 독립 소제목 줄 승격 (예: '매출 및 영업이익 현황' 다음 긴 본문/표가 올 때)
-    if (isStandaloneSubheading(line, nextTrimmed)) {
+    if (isStandaloneSubheading(line, nextTrimmed, (lines[i + 2] ?? "").trim())) {
       blocks.push({ type: "heading", level: 3, text: line });
       i++;
       continue;
     }
 
     // 11. 일반 문단: 빈 줄이 없는 적재 텍스트에서도 문장이 끝난 줄은 문단으로 끊어 텍스트 벽을 방지
+    // 구분선 없는 파이프 행은 각 행이 독립된 행이므로 서로 합치지 않고 줄마다 유지한다
     const para: string[] = [line];
     i++;
-    while (i < lines.length) {
-      const cur = lines[i].trim();
-      if (!cur) break;
-      if (
-        HR_RE.test(cur) ||
-        VISION_PREFIX_RE.test(cur) ||
-        TABLE_LINE_RE.test(cur) ||
-        FIGURE_LINE_RE.test(cur) ||
-        CHART_LINE_RE.test(cur) ||
-        LLM_NOTE_RE.test(cur) ||
-        MD_HEADING_RE.test(cur) ||
-        (KO_HEADING_2_RE.test(cur) && cur.length <= 80 && !/[.!?]$/.test(cur)) ||
-        (KO_HEADING_3_RE.test(cur) && cur.length <= 70 && !/[.!?]$/.test(cur)) ||
-        QUOTE_RE.test(cur) ||
-        FOOTNOTE_RE.test(cur) ||
-        ORDERED_RE.test(cur) ||
-        UNORDERED_RE.test(cur) ||
-        (isPipeTableLine(cur) && (MD_TABLE_SEP_RE.test((lines[i + 1] ?? "").trim()) || isPipeTableLine((lines[i + 1] ?? "").trim())))
-      ) {
-        break;
+    if (!isPipeTableLine(line)) {
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (!cur) break;
+        if (
+          HR_RE.test(cur) ||
+          VISION_PREFIX_RE.test(cur) ||
+          TABLE_LINE_RE.test(cur) ||
+          FIGURE_LINE_RE.test(cur) ||
+          CHART_LINE_RE.test(cur) ||
+          LLM_NOTE_RE.test(cur) ||
+          MD_HEADING_RE.test(cur) ||
+          (ROMAN_HEADING_RE.test(cur) && cur.length <= 70 && !/[.!?]$/.test(cur)) ||
+          (KO_HEADING_2_RE.test(cur) && cur.length <= 80 && !/[.!?]$/.test(cur)) ||
+          (KO_HEADING_3_RE.test(cur) && cur.length <= 70 && !/[.!?]$/.test(cur)) ||
+          QUOTE_RE.test(cur) ||
+          FOOTNOTE_RE.test(cur) ||
+          ORDERED_RE.test(cur) ||
+          UNORDERED_RE.test(cur) ||
+          isPipeTableLine(cur)
+        ) {
+          break;
+        }
+        const prev = para[para.length - 1];
+        if (endsSentence(prev) && prev.length >= 28) break;
+        para.push(cur);
+        i++;
       }
-      const prev = para[para.length - 1];
-      if (endsSentence(prev) && prev.length >= 28) break;
-      para.push(cur);
-      i++;
     }
     blocks.push({ type: "paragraph", text: para.join(" ") });
   }

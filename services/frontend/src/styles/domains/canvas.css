@@ -1623,6 +1623,59 @@ tr:hover .rm {
   margin-bottom: var(--layout-dock-offset);
 }
 
+.dock-morph-enter-active {
+  transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center bottom;
+}
+
+.dock-morph-leave-active {
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  transform-origin: center bottom;
+}
+
+.dock-morph-enter-from {
+  opacity: 0;
+  transform: translateY(6px) scaleX(0.72) scaleY(0.94);
+}
+
+.dock-morph-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scaleX(0.88) scaleY(0.96);
+}
+
+.dockbar button.ai-trigger {
+  position: relative;
+}
+
+.dockbar button.ai-trigger svg {
+  fill: currentColor;
+  stroke: none;
+}
+
+.dockbar button.ai-trigger.busy::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--btn-fg-primary);
+  animation: ai-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes ai-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
 .flow-wrap .vue-flow__panel.err-panel {
   max-width: calc(100% - var(--p-space-6));
 }

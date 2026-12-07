@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // IR·공시 보고서 마크다운·구조화 본문 렌더러(#524) — 에이전트 보고서(.aview .doc) 디자인 통일
-import { displayQuarter } from "../local/period";
 import { computed } from "vue";
+import { displayQuarter } from "../local/period";
 import { extraUnitTables, isNumericCell, parseInline, parseReportBlocks } from "./docReport";
 import ReportTableBlock from "./ReportTableBlock.vue";
 
@@ -22,6 +22,7 @@ const blocks = computed(() => {
   return all;
 });
 const extraTables = computed(() => extraUnitTables(props.tableIds, blocks.value));
+const inlineTokens = (text: string) => parseInline(displayQuarter(text));
 </script>
 
 <template>
@@ -33,31 +34,34 @@ const extraTables = computed(() => extraUnitTables(props.tableIds, blocks.value)
         class="docrep-h"
         :data-lv="b.level"
       >
-        <template v-for="(tk, ti) in parseInline(b.text)" :key="ti">
-          <strong v-if="tk.type === 'bold'">{{ displayQuarter(tk.text) }}</strong>
-          <em v-else-if="tk.type === 'italic'">{{ displayQuarter(tk.text) }}</em>
-          <code v-else-if="tk.type === 'code'" class="docrep-code">{{ displayQuarter(tk.text) }}</code>
-          <template v-else>{{ displayQuarter(tk.text) }}</template>
+        <template v-for="(tk, ti) in inlineTokens(b.text)" :key="ti">
+          <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+          <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+          <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+          <template v-else>{{ tk.text }}</template>
         </template>
       </component>
 
       <p v-else-if="b.type === 'paragraph'" class="docrep-p">
-        <template v-for="(tk, ti) in parseInline(b.text)" :key="ti">
-          <strong v-if="tk.type === 'bold'">{{ displayQuarter(tk.text) }}</strong>
-          <em v-else-if="tk.type === 'italic'">{{ displayQuarter(tk.text) }}</em>
-          <code v-else-if="tk.type === 'code'" class="docrep-code">{{ displayQuarter(tk.text) }}</code>
-          <template v-else>{{ displayQuarter(tk.text) }}</template>
+        <template v-for="(tk, ti) in inlineTokens(b.text)" :key="ti">
+          <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+          <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+          <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+          <template v-else>{{ tk.text }}</template>
         </template>
       </p>
 
       <component :is="b.ordered ? 'ol' : 'ul'" v-else-if="b.type === 'list'" class="docrep-list" :class="{ ordered: b.ordered }">
         <li v-for="(it, li) in b.items" :key="li">
-          <template v-for="(tk, ti) in parseInline(it.text)" :key="ti">
-            <strong v-if="tk.type === 'bold'">{{ displayQuarter(tk.text) }}</strong>
-            <em v-else-if="tk.type === 'italic'">{{ displayQuarter(tk.text) }}</em>
-            <code v-else-if="tk.type === 'code'" class="docrep-code">{{ displayQuarter(tk.text) }}</code>
-            <template v-else>{{ displayQuarter(tk.text) }}</template>
-          </template>
+          <span class="docrep-list-mk">{{ it.marker }}</span>
+          <span class="docrep-list-tx">
+            <template v-for="(tk, ti) in inlineTokens(it.text)" :key="ti">
+              <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+              <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+              <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+              <template v-else>{{ tk.text }}</template>
+            </template>
+          </span>
         </li>
       </component>
 
@@ -65,12 +69,26 @@ const extraTables = computed(() => extraUnitTables(props.tableIds, blocks.value)
         <table>
           <thead>
             <tr>
-              <th v-for="(h, hi) in b.headers" :key="hi" :class="{ n: hi > 0 && isNumericCell(h) }">{{ displayQuarter(h) }}</th>
+              <th v-for="(h, hi) in b.headers" :key="hi" :class="{ n: hi > 0 && isNumericCell(h) }">
+                <template v-for="(tk, ti) in inlineTokens(h)" :key="ti">
+                  <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+                  <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+                  <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+                  <template v-else>{{ tk.text }}</template>
+                </template>
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(row, ri) in b.rows" :key="ri">
-              <td v-for="(cell, ci) in row" :key="ci" :class="{ n: ci > 0 && isNumericCell(cell) }">{{ displayQuarter(cell) }}</td>
+              <td v-for="(cell, ci) in row" :key="ci" :class="{ n: ci > 0 && isNumericCell(cell) }">
+                <template v-for="(tk, ti) in inlineTokens(cell)" :key="ti">
+                  <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+                  <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+                  <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+                  <template v-else>{{ tk.text }}</template>
+                </template>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -88,21 +106,21 @@ const extraTables = computed(() => extraUnitTables(props.tableIds, blocks.value)
       <div v-else-if="b.type === 'callout'" class="docrep-note" :data-kind="b.kind">
         <div class="docrep-note-lab">{{ b.label }}</div>
         <p>
-          <template v-for="(tk, ti) in parseInline(b.text)" :key="ti">
-            <strong v-if="tk.type === 'bold'">{{ displayQuarter(tk.text) }}</strong>
-            <em v-else-if="tk.type === 'italic'">{{ displayQuarter(tk.text) }}</em>
-            <code v-else-if="tk.type === 'code'" class="docrep-code">{{ displayQuarter(tk.text) }}</code>
-            <template v-else>{{ displayQuarter(tk.text) }}</template>
+          <template v-for="(tk, ti) in inlineTokens(b.text)" :key="ti">
+            <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+            <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+            <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+            <template v-else>{{ tk.text }}</template>
           </template>
         </p>
       </div>
 
       <p v-else-if="b.type === 'footnote'" class="cap foot">
-        <template v-for="(tk, ti) in parseInline(b.text)" :key="ti">
-          <strong v-if="tk.type === 'bold'">{{ displayQuarter(tk.text) }}</strong>
-          <em v-else-if="tk.type === 'italic'">{{ displayQuarter(tk.text) }}</em>
-          <code v-else-if="tk.type === 'code'" class="docrep-code">{{ displayQuarter(tk.text) }}</code>
-          <template v-else>{{ displayQuarter(tk.text) }}</template>
+        <template v-for="(tk, ti) in inlineTokens(b.text)" :key="ti">
+          <strong v-if="tk.type === 'bold'">{{ tk.text }}</strong>
+          <em v-else-if="tk.type === 'italic'">{{ tk.text }}</em>
+          <code v-else-if="tk.type === 'code'" class="docrep-code">{{ tk.text }}</code>
+          <template v-else>{{ tk.text }}</template>
         </template>
       </p>
 

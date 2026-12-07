@@ -2,7 +2,7 @@
 import { accessToken, API_BASE } from "./config";
 import { SyncError, type Batch } from "./outbox";
 import type { AnalystReport, Doc } from "../api";
-import type { Assumption, Question, Review, Session } from "../local/ai";
+import type { Assumption, Question, Review } from "../local/ai";
 import type { MetricValue } from "../local/dart";
 import type { ChartSpec } from "../local/chartSpec";
 import type { UploadCode } from "../local/validate";
@@ -51,16 +51,32 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   }
   const json = await res.json().catch(() => null);
   if (!res.ok) {
-    // 토큰을 붙여 보낸 요청이 강퇴(A009)로 거절되면 로그아웃한다(#517). 로그인 응답의 A009는 토큰이 없어 해당 없음
-    if (token && json?.error?.code === "A009" && accessToken() === token) accountRemovedHandler?.();
+    // 토큰을 붙여 보낸 요청이 강퇴(A009, #517)나 인증 실패(401: 만료 A003 · 무효 A002, #546)로 거절되면 로그아웃한다.
+    // 로그인 응답은 토큰이 없어 해당 없다. 그 사이 새로 받은 토큰이면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다
+    const code = json?.error?.code;
+    if (code === "A009") notifyAuthLost(token, "removed");
+    else if (res.status === 401 && code !== "A001") notifyAuthLost(token, "expired");
     throw new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
   }
   return json?.data as T;
 }
 
-let accountRemovedHandler: (() => void) | null = null;
-/** 사용 중에 강퇴(A009) 응답을 받으면 부를 함수를 건다(스토어가 로그아웃하고 안내를 띄움, #517). 하나만 걸린다 */
-export function onAccountRemoved(handler: (() => void) | null) { accountRemovedHandler = handler; }
+/** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) */
+export type AuthLostReason = "removed" | "expired";
+let authLostHandler: ((reason: AuthLostReason) => void) | null = null;
+/** 사용 중에 로그인이 끊기면 부를 함수를 건다(스토어가 로그아웃하고 로그인 화면에 안내를 띄움). 하나만 걸린다 */
+export function onAuthLost(handler: ((reason: AuthLostReason) => void) | null) { authLostHandler = handler; }
+
+/**
+ * 보낸 토큰이 인증 오류로 거절됐다고 알린다(HTTP · 실시간 연결 공통, #546).
+ * 그 사이 로그아웃했거나 새로 로그인해 토큰이 바뀌었으면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다.
+ * @returns 지금 토큰이 거절된 것이면 true(실시간 연결은 다시 붙지 않는다)
+ */
+export function notifyAuthLost(sentToken: string | null, reason: AuthLostReason): boolean {
+  if (!sentToken || accessToken() !== sentToken) return false;
+  authLostHandler?.(reason);
+  return true;
+}
 
 // ---------- 인증 (docs/backend/api-spec.md 3장) ----------
 /** 로그인한 사용자. `id`는 서버 숫자 ID, 사번은 `employeeNo`. */
@@ -95,6 +111,8 @@ export function fetchMe(): Promise<AuthUser> {
 /** 거절(A008) · 강퇴(A009) 계정 안내. 같은 사번으로 다시 가입 신청할 수 있다(#515) */
 export const ACCOUNT_REJECTED_MESSAGE = "가입이 거절되었습니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
 export const ACCOUNT_REMOVED_MESSAGE = "이용이 중지된 계정입니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
+/** 사용 중 · 새로고침 때 토큰이 만료되거나 무효여서 로그아웃됐을 때의 안내(#546) */
+export const SESSION_EXPIRED_MESSAGE = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
 
 /** 인증 실패를 화면 문구로 바꾼다. 검증 실패(C001)는 서버 메시지를 그대로 쓴다. */
 export function authErrorMessage(err: unknown): string {
@@ -149,7 +167,11 @@ export function putShares(canvasId: string, members: { userId: number; role: "ed
 // ---------- 회원 관리 (관리자, backend api-spec 3.6, #228 · #230 · #515) ----------
 /** 회원 관리 목록의 한 명. 관리자만 받는다. `createdAt`은 가입 시각 */
 export interface Member { id: number; employeeNo: string; name: string; dept: string | null; job: string | null;
-  role: "ADMIN" | "USER"; status: MemberStatus; createdAt: string }
+  role: "ADMIN" | "USER"; status: MemberStatus; createdAt: string;
+  /** 거절 · 강퇴 뒤 마지막으로 다시 신청한 시각(#535). 처음 가입이면 null, 필드가 없는 예전 서버는 undefined */
+  reappliedAt?: string | null;
+  /** 마지막으로 강퇴된 시각(UTC, #535 · #516). 강퇴된 적이 없으면 null. 재신청한 회원이 예전 페이지를 이어받는지 가른다 */
+  removedAt?: string | null }
 
 /** 회원 목록(최근 가입순). 상태를 주면 그 상태만. 관리자가 아니면 403 A004. */
 export function fetchMembers(status?: Member["status"]): Promise<Member[]> {
@@ -278,7 +300,6 @@ export async function listDocUnits(id: string, signal?: AbortSignal): Promise<Do
 export async function getDocUnit(id: string, unitId: string, signal?: AbortSignal): Promise<DocUnitText> {
   return call<DocUnitText>("GET", `/documents/${id}/units/${encodeURIComponent(unitId)}`, undefined, signal);
 }
-
 /** GET /filings/document-tables/{tableId}: 원문 표 본문(#436, #524). 번호의 '#'은 %23으로 인코딩한다. */
 export async function fetchDocumentTable(tableId: string, signal?: AbortSignal): Promise<ServerDocumentTable> {
   return call<ServerDocumentTable>("GET", `/filings/document-tables/${encodeURIComponent(tableId)}`, undefined, signal);
@@ -320,7 +341,8 @@ export interface ServerAnalysis extends ServerAnalysisSummary {
   assumptions?: Assumption[] | null;
   /** 미반영 입력 목록. backend는 meta.signals를 내리지 않고 이 목록만 최상위로 내린다(#219). 질문 생성 전 null */
   missingInputs?: string[] | null;
-  evaluation?: Session["eval"] | null;
+  /** 가장 최근 성공한 평가 결과(docs/ai/agent-evaluation.md 5장, 7.1). 화면은 normalizeEvaluation으로 읽는다 */
+  evaluation?: unknown;
 }
 
 /** POST /analyses: 검토 작업 시작(202 + { jobId, analysisId }). 기준 시점은 서버가 캔버스 분기로 계산한다(A12). */
@@ -350,6 +372,18 @@ export function getAnalysis(analysisId: string | number, signal?: AbortSignal): 
 /** POST /analyses/{id}/questions: 질문 생성 작업 시작(202 + { jobId }). 근거 충분 주장이 없으면 409(A10). */
 export function startPrediction(analysisId: string | number, signal?: AbortSignal): Promise<{ jobId: number }> {
   return call("POST", `/analyses/${encodeURIComponent(String(analysisId))}/questions`, undefined, signal);
+}
+
+/** POST /analyses/{id}/evaluations: 예측 평가 작업 시작(202 + { jobId, evaluationId }). 평가 기간 전이거나 질문이 없으면 409. */
+export function startEvaluation(analysisId: string | number, signal?: AbortSignal): Promise<{ jobId: number; evaluationId: number }> {
+  return call("POST", `/analyses/${encodeURIComponent(String(analysisId))}/evaluations`, undefined, signal);
+}
+
+/** 평가 요청 실패를 화면 안내 문구로 바꾼다. */
+export function evaluationErrorMessage(err: unknown): string {
+  if (err instanceof SyncError && err.code === "K002") return "편집 권한이 있어야 평가할 수 있습니다.";
+  if (err instanceof SyncError && err.status === 409) return err.message || "다음 분기 자료가 아직 없습니다.";
+  return predictionErrorMessage(err);
 }
 
 /** 분석·질문 요청 실패를 화면 안내 문구로 바꾼다. */
@@ -426,4 +460,67 @@ export function fetchChartSpec(req: ChartSpecRequest, signal?: AbortSignal): Pro
 /** GET /dashboard?from=&to=: 대시보드 지표 값(research → retrieval /internal/v1/financials/metrics). */
 export function fetchDashboard(from: string, to: string, signal?: AbortSignal): Promise<ServerDashboardResponse> {
   return call("GET", `/dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, signal);
+}
+
+// ---------- 캔버스 AI 프롬프트 카드 배치 (#526 · #527 · #528, PR #532 계약) ----------
+export type ServerCardPlanCard =
+  | { key: string; kind: "table"; tableId: string; rows?: number[] | null; cols?: number[] | null; vcol?: number | null; reason?: string | null }
+  | { key: string; kind: "compare"; sources: string[]; openChart?: boolean; reason?: string | null }
+  | { key: string; kind: "dash"; panel: string; reason?: string | null }
+  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null };
+
+export interface ServerCardPlanLink {
+  source: string;
+  target: string;
+  memo?: string | null;
+}
+
+export interface ServerCardPlanResponse {
+  id: number;
+  canvasId: number;
+  jobId: number;
+  status: Job["status"];
+  errorMessage: string | null;
+  asOfDate: string | null;
+  prompt: string;
+  requestedBy: number;
+  canvasLastSeq: number;
+  createdAt: string;
+  droppedCount?: number;
+  warnings: string[];
+  plan: { cards: ServerCardPlanCard[]; links: ServerCardPlanLink[] } | null;
+}
+
+/** POST /card-plans: 프롬프트 카드 배치안 작업 시작(202 + { jobId, planId }). 기준 시점은 서버가 캔버스 분기에서 계산한다. 편집 권한이 없으면 403 K002. */
+export function startCardPlan(
+  canvasId: string,
+  prompt: string,
+  signal?: AbortSignal,
+): Promise<{ jobId: number; planId: number }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", "/card-plans", {
+    canvasId: Number(canvasId),
+    prompt: prompt.trim(),
+  }, signal);
+}
+
+/** GET /card-plans/{planId}: 프롬프트 카드 배치안 결과 조회(캔버스 권한자만 조회). */
+export function getCardPlan(planId: string | number, signal?: AbortSignal): Promise<ServerCardPlanResponse> {
+  return call("GET", `/card-plans/${encodeURIComponent(String(planId))}`, undefined, signal);
+}
+
+/** 프롬프트 카드 배치 요청 실패를 화면 안내 문구로 바꾼다. */
+export function promptLayoutErrorMessage(err: unknown): string {
+  if (err instanceof DOMException && err.name === "AbortError") {
+    return "요청이 취소되었거나 시간이 초과되었습니다.";
+  }
+  if (err instanceof SyncError) {
+    if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+    if (err.code === "K002") return "편집 권한이 있어야 AI 카드 배치를 실행할 수 있습니다.";
+    if (err.code === "K001") return "이 캔버스를 볼 권한이 없습니다.";
+    if (err.status === 403) return "작업 상태를 확인할 권한이 없습니다.";
+    if (err.code === "C001") return err.message || "문장은 공백 제외 1~500자로 입력해 주세요.";
+    return err.message || "카드를 구성하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+  }
+  return err instanceof Error && err.message ? err.message : "카드를 구성하지 못했습니다.";
 }

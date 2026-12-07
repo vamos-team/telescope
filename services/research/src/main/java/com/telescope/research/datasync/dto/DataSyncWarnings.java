@@ -6,7 +6,8 @@ import java.util.Set;
 /**
  * 재무 판은 성공했지만 공용 문서 적재에 확인이 필요한 부분. 예외 원문·원본 경로는 담지 않는다.
  *
- * @param failedSteps        실패한 단계. 공용 문서(documents·dart_documents·repair·prelim_documents)와 판의 뉴스·시세(news·market, #506)
+ * @param failedSteps        실패한 단계. 공용 문서(documents·dart_documents·repair·prelim_documents), 판의 뉴스·시세(news·market, #506)
+ *                           와 수시공시·선(disclosures·links, #512)
  * @param rawOnly            원본 글만 넣은 문서 수
  * @param parsePending       다시 시도를 기다리는 수
  * @param notReadyDocuments  준비되지 않아(저장 확인 실패 등) 판에 넣지 않은 공용 문서(#288). 이 값이 생기기 전의 이력은
@@ -25,7 +26,7 @@ public record DataSyncWarnings(List<String> failedSteps, int rawOnly, int parseP
     public static final String KEPT_UNCHANGED = "unchanged";
 
     private static final Set<String> STEPS = Set.of("documents", "dart_documents", "repair", "prelim_documents",
-            "news", "market");
+            "news", "market", "disclosures", "links");
     private static final Set<String> KEPT_REASONS = Set.of(KEPT_DOCUMENTS_FAILED, KEPT_UNCHANGED);
 
     public DataSyncWarnings {

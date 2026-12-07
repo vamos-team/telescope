@@ -13,7 +13,7 @@ import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
-import { ACCOUNT_REMOVED_MESSAGE, canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAccountRemoved, openCanvas,
+import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -330,7 +330,7 @@ export const useCanvas = defineStore("canvas", {
     unit: (import.meta.env.MODE === "prototype" ? "eok" : "raw") as "raw" | "bil" | "eok",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
     docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
-    docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494)
+    docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494, #524)
     links: [] as Link[],
     tags: {} as Record<string, string[]>,  // 카드별 개념 태그 (자동 연결용, 서버 계산)
     author: ALL_MEMBERS[0].name,
@@ -353,7 +353,7 @@ export const useCanvas = defineStore("canvas", {
     homePage: "pages" as "pages" | "members",  // 홈 오른쪽에 보일 것: 페이지 목록 또는 회원 관리(관리자, #230)
     kickedOut: false,  // 삭제·권한 없음으로 홈에 밀려남: 주소 기록을 쌓지 않고 바꿔 뒤로가기가 그 캔버스로 되돌아가지 않게(#360)
     pendingMembers: null as number | null,  // 승인 대기 인원(관리자). 모르면 null
-    authNotice: "",  // 로그인 화면에 띄울 안내(사용 중 강퇴되어 로그아웃됨, #517). 다시 로그인을 시도하면 지움
+    authNotice: "",  // 로그인 화면에 띄울 안내(사용 중 강퇴 #517 · 로그인 만료 #546로 로그아웃됨). 다시 로그인을 시도하면 지움
     log: [] as CanvasEvent[],  // 이 캔버스에서 서버로 보낸 이벤트 전체 (저장·재생용)
     saved: 0,  // 저장할 때마다 올려 목록을 다시 읽게 함
     rev: 0,  // 근거에 영향을 주는 조작마다 오름 (결과 패널의 "다시 생성" 안내 기준)
@@ -762,8 +762,8 @@ export const useCanvas = defineStore("canvas", {
       this.setServerUser(result.user);
     },
     setServerUser(u: AuthUser) {
-      // 사용 중 강퇴(A009) 응답을 받으면 로그아웃하고 로그인 화면에 알린다(#517). 강퇴는 #516 이후 서버가 바로 막는다
-      onAccountRemoved(() => void this.accountRemoved());
+      // 사용 중 강퇴(A009, #517)나 로그인 만료 · 무효(401, #546) 응답을 받으면 로그아웃하고 로그인 화면에 알린다
+      onAuthLost((reason) => void this.authLost(reason));
       this.authNotice = "";
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
       this.author = u.name;
@@ -808,12 +808,15 @@ export const useCanvas = defineStore("canvas", {
       await this.flush(); if (n !== navAttempt) return;  // 저장은 끝까지 하되, 그 사이 다른 이동이 있었으면 화면을 닫지 않는다
       this.syncCurrentPreview(); this.save(); this.reset(); this.kickedOut = kicked && !!this.canvasId; this.canvasId = ""; this.canvasName = "";
     },
-    /** 강퇴되어 쫓겨남(#517). 처리 중 다시 불리지 않게 먼저 떼고, 로그아웃한 뒤 로그인 화면 안내를 남긴다 */
-    async accountRemoved() {
+    /**
+     * 사용 중에 로그인이 끊김: 강퇴(#517) · 토큰 만료 · 무효(#546). 여러 요청이 한꺼번에 실패해도 한 번만 처리하도록
+     * 먼저 떼고, 로그아웃한 뒤 로그인 화면 안내를 남긴다
+     */
+    async authLost(reason: AuthLostReason) {
       if (!this.user) return;
-      onAccountRemoved(null);
+      onAuthLost(null);
       await this.logout();
-      this.authNotice = ACCOUNT_REMOVED_MESSAGE;
+      this.authNotice = reason === "removed" ? ACCOUNT_REMOVED_MESSAGE : SESSION_EXPIRED_MESSAGE;
     },
     async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
@@ -822,7 +825,7 @@ export const useCanvas = defineStore("canvas", {
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
-      if (SYNC_MODE === "server") { setAccessToken(null); onAccountRemoved(null); }
+      if (SYNC_MODE === "server") { setAccessToken(null); onAuthLost(null); }
       try { sessionStorage.removeItem(KEY + ":user"); } catch { /* 무시 */ }
     },
     async restoreUser() {  // 새로고침: server 모드는 저장된 토큰으로 본인 조회, local 모드는 저장된 사번
@@ -835,8 +838,8 @@ export const useCanvas = defineStore("canvas", {
         try {
           me = await fetchMe();
         } catch (err) {
-          // 만료·위조: 다시 로그인. 네트워크 오류면 토큰을 남김. 그 사이 새로 받은 토큰은 지우지 않는다
-          if (err instanceof SyncError && err.status === 401 && accessToken() === token) setAccessToken(null);
+          // 만료·위조: 토큰을 지우고 다시 로그인하라고 알린다(#546). 네트워크 오류면 토큰을 남김. 그 사이 새로 받은 토큰은 지우지 않는다
+          if (err instanceof SyncError && err.status === 401 && accessToken() === token) { setAccessToken(null); this.authNotice = SESSION_EXPIRED_MESSAGE; }
           // 강퇴된 계정(A009, #517): 토큰을 지우고 로그인 화면에 알린다
           if (err instanceof SyncError && err.code === "A009" && accessToken() === token) { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; }
           this.restoring = false;
@@ -1083,8 +1086,14 @@ export const useCanvas = defineStore("canvas", {
     openDocReport(docId: string | null, unitId?: string) {
       this.docOverlay = docId ? { docId, unitId } : null;
     },
-    setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string } | null) {
+    setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null) {
       this.docHighlight = h;
+    },
+    markDocHighlightReady(cardId: string, unitId: string, token?: number) {
+      const h = this.docHighlight;
+      if (!h || h.cardId !== cardId || h.unitId !== unitId || h.ready) return;
+      if (token !== undefined && h.token !== token) return;
+      this.docHighlight = { ...h, ready: true };
     },
     setRows(id: string, rows: number[]) {  // 원본 오버레이에서 기존 카드의 행 구성을 바꿀 때
       const c = this.cards.find((x) => x.id === id) as TableCard;
@@ -1231,11 +1240,12 @@ export const useCanvas = defineStore("canvas", {
       this.emit({ type: "remove_card", card_id: id });
     },
     // 비교표: 고른 표 카드(ids, Shift 다중 선택) 또는 체크한 표 카드(예시 불러오기)
-    createCompare(ids?: string[], openChart = false) {
+    createCompare(ids?: string[], openChart = false, pos?: { x: number; y: number }) {
       if (this.blocked()) return null;
       const src = ids ? this.cards.filter((c): c is TableCard => c.kind === "table" && ids.includes(c.id)) : this.checked; if (src.length < 2) return null;
       const id = this.newId();
-      const x = Math.max(...src.map((c) => c.x)) + 620, y = Math.min(...src.map((c) => c.y));
+      const x = pos?.x ?? (Math.max(...src.map((c) => c.x)) + 620);
+      const y = pos?.y ?? Math.min(...src.map((c) => c.y));
       if (openChart) this.openCharts.add(id);
       this.cards.push({ id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
       src.forEach((c) => (c.checked = false));

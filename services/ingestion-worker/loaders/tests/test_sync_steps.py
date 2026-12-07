@@ -63,8 +63,8 @@ class SyncStepsTest(unittest.TestCase):
     def test_step_timings_are_recorded_in_order_without_changing_results(self):
         stats = self.full_run({})
         self.assertEqual([t["step"] for t in stats["timings"]],
-                         ["financials", "prelim", "market", "news", "documents", "repair", "doc_tables",
-                          "prelim_documents"])
+                         ["fingerprint", "financials", "prelim", "market", "news", "disclosures", "documents", "repair",
+                          "doc_tables", "prelim_documents", "links"])
         for t in stats["timings"]:
             self.assertEqual(set(t), {"step", "startedAt", "finishedAt", "seconds", "ok"})
             self.assertGreaterEqual(t["seconds"], 0)
@@ -82,8 +82,9 @@ class SyncStepsTest(unittest.TestCase):
     def test_skipped_documents_still_report_timings(self):
         with self.env(CHROMA_URL="http://chroma"):
             stats = sync.load(self.dir / "f.duckdb", self.zips)
-        self.assertEqual([t["step"] for t in stats["timings"]][:2], ["financials", "prelim"])
-        self.assertEqual(stats["timings"][-1]["step"], "statements")
+        self.assertEqual([t["step"] for t in stats["timings"]][:3], ["fingerprint", "financials", "prelim"])
+        # 문서 적재를 건너뛰는 설정이어도 선(#512)은 맨 뒤에 돈다
+        self.assertEqual([t["step"] for t in stats["timings"]][-2:], ["statements", "links"])
 
 
 if __name__ == "__main__":

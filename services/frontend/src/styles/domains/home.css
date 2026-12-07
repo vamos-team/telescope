@@ -421,6 +421,28 @@
   background: var(--status-danger);
 }
 
+/* 재신청(#536): 거절 · 강퇴 뒤 다시 신청한 승인 대기 회원 */
+.members .reapplied {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--p-space-1-5);
+  padding: 2px var(--p-space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--status-warning-line);
+  background: var(--status-warning-weak);
+  color: var(--status-warning);
+  font-size: var(--text-2xs);
+  font-weight: var(--p-weight-bold);
+  cursor: help;
+}
+
+.members td .re-at {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-2xs);
+  color: var(--text-caption);
+}
+
 .members .acts {
   display: flex;
   gap: var(--p-space-1-5);

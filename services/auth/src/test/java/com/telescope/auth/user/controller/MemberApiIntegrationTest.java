@@ -5,13 +5,17 @@ import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserRole;
 import com.telescope.auth.user.entity.UserStatus;
 import com.telescope.auth.user.repository.UserRepository;
+import com.telescope.common.test.MutableClock;
 import com.telescope.common.test.TestcontainersConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,9 +23,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -34,13 +43,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfig.class)
+@Import({TestcontainersConfig.class, MemberApiIntegrationTest.ClockOverride.class})
 @Transactional
 class MemberApiIntegrationTest {
+
+    /** 강퇴 전 토큰을 가려내는 시각 비교(#516)를 확인하려고 시각을 앞으로 돌린다 */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ClockOverride {
+        @Bean
+        @Primary
+        MutableClock testClock() {
+            return new MutableClock(LocalDateTime.of(2026, 11, 27, 9, 0));
+        }
+    }
 
     @Autowired MockMvc mvc;
     @Autowired UserRepository userRepository;
     @Autowired PasswordEncoder passwordEncoder;
+    @Autowired MutableClock clock;
 
     String adminToken;
     String userToken;
@@ -70,7 +90,8 @@ class MemberApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.employeeNo").value("MP001"))
                 .andExpect(jsonPath("$.data.status").value("APPROVED"))
-                .andExpect(jsonPath("$.data.role").value("USER"));
+                .andExpect(jsonPath("$.data.role").value("USER"))
+                .andExpect(jsonPath("$.data.reappliedAt").value(nullValue()));  // 처음 가입은 재신청이 아니다(#535)
 
         mvc.perform(loginRequest("MP001", "pending-pw-1")).andExpect(status().isOk());
     }
@@ -159,10 +180,18 @@ class MemberApiIntegrationTest {
         mvc.perform(get("/api/v1/users/members").param("status", "REJECTED").header(HttpHeaders.AUTHORIZATION, adminToken))
                 .andExpect(jsonPath("$.data[0].employeeNo").value("MR001"));
 
+        // 재신청 시각을 정해 둔다. 시계는 테스트끼리 같이 쓰므로 앞으로만 옮기는 대신 값을 정한다(토큰 유효 기간 안)
+        clock.set(LocalDateTime.of(2026, 11, 27, 9, 10));
         signup("MR001", "second-pw-1", "재신청");
         mvc.perform(loginRequest("MR001", "second-pw-1")).andExpect(jsonPath("$.error.code").value("A007"));
+        // 승인 대기 목록에서 재신청을 처음 가입과 구분할 수 있다(#535)
+        mvc.perform(get("/api/v1/users/members").param("status", "PENDING").header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(jsonPath("$.data[?(@.employeeNo == 'MR001')].reappliedAt").value("2026-11-27T09:10:00"))
+                // 거절만 됐던 사번은 강퇴 시각이 없다. 화면은 이어받을 페이지가 없다고 보고 승인 전에 묻지 않는다
+                .andExpect(jsonPath("$.data[?(@.employeeNo == 'MR001')].removedAt").value(contains(nullValue())));
         mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken))
-                .andExpect(jsonPath("$.data.name").value("재신청"));
+                .andExpect(jsonPath("$.data.name").value("재신청"))
+                .andExpect(jsonPath("$.data.reappliedAt").value("2026-11-27T09:10:00"));  // 승인 뒤에도 남는다
         mvc.perform(loginRequest("MR001", "second-pw-1")).andExpect(status().isOk());
         mvc.perform(loginRequest("MR001", "first-pw-1")).andExpect(jsonPath("$.error.code").value("A001"));
     }
@@ -185,6 +214,47 @@ class MemberApiIntegrationTest {
         User again = userRepository.findByEmployeeNo("MU001").orElseThrow();
         assertThat(again.getId()).isEqualTo(id);
         assertThat(again.getStatus()).isEqualTo(UserStatus.PENDING);
+        assertThat(again.getReappliedAt()).isNotNull();
+        // 강퇴 후 재신청은 강퇴 시각이 응답에 실린다. 화면은 예전 페이지를 이어받는다고 승인 전에 묻는다(#536 리뷰)
+        mvc.perform(get("/api/v1/users/members").param("status", "PENDING").header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(jsonPath("$.data[?(@.employeeNo == 'MU001')].removedAt").value(contains(notNullValue())));
+    }
+
+    /** 강퇴하면 그 전에 받은 토큰도 바로 막힌다(#516). auth는 요청마다 DB로 회원 상태를 본다 */
+    @Test
+    void 강퇴된_회원은_이미_받은_토큰으로도_바로_막힌다() throws Exception {
+        Long id = userRepository.findByEmployeeNo("MU001").orElseThrow().getId();
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken)).andExpect(status().isOk());
+
+        mvc.perform(post("/api/v1/users/{id}/remove", id).header(HttpHeaders.AUTHORIZATION, adminToken));
+
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("A009"));
+        mvc.perform(get("/api/v1/users").param("q", "회원").header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(jsonPath("$.error.code").value("A009"));
+    }
+
+    /**
+     * 강퇴된 사번은 본인 확인 없이 다시 신청할 수 있으므로, 다시 승인돼도 강퇴 전에 받은 토큰은 살리지 않는다(#516 리뷰).
+     * 옛 토큰은 401 A002로 막히고, 승인 뒤 새로 로그인한 토큰만 쓸 수 있다.
+     */
+    @Test
+    void 다시_승인돼도_강퇴_전에_받은_토큰은_401_A002이고_새로_로그인해야_한다() throws Exception {
+        Long id = userRepository.findByEmployeeNo("MU001").orElseThrow().getId();
+        mvc.perform(post("/api/v1/users/{id}/remove", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk());
+        clock.advance(Duration.ofMinutes(1));  // 재신청 · 승인에는 시간이 걸린다
+        mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("A002"));
+        String fresh = login("MU001", "user-pw-1");
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, fresh)).andExpect(status().isOk());
+        // 강퇴되지 않은 관리자의 토큰은 그대로다
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, adminToken)).andExpect(status().isOk());
     }
 
     /** 승인된 회원은 거절하지 않고(강퇴로), 승인 대기 회원은 강퇴하지 않으며(거절로), 관리자는 본인 포함 강퇴할 수 없다. 409 A010. */

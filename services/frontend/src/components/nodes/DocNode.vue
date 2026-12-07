@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { displayQuarter } from "../../local/period";
 // IR·AR·뉴스·사내 자료 카드. 내용은 요약본과 핵심 수치(f번호 = 프롬프트의 [doc:ID#f번호])
 // 공시 원문 · IR · 잠정실적은 처음부터 에이전트 보고서(.aview .doc)와 동일한 연속 보고서 형태로 보여 준다(#400, #494, #524)
 import { computed, nextTick, ref, watch } from "vue";
+import { displayQuarter } from "../../local/period";
 import { api, docQuarter, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
@@ -34,43 +34,70 @@ const bodyEl = ref<HTMLElement | null>(null);
 const BATCH = 8;
 let loadRun = 0;
 
+async function fetchSingleUnit(u: DocUnit, run = loadRun): Promise<boolean> {
+  const doc = d.value;
+  if (!doc) return false;
+  if (unitMap.value[u.unitId]) return true;
+  try {
+    const got = await api.docUnitText(doc, u.unitId);
+    if (run !== loadRun) return false;
+    unitMap.value = { ...unitMap.value, [u.unitId]: got };
+    if (unitErr.value[u.unitId]) {
+      const next = { ...unitErr.value };
+      delete next[u.unitId];
+      unitErr.value = next;
+    }
+    return true;
+  } catch {
+    if (run !== loadRun) return false;
+    unitErr.value = { ...unitErr.value, [u.unitId]: true };
+    return false;
+  }
+}
+
+async function retryUnit(u: DocUnit) {
+  const nextErr = { ...unitErr.value };
+  delete nextErr[u.unitId];
+  unitErr.value = nextErr;
+  const ok = await fetchSingleUnit(u, loadRun);
+  if (ok && card.value && myHighlight.value?.unitId === u.unitId) {
+    cv.markDocHighlightReady(card.value.id, u.unitId, myHighlight.value.token);
+  }
+}
+
+let activeBatches = 0;
 async function fetchRange(start: number, end: number, run = loadRun) {
   const doc = d.value;
   if (!doc) return;
-  const slice = units.value.slice(start, Math.min(end, units.value.length));
+  const targetEnd = Math.min(end, units.value.length);
+  const slice = units.value.slice(start, targetEnd);
   if (!slice.length) return;
+  // 표시 범위를 요청 전에 먼저 확보해 완료된 섹션과 섹션별 로딩·오류를 즉시 표시한다(#524)
+  loadedCount.value = Math.max(loadedCount.value, targetEnd);
+  activeBatches++;
   loadingMore.value = true;
-  for (let i = 0; i < slice.length; i += 4) {
-    if (run !== loadRun) return;
-    const chunk = slice.slice(i, i + 4);
-    await Promise.all(
-      chunk.map(async (u) => {
-        if (unitMap.value[u.unitId]) return;
-        try {
-          const got = await api.docUnitText(doc, u.unitId);
-          if (run !== loadRun) return;
-          unitMap.value = { ...unitMap.value, [u.unitId]: got };
-          if (unitErr.value[u.unitId]) {
-            const next = { ...unitErr.value };
-            delete next[u.unitId];
-            unitErr.value = next;
-          }
-        } catch {
-          if (run !== loadRun) return;
-          unitErr.value = { ...unitErr.value, [u.unitId]: true };
-        }
-      }),
-    );
+  try {
+    for (let i = 0; i < slice.length; i += 4) {
+      if (run !== loadRun) return;
+      const chunk = slice.slice(i, i + 4);
+      await Promise.all(chunk.map((u) => fetchSingleUnit(u, run)));
+    }
+  } finally {
+    activeBatches = Math.max(0, activeBatches - 1);
+    if (run === loadRun) loadingMore.value = activeBatches > 0;
   }
-  if (run === loadRun) {
-    loadedCount.value = Math.max(loadedCount.value, Math.min(end, units.value.length));
-    loadingMore.value = false;
-  }
+}
+
+function isSameHighlight(uid: string, token: number | undefined): boolean {
+  const h = myHighlight.value;
+  return !!h && h.unitId === uid && h.token === token;
 }
 
 async function loadUnits() {
   if (!d.value || !hasSource.value) return;
   const run = ++loadRun;
+  activeBatches = 0;
+  loadingMore.value = false;
   unitsSt.value = "loading";
   unitMap.value = {};
   unitErr.value = {};
@@ -81,14 +108,26 @@ async function loadUnits() {
     units.value = list;
     unitsSt.value = "";
     if (!list.length) return;
-    const uid = myHighlight.value?.unitId;
+    const hl = myHighlight.value;
+    const uid = hl?.unitId;
+    const hlToken = hl?.token;
     const targetIdx = uid ? list.findIndex((u) => u.unitId === uid) : -1;
-    const initialEnd = Math.min(list.length, Math.max(BATCH, targetIdx >= 0 ? targetIdx + 2 : BATCH));
-    await fetchRange(0, initialEnd, run);
-    if (run === loadRun && targetIdx >= 0) {
-      await nextTick();
-      bodyEl.value?.querySelector(`[data-uid="${CSS.escape(list[targetIdx].unitId)}"]`)?.scrollIntoView({ block: "start" });
+    if (targetIdx >= 0 && uid) {
+      // 뒤쪽 근거로 이동할 때는 대상 섹션을 최우선 로드하고 성공 시점에만 강조 수명을 시작한다(#524)
+      loadedCount.value = Math.max(loadedCount.value, targetIdx + 1);
+      const ok = await fetchSingleUnit(list[targetIdx], run);
+      if (run !== loadRun) return;
+      if (isSameHighlight(uid, hlToken)) {
+        await nextTick();
+        if (run === loadRun && isSameHighlight(uid, hlToken)) {
+          bodyEl.value?.querySelector(`[data-uid="${CSS.escape(uid)}"]`)?.scrollIntoView({ block: "start" });
+          if (ok && card.value) cv.markDocHighlightReady(card.value.id, uid, hlToken);
+        }
+      }
+      void fetchRange(0, Math.min(list.length, Math.max(BATCH, targetIdx + 2)), run);
+      return;
     }
+    void fetchRange(0, Math.min(list.length, BATCH), run);
   } catch {
     if (run !== loadRun) return;
     unitsSt.value = "error";
@@ -132,25 +171,31 @@ const visibleSections = computed(() => {
   });
 });
 
-function openReportModal(event: MouseEvent) {
+function openReportModal(unitId?: string) {
   if (!d.value) return;
-  if (event.currentTarget instanceof HTMLButtonElement) event.currentTarget.focus({ preventScroll: true });
-  cv.openDocReport(d.value.id);
+  cv.openDocReport(d.value.id, unitId);
 }
 
-// 근거 클릭 연동(#494): 해당 카드의 수치(f번호) 또는 단위(unitId)를 강조
+// 근거 클릭 연동(#494, #524): 대상 섹션을 최우선 로드하고 성공 시점에만 강조 수명을 시작한다
 const myHighlight = computed(() => (card.value && cv.docHighlight?.cardId === card.value.id ? cv.docHighlight : null));
 async function scrollToHighlight() {
-  const uid = myHighlight.value?.unitId;
+  const hl = myHighlight.value;
+  const uid = hl?.unitId;
+  const hlToken = hl?.token;
   if (!uid || !units.value.length) return;
   const idx = units.value.findIndex((u) => u.unitId === uid);
   if (idx < 0) return;
-  const need = idx + 2;
-  if (need > loadedCount.value) await fetchRange(loadedCount.value, need, loadRun);
+  const run = loadRun;
+  loadedCount.value = Math.max(loadedCount.value, idx + 1);
+  const ok = await fetchSingleUnit(units.value[idx], run);
+  if (run !== loadRun || !isSameHighlight(uid, hlToken)) return;
   await nextTick();
+  if (run !== loadRun || !isSameHighlight(uid, hlToken)) return;
   bodyEl.value?.querySelector(`[data-uid="${CSS.escape(uid)}"]`)?.scrollIntoView({ block: "start" });
+  if (ok && card.value) cv.markDocHighlightReady(card.value.id, uid, hlToken);
+  if (idx > 0) void fetchRange(0, Math.min(units.value.length, idx + 2), run);
 }
-watch(() => myHighlight.value?.unitId, () => { void scrollToHighlight(); });
+watch(() => [myHighlight.value?.unitId, myHighlight.value?.token] as const, () => { void scrollToHighlight(); });
 
 const rceptNo = computed(() => d.value && FILING_SYNC_MODE === "server" ? docRceptNo(d.value) : null);
 const stmtLoading = ref(false);
@@ -186,7 +231,7 @@ async function openStatements() {
     <SideHandles />
     <header class="drag-handle"><span class="kind" :data-kind="d.kind">{{ KIND_LABEL[d.kind] }}</span>
       <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small>{{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
-      <button v-if="hasSource && units.length" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
+      <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal()"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div v-if="d.img" class="nimg"><img :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="($event.target as HTMLElement).remove()"><span>{{ d.publisher.slice(0, 1) }}</span></div>
 
@@ -215,7 +260,10 @@ async function openStatements() {
               <component :is="s.hasChapter ? 'h3' : 'h2'" v-if="s.section" class="docrep-sh">
                 {{ s.section }}
               </component>
-              <p v-if="s.error" class="cap">내용을 불러오지 못했습니다.</p>
+              <p v-if="s.error" class="cap">
+                내용을 불러오지 못했습니다.
+                <button type="button" class="docrep-link" @click="retryUnit(s.unit)">다시 시도</button>
+              </p>
               <ReportContent
                 v-else-if="s.data"
                 :text="s.data.text"
@@ -226,8 +274,14 @@ async function openStatements() {
               <p v-else class="cap">불러오는 중…</p>
             </section>
             <p v-if="loadingMore" class="cap">이어서 불러오는 중…</p>
+            <div v-if="loadedCount < units.length" class="docrep-loadmore">
+              <button type="button" class="docrep-link" @click="fetchRange(loadedCount, loadedCount + BATCH, loadRun)">
+                내용 더 불러오기 ({{ loadedCount }} / {{ units.length }})
+              </button>
+            </div>
           </template>
-          <p v-else class="cap">표시할 보고서 원문이 없습니다.</p>
+          <ReportContent v-else-if="summary" :text="summary" />
+          <p v-else class="cap">표시할 보고서 내용이 없습니다.</p>
         </article>
       </div>
     </template>
