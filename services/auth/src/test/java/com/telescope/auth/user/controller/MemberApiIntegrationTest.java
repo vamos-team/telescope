@@ -28,6 +28,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -87,7 +90,8 @@ class MemberApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.employeeNo").value("MP001"))
                 .andExpect(jsonPath("$.data.status").value("APPROVED"))
-                .andExpect(jsonPath("$.data.role").value("USER"));
+                .andExpect(jsonPath("$.data.role").value("USER"))
+                .andExpect(jsonPath("$.data.reappliedAt").value(nullValue()));  // 처음 가입은 재신청이 아니다(#535)
 
         mvc.perform(loginRequest("MP001", "pending-pw-1")).andExpect(status().isOk());
     }
@@ -176,10 +180,18 @@ class MemberApiIntegrationTest {
         mvc.perform(get("/api/v1/users/members").param("status", "REJECTED").header(HttpHeaders.AUTHORIZATION, adminToken))
                 .andExpect(jsonPath("$.data[0].employeeNo").value("MR001"));
 
+        // 재신청 시각을 정해 둔다. 시계는 테스트끼리 같이 쓰므로 앞으로만 옮기는 대신 값을 정한다(토큰 유효 기간 안)
+        clock.set(LocalDateTime.of(2026, 11, 27, 9, 10));
         signup("MR001", "second-pw-1", "재신청");
         mvc.perform(loginRequest("MR001", "second-pw-1")).andExpect(jsonPath("$.error.code").value("A007"));
+        // 승인 대기 목록에서 재신청을 처음 가입과 구분할 수 있다(#535)
+        mvc.perform(get("/api/v1/users/members").param("status", "PENDING").header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(jsonPath("$.data[?(@.employeeNo == 'MR001')].reappliedAt").value("2026-11-27T09:10:00"))
+                // 거절만 됐던 사번은 강퇴 시각이 없다. 화면은 이어받을 페이지가 없다고 보고 승인 전에 묻지 않는다
+                .andExpect(jsonPath("$.data[?(@.employeeNo == 'MR001')].removedAt").value(contains(nullValue())));
         mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken))
-                .andExpect(jsonPath("$.data.name").value("재신청"));
+                .andExpect(jsonPath("$.data.name").value("재신청"))
+                .andExpect(jsonPath("$.data.reappliedAt").value("2026-11-27T09:10:00"));  // 승인 뒤에도 남는다
         mvc.perform(loginRequest("MR001", "second-pw-1")).andExpect(status().isOk());
         mvc.perform(loginRequest("MR001", "first-pw-1")).andExpect(jsonPath("$.error.code").value("A001"));
     }
@@ -202,6 +214,10 @@ class MemberApiIntegrationTest {
         User again = userRepository.findByEmployeeNo("MU001").orElseThrow();
         assertThat(again.getId()).isEqualTo(id);
         assertThat(again.getStatus()).isEqualTo(UserStatus.PENDING);
+        assertThat(again.getReappliedAt()).isNotNull();
+        // 강퇴 후 재신청은 강퇴 시각이 응답에 실린다. 화면은 예전 페이지를 이어받는다고 승인 전에 묻는다(#536 리뷰)
+        mvc.perform(get("/api/v1/users/members").param("status", "PENDING").header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(jsonPath("$.data[?(@.employeeNo == 'MU001')].removedAt").value(contains(notNullValue())));
     }
 
     /** 강퇴하면 그 전에 받은 토큰도 바로 막힌다(#516). auth는 요청마다 DB로 회원 상태를 본다 */

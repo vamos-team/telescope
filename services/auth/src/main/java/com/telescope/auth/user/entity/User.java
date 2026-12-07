@@ -15,6 +15,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 
 /**
  * 로그인 사용자. 다른 테이블은 숫자 {@code id}로 참조한다.
@@ -64,6 +65,12 @@ public class User extends BaseTimeEntity {
      * 강퇴된 적이 없으면 {@code null}.
      */
     private Instant removedAt;
+
+    /**
+     * 거절·강퇴된 사번으로 마지막으로 다시 가입 신청한 시각(#535). 관리자가 승인 대기 목록에서 재신청을 알아보게 한다.
+     * 승인 뒤에도 지우지 않는다. 재신청한 적이 없으면 {@code null}.
+     */
+    private LocalDateTime reappliedAt;
 
     private User(String employeeNo, String passwordHash, String name, String dept, String job, UserRole role,
                  UserStatus status) {
@@ -136,10 +143,12 @@ public class User extends BaseTimeEntity {
     /**
      * 거절·강퇴된 사번으로 다시 가입 신청한다(#515). 같은 행을 새 정보로 덮고 승인 대기로 되돌린다.
      * ID를 그대로 두어, 예전에 남긴 캔버스·메모의 작성자 연결이 유지된다. {@code passwordHash}는 해시한 값이어야 한다.
+     * 재신청 시각을 남겨 관리자가 처음 가입과 구분하게 한다(#535).
      *
+     * @param now 재신청 시각
      * @throws IllegalStateException 거절·강퇴 상태가 아닐 때
      */
-    public void reapply(String passwordHash, String name, String dept, String job) {
+    public void reapply(String passwordHash, String name, String dept, String job, LocalDateTime now) {
         if (!status.canReapply()) {
             throw new IllegalStateException("거절·강퇴된 회원만 다시 신청할 수 있습니다.");
         }
@@ -148,6 +157,7 @@ public class User extends BaseTimeEntity {
         this.dept = dept;
         this.job = job;
         this.status = UserStatus.PENDING;
+        this.reappliedAt = now;
     }
 
     /** 관리자로 올린다. 승인된 계정만 올릴 수 있다(승인 대기 계정이 관리자가 되지 않게). */

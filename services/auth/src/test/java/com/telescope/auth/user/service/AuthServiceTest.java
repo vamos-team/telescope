@@ -7,6 +7,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.exception.RetryAfterException;
 import com.telescope.auth.user.dto.LoginRequest;
 import com.telescope.auth.user.dto.LoginResponse;
+import com.telescope.auth.user.dto.RefreshRequest;
 import com.telescope.auth.user.dto.SignupRequest;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.entity.User;
@@ -27,6 +28,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,22 +46,30 @@ import static org.mockito.Mockito.when;
 /** 로그인(A001, 타이밍 방어, 실패 잠금 연결)과 회원가입(역할 고정, 중복 A005)을 확인한다. */
 class AuthServiceTest {
 
+    /** 재신청 시각(#535)을 확인하려고 고정한다 */
+    static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-07T01:00:00Z"), ZoneOffset.UTC);
+
     UserRepository userRepository = Mockito.mock(UserRepository.class);
     // 테스트 속도를 위해 해시 강도를 최소로 둔다
     PasswordEncoder passwordEncoder = Mockito.spy(new BCryptPasswordEncoder(4));
     JwtTokenProvider tokenProvider = new JwtTokenProvider(
             new JwtProperties("unit-test-jwt-secret-key-0123456789abcdef", Duration.ofHours(1)), Clock.systemUTC());
     LoginAttemptService loginAttemptService = Mockito.mock(LoginAttemptService.class);
+    RefreshTokenService refreshTokenService = Mockito.mock(RefreshTokenService.class);
+    TokenIssuer tokenIssuer = new TokenIssuer(userRepository, tokenProvider, refreshTokenService);
     AuthService authService;
     User kim;
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordEncoder, tokenProvider,
-                new AdminProperties(" A0001 ", "admin-password", null, null), loginAttemptService);
+        authService = new AuthService(userRepository, passwordEncoder, tokenIssuer,
+                new AdminProperties(" A0001 ", "admin-password", null, null), loginAttemptService, refreshTokenService, CLOCK);
+        when(refreshTokenService.issue(any())).thenReturn(new RefreshTokenService.Issued("refresh-1", 1_209_600));
         kim = User.create("E1001", passwordEncoder.encode("pw-1234"), "김예산", "재무팀", "재무기획", UserRole.ADMIN);
         ReflectionTestUtils.setField(kim, "id", 7L);
         when(userRepository.findByEmployeeNo("E1001")).thenReturn(Optional.of(kim));
+        // 발급할 때는 회원 행을 잠그고 다시 읽는다(TokenIssuer)
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(kim));
         when(userRepository.findByEmployeeNo("NONE")).thenReturn(Optional.empty());
     }
 
@@ -71,6 +83,54 @@ class AuthServiceTest {
         assertThat(response.user().role()).isEqualTo("ADMIN");
         assertThat(tokenProvider.authenticate(response.accessToken()).role()).isEqualTo("ADMIN");
         assertThat(tokenProvider.authenticate(response.accessToken()).id()).isEqualTo(7L);
+        // 리프레시 토큰도 함께 준다(#541)
+        assertThat(response.refreshToken()).isEqualTo("refresh-1");
+        assertThat(response.refreshExpiresIn()).isEqualTo(1_209_600);
+        verify(refreshTokenService).issue(7L);
+    }
+
+    @Test
+    void 리프레시_토큰으로_재발급하면_지금_역할로_새_토큰을_준다() {
+        when(refreshTokenService.consume("old")).thenReturn(7L);
+
+        LoginResponse response = authService.refresh(new RefreshRequest("old"));
+
+        assertThat(tokenProvider.authenticate(response.accessToken()).id()).isEqualTo(7L);
+        assertThat(tokenProvider.authenticate(response.accessToken()).role()).isEqualTo("ADMIN");
+        assertThat(response.refreshToken()).isEqualTo("refresh-1");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = UserStatus.class, names = {"PENDING", "REJECTED", "REMOVED"})
+    void 승인됨이_아니면_리프레시_토큰이_맞아도_로그인과_같은_코드로_막는다(UserStatus status) {
+        ReflectionTestUtils.setField(kim, "status", status);
+        when(refreshTokenService.consume("old")).thenReturn(7L);
+
+        assertError(() -> authService.refresh(new RefreshRequest("old")), switch (status) {
+            case PENDING -> ErrorCode.ACCOUNT_PENDING_APPROVAL;
+            case REJECTED -> ErrorCode.ACCOUNT_REJECTED;
+            default -> ErrorCode.ACCOUNT_REMOVED;
+        });
+        verify(refreshTokenService, never()).issue(any());
+    }
+
+    @Test
+    void 리프레시_토큰의_회원이_없으면_A011() {
+        when(refreshTokenService.consume("old")).thenReturn(99L);
+        when(userRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
+
+        assertError(() -> authService.refresh(new RefreshRequest("old")), ErrorCode.REFRESH_TOKEN_INVALID);
+    }
+
+    @Test
+    void 비밀번호를_확인한_뒤_발급_전에_강퇴되면_잠근_행으로_다시_보고_A009() {
+        User removed = User.create("E1001", kim.getPasswordHash(), "김예산", null, null, UserRole.USER);
+        ReflectionTestUtils.setField(removed, "id", 7L);
+        ReflectionTestUtils.setField(removed, "status", UserStatus.REMOVED);
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(removed));
+
+        assertError(() -> authService.login(new LoginRequest("E1001", "pw-1234")), ErrorCode.ACCOUNT_REMOVED);
+        verify(refreshTokenService, never()).issue(any());
     }
 
     @Test
@@ -141,8 +201,8 @@ class AuthServiceTest {
 
     @Test
     void 관리자로_지정할_사번으로는_가입할_수_없고_A005() {
-        authService = new AuthService(userRepository, passwordEncoder, tokenProvider,
-                new AdminProperties(null, null, null, java.util.List.of(" M2001 ")), loginAttemptService);
+        authService = new AuthService(userRepository, passwordEncoder, tokenIssuer,
+                new AdminProperties(null, null, null, java.util.List.of(" M2001 ")), loginAttemptService, refreshTokenService, CLOCK);
 
         assertError(() -> authService.signup(new SignupRequest("M2001", "password-1", "선점", null, null)),
                 ErrorCode.EMPLOYEE_NO_DUPLICATED);
@@ -187,6 +247,8 @@ class AuthServiceTest {
         assertThat(old.getDept()).isNull();
         assertThat(old.getJob()).isEqualTo("새직무");
         assertThat(passwordEncoder.matches("new-pw-1", old.getPasswordHash())).isTrue();
+        // 관리자가 처음 가입과 구분하도록 재신청 시각을 남긴다(#535)
+        assertThat(old.getReappliedAt()).isEqualTo(LocalDateTime.of(2026, 12, 7, 1, 0));
     }
 
     @ParameterizedTest
