@@ -2,7 +2,7 @@
 import { api, type SourceTable } from "../api";
 import { computeAutoLayout, defaultCardSize, findOpenOrigin, type CardSize, type LayoutEdge, type LayoutRect } from "../components/canvasLayout";
 import { runLocalPromptLayout } from "../local/promptMock";
-import { PROMPT_SYNC_MODE } from "./config";
+import { PROMPT_SYNC_MODE, SYNC_MODE, type SyncMode } from "./config";
 import {
   getCardPlan,
   startCardPlan,
@@ -35,6 +35,26 @@ export interface PromptLayoutPlan {
 export interface PromptJobProgress {
   status: Job["status"];
   jobId?: number;
+}
+
+/**
+ * 실제 DOM 측정 전 카드 크기를 보수적으로 추정한다.
+ * 공시 표 카드의 .tw 영역은 CSS max-height: 420px 이므로 행 수에 따라 최대 536px까지 반영해 겹침을 방지한다.
+ */
+export function estimatePromptCardSize(card: PromptPlanCard, table?: SourceTable | null): CardSize {
+  if (card.kind === "table") {
+    const rowCount = card.rows?.length ? card.rows.length : (table?.rows.length ?? 8);
+    const colCount = card.cols?.length ? card.cols.length : (table?.cols.length ?? 2);
+    const bodyHeight = Math.min(420, 38 + rowCount * 30);
+    return {
+      width: Math.max(420, Math.min(640, 220 + colCount * 110)),
+      height: Math.max(260, 116 + bodyHeight),
+    };
+  }
+  if (card.kind === "compare") return { width: 480, height: 420 };
+  if (card.kind === "doc") return { width: 360, height: 340 };
+  if (card.kind === "dash") return { width: 640, height: 400 };
+  return defaultCardSize();
 }
 
 /** GET /api/v1/card-plans/{id} 응답을 프론트엔드 배치안으로 정규화한다. */
@@ -90,13 +110,26 @@ export function normalizePromptLayout(res: ServerCardPlanResponse): PromptLayout
   };
 }
 
-/** 프롬프트 카드 배치안을 요청하고 완료될 때까지 폴링한다. 기준 시점은 서버가 캔버스 분기에서 계산한다. */
+/**
+ * 프롬프트 카드 배치안을 요청하고 완료될 때까지 폴링한다.
+ * 서버 캔버스(SYNC_MODE=server)에서 VITE_PROMPT_SYNC=server가 꺼져 있으면 목업 결과가 공유 캔버스에 저장되지 않도록 차단한다.
+ */
 export async function requestPromptLayout(
   canvasId: string,
   prompt: string,
-  options: { signal?: AbortSignal; onProgress?: (p: PromptJobProgress) => void; mode?: "local" | "server"; pageQuarter?: string } = {},
+  options: {
+    signal?: AbortSignal;
+    onProgress?: (p: PromptJobProgress) => void;
+    mode?: SyncMode;
+    syncMode?: SyncMode;
+    pageQuarter?: string;
+  } = {},
 ): Promise<PromptLayoutPlan> {
+  const syncMode = options.syncMode ?? SYNC_MODE;
   const mode = options.mode ?? PROMPT_SYNC_MODE;
+  if (syncMode === "server" && mode !== "server") {
+    throw new Error("AI 카드 배치 서버 연동(#527)이 아직 준비되지 않아 서버 캔버스에서는 실행할 수 없습니다.");
+  }
   if (mode !== "server") {
     return runLocalPromptLayout(prompt, {
       signal: options.signal,
@@ -141,22 +174,25 @@ export interface ApplyPromptLayoutResult {
 /**
  * 배치안을 기존 카드와 겹치지 않게 자동 배치하고,
  * 카드 → 비교 카드 → 연결 순으로 기존 캔버스 이벤트 한 묶음(requestId 하나)에 저장·동기화한다.
- * selectedKeys를 넘기면 고른 카드만 올리며, 빠진 카드에 닿는 연결과 원본이 2개 미만이 된 비교 카드는 함께 제외한다.
+ * - 메타 조회가 실패한 표·문서 카드와 그에 닿는 연결, 원본이 2개 미만이 된 비교 카드는 제외하고 skipped로 집계한다.
+ * - existingRects가 함수면 메타 조회 직후 최신 캔버스 좌표를 다시 읽어 동시 편집 충돌을 피한다.
  */
 export async function applyPromptLayout(
   cv: PromptCanvasTarget,
   plan: PromptLayoutPlan,
   options: {
-    existingRects: LayoutRect[];
+    existingRects: LayoutRect[] | (() => LayoutRect[]);
     selectedKeys?: Set<string>;
     isStillValid?: () => boolean;
     fetchTable?: (tableId: string) => Promise<SourceTable>;
+    hasDoc?: (docId: string) => boolean;
     sizeOf?: (key: string, kind: string) => CardSize;
   },
 ): Promise<ApplyPromptLayoutResult> {
   if (!cv.canEdit || !plan.cards.length) return { cardIds: [], linkIds: [], skipped: 0 };
   const isValid = options.isStillValid ?? (() => true);
   const fetchTable = options.fetchTable ?? ((id: string) => api.table(id));
+  const hasDoc = options.hasDoc ?? ((id: string) => api.docs.has(id));
 
   // 일부 선택 시: 빠진 카드 제외 → 원본이 2개 미만이 된 비교 카드 제외 → 양쪽 카드가 남은 연결만 유지
   const baseCards = options.selectedKeys
@@ -166,11 +202,9 @@ export async function applyPromptLayout(
   const chosenCards = baseCards.filter((c) =>
     c.kind !== "compare" || c.sources.filter((s) => nonCompareKeys.has(s)).length >= 2,
   );
-  const chosenKeys = new Set(chosenCards.map((c) => c.key));
-  const chosenLinks = plan.links.filter((l) => chosenKeys.has(l.source) && chosenKeys.has(l.target));
   if (!chosenCards.length) return { cardIds: [], linkIds: [], skipped: 0 };
 
-  // 1) 서버 문서 메타와 공시 표 메타 선조회 (이후 카드·비교·연결 생성은 한 틱 안에서 동기적으로 실행돼 한 requestId 묶음으로 전송)
+  // 1) 서버 문서 메타와 공시 표 메타 선조회
   const docIds = chosenCards.filter((c): c is Extract<PromptPlanCard, { kind: "doc" }> => c.kind === "doc").map((c) => c.documentId);
   const tableCards = chosenCards.filter((c): c is Extract<PromptPlanCard, { kind: "table" }> => c.kind === "table");
 
@@ -189,37 +223,57 @@ export async function applyPromptLayout(
   if (!isValid()) return { cardIds: [], linkIds: [], skipped: 0 };
   const tableByKey = new Map<string, SourceTable | null>(tableEntries);
 
-  // 2) 자동 배치 좌표 계산(기존 카드 바운딩 박스 바깥 빈 영역)
-  const edges: LayoutEdge[] = [];
+  // 2) 조회 실패한 표 · 문서 카드와 그에 종속된 비교 카드 · 연결을 제외하고 skipped로 집계
+  let skipped = 0;
+  const readyNonCompare: PromptPlanCard[] = [];
   for (const c of chosenCards) {
-    if (c.kind === "compare") {
-      for (const s of c.sources) if (chosenKeys.has(s)) edges.push({ source: s, target: c.key });
-    }
+    if (c.kind === "compare") continue;
+    if (c.kind === "table" && !tableByKey.get(c.key)) { skipped++; continue; }
+    if (c.kind === "doc" && !hasDoc(c.documentId)) { skipped++; continue; }
+    readyNonCompare.push(c);
   }
-  for (const l of chosenLinks) edges.push({ source: l.source, target: l.target });
+  const readyBaseKeys = new Set(readyNonCompare.map((c) => c.key));
+  const readyCompare: Extract<PromptPlanCard, { kind: "compare" }>[] = [];
+  for (const c of chosenCards) {
+    if (c.kind !== "compare") continue;
+    if (c.sources.filter((s) => readyBaseKeys.has(s)).length < 2) { skipped++; continue; }
+    readyCompare.push(c);
+  }
+  const readyCards: PromptPlanCard[] = [...readyNonCompare, ...readyCompare];
+  const readyKeys = new Set(readyCards.map((c) => c.key));
+  const readyLinks = plan.links.filter((l) => readyKeys.has(l.source) && readyKeys.has(l.target));
+  if (!readyCards.length) return { cardIds: [], linkIds: [], skipped };
 
-  const origin = findOpenOrigin(options.existingRects);
-  const layoutNodes = chosenCards.map((c) => ({ id: c.key, kind: c.kind }));
+  // 3) 메타 조회 직후 최신 캔버스 좌표 기준으로 빈 영역 및 보수적 카드 크기 기반 자동 배치 계산
+  const latestRects = typeof options.existingRects === "function" ? options.existingRects() : options.existingRects;
+  const origin = findOpenOrigin(latestRects);
+  const cardByKey = new Map(readyCards.map((c) => [c.key, c]));
+  const edges: LayoutEdge[] = [];
+  for (const c of readyCompare) {
+    for (const s of c.sources) if (readyBaseKeys.has(s)) edges.push({ source: s, target: c.key });
+  }
+  for (const l of readyLinks) edges.push({ source: l.source, target: l.target });
+
   const positions = computeAutoLayout(
-    layoutNodes,
+    readyCards.map((c) => ({ id: c.key, kind: c.kind })),
     edges,
-    options.sizeOf ?? ((_id, kind) => defaultCardSize(kind)),
+    options.sizeOf ?? ((key, kind) => {
+      const card = cardByKey.get(key);
+      return card ? estimatePromptCardSize(card, card.kind === "table" ? tableByKey.get(key) : null) : defaultCardSize(kind);
+    }),
     origin,
   );
 
-  // 3) 임시 키(p1, p2…) → 새 UUID로 치환하며 카드(table·doc·dash) → 비교 카드(compare) → 연결(add_link + set_link_memo) 순으로 생성
+  // 4) 임시 키(p1, p2…) → 새 UUID로 치환하며 카드(table·doc·dash) → 비교 카드(compare) → 연결(add_link + set_link_memo) 순으로 생성
   const keyToUuid = new Map<string, string>();
   const cardIds: string[] = [];
   const linkIds: string[] = [];
-  let skipped = 0;
 
-  for (const c of chosenCards) {
-    if (c.kind === "compare") continue;
+  for (const c of readyNonCompare) {
     const pos = positions.get(c.key) ?? origin;
     let realId = "";
     if (c.kind === "table") {
-      const tbl = tableByKey.get(c.key);
-      if (!tbl) { skipped++; continue; }
+      const tbl = tableByKey.get(c.key)!;
       const allCols = tbl.cols.map((_, i) => i);
       const cols = c.cols?.length ? c.cols.filter((i) => i >= 0 && i < tbl.cols.length) : allCols;
       const safeCols = cols.length ? cols : allCols;
@@ -239,8 +293,7 @@ export async function applyPromptLayout(
     }
   }
 
-  for (const c of chosenCards) {
-    if (c.kind !== "compare") continue;
+  for (const c of readyCompare) {
     const realSources = c.sources.map((s) => keyToUuid.get(s)).filter((x): x is string => !!x);
     if (realSources.length < 2) { skipped++; continue; }
     const pos = positions.get(c.key) ?? origin;
@@ -253,7 +306,7 @@ export async function applyPromptLayout(
     }
   }
 
-  for (const l of chosenLinks) {
+  for (const l of readyLinks) {
     const src = keyToUuid.get(l.source);
     const tgt = keyToUuid.get(l.target);
     if (!src || !tgt || src === tgt) continue;

@@ -29,7 +29,7 @@ import NoticeBanner from "./components/NoticeBanner.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { promptLayoutErrorMessage, type Job } from "./sync/http";
 import { applyPromptLayout, requestPromptLayout } from "./sync/promptLayout";
 import { api } from "./api";
@@ -405,6 +405,7 @@ let promptCtl: AbortController | null = null;
 let promptTimer = 0;
 let promptNoticeTimer = 0;
 let promptCanceledByUser = false;
+let restorePromptFocus = false;
 
 function stopPromptTimer() {
   clearInterval(promptTimer);
@@ -416,13 +417,19 @@ function showPromptNotice(msg: string) {
   if (msg) promptNoticeTimer = window.setTimeout(() => { promptNotice.value = ""; }, 4500);
 }
 function openPrompt() {
-  if (cv.readOnly) return;
+  if (cv.readOnly || !PROMPT_ENABLED) return;
   view.value = "canvas";
   promptOpen.value = true;
 }
-function closePrompt() {
+function closePrompt(restoreFocus = true) {
+  restorePromptFocus = restoreFocus;
   promptOpen.value = false;
-  nextTick(() => promptBtn.value?.focus());
+}
+function onDockAfterEnter() {
+  if (!promptOpen.value && restorePromptFocus) {
+    restorePromptFocus = false;
+    promptBtn.value?.focus();
+  }
 }
 function cancelPromptJob() {
   if (!promptCtl) return;
@@ -475,12 +482,11 @@ async function submitPrompt() {
       return;
     }
 
-    const existingRects = cv.cards.map((c) => {
-      const s = nodeSize(c.id, c.kind);
-      return { x: c.x, y: c.y, width: s.width, height: s.height };
-    });
     const applied = await applyPromptLayout(cv, plan, {
-      existingRects,
+      existingRects: () => cv.cards.map((c) => {
+        const s = nodeSize(c.id, c.kind);
+        return { x: c.x, y: c.y, width: s.width, height: s.height };
+      }),
       isStillValid: stillSame,
     });
     if (!stillSame()) return;
@@ -495,7 +501,7 @@ async function submitPrompt() {
     }
 
     promptText.value = "";
-    promptOpen.value = false;
+    closePrompt(false);
     const asOfSuffix = plan.asOfDate ? ` (기준: ${plan.asOfDate})` : "";
     const baseMsg = applied.linkIds.length
       ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다${asOfSuffix}.`
@@ -721,10 +727,10 @@ const key = (e: KeyboardEvent) => {
     if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
   }
   // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
-  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly) {
+  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
     if ((e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      if (view.value === "canvas" && promptOpen.value) closePrompt();
+      if (view.value === "canvas" && promptOpen.value) closePrompt(true);
       else openPrompt();
     } else if (!typing() && view.value === "canvas") {
       e.preventDefault();
@@ -951,7 +957,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           </Panel>
           <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 · AI 프롬프트. AI 입력창이 열리면 같은 자리를 부드럽게 대체한다(#528) -->
           <Panel position="bottom-center" class="dock-slot">
-            <Transition name="dock-morph" mode="out-in">
+            <Transition name="dock-morph" mode="out-in" @after-enter="onDockAfterEnter">
               <CanvasPromptBar
                 v-if="promptOpen && !cv.readOnly"
                 key="prompt"
@@ -976,7 +982,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <button v-if="!cv.readOnly" ref="promptBtn" class="primary ai-trigger" :class="{ busy: promptBusy }" data-tip="AI로 카드 배치 (/)" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
+                <button v-if="!cv.readOnly" ref="promptBtn" class="primary ai-trigger" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'AI로 카드 배치 (/)' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6z" /></svg></button>
               </div>
             </Transition>

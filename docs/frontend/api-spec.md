@@ -921,9 +921,9 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
 
-캔버스 하단 중앙바(`.dockbar`)의 AI 프롬프트 아이콘(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리가 입력창(`CanvasPromptBar.vue`)으로 펼쳐진다. 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 실행 버튼 툴팁으로 제공하며, `Esc` · 바깥 클릭 · 배치 완료 시 원래 하단 중앙바로 돌아간다.
+캔버스 하단 중앙바(`.dockbar`)의 AI 프롬프트 아이콘(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리가 입력창(`CanvasPromptBar.vue`)으로 펼쳐진다. 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 입력창 하단에 상시 표시(`aria-describedby` 연결)하며, `Esc`(도크 전환 완료 후 열기 버튼으로 포커스 복귀) · 바깥 클릭(클릭 대상 포커스 유지) · 배치 완료 시 원래 하단 중앙바로 돌아간다.
 
-- **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출하고, 그 외(기본 `local`)에는 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
+- **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
 - **폴링 (`GET /api/v1/jobs/{jobId}`)**: 기존 `waitJob`과 같은 간격(2초, RUNNING 1분 초과 시 5초)으로 `SUCCEEDED`·`FAILED`까지 폴링하며 경과 시간과 진행 상태를 표시한다.
 - **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`), 뉴스 카드는 제외), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.

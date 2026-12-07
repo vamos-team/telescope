@@ -20,6 +20,13 @@ export const FILING_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.
 /** 캔버스 AI 프롬프트 카드 배치 서버 연동(#527·#528). research 프롬프트 배치 API가 준비된 환경에서 VITE_PROMPT_SYNC=server 로 켠다. */
 export const PROMPT_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_PROMPT_SYNC === "server" ? "server" : "local";
 
+/**
+ * 캔버스 AI 프롬프트 실행 가능 여부.
+ * 로컬 데모(SYNC_MODE=local)에서는 고정 예시로 동작하고, 서버 모드(SYNC_MODE=server)에서는
+ * VITE_PROMPT_SYNC=server로 실제 backend(#527)에 연결된 경우에만 실행한다(공유 캔버스에 목업 데이터 저장 차단).
+ */
+export const PROMPT_ENABLED: boolean = SYNC_MODE === "local" || PROMPT_SYNC_MODE === "server";
+
 /** 외부 AI 전송 사용자 안내(#290). 공급자가 바뀌면 EXTERNAL_AI_PROVIDER만 고친다. */
 export const EXTERNAL_AI_PROVIDER = "OpenAI";
 export const EXTERNAL_AI_UPLOAD_NOTICE =

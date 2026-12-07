@@ -13,6 +13,10 @@ ENV VITE_FILING_SYNC=$VITE_FILING_SYNC
 # 분석·질문 생성도 서버(research 분석 API)로 보낸다. 브라우저 목업으로 되돌리려면 --build-arg VITE_ANALYSIS_SYNC=local
 ARG VITE_ANALYSIS_SYNC=server
 ENV VITE_ANALYSIS_SYNC=$VITE_ANALYSIS_SYNC
+# 캔버스 AI 프롬프트 카드 배치(#527·#528). backend/ai 배포 전에는 기본 local로 두고(서버 캔버스에서는 목업 저장 차단),
+# #526·#527 배포 후 --build-arg VITE_PROMPT_SYNC=server 로 켠다
+ARG VITE_PROMPT_SYNC=local
+ENV VITE_PROMPT_SYNC=$VITE_PROMPT_SYNC
 RUN npm run build
 
 FROM nginx:1.27-alpine

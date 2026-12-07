@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 하단 중앙바(.dockbar) 자리를 대체해 열리는 AI 프롬프트 입력창(#528, #527 PR #532 계약).
 // 기준 시점은 서버가 캔버스 분기에서 계산하므로 입력창은 문장(1~500자)만 받는다.
-// 아이콘 클릭 또는 ⌘/(Ctrl+/)로 즉시 포커스되며, Esc · 바깥 클릭 · 배치 완료 시 원래 도크바로 돌아간다.
+// 아이콘 클릭 또는 / (⌘/ · Ctrl+/)로 즉시 포커스되며, Esc · 바깥 클릭 · 배치 완료 시 원래 도크바로 돌아간다.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { EXTERNAL_AI_PROMPT_NOTICE } from "../sync/config";
 import type { Job } from "../sync/http";
@@ -29,7 +29,7 @@ const emit = defineEmits<{
   "update:prompt": [value: string];
   submit: [];
   cancelJob: [];
-  close: [];
+  close: [restoreFocus: boolean];
   clearFeedback: [];
 }>();
 
@@ -38,7 +38,6 @@ const box = ref<HTMLTextAreaElement | null>(null);
 
 const trimmedLen = computed(() => props.prompt.trim().length);
 const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && trimmedLen.value <= PROMPT_MAX);
-const sendTip = computed(() => `실행 (Enter) · ${EXTERNAL_AI_PROMPT_NOTICE}`);
 
 const progressMessage = computed(() => {
   if (props.jobStatus === "QUEUED") return "카드 구성 요청을 순서대로 준비하는 중…";
@@ -68,7 +67,8 @@ function onInput(e: Event) {
 function onDocPointerDown(e: PointerEvent) {
   const target = e.target as Node | null;
   if (target && root.value && !root.value.contains(target)) {
-    emit("close");
+    // 바깥 클릭으로 닫을 때는 사용자가 클릭한 대상의 포커스를 덮어쓰지 않는다
+    emit("close", false);
   }
 }
 
@@ -76,7 +76,7 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === "Escape") {
     e.preventDefault();
     e.stopPropagation();
-    emit("close");
+    emit("close", true);
     return;
   }
   if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !props.prompt.trim()) {
@@ -112,7 +112,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="root" class="cpbar-wrap" role="region" aria-label="AI 카드 배치 입력창" @keydown.esc.stop.prevent="emit('close')">
+  <div ref="root" class="cpbar-wrap" role="region" aria-label="AI 카드 배치 입력창" @keydown.esc.stop.prevent="emit('close', true)">
     <NoticeBanner
       v-if="feedback"
       :tone="feedback.kind === 'error' ? 'error' : 'warn'"
@@ -146,6 +146,7 @@ onUnmounted(() => {
           rows="1"
           :placeholder="EXAMPLE_PROMPT"
           aria-label="AI 카드 배치 문장 입력"
+          aria-describedby="cpbar-ai-note"
           @input="onInput"
           @keydown="onKeydown"
         />
@@ -155,12 +156,14 @@ onUnmounted(() => {
           class="cpbar-send"
           :disabled="!canSubmit"
           aria-label="카드 배치 실행"
-          :title="sendTip"
+          title="실행 (Enter)"
         >
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5" /></svg>
         </button>
       </div>
     </form>
+
+    <p id="cpbar-ai-note" class="cpbar-note" role="note">{{ EXTERNAL_AI_PROMPT_NOTICE }}</p>
   </div>
 </template>
 
@@ -168,7 +171,7 @@ onUnmounted(() => {
 .cpbar-wrap{
   width:min(620px,calc(100vw - 48px));
   display:grid;
-  gap:8px;
+  gap:6px;
 }
 .cpbar-fb{margin:0}
 .cpbar-retry{
@@ -203,6 +206,10 @@ onUnmounted(() => {
 .cpbar-send:hover:not(:disabled){background:var(--primary-press)}
 .cpbar-send:disabled{background:var(--hover);color:var(--t-ph);cursor:not-allowed}
 .cpbar-send svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+.cpbar-note{
+  margin:0;text-align:center;font-size:11.5px;line-height:1.35;color:var(--t-cap);
+}
 
 .cpbar-busy{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 4px}
 .cpbar-spin{
