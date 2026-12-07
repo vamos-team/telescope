@@ -220,12 +220,40 @@ jobs:
           printf 'patches:\n  - path: ingress-allowed-ips.yaml\n' >> kustomization.yaml
           test "$(kubectl kustomize . | grep -c 'whitelist-source-range')" -eq 2 || { echo "허용 IP 가 두 Ingress에 모두 들어가지 않음"; exit 1; }
 
+      - name: 배포 권한 확인
+        run: |
+          for perm in "create pods/exec" "get pods/log" "list events" "create jobs"; do
+            printf '%-18s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
+          done
+
       - name: 배포
+        id: deploy
         working-directory: infra/k8s
         # 전체 apply(선언적 reconcile) 후 모든 워크로드의 rollout을 확인한다.
         # apply가 매 실행마다 7개 이미지 태그를 세팅하므로(변경 없으면 no-op), 바뀐 서비스만 확인하면
         # 이전 배포가 push 후 apply 전에 실패해 클러스터가 뒤처진 경우를 놓칠 수 있다(코드래빗). 최신이면 즉시 끝나 비용이 거의 없다.
         run: |
+          # 적재가 도는 중이면 워커를 바꾸지 않는다. 바꾸면 적재가 중간에 끊겨 처음부터 다시 돌려야 한다
+          SKIP_WORKER=false
+          if BUSY=$(kubectl -n "$NAMESPACE" exec ingestion-worker-0 -- python -c 'import os,sqlite3;c=sqlite3.connect("file:%s?mode=ro"%os.environ["DB_PATH"],uri=True);print(c.execute("select count(*) from jobs where job_type=? and status in (?,?)",("data-sync","QUEUED","RUNNING")).fetchone()[0])' 2>/dev/null); then
+            if [ "$BUSY" -gt 0 ]; then
+              SKIP_WORKER=true
+              echo "::warning::적재가 실행 중이라 ingestion-worker는 이번 배포에서 바꾸지 않는다. 다음 배포 때 반영된다"
+            fi
+          else
+            echo "::warning::실행 중인 적재를 확인하지 못해 ingestion-worker도 함께 배포한다"
+          fi
+          apply_all() {
+            if [ "$SKIP_WORKER" = true ]; then
+              kubectl kustomize . | awk '
+                function flush() { if (!(k && n)) printf "%s", buf; buf = ""; k = 0; n = 0 }
+                /^---$/ { flush(); print; next }
+                { buf = buf $0 "\n"; if ($0 == "kind: StatefulSet") k = 1; if ($0 == "  name: ingestion-worker") n = 1 }
+                END { flush() }' | kubectl -n "$NAMESPACE" apply -f -
+            else
+              kubectl -n "$NAMESPACE" apply -k .
+            fi
+          }
           # 순서: Kafka와 토픽 -> canvas(현재 개수 유지)와 나머지 -> 파티션 할당 확인 -> canvas 확장
           kubectl -n "$NAMESPACE" apply -f kafka.yaml
           kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=300s
@@ -236,7 +264,7 @@ jobs:
           CURRENT=$(kubectl -n "$NAMESPACE" get deployment canvas -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
           cp kustomization.yaml "$RUNNER_TEMP/kustomization.full.yaml"
           "$RUNNER_TEMP/kustomize" edit set replicas "canvas=${CURRENT:-1}"
-          kubectl -n "$NAMESPACE" apply -k .
+          apply_all
           kubectl -n "$NAMESPACE" rollout status deployment/research --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/auth --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/canvas --timeout=300s
@@ -251,12 +279,25 @@ jobs:
             sleep 5
           done
           cp "$RUNNER_TEMP/kustomization.full.yaml" kustomization.yaml
-          kubectl -n "$NAMESPACE" apply -k .
+          apply_all
           kubectl -n "$NAMESPACE" rollout status deployment/canvas --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/frontend --timeout=300s
           kubectl -n "$NAMESPACE" rollout status statefulset/chroma --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/pg-proxy --timeout=120s
           kubectl -n "$NAMESPACE" rollout status statefulset/agent --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status statefulset/ingestion-worker --timeout=300s
+          # 워커는 종료 신호 뒤 적재를 최대 540초 기다리므로 그보다 길게 본다
+          [ "$SKIP_WORKER" = true ] || kubectl -n "$NAMESPACE" rollout status statefulset/ingestion-worker --timeout=660s
           kubectl -n "$NAMESPACE" rollout status deployment/retrieval --timeout=300s
           kubectl -n "$NAMESPACE" rollout status deployment/model-server --timeout=300s
+
+      - name: 배포 실패 원인 출력
+        if: failure() && steps.deploy.outcome == 'failure'
+        run: |
+          echo "== pod 상태"; kubectl -n "$NAMESPACE" get pods -o wide || true
+          echo "== 쿼터"; kubectl -n "$NAMESPACE" describe resourcequota || true
+          for p in $(kubectl -n "$NAMESPACE" get pods --no-headers | awk '$3 != "Completed" && ($3 != "Running" || (split($2, a, "/") && a[1] != a[2])) {print $1}'); do
+            echo "== $p 이벤트"; kubectl -n "$NAMESPACE" describe pod "$p" | sed -n '/^Events:/,$p' | tail -25 || true
+            echo "== $p 로그"; kubectl -n "$NAMESPACE" logs "$p" --all-containers --tail=40 || true
+            kubectl -n "$NAMESPACE" logs "$p" --all-containers --previous --tail=40 2>/dev/null || true
+          done
+          echo "== 최근 이벤트"; kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -40 || true
