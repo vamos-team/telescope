@@ -4,7 +4,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: retrieval, labels: { app: retrieval } }
 spec:
-  replicas: 2
   revisionHistoryLimit: 3
   strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }
   selector: { matchLabels: { app: retrieval } }
