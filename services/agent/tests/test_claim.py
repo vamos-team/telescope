@@ -785,3 +785,20 @@ def test_compare_card_with_failed_source_fetch_adds_nothing():
     with_table = build_claim(_ctx(), _payload(selected=["cmp", "t-skt", "m"], cards=cards), sources=sources, llm=fake_llm)
     assert seen["cites"] == [f"[{SKT}#r5c0]"]
     assert with_table["meta"]["usedCardIds"] == ["t-skt", "m"]
+
+
+def test_eval_counts_every_criterion_and_checks_missing_company():
+    """#4820880998 실패한 실행도 모든 기준을 실패로 세어 분모가 같다. #4820880996 빠진 회사 기준은 LGU+를 밝혀야 통과한다."""
+    import claim.eval as ev
+
+    def boom(messages, schema):
+        raise PipelineError("x")
+
+    for scenario in ev.SCENARIOS:
+        _, _, crit, err = ev.run_once(boom, scenario)
+        expected = ["실행 성공", *ev._common(ev.EMPTY_CLAIM, ev.EMPTY_META), *scenario[3](ev.EMPTY_CLAIM)]
+        assert list(crit) == expected and not any(crit.values()) and err
+
+    check = ev.SCENARIOS[1][3]
+    assert check({**ev.EMPTY_CLAIM, "gaps": ["감가상각비 감소가 원인인지 확인되지 않는다"]})["빠진 회사(LGU+)를 빈 곳에 기록"] is False
+    assert check({**ev.EMPTY_CLAIM, "gaps": ["고른 근거에는 LGU+ 자료가 없다"]})["빠진 회사(LGU+)를 빈 곳에 기록"] is True

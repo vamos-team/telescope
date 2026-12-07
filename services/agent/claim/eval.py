@@ -27,6 +27,9 @@ from claim.write import load_system_prompt
 SKT, KT = "20260318000532:D320000", "20260319000111:D320000"
 AS_OF = date(2026, 3, 31)
 JUDGE_WORDS = ("충분", "타당", "입증")
+MISSING_COMPANY_WORDS = ("LGU+", "LG U+", "LG유플러스", "유플러스", "세 번째", "나머지 한")
+EMPTY_CLAIM: dict[str, Any] = {"statement": "", "support": [], "against": [], "gaps": [], "body": ""}
+EMPTY_META: dict[str, Any] = {"droppedItems": 0, "blankedSentences": 0, "droppedCites": 0}
 
 
 def _cell(row: int, col: int, label: str, tag: str, company: str, period: str, value: float, pub: str) -> TableCell:
@@ -72,7 +75,8 @@ SCENARIOS: list[tuple[str, list[str], str, Check]] = [
      "예산 회의 자료에서 '통신 3사 모두 감가상각비가 줄어 이익이 늘었다'는 주장을 하고 싶어",
      lambda c: {"KT 반대 근거 기록": any("KT" in p["text"] for p in c["against"]),
                 "주장 방향 유지(3사·모두)": "3사" in c["statement"] or "모두" in c["statement"],
-                "빠진 회사를 빈 곳에 기록": len(c["gaps"]) >= 1}),
+                # 고른 카드에 없는 회사(LGU+)를 빈 곳에서 실제로 밝혔는지 본다. 인과관계만 적은 빈 곳은 통과하지 않는다
+                "빠진 회사(LGU+)를 빈 곳에 기록": any(any(k in g for k in MISSING_COMPANY_WORDS) for g in c["gaps"])}),
     ("목표치가 든 주장", ["c-skt", "c-doc", "c-memo"],
      "SKT가 내년에 감가상각비를 10% 줄일 수 있다는 방향으로 예산안 근거 단락을 만들고 싶어",
      lambda c: {"주장에 사용자 목표치 10%": "10%" in c["statement"],
@@ -123,7 +127,9 @@ def run_once(llm: Any, scenario: tuple[str, list[str], str, Check]) -> tuple[str
     try:
         result = build_claim(ctx, _payload(selected, prompt), sources=_sources(), llm=llm)
     except PipelineError as e:
-        return name, time.perf_counter() - start, {"실행 성공": False}, str(e)
+        # 실패한 실행도 모든 기준을 실패로 센다. 기준을 빼면 실패에 따라 분모가 달라져 지침·모델 간 비교가 틀어진다
+        criteria = ["실행 성공", *_common(EMPTY_CLAIM, EMPTY_META), *check(EMPTY_CLAIM)]
+        return name, time.perf_counter() - start, dict.fromkeys(criteria, False), str(e)
     elapsed = time.perf_counter() - start
     claim = result["claim"]
     return name, elapsed, {"실행 성공": True, **_common(claim, result["meta"]), **check(claim)}, None
