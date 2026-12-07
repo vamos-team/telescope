@@ -5,8 +5,9 @@ import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
-import AnalysisView from "./components/AnalysisView.vue";
+import AnalysisView, { type CiteContext } from "./components/AnalysisView.vue";
 import AnalyzeCriteria from "./components/AnalyzeCriteria.vue";
+import DashPreviewDialog, { type DashPreviewTarget } from "./components/DashPreviewDialog.vue";
 import SourceOverlay from "./components/SourceOverlay.vue";
 import TableNode from "./components/nodes/TableNode.vue";
 import CompareNode from "./components/nodes/CompareNode.vue";
@@ -28,7 +29,8 @@ import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./syn
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
-import { dashCiteCell, matchDashEvidencePair } from "./local/dashboard";
+import { useServerSpecs } from "./local/chartSpec";
+import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
 import { parse, sync, type Route } from "./router";
 
 const cv = useCanvas();
@@ -294,16 +296,44 @@ function onAnalyzeClick() {
 }
 function onCriteria(text: string) { critAt.value = null; if (anReady.value) analyze(text); }
 
-// 근거 ID → 캔버스 화면으로 바꾸고 카드로 이동 · 강조. [셀ID] = 표ID#r행c열, [doc:ID#f번호], [dash:패널#행@열]
-function focusCite(raw: string) {
+const dashPreview = ref<DashPreviewTarget | null>(null);
+const dashPreviewLiveCardId = computed(() =>
+  dashPreview.value ? (cv.cards.find((x) => x.kind === "dash" && x.panel === dashPreview.value!.panel)?.id ?? null) : null,
+);
+watch(() => cv.canvasId, () => { dashPreview.value = null; });
+
+// 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조
+function focusCite(raw: string, ctx?: CiteContext) {
   const c = stripCiteBrackets(raw);
+  if (c.startsWith("dash:")) {
+    const parsed = parseDashCite(c);
+    if (parsed) {
+      // 공시=서버, 분석=로컬 조합에서는 분석 스냅샷(analysisId)이 없으므로 기존 캔버스 카드 이동을 유지한다
+      if (useServerSpecs() && ctx?.analysisId == null) {
+        const liveId = cv.cards.find((x) => x.kind === "dash" && x.panel === parsed.panel)?.id;
+        if (liveId) { focusCard(liveId); return; }
+      }
+      dashPreview.value = {
+        cite: raw,
+        panel: parsed.panel,
+        series: parsed.row,
+        period: parsed.period,
+        analysisId: ctx?.analysisId ?? null,
+        asOfDate: ctx?.asOfDate ?? null,
+        quarter: ctx?.quarter ?? null,
+      };
+    }
+    return;
+  }
   let id: string | undefined;
-  // 대시보드 인용은 @{기간 라벨}로 칸을 찾는다(dashCiteCell). 카드 이동은 패널 단위라 칸을 못 찾거나 예전 숫자 인용이어도 패널을 연다
-  if (c.startsWith("dash:")) { const panel = dashCiteCell(c)?.panel ?? c.slice(5).split("#")[0]; id = cv.cards.find((x) => x.kind === "dash" && x.panel === panel)?.id; }
-  else if (c.startsWith("doc:")) { const doc = c.slice(4).split("#")[0]; id = cv.cards.find((x) => x.kind === "doc" && x.docId === doc)?.id; }
+  if (c.startsWith("doc:")) { const doc = c.slice(4).split("#")[0]; id = cv.cards.find((x) => x.kind === "doc" && x.docId === doc)?.id; }
   else { const [tid, cell] = c.split("#"), r = +(cell?.match(/r(\d+)/)?.[1] ?? -1);
     id = (cv.cards.find((x) => x.kind === "table" && x.tableId === tid && x.rows.includes(r)) ?? cv.cards.find((x) => x.kind === "table" && x.tableId === tid))?.id; }
   if (id) focusCard(id);
+}
+function jumpFromDashPreview(cardId: string) {
+  dashPreview.value = null;
+  focusCard(cardId);
 }
 function focusCard(id: string) {
   stopFollowingByUser();
@@ -655,12 +685,14 @@ const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Elem
 const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
 const trackSpace = (e: KeyboardEvent) => {
   if (e.code !== "Space") return;
+  if (dashPreview.value) return;
   if (mouseFocusedButton()) e.preventDefault();
   if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
 };
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
+  if (dashPreview.value) return;  // 분석 당시 근거 미리보기가 열린 동안 캔버스 단축키 중지
   // V: 선택 도구, H: 손 도구
   if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
     tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
@@ -914,6 +946,8 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->
     <AnalysisView v-show="view === 'analysis'" :key="cv.canvasId" :run="run" :flag="flagGo" @cite="focusCite" @card="focusCard" />
   </div>
+  <DashPreviewDialog v-if="dashPreview" :target="dashPreview" :live-card-id="dashPreviewLiveCardId"
+    @close="dashPreview = null" @jump="jumpFromDashPreview" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
   <PageInfo v-if="infoOpen" @close="infoOpen = false" />

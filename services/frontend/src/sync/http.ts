@@ -370,8 +370,15 @@ export function fetchFilingTable(tableId: string, signal?: AbortSignal): Promise
   return call("GET", `/filings/tables/${encodeURIComponent(tableId)}`, undefined, signal);
 }
 
-/** POST /dashboard/charts 요청 본문(#452). asOfDate는 받지 않고 research가 활성 데이터 판을 붙인다. */
-export interface ChartSpecRequest { kind: string; company?: string; period?: "y" | "q"; basis?: "consolidated" | "separate"; unit?: "eok" | "bil" | "tril" }
+/** POST /dashboard/charts 요청 본문(#452, #482). analysisId가 있으면 서버가 해당 분석의 데이터 판·기준 시점을 적용한다. */
+export interface ChartSpecRequest {
+  kind: string;
+  company?: string;
+  period?: "y" | "q";
+  basis?: "consolidated" | "separate";
+  unit?: "eok" | "bil" | "tril";
+  analysisId?: number;
+}
 /** POST /dashboard/charts: 공통 시각화 스펙 ChartSpec v1(research → retrieval /internal/v1/viz/chart, docs/ai/visualization.md 3장). */
 export function fetchChartSpec(req: ChartSpecRequest, signal?: AbortSignal): Promise<ChartSpec> {
   return call("POST", "/dashboard/charts", req, signal);

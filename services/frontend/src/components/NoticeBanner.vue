@@ -19,7 +19,7 @@ const emit = defineEmits<{ dismiss: [] }>();
 </script>
 
 <template>
-  <div class="nbanner" :class="props.variant" :data-tone="props.tone" :role="noticeRole(props.tone)" :aria-live="noticeAriaLive(props.tone)">
+  <div class="nbanner" :class="`nbanner--${props.variant}`" :data-tone="props.tone" :role="noticeRole(props.tone)" :aria-live="noticeAriaLive(props.tone)">
     <svg v-if="props.tone === 'warn'" class="nb-ico" viewBox="0 0 20 20" aria-hidden="true">
       <path d="M10 3.2l7.2 12.8H2.8z" /><path d="M10 8v3.6M10 14v.1" />
     </svg>
