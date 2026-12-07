@@ -140,7 +140,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 | 칸 | 규칙 |
 |---|---|
 | `cardIds` | 이 근거 줄이 속한 캔버스 카드 ID 목록. 같은 표·패널·문서를 여러 카드로 올려도 cite를 중복 생성하지 않고 모든 소속 카드 ID를 모은다(#459). 검색으로만 찾은 문서 줄은 빈 목록이다 |
-| `source` | `공시`, `IR`, `AR`, `뉴스`, `사내 자료` |
+| `source` | `공시`, `IR`, `AR`, `뉴스`, `사내 자료`. 공시 원문·잠정실적 조각도 `공시`다. 다만 ⑤의 "공시 숫자"는 공시 숫자 줄(표 셀·대시보드)만이다(#450) |
 | `value`, `unit` | 코드가 단위를 바꾼 값(기본 십억원). 문서 문장 줄은 `null` |
 | `text` | 문서 조각의 문장. 공시 셀 줄은 `null` |
 | `edited` | 캔버스에서 사용자가 고친 셀이면 `true`. 근거로는 인정하지만 `ok: false`다. 같은 표 셀을 여러 카드가 올리면 카드별 수정값은 `cardEdits`에 분리 보관하고, 판정·검증·계산 단계에서 주장·대상 카드의 수정값을 적용한다(#459) |
@@ -199,6 +199,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 - job-shell은 작업마다 실행 시간 상한을 둔다(`ANALYSIS_TIMEOUT_SECONDS`, 기본 600초). 넘으면 결과 없이 실패한다.
 - 그래서 에이전트 안에도 상한(`ANALYSIS_DEADLINE_SECONDS`, 기본 180초)을 두고, 넘으면 남은 다시 찾기를 멈춘 뒤 글을 쓴다. 결과에는 경고를 남긴다 [결정, #357]. 주장이 동시 호출 수보다 많아 한 회차가 여러 묶음으로 나뉘어도, 상한이 지난 뒤 시작하는 다시 찾기 판정은 LLM을 부르지 않고 이전 판정을 둔다. 첫 판정은 결과에 판정이 있어야 하므로 그대로 부른다(주장 수가 아주 많으면 첫 회차만으로 작업 상한을 넘을 수 있다).
 - LLM 호출마다 시간 제한(`ANALYSIS_LLM_TIMEOUT_SECONDS`, 기본 45초, 연결 재시도 1번)을 건다. 상한이 지난 뒤에도 진행 중인 판정 회차와 ⑥이 끝나야 하므로, 서버를 켤 때 `상한 + 2단계 × 2호출 × 2시도 × LLM 시간 제한 ≤ 작업 상한`을 확인하고 넘으면 켜지 않는다(기본값 180 + 360 = 540초).
+- retrieval 문서 검색은 주장마다 회차당 1번, 주장과 이어진 공용 문서 카드가 있으면 2번이다(④, #450). 호출마다 MCP 연결을 새로 연다.
 - 같은 회차의 판정은 주장마다 독립이므로 동시에 부른다(LangGraph `Send`) [제안]. 호출 수는 같지만 걸리는 시간이 줄어든다.
 
 ## 6. 노드별 입출력
@@ -213,7 +214,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 |---|---|
 | `table` | 고른 행·열의 셀마다 근거 줄 한 개. 값은 retrieval MCP `get_filing_table`로 받는다(`analysis/retrieval.py`). 공시일과 열의 기간이 기준 시점 이하인 값만. 셀마다 같은 행 · 같은 기간 길이(3개월·누적·시점)의 1년 전 값과 견준 증감(`change`: `vs`, `prev`, `diff`, `pct`, `direction`)을 코드로 계산해 붙인다. 견줄 값이 없거나 한쪽이 사용자 수정값이면 `null`이다(#434). `data_version`이 없으면 건너뛰고 `NO_DATA_VERSION`을 남긴다. 표가 없거나 정정공시로 빠졌으면 건너뛰고 `TABLE_NOT_FOUND`·`TABLE_GONE`을 남긴다. 그 밖의 retrieval 오류는 작업 실패다 |
 | `compare`, `chart` | 근거 줄을 만들지 않는다. 원본 표 카드의 줄을 가리킨다 |
-| `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 문서는 발행일로만 거른다. 기준 시점 전에 발행된 계획·전망 수치는 기간(분기 또는 연도)이 기준 시점 뒤여도 쓴다. 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다. 내용은 올린 자료만 retrieval `read_uploaded_document`로 읽는다(#357). 준비 결과가 없거나 계약과 다르면 `UPLOAD_NOT_READY`·`UPLOAD_INVALID`, 공용 문서(`docVersion` 있음)는 요약 경로(P7)가 없어 `PUBLIC_DOC_NOT_SUPPORTED`로 건너뛴다. 저장소 연결 실패는 작업 실패다. 제목은 요청에 없어 `올린 자료 {documentId}`로 둔다 |
+| `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 문서는 발행일로만 거른다. 기준 시점 전에 발행된 계획·전망 수치는 기간(분기 또는 연도)이 기준 시점 뒤여도 쓴다. 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다. 내용은 올린 자료만 retrieval `read_uploaded_document`로 읽는다(#357). 준비 결과가 없거나 계약과 다르면 `UPLOAD_NOT_READY`·`UPLOAD_INVALID`로 건너뛴다. 공용 문서(`docVersion` 있음)는 근거 줄·주장을 만들지 않고 **검색 범위 카드**로 남긴다. 이 카드와 이어진 주장은 ④에서 그 문서로 좁혀 한 번 더 찾는다(#450). 제목은 `공용 문서 {documentId}`다. 저장소 연결 실패는 작업 실패다. 제목은 요청에 없어 `올린 자료 {documentId}`로 둔다 |
 | `dash` | 패널 ID `v2:{kind}:{company}:{period}:{basis}:{unit}`를 풀어 retrieval MCP `build_chart`(visualization.md 5장)로 다시 계산하고, 값이 있는 점마다 근거 줄 한 개를 만든다(#454). 값·단위는 retrieval이 계산한 값 그대로다(금액은 십억원으로 부르고, 비율은 `%`). 패널 단위는 쓰지 않는다. `kind`가 `perf_combo`·`margin_lines`·`growth_rev_op`이면 패널의 기간을 따르고, 나머지 프리셋은 화면 둘러보기처럼 늘 연간(`y`)으로 부른다. cite는 `[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`이다. 패널 ID는 카드 값 그대로, 계열 이름은 ChartSpec `series[].name`을 프론트 `dashCite`처럼 `encodeURIComponent`로 인코딩한 값, 기간 라벨은 그 점의 `labels` 원문(`2025`, `2025Q3`)이다(예 `[dash:v2:perf_combo:SKT:y:consolidated:bil#%EB%A7%A4%EC%B6%9C@2025]`). 화면은 기준 시점 없이 최신 스펙을, agent는 분석 기준 시점으로 거른 스펙을 써서 기간 수가 다를 수 있으므로 열 번호가 아니라 라벨로 가리킨다(#457·#458 결정). kpis 화면 표의 `전년 대비` 열은 인용하지 않는다. research A8(그 패널의 대시보드 카드가 있으면 인정)을 그대로 통과한다. 출처는 `공시`, 회사는 계열 회사(`peer_opm`은 계열 이름이 회사이고 이름표는 `영업이익률`), 태그는 계열 이름의 계정(비율·증감은 분자 계정), 기간은 라벨(`2025`, `2025Q3`), 증감(`change`)은 `null`이다. 줄에는 점의 공시 표 셀 근거(`cells`)와 조회한 차트 키(`group`: kind·회사·조회 기간·기준)를 남긴다. ⑤ 충분 조건의 "표나 기간이 다른" 근거는 원본 셀이 겹치지 않아야 한다. 그래서 같은 공시 셀을 다른 패널·단위로 보여 준 값이나 같은 셀의 표 카드 줄은 한 근거로 센다. 셀 근거가 없는 점은 차트 키로 가른다. 점의 접수일(`published_date`)과 기간 끝이 기준 시점 이하인 점만 쓰고, 값이나 접수일이 없는 점은 줄을 만들지 않는다. 프리셋 9종 밖이거나 `v2:` 형식이 아니면(회사·기간·기준·단위 값이 틀린 경우 포함) 부르지 않고 `DASH_NOT_SUPPORTED`, `data_version`이 없으면 `NO_DATA_VERSION`, retrieval이 `INVALID_QUERY`를 주면 그 코드로 건너뛴다. 그 밖의 retrieval 오류는 작업 실패다 |
 | `memo`, 카드 메모, 선 메모 | 근거 줄이 아니다. 문장으로 나눠 `memo_sentences`에 넣는다 |
 
@@ -249,9 +250,14 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 | 처리할 주장(첫 회차는 모두, 이후는 5.5 조건을 만족하는 주장), `ctx` | 주장의 `candidates`, `queries`, `retries`, 새 문서 근거 줄 |
 
 - 검색어: 첫 회차는 주장 문장, 이후는 `nextQuery`다.
-- retrieval 문서 검색에 기준 시점과 허용 문서 ID를 넘긴다. 허용 문서가 0개면 검색하지 않는다(retrieval이 최소 1개를 요구하고, 전체 문서로 되돌리지 않는다).
-- 실제 모드에서 문서 검색은 아직 빈 결과다(#357 범위 밖). 결과의 `meta.warnings`에 "문서 검색을 아직 연결하지 않아 캔버스 카드만 근거로 썼습니다."를 남긴다.
-- 검색 결과의 조각마다 문서 근거 줄을 만든다(`[doc:{documentVersionId}]`, `text`, `publishedDate`). 발행일이 기준 시점보다 늦거나 허용 문서 밖이면 버린다. retrieval이 이미 거르지만 agent도 한 번 더 확인한다(C9 "둘 다").
+- 문서 검색은 retrieval `search_documents`로 허용된 공용 문서 조각을 찾는다(#450, `analysis/retrieval.py:document_search`).
+  - 검색어는 판의 임베딩 모델(`dataVersion.embed`)로 벡터를 만든다(`prediction/embed.py`, 질문 생성과 같은 인스턴스).
+  - 범위는 `ctx.retrieval_scope_headers()`로만 보낸다. 주장 회사가 SKT·KT·LGU+면 `corp_code`(DART 고유번호)로 좁힌다. SKB 주장은 SKT 값도 근거로 보므로 회사로 좁히지 않는다.
+  - 주장과 선으로 이어진 공용 문서 카드(①의 검색 범위 카드)가 있으면 그 문서들로 좁혀 한 번 더 찾는다. 허용 keys를 그 부분집합으로 줄인 ctx로 헤더를 만든다(줄이기만 하므로 범위 강제는 그대로다). 이 검색은 회사로 다시 거르지 않는다.
+  - 출처: IR → `IR`, 공시 원문(DART)·잠정실적(PRELIM) → `공시`. 뉴스 등 그 밖의 종류는 아직 쓰지 않는다(#322). 제목은 `{회사} {IR 자료|공시 원문|잠정실적} {기간}`이다.
+  - 검색하지 않는 경우는 둘이다. 허용 공용 문서가 없거나, 판에 임베딩 모델이 없다. 이때 `meta.warnings`에 경고 하나를 남기고 캔버스 카드만 근거로 쓴다. 다른 범위로 되돌리지 않는다.
+  - 임베딩 실패와 retrieval 오류(`EMBED_MISMATCH`, `DOCUMENTS_UNAVAILABLE` 등)는 작업 실패다("문서 검색에 실패했습니다.").
+- 검색 결과의 조각마다 문서 근거 줄을 만든다(`[doc:{documentVersionId}]`, `text`, `publishedDate`). 같은 문서의 조각은 주장별로 모아 800자 안에 담으며, 이어진 공용 문서로 좁힌 검색과 최신 회차 결과를 앞에 둔다. 발행일이 기준 시점보다 늦거나 허용 공용 문서 밖이면 버린다. retrieval이 이미 거르지만 agent도 한 번 더 확인한다(C9 "둘 다").
 - 공시 셀 후보: 주장의 `tags`와 같은 계정의 줄, 주장 카드와 연결된 카드의 줄을 `candidates`에 더한다. 회사가 있으면 그 회사 줄만 더한다(SKB 주장은 SKT 연결 값 포함).
 - 문서 카드 주장은 그 카드 자신의 줄을 후보에서 뺀다(화면 목업과 같다). 카드 메모 주장은 메모를 단 카드의 줄을 후보로 둔다. 그 카드가 주장의 대상이기 때문이다(#314) [결정].
 - 후보마다 `sameTag`(주장과 같은 태그), `linked`(주장 카드와 선으로 이어짐), `sameCompany`(주장과 같은 회사)를 계산해 ⑤에 넘긴다. LLM이 직접 근거를 가릴 때 쓴다.
@@ -268,6 +274,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
     2. 직접 근거인 공시 숫자에 코드가 계산한 증감(`change`)이 있다(1년 전 같은 기간 값과 견줌).
     3. 직접 근거인 공시 숫자가 둘 이상이고, 서로 표나 기간이 다르다.
   - **보통**: 직접 근거(`ok: true`)가 있지만 "충분"의 조건을 채우지 못한다. 예: 공시 직접 근거가 없거나, 견줄 1년 전 값이 없는 공시 숫자 하나뿐이다.
+  - "직접 근거인 공시 숫자"는 공시 숫자 줄(표 셀·대시보드)이다. 공시 원문·잠정실적 조각(`[doc:` cite)은 `source`가 `공시`여도 공시 숫자가 아니다. 출처 종류를 셀 때만 `공시`로 센다. 그래서 공시 원문 문장만으로는 "충분"이 되지 않는다(#450 결정).
   - 2·3번은 문서 검색이 연결되지 않아 근거가 공시뿐일 때도 공시 숫자로 확인된 주장을 "충분"으로 보아 질문 예측까지 이어지게 하려고 더했다. "충분"은 "여러 출처로 교차 확인됨"뿐 아니라 "공시 숫자의 기간 비교로 확인됨"도 뜻한다.
   - 판정 방안 실험(#434, SKT 2025 사업보고서 표 2개 · 메모 8개 · 방안마다 4~6번): 처음 안(3번만 더함)은 LLM이 증감 방향을 잘못 읽어 틀린 주장을 "충분"으로 넘긴 경우가 있었다(2/16). 증감을 코드로 계산해 넘기고(2번), 원인 주장 규칙을 지침에 넣은 뒤 사실 주장 24/24가 "충분", 틀린 주장 0/24가 "충분"이었다.
   - **부족**: 직접 근거가 없다. 간접 근거·비교 값만 있어도 부족이다. 그래야 다시 찾기로 핵심 근거를 찾는다(#314 실제 LLM 실험에서 바꿈, 화면 목업보다 엄격하다) [결정].
@@ -337,13 +344,13 @@ services/agent/analysis/prompts/
 
 | # | 내용 | 막히는 곳 | 담당 |
 |---|---|---|---|
-| P1 | ~~retrieval 두 경로가 아직 `501`이다~~ → #300에서 MCP 도구 5개로 구현. 표 카드는 #329에서 연결했다. 문서 검색은 임베딩 모델과 `doc_version`이 작업 요청에 실려야 연결할 수 있다(api-spec 4장) | ④ 문서 검색 | ai + backend |
+| P1 | ~~retrieval 두 경로가 아직 `501`이다~~ → #300에서 MCP 도구 5개로 구현. 표 카드는 #329에서 연결했다. 문서 검색은 #450에서 `search_documents`로 연결했다 | 해결 | — |
 | P2 | ~~표 카드 cite와 DuckDB 셀의 대응~~ → `get_filing_table`의 행·열 번호가 표 카드의 `rows`·`cols`와 같다(#300, #329). 열 끝 날짜로 분기를, 열 길이로 3개월·누적을 정한다 | 해결 | — |
 | P3 | ~~재무 수치 조회가 데이터 판을 받지 않는다~~ → `X-Scope-Data-Version-Id`·`X-Scope-Duckdb-Path` 헤더(#300) | 해결 | — |
-| P4 | ChromaDB 조각 메타데이터에 `document_version_id`가 없다(document-loading.md "남은 것"). 그래서 허용 문서 필터와 `[doc:{id}]` cite를 만들 수 없다 | ④ | ai(ingest) + backend |
+| P4 | ~~ChromaDB 조각 메타데이터에 `document_version_id`가 없다~~ → 조각에 번호를 넣지 않고, 요청 keys(`번호=doc_version`)로 retrieval이 hit마다 번호와 `[doc:{id}]` cite를 붙인다(#288·#332). 남은 틈: 같은 `doc_version`이 두 번호에 걸리면 한 번호로만 붙는다(둘 다 허용 문서라 범위는 지켜진다) | 해결 | — |
 | P5 | 업로드한 사내 자료는 ChromaDB에 넣지 않는다. 읽는 경로가 없다 | ④ 사내 자료 근거 | ai + backend |
 | P6 | 업로드 자료를 외부 LLM에 보낼 범위가 정해지지 않았다(#290) | ③, ⑤, ⑥ 입력 | docs(#290) |
-| P7 | 문서 카드의 요약·수치(`figures`)를 agent가 얻을 경로가 없다. 요청의 허용 문서는 내용을 싣지 않고, 화면 목업은 브라우저 안의 목업 자료를 읽는다. 캔버스 스냅샷의 문서 카드에 요약이 실리는지, retrieval에 문서 요약 조회를 더할지 정해야 한다 | ① 문서 카드, ③ 문서 카드 주장 | ai(retrieval) + backend |
+| P7 | 문서 카드의 요약·수치(`figures`)를 agent가 얻을 경로가 없다. 요청의 허용 문서는 내용을 싣지 않고, 화면 목업은 브라우저 안의 목업 자료를 읽는다. 캔버스 스냅샷의 문서 카드에 요약이 실리는지, retrieval에 문서 요약 조회를 더할지 정해야 한다 → 올린 자료는 `read_uploaded_document`(#357). 공용 문서는 요약을 만들지 않고 검색한 원문 조각을 근거로 쓴다(#450) | 해결 | — |
 | P8 | 개념 태그 목록(`da`, `capex`, `ai_dc` 등)의 원본이 화면 목업(`data.json`의 `concepts`)에만 있다. agent가 같은 목록을 쓰려면 원본 위치를 정해야 한다 → **계정 태그는 retrieval `METRICS` ID**(`rev`, `op`, `dep`, `capex` 등, `canvas-cards.md` D29)로 맞췄다. 표 카드 셀의 태그도 행의 표준 계정을 `METRICS` ID로 바꾼 값이다(#357). 주제 태그(`ai_dc`, `network`)의 위치는 아직 보류다 | ③ 주제 태그 | ai + frontend |
 
 P1~P8이 풀리기 전에도 그래프와 지침은 만들 수 있다. retrieval을 가짜 함수로 주입하고, 화면 목업 데이터(`services/frontend/src/local/data.json`)로 시험한다.
@@ -361,8 +368,8 @@ P1~P8이 풀리기 전에도 그래프와 지침은 만들 수 있다. retrieval
 ## 10. 코드 위치와 시험 [제안]
 
 - 코드: `services/agent/analysis/`(`graph.py` 그래프 조립, `state.py` 상태, `nodes/` 노드, `prompts/` 지침 md). 질문 예측(`services/agent/prediction/`)과 나란히 둔다.
-- 등록 [결정, #357]: agent 서버의 등록 함수는 하나라 질문 예측 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`)가 `analysis.register.register`를 함께 부른다. `PIPELINE_ENTRYPOINT` 값은 그대로다. 검토 쪽 조립(LLM, 표·문서 자료 함수, 빈 문서 검색, 계정 태그, 시간 상한)은 `analysis/register.py`에 있다.
-- 설정: `OPENAI_API_KEY`, `RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY`(질문 예측과 같이 씀). 선택: `ANALYSIS_LLM_MODEL`(없으면 `PREDICTION_LLM_MODEL`), `ANALYSIS_LLM_TIMEOUT_SECONDS`, `ANALYSIS_DEADLINE_SECONDS`, `ANALYSIS_MAX_CONCURRENCY`. 틀리면 서버를 켤 때 실패한다.
+- 등록 [결정, #357]: agent 서버의 등록 함수는 하나라 질문 예측 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`)가 `analysis.register.register`를 함께 부른다. `PIPELINE_ENTRYPOINT` 값은 그대로다. 검토 쪽 조립(LLM, 표·문서 자료 함수, 문서 검색(`document_search`, 질문 생성과 임베더 공유), 계정 태그, 시간 상한)은 `analysis/register.py`에 있다.
+- 설정: `OPENAI_API_KEY`, `RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY`, `MODEL_SERVER_URL`(질문 예측과 같이 씀). 선택: `ANALYSIS_LLM_MODEL`(없으면 `PREDICTION_LLM_MODEL`), `ANALYSIS_LLM_TIMEOUT_SECONDS`, `ANALYSIS_DEADLINE_SECONDS`, `ANALYSIS_MAX_CONCURRENCY`. 틀리면 서버를 켤 때 실패한다.
 - 시험(pytest):
   - 코드 노드(①②④⑦)는 입력과 출력을 고정해 시험한다.
   - LLM 노드는 가짜 LLM(고정 응답)으로 시험한다. 지어낸 cite, 틀린 숫자, 반대 방향 근거, 빈 `nextQuery`를 넣어 ⑦과 다시 찾기가 맞게 처리하는지 본다.
