@@ -33,6 +33,7 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final Clock clock;
+    private final RefreshTokenService refreshTokenService;
 
     /**
      * 본인 정보. 권한: 로그인한 본인.
@@ -135,6 +136,8 @@ public class UserService {
     public MemberResponse remove(Long userId) {
         User user = member(userId);
         change(() -> user.remove(clock.instant()));
+        // 다시 승인돼도 강퇴 전에 받은 리프레시 토큰으로 들어오지 못하게 모두 폐기한다(#541)
+        refreshTokenService.revokeAll(userId);
         return MemberResponse.from(user);
     }
 
