@@ -461,3 +461,47 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
   `sourceFile`, `sha256`, `docJson`, `parseStatus`, `ready`, `reason`, `chunks`·`units`(만든 수), `storedChunks`·`storedUnits`(저장 후 다시 읽은 수).
   `ready`는 저장 후 읽은 수가 만든 수와 같고 원문 표 적재가 성공했을 때만 참이다. 적재에 실패한 문서도 `ready = false`와 사유로 목록에 남는다.
   job-shell이 이 목록을 backend 응답에 싣는 것은 backend 담당이다.
+
+
+## 8. 바뀌지 않은 단계 건너뛰기
+
+적재기(`loaders/sync.py`)는 단계마다 입력 지문을 계산해, 지난 판의 지문과 같으면 그 단계를 다시 하지 않는다. 지문 계산과 판단은 `loaders/stages.py`다.
+
+### 8.1 단계와 지문 입력
+
+| 단계 | 지문 입력 |
+|---|---|
+| `financials` | 회사 목록, `LOADER_VERSION`, 택소노미 폴더와 `loaders/statements/taxonomy*.json`, 임베딩 `모델@커밋`, 회사별 `dart_xbrl`·`dart_document` zip·`dart_pdf` 원본의 sha256, 수리 목록의 재무제표 항목(상태·변환기·인자·주석) |
+| `prelim` | `PARSER_VERSION`, `financials` 지문, `dart_prelim` 원본, 수리 목록의 잠정실적 항목 |
+| `market` | `PARSER_VERSION`, 회사 목록, `dart_company`·`stock_price` 원본 |
+| `news` | `PARSER_VERSION`, 회사 목록, 네이버·구글 뉴스 원본과 링크 해석 결과, 기사 페이지 메타(`*.meta.json`) |
+| `documents` | `PARSER_VERSION`, `ENCODER_VERSION`, `CHUNK_RULE`, `RULE_VERSION`, 임베딩 `모델@커밋`, `financials` 지문, IR·정기공시·잠정실적 원본, 수리 목록 전체 |
+
+- 대체 루프(`repair`), 원문 표(`doc_tables`), 읽지 못한 잠정실적 글(`prelim_documents`)은 `documents`에 속한다.
+- 지문은 키 정렬 JSON의 sha256 앞 16자다. 단계마다 `RULES`의 규칙 판을 넣는다. **단계 코드나 DuckDB 스키마를 바꾸면 해당 규칙 판(`stages.RULES`)이나 버전 상수를 올린다.** 올리지 않으면 바뀐 코드가 건너뛰어질 수 있다.
+- `financials`가 바뀌면 `prelim`·`documents`도 다시 한다(지문에 `financials` 지문이 들어 있고, 코드에서도 한 번 더 강제한다).
+
+### 8.2 판단
+
+- 비교 기준은 research가 시작 요청에 실어 보내는 활성 판의 지문(`previous.stageFingerprints`)이다. 워커가 기억한 지난번이 아니다.
+- `previous`가 없거나(첫 적재·다시 만들기·지문 없는 판) 지문이 다르면 그 단계를 다시 한다. 지문이 같으면 건너뛴다.
+- 다시 만든 단계가 하나라도 있으면 `previous.fetchDuckdb()`로 지난 판 파일을 받는다. 지난 판에 건너뛸 단계의 표(`stmt.report`, `main.prelim_filing`, `market.company`, `news.article`, `doc.doc_table`)가 없으면 그 단계를 다시 한다(`stmt.report`가 없으면 전부).
+- 모든 단계가 같으면 판 파일을 받지 않고 만들지도 않으며 `unchanged: true`를 돌려준다.
+
+### 8.3 새 판 만들기
+
+- `financials`를 건너뛰면 지난 판 파일을 `out`으로 **복사**하고, 바뀐 단계만 그 복사본에 다시 쓴다. 지난 판 파일은 고치지 않는다(원문 표·잠정실적·시세·뉴스도 복사본에 그대로 들어 있다).
+- `financials`를 다시 하면 새 DuckDB를 만들고(기존 규칙대로 검증 후 교체), 건너뛰는 `market`·`news`는 지난 판에서 표를 옮긴다. 옮기지 못하면 그 단계를 다시 한다. 이때 `prelim`·`documents`는 반드시 다시 한다.
+- `documents`를 건너뛴 날의 결과: `documentList`와 `embed`는 `null`이다(research가 기준 판의 목록을 옮긴다). `failedSteps`는 비어 있다.
+
+### 8.4 결과
+
+- `stageFingerprints`: 새 판의 전체 지문 맵. 건너뛴 단계는 지난 판의 값 그대로다.
+- `stages`: `{ 단계: "skipped" | "rebuilt" }`. 시간 기록(`timings`)에는 다시 한 단계만 나오고, 지난 판에서 복사·옮긴 일은 `reuse`·`reuse_<단계>`로 나온다. 지문 계산은 `fingerprint`다.
+- **깨끗하지 않게 끝난 단계의 지문에는 끝에 `!`를 붙인다.** 비교에서 절대 같지 않아 다음 적재가 그 단계를 다시 한다. 깨끗하지 않은 경우는 시세·뉴스의 적재 실패와, 문서 단계의 실패·`failedSteps`·파싱 대기(`parse_pending`)·VLM 대기·대체 루프 대기(`pending`)·API 중단이다.
+
+### 8.5 알려진 한계
+
+- 지문은 적재 **시작 때** 입력으로 계산한다. 대체 루프가 같은 배치에서 수리 목록을 바꾸면 다음 적재의 지문이 달라져 한 번 더 다시 한 뒤 안정된다(다시 하는 쪽으로만 어긋난다).
+- 뉴스는 매일 새 원본이 쌓이므로 `news`는 거의 매일 다시 한다. 시세도 마찬가지다.
+- 문서 적재의 `again=True` 두 번째 훑기와 `fingerprint` 비용은 시간 기록으로 확인한다.
