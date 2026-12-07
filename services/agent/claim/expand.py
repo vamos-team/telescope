@@ -80,11 +80,17 @@ def _table_lines(card: dict[str, Any], cells: list, as_of: date) -> dict[str, di
             "row": cell.row,
             "col": cell.col,
             "months": cell.months,
-            # 증감은 반올림 전 원래 값으로 계산한다(#434). 편집된 셀은 raw 없음
-            "raw": None if edited else cell.value,
+            # 증감과 수정값 충돌 판정은 반올림 전 표 단위 값으로 한다(#434). 수정값(edits)도 표 단위로 적혀 있다
+            "raw": edit_value if edited else cell.value,
             "rawUnit": cell.unit,
         }
     return out
+
+
+def _exact(line: dict[str, Any]) -> tuple[Any, ...]:
+    """반올림 전 값으로 본 셀 값. 표시 값(십억원 소수 첫째 자리)이 같아도 원래 값이 다르면 다른 값이다."""
+    raw = line.get("raw")
+    return (raw if raw is not None else line["value"], line.get("rawUnit"), line["edited"])
 
 
 def _doc_lines(card: dict[str, Any], vid: str, info: Any, published: date) -> dict[str, dict[str, Any]]:
@@ -163,7 +169,7 @@ def expand(
             old = lines.get(cite)
             if old is None:
                 lines[cite] = line
-            elif (old["value"], old["edited"]) != (line["value"], line["edited"]):
+            elif _exact(old) != _exact(line):
                 del lines[cite]
                 conflicted.add(cite)
                 if EDIT_CONFLICT_WARNING not in warnings:

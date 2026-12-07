@@ -623,3 +623,27 @@ def test_note_table_rows_are_not_compared_across_companies():
     run([SKT, kt_main])
     assert captured[0] == []
     assert captured[1] == ["4Q25 매출 회사 간 비교: KT 200.0십억원 vs SKT 180.0십억원 (차이 20.0십억원)"]
+
+
+def test_edited_values_keep_raw_for_change_and_conflict():
+    """#4820471435 수정값도 원 단위로 계산한다(1억4천만→1억6천만 = +14.3%). 표시 값이 같은 0.2여도 원래 값이 다르면 충돌로 뺀다."""
+    cells = {SKT: [_cell(1, 0, "기타비용", "etc", "SKT", "2025Q4", 150_000_000.0, "2026-03-18", unit="원"),
+                   _cell(1, 1, "기타비용", "etc", "SKT", "2024Q4", 140_000_000.0, "2025-03-19", unit="원")]}
+    captured: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        ev = _evidence(messages)
+        captured["facts"] = [f["text"] for f in ev["facts"]]
+        captured["cites"] = {ln["cite"] for ln in ev["lines"]}
+        return _draft(statement="SKT 기타비용이 늘었다", gaps=["원인 자료 없음"])
+
+    edited = {"id": "a", "kind": "table", "tableId": SKT, "rows": [1], "cols": [0, 1], "vcol": 0,
+              "edits": {"1,0": 160_000_000.0}}
+    build_claim(_ctx(), _payload(selected=["a"], cards=[edited]), sources=_sources(cells_by_table=cells), llm=fake_llm)
+    assert any("+14.3%" in f for f in captured["facts"])
+
+    other = {"id": "b", "kind": "table", "tableId": SKT, "rows": [1], "cols": [0], "edits": {"1,0": 170_000_000.0}}
+    result = build_claim(_ctx(), _payload(selected=["a", "b"], cards=[edited, other]),
+                         sources=_sources(cells_by_table=cells), llm=fake_llm)
+    assert f"[{SKT}#r1c0]" not in captured["cites"]
+    assert any("다른 값으로 고친 셀" in w for w in result["meta"]["warnings"])
