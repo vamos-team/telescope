@@ -4,7 +4,8 @@
 엉뚱한 cite에 붙여도 통과하기 때문이다.
 - 뒷받침·반대(support·against): 항목의 cite가 가리키는 근거 줄과 그 cite로 만든 계산 사실의 숫자만. 남은 cite가 없으면 뺀다.
 - 단락(body): 문장마다 그 문장의 cite로 같은 확인을 한다. cite를 달았는데 모두 근거 범위 밖이면 그 문장을 뺀다.
-  cite 없이 숫자를 쓴 문장도 뺀다. `(메모)` 문장만 메모 숫자를 허용한다.
+  cite 없이 숫자를 쓴 문장도 뺀다. cite 없는 `(메모)` 문장만 메모 숫자를 허용한다.
+- 계산 사실(증감·회사 간 차이)의 숫자는 계산에 쓴 근거 cite를 모두 인용했을 때만 허용한다.
 - 주장 문장(statement)·빈 곳(gaps): 사실 칸이 아니므로 고른 근거 전체·메모·사용자가 적은 숫자까지 허용한다.
 - 음수 근거는 부호·감소 표현·손실 표현이 있을 때만 맞는 것으로 본다(-10을 "10"으로 쓰면 다르다).
 """
@@ -96,11 +97,8 @@ class _Allowed:
     def for_cites(self, cites: set[str]) -> set:
         out = set().union(*(self.by_cite.get(c, set()) for c in cites)) if cites else set()
         for fact, nums in self.facts:
-            inputs = set(fact.get("inputs") or [fact["cite"]])
-            # 회사 간 비교는 두 회사의 값을 모두 담으므로 두 근거를 다 인용해야 쓸 수 있다.
-            # 기간 간 증감은 같은 회사·계정이고 숫자마다 기간이 붙어 있어 한쪽만 인용해도 된다
-            usable = inputs <= cites if fact.get("kind") == "company" else bool(inputs & cites)
-            if usable:
+            # 계산 사실은 계산에 쓴 근거를 모두 인용해야 쓸 수 있다. 독자가 cite를 따라가 두 값을 모두 확인할 수 있어야 한다
+            if set(fact.get("inputs") or [fact["cite"]]) <= cites:
                 out |= nums
         return out
 
@@ -129,7 +127,8 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed, mem
     cleaned = _tidy(CITE_RE.sub(lambda m: m.group(0) if m.group(0) in valid_cites else "", sentence))
     if raw and not valid:
         return None, dropped  # 근거라며 단 cite가 모두 범위 밖이면 그 사실을 믿을 수 없다
-    nums = allowed.for_cites(valid) | (memo_nums if "(메모)" in sentence else set())
+    # 메모 숫자는 cite 없는 (메모) 문장에만 허용한다. 공시 cite가 달린 문장에 메모 숫자를 쓰면 공시가 그 숫자의 출처처럼 보인다
+    nums = allowed.for_cites(valid) if valid else (memo_nums if "(메모)" in sentence else set())
     return (cleaned if cleaned and _passes(cleaned, nums) else None), dropped
 
 

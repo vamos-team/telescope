@@ -101,7 +101,8 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
     def fake_llm(messages, schema):
         seen.append(messages)
         return _draft(
-            support=[{"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": [f"[{SKT}#r5c0]"]}],
+            support=[{"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다",
+                      "cites": [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]}],
             gaps=["감가상각비 감소가 이익 개선의 원인인지는 고른 근거로 확인되지 않는다"],
             body=f"SKT 감가상각비는 4Q25 590.7십억원으로 줄었다 [{SKT}#r5c0]. IR은 5G 투자 사이클 종료를 설명한다 [doc:41].",
         )
@@ -113,10 +114,11 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
     assert result["schemaVersion"] == 1
     claim = result["claim"]
     assert claim["statement"] == "SKT 감가상각비가 4Q25에 전년 같은 분기보다 줄었다"
-    assert claim["support"] == [{"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": [f"[{SKT}#r5c0]"]}]
+    assert claim["support"] == [{"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다",
+                                 "cites": [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]}]
     assert claim["against"] == []
     assert claim["companies"] == ["SKT"] and claim["tags"] == ["dep"]
-    assert [c["cite"] for c in claim["cites"]] == [f"[{SKT}#r5c0]", "[doc:41]"]
+    assert [c["cite"] for c in claim["cites"]] == [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]", "[doc:41]"]
     assert claim["cites"][0] == {"cite": f"[{SKT}#r5c0]", "cardId": "c-skt", "label": "SKT 감가상각비 590.7십억원",
                                  "source": "공시", "publishedDate": "2026-03-18"}
     meta = result["meta"]
@@ -143,7 +145,8 @@ def test_points_without_valid_cite_or_with_wrong_number_are_dropped():
                 {"text": "LGU+ 감가상각비도 줄었다", "cites": ["[fake:2]"]},  # 유효 cite 없음 → 뺌
                 {"text": "SKT 감가상각비는 4Q25 555.5십억원이다", "cites": [f"[{SKT}#r5c0]"]},  # 틀린 숫자 → 뺌
             ],
-            against=[{"text": "KT 감가상각비는 4Q24 401.8에서 4Q25 420.3십억원으로 늘었다", "cites": [f"[{KT}#r5c0]"]}],
+            against=[{"text": "KT 감가상각비는 4Q24 401.8에서 4Q25 420.3십억원으로 늘었다",
+                      "cites": [f"[{KT}#r5c0]", f"[{KT}#r5c1]"]}],
         )
 
     result = build_claim(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]),
@@ -551,3 +554,32 @@ def test_change_amount_must_match_computed_change_not_point_value():
         "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다",
         "SKT 감가상각비는 전년 같은 분기보다 29.3십억원 줄었다",
     ]
+
+
+def test_period_change_needs_both_period_cites():
+    """#4820471411 기간 증감의 숫자는 두 기간의 cite를 모두 달아야 남는다."""
+    def fake_llm(messages, schema):
+        return _draft(support=[
+            {"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": [f"[{SKT}#r5c0]"]},
+            {"text": "SKT 감가상각비는 전년 같은 분기보다 29.3십억원 줄었다", "cites": [f"[{SKT}#r5c0]"]},
+            {"text": "SKT 감가상각비는 전년 같은 분기보다 29.3십억원 줄었다", "cites": [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]},
+        ])
+
+    result = build_claim(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(), llm=fake_llm)
+    assert [p["cites"] for p in result["claim"]["support"]] == [[f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]]
+    assert result["meta"]["droppedItems"] == 2
+
+
+def test_memo_numbers_not_allowed_in_sentence_with_filing_cite():
+    """#4820471418 공시 cite가 달린 문장에는 (메모) 표시가 있어도 메모 숫자를 허용하지 않는다."""
+    def fake_llm(messages, schema):
+        return _draft(support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}], body=(
+            f"공시에 따르면 투자비는 500십억원이다 (메모) [{SKT}#r5c0]. "
+            "목표 투자비는 500십억원으로 본다 (메모)."
+        ))
+
+    cards = [{"id": "c-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]},
+             {"id": "c-memo", "kind": "memo", "text": "목표 투자비 500십억원"}]
+    result = build_claim(_ctx(), _payload(selected=["c-skt", "c-memo"], cards=cards), sources=_sources(), llm=fake_llm)
+    assert result["claim"]["body"] == "목표 투자비는 500십억원으로 본다 (메모)."
+    assert result["meta"]["blankedSentences"] == 1
