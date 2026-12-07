@@ -1,6 +1,7 @@
 package com.telescope.research.infra.retrieval;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
@@ -23,6 +24,7 @@ import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Semaphore;
@@ -138,8 +140,9 @@ public class HttpRetrievalClient implements RetrievalClient {
     }
 
     @Override
-    public ChartSpecResponse chart(RetrievalVersion version, ChartRequest request) {
-        ChartSpecResponse result = post("/internal/v1/viz/chart", new ChartCall(version, request.kind(), request.company(),
+    public ChartSpecResponse chart(RetrievalVersion version, LocalDate asOfDate, ChartRequest request) {
+        ChartSpecResponse result = post("/internal/v1/viz/chart", new ChartCall(version,
+                asOfDate == null ? null : asOfDate.toString(), request.kind(), request.company(),
                 request.period(), request.basis(), request.unit()), ChartSpecResponse.class, null);
         requireVersion(result.dataset(), version);
         if (!Integer.valueOf(1).equals(result.specVersion()) || !request.kind().equals(result.kind())
@@ -217,6 +220,9 @@ public class HttpRetrievalClient implements RetrievalClient {
         if (status == 422 && "INVALID_QUERY".equals(body.code())) {
             return new BusinessException(ErrorCode.INVALID_INPUT);
         }
+        if (status == 422 && "DATA_VERSION_NOT_FOUND".equals(body.code())) {
+            return new RetrievalVersionNotFoundException();
+        }
         if ((status == 422 && "INVALID_DATA_VERSION".equals(body.code())) || status == 401 || status == 403) {
             return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
@@ -255,8 +261,12 @@ public class HttpRetrievalClient implements RetrievalClient {
                           @JsonProperty("from") String periodFrom, @JsonProperty("to") String periodTo) {
     }
 
-    /** {@code company}는 동종사 순위에서 null일 수 있다. retrieval은 null을 '회사 없음'으로 받는다. */
-    record ChartCall(RetrievalVersion dataVersion, String kind, String company, String period, String basis, String unit) {
+    /**
+     * {@code company}는 동종사 순위에서 null일 수 있다. retrieval은 null을 '회사 없음'으로 받는다.
+     * {@code asOfDate}(yyyy-MM-dd)는 분석 당시 차트(#482)에만 싣고, 없으면 본문에서 뺀다.
+     */
+    record ChartCall(RetrievalVersion dataVersion, @JsonInclude(JsonInclude.Include.NON_NULL) String asOfDate,
+                     String kind, String company, String period, String basis, String unit) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
