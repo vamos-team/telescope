@@ -15,6 +15,9 @@ import com.telescope.auth.user.entity.UserStatus;
 import com.telescope.auth.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -148,11 +151,54 @@ class AuthServiceTest {
 
     @Test
     void 이미_있는_사번으로_가입하면_A005이고_저장하지_않는다() {
-        when(userRepository.existsByEmployeeNo("E1001")).thenReturn(true);
-
+        // E1001은 승인된 계정이다
         assertError(() -> authService.signup(new SignupRequest("E1001", "password-1", "중복", null, null)),
                 ErrorCode.EMPLOYEE_NO_DUPLICATED);
         verify(userRepository, never()).saveAndFlush(any());
+        assertThat(kim.getName()).isEqualTo("김예산");
+    }
+
+    @Test
+    void 승인_대기_사번으로_다시_가입하면_A005이고_덮지_않는다() {
+        User pending = User.signUp("P1001", passwordEncoder.encode("pw-1234"), "대기", null, null);
+        when(userRepository.findByEmployeeNo("P1001")).thenReturn(Optional.of(pending));
+
+        assertError(() -> authService.signup(new SignupRequest("P1001", "password-1", "다른사람", null, null)),
+                ErrorCode.EMPLOYEE_NO_DUPLICATED);
+        assertThat(pending.getName()).isEqualTo("대기");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = UserStatus.class, names = {"REJECTED", "REMOVED"})
+    void 거절_강퇴된_사번으로_다시_가입하면_같은_행을_덮고_승인_대기로_되돌린다(UserStatus status) {
+        User old = User.create("R1001", passwordEncoder.encode("old-pw-1"), "예전이름", "예전팀", "예전직무", UserRole.USER);
+        ReflectionTestUtils.setField(old, "id", 21L);
+        ReflectionTestUtils.setField(old, "status", status);
+        when(userRepository.findByEmployeeNo("R1001")).thenReturn(Optional.of(old));
+
+        UserResponse response = authService.signup(new SignupRequest(" R1001 ", "new-pw-1", " 새이름 ", " ", "새직무"));
+
+        // 새 행을 만들지 않고 같은 ID를 쓴다(예전 캔버스·메모의 작성자 연결 유지)
+        verify(userRepository, never()).saveAndFlush(any());
+        assertThat(response.id()).isEqualTo(21L);
+        assertThat(response.status()).isEqualTo("PENDING");
+        assertThat(old.getStatus()).isEqualTo(UserStatus.PENDING);
+        assertThat(old.getName()).isEqualTo("새이름");
+        assertThat(old.getDept()).isNull();
+        assertThat(old.getJob()).isEqualTo("새직무");
+        assertThat(passwordEncoder.matches("new-pw-1", old.getPasswordHash())).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"REJECTED, ACCOUNT_REJECTED", "REMOVED, ACCOUNT_REMOVED"})
+    void 거절_강퇴된_계정은_비밀번호가_맞으면_상태_코드로_알리고_토큰을_주지_않는다(UserStatus status, ErrorCode code) {
+        User user = User.create("R2001", passwordEncoder.encode("pw-1234"), "내보냄", null, null, UserRole.USER);
+        ReflectionTestUtils.setField(user, "status", status);
+        when(userRepository.findByEmployeeNo("R2001")).thenReturn(Optional.of(user));
+
+        assertError(() -> authService.login(new LoginRequest("R2001", "pw-1234")), code);
+        // 비밀번호를 모르는 사람에게는 다른 계정과 같은 A001이다
+        assertLoginFailed(new LoginRequest("R2001", "wrong"));
     }
 
     @Test

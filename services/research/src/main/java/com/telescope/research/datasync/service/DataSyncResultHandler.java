@@ -1,5 +1,6 @@
 package com.telescope.research.datasync.service;
 
+import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.entity.DataVersionDocument;
@@ -13,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -24,11 +26,16 @@ import java.util.Optional;
  * 완료하지 않는다(다음 확인에서 재시도, 한도에 닿으면 실패). 확인은 쓰기 전에 모두 끝낸다.
  *
  * <p>공시·IR 적재가 통째로 실패했고 지금 판에 공시·IR이 있으면 판을 바꾸지 않는다(#339, datasync.md S20).
+ * 단계별 입력이 모두 기준 판과 같아 워커가 "변경 없음"을 돌려주면 판을 바꾸지 않는다(#487, S22).
+ * 문서 단계만 건너뛰었으면 기준 판의 문서 목록과 임베딩 모델을 새 판에 옮긴다(S22).
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class DataSyncResultHandler implements JobResultHandler {
+
+    /** 공용 문서 적재(대체 루프·원문 표·잠정실적 글 포함)를 묶은 단계 이름. ai와 맞춘 지문 단계 이름이다. */
+    private static final String DOCUMENTS_STAGE = "documents";
 
     private final DataSyncRunRepository runRepository;
     private final DataVersionRepository versionRepository;
@@ -52,14 +59,24 @@ public class DataSyncResultHandler implements JobResultHandler {
     public void saveResult(Long jobId, Object result) {
         DataSyncRun run = runRepository.findByJobId(jobId)
                 .orElseThrow(() -> new IllegalStateException("작업에 연결된 적재 실행이 없습니다: jobId=" + jobId));
+        if (result instanceof Map<?, ?> unchanged && Boolean.TRUE.equals(unchanged.get("unchanged"))) {
+            keepUnchanged(run, unchanged);
+            return;
+        }
         if (!(result instanceof Map<?, ?> map) || !(map.get("duckdbPath") instanceof String path) || path.isBlank()) {
             throw new IllegalStateException("적재 결과에 DuckDB 파일 위치가 없습니다: jobId=" + jobId);
         }
+        String fingerprints = DataSyncJson.fingerprintsJson(map.get("stageFingerprints"));
         DataSyncDocuments documents = DataSyncDocuments.from(map, properties.companyNames());
+        if (documentsSkipped(map)) {
+            activateCarryingDocuments(run, path, fingerprints, documents, map);
+            return;
+        }
         Optional<DataVersion> current = versionRepository.findByActiveTrue();
         boolean keepCurrent = current.isPresent()
                 && publicDocumentRegistrar.wouldLoseFilings(current.get().getId(), documents.ready());
-        String warnings = DataSyncJson.warningsFrom(map, documents.notReady(), keepCurrent);
+        String warnings = DataSyncJson.warningsFrom(map, documents.notReady(),
+                keepCurrent ? DataSyncWarnings.KEPT_DOCUMENTS_FAILED : null);
         // 문서 일부만 실패하면 유효한 재무 판을 켠다. 경고·문서 목록 저장과 판 전환은 같은 트랜잭션이다.
         run.recordWarnings(warnings);
         run.recordDocuments(DataSyncJson.documentsJson(documents.history()));
@@ -72,9 +89,69 @@ public class DataSyncResultHandler implements JobResultHandler {
             previous.deactivate();
             versionRepository.saveAndFlush(previous);
         });
-        DataVersion version = versionRepository.save(DataVersion.activeOf(run.getId(), path, documents.embed()));
+        DataVersion version = versionRepository.save(DataVersion.activeOf(run.getId(), path, documents.embed(), fingerprints));
         versionDocumentRepository.saveAll(publicDocumentRegistrar.register(jobId, documents.ready()).stream()
                 .map(d -> DataVersionDocument.of(version.getId(), d.documentVersionId(), d.validTo()))
                 .toList());
+    }
+
+    /**
+     * 단계별 입력이 모두 기준 판과 같아 워커가 새 판을 만들지 않았다(#487, datasync.md S22). 판을 바꾸지 않고 실행을 성공으로
+     * 남긴다. 결과가 이 실행의 기준 판과 같다는 것이 확인돼야 하고, 아니면 예외로 완료하지 않는다(다른 판을 유지하지 않게).
+     *
+     * @throws IllegalStateException 강제로 다시 만들라고 한 실행이거나, 결과의 기준 판이 실행의 기준 판·지금 활성 판과 다를 때
+     */
+    private void keepUnchanged(DataSyncRun run, Map<?, ?> result) {
+        Long basedOn = result.get("basedOnDataVersionId") instanceof Number n ? n.longValue() : null;
+        Long current = versionRepository.findByActiveTrue().map(DataVersion::getId).orElse(null);
+        if (run.isForceRebuild() || basedOn == null || !basedOn.equals(run.getBaseDataVersionId())
+                || !basedOn.equals(current)) {
+            throw new IllegalStateException("변경 없음 결과가 실행의 기준 판과 맞지 않습니다: runId=" + run.getId()
+                    + ", basedOn=" + basedOn + ", base=" + run.getBaseDataVersionId() + ", active=" + current
+                    + ", force=" + run.isForceRebuild());
+        }
+        run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), DataSyncWarnings.KEPT_UNCHANGED));
+        run.recordDocuments(DataSyncJson.documentsJson(List.of()));
+        log.info("단계별 입력이 모두 같아 지금 판을 유지한다: runId={}, dataVersionId={}", run.getId(), current);
+    }
+
+    /** 워커가 문서 단계를 건너뛰었는지({@code stages.documents == "skipped"}, #487·#488). */
+    private static boolean documentsSkipped(Map<?, ?> result) {
+        return result.get("stages") instanceof Map<?, ?> stages && "skipped".equals(stages.get(DOCUMENTS_STAGE));
+    }
+
+    /**
+     * 문서는 바뀌지 않고 재무 판 등 다른 단계만 바뀌었다(datasync.md S22). 워커는 이전 문서 목록을 모르므로
+     * {@code documentList}·{@code embed}를 비워 보내고, 기준 판의 문서 목록과 임베딩 모델을 새 판에 그대로 옮긴다.
+     * 문서가 그대로이므로 공시·IR이 모두 실패했다는 판단(S20)은 하지 않는다.
+     *
+     * @throws IllegalStateException 기준 판이 없거나 지금 활성 판이 아니거나 다시 만들기 실행일 때, 또는 건너뛰었다면서
+     *                               문서 목록을 보냈을 때(옮길 목록과 받은 목록이 섞이지 않게)
+     */
+    private void activateCarryingDocuments(DataSyncRun run, String path, String fingerprints, DataSyncDocuments documents,
+                                           Map<?, ?> result) {
+        Long base = run.getBaseDataVersionId();
+        Optional<DataVersion> current = versionRepository.findByActiveTrue();
+        if (run.isForceRebuild() || base == null || current.isEmpty() || !base.equals(current.get().getId())) {
+            throw new IllegalStateException("문서 단계를 건너뛴 결과가 실행의 기준 판과 맞지 않습니다: runId=" + run.getId()
+                    + ", base=" + base + ", active=" + current.map(DataVersion::getId).orElse(null)
+                    + ", force=" + run.isForceRebuild());
+        }
+        if (!documents.ready().isEmpty() || !documents.notReady().isEmpty()) {
+            throw new IllegalStateException("문서 단계를 건너뛰었는데 문서 목록이 왔습니다: runId=" + run.getId());
+        }
+        DataVersion previous = current.get();
+        List<DataVersionDocument> carried = versionDocumentRepository.findByDataVersionId(previous.getId());
+        run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), null));
+        run.recordDocuments(DataSyncJson.documentsJson(List.of()));
+        previous.deactivate();
+        versionRepository.saveAndFlush(previous);
+        DataVersion version = versionRepository.save(
+                DataVersion.activeOf(run.getId(), path, previous.getEmbed(), fingerprints));
+        versionDocumentRepository.saveAll(carried.stream()
+                .map(d -> DataVersionDocument.of(version.getId(), d.getDocumentVersionId(), d.getValidTo()))
+                .toList());
+        log.info("문서 단계를 건너뛰어 기준 판의 문서 목록을 새 판에 옮겼다: runId={}, from={}, to={}, documents={}",
+                run.getId(), previous.getId(), version.getId(), carried.size());
     }
 }

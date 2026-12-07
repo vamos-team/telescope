@@ -5,7 +5,8 @@
 - `IR`: IR 발표자료 문장 하나씩 → 문서 검색 조각을 문장으로 나눈다
 - `IR_TABLE`: IR 표의 행(항목명 + 칸 값) → 조각에 걸린 원문 표를 `get_document_table`로 열어 행마다
 - `NEWS`: 뉴스 헤드라인 → 조각의 첫 문장
-- DART 공시 본문·잠정실적 글은 학습 때 문장 입력에 없었다(재무 격자로 들어간다). 넣지 않고 개수만 남긴다
+- DART 공시 본문·주석·잠정실적 글은 학습 때 문장 입력에 없었다(재무 격자로 들어간다). 모델에는 넣지 않고,
+  LLM 인용 가능 목록(`citable`)에만 넣는다(`DART`, #497). 질문이 공시 본문·주석을 근거로 쓸 수 있다
 
 검색 범위(허용 문서·기준 시점·판)는 retrieval이 헤더로 강제한다. 비어도 다른 범위로 다시 찾지 않는다.
 """
@@ -14,12 +15,12 @@ import logging
 import re
 from collections.abc import Callable
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
 from prediction.embed import QueryEmbedder
-from prediction.pipeline import DocChunk, Fetched, FinRow, Target
+from prediction.pipeline import CITE_ONLY, ChunkType, DocChunk, Fetched, FinRow, Target
 from prediction.retrieval import Call, RetrievalClient, RetrievalError
 from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, SourceType
 
@@ -33,8 +34,15 @@ MAX_TABLES = 8
 MAX_TABLE_ROWS = 40
 # 문장으로 보지 않는 짧은 조각(쪽 번호, 단위 표시 등)
 MIN_SENTENCE_CHARS = 8
-# 문서 종류(적재의 doc_type) → 모델 문장 종류. 없는 종류(DART, PRELIM 등)는 넣지 않는다
+# 문서 종류(적재의 doc_type) → 모델 문장 종류. 없는 종류(DART, PRELIM 등)는 모델에 넣지 않는다
 DOC_TYPE_SOURCE: dict[str, SourceType] = {"IR": "IR", "NEWS": "NEWS"}
+# 모델에는 넣지 않고 인용 가능 목록에만 넣는 문서 종류(공시 본문·주석, 잠정실적 글)
+CITE_ONLY_DOC_TYPES = ("DART", "PRELIM")
+# 원문 표의 문서 종류 → 조각 종류. IR 표는 모델 입력, 공시 표(주석 등)는 인용만
+TABLE_SOURCE: dict[str, ChunkType] = {"IR": "IR_TABLE", "DART": CITE_ONLY}
+# 인용만 하는 조각 하나의 최대 글자 수와 개수 상한
+MAX_CITE_ONLY_CHARS = 600
+MAX_CITE_ONLY = 40
 
 _SENTENCE_END = re.compile(r"(?<=[.!?。])\s+|\n+")
 _HAS_WORD = re.compile(r"[가-힣A-Za-z]")
@@ -58,6 +66,8 @@ def to_fin_rows(resp: dict[str, Any]) -> Fetched:
 
 
 def make_fin_source(client: RetrievalClient, target: Target) -> Callable[[JobContext, Any], Fetched]:
+    """대상 회사(target)는 작업마다 정해 공급원을 새로 만든다(`prediction.register`, #497)."""
+
     def fin_source(ctx: JobContext, data_version: Any = None) -> Fetched:
         # 판이 없는 작업은 재무 도구를 부르지 않는다. 이후 "재무 수치가 없어 만들 수 없다"로 실패한다
         if ctx.data_version is None:
@@ -90,14 +100,26 @@ def is_table_text(hit: dict[str, Any]) -> bool:
 
 
 def hit_chunks(hit: dict[str, Any]) -> list[DocChunk]:
-    """검색 조각 하나 → 모델 문장. IR은 문장마다, 뉴스는 첫 문장(헤드라인)만. 표 조각은 표 행으로 따로 넣는다."""
-    source = DOC_TYPE_SOURCE.get(hit.get("doc_type") or "")
-    if source is None or is_table_text(hit):
+    """검색 조각 하나 → 조각 목록. IR은 문장마다, 뉴스는 첫 문장(헤드라인)만 모델에 넣는다. 표 조각은 표 행으로 따로 넣는다.
+
+    공시 본문·잠정실적 글은 조각 하나를 그대로(`DART`, 인용만) 둔다. 문장으로 나누면 숫자와 기간이 떨어진다.
+    """
+    doc_type = hit.get("doc_type") or ""
+    if is_table_text(hit):
+        return []
+    published = date.fromisoformat(hit["published_date"])
+    if doc_type in CITE_ONLY_DOC_TYPES:
+        # 쪽 번호 같은 짧은 조각은 빼고 잇는다. 남기면 표에 없는 숫자가 인용 근거가 된다
+        text = " ".join(split_sentences(hit.get("text") or ""))[:MAX_CITE_ONLY_CHARS]
+        if not text:
+            return []
+        return [DocChunk(cite=hit["cite"], source_type=CITE_ONLY, published_date=published, text=text)]
+    source = DOC_TYPE_SOURCE.get(doc_type)
+    if source is None:
         return []
     sentences = split_sentences(hit.get("text") or "")
     if source == "NEWS":
         sentences = sentences[:1]
-    published = date.fromisoformat(hit["published_date"])
     return [DocChunk(cite=hit["cite"], source_type=source, published_date=published, text=s) for s in sentences]
 
 
@@ -155,16 +177,20 @@ def _with_unit(text: str, column: str, cell_unit: str | None, unit: str) -> str:
     return text if _RATIO_COLUMN.search(column) else f"{text}{unit}"
 
 
-def table_chunks(table: dict[str, Any]) -> list[DocChunk]:
-    """`get_document_table` 응답 → 행마다 `IR_TABLE`.
+class TableRow(NamedTuple):
+    """원문 표의 행 하나. label·values는 모델 입력(학습 때 형태), cite_text는 열 이름·단위를 붙인 인용 글이다."""
 
-    모델 입력은 학습 때 형태(text=항목명, values=그 행의 나머지 칸)다. LLM·인용 가능 목록에 넘길 cite_text에는
-    칸마다 열 이름(분기)과 단위를 붙인다("영업이익 4Q24 2,400억원"). 값이 어느 분기·단위인지 잃으면
+    label: str
+    values: list[str]
+    cite_text: str
+
+
+def table_rows(table: dict[str, Any]) -> list[TableRow]:
+    """`get_document_table` 응답 → 행 목록. 문서 종류와 상관없이 읽는다(IR 표, 공시 주석 표).
+
+    cite_text에는 칸마다 열 이름(분기)과 단위를 붙인다("영업이익 4Q24 2,400억원"). 값이 어느 분기·단위인지 잃으면
     다른 분기 값을 인용해도 숫자 확인을 통과하고, 단위를 쓴 정확한 인용은 걸린다.
     """
-    if table.get("doc_type") != "IR":
-        return []
-    published = date.fromisoformat(table["published_date"])
     labels = table.get("row_labels") or []
     rows = [[_squash(c) for c in row] for row in table.get("rows") or []]
     columns = _column_names(table, rows)
@@ -183,10 +209,23 @@ def table_chunks(table: dict[str, Any]) -> list[DocChunk]:
         facts = [" ".join(filter(None, [columns.get(i, ""), _with_unit(v, columns.get(i, ""), valued.get((r, i)), unit)]))
                  for i, v in enumerate(cells)
                  if i >= start and v and r != header and (not meta or (r, i) in valued)]
-        # 모델 입력(text·values)은 그대로 두고, 금액이 없는 행(머리 행 등)은 인용 글에 숫자를 싣지 않는다
-        out.append(DocChunk(cite=table["cite"], source_type="IR_TABLE", published_date=published, text=label,
-                            values=values, cite_text=f"{label} {', '.join(facts)}" if facts else label))
+        # 금액이 없는 행(머리 행 등)은 인용 글에 숫자를 싣지 않는다
+        out.append(TableRow(label, values, f"{label} {', '.join(facts)}" if facts else label))
     return out
+
+
+def table_chunks(table: dict[str, Any]) -> list[DocChunk]:
+    """`get_document_table` 응답 → 행마다 조각. IR 표는 `IR_TABLE`(모델 입력), 공시 표(주석 등)는 `DART`(인용만)다.
+
+    모델 입력은 학습 때 형태(text=항목명, values=그 행의 나머지 칸)다. LLM·인용 가능 목록에는 cite_text를 넘긴다.
+    """
+    source = TABLE_SOURCE.get(table.get("doc_type") or "")
+    if source is None:
+        return []
+    published = date.fromisoformat(table["published_date"])
+    return [DocChunk(cite=table["cite"], source_type=source, published_date=published, text=row.label,
+                     values=row.values, cite_text=row.cite_text)
+            for row in table_rows(table)]
 
 
 def claim_queries(claims: list[dict[str, Any]]) -> list[str]:
@@ -198,6 +237,8 @@ def claim_queries(claims: list[dict[str, Any]]) -> list[str]:
 def make_doc_source(
     client: RetrievalClient, embedder: QueryEmbedder, target: Target
 ) -> Callable[[JobContext, list[dict[str, Any]], list[dict[str, Any]]], Fetched]:
+    """대상 회사(target)는 작업마다 정해 공급원을 새로 만든다(`prediction.register`, #497)."""
+
     def doc_source(ctx: JobContext, allowed_documents: list[dict[str, Any]], claims: list[dict[str, Any]]) -> Fetched:
         # 공용 문서가 허용되지 않았거나 판의 임베딩 모델이 없으면 검색하지 않는다(전체 문서로 되돌리지 않음)
         dv = ctx.data_version
@@ -217,17 +258,29 @@ def make_doc_source(
                                                        "corp_code": target.corp_code})
                 for h in resp.get("hits") or []:
                     hits.setdefault((h.get("doc_version") or "", h.get("text") or ""), h)
+            # IR 표(모델 입력)를 먼저, 공시 표(주석 등, 인용만)를 뒤에 연다
             table_ids = list(dict.fromkeys(
-                t for h in hits.values() if h.get("doc_type") == "IR" for t in h.get("table_ids") or []))
+                t for kind in TABLE_SOURCE for h in hits.values() if h.get("doc_type") == kind
+                for t in h.get("table_ids") or []))
             tables = [await call("get_document_table", {"table_id": t, "max_rows": MAX_TABLE_ROWS})
                       for t in table_ids[:MAX_TABLES]]
             return list(hits.values()), tables
 
         hits, tables = _run(client, ctx, work)
         chunks = [c for h in hits for c in hit_chunks(h)] + [c for t in tables for c in table_chunks(t)]
-        skipped = sum(1 for h in hits if (h.get("doc_type") or "") not in DOC_TYPE_SOURCE)
-        warnings = [f"학습 때 없던 종류의 문서 조각 {skipped}개(공시 본문 등)는 모델에 넣지 않았습니다"] if skipped else []
-        return Fetched(chunks, warnings)
+        model = [c for c in chunks if c.source_type != CITE_ONLY]
+        cite_only = [c for c in chunks if c.source_type == CITE_ONLY]
+        warnings = []
+        if cite_only:
+            warnings.append(f"공시 본문·주석 조각 {len(cite_only)}개는 모델에 넣지 않고 인용 근거로만 씁니다")
+        if len(cite_only) > MAX_CITE_ONLY:
+            warnings.append(f"인용 근거로만 쓰는 조각 {len(cite_only)}개 중 {MAX_CITE_ONLY}개만 남깁니다")
+            cite_only = cite_only[:MAX_CITE_ONLY]
+        known = (*DOC_TYPE_SOURCE, *CITE_ONLY_DOC_TYPES)
+        skipped = sum(1 for h in hits if (h.get("doc_type") or "") not in known)
+        if skipped:
+            warnings.append(f"알 수 없는 종류의 문서 조각 {skipped}개는 쓰지 않았습니다")
+        return Fetched(model + cite_only, warnings)
 
     return doc_source
 

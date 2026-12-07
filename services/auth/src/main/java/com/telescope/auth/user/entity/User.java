@@ -52,7 +52,7 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false, length = 20)
     private UserRole role;
 
-    /** 가입 승인 상태(#228). 승인 대기면 로그인할 수 없다. */
+    /** 회원 상태(#228, #515). 승인됨이 아니면 로그인할 수 없다. */
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private UserStatus status;
@@ -86,9 +86,54 @@ public class User extends BaseTimeEntity {
         return status == UserStatus.APPROVED;
     }
 
-    /** 가입을 승인한다. 이미 승인됐으면 그대로 둔다. */
+    /** 가입을 승인한다. 이미 승인됐으면 그대로 둔다. 거절·강퇴된 회원도 승인하면 승인됨으로 돌아간다. */
     public void approve() {
         status = UserStatus.APPROVED;
+    }
+
+    /**
+     * 가입을 거절한다(#515). 승인 대기 회원만 거절할 수 있고, 이미 거절됐으면 그대로 둔다.
+     *
+     * @throws IllegalStateException 승인 대기·거절이 아닌 회원(승인된 회원은 강퇴로 내보낸다)
+     */
+    public void reject() {
+        if (status != UserStatus.PENDING && status != UserStatus.REJECTED) {
+            throw new IllegalStateException("승인 대기 회원만 거절할 수 있습니다.");
+        }
+        status = UserStatus.REJECTED;
+    }
+
+    /**
+     * 내보낸다(강퇴, #515). 승인된 일반 회원만 내보낼 수 있고, 이미 강퇴됐으면 그대로 둔다.
+     * 관리자는 내보내지 않는다(관리자를 내리는 기능이 없어 관리자끼리 서로 내보내지 못하게 한다).
+     *
+     * @throws IllegalStateException 관리자이거나 승인된 회원·강퇴된 회원이 아닐 때
+     */
+    public void remove() {
+        if (role == UserRole.ADMIN) {
+            throw new IllegalStateException("관리자는 강퇴할 수 없습니다.");
+        }
+        if (status != UserStatus.APPROVED && status != UserStatus.REMOVED) {
+            throw new IllegalStateException("승인된 회원만 강퇴할 수 있습니다.");
+        }
+        status = UserStatus.REMOVED;
+    }
+
+    /**
+     * 거절·강퇴된 사번으로 다시 가입 신청한다(#515). 같은 행을 새 정보로 덮고 승인 대기로 되돌린다.
+     * ID를 그대로 두어, 예전에 남긴 캔버스·메모의 작성자 연결이 유지된다. {@code passwordHash}는 해시한 값이어야 한다.
+     *
+     * @throws IllegalStateException 거절·강퇴 상태가 아닐 때
+     */
+    public void reapply(String passwordHash, String name, String dept, String job) {
+        if (!status.canReapply()) {
+            throw new IllegalStateException("거절·강퇴된 회원만 다시 신청할 수 있습니다.");
+        }
+        this.passwordHash = passwordHash;
+        this.name = name;
+        this.dept = dept;
+        this.job = job;
+        this.status = UserStatus.PENDING;
     }
 
     /** 관리자로 올린다. 승인된 계정만 올릴 수 있다(승인 대기 계정이 관리자가 되지 않게). */

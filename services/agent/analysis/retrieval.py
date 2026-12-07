@@ -12,6 +12,7 @@
 - 문서 카드는 올린 자료만 `read_uploaded_document`로 읽는다(api-spec 3.7). 준비 결과가 없으면 카드를 건너뛴다.
   공용 문서 카드는 expand가 검색 범위 카드로 따로 다룬다.
 - 문서 검색은 `search_documents`로 허용된 공용 문서 조각을 찾는다. 질의 임베딩은 예측과 같은 `QueryEmbedder`다.
+  조각에 걸린 원문 표는 `get_document_table`로 열어 열 이름·단위를 붙인 글로 잇는다(#497).
 - 계정 태그는 retrieval `METRICS` ID다(`docs/frontend/canvas-cards.md` D29).
 """
 
@@ -49,6 +50,7 @@ from analysis.sources import (
 )
 from prediction.embed import QueryEmbedder
 from prediction.model_client import EMBED_TIMEOUT
+from prediction.sources import is_table_text, table_rows
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +68,12 @@ CORP_CODES = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363"}
 # 조각 doc_type → 근거 줄 출처. 공시 원문·잠정실적도 "공시"지만 충분 판정의 공시 숫자로는 세지 않는다(judge.sufficient)
 DOC_SOURCE = {"IR": "IR", "DART": "공시", "PRELIM": "공시"}
 DOC_KIND = {"IR": "IR 자료", "DART": "공시 원문", "PRELIM": "잠정실적"}
+# 조각에 걸린 원문 표(#497). 검색 한 번에 앞에서부터 이만큼 열고, 표마다 이만큼 행을 읽는다
+MAX_TABLES_PER_SEARCH = 3
+MAX_TABLE_ROWS = 40
+MAX_TABLE_TEXT = 800
+# 표를 찾지 못하거나 허용 범위 밖이면 그 표만 건너뛴다. 그 밖의 오류는 검색 실패다
+DOC_TABLE_SKIP_CODES = ("TABLE_NOT_FOUND", "DOCUMENT_NOT_ALLOWED")
 
 # retrieval 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
 COMPANY = {"SK브로드밴드": "SKB"}
@@ -385,7 +393,9 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
             raw_hits = body.get("hits")
             if not isinstance(raw_hits, list):
                 raise ValueError("search_documents 응답에 hits 목록이 없습니다.")
-            return [c for h in raw_hits if (c := hit_chunk(h))]
+            tables = _open_tables(client, scoped, raw_hits, deadline_at, call_with_timeout)
+            return [c for h in raw_hits
+                    if (c := hit_chunk(h, [tables[t] for t in _table_ids(h) if t in tables]))]
         except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 응답 계약 위반, 연결 실패, 시간 초과
             client_timeout = getattr(client, "timeout", TIMEOUT_SECONDS)
             if deadline_at is not None and (
@@ -399,13 +409,62 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
     return search
 
 
-def hit_chunk(hit: dict[str, Any]) -> Chunk | None:
-    """`search_documents` hit(api-spec 3.5) → 조각. 모르는 종류(뉴스 등)나 빈 글은 None."""
+def _table_ids(hit: Any) -> list[str]:
+    ids = hit.get("table_ids") if isinstance(hit, dict) else None
+    return [t for t in ids if isinstance(t, str) and t] if isinstance(ids, list) else []
+
+
+def _open_tables(client: RetrievalClient, ctx: JobContext, hits: list[Any], deadline_at: float | None,
+                 with_timeout: bool) -> dict[str, dict[str, Any]]:
+    """조각에 걸린 원문 표를 `get_document_table`(api-spec 3.6)로 연다(#497). 검색 범위와 같은 ctx로 부른다.
+
+    표는 근거 글을 보태는 것이라, 재검색 시간 예산이 다 되면 남은 표를 열지 않고 멈춘다(작업 실패가 아니다).
+    없는 표·허용 범위 밖 표는 건너뛴다. 그 밖의 오류는 부르는 쪽이 검색 실패로 바꾼다.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for tid in list(dict.fromkeys(t for h in hits if isinstance(h, dict) and h.get("doc_type") in DOC_SOURCE
+                                  for t in _table_ids(h)))[:MAX_TABLES_PER_SEARCH]:
+        args = {"table_id": tid, "max_rows": MAX_TABLE_ROWS}
+        try:
+            if deadline_at is not None:
+                rem = deadline_at - time.monotonic()
+                if rem <= 0:
+                    break
+                out[tid] = client.call(ctx, "get_document_table", args, timeout=rem) if with_timeout \
+                    else client.call(ctx, "get_document_table", args)
+            else:
+                out[tid] = client.call(ctx, "get_document_table", args)
+        except RetrievalError as e:
+            if e.code not in DOC_TABLE_SKIP_CODES:
+                raise
+    return out
+
+
+def table_text(table: dict[str, Any]) -> str:
+    """원문 표 → "표 {제목}: 행 열 값단위, …; 행 …". 값은 표 글자 그대로이고 열 이름과 단위만 붙인다(#497)."""
+    body = "; ".join(r.cite_text for r in table_rows(table))
+    if not body:
+        return ""
+    title = " ".join(str(table.get("title") or "").split())
+    return f"표 {title}: {body}" if title else f"표: {body}"
+
+
+def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]] | None = None) -> Chunk | None:
+    """`search_documents` hit(api-spec 3.5) → 조각. 모르는 종류(뉴스 등)나 빈 글은 None.
+
+    tables는 이 조각에 걸린 원문 표다(#497). 열 이름·단위를 붙인 표 글을 잇고, 표만 담은 조각(행을 " | "로 이은 글)은
+    그 표 글로 바꾼다. 숫자가 어느 기간·단위인지 남아야 판정과 분해추정이 쓸 수 있다.
+    """
     if not isinstance(hit, dict):
         raise ValueError("search_documents hit 형식이 잘못되었습니다.")
     doc_type = hit.get("doc_type")
     if doc_type not in DOC_SOURCE or not (hit.get("text") or "").strip():
         return None
+    text = hit["text"]
+    extra = [t for t in (table_text(tb) for tb in tables or []) if t]
+    if extra:
+        joined = " … ".join(extra)[:MAX_TABLE_TEXT]
+        text = joined if is_table_text(hit) else f"{text} … {joined}"
     title = " ".join(filter(None, [hit.get("company"), DOC_KIND[doc_type], hit.get("period")]))
     return Chunk(document_version_id=hit["document_version_id"], title=title, source=DOC_SOURCE[doc_type],
-                 company=hit.get("company"), text=hit["text"], published_date=date.fromisoformat(hit["published_date"]))
+                 company=hit.get("company"), text=text, published_date=date.fromisoformat(hit["published_date"]))

@@ -93,9 +93,48 @@ public class UserService {
      */
     @Transactional
     public MemberResponse approve(Long userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "회원을 찾을 수 없습니다."));
+        User user = member(userId);
         user.approve();
         return MemberResponse.from(user);
+    }
+
+    /**
+     * 가입을 거절한다(#515). 이미 거절된 회원이면 그대로 돌려준다. 거절된 사람은 같은 사번으로 다시 가입 신청할 수 있다.
+     * 권한: 관리자({@code ADMIN}).
+     *
+     * @throws BusinessException 없는 회원이면 {@code C002}, 승인 대기·거절이 아니면 {@code A010}
+     */
+    @Transactional
+    public MemberResponse reject(Long userId) {
+        User user = member(userId);
+        change(user::reject);
+        return MemberResponse.from(user);
+    }
+
+    /**
+     * 승인된 일반 회원을 내보낸다(강퇴, #515). 이미 강퇴된 회원이면 그대로 돌려준다. 행은 지우지 않아 작성자 이름이 남는다.
+     * 관리자(본인 포함)는 내보낼 수 없다. 권한: 관리자({@code ADMIN}).
+     *
+     * @throws BusinessException 없는 회원이면 {@code C002}, 관리자이거나 승인된·강퇴된 회원이 아니면 {@code A010}
+     */
+    @Transactional
+    public MemberResponse remove(Long userId) {
+        User user = member(userId);
+        change(user::remove);
+        return MemberResponse.from(user);
+    }
+
+    private User member(Long userId) {
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "회원을 찾을 수 없습니다."));
+    }
+
+    /** 상태를 바꾼다. 지금 상태에서 할 수 없으면 {@code A010}으로 바꿔 던진다. */
+    private static void change(Runnable transition) {
+        try {
+            transition.run();
+        } catch (IllegalStateException e) {
+            throw new BusinessException(ErrorCode.MEMBER_STATUS_CONFLICT, e.getMessage());
+        }
     }
 }

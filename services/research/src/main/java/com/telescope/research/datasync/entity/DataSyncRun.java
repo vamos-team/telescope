@@ -52,15 +52,37 @@ public class DataSyncRun extends BaseTimeEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     private String documents;
 
-    private DataSyncRun(String source, Long jobId, Long requestedBy) {
+    /**
+     * 실행을 만들 때 활성이던 판(#487). 워커는 이 판의 단계별 지문과 비교해 바뀐 단계만 다시 만든다. 활성 판이 없었으면 비어 있다.
+     * 시작 요청을 다시 보낼 때도 이 판을 보내고, "변경 없음" 결과가 이 판과 같다는 뜻인지 확인한다.
+     */
+    private Long baseDataVersionId;
+
+    /** 관리자가 건너뛰기 없이 전체를 다시 만들라고 했는지(#487). 스케줄러 실행은 {@code false}. */
+    @Column(nullable = false)
+    private boolean forceRebuild;
+
+    private DataSyncRun(String source, Long jobId, Long requestedBy, Long baseDataVersionId, boolean forceRebuild) {
         this.source = source;
         this.jobId = jobId;
         this.requestedBy = requestedBy;
+        this.baseDataVersionId = baseDataVersionId;
+        this.forceRebuild = forceRebuild;
     }
 
-    /** 정기공시 XBRL 적재 실행을 만든다. */
+    /** 정기공시 XBRL 적재 실행을 만든다. 비교 기준 판 없이, 건너뛰기를 허용한다. */
     public static DataSyncRun dartXbrl(Long jobId, Long requestedBy) {
-        return new DataSyncRun(SOURCE_DART_XBRL, jobId, requestedBy);
+        return dartXbrl(jobId, requestedBy, null, false);
+    }
+
+    /**
+     * 정기공시 XBRL 적재 실행을 만든다(#487).
+     *
+     * @param baseDataVersionId 실행을 만들 때 활성이던 판. 없으면 {@code null}
+     * @param forceRebuild      건너뛰기 없이 전체를 다시 만들지
+     */
+    public static DataSyncRun dartXbrl(Long jobId, Long requestedBy, Long baseDataVersionId, boolean forceRebuild) {
+        return new DataSyncRun(SOURCE_DART_XBRL, jobId, requestedBy, baseDataVersionId, forceRebuild);
     }
 
     /** 받은 공용 문서 목록을 남긴다. 한 번만 저장한다. */
