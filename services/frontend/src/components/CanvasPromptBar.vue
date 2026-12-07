@@ -23,11 +23,13 @@ const props = defineProps<{
   jobStatus: Job["status"] | null;
   elapsedSec: number;
   feedback: PromptFeedback | null;
+  retryLabel?: string;
 }>();
 
 const emit = defineEmits<{
   "update:prompt": [value: string];
   submit: [];
+  retry: [];
   cancelJob: [];
   close: [restoreFocus: boolean];
   clearFeedback: [];
@@ -35,6 +37,7 @@ const emit = defineEmits<{
 
 const root = ref<HTMLElement | null>(null);
 const box = ref<HTMLTextAreaElement | null>(null);
+const cancelBtn = ref<HTMLButtonElement | null>(null);
 
 const trimmedLen = computed(() => props.prompt.trim().length);
 const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && trimmedLen.value <= PROMPT_MAX);
@@ -97,6 +100,17 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 watch(() => props.prompt, () => nextTick(resizeBox));
+// 실행 시작(busy=true) 시 취소 버튼으로, 취소·실패 복귀(busy=false) 시 다시 생긴 textarea로 키보드 포커스를 잇는다
+watch(() => props.busy, (isBusy) => {
+  nextTick(() => {
+    if (isBusy) {
+      cancelBtn.value?.focus();
+    } else {
+      resizeBox();
+      box.value?.focus();
+    }
+  });
+});
 
 onMounted(() => {
   document.addEventListener("pointerdown", onDocPointerDown, true);
@@ -123,7 +137,7 @@ onUnmounted(() => {
     >
       {{ feedback.text }}
       <template v-if="feedback.kind === 'error'" #actions>
-        <button type="button" class="cpbar-retry" :disabled="!canSubmit" @click="emit('submit')">다시 시도</button>
+        <button type="button" class="cpbar-retry" :disabled="!retryLabel && !canSubmit" @click="emit('retry')">{{ retryLabel || "다시 시도" }}</button>
       </template>
     </NoticeBanner>
 
@@ -134,7 +148,7 @@ onUnmounted(() => {
           <b>{{ progressMessage }}</b>
           <small>기준: {{ pageQuarter }} · {{ formatElapsed(elapsedSec) }}</small>
         </div>
-        <button type="button" class="cpbar-act" @click="emit('cancelJob')">취소</button>
+        <button ref="cancelBtn" type="button" class="cpbar-act" @click="emit('cancelJob')">취소</button>
       </div>
 
       <div v-else class="cpbar-row">

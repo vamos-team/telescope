@@ -2194,6 +2194,7 @@ svg.dchart .hl-donut{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--t-strong
 .nbanner--bar .nb-acts{margin-left:0;justify-content:center}
 .nbanner--bar .nb-sub{text-align:center}
 .nbanner--toast{align-items:center;padding:9px 12px 9px 14px;background:var(--surface);box-shadow:var(--shadow-pop);max-width:min(560px,calc(100vw - 32px))}
+.presult-line{display:block;margin-top:2px;line-height:1.4}
 .nbanner--toast .nb-ico{margin-top:0}
 .nbanner--toast .nb-body{flex:1 1 auto}
 .flow-wrap .vue-flow__panel.err-panel{max-width:calc(100% - 24px)}

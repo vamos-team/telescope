@@ -31,7 +31,7 @@ import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./component
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { promptLayoutErrorMessage, type Job } from "./sync/http";
-import { applyPromptLayout, requestPromptLayout } from "./sync/promptLayout";
+import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
@@ -399,7 +399,15 @@ const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
 const promptElapsed = ref(0);
 const promptFeedback = ref<PromptFeedback | null>(null);
-const promptNotice = ref("");
+const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
+const pendingPromptSave = ref<{
+  plan: PromptLayoutPlan;
+  cardIds: string[];
+  linkIds: string[];
+  linkReasons: PlacedLinkReason[];
+  skipped: number;
+  retryableFlush: boolean;
+} | null>(null);
 const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
@@ -411,10 +419,38 @@ function stopPromptTimer() {
   clearInterval(promptTimer);
   promptTimer = 0;
 }
-function showPromptNotice(msg: string) {
-  promptNotice.value = msg;
+function showPromptResult(result: { summary: string; reasons: { label: string; reason: string }[] } | null) {
+  promptResult.value = result;
   clearTimeout(promptNoticeTimer);
-  if (msg) promptNoticeTimer = window.setTimeout(() => { promptNotice.value = ""; }, 4500);
+  // 연결 이유가 없을 때만 자동 닫힘, 연결 이유가 있으면 사용자가 확인 후 직접 닫을 수 있게 유지한다(#528)
+  if (result && !result.reasons.length) {
+    promptNoticeTimer = window.setTimeout(() => { promptResult.value = null; }, 4500);
+  }
+}
+function finalizePromptPlacement(
+  plan: PromptLayoutPlan,
+  applied: { cardIds: string[]; linkIds: string[]; linkReasons: PlacedLinkReason[]; skipped: number },
+  sid: string,
+  cid: string,
+) {
+  promptText.value = "";
+  pendingPromptSave.value = null;
+  closePrompt(false);
+  const asOfSuffix = plan.asOfDate ? ` (기준: ${plan.asOfDate})` : "";
+  const baseMsg = applied.linkIds.length
+    ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다${asOfSuffix}.`
+    : `카드 ${applied.cardIds.length}장을 자동 배치했습니다${asOfSuffix}.`;
+  const summary = applied.skipped ? `${baseMsg} 일부 ${applied.skipped}건은 불러오지 못해 건너뛰었습니다.` : baseMsg;
+  const reasons = applied.linkReasons.map((r) => ({
+    label: `${cv.cardTitle(r.sourceId)} → ${cv.cardTitle(r.targetId)}`,
+    reason: r.reason,
+  }));
+  showPromptResult({ summary, reasons });
+  setTimeout(() => {
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    flow.updateNodeInternals();
+    flow.fitView({ nodes: applied.cardIds, padding: 0.25, duration: 300, maxZoom: 1.1 });
+  }, 200);
 }
 function openPrompt() {
   if (cv.readOnly || !PROMPT_ENABLED) return;
@@ -446,6 +482,7 @@ async function submitPrompt() {
   if (!text || text.length > 500) return;
 
   stopFollowingByUser();
+  pendingPromptSave.value = null;
   promptFeedback.value = null;
   promptBusy.value = true;
   promptJobStatus.value = "QUEUED";
@@ -500,18 +537,23 @@ async function submitPrompt() {
       return;
     }
 
-    promptText.value = "";
-    closePrompt(false);
-    const asOfSuffix = plan.asOfDate ? ` (기준: ${plan.asOfDate})` : "";
-    const baseMsg = applied.linkIds.length
-      ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다${asOfSuffix}.`
-      : `카드 ${applied.cardIds.length}장을 자동 배치했습니다${asOfSuffix}.`;
-    showPromptNotice(applied.skipped ? `${baseMsg} 일부 ${applied.skipped}건은 불러오지 못해 건너뛰었습니다.` : baseMsg);
-    setTimeout(() => {
-      if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-      flow.updateNodeInternals();
-      flow.fitView({ nodes: applied.cardIds, padding: 0.25, duration: 300, maxZoom: 1.1 });
-    }, 200);
+    const saved = await cv.flush();
+    if (!stillSame()) return;
+    if (!saved) {
+      pendingPromptSave.value = {
+        plan,
+        ...applied,
+        retryableFlush: cv.error.includes("연결하지 못했습니다") || cv.queue.length > 0,
+      };
+      promptOpen.value = true;
+      promptFeedback.value = {
+        kind: "error",
+        text: cv.error || "배치한 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요.",
+      };
+      return;
+    }
+
+    finalizePromptPlacement(plan, applied, sid, cid);
   } catch (err) {
     if (promptCanceledByUser || !stillSame()) return;
     promptOpen.value = true;
@@ -523,6 +565,63 @@ async function submitPrompt() {
       promptJobStatus.value = null;
       stopPromptTimer();
     }
+  }
+}
+async function retryPromptAction() {
+  const pending = pendingPromptSave.value;
+  if (!pending) {
+    await submitPrompt();
+    return;
+  }
+  if (promptBusy.value || !cv.canEdit) return;
+  const sid = cv.sessionId;
+  const cid = cv.canvasId;
+  const stillSame = () => cv.sessionId === sid && cv.canvasId === cid;
+
+  promptBusy.value = true;
+  promptFeedback.value = null;
+  try {
+    if (pending.retryableFlush) {
+      const saved = await cv.flush();
+      if (!stillSame()) return;
+      if (!saved) {
+        promptFeedback.value = {
+          kind: "error",
+          text: cv.error || "배치한 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요.",
+        };
+        return;
+      }
+      finalizePromptPlacement(pending.plan, pending, sid, cid);
+      return;
+    }
+    // 4xx 거절로 묶음이 버려진 경우: 서버 상태로 정리한 뒤 같은 배치안을 다시 적용·저장한다
+    if (SYNC_MODE === "server") await cv.reloadFromServer();
+    if (!stillSame()) return;
+    const applied = await applyPromptLayout(cv, pending.plan, {
+      existingRects: () => cv.cards.map((c) => {
+        const s = nodeSize(c.id, c.kind);
+        return { x: c.x, y: c.y, width: s.width, height: s.height };
+      }),
+      isStillValid: stillSame,
+    });
+    if (!stillSame()) return;
+    const saved = await cv.flush();
+    if (!stillSame()) return;
+    if (!saved) {
+      pendingPromptSave.value = {
+        plan: pending.plan,
+        ...applied,
+        retryableFlush: cv.error.includes("연결하지 못했습니다") || cv.queue.length > 0,
+      };
+      promptFeedback.value = {
+        kind: "error",
+        text: cv.error || "배치한 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요.",
+      };
+      return;
+    }
+    finalizePromptPlacement(pending.plan, applied, sid, cid);
+  } finally {
+    promptBusy.value = false;
   }
 }
 
@@ -779,7 +878,7 @@ const key = (e: KeyboardEvent) => {
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
 watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
-  cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; showPromptNotice("");
+  cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
 watch(view, (v) => { if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); }); });
@@ -905,9 +1004,14 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               {{ cv.error }}
             </NoticeBanner>
           </Panel>
-          <Panel v-else-if="promptNotice" position="top-center" class="err-panel">
-            <NoticeBanner variant="toast" tone="info" dismissible @dismiss="showPromptNotice('')">
-              {{ promptNotice }}
+          <Panel v-else-if="promptResult" position="top-center" class="err-panel">
+            <NoticeBanner variant="toast" tone="info" dismissible @dismiss="showPromptResult(null)">
+              {{ promptResult.summary }}
+              <template v-if="promptResult.reasons.length" #sub>
+                <span v-for="(r, i) in promptResult.reasons" :key="i" class="presult-line">
+                  <b>{{ r.label }}</b>: {{ r.reason }}
+                </span>
+              </template>
             </NoticeBanner>
           </Panel>
           <Panel v-else-if="cv.followingUser" position="top-center" class="followbar" role="status" aria-live="polite">
@@ -967,10 +1071,12 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
                 :job-status="promptJobStatus"
                 :elapsed-sec="promptElapsed"
                 :feedback="promptFeedback"
+                :retry-label="pendingPromptSave ? '다시 저장' : undefined"
                 @submit="submitPrompt"
+                @retry="retryPromptAction"
                 @cancel-job="cancelPromptJob"
                 @close="closePrompt"
-                @clear-feedback="promptFeedback = null"
+                @clear-feedback="promptFeedback = null; pendingPromptSave = null"
               />
               <div v-else key="dock" class="dockbar">
                 <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">

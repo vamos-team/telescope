@@ -37,9 +37,16 @@ export interface PromptJobProgress {
   jobId?: number;
 }
 
+export interface PlacedLinkReason {
+  linkId: string;
+  sourceId: string;
+  targetId: string;
+  reason: string;
+}
+
 /**
  * 실제 DOM 측정 전 카드 크기를 보수적으로 추정한다.
- * 공시 표 카드의 .tw 영역은 CSS max-height: 420px 이므로 행 수에 따라 최대 536px까지 반영해 겹침을 방지한다.
+ * 공시 표·비교 카드의 .tw 영역은 CSS max-height: 420px 이므로 행 수와 크롬 높이를 반영해 겹침을 방지한다.
  */
 export function estimatePromptCardSize(card: PromptPlanCard, table?: SourceTable | null): CardSize {
   if (card.kind === "table") {
@@ -51,7 +58,7 @@ export function estimatePromptCardSize(card: PromptPlanCard, table?: SourceTable
       height: Math.max(260, 116 + bodyHeight),
     };
   }
-  if (card.kind === "compare") return { width: 480, height: 420 };
+  if (card.kind === "compare") return { width: 480, height: 540 };
   if (card.kind === "doc") return { width: 360, height: 340 };
   if (card.kind === "dash") return { width: 640, height: 400 };
   return defaultCardSize();
@@ -162,19 +169,45 @@ export interface PromptCanvasTarget {
   addDash: (panel: string, pos?: { x: number; y: number }) => string;
   createCompare: (ids?: string[], openChart?: boolean, pos?: { x: number; y: number }) => string | null;
   addLink: (source: string, target: string) => string | undefined;
-  setLinkMemo: (id: string, text: string) => void;
 }
 
 export interface ApplyPromptLayoutResult {
   cardIds: string[];
   linkIds: string[];
+  linkReasons: PlacedLinkReason[];
   skipped: number;
+}
+
+interface ResolvedTableSlice {
+  table: SourceTable;
+  rows: number[];
+  cols: number[];
+  vcol: number;
+}
+
+/** 원본 공시 표 기준으로 요청된 행·열 슬라이스를 검증한다. 유효한 행이나 열이 없으면 null을 돌려준다. */
+function resolveTableSlice(card: Extract<PromptPlanCard, { kind: "table" }>, tbl: SourceTable): ResolvedTableSlice | null {
+  const validRowSet = new Set(tbl.rows.map((r) => r.r));
+  const rows = card.rows !== undefined
+    ? [...new Set(card.rows.filter((r) => Number.isInteger(r) && validRowSet.has(r)))]
+    : tbl.rows.map((r) => r.r);
+  if (!rows.length) return null;
+
+  const cols = card.cols !== undefined
+    ? [...new Set(card.cols.filter((i) => Number.isInteger(i) && i >= 0 && i < tbl.cols.length))]
+    : tbl.cols.map((_, i) => i);
+  if (!cols.length) return null;
+
+  const vcol = card.vcol != null && cols.includes(card.vcol) ? card.vcol : cols[0];
+  return { table: tbl, rows, cols, vcol };
 }
 
 /**
  * 배치안을 기존 카드와 겹치지 않게 자동 배치하고,
  * 카드 → 비교 카드 → 연결 순으로 기존 캔버스 이벤트 한 묶음(requestId 하나)에 저장·동기화한다.
- * - 메타 조회가 실패한 표·문서 카드와 그에 닿는 연결, 원본이 2개 미만이 된 비교 카드는 제외하고 skipped로 집계한다.
+ * - #528 정책에 따라 연결은 add_link만 저장하고, 연결 이유(links[].memo)는 선 메모로 저장하지 않고
+ *   반환값(linkReasons)으로 넘겨 배치 직후 결과 화면에만 표시한다.
+ * - 원본에서 찾지 못한 표 슬라이스·조회 실패 문서 카드와 종속 비교 카드·연결은 제외하고 skipped로 집계한다.
  * - existingRects가 함수면 메타 조회 직후 최신 캔버스 좌표를 다시 읽어 동시 편집 충돌을 피한다.
  */
 export async function applyPromptLayout(
@@ -189,12 +222,12 @@ export async function applyPromptLayout(
     sizeOf?: (key: string, kind: string) => CardSize;
   },
 ): Promise<ApplyPromptLayoutResult> {
-  if (!cv.canEdit || !plan.cards.length) return { cardIds: [], linkIds: [], skipped: 0 };
+  if (!cv.canEdit || !plan.cards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0 };
   const isValid = options.isStillValid ?? (() => true);
   const fetchTable = options.fetchTable ?? ((id: string) => api.table(id));
   const hasDoc = options.hasDoc ?? ((id: string) => api.docs.has(id));
 
-  // 일부 선택 시: 빠진 카드 제외 → 원본이 2개 미만이 된 비교 카드 제외 → 양쪽 카드가 남은 연결만 유지
+  // 일부 선택 시: 빠진 카드 제외 → 원본이 2개 미만이 된 비교 카드 제외
   const baseCards = options.selectedKeys
     ? plan.cards.filter((c) => options.selectedKeys!.has(c.key))
     : plan.cards;
@@ -202,7 +235,7 @@ export async function applyPromptLayout(
   const chosenCards = baseCards.filter((c) =>
     c.kind !== "compare" || c.sources.filter((s) => nonCompareKeys.has(s)).length >= 2,
   );
-  if (!chosenCards.length) return { cardIds: [], linkIds: [], skipped: 0 };
+  if (!chosenCards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0 };
 
   // 1) 서버 문서 메타와 공시 표 메타 선조회
   const docIds = chosenCards.filter((c): c is Extract<PromptPlanCard, { kind: "doc" }> => c.kind === "doc").map((c) => c.documentId);
@@ -220,16 +253,24 @@ export async function applyPromptLayout(
     docIds.length ? cv.loadServerDocs(docIds, false) : Promise.resolve(),
   ]);
 
-  if (!isValid()) return { cardIds: [], linkIds: [], skipped: 0 };
+  if (!isValid()) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0 };
   const tableByKey = new Map<string, SourceTable | null>(tableEntries);
 
-  // 2) 조회 실패한 표 · 문서 카드와 그에 종속된 비교 카드 · 연결을 제외하고 skipped로 집계
+  // 2) 조회 실패하거나 유효한 행·열 슬라이스가 없는 표 · 조회 실패 문서와 종속 비교 카드 · 연결 제외
   let skipped = 0;
+  const sliceByKey = new Map<string, ResolvedTableSlice>();
   const readyNonCompare: PromptPlanCard[] = [];
   for (const c of chosenCards) {
     if (c.kind === "compare") continue;
-    if (c.kind === "table" && !tableByKey.get(c.key)) { skipped++; continue; }
-    if (c.kind === "doc" && !hasDoc(c.documentId)) { skipped++; continue; }
+    if (c.kind === "table") {
+      const tbl = tableByKey.get(c.key);
+      const slice = tbl ? resolveTableSlice(c, tbl) : null;
+      if (!slice) { skipped++; continue; }
+      sliceByKey.set(c.key, slice);
+    } else if (c.kind === "doc" && !hasDoc(c.documentId)) {
+      skipped++;
+      continue;
+    }
     readyNonCompare.push(c);
   }
   const readyBaseKeys = new Set(readyNonCompare.map((c) => c.key));
@@ -242,7 +283,7 @@ export async function applyPromptLayout(
   const readyCards: PromptPlanCard[] = [...readyNonCompare, ...readyCompare];
   const readyKeys = new Set(readyCards.map((c) => c.key));
   const readyLinks = plan.links.filter((l) => readyKeys.has(l.source) && readyKeys.has(l.target));
-  if (!readyCards.length) return { cardIds: [], linkIds: [], skipped };
+  if (!readyCards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped };
 
   // 3) 메타 조회 직후 최신 캔버스 좌표 기준으로 빈 영역 및 보수적 카드 크기 기반 자동 배치 계산
   const latestRects = typeof options.existingRects === "function" ? options.existingRects() : options.existingRects;
@@ -259,27 +300,31 @@ export async function applyPromptLayout(
     edges,
     options.sizeOf ?? ((key, kind) => {
       const card = cardByKey.get(key);
-      return card ? estimatePromptCardSize(card, card.kind === "table" ? tableByKey.get(key) : null) : defaultCardSize(kind);
+      if (!card) return defaultCardSize(kind);
+      if (card.kind === "table") {
+        const slice = sliceByKey.get(key);
+        return estimatePromptCardSize(
+          slice ? { ...card, rows: slice.rows, cols: slice.cols } : card,
+          slice?.table ?? null,
+        );
+      }
+      return estimatePromptCardSize(card);
     }),
     origin,
   );
 
-  // 4) 임시 키(p1, p2…) → 새 UUID로 치환하며 카드(table·doc·dash) → 비교 카드(compare) → 연결(add_link + set_link_memo) 순으로 생성
+  // 4) 임시 키(p1, p2…) → 새 UUID로 치환하며 카드(table·doc·dash) → 비교 카드(compare) → 연결(add_link) 순으로 생성
   const keyToUuid = new Map<string, string>();
   const cardIds: string[] = [];
   const linkIds: string[] = [];
+  const linkReasons: PlacedLinkReason[] = [];
 
   for (const c of readyNonCompare) {
     const pos = positions.get(c.key) ?? origin;
     let realId = "";
     if (c.kind === "table") {
-      const tbl = tableByKey.get(c.key)!;
-      const allCols = tbl.cols.map((_, i) => i);
-      const cols = c.cols?.length ? c.cols.filter((i) => i >= 0 && i < tbl.cols.length) : allCols;
-      const safeCols = cols.length ? cols : allCols;
-      const rows = c.rows?.length ? c.rows : tbl.rows.map((r) => r.r);
-      const vcol = c.vcol != null && safeCols.includes(c.vcol) ? c.vcol : (safeCols[0] ?? 0);
-      realId = cv.addTableCard(c.tableId, rows, safeCols, vcol, pos);
+      const slice = sliceByKey.get(c.key)!;
+      realId = cv.addTableCard(c.tableId, slice.rows, slice.cols, slice.vcol, pos);
     } else if (c.kind === "doc") {
       realId = cv.addDocCard(c.documentId, pos);
     } else if (c.kind === "dash") {
@@ -313,9 +358,9 @@ export async function applyPromptLayout(
     const linkId = cv.addLink(src, tgt);
     if (linkId) {
       linkIds.push(linkId);
-      if (l.memo) cv.setLinkMemo(linkId, l.memo);
+      if (l.memo) linkReasons.push({ linkId, sourceId: src, targetId: tgt, reason: l.memo });
     }
   }
 
-  return { cardIds, linkIds, skipped };
+  return { cardIds, linkIds, linkReasons, skipped };
 }

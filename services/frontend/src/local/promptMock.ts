@@ -5,7 +5,7 @@
 import { api } from "../api";
 import type { PromptJobProgress, PromptLayoutPlan, PromptPlanCard, PromptPlanLink } from "../sync/promptLayout";
 
-/** 로컬 데모 데이터(1Q26 공시·IR, 2026-05-08 발행)의 실제 기준일. */
+/** 로컬 데모 데이터(1Q26 공시·IR, 2026-05-08~15 발행)의 실제 기준일. */
 export const LOCAL_DEMO_AS_OF_DATE = "2026-05-15";
 
 /** 캔버스 분기 문자열(예: "2026년 1분기")을 해당 분기 말일 YYYY-MM-DD로 바꾼다. */
@@ -23,6 +23,12 @@ function localFixtureAsOfDate(pageQuarter?: string): string {
   return quarterToAsOfDate(pageQuarter);
 }
 
+/** 로컬 fixture 표 ID의 공시 기준일(2026Q1 공시는 2026-05-15 발행). */
+function localTableDate(tableId: string): string | null {
+  if (/2026Q1/i.test(tableId)) return LOCAL_DEMO_AS_OF_DATE;
+  return null;
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException("Aborted", "AbortError")); return; }
@@ -32,22 +38,41 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** 기준일(asOfDate) 이후에 발행된 문서 카드와 그에 닿는 연결을 제외한다. */
+/**
+ * 기준일(asOfDate) 이후에 발행된 공시 표 · 문서 카드와
+ * 그로 인해 원본이 2개 미만이 된 비교 카드 · 고아 연결을 함께 제외한다.
+ */
 function filterByAsOfDate(cards: PromptPlanCard[], links: PromptPlanLink[], asOfDate: string) {
-  const keptCards = cards.filter((c) => {
-    if (c.kind !== "doc") return true;
-    const docDate = api.docs.get(c.documentId)?.date;
-    return !docDate || docDate <= asOfDate;
+  const keptBase = cards.filter((c) => {
+    if (c.kind === "compare") return false;
+    if (c.kind === "doc") {
+      const docDate = api.docs.get(c.documentId)?.date;
+      return !docDate || docDate <= asOfDate;
+    }
+    if (c.kind === "table") {
+      const tDate = localTableDate(c.tableId);
+      return !tDate || tDate <= asOfDate;
+    }
+    return true;
   });
+  const baseKeys = new Set(keptBase.map((c) => c.key));
+  const keptCompare = cards.filter((c) =>
+    c.kind === "compare" && c.sources.filter((s) => baseKeys.has(s)).length >= 2,
+  );
+  const keptCards = [...keptBase, ...keptCompare];
   const keptKeys = new Set(keptCards.map((c) => c.key));
   const keptLinks = links.filter((l) => keptKeys.has(l.source) && keptKeys.has(l.target));
-  return { cards: keptCards, links: keptLinks, droppedCount: (cards.length - keptCards.length) + (links.length - keptLinks.length) };
+  return {
+    cards: keptCards,
+    links: keptLinks,
+    droppedCount: (cards.length - keptCards.length) + (links.length - keptLinks.length),
+  };
 }
 
 /**
  * 로컬 데모 배치안 생성기.
  * - "실패" 포함: 작업 FAILED 흐름 검증
- * - "빈결과" 또는 "없음" 포함: SUCCEEDED + 빈 cards + warnings[0] 검증
+ * - "빈결과" 또는 "없음" 포함, 또는 1Q26 fixture 기준일보다 이른 분기: SUCCEEDED + 빈 cards + warnings[0] 검증
  * - 그 외: 공시 표 · 비교 카드 · IR 문서 · 대시보드 고정 예시 배치안 반환 (뉴스 카드 제외, 기준일 필터 준수)
  */
 export async function runLocalPromptLayout(
@@ -66,7 +91,7 @@ export async function runLocalPromptLayout(
   if (/실패|오류|error/i.test(text)) {
     throw new Error("카드 배치안을 만드는 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.");
   }
-  if (/빈결과|결과없음|없음/.test(text)) {
+  if (/빈결과|결과없음|없음/.test(text) || asOfDate < LOCAL_DEMO_AS_OF_DATE) {
     return {
       asOfDate,
       droppedCount: 0,
@@ -76,18 +101,18 @@ export async function runLocalPromptLayout(
     };
   }
 
-  const raw: { cards: PromptPlanCard[]; links: PromptPlanLink[] } = /capex|설비투자|감가상각/i.test(text)
+  const raw: { cards: PromptPlanCard[]; links: PromptPlanLink[] } = /capex|설비투자|감가상각|재무상태/i.test(text)
     ? {
         cards: [
-          { key: "p1", kind: "table", tableId: "SKT_2026Q1:2:1", cols: [0, 1], vcol: 1, reason: "SKT 현금흐름표" },
-          { key: "p2", kind: "table", tableId: "KT_2026Q1:2:1", cols: [0], vcol: 0, reason: "KT 현금흐름표" },
-          { key: "p3", kind: "compare", sources: ["p1", "p2"], reason: "SKT · KT 설비투자 비교" },
+          { key: "p1", kind: "table", tableId: "SKT_2026Q1:2:1", cols: [0, 1], vcol: 1, reason: "SKT 연결재무상태표" },
+          { key: "p2", kind: "table", tableId: "KT_2026Q1:0:1", cols: [0], vcol: 0, reason: "KT 연결재무상태표" },
+          { key: "p3", kind: "compare", sources: ["p1", "p2"], reason: "SKT · KT 재무상태 비교" },
           { key: "p4", kind: "doc", documentId: "ir-skt-1q26", reason: "SKT 1Q26 실적발표 IR" },
           { key: "p5", kind: "dash", panel: "capex" },
         ],
         links: [
-          { source: "p4", target: "p3", memo: "IR 발표 자료의 설비투자 집행 설명과 비교 표 대조" },
-          { source: "p1", target: "p5", memo: "SKT 공시 설비투자 원본 표와 추세 대시보드 근거 연결" },
+          { source: "p4", target: "p3", memo: "IR 발표 자료의 투자·재무 설명과 비교 표 대조" },
+          { source: "p1", target: "p5", memo: "SKT 연결재무상태표와 설비투자 추세 대시보드 연결" },
         ],
       }
     : {
