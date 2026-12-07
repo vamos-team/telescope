@@ -475,9 +475,11 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
 | `prelim` | `PARSER_VERSION`, `financials` 지문, `dart_prelim` 원본, 수리 목록의 잠정실적 항목 |
 | `market` | `PARSER_VERSION`, 회사 목록, `dart_company`·`stock_price` 원본 |
 | `news` | `PARSER_VERSION`, 회사 목록, 네이버·구글 뉴스 원본과 링크 해석 결과, 기사 페이지 메타(`*.meta.json`) |
+| `disclosures` (#512) | `PARSER_VERSION`, 회사 목록, 회사별 `dart_disclosure` 원본(목록 JSON·원문 zip), 원문을 빌려 쓰는 `dart_prelim` 원본, 분기 끝 날짜를 정하는 `dart_company` 원본 |
 | `documents` | `PARSER_VERSION`, `ENCODER_VERSION`, `CHUNK_RULE`, `RULE_VERSION`, 임베딩 `모델@커밋`, `financials` 지문, IR·정기공시·잠정실적 원본, 수리 목록 전체 |
 
 - 대체 루프(`repair`), 원문 표(`doc_tables`), 읽지 못한 잠정실적 글(`prelim_documents`)은 `documents`에 속한다.
+- 선(`links`, #512)은 단계가 아니다. 앞 단계 결과 전부를 읽으므로 판을 만드는 날에는 맨 뒤에서 늘 다시 계산한다(`disclosure-loading.md` 6.1).
 - 지문은 키 정렬 JSON의 sha256 앞 16자다. 단계마다 `RULES`의 규칙 판을 넣는다. **단계 코드나 DuckDB 스키마를 바꾸면 해당 규칙 판(`stages.RULES`)이나 버전 상수를 올린다.** 올리지 않으면 바뀐 코드가 건너뛰어질 수 있다.
 - `financials`가 바뀌면 `prelim`·`documents`도 다시 한다(지문에 `financials` 지문이 들어 있고, 코드에서도 한 번 더 강제한다).
 
@@ -485,21 +487,21 @@ IR 표·차트를 frontend 대시보드 차트 컴포넌트(`components/dash/Svg
 
 - 비교 기준은 research가 시작 요청에 실어 보내는 활성 판의 지문(`previous.stageFingerprints`)이다. 워커가 기억한 지난번이 아니다.
 - `previous`가 없거나(첫 적재·다시 만들기·지문 없는 판) 지문이 다르면 그 단계를 다시 한다. 지문이 같으면 건너뛴다.
-- 다시 만든 단계가 하나라도 있으면 `previous.fetchDuckdb()`로 지난 판 파일을 받는다. 지난 판에 건너뛸 단계의 표(`stmt.report`, `main.prelim_filing`, `market.company`, `news.article`, `doc.doc_table`)가 없으면 그 단계를 다시 한다(`stmt.report`가 없으면 전부).
+- 다시 만든 단계가 하나라도 있으면 `previous.fetchDuckdb()`로 지난 판 파일을 받는다. 지난 판에 건너뛸 단계의 표(`stmt.report`, `main.prelim_filing`, `market.company`, `news.article`, `disc.filing`, `doc.doc_table`)가 없으면 그 단계를 다시 한다(`stmt.report`가 없으면 전부).
 - 지난 판을 받거나 읽지 못하면(저장소 일시 오류 등) 전부 다시 만든다.
 - 모든 단계가 같으면 판 파일을 받지 않고 만들지도 않으며 `unchanged: true`를 돌려준다.
 
 ### 8.3 새 판 만들기
 
 - `financials`를 건너뛰면 지난 판 파일을 `out`으로 **복사**하고, 바뀐 단계만 그 복사본에 다시 쓴다. 지난 판 파일은 고치지 않는다(원문 표·잠정실적·시세·뉴스도 복사본에 그대로 들어 있다).
-- `financials`를 다시 하면 새 DuckDB를 만들고(기존 규칙대로 검증 후 교체), 건너뛰는 `market`·`news`는 지난 판에서 표를 옮긴다. 옮기지 못하면 그 단계를 다시 한다. 이때 `prelim`·`documents`는 반드시 다시 한다.
+- `financials`를 다시 하면 새 DuckDB를 만들고(기존 규칙대로 검증 후 교체), 건너뛰는 `market`·`news`·`disclosures`는 지난 판에서 표를 옮긴다. 옮기지 못하면 그 단계를 다시 한다. 이때 `prelim`·`documents`는 반드시 다시 한다.
 - `documents`를 건너뛴 날의 결과: `documentList`와 `embed`는 `null`이다(research가 기준 판의 목록을 옮긴다). `failedSteps`는 비어 있다.
 
 ### 8.4 결과
 
 - `stageFingerprints`: 새 판의 전체 지문 맵. 건너뛴 단계는 지난 판의 값 그대로다.
 - `stages`: `{ 단계: "skipped" | "rebuilt" }`. 시간 기록(`timings`)에는 건너뛴 단계도 `{ seconds: 0, ok: true, skipped: true }`로 남고, 지난 판에서 복사·옮긴 일은 `reuse`·`reuse_<단계>`로 나온다. 지문 계산은 `fingerprint`다.
-- **깨끗하지 않게 끝난 단계의 지문에는 끝에 `!`를 붙인다.** 비교에서 절대 같지 않아 다음 적재가 그 단계를 다시 한다. 깨끗하지 않은 경우는 시세·뉴스의 적재 실패와, 문서 단계의 실패·`failedSteps`·파싱 대기(`parse_pending`)·VLM 대기·대체 루프 대기(`pending`)·API 중단이다.
+- **깨끗하지 않게 끝난 단계의 지문에는 끝에 `!`를 붙인다.** 비교에서 절대 같지 않아 다음 적재가 그 단계를 다시 한다. 깨끗하지 않은 경우는 시세·뉴스·수시공시의 적재 실패와, 문서 단계의 실패·`failedSteps`·파싱 대기(`parse_pending`)·VLM 대기·대체 루프 대기(`pending`)·API 중단이다.
 
 ### 8.5 알려진 한계
 

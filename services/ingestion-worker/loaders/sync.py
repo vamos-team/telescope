@@ -1,4 +1,5 @@
-"""적재 배치가 부르는 적재 묶음: 재무제표 판(#248 statements) → 잠정실적(추정) → IR·정기공시 원문(ChromaDB). 명세: docs/ai/document-loading.md"""
+"""적재 배치가 부르는 적재 묶음: 재무제표 판(#248 statements) → 잠정실적(추정) → 시세·뉴스 → 수시공시 → IR·정기공시 원문(ChromaDB)
+→ 선(맨 뒤). 명세: docs/ai/document-loading.md, docs/ai/disclosure-loading.md"""
 from __future__ import annotations
 
 import json
@@ -8,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from loaders import dart_documents, doc_tables, ir_documents, market, news, prelim, repair, stages, xbrl
+from loaders import dart_documents, disclosures, doc_tables, ir_documents, links, market, news, prelim, repair, stages, xbrl
 from loaders.statements.store import load_zips
 from parsers.align import begin_embed_route, embed_route_report
 
@@ -62,7 +63,7 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     if rebuild["prelim"]:
         with _timed(timings, "prelim"):
             stats["prelim"] = _prelim(out, raw_dir, corps)
-    for name, step in (("market", market.load), ("news", news.load)):
+    for name, step in (("market", market.load), ("news", news.load), ("disclosures", disclosures.load)):
         if not rebuild[name] and rebuild["financials"]:
             try:
                 with _timed(timings, f"reuse_{name}"):
@@ -83,7 +84,22 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
         _load_documents(stats, out, raw_dir, data_dir, chroma, model, corps, timings)
     else:
         stats["failedSteps"], stats["embed"], stats["documentList"] = [], None, None
+    _links(stats, out, raw_dir, corps, timings)
     return _finish(stats, raw_dir, fps, rebuild, previous, timings)
+
+
+def _links(stats: dict, out, raw_dir: Path, corps: list[str], timings: list[dict]) -> None:
+    """선(`rel.link`)을 다시 만든다(#512). 재무 판·잠정실적·수시공시·뉴스·원문 표를 읽으므로 맨 뒤에 둔다.
+
+    건너뛰기 단계가 아니다. 입력이 앞 단계 결과 전부라, 무언가 다시 만든 날에는 늘 다시 계산한다(종류별로 지우고 넣어
+    지난 판에서 복사한 선이 있어도 겹치지 않는다). 판에 없는 표가 있으면 그 종류의 선만 건너뛴다. 실패해도 판은 쓴다."""
+    try:
+        with _timed(timings, "links"):
+            stats["links"] = links.load(out, raw_dir, corps)
+        log.info("선 적재: %s", stats["links"])
+    except Exception as e:
+        log.exception("선 적재 실패")
+        stats["links"] = {"error": type(e).__name__}
 
 
 def _finish(stats: dict, raw_dir: Path, fps: dict, rebuild: dict, previous: dict | None, timings: list[dict]) -> dict:

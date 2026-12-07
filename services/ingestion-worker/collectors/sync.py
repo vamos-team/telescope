@@ -1,11 +1,13 @@
-"""적재 배치가 부르는 수집 묶음: 정기공시 XBRL·원문, 잠정실적 공정공시, 공정공시가 나온 분기의 IR. 명세: docs/ai/document-loading.md"""
+"""적재 배치가 부르는 수집 묶음: 정기공시 XBRL·원문, 잠정실적 공정공시, 수시공시, 공정공시가 나온 분기의 IR.
+명세: docs/ai/document-loading.md, docs/ai/disclosure-loading.md"""
 from __future__ import annotations
 
 import json
 import logging
 from pathlib import Path
 
-from collectors import dart_company, dart_document, dart_prelim, dart_xbrl, ir_notice, ir_pdf, naver_news, news_pages, stock_price
+from collectors import (dart_company, dart_disclosure, dart_document, dart_prelim, dart_xbrl, ir_notice, ir_pdf, naver_news,
+                        news_pages, stock_price)
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +23,10 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_
     left = {}
     for name, listing, fetch, source in (
             ("document", lambda: dart_xbrl.filings(corp_code, start, end, key), dart_document.fetch, dart_document.SOURCE),
-            ("prelim", lambda: dart_prelim.filings(corp_code, start, end, key), dart_prelim.fetch, dart_prelim.SOURCE)):
+            ("prelim", lambda: dart_prelim.filings(corp_code, start, end, key), dart_prelim.fetch, dart_prelim.SOURCE),
+            # 수시공시는 잠정실적 뒤에 받는다. 잠정실적 원문을 이미 받았으면 그 zip을 가리켜 두 번 받지 않는다(#512)
+            ("disclosure", lambda: dart_disclosure.filings(corp_code, start, end, key), dart_disclosure.fetch,
+             dart_disclosure.SOURCE)):
         stats[name], left[name] = _each(corp_code, raw_dir, key, listing, pending.get(name, []), fetch, source)
     if corp_code in ir_pdf.CORPS:
         stats["ir"] = _collect_ir(corp_code, start, end, raw_dir)

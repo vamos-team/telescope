@@ -336,6 +336,23 @@ def test_news_and_market_in_failed_steps_are_accepted(tmp_path):
     assert result["failedSteps"] == ["news", "market"]
 
 
+def test_disclosure_and_link_failures_are_warnings_and_keep_the_financial_version(tmp_path):
+    """수시공시·선 판 적재가 예외로 끝나도 재무 판은 올리고 경고로 보여 준다(#512). 직접 넣은 이름도 받는다."""
+    f = Fakes(tmp_path)
+    keys = []
+
+    def load(*args):
+        return {**f.load(*args), "failedSteps": ["links"], "disclosures": {"error": "BinderException"},
+                "links": {"error": "CatalogException"}}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+                                     upload=lambda path, key: keys.append(key))(CTX, PAYLOAD)
+
+    assert keys == ["duckdb/finance-7.duckdb"]
+    assert result["failedSteps"] == ["disclosures", "links"]
+    assert "BinderException" not in str(result)
+
+
 @pytest.mark.parametrize("warnings", [
     {"failedSteps": "documents"},
     {"failedSteps": ["/secret/path"]},
