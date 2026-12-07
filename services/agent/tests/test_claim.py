@@ -720,3 +720,22 @@ def test_loss_word_inside_other_word_does_not_unlock_negative():
     result = build_claim(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=loss), llm=fake_llm)
     assert [p["text"] for p in result["claim"]["support"]] == [
         "SKT는 4Q25 영업손실 10.0십억원을 냈다", "SKT 4Q25 영업이익은 10.0십억원 적자다"]
+
+
+def test_statement_and_gaps_dates_must_come_from_evidence_or_request():
+    """#4820881027 주장·빈 곳의 공시일도 근거 공시일이나 메모·요청에 적힌 날짜여야 한다."""
+    support = [{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}]
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]}]
+
+    with pytest.raises(PipelineError) as e:
+        build_claim(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(),
+                    llm=lambda m, s: _draft(statement="SKT는 2030년 1월 1일 공시 이후 성장할 것이다", support=support))
+    assert e.value.user_message == STATEMENT_UNSUPPORTED_MESSAGE
+
+    prompt = "2026년 4월 30일 공시 예정인 실적에서 SKT 감가상각비가 줄었다는 주장"
+    result = build_claim(_ctx(), _payload(selected=["c"], cards=cards, prompt=prompt), sources=_sources(),
+                         llm=lambda m, s: _draft(statement="SKT 감가상각비가 2026년 4월 30일 공시에서도 줄어든다", support=support,
+                                                 gaps=["2030년 1월 1일 공시 자료는 고른 근거에 없다",
+                                                       "2026-03-18 공시 이후 자료는 고른 근거에 없다"]))
+    assert result["claim"]["gaps"] == ["2026-03-18 공시 이후 자료는 고른 근거에 없다"]
+    assert result["meta"]["droppedItems"] == 1

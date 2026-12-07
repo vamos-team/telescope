@@ -90,11 +90,19 @@ def _passes(segment: str, allowed: set) -> bool:
     )
 
 
+def _iso(y: str, mo: str, d: str) -> str:
+    return f"{int(y):04d}-{int(mo):02d}-{int(d):02d}"
+
+
+def _all_dates(text: str) -> set[str]:
+    return {_iso(*m.groups()) for m in DATE_RE.finditer(text)}
+
+
 def _pub_dates(text: str) -> set[str]:
     out = set()
     for m in PUB_DATE_RE.finditer(text):
         y, mo, d = (g for g in m.groups() if g is not None)
-        out.add(f"{int(y):04d}-{int(mo):02d}-{int(d):02d}")
+        out.add(_iso(y, mo, d))
     return out
 
 
@@ -247,9 +255,15 @@ def verify(
     # 메모의 출처 이름(where)도 메모 문장에 함께 옮겨질 수 있어 허용한다
     memo_nums = _nums([m[k] for m in memos for k in ("text", "where") if m.get(k)])
     claim_allowed = allowed.everything() | memo_nums | _nums([user_prompt])
+    # 주장·빈 곳에 적은 공시·발행일: 고른 근거의 공시일이거나 메모·요청에 실제로 적힌 날짜만
+    claim_dates = set(allowed.published.values()) | _all_dates(
+        " ".join([user_prompt, *(m.get("text") or "" for m in memos)]))
+
+    def claim_ok(text: str) -> bool:
+        return _passes(text, claim_allowed) and _pub_dates(text) <= claim_dates
 
     statement = _tidy(CITE_RE.sub(" ", draft.statement))
-    if not statement or not _passes(statement, claim_allowed):
+    if not statement or not claim_ok(statement):
         raise PipelineError(STATEMENT_UNSUPPORTED_MESSAGE)
 
     support, dc_s, di_s = _verify_points(draft.support, valid_cites, allowed)
@@ -259,7 +273,7 @@ def verify(
     dropped_gaps = 0
     for g in draft.gaps:
         text = _tidy(CITE_RE.sub(" ", g))
-        if text and _passes(text, claim_allowed):
+        if text and claim_ok(text):
             gaps.append(text)
         elif text:
             dropped_gaps += 1
