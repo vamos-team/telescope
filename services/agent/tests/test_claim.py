@@ -755,3 +755,33 @@ def test_same_value_edit_is_not_a_conflict():
         result = build_claim(_ctx(), _payload(selected=order, cards=[a, b]), sources=_sources(), llm=fake_llm)
         assert [(ln["cite"], ln["edited"]) for ln in seen["lines"]] == [(f"[{SKT}#r5c0]", True)]
         assert result["meta"]["warnings"] == []
+
+
+def test_compare_card_with_failed_source_fetch_adds_nothing():
+    """#4820881015 비교 카드의 원본 조회가 하나라도 실패하면 성공한 원본 줄도 넣지 않는다. 따로 고른 표 카드는 남는다."""
+    def tables(ctx, dv, card):
+        if card["tableId"] == KT:
+            raise CardSkipped("TABLE_GONE")
+        return list(_sample_cells()[card["tableId"]])
+
+    sources = ClaimSources(tables=tables, doc_card=lambda c, d, card: None)
+    cards = [{"id": "t-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]},
+             {"id": "t-kt", "kind": "table", "tableId": KT, "rows": [5], "cols": [0]},
+             {"id": "cmp", "kind": "compare", "sources": ["t-skt", "t-kt"]},
+             {"id": "m", "kind": "memo", "text": "두 회사를 비교해 보자"}]
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen["cites"] = sorted(ln["cite"] for ln in _evidence(messages)["lines"])
+        return _draft(statement="SKT 감가상각비가 줄었다", support=[
+            {"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}] if seen["cites"] else [],
+            gaps=["KT 원본 표가 없다"])
+
+    only_cmp = build_claim(_ctx(), _payload(selected=["cmp", "m"], cards=cards), sources=sources, llm=fake_llm)
+    assert seen["cites"] == []
+    assert only_cmp["meta"]["skippedCards"] == [{"cardId": "cmp", "reason": "TABLE_GONE"}]
+    assert only_cmp["meta"]["usedCardIds"] == ["m"] and only_cmp["meta"]["expandedSourceCardIds"] == []
+
+    with_table = build_claim(_ctx(), _payload(selected=["cmp", "t-skt", "m"], cards=cards), sources=sources, llm=fake_llm)
+    assert seen["cites"] == [f"[{SKT}#r5c0]"]
+    assert with_table["meta"]["usedCardIds"] == ["t-skt", "m"]

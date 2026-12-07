@@ -158,7 +158,8 @@ def expand(
     used_card_ids: list[str] = []
     expanded_source_ids: list[str] = []
     titles: dict[str, str] = {}
-    fetched_table_ids: set[str] = set()
+    fetched: dict[str, dict[str, dict[str, Any]]] = {}  # 표 카드 ID → 그 카드의 근거 줄(아직 합치지 않음)
+    merged_table_ids: set[str] = set()
     conflicted: set[str] = set()
 
     def merge_table_lines(added: dict[str, dict[str, Any]]) -> None:
@@ -179,7 +180,8 @@ def expand(
                 if EDIT_CONFLICT_WARNING not in warnings:
                     warnings.append(EDIT_CONFLICT_WARNING)
 
-    def expand_table(table_card: dict[str, Any], owner_card_id: str, *, is_expanded_source: bool = False) -> bool:
+    def fetch_table(table_card: dict[str, Any], owner_card_id: str) -> bool:
+        """표를 조회해 근거 줄을 만들어 두기만 한다. 합치기는 use_table이 한다(비교 카드는 원본을 모두 조회한 뒤 합친다)."""
         tid = table_card["id"]
         table_id = table_card.get("tableId")
         if not isinstance(table_id, str) or not table_id.strip():
@@ -192,20 +194,25 @@ def expand(
             if NO_DATA_VERSION_WARNING not in warnings:
                 warnings.append(NO_DATA_VERSION_WARNING)
             return False
-        if tid not in fetched_table_ids:
+        if tid not in fetched:
             try:
                 cells = sources.tables(ctx, data_version, table_card)
             except CardSkipped as e:
                 skipped.append({"cardId": owner_card_id, "reason": e.reason})
                 return False
-            merge_table_lines(_table_lines(table_card, cells, as_of))
+            fetched[tid] = _table_lines(table_card, cells, as_of)
             companies = sorted({c.company for c in cells})
             if companies:
                 titles[tid] = "·".join(companies) + " 표 카드"
-            fetched_table_ids.add(tid)
+        return True
+
+    def use_table(table_card: dict[str, Any], *, is_expanded_source: bool = False) -> None:
+        tid = table_card["id"]
+        if tid not in merged_table_ids:
+            merge_table_lines(fetched[tid])
+            merged_table_ids.add(tid)
         if is_expanded_source and tid not in expanded_source_ids:
             expanded_source_ids.append(tid)
-        return True
 
     for cid in selected_ids:
         card = by_id.get(cid)
@@ -216,7 +223,8 @@ def expand(
         titles[cid] = KIND_TITLE.get(kind, "카드")
 
         if kind == "table":
-            if expand_table(card, cid):
+            if fetch_table(card, cid):
+                use_table(card)
                 used_card_ids.append(cid)
         elif kind in ("compare", "chart"):
             src_ids = [s for s in card.get("sources") or [] if isinstance(s, str)]
@@ -225,7 +233,11 @@ def expand(
             if not src_cards or any(c is None or c.get("kind") != "table" for c in src_cards):
                 skipped.append({"cardId": cid, "reason": "SOURCE_MISSING"})
                 continue
-            if any([expand_table(c, cid, is_expanded_source=True) for c in src_cards]):
+            # 원본 조회가 하나라도 실패하면(표가 사라짐 등) 성공한 원본도 합치지 않는다. 한 회사 근거만 남기 때문이다.
+            # 따로 고른 표 카드는 자기 차례에 합쳐지므로 남는다
+            if all([fetch_table(c, cid) for c in src_cards]):
+                for c in src_cards:
+                    use_table(c, is_expanded_source=True)
                 used_card_ids.append(cid)
         elif kind == "doc":
             doc = allowed.get(card.get("docId"))
