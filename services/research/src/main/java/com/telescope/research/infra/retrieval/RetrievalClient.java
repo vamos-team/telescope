@@ -3,6 +3,7 @@ package com.telescope.research.infra.retrieval;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.dashboard.dto.MetricKeyResponse;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
 import com.telescope.research.filing.dto.FilingDocumentTable;
@@ -33,6 +34,12 @@ public interface RetrievalClient {
 
     DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
                               String from, String to);
+
+    /**
+     * 지표 조회에 쓸 수 있는 계정 키 목록(#540). 판과 상관없는 retrieval 계정 사전이다. 받지 못하거나 모양이 틀리면
+     * {@code F002}, 내부 인증 실패는 다른 조회와 같이 {@code C999}.
+     */
+    List<MetricKeyResponse> metricKeys();
 
     /**
      * 회사 재무 차트(ChartSpec v1). 잘못된 프리셋 인자는 {@code C001}, 판 파일이 저장소에 없으면
