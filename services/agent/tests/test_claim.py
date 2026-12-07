@@ -802,3 +802,26 @@ def test_eval_counts_every_criterion_and_checks_missing_company():
     check = ev.SCENARIOS[1][3]
     assert check({**ev.EMPTY_CLAIM, "gaps": ["감가상각비 감소가 원인인지 확인되지 않는다"]})["빠진 회사(LGU+)를 빈 곳에 기록"] is False
     assert check({**ev.EMPTY_CLAIM, "gaps": ["고른 근거에는 LGU+ 자료가 없다"]})["빠진 회사(LGU+)를 빈 곳에 기록"] is True
+
+
+def test_computed_decrease_can_be_written_with_separated_decrease_word():
+    """계산한 증감(-11.6)은 '11.6십억원, 3.7% 감소했다'처럼 감소 표현이 떨어져 있어도 남는다(실제 LLM 평가에서 나온 문장).
+    음수 시점 값은 여전히 손실 표현이 있어야 한다."""
+    kt = [f"[{KT}#r6c0]", f"[{KT}#r6c1]"]
+    cells = {KT: [_cell(6, 0, "영업이익", "op", "KT", "2025Q4", 298.5, "2026-03-19"),
+                  _cell(6, 1, "영업이익", "op", "KT", "2024Q4", 310.1, "2025-03-20")]}
+    loss = {SKT: [_cell(6, 0, "영업이익", "op", "SKT", "2025Q4", -10.0, "2026-03-18")]}
+
+    result = build_claim(
+        _ctx(), _payload(selected=["c"], cards=[{"id": "c", "kind": "table", "tableId": KT, "rows": [6], "cols": [0, 1], "vcol": 0}]),
+        sources=_sources(cells_by_table=cells),
+        llm=lambda m, s: _draft(statement="KT 영업이익이 줄었다", against=[
+            {"text": "KT 영업이익은 4Q24 310.1십억원에서 4Q25 298.5십억원으로 11.6십억원, 3.7% 감소했다", "cites": kt}]))
+    assert len(result["claim"]["against"]) == 1
+
+    result = build_claim(
+        _ctx(), _payload(selected=["c"], cards=[{"id": "c", "kind": "table", "tableId": SKT, "rows": [6], "cols": [0]}]),
+        sources=_sources(cells_by_table=loss),
+        llm=lambda m, s: _draft(statement="SKT 영업이익이 줄었다", gaps=["원인 자료 없음"], support=[
+            {"text": "SKT 4Q25 영업이익은 10.0십억원으로 감소했다", "cites": [f"[{SKT}#r6c0]"]}]))
+    assert result["claim"]["support"] == []

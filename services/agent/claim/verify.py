@@ -41,6 +41,8 @@ COMPANY_COUNT_RE = re.compile(r"(?<![\d.,])[2-4]사(?!업)")
 # ponytail: 문장 단위로 본다(숫자마다 잇지 않음). 한 문장에 손익이 섞인 글이 많아지면 숫자 주변으로 좁힌다
 # 단어 안의 일부("실적자료"의 적자, "누적자산")는 손실 표현이 아니다. 앞에 다른 한글이 붙지 않은 말만 본다(앞말은 영업·순 등만 허용)
 LOSS_RE = re.compile(r"(?<![가-힣])(?:영업|순|당기순|세전|분기|연간)?(?:손실|적자)|(?<![가-힣])마이너스")
+# 감소 표현. 계산한 증감(-11.6)은 "11.6십억원, 3.7% 감소했다"처럼 감소 표현이 숫자와 떨어져 있어도 맞는 것으로 본다
+DECREASE_RE = re.compile(r"역성장|감소|하락|줄|축소|악화|감익")
 # "590.7십억원으로 늘었다"는 시점 값(~으로), "590.7십억원 늘었다"는 증감 금액(~만큼)이다
 # 공시·발행일로 적은 날짜. 숫자 검사(numbers)는 날짜를 보지 않으므로 인용한 근거의 publishedDate와 따로 대조한다.
 # 기간 끝(2025년 12월 31일 기준 등)은 공시일이 아니므로 공시·발행·접수·제출 표현이 바로 붙은 날짜만 본다
@@ -71,19 +73,22 @@ def _nums(texts: list[str]) -> set:
     return set().union(*(numbers(_for_check(t)) for t in texts)) if texts else set()
 
 
-def _passes(segment: str, allowed: set) -> bool:
+def _passes(segment: str, allowed: set, changes: frozenset | set = frozenset()) -> bool:
     """글의 숫자가 모두 허용 숫자에 있는지. 값·단위·방향·기간이 같아야 한다. 공유 함수 numbers()가 놓치는 두 경우를 더 막는다.
-    - 부호로 적힌 음수 근거(-10.0)는 부호·감소 표현·손실 표현 없이 쓸 수 없다.
+    - 부호로 적힌 음수 근거는 부호나 방향 표현 없이 쓸 수 없다. 음수 시점 값(-10.0)은 손실 표현이, 계산한 증감(`changes`)은
+      문장 안의 감소 표현이 있으면 된다.
     - 증감 표현이 붙은 숫자는 "~으로"(시점 값)가 아니면 증감 금액이므로, 방향이 있는 근거(계산한 증감·증감률)와만 맞춘다.
       시점 값 590.7을 "전년 대비 590.7십억원 늘었다"로 쓰면 다르다."""
     text = _for_check(segment)
     loss = bool(LOSS_RE.search(text))
+    decrease = bool(DECREASE_RE.search(text))
     # "~으로" 바로 뒤에 쉼표를 넣어 그 자리의 숫자에는 뒤따르는 증감 표현이 붙지 않게 한다(numbers()는 쉼표에서 끊는다).
     # 값 집합으로 예외를 두면 같은 값의 다른 숫자("…10십억원으로 기록됐고 10십억원 증가")까지 풀린다
     text = TO_LEVEL_RE.sub(lambda m: m.group(0) + ",", text)
     return all(
         any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) and _same_period(p, ap)
-            and not (ad == "-" and aex and d is None and not loss)
+            and not (ad == "-" and aex and d is None and not loss
+                     and not (decrease and (ad, av, au, aex, ap) in changes))
             and not (d is not None and ad is None)
             for ad, av, au, aex, ap in allowed)
         for d, v, u, ex, p in numbers(text)
@@ -111,6 +116,7 @@ class _Allowed:
 
     def __init__(self, lines: dict[str, dict[str, Any]], facts: list[dict[str, Any]]):
         self.by_cite = {}
+        self.growth: set = set()
         for cite, line in lines.items():
             texts = [f"{period_text(line['period']) + ' ' if line.get('period') else ''}{evidence_label(line)}"]
             if line.get("text"):
@@ -119,9 +125,13 @@ class _Allowed:
                 # 성장률 점(대시보드)은 값 자체가 증감률이라 "3.2% 증가"로 쓸 수 있게 부호를 붙인 형태도 허용한다
                 # 기간을 붙여 다른 연도 성장률로 바꿔 쓴 글은 걸리게 한다
                 prefix = f"{period_text(line['period'])} " if line.get("period") else ""
-                texts.append(f"{prefix}{'+' if line['value'] >= 0 else ''}{line['value']}{line['unit']}")
+                growth = f"{prefix}{'+' if line['value'] >= 0 else ''}{line['value']}{line['unit']}"
+                texts.append(growth)
+                self.growth |= _nums([growth])
             self.by_cite[cite] = _nums(texts)
         self.facts = [(f, _nums([f["text"]])) for f in facts if f.get("text")]
+        # 계산한 증감·증감률(부호가 붙은 숫자). 시점 값과 달리 감소 표현이 숫자와 떨어져 있어도 된다
+        self.changes = {n for _, nums in self.facts for n in nums if n[0] is not None and n[3]} | self.growth
         self.published = {cite: line.get("publishedDate") for cite, line in lines.items()}
 
     def dates_ok(self, text: str, cites: set[str]) -> bool:
@@ -163,7 +173,7 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed, mem
         return None, dropped  # 근거라며 단 cite가 모두 범위 밖이면 그 사실을 믿을 수 없다
     # 메모 숫자는 cite 없는 (메모) 문장에만 허용한다. 공시 cite가 달린 문장에 메모 숫자를 쓰면 공시가 그 숫자의 출처처럼 보인다
     nums = allowed.for_cites(valid) if valid else (memo_nums if "(메모)" in sentence else set())
-    ok = cleaned and _passes(cleaned, nums) and allowed.dates_ok(cleaned, valid)
+    ok = cleaned and _passes(cleaned, nums, allowed.changes) and allowed.dates_ok(cleaned, valid)
     return (cleaned if ok else None), dropped
 
 
@@ -227,7 +237,7 @@ def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: 
         cites = [c for c in raw_cites if c in valid_cites]
         dropped_cites += len(raw_cites) - len(cites)
         text = _tidy(CITE_RE.sub(" ", p.text))
-        if (not text or not cites or not _passes(text, allowed.for_cites(set(cites)))
+        if (not text or not cites or not _passes(text, allowed.for_cites(set(cites)), allowed.changes)
                 or not allowed.dates_ok(text, set(cites))):
             dropped_items += 1
             continue
@@ -260,7 +270,7 @@ def verify(
         " ".join([user_prompt, *(m.get("text") or "" for m in memos)]))
 
     def claim_ok(text: str) -> bool:
-        return _passes(text, claim_allowed) and _pub_dates(text) <= claim_dates
+        return _passes(text, claim_allowed, allowed.changes) and _pub_dates(text) <= claim_dates
 
     statement = _tidy(CITE_RE.sub(" ", draft.statement))
     if not statement or not claim_ok(statement):
