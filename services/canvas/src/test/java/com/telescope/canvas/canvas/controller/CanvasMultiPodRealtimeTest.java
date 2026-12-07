@@ -6,6 +6,7 @@ import com.telescope.canvas.canvas.dto.CanvasEventsRequest;
 import com.telescope.canvas.canvas.dto.ShareMember;
 import com.telescope.canvas.canvas.entity.CanvasRole;
 import com.telescope.canvas.canvas.service.CanvasEventService;
+import com.telescope.canvas.canvas.service.CanvasRelayListener;
 import com.telescope.canvas.canvas.service.CanvasRelayMessage;
 import com.telescope.canvas.canvas.service.CanvasService;
 import com.telescope.canvas.canvas.service.StubUserDirectory;
@@ -216,10 +217,10 @@ class CanvasMultiPodRealtimeTest {
 
     @Test
     void 중계_수신은_묶음_단위로_커밋한다() {
-        assertThat(podA.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers())
-                .isNotEmpty()
-                .allSatisfy(container -> assertThat(container.getContainerProperties().getAckMode())
-                        .isEqualTo(ContainerProperties.AckMode.BATCH));
+        MessageListenerContainer relay = podA.getBean(KafkaListenerEndpointRegistry.class)
+                .getListenerContainer(CanvasRelayListener.LISTENER_ID);
+        assertThat(relay.getContainerProperties().getAckMode()).isEqualTo(ContainerProperties.AckMode.BATCH);
+        assertThat(relay.getGroupId()).startsWith("canvas-realtime-");
     }
 
     @Test

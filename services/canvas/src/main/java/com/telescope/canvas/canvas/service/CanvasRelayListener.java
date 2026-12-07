@@ -39,6 +39,7 @@ import java.util.concurrent.ScheduledFuture;
 @ConditionalOnKafka
 public class CanvasRelayListener implements ConsumerSeekAware {
 
+    public static final String LISTENER_ID = "canvas-relay";
     static final Duration SYNC_INTERVAL = Duration.ofSeconds(10);
 
     private final CanvasRealtimeNotifier notifier;
@@ -59,7 +60,7 @@ public class CanvasRelayListener implements ConsumerSeekAware {
     }
 
     /** 다른 파드의 메시지를 이 파드 구독자에게 보낸다. 자기가 보낸 것과 읽을 수 없는 것은 버린다. */
-    @KafkaListener(topics = CanvasRelayMessage.TOPIC, groupId = "canvas-realtime-#{@canvasInstance.id()}",
+    @KafkaListener(id = LISTENER_ID, topics = CanvasRelayMessage.TOPIC, groupId = "canvas-realtime-#{@canvasInstance.id()}",
             properties = "auto.offset.reset=latest", containerPostProcessor = "relayBatchAck")
     public void onMessage(String value) {
         CanvasRelayMessage message;
