@@ -1,5 +1,6 @@
 package com.telescope.auth.user.entity;
 
+import com.telescope.common.entity.BaseTimeEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -15,12 +16,15 @@ import java.time.Instant;
 /**
  * 리프레시 토큰(#541). 원문은 저장하지 않고 SHA-256 해시만 둔다. 한 번 쓰면 지우고 새로 만든다(재발급).
  * 로그아웃 · 강퇴 때도 지운다. 규약은 {@code docs/backend/auth.md} 9장.
+ *
+ * <p>발급 시각은 공통 {@code createdAt}(JPA 감사)을 쓴다. 행을 고치지 않으므로 {@code updatedAt}은 발급 시각과 같다.
+ * 만료 판단은 서비스의 {@code Clock}으로 정한 {@code expiresAt}(시간대 포함)과만 견준다.
  */
 @Getter
 @Entity
 @Table(name = "refresh_token")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class RefreshToken {
+public class RefreshToken extends BaseTimeEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -36,13 +40,9 @@ public class RefreshToken {
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
-    @Column(name = "created_at", nullable = false)
-    private Instant createdAt;
-
-    public RefreshToken(Long userId, String tokenHash, Instant createdAt, Instant expiresAt) {
+    public RefreshToken(Long userId, String tokenHash, Instant expiresAt) {
         this.userId = userId;
         this.tokenHash = tokenHash;
-        this.createdAt = createdAt;
         this.expiresAt = expiresAt;
     }
 

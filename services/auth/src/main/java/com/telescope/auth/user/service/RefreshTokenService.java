@@ -50,7 +50,7 @@ public class RefreshTokenService {
         byte[] bytes = new byte[TOKEN_BYTES];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        repository.save(new RefreshToken(userId, hash(token), now, now.plus(properties.expiry())));
+        repository.save(new RefreshToken(userId, hash(token), now.plus(properties.expiry())));
         return new Issued(token, properties.expiry().toSeconds());
     }
 

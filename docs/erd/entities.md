@@ -412,7 +412,8 @@ erDiagram
 | `userId` | bigint FK → User | 토큰 주인. 회원 행을 지우면 함께 지운다 |
 | `tokenHash` | string | 토큰 원문의 SHA-256 해시(16진수 64자), 고유. 원문은 저장하지 않는다 |
 | `expiresAt` | datetime(시간대 포함) | 만료 시각(발급 + 기본 14일) |
-| `createdAt` | datetime(시간대 포함) | 발급 시각 |
+| `createdAt` | datetime | 발급 시각(`BaseTimeEntity`) |
+| `updatedAt` | datetime | `BaseTimeEntity` 공통 필드. 행을 고치지 않으므로 발급 시각과 같다 |
 
 - 한 번 쓰면(재발급) 지우고 새 행을 만든다. 로그아웃하면 그 행을, 강퇴하면 그 회원의 행을 모두 지운다. 규약은 `docs/backend/auth.md` 9장.
 - 새 토큰을 줄 때 그 회원의 만료된 행을 함께 지운다. 기기마다 로그인하면 회원 한 명에 여러 행이 있을 수 있다.

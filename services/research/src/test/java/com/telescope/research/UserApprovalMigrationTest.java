@@ -107,7 +107,7 @@ class UserApprovalMigrationTest {
         migrate("29");
         Long userId = db.queryForObject("insert into auth.users (employee_no, password_hash, name, role, status) "
                 + "values ('T1', 'x', '토큰', 'USER', 'APPROVED') returning id", Long.class);
-        String insert = "insert into auth.refresh_token (user_id, token_hash, expires_at, created_at) values (?, ?, now() + interval '14 days', now())";
+        String insert = "insert into auth.refresh_token (user_id, token_hash, expires_at, created_at, updated_at) values (?, ?, now() + interval '14 days', now(), now())";
 
         db.update(insert, userId, "a".repeat(64));
         assertThatThrownBy(() -> db.update(insert, userId, "a".repeat(64))).isInstanceOf(DataIntegrityViolationException.class);
