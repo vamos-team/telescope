@@ -3,6 +3,7 @@ package com.telescope.auth.user.controller;
 import com.jayway.jsonpath.JsonPath;
 import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserRole;
+import com.telescope.auth.user.entity.UserStatus;
 import com.telescope.auth.user.repository.UserRepository;
 import com.telescope.common.test.TestcontainersConfig;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 회원가입 관리자 승인과 회원 관리 API(#228)를 실제 보안 설정·DB로 확인한다.
+ * 회원가입 관리자 승인 · 거절, 강퇴와 회원 관리 API(#228, #515)를 실제 보안 설정·DB로 확인한다.
  * 가입 → 승인 대기 → 관리자가 목록에서 확인 · 승인 → 로그인 흐름과 관리자 전용 권한을 본다.
  * 각 테스트는 트랜잭션 안에서 돌고 끝나면 되돌린다.
  */
@@ -137,6 +138,95 @@ class MemberApiIntegrationTest {
         mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken));
         mvc.perform(get("/api/v1/users").param("q", "찾기대기").header(HttpHeaders.AUTHORIZATION, userToken))
                 .andExpect(jsonPath("$.data[0].employeeNo").value("MP004"));
+    }
+
+    /** 거절 → 로그인 A008 → 같은 사번으로 재신청 → 다시 승인 대기 → 승인 → 새 비밀번호로 로그인(#515). */
+    @Test
+    void 거절된_회원은_로그인할_수_없고_다시_신청해_승인받을_수_있다() throws Exception {
+        signup("MR001", "first-pw-1", "거절대상");
+        Long id = userRepository.findByEmployeeNo("MR001").orElseThrow().getId();
+
+        mvc.perform(post("/api/v1/users/{id}/reject", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REJECTED"));
+        // 다시 눌러도 그대로 200
+        mvc.perform(post("/api/v1/users/{id}/reject", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REJECTED"));
+        mvc.perform(loginRequest("MR001", "first-pw-1"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("A008"));
+        mvc.perform(get("/api/v1/users/members").param("status", "REJECTED").header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(jsonPath("$.data[0].employeeNo").value("MR001"));
+
+        signup("MR001", "second-pw-1", "재신청");
+        mvc.perform(loginRequest("MR001", "second-pw-1")).andExpect(jsonPath("$.error.code").value("A007"));
+        mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(jsonPath("$.data.name").value("재신청"));
+        mvc.perform(loginRequest("MR001", "second-pw-1")).andExpect(status().isOk());
+        mvc.perform(loginRequest("MR001", "first-pw-1")).andExpect(jsonPath("$.error.code").value("A001"));
+    }
+
+    /** 강퇴하면 로그인 A009, 사람 찾기에서 빠지고, 같은 사번으로 다시 신청하면 같은 ID로 승인 대기가 된다(#515). */
+    @Test
+    void 강퇴된_회원은_로그인과_사람_찾기에서_빠지고_다시_신청할_수_있다() throws Exception {
+        Long id = userRepository.findByEmployeeNo("MU001").orElseThrow().getId();
+
+        mvc.perform(post("/api/v1/users/{id}/remove", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REMOVED"));
+        mvc.perform(loginRequest("MU001", "user-pw-1"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("A009"));
+        mvc.perform(get("/api/v1/users").param("q", "일반회원").header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        signup("MU001", "again-pw-1", "다시온회원");
+        User again = userRepository.findByEmployeeNo("MU001").orElseThrow();
+        assertThat(again.getId()).isEqualTo(id);
+        assertThat(again.getStatus()).isEqualTo(UserStatus.PENDING);
+    }
+
+    /** 승인된 회원은 거절하지 않고(강퇴로), 승인 대기 회원은 강퇴하지 않으며(거절로), 관리자는 본인 포함 강퇴할 수 없다. 409 A010. */
+    @Test
+    void 지금_상태에서_할_수_없는_거절_강퇴는_409_A010() throws Exception {
+        signup("MP005", "pending-pw-1", "대기다섯");
+        Long pendingId = userRepository.findByEmployeeNo("MP005").orElseThrow().getId();
+        Long userId = userRepository.findByEmployeeNo("MU001").orElseThrow().getId();
+        Long adminId = userRepository.findByEmployeeNo("MA001").orElseThrow().getId();
+
+        mvc.perform(post("/api/v1/users/{id}/reject", userId).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("A010"));
+        mvc.perform(post("/api/v1/users/{id}/remove", pendingId).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("A010"));
+        mvc.perform(post("/api/v1/users/{id}/remove", adminId).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("A010"));
+
+        assertThat(userRepository.findByEmployeeNo("MU001").orElseThrow().getStatus()).isEqualTo(UserStatus.APPROVED);
+        assertThat(userRepository.findByEmployeeNo("MP005").orElseThrow().getStatus()).isEqualTo(UserStatus.PENDING);
+        assertThat(userRepository.findByEmployeeNo("MA001").orElseThrow().getStatus()).isEqualTo(UserStatus.APPROVED);
+    }
+
+    @Test
+    void 관리자가_아니면_거절과_강퇴를_쓸_수_없고_없는_회원은_404() throws Exception {
+        signup("MP006", "pending-pw-1", "대기여섯");
+        Long pendingId = userRepository.findByEmployeeNo("MP006").orElseThrow().getId();
+        Long userId = userRepository.findByEmployeeNo("MU001").orElseThrow().getId();
+
+        mvc.perform(post("/api/v1/users/{id}/reject", pendingId).header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(jsonPath("$.error.code").value("A004"));
+        mvc.perform(post("/api/v1/users/{id}/remove", userId).header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(jsonPath("$.error.code").value("A004"));
+        mvc.perform(post("/api/v1/users/{id}/reject", 999_999L).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/users/{id}/remove", 999_999L).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isNotFound());
+
+        assertThat(userRepository.findByEmployeeNo("MP006").orElseThrow().getStatus()).isEqualTo(UserStatus.PENDING);
+        assertThat(userRepository.findByEmployeeNo("MU001").orElseThrow().getStatus()).isEqualTo(UserStatus.APPROVED);
     }
 
     @Test
