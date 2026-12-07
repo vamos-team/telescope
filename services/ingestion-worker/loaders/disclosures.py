@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import tempfile
 import zipfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -30,6 +31,9 @@ CREATE OR REPLACE TABLE disc.field (
 );
 """
 NO_FILE, PARSED, UNREADABLE = "no_file", "parsed", "unreadable"
+FIELD_COLUMNS = {"rcept_no": "VARCHAR", "seq": "INTEGER", "section": "VARCHAR", "table_no": "INTEGER", "r": "INTEGER",
+                 "c": "INTEGER", "code": "VARCHAR", "labels": "VARCHAR[]", "heads": "VARCHAR[]", "text": "VARCHAR",
+                 "value": "DOUBLE", "date": "DATE"}
 
 
 def year_end_months(raw_dir: Path) -> dict[str, int]:
@@ -86,8 +90,8 @@ def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
             filings.append([row["rcept_no"], folder.name, row["pblntf_ty"], clean(row.get("report_nm")), clean(row.get("flr_nm")) or None,
                             clean(row.get("rm")) or None, published, quarter, row.get("file"), sha,
                             form["format"], form["form_code"], form["form_name"], form["corrects_date"], len(form["fields"]), status])
-            fields += [[row["rcept_no"], seq, f["section"], f["table_no"], f["r"], f["c"], f["code"], f["labels"], f["heads"], f["text"],
-                        f["value"], f["date"]] for seq, f in enumerate(form["fields"])]
+            fields += [{**{k: f[k] for k in FIELD_COLUMNS if k in f}, "rcept_no": row["rcept_no"], "seq": seq,
+                        "date": f["date"].isoformat() if f["date"] else None} for seq, f in enumerate(form["fields"])]
             stats["filings"] += 1
             stats["fields"] += len(form["fields"])
             if status != PARSED:
@@ -96,8 +100,19 @@ def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
     if filings:
         con.executemany(f"INSERT INTO disc.filing VALUES ({', '.join('?' * 16)})", filings)
     if fields:
-        con.executemany(f"INSERT INTO disc.field VALUES ({', '.join('?' * 12)})", fields)
+        _insert_fields(con, fields)
     return stats
+
+
+def _insert_fields(con, fields: list[dict]) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "fields.jsonl"
+        with path.open("w", encoding="utf-8") as out:
+            for f in fields:
+                out.write(json.dumps(f, ensure_ascii=False) + "\n")
+        columns = ", ".join(f"{k}: '{v}'" for k, v in FIELD_COLUMNS.items())
+        con.execute(f"INSERT INTO disc.field SELECT {', '.join(FIELD_COLUMNS)} "
+                    f"FROM read_json(?, format = 'newline_delimited', columns = {{{columns}}})", [str(path)])
 
 
 def load(db_path: str | Path, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
