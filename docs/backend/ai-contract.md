@@ -403,8 +403,17 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
 
+- **바뀌지 않은 단계 건너뛰기(#487·#488, 2026-12-07 ai 담당과 합의)**. 결정 이유는 `datasync.md` S22.
+  - 요청 `activeVersion`: 비교 기준 판 `{ dataVersionId, duckdbPath(운영은 S3 키), stageFingerprints: { 단계 이름: 지문 } | null }`. 실행을 만들 때 활성이던 판이고, 다시 보낼 때도 같다. 활성 판이 없거나 `force`면 `null`이다.
+  - 요청 `force`: 관리자 "다시 만들기"면 `true`. 바뀌지 않은 단계도 다시 만든다.
+  - 두 값은 없어도 된다(이전 backend). 없으면 지금처럼 전체를 다시 만든다.
+  - job-shell → 적재기: 기준 판과 지문이 있고 `force`가 아니면 `loaders.sync.load(..., previous=…)`를 부른다. `previous`는 `{ dataVersionId, stageFingerprints, fetchDuckdb }`이고, `fetchDuckdb()`는 지난 판 파일을 로컬로 받아 경로를 돌려준다(부를 때만 받고, 적재가 끝나면 지운다. 로컬은 그 파일을 그대로 쓴다). 적재기가 `previous` 인자를 받지 않으면 넘기지 않는다(건너뛰기를 붙이기 전 적재기는 그대로 동작).
+  - 적재기 → job-shell: `stageFingerprints`(새 판의 **전체** 단계 지문, 건너뛴 단계는 이전 지문 그대로), `stages`(`{ 단계 이름: "skipped" | "rebuilt" }`, 진단용), 모든 단계가 바뀌지 않았으면 `unchanged: true`(판 파일을 만들지 않아도 된다).
+  - job-shell → research: `unchanged`면 S3에 올리지 않고 `duckdbPath` 없이 `basedOnDataVersionId`(비교 기준 판 번호)를 돌려준다. 기준 판 없이 `unchanged`를 받으면 계약 위반으로 적재 실패다. 지문·단계 결과는 모양이 틀리면 버린다(다음 적재가 전체를 다시 만들어 안전).
+  - research: 새 판이면 `stageFingerprints`를 `data_version.stage_fingerprints`(JSONB)에 저장한다(모양이 틀리면 완료하지 않음). `unchanged`면 결과의 기준 판이 실행의 기준 판·지금 활성 판과 같고 `force`가 아닐 때만 판을 유지하고 성공으로 남긴다(`warnings.keptReason: unchanged`). 아니면 완료하지 않는다.
+  - 단계 이름은 시간 기록(`timings`, S21)과 맞춘다: `financials`, `prelim`, `market`, `news`, `documents`(ai 확인 대기).
 - 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`를 호출한다. 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
 - 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
 - 공용 문서 목록(#288·#325): `embed`는 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`(문서 적재가 없으면 `null`), `documentList`는 판에 들어간 문서(재사용 포함)다. 항목은 `documentKey`, `docVersion`(`문서 키@지문`), `corpCode`, `docType`(`DART`/`IR`/`PRELIM`), `title`, `publishedDate`, `validTo`, `sha256`, `parseStatus`, `ready`, `reason`, `chunks`·`units`·`storedChunks`·`storedUnits`, `sourceFile`·`docJson`(각각 `raw/`·`documents/` 기준 상대 위치, 절대 경로는 job-shell이 비움)이다. research는 `ready=true`만 `Document`·`DocumentVersion`으로 등록해 새 판의 문서 목록(`DataVersionDocument`)에 묶고, 나머지는 `warnings.notReadyDocuments`(문서 키·사유 코드)로 남긴다. 받은 목록 전체는 `data_sync_run.documents`에 추적용으로 남긴다. 목록 모양이 다르거나 준비된 문서가 있는데 `embed`가 없으면 판을 올리지 않는다(job-shell)·완료하지 않는다(research). 설계는 `document.md` 8장.
