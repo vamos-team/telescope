@@ -41,14 +41,17 @@ onUnmounted(() => document.removeEventListener("pointerdown", onOutside, true));
   <section ref="root" class="cpbar-wrap" aria-label="AI 카드 배치 입력창" @keydown.esc.stop.prevent="emit('close', true)">
     <NoticeBanner v-if="feedback" tone="warn" variant="inline">{{ feedback }}</NoticeBanner>
     <form class="cpbar" :aria-busy="busy" @submit.prevent="submit">
-      <textarea ref="input" v-model="prompt" rows="1" maxlength="500" :placeholder="example"
-        aria-label="AI 카드 배치 문장 입력" aria-describedby="cpbar-note" @input="emit('clearFeedback')" @keydown="onKeydown" />
+      <div class="cpbar-field">
+        <textarea ref="input" v-model="prompt" rows="1" maxlength="500"
+          aria-label="AI 카드 배치 문장 입력" aria-keyshortcuts="Tab" @input="emit('clearFeedback')" @keydown="onKeydown" />
+        <span v-if="!prompt" class="cpbar-example" aria-hidden="true">{{ example }} <kbd>Tab</kbd></span>
+      </div>
       <button v-if="busy" type="button" class="btn grey sm" @click="emit('close', true)">취소</button>
       <button v-else type="submit" class="cpbar-send" :disabled="!prompt.trim()" aria-label="카드 배치 실행">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5" /></svg>
       </button>
     </form>
-    <p id="cpbar-note" class="cpbar-note" role="status">{{ busy ? "관련 예시 자료를 불러오는 중…" : "Tab으로 예시 입력 · 로컬 예시 자료로 카드 배치" }}</p>
+    <p v-if="busy" class="cpbar-note" role="status">관련 예시 자료를 불러오는 중…</p>
   </section>
 </template>
 
@@ -62,7 +65,7 @@ onUnmounted(() => document.removeEventListener("pointerdown", onOutside, true));
 
 .cpbar {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--p-space-2);
   padding: var(--p-space-2) var(--p-space-2-5) var(--p-space-2) 14px;
   border: 1px solid var(--input-border);
@@ -71,8 +74,15 @@ onUnmounted(() => document.removeEventListener("pointerdown", onOutside, true));
   box-shadow: var(--shadow-sm);
 }
 
-.cpbar textarea {
+.cpbar-field {
+  position: relative;
   flex: 1;
+  min-width: 0;
+}
+
+.cpbar textarea {
+  display: block;
+  width: 100%;
   min-width: 0;
   min-height: 36px;
   max-height: 112px;
@@ -86,12 +96,29 @@ onUnmounted(() => document.removeEventListener("pointerdown", onOutside, true));
   line-height: 22px;
 }
 
-.cpbar textarea:focus-visible {
-  box-shadow: inset 0 -2px var(--input-border-focus);
+.cpbar-example {
+  position: absolute;
+  inset: 7px 2px auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 22px;
+  color: var(--text-caption);
+  pointer-events: none;
 }
 
-.cpbar textarea::placeholder {
-  color: var(--text-caption);
+.cpbar-example kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--state-hover);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  vertical-align: middle;
 }
 
 .cpbar-send {

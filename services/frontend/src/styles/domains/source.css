@@ -118,22 +118,6 @@
   gap: var(--p-space-1-5);
 }
 
-.adder.spanel .sph .ex {
-  margin-left: 0;
-  height: 32px;
-  padding: 0 var(--p-space-3);
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-default);
-  background: var(--surface-elevated);
-  font-size: var(--text-xs);
-  font-weight: var(--p-weight-bold);
-  white-space: nowrap;
-}
-
-.adder.spanel .sph .ex:hover {
-  background: var(--surface-canvas);
-}
-
 /* Sticky Browse Parameter Toolbar */
 .adder .browse-sticky {
   flex: none;
@@ -575,11 +559,8 @@
   gap: var(--p-space-2);
 }
 
-.ntext .nft a {
+.ntext .nft .act-btn {
   margin-left: auto;
-  font-size: var(--text-xs);
-  font-weight: var(--p-weight-bold);
-  color: var(--text-secondary);
 }
 
 /* Bottom Search Dock & Suggested Queries */

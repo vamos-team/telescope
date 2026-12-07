@@ -3,11 +3,13 @@
 // 헤더 아래 오른쪽에 뜨는 팝오버. 닫기는 ✕ · 바깥 클릭 · Esc(App). 공유 설정은 소유자만 바꾸고, 편집·보기 권한이면 읽기만. 홈으로 가는 건 로고
 import { computed, onMounted, ref } from "vue";
 import { useCanvas, ALL_MEMBERS, shareOf, ROLE, when, type Role } from "../stores/canvas";
+import { displayQuarter } from "../local/period";
 import { SYNC_MODE } from "../sync/config";
 import { usePeopleSearch } from "./usePeopleSearch";
 
 const emit = defineEmits<{ close: [] }>();
 const cv = useCanvas();
+const prototypeMode = import.meta.env.MODE === "prototype";
 const server = SYNC_MODE === "server";
 // server 모드는 열 때 공유 명단을 서버에서 읽는다(GET /shares). 권한자 모두 볼 수 있다
 onMounted(() => { if (server) cv.loadShares(); });
@@ -54,10 +56,18 @@ function setRole(id: number, v: string) {
       <template v-if="cv.meta && cv.user">
         <dl class="pmeta">
           <dt>이름</dt><dd>{{ cv.canvasName }}</dd>
-          <dt>기준 시점</dt><dd>{{ cv.pageQuarter }}</dd>
+          <dt>기준 시점</dt><dd>{{ displayQuarter(cv.pageQuarter) }}</dd>
           <dt>내 권한</dt><dd>{{ cv.role ? ROLE[cv.role] : '확인할 수 없음' }}</dd>
           <dt>수정</dt><dd>{{ cv.meta.updatedBy }} · {{ when(cv.meta.updated) }} · 카드 {{ cv.cards.length }}</dd>
         </dl>
+        <template v-if="prototypeMode">
+          <h3>사용자 정보</h3>
+          <dl class="pmeta">
+            <dt>이름</dt><dd>{{ cv.user.name }}</dd>
+            <template v-if="cv.user.dept"><dt>부서</dt><dd>{{ cv.user.dept }}</dd></template>
+            <template v-if="cv.user.job"><dt>직무</dt><dd>{{ cv.user.job }}</dd></template>
+          </dl>
+        </template>
         <h3>협업자</h3>
 
         <div v-if="can" class="inv">

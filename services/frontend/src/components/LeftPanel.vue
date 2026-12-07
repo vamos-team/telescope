@@ -5,7 +5,9 @@ import { api, companyLabel, docTitle, KIND_LABEL, parseTableTitle, periodLabel, 
 import { useCanvas, memberOf } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 
-const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: [] }>();
+const prototypeMode = import.meta.env.MODE === "prototype";
+defineProps<{ infoOpen?: boolean }>();
+const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: []; info: [] }>();
 const cv = useCanvas();
 const view = ref<"layers" | "memos">("layers");
 const folded = ref(new Set<string>());  // 접은 데이터 유형
@@ -45,9 +47,9 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
 <template>
   <aside class="lp" aria-label="캔버스와 근거 데이터">
     <div class="lphead">
-      <button class="pclose" data-tip="사이드바 접기" aria-label="왼쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
+      <button v-if="!prototypeMode" class="pclose" data-tip="사이드바 접기" aria-label="왼쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
       <div class="lptabs tabs" role="tablist">
-        <button role="tab" :aria-selected="view === 'layers'" @click="view = 'layers'">근거 데이터</button>
+        <button role="tab" :aria-selected="view === 'layers'" @click="view = 'layers'">{{ prototypeMode ? "근거 카드" : "근거 데이터" }}</button>
         <button role="tab" :aria-selected="view === 'memos'" @click="view = 'memos'">메모 <small>{{ notes.length }}</small></button>
       </div>
     </div>
@@ -64,7 +66,7 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
       <div v-for="[g, xs] in groups" :key="g" class="lg">
         <!-- 데이터 유형별로 접고 펴기 -->
         <h3><button class="gt" :aria-expanded="!folded.has(g)" @click="fold(g)">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>{{ g }} <small>{{ xs.length }}</small></button></h3>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>{{ prototypeMode && g === "비교·시각화" ? "비교" : g }} <small>{{ xs.length }}</small></button></h3>
         <button v-for="x in folded.has(g) ? [] : xs" :key="x.id" class="ly" :class="{ on: cv.focus === x.id }" @click="emit('focus', x.id)">
           <span class="dot" :data-src="x.src" /><span class="tt"><b>{{ x.title }}</b><small>{{ x.sub }}</small></span>
           <CompanyTag v-if="x.co" :company="x.co" size="sm" class="ly-co" />
@@ -73,7 +75,10 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
     </section>
 
     <div class="who"><span class="av" data-me="true">{{ cv.user!.name[0] }}</span>
-      <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small><small v-if="myJob">{{ myJob }}</small></div>
+      <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small><small v-if="!prototypeMode && myJob">{{ myJob }}</small></div>
+      <button v-if="prototypeMode" class="ibtn" :aria-pressed="infoOpen" aria-label="캔버스 및 사용자 정보" title="캔버스 및 사용자 정보" @click="emit('info')">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg>
+      </button>
       <button class="lo" @click="cv.logout()">로그아웃</button></div>
   </aside>
 </template>

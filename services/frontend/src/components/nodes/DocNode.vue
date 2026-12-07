@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayQuarter } from "../../local/period";
 // IR·AR·뉴스·사내 자료 카드. 내용은 요약본과 핵심 수치(f번호 = 프롬프트의 [doc:ID#f번호])
 // 공시 원문 · IR · 잠정실적은 처음부터 에이전트 보고서(.aview .doc)와 동일한 연속 보고서 형태로 보여 준다(#400, #494, #524)
 import { computed, nextTick, ref, watch } from "vue";
@@ -185,7 +186,7 @@ async function openStatements() {
     <SideHandles />
     <header class="drag-handle"><span class="kind" :data-kind="d.kind">{{ KIND_LABEL[d.kind] }}</span>
       <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small>{{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
-      <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
+      <button v-if="hasSource && units.length" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div v-if="d.img" class="nimg"><img :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="($event.target as HTMLElement).remove()"><span>{{ d.publisher.slice(0, 1) }}</span></div>
 
@@ -193,8 +194,8 @@ async function openStatements() {
       <div ref="bodyEl" class="docrep-card-scroll nodrag nowheel" @scroll="onCardScroll">
         <article class="docrep-doc card-view">
           <div class="dtop">
-            <h1>{{ d.title }}</h1>
-            <div class="meta"><span>{{ reportMeta }}</span></div>
+            <h1>{{ displayQuarter(d.title) }}</h1>
+            <div class="meta"><span>{{ displayQuarter(reportMeta) }}</span></div>
           </div>
 
           <p v-if="unitsSt === 'loading' && !units.length" class="docrep-st">보고서를 불러오는 중…</p>
@@ -226,15 +227,14 @@ async function openStatements() {
             </section>
             <p v-if="loadingMore" class="cap">이어서 불러오는 중…</p>
           </template>
-          <ReportContent v-else-if="summary" :text="summary" />
-          <p v-else class="cap">표시할 보고서 내용이 없습니다.</p>
+          <p v-else class="cap">표시할 보고서 원문이 없습니다.</p>
         </article>
       </div>
     </template>
     <p v-else-if="summary" class="sum">{{ summary }}</p>
 
     <table v-if="d.figures.length" class="g"><tbody>
-      <tr v-for="(f, i) in d.figures" :key="i" :class="{ hl: myHighlight?.figureIdx === i }"><td>{{ f.label }}<small>{{ f.period }}</small></td>
+      <tr v-for="(f, i) in d.figures" :key="i" :class="{ hl: myHighlight?.figureIdx === i }"><td>{{ f.label }}<small>{{ displayQuarter(f.period) }}</small></td>
         <td>{{ f.value.toLocaleString("ko-KR") }} {{ f.unit }}</td><td class="fid">f{{ i }}</td></tr>
     </tbody></table>
     <p v-if="stmtErr" class="stmt-err">{{ stmtErr }}</p>
