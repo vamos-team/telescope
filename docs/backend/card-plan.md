@@ -37,7 +37,8 @@ sequenceDiagram
 | P5 | 작업 입력의 캔버스 | (a) 문장만 (b) 지금 캔버스의 카드 목록도 | **(b) [ai와 확인]** — 이미 있는 카드를 다시 제안하지 않게. 저장한 상태의 `lastSeq`도 남긴다 | (a): 같은 표를 또 제안한다 |
 | P6 | 저장 | (a) 항목별 테이블 (b) 실행 하나에 JSONB | **(b)** — 분석·질문 생성과 같은 방식. 고치지 않고 쌓는다 | (a): 결과 모양이 바뀔 때마다 마이그레이션 |
 | P7 | 같은 요청 중복 | (a) 끝나지 않은 실행이 있으면 그것을 돌려준다 (b) 매번 새로 | **(b)** — 문장이 매번 달라 같은 요청인지 가리기 어렵다. 다시 누르는 것은 사용자가 정한다 | (a): 질문 생성(A26)처럼 묶을 기준이 없다 |
-| P9 | 뉴스 카드 | (a) 이번에 포함 (b) 뉴스 고정(pin) 경로가 정해질 때까지 뺀다 | **(b) [ai·frontend와 확인]** — 뉴스는 research 문서가 아니라 판(DuckDB)의 기사라 지금 캔버스에 올릴 카드 종류·이벤트가 없다(문서 카드 `docId`는 research 문서 번호). 실시간 검색·고정 위치는 팀 회의 안건이다. agent는 뉴스를 찾아도 되지만 결과 카드로는 내지 않고, 연결 이유(선 메모) 근거로만 쓴다 | (a): 화면이 올릴 방법이 없어 배치안이 깨진다 |
+| P9 | 뉴스 카드 | (a) 이번에 포함 (b) 뉴스 고정(pin) 경로가 정해질 때까지 뺀다 | **(b) [ai·frontend와 확인]** — 뉴스는 research 문서가 아니라 판(DuckDB)의 기사라 지금 캔버스에 올릴 카드 종류·이벤트가 없다(문서 카드 `docId`는 research 문서 번호). 실시간 검색·고정 위치는 팀 회의 안건이다. agent는 뉴스를 찾아도 되지만 결과 카드로는 내지 않고, 연결 이유(`links[].memo`) 근거로만 쓴다 | (a): 화면이 올릴 방법이 없어 배치안이 깨진다 |
+| P11 | 연결 이유 저장 | (a) 선 메모(`set_link_memo`)로 저장 (b) 연결만 저장하고 이유는 결과 화면에만 보인다 | **(b) [결정, #528·PR #534]** — 선 메모는 사용자가 쓴 글이라 작성자(`memoBy`)가 올린 사람으로 남아 그 사람만 고칠 수 있고, 검토 에이전트도 메모를 사용자의 지시·근거·의견으로 읽는다. AI가 쓴 이유를 메모로 저장하면 사람이 쓴 것처럼 분석에 들어간다. 이유는 배치안 기록(`card_plan_run.result`)에 남는다 | (a): 처음 제안. AI 글이 사용자 글로 섞인다 |
 | P10 | 빈 결과 | (a) 작업 실패 (b) 성공 + 빈 배치안 + 이유 | **(b)** — 화면이 "실패"와 "찾은 것 없음"을 나눠 알린다(#528). 이유는 `warnings`에 싣는다 | (a): 다시 시도하면 될 것처럼 보인다 |
 | P8 | 반영 여부 표시 | (a) 배치안에 "올림" 표시 (b) 남기지 않음 | **(b)** — 결과는 고치지 않는 기록이다. 반영 기록은 캔버스 이벤트에 있다 | (a): 결과를 고쳐야 한다 |
 
@@ -53,7 +54,7 @@ sequenceDiagram
 | `dash` | 활성 판이 있음(`dataVersion`이 `null`이면 뺀다). 패널 ID가 MVP 패널 목록(`docs/frontend/canvas-cards.md` D30, 예: `pl_opm`)에 있음. 값은 판에서 오므로 따로 확인하지 않는다(`analysis.md` A8) |
 | `compare` | `sources`가 이 배치안에서 남은 `table` 카드의 임시 키. 남은 원본이 2개 미만이면 뺀다 |
 | 연결 | `source`·`target`이 남은 카드의 임시 키이고 서로 다름. 한쪽이 빠지면 연결도 뺀다 |
-| 연결 `memo` | 있으면 앞뒤 공백을 뺀 1~200자 문자열. 아니면(숫자·객체·빈 값·초과) **연결은 남기고 `memo`만 지운다**. 화면이 문자열이 아닌 값을 `set_link_memo`로 보내 묶음 전체가 실패하는 일을 막는다 |
+| 연결 `memo` | 있으면 앞뒤 공백을 뺀 1~200자 문자열. 아니면(숫자·객체·빈 값·초과) **연결은 남기고 `memo`만 지운다**. 화면이 결과 안내에 그대로 보여 주므로 모양을 서버에서 맞춘다(P11, 캔버스에는 저장하지 않음) |
 | 카드 `reason` | 있으면 앞뒤 공백을 뺀 1~200자 문자열. 아니면 `reason`만 지운다 |
 
 - 모르는 카드 종류는 뺀다. 뺀 카드·연결과 지운 `memo`·`reason` 수를 합쳐 `droppedCount`로 남긴다.
@@ -146,7 +147,7 @@ sequenceDiagram
 | `doc`: `documentId` | string | 요청 `allowedDocuments[].documentId` 중 하나 |
 | `dash`: `panel` | string | MVP 패널 ID |
 | `cards[].reason` | string, 선택 | 화면이 카드 옆에 보여 줄 짧은 이유. 1~200자(research가 확인, 3장) |
-| `links[]` | `{ source, target, memo? }` | 임시 키. `memo`는 연결 이유(선 메모), 문자열 1~200자(research가 확인, 3장) |
+| `links[]` | `{ source, target, memo? }` | 임시 키. `memo`는 연결 이유, 문자열 1~200자(research가 확인, 3장). 선 메모로 저장하지 않고 결과 화면에만 보인다(P11) |
 | `meta.warnings[]` | string[] | 빈 배치안일 때 이유(P10) 등 사용자에게 보일 짧은 문장 |
 
 - 상한: 카드 30장, 연결 60개. 넘거나 `key`가 겹치면 job-shell이 작업을 실패로 둔다.
@@ -164,12 +165,12 @@ sequenceDiagram
 ```
 
 - `plan`은 작업이 끝나기 전에는 `null`. `droppedCount`는 재확인에서 뺀 카드·연결과 지운 `memo`·`reason` 수(7.2 예시는 모두 기준 시점 이전이라 0).
-- 화면이 올릴 때: `table` → `add_card`, `doc` → `add_doc`(`docId` = `documentId`), `dash` → `add_dash`, `compare` → `create_compare`(`sources`를 새 UUID로 바꿈), 연결 → `add_link` 뒤 `memo`가 있으면 `set_link_memo`(`baseVersion: 0`). 한 묶음(`requestId` 하나)으로 보내면 일부만 저장되는 일이 없다.
+- 화면이 올릴 때: `table` → `add_card`, `doc` → `add_doc`(`docId` = `documentId`), `dash` → `add_dash`, `compare` → `create_compare`(`sources`를 새 UUID로 바꿈), 연결 → `add_link`만. 연결 이유(`memo`)는 선 메모로 저장하지 않고 배치 직후 결과 화면에만 보인다(P11). 한 묶음(`requestId` 하나)으로 보내면 일부만 저장되는 일이 없다.
 - **비교 카드의 원본은 화면이 보장한다.** canvas의 `create_compare`는 없는 원본 표를 조용히 빼고 저장하므로(`CanvasEventService.addCompare`), 한 묶음이어도 원본 없는 비교 카드가 남을 수 있다.
   - 고르기: 비교 카드를 고르면 그 `sources`의 표 카드도 함께 고른 것으로 한다. 원본 표를 빼서 남은 원본이 2개 미만이 되면 비교 카드도 뺀다.
-  - 순서: 묶음 안에서 표·문서·대시보드 카드(`add_card`·`add_doc`·`add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`, `set_link_memo`) 순으로 넣는다.
+  - 순서: 묶음 안에서 표·문서·대시보드 카드(`add_card`·`add_doc`·`add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 넣는다.
 
 ## 8. 다른 담당과 맞출 것
 
-- **ai (#526)**: 결과 카드 모양(임시 키 `key`, 종류별 필드, 문서는 `documentId`, 뉴스는 ID·`publishedDate`), 연결 이유를 선 메모로 둘지, 캔버스 카드 목록이 필요한지(P5), 카드·연결 상한.
+- **ai (#526)**: 결과 카드 모양(임시 키 `key`, 종류별 필드, 문서는 `documentId`, 뉴스는 ID·`publishedDate`), 캔버스 카드 목록이 필요한지(P5), 카드·연결 상한.
 - **frontend (#528)**: 임시 키를 UUID로 바꿔 고른 카드만 올리는 방식, 뉴스 카드를 어떤 이벤트·`docId`로 올릴지, 문장이 외부 LLM으로 간다는 안내(루트 `AGENTS.md` 4장, `docs/planning/external-llm.md`).
