@@ -598,6 +598,15 @@ class JobServiceTest {
         }
 
         @Override
+
+        public JobStartResponse startCardPlan(com.telescope.research.infra.python.CardPlanRequest request) {
+
+            throw new UnsupportedOperationException();
+
+        }
+
+
+        @Override
         public JobStartResponse startPrediction(PredictionRequest request) {
             return start(request);
         }

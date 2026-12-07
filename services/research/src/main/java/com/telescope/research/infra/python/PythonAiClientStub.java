@@ -54,6 +54,8 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, AnalysisRequest> analysisByJobId = boundedMap();
     /** 질문 생성 작업의 요청. 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, PredictionRequest> predictionByJobId = boundedMap();
+    /** 카드 구성 작업의 요청(#527). 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, CardPlanRequest> cardPlanByJobId = boundedMap();
 
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
@@ -64,6 +66,14 @@ public class PythonAiClientStub implements PythonAiClient {
     public JobStartResponse startAnalysis(AnalysisRequest request) {
         JobStartResponse response = startJob("analysis", request.analysisRunId());
         analysisByJobId.put(response.jobId(), request);
+        return response;
+    }
+
+    /** 카드 구성 작업을 시작한다(#527). 결과는 {@link #fakeCardPlanResult}로 만든다. */
+    @Override
+    public JobStartResponse startCardPlan(CardPlanRequest request) {
+        JobStartResponse response = startJob("card-plan", request.cardPlanRunId());
+        cardPlanByJobId.put(response.jobId(), request);
         return response;
     }
 
@@ -95,8 +105,10 @@ public class PythonAiClientStub implements PythonAiClient {
         }
         AnalysisRequest analysis = analysisByJobId.get(jobId);
         PredictionRequest prediction = predictionByJobId.get(jobId);
+        CardPlanRequest cardPlan = cardPlanByJobId.get(jobId);
         Object result = analysis != null ? fakeAnalysisResult(analysis)
-                : prediction != null ? fakePredictionResult(prediction) : fakeResult();
+                : prediction != null ? fakePredictionResult(prediction)
+                : cardPlan != null ? fakeCardPlanResult(cardPlan) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -221,5 +233,28 @@ public class PythonAiClientStub implements PythonAiClient {
                 return size() > MAX_TRACKED_JOBS;
             }
         });
+    }
+
+    /**
+     * 계약(docs/backend/card-plan.md 7.2) 모양의 가짜 카드 구성 결과(#527). job-shell 가짜 모드({@code fake_card_plan_result})와
+     * 같은 규칙으로, 캔버스에 있는 첫 표 카드를 같은 표로 한 장 제안한다(판이 있을 때만). 없으면 빈 배치안과 이유를 준다.
+     */
+    private static Map<String, Object> fakeCardPlanResult(CardPlanRequest request) {
+        Map<String, Object> table = request.dataVersion() == null ? null : request.canvas().cards().stream()
+                .filter(c -> "table".equals(c.get("kind")) && c.get("tableId") instanceof String t && !t.isBlank()
+                        && c.get("rows") instanceof List<?> r && !r.isEmpty() && c.get("cols") instanceof List<?> k && !k.isEmpty())
+                .findFirst().orElse(null);
+        if (table == null) {
+            return Map.of("cards", List.of(), "links", List.of(),
+                    "meta", Map.of("warnings", List.of(FAKE_NOTICE, "캔버스에 표 카드가 없어 제안할 표를 찾지 못했습니다.")));
+        }
+        Map<String, Object> card = new LinkedHashMap<>();
+        card.put("key", "p1");
+        card.put("kind", "table");
+        card.put("tableId", table.get("tableId"));
+        card.put("rows", table.get("rows"));
+        card.put("cols", table.get("cols"));
+        card.put("reason", "캔버스에 있는 표와 같은 표(가짜 제안)");
+        return Map.of("cards", List.of(card), "links", List.of(), "meta", Map.of("warnings", List.of(FAKE_NOTICE)));
     }
 }
