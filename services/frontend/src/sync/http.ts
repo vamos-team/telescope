@@ -51,16 +51,23 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   }
   const json = await res.json().catch(() => null);
   if (!res.ok) {
-    // 토큰을 붙여 보낸 요청이 강퇴(A009)로 거절되면 로그아웃한다(#517). 로그인 응답의 A009는 토큰이 없어 해당 없음
-    if (token && json?.error?.code === "A009" && accessToken() === token) accountRemovedHandler?.();
+    // 토큰을 붙여 보낸 요청이 강퇴(A009, #517)나 인증 실패(401: 만료 A003 · 무효 A002, #546)로 거절되면 로그아웃한다.
+    // 로그인 응답은 토큰이 없어 해당 없다. 그 사이 새로 받은 토큰이면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다
+    const code = json?.error?.code;
+    if (token && accessToken() === token) {
+      if (code === "A009") authLostHandler?.("removed");
+      else if (res.status === 401 && code !== "A001") authLostHandler?.("expired");
+    }
     throw new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
   }
   return json?.data as T;
 }
 
-let accountRemovedHandler: (() => void) | null = null;
-/** 사용 중에 강퇴(A009) 응답을 받으면 부를 함수를 건다(스토어가 로그아웃하고 안내를 띄움, #517). 하나만 걸린다 */
-export function onAccountRemoved(handler: (() => void) | null) { accountRemovedHandler = handler; }
+/** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) */
+export type AuthLostReason = "removed" | "expired";
+let authLostHandler: ((reason: AuthLostReason) => void) | null = null;
+/** 사용 중에 로그인이 끊기면 부를 함수를 건다(스토어가 로그아웃하고 로그인 화면에 안내를 띄움). 하나만 걸린다 */
+export function onAuthLost(handler: ((reason: AuthLostReason) => void) | null) { authLostHandler = handler; }
 
 // ---------- 인증 (docs/backend/api-spec.md 3장) ----------
 /** 로그인한 사용자. `id`는 서버 숫자 ID, 사번은 `employeeNo`. */
@@ -95,6 +102,8 @@ export function fetchMe(): Promise<AuthUser> {
 /** 거절(A008) · 강퇴(A009) 계정 안내. 같은 사번으로 다시 가입 신청할 수 있다(#515) */
 export const ACCOUNT_REJECTED_MESSAGE = "가입이 거절되었습니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
 export const ACCOUNT_REMOVED_MESSAGE = "이용이 중지된 계정입니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
+/** 사용 중 · 새로고침 때 토큰이 만료되거나 무효여서 로그아웃됐을 때의 안내(#546) */
+export const SESSION_EXPIRED_MESSAGE = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
 
 /** 인증 실패를 화면 문구로 바꾼다. 검증 실패(C001)는 서버 메시지를 그대로 쓴다. */
 export function authErrorMessage(err: unknown): string {
