@@ -45,7 +45,8 @@ def register(registry: PipelineRegistry) -> None:
     model_client = ModelServerClient.from_env()
     backend, predict = load_predictor(model_client)
     fin_source = make_fin_source(client, target)
-    doc_source = make_doc_source(client, QueryEmbedder(model_client), target)
+    embedder = QueryEmbedder(model_client)
+    doc_source = make_doc_source(client, embedder, target)
 
     def prediction(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         return run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,
@@ -56,5 +57,5 @@ def register(registry: PipelineRegistry) -> None:
     log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 대상 %s", backend, target.stock_name)
 
     # agent 서버의 등록 함수는 하나라 검토도 여기서 붙인다(#357)
-    register_analysis(registry)
+    register_analysis(registry, embedder)  # 모델 서빙 클라이언트를 함께 쓰게 같은 임베더를 넘긴다
     register_evaluation(registry, client=client, llm=llm, target=target)

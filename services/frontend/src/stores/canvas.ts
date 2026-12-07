@@ -328,6 +328,8 @@ export const useCanvas = defineStore("canvas", {
     timer: 0 as number,
     unit: "raw" as "raw" | "bil",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
+    docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
+    docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494)
     links: [] as Link[],
     tags: {} as Record<string, string[]>,  // 카드별 개념 태그 (자동 연결용, 서버 계산)
     author: ALL_MEMBERS[0].name,
@@ -849,6 +851,8 @@ export const useCanvas = defineStore("canvas", {
       this.closeServer();
       Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null, followingUserId: null, followNotice: "" });
       this.overlay = { tableId: null, match: [], cardId: null };
+      this.docOverlay = null;
+      this.docHighlight = null;
     },
     defaultName() { return `${this.user?.dept ?? ""} 페이지 ${this.canvases.filter((m) => roleOf(m, this.user) === "owner").length + 1}`; },
     // 새 캔버스: 이름, 분기, 초대할 사람과 권한(편집 · 보기)을 받아 만들고 엶
@@ -1059,6 +1063,12 @@ export const useCanvas = defineStore("canvas", {
     },
     openSource(tableId: string | null, match: number[] = [], cardId: string | null = null) {
       this.overlay = { tableId, match, cardId };
+    },
+    openDocReport(docId: string | null, unitId?: string) {
+      this.docOverlay = docId ? { docId, unitId } : null;
+    },
+    setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string } | null) {
+      this.docHighlight = h;
     },
     setRows(id: string, rows: number[]) {  // 원본 오버레이에서 기존 카드의 행 구성을 바꿀 때
       const c = this.cards.find((x) => x.id === id) as TableCard;
@@ -1393,10 +1403,29 @@ export const useCanvas = defineStore("canvas", {
         for (const m of shares.members) this.rememberPerson({ id: m.userId, name: m.name, dept: m.dept });
       } catch { /* 이름 없이 표시 */ }
     },
-    // 새로 분석하기 · 업데이트 모두 새 결과를 앞에 쌓는다 (업데이트는 base로 같은 세션의 새 버전)
+    // 새로 분석하기 · 업데이트 모두 새 결과를 앞에 쌓는다 (업데이트는 base로 같은 세션의 새 버전).
+    // 재접속으로 같은 서버 분석이 이미 들어왔다면 중복 추가하지 않고 기존 항목을 갱신하며 버전 묶음(base)을 보존한다.
     pushAnalysis(s: Session) {
-      this.analyses = [s, ...this.analyses];
-      const all = readA(); all[this.akey()] = [s, ...(all[this.akey()] ?? [])]; writeA(all);
+      const same = (x: Session) => x.id === s.id || (!!s.serverId && x.serverId === s.serverId);
+      const merge = (prev: Session): Session => ({
+        ...prev,
+        ...s,
+        base: s.base ?? prev.base,
+        questions: s.questions ?? prev.questions,
+        report: s.report ?? prev.report,
+        eval: s.eval ?? prev.eval,
+      });
+      const idx = this.analyses.findIndex(same);
+      this.analyses = idx >= 0
+        ? this.analyses.map((x, i) => (i === idx ? merge(x) : x))
+        : [s, ...this.analyses];
+      const all = readA();
+      const saved = all[this.akey()] ?? [];
+      const sidx = saved.findIndex(same);
+      all[this.akey()] = sidx >= 0
+        ? saved.map((x, i) => (i === sidx ? merge(x) : x))
+        : [s, ...saved];
+      writeA(all);
     },
     // 세션 지우기 = 내 목록에서 숨김. 결과(모든 버전)는 저장소에 그대로 둔다
     hideAnalysis(base: string) {

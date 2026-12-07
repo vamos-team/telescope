@@ -19,6 +19,8 @@ class QueryEmbedder:
     def __init__(self, client: ModelServerClient) -> None:
         self._client = client
 
-    def encode(self, embed: str, texts: list[str]) -> list[list[float]]:
+    def encode(self, embed: str, texts: list[str], *, timeout: float | None = None) -> list[list[float]]:
         model, revision = parse_embed(embed)
+        if timeout is not None:
+            return self._client.embed(model, revision, texts, timeout=timeout)
         return self._client.embed(model, revision, texts)

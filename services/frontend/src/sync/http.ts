@@ -205,11 +205,12 @@ export function uploadDocument(canvasId: string, file: File, company: string, pu
 }
 
 /** GET /jobs/{id}를 SUCCEEDED · FAILED까지 폴링. 간격 2초, 1분 넘게 RUNNING이면 5초 (backend api-spec 7.2). */
-export async function waitJob(jobId: number, signal?: AbortSignal): Promise<Job> {
+export async function waitJob(jobId: number, signal?: AbortSignal, onStatus?: (job: Job) => void): Promise<Job> {
   let observedRunningAt: number | undefined;
   for (;;) {
     signal?.throwIfAborted();
     const job = await call<Job>("GET", `/jobs/${jobId}`, undefined, signal);
+    onStatus?.(job);
     if (job.status === "SUCCEEDED" || job.status === "FAILED") return job;
     let delay = 2000;
     if (job.status === "RUNNING") {

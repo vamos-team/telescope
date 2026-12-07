@@ -24,6 +24,7 @@ import re
 import shutil
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -74,7 +75,10 @@ def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path, corp_codes: l
     return load(out, zips, taxonomy_dir, corp_codes)
 
 
-DOCUMENT_STEPS = ("documents", "dart_documents", "repair", "prelim_documents")
+# 경고로 보이는 단계. 앞의 넷은 공용 문서, 뒤의 둘은 판의 뉴스·시세(#506)
+DOCUMENT_STEPS = ("documents", "dart_documents", "repair", "prelim_documents", "news", "market")
+# 적재기가 단계 전체 예외를 잡아 `{"error": 예외 이름}`만 남기고 `failedSteps`에는 넣지 않을 수 있는 단계(#506)
+ERROR_ONLY_STEPS = frozenset({"news", "market"})
 
 
 def _document_warnings(stats: dict) -> dict:
@@ -84,11 +88,12 @@ def _document_warnings(stats: dict) -> dict:
         raise ValueError("invalid failedSteps")
     failed = set(failed)
     # AI 적재기는 개별 문서 오류를 잡고 계속한다. 단계 전체 예외가 없어도 해당 단계를 경고로 표시한다.
+    # 뉴스·시세는 판 적재가 예외로 끝나면 `error`만 남으므로 그것으로 경고를 표시한다(재무 판은 그대로 켠다).
     for step in DOCUMENT_STEPS:
         details = stats.get(step, {})
         if not isinstance(details, dict):
             raise ValueError("invalid document step result")
-        if details.get("failed_docs"):
+        if details.get("failed_docs") or (step in ERROR_ONLY_STEPS and "error" in details):
             failed.add(step)
     counts = {}
     for key in ("rawOnly", "parsePending"):
@@ -176,6 +181,69 @@ def _remove_leftovers(duckdb_dir: Path) -> None:
             logger.warning("이전 실행이 남긴 판 파일을 지우지 못함: file=%s", path.name, exc_info=True)
 
 
+TIMING_FIELDS = ("step", "startedAt", "finishedAt", "seconds", "ok")
+
+
+class _Timings:
+    """적재 단계별 시작·종료 시각과 걸린 시간(#487). 어디가 오래 걸리는지 보려고 로그와 결과에 남긴다.
+
+    항목은 `{ step, startedAt, finishedAt, seconds, ok, skipped }`이다. 시각은 UTC ISO-8601. `ok`는 예외가 그 단계 밖으로
+    나오지 않았다는 뜻이고, `skipped`는 바뀌지 않아 건너뛴 단계인지다(job-shell 단계는 늘 false)."""
+
+    def __init__(self, job_id: str):
+        self.job_id = job_id
+        self.items: list[dict[str, Any]] = []
+
+    def step(self, name: str):
+        """단계 하나를 잰다. 예외는 그대로 올리고 `ok`만 false로 남긴다. 작업 흐름은 바꾸지 않는다."""
+        return _TimedStep(self, name)
+
+    def add_loader(self, stats: dict) -> None:
+        """적재기가 돌려준 세부 단계 시간을 `load.<단계>`로 붙인다. 모양이 다르면 버린다(진단용이라 작업을 실패시키지 않음)."""
+        raw = stats.get("timings")
+        if raw is None:
+            return
+        if not isinstance(raw, list) or any(not _valid_timing(item) for item in raw):
+            logger.warning("적재기 단계 시간이 계약과 달라 버림: job_id=%s", self.job_id)
+            return
+        for item in raw:
+            self.items.append({**{k: item.get(k) for k in TIMING_FIELDS}, "step": f"load.{item['step']}",
+                               "skipped": item.get("skipped", False)})
+
+    def summary(self) -> str:
+        """로그 한 줄 요약: `collect=12.3s, load=4500.0s, ...`."""
+        return ", ".join(f"{t['step']}={t['seconds']:.1f}s" for t in self.items)
+
+
+class _TimedStep:
+    """`_Timings.step`이 돌려주는 with 블록."""
+
+    def __init__(self, timings: _Timings, name: str):
+        self.timings = timings
+        self.name = name
+
+    def __enter__(self):
+        self.started = datetime.now(timezone.utc)
+        self.t0 = time.monotonic()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        seconds = round(time.monotonic() - self.t0, 3)
+        ok = exc_type is None
+        self.timings.items.append({"step": self.name, "startedAt": self.started.isoformat(timespec="seconds"),
+                                   "finishedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                   "seconds": seconds, "ok": ok, "skipped": False})
+        logger.info("적재 단계 시간: job_id=%s step=%s seconds=%.1f ok=%s", self.timings.job_id, self.name, seconds, ok)
+        return False
+
+
+def _valid_timing(item: Any) -> bool:
+    """적재기 단계 시간 항목이 계약 모양인지. 단계 이름은 문자열, 걸린 시간은 0 이상 숫자(bool 제외), `skipped`는 있으면 bool."""
+    return (isinstance(item, dict) and isinstance(item.get("step"), str) and item["step"].strip() != ""
+            and type(item.get("seconds")) in (int, float) and item["seconds"] >= 0
+            and type(item.get("skipped", False)) is bool)
+
+
 def _is_missing_api_key(error: BaseException) -> bool:
     """수집기가 API 키가 없어 멈췄는지. 키가 없으면 수집기는 메시지에 변수명을 담아 SystemExit를 던진다."""
     return "OPENDART_API_KEY" in str(error)
@@ -194,7 +262,8 @@ def make_data_sync_pipeline(
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`).
     결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
-    "documentList" }`.
+    "documentList", "timings" }`. `timings`는 단계별 시간 목록이다(job-shell 단계 `collect`·`taxonomy`·`load`·`upload`와
+    적재기 세부 단계 `load.<단계>`, #487).
     `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
     root = Path(data_dir)
@@ -214,12 +283,15 @@ def make_data_sync_pipeline(
         end = str(payload["end"]).replace("-", "")
         if upload is not None:  # 없으면(로컬) 이 폴더의 파일이 실제 판이다
             _remove_leftovers(out.parent)
+        timings = _Timings(ctx.job_id)
 
         collected: dict[str, dict] = {}
         try:
-            for corp_code in payload["corp_codes"]:
-                collected[corp_code] = collect(corp_code, start, end, raw_dir)
-            collect_taxonomy(raw_dir)
+            with timings.step("collect"):
+                for corp_code in payload["corp_codes"]:
+                    collected[corp_code] = collect(corp_code, start, end, raw_dir)
+            with timings.step("taxonomy"):
+                collect_taxonomy(raw_dir)
         # 수집기는 네트워크·API 오류를 여러 종류로 던지고, API 키가 없으면 SystemExit를 던진다(명령줄 도구로 만들어져서).
         # SystemExit는 Exception이 아니라 그냥 두면 작업 실행기 스레드까지 올라가므로 여기서 함께 잡는다.
         except (Exception, SystemExit) as e:
@@ -233,7 +305,9 @@ def make_data_sync_pipeline(
             raise PipelineError(NOTHING_TO_LOAD_MESSAGE)
         out.parent.mkdir(parents=True, exist_ok=True)
         try:
-            stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
+            with timings.step("load"):
+                stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
+            timings.add_loader(stats)
             warnings = _document_warnings(stats)
             documents = _documents(stats)
         except (Exception, SystemExit) as e:
@@ -244,7 +318,8 @@ def make_data_sync_pipeline(
         if upload is not None:
             key = duckdb_key(str(payload["data_sync_run_id"]))
             try:
-                upload(out, key)
+                with timings.step("upload"):
+                    upload(out, key)
             except Exception as e:
                 # 판은 다 올라간 뒤에만 쓴다. 실패하면 작업이 실패하고 이전 판이 계속 쓰인다. 로컬 파일은 하루 남겨 원인을 볼 수 있게 한다
                 logger.exception("DuckDB 판 업로드 실패: job_id=%s", ctx.job_id)
@@ -256,6 +331,7 @@ def make_data_sync_pipeline(
             except OSError:
                 logger.warning("올린 DuckDB 판의 로컬 파일을 지우지 못함: job_id=%s, file=%s", ctx.job_id, out.name, exc_info=True)
 
+        logger.info("적재 단계 시간 요약: job_id=%s %s", ctx.job_id, timings.summary())
         return {
             "duckdbPath": location,
             "filings": stats.get("filings"),
@@ -263,6 +339,7 @@ def make_data_sync_pipeline(
             "collected": collected,
             **warnings,
             **documents,
+            "timings": timings.items,
         }
 
     return run
