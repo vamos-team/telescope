@@ -112,7 +112,8 @@ def compute(
     # 같은 표준 계정(tag) · 기간 · 기간 길이 · 연결/별도 · 단위를 가진 회사 간 차이
     buckets: dict[tuple[Any, ...], dict[str, dict[str, Any]]] = defaultdict(dict)
     for line in lines.values():
-        if line.get("source") != "공시" or line.get("value") is None:
+        # 비율(%)끼리의 차이는 %p라 단위 표기가 틀리므로 회사 간 차이를 만들지 않는다
+        if line.get("source") != "공시" or line.get("value") is None or line.get("unit") == "%":
             continue
         tags = line.get("tags") or []
         if not tags or not line.get("company") or not line.get("period"):

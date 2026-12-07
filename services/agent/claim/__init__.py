@@ -1,6 +1,6 @@
-"""AI 정리(SUMMARY) 에이전트(docs/ai/agent-summary.md)."""
+"""주장 만들기(CLAIM) 에이전트(docs/ai/agent-claim.md)."""
 
-from summary.expand import SummarySources
-from summary.pipeline import summarize
+from claim.expand import ClaimSources
+from claim.pipeline import build_claim
 
-__all__ = ["SummarySources", "summarize"]
+__all__ = ["ClaimSources", "build_claim"]

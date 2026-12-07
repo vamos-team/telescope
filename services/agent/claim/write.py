@@ -1,4 +1,4 @@
-"""③ write: 고른 근거 줄·사실·메모와 사용자 프롬프트로 정리 글을 쓴다(LLM 1회, 형식 오류 시 1회 재시도)."""
+"""③ write: 고른 근거 줄·사실·메모와 사용자의 주장 방향으로 주장 초안을 쓴다(LLM 1회, 형식 오류 시 1회 재시도)."""
 
 from __future__ import annotations
 
@@ -16,17 +16,26 @@ from pydantic import BaseModel, Field, ValidationError
 log = logging.getLogger(__name__)
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
-LLM_FAILED_MESSAGE = "정리 글을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
+LLM_FAILED_MESSAGE = "주장을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
 
 _LLM_LINE_KEYS = ("cite", "cardId", "source", "company", "label", "period", "value", "unit", "edited", "text", "basis")
 
 
-class SummaryDraft(BaseModel):
-    """LLM이 반환하는 정리 글 초안."""
+class EvidencePoint(BaseModel):
+    """뒷받침·반대 근거 하나. 문장(`text`)에는 cite를 넣지 않고 `cites`에 따로 적는다."""
 
-    title: str = Field(min_length=1)
-    body: str = Field(min_length=1)
-    usedCites: list[str] = Field(default_factory=list)
+    text: str = Field(min_length=1)
+    cites: list[str] = Field(default_factory=list)
+
+
+class ClaimDraft(BaseModel):
+    """LLM이 반환하는 주장 초안(docs/ai/agent-claim.md 6장 ③)."""
+
+    statement: str = Field(min_length=1, description="사용자 방향을 지킨 주장 한 문장")
+    support: list[EvidencePoint] = Field(default_factory=list, description="주장을 뒷받침하는 근거")
+    against: list[EvidencePoint] = Field(default_factory=list, description="고른 근거 중 주장과 반대되는 것")
+    gaps: list[str] = Field(default_factory=list, description="고른 근거로 확인되지 않는 주장의 부분")
+    body: str = Field(default="", description="보고서에 붙일 단락(Markdown, 문장 끝 cite)")
 
 
 @cache
@@ -36,7 +45,7 @@ def load_system_prompt() -> tuple[str, str]:
     body = (PROMPT_DIR / "write.md").read_text(encoding="utf-8").strip()
     full = f"{common}\n\n{body}\n"
     digest = hashlib.sha256(full.encode("utf-8")).hexdigest()[:12]
-    log.info("SUMMARY 지침 로드 완료: sha256=%s", digest)
+    log.info("CLAIM 지침 로드 완료: sha256=%s", digest)
     return full, digest
 
 
@@ -49,7 +58,7 @@ def build_user_message(
     links: list[dict[str, Any]],
     user_prompt: str,
 ) -> str:
-    """근거 JSON과 사용자 프롬프트(<user_request>)를 분리해 사용자 메시지를 만든다."""
+    """근거 JSON과 사용자의 주장 방향(<user_request>)을 분리해 사용자 메시지를 만든다."""
     evidence_payload = {
         "quarter": quarter,
         "lines": [{k: line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None} for line in lines.values()],
@@ -61,7 +70,7 @@ def build_user_message(
     return f"<evidence>\n{evidence_json}\n</evidence>\n\n<user_request>\n{user_prompt}\n</user_request>"
 
 
-def write_summary(
+def write_claim(
     llm: LLM,
     *,
     quarter: str | None,
@@ -70,9 +79,9 @@ def write_summary(
     memos: list[dict[str, Any]],
     links: list[dict[str, Any]],
     user_prompt: str,
-) -> SummaryDraft:
-    """LLM을 호출해 SummaryDraft를 생성한다. 스키마 검증 실패 시 사유를 알려 1회 재시도한다."""
-    system_text, _ = load_system_prompt()
+) -> tuple[ClaimDraft, str]:
+    """LLM을 호출해 (ClaimDraft, 지침 해시)를 돌려준다. 스키마 검증 실패 시 사유를 알려 1회 재시도한다."""
+    system_text, digest = load_system_prompt()
     user_content = build_user_message(
         quarter=quarter,
         lines=lines,
@@ -85,7 +94,7 @@ def write_summary(
         {"role": "system", "content": system_text},
         {"role": "user", "content": user_content},
     ]
-    schema = SummaryDraft.model_json_schema()
+    schema = ClaimDraft.model_json_schema()
 
     for attempt in range(2):
         try:
@@ -93,11 +102,11 @@ def write_summary(
         except PipelineError:
             raise
         except Exception as e:
-            log.warning("SUMMARY LLM 호출 실패: %s", type(e).__name__)
+            log.warning("CLAIM LLM 호출 실패: %s", type(e).__name__)
             raise PipelineError(LLM_FAILED_MESSAGE) from None
 
         try:
-            return SummaryDraft.model_validate(raw)
+            return ClaimDraft.model_validate(raw), digest
         except ValidationError as e:
             reason = json.dumps(
                 [{"loc": err["loc"], "msg": err["msg"]} for err in e.errors()[:5]],

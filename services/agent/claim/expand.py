@@ -1,4 +1,4 @@
-"""① expand: 고른 캔버스 카드만 근거 줄·메모·연결로 펼친다(docs/ai/agent-summary.md 6장 ①).
+"""① expand: 고른 캔버스 카드만 근거 줄·메모·연결로 펼친다(docs/ai/agent-claim.md 6장 ①).
 
 기준 시점 이후의 값과 허용 문서 밖의 문서는 줄을 만들지 않는다. 비어도 다른 자료로 채우지 않는다(K2).
 고르지 않은 카드는 읽지 않는다(단, compare/chart 카드의 원본 표는 sources를 따라 펼친다).
@@ -11,12 +11,13 @@ from datetime import date
 from typing import Any
 
 from analysis.common import doc_cite, quarter_end, table_cite, to_bil
-from analysis.sources import CardSkipped, DocCardSource, TableSource
+from analysis.nodes.expand import _chart_args, _dash_lines
+from analysis.sources import CardSkipped, ChartSource, DocCardSource, TableSource
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
 MAX_LINES = 300
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
-EMPTY_EVIDENCE_MESSAGE = "정리할 근거가 없습니다. 표·문서 카드를 골라 주세요."
+EMPTY_EVIDENCE_MESSAGE = "주장의 근거로 쓸 자료가 없습니다. 표·문서 카드를 골라 주세요."
 TOO_MANY_LINES_MESSAGE = "고른 근거가 너무 많습니다. 카드를 줄여 주세요."
 
 KIND_TITLE = {
@@ -26,16 +27,18 @@ KIND_TITLE = {
     "dash": "대시보드 카드",
     "memo": "메모 카드",
     "doc": "문서 카드",
-    "summary": "AI 정리 카드",
+    "claim": "주장 카드",
 }
 
 
 @dataclass(frozen=True)
-class SummarySources:
-    """정리 에이전트에 주입하는 자료 조회 함수(문서 검색은 쓰지 않는다)."""
+class ClaimSources:
+    """주장 에이전트에 주입하는 자료 조회 함수(문서 검색은 쓰지 않는다)."""
 
     tables: TableSource
     doc_card: DocCardSource
+    # 대시보드 카드 자료 함수(retrieval `build_chart`). 없으면 대시보드 카드를 DASH_NOT_SUPPORTED로 건너뛴다
+    charts: ChartSource | None = None
 
 
 def _within(as_of: date, published: date, period: str | None) -> bool:
@@ -115,13 +118,13 @@ def _doc_lines(card: dict[str, Any], vid: str, info: Any, published: date) -> di
 def expand(
     ctx: JobContext,
     payload: dict[str, Any],
-    sources: SummarySources,
+    sources: ClaimSources,
     *,
     max_lines: int = MAX_LINES,
 ) -> dict[str, Any]:
     """고른 카드만 펼쳐 lines, memos, links, expanded_source_card_ids, skipped, warnings를 반환한다."""
     if ctx.as_of_date is None:
-        raise PipelineError("기준 시점이 없어 정리 글을 만들 수 없습니다.")
+        raise PipelineError("기준 시점이 없어 주장을 만들 수 없습니다.")
     as_of = ctx.as_of_date
     canvas = payload.get("canvas") or {}
     all_cards = [c for c in canvas.get("cards") or [] if isinstance(c, dict) and c.get("id")]
@@ -152,7 +155,8 @@ def expand(
         if not isinstance(table_id, str) or not table_id.strip():
             skipped.append({"cardId": owner_card_id, "reason": "NO_TABLE_ID"})
             return False
-        titles[tid] = f"표 카드 {table_id}"
+        # 제목에 표 ID(숫자)를 넣지 않는다. 메모 출처 이름이 글에 옮겨지면 숫자 검사에 걸리기 때문이다
+        titles.setdefault(tid, "표 카드")
         if data_version is None:
             skipped.append({"cardId": owner_card_id, "reason": "NO_DATA_VERSION"})
             if NO_DATA_VERSION_WARNING not in warnings:
@@ -165,6 +169,9 @@ def expand(
                 skipped.append({"cardId": owner_card_id, "reason": e.reason})
                 return False
             lines.update(_table_lines(table_card, cells, as_of))
+            companies = sorted({c.company for c in cells})
+            if companies:
+                titles[tid] = "·".join(companies) + " 표 카드"
             fetched_table_ids.add(tid)
         if is_expanded_source and tid not in expanded_source_ids:
             expanded_source_ids.append(tid)
@@ -226,10 +233,29 @@ def expand(
                 memos.append({"where": "메모 카드", "cardId": cid, "text": text})
                 used_card_ids.append(cid)
         elif kind == "dash":
-            skipped.append({"cardId": cid, "reason": "DASH_NOT_SUPPORTED"})
-            continue
-        elif kind == "summary":
-            skipped.append({"cardId": cid, "reason": "SUMMARY_NOT_SUPPORTED"})
+            # 검토와 같은 규칙(#454): 패널을 build_chart로 다시 계산해 점마다 [dash:…] 근거 줄을 만든다
+            args = _chart_args(card.get("panel"))
+            if args is None or sources.charts is None:
+                skipped.append({"cardId": cid, "reason": "DASH_NOT_SUPPORTED"})
+                continue
+            if data_version is None:
+                skipped.append({"cardId": cid, "reason": "NO_DATA_VERSION"})
+                if NO_DATA_VERSION_WARNING not in warnings:
+                    warnings.append(NO_DATA_VERSION_WARNING)
+                continue
+            try:
+                spec = sources.charts(ctx, args)
+            except CardSkipped as e:
+                skipped.append({"cardId": cid, "reason": e.reason})
+                continue
+            # 제목에 기간·숫자를 넣지 않는다(메모 출처 이름이 숫자 검사에 걸리지 않게)
+            titles[cid] = f"{args['company']} 대시보드 카드"
+            for cite, line in _dash_lines(card, args, spec, as_of).items():
+                lines[cite] = {**line, "cardId": cid}
+            used_card_ids.append(cid)
+        elif kind == "claim":
+            # 주장 카드를 다시 근거로 쓰면 주장이 주장을 뒷받침하는 순환이 생긴다
+            skipped.append({"cardId": cid, "reason": "CLAIM_NOT_SUPPORTED"})
             continue
         else:
             skipped.append({"cardId": cid, "reason": "UNSUPPORTED_KIND"})
