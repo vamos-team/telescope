@@ -250,6 +250,9 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
   - job-shell은 두 단계에 `error`가 있으면 `failedSteps`에 직접 넣는다(`failed_docs`로 문서 단계를 표시하는 것과 같은 방식). 적재기가 `failedSteps`에 넣어도(#484) 받는다. 예외 이름은 경고에 싣지 않는다.
   - 뉴스·시세가 실패해도 재무 판은 지금처럼 켠다. 판 유지 조건(S20)에는 넣지 않는다. 공시·IR과 달리 분석 근거의 허용 문서 목록에 들어가지 않아, 한 번 빠져도 근거가 한꺼번에 사라지지 않기 때문이다.
   - 이 변경 전에는 모르는 단계명이라 계약 위반으로 적재가 실패했다. 그래서 #484(적재기가 `failedSteps`에 넣는 변경)보다 먼저 배포해야 한다.
+- **보충: 수시공시·선도 경고 단계로 둔다 (#512, 2026-12-07).** 수시공시 판 적재를 배치에 붙이면서(`docs/ai/disclosure-loading.md` 6.1) 같은 방식으로 `disclosures`·`links`를 더했다(`ERROR_ONLY_STEPS`).
+  - 두 단계가 실패해도 재무 판은 켠다. 판 유지 조건(S20)에는 넣지 않는다. 지금은 문서 목록에 오르지 않아 허용 문서에 영향이 없다.
+  - 경고 단계 이름(job-shell `DOCUMENT_STEPS`, research `DataSyncWarnings`)과 적재기 변경을 같은 PR로 넣어, 모르는 단계명으로 적재가 실패하는 순서 문제를 없앴다.
 
 ### S18. 같은 배치의 공용 문서를 판에 묶는다 (#288)
 
@@ -299,7 +302,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 | 위치 | 단계 |
 |---|---|
 | job-shell | `collect`(회사별 수집 전체), `taxonomy`, `load`(적재기 전체), `upload`(S3, 운영만) |
-| 적재기(`load.` 접두어로 붙음) | `financials`(재무 판), `prelim`, `market`, `news`, `documents`(IR·정기공시 문서), `repair`(대체 루프), `prelim_again`·`documents_again`(대체 루프가 처리한 날 다시 도는 것), `doc_tables`, `prelim_documents`. 문서 적재를 건너뛰는 설정이면 `statements` |
+| 적재기(`load.` 접두어로 붙음) | `financials`(재무 판), `prelim`, `market`, `news`, `disclosures`(수시공시, #512), `documents`(IR·정기공시 문서), `repair`(대체 루프), `prelim_again`·`documents_again`(대체 루프가 처리한 날 다시 도는 것), `doc_tables`, `prelim_documents`, `links`(선, 맨 뒤, #512). 문서 적재를 건너뛰는 설정이면 `statements` |
 
 - **남는 곳**: 단계마다 로그 한 줄(`적재 단계 시간: step=… seconds=… ok=…`), 성공하면 요약 한 줄(`적재 단계 시간 요약: job_id=… collect=…s, load=…s, …`)과 작업 결과의 `timings`. 실패한 작업은 결과가 없으므로 단계 로그로 본다.
 - **모양이 틀린 적재기 시간**: 진단용이라 판 적재를 실패시키지 않고 버린다(경고 로그).
