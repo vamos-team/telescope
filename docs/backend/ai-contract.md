@@ -622,6 +622,18 @@ def register(registry: PipelineRegistry) -> None:
 - 검토·질문 생성 결과를 함수가 만들어 낼 수 있는지(위 "ai에 확인받을 것" 1번, PR #264 5.2에서 "만들 수 있다"로 답함)
 - 각 함수가 필요한 의존성(torch, 임베더, LLM 키 등)을 어느 서비스 이미지에 넣을지(infra와 함께)
 
+### 2.16 프롬프트 카드 구성 호출 계약 (#527) — job-shell 구현됨
+
+설계와 결정 기록은 `docs/backend/card-plan.md`(PR #532). 여기에는 job-shell 쪽 구현만 적는다.
+
+- 작업 종류 `CARD_PLAN`, 경로 `POST /internal/v1/jobs/card-plan` → `202 { jobId }`. 같은 `cardPlanRunId`면 처음 작업을 돌려준다(멱등, C8).
+- 요청(`card-plan.md` 7.1): `cardPlanRunId`, `asOfDate`(필수), `prompt`(앞뒤 공백 제외 1~500자), `dataVersion`, `allowedDocuments`, `canvas`(필수). 허용 문서는 분석과 같은 규칙으로 다시 확인한다(기준 시점 이후 문서·중복 거절, 공용 문서 범위). 어기면 `422`.
+- `JobContext`로 기준 시점·허용 문서·판을 고정한다. `prompt`와 캔버스 상태는 payload에만 있어 범위를 바꾸지 못한다.
+- 결과 확인(`results.py`, 실제 모드에서만): `cards`·`links`가 목록, 카드마다 비지 않은 `key`·`kind`, 임시 키 중복 없음, 연결은 객체, 카드 30장·연결 60개 이하. 어기면 작업 실패("결과 형식이 올바르지 않습니다."). 종류별 필드·범위·`memo`·`reason`은 research가 저장할 때 확인한다(`card-plan.md` 3장).
+- 시간 상한 `CARD_PLAN_TIMEOUT_SECONDS`(기본 300초, 임시).
+- 가짜 모드: 캔버스에 있는 첫 표 카드를 같은 표로 한 장 제안한다(활성 판이 있을 때만). 없으면 빈 배치안과 이유를 `meta.warnings`에 싣는다.
+- 실제 모드에서 ai 등록 함수가 `CARD_PLAN`을 붙이지 않으면 `501`(아직 지원하지 않는 작업)이다. 파이프라인은 ai(#526) 담당이다.
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |
