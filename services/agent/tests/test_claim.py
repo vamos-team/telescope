@@ -682,3 +682,23 @@ def test_to_level_exception_applies_per_occurrence():
     cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [2], "cols": [0]}]
     result = build_claim(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
     assert [p["text"] for p in result["claim"]["support"]] == ["SKT 매출은 10.0십억원으로 늘었다"]
+
+
+def test_growth_rate_extra_value_keeps_its_period():
+    """#4820881040 2024년 성장률 3.2%로 '2025년 매출이 3.2% 증가'를 쓸 수 없다. 2024년으로 쓰면 남는다."""
+    panel = "v2:growth_rev_op:SKT:y:consolidated:bil"
+    spec = {"kind": "growth_rev_op", "title": "SKT 성장률", "basis": "consolidated", "labels": ["2024"],
+            "series": [{"name": "매출 성장률", "company": "SKT", "format": "percent", "mark": "bar",
+                        "points": [{"value": 3.2, "cites": [], "published_date": "2025-03-19", "cites_complete": True}]}]}
+    cite = f"[dash:{panel}#%EB%A7%A4%EC%B6%9C%20%EC%84%B1%EC%9E%A5%EB%A5%A0@2024]"
+
+    def fake_llm(messages, schema):
+        return _draft(statement="SKT 매출이 늘었다", support=[
+            {"text": "SKT 2025년 매출이 3.2% 증가했다", "cites": [cite]},
+            {"text": "SKT 2024년 매출이 3.2% 증가했다", "cites": [cite]},
+        ])
+
+    sources = ClaimSources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None, charts=lambda ctx, a: spec)
+    result = build_claim(_ctx(), _payload(selected=["d"], cards=[{"id": "d", "kind": "dash", "panel": panel}]),
+                         sources=sources, llm=fake_llm)
+    assert [p["text"] for p in result["claim"]["support"]] == ["SKT 2024년 매출이 3.2% 증가했다"]

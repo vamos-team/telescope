@@ -108,7 +108,9 @@ class _Allowed:
                 texts.append(line["text"])
             if "성장률" in str(line.get("label")) and line.get("value") is not None:
                 # 성장률 점(대시보드)은 값 자체가 증감률이라 "3.2% 증가"로 쓸 수 있게 부호를 붙인 형태도 허용한다
-                texts.append(f"{'+' if line['value'] >= 0 else ''}{line['value']}{line['unit']}")
+                # 기간을 붙여 다른 연도 성장률로 바꿔 쓴 글은 걸리게 한다
+                prefix = f"{period_text(line['period'])} " if line.get("period") else ""
+                texts.append(f"{prefix}{'+' if line['value'] >= 0 else ''}{line['value']}{line['unit']}")
             self.by_cite[cite] = _nums(texts)
         self.facts = [(f, _nums([f["text"]])) for f in facts if f.get("text")]
         self.published = {cite: line.get("publishedDate") for cite, line in lines.items()}
