@@ -739,3 +739,19 @@ def test_statement_and_gaps_dates_must_come_from_evidence_or_request():
                                                        "2026-03-18 공시 이후 자료는 고른 근거에 없다"]))
     assert result["claim"]["gaps"] == ["2026-03-18 공시 이후 자료는 고른 근거에 없다"]
     assert result["meta"]["droppedItems"] == 1
+
+
+def test_same_value_edit_is_not_a_conflict():
+    """#4820881007 원래 값과 같은 값으로 고친 카드와 고치지 않은 카드는 충돌이 아니다. 셀은 남고 수정됨으로 합친다."""
+    a = {"id": "a", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]}
+    b = {"id": "b", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0], "edits": {"5,0": 590.7}}
+    for order in (["a", "b"], ["b", "a"]):
+        seen: dict[str, Any] = {}
+
+        def fake_llm(messages, schema):
+            seen["lines"] = _evidence(messages)["lines"]
+            return _draft(support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}])
+
+        result = build_claim(_ctx(), _payload(selected=order, cards=[a, b]), sources=_sources(), llm=fake_llm)
+        assert [(ln["cite"], ln["edited"]) for ln in seen["lines"]] == [(f"[{SKT}#r5c0]", True)]
+        assert result["meta"]["warnings"] == []
