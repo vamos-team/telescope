@@ -33,6 +33,9 @@ app:
     login:
       max-failures: ${AUTH_LOGIN_MAX_FAILURES:5}
       lock-duration: ${AUTH_LOGIN_LOCK_DURATION:PT10M}
+    # 리프레시 토큰 유효 기간(#541). 한 번 쓰면 폐기되고 새로 받는다
+    refresh-token:
+      expiry: ${AUTH_REFRESH_TOKEN_EXPIRY:P14D}
   admin:
     employee-no: ${ADMIN_EMPLOYEE_NO:}
     password: ${ADMIN_PASSWORD:}

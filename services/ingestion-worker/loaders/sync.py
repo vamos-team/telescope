@@ -1,62 +1,153 @@
-"""적재 배치가 부르는 적재 묶음: 재무제표 판(#248 statements) → 잠정실적(추정) → IR·정기공시 원문(ChromaDB). 명세: docs/ai/document-loading.md"""
+"""적재 배치가 부르는 적재 묶음: 재무제표 판(#248 statements) → 잠정실적(추정) → 시세·뉴스 → 수시공시 → IR·정기공시 원문(ChromaDB)
+→ 선(맨 뒤). 명세: docs/ai/document-loading.md, docs/ai/disclosure-loading.md"""
 from __future__ import annotations
 
 import json
 import logging
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
-from loaders import dart_documents, doc_tables, ir_documents, market, news, prelim, repair, xbrl
+from loaders import dart_documents, disclosures, doc_tables, ir_documents, links, market, news, prelim, repair, stages, xbrl
 from loaders.statements.store import load_zips
 from parsers.align import begin_embed_route, embed_route_report
 
 log = logging.getLogger(__name__)
 
 
+@contextmanager
+def _timed(timings: list[dict], step: str):
+    """단계 하나의 시작·종료 시각과 걸린 시간을 남긴다. 적재 동작은 바꾸지 않고 예외도 그대로 올린다.
+
+    항목: `{ step, startedAt, finishedAt(UTC ISO-8601), seconds, ok }`. `ok`는 예외가 이 블록 밖으로 나오지 않았다는
+    뜻이다(안에서 잡아 `stats[단계]["error"]`로 남긴 실패는 true). 건너뛴 단계는 `skipped: true`를 더한다(없으면 false)."""
+    started = datetime.now(timezone.utc)
+    t0 = time.monotonic()
+    ok = False
+    try:
+        yield
+        ok = True
+    finally:
+        seconds = round(time.monotonic() - t0, 3)
+        timings.append({"step": step, "startedAt": started.isoformat(timespec="seconds"),
+                        "finishedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "seconds": seconds, "ok": ok})
+        log.info("적재 단계 시간: step=%s seconds=%.1f ok=%s", step, seconds, ok)
+
+
 def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXONOMY_DIR,
-         corp_codes: list[str] | None = None) -> dict:
-    stats = load_zips(out, zips, taxonomy_dir, corp_codes)
+         corp_codes: list[str] | None = None, previous: dict | None = None) -> dict:
+    timings: list[dict] = []
     corps = sorted(set(corp_codes or ()) | {Path(z).parent.name for z in zips})
     raw_dir = Path(zips[0]).parents[2]
     data_dir = raw_dir.parent
     chroma = ir_documents._env("CHROMA_URL")
     chroma = str(data_dir / "chroma") if chroma == "local" else chroma
     model = ir_documents._env(ir_documents.MODEL_ENV)
-    stats["prelim"] = _prelim(out, raw_dir, corps)
-    for name, step in (("market", market.load), ("news", news.load)):
+    with _timed(timings, "fingerprint"):
+        fps = stages.fingerprints(raw_dir, corps, taxonomy_dir, model)
+    rebuild = stages.decide(fps, previous)
+    if previous is not None and not any(rebuild.values()):
+        log.info("모든 단계의 입력이 지난 판과 같아 적재를 건너뜀")
+        stats = {"unchanged": True, "failedSteps": [], "embed": None, "documentList": None}
+        return _finish(stats, raw_dir, fps, rebuild, previous, timings)
+    base = stages.base_file(rebuild, previous) if previous is not None else None
+    if not rebuild["financials"]:
+        with _timed(timings, "reuse"):
+            stages.copy_base(out, base)
+            stats = {"filings": stages.filing_count(Path(out)), "replaced": 0}
+    else:
+        with _timed(timings, "financials"):
+            stats = load_zips(out, zips, taxonomy_dir, corp_codes)
+    if rebuild["prelim"]:
+        with _timed(timings, "prelim"):
+            stats["prelim"] = _prelim(out, raw_dir, corps)
+    for name, step in (("market", market.load), ("news", news.load), ("disclosures", disclosures.load)):
+        if not rebuild[name] and rebuild["financials"]:
+            try:
+                with _timed(timings, f"reuse_{name}"):
+                    stages.carry(out, base, name)
+            except Exception:
+                log.exception("%s를 지난 판에서 옮기지 못해 다시 만듦", name)
+                rebuild[name] = True
+        if not rebuild[name]:
+            continue
         try:
-            stats[name] = step(out, raw_dir, corps)
+            with _timed(timings, name):
+                stats[name] = step(out, raw_dir, corps)
             log.info("%s 적재: %s", name, stats[name])
         except Exception as e:
             log.exception("%s 적재 실패", name)
             stats[name] = {"error": type(e).__name__}
+    if rebuild["documents"]:
+        _load_documents(stats, out, raw_dir, data_dir, chroma, model, corps, timings)
+    else:
+        stats["failedSteps"], stats["embed"], stats["documentList"] = [], None, None
+    _links(stats, out, raw_dir, corps, timings)
+    return _finish(stats, raw_dir, fps, rebuild, previous, timings)
+
+
+def _links(stats: dict, out, raw_dir: Path, corps: list[str], timings: list[dict]) -> None:
+    """선(`rel.link`)을 다시 만든다(#512). 재무 판·잠정실적·수시공시·뉴스·원문 표를 읽으므로 맨 뒤에 둔다.
+
+    건너뛰기 단계가 아니다. 입력이 앞 단계 결과 전부라, 무언가 다시 만든 날에는 늘 다시 계산한다(종류별로 지우고 넣어
+    지난 판에서 복사한 선이 있어도 겹치지 않는다). 판에 없는 표가 있으면 그 종류의 선만 건너뛴다. 실패해도 판은 쓴다."""
+    try:
+        with _timed(timings, "links"):
+            stats["links"] = links.load(out, raw_dir, corps)
+        log.info("선 적재: %s", stats["links"])
+    except Exception as e:
+        log.exception("선 적재 실패")
+        stats["links"] = {"error": type(e).__name__}
+
+
+def _finish(stats: dict, raw_dir: Path, fps: dict, rebuild: dict, previous: dict | None, timings: list[dict]) -> dict:
+    stats["stageFingerprints"] = stages.stored(fps, rebuild, stats, previous)
+    stats["stages"] = stages.results(rebuild)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    timings += [{"step": s, "startedAt": now, "finishedAt": now, "seconds": 0, "ok": True, "skipped": True}
+                for s in stages.STAGES if not rebuild[s]]
+    stats["timings"] = timings
+    return _tally(stats, raw_dir)
+
+
+def _load_documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, model: str, corps: list[str],
+                    timings: list[dict]) -> None:
     if not chroma or not model:
         log.error("%s이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)",
                   "CHROMA_URL" if not chroma else ir_documents.MODEL_ENV)
         try:
-            stats["statements"] = repair.sync_statements(raw_dir, out)
+            with _timed(timings, "statements"):
+                stats["statements"] = repair.sync_statements(raw_dir, out)
         except Exception:
             log.exception("재무제표 수리 목록 갱신 실패")
         stats["failedSteps"] = ["documents", "dart_documents", "repair"]
         stats["embed"], stats["documentList"] = None, []
-        return _tally(stats, raw_dir)
+        return
     begin_embed_route()
-    _documents(stats, out, raw_dir, data_dir, chroma, corps)
+    with _timed(timings, "documents"):
+        _documents(stats, out, raw_dir, data_dir, chroma, corps)
     try:
-        repair.sync_statements(raw_dir, out)
-        key = ir_documents._env("OPENAI_API_KEY")
-        stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(key) if key else None,
-                                     ir_documents._vision(), log=log.info)
-        stats["statements"] = repair.sync_statements(raw_dir, out)
+        with _timed(timings, "repair"):
+            repair.sync_statements(raw_dir, out)
+            key = ir_documents._env("OPENAI_API_KEY")
+            stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(key) if key else None,
+                                         ir_documents._vision(), log=log.info)
+            stats["statements"] = repair.sync_statements(raw_dir, out)
         log.info("대체 루프: %s", stats["repair"])
         if any(stats["repair"].get(k) for k in ("llm_parsed", "raw_only", "notes", "decided")):
-            stats["prelim"] = _prelim(out, raw_dir, corps)
-            _documents(stats, out, raw_dir, data_dir, chroma, corps, again=True)
+            with _timed(timings, "prelim_again"):
+                stats["prelim"] = _prelim(out, raw_dir, corps)
+            with _timed(timings, "documents_again"):
+                _documents(stats, out, raw_dir, data_dir, chroma, corps, again=True)
     except Exception as e:
         log.exception("대체 루프 실패")
         stats["repair"] = {"error": type(e).__name__}
     items = [i for k in ("documents", "dart_documents") for i in (stats.get(k) or {}).pop("items", [])]
     try:
-        stats["doc_tables"] = doc_tables.write(out, data_dir / "documents", items)
+        with _timed(timings, "doc_tables"):
+            stats["doc_tables"] = doc_tables.write(out, data_dir / "documents", items)
         log.info("원문 표 적재: %s", stats["doc_tables"])
     except Exception as e:
         log.exception("원문 표 적재 실패")
@@ -67,7 +158,8 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
             if i.get("docJson"):
                 i.update(ready=False, reason=f"doc_tables_failed:{type(e).__name__}")
     try:
-        stats["prelim_documents"] = _prelim_documents(raw_dir, data_dir / "documents", chroma, corps)
+        with _timed(timings, "prelim_documents"):
+            stats["prelim_documents"] = _prelim_documents(raw_dir, data_dir / "documents", chroma, corps)
         items += stats["prelim_documents"].pop("items", [])
     except Exception as e:
         log.exception("읽지 못한 잠정실적 글 적재 실패")
@@ -78,7 +170,6 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     stats["embedRoute"] = embed_route_report()
     log.info("임베딩 장치: %s", stats["embedRoute"])
     stats["documentList"] = items
-    return _tally(stats, raw_dir)
 
 
 def _tally(stats: dict, raw_dir: Path) -> dict:

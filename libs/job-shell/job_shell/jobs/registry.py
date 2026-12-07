@@ -4,8 +4,8 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_uploader
-from job_shell.jobs.fake_analysis import fake_analysis_result, fake_prediction_result
+from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_downloader, make_s3_uploader
+from job_shell.jobs.fake_analysis import fake_analysis_result, fake_card_plan_result, fake_prediction_result
 from job_shell.jobs.files import FileSource, LocalFileSource, S3FileSource, with_staged_file
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
@@ -64,9 +64,10 @@ def build_fake_registry(mode: str, delay_seconds: float) -> PipelineRegistry:
     registry = PipelineRegistry()
     for job_type in JobType:
         registry.register(job_type, make_fake_pipeline(mode, delay_seconds))
-    # 검토·질문 생성은 research가 근거 확인·저장·조회를 이어 볼 수 있게 계약 모양으로 돌려준다(#218, #219)
+    # 검토·질문 생성·카드 구성은 research가 근거 확인·저장·조회를 이어 볼 수 있게 계약 모양으로 돌려준다(#218, #219, #527)
     registry.register(JobType.ANALYSIS, make_fake_pipeline(mode, delay_seconds, fake_analysis_result))
     registry.register(JobType.PREDICTION, make_fake_pipeline(mode, delay_seconds, fake_prediction_result))
+    registry.register(JobType.CARD_PLAN, make_fake_pipeline(mode, delay_seconds, fake_card_plan_result))
     registry.register(JobType.DATA_SYNC, _fake_data_sync)
     return registry
 
@@ -133,13 +134,16 @@ def attach_data_sync(registry: PipelineRegistry, settings: "Settings") -> None:
     """
     if not settings.datasync_data_dir:
         return
-    upload = None
+    upload = download = None
     if settings.s3_bucket:
         import boto3
 
-        upload = make_s3_uploader(boto3.client("s3", region_name=settings.aws_region), settings.s3_bucket)
+        client = boto3.client("s3", region_name=settings.aws_region)
+        upload = make_s3_uploader(client, settings.s3_bucket)
+        download = make_s3_downloader(client, settings.s3_bucket)  # 건너뛰기에서 지난 판을 받는다(#487)
     registry.register(JobType.DATA_SYNC, make_data_sync_pipeline(settings.datasync_data_dir, upload=upload,
-                                                                 duckdb_dir=settings.datasync_duckdb_dir))
+                                                                 duckdb_dir=settings.datasync_duckdb_dir,
+                                                                 download=download))
 
 
 def build_registry(settings: "Settings") -> PipelineRegistry:

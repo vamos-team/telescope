@@ -12,6 +12,7 @@ import org.mockito.Mockito;
 import org.springframework.data.domain.Limit;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +31,8 @@ import static org.mockito.Mockito.when;
 class UserServiceTest {
 
     UserRepository userRepository = Mockito.mock(UserRepository.class);
-    UserService userService = new UserService(userRepository);
+    RefreshTokenService refreshTokenService = Mockito.mock(RefreshTokenService.class);
+    UserService userService = new UserService(userRepository, Clock.systemUTC(), refreshTokenService);
 
     @Test
     void 본인_정보를_돌려준다() {

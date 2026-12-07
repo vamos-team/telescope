@@ -1,6 +1,6 @@
 // 서버 분석(#218 · #219)을 분석 화면의 세션 모양으로 바꾼다(#220). 목록 · 단건 응답만으로 만들 수 없는 값(캔버스 서명, 업데이트 묶음)은
 // 이 브라우저에서 만든 세션이 있으면 그 값을 쓴다
-import { normalizePredictionResult, type Review, type Session } from "../local/ai";
+import { normalizeEvaluation, normalizePredictionResult, type Review, type Session } from "../local/ai";
 import type { ServerAnalysis } from "./http";
 
 export interface ServerSessionContext {
@@ -75,6 +75,7 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
   return {
     id: "a" + String(d.id),
     serverId: String(d.id),
+    asOfDate: d.asOfDate,
     base: local?.base,
     at: d.createdAt,
     sig: local?.sig ?? (sameCanvas ? ctx.sig : `server:${d.canvasLastSeq}`),
@@ -84,7 +85,7 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
     report: parsed?.report,
     questions: parsed ? parsed.questions : null,
     assume: parsed?.assumptions ?? local?.assume ?? [],
-    eval: d.evaluation ?? local?.eval ?? null,
+    eval: normalizeEvaluation(d.evaluation) ?? local?.eval ?? null,
     missingInputs: d.missingInputs ?? undefined,
     by: ctx.creator,
     userInput: d.userInput?.trim() || undefined,
@@ -95,14 +96,19 @@ export function serverSession(d: ServerAnalysis, ctx: ServerSessionContext): Ses
  * 서버에서 읽은 세션과 지금 화면의 세션을 합친다. 목록을 읽는 동안 화면에서 일어난 일을 잃지 않으려는 것이다.
  * - 읽는 동안 새로 만든 세션(읽기 시작할 때 없던 것)이 서버 목록에 없으면 앞에 남긴다
  * - 같은 세션인데 화면에는 질문이 붙어 있고 서버 결과에는 없으면(읽는 동안 질문하기를 마침) 화면의 질문을 쓴다
+ * - 화면의 평가가 서버 결과의 평가보다 새로우면(읽는 동안 평가하기를 마침) 화면의 평가를 쓴다
  */
 export function mergeSessions(loaded: Session[], current: Session[], idsAtStart: ReadonlySet<string>): Session[] {
   const byId = new Map(current.map((s) => [s.id, s]));
   const merged = loaded.map((s) => {
     const now = byId.get(s.id);
-    return now?.questions && !s.questions
+    const withQuestions = now?.questions && !s.questions
       ? { ...s, questions: now.questions, report: now.report, assume: now.assume, missingInputs: now.missingInputs }
       : s;
+    // 읽는 동안 평가를 마쳤으면(서버 결과가 평가 전이거나 더 오래됨) 화면의 평가를 쓴다
+    return now?.eval?.evaluatedAt && (!s.eval?.evaluatedAt || Date.parse(s.eval.evaluatedAt) < Date.parse(now.eval.evaluatedAt))
+      ? { ...withQuestions, eval: now.eval }
+      : withQuestions;
   });
   const loadedIds = new Set(loaded.map((s) => s.id));
   const added = current.filter((s) => !idsAtStart.has(s.id) && !loadedIds.has(s.id));

@@ -7,7 +7,8 @@ from job_shell.jobs.registry import PipelineRegistry
 
 from analysis import register as reg
 
-ENV = {"RETRIEVAL_SERVICE_BASE_URL": "http://retrieval:8000", "INTERNAL_API_KEY": "k", "OPENAI_API_KEY": "sk-test"}
+ENV = {"RETRIEVAL_SERVICE_BASE_URL": "http://retrieval:8000", "INTERNAL_API_KEY": "k", "OPENAI_API_KEY": "sk-test",
+       "MODEL_SERVER_URL": "http://model-server:8000"}
 KNOBS = ("ANALYSIS_LLM_MODEL", "PREDICTION_LLM_MODEL", "ANALYSIS_LLM_TIMEOUT_SECONDS", "ANALYSIS_DEADLINE_SECONDS",
          "ANALYSIS_MAX_CONCURRENCY", "ANALYSIS_TIMEOUT_SECONDS")
 
@@ -28,7 +29,16 @@ def test_register_attaches_analysis_only(env):
     assert not registry.supports(JobType.PREDICTION)
 
 
-@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "RETRIEVAL_SERVICE_BASE_URL"])
+def test_register_uses_given_embedder_for_search(env, monkeypatch):
+    """질문 생성의 임베더를 넘기면 검색이 그 인스턴스를 쓴다. 등록할 때 모델을 올리지 않는다."""
+    seen = {}
+    monkeypatch.setattr(reg, "document_search", lambda client, embedder: seen.setdefault("embedder", embedder))
+    shared = object()
+    reg.register(PipelineRegistry(), shared)
+    assert seen["embedder"] is shared
+
+
+@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "RETRIEVAL_SERVICE_BASE_URL", "MODEL_SERVER_URL"])
 def test_missing_setting_fails_at_startup(env, missing):
     env.delenv(missing)
     with pytest.raises((ValueError, RuntimeError)):

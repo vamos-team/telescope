@@ -23,6 +23,14 @@ public enum ErrorCode {
     LOGIN_LOCKED(HttpStatus.TOO_MANY_REQUESTS, "A006", "로그인을 여러 번 실패해 잠시 잠겼습니다. 잠시 후 다시 시도해 주세요."),
     // 가입은 했지만 관리자 승인 전(#228). 비밀번호가 맞을 때만 이 코드로 알린다
     ACCOUNT_PENDING_APPROVAL(HttpStatus.FORBIDDEN, "A007", "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다."),
+    // 관리자가 가입을 거절함(#515). 비밀번호가 맞을 때만 알린다. 같은 사번으로 다시 가입 신청할 수 있다
+    ACCOUNT_REJECTED(HttpStatus.FORBIDDEN, "A008", "가입이 거절되었습니다. 같은 사번으로 다시 가입 신청할 수 있습니다."),
+    // 관리자가 내보낸(강퇴) 계정(#515). 비밀번호가 맞을 때만 알린다. 같은 사번으로 다시 가입 신청할 수 있다
+    ACCOUNT_REMOVED(HttpStatus.FORBIDDEN, "A009", "이용이 중지된 계정입니다. 같은 사번으로 다시 가입 신청할 수 있습니다."),
+    // 회원 상태 때문에 거절·강퇴할 수 없음(#515). 예: 승인된 회원을 거절, 관리자·본인을 강퇴
+    MEMBER_STATUS_CONFLICT(HttpStatus.CONFLICT, "A010", "지금 회원 상태에서는 할 수 없습니다."),
+    /** 리프레시 토큰이 없거나 만료 · 폐기됨(#541). 비밀번호로 다시 로그인해야 한다 */
+    REFRESH_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "A011", "로그인이 만료되었습니다. 다시 로그인해 주세요."),
     CANVAS_ACCESS_DENIED(HttpStatus.FORBIDDEN, "K001", "이 캔버스를 볼 권한이 없습니다."),
     CANVAS_EDIT_DENIED(HttpStatus.FORBIDDEN, "K002", "이 캔버스를 수정할 권한이 없습니다."),
     CANVAS_TEXT_CONFLICT(HttpStatus.CONFLICT, "K003", "다른 사람이 먼저 글을 고쳤습니다."),
@@ -31,6 +39,8 @@ public enum ErrorCode {
     DOCUMENT_UPLOAD_REJECTED(HttpStatus.BAD_REQUEST, "D001", "올릴 수 없는 파일입니다."),
     FILING_TABLE_GONE(HttpStatus.GONE, "F001", "정정공시로 대체된 표입니다."),
     FINANCIAL_DATA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "F002", "재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    // 분석 당시 차트(#482). 분석에 판이 없거나 그 판 파일이 지워져 다시 시도해도 열 수 없다(일시 장애 F002와 구분)
+    ANALYSIS_FINANCIAL_DATA_GONE(HttpStatus.GONE, "F003", "분석 당시 재무 자료를 볼 수 없습니다."),
     // 질문 생성(#219). 근거가 충분한 주장만 넘기므로 하나도 없으면 시작하지 않는다(전체 결과로 되돌리지 않음, A10)
     PREDICTION_NO_SUPPORTED_CLAIM(HttpStatus.CONFLICT, "P001", "근거가 충분한 주장이 없습니다."),
     PREDICTION_ANALYSIS_NOT_DONE(HttpStatus.CONFLICT, "P002", "검토가 아직 끝나지 않았습니다."),

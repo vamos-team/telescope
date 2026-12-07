@@ -33,7 +33,7 @@ async function submit() {
   if (busy.value) return;
   if (!id.value.trim() || !pw.value) { err.value = "사번과 비밀번호를 입력하세요"; return; }
   const n = ++attempt;
-  busy.value = true; notice.value = "";
+  busy.value = true; notice.value = ""; cv.authNotice = "";
   try { await cv.signIn(id.value, pw.value); }
   catch (e) { if (n === attempt) err.value = authErrorMessage(e); }
   finally { if (n === attempt) busy.value = false; }
@@ -71,11 +71,13 @@ async function submit() {
         <h2>로그인</h2>
         <p class="auth-sub">사번과 비밀번호를 입력하세요</p>
         <p v-if="notice" class="auth-ok" role="status">{{ notice }}</p>
+        <!-- 사용 중 강퇴되어 로그아웃된 경우의 안내(#517) -->
+        <p v-if="cv.authNotice && !err" class="auth-err" role="alert">{{ cv.authNotice }}</p>
         <label>사번<input v-model="id" autocomplete="username" placeholder="예: 1001" @input="err = ''" /></label>
         <label>비밀번호<input v-model="pw" type="password" autocomplete="current-password" placeholder="비밀번호" @input="err = ''" /></label>
         <p v-if="err" class="auth-err" role="alert">{{ err }}</p>
         <button class="auth-submit" :disabled="busy">{{ busy ? "로그인 중…" : "로그인" }}</button>
-        <p v-if="SIGNUP_OPEN" class="auth-switch">계정이 없으신가요? <button type="button" @click="view = 'signup'; err = ''; notice = ''">회원가입</button></p>
+        <p v-if="SIGNUP_OPEN" class="auth-switch">계정이 없으신가요? <button type="button" @click="view = 'signup'; err = ''; notice = ''; cv.authNotice = ''">회원가입</button></p>
       </form>
       <SignupForm v-else @back="view = 'login'" @done="signedUp" />
     </section>

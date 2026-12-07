@@ -70,7 +70,7 @@ import { quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { loadPanelSpecs } from "./local/dashboard";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
@@ -305,6 +305,7 @@ export function defaultDocQuarter(qs: string[], pageQuarter?: string): string | 
 export const SOURCE_TEXT_KINDS: Doc["kind"][] = ["dart", "ir", "prelim"];
 const unitLists = new Map<string, Promise<DocUnit[]>>();
 const unitTexts = new Map<string, Promise<DocUnitText>>();
+const docTables = new Map<string, Promise<ServerDocumentTable>>();
 // 원문 API가 아직 없거나(404 · 405 · 501) 문서 JSON이 없으면 빈 목록 → 카드는 요약이 있으면 요약, 없으면 "…"
 const noUnits = (err: unknown) => err instanceof SyncError && [404, 405, 501].includes(err.status);
 function docUnits(d: Doc): Promise<DocUnit[]> {
@@ -325,6 +326,15 @@ function docUnitText(d: Doc, unitId: string): Promise<DocUnitText> {
   if (!req) {
     req = getDocUnit(d.id, unitId).catch((err) => { unitTexts.delete(k); throw err; });
     unitTexts.set(k, req);
+  }
+  return req;
+}
+function documentTable(tableId: string): Promise<ServerDocumentTable> {
+  if (FILING_SYNC_MODE !== "server") return Promise.reject(new SyncError(404, "C002", null, "로컬 모드에서는 원문 표를 지원하지 않습니다."));
+  let req = docTables.get(tableId);
+  if (!req) {
+    req = fetchDocumentTable(tableId).catch((err) => { docTables.delete(tableId); throw err; });
+    docTables.set(tableId, req);
   }
   return req;
 }
@@ -378,6 +388,7 @@ export const api = {
   registerDoc: local.registerDoc,
   docUnits,
   docUnitText,
+  documentTable,
   // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
   // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
   searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")

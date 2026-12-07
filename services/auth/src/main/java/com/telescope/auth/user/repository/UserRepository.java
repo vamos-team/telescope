@@ -3,7 +3,9 @@ package com.telescope.auth.user.repository;
 import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserStatus;
 import org.springframework.data.domain.Limit;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -14,6 +16,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     /** 로그인할 때 사번으로 사용자를 찾는다. */
     Optional<User> findByEmployeeNo(String employeeNo);
+
+    /**
+     * 회원 행을 잠그고 읽는다. 트랜잭션 안에서 호출해야 한다.
+     * 토큰 발급과 강퇴를 한 줄로 세워, 강퇴 중에 발급된 리프레시 토큰이 강퇴를 피해 남지 않게 한다(#541).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    Optional<User> findByIdForUpdate(@Param("id") Long id);
 
     /** 사용자를 만들기 전에 사번이 이미 있는지 확인한다. */
     boolean existsByEmployeeNo(String employeeNo);

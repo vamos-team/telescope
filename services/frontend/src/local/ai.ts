@@ -21,12 +21,25 @@ export interface Claim { id: string; text: string; from: string; source: string;
 export interface Finding { cardId: string; level: "bad" | "warn"; text: string; ref: string }
 export interface InsightItem { id: string; title: string; facts: { text: string; cite?: string }[]; ai: string; news: string[] }
 export interface Review { memos: MemoLine[]; claims: Claim[]; overall: { verdict: Verdict; text: string }; findings: Finding[]; insights: InsightItem[]; note: string }
-export type Evaluation = ReturnType<typeof evaluate>;
+// 예측 평가 결과. 서버 평가(docs/ai/agent-evaluation.md 5장)와 로컬 데모가 같은 모양을 쓴다
+export interface EvalReport { id: string; broker: string; publishedDate: string; title: string; url: string;
+  nid?: string; cite?: string; targetPrice?: number | null; opinion?: string | null; excerpt?: string; hasPdf?: boolean }
+export interface EvalIssue { id: string; title: string; reports: string[]; cites?: string[] }
+export interface EvalMatch { questionId: string; question: string; issueId: string | null; verdict: "hit" | "off"; reason: string }
+export interface EvalMissed { issueId: string; kind: "no_evidence" | "not_asked"; claims: string[]; reason: string }
+export interface EvalCheck { tag: string; name: string; period: string; value: number; actual: number; diff: number; ok: boolean;
+  assumptionId?: string; actualPeriod?: string; unit?: string; cite?: string; actualCite?: string }
+export interface Evaluation {
+  target: { label: string; quarter?: string; company?: string; from?: string; to?: string; asOfDate?: string };
+  issueBasis: "report" | "self" | null; summary: string;
+  reports: EvalReport[]; issues: EvalIssue[]; matches: EvalMatch[]; missed: EvalMissed[]; checks: EvalCheck[];
+  precision: number | null; recall: number | null; warnings: string[]; evaluatedAt?: string;
+}
 // 분석 세션: 분석하기를 누를 때마다 하나씩 쌓임. 평가는 다음 분기 자료가 들어온 뒤 붙음
 // base: 업데이트로 만든 버전이면 처음 세션의 ID (같은 세션의 버전끼리 묶음). 결과는 고치지 않고 버전으로 쌓는다
 // by: 분석을 만든 사람(서버 모드, 캔버스 권한자 모두 보므로 표시). 브라우저에서 만든 세션은 없음
 // userInput: 이번 실행의 검토 기준(서버 분석 모드, #220). 비웠거나 로컬 목업이면 없음
-export interface Session { id: string; serverId?: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review;
+export interface Session { id: string; serverId?: string; asOfDate?: string; base?: string; at: string; sig: string; cards: number; quarter: string; review: Review;
   report?: AnalystReport; questions: Question[] | null; assume: Assumption[]; eval: Evaluation | null; missingInputs?: string[]; by?: string; userInput?: string }
 
 const DEMO_QUARTER = quarterIndex("1Q26");
@@ -367,18 +380,78 @@ export function assumptions(a: Analysis, ev: Evidence[]): Assumption[] {
   });
 }
 
-// 다음 분기 평가: 질문은 리포트 쟁점과 같은 주제면 적중, 가정은 실제 실적과 차이율로 판정
-export function evaluate(a: Analysis, qs: Question[], assume: Assumption[]) {
-  const nq = a.next_quarter, issueTopics = new Set(nq.issues.map((i) => i.topic)), qTopics = new Set(qs.map((q) => q.topic));
-  const hit = qs.filter((q) => issueTopics.has(q.topic)), off = qs.filter((q) => !issueTopics.has(q.topic));
-  const missed = nq.issues.filter((i) => !qTopics.has(i.topic));
-  const pct = (x: number, n: number) => (n ? Math.round((x / n) * 100) : 0);
-  const checks = assume.filter((x) => nq.actuals[x.tag] != null).map((x) => {
-    const actual = nq.actuals[x.tag], diff = ((x.value - actual) / actual) * 100;
-    return { ...x, actual, diff, ok: Math.abs(diff) <= 5 };
+// 다음 분기 평가(데모): 질문은 리포트 쟁점과 같은 주제면 적중, 가정은 실제 실적과 차이율로 판정. 결과 모양은 서버 평가와 같다
+export function evaluate(a: Analysis, qs: Question[], assume: Assumption[]): Evaluation {
+  const nq = a.next_quarter, qTopics = new Set(qs.map((q) => q.topic));
+  const reports: EvalReport[] = nq.issues.map((x, k) => ({ id: `r${k + 1}`, broker: x.publisher, publishedDate: nq.date, title: x.title, url: x.url }));
+  const issues: EvalIssue[] = nq.issues.map((x, k) => ({ id: x.id, title: x.title, reports: [`r${k + 1}`] }));
+  const matches: EvalMatch[] = qs.map((q, k) => {
+    const hit = nq.issues.find((x) => x.topic === q.topic);
+    return { questionId: `q${k + 1}`, question: q.q, issueId: hit?.id ?? null, verdict: hit ? "hit" : "off", reason: "" };
   });
-  return { hit: hit.map((q) => ({ q, issue: nq.issues.find((i) => i.topic === q.topic)! })), off, missed, checks,
-    precision: pct(hit.length, qs.length), recall: pct(nq.issues.length - missed.length, nq.issues.length) };
+  const missed: EvalMissed[] = nq.issues.filter((x) => !qTopics.has(x.topic))
+    .map((x) => ({ issueId: x.id, kind: "no_evidence", claims: [], reason: "캔버스에 관련 근거가 없음" }));
+  const pct = (x: number, n: number) => (n ? Math.round((x / n) * 100) : null);
+  const checks: EvalCheck[] = assume.filter((x) => nq.actuals[x.tag] != null).map((x) => {
+    const actual = nq.actuals[x.tag], diff = ((x.value - actual) / actual) * 100;
+    return { tag: x.tag, name: x.name, period: x.period, value: x.value, cite: x.cite, actual, diff, ok: Math.abs(diff) <= 5 };
+  });
+  const hits = matches.filter((m) => m.verdict === "hit").length;
+  return { target: { label: nq.label, company: nq.company }, issueBasis: "report", summary: "", reports, issues, matches, missed, checks,
+    precision: pct(hits, qs.length), recall: pct(nq.issues.length - missed.length, nq.issues.length), warnings: [] };
+}
+
+const str = (x: unknown) => (typeof x === "string" ? x : x == null ? "" : String(x));
+const arr = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter((y) => y && typeof y === "object") : []);
+const numOrNull = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+
+/** 서버·저장소의 평가 결과를 화면 모양으로 맞춘다. 질문별 판정(matches)이 없는 예전 모양이면 평가 전으로 본다. */
+export function normalizeEvaluation(raw: unknown): Evaluation | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.matches)) return null;
+  const t = (r.target && typeof r.target === "object" ? r.target : {}) as Record<string, unknown>;
+  const meta = (r.meta && typeof r.meta === "object" ? r.meta : {}) as Record<string, unknown>;
+  const basis = r.issueBasis === "report" || r.issueBasis === "self" ? r.issueBasis : null;
+  return {
+    target: { label: str(t.label), quarter: str(t.quarter) || undefined, company: str(t.company) || undefined,
+      from: str(t.from) || undefined, to: str(t.to) || undefined, asOfDate: str(t.asOfDate) || undefined },
+    issueBasis: basis, summary: str(r.summary),
+    reports: arr(r.reports).map((x) => ({ id: str(x.id), broker: str(x.broker) || "증권사 미상", publishedDate: str(x.publishedDate),
+      title: str(x.title), url: str(x.url), nid: str(x.nid) || undefined, cite: str(x.cite) || undefined,
+      targetPrice: numOrNull(x.targetPrice), opinion: str(x.opinion) || null, excerpt: str(x.excerpt) || undefined, hasPdf: x.hasPdf === true })),
+    issues: arr(r.issues).map((x) => ({ id: str(x.id), title: str(x.title), reports: Array.isArray(x.reports) ? x.reports.map(str) : [],
+      cites: Array.isArray(x.cites) ? x.cites.map(str) : undefined })),
+    matches: arr(r.matches).map((x) => ({ questionId: str(x.questionId), question: str(x.question), issueId: str(x.issueId) || null,
+      verdict: x.verdict === "hit" && x.issueId ? "hit" : "off", reason: str(x.reason) })),
+    missed: arr(r.missed).map((x) => ({ issueId: str(x.issueId), kind: x.kind === "not_asked" ? "not_asked" : "no_evidence",
+      claims: Array.isArray(x.claims) ? x.claims.map(str) : [], reason: str(x.reason) })),
+    checks: arr(r.checks).flatMap((x) => {
+      const value = numOrNull(x.value), actual = numOrNull(x.actual), diff = numOrNull(x.diff);
+      return value == null || actual == null || diff == null ? [] : [{ tag: str(x.tag), name: str(x.name) || str(x.tag), period: str(x.period),
+        value, actual, diff, ok: x.ok === true, assumptionId: str(x.assumptionId) || undefined, actualPeriod: str(x.actualPeriod) || undefined,
+        unit: str(x.unit) || undefined, cite: str(x.cite) || undefined, actualCite: str(x.actualCite) || undefined }];
+    }),
+    precision: numOrNull(r.precision), recall: numOrNull(r.recall), evaluatedAt: str(r.evaluatedAt) || undefined,
+    warnings: Array.isArray(r.warnings) ? r.warnings.map(str) : Array.isArray(meta.warnings) ? meta.warnings.map(str) : [],
+  };
+}
+
+export const MISSED_KIND: Record<EvalMissed["kind"], string> = { no_evidence: "캔버스에 관련 근거가 없음", not_asked: "근거는 있었지만 질문하지 않음" };
+
+/** 평가 총평. 서버가 준 문장이 없으면 판정 수로 만든다. */
+export function evalSummary(e: Evaluation): string {
+  if (e.summary.trim()) return e.summary.trim();
+  if (!e.issueBasis) return "평가 기간에 발행된 애널리스트 리포트가 없어 질문 대조를 하지 않았어요.";
+  const hits = e.matches.filter((m) => m.verdict === "hit").length;
+  return `예상 질문 ${e.matches.length}개 중 ${hits}개를 맞혔고 ${e.matches.length - hits}개는 리포트에서 다루지 않았어요. `
+    + `리포트 쟁점 ${e.issues.length}개 중 ${e.missed.length}개는 예측하지 못했어요.`;
+}
+
+/** 쟁점의 출처 리포트들("증권사 · 발행일"). */
+export function issueReports(e: Evaluation, issueId: string | null): EvalReport[] {
+  const issue = e.issues.find((x) => x.id === issueId);
+  return issue ? issue.reports.flatMap((id) => e.reports.filter((r) => r.id === id)) : [];
 }
 
 // ponytail: 판정 규칙 확인용 자체 점검. 브라우저 콘솔에서 window.__aiSelfCheck() 로 실행
@@ -386,7 +459,7 @@ export function selfCheck(a: Analysis) {
   const ev: Evidence[] = [{ tag: "da", company: a.focus, label: "감가상각비", value: 590.7, unit: "십억원", period: "1Q26", cite: "x#r5c1", card_id: "c1", source: "공시" }];
   const qs = questions(a, ev), as = assumptions(a, ev), r = evaluate(a, qs, as);
   console.assert(qs.length === 1 && qs[0].topic === "da_trend", "질문: da 태그는 da_trend 하나");
-  console.assert(r.precision === 0 && r.recall === 0, "평가: da_trend는 2Q 쟁점에 없음");
+  console.assert(r.precision === 0 && (r.recall ?? 0) === 0, "평가: da_trend는 2Q 쟁점에 없음");
   console.assert(as.length === 1 && r.checks.length === (a.next_quarter.actuals.da != null ? 1 : 0), "가정: da 하나");
   console.assert(assumptions(a, [{ ...ev[0], edited: true }]).length === 0, "가정: 사용자 수정값 제외");
   console.assert(assumptions(a, [{ ...ev[0], period: "1Q25" }]).length === 0, "가정: 기준 분기 열만");
@@ -450,11 +523,14 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
     `- 미리 준비할 근거: ${q.cite.map(formatCiteBracket).join(" ") || "캔버스에 없음"}`, ""]) : ["질문을 만들 근거가 없습니다.", ""]));
   const missing = formatMissingInputs(s.missingInputs);
   if (missing) L.push(`> 참고: ${missing} 자료는 이번 분석에 반영되지 않았습니다.`, "");
-  if (s.eval) {
-    const e = s.eval;
-    L.push("## 3. 평가", "", `정밀도 ${e.precision}% · 재현율 ${e.recall}%`, "",
-      ...e.hit.map((h) => `- 맞힘: ${h.q.q} → ${h.issue.title} (${h.issue.publisher})`), ...e.off.map((q) => `- 빗나감: ${q.q}`),
-      ...e.missed.map((m) => `- 놓친 쟁점: ${m.title} (${m.publisher})`),
+  const e = normalizeEvaluation(s.eval);
+  if (e) {
+    const src = (id: string | null) => issueReports(e, id).map((r) => `${r.broker} ${r.publishedDate}`).join(", ");
+    const title = (id: string | null) => e.issues.find((x) => x.id === id)?.title ?? "";
+    L.push("## 3. 평가", "", evalSummary(e), "");
+    if (e.precision != null || e.recall != null) L.push(`정밀도 ${e.precision ?? "—"}% · 재현율 ${e.recall ?? "—"}%`, "");
+    L.push(...e.matches.map((m) => m.verdict === "hit" ? `- 맞힘: ${m.question} → ${title(m.issueId)} (${src(m.issueId)})` : `- 빗나감: ${m.question}`),
+      ...e.missed.map((m) => `- 놓친 쟁점: ${title(m.issueId)} (${src(m.issueId)}) — ${m.reason || MISSED_KIND[m.kind]}`),
       ...e.checks.map((c) => `- 가정 ${c.name}: ${c.value} → 실적 ${c.actual} (${c.diff > 0 ? "+" : ""}${c.diff.toFixed(1)}%, ${c.ok ? "유지" : "재검토"})`), "");
   }
   return L.join("\n");

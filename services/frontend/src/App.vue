@@ -5,9 +5,12 @@ import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
-import AnalysisView from "./components/AnalysisView.vue";
+import AnalysisView, { type CiteContext } from "./components/AnalysisView.vue";
 import AnalyzeCriteria from "./components/AnalyzeCriteria.vue";
+import DashPreviewDialog, { type DashPreviewTarget } from "./components/DashPreviewDialog.vue";
 import SourceOverlay from "./components/SourceOverlay.vue";
+import DocOverlay from "./components/DocOverlay.vue";
+import { parseDocCite } from "./components/docReport";
 import TableNode from "./components/nodes/TableNode.vue";
 import CompareNode from "./components/nodes/CompareNode.vue";
 import DocNode from "./components/nodes/DocNode.vue";
@@ -22,12 +25,18 @@ import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
+import NoticeBanner from "./components/NoticeBanner.vue";
+import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
+import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
+import { promptLayoutErrorMessage, type Job } from "./sync/http";
+import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
-import { dashCiteCell, matchDashEvidencePair } from "./local/dashboard";
+import { useServerSpecs } from "./local/chartSpec";
+import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
 import { parse, sync, type Route } from "./router";
 
 const cv = useCanvas();
@@ -293,16 +302,71 @@ function onAnalyzeClick() {
 }
 function onCriteria(text: string) { critAt.value = null; if (anReady.value) analyze(text); }
 
-// 근거 ID → 캔버스 화면으로 바꾸고 카드로 이동 · 강조. [셀ID] = 표ID#r행c열, [doc:ID#f번호], [dash:패널#행@열]
-function focusCite(raw: string) {
+const dashPreview = ref<DashPreviewTarget | null>(null);
+const dashPreviewLiveCardId = computed(() =>
+  dashPreview.value ? (cv.cards.find((x) => x.kind === "dash" && x.panel === dashPreview.value!.panel)?.id ?? null) : null,
+);
+watch(() => cv.canvasId, () => {
+  dashPreview.value = null;
+  clearTimeout(docHlTimer);
+  cv.openDocReport(null);
+  cv.setDocHighlight(null);
+});
+
+// 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조(#494, #524)
+let docHlTimer = 0;
+let docHlSeq = 0;
+watch(() => cv.docHighlight, (hl) => {
+  clearTimeout(docHlTimer);
+  if (!hl) return;
+  const seq = ++docHlSeq;
+  // 단위 로딩 완료(ready) 시점부터 4.5초 강조. 로딩 중(ready === false)엔 안전망 20초 뒤 해제
+  const ms = hl.ready === false ? 20_000 : 4500;
+  docHlTimer = window.setTimeout(() => { if (seq === docHlSeq) cv.setDocHighlight(null); }, ms);
+});
+function focusCite(raw: string, ctx?: CiteContext) {
   const c = stripCiteBrackets(raw);
+  if (c.startsWith("dash:")) {
+    const parsed = parseDashCite(c);
+    if (parsed) {
+      // 공시=서버, 분석=로컬 조합에서는 분석 스냅샷(analysisId)이 없으므로 기존 캔버스 카드 이동을 유지한다
+      if (useServerSpecs() && ctx?.analysisId == null) {
+        const liveId = cv.cards.find((x) => x.kind === "dash" && x.panel === parsed.panel)?.id;
+        if (liveId) { focusCard(liveId); return; }
+      }
+      dashPreview.value = {
+        cite: raw,
+        panel: parsed.panel,
+        series: parsed.row,
+        period: parsed.period,
+        analysisId: ctx?.analysisId ?? null,
+        asOfDate: ctx?.asOfDate ?? null,
+        quarter: ctx?.quarter ?? null,
+      };
+    }
+    return;
+  }
   let id: string | undefined;
-  // 대시보드 인용은 @{기간 라벨}로 칸을 찾는다(dashCiteCell). 카드 이동은 패널 단위라 칸을 못 찾거나 예전 숫자 인용이어도 패널을 연다
-  if (c.startsWith("dash:")) { const panel = dashCiteCell(c)?.panel ?? c.slice(5).split("#")[0]; id = cv.cards.find((x) => x.kind === "dash" && x.panel === panel)?.id; }
-  else if (c.startsWith("doc:")) { const doc = c.slice(4).split("#")[0]; id = cv.cards.find((x) => x.kind === "doc" && x.docId === doc)?.id; }
+  const parsedDoc = parseDocCite(c);
+  if (parsedDoc) { id = cv.cards.find((x) => x.kind === "doc" && x.docId === parsedDoc.docId)?.id; }
   else { const [tid, cell] = c.split("#"), r = +(cell?.match(/r(\d+)/)?.[1] ?? -1);
     id = (cv.cards.find((x) => x.kind === "table" && x.tableId === tid && x.rows.includes(r)) ?? cv.cards.find((x) => x.kind === "table" && x.tableId === tid))?.id; }
-  if (id) focusCard(id);
+  if (id) {
+    focusCard(id);
+    if (parsedDoc && (parsedDoc.figureIdx !== undefined || parsedDoc.unitId)) {
+      cv.setDocHighlight({
+        cardId: id,
+        figureIdx: parsedDoc.figureIdx,
+        unitId: parsedDoc.unitId,
+        ready: !parsedDoc.unitId,
+        token: ++docHlSeq,
+      });
+    }
+  }
+}
+function jumpFromDashPreview(cardId: string) {
+  dashPreview.value = null;
+  focusCard(cardId);
 }
 function focusCard(id: string) {
   stopFollowingByUser();
@@ -313,163 +377,263 @@ function focusCard(id: string) {
 }
 
 // 자동 배치: 연결된 묶음 안에서는 왼쪽→오른쪽(근거 오른쪽 맞춤 · 파생 세로 가운데, 곡선도 카드와 겹치지 않도록 열 간격·긴 선 회피 확보), 서로 연결되지 않은 묶음·독립 카드는 가로로 나란히 배치
-const GAP = 60;
-const COL_GAP = 160;
+function nodeSize(id: string, kind?: string) {
+  const d = flow.findNode(id)?.dimensions;
+  const fb = defaultCardSize(kind);
+  return { width: d && d.width > 0 ? d.width : fb.width, height: d && d.height > 0 ? d.height : fb.height };
+}
 function arrange() {
   stopFollowingByUser();
   const cardById = new Map(cv.cards.map((c) => [c.id, c]));
-  const size = (id: string) => {
-    const d = flow.findNode(id)?.dimensions;
-    const k = cardById.get(id)?.kind;
-    const fw = k === "dash" ? 640 : k === "compare" || k === "chart" ? 460 : k === "memo" ? 280 : 420;
-    const fh = k === "dash" ? 360 : k === "memo" ? 180 : 300;
-    return { width: d && d.width > 0 ? d.width : fw, height: d && d.height > 0 ? d.height : fh };
-  };
-  const cardIds = new Set(cv.cards.map((c) => c.id));
-  const incoming = new Map<string, string[]>();
-  const outgoing = new Map<string, string[]>();
-  const addEdge = (u: string, v: string) => {
-    if (u === v || !cardIds.has(u) || !cardIds.has(v)) return;
-    const outs = outgoing.get(u) ?? []; if (!outs.includes(v)) { outs.push(v); outgoing.set(u, outs); }
-    const ins = incoming.get(v) ?? []; if (!ins.includes(u)) { ins.push(u); incoming.set(v, ins); }
-  };
+  const layoutEdges: LayoutEdge[] = [];
   for (const c of cv.cards) {
-    if (c.kind === "compare" || c.kind === "chart") for (const s of c.sources) addEdge(s, c.id);
+    if (c.kind === "compare" || c.kind === "chart") for (const s of c.sources) layoutEdges.push({ source: s, target: c.id });
   }
   for (const l of cv.links) {
     const evPair = !l.memo ? matchDashEvidencePair(cardById.get(l.source), cardById.get(l.target)) : null;
-    if (evPair) addEdge(evPair.table.id, evPair.dash.id);
-    else addEdge(l.source, l.target);
+    if (evPair) layoutEdges.push({ source: evPair.table.id, target: evPair.dash.id });
+    else layoutEdges.push({ source: l.source, target: l.target });
   }
-
-  // 연결 요소(컴포넌트) 분리
-  const visited = new Set<string>();
-  const connectedComps: string[][] = [];
-  const isolated: string[] = [];
-  for (const c of cv.cards) {
-    if (visited.has(c.id)) continue;
-    if (!(incoming.get(c.id)?.length || outgoing.get(c.id)?.length)) {
-      visited.add(c.id);
-      isolated.push(c.id);
-      continue;
-    }
-    const comp: string[] = [];
-    const queue = [c.id];
-    visited.add(c.id);
-    while (queue.length) {
-      const u = queue.shift()!;
-      comp.push(u);
-      for (const nb of [...(outgoing.get(u) ?? []), ...(incoming.get(u) ?? [])]) {
-        if (!visited.has(nb)) { visited.add(nb); queue.push(nb); }
-      }
-    }
-    connectedComps.push(comp);
-  }
-
-  const baseY = 40;
-  let curX = 40;
-  for (const comp of connectedComps) {
-    // 위상 컬럼(가로 순서) 계산 — 순환이 있어도 comp.length 이내로 종료
-    const col = new Map<string, number>(comp.map((id) => [id, 0]));
-    for (let iter = 0; iter < comp.length; iter++) {
-      let changed = false;
-      for (const u of comp) {
-        for (const v of outgoing.get(u) ?? []) {
-          const next = (col.get(u) ?? 0) + 1;
-          if (next > (col.get(v) ?? 0) && next < comp.length) { col.set(v, next); changed = true; }
-        }
-      }
-      if (!changed) break;
-    }
-    // 들어오는 선이 없는 근거 카드가 더 깊은 대상 카드로만 이어지면 대상 바로 왼쪽 열로 당겨 세로 줄을 맞춤
-    for (const id of comp) {
-      if ((incoming.get(id)?.length ?? 0) === 0) {
-        const outs = outgoing.get(id) ?? [];
-        if (outs.length) col.set(id, Math.max(0, Math.min(...outs.map((v) => col.get(v) ?? 1)) - 1));
-      }
-    }
-
-    const maxCol = Math.max(...comp.map((id) => col.get(id) ?? 0));
-    const cols: string[][] = Array.from({ length: maxCol + 1 }, () => []);
-    for (const id of comp) cols[col.get(id) ?? 0].push(id);
-
-    // 열별 x 좌표 · 최대 폭 (서로 연결되지 않은 묶음은 가로로 이어서 배치)
-    const colX: number[] = [];
-    const colW: number[] = [];
-    let cxPos = curX;
-    let compRight = curX;
-    for (let ci = 0; ci <= maxCol; ci++) {
-      colX[ci] = cxPos;
-      const w = cols[ci].length ? Math.max(...cols[ci].map((id) => size(id).width)) : 400;
-      colW[ci] = w;
-      compRight = Math.max(compRight, cxPos + w);
-      cxPos += w + COL_GAP;
-    }
-
-    const isDerived = (id: string) => {
-      const k = cardById.get(id)?.kind;
-      return k === "compare" || k === "chart" || k === "dash";
-    };
-    const isEvidenceCard = (id: string) => !isDerived(id) && (outgoing.get(id)?.length ?? 0) > 0;
-
-    // 왼쪽 열부터 오른쪽 열로 배치: 근거 카드는 열 안에서 오른쪽 맞춤, 파생 카드는 부모 세로 범위의 가운데에 정렬
-    // 중간 열을 건너뛰는 연결(col 차이 >= 2)이 있으면 중간 열 카드 아래로 배치해 곡선 모드에서도 선이 카드를 가로지르지 않게 한다
-    const span = new Map<string, { top: number; bottom: number }>();
-    const colBottom = new Array<number>(maxCol + 1).fill(baseY);
-    for (let ci = 0; ci <= maxCol; ci++) {
-      const list = [...cols[ci]].sort((a, b) => {
-        const avg = (id: string) => {
-          const ps = (incoming.get(id) ?? []).map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
-          return ps.length ? ps.reduce((acc, s) => acc + (s.top + s.bottom) / 2, 0) / ps.length : Number.MAX_SAFE_INTEGER;
-        };
-        return avg(a) - avg(b);
-      });
-      let curY = baseY;
-      for (const id of list) {
-        const { width: w, height: h } = size(id);
-        const ins = incoming.get(id) ?? [];
-        const ps = ins.map((p) => span.get(p)).filter((x): x is { top: number; bottom: number } => !!x);
-        let skipClearY = baseY;
-        for (const p of ins) {
-          const pCol = col.get(p) ?? 0;
-          if (ci - pCol >= 2) {
-            for (let mid = pCol + 1; mid < ci; mid++) skipClearY = Math.max(skipClearY, colBottom[mid] + GAP);
-          }
-        }
-        const desiredY = ps.length
-          ? Math.round((Math.min(...ps.map((s) => s.top)) + Math.max(...ps.map((s) => s.bottom))) / 2 - h / 2)
-          : curY;
-        const y = Math.max(curY, desiredY, skipClearY);
-        const x = isEvidenceCard(id) ? colX[ci] + colW[ci] - w : colX[ci];
-        cv.move(id, x, y);
-        span.set(id, { top: y, bottom: y + h });
-        colBottom[ci] = Math.max(colBottom[ci], y + h);
-        curY = y + h + GAP;
-      }
-    }
-
-    // 왼쪽 첫 열에 단일 시작 카드가 오른쪽 여러 카드로 분기한 경우, 자식 세로 범위 가운데로 보정
-    if (cols[0].length === 1) {
-      const rootId = cols[0][0];
-      const chSpans = (outgoing.get(rootId) ?? []).map((v) => span.get(v)).filter((x): x is { top: number; bottom: number } => !!x);
-      if (chSpans.length > 1) {
-        const { width: w, height: h } = size(rootId);
-        const y = Math.max(baseY, Math.round((Math.min(...chSpans.map((s) => s.top)) + Math.max(...chSpans.map((s) => s.bottom))) / 2 - h / 2));
-        const x = isEvidenceCard(rootId) ? colX[0] + colW[0] - w : colX[0];
-        cv.move(rootId, x, y);
-      }
-    }
-
-    curX = compRight + GAP * 2.5;
-  }
-
-  // 연결이 없는 독립 카드들도 같은 행에 가로로 나란히 배치
-  for (const id of isolated) {
-    const s = size(id);
-    cv.move(id, curX, baseY);
-    curX += s.width + GAP;
-  }
+  const positions = computeAutoLayout(
+    cv.cards.map((c) => ({ id: c.id, kind: c.kind })),
+    layoutEdges,
+    (id, kind) => nodeSize(id, kind),
+  );
+  for (const [id, pos] of positions) cv.move(id, pos.x, pos.y);
   setTimeout(() => { flow.updateNodeInternals(); flow.fitView({ padding: 0.1, duration: 300 }); }, 200); // ponytail: Vue Flow가 위치를 반영할 때까지 고정 지연. 어긋나면 늘리기
+}
+
+// ---- 하단 중앙바 ↔ AI 프롬프트 입력창 (#528, #527 PR #532 계약) ----
+const promptOpen = ref(false);
+const promptText = ref("");
+const promptBusy = ref(false);
+const promptJobStatus = ref<Job["status"] | null>(null);
+const promptElapsed = ref(0);
+const promptFeedback = ref<PromptFeedback | null>(null);
+const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
+const pendingPromptSave = ref<{
+  plan: PromptLayoutPlan;
+  cardIds: string[];
+  linkIds: string[];
+  linkReasons: PlacedLinkReason[];
+  skipped: number;
+  retryableFlush: boolean;
+} | null>(null);
+const promptBtn = ref<HTMLButtonElement | null>(null);
+let promptCtl: AbortController | null = null;
+let promptTimer = 0;
+let promptNoticeTimer = 0;
+let promptCanceledByUser = false;
+let restorePromptFocus = false;
+
+function stopPromptTimer() {
+  clearInterval(promptTimer);
+  promptTimer = 0;
+}
+function showPromptResult(result: { summary: string; reasons: { label: string; reason: string }[] } | null) {
+  promptResult.value = result;
+  clearTimeout(promptNoticeTimer);
+  // 연결 이유가 없을 때만 자동 닫힘, 연결 이유가 있으면 사용자가 확인 후 직접 닫을 수 있게 유지한다(#528)
+  if (result && !result.reasons.length) {
+    promptNoticeTimer = window.setTimeout(() => { promptResult.value = null; }, 4500);
+  }
+}
+function finalizePromptPlacement(
+  plan: PromptLayoutPlan,
+  applied: { cardIds: string[]; linkIds: string[]; linkReasons: PlacedLinkReason[]; skipped: number },
+  sid: string,
+  cid: string,
+) {
+  promptText.value = "";
+  pendingPromptSave.value = null;
+  closePrompt(false);
+  const asOfSuffix = plan.asOfDate ? ` (기준: ${plan.asOfDate})` : "";
+  const baseMsg = applied.linkIds.length
+    ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다${asOfSuffix}.`
+    : `카드 ${applied.cardIds.length}장을 자동 배치했습니다${asOfSuffix}.`;
+  const summary = applied.skipped ? `${baseMsg} 일부 ${applied.skipped}건은 불러오지 못해 건너뛰었습니다.` : baseMsg;
+  const reasons = applied.linkReasons.map((r) => ({
+    label: `${cv.cardTitle(r.sourceId)} → ${cv.cardTitle(r.targetId)}`,
+    reason: r.reason,
+  }));
+  showPromptResult({ summary, reasons });
+  setTimeout(() => {
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    flow.updateNodeInternals();
+    flow.fitView({ nodes: applied.cardIds, padding: 0.25, duration: 300, maxZoom: 1.1 });
+  }, 200);
+}
+function openPrompt() {
+  if (cv.readOnly || !PROMPT_ENABLED) return;
+  view.value = "canvas";
+  promptOpen.value = true;
+}
+function closePrompt(restoreFocus = true) {
+  restorePromptFocus = restoreFocus;
+  promptOpen.value = false;
+}
+function onDockAfterEnter() {
+  if (!promptOpen.value && restorePromptFocus) {
+    restorePromptFocus = false;
+    promptBtn.value?.focus();
+  }
+}
+function cancelPromptJob() {
+  if (!promptCtl) return;
+  promptCanceledByUser = true;
+  promptCtl.abort();
+  promptCtl = null;
+  promptBusy.value = false;
+  promptJobStatus.value = null;
+  stopPromptTimer();
+}
+async function submitPrompt() {
+  if (promptBusy.value || !cv.canEdit) return;
+  const text = promptText.value.trim();
+  if (!text || text.length > 500) return;
+
+  stopFollowingByUser();
+  pendingPromptSave.value = null;
+  promptFeedback.value = null;
+  promptBusy.value = true;
+  promptJobStatus.value = "QUEUED";
+  promptElapsed.value = 0;
+  promptCanceledByUser = false;
+  promptCtl?.abort();
+  const ctl = promptCtl = new AbortController();
+  const startedAt = Date.now();
+  stopPromptTimer();
+  promptTimer = window.setInterval(() => {
+    promptElapsed.value = Math.floor((Date.now() - startedAt) / 1000);
+  }, 1000);
+
+  const sid = cv.sessionId;
+  const cid = cv.canvasId;
+  const stillSame = () => !ctl.signal.aborted && cv.sessionId === sid && cv.canvasId === cid;
+
+  try {
+    const plan = await requestPromptLayout(cid, text, {
+      signal: ctl.signal,
+      pageQuarter: cv.pageQuarter,
+      onProgress: (p) => { if (stillSame()) promptJobStatus.value = p.status; },
+    });
+    if (!stillSame()) return;
+    if (!plan.cards.length) {
+      promptOpen.value = true;
+      promptFeedback.value = {
+        kind: "empty",
+        text: plan.warnings[0]
+          || (plan.asOfDate
+            ? `기준(${plan.asOfDate}) 이전에 입력과 맞는 자료를 찾지 못했습니다.`
+            : "입력과 맞는 자료를 찾지 못했습니다."),
+      };
+      return;
+    }
+
+    const applied = await applyPromptLayout(cv, plan, {
+      existingRects: () => cv.cards.map((c) => {
+        const s = nodeSize(c.id, c.kind);
+        return { x: c.x, y: c.y, width: s.width, height: s.height };
+      }),
+      isStillValid: stillSame,
+    });
+    if (!stillSame()) return;
+
+    if (!applied.cardIds.length) {
+      promptOpen.value = true;
+      promptFeedback.value = {
+        kind: "error",
+        text: "응답에 포함된 자료를 캔버스에 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+      };
+      return;
+    }
+
+    const saved = await cv.flush();
+    if (!stillSame()) return;
+    if (!saved) {
+      pendingPromptSave.value = {
+        plan,
+        ...applied,
+        retryableFlush: cv.error.includes("연결하지 못했습니다") || cv.queue.length > 0,
+      };
+      promptOpen.value = true;
+      promptFeedback.value = {
+        kind: "error",
+        text: cv.error || "배치한 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요.",
+      };
+      return;
+    }
+
+    finalizePromptPlacement(plan, applied, sid, cid);
+  } catch (err) {
+    if (promptCanceledByUser || !stillSame()) return;
+    promptOpen.value = true;
+    promptFeedback.value = { kind: "error", text: promptLayoutErrorMessage(err) };
+  } finally {
+    if (promptCtl === ctl) {
+      promptCtl = null;
+      promptBusy.value = false;
+      promptJobStatus.value = null;
+      stopPromptTimer();
+    }
+  }
+}
+async function retryPromptAction() {
+  const pending = pendingPromptSave.value;
+  if (!pending) {
+    await submitPrompt();
+    return;
+  }
+  if (promptBusy.value || !cv.canEdit) return;
+  const sid = cv.sessionId;
+  const cid = cv.canvasId;
+  const stillSame = () => cv.sessionId === sid && cv.canvasId === cid;
+
+  promptBusy.value = true;
+  promptFeedback.value = null;
+  try {
+    if (pending.retryableFlush) {
+      const saved = await cv.flush();
+      if (!stillSame()) return;
+      if (!saved) {
+        promptFeedback.value = {
+          kind: "error",
+          text: cv.error || "배치한 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요.",
+        };
+        return;
+      }
+      finalizePromptPlacement(pending.plan, pending, sid, cid);
+      return;
+    }
+    // 4xx 거절로 묶음이 버려진 경우: 서버 상태로 정리한 뒤 같은 배치안을 다시 적용·저장한다
+    if (SYNC_MODE === "server") await cv.reloadFromServer();
+    if (!stillSame()) return;
+    const applied = await applyPromptLayout(cv, pending.plan, {
+      existingRects: () => cv.cards.map((c) => {
+        const s = nodeSize(c.id, c.kind);
+        return { x: c.x, y: c.y, width: s.width, height: s.height };
+      }),
+      isStillValid: stillSame,
+    });
+    if (!stillSame()) return;
+    const saved = await cv.flush();
+    if (!stillSame()) return;
+    if (!saved) {
+      pendingPromptSave.value = {
+        plan: pending.plan,
+        ...applied,
+        retryableFlush: cv.error.includes("연결하지 못했습니다") || cv.queue.length > 0,
+      };
+      promptFeedback.value = {
+        kind: "error",
+        text: cv.error || "배치한 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요.",
+      };
+      return;
+    }
+    finalizePromptPlacement(pending.plan, applied, sid, cid);
+  } finally {
+    promptBusy.value = false;
+  }
 }
 
 async function loadExample() {
@@ -654,12 +818,15 @@ const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Elem
 const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
 const trackSpace = (e: KeyboardEvent) => {
   if (e.code !== "Space") return;
+  if (e.type === "keyup") { spaceDown.value = false; return; }
+  if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;
   if (mouseFocusedButton()) e.preventDefault();
-  if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
+  if (!typing()) spaceDown.value = true;
 };
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
+  if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;  // 미리보기 · 문서 보고서 · 원본 표 창이 열린 동안 캔버스 단축키 중지
   // V: 선택 도구, H: 손 도구
   if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
     tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
@@ -669,8 +836,19 @@ const key = (e: KeyboardEvent) => {
     e.preventDefault();
     if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
   }
-  // /: 마우스 커서 위치에 메모 카드
-  if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas" && cv.canEdit) {
+  // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
+  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
+    if ((e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (view.value === "canvas" && promptOpen.value) closePrompt(true);
+      else openPrompt();
+    } else if (!typing() && view.value === "canvas") {
+      e.preventDefault();
+      openPrompt();
+    }
+  }
+  // M: 마우스 커서 위치에 메모 카드
+  if ((e.key === "m" || e.key === "M") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas" && cv.canEdit) {
     e.preventDefault(); addMemo(pointer ?? undefined);
   }
   // Shift+1: 전체 맞추기, Shift+2: 고른 카드에 맞추기 (e.code라 자판 배열과 무관)
@@ -703,13 +881,15 @@ const key = (e: KeyboardEvent) => {
     }
   }
   if (e.key === "Escape" && !typing()) {
-    if (infoOpen.value) infoOpen.value = false;
+    if (promptOpen.value) closePrompt();
+    else if (infoOpen.value) infoOpen.value = false;
     else if (cv.followingUserId != null) cv.stopFollowing();
     else clearSel();
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
 watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+  cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
 watch(view, (v) => { if (v === "canvas") nextTick(() => { fitSp(); flow.updateNodeInternals(); }); });
@@ -753,6 +933,7 @@ onMounted(() => { nextTick(fitSp); cv.restoreUser(); window.addEventListener("po
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
 onUnmounted(() => { window.removeEventListener("popstate", onPop); cancelAnimationFrame(followRaf); clearTimeout(followAnimTimer); clearTimeout(followNoticeTimer);
+  cancelPromptJob(); clearTimeout(promptNoticeTimer);
   window.removeEventListener("keydown", key);
   window.removeEventListener("keydown", trackSpace); window.removeEventListener("pointerdown", rememberPressed, true); window.removeEventListener("keyup", trackSpace); window.removeEventListener("blur", resetSpace); window.removeEventListener("wheel", pinch, { capture: true });
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });
@@ -766,9 +947,9 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
   <template v-if="!cv.canvasId">
   <HomeView />
   <!-- 홈에서도 오류를 보인다(없는 · 권한 없는 캔버스로 밀려난 안내, 목록 · 지우기 실패 등, #360) -->
-  <div v-if="cv.error" class="linkbar err-bar home-err" role="alert">
-    <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
-  </div>
+  <NoticeBanner v-if="cv.error" variant="toast" tone="error" class="home-err" dismissible @dismiss="cv.error = ''">
+    {{ cv.error }}
+  </NoticeBanner>
   </template>
   <template v-else>
   <div class="bar">
@@ -829,8 +1010,20 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <template #node-dash="p"><DashNode v-bind="p" /></template>
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
-          <Panel v-if="cv.error" position="top-center" class="linkbar err-bar" role="alert">
-            <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
+          <Panel v-if="cv.error" position="top-center" class="err-panel">
+            <NoticeBanner variant="toast" tone="error" dismissible @dismiss="cv.error = ''">
+              {{ cv.error }}
+            </NoticeBanner>
+          </Panel>
+          <Panel v-else-if="promptResult" position="top-center" class="err-panel">
+            <NoticeBanner variant="toast" tone="info" dismissible @dismiss="showPromptResult(null)">
+              {{ promptResult.summary }}
+              <template v-if="promptResult.reasons.length" #sub>
+                <span v-for="(r, i) in promptResult.reasons" :key="i" class="presult-line">
+                  <b>{{ r.label }}</b>: {{ r.reason }}
+                </span>
+              </template>
+            </NoticeBanner>
           </Panel>
           <Panel v-else-if="cv.followingUser" position="top-center" class="followbar" role="status" aria-live="polite">
             <i class="fdot" :style="{ background: cv.followingUser.color }" aria-hidden="true" />
@@ -877,18 +1070,39 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               <button :aria-pressed="cv.unit === 'bil'" @click="cv.unit = 'bil'">십억원</button>
             </div>
           </Panel>
-          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모. 분석하기는 헤더 오른쪽(#220) -->
-          <!-- 하단 도구: 아이콘만, 마우스를 올리면 설명 -->
-          <Panel position="bottom-center" class="dockbar">
-            <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
-            <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
-            <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
-            <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
-            <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (/)" aria-label="메모 카드 추가" @click="addMemo()">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
+          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 · AI 프롬프트. AI 입력창이 열리면 같은 자리를 부드럽게 대체한다(#528) -->
+          <Panel position="bottom-center" class="dock-slot">
+            <Transition name="dock-morph" mode="out-in" @after-enter="onDockAfterEnter">
+              <CanvasPromptBar
+                v-if="promptOpen && !cv.readOnly"
+                key="prompt"
+                v-model:prompt="promptText"
+                :page-quarter="cv.pageQuarter"
+                :busy="promptBusy"
+                :job-status="promptJobStatus"
+                :elapsed-sec="promptElapsed"
+                :feedback="promptFeedback"
+                :retry-label="pendingPromptSave ? '다시 저장' : undefined"
+                @submit="submitPrompt"
+                @retry="retryPromptAction"
+                @cancel-job="cancelPromptJob"
+                @close="closePrompt"
+                @clear-feedback="promptFeedback = null; pendingPromptSave = null"
+              />
+              <div v-else key="dock" class="dockbar">
+                <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
+                <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
+                <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
+                <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
+                <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
+                <button v-if="!cv.readOnly" ref="promptBtn" class="primary ai-trigger" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'AI로 카드 배치 (/)' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6z" /></svg></button>
+              </div>
+            </Transition>
           </Panel>
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
           <div v-if="box" class="selbox" :style="boxStyle" aria-hidden="true" />
@@ -911,6 +1125,9 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->
     <AnalysisView v-show="view === 'analysis'" :key="cv.canvasId" :run="run" :flag="flagGo" @cite="focusCite" @card="focusCard" />
   </div>
+  <DashPreviewDialog v-if="dashPreview" :target="dashPreview" :live-card-id="dashPreviewLiveCardId"
+    @close="dashPreview = null" @jump="jumpFromDashPreview" />
+  <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" @close="cv.openDocReport(null)" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
   <PageInfo v-if="infoOpen" @close="infoOpen = false" />

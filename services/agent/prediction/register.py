@@ -13,10 +13,11 @@ from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.registry import PipelineRegistry
 
 from analysis.register import register as register_analysis
+from evaluation.register import register as register_evaluation
 from prediction.embed import QueryEmbedder
 from prediction.llm import openai_llm_from_env
 from prediction.model_client import ModelServerClient
-from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, run_prediction
+from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, resolve_target, run_prediction
 from prediction.retrieval import RetrievalClient
 from prediction.sources import make_doc_source, make_fin_source
 
@@ -39,20 +40,23 @@ def register(registry: PipelineRegistry) -> None:
     # 설정이 빠졌으면 첫 작업이 아니라 서버를 켤 때 실패하게, 설정부터 읽는다
     client = RetrievalClient.from_env()
     llm = openai_llm_from_env()
-    target = Target.from_env()
+    # 요청에 회사 정보가 없을 때만 쓰는 기본 대상. 작업마다 검토 주장·허용 문서의 회사로 정한다(#497)
+    default_target = Target.from_env()
     bypass_max_chunks = _positive_int("PREDICTION_BYPASS_MAX_CHUNKS", BYPASS_MAX_CHUNKS)
     model_client = ModelServerClient.from_env()
     backend, predict = load_predictor(model_client)
-    fin_source = make_fin_source(client, target)
-    doc_source = make_doc_source(client, QueryEmbedder(model_client), target)
+    embedder = QueryEmbedder(model_client)
 
     def prediction(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+        target = resolve_target(payload, default_target)
         return run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,
-                              fin_source=fin_source, doc_source=doc_source, target=target,
+                              fin_source=make_fin_source(client, target),
+                              doc_source=make_doc_source(client, embedder, target), target=target,
                               bypass_max_chunks=bypass_max_chunks)
 
     registry.register(JobType.PREDICTION, prediction)
-    log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 대상 %s", backend, target.stock_name)
+    log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 기본 대상 %s", backend, default_target.stock_name)
 
     # agent 서버의 등록 함수는 하나라 검토도 여기서 붙인다(#357)
-    register_analysis(registry)
+    register_analysis(registry, embedder)  # 모델 서빙 클라이언트를 함께 쓰게 같은 임베더를 넘긴다
+    register_evaluation(registry, client=client, llm=llm, target=target)

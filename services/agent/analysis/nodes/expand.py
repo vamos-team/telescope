@@ -13,6 +13,8 @@ from analysis.state import AnalysisState
 
 KIND_TITLE = {"table": "표 카드", "compare": "비교 카드", "chart": "시각화 카드", "dash": "대시보드 카드", "memo": "메모 카드", "doc": "문서 카드"}
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
+NO_PUBLIC_DOC_WARNING = "허용된 공용 문서가 없어 문서 검색 없이 캔버스 카드만 근거로 썼습니다."
+NO_EMBED_WARNING = "데이터 판에 문서 임베딩 모델이 없어 문서 검색 없이 캔버스 카드만 근거로 썼습니다."
 
 
 # build_chart가 그리는 프리셋(docs/ai/visualization.md 4장). 둘러보기의 나머지 패널은 건너뛴다
@@ -203,7 +205,8 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
     titles: dict[str, dict[str, Any]] = {}
     skipped: list[dict[str, str]] = []
     doc_cards: list[dict[str, Any]] = []
-    warnings: list[str] = list(sources.notices)
+    scope_cards: list[dict[str, Any]] = []
+    warnings: list[str] = []
 
     for card in cards:
         kind, cid = card.get("kind"), card["id"]
@@ -228,6 +231,11 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             doc = allowed.get(card.get("docId"))
             if doc is None:
                 skipped.append({"cardId": cid, "reason": "DOC_NOT_ALLOWED"})
+                continue
+            if doc.get("doc_version"):
+                # 공용 문서 카드는 근거 줄·주장을 만들지 않는다. 이어진 주장의 문서 검색을 이 문서로 좁히는 범위 카드다
+                titles[cid]["title"] = f"공용 문서 {doc['document_id']}"
+                scope_cards.append({"cardId": cid, "versionId": doc["document_version_id"]})
                 continue
             try:
                 info = sources.doc_card(ctx, doc, card)
@@ -265,9 +273,15 @@ def expand(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             titles[cid]["title"] = f"대시보드 카드 {spec['title']}"
             _merge_lines(lines, _dash_lines(card, args, spec, as_of))
 
+    # 문서 검색이 실제로 꺼지는 두 경우만 알린다(search가 같은 조건으로 검색을 건너뛴다).
+    # AnalysisJobRequest는 임베딩 없는 판에 공용 문서를 함께 보내지 못하므로 판·임베딩 유무를 먼저 본다
+    if ctx.data_version is None or not ctx.data_version.embed:
+        warnings.append(NO_EMBED_WARNING)
+    elif not ctx.allowed_document_keys:
+        warnings.append(NO_PUBLIC_DOC_WARNING)
     memo_sentences = _memo_sentences(cards, links, titles)
     return {"lines": lines, "cards": titles, "memo_sentences": memo_sentences, "doc_cards": doc_cards,
-            "skipped": skipped, "warnings": warnings}
+            "scope_cards": scope_cards, "skipped": skipped, "warnings": warnings}
 
 
 def _memo_sentences(cards: list[dict[str, Any]], links: list[dict[str, Any]],

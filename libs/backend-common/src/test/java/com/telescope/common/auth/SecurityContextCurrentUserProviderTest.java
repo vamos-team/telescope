@@ -20,7 +20,7 @@ class SecurityContextCurrentUserProviderTest {
 
     private static void login(String role) {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(new AuthenticatedUser(7L, role), null, List.of()));
+                new UsernamePasswordAuthenticationToken(new AuthenticatedUser(7L, role, null), null, List.of()));
     }
 
     @Test

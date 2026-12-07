@@ -10,6 +10,7 @@ import { uploadDocument, uploadRejectionReason, waitJob, getDocument } from "../
 import { SyncError } from "../sync/outbox";
 import { useCanvas } from "../stores/canvas";
 import type { Pick } from "./SourcePanel.vue";
+import NoticeBanner from "./NoticeBanner.vue";
 
 const emit = defineEmits<{ close: []; add: [items: Pick[]] }>();
 const file = ref<HTMLInputElement>(), over = ref(false), busy = ref(false);
@@ -97,7 +98,7 @@ function add() {
   <div class="mdim" @click.self="emit('close')">
     <section class="modal sm dinput" role="dialog" aria-modal="true" aria-labelledby="dit">
       <div class="mh"><h3 id="dit">사내 자료 입력</h3><button class="btn grey sm" @click="emit('close')">닫기</button></div>
-      <div v-if="bad" class="warnbar" role="status"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l8 14H2z" /><path d="M10 8v4M10 14.5v.1" /></svg>올릴 수 없는 자료가 {{ bad }}개 있어요</div>
+      <NoticeBanner v-if="bad" tone="error">올릴 수 없는 자료가 {{ bad }}개 있어요</NoticeBanner>
       <div class="drop"><h4>사내 자료 <small>여러 개 선택 가능</small></h4>
         <div v-if="SYNC_MODE === 'server'" class="upload-fields">
           <label>대상 회사
