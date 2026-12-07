@@ -1,7 +1,7 @@
 """그래프에 주입하는 자료 함수의 모양.
 
-표 카드는 retrieval MCP의 공시 표 조회로 채운다(`analysis/retrieval.py`). 문서 카드 요약 경로(P7)와 문서 검색의
-임베딩·범위(설계 문서 8장)는 아직 정해지지 않아, 이 두 함수는 입출력만 정한다. 시험은 가짜 함수를 넣는다.
+표 카드는 retrieval MCP의 공시 표 조회로, 문서 검색은 retrieval `search_documents`·`get_document_table`로 채운다
+(`analysis/retrieval.py`, #497). 시험은 가짜 함수를 넣는다.
 """
 
 from collections.abc import Callable
@@ -12,7 +12,8 @@ from typing import Any, Literal
 from job_shell.jobs.pipeline import JobContext
 from pydantic import BaseModel, ConfigDict, Field
 
-DocSourceName = Literal["IR", "AR", "뉴스", "사내 자료"]
+# "공시"는 문서 검색이 찾은 DART 공시 본문·주석 조각이다(#497). 공시 표 셀 줄도 출처가 "공시"다
+DocSourceName = Literal["공시", "IR", "AR", "뉴스", "사내 자료"]
 
 
 class CardSkipped(Exception):
@@ -90,8 +91,8 @@ class Chunk(BaseModel):
 TableSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], list[TableCell]]
 # (ctx, 허용 문서 한 건, 문서 카드) → 문서 내용. 찾지 못하면 None, 사유가 있으면 CardSkipped
 DocCardSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], DocInfo | None]
-# (ctx, 검색어, 허용 문서 버전 ID 목록(1개 이상)) → 조각 목록
-SearchSource = Callable[[JobContext, str, list[str]], list[Chunk]]
+# (ctx, 검색어, 허용 문서 버전 ID 목록(1개 이상), 주장 회사(캔버스 이름, 없으면 None)) → 조각 목록
+SearchSource = Callable[[JobContext, str, list[str], str | None], list[Chunk]]
 # (ctx, build_chart 인자 {kind, company, period, basis, unit}) → ChartSpec v1(snake_case, docs/ai/visualization.md 3장).
 # 그릴 수 없는 패널이면 CardSkipped
 ChartSource = Callable[[JobContext, dict[str, str]], dict[str, Any]]

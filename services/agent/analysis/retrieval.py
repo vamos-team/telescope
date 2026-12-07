@@ -10,6 +10,9 @@
   표로 대신 찾지 않는다.
 - 대시보드 카드는 `build_chart`로 패널을 다시 계산한다(#454). 숫자는 retrieval이 계산한 값만 쓴다.
 - 문서 카드는 올린 자료만 `read_uploaded_document`로 읽는다(api-spec 3.7). 준비 결과가 없거나 공용 문서면 카드를 건너뛴다.
+- 문서 검색은 `search_documents`(api-spec 3.5)로 허용 공용 문서(IR·공시 본문·뉴스)에서 찾고, 조각에 걸린 원문 표는
+  `get_document_table`(3.6)로 열어 열 이름·단위를 붙인 글로 잇는다(#497). 검색어 벡터는 판의 임베딩 모델
+  (`ctx.data_version.embed`)로 agent가 만든다. 공용 문서가 허용되지 않았거나 모델이 없으면 검색하지 않는다(폴백 없음).
 - 계정 태그는 retrieval `METRICS` ID다(`docs/frontend/canvas-cards.md` D29).
 """
 
@@ -20,16 +23,28 @@ import json
 import os
 from collections.abc import Callable
 from datetime import date
-from typing import Any
+from typing import Any, Protocol
 
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from job_shell.jobs.pipeline import JobContext, PipelineError
+from prediction.sources import is_table_text, table_rows
 
-from analysis.sources import CardSkipped, ChartSource, DocCardSource, DocFigure, DocInfo, TableCell, TableSource
+from analysis.sources import (
+    CardSkipped,
+    ChartSource,
+    Chunk,
+    DocCardSource,
+    DocFigure,
+    DocInfo,
+    SearchSource,
+    TableCell,
+    TableSource,
+)
 
 FAILED_MESSAGE = "재무 자료 조회에 실패했습니다."
+SEARCH_FAILED_MESSAGE = "문서 검색에 실패했습니다."
 DOC_FAILED_MESSAGE = "올린 자료 조회에 실패했습니다."
 SKIP_CODES = ("TABLE_NOT_FOUND", "TABLE_GONE")
 # 올린 자료에서 카드만 건너뛸 오류. 저장소 연결 실패(UPLOAD_STORE_UNAVAILABLE) 등 그 밖의 오류는 작업 실패다
@@ -37,7 +52,18 @@ DOC_SKIP_CODES = ("UPLOAD_NOT_READY", "UPLOAD_INVALID", "DOCUMENT_NOT_ALLOWED")
 TIMEOUT_SECONDS = 60.0  # 질문 생성 클라이언트와 같은 기본값
 
 # retrieval 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
-COMPANY = {"SK브로드밴드": "SKB"}
+COMPANY = {"SK브로드밴드": "SKB", "SK텔레콤": "SKT", "LG유플러스": "LGU+"}
+# 캔버스 회사 이름 → 문서 검색의 회사 거르기(DART 고유번호). SKB 주장은 SKT 자료도 근거라(company_ok) 거르지 않는다
+SEARCH_CORP_CODE = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363"}
+# 적재의 doc_type → 근거 출처. 모르는 종류는 쓰지 않는다
+DOC_TYPE_SOURCE = {"IR": "IR", "DART": "공시", "PRELIM": "공시", "NEWS": "뉴스"}
+DOC_TYPE_TITLE = {"IR": "IR 자료", "DART": "공시", "PRELIM": "잠정실적 공시", "NEWS": "뉴스"}
+# 표를 찾지 못하거나 허용 범위 밖이면 그 표만 건너뛴다. 그 밖의 오류는 작업 실패다
+DOC_TABLE_SKIP_CODES = ("TABLE_NOT_FOUND", "DOCUMENT_NOT_ALLOWED")
+SEARCH_TOP_K = 8
+MAX_TABLES_PER_QUERY = 3
+MAX_TABLE_ROWS = 40
+MAX_CHUNK_TEXT = 800
 BASIS = {"consolidated": "연결", "separate": "별도"}
 _QUARTER_END = {(3, 31): 1, (6, 30): 2, (9, 30): 3, (12, 31): 4}
 
@@ -263,9 +289,95 @@ def chart_source(client: RetrievalClient) -> ChartSource:
     return charts
 
 
-def no_search(ctx: JobContext, query: str, allowed: list[str]) -> list:
-    """문서 검색 자료 함수(`Sources.search`). 문서 검색 연결 전까지 빈 결과다(#357 범위 밖)."""
+def no_search(ctx: JobContext, query: str, allowed: list[str], company: str | None = None) -> list:
+    """빈 문서 검색 자료 함수. 시험과 문서 검색을 쓰지 않는 구성에서 쓴다. 등록(register)은 document_search_source를 쓴다."""
     return []
 
 
-NO_SEARCH_WARNING = "문서 검색을 아직 연결하지 않아 캔버스 카드만 근거로 썼습니다."
+NO_SEARCH_WARNING = "문서 검색을 연결하지 않아 캔버스 카드만 근거로 썼습니다."
+
+
+class QueryEncoder(Protocol):
+    """검색어 벡터를 만드는 쪽의 모양. `prediction.embed.QueryEmbedder`가 이 모양이다."""
+
+    def encode(self, embed: str, texts: list[str]) -> list[list[float]]: ...
+
+
+def document_search_source(client: RetrievalClient, encoder: QueryEncoder) -> SearchSource:
+    """문서 검색 자료 함수(`Sources.search`, #497). 허용 공용 문서에서 검색어와 가까운 조각을 찾는다.
+
+    - 범위(허용 문서 키·기준 시점·판·임베딩 모델)는 연결 헤더로만 정한다. 결과가 비어도 다른 범위로 다시 찾지 않는다.
+    - 공용 문서가 허용되지 않았거나(`ctx.allowed_document_keys`가 빔) 판의 임베딩 모델이 없으면 검색하지 않는다.
+    - 조각에 걸린 원문 표는 앞에서부터 `MAX_TABLES_PER_QUERY`개까지 열어, 행마다 열 이름·단위를 붙인 글을 잇는다.
+      표만 담은 조각은 그 글로 바꾼다. 숫자 판단은 이 글을 근거로 코드(verify·estimate)가 한다.
+    """
+    def search(ctx: JobContext, query: str, allowed: list[str], company: str | None = None) -> list[Chunk]:
+        dv = ctx.data_version
+        if not ctx.allowed_document_keys or dv is None or not dv.embed or not query.strip():
+            return []
+        try:
+            vector = encoder.encode(dv.embed, [query])[0]
+        except Exception as e:  # 모델 서빙 연결 실패 등
+            raise PipelineError(SEARCH_FAILED_MESSAGE) from e
+        args: dict[str, Any] = {"query_embedding": vector, "top_k": SEARCH_TOP_K}
+        if company in SEARCH_CORP_CODE:
+            args["corp_code"] = SEARCH_CORP_CODE[company]
+        hits = _call_or_fail(client, ctx, "search_documents", args).get("hits") or []
+
+        tables: dict[str, dict[str, Any]] = {}
+        for tid in list(dict.fromkeys(t for h in hits for t in h.get("table_ids") or []))[:MAX_TABLES_PER_QUERY]:
+            try:
+                tables[tid] = client.call(ctx, "get_document_table", {"table_id": tid, "max_rows": MAX_TABLE_ROWS})
+            except RetrievalError as e:
+                if e.code in DOC_TABLE_SKIP_CODES:
+                    continue
+                raise PipelineError(SEARCH_FAILED_MESSAGE) from e
+            except Exception as e:  # 연결 실패, 시간 초과
+                raise PipelineError(SEARCH_FAILED_MESSAGE) from e
+
+        out: list[Chunk] = []
+        for h in hits:
+            chunk = hit_chunk(h, [tables[t] for t in h.get("table_ids") or [] if t in tables])
+            if chunk is not None:
+                out.append(chunk)
+        return out
+
+    return search
+
+
+def _call_or_fail(client: RetrievalClient, ctx: JobContext, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return client.call(ctx, tool, args)
+    except Exception as e:  # 도구 오류(EMBED_MISMATCH 등), 연결 실패, 시간 초과
+        raise PipelineError(SEARCH_FAILED_MESSAGE) from e
+
+
+def table_text(table: dict[str, Any]) -> str:
+    """원문 표 → "표 {제목}: 행 열 값단위, …; 행 …". 값은 표 글자 그대로이고 단위만 붙인다."""
+    body = "; ".join(r.cite_text for r in table_rows(table))
+    if not body:
+        return ""
+    title = " ".join(str(table.get("title") or "").split())
+    return f"표 {title}: {body}" if title else f"표: {body}"
+
+
+def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]]) -> Chunk | None:
+    """`search_documents` 조각 하나 → `Chunk`. 모르는 문서 종류, 발행일·cite가 없는 조각은 None이다."""
+    doc_type = hit.get("doc_type") or ""
+    source = DOC_TYPE_SOURCE.get(doc_type)
+    vid = str(hit.get("document_version_id") or "")
+    if source is None or not vid or not hit.get("published_date"):
+        return None
+    text = " ".join((hit.get("text") or "").split())
+    table_texts = [t for t in (table_text(tb) for tb in tables) if t]
+    if table_texts:
+        text = " … ".join(table_texts) if is_table_text(hit) else " … ".join([text, *table_texts])
+    text = text[:MAX_CHUNK_TEXT].strip()
+    if not text:
+        return None
+    company = hit.get("company")
+    company = COMPANY.get(company, company) if company else None
+    section = " ".join(str(hit.get("section") or "").split())
+    head = " ".join(x for x in (company, hit.get("period"), DOC_TYPE_TITLE[doc_type]) if x)
+    return Chunk(document_version_id=vid, title=f"{head} · {section}" if section else head, source=source,
+                 company=company, text=text, published_date=date.fromisoformat(hit["published_date"]))

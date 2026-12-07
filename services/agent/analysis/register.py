@@ -2,6 +2,7 @@
 
 agent 서버의 `PIPELINE_ENTRYPOINT`는 하나라서 질문 생성과 검토가 한 등록 함수를 쓴다(#357).
 설정이 틀리면 첫 작업이 아니라 서버를 켤 때, 어느 변수인지 밝혀 실패한다.
+문서 검색(#497)은 질문 생성과 같은 retrieval 주소와 모델 서빙(`MODEL_SERVER_URL`, 검색어 임베딩)을 쓴다.
 
 | 변수 | 기본 | 뜻 |
 |---|---|---|
@@ -25,11 +26,10 @@ from analysis.graph import DEFAULT_MAX_CONCURRENCY, make_analysis_pipeline
 from analysis.llm import LLM
 from analysis.retrieval import (
     METRIC_TAGS,
-    NO_SEARCH_WARNING,
     RetrievalClient,
     chart_source,
+    document_search_source,
     filing_table_source,
-    no_search,
     uploaded_document_source,
 )
 from analysis.sources import Sources
@@ -61,8 +61,8 @@ def _number(name: str, default: float, *, integer: bool = False) -> float:
 def check_deadline(deadline: float, llm_timeout: float, job_timeout: float) -> None:
     """상한 뒤에 남은 단계가 끝나도 job-shell 작업 상한 안이어야 한다. 아니면 작업이 결과 없이 시간 초과로 끝난다.
 
-    상한이 지난 뒤 시작하는 다시 찾기 판정은 LLM을 부르지 않으므로(judge), 남는 것은 그때 진행 중인 판정 묶음 하나와
-    정리 글 쓰기다. 주장이 많아 한 회차가 여러 묶음으로 나뉘어도 이 두 단계만 남는다.
+    상한이 지난 뒤 시작하는 다시 찾기 판정과 분해추정은 LLM을 부르지 않으므로(judge, estimate), 남는 것은 그때 진행 중인
+    판정 묶음 또는 분해추정 묶음 하나와 정리 글 쓰기다. 주장이 많아 여러 묶음으로 나뉘어도 이 두 단계만 남는다.
     """
     tail = TAIL_STEPS * CALLS_PER_STEP * ATTEMPTS_PER_CALL * llm_timeout
     if deadline + tail > job_timeout:
@@ -100,14 +100,17 @@ def register(registry: PipelineRegistry) -> None:
     concurrency = int(_number("ANALYSIS_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY, integer=True))
     check_deadline(deadline, llm_timeout, _number("ANALYSIS_TIMEOUT_SECONDS", JOB_TIMEOUT_SECONDS))
 
+    from prediction.embed import QueryEmbedder
+    from prediction.model_client import ModelServerClient
+
     client = RetrievalClient.from_env()
     llm = analysis_llm_from_env(llm_timeout)
+    encoder = QueryEmbedder(ModelServerClient.from_env())
     sources = Sources(
         tables=filing_table_source(client),
         doc_card=uploaded_document_source(client),
-        search=no_search,
+        search=document_search_source(client, encoder),
         tags=METRIC_TAGS,
-        notices=(NO_SEARCH_WARNING,),
         charts=chart_source(client),
     )
     registry.register(JobType.ANALYSIS, make_analysis_pipeline(llm, sources, concurrency, deadline))

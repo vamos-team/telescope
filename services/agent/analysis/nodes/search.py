@@ -63,7 +63,7 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
         own_cite = doc_cite(claim["originVersionId"]) if claim.get("originVersionId") else None
         found: list[str] = []
 
-        for chunk in sources.search(ctx, query, allowed) if allowed else []:
+        for chunk in sources.search(ctx, query, allowed, claim["company"]) if allowed else []:
             if chunk.published_date > as_of or chunk.document_version_id not in allowed:
                 continue  # retrieval이 거르지만 한 번 더 본다(C9)
             cite = doc_cite(chunk.document_version_id)

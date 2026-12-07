@@ -7,7 +7,8 @@ from job_shell.jobs.registry import PipelineRegistry
 
 from analysis import register as reg
 
-ENV = {"RETRIEVAL_SERVICE_BASE_URL": "http://retrieval:8000", "INTERNAL_API_KEY": "k", "OPENAI_API_KEY": "sk-test"}
+ENV = {"RETRIEVAL_SERVICE_BASE_URL": "http://retrieval:8000", "INTERNAL_API_KEY": "k", "OPENAI_API_KEY": "sk-test",
+       "MODEL_SERVER_URL": "http://model-server:8000"}
 KNOBS = ("ANALYSIS_LLM_MODEL", "PREDICTION_LLM_MODEL", "ANALYSIS_LLM_TIMEOUT_SECONDS", "ANALYSIS_DEADLINE_SECONDS",
          "ANALYSIS_MAX_CONCURRENCY", "ANALYSIS_TIMEOUT_SECONDS")
 
@@ -28,7 +29,7 @@ def test_register_attaches_analysis_only(env):
     assert not registry.supports(JobType.PREDICTION)
 
 
-@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "RETRIEVAL_SERVICE_BASE_URL"])
+@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "RETRIEVAL_SERVICE_BASE_URL", "MODEL_SERVER_URL"])
 def test_missing_setting_fails_at_startup(env, missing):
     env.delenv(missing)
     with pytest.raises((ValueError, RuntimeError)):
