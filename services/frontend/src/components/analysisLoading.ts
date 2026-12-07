@@ -34,3 +34,26 @@ export function formatElapsed(elapsedSec: number): string {
   const rem = sec % 60;
   return `${min}분 ${rem}초`;
 }
+
+export interface ReviewResume {
+  jobId: number;
+  analysisId: number;
+  jobDone: boolean;
+}
+
+export interface QuestionsResume {
+  jobId: number;
+  jobDone: boolean;
+}
+
+export type FailedAnalysisAction =
+  | { kind: "review"; mode: "new" | "update"; userInput: string; sessionId: string | null; resume?: ReviewResume }
+  | { kind: "questions"; sessionId: string; resume?: QuestionsResume };
+
+/** 실패한 작업이 현재 보고 있는 세션에 해당하는지 확인한다(다른 세션으로 바꾼 뒤 오작동 방지). */
+export function matchesFailedSession(failed: FailedAnalysisAction | null, currentSessionId: string | null): boolean {
+  if (!failed) return false;
+  if (failed.kind === "questions") return failed.sessionId === currentSessionId;
+  if (failed.mode === "update") return failed.sessionId !== null && failed.sessionId === currentSessionId;
+  return true;
+}

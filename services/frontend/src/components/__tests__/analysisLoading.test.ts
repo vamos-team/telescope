@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { analysisLoadingMessage, formatElapsed } from "../analysisLoading";
+import { analysisLoadingMessage, formatElapsed, matchesFailedSession } from "../analysisLoading";
 import { waitJob, type Job } from "../../sync/http";
 
 describe("analysisLoadingMessage", () => {
@@ -65,5 +65,21 @@ describe("waitJob onStatus", () => {
 
     expect(finalJob.status).toBe("SUCCEEDED");
     expect(seen).toEqual(["QUEUED", "RUNNING", "SUCCEEDED"]);
+  });
+});
+
+describe("matchesFailedSession", () => {
+  it("질문 생성 · 업데이트 실패는 해당 세션을 보고 있을 때만 일치한다", () => {
+    expect(matchesFailedSession({ kind: "questions", sessionId: "a1" }, "a1")).toBe(true);
+    expect(matchesFailedSession({ kind: "questions", sessionId: "a1" }, "a2")).toBe(false);
+    expect(matchesFailedSession({ kind: "review", mode: "update", userInput: "기준", sessionId: "a1" }, "a1")).toBe(true);
+    expect(matchesFailedSession({ kind: "review", mode: "update", userInput: "기준", sessionId: "a1" }, "a2")).toBe(false);
+    expect(matchesFailedSession({ kind: "review", mode: "update", userInput: "기준", sessionId: null }, null)).toBe(false);
+  });
+
+  it("새 분석 실패는 특정 세션에 묶이지 않는다", () => {
+    expect(matchesFailedSession({ kind: "review", mode: "new", userInput: "", sessionId: null }, null)).toBe(true);
+    expect(matchesFailedSession({ kind: "review", mode: "new", userInput: "", sessionId: null }, "a1")).toBe(true);
+    expect(matchesFailedSession(null, "a1")).toBe(false);
   });
 });

@@ -13,7 +13,14 @@ import { getAnalysis, predictionErrorMessage, startAnalysis, startPrediction, wa
 import { normalizeReview } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
 import AnalysisSkeleton from "./AnalysisSkeleton.vue";
-import { analysisLoadingMessage, type AnalysisJobState } from "./analysisLoading";
+import {
+  analysisLoadingMessage,
+  matchesFailedSession,
+  type AnalysisJobState,
+  type FailedAnalysisAction,
+  type QuestionsResume,
+  type ReviewResume,
+} from "./analysisLoading";
 
 export interface CiteContext {
   analysisId: number | null;
@@ -38,11 +45,17 @@ const analysisInterrupted = ref(false);
 const actionError = ref("");
 const jobStatus = ref<AnalysisJobState>(null);
 const elapsedSec = ref(0);
-const lastFailedAction = ref<{ kind: "review"; mode: "new" | "update"; userInput: string } | { kind: "questions" } | null>(null);
+const lastFailedAction = ref<FailedAnalysisAction | null>(null);
 const loadingMsg = computed(() =>
   analysisLoadingMessage(doing.value === "questions" ? "questions" : "review", jobStatus.value, elapsedSec.value),
 );
 const curId = ref<string | null>(cv.analyses[0]?.id ?? null);
+const canRetryFailed = computed(() => matchesFailedSession(lastFailedAction.value, curId.value));
+const visibleActionError = computed(() => {
+  if (!actionError.value) return "";
+  if (lastFailedAction.value && !canRetryFailed.value) return "";
+  return actionError.value;
+});
 const cur = computed<Session | null>(() => cv.analyses.find((s) => s.id === curId.value) ?? null);
 const rv = computed(() => doing.value ? live.value.review : cur.value?.review ?? null);
 const qs = computed(() => doing.value ? live.value.questions : cur.value?.questions ?? null);
@@ -97,9 +110,9 @@ watch(doing, (d) => {
 });
 function retryFailed() {
   const failed = lastFailedAction.value;
-  if (!failed || doing.value) return;
-  if (failed.kind === "questions") void ask();
-  else void start(failed.mode, failed.userInput);
+  if (!failed || doing.value || !matchesFailedSession(failed, curId.value)) return;
+  if (failed.kind === "questions") void ask(failed.resume);
+  else void start(failed.mode, failed.userInput, failed.resume);
 }
 // mode new: 새 세션. update: 보고 있는 세션의 새 버전(이전 버전과 그 평가는 그대로 남음, 새 버전은 평가 대기)
 // 서버 분석 모드에서 이 화면의 분석하기 · 업데이트 · 새로 분석하기는 검토 기준 입력창을 먼저 띄운다. 업데이트는 그 세션의 기준을 채워 둔다
@@ -110,18 +123,21 @@ function begin(mode: "new" | "update") {
   critFor.value = { mode, initial: mode === "update" ? cur.value?.userInput ?? "" : "" };
 }
 function onCriteria(text: string) { const m = critFor.value?.mode ?? "new"; critFor.value = null; void start(m, text); }
-async function start(mode: "new" | "update" = "new", userInput = "") {
-  if (!cv.cards.length || doing.value) return;
+async function start(mode: "new" | "update" = "new", userInput = "", resume?: ReviewResume) {
+  if ((!resume && !cv.cards.length) || doing.value) return;
   const target = mode === "update" ? cur.value : null;
+  const targetSessionId = target?.id ?? null;
   const sid = cv.sessionId;
   analysisInterrupted.value = false;
   actionError.value = "";
   lastFailedAction.value = null;
   jobStatus.value = null;
   live.value = { review: null, questions: null }; doing.value = "review"; part.value = "review";
-  const flushed = await cv.flush();
-  if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
-  if (!flushed) { doing.value = null; return; }  // 보내지 못한 조작이 남으면 sig를 기록하지 않고 멈춤 (안내는 cv.error)
+  if (!resume) {
+    const flushed = await cv.flush();
+    if (!mounted || sid !== cv.sessionId) { doing.value = null; return; }
+    if (!flushed) { doing.value = null; return; }  // 보내지 못한 조작이 남으면 sig를 기록하지 않고 멈춤 (안내는 cv.error)
+  }
   const sig = cv.sig, quarter = cv.pageQuarter;
   const staleRun = () => {
     const sameSession = mounted && sid === cv.sessionId;
@@ -134,13 +150,23 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
     abortActive();
     const controller = activeController = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
+    let startedJob: ReviewResume | undefined = resume;
     try {
-      const { jobId, analysisId } = await startAnalysis(cv.canvasId, { userInput }, controller.signal);
-      const job = await waitJob(jobId, controller.signal, (j) => {
-        if (mounted) jobStatus.value = j.status === "QUEUED" || j.status === "RUNNING" ? j.status : null;
-      });
-      if (job.status === "FAILED") throw new Error(job.errorMessage || "검토를 완료하지 못했습니다.");
-      const res = await getAnalysis(analysisId, controller.signal);
+      if (!startedJob) {
+        const created = await startAnalysis(cv.canvasId, { userInput }, controller.signal);
+        startedJob = { jobId: created.jobId, analysisId: created.analysisId, jobDone: false };
+      }
+      if (!startedJob.jobDone) {
+        const job = await waitJob(startedJob.jobId, controller.signal, (j) => {
+          if (mounted) jobStatus.value = j.status === "QUEUED" || j.status === "RUNNING" ? j.status : null;
+        });
+        if (job.status === "FAILED") {
+          startedJob = undefined;
+          throw new Error(job.errorMessage || "검토를 완료하지 못했습니다.");
+        }
+        startedJob = { ...startedJob, jobDone: true };
+      }
+      const res = await getAnalysis(startedJob.analysisId, controller.signal);
       if (!res.review) throw new Error("서버에서 검토 결과를 받지 못했습니다.");
       const review = normalizeReview(res.review);  // 서버 결과에 빠진 필드를 채워 화면이 멈추지 않게(#220)
       // 서버 결과는 요청 시점 스냅샷 기준이라 대기 중 캔버스가 바뀌어도 버리지 않는다(낡음 표시는 stale 배너)
@@ -168,7 +194,7 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
       if (mounted) {
         doing.value = null;
         actionError.value = predictionErrorMessage(e);
-        lastFailedAction.value = { kind: "review", mode, userInput };
+        lastFailedAction.value = { kind: "review", mode, userInput, sessionId: targetSessionId, resume: startedJob };
       }
     } finally {
       clearTimeout(timer);
@@ -219,7 +245,7 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
     if (mounted) {
       doing.value = null;
       actionError.value = e instanceof Error && e.message ? e.message : "공시 표를 불러오지 못해 검토를 완료하지 못했습니다.";
-      lastFailedAction.value = { kind: "review", mode, userInput };
+      lastFailedAction.value = { kind: "review", mode, userInput, sessionId: targetSessionId };
     }
   }
 }
@@ -227,9 +253,9 @@ async function start(mode: "new" | "update" = "new", userInput = "") {
 const canAsk = computed(() => !!rv.value?.claims.some((c) => c.verdict === "충분" && c.evidence.length));
 // 질문 생성은 소유자 · 편집 권한만(#220, 서버도 보기 권한이면 403 K002). 보기 권한이면 버튼을 막고 이유를 보인다
 const canQuestion = computed(() => cv.canEdit);
-async function ask() {
+async function ask(resume?: QuestionsResume) {
   const s = cur.value;
-  if (!s || s.questions || stale.value || doing.value || !canAsk.value || !canQuestion.value) return;
+  if (!s || s.questions || (!resume && stale.value) || doing.value || !canAsk.value || !canQuestion.value) return;
   const sid = cv.sessionId;
   actionError.value = "";
   lastFailedAction.value = null;
@@ -247,12 +273,22 @@ async function ask() {
     abortActive();
     const controller = activeController = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
+    let startedJob: QuestionsResume | undefined = resume;
     try {
-      const { jobId } = await startPrediction(s.serverId, controller.signal);
-      const job = await waitJob(jobId, controller.signal, (j) => {
-        if (mounted) jobStatus.value = j.status === "QUEUED" || j.status === "RUNNING" ? j.status : null;
-      });
-      if (job.status === "FAILED") throw new Error(job.errorMessage || "질문을 만들지 못했습니다.");
+      if (!startedJob) {
+        const created = await startPrediction(s.serverId, controller.signal);
+        startedJob = { jobId: created.jobId, jobDone: false };
+      }
+      if (!startedJob.jobDone) {
+        const job = await waitJob(startedJob.jobId, controller.signal, (j) => {
+          if (mounted) jobStatus.value = j.status === "QUEUED" || j.status === "RUNNING" ? j.status : null;
+        });
+        if (job.status === "FAILED") {
+          startedJob = undefined;
+          throw new Error(job.errorMessage || "질문을 만들지 못했습니다.");
+        }
+        startedJob = { ...startedJob, jobDone: true };
+      }
       const updated = await getAnalysis(s.serverId, controller.signal);
       const parsed = normalizePredictionResult(updated);
       // 서버에 이미 저장된 질문이므로 캔버스 변경(sig)으로 버리지 않는다. 버리면 재시도가 같은 분석에 중복 요청이 된다
@@ -268,7 +304,7 @@ async function ask() {
         doing.value = null;
         part.value = "review";
         actionError.value = predictionErrorMessage(e);
-        lastFailedAction.value = { kind: "questions" };
+        lastFailedAction.value = { kind: "questions", sessionId: s.id, resume: startedJob };
       }
     } finally {
       clearTimeout(timer);
@@ -308,7 +344,7 @@ async function ask() {
         doing.value = null;
         part.value = "review";
         actionError.value = `질문 브리지 실패: ${predictionErrorMessage(e)}`;
-        lastFailedAction.value = { kind: "questions" };
+        lastFailedAction.value = { kind: "questions", sessionId: s.id };
       }
     } finally {
       clearTimeout(timer);
@@ -418,10 +454,10 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
         <button :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="begin('new')">새로 분석하기</button>
         <small class="ai-notice-inline">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</small>
       </div>
-      <div v-if="actionError" class="stalebar" role="alert">
-        {{ actionError }}
+      <div v-if="visibleActionError" class="stalebar" role="alert">
+        {{ visibleActionError }}
         <button @click="actionError = ''; lastFailedAction = null">닫기</button>
-        <button v-if="lastFailedAction" :disabled="!!doing" @click="retryFailed">
+        <button v-if="canRetryFailed && lastFailedAction" :disabled="!!doing" @click="retryFailed">
           {{ lastFailedAction.kind === "questions" ? "다시 질문하기" : "다시 시도" }}
         </button>
       </div>
