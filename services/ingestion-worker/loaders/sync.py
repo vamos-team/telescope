@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from loaders import dart_documents, doc_tables, ir_documents, market, news, prelim, repair, xbrl
@@ -12,19 +15,42 @@ from parsers.align import begin_embed_route, embed_route_report
 log = logging.getLogger(__name__)
 
 
+@contextmanager
+def _timed(timings: list[dict], step: str):
+    """단계 하나의 시작·종료 시각과 걸린 시간을 남긴다(#487·#488). 적재 동작은 바꾸지 않고 예외도 그대로 올린다.
+
+    항목: `{ step, startedAt, finishedAt(UTC ISO-8601), seconds, ok }`. 예외로 끝나면 `ok`가 false다."""
+    started = datetime.now(timezone.utc)
+    t0 = time.monotonic()
+    ok = False
+    try:
+        yield
+        ok = True
+    finally:
+        seconds = round(time.monotonic() - t0, 3)
+        timings.append({"step": step, "startedAt": started.isoformat(timespec="seconds"),
+                        "finishedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "seconds": seconds, "ok": ok})
+        log.info("적재 단계 시간: step=%s seconds=%.1f ok=%s", step, seconds, ok)
+
+
 def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXONOMY_DIR,
          corp_codes: list[str] | None = None) -> dict:
-    stats = load_zips(out, zips, taxonomy_dir, corp_codes)
+    timings: list[dict] = []
+    with _timed(timings, "financials"):
+        stats = load_zips(out, zips, taxonomy_dir, corp_codes)
     corps = sorted(set(corp_codes or ()) | {Path(z).parent.name for z in zips})
     raw_dir = Path(zips[0]).parents[2]
     data_dir = raw_dir.parent
     chroma = ir_documents._env("CHROMA_URL")
     chroma = str(data_dir / "chroma") if chroma == "local" else chroma
     model = ir_documents._env(ir_documents.MODEL_ENV)
-    stats["prelim"] = _prelim(out, raw_dir, corps)
+    with _timed(timings, "prelim"):
+        stats["prelim"] = _prelim(out, raw_dir, corps)
     for name, step in (("market", market.load), ("news", news.load)):
         try:
-            stats[name] = step(out, raw_dir, corps)
+            with _timed(timings, name):
+                stats[name] = step(out, raw_dir, corps)
             log.info("%s 적재: %s", name, stats[name])
         except Exception as e:
             log.exception("%s 적재 실패", name)
@@ -33,30 +59,37 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
         log.error("%s이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)",
                   "CHROMA_URL" if not chroma else ir_documents.MODEL_ENV)
         try:
-            stats["statements"] = repair.sync_statements(raw_dir, out)
+            with _timed(timings, "statements"):
+                stats["statements"] = repair.sync_statements(raw_dir, out)
         except Exception:
             log.exception("재무제표 수리 목록 갱신 실패")
         stats["failedSteps"] = ["documents", "dart_documents", "repair"]
         stats["embed"], stats["documentList"] = None, []
+        stats["timings"] = timings
         return _tally(stats, raw_dir)
     begin_embed_route()
-    _documents(stats, out, raw_dir, data_dir, chroma, corps)
+    with _timed(timings, "documents"):
+        _documents(stats, out, raw_dir, data_dir, chroma, corps)
     try:
-        repair.sync_statements(raw_dir, out)
-        key = ir_documents._env("OPENAI_API_KEY")
-        stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(key) if key else None,
-                                     ir_documents._vision(), log=log.info)
-        stats["statements"] = repair.sync_statements(raw_dir, out)
+        with _timed(timings, "repair"):
+            repair.sync_statements(raw_dir, out)
+            key = ir_documents._env("OPENAI_API_KEY")
+            stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(key) if key else None,
+                                         ir_documents._vision(), log=log.info)
+            stats["statements"] = repair.sync_statements(raw_dir, out)
         log.info("대체 루프: %s", stats["repair"])
         if any(stats["repair"].get(k) for k in ("llm_parsed", "raw_only", "notes", "decided")):
-            stats["prelim"] = _prelim(out, raw_dir, corps)
-            _documents(stats, out, raw_dir, data_dir, chroma, corps, again=True)
+            with _timed(timings, "prelim_again"):
+                stats["prelim"] = _prelim(out, raw_dir, corps)
+            with _timed(timings, "documents_again"):
+                _documents(stats, out, raw_dir, data_dir, chroma, corps, again=True)
     except Exception as e:
         log.exception("대체 루프 실패")
         stats["repair"] = {"error": type(e).__name__}
     items = [i for k in ("documents", "dart_documents") for i in (stats.get(k) or {}).pop("items", [])]
     try:
-        stats["doc_tables"] = doc_tables.write(out, data_dir / "documents", items)
+        with _timed(timings, "doc_tables"):
+            stats["doc_tables"] = doc_tables.write(out, data_dir / "documents", items)
         log.info("원문 표 적재: %s", stats["doc_tables"])
     except Exception as e:
         log.exception("원문 표 적재 실패")
@@ -67,7 +100,8 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
             if i.get("docJson"):
                 i.update(ready=False, reason=f"doc_tables_failed:{type(e).__name__}")
     try:
-        stats["prelim_documents"] = _prelim_documents(raw_dir, data_dir / "documents", chroma, corps)
+        with _timed(timings, "prelim_documents"):
+            stats["prelim_documents"] = _prelim_documents(raw_dir, data_dir / "documents", chroma, corps)
         items += stats["prelim_documents"].pop("items", [])
     except Exception as e:
         log.exception("읽지 못한 잠정실적 글 적재 실패")
@@ -78,6 +112,7 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     stats["embedRoute"] = embed_route_report()
     log.info("임베딩 장치: %s", stats["embedRoute"])
     stats["documentList"] = items
+    stats["timings"] = timings
     return _tally(stats, raw_dir)
 
 
