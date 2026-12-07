@@ -40,8 +40,9 @@ LOAD_FAILED_MESSAGE = "재무 데이터를 적재하지 못했습니다."
 NOTHING_TO_LOAD_MESSAGE = "적재할 공시가 없습니다."
 UPLOAD_FAILED_MESSAGE = "재무 데이터 판을 저장하지 못했습니다."
 
-# 실패하거나 멈춘 실행이 남긴 판 파일·임시 파일. 실행 번호가 아닌 이름(사람이 둔 파일)은 맞지 않는다
-LEFTOVER_PATTERN = re.compile(r"finance-\d+\.duckdb(\..+)?")
+# 실패하거나 멈춘 실행이 남긴 판 파일·임시 파일과, 건너뛰기에서 받다 남은 지난 판(`base-<판 번호>`, #487).
+# 실행·판 번호가 아닌 이름(사람이 둔 파일)은 맞지 않는다
+LEFTOVER_PATTERN = re.compile(r"(?:finance|base)-\d+\.duckdb(\..+)?")
 # 이보다 최근에 바뀐 파일은 다른 프로세스가 쓰는 중일 수 있어 지우지 않는다
 LEFTOVER_AGE_SECONDS = 24 * 60 * 60
 
@@ -113,7 +114,9 @@ def _stages(stats: dict, job_id: str) -> dict[str, str] | None:
     raw = stats.get("stages")
     if raw is None:
         return None
-    if not isinstance(raw, dict) or any(not isinstance(k, str) or v not in STAGE_RESULTS for k, v in raw.items()):
+    # 값이 목록·객체처럼 해시할 수 없으면 집합 조회가 예외를 내므로 문자열인지 먼저 본다
+    if not isinstance(raw, dict) or any(not isinstance(k, str) or not isinstance(v, str) or v not in STAGE_RESULTS
+                                        for k, v in raw.items()):
         logger.warning("적재기 단계별 처리 결과가 계약과 달라 버림: job_id=%s", job_id)
         return None
     return dict(raw)
@@ -366,7 +369,7 @@ def make_data_sync_pipeline(
         if not zips:
             raise PipelineError(NOTHING_TO_LOAD_MESSAGE)
         out.parent.mkdir(parents=True, exist_ok=True)
-        previous, base_file = _previous(payload, out, root, download, ctx.job_id)
+        previous, base_file = _previous(payload, out, download)
         try:
             with timings.step("load"):
                 if previous is not None and _accepts_previous(load):
@@ -437,8 +440,8 @@ def make_data_sync_pipeline(
             "timings": timings.items,
         }
 
-    def _previous(payload: dict[str, Any], out: Path, root: Path, download: Downloader | None,
-                  job_id: str) -> tuple[dict[str, Any] | None, list[Path]]:
+    def _previous(payload: dict[str, Any], out: Path,
+                  download: Downloader | None) -> tuple[dict[str, Any] | None, list[Path]]:
         """적재기에 넘길 지난 판 정보와, 받은 지난 판 파일을 담을 목록(끝나면 지운다).
 
         `force`이거나 비교 기준 판·지문이 없으면 None이라 적재기가 전체를 다시 만든다."""
@@ -450,10 +453,12 @@ def make_data_sync_pipeline(
         location = str(active["duckdb_path"])
 
         def fetch_duckdb() -> Path:
-            """지난 판 파일의 로컬 경로. 운영(S3)은 이번 판 옆에 받아 오고, 로컬은 그 파일을 그대로 쓴다."""
+            """지난 판 파일의 로컬 경로. 운영(S3)은 이번 판 옆에 받아 오고, 로컬은 그 파일을 그대로 쓴다.
+
+            로컬의 판 위치는 만들 때 돌려준 경로(`str(out)`) 그대로라, 상대 경로여도 같은 작업 디렉터리 기준이다.
+            작업 폴더를 다시 붙이지 않는다(`data`면 `data/data/...`가 된다)."""
             if download is None:
-                path = Path(location)
-                return path if path.is_absolute() else root / path
+                return Path(location)
             target = out.parent / f"base-{version_id}.duckdb"
             if target not in fetched:
                 download(location, target)

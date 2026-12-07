@@ -760,3 +760,48 @@ def test_s3_downloader_gets_the_key_into_the_path(tmp_path):
     make_s3_downloader(Client(), "telescope-bucket")("duckdb/finance-5.duckdb", path)
 
     assert calls == [("telescope-bucket", "duckdb/finance-5.duckdb", str(path))]
+
+
+# ---- PR #501 리뷰 회귀 ----
+
+@pytest.mark.parametrize("bad_stages", [{"financials": []}, {"financials": {}}, {"financials": 1}])
+def test_unhashable_stage_results_are_dropped_without_failing_the_load(tmp_path, bad_stages):
+    """단계 결과 값이 목록·객체여도 예외로 작업을 실패시키지 않고 버린다(지문은 그대로 넘긴다)."""
+    f = Fakes(tmp_path)
+    load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": {"financials": "f2"},
+                                       "stages": bad_stages})
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["stages"] is None
+    assert result["stageFingerprints"] == {"financials": "f2"}
+    assert result["duckdbPath"].endswith("finance-7.duckdb")
+
+
+def test_relative_local_version_path_is_read_as_returned(tmp_path, monkeypatch):
+    """작업 폴더가 상대 경로면 판 위치도 상대 경로로 돌려준다. 다음 적재는 그 경로를 그대로 읽고 작업 폴더를 다시 붙이지 않는다."""
+    monkeypatch.chdir(tmp_path)
+    f = Fakes(tmp_path)
+    first = make_data_sync_pipeline("data", f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+    assert first["duckdbPath"] == str(Path("data") / "duckdb" / "finance-7.duckdb")
+
+    load = PreviousAwareLoader(fetch=True)
+    make_data_sync_pipeline("data", f.collect, f.collect_taxonomy, load)(
+        CTX, {**PAYLOAD, "data_sync_run_id": "8", "active_version": {**ACTIVE, "duckdb_path": first["duckdbPath"]}})
+
+    assert load.fetched == Path("data") / "duckdb" / "finance-7.duckdb"
+    assert load.fetched.exists()
+
+
+def test_downloaded_previous_versions_left_by_a_crash_are_removed_later(tmp_path):
+    """받은 지난 판(base-<판 번호>)이 강제 종료로 남아도 하루가 지나면 다음 적재가 지운다(S3 모드)."""
+    f = Fakes(tmp_path)
+    folder = _leftovers(tmp_path)
+    stale = folder / "base-3.duckdb"
+    stale.write_bytes(b"old")
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    os.utime(stale, (two_days_ago, two_days_ago))
+
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert not stale.exists()
