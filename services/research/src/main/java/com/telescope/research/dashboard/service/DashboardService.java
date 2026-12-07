@@ -8,6 +8,8 @@ import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardQuery;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.dashboard.dto.FinancialMetricsQuery;
+import com.telescope.research.dashboard.dto.MetricKeyResponse;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.infra.retrieval.RetrievalClient;
@@ -46,6 +48,24 @@ public class DashboardService {
             return inRange(allOf(version, companies), query);
         }
         return retrieval.metrics(version, companies, metrics, query.from(), query.to());
+    }
+
+    /**
+     * 고른 회사·계정·기간의 수치(#540, 공개 조회). 대시보드와 같은 retrieval 지표 조회를 쓰고, 활성 판은 서버가 정한다.
+     *
+     * @throws BusinessException 기간·형식이 틀리면 {@code C001}, 활성 판이 없거나 조회하지 못하면 {@code F002}
+     */
+    public DashboardResponse metrics(FinancialMetricsQuery query) {
+        return get(query.toDashboardQuery());
+    }
+
+    /**
+     * 쓸 수 있는 계정 키 목록(#540). 키 사전은 retrieval에만 있어 그대로 전달한다(판과 상관없다).
+     *
+     * @throws BusinessException retrieval에서 받지 못하면 {@code F002}
+     */
+    public List<MetricKeyResponse> metricKeys() {
+        return retrieval.metricKeys();
     }
 
     /**
