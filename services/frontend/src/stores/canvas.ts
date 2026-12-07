@@ -329,7 +329,7 @@ export const useCanvas = defineStore("canvas", {
     unit: "raw" as "raw" | "bil",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
     docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
-    docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494)
+    docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494, #524)
     links: [] as Link[],
     tags: {} as Record<string, string[]>,  // 카드별 개념 태그 (자동 연결용, 서버 계산)
     author: ALL_MEMBERS[0].name,
@@ -1085,8 +1085,14 @@ export const useCanvas = defineStore("canvas", {
     openDocReport(docId: string | null, unitId?: string) {
       this.docOverlay = docId ? { docId, unitId } : null;
     },
-    setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string } | null) {
+    setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null) {
       this.docHighlight = h;
+    },
+    markDocHighlightReady(cardId: string, unitId: string, token?: number) {
+      const h = this.docHighlight;
+      if (!h || h.cardId !== cardId || h.unitId !== unitId || h.ready) return;
+      if (token !== undefined && h.token !== token) return;
+      this.docHighlight = { ...h, ready: true };
     },
     setRows(id: string, rows: number[]) {  // 원본 오버레이에서 기존 카드의 행 구성을 바꿀 때
       const c = this.cards.find((x) => x.id === id) as TableCard;
