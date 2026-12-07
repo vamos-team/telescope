@@ -11,6 +11,7 @@
 | [프런트엔드 API 다이어그램](api-diagram.md) | [API 명세](api-spec.md)의 호출 흐름을 Mermaid 다이어그램으로 정리 | — |
 | [캔버스 카드 구조와 카드 사이 관계](canvas-cards.md) | 카드 6종 개념, 대시보드 출처, 카드 간 관계 및 결정 기록(`D29`~`D36`) | 이슈 #313 기준 |
 | [자료 검색 탭(C11) 설계](source-panel.md) | `둘러보기` 토스증권형 다중 시각화 전략, `공시` 탭, `combo`·`donut` 스펙, 파라미터화 패널 규약, 9종 패널 `ChartSpec v1` 연결 | 이슈 #400 · #406 · #453 기준 |
+| [프런트엔드 디자인 시스템](../design/design-system.md) | 3단계 CSS 토큰(Primitive → Semantic → Component), 파운데이션, 공통 UI 요소 규격, 캔버스 카드 6종 색 규칙 | 이슈 #525 기준 |
 | [프런트엔드 — AI 출력 계약 · 보고서 템플릿](ai-contract.md) | AI(`ANALYSIS`, `PREDICTION`) 출력 JSON의 화면 렌더링·검증·Markdown 내보내기 규칙 | BE↔AI 호출 규약인 `docs/backend/ai-contract.md`와 별개 |
 
 ## 연관 문서 및 실행 가이드
