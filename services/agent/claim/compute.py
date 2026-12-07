@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Any
 
@@ -13,6 +14,9 @@ from analysis.common import fmt, quarter_label, table_cite, to_bil
 
 MAX_PERIOD_FACTS = 20
 MAX_COMPANY_FACTS = 15
+# 주석 표(`{접수번호}:D8xxxxx`·`U8xxxxx`)의 셀. 같은 XBRL 개념을 부문·관계 등 차원 멤버별 행으로 펼치는데,
+# 근거 줄에는 차원 정보가 없어 한 회사의 부문 값과 다른 회사의 전체 값이 같은 계정으로 묶일 수 있다
+NOTE_TABLE_CITE_RE = re.compile(r"^\[\d+:[DU]8\d")
 
 
 def period_text(period: str) -> str:
@@ -118,6 +122,8 @@ def compute(
         # 비율(%)끼리의 차이는 %p라 단위 표기가 틀리므로 회사 간 차이를 만들지 않는다
         if line.get("source") != "공시" or line.get("value") is None or line.get("unit") == "%":
             continue
+        if NOTE_TABLE_CITE_RE.match(str(line.get("cite", ""))):
+            continue  # ponytail: 주석 표 전체를 뺀다. 근거 줄에 차원 멤버가 실리면 같은 멤버끼리 비교하게 넓힌다
         account = _account_key(line)
         if account is None or not line.get("company") or not line.get("period"):
             continue

@@ -600,3 +600,26 @@ def test_written_publication_date_must_match_cited_evidence():
     result = build_claim(_ctx(), _payload(selected=["c-skt"], cards=cards), sources=_sources(), llm=fake_llm)
     assert [p["text"] for p in result["claim"]["support"]] == ["감가상각비 590.7십억원은 2026년 3월 18일 공시됐다"]
     assert result["claim"]["body"] == f"2025년 12월 31일 기준 SKT 감가상각비는 590.7십억원이다 {cite}."
+
+
+def test_note_table_rows_are_not_compared_across_companies():
+    """#4820471427 주석 표(D8·U8) 행은 차원(부문)을 가릴 수 없어 회사 간 차이를 만들지 않는다. 본 재무제표 표는 그대로 비교한다."""
+    skt_note, kt_main = "20260318000532:D822100", KT
+    cells = {skt_note: [_cell(3, 0, "매출", "rev", "SKT", "2025Q4", 150.0, "2026-03-18")],
+             kt_main: [_cell(3, 0, "매출", "rev", "KT", "2025Q4", 200.0, "2026-03-19")],
+             SKT: [_cell(3, 0, "매출", "rev", "SKT", "2025Q4", 180.0, "2026-03-18")]}
+    captured: list[list[str]] = []
+
+    def fake_llm(messages, schema):
+        captured.append([f["text"] for f in _evidence(messages)["facts"]])
+        return _draft(statement="KT 매출이 더 크다", gaps=["원인 자료 없음"])
+
+    def run(table_ids):
+        cards = [{"id": f"t{i}", "kind": "table", "tableId": t, "rows": [3], "cols": [0]} for i, t in enumerate(table_ids)]
+        build_claim(_ctx(), _payload(selected=[c["id"] for c in cards], cards=cards),
+                    sources=_sources(cells_by_table=cells), llm=fake_llm)
+
+    run([skt_note, kt_main])
+    run([SKT, kt_main])
+    assert captured[0] == []
+    assert captured[1] == ["4Q25 매출 회사 간 비교: KT 200.0십억원 vs SKT 180.0십억원 (차이 20.0십억원)"]
