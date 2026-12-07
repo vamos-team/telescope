@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_uploader
+from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_downloader, make_s3_uploader
 from job_shell.jobs.fake_analysis import fake_analysis_result, fake_claim_result, fake_prediction_result
 from job_shell.jobs.files import FileSource, LocalFileSource, S3FileSource, with_staged_file
 from job_shell.jobs.models import JobType
@@ -134,13 +134,16 @@ def attach_data_sync(registry: PipelineRegistry, settings: "Settings") -> None:
     """
     if not settings.datasync_data_dir:
         return
-    upload = None
+    upload = download = None
     if settings.s3_bucket:
         import boto3
 
-        upload = make_s3_uploader(boto3.client("s3", region_name=settings.aws_region), settings.s3_bucket)
+        client = boto3.client("s3", region_name=settings.aws_region)
+        upload = make_s3_uploader(client, settings.s3_bucket)
+        download = make_s3_downloader(client, settings.s3_bucket)  # 건너뛰기에서 지난 판을 받는다(#487)
     registry.register(JobType.DATA_SYNC, make_data_sync_pipeline(settings.datasync_data_dir, upload=upload,
-                                                                 duckdb_dir=settings.datasync_duckdb_dir))
+                                                                 duckdb_dir=settings.datasync_duckdb_dir,
+                                                                 download=download))
 
 
 def build_registry(settings: "Settings") -> PipelineRegistry:

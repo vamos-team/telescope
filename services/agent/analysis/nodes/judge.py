@@ -80,6 +80,17 @@ def recheck(verdict: str, evidence: list[dict[str, Any]], lines: dict[str, dict[
     return verdict
 
 
+def kind_of(line: dict[str, Any]) -> str:
+    """근거 후보의 형태(judge.md 입력 `kind`). 공시 표 셀·대시보드 점·문서 수치·문서 글(공시 원문·주석, IR, 뉴스 등)."""
+    if "cells" in line or "group" in line:
+        return "차트"
+    if "row" in line and "col" in line:
+        return "표 셀"
+    if line.get("value") is not None:
+        return "문서 수치"
+    return "문서 글"
+
+
 def judge(task: dict[str, Any], llm: LLM) -> dict[str, Any]:
     """task: Send가 넘긴 {"claim", "lines", "userInput", "deadlineAt"}. lines는 이 주장의 후보 줄만 담는다."""
     claim, lines = task["claim"], task["lines"]
@@ -96,7 +107,7 @@ def judge(task: dict[str, Any], llm: LLM) -> dict[str, Any]:
         "candidates": [
             {"cite": c, **{k: lines[c].get(k) for k in ("source", "company", "label", "text", "value", "unit", "period", "months",
                                                 "change", "edited")},
-             **flags.get(c, {})}
+             "kind": kind_of(lines[c]), **flags.get(c, {})}
             for c in cites
         ],
         "queries": claim["queries"],

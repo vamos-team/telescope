@@ -62,8 +62,8 @@ def _number(name: str, default: float, *, integer: bool = False) -> float:
 def check_deadline(deadline: float, llm_timeout: float, job_timeout: float) -> None:
     """상한 뒤에 남은 단계가 끝나도 job-shell 작업 상한 안이어야 한다. 아니면 작업이 결과 없이 시간 초과로 끝난다.
 
-    상한이 지난 뒤 시작하는 다시 찾기 판정은 LLM을 부르지 않으므로(judge), 남는 것은 그때 진행 중인 판정 묶음 하나와
-    정리 글 쓰기다. 주장이 많아 한 회차가 여러 묶음으로 나뉘어도 이 두 단계만 남는다.
+    상한이 지난 뒤 시작하는 다시 찾기 판정과 분해추정은 LLM을 부르지 않으므로(judge, estimate), 남는 것은 그때 진행 중인
+    판정 묶음 또는 분해추정 묶음 하나와 정리 글 쓰기다. 주장이 많아 여러 묶음으로 나뉘어도 이 두 단계만 남는다.
     """
     tail = TAIL_STEPS * CALLS_PER_STEP * ATTEMPTS_PER_CALL * llm_timeout
     if deadline + tail > job_timeout:

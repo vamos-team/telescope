@@ -403,8 +403,18 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end }`(`yyyy-MM-dd`) | `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
 
+- **바뀌지 않은 단계 건너뛰기(#487·#488, 2026-12-07 ai 담당과 합의)**. 결정 이유는 `datasync.md` S22.
+  - 요청 `activeVersion`: 비교 기준 판 `{ dataVersionId, duckdbPath(운영은 S3 키), stageFingerprints: { 단계 이름: 지문 } | null }`. 실행을 만들 때 활성이던 판이고, 다시 보낼 때도 같다. 활성 판이 없거나 `force`면 `null`이다.
+  - 요청 `force`: 관리자 "다시 만들기"면 `true`. 바뀌지 않은 단계도 다시 만든다.
+  - 두 값은 없어도 된다(이전 backend). 없으면 지금처럼 전체를 다시 만든다.
+  - job-shell → 적재기: 기준 판과 지문이 있고 `force`가 아니면 `loaders.sync.load(..., previous=…)`를 부른다. `previous`는 `{ dataVersionId, stageFingerprints, fetchDuckdb }`이고, `fetchDuckdb()`는 지난 판 파일을 로컬로 받아 경로를 돌려준다(부를 때만 받고, 적재가 끝나면 지운다. 로컬은 그 파일을 그대로 쓴다). **돌려준 파일은 읽기 전용이다.** 로컬에서는 지금 활성 판 파일 그대로라 고치면 운영 중인 판이 바뀐다. 바뀐 부분은 새 판 파일(`out`)에만 쓴다. 적재기가 `previous` 인자를 받지 않으면 넘기지 않는다(건너뛰기를 붙이기 전 적재기는 그대로 동작).
+  - 적재기 → job-shell: `stageFingerprints`(새 판의 **전체** 단계 지문, 건너뛴 단계는 이전 지문 그대로), `stages`(`{ 단계 이름: "skipped" | "rebuilt" }`), 모든 단계가 바뀌지 않았으면 `unchanged: true`(판 파일을 만들지 않아도 된다).
+  - **문서만 건너뛴 날**(`stages.documents == "skipped"`, 재무 판 등은 다시 만듦): 워커는 이전 문서 목록을 모르므로 `documentList`·`embed`를 `null`로 보낸다. research가 기준 판의 문서 목록(`DataVersionDocument`, `validTo` 포함)과 `embed`를 새 판에 옮긴다. 원문 표(`doc.doc_table`)는 ai가 지난 판 DuckDB에서 새 판으로 옮긴다. 이때 문서 목록을 보내면 계약 위반으로 완료하지 않는다(옮길 목록과 섞이지 않게). 공시·IR이 비었다고 판을 유지(S20)하지 않는다.
+  - job-shell → research: `unchanged`면 S3에 올리지 않고 `duckdbPath` 없이 `basedOnDataVersionId`(비교 기준 판 번호)를 돌려준다. 기준 판 없이 `unchanged`를 받으면 계약 위반으로 적재 실패다. 모양이 틀린 값은 버린다. 지문(`stageFingerprints`)이 틀리면 새 판은 지문 없이 저장되고 다음 적재가 전체를 다시 만든다. 단계 결과(`stages`)는 틀린 항목만 버리고 맞는 항목은 남긴다. research가 `documents: skipped`로 문서 승계를 정하므로, 다른 단계 값이 틀렸다고 이 표시까지 버리면 문서 연결 없는 판이 활성화될 수 있다. 지문이 맞으면 다음 적재는 그대로 건너뛸 수 있다(다시 만드는 범위는 지문만으로 정한다).
+  - research: 새 판이면 `stageFingerprints`를 `data_version.stage_fingerprints`(JSONB)에 저장한다. 모양이 틀리면 완료하지 않는다. job-shell이 틀린 지문을 버려 `null`로 오면(또는 적재기가 지문을 주지 않으면) **새 판은 지문 없이 그대로 완료**하고, 다음 적재는 기준 판에 지문이 없어 전체를 다시 만든다. `unchanged`면 결과의 기준 판이 실행의 기준 판·지금 활성 판과 같고 `force`가 아닐 때만 판을 유지하고 성공으로 남긴다(`warnings.keptReason: unchanged`). 아니면 완료하지 않는다.
+  - 단계 이름(확정, 2026-12-07 ai 담당): `financials`, `prelim`, `market`, `news`, `documents`. 대체 루프·원문 표(`doc_tables`)·잠정실적 글(`prelim_documents`)은 `documents`에 들어간다. 시간 기록(`timings`, S21)의 세부 단계와 지문 단계는 같은 이름을 쓰되, 시간 기록이 더 잘게 나뉜다.
 - 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`를 호출한다. 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
 - 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`, `news`, `market`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)와 뉴스·시세 판 적재 오류(`stats["news"|"market"].error`, #506)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
 - 공용 문서 목록(#288·#325): `embed`는 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`(문서 적재가 없으면 `null`), `documentList`는 판에 들어간 문서(재사용 포함)다. 항목은 `documentKey`, `docVersion`(`문서 키@지문`), `corpCode`, `docType`(`DART`/`IR`/`PRELIM`), `title`, `publishedDate`, `validTo`, `sha256`, `parseStatus`, `ready`, `reason`, `chunks`·`units`·`storedChunks`·`storedUnits`, `sourceFile`·`docJson`(각각 `raw/`·`documents/` 기준 상대 위치, 절대 경로는 job-shell이 비움)이다. research는 `ready=true`만 `Document`·`DocumentVersion`으로 등록해 새 판의 문서 목록(`DataVersionDocument`)에 묶고, 나머지는 `warnings.notReadyDocuments`(문서 키·사유 코드)로 남긴다. 받은 목록 전체는 `data_sync_run.documents`에 추적용으로 남긴다. 목록 모양이 다르거나 준비된 문서가 있는데 `embed`가 없으면 판을 올리지 않는다(job-shell)·완료하지 않는다(research). 설계는 `document.md` 8장.
@@ -418,9 +428,9 @@ backend                                   ai
 - 읽기 연결(#266): research가 조회 순간의 활성 판 `{ id, duckdbPath }`를 retrieval에 전달한다. `duckdbPath`는 업로드가 끝난 S3 키이며 retrieval이 같은 버킷에서 내려받아 읽기 전용으로 연다. 화면용 HTTP 계약·오류 변환은 [공시·재무 조회](filing.md)를 따른다. 분석의 기준 시점·허용 문서 계약(2.14)은 별도로 유지한다.
 - 열린 것: 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
 
-### 2.14 분석·예측 호출 계약 (#216) — 구현됨 (공용 문서 근거는 아직)
+### 2.14 분석·예측 호출 계약 (#216) — 구현됨
 
-> **구현 범위:** 요청·결과 봉투, 결과 확인, 근거 범위·발행일 검증은 구현됐다. 다만 지금 검토 Agent는 허용 문서 중 **공용 문서(공시·IR) 카드를 `PUBLIC_DOC_NOT_SUPPORTED`로 건너뛰고**(`services/agent/analysis/retrieval.py`), 문서 조각 검색은 빈 결과를 주는 `no_search`로 등록돼 있다(`analysis/register.py`). 그래서 공용 문서는 허용 문서로 넘어가도 아직 분석 근거로 쓰이지 않는다. 연결은 #450에서 한다.
+> **구현 범위:** 요청·결과 봉투, 결과 확인, 근거 범위·발행일 검증은 구현됐다. 검토 Agent는 허용 문서 중 공용 문서(IR·공시 원문·잠정실적)의 원문 조각을 retrieval `search_documents`로 검색해 근거로 쓴다(#450, PR #492). 캔버스의 공용 문서 카드는 요약하지 않고 검색 범위로 써서, 이어진 주장의 문서 검색을 그 문서로 좁힌다. 허용 공용 문서가 없거나 판에 임베딩 모델(`embed`)이 없으면 검색을 끄고 경고를 남긴다. **뉴스 근거(`[news:{articleId}]`)는 아직 나오지 않는다**(agent에 뉴스를 읽는 경로가 없음). 확인 방식은 C10의 뉴스 행.
 
 담당: `libs/job-shell`(작업 종류·경로·요청·결과 봉투)과 research(무엇을 보내고 어떻게 검증·저장할지)는 **backend**가 정한다. 파이프라인 함수 안쪽(분석·예측 로직, LLM, 근거 찾기)은 **ai**다. 그래서 이 절은 backend가 정하고 ai에는 "이 모양으로 만들 수 있는지"만 확인받는다(2026-11-30).
 
@@ -438,6 +448,7 @@ backend                                   ai
 | C8 | 다시 보내기 | — | 실행 번호(`analysisRunId`, `predictionRunId`)를 멱등 키로 쓴다. 같은 번호로 다시 오면 job-shell은 처음 작업의 `jobId`를 돌려준다(2.13 적재와 같은 방식) | — |
 | C9 | 기준 시점 이후 재무 수치·표 근거 | (a) 읽을 때만 거름 (b) 저장할 때만 거름 (c) 둘 다 | **(c)** — 활성 판(C4)에는 기준 시점 이후에 발행된 공시(예: 5월의 1분기 실적)도 들어 있어서, 판 단위로는 기준 시점을 지킬 수 없다. **읽을 때** retrieval과 근거 줄 만들기가 기준 시점 이전 것만 쓰고, **저장할 때** research가 근거의 발행일을 다시 확인한다(아래 "기준 시점 필터"). 기준 시점은 `JobContext`에서 오고 LLM이 정하지 않는다 | (a): ai 쪽 실수를 서버가 다시 잡지 못한다 / (b): 미래 수치를 본 채 글(`note`·`insights`)을 쓸 수 있다 |
 | C10 | 근거 ID가 "있는 것"인지 어디까지 확인하나(C6) | 근거 종류별로 아래 | **표 셀 `[{tableId}#r{행}c{열}]`**: 스냅샷의 표 카드 중 `tableId`가 같고 행이 `rows`, 열이 `cols`에 있는 카드가 있으면 있음. 사용자가 고친 셀(`edits`)도 근거로 인정한다(캔버스에서 사람이 맞춘 값). 비교·시각화 카드는 원본 표 카드의 셀을 인용하므로 같은 규칙. **대시보드 `dash:{panelId}#…@{열}`**: 스냅샷에 그 `panel`의 대시보드 카드가 있으면 있음. 행 이름·열은 보지 않는다(캔버스에 패널 내용이 없다). **문서 `doc:{id}`·`doc:{id}#f{번호}`**: `id`는 문서 버전 번호(`documentVersionId`)이고 허용 문서에 있으면 있음. `#f{번호}`는 보지 않는다. 캔버스 문서 카드의 `docId`(문서 번호)와는 비교하지 않는다 (2026-11-30, #218) | 대시보드 행·열까지 확인: 패널 데이터를 따로 읽어야 해 MVP 범위를 넘는다 / 문서 번호로 확인: 같은 문서의 다른 버전을 구분하지 못한다 / 고친 셀 제외: 사용자가 맞춘 값을 근거로 쓸 수 없다 |
+| C10 (뉴스) | 뉴스 근거 `[news:{articleId}]`가 "있는 기사"인지 어떻게 확인하나 (#322) | (a) 형식과 발행일 ≤ 기준 시점만 확인 (b) 저장할 때 retrieval 기사 열기(`POST /internal/v1/news/articles/{articleId}`)로 존재와 기준 시점 확인 | **(a)로 시작하고, 필요하면 (b)를 더한다** (2026-12-07, 뉴스·시세 적재 담당과 합의). 뉴스는 허용 문서 목록에 없어 다른 근거처럼 목록으로 확인할 수 없다. 지금은 agent에 뉴스 경로가 없어 이 근거가 나오지 않으므로 경로를 붙일 때 구현한다. 근거의 `publishedDate`는 retrieval 응답의 발행일을 그대로 싣는다. 기사 ID는 판이 바뀌어도 retrieval이 별칭 표(`news.article_alias`)로 찾으므로 예전 판의 ID도 열린다. 구현 전까지 research는 뉴스 근거를 C6에 따라 범위 밖으로 빼고 저장한다 | (b)부터: 결과를 저장하는 트랜잭션 앞에 근거마다 외부 호출이 생기는데, 근거가 아직 나오지 않아 지금 필요하지 않다 / 확인 없이 인정: 없는 ID나 기준 시점 뒤 기사를 걸러내지 못한다 |
 
 #### 기준 시점 필터 (C9)
 

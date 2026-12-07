@@ -18,7 +18,8 @@ import java.time.LocalDateTime;
  * @param errorMessage  실패 사유
  * @param dataVersionId 이 실행이 만든 판. 성공했을 때만 있다
  * @param active        그 판이 지금 활성인지
- * @param warnings      문서 적재 경고. 작업이 끝나기 전과 경고 수집 전의 이력은 null
+ * @param warnings      문서 적재 경고. 작업이 끝나기 전과 경고 수집 전의 이력은 null. 판을 유지했으면 그 이유({@code keptReason})도 여기 있다
+ * @param forceRebuild  관리자가 건너뛰기 없이 전체를 다시 만들라고 한 실행인지(#487)
  */
 public record DataSyncRunResponse(
         Long id,
@@ -32,6 +33,7 @@ public record DataSyncRunResponse(
         String errorMessage,
         Long dataVersionId,
         boolean active,
-        DataSyncWarnings warnings
+        DataSyncWarnings warnings,
+        boolean forceRebuild
 ) {
 }

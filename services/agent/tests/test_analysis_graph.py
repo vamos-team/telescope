@@ -97,7 +97,8 @@ class FakeSources:
 
 def step_of(messages) -> str:
     head = messages[0]["content"]
-    for step, mark in (("extract", "# 단계: 메모 분류"), ("judge", "# 단계: 판정"), ("write", "# 단계: 총평")):
+    for step, mark in (("extract", "# 단계: 메모 분류"), ("judge", "# 단계: 판정"), ("write", "# 단계: 총평"),
+                       ("estimate", "# 단계: 분해추정")):
         if mark in head:
             return step
     raise AssertionError("알 수 없는 단계")
@@ -106,9 +107,9 @@ def step_of(messages) -> str:
 class FakeLLM:
     """단계별 응답 함수를 받는다. 받은 입력을 calls에 남긴다."""
 
-    def __init__(self, extract=None, judge=None, write=None):
+    def __init__(self, extract=None, judge=None, write=None, estimate=None):
         self.handlers = {"extract": extract or default_extract, "judge": judge or default_judge,
-                         "write": write or default_write}
+                         "write": write or default_write, "estimate": estimate or default_estimate}
         self.calls: list[tuple[str, dict]] = []
 
     def __call__(self, messages, schema):
@@ -128,6 +129,10 @@ def default_extract(data, _):
     claims += [{"id": f"doc:{d['cardId']}", "text": d["sentence"], "tags": d["tags"], "company": d["company"]}
                for d in data["docCards"]]
     return {"memos": memos, "claims": claims}
+
+
+def default_estimate(data, _):
+    return {"possible": False, "why": "추정할 하위 요소가 없습니다."}
 
 
 def default_judge(data, _):

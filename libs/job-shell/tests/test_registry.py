@@ -121,14 +121,15 @@ def test_duckdb_dir_setting_is_passed_to_the_data_sync(db_path, tmp_path, monkey
 
     seen = {}
 
-    def fake_pipeline(data_dir, upload=None, duckdb_dir=None):
-        seen.update(data_dir=data_dir, duckdb_dir=duckdb_dir)
+    def fake_pipeline(data_dir, upload=None, duckdb_dir=None, download=None):
+        seen.update(data_dir=data_dir, duckdb_dir=duckdb_dir, download=download)
         return lambda ctx, payload: {}
 
     monkeypatch.setattr(registry_module, "make_data_sync_pipeline", fake_pipeline)
     build_registry(make_settings(db_path, datasync_data_dir=str(tmp_path), datasync_duckdb_dir=value))
 
-    assert seen == {"data_dir": str(tmp_path), "duckdb_dir": expected}  # 빈 값은 설정이 없는 것으로 본다
+    # 빈 값은 설정이 없는 것으로 본다. 버킷이 없으면(로컬) 지난 판은 받지 않고 그 자리에서 읽는다(#487)
+    assert seen == {"data_dir": str(tmp_path), "duckdb_dir": expected, "download": None}
 
 
 def test_s3_bucket_makes_the_data_sync_upload_with_the_configured_region(db_path, tmp_path, monkeypatch):

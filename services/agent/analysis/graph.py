@@ -1,7 +1,8 @@
 """그래프 조립(설계 문서 5장).
 
 expand → compute → extract_claims → search → judge(주장마다 Send) → decide
-decide에서 다시 찾을 주장이 있으면 search로, 없으면 write → verify로 간다.
+decide에서 다시 찾을 주장이 있으면 search로 간다. 없으면 부족 주장 중 숫자 근거 후보가 있는 것을
+estimate(분해추정, 주장마다 Send, #497)로 보낸 뒤 write → verify로 간다. 추정할 주장이 없으면 바로 write로 간다.
 """
 
 import time
@@ -16,6 +17,7 @@ from analysis.common import resolve_line
 from analysis.llm import LLM
 from analysis.nodes.claims import extract_claims
 from analysis.nodes.compute import compute
+from analysis.nodes.estimate import MAX_ESTIMATES, estimable, estimate
 from analysis.nodes.expand import expand
 from analysis.nodes.judge import DEADLINE_WARNING, judge
 from analysis.nodes.search import near_cards, search
@@ -70,6 +72,29 @@ def _to_judges(state: AnalysisState, deadline_seconds: float | None = None) -> l
     return sends
 
 
+def _claim_lines(state: AnalysisState, claim: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    links = (state["payload"].get("canvas") or {}).get("links") or []
+    lines = state.get("lines") or {}
+    near = near_cards(claim, links)
+    return {c: resolve_line(lines[c], card_id=claim.get("cardId"), near=near, lines=lines)
+            for c in claim["candidates"] if c in lines}
+
+
+def _after_decide(state: AnalysisState, deadline_seconds: float | None = None) -> str | list[Send]:
+    """다시 찾을 주장이 있으면 search. 없으면 분해추정할 주장마다 estimate, 그것도 없으면 write."""
+    if state.get("pending"):
+        return "search"
+    deadline_at = None if deadline_seconds is None else state["started"] + deadline_seconds
+    sends: list[Send] = []
+    for cid in state.get("order") or []:
+        claim = state["claims"][cid]
+        lines = _claim_lines(state, claim)
+        if estimable(claim, lines) and len(sends) < MAX_ESTIMATES:
+            sends.append(Send("estimate", {"claim": claim, "lines": lines, "userInput": state["payload"].get("user_input"),
+                                           "deadlineAt": deadline_at}))
+    return sends or "write"
+
+
 def build_graph(llm: LLM, sources: Sources, deadline_seconds: float | None = None):
     g = StateGraph(AnalysisState)
     g.add_node("expand", partial(expand, sources=sources))
@@ -78,6 +103,7 @@ def build_graph(llm: LLM, sources: Sources, deadline_seconds: float | None = Non
     g.add_node("search", partial(search, sources=sources, deadline_seconds=deadline_seconds))
     g.add_node("judge", partial(judge, llm=llm))
     g.add_node("decide", partial(_decide, deadline_seconds=deadline_seconds))
+    g.add_node("estimate", partial(estimate, llm=llm))
     g.add_node("write", partial(write, llm=llm))
     g.add_node("verify", verify)
 
@@ -87,7 +113,9 @@ def build_graph(llm: LLM, sources: Sources, deadline_seconds: float | None = Non
     g.add_conditional_edges("extract_claims", lambda s: "search" if s.get("pending") else "write", ["search", "write"])
     g.add_conditional_edges("search", partial(_to_judges, deadline_seconds=deadline_seconds), ["judge", "write"])
     g.add_edge("judge", "decide")
-    g.add_conditional_edges("decide", lambda s: "search" if s.get("pending") else "write", ["search", "write"])
+    g.add_conditional_edges("decide", partial(_after_decide, deadline_seconds=deadline_seconds),
+                            ["search", "estimate", "write"])
+    g.add_edge("estimate", "write")
     g.add_edge("write", "verify")
     g.add_edge("verify", END)
     return g.compile()
@@ -101,8 +129,8 @@ def make_analysis_pipeline(
 ) -> PipelineFn:
     """job-shell에 등록할 ANALYSIS 파이프라인 함수를 만든다. 등록(PIPELINE_ENTRYPOINT)은 LLM 공급자가 정해진 뒤 한다."""
     graph = build_graph(llm, sources, deadline_seconds)
-    # 단계 수: 앞 3 + 회차마다 (search, judge, decide) × (첫 회차 + 다시 찾기 3번) + write·verify, 여유를 둔다
-    recursion_limit = 3 + 3 * (MAX_RETRIES + 1) + 2 + 10
+    # 단계 수: 앞 3 + 회차마다 (search, judge, decide) × (첫 회차 + 다시 찾기 3번) + estimate·write·verify, 여유를 둔다
+    recursion_limit = 3 + 3 * (MAX_RETRIES + 1) + 3 + 10
 
     def run(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         if ctx.as_of_date is None:

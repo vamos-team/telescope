@@ -385,7 +385,7 @@ erDiagram
 | `dept` | string | 부서. 표시용이며 권한에 쓰지 않는다 |
 | `job` | string | 직무. 표시용 |
 | `role` | string | `ADMIN` / `USER` |
-| `status` | string | 가입 승인 상태 `PENDING` / `APPROVED`. 승인 대기면 로그인할 수 없다(`V18__add_users_approval_status.sql`, #228). V18 전에 있던 계정은 모두 `APPROVED` |
+| `status` | string | 회원 상태 `PENDING` / `APPROVED` / `REJECTED`(거절) / `REMOVED`(강퇴). `APPROVED`만 로그인할 수 있다(`V18__add_users_approval_status.sql`, #228. 거절 · 강퇴는 `V25__add_users_rejected_removed_status.sql`, #515). V18 전에 있던 계정은 모두 `APPROVED`. 거절 · 강퇴는 행을 지우지 않고, 같은 사번으로 다시 가입하면 같은 행이 `PENDING`으로 돌아간다 |
 
 - `ADMIN`만 공용 문서(공시 등)를 수집·삭제할 수 있다.
 - 소유자 FK로 참조된다: `DocumentVersion.uploadedBy`, `AnalysisRun.requestedBy`, `PredictionRun.requestedBy`, `ChatSession.userId`, `Canvas.ownerId`.

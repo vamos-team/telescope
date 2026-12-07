@@ -162,13 +162,26 @@ class ClaimJobRequest(CamelModel):
         return self
 
 
+class DataSyncActiveVersion(CamelModel):
+    """적재의 비교 기준 판(#487). 워커는 이 판의 단계별 지문과 비교해 바뀐 단계만 다시 만든다."""
+
+    data_version_id: int = Field(gt=0)
+    duckdb_path: NonEmptyStr
+    # 지문 없이 만든 판이면 null이고, 그때는 전체를 다시 만든다
+    stage_fingerprints: dict[NonEmptyStr, NonEmptyStr] | None = None
+
+
 class DataSyncJobRequest(CamelModel):
-    """재무 데이터 적재 요청(#135). 대상 회사와 기간은 backend가 설정에서 정해 보낸다."""
+    """재무 데이터 적재 요청(#135). 대상 회사와 기간은 backend가 설정에서 정해 보낸다.
+
+    `activeVersion`·`force`(#487)는 없어도 된다(이전 backend). 없으면 전체를 다시 만든다."""
 
     data_sync_run_id: NonEmptyStr
     corp_codes: list[NonEmptyStr] = Field(min_length=1)
     start: date
     end: date
+    active_version: DataSyncActiveVersion | None = None
+    force: bool = False
 
 
 class JobStartResponse(CamelModel):

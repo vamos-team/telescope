@@ -68,6 +68,11 @@ def write(state: AnalysisState, llm: LLM) -> dict[str, Any]:
                 }
                 for e in c["evidence"]
             ],
+            # 분해추정(#497). 사실이 아니라 추정이다. 숫자는 text에 코드가 쓴 값만 쓸 수 있다
+            "estimate": ({"text": c["estimate"]["text"], "formula": c["estimate"]["formula"],
+                          "assumptions": [{k: a[k] for k in ("name", "value", "unit", "reason")}
+                                          for a in c["estimate"]["assumptions"]]}
+                         if c.get("estimate") else None),
         })
     data = {
         "userInput": state["payload"].get("user_input"),

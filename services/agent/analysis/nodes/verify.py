@@ -1,6 +1,8 @@
 """⑦ verify: 결과 확인과 계약 모양 만들기(설계 문서 6장 ⑦, api-spec 2.4·2.6). LLM을 거치지 않는다.
 
 글 속 숫자 검사는 질문 예측과 같은 코드(prediction.pipeline.numbers·unsupported)를 쓴다(설계 문서 7.3).
+분해추정(#497)의 결과·피연산자·가정 숫자는 코드가 계산하거나 근거에서 확인한 값이라 글에 쓸 수 있다.
+주장마다 `basis`로 근거 종류를 밝힌다: `fact`(직접 근거로 판정), `estimate`(직접 근거 없이 분해추정만), `none`.
 """
 
 import re
@@ -31,6 +33,28 @@ def _counts_text(verdicts: list[str]) -> str:
             f"부족 {verdicts.count('부족')}개")
 
 
+def checked_estimate(est: dict[str, Any] | None, claim_lines: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """피연산자 cite가 모두 이 주장의 근거 줄에 남아 있을 때만 추정을 낸다. 발행일은 근거 줄의 값을 다시 붙인다."""
+    if not est or not est.get("operands"):
+        return None
+    if any(o["cite"] not in claim_lines for o in est["operands"]):
+        return None
+    return {**est, "operands": [{**o, "publishedDate": claim_lines[o["cite"]]["publishedDate"]} for o in est["operands"]]}
+
+
+def basis_of(verdict: str, est: dict[str, Any] | None) -> str:
+    if verdict != "부족":
+        return "fact"
+    return "estimate" if est else "none"
+
+
+def estimate_texts(est: dict[str, Any]) -> list[str]:
+    """추정에서 글에 쓸 수 있는 숫자의 출처: 결과 문장, 피연산자 값, 가정 값."""
+    return [est["text"],
+            *(f"{o['label']} {o['value']}{o['unit'] or ''}" for o in est["operands"]),
+            *(f"{a['value']}{a['unit'] or ''}" for a in est["assumptions"])]
+
+
 def verify(state: AnalysisState) -> dict[str, Any]:
     lines = state.get("lines") or {}
     cards = state.get("cards") or {}
@@ -52,8 +76,11 @@ def verify(state: AnalysisState) -> dict[str, Any]:
                      "source": claim_lines[e["cite"]]["source"],
                      "publishedDate": claim_lines[e["cite"]]["publishedDate"], "fit": e["fit"], "ok": e["ok"]}
                     for e in kept]
+        est = checked_estimate(c.get("estimate"), claim_lines) if verdict == "부족" else None
         out = {"id": c["id"], "text": c["text"], "from": c["from"], "source": c["source"], "tags": c["tags"],
-               "verdict": verdict, "evidence": evidence}
+               "verdict": verdict, "evidence": evidence, "basis": basis_of(verdict, est)}
+        if est:
+            out["estimate"] = est
         if c.get("cardId"):
             out["cardId"] = c["cardId"]
         if c.get("company"):
@@ -71,6 +98,7 @@ def verify(state: AnalysisState) -> dict[str, Any]:
             *(e["label"] for c in claims_out for e in c["evidence"]),
             *(c["text"] for c in claims_out),
             *(c.get("need") or "" for c in claims_out),
+            *(t for c in claims_out if c.get("estimate") for t in estimate_texts(c["estimate"])),
         ])
     )
     blanked: list[str] = []
