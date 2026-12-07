@@ -1,0 +1,413 @@
+/* ================= #494/#524 IR·공시 문서 보고서 (에이전트 보고서 .aview .doc 디자인 통일) ================= */
+.card.doc.doc-report {
+  width: 620px;
+  min-width: 420px;
+}
+
+.card.doc>header>button.docrep-expand svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.card.doc footer .factions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.card.doc footer a.act-btn {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.card.doc footer a.act-btn:hover {
+  color: var(--text-strong);
+}
+
+.card.doc table.g tr.hl td {
+  background: var(--status-highlight-weak);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+
+/* 보고서 원본 창 (DocOverlay — .aview .rep / .aview .doc 단일 연속 문서 레이아웃) */
+.docrep-overlay {
+  width: min(960px,calc(100vw - 32px));
+  height: 88vh;
+}
+
+.docrep-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+}
+
+.docrep-bar-l,.docrep-bar-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.docrep-ext {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.docrep-bar .x {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-lg);
+  color: var(--text-caption);
+  font-size: 16px;
+}
+
+.docrep-bar .x:hover {
+  background: var(--state-hover);
+  color: var(--text-strong);
+}
+
+.docrep-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  padding: 36px 40px 88px;
+  background: var(--surface-elevated);
+}
+
+.docrep-card-scroll {
+  width: 100%;
+  height: 520px;
+  min-height: 240px;
+  max-height: 76vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  resize: vertical;
+  padding: 24px 28px 36px;
+  border-top: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+  cursor: auto;
+  user-select: text;
+}
+
+
+/* 에이전트 보고서(.aview .doc) 동일 타이포그래피 · 표 · 여백 */
+.docrep-doc {
+  min-width: 0;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  color: var(--text-primary);
+}
+
+.docrep-doc .dtop {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.docrep-doc h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.35;
+  color: var(--text-strong);
+  letter-spacing: -.01em;
+}
+
+.docrep-doc .meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-caption);
+}
+
+.docrep-cutoff {
+  display: grid;
+  gap: var(--p-space-1);
+  margin: 14px 0 0;
+  padding: var(--p-space-2) var(--p-space-3);
+  border-radius: var(--radius-md);
+  background: var(--status-warning-weak);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.docrep-doc h2 {
+  font-size: 20px;
+  margin: 40px 0 12px;
+  color: var(--text-strong);
+  line-height: 1.4;
+  letter-spacing: -.01em;
+}
+
+.docrep-doc h3 {
+  font-size: 16px;
+  margin: 24px 0 8px;
+  color: var(--text-strong);
+  line-height: 1.45;
+}
+
+.docrep-doc h4 {
+  font-size: 14.5px;
+  margin: 16px 0 6px;
+  color: var(--text-strong);
+  line-height: 1.45;
+}
+
+.docrep-doc .docrep-section:first-of-type>h2:first-child {
+  margin-top: 28px;
+}
+
+.docrep-doc .docrep-p {
+  margin: 0 0 12px;
+  line-height: 1.8;
+  font-size: 15px;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.docrep-doc .docrep-p strong,.docrep-doc .docrep-list strong,.docrep-doc .docrep-note strong {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.docrep-doc .docrep-list {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  display: grid;
+  gap: 5px;
+  font-size: 14.5px;
+  line-height: 1.75;
+}
+
+.docrep-doc .docrep-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--state-chip);
+  color: var(--text-strong);
+  font: 12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+
+.docrep-doc .docrep-hr {
+  border: 0;
+  border-top: 1px solid var(--border-default);
+  margin: 20px 0;
+}
+
+.docrep-doc .cap {
+  color: var(--text-caption);
+  font-size: 12.5px;
+  margin: 4px 0 10px;
+}
+
+.docrep-doc .cap.foot {
+  margin: 8px 0 12px;
+  line-height: 1.6;
+}
+
+.docrep-link {
+  color: var(--brand-primary-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.docrep-st {
+  margin: 32px 0;
+  text-align: center;
+  color: var(--text-caption);
+  font-size: 14px;
+}
+
+.docrep-loadmore {
+  margin: 24px 0;
+  text-align: center;
+}
+
+
+/* 표 (.aview .tbl 동일 미니멀 라인 테이블) */
+.docrep-tbl-wrap {
+  margin: 12px 0 18px;
+}
+
+.docrep-tbl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 6px;
+}
+
+.docrep-tbl-l {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 13.5px;
+  color: var(--text-strong);
+}
+
+.docrep-tbl-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.docrep-tbl {
+  overflow-x: auto;
+  margin: 6px 0 14px;
+}
+
+.docrep-tbl table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.docrep-tbl th {
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--text-caption);
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.docrep-tbl td {
+  padding: 10px;
+  border-bottom: 1px solid var(--border-default);
+  vertical-align: top;
+  color: var(--text-primary);
+}
+
+.docrep-tbl .n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-strong);
+}
+
+.docrep-more {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+
+
+/* 보조 박스 (차트 · VLM · 그림 · 인용 — .aview .aip 동일 톤) */
+.docrep-note {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-default);
+}
+
+.docrep-note[data-kind="vision"],.docrep-note[data-kind="figure"] {
+  border-color: color-mix(in srgb,var(--status-highlight) 45%,var(--border-default));
+  background: color-mix(in srgb,var(--status-highlight-weak) 35%,var(--surface-elevated));
+}
+
+.docrep-note-lab {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-caption);
+  margin-bottom: 4px;
+}
+
+.docrep-note[data-kind="vision"] .docrep-note-lab,.docrep-note[data-kind="figure"] .docrep-note-lab {
+  color: var(--status-highlight);
+}
+
+.docrep-note p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+  white-space: pre-line;
+}
+
+
+/* 근거 섹션 강조 */
+.docrep-section.hl {
+  padding-left: 14px;
+  border-left: 3px solid var(--status-highlight);
+  background: color-mix(in srgb,var(--status-highlight-weak) 28%,transparent);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+
+/* 카드 안 보고서: 원본(.aview .doc)과 동일한 계층 유지, 카드 여백만 살짝 조정 */
+.docrep-doc.card-view {
+  max-width: none;
+}
+
+.docrep-doc.card-view h1 {
+  font-size: 22px;
+}
+
+.docrep-doc.card-view h2 {
+  font-size: 18px;
+  margin: 28px 0 10px;
+}
+
+.docrep-doc.card-view .docrep-section:first-of-type>h2:first-child {
+  margin-top: 20px;
+}
+
+.docrep-doc.card-view h3 {
+  font-size: 15px;
+  margin: 18px 0 6px;
+}
+
+.docrep-doc.card-view h4 {
+  font-size: 14px;
+  margin: 14px 0 4px;
+}
+
+.docrep-doc.card-view .docrep-p {
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.docrep-doc.card-view .docrep-tbl table {
+  font-size: 13px;
+}
+
+.docrep-doc.card-view .docrep-tbl th,.docrep-doc.card-view .docrep-tbl td {
+  padding: 7px 8px;
+}
+
+@media (max-width:760px){
+  .docrep-scroll {
+    padding: 20px 18px 64px;
+  }
+
+  .docrep-doc h1 {
+    font-size: 22px;
+  }
+
+  .docrep-doc h2 {
+    font-size: 18px;
+    margin-top: 28px;
+  }
+
+}

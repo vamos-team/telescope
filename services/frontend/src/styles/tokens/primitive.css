@@ -1,0 +1,158 @@
+/* ==========================================================================
+ * 1. Primitive Tokens (--p-*)
+ * Raw palette values and scales. Never reference --p-* directly in domain CSS;
+ * consume semantic tokens (semantic.css) or component tokens (component.css).
+ * ========================================================================== */
+
+:root {
+  /* --- Typography --- */
+  --p-font-sans: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --p-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 9-step normalized type scale (consolidated from 28 ad-hoc sizes) */
+  --p-text-2xs: 11px;
+  --p-text-xs: 12px;
+  --p-text-sm: 13px;
+  --p-text-base: 14px;
+  --p-text-md: 15px;
+  --p-text-lg: 17px;
+  --p-text-xl: 20px;
+  --p-text-2xl: 24px;
+  --p-text-display: 28px;
+
+  --p-leading-tight: 1.3;
+  --p-leading-snug: 1.45;
+  --p-leading-normal: 1.55;
+  --p-leading-relaxed: 1.72;
+
+  --p-weight-regular: 400;
+  --p-weight-medium: 500;
+  --p-weight-semibold: 600;
+  --p-weight-bold: 700;
+
+  /* --- Spacing (4px base grid) --- */
+  --p-space-1: 4px;
+  --p-space-1-5: 6px;
+  --p-space-2: 8px;
+  --p-space-2-5: 10px;
+  --p-space-3: 12px;
+  --p-space-4: 16px;
+  --p-space-5: 20px;
+  --p-space-6: 24px;
+  --p-space-8: 32px;
+
+  /* --- Border Radius (6-step scale) --- */
+  --p-radius-xs: 4px;
+  --p-radius-sm: 6px;
+  --p-radius-md: 8px;
+  --p-radius-lg: 10px;
+  --p-radius-xl: 14px;
+  --p-radius-2xl: 20px;
+  --p-radius-full: 999px;
+
+  /* --- Motion --- */
+  --p-dur-fast: 120ms;
+  --p-dur-base: 180ms;
+  --p-dur-slow: 320ms;
+  --p-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* --- Z-Index Layers (8-tier non-colliding scale) --- */
+  --p-z-base: 1;
+  --p-z-canvas-ui: 10;
+  --p-z-drawer: 20;
+  --p-z-toast: 35;
+  --p-z-popover: 45;
+  --p-z-modal: 50;
+  --p-z-dropdown: 70;
+  --p-z-tooltip: 80;
+
+  /* --- Color Primitives: Neutral (Light / Dark) --- */
+  --p-white: #FFFFFF;
+  --p-black: #000000;
+  --p-gray-50: #F9FAFB;
+  --p-gray-100: #F2F4F6;
+  --p-gray-150: #EAECEF;
+  --p-gray-200: #E5E8EB;
+  --p-gray-300: #D1D6DB;
+  --p-gray-400: #A2ABB5;
+  --p-gray-500: #8B95A1;
+  --p-gray-600: #6B7684;
+  --p-gray-700: #4E5968;
+  --p-gray-800: #333D4B;
+  --p-gray-900: #191F28;
+  --p-ink-dark: #1D1D1D;
+
+  --p-dark-950: #141418;
+  --p-dark-900: #18181D;
+  --p-dark-850: #1B1B21;
+  --p-dark-800: #1E1E25;
+  --p-dark-700: #2C2C35;
+  --p-dark-600: #3A3A45;
+  --p-dark-500: #6E6E80;
+  --p-dark-450: #76768A;
+  --p-dark-400: #8B8B9A;
+  --p-dark-350: #9696A4;
+  --p-dark-300: #A4A4B2;
+  --p-dark-200: #B4B4C0;
+  --p-dark-100: #DADAE2;
+  --p-dark-50: #F2F2F6;
+  --p-dark-0: #EDEDF2;
+
+  /* --- Color Primitives: Brand Purple (SKT Purple + Telescope Nebula) --- */
+  --p-purple-200: #D9D1FF;
+  --p-purple-300: #A99BFF;
+  --p-purple-400: #9C8CF5;
+  --p-purple-450: #9085E9;
+  --p-purple-500: #7B68E8;
+  --p-purple-550: #6D28D9;
+  --p-purple-600: #6A55F2;
+  --p-purple-650: #6250D6;
+  --p-purple-700: #5A44E6;
+  --p-purple-800: #3617CE;
+  --p-purple-900: #2A10A8;
+
+  /* --- Color Primitives: S00 Cosmic Hero (Theme-independent dark sky) --- */
+  --p-cosmic-950: #050414;
+  --p-cosmic-900: #07061A;
+  --p-cosmic-800: #0E0B2E;
+  --p-cosmic-750: #130F38;
+  --p-cosmic-700: #2A1F73;
+  --p-cosmic-600: #4A3AB4;
+  --p-cosmic-star-1: #DCD6FF;
+  --p-cosmic-star-2: #E8E3FF;
+  --p-cosmic-star-3: #CFC6FF;
+  --p-cosmic-text: #F4F2FF;
+
+  /* --- Color Primitives: Semantic & Chart Series --- */
+  --p-red-600: #D22030;
+  --p-red-300: #FF8A8F;
+
+  --p-amber-700: #B45309;
+  --p-amber-650: #8A5A00;
+  --p-amber-600: #B88200;
+  --p-amber-500: #D99A00;
+  --p-amber-450: #EDA100;
+  --p-amber-400: #C98500;
+  --p-amber-350: #F2B84B;
+  --p-amber-300: #F5C451;
+
+  --p-green-700: #027A4A;
+  --p-green-600: #03A66A;
+  --p-green-550: #1BAF7A;
+  --p-green-500: #199E70;
+  --p-green-300: #4FD39A;
+
+  --p-orange-600: #E8710A;
+  --p-orange-550: #EB6834;
+  --p-orange-500: #D95926;
+  --p-orange-300: #FF9A4D;
+
+  --p-blue-500: #3182F6;
+  --p-blue-300: #6AA6FF;
+
+  --p-magenta-600: #CC1B74;
+  --p-magenta-300: #F065A8;
+
+  --p-slate-500: #7B8494;
+  --p-slate-400: #8C94A6;
+}

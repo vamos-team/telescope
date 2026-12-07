@@ -1,0 +1,64 @@
+/* ==========================================================================
+ * 3. Component Tokens
+ * Component-level surface, sizing, and state contracts built strictly on top
+ * of semantic tokens.
+ * ========================================================================== */
+
+:root {
+  /* --- Button --- */
+  --btn-h-sm: 28px;
+  --btn-h-md: 36px;
+  --btn-h-lg: 44px;
+  --btn-radius-sm: var(--radius-md);
+  --btn-radius-md: var(--radius-lg);
+  --btn-bg-primary: var(--brand-primary);
+  --btn-bg-primary-hover: var(--brand-primary-hover);
+  --btn-fg-primary: var(--brand-on-primary);
+  --btn-bg-secondary: var(--surface-elevated);
+  --btn-border-secondary: var(--border-default);
+  --btn-fg-secondary: var(--text-primary);
+  --btn-bg-subtle: var(--surface-canvas);
+  --btn-bg-disabled: var(--state-hover);
+  --btn-fg-disabled: var(--text-placeholder);
+
+  /* --- Input / Select / Textarea --- */
+  --input-h-sm: 30px;
+  --input-h-md: 36px;
+  --input-h-lg: 44px;
+  --input-bg: var(--surface-elevated);
+  --input-border: var(--border-default);
+  --input-border-focus: var(--brand-primary-text);
+  --input-radius: var(--radius-md);
+
+  /* --- Badge / Tag / Chip --- */
+  --badge-h-sm: 18px;
+  --badge-h-md: 22px;
+  --badge-radius: var(--radius-sm);
+  --badge-bg-neutral: var(--state-chip);
+  --badge-fg-neutral: var(--text-secondary);
+
+  /* --- Modal / Dialog / Overlay --- */
+  --modal-bg: var(--surface-elevated);
+  --modal-radius: var(--radius-2xl);
+  --modal-radius-sm: var(--radius-xl);
+  --modal-shadow: var(--shadow-lg);
+  --modal-padding: var(--p-space-6);
+  --modal-close-size: 32px;
+
+  /* --- Canvas Card --- */
+  --card-bg: var(--surface-elevated);
+  --card-border: var(--border-default);
+  --card-radius: var(--radius-xl);
+  --card-shadow: var(--shadow-sm);
+  --card-shadow-drag: var(--shadow-lg);
+
+  /* --- Table --- */
+  --table-head-bg: var(--surface-subtle);
+  --table-border: var(--border-default);
+  --table-border-strong: var(--border-strong);
+
+  /* --- Tooltip --- */
+  --tooltip-bg: var(--text-strong);
+  --tooltip-fg: var(--surface-page);
+  --tooltip-radius: var(--radius-sm);
+}
