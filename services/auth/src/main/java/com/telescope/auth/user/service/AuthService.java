@@ -15,6 +15,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 /** 회원가입, 사번·비밀번호 로그인과 액세스 토큰 발급. */
@@ -26,17 +28,19 @@ public class AuthService {
     private final JwtTokenProvider tokenProvider;
     private final AdminProperties adminProperties;
     private final LoginAttemptService loginAttemptService;
+    private final Clock clock;
 
     /** 없는 사번일 때도 비교할 해시. 사번이 있을 때와 응답 시간이 같아야 사번 존재 여부를 추측할 수 없다. */
     private final String dummyHash;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtTokenProvider tokenProvider,
-                       AdminProperties adminProperties, LoginAttemptService loginAttemptService) {
+                       AdminProperties adminProperties, LoginAttemptService loginAttemptService, Clock clock) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.adminProperties = adminProperties;
         this.loginAttemptService = loginAttemptService;
+        this.clock = clock;
         this.dummyHash = passwordEncoder.encode("dummy-password-for-timing");
     }
 
@@ -111,7 +115,8 @@ public class AuthService {
             if (!user.getStatus().canReapply()) {
                 throw new BusinessException(ErrorCode.EMPLOYEE_NO_DUPLICATED);
             }
-            user.reapply(passwordHash, name, blankToNull(request.dept()), blankToNull(request.job()));
+            user.reapply(passwordHash, name, blankToNull(request.dept()), blankToNull(request.job()),
+                    LocalDateTime.now(clock));
             return UserResponse.from(user);
         }
         User user = User.signUp(employeeNo, passwordHash, name, blankToNull(request.dept()), blankToNull(request.job()));

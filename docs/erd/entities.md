@@ -45,6 +45,7 @@ erDiagram
         string role
         string status
         datetime removedAt
+        datetime reappliedAt
     }
 
     DOCUMENT {
@@ -387,7 +388,8 @@ erDiagram
 | `job` | string | 직무. 표시용 |
 | `role` | string | `ADMIN` / `USER` |
 | `status` | string | 회원 상태 `PENDING` / `APPROVED` / `REJECTED`(거절) / `REMOVED`(강퇴). `APPROVED`만 로그인할 수 있다(`V18__add_users_approval_status.sql`, #228. 거절 · 강퇴는 `V25__add_users_rejected_removed_status.sql`, #515). V18 전에 있던 계정은 모두 `APPROVED`. 거절 · 강퇴는 행을 지우지 않고, 같은 사번으로 다시 가입하면 같은 행이 `PENDING`으로 돌아간다 |
-| `removedAt` | datetime(시간대 포함) | 마지막으로 강퇴된 시각(`V26__add_users_removed_at.sql`, #516). 이 시각 이전(같은 초 포함)에 발급한 토큰은 다시 승인돼도 쓰지 못한다(`docs/backend/auth.md` 8장). 재신청 · 승인 뒤에도 지우지 않는다. 강퇴된 적이 없거나 V26 전에 강퇴됐으면 `NULL` |
+| `removedAt` | datetime(시간대 포함) | 마지막으로 강퇴된 시각(`V26__add_users_removed_at.sql`, #516). 이 시각 이전(같은 초 포함)에 발급한 토큰은 다시 승인돼도 쓰지 못한다(`docs/backend/auth.md` 8장). 재신청 · 승인 뒤에도 지우지 않는다. 회원 관리 응답에 실려, 재신청이 강퇴 후(예전 캔버스를 이어받음)인지 거절 후인지 가른다(#535). 강퇴된 적이 없거나 V26 전에 강퇴됐으면 `NULL` |
+| `reappliedAt` | datetime | 거절 · 강퇴된 사번으로 마지막으로 다시 가입 신청한 시각(`V28__add_users_reapplied_at.sql`, #535). 관리자가 승인 대기 목록에서 재신청을 처음 가입과 구분하게 한다. 승인 뒤에도 지우지 않는다. 재신청한 적이 없거나 V28 전에 재신청했으면 `NULL` |
 
 - `ADMIN`만 공용 문서(공시 등)를 수집·삭제할 수 있다.
 - 소유자 FK로 참조된다: `DocumentVersion.uploadedBy`, `AnalysisRun.requestedBy`, `PredictionRun.requestedBy`, `ChatSession.userId`, `Canvas.ownerId`.
