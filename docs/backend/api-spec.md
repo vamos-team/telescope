@@ -473,6 +473,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables` | 주석 번호로 주석 표 찾기 | 6.1 |
 | `GET /api/v1/filings/document-tables/{tableId}` | 원문 표 하나 | [filing.md](filing.md) |
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
+| `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
+| `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
 | `POST /api/v1/dashboard/charts` | 회사 재무 차트(ChartSpec v1) | 6.1, [filing.md](filing.md) |
 | `GET /api/v1/documents` | 공시·IR 목록과 검색 | 7.3 |
 | `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
@@ -512,6 +514,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
+| `GET /api/v1/financials/metrics` (#540) | `companies`, `metrics`: **필수** 쉼표 목록(규칙은 대시보드와 같음), `from`, `to`: 선택 | `{ values, missing, dataset }`(대시보드와 같음, `dataset.dataVersionId` 포함) |
+| `GET /api/v1/financials/metrics/keys` (#540) | 없음 | `[{ id, name, kind, quarterly, separateFor }]` |
 | `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
 
 - 회사 생략 시 SKT·KT·LGU+ 3사를 명시해 전달한다(#305). SK브로드밴드는 `companies=SK브로드밴드` 또는 `00243988`로 요청한다. `LGU+`의 `+`는 URL에서 `%2B`로 인코딩한다.
@@ -520,6 +524,9 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 - 원본 숫자·단위·부호·`null` 셀·행 번호와 선택 필드 `rowKey`·`negated`를 보존한다. `negated`에 따른 표시 변경은 화면의 책임이다.
 - 없는 표는 `404 C002`, 정정된 표는 `410 F001`이며 `data: { tableId, supersededBy }`를 준다. 대체표가 없어도 `supersededBy: null`을 유지한다. 활성 판 없음·조회 장애는 빈 성공 응답 대신 `503 F002`다. 내부 인증 실패나 잘못 보낸 판 계약은 `500 C999`다.
 - 주석 번호로 찾을 때(#418) 한 번호에 표가 둘 이상일 수 있어 목록으로 준다. 한 공시에 연결·별도 주석이 같은 번호로 있어 `basis`가 필요하다. 글만 있는 주석은 표가 없어 빈 목록이다. retrieval에 이 조회가 없는 동안(#305 배포 전)은 `503 F002`다.
+
+- **공개 수치 조회 (#540)**: 사용자 토큰으로 회사·계정·기간을 골라 부르는 클라이언트(터미널 도구 등)용이다. 대시보드 조회(`DashboardService`)를 그대로 써서 활성 판을 서버가 정하고 retrieval 응답을 그대로 전달한다. 대시보드와 달리 `companies`·`metrics`를 생략할 수 없다(빠지면 `400 C001`). 기준 시점은 두지 않고 판 전체를 쓴다(화면용 공용 조회와 같음).
+- **계정 키 목록 (#540)**: 키 사전은 retrieval(`stores/duckdb/metrics.py`의 `METRICS`)에만 있어 그대로 전달한다. `kind`는 `flow`(기간 값)·`stock`(잔액)·`member`(차원 값)·`none`(XBRL에 없어 값이 오지 않음), `quarterly`는 분기 값도 오는지, `separateFor`는 별도 기준 값도 오는 회사다. 판과 상관없다. retrieval에 이 경로가 생기기 전에는 `503 F002`다.
 
 요청·오류 매핑, 실행 설정과 후속 작업은 [공시·재무 조회](filing.md)를 따른다.
 공시·IR 원문과 원문 주석 표 조회(#436)의 형식도 같은 문서에 있다.
