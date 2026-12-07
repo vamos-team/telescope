@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from collectors import dart_prelim, ir_pdf, sync
+from collectors import dart_disclosure, dart_document, dart_prelim, dart_xbrl, ir_pdf, sync
 
 
 class PrelimDatesTest(unittest.TestCase):
@@ -47,6 +47,54 @@ class CollectIrTest(unittest.TestCase):
         out, notice_called, pdf_args = self.run_collect()
         self.assertEqual(out, {"wanted": 1, "missing": []})
         self.assertFalse(notice_called)
+
+
+
+CORP = "00159023"
+
+
+class CollectOrderTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = Path(tempfile.mkdtemp())
+        self.order = []
+
+        def listing(name, rows):
+            return lambda *a, **k: self.order.append(f"{name}:list") or rows
+
+        def fetch(name, fail=None):
+            def run(corp, f, raw_dir, key):
+                self.order.append(f"{name}:{f['rcept_no']}")
+                if fail and f["rcept_no"] == fail:
+                    raise dart_xbrl.DartError("020", "요청 제한")
+                return True
+            return run
+
+        self.patches = [
+            mock.patch.object(dart_xbrl, "collect", return_value={}),
+            mock.patch.object(dart_xbrl, "_api_key", return_value="k"),
+            mock.patch.object(dart_xbrl, "filings", listing("document", [{"rcept_no": "1"}])),
+            mock.patch.object(dart_document, "fetch", fetch("document")),
+            mock.patch.object(dart_prelim, "filings", listing("prelim", [{"rcept_no": "2"}])),
+            mock.patch.object(dart_prelim, "fetch", fetch("prelim")),
+            mock.patch.object(dart_disclosure, "filings", listing("disclosure", [{"rcept_no": "3"}, {"rcept_no": "4"}])),
+            mock.patch.object(dart_disclosure, "fetch", fetch("disclosure", fail="4")),
+            mock.patch.object(sync, "_collect_market", return_value={}),
+            mock.patch.object(sync, "_collect_news", return_value={}),
+        ]
+        for p in self.patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_disclosures_are_collected_after_prelim_and_failures_wait_for_next_run(self):
+        stats = sync.collect(CORP, "20260101", "20261231", self.raw)
+
+        # 잠정실적 뒤에 받아야 같은 원문을 두 번 받지 않는다(#512)
+        self.assertEqual(self.order, ["document:list", "document:1", "prelim:list", "prelim:2",
+                                      "disclosure:list", "disclosure:3", "disclosure:4"])
+        self.assertEqual(stats["disclosure"]["saved"], 1)
+        self.assertEqual(stats["pending"]["disclosure"], 1)
+        waiting = json.loads((self.raw / "_pending" / f"{CORP}.json").read_text(encoding="utf-8"))
+        self.assertEqual([f["rcept_no"] for f in waiting["disclosure"]], ["4"])
 
 
 if __name__ == "__main__":
