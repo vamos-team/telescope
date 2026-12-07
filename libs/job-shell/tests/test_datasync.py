@@ -481,3 +481,73 @@ def test_unreadable_version_folder_does_not_stop_the_load(tmp_path, monkeypatch)
                                      upload=lambda path, key: None)(CTX, PAYLOAD)
 
     assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
+
+
+def test_step_timings_are_returned_in_order_and_logged(tmp_path, caplog):
+    """어디가 오래 걸리는지 보려고 단계별 시작·종료 시각과 걸린 시간을 결과와 로그에 남긴다(#487)."""
+    f = Fakes(tmp_path)
+    caplog.set_level("INFO", logger="job_shell.jobs.datasync")
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+                                     upload=lambda path, key: None)(CTX, PAYLOAD)
+
+    assert [t["step"] for t in result["timings"]] == ["collect", "taxonomy", "load", "upload"]
+    for t in result["timings"]:
+        assert set(t) == {"step", "startedAt", "finishedAt", "seconds", "ok", "skipped"}
+        assert t["ok"] is True and t["seconds"] >= 0 and t["skipped"] is False
+        assert t["startedAt"] <= t["finishedAt"]
+    assert any("적재 단계 시간 요약" in r.getMessage() and "upload=" in r.getMessage() for r in caplog.records)
+
+
+def test_loader_step_timings_are_forwarded_under_load(tmp_path):
+    f = Fakes(tmp_path)
+    inner = [{"step": "financials", "startedAt": "2026-12-07T03:00:00+00:00", "finishedAt": "2026-12-07T03:20:00+00:00",
+              "seconds": 1200.0, "ok": True},
+             {"step": "news", "startedAt": "2026-12-07T03:20:00+00:00", "finishedAt": "2026-12-07T03:21:00+00:00",
+              "seconds": 60, "ok": False, "extra": "버림"},
+             {"step": "market", "startedAt": "2026-12-07T03:21:00+00:00", "finishedAt": "2026-12-07T03:21:00+00:00",
+              "seconds": 0.01, "ok": True, "skipped": True}]
+
+    def load(out, zips, taxonomy_dir, corp_codes):
+        out.write_bytes(b"duckdb")
+        return {"filings": 1, "replaced": 0, "timings": inner}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    steps = {t["step"]: t for t in result["timings"]}
+    assert list(steps) == ["collect", "taxonomy", "load", "load.financials", "load.news", "load.market"]
+    assert steps["load.financials"]["seconds"] == 1200.0
+    assert steps["load.news"]["ok"] is False
+    assert "extra" not in steps["load.news"]
+    # 건너뛴 단계 표시는 그대로 넘기고, 적재기가 주지 않으면 false다
+    assert steps["load.market"]["skipped"] is True
+    assert steps["load.financials"]["skipped"] is False
+
+
+@pytest.mark.parametrize("bad", ["x", [{"seconds": 1}], [{"step": "news", "seconds": -1}],
+                                 [{"step": "news", "seconds": True}], [{"step": " ", "seconds": 1}],
+                                 [{"step": "news", "seconds": 1, "skipped": "yes"}]])
+def test_malformed_loader_timings_are_dropped_without_failing_the_load(tmp_path, bad):
+    """시간은 진단용이라 모양이 틀려도 판 적재를 실패시키지 않는다."""
+    f = Fakes(tmp_path)
+
+    def load(out, zips, taxonomy_dir, corp_codes):
+        out.write_bytes(b"duckdb")
+        return {"filings": 1, "replaced": 0, "timings": bad}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert [t["step"] for t in result["timings"]] == ["collect", "taxonomy", "load"]
+    assert result["duckdbPath"].endswith("finance-7.duckdb")
+
+
+def test_failed_step_is_logged_with_its_time(tmp_path, caplog):
+    f = Fakes(tmp_path)
+    caplog.set_level("INFO", logger="job_shell.jobs.datasync")
+
+    def load(out, zips, taxonomy_dir, corp_codes):
+        raise RuntimeError("boom")
+
+    with pytest.raises(PipelineError):
+        make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    assert any("step=load" in r.getMessage() and "ok=False" in r.getMessage() for r in caplog.records)

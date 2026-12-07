@@ -12,6 +12,7 @@
   --dim:rgba(0,0,0,.5); --shadow:0 2px 10px rgba(0,27,55,.08); --shadow-pop:0 12px 40px rgba(0,0,0,.18);
   --edge-link:#7B8494; --edge-link-sel:#6D28D9;
   --r-sm:8px; --r-md:10px; --r-lg:14px;
+  --skel-bg:#EAECEF; --skel-shine:rgba(255,255,255,.72);
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#141418; --bg-grey:#1B1B21; --surface:#1E1E25; --side:#18181D;
@@ -24,6 +25,7 @@
   --icon:#6E6E80; --icon-on:#A4A4B2; --logo:#9C8CF5;
   --dim:rgba(0,0,0,.62); --shadow:0 2px 10px rgba(0,0,0,.35); --shadow-pop:0 12px 40px rgba(0,0,0,.5);
   --edge-link:#8C94A6; --edge-link-sel:#A99BFF;
+  --skel-bg:rgba(255,255,255,.075); --skel-shine:rgba(255,255,255,.11);
   color-scheme:dark}}
 
 *{box-sizing:border-box}
@@ -2016,6 +2018,57 @@ svg.dchart text.hl-lbl{fill:var(--primary-text);font-weight:700}
 svg.dchart .hl-donut{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--t-strong) 25%,transparent))}
 .dpanel th.cited-col{color:var(--primary-text);font-weight:700}
 .dpanel td.cited-cell{background:var(--primary-weak);color:var(--primary-text);font-weight:700;border-radius:4px}
+
+/* ---------- 로딩 스켈레톤 (#495) ---------- */
+@keyframes skel-shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.skel{position:relative;display:block;overflow:hidden;background:var(--skel-bg);border-radius:var(--r-sm)}
+.skel::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent 0%,var(--skel-shine) 50%,transparent 100%);
+  animation:skel-shimmer 1.6s ease-in-out infinite}
+.skel-lines{display:grid;gap:8px}
+@media (prefers-reduced-motion:reduce){.skel::after{display:none}}
+
+/* 분석 화면 스켈레톤 */
+.askel{display:grid;gap:24px;margin-top:24px}
+.askel-body{display:grid;gap:24px}
+.askel-status{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--r-md);
+  background:var(--side);border:1px solid var(--line);font-size:13.5px;color:var(--t-sub)}
+.askel-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--primary);animation:pulse 1.2s ease-in-out infinite}
+.askel-status b{color:var(--t-strong);font-weight:600}
+.askel-status small{margin-left:auto;font-size:12px;color:var(--t-cap);font-variant-numeric:tabular-nums;white-space:nowrap}
+.askel-sec{display:grid;gap:12px}
+.askel-sec h2{margin:16px 0 0;font-size:18px;font-weight:700;color:var(--t-cap)}
+.askel-sec:first-of-type h2{margin-top:4px}
+.askel-tbl{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.askel-trow{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:12px;align-items:center}
+.askel-trow.head{padding-bottom:8px;border-bottom:1px solid var(--line)}
+.askel-card{display:grid;gap:12px;padding:18px 20px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.askel-card-h{display:flex;align-items:center;gap:8px}
+.askel-card-h .right{margin-left:auto}
+.askel-aip{padding:12px 14px;border-radius:12px;border:1.5px solid color-mix(in srgb,var(--primary-text) 28%,transparent);background:var(--surface)}
+.askel-qa{display:grid;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}
+.askel-qa:last-child{border-bottom:0}
+.askel-list{display:grid;gap:6px;padding:4px 2px}
+.askel-li{display:grid;gap:6px;padding:10px;border-radius:var(--r-sm);background:var(--side)}
+.askel-tags{display:flex;gap:6px;align-items:center}
+
+/* 대시보드 패널 스켈레톤 */
+.dskel{display:grid;gap:10px;padding:8px 4px 4px}
+.dskel-leg{display:flex;gap:10px;align-items:center}
+.dskel-bars{display:grid;grid-template-columns:repeat(6,1fr);align-items:end;gap:10px;height:150px;padding:12px 8px 8px;
+  border-radius:var(--r-md);background:var(--tile-bg)}
+.dskel-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.dskel-kpi{display:grid;gap:8px;padding:12px 10px;border-radius:var(--r-md);background:var(--tile-bg)}
+.dskel-tbl{display:grid;gap:8px;padding:8px 0}
+.dskel-trow{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:8px;align-items:center}
+
+/* 자료 검색 행 스켈레톤 */
+.sskel{display:grid;gap:2px;grid-column:1/-1}
+.sskel-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border-bottom:1px solid var(--line)}
+.sskel-row:last-child{border-bottom:0}
+.sskel-tx{flex:1;min-width:0;display:grid;gap:6px}
+.sskel-head{display:flex;align-items:center;gap:6px}
+.sskel-acts{display:flex;align-items:center;gap:6px;flex:none}
 
 /* 공통 알림 · 경고 · 오류 배너 (#496): 뉴트럴 서피스 + 단계별 좌측 강조선 · 아이콘 */
 .nbanner{--nb-accent:var(--primary-text);--nb-bg:color-mix(in srgb,var(--primary) 5%,var(--surface));--nb-line:var(--info-line);

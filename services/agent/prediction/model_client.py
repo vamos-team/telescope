@@ -43,8 +43,15 @@ class ModelServerClient:
             raise ValueError("MODEL_SERVER_URL이 비어 있습니다.")
         return cls(url, (os.environ.get("MODEL_SERVER_GPU_URL") or "").strip() or None)
 
-    def embed(self, model: str, revision: str | None, texts: list[str]) -> list[list[float]]:
-        body = self._post("/embed", {"model": model, "revision": revision, "texts": texts}, EMBED_TIMEOUT)
+    def embed(
+        self, model: str, revision: str | None, texts: list[str], *, timeout: float | None = None
+    ) -> list[list[float]]:
+        if timeout is not None and timeout <= 0:
+            raise TimeoutError("남은 시간 예산을 넘겼습니다.")
+        deadline_at = None if timeout is None else self._clock() + timeout
+        eff_timeout = EMBED_TIMEOUT if timeout is None else min(EMBED_TIMEOUT, timeout)
+        body = self._post("/embed", {"model": model, "revision": revision, "texts": texts}, eff_timeout,
+                          deadline_at=deadline_at)
         self.last_device = body.get("device")
         rows, dim = body["shape"]
         flat = array.array("f")
@@ -60,36 +67,52 @@ class ModelServerClient:
         model = ModelInfo(**body["model"], warnings=out.model.warnings)
         return out.model_copy(update={"model": model})
 
-    def _gpu_ready(self) -> bool:
+    def _gpu_ready(self, deadline_at: float | None = None) -> bool:
         if not self._gpu:
             return False
         now = self._clock()
         if self._gpu_checked is None or now - self._gpu_checked >= self._gpu_check_seconds:
+            health_timeout: float = GPU_HEALTH_TIMEOUT
+            if deadline_at is not None:
+                remaining = deadline_at - now
+                if remaining <= 0:
+                    return False
+                health_timeout = min(GPU_HEALTH_TIMEOUT, remaining)
             self._gpu_checked = now
             try:
-                with urllib.request.urlopen(self._gpu + "/health", timeout=GPU_HEALTH_TIMEOUT) as res:
+                with urllib.request.urlopen(self._gpu + "/health", timeout=health_timeout) as res:
                     self._gpu_ok = res.status == 200
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
                 self._gpu_ok = False
         return self._gpu_ok
 
-    def _post(self, path: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+    def _post(
+        self, path: str, payload: dict[str, Any], timeout: float, *, deadline_at: float | None = None
+    ) -> dict[str, Any]:
         data = json.dumps(payload).encode()
-        if self._gpu_ready():
+        if self._gpu_ready(deadline_at):
             try:
-                return self._send(self._gpu + path, path, data, timeout, 1)
+                return self._send(self._gpu + path, path, data, timeout, 1, deadline_at=deadline_at)
             except ModelServerError as e:
                 if e.client_error:
                     raise
                 self._gpu_ok = False
-        return self._send(self._base + path, path, data, timeout, RETRIES)
+        return self._send(self._base + path, path, data, timeout, RETRIES, deadline_at=deadline_at)
 
-    def _send(self, url: str, path: str, data: bytes, timeout: int, attempts: int) -> dict[str, Any]:
+    def _send(
+        self, url: str, path: str, data: bytes, timeout: float, attempts: int, *, deadline_at: float | None = None
+    ) -> dict[str, Any]:
         last: Exception | None = None
         for attempt in range(attempts):
+            req_timeout = timeout
+            if deadline_at is not None:
+                remaining = deadline_at - self._clock()
+                if remaining <= 0:
+                    raise TimeoutError("남은 시간 예산을 넘겼습니다.")
+                req_timeout = min(timeout, remaining)
             try:
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=timeout) as res:
+                with urllib.request.urlopen(req, timeout=req_timeout) as res:
                     return json.loads(res.read())
             except urllib.error.HTTPError as e:
                 if e.code < 500:
@@ -97,6 +120,11 @@ class ModelServerClient:
                 last = e
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last = e
+            if deadline_at is not None and deadline_at - self._clock() <= 0:
+                raise TimeoutError("남은 시간 예산을 넘겼습니다.") from last
             if attempt + 1 < attempts:
-                time.sleep(2 ** attempt)
+                backoff = 2 ** attempt
+                if deadline_at is not None and deadline_at - self._clock() <= backoff:
+                    raise TimeoutError("남은 시간 예산을 넘겼습니다.") from last
+                time.sleep(backoff)
         raise ModelServerError(f"모델 서빙 호출에 실패했습니다: {path} ({type(last).__name__})") from last
