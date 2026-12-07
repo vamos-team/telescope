@@ -1,5 +1,7 @@
 package com.telescope.research.infra.retrieval;
 
+import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
@@ -9,6 +11,7 @@ import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /** 화면용 읽기 전용 조회. 구현체만 HTTP를 알고, 데이터 판은 호출자가 선택한다. */
@@ -30,4 +33,12 @@ public interface RetrievalClient {
 
     DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
                               String from, String to);
+
+    /**
+     * 회사 재무 차트(ChartSpec v1). 잘못된 프리셋 인자는 {@code C001}, 판 파일이 저장소에 없으면
+     * {@link RetrievalVersionNotFoundException}({@code F002}).
+     *
+     * @param asOfDate 기준 시점. 분석 당시 차트(#482)에만 주고, 둘러보기는 {@code null}(판 전체)
+     */
+    ChartSpecResponse chart(RetrievalVersion version, LocalDate asOfDate, ChartRequest request);
 }

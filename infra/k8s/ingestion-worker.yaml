@@ -30,6 +30,9 @@ spec:
             - { name: DATASYNC_DATA_DIR, value: /work }
             - { name: DATASYNC_DUCKDB_DIR, value: /scratch/duckdb }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
+            - { name: MODEL_SERVER_URL, value: "http://model-server:8000" }
+            - { name: MODEL_SERVER_GPU_URL, value: "http://model-server-gpu:8000" }
+            - { name: MODEL_SERVER_GPU_WAIT_SECONDS, value: "0" }
             # 적재기가 항목 이름을 맞출 때 쓰는 임베딩 모델(공개 모델이라 토큰 없이 실행 시 Hugging Face에서 받는다).
             # 값이 없으면 적재가 실패한다
             - { name: PARSER_EMBED_MODEL, value: skala3-telescope/kf_deberta_ft-finale }
@@ -41,6 +44,10 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: HF_TOKEN, optional: true } }
             - name: OPENDART_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: OPENDART_API_KEY, optional: true } }
+            - name: NAVER_API_KEY_ID
+              valueFrom: { secretKeyRef: { name: ai-server-secrets, key: NAVER_API_KEY_ID, optional: true } }
+            - name: NAVER_API_KEY
+              valueFrom: { secretKeyRef: { name: ai-server-secrets, key: NAVER_API_KEY, optional: true } }
           envFrom:
             - configMapRef: { name: s3-config }
           resources:

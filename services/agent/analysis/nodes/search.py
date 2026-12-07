@@ -14,7 +14,7 @@ MAX_CANDIDATES = 40
 MAX_TEXT = 800
 
 
-def _near(claim: dict[str, Any], links: list[dict[str, Any]]) -> set[str]:
+def near_cards(claim: dict[str, Any], links: list[dict[str, Any]]) -> set[str]:
     """주장 카드와 선으로 이어진 카드. 선 메모 주장은 그 선의 양 끝 카드다."""
     near: set[str] = set()
     cid = claim.get("cardId")
@@ -30,13 +30,28 @@ def _near(claim: dict[str, Any], links: list[dict[str, Any]]) -> set[str]:
     return near
 
 
+def _card_ids(line: dict[str, Any]) -> list[str]:
+    return line.get("cardIds") or []
+
+
+def _canvas_hit_key(cite: str, line: dict[str, Any]) -> tuple:
+    """캔버스 근거의 카드 순서 독립 정렬 키. 표 셀은 (표 ID, 행, 열), 나머지는 cite 순."""
+    if "row" in line and "col" in line:
+        return (0, cite.split("#", 1)[0], line["row"], line["col"], cite)
+    return (1, cite, 0, 0, cite)
+
+
 def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
     ctx, payload = state["ctx"], state["payload"]
     as_of = ctx.as_of_date
     allowed = sorted(ctx.allowed_document_version_ids or [])
     links = (payload.get("canvas") or {}).get("links") or []
     lines: dict[str, dict[str, Any]] = dict(state.get("lines") or {})
-    card_of_version = {d["versionId"]: d["cardId"] for d in state.get("doc_cards") or []}
+    cards_of_version: dict[str, list[str]] = {}
+    for d in state.get("doc_cards") or []:
+        cards = cards_of_version.setdefault(d["versionId"], [])
+        if d["cardId"] not in cards:
+            cards.append(d["cardId"])
     new_lines: dict[str, dict[str, Any]] = {}
     updates: dict[str, dict[str, Any]] = {}
 
@@ -44,7 +59,7 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
         claim = state["claims"][cid]
         first = not claim["queries"]
         query = claim["text"] if first else claim["nextQuery"]
-        near = _near(claim, links)
+        near = near_cards(claim, links)
         own_cite = doc_cite(claim["originVersionId"]) if claim.get("originVersionId") else None
         found: list[str] = []
 
@@ -56,9 +71,9 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
                 continue
             line = lines.get(cite) or new_lines.get(cite)
             if line is None:
-                line = {"cite": cite, "cardId": card_of_version.get(chunk.document_version_id), "source": chunk.source,
-                        "company": chunk.company, "tags": list(chunk.tags), "label": chunk.title, "period": None,
-                        "value": None, "unit": None, "edited": False, "text": chunk.text,
+                line = {"cite": cite, "cardIds": list(cards_of_version.get(chunk.document_version_id, ())),
+                        "source": chunk.source, "company": chunk.company, "tags": list(chunk.tags), "label": chunk.title,
+                        "period": None, "value": None, "unit": None, "edited": False, "text": chunk.text,
                         "publishedDate": chunk.published_date.isoformat()}
             elif chunk.text not in (line["text"] or ""):
                 # 같은 문서의 다른 조각은 cite가 같다. 문장을 이어 붙인다
@@ -66,16 +81,19 @@ def search(state: AnalysisState, sources: Sources) -> dict[str, Any]:
             new_lines[cite] = line
             found.append(cite)
 
-        canvas_hits = [
-            c for c, line in lines.items()
-            if line.get("cardId") and line["cardId"] != claim.get("originCard") and c != own_cite
-            and (set(claim["tags"]) & set(line["tags"]) if claim["tags"] else line["cardId"] in near)
-            and company_ok(claim["company"], line["company"])
-        ]
+        canvas_hits = sorted(
+            [
+                c for c, line in lines.items()
+                if (card_ids := _card_ids(line)) and claim.get("originCard") not in card_ids and c != own_cite
+                and (set(claim["tags"]) & set(line["tags"]) if claim["tags"] else bool(near.intersection(card_ids)))
+                and company_ok(claim["company"], line["company"])
+            ],
+            key=lambda c: _canvas_hit_key(c, lines[c]),
+        )
         candidates = list(dict.fromkeys([*claim["candidates"], *found, *canvas_hits]))
         merged = {**lines, **new_lines}
         flags = {c: {"sameTag": bool(set(claim["tags"]) & set(merged[c]["tags"])),
-                     "linked": merged[c].get("cardId") in near,
+                     "linked": bool(near.intersection(_card_ids(merged[c]))),
                      "sameCompany": claim["company"] is None or company_ok(claim["company"], merged[c]["company"])}
                  for c in candidates}
         updates[cid] = {

@@ -3,6 +3,7 @@
 import { acceptHMRUpdate, defineStore } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
+import { resetChartSpecs } from "../local/chartSpec";
 import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
 import { tableColumnWithinQuarter } from "../local/server";
@@ -768,6 +769,7 @@ export const useCanvas = defineStore("canvas", {
       const authN = authAttempt;
       const uid = this.user?.id ?? null;
       const isCurrent = () => n === dashboardAttempt && authN === authAttempt && (this.user?.id ?? null) === uid;
+      resetChartSpecs();  // 둘러보기 ChartSpec도 새 사용자·데이터 판으로 다시 받는다
       try {
         const data = await fetchDashboard("2021", "2026");
         if (!isCurrent()) return;

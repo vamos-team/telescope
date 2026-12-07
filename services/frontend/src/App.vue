@@ -27,7 +27,7 @@ import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./syn
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
-import { matchDashEvidencePair } from "./local/dashboard";
+import { dashCiteCell, matchDashEvidencePair } from "./local/dashboard";
 import { parse, sync, type Route } from "./router";
 
 const cv = useCanvas();
@@ -297,7 +297,8 @@ function onCriteria(text: string) { critAt.value = null; if (anReady.value) anal
 function focusCite(raw: string) {
   const c = stripCiteBrackets(raw);
   let id: string | undefined;
-  if (c.startsWith("dash:")) { const panel = c.slice(5).split("#")[0]; id = cv.cards.find((x) => x.kind === "dash" && x.panel === panel)?.id; }
+  // 대시보드 인용은 @{기간 라벨}로 칸을 찾는다(dashCiteCell). 카드 이동은 패널 단위라 칸을 못 찾거나 예전 숫자 인용이어도 패널을 연다
+  if (c.startsWith("dash:")) { const panel = dashCiteCell(c)?.panel ?? c.slice(5).split("#")[0]; id = cv.cards.find((x) => x.kind === "dash" && x.panel === panel)?.id; }
   else if (c.startsWith("doc:")) { const doc = c.slice(4).split("#")[0]; id = cv.cards.find((x) => x.kind === "doc" && x.docId === doc)?.id; }
   else { const [tid, cell] = c.split("#"), r = +(cell?.match(/r(\d+)/)?.[1] ?? -1);
     id = (cv.cards.find((x) => x.kind === "table" && x.tableId === tid && x.rows.includes(r)) ?? cv.cards.find((x) => x.kind === "table" && x.tableId === tid))?.id; }

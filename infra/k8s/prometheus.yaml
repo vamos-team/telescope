@@ -1,19 +1,18 @@
-# canvas 지표 수집용 Prometheus. 클러스터 내부 전용(ingress 없음): http://prometheus:9090
+# 서비스 지표 수집용 Prometheus. 클러스터 내부 전용(ingress 없음): http://prometheus:9090
 # 접속: kubectl -n p3-1 port-forward svc/prometheus 9090:9090
-# PVC 없이 emptyDir에 저장한다. 파드가 다시 뜨면 지표가 사라진다(부하 테스트 기간용).
 # 수집 설정은 시작 명령이 파일로 써서 쓴다. 설정을 바꾸면 파드 정의가 바뀌어 새 설정으로 다시 뜬다.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata: { name: prometheus, labels: { app: prometheus } }
 spec:
+  serviceName: prometheus
   replicas: 1
-  revisionHistoryLimit: 3
-  strategy: { type: Recreate }
   selector: { matchLabels: { app: prometheus } }
   template:
     metadata: { labels: { app: prometheus } }
     spec:
       enableServiceLinks: false
+      securityContext: { fsGroup: 65534 }
       terminationGracePeriodSeconds: 30
       containers:
         - name: prometheus
@@ -25,15 +24,37 @@ spec:
               global:
                 scrape_interval: 15s
               scrape_configs:
-                # canvas 파드마다 따로 수집한다. type: A = DNS에서 IP 목록을 받는다.
-                # canvas-headless는 clusterIP가 없어 그 목록이 canvas 파드 IP들이다.
                 - job_name: canvas
                   metrics_path: /actuator/prometheus
-                  scrape_interval: 15s
                   dns_sd_configs:
                     - names: [canvas-headless]
                       type: A
                       port: 8080
+                - job_name: auth
+                  metrics_path: /actuator/prometheus
+                  static_configs:
+                    - targets: [auth:8080]
+                - job_name: research
+                  metrics_path: /actuator/prometheus
+                  static_configs:
+                    - targets: [research:8080]
+                - job_name: retrieval
+                  dns_sd_configs:
+                    - names: [retrieval-headless]
+                      type: A
+                      port: 8000
+                - job_name: agent
+                  static_configs:
+                    - targets: [agent:8000]
+                - job_name: model-server
+                  static_configs:
+                    - targets: [model-server:8000]
+                - job_name: model-server-gpu
+                  static_configs:
+                    - targets: [model-server-gpu:8000]
+                - job_name: ingestion-worker
+                  static_configs:
+                    - targets: [ingestion-worker:8000]
               EOF
               exec /bin/prometheus \
                 --config.file=/etc/prometheus/prometheus.yml \
@@ -62,8 +83,12 @@ spec:
       volumes:
         - name: config
           emptyDir: { medium: Memory, sizeLimit: 1Mi }   # 시작 명령이 쓰는 설정 파일 하나
-        - name: data
-          emptyDir: { sizeLimit: 2Gi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: gp3
+        resources: { requests: { storage: 2Gi } }
 ---
 apiVersion: v1
 kind: Service

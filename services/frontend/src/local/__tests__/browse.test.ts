@@ -52,7 +52,8 @@ describe("표시 단위 환산과 파생 지표 계산", () => {
       null,
       null,
     ]);
-    expect(calcFcf([500, NaN], [-200, -100]).map((x) => (Number.isNaN(x) ? null : x))).toEqual([300, null]);
+    // FCF = 영업현금흐름 − CapEx(유형자산 취득, 양수)
+    expect(calcFcf([500, NaN], [200, 100]).map((x) => (Number.isNaN(x) ? null : x))).toEqual([300, null]);
     expect(calcMargin([20, 10], [100, 0]).map((x) => (Number.isNaN(x) ? null : x))).toEqual([20, null]);
   });
 

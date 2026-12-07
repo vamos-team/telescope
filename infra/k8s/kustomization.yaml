@@ -12,8 +12,12 @@ resources:
   - pg-proxy.yaml
   - agent.yaml
   - ingestion-worker.yaml
+  - model-server.yaml
+  - model-server-gpu.yaml
   - retrieval.yaml
+  - retrieval-hpa.yaml
   - prometheus.yaml
+  - grafana.yaml
 images:
   - name: skala-registry.skala-ai.com/p3-1/research
     newName: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/teams/p3-1/app
@@ -36,3 +40,6 @@ images:
   - name: skala-registry.skala-ai.com/p3-1/retrieval
     newName: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/teams/p3-1/app
     newTag: retrieval-placeholder
+  - name: skala-registry.skala-ai.com/p3-1/model-server
+    newName: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/teams/p3-1/app
+    newTag: model-server-placeholder

@@ -65,7 +65,7 @@ def test_tools_have_no_scope_arguments(server) -> None:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
-                          "read_uploaded_document"}
+                          "read_uploaded_document", "build_chart"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
         assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",
@@ -129,6 +129,16 @@ def test_query_financials_last_quarter_follows_as_of(server) -> None:
     assert out["quarters"][-1] == "2025Q4" and out["data_version_id"] == 1
     assert out["rows"][-1] == {"quarter": "2025Q4", "account": "revenue", "value": 17000,
                                "cite": "[20260318000001:D320000#r0c0]"}
+
+
+def test_build_chart_follows_scope_as_of(server) -> None:
+    r = _run(_call(server, "build_chart", {"kind": "perf_combo", "company": "SKT", "unit": "eok"}))
+    out = r.structured_content
+    assert out["chart_type"] == "combo" and out["as_of_date"] == "2026-12-31" and out["labels"] == ["2025"]
+    assert out["series"][0]["points"][0]["cites"] == ["[20260318000001:D320000#r0c0]"]
+    early = _run(_call(server, "build_chart", {"kind": "perf_combo", "company": "SKT"}, SCOPE | {"X-Scope-As-Of-Date": "2026-03-01"}))
+    assert early.structured_content["labels"] == []
+    assert _error(_run(_call(server, "build_chart", {"kind": "kpis"})))["code"] == "INVALID_QUERY"
 
 
 def test_two_jobs_at_once_keep_their_own_scope(server) -> None:
@@ -244,3 +254,43 @@ def test_lease_enters_and_exits_off_the_event_loop() -> None:
 
     loop_thread = _run(go())
     assert seen["enter"] != loop_thread and seen["exit"] != loop_thread
+
+
+def test_screen_and_mcp_share_cached_chart(server, monkeypatch) -> None:
+    from viz import presets
+
+    calls = 0
+    orig = presets.build_preset
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(presets, "build_preset", spy)
+    # 화면 HTTP 입구에서 먼저 계산(as_of=2026-12-31, unit=bil — SCOPE·MCP와 같은 인자)
+    res = httpx.post(
+        f"{server}/internal/v1/viz/chart",
+        headers={"X-Internal-Api-Key": API_KEY},
+        json={"dataVersion": {"id": 1, "duckdbPath": FIXTURE}, "asOfDate": "2026-12-31",
+              "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "bil"},
+    )
+    assert res.status_code == 200, res.text
+    assert calls == 1
+
+    # 같은 인자로 MCP build_chart를 부르면 다시 계산하지 않고 저장한 결과를 돌려준다
+    mcp_res = _run(_call(server, "build_chart", {
+        "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "bil",
+    }))
+    assert not mcp_res.is_error and calls == 1
+    assert mcp_res.structured_content["labels"] == res.json()["labels"]
+    assert mcp_res.structured_content["series"][0]["points"][0]["value"] == res.json()["series"][0]["points"][0]["value"]
+
+    # 인자(unit)가 다르면 따로 계산한다
+    res2 = httpx.post(
+        f"{server}/internal/v1/viz/chart",
+        headers={"X-Internal-Api-Key": API_KEY},
+        json={"dataVersion": {"id": 1, "duckdbPath": FIXTURE}, "asOfDate": "2026-12-31",
+              "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "eok"},
+    )
+    assert res2.status_code == 200 and calls == 2

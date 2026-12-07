@@ -15,6 +15,7 @@ from job_shell.jobs.repository import JobRepository
 from job_shell.jobs.router import router as jobs_router
 from job_shell.jobs.service import JobService, UnsupportedJobTypeError
 from job_shell.jobs.worker import JobWorker, WorkerUnavailableError
+from job_shell.metrics import install_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
 
     app = FastAPI(title="telescope-ai-server", lifespan=lifespan)
     app.include_router(jobs_router)
+    install_metrics(app)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:

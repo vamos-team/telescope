@@ -495,7 +495,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 |---|---|---|---|---|
 | G1 | **`tableId` 체계가 DuckDB에 없다.** 표 카드의 `tableId`(예: `SKT_2026Q1_is`)와 행·열 번호는 화면 데모의 목업 표 기준이다. DuckDB에는 공시(`filing.rcept_no`)와 XBRL 묶음(`role`)·표시 순서(`presentation`)만 있고, `tableId`나 "몇 번째 행"이 정의돼 있지 않다 | 표 카드를 펼칠 수 없다. 근거 ID `[{tableId}#r{행}c{열}]`가 무엇을 가리키는지 정해지지 않아 C10 확인도 데모 데이터에서만 맞는다 | `tableId` = 공시 접수번호 + XBRL 묶음, 행 = 표시 순서, 열 = 기간으로 정의하고, 화면의 공시 표 조회(`GET /api/v1/filings/tables/{tableId}`)와 agent가 retrieval의 같은 함수를 쓴다. 한 번 정한 행 번호는 판이 바뀌어도 유지돼야 한다(근거 ID가 결과에 남으므로) | ai(retrieval) + frontend + backend |
 | G2 | **문서 카드와 허용 문서를 이을 수 없다.** 문서 카드는 문서 번호(`docId`)를, 요청의 `allowedDocuments[]`는 문서 버전 번호(`documentVersionId`)만 갖는다 | 어느 허용 문서가 그 카드인지 모른다. `doc:{documentVersionId}` 근거를 붙일 수 없다 | `AllowedDocument`에 `documentId`를 더한다. agent는 문서 카드의 `docId`로 허용 문서를 찾고, 없으면(기준 시점 이후·자료 준비 전) 그 카드를 건너뛰고 남긴다 | backend(job-shell·research), 계약 2.14 |
-| G3 | **대시보드 패널 값을 agent가 얻을 길이 없다.** 패널은 retrieval의 재무 수치 + backend 코드의 비율 계산으로 만든다(`docs/backend/api-spec.md` 담당표) | 대시보드 카드를 펼칠 수 없다 | MVP는 대시보드 카드를 근거 줄로 만들지 않고 건너뛴다(카드 ID 남김). 패널 계산을 한 곳에 모으는 방법은 후속으로 정한다 | ai + backend |
+| G3 | **대시보드 패널 값을 agent가 얻을 길이 없다.** 패널은 retrieval의 재무 수치 + backend 코드의 비율 계산으로 만든다(`docs/backend/api-spec.md` 담당표) | 대시보드 카드를 펼칠 수 없다 | 해결(#406·#454): 패널 계산을 retrieval `build_chart`로 모았고, 검토 Agent는 프리셋 9종 패널을 근거 줄로 펼친다(agent-analysis.md 6장 ①). 9종 밖 패널만 건너뛴다(카드 ID 남김) | ai + backend |
 | G4 | **표 원본 조회가 retrieval에 없다.** 지금 경로는 재무 수치(`company`, `as_of_date`)와 문서 검색뿐이고, 판(`dataVersion`) 지정도 없다 | G1이 정해져도 읽을 곳이 없다 | retrieval에 표 원본 조회(`tableId`, `dataVersion`, `asOfDate`)를 더한다. 응답에 공시일을 싣는다 | ai(retrieval) |
 
 - G1이 가장 먼저다. 근거 ID 모양이 검토·질문 결과, research의 C10 확인, 화면의 근거 추적(F-11)에 모두 쓰인다.
@@ -618,7 +618,7 @@ result = { schemaVersion, questions, assumptions }   →  research가 한 번 �
 | K3 | `AllowedDocument`는 `documentVersionId`, `role`, `company`, `publishedDate` | `documentId`가 더 필요하다(3.4 G2) | job-shell `AllowedDocument`, research 요청 | backend |
 | K4 | 결과는 `schemaVersion`과 `review` 또는 `questions`·`assumptions` | `meta`를 더한다(2.5) | 결과 모양, research 저장 | backend + ai |
 | K5 | 표 셀 근거 ID `[{tableId}#r{행}c{열}]`의 `tableId`가 정의되지 않음 | `{rcept_no}:{묶음 키}`, 행·열 번호 규칙(3.5) | C10 설명, 화면 명세 4.2 | ai + frontend + backend |
-| K6 | 대시보드 근거 `dash:`를 허용 | MVP에서 agent는 대시보드 카드를 펼치지 않는다(3.4 G3). `dash:` 근거는 나오지 않는다 | 없음(계약은 허용만 함) | — |
+| K6 | 대시보드 근거 `dash:`를 허용 | 검토 Agent는 프리셋 9종 대시보드 카드를 펼쳐 `dash:` 근거를 만든다(#454, agent-analysis.md 6장 ①). 질문 생성은 만들지 않는다 | 없음(계약은 허용만 함) | — |
 | K7 | `PREDICTION` 요청에 사용자 입력 없음 | 기획서는 "질문 기준 설정"을 입력으로 둔다(2.6 G7) | 요청에 `userInput` 추가 여부 | backend |
 | K8 | C2: 기준 시점 = 캔버스 분기 말일 | 유지 제안. 다만 Jupeter 조건 때문에 다시 볼 수 있다(4.2) | 없음(제안이 유지) | backend + ai |
 

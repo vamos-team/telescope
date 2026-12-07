@@ -27,7 +27,7 @@
 
 - 질문 예측과 예측모델(Jupeter) 호출. Jupeter는 "애널리스트가 무엇을 다룰지"를 예측하도록 학습한 모델이다. 주장이 근거로 뒷받침되는지 판정하는 용도가 아니다.
 - 결과 모양(계약) 변경. research 저장과 화면이 지금 모양으로 개발되어 있다.
-- 대시보드 카드 근거. MVP에서는 건너뛰고 `meta.skippedCards`에 남긴다(agent-pipeline.md G3).
+- 둘러보기 프리셋(visualization.md 4장) 밖 대시보드 카드 근거. 건너뛰고 `meta.skippedCards`에 남긴다(6장 ①, #454).
 - retrieval 조회 로직 구현. 이 문서는 에이전트가 retrieval에 무엇을 요구하는지만 적는다(8장).
 
 ### 2.3 실패로 보는 것
@@ -122,7 +122,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 ```json
 {
   "cite": "[20260318000532:D320000#r5c1]",
-  "cardId": "0d9f…",
+  "cardIds": ["0d9f…"],
   "source": "공시",
   "company": "SKT",
   "tag": "da",
@@ -139,10 +139,11 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 
 | 칸 | 규칙 |
 |---|---|
+| `cardIds` | 이 근거 줄이 속한 캔버스 카드 ID 목록. 같은 표·패널·문서를 여러 카드로 올려도 cite를 중복 생성하지 않고 모든 소속 카드 ID를 모은다(#459). 검색으로만 찾은 문서 줄은 빈 목록이다 |
 | `source` | `공시`, `IR`, `AR`, `뉴스`, `사내 자료` |
 | `value`, `unit` | 코드가 단위를 바꾼 값(기본 십억원). 문서 문장 줄은 `null` |
 | `text` | 문서 조각의 문장. 공시 셀 줄은 `null` |
-| `edited` | 캔버스에서 사용자가 고친 셀이면 `true`. 근거로는 인정하지만 `ok: false`다 |
+| `edited` | 캔버스에서 사용자가 고친 셀이면 `true`. 근거로는 인정하지만 `ok: false`다. 같은 표 셀을 여러 카드가 올리면 카드별 수정값은 `cardEdits`에 분리 보관하고, 판정·검증·계산 단계에서 주장·대상 카드의 수정값을 적용한다(#459) |
 | `publishedDate` | 공시는 접수일, 문서는 발행일. 모르면 줄을 만들지 않는다 |
 
 ### 5.4 주장 상태
@@ -213,7 +214,7 @@ LLM 입력과 결과 확인이 함께 쓰는 기준 데이터다. LLM에는 `cit
 | `table` | 고른 행·열의 셀마다 근거 줄 한 개. 값은 retrieval MCP `get_filing_table`로 받는다(`analysis/retrieval.py`). 공시일과 열의 기간이 기준 시점 이하인 값만. 셀마다 같은 행 · 같은 기간 길이(3개월·누적·시점)의 1년 전 값과 견준 증감(`change`: `vs`, `prev`, `diff`, `pct`, `direction`)을 코드로 계산해 붙인다. 견줄 값이 없거나 한쪽이 사용자 수정값이면 `null`이다(#434). `data_version`이 없으면 건너뛰고 `NO_DATA_VERSION`을 남긴다. 표가 없거나 정정공시로 빠졌으면 건너뛰고 `TABLE_NOT_FOUND`·`TABLE_GONE`을 남긴다. 그 밖의 retrieval 오류는 작업 실패다 |
 | `compare`, `chart` | 근거 줄을 만들지 않는다. 원본 표 카드의 줄을 가리킨다 |
 | `doc` | 카드의 `docId`를 허용 문서의 `documentId`와 맞춰 `documentVersionId`를 찾는다. 요약 한 줄(`[doc:{id}]`)과 수치마다 한 줄(`[doc:{id}#f{번호}]`). 문서는 발행일로만 거른다. 기준 시점 전에 발행된 계획·전망 수치는 기간(분기 또는 연도)이 기준 시점 뒤여도 쓴다. 허용 문서에 없으면 건너뛰고 `DOC_NOT_ALLOWED`를 남긴다. 내용은 올린 자료만 retrieval `read_uploaded_document`로 읽는다(#357). 준비 결과가 없거나 계약과 다르면 `UPLOAD_NOT_READY`·`UPLOAD_INVALID`, 공용 문서(`docVersion` 있음)는 요약 경로(P7)가 없어 `PUBLIC_DOC_NOT_SUPPORTED`로 건너뛴다. 저장소 연결 실패는 작업 실패다. 제목은 요청에 없어 `올린 자료 {documentId}`로 둔다 |
-| `dash` | 건너뛰고 `DASH_NOT_SUPPORTED`를 남긴다 |
+| `dash` | 패널 ID `v2:{kind}:{company}:{period}:{basis}:{unit}`를 풀어 retrieval MCP `build_chart`(visualization.md 5장)로 다시 계산하고, 값이 있는 점마다 근거 줄 한 개를 만든다(#454). 값·단위는 retrieval이 계산한 값 그대로다(금액은 십억원으로 부르고, 비율은 `%`). 패널 단위는 쓰지 않는다. `kind`가 `perf_combo`·`margin_lines`·`growth_rev_op`이면 패널의 기간을 따르고, 나머지 프리셋은 화면 둘러보기처럼 늘 연간(`y`)으로 부른다. cite는 `[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`이다. 패널 ID는 카드 값 그대로, 계열 이름은 ChartSpec `series[].name`을 프론트 `dashCite`처럼 `encodeURIComponent`로 인코딩한 값, 기간 라벨은 그 점의 `labels` 원문(`2025`, `2025Q3`)이다(예 `[dash:v2:perf_combo:SKT:y:consolidated:bil#%EB%A7%A4%EC%B6%9C@2025]`). 화면은 기준 시점 없이 최신 스펙을, agent는 분석 기준 시점으로 거른 스펙을 써서 기간 수가 다를 수 있으므로 열 번호가 아니라 라벨로 가리킨다(#457·#458 결정). kpis 화면 표의 `전년 대비` 열은 인용하지 않는다. research A8(그 패널의 대시보드 카드가 있으면 인정)을 그대로 통과한다. 출처는 `공시`, 회사는 계열 회사(`peer_opm`은 계열 이름이 회사이고 이름표는 `영업이익률`), 태그는 계열 이름의 계정(비율·증감은 분자 계정), 기간은 라벨(`2025`, `2025Q3`), 증감(`change`)은 `null`이다. 줄에는 점의 공시 표 셀 근거(`cells`)와 조회한 차트 키(`group`: kind·회사·조회 기간·기준)를 남긴다. ⑤ 충분 조건의 "표나 기간이 다른" 근거는 원본 셀이 겹치지 않아야 한다. 그래서 같은 공시 셀을 다른 패널·단위로 보여 준 값이나 같은 셀의 표 카드 줄은 한 근거로 센다. 셀 근거가 없는 점은 차트 키로 가른다. 점의 접수일(`published_date`)과 기간 끝이 기준 시점 이하인 점만 쓰고, 값이나 접수일이 없는 점은 줄을 만들지 않는다. 프리셋 9종 밖이거나 `v2:` 형식이 아니면(회사·기간·기준·단위 값이 틀린 경우 포함) 부르지 않고 `DASH_NOT_SUPPORTED`, `data_version`이 없으면 `NO_DATA_VERSION`, retrieval이 `INVALID_QUERY`를 주면 그 코드로 건너뛴다. 그 밖의 retrieval 오류는 작업 실패다 |
 | `memo`, 카드 메모, 선 메모 | 근거 줄이 아니다. 문장으로 나눠 `memo_sentences`에 넣는다 |
 
 ### ② compute — 숫자 계산 (코드)

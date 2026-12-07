@@ -92,6 +92,9 @@ TableSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], list[TableC
 DocCardSource = Callable[[JobContext, dict[str, Any], dict[str, Any]], DocInfo | None]
 # (ctx, 검색어, 허용 문서 버전 ID 목록(1개 이상)) → 조각 목록
 SearchSource = Callable[[JobContext, str, list[str]], list[Chunk]]
+# (ctx, build_chart 인자 {kind, company, period, basis, unit}) → ChartSpec v1(snake_case, docs/ai/visualization.md 3장).
+# 그릴 수 없는 패널이면 CardSkipped
+ChartSource = Callable[[JobContext, dict[str, str]], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -104,3 +107,5 @@ class Sources:
     companies: tuple[str, ...] = ("SKT", "KT", "LGU+", "SKB")
     # 자료 함수가 비어 있는 등 결과에 늘 남길 경고. expand가 meta.warnings에 넣는다
     notices: tuple[str, ...] = ()
+    # 대시보드 카드 자료 함수. 없으면 대시보드 카드를 DASH_NOT_SUPPORTED로 건너뛴다
+    charts: ChartSource | None = None

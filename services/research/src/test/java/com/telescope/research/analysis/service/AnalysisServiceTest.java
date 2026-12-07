@@ -4,6 +4,7 @@ import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.analysis.dto.AnalysisChartScope;
 import com.telescope.research.analysis.dto.AnalysisResponse;
 import com.telescope.research.analysis.dto.AnalysisSource;
 import com.telescope.research.analysis.dto.AnalysisStartRequest;
@@ -329,6 +330,34 @@ class AnalysisServiceTest {
         assertThatThrownBy(() -> analysisService.canvasIdOf(999_999_999L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    void 분석_당시_차트_범위는_시작할_때_고정한_판과_기준_시점이고_보기_권한자만_본다() {
+        DataVersion version = savedDataVersion("duckdb/finance-31.duckdb");
+        when(dataSyncService.activeVersion()).thenReturn(Optional.of(version));
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+        // 분석 뒤 활성 판이 바뀌어도 분석이 고정한 판을 준다
+        when(dataSyncService.activeVersion()).thenReturn(Optional.of(savedDataVersion("duckdb/finance-32.duckdb")));
+
+        AnalysisChartScope scope = analysisService.chartScope(viewer, id);
+        assertThat(scope.dataVersionId()).isEqualTo(version.getId());
+        assertThat(scope.asOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));
+
+        assertThatThrownBy(() -> analysisService.chartScope(IDS.incrementAndGet(), id))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED);
+        assertThatThrownBy(() -> analysisService.chartScope(viewer, 999_999_999L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    void 판_없이_시작한_분석의_차트_범위는_판이_비어_있다() {
+        when(dataSyncService.activeVersion()).thenReturn(Optional.empty());
+        Long id = analysisService.start(editor, new AnalysisStartRequest(canvasId, null)).analysisId();
+
+        assertThat(analysisService.chartScope(owner, id).dataVersionId()).isNull();
     }
 
     /** 허용 문서로 쓸 실제 문서 버전(FK 때문에 행이 있어야 한다). */

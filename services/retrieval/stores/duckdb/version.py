@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -58,13 +59,19 @@ class Rows:
 class LimitedCursor:
     """동시에 실행하는 조회 수를 제한하는 커서. 여러 조회가 겹치면 DuckDB 메모리 상한을 넘겨 실패한다(#426)."""
 
-    def __init__(self, cursor: duckdb.DuckDBPyConnection, slots: threading.Semaphore, max_wait: float) -> None:
-        self._cursor, self._slots, self._max_wait = cursor, slots, max_wait
+    def __init__(self, cursor: duckdb.DuckDBPyConnection, slots: threading.Semaphore, max_wait: float,
+                 deadline: float | None = None) -> None:
+        self._cursor, self._slots, self._max_wait, self._deadline = cursor, slots, max_wait, deadline
 
     def execute(self, *args: Any) -> Rows:
         """조회를 실행하고 결과를 다 읽은 뒤 자리를 놓는다. DuckDB는 결과가 크면 읽는 동안에도 조회를 계속 실행한다.
         정해진 시간 안에 자리가 나지 않으면 Busy로 거절한다."""
-        if not self._slots.acquire(timeout=self._max_wait):
+        if self._deadline is None:
+            acquired = self._slots.acquire(timeout=self._max_wait)
+        else:
+            remaining = self._deadline - time.monotonic()
+            acquired = remaining > 0 and self._slots.acquire(timeout=remaining)
+        if not acquired:
             logger.warning("DuckDB 조회가 밀려 거절했습니다.")
             raise Busy("조회가 많아 지금은 처리할 수 없습니다.")
         try:
@@ -83,23 +90,77 @@ class OpenVersion:
     slots: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(1))
     max_wait: float = 10.0
     cache: dict[str, Any] = field(default_factory=dict)   # 판마다 한 번 만드는 것(검색 색인 등)
-    lock: threading.Lock = field(default_factory=threading.Lock)     # memo_locks를 고칠 때만 잡는다
-    memo_locks: dict[str, threading.Lock] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)     # cache·memo_locks를 고칠 때만 잡는다
+    memo_locks: dict[str, list[Any]] = field(default_factory=dict)  # key -> [Lock, waiters]
     users: int = 0          # 지금 이 판을 쓰는 조회 수(DataVersionStore._lock 안에서만 바꾼다)
     retired: bool = False   # 목록에서 빠졌다. 쓰는 조회가 끝나면 닫는다
 
-    def cursor(self) -> LimitedCursor:
-        return LimitedCursor(self.connection.cursor(), self.slots, self.max_wait)
+    def cursor(self, max_wait: float | None = None, *, deadline: float | None = None) -> LimitedCursor:
+        return LimitedCursor(self.connection.cursor(), self.slots,
+                             self.max_wait if max_wait is None else max_wait,
+                             deadline=deadline)
 
-    def memo(self, key: str, build: Callable[[], Any]) -> Any:
+    def memo(self, key: str, build: Callable[[], Any], *,
+             prefix_limit: tuple[str, int] | None = None,
+             wait_timeout: float | None = None,
+             wait_deadline: float | None = None) -> Any:
         """이름(key)마다 한 번만 만들어 다시 쓴다. 잠금도 이름마다 따로라, 오래 걸리는 것(검색 색인)을 만드는 동안
-        다른 조회(대시보드 등)가 기다리지 않는다(#402). build 안에서 다른 이름의 memo를 불러도 된다."""
+        다른 조회(대시보드 등)가 기다리지 않는다(#402). build 안에서 다른 이름의 memo를 불러도 된다.
+        prefix_limit=(접두어, 상한)을 주면 그 접두어 키가 상한을 넘길 때 가장 오래 안 쓴 것부터 비운다(#461).
+        wait_timeout이나 wait_deadline을 주면 같은 키의 계산을 기다리는 시간을 제한하고, 넘기면 Busy로 거절한다."""
+        if prefix_limit is not None and prefix_limit[1] < 1:
+            raise ValueError("prefix_limit 상한은 1 이상이어야 합니다.")
+        deadline: float | None = wait_deadline
+        if wait_timeout is not None:
+            timeout_deadline = time.monotonic() + wait_timeout
+            deadline = timeout_deadline if deadline is None else min(deadline, timeout_deadline)
         with self.lock:
-            memo_lock = self.memo_locks.setdefault(key, threading.Lock())
-        with memo_lock:
-            if key not in self.cache:
-                self.cache[key] = build()
-            return self.cache[key]
+            if key in self.cache:
+                val = self.cache.pop(key)
+                self.cache[key] = val
+                return val
+            entry = self.memo_locks.get(key)
+            if entry is None:
+                entry = [threading.Lock(), 0]
+                self.memo_locks[key] = entry
+            entry[1] += 1
+        memo_lock: threading.Lock = entry[0]
+        acquired = False
+        try:
+            if deadline is None:
+                memo_lock.acquire()
+                acquired = True
+            else:
+                remaining = deadline - time.monotonic()
+                acquired = remaining > 0 and memo_lock.acquire(timeout=remaining)
+                if not acquired:
+                    logger.warning("DuckDB 캐시 계산 대기가 밀려 거절했습니다(key=%s).", key)
+                    raise Busy("조회가 많아 지금은 처리할 수 없습니다.")
+            with self.lock:
+                if key in self.cache:
+                    val = self.cache.pop(key)
+                    self.cache[key] = val
+                    return val
+            if deadline is not None and time.monotonic() >= deadline:
+                logger.warning("DuckDB 캐시 계산 대기 시간이 초과되어 거절했습니다(key=%s).", key)
+                raise Busy("조회가 많아 지금은 처리할 수 없습니다.")
+            value = build()
+            with self.lock:
+                self.cache[key] = value
+                if prefix_limit is not None:
+                    prefix, limit = prefix_limit
+                    keys = [k for k in self.cache if k.startswith(prefix)]
+                    excess = len(keys) - limit
+                    for old_key in keys[:max(0, excess)]:
+                        self.cache.pop(old_key, None)
+            return value
+        finally:
+            if acquired:
+                memo_lock.release()
+            with self.lock:
+                entry[1] -= 1
+                if entry[1] == 0 and self.memo_locks.get(key) is entry:
+                    self.memo_locks.pop(key, None)
 
 
 class DataVersionStore:
@@ -222,6 +283,9 @@ class DataVersionStore:
 
     @staticmethod
     def _drop(old: OpenVersion) -> None:
+        with old.lock:
+            old.cache.clear()
+            old.memo_locks.clear()
         old.connection.close()
         if old.downloaded:
             old.local_path.unlink(missing_ok=True)

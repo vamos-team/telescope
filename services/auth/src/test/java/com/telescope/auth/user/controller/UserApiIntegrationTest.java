@@ -19,9 +19,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -29,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 각 테스트는 트랜잭션 안에서 돌고 끝나면 되돌린다.
  */
 // K8s 밖에서도 프로브 경로(/actuator/health/liveness·readiness)를 켜서 공개 경로인지 확인한다
-@SpringBootTest(classes = AuthApplication.class, properties = "management.endpoint.health.probes.enabled=true")
+@SpringBootTest(classes = AuthApplication.class, properties = {"management.endpoint.health.probes.enabled=true", "management.prometheus.metrics.export.enabled=true", "management.endpoints.web.exposure.include=health,prometheus"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfig.class)
 @Transactional
@@ -111,6 +113,14 @@ class UserApiIntegrationTest {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
         mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
         mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+    }
+
+    @Test
+    void 지표_경로는_토큰_없이_요청_지연_지표를_내보낸다() throws Exception {
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("http_server_requests_seconds")));
     }
 
     @Test

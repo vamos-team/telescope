@@ -22,6 +22,7 @@ stores/                 저장소별 조회 코드. 두 입구가 같이 쓴다
                           doc_tables.py(공용 문서 원문 표, doc 스키마)
   chroma/documents.py     문서 조각 벡터 검색
   files/prepared.py       올린 자료 준비 결과 읽기
+viz/                    공통 시각화 스펙(ChartSpec v1)과 회사 재무 프리셋. 두 입구가 같이 쓴다
 ```
 
 ## agent용 MCP (`/mcp`)
@@ -45,9 +46,10 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 | `search_documents` | `query_embedding`, `top_k`, `corp_code` | 허용 공용 문서 안 문서 조각. cite는 `[doc:{document_version_id}]`, 쪽은 `page`, 조각 안 표는 `table_ids` |
 | `get_document_table` | `table_id`, `max_rows` | 공용 문서 원문 표 하나(`{문서 키}#t{번호}`, `{문서 키}#v{블록}-{번호}`). cite는 `[doc:{document_version_id}]` |
 | `read_uploaded_document` | `document_version_id` | 올린 자료의 준비 결과(요약·숫자·태그). 숫자 cite는 `[doc:{id}#f{번호}]`, 번호는 0부터 |
+| `build_chart` | `kind`, `company`, `period`, `basis`, `unit` | 회사 재무 차트 스펙(ChartSpec v1). 점마다 값·cite·공시일. docs/ai/visualization.md |
 
 - 계정 키와 표준 계정 대응은 `stores/duckdb/grid.py`의 `ACCOUNTS`.
-- 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(4분기는 `연간 − 3분기 누적`을 `derived`로).
+- 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(3개월 값이 없는 분기는 `이번 누적 − 직전 분기 누적`을 `derived`로).
 - 공용 문서는 적재(#306)가 `doc_version = {문서 키}@{내용 지문 12자}`로 쌓는다. 버전은 바뀌지 않고, 내용이 바뀌면
   새 버전이 생긴다. 판에 어떤 버전이 들어가는지는 backend(PostgreSQL)가 정해 헤더로 알려 준다.
 - 문서 검색은 Chroma 벡터 검색이다. 허용 문서 내용 버전(`doc_version`) ∩ 발행일 ≤ 기준 시점 안에서만 찾는다.
@@ -91,7 +93,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 
 ## 화면용 HTTP (`/internal/v1`)
 
-`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`, `POST /filings/notes`.
+`POST /filings/tables/{tableId}`, `POST /financials/metrics`, `POST /filings/search`, `POST /filings/notes`,
+`POST /viz/chart`(ChartSpec v1, docs/ai/visualization.md).
 본문에 `dataVersion {id, duckdbPath}`(필수)와 `asOfDate`(선택). 응답은 docs/frontend/api-spec.md 4.1·4.2·4.4.
 
 `POST /filings/notes`는 행의 주석 번호로 주석 표를 찾는다(api-spec 4.2 `noteTable`). 본문에 `rceptNo`(14자리),

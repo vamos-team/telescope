@@ -2,6 +2,8 @@ package com.telescope.research.infra.retrieval;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
@@ -11,6 +13,7 @@ import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /** 연결을 켜기 전에는 명시적으로 거절한다. 빈 결과를 실제 조회 결과처럼 반환하지 않는다. */
@@ -48,6 +51,11 @@ public class RetrievalClientStub implements RetrievalClient {
     @Override
     public DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
                                      String from, String to) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Override
+    public ChartSpecResponse chart(RetrievalVersion version, LocalDate asOfDate, ChartRequest request) {
         throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 }
