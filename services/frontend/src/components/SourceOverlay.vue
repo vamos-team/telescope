@@ -6,6 +6,7 @@ import { useCanvas, type TableCard } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 import NoticeBanner from "./NoticeBanner.vue";
+import { displayQuarter } from "../local/period";
 import { canConvertTable, displayUnitLabel, formatRawCell } from "./tableUnit";
 
 // pick: 자료 검색 사이드바에서 열면 위에 띄움 (고른 행을 캔버스에 바로 올림)
@@ -17,6 +18,7 @@ const props = defineProps<{
   versions?: SearchResult[];
 }>();
 const cv = useCanvas();
+const prototypeMode = import.meta.env.MODE === "prototype";
 const emit = defineEmits<{
   close: [];
   add: [tableId: string, rows: number[], cols: number[]];
@@ -206,8 +208,8 @@ function add() {
             @change="cols.has(i) ? cols.delete(i) : cols.add(i)" /> {{ c }}</label>
         </div>
         <div v-if="convertible" class="seg unit-seg" role="group" aria-label="표시 단위">
-          <button type="button" :aria-pressed="cv.unit === 'raw'" @click="cv.unit = 'raw'">원본 단위</button>
-          <button type="button" :aria-pressed="cv.unit === 'bil'" @click="cv.unit = 'bil'">십억원</button>
+          <button type="button" :aria-pressed="cv.unit === 'raw'" @click="cv.unit = 'raw'">{{ prototypeMode ? "원본" : "원본 단위" }}</button>
+          <button type="button" :aria-pressed="cv.unit === (prototypeMode ? 'eok' : 'bil')" @click="cv.unit = prototypeMode ? 'eok' : 'bil'">{{ prototypeMode ? "억원" : "십억원" }}</button>
         </div>
       </div>
       <NoticeBanner v-if="afterCutoff" tone="warn" title="기준 시점 이후 공시">
@@ -227,7 +229,7 @@ function add() {
           <thead v-if="t.header_rows > 0">
             <tr v-for="(row, r) in t.raw.slice(0, t.header_rows)" :key="'h' + r">
               <component :is="cell[0]" v-for="cell in row" :key="cell[4]" :rowspan="cell[2] > 1 ? cell[2] : undefined" :colspan="cell[3] > 1 ? cell[3] : undefined"
-                :class="{ lab: cell[4] < t.label_cols, off: cell[4] >= t.label_cols && !cols.has(cell[4] - t.label_cols) }">{{ formatRawCell(t, r, cell, cv.unit) }}</component>
+                :class="{ lab: cell[4] < t.label_cols, off: cell[4] >= t.label_cols && !cols.has(cell[4] - t.label_cols) }">{{ displayQuarter(formatRawCell(t, r, cell, cv.unit)) }}</component>
             </tr>
           </thead>
           <tbody>

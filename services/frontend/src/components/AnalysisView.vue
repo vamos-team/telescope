@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayQuarter } from "../local/period";
 // 분석 화면 (페이지의 두 번째 화면). 헤더 "분석하기"를 누르면 이 화면으로 바뀌고 새 분석을 시작(#220, 서버 분석 모드는 검토 기준을 먼저 받음)
 // 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
@@ -532,7 +533,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
             <div class="dtop">
               <h1 class="qtitle">검토 내역</h1>
               <div class="meta">
-                <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
+                <span class="when">기준 시점 {{ displayQuarter(cur?.quarter ?? cv.pageQuarter) }} · 작성 일자 {{ day(cur?.at) }}</span>
               </div>
               <p v-if="cur?.userInput && !doing" class="crit-used"><b>검토 기준</b>{{ cur.userInput }}</p>
               <p v-if="cur && !doing && !cur.questions && canAsk && !canQuestion" class="cap">질문하기는 편집 권한이 있어야 해요. 이 캔버스는 보기 권한이라 검토 결과만 볼 수 있어요.</p>
@@ -587,7 +588,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
             <div class="dtop">
               <h1 class="qtitle" :title="cur?.report?.title?.trim() || '애널리스트 질문'">{{ cur?.report?.title?.trim() || "애널리스트 질문" }}</h1>
               <div class="meta">
-                <span class="when">기준 시점 {{ cur?.quarter ?? cv.pageQuarter }} · 작성 일자 {{ day(cur?.at) }}</span>
+                <span class="when">기준 시점 {{ displayQuarter(cur?.quarter ?? cv.pageQuarter) }} · 작성 일자 {{ day(cur?.at) }}</span>
               </div>
             </div>
             <AnalysisSkeleton v-if="!qs" mode="questions" :message="loadingMsg" :elapsed-sec="elapsedSec" />
@@ -602,7 +603,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <template v-if="cur?.assume?.length">
                 <h2>기준 재무 요약</h2>
                 <div class="tbl"><table><thead><tr><th>항목</th><th>기준 분기</th><th class="n">공시 값 (십억원)</th><th>근거</th></tr></thead>
-                  <tbody><tr v-for="a in cur.assume" :key="`${a.tag}-${a.cite}`"><td>{{ a.name }}</td><td>{{ a.period }}</td>
+                  <tbody><tr v-for="a in cur.assume" :key="`${a.tag}-${a.cite}`"><td>{{ a.name }}</td><td>{{ displayQuarter(a.period) }}</td>
                     <td class="n">{{ fmtNum(a.value) }}</td>
                     <td><button class="cite" @click="openCite(a.cite)">{{ a.cite }}</button></td></tr></tbody></table></div>
               </template>
@@ -636,10 +637,10 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
 
           <!-- 예측 평가 -->
           <article v-else-if="cur?.questions" class="doc">
-            <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ cur.quarter }} 이전 자료로 예측 / 비교 대상 {{ A.next_quarter.label }} 실적 · 리포트 ({{ A.next_quarter.date }} 이후)</span></div></div>
+            <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ displayQuarter(cur.quarter) }} 이전 자료로 예측 / 비교 대상 {{ displayQuarter(A.next_quarter.label) }} 실적 · 리포트 ({{ A.next_quarter.date }} 이후)</span></div></div>
             <div v-if="!ev" class="ewait">
               <b>다음 분기 자료를 기다리는 중이에요</b>
-              <p>{{ A.next_quarter.label }} 실적과 애널리스트 리포트가 올라오면 이 세션의 질문 {{ cur.questions.length }}개와 가정 {{ cur.assume.length }}개를 대조해요. 기준 시점 이후 자료는 평가에만 써요.</p>
+              <p>{{ displayQuarter(A.next_quarter.label) }} 실적과 애널리스트 리포트가 올라오면 이 세션의 질문 {{ cur.questions.length }}개와 가정 {{ cur.assume.length }}개를 대조해요. 기준 시점 이후 자료는 평가에만 써요.</p>
               <button class="btn fill" @click="applyNext">다음 분기 자료 반영 (데모)</button>
             </div>
             <template v-else>
@@ -654,7 +655,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <div v-else class="tbl"><table><thead><tr><th>리포트 쟁점</th><th>출처</th><th>놓친 이유</th></tr></thead>
                 <tbody><tr v-for="i in ev.missed" :key="i.id"><td>{{ i.title }}</td><td class="cap"><a :href="i.url" target="_blank" rel="noopener">{{ i.publisher }}</a></td><td>캔버스에 관련 근거가 없음</td></tr></tbody></table></div>
               <h2 id="e4">4. 가정과 실적</h2>
-              <div v-if="ev.checks.length" class="tbl"><table><thead><tr><th>항목</th><th class="n">기준 분기 값 유지 가정</th><th class="n">{{ A.next_quarter.label }} 실적</th><th class="n">차이</th><th>판정</th></tr></thead>
+              <div v-if="ev.checks.length" class="tbl"><table><thead><tr><th>항목</th><th class="n">기준 분기 값 유지 가정</th><th class="n">{{ displayQuarter(A.next_quarter.label) }} 실적</th><th class="n">차이</th><th>판정</th></tr></thead>
                 <tbody><tr v-for="c in ev.checks" :key="c.tag"><td>{{ c.name }}</td><td class="n">{{ c.value.toLocaleString("ko-KR") }}</td><td class="n">{{ c.actual.toLocaleString("ko-KR") }}</td>
                   <td class="n">{{ c.diff > 0 ? "+" : "" }}{{ c.diff.toFixed(1) }}%</td><td :class="c.ok ? 'v-hit' : 'v-miss'">{{ c.ok ? "유지" : "재검토" }}</td></tr></tbody></table></div>
               <p v-else class="none">캔버스에 {{ A.focus }} 기준 분기 공시값이 없어 가정을 대조하지 않았어요.</p>

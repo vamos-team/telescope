@@ -6,11 +6,13 @@ import { api, type CompareResult, type CompareLine, type SourceTable } from "../
 import { useCanvas, type ChartCard, type CompareCard, type TableCard } from "../../stores/canvas";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
+import PeriodPicker from "../PeriodPicker.vue";
 import SideHandles from "./SideHandles.vue";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
 const cv = useCanvas();
+const prototypeMode = import.meta.env.MODE === "prototype";
 const card = computed(() => cv.cards.find((c): c is CompareCard | ChartCard => c.id === props.data.cardId && (c.kind === "compare" || c.kind === "chart")));
 const sources = computed(() => (card.value?.sources ?? []).map((id) => cv.cards.find((c): c is TableCard => c.id === id && c.kind === "table")).filter((c) => c !== undefined));
 const srcTables = ref<Record<string, SourceTable>>({});
@@ -121,7 +123,11 @@ function toggleViz() {
       <p v-if="loadError" class="cempty" role="status">원본 표를 불러오지 못했습니다.</p>
       <div class="periods nodrag">
         <label v-for="s in sources" :key="s.id"><span>{{ srcTables[s.tableId]?.company }} {{ srcTables[s.tableId]?.title }}</span>
-          <select :value="s.vcol" @change="cv.setPeriod(s.id, +($event.target as HTMLSelectElement).value)">
+          <PeriodPicker v-if="prototypeMode" :model-value="String(s.vcol)"
+            :label="srcTables[s.tableId]?.cols[s.vcol] ?? '비교 열'"
+            :options="s.cols.map((c) => ({ value: String(c), label: srcTables[s.tableId]?.cols[c] ?? String(c + 1) }))"
+            aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(s.id, Number(c))" />
+          <select v-else :value="s.vcol" @change="cv.setPeriod(s.id, +($event.target as HTMLSelectElement).value)">
             <option v-for="c in s.cols" :key="c" :value="c">{{ srcTables[s.tableId]?.cols[c] }}</option></select></label>
       </div>
       <div class="tw nodrag nowheel"><table class="g">
@@ -170,14 +176,14 @@ function toggleViz() {
       <footer v-if="plain">공통 계정이 없어 고른 표의 행을 그대로 모았어요 · {{ res.lines.length }}행 · 행을 눌러 시각화 대상 선택</footer>
       <footer v-else>비교 계정 {{ confirmedLines.length }}개 · 매핑 대기 {{ pendingLines.length }}개 · 상단 행을 눌러 시각화 대상 선택</footer>
       <div v-if="open" class="cmp-chart">
-        <div class="legend2"><span v-for="(g, i) in res.groups" :key="g.company + g.basis"><i :data-i="i" />{{ g.company }}</span></div>
+        <div class="legend2"><span v-for="(g, i) in res.groups" :key="g.company + g.basis"><i :data-i="i" :data-company="g.company" />{{ g.company }}</span></div>
         <p v-if="!shown.length" class="cempty">고른 계정에 그릴 값이 없어요.</p>
         <div v-else class="bars nodrag nowheel">
           <div v-for="l in shown" :key="lineKey(l)" class="bl">
             <b>{{ l.label }}</b>
             <div v-for="(g, gi) in res.groups" :key="g.company + g.basis" class="br">
               <span class="n">{{ g.company }}</span>
-              <span class="track"><span class="fill" :data-i="gi" :class="{ neg: (l.totals?.[gi] ?? 0) < 0 }"
+              <span class="track"><span class="fill" :data-i="gi" :data-company="g.company" :class="{ neg: (l.totals?.[gi] ?? 0) < 0 }"
                 :style="{ width: (Math.abs(l.totals?.[gi] ?? 0) / max * 100) + '%' }" /></span>
               <span class="v">{{ fmtBar(l.totals?.[gi]) }}</span>
             </div>

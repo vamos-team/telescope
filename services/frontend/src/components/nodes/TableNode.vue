@@ -8,11 +8,14 @@ import CardMemo from "./CardMemo.vue";
 import { cardStatus } from "../tableCardStatus";
 import { canConvertTable, cellFactor, displayUnitLabel, formatTableCell } from "../tableUnit";
 import CardChrome from "./CardChrome.vue";
+import PeriodPicker from "../PeriodPicker.vue";
+import { displayQuarter } from "../../local/period";
 import SideHandles from "./SideHandles.vue";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
 const cv = useCanvas();
+const prototypeMode = import.meta.env.MODE === "prototype";
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as TableCard);
 const isPureDashEvidence = computed(() => { void finVersion.value; return card.value ? cv.isPureDashEvidenceTable(card.value.id) : false; });
 const t = ref<SourceTable | null>(null);
@@ -95,7 +98,7 @@ function edit(r: number, c: number, e: Event) {
     <div v-else class="tw nodrag nowheel">
       <table class="g"><thead><tr>
         <th @click="cycleSort('label')">계정</th>
-        <th v-for="c in card.cols" :key="c" @click="cycleSort(c)">{{ t.cols[c] }}</th>
+        <th v-for="c in card.cols" :key="c" @click="cycleSort(c)">{{ displayQuarter(t.cols[c]) }}</th>
       </tr></thead><tbody>
         <tr v-for="r in rows" :key="r">
           <td :style="{ paddingLeft: 8 + t.rows[r].depth * 12 + 'px' }">{{ t.rows[r].label }}<small v-if="t.rows[r].grp"> {{ t.rows[r].grp }}</small>
@@ -108,8 +111,14 @@ function edit(r: number, c: number, e: Event) {
       </tbody></table>
     </div>
     <footer>단위 {{ unitLabel }} · {{ rows.length }}행<b v-if="status.missingCells" class="miss"> · 값 {{ status.missingCells }}개 없음</b><b v-if="status.lostRows" class="miss"> · 행 {{ status.lostRows }}개를 찾지 못했습니다</b><b v-if="status.lostEdits" class="miss"> · 수정한 값 {{ status.lostEdits }}개를 옮기지 못했습니다</b>
-      <select class="nodrag" :value="card.vcol" @change="cv.setPeriod(card.id, +($event.target as HTMLSelectElement).value)">
-        <option v-for="c in card.cols" :key="c" :value="c">비교 열: {{ t.cols[c] }}</option></select></footer>
+      <span v-if="prototypeMode" class="compare-column nodrag">
+        <span>비교 열</span>
+        <PeriodPicker :model-value="String(card.vcol)" :label="t.cols[card.vcol] ?? '선택'"
+          :options="card.cols.map((c) => ({ value: String(c), label: t!.cols[c] }))"
+          aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(card.id, Number(c))" />
+      </span>
+      <select v-else class="nodrag" :value="card.vcol" @change="cv.setPeriod(card.id, +($event.target as HTMLSelectElement).value)">
+        <option v-for="c in card.cols" :key="c" :value="c">비교 열: {{ displayQuarter(t.cols[c]) }}</option></select></footer>
     </template>
     <CardMemo :id="card.id" :text="card.memo" />
   </section>

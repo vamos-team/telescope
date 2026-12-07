@@ -3,6 +3,8 @@
 // 키보드 접근성: 열면 선택된 옵션으로 포커스를 옮기고 방향키·Home·End 탐색, Enter/Space 선택, Esc/Tab 닫기 시 트리거로 복귀한다.
 import { ref, computed, nextTick, onBeforeUpdate, onUnmounted, useId } from "vue";
 
+import { displayQuarter } from "../local/period";
+
 export interface PeriodOption {
   value: string;
   label: string;
@@ -184,10 +186,10 @@ onUnmounted(detach);
       @click="toggle"
       @keydown="onTriggerKey"
     >
-      <span>{{ label }}</span>
+      <span>{{ displayQuarter(label) }}</span>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8" /></svg>
     </button>
-    <span v-else class="per-btn static" :aria-label="ariaLabel">{{ label }}</span>
+    <span v-else class="per-btn static" :aria-label="ariaLabel">{{ displayQuarter(label) }}</span>
     <Teleport to="body">
       <div
         v-if="open"
@@ -213,7 +215,7 @@ onUnmounted(detach);
           @click="choose(opt.value)"
           @focus="activeIdx = idx"
         >
-          <span>{{ opt.label }}</span>
+          <span>{{ displayQuarter(opt.label) }}</span>
           <svg v-if="opt.value === modelValue" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.2 6.5 11.2 12.5 4.8" /></svg>
         </button>
       </div>
