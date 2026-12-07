@@ -2,7 +2,7 @@
 
 > 캔버스 입력창의 문장으로 ai가 관련 카드·연결 배치안을 만들고(#526), 화면이 받아 캔버스에 올린다(#528).
 > 이 문서는 backend(research·job-shell) 쪽 설계와 결정 기록이다. 결과의 카드 모양은 ai 계약(#526)을 따른다.
-> 상태: **[제안]** — ai·frontend와 맞춘 뒤 [결정]으로 바꾼다.
+> 상태: **[구현]** — job-shell(PR #542)·research(이 문서의 4·6장, `api-spec.md` 7.7) 구현. 화면은 PR #534. ai 결과 모양(#526)은 7.2 스키마로 제안해 두었고, 답을 받으면 다시 맞춘다.
 
 ## 1. 흐름
 
@@ -64,7 +64,7 @@ sequenceDiagram
 - 재확인 뒤 카드가 하나도 남지 않으면 성공 + 빈 배치안으로 두고, `warnings`에 "기준 시점·범위 안의 자료를 찾지 못했습니다."를 더한다(P10). agent가 준 경고는 그대로 둔다.
 - 숫자를 계산하지 않는 작업이라 숫자 대조는 하지 않는다(문장 속 숫자 판정은 검토 에이전트, #526 범위 밖).
 
-## 4. API [제안]
+## 4. API [구현]
 
 **시작** `POST /api/v1/card-plans` `{ canvasId, prompt }` → `202 { jobId, planId }`
 
@@ -75,11 +75,11 @@ sequenceDiagram
 
 **하나** `GET /api/v1/card-plans/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, plan }`. `plan`은 재확인 뒤 `{ cards: [...], links: [...] }`.
 
-**목록** `GET /api/v1/card-plans?canvasId=` — 최근 순, `plan` 없이 요약만.
+**목록** `GET /api/v1/card-plans?canvasId=` — 최근 순, `plan` 없이 요약만(`cardCount`: 남은 제안 카드 수).
 
 - 조회는 캔버스 보기 권한 이상(`K001`). 작업 폴링 권한도 같다(`CardPlanJobAccessPolicy`).
 
-## 5. job-shell [제안]
+## 5. job-shell [구현]
 
 - 작업 종류 `CARD_PLAN`, 경로 `POST /internal/v1/jobs/card-plan`. 요청: `cardPlanRunId`, `asOfDate`, `prompt`, `dataVersion`, `allowedDocuments`, `canvas`(카드 목록, `lastSeq`).
 - `JobContext`로 기준 시점·허용 문서·판을 고정한다(2.14와 같음). `prompt`는 범위를 바꾸지 못한다.
@@ -87,9 +87,9 @@ sequenceDiagram
 - 상한: 카드 30장, 연결 60개(넘으면 작업 실패). 시간 상한 임시 300초(`CARD_PLAN_TIMEOUT_SECONDS`), 운영 측정 뒤 정한다.
 - 가짜 모드 결과: 캔버스 분기의 표 카드 하나와 연결 없는 배치안.
 
-## 6. 저장 테이블 [제안]
+## 6. 저장 테이블 [구현]
 
-`card_plan_run`: `id`, `canvas_id`, `canvas_last_seq`, `canvas_snapshot`(JSONB), `as_of_date`, `data_version_id`(NULL 가능), `allowed_document_version_ids`(JSONB), `job_id`(UNIQUE), `requested_by`, `prompt`, `result`(JSONB, NULL 가능), `dropped_count`(NULL 가능), 생성·수정 시각. 인덱스 `(canvas_id, id DESC)`.
+`card_plan_run`(V27): `id`, `canvas_id`, `canvas_last_seq`, `canvas_snapshot`(JSONB), `as_of_date`, `data_version_id`(NULL 가능), `allowed_documents`(JSONB, `{documentId, documentVersionId, publishedDate}` 목록. 문서 카드 재확인에 발행일이 필요해 번호만이 아니라 함께 남긴다), `job_id`(UNIQUE), `requested_by`, `prompt`, `result`(JSONB, `{cards, links, warnings}`, NULL 가능), `dropped_count`(NULL 가능), 생성·수정 시각. 인덱스 `(canvas_id, id DESC)`.
 
 ## 7. 계약 스키마 [제안]
 
