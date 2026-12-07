@@ -2,13 +2,13 @@
 // 회원 관리(관리자, #230): 승인 대기 회원을 따로 모아 보고 버튼으로 승인 · 거절한다. 전체 회원 목록에서 일반 회원을 강퇴한다(#517).
 // 규약은 backend api-spec 3.6. 승인 · 거절 · 강퇴 알림은 없으므로 당사자에게는 따로 알려 준다.
 // 거절 · 강퇴는 행을 지우지 않고 상태만 바뀌며, 당사자는 같은 사번으로 다시 가입 신청할 수 있다(#515)
-// 다시 신청한 회원은 `재신청`으로 표시하고, 예전 페이지 · 공유를 이어받으므로 승인 전에 한 번 묻는다(#536)
+// 다시 신청한 회원은 `재신청`으로 표시하고, 강퇴 후 재신청이면 예전 페이지 · 공유를 이어받으므로 승인 전에 한 번 묻는다(#536)
 import { computed, onMounted, ref, watch } from "vue";
 import { useCanvas } from "../stores/canvas";
 import { approveMember, authErrorMessage, fetchMembers, rejectMember, removeMember, type Member } from "../sync/http";
 import { SyncError } from "../sync/outbox";
 import NoticeBanner from "./NoticeBanner.vue";
-import { approveConfirm, formatJoined, isReapplied, REAPPLIED_HINT } from "./memberRows";
+import { approveConfirm, formatJoined, isReapplied, reappliedHint, sortByApplied } from "./memberRows";
 
 const cv = useCanvas();
 const members = ref<Member[]>([]);
@@ -16,7 +16,8 @@ const loading = ref(true), err = ref(""), done = ref("");
 /** 처리 중인 회원과 동작. 한 번에 하나만 처리한다 */
 const busy = ref<{ id: number; action: Action } | null>(null);
 const tab = ref<"pending" | "all">("pending");
-const pending = computed(() => members.value.filter((m) => m.status === "PENDING"));
+// 승인 대기는 최근 신청순(재신청 시각 기준)으로 다시 정렬한다(#536 리뷰)
+const pending = computed(() => sortByApplied(members.value.filter((m) => m.status === "PENDING")));
 // 왼쪽 메뉴 `회원 관리` 옆 숫자를 목록과 맞춘다(승인하면 바로 줄어듦)
 watch(pending, (p) => { if (!loading.value) cv.pendingMembers = p.length; });
 const shown = computed(() => (tab.value === "pending" ? pending.value : members.value));
@@ -94,7 +95,7 @@ onMounted(load);
           <td>{{ m.employeeNo }}</td><td><b>{{ m.name }}</b></td><td>{{ m.dept ?? "—" }}</td><td>{{ m.job ?? "—" }}</td>
           <td>{{ ROLE[m.role] }}</td>
           <td><span class="badge" :data-status="m.status">{{ STATUS[m.status] }}</span>
-            <span v-if="isReapplied(m)" class="reapplied" :title="REAPPLIED_HINT">재신청</span></td>
+            <span v-if="isReapplied(m)" class="reapplied" :title="reappliedHint(m)">재신청</span></td>
           <td>{{ formatJoined(m.createdAt) }}
             <small v-if="isReapplied(m)" class="re-at">재신청 {{ formatJoined(m.reappliedAt!) }}</small></td>
           <td><div class="acts">
