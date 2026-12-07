@@ -63,7 +63,7 @@ class SyncStepsTest(unittest.TestCase):
     def test_step_timings_are_recorded_in_order_without_changing_results(self):
         stats = self.full_run({})
         self.assertEqual([t["step"] for t in stats["timings"]],
-                         ["financials", "prelim", "market", "news", "documents", "repair", "doc_tables",
+                         ["fingerprint", "financials", "prelim", "market", "news", "documents", "repair", "doc_tables",
                           "prelim_documents"])
         for t in stats["timings"]:
             self.assertEqual(set(t), {"step", "startedAt", "finishedAt", "seconds", "ok"})
@@ -82,7 +82,7 @@ class SyncStepsTest(unittest.TestCase):
     def test_skipped_documents_still_report_timings(self):
         with self.env(CHROMA_URL="http://chroma"):
             stats = sync.load(self.dir / "f.duckdb", self.zips)
-        self.assertEqual([t["step"] for t in stats["timings"]][:2], ["financials", "prelim"])
+        self.assertEqual([t["step"] for t in stats["timings"]][:3], ["fingerprint", "financials", "prelim"])
         self.assertEqual(stats["timings"][-1]["step"], "statements")
 
 

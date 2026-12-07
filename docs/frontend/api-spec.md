@@ -19,7 +19,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 금액 단위     | 원본 표는 공시 단위 그대로(`unit`). 비교·근거 값은 서버가 십억원으로 변환(`UNIT_TO_BIL`). 화면은 표시만 바꿈                                                                                                                                                                                                                                          |
 | 오래 걸리는 작업 | `202` + `{ jobId }`를 받고 `GET /api/v1/jobs/{id}`를 `SUCCEEDED`·`FAILED`까지 폴링한 뒤 결과 조회 API를 부름. 콜백 없음                                                                                                                                                                                                                 |
 | 권한        | 페이지(캔버스)마다 소유자 · 편집 · 보기 권한(3.9). 공유 설정은 소유자만 바꾼다. 일반 액세스(회사 전체 보기)는 없다. 권한 없는 페이지는 403. 분석 세션은 서버 분석 모드에서 캔버스 권한자 모두의 분석을 보여 주고(#220, 7.1), 로컬 모드(데모)는 브라우저 저장이라 본인 것만 보여 준다. 공용 문서 수집·삭제는 관리자만                                                                                                                                                      |
-| 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
+| 오류 코드 | 화면은 `error.code`로 나눈다: `A001`~`A003`(인증), `A005`(가입된 사번), `A007`(승인 대기), `A008`(거절) · `A009`(강퇴) · `A010`(회원 상태 충돌), `K001`(캔버스 권한 없음), `K002`(보기 권한), `K003`(글 충돌), `K004`(남의 메모), `D001`(업로드 거절), `C001`·`C002`(입력 오류·없음). 목록은 `docs/backend/api-spec.md` 2장 |
 | 연동 방식     | 환경변수 `VITE_CANVAS_SYNC=server`일 때만 로그인·회원가입·내 정보와 캔버스 열기·이벤트·실시간·업로드를 서버로 보낸다. 공시 검색·표·대시보드는 `VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`일 때 research API(`/api/v1/filings`, `/api/v1/dashboard`, `/api/v1/dashboard/charts`)로 연결한다(D36, #324; 주석 표 이동 링크 숨김 · `예시 불러오기` 로컬 전용). 분석·질문은 `VITE_ANALYSIS_SYNC=server`일 때 research 분석 API로 연결한다. 기본(`local`)은 브라우저 목업과 `localStorage`. 빌드할 때 정해지는 값이라 **배포 이미지(`services/frontend/Dockerfile`)는 세 값(`VITE_CANVAS_SYNC`·`VITE_FILING_SYNC`·`VITE_ANALYSIS_SYNC`) 모두 `server`로 빌드한다**(#179, #441, 데모 이미지는 `--build-arg VITE_CANVAS_SYNC=local`) |
 | 용어        | 화면의 "페이지" = 캔버스 + 분석. API 경로는 `canvases`를 그대로 쓴다                                                                                                                                                                                                                                                                   |
 
@@ -40,6 +40,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 캔버스 (C10)              | 활동 로그(열 때 읽음)                                             | `GET /canvases/{id}/activities`                                             | `loadActivities`                                                     |
 | 캔버스 (C10)              | 페이지 열기                                                    | `GET /canvases/{id}`                                                        | `canvas.open`                                                        |
 | 캔버스 (C10)              | 카드·연결·메모 조작, 표 생성 · 시각화 생성                                | `POST /canvases/{id}/events`                                                | `api.postEvents`                                                     |
+| 캔버스 (C10) · AI 프롬프트  | 문장으로 관련 카드 배치안 생성 및 자동 배치(#528, #527 PR #532)                | `POST /card-plans` → job → `GET /card-plans/{planId}` + `POST /canvases/{id}/events` | `CanvasPromptBar.vue`, `sync/promptLayout.ts`, `local/promptMock.ts` |
 | 왼쪽 사이드바                | 메모 목록 (카드 메모 · 메모 카드 · 선 메모)                              | (캔버스 상태에서 계산, API 없음)                                                       | `cardTitle`, `notes`                                                 |
 | 자료 검색 · 둘러보기 탭        | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
 | 자료 검색 · 둘러보기 탭(회사 재무) | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard`, 9종 패널은 `POST /dashboard/charts`(4.5) | `local/dashboard.ts` `panelOf`, `LAYOUT`, `local/chartSpec.ts` |
@@ -82,7 +83,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | `accessToken` | JWT. 만료 1시간, 리프레시 토큰 없음                                                                                                                     | string |
 | `tokenType`   | `Bearer`                                                                                                                                    | string |
 | `expiresIn`   | 만료까지 남은 초                                                                                                                                   | number |
-| `user`        | `{ id, employeeNo, name, dept, job, role, status }`. `id`는 숫자 PK, `role`은 `ADMIN` / `USER`, `status`는 가입 승인 상태 `PENDING` / `APPROVED`(#228) | object |
+| `user`        | `{ id, employeeNo, name, dept, job, role, status }`. `id`는 숫자 PK, `role`은 `ADMIN` / `USER`, `status`는 회원 상태 `PENDING` / `APPROVED` / `REJECTED` / `REMOVED`(#228, #515) | object |
 
 
 
@@ -90,7 +91,11 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | ---- | --------------- | --------------------------------- | -------------------------------------- |
 | 401  | `A001`          | 사번 없음 또는 비밀번호 불일치(구분하지 않음)        | "사번 또는 비밀번호가 올바르지 않습니다."               |
 | 403  | `A007`          | 가입했지만 관리자 승인 전(비밀번호가 맞을 때만, #228) | "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다." |
+| 403  | `A008`          | 관리자가 가입을 거절함(비밀번호가 맞을 때만, #515) | "가입이 거절되었습니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다." |
+| 403  | `A009`          | 관리자가 강퇴함(비밀번호가 맞을 때만, #515)     | "이용이 중지된 계정입니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다." |
 | 401  | `A002` / `A003` | 다른 API에서 토큰 없음·위조 / 만료            | 로그인 화면으로                               |
+| 403  | `A009`          | 사용 중 다른 API가 강퇴로 거절(#516 이후 서버가 바로 막음, #517) | 로그아웃하고 로그인 화면에 A009 문구 |
+| 200  | (`user.status`가 `APPROVED`가 아님) | 새로고침 때 `GET /users/me`가 강퇴된 계정을 돌려줌(본인 조회는 상태를 보지 않음, #517) | 들어가지 않고 토큰을 지운 뒤 로그인 화면에 A009 문구 |
 | —    | (네트워크 오류)       | 서버에 닿지 않음                         | "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."     |
 
 
@@ -117,7 +122,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 
 ### 2.4 `POST /api/v1/auth/signup`
 
-로그인 화면 아래 `회원가입`에서 가입한다(서버 모드만, `canvas.signUp` → `sync/http.ts` `signup`). 규약은 `docs/backend/api-spec.md` 3.3(#133, 승인제 #228). 응답은 `201` + 가입한 사용자(2.1의 `user`, `status: "PENDING"`)이고 **토큰은 없다**. 가입해도 로그인되지 않고, 관리자가 승인한 뒤 로그인할 수 있다(#229). 화면은 로그인 폼으로 돌아가 가입한 사번을 채우고 "가입 신청이 완료되었습니다. 관리자 승인 후 같은 사번으로 로그인해 주세요."를 보여 준다. 승인 전에 로그인하면 `403` `A007`(2.1).
+로그인 화면 아래 `회원가입`에서 가입한다(서버 모드만, `canvas.signUp` → `sync/http.ts` `signup`). 규약은 `docs/backend/api-spec.md` 3.3(#133, 승인제 #228). 응답은 `201` + 가입한 사용자(2.1의 `user`, `status: "PENDING"`)이고 **토큰은 없다**. 가입해도 로그인되지 않고, 관리자가 승인한 뒤 로그인할 수 있다(#229). 화면은 로그인 폼으로 돌아가 가입한 사번을 채우고 "가입 신청이 완료되었습니다. 관리자 승인 후 같은 사번으로 로그인해 주세요."를 보여 준다. 승인 전에 로그인하면 `403` `A007`(2.1). 거절 · 강퇴된 사번으로 가입하면 같은 계정이 새 정보로 다시 승인 대기가 되고, 응답 · 화면은 새 가입과 같다(#515, #517).
 
 
 | 요청           | 설명                    | 타입      |
@@ -142,9 +147,9 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 
 local 모드는 backend가 없어 가입할 수 없다("회원가입은 서버 연결 모드(VITE_CANVAS_SYNC=server)에서만 할 수 있습니다.").
 
-### 2.5 회원 관리 (관리자, #230)
+### 2.5 회원 관리 (관리자, #230, #517)
 
-C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` · `approveMember`). 규약은 `docs/backend/api-spec.md` 3.6(#228). 관리자(`ADMIN`)가 아니면 `403` `A004`.
+C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` · `approveMember` · `rejectMember` · `removeMember`). 규약은 `docs/backend/api-spec.md` 3.6(#228, #515). 관리자(`ADMIN`)가 아니면 `403` `A004`.
 
 
 | 메서드 · 경로                                   | 화면                                        | 응답                                              |
@@ -152,17 +157,21 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `GET /api/v1/users/members`                | C01을 열 때, `새로고침`                          | `200`, 회원 목록(최근 가입순)                            |
 | `GET /api/v1/users/members?status=PENDING` | 관리자가 C00에 들어올 때(왼쪽 메뉴 `회원 관리` 옆 승인 대기 인원) | `200`, 승인 대기 회원 목록. 실패하면 숫자를 비움                 |
 | `POST /api/v1/users/{id}/approve`          | `승인`                                      | `200`, 승인한 회원. 이미 승인됐으면 그대로. 없는 회원 `404` `C002` |
+| `POST /api/v1/users/{id}/reject`           | `거절`(승인 대기 줄. 누르면 확인 창)                  | `200`, 거절한 회원. 승인 대기가 아니면 `409` `A010`            |
+| `POST /api/v1/users/{id}/remove`           | `강퇴`(승인된 일반 회원 줄, 본인 · 관리자 제외. 누르면 확인 창) | `200`, 강퇴한 회원. 그 밖의 상태 · 관리자면 `409` `A010`       |
 
 
-회원 한 명: `{ id, employeeNo, name, dept, job, role, status, createdAt }`. `status`는 `PENDING`(승인 대기) / `APPROVED`, `createdAt`은 가입 시각(시간대 표기 없음, 한국 시간). C01은 전체 목록을 한 번 받아 `승인 대기` · `전체` 탭을 화면에서 거른다.
+회원 한 명: `{ id, employeeNo, name, dept, job, role, status, createdAt }`. `status`는 `PENDING`(승인 대기) / `APPROVED`(승인됨) / `REJECTED`(거절됨) / `REMOVED`(강퇴됨), `createdAt`은 가입 시각(시간대 표기 없음, 한국 시간). C01은 전체 목록을 한 번 받아 `승인 대기` · `전체` 탭을 화면에서 거른다.
 
+- 버튼: 승인 대기 줄은 `승인` · `거절`, 승인된 일반 회원(본인 아님) 줄은 `강퇴`. 거절됨 · 강퇴됨 줄은 버튼이 없다(당사자가 다시 가입 신청하면 승인 대기로 돌아옴). 거절 · 강퇴는 브라우저 확인 창을 거친다. 한 번에 한 명만 처리하고, 응답의 회원으로 그 줄을 바꾼다.
 - 관리자 여부: 로그인 · `GET /users/me` 응답의 `user.role`. `ADMIN`이면 C00 왼쪽 메뉴에 `회원 관리`가 보인다. 역할은 토큰에 담기므로 관리자로 바뀐 사람은 다시 로그인해야 보인다.
 
 
 | HTTP | 코드        | 상황                | 화면 문구                                |
 | ---- | --------- | ----------------- | ------------------------------------ |
 | 403  | `A004`    | 관리자가 아님(역할이 바뀜 등) | "관리자만 회원 관리를 볼 수 있습니다. 다시 로그인해 보세요." |
-| 404  | `C002`    | 승인하려는 회원이 없음      | 서버 메시지                               |
+| 404  | `C002`    | 승인 · 거절 · 강퇴하려는 회원이 없음 | 서버 메시지                               |
+| 409  | `A010`    | 그 사이 회원 상태가 바뀜(다른 관리자가 처리 등) | "회원 상태가 바뀌어 처리하지 못했습니다. 새로고침 후 다시 확인해 주세요." |
 | —    | (네트워크 오류) | 서버에 닿지 않음         | "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."   |
 
 
@@ -815,7 +824,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `report` | 7.4 애널리스트 리포트 본문 `{ title, summary, sections[] }` (#219 질문 생성 연동 필드) | object \| null |
 | `questions[]`, `assumptions[]` | 7.4 응답 (#219 질문 생성 연동 필드) | object[] \| null |
 | `missingInputs` | 미반영 입력 목록. backend는 `meta.signals`(예측모델 이름·버전·신호)를 저장만 하고 내리지 않으며 이 목록만 최상위로 내린다(#219). 질문 생성 전 `null` | string[] \| null |
-| `evaluation` | 7.5 응답. 평가 계약 확정 전까지 backend는 필드를 넣지 않으며, 없으면(`undefined`) 화면은 평가 대기로 둔다 | object \| null? |
+| `evaluation` | 7.5 결과(가장 최근 성공한 평가). 없거나 예전 모양이면 화면은 평가 대기로 둔다 | object \| null? |
 
 
 숨김 처리(목록에서 숨기고 결과는 보존): 두 모드 모두 `canvas.hideAnalysis`로 **내 브라우저 목록에서만** 숨긴다(`localStorage` `telescope-analyses-hidden:v1`). 서버 분석은 지우지 않고 다른 권한자에게는 계속 보인다. 서버 숨김 API는 없다(#220).
@@ -870,21 +879,26 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.5 `POST /api/v1/analyses/{id}/evaluations`
 
-다음 분기 자료(실적 · 애널리스트 리포트)가 들어온 뒤 그 세션의 질문 · 가정을 평가한다. 데모는 C23 `다음 분기 자료 반영 (데모)` 버튼이 이 호출을 대신한다. 다음 분기 자료가 "들어왔다"를 무엇으로 판단할지(리포트 수집 시점, 관리자 등록)는 정하지 않았다.
+그 세션의 질문 · 가정을 평가 분기(캔버스 분기 + 1) 실적과 그 기간에 나온 애널리스트 리포트로 평가한다. 응답은 `202 { jobId, evaluationId }`이고, 작업이 끝나면 `GET /analyses/{id}`의 `evaluation`을 읽는다. 결과 모양 · 기간 계산 · 오류는 `docs/ai/agent-evaluation.md` 5 · 7장을 따른다. 데모(`ANALYSIS_SYNC_MODE`가 server가 아님)는 C23 `다음 분기 자료 반영 (데모)` 버튼이 같은 모양의 결과를 만든다(`ai.evaluate`).
 
 
-| 응답 `data` (`evaluation`)     | 설명                                                                         | 타입         |
-| ---------------------------- | -------------------------------------------------------------------------- | ---------- |
-| `target`                     | `{ label, date, company }` 평가 기준 분기 (예: 2Q26)                              | object     |
-| `hit[]`, `off[]`, `missed[]` | 맞은 질문(쟁점 링크) · 리포트에 없던 질문 · 놓친 쟁점                                          | object\[\] |
-| `checks[]`                   | 가정 대조 `{ tag, name, value, actual, diff, ok, cite, period }`. 차이 5% 이내면 유지 | object\[\] |
-| `precision`, `recall`        | 정밀도·재현율 (%)                                                                | number     |
+| `evaluation` 주요 필드                         | 설명                                                                         | 타입         |
+| ---------------------------------------- | -------------------------------------------------------------------------- | ---------- |
+| `target`                                 | `{ quarter, label, company, from, to, asOfDate }` 평가 분기와 기간 (예: 2Q26)      | object     |
+| `issueBasis`                             | `report` \| `self` \| `null`. `null`이면 질문 대조 없이 총평 · 가정과 실적만 보인다          | string \| null |
+| `summary`                                | 총평. 비면 화면이 판정 수로 만든다                                                       | string     |
+| `reports[]`                              | 읽은 리포트 `{ id, broker, publishedDate, title, url, … }`. 출처는 "증권사 · 발행일"로 보인다 | object\[\] |
+| `issues[]`, `matches[]`, `missed[]`      | 쟁점, 질문별 판정(`hit` · `off`), 놓친 쟁점과 이유(`no_evidence` · `not_asked`)        | object\[\] |
+| `checks[]`                               | 가정 대조 `{ tag, name, period, value, actual, diff, ok, cite, actualCite }`. 3개월 값, 차이 5% 이내면 유지 | object\[\] |
+| `precision`, `recall`                    | 정밀도·재현율 (%)                                                                | number \| null |
+| `meta.warnings`                          | 경고(실적 없음 등). 총평 아래 작게 보인다                                                  | string\[\] |
 
 
 
 | HTTP | 상황              | 화면           |
 | ---- | --------------- | ------------ |
-| 409  | 다음 분기 자료가 아직 없음 | C23 회색 대기 유지 |
+| 409  | 평가 기간 전(다음 분기 자료가 아직 없음) · 질문 결과 없음 | C23 대기 화면 유지, 서버 문구 표시 |
+| 403  | 보기 권한만 있음 | "편집 권한이 있어야 평가할 수 있습니다." |
 
 
 ### 7.6 `GET /api/v1/canvases/{id}/evidence`
@@ -904,6 +918,17 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 ### 7.7 `GET /api/v1/deliverables` (화면에서 쓰지 않음)
 
 양식 정의 `{ focus, tagNames, deliverables[] }`. 화면은 양식을 고르지 않고, 서버가 `assume` 합집합(7.4)과 개념 이름에 쓴다.
+
+### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
+
+캔버스 하단 중앙바(`.dockbar`)의 AI 프롬프트 아이콘(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리가 입력창(`CanvasPromptBar.vue`)으로 펼쳐진다. 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 입력창 하단에 상시 표시(`aria-describedby` 연결)하며, `Esc`(도크 전환 완료 후 열기 버튼으로 포커스 복귀) · 바깥 클릭(클릭 대상 포커스 유지) · 배치 완료 시 원래 하단 중앙바로 돌아간다.
+
+- **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
+- **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
+- **폴링 (`GET /api/v1/jobs/{jobId}`)**: 기존 `waitJob`과 같은 간격(2초, RUNNING 1분 초과 시 5초)으로 `SUCCEEDED`·`FAILED`까지 폴링하며 경과 시간과 진행 상태를 표시한다.
+- **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`), 뉴스 카드는 제외), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
+- **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 원본 표 기준으로 행·열 슬라이스를 검증한 뒤 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한다. 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)으로 보내고 `flush()` 저장 응답을 확인한 뒤 완료 안내를 표시한다(실패 시 `다시 저장` 제공). 연결 이유(`links[].memo`)는 선 메모(`set_link_memo`)로 저장하지 않고 배치 직후 결과 안내에만 표시한다(#528). 응답의 `asOfDate`는 완료 안내에 `"기준: YYYY-MM-DD"`로 표시한다.
+- **실패와 빈 결과 구분**: 작업 `FAILED`·권한/네트워크 오류는 `errorMessage`와 함께 오류 배너 + `다시 시도`로 안내하고, `SUCCEEDED`이지만 `plan.cards`가 비면 `warnings[0]`을 경고 배너로 표시해 구분한다(전체 문서 폴백 없음).
 
 ## 8. 오류 처리 (화면)
 

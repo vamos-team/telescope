@@ -72,6 +72,19 @@ it("합칠 때 읽는 동안 만든 세션은 앞에 남기고, 읽는 동안 �
   expect(merged[1].questions).toEqual(asked.questions);
 });
 
+it("합칠 때 읽는 동안 끝난 평가는 서버의 평가 전 결과로 덮지 않는다", () => {
+  const base = serverSession(detail(), ctx)!;
+  const ev = { target: { label: "2Q26" }, issueBasis: null, summary: "", reports: [], issues: [], matches: [], missed: [], checks: [],
+    precision: null, recall: null, warnings: [], evaluatedAt: "2026-10-01T00:00:00Z" };
+
+  expect(mergeSessions([base], [{ ...base, eval: ev }], new Set(["a55"]))[0].eval).toBe(ev);
+  expect(mergeSessions([{ ...base, eval: { ...ev, evaluatedAt: "2026-10-02T00:00:00Z" } }], [{ ...base, eval: ev }],
+    new Set(["a55"]))[0].eval?.evaluatedAt).toBe("2026-10-02T00:00:00Z");
+  expect(mergeSessions([{ ...base, eval: { ...ev, evaluatedAt: "2026-10-01T00:00:00Z" } }],
+    [{ ...base, eval: { ...ev, evaluatedAt: "2026-10-01T00:00:00.100Z" } }], new Set(["a55"]))[0].eval?.evaluatedAt)
+    .toBe("2026-10-01T00:00:00.100Z");
+});
+
 it("서버 검토 결과에 빠진 필드(인사이트 news 등)를 기본값으로 채워 화면이 멈추지 않게 한다", () => {
   const r = normalizeReview({
     overall: { verdict: "보통", text: "총평" },

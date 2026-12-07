@@ -33,6 +33,7 @@ app:
   docs:
     base-path: /api/v1/canvases
   internal-api-key: ${INTERNAL_API_KEY:}
+  # 사람 이름 조회와 회원 상태 확인(강퇴된 회원의 토큰을 막음, #516)에 쓰는 auth 서비스 주소(내부)
   auth-service:
     base-url: ${AUTH_SERVICE_BASE_URL:http://localhost:8081}
   jwt:

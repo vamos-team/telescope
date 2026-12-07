@@ -24,33 +24,34 @@ NAVER = {"items": [
      "link": "https://n.news.naver.com/1", "description": "KT가 임원을 줄였다", "pubDate": "Fri, 04 Dec 2026 16:20:14 +0900"},
     {"title": "KT 홍보 글", "originallink": "https://www.sktnewsroom.com/1", "link": "", "description": "",
      "pubDate": "Fri, 04 Dec 2026 10:00:00 +0900"}]}
-GOOGLE = ("<?xml version=\"1.0\"?><rss><channel>"
-          "<item><title>KT, 임원 25% 감축 - 조선일보</title><link>https://news.google.com/rss/articles/G1</link>"
-          "<pubDate>Fri, 04 Dec 2026 07:00:00 GMT</pubDate><source url=\"https://www.chosun.com\">조선일보</source></item>"
-          "<item><title>KT 옛 기사 - 전자신문</title><link>https://news.google.com/rss/articles/G2</link>"
-          "<pubDate>Tue, 02 Mar 2021 08:00:00 GMT</pubDate><source url=\"https://www.etnews.com\">전자신문</source></item>"
-          "<item><title>KT 옛 기사2 - 전자신문</title><link>https://news.google.com/rss/articles/G3</link>"
-          "<pubDate>Wed, 03 Mar 2021 08:00:00 GMT</pubDate><source url=\"https://www.etnews.com\">전자신문</source></item>"
-          "</channel></rss>").encode()
 LOOKUP = {"items": [{"title": "KT 옛 기사", "originallink": "https://www.etnews.com/2021", "pubDate": "Tue, 02 Mar 2021 17:00:00 +0900"}]}
 PAGE = ("<html><head><meta property=\"og:image\" content=\"https://img/1.jpg\">"
         "<meta property=\"article:published_time\" content=\"2026-12-04T16:00:00+09:00\"></head>"
         "<body><article><p>KT가 상무보와 임원을 25% 줄였다.</p></article></body></html>").encode()
-SEED = {"item_code": "030200", "item_name": "KT", "source": "전자신문", "pub_date": "Wed, 03 Mar 2021 08:00:00 GMT",
-        "title": "KT 옛 기사2 - 전자신문", "link": "https://news.google.com/rss/articles/S3"}
+def seed(title: str, link: str, pub: str, source: str = "전자신문") -> dict:
+    return {"item_code": "030200", "item_name": "KT", "source": source, "pub_date": pub, "title": f"{title} - {source}",
+            "link": f"https://news.google.com/rss/articles/{link}"}
+
+
+SEEDS = [seed("KT, 임원 25% 감축", "S1", "Fri, 04 Dec 2026 07:00:00 GMT", "조선일보"),
+         seed("KT 옛 기사", "S2", "Tue, 02 Mar 2021 08:00:00 GMT"),
+         seed("KT 옛 기사2", "S3", "Wed, 03 Mar 2021 08:00:00 GMT")]
+
+
+def put_seed(root: Path, rows: list[dict], name: str = "legacy.jsonl") -> Path:
+    (root / "news_seed").mkdir(exist_ok=True)
+    path = root / "news_seed" / name
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return path
 
 
 def raw_dir(root: Path) -> Path:
     put(root, "naver_news/00190321/a_q0_p01.json", NAVER,
         {"corp_code": "00190321", "query": "KT", "collected_at": "2026-12-04T08:00:00+00:00"})
-    put(root, "google_news/00190321/daily/x/20261201_20261204.xml", GOOGLE,
-        {"corp_code": "00190321", "query": "KT", "collected_at": "2026-12-04T08:00:00+00:00"})
-    g2 = [i for i in N.google_items(GOOGLE, {"corp_code": "00190321"}) if i["google_link"].endswith("G2")][0]
-    put(root, f"news_link/00190321/{N.link_key(g2)}.json", LOOKUP, {"corp_code": "00190321"})
+    s2 = [i for i in N.seed_items(put_seed(root, SEEDS), "news_seed/legacy.jsonl") if i["google_link"].endswith("S2")][0]
+    put(root, f"news_link/00190321/{N.link_key(s2)}.json", LOOKUP, {"corp_code": "00190321"})
     url = NAVER["items"][0]["originallink"]
     news_pages.fetch_page(url, root, allowed=lambda u: True, fetch=lambda u: (200, u, "text/html; charset=utf-8", PAGE))
-    (root / "news_seed").mkdir()
-    (root / "news_seed" / "legacy.jsonl").write_text(json.dumps(SEED, ensure_ascii=False) + "\n", encoding="utf-8")
     return root
 
 
@@ -73,7 +74,7 @@ class NewsLoadTest(unittest.TestCase):
             self.assertEqual(rows["KT 옛 기사2"][7], "2021-03-03")
             n = dict(con.execute("SELECT a.title, count(*) FROM news.article_source s JOIN news.article a USING (article_id)"
                                  " GROUP BY 1").fetchall())
-            self.assertEqual((n["KT, 임원 25% 감축"], n["KT 옛 기사2"]), (2, 2))
+            self.assertEqual((n["KT, 임원 25% 감축"], n["KT 옛 기사2"]), (2, 1))
             self.assertEqual(con.execute("SELECT DISTINCT corp_code FROM news.article_corp").fetchall(), [("00190321",)])
 
     def test_bad_saved_page_only_marks_that_article(self):
@@ -112,13 +113,10 @@ class NewsLoadTest(unittest.TestCase):
     def test_unresolved_copy_across_midnight_merges_and_keeps_alias(self):
         naver = {"items": [{"title": "KT 자정 기사", "originallink": "https://www.chosun.com/x/1/", "link": "",
                             "description": "", "pubDate": "Thu, 03 Dec 2026 23:50:00 +0900"}]}
-        google = ("<rss><channel><item><title>KT 자정 기사 - 조선일보</title><link>https://news.google.com/rss/articles/M</link>"
-                  "<pubDate>Thu, 03 Dec 2026 15:30:00 GMT</pubDate><source url=\"https://www.chosun.com\">조선일보</source>"
-                  "</item></channel></rss>").encode()
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             put(root, "naver_news/00190321/a.json", naver, {"corp_code": "00190321", "query": "KT"})
-            put(root, "google_news/00190321/daily/x/a.xml", google, {"corp_code": "00190321", "query": "KT"})
+            put_seed(root, [seed("KT 자정 기사", "M", "Thu, 03 Dec 2026 15:30:00 GMT", "조선일보")])
             con = duckdb.connect()
             news.load_into(con, root)
             aid = N.url_key("https://www.chosun.com/x/1/")

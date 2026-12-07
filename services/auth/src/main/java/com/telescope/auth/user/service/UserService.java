@@ -5,6 +5,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.auth.user.dto.MemberResponse;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.dto.UserSearchResponse;
+import com.telescope.auth.user.dto.UserStatusResponse;
 import com.telescope.auth.user.dto.UserSummary;
 import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserStatus;
@@ -14,6 +15,7 @@ import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -30,6 +32,7 @@ public class UserService {
     static final int SEARCH_LIMIT = 6;
 
     private final UserRepository userRepository;
+    private final Clock clock;
 
     /**
      * 본인 정보. 권한: 로그인한 본인.
@@ -41,6 +44,17 @@ public class UserService {
         return userRepository.findById(userId)
                 .map(UserResponse::from)
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHENTICATED));
+    }
+
+    /**
+     * 회원 상태(#516). 다른 서비스가 토큰을 받은 회원이 지금 쓸 수 있는지 볼 때 쓴다. 권한: 서버 안에서만(내부 API).
+     *
+     * @throws BusinessException 없는 회원이면 {@code C002}
+     */
+    @Transactional(readOnly = true)
+    public UserStatusResponse status(Long userId) {
+        User user = member(userId);
+        return new UserStatusResponse(user.getId(), user.getStatus().name(), user.getRemovedAt());
     }
 
     /**
@@ -120,7 +134,7 @@ public class UserService {
     @Transactional
     public MemberResponse remove(Long userId) {
         User user = member(userId);
-        change(user::remove);
+        change(() -> user.remove(clock.instant()));
         return MemberResponse.from(user);
     }
 

@@ -3,6 +3,8 @@ package com.telescope.common.auth;
 import com.telescope.common.CommonTestApplication;
 import org.springframework.test.context.ContextConfiguration;
 import com.telescope.common.config.ClockConfig;
+import com.telescope.common.exception.BusinessException;
+import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.response.ApiResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,6 +12,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +23,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -28,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * HTTP 인증·인가 규칙: 토큰 없음·형식 오류·위조 401 {@code A002}, 만료 401 {@code A003}, 역할 부족 403 {@code A004},
- * 공개 경로는 토큰이 만료돼 있어도 통과. 실제 경로 대신 테스트용 컨트롤러로 규칙만 본다.
+ * 강퇴된 회원 403 {@code A009}(#516), 공개 경로는 토큰이 만료돼 있어도 통과. 실제 경로 대신 테스트용 컨트롤러로 규칙만 본다.
  */
 @WebMvcTest(controllers = SecurityConfigTest.TestController.class)
 @ContextConfiguration(classes = CommonTestApplication.class)
@@ -39,6 +45,8 @@ class SecurityConfigTest {
     @Autowired MockMvc mvc;
     @Autowired JwtTokenProvider tokenProvider;
     @Autowired JwtProperties properties;
+    /** 회원 상태 검사(#516). 따로 정하지 않으면 아무것도 하지 않아 통과한다 */
+    @MockitoBean AccountStatusGuard accountStatusGuard;
 
     @RestController
     static class TestController {
@@ -101,6 +109,23 @@ class SecurityConfigTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").value(7))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void 토큰이_유효해도_강퇴된_회원이면_403_A009() throws Exception {
+        String token = tokenProvider.issue(99L, "USER").accessToken();
+        doThrow(new BusinessException(ErrorCode.ACCOUNT_REMOVED)).when(accountStatusGuard).check(eq(99L), any());
+
+        expectError(mvc.perform(get("/api/v1/test/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)), 403, "A009");
+    }
+
+    @Test
+    void 강퇴된_회원의_토큰이_붙어_와도_공개_경로는_통과한다() throws Exception {
+        String token = tokenProvider.issue(99L, "USER").accessToken();
+        doThrow(new BusinessException(ErrorCode.ACCOUNT_REMOVED)).when(accountStatusGuard).check(eq(99L), any());
+
+        mvc.perform(post("/api/v1/auth/login").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
     }
 
     @Test

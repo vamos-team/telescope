@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from collectors import dart_company, google_news, naver_news, news_live, news_pages, stock_price
+from collectors import dart_company, naver_news, news_live, news_pages, stock_price
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 CREDS = ("id", "key")
@@ -20,11 +20,10 @@ def naver_page(n, start=1, total=150):
     return json.dumps({"total": total, "start": start, "display": len(items), "items": items}, ensure_ascii=False).encode()
 
 
-def rss(n):
-    items = "".join(f"<item><title>KT 기사 {i} - 조선일보</title><link>https://news.google.com/rss/articles/A{i}</link>"
-                    f"<pubDate>Tue, 02 Mar 2021 08:00:00 GMT</pubDate><source url=\"https://www.chosun.com\">조선일보</source></item>"
-                    for i in range(n))
-    return f"<?xml version=\"1.0\"?><rss><channel>{items}</channel></rss>".encode()
+def seed(n):
+    return "".join(json.dumps({"item_code": "030200", "item_name": "KT", "source": "조선일보",
+                               "pub_date": "Fri, 04 Dec 2026 07:00:00 GMT", "title": f"KT 기사 {k} - 조선일보",
+                               "link": f"https://news.google.com/rss/articles/A{k}"}, ensure_ascii=False) + "\n" for k in range(n))
 
 
 class NaverTest(unittest.TestCase):
@@ -85,55 +84,6 @@ class NaverTest(unittest.TestCase):
             self.assertEqual(naver_news.collect_corp("00159023", Path("/nonexistent")), {"skipped": "no_credentials"})
 
 
-class GoogleTest(unittest.TestCase):
-    def test_full_window_splits_and_done_windows_are_skipped(self):
-        seen = []
-
-        def fetch(url):
-            q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["q"][0]
-            seen.append(q)
-            return rss(100 if "after:2021-01-01 before:2021-01-03" in q else 3)
-        sources = {"backfill_start": "2021-01-01", "corps": {"00190321": {"queries": ["KT"]}},
-                   "groups": {"daily": "종합일간"},
-                   "publishers": [{"name": "조선일보", "group": "daily", "domains": ["chosun.com"], "aliases": []}]}
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(google_news.parse, "sources", return_value=sources), \
-                mock.patch.object(google_news, "WINDOW_DAYS", 2):
-            stats = google_news.collect_corp("00190321", Path(d), today=date(2021, 1, 20), fetch=fetch, sleep=0, now=NOW)
-            self.assertEqual(stats["split"], 1)
-            self.assertIn("KT (site:chosun.com) after:2021-01-01 before:2021-01-02", seen)
-            self.assertIn("KT (site:chosun.com) after:2021-01-02 before:2021-01-03", seen)
-            seen.clear()
-            google_news.collect_corp("00190321", Path(d), today=date(2021, 1, 20), fetch=fetch, sleep=0, now=NOW)
-            self.assertTrue(all("2021-01-13" <= q.split("after:")[1][:10] for q in seen))
-
-    def test_invalid_response_is_not_saved(self):
-        sources = {"backfill_start": "2021-01-01", "corps": {"00190321": {"queries": ["KT"]}}, "groups": {"daily": "x"},
-                   "publishers": [{"name": "조선일보", "group": "daily", "domains": ["chosun.com"], "aliases": []}]}
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(google_news.parse, "sources", return_value=sources):
-            stats = google_news.collect_corp("00190321", Path(d), today=date(2021, 1, 20), fetch=lambda u: b"<html>",
-                                             sleep=0, now=NOW)
-            self.assertEqual((stats["invalid"], stats["saved"]), (1, 0))
-            self.assertEqual(list(Path(d).rglob("*.meta.json")), [])
-
-    def test_recent_window_keeps_each_fetch(self):
-        sources = {"backfill_start": "2021-01-01", "corps": {"00190321": {"queries": ["KT"]}}, "groups": {"daily": "x"},
-                   "publishers": [{"name": "조선일보", "group": "daily", "domains": ["chosun.com"], "aliases": []}]}
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(google_news.parse, "sources", return_value=sources):
-            for h in (1, 2):
-                google_news.collect_corp("00190321", Path(d), today=date(2021, 1, 20), fetch=lambda u: rss(1), sleep=0,
-                                         now=datetime(2021, 1, 20, h, tzinfo=timezone.utc))
-            self.assertEqual(len(list(Path(d).rglob("20210101_20210131_*.xml"))), 2)
-
-    def test_request_cap_leaves_rest(self):
-        sources = {"backfill_start": "2021-01-01", "corps": {"00190321": {"queries": ["KT"]}}, "groups": {"daily": "x"},
-                   "publishers": [{"name": "조선일보", "group": "daily", "domains": ["chosun.com"], "aliases": []}]}
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(google_news.parse, "sources", return_value=sources):
-            stats = google_news.collect_corp("00190321", Path(d), today=date(2021, 6, 30), max_requests=2,
-                                             fetch=lambda u: rss(1), sleep=0, now=NOW)
-            self.assertEqual(stats["requests"], 2)
-            self.assertGreater(stats["left"], 0)
-
-
 class PageTest(unittest.TestCase):
     def test_robots_disallow_is_recorded_once(self):
         with tempfile.TemporaryDirectory() as d:
@@ -176,13 +126,23 @@ class PageTest(unittest.TestCase):
 
     def test_unreadable_raw_is_skipped(self):
         with tempfile.TemporaryDirectory() as d:
-            f = Path(d, "google_news/00190321/daily/x/a.xml")
+            f = Path(d, "naver_news/00190321/a_q0_p01.json")
             f.parent.mkdir(parents=True)
-            f.write_bytes(b"<html>")
-            f.with_suffix(".meta.json").write_text(json.dumps({"corp_code": "00190321", "file": "google_news/00190321/daily/x/a.xml"}))
+            f.write_bytes(b"{broken")
+            f.with_suffix(".meta.json").write_text(json.dumps({"corp_code": "00190321", "file": "naver_news/00190321/a_q0_p01.json"}))
             bad = []
             self.assertEqual(news_pages.raw_items(Path(d), bad=bad), [])
             self.assertEqual(len(bad), 1)
+
+    def test_google_period_raw_is_not_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "google_news/00190321/daily/x/a.xml")
+            f.parent.mkdir(parents=True)
+            f.write_bytes(b"<rss><channel><item><title>KT - x</title></item></channel></rss>")
+            f.with_suffix(".meta.json").write_text(json.dumps({"corp_code": "00190321", "file": "google_news/00190321/daily/x/a.xml"}))
+            bad = []
+            self.assertEqual(news_pages.raw_items(Path(d), bad=bad), [])
+            self.assertEqual(bad, [])
 
     def test_redirect_target_is_checked(self):
         with mock.patch.object(news_pages, "_allowed", return_value=True):
@@ -195,23 +155,22 @@ class PageTest(unittest.TestCase):
             self.assertFalse(news_pages._fetchable("https://www.etnews.com/2", True))
             self.assertTrue(news_pages._fetchable("https://www.etnews.com/robots.txt", False))
 
-    def _google_raw(self, d):
-        f = Path(d, "google_news/00190321/daily/x/a.xml")
+    def _seed_raw(self, d):
+        f = Path(d, "news_seed/a.jsonl")
         f.parent.mkdir(parents=True)
-        f.write_bytes(rss(2))
-        f.with_suffix(".meta.json").write_text(json.dumps({"corp_code": "00190321", "file": "google_news/00190321/daily/x/a.xml"}))
+        f.write_text(seed(2), encoding="utf-8")
 
     def test_lookup_failure_is_counted_and_rest_continue(self):
         def fail(url, creds):
             raise urllib.error.URLError("down")
         with tempfile.TemporaryDirectory() as d:
-            self._google_raw(d)
+            self._seed_raw(d)
             stats = news_pages.resolve_links("00190321", Path(d), creds=CREDS, fetch=fail, sleep=0)
             self.assertEqual((stats["failed"], stats["saved"]), (2, 0))
 
     def test_broken_lookup_file_means_no_url(self):
         with tempfile.TemporaryDirectory() as d:
-            self._google_raw(d)
+            self._seed_raw(d)
             item = news_pages.raw_items(Path(d))[0]
             path = Path(d, "news_link", "00190321", f"{news_pages.parse.link_key(item)}.json")
             path.parent.mkdir(parents=True)
