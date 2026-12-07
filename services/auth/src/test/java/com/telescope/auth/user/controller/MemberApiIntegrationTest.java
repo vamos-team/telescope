@@ -5,13 +5,17 @@ import com.telescope.auth.user.entity.User;
 import com.telescope.auth.user.entity.UserRole;
 import com.telescope.auth.user.entity.UserStatus;
 import com.telescope.auth.user.repository.UserRepository;
+import com.telescope.common.test.MutableClock;
 import com.telescope.common.test.TestcontainersConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,6 +23,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,13 +40,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfig.class)
+@Import({TestcontainersConfig.class, MemberApiIntegrationTest.ClockOverride.class})
 @Transactional
 class MemberApiIntegrationTest {
+
+    /** 강퇴 전 토큰을 가려내는 시각 비교(#516)를 확인하려고 시각을 앞으로 돌린다 */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ClockOverride {
+        @Bean
+        @Primary
+        MutableClock testClock() {
+            return new MutableClock(LocalDateTime.of(2026, 11, 27, 9, 0));
+        }
+    }
 
     @Autowired MockMvc mvc;
     @Autowired UserRepository userRepository;
     @Autowired PasswordEncoder passwordEncoder;
+    @Autowired MutableClock clock;
 
     String adminToken;
     String userToken;
@@ -200,9 +217,28 @@ class MemberApiIntegrationTest {
                 .andExpect(jsonPath("$.error.code").value("A009"));
         mvc.perform(get("/api/v1/users").param("q", "회원").header(HttpHeaders.AUTHORIZATION, userToken))
                 .andExpect(jsonPath("$.error.code").value("A009"));
-        // 다시 승인하면 같은 토큰으로 다시 쓸 수 있다(토큰은 그대로 유효하다)
-        mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken));
-        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken)).andExpect(status().isOk());
+    }
+
+    /**
+     * 강퇴된 사번은 본인 확인 없이 다시 신청할 수 있으므로, 다시 승인돼도 강퇴 전에 받은 토큰은 살리지 않는다(#516 리뷰).
+     * 옛 토큰은 401 A002로 막히고, 승인 뒤 새로 로그인한 토큰만 쓸 수 있다.
+     */
+    @Test
+    void 다시_승인돼도_강퇴_전에_받은_토큰은_401_A002이고_새로_로그인해야_한다() throws Exception {
+        Long id = userRepository.findByEmployeeNo("MU001").orElseThrow().getId();
+        mvc.perform(post("/api/v1/users/{id}/remove", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk());
+        clock.advance(Duration.ofMinutes(1));  // 재신청 · 승인에는 시간이 걸린다
+        mvc.perform(post("/api/v1/users/{id}/approve", id).header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("A002"));
+        String fresh = login("MU001", "user-pw-1");
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, fresh)).andExpect(status().isOk());
+        // 강퇴되지 않은 관리자의 토큰은 그대로다
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, adminToken)).andExpect(status().isOk());
     }
 
     /** 승인된 회원은 거절하지 않고(강퇴로), 승인 대기 회원은 강퇴하지 않으며(거절로), 관리자는 본인 포함 강퇴할 수 없다. 409 A010. */

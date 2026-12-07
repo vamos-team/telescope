@@ -56,8 +56,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
         try {
             AuthenticatedUser user = tokenProvider.authenticate(token);
-            // 토큰이 유효해도 강퇴된 회원은 막는다(#516). 실패하면 A009(403)·A002(401)로 남는다
-            accountStatusGuard.check(user.id());
+            // 토큰이 유효해도 강퇴된 회원 · 강퇴 전 토큰은 막는다(#516). 실패하면 A009(403)·A002(401)로 남는다
+            accountStatusGuard.check(user.id(), user.issuedAt());
             SecurityContext context = SecurityContextHolder.createEmptyContext();
             context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                     user, null, List.of(new SimpleGrantedAuthority("ROLE_" + user.role()))));

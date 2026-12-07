@@ -15,6 +15,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 
@@ -74,6 +75,20 @@ class InternalApiTest {
                 .andExpect(jsonPath("$.error.code").value("C002"));
         mvc.perform(get("/internal/v1/users/{id}/status", user.getId()))
                 .andExpect(status().isUnauthorized());
+        userRepository.delete(user);
+    }
+
+    /** 강퇴된 회원은 강퇴 시각을 함께 돌려준다. 다른 서비스가 강퇴 전에 받은 토큰을 가려낼 때 쓴다(#516) */
+    @Test
+    void 강퇴된_회원의_상태는_강퇴_시각을_담는다() throws Exception {
+        User user = User.create("IS002", "hash", "강퇴확인", null, null, UserRole.USER);
+        user.remove(Instant.parse("2026-12-07T01:02:03.456Z"));
+        user = userRepository.save(user);
+
+        mvc.perform(get("/internal/v1/users/{id}/status", user.getId()).header(InternalApiKeyFilter.HEADER, KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REMOVED"))
+                .andExpect(jsonPath("$.data.removedAt").value("2026-12-07T01:02:03.456Z"));
         userRepository.delete(user);
     }
 }

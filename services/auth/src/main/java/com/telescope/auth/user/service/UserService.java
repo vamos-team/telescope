@@ -15,6 +15,7 @@ import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -31,6 +32,7 @@ public class UserService {
     static final int SEARCH_LIMIT = 6;
 
     private final UserRepository userRepository;
+    private final Clock clock;
 
     /**
      * 본인 정보. 권한: 로그인한 본인.
@@ -52,7 +54,7 @@ public class UserService {
     @Transactional(readOnly = true)
     public UserStatusResponse status(Long userId) {
         User user = member(userId);
-        return new UserStatusResponse(user.getId(), user.getStatus().name());
+        return new UserStatusResponse(user.getId(), user.getStatus().name(), user.getRemovedAt());
     }
 
     /**
@@ -132,7 +134,7 @@ public class UserService {
     @Transactional
     public MemberResponse remove(Long userId) {
         User user = member(userId);
-        change(user::remove);
+        change(() -> user.remove(clock.instant()));
         return MemberResponse.from(user);
     }
 

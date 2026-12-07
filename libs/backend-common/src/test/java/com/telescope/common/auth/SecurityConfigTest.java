@@ -23,6 +23,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -112,7 +114,7 @@ class SecurityConfigTest {
     @Test
     void 토큰이_유효해도_강퇴된_회원이면_403_A009() throws Exception {
         String token = tokenProvider.issue(99L, "USER").accessToken();
-        doThrow(new BusinessException(ErrorCode.ACCOUNT_REMOVED)).when(accountStatusGuard).check(99L);
+        doThrow(new BusinessException(ErrorCode.ACCOUNT_REMOVED)).when(accountStatusGuard).check(eq(99L), any());
 
         expectError(mvc.perform(get("/api/v1/test/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)), 403, "A009");
     }
@@ -120,7 +122,7 @@ class SecurityConfigTest {
     @Test
     void 강퇴된_회원의_토큰이_붙어_와도_공개_경로는_통과한다() throws Exception {
         String token = tokenProvider.issue(99L, "USER").accessToken();
-        doThrow(new BusinessException(ErrorCode.ACCOUNT_REMOVED)).when(accountStatusGuard).check(99L);
+        doThrow(new BusinessException(ErrorCode.ACCOUNT_REMOVED)).when(accountStatusGuard).check(eq(99L), any());
 
         mvc.perform(post("/api/v1/auth/login").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk());

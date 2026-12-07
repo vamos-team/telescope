@@ -16,13 +16,14 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * V18(가입 승인 상태, #228)이 이미 가입된 계정을 모두 승인됨으로 채우고, 이후 행은 상태를 꼭 넣게 하는지.
- * V25(거절·강퇴 상태, #515)가 새 상태를 받는지.
+ * V25(거절·강퇴 상태, #515)가 새 상태를 받는지, V26(강퇴 시각, #516)이 기존 회원을 비워 두는지.
  *
  * <p>V17이 {@code auth} 스키마 이름을 고정해 쓰므로 임시 스키마 대신 같은 컨테이너에 임시 데이터베이스를 만들어
  * V17까지 올리고, 계정을 넣은 뒤 V18을 적용해 본다. 끝나면 임시 데이터베이스를 지운다.
@@ -81,6 +82,21 @@ class UserApprovalMigrationTest {
         assertThatThrownBy(() -> db.update(
                 "insert into auth.users (employee_no, password_hash, name, role, status) values ('S-X', 'x', '새', 'USER', 'WAIT')"))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    /** V26(#516)이 강퇴 시각을 비워 둔 채 추가하고, 시간대를 담아 저장하는지. */
+    @Test
+    void 강퇴_시각은_기존_회원에게_비어_있고_시간대와_함께_저장된다() {
+        JdbcTemplate db = scratchDatabase();
+        migrate("25");
+        db.update("insert into auth.users (employee_no, password_hash, name, role, status) values ('R1', 'x', '강퇴', 'USER', 'REMOVED')");
+
+        migrate("26");
+
+        assertThat(db.queryForObject("select removed_at from auth.users where employee_no = 'R1'", Object.class)).isNull();
+        db.update("update auth.users set removed_at = '2026-12-07T10:00:00.5+09:00' where employee_no = 'R1'");
+        assertThat(db.queryForObject("select extract(epoch from removed_at) from auth.users where employee_no = 'R1'", Double.class))
+                .isEqualTo(Instant.parse("2026-12-07T01:00:00.5Z").toEpochMilli() / 1000.0);
     }
 
     /** 같은 컨테이너에 빈 임시 데이터베이스를 만들어 연결한다. 끝나면 {@link #dropDatabase()}가 지운다. */

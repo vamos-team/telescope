@@ -50,9 +50,9 @@ class HttpAccountStatusGuardTest {
         server.expect(once(), requestTo(URL)).andExpect(header(InternalApiKeyFilter.HEADER, "k"))
                 .andRespond(withSuccess(status("APPROVED"), MediaType.APPLICATION_JSON));
 
-        guard.check(7L);
+        guard.check(7L, null);
         now.set(now.get().plusSeconds(4));
-        guard.check(7L);
+        guard.check(7L, null);
 
         server.verify();
     }
@@ -62,7 +62,7 @@ class HttpAccountStatusGuardTest {
         server.expect(once(), requestTo(URL)).andRespond(withSuccess(status("APPROVED"), MediaType.APPLICATION_JSON));
         server.expect(once(), requestTo(URL)).andRespond(withSuccess(status("REMOVED"), MediaType.APPLICATION_JSON));
 
-        guard.check(7L);
+        guard.check(7L, null);
         now.set(now.get().plusSeconds(5));
 
         assertError(ErrorCode.ACCOUNT_REMOVED);
@@ -90,7 +90,7 @@ class HttpAccountStatusGuardTest {
         server.expect(once(), requestTo(URL)).andRespond(withSuccess(status("REMOVED"), MediaType.APPLICATION_JSON));
         server.expect(once(), requestTo(URL)).andRespond(withServerError());
 
-        assertThatCode(() -> guard.check(7L)).doesNotThrowAnyException();  // 받은 적 없음: 통과
+        assertThatCode(() -> guard.check(7L, null)).doesNotThrowAnyException();  // 받은 적 없음: 통과
         now.set(now.get().plusSeconds(5));
         assertError(ErrorCode.ACCOUNT_REMOVED);                            // 강퇴를 받음
         now.set(now.get().plusSeconds(5));
@@ -98,8 +98,27 @@ class HttpAccountStatusGuardTest {
         server.verify();
     }
 
+    @Test
+    void 다시_승인돼도_강퇴_전에_받은_토큰은_A002다() {
+        Instant removedAt = Instant.parse("2026-12-06T10:00:00.500Z");
+        server.expect(once(), requestTo(URL)).andRespond(withSuccess(
+                "{\"data\":{\"id\":7,\"status\":\"APPROVED\",\"removedAt\":\"2026-12-06T10:00:00.500Z\"},\"error\":null}",
+                MediaType.APPLICATION_JSON));
+
+        // 강퇴와 같은 초에 받은 토큰도 강퇴 전으로 본다(iat는 초 단위)
+        assertError(ErrorCode.UNAUTHENTICATED, removedAt.minusSeconds(60));
+        assertError(ErrorCode.UNAUTHENTICATED, Instant.parse("2026-12-06T10:00:00Z"));
+        assertThatCode(() -> guard.check(7L, Instant.parse("2026-12-06T10:00:01Z"))).doesNotThrowAnyException();
+        assertThatCode(() -> guard.check(7L, null)).doesNotThrowAnyException();  // 발급 시각을 모르면 보지 않는다
+        server.verify();
+    }
+
     private void assertError(ErrorCode code) {
-        assertThatThrownBy(() -> guard.check(7L)).isInstanceOf(BusinessException.class)
+        assertError(code, null);
+    }
+
+    private void assertError(ErrorCode code, Instant issuedAt) {
+        assertThatThrownBy(() -> guard.check(7L, issuedAt)).isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(code);
     }
 
