@@ -103,8 +103,13 @@ export function tocPreview(units: DocUnit[], limit = 4): { items: TocPreviewItem
   return { items, rest: Math.max(0, units.length - items.length) };
 }
 
-const TABLE_LINE_RE = /^\[원문\s*표\s+([^\]]+)\]\s*(.*)$/;
-const CHART_LINE_RE = /^\[차트\s*안\s*글자\]\s*(.*)$/;
+export interface ExtraUnitTable {
+  tableId: string;
+  xbrl: boolean;
+}
+
+const TABLE_LINE_RE = /^[-*•]?\s*\[(?:원문\s*)?표\s+([^\]]+)\]\s*(.*)$/;
+const CHART_LINE_RE = /^[-*•]?\s*\[차트\s*안\s*글자\]\s*(.*)$/;
 const HEADING_LINE_RE = /^#{1,4}\s+(.+)$/;
 
 /**
@@ -155,6 +160,24 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
   }
   flushPara();
   return blocks;
+}
+
+/**
+ * 단위 메타데이터(tableIds) 중 본문 블록에 아직 표시되지 않은 표 목록을 돌려준다.
+ * XBRL 공시 표뿐 아니라 IR·DART 원문 표도 표 ID 배지로 빠짐없이 보여 주기 위함이다.
+ */
+export function extraUnitTables(tableIds: string[] | null | undefined, blocks: ReportBlock[]): ExtraUnitTable[] {
+  if (!tableIds?.length) return [];
+  const inText = new Set(blocks.filter((b) => b.type === "table").map((b) => b.tableId));
+  const seen = new Set<string>();
+  const out: ExtraUnitTable[] = [];
+  for (const raw of tableIds) {
+    const tableId = raw.trim();
+    if (!tableId || inText.has(tableId) || seen.has(tableId)) continue;
+    seen.add(tableId);
+    out.push({ tableId, xbrl: isXbrlTableId(tableId) });
+  }
+  return out;
 }
 
 /**

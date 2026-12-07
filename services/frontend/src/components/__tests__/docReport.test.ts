@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDocToc, isXbrlTableId, parseDocCite, parseReportBlocks, splitUnitTitle, tocPreview, unitDisplayLabel } from "../docReport";
+import { buildDocToc, extraUnitTables, isXbrlTableId, parseDocCite, parseReportBlocks, splitUnitTitle, tocPreview, unitDisplayLabel } from "../docReport";
 
 describe("docReport 유틸", () => {
   it("DART '장 > 절' 제목을 분리하고 같은 장끼리 목차 그룹으로 묶는다", () => {
@@ -69,6 +69,32 @@ describe("docReport 유틸", () => {
     ]);
     expect(isXbrlTableId("20260318000532:D320000")).toBe(true);
     expect(isXbrlTableId("dart:20260318000532#t12")).toBe(false);
+  });
+
+  it("IR 형식의 원문 표 참조와 tableIds 메타데이터에서 표 ID가 빠지지 않는다", () => {
+    const raw = [
+      "1Q26 무선·AI 실적 요약",
+      "[원문 표 ir:0159023:2026Q1#t1] 연결 손익 요약",
+      "[원문 표 ir:0159023:2026Q1#t2]",
+      "- [표 ir:0159023:2026Q1#t3] 부문별 매출 구성",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "paragraph", text: "1Q26 무선·AI 실적 요약" },
+      { type: "table", tableId: "ir:0159023:2026Q1#t1", title: "연결 손익 요약", xbrl: false },
+      { type: "table", tableId: "ir:0159023:2026Q1#t2", title: "ir:0159023:2026Q1#t2", xbrl: false },
+      { type: "table", tableId: "ir:0159023:2026Q1#t3", title: "부문별 매출 구성", xbrl: false },
+    ]);
+
+    const extra = extraUnitTables(
+      ["ir:0159023:2026Q1#t1", "ir:0159023:2026Q1#t4", "20260318000532:D210000"],
+      blocks,
+    );
+    expect(extra).toEqual([
+      { tableId: "ir:0159023:2026Q1#t4", xbrl: false },
+      { tableId: "20260318000532:D210000", xbrl: true },
+    ]);
   });
 
   it("doc 근거 ID에서 문서 ID · 수치 번호 · 단위 ID를 해석한다", () => {

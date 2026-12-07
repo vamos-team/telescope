@@ -6,7 +6,7 @@ import { api, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
 import { FILING_SYNC_MODE } from "../../sync/config";
-import { parseReportBlocks, splitUnitTitle, tocPreview, unitDisplayLabel } from "../docReport";
+import { extraUnitTables, parseReportBlocks, splitUnitTitle, tocPreview, unitDisplayLabel } from "../docReport";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
@@ -64,6 +64,7 @@ const unitCountLabel = computed(() => {
 const currentUnit = computed(() => units.value[cur.value] ?? null);
 const currentSplit = computed(() => splitUnitTitle(unit.value?.title || currentUnit.value?.title || ""));
 const blocks = computed(() => (unit.value ? parseReportBlocks(unit.value.text) : []));
+const extraTables = computed(() => extraUnitTables(unit.value?.tableIds, blocks.value));
 
 function openSection(idx: number) {
   cur.value = idx;
@@ -179,10 +180,20 @@ async function openStatements() {
             </div>
             <div v-else-if="b.type === 'table'" class="rep-tbl">
               <span class="rep-tbl-tag">{{ b.xbrl ? "공시 표" : "원문 표" }}</span>
-              <span class="rep-tbl-title">{{ b.title }}</span>
+              <div class="rep-tbl-meta">
+                <span v-if="b.title && b.title !== b.tableId" class="rep-tbl-title" :title="b.title">{{ b.title }}</span>
+                <code class="rep-tbl-id">{{ b.tableId }}</code>
+              </div>
               <button v-if="b.xbrl" type="button" class="rep-tbl-btn" @click="cv.openSource(b.tableId)">열기</button>
             </div>
           </template>
+          <div v-if="extraTables.length" class="rep-rel-tables">
+            <span class="rep-rel-lab">포함된 표</span>
+            <template v-for="tbl in extraTables" :key="tbl.tableId">
+              <button v-if="tbl.xbrl" type="button" class="rep-tbl-btn" @click="cv.openSource(tbl.tableId)">공시 표 · {{ tbl.tableId }}</button>
+              <span v-else class="rep-tbl-chip"><span class="rep-tbl-tag">원문 표</span><code class="rep-tbl-id">{{ tbl.tableId }}</code></span>
+            </template>
+          </div>
         </div>
       </div>
     </template>
