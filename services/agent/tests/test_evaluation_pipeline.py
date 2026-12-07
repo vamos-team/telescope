@@ -232,3 +232,20 @@ def test_zero_actual_warns():
     r, *_ = run(rows=rows)
     assert all(c["tag"] != "rev" for c in r["checks"])
     assert any("실적이 0" in w for w in r["meta"]["warnings"])
+
+
+def test_diff_uses_won_precision_not_rounded_billions():
+    rows = [QuarterValue("revenue", "2025Q4", 106_000_000, "[a]"), QuarterValue("revenue", "2026Q2", 100_000_000, "[b]")]
+    r, *_ = run(rows=rows)
+    c = next(c for c in r["checks"] if c["tag"] == "rev")
+    assert c["diff"] == 6.0 and c["ok"] is False
+
+
+def test_reasons_use_only_linked_report_numbers():
+    draft = {**DRAFT,
+             "matches": [{"question": "q1", "issue": "i1", "reason": "목표가 7,777원을 언급했다."},
+                         {"question": "q2", "issue": "i3", "reason": "목표가 7,777원을 언급했다."}],
+             "missed": [{"issue": "i2", "kind": "no_evidence", "claims": [], "reason": "배당 7,777원이 근거다."}]}
+    r, *_ = run(llm_outputs=(draft,))
+    assert all(m["reason"] == "" for m in r["matches"])
+    assert r["missed"][0]["reason"] == ""

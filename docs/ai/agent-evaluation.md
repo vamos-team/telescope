@@ -350,6 +350,7 @@ agent의 등록 함수는 `JobType`에 `EVALUATION`이 생긴 뒤에 평가를 �
 | `EVALUATION_REPORT_PDF_MAX` | 8 | PDF 본문을 읽을 리포트 수 |
 | `EVALUATION_REPORT_TIMEOUT_SECONDS` | 20 | 목록·상세·PDF 요청마다 기다리는 시간 |
 | `PREDICTION_LLM_MODEL` 등 | | 질문 생성과 같은 LLM 설정을 쓴다 |
+| 프론트 `VITE_EVALUATION_SYNC` | 꺼짐 | `server`로 빌드해야 평가하기 버튼이 서버 평가를 부른다. research 평가 API(#289)와 `JobType.EVALUATION`이 배포된 뒤에 켠다 |
 
 ## 11. 테스트
 

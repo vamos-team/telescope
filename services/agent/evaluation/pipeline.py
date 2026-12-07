@@ -143,11 +143,11 @@ def build_checks(
         if actual is None:
             no_actual.append(str(a.get("name") or a.get("tag")))
             continue
-        value, act = bn(base.value), bn(actual.value)
-        if act == 0:
+        if actual.value == 0:
             zero_actual.append(str(a.get("name") or a.get("tag")))
             continue
-        diff = round((value - act) / abs(act) * 100, 1)
+        diff = round((base.value - actual.value) / abs(actual.value) * 100, 1)
+        value, act = bn(base.value), bn(actual.value)
         checks.append({"assumptionId": a["id"], "tag": a.get("tag"), "name": a.get("name") or a.get("tag"),
                        "period": period, "value": value, "actualPeriod": quarter, "actual": act, "unit": "십억원",
                        "diff": diff, "ok": abs(diff) <= CHECK_TOLERANCE,
@@ -196,7 +196,6 @@ def check_draft(
     """LLM 초안의 ID·숫자를 확인한다(agent-evaluation.md 4.3). 고쳐 쓰지 않고 빼거나 비운다."""
     dropped, blanked = 0, []
     every = set().union(*(numbers(t) for t in texts.values())) if texts else set()
-    claim_text = {c["id"]: c["text"] for c in claims}
 
     issues: list[dict[str, Any]] = []
     allowed_by_issue: dict[str, set] = {}
@@ -228,7 +227,7 @@ def check_draft(
         if m.issue is not None and issue is None:
             dropped += 1
         reason = m.reason
-        if unsupported(reason, allowed_by_issue.get(m.issue, every) if m.issue is not None else every):
+        if unsupported(reason, allowed_by_issue.get(m.issue, set())):
             blanked.append(f"matches[{i}].reason")
             reason = ""
         matches[m.question] = {"questionId": m.question, "issueId": issue, "reason": reason}
@@ -242,8 +241,7 @@ def check_draft(
         refs = [c for c in dict.fromkeys(m.claims) if c in claim_ids]
         kind = m.kind if m.kind == "no_evidence" or refs else "no_evidence"
         reason = m.reason
-        allowed = allowed_by_issue.get(m.issue, set()).union(*(numbers(claim_text[c]) for c in refs))
-        if unsupported(reason, allowed):
+        if unsupported(reason, allowed_by_issue.get(m.issue, set())):
             blanked.append(f"missed[{i}].reason")
             reason = ""
         missed.append({"issueId": rename[m.issue], "kind": kind, "claims": refs if kind == "not_asked" else [], "reason": reason})

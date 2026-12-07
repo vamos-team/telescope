@@ -106,7 +106,7 @@ export function mergeSessions(loaded: Session[], current: Session[], idsAtStart:
       ? { ...s, questions: now.questions, report: now.report, assume: now.assume, missingInputs: now.missingInputs }
       : s;
     // 읽는 동안 평가를 마쳤으면(서버 결과가 평가 전이거나 더 오래됨) 화면의 평가를 쓴다
-    return now?.eval?.evaluatedAt && (!s.eval?.evaluatedAt || s.eval.evaluatedAt < now.eval.evaluatedAt)
+    return now?.eval?.evaluatedAt && (!s.eval?.evaluatedAt || Date.parse(s.eval.evaluatedAt) < Date.parse(now.eval.evaluatedAt))
       ? { ...withQuestions, eval: now.eval }
       : withQuestions;
   });

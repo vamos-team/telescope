@@ -123,3 +123,8 @@ def test_list_items_rejects_batch_without_objects():
     with pytest.raises(ValueError):
         list_items(lambda url: {"items": ["a", 1], "hasNext": False}, CODE, WIN)
     assert list_items(lambda url: {"items": [], "hasNext": False}, CODE, WIN) == []
+
+
+def test_wrong_typed_fields_count_as_unreadable():
+    got, unreadable = in_window([{**item("1", "2026-08-07"), "writeDate": 20260807}, item("2", "2026-08-07")], CODE, WIN)
+    assert [r.nid for r in got] == ["2"] and unreadable == 1

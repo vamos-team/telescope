@@ -119,10 +119,13 @@ def in_window(items: list[dict[str, Any]], stock_code: str, window: Window,
     seen: dict[str, Report] = {}
     unreadable = 0
     for item in items:
-        code = str(item.get("itemCode") or "")
-        if code and code != stock_code:
-            continue
-        r = to_report(item, stock_code)
+        try:
+            code = str(item.get("itemCode") or "")
+            if code and code != stock_code:
+                continue
+            r = to_report(item, stock_code)
+        except (TypeError, ValueError, AttributeError):
+            r = None
         if r is None:
             unreadable += 1
             continue

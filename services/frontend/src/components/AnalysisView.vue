@@ -8,7 +8,7 @@ import { review as makeReview, questions as makeQuestions, assumptions as makeAs
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
-import { ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
+import { ANALYSIS_SYNC_MODE, EVALUATION_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_EVALUATION_NOTICE } from "../sync/config";
 import { evaluationErrorMessage, getAnalysis, predictionErrorMessage, startAnalysis, startEvaluation, startPrediction, waitJob } from "../sync/http";
 import { normalizeReview, quarterOfAsOf } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
@@ -55,6 +55,7 @@ const curId = ref<string | null>(cv.analyses[0]?.id ?? null);
 const canRetryFailed = computed(() => matchesFailedSession(lastFailedAction.value, curId.value));
 const visibleActionError = computed(() => {
   if (!actionError.value) return "";
+  if (evalErrorId.value && evalErrorId.value !== curId.value) return "";
   if (lastFailedAction.value && !canRetryFailed.value) return "";
   return actionError.value;
 });
@@ -75,7 +76,7 @@ const cur = computed<Session | null>(() => cv.analyses.find((s) => s.id === curI
 const rv = computed(() => doing.value ? live.value.review : cur.value?.review ?? null);
 const qs = computed(() => doing.value ? live.value.questions : cur.value?.questions ?? null);
 const ev = computed(() => normalizeEvaluation(cur.value?.eval));
-const evaluating = ref(false);
+const evaluating = ref(false), evalErrorId = ref<string | null>(null);
 // 평가 분기: 캔버스 분기의 다음 분기(agent-evaluation.md 2.2). 서버 평가는 결과의 target.label을 쓴다
 const nextLabel = computed(() => {
   if (ev.value?.target.label) return ev.value.target.label;
@@ -393,6 +394,7 @@ async function ask(resume?: QuestionsResume) {
 }
 // 서버 분석 모드: 목록은 캔버스를 다 연 뒤 store가 읽는다(cv.loadServerAnalyses, #220). 캔버스를 바꾸면 화면이 다시 만들어지고 다시 읽는다
 const serverList = ANALYSIS_SYNC_MODE === "server";
+const serverEval = EVALUATION_SYNC_MODE === "server";
 // 서버 목록을 아직 다 읽지 않음(캔버스 열기 중이거나 목록 요청 중). 이때 "아직 분석하지 않았습니다" 빈 화면이 잠깐 보이지 않게 한다
 // 캔버스 열기가 실패하면(cv.error) 다 열린 캔버스가 없어도 불러오는 중으로 두지 않는다
 const listLoading = computed(() => serverList && !cv.analyses.length && (cv.analysesLoading || (cv.openedCanvasId !== cv.canvasId && !cv.error)));
@@ -420,12 +422,12 @@ function applyNext() { if (cur.value?.questions) { cv.attachEval(cur.value.id, e
 // 서버 평가: 다음 분기 실적과 그 기간의 애널리스트 리포트로 이 세션의 질문·가정을 대조한다. 결과는 쌓이고 가장 최근 것을 보여 준다
 async function runEvaluation() {
   const s = cur.value;
-  if (!s?.questions || !s.serverId || evaluating.value || doing.value) return;
+  if (!serverEval || !s?.questions || !s.serverId || evaluating.value || doing.value) return;
   const sid = cv.sessionId;
   abortActive();
   const controller = activeController = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
-  evaluating.value = true; actionError.value = ""; lastFailedAction.value = null;
+  evaluating.value = true; actionError.value = ""; evalErrorId.value = null; lastFailedAction.value = null;
   try {
     const { jobId } = await startEvaluation(s.serverId, controller.signal);
     const job = await waitJob(jobId, controller.signal);
@@ -436,7 +438,7 @@ async function runEvaluation() {
     if (!mounted || sid !== cv.sessionId) return;
     cv.attachEval(s.id, result);
   } catch (e) {
-    if (mounted) actionError.value = evaluationErrorMessage(e);
+    if (mounted) { actionError.value = evaluationErrorMessage(e); evalErrorId.value = s.id; }
   } finally {
     clearTimeout(timer);
     if (activeController === controller) activeController = null;
@@ -675,7 +677,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
             <div v-if="!ev || evaluating" class="ewait">
               <b>{{ evaluating ? "다음 분기 자료를 읽고 평가하는 중이에요" : "다음 분기 자료를 기다리는 중이에요" }}</b>
               <p>{{ nextLabel }} 실적과 그 기간에 나온 애널리스트 리포트로 이 세션의 질문 {{ cur.questions.length }}개와 가정 {{ cur.assume.length }}개를 대조해요. 기준 시점 이후 자료는 평가에만 써요.</p>
-              <button v-if="serverList && cur.serverId" class="btn fill" :disabled="evaluating || !!doing" @click="runEvaluation">{{ evaluating ? "평가 중…" : "평가하기" }}</button>
+              <p v-if="serverEval && cur.serverId" class="ai-notice" role="note">{{ EXTERNAL_AI_EVALUATION_NOTICE }}</p>
+              <button v-if="serverEval && cur.serverId" class="btn fill" :disabled="evaluating || !!doing" @click="runEvaluation">{{ evaluating ? "평가 중…" : "평가하기" }}</button>
               <button v-else class="btn fill" @click="applyNext">다음 분기 자료 반영 (데모)</button>
             </div>
             <template v-else>
@@ -704,7 +707,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                   <td class="n">{{ c.diff > 0 ? "+" : "" }}{{ c.diff.toFixed(1) }}%</td><td :class="c.ok ? 'v-hit' : 'v-miss'">{{ c.ok ? "유지" : "재검토" }}</td></tr></tbody></table></div>
               <p v-else-if="!cur.assume.length" class="none">캔버스에 {{ ev.target.company || A.focus }} 기준 분기 공시값이 근거로 인용되지 않아 가정을 대조하지 않았어요. 손익계산서 표 카드를 캔버스에 두고 검토 근거로 연결하면 대조해요.</p>
               <p v-else class="none">{{ nextLabel }} 실적을 아직 찾지 못해 가정을 대조하지 않았어요.</p>
-              <button v-if="serverList && cur.serverId" class="btn" :disabled="evaluating || !!doing" @click="runEvaluation">다시 평가하기</button>
+              <p v-if="serverEval && cur.serverId" class="ai-notice" role="note">{{ EXTERNAL_AI_EVALUATION_NOTICE }}</p>
+              <button v-if="serverEval && cur.serverId" class="btn" :disabled="evaluating || !!doing" @click="runEvaluation">다시 평가하기</button>
             </template>
           </article>
         </div>
