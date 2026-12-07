@@ -1,0 +1,95 @@
+// 분석 화면 로딩 중 진행 안내 문구 및 경과 시간 포맷(#495)
+export type AnalysisLoadingMode = "review" | "questions";
+export type AnalysisJobState = "QUEUED" | "RUNNING" | null;
+
+/**
+ * 실제 서버 작업 상태(QUEUED/RUNNING)와 경과 시간(초)을 바탕으로 진행 안내 문구를 돌려준다.
+ * 백엔드가 세부 파이프라인 단계를 내려주지 않으므로, 실제 완료된 것처럼 오해하지 않게 부드러운 안내 문구를 쓴다.
+ */
+export function analysisLoadingMessage(
+  mode: AnalysisLoadingMode,
+  jobStatus: AnalysisJobState,
+  elapsedSec: number,
+): string {
+  if (jobStatus === "QUEUED") {
+    return mode === "questions"
+      ? "질문 생성 요청을 순서대로 준비하는 중…"
+      : "분석 요청을 순서대로 준비하는 중…";
+  }
+  if (mode === "questions") {
+    if (elapsedSec < 12) return "근거가 충분한 주장을 모으는 중…";
+    if (elapsedSec < 35) return "애널리스트 관점의 핵심 쟁점을 정리하는 중…";
+    return "예상 질문과 리포트를 마무리하는 중… (잠시만 기다려 주세요)";
+  }
+  if (elapsedSec < 12) return "캔버스의 카드 · 연결 · 메모를 정리하는 중…";
+  if (elapsedSec < 35) return "공시 · 문서 근거를 대조하고 판정하는 중…";
+  return "AI 인사이트와 보완 근거를 정리하는 중… (잠시만 기다려 주세요)";
+}
+
+/** 경과 시간(초)을 "12초" 또는 "1분 5초" 형식으로 바꾼다. */
+export function formatElapsed(elapsedSec: number): string {
+  const sec = Math.max(0, Math.floor(elapsedSec));
+  if (sec < 60) return `${sec}초`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${min}분 ${rem}초`;
+}
+
+export interface ReviewResume {
+  jobId: number;
+  analysisId: number;
+  jobDone: boolean;
+  /** 첫 POST /analyses 시점의 캔버스 스냅샷 메타데이터(재개 시 현재 캔버스 서명으로 덮어쓰지 않게) */
+  sig: string;
+  cards: number;
+  quarter: string;
+  base?: string;
+}
+
+export interface QuestionsResume {
+  jobId: number;
+  jobDone: boolean;
+}
+
+export type FailedAnalysisAction =
+  | { kind: "review"; mode: "new" | "update"; userInput: string; sessionId: string | null; resume?: ReviewResume }
+  | { kind: "questions"; sessionId: string; resume?: QuestionsResume };
+
+/** 실패한 작업이 현재 보고 있는 세션에 해당하는지 확인한다(다른 세션으로 바꾼 뒤 오작동 방지). */
+export function matchesFailedSession(failed: FailedAnalysisAction | null, currentSessionId: string | null): boolean {
+  if (!failed) return false;
+  if (failed.kind === "questions") return failed.sessionId === currentSessionId;
+  if (failed.mode === "update") return failed.sessionId !== null && failed.sessionId === currentSessionId;
+  return true;
+}
+
+/** 재시도 버튼이 실제로 실행 가능한지(클릭 시 무반응 방지)와 차단 안내 문구를 계산한다. */
+export function retryAvailability(
+  failed: FailedAnalysisAction | null,
+  ctx: {
+    currentSessionId: string | null;
+    doing: boolean;
+    hasCards: boolean;
+    hasQuestions: boolean;
+    stale: boolean;
+    canAsk: boolean;
+    canQuestion: boolean;
+  },
+): { enabled: boolean; reason: string } {
+  if (!failed || ctx.doing || !matchesFailedSession(failed, ctx.currentSessionId)) {
+    return { enabled: false, reason: "" };
+  }
+  if (failed.kind === "review") {
+    return { enabled: !!failed.resume || ctx.hasCards, reason: "" };
+  }
+  if (ctx.hasQuestions || !ctx.canAsk || !ctx.canQuestion) {
+    return { enabled: false, reason: "" };
+  }
+  if (!failed.resume && ctx.stale) {
+    return {
+      enabled: false,
+      reason: "캔버스가 변경되어 바로 다시 질문할 수 없어요. 먼저 업데이트하거나 새로 분석한 뒤 질문해 주세요.",
+    };
+  }
+  return { enabled: true, reason: "" };
+}
