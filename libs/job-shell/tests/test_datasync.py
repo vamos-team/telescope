@@ -306,9 +306,39 @@ def test_document_failures_keep_financial_version_and_return_safe_warnings(tmp_p
     assert "SecretError" not in str(result)
 
 
+def test_news_and_market_failures_are_warnings_and_keep_the_financial_version(tmp_path):
+    """뉴스·시세 판 적재가 예외로 끝나면 적재기는 error만 남긴다. 재무 판은 올리고 경고로 보여 준다(#506)."""
+    f = Fakes(tmp_path)
+    keys = []
+
+    def load(*args):
+        return {**f.load(*args), "news": {"error": "HTTPError"}, "market": {"price_rows": 10}}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+                                     upload=lambda path, key: keys.append(key))(CTX, PAYLOAD)
+
+    assert keys == ["duckdb/finance-7.duckdb"]
+    assert result["failedSteps"] == ["news"]
+    assert "HTTPError" not in str(result)
+
+
+def test_news_and_market_in_failed_steps_are_accepted(tmp_path):
+    """적재기가 failedSteps에 news·market을 직접 넣어도(#484) 계약 위반이 아니다."""
+    f = Fakes(tmp_path)
+
+    def load(*args):
+        return {**f.load(*args), "failedSteps": ["market", "news"], "market": {"error": "ValueError"}}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["failedSteps"] == ["news", "market"]
+
+
 @pytest.mark.parametrize("warnings", [
     {"failedSteps": "documents"},
     {"failedSteps": ["/secret/path"]},
+    {"failedSteps": ["weather"]},
+    {"news": "error"},
     {"rawOnly": -1},
     {"parsePending": True},
     {"parsePending": 1.5},
