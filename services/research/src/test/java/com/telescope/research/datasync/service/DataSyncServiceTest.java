@@ -315,6 +315,33 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 뉴스와_시세가_실패해도_재무_판을_켜고_경고로_남긴다() {
+        service.start(admin);
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", "duckdb/finance-8.duckdb", "failedSteps", List.of("news", "market")), null);
+
+        service.pollUnfinished();
+
+        DataSyncRunResponse shown = service.recentRuns().getFirst();
+        assertThat(shown.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(shown.active()).isTrue();  // 뉴스·시세는 판 유지 조건(S20)에 들지 않는다
+        assertThat(shown.warnings().failedSteps()).containsExactly("news", "market");
+        assertThat(shown.warnings().versionKept()).isFalse();
+    }
+
+    @Test
+    void 모르는_단계는_계약_위반이라_판을_켜지_않는다() {
+        DataSyncRun run = service.start(admin).run();
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", "duckdb/finance-9.duckdb", "failedSteps", List.of("weather")), null);
+
+        service.pollUnfinished();
+
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+        assertThat(service.activeVersion()).isEmpty();
+    }
+
+    @Test
     void 경고_필드가_없는_기존_작업_결과도_활성화할_수_있다() {
         DataSyncRun run = service.start(admin).run();
         assertThat(service.recentRuns().getFirst().warnings()).isNull();

@@ -37,6 +37,8 @@ public enum ErrorCode {
     DOCUMENT_UPLOAD_REJECTED(HttpStatus.BAD_REQUEST, "D001", "올릴 수 없는 파일입니다."),
     FILING_TABLE_GONE(HttpStatus.GONE, "F001", "정정공시로 대체된 표입니다."),
     FINANCIAL_DATA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "F002", "재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    // 분석 당시 차트(#482). 분석에 판이 없거나 그 판 파일이 지워져 다시 시도해도 열 수 없다(일시 장애 F002와 구분)
+    ANALYSIS_FINANCIAL_DATA_GONE(HttpStatus.GONE, "F003", "분석 당시 재무 자료를 볼 수 없습니다."),
     // 질문 생성(#219). 근거가 충분한 주장만 넘기므로 하나도 없으면 시작하지 않는다(전체 결과로 되돌리지 않음, A10)
     PREDICTION_NO_SUPPORTED_CLAIM(HttpStatus.CONFLICT, "P001", "근거가 충분한 주장이 없습니다."),
     PREDICTION_ANALYSIS_NOT_DONE(HttpStatus.CONFLICT, "P002", "검토가 아직 끝나지 않았습니다."),

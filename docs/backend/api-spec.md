@@ -21,10 +21,10 @@
 | 필드 이름 | camelCase | [현재] |
 | 인증 | 로그인으로 받은 토큰을 `Authorization: Bearer {accessToken}`으로 보낸다. 로그인·회원가입(`POST /api/v1/auth/login`, `/signup`), `GET /actuator/health`, 실시간 연결 주소(`GET /api/v1/ws`, 토큰은 STOMP `CONNECT`에서 검사) 외 모든 API에 필요. 없거나 틀리면 `401` | [현재] #34, #133 |
 | 시각 | ISO 8601, 시간대 표기 없음, 한국 시간(배포 파드 `TZ=Asia/Seoul`): `"2026-11-25T09:30:00"`. 날짜만은 `"2026-11-25"` | [현재] |
-| 금액 단위 | 원본 표는 공시 단위 그대로. 비교·근거 값의 십억원 변환은 코드가 한다(LLM에 맡기지 않음, `AGENTS.md` 4번) | [제안] |
-| 기준 시점·허용 자료 | 초안·질문·평가처럼 예측에 쓰는 요청은 `asOfDate`가 필수다. backend가 허용 자료를 정해 ai·mcp-server에 넘기고, 필터 결과가 비어도 전체 자료로 넘어가지 않는다 | [제안] |
-| 결과 보존 | 초안·질문·평가 결과는 고치지 않고 새로 쌓는다 | [제안] |
-| 실시간 | 캔버스의 다른 사람 변경·커서·접속자는 WebSocket(STOMP) `/api/v1/ws`로 받는다. 편집 저장은 HTTP로 한다 (5.5, 5.6, 선정 이유는 11장) | [제안] |
+| 금액 단위 | 원본 표는 공시 단위 그대로. 비교·근거 값의 십억원 변환은 코드가 한다(LLM에 맡기지 않음, `AGENTS.md` 4번) | [현재] |
+| 기준 시점·허용 자료 | 분석·질문 생성의 기준 시점은 서버가 캔버스 분기로 계산한다. backend가 허용 자료를 정해 agent에 넘기고, 필터 결과가 비어도 전체 자료로 넘어가지 않는다 | [현재] |
+| 결과 보존 | 검토(분석)·질문 생성 결과는 고치지 않고 새로 쌓는다. 평가는 아직 없고(#289) 만들 때 같은 규칙을 따른다 | [현재] (평가는 [예정]) |
+| 실시간 | 캔버스의 다른 사람 변경·커서·접속자는 WebSocket(STOMP) `/api/v1/ws`로 받는다. 편집 저장은 HTTP로 한다 (5.5, 5.6, 선정 이유는 11장) | [현재] |
 
 ### 1.2 응답 형식 (`ApiResponse`) [현재]
 
@@ -87,16 +87,18 @@
 | `A010` | 409 | 지금 회원 상태에서는 할 수 없습니다. | 승인 대기가 아닌 회원 거절, 승인된 일반 회원이 아닌 회원(관리자·본인 포함) 강퇴 (3.6, #515) | [현재] |
 | `K001` | 403 | 이 캔버스를 볼 권한이 없습니다. | 권한 없는 캔버스(공유가 풀림 포함) | [제안] |
 | `K002` | 403 | 이 캔버스를 수정할 권한이 없습니다. | 보기 권한으로 쓰기, 소유자 전용 기능을 다른 사람이 호출 | [제안] |
-| `K003` | 409 | 다른 사람이 먼저 글을 고쳤습니다. | 프롬프트 글의 기준 버전이 현재 버전과 다름 (5.3) | [제안] |
+| `K001` | 403 | 이 캔버스를 볼 권한이 없습니다. | 권한 없는 캔버스(공유가 풀림 포함) | [현재] |
+| `K002` | 403 | 이 캔버스를 수정할 권한이 없습니다. | 보기 권한으로 쓰기, 소유자 전용 기능을 다른 사람이 호출 | [현재] |
+| `K003` | 409 | 다른 사람이 먼저 글을 고쳤습니다. | 프롬프트 글의 기준 버전이 현재 버전과 다름 (5.3) | [현재] |
 | `K004` | 403 | 다른 사람이 단 메모는 고치거나 지울 수 없습니다. | 남이 단 메모 카드·카드 메모·선 메모를 고치거나 지움 (5.3, #170) | [현재] |
 | `P001` | 409 | 근거가 충분한 주장이 없습니다. | 질문 생성 시작. 판정이 충분이고 남은 근거가 1개 이상인 주장이 없음. 전체 결과로 되돌리지 않음 (7.6) | [현재] |
 | `P002` | 409 | 검토가 아직 끝나지 않았습니다. | 질문 생성 시작. 바탕 분석이 `SUCCEEDED`가 아니거나 결과가 없음 (7.6) | [현재] |
 | `D001` | 400 | 올릴 수 없는 파일입니다. | 문서 업로드 거절. `data.reason`이 `FORMAT_MISMATCH`(형식·빈 파일) 또는 `COMPANY_MISMATCH`(대상 회사 아님) (7.3) | [현재] |
 | `F001` | 410 | 정정공시로 대체된 표입니다. | `TABLE_GONE`. `data`에 `tableId`·`supersededBy`(없으면 `null`)를 담음 (6.1) | [현재] |
 | `F002` | 503 | 재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요. | 활성 판 없음, 조회 미설정·시간 초과·파일 없음·응답 계약 오류 (6.1) | [현재] |
-| `S001` | 503 | 조회 서비스를 일시적으로 쓸 수 없습니다. | mcp-server·ai 호출 실패, 타임아웃 | [제안] |
+| `F003` | 410 | 분석 당시 재무 자료를 볼 수 없습니다. | 분석 당시 차트(`analysisId`)에서 분석에 판이 없거나 그 판 파일이 없음. 다시 시도해도 같다 (`filing.md` 분석 당시 차트, #482) | [현재] |
 
-- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `F` 공시·재무 조회, `P` 질문 생성(예측), `S` 외부 서비스.
+- 코드 형식: 영역 접두사 한 글자 + 번호 세 자리. `C` 공통, `J` 작업, `A` 인증, `K` 캔버스, `D` 문서, `F` 공시·재무 조회, `P` 질문 생성(예측).
 - 화면이 같은 코드 안에서 이유를 더 나눠야 하면 코드는 늘리지 않고 실패 응답의 `data`에 이유를 담는다(예: `K003`의 현재 글, `D001`의 `reason`).
 
 ## 3. 인증·사용자 [현재] (#34, 회원가입·관리자 시드 #133, 로그인 실패 잠금 #164, 가입 승인 #228)
@@ -219,7 +221,7 @@
 - 거절 · 강퇴 계정은 사람 찾기(3.1)에 나오지 않는다. 강퇴 전에 받은 토큰의 즉시 차단은 #516에서 다룬다.
 - 삭제 · 역할 변경은 범위 밖이다(필요해지면 이슈).
 
-## 4. 캔버스 권한 [제안] (#82)
+## 4. 캔버스 권한 [현재] (#82)
 
 캔버스마다 **소유자**(만든 사람) 한 명이 있고, 소유자가 다른 사용자를 **편집** 또는 **보기**로 초대한다. 부서는 권한에 쓰지 않는다.
 일반 액세스(회사 전체 공개)는 두지 않는다. 캔버스는 소유자와 직접 초대받은 사람만 볼 수 있다.
@@ -228,8 +230,8 @@
 |---|---|---|---|---|
 | 캔버스 열기, 활동 로그, 비교·근거·메모 조회, 공유 명단 보기 | ○ | ○ | ○ | `K001` |
 | 카드·연결 조작 (`events`) | ○ | ○ | `K002` | `K001` |
-| 초안·질문 생성, 평가 | ○ | ○ | `K002` | `K001` |
-| 초안·질문·평가 결과 보기 (다른 사람이 만든 것 포함) | ○ | ○ | ○ | `K001` |
+| 검토(분석)·질문 생성 시작. 평가([예정], #289)도 같은 규칙 | ○ | ○ | `K002` | `K001` |
+| 검토·질문 생성 결과 보기 (다른 사람이 만든 것 포함). 평가 결과([예정])도 같은 규칙 | ○ | ○ | ○ | `K001` |
 | 실시간 구독, 커서 공유 | ○ | ○ | ○ | `K001` |
 | 이름 변경 | ○ | ○ | `K002` | `K001` |
 | 삭제 | ○ | `K002` | `K002` | `K001` |
@@ -285,7 +287,7 @@
 - `quarter`는 `"YYYY년 N분기"` 형식이다(캔버스 생성 때 검사). 기준 시점(분기 말일)은 research가 계산한다.
 - `warnings`는 열기 응답과 같다(원본 카드가 사라진 비교·시각화 카드). 분석을 진행할지는 research가 정한다.
 
-## 5. 캔버스 실시간 동시 편집 [제안] (#82, #83, #84)
+## 5. 캔버스 실시간 동시 편집 [현재] (#82, #83, #84)
 
 여러 사람이 같은 캔버스를 동시에 고쳐도 변경이 사라지지 않고, 다른 사람의 변경과 커서가 바로 보이게 하는 규칙이다.
 실시간 동시 편집과 커서 공유는 MVP에 포함한다(결정). backend와 화면의 서버 연동 계층에 함께 적용한다.
@@ -410,7 +412,7 @@
 ### 5.6 커서 공유와 접속자
 
 - 커서는 **저장하지 않는다**. 이벤트 로그·`seq`·활동 로그에 남기지 않는다. 놓쳐도 다음 위치가 곧 오므로 다시 보내지 않는다.
-- 화면은 캔버스 좌표로 보낸다(화면 확대·이동과 무관하게 같은 위치를 가리키도록). 많아야 초당 20번(50ms 간격)만 보낸다. 서버도 사람별로 초당 20번을 넘는 메시지는 버린다.
+- 화면은 캔버스 좌표로 보낸다(화면 확대·이동과 무관하게 같은 위치를 가리키도록). 많아야 초당 20번(50ms 간격)만 보낸다. 서버도 연결(STOMP 세션)·캔버스마다 50ms보다 짧은 간격으로 온 메시지는 버린다(`CanvasRealtimeRegistry`). 사람 단위가 아니라 한 사람이 창을 여러 개 열면 창마다 초당 20번까지 받는다.
 
 ```json
 { "x": 512.5, "y": 230.0 }
@@ -421,43 +423,73 @@
 - 접속자: 구독하면 `{ "type": "join", "user": {…} }`, 연결이 끊기거나 구독을 풀면 `{ "type": "leave", "user": {…} }`를 보낸다. 지금 접속자 목록은 `/app/canvases/{id}/presence`를 구독하면 한 번 받는다(`{ "users": [{ "id": 1, "name": "이재무", "dept": "네트워크센터" }] }`). 이름·부서는 구독할 때 한 번 읽은 값이다(`canvas.md` 8장 N2).
 - 한 사람이 창을 여러 개 열어도 접속자 목록에는 한 번만 나온다.
 
-## 6. 구현 담당
+## 6. 전체 API와 담당 서비스 [현재]
 
 화면은 backend만 부른다. backend가 인증·캔버스 권한·기준 시점을 확인한 뒤 필요한 곳을 대신 부른다.
 DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
-| 표시 | 뜻 |
-|---|---|
-| BE | backend가 PostgreSQL로 직접 처리 |
-| MCP | backend → `mcp-server/http` 동기 호출 (DuckDB·ChromaDB 조회) |
-| Retrieval | research → retrieval 내부 HTTP 조회 (`infra/retrieval`) |
-| AI동기 | backend → ai/server 동기 API (빠른 계산) |
-| AI작업 | backend → ai/server 작업(202 + 폴링) |
+아래 표의 API는 로그인·회원가입 말고는 모두 로그인이 필요하다. 실시간 연결 주소(`GET /api/v1/ws`)는 토큰 없이 열고 STOMP `CONNECT`에서 토큰을 검사한다. 이 밖에 로그인 없이 열리는 곳은 `GET /actuator/health`와 Swagger 화면(1장 "Swagger")이다. 필드는 "설명" 칸의 문서를 따른다(화면 명세는 `docs/frontend/api-spec.md`).
 
-| API (프론트 명세) | 담당 |
-|---|---|
-| 로그인, 내 정보, 사용자 검색 | BE |
-| 캔버스 목록·생성·이름 변경·삭제, 열기 | BE |
-| 공유 명단 조회·변경 | BE |
-| 이벤트, 활동 로그 | BE |
-| 다른 사람 변경 받기, 커서·접속자 (WebSocket) | BE |
-| 카드 태그 | AI동기 |
-| 공시 검색, 공시 표 조회 | Retrieval (6.1) |
-| 주석 번호로 표 찾기 | Retrieval (`POST /internal/v1/filings/notes`, 6.1) |
-| 3사 비교 AI 분석 (`insights`) | AI동기 (MVP 밖, 만들 곳·담당 미정 #323) |
-| 자료 검색 대시보드 (`dashboard`) | Retrieval (재무 수치·기존 Q4 파생값 조회). 비율·합계·증감·표시 단위 환산은 화면 코드로 계산. 공통 계산은 후속 분리 |
-| 문서 검색·추천, 문서 단건 | MCP |
-| 사내 자료 업로드 | AI작업 (자료 준비) |
-| 표 비교 | 화면 계산, 서버 API 없음 (`docs/frontend/canvas-cards.md` D34) |
-| 결과물 양식 (`deliverables`) | BE (10장) |
-| 프롬프트 추출, 근거 목록 | AI동기 |
-| 초안 생성, 질문 생성 | AI작업 |
-| 평가 | 10장 미정 |
-| 작업 상태 | BE |
-| 재무 데이터 적재 실행·이력 (관리자) | BE → AI작업 (7.4) |
+**auth 서비스**
 
-- `mcp-server/http`의 담당 범위와 조회 함수 규약, ai/server 동기 API 규약은 ai 담당자와 확정한다(10장).
-- 공시·문서 같은 공용 자료는 로그인 사용자 모두 조회한다. 캔버스 맥락의 조회(추천, 비교 등)는 캔버스 권한을 먼저 확인한다.
+| API | 하는 일 | 설명 |
+|---|---|---|
+| `POST /api/v1/auth/signup` | 회원가입 | 3.3 |
+| `POST /api/v1/auth/login` | 로그인 | 3.2 |
+| `GET /api/v1/users/me` | 내 정보 | 3.1 |
+| `GET /api/v1/users` | 사용자 검색(초대할 때) | 3.2 |
+| `GET /api/v1/users/members` | 회원 목록(관리자) | 3.6 |
+| `POST /api/v1/users/{id}/approve` | 가입 승인(관리자) | 3.6 |
+
+**canvas 서비스** (권한은 4장)
+
+| API | 하는 일 | 설명 |
+|---|---|---|
+| `GET /api/v1/canvases` | 내 캔버스 목록 | 화면 명세 3.1 |
+| `POST /api/v1/canvases` | 만들기 | 화면 명세 3.2 |
+| `GET /api/v1/canvases/{id}` | 열기 | 5.4 |
+| `PATCH /api/v1/canvases/{id}` | 이름 변경 | 화면 명세 3.3 |
+| `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
+| `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
+| `GET /api/v1/canvases/{id}/activities` | 활동 로그 | 화면 명세 3.7 |
+| `GET /api/v1/canvases/{id}/shares` | 공유 명단 | 4장 |
+| `PUT /api/v1/canvases/{id}/shares` | 공유 명단 변경 | 4장 |
+| `GET /api/v1/ws` | 실시간 연결(WebSocket) | 5.5, 5.6 |
+
+**research 서비스**
+
+| API | 하는 일 | 설명 |
+|---|---|---|
+| `GET /api/v1/filings/search` | 공시 표 검색 | 6.1 |
+| `GET /api/v1/filings/tables/{tableId}` | 공시 표 하나 | 6.1 |
+| `GET /api/v1/filings/tables` | 주석 번호로 주석 표 찾기 | 6.1 |
+| `GET /api/v1/filings/document-tables/{tableId}` | 원문 표 하나 | [filing.md](filing.md) |
+| `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
+| `POST /api/v1/dashboard/charts` | 회사 재무 차트(ChartSpec v1) | 6.1, [filing.md](filing.md) |
+| `GET /api/v1/documents` | 공시·IR 목록과 검색 | 7.3 |
+| `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
+| `GET /api/v1/documents/{id}/units` | 원문 목록 | [filing.md](filing.md) |
+| `GET /api/v1/documents/{id}/units/{unitId}` | 원문 본문 | [filing.md](filing.md) |
+| `POST /api/v1/documents/uploads` | 파일 올리기 | 7.3 |
+| `GET /api/v1/analyses` | 분석 목록 | 7.5 |
+| `POST /api/v1/analyses` | 분석 시작 | 7.5 |
+| `GET /api/v1/analyses/{id}` | 분석 결과 | 7.5 |
+| `POST /api/v1/analyses/{id}/questions` | 질문 생성 시작 | 7.6 |
+| `GET /api/v1/jobs/{id}` | 작업 상태 | 7.2 |
+| `POST /api/v1/data-sync-runs` | 데이터 적재 시작(관리자) | 7.4 |
+| `GET /api/v1/data-sync-runs` | 데이터 적재 이력(관리자) | 7.4 |
+
+**서비스끼리 부르는 내부 API** (화면은 부르지 않는다)
+
+| API | 부르는 곳 → 받는 곳 | 설명 |
+|---|---|---|
+| `GET /internal/v1/users/summaries` | canvas → auth | 사용자 이름·부서 |
+| `GET /internal/v1/canvases/{canvasId}/access` | research → canvas | 4.1 |
+| `GET /internal/v1/canvases/{canvasId}/snapshot` | research → canvas | 4.1 |
+| `/internal/v1/filings/*`, `/financials/*`, `/documents/*`, `/viz/chart` | research → retrieval | 6.1, [filing.md](filing.md) |
+| `/internal/v1/jobs/*` | research → agent, ingestion-worker | [ai-contract.md](ai-contract.md) 2.4 |
+
+공시·문서 같은 공용 자료는 로그인한 사용자 모두 조회한다. 사용자가 올린 문서와 분석 결과는 그 캔버스의 권한을 먼저 확인한다.
 
 ### 6.1 공시·재무 조회 [현재] (#266)
 
@@ -469,6 +501,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
+| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
 
 - 회사 생략 시 SKT·KT·LGU+ 3사를 명시해 전달한다(#305). SK브로드밴드는 `companies=SK브로드밴드` 또는 `00243988`로 요청한다. `LGU+`의 `+`는 URL에서 `%2B`로 인코딩한다.
 - 필터 목록의 앞뒤 공백·중복은 정리한다. 빈 항목·역전된 기간은 `400 C001`이다. 회사·지표의 유효성은 retrieval이 확인하며 `INVALID_QUERY`를 `400 C001`로 변환한다. 지표·기간 생략 시 retrieval 기본 범위를 쓴다.
@@ -579,7 +612,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 진행은 `GET /api/v1/jobs/{jobId}`로도 본다. 예약 실행은 서버가 매일 정해진 시각(배포 설정 `DATASYNC_CRON`)에 시작한다.
 
 - `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0, notReadyDocuments: [], versionKept: false }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 단, 공시·IR이 모두 실패하면 지금 판을 유지하고 `SUCCEEDED`에 `dataVersionId: null`, `versionKept: true`다(#339). 관리자는 이 필드로 문서 적재 경고를 구분한다.
-- `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글) 중 실패한 단계다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
+- `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글), `news`(뉴스), `market`(시세·기업개황) 중 실패한 단계다(`news`·`market`은 #506). 뉴스·시세가 실패해도 재무 판은 켠다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
 - `notReadyDocuments`(#288)는 저장 확인에 실패하는 등 준비되지 않아 판에 넣지 않은 공용 문서 `[{ documentKey, docVersion, docType, reason }]`다. `reason`은 적재기의 사유 코드(`stored_count_mismatch`, `load_failed:ValueError` 등)이고, 모양이 다르면 `unknown`이다. 적재 전에 실패한 문서는 `docVersion`이 `null`이다. 이 필드가 생기기 전의 실행은 빈 목록이다.
 - `rawOnly`는 원문 그대로 남긴 항목 수, `parsePending`은 재처리 대기 수다. 아직 끝나지 않았거나 경고 수집 전의 기존 실행이면 `warnings: null`이다. 새 코드가 필드 없는 이전 작업 결과를 받으면 빈 경고로 저장한다.
 
@@ -688,51 +721,43 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 | 규약 | 코드 |
 |---|---|
-| 1.2 응답 형식 | `global.response.ApiResponse`, `ErrorResponse` |
-| 1.3 목록 | `global.response.PageResponse` |
-| 2 에러 코드 | `global.exception.ErrorCode`, `GlobalExceptionHandler` (`S`는 아직 없음) |
-| 3 인증·사용자 | `user.controller.AuthController`·`UserController`·`MemberController`, `user.service.AuthService`·`UserService`·`AdminSeeder`·`LoginAttemptService`, `global.auth.SecurityConfig`·`JwtAuthenticationFilter`·`JwtTokenProvider` |
-| 4·5 캔버스 | `canvas.controller.CanvasController`, `canvas.service.CanvasService` |
-| 5.5·5.6 실시간 | `global.config.WebSocketConfig`, `global.auth.StompAuthChannelInterceptor`, `canvas.controller.CanvasStompInterceptor`·`CanvasOutboundInterceptor`·`CanvasRealtimeController` |
-| 6 MCP | 없음 (`mcp-server/http`, backend 호출 클라이언트) |
-| 7.2 작업 상태 | `job.controller.JobController`, `job.dto.JobResponse` |
-| 7.3 사용자 문서 업로드 | `document.controller.DocumentController`, `document.service.DocumentService` |
-| 7.4 재무 데이터 적재 | `datasync.controller.DataSyncController`, `datasync.service.DataSyncService`·`DataSyncScheduler` |
-| 7.5 분석(검토) | `analysis.controller.AnalysisController`, `analysis.service.AnalysisService`·`AnalysisResultHandler`·`EvidenceScope` |
-| 7.6 질문 생성 | `prediction.controller.PredictionController`, `prediction.service.PredictionService`·`PredictionResultHandler`·`PredictionQueryService` |
+| 1.2 응답 형식, 1.3 목록 | `libs/backend-common`의 `response` |
+| 2 에러 코드 | `libs/backend-common`의 `exception.ErrorCode`, `GlobalExceptionHandler` |
+| 3 인증·사용자 | `services/auth`의 `user`, `libs/backend-common`의 `auth` |
+| 4·5 캔버스와 실시간 | `services/canvas`의 `canvas`, `global.config.WebSocketConfig` |
+| 6.1 공시·재무 조회 | `services/research`의 `filing`, `dashboard`, `infra.retrieval` |
+| 7.2 작업 상태 | `services/research`의 `job` |
+| 7.3 문서 | `services/research`의 `document` |
+| 7.4 데이터 적재 | `services/research`의 `datasync` |
+| 7.5 분석, 7.6 질문 생성 | `services/research`의 `analysis`, `prediction` |
 
-## 9. 프론트 명세에 반영할 것
+## 9. 프론트 명세와 다른 것
 
-이 문서의 규약 중 `docs/frontend/api-spec.md`와 다른 부분이다. 프론트 담당자와 맞춘 뒤 프론트 명세를 고친다.
+2026-12-07에 코드와 `docs/frontend/api-spec.md`를 비교했다(develop `12a32fe` 이후). 문서 응답의 `documentKey`(#399)는 양쪽에 있어 차이에서 뺐다. 화면이 지금 부르는 API는 모두 backend에 있다. 회사 재무 차트(`POST /dashboard/charts`, 화면 명세 4.5)는 #456에서 양쪽 명세를 함께 맞춰 차이가 없다.
 
-| 항목 | 프론트 명세 (현재) | 이 문서 |
+**backend에 있는데 프론트 명세와 다른 것**
+
+| API | 프론트 명세 | backend |
 |---|---|---|
-| 공유 설정 변경 권한 | 소유자 · 편집 권한 | 소유자만 (4장) |
-| 일반 액세스 `company` | 있음 | 없음 (4장) |
-| 사용자 ID | 사번 문자열 | 숫자 `id` + `employeeNo` (3.1) |
-| 캔버스 열기 일부 복원 실패 | 409 | 200 + `warnings` (5.4) |
-| 동시 편집 필드 | 없음 | `requestId`, `baseVersion`, `textVersion`·`memoVersion`, 응답 `textVersions`, UUID 카드 ID, `create_compare`의 `view` (5장). 메모 규약(#123)은 화면 PR #122가 기준이며 backend가 맞췄다 |
-| 에러 코드 | HTTP 상태만 | 2장 코드 |
-| 다른 사람 변경 받기 | `events?after={seq}` 폴링 여부 미정 | WebSocket(STOMP) 구독 (5.5). backend 담당이 직접 추가 |
-| 커서 공유·접속자 | 없음 | 5.6. backend 담당이 직접 추가 |
-| 결과물 조회 범위 | 요청한 사람 기준 | 캔버스 권한자 모두 (4장) |
-| 회원가입 · 승인 (#228) | 가입하면 토큰을 받아 바로 로그인 | 가입 응답에 토큰 없음(승인 대기), 승인 전 로그인은 `403` `A007`, 관리자 회원 관리 API (3.3·3.6). 프론트 이슈 #229 · #230 |
-| 문서 업로드 (5.3) | `file` 여러 개, 다른 필드 없음, 오류는 400만 | 파일 하나, `canvasId`·`company`(사용자 선택)·`publishedDate` 추가, 거절은 `400 D001` + `data.reason`(`FORMAT_MISMATCH`/`COMPANY_MISMATCH`), 401·403·404·413 추가 (7.3). 허용 형식은 화면이 backend 목록에 맞춘다 |
-| 분석 (7장) | `/canvases/{id}/analyses`, 화면이 기준 시점을 보냄, 검토 → 질문이 한 작업, 본인 결과만 | `/api/v1/analyses`, 기준 시점은 서버 계산, 질문은 따로 시작, 캔버스 권한자 모두, 시작은 편집 이상 (7.5, `analysis.md` 3장). 프론트 이슈 #220 · #251 |
+| `GET /filings/tables` (주석 번호로 찾기) | 아직 없음. 결과가 없으면 `data: null` | 있음(#418). 연결·별도(`basis`)가 필수이고, 결과는 목록이며 없으면 빈 목록 |
+| `GET /documents/{id}/units`, `/units/{unitId}` | "backend 추가 예정"으로 정의됨(5.1). 목록 항목 `{ unitId, page, title, preview }`(`preview`는 앞 120자) | 있음(#436). 목록 항목은 `{ unitId, title, page }`로 **`preview`가 없다**. 본문 `{ unitId, title, page, text, tableIds }`는 같다 |
+| `GET /filings/document-tables/{tableId}` | 없음 | 있음(#436) |
+| 정정된 표의 응답 | 정해야 할 것으로 남아 있음 | `410 F001` |
+
+**프론트 명세에만 있고 backend에 없는 것**
+
+| API | 상태 |
+|---|---|
+| `POST /analyses/{id}/evaluations` (예측 평가) | 만들 예정(#289) |
+| `GET /insights` (3사 비교 AI 분석) | MVP 밖(#323) |
+| `GET /canvases/{id}/card-tags`, `GET /canvases/{id}/evidence` | 만들기로 한 이슈가 없음 |
+| `GET /deliverables` | 화면에서 쓰지 않음 |
 
 ## 10. 정해야 할 것
 
 | 항목 | 관련 | 제안 | 결정할 곳 |
 |---|---|---|---|
-| 화면 STOMP 클라이언트 라이브러리와 버전 | 5.5 | `@stomp/stompjs`. 버전은 후보와 근거를 보여 주고 확인받아 고정 | #84 |
-| canvas를 여러 파드로 늘릴 때 메시지 공유 | 5.5, 11장 | **결정**: 파드 간 중계에 Kafka 사용. 현재는 파드 1개·메모리 브로커이며, 다중 파드 전달은 후속 구현 | #201, #213, #226 |
-| 루트 `AGENTS.md` 1번(결과물 권한)·MVP 기능 갱신, 기획서 F-08 등급 | 4장, 5장 | 결과물은 캔버스 권한자 모두, 실시간 동시 편집·커서 공유는 MVP(must) | #79, 기획 |
-| 캔버스 삭제 방식 | 4장 | 삭제 표시, 결과물 유지 | #82 |
-| 초안을 job `ANALYSIS`, 질문을 job `PREDICTION`으로 쓸지 | 7.1 | 그대로 쓰고 대상 ID를 시작 응답에 담음 | 작업별 이슈 |
 | 평가의 동기·비동기 | 6 | 계산이 가벼우면 동기 | ai 담당 |
-| 결과물 양식의 출처 | 6 | 설정 파일을 backend가 읽어 돌려줌. 양식은 기획서 열린 질문 2 | ai·기획 |
-| `mcp-server/http` 담당 범위, 조회 함수 규약 | 6 | `mcp-server/http`는 backend, 조회 함수는 ai | 팀, ai 담당 |
-| ai/server 동기 API 규약 | 6 | `ai-contract.md`에 동기 조회 절 추가 | ai 담당 |
 | 업로드 허용 형식, 업로드 문서 정책 | 6, 7.3 | 허용 형식은 파서 지원 형식으로 임시 제한(#111). 보관·삭제·만료는 미정 | `AGENTS.md` 7장 |
 | 액세스 토큰 만료 시간 | 3.2 | **결정**: 1시간(설정으로 조정) | #34 |
 | 리프레시 토큰 | 3.2 | **결정**: MVP 제외(만료되면 다시 로그인) | #34 |
@@ -808,11 +833,11 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 ### 11.5 결과와 주의할 점
 
 - backend 의존성: `spring-boot-starter-websocket` (Boot BOM 관리, 버전 표기 없음).
-- 화면 의존성: STOMP 클라이언트(`@stomp/stompjs` 제안). 버전은 후보와 근거를 보여 주고 확인받아 고정한다(10장).
-- 메시지 브로커: 지금은 canvas 서버 안 메모리 브로커(simple broker). 배포 매니페스트 [`infra/k8s/canvas.yaml`](../../infra/k8s/canvas.yaml)은 `replicas: 1`이며, `infra/k8s/`에 HPA(HorizontalPodAutoscaler)가 없어 접속자 수에 따른 자동 확장은 구성돼 있지 않다. 파드 수 변경은 인프라 담당자가 `replicas`를 수정해 배포하는 수동 작업이다.
+- 화면 의존성: STOMP 클라이언트(`@stomp/stompjs` 7.5.0).
+- 메시지 브로커: 지금은 canvas 서버 안 메모리 브로커(simple broker). 배포 매니페스트 [`infra/k8s/canvas.yaml`](../../infra/k8s/canvas.yaml)은 `replicas: 2`이며, canvas용 HPA(HorizontalPodAutoscaler)가 없어 접속자 수에 따른 자동 확장은 구성돼 있지 않다(`infra/k8s/`의 HPA는 retrieval용 `retrieval-hpa.yaml`뿐이다). 파드 수 변경은 인프라 담당자가 `replicas`를 수정해 배포하는 수동 작업이다.
 - **다중 파드 전달은 Kafka로 중계한다 (결정: #226).** #201의 Kafka 인프라를 사용하고 #213의 공통 연동 기반 위에 구현한다. Kafka는 canvas 파드 사이 메시지를 중계하고, 화면과의 WebSocket·STOMP 규약(5.5, 5.6)은 유지한다. 선택 이유와 후속 범위는 [`canvas.md` 11장](canvas.md#11-다중-파드-실시간-전달은-kafka로-중계-226)에 기록한다.
 - **파드 간 중계를 구현했다 (#294).** canvas에 `KAFKA_BOOTSTRAP_SERVERS`가 있으면 변경·커서·접속자·권한 회수를 다른 파드의 구독자에게도 전달하고, 처음 받는 접속자 목록은 모든 파드를 합친다. 주소가 없으면 예전처럼 파드 하나로 동작한다. 화면과의 주소·메시지 규약(5.5, 5.6)은 바뀌지 않는다. 설계는 `canvas.md` 11.1, 배포에 필요한 토픽·환경변수·`replicas`는 11.2. 자동 확장과 확장 기준은 #295.
-- **`replicas: 1`이어도 롤링 배포 중에는 두 파드가 함께 실행될 수 있다.** `canvas.yaml`에 `strategy`가 없어 Kubernetes 기본 `RollingUpdate`와 `maxSurge: 25%`가 적용된다(파드 1개에서는 추가 1개로 올림, [공식 문서](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy)). 새 파드가 준비되어 연결을 받기 시작한 뒤 기존 파드와 그 WebSocket 연결이 종료될 때까지 구독자가 두 파드에 나뉠 수 있다. 중계가 켜져 있으면 이 구간에도 두 파드의 구독자가 서로의 변경·커서·접속자·권한 회수를 받는다. 중계가 꺼진 배포(주소 없음)에서는 전달되지 않을 수 있다.
+- **롤링 배포 중에는 예전 파드와 새 파드가 함께 실행된다.** `canvas.yaml`은 `strategy`를 `RollingUpdate`, `maxSurge: 0`, `maxUnavailable: 1`로 둔다. 그래서 파드를 더 띄우지 않고 2개 중 1개씩 내리고 새로 올린다. 배포하는 동안 예전 파드 1개와 새 파드 1개가 함께 돌고, 구독자가 두 파드(서로 다른 코드 버전)에 나뉜다. 중계가 켜져 있으면 이 구간에도 두 파드의 구독자가 서로의 변경·커서·접속자·권한 회수를 받는다. 중계가 꺼진 배포(주소 없음)에서는 전달되지 않을 수 있다. 또 한 번에 1개씩 내려가므로 배포 중에는 파드 1개가 모든 연결을 잠시 받는다.
 - 배포(롤링 업데이트)·재시작 때 연결이 끊긴다. 화면이 다시 연결하고 캔버스를 다시 조회하므로 상태는 잃지 않는다. 커서·접속자는 다시 연결되면 새로 채워진다.
 - Ingress 설정(infra)은 바꾸지 않는다. 하트비트(10초)가 nginx 기본 타임아웃(60초)보다 짧기 때문이다. 하트비트를 늘리려면 Ingress 타임아웃도 같이 늘려야 한다.
 
@@ -820,6 +845,6 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 | 시점 | 확인할 것 |
 |---|---|
-| canvas 파드를 2개 이상으로 늘리기 전 | Kafka 중계 구현·검증, 파드별 구독자에게 변경·커서 전달, 접속자 상태 동기화와 권한 회수 반영 |
+| canvas 파드를 3개 이상으로 늘리기 전 | 확장 기준과 배포 환경 부하 테스트 결과(`canvas.md` 15장, #295) |
 | 커서 메시지 때문에 서버 부하가 눈에 띌 때 | 보내기 간격(50ms)을 늘리거나 서버에서 묶어 보내기 |
 | 글자 단위 공동 편집을 넣을 때 | 글 버전 충돌(409) 방식 대신 OT·CRDT 같은 병합 방식 검토 |

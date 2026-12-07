@@ -6,10 +6,11 @@ from datetime import date
 
 import pytest
 from job_shell.jobs.models import JobType
-from job_shell.jobs.pipeline import JobContext, PipelineError
+from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
 from job_shell.jobs.results import check_result
 
 from analysis import make_analysis_pipeline
+from analysis.nodes.expand import NO_EMBED_WARNING, NO_PUBLIC_DOC_WARNING
 from analysis.sources import Chunk, DocFigure, DocInfo, Sources, TableCell
 
 AS_OF = date(2026, 6, 30)
@@ -64,7 +65,7 @@ RETRY_QUERY = "SKT AI 데이터센터 가동 개시 일정"
 
 class FakeSources:
     def __init__(self):
-        self.searches: list[tuple[str, list[str]]] = []
+        self.searches: list[tuple[str, str | None, list[str] | None]] = []
 
     def tables(self, ctx, data_version, card):
         return CELLS
@@ -72,14 +73,17 @@ class FakeSources:
     def doc_card(self, ctx, doc, card):
         return DOCS.get(doc["document_id"])
 
-    def search(self, ctx, query, allowed):
-        self.searches.append((query, allowed))
+    def search(self, ctx, query, company, versions):
+        self.searches.append((query, company, versions))
         chunks = [
             # 기준 시점 이후 발행 · 허용 문서 밖: 버린다
             Chunk(document_version_id="60", title="AI DC 가동", source="뉴스", company="SKT", text="미래 기사",
                   published_date=date(2026, 7, 1)),
             Chunk(document_version_id="99", title="허용 밖", source="뉴스", company="SKT", text="허용 밖 문서",
                   published_date=date(2026, 5, 1)),
+            # 허용 문서지만 공용 문서(keys)가 아닌 올린 자료: 검색 근거로 쓰지 않는다
+            Chunk(document_version_id="52", title="올린 자료", source="사내 자료", company="SKT", text="올린 자료 조각",
+                  published_date=date(2026, 2, 10)),
         ]
         if query == RETRY_QUERY:
             chunks.append(Chunk(document_version_id="60", title="SKT, AI DC 하반기 가동", source="뉴스", company="SKT",
@@ -93,7 +97,8 @@ class FakeSources:
 
 def step_of(messages) -> str:
     head = messages[0]["content"]
-    for step, mark in (("extract", "# 단계: 메모 분류"), ("judge", "# 단계: 판정"), ("write", "# 단계: 총평")):
+    for step, mark in (("extract", "# 단계: 메모 분류"), ("judge", "# 단계: 판정"), ("write", "# 단계: 총평"),
+                       ("estimate", "# 단계: 분해추정")):
         if mark in head:
             return step
     raise AssertionError("알 수 없는 단계")
@@ -102,9 +107,9 @@ def step_of(messages) -> str:
 class FakeLLM:
     """단계별 응답 함수를 받는다. 받은 입력을 calls에 남긴다."""
 
-    def __init__(self, extract=None, judge=None, write=None):
+    def __init__(self, extract=None, judge=None, write=None, estimate=None):
         self.handlers = {"extract": extract or default_extract, "judge": judge or default_judge,
-                         "write": write or default_write}
+                         "write": write or default_write, "estimate": estimate or default_estimate}
         self.calls: list[tuple[str, dict]] = []
 
     def __call__(self, messages, schema):
@@ -124,6 +129,10 @@ def default_extract(data, _):
     claims += [{"id": f"doc:{d['cardId']}", "text": d["sentence"], "tags": d["tags"], "company": d["company"]}
                for d in data["docCards"]]
     return {"memos": memos, "claims": claims}
+
+
+def default_estimate(data, _):
+    return {"possible": False, "why": "추정할 하위 요소가 없습니다."}
 
 
 def default_judge(data, _):
@@ -152,8 +161,13 @@ def default_write(data, _):
     }
 
 
-def ctx(allowed=("41", "52", "60")) -> JobContext:
-    return JobContext(job_id="j1", as_of_date=AS_OF, allowed_document_version_ids=frozenset(allowed))
+# 허용 공용 문서(검색 대상)의 내용 버전. 41·52는 올린 자료라 없다
+KEYS = {"60": "news:b@1"}
+
+
+def ctx(allowed=("41", "52", "60"), keys=KEYS, embed="m@c") -> JobContext:
+    return JobContext(job_id="j1", as_of_date=AS_OF, allowed_document_version_ids=frozenset(allowed),
+                      data_version=DataVersionScope(3, "data/v3.duckdb", embed), allowed_document_keys=keys)
 
 
 def run(llm=None, sources=None, payload=None, context=None, **kw):
@@ -233,7 +247,7 @@ def test_retry_finds_new_evidence():
     c = claim(result, "m1.0")
     assert c["verdict"] == "보통"
     assert c["evidence"][0]["cite"] == "[doc:60]"
-    queries = [q for q, _ in sources.searches]
+    queries = [q for q, *_ in sources.searches]
     assert queries.count(RETRY_QUERY) == 1
 
 
@@ -383,6 +397,14 @@ def test_change_uses_unrounded_values():
     ([("[T#r1c0]", True), ("[doc:1]", False)], "충분"),
     # ok 공시 근거가 없으면 출처가 여럿이어도 보통
     ([("[T#r1c0]", False), ("[doc:1]", True)], "보통"),
+    # 공시 표 셀 + IR 조각: 출처 두 종류라 충분
+    ([("[T#r1c0]", True), ("[doc:1]", True)], "충분"),
+    # 대시보드 공시 숫자 + IR 조각: 출처 두 종류라 충분(#454 + #450)
+    ([("[dash:v2:perf_combo:SKT:y:consolidated:bil#%EB%A7%A4%EC%B6%9C@2025]", True), ("[doc:1]", True)], "충분"),
+    # 공시 원문 조각은 공시 숫자가 아니다(#450 결정 C): 다른 문서 둘, IR과 함께, 증감 없는 공시 표와 함께 모두 보통
+    ([("[doc:2]", True), ("[doc:3]", True)], "보통"),
+    ([("[doc:2]", True), ("[doc:1]", True)], "보통"),
+    ([("[T#r1c0]", True), ("[doc:2]", True)], "보통"),
 ])
 def test_recheck_sufficient_rules(evidence, expected):
     from analysis.nodes.judge import recheck
@@ -391,6 +413,10 @@ def test_recheck_sufficient_rules(evidence, expected):
         _line(1, 0, "2026Q2", 1.0), _line(1, 1, "2025Q4", 1.0), _line(2, 0, "2026Q2", 1.0),
         _line(5, 0, "2026Q2", 1.0, table="U"), {**_line(9, 0, "2026Q2", 1.0), "change": {"direction": "감소"}},
         _line(0, 0, None, None, source="IR") | {"cite": "[doc:1]"},
+        _line(0, 0, None, None) | {"cite": "[doc:2]"}, _line(0, 0, "2025Q4", None) | {"cite": "[doc:3]"},
+        {"cite": "[dash:v2:perf_combo:SKT:y:consolidated:bil#%EB%A7%A4%EC%B6%9C@2025]", "source": "공시",
+         "period": "2025", "value": 100.0, "unit": "십억원", "edited": False, "change": None,
+         "group": "chart:perf_combo:SKT:y:consolidated", "cells": ["[T#r1c0]"]},
     ]}
     ev = [{"cite": c, "ok": ok} for c, ok in evidence]
     assert recheck("충분", ev, lines) == expected
@@ -483,15 +509,109 @@ def test_future_and_out_of_scope_material_is_excluded():
         if s == "judge":
             cites = {c["cite"] for c in d["candidates"]}
             assert "[SKT_2026Q1_is#r7c2]" not in cites and "[doc:99]" not in cites
-            assert all(c.get("text") != "미래 기사" for c in d["candidates"])
+            assert all(c.get("text") != "미래 기사" and "올린 자료 조각" not in (c.get("text") or "")
+                       for c in d["candidates"])
 
 
 def test_no_allowed_documents_skips_search():
     payload = copy.deepcopy(PAYLOAD)
     payload["allowed_documents"] = []
-    result, llm, sources = run(payload=payload, context=ctx(allowed=()))
+    result, llm, sources = run(payload=payload, context=ctx(allowed=(), keys={}))
     assert sources.searches == []
     assert {"cardId": "d7", "reason": "DOC_NOT_ALLOWED"} in result["meta"]["skippedCards"]
+    assert NO_PUBLIC_DOC_WARNING in result["meta"]["warnings"]
+
+
+def test_no_public_docs_warns_and_skips_search():
+    """올린 자료만 허용되고 공용 문서가 없으면 검색하지 않는다. 다른 범위로 되돌리지 않는다."""
+    result, _, sources = run(context=ctx(keys={}))
+    assert sources.searches == []
+    assert result["meta"]["warnings"].count(NO_PUBLIC_DOC_WARNING) == 1
+    assert NO_EMBED_WARNING not in result["meta"]["warnings"]
+
+
+def test_no_embed_warns_and_skips_search():
+    result, _, sources = run(context=ctx(embed=None))
+    assert sources.searches == []
+    assert result["meta"]["warnings"].count(NO_EMBED_WARNING) == 1
+    assert NO_PUBLIC_DOC_WARNING not in result["meta"]["warnings"]
+
+
+def test_search_on_has_no_search_warning_and_passes_company():
+    result, _, sources = run()
+    assert sources.searches
+    assert all(company == "SKT" and versions is None for _, company, versions in sources.searches)
+    assert not {NO_PUBLIC_DOC_WARNING, NO_EMBED_WARNING} & set(result["meta"]["warnings"])
+
+
+# ---------- 공용 문서 카드 = 검색 범위 카드 ----------
+
+PUBLIC_DOC = {"document_id": "dart-1q26", "document_version_id": "70", "role": "EVIDENCE", "company": "SKT",
+              "published_date": "2026-05-15", "doc_version": "dart:20260515000123@ab12"}
+
+
+def scope_payload(linked=True):
+    """의견 메모 a12가 공용 문서 카드 p1과 이어진(또는 이어지지 않은) 캔버스."""
+    payload = copy.deepcopy(PAYLOAD)
+    payload["allowed_documents"].append(PUBLIC_DOC)
+    payload["canvas"]["cards"].append({"id": "p1", "kind": "doc", "docId": "dart-1q26"})
+    if linked:
+        payload["canvas"]["links"].append({"id": "l3", "source": "a12", "target": "p1", "memo": None})
+    return payload
+
+
+class ScopeSources(FakeSources):
+    """좁힌 검색(versions 있음)에서만 공용 문서 70의 조각을 돌려준다."""
+
+    def __init__(self):
+        super().__init__()
+        self.doc_ids: list[str] = []
+
+    def doc_card(self, ctx, doc, card):
+        self.doc_ids.append(doc["document_id"])
+        return super().doc_card(ctx, doc, card)
+
+    def search(self, ctx, query, company, versions):
+        chunks = super().search(ctx, query, company, versions)
+        if versions:
+            chunks.append(Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시", company="SKT",
+                                text="AI 데이터센터 투자로 감가상각비가 늘어날 예정이다.", published_date=date(2026, 5, 15)))
+        return chunks
+
+
+def scope_ctx():
+    return ctx(allowed=("41", "52", "60", "70"), keys={**KEYS, "70": PUBLIC_DOC["doc_version"]})
+
+
+def test_public_doc_card_is_search_scope():
+    sources = ScopeSources()
+    result, llm, _ = run(sources=sources, payload=scope_payload(), context=scope_ctx())
+    assert "dart-1q26" not in sources.doc_ids  # 올린 자료처럼 읽지 않는다
+    assert all(s["cardId"] != "p1" for s in result["meta"]["skippedCards"])
+    assert all(c["id"] != "doc:p1" for c in result["review"]["claims"])  # 공용 문서 카드에서 주장이 나오지 않는다
+    extract = next(d for s, d in llm.calls if s == "extract")
+    assert all(d["cardId"] != "p1" for d in extract["docCards"])
+
+
+def test_linked_public_doc_narrows_search():
+    sources = ScopeSources()
+    _, llm, _ = run(sources=sources, payload=scope_payload(), context=scope_ctx())
+    claim_text = next(d["claim"]["text"] for s, d in llm.calls if s == "judge" and d["claim"]["id"] == "m1.0")
+    narrowed = [(q, c, v) for q, c, v in sources.searches if v is not None]
+    assert narrowed and all(v == ["70"] and c is None for _, c, v in narrowed)
+    assert narrowed[0][0] == claim_text
+    # 이어지지 않은 주장(문서 카드 주장)은 한 번만 찾는다
+    assert sum(1 for q, _, v in sources.searches if v is None) == len(sources.searches) - len(narrowed)
+    assert len(narrowed) == sum(1 for s, d in llm.calls if s == "judge" and d["claim"]["id"] == "m1.0")
+    cand = next(c for s, d in llm.calls if s == "judge" and d["claim"]["id"] == "m1.0"
+                for c in d["candidates"] if c["cite"] == "[doc:70]")
+    assert cand["linked"] and cand["source"] == "공시" and cand["value"] is None
+
+
+def test_unlinked_public_doc_does_not_narrow():
+    sources = ScopeSources()
+    run(sources=sources, payload=scope_payload(linked=False), context=scope_ctx())
+    assert sources.searches and all(v is None for *_, v in sources.searches)
 
 
 def test_no_data_version_skips_tables():
@@ -508,7 +628,7 @@ def test_empty_canvas_needs_no_llm():
     payload["canvas"]["cards"], payload["canvas"]["links"] = [], []
     result, llm, _ = run(payload=payload)
     assert llm.calls == []
-    assert result["review"]["overall"] == {"verdict": "부족", "text": "검토할 주장이 없습니다. 의견 메모나 IR · 뉴스 카드를 올리면 주장으로 검토합니다."}
+    assert result["review"]["overall"] == {"verdict": "부족", "text": "검토할 주장이 없습니다. 의견 메모나 올린 자료 카드를 올리면 주장으로 검토합니다."}
     assert check_result(JobType.ANALYSIS, result) is None
 
 
@@ -776,3 +896,309 @@ def test_write_receives_per_card_resolved_evidence_labels():
     w21, f21 = run_order([t2, t1])
     expected = {"t1": "SKT 감가상각비 905.2십억원", "t2": "SKT 감가상각비 900.0십억원"}
     assert w12 == w21 == f12 == f21 == expected
+
+
+def test_duplicate_public_doc_scope_cards_keep_all_card_ids():
+    # 같은 공용 문서를 가리키는 검색 범위 카드가 둘 이상이어도 어느 카드와 이어진 주장이든 linked가 참이다(#450 + #459)
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"] = [
+        {"id": "p1", "kind": "doc", "docId": "pub-70"},
+        {"id": "p2", "kind": "doc", "docId": "pub-70"},
+        {"id": "m1", "kind": "memo", "text": "첫 번째 카드와 이어진 주장이다."},
+        {"id": "m2", "kind": "memo", "text": "두 번째 카드와 이어진 주장이다."},
+    ]
+    payload["canvas"]["links"] = [
+        {"id": "l1", "source": "m1", "target": "p1", "memo": None},
+        {"id": "l2", "source": "m2", "target": "p2", "memo": None},
+    ]
+    payload["allowed_documents"] = [
+        {"document_id": "pub-70", "document_version_id": "70", "doc_version": "dart:skt-2026q1@1",
+         "company": "SKT", "published_date": "2026-05-15"},
+    ]
+    linked_by_claim: dict[str, bool] = {}
+
+    def extract(data, _):
+        return {
+            "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+            "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": "SKT"}
+                       for m in data["memoSentences"]],
+        }
+
+    def judge(data, _):
+        cand = next(c for c in data["candidates"] if c["cite"] == "[doc:70]")
+        linked_by_claim[data["claim"]["text"]] = cand["linked"]
+        return {"evidence": [{"cite": "[doc:70]", "fit": "공시 원문 조각", "ok": True}],
+                "verdict": "보통", "need": None, "nextQuery": None}
+
+    result, *_ = run(llm=FakeLLM(extract=extract, judge=judge), sources=ScopeSources(),
+                     payload=payload, context=scope_ctx())
+    assert check_result(JobType.ANALYSIS, result) is None
+    assert linked_by_claim == {
+        "첫 번째 카드와 이어진 주장이다.": True,
+        "두 번째 카드와 이어진 주장이다.": True,
+    }
+
+
+def test_narrowed_search_and_claim_order_do_not_starve_chunk_text():
+    # 일반 검색의 긴 조각이 많아도 이어진 공용 문서의 좁힌 검색 조각이 800자 한도 앞에 남고,
+    # 주장 순서를 뒤집어도 각 주장은 자기 검색 결과 문장을 독립적으로 받는다(#450)
+    filler = [f"일반조각{i}-" + ("가" * 240) for i in range(4)]
+
+    class PrioritySources(FakeSources):
+        def search(self, ctx_, query, company, versions):
+            if versions == ["70"]:
+                return [Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시",
+                              company="SKT", text="좁힌핵심근거", published_date=date(2026, 5, 15))]
+            if "두 번째" in query:
+                return [Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시",
+                              company="SKT", text="두번째주장전용근거", published_date=date(2026, 5, 15))]
+            return [Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시",
+                          company="SKT", text=t, published_date=date(2026, 5, 15)) for t in filler]
+
+    def run_order(cards):
+        payload = copy.deepcopy(PAYLOAD)
+        payload["canvas"]["cards"] = [{"id": "p1", "kind": "doc", "docId": "pub-70"}, *cards]
+        payload["canvas"]["links"] = [{"id": "l1", "source": "m1", "target": "p1", "memo": None}]
+        payload["allowed_documents"] = [
+            {"document_id": "pub-70", "document_version_id": "70", "doc_version": "dart:skt-2026q1@1",
+             "company": "SKT", "published_date": "2026-05-15"},
+        ]
+        seen_text: dict[str, str] = {}
+
+        def extract(data, _):
+            return {
+                "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+                "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": "SKT"}
+                           for m in data["memoSentences"]],
+            }
+
+        def judge(data, _):
+            cand = next(c for c in data["candidates"] if c["cite"] == "[doc:70]")
+            seen_text[data["claim"]["text"]] = cand["text"]
+            return {"evidence": [{"cite": "[doc:70]", "fit": "공시 원문", "ok": True}],
+                    "verdict": "보통", "need": None, "nextQuery": None}
+
+        run(llm=FakeLLM(extract=extract, judge=judge), sources=PrioritySources(),
+            payload=payload, context=scope_ctx())
+        return seen_text
+
+    m1 = {"id": "m1", "kind": "memo", "text": "첫 번째 주장이다."}
+    m2 = {"id": "m2", "kind": "memo", "text": "두 번째 주장이다."}
+    t12 = run_order([m1, m2])
+    t21 = run_order([m2, m1])
+    assert t12 == t21
+    assert t12["첫 번째 주장이다."].startswith("좁힌핵심근거")
+    assert t12["두 번째 주장이다."] == "두번째주장전용근거"
+
+
+def test_research_on_same_cite_keeps_all_new_round_hits():
+    # 같은 cite에 대한 재검색에서 한 회차에 여러 조각이 와도 앞선 조각을 덮어쓰지 않고 800자 안에 새 조각을 남긴다
+    class RetrySources(FakeSources):
+        def search(self, ctx_, query, company, versions):
+            if "재검색" in query:
+                return [
+                    Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시",
+                          company="SKT", text="재검색첫번째조각", published_date=date(2026, 5, 15)),
+                    Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시",
+                          company="SKT", text="재검색두번째조각", published_date=date(2026, 5, 15)),
+                ]
+            return [Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시",
+                          company="SKT", text="초기조각-" + ("나" * 780), published_date=date(2026, 5, 15))]
+
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"] = [{"id": "m1", "kind": "memo", "text": "재검색 확인 주장이다."}]
+    payload["canvas"]["links"] = []
+    payload["allowed_documents"] = [
+        {"document_id": "pub-70", "document_version_id": "70", "doc_version": "dart:skt-2026q1@1",
+         "company": "SKT", "published_date": "2026-05-15"},
+    ]
+    round_texts: list[str] = []
+
+    def extract(data, _):
+        return {
+            "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+            "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": "SKT"}
+                       for m in data["memoSentences"]],
+        }
+
+    def judge(data, _):
+        cand = next(c for c in data["candidates"] if c["cite"] == "[doc:70]")
+        round_texts.append(cand["text"])
+        if len(round_texts) == 1:
+            return {"evidence": [], "verdict": "부족", "need": "추가 근거", "nextQuery": "재검색 질의"}
+        return {"evidence": [{"cite": "[doc:70]", "fit": "재검색 조각", "ok": True}],
+                "verdict": "보통", "need": None, "nextQuery": None}
+
+    run(llm=FakeLLM(extract=extract, judge=judge), sources=RetrySources(),
+        payload=payload, context=scope_ctx())
+    assert len(round_texts) == 2
+    assert "재검색첫번째조각" in round_texts[1] and "재검색두번째조각" in round_texts[1]
+
+
+def test_analysis_job_request_reaches_both_search_disabled_warnings():
+    # AnalysisJobRequest 계약을 거친 요청에서 임베딩 없음 경고와 공용 문서 없음 경고가 각각 도달한다
+    from job_shell.jobs.router import AnalysisJobRequest, _scope
+    from analysis.nodes.expand import NO_EMBED_WARNING, NO_PUBLIC_DOC_WARNING, expand
+
+    base = {"analysisRunId": "run-1", "asOfDate": "2026-06-30",
+            "canvas": {"canvasId": 1, "lastSeq": 0, "quarter": "2026Q1", "cards": [], "links": []},
+            "allowedDocuments": []}
+    req_no_embed = AnalysisJobRequest.model_validate({
+        **base, "dataVersion": {"id": 1, "duckdbPath": "d.duckdb", "embed": None},
+    })
+    ctx_no_embed = JobContext(job_id="j1", as_of_date=req_no_embed.as_of_date,
+                              allowed_document_version_ids=frozenset(),
+                              **_scope(req_no_embed.data_version, req_no_embed.allowed_documents))
+    empty_sources = Sources(tables=lambda *a: [], doc_card=lambda *a: None, search=lambda *a: [], tags=())
+    out1 = expand({"ctx": ctx_no_embed, "payload": req_no_embed.model_dump(mode="json")}, empty_sources)
+    assert out1["warnings"] == [NO_EMBED_WARNING]
+
+    req_no_pub = AnalysisJobRequest.model_validate({
+        **base, "dataVersion": {"id": 1, "duckdbPath": "d.duckdb", "embed": "m@c"},
+    })
+    ctx_no_pub = JobContext(job_id="j2", as_of_date=req_no_pub.as_of_date,
+                            allowed_document_version_ids=frozenset(),
+                            **_scope(req_no_pub.data_version, req_no_pub.allowed_documents))
+    out2 = expand({"ctx": ctx_no_pub, "payload": req_no_pub.model_dump(mode="json")}, empty_sources)
+    assert out2["warnings"] == [NO_PUBLIC_DOC_WARNING]
+
+
+def test_retry_does_not_leak_other_claim_public_doc_chunk_via_canvas_hits():
+    # A의 검색으로 전역 lines에 저장된 공용 문서 조각(cardIds 포함)이 다음 회차 canvas_hits를 통해
+    # 같은 공용 문서 카드에 연결된 무태그 주장 B의 후보로 유입되지 않는다(#450 Codex 리뷰 Major 1)
+    class ClaimOnlySources(FakeSources):
+        def search(self, ctx_, query, company, versions):
+            if "주장A" in query:
+                return [Chunk(document_version_id="70", title="SKT 공시 원문 2026Q1", source="공시",
+                              company="SKT", text="A전용조각", published_date=date(2026, 5, 15))]
+            return []
+
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"] = [
+        {"id": "p1", "kind": "doc", "docId": "pub-70"},
+        {"id": "m1", "kind": "memo", "text": "주장A에 대한 근거를 찾는다."},
+        {"id": "m2", "kind": "memo", "text": "주장B에 대한 근거를 찾는다."},
+    ]
+    payload["canvas"]["links"] = [
+        {"id": "l1", "source": "m1", "target": "p1", "memo": None},
+        {"id": "l2", "source": "m2", "target": "p1", "memo": None},
+    ]
+    payload["allowed_documents"] = [
+        {"document_id": "pub-70", "document_version_id": "70", "doc_version": "dart:skt-2026q1@1",
+         "company": "SKT", "published_date": "2026-05-15"},
+    ]
+    seen_cands: dict[str, list[list[dict]]] = {}
+
+    def extract(data, _):
+        return {
+            "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+            "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": "SKT"}
+                       for m in data["memoSentences"]],
+        }
+
+    def judge(data, _):
+        text = data["claim"]["text"]
+        seen_cands.setdefault(text, []).append(data["candidates"])
+        doc = next((c for c in data["candidates"] if c["cite"] == "[doc:70]"), None)
+        if doc:
+            return {"evidence": [{"cite": "[doc:70]", "fit": "공시 원문 조각", "ok": True}],
+                    "verdict": "보통", "need": None, "nextQuery": None}
+        return {"evidence": [], "verdict": "부족", "need": "추가 근거 필요",
+                "nextQuery": "주장B 재검색" if data["retriesLeft"] and not data["queries"][1:] else None}
+
+    result, *_ = run(llm=FakeLLM(extract=extract, judge=judge), sources=ClaimOnlySources(),
+                     payload=payload, context=scope_ctx())
+    assert check_result(JobType.ANALYSIS, result) is None
+    by_text = {c["text"]: c for c in result["review"]["claims"]}
+    assert by_text["주장A에 대한 근거를 찾는다."]["verdict"] == "보통"
+    assert seen_cands["주장A에 대한 근거를 찾는다."][0][0]["linked"] is True
+    assert by_text["주장B에 대한 근거를 찾는다."]["verdict"] == "부족"
+    assert len(seen_cands["주장B에 대한 근거를 찾는다."]) == 2
+    assert all(cands == [] for cands in seen_cands["주장B에 대한 근거를 찾는다."])
+
+
+def test_deadline_stops_retry_searches_and_keeps_prior_verdicts(monkeypatch):
+    # 재검색 도중 실행 시간 상한을 넘기면 남은 외부 검색을 시작하지 않고, 호출 제한 시간에도 남은 예산을 반영한 뒤
+    # 기존 판정으로 마무리한다(#450 Codex 리뷰 Major 2)
+    clock = {"now": 0.0}
+    monkeypatch.setattr("analysis.graph.time.monotonic", lambda: clock["now"])
+    retry_calls: list[tuple[float, float | None]] = []
+
+    class SlowRetrySources(FakeSources):
+        def search(self, ctx_, query, company, versions, *, timeout=None):
+            if query.startswith("재검색"):
+                retry_calls.append((clock["now"], timeout))
+                clock["now"] += 50.0
+            return []
+
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"] = [
+        {"id": f"m{i}", "kind": "memo", "text": f"주장 {i}을 검토한다."} for i in range(10)
+    ]
+    payload["canvas"]["links"] = []
+    payload["allowed_documents"] = [
+        {"document_id": "pub-70", "document_version_id": "70", "doc_version": "dart:skt-2026q1@1",
+         "company": "SKT", "published_date": "2026-05-15"},
+    ]
+
+    def extract(data, _):
+        return {
+            "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+            "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": "SKT"}
+                       for m in data["memoSentences"]],
+        }
+
+    def always_short(data, _):
+        return {"evidence": [], "verdict": "부족", "need": "추가 근거",
+                "nextQuery": f"재검색-{data['claim']['id']}-{len(data['queries'])}"}
+
+    result, llm, _ = run(llm=FakeLLM(extract=extract, judge=always_short), sources=SlowRetrySources(),
+                         payload=payload, context=scope_ctx(), deadline_seconds=180.0)
+    assert check_result(JobType.ANALYSIS, result) is None
+    assert retry_calls == [(0.0, 180.0), (50.0, 130.0), (100.0, 80.0), (150.0, 30.0)]
+    assert llm.count("judge") == 10  # 첫 판정 10건만 실행되고, 상한 이후 재판정은 실행되지 않는다
+    assert all(c["verdict"] == "부족" for c in result["review"]["claims"])
+    assert result["meta"]["warnings"].count("실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다.") == 1
+
+
+def test_deadline_stops_between_narrow_and_general_retry_search(monkeypatch):
+    # 같은 주장의 좁힌 재검색이 상한을 넘기면 이어지는 일반 재검색을 시작하지 않고 기존 판정으로 마무리한다
+    clock = {"now": 0.0}
+    monkeypatch.setattr("analysis.graph.time.monotonic", lambda: clock["now"])
+    retry_versions: list[list[str] | None] = []
+
+    class SlowNarrowSources(FakeSources):
+        def search(self, ctx_, query, company, versions, *, timeout=None):
+            if query == "재검색":
+                retry_versions.append(versions)
+                clock["now"] += 100.0
+            return []
+
+    payload = copy.deepcopy(PAYLOAD)
+    payload["canvas"]["cards"] = [
+        {"id": "p1", "kind": "doc", "docId": "pub-70"},
+        {"id": "m1", "kind": "memo", "text": "공용 문서 연결 주장이다."},
+    ]
+    payload["canvas"]["links"] = [{"id": "l1", "source": "m1", "target": "p1", "memo": None}]
+    payload["allowed_documents"] = [
+        {"document_id": "pub-70", "document_version_id": "70", "doc_version": "dart:skt-2026q1@1",
+         "company": "SKT", "published_date": "2026-05-15"},
+    ]
+
+    def extract(data, _):
+        return {
+            "memos": [{"key": m["key"], "kind": "의견"} for m in data["memoSentences"]],
+            "claims": [{"id": m["key"], "text": m["text"], "tags": [], "company": "SKT"}
+                       for m in data["memoSentences"]],
+        }
+
+    def short(data, _):
+        return {"evidence": [], "verdict": "부족", "need": "추가 근거", "nextQuery": "재검색"}
+
+    result, llm, _ = run(llm=FakeLLM(extract=extract, judge=short), sources=SlowNarrowSources(),
+                         payload=payload, context=scope_ctx(), deadline_seconds=80.0)
+    assert check_result(JobType.ANALYSIS, result) is None
+    assert retry_versions == [["70"]]  # 좁힌 검색만 실행되고 일반 검색(None)은 시작하지 않는다
+    assert llm.count("judge") == 1
+    assert result["review"]["claims"][0]["verdict"] == "부족"
+    assert "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다." in result["meta"]["warnings"]

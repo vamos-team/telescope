@@ -5,9 +5,12 @@ import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
-import AnalysisView from "./components/AnalysisView.vue";
+import AnalysisView, { type CiteContext } from "./components/AnalysisView.vue";
 import AnalyzeCriteria from "./components/AnalyzeCriteria.vue";
+import DashPreviewDialog, { type DashPreviewTarget } from "./components/DashPreviewDialog.vue";
 import SourceOverlay from "./components/SourceOverlay.vue";
+import DocOverlay from "./components/DocOverlay.vue";
+import { parseDocCite } from "./components/docReport";
 import TableNode from "./components/nodes/TableNode.vue";
 import CompareNode from "./components/nodes/CompareNode.vue";
 import DocNode from "./components/nodes/DocNode.vue";
@@ -22,12 +25,14 @@ import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
+import NoticeBanner from "./components/NoticeBanner.vue";
 import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
-import { dashCiteCell, matchDashEvidencePair } from "./local/dashboard";
+import { useServerSpecs } from "./local/chartSpec";
+import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
 import { parse, sync, type Route } from "./router";
 
 const cv = useCanvas();
@@ -293,16 +298,60 @@ function onAnalyzeClick() {
 }
 function onCriteria(text: string) { critAt.value = null; if (anReady.value) analyze(text); }
 
-// 근거 ID → 캔버스 화면으로 바꾸고 카드로 이동 · 강조. [셀ID] = 표ID#r행c열, [doc:ID#f번호], [dash:패널#행@열]
-function focusCite(raw: string) {
+const dashPreview = ref<DashPreviewTarget | null>(null);
+const dashPreviewLiveCardId = computed(() =>
+  dashPreview.value ? (cv.cards.find((x) => x.kind === "dash" && x.panel === dashPreview.value!.panel)?.id ?? null) : null,
+);
+watch(() => cv.canvasId, () => {
+  dashPreview.value = null;
+  clearTimeout(docHlTimer);
+  cv.openDocReport(null);
+  cv.setDocHighlight(null);
+});
+
+// 근거 ID → 대시보드 근거는 분석 당시 차트 미리보기 창(#483), 표·문서 근거는 캔버스 카드로 이동 · 강조(#494)
+let docHlTimer = 0;
+let docHlSeq = 0;
+function focusCite(raw: string, ctx?: CiteContext) {
   const c = stripCiteBrackets(raw);
+  if (c.startsWith("dash:")) {
+    const parsed = parseDashCite(c);
+    if (parsed) {
+      // 공시=서버, 분석=로컬 조합에서는 분석 스냅샷(analysisId)이 없으므로 기존 캔버스 카드 이동을 유지한다
+      if (useServerSpecs() && ctx?.analysisId == null) {
+        const liveId = cv.cards.find((x) => x.kind === "dash" && x.panel === parsed.panel)?.id;
+        if (liveId) { focusCard(liveId); return; }
+      }
+      dashPreview.value = {
+        cite: raw,
+        panel: parsed.panel,
+        series: parsed.row,
+        period: parsed.period,
+        analysisId: ctx?.analysisId ?? null,
+        asOfDate: ctx?.asOfDate ?? null,
+        quarter: ctx?.quarter ?? null,
+      };
+    }
+    return;
+  }
   let id: string | undefined;
-  // 대시보드 인용은 @{기간 라벨}로 칸을 찾는다(dashCiteCell). 카드 이동은 패널 단위라 칸을 못 찾거나 예전 숫자 인용이어도 패널을 연다
-  if (c.startsWith("dash:")) { const panel = dashCiteCell(c)?.panel ?? c.slice(5).split("#")[0]; id = cv.cards.find((x) => x.kind === "dash" && x.panel === panel)?.id; }
-  else if (c.startsWith("doc:")) { const doc = c.slice(4).split("#")[0]; id = cv.cards.find((x) => x.kind === "doc" && x.docId === doc)?.id; }
+  const parsedDoc = parseDocCite(c);
+  if (parsedDoc) { id = cv.cards.find((x) => x.kind === "doc" && x.docId === parsedDoc.docId)?.id; }
   else { const [tid, cell] = c.split("#"), r = +(cell?.match(/r(\d+)/)?.[1] ?? -1);
     id = (cv.cards.find((x) => x.kind === "table" && x.tableId === tid && x.rows.includes(r)) ?? cv.cards.find((x) => x.kind === "table" && x.tableId === tid))?.id; }
-  if (id) focusCard(id);
+  if (id) {
+    focusCard(id);
+    if (parsedDoc && (parsedDoc.figureIdx !== undefined || parsedDoc.unitId)) {
+      const seq = ++docHlSeq;
+      cv.setDocHighlight({ cardId: id, figureIdx: parsedDoc.figureIdx, unitId: parsedDoc.unitId });
+      clearTimeout(docHlTimer);
+      docHlTimer = window.setTimeout(() => { if (seq === docHlSeq) cv.setDocHighlight(null); }, 4500);
+    }
+  }
+}
+function jumpFromDashPreview(cardId: string) {
+  dashPreview.value = null;
+  focusCard(cardId);
 }
 function focusCard(id: string) {
   stopFollowingByUser();
@@ -654,12 +703,15 @@ const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Elem
 const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
 const trackSpace = (e: KeyboardEvent) => {
   if (e.code !== "Space") return;
+  if (e.type === "keyup") { spaceDown.value = false; return; }
+  if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;
   if (mouseFocusedButton()) e.preventDefault();
-  if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
+  if (!typing()) spaceDown.value = true;
 };
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
+  if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;  // 미리보기 · 문서 보고서 · 원본 표 창이 열린 동안 캔버스 단축키 중지
   // V: 선택 도구, H: 손 도구
   if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
     tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
@@ -766,9 +818,9 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
   <template v-if="!cv.canvasId">
   <HomeView />
   <!-- 홈에서도 오류를 보인다(없는 · 권한 없는 캔버스로 밀려난 안내, 목록 · 지우기 실패 등, #360) -->
-  <div v-if="cv.error" class="linkbar err-bar home-err" role="alert">
-    <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
-  </div>
+  <NoticeBanner v-if="cv.error" variant="toast" tone="error" class="home-err" dismissible @dismiss="cv.error = ''">
+    {{ cv.error }}
+  </NoticeBanner>
   </template>
   <template v-else>
   <div class="bar">
@@ -829,8 +881,10 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           <template #node-dash="p"><DashNode v-bind="p" /></template>
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
-          <Panel v-if="cv.error" position="top-center" class="linkbar err-bar" role="alert">
-            <span>{{ cv.error }}</span><button @click="cv.error = ''">닫기</button>
+          <Panel v-if="cv.error" position="top-center" class="err-panel">
+            <NoticeBanner variant="toast" tone="error" dismissible @dismiss="cv.error = ''">
+              {{ cv.error }}
+            </NoticeBanner>
           </Panel>
           <Panel v-else-if="cv.followingUser" position="top-center" class="followbar" role="status" aria-live="polite">
             <i class="fdot" :style="{ background: cv.followingUser.color }" aria-hidden="true" />
@@ -911,6 +965,9 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->
     <AnalysisView v-show="view === 'analysis'" :key="cv.canvasId" :run="run" :flag="flagGo" @cite="focusCite" @card="focusCard" />
   </div>
+  <DashPreviewDialog v-if="dashPreview" :target="dashPreview" :live-card-id="dashPreviewLiveCardId"
+    @close="dashPreview = null" @jump="jumpFromDashPreview" />
+  <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" @close="cv.openDocReport(null)" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
   <PageInfo v-if="infoOpen" @close="infoOpen = false" />

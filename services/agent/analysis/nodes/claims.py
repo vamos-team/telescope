@@ -101,5 +101,5 @@ def _claim(c: ClaimOut, allowed_tags: set[str], companies: tuple[str, ...], frm:
         "originCard": origin_card, "tags": [t for t in dict.fromkeys(c.tags) if t in allowed_tags],
         "company": company if company in companies else None,
         "candidates": [], "flags": {}, "queries": [], "retries": 0,
-        "verdict": None, "need": None, "evidence": [], "nextQuery": None, "dropped": 0,
+        "verdict": None, "need": None, "evidence": [], "nextQuery": None, "dropped": 0, "estimate": None,
     }

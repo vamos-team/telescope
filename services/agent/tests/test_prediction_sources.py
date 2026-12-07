@@ -118,9 +118,22 @@ def test_news_hit_keeps_only_the_headline():
     assert [(c.source_type, c.text) for c in chunks] == [("NEWS", "SKT AI 데이터센터 매출 2배")]
 
 
-@pytest.mark.parametrize("doc_type", ["DART", "PRELIM", None])
-def test_untrained_doc_types_are_not_model_input(doc_type):
-    assert S.hit_chunks(_hit(doc_type=doc_type)) == []
+@pytest.mark.parametrize("doc_type", ["DART", "PRELIM"])
+def test_disclosure_text_is_citable_only_whole_chunk(doc_type):
+    """#497: 공시 본문·잠정실적 글은 모델에 넣지 않고 인용만 한다. 숫자와 기간이 떨어지지 않게 조각 하나 그대로다."""
+    chunks = S.hit_chunks(_hit(doc_type=doc_type))
+    assert [(c.source_type, c.text, c.cite) for c in chunks] == [
+        ("DART", "AI DC 가동률이 80%로 올랐다. 감가상각비는 하반기부터 늘어난다.", "[doc:41]")]
+
+
+def test_unknown_doc_type_is_dropped():
+    assert S.hit_chunks(_hit(doc_type=None)) == []
+
+
+def test_disclosure_table_rows_are_citable_only():
+    chunks = S.table_chunks({**TABLE, "doc_type": "DART"})
+    assert {c.source_type for c in chunks} == {"DART"}
+    assert [c.cite_text for c in chunks] == ["매출 4Q24 44,000억원, 4Q25 45,100억원", "영업이익 4Q24 2,400억원"]
 
 
 def test_table_text_hit_is_left_to_table_rows():
@@ -165,7 +178,7 @@ def test_header_row_is_not_an_amount(table):
 
 def test_doc_source_searches_each_claim_once_in_target_company_and_opens_tables():
     client = FakeClient({"search_documents": {"hits": [_hit(table_ids=[TABLE["table_id"]]), _hit(doc_type="DART",
-                                                                                                 text="공시 본문")]},
+                                                                                                 text="공시 본문 주석 문장입니다")]},
                          "get_document_table": TABLE})
     embedder = FakeEmbedder()
     got = S.make_doc_source(client, embedder, TARGET)(CTX, [], CLAIMS)
@@ -174,8 +187,9 @@ def test_doc_source_searches_each_claim_once_in_target_company_and_opens_tables(
     names = [n for n, _ in client.calls]
     assert names == ["search_documents", "get_document_table"]
     assert client.calls[0][1] == {"query_embedding": [0.1, 0.2], "top_k": S.TOP_K, "corp_code": "00159023"}
-    assert {c.source_type for c in got.items} == {"IR", "IR_TABLE"}
-    assert got.warnings == ["학습 때 없던 종류의 문서 조각 1개(공시 본문 등)는 모델에 넣지 않았습니다"]
+    assert {c.source_type for c in got.items} == {"IR", "IR_TABLE", "DART"}
+    assert [c.text for c in got.items if c.source_type == "DART"] == ["공시 본문 주석 문장입니다"]
+    assert got.warnings == ["공시 본문·주석 조각 1개는 모델에 넣지 않고 인용 근거로만 씁니다"]
 
 
 @pytest.mark.parametrize("ctx", [

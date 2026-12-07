@@ -5,6 +5,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useCanvas } from "../stores/canvas";
 import { approveMember, authErrorMessage, fetchMembers, type Member } from "../sync/http";
 import { SyncError } from "../sync/outbox";
+import NoticeBanner from "./NoticeBanner.vue";
 
 const cv = useCanvas();
 const members = ref<Member[]>([]);
@@ -58,8 +59,8 @@ onMounted(load);
       <button role="tab" :aria-selected="tab === 'pending'" @click="tab = 'pending'">승인 대기 <small>{{ pending.length }}</small></button>
       <button role="tab" :aria-selected="tab === 'all'" @click="tab = 'all'">전체 <small>{{ members.length }}</small></button>
     </div>
-    <p v-if="done" class="m-ok" role="status">{{ done }}</p>
-    <p v-if="err" class="m-err" role="alert">{{ err }}</p>
+    <NoticeBanner v-if="done" tone="info">{{ done }}</NoticeBanner>
+    <NoticeBanner v-if="err" tone="error">{{ err }}</NoticeBanner>
     <p v-if="loading" class="none">불러오는 중…</p>
     <p v-else-if="!shown.length && !err" class="none">{{ tab === "pending" ? "승인을 기다리는 회원이 없습니다." : "회원이 없습니다." }}</p>
     <table v-else-if="shown.length">
