@@ -1,4 +1,4 @@
-"""AI 정리(SUMMARY) 에이전트 단위 테스트(docs/ai/agent-summary.md 11장)."""
+"""주장 만들기(CLAIM) 에이전트 단위 테스트(docs/ai/agent-claim.md 11장)."""
 
 from __future__ import annotations
 
@@ -10,57 +10,46 @@ import pytest
 from analysis.sources import CardSkipped, DocFigure, DocInfo, TableCell
 from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
 
-from summary.expand import EMPTY_EVIDENCE_MESSAGE, TOO_MANY_LINES_MESSAGE, SummarySources
-from summary.pipeline import summarize
-from summary.verify import EMPTY_AFTER_VERIFY_MESSAGE
+from claim.expand import EMPTY_EVIDENCE_MESSAGE, TOO_MANY_LINES_MESSAGE, ClaimSources
+from claim.pipeline import build_claim
+from claim.verify import EMPTY_AFTER_VERIFY_MESSAGE, STATEMENT_UNSUPPORTED_MESSAGE
+
+SKT = "20260318000532:D320000"
+KT = "20260319000111:D320000"
 
 
 def _ctx(*, as_of: date = date(2026, 3, 31), allowed_versions: tuple[str, ...] = ("41",)) -> JobContext:
     return JobContext(
-        job_id="job-sum-1",
+        job_id="job-claim-1",
         as_of_date=as_of,
         allowed_document_version_ids=frozenset(allowed_versions),
         data_version=DataVersionScope(id=3, duckdb_path="duckdb/finance-7.duckdb"),
     )
 
 
+def _cell(row, col, label, tag, company, period, value, pub, months=3, unit="십억원") -> TableCell:
+    return TableCell(row=row, col=col, label=label, tag=tag, company=company, period=period, value=value,
+                     unit=unit, basis="연결", published_date=date.fromisoformat(pub), months=months)
+
+
 def _sample_cells() -> dict[str, list[TableCell]]:
     return {
-        "20260318000532:D320000": [
-            TableCell(
-                row=5, col=0, label="감가상각비", tag="dep", company="SKT",
-                period="2025Q4", value=590.7, unit="십억원", basis="연결",
-                published_date=date(2026, 3, 18), months=3,
-            ),
-            TableCell(
-                row=5, col=1, label="감가상각비", tag="dep", company="SKT",
-                period="2024Q4", value=620.0, unit="십억원", basis="연결",
-                published_date=date(2025, 3, 19), months=3,
-            ),
+        SKT: [
+            _cell(5, 0, "감가상각비", "dep", "SKT", "2025Q4", 590.7, "2026-03-18"),
+            _cell(5, 1, "감가상각비", "dep", "SKT", "2024Q4", 620.0, "2025-03-19"),
             # 누적(12개월) 열 — months가 달라 3개월 열과 증감 계산되면 안 됨
-            TableCell(
-                row=5, col=2, label="감가상각비", tag="dep", company="SKT",
-                period="2025Q4", value=2400.0, unit="십억원", basis="연결",
-                published_date=date(2026, 3, 18), months=12,
-            ),
-            # 기준 시점(2026-03-31) 이후 공시 — 필터링 대상
-            TableCell(
-                row=6, col=0, label="영업이익", tag="op", company="SKT",
-                period="2026Q1", value=510.0, unit="십억원", basis="연결",
-                published_date=date(2026, 5, 15), months=3,
-            ),
+            _cell(5, 2, "감가상각비", "dep", "SKT", "2025Q4", 2400.0, "2026-03-18", months=12),
+            # 기준 시점(2026-03-31) 이후 공시 — 걸러져야 함
+            _cell(6, 0, "영업이익", "op", "SKT", "2026Q1", 510.0, "2026-05-15"),
         ],
-        "20260319000111:D320000": [
-            TableCell(
-                row=5, col=0, label="감가상각비", tag="dep", company="KT",
-                period="2025Q4", value=420.3, unit="십억원", basis="연결",
-                published_date=date(2026, 3, 19), months=3,
-            ),
+        KT: [
+            _cell(5, 0, "감가상각비", "dep", "KT", "2025Q4", 420.3, "2026-03-19"),
+            _cell(5, 1, "감가상각비", "dep", "KT", "2024Q4", 401.8, "2025-03-20"),
         ],
     }
 
 
-def _sources(cells_by_table: dict[str, list[TableCell]] | None = None, docs: dict[str, DocInfo] | None = None) -> SummarySources:
+def _sources(cells_by_table: dict[str, list[TableCell]] | None = None, docs: dict[str, DocInfo] | None = None) -> ClaimSources:
     table_map = cells_by_table if cells_by_table is not None else _sample_cells()
     doc_map = docs if docs is not None else {
         "41": DocInfo(
@@ -72,311 +61,303 @@ def _sources(cells_by_table: dict[str, list[TableCell]] | None = None, docs: dic
             tags=["capex"],
         )
     }
-
-    def fetch_table(ctx: JobContext, dv: dict[str, Any], card: dict[str, Any]) -> list[TableCell]:
-        return list(table_map.get(card["tableId"], []))
-
-    def fetch_doc(ctx: JobContext, doc: dict[str, Any], card: dict[str, Any]) -> DocInfo | None:
-        return doc_map.get(doc["document_version_id"])
-
-    return SummarySources(tables=fetch_table, doc_card=fetch_doc)
+    return ClaimSources(
+        tables=lambda ctx, dv, card: list(table_map.get(card["tableId"], [])),
+        doc_card=lambda ctx, doc, card: doc_map.get(doc["document_version_id"]),
+    )
 
 
-def _base_payload(*, selected: list[str], cards: list[dict[str, Any]], prompt: str = "감가상각비 추이를 요점으로 정리해 줘") -> dict[str, Any]:
+def _payload(*, selected: list[str], cards: list[dict[str, Any]], prompt: str = "SKT 감가상각비가 줄었다는 주장") -> dict[str, Any]:
     return {
-        "summary_run_id": "31",
+        "claim_run_id": "31",
         "user_prompt": prompt,
         "selected_card_ids": selected,
         "data_version": {"id": 3, "duckdbPath": "duckdb/finance-7.duckdb"},
         "allowed_documents": [
-            {
-                "document_id": "17",
-                "document_version_id": "41",
-                "role": "EVIDENCE",
-                "company": "SKT",
-                "published_date": "2026-02-10",
-            }
+            {"document_id": "17", "document_version_id": "41", "role": "EVIDENCE", "company": "SKT",
+             "published_date": "2026-02-10"}
         ],
-        "canvas": {
-            "canvasId": 5,
-            "lastSeq": 120,
-            "quarter": "2026년 1분기",
-            "cards": cards,
-            "links": [],
-        },
+        "canvas": {"canvasId": 5, "lastSeq": 120, "quarter": "2026년 1분기", "cards": cards, "links": []},
     }
 
 
-def test_result_shape_and_prompt_isolation():
-    """계약 7.3 결과 모양과 <user_request> 분리, 고르지 않은 카드 배제를 확인한다."""
-    seen_messages: list[list[dict[str, str]]] = []
+def _evidence(messages: list[dict[str, str]]) -> dict[str, Any]:
+    return json.loads(messages[1]["content"].split("<evidence>\n", 1)[1].split("\n</evidence>", 1)[0])
 
-    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> dict[str, Any]:
-        seen_messages.append(messages)
-        return {
-            "title": "SKT 감가상각비 추이 요점",
-            "body": (
-                "- SKT 4Q25 감가상각비는 590.7십억원으로 4Q24 620.0십억원 대비 29.3십억원 감소했습니다 "
-                "[20260318000532:D320000#r5c0].\n"
-                "- IR 자료에 따르면 5G 투자 사이클 종료로 안정화되고 있습니다 [doc:41]."
-            ),
-            "usedCites": ["[20260318000532:D320000#r5c0]", "[doc:41]"],
-        }
 
-    cards = [
-        {"id": "c-skt", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5, 6], "cols": [0, 1], "vcol": 0},
-        {"id": "c-doc", "kind": "doc", "docId": "17"},
-        # 고르지 않은 카드 — LLM 입력에 들어가면 안 됨
-        {"id": "c-kt-unselected", "kind": "table", "tableId": "20260319000111:D320000", "rows": [5], "cols": [0]},
-    ]
-    payload = _base_payload(selected=["c-skt", "c-doc"], cards=cards, prompt="예산 회의용 요점으로 정리")
+def _draft(**kw: Any) -> dict[str, Any]:
+    base = {"statement": "SKT 감가상각비가 4Q25에 전년 같은 분기보다 줄었다", "support": [], "against": [], "gaps": [], "body": ""}
+    return {**base, **kw}
 
-    result = summarize(_ctx(), payload, sources=_sources(), llm=fake_llm)
+
+TABLE_SKT = {"id": "c-skt", "kind": "table", "tableId": SKT, "rows": [5, 6], "cols": [0, 1], "vcol": 0}
+TABLE_KT = {"id": "c-kt", "kind": "table", "tableId": KT, "rows": [5], "cols": [0, 1], "vcol": 0}
+
+
+def test_result_shape_prompt_isolation_and_code_filled_fields():
+    """계약 7.3 결과 모양, <user_request> 분리, 고르지 않은 카드 배제, 코드가 채우는 회사·태그·cite 메타를 확인한다."""
+    seen: list[list[dict[str, str]]] = []
+
+    def fake_llm(messages, schema):
+        seen.append(messages)
+        return _draft(
+            support=[{"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": [f"[{SKT}#r5c0]"]}],
+            gaps=["감가상각비 감소가 이익 개선의 원인인지는 고른 근거로 확인되지 않는다"],
+            body=f"SKT 감가상각비는 4Q25 590.7십억원으로 줄었다 [{SKT}#r5c0]. IR은 5G 투자 사이클 종료를 설명한다 [doc:41].",
+        )
+
+    cards = [TABLE_SKT, {"id": "c-doc", "kind": "doc", "docId": "17"}, TABLE_KT]
+    result = build_claim(_ctx(), _payload(selected=["c-skt", "c-doc"], cards=cards, prompt="예산 보고서용 주장"),
+                         sources=_sources(), llm=fake_llm)
 
     assert result["schemaVersion"] == 1
-    assert result["summary"]["title"] == "SKT 감가상각비 추이 요점"
-    assert len(result["summary"]["cites"]) == 2
-    assert result["summary"]["cites"][0] == {
-        "cite": "[20260318000532:D320000#r5c0]",
-        "cardId": "c-skt",
-        "label": "SKT 감가상각비 590.7십억원",
-        "source": "공시",
-        "publishedDate": "2026-03-18",
-    }
-    assert result["meta"]["usedCardIds"] == ["c-skt", "c-doc"]
-    assert result["meta"]["expandedSourceCardIds"] == []
-    assert result["meta"]["droppedCites"] == 0
-    assert result["meta"]["blankedSentences"] == 0
-    assert result["meta"]["dataVersionId"] == 3
+    claim = result["claim"]
+    assert claim["statement"] == "SKT 감가상각비가 4Q25에 전년 같은 분기보다 줄었다"
+    assert claim["support"] == [{"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": [f"[{SKT}#r5c0]"]}]
+    assert claim["against"] == []
+    assert claim["companies"] == ["SKT"] and claim["tags"] == ["dep"]
+    assert [c["cite"] for c in claim["cites"]] == [f"[{SKT}#r5c0]", "[doc:41]"]
+    assert claim["cites"][0] == {"cite": f"[{SKT}#r5c0]", "cardId": "c-skt", "label": "SKT 감가상각비 590.7십억원",
+                                 "source": "공시", "publishedDate": "2026-03-18"}
+    meta = result["meta"]
+    assert meta["usedCardIds"] == ["c-skt", "c-doc"]
+    assert meta["droppedCites"] == meta["droppedItems"] == meta["blankedSentences"] == 0
+    assert meta["dataVersionId"] == 3 and len(meta["promptHash"]) == 12
 
-    # 사용자 메시지 구조 확인: <evidence>와 <user_request> 분리, 미선택 KT 카드 및 기준일 이후 행(r6c0) 배제
-    user_msg = seen_messages[0][1]["content"]
-    assert "<user_request>\n예산 회의용 요점으로 정리\n</user_request>" in user_msg
-    evidence_str = user_msg.split("<evidence>\n", 1)[1].split("\n</evidence>", 1)[0]
-    evidence = json.loads(evidence_str)
-    cites_in_input = {ln["cite"] for ln in evidence["lines"]}
-    assert "[20260318000532:D320000#r5c0]" in cites_in_input
-    assert "[20260318000532:D320000#r6c0]" not in cites_in_input  # 기준 시점 이후
-    assert "[20260319000111:D320000#r5c0]" not in cites_in_input  # 고르지 않은 카드
+    user_msg = seen[0][1]["content"]
+    assert "<user_request>\n예산 보고서용 주장\n</user_request>" in user_msg
+    cites_in_input = {ln["cite"] for ln in _evidence(seen[0])["lines"]}
+    assert f"[{SKT}#r5c0]" in cites_in_input
+    assert f"[{SKT}#r6c0]" not in cites_in_input  # 기준 시점 이후
+    assert f"[{KT}#r5c0]" not in cites_in_input  # 고르지 않은 카드
 
 
-def test_compare_expands_source_tables_and_computes_company_diff():
-    """compare 카드를 고르면 원본 표를 펼치고 회사 간 차이 facts를 계산하며 expandedSourceCardIds에 남긴다."""
+def test_points_without_valid_cite_or_with_wrong_number_are_dropped():
+    """지어낸 cite만 단 항목, 근거에 없는 숫자를 쓴 항목은 빠지고, 반대 근거는 남는다."""
+
+    def fake_llm(messages, schema):
+        return _draft(
+            statement="3사 모두 감가상각비가 줄었다",
+            support=[
+                {"text": f"SKT 감가상각비는 4Q25 590.7십억원이다 [{SKT}#r5c0]", "cites": ["[fake:1]"]},  # 문장 속 cite를 옮김
+                {"text": "LGU+ 감가상각비도 줄었다", "cites": ["[fake:2]"]},  # 유효 cite 없음 → 뺌
+                {"text": "SKT 감가상각비는 4Q25 555.5십억원이다", "cites": [f"[{SKT}#r5c0]"]},  # 틀린 숫자 → 뺌
+            ],
+            against=[{"text": "KT 감가상각비는 4Q24 401.8에서 4Q25 420.3십억원으로 늘었다", "cites": [f"[{KT}#r5c0]"]}],
+        )
+
+    result = build_claim(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]),
+                         sources=_sources(), llm=fake_llm)
+    claim = result["claim"]
+    assert claim["support"] == [{"text": "SKT 감가상각비는 4Q25 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}]
+    assert len(claim["against"]) == 1
+    assert claim["companies"] == ["KT", "SKT"]
+    assert result["meta"]["droppedItems"] == 2
+    assert result["meta"]["droppedCites"] == 2
+
+
+def test_statement_and_gaps_allow_user_numbers_but_body_does_not():
+    """사용자가 적은 목표치는 주장·빈 곳에 쓸 수 있고, 단락에서는 그 문장만 지워진다. 지어낸 숫자의 주장은 실패한다."""
+    prompt = "내년 감가상각비를 10% 줄일 수 있다는 주장"
+
+    def fake_llm(messages, schema):
+        return _draft(
+            statement="SKT는 내년 감가상각비를 10% 줄일 수 있다",
+            support=[{"text": "SKT 감가상각비는 4Q25 590.7십억원으로 줄었다", "cites": [f"[{SKT}#r5c0]"]}],
+            gaps=["10% 감축 목표의 근거는 고른 자료에 없다"],
+            body=(f"SKT 감가상각비는 4Q25 590.7십억원으로 줄었다 [{SKT}#r5c0]. "
+                  "내년에는 10% 줄일 수 있다."),
+        )
+
+    result = build_claim(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT], prompt=prompt),
+                         sources=_sources(), llm=fake_llm)
+    claim = result["claim"]
+    assert "10%" in claim["statement"]
+    assert claim["gaps"] == ["10% 감축 목표의 근거는 고른 자료에 없다"]
+    assert "10%" not in claim["body"]
+    assert result["meta"]["blankedSentences"] == 1
+
+    with pytest.raises(PipelineError) as e:
+        build_claim(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT], prompt=prompt), sources=_sources(),
+                    llm=lambda m, s: _draft(statement="SKT는 내년 감가상각비를 37% 줄일 수 있다", gaps=["근거 없음"]))
+    assert e.value.user_message == STATEMENT_UNSUPPORTED_MESSAGE
+
+
+def test_compare_expands_sources_and_skips_dash_and_claim_cards():
+    """compare 카드는 원본 표를 펼치고 회사 간 차이를 계산한다. dash·claim 카드는 건너뛴다."""
     captured: dict[str, Any] = {}
 
-    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> dict[str, Any]:
-        evidence_str = messages[1]["content"].split("<evidence>\n", 1)[1].split("\n</evidence>", 1)[0]
-        captured["evidence"] = json.loads(evidence_str)
-        return {
-            "title": "SKT·KT 감가상각비 비교",
-            "body": (
-                "- 4Q25 감가상각비는 SKT 590.7십억원, KT 420.3십억원으로 차이는 170.4십억원입니다 "
-                "[20260319000111:D320000#r5c0]."
-            ),
-            "usedCites": ["[20260319000111:D320000#r5c0]"],
-        }
+    def fake_llm(messages, schema):
+        captured["evidence"] = _evidence(messages)
+        return _draft(support=[{"text": "4Q25 감가상각비 차이는 170.4십억원이다", "cites": [f"[{KT}#r5c0]"]}])
 
     cards = [
-        {"id": "t-skt", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5], "cols": [0]},
-        {"id": "t-kt", "kind": "table", "tableId": "20260319000111:D320000", "rows": [5], "cols": [0]},
+        {"id": "t-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]},
+        {"id": "t-kt", "kind": "table", "tableId": KT, "rows": [5], "cols": [0]},
         {"id": "cmp-1", "kind": "compare", "sources": ["t-skt", "t-kt"]},
         {"id": "dash-1", "kind": "dash", "panel": "opm"},
-        {"id": "sum-prev", "kind": "summary", "summaryRunId": "10"},
+        {"id": "claim-prev", "kind": "claim", "claimRunId": "10"},
     ]
-    payload = _base_payload(selected=["cmp-1", "dash-1", "sum-prev"], cards=cards)
-
-    result = summarize(_ctx(), payload, sources=_sources(), llm=fake_llm)
+    result = build_claim(_ctx(), _payload(selected=["cmp-1", "dash-1", "claim-prev"], cards=cards),
+                         sources=_sources(), llm=fake_llm)
 
     assert result["meta"]["usedCardIds"] == ["cmp-1"]
     assert result["meta"]["expandedSourceCardIds"] == ["t-skt", "t-kt"]
     assert result["meta"]["skippedCards"] == [
         {"cardId": "dash-1", "reason": "DASH_NOT_SUPPORTED"},
-        {"cardId": "sum-prev", "reason": "SUMMARY_NOT_SUPPORTED"},
+        {"cardId": "claim-prev", "reason": "CLAIM_NOT_SUPPORTED"},
     ]
     assert any("170.4십억원" in f["text"] for f in captured["evidence"]["facts"])
 
 
-def test_compute_does_not_mix_different_month_lengths():
-    """3개월 열과 12개월 누적 열은 증감 계산에 섞이지 않는다."""
+def test_compute_does_not_mix_month_lengths_and_uses_raw_values():
+    """3개월·누적 열은 섞지 않고(#434), 증감률은 반올림 전 원래 값으로 계산한다."""
     captured: dict[str, Any] = {}
 
-    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> dict[str, Any]:
-        evidence_str = messages[1]["content"].split("<evidence>\n", 1)[1].split("\n</evidence>", 1)[0]
-        captured["evidence"] = json.loads(evidence_str)
-        return {
-            "title": "SKT 감가상각비",
-            "body": "- SKT 4Q25 감가상각비는 590.7십억원입니다 [20260318000532:D320000#r5c0].",
-            "usedCites": ["[20260318000532:D320000#r5c0]"],
-        }
+    def fake_llm(messages, schema):
+        captured.setdefault("facts", []).append(_evidence(messages)["facts"])
+        return _draft(support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}])
 
-    # col 0(3개월)과 col 2(12개월 누적)만 선택 — 기간 길이가 달라 증감 계산 없어야 함
-    cards = [
-        {"id": "c-skt", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5], "cols": [0, 2], "vcol": 0},
-    ]
-    payload = _base_payload(selected=["c-skt"], cards=cards)
-    summarize(_ctx(), payload, sources=_sources(), llm=fake_llm)
+    cards = [{"id": "c-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0, 2], "vcol": 0}]
+    build_claim(_ctx(), _payload(selected=["c-skt"], cards=cards), sources=_sources(), llm=fake_llm)
+    assert captured["facts"][0] == []
 
-    assert captured["evidence"]["facts"] == []
+    small = {SKT: [_cell(1, 0, "기타비용", "etc", "SKT", "2025Q4", 160_000_000.0, "2026-03-18", unit="원"),
+                   _cell(1, 1, "기타비용", "etc", "SKT", "2024Q4", 140_000_000.0, "2025-03-19", unit="원")]}
+    cards = [{"id": "c-small", "kind": "table", "tableId": SKT, "rows": [1], "cols": [0, 1], "vcol": 0}]
+    build_claim(_ctx(), _payload(selected=["c-small"], cards=cards), sources=_sources(cells_by_table=small),
+                llm=lambda m, s: (captured.setdefault("facts", []).append(_evidence(m)["facts"]),
+                                  _draft(statement="SKT 기타비용이 늘었다", gaps=["원인 자료 없음"]))[1])
+    assert any("+14.3%" in f["text"] for f in captured["facts"][1])
 
 
-def test_verify_drops_fake_cite_blanks_bad_sentence_and_handles_markdown_and_memo():
-    """지어낸 cite 제거, 틀린 숫자 문장만 제거, 마크다운 번호/헤더 보존, (메모) 숫자 허용을 검증한다."""
+def test_body_markdown_memo_and_period_swap():
+    """단락의 번호·헤더는 오탐하지 않고, (메모) 문장은 메모 숫자를 허용하며, 기간 바꿔치기(#364)는 지운다."""
 
-    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "title": "SKT 감가상각비 정리",
-            "body": (
-                "## 1. 주요 지표\n"
-                "1. 2026년 1분기 기준 SKT 4Q25 감가상각비는 590.7십억원입니다 [20260318000532:D320000#r5c0] [fake:999].\n"
-                "2. SKT 감가상각비가 999.9십억원으로 급증했습니다 [20260318000532:D320000#r5c0].\n"
-                "- 목표 예산 한도는 500십억원으로 검토합니다 (메모).\n"
-                "- 공시 기준 목표 예산은 500십억원입니다 [20260318000532:D320000#r5c0]."
+    def fake_llm(messages, schema):
+        return _draft(
+            support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}],
+            body=(
+                "## 1. 요지\n"
+                f"1. SKT 4Q25 감가상각비는 590.7십억원이다 [{SKT}#r5c0] [fake:9].\n"
+                f"2. SKT 4Q23 감가상각비는 590.7십억원이다 [{SKT}#r5c0].\n"
+                "- 예산 한도는 500십억원으로 본다 (메모).\n"
+                f"- 공시상 예산 한도는 500십억원이다 [{SKT}#r5c0]."
             ),
-            "usedCites": ["[20260318000532:D320000#r5c0]", "[fake:999]"],
-        }
+        )
 
-    cards = [
-        {"id": "c-skt", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5], "cols": [0]},
-        {"id": "c-memo", "kind": "memo", "text": "목표 예산 한도는 500십억원으로 설정"},
-    ]
-    payload = _base_payload(selected=["c-skt", "c-memo"], cards=cards)
-
-    result = summarize(_ctx(), payload, sources=_sources(), llm=fake_llm)
-    body = result["summary"]["body"]
-
-    assert "## 1. 주요 지표" in body
-    assert "590.7십억원" in body
-    assert "[fake:999]" not in body
-    assert "999.9십억원" not in body  # 틀린 숫자 문장 제거
-    assert "목표 예산 한도는 500십억원으로 검토합니다 (메모)." in body  # (메모) 문장은 메모 숫자 허용
-    assert "공시 기준 목표 예산은 500십억원입니다" not in body  # 사실 문장은 메모 숫자 불허
+    cards = [{"id": "c-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0]},
+             {"id": "c-memo", "kind": "memo", "text": "예산 한도는 500십억원으로 설정"}]
+    result = build_claim(_ctx(), _payload(selected=["c-skt", "c-memo"], cards=cards), sources=_sources(), llm=fake_llm)
+    body = result["claim"]["body"]
+    assert "## 1. 요지" in body and "590.7십억원" in body
+    assert "[fake:9]" not in body
+    assert "4Q23" not in body
+    assert "예산 한도는 500십억원으로 본다 (메모)." in body
+    assert "공시상 예산 한도" not in body
     assert result["meta"]["droppedCites"] == 1
     assert result["meta"]["blankedSentences"] == 2
 
 
+def test_memo_where_with_table_title_is_not_blanked():
+    """메모 출처 이름(카드 제목)이 글에 옮겨져도 숫자 검사에 걸리지 않는다(표 ID를 제목에 쓰지 않음)."""
+    captured: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        memos = _evidence(messages)["memos"]
+        captured["where"] = memos[0]["where"]
+        return _draft(support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}],
+                      body=f"{memos[0]['where']}: 감가상각 감소가 이익에 기여한 것으로 보인다 (메모).")
+
+    cards = [{**TABLE_SKT, "memo": "감가상각 감소가 이익에 기여"}]
+    result = build_claim(_ctx(), _payload(selected=["c-skt"], cards=cards), sources=_sources(), llm=fake_llm)
+    assert captured["where"] == "카드 메모 · SKT 표 카드"
+    assert result["meta"]["blankedSentences"] == 0
+
+
 def test_error_conditions_and_llm_retry():
-    """빈 근거, 상한 초과, 전부 지워짐 PipelineError와 LLM 형식 오류 1회 재시도를 검증한다."""
-    # 1. 빈 근거 (dash만 선택)
-    payload_empty = _base_payload(selected=["dash-1"], cards=[{"id": "dash-1", "kind": "dash", "panel": "opm"}])
+    """빈 근거, 상한 초과, 모두 지워짐, LLM 형식 오류 1회 재시도."""
     with pytest.raises(PipelineError) as e1:
-        summarize(_ctx(), payload_empty, sources=_sources(), llm=lambda m, s: {})
+        build_claim(_ctx(), _payload(selected=["dash-1"], cards=[{"id": "dash-1", "kind": "dash"}]),
+                    sources=_sources(), llm=lambda m, s: {})
     assert e1.value.user_message == EMPTY_EVIDENCE_MESSAGE
 
-    # 2. 근거 줄 상한 초과
-    cards = [{"id": "c-skt", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5], "cols": [0, 1]}]
-    payload_many = _base_payload(selected=["c-skt"], cards=cards)
+    cards = [{"id": "c-skt", "kind": "table", "tableId": SKT, "rows": [5], "cols": [0, 1]}]
+    payload = _payload(selected=["c-skt"], cards=cards)
     with pytest.raises(PipelineError) as e2:
-        summarize(_ctx(), payload_many, sources=_sources(), llm=lambda m, s: {}, max_lines=1)
+        build_claim(_ctx(), payload, sources=_sources(), llm=lambda m, s: {}, max_lines=1)
     assert e2.value.user_message == TOO_MANY_LINES_MESSAGE
 
-    # 3. 검증 후 본문이 모두 지워짐
     with pytest.raises(PipelineError) as e3:
-        summarize(
-            _ctx(),
-            payload_many,
-            sources=_sources(),
-            llm=lambda m, s: {"title": "요약", "body": "근거 없는 888.8십억원입니다.", "usedCites": []},
-        )
+        build_claim(_ctx(), payload, sources=_sources(), llm=lambda m, s: _draft(
+            support=[{"text": "근거 없는 888.8십억원이다", "cites": [f"[{SKT}#r5c0]"]}], body="근거 없는 888.8십억원이다."))
     assert e3.value.user_message == EMPTY_AFTER_VERIFY_MESSAGE
 
-    # 4. LLM 스키마 오류 시 1회 재시도 후 성공
     calls = {"n": 0}
 
-    def flaky_llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> Any:
+    def flaky(messages, schema):
         calls["n"] += 1
         if calls["n"] == 1:
-            return {"title": ""}  # body 누락 + title 빈 값
-        return {
-            "title": "SKT 감가상각비",
-            "body": "- SKT 4Q25 감가상각비는 590.7십억원입니다 [20260318000532:D320000#r5c0].",
-            "usedCites": ["[20260318000532:D320000#r5c0]"],
-        }
+            return {"statement": ""}
+        return _draft(support=[{"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}])
 
-    res = summarize(_ctx(), payload_many, sources=_sources(), llm=flaky_llm)
+    res = build_claim(_ctx(), payload, sources=_sources(), llm=flaky)
     assert calls["n"] == 2
-    assert "590.7십억원" in res["summary"]["body"]
-
-
-def test_verify_blocks_mismatched_period_and_compute_uses_raw_values():
-    """#364 기간 불일치 문장을 차단하고, #434 반올림 전 원본값(raw)으로 증감률을 정확히 계산한다."""
-    captured: dict[str, Any] = {}
-    small_cells = {
-        "20260318000532:D320000": [
-            # 원 단위 140,000,000 → 160,000,000 (십억원 반올림 시 0.1 → 0.2로 100% 왜곡되지만 원본값은 +14.3%)
-            TableCell(
-                row=1, col=0, label="기타비용", tag="etc", company="SKT",
-                period="2025Q4", value=160_000_000.0, unit="원", basis="연결",
-                published_date=date(2026, 3, 18), months=3,
-            ),
-            TableCell(
-                row=1, col=1, label="기타비용", tag="etc", company="SKT",
-                period="2024Q4", value=140_000_000.0, unit="원", basis="연결",
-                published_date=date(2025, 3, 19), months=3,
-            ),
-        ]
-    }
-
-    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> dict[str, Any]:
-        evidence_str = messages[1]["content"].split("<evidence>\n", 1)[1].split("\n</evidence>", 1)[0]
-        captured["evidence"] = json.loads(evidence_str)
-        return {
-            "title": "기타비용 추이",
-            "body": (
-                "- SKT 4Q25 기타비용은 0.2십억원으로 전년 대비 +14.3% 증가했습니다 [20260318000532:D320000#r1c0].\n"
-                "- SKT 4Q24 기타비용은 0.2십억원입니다 [20260318000532:D320000#r1c0]."
-            ),
-            "usedCites": ["[20260318000532:D320000#r1c0]"],
-        }
-
-    cards = [{"id": "c-small", "kind": "table", "tableId": "20260318000532:D320000", "rows": [1], "cols": [0, 1], "vcol": 0}]
-    payload = _base_payload(selected=["c-small"], cards=cards)
-
-    result = summarize(_ctx(), payload, sources=_sources(cells_by_table=small_cells), llm=fake_llm)
-    # 원본값 기반 +14.3% 계산 확인
-    assert any("+14.3%" in f["text"] for f in captured["evidence"]["facts"])
-    # 4Q25 값(0.2십억원)은 통과, 4Q24로 기간을 바꿔치기한 문장은 차단
-    assert "4Q25 기타비용은 0.2십억원" in result["summary"]["body"]
-    assert "4Q24 기타비용은 0.2십억원" not in result["summary"]["body"]
-    assert result["meta"]["blankedSentences"] == 1
+    assert res["claim"]["support"]
 
 
 def test_doc_card_skipped_index_and_skipped_figures_warning():
-    """doc_card의 CardSkipped 처리, DocFigure.index 보존, skipped_figures 경고를 확인한다."""
+    """doc_card의 CardSkipped 처리, DocFigure.index 보존, skipped_figures 경고."""
 
-    def fetch_doc(ctx: JobContext, doc: dict[str, Any], card: dict[str, Any]) -> DocInfo | None:
+    def fetch_doc(ctx, doc, card):
         if card["id"] == "d-skip":
             raise CardSkipped("UPLOAD_NOT_READY")
-        return DocInfo(
-            title="예산안 문서",
-            source="사내 자료",
-            company="SKT",
-            summary="네트워크 투자 계획 요약",
-            figures=[DocFigure(label="투자 예산", value=300.0, unit="십억원", period="2026", index=2)],
-            skipped_figures=1,
-        )
+        return DocInfo(title="예산안 문서", source="사내 자료", company="SKT", summary="네트워크 투자 계획 요약",
+                       figures=[DocFigure(label="투자 예산", value=300.0, unit="십억원", period="2026", index=2)],
+                       skipped_figures=1)
 
-    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "title": "예산안 요약",
-            "body": "- 2026년 투자 예산은 300.0십억원입니다 [doc:41#f2].",
-            "usedCites": ["[doc:41#f2]"],
-        }
-
-    payload = _base_payload(
-        selected=["d-ok", "d-skip"],
-        cards=[
-            {"id": "d-ok", "kind": "doc", "docId": "17"},
-            {"id": "d-skip", "kind": "doc", "docId": "18"},
-        ],
+    payload = _payload(selected=["d-ok", "d-skip"], cards=[{"id": "d-ok", "kind": "doc", "docId": "17"},
+                                                         {"id": "d-skip", "kind": "doc", "docId": "18"}])
+    payload["allowed_documents"].append({"document_id": "18", "document_version_id": "42", "role": "EVIDENCE",
+                                         "company": "SKT", "published_date": "2026-02-11"})
+    result = build_claim(
+        _ctx(allowed_versions=("41", "42")), payload,
+        sources=ClaimSources(tables=lambda c, dv, card: [], doc_card=fetch_doc),
+        llm=lambda m, s: _draft(statement="SKT는 내년 네트워크 투자를 늘린다",
+                                support=[{"text": "2026년 투자 예산은 300.0십억원이다", "cites": ["[doc:41#f2]"]}]),
     )
-    payload["allowed_documents"].append(
-        {"document_id": "18", "document_version_id": "42", "role": "EVIDENCE", "company": "SKT", "published_date": "2026-02-11"}
-    )
-    ctx = _ctx(allowed_versions=("41", "42"))
-    sources = SummarySources(tables=lambda c, dv, card: [], doc_card=fetch_doc)
-
-    result = summarize(ctx, payload, sources=sources, llm=fake_llm)
-    assert result["summary"]["cites"][0]["cite"] == "[doc:41#f2]"
+    assert result["claim"]["cites"][0]["cite"] == "[doc:41#f2]"
     assert result["meta"]["skippedCards"] == [{"cardId": "d-skip", "reason": "UPLOAD_NOT_READY"}]
     assert any("수치 1개" in w for w in result["meta"]["warnings"])
 
+
+def test_dash_card_expands_through_build_chart_like_analysis():
+    """대시보드 카드는 build_chart 스펙의 점으로 [dash:…] 근거 줄을 만든다(검토와 같은 규칙). 기준 시점 이후 점은 뺀다."""
+    panel = "v2:perf_combo:SKT:y:consolidated:eok"
+    seen_args: list[dict[str, str]] = []
+
+    def charts(ctx, args):
+        seen_args.append(args)
+        pt = lambda v, pub: {"value": v, "cites": [f"[{SKT}#r6c0]"], "published_date": pub, "cites_complete": True}
+        return {"kind": "perf_combo", "title": "SKT 매출·영업이익", "basis": "consolidated", "labels": ["2024", "2025", "2026"],
+                "series": [{"name": "영업이익률", "company": "SKT", "format": "percent", "mark": "line",
+                            "points": [pt(8.1, "2025-03-19"), pt(9.4, "2026-03-18"), pt(11.0, "2027-03-10")]}]}
+
+    captured: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        captured["lines"] = _evidence(messages)["lines"]
+        cite = next(ln["cite"] for ln in captured["lines"] if ln["period"] == "2025")
+        return _draft(statement="SKT 영업이익률이 개선됐다",
+                      support=[{"text": "SKT 영업이익률은 2024년 8.1%에서 2025년 9.4%로 올랐다", "cites": [cite]}])
+
+    sources = ClaimSources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None, charts=charts)
+    result = build_claim(_ctx(), _payload(selected=["d1"], cards=[{"id": "d1", "kind": "dash", "panel": panel}]),
+                         sources=sources, llm=fake_llm)
+
+    assert seen_args == [{"kind": "perf_combo", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "bil"}]
+    assert {ln["period"] for ln in captured["lines"]} == {"2024", "2025"}  # 2026 점(2027 공시)은 기준 시점 이후
+    claim = result["claim"]
+    assert claim["support"][0]["cites"] == [f"[dash:{panel}#%EC%98%81%EC%97%85%EC%9D%B4%EC%9D%B5%EB%A5%A0@2025]"]
+    assert claim["cites"][0]["cardId"] == "d1"
+    assert result["meta"]["usedCardIds"] == ["d1"]
