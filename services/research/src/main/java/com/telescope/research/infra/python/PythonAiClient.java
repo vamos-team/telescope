@@ -30,6 +30,11 @@ public interface PythonAiClient {
     JobStartResponse startPrediction(PredictionRequest request);
 
     /**
+     * 프롬프트 카드 구성 작업을 시작한다(#527). 문장으로 캔버스 카드·연결 배치안을 만든다.
+     */
+    JobStartResponse startCardPlan(CardPlanRequest request);
+
+    /**
      * 재무 데이터 적재 작업(DART 수집 → 새 DuckDB 파일)을 시작한다(#135).
      */
     JobStartResponse startDataSync(DataSyncRequest request);

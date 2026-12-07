@@ -6,6 +6,7 @@ import com.telescope.research.infra.python.AiCallRejectedException;
 import com.telescope.research.infra.python.AiJobNotFoundException;
 import com.telescope.research.infra.python.AiJobStatus;
 import com.telescope.research.infra.python.AnalysisRequest;
+import com.telescope.research.infra.python.CardPlanRequest;
 import com.telescope.research.infra.python.JobStatusResponse;
 import com.telescope.research.infra.python.PredictionRequest;
 import com.telescope.research.infra.python.PythonAiClient;
@@ -64,7 +65,8 @@ public class JobService {
     /** 이 서비스가 시작 요청을 저장해 보내고 다시 보내는 작업 종류와 그 요청 형식. */
     private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
             JobType.ANALYSIS, AnalysisRequest.class,
-            JobType.PREDICTION, PredictionRequest.class);
+            JobType.PREDICTION, PredictionRequest.class,
+            JobType.CARD_PLAN, CardPlanRequest.class);
 
     private final JobRepository jobRepository;
     private final PythonAiClient aiClient;
@@ -312,6 +314,7 @@ public class JobService {
         return switch (request) {
             case AnalysisRequest analysis -> aiClient.startAnalysis(analysis).jobId();
             case PredictionRequest prediction -> aiClient.startPrediction(prediction).jobId();
+            case CardPlanRequest cardPlan -> aiClient.startCardPlan(cardPlan).jobId();
             default -> throw new IllegalStateException("보낼 수 없는 시작 요청 형식: " + request.getClass().getSimpleName());
         };
     }
