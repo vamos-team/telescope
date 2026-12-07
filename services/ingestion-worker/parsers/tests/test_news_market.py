@@ -14,11 +14,20 @@ NAVER = json.dumps({"items": [{
     "description": "SK텔레콤이 <b>AI</b> 에이전트를 내놨다.",
     "pubDate": "Fri, 04 Dec 2026 16:20:14 +0900"}]}, ensure_ascii=False).encode()
 
-GOOGLE = """<?xml version="1.0"?><rss><channel>
-<item><title>KT, 임원 25% 감축 - 조선비즈</title><link>https://news.google.com/rss/articles/CBMiAAA?oc=5</link>
-<guid>CBMiAAA</guid><pubDate>Tue, 02 Mar 2021 08:00:00 GMT</pubDate><description>&lt;a href="x"&gt;KT&lt;/a&gt;</description>
-<source url="https://biz.chosun.com">조선비즈</source></item>
-</channel></rss>""".encode()
+SEED = {"item_code": "030200", "item_name": "KT", "source": "조선비즈", "source_url": "https://biz.chosun.com",
+        "pub_date": "Tue, 02 Mar 2021 08:00:00 GMT", "title": "KT, 임원 25% 감축 - 조선비즈",
+        "link": "https://news.google.com/rss/articles/CBMiAAA?oc=5"}
+
+
+def seed_item() -> dict:
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d, "s.jsonl")
+        path.write_text(json.dumps(SEED, ensure_ascii=False) + "\n", encoding="utf-8")
+        [item] = N.seed_items(path, "news_seed/s.jsonl")
+    return item
+
 
 PAGE = """<html><head><meta property="og:image" content="https://img.example/a.jpg">
 <meta property="og:title" content="KT, 임원 25% 감축">
@@ -59,14 +68,14 @@ class NewsItemTest(unittest.TestCase):
         self.assertEqual(i["url"], "https://www.etnews.com/20261204000309")
         self.assertEqual(i["published_at"], datetime(2026, 12, 4, 16, 20, 14, tzinfo=KST))
 
-    def test_google_strips_publisher_suffix(self):
-        [i] = N.google_items(GOOGLE, {"corp_code": "00190321", "query": "KT", "file": "g.xml"})
+    def test_seed_strips_publisher_suffix(self):
+        i = seed_item()
         self.assertEqual(i["title"], "KT, 임원 25% 감축")
         self.assertEqual(i["url"], "")
         self.assertEqual(N.item_publisher(i)["name"], "조선비즈")
 
     def test_lookup_matches_title_publisher_and_date(self):
-        [g] = N.google_items(GOOGLE, {"corp_code": "00190321", "query": "KT", "file": "g.xml"})
+        g = seed_item()
         hit = {"title": "KT, 임원 25% <b>감축</b>", "originallink": "https://biz.chosun.com/it/2021/03/02/A/",
                "pubDate": "Tue, 02 Mar 2021 17:10:00 +0900"}
         other_pub = dict(hit, originallink="https://www.etnews.com/1")

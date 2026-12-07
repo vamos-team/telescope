@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 
-from collectors import dart_company, dart_document, dart_prelim, dart_xbrl, google_news, ir_notice, ir_pdf, naver_news, news_pages, stock_price
+from collectors import dart_company, dart_document, dart_prelim, dart_xbrl, ir_notice, ir_pdf, naver_news, news_pages, stock_price
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +51,6 @@ def _collect_market(corp_code: str, end: str, raw_dir: Path, key: str) -> dict:
 def _collect_news(corp_code: str, raw_dir: Path) -> dict:
     out = {}
     for name, run in (("naver", lambda: naver_news.collect_corp(corp_code, raw_dir)),
-                      ("google", lambda: google_news.collect_corp(corp_code, raw_dir)),
                       ("links", lambda: news_pages.resolve_links(corp_code, raw_dir)),
                       ("pages", lambda: news_pages.fetch_pages(corp_code, raw_dir))):
         try:
