@@ -13,6 +13,7 @@ from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.registry import PipelineRegistry
 
 from analysis.register import register as register_analysis
+from evaluation.register import register as register_evaluation
 from prediction.embed import QueryEmbedder
 from prediction.llm import openai_llm_from_env
 from prediction.model_client import ModelServerClient
@@ -56,3 +57,4 @@ def register(registry: PipelineRegistry) -> None:
 
     # agent 서버의 등록 함수는 하나라 검토도 여기서 붙인다(#357)
     register_analysis(registry)
+    register_evaluation(registry, client=client, llm=llm, target=target)
