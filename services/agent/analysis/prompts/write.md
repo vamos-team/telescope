@@ -31,6 +31,7 @@
 | 칸 | 뜻 |
 |---|---|
 | `claims` | 판정이 끝난 주장. `evidence`는 코드가 확인한 근거다 |
+| `claims[].estimate` | 직접 근거가 없어 코드가 하위 요소로 계산한 분해추정. 없으면 `null`. `text`는 코드가 쓴 결과 문장, `formula`는 산식, `assumptions`는 근거 없이 둔 가정이다 |
 | `insights[].facts` | 코드가 계산한 사실. 글에 쓸 수 있는 숫자는 여기와 `evidence[].label`에 있는 것뿐이다 |
 | `codeFindings` | 코드가 이미 찾은 지적. 같은 내용을 다시 쓰지 않는다 |
 | `cards` | 지적에 쓸 수 있는 카드 |
@@ -63,7 +64,8 @@
 - 주장을 판정과 다른 절에 넣지 않는다.
 - 근거를 말하는 문장 끝에는 그 근거의 cite를 붙인다. 예: "IR은 감가상각비 감소 추세라고 밝혔다 [doc:41]."
 - cite는 `claims[].evidence[].cite`와 `insights[].facts[].cite`에 있는 것만 쓴다.
-- 숫자는 `facts[].text`와 `evidence[].label`에 있는 것만 단위까지 그대로 쓴다.
+- 숫자는 `facts[].text`와 `evidence[].label`, `estimate.text`에 있는 것만 단위까지 그대로 쓴다.
+- `estimate`가 있는 주장은 "근거 보강이 필요한 주장" 절에서 추정임을 밝혀 쓴다. 예: "**부족** · … 직접 공시 수치는 없고, 하위 요소로 계산한 추정은 SKT AI DC 연간 감가상각비 추정 45.0십억원입니다." 가정이 있으면 가정 내용을 함께 쓴다. 추정을 사실처럼 쓰지 않는다.
 
 ## 3. 인사이트 해석 (`insights[].ai`)
 

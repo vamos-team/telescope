@@ -195,4 +195,4 @@ def test_disclosure_text_and_ir_are_cross_evidence_in_graph():
     assert sources.searches[0][2] == "SKT"  # 주장 회사로 검색을 좁힌다
     c = claim(result, "m1.0")
     assert {e["cite"]: e["source"] for e in c["evidence"]} == {"[doc:60]": "공시", "[doc:41]": "IR"}
-    assert c["verdict"] == "충분"
+    assert (c["verdict"], c["basis"]) == ("충분", "fact")
