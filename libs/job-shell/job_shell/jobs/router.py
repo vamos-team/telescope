@@ -130,6 +130,32 @@ class PredictionJobRequest(CamelModel):
         return self
 
 
+# 카드 구성 문장 상한(card-plan.md 4장). research가 먼저 400으로 거르고, 여기서 한 번 더 막는다
+CARD_PLAN_PROMPT_MAX = 500
+
+
+class CardPlanJobRequest(CamelModel):
+    """프롬프트 카드 구성(CARD_PLAN) 요청(#527). 계약은 docs/backend/card-plan.md 7.1(분석 요청과 같은 모양에서
+    `userInput` 대신 `prompt`).
+
+    기준 시점·허용 문서·판은 JobContext로 고정한다. `prompt`는 payload에만 있고 범위를 바꾸지 못한다.
+    캔버스 상태는 이미 있는 카드를 다시 제안하지 않게 넘긴다."""
+
+    card_plan_run_id: NonEmptyStr
+    as_of_date: date
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=CARD_PLAN_PROMPT_MAX)]
+    data_version: DataVersionRef | None = None
+    allowed_documents: list[AllowedDocument] = Field(default_factory=list)
+    canvas: CanvasSnapshot
+
+    @model_validator(mode="after")
+    def _check(self) -> "CardPlanJobRequest":
+        """허용 문서 규칙(기준 시점 이후 문서·중복 등)과 공용 문서 범위를 분석과 같게 확인한다."""
+        _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        _check_public_scope(self.data_version, self.allowed_documents)
+        return self
+
+
 class DataSyncActiveVersion(CamelModel):
     """적재의 비교 기준 판(#487). 워커는 이 판의 단계별 지문과 비교해 바뀐 단계만 다시 만든다."""
 
@@ -199,6 +225,20 @@ def start_analysis(body: AnalysisJobRequest, service: ServiceDep) -> JobStartRes
         as_of_date=body.as_of_date,
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.analysis_run_id,
+        **_scope(body.data_version, body.allowed_documents),
+    )
+    return JobStartResponse(job_id=job_id)
+
+
+@router.post("/card-plan", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
+def start_card_plan(body: CardPlanJobRequest, service: ServiceDep) -> JobStartResponse:
+    """프롬프트 카드 구성을 시작한다(#527). 같은 cardPlanRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
+    job_id = service.create_job(
+        JobType.CARD_PLAN,
+        _payload(body),
+        as_of_date=body.as_of_date,
+        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
+        idempotency_key=body.card_plan_run_id,
         **_scope(body.data_version, body.allowed_documents),
     )
     return JobStartResponse(job_id=job_id)

@@ -1,4 +1,4 @@
-"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION) 결과(#218, #219).
+"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN) 결과(#218, #219, #527).
 
 실제 파이프라인이 붙기 전에 research의 시작 → 결과 저장(근거 확인) → 조회와 화면(#220)을 이어 볼 수 있도록,
 계약(ai-contract 2.14, docs/ai/api-spec.md 2.4·2.6) 모양의 결과를 받은 요청으로 만든다.
@@ -92,4 +92,23 @@ def fake_prediction_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str
         "assumptions": assumptions,
         "meta": {"droppedCites": 0, "blankedTexts": [], "warnings": [FAKE_NOTICE],
                  "dataVersionId": (payload.get("data_version") or {}).get("id")},
+    }
+
+
+def fake_card_plan_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """계약 모양(docs/backend/card-plan.md 7.2)의 카드 구성 배치안을 만든다(#527).
+
+    가짜 모드는 실제 표를 찾지 못하므로, 캔버스에 이미 있는 첫 표 카드를 같은 표로 한 장 제안한다(활성 판이 있을 때만).
+    접수일이 기준 시점 이하라 research의 범위 확인을 통과한다. 그런 표가 없으면 빈 배치안과 이유를 돌려준다(P10)."""
+    cards = (payload.get("canvas") or {}).get("cards") or []
+    table = next((c for c in cards if isinstance(c, dict) and c.get("kind") == "table"
+                  and isinstance(c.get("tableId"), str) and c["tableId"].strip()
+                  and c.get("rows") and c.get("cols")), None)
+    if table is None or ctx.data_version is None:
+        return {"cards": [], "links": [], "meta": {"warnings": [FAKE_NOTICE, "캔버스에 표 카드가 없어 제안할 표를 찾지 못했습니다."]}}
+    return {
+        "cards": [{"key": "p1", "kind": "table", "tableId": table["tableId"], "rows": list(table["rows"]),
+                   "cols": list(table["cols"]), "reason": "캔버스에 있는 표와 같은 표(가짜 제안)"}],
+        "links": [],
+        "meta": {"warnings": [FAKE_NOTICE]},
     }
