@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // 검토 결과 대시보드 근거([dash:패널#계열@기간])의 분석 당시 차트 미리보기 창(#483).
 // 캔버스 카드는 실시간 최신 값으로 유지하고, 이 창에서는 분석 당시 판·기준 시점으로 계산된 차트를 보여 준다.
-import { computed, onMounted, onUnmounted, watchEffect } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   analysisSpecOf,
+  clearScopeMismatchSpec,
   ensureAnalysisChartSpec,
   isSpecKind,
   retryAnalysisChartSpec,
@@ -11,6 +12,7 @@ import {
   type AnalysisSpecState,
   type ChartSpec,
 } from "../local/chartSpec";
+import { formatAmount } from "../local/dart";
 import {
   com,
   panelOf,
@@ -38,15 +40,22 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: []; jump: [cardId: string] }>();
 
+const dialogRef = ref<HTMLElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
+let previousFocus: HTMLElement | null = null;
+
 const parsed = computed(() => parseV2PanelId(props.target.panel));
 const serverMode = computed(() => useServerSpecs());
 const specKind = computed(() => (parsed.value && isSpecKind(parsed.value.kind) ? parsed.value.kind : null));
 
-watchEffect(() => {
-  if (!serverMode.value) return;
-  if (!parsed.value || !specKind.value || props.target.analysisId === null) return;
-  void ensureAnalysisChartSpec(props.target.analysisId, props.target.panel, specKind.value, parsed.value.params);
-});
+watch(
+  () => [serverMode.value, props.target.analysisId, props.target.panel, props.target.asOfDate, specKind.value] as const,
+  ([isServer, analysisId, panel, asOfDate, kind]) => {
+    if (!isServer || !parsed.value || !kind || analysisId === null) return;
+    void ensureAnalysisChartSpec(analysisId, panel, kind, parsed.value.params, asOfDate);
+  },
+  { immediate: true },
+);
 
 const serverState = computed<AnalysisSpecState | null>(() => {
   if (!serverMode.value) return null;
@@ -69,7 +78,7 @@ const serverState = computed<AnalysisSpecState | null>(() => {
     };
   }
   const state = analysisSpecOf(props.target.analysisId, props.target.panel) ?? { status: "loading" as const };
-  // #482 미배포 서버가 analysisId를 무시하고 최신 차트(asOfDate: null)를 돌려주거나 기준 시점이 다르면 오류로 막는다
+  // 캐시에 외부 경로로 들어온 응답이라도 기준 시점이 없거나 다르면 화면에 표시하지 않는다
   if (state.status === "ok") {
     const resAsOf = state.spec.asOfDate;
     if (!resAsOf || (props.target.asOfDate && resAsOf !== props.target.asOfDate)) {
@@ -108,7 +117,8 @@ const subtitle = computed(() => {
   return "";
 });
 
-const asOfLabel = computed(() => spec.value?.asOfDate ?? props.target.asOfDate ?? props.target.quarter ?? null);
+// 분석의 기준 시점이 없을 때 페이지 분기(cv.pageQuarter)로 대신 표시하지 않는다
+const asOfLabel = computed(() => spec.value?.asOfDate ?? props.target.asOfDate ?? null);
 const dataVersionId = computed(() => spec.value?.dataset?.dataVersionId ?? null);
 const missingCount = computed(() => spec.value?.missingCount ?? 0);
 
@@ -152,25 +162,46 @@ function hasChartData(x: Chart): boolean {
       });
     case "combo":
       return x.bars.some((s) => s.v.some(Number.isFinite));
+    case "donut":
+      return x.items.some(([, v]) => Number.isFinite(v) && v > 0);
+    case "waterfall":
+      return x.steps.length > 0 && x.steps.every(([, v]) => Number.isFinite(v));
+    case "scatter":
+      return x.points.some((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y) && Number.isFinite(pt.r) && pt.r >= 0);
     case "hbars":
       return x.items.some((it) => Number.isFinite(it.v)) && x.max > 0;
+    case "treemap":
+      return x.items.some(([, v]) => Number.isFinite(v) && v > 0);
     default:
       return true;
   }
 }
 
+const yoy = (v: number[], pctRow?: boolean) =>
+  v.map((x, i) => (!i || Number.isNaN(x) || Number.isNaN(v[i - 1]) ? null : (pctRow ? x - v[i - 1] : (x / v[i - 1] - 1) * 100)));
+
+const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFmt?: (v: number) => string) => {
+  if (typeof x !== "number") return x;
+  if (!Number.isFinite(x)) return "—";
+  const u = colUnit || rowUnit;
+  if (u === "%") return x.toFixed(1) + "%";
+  if (u === "배") return x.toFixed(2) + "배";
+  return tableFmt ? tableFmt(x) : com(x);
+};
+
 function formatSpecVal(v: number | null, format: "amount" | "percent", unitLabel: string, unit: ChartSpec["unit"]): string {
   if (v === null || !Number.isFinite(v)) return "—";
   if (format === "percent") return `${v.toFixed(1)}%`;
-  const num = unit === "tril" ? v.toFixed(2) : unit === "bil" ? com(Math.round(v * 10) / 10) : com(Math.round(v));
+  const num = formatAmount(v, unit);
   return unitLabel ? `${num}${unitLabel}` : num;
 }
 
 const citedValue = computed<string | null>(() => {
   const seriesName = props.target.series;
   const periodLabel = props.target.period;
-  if (!seriesName || !periodLabel) return null;
+  if (!seriesName) return null;
   if (spec.value) {
+    if (!periodLabel) return null;
     const s = spec.value.series.find((x) => x.name === seriesName);
     if (!s) return null;
     const idx = spec.value.labels.indexOf(periodLabel);
@@ -179,6 +210,17 @@ const citedValue = computed<string | null>(() => {
   }
   const c = chart.value;
   if (!c) return null;
+  if (c.type === "donut") {
+    const valid = c.items.filter(([, v]) => Number.isFinite(v) && v > 0);
+    const tot = valid.reduce((a, x) => a + x[1], 0);
+    const hit = valid.find(([n]) => n === seriesName);
+    if (hit && tot > 0) {
+      const f = c.fmt ?? com;
+      return `${f(hit[1])} (${((hit[1] / tot) * 100).toFixed(1)}%)`;
+    }
+    return null;
+  }
+  if (!periodLabel) return null;
   if (c.type === "bars" || c.type === "lines" || c.type === "stack") {
     const s = c.series.find((x) => x.name === seriesName);
     const idx = c.labels.indexOf(periodLabel);
@@ -209,6 +251,19 @@ const citedValue = computed<string | null>(() => {
       const v = it.s[idx];
       return Number.isFinite(v) ? (it.unit === "%" ? `${v.toFixed(1)}%` : `${com(v)}${it.unit}`) : "—";
     }
+  } else if (c.type === "heat") {
+    const r = c.rows.find((x) => x.n === seriesName);
+    const idx = c.cols.indexOf(periodLabel);
+    if (r && idx >= 0) {
+      const v = r.v[idx];
+      return Number.isFinite(v) ? (r.pct ? `${v.toFixed(1)}%` : (c.fmt ? c.fmt(v) : com(v))) : "—";
+    }
+  } else if (c.type === "table") {
+    const r = c.rows.find((x) => x.n === seriesName);
+    const idx = c.cols.indexOf(periodLabel);
+    if (r && idx >= 0) {
+      return fmtCell(r.v[idx], r.unit, c.metrics?.[idx]?.unit, c.fmt);
+    }
   }
   return null;
 });
@@ -237,30 +292,74 @@ const kpiItems = computed(() => {
 
 function retry() {
   if (!parsed.value || !specKind.value || props.target.analysisId === null) return;
-  void retryAnalysisChartSpec(props.target.analysisId, props.target.panel, specKind.value, parsed.value.params);
+  void retryAnalysisChartSpec(props.target.analysisId, props.target.panel, specKind.value, parsed.value.params, props.target.asOfDate);
+}
+
+function close() {
+  const prev = previousFocus;
+  previousFocus = null;
+  emit("close");
+  if (prev && prev.isConnected) nextTick(() => prev.focus());
+}
+
+function jump(cardId: string) {
+  previousFocus = null;
+  emit("jump", cardId);
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === "Escape") emit("close");
+  if (e.key === "Escape") {
+    e.preventDefault();
+    close();
+    return;
+  }
+  if (e.key === "Tab" && dialogRef.value) {
+    const focusables = [...dialogRef.value.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )];
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
 }
-onMounted(() => window.addEventListener("keydown", onKeydown));
-onUnmounted(() => window.removeEventListener("keydown", onKeydown));
+
+onMounted(() => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  window.addEventListener("keydown", onKeydown);
+  void nextTick(() => closeBtnRef.value?.focus());
+});
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKeydown);
+  if (props.target.analysisId !== null) {
+    clearScopeMismatchSpec(props.target.analysisId, props.target.panel);
+  }
+});
 </script>
 
 <template>
-  <div class="scrim top dpv-scrim" @click.self="emit('close')">
-    <section class="share dpv" role="dialog" aria-modal="true" aria-label="분석 당시 근거 차트">
+  <div class="scrim top dpv-scrim" @click.self="close">
+    <section ref="dialogRef" class="share dpv" role="dialog" aria-modal="true" aria-label="분석 당시 근거 차트">
       <header class="dpv-head">
         <div class="dpv-title-wrap">
           <div class="dpv-badges">
-            <span class="dpv-badge">{{ serverMode ? "분석 당시 값" : "로컬 계산" }}</span>
-            <span v-if="asOfLabel" class="dpv-meta">기준 시점 {{ asOfLabel }}</span>
-            <span v-if="dataVersionId !== null" class="dpv-meta">데이터 판 #{{ dataVersionId }}</span>
+            <template v-if="serverMode">
+              <span class="dpv-badge">분석 당시 값</span>
+              <span v-if="asOfLabel" class="dpv-meta">기준 시점 {{ asOfLabel }}</span>
+              <span v-if="dataVersionId !== null" class="dpv-meta">데이터 판 #{{ dataVersionId }}</span>
+            </template>
+            <span v-else class="dpv-badge">현재 로컬 값</span>
           </div>
           <h2>{{ title }}</h2>
           <p v-if="subtitle" class="dpv-sub">{{ subtitle }}</p>
         </div>
-        <button type="button" class="x" aria-label="닫기" @click="emit('close')">✕</button>
+        <button ref="closeBtnRef" type="button" class="x" aria-label="닫기" @click="close">✕</button>
       </header>
 
       <div v-if="target.series || target.period" class="dpv-cite-bar">
@@ -313,6 +412,50 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
             </div>
           </div>
 
+          <div v-else-if="chart.type === 'heat'" class="tbl">
+            <table class="heat">
+              <thead><tr><th /><th v-for="y in chart.cols" :key="y" :class="{ 'cited-col': target.period === y }">{{ y }}</th></tr></thead>
+              <tbody>
+                <tr v-for="r in chart.rows" :key="r.n">
+                  <td>{{ r.n }}</td>
+                  <td
+                    v-for="(x, i) in r.v"
+                    :key="i"
+                    :class="{ 'cited-cell': target.series === r.n && target.period === chart.cols[i] }"
+                  >
+                    <span
+                      class="cell"
+                      :style="{ background: `color-mix(in srgb,var(--s1) ${Math.round(Math.min(Math.abs(yoy(r.base ?? r.v, r.pct)[i] ?? 0) / 30, 1) * 38)}%,transparent)` }"
+                    >
+                      {{ Number.isNaN(x) ? "—" : r.pct ? x.toFixed(1) + "%" : (chart.fmt ? chart.fmt(x) : com(x)) }}
+                      <small v-if="yoy(r.base ?? r.v, r.pct)[i] === null">&nbsp;</small>
+                      <small v-else>{{ yoy(r.base ?? r.v, r.pct)[i]! >= 0 ? "▲" : "▼" }} {{ Math.abs(yoy(r.base ?? r.v, r.pct)[i]!).toFixed(1) }}{{ r.pct ? "%p" : "%" }}</small>
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-else-if="chart.type === 'table'" class="tbl">
+            <table class="ftbl">
+              <thead><tr><th>{{ chart.hl }}</th><th v-for="h in chart.cols" :key="h" class="n" :class="{ 'cited-col': target.period === h }">{{ h }}</th></tr></thead>
+              <tbody>
+                <tr v-for="r in chart.rows" :key="r.n" :class="{ b: r.b }">
+                  <td>{{ r.n }}</td>
+                  <td
+                    v-for="(x, i) in r.v"
+                    :key="i"
+                    class="n"
+                    :class="{ 'cited-cell': target.series === r.n && target.period === chart.cols[i] }"
+                  >
+                    {{ fmtCell(x, r.unit, chart.metrics?.[i]?.unit, chart.fmt) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
           <SvgChart v-else-if="hasChartData(chart)" :chart="chart" :highlight="highlight" />
           <p v-else class="cap empty-chart">분석 당시 기준 시점에 표시할 공시 데이터가 없습니다.</p>
 
@@ -325,8 +468,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           {{ liveCardId ? "캔버스 카드는 최신 값으로 유지됩니다." : "현재 캔버스에 이 카드가 없거나 삭제되었습니다." }}
         </span>
         <div class="dpv-foot-actions">
-          <button v-if="liveCardId" type="button" class="line" @click="emit('jump', liveCardId)">현재 카드로 이동</button>
-          <button type="button" class="primary" @click="emit('close')">닫기</button>
+          <button v-if="liveCardId" type="button" class="line" @click="jump(liveCardId)">현재 카드로 이동</button>
+          <button type="button" class="primary" @click="close">닫기</button>
         </div>
       </footer>
     </section>

@@ -10,6 +10,7 @@ vi.mock("../sync/http", async (orig) => ({ ...(await orig<typeof import("../sync
 
 import {
   analysisSpecOf,
+  clearScopeMismatchSpec,
   ensureAnalysisChartSpec,
   ensureChartSpec,
   resetChartSpecs,
@@ -167,9 +168,9 @@ describe("SvgChart 강조 렌더링", () => {
     );
     expect(hlComboHtml).toContain("hl-band");
     expect(hlComboHtml).toContain("hl-halo");
-    expect(hlComboHtml).toContain("hl-dot");
-    expect(hlComboHtml).toContain("hl-lbl");
-    expect(hlComboHtml).toContain("3,000");
+    expect(hlComboHtml).toMatch(/<circle[^>]*class="hl-dot"[^>]*><title>2025 · FCF 3,000<\/title><\/circle>/);
+    expect(hlComboHtml).toMatch(/<text[^>]*class="hl-val"[^>]*>(?:<!--v-if-->)?3,000<\/text>/);
+    expect(hlComboHtml).toMatch(/<text[^>]*class="hl-lbl"[^>]*>(?:<!--v-if-->)?2025<\/text>/);
 
     const barsChart = specToChart(makeSpec({
       kind: "growth_rev_op",
@@ -183,8 +184,9 @@ describe("SvgChart 강조 렌더링", () => {
       createSSRApp({ render: () => h(SvgChart, { chart: barsChart, highlight: { series: "매출 성장률", period: "2025Q1" } }) }),
     );
     expect(hlBarsHtml).toContain("hl-band");
-    expect(hlBarsHtml).toContain("hl-bar");
-    expect(hlBarsHtml).toContain("3.2%");
+    expect(hlBarsHtml).toMatch(/<rect[^>]*class="hl-bar"[^>]*><title>2025Q1 · 매출 성장률 3\.2%<\/title><\/rect>/);
+    expect(hlBarsHtml).toMatch(/<text[^>]*class="hl-val"[^>]*>(?:<!--v-if-->)?3\.2%<\/text>/);
+    expect(hlBarsHtml).toMatch(/<text[^>]*class="hl-lbl"[^>]*>(?:<!--v-if-->)?2025Q1<\/text>/);
 
     const linesChart = specToChart(makeSpec({
       kind: "margin_lines",
@@ -198,8 +200,9 @@ describe("SvgChart 강조 렌더링", () => {
       createSSRApp({ render: () => h(SvgChart, { chart: linesChart, highlight: { series: "영업이익률", period: "2024" } }) }),
     );
     expect(hlLinesHtml).toContain("hl-line");
-    expect(hlLinesHtml).toContain("hl-dot");
-    expect(hlLinesHtml).toContain("9.8%");
+    expect(hlLinesHtml).toMatch(/<circle[^>]*class="hl-dot"[^>]*><title>2024 · 영업이익률 9\.8%<\/title><\/circle>/);
+    expect(hlLinesHtml).toMatch(/<text[^>]*class="hl-val"[^>]*>(?:<!--v-if-->)?9\.8%<\/text>/);
+    expect(hlLinesHtml).toMatch(/<text[^>]*class="hl-lbl"[^>]*>(?:<!--v-if-->)?2024<\/text>/);
 
     const hbarsChart = specToChart(makeSpec({
       kind: "peer_opm",
@@ -214,8 +217,25 @@ describe("SvgChart 강조 렌더링", () => {
     const hlHbarsHtml = await renderToString(
       createSSRApp({ render: () => h(SvgChart, { chart: hbarsChart, highlight: { series: "SKT", period: "2025" } }) }),
     );
-    expect(hlHbarsHtml).toContain("hl-bar");
-    expect(hlHbarsHtml).toContain("hl-lbl");
+    expect(hlHbarsHtml).toMatch(/<rect[^>]*class="hl-bar"[^>]*><title>SKT 10\.1%<\/title><\/rect>/);
+    expect(hlHbarsHtml).toMatch(/<text[^>]*class="hl-lbl"[^>]*>(?:<!--v-if-->)?1 {2}SKT<\/text>/);
+    expect(hlHbarsHtml).toMatch(/<text[^>]*class="hl-val"[^>]*>(?:<!--v-if-->)?10\.1%<\/text>/);
+
+    const donutHtml = await renderToString(
+      createSSRApp({
+        render: () => h(SvgChart, {
+          chart: {
+            type: "donut",
+            items: [["지급수수료", 400], ["종업원급여", 600]],
+            colors: ["--s1", "--s2"],
+          },
+          highlight: { series: "지급수수료", period: "2025" },
+        }),
+      }),
+    );
+    expect(donutHtml).toMatch(/<circle[^>]*class="donut-seg hl-donut"[^>]*><title>지급수수료 400 \(40\.0%\)<\/title><\/circle>/);
+    expect(donutHtml).toMatch(/<text[^>]*class="hl-lbl"[^>]*>(?:<!--v-if-->)?지급수수료<\/text>/);
+    expect(donutHtml).toMatch(/<text[^>]*class="hl-val"[^>]*>(?:<!--v-if-->)?40\.0% · 400<\/text>/);
   });
 });
 
@@ -232,16 +252,22 @@ describe("DashPreviewDialog 렌더링", () => {
     ...over,
   });
 
-  it("분석 당시 차트·배지·기준 시점·강조 근거·현재 카드 이동 버튼을 표시한다", async () => {
-    http.fetchChartSpec.mockResolvedValue(makeSpec());
-    await ensureAnalysisChartSpec(42, panelId, "cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
+  it("분석 당시 차트·배지·기준 시점·강조 근거(소수 표기 일치)·현재 카드 이동 버튼을 표시한다", async () => {
+    http.fetchChartSpec.mockResolvedValue(makeSpec({
+      series: [
+        { name: "영업활동", company: "SKT", format: "amount", mark: "bar", axis: "left", highlight: false, points: [pt(5000), pt(5200)] },
+        { name: "FCF", company: "SKT", format: "amount", mark: "line", axis: "left", highlight: false, points: [pt(2500), pt(3000.4)] },
+      ],
+    }));
+    await ensureAnalysisChartSpec(42, panelId, "cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" }, "2026-03-31");
     const html = await renderToString(
       createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget(), liveCardId: "c-dash-1" }) }),
     );
     expect(html).toContain("분석 당시 값");
     expect(html).toContain("기준 시점 2026-03-31");
     expect(html).toContain("데이터 판 #2");
-    expect(html).toContain("3,000십억원");
+    expect(html).toContain("3,000.4십억원");
+    expect(html).toMatch(/<text[^>]*class="hl-val"[^>]*>(?:<!--v-if-->)?3,000\.4<\/text>/);
     expect(html).toContain("현재 카드로 이동");
     expect(html).toContain("hl-dot");
   });
@@ -278,20 +304,31 @@ describe("DashPreviewDialog 렌더링", () => {
     expect(html).not.toContain("svg class=\"dchart\"");
   });
 
-  it("백엔드가 analysisId를 무시하고 asOfDate가 없거나 다른 차트를 주면 오류로 막는다", async () => {
+  it("백엔드가 analysisId를 무시하고 asOfDate가 없거나 다른 차트를 주면 성공으로 캐시하지 않고 재요청 시 복구한다", async () => {
     const params = { company: "SKT", period: "y" as const, basis: "consolidated" as const, unit: "bil" as const };
     http.fetchChartSpec
       .mockResolvedValueOnce(makeSpec({ asOfDate: null, dataset: { dataVersionId: 9 } }))
+      .mockResolvedValueOnce(makeSpec({ asOfDate: "2026-03-31", dataset: { dataVersionId: 2 } }))
       .mockResolvedValueOnce(makeSpec({ asOfDate: "2025-12-31", dataset: { dataVersionId: 1 } }));
 
-    await ensureAnalysisChartSpec(51, panelId, "cf_act", params);
+    await ensureAnalysisChartSpec(51, panelId, "cf_act", params, "2026-03-31");
+    expect(analysisSpecOf(51, panelId)).toMatchObject({ status: "error", scopeMismatch: true });
     const nullAsOfHtml = await renderToString(
-      createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget({ analysisId: 51 }), liveCardId: "c-dash-1" }) }),
+      createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget({ analysisId: 51, asOfDate: null }), liveCardId: "c-dash-1" }) }),
     );
     expect(nullAsOfHtml).toContain("분석 당시 차트를 확인할 수 없습니다.");
+    // asOfDate가 없을 때 quarter(페이지 분기)를 기준 시점으로 대신 표시하지 않는다
+    expect(nullAsOfHtml).not.toContain("기준 시점");
     expect(nullAsOfHtml).not.toContain("svg class=\"dchart\"");
 
-    await ensureAnalysisChartSpec(52, panelId, "cf_act", params);
+    // 모달을 닫을 때 scopeMismatch 오류를 비우면 서버가 준비된 뒤 재요청 시 복구된다
+    clearScopeMismatchSpec(51, panelId);
+    await ensureAnalysisChartSpec(51, panelId, "cf_act", params, "2026-03-31");
+    expect(http.fetchChartSpec).toHaveBeenCalledTimes(2);
+    expect(analysisSpecOf(51, panelId)).toMatchObject({ status: "ok" });
+
+    await ensureAnalysisChartSpec(52, panelId, "cf_act", params, "2026-03-31");
+    expect(analysisSpecOf(52, panelId)).toMatchObject({ status: "error", scopeMismatch: true });
     const mismatchHtml = await renderToString(
       createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget({ analysisId: 52, asOfDate: "2026-03-31" }), liveCardId: "c-dash-1" }) }),
     );

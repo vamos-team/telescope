@@ -28,6 +28,7 @@ import { SYNC_MODE, ANALYSIS_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE } from "./syn
 import { api } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
+import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
 import { parse, sync, type Route } from "./router";
 
@@ -306,6 +307,11 @@ function focusCite(raw: string, ctx?: CiteContext) {
   if (c.startsWith("dash:")) {
     const parsed = parseDashCite(c);
     if (parsed) {
+      // 공시=서버, 분석=로컬 조합에서는 분석 스냅샷(analysisId)이 없으므로 기존 캔버스 카드 이동을 유지한다
+      if (useServerSpecs() && ctx?.analysisId == null) {
+        const liveId = cv.cards.find((x) => x.kind === "dash" && x.panel === parsed.panel)?.id;
+        if (liveId) { focusCard(liveId); return; }
+      }
       dashPreview.value = {
         cite: raw,
         panel: parsed.panel,
@@ -313,7 +319,7 @@ function focusCite(raw: string, ctx?: CiteContext) {
         period: parsed.period,
         analysisId: ctx?.analysisId ?? null,
         asOfDate: ctx?.asOfDate ?? null,
-        quarter: ctx?.quarter ?? cv.pageQuarter ?? null,
+        quarter: ctx?.quarter ?? null,
       };
     }
     return;
@@ -678,12 +684,14 @@ const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Elem
 const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
 const trackSpace = (e: KeyboardEvent) => {
   if (e.code !== "Space") return;
+  if (dashPreview.value) return;
   if (mouseFocusedButton()) e.preventDefault();
   if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
 };
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
+  if (dashPreview.value) return;  // 분석 당시 근거 미리보기가 열린 동안 캔버스 단축키 중지
   // V: 선택 도구, H: 손 도구
   if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
     tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";

@@ -58,6 +58,8 @@ export interface AnalysisSpecError {
   httpStatus: number;
   message: string;
   retryable: boolean;
+  /** 응답의 asOfDate 누락·불일치(배포 순서 불일치 등)로 차단된 경우: 모달 재오픈/재요청 시 다시 조회할 수 있게 표시 */
+  scopeMismatch?: boolean;
 }
 
 export type AnalysisSpecState =
@@ -134,26 +136,62 @@ export function retryChartSpec(id: string, kind: SpecKind, p: SpecParams): Promi
   return ensureChartSpec(id, kind, p);
 }
 
-/** 분석 당시 판·기준 시점의 ChartSpec을 요청한다(#483). 최신 차트 캐시(SPECS)와 키·맵을 분리하며 실패 시 최신 값으로 폴백하지 않는다 */
-export function ensureAnalysisChartSpec(analysisId: number, panelId: string, kind: SpecKind, p: SpecParams): Promise<void> {
+/** 분석 당시 판·기준 시점의 ChartSpec을 요청한다(#483). 최신 차트 캐시(SPECS)와 키·맵을 분리하며 실패·기준 시점 불일치 시 최신 값으로 폴백하지 않는다 */
+export function ensureAnalysisChartSpec(
+  analysisId: number,
+  panelId: string,
+  kind: SpecKind,
+  p: SpecParams,
+  expectedAsOfDate?: string | null,
+): Promise<void> {
   if (!useServerSpecs()) return Promise.resolve();
   const key = analysisSpecKey(analysisId, panelId);
   if (ANALYSIS_SPECS.has(key)) return ANALYSIS_PENDING.get(key) ?? Promise.resolve();
   const g = generation;
   ANALYSIS_SPECS.set(key, { status: "loading" });
   const run = fetchChartSpec(specRequest(kind, p, analysisId)).then(
-    (spec) => { if (g === generation) ANALYSIS_SPECS.set(key, { status: "ok", spec }); },
+    (spec) => {
+      if (g !== generation) return;
+      // #482 미배포 서버가 analysisId를 무시하고 최신 차트(asOfDate: null)를 내려주거나 기준 시점이 다르면 성공으로 캐시하지 않는다
+      if (!spec.asOfDate || (expectedAsOfDate && spec.asOfDate !== expectedAsOfDate)) {
+        ANALYSIS_SPECS.set(key, {
+          status: "error",
+          code: null,
+          httpStatus: 0,
+          message: "분석 당시 차트를 확인할 수 없습니다.",
+          retryable: false,
+          scopeMismatch: true,
+        });
+        return;
+      }
+      ANALYSIS_SPECS.set(key, { status: "ok", spec });
+    },
     (err) => { if (g === generation) ANALYSIS_SPECS.set(key, { status: "error", ...toAnalysisChartError(err) }); },
   ).finally(() => { if (ANALYSIS_PENDING.get(key) === run) ANALYSIS_PENDING.delete(key); });
   ANALYSIS_PENDING.set(key, run);
   return run;
 }
 
+/** 기준 시점 불일치(롤링 배포 중 구버전 응답 등) 오류를 비워 모달을 다시 열 때 재요청할 수 있게 한다 */
+export function clearScopeMismatchSpec(analysisId: number, panelId: string): void {
+  const key = analysisSpecKey(analysisId, panelId);
+  const existing = ANALYSIS_SPECS.get(key);
+  if (existing?.status === "error" && existing.scopeMismatch) {
+    ANALYSIS_SPECS.delete(key);
+  }
+}
+
 /** 실패한 분석 당시 차트만 다시 요청한다 */
-export function retryAnalysisChartSpec(analysisId: number, panelId: string, kind: SpecKind, p: SpecParams): Promise<void> {
+export function retryAnalysisChartSpec(
+  analysisId: number,
+  panelId: string,
+  kind: SpecKind,
+  p: SpecParams,
+  expectedAsOfDate?: string | null,
+): Promise<void> {
   const key = analysisSpecKey(analysisId, panelId);
   if (ANALYSIS_SPECS.get(key)?.status === "error") ANALYSIS_SPECS.delete(key);
-  return ensureAnalysisChartSpec(analysisId, panelId, kind, p);
+  return ensureAnalysisChartSpec(analysisId, panelId, kind, p, expectedAsOfDate);
 }
 
 /** 로그인 사용자·데이터 판이 바뀌면 받은 스펙(최신·분석 당시 모두)을 비운다 */

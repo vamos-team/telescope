@@ -214,23 +214,26 @@ const view = computed(() => {
     const items = c.items.filter(([, v]) => ok(v) && v > 0);
     const tot = items.reduce((a, x) => a + x[1], 0);
     if (!items.length || tot <= 0) return null;
+    const activeHl = !!hlSeries && items.some(([name]) => name === hlSeries);
     let acc = 0;
     items.forEach(([name, v], i) => {
       const col = c.colors[i % c.colors.length];
       const seg = (v / tot) * circ;
       const drawLen = items.length > 1 ? Math.max(1, seg - 1.8) : circ;
       const p = (v / tot) * 100;
+      const hit = activeHl && name === hlSeries;
       E.push({
         t: "circle",
         a: {
           cx, cy, r,
-          class: "donut-seg",
+          class: hit ? "donut-seg hl-donut" : "donut-seg",
           fill: "none",
           stroke: `var(${col})`,
-          "stroke-width": sw,
+          "stroke-width": hit ? sw + 4 : sw,
           "stroke-dasharray": `${drawLen} ${circ}`,
           "stroke-dashoffset": -acc,
           transform: `rotate(-90 ${cx} ${cy})`,
+          ...(activeHl ? { style: `opacity:${hit ? 1 : 0.28}` } : {}),
         },
         tip: `${name} ${f(v)} (${p.toFixed(1)}%)`,
       });
@@ -242,10 +245,12 @@ const view = computed(() => {
     const sy = Math.max(14, (H - items.length * rowH) / 2);
     items.forEach(([name, v], i) => {
       const y = sy + i * rowH, col = c.colors[i % c.colors.length], p = (v / tot) * 100;
+      const hit = activeHl && name === hlSeries;
+      const dim = activeHl && !hit;
       E.push(
-        { t: "rect", a: { x: 198, y: y + 4, width: 10, height: 10, rx: 3, style: fill(col) } },
-        text(214, y + 13, name, "m"),
-        text(W - 4, y + 13, `${p.toFixed(1)}% · ${f(v)}`, "b", "end"),
+        { t: "rect", a: { x: 198, y: y + 4, width: 10, height: 10, rx: 3, style: fill(col, dim ? 0.35 : 1) } },
+        { t: "text", a: { x: 214, y: y + 13, class: hit ? "hl-lbl" : "m", ...(dim ? { style: "opacity:0.45" } : {}) }, x: name },
+        { t: "text", a: { x: W - 4, y: y + 13, class: hit ? "hl-val" : "b", "text-anchor": "end", ...(dim ? { style: "opacity:0.45" } : {}) }, x: `${p.toFixed(1)}% · ${f(v)}` },
       );
     });
     return { W, H, E };
