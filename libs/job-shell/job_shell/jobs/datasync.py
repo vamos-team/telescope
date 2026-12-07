@@ -316,6 +316,7 @@ def make_data_sync_pipeline(
 
     비교 기준 판과 지문이 있고 `force`가 아니면 적재기에 `previous`(`dataVersionId`·`stageFingerprints`·`fetchDuckdb`)를
     넘긴다. `fetchDuckdb()`는 지난 판 파일을 로컬로 받아 그 경로를 돌려주며, 부를 때만 받는다(다 건너뛰는 날은 받지 않음).
+    돌려준 파일은 읽기 전용이다(로컬은 활성 판 파일 그 자체). 바뀐 부분은 새 판 파일에만 쓴다.
     적재기가 `unchanged: true`를 돌려주면 새 판을 올리지 않고 `{ "unchanged": true, "basedOnDataVersionId", ... }`를
     돌려준다. 새 판이면 적재기의 `stageFingerprints`·`stages`를 결과에 함께 싣는다.
     결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
