@@ -5,6 +5,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.infra.retrieval.dto.DocumentSearchResult;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
 import com.telescope.research.filing.dto.FilingDocumentTable;
@@ -51,6 +52,13 @@ public class RetrievalClientStub implements RetrievalClient {
     @Override
     public DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
                                      String from, String to) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    /** retrieval이 없으면 문서도 찾을 수 없다({@code F002}). */
+    @Override
+    public DocumentSearchResult searchDocuments(RetrievalVersion version, String embed, LocalDate asOfDate, String query,
+                                                int limit, String corpCode, List<SearchDocument> documents) {
         throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 
