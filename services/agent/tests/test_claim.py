@@ -361,3 +361,57 @@ def test_dash_card_expands_through_build_chart_like_analysis():
     assert claim["support"][0]["cites"] == [f"[dash:{panel}#%EC%98%81%EC%97%85%EC%9D%B4%EC%9D%B5%EB%A5%A0@2025]"]
     assert claim["cites"][0]["cardId"] == "d1"
     assert result["meta"]["usedCardIds"] == ["d1"]
+
+
+
+# ── Codex 리뷰 회귀 테스트(#316) ──────────────────────────────────────────
+
+
+def _cf_spec(company: str, cfo: float, fcf: float, fcf_pub: str) -> dict[str, Any]:
+    pt = lambda v, pub: {"value": v, "cites": [], "published_date": pub, "cites_complete": True}
+    return {"kind": "cf_act", "title": f"{company} 현금흐름", "basis": "consolidated", "labels": ["2025"],
+            "series": [
+                {"name": "영업활동", "company": company, "format": "amount", "mark": "bar", "points": [pt(cfo, "2026-03-10")]},
+                {"name": "FCF", "company": company, "format": "amount", "mark": "line", "points": [pt(fcf, fcf_pub)]},
+            ]}
+
+
+def test_company_diff_needs_same_series_and_keeps_year_label():
+    """(4) 대시보드의 FCF와 영업활동 현금흐름(첫 태그가 같음)을 섞지 않고, 연도 라벨은 '2025년'으로 쓴다."""
+    specs = {"SKT": _cf_spec("SKT", 900.0, 300.0, "2026-03-20"), "KT": _cf_spec("KT", 480.0, 200.0, "2026-03-10")}
+    captured: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        captured["facts"] = [f["text"] for f in _evidence(messages)["facts"]]
+        return _draft(statement="SKT 현금흐름이 KT보다 크다", gaps=["원인 자료 없음"])
+
+    cards = [{"id": "d-skt", "kind": "dash", "panel": "v2:cf_act:SKT:y:consolidated:bil"},
+             {"id": "d-kt", "kind": "dash", "panel": "v2:cf_act:KT:y:consolidated:bil"}]
+    sources = ClaimSources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None,
+                           charts=lambda ctx, args: specs[args["company"]])
+    build_claim(_ctx(), _payload(selected=["d-skt", "d-kt"], cards=cards), sources=sources, llm=fake_llm)
+
+    assert sorted(captured["facts"]) == [
+        "2025년 FCF 회사 간 비교: SKT 300.0십억원 vs KT 200.0십억원 (차이 100.0십억원)",
+        "2025년 영업활동 회사 간 비교: SKT 900.0십억원 vs KT 480.0십억원 (차이 420.0십억원)",
+    ]
+
+
+def test_period_change_uses_raw_base_even_when_rounded_to_zero():
+    """(6) 4천만원 → 8천만원은 표시 값이 0.0이어도 원래 값으로 +100.0%를 계산하고, 실제 0 기준은 증감률 없이 증감만 낸다."""
+    def facts_for(prev: float, cur: float) -> list[str]:
+        cells = {SKT: [_cell(1, 0, "기타비용", "etc", "SKT", "2025Q4", cur, "2026-03-18", unit="원"),
+                       _cell(1, 1, "기타비용", "etc", "SKT", "2024Q4", prev, "2025-03-19", unit="원")]}
+        captured: dict[str, Any] = {}
+
+        def fake_llm(messages, schema):
+            captured["facts"] = [f["text"] for f in _evidence(messages)["facts"]]
+            return _draft(statement="SKT 기타비용이 늘었다", gaps=["원인 자료 없음"])
+
+        cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [1], "cols": [0, 1], "vcol": 0}]
+        build_claim(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
+        return captured["facts"]
+
+    assert any("+100.0%" in f for f in facts_for(40_000_000.0, 80_000_000.0))
+    zero_base = facts_for(0.0, 80_000_000.0)
+    assert len(zero_base) == 1 and "증감 +0.1십억원)" in zero_base[0] and "%" not in zero_base[0]
