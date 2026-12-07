@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // IR·AR·뉴스·사내 자료 카드. 내용은 요약본과 핵심 수치(f번호 = 프롬프트의 [doc:ID#f번호])
-// 공시 원문 · IR · 잠정실적은 보고서 형태(목차 미리보기 · 카드 내 미니 보고서 · 보고서 원본 창)로 읽는다(#400, #494)
-import { computed, ref, watch } from "vue";
-import { api, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
+// 공시 원문 · IR · 잠정실적은 처음부터 에이전트 보고서(.aview .doc)와 동일한 연속 보고서 형태로 보여 준다(#400, #494, #524)
+import { computed, nextTick, ref, watch } from "vue";
+import { api, docQuarter, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
 import { FILING_SYNC_MODE } from "../../sync/config";
-import { extraUnitTables, parseReportBlocks, splitUnitTitle, tocPreview, unitDisplayLabel } from "../docReport";
+import { splitUnitTitle } from "../docReport";
+import ReportContent from "../ReportContent.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
@@ -20,74 +21,134 @@ const summary = computed(() => {
   const s = d.value?.summary?.trim() ?? "";
   return s && s !== d.value?.title ? s : "";
 });
-// 원문 단위: 펼침 여부 · 현재 단위는 이 카드 화면에서만 쓰는 상태(공동 편집 상태에 넣지 않음)
 const hasSource = computed(() => !!d.value && SOURCE_TEXT_KINDS.includes(d.value.kind));
 const units = ref<DocUnit[]>([]);
 const unitsSt = ref<"" | "loading" | "error">("");
-const open = ref(false);
-const cur = ref(0);
-const unit = ref<DocUnitText | null>(null);
-const unitSt = ref<"" | "loading" | "error">("");
+const unitMap = ref<Record<string, DocUnitText>>({});
+const unitErr = ref<Record<string, boolean>>({});
+const loadedCount = ref(0);
+const loadingMore = ref(false);
+const bodyEl = ref<HTMLElement | null>(null);
+
+const BATCH = 8;
+let loadRun = 0;
+
+async function fetchRange(start: number, end: number, run = loadRun) {
+  const doc = d.value;
+  if (!doc) return;
+  const slice = units.value.slice(start, Math.min(end, units.value.length));
+  if (!slice.length) return;
+  loadingMore.value = true;
+  for (let i = 0; i < slice.length; i += 4) {
+    if (run !== loadRun) return;
+    const chunk = slice.slice(i, i + 4);
+    await Promise.all(
+      chunk.map(async (u) => {
+        if (unitMap.value[u.unitId]) return;
+        try {
+          const got = await api.docUnitText(doc, u.unitId);
+          if (run !== loadRun) return;
+          unitMap.value = { ...unitMap.value, [u.unitId]: got };
+          if (unitErr.value[u.unitId]) {
+            const next = { ...unitErr.value };
+            delete next[u.unitId];
+            unitErr.value = next;
+          }
+        } catch {
+          if (run !== loadRun) return;
+          unitErr.value = { ...unitErr.value, [u.unitId]: true };
+        }
+      }),
+    );
+  }
+  if (run === loadRun) {
+    loadedCount.value = Math.max(loadedCount.value, Math.min(end, units.value.length));
+    loadingMore.value = false;
+  }
+}
 
 async function loadUnits() {
   if (!d.value || !hasSource.value) return;
+  const run = ++loadRun;
   unitsSt.value = "loading";
+  unitMap.value = {};
+  unitErr.value = {};
+  loadedCount.value = 0;
   try {
-    units.value = await api.docUnits(d.value);
+    const list = await api.docUnits(d.value);
+    if (run !== loadRun) return;
+    units.value = list;
     unitsSt.value = "";
-    applyUnitHighlight();
+    if (!list.length) return;
+    const uid = myHighlight.value?.unitId;
+    const targetIdx = uid ? list.findIndex((u) => u.unitId === uid) : -1;
+    const initialEnd = Math.min(list.length, Math.max(BATCH, targetIdx >= 0 ? targetIdx + 2 : BATCH));
+    await fetchRange(0, initialEnd, run);
+    if (run === loadRun && targetIdx >= 0) {
+      await nextTick();
+      bodyEl.value?.querySelector(`[data-uid="${CSS.escape(list[targetIdx].unitId)}"]`)?.scrollIntoView({ block: "start" });
+    }
   } catch {
+    if (run !== loadRun) return;
     unitsSt.value = "error";
   }
 }
 watch(() => d.value?.id, loadUnits, { immediate: true });
 
-// 단위를 빨리 바꾸면 요청이 겹친다: 가장 최근 요청의 성공 · 실패만 화면에 반영한다
-let unitReq = 0;
-async function loadUnit() {
-  const u = units.value[cur.value];
-  if (!d.value || !u) return;
-  const req = ++unitReq;
-  unitSt.value = "loading"; unit.value = null;
-  try {
-    const got = await api.docUnitText(d.value, u.unitId);
-    if (req === unitReq) { unit.value = got; unitSt.value = ""; }
-  } catch { if (req === unitReq) unitSt.value = "error"; }
+function onCardScroll() {
+  const el = bodyEl.value;
+  if (!el || loadingMore.value || loadedCount.value >= units.value.length) return;
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 300) {
+    void fetchRange(loadedCount.value, loadedCount.value + BATCH, loadRun);
+  }
 }
-watch([open, cur], () => { if (open.value) void loadUnit(); });
 
-const preview = computed(() => tocPreview(units.value, 4));
-const unitCountLabel = computed(() => {
-  if (!units.value.length) return "";
-  return units.value.some((u) => u.page != null) ? `총 ${units.value.length}쪽` : `총 ${units.value.length}개 섹션`;
+const quarter = computed(() => (d.value ? docQuarter(d.value) : null));
+const reportMeta = computed(() => {
+  const doc = d.value;
+  if (!doc) return "";
+  return [quarter.value ? `기준 ${quarter.value}` : "", doc.publisher, doc.date].filter(Boolean).join(" · ");
 });
-const currentUnit = computed(() => units.value[cur.value] ?? null);
-const currentSplit = computed(() => splitUnitTitle(unit.value?.title || currentUnit.value?.title || ""));
-const blocks = computed(() => (unit.value ? parseReportBlocks(unit.value.text) : []));
-const extraTables = computed(() => extraUnitTables(unit.value?.tableIds, blocks.value));
 
-function openSection(idx: number) {
-  cur.value = idx;
-  open.value = true;
-}
-function openReportModal() {
+const visibleSections = computed(() => {
+  const list = units.value.slice(0, loadedCount.value);
+  let prevChapter = "";
+  let prevSection = "";
+  return list.map((u) => {
+    const { chapter, section } = splitUnitTitle(unitMap.value[u.unitId]?.title || u.title);
+    const showChapter = !!chapter && chapter !== prevChapter;
+    const showSection = !!section && (showChapter || section !== prevSection);
+    if (chapter) prevChapter = chapter;
+    if (section) prevSection = section;
+    return {
+      unit: u,
+      chapter: showChapter ? chapter : "",
+      section: showSection ? section : "",
+      hasChapter: !!chapter,
+      data: unitMap.value[u.unitId] ?? null,
+      error: !!unitErr.value[u.unitId],
+    };
+  });
+});
+
+function openReportModal(unitId?: string) {
   if (!d.value) return;
-  cv.openDocReport(d.value.id, units.value[cur.value]?.unitId);
+  cv.openDocReport(d.value.id, unitId);
 }
 
 // 근거 클릭 연동(#494): 해당 카드의 수치(f번호) 또는 단위(unitId)를 강조
 const myHighlight = computed(() => (card.value && cv.docHighlight?.cardId === card.value.id ? cv.docHighlight : null));
-const isCurrentHighlighted = computed(() => !!currentUnit.value && myHighlight.value?.unitId === currentUnit.value.unitId);
-function applyUnitHighlight() {
+async function scrollToHighlight() {
   const uid = myHighlight.value?.unitId;
   if (!uid || !units.value.length) return;
   const idx = units.value.findIndex((u) => u.unitId === uid);
-  if (idx >= 0) {
-    cur.value = idx;
-    open.value = true;
-  }
+  if (idx < 0) return;
+  const need = idx + 2;
+  if (need > loadedCount.value) await fetchRange(loadedCount.value, need, loadRun);
+  await nextTick();
+  bodyEl.value?.querySelector(`[data-uid="${CSS.escape(uid)}"]`)?.scrollIntoView({ block: "start" });
 }
-watch(() => myHighlight.value?.unitId, applyUnitHighlight);
+watch(() => myHighlight.value?.unitId, () => { void scrollToHighlight(); });
 
 const rceptNo = computed(() => d.value && FILING_SYNC_MODE === "server" ? docRceptNo(d.value) : null);
 const stmtLoading = ref(false);
@@ -119,82 +180,54 @@ async function openStatements() {
 
 <template>
   <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, expanded: hasSource && open }">
+  <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, report: hasSource }">
     <SideHandles />
     <header class="drag-handle"><span class="kind" :data-kind="d.kind">{{ KIND_LABEL[d.kind] }}</span>
       <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small>{{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
+      <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal()">⤢</button>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div v-if="d.img" class="nimg"><img :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="($event.target as HTMLElement).remove()"><span>{{ d.publisher.slice(0, 1) }}</span></div>
 
     <template v-if="hasSource">
-      <!-- 접힌 상태: 보고서 목차 미리보기 (단위가 없으면 요약 → … 폴백) -->
-      <template v-if="!open">
-        <p v-if="unitsSt === 'loading' && !units.length" class="sum empty">보고서 목차를 불러오는 중…</p>
-        <div v-else-if="units.length" class="doc-toc-preview nodrag">
-          <div class="doc-toc-bar">
-            <span>보고서 목차</span>
-            <small>{{ unitCountLabel }}</small>
+      <div ref="bodyEl" class="docrep-card-scroll nodrag nowheel" @scroll="onCardScroll">
+        <article class="docrep-doc card-view">
+          <div class="dtop">
+            <h1>{{ d.title }}</h1>
+            <div class="meta"><span>{{ reportMeta }}</span></div>
           </div>
-          <ol class="doc-toc-list">
-            <li v-for="it in preview.items" :key="it.unitId">
-              <button type="button" :class="{ hl: myHighlight?.unitId === it.unitId }" @click="openSection(it.index)">
-                <span class="toc-idx">{{ it.badge }}</span>
-                <span class="toc-t">{{ it.title }}</span>
-              </button>
-            </li>
-          </ol>
-          <button v-if="preview.rest > 0" type="button" class="doc-toc-more" @click="openReportModal">
-            + {{ preview.rest }}개 섹션 더 보기 · 보고서 열기
-          </button>
-        </div>
-        <p v-else-if="summary" class="sum">{{ summary }}</p>
-        <p v-else class="sum line empty">…</p>
-      </template>
 
-      <!-- 펼친 상태: 카드 안 미니 보고서 -->
-      <div v-else class="srcx nodrag nowheel">
-        <div class="srcnav">
-          <button type="button" :disabled="cur === 0" aria-label="이전 섹션" @click="cur--">‹</button>
-          <select :value="cur" aria-label="보고서 섹션 선택" @change="cur = Number(($event.target as HTMLSelectElement).value)">
-            <option v-for="(u, i) in units" :key="u.unitId" :value="i">{{ unitDisplayLabel(u, i) }}</option></select>
-          <button type="button" :disabled="cur >= units.length - 1" aria-label="다음 섹션" @click="cur++">›</button>
-        </div>
-        <div class="rep-card-sec" :class="{ hl: isCurrentHighlighted }">
-          <span v-if="currentSplit.chapter" class="rep-card-ch">{{ currentSplit.chapter }}</span>
-          <div class="rep-card-trow">
-            <b>{{ currentSplit.section || currentUnit?.unitId }}</b>
-            <span v-if="currentUnit?.page != null" class="rep-page">p.{{ currentUnit.page }}</span>
-            <span v-if="isCurrentHighlighted" class="rep-hl-badge">근거</span>
-          </div>
-        </div>
-        <p v-if="unitSt === 'loading' && !unit" class="srcst">본문을 불러오는 중…</p>
-        <p v-else-if="unitSt === 'error'" class="srcst">본문을 불러오지 못했습니다. <button type="button" @click="loadUnit">다시 시도</button></p>
-        <div v-else-if="unit" class="rep-card-body" :class="{ hl: isCurrentHighlighted }">
-          <p v-if="!blocks.length" class="srcst">이 섹션에 표시할 본문이 없습니다.</p>
-          <template v-for="(b, bi) in blocks" :key="bi">
-            <h4 v-if="b.type === 'heading'" class="rep-h">{{ b.text }}</h4>
-            <p v-else-if="b.type === 'paragraph'" class="rep-p">{{ b.text }}</p>
-            <div v-else-if="b.type === 'chart'" class="rep-chart">
-              <span class="rep-chart-lab">차트</span>
-              <p>{{ b.text }}</p>
-            </div>
-            <div v-else-if="b.type === 'table'" class="rep-tbl">
-              <span class="rep-tbl-tag">{{ b.xbrl ? "공시 표" : "원문 표" }}</span>
-              <div class="rep-tbl-meta">
-                <span v-if="b.title && b.title !== b.tableId" class="rep-tbl-title" :title="b.title">{{ b.title }}</span>
-                <code class="rep-tbl-id">{{ b.tableId }}</code>
-              </div>
-              <button v-if="b.xbrl" type="button" class="rep-tbl-btn" @click="cv.openSource(b.tableId)">열기</button>
-            </div>
+          <p v-if="unitsSt === 'loading' && !units.length" class="docrep-st">보고서를 불러오는 중…</p>
+          <p v-else-if="unitsSt === 'error' && !units.length" class="docrep-st">
+            보고서를 불러오지 못했습니다.
+            <button type="button" class="docrep-link" @click="loadUnits">다시 시도</button>
+          </p>
+          <template v-else-if="units.length">
+            <section
+              v-for="s in visibleSections"
+              :key="s.unit.unitId"
+              :data-uid="s.unit.unitId"
+              class="docrep-section"
+              :class="{ hl: myHighlight?.unitId === s.unit.unitId }"
+            >
+              <h2 v-if="s.chapter" class="docrep-ch">{{ s.chapter }}</h2>
+              <component :is="s.hasChapter ? 'h3' : 'h2'" v-if="s.section" class="docrep-sh">
+                {{ s.section }}
+              </component>
+              <p v-if="s.error" class="cap">내용을 불러오지 못했습니다.</p>
+              <ReportContent
+                v-else-if="s.data"
+                :text="s.data.text"
+                :table-ids="s.data.tableIds"
+                :section-title="s.section || s.chapter"
+                :highlighted="myHighlight?.unitId === s.unit.unitId"
+              />
+              <p v-else class="cap">불러오는 중…</p>
+            </section>
+            <p v-if="loadingMore" class="cap">이어서 불러오는 중…</p>
           </template>
-          <div v-if="extraTables.length" class="rep-rel-tables">
-            <span class="rep-rel-lab">포함된 표</span>
-            <template v-for="tbl in extraTables" :key="tbl.tableId">
-              <button v-if="tbl.xbrl" type="button" class="rep-tbl-btn" @click="cv.openSource(tbl.tableId)">공시 표 · {{ tbl.tableId }}</button>
-              <span v-else class="rep-tbl-chip"><span class="rep-tbl-tag">원문 표</span><code class="rep-tbl-id">{{ tbl.tableId }}</code></span>
-            </template>
-          </div>
-        </div>
+          <ReportContent v-else-if="summary" :text="summary" />
+          <p v-else class="cap">표시할 보고서 내용이 없습니다.</p>
+        </article>
       </div>
     </template>
     <p v-else-if="summary" class="sum">{{ summary }}</p>
@@ -206,9 +239,6 @@ async function openStatements() {
     <p v-if="stmtErr" class="stmt-err">{{ stmtErr }}</p>
     <footer><span class="tags"><span v-for="t in d.tags" :key="t" class="tag">{{ api.analysis.tag_names[t] ?? t }}</span></span>
       <span class="factions">
-        <button v-if="hasSource && units.length" type="button" class="nodrag stmt-btn" :aria-expanded="open" @click="open = !open">{{ open ? "접기" : "카드에서 읽기" }}</button>
-        <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag stmt-btn primary" @click="openReportModal">보고서 열기</button>
-        <button v-else-if="hasSource && unitsSt === 'error'" type="button" class="nodrag stmt-btn" @click="loadUnits">원문 다시 불러오기</button>
         <button v-if="rceptNo" type="button" class="nodrag stmt-btn" :disabled="stmtLoading" @click="openStatements">{{ stmtLoading ? "여는 중…" : "재무제표 보기" }}</button>
         <a v-if="d.url" class="nodrag" :href="d.url" target="_blank" rel="noopener">출처 열기</a>
         <span v-else-if="d.kind === 'internal' || d.uploaded">사내 보관</span>
