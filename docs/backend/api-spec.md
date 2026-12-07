@@ -23,7 +23,7 @@
 | 시각 | ISO 8601, 시간대 표기 없음, 한국 시간(배포 파드 `TZ=Asia/Seoul`): `"2026-11-25T09:30:00"`. 날짜만은 `"2026-11-25"` | [현재] |
 | 금액 단위 | 원본 표는 공시 단위 그대로. 비교·근거 값의 십억원 변환은 코드가 한다(LLM에 맡기지 않음, `AGENTS.md` 4번) | [현재] |
 | 기준 시점·허용 자료 | 분석·질문 생성의 기준 시점은 서버가 캔버스 분기로 계산한다. backend가 허용 자료를 정해 agent에 넘기고, 필터 결과가 비어도 전체 자료로 넘어가지 않는다 | [현재] |
-| 결과 보존 | 초안·질문·평가 결과는 고치지 않고 새로 쌓는다 | [현재] |
+| 결과 보존 | 검토(분석)·질문 생성 결과는 고치지 않고 새로 쌓는다. 평가는 아직 없고(#289) 만들 때 같은 규칙을 따른다 | [현재] (평가는 [예정]) |
 | 실시간 | 캔버스의 다른 사람 변경·커서·접속자는 WebSocket(STOMP) `/api/v1/ws`로 받는다. 편집 저장은 HTTP로 한다 (5.5, 5.6, 선정 이유는 11장) | [현재] |
 
 ### 1.2 응답 형식 (`ApiResponse`) [현재]
@@ -220,8 +220,8 @@
 |---|---|---|---|---|
 | 캔버스 열기, 활동 로그, 비교·근거·메모 조회, 공유 명단 보기 | ○ | ○ | ○ | `K001` |
 | 카드·연결 조작 (`events`) | ○ | ○ | `K002` | `K001` |
-| 초안·질문 생성, 평가 | ○ | ○ | `K002` | `K001` |
-| 초안·질문·평가 결과 보기 (다른 사람이 만든 것 포함) | ○ | ○ | ○ | `K001` |
+| 검토(분석)·질문 생성 시작. 평가([예정], #289)도 같은 규칙 | ○ | ○ | `K002` | `K001` |
+| 검토·질문 생성 결과 보기 (다른 사람이 만든 것 포함). 평가 결과([예정])도 같은 규칙 | ○ | ○ | ○ | `K001` |
 | 실시간 구독, 커서 공유 | ○ | ○ | ○ | `K001` |
 | 이름 변경 | ○ | ○ | `K002` | `K001` |
 | 삭제 | ○ | `K002` | `K002` | `K001` |
@@ -402,7 +402,7 @@
 ### 5.6 커서 공유와 접속자
 
 - 커서는 **저장하지 않는다**. 이벤트 로그·`seq`·활동 로그에 남기지 않는다. 놓쳐도 다음 위치가 곧 오므로 다시 보내지 않는다.
-- 화면은 캔버스 좌표로 보낸다(화면 확대·이동과 무관하게 같은 위치를 가리키도록). 많아야 초당 20번(50ms 간격)만 보낸다. 서버도 사람별로 초당 20번을 넘는 메시지는 버린다.
+- 화면은 캔버스 좌표로 보낸다(화면 확대·이동과 무관하게 같은 위치를 가리키도록). 많아야 초당 20번(50ms 간격)만 보낸다. 서버도 연결(STOMP 세션)·캔버스마다 50ms보다 짧은 간격으로 온 메시지는 버린다(`CanvasRealtimeRegistry`). 사람 단위가 아니라 한 사람이 창을 여러 개 열면 창마다 초당 20번까지 받는다.
 
 ```json
 { "x": 512.5, "y": 230.0 }
@@ -418,7 +418,7 @@
 화면은 backend만 부른다. backend가 인증·캔버스 권한·기준 시점을 확인한 뒤 필요한 곳을 대신 부른다.
 DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
-로그인·회원가입 말고는 모두 로그인이 필요하다. 필드는 "설명" 칸의 문서를 따른다(화면 명세는 `docs/frontend/api-spec.md`).
+아래 표의 API는 로그인·회원가입 말고는 모두 로그인이 필요하다. 실시간 연결 주소(`GET /api/v1/ws`)는 토큰 없이 열고 STOMP `CONNECT`에서 토큰을 검사한다. 이 밖에 로그인 없이 열리는 곳은 `GET /actuator/health`와 Swagger 화면(1장 "Swagger")이다. 필드는 "설명" 칸의 문서를 따른다(화면 명세는 `docs/frontend/api-spec.md`).
 
 **auth 서비스**
 
@@ -491,7 +491,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
-| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit? }`. 기준 시점은 받지 않는다 | ChartSpec v1(camelCase, 화면 명세 4.5) |
+| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
 
 - 회사 생략 시 SKT·KT·LGU+ 3사를 명시해 전달한다(#305). SK브로드밴드는 `companies=SK브로드밴드` 또는 `00243988`로 요청한다. `LGU+`의 `+`는 URL에서 `%2B`로 인코딩한다.
 - 필터 목록의 앞뒤 공백·중복은 정리한다. 빈 항목·역전된 기간은 `400 C001`이다. 회사·지표의 유효성은 retrieval이 확인하며 `INVALID_QUERY`를 `400 C001`로 변환한다. 지표·기간 생략 시 retrieval 기본 범위를 쓴다.
@@ -723,16 +723,15 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ## 9. 프론트 명세와 다른 것
 
-2026-12-07에 코드와 `docs/frontend/api-spec.md`를 비교했다(develop `e4878d4` 이후). 화면이 지금 부르는 API는 모두 backend에 있다. 회사 재무 차트(`POST /dashboard/charts`, 화면 명세 4.5)는 #456에서 양쪽 명세를 함께 맞춰 차이가 없다.
+2026-12-07에 코드와 `docs/frontend/api-spec.md`를 비교했다(develop `12a32fe` 이후). 문서 응답의 `documentKey`(#399)는 양쪽에 있어 차이에서 뺐다. 화면이 지금 부르는 API는 모두 backend에 있다. 회사 재무 차트(`POST /dashboard/charts`, 화면 명세 4.5)는 #456에서 양쪽 명세를 함께 맞춰 차이가 없다.
 
 **backend에 있는데 프론트 명세와 다른 것**
 
 | API | 프론트 명세 | backend |
 |---|---|---|
 | `GET /filings/tables` (주석 번호로 찾기) | 아직 없음. 결과가 없으면 `data: null` | 있음(#418). 연결·별도(`basis`)가 필수이고, 결과는 목록이며 없으면 빈 목록 |
-| `GET /documents/{id}/units`, `/units/{unitId}` | 없음(#400에서 쓸 예정) | 있음(#436) |
+| `GET /documents/{id}/units`, `/units/{unitId}` | "backend 추가 예정"으로 정의됨(5.1). 목록 항목 `{ unitId, page, title, preview }`(`preview`는 앞 120자) | 있음(#436). 목록 항목은 `{ unitId, title, page }`로 **`preview`가 없다**. 본문 `{ unitId, title, page, text, tableIds }`는 같다 |
 | `GET /filings/document-tables/{tableId}` | 없음 | 있음(#436) |
-| 문서 응답의 `documentKey` | 없음 | 있음(#399) |
 | 정정된 표의 응답 | 정해야 할 것으로 남아 있음 | `410 F001` |
 
 **프론트 명세에만 있고 backend에 없는 것**
@@ -823,10 +822,10 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 - backend 의존성: `spring-boot-starter-websocket` (Boot BOM 관리, 버전 표기 없음).
 - 화면 의존성: STOMP 클라이언트(`@stomp/stompjs` 7.5.0).
-- 메시지 브로커: 지금은 canvas 서버 안 메모리 브로커(simple broker). 배포 매니페스트 [`infra/k8s/canvas.yaml`](../../infra/k8s/canvas.yaml)은 `replicas: 2`이며, `infra/k8s/`에 HPA(HorizontalPodAutoscaler)가 없어 접속자 수에 따른 자동 확장은 구성돼 있지 않다. 파드 수 변경은 인프라 담당자가 `replicas`를 수정해 배포하는 수동 작업이다.
+- 메시지 브로커: 지금은 canvas 서버 안 메모리 브로커(simple broker). 배포 매니페스트 [`infra/k8s/canvas.yaml`](../../infra/k8s/canvas.yaml)은 `replicas: 2`이며, canvas용 HPA(HorizontalPodAutoscaler)가 없어 접속자 수에 따른 자동 확장은 구성돼 있지 않다(`infra/k8s/`의 HPA는 retrieval용 `retrieval-hpa.yaml`뿐이다). 파드 수 변경은 인프라 담당자가 `replicas`를 수정해 배포하는 수동 작업이다.
 - **다중 파드 전달은 Kafka로 중계한다 (결정: #226).** #201의 Kafka 인프라를 사용하고 #213의 공통 연동 기반 위에 구현한다. Kafka는 canvas 파드 사이 메시지를 중계하고, 화면과의 WebSocket·STOMP 규약(5.5, 5.6)은 유지한다. 선택 이유와 후속 범위는 [`canvas.md` 11장](canvas.md#11-다중-파드-실시간-전달은-kafka로-중계-226)에 기록한다.
 - **파드 간 중계를 구현했다 (#294).** canvas에 `KAFKA_BOOTSTRAP_SERVERS`가 있으면 변경·커서·접속자·권한 회수를 다른 파드의 구독자에게도 전달하고, 처음 받는 접속자 목록은 모든 파드를 합친다. 주소가 없으면 예전처럼 파드 하나로 동작한다. 화면과의 주소·메시지 규약(5.5, 5.6)은 바뀌지 않는다. 설계는 `canvas.md` 11.1, 배포에 필요한 토픽·환경변수·`replicas`는 11.2. 자동 확장과 확장 기준은 #295.
-- **파드가 1개여도 롤링 배포 중에는 두 파드가 함께 실행될 수 있다.** `canvas.yaml`에 `strategy`가 없어 Kubernetes 기본 `RollingUpdate`와 `maxSurge: 25%`가 적용된다(파드 1개에서는 추가 1개로 올림, [공식 문서](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy)). 새 파드가 준비되어 연결을 받기 시작한 뒤 기존 파드와 그 WebSocket 연결이 종료될 때까지 구독자가 두 파드에 나뉠 수 있다. 중계가 켜져 있으면 이 구간에도 두 파드의 구독자가 서로의 변경·커서·접속자·권한 회수를 받는다. 중계가 꺼진 배포(주소 없음)에서는 전달되지 않을 수 있다.
+- **롤링 배포 중에는 예전 파드와 새 파드가 함께 실행된다.** `canvas.yaml`은 `strategy`를 `RollingUpdate`, `maxSurge: 0`, `maxUnavailable: 1`로 둔다. 그래서 파드를 더 띄우지 않고 2개 중 1개씩 내리고 새로 올린다. 배포하는 동안 예전 파드 1개와 새 파드 1개가 함께 돌고, 구독자가 두 파드(서로 다른 코드 버전)에 나뉜다. 중계가 켜져 있으면 이 구간에도 두 파드의 구독자가 서로의 변경·커서·접속자·권한 회수를 받는다. 중계가 꺼진 배포(주소 없음)에서는 전달되지 않을 수 있다. 또 한 번에 1개씩 내려가므로 배포 중에는 파드 1개가 모든 연결을 잠시 받는다.
 - 배포(롤링 업데이트)·재시작 때 연결이 끊긴다. 화면이 다시 연결하고 캔버스를 다시 조회하므로 상태는 잃지 않는다. 커서·접속자는 다시 연결되면 새로 채워진다.
 - Ingress 설정(infra)은 바꾸지 않는다. 하트비트(10초)가 nginx 기본 타임아웃(60초)보다 짧기 때문이다. 하트비트를 늘리려면 Ingress 타임아웃도 같이 늘려야 한다.
 
