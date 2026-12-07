@@ -663,3 +663,22 @@ def test_compare_card_with_missing_source_is_skipped_entirely():
     assert seen["lines"] == []
     assert result["meta"]["skippedCards"] == [{"cardId": "cmp", "reason": "SOURCE_MISSING"}]
     assert result["meta"]["expandedSourceCardIds"] == []
+
+
+# ── PR #505 CodeRabbit 리뷰 회귀 테스트 ─────────────────────────────────────
+
+
+def test_to_level_exception_applies_per_occurrence():
+    """#4820881033 앞의 '10십억원으로'가 뒤의 같은 값 증감('10십억원 증가')을 통과시키지 않는다."""
+    cells = {SKT: [_cell(2, 0, "매출", "rev", "SKT", "2025Q4", 10.0, "2026-03-18")]}
+    cite = f"[{SKT}#r2c0]"
+
+    def fake_llm(messages, schema):
+        return _draft(statement="SKT 매출이 늘었다", support=[
+            {"text": "SKT 매출은 10.0십억원으로 기록됐고 전년 대비 10.0십억원 증가했다", "cites": [cite]},
+            {"text": "SKT 매출은 10.0십억원으로 늘었다", "cites": [cite]},
+        ])
+
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [2], "cols": [0]}]
+    result = build_claim(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
+    assert [p["text"] for p in result["claim"]["support"]] == ["SKT 매출은 10.0십억원으로 늘었다"]

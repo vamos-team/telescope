@@ -77,11 +77,13 @@ def _passes(segment: str, allowed: set) -> bool:
       시점 값 590.7을 "전년 대비 590.7십억원 늘었다"로 쓰면 다르다."""
     text = _for_check(segment)
     loss = bool(LOSS_RE.search(text))
-    levels = {float(m.group(1).replace(",", "")) for m in TO_LEVEL_RE.finditer(text)}
+    # "~으로" 바로 뒤에 쉼표를 넣어 그 자리의 숫자에는 뒤따르는 증감 표현이 붙지 않게 한다(numbers()는 쉼표에서 끊는다).
+    # 값 집합으로 예외를 두면 같은 값의 다른 숫자("…10십억원으로 기록됐고 10십억원 증가")까지 풀린다
+    text = TO_LEVEL_RE.sub(lambda m: m.group(0) + ",", text)
     return all(
         any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) and _same_period(p, ap)
             and not (ad == "-" and aex and d is None and not loss)
-            and not (d is not None and v not in levels and ad is None)
+            and not (d is not None and ad is None)
             for ad, av, au, aex, ap in allowed)
         for d, v, u, ex, p in numbers(text)
     )
