@@ -46,15 +46,21 @@ public class PythonAiClientHttp implements PythonAiClient {
         this.ingestStatusClient = ingestStatusClient;
     }
 
-    /** 분석·예측은 에이전트, 자료 준비·적재는 ingest가 맡는다. */
+    /** 분석·예측·주장 만들기는 에이전트, 자료 준비·적재는 ingest가 맡는다. */
     private static boolean isAgent(JobType jobType) {
-        return jobType == JobType.ANALYSIS || jobType == JobType.PREDICTION;
+        return jobType == JobType.ANALYSIS || jobType == JobType.PREDICTION || jobType == JobType.CLAIM;
     }
 
     /** 자료 준비 작업을 시작한다. */
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
         return start(ingestStartClient, "document-preparation", request);
+    }
+
+    /** 주장 만들기 작업을 시작한다(#498). */
+    @Override
+    public JobStartResponse startClaim(ClaimRequest request) {
+        return start(agentStartClient, "claim", request);
     }
 
     /** 분석 작업을 시작한다. */

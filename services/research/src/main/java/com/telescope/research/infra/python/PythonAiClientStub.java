@@ -54,6 +54,8 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, AnalysisRequest> analysisByJobId = boundedMap();
     /** 질문 생성 작업의 요청. 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, PredictionRequest> predictionByJobId = boundedMap();
+    /** 주장 만들기 작업의 요청(#498). 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, ClaimRequest> claimByJobId = boundedMap();
 
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
@@ -71,6 +73,13 @@ public class PythonAiClientStub implements PythonAiClient {
     public JobStartResponse startPrediction(PredictionRequest request) {
         JobStartResponse response = startJob("prediction", request.predictionRunId());
         predictionByJobId.put(response.jobId(), request);
+        return response;
+    }
+
+    @Override
+    public JobStartResponse startClaim(ClaimRequest request) {
+        JobStartResponse response = startJob("claim", request.claimRunId());
+        claimByJobId.put(response.jobId(), request);
         return response;
     }
 
@@ -95,8 +104,10 @@ public class PythonAiClientStub implements PythonAiClient {
         }
         AnalysisRequest analysis = analysisByJobId.get(jobId);
         PredictionRequest prediction = predictionByJobId.get(jobId);
+        ClaimRequest claim = claimByJobId.get(jobId);
         Object result = analysis != null ? fakeAnalysisResult(analysis)
-                : prediction != null ? fakePredictionResult(prediction) : fakeResult();
+                : prediction != null ? fakePredictionResult(prediction)
+                : claim != null ? fakeClaimResult(claim) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -221,5 +232,46 @@ public class PythonAiClientStub implements PythonAiClient {
                 return size() > MAX_TRACKED_JOBS;
             }
         });
+    }
+
+    /**
+     * 계약(docs/ai/agent-claim.md 7.3) 모양의 가짜 주장 결과(#498). job-shell 가짜 모드({@code fake_claim_result})와 같은 규칙으로,
+     * 주장 문장은 사용자 입력을 그대로 쓰고 뒷받침은 고른 표 카드의 첫 셀 하나만 근거로 단다. 그래서 research의 근거 확인을 통과한다.
+     */
+    private static Map<String, Object> fakeClaimResult(ClaimRequest request) {
+        Map<String, Map<String, Object>> cards = new LinkedHashMap<>();
+        for (Map<String, Object> card : request.canvas().cards()) {
+            if (card.get("id") instanceof String id) {
+                cards.put(id, card);
+            }
+        }
+        List<Map<String, Object>> support = new ArrayList<>();
+        List<Map<String, Object>> cites = new ArrayList<>();
+        request.selectedCardIds().stream().map(cards::get)
+                .filter(c -> c != null && "table".equals(c.get("kind")) && c.get("tableId") instanceof String t && !t.isBlank()
+                        && c.get("rows") instanceof List<?> r && !r.isEmpty() && c.get("cols") instanceof List<?> k && !k.isEmpty())
+                .findFirst()
+                .ifPresent(table -> {
+                    String cite = "[" + table.get("tableId") + "#r" + ((List<?>) table.get("rows")).getFirst()
+                            + "c" + ((List<?>) table.get("cols")).getFirst() + "]";
+                    support.add(Map.of("text", "고른 표 카드의 첫 셀(가짜 사실)", "cites", List.of(cite)));
+                    cites.add(Map.of("cite", cite, "cardId", table.get("id"), "label", "고른 표 카드의 첫 셀",
+                            "source", "공시", "publishedDate", request.asOfDate().toString()));
+                });
+        Map<String, Object> claim = new LinkedHashMap<>();
+        claim.put("statement", request.userPrompt());
+        claim.put("support", support);
+        claim.put("against", List.of());
+        claim.put("gaps", List.of(FAKE_NOTICE));
+        claim.put("body", FAKE_NOTICE);
+        claim.put("companies", List.of());
+        claim.put("tags", List.of());
+        claim.put("cites", cites);
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("usedCardIds", request.selectedCardIds().stream().filter(cards::containsKey).toList());
+        meta.put("expandedSourceCardIds", List.of());
+        meta.put("skippedCards", List.of());
+        meta.put("warnings", List.of(FAKE_NOTICE));
+        return Map.of("schemaVersion", 1, "claim", claim, "meta", meta);
     }
 }
