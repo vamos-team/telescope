@@ -183,7 +183,8 @@ TIMING_FIELDS = ("step", "startedAt", "finishedAt", "seconds", "ok")
 class _Timings:
     """적재 단계별 시작·종료 시각과 걸린 시간(#487). 어디가 오래 걸리는지 보려고 로그와 결과에 남긴다.
 
-    항목은 적재기(`loaders/sync.py`)와 같은 모양 `{ step, startedAt, finishedAt, seconds, ok }`이다. 시각은 UTC ISO-8601."""
+    항목은 `{ step, startedAt, finishedAt, seconds, ok, skipped }`이다. 시각은 UTC ISO-8601. `ok`는 예외가 그 단계 밖으로
+    나오지 않았다는 뜻이고, `skipped`는 바뀌지 않아 건너뛴 단계인지다(job-shell 단계는 늘 false)."""
 
     def __init__(self, job_id: str):
         self.job_id = job_id
@@ -202,7 +203,8 @@ class _Timings:
             logger.warning("적재기 단계 시간이 계약과 달라 버림: job_id=%s", self.job_id)
             return
         for item in raw:
-            self.items.append({**{k: item.get(k) for k in TIMING_FIELDS}, "step": f"load.{item['step']}"})
+            self.items.append({**{k: item.get(k) for k in TIMING_FIELDS}, "step": f"load.{item['step']}",
+                               "skipped": item.get("skipped", False)})
 
     def summary(self) -> str:
         """로그 한 줄 요약: `collect=12.3s, load=4500.0s, ...`."""
@@ -226,15 +228,16 @@ class _TimedStep:
         ok = exc_type is None
         self.timings.items.append({"step": self.name, "startedAt": self.started.isoformat(timespec="seconds"),
                                    "finishedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                   "seconds": seconds, "ok": ok})
+                                   "seconds": seconds, "ok": ok, "skipped": False})
         logger.info("적재 단계 시간: job_id=%s step=%s seconds=%.1f ok=%s", self.timings.job_id, self.name, seconds, ok)
         return False
 
 
 def _valid_timing(item: Any) -> bool:
-    """적재기 단계 시간 항목이 계약 모양인지. 단계 이름은 문자열, 걸린 시간은 0 이상 숫자(bool 제외)."""
+    """적재기 단계 시간 항목이 계약 모양인지. 단계 이름은 문자열, 걸린 시간은 0 이상 숫자(bool 제외), `skipped`는 있으면 bool."""
     return (isinstance(item, dict) and isinstance(item.get("step"), str) and item["step"].strip() != ""
-            and type(item.get("seconds")) in (int, float) and item["seconds"] >= 0)
+            and type(item.get("seconds")) in (int, float) and item["seconds"] >= 0
+            and type(item.get("skipped", False)) is bool)
 
 
 def _is_missing_api_key(error: BaseException) -> bool:
