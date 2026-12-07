@@ -45,6 +45,7 @@ erDiagram
         string role
         string status
         datetime removedAt
+        datetime reappliedAt
     }
 
     DOCUMENT {
@@ -387,7 +388,8 @@ erDiagram
 | `job` | string | 직무. 표시용 |
 | `role` | string | `ADMIN` / `USER` |
 | `status` | string | 회원 상태 `PENDING` / `APPROVED` / `REJECTED`(거절) / `REMOVED`(강퇴). `APPROVED`만 로그인할 수 있다(`V18__add_users_approval_status.sql`, #228. 거절 · 강퇴는 `V25__add_users_rejected_removed_status.sql`, #515). V18 전에 있던 계정은 모두 `APPROVED`. 거절 · 강퇴는 행을 지우지 않고, 같은 사번으로 다시 가입하면 같은 행이 `PENDING`으로 돌아간다 |
-| `removedAt` | datetime(시간대 포함) | 마지막으로 강퇴된 시각(`V26__add_users_removed_at.sql`, #516). 이 시각 이전(같은 초 포함)에 발급한 토큰은 다시 승인돼도 쓰지 못한다(`docs/backend/auth.md` 8장). 재신청 · 승인 뒤에도 지우지 않는다. 강퇴된 적이 없거나 V26 전에 강퇴됐으면 `NULL` |
+| `removedAt` | datetime(시간대 포함) | 마지막으로 강퇴된 시각(`V26__add_users_removed_at.sql`, #516). 이 시각 이전(같은 초 포함)에 발급한 토큰은 다시 승인돼도 쓰지 못한다(`docs/backend/auth.md` 8장). 재신청 · 승인 뒤에도 지우지 않는다. 회원 관리 응답에 실려, 재신청이 강퇴 후(예전 캔버스를 이어받음)인지 거절 후인지 가른다(#535). 강퇴된 적이 없거나 V26 전에 강퇴됐으면 `NULL` |
+| `reappliedAt` | datetime | 거절 · 강퇴된 사번으로 마지막으로 다시 가입 신청한 시각(`V28__add_users_reapplied_at.sql`, #535). 관리자가 승인 대기 목록에서 재신청을 처음 가입과 구분하게 한다. 승인 뒤에도 지우지 않는다. 재신청한 적이 없거나 V28 전에 재신청했으면 `NULL` |
 
 - `ADMIN`만 공용 문서(공시 등)를 수집·삭제할 수 있다.
 - 소유자 FK로 참조된다: `DocumentVersion.uploadedBy`, `AnalysisRun.requestedBy`, `PredictionRun.requestedBy`, `ChatSession.userId`, `Canvas.ownerId`.
@@ -403,6 +405,20 @@ erDiagram
 
 - `User`와 관계(FK)가 없다. 없는 사번도 같은 방식으로 세어야 응답으로 사번 존재 여부를 알 수 없기 때문이다. 그래서 관계도(2장)에도 그리지 않는다.
 - 성공해도 행은 지우지 않고 횟수만 0으로 되돌린다. 값은 원자적 갱신 쿼리로만 바꾼다(동시 실패에도 횟수가 빠지지 않게).
+
+**RefreshToken** — 리프레시 토큰 (`V29__create_refresh_token.sql`, #541)
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `id` | bigint PK | |
+| `userId` | bigint FK → User | 토큰 주인. 회원 행을 지우면 함께 지운다 |
+| `tokenHash` | string | 토큰 원문의 SHA-256 해시(16진수 64자), 고유. 원문은 저장하지 않는다 |
+| `expiresAt` | datetime(시간대 포함) | 만료 시각(발급 + 기본 14일) |
+| `createdAt` | datetime | 발급 시각(`BaseTimeEntity`) |
+| `updatedAt` | datetime | `BaseTimeEntity` 공통 필드. 행을 고치지 않으므로 발급 시각과 같다 |
+
+- 한 번 쓰면(재발급) 지우고 새 행을 만든다. 로그아웃하면 그 행을, 강퇴하면 그 회원의 행을 모두 지운다. 규약은 `docs/backend/auth.md` 9장.
+- 새 토큰을 줄 때 그 회원의 만료된 행을 함께 지운다. 기기마다 로그인하면 회원 한 명에 여러 행이 있을 수 있다.
 
 ### 4.2 document
 

@@ -14,7 +14,9 @@
 | `GET /api/v1/filings/search?q=` | `POST /internal/v1/filings/search` | `{ dataVersion, q, limit: 20 }` |
 | `GET /api/v1/dashboard?companies=&metrics=&from=&to=` | `POST /internal/v1/financials/metrics` | `{ dataVersion, companies, metrics, from, to }` |
 | `POST /api/v1/dashboard/charts` | `POST /internal/v1/viz/chart` | `{ dataVersion, kind, company, period, basis, unit }` (#452) |
+| `GET /api/v1/financials/metrics?companies=&metrics=&from=&to=` (#540) | `POST /internal/v1/financials/metrics` | 대시보드와 같음(`companies`·`metrics` 필수) |
 | `GET /api/v1/documents/search?q=&limit=&corpCode=` (#539) | `POST /internal/v1/documents/search` **[제안, retrieval 미구현]** | `{ dataVersion, asOfDate, embed, q, limit, corpCode?, documents }` |
+| `GET /api/v1/financials/metrics/keys` (#540) | `GET /internal/v1/financials/metrics/keys` **[제안, retrieval 미구현]** | 없음 |
 
 - 요청·응답 필드는 camelCase다. 내부 인증은 `X-Internal-Api-Key`, 추적은 `X-Request-ID`를 쓴다.
 - `dataVersion`은 `{ id, duckdbPath }`다. 파일 키는 `DataVersion.filePath`에서 가져오며 화면이 지정할 수 없다. 활성 판은 요청마다 한 번만 선택하며 HTTP 호출 중에는 DB 트랜잭션을 유지하지 않는다.
@@ -202,6 +204,31 @@ retrieval은 CPU 0.5코어, 메모리 1Gi이고 DuckDB 메모리 한도는 판�
 
 - 지금은 판 파일을 지우는 정책이 없어(`AGENTS.md` 7장 미정) `F003`은 주로 판 없이 시작한 분석에서 나온다.
 - 구현: `DashboardService.chart`, `AnalysisService.chartScope`, `HttpRetrievalClient`(`RetrievalVersionNotFoundException`), `ErrorCode.ANALYSIS_FINANCIAL_DATA_GONE`.
+
+## 계정별·분기별 재무 수치 공개 조회 (#540)
+
+### 정한 것
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 수치 조회 경로 | (a) 기존 `GET /api/v1/dashboard`를 공개 경로로 안내 (b) 새 경로 `GET /api/v1/financials/metrics`를 얇게 추가 | **(b)** — 대시보드 경로는 화면용이라 회사·계정을 생략하면 3사·전체 계정을 채운다. 공개 조회는 클라이언트가 고른 것만 받도록 둘 다 필수로 둔다. 계산·판 선택·오류 변환은 `DashboardService`를 그대로 써서 코드가 겹치지 않는다 | (a): 화면 기본값이 공개 계약에 섞인다 |
+| 계정 키 목록의 출처 | (a) research에 키 목록을 복사 (b) retrieval에 내부 경로를 두고 research가 전달 | **(b)** — 키 사전(`METRICS`)이 retrieval 한 곳에만 있어야 키가 늘 때 어긋나지 않는다 | (a): 두 곳을 함께 고쳐야 한다 |
+
+### retrieval에 요청한 계약 [제안]
+
+`GET /internal/v1/financials/metrics/keys`(내부 키 필요, 판 없음) →
+
+```json
+{ "keys": [
+  { "id": "rev", "name": "매출(영업수익)", "kind": "flow", "quarterly": true, "separateFor": ["SKT"] },
+  { "id": "dps", "name": "주당 배당금", "kind": "none", "quarterly": false, "separateFor": [] }
+] }
+```
+
+- `METRICS`의 순서 그대로, 모든 키를 싣는다(`kind: none`도 포함해 클라이언트가 값이 오지 않는 키를 알게 한다).
+- `separateFor`는 회사 표시 이름(`SKT` 등)으로 준다(고유번호가 아니라 `companies` 쿼리에 그대로 쓸 수 있게).
+- research는 목록이 비었거나 `id`·`name`·`kind`가 없거나 `separateFor`에 빈 값이 있으면 `F002`로 본다. 모르는 필드(`aliases` 등)는 무시한다. 내부 인증 실패(`401`)는 다른 retrieval 조회와 같이 `500 C999`다(설정 오류).
+- 이 경로가 생기기 전에는 retrieval이 `404`를 주고 research는 `503 F002`를 돌려준다.
 
 ## 공용 문서 내용 검색 (#539)
 

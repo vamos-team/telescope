@@ -1,11 +1,11 @@
 package com.telescope.auth.user.service;
 
-import com.telescope.common.auth.JwtTokenProvider;
 import com.telescope.common.auth.PasswordPolicy;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.auth.user.dto.LoginRequest;
 import com.telescope.auth.user.dto.LoginResponse;
+import com.telescope.auth.user.dto.RefreshRequest;
 import com.telescope.auth.user.dto.SignupRequest;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.entity.User;
@@ -15,6 +15,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 /** 회원가입, 사번·비밀번호 로그인과 액세스 토큰 발급. */
@@ -23,20 +25,25 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
-    private final JwtTokenProvider tokenProvider;
+    private final TokenIssuer tokenIssuer;
     private final AdminProperties adminProperties;
     private final LoginAttemptService loginAttemptService;
+    private final RefreshTokenService refreshTokenService;
+    private final Clock clock;
 
     /** 없는 사번일 때도 비교할 해시. 사번이 있을 때와 응답 시간이 같아야 사번 존재 여부를 추측할 수 없다. */
     private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtTokenProvider tokenProvider,
-                       AdminProperties adminProperties, LoginAttemptService loginAttemptService) {
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, TokenIssuer tokenIssuer,
+                       AdminProperties adminProperties, LoginAttemptService loginAttemptService,
+                       RefreshTokenService refreshTokenService, Clock clock) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
-        this.tokenProvider = tokenProvider;
+        this.tokenIssuer = tokenIssuer;
         this.adminProperties = adminProperties;
         this.loginAttemptService = loginAttemptService;
+        this.refreshTokenService = refreshTokenService;
+        this.clock = clock;
         this.dummyHash = passwordEncoder.encode("dummy-password-for-timing");
     }
 
@@ -69,17 +76,26 @@ public class AuthService {
             throw loginFailed(employeeNo);
         }
         loginAttemptService.reset(employeeNo);
-        User user = found.get();
-        // 승인됨이 아니면 막는다. 상태별 코드는 switch 식으로 골라, 상태가 늘면 case를 빠뜨렸을 때 컴파일 오류가 난다
-        if (!user.isApproved()) {
-            throw new BusinessException(switch (user.getStatus()) {
-                case PENDING -> ErrorCode.ACCOUNT_PENDING_APPROVAL;
-                case REJECTED -> ErrorCode.ACCOUNT_REJECTED;
-                case REMOVED -> ErrorCode.ACCOUNT_REMOVED;
-                case APPROVED -> throw new IllegalStateException("승인된 계정은 위에서 걸렀다");
-            });
-        }
-        return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()), UserResponse.from(user));
+        // 비밀번호가 맞으면 상태를 먼저 알린다. 발급할 때 잠근 행으로 한 번 더 본다(강퇴와 겹칠 때, TokenIssuer)
+        TokenIssuer.requireApproved(found.get());
+        return tokenIssuer.issue(found.get().getId());
+    }
+
+    /**
+     * 리프레시 토큰으로 새 액세스 토큰과 새 리프레시 토큰을 받는다(#541). 쓴 리프레시 토큰은 폐기된다. 권한: 누구나(리프레시 토큰으로 확인).
+     *
+     * <p>역할은 지금 DB 값으로 새로 담는다. 관리자로 올려진 사람은 다시 로그인하지 않아도 재발급 때 반영된다.
+     *
+     * @throws BusinessException 리프레시 토큰이 없거나 만료 · 이미 썼으면, 또는 회원이 없으면 {@code A011}.
+     *                           승인됨이 아니면 로그인과 같이 {@code A007} · {@code A008} · {@code A009}(이때도 쓴 토큰은 폐기된다)
+     */
+    public LoginResponse refresh(RefreshRequest request) {
+        return tokenIssuer.issue(refreshTokenService.consume(request.refreshToken()));
+    }
+
+    /** 리프레시 토큰을 폐기한다(#541). 없거나 이미 폐기됐어도 성공으로 본다. 액세스 토큰은 만료까지 남으므로 화면이 버린다. */
+    public void logout(RefreshRequest request) {
+        refreshTokenService.revoke(request.refreshToken());
     }
 
     /** 실패를 센 뒤 던질 {@code A001}을 만든다. 이번 실패로 잠겨도 이번 응답은 {@code A001}이고 다음 시도부터 {@code A006}이다. */
@@ -111,7 +127,8 @@ public class AuthService {
             if (!user.getStatus().canReapply()) {
                 throw new BusinessException(ErrorCode.EMPLOYEE_NO_DUPLICATED);
             }
-            user.reapply(passwordHash, name, blankToNull(request.dept()), blankToNull(request.job()));
+            user.reapply(passwordHash, name, blankToNull(request.dept()), blankToNull(request.job()),
+                    LocalDateTime.now(clock));
             return UserResponse.from(user);
         }
         User user = User.signUp(employeeNo, passwordHash, name, blankToNull(request.dept()), blankToNull(request.job()));

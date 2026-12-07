@@ -5,6 +5,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.dashboard.dto.MetricKeyResponse;
 import com.telescope.research.infra.retrieval.dto.DocumentSearchResult;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
@@ -59,6 +60,12 @@ public class RetrievalClientStub implements RetrievalClient {
     @Override
     public DocumentSearchResult searchDocuments(RetrievalVersion version, String embed, LocalDate asOfDate, String query,
                                                 int limit, String corpCode, List<SearchDocument> documents) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    /** retrieval이 없으면 계정 키도 받을 수 없다(지표 조회와 같이 {@code F002}). */
+    @Override
+    public List<MetricKeyResponse> metricKeys() {
         throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 

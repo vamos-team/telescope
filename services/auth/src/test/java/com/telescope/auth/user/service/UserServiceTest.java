@@ -31,7 +31,8 @@ import static org.mockito.Mockito.when;
 class UserServiceTest {
 
     UserRepository userRepository = Mockito.mock(UserRepository.class);
-    UserService userService = new UserService(userRepository, Clock.systemUTC());
+    RefreshTokenService refreshTokenService = Mockito.mock(RefreshTokenService.class);
+    UserService userService = new UserService(userRepository, Clock.systemUTC(), refreshTokenService);
 
     @Test
     void 본인_정보를_돌려준다() {

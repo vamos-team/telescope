@@ -48,6 +48,30 @@ class DashboardServiceTest {
     }
 
     @Test
+    void 공개_수치_조회는_고른_회사와_계정만_활성_판으로_요청한다() {
+        RetrievalVersion version = activate(3L);
+        service.metrics(new com.telescope.research.dashboard.dto.FinancialMetricsQuery("SKT, KT", "rev,op", "2025Q1", "2025"));
+        verify(retrieval).metrics(version, List.of("SKT", "KT"), List.of("rev", "op"), "2025Q1", "2025");
+    }
+
+    @Test
+    void 공개_수치_조회도_역전된_기간과_빈_항목은_C001() {
+        for (var bad : List.of(new com.telescope.research.dashboard.dto.FinancialMetricsQuery("SKT", "rev", "2026", "2025"),
+                new com.telescope.research.dashboard.dto.FinancialMetricsQuery("SKT,", "rev", null, null))) {
+            assertThatThrownBy(() -> service.metrics(bad)).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        verifyNoInteractions(retrieval);
+    }
+
+    @Test
+    void 계정_키_목록은_판과_상관없이_retrieval_것을_그대로_준다() {
+        var keys = List.of(new com.telescope.research.dashboard.dto.MetricKeyResponse("rev", "매출(영업수익)", "flow", true, List.of("SKT")));
+        when(retrieval.metricKeys()).thenReturn(keys);
+        assertThat(service.metricKeys()).isEqualTo(keys);
+        verifyNoInteractions(dataSync);
+    }
+
+    @Test
     void 역전된_기간은_활성판을_읽기_전에_거절한다() {
         assertThatThrownBy(() -> service.get(new DashboardQuery(null, null, "2026Q1", "2025")))
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);

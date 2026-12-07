@@ -2,11 +2,13 @@
 // 회원 관리(관리자, #230): 승인 대기 회원을 따로 모아 보고 버튼으로 승인 · 거절한다. 전체 회원 목록에서 일반 회원을 강퇴한다(#517).
 // 규약은 backend api-spec 3.6. 승인 · 거절 · 강퇴 알림은 없으므로 당사자에게는 따로 알려 준다.
 // 거절 · 강퇴는 행을 지우지 않고 상태만 바뀌며, 당사자는 같은 사번으로 다시 가입 신청할 수 있다(#515)
+// 다시 신청한 회원은 `재신청`으로 표시하고, 강퇴 후 재신청이면 예전 페이지 · 공유를 이어받으므로 승인 전에 한 번 묻는다(#536)
 import { computed, onMounted, ref, watch } from "vue";
 import { useCanvas } from "../stores/canvas";
 import { approveMember, authErrorMessage, fetchMembers, rejectMember, removeMember, type Member } from "../sync/http";
 import { SyncError } from "../sync/outbox";
 import NoticeBanner from "./NoticeBanner.vue";
+import { approveConfirm, formatJoined, isReapplied, reappliedHint, sortByApplied } from "./memberRows";
 
 const cv = useCanvas();
 const members = ref<Member[]>([]);
@@ -14,7 +16,8 @@ const loading = ref(true), err = ref(""), done = ref("");
 /** 처리 중인 회원과 동작. 한 번에 하나만 처리한다 */
 const busy = ref<{ id: number; action: Action } | null>(null);
 const tab = ref<"pending" | "all">("pending");
-const pending = computed(() => members.value.filter((m) => m.status === "PENDING"));
+// 승인 대기는 최근 신청순(재신청 시각 기준)으로 다시 정렬한다(#536 리뷰)
+const pending = computed(() => sortByApplied(members.value.filter((m) => m.status === "PENDING")));
 // 왼쪽 메뉴 `회원 관리` 옆 숫자를 목록과 맞춘다(승인하면 바로 줄어듦)
 watch(pending, (p) => { if (!loading.value) cv.pendingMembers = p.length; });
 const shown = computed(() => (tab.value === "pending" ? pending.value : members.value));
@@ -25,8 +28,6 @@ const STATUS = { PENDING: "승인 대기", APPROVED: "승인됨", REJECTED: "거
 const removable = (m: Member) => m.status === "APPROVED" && m.role === "USER" && m.id !== cv.user?.id;
 /** 줄마다 보일 버튼: 승인 대기는 승인 · 거절, 강퇴할 수 있는 회원은 강퇴. 거절 · 강퇴된 회원은 재신청을 기다린다 */
 const actionsOf = (m: Member): Action[] => (m.status === "PENDING" ? ["approve", "reject"] : removable(m) ? ["remove"] : []);
-/** 가입 시각(서버는 시간대 표기 없는 한국 시간) → 2026.11.30 14:05 */
-const joined = (t: string) => t.slice(0, 16).replace(/-/g, ".").replace("T", " ");
 
 function message(e: unknown) {
   if (e instanceof SyncError && e.code === "A004") return "관리자만 회원 관리를 볼 수 있습니다. 다시 로그인해 보세요.";
@@ -36,8 +37,8 @@ function message(e: unknown) {
 
 type Action = "approve" | "reject" | "remove";
 const ACTIONS: Record<Action, { call: (id: number) => Promise<Member>; label: string; doing: string;
-  confirm?: (m: Member) => string; done: (m: Member) => string }> = {
-  approve: { call: approveMember, label: "승인", doing: "승인 중…",
+  confirm?: (m: Member) => string | undefined; done: (m: Member) => string }> = {
+  approve: { call: approveMember, label: "승인", doing: "승인 중…", confirm: approveConfirm,
     done: (m) => `${who(m)} 님을 승인했습니다. 이제 로그인할 수 있습니다.` },
   reject: { call: rejectMember, label: "거절", doing: "거절 중…",
     confirm: (m) => `${who(m)} 님의 가입을 거절할까요? 같은 사번으로 다시 신청할 수 있습니다.`,
@@ -60,7 +61,8 @@ async function load() {
 async function act(m: Member, action: Action) {
   if (busy.value !== null) return;
   const a = ACTIONS[action];
-  if (a.confirm && !confirm(a.confirm(m))) return;
+  const question = a.confirm?.(m);
+  if (question && !confirm(question)) return;
   busy.value = { id: m.id, action }; err.value = ""; done.value = "";
   try {
     const updated = await a.call(m.id);
@@ -92,8 +94,10 @@ onMounted(load);
         <tr v-for="m in shown" :key="m.id" :data-status="m.status">
           <td>{{ m.employeeNo }}</td><td><b>{{ m.name }}</b></td><td>{{ m.dept ?? "—" }}</td><td>{{ m.job ?? "—" }}</td>
           <td>{{ ROLE[m.role] }}</td>
-          <td><span class="badge" :data-status="m.status">{{ STATUS[m.status] }}</span></td>
-          <td>{{ joined(m.createdAt) }}</td>
+          <td><span class="badge" :data-status="m.status">{{ STATUS[m.status] }}</span>
+            <span v-if="isReapplied(m)" class="reapplied" :title="reappliedHint(m)">재신청</span></td>
+          <td>{{ formatJoined(m.createdAt) }}
+            <small v-if="isReapplied(m)" class="re-at">재신청 {{ formatJoined(m.reappliedAt!) }}</small></td>
           <td><div class="acts">
             <template v-for="action in actionsOf(m)" :key="action">
               <button :class="action === 'approve' ? 'primary' : 'danger'" :disabled="busy !== null"
