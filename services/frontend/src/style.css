@@ -1920,6 +1920,10 @@ body.resizing .vue-flow,body.resizing iframe{pointer-events:none}
 .members td .danger:hover:not(:disabled){background:var(--red-weak)}
 .members td .danger:disabled{opacity:.55;cursor:default}
 .members .badge[data-status="REJECTED"]::before,.members .badge[data-status="REMOVED"]::before{background:var(--red)}
+/* 재신청(#536): 거절 · 강퇴 뒤 다시 신청한 승인 대기 회원. 예전 페이지 · 공유를 이어받으므로 상태 옆에 주의 색으로 알린다 */
+.members .reapplied{display:inline-flex;align-items:center;margin-left:6px;padding:2px 8px;border-radius:999px;border:1px solid var(--warn-line);
+  background:var(--warn-weak);color:var(--warn);font-size:11.5px;font-weight:700;cursor:help}
+.members td .re-at{display:block;margin-top:2px;font-size:11.5px;color:var(--t-cap)}
 @media (max-width:860px){.members table{display:block;overflow-x:auto}}
 
 /* 협업자 따라가기 (#244): 헤더 접속자 버튼 · 팝오버 · 상단 활성/안내 배너 · 대상 커서 강조 */
