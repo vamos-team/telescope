@@ -18,6 +18,7 @@ import CompanyTag from "./CompanyTag.vue";
 import NewsCard from "./NewsCard.vue";
 import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
+import SkeletonBlock from "./SkeletonBlock.vue";
 
 // 캔버스로 보내는 항목. 끌기 데이터(application/x-canvas)와 "추가하기"가 같은 모양을 씀
 export interface Pick { key: string; label: string; tag: string; src: string; kind: "doc" | "table" | "dash";
@@ -436,7 +437,16 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
               </div>
             </article>
             <p v-if="st.dart === 'error'" class="none">공시를 불러오지 못했습니다.</p>
-            <p v-else-if="!dart.length" class="none">{{ st.dart === "loading" ? "찾는 중…" : "일치하는 계정이 없습니다." }}</p>
+            <div v-else-if="st.dart === 'loading' && !dart.length" class="sskel" aria-busy="true" role="status" aria-label="재무제표를 찾는 중">
+              <div v-for="i in 3" :key="i" class="sskel-row" aria-hidden="true">
+                <div class="sskel-tx">
+                  <div class="sskel-head"><SkeletonBlock width="38px" height="19px" radius="5px" /><SkeletonBlock width="58%" height="14px" /></div>
+                  <SkeletonBlock width="76%" height="11px" />
+                </div>
+                <div class="sskel-acts"><SkeletonBlock width="42px" height="24px" radius="6px" /><SkeletonBlock width="56px" height="24px" radius="6px" /></div>
+              </div>
+            </div>
+            <p v-else-if="!dart.length" class="none">일치하는 계정이 없습니다.</p>
           </div>
           <template v-for="sec in docSecs" :key="sec.label">
           <div class="sech"><h3>{{ sec.label }} <small>{{ sec.groups.length }}</small></h3></div>
@@ -458,14 +468,31 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
               </div>
             </article>
             <p v-if="st.irar === 'error'" class="none">{{ sec.label }} 자료를 불러오지 못했습니다.</p>
-            <p v-else-if="!sec.groups.length" class="none">{{ st.irar === "loading" ? "찾는 중…" : !SERVER_DOCS && sec.label === "보고서" ? "공시 원문 · 잠정실적은 서버 공시 모드에서만 보입니다." : `맞는 ${sec.label} 자료가 없습니다.` }}</p>
+            <div v-else-if="st.irar === 'loading' && !sec.groups.length" class="sskel" aria-busy="true" role="status" :aria-label="`${sec.label} 자료를 찾는 중`">
+              <div v-for="i in 2" :key="i" class="sskel-row" aria-hidden="true">
+                <div class="sskel-tx">
+                  <div class="sskel-head"><SkeletonBlock width="38px" height="19px" radius="5px" /><SkeletonBlock width="64%" height="14px" /></div>
+                  <SkeletonBlock width="52%" height="11px" />
+                </div>
+                <div class="sskel-acts"><SkeletonBlock width="56px" height="24px" radius="6px" /></div>
+              </div>
+            </div>
+            <p v-else-if="!sec.groups.length" class="none">{{ !SERVER_DOCS && sec.label === "보고서" ? "공시 원문 · 잠정실적은 서버 공시 모드에서만 보입니다." : `맞는 ${sec.label} 자료가 없습니다.` }}</p>
           </div>
           </template>
           <div class="sech"><h3>뉴스 <small>{{ found.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3></div>
           <div class="news">
             <NewsCard v-for="d in found" :key="d.id" :doc="d" :selected="pickedPanel === `news:${d.id}`" v-bind="pk(docPick(d))" @click="selectPanel(`news:${d.id}`, $event)" />
             <p v-if="st.news === 'error'" class="none">뉴스를 불러오지 못했습니다.</p>
-            <p v-else-if="!found.length" class="none">{{ st.news === "loading" ? "찾는 중…" : "맞는 뉴스가 없습니다." }}</p>
+            <div v-else-if="st.news === 'loading' && !found.length" class="sskel" aria-busy="true" role="status" aria-label="뉴스를 찾는 중">
+              <div v-for="i in 2" :key="i" class="sskel-row" aria-hidden="true">
+                <div class="sskel-tx">
+                  <SkeletonBlock width="78%" height="14px" />
+                  <SkeletonBlock width="46%" height="11px" />
+                </div>
+              </div>
+            </div>
+            <p v-else-if="!found.length" class="none">맞는 뉴스가 없습니다.</p>
           </div>
         </template>
 
@@ -475,7 +502,15 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
             <!-- 일부 조회 실패: 표시할 줄이 있든 없든 안내와 다시 시도를 함께 띄운다(빈 목록이 실패 때문인지 알 수 있게) -->
             <div v-if="stmtPartial" class="none">일부 회사의 재무제표를 불러오지 못했습니다.
               <button type="button" class="retry-btn" :disabled="stmtSt === 'loading'" @click="loadStatements(true)">다시 시도</button></div>
-            <p v-if="stmtSt === 'loading' && !stmts.length" class="none">재무제표를 불러오는 중…</p>
+            <div v-if="stmtSt === 'loading' && !stmts.length" class="sskel" aria-busy="true" role="status" aria-label="재무제표를 불러오는 중">
+              <div v-for="i in 5" :key="i" class="sskel-row" aria-hidden="true">
+                <div class="sskel-tx">
+                  <div class="sskel-head"><SkeletonBlock width="38px" height="19px" radius="5px" /><SkeletonBlock width="54%" height="14px" /><SkeletonBlock width="34px" height="18px" radius="5px" /></div>
+                  <SkeletonBlock width="72%" height="11px" />
+                </div>
+                <div class="sskel-acts"><SkeletonBlock width="42px" height="24px" radius="6px" /><SkeletonBlock width="56px" height="24px" radius="6px" /></div>
+              </div>
+            </div>
             <div v-else-if="stmtSt === 'error' && !stmts.length" class="none">
               재무제표를 불러오지 못했습니다.
               <button type="button" class="retry-btn" @click="loadStatements(true)">다시 시도</button>
@@ -515,7 +550,15 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
               <p v-if="!news.length" class="none">맞는 뉴스가 없습니다.</p>
             </div>
           </template>
-          <p v-else-if="browseSt === 'loading' && !browseDocs.length" class="none">공시 자료를 불러오는 중…</p>
+          <div v-else-if="browseSt === 'loading' && !browseDocs.length" class="sskel" aria-busy="true" role="status" aria-label="공시 자료를 불러오는 중">
+            <div v-for="i in 5" :key="i" class="sskel-row" aria-hidden="true">
+              <div class="sskel-tx">
+                <div class="sskel-head"><SkeletonBlock width="38px" height="19px" radius="5px" /><SkeletonBlock width="62%" height="14px" /></div>
+                <SkeletonBlock width="50%" height="11px" />
+              </div>
+              <div class="sskel-acts"><SkeletonBlock width="56px" height="24px" radius="6px" /></div>
+            </div>
+          </div>
           <div v-else-if="browseSt === 'error' && !browseDocs.length" class="none">
             공시 자료를 불러오지 못했습니다.
             <button type="button" class="retry-btn" @click="loadBrowseDocs(true)">다시 시도</button>
