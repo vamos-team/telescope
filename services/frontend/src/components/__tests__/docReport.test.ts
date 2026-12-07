@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import { buildDocToc, extraUnitTables, isXbrlTableId, parseDocCite, parseReportBlocks, splitUnitTitle, tocPreview, unitDisplayLabel } from "../docReport";
+
+describe("docReport 유틸", () => {
+  it("DART '장 > 절' 제목을 분리하고 같은 장끼리 목차 그룹으로 묶는다", () => {
+    expect(splitUnitTitle("I. 회사의 개요 > 1. 회사의 개요")).toEqual({
+      chapter: "I. 회사의 개요",
+      section: "1. 회사의 개요",
+    });
+    expect(splitUnitTitle("실적 하이라이트")).toEqual({
+      chapter: "",
+      section: "실적 하이라이트",
+    });
+
+    const groups = buildDocToc([
+      { unitId: "s1", page: null, title: "I. 회사의 개요 > 1. 회사의 개요", preview: "" },
+      { unitId: "s2", page: null, title: "I. 회사의 개요 > 2. 회사의 연혁", preview: "" },
+      { unitId: "s3", page: null, title: "II. 사업의 내용 > 1. 사업의 개요", preview: "" },
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].chapter).toBe("I. 회사의 개요");
+    expect(groups[0].items.map((x) => x.title)).toEqual(["1. 회사의 개요", "2. 회사의 연혁"]);
+    expect(groups[1].chapter).toBe("II. 사업의 내용");
+    expect(groups[1].items[0].index).toBe(2);
+  });
+
+  it("IR 페이지 목록은 단일 그룹으로 묶고 접힘 목차 미리보기를 만든다", () => {
+    const units = [
+      { unitId: "p1", page: 1, title: "1Q26 실적 하이라이트", preview: "" },
+      { unitId: "p2", page: 2, title: "연결 손익 요약", preview: "" },
+      { unitId: "p3", page: 3, title: "AI 데이터센터 성장", preview: "" },
+      { unitId: "p4", page: 4, title: "CapEx 가이던스", preview: "" },
+      { unitId: "p5", page: 5, title: "주주환원 정책", preview: "" },
+    ];
+    const groups = buildDocToc(units);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].chapter).toBe("");
+    expect(groups[0].items).toHaveLength(5);
+
+    const pv = tocPreview(units, 3);
+    expect(pv.items).toEqual([
+      { index: 0, unitId: "p1", badge: "p.1", title: "1Q26 실적 하이라이트" },
+      { index: 1, unitId: "p2", badge: "p.2", title: "연결 손익 요약" },
+      { index: 2, unitId: "p3", badge: "p.3", title: "AI 데이터센터 성장" },
+    ]);
+    expect(pv.rest).toBe(2);
+    expect(unitDisplayLabel(units[0], 0)).toBe("p.1 · 1Q26 실적 하이라이트");
+  });
+
+  it("본문을 소제목 · 문단 · 표 참조 · 차트 텍스트 블록으로 파싱한다", () => {
+    const raw = [
+      "## 1. 영업 실적",
+      "매출액은 전년 동기 대비 3.2% 증가했습니다.",
+      "AI 데이터센터 가동률이 상승했습니다.",
+      "",
+      "[원문 표 20260318000532:D320000] 연결 손익계산서",
+      "[원문 표 dart:20260318000532#t12] 부문별 매출 현황",
+      "",
+      "[차트 안 글자] 2025 4.2조 / 2026E 4.5조",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "heading", text: "1. 영업 실적" },
+      { type: "paragraph", text: "매출액은 전년 동기 대비 3.2% 증가했습니다.\nAI 데이터센터 가동률이 상승했습니다." },
+      { type: "table", tableId: "20260318000532:D320000", title: "연결 손익계산서", xbrl: true },
+      { type: "table", tableId: "dart:20260318000532#t12", title: "부문별 매출 현황", xbrl: false },
+      { type: "chart", text: "2025 4.2조 / 2026E 4.5조" },
+    ]);
+    expect(isXbrlTableId("20260318000532:D320000")).toBe(true);
+    expect(isXbrlTableId("dart:20260318000532#t12")).toBe(false);
+  });
+
+  it("IR 형식의 원문 표 참조와 tableIds 메타데이터에서 표 ID가 빠지지 않는다", () => {
+    const raw = [
+      "1Q26 무선·AI 실적 요약",
+      "[원문 표 ir:0159023:2026Q1#t1] 연결 손익 요약",
+      "[원문 표 ir:0159023:2026Q1#t2]",
+      "- [표 ir:0159023:2026Q1#t3] 부문별 매출 구성",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "paragraph", text: "1Q26 무선·AI 실적 요약" },
+      { type: "table", tableId: "ir:0159023:2026Q1#t1", title: "연결 손익 요약", xbrl: false },
+      { type: "table", tableId: "ir:0159023:2026Q1#t2", title: "ir:0159023:2026Q1#t2", xbrl: false },
+      { type: "table", tableId: "ir:0159023:2026Q1#t3", title: "부문별 매출 구성", xbrl: false },
+    ]);
+
+    const extra = extraUnitTables(
+      ["ir:0159023:2026Q1#t1", "ir:0159023:2026Q1#t4", "20260318000532:D210000"],
+      blocks,
+    );
+    expect(extra).toEqual([
+      { tableId: "ir:0159023:2026Q1#t4", xbrl: false },
+      { tableId: "20260318000532:D210000", xbrl: true },
+    ]);
+  });
+
+  it("DART 적재기의 [공시 표 ID] 표식을 본문 위치의 표 블록으로 인식하고 tableIds 중복 버튼을 제거한다", () => {
+    const raw = [
+      "당기 연결 손익 개요입니다.",
+      "[공시 표 20260318000532:D320000] 연결 손익계산서",
+      "영업이익이 전년 대비 개선되었습니다.",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "paragraph", text: "당기 연결 손익 개요입니다." },
+      { type: "table", tableId: "20260318000532:D320000", title: "연결 손익계산서", xbrl: true },
+      { type: "paragraph", text: "영업이익이 전년 대비 개선되었습니다." },
+    ]);
+
+    expect(extraUnitTables(["20260318000532:D320000", "dart:20260318000532#t8"], blocks)).toEqual([
+      { tableId: "dart:20260318000532#t8", xbrl: false },
+    ]);
+  });
+
+  it("doc 근거 ID에서 문서 ID · 수치 번호 · 단위 ID를 해석한다", () => {
+    expect(parseDocCite("[doc:41]")).toEqual({ docId: "41" });
+    expect(parseDocCite("[doc:41#f2]")).toEqual({ docId: "41", figureIdx: 2 });
+    expect(parseDocCite("doc:41#s12")).toEqual({ docId: "41", unitId: "s12" });
+    expect(parseDocCite("doc:ir-skt-1q26#p3")).toEqual({ docId: "ir-skt-1q26", unitId: "p3" });
+    expect(parseDocCite("20260318000532:D320000#r1c0")).toBeNull();
+    expect(parseDocCite("doc:")).toBeNull();
+  });
+});
