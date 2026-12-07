@@ -31,6 +31,7 @@ import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.messaging.converter.JacksonJsonMessageConverter;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
@@ -211,6 +212,14 @@ class CanvasMultiPodRealtimeTest {
                 s.disconnect();
             }
         });
+    }
+
+    @Test
+    void 중계_수신은_묶음_단위로_커밋한다() {
+        assertThat(podA.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers())
+                .isNotEmpty()
+                .allSatisfy(container -> assertThat(container.getContainerProperties().getAckMode())
+                        .isEqualTo(ContainerProperties.AckMode.BATCH));
     }
 
     @Test
