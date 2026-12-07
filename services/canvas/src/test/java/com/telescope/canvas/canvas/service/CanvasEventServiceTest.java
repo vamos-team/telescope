@@ -458,6 +458,95 @@ class CanvasEventServiceTest {
         assertThat(events()).hasSize(before);
     }
 
+    // ---- 주장 카드(#498) ----
+
+    @Test
+    void 주장_카드는_실행_ID와_문장을_담고_편집자가_고치면_수정됨이_켜진다() {
+        UUID claim = UUID.randomUUID();
+        CanvasEventsResponse created = eventService.apply(canvasId, owner, batch(
+                event("add_claim", "cardId", claim, "claimRunId", 31, "statement", "  설비투자 증가가 과하다  ", "x", 5, "y", 6)));
+        assertThat(created.textVersions().get(claim.toString()).text()).isEqualTo(1);
+
+        Map<String, Object> view = cardView(owner, claim);
+        assertThat(view.get("kind")).isEqualTo(CardKind.CLAIM);
+        assertThat(view.get("statement")).isEqualTo("설비투자 증가가 과하다");
+        assertThat(((Number) view.get("claimRunId")).longValue()).isEqualTo(31L);
+        assertThat(view.get("edited")).isEqualTo(false);
+        assertThat(view.get("textVersion")).isEqualTo(1);
+        assertThat(view).doesNotContainKey("text");
+
+        // 만든 사람이 아니어도 편집 권한이 있으면 고친다(메모와 다르다)
+        CanvasEventsResponse edited = eventService.apply(canvasId, editor, batch(
+                event("edit_claim", "cardId", claim, "statement", "설비투자 증가가 매출보다 빠르다", "baseVersion", 1)));
+        assertThat(edited.textVersions().get(claim.toString()).text()).isEqualTo(2);
+
+        Map<String, Object> after = cardView(viewer, claim);
+        assertThat(after.get("statement")).isEqualTo("설비투자 증가가 매출보다 빠르다");
+        assertThat(after.get("edited")).isEqualTo(true);
+        assertThat(((Number) after.get("claimRunId")).longValue()).isEqualTo(31L);
+        assertThat(canvasService.snapshot(canvasId, viewer).cards().stream()
+                .filter(c -> claim.equals(c.get("id"))).findFirst().orElseThrow().get("statement"))
+                .isEqualTo("설비투자 증가가 매출보다 빠르다");
+    }
+
+    @Test
+    void 주장_문장은_버전으로_충돌을_막는다() {
+        UUID claim = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(
+                event("add_claim", "cardId", claim, "claimRunId", 31, "statement", "처음 문장")));
+        eventService.apply(canvasId, owner, batch(
+                event("edit_claim", "cardId", claim, "statement", "고친 문장", "baseVersion", 1)));
+
+        assertThatThrownBy(() -> eventService.apply(canvasId, editor, batch(
+                event("edit_claim", "cardId", claim, "statement", "다른 문장", "baseVersion", 1))))
+                .satisfies(e -> {
+                    BusinessException be = (BusinessException) e;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.CANVAS_TEXT_CONFLICT);
+                    TextConflict conflict = (TextConflict) be.getData();
+                    assertThat(conflict.field()).isEqualTo("statement");
+                    assertThat(conflict.text()).isEqualTo("고친 문장");
+                    assertThat(conflict.version()).isEqualTo(2);
+                });
+    }
+
+    @Test
+    void 주장_카드_형식이_틀리면_묶음을_거절한다() {
+        UUID claim = UUID.randomUUID();
+        for (Map<String, Object> bad : List.of(
+                event("add_claim", "cardId", claim, "statement", "실행 ID 없음"),
+                event("add_claim", "cardId", claim, "claimRunId", 0, "statement", "0"),
+                event("add_claim", "cardId", claim, "claimRunId", 1.5, "statement", "소수"),
+                event("add_claim", "cardId", claim, "claimRunId", 31, "statement", "   "),
+                event("add_claim", "cardId", claim, "claimRunId", 31,
+                        "statement", "가".repeat(CanvasEventService.CLAIM_STATEMENT_MAX + 1)))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(bad)))
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+
+        UUID memo = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_memo", "cardId", memo, "text", "메모")));
+        assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(
+                event("edit_claim", "cardId", memo, "statement", "메모를 주장으로", "baseVersion", 1))))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        assertThatThrownBy(() -> eventService.apply(canvasId, viewer, batch(
+                event("add_claim", "cardId", claim, "claimRunId", 31, "statement", "보기 권한"))))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.CANVAS_EDIT_DENIED);
+    }
+
+    @Test
+    void 지워진_주장_카드를_고치는_이벤트는_무시한다() {
+        UUID claim = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(
+                event("add_claim", "cardId", claim, "claimRunId", 31, "statement", "문장"),
+                event("remove_card", "cardId", claim)));
+        int before = events().size();
+
+        eventService.apply(canvasId, editor, batch(
+                event("edit_claim", "cardId", claim, "statement", "늦은 수정", "baseVersion", 1)));
+
+        assertThat(events()).hasSize(before);
+    }
+
     private UUID addTable(Long who) {
         UUID id = UUID.randomUUID();
         eventService.apply(canvasId, who, batch(event("add_card", "cardId", id,

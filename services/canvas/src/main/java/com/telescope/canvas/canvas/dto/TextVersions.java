@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 /**
  * 카드·연결의 글 버전. 이번 묶음에서 바뀐 글만 채우고 나머지는 응답에서 뺀다.
  *
- * @param text 메모 카드 본문 버전
+ * @param text 메모 카드 본문 또는 주장 카드 문장(#498) 버전
  * @param memo 카드 메모 또는 선 메모 버전
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)

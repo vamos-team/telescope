@@ -67,6 +67,15 @@ final class EventFields {
         throw invalid(name, "정수여야 합니다");
     }
 
+    /** 필수 양의 정수(다른 서비스의 숫자 ID, 예: 주장 실행 ID). */
+    long positiveLong(String name) {
+        Object v = event.get(name);
+        if (v instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue()) && n.longValue() > 0) {
+            return n.longValue();
+        }
+        throw invalid(name, "양의 정수여야 합니다");
+    }
+
     /** 선택 실수(좌표). 없으면 기본값. */
     double number(String name, double defaultValue) {
         Object v = event.get(name);

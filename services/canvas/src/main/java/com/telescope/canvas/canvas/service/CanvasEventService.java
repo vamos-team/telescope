@@ -54,6 +54,8 @@ public class CanvasEventService {
     private static final String LAYER_WORKSPACE = "L2_workspace";
     private static final String LAYER_EDITS = "L3_edits";
     private static final List<String> LAYER_ORDER = List.of(LAYER_SOURCES, LAYER_WORKSPACE, LAYER_EDITS);
+    /** 주장 카드 문장 최대 길이(#498). 한 문장이라 짧게 둔다. */
+    static final int CLAIM_STATEMENT_MAX = 500;
 
     /** 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동)는 컨텍스트에 영향이 없다. */
     private static final Map<String, String> LAYER_OF = Map.ofEntries(
@@ -65,6 +67,7 @@ public class CanvasEventService {
             Map.entry("add_rows", LAYER_WORKSPACE), Map.entry("remove_row", LAYER_WORKSPACE),
             Map.entry("create_compare", LAYER_WORKSPACE), Map.entry("add_link", LAYER_WORKSPACE),
             Map.entry("remove_link", LAYER_WORKSPACE),
+            Map.entry("add_claim", LAYER_WORKSPACE), Map.entry("edit_claim", LAYER_WORKSPACE),
             Map.entry("edit_cell", LAYER_EDITS), Map.entry("revert_card", LAYER_EDITS),
             Map.entry("select_period", LAYER_EDITS), Map.entry("sort_card", LAYER_EDITS),
             Map.entry("confirm_mapping", LAYER_EDITS));
@@ -144,6 +147,8 @@ public class CanvasEventService {
             case "add_dash" -> addCard(b, f, CardKind.DASH, props("panel", f.string("panel")));
             case "create_compare" -> addCompare(b, f);
             case "add_memo" -> addMemo(b, f);
+            case "add_claim" -> addClaim(b, f);
+            case "edit_claim" -> editClaim(b, f);
             case "add_rows" -> updateTable(b, f, p -> p.put("rows", union(p.get("rows"), f.integers("rows"))));
             case "remove_row" -> updateTable(b, f, p -> p.put("rows", without(p.get("rows"), f.integer("r"))));
             case "select_period" -> updateTable(b, f, p -> p.put("vcol", f.integer("c")));
@@ -206,6 +211,23 @@ public class CanvasEventService {
         UUID id = f.uuid("cardId");
         CanvasCard card = card(b, id).orElseThrow();
         b.textVersion(id, card.changeText(text));
+        return true;
+    }
+
+    /**
+     * 주장 카드를 만든다(#498). research의 주장 실행 ID({@code claimRunId})와 그 결과의 주장 문장({@code statement})을 담는다.
+     * 실행이 이 캔버스 것인지는 확인하지 않는다. 결과는 research가 그 실행의 캔버스 권한으로만 보여 주므로,
+     * 다른 캔버스의 실행 ID를 넣어도 문장 말고는 볼 수 없다.
+     */
+    private boolean addClaim(Batch b, EventFields f) {
+        long claimRunId = f.positiveLong("claimRunId");
+        String statement = claimStatement(f);
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("claimRunId", claimRunId);
+        props.put("edited", false);
+        addCard(b, f, CardKind.CLAIM, props);
+        CanvasCard card = card(b, f.uuid("cardId")).orElseThrow();
+        b.textVersion(card.getId(), card.changeText(statement));
         return true;
     }
 
@@ -293,6 +315,38 @@ public class CanvasEventService {
         requireVersion(f, card.getId(), "text", card.getText(), card.getTextVersion());
         b.textVersion(card.getId(), card.changeText(f.string("text")));
         return true;
+    }
+
+    /**
+     * 주장 카드의 문장을 고친다(#498). 주장은 사용자의 것이라 편집 권한이 있으면 누구나 고친다(메모와 달리 작성자 제한 없음).
+     * 고치면 {@code edited}를 켜서 화면이 "수정됨"을 보이게 한다. 뒷받침·반대 근거(research 결과)는 고치지 않는다.
+     * 기준 버전이 다르면 409.
+     */
+    private boolean editClaim(Batch b, EventFields f) {
+        Optional<CanvasCard> found = card(b, f.uuid("cardId"));
+        if (found.isEmpty()) {
+            return false;
+        }
+        CanvasCard card = found.get();
+        if (card.getKind() != CardKind.CLAIM) {
+            throw f.invalid("cardId", "주장 카드가 아닙니다");
+        }
+        requireVersion(f, card.getId(), "statement", card.getText(), card.getTextVersion());
+        String statement = claimStatement(f);
+        Map<String, Object> props = CanvasJson.readMap(card.getProps());
+        props.put("edited", true);
+        card.replaceProps(CanvasJson.write(props));
+        b.textVersion(card.getId(), card.changeText(statement));
+        return true;
+    }
+
+    /** 주장 문장. 앞뒤 공백을 빼고 1~{@value #CLAIM_STATEMENT_MAX}자여야 한다(검토가 판정할 한 문장). */
+    private static String claimStatement(EventFields f) {
+        String statement = f.string("statement").strip();
+        if (statement.isEmpty() || statement.length() > CLAIM_STATEMENT_MAX) {
+            throw f.invalid("statement", "1~" + CLAIM_STATEMENT_MAX + "자여야 합니다");
+        }
+        return statement;
     }
 
     /** 카드 메모를 고친다(메모 카드 제외). 고친 사람이 작성자가 되고, 빈 값이면 지운다. 남의 메모면 403, 기준 버전이 다르면 409. */

@@ -61,6 +61,7 @@ public class CanvasService {
             Map.entry("add_card", "공시 표를 올림"), Map.entry("add_doc", "자료를 올림"),
             Map.entry("add_dash", "대시보드를 올림"),
             Map.entry("add_memo", "메모를 남김"), Map.entry("edit_memo", "메모를 고침"),
+            Map.entry("add_claim", "주장 카드를 만듦"), Map.entry("edit_claim", "주장을 고침"),
             Map.entry("set_card_memo", "카드 메모를 고침"), Map.entry("set_link_memo", "선 메모를 고침"),
             Map.entry("edit_cell", "값을 수정함"), Map.entry("create_compare", "비교 카드를 만듦"),
             Map.entry("confirm_mapping", "계정 대응을 확정함"), Map.entry("add_link", "카드를 연결함"),
@@ -352,6 +353,11 @@ public class CanvasService {
             view.put("text", card.getText());
             view.put("textVersion", card.getTextVersion());
         } else {
+            if (card.getKind() == CardKind.CLAIM) {
+                // 주장 문장은 메모 본문과 같은 text 컬럼·버전을 쓴다(#498)
+                view.put("statement", card.getText());
+                view.put("textVersion", card.getTextVersion());
+            }
             view.put("memo", card.getMemo());
             view.put("memoVersion", card.getMemoVersion());
             view.put("memoBy", card.getMemoBy() == null ? null : person.apply(card.getMemoBy()));
