@@ -119,6 +119,9 @@ def in_window(items: list[dict[str, Any]], stock_code: str, window: Window,
     seen: dict[str, Report] = {}
     unreadable = 0
     for item in items:
+        code = str(item.get("itemCode") or "")
+        if code and code != stock_code:
+            continue
         r = to_report(item, stock_code)
         if r is None:
             unreadable += 1
@@ -173,7 +176,10 @@ def list_items(get: FetchJson, stock_code: str, window: Window) -> list[dict[str
         batch = data.get("items") if isinstance(data, dict) else None
         if not isinstance(batch, list):
             raise ValueError("리서치 목록 응답 모양이 다릅니다")
-        items += [x for x in batch if isinstance(x, dict)]
+        dicts = [x for x in batch if isinstance(x, dict)]
+        if batch and not dicts:
+            raise ValueError("리서치 목록 항목 모양이 다릅니다")
+        items += dicts
         if not batch or not data.get("hasNext"):
             break
     return items

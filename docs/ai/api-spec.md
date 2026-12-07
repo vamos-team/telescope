@@ -210,7 +210,7 @@
 | `issues[]` | `{ id, title, reports[], cites[] }` | 쟁점 |
 | `matches[]` | `{ questionId, question, issueId, verdict, reason }` | 질문별 판정. `verdict`: `hit` \| `off` |
 | `missed[]` | `{ issueId, kind, claims[], reason }` | 놓친 쟁점. `kind`: `no_evidence` \| `not_asked` |
-| `checks[]` | `{ assumptionId, tag, name, period, value, actualPeriod, actual, unit, diff, ok, cite, actualCite }` | 가정 대조(3개월 값, 십억원, `|diff| ≤ 5`면 `ok`) |
+| `checks[]` | `{ assumptionId, tag, name, period, value, actualPeriod, actual, unit, diff, ok, cite, actualCite }` | 가정 대조(3개월 값, 십억원, `\|diff\| ≤ 5`면 `ok`) |
 | `precision`, `recall` | number \| null | % |
 | `meta` | `{ warnings[], blankedTexts[], droppedIds, reportsRead, pdfRead, dataVersionId }` | |
 

@@ -70,8 +70,8 @@ flowchart LR
 |---|---|
 | 가정 | 가정 분기(`assumptions[].period`)의 3개월 값. "그 분기 값이 다음에도 이어진다"는 가정 |
 | 실적 | 평가 분기의 3개월 값 |
-| 차이 | `(가정 − 실적) / |실적| × 100`, 소수 첫째 자리 |
-| 판정 | `|차이| ≤ 5`면 `유지`, 넘으면 `재검토` |
+| 차이 | `(가정 − 실적) / \|실적\| × 100`, 소수 첫째 자리 |
+| 판정 | `\|차이\| ≤ 5`면 `유지`, 넘으면 `재검토` |
 
 - 두 값 모두 retrieval `query_financials(cumulative=false)`에서 읽는다. 3개월 값을 따로 싣지 않은 분기는 retrieval이 `이번 누적 − 직전 누적`으로 계산해 준다(api-spec.md 3.4 `derived`).
 - 금액은 십억원으로 코드가 바꾼다(`bn`). LLM에 맡기지 않는다.
@@ -293,7 +293,7 @@ def self_evaluate(inp: EvaluationInput) -> IssueSection | None: ...
 - research가 싣는 것: 그 분석의 **가장 최근 성공한** 질문 생성 결과와, 그 질문 생성에 넘긴 고른 검토 결과(`prediction_run`에 이미 저장됨).
 - 같은 분석을 다시 평가하면 새 평가를 만든다(고치지 않고 쌓는다).
 
-**`GET /api/v1/analyses/{id}`**의 `evaluation` 필드: 가장 최근 성공한 평가의 `result`에 `evaluatedAt`(작업 끝난 시각)을 더해 싣는다. 평가 전·실패면 `null`. 화면은 평가하기 버튼으로 이 API를 부르고 작업이 끝나면 이 필드를 읽는다(`docs/frontend/api-spec.md` 7.5, 이 문서 5장 모양). 409·403은 서버 문구를 그대로 보여 준다.
+**`GET /api/v1/analyses/{id}`**의 `evaluation` 필드: 가장 최근 성공한 평가의 `result`에 `evaluatedAt`(작업 끝난 시각)을 더해 싣는다. 평가한 적이 없으면 `null`(다시 평가하다 실패해도 이전 성공 결과를 그대로 싣는다). 화면은 평가하기 버튼으로 이 API를 부르고 작업이 끝나면 이 필드를 읽는다(`docs/frontend/api-spec.md` 7.5, 이 문서 5장 모양). 409·403은 서버 문구를 그대로 보여 준다.
 
 권한: 시작은 소유자·편집, 조회는 그 캔버스 보기 권한 이상(루트 `AGENTS.md` 1장).
 

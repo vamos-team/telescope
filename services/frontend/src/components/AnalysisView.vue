@@ -141,13 +141,13 @@ function retryFailed() {
 // 서버 분석 모드에서 이 화면의 분석하기 · 업데이트 · 새로 분석하기는 검토 기준 입력창을 먼저 띄운다. 업데이트는 그 세션의 기준을 채워 둔다
 const critFor = ref<{ mode: "new" | "update"; initial: string } | null>(null);
 function begin(mode: "new" | "update") {
-  if (!cv.cards.length || doing.value) return;
+  if (!cv.cards.length || doing.value || evaluating.value) return;
   if (ANALYSIS_SYNC_MODE !== "server") { void start(mode); return; }
   critFor.value = { mode, initial: mode === "update" ? cur.value?.userInput ?? "" : "" };
 }
 function onCriteria(text: string) { const m = critFor.value?.mode ?? "new"; critFor.value = null; void start(m, text); }
 async function start(mode: "new" | "update" = "new", userInput = "", resume?: ReviewResume) {
-  if ((!resume && !cv.cards.length) || doing.value) return;
+  if ((!resume && !cv.cards.length) || doing.value || evaluating.value) return;
   const target = mode === "update" ? cur.value : null;
   const targetSessionId = target?.id ?? null;
   const sid = cv.sessionId;
@@ -289,7 +289,7 @@ const canAsk = computed(() => !!rv.value?.claims.some((c) => c.verdict === "충�
 const canQuestion = computed(() => cv.canEdit);
 async function ask(resume?: QuestionsResume) {
   const s = cur.value;
-  if (!s || s.questions || (!resume && stale.value) || doing.value || !canAsk.value || !canQuestion.value) return;
+  if (!s || s.questions || (!resume && stale.value) || doing.value || evaluating.value || !canAsk.value || !canQuestion.value) return;
   const sid = cv.sessionId;
   actionError.value = "";
   lastFailedAction.value = null;
@@ -425,7 +425,7 @@ async function runEvaluation() {
   abortActive();
   const controller = activeController = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), SERVER_JOB_TIMEOUT_MS);
-  evaluating.value = true; actionError.value = "";
+  evaluating.value = true; actionError.value = ""; lastFailedAction.value = null;
   try {
     const { jobId } = await startEvaluation(s.serverId, controller.signal);
     const job = await waitJob(jobId, controller.signal);

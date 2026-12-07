@@ -111,3 +111,15 @@ def test_llm_text_joins_lead_and_body():
     assert llm_text(r) == "매수 유지 요지 문장"
     r.text = "본문" * 3000
     assert llm_text(r).startswith("매수 유지 요지 문장\n본문") and len(llm_text(r)) == len("매수 유지 요지 문장\n") + 4000
+
+
+def test_other_stock_is_skipped_but_unparseable_counts():
+    got, unreadable = in_window([item("1", "2026-08-07", code="030200"), item("2", "2026-08-07"),
+                                 item("3", "날짜 없음")], CODE, WIN)
+    assert [r.nid for r in got] == ["2"] and unreadable == 1
+
+
+def test_list_items_rejects_batch_without_objects():
+    with pytest.raises(ValueError):
+        list_items(lambda url: {"items": ["a", 1], "hasNext": False}, CODE, WIN)
+    assert list_items(lambda url: {"items": [], "hasNext": False}, CODE, WIN) == []

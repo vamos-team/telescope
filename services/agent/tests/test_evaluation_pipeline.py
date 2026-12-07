@@ -224,3 +224,11 @@ def test_to_quarter_values_uses_derived_cite():
         {"quarter": "2026Q1", "account": "revenue", "value": None, "cite": "[c]"},
     ]}
     assert to_quarter_values(resp) == [QuarterValue("revenue", "2026Q2", 4.4e12, "[a#r0c0]")]
+
+
+def test_zero_actual_warns():
+    rows = [x if (x.account, x.period) != ("revenue", "2026Q2") else QuarterValue("revenue", "2026Q2", 0, x.cite)
+            for x in ROWS]
+    r, *_ = run(rows=rows)
+    assert all(c["tag"] != "rev" for c in r["checks"])
+    assert any("실적이 0" in w for w in r["meta"]["warnings"])

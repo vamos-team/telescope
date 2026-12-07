@@ -33,7 +33,7 @@ export interface Evaluation {
   target: { label: string; quarter?: string; company?: string; from?: string; to?: string; asOfDate?: string };
   issueBasis: "report" | "self" | null; summary: string;
   reports: EvalReport[]; issues: EvalIssue[]; matches: EvalMatch[]; missed: EvalMissed[]; checks: EvalCheck[];
-  precision: number | null; recall: number | null; warnings: string[];
+  precision: number | null; recall: number | null; warnings: string[]; evaluatedAt?: string;
 }
 // 분석 세션: 분석하기를 누를 때마다 하나씩 쌓임. 평가는 다음 분기 자료가 들어온 뒤 붙음
 // base: 업데이트로 만든 버전이면 처음 세션의 ID (같은 세션의 버전끼리 묶음). 결과는 고치지 않고 버전으로 쌓는다
@@ -432,7 +432,7 @@ export function normalizeEvaluation(raw: unknown): Evaluation | null {
         value, actual, diff, ok: x.ok === true, assumptionId: str(x.assumptionId) || undefined, actualPeriod: str(x.actualPeriod) || undefined,
         unit: str(x.unit) || undefined, cite: str(x.cite) || undefined, actualCite: str(x.actualCite) || undefined }];
     }),
-    precision: numOrNull(r.precision), recall: numOrNull(r.recall),
+    precision: numOrNull(r.precision), recall: numOrNull(r.recall), evaluatedAt: str(r.evaluatedAt) || undefined,
     warnings: Array.isArray(r.warnings) ? r.warnings.map(str) : Array.isArray(meta.warnings) ? meta.warnings.map(str) : [],
   };
 }

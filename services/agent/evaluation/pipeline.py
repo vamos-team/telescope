@@ -130,7 +130,7 @@ def build_checks(
     assumptions: list[dict[str, Any]], rows: dict[tuple[str, str], QuarterValue], quarter: str
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """가정 분기와 평가 분기의 3개월 값을 비교한다(agent-evaluation.md 2.3)."""
-    checks, no_base, no_actual = [], [], []
+    checks, no_base, no_actual, zero_actual = [], [], [], []
     for a in assumptions:
         account = TAG_ACCOUNT.get(str(a.get("tag")))
         period = str(a.get("period") or "")
@@ -145,6 +145,7 @@ def build_checks(
             continue
         value, act = bn(base.value), bn(actual.value)
         if act == 0:
+            zero_actual.append(str(a.get("name") or a.get("tag")))
             continue
         diff = round((value - act) / abs(act) * 100, 1)
         checks.append({"assumptionId": a["id"], "tag": a.get("tag"), "name": a.get("name") or a.get("tag"),
@@ -156,6 +157,8 @@ def build_checks(
         warnings.append(f"{quarter_label(quarter)} 실적이 아직 없어 가정({', '.join(no_actual)})을 대조하지 않았습니다")
     if no_base:
         warnings.append(f"가정 분기의 3개월 값을 찾지 못해 가정({', '.join(no_base)})을 대조하지 않았습니다")
+    if zero_actual:
+        warnings.append(f"{quarter_label(quarter)} 실적이 0이라 가정({', '.join(zero_actual)})의 차이를 계산하지 않았습니다")
     return checks, warnings
 
 
@@ -193,11 +196,10 @@ def check_draft(
     """LLM 초안의 ID·숫자를 확인한다(agent-evaluation.md 4.3). 고쳐 쓰지 않고 빼거나 비운다."""
     dropped, blanked = 0, []
     every = set().union(*(numbers(t) for t in texts.values())) if texts else set()
-    every |= set().union(*(numbers(f"{q.get('topic', '')} {q.get('q', '')} {q.get('why', '')}") for q in questions)) \
-        if questions else set()
-    every |= set().union(*(numbers(c["text"]) for c in claims)) if claims else set()
+    claim_text = {c["id"]: c["text"] for c in claims}
 
     issues: list[dict[str, Any]] = []
+    allowed_by_issue: dict[str, set] = {}
     for i, x in enumerate(draft.issues):
         refs = [r for r in dict.fromkeys(x.reports) if r in texts]
         dropped += len(x.reports) - len(refs)
@@ -205,6 +207,7 @@ def check_draft(
             dropped += 1
             continue
         allowed = set().union(*(numbers(texts[r]) for r in refs))
+        allowed_by_issue[x.id] = allowed
         title = x.title
         if unsupported(title, allowed):
             blanked.append(f"issues[{i}].title")
@@ -225,7 +228,7 @@ def check_draft(
         if m.issue is not None and issue is None:
             dropped += 1
         reason = m.reason
-        if unsupported(reason, every):
+        if unsupported(reason, allowed_by_issue.get(m.issue, every) if m.issue is not None else every):
             blanked.append(f"matches[{i}].reason")
             reason = ""
         matches[m.question] = {"questionId": m.question, "issueId": issue, "reason": reason}
@@ -239,7 +242,8 @@ def check_draft(
         refs = [c for c in dict.fromkeys(m.claims) if c in claim_ids]
         kind = m.kind if m.kind == "no_evidence" or refs else "no_evidence"
         reason = m.reason
-        if unsupported(reason, every):
+        allowed = allowed_by_issue.get(m.issue, set()).union(*(numbers(claim_text[c]) for c in refs))
+        if unsupported(reason, allowed):
             blanked.append(f"missed[{i}].reason")
             reason = ""
         missed.append({"issueId": rename[m.issue], "kind": kind, "claims": refs if kind == "not_asked" else [], "reason": reason})
