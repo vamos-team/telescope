@@ -702,14 +702,15 @@ const rememberPressed = (e: PointerEvent) => { pressedButton = (e.target as Elem
 const mouseFocusedButton = () => !!pressedButton && document.activeElement === pressedButton;
 const trackSpace = (e: KeyboardEvent) => {
   if (e.code !== "Space") return;
-  if (dashPreview.value || cv.docOverlay) return;
+  if (e.type === "keyup") { spaceDown.value = false; return; }
+  if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;
   if (mouseFocusedButton()) e.preventDefault();
-  if (e.type === "keyup") spaceDown.value = false; else if (!typing()) spaceDown.value = true;
+  if (!typing()) spaceDown.value = true;
 };
 const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
-  if (dashPreview.value || cv.docOverlay) return;  // 분석 당시 근거 미리보기 · 문서 보고서 창이 열린 동안 캔버스 단축키 중지
+  if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;  // 미리보기 · 문서 보고서 · 원본 표 창이 열린 동안 캔버스 단축키 중지
   // V: 선택 도구, H: 손 도구
   if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
     tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
