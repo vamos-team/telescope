@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * V18(가입 승인 상태, #228)이 이미 가입된 계정을 모두 승인됨으로 채우고, 이후 행은 상태를 꼭 넣게 하는지.
  * V25(거절·강퇴 상태, #515)가 새 상태를 받는지, V26(강퇴 시각, #516)이 기존 회원을 비워 두는지,
- * V28(리프레시 토큰, #541)이 해시 중복을 막고 회원을 지우면 토큰도 지우는지.
+ * V29(리프레시 토큰, #541)이 해시 중복을 막고 회원을 지우면 토큰도 지우는지.
  *
  * <p>V17이 {@code auth} 스키마 이름을 고정해 쓰므로 임시 스키마 대신 같은 컨테이너에 임시 데이터베이스를 만들어
  * V17까지 올리고, 계정을 넣은 뒤 V18을 적용해 본다. 끝나면 임시 데이터베이스를 지운다.
@@ -100,11 +100,11 @@ class UserApprovalMigrationTest {
                 .isEqualTo(Instant.parse("2026-12-07T01:00:00.5Z").toEpochMilli() / 1000.0);
     }
 
-    /** V28(#541): 같은 해시는 한 번만, 없는 회원의 토큰은 막고, 회원 행을 지우면 토큰도 함께 지운다. */
+    /** V29(#541): 같은 해시는 한 번만, 없는 회원의 토큰은 막고, 회원 행을 지우면 토큰도 함께 지운다. */
     @Test
     void 리프레시_토큰은_해시가_겹치지_않고_회원을_따른다() {
         JdbcTemplate db = scratchDatabase();
-        migrate("28");
+        migrate("29");
         Long userId = db.queryForObject("insert into auth.users (employee_no, password_hash, name, role, status) "
                 + "values ('T1', 'x', '토큰', 'USER', 'APPROVED') returning id", Long.class);
         String insert = "insert into auth.refresh_token (user_id, token_hash, expires_at, created_at) values (?, ?, now() + interval '14 days', now())";
