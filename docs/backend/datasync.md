@@ -286,7 +286,10 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 
 - **문제**: 새 자료가 없는 날에도 적재가 1시간 30분~2시간 걸리는데, 로그에 단계별 시간이 없어 어디가 오래 걸리는지 몰랐다. 바뀌지 않은 단계 건너뛰기(#488, ai)를 어느 단계부터 붙일지 정하려면 먼저 재야 한다.
 - **결정**: job-shell(`datasync.py`)과 적재기(`loaders/sync.py`)가 단계마다 시작·종료 시각과 걸린 시간을 남긴다. 적재기는 단계 호출을 시간 재는 블록으로 감싸기만 하고 적재 로직·예외 처리는 바꾸지 않는다(ai 담당 동의 조건).
-- **항목 모양**: `{ step, startedAt, finishedAt, seconds, ok }`. 시각은 UTC ISO-8601(초 단위), `ok`는 그 단계가 예외 없이 끝났는지다. 실패한 단계도 시간은 남는다.
+- **항목 모양**: `{ step, startedAt, finishedAt, seconds, ok, skipped }`. 시각은 UTC ISO-8601(초 단위). 실패한 단계도 시간은 남는다.
+  - `ok`는 **예외가 그 단계 밖으로 나오지 않았다**는 뜻이다. 적재기 안에서 예외를 잡아 `stats[단계]["error"]`로 남기는 단계(`documents`·`documents_again`의 IR·공시 원문 등)는 실패해도 `ok: true`다. 실패 여부는 `failedSteps`와 각 단계의 `error`로 본다.
+  - `skipped`는 바뀌지 않아 건너뛴 단계인지다(#488에서 적재기가 채움). 적재기가 주지 않으면 `false`이고, job-shell 단계는 늘 `false`다. 미리 칸을 둬서 건너뛰기를 붙일 때 job-shell을 다시 고치지 않아도 된다.
+  - `financials`(재무 판 만들기)가 예외로 끝나면 적재기가 중단돼 결과에 `timings`가 없다. 이때는 적재기의 단계 로그와 job-shell의 `load` 단계(`ok: false`)로 본다.
 - **단계 이름**
 
 | 위치 | 단계 |
