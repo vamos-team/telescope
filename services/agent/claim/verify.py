@@ -39,6 +39,8 @@ COMPANY_COUNT_RE = re.compile(r"(?<![\d.,])[2-4]사(?!업)")
 # 음수 근거를 부호 없이 쓸 때 손실임을 밝히는 표현
 # ponytail: 문장 단위로 본다(숫자마다 잇지 않음). 한 문장에 손익이 섞인 글이 많아지면 숫자 주변으로 좁힌다
 LOSS_RE = re.compile(r"손실|적자|마이너스")
+# "590.7십억원으로 늘었다"는 시점 값(~으로), "590.7십억원 늘었다"는 증감 금액(~만큼)이다
+TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로)")
 
 
 def _for_check(text: str) -> str:
@@ -60,13 +62,17 @@ def _nums(texts: list[str]) -> set:
 
 
 def _passes(segment: str, allowed: set) -> bool:
-    """글의 숫자가 모두 허용 숫자에 있는지. 값·단위·방향·기간이 같아야 하고,
-    부호로 적힌 음수 근거(-10.0)는 부호·감소 표현·손실 표현 없이 쓸 수 없다(공유 함수 numbers()는 방향 없는 글을 통과시킨다)."""
+    """글의 숫자가 모두 허용 숫자에 있는지. 값·단위·방향·기간이 같아야 한다. 공유 함수 numbers()가 놓치는 두 경우를 더 막는다.
+    - 부호로 적힌 음수 근거(-10.0)는 부호·감소 표현·손실 표현 없이 쓸 수 없다.
+    - 증감 표현이 붙은 숫자는 "~으로"(시점 값)가 아니면 증감 금액이므로, 방향이 있는 근거(계산한 증감·증감률)와만 맞춘다.
+      시점 값 590.7을 "전년 대비 590.7십억원 늘었다"로 쓰면 다르다."""
     text = _for_check(segment)
     loss = bool(LOSS_RE.search(text))
+    levels = {float(m.group(1).replace(",", "")) for m in TO_LEVEL_RE.finditer(text)}
     return all(
         any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) and _same_period(p, ap)
             and not (ad == "-" and aex and d is None and not loss)
+            and not (d is not None and v not in levels and ad is None)
             for ad, av, au, aex, ap in allowed)
         for d, v, u, ex, p in numbers(text)
     )
@@ -81,6 +87,9 @@ class _Allowed:
             texts = [f"{period_text(line['period']) + ' ' if line.get('period') else ''}{evidence_label(line)}"]
             if line.get("text"):
                 texts.append(line["text"])
+            if "성장률" in str(line.get("label")) and line.get("value") is not None:
+                # 성장률 점(대시보드)은 값 자체가 증감률이라 "3.2% 증가"로 쓸 수 있게 부호를 붙인 형태도 허용한다
+                texts.append(f"{'+' if line['value'] >= 0 else ''}{line['value']}{line['unit']}")
             self.by_cite[cite] = _nums(texts)
         self.facts = [(f, _nums([f["text"]])) for f in facts if f.get("text")]
 

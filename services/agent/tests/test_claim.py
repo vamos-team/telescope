@@ -530,3 +530,24 @@ def test_llm_adapter_error_is_mapped_to_claim_message():
     with pytest.raises(PipelineError) as e:
         build_claim(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(), llm=failing)
     assert e.value.user_message == LLM_FAILED_MESSAGE
+
+
+# ── PR #505 리뷰 회귀 테스트 ──────────────────────────────────────────────
+
+
+def test_change_amount_must_match_computed_change_not_point_value():
+    """#4820471395 증감 표현에 시점 값을 쓰면 뺀다. '~으로 늘었다'(시점 값)와 계산한 증감 금액은 남긴다."""
+    both = [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]
+
+    def fake_llm(messages, schema):
+        return _draft(support=[
+            {"text": "SKT 감가상각비는 전년 대비 590.7십억원 늘었다", "cites": both},
+            {"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": both},
+            {"text": "SKT 감가상각비는 전년 같은 분기보다 29.3십억원 줄었다", "cites": both},
+        ])
+
+    result = build_claim(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(), llm=fake_llm)
+    assert [p["text"] for p in result["claim"]["support"]] == [
+        "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다",
+        "SKT 감가상각비는 전년 같은 분기보다 29.3십억원 줄었다",
+    ]
