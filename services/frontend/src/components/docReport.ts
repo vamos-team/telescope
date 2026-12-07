@@ -108,7 +108,7 @@ export interface ExtraUnitTable {
   xbrl: boolean;
 }
 
-const TABLE_LINE_RE = /^[-*•]?\s*\[(?:원문\s*)?표\s+([^\]]+)\]\s*(.*)$/;
+const TABLE_LINE_RE = /^[-*•]?\s*\[(?:(?:원문|공시)\s*)?표\s+([^\]]+)\]\s*(.*)$/;
 const CHART_LINE_RE = /^[-*•]?\s*\[차트\s*안\s*글자\]\s*(.*)$/;
 const HEADING_LINE_RE = /^#{1,4}\s+(.+)$/;
 

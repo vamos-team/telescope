@@ -97,6 +97,25 @@ describe("docReport 유틸", () => {
     ]);
   });
 
+  it("DART 적재기의 [공시 표 ID] 표식을 본문 위치의 표 블록으로 인식하고 tableIds 중복 버튼을 제거한다", () => {
+    const raw = [
+      "당기 연결 손익 개요입니다.",
+      "[공시 표 20260318000532:D320000] 연결 손익계산서",
+      "영업이익이 전년 대비 개선되었습니다.",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "paragraph", text: "당기 연결 손익 개요입니다." },
+      { type: "table", tableId: "20260318000532:D320000", title: "연결 손익계산서", xbrl: true },
+      { type: "paragraph", text: "영업이익이 전년 대비 개선되었습니다." },
+    ]);
+
+    expect(extraUnitTables(["20260318000532:D320000", "dart:20260318000532#t8"], blocks)).toEqual([
+      { tableId: "dart:20260318000532#t8", xbrl: false },
+    ]);
+  });
+
   it("doc 근거 ID에서 문서 ID · 수치 번호 · 단위 ID를 해석한다", () => {
     expect(parseDocCite("[doc:41]")).toEqual({ docId: "41" });
     expect(parseDocCite("[doc:41#f2]")).toEqual({ docId: "41", figureIdx: 2 });
