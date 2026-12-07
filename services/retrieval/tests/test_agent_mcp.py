@@ -65,7 +65,7 @@ def test_tools_have_no_scope_arguments(server) -> None:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
-                          "read_uploaded_document", "build_chart"}
+                          "read_uploaded_document", "build_chart", "search_news"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
         assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",
@@ -294,3 +294,21 @@ def test_screen_and_mcp_share_cached_chart(server, monkeypatch) -> None:
               "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "eok"},
     )
     assert res2.status_code == 200 and calls == 2
+
+
+def test_search_news_follows_scope_as_of(server) -> None:
+    headers = SCOPE | {"X-Scope-As-Of-Date": "2025-09-30"}
+    out = _run(_call(server, "search_news", {"corp_code": "SKT", "keywords": ["해킹"]}, headers)).structured_content
+    assert [a["article_id"] for a in out["articles"]] == ["a1"] and out["data_version_id"] == 1
+    assert out["articles"][0]["cite"] == "[news:a1]"
+
+
+def test_search_news_needs_data_version(server) -> None:
+    headers = {k: v for k, v in SCOPE.items() if k not in ("X-Scope-Data-Version-Id", "X-Scope-Duckdb-Path")}
+    body = _error(_run(_call(server, "search_news", {"corp_code": "SKT", "keywords": ["해킹"]}, headers)))
+    assert body["code"] == "INVALID_SCOPE"
+
+
+def test_search_news_unknown_company_is_invalid_query(server) -> None:
+    body = _error(_run(_call(server, "search_news", {"corp_code": "삼성", "keywords": ["해킹"]})))
+    assert body["code"] == "INVALID_QUERY"
