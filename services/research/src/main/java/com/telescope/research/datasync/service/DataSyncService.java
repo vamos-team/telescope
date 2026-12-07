@@ -71,10 +71,22 @@ public class DataSyncService {
      * @throws BusinessException 대상 회사가 설정되지 않았으면 {@code C001}
      */
     public StartResult start(Long requestedBy) {
+        return start(requestedBy, false);
+    }
+
+    /**
+     * 적재를 시작한다(#487). 이미 끝나지 않은 실행이 있으면 새로 만들지 않고 그 실행을 돌려준다(그 실행의 {@code force}는 바뀌지 않는다).
+     *
+     * @param requestedBy 직접 실행한 관리자. 스케줄러가 시작하면 null
+     * @param force       바뀌지 않은 단계도 건너뛰지 않고 전체를 다시 만들지(관리자 "다시 만들기")
+     * @return 시작 결과. {@code started}가 false면 이미 진행 중인 실행이다
+     * @throws BusinessException 대상 회사가 설정되지 않았으면 {@code C001}
+     */
+    public StartResult start(Long requestedBy, boolean force) {
         if (properties.corpCodes().isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "적재할 회사(app.datasync.corp-codes)가 설정되지 않았습니다.");
         }
-        StartResult created = Objects.requireNonNull(tx.execute(status -> createRunUnlessRunning(requestedBy)));
+        StartResult created = Objects.requireNonNull(tx.execute(status -> createRunUnlessRunning(requestedBy, force)));
         if (!created.started()) {
             return created;
         }
@@ -143,15 +155,17 @@ public class DataSyncService {
     /**
      * DB 잠금을 잡고, 가장 최근 실행이 끝났을 때만 새 실행과 작업을 만든다. 같은 순간 두 곳(스케줄러, 관리자)이 시작해도
      * 잠금 때문에 한 줄로 서고, 뒤에 온 쪽은 앞에서 만든 실행을 보고 돌아간다.
+     * 이때 활성 판을 실행의 비교 기준으로 고정한다(#487). 실행은 한 번에 하나라 이 실행이 끝날 때까지 활성 판은 바뀌지 않는다.
      */
-    private StartResult createRunUnlessRunning(Long requestedBy) {
+    private StartResult createRunUnlessRunning(Long requestedBy, boolean force) {
         jdbc.queryForObject("select pg_advisory_xact_lock(?)", Object.class, START_LOCK_KEY);
         Optional<DataSyncRun> latest = runRepository.findTopByOrderByIdDesc();
         if (latest.isPresent() && !jobService.isFinished(latest.get().getJobId())) {
             return new StartResult(latest.get(), false);
         }
         Job job = jobService.create(JobType.DATA_SYNC);
-        return new StartResult(runRepository.save(DataSyncRun.dartXbrl(job.getId(), requestedBy)), true);
+        Long base = versionRepository.findByActiveTrue().map(DataVersion::getId).orElse(null);
+        return new StartResult(runRepository.save(DataSyncRun.dartXbrl(job.getId(), requestedBy, base, force)), true);
     }
 
     /**
@@ -163,13 +177,15 @@ public class DataSyncService {
      *   <li>접수됐지만 번호를 저장하지 못했다: 실패로 끝내지 않는다. 다시 보내면 ai가 같은 번호를 돌려준다.</li>
      * </ul>
      * 날짜는 보낼 때 다시 계산하지만, ai는 같은 실행 번호의 두 번째 요청 내용을 쓰지 않으므로 처음 기간이 유지된다.
+     * 비교 기준 판과 {@code force}는 실행에 고정한 값이라 다시 보내도 같다(#487).
      */
     private void send(DataSyncRun run) {
         LocalDate today = LocalDate.now(clock);
         String externalJobId;
         try {
             externalJobId = aiClient.startDataSync(new DataSyncRequest(run.getId().toString(),
-                    properties.corpCodes(), today.minusYears(properties.years()), today)).jobId();
+                    properties.corpCodes(), today.minusYears(properties.years()), today,
+                    baseVersionOf(run), run.isForceRebuild())).jobId();
         } catch (AiCallRejectedException e) {
             try {
                 jobService.markFailed(run.getJobId(), e.getMessage());
@@ -189,6 +205,20 @@ public class DataSyncService {
         }
     }
 
+    /**
+     * 워커에 보낼 비교 기준 판(#487). 강제로 다시 만들거나 기준 판이 없으면(첫 적재, 판 기록이 사라짐) {@code null}이라
+     * 워커가 전체를 다시 만든다.
+     */
+    private DataSyncRequest.ActiveVersion baseVersionOf(DataSyncRun run) {
+        if (run.isForceRebuild() || run.getBaseDataVersionId() == null) {
+            return null;
+        }
+        return versionRepository.findById(run.getBaseDataVersionId())
+                .map(v -> new DataSyncRequest.ActiveVersion(v.getId(), v.getFilePath(),
+                        DataSyncJson.readFingerprints(v.getStageFingerprints())))
+                .orElse(null);
+    }
+
     /** 실행을 관리자 화면 응답으로 바꾼다. 작업이 지워졌으면 상태는 비워 둔다. */
     private static DataSyncRunResponse toResponse(DataSyncRun run, JobResponse job, DataVersion version) {
         return new DataSyncRunResponse(run.getId(), run.getSource(), run.getRequestedBy(), run.getCreatedAt(),
@@ -199,7 +229,8 @@ public class DataSyncService {
                 job == null ? null : job.errorMessage(),
                 version == null ? null : version.getId(),
                 version != null && version.isActive(),
-                DataSyncJson.readWarnings(run.getWarnings()));
+                DataSyncJson.readWarnings(run.getWarnings()),
+                run.isForceRebuild());
     }
 
     /**

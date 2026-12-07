@@ -2,6 +2,7 @@ package com.telescope.research.datasync.service;
 
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
+import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.repository.DataSyncRunRepository;
@@ -24,7 +25,6 @@ import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
 import com.telescope.research.job.service.JobService;
-import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataVersionDocument;
 import com.telescope.research.datasync.repository.DataVersionDocumentRepository;
 import com.telescope.research.document.entity.DocumentVersion;
@@ -286,6 +286,108 @@ class DataSyncServiceTest {
         assertThat(runs.get(1).status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(runs.get(1).dataVersionId()).isNotNull();
         assertThat(runs.get(1).active()).isTrue();
+    }
+
+    /** 지문과 함께 새 판을 만든 결과(#487). */
+    private static JobStatusResponse withFingerprints(String path, Map<String, String> fingerprints) {
+        return new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", path, "filings", 12, "stageFingerprints", fingerprints), null);
+    }
+
+    /** 단계별 입력이 모두 기준 판과 같아 새 판을 만들지 않은 결과(#487). */
+    private static JobStatusResponse unchanged(Long basedOn) {
+        return new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("unchanged", true, "basedOnDataVersionId", basedOn, "failedSteps", List.of()), null);
+    }
+
+    @Test
+    void 새_판에_단계별_지문을_남기고_다음_실행은_그_판과_지문을_기준으로_보낸다() {
+        DataSyncRun first = service.start(null).run();
+        assertThat(ai.started.getFirst().activeVersion()).isNull();  // 활성 판이 없으면 기준 없이 전체를 만든다
+        ai.status = withFingerprints("duckdb/finance-1.duckdb", Map.of("financials", "f1", "news", "n1"));
+        service.pollUnfinished();
+        DataVersion version = service.activeVersion().orElseThrow();
+        assertThat(version.getStageFingerprints()).contains("\"financials\"").contains("\"f1\"");
+
+        DataSyncRun second = service.start(null).run();
+        assertThat(second.getBaseDataVersionId()).isEqualTo(version.getId());
+        DataSyncRequest sent = ai.started.getLast();
+        assertThat(sent.force()).isFalse();
+        assertThat(sent.activeVersion()).isEqualTo(new DataSyncRequest.ActiveVersion(version.getId(),
+                "duckdb/finance-1.duckdb", Map.of("financials", "f1", "news", "n1")));
+        assertThat(first.isForceRebuild()).isFalse();
+    }
+
+    @Test
+    void 다시_만들기는_기준_판을_보내지_않고_다시_보낼_때도_같다() {
+        service.start(null);
+        ai.status = withFingerprints("duckdb/finance-1.duckdb", Map.of("financials", "f1"));
+        service.pollUnfinished();
+
+        ai.startError = new RuntimeException("응답 없음");
+        DataSyncRun forced = service.start(admin, true).run();
+        ai.startError = null;
+        service.pollUnfinished();  // 접수 번호가 없어 같은 실행을 다시 보낸다
+
+        assertThat(forced.isForceRebuild()).isTrue();
+        assertThat(ai.started.subList(1, ai.started.size())).hasSize(2).allSatisfy(r -> {
+            assertThat(r.dataSyncRunId()).isEqualTo(forced.getId().toString());
+            assertThat(r.force()).isTrue();
+            assertThat(r.activeVersion()).isNull();
+        });
+        assertThat(service.recentRuns().getFirst().forceRebuild()).isTrue();
+    }
+
+    @Test
+    void 변경_없음이면_판을_유지하고_이유를_이력에_남긴다() {
+        service.start(null);
+        ai.status = withFingerprints("duckdb/finance-1.duckdb", Map.of("financials", "f1"));
+        service.pollUnfinished();
+        DataVersion version = service.activeVersion().orElseThrow();
+
+        DataSyncRun run = service.start(null).run();
+        ai.status = unchanged(version.getId());
+        service.pollUnfinished();
+
+        assertThat(service.activeVersion().orElseThrow().getId()).isEqualTo(version.getId());
+        assertThat(versionRepository.findAll()).hasSize(1);
+        DataSyncRunResponse shown = service.recentRuns().getFirst();
+        assertThat(shown.id()).isEqualTo(run.getId());
+        assertThat(shown.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(shown.dataVersionId()).isNull();
+        assertThat(shown.warnings().versionKept()).isTrue();
+        assertThat(shown.warnings().keptReason()).isEqualTo(DataSyncWarnings.KEPT_UNCHANGED);
+    }
+
+    @Test
+    void 변경_없음이_기준_판과_맞지_않거나_다시_만들기_실행이면_완료하지_않는다() {
+        service.start(null);
+        ai.status = withFingerprints("duckdb/finance-1.duckdb", Map.of("financials", "f1"));
+        service.pollUnfinished();
+        Long active = service.activeVersion().orElseThrow().getId();
+
+        DataSyncRun other = service.start(null).run();
+        ai.status = unchanged(active + 99);
+        service.pollUnfinished();
+        assertThat(jobRepository.findById(other.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+
+        // 같은 실행을 실패로 끝내고 다시 만들기를 시작한다
+        jdbc.update("update app.job set status = 'FAILED' where id = ?", other.getJobId());
+        DataSyncRun forced = service.start(admin, true).run();
+        ai.status = unchanged(active);
+        service.pollUnfinished();
+        assertThat(jobRepository.findById(forced.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+        assertThat(service.activeVersion().orElseThrow().getId()).isEqualTo(active);
+    }
+
+    @Test
+    void 지문_모양이_틀리면_판을_켜지_않는다() {
+        DataSyncRun run = service.start(null).run();
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", "duckdb/finance-1.duckdb", "stageFingerprints", Map.of("financials", "")), null);
+        service.pollUnfinished();
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+        assertThat(service.activeVersion()).isEmpty();
     }
 
     private static JobStatusResponse succeeded(String path) {

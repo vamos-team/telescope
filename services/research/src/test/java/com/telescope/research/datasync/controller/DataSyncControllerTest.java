@@ -15,12 +15,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -41,7 +44,8 @@ class DataSyncControllerTest {
 
     DataSyncRunResponse response(JobStatus status) {
         return new DataSyncRunResponse(5L, "dart_xbrl", 1L, null, 11L, status, null, null, null, null, false,
-                status == JobStatus.SUCCEEDED ? new DataSyncWarnings(List.of("documents"), 1, 2, List.of(), false) : null);
+                status == JobStatus.SUCCEEDED ? new DataSyncWarnings(List.of("documents"), 1, 2, List.of(), false, null) : null,
+                false);
     }
 
     String admin() {
@@ -51,7 +55,7 @@ class DataSyncControllerTest {
     @Test
     void 관리자가_시작하면_202와_실행을_돌려준다() throws Exception {
         DataSyncRun run = org.mockito.Mockito.mock(DataSyncRun.class);
-        when(service.start(1L)).thenReturn(new DataSyncService.StartResult(run, true));
+        when(service.start(1L, false)).thenReturn(new DataSyncService.StartResult(run, true));
         when(service.describe(run)).thenReturn(response(JobStatus.QUEUED));
 
         mvc.perform(post("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, admin()))
@@ -63,7 +67,7 @@ class DataSyncControllerTest {
     @Test
     void 이미_진행_중이면_200과_그_실행을_돌려준다() throws Exception {
         DataSyncRun run = org.mockito.Mockito.mock(DataSyncRun.class);
-        when(service.start(1L)).thenReturn(new DataSyncService.StartResult(run, false));
+        when(service.start(1L, false)).thenReturn(new DataSyncService.StartResult(run, false));
         when(service.describe(run)).thenReturn(response(JobStatus.RUNNING));
 
         mvc.perform(post("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, admin()))
@@ -80,7 +84,7 @@ class DataSyncControllerTest {
                 .andExpect(jsonPath("$.error.code").value("A004"));
         mvc.perform(get("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, user))
                 .andExpect(status().isForbidden());
-        verify(service, never()).start(any());
+        verify(service, never()).start(any(), anyBoolean());
     }
 
     @Test
@@ -98,5 +102,38 @@ class DataSyncControllerTest {
                 .andExpect(jsonPath("$.data[0].warnings.failedSteps[0]").value("documents"))
                 .andExpect(jsonPath("$.data[0].warnings.rawOnly").value(1))
                 .andExpect(jsonPath("$.data[0].warnings.parsePending").value(2));
+    }
+
+    @Test
+    void 본문에_force가_있으면_다시_만들기로_시작하고_없거나_false면_건너뛰기를_허용한다() throws Exception {
+        DataSyncRun run = org.mockito.Mockito.mock(DataSyncRun.class);
+        when(service.start(eq(1L), anyBoolean())).thenReturn(new DataSyncService.StartResult(run, true));
+        when(service.describe(run)).thenReturn(response(JobStatus.QUEUED));
+
+        mvc.perform(post("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"force\":true}"))
+                .andExpect(status().isAccepted());
+        verify(service).start(1L, true);
+
+        mvc.perform(post("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"force\":false}"))
+                .andExpect(status().isAccepted());
+        mvc.perform(post("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isAccepted());
+        verify(service, org.mockito.Mockito.times(2)).start(1L, false);
+    }
+
+    @Test
+    void 이력에_판_유지_이유와_다시_만들기_여부가_나온다() throws Exception {
+        DataSyncRunResponse kept = new DataSyncRunResponse(6L, "dart_xbrl", null, null, 12L, JobStatus.SUCCEEDED,
+                null, null, null, null, false,
+                new DataSyncWarnings(List.of(), 0, 0, List.of(), true, DataSyncWarnings.KEPT_UNCHANGED), true);
+        when(service.recentRuns()).thenReturn(List.of(kept));
+
+        mvc.perform(get("/api/v1/data-sync-runs").header(HttpHeaders.AUTHORIZATION, admin()))
+                .andExpect(jsonPath("$.data[0].warnings.versionKept").value(true))
+                .andExpect(jsonPath("$.data[0].warnings.keptReason").value("unchanged"))
+                .andExpect(jsonPath("$.data[0].forceRebuild").value(true));
     }
 }
