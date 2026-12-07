@@ -38,6 +38,7 @@
 |---|---|---|---|
 | 검토 시작 | `POST /internal/v1/jobs/analysis` | `202 { "jobId" }` | 경로·요청 [현재], 파이프라인 없음(`501`) |
 | 질문 시작 | `POST /internal/v1/jobs/prediction` | `202 { "jobId" }` | 경로·요청 [현재], 파이프라인 없음(`501`) |
+| 평가 시작 | `POST /internal/v1/jobs/evaluation` | `202 { "jobId" }` | [제안](2.8). job-shell에 경로가 생기기 전까지 agent는 등록하지 않는다 |
 | 상태 조회 | `GET /internal/v1/jobs/{jobId}` | `200 { "jobId", "status", "result", "errorMessage" }` | [현재] |
 
 ### 2.1 `POST /internal/v1/jobs/analysis` [현재]
@@ -82,7 +83,7 @@
 |---|---|---|
 | `jobId` | string | |
 | `status` | `QUEUED` \| `RUNNING` \| `SUCCEEDED` \| `FAILED` | 계약 2.2 |
-| `result` | object \| null | `SUCCEEDED`일 때만. 2.4, 2.5 |
+| `result` | object \| null | `SUCCEEDED`일 때만. 2.4, 2.5, 2.9 |
 | `errorMessage` | string \| null | `FAILED`일 때만. 2.7 |
 
 | HTTP | 상황 |
@@ -175,7 +176,51 @@
 | 질문: 예측모델을 받지 못하거나 추론 실패(G8 (a)) | 예측 모델을 실행하지 못했습니다. [현재] |
 | 질문: LLM 출력이 두 번 모두 스키마와 맞지 않음 | 질문을 만들지 못했습니다. [현재] |
 | 질문: 확인을 거치고 남은 질문이 없음 | 근거가 확인된 질문을 만들지 못했습니다. [현재] |
+| 평가: 기준 시점이나 평가 기간이 없거나 맞지 않음 | 평가 기간이 올바르지 않아 평가할 수 없습니다. |
+| 평가: 리포트 목록을 열지 못함·시간 초과·항목 0개 읽음 | 애널리스트 리포트를 읽지 못했습니다. |
+| 평가: LLM 출력이 두 번 모두 스키마와 맞지 않음 | 평가 결과를 만들지 못했습니다. |
 | 그 밖의 예외 | job-shell의 일반 문구 [현재] |
+
+### 2.8 `POST /internal/v1/jobs/evaluation` [제안]
+
+설계와 결정 이유는 [agent-evaluation.md](agent-evaluation.md) 6장. 요약:
+
+| 필드 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `evaluationRunId` | string | ✓ | 멱등 키(C8) |
+| `predictionRunId` | string | ✓ | 평가할 질문 생성 |
+| `asOfDate` | date | ✓ | 평가 기준 시점 = `min(window.to, 오늘)`. `JobContext`로만 받는다 |
+| `predictionAsOfDate` | date | ✓ | 질문 생성의 기준 시점 |
+| `window` | `{ quarter, from, to }` | ✓ | 평가 분기(캔버스 분기 + 1, `YYYYQn`)와 리포트 발행 기간(평가 분기 다음 날부터 한 분기). `predictionAsOfDate < from ≤ asOfDate ≤ to` |
+| `dataVersion` | `{ id, duckdbPath, embed? }` \| null | | 평가 시점 활성 판 |
+| `prediction` | object | ✓ | 저장된 질문 생성 결과(`questions[]`, `assumptions[]`, `meta`) |
+| `review` | object | ✓ | 질문 생성에 넘긴 고른 검토 결과 |
+
+### 2.9 평가 결과 (`EVALUATION`의 `result`) [제안]
+
+모양과 예시는 [agent-evaluation.md](agent-evaluation.md) 5장.
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `schemaVersion` | number | `1` |
+| `target` | `{ quarter, label, company, from, to, asOfDate }` | 평가 분기와 기간 |
+| `issueBasis` | `report` \| `self` \| null | 쟁점 대조를 무엇으로 했는지. 리포트가 없고 자체 평가도 없으면 `null` |
+| `summary` | string | 총평 |
+| `reports[]` | `{ id, nid, cite, broker, publishedDate, title, url, targetPrice, opinion, excerpt, hasPdf }` | 읽은 애널리스트 리포트. 근거 ID `[report:{nid}]` |
+| `issues[]` | `{ id, title, reports[], cites[] }` | 쟁점 |
+| `matches[]` | `{ questionId, question, issueId, verdict, reason }` | 질문별 판정. `verdict`: `hit` \| `off` |
+| `missed[]` | `{ issueId, kind, claims[], reason }` | 놓친 쟁점. `kind`: `no_evidence` \| `not_asked` |
+| `checks[]` | `{ assumptionId, tag, name, period, value, actualPeriod, actual, unit, diff, ok, cite, actualCite }` | 가정 대조(3개월 값, 십억원, `|diff| ≤ 5`면 `ok`) |
+| `precision`, `recall` | number \| null | % |
+| `meta` | `{ warnings[], blankedTexts[], droppedIds, reportsRead, pdfRead, dataVersionId }` | |
+
+### 2.10 근거 ID 추가 [제안]
+
+| 종류 | 형식 | 예 |
+|---|---|---|
+| 애널리스트 리포트 | `[report:{nid}]` | `[report:95120]` |
+
+평가 결과에만 나온다. research C6·C10이 `result.reports[]`에 있는 것만, 발행일이 평가 기간 안인 것만 받는다(agent-evaluation.md 7.3).
 
 ## 3. retrieval
 
