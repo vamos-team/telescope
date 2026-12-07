@@ -50,17 +50,20 @@ class AuthServiceTest {
             new JwtProperties("unit-test-jwt-secret-key-0123456789abcdef", Duration.ofHours(1)), Clock.systemUTC());
     LoginAttemptService loginAttemptService = Mockito.mock(LoginAttemptService.class);
     RefreshTokenService refreshTokenService = Mockito.mock(RefreshTokenService.class);
+    TokenIssuer tokenIssuer = new TokenIssuer(userRepository, tokenProvider, refreshTokenService);
     AuthService authService;
     User kim;
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordEncoder, tokenProvider,
+        authService = new AuthService(userRepository, passwordEncoder, tokenIssuer,
                 new AdminProperties(" A0001 ", "admin-password", null, null), loginAttemptService, refreshTokenService);
         when(refreshTokenService.issue(any())).thenReturn(new RefreshTokenService.Issued("refresh-1", 1_209_600));
         kim = User.create("E1001", passwordEncoder.encode("pw-1234"), "김예산", "재무팀", "재무기획", UserRole.ADMIN);
         ReflectionTestUtils.setField(kim, "id", 7L);
         when(userRepository.findByEmployeeNo("E1001")).thenReturn(Optional.of(kim));
+        // 발급할 때는 회원 행을 잠그고 다시 읽는다(TokenIssuer)
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(kim));
         when(userRepository.findByEmployeeNo("NONE")).thenReturn(Optional.empty());
     }
 
@@ -83,7 +86,6 @@ class AuthServiceTest {
     @Test
     void 리프레시_토큰으로_재발급하면_지금_역할로_새_토큰을_준다() {
         when(refreshTokenService.consume("old")).thenReturn(7L);
-        when(userRepository.findById(7L)).thenReturn(Optional.of(kim));
 
         LoginResponse response = authService.refresh(new RefreshRequest("old"));
 
@@ -97,7 +99,6 @@ class AuthServiceTest {
     void 승인됨이_아니면_리프레시_토큰이_맞아도_로그인과_같은_코드로_막는다(UserStatus status) {
         ReflectionTestUtils.setField(kim, "status", status);
         when(refreshTokenService.consume("old")).thenReturn(7L);
-        when(userRepository.findById(7L)).thenReturn(Optional.of(kim));
 
         assertError(() -> authService.refresh(new RefreshRequest("old")), switch (status) {
             case PENDING -> ErrorCode.ACCOUNT_PENDING_APPROVAL;
@@ -110,9 +111,20 @@ class AuthServiceTest {
     @Test
     void 리프레시_토큰의_회원이_없으면_A011() {
         when(refreshTokenService.consume("old")).thenReturn(99L);
-        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+        when(userRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
         assertError(() -> authService.refresh(new RefreshRequest("old")), ErrorCode.REFRESH_TOKEN_INVALID);
+    }
+
+    @Test
+    void 비밀번호를_확인한_뒤_발급_전에_강퇴되면_잠근_행으로_다시_보고_A009() {
+        User removed = User.create("E1001", kim.getPasswordHash(), "김예산", null, null, UserRole.USER);
+        ReflectionTestUtils.setField(removed, "id", 7L);
+        ReflectionTestUtils.setField(removed, "status", UserStatus.REMOVED);
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(removed));
+
+        assertError(() -> authService.login(new LoginRequest("E1001", "pw-1234")), ErrorCode.ACCOUNT_REMOVED);
+        verify(refreshTokenService, never()).issue(any());
     }
 
     @Test
@@ -183,7 +195,7 @@ class AuthServiceTest {
 
     @Test
     void 관리자로_지정할_사번으로는_가입할_수_없고_A005() {
-        authService = new AuthService(userRepository, passwordEncoder, tokenProvider,
+        authService = new AuthService(userRepository, passwordEncoder, tokenIssuer,
                 new AdminProperties(null, null, null, java.util.List.of(" M2001 ")), loginAttemptService, refreshTokenService);
 
         assertError(() -> authService.signup(new SignupRequest("M2001", "password-1", "선점", null, null)),
