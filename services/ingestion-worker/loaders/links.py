@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS rel.link (
 );
 """
 REPORT_CITES_FILING = "report_cites_filing"
+RESULT_OF_DECISION = "result_of_decision"
+DECISION_FORMS = {"00681": ("11332",), "00683": ("11333",), "00691": ("11334",), "00693": ("11335", "11334")}
+DECISION_DATE_PARAGRAPH = 2
+LATE_RECEIPT_DAYS = 7
 
 
 def filing_key(rcept_no: str) -> str:
@@ -58,12 +62,40 @@ def report_citations(con, raw_dir: Path, corp_codes: list[str] | None = None) ->
     return stats
 
 
+def decision_results(con) -> dict:
+    rows, stats = [], {"results": 0, "links": 0, "no_date": 0, "no_decision": 0}
+    for result_form, decision_forms in DECISION_FORMS.items():
+        found = con.execute("""
+            SELECT r.rcept_no, r.corp_code, r.published_date, d.labels[1], d.text, d.date,
+                   (SELECT x.rcept_no FROM disc.filing x
+                    WHERE x.corp_code = r.corp_code AND list_contains(?, x.form_code)
+                      AND x.published_date BETWEEN d.date AND d.date + ? AND x.published_date <= r.published_date
+                    ORDER BY x.published_date, x.rcept_no LIMIT 1)
+            FROM disc.filing r
+            LEFT JOIN disc.field d ON d.rcept_no = r.rcept_no AND d.table_no IS NULL AND d.r = ?
+            WHERE r.form_code = ? ORDER BY r.rcept_no""",
+            [list(decision_forms), LATE_RECEIPT_DAYS, DECISION_DATE_PARAGRAPH, result_form]).fetchall()
+        for rcept_no, corp, published, label, text, stated, decision in found:
+            stats["results"] += 1
+            if stated is None:
+                stats["no_date"] += 1
+            elif decision is None:
+                stats["no_decision"] += 1
+            else:
+                stats["links"] += 1
+                rows.append([RESULT_OF_DECISION, filing_key(rcept_no), 0, filing_key(decision), corp, None, label, text, published])
+    replace(con, RESULT_OF_DECISION, rows)
+    return stats
+
+
 def load(db_path: str | Path, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
     import duckdb
     con = duckdb.connect(str(db_path))
     try:
         con.execute("BEGIN")
         stats = {REPORT_CITES_FILING: report_citations(con, raw_dir, corp_codes)}
+        if con.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'disc' AND table_name = 'field'").fetchone()[0]:
+            stats[RESULT_OF_DECISION] = decision_results(con)
         con.execute("COMMIT")
         return stats
     except Exception:

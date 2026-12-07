@@ -19,7 +19,7 @@ def read(raw: bytes) -> dict:
     out = {"format": UNKNOWN, "form_code": None, "form_name": None, "fields": []}
     if not text.strip():
         return out
-    root = lhtml.fromstring(re.sub(r"<br\s*/?>", "\n", text, flags=re.I))
+    root = lhtml.fromstring(re.sub(r"<br\s*/?>|&cr;", "\n", text, flags=re.I))
     name = root.find(".//document-name")
     if name is not None:
         out.update(format=DART_XML, form_code=name.get("acode") or None, form_name=clean(name.text_content()) or None)
@@ -28,9 +28,46 @@ def read(raw: bytes) -> dict:
         out.update(format=KRX_HTML, form_name=(_visible(title[0]) or None) if title else None)
     else:
         return out
-    for table_no, table in enumerate(root.iter("table")):
-        out["fields"] += _fields(table, table_no)
+    section, table_no, titled = None, 0, 0
+    for el in root.iter():
+        if not isinstance(el.tag, str):
+            continue
+        if el.tag == "title" and el.get("aassocnote"):
+            section = el.get("aassocnote")
+        elif el.tag == "table":
+            out["fields"] += [{**f, "section": section} for f in _fields(el, table_no)]
+            table_no += 1
+        elif el.tag.startswith("section-"):
+            found = _titled(el)
+            if found:
+                label, body = found
+                value, _ = parse_number(body)
+                out["fields"].append({"table_no": None, "r": titled, "c": None, "code": None,
+                                      "labels": [label], "heads": [], "text": body,
+                                      "value": value if re.search(r"\d", body) else None, "date": _korean(body),
+                                      "section": section})
+                titled += 1
     return out
+
+
+def _titled(el) -> tuple[str, str] | None:
+    children = [c for c in el if isinstance(c.tag, str)]
+    if not children or children[0].tag != "title" or children[0].get("aassocnote"):
+        return None
+    if any(c.tag != "p" for c in children[1:]):
+        return None
+    label, body = _visible(children[0]), clean(" ".join(_visible(c) for c in children[1:]))
+    return (label, body) if label and body else None
+
+
+def _korean(text: str) -> date | None:
+    m = re.fullmatch(r"(\d{4})년 ?(\d{1,2})월 ?(\d{1,2})일", text)
+    if not m:
+        return None
+    try:
+        return date(*map(int, m.groups()))
+    except ValueError:
+        return None
 
 
 def decode(raw: bytes) -> str:

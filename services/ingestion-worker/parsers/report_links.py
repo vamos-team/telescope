@@ -16,7 +16,7 @@ def read(raw: bytes) -> list[dict]:
     if not text.strip():
         return []
     code, title, out = None, None, []
-    for el in lhtml.fromstring(text).iter("title", "a"):
+    for el in lhtml.fromstring(text.replace("&cr;", "\n")).iter("title", "a"):
         if el.tag == "title":
             if el.get("aassocnote"):
                 code, title = el.get("aassocnote"), clean(el.text_content())
