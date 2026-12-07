@@ -1,0 +1,320 @@
+<script setup lang="ts">
+// 검토 결과 대시보드 근거([dash:패널#계열@기간])의 분석 당시 차트 미리보기 창(#483).
+// 캔버스 카드는 실시간 최신 값으로 유지하고, 이 창에서는 분석 당시 판·기준 시점으로 계산된 차트를 보여 준다.
+import { computed, onMounted, onUnmounted, watchEffect } from "vue";
+import {
+  analysisSpecOf,
+  ensureAnalysisChartSpec,
+  isSpecKind,
+  retryAnalysisChartSpec,
+  useServerSpecs,
+  type AnalysisSpecState,
+  type ChartSpec,
+} from "../local/chartSpec";
+import {
+  com,
+  panelOf,
+  parseV2PanelId,
+  specTitle,
+  specToChart,
+  type Chart,
+  type Series,
+} from "../local/dashboard";
+import SvgChart from "./dash/SvgChart.vue";
+
+export interface DashPreviewTarget {
+  cite: string;
+  panel: string;
+  series: string | null;
+  period: string | null;
+  analysisId: number | null;
+  asOfDate: string | null;
+  quarter: string | null;
+}
+
+const props = defineProps<{
+  target: DashPreviewTarget;
+  liveCardId?: string | null;
+}>();
+const emit = defineEmits<{ close: []; jump: [cardId: string] }>();
+
+const parsed = computed(() => parseV2PanelId(props.target.panel));
+const serverMode = computed(() => useServerSpecs());
+const specKind = computed(() => (parsed.value && isSpecKind(parsed.value.kind) ? parsed.value.kind : null));
+
+watchEffect(() => {
+  if (!serverMode.value) return;
+  if (!parsed.value || !specKind.value || props.target.analysisId === null) return;
+  void ensureAnalysisChartSpec(props.target.analysisId, props.target.panel, specKind.value, parsed.value.params);
+});
+
+const serverState = computed<AnalysisSpecState | null>(() => {
+  if (!serverMode.value) return null;
+  if (!parsed.value || !specKind.value) {
+    return {
+      status: "error",
+      code: null,
+      httpStatus: 0,
+      message: "이 패널은 분석 당시 차트 조회를 지원하지 않습니다.",
+      retryable: false,
+    };
+  }
+  if (props.target.analysisId === null) {
+    return {
+      status: "error",
+      code: null,
+      httpStatus: 0,
+      message: "분석 ID가 없어 분석 당시 차트를 불러올 수 없습니다.",
+      retryable: false,
+    };
+  }
+  return analysisSpecOf(props.target.analysisId, props.target.panel) ?? { status: "loading" };
+});
+
+const spec = computed<ChartSpec | null>(() =>
+  serverState.value?.status === "ok" ? serverState.value.spec : null,
+);
+
+const localPanel = computed(() => (!serverMode.value ? panelOf(props.target.panel) : undefined));
+
+const chart = computed<Chart | null>(() => {
+  if (serverMode.value) return spec.value ? specToChart(spec.value) : null;
+  return localPanel.value?.chart() ?? null;
+});
+
+const title = computed(() => {
+  if (spec.value) return specTitle(spec.value);
+  if (localPanel.value) return localPanel.value.title;
+  return panelOf(props.target.panel)?.title ?? props.target.panel;
+});
+
+const subtitle = computed(() => {
+  if (spec.value) return spec.value.subtitle;
+  if (localPanel.value) return localPanel.value.sub;
+  return "";
+});
+
+const asOfLabel = computed(() => spec.value?.asOfDate ?? props.target.asOfDate ?? props.target.quarter ?? null);
+const dataVersionId = computed(() => spec.value?.dataset?.dataVersionId ?? null);
+const missingCount = computed(() => spec.value?.missingCount ?? 0);
+
+const highlight = computed(() => ({
+  series: props.target.series,
+  period: props.target.period,
+}));
+
+const legend = computed<[string, string][]>(() => {
+  const x = chart.value;
+  if (!x) return [];
+  if (x.type === "bars" || x.type === "lines" || x.type === "stack") {
+    return x.series.length > 1 ? x.series.map((s: Series): [string, string] => [s.name, s.c]) : [];
+  }
+  if (x.type === "combo") {
+    return [
+      ...x.bars.map((s: Series): [string, string] => [s.name, s.c]),
+      ...x.lines.map((s: Series): [string, string] => [s.name, s.c]),
+    ];
+  }
+  return [];
+});
+
+const legendUnit = computed(() => {
+  const x = chart.value;
+  if (!x) return "";
+  if (x.type === "combo") return [x.leftUnit, x.rightUnit].filter(Boolean).join(" · ");
+  if (spec.value) return spec.value.series.every((s) => s.format === "percent") ? "%" : spec.value.unitLabel;
+  return localPanel.value?.unit ?? "";
+});
+
+function hasChartData(x: Chart): boolean {
+  switch (x.type) {
+    case "bars":
+    case "lines":
+      return x.series.some((s) => s.v.some(Number.isFinite));
+    case "stack":
+      return x.labels.some((_, i) => {
+        const t = x.series.reduce((a, s) => a + s.v[i], 0);
+        return Number.isFinite(t) && (!x.norm || t > 0);
+      });
+    case "combo":
+      return x.bars.some((s) => s.v.some(Number.isFinite));
+    case "hbars":
+      return x.items.some((it) => Number.isFinite(it.v)) && x.max > 0;
+    default:
+      return true;
+  }
+}
+
+function formatSpecVal(v: number | null, format: "amount" | "percent", unitLabel: string, unit: ChartSpec["unit"]): string {
+  if (v === null || !Number.isFinite(v)) return "—";
+  if (format === "percent") return `${v.toFixed(1)}%`;
+  const num = unit === "tril" ? v.toFixed(2) : unit === "bil" ? com(Math.round(v * 10) / 10) : com(Math.round(v));
+  return unitLabel ? `${num}${unitLabel}` : num;
+}
+
+const citedValue = computed<string | null>(() => {
+  const seriesName = props.target.series;
+  const periodLabel = props.target.period;
+  if (!seriesName || !periodLabel) return null;
+  if (spec.value) {
+    const s = spec.value.series.find((x) => x.name === seriesName);
+    if (!s) return null;
+    const idx = spec.value.labels.indexOf(periodLabel);
+    if (idx < 0) return null;
+    return formatSpecVal(s.points[idx]?.value ?? null, s.format, spec.value.unitLabel, spec.value.unit);
+  }
+  const c = chart.value;
+  if (!c) return null;
+  if (c.type === "bars" || c.type === "lines" || c.type === "stack") {
+    const s = c.series.find((x) => x.name === seriesName);
+    const idx = c.labels.indexOf(periodLabel);
+    if (s && idx >= 0) {
+      const v = s.v[idx];
+      return Number.isFinite(v) ? (c.fmt ? c.fmt(v) : com(v)) : "—";
+    }
+  } else if (c.type === "combo") {
+    const idx = c.labels.indexOf(periodLabel);
+    if (idx >= 0) {
+      const b = c.bars.find((x) => x.name === seriesName);
+      if (b) return Number.isFinite(b.v[idx]) ? (c.leftFmt ? c.leftFmt(b.v[idx]) : com(b.v[idx])) : "—";
+      const l = c.lines.find((x) => x.name === seriesName);
+      if (l) {
+        const f = l.left ? (c.leftFmt ?? com) : (c.rightFmt ?? ((n: number) => `${n.toFixed(1)}%`));
+        return Number.isFinite(l.v[idx]) ? f(l.v[idx]) : "—";
+      }
+    }
+  } else if (c.type === "hbars") {
+    if (!c.label || c.label === periodLabel) {
+      const it = c.items.find((x) => x.n === seriesName);
+      if (it) return Number.isFinite(it.v) ? c.fmt(it.v) : "—";
+    }
+  } else if (c.type === "kpis") {
+    const it = c.items.find((x) => x.l === seriesName);
+    const idx = c.labels ? c.labels.indexOf(periodLabel) : -1;
+    if (it && idx >= 0) {
+      const v = it.s[idx];
+      return Number.isFinite(v) ? (it.unit === "%" ? `${v.toFixed(1)}%` : `${com(v)}${it.unit}`) : "—";
+    }
+  }
+  return null;
+});
+
+function kpiSpark(v: number[], labels?: string[]) {
+  const valid = v.filter((x) => !Number.isNaN(x));
+  if (!valid.length) return { line: "", end: null as number[] | null, cited: null as number[] | null };
+  const w = 72, h = 34, mn = Math.min(...valid), mx = Math.max(...valid);
+  const coords = v.map((x, i) =>
+    Number.isNaN(x) ? null : [i * (w - 6) / Math.max(1, v.length - 1) + 3, h - 4 - (x - mn) / ((mx - mn) || 1) * (h - 8)],
+  );
+  const pts = coords.filter((q): q is number[] => q !== null);
+  const citedIdx = labels && props.target.period ? labels.indexOf(props.target.period) : -1;
+  return {
+    line: pts.map((q) => q.join(",")).join(" "),
+    end: pts[pts.length - 1] ?? null,
+    cited: citedIdx >= 0 ? coords[citedIdx] : null,
+  };
+}
+
+const kpiItems = computed(() => {
+  const x = chart.value;
+  if (!x || x.type !== "kpis") return [];
+  return x.items.map((k) => ({ ...k, spark: kpiSpark(k.s, x.labels) }));
+});
+
+function retry() {
+  if (!parsed.value || !specKind.value || props.target.analysisId === null) return;
+  void retryAnalysisChartSpec(props.target.analysisId, props.target.panel, specKind.value, parsed.value.params);
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === "Escape") emit("close");
+}
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onKeydown));
+</script>
+
+<template>
+  <div class="scrim top dpv-scrim" @click.self="emit('close')">
+    <section class="share dpv" role="dialog" aria-modal="true" aria-label="분석 당시 근거 차트">
+      <header class="dpv-head">
+        <div class="dpv-title-wrap">
+          <div class="dpv-badges">
+            <span class="dpv-badge">분석 당시 값</span>
+            <span v-if="asOfLabel" class="dpv-meta">기준 시점 {{ asOfLabel }}</span>
+            <span v-if="dataVersionId !== null" class="dpv-meta">데이터 판 #{{ dataVersionId }}</span>
+          </div>
+          <h2>{{ title }}</h2>
+          <p v-if="subtitle" class="dpv-sub">{{ subtitle }}</p>
+        </div>
+        <button type="button" class="x" aria-label="닫기" @click="emit('close')">✕</button>
+      </header>
+
+      <div v-if="target.series || target.period" class="dpv-cite-bar">
+        <span class="dpv-cite-lab">인용 근거</span>
+        <strong v-if="target.series">{{ target.series }}</strong>
+        <span v-if="target.period" class="dpv-cite-period">{{ target.period }}</span>
+        <span v-if="citedValue !== null" class="dpv-cite-val">{{ citedValue }}</span>
+      </div>
+
+      <div class="dpv-body">
+        <p v-if="serverState?.status === 'loading'" class="cap empty-chart">분석 당시 차트를 불러오는 중입니다.</p>
+        <div v-else-if="serverState?.status === 'error'" class="dpv-error" role="alert">
+          <p class="dpv-error-msg">{{ serverState.message }}</p>
+          <p class="dpv-error-note">최신 값으로 대신 표시하지 않습니다.</p>
+          <button v-if="serverState.retryable" type="button" class="line dpv-retry" @click="retry">다시 시도</button>
+        </div>
+        <div v-else-if="!chart" class="dpv-error" role="alert">
+          <p class="dpv-error-msg">해당 대시보드 패널을 찾을 수 없습니다.</p>
+        </div>
+        <div v-else class="dpanel">
+          <div v-if="legend.length" class="dleg">
+            <span v-for="[n, col] in legend" :key="n" :class="{ hl: target.series === n }">
+              <i :style="{ background: `var(${col})` }" />{{ n }}
+            </span>
+            <small>{{ legendUnit }}</small>
+          </div>
+
+          <div v-if="chart.type === 'kpis'" class="dkpis">
+            <div v-for="k in kpiItems" :key="k.l" class="dkpi" :class="{ cited: target.series === k.l }">
+              <div class="l">
+                {{ k.l }}
+                <svg v-if="k.spark.end" viewBox="0 0 72 34" aria-hidden="true">
+                  <polyline :points="k.spark.line" class="sp" />
+                  <circle :cx="k.spark.end[0]" :cy="k.spark.end[1]" r="3" class="spd" />
+                  <circle
+                    v-if="target.series === k.l && k.spark.cited"
+                    :cx="k.spark.cited[0]"
+                    :cy="k.spark.cited[1]"
+                    r="4.5"
+                    class="spc"
+                  />
+                </svg>
+              </div>
+              <div class="v">{{ k.v }}</div>
+              <div class="d" :title="k.d">{{ k.d }}</div>
+              <div v-if="target.series === k.l && target.period && citedValue !== null" class="dpv-kpi-hit">
+                {{ target.period }} · {{ citedValue }}
+              </div>
+              <span class="tag">{{ k.tag }}</span>
+            </div>
+          </div>
+
+          <SvgChart v-else-if="hasChartData(chart)" :chart="chart" :highlight="highlight" />
+          <p v-else class="cap empty-chart">분석 당시 기준 시점에 표시할 공시 데이터가 없습니다.</p>
+
+          <div v-if="missingCount" class="cap miss">값 {{ missingCount }}개 없음 · 적재 자료에 없거나 계정 대응이 없는 칸은 비워 둠</div>
+        </div>
+      </div>
+
+      <footer class="dpv-foot">
+        <span class="dpv-foot-note">
+          {{ liveCardId ? "캔버스 카드는 최신 값으로 유지됩니다." : "현재 캔버스에 이 카드가 없거나 삭제되었습니다." }}
+        </span>
+        <div class="dpv-foot-actions">
+          <button v-if="liveCardId" type="button" class="line" @click="emit('jump', liveCardId)">현재 카드로 이동</button>
+          <button type="button" class="primary" @click="emit('close')">닫기</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+</template>

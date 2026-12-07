@@ -4,7 +4,7 @@
 import { computed } from "vue";
 import { com, type Chart } from "../../local/dashboard";
 
-const props = defineProps<{ chart: Chart }>();
+const props = defineProps<{ chart: Chart; highlight?: { series?: string | null; period?: string | null } | null }>();
 type El = { t: string; a: Record<string, string | number>; x?: string | number; tip?: string };
 
 function niceMax(v: number) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; }
@@ -21,21 +21,37 @@ function frame(W: number, pl: number, pr: number, tk: number[], Y: (v: number) =
 
 const view = computed(() => {
   const c = props.chart, E: El[] = [];
+  const hlSeries = props.highlight?.series ?? null;
+  const hlPeriod = props.highlight?.period ?? null;
   if (c.type === "bars") {
     const W = c.W ?? 560, H = 220, pl = 48, pr = 8, pt = 18, pb = 26, n = c.labels.length, k = c.series.length, f = c.fmt ?? com;
     const all = finite(c.series.flatMap((s) => s.v));
     if (!n || !k || !all.length) return null;
     const tk = ticks(Math.min(0, ...all), Math.max(0, ...all)), mn = tk[0], mx = tk[tk.length - 1] === tk[0] ? tk[0] + 1 : tk[tk.length - 1];
     const Y = (v: number) => pt + (mx - v) / (mx - mn) * (H - pt - pb), gw = (W - pl - pr) / n, bw = Math.min(c.bw ?? 40, Math.max(4, (gw - 16) / k - 3));
+    const hlCol = hlPeriod ? c.labels.indexOf(hlPeriod) : -1;
+    const hasHlSeries = !!hlSeries && c.series.some((s) => s.name === hlSeries);
+    const activeHl = (hasHlSeries && hlCol >= 0) || (hasHlSeries && !hlPeriod) || (!hlSeries && hlCol >= 0);
     E.push(...frame(W, pl, pr, tk, Y, c.axfmt ?? fmtAx));
+    if (activeHl && hlCol >= 0) {
+      E.push({ t: "rect", a: { x: pl + hlCol * gw + 2, y: pt, width: Math.max(4, gw - 4), height: H - pt - pb, rx: 6, class: "hl-band" } });
+    }
+    const callouts: El[] = [];
     c.labels.forEach((L, i) => {
       const gx = pl + i * gw + (gw - (bw * k + 2 * (k - 1))) / 2, lastI = i === n - 1;
-      c.series.forEach((s, j) => { const v = s.v[i], y0 = Y(0), y1 = Y(v); if (!ok(v)) return;
-        E.push({ t: "rect", a: { x: gx + j * (bw + 3), y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y1 - y0)), rx: 4, style: fill(s.c, s.fade && !lastI ? 0.45 : 1) }, tip: `${L} · ${s.name} ${f(v)}` });
-        if ((c.labelLast && lastI && j === 0) || (k === 1 && n <= 6)) E.push(text(gx + j * (bw + 2) + bw / 2, v >= 0 ? y1 - 6 : y1 + 14, f(v), lastI ? "b" : "m", "middle")); });
-      if (n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(pl + i * gw + gw / 2, H - 8, L, "", "middle"));
+      const colMatch = hlCol < 0 || i === hlCol;
+      c.series.forEach((s, j) => {
+        const v = s.v[i], y0 = Y(0), y1 = Y(v); if (!ok(v)) return;
+        const hit = activeHl && colMatch && (!hasHlSeries || s.name === hlSeries);
+        const op = activeHl ? (hit ? 1 : 0.3) : (s.fade && !lastI ? 0.45 : 1);
+        const bx = gx + j * (bw + 3);
+        E.push({ t: "rect", a: { x: bx, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y1 - y0)), rx: 4, ...(hit ? { class: "hl-bar" } : {}), style: fill(s.c, op) }, tip: `${L} · ${s.name} ${f(v)}` });
+        if (hit) callouts.push(text(bx + bw / 2, v >= 0 ? y1 - 6 : y1 + 14, f(v), "hl-val", "middle"));
+        else if (!activeHl && ((c.labelLast && lastI && j === 0) || (k === 1 && n <= 6))) E.push(text(gx + j * (bw + 2) + bw / 2, v >= 0 ? y1 - 6 : y1 + 14, f(v), lastI ? "b" : "m", "middle"));
+      });
+      if (i === hlCol || n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(pl + i * gw + gw / 2, H - 8, L, i === hlCol ? "hl-lbl" : "", "middle"));
     });
-    E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Y(0), y2: Y(0), class: "axis" } });
+    E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Y(0), y2: Y(0), class: "axis" } }, ...callouts);
     return { W, H, E };
   }
   if (c.type === "lines") {
@@ -46,22 +62,42 @@ const view = computed(() => {
     const tk = ticks(rawLo === rawHi ? rawLo - 1 : rawLo, rawLo === rawHi ? rawHi + 1 : rawHi);
     const mn = tk[0], mx = tk[tk.length - 1] === tk[0] ? tk[0] + 1 : tk[tk.length - 1];
     const X = (i: number) => pl + (n === 1 ? 0 : i * (W - pl - pr) / (n - 1)), Y = (v: number) => pt + (mx - v) / (mx - mn) * (H - pt - pb);
+    const hlCol = hlPeriod ? c.labels.indexOf(hlPeriod) : -1;
+    const hasHlSeries = !!hlSeries && c.series.some((s) => s.name === hlSeries);
+    const activeHl = (hasHlSeries && hlCol >= 0) || (hasHlSeries && !hlPeriod) || (!hlSeries && hlCol >= 0);
     E.push(...frame(W, pl, pr, tk, Y, c.axfmt ? (v) => c.axfmt!(+v.toFixed(2)) : fmtAx));
+    if (activeHl && hlCol >= 0) E.push({ t: "line", a: { x1: X(hlCol), x2: X(hlCol), y1: pt, y2: H - pb, class: "hl-line" } });
     if (c.ref !== undefined) E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Y(c.ref), y2: Y(c.ref), class: "ref" } }, text(W - pr + 6, Y(c.ref) + 4, c.refLabel ?? c.ref));
     const ends: { y: number; t: string; bold?: boolean }[] = [];
+    const callouts: El[] = [];
     for (const s of c.series) {
       const pts = s.v.map((v, i) => [X(i), Y(v)]), ps = pts.map((p) => p.join(",")).join(" ");
+      const seriesMatch = !hasHlSeries || s.name === hlSeries;
+      const lineOp = activeHl ? (seriesMatch ? 1 : 0.25) : 1;
       // 빈 칸에서 선을 끊는다. 면 채우기는 빈 칸이 없을 때만
       const segs: string[][] = [[]]; s.v.forEach((v, i) => ok(v) ? segs[segs.length - 1].push(pts[i].join(",")) : segs.push([]));
-      if (s.bold && s.v.every(ok)) E.push({ t: "polygon", a: { points: `${X(0)},${Y(mn)} ${ps} ${X(n - 1)},${Y(mn)}`, style: fill(s.c, 0.08) } });
-      for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold ? 3 : 2.2};stroke-linejoin:round;stroke-linecap:round` } });
-      pts.forEach((p, i) => ok(s.v[i]) && E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === n - 1 ? 4.5 : 3, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` }));
+      if (s.bold && s.v.every(ok)) E.push({ t: "polygon", a: { points: `${X(0)},${Y(mn)} ${ps} ${X(n - 1)},${Y(mn)}`, style: fill(s.c, activeHl && !seriesMatch ? 0.03 : 0.08) } });
+      for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold || (activeHl && seriesMatch) ? 3 : 2.2};stroke-linejoin:round;stroke-linecap:round;opacity:${lineOp}` } });
+      pts.forEach((p, i) => {
+        if (!ok(s.v[i])) return;
+        const hit = activeHl && seriesMatch && (hlCol < 0 || i === hlCol);
+        if (hit) {
+          callouts.push(
+            { t: "circle", a: { cx: p[0], cy: p[1], r: 8.5, class: "hl-halo", style: `fill:var(${s.c})` } },
+            { t: "circle", a: { cx: p[0], cy: p[1], r: 5.2, class: "hl-dot", style: `fill:var(${s.c})` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` },
+            text(p[0], Math.max(pt + 10, p[1] - 10), f(s.v[i]), "hl-val", "middle"),
+          );
+        } else {
+          E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === n - 1 ? 4.5 : 3, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5;opacity:${lineOp}` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` });
+        }
+      });
       const lastValid = s.v.map((v, i) => (ok(v) ? i : -1)).filter((i) => i >= 0).pop();
-      if (lastValid !== undefined) ends.push({ y: pts[lastValid][1], t: `${s.name ? s.name + " " : ""}${f(s.v[lastValid])}`, bold: s.bold });
+      if (lastValid !== undefined) ends.push({ y: pts[lastValid][1], t: `${s.name ? s.name + " " : ""}${f(s.v[lastValid])}`, bold: s.bold || (activeHl && seriesMatch) });
     }
     ends.sort((a, b) => a.y - b.y); for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
     for (const e of ends) E.push(text(X(n - 1) + 9, e.y + 4, e.t, e.bold ? "b" : "m"));
-    c.labels.forEach((L, i) => { if (n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(X(i), H - 8, L, "", "middle")); });
+    c.labels.forEach((L, i) => { if (i === hlCol || n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(X(i), H - 8, L, i === hlCol ? "hl-lbl" : "", "middle")); });
+    E.push(...callouts);
     return { W, H, E };
   }
   if (c.type === "stack") {
@@ -70,13 +106,21 @@ const view = computed(() => {
     const tot = c.labels.map((_, i) => c.series.reduce((a, s) => a + s.v[i], 0)), finTot = finite(tot);
     if (!n || !finTot.length) return null;
     const tk = c.norm ? [0, 25, 50, 75, 100] : ticks(0, niceMax(Math.max(...finTot) * 1.05)), mx = tk[tk.length - 1] || 1, Y = (v: number) => pt + (mx - v) / mx * (H - pt - pb);
+    const hlCol = hlPeriod ? c.labels.indexOf(hlPeriod) : -1;
+    const hasHlSeries = !!hlSeries && c.series.some((s) => s.name === hlSeries);
+    const activeHl = (hasHlSeries && hlCol >= 0) || (hasHlSeries && !hlPeriod) || (!hlSeries && hlCol >= 0);
     E.push(...frame(W, pl, pr, tk, Y, c.norm ? (v) => v + "%" : (c.axfmt ?? fmtAx)));
+    if (activeHl && hlCol >= 0) E.push({ t: "rect", a: { x: pl + hlCol * gw + 2, y: pt, width: Math.max(4, gw - 4), height: H - pt - pb, rx: 6, class: "hl-band" } });
     c.labels.forEach((L, i) => {
       let acc = 0; const x = pl + i * gw + (gw - bw) / 2;
-      E.push(text(x + bw / 2, H - 8, L, "", "middle"));
+      E.push(text(x + bw / 2, H - 8, L, i === hlCol ? "hl-lbl" : "", "middle"));
       if (!ok(tot[i]) || (c.norm && tot[i] <= 0)) return;  // 한 칸이라도 없으면 그 해 막대를 비움 (합계·구성비가 틀리지 않게)
-      for (const s of c.series) { const v = c.norm ? s.v[i] / tot[i] * 100 : s.v[i], y1 = Y(acc + v), y0 = Y(acc); acc += v;
-        E.push({ t: "rect", a: { x, y: y1 + 1, width: bw, height: Math.max(0, y0 - y1 - 2), rx: 2, style: fill(s.c) }, tip: `${L} · ${s.name} ${c.norm ? v.toFixed(1) + "% (" + f(s.v[i]) + ")" : f(v)}` }); }
+      const colMatch = hlCol < 0 || i === hlCol;
+      for (const s of c.series) {
+        const v = c.norm ? s.v[i] / tot[i] * 100 : s.v[i], y1 = Y(acc + v), y0 = Y(acc); acc += v;
+        const hit = activeHl && colMatch && (!hasHlSeries || s.name === hlSeries);
+        E.push({ t: "rect", a: { x, y: y1 + 1, width: bw, height: Math.max(0, y0 - y1 - 2), rx: 2, ...(hit ? { class: "hl-bar" } : {}), style: fill(s.c, activeHl ? (hit ? 1 : 0.3) : 1) }, tip: `${L} · ${s.name} ${c.norm ? v.toFixed(1) + "% (" + f(s.v[i]) + ")" : f(v)}` });
+      }
       if (!c.norm) E.push(text(x + bw / 2, Y(tot[i]) - 6, f(tot[i]), i === n - 1 ? "b" : "m", "middle"));
     });
     return { W, H, E };
@@ -92,7 +136,13 @@ const view = computed(() => {
     const ltk = ticks(Math.min(0, ...lPool), Math.max(0, ...lPool)), lmn = ltk[0], lmx = ltk[ltk.length - 1] === ltk[0] ? ltk[0] + 1 : ltk[ltk.length - 1];
     const Yl = (v: number) => pt + (lmx - v) / (lmx - lmn) * (H - pt - pb);
     const gw = (W - pl - pr) / n, bw = Math.min(c.bw ?? 32, Math.max(4, (gw - 16) / k - 3));
+    const hlCol = hlPeriod ? c.labels.indexOf(hlPeriod) : -1;
+    const hasHlSeries = !!hlSeries && ([...c.bars, ...c.lines].some((s) => s.name === hlSeries));
+    const activeHl = (hasHlSeries && hlCol >= 0) || (hasHlSeries && !hlPeriod) || (!hlSeries && hlCol >= 0);
     E.push(...frame(W, pl, pr, ltk, Yl, c.leftAxFmt ?? fmtAx));
+    if (activeHl && hlCol >= 0) {
+      E.push({ t: "rect", a: { x: pl + hlCol * gw + 2, y: pt, width: Math.max(4, gw - 4), height: H - pt - pb, rx: 6, class: "hl-band" } });
+    }
 
     const allR = finite(rightLines.flatMap((s) => s.v));
     const rPool = c.ref !== undefined && !c.refLeft ? [...allR, c.ref] : allR;
@@ -106,14 +156,20 @@ const view = computed(() => {
       for (const t of rtk) E.push(text(W - pr + 6, Yr(t) + 4, rAx(t)));
     }
 
+    const callouts: El[] = [];
     c.labels.forEach((L, i) => {
       const gx = pl + i * gw + (gw - (bw * k + 3 * (k - 1))) / 2, lastI = i === n - 1;
+      const colMatch = hlCol < 0 || i === hlCol;
       c.bars.forEach((s, j) => {
         const v = s.v[i]; if (!ok(v)) return;
         const y0 = Yl(0), y1 = Yl(v);
-        E.push({ t: "rect", a: { x: gx + j * (bw + 3), y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y1 - y0)), rx: 4, style: fill(s.c, s.fade && !lastI ? 0.45 : 1) }, tip: `${L} · ${s.name} ${lf(v)}` });
+        const hit = activeHl && colMatch && (!hasHlSeries || s.name === hlSeries);
+        const op = activeHl ? (hit ? 1 : 0.3) : (s.fade && !lastI ? 0.45 : 1);
+        const bx = gx + j * (bw + 3);
+        E.push({ t: "rect", a: { x: bx, y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y1 - y0)), rx: 4, ...(hit ? { class: "hl-bar" } : {}), style: fill(s.c, op) }, tip: `${L} · ${s.name} ${lf(v)}` });
+        if (hit) callouts.push(text(bx + bw / 2, v >= 0 ? y1 - 6 : y1 + 14, lf(v), "hl-val", "middle"));
       });
-      if (n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(pl + i * gw + gw / 2, H - 8, L, "", "middle"));
+      if (i === hlCol || n <= 6 || i % 2 === 0 || i === n - 1) E.push(text(pl + i * gw + gw / 2, H - 8, L, i === hlCol ? "hl-lbl" : "", "middle"));
     });
     E.push({ t: "line", a: { x1: pl, x2: W - pr, y1: Yl(0), y2: Yl(0), class: "axis" } });
 
@@ -128,13 +184,28 @@ const view = computed(() => {
       for (const s of c.lines) {
         const Y = s.left ? Yl : Yr, f = s.left ? lf : rf;
         const pts = s.v.map((v, i) => [Xc(i), Y(v)]);
+        const seriesMatch = !hasHlSeries || s.name === hlSeries;
+        const lineOp = activeHl ? (seriesMatch ? 1 : 0.25) : 1;
         const segs: string[][] = [[]];
         s.v.forEach((v, i) => ok(v) ? segs[segs.length - 1].push(pts[i].join(",")) : segs.push([]));
-        for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold ? 2.8 : 2.2};stroke-linejoin:round;stroke-linecap:round` } });
+        for (const g of segs) if (g.length) E.push({ t: "polyline", a: { points: g.join(" "), style: `fill:none;stroke:var(${s.c});stroke-width:${s.bold || (activeHl && seriesMatch) ? 2.8 : 2.2};stroke-linejoin:round;stroke-linecap:round;opacity:${lineOp}` } });
         const lastIdx = s.v.map((v, i) => (ok(v) ? i : -1)).filter((i) => i >= 0).pop();
-        pts.forEach((p, i) => ok(s.v[i]) && E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === lastIdx ? 4.5 : 3.2, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` }));
+        pts.forEach((p, i) => {
+          if (!ok(s.v[i])) return;
+          const hit = activeHl && seriesMatch && (hlCol < 0 || i === hlCol);
+          if (hit) {
+            callouts.push(
+              { t: "circle", a: { cx: p[0], cy: p[1], r: 8.5, class: "hl-halo", style: `fill:var(${s.c})` } },
+              { t: "circle", a: { cx: p[0], cy: p[1], r: 5.2, class: "hl-dot", style: `fill:var(${s.c})` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` },
+              text(p[0], Math.max(pt + 10, p[1] - 10), f(s.v[i]), "hl-val", "middle"),
+            );
+          } else {
+            E.push({ t: "circle", a: { cx: p[0], cy: p[1], r: i === lastIdx ? 4.5 : 3.2, style: `fill:var(${s.c});stroke:var(--surface);stroke-width:1.5;opacity:${lineOp}` }, tip: `${c.labels[i]} · ${s.name ? s.name + " " : ""}${f(s.v[i])}` });
+          }
+        });
       }
     }
+    E.push(...callouts);
     return { W, H, E };
   }
   if (c.type === "donut") {
@@ -212,9 +283,14 @@ const view = computed(() => {
     const items = c.items.filter((it) => ok(it.v));
     if (!items.length || c.max <= 0) return null;
     const W = 420, H = 40 + items.length * 56;
-    items.forEach((it, i) => { const y = 24 + i * 56, bw = Math.max(0, (W - 170) * it.v / c.max), b = it.bold ?? it.n === "SKT";
-      E.push(text(0, y + 18, `${i + 1}  ${it.n}`, b ? "b" : "m"), { t: "rect", a: { x: 110, y, width: Math.max(1, bw), height: 28, rx: 4, style: fill(it.c) }, tip: `${it.n} ${c.fmt(it.v)}` },
-        text(116 + bw, y + 18, c.fmt(it.v), b ? "b" : "m")); });
+    const periodOk = !hlPeriod || !c.label || c.label === hlPeriod;
+    const activeHl = periodOk && !!hlSeries && items.some((it) => it.n === hlSeries);
+    items.forEach((it, i) => {
+      const y = 24 + i * 56, bw = Math.max(0, (W - 170) * it.v / c.max), hit = activeHl && it.n === hlSeries, b = hit || (!activeHl && (it.bold ?? it.n === "SKT"));
+      E.push(text(0, y + 18, `${i + 1}  ${it.n}`, hit ? "hl-lbl" : b ? "b" : "m"),
+        { t: "rect", a: { x: 110, y, width: Math.max(1, bw), height: 28, rx: 4, ...(hit ? { class: "hl-bar" } : {}), style: fill(it.c, activeHl ? (hit ? 1 : 0.32) : 1) }, tip: `${it.n} ${c.fmt(it.v)}` },
+        text(116 + bw, y + 18, c.fmt(it.v), hit ? "hl-val" : b ? "b" : "m"));
+    });
     return { W, H, E };
   }
   if (c.type === "treemap") {

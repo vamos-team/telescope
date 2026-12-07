@@ -1,0 +1,294 @@
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChartSpec } from "../local/chartSpec";
+import { SyncError } from "../sync/outbox";
+
+const http = vi.hoisted(() => ({ fetchChartSpec: vi.fn() }));
+vi.mock("../sync/config", async (orig) => ({ ...(await orig<typeof import("../sync/config")>()), FILING_SYNC_MODE: "server" }));
+vi.mock("../sync/http", async (orig) => ({ ...(await orig<typeof import("../sync/http")>()), ...http }));
+
+import {
+  analysisSpecOf,
+  ensureAnalysisChartSpec,
+  ensureChartSpec,
+  resetChartSpecs,
+  retryAnalysisChartSpec,
+  specOf,
+  toAnalysisChartError,
+} from "../local/chartSpec";
+import { parseDashCite, specToChart, v2PanelId } from "../local/dashboard";
+import { serverSession } from "../sync/analysisSessions";
+import SvgChart from "../components/dash/SvgChart.vue";
+import DashPreviewDialog, { type DashPreviewTarget } from "../components/DashPreviewDialog.vue";
+
+const pt = (value: number | null) => ({ value, cites: value === null ? [] : ["t#r1c1"], publishedDate: "2026-03-10", citesComplete: true });
+
+const makeSpec = (over: Partial<ChartSpec> = {}): ChartSpec => ({
+  specVersion: 1,
+  kind: "cf_act",
+  chartType: "combo",
+  title: "SKT 활동별 현금흐름·FCF",
+  subtitle: "SKT 연결 · 연간",
+  companies: ["SKT"],
+  basis: "consolidated",
+  period: "y",
+  unit: "bil",
+  unitLabel: "십억원",
+  asOfDate: "2026-03-31",
+  labels: ["2024", "2025"],
+  series: [
+    { name: "영업활동", company: "SKT", format: "amount", mark: "bar", axis: "left", highlight: false, points: [pt(5000), pt(5200)] },
+    { name: "FCF", company: "SKT", format: "amount", mark: "line", axis: "left", highlight: false, points: [pt(2500), pt(3000)] },
+  ],
+  referenceLines: [{ value: 0, label: "0", axis: "left" }],
+  missingCount: 0,
+  dataset: { dataVersionId: 2 },
+  ...over,
+});
+
+const flush = () => new Promise((r) => setTimeout(r));
+
+beforeEach(() => {
+  http.fetchChartSpec.mockReset();
+  resetChartSpecs();
+});
+
+describe("parseDashCite", () => {
+  it("대괄호·URL 인코딩·기간 라벨을 안전하게 파싱한다", () => {
+    const id = v2PanelId("cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
+    expect(parseDashCite(`[dash:${id}#FCF@2025]`)).toEqual({ panel: id, row: "FCF", period: "2025" });
+    expect(parseDashCite(`dash:${id}#${encodeURIComponent("영업활동")}@2024`)).toEqual({
+      panel: id,
+      row: "영업활동",
+      period: "2024",
+    });
+    expect(parseDashCite(`dash:${id}`)).toEqual({ panel: id, row: null, period: null });
+    expect(parseDashCite(`dash:${id}#%E0%A4%A@2025`)).toEqual({ panel: id, row: "%E0%A4%A", period: "2025" });
+    expect(parseDashCite("20260315000123:t1#r1c2")).toBeNull();
+    expect(parseDashCite("doc:42#f1")).toBeNull();
+  });
+});
+
+describe("분석 당시 ChartSpec 요청 및 캐시 분리", () => {
+  it("POST /dashboard/charts에 analysisId를 보내고 최신 캐시·다른 분석 캐시와 완전히 분리한다", async () => {
+    const panelId = v2PanelId("cf_act", { company: "SKT", period: "q", basis: "consolidated", unit: "bil" });
+    const latestSpec = makeSpec({ asOfDate: null, dataset: { dataVersionId: 5 }, series: [
+      { name: "영업활동", company: "SKT", format: "amount", mark: "bar", axis: "left", highlight: false, points: [pt(5000), pt(5900)] },
+      { name: "FCF", company: "SKT", format: "amount", mark: "line", axis: "left", highlight: false, points: [pt(2500), pt(3900)] },
+    ] });
+    const histSpec10 = makeSpec({ asOfDate: "2026-03-31", dataset: { dataVersionId: 2 } });
+    const histSpec11 = makeSpec({ asOfDate: "2025-12-31", dataset: { dataVersionId: 1 }, labels: ["2024"], series: [
+      { name: "영업활동", company: "SKT", format: "amount", mark: "bar", axis: "left", highlight: false, points: [pt(5000)] },
+      { name: "FCF", company: "SKT", format: "amount", mark: "line", axis: "left", highlight: false, points: [pt(2500)] },
+    ] });
+
+    http.fetchChartSpec
+      .mockResolvedValueOnce(latestSpec)
+      .mockResolvedValueOnce(histSpec10)
+      .mockResolvedValueOnce(histSpec11);
+
+    const params = { company: "SKT", period: "q" as const, basis: "consolidated" as const, unit: "bil" as const };
+    await ensureChartSpec(panelId, "cf_act", params);
+    await ensureAnalysisChartSpec(10, panelId, "cf_act", params);
+    await ensureAnalysisChartSpec(10, panelId, "cf_act", params); // 중복 요청 방지
+    await ensureAnalysisChartSpec(11, panelId, "cf_act", params);
+
+    expect(http.fetchChartSpec).toHaveBeenCalledTimes(3);
+    expect(http.fetchChartSpec.mock.calls[0][0]).toEqual({
+      kind: "cf_act", company: "SKT", period: "y", basis: "consolidated", unit: "bil",
+    });
+    expect(http.fetchChartSpec.mock.calls[1][0]).toEqual({
+      kind: "cf_act", company: "SKT", period: "y", basis: "consolidated", unit: "bil", analysisId: 10,
+    });
+    expect(http.fetchChartSpec.mock.calls[2][0]).toEqual({
+      kind: "cf_act", company: "SKT", period: "y", basis: "consolidated", unit: "bil", analysisId: 11,
+    });
+
+    // 최신 캐시와 분석 당시 캐시가 서로 덮어쓰지 않음
+    expect(specOf(panelId)).toEqual(latestSpec);
+    expect(analysisSpecOf(10, panelId)).toEqual({ status: "ok", spec: histSpec10 });
+    expect(analysisSpecOf(11, panelId)).toEqual({ status: "ok", spec: histSpec11 });
+
+    // resetChartSpecs는 양쪽 캐시를 모두 비운다
+    resetChartSpecs();
+    expect(specOf(panelId)).toBeUndefined();
+    expect(analysisSpecOf(10, panelId)).toBeUndefined();
+  });
+
+  it("오류 코드별로 명확한 문구를 매핑하고 최신 값으로 폴백하지 않는다", async () => {
+    expect(toAnalysisChartError(new SyncError(403, "K001", null, "denied"))).toMatchObject({
+      code: "K001", retryable: false, message: "이 캔버스와 분석 결과를 볼 권한이 없습니다.",
+    });
+    expect(toAnalysisChartError(new SyncError(404, "C002", null, "not found"))).toMatchObject({
+      code: "C002", retryable: false, message: "해당 분석 결과를 찾을 수 없습니다.",
+    });
+    expect(toAnalysisChartError(new SyncError(409, "F003", null, "no version"))).toMatchObject({
+      code: "F003", retryable: false, message: "이 분석에는 저장된 데이터 판 정보가 없어 당시 차트를 보여 줄 수 없습니다.",
+    });
+    expect(toAnalysisChartError(new SyncError(410, "F004", null, "gone"))).toMatchObject({
+      code: "F004", retryable: false, message: "분석 당시 데이터 판 파일을 열 수 없습니다.",
+    });
+    expect(toAnalysisChartError(new SyncError(503, "F002", null, "unavailable"))).toMatchObject({
+      code: "F002", retryable: true,
+    });
+    // 확정 전 미등록 코드가 오면 서버 메시지를 그대로 보존한다
+    expect(toAnalysisChartError(new SyncError(409, "F099", null, "이전 판을 찾을 수 없습니다."))).toMatchObject({
+      code: "F099", retryable: false, message: "이전 판을 찾을 수 없습니다.",
+    });
+
+    const panelId = v2PanelId("cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
+    const params = { company: "SKT", period: "y" as const, basis: "consolidated" as const, unit: "bil" as const };
+    http.fetchChartSpec
+      .mockRejectedValueOnce(new SyncError(503, "F002", null, "unavailable"))
+      .mockResolvedValueOnce(makeSpec());
+
+    await ensureAnalysisChartSpec(20, panelId, "cf_act", params);
+    expect(analysisSpecOf(20, panelId)).toMatchObject({ status: "error", code: "F002", retryable: true });
+    await retryAnalysisChartSpec(20, panelId, "cf_act", params);
+    expect(analysisSpecOf(20, panelId)).toMatchObject({ status: "ok" });
+  });
+});
+
+describe("SvgChart 강조 렌더링", () => {
+  it("combo·bars·lines·hbars에서 인용된 계열과 기간 칸만 강조한다", async () => {
+    const comboChart = specToChart(makeSpec());
+    const plainHtml = await renderToString(createSSRApp({ render: () => h(SvgChart, { chart: comboChart }) }));
+    expect(plainHtml).not.toContain("hl-band");
+    expect(plainHtml).not.toContain("hl-dot");
+
+    const hlComboHtml = await renderToString(
+      createSSRApp({ render: () => h(SvgChart, { chart: comboChart, highlight: { series: "FCF", period: "2025" } }) }),
+    );
+    expect(hlComboHtml).toContain("hl-band");
+    expect(hlComboHtml).toContain("hl-halo");
+    expect(hlComboHtml).toContain("hl-dot");
+    expect(hlComboHtml).toContain("hl-lbl");
+    expect(hlComboHtml).toContain("3,000");
+
+    const barsChart = specToChart(makeSpec({
+      kind: "growth_rev_op",
+      chartType: "bars",
+      labels: ["2025Q1", "2025Q2"],
+      series: [
+        { name: "매출 성장률", company: "SKT", format: "percent", mark: "bar", axis: "left", highlight: false, points: [pt(3.2), pt(4.1)] },
+      ],
+    }));
+    const hlBarsHtml = await renderToString(
+      createSSRApp({ render: () => h(SvgChart, { chart: barsChart, highlight: { series: "매출 성장률", period: "2025Q1" } }) }),
+    );
+    expect(hlBarsHtml).toContain("hl-band");
+    expect(hlBarsHtml).toContain("hl-bar");
+    expect(hlBarsHtml).toContain("3.2%");
+
+    const linesChart = specToChart(makeSpec({
+      kind: "margin_lines",
+      chartType: "lines",
+      labels: ["2024", "2025"],
+      series: [
+        { name: "영업이익률", company: "SKT", format: "percent", mark: "line", axis: "left", highlight: false, points: [pt(9.8), pt(10.2)] },
+      ],
+    }));
+    const hlLinesHtml = await renderToString(
+      createSSRApp({ render: () => h(SvgChart, { chart: linesChart, highlight: { series: "영업이익률", period: "2024" } }) }),
+    );
+    expect(hlLinesHtml).toContain("hl-line");
+    expect(hlLinesHtml).toContain("hl-dot");
+    expect(hlLinesHtml).toContain("9.8%");
+
+    const hbarsChart = specToChart(makeSpec({
+      kind: "peer_opm",
+      chartType: "hbars",
+      companies: ["SKT", "KT", "LGU+"],
+      labels: ["2025"],
+      series: [
+        { name: "SKT", company: "SKT", format: "percent", mark: "bar", axis: "left", highlight: true, points: [pt(10.1)] },
+        { name: "KT", company: "KT", format: "percent", mark: "bar", axis: "left", highlight: false, points: [pt(7.5)] },
+      ],
+    }));
+    const hlHbarsHtml = await renderToString(
+      createSSRApp({ render: () => h(SvgChart, { chart: hbarsChart, highlight: { series: "SKT", period: "2025" } }) }),
+    );
+    expect(hlHbarsHtml).toContain("hl-bar");
+    expect(hlHbarsHtml).toContain("hl-lbl");
+  });
+});
+
+describe("DashPreviewDialog 렌더링", () => {
+  const panelId = v2PanelId("cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
+  const baseTarget = (over: Partial<DashPreviewTarget> = {}): DashPreviewTarget => ({
+    cite: `[dash:${panelId}#FCF@2025]`,
+    panel: panelId,
+    series: "FCF",
+    period: "2025",
+    analysisId: 42,
+    asOfDate: "2026-03-31",
+    quarter: "2026년 1분기",
+    ...over,
+  });
+
+  it("분석 당시 차트·배지·기준 시점·강조 근거·현재 카드 이동 버튼을 표시한다", async () => {
+    http.fetchChartSpec.mockResolvedValue(makeSpec());
+    await ensureAnalysisChartSpec(42, panelId, "cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
+    const html = await renderToString(
+      createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget(), liveCardId: "c-dash-1" }) }),
+    );
+    expect(html).toContain("분석 당시 값");
+    expect(html).toContain("기준 시점 2026-03-31");
+    expect(html).toContain("데이터 판 #2");
+    expect(html).toContain("3,000십억원");
+    expect(html).toContain("현재 카드로 이동");
+    expect(html).toContain("hl-dot");
+  });
+
+  it("캔버스에서 카드가 삭제됐어도 당시 차트를 보여 주고 이동 버튼은 숨긴다", async () => {
+    http.fetchChartSpec.mockResolvedValue(makeSpec());
+    await ensureAnalysisChartSpec(42, panelId, "cf_act", { company: "SKT", period: "y", basis: "consolidated", unit: "bil" });
+    const html = await renderToString(
+      createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget(), liveCardId: null }) }),
+    );
+    expect(html).toContain("3,000십억원");
+    expect(html).not.toContain("현재 카드로 이동");
+    expect(html).toContain("현재 캔버스에 이 카드가 없거나 삭제되었습니다.");
+  });
+
+  it("오류 시 최신 차트가 캐시에 있더라도 폴백하지 않고 오류 문구를 표시한다", async () => {
+    const latestSpec = makeSpec({ asOfDate: null, dataset: { dataVersionId: 9 } });
+    http.fetchChartSpec
+      .mockResolvedValueOnce(latestSpec)
+      .mockRejectedValueOnce(new SyncError(409, "F003", null, "no version"));
+
+    const params = { company: "SKT", period: "y" as const, basis: "consolidated" as const, unit: "bil" as const };
+    await ensureChartSpec(panelId, "cf_act", params);
+    await ensureAnalysisChartSpec(42, panelId, "cf_act", params);
+    await flush();
+
+    const html = await renderToString(
+      createSSRApp({ render: () => h(DashPreviewDialog, { target: baseTarget(), liveCardId: "c-dash-1" }) }),
+    );
+    expect(html).toContain("이 분석에는 저장된 데이터 판 정보가 없어 당시 차트를 보여 줄 수 없습니다.");
+    expect(html).toContain("최신 값으로 대신 표시하지 않습니다.");
+    expect(html).not.toContain("데이터 판 #9");
+    expect(html).not.toContain("svg class=\"dchart\"");
+  });
+
+  it("serverSession이 asOfDate를 보존한다", () => {
+    const session = serverSession({
+      id: 42,
+      jobId: 100,
+      canvasId: 1,
+      status: "COMPLETED",
+      asOfDate: "2026-03-31",
+      userInput: null,
+      requestedBy: 1,
+      canvasLastSeq: 5,
+      createdAt: "2026-04-01T00:00:00Z",
+      errorMessage: null,
+      warnings: [],
+      skippedCards: [],
+      droppedCiteCount: 0,
+      review: { overall: { verdict: "충분", text: "ok" }, memos: [], claims: [], findings: [], insights: [], note: "" },
+    }, { sig: "s", currentSeq: 5, creator: "테스터" });
+    expect(session?.asOfDate).toBe("2026-03-31");
+  });
+});
