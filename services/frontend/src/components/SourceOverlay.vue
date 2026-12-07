@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 원본 표 오버레이: 병합 셀 그대로 렌더링하고, 행 드래그/Shift+클릭으로 범위를 고른다.
-import { ref, watch, computed } from "vue";
+import { ref, watch, computed, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { api, filingAfterCutoff, isTableMissingError, parseTableTitle, periodLabel, type SearchResult, type SourceTable } from "../api";
 import { useCanvas, type TableCard } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
@@ -28,7 +28,64 @@ const loading = ref(false);
 const loadError = ref<"missing" | "error" | null>(null);
 const reloadTick = ref(0);
 const sel = ref(new Set<number>()); const cols = ref(new Set<number>());
+const dialogRef = ref<HTMLElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
+let previousFocus: HTMLElement | null = null;
 let anchor: number | null = null, dragging = false, mode = true, base = new Set<number>(), loadSeq = 0;
+
+function restoreFocus() {
+  const prev = previousFocus;
+  previousFocus = null;
+  if (prev && prev.isConnected) void nextTick(() => prev.focus());
+}
+
+function close() {
+  emit("close");
+  restoreFocus();
+}
+
+watch(() => props.tableId, (id, prevId) => {
+  if (id && !prevId) {
+    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    void nextTick(() => closeBtnRef.value?.focus());
+  } else if (!id && prevId) {
+    restoreFocus();
+  }
+}, { immediate: true });
+
+function onKeydown(e: KeyboardEvent) {
+  if (!props.tableId) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+    return;
+  }
+  if (e.key === "Tab" && dialogRef.value) {
+    const focusables = [...dialogRef.value.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )];
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (!dialogRef.value.contains(active)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+}
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  restoreFocus();
+});
 
 watch([() => props.tableId, reloadTick], async ([id]) => {
   const seq = ++loadSeq;
@@ -120,7 +177,7 @@ function add() {
 
 <template>
   <div v-if="props.tableId" class="scrim" :class="{ top: pick }" @pointerup="dragging = false">
-    <div class="overlay" role="dialog" :aria-label="titleInfo?.name ?? '공시 원본 표'">
+    <div ref="dialogRef" class="overlay" role="dialog" aria-modal="true" :aria-label="titleInfo?.name ?? '공시 원본 표'">
       <header>
         <h2 v-if="headerSource && titleInfo" class="ftitle">
           <CompanyTag :company="headerSource.company" />
@@ -129,7 +186,7 @@ function add() {
         </h2>
         <h2 v-else>공시 원본 표</h2>
         <p>{{ headerMeta || (loading ? "표를 불러오는 중…" : props.tableId) }}</p>
-        <button type="button" class="x" aria-label="닫기" title="닫기" @click="emit('close')">✕</button>
+        <button ref="closeBtnRef" type="button" class="x" aria-label="닫기" title="닫기" @click="close">✕</button>
       </header>
       <div class="cols">
         <div v-if="currentPeriod && props.tableId" class="per-group">

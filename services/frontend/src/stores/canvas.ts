@@ -328,6 +328,8 @@ export const useCanvas = defineStore("canvas", {
     timer: 0 as number,
     unit: "raw" as "raw" | "bil",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
+    docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
+    docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494)
     links: [] as Link[],
     tags: {} as Record<string, string[]>,  // 카드별 개념 태그 (자동 연결용, 서버 계산)
     author: ALL_MEMBERS[0].name,
@@ -849,6 +851,8 @@ export const useCanvas = defineStore("canvas", {
       this.closeServer();
       Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null, followingUserId: null, followNotice: "" });
       this.overlay = { tableId: null, match: [], cardId: null };
+      this.docOverlay = null;
+      this.docHighlight = null;
     },
     defaultName() { return `${this.user?.dept ?? ""} 페이지 ${this.canvases.filter((m) => roleOf(m, this.user) === "owner").length + 1}`; },
     // 새 캔버스: 이름, 분기, 초대할 사람과 권한(편집 · 보기)을 받아 만들고 엶
@@ -1059,6 +1063,12 @@ export const useCanvas = defineStore("canvas", {
     },
     openSource(tableId: string | null, match: number[] = [], cardId: string | null = null) {
       this.overlay = { tableId, match, cardId };
+    },
+    openDocReport(docId: string | null, unitId?: string) {
+      this.docOverlay = docId ? { docId, unitId } : null;
+    },
+    setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string } | null) {
+      this.docHighlight = h;
     },
     setRows(id: string, rows: number[]) {  // 원본 오버레이에서 기존 카드의 행 구성을 바꿀 때
       const c = this.cards.find((x) => x.id === id) as TableCard;
