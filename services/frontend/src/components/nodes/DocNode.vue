@@ -58,29 +58,45 @@ async function retryUnit(u: DocUnit) {
   const nextErr = { ...unitErr.value };
   delete nextErr[u.unitId];
   unitErr.value = nextErr;
-  await fetchSingleUnit(u, loadRun);
+  const ok = await fetchSingleUnit(u, loadRun);
+  if (ok && card.value && myHighlight.value?.unitId === u.unitId) {
+    cv.markDocHighlightReady(card.value.id, u.unitId, myHighlight.value.token);
+  }
 }
 
+let activeBatches = 0;
 async function fetchRange(start: number, end: number, run = loadRun) {
   const doc = d.value;
   if (!doc) return;
-  const slice = units.value.slice(start, Math.min(end, units.value.length));
+  const targetEnd = Math.min(end, units.value.length);
+  const slice = units.value.slice(start, targetEnd);
   if (!slice.length) return;
+  // 표시 범위를 요청 전에 먼저 확보해 완료된 섹션과 섹션별 로딩·오류를 즉시 표시한다(#524)
+  loadedCount.value = Math.max(loadedCount.value, targetEnd);
+  activeBatches++;
   loadingMore.value = true;
-  for (let i = 0; i < slice.length; i += 4) {
-    if (run !== loadRun) return;
-    const chunk = slice.slice(i, i + 4);
-    await Promise.all(chunk.map((u) => fetchSingleUnit(u, run)));
+  try {
+    for (let i = 0; i < slice.length; i += 4) {
+      if (run !== loadRun) return;
+      const chunk = slice.slice(i, i + 4);
+      await Promise.all(chunk.map((u) => fetchSingleUnit(u, run)));
+    }
+  } finally {
+    activeBatches = Math.max(0, activeBatches - 1);
+    if (run === loadRun) loadingMore.value = activeBatches > 0;
   }
-  if (run === loadRun) {
-    loadedCount.value = Math.max(loadedCount.value, Math.min(end, units.value.length));
-    loadingMore.value = false;
-  }
+}
+
+function isSameHighlight(uid: string, token: number | undefined): boolean {
+  const h = myHighlight.value;
+  return !!h && h.unitId === uid && h.token === token;
 }
 
 async function loadUnits() {
   if (!d.value || !hasSource.value) return;
   const run = ++loadRun;
+  activeBatches = 0;
+  loadingMore.value = false;
   unitsSt.value = "loading";
   unitMap.value = {};
   unitErr.value = {};
@@ -91,20 +107,26 @@ async function loadUnits() {
     units.value = list;
     unitsSt.value = "";
     if (!list.length) return;
-    const uid = myHighlight.value?.unitId;
+    const hl = myHighlight.value;
+    const uid = hl?.unitId;
+    const hlToken = hl?.token;
     const targetIdx = uid ? list.findIndex((u) => u.unitId === uid) : -1;
-    if (targetIdx >= 0) {
-      // 뒤쪽 근거로 이동할 때는 대상 섹션을 최우선 로드하고 완료 시점에 강조 수명을 시작한다(#524)
-      await fetchSingleUnit(list[targetIdx], run);
-      if (run !== loadRun) return;
+    if (targetIdx >= 0 && uid) {
+      // 뒤쪽 근거로 이동할 때는 대상 섹션을 최우선 로드하고 성공 시점에만 강조 수명을 시작한다(#524)
       loadedCount.value = Math.max(loadedCount.value, targetIdx + 1);
-      await nextTick();
-      bodyEl.value?.querySelector(`[data-uid="${CSS.escape(list[targetIdx].unitId)}"]`)?.scrollIntoView({ block: "start" });
-      if (card.value) cv.markDocHighlightReady(card.value.id, list[targetIdx].unitId);
+      const ok = await fetchSingleUnit(list[targetIdx], run);
+      if (run !== loadRun) return;
+      if (isSameHighlight(uid, hlToken)) {
+        await nextTick();
+        if (run === loadRun && isSameHighlight(uid, hlToken)) {
+          bodyEl.value?.querySelector(`[data-uid="${CSS.escape(uid)}"]`)?.scrollIntoView({ block: "start" });
+          if (ok && card.value) cv.markDocHighlightReady(card.value.id, uid, hlToken);
+        }
+      }
       void fetchRange(0, Math.min(list.length, Math.max(BATCH, targetIdx + 2)), run);
       return;
     }
-    await fetchRange(0, Math.min(list.length, BATCH), run);
+    void fetchRange(0, Math.min(list.length, BATCH), run);
   } catch {
     if (run !== loadRun) return;
     unitsSt.value = "error";
@@ -153,23 +175,26 @@ function openReportModal(unitId?: string) {
   cv.openDocReport(d.value.id, unitId);
 }
 
-// 근거 클릭 연동(#494, #524): 대상 섹션을 최우선 로드하고 로딩 완료 시점에 강조 수명을 시작한다
+// 근거 클릭 연동(#494, #524): 대상 섹션을 최우선 로드하고 성공 시점에만 강조 수명을 시작한다
 const myHighlight = computed(() => (card.value && cv.docHighlight?.cardId === card.value.id ? cv.docHighlight : null));
 async function scrollToHighlight() {
-  const uid = myHighlight.value?.unitId;
+  const hl = myHighlight.value;
+  const uid = hl?.unitId;
+  const hlToken = hl?.token;
   if (!uid || !units.value.length) return;
   const idx = units.value.findIndex((u) => u.unitId === uid);
   if (idx < 0) return;
   const run = loadRun;
-  await fetchSingleUnit(units.value[idx], run);
-  if (run !== loadRun) return;
   loadedCount.value = Math.max(loadedCount.value, idx + 1);
+  const ok = await fetchSingleUnit(units.value[idx], run);
+  if (run !== loadRun || !isSameHighlight(uid, hlToken)) return;
   await nextTick();
+  if (run !== loadRun || !isSameHighlight(uid, hlToken)) return;
   bodyEl.value?.querySelector(`[data-uid="${CSS.escape(uid)}"]`)?.scrollIntoView({ block: "start" });
-  if (card.value) cv.markDocHighlightReady(card.value.id, uid);
+  if (ok && card.value) cv.markDocHighlightReady(card.value.id, uid, hlToken);
   if (idx > 0) void fetchRange(0, Math.min(units.value.length, idx + 2), run);
 }
-watch(() => myHighlight.value?.unitId, () => { void scrollToHighlight(); });
+watch(() => [myHighlight.value?.unitId, myHighlight.value?.token] as const, () => { void scrollToHighlight(); });
 
 const rceptNo = computed(() => d.value && FILING_SYNC_MODE === "server" ? docRceptNo(d.value) : null);
 const stmtLoading = ref(false);
@@ -248,7 +273,7 @@ async function openStatements() {
               <p v-else class="cap">불러오는 중…</p>
             </section>
             <p v-if="loadingMore" class="cap">이어서 불러오는 중…</p>
-            <div v-else-if="loadedCount < units.length" class="docrep-loadmore">
+            <div v-if="loadedCount < units.length" class="docrep-loadmore">
               <button type="button" class="docrep-link" @click="fetchRange(loadedCount, loadedCount + BATCH, loadRun)">
                 내용 더 불러오기 ({{ loadedCount }} / {{ units.length }})
               </button>

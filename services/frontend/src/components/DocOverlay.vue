@@ -30,62 +30,63 @@ let previousFocus: HTMLElement | null = null;
 let loadRun = 0;
 
 const BATCH = 10;
+let activeBatches = 0;
+
+async function fetchSingleUnit(u: DocUnit, run = loadRun): Promise<boolean> {
+  const d = doc.value;
+  if (!d) return false;
+  if (unitMap.value[u.unitId]) return true;
+  try {
+    const got = await api.docUnitText(d, u.unitId);
+    if (run !== loadRun) return false;
+    unitMap.value = { ...unitMap.value, [u.unitId]: got };
+    if (unitErr.value[u.unitId]) {
+      const next = { ...unitErr.value };
+      delete next[u.unitId];
+      unitErr.value = next;
+    }
+    return true;
+  } catch {
+    if (run !== loadRun) return false;
+    unitErr.value = { ...unitErr.value, [u.unitId]: true };
+    return false;
+  }
+}
 
 async function fetchRange(start: number, end: number, run: number) {
   const d = doc.value;
   if (!d) return;
-  const slice = units.value.slice(start, Math.min(end, units.value.length));
+  const targetEnd = Math.min(end, units.value.length);
+  const slice = units.value.slice(start, targetEnd);
   if (!slice.length) return;
+  // 표시 범위를 요청 전에 먼저 확보해 완료된 섹션과 섹션별 로딩·오류를 즉시 표시한다(#524)
+  loadedCount.value = Math.max(loadedCount.value, targetEnd);
+  activeBatches++;
   loadingMore.value = true;
-  // 동시 4개씩 순차 배치로 불러와 백엔드 부하를 줄이면서 빠르게 이어 붙인다
-  for (let i = 0; i < slice.length; i += 4) {
-    if (run !== loadRun) return;
-    const chunk = slice.slice(i, i + 4);
-    await Promise.all(
-      chunk.map(async (u) => {
-        if (unitMap.value[u.unitId]) return;
-        try {
-          const got = await api.docUnitText(d, u.unitId);
-          if (run !== loadRun) return;
-          unitMap.value = { ...unitMap.value, [u.unitId]: got };
-          if (unitErr.value[u.unitId]) {
-            const next = { ...unitErr.value };
-            delete next[u.unitId];
-            unitErr.value = next;
-          }
-        } catch {
-          if (run !== loadRun) return;
-          unitErr.value = { ...unitErr.value, [u.unitId]: true };
-        }
-      }),
-    );
-  }
-  if (run === loadRun) {
-    loadedCount.value = Math.max(loadedCount.value, Math.min(end, units.value.length));
-    loadingMore.value = false;
+  try {
+    // 동시 4개씩 순차 배치로 불러와 백엔드 부하를 줄이면서 빠르게 이어 붙인다
+    for (let i = 0; i < slice.length; i += 4) {
+      if (run !== loadRun) return;
+      const chunk = slice.slice(i, i + 4);
+      await Promise.all(chunk.map((u) => fetchSingleUnit(u, run)));
+    }
+  } finally {
+    activeBatches = Math.max(0, activeBatches - 1);
+    if (run === loadRun) loadingMore.value = activeBatches > 0;
   }
 }
 
 async function retryUnit(u: DocUnit) {
-  const d = doc.value;
-  if (!d) return;
-  const run = loadRun;
   const nextErr = { ...unitErr.value };
   delete nextErr[u.unitId];
   unitErr.value = nextErr;
-  try {
-    const got = await api.docUnitText(d, u.unitId);
-    if (run !== loadRun) return;
-    unitMap.value = { ...unitMap.value, [u.unitId]: got };
-  } catch {
-    if (run !== loadRun) return;
-    unitErr.value = { ...unitErr.value, [u.unitId]: true };
-  }
+  await fetchSingleUnit(u, loadRun);
 }
 
 async function loadAll() {
   const d = doc.value;
   const run = ++loadRun;
+  activeBatches = 0;
   units.value = [];
   unitMap.value = {};
   unitErr.value = {};
@@ -100,12 +101,19 @@ async function loadAll() {
     unitsSt.value = "";
     if (!list.length) return;
     const targetIdx = props.initialUnitId ? list.findIndex((u) => u.unitId === props.initialUnitId) : -1;
-    const initialEnd = Math.min(list.length, Math.max(BATCH, targetIdx >= 0 ? targetIdx + 3 : BATCH));
-    await fetchRange(0, initialEnd, run);
-    if (run === loadRun && targetIdx >= 0) {
+    if (targetIdx >= 0) {
+      // 뒤쪽 대상 섹션은 앞선 범위를 기다리지 않고 최우선 로드·이동한 뒤 앞선 범위를 채운다(#524)
+      loadedCount.value = Math.max(loadedCount.value, targetIdx + 1);
+      await fetchSingleUnit(list[targetIdx], run);
+      if (run !== loadRun) return;
       await nextTick();
-      scrollEl.value?.querySelector(`[data-uid="${CSS.escape(list[targetIdx].unitId)}"]`)?.scrollIntoView({ block: "start" });
+      if (run === loadRun && props.initialUnitId === list[targetIdx].unitId) {
+        scrollEl.value?.querySelector(`[data-uid="${CSS.escape(list[targetIdx].unitId)}"]`)?.scrollIntoView({ block: "start" });
+      }
+      void fetchRange(0, Math.min(list.length, Math.max(BATCH, targetIdx + 3)), run);
+      return;
     }
+    void fetchRange(0, Math.min(list.length, BATCH), run);
   } catch {
     if (run !== loadRun) return;
     unitsSt.value = "error";
@@ -138,15 +146,19 @@ watch([() => props.docId, () => props.initialUnitId], ([id], [prevId]) => {
   if (id !== prevId) {
     void loadAll();
   } else if (props.initialUnitId && units.value.length) {
-    const idx = units.value.findIndex((u) => u.unitId === props.initialUnitId);
+    const targetUid = props.initialUnitId;
+    const idx = units.value.findIndex((u) => u.unitId === targetUid);
     if (idx >= 0) {
       const run = loadRun;
-      const need = idx + 3;
-      const go = () => nextTick(() => {
-        scrollEl.value?.querySelector(`[data-uid="${CSS.escape(props.initialUnitId!)}"]`)?.scrollIntoView({ block: "start" });
+      loadedCount.value = Math.max(loadedCount.value, idx + 1);
+      void fetchSingleUnit(units.value[idx], run).then(async () => {
+        if (run !== loadRun || props.initialUnitId !== targetUid) return;
+        await nextTick();
+        if (run === loadRun && props.initialUnitId === targetUid) {
+          scrollEl.value?.querySelector(`[data-uid="${CSS.escape(targetUid)}"]`)?.scrollIntoView({ block: "start" });
+        }
+        void fetchRange(0, Math.min(units.value.length, idx + 3), run);
       });
-      if (need > loadedCount.value) void fetchRange(loadedCount.value, need, run).then(go);
-      else void go();
     }
   }
 }, { immediate: true });
@@ -294,7 +306,7 @@ onBeforeUnmount(() => {
             </section>
 
             <p v-if="loadingMore" class="docrep-st">이어서 불러오는 중…</p>
-            <div v-else-if="loadedCount < units.length" class="docrep-loadmore">
+            <div v-if="loadedCount < units.length" class="docrep-loadmore">
               <button type="button" class="docrep-link" @click="fetchRange(loadedCount, loadedCount + BATCH, loadRun)">
                 내용 더 불러오기 ({{ loadedCount }} / {{ units.length }})
               </button>

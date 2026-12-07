@@ -359,6 +359,7 @@ function focusCite(raw: string, ctx?: CiteContext) {
         figureIdx: parsedDoc.figureIdx,
         unitId: parsedDoc.unitId,
         ready: !parsedDoc.unitId,
+        token: ++docHlSeq,
       });
     }
   }
