@@ -42,6 +42,7 @@ BASIS, UNIT = "consolidated", "eok"
 LIMITS = {"table": 6, "dash": 4, "doc": 6, "news": 10}
 NO_DATA_VERSION = "활성 데이터 판이 없어 공시 표·시각화·뉴스를 찾지 않았습니다."
 NO_EMBED = "문서 검색 모델이 없어 문서를 찾지 않았습니다."
+NEWS_UNAVAILABLE = "뉴스를 조회하지 못해 뉴스 없이 골랐습니다."
 SNIPPET = 300
 
 _CITE = re.compile(r"^\[(.+)#r(\d+)c(\d+)\]$")
@@ -136,6 +137,8 @@ def _docs(ctx: JobContext, payload: dict[str, Any], interp: Interpretation, comp
           sources: CardPlanSources) -> list[Candidate]:
     by_version = {str(d["document_version_id"]): str(d["document_id"]) for d in payload.get("allowed_documents") or []}
     query = " ".join([interp.query, *interp.keywords]).strip()
+    if not query:
+        return []
     groups: dict[str, list[Chunk]] = {}
     for ch in sources.search(ctx, query, company, None):
         if CHUNK_COMPANY.get(ch.company or "", ch.company) != company or ch.document_version_id not in by_version:
@@ -147,12 +150,17 @@ def _docs(ctx: JobContext, payload: dict[str, Any], interp: Interpretation, comp
             for v, chs in groups.items()]
 
 
-def _news(ctx: JobContext, interp: Interpretation, company: str, sources: CardPlanSources) -> list[Candidate]:
+def _news(ctx: JobContext, interp: Interpretation, company: str, sources: CardPlanSources,
+          warnings: list[str]) -> list[Candidate]:
     if not interp.keywords:
         return []
     start = _minus_quarter(_period_start(interp.periods[0]))
     body = sources.news(ctx, {"corp_code": CORP_CODES[company], "keywords": interp.keywords,
                               "date_from": start.isoformat(), "limit": LIMITS["news"]})
+    if body.get("unavailable"):
+        if NEWS_UNAVAILABLE not in warnings:
+            warnings.append(NEWS_UNAVAILABLE)
+        return []
     return [Candidate(id="", kind="news", fields={"articleId": a["article_id"]}, title=a["title"],
                       snippet=(a.get("description") or "")[:SNIPPET],
                       published_date=date.fromisoformat(a["published_date"]), company=company,
@@ -175,7 +183,7 @@ def gather(ctx: JobContext, payload: dict[str, Any], interp: Interpretation, pro
             if interp.accounts:
                 found["table"] += _tables(ctx, interp, company, sources)
                 found["dash"] += _charts(ctx, interp, prompt, company, sources)
-            found["news"] += _news(ctx, interp, company, sources)
+            found["news"] += _news(ctx, interp, company, sources, warnings)
         if has_embed:
             found["doc"] += _docs(ctx, payload, interp, company, sources)
     prefix = {"table": "t", "dash": "c", "doc": "d", "news": "n"}

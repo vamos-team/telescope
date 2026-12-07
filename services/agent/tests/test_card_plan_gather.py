@@ -140,3 +140,17 @@ def test_empty_results_do_not_widen_search():
     cands, _ = gather(CTX, PAYLOAD, interp(accounts=["op_income"], keywords=["해킹"]), "p",
                       fake_sources(all_empty=True, calls=calls))
     assert cands == [] and (calls["financials"], calls["search"], calls["news"]) == (1, 1, 1)
+
+
+def test_empty_query_skips_document_search():
+    calls = Counter()
+    gather(CTX, PAYLOAD, interp(query=" ", keywords=[]), "p", fake_sources(calls=calls))
+    assert calls["search"] == 0
+
+
+def test_news_unavailable_is_warning_not_failure():
+    src = fake_sources()
+    cands, warns = gather(CTX, PAYLOAD, interp(keywords=["해킹"]), "p",
+                          replace(src, news=lambda ctx, args: {"articles": [], "unavailable": True}))
+    assert not [c for c in cands if c.kind == "news"]
+    assert "뉴스를 조회하지 못해 뉴스 없이 골랐습니다." in warns

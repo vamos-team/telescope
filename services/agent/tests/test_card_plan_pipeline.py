@@ -82,4 +82,16 @@ def test_make_sources_passes_tool_names():
 def test_make_sources_turns_retrieval_errors_into_pipeline_error():
     src = make_sources(RecordingClient(fail="INVALID_SCOPE"), embedder=None)
     with pytest.raises(PipelineError):
-        src.news(CTX, {"corp_code": "00159023", "keywords": ["해킹"]})
+        src.financials(CTX, {"corp_code": "00159023", "accounts": ["op_income"]})
+
+
+def test_make_sources_news_failure_is_unavailable_not_error():
+    src = make_sources(RecordingClient(fail="INTERNAL"), embedder=None)
+    assert src.news(CTX, {"corp_code": "00159023", "keywords": ["해킹"]}) == {"articles": [], "unavailable": True}
+
+
+def test_make_sources_news_timeout_is_unavailable():
+    class Slow(RecordingClient):
+        def call(self, ctx, tool, args):
+            raise TimeoutError
+    assert make_sources(Slow(), embedder=None).news(CTX, {"corp_code": "x", "keywords": ["k"]})["unavailable"] is True
