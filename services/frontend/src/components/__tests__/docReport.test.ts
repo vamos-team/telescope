@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { buildDocToc, extraUnitTables, isXbrlTableId, parseDocCite, parseReportBlocks, splitUnitTitle, tocPreview, unitDisplayLabel } from "../docReport";
+import {
+  buildDocToc,
+  extraUnitTables,
+  isNumericCell,
+  isXbrlTableId,
+  parseDocCite,
+  parseInline,
+  parseReportBlocks,
+  splitUnitTitle,
+  tocPreview,
+  unitDisplayLabel,
+} from "../docReport";
 
 describe("docReport 유틸", () => {
   it("DART '장 > 절' 제목을 분리하고 같은 장끼리 목차 그룹으로 묶는다", () => {
@@ -47,72 +58,130 @@ describe("docReport 유틸", () => {
     expect(unitDisplayLabel(units[0], 0)).toBe("p.1 · 1Q26 실적 하이라이트");
   });
 
-  it("본문을 소제목 · 문단 · 표 참조 · 차트 텍스트 블록으로 파싱한다", () => {
+  it("마크다운 헤딩 · 목록 · 인용 · 표 · 구분선 · 인라인 서식을 파싱한다", () => {
     const raw = [
       "## 1. 영업 실적",
-      "매출액은 전년 동기 대비 3.2% 증가했습니다.",
-      "AI 데이터센터 가동률이 상승했습니다.",
+      "매출액은 **전년 동기 대비 3.2%** 증가했습니다.",
+      "- 무선 가입자 `5G` 비중 확대",
+      "- AI 데이터센터 가동률 상승",
       "",
-      "[원문 표 20260318000532:D320000] 연결 손익계산서",
-      "[원문 표 dart:20260318000532#t12] 부문별 매출 현황",
+      "| 구분 | 1Q25 | 1Q26 |",
+      "|---|---|---|",
+      "| 매출액 | 4,400 | 4,540 |",
+      "| 영업이익 | 490 | 520 |",
       "",
+      "> 연결 기준 잠정 집계치입니다.",
+      "---",
+      "※ 외부 감사 전 수치로 변경될 수 있습니다.",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "heading", level: 2, text: "1. 영업 실적" },
+      { type: "paragraph", text: "매출액은 **전년 동기 대비 3.2%** 증가했습니다." },
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          { marker: "•", text: "무선 가입자 `5G` 비중 확대" },
+          { marker: "•", text: "AI 데이터센터 가동률 상승" },
+        ],
+      },
+      {
+        type: "mdtable",
+        headers: ["구분", "1Q25", "1Q26"],
+        rows: [
+          ["매출액", "4,400", "4,540"],
+          ["영업이익", "490", "520"],
+        ],
+      },
+      { type: "callout", kind: "quote", label: "인용", text: "연결 기준 잠정 집계치입니다." },
+      { type: "hr" },
+      { type: "footnote", text: "※ 외부 감사 전 수치로 변경될 수 있습니다." },
+    ]);
+
+    expect(parseInline("매출은 **3.2%** (`5G`) *상승*")).toEqual([
+      { type: "text", text: "매출은 " },
+      { type: "bold", text: "3.2%" },
+      { type: "text", text: " (" },
+      { type: "code", text: "5G" },
+      { type: "text", text: ") " },
+      { type: "italic", text: "상승" },
+    ]);
+  });
+
+  it("적재기의 무구분선 파이프 표, VLM 판독 표·그림, 차트 텍스트, 한국어 소제목을 파싱한다", () => {
+    const raw = [
+      "■ 이사회 구성 현황",
+      "성명 | 직위 | 선임일",
+      "홍길동 | 대표이사 | 2024-03-26",
+      "김철수 | 사외이사 | 2025-03-25",
+      "[VLM 판독, 확인 필요] [원문 표 ir:0159023:2026Q1#vb1-1] 1Q26 실적 요약",
+      "[VLM 판독, 확인 필요] [그림 설명] 분기별 AI 매출 추이 막대 그래프",
       "[차트 안 글자] 2025 4.2조 / 2026E 4.5조",
     ].join("\n");
 
     const blocks = parseReportBlocks(raw);
     expect(blocks).toEqual([
-      { type: "heading", text: "1. 영업 실적" },
-      { type: "paragraph", text: "매출액은 전년 동기 대비 3.2% 증가했습니다.\nAI 데이터센터 가동률이 상승했습니다." },
-      { type: "table", tableId: "20260318000532:D320000", title: "연결 손익계산서", xbrl: true },
-      { type: "table", tableId: "dart:20260318000532#t12", title: "부문별 매출 현황", xbrl: false },
-      { type: "chart", text: "2025 4.2조 / 2026E 4.5조" },
+      { type: "heading", level: 2, text: "이사회 구성 현황" },
+      {
+        type: "mdtable",
+        headers: ["성명", "직위", "선임일"],
+        rows: [
+          ["홍길동", "대표이사", "2024-03-26"],
+          ["김철수", "사외이사", "2025-03-25"],
+        ],
+      },
+      { type: "table", tableId: "ir:0159023:2026Q1#vb1-1", title: "1Q26 실적 요약", xbrl: false, vlm: true },
+      { type: "callout", kind: "figure", label: "그림 설명 · VLM", text: "분기별 AI 매출 추이 막대 그래프" },
+      { type: "callout", kind: "chart", label: "차트 텍스트", text: "2025 4.2조 / 2026E 4.5조" },
     ]);
-    expect(isXbrlTableId("20260318000532:D320000")).toBe(true);
-    expect(isXbrlTableId("dart:20260318000532#t12")).toBe(false);
+    expect(isNumericCell("1,234.5")).toBe(true);
+    expect(isNumericCell("-3.2%")).toBe(true);
+    expect(isNumericCell("홍길동")).toBe(false);
   });
 
-  it("IR 형식의 원문 표 참조와 tableIds 메타데이터에서 표 ID가 빠지지 않는다", () => {
-    const raw = [
-      "1Q26 무선·AI 실적 요약",
-      "[원문 표 ir:0159023:2026Q1#t1] 연결 손익 요약",
-      "[원문 표 ir:0159023:2026Q1#t2]",
-      "- [표 ir:0159023:2026Q1#t3] 부문별 매출 구성",
-    ].join("\n");
-
-    const blocks = parseReportBlocks(raw);
-    expect(blocks).toEqual([
-      { type: "paragraph", text: "1Q26 무선·AI 실적 요약" },
-      { type: "table", tableId: "ir:0159023:2026Q1#t1", title: "연결 손익 요약", xbrl: false },
-      { type: "table", tableId: "ir:0159023:2026Q1#t2", title: "ir:0159023:2026Q1#t2", xbrl: false },
-      { type: "table", tableId: "ir:0159023:2026Q1#t3", title: "부문별 매출 구성", xbrl: false },
-    ]);
-
-    const extra = extraUnitTables(
-      ["ir:0159023:2026Q1#t1", "ir:0159023:2026Q1#t4", "20260318000532:D210000"],
-      blocks,
-    );
-    expect(extra).toEqual([
-      { tableId: "ir:0159023:2026Q1#t4", xbrl: false },
-      { tableId: "20260318000532:D210000", xbrl: true },
-    ]);
-  });
-
-  it("DART 적재기의 [공시 표 ID] 표식을 본문 위치의 표 블록으로 인식하고 tableIds 중복 버튼을 제거한다", () => {
+  it("DART 적재기의 [공시 표 ID]와 IR [원문 표 ID]를 인식하고 tableIds 중복을 제거한다", () => {
     const raw = [
       "당기 연결 손익 개요입니다.",
       "[공시 표 20260318000532:D320000] 연결 손익계산서",
+      "[원문 표 ir:0159023:2026Q1#t1] 부문별 매출",
       "영업이익이 전년 대비 개선되었습니다.",
     ].join("\n");
 
     const blocks = parseReportBlocks(raw);
     expect(blocks).toEqual([
       { type: "paragraph", text: "당기 연결 손익 개요입니다." },
-      { type: "table", tableId: "20260318000532:D320000", title: "연결 손익계산서", xbrl: true },
+      { type: "table", tableId: "20260318000532:D320000", title: "연결 손익계산서", xbrl: true, vlm: false },
+      { type: "table", tableId: "ir:0159023:2026Q1#t1", title: "부문별 매출", xbrl: false, vlm: false },
       { type: "paragraph", text: "영업이익이 전년 대비 개선되었습니다." },
     ]);
+    expect(isXbrlTableId("20260318000532:D320000")).toBe(true);
+    expect(isXbrlTableId("ir:0159023:2026Q1#t1")).toBe(false);
 
-    expect(extraUnitTables(["20260318000532:D320000", "dart:20260318000532#t8"], blocks)).toEqual([
+    expect(extraUnitTables(["20260318000532:D320000", "ir:0159023:2026Q1#t1", "dart:20260318000532#t8"], blocks)).toEqual([
       { tableId: "dart:20260318000532#t8", xbrl: false },
+    ]);
+  });
+
+  it("로마숫자 장 · 번호 절 · 짧은 독립 소제목 줄을 자동으로 제목 계층(level 1~3)으로 구분한다", () => {
+    const raw = [
+      "I. 회사의 개요",
+      "1. 사업의 개요",
+      "(1) 무선 통신 사업",
+      "당사는 5G 가입자 확대와 AI 데이터센터 투자에 집중하고 있습니다.",
+      "주요 실적 요약",
+      "[원문 표 ir:0159023:2026Q1#t1] 연결 손익",
+    ].join("\n");
+
+    const blocks = parseReportBlocks(raw);
+    expect(blocks).toEqual([
+      { type: "heading", level: 1, text: "I. 회사의 개요" },
+      { type: "heading", level: 2, text: "1. 사업의 개요" },
+      { type: "heading", level: 3, text: "(1) 무선 통신 사업" },
+      { type: "paragraph", text: "당사는 5G 가입자 확대와 AI 데이터센터 투자에 집중하고 있습니다." },
+      { type: "heading", level: 3, text: "주요 실적 요약" },
+      { type: "table", tableId: "ir:0159023:2026Q1#t1", title: "연결 손익", xbrl: false, vlm: false },
     ]);
   });
 
