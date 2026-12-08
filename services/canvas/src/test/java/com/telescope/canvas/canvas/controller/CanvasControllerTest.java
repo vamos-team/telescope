@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -53,7 +54,7 @@ class CanvasControllerTest {
 
     @Test
     void 이벤트_저장_성공은_lastSeq와_글_버전을_돌려준다() throws Exception {
-        when(eventService.apply(eq(1L), eq(7L), any(CanvasEventsRequest.class)))
+        when(eventService.apply(eq(1L), eq(7L), any(CanvasEventsRequest.class), eq("web")))
                 .thenReturn(new CanvasEventsResponse(42, "L2_workspace", Map.of()));
 
         loggedIn().perform(post("/api/v1/canvases/1/events").contentType(MediaType.APPLICATION_JSON)
@@ -67,7 +68,7 @@ class CanvasControllerTest {
     @Test
     void 글_충돌은_409_K003과_현재_글을_data에_담는다() throws Exception {
         UUID card = UUID.randomUUID();
-        when(eventService.apply(eq(1L), eq(7L), any(CanvasEventsRequest.class)))
+        when(eventService.apply(eq(1L), eq(7L), any(CanvasEventsRequest.class), eq("web")))
                 .thenThrow(new BusinessException(ErrorCode.CANVAS_TEXT_CONFLICT, "다른 사람이 먼저 글을 고쳤습니다.",
                         new TextConflict(card, "memo", "먼저 고친 글", 3)));
 
@@ -78,6 +79,41 @@ class CanvasControllerTest {
                 .andExpect(jsonPath("$.data.targetId").value(card.toString()))
                 .andExpect(jsonPath("$.data.text").value("먼저 고친 글"))
                 .andExpect(jsonPath("$.data.version").value(3));
+    }
+
+    @Test
+    void 이벤트를_보낸_곳은_헤더로_정하고_없으면_User_Agent로_stela를_알아본다() throws Exception {
+        String body = "{\"requestId\":\"" + UUID.randomUUID() + "\",\"events\":[{\"type\":\"move_card\"}]}";
+        when(eventService.apply(eq(1L), eq(7L), any(CanvasEventsRequest.class), any()))
+                .thenReturn(new CanvasEventsResponse(42, null, Map.of()));
+
+        loggedIn().perform(post("/api/v1/canvases/1/events").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header("X-Client-Source", "STELA")).andExpect(status().isOk());
+        loggedIn().perform(post("/api/v1/canvases/1/events").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header("User-Agent", "stela/0.3.1")).andExpect(status().isOk());
+        loggedIn().perform(post("/api/v1/canvases/1/events").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header("X-Client-Source", "bot").header("User-Agent", "stela/0.3.1")).andExpect(status().isOk());
+        loggedIn().perform(post("/api/v1/canvases/1/events").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header("User-Agent", "Mozilla/5.0")).andExpect(status().isOk());
+
+        Mockito.verify(eventService, Mockito.times(2)).apply(eq(1L), eq(7L), any(CanvasEventsRequest.class), eq("stela"));
+        // 모르는 헤더 값은 User-Agent보다 앞서 web으로 본다(헤더가 있으면 헤더를 따른다), 브라우저도 web
+        Mockito.verify(eventService, Mockito.times(2)).apply(eq(1L), eq(7L), any(CanvasEventsRequest.class), eq("web"));
+    }
+
+    @Test
+    void 공유_변경도_같은_규칙으로_보낸_곳을_정한다() throws Exception {
+        String body = "{\"members\":[{\"userId\":2,\"role\":\"view\"}]}";
+
+        loggedIn().perform(put("/api/v1/canvases/1/shares")
+                .contentType(MediaType.APPLICATION_JSON).content(body).header("User-Agent", "stela/0.3.1"))
+                .andExpect(status().isOk());
+        loggedIn().perform(put("/api/v1/canvases/1/shares")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+
+        Mockito.verify(canvasService).replaceShares(eq(1L), eq(7L), any(), eq("stela"));
+        Mockito.verify(canvasService).replaceShares(eq(1L), eq(7L), any(), eq("web"));
     }
 
     @Test

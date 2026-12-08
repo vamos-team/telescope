@@ -458,6 +458,55 @@ class CanvasEventServiceTest {
         assertThat(events()).hasSize(before);
     }
 
+    // ---- 보낸 곳(#561) ----
+
+    @Test
+    void stela가_보낸_묶음은_이벤트_요청_기록_활동_로그_중계에_stela로_남는다() {
+        UUID card = UUID.randomUUID();
+        CanvasEventsRequest request = batch(event("add_memo", "cardId", card, "text", "에이전트가 남김"));
+
+        eventService.apply(canvasId, editor, request, RequestSource.STELA);
+
+        assertThat(events()).last().extracting(CanvasEvent::getSource).isEqualTo("stela");
+        assertThat(jdbc.queryForObject("select source from canvas_request where canvas_id = ? and request_id = ?",
+                String.class, canvasId, request.requestId())).isEqualTo("stela");
+        assertThat(canvasService.activities(canvasId, owner)).first()
+                .satisfies(a -> assertThat(a.source()).isEqualTo("stela"));
+        assertThat(published.stream(CanvasEventsCommitted.class)).last()
+                .satisfies(c -> assertThat(c.source()).isEqualTo("stela"));
+
+        // 같은 requestId를 다른 곳에서 다시 보내도 처음 기록을 쓰고 새로 저장하지 않는다
+        int before = events().size();
+        eventService.apply(canvasId, editor, request, RequestSource.WEB);
+        assertThat(events()).hasSize(before);
+        assertThat(events()).last().extracting(CanvasEvent::getSource).isEqualTo("stela");
+    }
+
+    @Test
+    void 출처를_주지_않은_기존_호출은_web이다() {
+        addTable(owner);
+        canvasService.replaceShares(canvasId, owner, List.of(new ShareMember(editor, CanvasRole.VIEW)));
+
+        assertThat(events()).extracting(CanvasEvent::getSource).containsOnly("web");
+        assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.source()).containsOnly("web");
+    }
+
+    @Test
+    void stela가_바꾼_공유는_set_share_이벤트_활동_로그_중계에_stela로_남는다() {
+        canvasService.replaceShares(canvasId, owner, List.of(new ShareMember(editor, CanvasRole.VIEW)), RequestSource.STELA);
+
+        assertThat(events()).last().satisfies(e -> {
+            assertThat(e.getType()).isEqualTo("set_share");
+            assertThat(e.getSource()).isEqualTo("stela");
+        });
+        assertThat(canvasService.activities(canvasId, owner)).first().satisfies(a -> {
+            assertThat(a.text()).isEqualTo("공유 권한을 바꿈");
+            assertThat(a.source()).isEqualTo("stela");
+        });
+        assertThat(published.stream(CanvasEventsCommitted.class)).last()
+                .satisfies(c -> assertThat(c.source()).isEqualTo("stela"));
+    }
+
     private UUID addTable(Long who) {
         UUID id = UUID.randomUUID();
         eventService.apply(canvasId, who, batch(event("add_card", "cardId", id,
