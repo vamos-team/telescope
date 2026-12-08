@@ -105,7 +105,8 @@ services/frontend/src/
 
 ### 2.3 스페이싱 · 반경 · 그림자 · z-index · 모션
 
-- **스페이싱(4px 기반)**: `--p-space-1`(4px), `--p-space-1-5`(6px), `--p-space-2`(8px), `--p-space-2-5`(10px), `--p-space-3`(12px), `--p-space-4`(16px), `--p-space-5`(20px), `--p-space-6`(24px), `--p-space-8`(32px).
+- **스페이싱(4px 기반)**: `--space-1`(4px), `--space-1-5`(6px), `--space-2`(8px), `--space-2-5`(10px), `--space-3`(12px), `--space-4`(16px), `--space-5`(20px), `--space-6`(24px), `--space-8`(32px). 각각 같은 이름의 `--p-space-*`를 가리키는 시맨틱 토큰이다.
+- **굵기 · 행간**: `--weight-regular`(400) · `--weight-medium`(500) · `--weight-semibold`(600) · `--weight-bold`(700), `--leading-tight`(1.3) · `--leading-snug`(1.45) · `--leading-normal`(1.55) · `--leading-relaxed`(1.72). 도메인 CSS는 `--p-weight-*` · `--p-leading-*` 대신 이 토큰을 쓴다.
 - **반경(Radius 6단계)**: `--radius-xs`(4px), `--radius-sm`(6px), `--radius-md`(8px, `--r-sm`), `--radius-lg`(10px, `--r-md`), `--radius-xl`(14px, `--r-lg`), `--radius-2xl`(20px), `--radius-full`(999px).
 - **그림자(Elevation 4단계)**:
   - `--shadow-xs`: 세그먼트 활성 탭 등 미세 부상

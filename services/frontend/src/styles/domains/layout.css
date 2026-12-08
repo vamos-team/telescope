@@ -9,16 +9,16 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--p-space-2);
-  padding: 0 var(--p-space-5);
+  gap: var(--space-2);
+  padding: 0 var(--space-5);
   background: var(--surface-page);
   border-bottom: 1px solid var(--border-default);
 }
 
 .bar h1 {
-  margin: 0 var(--p-space-1) 0 0;
+  margin: 0 var(--space-1) 0 0;
   font-size: var(--text-lg);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   color: var(--text-strong);
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -33,19 +33,19 @@
 .bar h1 button.home,
 .bar .logo .home {
   height: auto;
-  padding: 0 var(--p-space-1);
+  padding: 0 var(--space-1);
   background: none;
 }
 
 .bar button {
   display: inline-flex;
   align-items: center;
-  gap: var(--p-space-2);
+  gap: var(--space-2);
   height: var(--btn-h-md);
-  padding: 0 var(--p-space-3);
+  padding: 0 var(--space-3);
   border-radius: var(--btn-radius-md);
   font-size: var(--text-base);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   background: var(--brand-primary-weak);
   color: var(--brand-primary-text);
   transition: background var(--dur-fast) var(--ease-standard);
@@ -116,10 +116,10 @@
 .bar input.ctitle {
   width: 260px;
   height: var(--input-h-sm);
-  padding: 0 var(--p-space-2);
+  padding: 0 var(--space-2);
   border: 1px solid var(--brand-primary-text);
   border-radius: var(--radius-md);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   background: var(--surface-elevated);
 }
 
@@ -127,12 +127,12 @@
   height: 26px;
   display: inline-flex;
   align-items: center;
-  padding: 0 var(--p-space-2-5);
+  padding: 0 var(--space-2-5);
   border-radius: var(--radius-full);
   background: var(--surface-canvas);
   color: var(--text-secondary);
   font-size: var(--text-xs);
-  font-weight: var(--p-weight-medium);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
@@ -140,7 +140,7 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: var(--p-space-1-5);
+  gap: var(--space-1-5);
   flex: none;
   min-width: 0;
   overflow-x: auto;
@@ -189,12 +189,12 @@
   align-items: center;
   justify-content: center;
   height: 30px;
-  padding: 0 var(--p-space-3);
-  gap: var(--p-space-1-5);
+  padding: 0 var(--space-3);
+  gap: var(--space-1-5);
   border-radius: var(--radius-md);
   background: none;
   color: var(--text-secondary);
-  font-weight: var(--p-weight-medium);
+  font-weight: var(--weight-medium);
   font-size: var(--text-sm);
 }
 
@@ -206,7 +206,7 @@
 .bar .vsw button[aria-selected="true"] {
   background: var(--surface-elevated);
   color: var(--text-strong);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   box-shadow: var(--shadow-xs);
 }
 
@@ -230,8 +230,8 @@
 
 .bar .anbtn {
   height: var(--btn-h-md);
-  padding: 0 var(--p-space-3) 0 var(--p-space-3);
-  gap: var(--p-space-1-5);
+  padding: 0 var(--space-3) 0 var(--space-3);
+  gap: var(--space-1-5);
 }
 
 .bar .anbtn svg {
@@ -251,17 +251,17 @@
 
 .bar .seg button {
   height: 30px;
-  padding: 0 var(--p-space-3);
+  padding: 0 var(--space-3);
   border-radius: var(--radius-md);
   background: none;
   color: var(--text-secondary);
-  font-weight: var(--p-weight-medium);
+  font-weight: var(--weight-medium);
 }
 
 .bar .seg button[aria-pressed="true"] {
   background: var(--surface-elevated);
   color: var(--text-strong);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   box-shadow: var(--shadow-xs);
 }
 
@@ -282,7 +282,7 @@
 /* --- Floating Sidebar Toggle Buttons & Panel Close --- */
 .float {
   position: absolute;
-  top: var(--p-space-3);
+  top: var(--space-3);
   z-index: var(--z-canvas-ui);
   width: var(--btn-h-md);
   height: var(--btn-h-md);
@@ -309,11 +309,11 @@
 }
 
 .float.fl {
-  left: var(--p-space-3);
+  left: var(--space-3);
 }
 
 .float.fr {
-  right: var(--p-space-3);
+  right: var(--space-3);
 }
 
 .pclose {
@@ -402,8 +402,8 @@ body.resizing iframe {
   margin-top: auto;
   display: flex;
   align-items: center;
-  gap: var(--p-space-2);
-  padding: var(--p-space-3) var(--p-space-3);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3);
   border-top: 1px solid var(--border-default);
 }
 
@@ -411,7 +411,7 @@ body.resizing iframe {
   display: grid;
   flex: 1;
   min-width: 0;
-  line-height: var(--p-leading-tight);
+  line-height: var(--leading-tight);
 }
 
 .who b {
@@ -435,7 +435,7 @@ body.resizing iframe {
   flex: none;
   font-size: var(--text-xs);
   color: var(--text-caption);
-  padding: var(--p-space-1) var(--p-space-1-5);
+  padding: var(--space-1) var(--space-1-5);
   border-radius: var(--radius-sm);
 }
 
@@ -446,8 +446,8 @@ body.resizing iframe {
 .lphead {
   display: flex;
   align-items: center;
-  gap: var(--p-space-1-5);
-  margin: var(--p-space-3) var(--p-space-2-5) var(--p-space-1) var(--p-space-3);
+  gap: var(--space-1-5);
+  margin: var(--space-3) var(--space-2-5) var(--space-1) var(--space-3);
   flex: none;
 }
 
@@ -464,28 +464,28 @@ body.resizing iframe {
 
 .lptabs button {
   font-size: var(--text-xs);
-  padding: 0 var(--p-space-1-5);
+  padding: 0 var(--space-1-5);
 }
 
 .lp .layers {
   flex: 1;
   overflow: auto;
-  padding: var(--p-space-1) 0 var(--p-space-3);
+  padding: var(--space-1) 0 var(--space-3);
 }
 
 .lp .lg h3 {
-  margin: var(--p-space-1-5) var(--p-space-2) 2px;
+  margin: var(--space-1-5) var(--space-2) 2px;
   font-size: var(--text-xs);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   color: var(--text-caption);
 }
 
 .lp .gt {
   display: flex;
   align-items: center;
-  gap: var(--p-space-1);
+  gap: var(--space-1);
   width: 100%;
-  padding: var(--p-space-1) var(--p-space-1-5);
+  padding: var(--space-1) var(--space-1-5);
   border-radius: var(--radius-sm);
   font: inherit;
   color: inherit;
@@ -497,7 +497,7 @@ body.resizing iframe {
 }
 
 .lp .gt small {
-  font-weight: var(--p-weight-medium);
+  font-weight: var(--weight-medium);
 }
 
 .lp .gt svg {
@@ -518,10 +518,10 @@ body.resizing iframe {
 .lp .ly {
   display: flex;
   align-items: center;
-  gap: var(--p-space-1-5);
-  width: calc(100% - var(--p-space-3));
-  margin: 0 var(--p-space-1-5);
-  padding: 5px var(--p-space-2);
+  gap: var(--space-1-5);
+  width: calc(100% - var(--space-3));
+  margin: 0 var(--space-1-5);
+  padding: 5px var(--space-2);
   border-radius: var(--radius-md);
   text-align: left;
 }
@@ -538,12 +538,12 @@ body.resizing iframe {
   flex: 1;
   min-width: 0;
   display: grid;
-  line-height: var(--p-leading-tight);
+  line-height: var(--leading-tight);
 }
 
 .lp .ly b {
   font-size: var(--text-sm);
-  font-weight: var(--p-weight-medium);
+  font-weight: var(--weight-medium);
   color: var(--text-strong);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -580,14 +580,14 @@ body.resizing iframe {
 .lp .plist {
   flex: 1;
   overflow: auto;
-  padding: var(--p-space-1-5) var(--p-space-1-5) var(--p-space-3);
+  padding: var(--space-1-5) var(--space-1-5) var(--space-3);
   display: grid;
   align-content: start;
   gap: 2px;
 }
 
 .lp .plist .none {
-  padding: var(--p-space-2);
+  padding: var(--space-2);
   font-size: var(--text-sm);
   color: var(--text-caption);
 }
@@ -595,10 +595,10 @@ body.resizing iframe {
 .lp .mi {
   display: flex;
   align-items: flex-start;
-  gap: var(--p-space-2-5);
+  gap: var(--space-2-5);
   width: 100%;
   text-align: left;
-  padding: 9px var(--p-space-2-5);
+  padding: 9px var(--space-2-5);
   border-radius: var(--radius-md);
   background: none;
   border: 0;
@@ -617,7 +617,7 @@ body.resizing iframe {
   min-width: 0;
   display: grid;
   gap: 2px;
-  line-height: var(--p-leading-snug);
+  line-height: var(--leading-snug);
 }
 
 .lp .mi .mt b {

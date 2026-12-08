@@ -138,9 +138,9 @@
 
 .docrep-cutoff {
   display: grid;
-  gap: var(--p-space-1);
+  gap: var(--space-1);
   margin: 14px 0 0;
-  padding: var(--p-space-2) var(--p-space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--status-warning-weak);
   color: var(--text-secondary);

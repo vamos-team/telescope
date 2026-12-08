@@ -72,10 +72,10 @@ onUnmounted(() => {
   background: var(--surface-scrim);
 }
 .crit {
-  width: min(380px, calc(100vw - var(--p-space-8)));
+  width: min(380px, calc(100vw - var(--space-8)));
   display: grid;
-  gap: var(--p-space-2);
-  padding: var(--p-space-4);
+  gap: var(--space-2);
+  padding: var(--space-4);
   background: var(--modal-bg);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
@@ -87,15 +87,15 @@ onUnmounted(() => {
 .crit h2 {
   margin: 0;
   font-size: var(--text-md);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   color: var(--text-strong);
   display: flex;
   align-items: center;
-  gap: var(--p-space-1-5);
+  gap: var(--space-1-5);
 }
 .crit h2 small {
   font-size: var(--text-2xs);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   color: var(--brand-primary-text);
   background: var(--brand-primary-weak);
   padding: 1px 7px;
@@ -111,12 +111,12 @@ onUnmounted(() => {
   box-sizing: border-box;
   resize: vertical;
   min-height: 88px;
-  padding: var(--p-space-2-5) var(--p-space-3);
+  padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   font: inherit;
   font-size: var(--text-sm);
-  line-height: var(--p-leading-normal);
+  line-height: var(--leading-normal);
   color: var(--text-primary);
   background: var(--surface-page);
 }
@@ -131,7 +131,7 @@ onUnmounted(() => {
 .cnote {
   display: flex;
   justify-content: space-between;
-  gap: var(--p-space-2);
+  gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--text-caption);
   font-variant-numeric: tabular-nums;
@@ -139,21 +139,21 @@ onUnmounted(() => {
 .crit .ai-notice {
   margin: 2px 0 0;
   font-size: var(--text-xs);
-  line-height: var(--p-leading-normal);
+  line-height: var(--leading-normal);
   color: var(--text-caption);
 }
 .crit footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--p-space-1-5);
-  margin-top: var(--p-space-1);
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
 }
 .crit footer button {
   height: var(--btn-h-md);
   padding: 0 14px;
   border-radius: var(--btn-radius-md);
   font-size: var(--text-sm);
-  font-weight: var(--p-weight-bold);
+  font-weight: var(--weight-bold);
   color: var(--text-secondary);
   background: var(--btn-bg-subtle);
 }

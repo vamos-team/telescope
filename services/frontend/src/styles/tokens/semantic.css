@@ -21,6 +21,27 @@
   --text-2xl: var(--p-text-2xl);
   --text-display: var(--p-text-display);
 
+  --weight-regular: var(--p-weight-regular);
+  --weight-medium: var(--p-weight-medium);
+  --weight-semibold: var(--p-weight-semibold);
+  --weight-bold: var(--p-weight-bold);
+
+  --leading-tight: var(--p-leading-tight);
+  --leading-snug: var(--p-leading-snug);
+  --leading-normal: var(--p-leading-normal);
+  --leading-relaxed: var(--p-leading-relaxed);
+
+  /* --- Spacing --- */
+  --space-1: var(--p-space-1);
+  --space-1-5: var(--p-space-1-5);
+  --space-2: var(--p-space-2);
+  --space-2-5: var(--p-space-2-5);
+  --space-3: var(--p-space-3);
+  --space-4: var(--p-space-4);
+  --space-5: var(--p-space-5);
+  --space-6: var(--p-space-6);
+  --space-8: var(--p-space-8);
+
   --layout-header-h: 60px;
   --layout-sidebar-w: 264px;
   --layout-dock-offset: 26px;

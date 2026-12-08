@@ -42,7 +42,7 @@
   --modal-radius: var(--radius-2xl);
   --modal-radius-sm: var(--radius-xl);
   --modal-shadow: var(--shadow-lg);
-  --modal-padding: var(--p-space-6);
+  --modal-padding: var(--space-6);
   --modal-close-size: 32px;
 
   /* --- Canvas Card --- */
