@@ -159,8 +159,8 @@ public class CanvasEventService {
             case "add_dash" -> addCard(b, f, CardKind.DASH, props("panel", f.string("panel")));
             case "create_compare" -> addCompare(b, f);
             case "add_memo" -> addMemo(b, f);
-            case "add_summary" -> addCard(b, f, CardKind.SUMMARY, summaryProps(f));
-            case "update_summary" -> updateSummary(b, f);
+            case "add_summary" -> addCard(b, f, CardKind.SUMMARY, summaryProps(f, raw));
+            case "update_summary" -> updateSummary(b, f, raw);
             case "add_rows" -> updateTable(b, f, p -> p.put("rows", union(p.get("rows"), f.integers("rows"))));
             case "remove_row" -> updateTable(b, f, p -> p.put("rows", without(p.get("rows"), f.integer("r"))));
             case "select_period" -> updateTable(b, f, p -> p.put("vcol", f.integer("c")));
@@ -240,10 +240,12 @@ public class CanvasEventService {
      * AI 정리 카드의 필드(#630): research 정리 실행 번호({@code summaryRunId})와 첫 주장({@code text}). 실행이 이 캔버스 것인지는
      * 확인하지 않는다(research가 결과를 그 실행의 캔버스 권한으로만 보여 준다. 카드 구성 실행 번호와 같다).
      */
-    private static Map<String, Object> summaryProps(EventFields f) {
+    private static Map<String, Object> summaryProps(EventFields f, Map<String, Object> raw) {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("summaryRunId", f.positiveId("summaryRunId"));
         p.put("text", summaryText(f));
+        // 이벤트 기록·실시간 메시지에도 저장한 글을 실어, 다른 화면과 새로 고친 화면이 같은 글을 보게 한다
+        raw.put("text", p.get("text"));
         return p;
     }
 
@@ -266,7 +268,7 @@ public class CanvasEventService {
      * 다시 생성(#630): 정리 카드가 새 실행을 가리키게 {@code summaryRunId}·{@code text}를 바꾼다. 위치·만든 곳·카드 메모는 그대로다.
      * 사용자가 글을 고치는 이벤트가 아니다(정리 글은 AI가 쓴 글이고 고치지 않는다). 지운 카드면 무시한다.
      */
-    private boolean updateSummary(Batch b, EventFields f) {
+    private boolean updateSummary(Batch b, EventFields f, Map<String, Object> raw) {
         Optional<CanvasCard> found = card(b, f.uuid("cardId"));
         if (found.isEmpty()) {
             return false;
@@ -276,7 +278,7 @@ public class CanvasEventService {
             throw f.invalid("cardId", "AI 정리 카드가 아닙니다");
         }
         Map<String, Object> props = CanvasJson.readMap(card.getProps());
-        props.putAll(summaryProps(f));
+        props.putAll(summaryProps(f, raw));
         card.replaceProps(CanvasJson.write(props));
         return true;
     }

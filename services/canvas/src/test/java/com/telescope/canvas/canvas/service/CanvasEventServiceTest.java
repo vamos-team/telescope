@@ -646,6 +646,11 @@ class CanvasEventServiceTest {
         eventService.apply(canvasId, owner, batch(event("add_summary", "cardId", summary, "summaryRunId", 31,
                 "text", "가".repeat(CanvasEventService.SUMMARY_TEXT_MAX) + "넘친 글")));
         assertThat(cardView(owner, summary).get("text")).isEqualTo("가".repeat(CanvasEventService.SUMMARY_TEXT_MAX));
+        // 이벤트 기록과 다른 화면에 보내는 메시지에도 자른 글이 간다
+        assertThat(events()).last().satisfies(e -> assertThat(e.getPayload()).doesNotContain("넘친 글"));
+        assertThat(published.stream(CanvasEventsCommitted.class)).last().satisfies(c ->
+                assertThat(c.events()).first().satisfies(e -> assertThat(e).containsEntry("text",
+                        "가".repeat(CanvasEventService.SUMMARY_TEXT_MAX))));
 
         for (Map<String, Object> bad : List.of(
                 event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 31, "text", "   "),
