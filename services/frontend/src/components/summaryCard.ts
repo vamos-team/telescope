@@ -132,19 +132,6 @@ export function evidenceLinkChanges(run: Pick<SummaryRun, "evidenceCards" | "evi
   return [...before].filter((k) => !after.has(k)).length + [...after].filter((k) => !before.has(k)).length;
 }
 
-/**
- * 지금 근거 상태의 지문(근거 범위 카드의 내용과 그 사이 연결). '근거 바뀜' 알림을 닫은 뒤 근거가 다시 바뀌었는지 가리는 데 쓴다.
- * 좌표 이동처럼 내용이 아닌 변화로는 달라지지 않는다.
- */
-export function evidenceState(cards: Card[], links: Link[], sourceIds: string[]): string {
-  const scope = evidenceScope(sourceIds, cards);
-  const byId = new Map(cards.map((c) => [c.id, c]));
-  return JSON.stringify([
-    scope.flatMap((id) => { const c = byId.get(id); return c ? [evidenceOf(c)] : []; }),
-    links.filter((l) => scope.includes(l.source) && scope.includes(l.target)).map((l) => [l.source, l.target, l.memo ?? ""]),
-  ]);
-}
-
 /** 글 조각(굵게 · 기울임 · 코드 표시 포함). */
 export interface SummaryPart { text: string; style?: "bold" | "italic" | "code" }
 /**

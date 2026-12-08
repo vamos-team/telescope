@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 태그 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, chartsByClaim, citedSegments, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, evidenceState, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, chartsByClaim, citedSegments, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -284,44 +284,22 @@ describe("AI 태그 토큰과 표시", () => {
     }
   });
 
-  it("근거 바뀜 알림: 옅은 보라 띠 위의 강조 글자 · 아이콘 대비가 밝은 · 어두운 화면 모두 4.5 이상", () => {
+  it("다시 생성은 카드 맨 아래 회색 아이콘 하나다: 근거가 바뀌었을 때만 켜지고 보라색을 쓰지 않는다", () => {
+    expect(nodeSource).not.toMatch(/sm-stale|act-btn|>다시 생성</);
+    expect(canvasCss).not.toMatch(/\.sm-stale/);
+    expect(nodeSource).toMatch(/class="sm-regen nodrag" :class="\{ on: !!staleText \}" :aria-disabled="staleText \? undefined : 'true'"/);
+    expect(nodeSource).toMatch(/:title="regenTip" :aria-label="regenTip" @click="regenerate"/);
+    expect(nodeSource).toContain('`근거가 바뀌었어요 · 다시 생성 (${staleText.value})` : "근거가 바뀌면 다시 생성할 수 있어요"');
+    // 꺼져 있을 때는 눌러도 다시 생성 흐름을 타지 않는다
+    expect(nodeSource).toContain("function regenerate() { if (staleText.value && card.value) props.data.onSummary?.(card.value.id); }");
+    const rules = canvasCss.slice(canvasCss.indexOf(".card.summary .sm-regen {"), canvasCss.indexOf("/* --- Card Kind 5: Memo Card"));
+    expect(rules).not.toMatch(/card-accent-ai|brand-primary|:\s*#[0-9a-fA-F]{3,6}\b/);
+    expect(rules).toMatch(/\.sm-regen\.on:hover \{[^}]*color: var\(--text-strong\);/s);
+    // 근거 글의 포커스 외곽선(AI 보라 선)은 카드 바탕과 3:1 이상
     const [lightText, darkText] = [...semanticCss.matchAll(/--card-accent-ai-text:\s*var\((--p-[a-z0-9-]+)\)/g)].map((m) => hex(m[1]));
     const darkCard = [...css("domains/workspace.css").matchAll(/--wts-sidebar-surface:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1])[0];
-    const mix = (a: string, b: string, t: number) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * t + parseInt(b.slice(i, i + 2), 16) * (1 - t)).toString(16).padStart(2, "0")).join("");
-    for (const [text, head, card] of [[lightText, light, hex("--p-white")], [darkText, dark, darkCard]]) {
-      expect(contrast(text, mix(head, card, 0.08))).toBeGreaterThanOrEqual(4.5);   // 띠 위 강조 낱말
-      expect(contrast(text, mix(head, card, 0.18))).toBeGreaterThanOrEqual(4.5);   // 아이콘 타일 위 아이콘
-    }
-    const block = canvasCss.slice(canvasCss.indexOf(".card.summary .sm-stale {"), canvasCss.indexOf(".card.summary .docrep-doc {"));
-    expect(block).toMatch(/flex-wrap: wrap;/);                          // 좁으면 문구가 줄바꿈되고 버튼이 내려간다
-    expect(block).toMatch(/background: color-mix\(in srgb, var\(--card-accent-ai\) 8%, var\(--card-bg\)\)/);
-    expect(block).not.toMatch(/border-left|:\s*#[0-9a-fA-F]{3,6}\b|status-warning/);
-  });
-
-  it("근거 바뀜 알림은 이름과 닫기 버튼을 갖고, 다시 생성은 기존 흐름을 탄다", () => {
-    expect(nodeSource).toContain('<div v-if="showStale" class="sm-stale" role="status" aria-label="근거 바뀜 알림">');
-    expect(nodeSource).toContain('<p><b>근거 바뀜</b>');
-    expect(nodeSource).toMatch(/class="sm-stale-go" @click="data\.onSummary\?\.\(card\.id\)">다시 생성<\/button>/);
-    expect(nodeSource).toMatch(/class="sm-stale-x" aria-label="근거 바뀜 알림 닫기"[^>]*@click="dismissed = staleKey"/);
-    expect(nodeSource).toContain("const showStale = computed(() => !!staleText.value && dismissed.value !== staleKey.value);");
-  });
-
-  it("닫은 알림은 근거가 다시 바뀌면 다시 보인다: 근거 상태 지문은 내용이 바뀔 때만 달라진다", () => {
-    const cards: Card[] = [table("a"), doc("b"), summary("s")];
-    const links = [link("1", "a", "s"), link("2", "b", "s")];
-    const before = evidenceState(cards, links, ["a", "b"]);
-    expect(evidenceState([table("a", { x: 500, y: 9, vcol: 1 }), doc("b"), summary("s")], links, ["a", "b"])).toBe(before);  // 옮기기만 함
-    expect(evidenceState([table("a", { rows: [1] }), doc("b"), summary("s")], links, ["a", "b"])).not.toBe(before);          // 내용 바뀜
-    expect(evidenceState(cards, [...links, link("3", "a", "b", "대조")], ["a", "b"])).not.toBe(before);                      // 근거 사이 연결
-    expect(evidenceState(cards, [links[0]], ["a"])).not.toBe(before);                                                        // 근거 선 끊김
-  });
-
-  it("카드 안 차트는 상자(바탕 · 테두리 · 안쪽 여백) 없이 본문 바탕 위에 바로 놓는다", () => {
-    const rule = /\.card\.summary \.sm-chart \{([^}]*)\}/.exec(canvasCss)![1];
-    expect(rule).toMatch(/padding: 0;/);
-    expect(rule).not.toMatch(/background|border/);
-    // 다른 곳의 차트 모양(대시보드 카드 .dpanel · svg.dchart)은 건드리지 않는다
-    expect(canvasCss).not.toMatch(/\.sm-chart[^{]*\{[^}]*(stroke|fill)/);
+    expect(contrast(lightText, hex("--p-white"))).toBeGreaterThanOrEqual(3);
+    expect(contrast(darkText, darkCard)).toBeGreaterThanOrEqual(3);
   });
 
   it("근거는 칩으로 달지 않고, 근거 구간에 올리면 연보라로 칠하며 키보드와 낭독기 이름을 갖는다", () => {
