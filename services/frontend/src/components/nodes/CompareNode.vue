@@ -123,7 +123,7 @@ function toggleViz() {
 </script>
 
 <template>
-  <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
+  <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-if="card" class="card cmp" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="co">비교</span>
