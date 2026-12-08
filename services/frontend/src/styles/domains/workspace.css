@@ -373,16 +373,16 @@
   pointer-events: auto;
 }
 
-/* 바닥 그라데이션: 스텔라 · 입력창 · 안내 문구가 놓인 층과 그 위 80px까지, 캔버스 바탕과 같은 회색이
- * 아래 가운데에서 방사형으로 퍼지며 투명해진다(블러 없음). 클릭은 통과시킨다 */
+/* 바닥 그라데이션(#628): 고정된 입력창 · 그 뒤에서 빼꼼 나온 stella · 말풍선이 한 덩어리로 보이게, 캔버스 바탕과 같은 색이
+ * 입력창 아래 가운데에서 타원으로 퍼지며 투명해진다(블러 없음). 입력창 폭(620)을 조금 넘는 가로 반지름과,
+ * 말풍선 위 여유(56px)까지의 세로 반지름을 쓴다. 클릭은 통과시킨다 */
 .prompt-scrim {
   position: absolute;
-  inset: -80px 0 0 0;
+  inset: -56px 0 0 0;
   pointer-events: none;
-  /* 입력창 · 스텔라가 놓인 아래 가운데를 중심으로 퍼지는 타원. 가로 반지름 37.5%(화면 폭의 3/4을 덮음), 세로는 층 높이만큼. 크기에 min()을 쓰면 브라우저가 배경 전체를 버린다 */
-  background: radial-gradient(ellipse 37.5% 100% at 50% 100%,
-    var(--surface-canvas) 0%, var(--surface-canvas) 55%,
-    color-mix(in srgb, var(--surface-canvas) 70%, transparent) 75%,
+  background: radial-gradient(ellipse 480px 100% at 50% 100%,
+    var(--surface-canvas) 0%, var(--surface-canvas) 62%,
+    color-mix(in srgb, var(--surface-canvas) 70%, transparent) 80%,
     transparent 100%);
 }
 
