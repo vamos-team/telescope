@@ -47,7 +47,7 @@ public class SummaryRun extends BaseTimeEntity {
     /** 실행에 쓴 재무 데이터 판. 판이 없었으면 비어 있다. */
     private Long dataVersionId;
 
-    /** 이 실행에 허용한 문서 버전 번호 JSON 목록. */
+    /** 이 실행에 허용한 문서 JSON({@code documentId}, {@code documentVersionId}, {@code publishedDate} 목록). */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false)
     private String allowedDocuments;

@@ -633,7 +633,7 @@ erDiagram
 | `canvasSnapshot` | json | 실행할 때의 캔버스 상태(`quarter` · `cards` · `links`). cite 재확인 범위와 응답의 근거 카드 스냅샷(`evidenceCards` · `evidenceLinks`)을 여기서 만든다 |
 | `asOfDate` | date | 기준 시점. 필수. 캔버스 분기 말일 |
 | `dataVersionId` | bigint FK | 시작할 때의 활성 판. 없으면 비어 있다 |
-| `allowedDocuments` | json | 허용 문서 버전 번호 목록. 0개 허용 |
+| `allowedDocuments` | json | 허용 문서 `{ documentId, documentVersionId, publishedDate }` 목록(카드 구성과 같은 모양). 0개 허용 |
 | `selectedCardIds` | json | 사용자가 고른 근거 카드 ID(고른 순서) |
 | `jobId` | bigint FK | 정리 작업(`Job`, `SUMMARY`). 1 : 1 |
 | `requestedBy` | bigint | 요청한 사용자(auth 서비스 소관이라 FK 없음) |

@@ -8,7 +8,8 @@ CREATE TABLE summary_run (
     canvas_snapshot     JSONB        NOT NULL,
     as_of_date          DATE         NOT NULL,
     data_version_id     BIGINT       NULL,
-    -- 이 실행에 허용한 문서 버전 번호 목록. 문서 cite 재확인에 쓴다
+    -- 이 실행에 허용한 문서({documentId, documentVersionId, publishedDate} 목록, 카드 구성 V27과 같은 모양).
+    -- 문서 cite 재확인(고른 문서 카드의 docId와 잇기)에 쓴다
     allowed_documents   JSONB        NOT NULL,
     -- 사용자가 고른 근거 카드 ID 목록(고른 순서)
     selected_card_ids   JSONB        NOT NULL,

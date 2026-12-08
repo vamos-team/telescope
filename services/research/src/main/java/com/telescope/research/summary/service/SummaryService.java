@@ -181,11 +181,15 @@ public class SummaryService {
         return json;
     }
 
-    /** 저장 때 문서 cite를 고른 문서 카드({@code docId} = 문서 번호)와 잇는 데 쓸 허용 문서 한 건. */
+    /**
+     * 저장 때 문서 cite를 고른 문서 카드({@code docId} = 문서 번호)와 잇는 데 쓸 허용 문서 한 건. 카드 구성
+     * ({@code CardPlanService.allowedJson})과 같은 모양이라 실행 기록만 보고도 그때 허용한 문서의 발행일을 안다.
+     */
     private static Map<String, Object> allowedJson(AnalysisDocument d) {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("documentId", d.documentId().toString());
         json.put("documentVersionId", d.documentVersionId().toString());
+        json.put("publishedDate", d.publishedDate() == null ? null : d.publishedDate().toString());
         return json;
     }
 
