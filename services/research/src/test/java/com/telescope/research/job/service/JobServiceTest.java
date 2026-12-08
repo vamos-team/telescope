@@ -36,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -79,10 +80,14 @@ class JobServiceTest {
     @Autowired
     FakeResultHandler resultHandler;
 
+    @Autowired
+    MutableClock clock;
+
     @BeforeEach
     void setUp() {
         aiClient.reset();
         resultHandler.reset();
+        clock.reset();
     }
 
     @AfterEach
@@ -492,6 +497,158 @@ class JobServiceTest {
                         List.of(Map.of("id", "l1", "source", "m1", "target", "c1"))));
     }
 
+    // ---- 주기 갱신(#590) ----
+
+    private static final Duration STALE = Duration.ofHours(1);
+
+    @Test
+    void 조회하지_않은_작업도_주기_갱신으로_결과가_저장되고_완료된다() {
+        Long id = startedJob();
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        JobService.ReconcileResult result = jobService.reconcileUnfinished(50, STALE);
+
+        assertThat(result).isEqualTo(new JobService.ReconcileResult(1, 0));
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(resultHandler.saved).hasSize(1);
+        // 이미 끝난 작업은 다음 주기에 다시 보지 않는다
+        assertThat(jobService.reconcileUnfinished(50, STALE).checked()).isZero();
+    }
+
+    @Test
+    void 주기_갱신과_화면_조회가_겹쳐도_결과는_한_번만_저장된다() {
+        Long id = startedJob();
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        jobService.getJob(id);
+        jobService.reconcileUnfinished(50, STALE);
+
+        assertThat(resultHandler.saved).hasSize(1);
+    }
+
+    @Test
+    void 재무_데이터_적재는_주기_갱신에서_빼고_센다() {
+        Job sync = jobService.create(JobType.DATA_SYNC);
+        jobService.markStarted(sync.getId(), "ext-sync");
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).checked()).isZero();
+        assertThat(aiClient.calls.get()).isZero();
+        assertThat(jobRepository.findById(sync.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 한_번에_정한_수만큼_오래된_작업부터_본다() {
+        Long first = startedJob();
+        Long second = startedJob();
+        startedJob();
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        assertThat(jobService.reconcileUnfinished(2, STALE).checked()).isEqualTo(2);
+        assertThat(jobRepository.findById(first).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(jobRepository.findById(second).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+    }
+
+    @Test
+    void 앞쪽_작업이_계속_진행_중이어도_다음_주기에_뒤_작업을_본다() {
+        startedJob("ext-a");
+        startedJob("ext-b");
+        Long third = startedJob("ext-c");
+        aiClient.byExternalId.put("ext-a", new JobStatusResponse("ext-a", AiJobStatus.RUNNING, null, null));
+        aiClient.byExternalId.put("ext-b", new JobStatusResponse("ext-b", AiJobStatus.RUNNING, null, null));
+        aiClient.byExternalId.put("ext-c", new JobStatusResponse("ext-c", AiJobStatus.SUCCEEDED, null, null));
+
+        assertThat(jobService.reconcileUnfinished(2, STALE).checked()).isEqualTo(2);
+        assertThat(jobRepository.findById(third).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+
+        // 다음 주기는 지난번 마지막 작업 다음부터 본다
+        assertThat(jobService.reconcileUnfinished(2, STALE).checked()).isEqualTo(1);
+        assertThat(jobRepository.findById(third).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+        // 끝까지 봤으면 처음으로 돌아간다
+        assertThat(jobService.reconcileUnfinished(2, STALE).checked()).isEqualTo(2);
+    }
+
+    @Test
+    void ai가_진행_중이라고_답하면_오래돼도_끝내지_않는다() {
+        Long id = startedJob();
+        aiClient.respond(AiJobStatus.RUNNING, null);
+
+        jobService.reconcileUnfinished(50, STALE);
+        clock.advance(Duration.ofHours(3));
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isZero();
+        // ai가 실행 시간 상한으로 직접 끝낸다. research가 먼저 끝내면 ai 결과를 버리게 된다(A10)
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void ai에_연속으로_오래_닿지_못한_작업은_사유와_함께_실패로_끝낸다() {
+        Long id = startedJob();
+        aiClient.error = new IllegalStateException("연결 실패");
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isZero();
+        clock.advance(Duration.ofMinutes(61));
+        JobService.ReconcileResult result = jobService.reconcileUnfinished(50, STALE);
+
+        assertThat(result).isEqualTo(new JobService.ReconcileResult(1, 1));
+        Job saved = jobRepository.findById(id).orElseThrow();
+        assertThat(saved.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(saved.getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+        assertThat(saved.getFinishedAt()).isEqualTo(NOW.plusMinutes(61));
+    }
+
+    @Test
+    void ai에_닿지_못한_시간이_기준보다_짧으면_그대로_둔다() {
+        Long id = startedJob();
+        aiClient.error = new IllegalStateException("연결 실패");
+
+        jobService.reconcileUnfinished(50, STALE);
+        clock.advance(Duration.ofMinutes(59));
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isZero();
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 그_사이_화면_조회가_ai_응답을_받으면_처음부터_다시_잰다() {
+        Long id = startedJob();
+        aiClient.error = new IllegalStateException("연결 실패");
+        jobService.reconcileUnfinished(50, STALE);
+        clock.advance(Duration.ofMinutes(50));
+
+        // 화면 조회가 ai 응답을 받는다(주기 갱신이 실패한 직후 성공하는 경쟁도 같은 길)
+        aiClient.error = null;
+        aiClient.respond(AiJobStatus.RUNNING, null);
+        jobService.getJob(id);
+
+        aiClient.error = new IllegalStateException("연결 실패");
+        clock.advance(Duration.ofMinutes(20));
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isZero();
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+
+        clock.advance(Duration.ofMinutes(61));
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isEqualTo(1);
+    }
+
+    @Test
+    void 접수_번호_없이_오래_남은_작업도_연속_미응답으로_끝낸다() {
+        // 다시 보낼 수 없는 종류(자료 준비)가 시작 응답을 잃어 QUEUED로 남은 경우
+        Job job = jobService.create(JobType.DOCUMENT_PREPARATION);
+
+        jobService.reconcileUnfinished(50, STALE);
+        clock.advance(Duration.ofMinutes(61));
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isEqualTo(1);
+        assertThat(aiClient.calls.get()).isZero();
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+    }
+
+    private Long startedJob(String externalJobId) {
+        Job job = jobService.create(JobType.ANALYSIS);
+        jobService.markStarted(job.getId(), externalJobId);
+        return job.getId();
+    }
+
     private Long startedJob() {
         Job job = jobService.create(JobType.ANALYSIS);
         jobService.markStarted(job.getId(), "ext-1");
@@ -501,6 +658,36 @@ class JobServiceTest {
     /** 서버 시간대의 시각을 ai가 보내는 모양(UTC, 시간대 표기)으로 바꾼다. */
     private static OffsetDateTime utc(LocalDateTime local) {
         return local.atZone(ZoneId.systemDefault()).toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
+    }
+
+    /** 테스트에서 시간을 앞으로 보낼 수 있는 시계. 처음과 {@link #reset} 뒤에는 {@code NOW}다. */
+    static class MutableClock extends Clock {
+
+        private final ZoneId zone = ZoneId.systemDefault();
+        private volatile Instant instant = NOW.atZone(zone).toInstant();
+
+        void reset() {
+            instant = NOW.atZone(zone).toInstant();
+        }
+
+        void advance(Duration duration) {
+            instant = instant.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return Clock.fixed(instant, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
     }
 
     /** {@code @Transactional}이 적용되도록 서비스를 직접 만들지 않고 스프링 빈으로 등록한다. */
@@ -518,8 +705,8 @@ class JobServiceTest {
         }
 
         @Bean
-        Clock clock() {
-            return Clock.fixed(NOW.atZone(ZoneId.systemDefault()).toInstant(), ZoneId.systemDefault());
+        MutableClock clock() {
+            return new MutableClock();
         }
 
         @Bean
@@ -570,6 +757,8 @@ class JobServiceTest {
     static class FakeAiClient implements PythonAiClient {
 
         JobStatusResponse response;
+        /** 접수 번호별 응답. 있으면 {@code response}·{@code sequence}보다 먼저 쓴다(주기 갱신 순환 테스트). */
+        final Map<String, JobStatusResponse> byExternalId = new java.util.concurrent.ConcurrentHashMap<>();
         RuntimeException error;
         final AtomicInteger calls = new AtomicInteger();
         /** 값이 있으면 호출 순서대로 이 응답을 준다. */
@@ -584,6 +773,7 @@ class JobServiceTest {
         CyclicBarrier startBarrier;
 
         void reset() {
+            byExternalId.clear();
             response = null;
             error = null;
             calls.set(0);
@@ -625,6 +815,9 @@ class JobServiceTest {
             }
             if (error != null) {
                 throw error;
+            }
+            if (byExternalId.containsKey(jobId)) {
+                return byExternalId.get(jobId);
             }
             return sequence != null ? sequence.get(order - 1) : response;
         }
