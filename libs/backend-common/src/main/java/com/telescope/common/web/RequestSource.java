@@ -1,10 +1,11 @@
-package com.telescope.canvas.canvas.service;
+package com.telescope.common.web;
 
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * 캔버스 변경을 보낸 곳(#561): 브라우저({@value #WEB})인지 stela(telescope-cli) 에이전트({@value #STELA})인지.
+ * 요청을 보낸 곳(#561): 브라우저({@value #WEB})인지 stela(telescope-cli) 에이전트({@value #STELA})인지.
+ * canvas(카드·이벤트·캔버스 만든 곳)와 research(정리 실행을 시작한 곳, #630)가 같은 규칙으로 읽는다.
  *
  * <p>보내는 쪽이 적는 값이라 <b>표시용</b>이다. 권한을 나누는 데 쓰지 않는다. 화면에 그대로 보이므로 정해 둔 값만 받고,
  * 모르는 값·빈 값은 {@value #WEB}로 둔다. 규약은 {@code docs/backend/api-spec.md} 5.2, 결정은 {@code canvas.md} D29.

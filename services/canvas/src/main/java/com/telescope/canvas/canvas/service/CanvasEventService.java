@@ -18,6 +18,7 @@ import com.telescope.canvas.canvas.repository.CanvasMappingRepository;
 import com.telescope.canvas.canvas.repository.CanvasRequestRepository;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.common.web.RequestSource;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
