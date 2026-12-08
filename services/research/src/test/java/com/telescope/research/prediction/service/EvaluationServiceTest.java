@@ -29,6 +29,7 @@ import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
 import com.telescope.research.job.service.JobService;
+import com.telescope.research.job.service.JobTransports;
 import com.telescope.research.prediction.dto.EvaluationStartResponse;
 import com.telescope.research.prediction.entity.EvaluationRun;
 import com.telescope.research.prediction.entity.EvaluationWindow;
@@ -71,7 +72,7 @@ import static org.mockito.Mockito.when;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, EvaluationService.class, EvaluationResultHandler.class,
-        EvaluationQueryService.class, EvaluationJobAccessPolicy.class, PredictionQueryService.class, JobService.class,
+        EvaluationQueryService.class, EvaluationJobAccessPolicy.class, PredictionQueryService.class, JobService.class, JobTransports.class,
         EvaluationServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class EvaluationServiceTest {
