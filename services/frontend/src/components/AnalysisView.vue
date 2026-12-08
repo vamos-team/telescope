@@ -102,6 +102,8 @@ const lines = computed(() => { const m = new Map<string, Session[]>();
 const curKey = computed(() => cur.value ? lineOf(cur.value) : null);
 // 보고 있는 세션을 만든 뒤 캔버스가 바뀌었는지. 바뀌면 업데이트(이 세션을 다시 분석) · 새로 분석하기(새 세션) 중 고름
 const stale = computed(() => !doing.value && !!cur.value && cur.value.sig !== cv.sig);
+// 보고 있는 결과가 지금 페이지와 다른 기준 시점(분기)으로 만들어졌는지(소유자가 분기를 바꾼 뒤)
+const otherQuarter = computed(() => !doing.value && !!cur.value?.quarter && cur.value.quarter !== cv.pageQuarter);
 
 // 프로세스 바: 검토 → 질문이 한 줄로 끝까지 채워짐. 평가는 다음 분기 자료가 들어와야 하는 별도 단계(점선 뒤)라 바가 중간에 멈추지 않음
 const st = (k: Step) => k === "eval" ? (ev.value && !doing.value ? "done" : "wait")
@@ -513,6 +515,9 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
 
     <main class="abody">
       <p class="sr" role="status" aria-live="polite" aria-atomic="true">{{ liveStatusText }}</p>
+      <NoticeBanner v-if="otherQuarter" variant="bar" tone="info">
+        이 결과는 기준 시점 {{ displayQuarter(cur!.quarter) }}로 만들었습니다. 지금 페이지 기준 시점은 {{ displayQuarter(cv.pageQuarter) }}입니다. 새 기준으로 보려면 다시 분석하세요.
+      </NoticeBanner>
       <NoticeBanner v-if="stale || analysisInterrupted" variant="bar" tone="warn">
         {{ analysisInterrupted ? '분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.' : '캔버스가 변경되었습니다.' }}
         <template #actions>

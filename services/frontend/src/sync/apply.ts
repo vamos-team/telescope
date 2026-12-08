@@ -69,7 +69,7 @@ export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, 
       l.memo = String(e.text ?? "") || undefined; l.memoBy = l.memo ? authorName : undefined; l.memoById = l.memo ? authorId : undefined; return true;
     }
     case "remove_link": { const before = s.links.length; s.links = s.links.filter((l) => l.id !== e.link_id); return s.links.length !== before; }
-    default: return false;  // confirm_mapping(화면 상태 없음), set_share(공유 변경은 알림으로 처리) 등
+    default: return false;  // confirm_mapping(화면 상태 없음), set_share(공유 변경은 알림으로 처리), set_quarter(분기는 스토어에서 처리) 등
   }
 }
 

@@ -13,7 +13,7 @@ import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { cardOrigin, fromServerEvent, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
-import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
+import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -306,7 +306,8 @@ const writeAutoEv = (canvasId: string, ids: Iterable<string>) => {
 const now = () => new Date().toISOString();
 const ACT: Record<string, string> = { add_card: "공시 표를 올림", add_doc: "자료를 올림", add_memo: "메모를 남김", edit_memo: "메모를 고침", set_card_memo: "카드 메모를 고침", set_link_memo: "선 메모를 고침", add_dash: "대시보드를 올림",
   create_compare: "비교 카드를 만듦", add_link: "카드를 연결함", remove_link: "연결을 지움",
-  remove_card: "카드를 지움", clear_cards: "카드를 모두 지움", edit_cell: "값을 수정함", confirm_mapping: "계정 대응을 확정함" };
+  remove_card: "카드를 지움", clear_cards: "카드를 모두 지움", edit_cell: "값을 수정함", confirm_mapping: "계정 대응을 확정함",
+  set_quarter: "기준 시점을 바꿈" };
 
 // 예전 저장본 읽기: 프롬프트 → 메모, 메모 종류 · 선 관계는 버림. 이벤트 로그도 같이 바꿔 재생
 function migrate(x: Saved) {
@@ -427,7 +428,8 @@ export const useCanvas = defineStore("canvas", {
     // 서버 모드는 서버가 알려 준 권한, 로컬 모드는 저장된 공유 정보로 계산. 메타가 없으면(권한이 풀림 등) 권한 없음
     role(): Role | null { return SYNC_MODE === "server" ? this.serverRole : this.meta ? roleOf(this.meta, this.user) : null; },
     readOnly(): boolean { return this.role === "view"; },
-    canEdit(): boolean { return this.role === "owner" || this.role === "edit"; },  // 소유자 · 편집 권한만 편집
+    canEdit(): boolean { return this.role === "owner" || this.role === "edit"; },
+    isOwner(): boolean { return this.role === "owner"; },  // 기준 시점(분기)은 소유자만 바꾼다  // 소유자 · 편집 권한만 편집
     /** 내가 단 메모인지: id가 있으면 id로, 없으면(예전 local 저장본) 이름으로. 작성자를 모르면 남의 것으로 본다. 소유자도 예외 없음 */
     ownsMemo(): (id?: number, name?: string) => boolean {
       return (id, name) => (id != null ? id === this.user?.id : !!name && name === this.author);
@@ -619,6 +621,10 @@ export const useCanvas = defineStore("canvas", {
       const local = d.message.events.map(fromServerEvent);
       let changed = false;
       for (const e of local) {
+        if (e.type === "set_quarter") {  // 카드·연결 상태가 아니라 apply.ts 대신 여기서. 목록에 없는 분기는 무시
+          if (!QUARTERS.includes(String(e.to))) continue;
+          this.setServerQuarter(this.canvasId, String(e.to));
+        }
         if (applyRemote(this, e, author, authorId, d.message.source)) changed = true;
         if (ACT[e.type]) this.activity.unshift({ author, text: ACT[e.type], time: hhmm(new Date()) });
       }
@@ -945,6 +951,35 @@ export const useCanvas = defineStore("canvas", {
         return;
       }
       this.canvasName = name.trim() || "제목 없는 페이지"; this.save();
+    },
+    /**
+     * 기준 시점(분기)을 바꾼다(소유자만). 서버 모드는 활동 로그를 여기서 넣지 않는다:
+     * 서버가 requestId를 새로 만들어 바꾼 본인에게도 set_quarter가 남의 이벤트처럼 와서 handleSeq가 넣는다.
+     */
+    async changeQuarter(quarter: string) {
+      if (!this.isOwner || quarter === this.pageQuarter || !QUARTERS.includes(quarter)) return;
+      if (SYNC_MODE === "server") {
+        const id = this.canvasId;
+        try {
+          const s = await changeCanvasQuarter(id, quarter);
+          this.upsertServerCanvas(s);
+          if (id === this.canvasId) this.serverQuarter = s.quarter;
+        } catch (err) {
+          const why = err instanceof SyncError && err.code === "C001" ? "올바른 분기가 아닙니다."
+            : err instanceof SyncError && err.code === "K002" ? "소유자만 바꿀 수 있습니다." : canvasErrorMessage(err);
+          this.error = `기준 시점을 바꾸지 못했습니다. ${why}`;
+        }
+        return;
+      }
+      // save()는 저장된 meta.quarter를 그대로 다시 쓰므로 저장본의 meta를 직접 바꾼다
+      const all = readAll(), x = all[this.canvasId]; if (!x) return;
+      x.meta = { ...x.meta, quarter, updated: now(), updatedBy: this.author }; writeAll(all); this.saved++;
+      this.activity.unshift({ author: this.author, text: ACT.set_quarter, time: hhmm(new Date()) });
+    },
+    /** 서버 모드: 실시간으로 받은 분기를 지금 화면과 홈 목록에 반영한다. */
+    setServerQuarter(id: string, quarter: string) {
+      if (id === this.canvasId) this.serverQuarter = quarter;
+      this.serverCanvases = this.serverCanvases.map((m) => (m.id === id ? { ...m, quarter } : m));
     },
     async removeCanvas(id: string) {  // 소유자만
       if (SYNC_MODE === "server") {
