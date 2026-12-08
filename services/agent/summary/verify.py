@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
 from typing import Any
 
 from analysis.common import evidence_label
@@ -326,7 +325,7 @@ def verify(
     prompt_hash: str,
     charts: list[dict[str, Any]] | None = None,
     dropped_charts: int = 0,
-    on_all_claims_dropped: Callable[[list[str]], dict[str, Any]] | None = None,
+    dropped_claims: list[str] | None = None,
 ) -> dict[str, Any]:
     """초안을 확인하고 계약 7.3 모양의 결과 dict를 돌려준다. 확인을 통과한 주장은 앞에서 MAX_CLAIMS개, 빈 곳은 MAX_GAPS개만 남기고 자른 수는 droppedItems에 센다."""
     valid_cites = set(lines)
@@ -356,9 +355,8 @@ def verify(
 
     body, dc_b, blanked = _verify_body(draft.body, valid_cites, allowed, memo_nums)
 
-    # 초안의 주장이 하나도 남지 않았으면 한 번 다시 쓰게 한다(pipeline). 이유를 함께 넘긴다
-    if draft.claims and not claims and on_all_claims_dropped is not None:
-        return on_all_claims_dropped(dropped_notes)
+    if dropped_claims is not None:
+        dropped_claims.extend(dropped_notes)  # 주장이 모두 빠졌을 때 pipeline이 이유를 알려 다시 쓰게 한다
 
     # 빈 곳만 남은 결과는 정리가 아니다
     if not (claims or body):

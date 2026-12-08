@@ -1094,8 +1094,15 @@ def test_charts_outside_the_allow_list_are_dropped_with_warning():
     assert [c["args"]["kind"] + ":" + c["args"]["period"] for c in result["summary"]["charts"]] == ["perf_combo:y", "growth_rev_op:q"]
     assert [c["key"] for c in result["summary"]["charts"]] == ["ch1", "ch2"]
     assert len(calls) == 2
-    assert result["meta"]["droppedCharts"] == 4
+    assert result["meta"]["droppedCharts"] == 3  # 목록 밖 3개만 센다. 같은 차트를 또 고른 것과 상한을 넘은 것은 세지 않는다
     assert any("차트" in w for w in result["meta"]["warnings"])
+
+    # PR #632 리뷰: 허용 목록 안의 차트만 골랐으면 3개째·중복이 있어도 경고와 버린 수가 없다
+    ok = [{"id": "perf_combo:SKT:y:consolidated", "claims": [0]}, {"id": "perf_combo:SKT:y:consolidated", "claims": [0]},
+          {"id": "growth_rev_op:SKT:q:consolidated", "claims": [0]}, {"id": "perf_combo:SKT:q:consolidated", "claims": [0]}]
+    result, _ = _chart_run(ok)
+    assert len(result["summary"]["charts"]) == 2
+    assert result["meta"]["droppedCharts"] == 0 and result["meta"]["warnings"] == []
 
 
 def test_chart_without_surviving_claim_or_values_is_dropped():
@@ -1219,3 +1226,40 @@ def test_chart_is_linked_only_to_claims_about_its_company():
     assert chart["args"]["kind"] == "perf_combo" and chart["claimIndexes"] == [1]
     assert result["meta"]["droppedCharts"] == 1
     assert all(c["args"]["company"] in result["summary"]["companies"] for c in result["summary"]["charts"])
+
+
+def test_failed_or_worse_rewrite_keeps_the_first_drafts_verified_body():
+    """PR #632 리뷰: 다시 쓰기가 실패하거나 다시 쓴 결과에도 주장이 없으면 첫 초안의 확인된 본문을 그대로 쓴다.
+    다시 쓰기가 정상 결과를 실패로 바꾸지 않는다."""
+    wrong = {"text": "SKT 감가상각비는 4Q25 999.9억원이다", "cites": [f"[{SKT}#r5c0]"]}
+    body = f"SKT 감가상각비는 4Q25 590.7억원이다 [{SKT}#r5c0]."
+    payload = _payload(selected=["c-skt"], cards=[TABLE_SKT])
+
+    def run(second):
+        calls: list[int] = []
+
+        def fake_llm(messages, schema):
+            calls.append(1)
+            if len(calls) == 1:
+                return _draft(claims=[wrong], body=body)
+            return second()
+
+        return build_summary(_ctx(), payload, sources=_sources(), llm=fake_llm), len(calls)
+
+    def boom():
+        raise RuntimeError("timeout")
+
+    for second in (boom, lambda: {"claims": "형식 오류"}, lambda: _draft(claims=[wrong], body=""),
+                   lambda: _draft(claims=[wrong], body="SKT 감가상각비는 4Q25 111.1억원이다.")):
+        result, n = run(second)
+        assert n == 2 and result["summary"]["claims"] == [] and result["summary"]["body"] == body
+        assert result["meta"]["droppedItems"] == 1
+
+    # 첫 초안에 남은 것이 없으면 다시 쓴 결과를 쓰고(본문만이어도), 둘 다 비면 실패한다
+    calls: list[int] = []
+    result = build_summary(_ctx(), payload, sources=_sources(), llm=lambda m, s: (
+        calls.append(1), _draft(claims=[wrong], body="" if len(calls) == 1 else body))[1])
+    assert result["summary"]["body"] == body
+    with pytest.raises(PipelineError) as e:
+        build_summary(_ctx(), payload, sources=_sources(), llm=lambda m, s: _draft(claims=[wrong], body=""))
+    assert e.value.user_message == EMPTY_AFTER_VERIFY_MESSAGE

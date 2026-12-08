@@ -11,7 +11,7 @@ from job_shell.jobs.pipeline import JobContext, PipelineError
 from summary.charts import build_charts, chart_options
 from summary.compute import compute
 from summary.expand import MAX_LINES, SummarySources, expand
-from summary.verify import verify
+from summary.verify import EMPTY_AFTER_VERIFY_MESSAGE, verify
 from summary.write import SummaryDraft, write_summary
 
 log = logging.getLogger(__name__)
@@ -69,27 +69,47 @@ def build_summary(
             rewrite_of=rewrite_of,
         )
 
-    def check(draft: SummaryDraft, prompt_hash: str, *, may_rewrite: bool) -> dict[str, Any]:
-        def rewrite(notes: list[str]) -> dict[str, Any]:
-            log.info("정리 초안의 주장 %d개가 모두 빠져 한 번 다시 씁니다(작업 %s)", len(draft.claims), ctx.job_id)
-            return check(*write((draft, notes)), may_rewrite=False)
-
+    def check(draft: SummaryDraft, prompt_hash: str, notes: list[str]) -> dict[str, Any] | None:
+        """초안을 확인한 결과. 주장과 본문이 모두 비면 None(빠진 주장의 이유는 notes에 남는다)."""
         charts, dropped_charts = build_charts(ctx, draft.charts, options, sources.charts)
-        return verify(
-            draft,
-            lines=expanded["lines"],
-            facts=facts,
-            memos=expanded["memos"],
-            instruction=instruction,
-            used_card_ids=expanded["used_card_ids"],
-            expanded_source_card_ids=expanded["expanded_source_card_ids"],
-            skipped=expanded["skipped"],
-            warnings=expanded["warnings"],
-            data_version_id=ctx.data_version.id if ctx.data_version else None,  # K1: 서버가 고정한 판
-            prompt_hash=prompt_hash,
-            charts=charts,
-            dropped_charts=dropped_charts,
-            on_all_claims_dropped=rewrite if may_rewrite else None,
-        )
+        try:
+            return verify(
+                draft,
+                lines=expanded["lines"],
+                facts=facts,
+                memos=expanded["memos"],
+                instruction=instruction,
+                used_card_ids=expanded["used_card_ids"],
+                expanded_source_card_ids=expanded["expanded_source_card_ids"],
+                skipped=expanded["skipped"],
+                warnings=expanded["warnings"],
+                data_version_id=ctx.data_version.id if ctx.data_version else None,  # K1: 서버가 고정한 판
+                prompt_hash=prompt_hash,
+                charts=charts,
+                dropped_charts=dropped_charts,
+                dropped_claims=notes,
+            )
+        except PipelineError:
+            return None
 
-    return check(*write(), may_rewrite=True)
+    draft, prompt_hash = write()
+    notes: list[str] = []
+    first = check(draft, prompt_hash, notes)
+    if not draft.claims or (first and first["summary"]["claims"]):
+        if first is None:
+            raise PipelineError(EMPTY_AFTER_VERIFY_MESSAGE)
+        return first
+
+    # 초안의 주장이 하나도 남지 않았으면 이유를 알려 한 번만 다시 쓰게 한다. 다시 쓰기가 실패하거나 더 나쁘면
+    # 첫 초안의 확인된 결과(본문)를 그대로 쓴다. 다시 쓰기가 정상 결과를 실패로 바꾸지 않게 한다
+    log.info("정리 초안의 주장 %d개가 모두 빠져 한 번 다시 씁니다(작업 %s)", len(draft.claims), ctx.job_id)
+    try:
+        second = check(*write((draft, notes)), [])
+    except PipelineError as e:
+        log.info("정리 다시 쓰기에 실패해 첫 초안의 결과를 씁니다(작업 %s): %s", ctx.job_id, e.user_message)
+        second = None
+    if second and (second["summary"]["claims"] or first is None):
+        return second
+    if first is None:
+        raise PipelineError(EMPTY_AFTER_VERIFY_MESSAGE)
+    return first

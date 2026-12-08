@@ -121,19 +121,20 @@ def _trim(spec: dict[str, Any], span: tuple[str, str], as_of: date) -> dict[str,
 
 def build_charts(ctx: JobContext, picks: list[Any], options: list[dict[str, Any]],
                  charts: ChartSource | None) -> tuple[list[dict[str, Any]], int]:
-    """LLM이 고른 차트(`{id, claims}`)를 계산한다. (항목 목록, 버린 수). claimIndexes는 초안의 주장 순번 그대로다(verify가 다시 매긴다)."""
+    """LLM이 고른 차트(`{id, claims}`)를 계산한다. (항목 목록, 허용 목록 밖이거나 만들지 못해 버린 수). claimIndexes는 초안의 주장 순번 그대로다(verify가 다시 매긴다)."""
     by_id = {o["id"]: o for o in options}
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     dropped = 0
     for pick in picks:
-        option = by_id.get(pick.id)
-        if option is None or charts is None or ctx.as_of_date is None or len(out) >= MAX_CHARTS:
-            dropped += 1
-            continue
-        if pick.id in seen:
+        # 같은 차트를 또 골랐거나 상한을 넘은 것은 조용히 버린다. "만들 수 없는 차트"가 아니라서 버린 수에 세지 않는다
+        if pick.id in seen or len(out) >= MAX_CHARTS:
             continue
         seen.add(pick.id)
+        option = by_id.get(pick.id)
+        if option is None or charts is None or ctx.as_of_date is None:
+            dropped += 1
+            continue
         args = option["args"]
         try:
             spec = _trim(charts(ctx, args), option["span"], ctx.as_of_date)
