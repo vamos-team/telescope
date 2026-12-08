@@ -153,18 +153,22 @@ onUnmounted(() => {
       </div>
 
       <div v-else class="cpbar-row">
-        <textarea
-          ref="box"
-          class="cpbar-in"
-          :value="prompt"
-          rows="1"
-          :placeholder="EXAMPLE_PROMPT"
-          aria-label="AI 카드 배치 문장 입력"
-          :aria-invalid="overLimit || undefined"
-          aria-describedby="cpbar-ai-note"
-          @input="onInput"
-          @keydown="onKeydown"
-        />
+        <div class="cpbar-field">
+          <textarea
+            ref="box"
+            class="cpbar-in"
+            :value="prompt"
+            rows="1"
+            :aria-placeholder="`${EXAMPLE_PROMPT} (Tab으로 입력)`"
+            aria-label="AI 카드 배치 문장 입력"
+            :aria-invalid="overLimit || undefined"
+            aria-describedby="cpbar-ai-note"
+            @input="onInput"
+            @keydown="onKeydown"
+          />
+          <!-- 예시 문장 끝에 Tab 태그를 붙여 보여 준다(#553). placeholder는 태그를 못 넣어 겹쳐 그린다 -->
+          <span v-if="!prompt" class="cpbar-ghost" aria-hidden="true"><span>{{ EXAMPLE_PROMPT }}</span><kbd>Tab</kbd></span>
+        </div>
 
         <button
           type="submit"
@@ -213,9 +217,17 @@ onUnmounted(() => {
   font:inherit;font-size:14px;line-height:22px;color:var(--t);
   overflow-y:auto;
 }
-.cpbar-in:placeholder-shown{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cpbar-in:focus{outline:none}
-.cpbar-in::placeholder{color:var(--t-ph)}
+.cpbar-field{flex:1;min-width:0;position:relative;display:flex}
+.cpbar-ghost{
+  position:absolute;left:2px;right:2px;top:7px;display:flex;align-items:center;gap:6px;
+  font-size:14px;line-height:22px;color:var(--t-ph);pointer-events:none;
+}
+.cpbar-ghost > span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpbar-ghost kbd{
+  flex:none;padding:0 6px;border:1px solid var(--line-2);border-radius:5px;background:var(--bg-grey);
+  font:inherit;font-size:11px;font-weight:700;line-height:18px;color:var(--t-sub);
+}
 
 .cpbar-send{
   width:34px;height:34px;margin-bottom:1px;flex:none;display:inline-grid;place-items:center;
