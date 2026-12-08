@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 COMPANIES = ("SKT", "KT", "LGU+", "SKB")
 ALIASES = {
@@ -27,6 +27,12 @@ class Interpretation(BaseModel):
     accounts: list[str]  # retrieval grid.ACCOUNTS 키
     keywords: list[str]
     query: str
+    # 문장에 기간이 없어 기준 시점 분기를 기본으로 넣었는지. LLM 스키마에는 들어가지 않는다
+    _period_defaulted: bool = PrivateAttr(default=False)
+
+    @property
+    def period_defaulted(self) -> bool:
+        return self._period_defaulted
 
 
 @dataclass(frozen=True)
