@@ -31,9 +31,10 @@ class EvidencePoint(BaseModel):
 class SummaryDraft(BaseModel):
     """LLM이 반환하는 정리 초안(docs/ai/agent-summary.md 6장 ③)."""
 
+    title: str = Field(default="", description="카드 머리에 들어갈 짧은 제목(24자 이하, 숫자 금액·cite·마크다운 없음)")
     claims: list[EvidencePoint] = Field(default_factory=list, description="고른 근거로 말할 수 있는 주장 목록")
     gaps: list[str] = Field(default_factory=list, description="지시가 바랐지만 고른 근거로 확인되지 않는 부분")
-    body: str = Field(default="", description="정리 본문(Markdown, 사실 문장 끝 cite)")
+    body: str = Field(default="", description="정리 본문(마크다운 기호 없는 문단, 문단 사이는 빈 줄, 사실 문장 끝 cite)")
 
 
 @cache

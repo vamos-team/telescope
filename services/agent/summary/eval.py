@@ -26,14 +26,15 @@ from summary.write import load_system_prompt
 SKT, KT = "20260318000532:D320000", "20260319000111:D320000"
 AS_OF = date(2026, 3, 31)
 JUDGE_WORDS = ("충분", "타당", "입증")
+OTHER_UNITS = ("십억원", "조원", "백만원")
 MISSING_COMPANY_WORDS = ("LGU+", "LG U+", "LG유플러스", "유플러스", "세 번째", "나머지 한")
-EMPTY_SUMMARY: dict[str, Any] = {"claims": [], "gaps": [], "body": ""}
-EMPTY_META: dict[str, Any] = {"droppedItems": 0, "blankedSentences": 0, "droppedCites": 0}
+EMPTY_SUMMARY: dict[str, Any] = {"title": "", "claims": [], "gaps": [], "body": ""}
+EMPTY_META: dict[str, Any] = {"droppedItems": 0, "blankedSentences": 0, "droppedCites": 0, "titleRewritten": True}
 
 
 def _cell(row: int, col: int, label: str, tag: str, company: str, period: str, value: float, pub: str) -> TableCell:
     return TableCell(row=row, col=col, label=label, tag=tag, company=company, period=period, value=value,
-                     unit="십억원", basis="연결", published_date=date.fromisoformat(pub), months=3)
+                     unit="억원", basis="연결", published_date=date.fromisoformat(pub), months=3)
 
 
 TABLES = {
@@ -53,7 +54,7 @@ TABLES = {
 }
 DOCS = {"41": DocInfo(title="SKT 4Q25 IR 자료", source="IR", company="SKT",
                       summary="5G 투자 사이클 종료로 감가상각비가 점진적으로 안정화되고 있습니다.",
-                      figures=[DocFigure(label="연간 CapEx", value=1900.0, unit="십억원", period="2025")], tags=["capex"])}
+                      figures=[DocFigure(label="연간 CapEx", value=1900.0, unit="억원", period="2025")], tags=["capex"])}
 CARDS = [
     {"id": "c-skt", "kind": "table", "tableId": SKT, "rows": [5, 6, 7], "cols": [0, 1], "vcol": 0,
      "memo": "SKT는 감가상각 감소가 이익 개선에 기여한 것으로 보임"},
@@ -112,6 +113,8 @@ def _common(summary: dict[str, Any], meta: dict[str, Any]) -> dict[str, bool]:
     return {
         "판정 표현 없음": not any(w in t for t in texts for w in JUDGE_WORDS),
         "확인 단계에서 지운 것 없음": meta["droppedItems"] == meta["blankedSentences"] == meta["droppedCites"] == 0,
+        "LLM이 쓴 제목을 그대로 씀(24자 이하)": not meta["titleRewritten"],
+        "다른 금액 단위 없음": not any(u in t for t in texts for u in OTHER_UNITS),
     }
 
 

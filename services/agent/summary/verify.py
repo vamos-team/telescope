@@ -3,7 +3,10 @@
 숫자는 그 항목·문장이 **실제로 인용한 근거**와만 대조한다. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을
 엉뚱한 cite에 붙여도 통과하기 때문이다.
 - 주장(claims): 항목의 cite가 가리키는 근거 줄과 그 cite로 만든 계산 사실의 숫자만. 남은 cite가 없으면 뺀다.
-- 본문(body): 문장마다 그 문장의 cite로 같은 확인을 한다. cite를 달았는데 모두 근거 범위 밖이면 그 문장을 뺀다.
+- 제목(title): 카드 머리 한 줄에 들어가야 한다. 비었거나 TITLE_MAX자를 넘거나 근거에 없는 숫자가 있으면
+  자르지 않고 코드가 회사·계정 이름으로 다시 만든다.
+- 본문(body): 마크다운 기호(머리 줄, 목록 기호, 굵게, 표)를 지운 문단으로 돌려준다. 구역 제목은 화면이 그린다.
+  문장마다 그 문장의 cite로 같은 확인을 한다. cite를 달았는데 모두 근거 범위 밖이면 그 문장을 뺀다.
   cite 없이 숫자를 쓴 문장도 뺀다. cite 없는 `(메모)` 문장만 메모 숫자를 허용한다.
 - 계산 사실(증감·회사 간 차이)의 숫자는 계산에 쓴 근거 cite를 모두 인용했을 때만 허용한다.
 - 빈 곳(gaps): 사실 칸이 아니므로 고른 근거 전체·메모·사용자가 지시에 적은 숫자까지 허용한다.
@@ -26,11 +29,15 @@ SCHEMA_VERSION = 1
 EMPTY_AFTER_VERIFY_MESSAGE = "근거로 확인되는 정리를 만들지 못했습니다."
 MAX_CLAIMS = 7
 MAX_GAPS = 5
+# 카드 머리 한 줄(화면 #628)에 말줄임 없이 들어가는 길이
+TITLE_MAX = 24
+TITLE_SUFFIX = "정리"
 
 CITE_RE = re.compile(r"\[[^\[\]\s]+\]")
 LEADING_CITES_RE = re.compile(r"^((?:\[[^\[\]\s]+\]\s*)+)(.*)$", re.S)
 UNIT_PARTICLE_RE = re.compile(r"(\d)\s*(조원|십억원|백만원|천원|억원|원|개|건|명)(?=[가-힣])")
-MD_HEADER_PREFIX_RE = re.compile(r"^(\s*#{1,6}\s+)(?:\d+[.)]\s*)?")
+MD_HEADER_RE = re.compile(r"^\s*#{1,6}\s")
+MD_EMPHASIS_RE = re.compile(r"\*\*|__|`")
 MD_LIST_PREFIX_RE = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+)")
 MD_HR_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$")
@@ -42,15 +49,15 @@ COMPANY_COUNT_RE = re.compile(r"(?<![\d.,])[2-4]사(?!업)")
 # ponytail: 문장 단위로 본다(숫자마다 잇지 않음). 한 문장에 손익이 섞인 글이 많아지면 숫자 주변으로 좁힌다
 # 단어 안의 일부("실적자료"의 적자, "누적자산")는 손실 표현이 아니다. 앞에 다른 한글이 붙지 않은 말만 본다(앞말은 영업·순 등만 허용)
 LOSS_RE = re.compile(r"(?<![가-힣])(?:영업|순|당기순|세전|분기|연간)?(?:손실|적자)|(?<![가-힣])마이너스")
-# 감소 표현. 계산한 증감(-11.6)은 "11.6십억원, 3.7% 감소했다"처럼 감소 표현이 숫자와 떨어져 있어도 맞는 것으로 본다
+# 감소 표현. 계산한 증감(-11.6)은 "11.6억원, 3.7% 감소했다"처럼 감소 표현이 숫자와 떨어져 있어도 맞는 것으로 본다
 DECREASE_RE = re.compile(r"역성장|감소|하락|줄|축소|악화|감익")
 # 공시·발행일로 적은 날짜. 숫자 검사(numbers)는 날짜를 보지 않으므로 인용한 근거의 publishedDate와 따로 대조한다.
 # 기간 끝(2025년 12월 31일 기준 등)은 공시일이 아니므로 공시·발행·접수·제출 표현이 바로 붙은 날짜만 본다
 _DATE = r"(\d{4})\s*(?:-|\.|/|년)\s*(\d{1,2})\s*(?:-|\.|/|월)\s*(\d{1,2})\s*일?"
 DATE_RE = re.compile(_DATE)
 PUB_DATE_RE = re.compile(rf"(?:공시|발행|접수|제출)[일자]?\S{{0,3}}\s*{_DATE}|{_DATE}[^\d\n]{{0,6}}?(?:공시|발행|접수|제출)")
-# "590.7십억원으로 늘었다"는 시점 값(~으로), "590.7십억원 늘었다"는 증감 금액(~만큼)이다.
-# 비교 기준("620.0십억원보다 줄었다", "620.0십억원에서 줄었다")도 시점 값이다
+# "590.7억원으로 늘었다"는 시점 값(~으로), "590.7억원 늘었다"는 증감 금액(~만큼)이다.
+# 비교 기준("620.0억원보다 줄었다", "620.0억원에서 줄었다")도 시점 값이다
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로|보다|에서)")
 
 
@@ -80,12 +87,12 @@ def _passes(segment: str, allowed: set, changes: frozenset | set = frozenset()) 
     - 부호로 적힌 음수 근거는 부호나 방향 표현 없이 쓸 수 없다. 음수 시점 값(-10.0)은 손실 표현이, 계산한 증감(`changes`)은
       문장 안의 감소 표현이 있으면 된다.
     - 증감 표현이 붙은 숫자는 "~으로"(시점 값)가 아니면 증감 금액이므로, 방향이 있는 근거(계산한 증감·증감률)와만 맞춘다.
-      시점 값 590.7을 "전년 대비 590.7십억원 늘었다"로 쓰면 다르다."""
+      시점 값 590.7을 "전년 대비 590.7억원 늘었다"로 쓰면 다르다."""
     text = _for_check(segment)
     loss = bool(LOSS_RE.search(text))
     decrease = bool(DECREASE_RE.search(text))
     # "~으로"·"~보다"·"~에서" 바로 뒤에 쉼표를 넣어 그 자리의 숫자에는 뒤따르는 증감 표현이 붙지 않게 한다(numbers()는 쉼표에서 끊는다).
-    # 값 집합으로 예외를 두면 같은 값의 다른 숫자("…10십억원으로 기록됐고 10십억원 증가")까지 풀린다
+    # 값 집합으로 예외를 두면 같은 값의 다른 숫자("…10억원으로 기록됐고 10억원 증가")까지 풀린다
     text = TO_LEVEL_RE.sub(lambda m: m.group(0) + ",", text)
     return all(
         any(v == av and (u is None or u == au) and _same_direction(d, ex, ad) and _same_period(p, ap)
@@ -180,53 +187,60 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed, mem
 
 
 def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed, memo_nums: set) -> tuple[str, int, int]:
-    """단락을 줄·문장 단위로 확인한다. 마크다운 번호·헤더 번호는 숫자 검사에서 뺀다."""
+    """본문을 문단·문장 단위로 확인하고 마크다운 기호 없는 글로 돌려준다(문단 사이는 빈 줄).
+    머리 줄(`## …`)·구분선·표 구분 줄은 버린다. 구역 제목은 화면이 claims·body·gaps 칸으로 그린다.
+    목록 기호와 굵게·코드 표시는 지우고 글만 남긴다. 표 행은 칸을 띄어 쓴 한 문장으로 본다."""
     dropped_cites = 0
     blanked = 0
-    out_lines: list[str] = []
+    paragraphs: list[list[str]] = [[]]
 
-    for raw_line in body.splitlines():
+    raw_lines = body.splitlines()
+    for i, raw_line in enumerate(raw_lines):
         if not raw_line.strip():
-            out_lines.append("")
+            paragraphs.append([])
             continue
-        if MD_HR_RE.match(raw_line) or MD_TABLE_SEP_RE.match(raw_line):
-            out_lines.append(raw_line)
+        if MD_HR_RE.match(raw_line) or MD_TABLE_SEP_RE.match(raw_line) or MD_HEADER_RE.match(raw_line):
             continue
-
-        if raw_line.strip().startswith("|") and raw_line.strip().endswith("|"):
-            row, d = _check_sentence(raw_line, valid_cites, allowed, memo_nums)
-            dropped_cites += d
-            if row:
-                out_lines.append(row)
-            else:
-                blanked += 1
-            continue
-
-        prefix, rest = "", raw_line
-        hdr = MD_HEADER_PREFIX_RE.match(raw_line)
-        lst = MD_LIST_PREFIX_RE.match(raw_line)
-        if hdr:
-            prefix, rest = raw_line[: hdr.end()], raw_line[hdr.end():]
-        elif lst:
-            prefix, rest = lst.group(1), raw_line[lst.end():]
-
-        kept: list[str] = []
-        for sentence in _split_sentences(rest):
+        if i + 1 < len(raw_lines) and MD_TABLE_SEP_RE.match(raw_lines[i + 1]):
+            continue  # 표 머리 행(칸 이름)
+        line = MD_EMPHASIS_RE.sub("", raw_line)
+        lst = MD_LIST_PREFIX_RE.match(line)
+        if lst:
+            line = line[lst.end():]
+        if line.strip().startswith("|") and line.strip().endswith("|"):
+            sentences = [" ".join(c.strip() for c in line.strip().strip("|").split("|") if c.strip())]
+        else:
+            sentences = _split_sentences(line)
+        for sentence in sentences:
             s, d = _check_sentence(sentence, valid_cites, allowed, memo_nums)
             dropped_cites += d
             if s:
-                kept.append(s)
+                paragraphs[-1].append(s)
             else:
                 blanked += 1
-        if kept:
-            out_lines.append(f"{prefix}{' '.join(kept)}")
 
-    normalized: list[str] = []
-    for ln in out_lines:
-        if not ln and (not normalized or not normalized[-1]):
-            continue
-        normalized.append(ln)
-    return "\n".join(normalized).strip(), dropped_cites, blanked
+    return "\n\n".join(" ".join(p) for p in paragraphs if p), dropped_cites, blanked
+
+
+def _fallback_title(cited: list[dict[str, Any]]) -> str:
+    """인용한 근거 줄의 회사·계정 이름으로 만든 제목. 길면 이름 수를 줄인다(글자를 자르지 않는다)."""
+    companies = list(dict.fromkeys(ln["company"] for ln in cited if ln.get("company")))
+    labels = list(dict.fromkeys(ln["label"] for ln in cited if ln.get("label") and ln.get("value") is not None))
+    for n_co, n_label in ((3, 2), (2, 2), (2, 1), (1, 1), (3, 0), (1, 0)):
+        names = [p for p in ("·".join(companies[:n_co]), "·".join(labels[:n_label])) if p]
+        title = " ".join([*names, TITLE_SUFFIX])
+        # 계정 이름에 숫자가 든 경우(주석 번호 등)는 숫자 검사를 거치지 않은 값이라 쓰지 않는다
+        if names and len(title) <= TITLE_MAX and not numbers(_for_check(title)):
+            return title
+    return f"근거 {TITLE_SUFFIX}"
+
+
+def _verify_title(raw: str, cited: list[dict[str, Any]], allowed: _Allowed) -> tuple[str, bool]:
+    """(제목, LLM이 쓴 제목을 썼는지). 한 줄, TITLE_MAX자 이하, 숫자는 고른 근거에 있는 것만."""
+    title = _tidy(MD_EMPHASIS_RE.sub("", CITE_RE.sub(" ", raw)).lstrip("#-* ")) if "\n" not in raw.strip() else ""
+    if title and len(title) <= TITLE_MAX and _passes(title, allowed.everything(), allowed.changes):
+        return title, True
+    return _fallback_title(cited), False
 
 
 def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int]:
@@ -306,12 +320,14 @@ def verify(
         if c in lines
     ]
     subject = [lines[c] for c in dict.fromkeys(ordered) if c in lines]
+    title, title_from_llm = _verify_title(draft.title, subject, allowed)
     companies = sorted({ln["company"] for ln in subject if ln.get("company")})
     tags = sorted({t for ln in subject for t in ln.get("tags") or []})
 
     return {
         "schemaVersion": SCHEMA_VERSION,
         "summary": {
+            "title": title,
             "claims": claims,
             "body": body,
             "gaps": gaps,
@@ -327,6 +343,7 @@ def verify(
             "droppedItems": dropped_items,
             "blankedSentences": blanked,
             "dataVersionId": data_version_id,
+            "titleRewritten": not title_from_llm,
             "promptHash": prompt_hash,
             "warnings": list(dict.fromkeys(warnings)),
         },

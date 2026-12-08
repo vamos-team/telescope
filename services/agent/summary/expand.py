@@ -10,12 +10,14 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from analysis.common import doc_cite, quarter_end, table_cite, to_bil
+from analysis.common import TO_BIL, doc_cite, quarter_end, table_cite
 from analysis.nodes.expand import _chart_args, _dash_lines
 from analysis.sources import CardSkipped, ChartSource, DocCardSource, TableSource
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
 MAX_LINES = 300
+UNIT = "억원"
+BIL_UNIT = "십억원"
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
 EMPTY_EVIDENCE_MESSAGE = "정리할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요."
 NEWS_WARNING = "뉴스 카드는 아직 근거로 쓰지 못해 정리에서 뺐습니다."
@@ -43,6 +45,15 @@ class SummarySources:
     charts: ChartSource | None = None
 
 
+def to_eok(value: float | None, unit: str) -> tuple[float | None, str]:
+    """억원으로 바꾼 값(소수 첫째 자리)과 단위. 캔버스 카드 화면과 같은 단위·반올림이다(예: 5,523.1억원).
+    모르는 단위(%, 명 등)는 그대로 둔다. 검토(analysis)의 십억원 변환(`to_bil`)과 배수 표를 함께 쓴다."""
+    k = TO_BIL.get(unit)
+    if k is None:
+        return (None if value is None else round(value, 1)), unit
+    return (None if value is None else round(value * k * 10, 1)), UNIT
+
+
 def _within(as_of: date, published: date, period: str | None) -> bool:
     return published <= as_of and (period is None or quarter_end(period) <= as_of)
 
@@ -60,7 +71,7 @@ def _table_lines(card: dict[str, Any], cells: list, as_of: date) -> dict[str, di
         if cell.row not in rows or cell.col not in cols or not _within(as_of, cell.published_date, cell.period):
             continue
         edited, edit_value = _edited_value(card, cell.row, cell.col)
-        value, unit = to_bil(edit_value if edited else cell.value, cell.unit)
+        value, unit = to_eok(edit_value if edited else cell.value, cell.unit)
         if value is None and not edited:
             continue
         cite = table_cite(card["tableId"], cell.row, cell.col)
@@ -118,7 +129,7 @@ def _doc_lines(card: dict[str, Any], vid: str, info: Any, published: date) -> di
         }
     }
     for i, f in enumerate(info.figures):
-        value, unit = to_bil(f.value, f.unit)
+        value, unit = to_eok(f.value, f.unit)
         fc = doc_cite(vid, i if f.index is None else f.index)
         out[fc] = {**base, "cite": fc, "label": f.label, "period": f.period, "value": value, "unit": unit, "text": None}
     return out
@@ -285,15 +296,18 @@ def expand(
                 if NO_DATA_VERSION_WARNING not in warnings:
                     warnings.append(NO_DATA_VERSION_WARNING)
                 continue
+            # 차트 값도 억원으로 받는다. cite의 패널 ID는 카드 값 그대로다
             try:
-                spec = sources.charts(ctx, args)
+                spec = sources.charts(ctx, {**args, "unit": "eok"})
             except CardSkipped as e:
                 skipped.append({"cardId": cid, "reason": e.reason})
                 continue
             # 제목에 기간·숫자를 넣지 않는다(메모 출처 이름이 숫자 검사에 걸리지 않게)
             titles[cid] = f"{args['company']} 대시보드 카드"
             for cite, line in _dash_lines(card, args, spec, as_of).items():
-                lines[cite] = {**line, "cardId": cid}
+                # _dash_lines는 금액 단위를 십억원으로 적는다. 값은 억원으로 받았으므로 단위 이름만 맞춘다
+                unit = UNIT if line.get("unit") == BIL_UNIT else line.get("unit")
+                lines[cite] = {**line, "cardId": cid, "unit": unit}
             used_card_ids.append(cid)
         elif kind == "summary":
             # AI 정리 카드를 다시 근거로 쓰면 AI가 쓴 글이 근거가 되는 순환이 생긴다

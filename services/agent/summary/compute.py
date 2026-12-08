@@ -10,7 +10,9 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from analysis.common import fmt, quarter_label, table_cite, to_bil
+from analysis.common import fmt, quarter_label, table_cite
+
+from summary.expand import to_eok
 
 MAX_PERIOD_FACTS = 20
 MAX_COMPANY_FACTS = 15
@@ -51,11 +53,11 @@ def _base_col(
 
 
 def _diff_and_pct(prv: dict[str, Any], cur: dict[str, Any]) -> tuple[float, float, str | None]:
-    """(십억원 증감, 정렬용 변화율, 증감률 표기). 원래 값(raw)이 있으면 그것으로 계산한다(#434).
+    """(억원 증감, 정렬용 변화율, 증감률 표기). 원래 값(raw)이 있으면 그것으로 계산한다(#434).
     분모(기준 값)가 실제로 0이면 증감률은 없고(None), 정렬에서는 가장 큰 변화로 본다."""
     if prv.get("raw") is not None and cur.get("raw") is not None and prv.get("rawUnit") == cur.get("rawUnit"):
         base, now = prv["raw"], cur["raw"]
-        diff = to_bil(now - base, cur["rawUnit"])[0]
+        diff = to_eok(now - base, cur["rawUnit"])[0]
         if diff is None:
             diff = round(cur["value"] - prv["value"], 1)
     else:
@@ -142,8 +144,8 @@ def compute(
             for j in range(i + 1, len(ordered)):
                 hi, lo = ordered[i], ordered[j]
                 if hi.get("raw") is not None and lo.get("raw") is not None and hi.get("rawUnit") == lo.get("rawUnit"):
-                    diff_bil = to_bil(hi["raw"] - lo["raw"], hi["rawUnit"])[0]
-                    diff = diff_bil if diff_bil is not None else round(hi["value"] - lo["value"], 1)
+                    diff_eok = to_eok(hi["raw"] - lo["raw"], hi["rawUnit"])[0]
+                    diff = diff_eok if diff_eok is not None else round(hi["value"] - lo["value"], 1)
                 else:
                     diff = round(hi["value"] - lo["value"], 1)
                 latest = max((hi, lo), key=lambda x: x["publishedDate"])
