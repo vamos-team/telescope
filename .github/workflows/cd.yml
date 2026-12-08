@@ -288,30 +288,40 @@ jobs:
           cp kustomization.yaml "$RUNNER_TEMP/kustomization.full.yaml"
           "$RUNNER_TEMP/kustomize" edit set replicas "canvas=${CURRENT:-1}"
           apply_all
-          check deployment/research 300s keep || exit 1
-          check deployment/auth 300s || exit 1
-          check deployment/canvas 300s || exit 1
-          for i in $(seq 1 24); do
-            ready=true
-            for pod in $(kubectl -n "$NAMESPACE" get pods -l app=canvas -o name); do
-              logs=$(kubectl -n "$NAMESPACE" logs "$pod" --tail=1000 2>/dev/null || true)
-              grep -q "partitions assigned" <<<"$logs" || ready=false
+          check deployment/research 300s keep || true
+          check deployment/auth 300s || true
+          check deployment/canvas 300s || true
+          if [ -z "$FAILED" ]; then
+            partitions=false
+            for i in $(seq 1 24); do
+              ready=true
+              for pod in $(kubectl -n "$NAMESPACE" get pods -l app=canvas -o name); do
+                logs=$(kubectl -n "$NAMESPACE" logs "$pod" --tail=1000 2>/dev/null || true)
+                grep -q "partitions assigned" <<<"$logs" || ready=false
+              done
+              [ "$ready" = true ] && { partitions=true; break; }
+              sleep 5
             done
-            [ "$ready" = true ] && break
-            [ "$i" -eq 24 ] && { echo "::error::canvas가 토픽 파티션을 받지 못해 확장하지 않음"; exit 1; }
-            sleep 5
-          done
-          cp "$RUNNER_TEMP/kustomization.full.yaml" kustomization.yaml
-          apply_all
-          check deployment/canvas 300s || exit 1
-          check deployment/frontend 300s || exit 1
-          check statefulset/chroma 300s || exit 1
-          check deployment/pg-proxy 120s || exit 1
-          check statefulset/agent 300s || exit 1
+            if [ "$partitions" = true ]; then
+              cp "$RUNNER_TEMP/kustomization.full.yaml" kustomization.yaml
+              apply_all
+              check deployment/canvas 300s || true
+            else
+              echo "::error::canvas가 토픽 파티션을 받지 못해 확장하지 않음"
+              FAILED="$FAILED canvas-scale"
+            fi
+          else
+            echo "::warning::앞선 실패로 canvas를 확장하지 않는다"
+          fi
+          check deployment/frontend 300s || true
+          check statefulset/chroma 300s || true
+          check deployment/pg-proxy 120s || true
+          check statefulset/agent 300s || true
           # 워커는 종료 신호 뒤 적재를 최대 540초 기다리므로 그보다 길게 본다
-          [ "$SKIP_WORKER" = true ] || check statefulset/ingestion-worker 660s || exit 1
-          check deployment/retrieval 300s || exit 1
-          check deployment/model-server 300s || exit 1
+          [ "$SKIP_WORKER" = true ] || check statefulset/ingestion-worker 660s || true
+          check deployment/retrieval 300s || true
+          check deployment/model-server 300s || true
+          if [ -n "$FAILED" ]; then echo "::error::배포 실패:$FAILED"; exit 1; fi
 
       - name: 배포 실패 원인 출력
         if: failure() && steps.deploy.outcome == 'failure'
