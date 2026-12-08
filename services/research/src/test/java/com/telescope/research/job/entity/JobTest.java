@@ -190,6 +190,20 @@ class JobTest {
     }
 
     @Test
+    void 시계_차이로_ai_시작이_접수보다_앞서면_접수_시각을_둔다() {
+        Job job = Job.create(JobType.CARD_PLAN);
+        job.start(NOW);
+
+        // ai 시계가 2초 빨라 접수(NOW)보다 앞선 시작 시각을 준다. 대기 시간이 음수가 되지 않게 접수 시각을 둔다
+        job.syncFrom(JobStatus.RUNNING, null, NOW.plusSeconds(10), NOW.minusSeconds(2), null);
+        assertThat(job.getStartedAt()).isEqualTo(NOW);
+
+        job.syncFrom(JobStatus.SUCCEEDED, null, NOW.plusSeconds(10), NOW.minusSeconds(2), NOW.plusSeconds(4));
+        assertThat(job.getStartedAt()).isEqualTo(NOW);
+        assertThat(job.getFinishedAt()).isEqualTo(NOW.plusSeconds(4));
+    }
+
+    @Test
     void QUEUED에서_바로_SUCCEEDED를_받아도_ai_시작_시각을_쓴다() {
         Job job = Job.create(JobType.ANALYSIS);
 

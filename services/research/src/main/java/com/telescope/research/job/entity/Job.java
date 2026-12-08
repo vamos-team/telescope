@@ -133,7 +133,7 @@ public class Job extends BaseTimeEntity {
      * <p>시각(#580): 조회한 시각이 아니라 ai가 실제로 시작·종료한 시각({@code aiStartedAt}, {@code aiFinishedAt})을 남긴다.
      * 시작 시각은 접수할 때 넣어 둔 값(접수 시각)을 ai가 실제로 시작한 시각으로 고친다. 그래서 {@code startedAt - createdAt}이
      * ai 대기열에서 기다린 시간이 된다. ai가 시각을 주지 않으면(예전 ai) 지금까지처럼 {@code now}를 쓴다.
-     * 두 서버의 시계가 조금 어긋나도 종료가 시작보다 앞서지 않게 맞춘다.
+     * 두 서버의 시계가 조금 어긋나도 시작이 접수보다, 종료가 시작보다 앞서지 않게 맞춘다.
      */
     public void syncFrom(JobStatus aiStatus, String aiErrorMessage, LocalDateTime now,
                          LocalDateTime aiStartedAt, LocalDateTime aiFinishedAt) {
@@ -162,9 +162,13 @@ public class Job extends BaseTimeEntity {
         }
     }
 
-    /** ai가 실제로 시작한 시각을 알면 시작 시각을 그 값으로 고친다. */
+    /**
+     * ai가 실제로 시작한 시각을 알면 시작 시각을 그 값으로 고친다. 다만 접수 시각(지금 값)보다 앞서면 고치지 않는다.
+     * ai는 접수받은 뒤에야 시작하므로 앞선다면 두 서버의 시계 차이다. 접수 시각은 이 서버 시계로 찍어 생성 시각보다 늦으므로,
+     * 이렇게 두면 대기 시간({@code startedAt - createdAt})이 음수가 되지 않는다. 같은 값이 반복돼도 결과는 같다.
+     */
     private void correctStartedAt(LocalDateTime aiStartedAt) {
-        if (aiStartedAt != null) {
+        if (aiStartedAt != null && (startedAt == null || !aiStartedAt.isBefore(startedAt))) {
             this.startedAt = aiStartedAt;
         }
     }
