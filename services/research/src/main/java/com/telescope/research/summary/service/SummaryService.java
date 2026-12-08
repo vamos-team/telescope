@@ -110,7 +110,7 @@ public class SummaryService {
             SummaryRun run = runRepository.save(SummaryRun.start(canvasId, snapshot.lastSeq(),
                     SummaryJson.write(snapshotJson(snapshot.quarter(), cards, links)), asOfDate,
                     dataVersion == null ? null : dataVersion.id(),
-                    SummaryJson.write(documents.stream().map(AnalysisDocument::documentVersionId).toList()),
+                    SummaryJson.write(documents.stream().map(SummaryService::allowedJson).toList()),
                     SummaryJson.write(selected), jobId, userId, source, instruction));
             jobService.queueStartRequest(jobId, new SummaryRequest(run.getId().toString(), asOfDate, instruction,
                     selected, dataVersion, documents.stream().map(SummaryService::allowed).toList(),
@@ -178,6 +178,14 @@ public class SummaryService {
         json.put("quarter", quarter);
         json.put("cards", cards);
         json.put("links", links);
+        return json;
+    }
+
+    /** 저장 때 문서 cite를 고른 문서 카드({@code docId} = 문서 번호)와 잇는 데 쓸 허용 문서 한 건. */
+    private static Map<String, Object> allowedJson(AnalysisDocument d) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("documentId", d.documentId().toString());
+        json.put("documentVersionId", d.documentVersionId().toString());
         return json;
     }
 

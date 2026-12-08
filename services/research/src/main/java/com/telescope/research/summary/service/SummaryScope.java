@@ -57,6 +57,18 @@ final class SummaryScope {
         return ids;
     }
 
+    /** 범위 안 문서 카드: 문서 번호({@code docId}) → 그 문서를 담은 카드 ID들. */
+    static Map<String, Set<String>> docCards(JsonNode cards, Set<String> ids) {
+        Map<String, Set<String>> out = new LinkedHashMap<>();
+        for (JsonNode card : cards) {
+            String id = card.path("id").asString("");
+            if (ids.contains(id) && "doc".equalsIgnoreCase(card.path("kind").asString("")) && card.path("docId").isString()) {
+                out.computeIfAbsent(card.path("docId").asString(), k -> new LinkedHashSet<>()).add(id);
+            }
+        }
+        return out;
+    }
+
     /** 범위 안 카드만 남긴 카드 목록. 근거 ID 확인({@code EvidenceScope})에 넘긴다. */
     static JsonNode cardsIn(JsonNode cards, Set<String> ids) {
         ArrayNode kept = JsonNodeFactory.instance.arrayNode();

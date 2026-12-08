@@ -100,7 +100,9 @@ class SummaryServiceTest {
                 card("t2", "table", "tableId", "20260319000111:D320000", "rows", List.of(5), "cols", List.of(0)),
                 card("c1", "compare", "sources", List.of("t2")),
                 card("t3", "table", "tableId", "20260320000999:D320000", "rows", List.of(1), "cols", List.of(0)),
-                card("m1", "memo", "text", "예산 검토용")),
+                card("m1", "memo", "text", "예산 검토용"),
+                card("d1", "doc", "docId", "17"),     // 허용 문서 17(버전 41)
+                card("d2", "doc", "docId", "18")),    // 허용 문서 18(버전 42), 고르지 않음
                 List.of(link("t1", "c1", "비교"), link("c1", "t2", null), link("t1", "t3", "고르지 않은 카드")));
         canvas.roles.put(owner, "owner");
         canvas.roles.put(editor, "edit");
@@ -108,7 +110,8 @@ class SummaryServiceTest {
         ai.reset();
         Mockito.reset(documentService, dataSyncService);
         when(documentService.analysisDocuments(any(), any(), any())).thenReturn(
-                List.of(new AnalysisDocument(17L, 41L, "SKT", LocalDate.of(2026, 2, 10), null)));
+                List.of(new AnalysisDocument(17L, 41L, "SKT", LocalDate.of(2026, 2, 10), null),
+                        new AnalysisDocument(18L, 42L, "KT", LocalDate.of(2026, 2, 11), null)));
         when(dataSyncService.activeVersion()).thenReturn(Optional.empty());
     }
 
@@ -117,7 +120,7 @@ class SummaryServiceTest {
     }
 
     private SummaryStartResponse start() {
-        return summaryService.start(editor, request("세 줄로", "t1", "c1", "m1"), "web");
+        return summaryService.start(editor, request("세 줄로", "t1", "c1", "m1", "d1"), "web");
     }
 
     @Test
@@ -142,8 +145,8 @@ class SummaryServiceTest {
         assertThat(sent.asOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));
         assertThat(sent.instruction()).isEqualTo("SKT 감가상각비 흐름을 세 줄로");
         assertThat(sent.selectedCardIds()).containsExactly("t1", "c1");
-        assertThat(sent.allowedDocuments()).extracting(d -> d.documentVersionId()).containsExactly("41");
-        assertThat(sent.canvas().cards()).hasSize(5);  // 비교 카드의 원본 표와 연결을 agent가 찾는다
+        assertThat(sent.allowedDocuments()).extracting(d -> d.documentVersionId()).containsExactly("41", "42");  // 허용 문서는 캔버스 전체 규칙(분석과 같음)
+        assertThat(sent.canvas().cards()).hasSize(7);  // 비교 카드의 원본 표와 연결을 agent가 찾는다
         assertThat(sent.dataVersion()).isNull();
     }
 
@@ -205,7 +208,8 @@ class SummaryServiceTest {
                         claim("문서 근거", "[doc:41]")),
                 "감가상각비가 줄었다 " + T1_CELL + ". 문서 " + "[doc:41].",
                 List.of(cite(T1_CELL, "t1", "2026-03-18"), cite(T2_CELL, "t2", "2026-03-19"),
-                        cite(T3_CELL, "t3", "2026-03-20"), cite("[doc:41]", null, "2026-02-10"),
+                        cite(T3_CELL, "t3", "2026-03-20"), cite("[doc:41]", "d1", "2026-02-10"),  // 고른 문서 카드
+                        cite("[doc:42]", "d2", "2026-02-11"),                                  // 허용 문서지만 고르지 않음
                         cite("[doc:99]", null, "2026-02-10"),                                  // 허용 문서 아님
                         cite("[20260318000532:D320000#r6c1]", "t1", "2026-04-02")),            // 기준 시점 뒤
                 Map.of("usedCardIds", List.of("t1", "c1"), "expandedSourceCardIds", List.of("t2"),
@@ -215,7 +219,7 @@ class SummaryServiceTest {
 
         SummaryResponse shown = summaryService.get(viewer, response.summaryId());
         assertThat(shown.status()).isEqualTo(JobStatus.SUCCEEDED);
-        assertThat(shown.droppedCiteCount()).isEqualTo(5);  // 근거 목록 3 + 주장 cite 2
+        assertThat(shown.droppedCiteCount()).isEqualTo(6);  // 근거 목록 4 + 주장 cite 2
         assertThat(shown.droppedChartCount()).isEqualTo(1);
         assertThat(shown.createdSource()).isEqualTo("web");
         Map<?, ?> summary = (Map<?, ?>) ((Map<?, ?>) shown.result()).get("summary");
@@ -230,7 +234,7 @@ class SummaryServiceTest {
                 .containsExactlyInAnyOrder(T1_CELL, T2_CELL, "[doc:41]");
 
         // 고른 카드 + 비교 카드의 원본 표. 위치·만든 곳·보는 기간은 싣지 않고, 메모 카드는 text, 다른 카드는 카드 메모를 싣는다
-        assertThat(shown.evidenceCards()).extracting(c -> c.get("id")).containsExactly("t1", "c1", "m1", "t2");
+        assertThat(shown.evidenceCards()).extracting(c -> c.get("id")).containsExactly("t1", "c1", "m1", "d1", "t2");
         assertThat(shown.evidenceCards().get(0)).containsExactlyEntriesOf(ordered("id", "t1", "kind", "table",
                 "tableId", "20260318000532:D320000", "rows", List.of(5, 6), "cols", List.of(0, 1),
                 "edits", Map.of("5,0", 600.0), "memo", "감가상각비"));
@@ -245,9 +249,31 @@ class SummaryServiceTest {
         assertThat(summaryService.list(viewer, canvasId)).singleElement().satisfies(s -> {
             assertThat(s.instruction()).isEqualTo("세 줄로");
             assertThat(s.title()).isEqualTo("SKT 감가상각비 정리");
-            assertThat(s.selectedCardIds()).containsExactly("t1", "c1", "m1");
+            assertThat(s.selectedCardIds()).containsExactly("t1", "c1", "m1", "d1");
             assertThat(s.status()).isEqualTo(JobStatus.SUCCEEDED);
         });
+    }
+
+    @Test
+    void 문서_카드를_고르지_않았으면_허용_문서의_cite도_빼고_문서_카드가_아닌_cardId도_뺀다() {
+        SummaryStartResponse tableOnly = summaryService.start(editor, request("표만", "t1"), "web");
+        ai.status = succeeded(List.of(claim("표 근거", T1_CELL), claim("문서만 근거", "[doc:41]")),
+                "표 근거 " + T1_CELL + ".",
+                List.of(cite(T1_CELL, "t1", "2026-03-18"), cite("[doc:41]", "d1", "2026-02-10")), Map.of());
+        assertThat(jobService.getJob(tableOnly.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        Map<?, ?> summary = (Map<?, ?>) ((Map<?, ?>) summaryService.get(viewer, tableOnly.summaryId()).result()).get("summary");
+        assertThat(((List<?>) summary.get("claims")).stream().map(c -> (Object) ((Map<?, ?>) c).get("text")).toList())
+                .containsExactly("표 근거");
+        assertThat(((List<?>) summary.get("cites")).stream().map(c -> (Object) ((Map<?, ?>) c).get("cite")).toList())
+                .containsExactly(T1_CELL);
+
+        // 문서 카드를 골랐어도 cite의 cardId가 그 문서 카드가 아니면 뺀다(근거 카드 링크가 엉뚱한 카드로 가지 않게)
+        SummaryStartResponse wrongCard = summaryService.start(editor, request("문서", "t1", "d1"), "web");
+        ai.status = succeeded(List.of(claim("표 근거", T1_CELL), claim("문서 근거", "[doc:41]")),
+                "표 근거 " + T1_CELL + ".",
+                List.of(cite(T1_CELL, "t1", "2026-03-18"), cite("[doc:41]", "t1", "2026-02-10")), Map.of());
+        assertThat(jobService.getJob(wrongCard.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(summaryService.get(viewer, wrongCard.summaryId()).droppedCiteCount()).isEqualTo(2);  // 근거 목록 1 + 주장 cite 1
     }
 
     @Test

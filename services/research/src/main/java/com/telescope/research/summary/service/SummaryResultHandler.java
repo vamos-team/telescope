@@ -15,6 +15,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +27,9 @@ import java.util.regex.Pattern;
  * 정리 작업이 끝나면 cite를 다시 확인해 그 실행의 결과로 저장한다(#630, docs/ai/agent-summary.md 7.3).
  *
  * <ul>
- *   <li>범위(C6·C10): research가 실행할 때 고정한 고른 카드와 그중 비교·차트 카드의 원본 표({@link SummaryScope}), 허용 문서로 판단한다.
+ *   <li>범위(C6·C10): research가 실행할 때 고정한 고른 카드와 그중 비교·차트 카드의 원본 표({@link SummaryScope})로 판단한다.
+ *       문서 cite({@code [doc:버전]})는 허용 문서 중 <b>고른 문서 카드</b>({@code docId})의 버전만 인정하고, 그 cite의
+ *       {@code cardId}도 그 문서 카드여야 한다(고르지 않은 문서는 허용 목록에 있어도 근거가 아니다).
  *       워커가 돌려준 {@code meta.usedCardIds}·{@code expandedSourceCardIds}가 이 범위를 벗어나면 결과를 완료하지 않는다.</li>
  *   <li>기준 시점(C9): 근거의 발행일은 {@code summary.cites[].publishedDate}로 본다. 있고 기준 시점 이하여야 한다.</li>
  *   <li>{@code summary.cites[]}에서 위 둘을 통과한 근거만 남기고, {@code claims[].cites}도 그 근거로 거른다. cite를 모두 잃은 주장은
@@ -47,6 +50,9 @@ public class SummaryResultHandler implements JobResultHandler {
 
     /** 본문 안의 근거 ID: 문서 {@code [doc:…]}, 대시보드 {@code [dash:…]}, 표 셀 {@code […#r{행}c{열}]}. */
     private static final Pattern BODY_CITE = Pattern.compile("\\[(?:doc:[^\\[\\]]+|dash:[^\\[\\]]+|[^\\[\\]\\s]+#r\\d+c\\d+)]");
+
+    /** 문서 cite {@code [doc:버전]}·{@code [doc:버전#f번호]}에서 버전 번호. */
+    private static final Pattern DOC_CITE = Pattern.compile("^\\[?doc:([^#\\]]+)(?:#[^\\]]*)?]?$");
 
     private final SummaryRunRepository runRepository;
 
@@ -76,9 +82,17 @@ public class SummaryResultHandler implements JobResultHandler {
         requireWithin(root.path("meta").path("usedCardIds"), new HashSet<>(selected), "usedCardIds", jobId);
         requireWithin(root.path("meta").path("expandedSourceCardIds"), cardIds, "expandedSourceCardIds", jobId);
 
-        List<Long> documents = new ArrayList<>();
-        SummaryJson.read(run.getAllowedDocuments()).forEach(n -> documents.add(n.asLong()));
-        EvidenceScope scope = EvidenceScope.of(SummaryScope.cardsIn(snapshotCards, cardIds), documents);
+        // 허용 문서 중 고른 문서 카드의 문서만: 문서 버전 → 그 문서를 담은 고른 카드
+        Map<String, Set<String>> docCards = SummaryScope.docCards(snapshotCards, cardIds);
+        Map<String, Set<String>> versionCards = new HashMap<>();
+        SummaryJson.read(run.getAllowedDocuments()).forEach(d -> {
+            Set<String> cards = docCards.get(d.path("documentId").asString(""));
+            if (cards != null && d.path("documentVersionId").isString()) {
+                versionCards.put(d.path("documentVersionId").asString(), cards);
+            }
+        });
+        EvidenceScope scope = EvidenceScope.of(SummaryScope.cardsIn(snapshotCards, cardIds),
+                versionCards.keySet().stream().map(Long::valueOf).toList());
 
         int dropped = 0;
         Set<String> kept = new HashSet<>();
@@ -86,7 +100,8 @@ public class SummaryResultHandler implements JobResultHandler {
             for (int i = cites.size() - 1; i >= 0; i--) {
                 JsonNode c = cites.get(i);
                 String cite = text(c.get("cite"));
-                if (cite != null && scope.allows(cite) && publishedOnOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
+                if (cite != null && scope.allows(cite) && docCardMatches(cite, c.get("cardId"), versionCards)
+                        && publishedOnOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
                     kept.add(cite);
                 } else {
                     cites.remove(i);
@@ -160,6 +175,16 @@ public class SummaryResultHandler implements JobResultHandler {
             }
         }
         return removed;
+    }
+
+    /** 문서 cite면 그 {@code cardId}가 그 문서를 담은 고른 문서 카드인지. 문서가 아닌 cite는 늘 참이다. */
+    private static boolean docCardMatches(String cite, JsonNode cardId, Map<String, Set<String>> versionCards) {
+        Matcher m = DOC_CITE.matcher(cite.strip());
+        if (!m.matches()) {
+            return true;
+        }
+        Set<String> cards = versionCards.get(m.group(1));
+        return cards != null && cardId != null && cardId.isString() && cards.contains(cardId.asString());
     }
 
     /** 워커가 돌려준 카드 목록이 범위 안에 있는지. 없거나 비어 있으면 통과한다. */
