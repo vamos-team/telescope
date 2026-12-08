@@ -65,6 +65,9 @@ class JobWorker:
       넘기면 FAILED로 기록한다. 큐에서 기다리던 작업은 QUEUED로 남아 재시작 시 FAILED가 된다.
     - time_limits에 있는 작업 종류는 실행 시간이 상한을 넘으면 FAILED로 끝내고 늦게 온 결과는 버린다(#332).
       스레드는 강제로 끊을 수 없어, 실행 자리는 파이프라인이 실제로 끝날 때 비운다.
+    - dedicated에 있는 작업 종류는 자기 전용 큐와 전용 워커(그 개수만큼)로만 돈다(#579). 공용 워커(concurrency)는
+      나머지 종류만 꺼낸다. 그래서 긴 작업(분석·질문 생성)이 공용 자리를 모두 차지해도 사용자가 기다리는
+      짧은 작업(카드 구성)은 바로 시작한다. 전용 자리가 다 차면 그 종류끼리만 줄을 선다.
 
     큐 길이는 제한하지 않는다(한도 초과 시 429 응답 여부는 ai-contract 2.8 열림).
     """
@@ -80,6 +83,7 @@ class JobWorker:
         store_retry_delay: float,
         pending_retry_interval: float,
         time_limits: Mapping[JobType, float] | None = None,
+        dedicated: Mapping[JobType, int] | None = None,
     ) -> None:
         self._repository = repository
         self._registry = registry
@@ -89,10 +93,16 @@ class JobWorker:
         self._store_retry_delay = store_retry_delay
         self._pending_retry_interval = pending_retry_interval
         self._time_limits = dict(time_limits or {})
-        # 파이프라인 전용 풀. 멈춘 파이프라인이 상태 저장(기본 풀)을 막지 않게 나눈다
-        self._pipeline_pool = ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="pipeline")
+        # 전용 자리가 1개 이상인 종류만 따로 돈다. 0이면 공용 자리를 같이 쓴다(이전 동작)
+        self._dedicated = {job_type: n for job_type, n in (dedicated or {}).items() if n > 0}
+        # 파이프라인 전용 풀. 멈춘 파이프라인이 상태 저장(기본 풀)을 막지 않게 나눈다. 공용·전용 자리를 합한 크기다
+        self._pipeline_pool = ThreadPoolExecutor(
+            max_workers=concurrency + sum(self._dedicated.values()), thread_name_prefix="pipeline")
 
+        # 공용 큐와 전용 종류별 큐. 각 큐는 자기 워커만 꺼낸다
         self._queue: asyncio.Queue[QueuedJob] = asyncio.Queue()
+        self._dedicated_queues: dict[JobType, asyncio.Queue[QueuedJob]] = {
+            job_type: asyncio.Queue() for job_type in self._dedicated}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stopping: asyncio.Event | None = None
         self._accepting = False
@@ -112,7 +122,10 @@ class JobWorker:
     def start(self) -> None:
         self._loop = asyncio.get_running_loop()
         self._stopping = asyncio.Event()
-        self._tasks = [asyncio.create_task(self._run_forever()) for _ in range(self._concurrency)]
+        self._tasks = [asyncio.create_task(self._run_forever(self._queue)) for _ in range(self._concurrency)]
+        for job_type, count in self._dedicated.items():
+            queue = self._dedicated_queues[job_type]
+            self._tasks += [asyncio.create_task(self._run_forever(queue)) for _ in range(count)]
         self._retry_task = asyncio.create_task(self._retry_pending_forever())
         self._accepting = True
 
@@ -120,8 +133,9 @@ class JobWorker:
         """어느 스레드에서 불러도 된다."""
         if not self._accepting or self._loop is None:
             raise WorkerUnavailableError
+        queue = self._dedicated_queues.get(job.job_type, self._queue)
         try:
-            self._loop.call_soon_threadsafe(self._queue.put_nowait, job)
+            self._loop.call_soon_threadsafe(queue.put_nowait, job)
         except RuntimeError as e:  # 루프가 이미 닫혔다
             raise WorkerUnavailableError from e
 
@@ -151,9 +165,10 @@ class JobWorker:
             # 저장하지 못한 작업은 RUNNING으로 남고, 재시작 시 FAILED로 정리된다
             logger.error("최종 상태를 저장하지 못한 채 종료한다: %d건", len(self._pending))
 
-    async def _run_forever(self) -> None:
+    async def _run_forever(self, queue: "asyncio.Queue[QueuedJob]") -> None:
+        """한 워커. 맡은 큐(공용 또는 한 종류의 전용 큐)에서만 꺼낸다."""
         while True:
-            job = await self._next_job()
+            job = await self._next_job(queue)
             if job is None:
                 return
             task = asyncio.current_task()
@@ -164,14 +179,14 @@ class JobWorker:
                 logger.exception("작업 처리 중 예상하지 못한 오류: job_id=%s", job.context.job_id)
             finally:
                 self._running.pop(task, None)
-                self._queue.task_done()
+                queue.task_done()
 
-    async def _next_job(self) -> QueuedJob | None:
-        """다음 작업을 꺼낸다. 종료가 시작되면 None."""
+    async def _next_job(self, queue: "asyncio.Queue[QueuedJob]") -> QueuedJob | None:
+        """맡은 큐에서 다음 작업을 꺼낸다. 종료가 시작되면 None."""
         assert self._stopping is not None
         if self._stopping.is_set():
             return None
-        get = asyncio.ensure_future(self._queue.get())
+        get = asyncio.ensure_future(queue.get())
         stop = asyncio.ensure_future(self._stopping.wait())
         try:
             await asyncio.wait({get, stop}, return_when=asyncio.FIRST_COMPLETED)
@@ -184,7 +199,7 @@ class JobWorker:
         job = get.result()
         if self._stopping.is_set():
             # 종료 중에 꺼낸 작업은 시작하지 않는다. DB에 QUEUED로 남아 재시작 시 정리된다
-            self._queue.task_done()
+            queue.task_done()
             return None
         return job
 
