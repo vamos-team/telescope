@@ -94,6 +94,15 @@ app:
   job:
     # ai가 끝났다고 알려 준 작업의 결과 저장이 이 횟수만큼 실패하면 FAILED로 끝낸다(#63)
     result-save-max-attempts: 5
+    # 아무도 조회하지 않는 작업의 주기 갱신(#590, job.md D12). 재무 데이터 적재는 datasync 스케줄러가 따로 맡는다
+    reconcile:
+      enabled: ${JOB_RECONCILE_ENABLED:true}
+      # 갱신 주기. 끝나지 않은 작업이 없으면 DB 조회 한 번으로 끝난다
+      interval: ${JOB_RECONCILE_INTERVAL:PT1M}
+      # 한 주기에 확인하는 작업 수(오래된 것부터). 작업 하나당 ai 상태 조회 한 번
+      batch-size: ${JOB_RECONCILE_BATCH_SIZE:50}
+      # ai에 닿지 못한 작업(접수 번호 없음·조회 실패)을 실패로 끝내기까지의 시간. ai가 진행 중이라고 답하는 작업은 끝내지 않는다
+      stale-after: ${JOB_RECONCILE_STALE_AFTER:PT1H}
   storage:
     local:
       base-dir: ${FILE_STORAGE_DIR:./data/files}
