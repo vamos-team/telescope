@@ -105,6 +105,10 @@ function dropSource(tableCardId: string) {
   const c = card.value;
   if (!c) return;
   const rest = c.sources.filter((s) => s !== tableCardId), pos = { x: c.x, y: c.y };
+  // 비교 카드를 다시 만들면 원본 표 선이 아닌 연결(사용자 선 · 선 메모)과 카드 메모가 사라지므로 미리 묻는다
+  const lost = cv.links.filter((l) => (l.source === c.id || l.target === c.id) && !c.sources.includes(l.source === c.id ? l.target : l.source));
+  const memos = lost.filter((l) => l.memo).length;
+  if (lost.length && !window.confirm(`이 표를 빼면 비교 카드를 다시 만들어 연결 ${lost.length}개${memos ? `(메모 ${memos}개 포함)` : ""}가 사라집니다. 뺄까요?`)) return;
   cv.remove(c.id);
   if (!cv.cards.some((x) => x.id === c.id)) cv.createCompare(rest, false, pos);  // 남의 메모가 있으면 지워지지 않는다
 }

@@ -91,7 +91,7 @@ function hideSidebar() {
     side === "left" ? ".float.fl" : ".float.fr",
   )?.focus());
 }
-// 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 함께 옮긴다
+// 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
 type ResizeCursor = "ew-resize" | "ns-resize" | "nwse-resize" | "nesw-resize";
 const cardResizeCursor = ref<ResizeCursor>();
 const resizingCard = ref(false);
@@ -148,7 +148,7 @@ function resizeCard(event: PointerEvent) {
   card.addEventListener("pointermove", move);
   card.addEventListener("lostpointercapture", (e) => {
     card.removeEventListener("pointermove", move);
-    if (id && (nx !== startX || ny !== startY)) cv.move(id, nx, ny);
+    // 카드 크기는 저장하지 않으므로 왼쪽 · 위 변으로 옮긴 위치도 저장하지 않는다(현재 화면에만). 위치만 저장하면 다시 열 때 폭은 기본값이라 반대편 변이 움직인다
     resizingCard.value = false;
     cardResizeCursor.value = cardResizeEdge(e, document.elementFromPoint(e.clientX, e.clientY))?.cursor;
   }, { once: true });

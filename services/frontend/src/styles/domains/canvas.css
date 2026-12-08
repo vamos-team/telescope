@@ -38,6 +38,11 @@
   pointer-events: none;
 }
 
+/* 보기 권한도 검토 지적 라벨과 상세 창(닫기 · 분석 화면에서 보기)은 연다. 조회일 뿐 편집이 아니다(#553) */
+.flow-wrap.ro .vue-flow__node :is(.flag, .flag-pop button) {
+  pointer-events: auto;
+}
+
 .flow-wrap.ro .vue-flow__handle {
   display: none;
 }
@@ -394,6 +399,8 @@ table.g td small {
   background: transparent;
 }
 
+/* 스크롤 중이 아니어도 마우스를 올리거나 안에 포커스가 있으면 막대를 보여 넘치는 내용이 있음을 알린다 */
+.card :is(.tw, .periods):is(:hover, :focus-within)::-webkit-scrollbar-thumb,
 .card :is(.tw, .periods).scrolling::-webkit-scrollbar-thumb {
   background: var(--border-strong);
 }
