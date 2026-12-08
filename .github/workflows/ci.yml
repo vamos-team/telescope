@@ -27,6 +27,7 @@ jobs:
       ai_ingest: ${{ steps.diff.outputs.ai_ingest }}
       ai_mcp: ${{ steps.diff.outputs.ai_mcp }}
       ai_model: ${{ steps.diff.outputs.ai_model }}
+      k8s: ${{ steps.diff.outputs.k8s }}
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -61,6 +62,7 @@ jobs:
             echo "ai_ingest=$(changed '^(services/ingestion-worker/|libs/job-shell/)')"
             echo "ai_mcp=$(changed '^services/retrieval/')"
             echo "ai_model=$(changed '^services/model-server/')"
+            echo "k8s=$(changed '^infra/k8s/')"
           } | tee -a "$GITHUB_OUTPUT"
 
   backend:
@@ -298,9 +300,25 @@ jobs:
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:retrieval
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:retrieval,mode=max
 
+  k8s:
+    needs: changes
+    if: needs.changes.outputs.k8s == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: kustomize 설치
+        run: curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz" | tar xz -C "$RUNNER_TEMP" kustomize
+      - name: 매니페스트 생성 확인
+        working-directory: infra/k8s
+        run: |
+          "$RUNNER_TEMP/kustomize" build . > /dev/null
+          for f in kafka-topics.yaml gpu/*.yaml; do python3 -c 'import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))' "$f"; done
+
   # 필수 체크(ruleset require-ci)가 요구하는 이름. 서비스별 결과를 모아 하나로 판정한다
   build:
-    needs: [changes, backend, frontend, ai-server]
+    needs: [changes, backend, frontend, ai-server, k8s]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
