@@ -236,3 +236,39 @@ class UploadedDocument(BaseModel):
             tags=p.tags,
             cite=f"[{doc}]",
         )
+
+
+class NewsArticle(BaseModel):
+    article_id: str
+    title: str
+    publisher: str
+    published_date: str
+    url: str | None
+    description: str | None
+    image_url: str | None
+    matched: int
+    cite: str
+
+
+class NewsSearch(BaseModel):
+    data_version_id: int
+    articles: list[NewsArticle]
+
+
+class DocumentTableHit(BaseModel):
+    table_id: str
+    document_version_id: str
+    doc_type: str
+    period: str | None
+    published_date: str
+    section: str
+    title: str
+    matched: int
+    header: list[str]
+    rows: list[list[str]]
+    cite: str
+
+
+class DocumentTableSearch(BaseModel):
+    data_version_id: int
+    tables: list[DocumentTableHit]

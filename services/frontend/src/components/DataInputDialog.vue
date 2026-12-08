@@ -11,6 +11,8 @@ import { SyncError } from "../sync/outbox";
 import { useCanvas } from "../stores/canvas";
 import type { Pick } from "./SourcePanel.vue";
 import NoticeBanner from "./NoticeBanner.vue";
+import PeriodPicker from "./PeriodPicker.vue";
+import DatePicker from "./DatePicker.vue";
 
 const emit = defineEmits<{ close: []; add: [items: Pick[]] }>();
 const file = ref<HTMLInputElement>(), over = ref(false), busy = ref(false);
@@ -101,13 +103,13 @@ function add() {
       <NoticeBanner v-if="bad" tone="error">올릴 수 없는 자료가 {{ bad }}개 있어요</NoticeBanner>
       <div class="drop"><h4>사내 자료 <small>여러 개 선택 가능</small></h4>
         <div v-if="SYNC_MODE === 'server'" class="upload-fields">
-          <label>대상 회사
-            <select v-model="selectedCompany" required :disabled="busy || !cv.canEdit">
-              <option disabled value="">회사를 선택하세요</option>
-              <option v-for="company in companies" :key="company" :value="company">{{ company }}</option>
-            </select>
-          </label>
-          <label>발행일 (선택) <input v-model="publishedDate" type="date" :disabled="busy || !cv.canEdit" /></label>
+          <div class="fld">대상 회사
+            <PeriodPicker v-model="selectedCompany" align="left" aria-label="대상 회사" :disabled="busy || !cv.canEdit"
+              :label="selectedCompany || '회사를 선택하세요'" :options="companies.map((c) => ({ value: c, label: c }))" />
+          </div>
+          <div class="fld">발행일 (선택)
+            <DatePicker v-model="publishedDate" label="발행일" :disabled="busy || !cv.canEdit" />
+          </div>
         </div>
         <div class="zone" :class="{ over }" @dragover.prevent="over = true" @dragleave="over = false" @drop.prevent="drop">
           <div v-for="(i, index) in items" :key="index" class="frow" :class="{ w: i.code }">

@@ -1,0 +1,664 @@
+/* ==========================================================================
+ * Dashboard Panels, SvgChart, KPIs, Heatmap & DashPreviewDialog (#400, #483)
+ * ========================================================================== */
+
+/* --- Dashboard Grid & Panel Card --- */
+.adder.spanel .dgrid,
+.adder.spanel .dgrid.hrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: stretch;
+}
+
+.adder.spanel .dk {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) 14px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  overflow-x: auto;
+  transition: background var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+}
+
+.adder.spanel .dk:hover {
+  background: var(--state-hover-soft);
+}
+
+.adder.spanel .dk.sel {
+  background: var(--state-hover-soft);
+  border-color: var(--border-strong);
+}
+
+.adder.spanel .dk header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-2);
+  line-height: 1.35;
+}
+
+.adder.spanel .dk header b {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+}
+
+.adder.spanel .dk .lab2 {
+  margin: 0;
+}
+
+/* --- DashPanel Body, Legend & SVG Chart --- */
+.dpanel {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.card .dpanel {
+  padding: 0 14px var(--space-2-5);
+}
+
+.dleg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.dleg small {
+  margin-left: auto;
+  color: var(--text-caption);
+}
+
+.dleg span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dleg span.hl {
+  font-weight: var(--weight-bold);
+  color: var(--text-strong);
+}
+
+.dleg i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.dpanel .cap {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.adder.spanel .dpanel .cap {
+  font-size: var(--text-2xs);
+}
+
+svg.dchart {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.adder.spanel svg.dchart {
+  max-height: 210px;
+}
+
+svg.dchart text {
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  fill: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+svg.dchart text.b {
+  fill: var(--text-strong);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-xs);
+}
+
+svg.dchart text.m {
+  fill: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+svg.dchart text.tw,
+svg.dchart text.tw.b {
+  fill: var(--text-on-dark);
+  font-size: var(--text-xs);
+}
+
+svg.dchart .gl {
+  stroke: var(--border-default);
+  stroke-dasharray: 3 4;
+}
+
+svg.dchart .axis {
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+}
+
+svg.dchart .ref {
+  stroke: var(--text-placeholder);
+  stroke-dasharray: 3 3;
+}
+
+svg.dchart rect:hover,
+svg.dchart circle:hover {
+  opacity: 0.82;
+}
+
+svg.dchart circle.donut-seg {
+  transition: opacity var(--dur-fast) var(--ease-standard);
+  cursor: default;
+}
+
+/* Cited Highlight Overlay inside SvgChart (#483) */
+svg.dchart .hl-band {
+  fill: color-mix(in srgb, var(--brand-primary-weak) 65%, transparent);
+  pointer-events: none;
+}
+
+svg.dchart .hl-line {
+  stroke: var(--brand-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+svg.dchart .hl-bar {
+  stroke: var(--text-strong);
+  stroke-width: 2;
+}
+
+svg.dchart .hl-halo {
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+svg.dchart .hl-dot {
+  stroke: var(--surface-elevated);
+  stroke-width: 2;
+}
+
+svg.dchart text.hl-val {
+  fill: var(--brand-primary-text);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-xs);
+}
+
+svg.dchart text.hl-lbl {
+  fill: var(--brand-primary-text);
+  font-weight: var(--weight-bold);
+}
+
+svg.dchart .hl-donut {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--text-strong) 25%, transparent));
+}
+
+.dpanel .empty-chart {
+  padding: var(--space-5) var(--space-2);
+  text-align: center;
+  color: var(--text-caption);
+  font-size: var(--text-sm);
+}
+
+.dpanel .empty-chart .retry {
+  margin-left: var(--space-1-5);
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+/* --- KPI Tiles --- */
+.dkpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-2-5);
+}
+
+.adder.spanel .dkpis {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-2);
+}
+
+.dkpi {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) 14px;
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+
+.adder.spanel .dkpi {
+  padding: var(--space-2-5);
+  min-width: 0;
+  box-shadow: none;
+  border: 0;
+  background: var(--state-tile);
+}
+
+.adder.spanel .dkpi > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dkpi.cited {
+  border-color: var(--brand-primary);
+  background: color-mix(in srgb, var(--brand-primary-weak) 45%, var(--surface-elevated));
+  box-shadow: 0 0 0 1px var(--brand-primary);
+}
+
+.dkpi .l {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.adder.spanel .dkpi .l {
+  font-size: var(--text-xs);
+}
+
+.dkpi .l svg {
+  margin-left: auto;
+  width: 56px;
+  height: 28px;
+}
+
+.adder.spanel .dkpi .l svg {
+  width: 38px;
+  height: 18px;
+}
+
+.dkpi .sp {
+  fill: none;
+  stroke: var(--chart-1);
+  stroke-width: 1.6;
+  opacity: 0.6;
+}
+
+.dkpi .spd {
+  fill: var(--chart-1);
+}
+
+.dkpi .spc {
+  fill: var(--brand-primary);
+  stroke: var(--surface-elevated);
+  stroke-width: 1.5;
+}
+
+.dkpi .v {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+}
+
+.adder.spanel .dkpi .v {
+  font-size: var(--text-md);
+  letter-spacing: -0.01em;
+}
+
+.dkpi .d {
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.adder.spanel .dkpi .d {
+  font-size: var(--text-2xs);
+}
+
+/* --- Dashboard Tables & YoY Heatmap --- */
+.dpanel .tbl {
+  overflow-x: auto;
+}
+
+.dpanel .tbl table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.adder.spanel .dpanel .tbl table {
+  font-size: var(--text-xs);
+}
+
+.dpanel .tbl th {
+  font-weight: var(--weight-medium);
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+  text-align: left;
+  padding: var(--space-1-5) var(--space-2);
+  border-bottom: 1px solid var(--table-border-strong);
+  white-space: nowrap;
+}
+
+.adder.spanel .dpanel .tbl th {
+  font-size: var(--text-2xs);
+  padding: 5px var(--space-1-5);
+}
+
+.dpanel .tbl td {
+  padding: 7px var(--space-2);
+  border-bottom: 1px solid var(--table-border);
+  white-space: nowrap;
+}
+
+.adder.spanel .dpanel .tbl td {
+  padding: var(--space-1-5);
+}
+
+.dpanel .tbl .n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dpanel .ftbl tr.b td {
+  font-weight: var(--weight-bold);
+  color: var(--text-strong);
+}
+
+.dpanel th.cited-col {
+  color: var(--brand-primary-text);
+  font-weight: var(--weight-bold);
+}
+
+.dpanel td.cited-cell {
+  background: var(--brand-primary-weak);
+  color: var(--brand-primary-text);
+  font-weight: var(--weight-bold);
+  border-radius: var(--radius-xs);
+}
+
+.dpanel table.heat td {
+  padding: var(--space-1) var(--space-1-5);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dpanel table.heat td:first-child {
+  text-align: left;
+  color: var(--text-secondary);
+}
+
+.dpanel table.heat th {
+  text-align: right;
+}
+
+.dpanel table.heat th:first-child {
+  text-align: left;
+}
+
+.dpanel table.heat .cell {
+  display: block;
+  border-radius: var(--radius-sm);
+  padding: 3px var(--space-2);
+}
+
+.dpanel table.heat small {
+  display: block;
+  font-size: var(--text-2xs);
+  color: var(--text-caption);
+}
+
+/* Annual Insight Block inside DashPanel */
+.lab2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-caption);
+  margin-bottom: var(--space-1-5);
+}
+
+.lab2,
+.lab2 .tag {
+  white-space: nowrap;
+}
+
+.lab2 .tag {
+  flex: none;
+}
+
+.lab2 small {
+  flex: 1 1 120px;
+  min-width: 0;
+  white-space: normal;
+  margin-left: auto;
+  font-weight: var(--weight-regular);
+  font-size: var(--text-2xs);
+}
+
+.aip {
+  border: 1.5px solid color-mix(in srgb, var(--brand-primary-text) 55%, transparent);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3) 14px;
+}
+
+.dpanel .aip {
+  margin-top: var(--space-1);
+}
+
+.ai-lab {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--brand-primary-text);
+  margin-bottom: var(--space-1-5);
+}
+
+.aip p {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed);
+}
+
+/* Dashboard Skeletons */
+.dskel {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-1) var(--space-1);
+}
+
+.dskel-leg {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: center;
+}
+
+.dskel-bars {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  align-items: end;
+  gap: var(--space-2-5);
+  height: 150px;
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--state-tile);
+}
+
+/* --- DashPreviewDialog (#483) --- */
+.share.dpv {
+  width: min(740px, calc(100vw - var(--space-8)));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  gap: 14px;
+}
+
+.dpv-head {
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.dpv-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.dpv-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+}
+
+.dpv-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--brand-primary-weak);
+  color: var(--brand-primary-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+
+.dpv-meta {
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.dpv-sub {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.dpv-cite-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-canvas);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.dpv-cite-lab {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-caption);
+}
+
+.dpv-cite-period {
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.dpv-cite-val {
+  margin-left: auto;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-primary-text);
+}
+
+.dpv-body {
+  min-height: 140px;
+  display: grid;
+  align-content: center;
+}
+
+.dpv-kpi-hit {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--brand-primary-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.dpv-error {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: 28px var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-canvas);
+  text-align: center;
+}
+
+.dpv-error-msg {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text-strong);
+}
+
+.dpv-error-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.dpv-retry {
+  margin-top: var(--space-1);
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-strong);
+}
+
+.dpv-retry:hover {
+  background: var(--state-hover);
+}
+
+.dpv-foot {
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.dpv-foot-note {
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.dpv-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}

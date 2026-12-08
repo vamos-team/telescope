@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // IR·공시 문서 보고서 창(#494, #524): 에이전트 보고서(.aview .doc)와 동일한 단일 연속 문서 레이아웃(페이지 분할 없음)
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { displayQuarter } from "../local/period";
 import { api, docAfterCutoff, docQuarter, KIND_LABEL } from "../api";
 import type { DocUnit, DocUnitText } from "../sync/http";
 import { useCanvas } from "../stores/canvas";
@@ -263,13 +264,13 @@ onBeforeUnmount(() => {
       <div ref="scrollEl" class="docrep-scroll" @scroll="onScroll">
         <article class="docrep-doc">
           <div class="dtop">
-            <h1>{{ doc.title }}</h1>
+            <h1>{{ displayQuarter(doc.title) }}</h1>
             <div class="meta">
-              <span>{{ headerMeta }}</span>
+              <span>{{ displayQuarter(headerMeta) }}</span>
             </div>
             <div v-if="afterCutoff" class="overlay-notice docrep-cutoff" role="status">
               <b>기준 시점 이후 문서</b>
-              <span>페이지 기준 시점({{ cv.pageQuarter }}) 이후에 공개된 자료입니다. 분석 근거에서는 제외됩니다.</span>
+              <span>페이지 기준 시점({{ displayQuarter(cv.pageQuarter) }}) 이후에 공개된 자료입니다. 분석 근거에서는 제외됩니다.</span>
             </div>
           </div>
 

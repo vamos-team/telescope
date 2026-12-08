@@ -96,6 +96,8 @@ CREATE TABLE jobs (
   공유할 상대가 없다.
 - `asyncio.Queue` + `MAX_CONCURRENT_JOBS`(기본 2)개의 워커 코루틴으로 처리한다. 이 워커 수가 곧
   동시 실행 상한이다.
+- 카드 구성(`CARD_PLAN`)은 전용 큐와 `CARD_PLAN_CONCURRENT_JOBS`(기본 2)개의 전용 워커로 따로 돈다(#579, A11).
+  공용 워커는 카드 구성을 꺼내지 않고, 전용 워커는 카드 구성만 꺼낸다. 파이프라인 스레드 풀은 두 수를 합한 크기다.
 - 파이프라인 함수는 동기 함수로 받고 `asyncio.to_thread`로 실행해 이벤트 루프를 막지 않는다.
   상태 기록(DB 쓰기)은 파이프라인 스레드가 아니라 워커 코루틴이 하고, 저장소 호출도
   `asyncio.to_thread`로 실행한다.
@@ -383,16 +385,74 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 - **남은 일**: 10분은 임시 값이다. ai팀의 실행 시간 측정이 끝나면 다시 정한다(`config.py` TODO). 실행 자리를 제때 비우려면 LLM 호출마다
   타임아웃이 필요하다(ai). 마감 시각을 `JobContext`로 넘길지도 그때 정한다.
 
+#### A11. 카드 구성은 전용 실행 자리에서 돌린다 (#579)
+
+- **상황**: job-shell은 작업 종류와 관계없이 FIFO 큐 하나와 공용 워커(`MAX_CONCURRENT_JOBS`, 운영 4, agent 파드 1대)를 같이 썼다.
+  카드 구성은 사용자가 입력창 앞에서 기다리는 짧은 작업(LLM 2번, 수 초~수십 초)이다. 배포 이미지에서 입력창이 켜지면서(#575) 실제 사용자가 쓴다.
+- **문제**: 분석·질문 생성(상한 각 600초)이 공용 자리를 모두 차지하면 카드 구성이 그 뒤에 줄을 서서 최대 10분을 기다린다.
+  #526 연결 점검(2026-12-08)에서 코드로 확인했다(`worker.py` 단일 큐).
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 종류별 전용 자리: 카드 구성 전용 큐와 전용 워커** (선택) | 긴 작업이 공용 자리를 모두 써도 카드 구성은 바로 시작한다. 기존 구조(큐 + 고정 워커)를 그대로 두고 큐와 워커를 하나 더 둘 뿐이라 종료·시간 상한·저장 재시도 동작이 그대로다. 카드 구성끼리 몰리면 그 안에서만 줄을 선다 |
+| (b) 짧은 작업 우선 큐 | 대기열 순서만 바꾼다. 이미 실행 중인 긴 작업은 비켜 주지 않으므로, 공용 자리가 모두 차 있으면 여전히 최대 10분을 기다린다 |
+| (c) 전용 자리 + 남는 공용 자리도 빌려 쓰기 | 카드 구성이 몰릴 때 조금 더 빨라진다. 대신 큐 두 개를 함께 기다리는 분배 로직이 필요하고(동시에 꺼낸 작업 되돌리기 등), 카드 구성은 짧아 이득이 작다. 실제로 몰리는지 지표로 본 뒤 정한다 |
+| (d) 카드 구성 전용 agent 배포 | 파드 단위로 완전히 나뉜다. 대신 파드 하나 몫의 메모리(요청 1.5Gi)·배포 설정(infra)·모델 서버 연결이 더 들고, 한 이미지로 두 역할을 나누는 설정이 필요하다 |
+
+- **값**: 기본 2. 카드 구성은 LLM·retrieval·모델 서버 HTTP 응답을 기다리는 작업이라 스레드 두 개를 더해도 CPU·메모리 부담이 작다.
+  기본값이 들어 있어 배포 설정을 바꾸지 않아도 적용된다. `0`이면 전용 자리 없이 공용 자리를 같이 쓴다(이전 동작, 되돌리기용).
+- **영향**: 동시에 도는 파이프라인 최대 수가 `MAX_CONCURRENT_JOBS + CARD_PLAN_CONCURRENT_JOBS`가 된다(운영 4 + 2).
+  ingest-worker처럼 카드 구성을 등록하지 않은 서버는 전용 워커가 놀기만 한다(작업이 오지 않음).
+- **확인**: `tests/test_dedicated_slots.py`
+  - 공용 자리 1개를 분석이 쥐고 있어도 카드 구성이 바로 성공한다.
+  - `0`이면 이전처럼 `QUEUED`로 기다린다.
+  - 카드 구성이 전용 자리를 다 써도 분석은 공용 자리에서 바로 돌고, 두 번째 카드 구성은 공용 자리로 넘어가지 않는다.
+  - 기본값은 2다.
+  - 종료 대기 시간을 넘긴 전용 자리 작업도 `FAILED`(종료 사유)로 남는다.
+
+#### A12. 작업 대기·실행을 지표로 내보낸다 (#295)
+
+- **상황**: job-shell `/metrics`는 HTTP 요청 수·처리 시간·처리 중 요청만 셌다. 카드 구성 전용 실행 자리(A11)로 동시 실행이 운영 4개에서 6개로 늘었다. #580으로 research에서 ai 대기 시간(`startedAt - createdAt`)을 알 수 있게 됐지만, job-shell 안에서 큐에 몇 개가 쌓였고 얼마나 기다렸는지는 볼 수 없었다.
+- **결정**: 작업 지표 5개를 같은 `/metrics`(prometheus_client 기본 레지스트리)에 더한다. 값은 프로세스(파드) 하나 기준이다.
+
+| 지표 | 종류 | 라벨 | 재는 곳 | 보려는 것 |
+|---|---|---|---|---|
+| `job_queue_depth` | Gauge | `lane`, `job_type` | `submit`에서 +1, 워커가 꺼낼 때 −1 | 큐에 쌓인 작업 수. 전용 자리가 모자라는지 |
+| `job_running` | Gauge | `lane`, `job_type` | 워커가 작업을 맡는 동안 +1 | 실행 자리 사용량. 시간 초과 뒤 자리를 붙잡은 동안도 센다 |
+| `job_wait_seconds` | Histogram | `job_type` | 큐에 들어온 때 → 실행 시작(`mark_running` 성공 뒤) | job-shell 안에서 기다린 시간 |
+| `job_run_seconds` | Histogram | `job_type`, `outcome`(`succeeded`·`failed`·`timeout`) | 실행 시작 → 결과가 정해진 때 | 실행 시간 분포. 시간 상한(A10)을 정할 근거 |
+| `job_slot_held_after_timeout_seconds` | Histogram | `job_type` | 시간 초과로 실패 처리한 때 → 파이프라인이 실제로 끝난 때 | 멈춘 파이프라인이 자리를 더 붙잡은 시간(A10, #581) |
+
+- `lane`은 `shared`(공용 자리)·`dedicated`(종류별 전용 자리, A11)다. `job_type`은 `analysis`·`prediction`·`card-plan`·`document-preparation`·`data-sync`다.
+- 버킷은 `0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1200, 3600`초다. 작업은 수 초~수십 분이라 HTTP 버킷(최대 60초)과 따로 둔다.
+- `timeout`의 실행 시간은 상한에 닿은 때까지만 잰다. 그 뒤 스레드가 자리를 붙잡은 시간은 `job_slot_held_after_timeout_seconds`로 따로 잰다. 한 숫자로 합치면 상한이 얼마나 지켜지는지와 멈춘 호출이 얼마나 오래 가는지를 구분할 수 없다.
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 큐 길이를 재는 법 | (a) 넣고 뺄 때 Gauge를 올리고 내림 (b) 수집할 때 `asyncio.Queue.qsize()` 읽기(콜백 Gauge) | **(a)** — 수집은 이벤트 루프 밖 스레드에서 일어난다. 그 스레드가 asyncio 큐를 직접 읽지 않게 한다. prometheus_client의 Gauge 증감은 스레드 안전하다 | (b): 이벤트 루프 밖에서 큐를 읽는다. 큐가 종류별로 여러 개라 콜백도 늘어난다 |
+| research 대기 시간과의 관계 | 둘 다 본다 | research `startedAt - createdAt`(#580)은 research → ai 전달을 포함한 대기다. `job_wait_seconds`는 job-shell 큐 안의 대기다. 둘의 차이가 전달 시간이다 | — |
+
+- **수집**: Prometheus(#349, `infra/k8s/prometheus.yaml`)가 이미 `agent:8000`·`ingestion-worker:8000`의 `/metrics`를 모은다. 배포하면 따로 설정하지 않아도 모인다.
+  - 예: 카드 구성 대기 p95는 `histogram_quantile(0.95, sum by (le) (rate(job_wait_seconds_bucket{job_type="card-plan"}[5m])))`.
+- **남은 일**: #295의 배포 환경 측정에서 볼 파드 CPU 스로틀링(`container_cpu_cfs_throttled_periods_total`)은 지금 수집 대상(앱 `/metrics`만)에 없다. kubelet/cAdvisor 수집을 더할지, 측정 때 `kubectl top`으로 볼지 infra와 정한다.
+- **확인**: `tests/test_metrics.py`
+  - 대기·실행 중 수가 자리별로 오르내리고, 끝나면 원래대로 돌아온다(공용 자리의 분석, 전용 자리의 카드 구성).
+  - 기다린 시간과 실행 시간을 성공·실패별로 남긴다.
+  - 시간 초과는 실행 시간과 자리를 더 붙잡은 시간을 따로 남긴다.
+  - `/metrics`에 작업 지표가 나온다.
+
 ### 2.9 설정 (환경변수)
 
 | 변수 | 필수 | 기본값 | 설명 |
 |---|---|---|---|
 | `INTERNAL_API_KEY` | ○ | — | backend와 공유하는 비밀키 |
 | `DB_PATH` | ○ | — | SQLite 파일 경로 (`data/` 아래 권장) |
-| `MAX_CONCURRENT_JOBS` | | 2 | 동시 실행 상한 (1 이상) |
+| `MAX_CONCURRENT_JOBS` | | 2 | 공용 동시 실행 상한 (1 이상) |
+| `CARD_PLAN_CONCURRENT_JOBS` | | 2 | 카드 구성 전용 실행 자리(0 이상, #579 A11). 공용 자리와 따로 센다. 0이면 공용 자리를 같이 쓴다 |
 | `ANALYSIS_TIMEOUT_SECONDS` | | 600 | 분석 실행 시간 상한(초). 임시 값(A10) |
 | `PREDICTION_TIMEOUT_SECONDS` | | 600 | 질문 생성 실행 시간 상한(초). 임시 값(A10) |
 | `CARD_PLAN_TIMEOUT_SECONDS` | | 300 | 프롬프트 카드 구성 실행 시간 상한(초). 임시 값, 운영 측정 뒤 정한다(#527, `card-plan.md` 5장) |
+| `EVALUATION_TIMEOUT_SECONDS` | | 600 | 예측 평가 실행 시간 상한(초). 질문 생성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#289, `ai-contract.md` 2.17) |
 | `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
 | `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |

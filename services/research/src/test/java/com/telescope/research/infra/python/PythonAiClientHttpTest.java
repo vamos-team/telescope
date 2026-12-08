@@ -196,6 +196,36 @@ class PythonAiClientHttpTest {
         assertThat(status.status()).isEqualTo(AiJobStatus.SUCCEEDED);
         assertThat(status.result()).isEqualTo(Map.of("summary", "요약"));
         assertThat(status.errorMessage()).isNull();
+        // 시각을 주지 않는 예전 ai 응답도 그대로 읽는다(#580)
+        assertThat(status.startedAt()).isNull();
+        assertThat(status.finishedAt()).isNull();
+    }
+
+    @Test
+    void 상태_조회는_ai가_실제로_시작_종료한_시각을_시간대와_함께_읽는다() {
+        // job-shell(pydantic)이 내는 모양: UTC, 마이크로초, Z 표기
+        server.expect(requestTo(BASE + "/internal/v1/jobs/job-1"))
+                .andRespond(withSuccess("""
+                        {"jobId":"job-1","status":"SUCCEEDED","result":{},"errorMessage":null,
+                         "startedAt":"2026-12-08T01:06:42.831708Z","finishedAt":"2026-12-08T01:06:42.834547Z"}""",
+                        MediaType.APPLICATION_JSON));
+
+        JobStatusResponse status = client.getJobStatus(com.telescope.research.job.entity.JobType.CARD_PLAN, "job-1");
+
+        assertThat(status.startedAt()).isEqualTo(java.time.OffsetDateTime.parse("2026-12-08T01:06:42.831708Z"));
+        assertThat(status.finishedAt().toInstant()).isEqualTo(java.time.Instant.parse("2026-12-08T01:06:42.834547Z"));
+    }
+
+    @Test
+    void 상태_조회는_모르는_필드가_더_와도_읽는다() {
+        // ai가 먼저 배포돼 응답에 필드가 늘어도 backend가 상태를 읽을 수 있어야 한다(배포 순서, #580)
+        server.expect(requestTo(BASE + "/internal/v1/jobs/job-1"))
+                .andRespond(withSuccess("""
+                        {"jobId":"job-1","status":"RUNNING","result":null,"errorMessage":null,"progress":40}""",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(client.getJobStatus(com.telescope.research.job.entity.JobType.ANALYSIS, "job-1").status())
+                .isEqualTo(AiJobStatus.RUNNING);
     }
 
     @Test

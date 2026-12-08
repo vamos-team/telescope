@@ -65,7 +65,8 @@ def test_tools_have_no_scope_arguments(server) -> None:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
-                          "read_uploaded_document", "build_chart"}
+                          "read_uploaded_document", "build_chart", "search_news",
+                          "search_document_tables"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
         assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",
@@ -201,6 +202,20 @@ def test_get_document_table(server) -> None:
     assert err["code"] == "DOCUMENT_NOT_ALLOWED"
 
 
+def test_search_document_tables(server) -> None:
+    got = _run(_call(server, "search_document_tables", {"corp_code": "SKT", "keywords": ["무선"]})).structured_content
+    assert got["data_version_id"] == 1
+    t = got["tables"][0]
+    assert (t["table_id"], t["document_version_id"], t["cite"]) == ("ir:skt-2025q4#t3", "41", "[doc:41]")
+    assert t["rows"] == [["무선", "1,200"]]
+    # 허용 목록에 없는 문서의 표는 나오지 않는다
+    only_42 = {**SCOPE, "X-Scope-Allowed-Document-Keys": f"42={KEYS['42']}"}
+    assert _run(_call(server, "search_document_tables", {"corp_code": "SKT", "keywords": ["무선"]},
+                      only_42)).structured_content["tables"] == []
+    err = _error(_run(_call(server, "search_document_tables", {"corp_code": "삼성", "keywords": ["무선"]})))
+    assert err["code"] == "INVALID_QUERY"
+
+
 def test_read_uploaded_document(server) -> None:
     doc = _run(_call(server, "read_uploaded_document", {"document_version_id": "51"})).structured_content
     assert doc["published_date"] == "2026-03-02" and doc["cite"] == "[doc:51]"
@@ -294,3 +309,26 @@ def test_screen_and_mcp_share_cached_chart(server, monkeypatch) -> None:
               "kind": "margin_lines", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "eok"},
     )
     assert res2.status_code == 200 and calls == 2
+
+
+def test_search_news_follows_scope_as_of(server) -> None:
+    headers = SCOPE | {"X-Scope-As-Of-Date": "2025-09-30"}
+    out = _run(_call(server, "search_news", {"corp_code": "SKT", "keywords": ["해킹"]}, headers)).structured_content
+    assert [a["article_id"] for a in out["articles"]] == ["a1"] and out["data_version_id"] == 1
+    assert out["articles"][0]["cite"] == "[news:a1]"
+
+
+def test_search_news_needs_data_version(server) -> None:
+    headers = {k: v for k, v in SCOPE.items() if k not in ("X-Scope-Data-Version-Id", "X-Scope-Duckdb-Path")}
+    body = _error(_run(_call(server, "search_news", {"corp_code": "SKT", "keywords": ["해킹"]}, headers)))
+    assert body["code"] == "INVALID_SCOPE"
+
+
+def test_search_news_unknown_company_is_invalid_query(server) -> None:
+    body = _error(_run(_call(server, "search_news", {"corp_code": "삼성", "keywords": ["해킹"]})))
+    assert body["code"] == "INVALID_QUERY"
+
+
+def test_search_news_accepts_date_from_string_and_corp_code(server) -> None:
+    r = _run(_call(server, "search_news", {"corp_code": "00159023", "keywords": ["해킹"], "date_from": "2025-06-01"}))
+    assert [a["article_id"] for a in r.structured_content["articles"]] == ["a2"]

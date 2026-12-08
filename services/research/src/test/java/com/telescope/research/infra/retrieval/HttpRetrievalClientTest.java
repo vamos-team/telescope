@@ -318,4 +318,86 @@ class HttpRetrievalClientTest {
         assertThatThrownBy(() -> client.search(VERSION, "자산")).hasMessageNotContaining("private-address")
                 .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
+
+    @Test
+    void 계정_키_목록은_GET으로_받아_그대로_돌려준다() {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics/keys"))
+                .andExpect(method(HttpMethod.GET)).andExpect(header("X-Internal-Api-Key", "test-key"))
+                .andRespond(withSuccess("""
+                        {"keys":[{"id":"rev","name":"매출(영업수익)","kind":"flow","quarterly":true,"separateFor":["SKT"],"aliases":["매출"]},
+                                 {"id":"dps","name":"주당 배당금","kind":"none","quarterly":false}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(client.metricKeys()).containsExactly(
+                new com.telescope.research.dashboard.dto.MetricKeyResponse("rev", "매출(영업수익)", "flow", true, List.of("SKT")),
+                new com.telescope.research.dashboard.dto.MetricKeyResponse("dps", "주당 배당금", "none", false, List.of()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"keys\":[]}", "{\"keys\":[{\"id\":\"rev\",\"kind\":\"flow\"}]}", "{}",
+            "{\"keys\":[{\"id\":\"rev\",\"name\":\"매출\",\"kind\":\"flow\",\"separateFor\":[\"SKT\",null]}]}"})
+    void 계정_키_목록의_모양이_틀리면_F002(String body) {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics/keys"))
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.metricKeys()).extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
+    void 계정_키_경로가_아직_없으면_F002() {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics/keys"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"Not Found\"}"));
+        assertThatThrownBy(() -> client.metricKeys()).extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
+    void 계정_키_목록도_내부_인증_실패는_다른_조회와_같이_C999() {
+        server.expect(requestTo("http://retrieval/internal/v1/financials/metrics/keys"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(401)).contentType(MediaType.APPLICATION_JSON).body("{\"code\":\"BAD_KEY\"}"));
+        assertThatThrownBy(() -> client.metricKeys()).extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    void 문서_검색은_판_임베딩_기준_시점과_허용_문서를_보내고_조각을_받는다() {
+        server.expect(requestTo("http://retrieval/internal/v1/documents/search"))
+                .andExpect(method(HttpMethod.POST)).andExpect(header("X-Internal-Api-Key", "test-key"))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},"asOfDate":"2026-12-07",
+                         "embed":"model@rev","q":"해킹 비용","limit":8,
+                         "documents":[{"documentVersionId":"88","docVersion":"ir:00159023:2025Q4@a1"}]}
+                        """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"asOfDate":"2026-12-07","hits":[{"documentVersionId":"88","docVersion":"ir:00159023:2025Q4@a1",
+                          "documentKey":"ir:00159023:2025Q4","company":"SKT","docType":"IR","period":"2025Q4",
+                          "publishedDate":"2026-02-05","unitId":"p3","page":3,"section":null,"tableIds":["t1"],
+                          "text":"해킹 대응 비용","score":0.82,"cite":"[doc:88]"}],
+                         "missingDocuments":[],"dataset":{"dataVersionId":3}}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.searchDocuments(VERSION, "model@rev", LocalDate.of(2026, 12, 7), "해킹 비용", 8, null,
+                List.of(new RetrievalClient.SearchDocument("88", "ir:00159023:2025Q4@a1")));
+        assertThat(result.hits()).singleElement().satisfies(h -> {
+            assertThat(h.unitId()).isEqualTo("p3");
+            assertThat(h.score()).isEqualTo(0.82);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"hits\":[],\"missingDocuments\":[],\"dataset\":{\"dataVersionId\":4}}",
+            "{\"hits\":[{\"documentVersionId\":\"88\"}],\"missingDocuments\":[],\"dataset\":{\"dataVersionId\":3}}",
+            "{\"missingDocuments\":[],\"dataset\":{\"dataVersionId\":3}}"})
+    void 문서_검색_응답의_판이_다르거나_모양이_틀리면_F002(String body) {
+        server.expect(requestTo("http://retrieval/internal/v1/documents/search"))
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.searchDocuments(VERSION, "m@r", LocalDate.of(2026, 12, 7), "q", 8, "SKT", List.of()))
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
+    void 문서_검색_경로가_아직_없으면_F002() {
+        server.expect(requestTo("http://retrieval/internal/v1/documents/search"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"Not Found\"}"));
+        assertThatThrownBy(() -> client.searchDocuments(VERSION, "m@r", LocalDate.of(2026, 12, 7), "q", 8, null, List.of()))
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
 }

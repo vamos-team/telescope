@@ -8,6 +8,8 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.dashboard.dto.MetricKeyResponse;
+import com.telescope.research.infra.retrieval.dto.DocumentSearchResult;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
 import com.telescope.research.filing.dto.FilingDocumentTable;
@@ -157,12 +159,54 @@ public class HttpRetrievalClient implements RetrievalClient {
         return result;
     }
 
+    /**
+     * 계정 키 목록(#540). retrieval 계약: {@code GET /internal/v1/financials/metrics/keys} →
+     * {@code { keys: [{ id, name, kind, quarterly, separateFor }] }}. 모양이 틀리거나 받지 못하면 {@code F002}.
+     * 내부 인증 실패는 다른 retrieval 조회와 같이 설정 오류라 {@code C999}다(api-spec 6.1).
+     */
+    @Override
+    public List<MetricKeyResponse> metricKeys() {
+        MetricKeysResponse result = call(() -> client.get().uri("/internal/v1/financials/metrics/keys")
+                .accept(MediaType.APPLICATION_JSON).retrieve().body(MetricKeysResponse.class), null);
+        if (result.keys() == null || result.keys().isEmpty()
+                || result.keys().stream().anyMatch(k -> k == null || k.id() == null || k.id().isBlank()
+                || k.name() == null || k.kind() == null
+                || (k.separateFor() != null && k.separateFor().stream().anyMatch(c -> c == null || c.isBlank())))) {
+            throw unavailable();
+        }
+        return result.keys().stream().map(k -> new MetricKeyResponse(k.id(), k.name(), k.kind(), k.quarterly(),
+                k.separateFor() == null ? List.of() : List.copyOf(k.separateFor()))).toList();
+    }
+
+    /**
+     * 공용 문서 내용 검색(#539). 계약은 {@code docs/backend/filing.md} "#539" 절. 응답의 판 번호가 다르거나
+     * 목록이 없으면 {@code F002}. 조각의 문서 범위는 부르는 쪽이 허용 목록과 다시 대조한다.
+     */
+    @Override
+    public DocumentSearchResult searchDocuments(RetrievalVersion version, String embed, LocalDate asOfDate, String query,
+                                                int limit, String corpCode, List<SearchDocument> documents) {
+        DocumentSearchResult result = post("/internal/v1/documents/search",
+                new DocumentSearchRequest(version, asOfDate.toString(), embed, query, limit, corpCode, documents),
+                DocumentSearchResult.class, null);
+        requireVersion(result.dataset(), version);
+        if (result.hits() == null || result.missingDocuments() == null
+                || result.hits().stream().anyMatch(h -> h == null || h.documentVersionId() == null || h.text() == null)) {
+            throw unavailable();
+        }
+        return result;
+    }
+
     private <T> T post(String path, Object request, Class<T> type, String tableId) {
+        return call(() -> client.post().uri(path, tableId == null ? new Object[0] : new Object[]{tableId})
+                .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
+                .body(request).retrieve().body(type), tableId);
+    }
+
+    /** 자리를 잡고 retrieval을 부른다. 오류 응답은 {@link #translate}로, 그 밖의 실패와 빈 응답은 {@code F002}로 바꾼다. */
+    private <T> T call(java.util.function.Supplier<T> request, String tableId) {
         acquireSlot();
         try {
-            T result = client.post().uri(path, tableId == null ? new Object[0] : new Object[]{tableId})
-                    .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
-                    .body(request).retrieve().body(type);
+            T result = request.get();
             if (result == null) {
                 throw unavailable();
             }
@@ -240,6 +284,17 @@ public class HttpRetrievalClient implements RetrievalClient {
     }
 
     record TableRequest(RetrievalVersion dataVersion) {
+    }
+
+    /** retrieval 계정 키 목록 응답(#540). */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record MetricKeysResponse(List<MetricKeyResponse> keys) {
+    }
+
+    /** retrieval 문서 검색 요청(#539). {@code corpCode}가 없으면 본문에서 뺀다. */
+    record DocumentSearchRequest(RetrievalVersion dataVersion, String asOfDate, String embed, String q, int limit,
+                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String corpCode,
+                                 List<SearchDocument> documents) {
     }
 
     record NotesRequest(RetrievalVersion dataVersion, String rceptNo, String noteNo, String basis) {

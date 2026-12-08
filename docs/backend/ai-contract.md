@@ -96,7 +96,7 @@ backend                                   ai
 | 자료 준비 시작 | `POST /internal/v1/jobs/document-preparation` | `202` + `{ "jobId": "..." }` | `PythonAiClient.startDocumentPreparation` |
 | 분석 시작 | `POST /internal/v1/jobs/analysis` | `202` + `{ "jobId": "..." }` | `PythonAiClient.startAnalysis` |
 | 예측 시작 | `POST /internal/v1/jobs/prediction` | `202` + `{ "jobId": "..." }` | `PythonAiClient.startPrediction` |
-| 상태 조회 | `GET /internal/v1/jobs/{jobId}` | `200` + `{ "jobId", "status", "result", "errorMessage" }` | `PythonAiClient.getJobStatus`. 폴링마다 반복 호출됨 |
+| 상태 조회 | `GET /internal/v1/jobs/{jobId}` | `200` + `{ "jobId", "status", "result", "errorMessage", "startedAt", "finishedAt" }` | `PythonAiClient.getJobStatus`. 폴링마다 반복 호출됨. `startedAt`·`finishedAt`은 job-shell이 실제로 실행을 시작·종료한 시각(UTC, ISO 8601 `Z` 표기), 그 전이면 `null`. backend는 조회 시각이 아니라 이 값을 작업 시각으로 남긴다(#580, `job.md` D11) |
 
 - 작업 종류별로 경로를 나눈 이유: 각 작업의 요청 바디(`AnalysisRequest`, `PredictionRequest`,
   `DocumentPreparationRequest`)가 서로 다르다. 하나의 경로(`POST /jobs`)에 `jobType`을 바디로
@@ -106,10 +106,8 @@ backend                                   ai
   backend가 "클라이언트"에게 보내는 응답 전용 규약이고, ai는 backend의 내부 호출 상대일
   뿐이라 `PythonAiClient`의 DTO(`JobStartResponse`, `JobStatusResponse`) 필드와 1:1로 맞는
   평평한 JSON이면 된다.
-- 재무 데이터 적재(`DataSyncRun`)는 #135에서 `Job`(`DATA_SYNC`)을 쓰도록 바꿨다(2.13). 예측 평가(`PredictionEvaluation`)는
-  `Job` 테이블을 쓰지 않지만(`docs/erd/entities.md` 3.6), "시작 → id 발급 → 상태 조회" 패턴 자체는 이
-  문서의 공통 규약을 그대로 따른다고 제안한다. 다만 평가가 폴링이 필요할 만큼 오래 걸리는
-  작업인지조차 정해지지 않았다 — **작업별 이슈(prediction)에서 결정.**
+- 재무 데이터 적재(`DataSyncRun`)는 #135에서 `Job`(`DATA_SYNC`)을 쓰도록 바꿨다(2.13). 예측 평가는 #289에서 `Job`(`EVALUATION`)과
+  이 문서의 "시작 → id 발급 → 상태 조회" 패턴을 그대로 쓰기로 정했다(2.17). 리포트 PDF를 읽고 LLM을 불러 수십 초가 걸린다.
 
 ### 2.5 오류 응답 규약
 
@@ -534,7 +532,7 @@ backend                                   ai
 }
 ```
 
-평가(`EVALUATION`, 기준 시점 이후 자료와 견주기)는 #219에서 정한다.
+평가(`EVALUATION`, 기준 시점 이후 자료와 견주기)는 #289에서 정했다(2.17).
 
 #### research가 저장할 때 하는 일
 
@@ -614,7 +612,7 @@ def register(registry: PipelineRegistry) -> None:
 - job-shell은 실제 모드에서 등록된 함수를 감싸 반환을 확인한다(`jobs/results.py`, 자료 준비의 원본 준비 감싸기와 같은 방식). 검토는 `schemaVersion`(정수 1)·`review`(객체), 질문 생성은 `schemaVersion`·`report`(객체, #332)·`questions`(목록)·`assumptions`(목록)가 있어야 하고, 자료 준비는 위 표의 모양을 확인한 뒤 retrieval이 읽을 파일로 저장한다(`jobs/prepared.py`, 결정은 `document.md` 10장). 어긋나면 작업은 "결과 형식이 올바르지 않습니다."로 실패하고 이유(키·타입 이름만)는 서버 로그에 남는다. 가짜 모드는 감싸지 않는다. 가짜 모드의 검토 결과는 요청의 캔버스·허용 문서로 만든 계약 모양이라 이 확인도 통과한다(`analysis.md` A18, #218).
 - 근거 범위(C6·C10)와 발행일(C9)은 지금처럼 research가 저장할 때 확인한다(서버 기준이 research에 있으므로 두 곳에 두지 않는다).
 - 파이프라인 함수가 받는 `payload`의 키는 snake_case다(`allowed_documents`, `document_id`, `data_version` 등). HTTP 요청은 camelCase이고 job-shell이 바꿔 넘긴다(`jobs/router.py`). 반환 키는 계약대로 camelCase(`schemaVersion` 등)다.
-- 평가(`EVALUATION`)는 계약이 정해지면 같은 방식으로 더한다(`analysis.md` 4장).
+- 평가(`EVALUATION`)도 같은 방식이다(2.17). 결과 확인은 `schemaVersion`(정수 1)·`target`(객체)·`matches`(목록)·`checks`(목록)다.
 
 #### 열린 것
 
@@ -634,6 +632,32 @@ def register(registry: PipelineRegistry) -> None:
 - 가짜 모드: 캔버스에 있는 첫 표 카드를 같은 표로 한 장 제안한다(활성 판이 있을 때만). 없으면 빈 배치안과 이유를 `meta.warnings`에 싣는다.
 - 실제 모드에서 ai 등록 함수가 `CARD_PLAN`을 붙이지 않으면 `501`(아직 지원하지 않는 작업)이다. 파이프라인은 ai(#526) 담당이다.
 
+### 2.17 예측 평가 호출 계약 (#289) — 구현됨
+
+설계는 `docs/ai/agent-evaluation.md`(ai, #299) 5~7장, research 쪽 결정은 `analysis.md` A28~A34, 화면 API는 `api-spec.md` 7.8.
+
+- 작업 종류 `EVALUATION`, 경로 `POST /internal/v1/jobs/evaluation` → `202 { jobId }`(에이전트가 맡는다). 같은 `evaluationRunId`면 처음 작업을 돌려준다(멱등, C8).
+- 요청(`EvaluationRequest` ↔ job-shell `EvaluationJobRequest`):
+
+| 필드 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `evaluationRunId` | string | ✓ | 평가 실행 번호. 멱등 키 |
+| `predictionRunId` | string | ✓ | 평가할 질문 생성 실행(그 분석의 가장 최근 성공한 것) |
+| `asOfDate` | date | ✓ | 평가 기준 시점 = min(기간 끝, 시작한 날). `JobContext`로만 넘긴다 |
+| `predictionAsOfDate` | date | ✓ | 질문 생성의 기준 시점(캔버스 분기 말일) |
+| `window` | `{ quarter, from, to }` | ✓ | 평가 분기 `YYYYQn`과 리포트 기간. payload에는 `{ quarter, start, end }`로 남는다(agent는 둘 다 읽는다) |
+| `dataVersion` | `{ id, duckdbPath, embed? }` \| null | | 시작할 때의 활성 판. `_scope`로 고정한다. 없으면 agent가 가정 대조를 비운다 |
+| `prediction` | object | ✓ | 저장된 질문 생성 결과 그대로(`questions[]`·`assumptions[]`에 `q1`·`a1` ID, `meta.signals`) |
+| `review` | object | ✓ | `{ claims }`. 그 질문 생성에 넘긴 주장(A10 규칙) |
+
+- `allowedDocuments`는 받지 않는다. 평가는 공용 문서 조각을 쓰지 않는다(리포트는 agent가 읽고 저장하지 않으며, 실적은 판에서 읽는다).
+- job-shell은 `predictionAsOfDate < window.from ≤ asOfDate ≤ window.to`와 분기 형식을 다시 확인하고, 어기면 `422`.
+- 결과 모양은 `agent-evaluation.md` 5장. 결과 확인(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)·`target`(객체)·`matches`(목록)·`checks`(목록). 리포트 기간·셀 접수일·ID는 research가 저장할 때 확인한다(`api-spec.md` 7.8).
+- 새 근거 ID `[report:{nid}]`(네이버 리서치 리포트 번호). 평가 결과의 `reports[].cite`에서만 인정한다. 분석·질문 생성의 C6 형식에는 더하지 않는다.
+- 시간 상한 `EVALUATION_TIMEOUT_SECONDS`(기본 600초, 질문 생성과 같게 둔 임시 값).
+- 가짜 모드: 리포트·쟁점·가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 둔 결과. 글에 가짜 결과라고 적는다.
+- 실제 모드에서 ai 등록 함수가 `EVALUATION`을 붙이지 않으면 `501`. agent의 `evaluation.register`는 `JobType.EVALUATION`이 있으면 붙인다(#299).
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |
@@ -652,7 +676,7 @@ def register(registry: PipelineRegistry) -> None:
 | ~~retrieval의 기준 시점 필터~~ | 2.14 C9 | 구현됨(#300) |
 | ~~K8s 매니페스트~~ | 2.11 | 배포됨(`infra/k8s/agent.yaml`, `ingestion-worker.yaml`) |
 | 파이프라인 호출 방식(HTTP 최종 확정) | 2.12 | ai 담당자 합의 필요 |
-| 재무 데이터 적재·예측 평가가 이 폴링 패턴을 그대로 쓸지 | 2.4 | 작업별 이슈(datasync, prediction)에서 결정 |
+| ~~재무 데이터 적재·예측 평가가 이 폴링 패턴을 그대로 쓸지~~ | 2.4 | 둘 다 쓴다(2.13 #135, 2.17 #289) |
 
 ## 4. 후속 이슈 목록 (제안)
 
@@ -663,7 +687,7 @@ def register(registry: PipelineRegistry) -> None:
 | ai | FastAPI 껍데기 구현: 2.4의 엔드포인트, `X-Internal-Api-Key` 검증 미들웨어 |
 | backend | ~~`PythonAiClient` 실제 HTTP 구현체 추가~~ → #114에서 완료(`mode=http`) |
 | backend | ~~`PredictionRequest`에 `allowedDocumentVersionIds` 추가, `AnalysisRequest`의 `profileSnapshotJson` 정리~~ → 2.14(#216) |
-| backend | 예측 평가, 재무 데이터 적재용 `PythonAiClient` 메서드 추가 (결과 보관·폴링 패턴 적용 여부는 각 작업별 이슈에서 먼저 확정) |
+| backend | ~~예측 평가, 재무 데이터 적재용 `PythonAiClient` 메서드 추가~~ → `startDataSync`(#135), `startEvaluation`(#289) |
 | backend | ~~`job` 도메인 재구성: 결과 저장 성공 후에만 종료 확정~~ → #63에서 완료 |
 | backend | ~~시작 요청 멱등키 설계~~ → #64에서 완료(분석·질문 생성 다시 보내기, 자료 준비 키) |
 | infra | ai/server K8s 매니페스트, S3 읽기 권한(IRSA)·`S3_BUCKET`·`AWS_REGION` 전달 — backend/ai 양쪽과 협의 |

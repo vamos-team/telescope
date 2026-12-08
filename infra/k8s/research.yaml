@@ -25,6 +25,7 @@ spec:
             - { name: DATASYNC_YEARS, value: "5" } # 수집할 사업연도 수
             - { name: AI_SERVICE_BASE_URL, value: "http://agent:8000" }
             - { name: INGEST_SERVICE_BASE_URL, value: "http://ingestion-worker:8000" }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
             - { name: RETRIEVAL_SERVICE_MODE, value: http }
             - { name: RETRIEVAL_SERVICE_BASE_URL, value: "http://retrieval:8000" }
             - { name: CANVAS_SERVICE_BASE_URL, value: "http://canvas:8080" }

@@ -120,7 +120,7 @@ class CanvasRepositoryTest {
     void 이벤트는_캔버스와_번호가_겹치면_저장되지_않는다() {
         Canvas canvas = canvasRepository.save(Canvas.create("c", "2026년 1분기", owner));
         UUID req = UUID.randomUUID();
-        eventRepository.save(CanvasEvent.of(canvas.getId(), 1, req, owner, "move_card", "{}"));
+        eventRepository.save(CanvasEvent.of(canvas.getId(), 1, req, owner, "move_card", "{}", "web"));
         em.flush();
 
         List<CanvasEvent> events = eventRepository.findByCanvasIdOrderBySeqAsc(canvas.getId());

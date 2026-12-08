@@ -45,7 +45,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 자료 검색 · 둘러보기 탭        | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
 | 자료 검색 · 둘러보기 탭(회사 재무) | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard`, 9종 패널은 `POST /dashboard/charts`(4.5) | `local/dashboard.ts` `panelOf`, `LAYOUT`, `local/chartSpec.ts` |
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
-| 자료 검색 · 공시 탭             | 툴바(재무제표 · 보고서 · IR · 분기 · 회사) + 문서 줄 목록            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
+| 자료 검색 · 공시 탭             | 분기 선택 + 문서 줄 목록(재무제표 · 보고서 · IR)            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
 | 캔버스 · 문서 카드 원문 펼치기    | 원문 단위 목록 · 단위 원문 (backend 추가 예정)                     | `GET /documents/{id}/units`, `GET /documents/{id}/units/{unitId}`           | `api.docUnits`, `api.docUnitText`                                    |
 | 자료 검색 · 통합 검색          | 보고서 · IR · 뉴스 검색                                        | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news`      | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
@@ -277,7 +277,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `dash`    | `panel`                                                                         | 대시보드 카드. `panel`은 4.4 패널 ID                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 
-메모 카드를 뺀 모든 카드는 `memo`(카드 메모)를 가질 수 있다. 지금 화면에는 카드 메모 입력칸이 없고(새 메모는 카드 오른쪽 위 `+`로 메모 카드를 달아 씀) 예전 저장본의 카드 메모만 읽기 전용으로 보인다. `set_card_memo`는 저장 · 재생 · 다른 사람 변경 반영용으로 남아 있다. 연결은 `source`, `target`, `memo`(선 메모)만 갖는다. 관계 종류(근거 · 설명 · 반박)는 저장하지 않고 분석에서 에이전트가 판단한다.
+메모 카드를 뺀 모든 카드는 `memo`(카드 메모)를 가질 수 있다. 지금 화면에는 카드 메모 입력칸이 없고(새 메모는 카드 오른쪽 위 `+`로 메모 카드를 달아 씀) 예전 저장본의 카드 메모만 읽기 전용으로 보인다(비교 카드는 보이지 않음). `set_card_memo`는 저장 · 재생 · 다른 사람 변경 반영용으로 남아 있다. 연결은 `source`, `target`, `memo`(선 메모)만 갖는다. 관계 종류(근거 · 설명 · 반박)는 저장하지 않고 분석에서 에이전트가 판단한다.
 
 메모 3종은 단 사람만 고치고 지운다(소유자도 예외 없음). 화면은 메모 카드의 `createdBy.id`, 카드 메모 · 선 메모의 `memoBy.id`, 다른 사람 변경 메시지의 `author.id`로 작성자를 판단해 입력칸 · `✕` · `연결 해제`를 숨긴다. 서버도 같은 규칙으로 막는다(`403 K004`, 화면은 "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."). 작성자를 모르는 예전 카드 메모는 아무도 고치지 못한다. 남의 선 메모가 달린 연결은 끊지 못하고, 남의 카드 메모나 닿는 선 메모가 있는 카드도 지우지 못한다(카드와 함께 사라지므로). `전체 지우기`만 남의 메모 카드도 지운다. 전체 지우기는 이벤트 하나 `clear_cards`로 보낸다(규칙: `docs/backend/api-spec.md` 5.3, #170).
 
@@ -322,7 +322,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `remove_row`      | `cardId`, `r`                               | —                                                                                  |
 | `select_period`   | `cardId`, `c`                               | — (비교 열이 `cols[0]`이 아니면 `add_card` 뒤에 함께 보냄)                                       |
 | `sort_card`       | `cardId`, `key`, `desc`                     | — (`key`가 `null`이면 정렬 해제)                                                          |
-| `edit_cell`       | `cardId`, `r`, `c`, `value`                 | 값을 수정함                                                                             |
+| `edit_cell`       | `cardId`, `r`, `c`, `value`                 | 값을 수정함 (화면에서 보내지 않음. 예전 저장본 · 다른 클라이언트에서 받으면 수정값으로 반영) |
 | `revert_card`     | `cardId`                                    | — (화면에서 보내지 않음. 받으면 수정값을 모두 지움)                                                    |
 | `add_doc`         | `cardId`, `docId`                           | 자료를 올림                                                                             |
 | `add_dash`        | `cardId`, `panel`                           | 대시보드를 올림                                                                           |
@@ -448,7 +448,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 `tableId`는 `{rceptNo}:{roleCode}`(예: `20260515000123:D210000`)다. 같은 접수번호를 다시 적재해도 바뀌지 않아야 한다. 카드는 원본 대신 이 값과 고른 행·열, 수정값만 저장하고 다시 조회한다(3.5).
 
-**행 위치 안정성.** 카드의 고른 행(`rows`)과 수정값(`edits`의 `"r,c"` 키)은 행 번호 `r`로 저장하고 조작 이벤트(`add_rows` · `remove_row` · `edit_cell`, 3.6)도 `r`로 보낸다. 그래서 `tableId`만 안정적이면 부족하다: **행 번호도 같아야** 복원한 카드가 같은 계정을 가리킨다. 행 순서가 밀리면 수정값이 다른 계정에 붙는다. 계약은 다음과 같다.
+**행 위치 안정성.** 카드의 고른 행(`rows`)과 수정값(`edits`의 `"r,c"` 키)은 행 번호 `r`로 저장하고 조작 이벤트(`add_rows` · `remove_row` · `edit_cell`, 3.6)도 `r`로 보낸다(`edit_cell`은 화면에서 더 보내지 않지만 예전 저장본에 남아 있다). 그래서 `tableId`만 안정적이면 부족하다: **행 번호도 같아야** 복원한 카드가 같은 계정을 가리킨다. 행 순서가 밀리면 수정값이 다른 계정에 붙는다. 계약은 다음과 같다.
 
 - 서버는 같은 `tableId`를 다시 적재할 때 행 순서를 유지한다. 행은 같은 원본 XBRL의 presentation 트리에서 `display_order`로 뽑으므로, 적재기(`loader_version`)를 바꾸지 않으면 같은 순서가 나온다.
 - 적재기를 바꿔 순서를 유지할 수 없으면 `dataset.version`(= `filing.loader_version`)을 올린다. 화면은 카드에 저장한 `datasetVersion`과 응답의 `dataset.version`을 비교해 복원 방법을 고른다.
@@ -588,7 +588,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 재무상태표 지표(`A` · `L` · `E` · `cash` · `ppe` · `asset` 등)의 4분기 값은 그 시점 잔액이라 계산하지 않고 공시 행을 그대로 읽으므로 `derived`가 없고 `tableId`가 있다.
 
-화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 카드의 `근거 펼치기` 버튼으로 `tableId`·`conceptId`·`period`·`derived.inputs`를 읽어 원본 표 카드를 생성·연결하고, 근거 표가 없는 값은 카드 바닥에 `"근거 표 없는 값 n개"`로 안내한다(D31·D32, #324). MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
+화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 카드의 `근거 펼치기` 버튼으로 `tableId`·`conceptId`·`period`·`derived.inputs`를 읽어 원본 표 카드를 생성·연결하고, 근거 표가 없는 값은 건너뛴다(개수 안내는 #553에서 없앰, D31·D32, #324). MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
 
 
 | 지표 ID                    | 이름                     | XBRL 개념 (앞에서부터 있는 것)                                                                                                                                                                                                                      | 기준                    |
@@ -611,7 +611,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 **주의 — KT `capex` 개념 이름은 내용과 다르다.** KT의 회사 확장 개념 이름에는 `IntangibleAsset`이 들어 있지만 **무형자산 취득이 아니다.** KT가 요소 이름을 잘못 지었고(처분 행 `DisposalOfIntangibleAssetAndInvestmentPropertyy`도 같음), 실제 이름표(`label`·`fact_annotation.concept_label`, DART가 그리는 값)는 `유형자산 및 투자부동산의 취득`이다. 무형자산 취득은 `ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities`(`투자활동으로 분류된 무형자산의 취득`)로 **따로 있고 `capex`에 넣지 않는다.** 2025년 적재본으로 확인: 유형자산 및 투자부동산의 취득 3,596,545백만원 · 무형자산의 취득 444,214백만원이 서로 다른 행이고, 투자활동 현금흐름 소계 −4,518,311백만원이 두 행을 각각 한 번씩 더해 맞는다(2023 · 2024도 같다). 그래서 SKT · LGU+의 유형자산 취득과 비교해도 기준이 어긋나지 않는다. 남은 차이는 KT가 투자부동산을 같은 행에 묶어 공시해 떼어낼 수 없다는 점뿐이며, 9장에 정의 미정으로 남겨 두었다. 개념 이름만 보고 이 값을 무형자산으로 바꾸거나 `missing`으로 두면 안 된다.
 
-화면 표시: 값이 없는 칸은 차트에서 비우고 표에서 "—"로 그린다. 패널(대시보드 카드) 바닥에 "값 {n}개 없음"을 표시한다. 자료 출처는 패널마다 `DART XBRL`이고, XBRL로 만들 수 없는 패널(배당)은 실제 출처를 적는다. MVP에서는 배당 패널과 자산 계정 패널을 뺐다(D30).
+화면 표시: 값이 없는 칸은 차트에서 비우고 표에서 "—"로 그린다. 카드에 개수 안내는 두지 않는다(#553). 자료 출처는 패널마다 `DART XBRL`이고, XBRL로 만들 수 없는 패널(배당)은 실제 출처를 적는다. MVP에서는 배당 패널과 자산 계정 패널을 뺐다(D30).
 
 `asset` 패널(자산 계정)의 `evidence`(근거 칸 상태 `{ lv, n, unx, later }`)는 지표 값이 아니라 분석 결과다. 데모에서 화면 설명용 예시이며, 실제 산출 방식은 ai와 정한다.
 
@@ -645,7 +645,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `labels` | 가로축 기간. 연간 `2025`, 분기 `2025Q3`. 기준 시점으로 비면 `[]` | string\[\] |
 | `series[]` | `{ name, company, format, mark, axis, highlight, points[] }` | object\[\] |
 | `referenceLines[]` | `{ value, label, axis }` 기준선(부채비율 100% 등) | object\[\] |
-| `missingCount` | 값이 `null`인 점 수(카드 바닥 "값 {n}개 없음") | number |
+| `missingCount` | 값이 `null`인 점 수(화면에는 안내하지 않음) | number |
 | `dataset` | `{ version: null, loadedAt: null, dataVersionId }`. 값을 읽은 판 번호 | object |
 
 - `series[].format`: `amount`(`unit` 단위 금액) · `percent`(% 값, 150 = 150%). `mark`: `bar` · `line`. `axis`: `left` · `right`(`combo`만). `highlight`: 동종사 차트에서 고른 회사. 계열 이름(`name`)은 서버 프리셋이 정한 그대로다.
@@ -693,7 +693,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 화면 | 호출 | 상태 |
 | --- | --- | --- |
-| `공시·뉴스` 탭(툴바 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 전환 · 회사 단일 선택(`전체` 포함) · 분기는 줄마다 선택(PeriodPicker, 기본은 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
+| `공시·뉴스` 탭(분기 선택 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 단일 스크롤 · 헤더에서 분기 선택(`전체`는 회사 + 종류당 한 줄: 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 분기를 고르면 그 분기 문서 전부. 화면에서 거르며 요청은 같음) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
 | 통합 검색 · 추천 검색어의 보고서 · IR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 공시 탭과 같게 보고서(공시 원문 · 잠정실적) · IR(IR · AR) 두 묶음으로 나누고, 각각 `회사 + 종류` 한 줄로 묶어 (묶음의 기본 분기는 공시·뉴스 탭과 같게 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 사용자가 고르면 그 분기) 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
 | 문서 카드 `원문 펼치기` | `GET /documents/{id}/units`, `/units/{unitId}` | 미연결(backend API 추가 예정). 그 전에는 펼치기 버튼이 없고, 카드는 요약이 있으면 요약, 없으면 `…`로 접혀 있다 |
 | 통합 검색의 뉴스 묶음 | 없음 | 예시 데이터(`local/data.json`). 서버 뉴스 적재(#322) 전. 제목 옆 `예시` 표시 |
@@ -924,7 +924,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
 
-캔버스 하단 중앙바(`.dockbar`)의 AI 프롬프트 아이콘(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리가 입력창(`CanvasPromptBar.vue`)으로 펼쳐진다. 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 입력창 하단에 상시 표시(`aria-describedby` 연결)하며, `Esc`(도크 전환 완료 후 열기 버튼으로 포커스 복귀) · 바깥 클릭(클릭 대상 포커스 유지) · 배치 완료 시 원래 하단 중앙바로 돌아간다.
+캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바가 숨고, 입력창(`CanvasPromptBar.vue`)이 스텔라 자리에서 화면 아래 가운데로 펼쳐지고, 스텔라가 입력창 위로 옮겨 와 `무엇을 도와드릴까요?`라고 묻는다(사이드창 위까지 덮는 화면 고정 층). 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 입력창 하단에 상시 표시(`aria-describedby` 연결)하며, `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀, 키보드 포커스는 옅은 표시) · 바깥 클릭(클릭 대상 포커스 유지) · 배치 완료 시 원래 하단 중앙바로 돌아간다.
 
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
@@ -949,11 +949,11 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 비교 카드 원본 표 조회 실패                    | 비교 카드는 이전 결과 유지, "원본 표를 불러오지 못했습니다."(6.1). 펼친 시각화도 같음                                   |
 | 표 카드 조회 중                           | 카드 안에 "표를 불러오는 중…"                                                                   |
 | 표 카드 데이터 없음 (행 0개)                  | 카드 안에 "표에 값이 없습니다."                                                                  |
-| 표 카드 일부 값 누락 (`values`에 `null`)     | 빈 칸은 "—", 카드 바닥에 "값 {n}개 없음"(남은 행의 고른 칸만, 수정값 반영)                                    |
+| 표 카드 일부 값 누락 (`values`에 `null`)     | 빈 칸은 "—"                                    |
 | 표 카드 원본 없음 (4.2의 404 · 410)         | 카드 안에 "원본을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 `tableId`. 카드는 지우지 않음                   |
 | 적재 판이 바뀌어 고른 행을 못 찾음 (4.2 행 위치 안정성) | 찾은 행만 그리고 카드 바닥에 "행 {n}개를 찾지 못했습니다". 저장된 행은 지우지 않음. 지금은 행 범위를 벗어난 행만 셈(4.2 화면 구현 상태) |
 | 적재 판이 바뀌어 수정값을 옮기지 못함               | 옮긴 수정값만 반영하고 카드 바닥에 "수정한 값 {n}개를 옮기지 못했습니다". 옮기지 못한 값은 사용자가 지울 때까지 남김                |
-| 대시보드 카드 값 일부 없음 (4.4 `missing`)     | 차트는 그 칸을 비우고 표는 "—", 카드 바닥에 "값 {n}개 없음"                                              |
+| 대시보드 카드 값 일부 없음 (4.4 `missing`)     | 차트는 그 칸을 비우고 표는 "—"                                              |
 | 대시보드 카드 패널 없음 (저장한 `panel` ID가 없어짐) | 카드 안에 "패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다."와 저장된 패널 ID. 카드는 지우지 않음                       |
 | 카드 태그 조회 실패                         | 이전 태그를 유지                                                                            |
 | 분석 전 조작 전송 실패                       | 분석을 시작하지 않음(안내는 위 이벤트 오류 문구)                                                         |

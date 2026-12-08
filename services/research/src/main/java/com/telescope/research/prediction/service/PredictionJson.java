@@ -3,6 +3,8 @@ package com.telescope.research.prediction.service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.Map;
+
 /**
  * 질문 생성의 JSONB 컬럼(넘긴 주장, 결과)과 자바 값 사이를 바꾼다. 엔티티는 JSON을 문자열로 들고 있고 변환은 여기서만 한다.
  */
@@ -34,5 +36,11 @@ final class PredictionJson {
     /** 트리를 자바 값(Map·List 등)으로 바꾼다. 응답에 그대로 싣는 데 쓴다. */
     static Object plain(JsonNode node) {
         return node == null || node.isMissingNode() || node.isNull() ? null : MAPPER.convertValue(node, Object.class);
+    }
+
+    /** 객체 트리를 자바 맵으로 바꾼다. 객체가 아니면 {@code null}. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> object(JsonNode node) {
+        return node != null && node.isObject() && plain(node) instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
     }
 }

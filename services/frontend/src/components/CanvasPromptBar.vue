@@ -43,13 +43,6 @@ const trimmedLen = computed(() => props.prompt.trim().length);
 const overLimit = computed(() => trimmedLen.value > PROMPT_MAX);
 const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && !overLimit.value);
 
-const progressMessage = computed(() => {
-  if (props.jobStatus === "QUEUED") return "카드 구성 요청을 순서대로 준비하는 중…";
-  if (props.elapsedSec < 10) return "문장에서 회사 · 기간 · 계정을 해석하고 관련 자료를 찾는 중…";
-  if (props.elapsedSec < 28) return "재무표 · IR · 대시보드 후보를 고르고 연결 이유를 정리하는 중…";
-  return "카드 배치안을 마무리하는 중… (잠시만 기다려 주세요)";
-});
-
 function resizeBox() {
   const el = box.value;
   if (!el) return;
@@ -105,6 +98,7 @@ watch(() => props.prompt, () => nextTick(resizeBox));
 watch(() => props.busy, (isBusy) => {
   nextTick(() => {
     if (isBusy) {
+      // 키보드 흐름은 취소 버튼으로 잇는다. 포커스 표시는 옅은 토큰(--focus-ring-soft)(#553)
       cancelBtn.value?.focus();
     } else {
       resizeBox();
@@ -143,28 +137,32 @@ onUnmounted(() => {
     </NoticeBanner>
 
     <form class="cpbar" @submit.prevent="canSubmit && emit('submit')">
-      <div v-if="busy" class="cpbar-busy" role="status" aria-live="polite">
+      <!-- 진행 문구는 입력창 위 스텔라 아래(질문 자리)에 뜬다(App prompt-host, #553). 여기는 기준 시점 · 경과 시간 · 취소만 -->
+      <div v-if="busy" class="cpbar-busy">
         <span class="cpbar-spin" aria-hidden="true" />
         <div class="cpbar-btxt">
-          <b>{{ progressMessage }}</b>
           <small>기준: {{ pageQuarter }} · {{ formatElapsed(elapsedSec) }}</small>
         </div>
         <button ref="cancelBtn" type="button" class="cpbar-act" @click="emit('cancelJob')">취소</button>
       </div>
 
       <div v-else class="cpbar-row">
-        <textarea
-          ref="box"
-          class="cpbar-in"
-          :value="prompt"
-          rows="1"
-          :placeholder="EXAMPLE_PROMPT"
-          aria-label="AI 카드 배치 문장 입력"
-          :aria-invalid="overLimit || undefined"
-          aria-describedby="cpbar-ai-note"
-          @input="onInput"
-          @keydown="onKeydown"
-        />
+        <div class="cpbar-field">
+          <textarea
+            ref="box"
+            class="cpbar-in"
+            :value="prompt"
+            rows="1"
+            :aria-placeholder="`${EXAMPLE_PROMPT} (Tab으로 입력)`"
+            aria-label="AI 카드 배치 문장 입력"
+            :aria-invalid="overLimit || undefined"
+            aria-describedby="cpbar-ai-note"
+            @input="onInput"
+            @keydown="onKeydown"
+          />
+          <!-- 예시 문장 끝에 Tab 태그를 붙여 보여 준다(#553). placeholder는 태그를 못 넣어 겹쳐 그린다 -->
+          <span v-if="!prompt" class="cpbar-ghost" aria-hidden="true"><span>{{ EXAMPLE_PROMPT }}</span><kbd>Tab</kbd></span>
+        </div>
 
         <button
           type="submit"
@@ -178,10 +176,11 @@ onUnmounted(() => {
       </div>
     </form>
 
+    <!-- 글자 수 초과 · 외부 AI 전송 안내는 입력창 아래에 둔다(#553) -->
     <p v-if="overLimit" class="cpbar-over" role="alert">
       문장은 앞뒤 공백 제외 {{ PROMPT_MAX }}자 이하로 입력해 주세요. (현재 {{ trimmedLen }}자)
     </p>
-    <p id="cpbar-ai-note" class="cpbar-note" role="note">{{ EXTERNAL_AI_PROMPT_NOTICE }}</p>
+    <p id="cpbar-ai-note" class="cpbar-note" role="note" :title="EXTERNAL_AI_PROMPT_NOTICE">{{ EXTERNAL_AI_PROMPT_NOTICE }}</p>
   </div>
 </template>
 
@@ -213,9 +212,17 @@ onUnmounted(() => {
   font:inherit;font-size:14px;line-height:22px;color:var(--t);
   overflow-y:auto;
 }
-.cpbar-in:placeholder-shown{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cpbar-in:focus{outline:none}
-.cpbar-in::placeholder{color:var(--t-ph)}
+.cpbar-field{flex:1;min-width:0;position:relative;display:flex}
+.cpbar-ghost{
+  position:absolute;left:2px;right:2px;top:7px;display:flex;align-items:center;gap:6px;
+  font-size:14px;line-height:22px;color:var(--t-ph);pointer-events:none;
+}
+.cpbar-ghost > span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpbar-ghost kbd{
+  flex:none;padding:0 6px;border:1px solid var(--line-2);border-radius:5px;background:var(--bg-grey);
+  font:inherit;font-size:11px;font-weight:700;line-height:18px;color:var(--t-sub);
+}
 
 .cpbar-send{
   width:34px;height:34px;margin-bottom:1px;flex:none;display:inline-grid;place-items:center;
@@ -228,8 +235,16 @@ onUnmounted(() => {
 .cpbar-over{
   margin:0;text-align:center;font-size:12px;font-weight:600;line-height:1.35;color:var(--red);
 }
+/* 외부 AI 전송 안내: 입력창과 화면 아래 사이 한가운데(위 10 + grid gap 6 = 아래 입력창 층 여백 16).
+ * 좁아지면 한 줄로 두고 말줄임(…), 전체 문장은 title로 */
 .cpbar-note{
-  margin:0;text-align:center;font-size:11.5px;line-height:1.35;color:var(--t-cap);
+  margin:10px 0 0;
+  min-width:0;text-align:center;font-size:11.5px;line-height:1.35;color:var(--t-ph);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+/* 좁은 화면(모바일)에서는 말줄임 대신 줄바꿈해 외부 AI 전송 안내를 끝까지 보인다(#553) */
+@media (max-width: 480px){
+  .cpbar-note{white-space:normal;overflow:visible}
 }
 
 .cpbar-busy{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 4px}

@@ -47,6 +47,8 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 | `get_document_table` | `table_id`, `max_rows` | 공용 문서 원문 표 하나(`{문서 키}#t{번호}`, `{문서 키}#v{블록}-{번호}`). cite는 `[doc:{document_version_id}]` |
 | `read_uploaded_document` | `document_version_id` | 올린 자료의 준비 결과(요약·숫자·태그). 숫자 cite는 `[doc:{id}#f{번호}]`, 번호는 0부터 |
 | `build_chart` | `kind`, `company`, `period`, `basis`, `unit` | 회사 재무 차트 스펙(ChartSpec v1). 점마다 값·cite·공시일. docs/ai/visualization.md |
+| `search_news` | `corp_code`, `keywords`, `date_from`, `limit` | 판의 뉴스 기사를 회사·낱말로 찾는다(제목·요약만, 글자 그대로). 기준 시점 이후 기사는 빠진다. cite는 `[news:{article_id}]`. docs/ai/agent-card-plan.md 8장 |
+| `search_document_tables` | `corp_code`, `keywords`, `limit` | 허용 문서(공시 원문·IR)의 원문 표에서 낱말이 든 행을 찾는다(글자 그대로, 대소문자 무시). 기준 시점 이후 문서는 빠진다. cite는 `[doc:{document_version_id}]`. docs/ai/agent-card-plan.md 8장 |
 
 - 계정 키와 표준 계정 대응은 `stores/duckdb/grid.py`의 `ACCOUNTS`.
 - 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(3개월 값이 없는 분기는 `이번 누적 − 직전 분기 누적`을 `derived`로).
@@ -110,6 +112,9 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 
 - `POST /documents/units` · `/documents/unit`: 절(공시)·쪽(IR) 목록과 본문. Chroma `document_units`에서 읽고 `docVersion`으로 고른다
 - `POST /documents/table`: 원문 표를 글자 그대로. 판 DuckDB의 `doc.doc_table`에서 읽는다
+- `POST /documents/search`: 문장으로 문서 조각 찾기(#568). 검색어를 model-server로 임베딩하고 `documents`(문서 버전 번호 → 내용 버전) 안에서만 찾는다
+
+`GET /financials/metrics/keys`: 계정 키 목록(`METRICS` 순서). 판과 상관없다(#568).
 
 ## 설정
 
@@ -127,6 +132,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 | `DUCKDB_MAX_QUERIES` | 1 | 판마다 동시에 실행하는 조회 수. 화면과 agent가 함께 쓴다 |
 | `DUCKDB_MAX_WAIT_SECONDS` | 10 | 조회가 자리를 기다리는 최대 시간. 넘기면 503 `BUSY` |
 | `MCP_MAX_CONCURRENCY` | 8 | `/mcp` 동시 처리 상한 |
+| `MODEL_SERVER_URL` | `http://model-server:8000` | 문서 검색의 검색어 임베딩 |
+| `MODEL_SERVER_TIMEOUT_SECONDS` | 30 | 임베딩 요청 시간 상한. 넘기면 503 `EMBED_UNAVAILABLE` |
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt

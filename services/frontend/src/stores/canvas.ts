@@ -326,7 +326,7 @@ export const useCanvas = defineStore("canvas", {
     seq: 0,
     lastChangedLayer: null as string | null,
     timer: 0 as number,
-    unit: "raw" as "raw" | "bil",  // 표시 단위만 바꿈 (이벤트 아님)
+    unit: "eok" as "raw" | "bil" | "eok",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
     docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
     docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494, #524)
@@ -465,8 +465,8 @@ export const useCanvas = defineStore("canvas", {
     sig: (s) => JSON.stringify([s.cards.map((c) => { const { x: _x, y: _y, ...r } = c as Card & { version?: number; checked?: boolean };
       delete r.version; delete r.checked; return r; }), s.links.map((l) => [l.source, l.target, l.memo ?? ""])]),
     // 최신 분석의 카드별 지적 (캔버스 박스)
-    flags(): Record<string, { level: "bad" | "warn"; text: string }[]> {
-      const out: Record<string, { level: "bad" | "warn"; text: string }[]> = {};
+    flags(): Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> {
+      const out: Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> = {};
       for (const f of this.latest?.review.findings ?? []) if (this.cards.some((c) => c.id === f.cardId)) (out[f.cardId] ??= []).push(f);
       return out;
     },
@@ -1112,12 +1112,6 @@ export const useCanvas = defineStore("canvas", {
       const c = this.cards.find((x) => x.id === id) as TableCard;
       c.rows = c.rows.filter((x) => x !== r);
       this.emit({ type: "remove_row", card_id: id, r });
-    },
-    editCell(id: string, r: number, c: number, value: number | null) {
-      if (this.blocked()) return;
-      const card = this.cards.find((x) => x.id === id) as TableCard;
-      card.edits[`${r},${c}`] = value;
-      this.emit({ type: "edit_cell", card_id: id, r, c, value });
     },
     setPeriod(id: string, c: number) {
       if (this.blocked()) return;

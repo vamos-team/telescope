@@ -280,8 +280,9 @@ def finish(section: IssueSection, questions: list[dict[str, Any]]) -> dict[str, 
     hits = sum(1 for m in matches if m["verdict"] == "hit")
     precision = round(hits / len(matches) * 100) if matches and issue_ids else None
     recall = round(len(covered) / len(issue_ids) * 100) if issue_ids else None
+    basis_label = "리포트 쟁점" if section.basis == "report" else "공시·실적 쟁점"
     summary = section.summary or (
-        f"예상 질문 {len(matches)}개 중 {hits}개가 리포트 쟁점과 맞았고, 쟁점 {len(issue_ids)}개 중 {len(missed)}개를 놓쳤습니다."
+        f"예상 질문 {len(matches)}개 중 {hits}개가 {basis_label}과 맞았고, 쟁점 {len(issue_ids)}개 중 {len(missed)}개를 놓쳤습니다."
         if issue_ids else "")
     return {"issues": section.issues, "matches": matches, "missed": missed, "summary": summary,
             "precision": precision, "recall": recall}

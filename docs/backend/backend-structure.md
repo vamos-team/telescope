@@ -27,12 +27,12 @@ com.telescope.canvas
 com.telescope.research
 ├── global                  research 서비스 설정 (스케줄러)
 ├── document                문서 자료 관리
-├── job                     비동기 작업(자료 준비/분석/예상 질문) 상태 관리
+├── job                     비동기 작업(자료 준비/분석/예상 질문/카드 구성/평가/적재) 상태 관리
 ├── datasync                외부 데이터 수집·동기화
 ├── filing                  공시 표 조회·검색 (retrieval 호출)
 ├── dashboard               재무 지표 조회 (retrieval 호출)
 ├── analysis                문서 분석 결과 관리
-├── prediction              예상 질문/답변 관리
+├── prediction              예상 질문 생성과 사후 평가(#289)
 ├── chat                    채팅
 └── infra                   외부 시스템 접근 인터페이스
     ├── python              Python(AI) 서버 연동 (docs/backend/ai-contract.md)

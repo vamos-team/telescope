@@ -3,6 +3,8 @@ package com.telescope.research.infra.retrieval;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
+import com.telescope.research.dashboard.dto.MetricKeyResponse;
+import com.telescope.research.infra.retrieval.dto.DocumentSearchResult;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
 import com.telescope.research.filing.dto.FilingDocumentTable;
@@ -31,8 +33,25 @@ public interface RetrievalClient {
 
     List<FilingSearchItem> search(RetrievalVersion version, String query);
 
+    /**
+     * 공용 문서 내용 검색(#539). 문장을 벡터로 바꾸는 일은 retrieval이 한다({@code embed}는 판의 임베딩 모델).
+     * {@code documents} 안에서만 찾고, 기준 시점 이후 발행 조각은 내지 않는다. 받지 못하면 {@code F002}.
+     */
+    DocumentSearchResult searchDocuments(RetrievalVersion version, String embed, LocalDate asOfDate, String query,
+                                         int limit, String corpCode, List<SearchDocument> documents);
+
+    /** 검색을 허용한 문서 하나: 문서 버전 번호 → 문서 내용 버전({@code 문서 키@지문}). */
+    record SearchDocument(String documentVersionId, String docVersion) {
+    }
+
     DashboardResponse metrics(RetrievalVersion version, List<String> companies, List<String> metrics,
                               String from, String to);
+
+    /**
+     * 지표 조회에 쓸 수 있는 계정 키 목록(#540). 판과 상관없는 retrieval 계정 사전이다. 받지 못하거나 모양이 틀리면
+     * {@code F002}, 내부 인증 실패는 다른 조회와 같이 {@code C999}.
+     */
+    List<MetricKeyResponse> metricKeys();
 
     /**
      * 회사 재무 차트(ChartSpec v1). 잘못된 프리셋 인자는 {@code C001}, 판 파일이 저장소에 없으면
