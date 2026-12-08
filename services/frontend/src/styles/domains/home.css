@@ -281,6 +281,11 @@
   vertical-align: -3px;
 }
 
+/* 키보드 포커스에서도 출처 설명을 보인다. 마우스는 그림의 title로 보므로 타일 hover에는 띄우지 않는다 */
+.tile[data-tip]:not(:focus-visible)::after {
+  content: none;
+}
+
 .tile .stella-mark img {
   width: 18px;
   height: 18px;

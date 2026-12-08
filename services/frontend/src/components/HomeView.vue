@@ -72,7 +72,7 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
       <p v-else-if="!list.length" class="none">{{ q ? "검색어와 맞는 페이지가 없습니다." : "볼 수 있는 페이지가 없습니다." }}</p>
       <ul class="tiles">
         <li v-for="m in list" :key="m.id">
-          <button class="tile" @click="cv.open(m.id)">
+          <button class="tile" :data-tip="m.byStella ? 'stella가 만든 페이지' : undefined" @click="cv.open(m.id)">
             <CanvasThumbnail :preview="cv.previewOf(m.id)" :count="m.count" :loading="!!cv.previewLoading[m.id]" />
             <b><span v-if="m.byStella" class="stella-mark" title="stella가 만든 페이지"><img :src="stellaImg" alt="stella가 만든 페이지" draggable="false" /></span>{{ m.name }}</b>
             <small>{{ m.updatedBy }} · {{ when(m.updated) }} 수정 · 카드 {{ m.count }}</small>

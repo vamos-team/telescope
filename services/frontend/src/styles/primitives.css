@@ -990,7 +990,8 @@
 }
 
 [data-tip]:hover::after,
-[data-tip]:focus-visible::after {
+[data-tip]:focus-visible::after,
+.vue-flow__node:focus-visible .aimark[data-tip]::after {
   content: attr(data-tip);
   position: absolute;
   left: 50%;
