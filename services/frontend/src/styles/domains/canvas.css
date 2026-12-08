@@ -1350,6 +1350,34 @@ tr:hover .rm {
   font-size: var(--text-base);
 }
 
+/* 카드 안 차트: 대시보드 카드와 같은 SvgChart · 범례를 쓰고 옅은 면 상자에 담는다 */
+.card.summary .sm-chart {
+  display: block;
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-canvas);
+}
+
+.card.summary .sm-chart figcaption {
+  display: grid;
+  margin-bottom: var(--space-1-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--text-strong);
+}
+
+.card.summary .sm-chart figcaption small {
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.card.summary .sm-chart .dchart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 .card.summary .sm-gaps {
   color: var(--text-secondary);
 }

@@ -1,5 +1,6 @@
 // AI 정리 카드(#628)의 순수 계산: 근거 스냅샷과 "근거 바뀜" 판정, 본문의 cite 나누기, 카드 놓을 자리.
 // 결과 계약은 #627(docs/ai/agent-summary.md), 저장 · 이벤트는 #630을 따른다.
+import type { ChartSpec } from "../local/chartSpec";
 import type { Card, Link } from "../stores/canvas";
 import { parseInline, parseReportBlocks } from "./docReport";
 
@@ -8,6 +9,8 @@ export interface SummaryClaim { text: string; cites: string[] }
 export interface SummaryCite { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }
 /** 실행할 때의 근거 카드 스냅샷. 위치 · 화면 상태를 뺀 종류별 내용과 카드 메모만 담는다. */
 export interface EvidenceCard { id: string; kind: string; [k: string]: unknown }
+/** 정리 카드 안의 차트 하나. claimIndexes는 이 차트가 뒷받침하는 주장의 순번(0부터) */
+export interface SummaryChart { key: string; claimIndexes: number[]; spec: ChartSpec }
 export interface EvidenceLink { source: string; target: string; memo?: string | null }
 /** 정리 실행 결과 하나(GET /api/v1/summaries/{id}를 화면 모양으로 맞춘 것). 고치지 않고 실행마다 쌓인다. */
 export interface SummaryRun {
@@ -21,6 +24,8 @@ export interface SummaryRun {
   /** 에이전트가 쓴 짧은 제목(#627). 있으면 카드 머리 제목으로 쓴다 */
   title?: string;
   claims: SummaryClaim[];
+  /** 차트(0~2개, #627 계약 7.3). 값은 build_chart가 계산한 ChartSpec 그대로이고 화면은 고치지 않는다. 없으면 그리지 않는다 */
+  charts?: SummaryChart[];
   body: string;
   gaps: string[];
   cites: SummaryCite[];
@@ -177,6 +182,21 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
     if (b.type === "mdtable") return [b.headers, ...b.rows].map((r) => ({ type: "paragraph" as const, parts: inlineParts(r.join(" · "), cites) }));
     return [];
   });
+}
+
+/**
+ * 차트를 놓을 자리: 이어진 주장 가운데 가장 앞선 주장 아래. 이어진 주장이 지금 목록에 없으면 주장 목록 뒤('주장'과 '정리' 사이)에 둔다.
+ *
+ * @return under: 주장 순번 → 그 아래 차트, rest: 주장 목록 뒤에 둘 차트
+ */
+export function chartsByClaim(charts: SummaryChart[] | undefined, claimCount: number): { under: Map<number, SummaryChart[]>; rest: SummaryChart[] } {
+  const under = new Map<number, SummaryChart[]>(), rest: SummaryChart[] = [];
+  for (const c of charts ?? []) {
+    const at = c.claimIndexes.filter((i) => Number.isInteger(i) && i >= 0 && i < claimCount).sort((a, b) => a - b)[0];
+    if (at === undefined) rest.push(c);
+    else under.set(at, [...(under.get(at) ?? []), c]);
+  }
+  return { under, rest };
 }
 
 /** 정리 카드 text 상한(코드 포인트 수, backend canvas.md D32). */

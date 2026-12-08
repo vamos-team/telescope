@@ -6,7 +6,8 @@
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
-import { bodyBlocks, claimParts, evidenceChanges, evidenceLinkChanges, summarySources, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, summarySources, titleSize, type SummaryCite } from "../summaryCard";
+import SummaryChart from "./SummaryChart.vue";
 import SummaryParts from "./SummaryParts.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
@@ -25,6 +26,8 @@ const changed = computed(() => (run.value ? evidenceChanges(run.value, cv.cards,
 const linkChanged = computed(() => (run.value ? evidenceLinkChanges(run.value, cv.cards, cv.links, sources.value) : 0));
 const staleText = computed(() => [changed.value ? `카드 ${changed.value}장` : "", linkChanged.value ? `연결 ${linkChanged.value}개` : ""].filter(Boolean).join(" · "));
 const claims = computed(() => (run.value?.claims ?? []).map((c) => claimParts(c, run.value!.cites)));
+// 차트는 이어진 주장 아래에, 이어진 주장이 없으면 주장 목록 뒤('주장'과 '정리' 사이)에 둔다
+const charts = computed(() => chartsByClaim(run.value?.charts, claims.value.length));
 const body = computed(() => bodyBlocks(run.value?.body ?? "", run.value?.cites ?? []));
 const title = computed(() => card.value?.text || "AI 정리");
 const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.cardId);
@@ -49,9 +52,11 @@ const citeTip = (c: SummaryCite) => (alive(c) ? [c.label, c.publishedDate].filte
           <h3>주장</h3>
           <ol class="docrep-list ordered">
             <li v-for="(parts, i) in claims" :key="i"><span class="docrep-list-mk">{{ i + 1 }}.</span>
-              <span class="docrep-list-tx"><SummaryParts :parts="parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></span></li>
+              <span class="docrep-list-tx"><SummaryParts :parts="parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" />
+                <SummaryChart v-for="c in charts.under.get(i) ?? []" :key="c.key" :spec="c.spec" /></span></li>
           </ol>
         </template>
+        <SummaryChart v-for="c in charts.rest" :key="c.key" :spec="c.spec" />
         <template v-if="body.length">
           <h3>정리</h3>
           <template v-for="(b, i) in body" :key="i">

@@ -554,6 +554,8 @@ export interface ServerSummaryResponse {
   result: {
     summary?: {
       title?: string | null;
+      /** 차트 0~2개. spec은 ChartSpec v1(camelCase). 예전 실행 · 가짜 모드에는 없을 수 있다 */
+      charts?: { key?: string | null; claimIndexes?: number[] | null; spec?: unknown }[] | null;
       claims?: { text: string; cites?: string[] | null }[] | null;
       body?: string | null;
       gaps?: string[] | null;

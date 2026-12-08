@@ -1,8 +1,11 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
-import { buildLocalSummary } from "../../local/summaryMock";
+import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
+import { summaryChartView } from "../summaryChart";
+import type { ChartSpec } from "../../local/chartSpec";
+import chartNodeSource from "../nodes/SummaryChart.vue?raw";
 import { applyRemote, type CanvasState } from "../../sync/apply";
 import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
 import { replayEvents, toLocalCard } from "../../sync/snapshot";
@@ -134,6 +137,57 @@ describe("주장 · 본문의 근거 칩", () => {
     expect(Array.from(emoji)).toHaveLength(500);
     expect(emoji).toBe("😀".repeat(500));
     expect(Array.from(summaryText({ claims: [], body: "나".repeat(700) }))).toHaveLength(500);
+  });
+});
+
+describe("정리 카드 안의 차트", () => {
+  const pt = (value: number | null) => ({ value, cites: [], publishedDate: "2026-03-18", citesComplete: true });
+  const spec = (over: Partial<ChartSpec> = {}): ChartSpec => ({
+    specVersion: 1, kind: "perf_combo", chartType: "combo", title: "SKT 매출·영업이익", subtitle: "연결 · 분기", companies: ["SKT"], basis: "consolidated", period: "q",
+    unit: "eok", unitLabel: "억원", asOfDate: "2026-03-31", labels: ["2024Q4", "2025Q4"], referenceLines: [], missingCount: 0,
+    series: [
+      { name: "영업이익", company: "SKT", format: "amount", mark: "bar", axis: "left", highlight: false, points: [pt(3524), pt(4102)] },
+      { name: "영업이익률", company: "SKT", format: "percent", mark: "line", axis: "right", highlight: false, points: [pt(8.1), pt(9.4)] },
+    ], ...over });
+
+  it("차트는 이어진 주장 가운데 가장 앞선 주장 아래에, 이어진 주장이 없으면 주장 목록 뒤에 둔다", () => {
+    const a = { key: "ch1", claimIndexes: [2, 1], spec: spec() }, b = { key: "ch2", claimIndexes: [9], spec: spec() }, c = { key: "ch3", claimIndexes: [1], spec: spec() };
+    const { under, rest } = chartsByClaim([a, b, c], 3);
+    expect([...under.entries()]).toEqual([[1, [a, c]]]);
+    expect(rest).toEqual([b]);
+    expect(chartsByClaim(undefined, 3)).toEqual({ under: new Map(), rest: [] });  // 차트가 없으면 아무것도 그리지 않는다
+  });
+
+  it("스펙의 값 · 제목 · 단위를 그대로 대시보드 차트 모양으로 바꾼다(숫자를 다시 계산하지 않음)", () => {
+    const v = summaryChartView(spec())!;
+    expect(v).toMatchObject({ title: "SKT 매출·영업이익 (24.4Q–25.4Q)", sub: "연결 · 분기", unit: "억원 · %", legend: [["영업이익", "--s1"], ["영업이익률", "--s2"]] });
+    expect(v.chart).toMatchObject({ type: "combo", labels: ["2024Q4", "2025Q4"], bars: [{ name: "영업이익", v: [3524, 4102] }], lines: [{ name: "영업이익률", v: [8.1, 9.4] }] });
+  });
+
+  it("그릴 값이 없거나 지표 타일(kpis)이면 그리지 않는다", () => {
+    const empty = spec({ series: spec().series.map((s) => ({ ...s, points: [pt(null), pt(null)] })) });
+    expect(summaryChartView(empty)).toBeNull();
+    expect(summaryChartView(spec({ kind: "kpis", chartType: "kpis" }))).toBeNull();
+    expect(chartNodeSource).toContain('<figure v-if="view"');
+    expect(chartNodeSource).toContain("<SvgChart");
+  });
+
+  it("서버 응답의 charts를 읽고, 스펙 모양이 아니거나 칸이 없으면 뺀다", () => {
+    const base = { id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED" as const, errorMessage: null, asOfDate: "2026-03-31", instruction: "정리", selectedCardIds: [] };
+    const run = toSummaryRun({ ...base, result: { summary: { claims: [{ text: "주장" }], charts: [{ key: "ch1", claimIndexes: [0], spec: spec() }, { key: "ch2", claimIndexes: [0], spec: { specVersion: 2 } }, {}] } } });
+    expect(run.charts).toEqual([{ key: "ch1", claimIndexes: [0], spec: spec() }]);
+    expect(toSummaryRun({ ...base, result: { summary: { claims: [] } } }).charts).toEqual([]);  // 예전 실행 · 가짜 모드
+  });
+
+  it("로컬 예시는 고른 대시보드 카드의 패널로만 억원 차트 하나를 넣고, 없으면 넣지 않는다", () => {
+    const dash: Card = { id: "d", kind: "dash", panel: "v2:perf_combo:SKT:y:consolidated:bil", x: 0, y: 0 };
+    const withDash = buildLocalSummary([table("a"), dash], "정리", "2026년 1분기", (id) => id, "l1");
+    expect(withDash.charts).toHaveLength(1);
+    expect(withDash.charts![0]).toMatchObject({ key: "ch1", claimIndexes: [1], spec: { specVersion: 1, kind: "perf_combo", unit: "eok", unitLabel: "억원", companies: ["SKT"], asOfDate: null } });
+    expect(summaryChartView(withDash.charts![0].spec)).not.toBeNull();
+    expect(buildLocalSummary([table("a"), doc("b")], "정리", null, (id) => id, "l2").charts).toEqual([]);
+    expect(localChartSpec("v2:kpis:SKT:y:consolidated:eok", null)).toBeNull();
+    expect(localChartSpec("capex", null)).toBeNull();
   });
 });
 

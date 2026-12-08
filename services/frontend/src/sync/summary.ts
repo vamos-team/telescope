@@ -2,10 +2,17 @@
 import { reactive } from "vue";
 import { evidenceOf, type SummaryRun } from "../components/summaryCard";
 import { loadLocalSummary, runLocalSummary } from "../local/summaryMock";
+import type { ChartSpec } from "../local/chartSpec";
 import type { Card, Link } from "../stores/canvas";
 import { SUMMARY_SYNC_MODE, SYNC_MODE, type SyncMode } from "./config";
 import { getSummary, startSummary, waitJob, type Job, type ServerSummaryResponse } from "./http";
 import { toLocalCard } from "./snapshot";
+
+/** 그릴 수 있는 ChartSpec v1인지(계열 · 라벨 목록이 있는지). 아니면 그 차트는 그리지 않는다 */
+const isChartSpec = (x: unknown): x is ChartSpec => {
+  const s = x as Partial<ChartSpec> | null;
+  return !!s && s.specVersion === 1 && Array.isArray(s.labels) && Array.isArray(s.series) && s.series.every((r) => Array.isArray(r?.points)) && Array.isArray(s.referenceLines);
+};
 
 /** 서버 응답을 화면 모양으로 맞춘다. 계약(#627)이 바뀌면 여기만 고친다. */
 export function toSummaryRun(r: ServerSummaryResponse): SummaryRun {
@@ -19,6 +26,7 @@ export function toSummaryRun(r: ServerSummaryResponse): SummaryRun {
     evidenceCards: (r.evidenceCards ?? []).flatMap((c) => { const local = toLocalCard({ ...c, x: 0, y: 0 }, () => ""); return local ? [evidenceOf(local)] : []; }),
     evidenceLinks: r.evidenceLinks?.map((l) => ({ source: l.source, target: l.target, memo: l.memo || undefined })),
     title: s?.title?.trim() || undefined,
+    charts: (s?.charts ?? []).flatMap((c, i) => (isChartSpec(c?.spec) ? [{ key: c.key || `ch${i + 1}`, claimIndexes: c.claimIndexes ?? [], spec: c.spec }] : [])),
     claims: (s?.claims ?? []).map((c) => ({ text: c.text, cites: c.cites ?? [] })),
     body: s?.body ?? "",
     gaps: s?.gaps ?? [],
