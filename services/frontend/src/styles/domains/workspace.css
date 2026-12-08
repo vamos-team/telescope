@@ -531,56 +531,59 @@
   padding-inline: var(--source-content-gutter);
 }
 
-.adder.spanel .sph .source-filter .per-btn,
-.adder.spanel .sph .source-contents .per-btn {
+.adder.spanel .sph .source-filter .per-btn {
   min-width: 0;
   border: 0;
-}
-
-.adder.spanel .sph .source-filter .per-btn {
   background: transparent;
   padding-inline: 4px;
 }
 
-.adder.spanel .sph .source-contents .per-btn {
-  max-width: 100%;
-  background: transparent;
-  color: var(--text-strong);
-  padding-inline: 6px;
-}
-
-:is(.source-contents, .source-filter) .per-btn > svg {
+.source-filter .per-btn > svg {
   display: none;
 }
 
-.source-contents .per-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* 연간 | 분기: 헤더에 넣지 않고 본문 오른쪽 위에 띄운다 */
+.adder.spanel .sfloat {
+  position: sticky;
+  top: var(--space-2);
+  height: 0;
+  z-index: 5;
 }
 
-.cview .sph .browse-period {
-  display: inline-grid;
-  grid-template-columns: repeat(2, 40px);
-  gap: 3px;
-  padding: 3px;
-  flex: none;
-  background: var(--surface-canvas);
-  border-radius: var(--radius-lg);
-}
-
-.sph .browse-period button {
-  height: 26px;
-  padding: 0;
+.cview .adder.spanel .sfloat .browse-period {
+  position: absolute;
+  top: 0;
+  right: var(--source-content-gutter);
+  display: grid;
+  grid-template-columns: repeat(2, 36px);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  font-size: var(--text-xs);
+  background: color-mix(in srgb, var(--surface-page) 82%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-xs);
+  transition: opacity var(--dur-slow) var(--ease-standard);
+}
+
+/* 마우스로 누른 뒤 남는 포커스는 무시하고, 키보드로 옮겨 온 포커스만 보이게 둔다 */
+.cview .adder.spanel .sfloat.off .browse-period:not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sfloat .browse-period button {
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
   color: var(--text-secondary);
 }
 
-.cview .sph .browse-period button[aria-pressed="true"] {
-  background: var(--surface-page);
+.cview .sfloat .browse-period button[aria-pressed="true"] {
+  background: var(--surface-canvas);
   color: var(--text-strong);
-  box-shadow: var(--shadow-xs);
 }
 
 .adder.spanel {
@@ -592,6 +595,60 @@
 
 .adder.spanel .stage .inner {
   padding-inline: var(--source-content-gutter);
+}
+
+.adder.spanel .sph > .toc-btn {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+.adder.spanel .sph > .toc-btn:hover,
+.adder.spanel .sph > .toc-btn[aria-expanded="true"] {
+  background: var(--state-hover);
+}
+
+/* 헤더 목차: 추천 검색어(.sugg)와 같은 그라데이션 블러를 위에서 아래로 */
+.adder.spanel .stoc {
+  position: absolute;
+  inset: 52px 0 0;
+  z-index: 6;
+}
+
+.adder.spanel .stoc ul {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  margin: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2) var(--space-3) 72px;
+  list-style: none;
+  background: linear-gradient(var(--surface-page) 70%, transparent);
+  backdrop-filter: blur(8px);
+  mask-image: linear-gradient(#000 calc(100% - 56px), transparent);
+}
+
+.adder.spanel .stoc li {
+  animation: suggIn 240ms ease-out var(--d) both;
+}
+
+.adder.spanel .stoc button {
+  min-width: 140px;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-base);
+  color: var(--text-secondary);
+}
+
+.adder.spanel .stoc button:hover {
+  background: var(--state-hover);
+}
+
+.adder.spanel .stoc button[aria-current] {
+  color: var(--text-strong);
+  font-weight: var(--weight-bold);
 }
 
 .adder.spanel :is(.dock, .sugg) {
@@ -672,6 +729,17 @@
 .adder.spanel .news-placeholder .ntext {
   flex: 1;
   min-width: 0;
+}
+
+/* 좁은 폭에서는 출처만 줄이고 날짜는 남긴다 */
+.adder.spanel .news-placeholder .nft .nm {
+  min-width: 0;
+}
+
+.adder.spanel .news-placeholder .nft .pub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cview .cmp .legend2 [data-company="LGU+"],

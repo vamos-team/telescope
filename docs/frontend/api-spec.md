@@ -45,7 +45,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 자료 검색 · 둘러보기 탭        | 추천 기준(카드별 개념 태그)                                          | `GET /canvases/{id}/card-tags`                                              | `api.cardTags`                                                       |
 | 자료 검색 · 둘러보기 탭(회사 재무) | 대시보드 패널 (KPI · 차트 · 히트맵 · 표) | `GET /dashboard`, 9종 패널은 `POST /dashboard/charts`(4.5) | `local/dashboard.ts` `panelOf`, `LAYOUT`, `local/chartSpec.ts` |
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
-| 자료 검색 · 공시 탭             | 툴바(재무제표 · 보고서 · IR · 분기 · 회사) + 문서 줄 목록            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
+| 자료 검색 · 공시 탭             | 분기 선택 + 문서 줄 목록(재무제표 · 보고서 · IR)            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
 | 캔버스 · 문서 카드 원문 펼치기    | 원문 단위 목록 · 단위 원문 (backend 추가 예정)                     | `GET /documents/{id}/units`, `GET /documents/{id}/units/{unitId}`           | `api.docUnits`, `api.docUnitText`                                    |
 | 자료 검색 · 통합 검색          | 보고서 · IR · 뉴스 검색                                        | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news`      | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
@@ -693,7 +693,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 화면 | 호출 | 상태 |
 | --- | --- | --- |
-| `공시·뉴스` 탭(툴바 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 전환 · 회사 단일 선택(`전체` 포함) · 분기는 줄마다 선택(PeriodPicker, 기본은 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
+| `공시·뉴스` 탭(분기 선택 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 단일 스크롤 · 헤더에서 분기 선택(`전체`는 회사 + 종류당 한 줄: 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 분기를 고르면 그 분기 문서 전부. 화면에서 거르며 요청은 같음) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
 | 통합 검색 · 추천 검색어의 보고서 · IR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 공시 탭과 같게 보고서(공시 원문 · 잠정실적) · IR(IR · AR) 두 묶음으로 나누고, 각각 `회사 + 종류` 한 줄로 묶어 (묶음의 기본 분기는 공시·뉴스 탭과 같게 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 사용자가 고르면 그 분기) 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
 | 문서 카드 `원문 펼치기` | `GET /documents/{id}/units`, `/units/{unitId}` | 미연결(backend API 추가 예정). 그 전에는 펼치기 버튼이 없고, 카드는 요약이 있으면 요약, 없으면 `…`로 접혀 있다 |
 | 통합 검색의 뉴스 묶음 | 없음 | 예시 데이터(`local/data.json`). 서버 뉴스 적재(#322) 전. 제목 옆 `예시` 표시 |

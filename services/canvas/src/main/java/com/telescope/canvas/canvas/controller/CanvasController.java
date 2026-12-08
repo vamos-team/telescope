@@ -24,6 +24,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import com.telescope.canvas.canvas.service.RequestSource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -76,10 +79,16 @@ public class CanvasController {
         return ApiResponse.success(canvasService.open(id, currentUser.currentUserId()));
     }
 
-    /** 카드·연결 조작 묶음을 저장한다(소유자·편집). */
+    /**
+     * 카드·연결 조작 묶음을 저장한다(소유자·편집). 보낸 곳은 {@code X-Client-Source}(없으면 {@code User-Agent}가 {@code stela/}로
+     * 시작하는지)로 정해 기록한다(#561, 표시용).
+     */
     @PostMapping("/{id}/events")
-    public ApiResponse<CanvasEventsResponse> events(@PathVariable Long id, @Valid @RequestBody CanvasEventsRequest request) {
-        return ApiResponse.success(eventService.apply(id, currentUser.currentUserId(), request));
+    public ApiResponse<CanvasEventsResponse> events(@PathVariable Long id, @Valid @RequestBody CanvasEventsRequest request,
+                                                    @RequestHeader(value = RequestSource.HEADER, required = false) String source,
+                                                    @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        return ApiResponse.success(eventService.apply(id, currentUser.currentUserId(), request,
+                RequestSource.resolve(source, userAgent)));
     }
 
     /** 활동 로그(권한자 모두). 최근 순 200건. */
@@ -97,7 +106,11 @@ public class CanvasController {
     /** 공유 명단을 통째로 바꾼다(소유자만). */
     @PutMapping("/{id}/shares")
     public ApiResponse<CanvasSharesResponse> replaceShares(@PathVariable Long id,
-                                                           @Valid @RequestBody CanvasSharesUpdateRequest request) {
-        return ApiResponse.success(canvasService.replaceShares(id, currentUser.currentUserId(), request.members()));
+                                                           @Valid @RequestBody CanvasSharesUpdateRequest request,
+                                                           @RequestHeader(value = RequestSource.HEADER, required = false) String source,
+                                                           @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        // 보낸 곳은 이벤트 저장과 같은 규칙으로 정해 set_share 이벤트에 남긴다(#561, 표시용)
+        return ApiResponse.success(canvasService.replaceShares(id, currentUser.currentUserId(), request.members(),
+                RequestSource.resolve(source, userAgent)));
     }
 }

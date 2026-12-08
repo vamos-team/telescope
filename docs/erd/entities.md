@@ -702,6 +702,7 @@ erDiagram
 | `authorId` | bigint FK | 작성자 |
 | `type` | string | 이벤트 종류 |
 | `payload` | jsonb | 이벤트 내용 |
+| `source` | string | 보낸 곳 `web`(브라우저) · `stela`(telescope-cli). 표시용, 기본값 `web`(`V30__add_canvas_event_source.sql`, #561) |
 
 - `(canvasId, seq)`는 유니크다. 고치지 않고 쌓는다. 활동 로그도 여기서 만든다.
 
@@ -716,6 +717,7 @@ erDiagram
 | `firstSeq` | bigint | 이 묶음이 만든 첫 이벤트 번호. 저장할 이벤트가 없었으면 비어 있다 |
 | `lastSeq` | bigint | 처리 직후 캔버스의 마지막 이벤트 번호 |
 | `response` | jsonb | 처음 돌려준 응답. 재전송에 그대로 돌려준다 |
+| `source` | string | 묶음을 보낸 곳 `web` · `stela`. 표시용, 기본값 `web`(#561) |
 
 - `(canvasId, requestId)`는 유니크다.
 

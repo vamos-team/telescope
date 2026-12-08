@@ -64,10 +64,11 @@ class CanvasRealtimeNotifierRelayTest {
     @Test
     void 커밋된_변경은_자기_파드에_보내고_자기_실행_ID로_중계한다() {
         notifier.onEventsCommitted(new CanvasEventsCommitted(CANVAS, 3, 3, UUID.randomUUID(), kim,
-                List.of(Map.of("type", "move_card")), Map.of()));
+                List.of(Map.of("type", "move_card")), Map.of(), "stela"));
 
         verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS)), any(CanvasEventsMessage.class), anyMap());
         CanvasRelayMessage sent = relayed();
+        assertThat(sent.events().source()).isEqualTo("stela");  // 다른 파드도 출처를 받는다(#561)
         assertThat(sent.kind()).isEqualTo(CanvasRelayMessage.EVENTS);
         assertThat(sent.origin()).isEqualTo(instance.id());
         assertThat(sent.key()).isEqualTo("10");
@@ -76,7 +77,7 @@ class CanvasRealtimeNotifierRelayTest {
 
     @Test
     void 다른_파드의_변경과_커서는_자기_파드에만_보내고_다시_중계하지_않는다() {
-        CanvasEventsMessage events = new CanvasEventsMessage(4, 4, UUID.randomUUID(), kim, List.of(), Map.of());
+        CanvasEventsMessage events = new CanvasEventsMessage(4, 4, UUID.randomUUID(), kim, List.of(), Map.of(), "web");
         notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events, 1L));
         notifier.onRemote(CanvasRelayMessage.cursor("other", CANVAS, new CursorMessage(kim, 1, 2)));
 
@@ -206,7 +207,7 @@ class CanvasRealtimeNotifierRelayTest {
         localPresence("s1", kim);
         localPresence("s2", lee);
         when(access.lostAccess(eq(CANVAS), any())).thenReturn(new CanvasAccessService.AccessLoss(Set.of(kim.id()), false));
-        CanvasEventsMessage events = new CanvasEventsMessage(5, 5, UUID.randomUUID(), lee, List.of(), Map.of());
+        CanvasEventsMessage events = new CanvasEventsMessage(5, 5, UUID.randomUUID(), lee, List.of(), Map.of(), "web");
 
         notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events, 1L));
 
@@ -232,5 +233,20 @@ class CanvasRealtimeNotifierRelayTest {
     void 중계_토픽은_토픽_규약을_따른다() {
         assertThat(com.telescope.common.event.Topics.isValid(CanvasRelayMessage.TOPIC)).isTrue();
         assertThat(CanvasRelayMessage.TOPIC).isEqualTo(com.telescope.common.event.Topics.of("canvas", "realtime"));
+    }
+
+    @Test
+    void 출처_칸이_생기기_전_파드가_보낸_중계_메시지도_읽고_출처는_비어_있다() {
+        // 배포 중 예전 파드가 보낸 메시지: events 안에 source가 없다
+        String old = """
+                {"eventId":"e1","eventType":"events","eventVersion":1,"occurredAt":"2026-12-08T00:00:00Z","traceId":null,
+                 "payload":{"origin":"old-pod","kind":"events","canvasId":%d,
+                            "events":{"firstSeq":4,"lastSeq":4,"requestId":"%s","events":[],"textVersions":{}}}}
+                """.formatted(CANVAS, UUID.randomUUID());
+
+        CanvasRelayMessage read = com.telescope.common.event.EventJson.read(old).payloadAs(CanvasRelayMessage.class);
+
+        assertThat(read.events().firstSeq()).isEqualTo(4);
+        assertThat(read.events().source()).isNull();  // 화면은 비어 있으면 web으로 본다(api-spec 5.5)
     }
 }

@@ -11,6 +11,7 @@ import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -49,17 +50,26 @@ public class CanvasEvent extends BaseTimeEntity {
     @Column(nullable = false)
     private String payload;
 
-    private CanvasEvent(Long canvasId, long seq, UUID requestId, Long authorId, String type, String payloadJson) {
+    /** 변경을 보낸 곳: {@code web}(브라우저) 또는 {@code stela}(#561). 표시용이다. */
+    // DB 기본값 web(V30)과 같게 둔다. 배포 중 이 칸을 모르는 예전 파드가 쓰는 행도 web이 된다
+    @ColumnDefault("'web'")
+    @Column(nullable = false, length = 20)
+    private String source;
+
+    private CanvasEvent(Long canvasId, long seq, UUID requestId, Long authorId, String type, String payloadJson,
+                        String source) {
         this.canvasId = canvasId;
         this.seq = seq;
         this.requestId = requestId;
         this.authorId = authorId;
         this.type = type;
         this.payload = payloadJson;
+        this.source = source;
     }
 
     /** 반영된 이벤트 한 줄을 기록한다. {@code seq}는 캔버스 행을 잠근 채 발급한 값이어야 한다. */
-    public static CanvasEvent of(Long canvasId, long seq, UUID requestId, Long authorId, String type, String payloadJson) {
-        return new CanvasEvent(canvasId, seq, requestId, authorId, type, payloadJson);
+    public static CanvasEvent of(Long canvasId, long seq, UUID requestId, Long authorId, String type, String payloadJson,
+                                 String source) {
+        return new CanvasEvent(canvasId, seq, requestId, authorId, type, payloadJson, source);
     }
 }
