@@ -21,6 +21,8 @@ import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -78,6 +81,12 @@ class JobServiceTest {
 
     @Autowired
     FakeResultHandler resultHandler;
+
+    @Autowired
+    TransactionTemplate tx;
+
+    @PersistenceContext
+    EntityManager em;
 
     @BeforeEach
     void setUp() {
@@ -490,6 +499,112 @@ class JobServiceTest {
                 new AnalysisRequest.CanvasSnapshot(5L, 120L, "2026년 1분기",
                         List.of(Map.of("id", "c1", "kind", "table", "tableId", "SKT_2026Q1_is", "rows", List.of(3, 5))),
                         List.of(Map.of("id", "l1", "source", "m1", "target", "c1"))));
+    }
+
+    // ---- 주기 갱신(#590) ----
+
+    private static final Duration STALE = Duration.ofHours(1);
+
+    @Test
+    void 조회하지_않은_작업도_주기_갱신으로_결과가_저장되고_완료된다() {
+        Long id = startedJob();
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        JobService.ReconcileResult result = jobService.reconcileUnfinished(50, STALE);
+
+        assertThat(result).isEqualTo(new JobService.ReconcileResult(1, 0));
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(resultHandler.saved).hasSize(1);
+        // 이미 끝난 작업은 다음 주기에 다시 보지 않는다
+        assertThat(jobService.reconcileUnfinished(50, STALE).checked()).isZero();
+    }
+
+    @Test
+    void 주기_갱신과_화면_조회가_겹쳐도_결과는_한_번만_저장된다() {
+        Long id = startedJob();
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        jobService.getJob(id);
+        jobService.reconcileUnfinished(50, STALE);
+
+        assertThat(resultHandler.saved).hasSize(1);
+    }
+
+    @Test
+    void 재무_데이터_적재는_주기_갱신에서_빼고_센다() {
+        Job sync = jobService.create(JobType.DATA_SYNC);
+        jobService.markStarted(sync.getId(), "ext-sync");
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).checked()).isZero();
+        assertThat(aiClient.calls.get()).isZero();
+        assertThat(jobRepository.findById(sync.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 한_번에_정한_수만큼_오래된_작업부터_본다() {
+        Long first = startedJob();
+        Long second = startedJob();
+        startedJob();
+        aiClient.respond(AiJobStatus.SUCCEEDED, null);
+
+        assertThat(jobService.reconcileUnfinished(2, STALE).checked()).isEqualTo(2);
+        assertThat(jobRepository.findById(first).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(jobRepository.findById(second).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+    }
+
+    @Test
+    void ai가_진행_중이라고_답하면_오래돼도_끝내지_않는다() {
+        Long id = startedJob();
+        moveStartedAt(id, NOW.minusHours(3));
+        aiClient.respond(AiJobStatus.RUNNING, null);
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isZero();
+        // ai가 실행 시간 상한으로 직접 끝낸다. research가 먼저 끝내면 ai 결과를 버리게 된다(A10)
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void ai에_오래_닿지_못한_작업은_사유와_함께_실패로_끝낸다() {
+        Long id = startedJob();
+        moveStartedAt(id, NOW.minusHours(2));
+        aiClient.error = new IllegalStateException("연결 실패");
+
+        JobService.ReconcileResult result = jobService.reconcileUnfinished(50, STALE);
+
+        assertThat(result).isEqualTo(new JobService.ReconcileResult(1, 1));
+        Job saved = jobRepository.findById(id).orElseThrow();
+        assertThat(saved.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(saved.getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+        assertThat(saved.getFinishedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void ai에_잠깐_닿지_못해도_기준_시간_전이면_그대로_둔다() {
+        Long id = startedJob();
+        moveStartedAt(id, NOW.minusMinutes(59));
+        aiClient.error = new IllegalStateException("연결 실패");
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isZero();
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 접수_번호_없이_오래된_작업은_만든_시각_기준으로_끝낸다() {
+        // 다시 보낼 수 없는 종류(자료 준비)가 시작 응답을 잃어 QUEUED로 남은 경우
+        Job job = jobService.create(JobType.DOCUMENT_PREPARATION);
+        tx.executeWithoutResult(s -> em.createQuery("update Job j set j.createdAt = :t where j.id = :id")
+                .setParameter("t", NOW.minusHours(2)).setParameter("id", job.getId()).executeUpdate());
+
+        assertThat(jobService.reconcileUnfinished(50, STALE).expired()).isEqualTo(1);
+        assertThat(aiClient.calls.get()).isZero();
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+    }
+
+    /** 접수(시작) 시각을 옮긴다. 시계는 NOW로 고정이라 오래된 작업을 이렇게 만든다. */
+    private void moveStartedAt(Long jobId, LocalDateTime startedAt) {
+        tx.executeWithoutResult(s -> em.createQuery("update Job j set j.startedAt = :t where j.id = :id")
+                .setParameter("t", startedAt).setParameter("id", jobId).executeUpdate());
     }
 
     private Long startedJob() {
