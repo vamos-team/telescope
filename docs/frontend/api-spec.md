@@ -293,7 +293,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `doc`     | `docId`                                                                         | IR·AR·뉴스·사내 자료 카드                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `memo`    | `author`, `text`                                                                | 메모 카드. 종류 구분 없음                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `dash`    | `panel`                                                                         | 대시보드 카드. `panel`은 4.4 패널 ID                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `summary` | `summaryRunId`, `text` | AI 정리 카드(#628, backend #630 확정 전 가칭). `summaryRunId`는 정리 실행 번호(7.9), `text`는 첫 주장(없으면 본문에서 근거 ID와 마크다운 머리 기호를 지운 첫 문장). 주장 · 본문 · 근거는 7.9 응답에서 읽는다. 사용자가 고치지 않는다 |
+| `summary` | `summaryRunId`, `text` | AI 정리 카드(#628, backend #630 확정 전 가칭). `summaryRunId`는 정리 실행 번호(7.9), `text`는 제목(`result.summary.title`, 없으면 첫 주장, 그것도 없으면 본문에서 근거 ID와 마크다운 기호를 지운 첫 문장. 500자에서 자름). 주장 · 본문 · 근거는 7.9 응답에서 읽는다. 사용자가 고치지 않는다 |
 
 
 메모 카드를 뺀 모든 카드는 `memo`(카드 메모)를 가질 수 있다. 지금 화면에는 카드 메모 입력칸이 없고(새 메모는 카드 오른쪽 위 `+`로 메모 카드를 달아 씀) 예전 저장본의 카드 메모만 읽기 전용으로 보인다(비교 카드는 보이지 않음). `set_card_memo`는 저장 · 재생 · 다른 사람 변경 반영용으로 남아 있다. 연결은 `source`, `target`, `memo`(선 메모)만 갖는다. 관계 종류(근거 · 설명 · 반박)는 저장하지 않고 분석에서 에이전트가 판단한다.
@@ -972,8 +972,9 @@ backend #630이 확정하기 전의 가칭이다. 결과 모양은 정리 에이
 | `id`, `instruction`, `asOfDate`, `selectedCardIds` | 실행 식별, 다시 생성 때 지시 채우기, 꼬리 `기준 …` |
 | `evidenceCards[]` | 실행할 때의 근거 카드 스냅샷(캔버스 카드 모양, 위치 제외). 지금 카드와 견주어 `근거 바뀜` 표시. 화면이 견주는 칸은 `id`, `kind`와 종류별 `table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, 메모 카드: `text`, 그리고 카드 메모 `memo`다. 이 칸이 스냅샷에 빠지면 바뀐 것으로 보인다 |
 | `evidenceLinks[] { source, target, memo }` | 실행할 때 근거 카드 사이의 연결과 선 메모. 지금 같은 카드 사이의 연결과 견주어 `근거 바뀜` 표시(없으면 견주지 않음) |
+| `result.summary.title` | 카드 머리 제목(24자 이하, 마크다운 · 근거 ID 없음). 카드 `text`로 저장한다. 없으면(가짜 모드 · 예전 실행) 첫 주장, 주장도 없으면 본문 첫 문장 |
 | `result.summary.claims[] { text, cites[] }` | 주장 목록. `text`에는 근거 ID가 없고 `cites`로 따로 온다 |
-| `result.summary.body` | 정리 본문. 문장 끝 `[근거 ID]`를 칩으로 바꾼다. Markdown은 풀지 않는다 |
+| `result.summary.body` | 정리 본문. 빈 줄로 문단을 나누고 문장 끝 `[근거 ID]`를 칩으로 바꾼다. 마크다운 머리 · 목록 · 강조가 오면 기호 없이 구조로 그린다. 금액은 억원 단위까지 글에 적혀 온다 |
 | `result.summary.gaps[]` | 확인되지 않는 부분 |
 | `result.summary.cites[] { cite, cardId, label, source, publishedDate }` | 근거 칩. `cardId`가 캔버스에 있으면 그 카드로 이동 |
 | `result.meta.skippedCards[] { cardId, reason }`, `result.meta.warnings[]` | 끝난 뒤 안내(쓰지 못한 카드 수, 경고 첫 줄). 쓰지 못한 카드에는 근거 선을 긋지 않는다 |
