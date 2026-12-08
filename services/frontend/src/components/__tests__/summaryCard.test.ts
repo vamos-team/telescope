@@ -1,4 +1,4 @@
-// #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
+// #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 태그 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { bodyBlocks, chartsByClaim, citedSegments, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, evidenceState, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
@@ -265,14 +265,14 @@ describe("정리 카드 이벤트", () => {
   });
 });
 
-describe("보라색 머리 토큰과 표시", () => {
+describe("AI 태그 토큰과 표시", () => {
   const hex = (name: string) => new RegExp(`${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(primitiveCss)![1];
   const lum = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
     .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
   const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   const [light, dark] = [...semanticCss.matchAll(/--card-accent-ai:\s*var\((--p-[a-z0-9-]+)\)/g)].map((m) => hex(m[1]));
 
-  it("밝은 · 어두운 화면 모두 머리의 흰 글자 대비 4.5 이상, 카드 바탕과 3 이상", () => {
+  it("밝은 · 어두운 화면 모두 AI 태그의 흰 글자 대비 4.5 이상, 태그 바탕은 카드 바탕과 3 이상", () => {
     expect([light, dark]).toEqual([hex("--p-purple-550"), hex("--p-purple-600")]);
     expect(semanticCss).toMatch(/--card-accent-ai-on:\s*var\(--p-white\)/);
     // 캔버스 카드 바탕: 밝은 화면 흰색, 어두운 화면은 workspace.css가 사이드 패널 면(--wts-sidebar-surface)으로 바꾼다
@@ -342,19 +342,20 @@ describe("보라색 머리 토큰과 표시", () => {
     expect(appSource).toMatch(/function focusEvidence\(cardId: string, cite\?: string\) \{[\s\S]*?focusCard\(cardId\);[\s\S]*?cv\.setDocHighlight\(/);
   });
 
-  it("머리는 토큰으로 칠하고 왼쪽 색 띠를 두지 않는다", () => {
+  it("머리는 색으로 채우지 않고 AI 태그만 토큰으로 칠하며 왼쪽 색 띠를 두지 않는다", () => {
     const block = canvasCss.slice(canvasCss.indexOf("Card Kind 6"), canvasCss.indexOf("Card Kind 5: Memo Card"));
-    expect(block).toMatch(/\.card\.summary > header[^}]*background: var\(--card-accent-ai\)/s);
+    // 머리는 다른 카드와 같은 기본 머리다(색으로 채우지 않음). AI 표시는 제목 앞 태그 하나
+    expect(block).not.toMatch(/\.card\.summary > header(,| \{)[^}]*background/s);
+    expect(block).toMatch(/\.card\.summary > header \.co \{[^}]*background: var\(--card-accent-ai\);\s*color: var\(--card-accent-ai-on\);/s);
     expect(block).not.toMatch(/border-left|border-inline-start/);
-    // 제목은 말줄임 없이 줄바꿈해 다 보이고, 머리에 배지 규칙은 없다
+    // 제목은 말줄임 없이 줄바꿈해 다 보인다
     expect(block).toMatch(/\.card\.summary > header \.t b \{[^}]*white-space: normal;[^}]*text-overflow: clip;/s);
-    expect(block).not.toMatch(/header \.co\b/);
     expect(block).not.toMatch(/:\s*#[0-9a-fA-F]{3,6}\b/);  // 색은 토큰으로만
   });
 
-  it("카드 머리는 제목만 두고, 스텔라 그림과 v-html은 쓰지 않는다(stella 출처 표시는 AiMark 그대로)", () => {
-    // 머리에는 제목만 둔다(배지 없음). AI 카드임은 보라색 머리와 접근 이름으로 알린다
-    expect(nodeSource).not.toMatch(/class="co"/);
+  it("카드 머리는 AI 태그와 제목을 두고, 스텔라 그림과 v-html은 쓰지 않는다(stella 출처 표시는 AiMark 그대로)", () => {
+    // AI 카드임은 제목 앞 AI 태그와 접근 이름(AI 정리 카드)으로 알린다
+    expect(nodeSource).toContain('<span class="co" aria-hidden="true">AI</span>');
     expect(nodeSource).toContain('aria-label="AI 정리 카드"');
     expect(nodeSource).toContain('class="docrep-doc card-view"');
     expect(nodeSource).not.toMatch(/stella\.png|v-html/);

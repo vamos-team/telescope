@@ -159,7 +159,7 @@
   --card-accent-internal: var(--p-gray-900);
   --card-accent-viz: var(--p-blue-500);
   --card-accent-memo: var(--p-amber-500);
-  /* AI 정리 카드(#628)의 보라색 머리. 흰 글자 대비 7.10:1, 카드 바탕 대비 7.10:1 */
+  /* AI 정리 카드(#628)의 AI 태그 바탕(-on은 그 위 글자). 흰 글자 대비 7.10:1, 카드 바탕 대비 7.10:1 */
   --card-accent-ai: var(--p-purple-550);
   --card-accent-ai-on: var(--p-white);
   /* 카드 바탕 위의 AI 보라 글자 · 아이콘(근거 바뀜 알림). 옅은 보라 띠 위 대비 4.5:1 이상 */

@@ -1260,29 +1260,27 @@ tr:hover .rm {
 }
 
 /* --- Card Kind 6: AI 정리 카드(#628) ---
- * 카드 틀 · 간격 · 글꼴은 다른 카드와 같고, AI가 쓴 카드임을 알리는 보라색 머리만 다르다.
- * 종류를 머리 색으로 알리는 것은 이 카드 하나뿐이다(design-system.md 5.3). */
+ * 카드 틀 · 머리 · 간격 · 글꼴은 다른 카드와 같다. AI가 쓴 카드임은 제목 앞의 작은 'AI' 태그로 알린다(머리를 색으로 채우지 않는다). */
 .card.summary,
 .vue-flow__node .card.summary {
   width: 380px;
   min-width: 0;
 }
 
-.card.summary > header,
-.vue-flow__node .card.summary > header {
-  border-block-end: 0;
-  background: var(--card-accent-ai);
-  backdrop-filter: none;
-  color: var(--card-accent-ai-on);
-}
-
 .card.summary > header {
   align-items: flex-start;
 }
 
-/* 머리에는 제목만 둔다. 말줄임 없이 다 보이게 줄바꿈하고, 길이 상한을 넘는 제목은 글자를 줄인다 */
-.card.summary > header .t b {
+/* AI 태그: AI 보라 바탕 + 흰 글자 알약. 여러 줄 제목의 첫 줄에 맞춘다 */
+.card.summary > header .co {
+  margin-top: 3px;
+  border-radius: var(--radius-full);
+  background: var(--card-accent-ai);
   color: var(--card-accent-ai-on);
+}
+
+/* 제목은 말줄임 없이 다 보이게 줄바꿈하고, 길이 상한을 넘는 제목은 글자를 줄인다 */
+.card.summary > header .t b {
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
@@ -1302,11 +1300,6 @@ tr:hover .rm {
 
 .card.summary > header > button {
   flex: none;
-  color: var(--card-accent-ai-on);
-}
-
-.card.summary > header > button:hover {
-  background: color-mix(in srgb, var(--card-accent-ai-on) 10%, transparent);
 }
 
 .card.summary .sm-body {
