@@ -65,7 +65,8 @@ def test_tools_have_no_scope_arguments(server) -> None:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
-                          "read_uploaded_document", "build_chart", "search_news"}
+                          "read_uploaded_document", "build_chart", "search_news",
+                          "search_document_tables"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
         assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",
@@ -199,6 +200,20 @@ def test_get_document_table(server) -> None:
     assert t["rows"][1] == ["AI 데이터센터", "3,500"]
     err = _error(_run(_call(server, "get_document_table", {"table_id": "ir:skt-2023q4#v12-0"})))
     assert err["code"] == "DOCUMENT_NOT_ALLOWED"
+
+
+def test_search_document_tables(server) -> None:
+    got = _run(_call(server, "search_document_tables", {"corp_code": "SKT", "keywords": ["무선"]})).structured_content
+    assert got["data_version_id"] == 1
+    t = got["tables"][0]
+    assert (t["table_id"], t["document_version_id"], t["cite"]) == ("ir:skt-2025q4#t3", "41", "[doc:41]")
+    assert t["rows"] == [["무선", "1,200"]]
+    # 허용 목록에 없는 문서의 표는 나오지 않는다
+    only_42 = {**SCOPE, "X-Scope-Allowed-Document-Keys": f"42={KEYS['42']}"}
+    assert _run(_call(server, "search_document_tables", {"corp_code": "SKT", "keywords": ["무선"]},
+                      only_42)).structured_content["tables"] == []
+    err = _error(_run(_call(server, "search_document_tables", {"corp_code": "삼성", "keywords": ["무선"]})))
+    assert err["code"] == "INVALID_QUERY"
 
 
 def test_read_uploaded_document(server) -> None:

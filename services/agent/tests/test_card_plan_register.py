@@ -26,9 +26,11 @@ def test_register_attaches_card_plan_only(env):
     assert not registry.supports(JobType.ANALYSIS)
 
 
-def test_model_falls_back_to_analysis_model(env):
+def test_model_defaults_to_card_plan_model_not_other_agents(env):
+    # 다른 에이전트 모델을 바꿔도 카드 구성 모델은 따라가지 않는다(#586)
     env.setenv("ANALYSIS_LLM_MODEL", "m-analysis")
-    assert reg.card_plan_model() == "m-analysis"
+    env.setenv("PREDICTION_LLM_MODEL", "m-prediction")
+    assert reg.card_plan_model() == "gpt-6.2-sol"
     env.setenv("CARD_PLAN_LLM_MODEL", "m-card")
     assert reg.card_plan_model() == "m-card"
 
