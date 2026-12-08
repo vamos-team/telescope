@@ -970,7 +970,7 @@ backend #630이 확정하기 전의 가칭이다. 결과 모양은 정리 에이
 | 필드 | 화면에서 쓰는 곳 |
 |---|---|
 | `id`, `instruction`, `asOfDate`, `selectedCardIds` | 실행 식별, 다시 생성 때 지시 채우기, 꼬리 `기준 …` |
-| `evidenceCards[]` | 실행할 때의 근거 카드 스냅샷(캔버스 카드 모양, 위치 제외). 지금 카드와 견주어 `근거 바뀜` 표시. 화면이 견주는 칸은 `id`, `kind`와 종류별 `table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, 메모 카드: `text`, 그리고 카드 메모 `memo`다. 이 칸이 스냅샷에 빠지면 바뀐 것으로 보인다 |
+| `evidenceCards[]` | 실행할 때의 근거 카드 스냅샷(캔버스 카드 모양, 위치 제외). 지금 카드와 견주어 근거가 바뀌었는지 가려 다시 생성 아이콘을 켠다. 화면이 견주는 칸은 `id`, `kind`와 종류별 `table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, 메모 카드: `text`, 그리고 카드 메모 `memo`다. 이 칸이 스냅샷에 빠지면 바뀐 것으로 보인다 |
 | `evidenceLinks[] { source, target, memo }` | 실행할 때 근거 카드 사이의 연결과 선 메모. 지금 같은 카드 사이의 연결과 견주어 `근거 바뀜` 표시(없으면 견주지 않음) |
 | `result.summary.title` | 카드 머리 제목(24자 이하, 마크다운 · 근거 ID 없음). 카드 `text`로 저장한다. 없으면(가짜 모드 · 예전 실행) 첫 주장, 주장도 없으면 본문 첫 문장 |
 | `result.summary.claims[] { text, cites[] }` | 주장 목록. `text`에는 근거 ID가 없고 `cites`로 따로 온다 |
