@@ -222,8 +222,8 @@ jobs:
 
       - name: 배포 권한 확인
         run: |
-          for perm in "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets" "list controllerrevisions" "delete pods"; do
-            printf '%-26s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
+          for perm in "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets"; do
+            printf '%-18s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
           done
 
       - name: 배포
@@ -234,14 +234,23 @@ jobs:
         # 이전 배포가 push 후 apply 전에 실패해 클러스터가 뒤처진 경우를 놓칠 수 있다(코드래빗). 최신이면 즉시 끝나 비용이 거의 없다.
         run: |
           apply_all() { kubectl -n "$NAMESPACE" apply -k .; }
+          PREV="$RUNNER_TEMP/prev"
+          mkdir -p "$PREV"
+          for t in statefulset/kafka deployment/auth deployment/canvas deployment/frontend statefulset/chroma deployment/pg-proxy \
+                   statefulset/agent statefulset/ingestion-worker deployment/retrieval deployment/model-server; do
+            kubectl -n "$NAMESPACE" get "$t" -o jsonpath='{.spec.template}' > "$PREV/${t/\//_}.json" 2>/dev/null || rm -f "$PREV/${t/\//_}.json"
+          done
           FAILED=""
           rollback() {
-            local target=$1 kind=${1%%/*} sel bad
-            kubectl -n "$NAMESPACE" rollout undo "$target" || { echo "::error::$target 이전 버전으로 되돌리지 못함"; return 1; }
-            if [ "$kind" = statefulset ]; then
-              sel=$(kubectl -n "$NAMESPACE" get "$target" -o go-template='{{range $k, $v := .spec.selector.matchLabels}}{{$k}}={{$v}},{{end}}')
-              bad=$(kubectl -n "$NAMESPACE" get pods -l "${sel%,}" -o go-template='{{range .items}}{{$ready := false}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}{{$ready = true}}{{end}}{{end}}{{if not $ready}}{{.metadata.name}} {{end}}{{end}}')
-              [ -z "$bad" ] || kubectl -n "$NAMESPACE" delete pod $bad --wait=false
+            local target=$1 prev="$PREV/${1/\//_}.json" replicas
+            [ -s "$prev" ] || { echo "::error::$target 의 이전 설정이 없어 되돌리지 못함"; return 1; }
+            kubectl -n "$NAMESPACE" patch "$target" --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/template\",\"value\":$(cat "$prev")}]" \
+              || { echo "::error::$target 이전 버전으로 되돌리지 못함"; return 1; }
+            if [ "${target%%/*}" = statefulset ]; then
+              replicas=$(kubectl -n "$NAMESPACE" get "$target" -o jsonpath='{.spec.replicas}')
+              kubectl -n "$NAMESPACE" patch "$target" --type=merge -p '{"spec":{"replicas":0}}'
+              kubectl -n "$NAMESPACE" wait "$target" --for=jsonpath='{.status.replicas}'=0 --timeout=120s || true
+              kubectl -n "$NAMESPACE" patch "$target" --type=merge -p "{\"spec\":{\"replicas\":${replicas:-1}}}"
             fi
             if kubectl -n "$NAMESPACE" rollout status "$target" --timeout=300s; then
               echo "::warning::$target 을 이전 버전으로 되돌렸다"
