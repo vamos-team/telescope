@@ -54,8 +54,15 @@ def _check_card_plan(result: dict[str, Any]) -> str | None:
     return None
 
 
+def _check_summary(result: dict[str, Any]) -> str | None:
+    """정리 결과의 차트 칸 모양만 본다(agent-summary.md 7.3): 있으면 목록. 차트별 범위·개수·기준 시점은 research가 저장할 때
+    다시 확인하고 어긋난 차트만 뺀다(작업 전체를 실패시키지 않는다)."""
+    charts = result["summary"].get("charts")
+    return None if charts is None or isinstance(charts, list) else "summary.charts가 목록이 아님"
+
+
 # 필수 키 확인 뒤 더 보는 모양 확인
-EXTRA_CHECKS = {JobType.CARD_PLAN: _check_card_plan}
+EXTRA_CHECKS = {JobType.CARD_PLAN: _check_card_plan, JobType.SUMMARY: _check_summary}
 
 
 def check_result(job_type: JobType, result: Any) -> str | None:

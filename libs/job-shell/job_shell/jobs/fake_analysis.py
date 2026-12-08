@@ -171,10 +171,12 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
     return {
         "schemaVersion": 1,
         "summary": {
+            "title": "가짜 정리",
             "claims": claims,
             "body": body,
             "gaps": [FAKE_NOTICE, f"지시: {str(payload.get('instruction') or '').strip()[:100]}"],
             "cites": cites,
+            "charts": [],
             "companies": [],
             "tags": [],
         },
@@ -185,6 +187,8 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
             "droppedCites": 0,
             "droppedItems": 0,
             "blankedSentences": 0,
+            "titleRewritten": False,
+            "droppedCharts": 0,
             "dataVersionId": ctx.data_version.id if ctx.data_version else None,
             "promptHash": "fake",
             "warnings": [FAKE_NOTICE],

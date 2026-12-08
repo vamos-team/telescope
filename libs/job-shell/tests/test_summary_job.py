@@ -92,6 +92,8 @@ def test_summary_route_needs_the_internal_key(make_client):
     ({"schemaVersion": 1}, False),
     ({"schemaVersion": 1, "summary": []}, False),
     ({"schemaVersion": 2, "summary": {}}, False),
+    ({"schemaVersion": 1, "summary": {"charts": []}}, True),
+    ({"schemaVersion": 1, "summary": {"charts": "차트"}}, False),  # 차트 칸은 있으면 목록
 ])
 def test_summary_result_shape_is_checked(result, ok):
     assert (check_result(JobType.SUMMARY, result) is None) is ok
@@ -111,6 +113,7 @@ def test_fake_summary_cites_only_selected_table_cards_and_skips_news_and_summary
     assert summary["cites"] == [{"cite": "[20260318000532:D320000#r5c0]", "cardId": "t1", "label": "고른 표 카드의 첫 셀",
                                  "source": "공시", "publishedDate": "2026-03-31"}]
     assert FAKE_NOTICE in summary["gaps"]
+    assert summary["title"] == "가짜 정리" and summary["charts"] == []  # 계약 칸(agent-summary.md 7.3)을 늘 채운다
     assert result["meta"]["skippedCards"] == [{"cardId": "n1", "reason": "NEWS_NOT_SUPPORTED"},
                                               {"cardId": "s1", "reason": "SUMMARY_NOT_SUPPORTED"}]
     assert FAKE_NOTICE in result["meta"]["warnings"]
