@@ -69,11 +69,20 @@ it("실시간 set_quarter를 받으면 분기·목록·활동 로그가 바뀌�
   expect(tracker.receive(message(59, [])).action).toBe("apply");
 });
 
-it("목록에 없는 분기로 온 set_quarter는 무시한다", () => {
+it("선택지 밖이어도 서버 형식이면 실시간 set_quarter를 반영한다(다른 클라이언트가 바꾼 경우)", () => {
   const cv = opened("edit");
   const tracker = new SeqTracker();
   tracker.start(57);
-  cv.handleSeq(tracker.receive(message(58, [{ type: "set_quarter", from: "2026년 1분기", to: "2030년 1분기" }])));
+  cv.handleSeq(tracker.receive(message(58, [{ type: "set_quarter", from: "2026년 1분기", to: "2027년 1분기" }])));
+  expect(cv.pageQuarter).toBe("2027년 1분기");
+  expect(cv.serverCanvases[0].quarter).toBe("2027년 1분기");
+});
+
+it("서버 형식이 아닌 set_quarter는 무시한다", () => {
+  const cv = opened("edit");
+  const tracker = new SeqTracker();
+  tracker.start(57);
+  cv.handleSeq(tracker.receive(message(58, [{ type: "set_quarter", from: "2026년 1분기", to: "2030-Q1" }])));
   expect(cv.pageQuarter).toBe("2026년 1분기");
   expect(cv.activity).toEqual([]);
 });

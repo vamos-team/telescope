@@ -173,6 +173,8 @@ export const when = (iso: string) => {
   return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : d.toLocaleDateString("ko-KR");
 };
 // 캔버스 분기: 만들 때 고름. 예전 저장분은 기본 분기로 읽음
+/** 서버가 받는 분기 형식(#616 QuarterFormat). 원격 set_quarter는 선택지(QUARTERS) 밖이어도 이 형식이면 반영한다 */
+export const QUARTER_FORMAT = /^\d{4}년 [1-4]분기$/;
 export const QUARTERS = ["2025년 1분기", "2025년 2분기", "2025년 3분기", "2025년 4분기", "2026년 1분기", "2026년 2분기", "2026년 3분기", "2026년 4분기"];
 // 대시보드 값의 기간(2025 · 2025Q1 · 2025Q1-Q3)에 맞는 표 열. 날짜(col_periods)를 먼저 보고, 날짜가 없는 열만 라벨로 찾는다
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -682,8 +684,8 @@ export const useCanvas = defineStore("canvas", {
       const local = d.message.events.map(fromServerEvent);
       let changed = false;
       for (const e of local) {
-        if (e.type === "set_quarter") {  // 카드·연결 상태가 아니라 apply.ts 대신 여기서. 목록에 없는 분기는 무시
-          if (!QUARTERS.includes(String(e.to))) continue;
+        if (e.type === "set_quarter") {  // 카드·연결 상태가 아니라 apply.ts 대신 여기서. 서버 형식이 아니면 무시
+          if (!QUARTER_FORMAT.test(String(e.to))) continue;
           this.setServerQuarter(this.canvasId, String(e.to));
         }
         if (applyRemote(this, e, author, authorId, d.message.source)) changed = true;
