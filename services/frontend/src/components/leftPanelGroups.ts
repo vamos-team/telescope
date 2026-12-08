@@ -1,4 +1,5 @@
 // 캔버스 왼쪽 사이드바 근거 카드 묶음: 순서와 접힘 상태(#620)
+import { ref } from "vue";
 // 비교(비교·시각화) 묶음을 맨 위에, 나머지는 공시 표 · IR·AR · 뉴스 · 사내 자료 순
 export const GROUP_ORDER = ["비교·시각화", "공시 표", "IR·AR", "뉴스", "사내 자료"] as const;
 export type GroupName = typeof GROUP_ORDER[number];
@@ -17,4 +18,12 @@ export function toggleGroup(s: OpenedGroups, canvasId: string | null, g: string)
   const groups = new Set(openedIn(s, canvasId));
   if (groups.has(g)) groups.delete(g); else groups.add(g);
   return { canvasId, groups };
+}
+
+/** 지금 연 묶음. 왼쪽 사이드바(v-if)를 닫았다 열어도 남도록 컴포넌트 밖에 둔다 */
+export const openedGroups = ref<OpenedGroups>(closedGroups());
+
+/** 캔버스를 열 때(App.vue canvasId watch) 모두 접는다. 사이드바가 닫혀 있어도, 같은 캔버스를 다시 열어도 접힌 채 시작한다 */
+export function resetOpenedGroups(canvasId: string | null): void {
+  openedGroups.value = closedGroups(canvasId);
 }

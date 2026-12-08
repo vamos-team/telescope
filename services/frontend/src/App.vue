@@ -40,6 +40,7 @@ import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
 import { linkEnds, linkOrigin, movedBetween } from "./components/edgeRouting";
+import { resetOpenedGroups } from "./components/leftPanelGroups";
 import { displayQuarter } from "./local/period";
 import { parse, sync, type Route } from "./router";
 
@@ -1073,7 +1074,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, () => { cancelClickConnect(); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)

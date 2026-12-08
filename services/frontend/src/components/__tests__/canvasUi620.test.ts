@@ -1,7 +1,7 @@
 // #620 캔버스 UI: 왼쪽 사이드바 묶음 순서 · 기본 접힘, 클릭으로 잇기 방향
 import { describe, expect, it } from "vitest";
 import { linkEnds, linkOrigin, movedBetween } from "../edgeRouting";
-import { GROUP_ORDER, closedGroups, openedIn, toggleGroup } from "../leftPanelGroups";
+import { GROUP_ORDER, closedGroups, openedGroups, openedIn, resetOpenedGroups, toggleGroup } from "../leftPanelGroups";
 
 describe("왼쪽 사이드바 묶음", () => {
   it("비교 묶음이 맨 위, 나머지는 기존 순서", () => {
@@ -21,6 +21,17 @@ describe("왼쪽 사이드바 묶음", () => {
     const s = toggleGroup(closedGroups("A"), "A", "비교·시각화");
     expect(openedIn(s, "B").size).toBe(0);
     expect([...toggleGroup(s, "B", "공시 표").groups]).toEqual(["공시 표"]);
+  });
+});
+
+describe("캔버스를 다시 열 때 접힘", () => {
+  it("사이드바를 닫은 채 홈에 갔다가 같은 캔버스를 다시 열어도 모두 접힌 채 시작한다", () => {
+    resetOpenedGroups("A");
+    openedGroups.value = toggleGroup(openedGroups.value, "A", "뉴스");
+    expect([...openedIn(openedGroups.value, "A")]).toEqual(["뉴스"]);
+    resetOpenedGroups("");   // 홈으로 나감(canvasId 빈 값)
+    resetOpenedGroups("A");  // 같은 캔버스를 다시 엶
+    expect(openedIn(openedGroups.value, "A").size).toBe(0);
   });
 });
 
