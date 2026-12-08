@@ -535,3 +535,51 @@ export function promptLayoutErrorMessage(err: unknown): string {
   }
   return err instanceof Error && err.message ? err.message : "카드를 구성하지 못했습니다.";
 }
+
+// ---------- AI 정리 (#627 계약 · #628 화면 · #630 backend) ----------
+/** GET /summaries/{id} 응답. result는 정리 에이전트 결과(#627)이고 작업이 끝나기 전에는 null이다. */
+export interface ServerSummaryResponse {
+  id: number;
+  canvasId: number;
+  jobId: number;
+  status: Job["status"];
+  errorMessage: string | null;
+  asOfDate: string | null;
+  instruction: string;
+  selectedCardIds: string[];
+  /** 실행할 때의 근거 카드 스냅샷. 화면이 지금 카드와 견주어 "근거 바뀜"을 표시한다 */
+  evidenceCards?: ServerCard[] | null;
+  result: {
+    summary?: {
+      claims?: { text: string; cites?: string[] | null }[] | null;
+      body?: string | null;
+      gaps?: string[] | null;
+      cites?: { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }[] | null;
+    } | null;
+    meta?: { skippedCards?: unknown[] | null; warnings?: string[] | null } | null;
+  } | null;
+}
+
+/** POST /summaries: 정리 작업 시작(202 + { jobId, summaryId }). 기준 시점 · 허용 문서는 서버가 정한다. 편집 권한이 없으면 403 K002. */
+export function startSummary(canvasId: string, selectedCardIds: string[], instruction: string, signal?: AbortSignal): Promise<{ jobId: number; summaryId: number }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", "/summaries", { canvasId: Number(canvasId), selectedCardIds, instruction: instruction.trim() }, signal);
+}
+
+/** GET /summaries/{id}: 정리 결과 하나(그 캔버스 보기 권한 이상). */
+export function getSummary(id: string | number, signal?: AbortSignal): Promise<ServerSummaryResponse> {
+  return call("GET", `/summaries/${encodeURIComponent(String(id))}`, undefined, signal);
+}
+
+/** 정리 요청 실패를 화면 안내 문구로 바꾼다. */
+export function summaryErrorMessage(err: unknown): string {
+  if (err instanceof DOMException && err.name === "AbortError") return "요청이 취소되었거나 시간이 초과되었습니다.";
+  if (err instanceof SyncError) {
+    if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+    if (err.code === "K002") return "편집 권한이 있어야 AI 정리를 실행할 수 있습니다.";
+    if (err.code === "K001") return "이 캔버스를 볼 권한이 없습니다.";
+    if (err.status === 403) return "작업 상태를 확인할 권한이 없습니다.";
+    return err.message || "정리를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.";
+  }
+  return err instanceof Error && err.message ? err.message : "정리를 만들지 못했습니다.";
+}

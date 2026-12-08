@@ -3,13 +3,17 @@
 // 기준 시점은 서버가 캔버스 분기에서 계산하므로 입력창은 문장(1~500자)만 받는다.
 // 아이콘 클릭 또는 / (⌘/ · Ctrl+/)로 즉시 포커스되며, Esc · 바깥 클릭 · 배치 완료 시 원래 도크바로 돌아간다.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { EXTERNAL_AI_PROMPT_NOTICE } from "../sync/config";
+import { EXTERNAL_AI_PROMPT_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../sync/config";
+import { SUMMARY_INSTRUCTION_MAX } from "./summaryCard";
 import type { Job } from "../sync/http";
 import { formatElapsed } from "./analysisLoading";
 import NoticeBanner from "./NoticeBanner.vue";
 
-const PROMPT_MAX = 500;
-const EXAMPLE_PROMPT = "SKT 해킹 사태로 영업이익이 감소한 원인과 관련 재무표를 찾아줘";
+// 같은 입력창을 AI 카드 구성(plan)과 AI 정리(summary, #628)가 함께 쓴다. 모드에 따라 문구 · 글자 수 상한만 다르다
+const MODES = {
+  plan: { max: 500, example: "SKT 해킹 사태로 영업이익이 감소한 원인과 관련 재무표를 찾아줘", region: "AI 카드 배치 입력창", input: "AI 카드 배치 문장 입력", send: "카드 배치 실행", unit: "문장은", notice: EXTERNAL_AI_PROMPT_NOTICE },
+  summary: { max: SUMMARY_INSTRUCTION_MAX, example: "핵심 주장 세 가지와 근거를 짧게 정리해 줘", region: "AI 정리 지시 입력창", input: "AI 정리 지시 입력", send: "정리 실행", unit: "지시는", notice: EXTERNAL_AI_SUMMARY_NOTICE },
+} as const;
 
 export interface PromptFeedback {
   kind: "error" | "empty";
@@ -24,7 +28,12 @@ const props = defineProps<{
   elapsedSec: number;
   feedback: PromptFeedback | null;
   retryLabel?: string;
+  /** 기본은 AI 카드 구성. summary면 고른 근거 카드를 정리한다 */
+  mode?: keyof typeof MODES;
+  /** summary 모드: 근거 카드 수 */
+  sourceCount?: number;
 }>();
+const m = computed(() => MODES[props.mode ?? "plan"]);
 
 const emit = defineEmits<{
   "update:prompt": [value: string];
@@ -40,7 +49,7 @@ const box = ref<HTMLTextAreaElement | null>(null);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 
 const trimmedLen = computed(() => props.prompt.trim().length);
-const overLimit = computed(() => trimmedLen.value > PROMPT_MAX);
+const overLimit = computed(() => trimmedLen.value > m.value.max);
 const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && !overLimit.value);
 
 function resizeBox() {
@@ -78,12 +87,13 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !props.prompt.trim()) {
     e.preventDefault();
-    emit("update:prompt", EXAMPLE_PROMPT);
+    const example = m.value.example;
+    emit("update:prompt", example);
     if (props.feedback) emit("clearFeedback");
     nextTick(() => {
       resizeBox();
       const el = box.value;
-      if (el) el.setSelectionRange(EXAMPLE_PROMPT.length, EXAMPLE_PROMPT.length);
+      if (el) el.setSelectionRange(example.length, example.length);
     });
     return;
   }
@@ -121,7 +131,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="root" class="cpbar-wrap" role="region" aria-label="AI 카드 배치 입력창" @keydown.esc.stop.prevent="emit('close', true)">
+  <div ref="root" class="cpbar-wrap" role="region" :aria-label="m.region" @keydown.esc.stop.prevent="emit('close', true)">
     <NoticeBanner
       v-if="feedback"
       :tone="feedback.kind === 'error' ? 'error' : 'warn'"
@@ -153,22 +163,22 @@ onUnmounted(() => {
             class="cpbar-in"
             :value="prompt"
             rows="1"
-            :aria-placeholder="`${EXAMPLE_PROMPT} (Tab으로 입력)`"
-            aria-label="AI 카드 배치 문장 입력"
+            :aria-placeholder="`${m.example} (Tab으로 입력)`"
+            :aria-label="m.input"
             :aria-invalid="overLimit || undefined"
             aria-describedby="cpbar-ai-note"
             @input="onInput"
             @keydown="onKeydown"
           />
           <!-- 예시 문장 끝에 Tab 태그를 붙여 보여 준다(#553). placeholder는 태그를 못 넣어 겹쳐 그린다 -->
-          <span v-if="!prompt" class="cpbar-ghost" aria-hidden="true"><span>{{ EXAMPLE_PROMPT }}</span><kbd>Tab</kbd></span>
+          <span v-if="!prompt" class="cpbar-ghost" aria-hidden="true"><span>{{ m.example }}</span><kbd>Tab</kbd></span>
         </div>
 
         <button
           type="submit"
           class="cpbar-send"
           :disabled="!canSubmit"
-          aria-label="카드 배치 실행"
+          :aria-label="m.send"
           title="실행 (Enter)"
         >
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5" /></svg>
@@ -178,9 +188,9 @@ onUnmounted(() => {
 
     <!-- 글자 수 초과 · 외부 AI 전송 안내는 입력창 아래에 둔다(#553) -->
     <p v-if="overLimit" class="cpbar-over" role="alert">
-      문장은 앞뒤 공백 제외 {{ PROMPT_MAX }}자 이하로 입력해 주세요. (현재 {{ trimmedLen }}자)
+      {{ m.unit }} 앞뒤 공백 제외 {{ m.max.toLocaleString() }}자 이하로 입력해 주세요. (현재 {{ trimmedLen.toLocaleString() }}자)
     </p>
-    <p id="cpbar-ai-note" class="cpbar-note" role="note" :title="EXTERNAL_AI_PROMPT_NOTICE">{{ EXTERNAL_AI_PROMPT_NOTICE }}</p>
+    <p id="cpbar-ai-note" class="cpbar-note" role="note" :title="m.notice"><template v-if="mode === 'summary'">근거 {{ sourceCount ?? 0 }}장 · </template>{{ m.notice }}</p>
   </div>
 </template>
 

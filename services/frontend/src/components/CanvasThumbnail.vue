@@ -245,6 +245,11 @@ const compareMap = computed(() => {
           </div>
         </section>
 
+        <!-- AI 정리 카드: 보라색 머리 -->
+        <section v-else-if="item.kind === 'summary'" class="card summary">
+          <header><span class="co">AI 정리</span><div class="t"><b>{{ item.card.text || "AI 정리" }}</b></div></header>
+        </section>
+
         <!-- 비교표 카드 -->
         <section v-else-if="item.kind === 'compare'" class="card cmp">
           <header>

@@ -144,6 +144,10 @@
   --hl: var(--card-accent-memo);
 }
 
+.vue-flow__node.src-ai {
+  --hl: var(--card-accent-ai);
+}
+
 /* --- Base Card Shell --- */
 .card {
   background: var(--card-bg);
@@ -1253,6 +1257,138 @@ tr:hover .rm {
   font-weight: var(--weight-bold);
   color: var(--text-caption);
   margin-right: 2px;
+}
+
+/* --- Card Kind 6: AI 정리 카드(#628) ---
+ * 카드 틀 · 간격 · 글꼴은 다른 카드와 같고, AI가 쓴 카드임을 알리는 보라색 머리만 다르다.
+ * 종류를 머리 색으로 알리는 것은 이 카드 하나뿐이다(design-system.md 5.3). */
+.card.summary,
+.vue-flow__node .card.summary {
+  width: 380px;
+  min-width: 0;
+}
+
+.card.summary > header,
+.vue-flow__node .card.summary > header {
+  border-block-end: 0;
+  background: var(--card-accent-ai);
+  backdrop-filter: none;
+  color: var(--card-accent-ai-on);
+}
+
+.card.summary > header .t b,
+.card.summary > header > button {
+  color: var(--card-accent-ai-on);
+}
+
+.card.summary > header > button:hover {
+  background: color-mix(in srgb, var(--card-accent-ai-on) 18%, transparent);
+}
+
+.card.summary > header .co {
+  background: color-mix(in srgb, var(--card-accent-ai-on) 20%, transparent);
+  color: var(--card-accent-ai-on);
+}
+
+.card.summary .sm-body {
+  max-height: 420px;
+  overflow-y: auto;
+  padding: var(--space-3) 14px var(--space-1);
+  cursor: auto;
+}
+
+.card.summary .sm-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--status-warning-weak);
+  color: var(--status-warning);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.card.summary .sm-stale button {
+  color: inherit;
+  font-weight: var(--weight-bold);
+  text-decoration: underline;
+}
+
+.card.summary h4 {
+  margin: var(--space-2-5) 0 var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-caption);
+}
+
+.card.summary h4:first-child {
+  margin-top: 0;
+}
+
+.card.summary :is(ol, ul) {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.card.summary :is(li, p) {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.card.summary .sm-gaps li {
+  color: var(--text-secondary);
+}
+
+/* 근거 칩: 누르면 그 근거 카드로 이동한다. 카드가 지워졌으면 흐리게 두고 누르지 못한다 */
+.card.summary .sm-cite {
+  display: inline-flex;
+  align-items: center;
+  height: var(--badge-h-sm);
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--badge-radius);
+  background: var(--badge-bg-neutral);
+  color: var(--badge-fg-neutral);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+
+.card.summary .sm-cite:hover:not(:disabled) {
+  color: var(--text-strong);
+  background: var(--state-hover);
+}
+
+.card.summary .sm-cite:disabled {
+  color: var(--text-placeholder);
+  cursor: default;
+  text-decoration: line-through;
+}
+
+.card.summary .sm-skel {
+  display: grid;
+  gap: var(--space-2-5);
+}
+
+.card.summary .cempty {
+  margin: 0 0 var(--space-2-5);
+}
+
+.card.summary .cempty button {
+  margin-left: var(--space-1);
+  color: var(--brand-primary-text);
+  font-weight: var(--weight-semibold);
+}
+
+.card.summary > footer {
+  border-top: 0;
 }
 
 /* --- Card Kind 5: Memo Card & Shared Memo Editor --- */

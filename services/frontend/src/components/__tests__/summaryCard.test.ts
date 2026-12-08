@@ -1,0 +1,169 @@
+// #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { claimParts, evidenceChanges, evidenceOf, isSummaryEvidenceLink, paragraphs, placeBeside, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
+import { buildLocalSummary } from "../../local/summaryMock";
+import { applyRemote, type CanvasState } from "../../sync/apply";
+import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
+import { replayEvents, toLocalCard } from "../../sync/snapshot";
+import { toSummaryRun } from "../../sync/summary";
+import type { Card, Link, SummaryCard, TableCard } from "../../stores/canvas";
+import nodeSource from "../nodes/SummaryNode.vue?raw";
+import aiMarkSource from "../nodes/AiMark.vue?raw";
+import configSource from "../../sync/config.ts?raw";
+import appSource from "../../App.vue?raw";
+
+// vitest는 CSS의 ?raw를 빈 문자열로 주므로 파일로 읽는다
+const css = (path: string) => readFileSync(new URL(`../../styles/${path}`, import.meta.url), "utf8");
+const primitiveCss = css("tokens/primitive.css"), semanticCss = css("tokens/semantic.css"), canvasCss = css("domains/canvas.css");
+
+const table = (id: string, over: Partial<TableCard> = {}): TableCard =>
+  ({ id, kind: "table", tableId: "T1", rows: [1, 2], cols: [0, 1], vcol: 0, edits: {}, sort: null, checked: false, x: 0, y: 0, ...over });
+const doc = (id: string): Card => ({ id, kind: "doc", docId: "d1", x: 0, y: 0 });
+const summary = (id: string, runId: number | string = 7): SummaryCard => ({ id, kind: "summary", summaryRunId: runId, text: "첫 주장", x: 0, y: 0 });
+const link = (id: string, source: string, target: string, memo?: string): Link => ({ id, source, target, memo });
+const cites: SummaryCite[] = [{ cite: "[a#r1]", cardId: "a", label: "SKT 감가상각비", source: "공시" }, { cite: "[b#f1]", cardId: "b", source: "IR" }];
+
+describe("근거 스냅샷과 근거 바뀜", () => {
+  it("좌표 · 보는 기간 · 만든 경로처럼 내용이 아닌 값이 바뀌면 그대로다", () => {
+    const before = evidenceOf(table("a"));
+    const moved = table("a", { x: 400, y: 90, vcol: 1, checked: true, sort: { key: 0, desc: true } });
+    expect(evidenceOf({ ...moved, createdSource: "stela", cardPlanRunId: 3 })).toEqual(before);
+  });
+
+  it("행 · 수정값 · 카드 메모가 바뀌면 바뀐 카드로 센다", () => {
+    const run = { evidenceCards: [evidenceOf(table("a")), evidenceOf(doc("b"))] };
+    const same = [table("a"), doc("b")];
+    expect(evidenceChanges(run, same, ["a", "b"])).toBe(0);
+    expect(evidenceChanges(run, [table("a", { rows: [1] }), doc("b")], ["a", "b"])).toBe(1);
+    expect(evidenceChanges(run, [table("a", { edits: { "1,0": 5 } }), doc("b")], ["a", "b"])).toBe(1);
+    expect(evidenceChanges(run, [table("a"), { ...doc("b"), memo: "다시 확인" }], ["a", "b"])).toBe(1);
+  });
+
+  it("지워진 근거, 끊긴 근거 선, 새로 이은 근거도 바뀜이다", () => {
+    const run = { evidenceCards: [evidenceOf(table("a")), evidenceOf(doc("b"))] };
+    expect(evidenceChanges(run, [table("a")], ["a"])).toBe(1);                         // b 삭제
+    expect(evidenceChanges(run, [table("a"), doc("b")], ["a"])).toBe(1);               // b 선 끊김
+    expect(evidenceChanges(run, [table("a"), doc("b"), doc("c")], ["a", "b", "c"])).toBe(1);  // c 새로 이음
+  });
+
+  it("근거 카드는 메모 없는 선으로 이어진 카드이고 다른 정리 카드는 뺀다", () => {
+    const cards: Card[] = [table("a"), doc("b"), doc("c"), summary("s"), summary("s2")];
+    const links = [link("1", "a", "s"), link("2", "s", "b"), link("3", "c", "s", "참고"), link("4", "s2", "s"), link("5", "a", "b")];
+    expect(summarySources("s", cards, links)).toEqual(["a", "b"]);
+    const kindOf = (id: string) => cards.find((c) => c.id === id)?.kind;
+    expect(links.map((l) => isSummaryEvidenceLink(l, kindOf))).toEqual([true, true, false, false, false]);
+  });
+});
+
+describe("주장 · 본문의 근거 칩", () => {
+  it("본문의 근거 ID를 칩 자리로 나누고 목록에 없는 대괄호는 글로 둔다", () => {
+    expect(splitCites("감가상각비가 줄었다 [a#r1] [b#f1]. [참고] 이익은 늘었다", cites)).toEqual([
+      { text: "감가상각비가 줄었다" }, { cite: cites[0] }, { cite: cites[1] }, { text: ". [참고] 이익은 늘었다" }]);
+    expect(splitCites("근거 없는 문장", cites)).toEqual([{ text: "근거 없는 문장" }]);
+  });
+
+  it("주장은 문장 뒤에 아는 근거만 칩으로 붙인다", () => {
+    expect(claimParts({ text: "이익이 늘었다", cites: ["[b#f1]", "[없음]"] }, cites)).toEqual([{ text: "이익이 늘었다" }, { cite: cites[1] }]);
+  });
+
+  it("본문은 빈 줄로 문단을 나누고, 카드 한 줄은 첫 주장(없으면 본문)에서 만든다", () => {
+    expect(paragraphs("첫 문단\n\n둘째 문단\n")).toEqual(["첫 문단", "둘째 문단"]);
+    expect(summaryText({ claims: [{ text: "첫  주장", cites: [] }], body: "본문" })).toBe("첫 주장");
+    expect(summaryText({ claims: [], body: "본문 [a#r1] 이다" })).toBe("본문 이다");
+    expect(summaryText({ claims: [{ text: "가".repeat(100), cites: [] }], body: "" })).toHaveLength(80);
+  });
+});
+
+describe("정리 카드 놓을 자리", () => {
+  it("근거 묶음의 오른쪽에 놓고, 다른 카드와 겹치면 그 아래로 내린다", () => {
+    const src = [{ x: 0, y: 100, width: 400, height: 300 }, { x: 100, y: 500, width: 500, height: 200 }];
+    const size = { width: 380, height: 320 };
+    expect(placeBeside(src, src, size)).toEqual({ x: 680, y: 100 });
+    expect(placeBeside(src, [...src, { x: 700, y: 50, width: 300, height: 200 }], size)).toEqual({ x: 680, y: 290 });
+  });
+});
+
+describe("로컬 고정 예시와 서버 응답", () => {
+  it("고정 예시는 결과 계약 모양이고 근거 링크는 모두 고른 카드를 가리킨다", () => {
+    const cards: Card[] = [table("a"), doc("b"), summary("s")];
+    const run = buildLocalSummary(cards, " 세 줄로 ", "2026년 1분기", (id) => `카드 ${id}`, "local-1");
+    expect(run).toMatchObject({ id: "local-1", instruction: "세 줄로", selectedCardIds: ["a", "b"], skipped: 1 });
+    expect(run.claims.length).toBeGreaterThan(0);
+    for (const c of run.claims) expect(c.cites.every((k) => run.cites.some((x) => x.cite === k))).toBe(true);
+    expect(run.cites.map((c) => c.cardId)).toEqual(["a", "b"]);
+    expect(splitCites(run.body, run.cites).filter((p) => "cite" in p)).toHaveLength(2);
+    expect(evidenceChanges(run, cards, ["a", "b"])).toBe(0);
+    expect(run.gaps[0]).toContain("고정 예시");
+  });
+
+  it("서버 응답의 근거 카드 스냅샷을 화면 카드와 같은 기준으로 맞춘다", () => {
+    const run = toSummaryRun({ id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31", instruction: "정리",
+      selectedCardIds: ["a"], evidenceCards: [{ id: "a", kind: "table", x: 30, y: 40, tableId: "T1", rows: [1, 2], cols: [0, 1], vcol: 1, edits: {}, createdSource: "web" }],
+      result: { summary: { claims: [{ text: "주장", cites: null }], body: null, cites: null }, meta: { skippedCards: [{}], warnings: null } } });
+    expect(run).toMatchObject({ id: "9", claims: [{ text: "주장", cites: [] }], body: "", gaps: [], cites: [], skipped: 1 });
+    expect(evidenceChanges(run, [table("a")], ["a"])).toBe(0);
+  });
+});
+
+describe("정리 카드 이벤트", () => {
+  it("add_summary는 카드를 한 장만 만들고 update_summary는 같은 카드의 실행만 바꾼다", () => {
+    const s: CanvasState = { cards: [], links: [] };
+    const add = fromServerEvent({ type: "add_summary", cardId: "s", summaryRunId: 7, text: "첫 주장", x: 10, y: 20 });
+    expect(applyRemote(s, add, "박망", 2, "stela")).toBe(true);
+    expect(applyRemote(s, add, "박망")).toBe(false);
+    expect(s.cards).toEqual([{ id: "s", kind: "summary", summaryRunId: 7, text: "첫 주장", x: 10, y: 20, createdSource: "stela" }]);
+    expect(applyRemote(s, fromServerEvent({ type: "update_summary", cardId: "s", summaryRunId: 8, text: "새 주장" }), "박망")).toBe(true);
+    expect(s.cards[0]).toMatchObject({ id: "s", summaryRunId: 8, text: "새 주장", x: 10, y: 20 });
+    expect(applyRemote(s, { type: "update_summary", card_id: "없음", summaryRunId: 9, text: "" }, "박망")).toBe(false);
+  });
+
+  it("서버로 보낼 때 위치를 싣고, 서버 카드와 되돌리기 재생에서도 정리 카드가 살아난다", () => {
+    expect(ADD_TYPES.has("add_summary")).toBe(true);
+    expect(toServerEvent({ type: "add_summary", card_id: "s", summaryRunId: 7, text: "첫 주장" }, { x: 1, y: 2 }))
+      .toEqual({ type: "add_summary", cardId: "s", summaryRunId: 7, text: "첫 주장", x: 1, y: 2 });
+    const card = toLocalCard({ id: "s", kind: "summary", x: 1, y: 2, summaryRunId: 7, text: "첫 주장", createdSource: "stela" }, () => "");
+    expect(card).toMatchObject({ kind: "summary", summaryRunId: 7, text: "첫 주장", createdSource: "stela" });
+    expect(replayEvents([summary("s")], [])).toEqual([{ type: "add_summary", card_id: "s", summaryRunId: 7, text: "첫 주장" }]);
+  });
+});
+
+describe("보라색 머리 토큰과 표시", () => {
+  const hex = (name: string) => new RegExp(`${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(primitiveCss)![1];
+  const lum = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const [light, dark] = [...semanticCss.matchAll(/--card-accent-ai:\s*var\((--p-[a-z0-9-]+)\)/g)].map((m) => hex(m[1]));
+
+  it("밝은 · 어두운 화면 모두 머리의 흰 글자 대비 4.5 이상, 카드 바탕과 3 이상", () => {
+    expect([light, dark]).toEqual([hex("--p-purple-550"), hex("--p-purple-600")]);
+    expect(semanticCss).toMatch(/--card-accent-ai-on:\s*var\(--p-white\)/);
+    // 캔버스 카드 바탕: 밝은 화면 흰색, 어두운 화면은 workspace.css가 사이드 패널 면(--wts-sidebar-surface)으로 바꾼다
+    const darkCard = [...css("domains/workspace.css").matchAll(/--wts-sidebar-surface:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1])[0];
+    expect(darkCard).toBeTruthy();
+    for (const [head, cardBg] of [[light, hex("--p-white")], [dark, darkCard]]) {
+      expect(contrast(hex("--p-white"), head)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(head, cardBg)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("머리는 토큰으로 칠하고 왼쪽 색 띠를 두지 않는다", () => {
+    const block = canvasCss.slice(canvasCss.indexOf("Card Kind 6"), canvasCss.indexOf("Card Kind 5: Memo Card"));
+    expect(block).toMatch(/\.card\.summary > header[^}]*background: var\(--card-accent-ai\)/s);
+    expect(block).not.toMatch(/border-left|border-inline-start/);
+    expect(block).not.toMatch(/:\s*#[0-9a-fA-F]{3,6}\b/);  // 색은 토큰으로만
+  });
+
+  it("카드는 AI 정리 배지를 달고, 스텔라 그림과 v-html은 쓰지 않는다(stella 출처 표시는 AiMark 그대로)", () => {
+    expect(nodeSource).toContain('<span class="co">AI 정리</span>');
+    expect(nodeSource).not.toMatch(/stella\.png|v-html/);
+    expect(aiMarkSource).toContain(`card.createdSource === 'stela'`);
+    expect(aiMarkSource).not.toContain("summary");
+  });
+
+  it("버튼은 늘 보이고, 실행 여부는 SUMMARY_ENABLED 한 곳에서 정해 준비 중이면 안내만 한다", () => {
+    expect(configSource).toMatch(/export const SUMMARY_ENABLED: boolean = SYNC_MODE === "local" \|\| SUMMARY_SYNC_MODE === "server";/);
+    expect(appSource).toMatch(/<button v-if="pickedEvidence\.length"[^>]*@click="openSummary\(pickedEvidence\)">AI 정리<\/button>/);
+    expect(appSource).toMatch(/if \(!SUMMARY_ENABLED\) \{ showPromptResult\(\{ summary: "AI 정리는 준비 중입니다/);
+  });
+});

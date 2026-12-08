@@ -15,6 +15,7 @@ import TableNode from "./components/nodes/TableNode.vue";
 import CompareNode from "./components/nodes/CompareNode.vue";
 import DocNode from "./components/nodes/DocNode.vue";
 import MemoNode from "./components/nodes/MemoNode.vue";
+import SummaryNode from "./components/nodes/SummaryNode.vue";
 import DashNode from "./components/nodes/DashNode.vue";
 import MemoEditor from "./components/MemoEditor.vue";
 import LinkEdge from "./components/nodes/LinkEdge.vue";
@@ -22,7 +23,8 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { promptProgressMessage } from "./components/analysisLoading";
+import { promptProgressMessage, summaryProgressMessage } from "./components/analysisLoading";
+import { isSummaryEvidenceLink, placeBeside, summarySources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -32,8 +34,9 @@ import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
-import { promptLayoutErrorMessage, type Job } from "./sync/http";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
+import { promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
+import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
 import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api, KIND_LABEL } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
@@ -72,7 +75,7 @@ function unpick(id: string) {
 function cardKind(id: string) {
   const c = cv.cards.find((x) => x.id === id);
   if (c?.kind === "doc") { const d = api.docs.get(c.docId); return d ? KIND_LABEL[d.kind] : "문서"; }
-  return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : "비교";
+  return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : c?.kind === "summary" ? "AI 정리" : "비교";
 }
 const infoOpen = ref(false); // 페이지 정보 팝오버
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
@@ -170,7 +173,7 @@ const edgeStyle = ref<"curve" | "step">("curve");  // 연결선 모양: curve(�
 
 // 카드 성격(강조색): dart 공시 / ir / news / internal / viz / memo
 const srcOf = (c: Card) => c.kind === "table" ? "dart" : c.kind === "doc" ? ({ ar: "ir", prelim: "ir" } as Record<string, string>)[api.docs.get(c.docId)?.kind ?? ""] ?? api.docs.get(c.docId)?.kind ?? "internal"
-  : c.kind === "memo" ? "memo" : "viz";
+  : c.kind === "memo" ? "memo" : c.kind === "summary" ? "ai" : "viz";
 // 선은 상·하·좌·우 4방향 자율 연결: 카드 상대 위치(가로 겹침 여부 + 폭·높이 비율)에 따라 가장 자연스러운 변끼리 연결
 const cardBox = (id: string) => {
   const c = cv.cards.find((k) => k.id === id);
@@ -207,6 +210,14 @@ const allEdges = computed<Edge[]>(() => {
     if (evPair) {
       out.push({
         id: l.id, type: "link", source: evPair.table.id, target: evPair.dash.id, ...sides(evPair.table.id, evPair.dash.id),
+        selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND, style },
+      });
+      continue;
+    }
+    // AI 정리 카드의 근거 선(메모 없음)도 산출 근거 선(점선)으로 그린다(#628)
+    if (isSummaryEvidenceLink(l, (id) => cardById.get(id)?.kind)) {
+      out.push({
+        id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target),
         selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND, style },
       });
       continue;
@@ -249,7 +260,7 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
   const sh = resizeShift.get(c.id);
-  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
+  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag, onFocus: focusCard, onSummary: regenerateSummary }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
       srcRight.value.has(c.id) ? "has-sr" : "", srcLeft.value.has(c.id) ? "has-sl" : "",
       srcTop.value.has(c.id) ? "has-st" : "", srcBottom.value.has(c.id) ? "has-sb" : "",
@@ -355,6 +366,8 @@ const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c)
 // 메모 1장 + 다른 카드 여러 장을 고르면 메모를 그 카드들에 한 번에 잇는다 (메모 하나가 여러 카드에 연결)
 const pickedMemo = computed(() => { const ms = cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "memo");
   return ms.length === 1 && cv.selected.length > 1 ? ms[0] : null; });
+// AI 정리(#628)의 근거로 쓸 카드: 고른 카드 중 AI 정리 카드가 아닌 것
+const pickedEvidence = computed(() => cv.selected.filter((id) => { const k = cv.cards.find((c) => c.id === id)?.kind; return !!k && k !== "summary"; }));
 function memoToAll() { const m = pickedMemo.value; if (!m) return; for (const id of cv.selected) if (id !== m) cv.addLink(m, id); clearSel(); }
 function makeTable() { const id = cv.createCompare(pickedTables.value); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
 // 왼쪽 메모 목록에서 선 메모를 누르면: 양 끝 카드를 화면에 맞추고 그 선을 선택
@@ -526,7 +539,13 @@ const promptText = ref("");
 const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
 const promptElapsed = ref(0);
-const promptAsk = computed(() => promptBusy.value ? promptProgressMessage(promptJobStatus.value, promptElapsed.value) : "무엇을 도와드릴까요?");
+// AI 정리(#628)는 같은 입력창을 정리 모드로 쓴다. summaryJob: 근거 카드와, 다시 생성이면 대상 정리 카드
+const summaryJob = ref<{ sources: string[]; cardId?: string } | null>(null);
+// 정리 카드는 놓았는데 저장에 실패함: 다시 시도는 정리를 다시 만들지 않고 저장만 한다
+const summarySaveFailed = ref(false);
+const promptAsk = computed(() => summaryJob.value
+  ? (promptBusy.value ? summaryProgressMessage(promptJobStatus.value, promptElapsed.value) : "어떻게 정리할까요?")
+  : promptBusy.value ? promptProgressMessage(promptJobStatus.value, promptElapsed.value) : "무엇을 도와드릴까요?");
 const promptFeedback = ref<PromptFeedback | null>(null);
 const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
 const pendingPromptSave = ref<{
@@ -584,12 +603,14 @@ function finalizePromptPlacement(
 // 입력창이 스텔라 별 자리에서 펼쳐지도록, 열기 직전 별의 가로 위치를 화면 가운데 기준 오프셋으로 넘긴다(#553)
 const starOffset = ref(0);
 function openPrompt() {
-  if (cv.readOnly || !PROMPT_ENABLED) return;
+  if (cv.readOnly || !PROMPT_ENABLED || promptBusy.value) return;
+  if (summaryJob.value) { summaryJob.value = null; promptText.value = ""; promptFeedback.value = null; }
   const star = promptBtn.value?.getBoundingClientRect();
   if (star) starOffset.value = Math.round(star.left + star.width / 2 - window.innerWidth / 2);
   view.value = "canvas";
   promptOpen.value = true;
 }
+function clearPromptFeedback() { promptFeedback.value = null; pendingPromptSave.value = null; }
 function closePrompt(restoreFocus = true) {
   restorePromptFocus = restoreFocus && promptOpen.value;
   promptOpen.value = false;
@@ -610,8 +631,115 @@ function cancelPromptJob() {
   promptJobStatus.value = null;
   stopPromptTimer();
 }
+/**
+ * AI 정리 입력창을 연다(#628). 실행할 수 없는 환경(SUMMARY_ENABLED=false)이면 열지 않고 "준비 중"이라고 안내한다.
+ *
+ * @param cardId 다시 생성할 정리 카드. 없으면 새 카드를 만든다
+ */
+function openSummary(sources: string[], cardId?: string, instruction = "") {
+  if (cv.readOnly || promptBusy.value) return;
+  if (!SUMMARY_ENABLED) { showPromptResult({ summary: "AI 정리는 준비 중입니다. 서버 연동이 끝나면 쓸 수 있습니다.", reasons: [] }); return; }
+  if (!sources.length) { cv.error = "정리의 근거로 쓸 카드를 하나 이상 이어 주세요."; return; }
+  if (sources.length > SUMMARY_CARDS_MAX) { cv.error = `근거 카드는 ${SUMMARY_CARDS_MAX}장까지 고를 수 있습니다.`; return; }
+  summaryJob.value = { sources: [...sources], cardId };
+  summarySaveFailed.value = false;
+  promptText.value = instruction;
+  promptFeedback.value = null; pendingPromptSave.value = null;
+  starOffset.value = 0;
+  view.value = "canvas";
+  promptOpen.value = true;
+}
+// 다시 생성: 지금 근거 선으로 이어진 카드를 근거로, 지난 지시를 채워 연다
+function regenerateSummary(cardId: string) {
+  const c = cv.cards.find((x) => x.id === cardId);
+  if (c?.kind !== "summary") return;
+  const run = summaryRuns[String(c.summaryRunId)];
+  openSummary(summarySources(cardId, cv.cards, cv.links), cardId, typeof run === "object" ? run.instruction : "");
+}
+function finalizeSummary(cardId: string, sid: string, cid: string) {
+  promptText.value = "";
+  summaryJob.value = null;
+  summarySaveFailed.value = false;
+  closePrompt(false);
+  clearSel();
+  setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
+}
+let summaryPlacedId = "";
+async function submitSummary() {
+  const job = summaryJob.value;
+  const text = promptText.value.trim();
+  if (!job || !text || text.length > SUMMARY_INSTRUCTION_MAX) return;
+  const sid = cv.sessionId, cid = cv.canvasId;
+  if (summarySaveFailed.value) {
+    promptBusy.value = true; promptFeedback.value = null;
+    try {
+      const saved = await cv.flush();
+      if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+      if (saved) finalizeSummary(summaryPlacedId, sid, cid);
+      else promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요." };
+    } finally { promptBusy.value = false; }
+    return;
+  }
+  const sources = job.sources.map((id) => cv.cards.find((c) => c.id === id)).filter((c): c is Card => !!c);
+  if (!sources.length) { promptFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
+
+  stopFollowingByUser();
+  promptFeedback.value = null;
+  promptBusy.value = true;
+  promptJobStatus.value = "QUEUED";
+  promptElapsed.value = 0;
+  promptCanceledByUser = false;
+  promptCtl?.abort();
+  const ctl = promptCtl = new AbortController();
+  const startedAt = Date.now();
+  stopPromptTimer();
+  promptTimer = window.setInterval(() => { promptElapsed.value = Math.floor((Date.now() - startedAt) / 1000); }, 1000);
+  const stillSame = () => !ctl.signal.aborted && cv.sessionId === sid && cv.canvasId === cid;
+  try {
+    const run = await requestSummary(cid, sources, text, {
+      signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle,
+      onProgress: (status) => { if (stillSame()) promptJobStatus.value = status; },
+    });
+    if (!stillSame()) return;
+    cacheSummary(run);
+    const runId = /^[1-9]\d*$/.test(run.id) ? Number(run.id) : run.id;
+    const alive = sources.filter((c) => cv.cards.some((k) => k.id === c.id));
+    let cardId = job.cardId && cv.cards.some((c) => c.id === job.cardId) ? job.cardId : "";
+    if (cardId) {
+      cv.updateSummary(cardId, runId, summaryText(run));
+    } else {
+      const rect = (c: Card) => { const s = nodeSize(c.id, c.kind); return { x: c.x, y: c.y, width: s.width, height: s.height }; };
+      const pos = placeBeside(alive.map(rect), cv.cards.map(rect), defaultCardSize("summary"));
+      cardId = cv.addSummary(runId, summaryText(run), alive.map((c) => c.id), pos);
+    }
+    if (!cardId) { promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 캔버스에 놓지 못했습니다." }; return; }
+    summaryPlacedId = cardId;
+    const saved = await cv.flush();
+    if (!stillSame()) return;
+    if (!saved) {
+      summarySaveFailed.value = true;
+      promptOpen.value = true;
+      promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요." };
+      return;
+    }
+    finalizeSummary(cardId, sid, cid);
+    if (run.skipped || run.warnings.length) showPromptResult({ summary: run.warnings[0] || `카드 ${run.skipped}장은 근거로 쓰지 못했습니다.`, reasons: [] });
+  } catch (err) {
+    if (promptCanceledByUser || !stillSame()) return;
+    promptOpen.value = true;
+    promptFeedback.value = { kind: "error", text: summaryErrorMessage(err) };
+  } finally {
+    if (promptCtl === ctl) {
+      promptCtl = null;
+      promptBusy.value = false;
+      promptJobStatus.value = null;
+      stopPromptTimer();
+    }
+  }
+}
 async function submitPrompt() {
   if (promptBusy.value || !cv.canEdit) return;
+  if (summaryJob.value) return submitSummary();
   const text = promptText.value.trim();
   if (!text || text.length > 500) return;
 
@@ -1184,6 +1312,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <template #node-compare="p"><CompareNode v-bind="p" /></template>
           <template #node-doc="p"><DocNode v-bind="p" /></template>
           <template #node-memo="p"><MemoNode v-bind="p" /></template>
+          <template #node-summary="p"><SummaryNode v-bind="p" /></template>
           <template #node-dash="p"><DashNode v-bind="p" /></template>
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
@@ -1217,6 +1346,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <span>{{ cv.selected.length }}장 선택</span>
             <button type="button" class="clear" @click="clearSel">전체 해제</button>
             <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
+            <button v-if="pickedEvidence.length" type="button" title="고른 카드를 근거로 AI가 주장과 내용을 정리한 카드를 만듦" @click="openSummary(pickedEvidence)">AI 정리</button>
             <button v-if="pickedTables.length >= 2" class="primary" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">비교하기</button>
             </div>
           </Panel>
@@ -1325,12 +1455,14 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             :job-status="promptJobStatus"
             :elapsed-sec="promptElapsed"
             :feedback="promptFeedback"
-            :retry-label="pendingPromptSave ? '다시 저장' : undefined"
+            :retry-label="pendingPromptSave || summarySaveFailed ? '다시 저장' : undefined"
+            :mode="summaryJob ? 'summary' : 'plan'"
+            :source-count="summaryJob?.sources.length"
             @submit="submitPrompt"
             @retry="retryPromptAction"
             @cancel-job="cancelPromptJob"
             @close="closePrompt"
-            @clear-feedback="promptFeedback = null; pendingPromptSave = null"
+            @clear-feedback="clearPromptFeedback"
           />
         </div>
       </Transition>

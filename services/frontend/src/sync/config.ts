@@ -27,6 +27,16 @@ export const PROMPT_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.
  */
 export const PROMPT_ENABLED: boolean = SYNC_MODE === "local" || PROMPT_SYNC_MODE === "server";
 
+/** AI 정리(#628) 서버 연동. research 정리 API와 canvas 정리 카드(#630)가 준비된 환경에서 VITE_SUMMARY_SYNC=server 로 켠다. */
+export const SUMMARY_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_SUMMARY_SYNC === "server" ? "server" : "local";
+
+/**
+ * AI 정리 실행 가능 여부. 버튼 동작은 이 값 하나로 정한다.
+ * 버튼은 늘 보이고, false면 누를 때 실행하지 않고 "준비 중"이라고 안내한다.
+ * 로컬 데모는 고정 예시로 동작하고, 서버 모드는 #630이 준비돼 VITE_SUMMARY_SYNC=server 일 때만 실행한다.
+ */
+export const SUMMARY_ENABLED: boolean = SYNC_MODE === "local" || SUMMARY_SYNC_MODE === "server";
+
 /** 외부 AI 전송 사용자 안내(#290). 공급자가 바뀌면 EXTERNAL_AI_PROVIDER만 고친다. */
 export const EXTERNAL_AI_PROVIDER = "OpenAI";
 export const EXTERNAL_AI_UPLOAD_NOTICE =
@@ -58,3 +68,5 @@ export const EXTERNAL_AI_EVALUATION_NOTICE =
   `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
 export const EXTERNAL_AI_PROMPT_NOTICE =
   `입력한 문장은 관련 카드 구성을 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송됩니다.`;
+export const EXTERNAL_AI_SUMMARY_NOTICE =
+  `고른 카드의 내용 · 메모와 입력한 지시는 정리를 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송됩니다.`;
