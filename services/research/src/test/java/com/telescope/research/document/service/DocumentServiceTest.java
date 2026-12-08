@@ -26,6 +26,7 @@ import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.repository.JobRepository;
 import com.telescope.research.job.service.JobService;
+import com.telescope.research.job.service.JobTransports;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,7 +66,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, DocumentService.class, PublicDocumentRegistrar.class,
-        DocumentPreparationResultHandler.class, JobService.class,
+        DocumentPreparationResultHandler.class, JobService.class, JobTransports.class,
         DocumentServiceTest.TestBeans.class, DocumentServiceTest.FakeCanvasAccess.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class DocumentServiceTest {

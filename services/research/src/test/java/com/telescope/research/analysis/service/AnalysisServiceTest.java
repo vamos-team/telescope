@@ -42,6 +42,7 @@ import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
 import com.telescope.research.job.service.JobService;
+import com.telescope.research.job.service.JobTransports;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -75,7 +76,7 @@ import static org.mockito.Mockito.when;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, AnalysisService.class, JobService.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, AnalysisService.class, JobService.class, JobTransports.class,
         AnalysisServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AnalysisServiceTest {

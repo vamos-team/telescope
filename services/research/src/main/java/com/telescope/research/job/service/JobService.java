@@ -12,8 +12,10 @@ import com.telescope.research.infra.python.PredictionRequest;
 import com.telescope.research.infra.python.PythonAiClient;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.Job;
+import com.telescope.research.job.entity.JobOutbox;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
+import com.telescope.research.job.repository.JobOutboxRepository;
 import com.telescope.research.job.repository.JobRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -55,6 +57,10 @@ import java.util.function.Supplier;
  * 다음 상태 조회({@link #getJob}) 때 저장한 요청을 그대로 다시 보낸다. ai는 같은 실행 번호의 요청에 같은 작업을
  * 돌려주므로(ai-contract 2.14 C8) 두 번 돌지 않는다.
  *
+ * <p>Kafka로 보내는 종류({@code app.job.transport.<종류>=kafka}, #214)는 {@link #queueStartRequest}가 같은 트랜잭션에서
+ * 요청을 아웃박스({@link JobOutbox})에 쓴다. 발행은 {@link JobOutboxRelay}가 커밋된 행만 하므로 {@link #send}는 아무것도 하지 않는다.
+ * HTTP 다시 보내기용 요청은 저장하지 않는다(두 길로 나가지 않게).
+ *
  * <p>작업이 끝나면 결과는 대상 도메인의 {@link JobResultHandler}가 저장한다. 결과 저장과 완료 확정은 한 트랜잭션이다(#63).
  */
 @Slf4j
@@ -77,6 +83,8 @@ public class JobService {
             JobType.CARD_PLAN, CardPlanRequest.class);
 
     private final JobRepository jobRepository;
+    private final JobOutboxRepository outboxRepository;
+    private final JobTransports transports;
     /** 주기 갱신이 지난번에 본 마지막 작업 ID. 다음 주기는 그다음부터 본다(#590). */
     private final AtomicLong reconcileCursor = new AtomicLong();
     /** ai에 처음 닿지 못한 시각(작업 ID별). ai가 답하거나 작업이 끝나면 지운다(#590). 이 서버의 메모리에만 있다. */
@@ -90,17 +98,21 @@ public class JobService {
     /**
      * 의존성과 작업 종류별 결과 처리기를 받는다.
      *
+     * @param transports            작업 종류별 전송 방식(HTTP·Kafka)과 요청 토픽
      * @param resultHandlers        대상 도메인이 등록한 처리기. 아직 없는 작업 종류도 있다
      * @param resultSaveMaxAttempts 결과 저장 실패를 몇 번까지 다시 시도할지({@code app.job.result-save-max-attempts})
      * @throws IllegalStateException 같은 작업 종류의 처리기가 둘 이상이거나 한도가 1보다 작을 때
      */
-    public JobService(JobRepository jobRepository, PythonAiClient aiClient, TransactionTemplate tx, Clock clock,
+    public JobService(JobRepository jobRepository, JobOutboxRepository outboxRepository, JobTransports transports,
+                      PythonAiClient aiClient, TransactionTemplate tx, Clock clock,
                       List<JobResultHandler> resultHandlers,
                       @Value("${app.job.result-save-max-attempts:5}") int resultSaveMaxAttempts) {
         if (resultSaveMaxAttempts < 1) {
             throw new IllegalStateException("app.job.result-save-max-attempts는 1 이상이어야 합니다.");
         }
         this.jobRepository = jobRepository;
+        this.outboxRepository = outboxRepository;
+        this.transports = transports;
         this.aiClient = aiClient;
         this.tx = tx;
         this.clock = clock;
@@ -132,9 +144,12 @@ public class JobService {
     }
 
     /**
-     * 보낼 시작 요청을 작업에 저장한다. 대상 저장·{@link #create}와 같은 트랜잭션에서 부르고, 커밋한 뒤 {@link #send}한다.
+     * 보낼 시작 요청을 저장한다. 대상 저장·{@link #create}와 같은 트랜잭션에서 부르고, 커밋한 뒤 {@link #send}한다.
+     * HTTP로 보내는 종류는 작업에 저장하고({@link #send}가 보냄), Kafka로 보내는 종류는 아웃박스에 쓴다(릴레이가 보냄).
+     * 어느 쪽이든 트랜잭션이 되돌려지면 요청도 남지 않는다.
      *
-     * @throws IllegalArgumentException 다시 보낼 수 있는 작업 종류(분석·질문 생성)가 아니거나 요청 형식이 다를 때
+     * @throws IllegalArgumentException 다시 보낼 수 있는 작업 종류(분석·질문 생성·카드 구성)가 아니거나 요청 형식이 다를 때
+     * @throws BusinessException        이미 접수됐거나 끝난 작업이면 {@code JOB_INVALID_TRANSITION}
      */
     @Transactional
     public void queueStartRequest(Long jobId, Object request) {
@@ -143,7 +158,13 @@ public class JobService {
         if (expected == null || !expected.isInstance(request)) {
             throw new IllegalArgumentException("작업 종류 " + job.getJobType() + "에는 이 시작 요청을 둘 수 없습니다.");
         }
-        job.queueStartRequest(StartRequestJson.write(request));
+        String requestJson = StartRequestJson.write(request);
+        if (transports.usesKafka(job.getJobType())) {
+            job.requireNotStarted();
+            outboxRepository.save(JobOutbox.of(jobId, transports.requestTopic(job.getJobType()), requestJson));
+            return;
+        }
+        job.queueStartRequest(requestJson);
     }
 
     /**

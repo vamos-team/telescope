@@ -22,4 +22,7 @@ dependencies {
 	implementation platform('software.amazon.awssdk:bom:2.58.0')
 	implementation 'software.amazon.awssdk:s3'
 	implementation 'software.amazon.awssdk:sts'
+	// 작업 요청을 Kafka로 보낸다(#214, 아웃박스 릴레이). 주소(KAFKA_BOOTSTRAP_SERVERS)가 없으면 켜지지 않는다(@ConditionalOnKafka)
+	implementation 'org.springframework.boot:spring-boot-starter-kafka'
+	testImplementation 'org.testcontainers:testcontainers-kafka'
 }
