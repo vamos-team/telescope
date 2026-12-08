@@ -298,5 +298,5 @@ flowchart LR
 - **근거 바뀜**: 실행 결과의 `evidenceCards`(실행할 때 근거 카드의 내용 스냅샷: 위치 · 보는 기간 · 정렬 · 만든 경로를 뺀 종류별 필드와 카드 메모)를 화면이 지금 카드와 견준다(`components/summaryCard.ts` `evidenceChanges`). 내용이 달라진 카드, 지워진 카드, 근거 선이 끊긴 카드, 새로 이은 카드를 센다(쓰지 못한 카드는 선이 없으므로 내용과 삭제만 본다). 선 메모도 정리 입력이므로 `evidenceLinks`(근거 카드 사이의 연결과 선 메모)도 견주어 생기거나 없어지거나 메모가 바뀐 연결을 센다(`evidenceLinkChanges`, 정리 카드로 가는 근거 선은 제외). `근거 바뀜 · 카드 {n}장 · 연결 {m}개가 바뀌었습니다`로 보인다. 서버는 스냅샷을 저장만 한다.
 - **근거 칩**: 주장과 본문의 근거 ID(`cites[].cite`)마다 그 근거가 나온 캔버스 카드(`cites[].cardId`)로 가는 칩을 붙인다. 칩 글자는 출처(`source`), 툴팁은 라벨과 발행일이다. 근거 목록에 없는 대괄호는 글로 둔다.
 - **표시**: 보라색 머리로 AI가 쓴 카드임을 알린다(`design-system.md` 5.3). stella 출처 그림(#569)과는 뜻이 달라 따로 붙는다.
-- **모드**: 로컬(데모)은 고정 예시 결과(`local/summaryMock.ts`, 고른 카드의 내용을 읽지 않음)를 브라우저에 남긴다. 서버 모드는 `VITE_SUMMARY_SYNC=server`일 때만 실행하고, 아니면 버튼을 누를 때 "준비 중"이라고 안내한다(`sync/config.ts` `SUMMARY_ENABLED` 한 곳). 다른 사람이나 stella가 만든 AI 정리 카드는 이 값과 상관없이 보인다.
+- **모드**: 로컬(데모)은 고정 예시 결과(`local/summaryMock.ts`, 고른 카드의 내용을 읽지 않음)를 브라우저에 남긴다. 서버 모드는 `VITE_SUMMARY_SYNC=server`일 때만 실행하고(배포 이미지는 `server`로 빌드, `services/frontend/Dockerfile`), 아니면 버튼을 누를 때 "준비 중"이라고 안내한다(`sync/config.ts` `SUMMARY_ENABLED` 한 곳). 다른 사람이나 stella가 만든 AI 정리 카드는 이 값과 상관없이 보인다.
 - **범위 밖**: 카드 1장만 고른 상태에서 시작(선택 바는 2장부터), 주장 문장 고치기, 예전 실행 목록 보기, AI 정리 카드를 검토 입력으로 넘기기.
