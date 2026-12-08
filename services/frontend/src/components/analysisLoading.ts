@@ -93,3 +93,11 @@ export function retryAvailability(
   }
   return { enabled: true, reason: "" };
 }
+
+/** AI 카드 배치 진행 문구. 입력창 위 스텔라 아래 질문 자리에 보인다(#553) */
+export function promptProgressMessage(jobStatus: string | null, elapsedSec: number): string {
+  if (jobStatus === "QUEUED") return "카드 구성 요청을 순서대로 준비하는 중…";
+  if (elapsedSec < 10) return "문장에서 회사 · 기간 · 계정을 해석하고 관련 자료를 찾는 중…";
+  if (elapsedSec < 28) return "재무표 · IR · 대시보드 후보를 고르고 연결 이유를 정리하는 중…";
+  return "카드 배치안을 마무리하는 중… (잠시만 기다려 주세요)";
+}

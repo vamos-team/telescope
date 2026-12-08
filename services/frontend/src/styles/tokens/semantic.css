@@ -105,6 +105,12 @@
   --brand-primary: var(--p-purple-800);
   --brand-primary-hover: var(--p-purple-900);
   --brand-primary-text: var(--p-purple-800);
+  /* 아이콘 선 굵기(#553): 보이는 굵기가 같도록 viewBox 크기에 비례. base.css가 적용한다 */
+  --icon-stroke-20: 1.3;
+  --icon-stroke-16: 1.05;
+  --icon-stroke-12: 0.9;
+  /* 눈에 덜 띄는 키보드 포커스 표시(#553): 스텔라 · 입력창 취소 · 메모 입력 · 자료 검색 입력. 다크에서도 같은 식으로 브랜드 글자색을 옅게 */
+  --focus-ring-soft: color-mix(in srgb, var(--brand-primary-text) 45%, transparent);
   --brand-primary-weak: rgba(54, 23, 206, 0.09);
   --brand-on-primary: var(--p-white);
   --brand-logo: var(--p-purple-500);

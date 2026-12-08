@@ -4,9 +4,9 @@
 import { computed, ref, watch } from "vue";
 import { api, type CompareResult, type CompareLine, type SourceTable } from "../../api";
 import { useCanvas, type ChartCard, type CompareCard, type TableCard } from "../../stores/canvas";
-import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import PeriodPicker from "../PeriodPicker.vue";
+import CompanyTag from "../CompanyTag.vue";
 import SideHandles from "./SideHandles.vue";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -48,18 +48,19 @@ watch([() => cv.sessionId, () => card.value?.id, () => card.value?.version, () =
   }
 }, { immediate: true, flush: "sync" });
 
-const fmt = (v: number | null | undefined) => {
-  if (v == null) return "—";
-  const s = Math.abs(v).toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  return v < 0 ? `(${s})` : s;
-};
-const fmtBar = (v: number | null | undefined) => v == null ? "—" : v.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// 비교 결과는 십억원이라 화면에는 억원(×10)으로 바꿔 보인다. 막대 길이는 비율이라 그대로 둔다
+const eok = (v: number) => (v * 10).toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const fmt = (v: number | null | undefined) => v == null ? "—" : v < 0 ? `(${eok(-v)})` : eok(v);
+const fmtBar = (v: number | null | undefined) => v == null ? "—" : eok(v);
 const tip = (l: CompareLine, i: number) => (l.values[i] ?? []).map((p) => `${p.label} [${p.cell_id}]`).join(" + ");
 const diff = (l: CompareLine) => l.totals && l.totals[0] != null && l.totals[1] != null ? l.totals[1]! - l.totals[0]! : null;
 const lineKey = (l: CompareLine) => {
   const ids = l.values.flatMap((ps, gi) => (ps ?? []).map((p) => `${gi}:${p.card_id}:${p.cell_id}`)).join(",");
   return `${l.concept_id ?? ""}|${l.label}|${ids}`;
 };
+
+// 비교 계정의 출처 열 표시: 어떻게 맞춰진 계정인지
+const SOURCE: Record<string, string> = { "동일 계정명": "같음", "계정 사전": "매핑", "표준 계정": "표준" };
 
 // 확인 ✓ / 취소 ✕: 승인하면 상단 '비교 계정'으로 올라가고, 상단에서 ✕를 누르면 다시 '계정 매핑'으로 내려감
 // 같은 회사의 연결·별도 그룹이 함께 있으면 회사별 셀 목록을 합쳐 한 번만 기록한다.
@@ -96,7 +97,23 @@ watch(pickedLines, (xs) => {
 const chartSource = computed(() => pickedLines.value.length ? pickedLines.value : (isLegacyChart.value ? (res.value?.lines ?? []) : []));
 const shown = computed(() => chartSource.value.filter((l) => l.totals?.some((v) => v != null)));
 const max = computed(() => Math.max(1, ...shown.value.flatMap((l) => (l.totals ?? []).map((v) => Math.abs(v ?? 0)))));
-const sub = computed(() => res.value ? [new Set(res.value.groups.map((g) => g.basis)).size > 1 ? "연결 · 별도 섞임" : res.value.groups[0]?.basis, "단위 십억원"].filter(Boolean).join(" · ") : "");
+const sub = computed(() => res.value ? [new Set(res.value.groups.map((g) => g.basis)).size > 1 ? "연결 · 별도 섞임" : res.value.groups[0]?.basis, "단위 억원"].filter(Boolean).join(" · ") : "");
+
+// 원본 표를 비교에서만 뺀다(표 카드는 남김). 원본 목록을 바꾸는 이벤트가 없어 남은 표로 같은 자리에 다시 만든다.
+// 비교는 표 2개 이상이라 3개부터 ✕를 보인다. 비교 카드의 메모 · 연결은 함께 사라진다
+function dropSource(tableCardId: string) {
+  const c = card.value;
+  if (!c) return;
+  const rest = c.sources.filter((s) => s !== tableCardId), pos = { x: c.x, y: c.y };
+  // 비교 카드를 다시 만들면 이 카드에 닿은 사용자 연결(원본 표와 직접 이은 선 포함) · 선 메모와 카드 메모가 사라지므로 미리 묻는다.
+  // 원본 표 점선은 화면이 따로 그리는 것이라 cv.links에 없다
+  const lost = cv.links.filter((l) => l.source === c.id || l.target === c.id);
+  const memos = lost.filter((l) => l.memo).length;
+  const parts = [lost.length && `연결 ${lost.length}개${memos ? `(선 메모 ${memos}개 포함)` : ""}`, c.memo && "카드 메모"].filter(Boolean);
+  if (parts.length && !window.confirm(`이 표를 빼면 비교 카드를 다시 만들어 ${parts.join(" · ")}가 사라집니다. 뺄까요?`)) return;
+  cv.remove(c.id);
+  if (!cv.cards.some((x) => x.id === c.id)) cv.createCompare(rest, false, pos);  // 남의 메모가 있으면 지워지지 않는다
+}
 
 function toggleViz() {
   if (open.value) { open.value = false; return; }
@@ -113,23 +130,28 @@ function toggleViz() {
       <div class="t">
         <b v-if="res">{{ plain ? "표 모음" : "계정 대응 비교" }}: {{ res.groups.map((g) => g.company + " " + g.basis).join(" vs ") }}</b>
         <b v-else>계정 대응 비교</b>
-        <small>{{ sub || "단위 십억원" }}</small>
+        <small>{{ sub || "단위 억원" }}</small>
       </div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>
     </header>
     <p v-if="!res" class="cempty" role="status">{{ loadError ? "원본 표를 불러오지 못했습니다." : "원본 표를 불러오는 중…" }}</p>
     <template v-else>
       <p v-if="loadError" class="cempty" role="status">원본 표를 불러오지 못했습니다.</p>
-      <div class="periods nodrag">
-        <label v-for="s in sources" :key="s.id"><span>{{ srcTables[s.tableId]?.company }} {{ srcTables[s.tableId]?.title }}</span>
+      <div class="periods nodrag nowheel">
+        <!-- 이어진 원본 표: 표마다 내용 크기만큼 한 칸, 빼기 ✕는 맨 오른쪽(#553) -->
+        <div v-for="s in sources" :key="s.id" class="src">
+          <CompanyTag :company="srcTables[s.tableId]?.company ?? ''" size="sm" />
+          <b>{{ srcTables[s.tableId]?.title }}</b>
           <PeriodPicker :model-value="String(s.vcol)"
             :label="srcTables[s.tableId]?.cols[s.vcol] ?? '비교 열'"
             :options="s.cols.map((c) => ({ value: String(c), label: srcTables[s.tableId]?.cols[c] ?? String(c + 1) }))"
-            aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(s.id, Number(c))" /></label>
+            aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(s.id, Number(c))" />
+          <button v-if="sources.length > 2 && !cv.readOnly" type="button" class="drop" :aria-label="`${srcTables[s.tableId]?.company} ${srcTables[s.tableId]?.title} 비교에서 빼기`" title="비교에서 빼기" @click="dropSource(s.id)">✕</button>
+        </div>
       </div>
       <div class="tw nodrag nowheel"><table class="g">
         <thead><tr><th>{{ plain ? "계정" : `비교 계정 (${confirmedLines.length})` }}</th><th v-for="g in res.groups" :key="g.company + g.basis">{{ g.company }}</th>
-          <th v-if="res.groups.length === 2">{{ res.groups[1].company }} − {{ res.groups[0].company }}</th><th v-if="!plain">확인</th></tr></thead>
+          <th v-if="res.groups.length === 2">{{ res.groups[1].company }} − {{ res.groups[0].company }}</th><th v-if="!plain" class="chk">출처</th></tr></thead>
         <tbody>
           <template v-if="plain">
             <tr v-for="l in res.lines" :key="lineKey(l)" class="pickrow" :class="{ picked: isPicked(l) }" @click="togglePick(l)">
@@ -144,24 +166,23 @@ function toggleViz() {
             <tr v-for="l in confirmedLines" :key="'c|' + lineKey(l)" class="pickrow" :class="{ picked: isPicked(l) }" @click="togglePick(l)">
               <td :title="l.note ?? ''">
                 <button type="button" class="row-pick" :aria-pressed="isPicked(l)" @click.stop="togglePick(l)">{{ l.label }}</button>
-                <small v-if="l.confirmed">{{ l.why }}</small>
                 <button v-if="l.concept_id && l.confirmed" type="button" class="rm" title="확인 취소 (계정 매핑으로 내림)" aria-label="확인 취소" @click.stop="confirm(l)">✕</button>
               </td>
               <td v-for="(_, gi) in res.groups" :key="gi" :title="tip(l, gi)">{{ fmt(l.totals?.[gi]) }}<small v-if="(l.values[gi]?.length ?? 0) > 1"> Σ{{ l.values[gi]!.length }}</small></td>
               <td v-if="res.groups.length === 2">{{ fmt(diff(l)) }}</td>
-              <td class="cf"><small>{{ l.confirmed ? "확인됨" : "이름 같음" }}</small></td>
+              <td class="chk"><small>{{ SOURCE[l.why] ?? l.why }}</small></td>
             </tr>
             <tr v-if="pendingLines.length" class="grp">
               <td>계정 매핑 ({{ pendingLines.length }})</td>
               <td v-for="g in res.groups" :key="'mh' + g.company + g.basis">{{ g.company }}</td>
               <td v-if="res.groups.length === 2">{{ res.groups[1].company }} − {{ res.groups[0].company }}</td>
-              <td>확인</td>
+              <td class="chk">확인</td>
             </tr>
             <tr v-for="(l, i) in pendingLines" :key="'m' + l.label + i">
               <td :title="l.note ?? ''">{{ l.label }} <small>{{ l.why }}</small></td>
               <td v-for="(_, gi) in res.groups" :key="gi" :title="tip(l, gi)">{{ fmt(l.totals?.[gi]) }}<small v-if="(l.values[gi]?.length ?? 0) > 1"> Σ{{ l.values[gi]!.length }}</small></td>
               <td v-if="res.groups.length === 2">{{ fmt(diff(l)) }}</td>
-              <td class="cf">
+              <td class="cf chk">
                 <template v-if="l.concept_id">
                   <button type="button" :title="'대응 확인 (위로 올림)'" @click="confirm(l)">✓</button>
                   <small v-if="l.recheck" class="recheck">다시 확인 필요</small>
@@ -170,8 +191,6 @@ function toggleViz() {
             </tr>
           </template>
         </tbody></table></div>
-      <footer v-if="plain">공통 계정이 없어 고른 표의 행을 그대로 모았어요 · {{ res.lines.length }}행 · 행을 눌러 시각화 대상 선택</footer>
-      <footer v-else>비교 계정 {{ confirmedLines.length }}개 · 매핑 대기 {{ pendingLines.length }}개 · 상단 행을 눌러 시각화 대상 선택</footer>
       <div v-if="open" class="cmp-chart">
         <div class="legend2"><span v-for="(g, i) in res.groups" :key="g.company + g.basis"><i :data-i="i" :data-company="g.company" />{{ g.company }}</span></div>
         <p v-if="!shown.length" class="cempty">고른 계정에 그릴 값이 없어요.</p>
@@ -194,6 +213,5 @@ function toggleViz() {
         </button>
       </div>
     </template>
-    <CardMemo :id="card.id" :text="card.memo" />
   </section>
 </template>
