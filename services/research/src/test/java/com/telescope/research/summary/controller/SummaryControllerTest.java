@@ -59,20 +59,29 @@ class SummaryControllerTest {
     }
 
     @Test
-    void 캔버스나_카드가_없거나_카드가_50개를_넘거나_지시가_비면_400_C001() throws Exception {
-        String many = "[" + String.join(",", java.util.Collections.nCopies(SummaryStartRequest.CARDS_MAX + 1, "\"a\"")) + "]";
+    void 캔버스나_카드_목록이나_지시가_빠졌거나_빈_카드_ID면_400_C001() throws Exception {
         for (String body : List.of(
                 "{\"selectedCardIds\": [\"a\"], \"instruction\": \"x\"}",
                 "{\"canvasId\": 3, \"instruction\": \"x\"}",
-                "{\"canvasId\": 3, \"selectedCardIds\": [], \"instruction\": \"x\"}",
+                "{\"canvasId\": 0, \"selectedCardIds\": [\"a\"], \"instruction\": \"x\"}",
                 "{\"canvasId\": 3, \"selectedCardIds\": [\" \"], \"instruction\": \"x\"}",
-                "{\"canvasId\": 3, \"selectedCardIds\": " + many + ", \"instruction\": \"x\"}",
-                "{\"canvasId\": 3, \"selectedCardIds\": [\"a\"], \"instruction\": \"  \"}")) {
+                "{\"canvasId\": 3, \"selectedCardIds\": [\"a\"]}")) {
             mvc.perform(start(body))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error.code").value("C001"));
         }
         verify(summaryService, never()).start(any(), any(), any());
+    }
+
+    @Test
+    void 서비스가_계약_문구로_거절하면_400_C001과_그_문구가_나간다() throws Exception {
+        when(summaryService.start(eq(7L), any(), anyString()))
+                .thenThrow(new BusinessException(ErrorCode.INVALID_INPUT, "정리할 근거 카드를 하나 이상 골라 주세요."));
+
+        mvc.perform(start("{\"canvasId\": 3, \"selectedCardIds\": [], \"instruction\": \"x\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("C001"))
+                .andExpect(jsonPath("$.error.message").value("정리할 근거 카드를 하나 이상 골라 주세요."));
     }
 
     @Test

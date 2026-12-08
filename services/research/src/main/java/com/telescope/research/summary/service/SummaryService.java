@@ -60,7 +60,8 @@ public class SummaryService {
      *
      * @param source 시작 요청을 보낸 곳({@code web}·{@code stela}). 표시용으로 남긴다
      * @throws BusinessException 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 보기 권한이면 {@code K002},
-     *                           지시가 비었거나 길거나 고른 카드가 중복되거나 캔버스에 없으면 {@code C001},
+     *                           지시가 비었거나 길거나 고른 카드가 없거나 50개를 넘거나 중복되거나 캔버스에 없으면 {@code C001}
+     *                           (문구는 agent-summary.md 7.4),
      *                           캔버스 분기 형식이 다르면 {@code C999}
      */
     public SummaryStartResponse start(Long userId, SummaryStartRequest request, String source) {
@@ -69,11 +70,19 @@ public class SummaryService {
         if (instruction.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "어떻게 정리할지 지시를 입력해 주세요.");
         }
-        if (instruction.length() > SummaryStartRequest.INSTRUCTION_MAX) {
+        // job-shell(파이썬 str 길이)과 같게 코드 포인트로 센다
+        if (instruction.codePointCount(0, instruction.length()) > SummaryStartRequest.INSTRUCTION_MAX) {
             throw new BusinessException(ErrorCode.INVALID_INPUT,
                     "지시는 " + SummaryStartRequest.INSTRUCTION_MAX + "자 이하로 입력해 주세요.");
         }
         List<String> selected = request.selectedCardIds();
+        if (selected.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "정리할 근거 카드를 하나 이상 골라 주세요.");
+        }
+        if (selected.size() > SummaryStartRequest.CARDS_MAX) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT,
+                    "한 번에 고를 수 있는 카드는 최대 " + SummaryStartRequest.CARDS_MAX + "개입니다.");
+        }
         if (new LinkedHashSet<>(selected).size() != selected.size()) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "같은 카드를 두 번 고를 수 없습니다.");
         }

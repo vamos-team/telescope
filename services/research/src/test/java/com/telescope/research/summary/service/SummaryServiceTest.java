@@ -158,17 +158,26 @@ class SummaryServiceTest {
     }
 
     @Test
-    void 지시가_비었거나_길거나_고른_카드가_중복되거나_캔버스에_없으면_C001() {
-        for (SummaryStartRequest bad : List.of(request("   ", "t1"),
-                request(" " + "가".repeat(SummaryStartRequest.INSTRUCTION_MAX + 1), "t1"),
-                request("지시", "t1", "t1"), request("지시", "t1", "gone"))) {
-            assertThatThrownBy(() -> summaryService.start(editor, bad, "web"))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
-        }
-        // 앞뒤 공백을 뺀 길이로 본다
-        summaryService.start(editor, request("  " + "가".repeat(SummaryStartRequest.INSTRUCTION_MAX) + "  ", "t1"), "web");
-        assertThat(ai.started.instruction()).hasSize(SummaryStartRequest.INSTRUCTION_MAX);
+    void 지시가_비었거나_길거나_고른_카드가_없거나_많거나_중복되거나_캔버스에_없으면_계약_문구로_C001() {
+        List<String> many = java.util.stream.IntStream.rangeClosed(0, SummaryStartRequest.CARDS_MAX)
+                .mapToObj(i -> "c" + i).toList();
+        Map<SummaryStartRequest, String> bad = new LinkedHashMap<>();
+        bad.put(request("   ", "t1"), "어떻게 정리할지 지시를 입력해 주세요.");
+        bad.put(request(" " + "가".repeat(SummaryStartRequest.INSTRUCTION_MAX + 1), "t1"), "지시는 2000자 이하로 입력해 주세요.");
+        bad.put(request("지시"), "정리할 근거 카드를 하나 이상 골라 주세요.");
+        bad.put(new SummaryStartRequest(canvasId, many, "지시"), "한 번에 고를 수 있는 카드는 최대 50개입니다.");
+        bad.put(request("지시", "t1", "t1"), "같은 카드를 두 번 고를 수 없습니다.");
+        bad.put(request("지시", "t1", "gone"), "고른 카드가 캔버스에 없습니다. 캔버스를 새로 고친 뒤 다시 골라 주세요.");
+        bad.forEach((req, message) -> assertThatThrownBy(() -> summaryService.start(editor, req, "web"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage(message)
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT));
+        assertThat(ai.started).isNull();
+
+        // 앞뒤 공백을 뺀 코드 포인트 수로 본다(BMP 밖 글자도 한 글자)
+        String emoji = "😀".repeat(SummaryStartRequest.INSTRUCTION_MAX);
+        summaryService.start(editor, request("  " + emoji + "  ", "t1"), "web");
+        assertThat(ai.started.instruction()).isEqualTo(emoji);
     }
 
     @Test
