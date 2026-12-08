@@ -6,6 +6,7 @@ import { useCanvas, ALL_MEMBERS, shareOf, ROLE, when, type Role } from "../store
 import { displayQuarter } from "../local/period";
 import { SYNC_MODE } from "../sync/config";
 import { usePeopleSearch } from "./usePeopleSearch";
+import QuarterPicker from "./QuarterPicker.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const cv = useCanvas();
@@ -20,6 +21,7 @@ const s = computed(() => {
   return { ownerId: sh?.ownerId ?? 0, share: Object.fromEntries((sh?.members ?? []).map((m) => [String(m.userId), m.role])) as Record<string, "edit" | "view"> };
 });
 const q = ref(""), role = ref<"edit" | "view">("edit"), focused = ref(false);
+const open = ref(true);  // 협업자 접기. 공유를 바꾸는 유일한 곳이라 열 때마다 펼친 상태
 const has = computed(() => new Set([s.value.ownerId, ...Object.keys(s.value.share).map(Number)]));
 const { found, hint } = usePeopleSearch(q, () => has.value);  // local은 빈 칸이면 추천, server는 입력해야 찾음
 // 후보를 누르기 전에 목록이 닫히지 않게 포커스가 창 안 다른 곳으로 갈 때만 닫음
@@ -55,7 +57,7 @@ function setRole(id: number, v: string) {
       <template v-if="cv.meta && cv.user">
         <dl class="pmeta">
           <dt>이름</dt><dd>{{ cv.canvasName }}</dd>
-          <dt>기준 시점</dt><dd>{{ displayQuarter(cv.pageQuarter) }}</dd>
+          <dt>기준 시점</dt><dd><QuarterPicker v-if="cv.isOwner" /><template v-else>{{ displayQuarter(cv.pageQuarter) }}</template></dd>
           <dt>내 권한</dt><dd>{{ cv.role ? ROLE[cv.role] : '확인할 수 없음' }}</dd>
           <dt>수정</dt><dd>{{ cv.meta.updatedBy }} · {{ when(cv.meta.updated) }} · 카드 {{ cv.cards.length }}</dd>
         </dl>
@@ -65,32 +67,34 @@ function setRole(id: number, v: string) {
           <template v-if="cv.user.dept"><dt>부서</dt><dd>{{ cv.user.dept }}</dd></template>
           <template v-if="cv.user.job"><dt>직무</dt><dd>{{ cv.user.job }}</dd></template>
         </dl>
-        <h3>협업자</h3>
+        <h3><button class="gt" :aria-expanded="open" @click="open = !open">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>협업자 <small v-if="people.length">{{ people.length }}</small></button></h3>
+        <template v-if="open">
+          <div v-if="can" class="inv">
+            <input v-model="q" placeholder="사번, 이름, 부서로 사내 사람 찾기" aria-label="초대할 사람 찾기" @keydown.enter.prevent="found[0] && invite(found[0].id)" @focus="focused = true" @click="focused = true" @input="focused = true" @blur="blur" />
+            <select v-model="role" aria-label="초대 권한"><option value="edit">편집 가능</option><option value="view">보기 가능</option></select>
+            <ul v-if="focused" class="found">
+              <li v-if="!q.trim() && found.length" class="cap">추천</li>
+              <li v-for="m in found" :key="m.id"><button @mousedown.prevent @click="invite(m.id)">
+                <span class="av">{{ m.name[0] }}</span><b>{{ m.name }}</b><small>{{ [m.employeeNo, m.dept, m.job].filter(Boolean).join(' · ') }}</small></button></li>
+              <li v-if="hint" class="none">{{ hint }}</li>
+              <li v-else-if="!found.length" class="none">찾는 사람이 없거나 이미 권한이 있습니다.</li>
+            </ul>
+          </div>
+          <p v-else class="note">공유 설정은 소유자만 바꿀 수 있습니다.</p>
 
-        <div v-if="can" class="inv">
-          <input v-model="q" placeholder="사번, 이름, 부서로 사내 사람 찾기" aria-label="초대할 사람 찾기" @keydown.enter.prevent="found[0] && invite(found[0].id)" @focus="focused = true" @click="focused = true" @input="focused = true" @blur="blur" />
-          <select v-model="role" aria-label="초대 권한"><option value="edit">편집 가능</option><option value="view">보기 가능</option></select>
-          <ul v-if="focused" class="found">
-            <li v-if="!q.trim() && found.length" class="cap">추천</li>
-            <li v-for="m in found" :key="m.id"><button @mousedown.prevent @click="invite(m.id)">
-              <span class="av">{{ m.name[0] }}</span><b>{{ m.name }}</b><small>{{ [m.employeeNo, m.dept, m.job].filter(Boolean).join(' · ') }}</small></button></li>
-            <li v-if="hint" class="none">{{ hint }}</li>
-            <li v-else-if="!found.length" class="none">찾는 사람이 없거나 이미 권한이 있습니다.</li>
+          <h3>권한 있는 사람</h3>
+          <p v-if="server && !cv.serverShares" class="note">명단을 불러오는 중입니다.</p>
+          <ul class="ppl">
+            <li v-for="m in people" :key="m.id">
+              <span class="av" :data-me="m.id === cv.user!.id">{{ m.name[0] }}</span>
+              <span class="nm"><b>{{ m.name }}<template v-if="m.id === cv.user!.id"> (나)</template></b><small>{{ m.detail }}</small></span>
+              <span v-if="m.role === 'owner' || !can" class="rl">{{ ROLE[m.role] }}</span>
+              <select v-else :value="m.role" :aria-label="m.name + ' 권한'" @change="setRole(m.id, ($event.target as HTMLSelectElement).value)">
+                <option value="edit">편집 가능</option><option value="view">보기 가능</option><option value="remove">권한 삭제</option></select>
+            </li>
           </ul>
-        </div>
-        <p v-else class="note">공유 설정은 소유자만 바꿀 수 있습니다.</p>
-
-        <h3>권한 있는 사람</h3>
-        <p v-if="server && !cv.serverShares" class="note">명단을 불러오는 중입니다.</p>
-        <ul class="ppl">
-          <li v-for="m in people" :key="m.id">
-            <span class="av" :data-me="m.id === cv.user!.id">{{ m.name[0] }}</span>
-            <span class="nm"><b>{{ m.name }}<template v-if="m.id === cv.user!.id"> (나)</template></b><small>{{ m.detail }}</small></span>
-            <span v-if="m.role === 'owner' || !can" class="rl">{{ ROLE[m.role] }}</span>
-            <select v-else :value="m.role" :aria-label="m.name + ' 권한'" @change="setRole(m.id, ($event.target as HTMLSelectElement).value)">
-              <option value="edit">편집 가능</option><option value="view">보기 가능</option><option value="remove">권한 삭제</option></select>
-          </li>
-        </ul>
+        </template>
       </template>
       <p v-else class="note">페이지 정보를 확인할 수 없습니다.</p>
     </section>

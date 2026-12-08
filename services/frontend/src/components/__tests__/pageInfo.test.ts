@@ -1,0 +1,30 @@
+// 페이지 정보창의 기준 시점 바꾸기(소유자만)와 협업자 접기 버튼 (#617)
+import { expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
+import { createSSRApp } from "vue";
+import { renderToString } from "vue/server-renderer";
+
+vi.mock("../../sync/config", async (orig) => ({ ...(await orig<typeof import("../../sync/config")>()), SYNC_MODE: "server" }));
+
+import { useCanvas } from "../../stores/canvas";
+import PageInfo from "../PageInfo.vue";
+
+function html(role: "owner" | "edit" | "view") {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  Object.assign(useCanvas(), { canvasId: "13", serverRole: role, serverQuarter: "2026년 1분기",
+    serverCanvases: [{ id: "13", name: "검토", quarter: "2026년 1분기", updated: 0, updatedBy: "이재무" }],
+    user: { id: 7, employeeNo: "1001", name: "이재무", dept: "", job: "" } });
+  return renderToString(createSSRApp(PageInfo).use(pinia));
+}
+
+it("소유자만 기준 시점이 드롭다운 버튼이고, 협업자는 펼쳐진 접기 버튼으로 시작한다", async () => {
+  const owner = await html("owner");
+  expect(owner).toContain('aria-label="기준 시점 바꾸기"');
+  expect(owner).toMatch(/class="gt" aria-expanded="true"/);
+  for (const role of ["edit", "view"] as const) {
+    const other = await html(role);
+    expect(other).not.toContain("기준 시점 바꾸기");
+    expect(other).toContain("2026년 1분기");
+  }
+});

@@ -629,7 +629,8 @@
   stroke-linejoin: round;
 }
 
-.lp .gt svg {
+.lp .gt svg,
+.pinfo .gt svg {
   order: 1;
   margin-left: auto;
 }

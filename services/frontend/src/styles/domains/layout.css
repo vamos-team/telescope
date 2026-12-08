@@ -480,7 +480,8 @@ body.resizing iframe {
   color: var(--text-caption);
 }
 
-.lp .gt {
+.lp .gt,
+.pinfo .gt {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -492,15 +493,18 @@ body.resizing iframe {
   text-align: left;
 }
 
-.lp .gt:hover {
+.lp .gt:hover,
+.pinfo .gt:hover {
   background: var(--state-hover);
 }
 
-.lp .gt small {
+.lp .gt small,
+.pinfo .gt small {
   font-weight: var(--weight-medium);
 }
 
-.lp .gt svg {
+.lp .gt svg,
+.pinfo .gt svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -511,7 +515,8 @@ body.resizing iframe {
   transition: transform var(--dur-fast) var(--ease-standard);
 }
 
-.lp .gt[aria-expanded="true"] svg {
+.lp .gt[aria-expanded="true"] svg,
+.pinfo .gt[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
 

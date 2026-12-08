@@ -28,10 +28,10 @@ import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import NoticeBanner from "./components/NoticeBanner.vue";
-import PeriodPicker from "./components/PeriodPicker.vue";
+import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
-import { useCanvas, collaboratorColor, undoShortcut, QUARTERS, type Card, type TableCard } from "./stores/canvas";
+import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { promptLayoutErrorMessage, type Job } from "./sync/http";
 import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
@@ -1108,12 +1108,6 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop); cancelAnimati
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });
 // 분기는 지문(sig)에 넣지 않는다(넣으면 저장된 분석 지문이 모두 어긋남). 분기 변경은 따로 비교한다
 const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!cv.latest.quarter && cv.latest.quarter !== cv.pageQuarter)));
-const quarterOptions = QUARTERS.map((q) => ({ value: q, label: q }));
-function pickQuarter(q: string) {
-  const from = cv.pageQuarter;
-  if (q === from) return;
-  if (confirm(`기준 시점을 ${displayQuarter(from)}에서 ${displayQuarter(q)}로 바꿀까요?\n이후 분석·질문 생성·카드 구성은 새 기준 시점으로 실행됩니다. 지난 결과는 그대로 남습니다. 공유받은 사람 모두에게 반영됩니다.`)) cv.changeQuarter(q);
-}
 </script>
 
 <template>
@@ -1133,9 +1127,7 @@ function pickQuarter(q: string) {
     <input v-if="renaming" class="ctitle" :value="cv.canvasName" aria-label="페이지 이름" v-focus
       @keydown.enter="($event.target as HTMLInputElement).blur()" @blur="cv.rename(($event.target as HTMLInputElement).value); renaming = false" />
     <b v-else class="ctitle" :title="cv.readOnly ? cv.canvasName : '두 번 눌러 이름 바꾸기'" @dblclick="renaming = !cv.readOnly">{{ cv.canvasName }}</b>
-    <PeriodPicker v-if="cv.isOwner" trigger-class="asof" align="left" :model-value="cv.pageQuarter" :label="cv.pageQuarter"
-      :options="quarterOptions" aria-label="기준 시점 바꾸기" title="기준 시점: 이 시점 이전에 발행된 자료만 예측에 씀 · 눌러서 바꾸기"
-      @update:model-value="pickQuarter" />
+    <QuarterPicker v-if="cv.isOwner" trigger-class="asof" />
     <span v-else class="asof" title="기준 시점: 이 시점 이전에 발행된 자료만 예측에 씀">{{ displayQuarter(cv.pageQuarter) }}</span>
     <div class="acts">
       <PresenceMenu v-if="realtime && cv.present.length" @follow="onFollowStart" />
