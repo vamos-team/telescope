@@ -172,6 +172,68 @@ class CanvasServiceTest {
     }
 
     @Test
+    void 분기는_소유자만_바꾸고_활동_로그_실시간_알림_분석용_상태에_반영된다() {  // #616
+        Long id = canvas(owner);
+        canvasService.replaceShares(id, owner, List.of(
+                new ShareMember(editor, CanvasRole.EDIT), new ShareMember(viewer, CanvasRole.VIEW)));
+        long seqBefore = canvasService.open(id, owner).lastSeq();
+        published.clear();
+
+        CanvasSummaryResponse changed = canvasService.changeQuarter(id, owner, "2026년 2분기");
+
+        assertThat(changed.quarter()).isEqualTo("2026년 2분기");
+        assertThat(changed.myRole()).isEqualTo(CanvasRole.OWNER);
+        assertThat(changed.updatedBy().id()).isEqualTo(owner);
+        assertThat(canvasService.open(id, viewer).meta().quarter()).isEqualTo("2026년 2분기");
+        assertThat(canvasService.open(id, viewer).lastSeq()).isEqualTo(seqBefore + 1);
+        // research는 이 상태의 분기로 기준 시점을 계산한다
+        assertThat(canvasService.snapshot(id, editor).quarter()).isEqualTo("2026년 2분기");
+        assertThat(canvasService.activities(id, viewer)).first().satisfies(a -> {
+            assertThat(a.text()).isEqualTo("기준 시점을 바꿈");
+            assertThat(a.cardId()).isNull();
+            assertThat(a.author().id()).isEqualTo(owner);
+        });
+        CanvasEventsCommitted sent = published.stream(CanvasEventsCommitted.class).findFirst().orElseThrow();
+        assertThat(sent.firstSeq()).isEqualTo(seqBefore + 1);
+        assertThat(sent.lastSeq()).isEqualTo(seqBefore + 1);
+        assertThat(sent.events()).containsExactly(
+                Map.of("type", "set_quarter", "from", "2026년 1분기", "to", "2026년 2분기"));
+        assertThat(sent.source()).isEqualTo("web");
+    }
+
+    @Test
+    void 편집_보기_권한자는_분기를_바꿀_수_없고_권한이_없으면_K001_삭제된_캔버스는_404() {  // #616
+        Long id = canvas(owner);
+        canvasService.replaceShares(id, owner, List.of(
+                new ShareMember(editor, CanvasRole.EDIT), new ShareMember(viewer, CanvasRole.VIEW)));
+
+        for (Long notOwner : List.of(editor, viewer)) {
+            assertThatThrownBy(() -> canvasService.changeQuarter(id, notOwner, "2026년 2분기"))
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.CANVAS_EDIT_DENIED);
+        }
+        assertThatThrownBy(() -> canvasService.changeQuarter(id, stranger, "2026년 2분기"))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED);
+        assertThat(canvasService.open(id, owner).meta().quarter()).isEqualTo("2026년 1분기");
+
+        canvasService.delete(id, owner);
+        assertThatThrownBy(() -> canvasService.changeQuarter(id, owner, "2026년 2분기"))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    void 같은_분기로_바꾸면_이벤트와_번호를_남기지_않는다() {  // #616
+        Long id = canvas(owner);
+        long seqBefore = canvasService.open(id, owner).lastSeq();
+        published.clear();
+
+        assertThat(canvasService.changeQuarter(id, owner, "2026년 1분기").quarter()).isEqualTo("2026년 1분기");
+
+        assertThat(canvasService.open(id, owner).lastSeq()).isEqualTo(seqBefore);
+        assertThat(canvasService.activities(id, owner)).isEmpty();
+        assertThat(published.stream(CanvasEventsCommitted.class)).isEmpty();
+    }
+
+    @Test
     void 목록_filter가_잘못되면_400() {
         assertThatThrownBy(() -> canvasService.list(owner, "everything"))
                 .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
