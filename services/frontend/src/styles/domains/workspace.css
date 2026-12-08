@@ -531,31 +531,15 @@
   padding-inline: var(--source-content-gutter);
 }
 
-.adder.spanel .sph .source-filter .per-btn,
-.adder.spanel .sph .source-contents .per-btn {
+.adder.spanel .sph .source-filter .per-btn {
   min-width: 0;
   border: 0;
-}
-
-.adder.spanel .sph .source-filter .per-btn {
   background: transparent;
   padding-inline: 4px;
 }
 
-.adder.spanel .sph .source-contents .per-btn {
-  max-width: 100%;
-  background: transparent;
-  color: var(--text-strong);
-  padding-inline: 6px;
-}
-
-:is(.source-contents, .source-filter) .per-btn > svg {
+.source-filter .per-btn > svg {
   display: none;
-}
-
-.source-contents .per-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .cview .sph .browse-period {
@@ -592,6 +576,57 @@
 
 .adder.spanel .stage .inner {
   padding-inline: var(--source-content-gutter);
+}
+
+.adder.spanel .sph > .toc-btn {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+.adder.spanel .sph > .toc-btn:hover,
+.adder.spanel .sph > .toc-btn[aria-expanded="true"] {
+  background: var(--state-hover);
+}
+
+/* 헤더 목차: 추천 검색어(.sugg)와 같은 그라데이션 블러를 위에서 아래로 */
+.adder.spanel .stoc {
+  position: absolute;
+  inset: 52px 0 0;
+  z-index: 6;
+}
+
+.adder.spanel .stoc ul {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3) 72px;
+  list-style: none;
+  background: linear-gradient(var(--surface-page) 70%, transparent);
+  backdrop-filter: blur(8px);
+  mask-image: linear-gradient(#000 calc(100% - 56px), transparent);
+}
+
+.adder.spanel .stoc li {
+  animation: suggIn 240ms ease-out var(--d) both;
+}
+
+.adder.spanel .stoc button {
+  min-width: 140px;
+  height: 34px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-base);
+  color: var(--text-secondary);
+}
+
+.adder.spanel .stoc button:hover {
+  background: var(--state-hover);
+}
+
+.adder.spanel .stoc button[aria-current] {
+  color: var(--text-strong);
+  font-weight: var(--weight-bold);
 }
 
 .adder.spanel :is(.dock, .sugg) {
@@ -672,6 +707,17 @@
 .adder.spanel .news-placeholder .ntext {
   flex: 1;
   min-width: 0;
+}
+
+/* 좁은 폭에서는 출처만 줄이고 날짜는 남긴다 */
+.adder.spanel .news-placeholder .nft .nm {
+  min-width: 0;
+}
+
+.adder.spanel .news-placeholder .nft .pub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cview .cmp .legend2 [data-company="LGU+"],
