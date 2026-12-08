@@ -20,12 +20,14 @@ jobs:
       be_research: ${{ steps.diff.outputs.be_research }}
       be_auth: ${{ steps.diff.outputs.be_auth }}
       be_canvas: ${{ steps.diff.outputs.be_canvas }}
+      be_common: ${{ steps.diff.outputs.be_common }}
       frontend: ${{ steps.diff.outputs.frontend }}
       ai-server: ${{ steps.diff.outputs.ai-server }}
       ai_agent: ${{ steps.diff.outputs.ai_agent }}
       ai_ingest: ${{ steps.diff.outputs.ai_ingest }}
       ai_mcp: ${{ steps.diff.outputs.ai_mcp }}
       ai_model: ${{ steps.diff.outputs.ai_model }}
+      k8s: ${{ steps.diff.outputs.k8s }}
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -51,6 +53,7 @@ jobs:
             echo "be_research=$(be_module '^services/research/')"
             echo "be_auth=$(be_module '^services/auth/')"
             echo "be_canvas=$(be_module '^services/canvas/')"
+            echo "be_common=$(be_module '^libs/backend-common/')"
             echo "frontend=$(changed '^services/frontend/')"
             echo "ai-server=$(changed '^(services/(agent|ingestion-worker|retrieval|model-server)/|libs/job-shell/)')"
             # ai 이미지별 세분: agent=services/agent+job-shell, ingest=ingestion-worker+job-shell, mcp=retrieval
@@ -59,6 +62,7 @@ jobs:
             echo "ai_ingest=$(changed '^(services/ingestion-worker/|libs/job-shell/)')"
             echo "ai_mcp=$(changed '^services/retrieval/')"
             echo "ai_model=$(changed '^services/model-server/')"
+            echo "k8s=$(changed '^infra/k8s/')"
           } | tee -a "$GITHUB_OUTPUT"
 
   backend:
@@ -77,9 +81,11 @@ jobs:
           BE_RESEARCH: ${{ needs.changes.outputs.be_research }}
           BE_AUTH: ${{ needs.changes.outputs.be_auth }}
           BE_CANVAS: ${{ needs.changes.outputs.be_canvas }}
+          BE_COMMON: ${{ needs.changes.outputs.be_common }}
         run: |
           chmod +x gradlew
           TASKS=""
+          [ "$BE_COMMON" = true ] && TASKS="$TASKS :backend-common:test"
           [ "$BE_RESEARCH" = true ] && TASKS="$TASKS :research:test"
           [ "$BE_AUTH" = true ] && TASKS="$TASKS :auth:test"
           [ "$BE_CANVAS" = true ] && TASKS="$TASKS :canvas:test"
@@ -127,6 +133,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/frontend/package-lock.json
+      - name: Frontend Test
+        working-directory: services/frontend
+        run: |
+          npm ci
+          npm test
       - uses: docker/setup-buildx-action@v3
       - name: Frontend Image Build
         uses: docker/build-push-action@v6
@@ -141,7 +157,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ai-server == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -206,6 +222,19 @@ jobs:
             echo "base 빌드·푸시: $BASE_TAG"
             docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_IMAGE:$BASE_TAG" --push .
           fi
+      - uses: actions/cache@v4
+        if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
+        with:
+          path: ~/.cache/hf-ingest
+          key: hf-ingest-${{ hashFiles('services/ingestion-worker/requirements.txt') }}
+      - name: ingestion-worker Test
+        if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
+        run: |
+          mkdir -p ~/.cache/hf-ingest
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e HF_HOME=/hf -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD:/src:ro" -v "$HOME/.cache/hf-ingest:/hf" -w /src/services/ingestion-worker \
+            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests'
       - name: agent base 이미지 준비(requirements가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         run: |
@@ -236,6 +265,8 @@ jobs:
           file: services/agent/Dockerfile
           platforms: linux/amd64
           push: false
+          load: true
+          tags: ci-agent:test
           build-args: AGENT_BASE=${{ env.AGENT_BASE_REF }}
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:agent
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:agent,mode=max
@@ -270,10 +301,58 @@ jobs:
           push: false
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:retrieval
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:retrieval,mode=max
+      - name: AI 서버 기동 확인
+        if: ${{ needs.changes.outputs.ai_agent == 'true' || needs.changes.outputs.ai_ingest == 'true' }}
+        env:
+          AI_AGENT: ${{ needs.changes.outputs.ai_agent }}
+          AI_INGEST: ${{ needs.changes.outputs.ai_ingest }}
+        run: |
+          wait_health() {
+            for i in $(seq 1 90); do
+              curl -fsS "http://127.0.0.1:$2/health" >/dev/null 2>&1 && { echo "$1 기동 확인"; return 0; }
+              [ "$(docker inspect -f '{{.State.Running}}' "$1")" = true ] || break
+              sleep 2
+            done
+            echo "::error::$1 기동 실패"; docker logs "$1"; return 1
+          }
+          ok=true
+          if [ "$AI_AGENT" = true ]; then
+            docker run -d --name agent-boot -p 18000:8000 \
+              -e INTERNAL_API_KEY=ci -e DB_PATH=/tmp/jobs.db \
+              -e PIPELINE_MODE=real -e PIPELINE_ENTRYPOINT=prediction.register:register \
+              -e RETRIEVAL_SERVICE_BASE_URL=http://127.0.0.1:9 -e MODEL_SERVER_URL=http://127.0.0.1:9 \
+              -e OPENAI_API_KEY=ci-dummy \
+              ci-agent:test
+            wait_health agent-boot 18000 || ok=false
+          fi
+          if [ "$AI_INGEST" = true ]; then
+            docker run -d --name worker-boot -p 18001:8000 --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e INTERNAL_API_KEY=ci -e DB_PATH=/tmp/jobs.db -e DATASYNC_DATA_DIR=/tmp/work \
+              -e PYTHONPATH=/src/services/ingestion-worker -v "$PWD:/src:ro" \
+              "$BASE_REF" sh -c 'cp -r /src/libs/job-shell /tmp/job-shell && pip install -q --user /tmp/job-shell && python -m uvicorn job_shell.main:app --host 0.0.0.0 --port 8000'
+            wait_health worker-boot 18001 || ok=false
+          fi
+          [ "$ok" = true ]
+
+  k8s:
+    needs: changes
+    if: needs.changes.outputs.k8s == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: kustomize 설치
+        run: curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz" | tar xz -C "$RUNNER_TEMP" kustomize
+      - name: 매니페스트 생성 확인
+        working-directory: infra/k8s
+        run: |
+          "$RUNNER_TEMP/kustomize" build . > /dev/null
+          for f in kafka-topics.yaml gpu/*.yaml; do python3 -c 'import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))' "$f"; done
 
   # 필수 체크(ruleset require-ci)가 요구하는 이름. 서비스별 결과를 모아 하나로 판정한다
   build:
-    needs: [changes, backend, frontend, ai-server]
+    needs: [changes, backend, frontend, ai-server, k8s]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
