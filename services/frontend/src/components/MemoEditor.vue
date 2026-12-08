@@ -6,7 +6,8 @@ import { receiveText } from "./memoDraft";
 
 // startEditing: 글이 비어 있을 때 쓰는 중으로 열지(기본 true). 다른 사람이 만든 빈 메모는 보기로 연다
 // editNow: 글이 있어도 쓰는 중으로 연다(선 메모처럼 메모 칸을 직접 열었을 때)
-const props = defineProps<{ text?: string; placeholder?: string; readonly?: boolean; autofocus?: boolean; startEditing?: boolean; editNow?: boolean }>();
+// Vue는 넘기지 않은 Boolean prop을 false로 바꾸므로 startEditing의 기본값(true)을 명시한다. 없으면 빈 연결 메모가 보기 모드로 열려 입력칸이 사라진다(#553)
+const props = withDefaults(defineProps<{ text?: string; placeholder?: string; readonly?: boolean; autofocus?: boolean; startEditing?: boolean; editNow?: boolean }>(), { startEditing: true });
 const emit = defineEmits<{ save: [text: string] }>();
 const editing = ref(!props.readonly && (props.editNow || (!props.text && props.startEditing !== false))), draft = ref(props.text ?? ""), box = ref<HTMLTextAreaElement>();
 // 다른 사람이 글을 바꾸면 반영한다. 내가 고치던 중이면 덮어쓰지 않는다(memoDraft.ts)
