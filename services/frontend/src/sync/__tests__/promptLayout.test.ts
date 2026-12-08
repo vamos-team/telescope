@@ -311,4 +311,45 @@ describe("promptLayout", () => {
     expect(empty.warnings[0]).toContain(LOCAL_DEMO_AS_OF_DATE);
     await expect(runLocalPromptLayout("실패 테스트", { delayMs: 0 })).rejects.toThrow();
   });
+
+  // #612: 배치안의 뉴스 카드(#611)는 문서 카드(news:{articleId})로 올린다
+  it("normalizes news cards to doc cards and places them through the doc path", async () => {
+    const plan = normalizePromptLayout({
+      id: 13, canvasId: 5, jobId: 302, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31",
+      prompt: "SKT 해킹 뉴스", requestedBy: 7, canvasLastSeq: 12, createdAt: "2026-12-08T10:00:00", warnings: [],
+      plan: {
+        cards: [
+          { key: "p1", kind: "news", articleId: "2226f8ed482eee86", reason: "해킹 대응 비용 기사" },
+          { key: "p2", kind: "news", articleId: "news:aa11" },
+          { key: "p3", kind: "news", articleId: " " },
+          { key: "p4", kind: "dash", panel: "opm" },
+        ],
+        links: [{ source: "p1", target: "p4", memo: "비용 배경" }, { source: "p3", target: "p4" }],
+      },
+    });
+    expect(plan.cards).toEqual([
+      { key: "p1", kind: "doc", documentId: "news:2226f8ed482eee86", reason: "해킹 대응 비용 기사" },
+      { key: "p2", kind: "doc", documentId: "news:aa11" },
+      { key: "p4", kind: "dash", panel: "opm" },
+    ]);
+    expect(plan.links).toEqual([{ source: "p1", target: "p4", memo: "비용 배경" }]);
+
+    let seq = 0;
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {}),
+      addTableCard: vi.fn(() => `uuid-${++seq}`),
+      addDocCard: vi.fn(() => `uuid-${++seq}`),
+      addDash: vi.fn(() => `uuid-${++seq}`),
+      createCompare: vi.fn(() => `uuid-${++seq}`),
+      addLink: vi.fn(() => `link-${++seq}`),
+    };
+    // 두 번째 기사는 조회 실패(판에 없음) → 제외
+    const res = await applyPromptLayout(cv, plan, { existingRects: [], hasDoc: (id) => id === "news:2226f8ed482eee86" });
+    expect(cv.loadServerDocs).toHaveBeenCalledWith(["news:2226f8ed482eee86", "news:aa11"], false);
+    expect(cv.addDocCard).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(cv.addDocCard).mock.calls[0][0]).toBe("news:2226f8ed482eee86");
+    expect(res.skipped).toBe(1);
+    expect(res.linkIds).toHaveLength(1);
+  });
 });

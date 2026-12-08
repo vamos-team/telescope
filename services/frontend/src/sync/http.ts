@@ -282,12 +282,13 @@ export async function waitJob(jobId: number, signal?: AbortSignal, onStatus?: (j
 }
 
 // 서버 문서는 id가 숫자이고, 준비 전·공용 문서는 summary가 null로 올 수 있다 → 화면 Doc 모양으로 맞춘다
-type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null; documentKey?: string | null };
-const toDoc = (d: ServerDoc): Doc => ({ ...d, id: String(d.id), summary: d.summary ?? "", figures: d.figures ?? [], tags: d.tags ?? [] });
+// 뉴스 img는 썸네일이 없으면 null(#611): 화면은 언론사 첫 글자로 대신한다
+type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags" | "img"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null; img?: string | null; documentKey?: string | null };
+const toDoc = (d: ServerDoc): Doc => ({ ...d, id: String(d.id), summary: d.summary ?? "", figures: d.figures ?? [], tags: d.tags ?? [], img: d.img ?? undefined });
 
 /** GET /documents/{id}: 카드 데이터(Doc 모양). 업로드 문서는 그 캔버스 권한자만 조회. */
 export async function getDocument(id: string | number, signal?: AbortSignal): Promise<Doc> {
-  return toDoc(await call<ServerDoc>("GET", `/documents/${id}`, undefined, signal));
+  return toDoc(await call<ServerDoc>("GET", `/documents/${encodeURIComponent(String(id))}`, undefined, signal));
 }
 
 // 공용 문서 원문 단위(IR 페이지 · DART 섹션). backend가 파일 저장소의 문서 JSON(units)을 읽어 준다(백엔드 이슈 예정)
@@ -476,7 +477,8 @@ export type ServerCardPlanCard =
   | { key: string; kind: "table"; tableId: string; rows?: number[] | null; cols?: number[] | null; vcol?: number | null; reason?: string | null }
   | { key: string; kind: "compare"; sources: string[]; openChart?: boolean; reason?: string | null }
   | { key: string; kind: "dash"; panel: string; reason?: string | null }
-  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null };
+  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null }
+  | { key: string; kind: "news"; articleId: string; reason?: string | null };
 
 export interface ServerCardPlanLink {
   source: string;

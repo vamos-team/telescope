@@ -664,11 +664,14 @@ export const useCanvas = defineStore("canvas", {
     },
     async loadServerDocs(ids: string[], refresh = true) {
       const reload = serverReload;
-      await Promise.all([...new Set(ids)].filter((id) => /^[1-9]\d*$/.test(id) && (refresh || !api.docs.has(id))).map(async (id) => {
+      await Promise.all([...new Set(ids)].filter((id) => /^([1-9]\d*|news:.+)$/.test(id) && (refresh || !api.docs.has(id))).map(async (id) => {
         const doc = await getDocument(id).catch(() => null);
         if (reload !== serverReload) return;
-        if (doc) this.cacheServerDoc(doc);
-        else if (serverDocIds.delete(id)) api.docs.delete(id);
+        if (doc) {
+          this.cacheServerDoc(doc);
+          // 옛 기사 ID(별칭)로 부르면 서버는 새 ID의 Doc을 준다(#611). 카드는 옛 ID를 들고 있으므로 그 ID로도 등록한다
+          if (doc.id !== id) this.cacheServerDoc({ ...doc, id });
+        } else if (serverDocIds.delete(id)) api.docs.delete(id);
       }));
     },
     /** 서버 모드: 받은 이벤트 메시지를 번호 확인 후 반영한다. */
