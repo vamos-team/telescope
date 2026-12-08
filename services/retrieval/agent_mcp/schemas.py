@@ -253,3 +253,22 @@ class NewsArticle(BaseModel):
 class NewsSearch(BaseModel):
     data_version_id: int
     articles: list[NewsArticle]
+
+
+class DocumentTableHit(BaseModel):
+    table_id: str
+    document_version_id: str
+    doc_type: str
+    period: str | None
+    published_date: str
+    section: str
+    title: str
+    matched: int
+    header: list[str]
+    rows: list[list[str]]
+    cite: str
+
+
+class DocumentTableSearch(BaseModel):
+    data_version_id: int
+    tables: list[DocumentTableHit]

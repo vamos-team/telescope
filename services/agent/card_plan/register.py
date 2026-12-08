@@ -4,7 +4,7 @@ agent 서버의 `PIPELINE_ENTRYPOINT`는 하나라서 검토와 같은 방식으
 
 | 변수 | 기본 | 뜻 |
 |---|---|---|
-| `CARD_PLAN_LLM_MODEL` | `ANALYSIS_LLM_MODEL`, 그다음 `PREDICTION_LLM_MODEL`, 없으면 질문 생성 기본 모델 | 카드 구성 LLM 모델 |
+| `CARD_PLAN_LLM_MODEL` | `gpt-6.2-sol` | 카드 구성 LLM 모델. 다른 에이전트의 모델 변수(`ANALYSIS_LLM_MODEL` 등)는 따르지 않는다(#586) |
 | `CARD_PLAN_LLM_TIMEOUT_SECONDS` | 45 | LLM 호출 한 번의 시간 제한 |
 """
 
@@ -27,13 +27,13 @@ log = logging.getLogger(__name__)
 
 LLM_FAILED = "관련 카드를 찾지 못했습니다. 잠시 뒤 다시 시도하세요."
 DEFAULT_LLM_TIMEOUT_SECONDS = 45.0
+# 낱말 정규화(예: 앤트로픽 → Anthropic)·사건 → 계정 고르기가 모델 지식에 기대서 중간 등급을 쓴다(#586).
+# 요청 한 번에 LLM을 두 번 부르고 입력이 짧아 요청당 비용이 작다
+DEFAULT_MODEL = "gpt-6.2-sol"
 
 
 def card_plan_model() -> str:
-    from prediction.llm import DEFAULT_MODEL
-
-    return (os.environ.get("CARD_PLAN_LLM_MODEL") or os.environ.get("ANALYSIS_LLM_MODEL")
-            or os.environ.get("PREDICTION_LLM_MODEL") or DEFAULT_MODEL)
+    return os.environ.get("CARD_PLAN_LLM_MODEL") or DEFAULT_MODEL
 
 
 def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) -> None:

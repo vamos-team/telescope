@@ -58,8 +58,10 @@ def confirm(raw: Interpretation, as_of: date, accounts: list[str]) -> Interpreta
                  [a for a in raw.accounts if a not in allowed], [p for p in raw.periods if p not in periods])
     if not companies:
         raise NoCompany
-    return Interpretation(companies=companies, periods=periods or [latest_quarter(as_of)], accounts=accs,
-                          keywords=[k.strip() for k in raw.keywords if k.strip()][:5], query=raw.query.strip())
+    out = Interpretation(companies=companies, periods=periods or [latest_quarter(as_of)], accounts=accs,
+                         keywords=[k.strip() for k in raw.keywords if k.strip()][:5], query=raw.query.strip())
+    out._period_defaulted = not periods
+    return out
 
 
 def interpret(llm: LLM, prompt: str, as_of: date, accounts: list[str]) -> Interpretation:
