@@ -338,6 +338,10 @@
 | `requestId` | 묶음마다 화면이 만드는 UUID. 같은 묶음을 다시 보낼 때는 **같은 값** |
 | `events` | 이벤트 목록 (종류는 프론트 명세). 작성자는 토큰의 사용자이며 요청 값을 쓰지 않는다 |
 
+| 요청 헤더 | 설명 |
+|---|---|
+| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다 |
+
 | 응답 필드 | 설명 |
 |---|---|
 | `lastSeq` | 반영 후 마지막 이벤트 번호 |
@@ -422,9 +426,12 @@
   "requestId": "6f1c2a1e-6c1e-4d0f-9a43-7d3f8a0b9c21",
   "author": { "id": 2, "name": "박망", "dept": "네트워크센터" },
   "events": [ { "type": "move_card", "cardId": "0d9f…", "x": 140, "y": 96 } ],
-  "textVersions": { "7a21…": { "memo": 4 } }
+  "textVersions": { "7a21…": { "memo": 4 } },
+  "source": "web"
 }
 ```
+
+- `source`(#561): 묶음을 보낸 곳 `web` · `stela`(5.2, 표시용). 공유 변경(`set_share`)은 늘 `web`이다. 이 칸이 생기기 전 파드가 중계한 메시지(배포 중)에는 없으므로 비어 있으면 `web`으로 본다.
 
 - 받는 쪽은 `firstSeq`가 자신이 가진 마지막 `seq` + 1인지 확인한다. 아니면 캔버스를 다시 조회한다.
 - 보낸 사람도 같은 메시지를 받는다. 자기 `requestId`면 이미 화면에 반영했으므로 `seq`만 갱신한다.
@@ -479,7 +486,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `PATCH /api/v1/canvases/{id}` | 이름 변경 | 화면 명세 3.3 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
 | `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
-| `GET /api/v1/canvases/{id}/activities` | 활동 로그 | 화면 명세 3.7 |
+| `GET /api/v1/canvases/{id}/activities` | 활동 로그. 항목마다 보낸 곳 `source`(`web` · `stela`, #561) | 화면 명세 3.7 |
 | `GET /api/v1/canvases/{id}/shares` | 공유 명단 | 4장 |
 | `PUT /api/v1/canvases/{id}/shares` | 공유 명단 변경 | 4장 |
 | `GET /api/v1/ws` | 실시간 연결(WebSocket) | 5.5, 5.6 |
