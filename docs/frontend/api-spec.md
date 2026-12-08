@@ -47,11 +47,11 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
 | 자료 검색 · 공시 탭             | 분기 선택 + 문서 줄 목록(재무제표 · 보고서 · IR)            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
 | 캔버스 · 문서 카드 원문 펼치기    | 원문 단위 목록 · 단위 원문 (backend 추가 예정)                     | `GET /documents/{id}/units`, `GET /documents/{id}/units/{unitId}`           | `api.docUnits`, `api.docUnitText`                                    |
-| 자료 검색 · 통합 검색          | 보고서 · IR · 뉴스 검색                                        | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news`      | `api.searchDocs`                                                     |
+| 자료 검색 · 통합 검색          | 보고서 · IR · 뉴스 검색                                        | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news&q=`  | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
 | 자료 검색 · 인사이트           | 3사 비교 인사이트(분기)                                            | `GET /insights`                                                             | `api.analysis.insights`, `api.peerFacts`                             |
 | 자료 검색 · 인사이트           | 연간 인사이트                                                   | `GET /dashboard` (인사이트 패널)                                                  | `local/dart.ts` `ANNUAL_INSIGHTS`                                    |
-| 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news`                                                  | `api.recommend`                                                      |
+| 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news&company=`                                         | `api.newsByCompany`(서버), `api.recommend`(로컬)                       |
 | 데이터 입력 (C16)           | 사내 자료를 파일별로 업로드하고 처리 결과로 카드 추가                            | `POST /documents/uploads`, `GET /jobs/{id}`, `GET /documents/{id}`          | `DataInputDialog.vue`, `sync/http.ts`, 로컬은 `validate.checkUpload`    |
 | 비교 카드 (시각화 포함)        | 표 비교 결과 (✓ 확인 반영). 화면이 계산하고 서버 API는 없음(6.1)          | — (화면 계산)                                      | `api.compare`                                                        |
 | 분석 (C20)               | 분석 세션 목록. 서버 분석 모드는 캔버스 권한자 모두의 분석 + 만든 사람(#220)         | `GET /analyses?canvasId=` + 검토가 끝난 분석마다 `GET /analyses/{id}`             | `canvas.loadServerAnalyses`, `sync/analysisSessions.ts` (로컬은 `canvas.analyses` 브라우저 저장) |
@@ -718,8 +718,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `공시·뉴스` 탭(분기 선택 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 단일 스크롤 · 헤더에서 분기 선택(`전체`는 회사 + 종류당 한 줄: 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 분기를 고르면 그 분기 문서 전부. 화면에서 거르며 요청은 같음) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
 | 통합 검색 · 추천 검색어의 보고서 · IR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 공시 탭과 같게 보고서(공시 원문 · 잠정실적) · IR(IR · AR) 두 묶음으로 나누고, 각각 `회사 + 종류` 한 줄로 묶어 (묶음의 기본 분기는 공시·뉴스 탭과 같게 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 사용자가 고르면 그 분기) 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
 | 문서 카드 `원문 펼치기` | `GET /documents/{id}/units`, `/units/{unitId}` | 미연결(backend API 추가 예정). 그 전에는 펼치기 버튼이 없고, 카드는 요약이 있으면 요약, 없으면 `…`로 접혀 있다 |
-| 통합 검색의 뉴스 묶음 | 없음 | 예시 데이터(`local/data.json`). 서버 뉴스 적재(#322) 전. 제목 옆 `예시` 표시 |
-| `공시·뉴스` → `뉴스`(`api.recommend`) | 없음 | 예시 데이터. 서버에 캔버스 기준 추천(`canvasId`)이 없다. 제목 옆 `예시` 표시 |
+| 통합 검색의 뉴스 묶음 | `kind=news&q=` | 서버 연결(#612). 낱말이 **모두** 맞는 기사만 온다(위 `kind=news` 규칙). 썸네일(`img`가 없으면 언론사 첫 글자) · 언론사 · 날짜 · `원본` 링크, 페이지 기준 시점 뒤 기사는 `기준 시점 이후` 표시. 캔버스에 올리는 순간 고른 기사만 `api.docs`에 등록 |
+| `공시·뉴스` → `뉴스`(`api.newsByCompany`) | 캔버스 회사마다 `kind=news&company=` | 서버 연결(#612). `company`는 하나만 받으므로 회사마다 불러 합치고 같은 기사는 한 번, 최신순. 태그는 쓰지 않는다(뉴스 API가 받지 않음). 분기는 받은 목록에서 화면이 거른다(회사당 최신 50건). 로딩 · 실패(`뉴스를 불러오지 못했습니다.` + 다시 시도) · 빈 결과(`맞는 뉴스가 없습니다.`, 판에 뉴스가 없을 때 포함) |
 
 로컬 모드는 모두 예시 데이터다. 예시 데이터 점수: 낱말이 제목 · 요약에 있으면 2점(`본문: {낱말}`), 개념 태그로 닿으면 1점(`개념: {이름}`). 추천은 캔버스 회사와 같으면 2점, 3사 공통이면 1점에 겹치는 개념 수를 더한다. 캔버스에 표 · 문서 카드가 없으면 분석 대상 회사(`SKT`)를 기준 회사로 본다.
 
@@ -729,7 +729,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 문서 카드와 왼쪽 근거 목록에 쓰는 `Doc`을 반환한다. 업로드 문서는 해당 캔버스 권한자만 조회할 수 있다. 서버 모드에서는 캔버스를 다시 열거나 다른 편집자가 문서 카드를 추가할 때 ID로 조회한다.
 
-뉴스는 `GET /api/v1/documents/news:{articleId}`(인코딩해서 `news%3A…`)로 같은 `Doc`을 받는다(#611). 옛 기사 ID로 부르면 새 ID(`id`)로 돌려준다. 없는 기사는 `404 C002`. 뉴스의 원문 단위(`/units`)는 빈 목록이다.
+뉴스는 `GET /api/v1/documents/news:{articleId}`(인코딩해서 `news%3A…`)로 같은 `Doc`을 받는다(#611). 옛 기사 ID로 부르면 새 ID(`id`)로 돌려준다. 없는 기사는 `404 C002`. 뉴스의 원문 단위(`/units`)는 빈 목록이다. 화면은 숫자 ID와 `news:` ID를 다시 읽고(`canvas.loadServerDocs`), 읽지 못한 뉴스 카드는 캐시에 남기지 않는다(#612).
 
 ### 5.3 `POST /api/v1/documents/uploads`
 
