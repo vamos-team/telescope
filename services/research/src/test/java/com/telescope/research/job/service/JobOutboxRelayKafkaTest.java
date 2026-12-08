@@ -7,6 +7,7 @@ import com.telescope.common.event.EventPublisher;
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobOutbox;
+import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobOutboxRepository;
 import com.telescope.research.job.repository.JobRepository;
@@ -98,21 +99,16 @@ class JobOutboxRelayKafkaTest {
             outboxRepository.save(JobOutbox.of(job.getId(), TOPIC, "{\"cardPlanRunId\":\"run-7\",\"prompt\":\"매출\"}"));
             return job.getId();
         });
-        DefaultKafkaProducerFactory<String, String> producerFactory = new DefaultKafkaProducerFactory<>(Map.of(
-                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
-                ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true,
-                ProducerConfig.ACKS_CONFIG, "all",
-                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
-                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class));
+        DefaultKafkaProducerFactory<String, String> producerFactory = producerFactory();
         try {
-            JobOutboxRelay relay = new JobOutboxRelay(outboxRepository,
+            JobOutboxRelay relay = new JobOutboxRelay(outboxRepository, jobRepository,
                     new EventPublisher(new KafkaTemplate<>(producerFactory), Clock.systemUTC()), tx, Clock.systemUTC(),
                     20, Duration.ofSeconds(30));
 
             int sent = relay.relayOnce();
 
             assertThat(sent).isEqualTo(1);
-            assertThat(outboxRepository.findByJobId(jobId).orElseThrow().getSentAt()).isNotNull();
+            assertThat(outboxRepository.findByJobIdAndTopic(jobId, TOPIC).orElseThrow().getSentAt()).isNotNull();
             ConsumerRecord<String, String> record = consumeOne();
             assertThat(record.key()).isEqualTo(String.valueOf(jobId));
             EventEnvelope envelope = EventJson.read(record.value());
@@ -124,6 +120,44 @@ class JobOutboxRelayKafkaTest {
         } finally {
             producerFactory.destroy();
         }
+    }
+
+    @Test
+    void 브로커_상한을_넘는_요청은_버리고_작업을_실패로_끝낸다() {
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        // 프로듀서 기본 상한(max.request.size 1MB)을 넘는 요청. 큰 캔버스 스냅샷이 실린 경우다
+        String huge = "{\"cardPlanRunId\":\"run-8\",\"prompt\":\"" + "가".repeat(600_000) + "\"}";
+        Long jobId = tx.execute(status -> {
+            Job job = jobRepository.save(Job.create(JobType.CARD_PLAN));
+            outboxRepository.save(JobOutbox.of(job.getId(), TOPIC, huge));
+            return job.getId();
+        });
+        DefaultKafkaProducerFactory<String, String> producerFactory = producerFactory();
+        try {
+            JobOutboxRelay relay = new JobOutboxRelay(outboxRepository, jobRepository,
+                    new EventPublisher(new KafkaTemplate<>(producerFactory), Clock.systemUTC()), tx, Clock.systemUTC(),
+                    20, Duration.ofSeconds(30));
+
+            int sent = relay.relayOnce();
+
+            assertThat(sent).isZero();
+            assertThat(outboxRepository.findByJobIdAndTopic(jobId, TOPIC).orElseThrow().getDiscardedAt()).isNotNull();
+            Job failed = jobRepository.findById(jobId).orElseThrow();
+            assertThat(failed.getStatus()).isEqualTo(JobStatus.FAILED);
+            assertThat(failed.getErrorMessage()).isEqualTo(JobOutboxRelay.TOO_LARGE_MESSAGE);
+        } finally {
+            producerFactory.destroy();
+        }
+    }
+
+    /** 공통 기본값(멱등·acks=all)과 같은 프로듀서. */
+    private static DefaultKafkaProducerFactory<String, String> producerFactory() {
+        return new DefaultKafkaProducerFactory<>(Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
+                ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true,
+                ProducerConfig.ACKS_CONFIG, "all",
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class));
     }
 
     /** 토픽 처음부터 읽어 메시지 하나를 받는다. */

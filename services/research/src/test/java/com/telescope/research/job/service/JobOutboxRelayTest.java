@@ -5,9 +5,12 @@ import com.telescope.common.event.EventPublisher;
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobOutbox;
+import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobOutboxRepository;
 import com.telescope.research.job.repository.JobRepository;
+import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +30,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -34,6 +39,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -55,6 +61,7 @@ import static org.mockito.Mockito.when;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class JobOutboxRelayTest {
 
+    private static final String CARD_PLAN_TOPIC = "telescope.job.card-plan-requested";
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-08T00:00:00Z"), ZoneId.of("Asia/Seoul"));
     private static final LocalDateTime NOW = LocalDateTime.now(CLOCK);
 
@@ -92,7 +99,7 @@ class JobOutboxRelayTest {
         int sent = relay.relayOnce();
 
         assertThat(sent).isEqualTo(1);
-        JobOutbox row = outboxRepository.findByJobId(jobId).orElseThrow();
+        JobOutbox row = row(jobId).orElseThrow();
         assertThat(row.getSentAt()).isEqualTo(NOW);
         verify(publisher).publish(eq("telescope.job.card-plan-requested"), eq(String.valueOf(jobId)),
                 eq(JobOutboxRelay.EVENT_TYPE), eq(JobOutboxRelay.EVENT_VERSION),
@@ -120,14 +127,14 @@ class JobOutboxRelayTest {
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         int first = relay.relayOnce();
-        JobOutbox afterFailure = outboxRepository.findByJobId(jobId).orElseThrow();
+        JobOutbox afterFailure = row(jobId).orElseThrow();
         int second = relay.relayOnce();
 
         assertThat(first).isZero();
         assertThat(afterFailure.getSentAt()).isNull();
         assertThat(afterFailure.getPublishFailures()).isEqualTo(1);
         assertThat(second).isEqualTo(1);
-        assertThat(outboxRepository.findByJobId(jobId).orElseThrow().getSentAt()).isEqualTo(NOW);
+        assertThat(row(jobId).orElseThrow().getSentAt()).isEqualTo(NOW);
     }
 
     @Test
@@ -139,13 +146,13 @@ class JobOutboxRelayTest {
         int sent = quick.relayOnce();
 
         assertThat(sent).isZero();
-        JobOutbox row = outboxRepository.findByJobId(jobId).orElseThrow();
+        JobOutbox row = row(jobId).orElseThrow();
         assertThat(row.getSentAt()).isNull();
         assertThat(row.getPublishFailures()).isEqualTo(1);
     }
 
     @Test
-    void 발행하기_전에_예외가_나도_다른_행은_보낸다() {
+    void 규약_위반은_다시_보내지_않고_작업을_실패로_끝내며_다른_행은_보낸다() {
         Long broken = queued("{}");
         Long ok = queued("{}");
         when(publisher.publish(anyString(), eq(String.valueOf(broken)), anyString(), anyInt(), any()))
@@ -154,10 +161,58 @@ class JobOutboxRelayTest {
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         int sent = relay.relayOnce();
+        int again = relay.relayOnce();
 
         assertThat(sent).isEqualTo(1);
-        assertThat(outboxRepository.findByJobId(broken).orElseThrow().getPublishFailures()).isEqualTo(1);
-        assertThat(outboxRepository.findByJobId(ok).orElseThrow().getSentAt()).isEqualTo(NOW);
+        assertThat(again).isZero();
+        JobOutbox discarded = row(broken).orElseThrow();
+        assertThat(discarded.getDiscardedAt()).isEqualTo(NOW);
+        assertThat(discarded.getSentAt()).isNull();
+        Job failed = jobRepository.findById(broken).orElseThrow();
+        assertThat(failed.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(failed.getErrorMessage()).isEqualTo(JobOutboxRelay.UNSENDABLE_MESSAGE);
+        assertThat(row(ok).orElseThrow().getSentAt()).isEqualTo(NOW);
+        assertThat(jobRepository.findById(ok).orElseThrow().getStatus()).isEqualTo(JobStatus.QUEUED);
+    }
+
+    @Test
+    void 브로커_상한을_넘는_요청은_버리고_작업을_사유와_함께_실패로_끝낸다() {
+        Long jobId = queued("{}");
+        // KafkaTemplate은 프로듀서 예외를 한 번 감싸 돌려준다
+        when(publisher.publish(anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(CompletableFuture.failedFuture(
+                new KafkaException("보내기 실패", new RecordTooLargeException("1MB 초과"))));
+
+        int sent = relay.relayOnce();
+
+        assertThat(sent).isZero();
+        assertThat(row(jobId).orElseThrow().getDiscardedAt()).isEqualTo(NOW);
+        Job failed = jobRepository.findById(jobId).orElseThrow();
+        assertThat(failed.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(failed.getErrorMessage()).isEqualTo(JobOutboxRelay.TOO_LARGE_MESSAGE);
+    }
+
+    @Test
+    void 이미_끝난_작업의_행을_버려도_작업_상태는_그대로다() {
+        Long jobId = queued("{}");
+        tx.executeWithoutResult(status -> jobRepository.findById(jobId).orElseThrow().fail("먼저 끝남", NOW));
+        when(publisher.publish(anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(
+                CompletableFuture.failedFuture(new RecordTooLargeException("1MB 초과")));
+
+        relay.relayOnce();
+
+        assertThat(jobRepository.findById(jobId).orElseThrow().getErrorMessage()).isEqualTo("먼저 끝남");
+    }
+
+    @Test
+    void 같은_작업이라도_토픽이_다르면_행을_따로_둔다() {
+        Long jobId = queued("{}");
+
+        tx.executeWithoutResult(status -> outboxRepository.save(JobOutbox.of(jobId, "telescope.job.cancelled", "{}")));
+
+        assertThat(outboxRepository.count()).isEqualTo(2);
+        assertThatThrownBy(() -> tx.executeWithoutResult(status ->
+                outboxRepository.saveAndFlush(JobOutbox.of(jobId, CARD_PLAN_TOPIC, "{}"))))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -195,16 +250,20 @@ class JobOutboxRelayTest {
     }
 
     private JobOutboxRelay relay(Duration sendTimeout) {
-        return new JobOutboxRelay(outboxRepository, publisher, tx, CLOCK, 20, sendTimeout);
+        return new JobOutboxRelay(outboxRepository, jobRepository, publisher, tx, CLOCK, 20, sendTimeout);
     }
 
     /** 작업과 아웃박스 행을 한 트랜잭션에 만든다. */
     private Long queued(String payload) {
         return tx.execute(status -> {
             Job job = jobRepository.save(Job.create(JobType.CARD_PLAN));
-            outboxRepository.save(JobOutbox.of(job.getId(), "telescope.job.card-plan-requested", payload));
+            outboxRepository.save(JobOutbox.of(job.getId(), CARD_PLAN_TOPIC, payload));
             return job.getId();
         });
+    }
+
+    private Optional<JobOutbox> row(Long jobId) {
+        return outboxRepository.findByJobIdAndTopic(jobId, CARD_PLAN_TOPIC);
     }
 
     private static void awaitQuietly(CountDownLatch latch) {

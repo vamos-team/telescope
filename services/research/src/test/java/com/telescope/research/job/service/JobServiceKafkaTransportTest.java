@@ -51,6 +51,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class JobServiceKafkaTransportTest {
 
+    private static final String CARD_PLAN_TOPIC = "telescope.job.card-plan-requested";
+
     @Autowired
     JobService jobService;
 
@@ -78,7 +80,7 @@ class JobServiceKafkaTransportTest {
 
         JobResponse sent = jobService.send(jobId);
 
-        JobOutbox row = outboxRepository.findByJobId(jobId).orElseThrow();
+        JobOutbox row = outboxRepository.findByJobIdAndTopic(jobId, CARD_PLAN_TOPIC).orElseThrow();
         assertThat(row.getTopic()).isEqualTo("telescope.job.card-plan-requested");
         // JSONB는 키 순서·공백을 바꿔 저장하므로 요청 형식으로 다시 읽어 비교한다
         assertThat(StartRequestJson.read(row.getPayload(), CardPlanRequest.class)).isEqualTo(cardPlanRequest());
@@ -109,7 +111,7 @@ class JobServiceKafkaTransportTest {
             return id;
         });
 
-        assertThat(outboxRepository.findByJobId(jobId)).isEmpty();
+        assertThat(outboxRepository.count()).isZero();
         assertThat(jobRepository.findById(jobId).orElseThrow().awaitsResend()).isTrue();
     }
 
@@ -134,7 +136,7 @@ class JobServiceKafkaTransportTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.JOB_INVALID_TRANSITION);
-        assertThat(outboxRepository.findByJobId(jobId)).isEmpty();
+        assertThat(outboxRepository.count()).isZero();
     }
 
     /** 대상 저장과 같은 트랜잭션에서 작업을 만들고 요청을 둔다(호출하는 도메인 서비스와 같은 순서). */
