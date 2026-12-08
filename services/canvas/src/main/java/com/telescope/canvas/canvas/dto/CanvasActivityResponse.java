@@ -8,5 +8,5 @@ import java.util.UUID;
  *
  * @param cardId 관련 카드 ID. 카드와 무관한 활동(공유 변경 등)이면 null
  */
-public record CanvasActivityResponse(UserRef author, String text, UUID cardId, LocalDateTime createdAt) {
+public record CanvasActivityResponse(UserRef author, String text, UUID cardId, LocalDateTime createdAt, String source) {
 }

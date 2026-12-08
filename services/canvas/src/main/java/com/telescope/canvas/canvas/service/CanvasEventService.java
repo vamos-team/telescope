@@ -86,6 +86,15 @@ public class CanvasEventService {
      */
     @Transactional
     public CanvasEventsResponse apply(Long canvasId, Long userId, CanvasEventsRequest request) {
+        return apply(canvasId, userId, request, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #apply(Long, Long, CanvasEventsRequest)}와 같고, 묶음을 보낸 곳({@link RequestSource})을 이벤트·요청 기록과
+     * 실시간 메시지에 남긴다(#561). 같은 {@code requestId}가 다시 오면 처음 기록(출처 포함)을 그대로 쓴다.
+     */
+    @Transactional
+    public CanvasEventsResponse apply(Long canvasId, Long userId, CanvasEventsRequest request, String source) {
         Canvas canvas = access.loadActiveForUpdate(canvasId);
         access.requireEdit(canvas, userId);
 
@@ -94,7 +103,7 @@ public class CanvasEventService {
             return CanvasJson.read(done.get().getResponse(), CanvasEventsResponse.class);
         }
 
-        Batch batch = new Batch(canvas, userId, request.requestId());
+        Batch batch = new Batch(canvas, userId, request.requestId(), source);
         List<Map<String, Object>> events = keepLastMovePerCard(request.events());
         for (int i = 0; i < events.size(); i++) {
             applyOne(batch, new EventFields(events.get(i), i), events.get(i));
@@ -106,10 +115,10 @@ public class CanvasEventService {
         CanvasEventsResponse response = new CanvasEventsResponse(
                 canvas.getLastSeq(), batch.firstChangedLayer(), batch.versions);
         requestRepository.save(CanvasRequest.of(canvasId, request.requestId(), userId,
-                batch.firstSeq, canvas.getLastSeq(), CanvasJson.write(response)));
+                batch.firstSeq, canvas.getLastSeq(), CanvasJson.write(response), source));
         if (batch.firstSeq != null) {
             publisher.publishEvent(new CanvasEventsCommitted(canvasId, batch.firstSeq, canvas.getLastSeq(),
-                    request.requestId(), people.ref(userId), batch.stored, batch.versions));
+                    request.requestId(), people.ref(userId), batch.stored, batch.versions, source));
         }
         return response;
     }
@@ -487,15 +496,17 @@ public class CanvasEventService {
         private final Canvas canvas;
         private final Long userId;
         private final UUID requestId;
+        private final String source;
         private Long firstSeq;
         private int firstLayerIndex = Integer.MAX_VALUE;
         private final List<Map<String, Object>> stored = new ArrayList<>();
         private final Map<String, TextVersions> versions = new LinkedHashMap<>();
 
-        private Batch(Canvas canvas, Long userId, UUID requestId) {
+        private Batch(Canvas canvas, Long userId, UUID requestId, String source) {
             this.canvas = canvas;
             this.userId = userId;
             this.requestId = requestId;
+            this.source = source;
         }
 
         private Long canvasId() {
@@ -508,7 +519,7 @@ public class CanvasEventService {
             if (firstSeq == null) {
                 firstSeq = seq;
             }
-            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(raw)));
+            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(raw), source));
             stored.add(raw);
             String layer = LAYER_OF.get(type);
             if (layer != null) {

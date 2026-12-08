@@ -213,7 +213,7 @@ public class CanvasService {
         Map<Long, UserRef> refs = people.refs(events.stream().map(CanvasEvent::getAuthorId).toList());
         return events.stream()
                 .map(e -> new CanvasActivityResponse(CanvasPeople.of(refs, e.getAuthorId()), ACTIVITY_TEXT.get(e.getType()),
-                        cardIdOf(e), e.getCreatedAt()))
+                        cardIdOf(e), e.getCreatedAt(), e.getSource()))
                 .toList();
     }
 
@@ -268,9 +268,11 @@ public class CanvasService {
             payload.put("members", members);
             long seq = canvas.nextSeq();
             UUID requestId = UUID.randomUUID();
-            eventRepository.save(CanvasEvent.of(canvasId, seq, requestId, userId, SET_SHARE, CanvasJson.write(payload)));
+            // 공유 변경은 이 이슈(#561)의 출처 기록 범위 밖이라 브라우저로 둔다(canvas.md D29)
+            eventRepository.save(CanvasEvent.of(canvasId, seq, requestId, userId, SET_SHARE, CanvasJson.write(payload),
+                    RequestSource.WEB));
             publisher.publishEvent(new CanvasEventsCommitted(canvasId, seq, seq, requestId, people.ref(userId),
-                    List.of(payload), Map.of()));
+                    List.of(payload), Map.of(), RequestSource.WEB));
             publisher.publishEvent(new CanvasAccessChanged(canvasId, revoked, changed, false));
         }
         return sharesOf(canvas);
