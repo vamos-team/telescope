@@ -12,7 +12,7 @@ import re
 from datetime import date
 from typing import Any
 
-from errors import DocumentNotAllowed, TableNotFound
+from errors import DocumentNotAllowed, InvalidQuery, TableNotFound
 from stores.duckdb import xbrl
 
 _TABLE_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}#(t\d{1,6}|v[A-Za-z0-9._-]{1,64}-\d{1,6})")
@@ -105,6 +105,59 @@ def _has_note_keys(cur) -> bool:
     return cur.execute("""
         SELECT count(*) FROM information_schema.columns
         WHERE table_schema = 'doc' AND table_name = 'doc_table' AND column_name IN ('note_no', 'note_basis')""").fetchone()[0] == 2
+
+
+MAX_SEARCH_KEYWORDS = 5
+MAX_SEARCH_LIMIT = 20
+MAX_MATCHED_ROWS = 3  # 표마다 낱말이 있는 행을 앞에서부터 이만큼 준다
+MAX_CELL_TEXT = 80
+
+
+def search_document_tables(cur, corp_code: str, keywords: list[str], keys: dict[str, str], as_of: date,
+                           limit: int = 5) -> list[dict[str, Any]]:
+    """회사의 허용 문서 원문 표 중 낱말이 든 행(머리 행 빼고)이 있는 표. 대소문자를 가리지 않는 글자 일치다(임베딩 없음).
+    드문 낱말(맞은 표가 적은 낱말)이 맞을수록 앞, 같으면 최근 발행 순이다. 표 안의 행도 같은 기준으로 앞에 둔다.
+    matched는 맞은 낱말 수다. keys는 허용 문서 번호 → doc_version."""
+    words = list(dict.fromkeys(k.strip().lower() for k in keywords if k.strip()))[:MAX_SEARCH_KEYWORDS]
+    if not words:
+        raise InvalidQuery("찾을 낱말이 없습니다.")
+    if not keys or not _has_doc_schema(cur):
+        return []
+    by_version = {v: k for k, v in keys.items()}
+    text = "lower(array_to_string(flatten(rows[2:]), ' '))"
+    rows = cur.execute(f"""
+        SELECT table_id, doc_version, doc_type, period, published_date, section_path, title, rows
+        FROM doc.doc_table
+        WHERE corp_code = ? AND published_date <= ? AND list_contains(?, doc_version)
+          AND ({" OR ".join(f"instr({text}, ?) > 0" for _ in words)})""",
+                       [corp_code, as_of, list(by_version), *words]).fetchall()
+    tables = []
+    for table_id, version, doc_type, period, published, section_path, title, grid in rows:
+        body = [list(r) for r in (grid or [])[1:]]
+        joined = " ".join(c or "" for r in body for c in r).lower()
+        tables.append((table_id, version, doc_type, period, published, section_path, title, grid, body,
+                       {w for w in words if w in joined}))
+    # 드문 낱말일수록 무겁게 센다(맞은 표 수의 역수). 흔한 낱말(예: 투자)만 맞은 표가 드문 이름이 맞은 표를 밀어내지 않게 한다
+    weight = {w: 1 / max(1, sum(w in t[-1] for t in tables)) for w in words}
+    out = []
+    for table_id, version, doc_type, period, published, section_path, title, grid, body, found in tables:
+        def row_score(r: list[str | None]) -> float:
+            text = " ".join(c or "" for c in r).lower()
+            return sum(weight[w] for w in words if w in text)
+
+        hits = sorted((r for r in body if row_score(r) > 0), key=row_score, reverse=True)
+        doc_id = by_version[version]
+        out.append({
+            "table_id": table_id, "document_version_id": doc_id, "doc_type": doc_type, "period": period,
+            "published_date": published.isoformat(), "section": (list(section_path or []) or [""])[-1],
+            "title": title or "", "matched": len(found),
+            "header": [(c or "")[:MAX_CELL_TEXT] for c in (grid or [[]])[0]],
+            "rows": [[(c or "")[:MAX_CELL_TEXT] for c in r] for r in hits[:MAX_MATCHED_ROWS]],
+            "cite": f"[doc:{doc_id}]",
+            "_score": sum(weight[w] for w in found),
+        })
+    out.sort(key=lambda t: (t["_score"], t["published_date"]), reverse=True)
+    return [{k: v for k, v in t.items() if k != "_score"} for t in out[:limit]]
 
 
 def _has_doc_schema(cur) -> bool:
