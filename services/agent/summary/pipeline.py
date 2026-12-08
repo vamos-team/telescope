@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from analysis.llm import LLM
@@ -11,7 +12,9 @@ from summary.charts import build_charts, chart_options
 from summary.compute import compute
 from summary.expand import MAX_LINES, SummarySources, expand
 from summary.verify import verify
-from summary.write import write_summary
+from summary.write import SummaryDraft, write_summary
+
+log = logging.getLogger(__name__)
 
 MAX_SELECTED_CARDS = 50
 MAX_INSTRUCTION_LENGTH = 2000
@@ -53,30 +56,40 @@ def build_summary(
     # 차트 허용 목록: 고른 카드의 회사·계정·기간으로 만들 수 있는 프리셋만(판과 차트 자료 함수가 있을 때)
     options = chart_options(expanded["lines"], expanded["dash_charts"]) if sources.charts and ctx.data_version else []
 
-    draft, prompt_hash = write_summary(
-        llm,
-        quarter=canvas.get("quarter"),
-        lines=expanded["lines"],
-        facts=facts,
-        memos=expanded["memos"],
-        links=expanded["links"],
-        instruction=instruction,
-        chart_options=options,
-    )
-    charts, dropped_charts = build_charts(ctx, draft.charts, options, sources.charts)
+    def write(rewrite_of: tuple[SummaryDraft, list[str]] | None = None) -> tuple[SummaryDraft, str]:
+        return write_summary(
+            llm,
+            quarter=canvas.get("quarter"),
+            lines=expanded["lines"],
+            facts=facts,
+            memos=expanded["memos"],
+            links=expanded["links"],
+            instruction=instruction,
+            chart_options=options,
+            rewrite_of=rewrite_of,
+        )
 
-    return verify(
-        draft,
-        lines=expanded["lines"],
-        facts=facts,
-        memos=expanded["memos"],
-        instruction=instruction,
-        used_card_ids=expanded["used_card_ids"],
-        expanded_source_card_ids=expanded["expanded_source_card_ids"],
-        skipped=expanded["skipped"],
-        warnings=expanded["warnings"],
-        data_version_id=ctx.data_version.id if ctx.data_version else None,  # K1: 서버가 고정한 판
-        prompt_hash=prompt_hash,
-        charts=charts,
-        dropped_charts=dropped_charts,
-    )
+    def check(draft: SummaryDraft, prompt_hash: str, *, may_rewrite: bool) -> dict[str, Any]:
+        def rewrite(notes: list[str]) -> dict[str, Any]:
+            log.info("정리 초안의 주장 %d개가 모두 빠져 한 번 다시 씁니다(작업 %s)", len(draft.claims), ctx.job_id)
+            return check(*write((draft, notes)), may_rewrite=False)
+
+        charts, dropped_charts = build_charts(ctx, draft.charts, options, sources.charts)
+        return verify(
+            draft,
+            lines=expanded["lines"],
+            facts=facts,
+            memos=expanded["memos"],
+            instruction=instruction,
+            used_card_ids=expanded["used_card_ids"],
+            expanded_source_card_ids=expanded["expanded_source_card_ids"],
+            skipped=expanded["skipped"],
+            warnings=expanded["warnings"],
+            data_version_id=ctx.data_version.id if ctx.data_version else None,  # K1: 서버가 고정한 판
+            prompt_hash=prompt_hash,
+            charts=charts,
+            dropped_charts=dropped_charts,
+            on_all_claims_dropped=rewrite if may_rewrite else None,
+        )
+
+    return check(*write(), may_rewrite=True)

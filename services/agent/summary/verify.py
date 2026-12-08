@@ -15,7 +15,9 @@
 
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 from analysis.common import evidence_label
@@ -25,6 +27,8 @@ from prediction.pipeline import _same_direction, _same_period, numbers
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import period_text
 from summary.write import EvidencePoint, SummaryDraft
+
+log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 EMPTY_AFTER_VERIFY_MESSAGE = "근거로 확인되는 정리를 만들지 못했습니다."
@@ -62,11 +66,19 @@ PUB_DATE_RE = re.compile(rf"(?:공시|발행|접수|제출)[일자]?\S{{0,3}}\s*
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로|보다|에서)")
 
 
+# 숫자 뒤 괄호에 적은 기간("39,779.2억원(3Q25)에서"). 공유 함수 numbers()는 숫자 앞의 기간을 먼저 보므로,
+# 뒤따르는 숫자가 이 괄호 기간을 자기 것으로 읽는다. 검사 전에 기간을 그 숫자 앞으로 옮긴다
+PAREN_PERIOD_RE = re.compile(
+    r"(\d[\d,]*(?:\.\d+)?\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?)\s*"
+    r"\(\s*(\d{4}Q[1-4]|[1-4]Q\d{2}|\d{4}\s*년(?:\s*[1-4]\s*분기)?)\s*\)")
+
+
 def _for_check(text: str) -> str:
     """숫자 검사용 전처리: cite·회사 수 표기를 제거하고 금액·개수 단위 뒤 조사를 띄운다.
     기간 표기(4Q25, 2026년 1분기 등)는 prediction.pipeline.numbers()의 기간 매칭(#364)을 위해 보존한다.
     """
     cleaned = COMPANY_COUNT_RE.sub("사", CITE_RE.sub(" ", text))
+    cleaned = PAREN_PERIOD_RE.sub(r"\2 \1", cleaned)
     # 공시·발행일은 dates_ok가 따로 대조하므로 숫자 검사에서 뺀다. 나머지 날짜(기간 끝)는 분기 표기로 바꿔 기간 대조(#364)에 쓴다
     cleaned = PUB_DATE_RE.sub(lambda m: DATE_RE.sub(" ", m.group(0)), cleaned)
     cleaned = DATE_RE.sub(lambda m: f"{(int(m.group(2)) - 1) // 3 + 1}Q{m.group(1)[2:]}", cleaned)
@@ -156,6 +168,24 @@ class _Allowed:
                 out |= nums
         return out
 
+    def missing_inputs(self, text: str, cites: set[str]) -> list[str]:
+        """글이 계산 사실의 숫자(증감·증감률·회사 간 차이)를 쓰면서 그 사실의 입력 cite를 일부만 달았을 때,
+        빠진 입력 cite. 빠진 cite를 코드가 채워 독자가 두 값을 모두 따라갈 수 있게 한다. 채운 뒤에도 숫자 검사는 그대로 한다
+        (값·단위·방향·기간이 다르면 빠진다). 입력을 하나도 달지 않은 사실은 채우지 않는다."""
+        written = {n[1] for n in numbers(_for_check(text))}
+        extra: list[str] = []
+        for fact, nums in self.facts:
+            inputs = list(fact.get("inputs") or [fact["cite"]])
+            if not set(inputs) & cites or set(inputs) <= cites:
+                continue
+            # 계산해서 나온 숫자(증감·증감률·차이)를 썼을 때만 채운다. 인용하지 않은 입력의 값(다른 기간·다른 회사의 시점 값)까지
+            # 풀면 KT cite에 SKT 값을 붙인 글이 통과한다
+            # 값으로만 견준다(사실 글과 근거 줄은 같은 값의 단위·기간·방향 표기가 다를 수 있다). 단위·방향은 뒤의 숫자 검사가 본다
+            own = {n[1] for n in nums} - {n[1] for c in inputs for n in self.by_cite.get(c, set())}
+            if written & own:
+                extra += [c for c in inputs if c not in cites and c not in extra]
+        return extra
+
     def everything(self) -> set:
         return self.for_cites(set(self.by_cite))
 
@@ -182,8 +212,17 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed, mem
     if raw and not valid:
         return None, dropped  # 근거라며 단 cite가 모두 범위 밖이면 그 사실을 믿을 수 없다
     # 메모 숫자는 cite 없는 (메모) 문장에만 허용한다. 공시 cite가 달린 문장에 메모 숫자를 쓰면 공시가 그 숫자의 출처처럼 보인다
+    if valid:
+        # 계산 사실의 입력 cite를 일부만 단 문장은 빠진 cite를 문장 끝에 채운다
+        extra = allowed.missing_inputs(cleaned, valid)
+        if extra:
+            valid |= set(extra)
+            m = re.search(r"[.!?。]$", cleaned)
+            cleaned = f"{cleaned[:m.start()] if m else cleaned} {' '.join(extra)}{m.group() if m else ''}"
     nums = allowed.for_cites(valid) if valid else (memo_nums if "(메모)" in sentence else set())
     ok = cleaned and _passes(cleaned, nums, allowed.changes) and allowed.dates_ok(cleaned, valid)
+    if not ok and cleaned:
+        log.info("정리 본문 문장을 뺐습니다(숫자·날짜가 인용한 근거와 다름): %s", cleaned[:160])
     return (cleaned if ok else None), dropped
 
 
@@ -244,10 +283,11 @@ def _verify_title(raw: str, cited: list[dict[str, Any]], allowed: _Allowed) -> t
     return _fallback_title(cited), False
 
 
-def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int, list[int]]:
+def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int, list[int], list[str]]:
     """주장 항목: 문장 안의 cite는 cites로 옮기고, 남은 cite가 없거나 그 cite의 숫자와 맞지 않으면 항목을 뺀다."""
     kept: list[dict[str, Any]] = []
     kept_from: list[int] = []  # 남은 항목의 초안 순번(차트의 claimIndexes를 다시 매기는 데 쓴다)
+    dropped_notes: list[str] = []
     dropped_cites = 0
     dropped_items = 0
     for i, p in enumerate(points):
@@ -255,13 +295,20 @@ def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: 
         cites = [c for c in raw_cites if c in valid_cites]
         dropped_cites += len(raw_cites) - len(cites)
         text = _tidy(CITE_RE.sub(" ", p.text))
-        if (not text or not cites or not _passes(text, allowed.for_cites(set(cites)), allowed.changes)
-                or not allowed.dates_ok(text, set(cites))):
+        if cites:
+            cites += allowed.missing_inputs(text, set(cites))  # 계산 사실의 입력 cite를 일부만 달았으면 채운다
+        reason = ("빈 문장" if not text else "유효한 cite 없음" if not cites
+                  else "숫자가 인용한 근거와 다름" if not _passes(text, allowed.for_cites(set(cites)), allowed.changes)
+                  else "공시일이 인용한 근거와 다름" if not allowed.dates_ok(text, set(cites)) else None)
+        if reason:
+            # 왜 빠졌는지 나중에 볼 수 있게 남긴다. 주장은 고른 공시 근거를 옮긴 글이다
+            log.info("정리 주장을 뺐습니다(%s): %s", reason, text[:160])
             dropped_items += 1
+            dropped_notes.append(f"{text} → {reason}")
             continue
         kept.append({"text": text, "cites": cites})
         kept_from.append(i)
-    return kept, dropped_cites, dropped_items, kept_from
+    return kept, dropped_cites, dropped_items, kept_from, dropped_notes
 
 
 def verify(
@@ -279,6 +326,7 @@ def verify(
     prompt_hash: str,
     charts: list[dict[str, Any]] | None = None,
     dropped_charts: int = 0,
+    on_all_claims_dropped: Callable[[list[str]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """초안을 확인하고 계약 7.3 모양의 결과 dict를 돌려준다. 확인을 통과한 주장은 앞에서 MAX_CLAIMS개, 빈 곳은 MAX_GAPS개만 남기고 자른 수는 droppedItems에 센다."""
     valid_cites = set(lines)
@@ -290,7 +338,7 @@ def verify(
     gap_dates = set(allowed.published.values()) | _all_dates(
         " ".join([instruction, *(m.get("text") or "" for m in memos)]))
 
-    claims, dropped_cites, dropped_items, kept_from = _verify_points(draft.claims, valid_cites, allowed)
+    claims, dropped_cites, dropped_items, kept_from, dropped_notes = _verify_points(draft.claims, valid_cites, allowed)
     new_index = {old: new for new, old in enumerate(kept_from[:MAX_CLAIMS])}
     # 상한으로 자른 항목도 뺀 수에 센다. 지시와 어긋나는 사실이 뒤쪽에서 흔적 없이 사라지지 않게 한다
     dropped_items += max(0, len(claims) - MAX_CLAIMS)
@@ -307,6 +355,10 @@ def verify(
     gaps = gaps[:MAX_GAPS]
 
     body, dc_b, blanked = _verify_body(draft.body, valid_cites, allowed, memo_nums)
+
+    # 초안의 주장이 하나도 남지 않았으면 한 번 다시 쓰게 한다(pipeline). 이유를 함께 넘긴다
+    if draft.claims and not claims and on_all_claims_dropped is not None:
+        return on_all_claims_dropped(dropped_notes)
 
     # 빈 곳만 남은 결과는 정리가 아니다
     if not (claims or body):
@@ -328,10 +380,13 @@ def verify(
     subject = [lines[c] for c in dict.fromkeys(ordered) if c in lines]
     title, title_from_llm = _verify_title(draft.title, subject, allowed)
 
-    # 차트의 주장 순번을 남은 주장 기준으로 다시 매긴다. 이어진 주장이 모두 빠진 차트는 버린다
+    # 차트의 주장 순번을 남은 주장 기준으로 다시 매긴다. 그 차트의 회사를 근거로 인용한 주장에만 잇고,
+    # 이어진 주장이 하나도 남지 않은 차트는 버린다(SKT 주장에 LGU+ 차트가 붙지 않게)
     charts_out: list[dict[str, Any]] = []
     for chart in charts or []:
         indexes = sorted({new_index[i] for i in chart["claimIndexes"] if i in new_index})
+        indexes = [i for i in indexes
+                   if any(lines[c].get("company") == chart["args"]["company"] for c in claims[i]["cites"])]
         if indexes:
             charts_out.append({**chart, "key": f"ch{len(charts_out) + 1}", "claimIndexes": indexes})
         else:

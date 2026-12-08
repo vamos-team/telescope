@@ -376,12 +376,15 @@ def test_numbers_are_checked_against_cited_evidence_only():
         return _draft(claims=[
             {"text": "KT 4Q25 감가상각비는 590.7억원이다", "cites": [f"[{KT}#r5c0]"]},  # SKT 값 → 뺌
             {"text": "KT 4Q25 감가상각비는 420.3억원이다", "cites": [f"[{KT}#r5c0]"]},
-            {"text": "4Q25 감가상각비 차이는 170.4억원이다", "cites": [f"[{KT}#r5c0]"]},  # 회사 비교에 한쪽 cite만 → 뺌
+            {"text": "4Q25 감가상각비 차이는 170.4억원이다", "cites": [f"[{KT}#r5c0]"]},  # 회사 비교에 한쪽 cite만 → 코드가 채움
+            {"text": "4Q25 감가상각비 차이는 170.4억원이다", "cites": [f"[{KT}#r5c1]"]},  # 계산에 쓰지 않은 cite → 뺌
         ])
 
     result = build_summary(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]),
                          sources=_sources(), llm=fake_llm)
-    assert [p["text"] for p in result["summary"]["claims"]] == ["KT 4Q25 감가상각비는 420.3억원이다"]
+    assert result["summary"]["claims"] == [
+        {"text": "KT 4Q25 감가상각비는 420.3억원이다", "cites": [f"[{KT}#r5c0]"]},  # 자기 값만 쓰면 cite를 더 달지 않는다
+        {"text": "4Q25 감가상각비 차이는 170.4억원이다", "cites": [f"[{KT}#r5c0]", f"[{SKT}#r5c0]"]}]
     assert result["meta"]["droppedItems"] == 2
 
 
@@ -558,17 +561,21 @@ def test_change_amount_must_match_computed_change_not_point_value():
 
 
 def test_period_change_needs_both_period_cites():
-    """#4820471411 기간 증감의 숫자는 두 기간의 cite를 모두 달아야 남는다."""
+    """#4820471411 기간 증감의 숫자는 두 기간의 cite가 모두 있어야 한다. 한쪽만 달았으면 코드가 빠진 cite를 채운다(#632 시연:
+    첫 실행에서 주장이 모두 빠짐). 채운 뒤에도 숫자가 틀리면 빠진다."""
     def fake_llm(messages, schema):
         return _draft(claims=[
             {"text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7억원으로 줄었다", "cites": [f"[{SKT}#r5c0]"]},
             {"text": "SKT 감가상각비는 전년 같은 분기보다 29.3억원 줄었다", "cites": [f"[{SKT}#r5c0]"]},
             {"text": "SKT 감가상각비는 전년 같은 분기보다 29.3억원 줄었다", "cites": [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]},
+            {"text": "SKT 감가상각비는 전년 같은 분기보다 99.9억원 줄었다", "cites": [f"[{SKT}#r5c0]"]},  # 틀린 증감 → 뺌
+            {"text": "SKT 감가상각비는 전년 같은 분기보다 29.3억원 늘었다", "cites": [f"[{SKT}#r5c0]"]},  # 방향이 반대 → 뺌
         ])
 
     result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(), llm=fake_llm)
-    assert [p["cites"] for p in result["summary"]["claims"]] == [[f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]]
-    assert result["meta"]["droppedItems"] == 2
+    # 첫 항목은 인용하지 않은 기간의 시점 값(620.0)을 썼으므로 채우지 않고 뺀다. 증감(29.3)만 쓴 항목은 채운다
+    assert [p["cites"] for p in result["summary"]["claims"]] == [[f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]] * 2
+    assert result["meta"]["droppedItems"] == 3
 
 
 def test_memo_numbers_not_allowed_in_sentence_with_filing_cite():
@@ -1150,3 +1157,65 @@ def test_selected_dash_card_allows_its_own_preset():
     assert [o["id"] for o in seen["chartOptions"]] == ["stab_ratios:SKT:y:consolidated"]
     [chart] = result["summary"]["charts"]
     assert chart["spec"]["labels"] == ["2023", "2024", "2025"] and chart["spec"]["referenceLines"][0]["value"] == 100
+
+
+# ── 시연 첫 실행(#632): 주장 4개가 모두 빠져 차트도 함께 빠짐 ─────────────────────────
+
+
+def test_body_sentence_with_partial_fact_cites_is_completed():
+    """본문 문장도 증감 사실의 cite를 한쪽만 달았으면 문장 끝에 채운다."""
+    result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
+                         llm=lambda m, s: _draft(body=f"SKT 감가상각비는 전년 같은 분기보다 29.3억원 줄었다 [{SKT}#r5c0]."))
+    assert result["summary"]["body"] == f"SKT 감가상각비는 전년 같은 분기보다 29.3억원 줄었다 [{SKT}#r5c0] [{SKT}#r5c1]."
+    assert result["meta"]["blankedSentences"] == 0
+
+
+def test_period_in_parentheses_after_the_number_is_read_with_that_number():
+    """"620.0억원(4Q24)에서 590.7억원(4Q25)으로"처럼 기간을 숫자 뒤 괄호에 적어도 그 숫자의 기간으로 읽는다. 기간을 바꿔 적으면 빠진다."""
+    both = [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]"]
+    result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(), llm=lambda m, s: _draft(claims=[
+        {"text": "SKT 감가상각비는 620.0억원(4Q24)에서 590.7억원(4Q25)으로 줄었다", "cites": both},
+        {"text": "SKT 감가상각비는 620.0억원(2024년 4분기)에서 590.7억원(2025년 4분기)으로 줄었다", "cites": both},
+        {"text": "SKT 감가상각비는 620.0억원(4Q25)에서 590.7억원(4Q24)으로 줄었다", "cites": both}]))  # 기간이 뒤바뀜 → 뺌
+    assert len(result["summary"]["claims"]) == 2 and result["meta"]["droppedItems"] == 1
+
+
+def test_all_claims_dropped_triggers_one_rewrite_with_reasons(caplog):
+    """초안의 주장이 모두 빠지면(예: 숫자를 줄여 씀) 이유를 알려 한 번만 다시 쓰게 한다. 차트도 다시 쓴 초안으로 붙는다."""
+    rounded = {"text": "SKT 영업이익은 4Q25 410억원으로 늘었다", "cites": [f"[{SKT}#r2c0]"]}  # 410.2를 410으로 줄여 씀
+    calls: list[list[dict[str, str]]] = []
+
+    def fake_llm(messages, schema):
+        calls.append(messages)
+        claim = rounded if len(calls) == 1 else OP_CLAIM
+        return {**_draft(claims=[claim]), "charts": [{"id": "perf_combo:SKT:q:consolidated", "claims": [0]}]}
+
+    sources = SummarySources(tables=lambda ctx, dv, card: list(PERF.get(card["tableId"], [])),
+                             doc_card=lambda ctx, doc, card: None, charts=lambda ctx, args: _spec(args))
+    with caplog.at_level("INFO", logger="summary"):
+        result = build_summary(_ctx(), _payload(selected=["c-perf"], cards=[PERF_CARD]), sources=sources, llm=fake_llm)
+
+    assert len(calls) == 2
+    assert calls[1][-2]["role"] == "assistant" and "410억원" in calls[1][-2]["content"]
+    assert "모두 빠졌습니다" in calls[1][-1]["content"] and "숫자가 인용한 근거와 다름" in calls[1][-1]["content"]
+    assert [c["text"] for c in result["summary"]["claims"]] == [OP_CLAIM["text"]]
+    assert len(result["summary"]["charts"]) == 1 and result["meta"]["droppedCharts"] == 0
+    assert "정리 주장을 뺐습니다(숫자가 인용한 근거와 다름): SKT 영업이익은 4Q25 410억원으로 늘었다" in caplog.text
+
+    # 다시 써도 모두 빠지면 더 부르지 않고, 본문이 있으면 본문만으로 끝낸다
+    calls.clear()
+    always = build_summary(_ctx(), _payload(selected=["c-perf"], cards=[PERF_CARD]), sources=sources,
+                           llm=lambda m, s: (calls.append(m), _draft(claims=[rounded]))[1])
+    assert len(calls) == 2 and always["summary"]["claims"] == [] and always["meta"]["droppedItems"] == 1
+
+
+def test_chart_is_linked_only_to_claims_about_its_company():
+    """차트는 그 회사를 근거로 인용한 주장에만 잇는다. 다른 회사 주장에만 이어진 차트는 버린다(research도 같은 확인을 한다)."""
+    kt_claim = {"text": "KT 4Q25 매출은 6,500.0억원이다", "cites": [f"[{KT}#r1c0]"]}
+    result, _ = _chart_run([{"id": "perf_combo:SKT:q:consolidated", "claims": [0, 1]},
+                            {"id": "growth_rev_op:SKT:q:consolidated", "claims": [0]}],
+                           claims=(kt_claim, OP_CLAIM), selected=("c-perf", "c-kt"))
+    [chart] = result["summary"]["charts"]
+    assert chart["args"]["kind"] == "perf_combo" and chart["claimIndexes"] == [1]
+    assert result["meta"]["droppedCharts"] == 1
+    assert all(c["args"]["company"] in result["summary"]["companies"] for c in result["summary"]["charts"])

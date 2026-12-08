@@ -18,6 +18,13 @@ log = logging.getLogger(__name__)
 PROMPT_DIR = Path(__file__).parent / "prompts"
 LLM_FAILED_MESSAGE = "정리를 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
 
+REWRITE_NOTE = (
+    "코드 확인에서 `claims`가 모두 빠졌습니다. 아래 이유를 보고 전체 JSON을 다시 쓰세요. "
+    "숫자는 `lines`·`facts`에 적힌 값과 단위(억원, 소수 첫째 자리)를 한 글자도 바꾸지 말고 옮기고, "
+    "그 숫자가 나온 cite를 빠짐없이 다세요. 증감·증감률·차이는 `facts`의 `cites`를 모두 답니다. "
+    "숫자를 그대로 쓰기 어려우면 숫자 없이 방향만 쓰세요."
+)
+
 _LLM_LINE_KEYS = ("cite", "cardId", "source", "company", "label", "period", "value", "unit", "edited", "text", "basis")
 
 
@@ -92,6 +99,7 @@ def write_summary(
     links: list[dict[str, Any]],
     instruction: str,
     chart_options: list[dict[str, Any]] | None = None,
+    rewrite_of: tuple[SummaryDraft, list[str]] | None = None,
 ) -> tuple[SummaryDraft, str]:
     """LLM을 호출해 (SummaryDraft, 지침 해시)를 돌려준다. 스키마 검증 실패 시 사유를 알려 1회 재시도한다."""
     system_text, digest = load_system_prompt()
@@ -108,9 +116,16 @@ def write_summary(
         {"role": "system", "content": system_text},
         {"role": "user", "content": user_content},
     ]
+    if rewrite_of is not None:
+        # 확인에서 주장이 모두 빠진 초안을 한 번 다시 쓰게 한다. 형식 오류 재시도는 하지 않는다(호출 수 상한)
+        previous, notes = rewrite_of
+        messages += [
+            {"role": "assistant", "content": previous.model_dump_json()},
+            {"role": "user", "content": REWRITE_NOTE + "\n" + "\n".join(f"- {n}" for n in notes[:10])},
+        ]
     schema = SummaryDraft.model_json_schema()
 
-    for attempt in range(2):
+    for attempt in range(1 if rewrite_of is not None else 2):
         try:
             raw = llm(messages, schema)
         except Exception as e:
@@ -126,7 +141,7 @@ def write_summary(
                 ensure_ascii=False,
                 default=str,
             )
-            if attempt == 1:
+            if attempt == 1 or rewrite_of is not None:
                 break
             messages = [
                 *messages,
