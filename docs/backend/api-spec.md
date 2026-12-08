@@ -495,6 +495,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
 | `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
 | `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
+| `GET /api/v1/documents/search` | 공용 문서(IR·공시 원문) 내용 검색(#539) | 6.1 |
 | `POST /api/v1/dashboard/charts` | 회사 재무 차트(ChartSpec v1) | 6.1, [filing.md](filing.md) |
 | `GET /api/v1/documents` | 공시·IR 목록과 검색 | 7.3 |
 | `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
@@ -533,6 +534,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}`(표준 표) 또는 `{접수번호 14자리}:U{6자리}`(회사가 만든 주석 표, #412) | 화면 명세 4.2의 표 객체 |
 | `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
+| `GET /api/v1/documents/search` (#539) | `q`: 1~200자 질문 문장(필수), `limit`: 1~50(기본 8), `corpCode`: 회사(선택) | `{ asOfDate, hits: [{ documentId, documentVersionId, documentKey, company, docType, period, publishedDate, unitId, page, section, tableIds, text, score }], missingDocuments }` |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
 | `GET /api/v1/financials/metrics` (#540) | `companies`, `metrics`: **필수** 쉼표 목록(규칙은 대시보드와 같음), `from`, `to`: 선택 | `{ values, missing, dataset }`(대시보드와 같음, `dataset.dataVersionId` 포함) |
 | `GET /api/v1/financials/metrics/keys` (#540) | 없음 | `[{ id, name, kind, quarterly, separateFor }]` |
@@ -547,6 +549,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 - **공개 수치 조회 (#540)**: 사용자 토큰으로 회사·계정·기간을 골라 부르는 클라이언트(터미널 도구 등)용이다. 대시보드 조회(`DashboardService`)를 그대로 써서 활성 판을 서버가 정하고 retrieval 응답을 그대로 전달한다. 대시보드와 달리 `companies`·`metrics`를 생략할 수 없다(빠지면 `400 C001`). 기준 시점은 두지 않고 판 전체를 쓴다(화면용 공용 조회와 같음).
 - **계정 키 목록 (#540)**: 키 사전은 retrieval(`stores/duckdb/metrics.py`의 `METRICS`)에만 있어 그대로 전달한다. `kind`는 `flow`(기간 값)·`stock`(잔액)·`member`(차원 값)·`none`(XBRL에 없어 값이 오지 않음), `quarterly`는 분기 값도 오는지, `separateFor`는 별도 기준 값도 오는 회사다. 판과 상관없다. retrieval에 이 경로가 생기기 전이나 모양이 틀리면 `503 F002`, 내부 인증 실패는 다른 조회와 같이 `500 C999`다.
+
+- **문서 내용 검색 (#539)**: 활성 판의 공용 문서(공시·IR) 중 오늘까지 발행된 것에서만 찾는다. 사용자가 올린 문서는 넣지 않는다. 허용 문서가 없으면 빈 결과이고 전체 문서로 되돌리지 않는다. 활성 판이 없거나 그 판에 문서 임베딩(`embed`)이 없으면 `503 F002`. 조각의 `documentId`·`unitId`로 `GET /documents/{id}/units/{unitId}`, `tableIds`로 `GET /filings/document-tables/{tableId}`를 열 수 있다. `missingDocuments`는 허용됐지만 검색 저장소에 조각이 없는 문서 수다. 조각의 `text`는 검색 당시 내용 버전의 본문이다. 원문 조회(`/documents/{id}/units/{unitId}`)는 문서 번호로 지금 최신 버전을 읽으므로, 검색 뒤 같은 문서의 새 버전이 등록되면 검색 당시와 다른 본문이 열릴 수 있다(버전을 지정하는 원문 조회는 아직 없음, 알려진 한계). retrieval에 검색 경로가 생기기 전에는 `503 F002`다.
 
 요청·오류 매핑, 실행 설정과 후속 작업은 [공시·재무 조회](filing.md)를 따른다.
 공시·IR 원문과 원문 주석 표 조회(#436)의 형식도 같은 문서에 있다.
