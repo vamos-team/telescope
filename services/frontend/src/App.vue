@@ -99,7 +99,7 @@ function foldResizeShift(id: string) {
   const sh = resizeShift.get(id), c = cv.cards.find((k) => k.id === id);
   if (!sh || !c) return;
   resizeShift.delete(id);
-  cv.nudge(id, c.x + sh.x, c.y + sh.y);
+  cv.nudge(id, c.x + sh.x, c.y + sh.y, false);  // 되돌리기용 끌기 전 좌표는 끌기(onDrag)에서 기억
 }
 type ResizeCursor = "ew-resize" | "ns-resize" | "nwse-resize" | "nesw-resize";
 const cardResizeCursor = ref<ResizeCursor>();

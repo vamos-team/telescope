@@ -72,6 +72,12 @@ function dropUndo(events: CanvasEvent[]): boolean {
   undoStack = undoStack.filter((x) => !hit.has(x)); redoStack = redoStack.filter((x) => !hit.has(x));
   return hit.size > 0;
 }
+/** 글 되돌리기 대상의 지금 글. 대상이 없으면 undefined */
+function undoText(s: { cards: Card[]; links: Link[] }, op: Extract<UndoOp, { t: "text" }>): string | undefined {
+  if (op.type === "set_link_memo") { const l = s.links.find((x) => x.id === op.id); return l && (l.memo ?? ""); }
+  const c = s.cards.find((x) => x.id === op.id);
+  return op.type === "edit_memo" ? (c?.kind === "memo" ? c.text : undefined) : c && (c.memo ?? "");
+}
 function clearUndo() { undoStack = []; redoStack = []; openEntry = null; undoSent.clear(); dragFrom.clear(); }
 /** 캔버스 되돌리기 단축키: Ctrl/Cmd+Z = 되돌리기, Ctrl/Cmd+Shift+Z = 다시 실행. 입력 중이면 브라우저 기본 동작에 맡긴다 */
 export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">, typing: boolean): "undo" | "redo" | null {
@@ -576,16 +582,17 @@ export const useCanvas = defineStore("canvas", {
         else if (card) card.memo = text ?? undefined;
         else if (link) link.memo = text ?? undefined;
         this.error = "다른 사람이 먼저 고쳤습니다. 최신 글로 바꿨으니 확인한 뒤 다시 고쳐 주세요.";
+        for (const e of result.batch.merged) undoSent.delete(e);  // 합쳐져 보내지 않은 이벤트
         if (dropUndo([...undoSent.keys()].filter((e) => { const t = textTarget(e); return t?.id === targetId && t.field === field; }))) this.error = UNDO_FAILED;
       } else if (result.status === "rejected") {
         this.error = result.error.code === "K002" ? "보기 권한만 있습니다."
           : result.error.code === "K004" ? "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
-        if (dropUndo(result.batch.local)) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
+        if (dropUndo([...result.batch.local, ...result.batch.merged])) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
       } else if (result.status === "retry") {
         this.error = "서버에 연결하지 못했습니다. 연결되면 다시 보냅니다.";
       } else if (result.status === "ok") {
-        for (const e of result.batch.local) undoSent.delete(e);
+        for (const e of [...result.batch.local, ...result.batch.merged]) undoSent.delete(e);
         this.syncCurrentPreview();
       }
       return (result.status === "ok" || result.status === "idle") && !outbox?.pending;
@@ -1185,10 +1192,11 @@ export const useCanvas = defineStore("canvas", {
       this.emit({ type: "move_card", card_id: id, x, y }, from); // 컨텍스트에는 영향 없음 (서버에서 무시)
     },
     /** 드래그 중 위치만 따라감(전송 없음). 선이 붙는 쪽(App sides)이 놓기 전에도 바뀌게. 놓을 때 move로 한 번 보냄 */
-    nudge(id: string, x: number, y: number) {
+    /** @param track 끌기 전 좌표를 되돌리기용으로 기억할지. 크기 조절로 화면에서만 옮긴 위치를 합칠 때는 false */
+    nudge(id: string, x: number, y: number, track = true) {
       if (!this.canEdit) return;
       const c = this.cards.find((k) => k.id === id); if (!c) return;
-      if (!dragFrom.has(id)) dragFrom.set(id, { x: c.x, y: c.y });
+      if (track && !dragFrom.has(id)) dragFrom.set(id, { x: c.x, y: c.y });
       c.x = x; c.y = y;
     },
     addDocCard(docId: string, pos = { x: 0, y: 0 }) {
@@ -1303,14 +1311,35 @@ export const useCanvas = defineStore("canvas", {
       if (!stack.length || !this.canEdit) return;
       const entry = stack.pop()!;
       openEntry = null;
+      // 묶음의 모든 조작을 먼저 확인하고, 하나라도 맞지 않으면 아무것도 바꾸지 않는다(AI 카드 구성 일부만 지워지지 않게)
+      const ids = new Set(entry.flatMap((op) => op.t === "add" || op.t === "link" ? [op.id] : []));
+      let ok = entry.every((op) => this.undoReady(op, back, ids));
       recordPaused = true; replayEntry = entry;
-      // ponytail: 묶음 중간에 실패하면 앞 조작은 이미 되돌린 채 남는다. 잦으면 전부 먼저 확인한 뒤 적용
-      let ok = true;
       try {
-        for (const op of back ? [...entry].reverse() : entry) if (!this.replayOp(op, back)) { ok = false; break; }
+        if (ok) for (const op of back ? [...entry].reverse() : entry) if (!this.replayOp(op, back)) { ok = false; break; }
       } finally { recordPaused = false; replayEntry = null; }
       if (ok) (back ? redoStack : undoStack).push(entry);
       else this.error = UNDO_FAILED;
+    },
+    /** 되돌리기 · 다시 실행 전 확인: 지금 상태가 내가 바꾼 그대로인지. ids는 같은 묶음에서 함께 지우거나 만드는 카드 · 선 */
+    undoReady(op: UndoOp, back: boolean, ids: Set<string>): boolean {
+      const card = (id: string) => this.cards.find((c) => c.id === id), link = (id: string) => this.links.find((l) => l.id === id);
+      const othersMemo = (x?: { memo?: string; memoById?: number; memoBy?: string }) => !!x?.memo && !this.ownsMemo(x.memoById, x.memoBy);
+      if (op.t === "move") {
+        const c = card(op.id), now = back ? op.to : op.from;
+        return !!c && c.x === now.x && c.y === now.y;
+      }
+      if (op.t === "text") return undoText(this, op) === (back ? op.to : op.from);
+      if (op.t === "add") {
+        if (!back) return !!op.snap && !card(op.id);
+        const c = card(op.id);
+        // 기록에 없는 선이 닿았거나 다른 비교 카드가 원본으로 쓰면 지우지 않는다(다른 사람의 작업까지 사라지므로)
+        return !!c && !othersMemo(c) && this.links.every((l) => (l.source !== op.id && l.target !== op.id) || ids.has(l.id))
+          && this.cards.every((x) => (x.kind !== "compare" && x.kind !== "chart") || !x.sources.includes(op.id) || ids.has(x.id));
+      }
+      if (back) { const l = link(op.id); return !!l && !othersMemo(l); }
+      const l = op.snap, has = (id: string) => !!card(id) || ids.has(id);
+      return !!l && !link(op.id) && has(l.source) && has(l.target);
     },
     replayOp(op: UndoOp, back: boolean): boolean {
       const card = (id: string) => this.cards.find((c) => c.id === id), link = (id: string) => this.links.find((l) => l.id === id);
@@ -1322,8 +1351,7 @@ export const useCanvas = defineStore("canvas", {
         return true;
       }
       if (op.t === "text") {
-        const text = () => op.type === "edit_memo" ? (card(op.id) as MemoCard | undefined)?.text
-          : op.type === "set_card_memo" ? card(op.id) && (card(op.id)!.memo ?? "") : link(op.id) && (link(op.id)!.memo ?? "");
+        const text = () => undoText(this, op);
         const [now, go] = back ? [op.to, op.from] : [op.from, op.to];
         if (text() !== now) return false;
         if (op.type === "edit_memo") this.editMemo(op.id, go);

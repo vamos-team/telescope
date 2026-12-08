@@ -7,7 +7,8 @@ import type { CanvasEvent } from "../api";
 import { textTarget, toServerEvent, type EventsResponse, type ServerEvent, type TextConflict, type TextVersions } from "./protocol";
 
 /** 서버로 보낼 묶음. 다시 보낼 때도 그대로 쓴다. */
-export interface Batch { requestId: string; events: ServerEvent[]; local: CanvasEvent[] }
+/** merged: 같은 카드 이동 · 같은 글 수정이 합쳐져 보내지 않은 앞 이벤트(되돌리기 기록 정리용) */
+export interface Batch { requestId: string; events: ServerEvent[]; local: CanvasEvent[]; merged: CanvasEvent[] }
 
 /** 서버 호출 결과를 나누는 오류. status 0은 네트워크 오류. */
 export class SyncError extends Error {
@@ -20,7 +21,7 @@ export type FlushResult =
   | { status: "idle" }
   | { status: "ok"; response: EventsResponse; batch: Batch }
   | { status: "retry"; error: unknown }               // 네트워크·5xx: 같은 묶음을 다음에 다시 보냄
-  | { status: "conflict"; conflict: TextConflict }     // 409 K003: 충돌한 글만 빼고 나머지는 새 묶음으로
+  | { status: "conflict"; conflict: TextConflict; batch: Batch }  // 409 K003: 충돌한 글만 빼고 나머지는 새 묶음으로
   | { status: "rejected"; error: SyncError; batch: Batch };  // 권한·형식 오류: 묶음을 버림
 
 export class Outbox {
@@ -85,7 +86,7 @@ export class Outbox {
           const t = textTarget(e);
           return !(t && t.id === conflict.targetId && t.field === conflict.field);
         }));
-        return { status: "conflict", conflict };
+        return { status: "conflict", conflict, batch };
       }
       if (err instanceof SyncError && err.status >= 400 && err.status < 500) {
         this.inflight = null;
@@ -118,7 +119,7 @@ export class Outbox {
       const withBase = t ? { ...e, base_version: this.versions.get(t.id)?.[t.field] ?? 0 } : e;
       return toServerEvent(withBase, this.positionOf(String(e.card_id ?? "")));
     });
-    return { requestId: this.newRequestId(), events: serverEvents, local };
+    return { requestId: this.newRequestId(), events: serverEvents, local, merged: events.filter((e) => !local.includes(e)) };
   }
 }
 

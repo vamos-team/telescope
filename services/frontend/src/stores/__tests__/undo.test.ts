@@ -82,6 +82,42 @@ it("그사이 다른 사람이 바꿨으면 되돌리지 않고 안내한 뒤 �
   expect(cv.error).toBe("");
 });
 
+it("올린 카드에 기록에 없는 선이 닿았거나 다른 비교 카드가 원본으로 쓰면 지우지 않는다", async () => {
+  const cv = setup();
+  const id = cv.addDash("opi"); await tick();
+  cv.links.push({ id: "other", source: "a", target: id });  // 다른 사람이 이음
+  cv.queue = [];
+  cv.undo();
+  expect(cv.queue).toEqual([]);
+  expect(cv.error).toContain("되돌릴 수 없습니다");
+
+  const id2 = cv.addDash("rev"); await tick();
+  cv.cards.push({ id: "cmp", kind: "compare", sources: [id2, "a"], x: 0, y: 0, version: 0 });  // 다른 사람의 비교 카드
+  cv.queue = [];
+  cv.undo();
+  expect(cv.cards.some((c) => c.id === id2)).toBe(true);
+  expect(cv.queue).toEqual([]);
+});
+
+it("묶음 중 하나라도 맞지 않으면 아무것도 되돌리지 않는다", async () => {
+  const cv = setup();
+  cv.addDash("opi"); cv.move("a", 100, 100); await tick();  // 한 묶음
+  cv.cards[0].x = 300;  // 다른 사람이 a를 옮김
+  cv.queue = [];
+  cv.undo();
+  expect(cv.queue).toEqual([]);
+  expect(cv.cards).toHaveLength(2);
+});
+
+it("크기 조절 위치를 합친 nudge(track=false)는 끌기 전 좌표로 남지 않는다", async () => {
+  const cv = setup();
+  cv.nudge("a", 30, 30, false);
+  cv.move("a", 100, 100); await tick();
+  cv.queue = [];
+  cv.undo();
+  expect(cv.queue.at(-1)).toMatchObject({ type: "move_card", x: 30, y: 30 });
+});
+
 it("단축키: 입력 중에는 캔버스 되돌리기가 끼어들지 않는다", () => {
   const k = (o: Partial<KeyboardEvent>) => ({ key: "z", code: "KeyZ", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
   expect(undoShortcut(k({ metaKey: true }), false)).toBe("undo");
