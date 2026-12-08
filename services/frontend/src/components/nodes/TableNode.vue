@@ -110,7 +110,7 @@ function edit(r: number, c: number, e: Event) {
         </tr>
       </tbody></table>
     </div>
-    <footer>단위 {{ unitLabel }} · {{ rows.length }}행<b v-if="status.missingCells" class="miss"> · 값 {{ status.missingCells }}개 없음</b><b v-if="status.lostRows" class="miss"> · 행 {{ status.lostRows }}개를 찾지 못했습니다</b><b v-if="status.lostEdits" class="miss"> · 수정한 값 {{ status.lostEdits }}개를 옮기지 못했습니다</b>
+    <footer>단위 {{ unitLabel }} · {{ rows.length }}행<b v-if="status.lostRows" class="miss"> · 행 {{ status.lostRows }}개를 찾지 못했습니다</b><b v-if="status.lostEdits" class="miss"> · 수정한 값 {{ status.lostEdits }}개를 옮기지 못했습니다</b>
       <span class="compare-column nodrag">
         <span>비교 열</span>
         <PeriodPicker :model-value="String(card.vcol)" :label="t.cols[card.vcol] ?? '선택'"

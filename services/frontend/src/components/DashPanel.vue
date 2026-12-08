@@ -3,7 +3,7 @@ import { displayQuarter } from "../local/period";
 // 대시보드 패널 본문 하나 (자료 검색 화면과 캔버스 대시보드 카드가 함께 씀). 패널 정의는 local/dashboard.ts
 import { computed, watchEffect } from "vue";
 import { finVersion } from "../local/dart";
-import { ensurePanelSpec, retryPanelSpec, panelOf, parseV2PanelId, com, missingOf, noTableCountOf, type Chart, type Series } from "../local/dashboard";
+import { ensurePanelSpec, retryPanelSpec, panelOf, parseV2PanelId, com, type Chart, type Series } from "../local/dashboard";
 import SvgChart from "./dash/SvgChart.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
 
@@ -11,8 +11,6 @@ const props = defineProps<{ panel: string; compact?: boolean }>();
 watchEffect(() => ensurePanelSpec(props.panel));  // 서버 모드 9종 패널은 ChartSpec을 받아 그린다
 const p = computed(() => { void finVersion.value; return panelOf(props.panel); });
 const c = computed(() => { void finVersion.value; return p.value?.chart(); });
-const miss = computed(() => { void finVersion.value; return p.value ? missingOf(p.value) : 0; });
-const noTable = computed(() => { void finVersion.value; return p.value ? noTableCountOf(p.value.id) : 0; });
 const legend = computed(() => { const x = c.value; if (!x) return [];
   if (x.type === "bars" || x.type === "lines" || x.type === "stack") return x.series.length > 1 ? x.series.map((s: Series) => [s.name, s.c]) : [];
   if (x.type === "combo") return [...x.bars.map((s: Series) => [s.name, s.c]), ...x.lines.map((s: Series) => [s.name, s.c])];
@@ -95,8 +93,6 @@ const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFm
     <p v-else class="cap empty-chart">선택한 조건의 공시 데이터가 없습니다.</p>
 
     <div v-if="p.cap" class="cap">{{ p.cap() }}</div>
-    <div v-if="miss" class="cap miss">값 {{ miss }}개 없음 · 적재 자료에 없거나 계정 대응이 없는 칸은 비워 둠</div>
-    <div v-if="noTable" class="cap miss">근거 표 없는 값 {{ noTable }}개 · 2021~2022년 등 표 묶음이 없는 공시는 표로 올릴 수 없음</div>
     <div v-if="p.insight" class="aip"><div class="ai-lab">AI 해석 · 근거 뉴스</div><p>AI 해석과 근거 뉴스는 아직 가져오지 못했습니다.</p></div>
   </div>
 </template>

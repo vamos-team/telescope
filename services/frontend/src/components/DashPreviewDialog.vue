@@ -120,7 +120,6 @@ const subtitle = computed(() => {
 // 분석의 기준 시점이 없을 때 페이지 분기(cv.pageQuarter)로 대신 표시하지 않는다
 const asOfLabel = computed(() => spec.value?.asOfDate ?? props.target.asOfDate ?? null);
 const dataVersionId = computed(() => spec.value?.dataset?.dataVersionId ?? null);
-const missingCount = computed(() => spec.value?.missingCount ?? 0);
 
 const highlight = computed(() => ({
   series: props.target.series,
@@ -459,7 +458,6 @@ onUnmounted(() => {
           <SvgChart v-else-if="hasChartData(chart)" :chart="chart" :highlight="highlight" />
           <p v-else class="cap empty-chart">분석 당시 기준 시점에 표시할 공시 데이터가 없습니다.</p>
 
-          <div v-if="missingCount" class="cap miss">값 {{ missingCount }}개 없음 · 적재 자료에 없거나 계정 대응이 없는 칸은 비워 둠</div>
         </div>
       </div>
 

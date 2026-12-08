@@ -5,7 +5,7 @@ import { api, isTableMissingError, toSourceTable, type SourceTable } from "../..
 import { SyncError } from "../../sync/outbox";
 import { cacheTable, clearTableCache } from "../server";
 import { CONS, finVersion, load as loadDart, type DashboardData } from "../dart";
-import { matchDashEvidencePair, noTableCountOf, panelEvidenceSources, panelOf } from "../dashboard";
+import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../dashboard";
 import { useCanvas } from "../../stores/canvas";
 import FIN from "../financials.json";
 
@@ -224,7 +224,6 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
     const src = panelEvidenceSources("capex");
     expect(src.tables).toHaveLength(6);
     expect(src.noTableCount).toBe(2);
-    expect(noTableCountOf("capex")).toBe(2);
   });
 
   it("4분기 계산값(derived)의 두 원본 표를 펼치고 기존 표 카드는 재사용한다", async () => {
