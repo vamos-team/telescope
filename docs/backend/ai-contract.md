@@ -96,7 +96,7 @@ backend                                   ai
 | 자료 준비 시작 | `POST /internal/v1/jobs/document-preparation` | `202` + `{ "jobId": "..." }` | `PythonAiClient.startDocumentPreparation` |
 | 분석 시작 | `POST /internal/v1/jobs/analysis` | `202` + `{ "jobId": "..." }` | `PythonAiClient.startAnalysis` |
 | 예측 시작 | `POST /internal/v1/jobs/prediction` | `202` + `{ "jobId": "..." }` | `PythonAiClient.startPrediction` |
-| 상태 조회 | `GET /internal/v1/jobs/{jobId}` | `200` + `{ "jobId", "status", "result", "errorMessage" }` | `PythonAiClient.getJobStatus`. 폴링마다 반복 호출됨 |
+| 상태 조회 | `GET /internal/v1/jobs/{jobId}` | `200` + `{ "jobId", "status", "result", "errorMessage", "startedAt", "finishedAt" }` | `PythonAiClient.getJobStatus`. 폴링마다 반복 호출됨. `startedAt`·`finishedAt`은 job-shell이 실제로 실행을 시작·종료한 시각(UTC, ISO 8601 `Z` 표기), 그 전이면 `null`. backend는 조회 시각이 아니라 이 값을 작업 시각으로 남긴다(#580, `job.md` D11) |
 
 - 작업 종류별로 경로를 나눈 이유: 각 작업의 요청 바디(`AnalysisRequest`, `PredictionRequest`,
   `DocumentPreparationRequest`)가 서로 다르다. 하나의 경로(`POST /jobs`)에 `jobType`을 바디로

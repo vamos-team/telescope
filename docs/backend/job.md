@@ -56,7 +56,7 @@ QUEUED ──▶ RUNNING ──▶ SUCCEEDED
 | `fail(message, now)` | `QUEUED/RUNNING → FAILED`, `errorMessage`와 `finishedAt` 기록 |
 | `assignExternalJobId(id)` | ai 서비스가 발급한 작업 ID 저장 |
 | `isTerminal()` | 종료 상태인지 확인 |
-| `syncFrom(status, message, now)` | ai가 알려 준 상태를 반영 |
+| `syncFrom(status, message, now[, aiStartedAt, aiFinishedAt])` | ai가 알려 준 상태를 반영. ai가 실제로 시작·종료한 시각을 받으면 그 시각을 남긴다(#580, D11) |
 | `recordResultSaveFailure(max, message, now)` | 결과 저장 실패를 한 번 센다. 한도에 닿으면 `FAILED`. 이미 끝났으면 무시 |
 | `transitionTo(next)` (private) | 전이를 검사하고 상태를 바꾼다. `start/succeed/fail`이 모두 거친다 |
 
@@ -70,6 +70,8 @@ QUEUED ──▶ RUNNING ──▶ SUCCEEDED
 | `RUNNING` | `start` |
 | `SUCCEEDED` (현재 `QUEUED`) | `start` 후 `succeed` (`startedAt`도 기록) |
 | `FAILED` | `fail` |
+
+**시각(#580, D11)**: `startedAt`은 접수할 때(`markStarted`) 접수 시각으로 넣고, ai가 실제로 시작한 시각(`aiStartedAt`)을 알려 주면 그 값으로 고친다(종료 전까지, 같은 상태 반복 때도). `finishedAt`은 ai가 끝낸 시각(`aiFinishedAt`)이고, 없으면(예전 ai, ai가 작업을 모를 때, 결과 저장 한도 초과처럼 backend가 끝낸 경우) 반영하는 지금이다. 종료가 시작보다 앞서면(서버 간 시계 차이) 시작 시각으로 맞춘다.
 
 ### 3.3 JobService
 
@@ -351,6 +353,23 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | (b) `404`로 숨긴다 | 존재 여부까지 감춘다. 하지만 같은 서비스의 분석 조회(`GET /api/v1/analyses/{id}`)가 `403 K001`이라 응답 규칙이 둘로 갈린다 |
 
 - 없는 작업은 지금처럼 `404 C002`다.
+
+### 4.4 결정 기록: 작업 시각을 ai가 실제로 처리한 시각으로 (#580)
+
+#### D11. 시작·종료 시각은 ai가 알려 준 실제 시각을 쓰고, 없을 때만 반영 시각을 쓴다
+
+- **문제**: research는 상태를 조회할 때 갱신하므로(D1~), `finishedAt`이 **처음 조회한 시각**이었다. 카드 구성 점검(#526, 2026-12-08)에서 agent는 10:06:42에 끝났는데 research에는 10:07:27로 남았다. job-shell 상태 응답에 시각이 없어서였다. 걸린 시간 지표와 작업 목록의 시각이 실제와 달랐다.
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 시각을 얻는 곳 | (a) job-shell 상태 응답에 `startedAt`·`finishedAt` 추가 (b) research가 폴링 간격으로 추정 | **(a)** — job-shell은 이미 실행 시작·종료 시각을 저장하고 있어(`jobs` 표) 응답에 싣기만 하면 된다. ingest-worker도 같은 셸이라 재무 데이터 적재 실행 시각도 함께 맞는다 | (b): 오차가 폴링 간격(2~5초)만큼 남고, 아무도 조회하지 않으면 여전히 틀린다 |
+| 시간대 | (a) UTC + 시간대 표기(ISO 8601 `Z`) (b) 시간대 없는 지역 시각 | **(a)** — 서버마다 `TZ`가 달라도 같은 순간으로 읽힌다. research는 받은 값을 자기 시계(`Clock`)의 시간대로 바꿔 지금처럼 시간대 없는 `LocalDateTime`으로 남긴다(작업 시각 기준이 하나) | (b): 두 서버의 `TZ`가 다르면 시간이 밀린다 |
+| `startedAt`의 뜻 | (a) 접수 시각 유지 (b) ai가 실제로 시작한 시각으로 고침 | **(b)** — `startedAt - createdAt`이 ai 대기열에서 기다린 시간이 된다. 카드 구성이 분석 뒤에 줄 서는 문제(#579)를 재려면 이 구분이 필요하다. 접수하자마자 `RUNNING`으로 두는 지금의 상태 규칙은 그대로다 | (a): 대기와 실행이 한 숫자에 섞인다 |
+| 예전 ai(시각 없음) | 반영 시각(`now`)으로 대체 | 배포 순서와 상관없이 깨지지 않는다. research가 먼저 바뀌면 지금과 같고, job-shell이 먼저 바뀌면 research는 모르는 필드를 무시한다 | — |
+| 시계 차이 | 종료가 시작보다 앞서면 시작 시각으로 맞춤 | 시작은 접수 시각(research 시계), 종료는 ai 시계일 수 있다. 음수 소요 시간을 만들지 않는다 | — |
+
+- **바뀌지 않는 것**: 상태 전이 규칙, 조회할 때 갱신하는 방식(아무도 조회하지 않으면 여전히 갱신되지 않음, 5장), 종료된 작업은 다시 바꾸지 않음.
+- **확인**: job-shell `test_jobs.py`(실행 중에는 시작 시각만, 끝나면 UTC 종료 시각, 늦게 조회해도 같은 값, 대기 중에는 둘 다 없음), research `PythonAiClientHttpTest`(`Z` 표기 마이크로초 시각을 읽음, 시각 없는 예전 응답도 읽음, 모르는 필드가 더 와도 읽음: job-shell이 먼저 배포돼도 깨지지 않음), `JobServiceTest`(접수 시각을 실제 시작 시각으로 고침, 성공·실패 모두 ai 시각을 남김), `JobTest`(시각 없으면 반영 시각, 시계 차이 보정, `QUEUED`에서 바로 성공, 끝난 작업은 그대로).
 
 ## 5. 미정
 
