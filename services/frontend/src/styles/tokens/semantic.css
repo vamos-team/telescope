@@ -1,0 +1,304 @@
+/* ==========================================================================
+ * 2. Semantic Tokens
+ * Theme-aware purpose tokens (Light default, Dark via prefers-color-scheme
+ * or [data-theme="dark"]). Preserves legacy aliases (--bg, --s1..--s4, --r-*,
+ * --c-*, etc.) so existing TS/Vue code and Vitest contracts remain intact.
+ * ========================================================================== */
+
+:root {
+  /* --- Typography & Layout --- */
+  --font-sans: var(--p-font-sans);
+  --font-mono: var(--p-font-mono);
+  --font: var(--font-sans);
+
+  --text-2xs: var(--p-text-2xs);
+  --text-xs: var(--p-text-xs);
+  --text-sm: var(--p-text-sm);
+  --text-base: var(--p-text-base);
+  --text-md: var(--p-text-md);
+  --text-lg: var(--p-text-lg);
+  --text-xl: var(--p-text-xl);
+  --text-2xl: var(--p-text-2xl);
+  --text-display: var(--p-text-display);
+
+  --weight-regular: var(--p-weight-regular);
+  --weight-medium: var(--p-weight-medium);
+  --weight-semibold: var(--p-weight-semibold);
+  --weight-bold: var(--p-weight-bold);
+
+  --leading-tight: var(--p-leading-tight);
+  --leading-snug: var(--p-leading-snug);
+  --leading-normal: var(--p-leading-normal);
+  --leading-relaxed: var(--p-leading-relaxed);
+
+  /* --- Spacing --- */
+  --space-1: var(--p-space-1);
+  --space-1-5: var(--p-space-1-5);
+  --space-2: var(--p-space-2);
+  --space-2-5: var(--p-space-2-5);
+  --space-3: var(--p-space-3);
+  --space-4: var(--p-space-4);
+  --space-5: var(--p-space-5);
+  --space-6: var(--p-space-6);
+  --space-8: var(--p-space-8);
+
+  --layout-header-h: 60px;
+  --layout-sidebar-w: 264px;
+  --layout-dock-offset: 26px;
+
+  /* --- Radius --- */
+  --radius-xs: var(--p-radius-xs);
+  --radius-sm: var(--p-radius-sm);
+  --radius-md: var(--p-radius-md);
+  --radius-lg: var(--p-radius-lg);
+  --radius-xl: var(--p-radius-xl);
+  --radius-2xl: var(--p-radius-2xl);
+  --radius-full: var(--p-radius-full);
+  /* Legacy radius aliases */
+  --r-sm: var(--radius-md);
+  --r-md: var(--radius-lg);
+  --r-lg: var(--radius-xl);
+
+  /* --- Z-Index --- */
+  --z-base: var(--p-z-base);
+  --z-canvas-ui: var(--p-z-canvas-ui);
+  --z-drawer: var(--p-z-drawer);
+  --z-toast: var(--p-z-toast);
+  --z-popover: var(--p-z-popover);
+  --z-modal: var(--p-z-modal);
+  --z-dropdown: var(--p-z-dropdown);
+  --z-tooltip: var(--p-z-tooltip);
+
+  /* --- Motion --- */
+  --dur-fast: var(--p-dur-fast);
+  --dur-base: var(--p-dur-base);
+  --dur-slow: var(--p-dur-slow);
+  --ease-standard: var(--p-ease-standard);
+
+  /* --- Surface (Light) --- */
+  --surface-page: var(--p-white);
+  --surface-canvas: var(--p-gray-100);
+  --surface-elevated: var(--p-white);
+  --surface-subtle: var(--p-gray-50);
+  --surface-scrim: rgba(0, 0, 0, 0.5);
+
+  /* --- Interaction States (Light) --- */
+  --state-hover: rgba(2, 32, 71, 0.05);
+  --state-hover-soft: rgba(2, 32, 71, 0.026);
+  --state-chip: rgba(2, 32, 71, 0.065);
+  --state-tile: rgba(2, 32, 71, 0.038);
+
+  /* --- Border (Light) --- */
+  --border-default: var(--p-gray-200);
+  --border-strong: var(--p-gray-300);
+
+  /* --- Text (Light) --- */
+  --text-strong: var(--p-gray-900);
+  --text-primary: var(--p-gray-800);
+  --text-secondary: var(--p-gray-700);
+  --text-caption: var(--p-gray-600);
+  --text-placeholder: var(--p-gray-500);
+  --text-on-dark: var(--p-white);
+  --text-on-memo: var(--p-ink-dark);
+
+  /* --- Brand (Light) --- */
+  --brand-primary: var(--p-purple-800);
+  --brand-primary-hover: var(--p-purple-900);
+  --brand-primary-text: var(--p-purple-800);
+  --brand-primary-weak: rgba(54, 23, 206, 0.09);
+  --brand-on-primary: var(--p-white);
+  --brand-logo: var(--p-purple-500);
+
+  /* --- S00 Cosmic Hero Brand Surface (Theme-independent) --- */
+  --brand-hero-bg-top: var(--p-cosmic-900);
+  --brand-hero-bg-mid: var(--p-cosmic-800);
+  --brand-hero-bg-bot: var(--p-cosmic-950);
+  --brand-hero-glow-1: rgba(123, 104, 232, 0.45);
+  --brand-hero-glow-2: rgba(54, 23, 206, 0.42);
+  --brand-hero-glow-3: rgba(232, 104, 190, 0.16);
+  --brand-hero-text: var(--p-cosmic-text);
+  --brand-hero-logo: var(--p-purple-200);
+  --brand-hero-submit-from: var(--p-cosmic-750);
+  --brand-hero-submit-mid: var(--p-cosmic-700);
+  --brand-hero-submit-to: var(--p-cosmic-600);
+
+  /* --- Status (Light) --- */
+  --status-danger: var(--p-red-600);
+  --status-danger-weak: rgba(210, 32, 48, 0.1);
+  --status-danger-line: rgba(210, 32, 48, 0.28);
+
+  --status-warning: var(--p-amber-700);
+  --status-warning-weak: rgba(180, 83, 9, 0.08);
+  --status-warning-line: rgba(180, 83, 9, 0.28);
+
+  --status-highlight: var(--p-amber-650);
+  --status-highlight-weak: rgba(255, 195, 66, 0.3);
+
+  --status-success: var(--p-green-700);
+  --status-success-weak: rgba(3, 178, 108, 0.12);
+
+  --status-info-line: rgba(54, 23, 206, 0.24);
+
+  /* --- Company & Chart Series (Light) --- */
+  --chart-1: var(--p-purple-650);
+  --chart-2: var(--p-orange-550);
+  --chart-3: var(--p-green-550);
+  --chart-4: var(--p-amber-450);
+  --company-lgu: var(--p-magenta-600);
+
+  /* --- Canvas Card 6-kind Accent Colors (Light) --- */
+  --card-accent-dart: var(--p-gray-500);
+  --card-accent-ir: var(--p-green-600);
+  --card-accent-news: var(--p-orange-600);
+  --card-accent-internal: var(--p-gray-900);
+  --card-accent-viz: var(--p-blue-500);
+  --card-accent-memo: var(--p-amber-500);
+  /* Solid memo button stays high-contrast with white icon in both themes */
+  --card-accent-memo-solid: var(--p-amber-600);  /* 흰 아이콘 대비 3.37:1 */
+  --card-accent-memo-solid-hover: var(--p-amber-650);
+
+  /* --- Icons & Edges (Light) --- */
+  --icon-default: var(--p-gray-400);
+  --icon-active: var(--p-gray-600);
+  --edge-default: var(--p-slate-500);
+  --edge-selected: var(--p-purple-550);
+
+  /* --- Elevation (Light) --- */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.09);
+  --shadow-sm: 0 2px 10px rgba(0, 27, 55, 0.08);
+  --shadow-md: 0 8px 24px rgba(0, 27, 55, 0.14);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.18);
+
+  /* --- Skeleton (Light) --- */
+  --skel-bg: var(--p-gray-150);
+  --skel-shine: rgba(255, 255, 255, 0.72);
+
+  /* --- Legacy Semantic Aliases (Backward Compatibility) --- */
+  --bg: var(--surface-page);
+  --bg-grey: var(--surface-canvas);
+  --surface: var(--surface-elevated);
+  --side: var(--surface-subtle);
+  --dim: var(--surface-scrim);
+  --hover: var(--state-hover);
+  --hover-soft: var(--state-hover-soft);
+  --chip-bg: var(--state-chip);
+  --tile-bg: var(--state-tile);
+  --line: var(--border-default);
+  --line-2: var(--border-strong);
+  --t-strong: var(--text-strong);
+  --t: var(--text-primary);
+  --t-sub: var(--text-secondary);
+  --t-cap: var(--text-caption);
+  --t-ph: var(--text-placeholder);
+  --primary: var(--brand-primary);
+  --primary-press: var(--brand-primary-hover);
+  --primary-text: var(--brand-primary-text);
+  --primary-weak: var(--brand-primary-weak);
+  --on-primary: var(--brand-on-primary);
+  --logo: var(--brand-logo);
+  --red: var(--status-danger);
+  --red-weak: var(--status-danger-weak);
+  --red-line: var(--status-danger-line);
+  --warn: var(--status-warning);
+  --warn-weak: var(--status-warning-weak);
+  --warn-line: var(--status-warning-line);
+  --info-line: var(--status-info-line);
+  --yel: var(--status-highlight);
+  --yel-weak: var(--status-highlight-weak);
+  --green: var(--status-success);
+  --green-weak: var(--status-success-weak);
+  --s1: var(--chart-1);
+  --s2: var(--chart-2);
+  --s3: var(--chart-3);
+  --s4: var(--chart-4);
+  --co-lgu: var(--company-lgu);
+  --c-dart: var(--card-accent-dart);
+  --c-ir: var(--card-accent-ir);
+  --c-news: var(--card-accent-news);
+  --c-int: var(--card-accent-internal);
+  --c-viz: var(--card-accent-viz);
+  --c-memo: var(--card-accent-memo);
+  --flag-bad: var(--status-danger);
+  --flag-warn: var(--status-warning);
+  --icon: var(--icon-default);
+  --icon-on: var(--icon-active);
+  --edge-link: var(--edge-default);
+  --edge-link-sel: var(--edge-selected);
+  --shadow: var(--shadow-sm);
+  --shadow-pop: var(--shadow-lg);
+}
+
+/* --- Unified Dark Theme (Single Source of Truth) --- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --surface-page: var(--p-dark-950);
+    --surface-canvas: var(--p-dark-850);
+    --surface-elevated: var(--p-dark-800);
+    --surface-subtle: var(--p-dark-900);
+    --surface-scrim: rgba(0, 0, 0, 0.62);
+
+    --state-hover: rgba(255, 255, 255, 0.06);
+    --state-hover-soft: rgba(255, 255, 255, 0.035);
+    --state-chip: rgba(255, 255, 255, 0.09);
+    --state-tile: rgba(255, 255, 255, 0.045);
+
+    --border-default: var(--p-dark-700);
+    --border-strong: var(--p-dark-600);
+
+    --text-strong: var(--p-dark-50);
+    --text-primary: var(--p-dark-100);
+    --text-secondary: var(--p-dark-200);
+    --text-caption: var(--p-dark-350);
+    --text-placeholder: var(--p-dark-450);
+
+    --brand-primary: var(--p-purple-600);
+    --brand-primary-hover: var(--p-purple-700);
+    --brand-primary-text: var(--p-purple-300);
+    --brand-primary-weak: rgba(140, 123, 255, 0.16);
+    --brand-logo: var(--p-purple-400);
+
+    --status-danger: var(--p-red-300);
+    --status-danger-weak: rgba(255, 138, 143, 0.14);
+    --status-danger-line: rgba(255, 138, 143, 0.32);
+
+    --status-warning: var(--p-amber-350);
+    --status-warning-weak: rgba(242, 184, 75, 0.12);
+    --status-warning-line: rgba(242, 184, 75, 0.3);
+
+    --status-highlight: var(--p-amber-300);
+    --status-highlight-weak: rgba(255, 195, 66, 0.18);
+
+    --status-success: var(--p-green-300);
+    --status-success-weak: rgba(3, 178, 108, 0.18);
+
+    --status-info-line: rgba(140, 123, 255, 0.32);
+
+    --chart-1: var(--p-purple-450);
+    --chart-2: var(--p-orange-500);
+    --chart-3: var(--p-green-500);
+    --chart-4: var(--p-amber-400);
+    --company-lgu: var(--p-magenta-300);
+
+    --card-accent-dart: var(--p-dark-400);
+    --card-accent-ir: var(--p-green-300);
+    --card-accent-news: var(--p-orange-300);
+    --card-accent-internal: var(--p-dark-0);
+    --card-accent-viz: var(--p-blue-300);
+    --card-accent-memo: var(--p-amber-300);
+
+    --icon-default: var(--p-dark-500);
+    --icon-active: var(--p-dark-300);
+    --edge-default: var(--p-slate-400);
+    --edge-selected: var(--p-purple-300);
+
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
+
+    --skel-bg: rgba(255, 255, 255, 0.075);
+    --skel-shine: rgba(255, 255, 255, 0.11);
+
+    color-scheme: dark;
+  }
+}

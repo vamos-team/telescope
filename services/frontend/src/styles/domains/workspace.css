@@ -1,0 +1,684 @@
+/* Visual reference for the original Telescope layout:
+ * https://www.tossinvest.com/stocks/A034730/news?symbol-or-stock-code=A034730
+ */
+:root {
+  /* Reference palette */
+  --wts-gray-50: #f8f9fa;
+  --wts-gray-100: #eef0f2;
+  --wts-gray-200: #eaedf0;
+  --wts-gray-300: #dce0e5;
+  --wts-card-border: var(--wts-gray-300);
+  --wts-sidebar-surface: #fff;
+  --wts-purple: #472ea7;
+  --wts-purple-hover: #3a2488;
+  --brand-primary: var(--wts-purple);
+  --brand-primary-hover: var(--wts-purple-hover);
+  --brand-primary-text: var(--wts-purple);
+  --brand-primary-weak: color-mix(in srgb, var(--brand-primary-text) 12%, transparent);
+  --brand-logo: #8573cc;
+  --chart-1: #6c59ba;
+  --edge-selected: var(--brand-primary-text);
+  --status-info-line: color-mix(in srgb, var(--brand-primary-text) 24%, transparent);
+  --input-border-focus: var(--p-gray-600);
+}
+
+.cview {
+  /* Semantic roles */
+  --surface-page: var(--wts-gray-50);
+  --surface-elevated: var(--wts-gray-50);
+  --surface-canvas: var(--wts-gray-100);
+  --surface-subtle: var(--wts-gray-200);
+  --border-default: var(--wts-gray-300);
+  --state-hover: color-mix(in srgb, var(--text-strong) 7%, transparent);
+  --state-hover-soft: color-mix(in srgb, var(--text-strong) 4%, transparent);
+
+  /* Component treatments; preserve the original sizes and layout. */
+  --btn-radius-md: 8px;
+  --card-radius: 12px;
+  --card-shadow: none;
+  background: var(--surface-canvas);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --wts-gray-50: #232425;
+    --wts-gray-100: #171819;
+    --wts-gray-200: #303235;
+    --wts-gray-300: #36393e;
+    --wts-card-border: var(--p-gray-200);
+    --wts-sidebar-surface: #252627;
+    --brand-primary: #6855be;
+    --brand-primary-hover: #5944b3;
+    --brand-primary-text: #b1a4e7;
+    --brand-logo: #a094da;
+    --chart-1: #9a8dd4;
+    --input-border-focus: var(--p-dark-350);
+  }
+}
+
+.bar:has(.vsw button:first-child[aria-selected="true"]) {
+  background: var(--wts-gray-100);
+  border-bottom-color: transparent;
+}
+
+.bar .anbtn svg {
+  display: none;
+}
+
+.cview > :is(.lp, .adder.spanel) {
+  --surface-page: var(--wts-sidebar-surface);
+  --surface-elevated: var(--wts-sidebar-surface);
+  margin-inline: var(--space-2);
+  border-color: transparent;
+  border-radius: var(--card-radius);
+}
+
+.cview > .sresize {
+  width: var(--space-2);
+  margin: 0;
+}
+
+.cview > .sresize + .adder.spanel {
+  margin-inline-start: 0;
+}
+
+.cview > .adder.spanel .sph {
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
+}
+
+.cview .lp .who {
+  border-top-color: transparent;
+}
+
+.cview .adder.spanel .irow::before {
+  background: transparent;
+}
+
+.cview .seg {
+  background: var(--surface-subtle);
+}
+
+.cview .seg button[aria-pressed="true"],
+.cview .seg button[aria-selected="true"] {
+  background: var(--surface-page);
+  color: var(--text-strong);
+  box-shadow: none;
+}
+
+.cview :is(.tools, .zoom) {
+  --surface-elevated: var(--p-white);
+  --surface-canvas: var(--p-gray-100);
+  --border-default: var(--p-gray-200);
+}
+
+.cview .tools .seg {
+  background: var(--surface-elevated);
+}
+
+.cview .tools .seg button[aria-pressed="true"] {
+  background: var(--surface-canvas);
+  color: var(--text-strong);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cview :is(.tools, .zoom) {
+    --surface-elevated: var(--p-dark-800);
+    --surface-canvas: var(--p-dark-850);
+    --border-default: var(--p-dark-700);
+  }
+}
+
+.flow {
+  background-image: none;
+}
+
+.flow-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 22px;
+  z-index: var(--z-base);
+  pointer-events: none;
+  background: linear-gradient(var(--surface-canvas), transparent);
+  backdrop-filter: blur(8px);
+  mask-image: linear-gradient(#000, transparent);
+}
+
+.vue-flow__node .card {
+  --card-bg: var(--p-white);
+  --card-shadow: 0 2px 8px rgb(0 27 55 / 0.045);
+  --surface-page: var(--card-bg);
+  --surface-elevated: var(--card-bg);
+  --table-head-bg: var(--card-bg);
+  --table-border: transparent;
+  background: var(--card-bg);
+  border-width: 1px;
+  border-color: var(--wts-card-border);
+}
+
+.vue-flow__node.dim {
+  opacity: 1;
+}
+
+.vue-flow__node .card :is(footer, .cf, .cmp-chart, .cmp-toggle) {
+  border-top-color: transparent;
+  border-bottom-color: transparent;
+}
+
+.vue-flow__node .card table.g thead th {
+  border-bottom-color: var(--border-default);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .vue-flow__node .card {
+    color-scheme: light;
+    --card-shadow: 0 2px 8px rgb(0 0 0 / 0.16);
+    --text-strong: var(--p-gray-900);
+    --text-primary: var(--p-gray-800);
+    --text-secondary: var(--p-gray-700);
+    --text-caption: var(--p-gray-600);
+    --text-placeholder: var(--p-gray-600);
+    --surface-canvas: var(--p-gray-100);
+    --surface-subtle: var(--p-gray-50);
+    --border-default: var(--p-gray-200);
+    --border-strong: var(--p-gray-300);
+    --brand-primary: var(--wts-purple);
+    --brand-primary-hover: var(--wts-purple-hover);
+    --brand-primary-text: var(--wts-purple);
+    --brand-primary-weak: color-mix(in srgb, var(--wts-purple) 12%, transparent);
+    --status-danger: var(--p-red-600);
+    --status-warning: var(--p-amber-700);
+    --status-success: var(--p-green-700);
+    --status-highlight: var(--p-amber-650);
+    --state-chip: var(--p-gray-100);
+    --btn-bg-secondary: var(--card-bg);
+    --btn-fg-secondary: var(--text-primary);
+    --btn-border-secondary: var(--border-default);
+    color: var(--text-primary);
+  }
+}
+
+.vue-flow__node .card.doc.missing {
+  border-top-color: var(--status-danger);
+}
+
+.vue-flow__node.act .card,
+.vue-flow__node.picked .card,
+.vue-flow__node .card.focus {
+  margin: 0;
+  border-width: 1px;
+  border-color: var(--brand-primary-text);
+  box-shadow: 0 0 0 1px var(--brand-primary-text), var(--card-shadow);
+}
+
+.lp .ly.on,
+.ncard.sel {
+  background: var(--surface-subtle);
+}
+
+.ncard {
+  border-radius: 8px;
+}
+
+.nimg {
+  border-radius: 6px;
+}
+
+.ntext .nt {
+  color: var(--text-strong);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -.015em;
+}
+
+.adder.spanel .cin:focus-within {
+  outline: 2px solid var(--input-border-focus);
+  outline-offset: 1px;
+}
+
+:is(input, textarea, select):focus-visible {
+  outline-color: var(--input-border-focus);
+}
+
+.crit textarea:focus {
+  border-color: var(--input-border-focus);
+  box-shadow: none;
+}
+
+.float {
+  box-shadow: none;
+}
+
+.dock-slot {
+  --input-bg: var(--wts-sidebar-surface);
+  max-width: calc(100% - var(--space-6));
+}
+
+.dockbar {
+  gap: var(--space-1);
+  padding: var(--space-1-5);
+  border-radius: var(--radius-xl);
+  background: var(--wts-sidebar-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.dockbar button {
+  height: 40px;
+}
+
+.dockbar .ai-trigger svg {
+  fill: currentColor;
+  stroke: none;
+}
+
+.dock-morph-enter-active,
+.dock-morph-leave-active {
+  transition: opacity var(--dur-base), transform var(--dur-base) var(--ease-standard);
+  transform-origin: bottom center;
+}
+
+.dock-morph-enter-from,
+.dock-morph-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scaleX(.88);
+}
+
+:is(.card, .adder) table {
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.tag, .tags > span, .co, .co-tag, .basis-tag, .kind, .flag, .badge, .ex-tag, .dpv-badge, .dpv-cite-period, .alist .st, .bar .asof) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  text-align: center;
+  line-height: 1.2;
+}
+
+/* Center the visible glyphs within the compact controls. */
+:is(.tag, .co, .co-tag, .basis-tag, .kind, .flag, .card .per-btn, .bar .asof) {
+  padding-block: 4px 0;
+}
+
+:is(.seg > button, .tabs > button, .tools > button, .who .lo, .medit .done, .medit .ed) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.adder.spanel .sph > .sphtabs button {
+  min-height: 31px;
+  padding: 0;
+}
+
+.vue-flow__node .card > header {
+  padding-block: calc((var(--space-3) + var(--space-2-5)) / 2);
+}
+
+:is(.vue-flow__node .card > header, .docrep-overlay > .docrep-bar) {
+  position: sticky;
+  top: 0;
+  z-index: calc(var(--z-base) + 1);
+  border-block-end: var(--space-3) solid var(--surface-elevated);
+  background: linear-gradient(color-mix(in srgb, var(--surface-elevated) 90%, var(--surface-canvas)), var(--surface-elevated)) padding-box;
+  backdrop-filter: blur(8px);
+}
+
+.vue-flow__node .docrep-card-scroll {
+  border-top-color: transparent;
+}
+
+:is(.card, .adder, .overlay, .aview .tbl) :is(th, td) {
+  vertical-align: middle;
+}
+
+.aview .tbl td .tag {
+  margin-block: 1px;
+}
+
+.flag::before {
+  content: none;
+}
+
+.bar .vsw {
+  padding: 0;
+  gap: var(--space-1);
+  background: transparent;
+}
+
+.bar .vsw button {
+  height: var(--btn-h-md);
+  border-radius: var(--radius-full);
+  color: var(--text-caption);
+}
+
+.bar .vsw button:hover {
+  color: var(--text-strong);
+}
+
+.bar .vsw button[aria-selected="true"],
+.dockbar button[aria-pressed="true"] {
+  background: var(--wts-gray-200);
+  color: var(--text-strong);
+  box-shadow: none;
+}
+
+.bar .vsw button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--wts-gray-200), black 3%);
+}
+
+.compare-column {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.compare-column .per-btn {
+  min-width: 0;
+  padding-inline: var(--space-1-5);
+  border: 0;
+  background: transparent;
+}
+
+:is(.compare-column, .card.cmp .periods) .per-btn > svg {
+  display: none;
+}
+
+.compare-column .per-btn:is(:hover:not(.static), .open) {
+  background: var(--state-hover);
+  color: var(--text-strong);
+}
+
+.who .ibtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-md);
+  color: var(--icon-default);
+}
+
+.who .ibtn:hover {
+  background: var(--state-hover);
+}
+
+.who .ibtn svg,
+.tools > button > svg,
+.tools .seg button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lp .gt svg {
+  order: 1;
+  margin-left: auto;
+}
+
+.sidebar-context {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+}
+
+.sidebar-context .per-pop {
+  min-width: 100px;
+}
+
+.flow-wrap .canvas-organize {
+  justify-content: flex-start;
+  margin: var(--space-3);
+}
+
+.flow-wrap:has(.float.fl) .canvas-organize {
+  margin-left: 56px;
+}
+
+.canvas-organize > button {
+  width: var(--btn-h-md);
+  height: var(--btn-h-md);
+  padding: 0;
+}
+
+.canvas-organize > button,
+.tools .edge-style > button {
+  display: inline-grid;
+  place-items: center;
+}
+
+.tools .edge-style {
+  --edge-style-spacing: 3px;
+  padding: var(--edge-style-spacing);
+  gap: var(--edge-style-spacing);
+}
+
+.tools .edge-style > button {
+  flex: none;
+  width: var(--btn-h-sm);
+  padding: 0;
+}
+
+.canvas-organize .tmenu {
+  top: calc(100% + var(--space-2));
+  bottom: auto;
+}
+
+.vue-flow__node .tw {
+  resize: none;
+}
+
+.flow-wrap.card-resize-cursor :is(.flow, .flow *) {
+  cursor: var(--card-resize-cursor);
+}
+
+.vue-flow__node .card[style*="height"] {
+  overflow: auto;
+}
+
+/* 높이를 직접 조정한 표 카드는 표 본문이 남은 높이를 채우고, 줄이면 본문 안에서 스크롤한다 */
+.vue-flow__node .card[style*="height"]:has(> .tw) {
+  display: flex;
+  flex-direction: column;
+}
+
+.vue-flow__node .card[style*="height"] > .tw {
+  flex: 1 1 0;
+  min-height: 60px;
+  max-height: none;
+}
+
+.card.memo .co,
+.addmemo,
+.addmemo:hover,
+.medit .done,
+.medit .done:hover:not(:disabled),
+.linkbar .lacts button[aria-pressed="true"] {
+  background: var(--p-white);
+  border-color: var(--p-gray-200);
+  color: var(--p-gray-700);
+}
+
+.medit .done:hover:not(:disabled),
+.addmemo:hover {
+  background: var(--p-gray-100);
+}
+
+.linkbar .lhead .lx {
+  width: auto;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.linkbar .lacts {
+  grid-template-columns: minmax(36px, auto);
+  justify-content: start;
+}
+
+.adder.spanel .sph.has-sub::after {
+  display: block;
+  height: 15px;
+}
+
+.adder.spanel .sph {
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+  column-gap: 6px;
+  padding-inline: var(--source-content-gutter);
+}
+
+.adder.spanel .sph .source-filter .per-btn,
+.adder.spanel .sph .source-contents .per-btn {
+  min-width: 0;
+  border: 0;
+}
+
+.adder.spanel .sph .source-filter .per-btn {
+  background: transparent;
+  padding-inline: 4px;
+}
+
+.adder.spanel .sph .source-contents .per-btn {
+  max-width: 100%;
+  background: transparent;
+  color: var(--text-strong);
+  padding-inline: 6px;
+}
+
+:is(.source-contents, .source-filter) .per-btn > svg {
+  display: none;
+}
+
+.source-contents .per-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cview .sph .browse-period {
+  display: inline-grid;
+  grid-template-columns: repeat(2, 40px);
+  gap: 3px;
+  padding: 3px;
+  flex: none;
+  background: var(--surface-canvas);
+  border-radius: var(--radius-lg);
+}
+
+.sph .browse-period button {
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.cview .sph .browse-period button[aria-pressed="true"] {
+  background: var(--surface-page);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-xs);
+}
+
+.adder.spanel {
+  --source-gutter-scale: 1.3;
+  --source-content-gutter: calc(var(--space-4) * var(--source-gutter-scale));
+  --source-card-inset: calc(var(--space-2) * var(--source-gutter-scale));
+  border-inline-width: 0;
+}
+
+.adder.spanel .stage .inner {
+  padding-inline: var(--source-content-gutter);
+}
+
+.adder.spanel :is(.dock, .sugg) {
+  padding-inline: calc(var(--space-3) * var(--source-gutter-scale));
+}
+
+.adder.spanel .stage :is(.dk, .irow, .news-placeholder) {
+  margin-inline: calc(-1 * var(--source-card-inset));
+  padding-inline: calc(var(--source-card-inset) - 1px);
+}
+
+.adder.spanel .dpanel:has(> .dkpis) {
+  container: source-kpis / inline-size;
+}
+
+.adder.spanel .dkpis {
+  grid-template-columns: repeat(var(--source-kpi-columns, 1), minmax(0, 1fr));
+  margin-inline: calc(-1 * var(--space-1));
+}
+
+@container source-kpis (min-width: 320px) {
+  .adder.spanel .dkpis {
+    --source-kpi-columns: 2;
+  }
+}
+
+@container source-kpis (min-width: 400px) {
+  .adder.spanel .dkpis {
+    --source-kpi-columns: 3;
+  }
+}
+
+@container source-kpis (min-width: 760px) {
+  .adder.spanel .dkpis {
+    --source-kpi-columns: 6;
+  }
+}
+
+.adder.spanel .dkpi {
+  padding-inline: var(--space-1);
+}
+
+.adder.spanel .dk .cap.miss {
+  position: relative;
+}
+
+.adder.spanel .dk .cap.miss::before {
+  position: absolute;
+  inset-inline-end: calc(100% + 2px);
+}
+
+.adder.spanel .bsec .sech h3,
+.adder.spanel .doc-section .sech h3 {
+  font-size: var(--text-xl);
+}
+
+.adder.spanel .doc-section {
+  display: grid;
+  gap: var(--space-2-5);
+  scroll-margin-top: 14px;
+}
+
+.adder.spanel .news:has(.news-placeholder) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.adder.spanel .news-placeholder {
+  flex-direction: row-reverse;
+  align-items: center;
+}
+
+.adder.spanel .news-placeholder .nimg {
+  width: 76px;
+  aspect-ratio: 1;
+}
+
+.adder.spanel .news-placeholder .ntext {
+  flex: 1;
+  min-width: 0;
+}
+
+.cview .cmp .legend2 [data-company="LGU+"],
+.cview .cmp .fill[data-company="LGU+"] {
+  background: var(--company-lgu);
+}
+
+.dpanel[data-company="LGU+"] {
+  --s1: var(--company-lgu);
+}

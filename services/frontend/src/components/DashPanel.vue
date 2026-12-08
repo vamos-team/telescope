@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { displayQuarter } from "../local/period";
 // 대시보드 패널 본문 하나 (자료 검색 화면과 캔버스 대시보드 카드가 함께 씀). 패널 정의는 local/dashboard.ts
 import { computed, watchEffect } from "vue";
 import { finVersion } from "../local/dart";
-import { ensurePanelSpec, retryPanelSpec, panelOf, com, missingOf, noTableCountOf, type Chart, type Series } from "../local/dashboard";
+import { ensurePanelSpec, retryPanelSpec, panelOf, parseV2PanelId, com, missingOf, noTableCountOf, type Chart, type Series } from "../local/dashboard";
 import SvgChart from "./dash/SvgChart.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
 
@@ -58,17 +59,17 @@ const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFm
 </script>
 
 <template>
-  <div v-if="p && c" class="dpanel">
+  <div v-if="p && c" class="dpanel" :data-company="parseV2PanelId(panel)?.params.company">
     <div v-if="legend.length" class="dleg"><span v-for="[n, col] in legend" :key="n"><i :style="{ background: `var(${col})` }" />{{ n }}</span><small>{{ legendUnit }}</small></div>
 
     <div v-if="c.type === 'kpis'" class="dkpis">
       <div v-for="k in c.items" :key="k.l" class="dkpi"><div class="l">{{ k.l }}
         <svg v-if="spark(k.s).end" viewBox="0 0 72 34" aria-hidden="true"><polyline :points="spark(k.s).line" class="sp" /><circle :cx="spark(k.s).end![0]" :cy="spark(k.s).end![1]" r="3" class="spd" /></svg></div>
-        <div class="v">{{ k.v }}</div><div class="d" :title="k.d">{{ k.d }}</div><span class="tag">{{ k.tag }}</span></div>
+        <div class="v">{{ k.v }}</div><div class="d" :title="k.d">{{ k.d }}</div><span class="tag">{{ displayQuarter(k.tag) }}</span></div>
     </div>
 
     <div v-else-if="c.type === 'heat'" class="tbl"><table class="heat">
-      <thead><tr><th /><th v-for="y in c.cols" :key="y">{{ y }}</th></tr></thead>
+      <thead><tr><th /><th v-for="y in c.cols" :key="y">{{ displayQuarter(y) }}</th></tr></thead>
       <tbody><tr v-for="r in c.rows" :key="r.n"><td>{{ r.n }}</td>
         <td v-for="(x, i) in r.v" :key="i"><span class="cell" :style="{ background: `color-mix(in srgb,var(--s1) ${Math.round(Math.min(Math.abs(yoy(r.base ?? r.v, r.pct)[i] ?? 0) / 30, 1) * 38)}%,transparent)` }">
           {{ Number.isNaN(x) ? "—" : r.pct ? x.toFixed(1) + "%" : (c.fmt ? c.fmt(x) : com(x)) }}<small v-if="yoy(r.base ?? r.v, r.pct)[i] === null">&nbsp;</small>
@@ -76,7 +77,7 @@ const fmtCell = (x: number | string, rowUnit?: string, colUnit?: string, tableFm
     </table></div>
 
     <div v-else-if="c.type === 'table'" class="tbl"><table class="ftbl">
-      <thead><tr><th>{{ c.hl }}</th><th v-for="h in c.cols" :key="h" class="n">{{ h }}</th></tr></thead>
+      <thead><tr><th>{{ c.hl }}</th><th v-for="h in c.cols" :key="h" class="n">{{ displayQuarter(h) }}</th></tr></thead>
       <tbody><tr v-for="r in c.rows" :key="r.n" :class="{ b: r.b }"><td>{{ r.n }}</td><td v-for="(x, i) in r.v" :key="i" class="n">{{ fmtCell(x, r.unit, c.metrics?.[i]?.unit, c.fmt) }}</td></tr></tbody>
     </table></div>
 

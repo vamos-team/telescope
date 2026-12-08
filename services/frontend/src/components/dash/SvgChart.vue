@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayQuarter } from "../../local/period";
 // 대시보드 SVG 차트 (v01-stella 데모의 bars · lines · waterfall · 산점도 · 누적 막대 · 순위 막대 · 트리맵을 옮김). 의존성 없이 SVG 요소 목록을 만들어 그린다
 // 툴팁은 SVG <title>. 색은 시리즈 토큰(--s1~--s4)
 import { computed } from "vue";
@@ -322,6 +323,6 @@ const view = computed(() => {
 
 <template>
   <svg v-if="view" class="dchart" :viewBox="`0 0 ${view.W} ${view.H}`" role="img">
-    <component :is="e.t" v-for="(e, i) in view.E" :key="i" v-bind="e.a"><title v-if="e.tip">{{ e.tip }}</title>{{ e.x }}</component>
+    <component :is="e.t" v-for="(e, i) in view.E" :key="i" v-bind="e.a"><title v-if="e.tip">{{ displayQuarter(e.tip) }}</title>{{ typeof e.x === "string" ? displayQuarter(e.x) : e.x }}</component>
   </svg>
 </template>

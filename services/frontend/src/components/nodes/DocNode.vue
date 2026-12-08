@@ -2,6 +2,7 @@
 // IR·AR·뉴스·사내 자료 카드. 내용은 요약본과 핵심 수치(f번호 = 프롬프트의 [doc:ID#f번호])
 // 공시 원문 · IR · 잠정실적은 처음부터 에이전트 보고서(.aview .doc)와 동일한 연속 보고서 형태로 보여 준다(#400, #494, #524)
 import { computed, nextTick, ref, watch } from "vue";
+import { displayQuarter } from "../../local/period";
 import { api, docQuarter, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
@@ -238,8 +239,8 @@ async function openStatements() {
       <div ref="bodyEl" class="docrep-card-scroll nodrag nowheel" @scroll="onCardScroll">
         <article class="docrep-doc card-view">
           <div class="dtop">
-            <h1>{{ d.title }}</h1>
-            <div class="meta"><span>{{ reportMeta }}</span></div>
+            <h1>{{ displayQuarter(d.title) }}</h1>
+            <div class="meta"><span>{{ displayQuarter(reportMeta) }}</span></div>
           </div>
 
           <p v-if="unitsSt === 'loading' && !units.length" class="docrep-st">보고서를 불러오는 중…</p>
@@ -287,7 +288,7 @@ async function openStatements() {
     <p v-else-if="summary" class="sum">{{ summary }}</p>
 
     <table v-if="d.figures.length" class="g"><tbody>
-      <tr v-for="(f, i) in d.figures" :key="i" :class="{ hl: myHighlight?.figureIdx === i }"><td>{{ f.label }}<small>{{ f.period }}</small></td>
+      <tr v-for="(f, i) in d.figures" :key="i" :class="{ hl: myHighlight?.figureIdx === i }"><td>{{ f.label }}<small>{{ displayQuarter(f.period) }}</small></td>
         <td>{{ f.value.toLocaleString("ko-KR") }} {{ f.unit }}</td><td class="fid">f{{ i }}</td></tr>
     </tbody></table>
     <p v-if="stmtErr" class="stmt-err">{{ stmtErr }}</p>
