@@ -1,7 +1,7 @@
 // #620 캔버스 UI: 왼쪽 사이드바 묶음 순서 · 기본 접힘, 클릭으로 잇기 방향
 import { describe, expect, it } from "vitest";
 import { linkEnds, linkOrigin, movedBetween } from "../edgeRouting";
-import { GROUP_ORDER, closedGroups, isLeftSidebarShortcut, openedGroups, openedIn, resetOpenedGroups, toggleGroup } from "../leftPanelGroups";
+import { GROUP_ORDER, closedGroups, isLeftSidebarShortcut, leftSidebarShortcutAction, openedGroups, openedIn, resetOpenedGroups, toggleGroup } from "../leftPanelGroups";
 import appSource from "../../App.vue?raw";
 
 describe("왼쪽 사이드바 묶음", () => {
@@ -69,6 +69,16 @@ describe("⌘S / Ctrl+S 왼쪽 사이드바", () => {
     expect(isLeftSidebarShortcut(k({}))).toBe(false);
     expect(isLeftSidebarShortcut(k({ metaKey: true, shiftKey: true }))).toBe(false);
     expect(isLeftSidebarShortcut(k({ ctrlKey: true, key: "z", code: "KeyZ" }))).toBe(false);
+  });
+});
+
+describe("⌘S 모달 · 반복 입력", () => {
+  const k = (o: Partial<KeyboardEvent>) => ({ key: "s", code: "KeyS", ctrlKey: false, metaKey: true, shiftKey: false, altKey: false, repeat: false, ...o });
+  it("모달이 떠 있거나 키를 누르고 있으면 저장 창만 막고 토글하지 않는다", () => {
+    expect(leftSidebarShortcutAction(k({}), false)).toBe("toggle");
+    expect(leftSidebarShortcutAction(k({}), true)).toBe("block");
+    expect(leftSidebarShortcutAction(k({ repeat: true }), false)).toBe("block");
+    expect(leftSidebarShortcutAction(k({ metaKey: false }), false)).toBeNull();
   });
 });
 

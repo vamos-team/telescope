@@ -25,6 +25,17 @@ export function isLeftSidebarShortcut(e: Pick<KeyboardEvent, "key" | "code" | "c
   return (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyS" || e.key.toLowerCase() === "s");
 }
 
+/**
+ * ⌘S를 눌렀을 때 할 일. "toggle": 사이드바 토글 · "block": 브라우저 저장만 막음(모달이 떠 있거나 키를 누르고 있어 반복 입력) · null: 단축키 아님
+ */
+export function leftSidebarShortcutAction(
+  e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "repeat">,
+  modalOpen: boolean,
+): "toggle" | "block" | null {
+  if (!isLeftSidebarShortcut(e)) return null;
+  return e.repeat || modalOpen ? "block" : "toggle";
+}
+
 /** 지금 연 묶음. 왼쪽 사이드바(v-if)를 닫았다 열어도 남도록 컴포넌트 밖에 둔다 */
 export const openedGroups = ref<OpenedGroups>(closedGroups());
 

@@ -40,7 +40,7 @@ import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
 import { linkEnds, linkOrigin, movedBetween } from "./components/edgeRouting";
-import { isLeftSidebarShortcut, resetOpenedGroups } from "./components/leftPanelGroups";
+import { leftSidebarShortcutAction, resetOpenedGroups } from "./components/leftPanelGroups";
 import { displayQuarter } from "./local/period";
 import { parse, sync, type Route } from "./router";
 
@@ -997,8 +997,9 @@ const key = (e: KeyboardEvent) => {
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
-  // ⌘S: 왼쪽 사이드바 열기 · 닫기(#620). 캔버스 화면에서만, 브라우저 '페이지 저장'은 막음
-  if (isLeftSidebarShortcut(e) && view.value === "canvas") { e.preventDefault(); lpOpen.value = !lpOpen.value; }
+  // ⌘S: 왼쪽 사이드바 열기 · 닫기(#620). 캔버스 화면에서만, 브라우저 '페이지 저장'은 막음. 모달(새 페이지 · 검토 기준 · 튜토리얼 등)이 떠 있거나 키를 누르고 있으면(반복) 토글하지 않음
+  const sidebarAct = view.value === "canvas" ? leftSidebarShortcutAction(e, !!document.querySelector('[aria-modal="true"]')) : null;
+  if (sidebarAct) { e.preventDefault(); if (sidebarAct === "toggle") lpOpen.value = !lpOpen.value; }
   // ⌘K: 오른쪽 사이드바(자료 검색) 열기 · 닫기
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !cv.readOnly) {
     e.preventDefault();
