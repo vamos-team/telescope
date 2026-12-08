@@ -15,8 +15,8 @@
 | `GET /api/v1/dashboard?companies=&metrics=&from=&to=` | `POST /internal/v1/financials/metrics` | `{ dataVersion, companies, metrics, from, to }` |
 | `POST /api/v1/dashboard/charts` | `POST /internal/v1/viz/chart` | `{ dataVersion, kind, company, period, basis, unit }` (#452) |
 | `GET /api/v1/financials/metrics?companies=&metrics=&from=&to=` (#540) | `POST /internal/v1/financials/metrics` | 대시보드와 같음(`companies`·`metrics` 필수) |
-| `GET /api/v1/documents/search?q=&limit=&corpCode=` (#539) | `POST /internal/v1/documents/search` **[제안, retrieval 미구현]** | `{ dataVersion, asOfDate, embed, q, limit, corpCode?, documents }` |
-| `GET /api/v1/financials/metrics/keys` (#540) | `GET /internal/v1/financials/metrics/keys` **[제안, retrieval 미구현]** | 없음 |
+| `GET /api/v1/documents/search?q=&limit=&corpCode=` (#539) | `POST /internal/v1/documents/search` (#568) | `{ dataVersion, asOfDate, embed, q, limit, corpCode?, documents }` |
+| `GET /api/v1/financials/metrics/keys` (#540) | `GET /internal/v1/financials/metrics/keys` (#568) | 없음 |
 
 - 요청·응답 필드는 camelCase다. 내부 인증은 `X-Internal-Api-Key`, 추적은 `X-Request-ID`를 쓴다.
 - `dataVersion`은 `{ id, duckdbPath }`다. 파일 키는 `DataVersion.filePath`에서 가져오며 화면이 지정할 수 없다. 활성 판은 요청마다 한 번만 선택하며 HTTP 호출 중에는 DB 트랜잭션을 유지하지 않는다.
@@ -214,7 +214,7 @@ retrieval은 CPU 0.5코어, 메모리 1Gi이고 DuckDB 메모리 한도는 판�
 | 수치 조회 경로 | (a) 기존 `GET /api/v1/dashboard`를 공개 경로로 안내 (b) 새 경로 `GET /api/v1/financials/metrics`를 얇게 추가 | **(b)** — 대시보드 경로는 화면용이라 회사·계정을 생략하면 3사·전체 계정을 채운다. 공개 조회는 클라이언트가 고른 것만 받도록 둘 다 필수로 둔다. 계산·판 선택·오류 변환은 `DashboardService`를 그대로 써서 코드가 겹치지 않는다 | (a): 화면 기본값이 공개 계약에 섞인다 |
 | 계정 키 목록의 출처 | (a) research에 키 목록을 복사 (b) retrieval에 내부 경로를 두고 research가 전달 | **(b)** — 키 사전(`METRICS`)이 retrieval 한 곳에만 있어야 키가 늘 때 어긋나지 않는다 | (a): 두 곳을 함께 고쳐야 한다 |
 
-### retrieval에 요청한 계약 [제안]
+### retrieval 계약 (#568)
 
 `GET /internal/v1/financials/metrics/keys`(내부 키 필요, 판 없음) →
 
@@ -228,7 +228,7 @@ retrieval은 CPU 0.5코어, 메모리 1Gi이고 DuckDB 메모리 한도는 판�
 - `METRICS`의 순서 그대로, 모든 키를 싣는다(`kind: none`도 포함해 클라이언트가 값이 오지 않는 키를 알게 한다).
 - `separateFor`는 회사 표시 이름(`SKT` 등)으로 준다(고유번호가 아니라 `companies` 쿼리에 그대로 쓸 수 있게).
 - research는 목록이 비었거나 `id`·`name`·`kind`가 없거나 `separateFor`에 빈 값이 있으면 `F002`로 본다. 모르는 필드(`aliases` 등)는 무시한다. 내부 인증 실패(`401`)는 다른 retrieval 조회와 같이 `500 C999`다(설정 오류).
-- 이 경로가 생기기 전에는 retrieval이 `404`를 주고 research는 `503 F002`를 돌려준다.
+- 판을 열지 않는다. 키 사전은 코드에 있어 판과 상관없다.
 
 ## 공용 문서 내용 검색 (#539)
 
@@ -241,7 +241,7 @@ retrieval은 CPU 0.5코어, 메모리 1Gi이고 DuckDB 메모리 한도는 판�
 | 허용 문서가 없을 때 | (a) retrieval에 빈 목록으로 보냄 (b) 부르지 않고 빈 결과 | **(b)** — 결과가 같고 호출을 아낀다. 전체 문서로 되돌리지 않는다 | — |
 | 응답 | (a) retrieval 결과 그대로 (b) research 문서 번호를 붙이고 허용 목록 밖 조각은 버림 | **(b)** — 클라이언트가 문서 번호로 원문을 바로 열 수 있다. retrieval이 범위를 넓혀도 내보내지 않는다. 문서 버전 번호가 같아도 내용 버전(`docVersion`)이 허용한 것과 다르면(지난 판 조각) 버린다. 내용 버전 같은 내부 키는 빼고 빠진 문서는 수만 준다 | (a): 문서를 열려면 다시 찾아야 한다 |
 
-### retrieval에 요청한 계약 [제안]
+### retrieval 계약 (#568)
 
 `POST /internal/v1/documents/search`(내부 키 필요) 요청:
 
@@ -268,7 +268,10 @@ retrieval은 CPU 0.5코어, 메모리 1Gi이고 DuckDB 메모리 한도는 판�
 ```
 
 - research는 `dataset.dataVersionId`가 요청과 다르거나 `hits`·`missingDocuments`가 없거나 조각에 `documentVersionId`·`text`가 없으면 `F002`로 본다. 모르는 필드는 무시한다.
-- 이 경로가 생기기 전에는 retrieval이 `404`를 주고 research는 `503 F002`를 돌려준다.
+- retrieval은 판 DuckDB를 열지 않는다. 조각은 Chroma에 있고 범위는 `documents`가 정한다. `dataset.dataVersionId`는 요청의 판 번호를 그대로 돌려준다.
+- `documents`가 비면 임베딩도 검색도 하지 않고 빈 결과를 준다. 한 문서 버전 번호에 내용 버전이 둘이면 `422 INVALID_QUERY`.
+- 임베딩은 model-server(`MODEL_SERVER_URL`, 기본 `http://model-server:8000`) 한 번 호출, 시간 상한 `MODEL_SERVER_TIMEOUT_SECONDS`(기본 30초). 실패하면 `503 EMBED_UNAVAILABLE`이고 research는 `F002`로 본다.
+- Chroma를 열지 못하면 `503 DOCUMENTS_UNAVAILABLE`.
 
 ### 알려진 한계
 

@@ -98,3 +98,8 @@ class EmbedMismatch(RetrievalError):
     """허용 문서 버전의 임베딩 모델이 요청의 X-Scope-Embed와 다르다. documents에 해당 문서가 붙는다."""
     status_code = 422
     code = "EMBED_MISMATCH"
+
+
+class EmbedUnavailable(RetrievalError):
+    status_code = 503
+    code = "EMBED_UNAVAILABLE"
