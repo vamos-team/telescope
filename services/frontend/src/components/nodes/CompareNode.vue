@@ -4,7 +4,6 @@
 import { computed, ref, watch } from "vue";
 import { api, type CompareResult, type CompareLine, type SourceTable } from "../../api";
 import { useCanvas, type ChartCard, type CompareCard, type TableCard } from "../../stores/canvas";
-import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import PeriodPicker from "../PeriodPicker.vue";
 import CompanyTag from "../CompanyTag.vue";
@@ -208,6 +207,5 @@ function toggleViz() {
         </button>
       </div>
     </template>
-    <CardMemo :id="card.id" :text="card.memo" />
   </section>
 </template>
