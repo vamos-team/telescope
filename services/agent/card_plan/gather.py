@@ -6,7 +6,9 @@
 - 기간: 물은 기간 중 기준 시점까지 공시된 분기만 쓴다. 물은 분기가 모두 공시 전이면 공시된 최신 분기를 쓰고 경고를 남긴다.
 - 시각화: research가 받는 MVP 대시보드 패널 ID(docs/frontend/canvas-cards.md D30)로 낸다. 회사 패널은 SKT 연결 기준이라
   SKT에만 내고, 3사 비교(peer_opm)는 비교 낱말이 있을 때 회사와 상관없이 낸다. 값이 있는지는 같은 계산의 build_chart로 본다.
-- 문서: 그 기간의 해당 회사 IR·공시 원문(허용 문서 키로 찾음)을 먼저 두고, 임베딩 검색 결과를 뒤에 더한다.
+- 문서: 사건 낱말이 행에 든 원문 표가 있는 공시·IR(search_document_tables)을 맨 앞에, 그 기간의 해당 회사 IR·공시 원문
+  (허용 문서 키로 찾음)을 다음에, 임베딩 검색 결과를 뒤에 둔다. 같은 문서는 한 번만 낸다.
+- 원문 표 검색·문서 검색이 실패하면 그 후보만 빼고 경고를 남긴다. 재무표·시각화 후보는 그대로 낸다.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from typing import Any
 from job_shell.jobs.pipeline import JobContext
 
 from analysis.sources import CardSkipped, Chunk
-from card_plan.interpret import period_end, period_start
+from card_plan.interpret import latest_quarter, period_end, period_start
 from card_plan.models import Candidate, Interpretation
 
 CORP_CODES = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363", "SKB": "00243988"}
@@ -61,26 +63,51 @@ ACCOUNT_PANELS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "ppe_depreciation": (("capex", "capex_ratio"), ("capex", "capex_ratio")),
     "depreciation": (("capex", "capex_ratio"), ("capex", "capex_ratio")),
 }
+# 표 후보의 제목·내용을 LLM과 사람이 읽을 수 있게 쓴다. 계정 키 → (이름, 재무제표). 재무제표가 계정만으로 정해지지 않으면 None
+ACCOUNT_NAMES: dict[str, tuple[str, str | None]] = {
+    "revenue": ("매출액", "손익계산서"), "op_income": ("영업이익", "손익계산서"),
+    "pretax_income": ("법인세비용차감전순이익", "손익계산서"), "net_income": ("당기순이익", "손익계산서"),
+    "cogs": ("매출원가", "손익계산서"), "sga": ("판매비와관리비", "손익계산서"),
+    "interest_expense": ("이자비용", "손익계산서"), "depreciation": ("감가상각비", None),
+    "ppe_depreciation": ("유형자산 감가상각비", None),
+    "ocf": ("영업활동 현금흐름", "현금흐름표"), "investing_cf": ("투자활동 현금흐름", "현금흐름표"),
+    "financing_cf": ("재무활동 현금흐름", "현금흐름표"), "capex": ("유형자산 취득(CapEx)", "현금흐름표"),
+    "total_assets": ("자산총계", "재무상태표"), "total_liabilities": ("부채총계", "재무상태표"),
+    "total_equity": ("자본총계", "재무상태표"), "current_assets": ("유동자산", "재무상태표"),
+    "current_liabilities": ("유동부채", "재무상태표"), "cash": ("현금및현금성자산", "재무상태표"),
+    "ppe": ("유형자산", "재무상태표"), "borrowings": ("차입금", "재무상태표"),
+}
+EOK = 100_000_000  # query_financials 값은 원 단위다. 단위 변환은 코드가 한다(LLM에 맡기지 않는다)
 PEER_WORDS = ("3사", "경쟁사", "업계", "타사")
 BASIS, UNIT = "consolidated", "eok"
 LIMITS = {"table": 6, "dash": 4, "doc": 6, "news": 10}
 NO_DATA_VERSION = "활성 데이터 판이 없어 공시 표·시각화·뉴스를 찾지 않았습니다."
 NO_EMBED = "문서 검색 모델이 없어 문서를 찾지 않았습니다."
 NEWS_UNAVAILABLE = "뉴스를 조회하지 못해 뉴스 없이 골랐습니다."
+TABLES_UNAVAILABLE = "원문 표를 검색하지 못해 원문 표 없이 골랐습니다."
+DOC_SEARCH_UNAVAILABLE = "문서를 검색하지 못해 문서 검색 결과 없이 골랐습니다."
+TABLE_SEARCH_LIMIT = 5
+MIN_QUARTERS, MAX_QUARTERS = 8, 40  # query_financials 분기 창. 40은 retrieval 상한
 UNPUBLISHED = "{asked} 실적은 기준 시점에 아직 공시되지 않아 {used} 자료를 씁니다."
 SNIPPET = 300
 DART_LAG = timedelta(days=100)  # 분기 끝 뒤 이 기간 안에 낸 공시 원문을 그 분기 보고서로 본다
 
 _CITE = re.compile(r"^\[(.+)#r(\d+)c(\d+)\]$")
 _IR_KEY = re.compile(r"^ir:(\d{8}):(\d{4}Q[1-4])@")
+_QUARTER = re.compile(r"^\d{4}Q[1-4]$")
+
+
+class SearchUnavailable(Exception):
+    """문서 검색(임베딩·Chroma)을 쓸 수 없다. 작업을 실패시키지 않고 경고로 남긴다."""
 
 
 @dataclass(frozen=True)
 class CardPlanSources:
     financials: Callable[[JobContext, dict[str, Any]], dict[str, Any]]
     chart: Callable[[JobContext, dict[str, Any]], dict[str, Any]]
-    search: Callable[..., list[Chunk]]
-    news: Callable[[JobContext, dict[str, Any]], dict[str, Any]]
+    search: Callable[..., list[Chunk]]  # 쓸 수 없으면 SearchUnavailable
+    news: Callable[[JobContext, dict[str, Any]], dict[str, Any]]  # 쓸 수 없으면 {"unavailable": True}
+    tables: Callable[[JobContext, dict[str, Any]], dict[str, Any]]  # 쓸 수 없으면 {"unavailable": True}
 
 
 def _wanted(periods: list[str]) -> list[str]:
@@ -110,34 +137,83 @@ def resolve_quarters(periods: list[str], available: list[str]) -> tuple[list[str
     return [last], UNPUBLISHED.format(asked=min(later), used=last)
 
 
+def _shown_cite(row: dict[str, Any]) -> tuple[str | None, Any, str]:
+    """표 카드가 가리킬 칸. 분기 값에 cite가 없으면(현금흐름처럼 누적에서 뺀 계산값) 그 분기 공시의 누적 칸을 쓴다.
+    표 카드는 공시 표를 그대로 보여 주므로, 요약에도 그 칸의 값(누적)을 쓴다."""
+    if row.get("cite"):
+        return row["cite"], row.get("value"), ""
+    for i in (row.get("derived") or {}).get("inputs") or []:
+        if i.get("cite") and i.get("rcept_no") == row.get("rcept_no"):
+            return i["cite"], i.get("value"), "(누적)"
+    return None, None, ""
+
+
+def _eok(value: Any) -> str:
+    return "값 없음" if value is None else f"{round(value / EOK):,}억원"
+
+
+def _statement(accounts: set[str]) -> str:
+    names = {ACCOUNT_NAMES.get(a, (a, None))[1] for a in accounts}
+    return names.pop() if len(names) == 1 and None not in names else "공시 표"
+
+
+def _quarter_index(quarter: str) -> int:
+    y, q = quarter.split("Q")
+    return int(y) * 4 + int(q) - 1
+
+
+def _window(event: str | None, as_of: date) -> int:
+    """query_financials가 돌려줄 분기 수. 사건 시기가 기본 창(8분기)보다 오래되면 그 분기까지 늘린다."""
+    if event is None:
+        return MIN_QUARTERS
+    span = _quarter_index(latest_quarter(as_of)) - _quarter_index(event) + 1
+    return max(MIN_QUARTERS, min(MAX_QUARTERS, span))
+
+
+def event_quarter(hits: list[dict[str, Any]], payload: dict[str, Any]) -> str | None:
+    """사건 낱말이 든 원문 표(허용 문서) 중 가장 이른 기간. LLM의 기억이 아니라 검색된 문서로 사건 시기를 정한다."""
+    allowed = {str(d["document_version_id"]) for d in payload.get("allowed_documents") or []}
+    quarters = [t["period"] for t in hits
+                if str(t.get("document_version_id")) in allowed and _QUARTER.match(t.get("period") or "")]
+    return min(quarters, key=_quarter_index) if quarters else None
+
+
 def _tables(ctx: JobContext, interp: Interpretation, company: str, sources: CardPlanSources,
-            warnings: list[str]) -> list[Candidate]:
+            warnings: list[str], event: str | None = None) -> list[Candidate]:
+    assert ctx.as_of_date is not None
     body = sources.financials(ctx, {"corp_code": CORP_CODES[company], "accounts": interp.accounts,
-                                    "basis": BASIS, "cumulative": False, "max_quarters": 8})
+                                    "basis": BASIS, "cumulative": False, "max_quarters": _window(event, ctx.as_of_date)})
     cur, warning = resolve_quarters(interp.periods, body.get("quarters") or [])
-    if warning and warning not in warnings:
+    # 사용자가 기간을 말하지 않았으면 공시된 최신 분기를 쓰는 것이 당연해 경고하지 않는다
+    if warning and not interp.period_defaulted and warning not in warnings:
         warnings.append(warning)
-    order = cur + [_prior(q) for q in cur]
+    extra = [event] if event and event not in cur and event in set(body.get("quarters") or []) else []
+    order = cur + extra + [q for q in (_prior(q) for q in cur) if q not in extra]
     groups: dict[str, dict[str, Any]] = {}
     for row in body.get("rows") or []:
-        m = _CITE.match(row.get("cite") or "")
+        cite, value, label = _shown_cite(row)
+        m = _CITE.match(cite or "")
         if not m or row.get("quarter") not in order:
             continue
-        g = groups.setdefault(m[1], {"rows": set(), "cols": set(), "quarters": set(), "dates": set(), "lines": []})
+        g = groups.setdefault(m[1], {"rows": set(), "cols": set(), "quarters": set(), "dates": set(), "lines": [],
+                                     "accounts": set()})
         g["rows"].add(int(m[2]))
         g["cols"].add(int(m[3]))
         g["quarters"].add(row["quarter"])
         if row.get("rcept_date"):
             g["dates"].add(date.fromisoformat(row["rcept_date"]))
-        g["lines"].append(f"{row['account']} {row['quarter']} {row.get('value')}")
+        g["accounts"].add(row["account"])
+        name = ACCOUNT_NAMES.get(row["account"], (row["account"], None))[0]
+        g["lines"].append(f"{name} {row['quarter']}{label} {_eok(value)}")
     out = []
     for table_id, g in sorted(groups.items(), key=lambda kv: min(order.index(q) for q in kv[1]["quarters"])):
         if not g["dates"]:
             continue
         period = max(g["quarters"])
+        mark = " (문서에서 찾은 사건 시기)" if extra and period == extra[0] else ""
         out.append(Candidate(id="", kind="table", fields={"tableId": table_id, "rows": sorted(g["rows"]),
                                                           "cols": sorted(g["cols"])},
-                             title=f"{company} {period} 공시 표", snippet=", ".join(g["lines"])[:SNIPPET],
+                             title=f"{company} {period} {_statement(g['accounts'])}{mark}", snippet=", ".join(g["lines"])[:SNIPPET],
                              published_date=max(g["dates"]), company=company, period=period))
     return out
 
@@ -196,19 +272,71 @@ def _period_docs(payload: dict[str, Any], interp: Interpretation, company: str) 
     return out
 
 
+def _doc_kind(doc_version: str) -> str:
+    return "IR 자료" if doc_version.startswith("ir:") else "공시 원문"
+
+
+def _table_hits(ctx: JobContext, interp: Interpretation, company: str, sources: CardPlanSources,
+                warnings: list[str]) -> list[dict[str, Any]]:
+    """사건 낱말이 행에 든 원문 표(search_document_tables). 판(DuckDB)만 쓰고 임베딩은 쓰지 않는다."""
+    if not interp.keywords or ctx.data_version is None:
+        return []
+    body = sources.tables(ctx, {"corp_code": CORP_CODES[company], "keywords": interp.keywords,
+                                "limit": TABLE_SEARCH_LIMIT})
+    if body.get("unavailable"):
+        if TABLES_UNAVAILABLE not in warnings:
+            warnings.append(TABLES_UNAVAILABLE)
+        return []
+    return list(body.get("tables") or [])
+
+
+def _table_docs(payload: dict[str, Any], company: str, hits: list[dict[str, Any]]) -> list[Candidate]:
+    """사건 낱말이 행에 든 원문 표가 있는 문서. 일치한 행을 요약으로 넘겨 고르기의 근거로 쓴다."""
+    docs = {str(d["document_version_id"]): d for d in payload.get("allowed_documents") or []}
+    out: list[Candidate] = []
+    for t in hits:
+        d = docs.get(str(t["document_version_id"]))
+        if d is None:
+            continue
+        section = t.get("section") or t.get("title") or ""
+        matched = " / ".join(" | ".join(r) for r in t.get("rows") or [])
+        header = " | ".join(t.get("header") or [])
+        out.append(Candidate(id="", kind="doc", fields={"documentId": str(d["document_id"])},
+                             title=" · ".join(x for x in (f"{company} {_doc_kind(d.get('doc_version') or '')} "
+                                                          f"{t.get('period') or ''}".strip(), section) if x),
+                             snippet=((f"{section}: " if section else "") + f"{matched} (열: {header})")[:SNIPPET],
+                             published_date=date.fromisoformat(t["published_date"]), company=company))
+    return out
+
+
+def _search(ctx: JobContext, sources: CardPlanSources, query: str, company: str, versions: list[str] | None,
+            warnings: list[str]) -> list[Chunk]:
+    try:
+        return sources.search(ctx, query, company, versions)
+    except SearchUnavailable:
+        if DOC_SEARCH_UNAVAILABLE not in warnings:
+            warnings.append(DOC_SEARCH_UNAVAILABLE)
+        return []
+
+
 def _docs(ctx: JobContext, payload: dict[str, Any], interp: Interpretation, company: str,
-          sources: CardPlanSources, can_search: bool) -> list[Candidate]:
+          sources: CardPlanSources, can_search: bool, warnings: list[str],
+          hits: list[dict[str, Any]]) -> list[Candidate]:
     by_version = {str(d["document_version_id"]): str(d["document_id"]) for d in payload.get("allowed_documents") or []}
     query = " ".join([interp.query, *interp.keywords]).strip()
     out: list[Candidate] = []
     seen: set[str] = set()
+    for c in _table_docs(payload, company, hits):
+        if c.fields["documentId"] not in seen:
+            seen.add(c.fields["documentId"])
+            out.append(c)
 
     period = _period_docs(payload, interp, company)
     if period:
         versions = [str(d["document_version_id"]) for d in period]
         hits: dict[str, list[Chunk]] = {}
         if can_search and query:
-            for ch in sources.search(ctx, query, company, versions):
+            for ch in _search(ctx, sources, query, company, versions, warnings):
                 hits.setdefault(ch.document_version_id, []).append(ch)
         for d in period:
             v = str(d["document_version_id"])
@@ -222,7 +350,7 @@ def _docs(ctx: JobContext, payload: dict[str, Any], interp: Interpretation, comp
     if not (can_search and query):
         return out
     groups: dict[str, list[Chunk]] = {}
-    for ch in sources.search(ctx, query, company, None):
+    for ch in _search(ctx, sources, query, company, None, warnings):
         if CHUNK_COMPANY.get(ch.company or "", ch.company) != company or ch.document_version_id not in by_version:
             continue
         groups.setdefault(ch.document_version_id, []).append(ch)
@@ -268,12 +396,15 @@ def gather(ctx: JobContext, payload: dict[str, Any], interp: Interpretation, pro
         warnings.append(NO_EMBED)
     chart_cache: dict[tuple[str, str, str], dict | None] = {}
     for company in interp.companies:
+        hits = _table_hits(ctx, interp, company, sources, warnings)
+        # 문장에 기간이 없을 때만 문서에서 찾은 사건 시기의 표를 더한다
+        event = event_quarter(hits, payload) if interp.period_defaulted else None
         if has_version:
             if interp.accounts:
-                found["table"] += _tables(ctx, interp, company, sources, warnings)
+                found["table"] += _tables(ctx, interp, company, sources, warnings, event)
             found["dash"] += _charts(ctx, interp, prompt, company, sources, chart_cache)
             found["news"] += _news(ctx, interp, company, sources, warnings)
-        found["doc"] += _docs(ctx, payload, interp, company, sources, has_embed)
+        found["doc"] += _docs(ctx, payload, interp, company, sources, has_embed, warnings, hits)
     found["dash"] = list({c.fields["panel"]: c for c in reversed(found["dash"])}.values())[::-1]
     prefix = {"table": "t", "dash": "c", "doc": "d", "news": "n"}
     out: list[Candidate] = []
