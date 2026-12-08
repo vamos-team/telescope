@@ -1,4 +1,5 @@
-"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN)·예측 평가(EVALUATION) 결과(#218, #219, #527, #289).
+"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN)·예측 평가(EVALUATION)·정리(SUMMARY) 결과
+(#218, #219, #527, #289, #630).
 
 실제 파이프라인이 붙기 전에 research의 시작 → 결과 저장(근거 확인) → 조회와 화면(#220)을 이어 볼 수 있도록,
 계약(ai-contract 2.14, docs/ai/api-spec.md 2.4·2.6) 모양의 결과를 받은 요청으로 만든다.
@@ -139,4 +140,53 @@ def fake_evaluation_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str
         "recall": None,
         "meta": {"warnings": [FAKE_NOTICE], "blankedTexts": [], "droppedIds": 0, "reportsRead": 0, "pdfRead": 0,
                  "dataVersionId": (payload.get("data_version") or {}).get("id")},
+    }
+
+
+def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """고른 카드로 계약 모양(docs/ai/agent-summary.md 7.3)의 정리 결과를 만든다(#630).
+
+    주장은 고른 표 카드마다 첫 셀 하나를 근거로 단다(고른 카드 밖 근거 없음, 발행일은 기준 시점이라 research의 cite
+    재확인을 통과한다). 뉴스·정리 카드는 실제 에이전트처럼 건너뛴다. 고른 표 카드가 없으면 빈 곳(gaps)만 채운다."""
+    selected = payload.get("selected_card_ids") or []
+    cards = {c.get("id"): c for c in (payload.get("canvas") or {}).get("cards") or [] if isinstance(c, dict)}
+    as_of = ctx.as_of_date.isoformat() if ctx.as_of_date else None
+    claims: list[dict[str, Any]] = []
+    cites: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for card_id in selected:
+        card = cards.get(card_id) or {}
+        kind = card.get("kind")
+        if kind == "summary":
+            skipped.append({"cardId": card_id, "reason": "SUMMARY_NOT_SUPPORTED"})
+        elif kind == "doc" and str(card.get("docId") or "").startswith("news:"):
+            skipped.append({"cardId": card_id, "reason": "NEWS_NOT_SUPPORTED"})
+        elif (kind == "table" and as_of is not None and isinstance(card.get("tableId"), str)
+              and card["tableId"].strip() and card.get("rows") and card.get("cols")):
+            cite = f"[{card['tableId']}#r{card['rows'][0]}c{card['cols'][0]}]"
+            claims.append({"text": f"고른 표 카드 {len(claims) + 1}의 첫 셀(가짜 주장)", "cites": [cite]})
+            cites.append({"cite": cite, "cardId": card_id, "label": "고른 표 카드의 첫 셀", "source": "공시",
+                          "publishedDate": as_of})
+    body = " ".join(f"{c['text']} {c['cites'][0]}." for c in claims) or FAKE_NOTICE
+    return {
+        "schemaVersion": 1,
+        "summary": {
+            "claims": claims,
+            "body": body,
+            "gaps": [FAKE_NOTICE, f"지시: {str(payload.get('instruction') or '').strip()[:100]}"],
+            "cites": cites,
+            "companies": [],
+            "tags": [],
+        },
+        "meta": {
+            "usedCardIds": [c["cardId"] for c in cites],
+            "expandedSourceCardIds": [],
+            "skippedCards": skipped,
+            "droppedCites": 0,
+            "droppedItems": 0,
+            "blankedSentences": 0,
+            "dataVersionId": ctx.data_version.id if ctx.data_version else None,
+            "promptHash": "fake",
+            "warnings": [FAKE_NOTICE],
+        },
     }

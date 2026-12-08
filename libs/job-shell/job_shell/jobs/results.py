@@ -24,6 +24,8 @@ REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
     JobType.CARD_PLAN: {"cards": list, "links": list},
     # 예측 평가(#289, docs/ai/agent-evaluation.md 5장). 리포트 기간·근거 셀 접수일은 research가 저장할 때 확인한다
     JobType.EVALUATION: {"schemaVersion": int, "target": dict, "matches": list, "checks": list},
+    # 정리(#630, docs/ai/agent-summary.md 7.3). 칸별 확인과 cite 재확인은 research가 저장할 때 한다
+    JobType.SUMMARY: {"schemaVersion": int, "summary": dict},
 }
 
 # 카드 구성 결과 상한(card-plan.md 5장). 넘으면 작업을 실패로 둔다

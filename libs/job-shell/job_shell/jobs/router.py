@@ -156,6 +156,38 @@ class CardPlanJobRequest(CamelModel):
         return self
 
 
+# 정리 입력 상한(docs/ai/agent-summary.md 7.2). research가 먼저 400으로 거르고, 여기서 한 번 더 막는다
+SUMMARY_INSTRUCTION_MAX = 2000
+SUMMARY_CARDS_MAX = 50
+
+
+class SummaryJobRequest(CamelModel):
+    """정리(SUMMARY) 요청(#630). 계약은 docs/backend/ai-contract.md 2.18, 설계는 docs/ai/agent-summary.md 7장.
+
+    기준 시점·허용 문서·판은 JobContext로 고정한다. `instruction`은 payload에만 있고 범위를 바꾸지 못한다.
+    고른 카드는 모두 캔버스 스냅샷에 있어야 한다(agent가 고른 카드만 펼친다)."""
+
+    summary_run_id: NonEmptyStr
+    as_of_date: date
+    instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=SUMMARY_INSTRUCTION_MAX)]
+    selected_card_ids: list[NonEmptyStr] = Field(min_length=1, max_length=SUMMARY_CARDS_MAX)
+    data_version: DataVersionRef | None = None
+    allowed_documents: list[AllowedDocument] = Field(default_factory=list)
+    canvas: CanvasSnapshot
+
+    @model_validator(mode="after")
+    def _check(self) -> "SummaryJobRequest":
+        """허용 문서 규칙과, 고른 카드가 중복 없이 모두 캔버스에 있는지 확인한다."""
+        _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        _check_public_scope(self.data_version, self.allowed_documents)
+        if len(set(self.selected_card_ids)) != len(self.selected_card_ids):
+            raise ValueError("같은 카드를 두 번 고를 수 없습니다.")
+        card_ids = {c.get("id") for c in self.canvas.cards}
+        if any(card_id not in card_ids for card_id in self.selected_card_ids):
+            raise ValueError("고른 카드가 캔버스에 없습니다.")
+        return self
+
+
 # 평가 분기 형식(agent-evaluation.md 2.2). 예: 2026Q2
 EVALUATION_QUARTER = r"^\d{4}Q[1-4]$"
 
@@ -284,6 +316,20 @@ def start_card_plan(body: CardPlanJobRequest, service: ServiceDep) -> JobStartRe
         as_of_date=body.as_of_date,
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.card_plan_run_id,
+        **_scope(body.data_version, body.allowed_documents),
+    )
+    return JobStartResponse(job_id=job_id)
+
+
+@router.post("/summary", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
+def start_summary(body: SummaryJobRequest, service: ServiceDep) -> JobStartResponse:
+    """정리를 시작한다(#630). 같은 summaryRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
+    job_id = service.create_job(
+        JobType.SUMMARY,
+        _payload(body),
+        as_of_date=body.as_of_date,
+        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
+        idempotency_key=body.summary_run_id,
         **_scope(body.data_version, body.allowed_documents),
     )
     return JobStartResponse(job_id=job_id)
