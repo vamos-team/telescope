@@ -107,7 +107,8 @@ function jumpSection(value: string) {
   activeSec.value = value;
   section.scrollIntoView({ block: "start", behavior: "smooth" });
 }
-watch(tab, () => { unpin(); periodHidden.value = false; lastTop = 0; if (stageEl.value) stageEl.value.scrollTop = 0; });
+// 탭을 바꾸거나 패널을 다시 열면 맨 위에서 시작한다(다시 열면 스크롤 요소가 새로 만들어짐)
+watch([tab, () => props.open], () => { unpin(); periodHidden.value = false; lastTop = 0; if (stageEl.value) stageEl.value.scrollTop = 0; });
 // 재무제표: 공시 표 검색(통합 검색 재무제표와 같은 API)으로 회사마다 재무상태표 · 손익계산서 · 현금흐름표를 찾고,
 // 통합 검색과 같은 방식(회사 + 표 이름 + 기준 한 줄 + 분기별 토글)으로 묶는다
 const STATEMENT_QUERIES = [["재무상태표", "자산총계"], ["손익계산서", "영업이익"], ["현금흐름표", "영업활동현금흐름"]] as const;
