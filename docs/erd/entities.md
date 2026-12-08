@@ -193,6 +193,7 @@ erDiagram
         bigint lastEditedBy FK
         datetime lastEditedAt
         datetime deletedAt
+        string createdSource
     }
     CANVAS_SHARE {
         bigint id PK
@@ -633,6 +634,7 @@ erDiagram
 | `lastEditedBy` | bigint FK | 마지막으로 고친 사용자 |
 | `lastEditedAt` | datetime | 마지막으로 고친 시각 |
 | `deletedAt` | datetime | 삭제 표시. 값이 있으면 목록에서 숨긴다 |
+| `createdSource` | string | 만든 곳 `web`(브라우저) · `stela`(telescope-cli). 표시용, 기본값 `web`(`V31__add_canvas_created_source.sql`, #570) |
 
 **CanvasShare** — 직접 초대한 사람별 권한
 

@@ -116,7 +116,16 @@ public class CanvasService {
      */
     @Transactional
     public CanvasSummaryResponse create(Long userId, CanvasCreateRequest request) {
-        Canvas canvas = canvasRepository.save(Canvas.create(request.name(), request.quarter(), userId));
+        return create(userId, request, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #create(Long, CanvasCreateRequest)}와 같고, 만든 요청을 보낸 곳({@link RequestSource}, #570)을 캔버스에 남긴다.
+     * 만들기는 이벤트·요청 기록 행을 만들지 않아(#561 D29) 캔버스 행에 둔다. 표시용이다.
+     */
+    @Transactional
+    public CanvasSummaryResponse create(Long userId, CanvasCreateRequest request, String source) {
+        Canvas canvas = canvasRepository.save(Canvas.create(request.name(), request.quarter(), userId, source));
         Set<Long> editors = new LinkedHashSet<>(request.editorIds() == null ? List.of() : request.editorIds());
         editors.remove(userId);
         people.requireExist(editors);
@@ -334,8 +343,10 @@ public class CanvasService {
     /** 목록 한 줄. 사람 이름은 미리 읽어 둔 표({@code refs})에서 꺼낸다. */
     private static CanvasSummaryResponse summary(Canvas c, CanvasRole myRole, long cardCount, Map<Long, UserRef> refs) {
         LocalDateTime updatedAt = c.getLastEditedAt() != null ? c.getLastEditedAt() : c.getCreatedAt();
+        // TODO(#570): createdSource를 화면 어디에 보일지(목록 카드 배지 등)는 frontend가 정한다(#569에 문의). 정해지면
+        //  응답 필드는 그대로 두고 화면만 붙이면 되며, 쓰지 않기로 하면 이 필드와 canvas.created_source를 정리한다
         return new CanvasSummaryResponse(c.getId(), c.getName(), c.getQuarter(), CanvasPeople.of(refs, c.getOwnerId()),
-                myRole, updatedAt, CanvasPeople.of(refs, updatedByOf(c)), cardCount);
+                myRole, updatedAt, CanvasPeople.of(refs, updatedByOf(c)), cardCount, c.getCreatedSource());
     }
 
     /** 카드 목록을 응답 모양으로 펴고, 복원하지 못한 이유를 {@code warnings}에 더한다. */

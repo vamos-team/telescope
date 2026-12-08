@@ -56,8 +56,12 @@ public class CanvasController {
     /** 새 캔버스를 만든다. 만든 사람이 소유자가 된다. */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<CanvasSummaryResponse> create(@Valid @RequestBody CanvasCreateRequest request) {
-        return ApiResponse.success(canvasService.create(currentUser.currentUserId(), request));
+    public ApiResponse<CanvasSummaryResponse> create(@Valid @RequestBody CanvasCreateRequest request,
+                                                     @RequestHeader(value = RequestSource.HEADER, required = false) String source,
+                                                     @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        // 만든 곳은 이벤트 저장과 같은 규칙으로 정해 캔버스에 남긴다(#570, 표시용)
+        return ApiResponse.success(canvasService.create(currentUser.currentUserId(), request,
+                RequestSource.resolve(source, userAgent)));
     }
 
     /** 캔버스 이름을 바꾼다(소유자·편집). */

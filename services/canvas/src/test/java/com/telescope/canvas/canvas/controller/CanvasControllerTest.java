@@ -117,6 +117,19 @@ class CanvasControllerTest {
     }
 
     @Test
+    void 캔버스_만들기도_같은_규칙으로_만든_곳을_정한다() throws Exception {  // #570
+        String body = "{\"name\":\"검토\",\"quarter\":\"2026년 1분기\"}";
+
+        loggedIn().perform(post("/api/v1/canvases").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header("X-Client-Source", "stela")).andExpect(status().isCreated());
+        loggedIn().perform(post("/api/v1/canvases").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+
+        Mockito.verify(canvasService).create(eq(7L), any(), eq("stela"));
+        Mockito.verify(canvasService).create(eq(7L), any(), eq("web"));
+    }
+
+    @Test
     void requestId나_events가_없으면_400_C001() throws Exception {
         loggedIn().perform(post("/api/v1/canvases/1/events").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"events\":[]}"))
