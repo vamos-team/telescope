@@ -136,10 +136,14 @@ public class CanvasService {
         return summary(canvas, CanvasRole.OWNER, 0, people.refs(summaryPeople(canvas)));
     }
 
-    /** 이름을 바꾼다(소유자·편집). 비면 "제목 없는 캔버스". */
+    /**
+     * 이름을 바꾼다(소유자·편집). 비면 "제목 없는 캔버스".
+     * 저장할 때 캔버스 행의 모든 열(분기·이벤트 번호 포함)을 다시 쓰므로, 분기 변경·공유 변경처럼 행을 잠그고 읽어
+     * 동시에 커밋된 다른 변경을 예전 값으로 덮어쓰지 않게 한다.
+     */
     @Transactional
     public CanvasSummaryResponse rename(Long canvasId, Long userId, String name) {
-        Canvas canvas = access.loadActive(canvasId);
+        Canvas canvas = access.loadActiveForUpdate(canvasId);
         CanvasRole role = access.requireEdit(canvas, userId);
         canvas.rename(name);
         canvas.markEdited(userId, LocalDateTime.now(clock));
