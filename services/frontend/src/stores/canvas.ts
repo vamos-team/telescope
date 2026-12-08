@@ -1113,12 +1113,6 @@ export const useCanvas = defineStore("canvas", {
       c.rows = c.rows.filter((x) => x !== r);
       this.emit({ type: "remove_row", card_id: id, r });
     },
-    editCell(id: string, r: number, c: number, value: number | null) {
-      if (this.blocked()) return;
-      const card = this.cards.find((x) => x.id === id) as TableCard;
-      card.edits[`${r},${c}`] = value;
-      this.emit({ type: "edit_cell", card_id: id, r, c, value });
-    },
     setPeriod(id: string, c: number) {
       if (this.blocked()) return;
       (this.cards.find((x) => x.id === id) as TableCard).vcol = c;

@@ -322,7 +322,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `remove_row`      | `cardId`, `r`                               | —                                                                                  |
 | `select_period`   | `cardId`, `c`                               | — (비교 열이 `cols[0]`이 아니면 `add_card` 뒤에 함께 보냄)                                       |
 | `sort_card`       | `cardId`, `key`, `desc`                     | — (`key`가 `null`이면 정렬 해제)                                                          |
-| `edit_cell`       | `cardId`, `r`, `c`, `value`                 | 값을 수정함                                                                             |
+| `edit_cell`       | `cardId`, `r`, `c`, `value`                 | 값을 수정함 (화면에서 보내지 않음. 예전 저장본 · 다른 클라이언트에서 받으면 수정값으로 반영) |
 | `revert_card`     | `cardId`                                    | — (화면에서 보내지 않음. 받으면 수정값을 모두 지움)                                                    |
 | `add_doc`         | `cardId`, `docId`                           | 자료를 올림                                                                             |
 | `add_dash`        | `cardId`, `panel`                           | 대시보드를 올림                                                                           |
@@ -448,7 +448,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 `tableId`는 `{rceptNo}:{roleCode}`(예: `20260515000123:D210000`)다. 같은 접수번호를 다시 적재해도 바뀌지 않아야 한다. 카드는 원본 대신 이 값과 고른 행·열, 수정값만 저장하고 다시 조회한다(3.5).
 
-**행 위치 안정성.** 카드의 고른 행(`rows`)과 수정값(`edits`의 `"r,c"` 키)은 행 번호 `r`로 저장하고 조작 이벤트(`add_rows` · `remove_row` · `edit_cell`, 3.6)도 `r`로 보낸다. 그래서 `tableId`만 안정적이면 부족하다: **행 번호도 같아야** 복원한 카드가 같은 계정을 가리킨다. 행 순서가 밀리면 수정값이 다른 계정에 붙는다. 계약은 다음과 같다.
+**행 위치 안정성.** 카드의 고른 행(`rows`)과 수정값(`edits`의 `"r,c"` 키)은 행 번호 `r`로 저장하고 조작 이벤트(`add_rows` · `remove_row` · `edit_cell`, 3.6)도 `r`로 보낸다(`edit_cell`은 화면에서 더 보내지 않지만 예전 저장본에 남아 있다). 그래서 `tableId`만 안정적이면 부족하다: **행 번호도 같아야** 복원한 카드가 같은 계정을 가리킨다. 행 순서가 밀리면 수정값이 다른 계정에 붙는다. 계약은 다음과 같다.
 
 - 서버는 같은 `tableId`를 다시 적재할 때 행 순서를 유지한다. 행은 같은 원본 XBRL의 presentation 트리에서 `display_order`로 뽑으므로, 적재기(`loader_version`)를 바꾸지 않으면 같은 순서가 나온다.
 - 적재기를 바꿔 순서를 유지할 수 없으면 `dataset.version`(= `filing.loader_version`)을 올린다. 화면은 카드에 저장한 `datasetVersion`과 응답의 `dataset.version`을 비교해 복원 방법을 고른다.

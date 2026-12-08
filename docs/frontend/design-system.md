@@ -280,7 +280,7 @@
 
 | 종류 | 선택자 | 글자 · 여백 | 선 · 상태 |
 |---|---|---|---|
-| 카드 표 | `table.g` | 13px, 머리 12px medium 캡션 `7 10`, 셀 `6 10` | 캔버스 안: 머리 아래 1px 선만, 셀 구분선 없음. 머리 sticky. 행 hover hover색. 수정 셀 `td.v.edited` 강조색 bold + 강조 옅음 |
+| 카드 표 | `table.g` | 13px, 머리 12px medium 캡션 `7 10`, 셀 `6 10` | 캔버스 안: 머리 아래 1px 선만, 셀 구분선 없음. 머리 sticky. 행 hover hover색. 값 셀은 읽기 전용(포커스 없음). 예전에 저장된 수정값 셀 `td.v.edited` 강조색 bold + 강조 옅음, 원본은 툴팁 |
 | 원본 표 | `table.raw` | 13px, 머리 12px `8 10`, 셀 `6 10` | 행마다 1px 선. 고른 행 `tr.s` 브랜드 옅음, 일치 행 `tr.m` 강조 옅음, 꺼진 값 흐린 글자 |
 | 회원 표 | `.members table` | 14px, `10 12` | 바탕 떠 있는 면 + 1px 선, 반경 14, 머리 12px bold |
 | 대시보드 표 | `.dpanel .tbl` | 13px(사이드바 12px), 셀 `7 8` | 머리 아래 진한 선, 인용 셀 `cited-cell` 브랜드 옅음 bold. 히트맵 `table.heat` 셀 반경 6 |

@@ -34,8 +34,7 @@
 .flow-wrap.ro .vue-flow__node button,
 .flow-wrap.ro .vue-flow__node input,
 .flow-wrap.ro .vue-flow__node select,
-.flow-wrap.ro .vue-flow__node textarea,
-.flow-wrap.ro .vue-flow__node [contenteditable] {
+.flow-wrap.ro .vue-flow__node textarea {
   pointer-events: none;
 }
 
@@ -356,11 +355,6 @@ table.g td small {
 td.v {
   outline: none;
   border-radius: var(--radius-xs);
-}
-
-td.v:focus {
-  box-shadow: inset 0 0 0 2px var(--brand-primary-text);
-  background: var(--surface-elevated);
 }
 
 td.v.edited {

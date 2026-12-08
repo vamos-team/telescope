@@ -304,10 +304,11 @@ describe("대시보드 근거 표 펼치기 및 누락 표 안내 (D31 · D32)",
 
       // 다른 연결이나 수정이 생기면 순수 근거 표에서 해제되고, 선 메모가 붙은 연결은 접기에서 제외된다
       const firstId = expandedTableIds[0];
-      cv.editCell(firstId, 0, 0, 999);
+      // 화면에서는 값을 고칠 수 없지만 예전 저장본의 수정값(edits)은 남아 있을 수 있다
+      const firstEdits = (cv.cards.find((c) => c.id === firstId) as { edits: Record<string, number | null> }).edits;
+      firstEdits["0,0"] = 999;
       expect(cv.isPureDashEvidenceTable(firstId)).toBe(false);
-      cv.editCell(firstId, 0, 0, 17000);
-      delete (cv.cards.find((c) => c.id === firstId) as { edits: Record<string, number | null> }).edits["0,0"];
+      delete firstEdits["0,0"];
       expect(cv.isPureDashEvidenceTable(firstId)).toBe(true);
 
       // 접기를 누르면 펼쳐 둔 근거 표 카드와 연결이 함께 정리된다
