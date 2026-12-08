@@ -299,16 +299,25 @@ public class PythonAiClientStub implements PythonAiClient {
 
     /**
      * 계약(docs/ai/agent-summary.md 7.3) 모양의 가짜 정리 결과(#630). job-shell 가짜 모드({@code fake_summary_result})와 같은
-     * 규칙으로, 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만든다(발행일은 기준 시점). 그래서 research의 cite 재확인을 통과한다.
+     * 규칙으로, 뉴스·정리 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만든다(발행일은 기준 시점). 그래서 research의 cite 재확인을 통과한다.
      */
     static Map<String, Object> fakeSummaryResult(SummaryRequest request) {
         Map<Object, Map<String, Object>> cards = new LinkedHashMap<>();
         request.canvas().cards().forEach(c -> cards.put(c.get("id"), c));
         List<Map<String, Object>> claims = new ArrayList<>();
         List<Map<String, Object>> cites = new ArrayList<>();
+        List<Map<String, Object>> skipped = new ArrayList<>();
         StringBuilder body = new StringBuilder();
         for (String id : request.selectedCardIds()) {
             Map<String, Object> card = cards.getOrDefault(id, Map.of());
+            if ("summary".equals(card.get("kind"))) {
+                skipped.add(Map.of("cardId", id, "reason", "SUMMARY_NOT_SUPPORTED"));
+                continue;
+            }
+            if ("doc".equals(card.get("kind")) && String.valueOf(card.get("docId")).startsWith("news:")) {
+                skipped.add(Map.of("cardId", id, "reason", "NEWS_NOT_SUPPORTED"));
+                continue;
+            }
             if (!"table".equals(card.get("kind")) || !(card.get("tableId") instanceof String tableId)
                     || !(card.get("rows") instanceof List<?> rows) || rows.isEmpty()
                     || !(card.get("cols") instanceof List<?> cols) || cols.isEmpty()) {
@@ -331,7 +340,7 @@ public class PythonAiClientStub implements PythonAiClient {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("usedCardIds", cites.stream().map(c -> c.get("cardId")).toList());
         meta.put("expandedSourceCardIds", List.of());
-        meta.put("skippedCards", List.of());
+        meta.put("skippedCards", skipped);
         meta.put("droppedCites", 0);
         meta.put("droppedItems", 0);
         meta.put("blankedSentences", 0);
