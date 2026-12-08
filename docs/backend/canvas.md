@@ -41,6 +41,7 @@
 | `dash` | `panel` | `memo` |
 | `chart` | `sources`(원본 표 카드 ID) | `memo` |
 | `memo` | — | `text` (메모 카드 본문) |
+| `summary` (#630) | `summaryRunId`(research 정리 실행 번호), `text`(첫 주장, 표시용) | `memo` |
 
 ## 3. 이벤트 묶음 처리 순서 (`CanvasEventService.apply`)
 
@@ -175,7 +176,7 @@
 | `L1_sources` | `add_card`, `add_doc`, `add_dash`, `remove_card` |
 | `L2_workspace` | `add_memo`, `edit_memo`, `set_card_memo`, `set_link_memo`, `add_rows`, `remove_row`, `create_compare`, `add_link`, `remove_link` |
 | `L3_edits` | `edit_cell`, `revert_card`, `select_period`, `sort_card`, `confirm_mapping` |
-| 영향 없음 | `move_card` |
+| 영향 없음 | `move_card`, `add_summary`, `update_summary`(AI 정리 카드는 검토 입력이 아니다, D32) |
 
 묶음 안에서 가장 앞 층을 돌려준다. ai의 컨텍스트 층 구성이 정해지면 맞춘다.
 
@@ -374,6 +375,24 @@ backend를 화면 규약(`docs/frontend/api-spec.md` 3.5·3.6)에 맞췄다. 바
 - **`props`를 고치는 이벤트**(`add_rows`·`edit_cell` 등)는 `props`를 읽어 일부만 바꿔 쓰므로 만든 경로가 지워지지 않는다.
 - **범위 밖**: 화면 표시(카드의 stela 배지, "AI 제안" 표시)와 배치안을 놓을 때 `cardPlanRunId`를 싣는 일은 frontend 담당이다.
 - **확인**: `CanvasEventServiceTest`(stela가 만든 카드·메모가 열기·분석용 상태에 `stela`, 배치안 카드의 실행 번호가 카드를 고쳐도 남고 중계 이벤트에 실림, 손으로 만든 카드는 `null`, 0·음수·문자열·소수·불리언은 400이고 `null`은 받음, 만든 경로가 없는 예전 카드는 `web`·`null`).
+
+#### D32. AI 정리 카드(`summary`, #630)
+
+설계는 `docs/ai/agent-summary.md` 8장(#627·#628과 합의). research가 만든 정리 실행(`api-spec.md` 7.9)을 부른 쪽(화면, stella)이 카드로 놓는다. 닫힌 주장 카드(#498, PR #523)와 달리 사용자가 글을 고치지 않는다.
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 카드에 둘 값 | (a) `summaryRunId`, `text` (b) #629 안: `summaryRunId`, `title`, `sources`, `evidenceHash` | **(a)** — 주장 목록·본문·근거와 "근거 바뀜" 스냅샷은 research 실행에 이미 있다. 두 곳에 두면 어긋난다(설계 8장 합의) | (b): 지문 계산식을 화면과 stella가 따로 구현해야 하고 stella가 만든 카드에는 같은 지문이 없다 |
+| 글을 어디에 둘지 | (a) `props.text` (b) 메모 카드처럼 `text` 컬럼 | **(a)** — AI가 쓴 글이라 메모 본문 경로(버전 비교·작성자 제한)와 검토 에이전트의 메모 입력에 섞이지 않게 한다(설계 K9). 응답에서는 `props`가 펼쳐져 `text`로 보인다 | (b): `textVersion`이 생기고 메모처럼 다뤄진다 |
+| 다시 생성 | (a) `update_summary { cardId, summaryRunId, text }` (b) 카드를 지우고 새로 놓기 | **(a)** — 위치·근거 선·카드 메모·만든 곳(`createdSource`)을 그대로 둔다. 예전 실행은 research에 남는다 | (b): 선과 카드 메모가 사라진다 |
+| `text` 길이 상한 | 거절 / 자르기 | **500자(코드 포인트)에서 자른다**. 비면 `400 C001`. 표시용 한 줄이고 전체 글은 research에 있어, 길다는 이유로 근거 선까지 든 묶음을 통째로 거절하지 않는다. 화면·stella도 같은 상한에서 자르면 서버에서 잘릴 일이 없다 | 거절: LLM이 쓴 첫 주장이 길면 stella 도구가 카드를 못 놓고 실패한다 |
+| `summaryRunId` 확인 | 형식만(1 이상의 정수) / research에 물어보기 | **형식만** — D31의 `cardPlanRunId`와 같은 이유. research가 결과를 실행의 캔버스 권한으로만 보여 준다 | 서비스 간 호출이 저장 경로에 생긴다 |
+| 컨텍스트 층 | L2 / 영향 없음 | **영향 없음** — 검토 에이전트는 `summary` 카드를 읽지 않는다(설계 8.3). 같은 묶음의 `add_link`는 L2다 | — |
+
+- 지운 정리 카드를 가리키는 `update_summary`는 다른 수정 이벤트처럼 무시하고 기록하지 않는다(D9). 정리 카드가 아닌 카드면 `400 C001`.
+- 활동 로그: `add_summary` "AI 정리를 만듦", `update_summary` "AI 정리를 다시 만듦".
+- 분석용 상태(12장)에도 같은 모양으로 들어간다. 정리 에이전트는 `summary` 카드를 근거로 고르면 건너뛴다(설계 6장 ①).
+- 확인: `CanvasEventServiceTest`(stela가 놓은 카드의 실행 번호·글·만든 곳·`textVersion` 없음·활동 로그, 다시 생성 뒤 위치·만든 곳 유지와 층 없음, 500자 자르기·빈 글·형식 오류·다른 종류·보기 권한 거절, 지운 카드 무시).
 
 ## 8. 사람 이름·부서 채우기 (#149)
 

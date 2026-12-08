@@ -658,6 +658,19 @@ def register(registry: PipelineRegistry) -> None:
 - 가짜 모드: 리포트·쟁점·가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 둔 결과. 글에 가짜 결과라고 적는다.
 - 실제 모드에서 ai 등록 함수가 `EVALUATION`을 붙이지 않으면 `501`. agent의 `evaluation.register`는 `JobType.EVALUATION`이 있으면 붙인다(#299).
 
+### 2.18 정리 호출 계약 (#630) — 구현됨
+
+설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 정리 카드는 `canvas.md` D32.
+
+- 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
+- 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
+- **범위 고정**: `asOfDate`·허용 문서 ID·`dataVersion`(판·`embed`·공용 문서 내용 버전)은 분석과 같이 `JobContext`로 고정한다(2.14). `instruction`·`selectedCardIds`·`canvas`는 payload에만 있어 범위를 바꾸지 못한다.
+- **요청 확인**(어긋나면 `422`): `instruction`은 앞뒤 공백을 지운 뒤 1~2,000자, `selectedCardIds`는 1~50개·중복 없음·모두 `canvas.cards`의 `id`에 있어야 한다. 허용 문서는 분석과 같은 규칙(기준 시점 뒤 발행 금지, 예산서 하나까지, 중복 금지, 공용 문서면 판과 `embed` 필요)이다. research가 같은 조건을 먼저 확인해 화면에 `400 C001`로 돌려준다.
+- **결과 확인**(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)과 `summary`(객체)가 있어야 한다. 칸별 확인과 cite 재확인(C6·C9·C10)은 research가 저장할 때 한다(`api-spec.md` 7.9).
+- **시간 상한** `SUMMARY_TIMEOUT_SECONDS`(기본 300초, 카드 구성과 같은 임시 값). 넘기면 `FAILED`.
+- **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만들고(발행일은 기준 시점), 뉴스·정리 카드는 `skippedCards`로 건너뛴다. 가짜임을 `gaps`·`meta.warnings`에 밝힌다(`fake_summary_result`). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+- **등록**: 실제 모드는 ai 등록 함수(`summary/register.py`)가 `JobType.SUMMARY`가 있으면 붙인다(설계 7.1). 붙이지 않으면 `501`.
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |
