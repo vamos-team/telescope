@@ -1434,4 +1434,10 @@ table.raw tr.s td {
   .cview {
     position: relative;
   }
+
+  /* 패널이 캔버스 위에 덮이므로 접기 버튼을 패널 왼쪽 가장자리로 옮긴다 */
+  .flow-wrap .float.fr.open {
+    right: calc(min(var(--sp-w, 420px), 92vw) + var(--space-2));  /* 사이드바와 간격은 다른 플로팅 버튼 사이와 같게(#620) */
+    z-index: var(--z-drawer);
+  }
 }

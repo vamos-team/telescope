@@ -40,6 +40,8 @@ import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
+import { linkEnds, linkOrigin, movedBetween } from "./components/edgeRouting";
+import { leftSidebarShortcutAction, resetOpenedGroups } from "./components/leftPanelGroups";
 import { displayQuarter } from "./local/period";
 import { parse, sync, type Route } from "./router";
 
@@ -73,25 +75,6 @@ function cardKind(id: string) {
   return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : "비교";
 }
 const infoOpen = ref(false); // 페이지 정보 팝오버
-const sidebarMenu = ref<{ side: "left" | "right"; x: number; y: number }>();
-function openSidebarMenu(event: MouseEvent, side: "left" | "right") {
-  event.preventDefault();
-  sidebarMenu.value = {
-    side,
-    x: Math.min(event.clientX, window.innerWidth - 108),
-    y: Math.min(event.clientY, window.innerHeight - 48),
-  };
-  nextTick(() => document.querySelector<HTMLButtonElement>(".sidebar-context button")?.focus());
-}
-function hideSidebar() {
-  const side = sidebarMenu.value?.side;
-  if (side === "left") lpOpen.value = false;
-  if (side === "right") spOpen.value = false;
-  sidebarMenu.value = undefined;
-  nextTick(() => document.querySelector<HTMLButtonElement>(
-    side === "left" ? ".float.fl" : ".float.fr",
-  )?.focus());
-}
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
 // 왼쪽 · 위 변 조절로 옮긴 위치는 저장 좌표(cv.cards)와 분리한 화면 상태로 둔다. 크기도 저장하지 않으므로 다시 열면 둘 다 원래대로(#553).
 // 카드를 끌어 옮기면 그때 저장 좌표에 합친다
@@ -308,14 +291,34 @@ function onDragStop(e: NodeDragEvent) {
 }
 // 화살표는 끌기 시작한 카드 → 놓은 카드. Vue Flow는 들어오는 점(왼쪽 tl)에서 시작하면 출발 · 도착을 뒤집어 주므로 되돌린다
 // 붙는 점은 위 sides()가 카드 위치로 정함
+// 클릭으로 잇기(연결점 클릭 → 다른 카드 연결점 클릭, #620)는 처음 누른 카드가 출발. 끌어서 잇는 중(connectionStartHandle)이면 끌기 시작한 카드가 우선이다.
+// 두 번째 클릭의 mousedown도 끌기 시작(connectStart)을 보내지만 mouseup에서 끝나므로 클릭 연결 시점에는 끌기 시작점이 비어 있다
 let connectFrom: string | null = null;
-flow.onConnect((c) => c.target === connectFrom ? cv.addLink(c.target, c.source) : cv.addLink(c.source, c.target));
+flow.onConnect((c) => cv.addLink(...linkEnds(c, linkOrigin(flow.connectionStartHandle.value?.nodeId, flow.connectionClickStartHandle.value?.nodeId, connectFrom))));
 // 다시 이으면 새 ID의 선이 생기므로 그 선을 골라 둔다(연결 바 유지, 바로 Delete로 끊을 수 있게)
 flow.onEdgeUpdate(({ edge, connection }) => { const nid = cv.relink(edge.id, connection.source, connection.target); if (nid) selectLink(nid); });
 // 선을 끄는 동안에는 모든 카드의 연결 점을 보여 줌(평소에는 마우스를 올린 카드만)
 const linking = ref(false);
-flow.onConnectStart(({ nodeId }) => { linking.value = true; connectFrom = nodeId ?? null; });
-flow.onConnectEnd(() => { linking.value = false; });
+// 클릭 대기 중에 실제로 끌어서 이었으면(포인터가 움직임) 클릭 대기를 풂. 제자리 누르기는 클릭 잇기의 두 번째 클릭이므로 두고 click에서 처리
+let connectDownAt: { x: number; y: number } | null = null;
+const pointOf = (e?: MouseEvent | TouchEvent) => !e ? null : "touches" in e ? (e.changedTouches[0] ? { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY } : null) : { x: e.clientX, y: e.clientY };
+flow.onConnectStart(({ nodeId, event }) => { linking.value = true; connectFrom = nodeId ?? null; connectDownAt = pointOf(event); });
+flow.onConnectEnd((event) => {
+  linking.value = false;
+  if (movedBetween(connectDownAt, pointOf(event))) cancelClickConnect();
+  connectDownAt = null;
+});
+// 클릭으로 잇기: 첫 클릭 뒤 다른 카드의 연결점을 모두 보여 주고, 두 번째 클릭 · 취소로 끝낸다
+flow.onClickConnectStart(() => { linking.value = true; });
+flow.onClickConnectEnd(() => { linking.value = false; });
+/** 클릭으로 잇기 대기 중이면 취소하고 true. Esc · 빈 곳 클릭 · 캔버스 전환 · 보기 전용 전환에서 부른다 */
+function cancelClickConnect(): boolean {
+  if (!flow.connectionClickStartHandle.value) return false;
+  flow.endConnection(undefined, true);
+  linking.value = false;
+  return true;
+}
+watch(() => cv.readOnly, (ro) => { if (ro) cancelClickConnect(); });
 // 선 끝을 끌어 다시 잇는 동안에도 모든 카드의 연결 점을 보여 줌(카드 바깥에서 연결 반경으로 붙일 때)
 flow.onEdgeUpdateStart(() => { linking.value = true; });
 flow.onEdgeUpdateEnd(() => { linking.value = false; });
@@ -335,6 +338,7 @@ const link = computed(() => cv.links.find((l) => l.id === selLink.value) ?? null
 const linkOwn = computed(() => !link.value?.memo || cv.ownsMemo(link.value.memoById, link.value.memoBy));
 // 카드 누르기: 그냥 누르면 그 카드 하나(이어진 카드 강조), Shift를 누른 채면 여러 장 고르기
 function onNodeClick({ node, event }: NodeMouseEvent) {
+  if ((event.target as Element | null)?.closest?.(".vue-flow__handle")) return;  // 연결점 클릭은 선 잇기만, 카드는 고르지 않는다(#620)
   selLink.value = null;
   if ((event as MouseEvent).shiftKey) {
     const base = cv.selected.length ? cv.selected : active.value ? [active.value] : [];
@@ -945,7 +949,7 @@ const pickedIds = () => cv.selected.length ? cv.selected : active.value ? [activ
 const tool = ref<"select" | "hand">("select");
 const spaceDown = ref(false);
 let boxed = false;
-const onPaneClick = () => { if (!boxed) clearSel(); };
+const onPaneClick = () => { cancelClickConnect(); if (!boxed) clearSel(); };
 const box = ref<{ x0: number; y0: number; x: number; y: number } | null>(null);
 const boxStyle = computed(() => { const b = box.value; if (!b) return {};
   return { left: Math.min(b.x0, b.x) + "px", top: Math.min(b.y0, b.y) + "px", width: Math.abs(b.x - b.x0) + "px", height: Math.abs(b.y - b.y0) + "px" }; });
@@ -994,6 +998,9 @@ const key = (e: KeyboardEvent) => {
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
+  // ⌘S: 왼쪽 사이드바 열기 · 닫기(#620). 캔버스 화면에서만, 브라우저 '페이지 저장'은 막음. 모달(새 페이지 · 검토 기준 · 튜토리얼 등)이 떠 있거나 키를 누르고 있으면(반복) 토글하지 않음
+  const sidebarAct = view.value === "canvas" ? leftSidebarShortcutAction(e, !!document.querySelector('[aria-modal="true"]')) : null;
+  if (sidebarAct) { e.preventDefault(); if (sidebarAct === "toggle") lpOpen.value = !lpOpen.value; }
   // ⌘K: 오른쪽 사이드바(자료 검색) 열기 · 닫기
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !cv.readOnly) {
     e.preventDefault();
@@ -1044,6 +1051,7 @@ const key = (e: KeyboardEvent) => {
     }
   }
   if (e.key === "Escape" && !typing()) {
+    if (cancelClickConnect()) return;
     if (promptOpen.value) closePrompt();
     else if (infoOpen.value) infoOpen.value = false;
     else if (cv.followingUserId != null) cv.stopFollowing();
@@ -1051,7 +1059,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, () => { resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1153,14 +1161,14 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
     <!-- 캔버스 화면 (숨겨도 Vue Flow 상태 유지) -->
     <div v-show="view === 'canvas'" ref="cview" class="cview">
       <LeftPanel v-if="lpOpen" :info-open="infoOpen" @info="infoOpen = !infoOpen"
-        @focus="focusCard" @link="focusLink" @close="lpOpen = false" @contextmenu="openSidebarMenu($event, 'left')" />
-      <div class="flow-wrap" :class="{ ro: cv.readOnly, spc: !spOpen, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor }"
-        :style="{ '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor }"
+        @focus="focusCard" @link="focusLink" @close="lpOpen = false" />
+      <div class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor }"
+        :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor }"
         @pointerdown.capture="resizeCard" @pointerdown="boxStart" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="onCanvasLeave">
-        <!-- 닫힌 사이드바를 다시 열기 -->
-        <button v-if="!lpOpen" class="float fl" data-tip="근거 카드 · 메모 보기" aria-label="왼쪽 사이드바 보기" @click="lpOpen = true">
+        <!-- 사이드바 열기 · 접기. 캔버스 가장자리에 붙어 있어 열린 패널 너비를 그대로 따라간다 -->
+        <button type="button" class="float fl" :class="{ open: lpOpen }" :data-tip="lpOpen ? '사이드바 접기 (⌘S)' : '근거 카드 · 메모 보기 (⌘S)'" :aria-label="lpOpen ? '왼쪽 사이드바 접기' : '왼쪽 사이드바 보기'" @click="lpOpen = !lpOpen">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
-        <button v-if="!spOpen" class="float fr" data-tip="자료 검색 보기" aria-label="오른쪽 사이드바 보기" @click="openSearch">
+        <button type="button" class="float fr" :class="{ open: spOpen }" :data-tip="spOpen ? '사이드바 접기' : '자료 검색 보기'" :aria-label="spOpen ? '오른쪽 사이드바 접기' : '오른쪽 사이드바 보기'" @click="spOpen ? (spOpen = false) : openSearch()">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
         <!-- 빈 캔버스 안내(가운데 흰 안내창): 사이드바가 닫혀 있으면 자료 추가 버튼, 열려 있으면 끌어다 올리라는 문구 -->
         <div v-if="!cv.cards.length && cv.canEdit" class="canvas-empty"><div class="cebox">
@@ -1296,7 +1304,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
         </VueFlow>
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
-      <SourcePanel @contextmenu="openSidebarMenu($event, 'right')" :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
+      <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
       <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
            캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
@@ -1336,13 +1344,6 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
   <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" @close="cv.openDocReport(null)" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
-  <Teleport to="body">
-    <div v-if="sidebarMenu" class="sidebar-context" @pointerdown.self="sidebarMenu = undefined" @contextmenu.prevent @keydown.esc.stop="sidebarMenu = undefined">
-      <div class="per-pop" :style="{ left: sidebarMenu.x + 'px', top: sidebarMenu.y + 'px' }">
-        <button type="button" @click="hideSidebar">숨기기</button>
-      </div>
-    </div>
-  </Teleport>
   <PageInfo v-if="infoOpen" @close="infoOpen = false" />
   </template>
   <NewCanvasDialog v-if="cv.creating" />
