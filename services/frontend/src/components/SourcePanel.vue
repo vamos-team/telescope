@@ -105,7 +105,7 @@ function jumpSection(value: string) {
   if (!section || !stageEl.value?.contains(section)) return;
   jumped = true;
   activeSec.value = value;
-  section.scrollIntoView({ block: "start", behavior: "smooth" });
+  section.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
 // 탭을 바꾸거나 패널을 다시 열면 맨 위에서 시작한다(다시 열면 스크롤 요소가 새로 만들어짐)
 watch([tab, () => props.open], () => { unpin(); periodHidden.value = false; lastTop = 0; if (stageEl.value) stageEl.value.scrollTop = 0; });
