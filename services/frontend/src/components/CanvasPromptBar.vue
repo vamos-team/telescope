@@ -1,18 +1,14 @@
 <script setup lang="ts">
-// 하단 중앙바(.dockbar) 자리를 대체해 열리는 AI 프롬프트 입력창(#528, #527 PR #532 계약).
-// 기준 시점은 서버가 캔버스 분기에서 계산하므로 입력창은 문장(1~500자)만 받는다.
-// 아이콘 클릭 또는 / (⌘/ · Ctrl+/)로 즉시 포커스되며, Esc · 바깥 클릭 · 배치 완료 시 원래 도크바로 돌아간다.
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+// 화면 아래에 열린 채 고정되는 stella(AI) 입력창(#528, #628). 하단 중앙바 자리를 대신한다.
+// 안내 문구는 입력창 안에 두지 않는다: 질문 · 추천 · 진행 · 결과 · 오류는 입력창 위 stella 말풍선(App)이 말한다.
+// 캔버스 바탕을 눌러도 접히지 않고, Esc나 오른쪽 × 버튼으로만 닫힌다. 같은 입력창을 AI 카드 구성(plan)과 AI 정리(summary)가 함께 쓴다.
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { EXTERNAL_AI_PROMPT_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../sync/config";
 import { SUMMARY_INSTRUCTION_MAX } from "./summaryCard";
-import type { Job } from "../sync/http";
-import { formatElapsed } from "./analysisLoading";
-import NoticeBanner from "./NoticeBanner.vue";
 
-// 같은 입력창을 AI 카드 구성(plan)과 AI 정리(summary, #628)가 함께 쓴다. 모드에 따라 문구 · 글자 수 상한만 다르다
 const MODES = {
-  plan: { max: 500, example: "SKT 해킹 사태로 영업이익이 감소한 원인과 관련 재무표를 찾아줘", region: "AI 카드 배치 입력창", input: "AI 카드 배치 문장 입력", send: "카드 배치 실행", unit: "문장은", notice: EXTERNAL_AI_PROMPT_NOTICE },
-  summary: { max: SUMMARY_INSTRUCTION_MAX, example: "핵심 주장 세 가지와 근거를 짧게 정리해 줘", region: "AI 정리 지시 입력창", input: "AI 정리 지시 입력", send: "정리 실행", unit: "지시는", notice: EXTERNAL_AI_SUMMARY_NOTICE },
+  plan: { max: 500, region: "AI 카드 구성 입력창", input: "AI 카드 구성 문장 입력", send: "카드 구성 실행", unit: "문장은", notice: EXTERNAL_AI_PROMPT_NOTICE },
+  summary: { max: SUMMARY_INSTRUCTION_MAX, region: "AI 정리 지시 입력창", input: "AI 정리 지시 입력", send: "정리 실행", unit: "지시는", notice: EXTERNAL_AI_SUMMARY_NOTICE },
 } as const;
 
 export interface PromptFeedback {
@@ -22,29 +18,24 @@ export interface PromptFeedback {
 
 const props = defineProps<{
   prompt: string;
-  pageQuarter: string;
   busy: boolean;
-  jobStatus: Job["status"] | null;
-  elapsedSec: number;
-  feedback: PromptFeedback | null;
-  retryLabel?: string;
   /** 기본은 AI 카드 구성. summary면 고른 근거 카드를 정리한다 */
   mode?: keyof typeof MODES;
   /** summary 모드: 근거 카드 수 */
   sourceCount?: number;
+  /** 말풍선의 말(stella가 지금 하는 말). 입력창이 그 말로 설명되게 잇는다 */
+  describedBy?: string;
 }>();
 const m = computed(() => MODES[props.mode ?? "plan"]);
 
 const emit = defineEmits<{
   "update:prompt": [value: string];
   submit: [];
-  retry: [];
   cancelJob: [];
   close: [restoreFocus: boolean];
   clearFeedback: [];
 }>();
 
-const root = ref<HTMLElement | null>(null);
 const box = ref<HTMLTextAreaElement | null>(null);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 
@@ -55,27 +46,14 @@ const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && !overLi
 function resizeBox() {
   const el = box.value;
   if (!el) return;
-  if (!props.prompt) {
-    el.style.height = "36px";
-    return;
-  }
   el.style.height = "36px";
-  el.style.height = `${Math.min(112, Math.max(36, el.scrollHeight))}px`;
+  if (props.prompt) el.style.height = `${Math.min(112, Math.max(36, el.scrollHeight))}px`;
 }
 
 function onInput(e: Event) {
-  const value = (e.target as HTMLTextAreaElement).value;
-  emit("update:prompt", value);
-  if (props.feedback) emit("clearFeedback");
+  emit("update:prompt", (e.target as HTMLTextAreaElement).value);
+  emit("clearFeedback");
   nextTick(resizeBox);
-}
-
-function onDocPointerDown(e: PointerEvent) {
-  const target = e.target as Node | null;
-  if (target && root.value && !root.value.contains(target)) {
-    // 바깥 클릭으로 닫을 때는 사용자가 클릭한 대상의 포커스를 덮어쓰지 않는다
-    emit("close", false);
-  }
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -85,74 +63,40 @@ function onKeydown(e: KeyboardEvent) {
     emit("close", true);
     return;
   }
-  if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !props.prompt.trim()) {
-    e.preventDefault();
-    const example = m.value.example;
-    emit("update:prompt", example);
-    if (props.feedback) emit("clearFeedback");
-    nextTick(() => {
-      resizeBox();
-      const el = box.value;
-      if (el) el.setSelectionRange(example.length, example.length);
-    });
-    return;
-  }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     if (canSubmit.value) emit("submit");
   }
 }
 
+/** 입력창으로 포커스를 옮긴다. 추천 문장이 채워져 있으면 전체를 골라 바로 고쳐 쓸 수 있게 한다 */
+function focusBox(selectAll = false) {
+  nextTick(() => {
+    resizeBox();
+    const el = box.value;
+    if (!el) return;
+    el.focus();
+    if (selectAll && el.value) el.select();
+  });
+}
+defineExpose({ focusBox });
+
 watch(() => props.prompt, () => nextTick(resizeBox));
 // 실행 시작(busy=true) 시 취소 버튼으로, 취소·실패 복귀(busy=false) 시 다시 생긴 textarea로 키보드 포커스를 잇는다
 watch(() => props.busy, (isBusy) => {
-  nextTick(() => {
-    if (isBusy) {
-      // 키보드 흐름은 취소 버튼으로 잇는다. 포커스 표시는 옅은 토큰(--focus-ring-soft)(#553)
-      cancelBtn.value?.focus();
-    } else {
-      resizeBox();
-      box.value?.focus();
-    }
-  });
+  nextTick(() => { if (isBusy) cancelBtn.value?.focus(); else focusBox(); });
 });
 
-onMounted(() => {
-  document.addEventListener("pointerdown", onDocPointerDown, true);
-  nextTick(() => {
-    resizeBox();
-    box.value?.focus();
-  });
-});
-
-onUnmounted(() => {
-  document.removeEventListener("pointerdown", onDocPointerDown, true);
-});
+onMounted(() => focusBox(true));
 </script>
 
 <template>
-  <div ref="root" class="cpbar-wrap" role="region" :aria-label="m.region" @keydown.esc.stop.prevent="emit('close', true)">
-    <NoticeBanner
-      v-if="feedback"
-      :tone="feedback.kind === 'error' ? 'error' : 'warn'"
-      variant="inline"
-      class="cpbar-fb"
-      dismissible
-      @dismiss="emit('clearFeedback')"
-    >
-      {{ feedback.text }}
-      <template v-if="feedback.kind === 'error'" #actions>
-        <button type="button" class="cpbar-retry" :disabled="!retryLabel && !canSubmit" @click="emit('retry')">{{ retryLabel || "다시 시도" }}</button>
-      </template>
-    </NoticeBanner>
-
+  <div class="cpbar-wrap" role="region" :aria-label="m.region" @keydown.esc.stop.prevent="emit('close', true)">
     <form class="cpbar" @submit.prevent="canSubmit && emit('submit')">
-      <!-- 진행 문구는 입력창 위 스텔라 아래(질문 자리)에 뜬다(App prompt-host, #553). 여기는 기준 시점 · 경과 시간 · 취소만 -->
+      <!-- 진행 문구 · 경과 시간은 stella 말풍선이 말한다. 여기는 취소만 -->
       <div v-if="busy" class="cpbar-busy">
         <span class="cpbar-spin" aria-hidden="true" />
-        <div class="cpbar-btxt">
-          <small>기준: {{ pageQuarter }} · {{ formatElapsed(elapsedSec) }}</small>
-        </div>
+        <span class="cpbar-btxt" />
         <button ref="cancelBtn" type="button" class="cpbar-act" @click="emit('cancelJob')">취소</button>
       </div>
 
@@ -163,25 +107,19 @@ onUnmounted(() => {
             class="cpbar-in"
             :value="prompt"
             rows="1"
-            :aria-placeholder="`${m.example} (Tab으로 입력)`"
             :aria-label="m.input"
             :aria-invalid="overLimit || undefined"
-            aria-describedby="cpbar-ai-note"
+            :aria-describedby="[describedBy, 'cpbar-ai-note'].filter(Boolean).join(' ')"
             @input="onInput"
             @keydown="onKeydown"
           />
-          <!-- 예시 문장 끝에 Tab 태그를 붙여 보여 준다(#553). placeholder는 태그를 못 넣어 겹쳐 그린다 -->
-          <span v-if="!prompt" class="cpbar-ghost" aria-hidden="true"><span>{{ m.example }}</span><kbd>Tab</kbd></span>
         </div>
 
-        <button
-          type="submit"
-          class="cpbar-send"
-          :disabled="!canSubmit"
-          :aria-label="m.send"
-          title="실행 (Enter)"
-        >
+        <button type="submit" class="cpbar-send" :disabled="!canSubmit" :aria-label="m.send" title="실행 (Enter)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5" /></svg>
+        </button>
+        <button type="button" class="cpbar-x" aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="emit('close', true)">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></svg>
         </button>
       </div>
     </form>
@@ -200,13 +138,6 @@ onUnmounted(() => {
   display:grid;
   gap:6px;
 }
-.cpbar-fb{margin:0}
-.cpbar-retry{
-  height:26px;padding:0 10px;border-radius:var(--r-sm);font-size:12px;font-weight:700;
-  background:var(--surface);color:var(--t);border:1px solid var(--line-2);
-}
-.cpbar-retry:hover:not(:disabled){background:var(--bg-grey)}
-
 .cpbar{
   padding:8px 10px 8px 14px;
   background:var(--surface);
@@ -224,22 +155,18 @@ onUnmounted(() => {
 }
 .cpbar-in:focus{outline:none}
 .cpbar-field{flex:1;min-width:0;position:relative;display:flex}
-.cpbar-ghost{
-  position:absolute;left:2px;right:2px;top:7px;display:flex;align-items:center;gap:6px;
-  font-size:14px;line-height:22px;color:var(--t-ph);pointer-events:none;
-}
-.cpbar-ghost > span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cpbar-ghost kbd{
-  flex:none;padding:0 6px;border:1px solid var(--line-2);border-radius:5px;background:var(--bg-grey);
-  font:inherit;font-size:11px;font-weight:700;line-height:18px;color:var(--t-sub);
-}
-
 .cpbar-send{
   width:34px;height:34px;margin-bottom:1px;flex:none;display:inline-grid;place-items:center;
   border-radius:10px;background:var(--primary);color:var(--on-primary);
 }
 .cpbar-send:hover:not(:disabled){background:var(--primary-press)}
 .cpbar-send:disabled{background:var(--hover);color:var(--t-ph);cursor:not-allowed}
+.cpbar-x{
+  width:34px;height:34px;margin-bottom:1px;flex:none;display:inline-grid;place-items:center;
+  border-radius:10px;color:var(--t-cap);
+}
+.cpbar-x:hover{background:var(--hover);color:var(--t)}
+.cpbar-x svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
 .cpbar-send svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
 .cpbar-over{

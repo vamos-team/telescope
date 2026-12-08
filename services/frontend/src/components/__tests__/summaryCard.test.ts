@@ -357,9 +357,9 @@ describe("AI 태그 토큰과 표시", () => {
     expect(kinds([{ id: "a", kind: "table", x: 0, y: 0 }, { id: "s", kind: "summary", x: 600, y: 0 }], [{ id: "1", source: "a", target: "s" }])).toEqual(["link"]);
   });
 
-  it("버튼은 늘 보이고, 실행 여부는 SUMMARY_ENABLED 한 곳에서 정해 준비 중이면 안내만 한다", () => {
+  it("AI 정리 실행 여부는 SUMMARY_ENABLED 한 곳에서 정하고, 준비 중이면 실행하지 않고 stella가 말로 알린다", () => {
     expect(configSource).toMatch(/export const SUMMARY_ENABLED: boolean = SYNC_MODE === "local" \|\| SUMMARY_SYNC_MODE === "server";/);
-    expect(appSource).toMatch(/<button v-if="pickedEvidence\.length"[^>]*@click="openSummary\(pickedEvidence\)">AI 정리<\/button>/);
-    expect(appSource).toMatch(/if \(!SUMMARY_ENABLED\) \{ showPromptResult\(\{ summary: "AI 정리는 준비 중입니다/);
+    expect(appSource).toContain('"AI 정리는 준비 중이에요. 지금은 카드 구성으로 실행해요"');
+    expect(appSource).toMatch(/if \(!SUMMARY_ENABLED\) \{\s*summaryJob\.value = null;[^}]*showPromptResult\(\{ summary: "AI 정리는 준비 중이에요/);
   });
 });

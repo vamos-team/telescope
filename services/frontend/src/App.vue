@@ -23,7 +23,7 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { promptProgressMessage, summaryProgressMessage } from "./components/analysisLoading";
+import { recommendPrompt, stellaSay, type StellaRecommend } from "./components/stellaPrompt";
 import { isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
@@ -358,6 +358,7 @@ const clearSel = () => {
   selLink.value = null; active.value = null; cv.selected = []; cv.focus = null; trashOpen.value = false;
   if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".vue-flow")) document.activeElement.blur();
 };
+const canCompare = computed(() => pickedTables.value.length >= 2);
 const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "table"));
 // 고른 표들 사이에 같은 개념(계정)이 하나라도 있는지: 없으면 만들어도 비교 · 막대가 비어서 미리 알림
 // 메모 1장 + 다른 카드 여러 장을 고르면 메모를 그 카드들에 한 번에 잇는다 (메모 하나가 여러 카드에 연결)
@@ -365,6 +366,8 @@ const pickedMemo = computed(() => { const ms = cv.selected.filter((id) => cv.car
   return ms.length === 1 && cv.selected.length > 1 ? ms[0] : null; });
 // AI 정리(#628)의 근거로 쓸 카드: 고른 카드 중 AI 정리 카드가 아닌 것
 const pickedEvidence = computed(() => cv.selected.filter((id) => { const k = cv.cards.find((c) => c.id === id)?.kind; return !!k && k !== "summary"; }));
+// 입력창이 열린 채 고른 카드가 바뀌면 추천도 따라 바꾼다(사용자가 고친 문장은 그대로 둔다)
+watch(() => pickedEvidence.value.join(","), () => { if (promptOpen.value) applyRecommend(); });
 function memoToAll() { const m = pickedMemo.value; if (!m) return; for (const id of cv.selected) if (id !== m) cv.addLink(m, id); clearSel(); }
 function makeTable() { const id = cv.createCompare(pickedTables.value); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
 // 왼쪽 메모 목록에서 선 메모를 누르면: 양 끝 카드를 화면에 맞추고 그 선을 선택
@@ -552,9 +555,11 @@ const promptElapsed = ref(0);
 const summaryJob = ref<{ sources: string[]; cardId?: string } | null>(null);
 // 정리 카드는 놓았는데 저장에 실패함: 다시 시도는 정리를 다시 만들지 않고 저장만 한다
 const summarySaveFailed = ref(false);
-const promptAsk = computed(() => summaryJob.value
-  ? (promptBusy.value ? summaryProgressMessage(promptJobStatus.value, promptElapsed.value) : "어떻게 정리할까요?")
-  : promptBusy.value ? promptProgressMessage(promptJobStatus.value, promptElapsed.value) : "무엇을 도와드릴까요?");
+// stella가 지금 권하는 것(고른 카드에 맞춘 추천)과, 추천으로 채운 문장(사용자가 고쳤는지 가리는 데 씀)
+const stellaRec = ref<StellaRecommend>(recommendPrompt(0));
+const stellaNotice = ref("");
+let lastRecText = "";
+const promptBar = useTemplateRef<{ focusBox: (selectAll?: boolean) => void }>("promptBar");
 const promptFeedback = ref<PromptFeedback | null>(null);
 const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
 const pendingPromptSave = ref<{
@@ -565,6 +570,12 @@ const pendingPromptSave = ref<{
   skipped: number;
   retryableFlush: boolean;
 } | null>(null);
+// stella 말풍선: 질문 · 추천 · 진행 · 결과 · 오류를 모두 여기서 말한다(입력창 안 안내 문구와 위쪽 토스트 대신)
+const stella = computed(() => stellaSay({
+  busy: promptBusy.value, mode: summaryJob.value ? "summary" : "plan", jobStatus: promptJobStatus.value, elapsedSec: promptElapsed.value, quarter: cv.pageQuarter,
+  feedback: promptFeedback.value, retryLabel: pendingPromptSave.value || summarySaveFailed.value ? "다시 저장" : undefined,
+  result: promptResult.value, recommend: stellaRec.value, notice: stellaNotice.value,
+}));
 const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
@@ -590,9 +601,8 @@ function finalizePromptPlacement(
   sid: string,
   cid: string,
 ) {
-  promptText.value = "";
+  promptText.value = ""; lastRecText = "";
   pendingPromptSave.value = null;
-  closePrompt(false);
   const asOfSuffix = plan.asOfDate ? ` (기준: ${plan.asOfDate})` : "";
   const baseMsg = applied.linkIds.length
     ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다${asOfSuffix}.`
@@ -609,17 +619,35 @@ function finalizePromptPlacement(
     flow.fitView({ nodes: applied.cardIds, padding: 0.25, duration: 300, maxZoom: 1.1 });
   }, 200);
 }
-// 입력창이 스텔라 별 자리에서 펼쳐지도록, 열기 직전 별의 가로 위치를 화면 가운데 기준 오프셋으로 넘긴다(#553)
-const starOffset = ref(0);
+/**
+ * 고른 카드에 맞춰 추천을 다시 정한다: 근거로 쓸 카드를 골랐으면 AI 정리, 아니면 카드 구성.
+ * 입력창이 비었거나 지난 추천 그대로일 때만 문장을 바꾼다(사용자가 고친 문장은 지우지 않는다).
+ *
+ * @param force 입력창 문장을 추천으로 덮어쓸지(새로 열 때)
+ */
+function applyRecommend(force = false) {
+  if (promptBusy.value || summaryJob.value?.cardId) return;  // 실행 중이거나 다시 생성 대상이 정해졌으면 그대로 둔다
+  const picked = pickedEvidence.value;
+  const ev = SUMMARY_ENABLED && picked.length <= SUMMARY_CARDS_MAX ? picked : [];
+  stellaNotice.value = !picked.length ? "" : !SUMMARY_ENABLED ? "AI 정리는 준비 중이에요. 지금은 카드 구성으로 실행해요"
+    : picked.length > SUMMARY_CARDS_MAX ? `근거 카드는 ${SUMMARY_CARDS_MAX}장까지 정리할 수 있어요. 지금은 카드 구성으로 실행해요` : "";
+  summaryJob.value = ev.length ? { sources: [...ev] } : null;
+  summarySaveFailed.value = false;
+  const rec = stellaRec.value = recommendPrompt(ev.length);
+  if (force || !promptText.value.trim() || promptText.value === lastRecText) { promptText.value = rec.text; lastRecText = rec.text; }
+}
+const AI_BAR_ENABLED = PROMPT_ENABLED || SUMMARY_ENABLED;
+// stella 아이콘 · / : 입력창을 화면 아래에 연다. 고른 카드가 있으면 그에 맞는 추천을 말하고 문장을 채운다
 function openPrompt() {
-  if (cv.readOnly || !PROMPT_ENABLED || promptBusy.value) return;
-  if (summaryJob.value) { summaryJob.value = null; summarySaveFailed.value = false; promptText.value = ""; promptFeedback.value = null; }
-  const star = promptBtn.value?.getBoundingClientRect();
-  if (star) starOffset.value = Math.round(star.left + star.width / 2 - window.innerWidth / 2);
+  if (cv.readOnly || !AI_BAR_ENABLED || promptBusy.value) return;
   view.value = "canvas";
+  if (promptOpen.value) { promptBar.value?.focusBox(true); return; }
+  summaryJob.value = null;
+  promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
+  applyRecommend(true);
   promptOpen.value = true;
 }
-function clearPromptFeedback() { promptFeedback.value = null; pendingPromptSave.value = null; }
+function clearPromptFeedback() { promptFeedback.value = null; pendingPromptSave.value = null; if (promptResult.value) showPromptResult(null); }
 function closePrompt(restoreFocus = true) {
   restorePromptFocus = restoreFocus && promptOpen.value;
   promptOpen.value = false;
@@ -641,21 +669,27 @@ function cancelPromptJob() {
   stopPromptTimer();
 }
 /**
- * AI 정리 입력창을 연다(#628). 실행할 수 없는 환경(SUMMARY_ENABLED=false)이면 열지 않고 "준비 중"이라고 안내한다.
+ * 다시 생성(카드 하단 아이콘): 같은 입력창을 정리 모드 추천으로 연다. 실행할 수 없는 환경(SUMMARY_ENABLED=false)이면 말풍선으로 "준비 중"이라고 알린다.
  *
- * @param cardId 다시 생성할 정리 카드. 없으면 새 카드를 만든다
+ * @param cardId 다시 생성할 정리 카드
  */
-function openSummary(sources: string[], cardId?: string, instruction = "") {
+function openSummary(sources: string[], cardId: string, instruction = "") {
   if (cv.readOnly || promptBusy.value) return;
-  if (!SUMMARY_ENABLED) { showPromptResult({ summary: "AI 정리는 준비 중입니다. 서버 연동이 끝나면 쓸 수 있습니다.", reasons: [] }); return; }
-  if (!sources.length) { cv.error = "정리의 근거로 쓸 카드를 하나 이상 이어 주세요."; return; }
-  if (sources.length > SUMMARY_CARDS_MAX) { cv.error = `근거 카드는 ${SUMMARY_CARDS_MAX}장까지 고를 수 있습니다.`; return; }
-  summaryJob.value = { sources: [...sources], cardId };
-  summarySaveFailed.value = false;
-  promptText.value = instruction;
-  promptFeedback.value = null; pendingPromptSave.value = null;
-  starOffset.value = 0;
   view.value = "canvas";
+  promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
+  summarySaveFailed.value = false; stellaNotice.value = "";
+  if (!SUMMARY_ENABLED) {
+    summaryJob.value = null; stellaRec.value = recommendPrompt(0);
+    showPromptResult({ summary: "AI 정리는 준비 중이에요. 서버 연동이 끝나면 쓸 수 있어요.", reasons: [] });
+  } else if (!sources.length || sources.length > SUMMARY_CARDS_MAX) {
+    summaryJob.value = null; stellaRec.value = recommendPrompt(0);
+    promptFeedback.value = { kind: "empty", text: sources.length ? `근거 카드는 ${SUMMARY_CARDS_MAX}장까지 정리할 수 있어요.` : "정리의 근거로 쓸 카드를 하나 이상 이어 주세요." };
+  } else {
+    summaryJob.value = { sources: [...sources], cardId };
+    const rec = stellaRec.value = recommendPrompt(sources.length, instruction);
+    promptText.value = rec.text; lastRecText = rec.text;
+  }
+  if (promptOpen.value) promptBar.value?.focusBox(true);
   promptOpen.value = true;
 }
 // 다시 생성: 지금 근거 선으로 이어진 카드(와 지난 실행에서 쓰지 못한 카드)를 근거로, 지난 지시를 채워 연다
@@ -667,11 +701,12 @@ function regenerateSummary(cardId: string) {
   openSummary(regenerateSources(cardId, cv.cards, cv.links, last), cardId, last?.instruction ?? "");
 }
 function finalizeSummary(cardId: string, sid: string, cid: string) {
-  promptText.value = "";
+  promptText.value = ""; lastRecText = "";
   summaryJob.value = null;
   summarySaveFailed.value = false;
-  closePrompt(false);
+  showPromptResult({ summary: "정리 카드를 만들었어요.", reasons: [] });
   clearSel();
+  applyRecommend();
   setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
 }
 let summaryPlacedId = "";
@@ -755,6 +790,7 @@ async function submitSummary() {
 async function submitPrompt() {
   if (promptBusy.value || !cv.canEdit) return;
   if (summaryJob.value) return submitSummary();
+  if (!PROMPT_ENABLED) { promptFeedback.value = { kind: "empty", text: "AI 카드 구성은 준비 중이에요. 서버 연동이 끝나면 쓸 수 있어요." }; return; }
   const text = promptText.value.trim();
   if (!text || text.length > 500) return;
 
@@ -1150,7 +1186,7 @@ const key = (e: KeyboardEvent) => {
     if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
   }
   // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
-  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
+  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && AI_BAR_ENABLED) {
     if ((e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (view.value === "canvas" && promptOpen.value) closePrompt(true);
@@ -1336,22 +1372,12 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               {{ cv.error }}
             </NoticeBanner>
           </Panel>
-          <Panel v-else-if="promptResult" position="top-center" class="err-panel">
-            <NoticeBanner variant="toast" tone="info" dismissible @dismiss="showPromptResult(null)">
-              {{ promptResult.summary }}
-              <template v-if="promptResult.reasons.length" #sub>
-                <span v-for="(r, i) in promptResult.reasons" :key="i" class="presult-line">
-                  <b>{{ r.label }}</b>: {{ r.reason }}
-                </span>
-              </template>
-            </NoticeBanner>
-          </Panel>
           <Panel v-else-if="cv.followingUser" position="top-center" class="followbar" role="status" aria-live="polite">
             <i class="fdot" :style="{ background: cv.followingUser.color }" aria-hidden="true" />
             <span><b>{{ cv.followingUser.name }}</b>님을 따라가는 중</span>
             <button type="button" @click="cv.stopFollowing()">종료</button>
           </Panel>
-          <!-- Shift로 두 장 이상 고르면: 메모 연결 · 비교하기 (비교 대상이 아니면 버튼·안내 숨김) -->
+          <!-- 두 장 이상 고르면: 고른 카드 목록을 세로로 쌓아 보인다. AI 정리는 stella 입력창, 비교하기는 하단 바 아이콘으로 한다(#628) -->
           <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">
             <ul class="slist" aria-label="선택한 카드">
               <li v-for="id in cv.selected" :key="id" class="lend"><span class="tag">{{ cardKind(id) }}</span><b :title="cv.cardTitle(id)">{{ cv.cardTitle(id) }}</b>
@@ -1361,8 +1387,6 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <span>{{ cv.selected.length }}장 선택</span>
             <button type="button" class="clear" @click="clearSel">전체 해제</button>
             <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
-            <button v-if="pickedEvidence.length" type="button" title="고른 카드를 근거로 AI가 주장과 내용을 정리한 카드를 만듦" @click="openSummary(pickedEvidence)">AI 정리</button>
-            <button v-if="pickedTables.length >= 2" class="primary" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">비교하기</button>
             </div>
           </Panel>
           <!-- 연결 정보와 메모 입력 -->
@@ -1426,9 +1450,13 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
+                <!-- 비교하기: 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁)를 알 수 있다 -->
+                <button v-if="!cv.readOnly" class="dock-compare" :data-tip="canCompare ? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"
+                  :aria-label="canCompare ? '고른 공시 표 비교하기' : '비교하기 (공시 표 카드를 2장 이상 고르면 쓸 수 있어요)'" :aria-disabled="canCompare ? undefined : 'true'" @click="canCompare && makeTable()">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4h5v12h-5zM11.5 4h5v12h-5z" /><path d="M5.5 8h1M5.5 11h1M13.5 8h1M13.5 11h1" /></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
-              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'Stella ✦' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
+              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!AI_BAR_ENABLED" :data-tip="AI_BAR_ENABLED ? 'Stella ✦ (/)' : 'AI 서버 연동 준비 중'" aria-label="stella AI 입력창 열기" @click="openPrompt">
                 <img :src="stellaImg" alt="" draggable="false" /></button>
             </div>
             </Transition>
@@ -1453,28 +1481,28 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
       <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
            캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
-        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer" :style="{ '--star-x': `${starOffset}px` }">
+        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer">
           <div class="prompt-scrim" aria-hidden="true" />
-          <!-- 하단바의 스텔라가 입력창 위 가운데로 옮겨 와 묻는다(#553) -->
+          <!-- stella는 입력창 뒤에 살짝 숨어 위로 빼꼼 나오고, 말풍선으로 묻고 답한다(질문 · 추천 · 진행 · 결과 · 오류). 스크린리더에도 알린다 -->
           <div class="prompt-host" :class="{ busy: promptBusy }">
             <img :src="stellaImg" alt="" draggable="false" />
-            <!-- 평소엔 질문, 카드 배치 중에는 진행 문구로 바뀐다(스크린리더에 진행 상황을 알림) -->
             <Transition name="ph-swap" mode="out-in">
-              <span :key="promptAsk" class="ph-ask" :role="promptBusy ? 'status' : undefined" :aria-live="promptBusy ? 'polite' : undefined" :aria-hidden="promptBusy ? undefined : 'true'">{{ promptAsk }}</span>
+              <div id="stella-say" :key="stella.text" class="stella-say" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
+                <p>{{ stella.text }}</p>
+                <ul v-if="stella.lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b>: {{ l.reason }}</li></ul>
+                <small v-if="stella.sub" :aria-hidden="promptBusy ? 'true' : undefined">{{ stella.sub }}</small>
+                <button v-if="stella.retry" type="button" class="stella-retry" @click="retryPromptAction">{{ stella.retry }}</button>
+              </div>
             </Transition>
           </div>
           <CanvasPromptBar
+            ref="promptBar"
             v-model:prompt="promptText"
-            :page-quarter="cv.pageQuarter"
             :busy="promptBusy"
-            :job-status="promptJobStatus"
-            :elapsed-sec="promptElapsed"
-            :feedback="promptFeedback"
-            :retry-label="pendingPromptSave || summarySaveFailed ? '다시 저장' : undefined"
             :mode="summaryJob ? 'summary' : 'plan'"
             :source-count="summaryJob?.sources.length"
+            described-by="stella-say"
             @submit="submitPrompt"
-            @retry="retryPromptAction"
             @cancel-job="cancelPromptJob"
             @close="closePrompt"
             @clear-feedback="clearPromptFeedback"

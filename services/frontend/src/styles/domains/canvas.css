@@ -2183,6 +2183,16 @@ tr:hover .rm {
   background: var(--surface-canvas);
 }
 
+/* 지금 쓸 수 없는 도구(비교하기: 공시 표 2장 이상 골라야 함). 툴팁으로 이유를 알린다 */
+.dockbar button[aria-disabled="true"] {
+  color: var(--text-placeholder);
+  cursor: not-allowed;
+}
+
+.dockbar button[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
 .dockbar button[aria-pressed="true"] {
   background: var(--brand-primary-weak);
   color: var(--brand-primary-text);
@@ -2404,19 +2414,21 @@ tr:hover .rm {
   color: var(--text-strong);
 }
 
+/* 고른 카드 목록: 한 줄에 한 장씩 세로로 쌓는다(#628). 많으면 안에서 스크롤 */
 .selbar .slist {
-  display: flex;
-  gap: var(--space-1-5);
+  display: grid;
+  gap: var(--space-1);
   min-width: 0;
+  max-height: 232px;
   margin: 0;
   padding: 0;
-  overflow-x: auto;
+  overflow-y: auto;
   list-style: none;
 }
 
 .selbar .slist .lend {
-  flex: none;
-  max-width: 280px;
+  min-width: 0;
+  max-width: 360px;
   padding-right: var(--space-1);
 }
 
