@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 캔버스 오른쪽 사이드바: 자료 검색 (하단 도구 "자료 추가", ⌘K)
 // - 위 탭 2개: 둘러보기(단일 스크롤: 요약 → 실적 → 수익성 → 성장성 → 안정성 → 현금·투자 → 동종사 → 연간 인사이트) / 공시·뉴스(단일 스크롤: 재무제표 · 보고서 · IR · 뉴스)
-// - 헤더 우측: 둘러보기는 연간|분기 + 회사, 공시·뉴스는 분기(전체 또는 한 분기). 가운데는 지금 보는 섹션 이름이며 누르면 섹션 목록이 그라데이션 블러 위에 펼쳐짐
+// - 헤더 우측: 둘러보기는 회사, 공시·뉴스는 분기(전체 또는 한 분기). 둘러보기의 연간|분기는 헤더 아래 오른쪽에 떠 있고 내려 읽으면 숨음.
+//   가운데는 지금 보는 섹션 이름이며 누르면 섹션 목록이 그라데이션 블러 위에 펼쳐짐
 // - 아래 고정 검색창: 입력하는 즉시 통합 검색(재무제표 + 보고서 + IR + 뉴스, 실제 서비스는 임베딩 검색 자리). Esc = 검색 지우고 탭 화면으로
 // - 검색창을 고르고 검색어가 없으면 검색창 위에 추천 검색어 3개 팝업(탭 · 탭 내용은 그대로). 입력하거나 선택이 풀리면 사라짐 (검색 결과는 Esc 전까지 유지)
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
@@ -73,6 +74,15 @@ const updateActiveSec = () => {
   if (current) activeSec.value = current.dataset.sec!;
 };
 watch([() => props.open, tab, sq, browseCo, browsePeriod], () => { void nextTick(updateActiveSec); }, { immediate: true });
+// 연간|분기 플로팅: 아래로 내리면 숨고 위로 올리면 다시 뜬다. 목차로 이동한 때는 섹션 머리의 `표 보기`를 가리지 않게 숨긴다
+const periodHidden = ref(false);
+let lastTop = 0;
+function onStageScroll() {
+  const top = stageEl.value?.scrollTop ?? 0;
+  periodHidden.value = top > 24 && (jumped || (top === lastTop ? periodHidden.value : top > lastTop));
+  lastTop = top;
+  updateActiveSec();
+}
 // 공시·뉴스 탭 상태 (docs에는 쓰지 않고 캔버스에 올릴 때 pkDoc으로 등록)
 const browseDocs = ref<Doc[]>([]);
 const browseSt = ref<"" | "loading" | "error">("");
@@ -97,7 +107,7 @@ function jumpSection(value: string) {
   activeSec.value = value;
   section.scrollIntoView({ block: "start", behavior: "smooth" });
 }
-watch(tab, () => { unpin(); if (stageEl.value) stageEl.value.scrollTop = 0; });
+watch(tab, () => { unpin(); periodHidden.value = false; lastTop = 0; if (stageEl.value) stageEl.value.scrollTop = 0; });
 // 재무제표: 공시 표 검색(통합 검색 재무제표와 같은 API)으로 회사마다 재무상태표 · 손익계산서 · 현금흐름표를 찾고,
 // 통합 검색과 같은 방식(회사 + 표 이름 + 기준 한 줄 + 분기별 토글)으로 묶는다
 const STATEMENT_QUERIES = [["재무상태표", "자산총계"], ["손익계산서", "영업이익"], ["현금흐름표", "영업활동현금흐름"]] as const;
@@ -354,14 +364,8 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
       <button v-if="!sq" ref="tocBtn" type="button" class="sph-mid toc-btn" :aria-expanded="tocOpen" :aria-label="`자료 목차 (지금: ${headerMid})`" @click="tocOpen = !tocOpen">{{ headerMid }}</button>
       <b v-else class="sph-mid" aria-live="polite">검색 결과</b>
       <div class="sph-right">
-        <template v-if="!sq && tab === 'browse'">
-          <div class="seg browse-period" role="group" aria-label="기간 선택">
-            <button type="button" :aria-pressed="browsePeriod === 'y'" @click="browsePeriod = 'y'">연간</button>
-            <button type="button" :aria-pressed="browsePeriod === 'q'" @click="browsePeriod = 'q'">분기</button>
-          </div>
-          <PeriodPicker class="source-filter" :model-value="browseCo" :label="browseCo"
-            :options="coOptions" aria-label="회사 선택" @update:model-value="(v) => browseCo = v as Peer" />
-        </template>
+        <PeriodPicker v-if="!sq && tab === 'browse'" class="source-filter" :model-value="browseCo" :label="browseCo"
+          :options="coOptions" aria-label="회사 선택" @update:model-value="(v) => browseCo = v as Peer" />
         <PeriodPicker v-if="!sq && tab === 'docs'" class="source-filter" :model-value="selectedQuarter"
           :label="quarterOptions.find((q) => q.value === selectedQuarter)?.label ?? '전체'"
           :options="quarterOptions" aria-label="공시·뉴스 분기 선택" @update:model-value="(v) => selectedQuarter = v" />
@@ -377,7 +381,13 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
       </ul>
     </nav>
 
-    <main ref="stageEl" class="stage" @scroll="updateActiveSec" @wheel.passive="unpin" @pointerdown="unpin" @keydown="unpin">
+    <main ref="stageEl" class="stage" @scroll="onStageScroll" @wheel.passive="unpin" @pointerdown="unpin" @keydown="unpin">
+      <div v-if="!sq && tab === 'browse'" class="sfloat" :class="{ off: periodHidden }">
+        <div class="seg browse-period" role="group" aria-label="기간 선택">
+          <button type="button" :aria-pressed="browsePeriod === 'y'" @click="browsePeriod = 'y'">연간</button>
+          <button type="button" :aria-pressed="browsePeriod === 'q'" @click="browsePeriod = 'q'">분기</button>
+        </div>
+      </div>
       <div class="inner dz">
         <!-- 통합 검색 결과 -->
         <template v-if="sq">
