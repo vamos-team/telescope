@@ -21,7 +21,7 @@ from job_shell.jobs.pipeline import JobContext
 
 from analysis.retrieval import RetrievalClient, RetrievalError
 from analysis.sources import Chunk
-from card_plan.models import RETRIEVAL_COMPANY, Interpretation, Ledger, SeenTable
+from card_plan.models import RETRIEVAL_COMPANY, Interpretation, Ledger, SeenArticle, SeenTable
 
 log = logging.getLogger(__name__)
 
@@ -62,13 +62,14 @@ SUBMIT = "submit_plan"
 SUBMIT_SPEC = _fn(SUBMIT, (
     "캔버스에 올릴 배치안을 내고 작업을 마칩니다. 한 번만 부릅니다. 카드의 ID는 이번에 도구 결과에서 받은 값만 씁니다: "
     "표 카드는 get_filing_table로 읽은 표의 table_id와 그 표의 행 번호 r·열 번호 c, 문서 카드는 내용을 읽은 문서의 "
-    "document_id, 시각화 카드는 list_dashboard_panels의 panel. 비교 카드(compare)는 같은 배치안의 표 카드 key 2개 이상을 "
-    "sources에 넣습니다. 연결(links)은 근거 관계를 잇습니다: 문서 → 그 문서가 설명하는 표나 비교 카드, 원인 표 → 결과 표."),
+    "document_id, 시각화 카드는 list_dashboard_panels의 panel, 뉴스 카드는 search_news의 article_id. 비교 카드(compare)는 "
+    "같은 배치안의 표 카드 key 2개 이상을 sources에 넣습니다. 연결(links)은 근거 관계를 잇습니다: 문서 → 그 문서가 설명하는 표나 "
+    "비교 카드, 원인 표 → 결과 표. 뉴스 카드에는 연결을 만들지 않습니다."),
     {"cards": {"type": "array", "items": {"type": "object", "properties": {
         "key": {"type": "string", "description": "배치안 안에서 유일한 임시 키. 예 p1"},
-        "kind": {"type": "string", "enum": ["table", "doc", "dash", "compare"]},
+        "kind": {"type": "string", "enum": ["table", "doc", "dash", "compare", "news"]},
         "table_id": _STR, "rows": {"type": "array", "items": _INT}, "cols": {"type": "array", "items": _INT},
-        "document_id": _STR, "panel": _STR, "sources": {"type": "array", "items": _STR},
+        "document_id": _STR, "panel": _STR, "article_id": _STR, "sources": {"type": "array", "items": _STR},
         "reason": {"type": "string", "description": "이 카드가 질문과 왜 관련 있는지 한두 문장, 200자 이하. 도구 결과에 없는 숫자는 쓰지 않는다"},
     }, "required": ["key", "kind", "reason"]}},
      "links": {"type": "array", "items": {"type": "object", "properties": {"source": _STR, "target": _STR},
@@ -112,7 +113,8 @@ DOC_SPECS = [
         {"table_id": {"type": "string", "description": "'{문서 키}#t{번호}' 모양"}, "max_rows": _INT}, ["table_id"]),
     _fn("search_document_tables", "회사의 공용 문서 원문 표에서 낱말이 든 행을 찾습니다(글자 일치). 사건 낱말로 비용 내역 표 등을 찾을 때 씁니다.",
         {"company": _COMPANY, "keywords": {"type": "array", "items": _STR}, "limit": _INT}, ["company", "keywords"]),
-    _fn("search_news", "회사 뉴스 제목·요약에서 낱말을 찾습니다. 뉴스는 카드로 올릴 수 없고 사건 시기와 낱말을 알아내는 참고로만 씁니다.",
+    _fn("search_news", "회사 뉴스 제목·요약에서 낱말을 찾습니다. 사건 시기와 낱말을 알아내는 데 씁니다. 사건이나 배경을 직접 다룬 "
+        "기사는 뉴스 카드(article_id)로 올릴 수 있습니다. 공시 표·문서가 같은 내용을 보여 주면 그것을 먼저 고릅니다.",
         {"company": _COMPANY, "keywords": {"type": "array", "items": _STR}, "date_from": _STR}, ["company", "keywords"]),
 ]
 SEARCH_SPEC = _fn("search_documents", "공용 문서에서 질의 문장과 뜻이 가까운 조각을 찾습니다. 어느 문서에 사건이 적혔는지 모를 때 먼저 씁니다.",
@@ -294,7 +296,14 @@ class Toolbox:
                                 "limit": 10}
         if a.get("date_from"):
             args["date_from"] = str(a["date_from"])
-        return self._call("search_news", args)
+        got = self._call("search_news", args)
+        for art in (got.get("articles") or []) if isinstance(got, dict) else []:
+            try:
+                published = date.fromisoformat(str(art["published_date"])[:10])
+            except (KeyError, ValueError):
+                continue
+            self.ledger.news[str(art["article_id"])] = SeenArticle(str(art["article_id"]), a["company"], published)
+        return got
 
     def _t_search_documents(self, a: dict[str, Any]) -> Any:
         assert self.search is not None

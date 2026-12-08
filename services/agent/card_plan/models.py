@@ -45,12 +45,13 @@ class PlanCard(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     key: str
-    kind: Literal["table", "doc", "dash", "compare"]
+    kind: Literal["table", "doc", "dash", "compare", "news"]
     table_id: str | None = None
     rows: list[int] | None = None
     cols: list[int] | None = None
     document_id: str | None = None
     panel: str | None = None
+    article_id: str | None = None
     sources: list[str] | None = None
     reason: str | None = None
 
@@ -82,9 +83,19 @@ class SeenTable:
     n_cols: int
 
 
+@dataclass(frozen=True)
+class SeenArticle:
+    """search_news 결과에 나온 기사(#611). 기사 ID·발행일은 retrieval 응답에서 코드가 옮긴다."""
+
+    article_id: str
+    company: str
+    published_date: date
+
+
 @dataclass
 class Ledger:
     tables: dict[str, SeenTable] = field(default_factory=dict)
     docs: set[str] = field(default_factory=set)      # 본문·표·낱말 찾기로 내용을 본 문서의 document_id
     panels: set[str] = field(default_factory=set)    # list_dashboard_panels로 받은 패널 ID
+    news: dict[str, SeenArticle] = field(default_factory=dict)  # search_news로 받은 기사(기사 ID → 기사)
     calls: int = 0                                   # 부른 조회 도구 수(마감 도구 빼고)

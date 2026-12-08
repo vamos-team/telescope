@@ -4,7 +4,7 @@ import json
 
 from card_plan.models import Interpretation
 from card_plan.tools import MAX_RESULT_CHARS, CORP_CODES, Toolbox, _clip
-from tests.card_plan_fakes import ALLOWED, CTX, IS_TABLE, FakeRetrieval
+from tests.card_plan_fakes import ALLOWED, ARTICLE, CTX, IS_TABLE, FakeRetrieval
 
 SKT = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=[], keywords=[], query="q")
 KT = Interpretation(companies=["KT"], periods=["2025Q3"], accounts=[], keywords=[], query="q")
@@ -66,3 +66,10 @@ def test_search_documents_only_with_search_function():
 def test_long_results_are_clipped():
     text = _clip({"x": "가" * (MAX_RESULT_CHARS * 2)})
     assert len(text) < MAX_RESULT_CHARS + 100 and text.endswith("다시 부르세요)")
+
+
+def test_news_articles_are_recorded_with_company_and_date():
+    box = Toolbox(CTX, {}, FakeRetrieval(), SKT)
+    _run(box, "search_news", company="SKT", keywords=["해킹"])
+    seen = box.ledger.news[ARTICLE]
+    assert (seen.company, str(seen.published_date)) == ("SKT", "2025-05-02")

@@ -4,10 +4,13 @@
 - 표: get_filing_table로 읽은 표(조회 기록)이고, 공시일이 기준 시점 이하, 회사가 문장의 회사, 행·열이 표 범위 안.
 - 문서: 허용 문서이고 내용을 읽은 문서(조회 기록), 발행일이 기준 시점 이하, 회사가 문장의 회사.
 - 시각화: list_dashboard_panels로 받은 패널. 회사 패널은 문장에 SKT가 있을 때만.
+- 뉴스: search_news로 받은 기사이고, 발행일이 기준 시점 이하, 회사가 문장의 회사(#611). 발행일은 research가 기준 시점을
+  다시 확인하도록 코드가 싣는다. 캔버스에 같은 기사가 문서 카드(`docId: "news:{기사 ID}"`)로 있으면 건너뛴다.
 - 비교: 원본이 남은 표 카드 2장 이상.
 - 캔버스에 이미 있는 자료는 다시 내지 않는다(`meta.skippedExisting`).
-연결은 양 끝이 남은 카드이고 서로 다를 때만 남긴다. 연결에는 `memo`를 넣지 않는다(설계 9장 N2).
-카드 순서는 문서 → 표 → 비교 → 시각화다. 같은 묶음 안에서는 LLM이 낸 순서를 따른다. 화면 자동 배치가 이 순서와 연결로 놓는다.
+연결은 양 끝이 남은 카드이고 서로 다를 때만 남긴다. 뉴스 카드에 닿는 연결은 뺀다(card-plan.md P9-1). 연결에는 `memo`를
+넣지 않는다(설계 9장 N2).
+카드 순서는 문서 → 뉴스 → 표 → 비교 → 시각화다. 같은 묶음 안에서는 LLM이 낸 순서를 따른다. 화면 자동 배치가 이 순서와 연결로 놓는다.
 """
 
 from __future__ import annotations
@@ -18,14 +21,16 @@ from typing import Any
 from card_plan.models import Interpretation, Ledger, Plan, PlanCard
 from card_plan.tools import PANEL_COMPANY, PEER_PANEL
 
-LIMITS = {"table": 8, "doc": 5, "dash": 3, "compare": 3}
+LIMITS = {"table": 8, "doc": 5, "news": 3, "dash": 3, "compare": 3}
 MAX_CARDS, MAX_LINKS = 30, 60  # K6
 REASON_CHARS = 200
-_ORDER = {"doc": 0, "table": 1, "compare": 2, "dash": 3}
+_ORDER = {"doc": 0, "news": 1, "table": 2, "compare": 3, "dash": 4}
 EMPTY = "문장과 관련된 공시 표·문서를 찾지 못했습니다."
 NO_PLAN = "배치안을 마무리하지 못했습니다. 문장을 조금 더 구체적으로 써서 다시 시도하세요."
 # 캔버스 카드 필드(같은 자료인지 견줄 때)
 _SAME = {"table": "tableId", "dash": "panel", "doc": "docId"}
+# 뉴스는 캔버스에 문서 카드(docId = "news:{기사 ID}")로 올라간다(#611)
+NEWS_DOC_PREFIX = "news:"
 
 
 def _existing(canvas: dict[str, Any] | None) -> set[tuple[str, str]]:
@@ -81,6 +86,15 @@ class _Check:
             return None
         return {"documentId": str(c.document_id)}
 
+    def news(self, c: PlanCard) -> dict[str, Any] | None:
+        article_id = (c.article_id or "").removeprefix(NEWS_DOC_PREFIX)
+        seen = self.ledger.news.get(article_id)
+        if not self.has_version or seen is None or seen.published_date > self.as_of:
+            return None
+        if seen.company not in self.interp.companies:
+            return None
+        return {"articleId": seen.article_id, "publishedDate": seen.published_date.isoformat()}
+
     def dash(self, c: PlanCard) -> dict[str, Any] | None:
         if not self.has_version or c.panel not in self.ledger.panels:
             return None
@@ -117,7 +131,11 @@ def verify(plan: Plan | None, ledger: Ledger, payload: dict[str, Any], interp: I
         if fields is None:
             dropped += 1
             continue
-        item = (c.kind, next(iter(fields.values())))
+        # 같은 자료인지 견주는 값. 뉴스는 캔버스에서 문서 카드이므로 문서 카드 값으로 견준다
+        if c.kind == "news":
+            item = ("doc", NEWS_DOC_PREFIX + fields["articleId"])
+        else:
+            item = (c.kind, next(iter(fields.values())))
         if item in existing:
             skipped += 1
             continue
@@ -151,11 +169,12 @@ def verify(plan: Plan | None, ledger: Ledger, payload: dict[str, Any], interp: I
             card["reason"] = reason
         cards.append(card)
 
+    news_keys = {new_key[c.key] for c, _ in kept if c.kind == "news"}
     links: list[dict[str, str]] = []
     pairs: set[tuple[str, str]] = set()
     for link in plan.links:
         s, t = new_key.get(link.source), new_key.get(link.target)
-        if s is None or t is None or s == t or (s, t) in pairs or len(links) >= MAX_LINKS:
+        if s is None or t is None or s == t or (s, t) in pairs or len(links) >= MAX_LINKS or {s, t} & news_keys:
             continue
         pairs.add((s, t))
         links.append({"source": s, "target": t})

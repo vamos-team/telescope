@@ -2,9 +2,9 @@
 
 from datetime import date
 
-from card_plan.models import Interpretation, Ledger, Plan, SeenTable
+from card_plan.models import Interpretation, Ledger, Plan, SeenArticle, SeenTable
 from card_plan.verify import EMPTY, LIMITS, verify
-from tests.card_plan_fakes import ALLOWED, AS_OF, IS_TABLE, KT_TABLE, LATE_TABLE, NOTE_TABLE
+from tests.card_plan_fakes import ALLOWED, ARTICLE, AS_OF, IS_TABLE, KT_TABLE, LATE_ARTICLE, LATE_TABLE, NOTE_TABLE
 
 SKT = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=[], keywords=[], query="q")
 
@@ -14,6 +14,9 @@ def _ledger() -> Ledger:
     for tid, company, d in ((IS_TABLE, "SKT", date(2025, 11, 14)), (NOTE_TABLE, "SKT", date(2025, 11, 14)),
                             (LATE_TABLE, "SKT", date(2026, 3, 10)), (KT_TABLE, "KT", date(2025, 11, 14))):
         led.tables[tid] = SeenTable(tid, company, d, n_rows=6, n_cols=2)
+    led.news[ARTICLE] = SeenArticle(ARTICLE, "SKT", date(2025, 5, 2))
+    led.news[LATE_ARTICLE] = SeenArticle(LATE_ARTICLE, "SKT", date(2026, 1, 5))
+    led.news["1111111111111111"] = SeenArticle("1111111111111111", "KT", date(2025, 5, 2))
     return led
 
 
@@ -96,3 +99,25 @@ def test_kind_limits_and_long_reason():
 def test_empty_result_warns():
     out = _verify([_t("a", "nope")])
     assert out["cards"] == [] and out["meta"]["warnings"] == [EMPTY]
+
+
+def _n(key, article_id):
+    return {"key": key, "kind": "news", "article_id": article_id, "reason": "사고 경위"}
+
+
+def test_news_cards_need_seen_article_date_and_company():
+    out = _verify([_n("a", "news:" + ARTICLE), _n("b", LATE_ARTICLE), _n("c", "1111111111111111"), _n("d", "nope")])
+    assert out["cards"] == [{"key": "p1", "kind": "news", "articleId": ARTICLE, "publishedDate": "2025-05-02",
+                             "reason": "사고 경위"}]
+    assert out["meta"]["droppedPicks"] == 3
+    assert _verify([_n("a", ARTICLE)], has_version=False)["cards"] == []
+
+
+def test_news_order_canvas_duplicate_and_no_links():
+    cards = [_t("t", IS_TABLE), _n("n", ARTICLE), {"key": "d", "kind": "doc", "document_id": "30"}]
+    out = _verify(cards, [{"source": "n", "target": "t"}, {"source": "d", "target": "t"}])
+    assert [c["kind"] for c in out["cards"]] == ["doc", "news", "table"]
+    assert out["links"] == [{"source": "p1", "target": "p3"}]
+    canvas = {"cards": [{"kind": "doc", "docId": "news:" + ARTICLE}]}
+    again = _verify([_n("n", ARTICLE)], canvas=canvas)
+    assert again["cards"] == [] and again["meta"]["skippedExisting"] == 1

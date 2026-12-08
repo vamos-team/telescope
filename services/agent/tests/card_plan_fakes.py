@@ -12,6 +12,7 @@ from analysis.retrieval import RetrievalError
 from card_plan.llm import Reply, ToolCall
 
 AS_OF = date(2025, 12, 31)
+ARTICLE, LATE_ARTICLE = "0123456789abcdef", "fedcba9876543210"
 CTX = JobContext(job_id="j", as_of_date=AS_OF, allowed_document_version_ids=frozenset({"88", "89"}),
                  data_version=DataVersionScope(id=1, duckdb_path="x", embed="m@c"),
                  allowed_document_keys={"88": "ir:00159023:2025Q3@a", "89": "ir:00190321:2025Q3@b"})
@@ -55,6 +56,12 @@ class FakeRetrieval:
         if tool == "search_filing_tables":
             return {"data_version_id": 1, "tables": [{"table_id": NOTE_TABLE, "company": "SKT", "title": "기타영업비용",
                                                       "rows": [{"r": 3, "label": "침해사고 대응 비용", "why": "직접 일치"}]}]}
+        if tool == "search_news":
+            arts = [{"article_id": ARTICLE, "title": "SKT 유심 해킹", "publisher": "신문", "published_date": "2025-05-02",
+                     "url": None, "description": "요약", "image_url": None, "matched": 1, "cite": ""},
+                    {"article_id": LATE_ARTICLE, "title": "과징금", "publisher": "신문", "published_date": "2026-01-05",
+                     "url": None, "description": None, "image_url": None, "matched": 1, "cite": ""}]
+            return {"data_version_id": 1, "articles": arts}
         return {}
 
 
