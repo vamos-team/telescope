@@ -903,11 +903,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
 | `404` `C002` | 없는 캔버스 |
 
-**목록** `GET /api/v1/summaries?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, instruction, selectedCardIds, firstClaim, requestedBy, createdSource, createdAt }`. `firstClaim`은 첫 주장 문장이고 끝나기 전이거나 주장이 없으면 `null`. 결과 본문은 싣지 않는다.
+**목록** `GET /api/v1/summaries?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, instruction, selectedCardIds, title, requestedBy, createdSource, createdAt }`. `title`은 결과의 `summary.title`(정리 카드 `text`와 같은 값)이고, 제목이 없는 예전·가짜 결과는 첫 주장 문장으로 대신한다. 끝나기 전이거나 둘 다 없으면 `null`. 결과 본문은 싣지 않는다.
 
-**하나** `GET /api/v1/summaries/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, instruction, selectedCardIds, requestedBy, createdSource, canvasLastSeq, createdAt, droppedCiteCount, evidenceCards, evidenceLinks, result }`.
+**하나** `GET /api/v1/summaries/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, instruction, selectedCardIds, requestedBy, createdSource, canvasLastSeq, createdAt, droppedCiteCount, droppedChartCount, evidenceCards, evidenceLinks, result }`.
 
-- `result`는 설계 7.3의 `{ schemaVersion, summary: { claims, body, gaps, cites, companies, tags }, meta }`를 아래 재확인을 거친 값이다. 끝나기 전에는 `null`.
+- `result`는 설계 7.3의 `{ schemaVersion, summary: { title, claims, body, gaps, charts, cites, companies, tags }, meta }`를 아래 재확인을 거친 값이다. `summary.charts`는 늘 목록이다(차트가 없거나 이 칸이 생기기 전 결과면 빈 목록). 끝나기 전에는 `null`.
+- `droppedChartCount`: 재확인에서 뺀 차트 수(agent가 뺀 수는 `result.meta.droppedCharts`). 끝나기 전에는 `null`.
 - `evidenceCards[]`: 실행할 때의 근거 카드 스냅샷(설계 8.2). 대상은 고른 카드(고른 순서)와 그중 비교 · 차트 카드의 원본 표 카드다. 카드마다 `id`, `kind`, 종류별 칸(`table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, `memo`: `text`, `summary`: `summaryRunId`), 카드 메모 `memo`(있을 때만)를 싣는다. 위치 · 만든 곳 · 보는 기간 · 정렬은 싣지 않는다. 시작할 때 고정한 스냅샷이라 작업이 끝나기 전에도 있다.
 - `evidenceLinks[]`: 양 끝이 모두 위 대상 카드인 연결 `{ source, target, memo }`(빈 선 메모는 `null`). 화면은 두 스냅샷을 지금 캔버스와 견줘 "근거 바뀜"을 표시한다.
 - `droppedCiteCount`: 재확인에서 뺀 cite 수. 끝나기 전에는 `null`.
@@ -923,7 +924,14 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다.
 - `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
 - `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
-- `gaps`는 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
+- `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
+
+**저장 때 차트 재확인** (`SummaryCharts`, 설계 7.3 "research가 `charts[]`에 하는 확인")
+
+- 차트 점의 cite는 그 회사 재무제표 셀이라 고른 카드의 행·열과 다를 수 있어 cite 범위로는 보지 않는다. research는 차트를 다시 계산하지 않는다(`build_chart`를 부르지 않는다).
+- 아래가 어긋난 차트만 빼고 수를 `droppedChartCount`에 남긴다: 2개 이하(넘는 것부터), 같은 `key`는 하나만, `args.kind`가 차트 프리셋(`kpis` 제외), `args.unit`이 `eok`, `args.company`가 통신 3사이고 결과 회사(`summary.companies`) 안, 기간 라벨(`2025`, `2025Q3`)의 기간 끝이 기준 시점 이하, 값이 있는 점의 `publishedDate`가 있고 기준 시점 이하.
+- 주장을 뺐으면 `claimIndexes`를 남은 주장 순번으로 다시 매기고, 이어진 주장이 모두 빠진 차트는 뺀다.
+- `charts`가 목록이 아니면 비우고 1로 센다.
 
 ## 8. 코드와의 대응
 
