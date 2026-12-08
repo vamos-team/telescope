@@ -1,22 +1,35 @@
+<script lang="ts">
+import { ref as moduleRef } from "vue";
+import { closedGroups, type OpenedGroups } from "./leftPanelGroups";
+// 사이드바(v-if)를 닫았다 열어도 남도록 컴포넌트 밖에 둔다. 다른 캔버스면 무시한다
+const openedGroups = moduleRef<OpenedGroups>(closedGroups());
+</script>
+
 <script setup lang="ts">
 // 캔버스 왼쪽 사이드바: 근거 데이터(캔버스에 올라간 자료) / 메모(카드 메모 · 메모 카드 · 선 메모). 헤더 아래 플로팅 버튼으로 열고 닫음
-import { ref, computed } from "vue";
+import { ref, computed, onUnmounted, watch } from "vue";
 import { api, companyLabel, docTitle, KIND_LABEL, parseTableTitle, periodLabel, type Doc } from "../api";
 import { useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
+import { GROUP_ORDER, openedIn, toggleGroup } from "./leftPanelGroups";
 
 defineProps<{ infoOpen?: boolean }>();
 const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: []; info: [] }>();
 const cv = useCanvas();
 const view = ref<"layers" | "memos">("layers");
-const folded = ref(new Set<string>());  // 접은 데이터 유형
-function fold(g: string) { const s = new Set(folded.value); s.has(g) ? s.delete(g) : s.add(g); folded.value = s; }
+// 연 데이터 유형. 캔버스를 열 때마다 모두 접힌 채 시작하고, 같은 캔버스에서 연 묶음은 사이드바를 닫았다 열어도 그대로 둔다(#620)
+const opened = computed(() => openedIn(openedGroups.value, cv.canvasId));
+function fold(g: string) { openedGroups.value = toggleGroup(openedGroups.value, cv.canvasId, g); }
+// 다른 캔버스로 바로 옮기거나 홈으로 나가면(사이드바가 사라짐) 비워서, 다시 열 때 모두 접힌 채 시작한다
+watch(() => cv.canvasId, (id) => { openedGroups.value = closedGroups(id); });
+onUnmounted(() => { if (!cv.canvasId) openedGroups.value = closedGroups(); });
 // 데이터 성격(src): dart 공시 / ir·ar / news / internal / viz(비교·시각화·대시보드). 색은 style.css의 data-src
 // 공시 원문·잠정실적 문서는 자료 검색과 같이 IR·AR 묶음에
 const SRC_GROUP: Record<Doc["kind"], string> = { dart: "IR·AR", ir: "IR·AR", prelim: "IR·AR", ar: "IR·AR", news: "뉴스", internal: "사내 자료" };
 const cardTitle = cv.cardTitle;
+type Layer = { id: string; title: string; sub: string; co?: string; src: string };
 const groups = computed(() => {
-  const g: Record<string, { id: string; title: string; sub: string; co?: string; src: string }[]> = { "공시 표": [], "IR·AR": [], "뉴스": [], "사내 자료": [], "비교·시각화": [] };
+  const g: Record<string, Layer[]> = Object.fromEntries(GROUP_ORDER.map((k) => [k, []]));
   for (const c of cv.cards) {
     if (c.kind === "table") {
       let t: ReturnType<typeof api.tableInfo> | null = null;
@@ -45,6 +58,7 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
 <template>
   <aside class="lp" aria-label="캔버스와 근거 데이터">
     <div class="lphead">
+      <button type="button" class="pclose" data-tip="사이드바 접기" aria-label="왼쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
       <div class="lptabs tabs" role="tablist">
         <button role="tab" :aria-selected="view === 'layers'" @click="view = 'layers'">근거 카드</button>
         <button role="tab" :aria-selected="view === 'memos'" @click="view = 'memos'">메모 <small>{{ notes.length }}</small></button>
@@ -62,9 +76,9 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
     <section v-else key="layers" class="layers slidein">
       <div v-for="[g, xs] in groups" :key="g" class="lg">
         <!-- 데이터 유형별로 접고 펴기 -->
-        <h3><button class="gt" :aria-expanded="!folded.has(g)" @click="fold(g)">
+        <h3><button class="gt" :aria-expanded="opened.has(g)" @click="fold(g)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>{{ g === "비교·시각화" ? "비교" : g }} <small>{{ xs.length }}</small></button></h3>
-        <button v-for="x in folded.has(g) ? [] : xs" :key="x.id" class="ly" :class="{ on: cv.focus === x.id }" @click="emit('focus', x.id)">
+        <button v-for="x in opened.has(g) ? xs : []" :key="x.id" class="ly" :class="{ on: cv.focus === x.id }" @click="emit('focus', x.id)">
           <span class="dot" :data-src="x.src" /><span class="tt"><b>{{ x.title }}</b><small>{{ x.sub }}</small></span>
           <CompanyTag v-if="x.co" :company="x.co" size="sm" class="ly-co" />
         </button>
