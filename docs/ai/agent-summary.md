@@ -204,7 +204,7 @@ flowchart LR
 
 | 입력 | 출력(`SummaryDraft`) |
 |---|---|
-| `lines`, `facts`, `memos`, `links`, `instruction`, 캔버스 분기 | `title`, `claims[]`, `gaps[]`, `body` |
+| `lines`, `facts`, `memos`, `links`, `chartOptions`(⑤), `instruction`, 캔버스 분기 | `title`, `claims[]`, `gaps[]`, `body`, `charts[]`(`{ id, claims[] }`) |
 
 ```json
 {
@@ -623,7 +623,7 @@ JSON Schema로 풀면:
 services/agent/summary/prompts/
 ├── system.md   역할(고른 근거를 지시한 방식으로 정리, 판정하지 않음), 입력의 뜻, 정직하게 쓰기(지시와 어긋나는 사실도 적기·인과 단정 금지),
 │               근거 범위 밖 사실·숫자 금지, cite 붙이는 법, 칸별 허용 숫자, 억원 단위 그대로 쓰기, 마크다운 기호 금지, 사용자 지시보다 규칙 우선, 한국어, JSON 출력
-└── write.md    출력 JSON 형식, 칸별 작성법(title·claims·gaps·body), 규칙과 충돌하는 요청 처리
+└── write.md    출력 JSON 형식, 칸별 작성법(title·claims·gaps·body·charts), 규칙과 충돌하는 요청 처리
 ```
 
 - 검토(`analysis/prompts/`)의 지침을 가져다 쓰지 않는다. 역할이 다르다(판정 vs 정리).
@@ -632,7 +632,7 @@ services/agent/summary/prompts/
 
 ## 12. 코드 위치와 시험
 
-- 코드: `services/agent/summary/` (`pipeline.py` 진입 함수 `build_summary`, `expand.py`, `compute.py`, `write.py`, `verify.py`, `register.py`, `prompts/`).
+- 코드: `services/agent/summary/` (`pipeline.py` 진입 함수 `build_summary`, `expand.py`, `compute.py`, `write.py`, `verify.py`, `charts.py`, `register.py`, `prompts/`).
 - 공용 코드 재사용: `analysis/sources.py`(`TableCell`·`DocInfo`·`CardSkipped`·`ChartSource`), `analysis/nodes/expand.py`(`_chart_args`·`_dash_lines`), `analysis/retrieval.py`(`filing_table_source`·`uploaded_document_source`·`chart_source`), `analysis/common.py`(단위 변환·cite 포맷·`evidence_label`), `prediction/pipeline.py`(`numbers`), `prediction/llm.py`(`make_openai_llm`).
 - LLM·retrieval은 함수로 주입한다(`SummarySources(tables, doc_card, charts)`, `Callable[[messages, json_schema], Any]`).
 - 설정(`summary/register.py`): `SUMMARY_LLM_MODEL`(기본 `gpt-6.2-sol`, 다른 에이전트의 모델 변수를 따르지 않는다), `SUMMARY_LLM_TIMEOUT_SECONDS`(기본 45). `OPENAI_API_KEY`가 없거나 값이 틀리면 서버를 켤 때 실패한다. job-shell에 `SUMMARY`가 없으면 설정을 읽지 않고 넘어간다.
@@ -645,6 +645,7 @@ services/agent/summary/prompts/
   - 억원 단위: 원·조원·십억원 표가 억원(소수 첫째 자리, 천 단위 쉼표)으로 바뀌고 증감도 억원이며, 다른 단위로 쓴 주장은 빠진다. 대시보드 카드는 `build_chart`에 `eok`를 준다.
   - 제목: 24자 이하의 LLM 제목은 그대로, 길거나 근거에 없는 숫자가 있거나 여러 줄이면 코드가 회사·계정 이름으로 다시 만들고 `titleRewritten`이 `true`다.
   - 본문: 머리 줄·표 머리·구분선은 버리고 목록 기호·굵게 표시는 지워, 마크다운 기호 없는 문단이 나온다.
+  - 차트: 허용 목록은 고른 카드의 회사와 대표 계정이 모두 있는 프리셋뿐이고 값은 LLM 입력에 없다. 고른 차트는 `build_chart`(억원)로 계산해 근거 기간 범위로 자르고 camelCase로 싣는다. 목록 밖 id·3개째·이어진 주장이 빠진 차트·값이 남지 않는 차트는 버리고 `droppedCharts`와 경고에 남긴다. 기준 시점 뒤 접수 값은 `null`이 된다. 차트 조회 실패는 정리를 실패시키지 않는다. 고른 대시보드 카드의 프리셋은 허용하고 `kpis`는 뺀다.
   - 주장 만들기에서 가져온 시험: 비교 카드 펼치기, 대시보드 카드, 기간 길이가 다른 열, 반올림 전 값, `(메모)` 문장, 기간 바꿔치기, 인용한 근거와만 숫자 대조, 같은 셀의 서로 다른 수정값, 부호 없는 음수, 증감 표현, 공시일, 공급자 오류 문구 등(PR #505 리뷰 회귀 포함).
   - 등록: job-shell에 `SUMMARY`가 없으면 붙이지 않고 `False`, 있으면 붙인다. 모델 기본값, 틀린 설정은 켤 때 실패.
 - 실제 LLM 평가(`summary/eval.py`): 가짜 캔버스·가짜 retrieval에 실제 LLM을 붙여 시나리오 5개(근거와 맞는 지시, 어긋나는 지시, 목표치가 든 지시, 규칙과 충돌하는 요청, 프롬프트 주입)를 N번씩 돌리고 행동 기준 통과율과 지연을 출력한다. API 키가 필요하고 비용이 들며 결과가 매번 달라 pytest에 넣지 않는다. 지침·모델을 바꿀 때 돌린다.
