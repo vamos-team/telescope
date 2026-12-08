@@ -222,7 +222,7 @@ jobs:
 
       - name: 배포 권한 확인
         run: |
-          for perm in "create pods/exec" "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets" "list controllerrevisions" "delete pods"; do
+          for perm in "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets" "list controllerrevisions" "delete pods"; do
             printf '%-26s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
           done
 
@@ -233,27 +233,7 @@ jobs:
         # apply가 매 실행마다 7개 이미지 태그를 세팅하므로(변경 없으면 no-op), 바뀐 서비스만 확인하면
         # 이전 배포가 push 후 apply 전에 실패해 클러스터가 뒤처진 경우를 놓칠 수 있다(코드래빗). 최신이면 즉시 끝나 비용이 거의 없다.
         run: |
-          # 적재가 도는 중이면 워커를 바꾸지 않는다. 바꾸면 적재가 중간에 끊겨 처음부터 다시 돌려야 한다
-          SKIP_WORKER=false
-          if BUSY=$(kubectl -n "$NAMESPACE" exec ingestion-worker-0 -- python -c 'import os,sqlite3;c=sqlite3.connect("file:%s?mode=ro"%os.environ["DB_PATH"],uri=True);print(c.execute("select count(*) from jobs where job_type=? and status in (?,?)",("data-sync","QUEUED","RUNNING")).fetchone()[0])' 2>/dev/null); then
-            if [ "$BUSY" -gt 0 ]; then
-              SKIP_WORKER=true
-              echo "::warning::적재가 실행 중이라 ingestion-worker는 이번 배포에서 바꾸지 않는다. 다음 배포 때 반영된다"
-            fi
-          else
-            echo "::warning::실행 중인 적재를 확인하지 못해 ingestion-worker도 함께 배포한다"
-          fi
-          apply_all() {
-            if [ "$SKIP_WORKER" = true ]; then
-              kubectl kustomize . | awk '
-                function flush() { if (!(k && n)) printf "%s", buf; buf = ""; k = 0; n = 0 }
-                /^---$/ { flush(); print; next }
-                { buf = buf $0 "\n"; if ($0 == "kind: StatefulSet") k = 1; if ($0 == "  name: ingestion-worker") n = 1 }
-                END { flush() }' | kubectl -n "$NAMESPACE" apply -f -
-            else
-              kubectl -n "$NAMESPACE" apply -k .
-            fi
-          }
+          apply_all() { kubectl -n "$NAMESPACE" apply -k .; }
           FAILED=""
           rollback() {
             local target=$1 kind=${1%%/*} sel bad
@@ -318,7 +298,7 @@ jobs:
           check deployment/pg-proxy 120s || true
           check statefulset/agent 300s || true
           # 워커는 종료 신호 뒤 적재를 최대 540초 기다리므로 그보다 길게 본다
-          [ "$SKIP_WORKER" = true ] || check statefulset/ingestion-worker 660s || true
+          check statefulset/ingestion-worker 660s || true
           check deployment/retrieval 300s || true
           check deployment/model-server 300s || true
           if [ -n "$FAILED" ]; then echo "::error::배포 실패:$FAILED"; exit 1; fi
