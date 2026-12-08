@@ -507,6 +507,72 @@ class CanvasEventServiceTest {
                 .satisfies(c -> assertThat(c.source()).isEqualTo("stela"));
     }
 
+    // ---- 카드를 만든 경로(#571) ----
+
+    @Test
+    void stela가_만든_카드는_열기와_분석용_상태에_만든_곳이_stela로_보인다() {
+        UUID doc = UUID.randomUUID();
+        UUID memo = UUID.randomUUID();
+        eventService.apply(canvasId, editor, batch(event("add_doc", "cardId", doc, "docId", "30"),
+                event("add_memo", "cardId", memo, "text", "에이전트가 남김")), RequestSource.STELA);
+
+        assertThat(cardView(owner, doc)).containsEntry("createdSource", "stela").containsEntry("cardPlanRunId", null);
+        assertThat(cardView(owner, memo)).containsEntry("createdSource", "stela");
+        assertThat(canvasService.snapshot(canvasId, owner).cards())
+                .allSatisfy(c -> assertThat(c).containsEntry("createdSource", "stela"));
+    }
+
+    @Test
+    void 카드_구성으로_놓은_카드는_실행_번호가_남고_카드를_고쳐도_유지된다() {
+        UUID t1 = UUID.randomUUID();
+        UUID t2 = UUID.randomUUID();
+        UUID compare = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(
+                event("add_card", "cardId", t1, "tableId", "SKT_2026Q1_is", "rows", List.of(3), "cols", List.of(0),
+                        "cardPlanRunId", 7),
+                event("add_card", "cardId", t2, "tableId", "SKT_2025Q1_is", "rows", List.of(3), "cols", List.of(0),
+                        "cardPlanRunId", 7L),
+                event("create_compare", "cardId", compare, "sources", ids(t1, t2), "cardPlanRunId", 7)));
+        UUID manual = addTable(owner);
+
+        eventService.apply(canvasId, owner, batch(event("add_rows", "cardId", t1, "rows", List.of(5)),
+                event("edit_cell", "cardId", t1, "r", 3, "c", 0, "value", 1)));
+
+        for (UUID id : List.of(t1, t2, compare)) {
+            assertThat(((Number) cardView(owner, id).get("cardPlanRunId")).longValue()).isEqualTo(7L);
+            assertThat(cardView(owner, id)).containsEntry("createdSource", "web");
+        }
+        assertThat(cardView(owner, t1).get("rows")).isEqualTo(List.of(3, 5));
+        assertThat(cardView(owner, manual)).containsEntry("cardPlanRunId", null).containsEntry("createdSource", "web");
+        // 다른 사람 화면에는 이벤트 그대로(실행 번호 포함) 전달된다
+        assertThat(published.stream(CanvasEventsCommitted.class))
+                .anySatisfy(c -> assertThat(c.events()).first().satisfies(e ->
+                        assertThat(e).containsEntry("cardPlanRunId", 7)));
+    }
+
+    @Test
+    void 카드_구성_실행_번호는_1_이상의_정수만_받는다() {
+        for (Object bad : List.of(0, -1, "7", 1.5, true)) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(event("add_dash", "cardId", UUID.randomUUID(),
+                    "panel", "kpis", "cardPlanRunId", bad))))
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        UUID ok = UUID.randomUUID();
+        Map<String, Object> e = event("add_dash", "cardId", ok, "panel", "kpis");
+        e.put("cardPlanRunId", null);
+        eventService.apply(canvasId, owner, batch(e));
+        assertThat(cardView(owner, ok)).containsEntry("cardPlanRunId", null);
+    }
+
+    @Test
+    void 만든_경로가_없는_예전_카드는_web과_실행_번호_없음으로_보인다() {
+        UUID id = addTable(owner);
+        jdbc.update("update canvas_card set props = cast(? as jsonb) where id = ?",
+                "{\"tableId\":\"SKT_2026Q1_is\",\"rows\":[3,5],\"cols\":[0,1],\"vcol\":0,\"edits\":{},\"sort\":null}", id);
+
+        assertThat(cardView(owner, id)).containsEntry("createdSource", "web").containsEntry("cardPlanRunId", null);
+    }
+
     private UUID addTable(Long who) {
         UUID id = UUID.randomUUID();
         eventService.apply(canvasId, who, batch(event("add_card", "cardId", id,
