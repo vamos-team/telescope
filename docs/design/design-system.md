@@ -82,7 +82,7 @@ services/frontend/src/
 | 뉴스 (`news`) | `--card-accent-news` (`--c-news`) | `#E8710A` | `#FF9A4D` | 상단 3px 주황 선 |
 | 사내 자료 (`internal`) | `--card-accent-internal` (`--c-int`) | `#191F28` | `#EDEDF2` | 상단 3px 검정(다크 밝은 회색) 선 + 반전 배지 |
 | 파생 비교 · 대시보드 (`viz`) | `--brand-primary` / `--card-accent-viz` | `#3617CE` / `#3182F6` | `#6A55F2` / `#6AA6FF` | 비교표는 상단 3px 보라 선+보라 태그, 대시보드는 중립 서피스 |
-| 메모 (`memo`) | `--card-accent-memo` (`--c-memo`) | `#D99A00` | `#F5C451` | 연노랑 틴트 서피스 + 노란 테두리; 플로팅 메모 추가 버튼은 흰 아이콘 대비용 `--card-accent-memo-solid`(`#D99A00`) 고정 |
+| 메모 (`memo`) | `--card-accent-memo` (`--c-memo`) | `#D99A00` | `#F5C451` | 연노랑 틴트 서피스 + 노란 테두리; 플로팅 메모 추가 버튼은 흰 아이콘 대비용 `--card-accent-memo-solid`(`#B88200`, 흰색 대비 3.37:1) 고정 |
 
 ### 2.2 타이포그래피 (Typography)
 

@@ -1207,7 +1207,6 @@ tr:hover .rm {
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
   color: var(--text-strong);
-  outline: none;
   min-height: 44px;
 }
 
