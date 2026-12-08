@@ -35,6 +35,11 @@ public interface PythonAiClient {
     JobStartResponse startCardPlan(CardPlanRequest request);
 
     /**
+     * 예측 평가 작업을 시작한다(#289). 질문 생성 결과를 기준 시점 이후 리포트·실적과 견준다.
+     */
+    JobStartResponse startEvaluation(EvaluationRequest request);
+
+    /**
      * 재무 데이터 적재 작업(DART 수집 → 새 DuckDB 파일)을 시작한다(#135).
      */
     JobStartResponse startDataSync(DataSyncRequest request);

@@ -452,6 +452,7 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `ANALYSIS_TIMEOUT_SECONDS` | | 600 | 분석 실행 시간 상한(초). 임시 값(A10) |
 | `PREDICTION_TIMEOUT_SECONDS` | | 600 | 질문 생성 실행 시간 상한(초). 임시 값(A10) |
 | `CARD_PLAN_TIMEOUT_SECONDS` | | 300 | 프롬프트 카드 구성 실행 시간 상한(초). 임시 값, 운영 측정 뒤 정한다(#527, `card-plan.md` 5장) |
+| `EVALUATION_TIMEOUT_SECONDS` | | 600 | 예측 평가 실행 시간 상한(초). 질문 생성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#289, `ai-contract.md` 2.17) |
 | `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
 | `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |

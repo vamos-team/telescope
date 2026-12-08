@@ -46,9 +46,10 @@ public class PythonAiClientHttp implements PythonAiClient {
         this.ingestStatusClient = ingestStatusClient;
     }
 
-    /** 분석·예측은 에이전트, 자료 준비·적재는 ingest가 맡는다. */
+    /** 분석·예측·카드 구성·평가는 에이전트, 자료 준비·적재는 ingest가 맡는다. */
     private static boolean isAgent(JobType jobType) {
-        return jobType == JobType.ANALYSIS || jobType == JobType.PREDICTION || jobType == JobType.CARD_PLAN;
+        return jobType == JobType.ANALYSIS || jobType == JobType.PREDICTION || jobType == JobType.CARD_PLAN
+                || jobType == JobType.EVALUATION;
     }
 
     /** 자료 준비 작업을 시작한다. */
@@ -73,6 +74,12 @@ public class PythonAiClientHttp implements PythonAiClient {
     @Override
     public JobStartResponse startCardPlan(CardPlanRequest request) {
         return start(agentStartClient, "card-plan", request);
+    }
+
+    /** 예측 평가 작업을 시작한다(#289). 에이전트가 맡는다. */
+    @Override
+    public JobStartResponse startEvaluation(EvaluationRequest request) {
+        return start(agentStartClient, "evaluation", request);
     }
 
     /** 재무 데이터 적재 작업을 시작한다(#135). */

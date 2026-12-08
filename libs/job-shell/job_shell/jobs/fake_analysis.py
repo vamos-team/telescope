@@ -1,4 +1,4 @@
-"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN) 결과(#218, #219, #527).
+"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN)·예측 평가(EVALUATION) 결과(#218, #219, #527, #289).
 
 실제 파이프라인이 붙기 전에 research의 시작 → 결과 저장(근거 확인) → 조회와 화면(#220)을 이어 볼 수 있도록,
 계약(ai-contract 2.14, docs/ai/api-spec.md 2.4·2.6) 모양의 결과를 받은 요청으로 만든다.
@@ -111,4 +111,32 @@ def fake_card_plan_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str,
                    "cols": list(table["cols"]), "reason": "캔버스에 있는 표와 같은 표(가짜 제안)"}],
         "links": [],
         "meta": {"warnings": [FAKE_NOTICE]},
+    }
+
+
+def fake_evaluation_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """계약 모양(docs/ai/agent-evaluation.md 5장)의 평가 결과를 만든다(#289).
+
+    가짜 모드는 리포트를 읽지 않으므로 리포트·쟁점·가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 둔다.
+    그래서 research의 근거 확인(리포트 기간, 셀 접수일)을 그대로 통과한다."""
+    window = payload.get("window") or {}
+    questions = (payload.get("prediction") or {}).get("questions") or []
+    matches = [{"questionId": q["id"], "question": q.get("q") or "", "issueId": None, "verdict": "off",
+                "reason": FAKE_NOTICE}
+               for q in questions if isinstance(q, dict) and isinstance(q.get("id"), str)]
+    return {
+        "schemaVersion": 1,
+        "target": {"quarter": window.get("quarter"), "label": window.get("quarter"), "from": window.get("start"),
+                   "to": window.get("end"), "asOfDate": ctx.as_of_date.isoformat() if ctx.as_of_date else None},
+        "issueBasis": None,
+        "summary": FAKE_NOTICE,
+        "reports": [],
+        "issues": [],
+        "matches": matches,
+        "missed": [],
+        "checks": [],
+        "precision": None,
+        "recall": None,
+        "meta": {"warnings": [FAKE_NOTICE], "blankedTexts": [], "droppedIds": 0, "reportsRead": 0, "pdfRead": 0,
+                 "dataVersionId": (payload.get("data_version") or {}).get("id")},
     }
