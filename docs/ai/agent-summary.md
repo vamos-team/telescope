@@ -408,7 +408,8 @@ sequenceDiagram
 - 캔버스 카드에는 실행 번호와 첫 주장만 둔다. 주장 목록·본문·cite는 research에서 읽는다. 결과 권한은 그 캔버스 권한을 따른다.
 - 카드는 작업이 끝난 뒤 **부른 쪽**(화면 또는 stella)이 `add_summary`로 놓는다. research는 캔버스에 쓰지 않는다(카드 구성과 같다). 놓기 전에 사용자가 나가면 카드는 없지만 `summary_run`은 남아 목록 API로 다시 열 수 있다.
 - 근거 선은 `selectedCardIds`에서 `result.meta.skippedCards[].cardId`를 뺀 카드에서 정리 카드로 긋는다(`add_link`, 같은 묶음). 뉴스 카드처럼 쓰지 못한 카드가 근거로 쓴 것처럼 이어지지 않게 한다. 선은 표시일 뿐이고 cite 범위 확인(7.3)과는 별개다.
-- 카드의 `text`는 `result.summary.claims[0].text`다. 주장이 없으면 `body`에서 cite(`[…]`)와 마크다운 머리 기호(`#`, `-`, `1.`)를 지운 첫 문장을 쓴다. 화면과 stella가 같은 규칙을 쓴다. 길이는 canvas가 받는 상한(#630)에서 자른다.
+- 카드의 `text`는 `result.summary.claims[0].text`다. 주장이 없으면 `body`에서 cite(`[…]`)와 마크다운 머리 기호(`#`, `-`, `1.`)를 지운 첫 문장을 쓴다. 화면과 stella가 같은 규칙을 쓴다.
+- `text`의 길이 상한은 **500자(코드 포인트)**다. canvas가 `add_summary`·`update_summary`를 받을 때 앞뒤 공백을 뺀 뒤 500자를 넘으면 **잘라서** 저장하고, 비면 `400 C001`로 거절한다(`docs/backend/canvas.md` D32, backend #630 · PR #634). 길다고 거절하지 않는 것은 근거 선까지 든 묶음이 통째로 실패하지 않게 하려는 것이다. 전체 글은 research 결과에 있다. 화면과 stella도 같은 상한에서 미리 자르면 서버에서 잘릴 일이 없다. agent는 `text`를 만들지 않으므로 파이프라인에는 이 상한이 없다(주장 문장 길이는 따로 제한하지 않는다).
 - 만든 곳은 다른 카드처럼 `createdSource`(`web`·`stela`)로 남는다. 보라색 머리(`kind === "summary"`, AI가 쓴 내용)와 스텔라 그림(`createdSource === "stela"`, stella가 놓은 카드)은 뜻이 다르고 함께 뜰 수 있다(#628).
 
 ### 8.2 다시 생성과 근거 바뀜
