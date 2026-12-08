@@ -355,7 +355,7 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-4) var(--space-6);  /* 24: 안내 문구 아래 여백. 위 여백(CanvasPromptBar 18 + gap 6)과 같아 안내 문구가 입력창과 화면 아래 사이 한가운데 */
+  padding: 0 var(--space-4) var(--space-4);  /* 16: 안내 문구 아래 여백. 위 여백(CanvasPromptBar 10 + gap 6)과 같아 안내 문구가 입력창과 화면 아래 사이 한가운데 */
   pointer-events: none;
 }
 
@@ -395,8 +395,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 36px;  /* 스텔라 ↔ 문구 = 문구 ↔ 입력창(아래 margin 28 + 층 gap 8) → 문구가 스텔라와 입력창 사이 한가운데 */
-  margin-bottom: 28px;
+  gap: 48px;  /* 스텔라 ↔ 문구 = 문구 ↔ 입력창(아래 margin 40 + 층 gap 8) → 문구가 스텔라와 입력창 사이 한가운데 */
+  margin-bottom: 40px;
   pointer-events: none;
 }
 
@@ -451,7 +451,7 @@
 
 .prompt-layer-enter-from .prompt-host img,
 .prompt-layer-leave-to .prompt-host img {
-  transform: translate(var(--star-x, 0px), 216px) scale(0.75);
+  transform: translate(var(--star-x, 0px), 224px) scale(0.75);
 }
 
 .prompt-layer-enter-active .ph-ask {

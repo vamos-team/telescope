@@ -235,10 +235,10 @@ onUnmounted(() => {
 .cpbar-over{
   margin:0;text-align:center;font-size:12px;font-weight:600;line-height:1.35;color:var(--red);
 }
-/* 외부 AI 전송 안내: 입력창과 화면 아래 사이 한가운데(위 18 + grid gap 6 = 아래 입력창 층 여백 24).
+/* 외부 AI 전송 안내: 입력창과 화면 아래 사이 한가운데(위 10 + grid gap 6 = 아래 입력창 층 여백 16).
  * 좁아지면 한 줄로 두고 말줄임(…), 전체 문장은 title로 */
 .cpbar-note{
-  margin:18px 0 0;
+  margin:10px 0 0;
   min-width:0;text-align:center;font-size:11.5px;line-height:1.35;color:var(--t-ph);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
