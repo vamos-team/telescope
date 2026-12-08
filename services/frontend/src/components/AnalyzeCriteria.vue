@@ -52,8 +52,8 @@ onUnmounted(() => {
         <div class="cnote" id="crit-n"><span>비워도 됩니다. 이번 실행에만 쓰입니다.</span><span>{{ text.length }}/{{ CRITERIA_MAX }}</span></div>
         <p class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
         <footer>
-          <button type="button" @click="emit('cancel')">취소</button>
-          <button type="submit" class="go">분석 시작</button>
+          <button type="button" class="btn line" @click="emit('cancel')">취소</button>
+          <button type="submit" class="btn fill">분석 시작</button>
         </footer>
       </form>
     </div>
@@ -147,24 +147,5 @@ onUnmounted(() => {
   justify-content: flex-end;
   gap: var(--space-1-5);
   margin-top: var(--space-1);
-}
-.crit footer button {
-  height: var(--btn-h-md);
-  padding: 0 14px;
-  border-radius: var(--btn-radius-md);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-bold);
-  color: var(--text-secondary);
-  background: var(--btn-bg-subtle);
-}
-.crit footer button:hover {
-  background: var(--state-hover);
-}
-.crit footer .go {
-  background: var(--btn-bg-primary);
-  color: var(--btn-fg-primary);
-}
-.crit footer .go:hover {
-  background: var(--btn-bg-primary-hover);
 }
 </style>

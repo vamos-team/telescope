@@ -17,8 +17,8 @@ defineProps<{
       <SkeletonBlock width="62%" height="14px" />
       <SkeletonBlock width="48%" height="11px" />
       <div class="askel-tags">
-        <SkeletonBlock width="56px" height="19px" radius="5px" />
-        <SkeletonBlock width="52px" height="19px" radius="5px" />
+        <SkeletonBlock width="56px" height="20px" radius="6px" />
+        <SkeletonBlock width="52px" height="20px" radius="6px" />
       </div>
     </div>
   </div>
@@ -172,7 +172,7 @@ defineProps<{
 
       <section class="askel-sec">
         <h2>예상 질문</h2>
-        <div v-for="i in 3" :key="i" class="askel-qa" aria-hidden="true">
+        <div v-for="i in 3" :key="i" class="askel-card" aria-hidden="true">
           <div class="askel-tags">
             <SkeletonBlock width="28px" height="16px" />
             <SkeletonBlock width="76px" height="22px" radius="6px" />

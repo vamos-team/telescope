@@ -20,6 +20,7 @@ import {
   matchesFailedSession,
   retryAvailability,
   staleNotice,
+  tableFindings,
   type AnalysisJobState,
   type FailedAnalysisAction,
   type QuestionsResume,
@@ -466,6 +467,8 @@ const findingsByCard = computed(() => {
   for (const f of rv.value?.findings ?? []) { if (!m.has(f.cardId)) m.set(f.cardId, { id: f.cardId, title: cv.cards.some((c) => c.id === f.cardId) ? cv.cardTitle(f.cardId) : "지운 카드", items: [] }); m.get(f.cardId)!.items.push(f); }
   return [...m.values()];
 });
+// 지적 표에는 주장 카드에 나오지 않는 지적만 남긴다(#564)
+const tableRows = computed(() => tableFindings(findingsByCard.value, rv.value?.claims ?? []));
 const needs = computed(() => [...new Set((rv.value?.claims ?? []).filter((c) => c.need && c.verdict !== "충분").map((c) => c.need!))]);
 const newsOf = (id: string) => api.docs.get(id);
 const sortedQs = computed(() => sortQuestions(qs.value ?? []));
@@ -502,14 +505,14 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <button class="ai" :aria-current="ln.key === curKey && !doing ? 'true' : undefined" :disabled="!!doing" @click="curId = ln.vers[ln.vers.length - 1].id; part = 'review'">
         <b>{{ i === 0 ? "최신 분석" : `분석 ${lines.length - i}` }}<span v-if="ln.vers.length > 1" class="ver">v{{ ln.vers.length }}</span><span v-if="ln.vers[ln.vers.length - 1].sig !== cv.sig" class="old">이전 캔버스</span></b>
         <small>{{ when(ln.vers[ln.vers.length - 1].at) }}<template v-if="ln.vers[ln.vers.length - 1].by"> · {{ ln.vers[ln.vers.length - 1].by }}</template></small>
-        <span class="st" :data-v="ln.vers[ln.vers.length - 1].review.overall.verdict">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span v-if="!ln.vers[ln.vers.length - 1].questions" class="st" data-v="wait">질문 대기</span><span v-else class="st" :data-v="ln.vers[ln.vers.length - 1].eval ? 'done' : 'wait'">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
+        <span class="tag" :class="VCLS[ln.vers[ln.vers.length - 1].review.overall.verdict]">근거 {{ ln.vers[ln.vers.length - 1].review.overall.verdict }}</span><span v-if="!ln.vers[ln.vers.length - 1].questions" class="tag">질문 대기</span><span v-else class="tag" :class="{ ok: ln.vers[ln.vers.length - 1].eval }">{{ ln.vers[ln.vers.length - 1].eval ? "평가 완료" : "평가 대기" }}</span>
       </button>
       <div v-if="ln.vers.length > 1 && ln.key === curKey" class="vers" role="tablist" aria-label="버전">
         <button v-for="(v, k) in ln.vers" :key="v.id" role="tab" :aria-selected="v.id === curId" :title="when(v.at)" :disabled="!!doing" @click="curId = v.id; part = 'review'">v{{ k + 1 }}</button></div>
       <button class="adel" data-tip="분석 지우기" aria-label="분석 지우기" :disabled="!!doing" @click="delSession(ln.key)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.7 9.5h6.6L14 6" /></svg></button>
       </div>
-      <p v-if="serverList && cv.analysesPending" class="none">검토 중인 분석 {{ cv.analysesPending }}건은 끝나면 목록에 나타납니다.</p>
-      <p v-if="serverList && cv.analysesError" class="none" role="alert">{{ cv.analysesError }}</p>
+      <p v-if="serverList && cv.analysesPending" class="cap">검토 중인 분석 {{ cv.analysesPending }}건은 끝나면 목록에 나타납니다.</p>
+      <p v-if="serverList && cv.analysesError" class="err" role="alert">{{ cv.analysesError }}</p>
       <p class="own">{{ serverList ? "이 캔버스를 볼 수 있는 사람 모두가 분석 결과를 봅니다." : "분석 결과는 요청한 본인만 봅니다." }}</p>
     </aside>
     <button v-else class="float fl" data-tip="세션 목록 보기" aria-label="세션 목록 보기" @click="alOpen = true">
@@ -539,7 +542,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
       <div v-else-if="!cur && !doing" class="aempty">
         <h2>캔버스를 분석합니다</h2>
         <p>AI가 캔버스의 근거를 검토합니다(주장 · 근거 충분/부족 · 인사이트). 검토 뒤 질문하기를 누르면 근거가 충분한 주장으로 애널리스트가 던질 질문을 예측합니다.<br>평가는 다음 분기 자료가 올라오면 진행합니다.</p>
-        <button class="big" :disabled="!cv.cards.length" @click="begin('new')">분석하기</button>
+        <button class="btn fill" :disabled="!cv.cards.length" @click="begin('new')">분석하기</button>
         <small v-if="!cv.cards.length">캔버스에 근거 카드를 먼저 올리세요.</small>
         <p class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
       </div>
@@ -559,12 +562,16 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <span class="dot">{{ st("eval") === "done" ? "✓" : 3 }}</span><span class="nm">평가</span></button>
           </div>
           <div class="atop-acts">
-            <button class="exp" :disabled="!rv" @click="exportOpen = true">
+            <button class="btn line exp" :disabled="!rv" @click="exportOpen = true">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M6 9l4 4 4-4M4 16h12" /></svg>내보내기</button>
             <button v-if="part === 'review' && cur && !doing" class="btn fill" :disabled="!cur.questions && (!canAsk || stale || !canQuestion)"
               :data-tip="!cur.questions && !canQuestion ? '편집 권한이 있어야 질문을 만들 수 있어요' : undefined" @click="cur.questions ? (part = 'questions') : ask()">질문하기</button>
             <button v-else-if="part === 'questions' && cur?.questions && !doing" class="btn fill" @click="part = 'eval'">평가하기</button>
           </div>
+          <!-- 질문하기를 누를 수 없는 이유는 버튼 가까이(프로세스 바 바로 아래)에 -->
+          <NoticeBanner v-if="part === 'review' && cur && !doing && !cur.questions && (!canAsk || !canQuestion)" class="anote" tone="info">
+            {{ canAsk ? "질문하기는 편집 권한이 있어야 해요. 이 캔버스는 보기 권한이라 검토 결과만 볼 수 있어요." : "근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요." }}
+          </NoticeBanner>
         </div>
 
         <div class="rep">
@@ -572,13 +579,11 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
           <!-- 검토 -->
           <article v-if="part === 'review'" class="doc">
             <div class="dtop">
-              <h1 class="qtitle">검토 내역</h1>
+              <h1>검토 내역</h1>
               <div class="meta">
                 <span class="when">기준 시점 {{ displayQuarter(cur?.quarter ?? cv.pageQuarter) }} · 작성 일자 {{ day(cur?.at) }}</span>
               </div>
               <p v-if="cur?.userInput && !doing" class="crit-used"><b>검토 기준</b>{{ cur.userInput }}</p>
-              <p v-if="cur && !doing && !cur.questions && canAsk && !canQuestion" class="cap">질문하기는 편집 권한이 있어야 해요. 이 캔버스는 보기 권한이라 검토 결과만 볼 수 있어요.</p>
-              <p v-if="cur && !doing && !cur.questions && !canAsk" class="cap">근거가 충분한 주장이 없어 질문을 만들 수 없어요. 아래 ‘보완하면 좋을 근거’를 참고해 근거를 채운 뒤 다시 분석하세요.</p>
               <p v-if="cur && !doing && !cur.questions && canAsk && canQuestion" class="ai-notice" role="note">{{ EXTERNAL_AI_ANALYZE_NOTICE }}</p>
             </div>
             <AnalysisSkeleton v-if="!rv" mode="review" :message="loadingMsg" :elapsed-sec="elapsedSec" />
@@ -590,22 +595,22 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                   <tr class="sum"><td>합계</td><td class="n">{{ rv.claims.length }}</td><td class="n">{{ cnt("충분") }}</td><td class="n">{{ cnt("보통") }}</td><td class="n" :class="{ 'st-bad': cnt('부족') }">{{ cnt("부족") }}</td></tr></tbody></table></div>
 
               <h2 id="r2">2. 근거 검토</h2>
-              <!-- 지적이 있으면 먼저 표로 -->
-              <div v-if="rv.findings.length" class="tbl"><table><thead><tr><th>카드</th><th>지적</th><th /></tr></thead>
-                <tbody><tr v-for="g in findingsByCard" :key="g.id" :data-card="g.id"><td>{{ g.title }}</td><td><span v-for="(f, i) in g.items" :key="i" class="tag" :class="f.level === 'warn' ? 'mid' : 'bad'">{{ f.text }}</span></td>
-                  <td class="n"><button class="link" @click="emit('card', g.id)">캔버스에서 보기</button></td></tr></tbody></table></div>
+              <!-- 주장이 없는 카드의 지적은 먼저 표로. 나머지 지적은 주장 카드에 -->
+              <div v-if="tableRows.length" class="tbl"><table><thead><tr><th>카드</th><th>지적</th><th /></tr></thead>
+                <tbody><tr v-for="g in tableRows" :key="g.id" :data-card="g.id"><td>{{ g.title }}</td><td><span v-for="(f, i) in g.items" :key="i" class="tag" :class="f.level === 'warn' ? 'mid' : 'bad'">{{ f.text }}</span></td>
+                  <td class="n"><button class="act-btn" @click="emit('card', g.id)">캔버스에서 보기</button></td></tr></tbody></table></div>
               <p v-if="!rv.claims.length" class="none">검토할 주장이 없어요. 의견 메모나 IR · 뉴스 카드를 올리면 주장으로 검토해요.</p>
               <section v-for="c in rv.claims" :key="c.id" class="cbox" :data-card="c.cardId">
                 <header><b>{{ c.from }}</b><span class="tag" :class="VCLS[c.verdict]">근거 {{ c.verdict }}</span>
                   <span v-for="f in (rv.findings.filter((x) => x.cardId === c.cardId && x.text !== '근거 부족'))" :key="f.text" class="tag" :class="f.level === 'warn' ? 'mid' : 'bad'">{{ f.text }}</span>
-                  <button v-if="c.cardId" class="srcbox" @click="emit('card', c.cardId)">캔버스에서 보기</button></header>
+                  <button v-if="c.cardId" class="act-btn" @click="emit('card', c.cardId)">캔버스에서 보기</button></header>
                 <p class="ctext">{{ c.text }}</p>
                 <div class="blk"><div class="lab">근거별 평가</div>
                   <div v-if="c.evidence.length" class="evl">
                     <div v-for="e in c.evidence" :key="e.cite"><span class="el"><b>{{ e.label }}</b><small :class="{ okf: e.ok }">{{ e.fit ?? "" }}</small></span>
                       <span><span class="tag">{{ e.source }}</span><button class="cite" @click="openCite(e.cite)">{{ e.cite }}</button></span></div></div>
                   <p v-else class="none">캔버스에 이 주장을 받칠 근거가 없어요</p></div>
-                <div v-if="c.need" class="aip"><div class="ai-lab">{{ c.verdict === "부족" ? "부족한 근거" : "보완하면 좋을 근거" }} · AI 판단</div><p>{{ c.need }}</p></div>
+                <div v-if="c.need" class="aip"><div class="ai-lab">{{ c.verdict === "부족" ? "부족한 근거" : "보완하면 좋을 근거" }} <span class="tag ai">AI 판단</span></div><p>{{ c.need }}</p></div>
               </section>
 
               <h2 id="r3">3. AI 인사이트</h2>
@@ -614,7 +619,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <h3>{{ i.title }}</h3>
                 <div class="blk"><div class="lab">사실 <span class="tag">공시</span><span class="tag">계산</span></div>
                   <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <button v-if="f.cite" class="cite" @click="openCite(f.cite)">{{ f.cite }}</button></li></ul></div>
-                <div v-if="i.ai" class="aip"><div class="ai-lab">AI 해석</div><p>{{ i.ai }}</p>
+                <div v-if="i.ai" class="aip"><div class="ai-lab"><span class="tag ai">AI 해석</span></div><p>{{ i.ai }}</p>
                   <div v-if="i.news.length" class="srcs"><template v-for="n in i.news" :key="n"><a v-if="newsOf(n)" :href="newsOf(n)!.url || undefined" target="_blank" rel="noopener">{{ newsOf(n)!.publisher }} · {{ docTitle(newsOf(n)!) }}</a></template></div></div>
               </section>
 
@@ -627,7 +632,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
           <!-- 애널리스트 리포트 · 예상 질문 보고서 -->
           <article v-else-if="part === 'questions'" class="doc">
             <div class="dtop">
-              <h1 class="qtitle" :title="cur?.report?.title?.trim() || '애널리스트 질문'">{{ cur?.report?.title?.trim() || "애널리스트 질문" }}</h1>
+              <h1>{{ cur?.report?.title?.trim() || "애널리스트 질문" }}</h1>
               <div class="meta">
                 <span class="when">기준 시점 {{ displayQuarter(cur?.quarter ?? cv.pageQuarter) }} · 작성 일자 {{ day(cur?.at) }}</span>
               </div>
@@ -635,7 +640,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
             <AnalysisSkeleton v-if="!qs" mode="questions" :message="loadingMsg" :elapsed-sec="elapsedSec" />
             <template v-else>
               <!-- 투자 요지 -->
-              <section v-if="hasReportSummary" class="blk">
+              <section v-if="hasReportSummary">
                 <h2>투자 요지</h2>
                 <p>{{ cur?.report?.summary?.trim() || "근거가 확인된 투자 요지가 없어 핵심 쟁점과 예상 질문 중심으로 정리했어요." }}</p>
               </section>
@@ -652,7 +657,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <!-- 쟁점별 본문과 cite 링크 -->
               <template v-if="cur?.report?.sections?.length">
                 <h2>핵심 쟁점</h2>
-                <section v-for="(sec, sIdx) in cur.report.sections" :key="`${sec.heading}-${sIdx}`" class="blk">
+                <section v-for="(sec, sIdx) in cur.report.sections" :key="`${sec.heading}-${sIdx}`">
                   <h3>{{ sec.heading }}</h3>
                   <p>{{ sec.body }}</p>
                   <div v-if="sec.cite.length" class="blk"><div class="lab">근거</div>
@@ -663,13 +668,13 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <!-- 중요도와 애널리스트 관점 중심의 예상 질문 -->
               <h2>예상 질문</h2>
               <p v-if="!sortedQs.length" class="none">질문을 만들 근거가 없어요. 공시 표나 IR 자료를 캔버스에 올리세요.</p>
-              <div v-for="(q, idx) in sortedQs" :key="`${q.topic}-${idx}`" class="qa">
-                <div class="no"><b>Q{{ idx + 1 }}</b><span class="tag" :class="{ bad: q.level === '높음' }">중요도 {{ q.level }}</span><span class="tag">{{ topicName(A, q) }}</span></div>
-                <div class="qt">{{ q.q }}</div>
+              <section v-for="(q, idx) in sortedQs" :key="`${q.topic}-${idx}`" class="cbox">
+                <header><b>Q{{ idx + 1 }}</b><span class="tag" :class="{ bad: q.level === '높음' }">중요도 {{ q.level }}</span><span class="tag">{{ topicName(A, q) }}</span></header>
+                <p class="ctext">{{ q.q }}</p>
                 <div v-if="q.why" class="blk"><div class="lab">애널리스트 관점</div><p>{{ q.why }}</p></div>
                 <div class="blk"><div class="lab">미리 준비할 근거</div>
                   <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="openCite(c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
-              </div>
+              </section>
 
               <!-- 미반영 입력 안내 각주 (내부 신호·기술 경고는 기본 화면에서 숨김) -->
               <p v-if="missingNote" class="cap foot">※ {{ missingNote }} 자료는 이번 분석에 반영되지 않았습니다.</p>
@@ -713,7 +718,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <p v-else-if="!cur.assume.length" class="none">캔버스에 {{ ev.target.company || A.focus }} 기준 분기 공시값이 근거로 인용되지 않아 가정을 대조하지 않았어요. 손익계산서 표 카드를 캔버스에 두고 검토 근거로 연결하면 대조해요.</p>
               <p v-else class="none">{{ nextLabel }} 실적을 아직 찾지 못해 가정을 대조하지 않았어요.</p>
               <p v-if="serverEval && cur.serverId" class="ai-notice" role="note">{{ EXTERNAL_AI_EVALUATION_NOTICE }}</p>
-              <button v-if="serverEval && cur.serverId" class="btn" :disabled="evaluating || !!doing" @click="runEvaluation">다시 평가하기</button>
+              <button v-if="serverEval && cur.serverId" class="btn line" :disabled="evaluating || !!doing" @click="runEvaluation">다시 평가하기</button>
             </template>
           </article>
         </div>

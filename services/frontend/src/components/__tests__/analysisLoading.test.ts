@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { analysisLoadingMessage, formatElapsed, matchesFailedSession, retryAvailability, staleNotice } from "../analysisLoading";
+import { analysisLoadingMessage, formatElapsed, matchesFailedSession, retryAvailability, staleNotice, tableFindings } from "../analysisLoading";
 import { waitJob, type Job } from "../../sync/http";
 
 describe("analysisLoadingMessage", () => {
@@ -129,4 +129,16 @@ describe("staleNotice", () => {
     expect(staleNotice({ ...base, stale: true })).toBe("캔버스가 변경되었습니다.");
   });
   it("분석 중단이 가장 먼저다", () => expect(staleNotice({ ...base, interrupted: true, pageQuarter: "x" })).toMatch(/^분석 중/));
+});
+
+describe("tableFindings", () => {
+  const groups = [
+    { id: "claimed", items: [{ text: "근거 부족" }, { text: "사용자 수정값 1개" }] },
+    { id: "enough", items: [{ text: "근거 부족" }] },
+    { id: "bare", items: [{ text: "다른 카드와 연결 없음" }] },
+  ];
+  it("주장 카드에 나오는 지적은 표에서 뺀다", () => {
+    const claims = [{ cardId: "claimed", verdict: "부족" }, { cardId: "enough", verdict: "충분" }];
+    expect(tableFindings(groups, claims)).toEqual([groups[1], groups[2]]);
+  });
 });

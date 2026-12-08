@@ -113,3 +113,18 @@ export function staleNotice(s: { interrupted: boolean; stale: boolean; resultQua
   if (s.stale) return quarter ? `캔버스가 변경되었습니다. ${quarter}` : "캔버스가 변경되었습니다.";
   return quarter || null;
 }
+
+// 주장 카드는 그 카드의 지적을 머리에 보여 준다('근거 부족'은 판정 배지가 대신한다).
+// 거기 나오지 않는 지적(주장 없는 카드, 부족 판정 주장이 없는 카드의 '근거 부족')만 지적 표에 남긴다(#564)
+export function tableFindings<G extends { id: string; items: { text: string }[] }>(
+  groups: G[],
+  claims: { cardId?: string; verdict: string }[],
+): G[] {
+  return groups.flatMap((g) => {
+    const own = claims.filter((c) => c.cardId === g.id);
+    if (!own.length) return [g];
+    const shortShown = own.some((c) => c.verdict === "부족");
+    const items = g.items.filter((f) => f.text === "근거 부족" && !shortShown);
+    return items.length ? [{ ...g, items }] : [];
+  });
+}

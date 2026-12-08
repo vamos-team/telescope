@@ -22,7 +22,8 @@
   --input-border-focus: var(--p-gray-600);
 }
 
-.cview {
+/* 분석 화면(.aview)도 캔버스와 같은 면 구성: 회색 바탕 위 흰 패널(#564) */
+:is(.cview, .aview) {
   /* Semantic roles */
   --surface-page: var(--wts-gray-50);
   --surface-elevated: var(--wts-gray-50);
@@ -55,7 +56,7 @@
   }
 }
 
-.bar:has(.vsw button:first-child[aria-selected="true"]) {
+.bar:has(.vsw) {
   background: var(--wts-gray-100);
   border-bottom-color: transparent;
 }
@@ -64,12 +65,24 @@
   display: none;
 }
 
-.cview > :is(.lp, .adder.spanel) {
+.cview > :is(.lp, .adder.spanel),
+.aview > :is(.alist, .abody) {
   --surface-page: var(--wts-sidebar-surface);
   --surface-elevated: var(--wts-sidebar-surface);
   margin-inline: var(--space-2);
   border-color: transparent;
   border-radius: var(--card-radius);
+}
+
+.aview > .alist + .abody {
+  margin-inline-start: 0;
+}
+
+@media (max-width: 900px) {
+  /* 좁은 화면은 세션 목록이 본문 위에 뜨므로 본문 시트 왼쪽 여백을 되돌린다 */
+  .aview > .alist + .abody {
+    margin-inline-start: var(--space-2);
+  }
 }
 
 .cview > .sresize {
@@ -505,7 +518,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-:is(.tag, .tags > span, .co, .co-tag, .basis-tag, .kind, .badge, .ex-tag, .dpv-badge, .dpv-cite-period, .alist .st, .bar .asof) {
+:is(.tag, .tags > span, .co, .co-tag, .basis-tag, .kind, .badge, .ex-tag, .dpv-badge, .dpv-cite-period, .bar .asof) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -515,7 +528,7 @@
 }
 
 /* 웹폰트(Noto Sans KR) 글자는 줄 상자 가운데보다 0.5px쯤 아래에 그려진다. 아래 여백 1px로만 보정한다(#553) */
-:is(.tag, .co, .co-tag, .basis-tag, .kind, .card .per-btn, .alist .st, .bar .asof) {
+:is(.tag, .co, .co-tag, .basis-tag, .kind, .card .per-btn, .bar .asof) {
   padding-block: 0 1px;
 }
 
