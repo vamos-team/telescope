@@ -35,11 +35,12 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     List<Long> findIdsByJobTypeAndStatusAndExternalJobIdIsNull(@Param("type") JobType type, @Param("status") JobStatus status);
 
     /**
-     * 한 종류를 뺀 끝나지 않은 작업 ID를 오래된 것부터 읽는다(#590 주기 갱신). 한 번에 읽는 수는 {@code page}로 제한한다.
+     * 한 종류를 뺀 끝나지 않은 작업 중 {@code after}보다 큰 ID를 작은 것부터 읽는다(#590 주기 갱신, 순환 커서).
+     * 한 번에 읽는 수는 {@code page}로 제한한다.
      */
-    @Query("select j.id from Job j where j.jobType <> :excluded and j.status in :statuses order by j.id")
-    List<Long> findUnfinishedIdsExcept(@Param("excluded") JobType excluded, @Param("statuses") Collection<JobStatus> statuses,
-                                       Pageable page);
+    @Query("select j.id from Job j where j.jobType <> :excluded and j.status in :statuses and j.id > :after order by j.id")
+    List<Long> findUnfinishedIdsAfter(@Param("excluded") JobType excluded, @Param("statuses") Collection<JobStatus> statuses,
+                                      @Param("after") long after, Pageable page);
 
     /** 여러 작업을 한 번에 읽는다(목록 화면용, ai를 부르지 않음). */
     List<Job> findByIdIn(Collection<Long> ids);

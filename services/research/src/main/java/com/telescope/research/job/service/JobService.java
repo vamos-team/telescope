@@ -32,6 +32,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
@@ -75,6 +77,10 @@ public class JobService {
             JobType.CARD_PLAN, CardPlanRequest.class);
 
     private final JobRepository jobRepository;
+    /** 주기 갱신이 지난번에 본 마지막 작업 ID. 다음 주기는 그다음부터 본다(#590). */
+    private final AtomicLong reconcileCursor = new AtomicLong();
+    /** ai에 처음 닿지 못한 시각(작업 ID별). ai가 답하거나 작업이 끝나면 지운다(#590). 이 서버의 메모리에만 있다. */
+    private final Map<Long, LocalDateTime> unansweredSince = new ConcurrentHashMap<>();
     private final PythonAiClient aiClient;
     private final TransactionTemplate tx;
     private final Clock clock;
@@ -243,8 +249,21 @@ public class JobService {
     record Refresh(JobResponse job, boolean aiAnswered) {
     }
 
-    /** {@link #getJob}과 같고, ai가 답했는지를 함께 돌려준다. 오래된 작업 정리(#590)가 이 값으로 판단한다. */
+    /**
+     * {@link #getJob}과 같고, ai가 답했는지를 함께 돌려준다. 화면 조회든 주기 갱신이든 ai가 답했거나 작업이 끝났으면
+     * "연속으로 닿지 못함" 기록({@link #unansweredSince})을 지운다. 그래서 주기 갱신이 실패한 직후 화면 조회가 성공하면
+     * 만료가 취소된다(#590, CodeRabbit 리뷰 반영).
+     */
     Refresh refresh(Long jobId) {
+        Refresh refreshed = refreshOnce(jobId);
+        if (refreshed.aiAnswered() || refreshed.job().status().isTerminal()) {
+            unansweredSince.remove(jobId);
+        }
+        return refreshed;
+    }
+
+    /** 한 번 갱신한다. 답했는지 기록은 {@link #refresh}가 맡는다. */
+    private Refresh refreshOnce(Long jobId) {
         Job job = inTx(() -> findOrThrow(jobId));
         if (job.awaitsResend()) {
             // 접수됐는지 모르는 분석·질문 생성: 저장한 요청을 다시 보낸다(#64)
@@ -276,28 +295,39 @@ public class JobService {
     }
 
     /**
-     * 끝나지 않은 작업을 오래된 것부터 {@code batchSize}개 갱신한다(#590). 화면이 폴링하지 않아도(탭을 닫음 등) 결과가
-     * 저장되고 완료로 바뀌게 스케줄러가 부른다. 갱신은 {@link #getJob}과 같은 길이라 결과 저장·완료 확정·다시 보내기·
-     * 저장 실패 횟수가 모두 같게 처리되고, 화면 폴링과 겹쳐도 행 잠금으로 결과는 한 번만 저장된다(D5).
+     * 끝나지 않은 작업을 {@code batchSize}개씩 갱신한다(#590). 화면이 폴링하지 않아도(탭을 닫음 등) 결과가 저장되고 완료로
+     * 바뀌게 스케줄러가 부른다. 갱신은 {@link #getJob}과 같은 길이라 결과 저장·완료 확정·다시 보내기·저장 실패 횟수가
+     * 모두 같게 처리되고, 화면 폴링과 겹쳐도 행 잠금으로 결과는 한 번만 저장된다(D5).
      *
-     * <p>재무 데이터 적재는 빼고 센다. 적재는 {@code DataSyncScheduler}가 다시 보내기까지 따로 맡는다.
+     * <p>순환: 주기마다 지난번에 본 마지막 작업 다음부터 본다({@link #reconcileCursor}). 끝까지 보면 처음으로 돌아간다.
+     * 앞쪽 작업이 계속 진행 중이어도 뒤 작업이 빠지지 않는다. 재무 데이터 적재는 빼고 센다
+     * ({@code DataSyncScheduler}가 다시 보내기까지 따로 맡는다).
      *
-     * <p>오래된 작업 정리: 갱신 뒤에도 끝나지 않았고 이번에 <b>ai가 답하지 못한</b> 작업(접수 번호 없음·ai 호출 실패)만,
-     * 기준 시각(접수 시각, 없으면 만든 시각)에서 {@code staleAfter}가 지났으면 {@link #STALE_MESSAGE}로 끝낸다.
+     * <p>오래된 작업 정리: ai에 <b>연속으로</b> {@code staleAfter} 동안 닿지 못한 작업(접수 번호 없음·ai 호출 실패)만
+     * {@link #STALE_MESSAGE}로 끝낸다. 처음 닿지 못한 시각을 기록하고, 그 사이 누구의 조회든 ai가 한 번 답하면 기록을 지운다.
      * ai가 아직 진행 중이라고 답하는 작업은 끝내지 않는다. ai가 실행 시간 상한으로 직접 끝내고, research가 먼저 끝내면
      * ai가 나중에 낸 결과를 버리게 돼 두 서비스의 상태가 어긋나기 때문이다({@code ai-server-design.md} A10).
+     * 기록은 이 서버의 메모리에 있다. 재시작하면 처음부터 다시 잰다(끝내는 시점이 늦어질 뿐 잘못 끝내지는 않는다).
      *
      * @return 이번에 확인한 작업 수와 오래돼 끝낸 작업 수
      */
     public ReconcileResult reconcileUnfinished(int batchSize, Duration staleAfter) {
-        List<Long> ids = jobRepository.findUnfinishedIdsExcept(JobType.DATA_SYNC,
-                List.of(JobStatus.QUEUED, JobStatus.RUNNING), PageRequest.of(0, batchSize));
+        long after = reconcileCursor.get();
+        List<Long> ids = unfinishedAfter(after, batchSize);
+        if (ids.isEmpty() && after > 0) {
+            ids = unfinishedAfter(0, batchSize);
+        }
+        reconcileCursor.set(ids.size() < batchSize ? 0 : ids.get(ids.size() - 1));
+
         int expired = 0;
         for (Long id : ids) {
             try {
                 Refresh refreshed = refresh(id);
-                if (!refreshed.aiAnswered() && !refreshed.job().status().isTerminal() && expireIfStale(id, staleAfter)) {
-                    expired++;
+                if (!refreshed.aiAnswered() && !refreshed.job().status().isTerminal()) {
+                    unansweredSince.putIfAbsent(id, now());
+                    if (expireIfStale(id, staleAfter)) {
+                        expired++;
+                    }
                 }
             } catch (RuntimeException e) {
                 // 한 작업의 실패가 나머지 확인을 막지 않는다. 다음 주기에 다시 본다
@@ -305,6 +335,12 @@ public class JobService {
             }
         }
         return new ReconcileResult(ids.size(), expired);
+    }
+
+    /** 재무 데이터 적재를 뺀 끝나지 않은 작업 중 {@code after}보다 큰 ID를 작은 것부터 {@code limit}개. */
+    private List<Long> unfinishedAfter(long after, int limit) {
+        return jobRepository.findUnfinishedIdsAfter(JobType.DATA_SYNC, List.of(JobStatus.QUEUED, JobStatus.RUNNING),
+                after, PageRequest.of(0, limit));
     }
 
     /**
@@ -316,20 +352,25 @@ public class JobService {
     public record ReconcileResult(int checked, int expired) {
     }
 
-    /** 행을 잠그고 다시 읽어, 아직 끝나지 않았고 기준 시각에서 {@code staleAfter}가 지났으면 실패로 끝낸다. */
+    /**
+     * 행을 잠근 뒤, 아직 끝나지 않았고 ai에 처음 닿지 못한 때부터 {@code staleAfter}가 지났으면 실패로 끝낸다.
+     * 잠금 안에서 기록을 다시 읽으므로, 그 사이 다른 조회가 ai 응답을 받아 기록을 지웠으면 끝내지 않는다.
+     */
     private boolean expireIfStale(Long jobId, Duration staleAfter) {
         return inTx(() -> {
             Job job = lockOrThrow(jobId);
             if (job.isTerminal()) {
+                unansweredSince.remove(jobId);
                 return false;
             }
-            LocalDateTime since = job.getStartedAt() != null ? job.getStartedAt() : job.getCreatedAt();
+            LocalDateTime since = unansweredSince.get(jobId);
             LocalDateTime now = now();
             if (since == null || !since.plus(staleAfter).isBefore(now)) {
                 return false;
             }
             job.fail(STALE_MESSAGE, now);
-            log.warn("ai에 오래 닿지 못한 작업을 실패로 끝냈다: jobId={}, jobType={}, since={}", jobId, job.getJobType(), since);
+            unansweredSince.remove(jobId);
+            log.warn("ai에 오래 닿지 못한 작업을 실패로 끝냈다: jobId={}, jobType={}, unansweredSince={}", jobId, job.getJobType(), since);
             return true;
         });
     }

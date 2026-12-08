@@ -99,9 +99,9 @@ app:
       enabled: ${JOB_RECONCILE_ENABLED:true}
       # 갱신 주기. 끝나지 않은 작업이 없으면 DB 조회 한 번으로 끝난다
       interval: ${JOB_RECONCILE_INTERVAL:PT1M}
-      # 한 주기에 확인하는 작업 수(오래된 것부터). 작업 하나당 ai 상태 조회 한 번
+      # 한 주기에 확인하는 작업 수. 주기마다 지난번 다음 작업부터 순환한다. 작업 하나당 ai 상태 조회 한 번
       batch-size: ${JOB_RECONCILE_BATCH_SIZE:50}
-      # ai에 닿지 못한 작업(접수 번호 없음·조회 실패)을 실패로 끝내기까지의 시간. ai가 진행 중이라고 답하는 작업은 끝내지 않는다
+      # ai에 연속으로 이만큼 닿지 못한 작업(접수 번호 없음·조회 실패)을 실패로 끝낸다. ai가 진행 중이라고 답하는 작업은 끝내지 않는다
       stale-after: ${JOB_RECONCILE_STALE_AFTER:PT1H}
   storage:
     local:

@@ -13,8 +13,8 @@ import java.time.Duration;
  *
  * <ul>
  *   <li>주기: {@code app.job.reconcile.interval}(기본 1분). 끝나지 않은 작업이 없으면 DB 조회 한 번으로 끝난다</li>
- *   <li>한 번에 확인하는 수: {@code app.job.reconcile.batch-size}(기본 50). 오래된 것부터 본다</li>
- *   <li>ai에 닿지 못한 작업을 끝내는 시간: {@code app.job.reconcile.stale-after}(기본 1시간)</li>
+ *   <li>한 번에 확인하는 수: {@code app.job.reconcile.batch-size}(기본 50). 주기마다 지난번 다음 작업부터 순환한다</li>
+ *   <li>ai에 연속으로 닿지 못한 작업을 끝내는 시간: {@code app.job.reconcile.stale-after}(기본 1시간)</li>
  * </ul>
  * 배치 전용 스케줄러({@code SchedulingConfig})에서 돈다. 예외는 여기서 로그로만 남긴다. 스케줄러 스레드로 올리면 그 회차가 조용히 사라진다.
  * {@code app.job.reconcile.enabled=false}면 등록하지 않는다(테스트·로컬에서 끌 때).
@@ -30,7 +30,7 @@ public class JobReconcileScheduler {
 
     /**
      * @param batchSize  한 주기에 확인하는 작업 수(1 이상)
-     * @param staleAfter ai에 닿지 못한 작업을 끝내기까지 기다리는 시간(0보다 큼)
+     * @param staleAfter ai에 연속으로 닿지 못한 작업을 끝내기까지 기다리는 시간(0보다 큼)
      */
     public JobReconcileScheduler(JobService jobService,
                                  @Value("${app.job.reconcile.batch-size:50}") int batchSize,
