@@ -159,6 +159,7 @@ jobs:
           cache: pip
           cache-dependency-path: |
             libs/job-shell/requirements.txt
+            services/agent/requirements.txt
             services/retrieval/requirements.txt
             services/retrieval/requirements-dev.txt
             services/model-server/requirements-test.txt
@@ -168,6 +169,12 @@ jobs:
         working-directory: libs/job-shell
         run: |
           pip install -e .
+          python -m pytest -q
+      - name: agent Test
+        if: ${{ needs.changes.outputs.ai_agent == 'true' }}
+        working-directory: services/agent
+        run: |
+          pip install -r requirements.txt -e ../../libs/job-shell
           python -m pytest -q
       - name: retrieval Test
         # retrieval(services/retrieval)이 바뀌면 스모크 테스트. 외부 연결 없이 라우팅·인증·검증만 확인
