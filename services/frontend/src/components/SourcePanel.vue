@@ -7,7 +7,7 @@
 // - 검색창을 고르고 검색어가 없으면 검색창 위에 추천 검색어 3개 팝업(탭 · 탭 내용은 그대로). 입력하거나 선택이 풀리면 사라짐 (검색 결과는 Esc 전까지 유지)
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
-import { ref, watch, computed, nextTick } from "vue";
+import { ref, watch, computed, nextTick, onBeforeUnmount } from "vue";
 import { api, companyLabel, defaultDocQuarter, defaultFilingVersion, docAfterCutoff, docQuarter, docQuarters, docTitle, filingAfterCutoff, filingQuarter, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
 import { displayQuarter, quarterIndex } from "../local/period";
 import { useCanvas } from "../stores/canvas";
@@ -95,9 +95,30 @@ const toc = computed(() => tab.value === "browse"
   ? BROWSE_SECTIONS.map((section) => ({ value: section.id, label: section.label }))
   : sides.map((side) => ({ value: side, label: side })));
 const headerMid = computed(() => (toc.value.find((x) => x.value === activeSec.value) ?? toc.value[0]).label);
-const tocOpen = ref(false), tocBtn = ref<HTMLButtonElement | null>(null);
+const tocOpen = ref(false), tocBtn = ref<HTMLButtonElement | null>(null), tocEl = ref<HTMLElement | null>(null);
 function closeToc() { tocOpen.value = false; tocBtn.value?.focus({ preventScroll: true }); }
 function escToc(e: KeyboardEvent) { if (tocOpen.value) { e.stopPropagation(); closeToc(); } }
+// 열면 지금 항목(없으면 첫 항목)으로 포커스를 옮긴다
+async function toggleToc() {
+  tocOpen.value = !tocOpen.value;
+  if (!tocOpen.value) return;
+  await nextTick();
+  (tocEl.value?.querySelector<HTMLElement>("[aria-current]") ?? tocEl.value?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
+}
+// 포커스나 포인터가 목차 · 트리거 바깥으로 가면 닫고, 포커스는 옮겨 간 대상에 남긴다
+const inToc = (n: EventTarget | null) => n instanceof Node && !!(tocEl.value?.contains(n) || tocBtn.value?.contains(n));
+function tocFocusOut(e: FocusEvent) { if (e.relatedTarget && !inToc(e.relatedTarget)) tocOpen.value = false; }
+function tocOutside(e: PointerEvent) { if (!inToc(e.target)) tocOpen.value = false; }
+watch(tocOpen, (o) => {
+  if (o) document.addEventListener("pointerdown", tocOutside, true);
+  else document.removeEventListener("pointerdown", tocOutside, true);
+});
+onBeforeUnmount(() => document.removeEventListener("pointerdown", tocOutside, true));
+// 목록이 패널보다 길어 스크롤되면 목록 안의 휠은 스크롤에 쓰고, 그 밖의 휠은 목차를 닫는다
+function tocWheel(e: WheelEvent) {
+  const ul = (e.target as Element).closest("ul");
+  if (!ul || ul.scrollHeight <= ul.clientHeight) closeToc();
+}
 watch([tab, sq, () => props.open], () => { tocOpen.value = false; });
 function jumpSection(value: string) {
   const id = tab.value === "browse" ? `bsec-${value}` : `doc-${value}`;
@@ -362,7 +383,7 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
       <div v-if="!sq" class="tabs sphtabs" role="tablist" aria-label="자료 검색 보기">
         <button v-for="[k, l] in TABS" :key="k" role="tab" :aria-selected="tab === k" @click="tab = k">{{ l }}</button>
       </div>
-      <button v-if="!sq" ref="tocBtn" type="button" class="sph-mid toc-btn" :aria-expanded="tocOpen" :aria-label="`자료 목차 (지금: ${headerMid})`" @click="tocOpen = !tocOpen">{{ headerMid }}</button>
+      <button v-if="!sq" ref="tocBtn" type="button" class="sph-mid toc-btn" :aria-expanded="tocOpen" :aria-label="`자료 목차 (지금: ${headerMid})`" @click="toggleToc">{{ headerMid }}</button>
       <b v-else class="sph-mid" aria-live="polite">검색 결과</b>
       <div class="sph-right">
         <PeriodPicker v-if="!sq && tab === 'browse'" class="source-filter" :model-value="browseCo" :label="browseCo"
@@ -373,8 +394,8 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT �
       </div>
     </header>
 
-    <!-- 헤더 목차: 아무 곳이나 누르면 닫힘 -->
-    <nav v-if="tocOpen" class="stoc" aria-label="자료 목차" @click="closeToc" @wheel.passive="closeToc">
+    <!-- 헤더 목차: 아무 곳이나 누르거나 바깥으로 포커스가 가면 닫힘 -->
+    <nav v-if="tocOpen" ref="tocEl" class="stoc" aria-label="자료 목차" @click="closeToc" @wheel.passive="tocWheel" @focusout="tocFocusOut">
       <ul>
         <li v-for="(x, i) in toc" :key="x.value" :style="{ '--d': i * 30 + 'ms' }">
           <button type="button" :aria-current="activeSec === x.value ? 'location' : undefined" @click="jumpSection(x.value)">{{ x.label }}</button>
