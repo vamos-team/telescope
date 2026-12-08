@@ -22,6 +22,22 @@ spec:
               }
               create --topic telescope.canvas.realtime --partitions 3 --replication-factor 1 \
                 --config retention.ms=3600000
+              create --topic telescope.job.analysis-requested --partitions 6 --replication-factor 1 \
+                --config retention.ms=604800000
+              create --topic telescope.job.prediction-requested --partitions 6 --replication-factor 1 \
+                --config retention.ms=604800000
+              create --topic telescope.job.card-plan-requested --partitions 6 --replication-factor 1 \
+                --config retention.ms=604800000
+              create --topic telescope.job.document-preparation-requested --partitions 6 --replication-factor 1 \
+                --config retention.ms=604800000
+              create --topic telescope.job.data-sync-requested --partitions 1 --replication-factor 1 \
+                --config retention.ms=604800000
+              create --topic telescope.job.status --partitions 6 --replication-factor 1 \
+                --config retention.ms=604800000
+              create --topic telescope.job.requested-dlq --partitions 1 --replication-factor 1 \
+                --config retention.ms=2592000000
+              create --topic telescope.job.cancelled --partitions 3 --replication-factor 1 \
+                --config retention.ms=604800000 --config cleanup.policy=compact,delete
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits:   { cpu: 500m, memory: 512Mi }
