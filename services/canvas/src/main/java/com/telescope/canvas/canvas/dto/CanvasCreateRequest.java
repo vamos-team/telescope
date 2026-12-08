@@ -15,7 +15,7 @@ import java.util.List;
  */
 public record CanvasCreateRequest(
         @Size(max = 200) String name,
-        @NotBlank @Pattern(regexp = "\\d{4}년 [1-4]분기", message = "\"2026년 1분기\" 형식이어야 합니다") String quarter,
+        @NotBlank @Pattern(regexp = QuarterFormat.REGEXP, message = QuarterFormat.MESSAGE) String quarter,
         List<Long> editorIds
 ) {
 }
