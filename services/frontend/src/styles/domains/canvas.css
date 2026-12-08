@@ -1260,23 +1260,24 @@ tr:hover .rm {
 }
 
 /* --- Card Kind 6: AI 정리 카드(#628) ---
- * 카드 틀 · 머리 · 간격 · 글꼴은 다른 카드와 같다. AI가 쓴 카드임은 제목 앞의 작은 'AI' 태그로 알린다(머리를 색으로 채우지 않는다). */
+ * 카드 틀 · 머리 · 간격 · 글꼴은 다른 카드와 같다. AI가 쓴 카드임은 은은한 노란 글로우 테두리와
+ * 카드 밖 오른쪽 위 스텔라 그림(AiMark)으로 알린다(머리 색 · 태그 없음). */
 .card.summary,
 .vue-flow__node .card.summary {
   width: 380px;
   min-width: 0;
 }
 
-.card.summary > header {
-  align-items: flex-start;
+/* 노란 글로우: 고르거나(.act · .picked) 근거 이동으로 강조한(.focus) 카드에는 쓰지 않아 그 테두리 · 링과 부딪히지 않는다 */
+.vue-flow__node:not(.act):not(.picked) .card.summary:not(.focus) {
+  border-color: color-mix(in srgb, var(--card-accent-ai-glow) 60%, var(--card-border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-accent-ai-glow) 22%, transparent),
+    0 0 16px color-mix(in srgb, var(--card-accent-ai-glow) 34%, transparent),
+    var(--card-shadow);
 }
 
-/* AI 태그: AI 보라 바탕 + 흰 글자 알약. 여러 줄 제목의 첫 줄에 맞춘다 */
-.card.summary > header .co {
-  margin-top: 3px;
-  border-radius: var(--radius-full);
-  background: var(--card-accent-ai);
-  color: var(--card-accent-ai-on);
+.card.summary > header {
+  align-items: flex-start;
 }
 
 /* 제목은 말줄임 없이 다 보이게 줄바꿈하고, 길이 상한을 넘는 제목은 글자를 줄인다 */

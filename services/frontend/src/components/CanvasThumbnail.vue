@@ -245,9 +245,9 @@ const compareMap = computed(() => {
           </div>
         </section>
 
-        <!-- AI 정리 카드: 제목 앞 AI 태그 -->
+        <!-- AI 정리 카드 -->
         <section v-else-if="item.kind === 'summary'" class="card summary">
-          <header><span class="co">AI</span><div class="t"><b>{{ item.card.text || "AI 정리" }}</b></div></header>
+          <header><div class="t"><b>{{ item.card.text || "AI 정리" }}</b></div></header>
         </section>
 
         <!-- 비교표 카드 -->

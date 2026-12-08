@@ -1,8 +1,7 @@
 <script setup lang="ts">
-// AI 정리 카드(#628): 정리 에이전트(#627)가 쓴 주장 목록 · 정리 본문 · 근거 카드 링크. 머리는 다른 카드와 같고 제목 앞의 AI 태그로 AI가 쓴 카드임을 알린다.
+// AI 정리 카드(#628): 정리 에이전트(#627)가 쓴 주장 목록 · 정리 본문 · 근거 카드 링크. 머리는 다른 카드와 같고, 노란 글로우 테두리와 카드 밖 오른쪽 위 스텔라 그림(AiMark)으로 AI가 쓴 카드임을 알린다.
 // 근거는 칩으로 달지 않는다: 근거가 달린 글에 마우스를 올리면 옅은 보라로 칠하고 누르면 근거 카드로 이동한다(SummaryParts).
 // 제목은 말줄임 없이 다 보인다. 본문은 IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc)로 그린다.
-// 머리 안에는 스텔라 그림을 두지 않는다. 스텔라 그림(AiMark, #569)은 "stella가 올린 카드"라는 뜻으로 카드 밖에 따로 붙는다.
 // 글은 사용자가 고치지 않는다. 근거가 바뀌면 카드 맨 아래 다시 생성 아이콘이 켜진다.
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
@@ -42,7 +41,6 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
   <section v-if="card" class="card summary" aria-label="AI 정리 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <span class="co" aria-hidden="true">AI</span>
       <div class="t"><b :class="titleSize(title)">{{ title }}</b></div>
       <button v-if="!cv.readOnly" class="nodrag" aria-label="카드 닫기" @click="cv.remove(card.id)">✕</button></header>
     <div class="sm-body nodrag nowheel">

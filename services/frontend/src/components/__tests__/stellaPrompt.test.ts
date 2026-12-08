@@ -99,3 +99,13 @@ describe("선택 창과 하단 바", () => {
     expect(appSource).toContain('<path d="M4 3.5v13M16 3.5v13" /><path d="M7 7.5h6M11 5.5l2 2-2 2M13 12.5H7M9 10.5l-2 2 2 2" />');
   });
 });
+
+describe("고칠 수 없는 글자의 드래그 선택", () => {
+  it("캔버스 화면 루트에서 한 번에 막고, 입력칸 · 편집 중인 글자만 다시 푼다(문서 원문은 예외로 선택된다)", () => {
+    const layout = css("domains/layout.css");
+    expect(layout).toMatch(/\.cview \{[^}]*user-select: none;\s*-webkit-user-select: none;\s*\}/s);
+    expect(layout).toMatch(/\.cview :is\(input, textarea, select, \[contenteditable\]:not\(\[contenteditable="false"\]\)\) \{\s*user-select: text;/);
+    expect(css("domains/report.css")).toMatch(/user-select: text;/);   // 문서 보고서 원문(복사 필요)
+    expect(appSource).toMatch(/ref="cview" class="cview"/);
+  });
+});
