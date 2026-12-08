@@ -55,3 +55,19 @@ def test_bad_settings_fail_at_startup(env):
     env.delenv("OPENAI_API_KEY")
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
         reg.register(PipelineRegistry())
+
+
+def test_unified_entrypoint_attaches_summary_with_the_other_agents(env):
+    """배포의 PIPELINE_ENTRYPOINT(prediction.register:register) 하나로 정리와 카드 구성·검토·질문 생성이 함께 붙는다.
+    정리만 따로 붙이면 실제 모드에서 나머지가 501이 된다(docs/ai/agent-summary.md 14.2)."""
+    from job_shell.jobs.models import JobType
+
+    from prediction import register as pred
+
+    env.setenv("MODEL_SERVER_URL", "http://model-server:8000")
+    env.setattr(pred, "load_predictor", lambda client=None: ("fake", lambda inp: None))
+    env.setattr(reg, "JobType", _JobType)
+    registry = PipelineRegistry()
+    pred.register(registry)
+    assert registry.supports(_JobType.SUMMARY)
+    assert all(registry.supports(t) for t in (JobType.PREDICTION, JobType.ANALYSIS, JobType.CARD_PLAN))
