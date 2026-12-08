@@ -93,7 +93,7 @@ def test_summary_route_needs_the_internal_key(make_client):
     ({"schemaVersion": 1, "summary": []}, False),
     ({"schemaVersion": 2, "summary": {}}, False),
     ({"schemaVersion": 1, "summary": {"charts": []}}, True),
-    ({"schemaVersion": 1, "summary": {"charts": "차트"}}, False),  # 차트 칸은 있으면 목록
+    ({"schemaVersion": 1, "summary": {"charts": "차트"}}, True),  # 차트 칸 형식은 research가 저장 때 보고 차트만 뺀다
 ])
 def test_summary_result_shape_is_checked(result, ok):
     assert (check_result(JobType.SUMMARY, result) is None) is ok
