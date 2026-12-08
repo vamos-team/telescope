@@ -16,6 +16,7 @@ const props = withDefaults(defineProps<{
   options: PeriodOption[];
   align?: "left" | "right";
   ariaLabel?: string;
+  disabled?: boolean;
 }>(), {
   align: "right",
   ariaLabel: "분기 선택",
@@ -179,6 +180,7 @@ onUnmounted(detach);
       type="button"
       class="per-btn"
       :class="{ open }"
+      :disabled="disabled"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
       aria-haspopup="listbox"

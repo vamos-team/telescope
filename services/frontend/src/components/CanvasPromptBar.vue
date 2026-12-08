@@ -142,6 +142,12 @@ onUnmounted(() => {
       </template>
     </NoticeBanner>
 
+    <!-- 안내는 입력창 위에 둔다. 입력창이 맨 아래라 도크바와 같은 선에 놓인다(#553) -->
+    <p v-if="overLimit" class="cpbar-over" role="alert">
+      문장은 앞뒤 공백 제외 {{ PROMPT_MAX }}자 이하로 입력해 주세요. (현재 {{ trimmedLen }}자)
+    </p>
+    <p id="cpbar-ai-note" class="cpbar-note" role="note">{{ EXTERNAL_AI_PROMPT_NOTICE }}</p>
+
     <form class="cpbar" @submit.prevent="canSubmit && emit('submit')">
       <div v-if="busy" class="cpbar-busy" role="status" aria-live="polite">
         <span class="cpbar-spin" aria-hidden="true" />
@@ -181,11 +187,6 @@ onUnmounted(() => {
         </button>
       </div>
     </form>
-
-    <p v-if="overLimit" class="cpbar-over" role="alert">
-      문장은 앞뒤 공백 제외 {{ PROMPT_MAX }}자 이하로 입력해 주세요. (현재 {{ trimmedLen }}자)
-    </p>
-    <p id="cpbar-ai-note" class="cpbar-note" role="note">{{ EXTERNAL_AI_PROMPT_NOTICE }}</p>
   </div>
 </template>
 

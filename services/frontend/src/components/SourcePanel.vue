@@ -375,7 +375,7 @@ const pkDoc = (d: Doc) => {
   return { ...h, onDragstart: (e: DragEvent) => { keep(); h.onDragstart(e); }, onDblclick: (e: MouseEvent) => { keep(); h.onDblclick(e); } };
 };
 
-const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색 (예: SKT 감가상각비)";
+const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
 </script>
 <template>
   <aside v-if="open" class="adder spanel" aria-label="자료 검색" @keydown.esc="escToc">
