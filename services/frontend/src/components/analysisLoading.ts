@@ -1,4 +1,6 @@
 // 분석 화면 로딩 중 진행 안내 문구 및 경과 시간 포맷(#495)
+import { quarterIndex } from "../local/period";
+
 export type AnalysisLoadingMode = "review" | "questions";
 export type AnalysisJobState = "QUEUED" | "RUNNING" | null;
 
@@ -127,4 +129,14 @@ export function tableFindings<G extends { id: string; items: { text: string }[] 
     const items = g.items.filter((f) => f.text === "근거 부족" && !shortShown);
     return items.length ? [{ ...g, items }] : [];
   });
+}
+
+/**
+ * 평가 대상 분기 라벨. 평가 대기 화면과 결과가 같은 분기를 가리켜야 한다.
+ * 결과가 있으면 그 라벨, 목업 평가면 기준 시점과 상관없이 데모 자료의 분기(mockLabel), 서버 평가면 기준 시점의 다음 분기.
+ */
+export function evalTargetLabel(resultLabel: string | undefined, mockLabel: string | undefined, quarter: string | undefined): string {
+  if (resultLabel || mockLabel) return (resultLabel || mockLabel)!;
+  const i = quarterIndex(quarter);
+  return i === undefined ? "다음 분기" : `${(i % 4) + 1}Q${String(Math.floor(i / 4)).slice(-2)}`;
 }

@@ -17,6 +17,7 @@ import NoticeBanner from "./NoticeBanner.vue";
 import AnalysisSkeleton from "./AnalysisSkeleton.vue";
 import {
   analysisLoadingMessage,
+  evalTargetLabel,
   matchesFailedSession,
   retryAvailability,
   staleNotice,
@@ -80,12 +81,9 @@ const rv = computed(() => doing.value ? live.value.review : cur.value?.review ??
 const qs = computed(() => doing.value ? live.value.questions : cur.value?.questions ?? null);
 const ev = computed(() => normalizeEvaluation(cur.value?.eval));
 const evaluating = ref(false), evalErrorId = ref<string | null>(null);
-// 평가 분기: 캔버스 분기의 다음 분기(agent-evaluation.md 2.2). 서버 평가는 결과의 target.label을 쓴다
-const nextLabel = computed(() => {
-  if (ev.value?.target.label) return ev.value.target.label;
-  const i = quarterIndex(cur.value?.quarter);
-  return i === undefined ? "다음 분기" : `${((i) % 4) + 1}Q${String(Math.floor(i / 4)).slice(-2)}`;
-});
+// 평가 분기: 서버 평가는 캔버스 분기의 다음 분기(agent-evaluation.md 2.2), 목업 평가(runEvaluation을 쓰지 않는 세션)는 데모 자료의 분기
+const nextLabel = computed(() => evalTargetLabel(ev.value?.target.label,
+  EVALUATION_SYNC_MODE === "server" && cur.value?.serverId ? undefined : A.next_quarter.label, cur.value?.quarter));
 function openCite(c: string) {
   const sid = cur.value?.serverId;
   const analysisId = sid && /^[1-9]\d*$/.test(sid) ? Number(sid) : null;

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { analysisLoadingMessage, formatElapsed, matchesFailedSession, retryAvailability, staleNotice, tableFindings } from "../analysisLoading";
+import { analysisLoadingMessage, formatElapsed, matchesFailedSession, retryAvailability, staleNotice, tableFindings, evalTargetLabel } from "../analysisLoading";
+import { api } from "../../api";
+import { evaluate } from "../../local/ai";
 import { waitJob, type Job } from "../../sync/http";
 
 describe("analysisLoadingMessage", () => {
@@ -140,5 +142,18 @@ describe("tableFindings", () => {
   it("주장 카드에 나오는 지적은 표에서 뺀다", () => {
     const claims = [{ cardId: "claimed", verdict: "부족" }, { cardId: "enough", verdict: "충분" }];
     expect(tableFindings(groups, claims)).toEqual([groups[1], groups[2]]);
+  });
+});
+
+describe("evalTargetLabel", () => {
+  it("기준 시점이 1Q26이 아니어도 목업 평가의 대기 화면과 결과가 같은 분기다", () => {
+    const waiting = evalTargetLabel(undefined, api.analysis.next_quarter.label, "2025년 3분기");
+    const done = evaluate(api.analysis, [], []).target.label;
+    expect(waiting).toBe(done);
+    expect(evalTargetLabel(done, undefined, "2025년 3분기")).toBe(done);
+  });
+  it("서버 평가 전에는 기준 시점의 다음 분기다", () => {
+    expect(evalTargetLabel(undefined, undefined, "2025년 3분기")).toBe("4Q25");
+    expect(evalTargetLabel(undefined, undefined, undefined)).toBe("다음 분기");
   });
 });
