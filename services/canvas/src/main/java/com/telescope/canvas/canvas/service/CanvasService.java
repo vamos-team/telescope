@@ -116,7 +116,16 @@ public class CanvasService {
      */
     @Transactional
     public CanvasSummaryResponse create(Long userId, CanvasCreateRequest request) {
-        Canvas canvas = canvasRepository.save(Canvas.create(request.name(), request.quarter(), userId));
+        return create(userId, request, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #create(Long, CanvasCreateRequest)}와 같고, 만든 요청을 보낸 곳({@link RequestSource}, #570)을 캔버스에 남긴다.
+     * 만들기는 이벤트·요청 기록 행을 만들지 않아(#561 D29) 캔버스 행에 둔다. 표시용이다.
+     */
+    @Transactional
+    public CanvasSummaryResponse create(Long userId, CanvasCreateRequest request, String source) {
+        Canvas canvas = canvasRepository.save(Canvas.create(request.name(), request.quarter(), userId, source));
         Set<Long> editors = new LinkedHashSet<>(request.editorIds() == null ? List.of() : request.editorIds());
         editors.remove(userId);
         people.requireExist(editors);
@@ -213,7 +222,7 @@ public class CanvasService {
         Map<Long, UserRef> refs = people.refs(events.stream().map(CanvasEvent::getAuthorId).toList());
         return events.stream()
                 .map(e -> new CanvasActivityResponse(CanvasPeople.of(refs, e.getAuthorId()), ACTIVITY_TEXT.get(e.getType()),
-                        cardIdOf(e), e.getCreatedAt()))
+                        cardIdOf(e), e.getCreatedAt(), e.getSource()))
                 .toList();
     }
 
@@ -234,6 +243,15 @@ public class CanvasService {
      */
     @Transactional
     public CanvasSharesResponse replaceShares(Long canvasId, Long userId, List<ShareMember> members) {
+        return replaceShares(canvasId, userId, members, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #replaceShares(Long, Long, List)}와 같고, 변경을 보낸 곳({@link RequestSource})을 {@code set_share} 이벤트와
+     * 실시간 메시지에 남긴다(#561). 표시용이며 권한 판단은 지금처럼 소유자 여부로만 한다.
+     */
+    @Transactional
+    public CanvasSharesResponse replaceShares(Long canvasId, Long userId, List<ShareMember> members, String source) {
         Canvas canvas = access.loadActiveForUpdate(canvasId);
         access.requireOwner(canvas, userId);
         Map<Long, CanvasRole> wanted = validateMembers(canvas, members);
@@ -268,9 +286,11 @@ public class CanvasService {
             payload.put("members", members);
             long seq = canvas.nextSeq();
             UUID requestId = UUID.randomUUID();
-            eventRepository.save(CanvasEvent.of(canvasId, seq, requestId, userId, SET_SHARE, CanvasJson.write(payload)));
+            // 공유 변경도 보낸 곳을 남긴다(#561, 표시용). 요청 기록(canvas_request)은 만들지 않으므로 이벤트에만 둔다
+            eventRepository.save(CanvasEvent.of(canvasId, seq, requestId, userId, SET_SHARE, CanvasJson.write(payload),
+                    source));
             publisher.publishEvent(new CanvasEventsCommitted(canvasId, seq, seq, requestId, people.ref(userId),
-                    List.of(payload), Map.of()));
+                    List.of(payload), Map.of(), source));
             publisher.publishEvent(new CanvasAccessChanged(canvasId, revoked, changed, false));
         }
         return sharesOf(canvas);
@@ -323,8 +343,10 @@ public class CanvasService {
     /** 목록 한 줄. 사람 이름은 미리 읽어 둔 표({@code refs})에서 꺼낸다. */
     private static CanvasSummaryResponse summary(Canvas c, CanvasRole myRole, long cardCount, Map<Long, UserRef> refs) {
         LocalDateTime updatedAt = c.getLastEditedAt() != null ? c.getLastEditedAt() : c.getCreatedAt();
+        // TODO(#570): createdSource를 화면 어디에 보일지(목록 카드 배지 등)는 frontend가 정한다(#569에 문의). 정해지면
+        //  응답 필드는 그대로 두고 화면만 붙이면 되며, 쓰지 않기로 하면 이 필드와 canvas.created_source를 정리한다
         return new CanvasSummaryResponse(c.getId(), c.getName(), c.getQuarter(), CanvasPeople.of(refs, c.getOwnerId()),
-                myRole, updatedAt, CanvasPeople.of(refs, updatedByOf(c)), cardCount);
+                myRole, updatedAt, CanvasPeople.of(refs, updatedByOf(c)), cardCount, c.getCreatedSource());
     }
 
     /** 카드 목록을 응답 모양으로 펴고, 복원하지 못한 이유를 {@code warnings}에 더한다. */
@@ -348,6 +370,7 @@ public class CanvasService {
         view.put("x", card.getX());
         view.put("y", card.getY());
         view.putAll(CanvasJson.readMap(card.getProps()));
+        CardOrigin.fillDefaults(view);
         if (card.getKind() == CardKind.MEMO) {
             view.put("text", card.getText());
             view.put("textVersion", card.getTextVersion());

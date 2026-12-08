@@ -86,6 +86,15 @@ public class CanvasEventService {
      */
     @Transactional
     public CanvasEventsResponse apply(Long canvasId, Long userId, CanvasEventsRequest request) {
+        return apply(canvasId, userId, request, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #apply(Long, Long, CanvasEventsRequest)}와 같고, 묶음을 보낸 곳({@link RequestSource})을 이벤트·요청 기록과
+     * 실시간 메시지에 남긴다(#561). 같은 {@code requestId}가 다시 오면 처음 기록(출처 포함)을 그대로 쓴다.
+     */
+    @Transactional
+    public CanvasEventsResponse apply(Long canvasId, Long userId, CanvasEventsRequest request, String source) {
         Canvas canvas = access.loadActiveForUpdate(canvasId);
         access.requireEdit(canvas, userId);
 
@@ -94,7 +103,7 @@ public class CanvasEventService {
             return CanvasJson.read(done.get().getResponse(), CanvasEventsResponse.class);
         }
 
-        Batch batch = new Batch(canvas, userId, request.requestId());
+        Batch batch = new Batch(canvas, userId, request.requestId(), source);
         List<Map<String, Object>> events = keepLastMovePerCard(request.events());
         for (int i = 0; i < events.size(); i++) {
             applyOne(batch, new EventFields(events.get(i), i), events.get(i));
@@ -106,10 +115,10 @@ public class CanvasEventService {
         CanvasEventsResponse response = new CanvasEventsResponse(
                 canvas.getLastSeq(), batch.firstChangedLayer(), batch.versions);
         requestRepository.save(CanvasRequest.of(canvasId, request.requestId(), userId,
-                batch.firstSeq, canvas.getLastSeq(), CanvasJson.write(response)));
+                batch.firstSeq, canvas.getLastSeq(), CanvasJson.write(response), source));
         if (batch.firstSeq != null) {
             publisher.publishEvent(new CanvasEventsCommitted(canvasId, batch.firstSeq, canvas.getLastSeq(),
-                    request.requestId(), people.ref(userId), batch.stored, batch.versions));
+                    request.requestId(), people.ref(userId), batch.stored, batch.versions, source));
         }
         return response;
     }
@@ -168,9 +177,19 @@ public class CanvasEventService {
 
     // ---- 카드 추가 ----
 
+    /**
+     * 카드를 만든다. 종류별 필드와 함께 만든 경로를 {@code props}에 남긴다(#571, canvas.md D31): 묶음을 보낸 곳
+     * ({@link CardOrigin#CREATED_SOURCE})과, 화면이 카드 구성 배치안으로 놓았으면 그 실행 번호({@link CardOrigin#CARD_PLAN_RUN_ID}).
+     * 둘 다 표시용이고 권한 판단에 쓰지 않는다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다.
+     */
     private boolean addCard(Batch b, EventFields f, CardKind kind, Map<String, Object> props) {
         UUID id = f.uuid("cardId");
         requireNewCardId(b, f, id);
+        props.put(CardOrigin.CREATED_SOURCE, b.source);
+        Long planRun = f.optionalPositiveId(CardOrigin.CARD_PLAN_RUN_ID);
+        if (planRun != null) {
+            props.put(CardOrigin.CARD_PLAN_RUN_ID, planRun);
+        }
         cardRepository.save(CanvasCard.create(id, b.canvasId(), kind, f.number("x", 0), f.number("y", 0),
                 CanvasJson.write(props), b.userId));
         return true;
@@ -487,15 +506,17 @@ public class CanvasEventService {
         private final Canvas canvas;
         private final Long userId;
         private final UUID requestId;
+        private final String source;
         private Long firstSeq;
         private int firstLayerIndex = Integer.MAX_VALUE;
         private final List<Map<String, Object>> stored = new ArrayList<>();
         private final Map<String, TextVersions> versions = new LinkedHashMap<>();
 
-        private Batch(Canvas canvas, Long userId, UUID requestId) {
+        private Batch(Canvas canvas, Long userId, UUID requestId, String source) {
             this.canvas = canvas;
             this.userId = userId;
             this.requestId = requestId;
+            this.source = source;
         }
 
         private Long canvasId() {
@@ -508,7 +529,7 @@ public class CanvasEventService {
             if (firstSeq == null) {
                 firstSeq = seq;
             }
-            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(raw)));
+            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(raw), source));
             stored.add(raw);
             String layer = LAYER_OF.get(type);
             if (layer != null) {

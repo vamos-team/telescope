@@ -222,7 +222,7 @@ jobs:
 
       - name: 배포 권한 확인
         run: |
-          for perm in "create pods/exec" "get pods/log" "list events" "create jobs"; do
+          for perm in "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets"; do
             printf '%-18s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
           done
 
@@ -235,13 +235,13 @@ jobs:
         run: |
           # 적재가 도는 중이면 워커를 바꾸지 않는다. 바꾸면 적재가 중간에 끊겨 처음부터 다시 돌려야 한다
           SKIP_WORKER=false
-          if BUSY=$(kubectl -n "$NAMESPACE" exec ingestion-worker-0 -- python -c 'import os,sqlite3;c=sqlite3.connect("file:%s?mode=ro"%os.environ["DB_PATH"],uri=True);print(c.execute("select count(*) from jobs where job_type=? and status in (?,?)",("data-sync","QUEUED","RUNNING")).fetchone()[0])' 2>/dev/null); then
-            if [ "$BUSY" -gt 0 ]; then
+          if LOGS=$(kubectl -n "$NAMESPACE" logs ingestion-worker-0 --since=3m 2>&1); then
+            if grep -qE '"(GET|POST) /internal/v1/jobs/[^ ]+ HTTP/[0-9.]+" 20[02]' <<<"$LOGS"; then
               SKIP_WORKER=true
-              echo "::warning::적재가 실행 중이라 ingestion-worker는 이번 배포에서 바꾸지 않는다. 다음 배포 때 반영된다"
+              echo "::warning::작업이 실행 중이라 ingestion-worker는 이번 배포에서 바꾸지 않는다. 다음 배포 때 반영된다"
             fi
           else
-            echo "::warning::실행 중인 적재를 확인하지 못해 ingestion-worker도 함께 배포한다"
+            echo "::warning::실행 중인 작업을 확인하지 못해 ingestion-worker도 함께 배포한다"
           fi
           apply_all() {
             if [ "$SKIP_WORKER" = true ]; then
@@ -254,9 +254,41 @@ jobs:
               kubectl -n "$NAMESPACE" apply -k .
             fi
           }
+          PREV="$RUNNER_TEMP/prev"
+          mkdir -p "$PREV"
+          for t in statefulset/kafka deployment/auth deployment/canvas deployment/frontend statefulset/chroma deployment/pg-proxy \
+                   statefulset/agent statefulset/ingestion-worker deployment/retrieval deployment/model-server; do
+            kubectl -n "$NAMESPACE" get "$t" -o jsonpath='{.spec.template}' > "$PREV/${t/\//_}.json" 2>/dev/null || rm -f "$PREV/${t/\//_}.json"
+          done
+          FAILED=""
+          rollback() {
+            local target=$1 prev="$PREV/${1/\//_}.json" replicas
+            [ -s "$prev" ] || { echo "::error::$target 의 이전 설정이 없어 되돌리지 못함"; return 1; }
+            kubectl -n "$NAMESPACE" patch "$target" --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/template\",\"value\":$(cat "$prev")}]" \
+              || { echo "::error::$target 이전 버전으로 되돌리지 못함"; return 1; }
+            if [ "${target%%/*}" = statefulset ]; then
+              replicas=$(kubectl -n "$NAMESPACE" get "$target" -o jsonpath='{.spec.replicas}')
+              kubectl -n "$NAMESPACE" patch "$target" --type=merge -p '{"spec":{"replicas":0}}'
+              kubectl -n "$NAMESPACE" wait "$target" --for=jsonpath='{.status.replicas}'=0 --timeout=120s || true
+              kubectl -n "$NAMESPACE" patch "$target" --type=merge -p "{\"spec\":{\"replicas\":${replicas:-1}}}"
+            fi
+            if kubectl -n "$NAMESPACE" rollout status "$target" --timeout=300s; then
+              echo "::warning::$target 을 이전 버전으로 되돌렸다"
+            else
+              echo "::error::$target 을 되돌렸지만 기동하지 않음"
+            fi
+          }
+          check() {
+            local target=$1 timeout=$2 undo=${3:-undo}
+            kubectl -n "$NAMESPACE" rollout status "$target" --timeout="$timeout" && return 0
+            echo "::error::$target 기동 실패"
+            FAILED="$FAILED $target"
+            if [ "$undo" = undo ]; then rollback "$target"; else echo "::warning::$target 은 되돌리지 않는다"; fi
+            return 1
+          }
           # 순서: Kafka와 토픽 -> canvas(현재 개수 유지)와 나머지 -> 파티션 할당 확인 -> canvas 확장
           kubectl -n "$NAMESPACE" apply -f kafka.yaml
-          kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=300s
+          check statefulset/kafka 300s || exit 1
           # 배포 역할에는 Job 삭제 권한이 없다. 실행마다 다른 이름으로 만들고, 끝난 Job은 ttlSecondsAfterFinished로 클러스터가 지운다
           TOPICS_JOB="kafka-topics-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           sed "s/name: kafka-topics,/name: ${TOPICS_JOB},/" kafka-topics.yaml | kubectl -n "$NAMESPACE" create -f -
@@ -265,30 +297,40 @@ jobs:
           cp kustomization.yaml "$RUNNER_TEMP/kustomization.full.yaml"
           "$RUNNER_TEMP/kustomize" edit set replicas "canvas=${CURRENT:-1}"
           apply_all
-          kubectl -n "$NAMESPACE" rollout status deployment/research --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/auth --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/canvas --timeout=300s
-          for i in $(seq 1 24); do
-            ready=true
-            for pod in $(kubectl -n "$NAMESPACE" get pods -l app=canvas -o name); do
-              logs=$(kubectl -n "$NAMESPACE" logs "$pod" --tail=1000 2>/dev/null || true)
-              grep -q "partitions assigned" <<<"$logs" || ready=false
+          check deployment/research 300s keep || true
+          check deployment/auth 300s || true
+          check deployment/canvas 300s || true
+          if [ -z "$FAILED" ]; then
+            partitions=false
+            for i in $(seq 1 24); do
+              ready=true
+              for pod in $(kubectl -n "$NAMESPACE" get pods -l app=canvas -o name); do
+                logs=$(kubectl -n "$NAMESPACE" logs "$pod" --tail=1000 2>/dev/null || true)
+                grep -q "partitions assigned" <<<"$logs" || ready=false
+              done
+              [ "$ready" = true ] && { partitions=true; break; }
+              sleep 5
             done
-            [ "$ready" = true ] && break
-            [ "$i" -eq 24 ] && { echo "::error::canvas가 토픽 파티션을 받지 못해 확장하지 않음"; exit 1; }
-            sleep 5
-          done
-          cp "$RUNNER_TEMP/kustomization.full.yaml" kustomization.yaml
-          apply_all
-          kubectl -n "$NAMESPACE" rollout status deployment/canvas --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/frontend --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status statefulset/chroma --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/pg-proxy --timeout=120s
-          kubectl -n "$NAMESPACE" rollout status statefulset/agent --timeout=300s
+            if [ "$partitions" = true ]; then
+              cp "$RUNNER_TEMP/kustomization.full.yaml" kustomization.yaml
+              apply_all
+              check deployment/canvas 300s || true
+            else
+              echo "::error::canvas가 토픽 파티션을 받지 못해 확장하지 않음"
+              FAILED="$FAILED canvas-scale"
+            fi
+          else
+            echo "::warning::앞선 실패로 canvas를 확장하지 않는다"
+          fi
+          check deployment/frontend 300s || true
+          check statefulset/chroma 300s || true
+          check deployment/pg-proxy 120s || true
+          check statefulset/agent 300s || true
           # 워커는 종료 신호 뒤 적재를 최대 540초 기다리므로 그보다 길게 본다
-          [ "$SKIP_WORKER" = true ] || kubectl -n "$NAMESPACE" rollout status statefulset/ingestion-worker --timeout=660s
-          kubectl -n "$NAMESPACE" rollout status deployment/retrieval --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/model-server --timeout=300s
+          [ "$SKIP_WORKER" = true ] || check statefulset/ingestion-worker 660s || true
+          check deployment/retrieval 300s || true
+          check deployment/model-server 300s || true
+          if [ -n "$FAILED" ]; then echo "::error::배포 실패:$FAILED"; exit 1; fi
 
       - name: 배포 실패 원인 출력
         if: failure() && steps.deploy.outcome == 'failure'

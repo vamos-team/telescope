@@ -184,6 +184,19 @@ public class DocumentService {
     }
 
     /**
+     * 판의 공용 문서(공시·IR) 중 기준 시점까지 발행된 것(#539, 공개 문서 검색). 업로드 문서는 넣지 않는다.
+     * 문서마다 최근 버전 하나다. 고르는 규칙은 분석의 공용 문서와 같다({@code findPublicForAnalysis}).
+     */
+    @Transactional(readOnly = true)
+    public List<AnalysisDocument> publicDocuments(Long dataVersionId, LocalDate asOfDate) {
+        Map<Long, AnalysisDocument> latestByDocument = new LinkedHashMap<>();
+        for (DocumentVersion version : versionRepository.findPublicForAnalysis(dataVersionId, asOfDate)) {
+            latestByDocument.putIfAbsent(version.getDocument().getId(), analysisDocument(version));
+        }
+        return List.copyOf(latestByDocument.values());
+    }
+
+    /**
      * 이미 고른 문서 버전들을 분석 근거 문서 모양으로 돌려준다. 질문 생성이 바탕 분석과 같은 허용 문서를 다시 싣는 데 쓴다.
      * 없는 버전은 빠진다. 순서는 버전 번호 순이다.
      */

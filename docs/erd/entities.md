@@ -193,6 +193,7 @@ erDiagram
         bigint lastEditedBy FK
         datetime lastEditedAt
         datetime deletedAt
+        string createdSource
     }
     CANVAS_SHARE {
         bigint id PK
@@ -633,6 +634,7 @@ erDiagram
 | `lastEditedBy` | bigint FK | 마지막으로 고친 사용자 |
 | `lastEditedAt` | datetime | 마지막으로 고친 시각 |
 | `deletedAt` | datetime | 삭제 표시. 값이 있으면 목록에서 숨긴다 |
+| `createdSource` | string | 만든 곳 `web`(브라우저) · `stela`(telescope-cli). 표시용, 기본값 `web`(`V31__add_canvas_created_source.sql`, #570) |
 
 **CanvasShare** — 직접 초대한 사람별 권한
 
@@ -655,7 +657,7 @@ erDiagram
 | `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` |
 | `x` | double | 위치(가로) |
 | `y` | double | 위치(세로) |
-| `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표) |
+| `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표)와 만든 경로 `createdSource`(`web` · `stela`) · `cardPlanRunId`(카드 구성 실행 번호, #571). 예전 카드에는 만든 경로가 없고 응답에서 `web` · `null`로 채운다 |
 | `text` | string | 메모 카드 본문(`memo` 종류만) |
 | `textVersion` | int | `text`의 버전. 동시 수정 비교에 쓴다 |
 | `memo` | string | 카드 메모(메모 카드 제외) |
@@ -702,6 +704,7 @@ erDiagram
 | `authorId` | bigint FK | 작성자 |
 | `type` | string | 이벤트 종류 |
 | `payload` | jsonb | 이벤트 내용 |
+| `source` | string | 보낸 곳 `web`(브라우저) · `stela`(telescope-cli). 표시용, 기본값 `web`(`V30__add_canvas_event_source.sql`, #561) |
 
 - `(canvasId, seq)`는 유니크다. 고치지 않고 쌓는다. 활동 로그도 여기서 만든다.
 
@@ -716,6 +719,7 @@ erDiagram
 | `firstSeq` | bigint | 이 묶음이 만든 첫 이벤트 번호. 저장할 이벤트가 없었으면 비어 있다 |
 | `lastSeq` | bigint | 처리 직후 캔버스의 마지막 이벤트 번호 |
 | `response` | jsonb | 처음 돌려준 응답. 재전송에 그대로 돌려준다 |
+| `source` | string | 묶음을 보낸 곳 `web` · `stela`. 표시용, 기본값 `web`(#561) |
 
 - `(canvasId, requestId)`는 유니크다.
 

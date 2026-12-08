@@ -22,6 +22,7 @@ public record CanvasEventsCommitted(
         UUID requestId,
         UserRef author,
         List<Map<String, Object>> events,
-        Map<String, TextVersions> textVersions
+        Map<String, TextVersions> textVersions,
+        String source
 ) {
 }

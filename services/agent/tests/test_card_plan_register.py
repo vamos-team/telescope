@@ -1,0 +1,47 @@
+"""카드 구성 등록(card_plan/register.py) 시험. 외부 연결 없이 설정 확인과 등록만 본다."""
+
+import pytest
+from job_shell.jobs.models import JobType
+from job_shell.jobs.registry import PipelineRegistry
+
+from card_plan import register as reg
+
+ENV = {"RETRIEVAL_SERVICE_BASE_URL": "http://retrieval:8000", "INTERNAL_API_KEY": "k", "OPENAI_API_KEY": "sk-test",
+       "MODEL_SERVER_URL": "http://model-server:8000"}
+
+
+@pytest.fixture
+def env(monkeypatch):
+    for k in ("CARD_PLAN_LLM_MODEL", "ANALYSIS_LLM_MODEL", "PREDICTION_LLM_MODEL", "CARD_PLAN_LLM_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    return monkeypatch
+
+
+def test_register_attaches_card_plan_only(env):
+    registry = PipelineRegistry()
+    reg.register(registry)
+    assert registry.supports(JobType.CARD_PLAN)
+    assert not registry.supports(JobType.ANALYSIS)
+
+
+def test_model_falls_back_to_analysis_model(env):
+    env.setenv("ANALYSIS_LLM_MODEL", "m-analysis")
+    assert reg.card_plan_model() == "m-analysis"
+    env.setenv("CARD_PLAN_LLM_MODEL", "m-card")
+    assert reg.card_plan_model() == "m-card"
+
+
+def test_bad_timeout_fails_at_startup(env):
+    env.setenv("CARD_PLAN_LLM_TIMEOUT_SECONDS", "0")
+    with pytest.raises(ValueError, match="CARD_PLAN_LLM_TIMEOUT_SECONDS"):
+        reg.register(PipelineRegistry())
+
+
+def test_prediction_register_also_attaches_card_plan(env):
+    from prediction import register as pred
+    env.setattr(pred, "load_predictor", lambda client=None: ("fake", lambda inp: None))
+    registry = PipelineRegistry()
+    pred.register(registry)
+    assert registry.supports(JobType.CARD_PLAN)

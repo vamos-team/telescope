@@ -9,6 +9,7 @@ import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.dashboard.dto.MetricKeyResponse;
+import com.telescope.research.infra.retrieval.dto.DocumentSearchResult;
 import com.telescope.research.document.dto.DocumentUnit;
 import com.telescope.research.document.dto.DocumentUnitText;
 import com.telescope.research.filing.dto.FilingDocumentTable;
@@ -177,6 +178,24 @@ public class HttpRetrievalClient implements RetrievalClient {
                 k.separateFor() == null ? List.of() : List.copyOf(k.separateFor()))).toList();
     }
 
+    /**
+     * 공용 문서 내용 검색(#539). 계약은 {@code docs/backend/filing.md} "#539" 절. 응답의 판 번호가 다르거나
+     * 목록이 없으면 {@code F002}. 조각의 문서 범위는 부르는 쪽이 허용 목록과 다시 대조한다.
+     */
+    @Override
+    public DocumentSearchResult searchDocuments(RetrievalVersion version, String embed, LocalDate asOfDate, String query,
+                                                int limit, String corpCode, List<SearchDocument> documents) {
+        DocumentSearchResult result = post("/internal/v1/documents/search",
+                new DocumentSearchRequest(version, asOfDate.toString(), embed, query, limit, corpCode, documents),
+                DocumentSearchResult.class, null);
+        requireVersion(result.dataset(), version);
+        if (result.hits() == null || result.missingDocuments() == null
+                || result.hits().stream().anyMatch(h -> h == null || h.documentVersionId() == null || h.text() == null)) {
+            throw unavailable();
+        }
+        return result;
+    }
+
     private <T> T post(String path, Object request, Class<T> type, String tableId) {
         return call(() -> client.post().uri(path, tableId == null ? new Object[0] : new Object[]{tableId})
                 .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
@@ -270,6 +289,12 @@ public class HttpRetrievalClient implements RetrievalClient {
     /** retrieval 계정 키 목록 응답(#540). */
     @JsonIgnoreProperties(ignoreUnknown = true)
     record MetricKeysResponse(List<MetricKeyResponse> keys) {
+    }
+
+    /** retrieval 문서 검색 요청(#539). {@code corpCode}가 없으면 본문에서 뺀다. */
+    record DocumentSearchRequest(RetrievalVersion dataVersion, String asOfDate, String embed, String q, int limit,
+                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String corpCode,
+                                 List<SearchDocument> documents) {
     }
 
     record NotesRequest(RetrievalVersion dataVersion, String rceptNo, String noteNo, String basis) {

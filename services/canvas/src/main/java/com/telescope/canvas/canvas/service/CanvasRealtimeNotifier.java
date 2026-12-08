@@ -54,7 +54,7 @@ public class CanvasRealtimeNotifier {
     public void onEventsCommitted(CanvasEventsCommitted committed) {
         long savedAt = System.currentTimeMillis();
         CanvasEventsMessage message = new CanvasEventsMessage(committed.firstSeq(), committed.lastSeq(),
-                committed.requestId(), committed.author(), committed.events(), committed.textVersions());
+                committed.requestId(), committed.author(), committed.events(), committed.textVersions(), committed.source());
         sendEvents(committed.canvasId(), message, CanvasDeliveryTimer.headers(savedAt, CanvasDeliveryTimer.LOCAL));
         relay(CanvasRelayMessage.events(instance.id(), committed.canvasId(), message, savedAt));
     }
