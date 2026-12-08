@@ -25,6 +25,7 @@ import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
 import com.telescope.research.job.service.JobService;
+import com.telescope.research.job.service.JobTransports;
 import com.telescope.research.datasync.entity.DataVersionDocument;
 import com.telescope.research.datasync.repository.DataVersionDocumentRepository;
 import com.telescope.research.document.entity.DocumentVersion;
@@ -72,7 +73,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "app.job.result-save-max-attempts=3"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, DataSyncService.class, DataSyncResultHandler.class,
-        PublicDocumentRegistrar.class, JobService.class, DataSyncServiceTest.TestBeans.class})
+        PublicDocumentRegistrar.class, JobService.class, JobTransports.class, DataSyncServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class DataSyncServiceTest {
 

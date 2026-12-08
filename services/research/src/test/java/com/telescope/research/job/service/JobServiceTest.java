@@ -62,7 +62,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @DataJpaTest(properties = "app.job.result-save-max-attempts=3")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JobService.class, JobServiceTest.TestBeans.class})
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JobService.class, JobTransports.class, JobServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class JobServiceTest {
 
@@ -354,14 +354,14 @@ class JobServiceTest {
         FakeResultHandler a = new FakeResultHandler(null);
         FakeResultHandler b = new FakeResultHandler(null);
 
-        assertThatThrownBy(() -> new JobService(jobRepository, aiClient, null, null, List.of(a, b), 3))
+        assertThatThrownBy(() -> new JobService(jobRepository, null, null, aiClient, null, null, List.of(a, b), 3))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ANALYSIS");
     }
 
     @Test
     void 재시도_한도는_1_이상이어야_한다() {
-        assertThatThrownBy(() -> new JobService(jobRepository, aiClient, null, null, List.of(), 0))
+        assertThatThrownBy(() -> new JobService(jobRepository, null, null, aiClient, null, null, List.of(), 0))
                 .isInstanceOf(IllegalStateException.class);
     }
 
