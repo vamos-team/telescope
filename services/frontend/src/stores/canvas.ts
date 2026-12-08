@@ -48,7 +48,8 @@ let recordPaused = false;  // 되돌리기 · 다시 실행 · 선 다시 잇기
 let replayEntry: UndoEntry | null = null;
 const undoSent = new Map<CanvasEvent, UndoEntry>();  // 되돌리기로 보낸 이벤트 → 항목(서버가 거절하면 기록에서 뺀다)
 const dragFrom = new Map<string, Pos>();  // 끌기 전 좌표(nudge가 처음 움직일 때 기억)
-const UNDO_FAILED = "그사이 다른 사람이 바꿔 되돌릴 수 없습니다. 이 항목은 되돌리기 기록에서 뺐습니다.";
+// 원인은 다른 사람의 변경일 수도, 기록하지 않는 내 조작(카드 · 선 지우기, 선 다시 잇기)일 수도 있어 단정하지 않는다
+const UNDO_FAILED = "캔버스가 그사이 바뀌어 되돌릴 수 없습니다. 이 항목은 되돌리기 기록에서 뺐습니다.";
 function recordUndo(e: CanvasEvent, from?: Pos | string) {
   const id = String(e.card_id ?? e.link_id ?? "");
   const to = { x: Number(e.x), y: Number(e.y) };
@@ -1303,9 +1304,17 @@ export const useCanvas = defineStore("canvas", {
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.sources = c.sources.filter((s) => s !== id);
       this.emit({ type: "remove_card", card_id: id });
     },
+    /** 비교 카드에서 원본 표를 뺀다: 지우고 남은 원본으로 다시 만든다. 다시 잇기처럼 되돌리기 기록에 넣지 않는다(#614) */
+    replaceCompareSources(id: string, sources: string[], pos: { x: number; y: number }) {
+      recordPaused = true;
+      try {
+        this.remove(id);
+        if (!this.cards.some((x) => x.id === id)) this.createCompare(sources, false, pos);  // 남의 메모가 있으면 지워지지 않는다
+      } finally { recordPaused = false; }
+    },
     undo() { this.replayUndo(true); },
     redo() { this.replayUndo(false); },
-    /** 되돌리기(back) · 다시 실행. 그사이 다른 사람이 바꿔 맞지 않으면 안내하고 그 항목을 기록에서 뺀다 */
+    /** 되돌리기(back) · 다시 실행. 그사이 캔버스가 바뀌어 맞지 않으면 안내하고 그 항목을 기록에서 뺀다 */
     replayUndo(back: boolean) {
       const stack = back ? undoStack : redoStack;
       if (!stack.length || !this.canEdit) return;

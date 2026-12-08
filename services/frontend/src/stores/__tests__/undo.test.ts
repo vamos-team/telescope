@@ -118,6 +118,25 @@ it("크기 조절 위치를 합친 nudge(track=false)는 끌기 전 좌표로 �
   expect(cv.queue.at(-1)).toMatchObject({ type: "move_card", x: 30, y: 30 });
 });
 
+it("비교 카드에서 원본 표 빼기는 기록하지 않아 앞 조작이 되돌려진다", async () => {
+  const cv = setup();
+  cv.move("a", 100, 100); await tick();
+  cv.cards.push(...["t1", "t2", "t3"].map((id) => ({ id, kind: "table" as const, tableId: id, rows: [], cols: [0], vcol: 0, edits: {}, sort: null, checked: false, x: 0, y: 0 })));
+  cv.cards.push({ id: "cmp", kind: "compare", sources: ["t1", "t2", "t3"], x: 0, y: 0, version: 0 });
+  cv.replaceCompareSources("cmp", ["t1", "t2"], { x: 0, y: 0 }); await tick();
+  cv.queue = [];
+  cv.undo();
+  expect(sent(cv)).toEqual(["move_card"]);  // 새 비교 카드를 지우지 않고 앞의 이동을 되돌림
+});
+
+it("내가 지운 카드를 되돌리려 하면 원인을 단정하지 않는 문구로 안내한다", async () => {
+  const cv = setup();
+  const id = cv.addDash("opi"); await tick();
+  cv.remove(id);
+  cv.undo();
+  expect(cv.error).toBe("캔버스가 그사이 바뀌어 되돌릴 수 없습니다. 이 항목은 되돌리기 기록에서 뺐습니다.");
+});
+
 it("단축키: 입력 중에는 캔버스 되돌리기가 끼어들지 않는다", () => {
   const k = (o: Partial<KeyboardEvent>) => ({ key: "z", code: "KeyZ", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
   expect(undoShortcut(k({ metaKey: true }), false)).toBe("undo");
