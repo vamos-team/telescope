@@ -924,7 +924,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
 
-캔버스 하단 중앙바(`.dockbar`)의 AI 프롬프트 아이콘(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리가 입력창(`CanvasPromptBar.vue`)으로 펼쳐진다. 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 입력창 하단에 상시 표시(`aria-describedby` 연결)하며, `Esc`(도크 전환 완료 후 열기 버튼으로 포커스 복귀) · 바깥 클릭(클릭 대상 포커스 유지) · 배치 완료 시 원래 하단 중앙바로 돌아간다.
+캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바가 숨고, 입력창(`CanvasPromptBar.vue`)이 스텔라 자리에서 화면 아래 가운데로 펼쳐진다(사이드창 위까지 덮는 화면 고정 층). 문장(앞뒤 공백 제외 1~500자, 비어 있을 때 `Tab`으로 예시 자동 채움)만 입력하며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE`, `docs/planning/external-llm.md` X2)는 입력창 하단에 상시 표시(`aria-describedby` 연결)하며, `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀, 포커스 테두리는 띄우지 않음) · 바깥 클릭(클릭 대상 포커스 유지) · 배치 완료 시 원래 하단 중앙바로 돌아간다.
 
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).

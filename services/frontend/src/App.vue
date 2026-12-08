@@ -21,6 +21,7 @@ import LinkEdge from "./components/nodes/LinkEdge.vue";
 import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
+import stellaImg from "./assets/ai/stella.png";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -562,8 +563,12 @@ function finalizePromptPlacement(
     flow.fitView({ nodes: applied.cardIds, padding: 0.25, duration: 300, maxZoom: 1.1 });
   }, 200);
 }
+// 입력창이 스텔라 별 자리에서 펼쳐지도록, 열기 직전 별의 가로 위치를 화면 가운데 기준 오프셋으로 넘긴다(#553)
+const starOffset = ref(0);
 function openPrompt() {
   if (cv.readOnly || !PROMPT_ENABLED) return;
+  const star = promptBtn.value?.getBoundingClientRect();
+  if (star) starOffset.value = Math.round(star.left + star.width / 2 - window.innerWidth / 2);
   view.value = "canvas";
   promptOpen.value = true;
 }
@@ -574,7 +579,8 @@ function closePrompt(restoreFocus = true) {
 function onDockAfterEnter() {
   if (!promptOpen.value && restorePromptFocus) {
     restorePromptFocus = false;
-    promptBtn.value?.focus();
+    // 포커스는 별로 돌려주되(키보드 흐름 유지) 포커스 테두리는 띄우지 않는다
+    promptBtn.value?.focus({ focusVisible: false } as FocusOptions);
   }
 }
 function cancelPromptJob() {
@@ -1233,26 +1239,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               <button :aria-pressed="cv.unit === 'eok'" @click="cv.unit = 'eok'">억원</button>
             </div>
           </Panel>
-          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 · AI 프롬프트. AI 입력창이 열리면 같은 자리를 부드럽게 대체한다(#528) -->
+          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). AI 입력창이 열리면 숨고, 입력창은 아래 prompt-layer에 뜬다(#528, #553) -->
           <Panel position="bottom-center" class="dock-slot">
-            <Transition name="dock-morph" mode="out-in" @after-enter="onDockAfterEnter">
-              <CanvasPromptBar
-                v-if="promptOpen && !cv.readOnly"
-                key="prompt"
-                v-model:prompt="promptText"
-                :page-quarter="cv.pageQuarter"
-                :busy="promptBusy"
-                :job-status="promptJobStatus"
-                :elapsed-sec="promptElapsed"
-                :feedback="promptFeedback"
-                :retry-label="pendingPromptSave ? '다시 저장' : undefined"
-                @submit="submitPrompt"
-                @retry="retryPromptAction"
-                @cancel-job="cancelPromptJob"
-                @close="closePrompt"
-                @clear-feedback="promptFeedback = null; pendingPromptSave = null"
-              />
-              <div v-else key="dock" class="dockbar">
+            <Transition name="dock-morph" @after-enter="onDockAfterEnter">
+              <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
+              <div class="dockbar">
                 <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
                 <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
@@ -1262,9 +1253,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <button v-if="!cv.readOnly" ref="promptBtn" class="primary ai-trigger" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'Stella ✦' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6z" /></svg></button>
               </div>
+              <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
+              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'Stella ✦' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
+                <img :src="stellaImg" alt="" draggable="false" /></button>
+            </div>
             </Transition>
           </Panel>
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
@@ -1284,6 +1277,27 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
       <SourcePanel @contextmenu="openSidebarMenu($event, 'right')" :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
+      <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
+           캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
+      <Transition name="prompt-layer">
+        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer" :style="{ '--star-x': `${starOffset}px` }">
+          <div class="prompt-scrim" aria-hidden="true" />
+          <CanvasPromptBar
+            v-model:prompt="promptText"
+            :page-quarter="cv.pageQuarter"
+            :busy="promptBusy"
+            :job-status="promptJobStatus"
+            :elapsed-sec="promptElapsed"
+            :feedback="promptFeedback"
+            :retry-label="pendingPromptSave ? '다시 저장' : undefined"
+            @submit="submitPrompt"
+            @retry="retryPromptAction"
+            @cancel-job="cancelPromptJob"
+            @close="closePrompt"
+            @clear-feedback="promptFeedback = null; pendingPromptSave = null"
+          />
+        </div>
+      </Transition>
     </div>
 
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->
