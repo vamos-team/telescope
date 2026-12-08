@@ -372,7 +372,7 @@ table.g td small {
   background: linear-gradient(var(--brand-primary-weak), var(--brand-primary-weak)), var(--card-bg);
 }
 
-/* 가로 스크롤바: 길 없이 옅고 얇은 막대만 */
+/* 가로 스크롤바: 길 없이 옅고 얇은 막대만, 스크롤하는 동안만 보인다(main.ts) */
 .card :is(.tw, .periods) {
   scrollbar-width: auto;  /* base.css의 none을 풀어야 아래 막대 모양이 적용된다 */
   overscroll-behavior-x: contain;
@@ -391,6 +391,10 @@ table.g td small {
 
 .card :is(.tw, .periods)::-webkit-scrollbar-thumb {
   border-radius: var(--radius-full);
+  background: transparent;
+}
+
+.card :is(.tw, .periods).scrolling::-webkit-scrollbar-thumb {
   background: var(--border-strong);
 }
 

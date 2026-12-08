@@ -309,7 +309,7 @@
 
 - 툴팁 `[data-tip]`: 아래 8px에 뜸(도크는 위), 여백 `5 9`, 반경 6, 제목색 바탕 + 페이지색 글자, 12px medium, `--shadow-sm`, `--z-tooltip`.
 - 포커스: 모든 요소 `:focus-visible` 2px 브랜드 글자색 외곽선 + 2px 띄움. 입력(`input` · `textarea` · `select`)은 외곽선 색이 `--input-border-focus`(회색). 캔버스 카드는 2px 브랜드 외곽선.
-- 스크롤바: 전역으로 숨긴다.
+- 스크롤바: 전역으로 숨긴다. 예외로 카드 안 가로 스크롤(표 `.tw`, 비교 카드 원본 표 칸 `.periods`)은 스크롤하는 동안만 옅고 얇은 막대(`--border-strong`)가 보이고 0.8초 뒤 사라진다(`main.ts`가 `.scrolling`을 잠깐 붙임).
 
 ---
 
