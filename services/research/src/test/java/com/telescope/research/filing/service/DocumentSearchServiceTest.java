@@ -62,7 +62,7 @@ class DocumentSearchServiceTest {
                 new AnalysisDocument(41L, 88L, "SKT", LocalDate.of(2026, 2, 5), "ir:00159023:2025Q4@a1"),
                 new AnalysisDocument(42L, 89L, "KT", LocalDate.of(2026, 2, 6), null)));  // 내용 버전 없는 문서는 뺀다
         when(retrieval.searchDocuments(any(), anyString(), any(), anyString(), anyInt(), any(), any())).thenReturn(
-                new DocumentSearchResult("2026-12-07", List.of(hit("88"), hit("999")),
+                new DocumentSearchResult("2026-12-07", List.of(hit("88"), hit("999"), staleHit("88")),
                         List.of(new DocumentSearchResult.Ref("90", "dart:1@x")), new DatasetResponse(null, null, 7L)));
 
         DocumentSearchResponse response = service.search(new DocumentSearchQuery("  해킹 비용  ", null, " SKT "));
@@ -71,7 +71,8 @@ class DocumentSearchServiceTest {
                 "해킹 비용", DocumentSearchQuery.DEFAULT_LIMIT, "SKT",
                 List.of(new RetrievalClient.SearchDocument("88", "ir:00159023:2025Q4@a1")));
         assertThat(response.asOfDate()).isEqualTo(TODAY);
-        assertThat(response.hits()).singleElement().satisfies(h -> {  // 허용 목록 밖(999)은 버린다
+        // 허용 목록 밖(999)과 번호는 같지만 지난 내용 버전(88@a0)의 조각은 버린다
+        assertThat(response.hits()).singleElement().satisfies(h -> {
             assertThat(h.documentId()).isEqualTo(41L);
             assertThat(h.documentVersionId()).isEqualTo(88L);
             assertThat(h.unitId()).isEqualTo("p3");
@@ -79,6 +80,17 @@ class DocumentSearchServiceTest {
             assertThat(h.tableIds()).containsExactly("ir:00159023:2025Q4:t1");
         });
         assertThat(response.missingDocuments()).isEqualTo(1);
+    }
+
+    private static DocumentSearchResult.Hit staleHit(String versionId) {
+        return new DocumentSearchResult.Hit(versionId, "ir:00159023:2025Q4@a0", "ir:00159023:2025Q4", "SKT", "IR",
+                "2025Q4", "2026-02-05", "p3", 3, null, List.of(), "지난 판 본문", 0.9);
+    }
+
+    @Test
+    void 질문은_앞뒤_공백을_지운_뒤_길이를_본다() {
+        assertThat(new DocumentSearchQuery("  " + "가".repeat(200) + "  ", null, null).q()).hasSize(200);
+        assertThat(new DocumentSearchQuery(null, null, null).q()).isNull();
     }
 
     @Test

@@ -18,6 +18,12 @@ public record DocumentSearchQuery(
         @Size(max = 50) String corpCode
 ) {
     public static final int DEFAULT_LIMIT = 8;
+
+    /** 길이 검사 전에 질문의 앞뒤 공백을 지운다(1~200자는 지운 뒤 기준). 빠진 값은 그대로 두어 검증이 거절하게 한다. */
+    public DocumentSearchQuery {
+        q = q == null ? null : q.strip();
+    }
+
     public static final int MAX_LIMIT = 50;
 
     /** 비어 있으면 기본값을 쓴 조각 수. */

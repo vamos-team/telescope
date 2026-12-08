@@ -77,9 +77,12 @@ public class DocumentSearchService {
         return new DocumentSearchResponse(asOfDate, hits, result.missingDocuments().size());
     }
 
-    /** 허용 목록에 없는 문서 조각은 버린다(retrieval이 범위를 넓혀도 내보내지 않는다). */
+    /**
+     * 허용 목록에 없는 문서 조각은 버린다(retrieval이 범위를 넓혀도 내보내지 않는다). 문서 버전 번호가 같아도 내용 버전이
+     * 허용한 것과 다르면(지난 판의 조각) 버린다.
+     */
     private static DocumentSearchResponse.Hit hit(DocumentSearchResult.Hit h, AnalysisDocument document) {
-        if (document == null) {
+        if (document == null || !document.docVersion().equals(h.docVersion())) {
             log.warn("허용 목록 밖 문서 조각을 버렸다: documentVersionId={}", h.documentVersionId());
             return null;
         }

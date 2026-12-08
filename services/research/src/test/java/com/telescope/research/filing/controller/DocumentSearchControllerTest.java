@@ -60,9 +60,18 @@ class DocumentSearchControllerTest {
         mvc.perform(get("/api/v1/documents/search")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("C001"));
         mvc.perform(get("/api/v1/documents/search").param("q", "가".repeat(201))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/documents/search").param("q", "   ")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/documents/search").param("q", "a").param("limit", "0")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/documents/search").param("q", "a").param("limit", "51")).andExpect(status().isBadRequest());
         verify(service, never()).search(any());
+    }
+
+    @Test
+    void 앞뒤_공백을_지우면_200자인_질문은_받는다() throws Exception {
+        when(service.search(any())).thenReturn(new DocumentSearchResponse(LocalDate.of(2026, 12, 7), List.of(), 0));
+        mvc.perform(get("/api/v1/documents/search").param("q", "  " + "가".repeat(200) + "  "))
+                .andExpect(status().isOk());
+        verify(service).search(new DocumentSearchQuery("가".repeat(200), null, null));
     }
 
     @Test
