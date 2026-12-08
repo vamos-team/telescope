@@ -440,6 +440,14 @@ class CanvasEventServiceTest {
     }
 
     @Test
+    void 분기_변경은_이벤트_묶음으로_보낼_수_없다() {  // #616: 소유자 전용 API를 거치지 않고 바꾸지 못하게
+        assertThatThrownBy(() -> eventService.apply(canvasId, owner,
+                batch(event("set_quarter", "from", "2026년 1분기", "to", "2026년 2분기"))))
+                .hasMessageContaining("알 수 없는 이벤트입니다: set_quarter");
+        assertThat(canvasService.open(canvasId, owner).meta().quarter()).isEqualTo("2026년 1분기");
+    }
+
+    @Test
     void 대응_취소는_대응_기록을_지우고_지울_것이_없으면_기록하지_않는다() {
         eventService.apply(canvasId, owner, batch(event("confirm_mapping", "conceptId", "da", "company", "SKT",
                 "cells", List.of("t:1"), "accepted", true)));
@@ -501,6 +509,22 @@ class CanvasEventServiceTest {
         });
         assertThat(canvasService.activities(canvasId, owner)).first().satisfies(a -> {
             assertThat(a.text()).isEqualTo("공유 권한을 바꿈");
+            assertThat(a.source()).isEqualTo("stela");
+        });
+        assertThat(published.stream(CanvasEventsCommitted.class)).last()
+                .satisfies(c -> assertThat(c.source()).isEqualTo("stela"));
+    }
+
+    @Test
+    void stela가_바꾼_분기는_set_quarter_이벤트_활동_로그_중계에_stela로_남는다() {  // #616
+        canvasService.changeQuarter(canvasId, owner, "2026년 3분기", RequestSource.STELA);
+
+        assertThat(events()).last().satisfies(e -> {
+            assertThat(e.getType()).isEqualTo("set_quarter");
+            assertThat(e.getSource()).isEqualTo("stela");
+        });
+        assertThat(canvasService.activities(canvasId, owner)).first().satisfies(a -> {
+            assertThat(a.text()).isEqualTo("기준 시점을 바꿈");
             assertThat(a.source()).isEqualTo("stela");
         });
         assertThat(published.stream(CanvasEventsCommitted.class)).last()
