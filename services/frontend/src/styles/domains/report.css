@@ -95,7 +95,6 @@
   max-height: 76vh;
   overflow-y: auto;
   overflow-x: hidden;
-  resize: vertical;
   padding: 24px 28px 36px;
   border-top: 1px solid var(--border-default);
   background: var(--surface-elevated);

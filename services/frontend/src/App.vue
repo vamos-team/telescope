@@ -75,8 +75,11 @@ function hideSidebar() {
     side === "left" ? ".float.fl" : ".float.fr",
   )?.focus());
 }
-const cardResizeCursor = ref<"col-resize" | "row-resize" | "nwse-resize">();
+// 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 함께 옮긴다
+type ResizeCursor = "ew-resize" | "ns-resize" | "nwse-resize" | "nesw-resize";
+const cardResizeCursor = ref<ResizeCursor>();
 const resizingCard = ref(false);
+const RESIZE_EDGE = 7;
 function cardResizeEdge(event: MouseEvent, target = event.target as Element | null) {
   if (!cv.canEdit) return;
   if (!target || target.closest(".vue-flow__handle")) return;
@@ -86,33 +89,50 @@ function cardResizeEdge(event: MouseEvent, target = event.target as Element | nu
   const box = card.getBoundingClientRect();
   const x = event.clientX, y = event.clientY;
   if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
-  const widthEdge = x >= box.right - 7;
-  const heightEdge = y >= box.bottom - 7;
-  if (!widthEdge && !heightEdge) return;
-  const cursor = widthEdge && heightEdge ? "nwse-resize" : widthEdge ? "col-resize" : "row-resize";
-  return { node, card, box, widthEdge, heightEdge, cursor } as const;
+  const dx = x >= box.right - RESIZE_EDGE ? 1 : x <= box.left + RESIZE_EDGE ? -1 : 0;
+  const dy = y >= box.bottom - RESIZE_EDGE ? 1 : y <= box.top + RESIZE_EDGE ? -1 : 0;
+  if (!dx && !dy) return;
+  const cursor: ResizeCursor = !dy ? "ew-resize" : !dx ? "ns-resize" : dx === dy ? "nwse-resize" : "nesw-resize";
+  return { node, card, box, dx, dy, cursor } as const;
 }
 
 function resizeCard(event: PointerEvent) {
   if (event.button !== 0) return;
   const edge = cardResizeEdge(event);
   if (!edge) return;
-  const { node, card, box, widthEdge, heightEdge, cursor } = edge;
+  const { node, card, box, dx, dy, cursor } = edge;
+  const id = node.dataset.id;
+  const c = id ? cv.cards.find((k) => k.id === id) : undefined;
   const x = event.clientX, y = event.clientY;
   event.preventDefault();
   event.stopPropagation();
-  if (node.dataset.id) selectCard(node.dataset.id);
+  if (id) selectCard(id);
   const scale = flow.viewport.value.zoom;
+  const cs = getComputedStyle(card);
+  const minW = parseFloat(cs.minWidth) || 260, minH = Math.max(100, parseFloat(cs.minHeight) || 0);
+  const w0 = box.width / scale, h0 = box.height / scale;
+  const startX = c?.x ?? 0, startY = c?.y ?? 0;
+  let nx = startX, ny = startY;
   card.setPointerCapture(event.pointerId);
   cardResizeCursor.value = cursor;
   resizingCard.value = true;
   function move(e: PointerEvent) {
-    if (widthEdge) card.style.width = `${Math.max(260, (box.width + e.clientX - x) / scale)}px`;
-    if (heightEdge) card.style.height = `${Math.max(100, (box.height + e.clientY - y) / scale)}px`;
+    if (dx) {
+      const w = Math.max(minW, w0 + dx * (e.clientX - x) / scale);
+      card.style.width = `${w}px`;
+      if (dx < 0) nx = startX - (w - w0);
+    }
+    if (dy) {
+      const h = Math.max(minH, h0 + dy * (e.clientY - y) / scale);
+      card.style.height = `${h}px`;
+      if (dy < 0) ny = startY - (h - h0);
+    }
+    if (id && (dx < 0 || dy < 0)) cv.nudge(id, nx, ny);
   }
   card.addEventListener("pointermove", move);
   card.addEventListener("lostpointercapture", (e) => {
     card.removeEventListener("pointermove", move);
+    if (id && (nx !== startX || ny !== startY)) cv.move(id, nx, ny);
     resizingCard.value = false;
     cardResizeCursor.value = cardResizeEdge(e, document.elementFromPoint(e.clientX, e.clientY))?.cursor;
   }, { once: true });

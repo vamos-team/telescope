@@ -481,13 +481,13 @@
   overflow: auto;
 }
 
-/* 높이를 직접 조정한 표 카드는 표 본문이 남은 높이를 채우고, 줄이면 본문 안에서 스크롤한다 */
-.vue-flow__node .card[style*="height"]:has(> .tw) {
+/* 높이를 직접 조정한 표 · 문서 카드는 본문이 남은 높이를 채우고, 줄이면 본문 안에서 스크롤한다 */
+.vue-flow__node .card[style*="height"]:has(> :is(.tw, .docrep-card-scroll)) {
   display: flex;
   flex-direction: column;
 }
 
-.vue-flow__node .card[style*="height"] > .tw {
+.vue-flow__node .card[style*="height"] > :is(.tw, .docrep-card-scroll) {
   flex: 1 1 0;
   min-height: 60px;
   max-height: none;
