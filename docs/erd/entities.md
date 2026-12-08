@@ -655,7 +655,7 @@ erDiagram
 | `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` |
 | `x` | double | 위치(가로) |
 | `y` | double | 위치(세로) |
-| `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표) |
+| `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표)와 만든 경로 `createdSource`(`web` · `stela`) · `cardPlanRunId`(카드 구성 실행 번호, #571). 예전 카드에는 만든 경로가 없고 응답에서 `web` · `null`로 채운다 |
 | `text` | string | 메모 카드 본문(`memo` 종류만) |
 | `textVersion` | int | `text`의 버전. 동시 수정 비교에 쓴다 |
 | `memo` | string | 카드 메모(메모 카드 제외) |
