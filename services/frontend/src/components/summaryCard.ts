@@ -152,9 +152,17 @@ export const paragraphs = (body: string): string[] => body.split(/\n\s*\n/).map(
 
 /**
  * 카드에 남기는 한 줄(#627 계약 8.1, stella와 같은 규칙): 첫 주장. 주장이 없으면 본문에서 근거 ID와
- * 마크다운 머리 기호(#, -, 1.)를 지운 첫 문장. 길이는 서버(canvas)가 받는 상한에서 자른다.
+ * 마크다운 머리 기호(#, -, 1.)를 지운 첫 문장. canvas가 500자(코드 포인트)를 넘으면 자르므로(canvas.md D32)
+ * 화면도 같은 길이로 잘라 내 화면과 저장된 카드의 글이 어긋나지 않게 한다.
  */
 export function summaryText(run: Pick<SummaryRun, "claims" | "body">): string {
+  return Array.from(firstLine(run)).slice(0, SUMMARY_TEXT_MAX).join("");
+}
+
+/** 정리 카드 text 상한(코드 포인트 수, backend canvas.md D32). */
+export const SUMMARY_TEXT_MAX = 500;
+
+function firstLine(run: Pick<SummaryRun, "claims" | "body">): string {
   const claim = run.claims[0]?.text.trim();
   if (claim) return claim;
   const line = run.body.replace(/[ \t]*\[[^[\]]+\]/g, "").split("\n").map((l) => l.replace(/^\s*(#+|[-*]|\d+\.)\s+/, "").replace(/\s+/g, " ").trim()).find(Boolean) ?? "";

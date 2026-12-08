@@ -113,6 +113,13 @@ describe("주장 · 본문의 근거 칩", () => {
     expect(summaryText({ claims: [], body: "## 요약\n\n- 감가상각비가 줄었다 [a#r1]. 이익은 늘었다." })).toBe("요약");
     expect(summaryText({ claims: [], body: "1. 감가상각비가 3.5% 줄었다 [a#r1]. 이익은 늘었다." })).toBe("감가상각비가 3.5% 줄었다.");
     expect(summaryText({ claims: [], body: "" })).toBe("");
+    // 500자(코드 포인트)를 넘으면 자른다(canvas.md D32). 이모지처럼 UTF-16 두 칸인 글자를 반으로 가르지 않는다
+    expect(summaryText({ claims: [{ text: "가".repeat(500), cites: [] }], body: "" })).toHaveLength(500);
+    expect(summaryText({ claims: [{ text: "가".repeat(501), cites: [] }], body: "" })).toBe("가".repeat(500));
+    const emoji = summaryText({ claims: [{ text: "😀".repeat(600), cites: [] }], body: "" });
+    expect(Array.from(emoji)).toHaveLength(500);
+    expect(emoji).toBe("😀".repeat(500));
+    expect(Array.from(summaryText({ claims: [], body: "나".repeat(700) }))).toHaveLength(500);
   });
 });
 
