@@ -974,6 +974,7 @@ backend #630이 확정하기 전의 가칭이다. 결과 모양은 정리 에이
 | `evidenceLinks[] { source, target, memo }` | 실행할 때 근거 카드 사이의 연결과 선 메모. 지금 같은 카드 사이의 연결과 견주어 `근거 바뀜` 표시(없으면 견주지 않음) |
 | `result.summary.title` | 카드 머리 제목(24자 이하, 마크다운 · 근거 ID 없음). 카드 `text`로 저장한다. 없으면(가짜 모드 · 예전 실행) 첫 주장, 주장도 없으면 본문 첫 문장 |
 | `result.summary.claims[] { text, cites[] }` | 주장 목록. `text`에는 근거 ID가 없고 `cites`로 따로 온다 |
+| `result.summary.charts[] { key, claimIndexes[], args, panel, spec, cites[] }` | 차트 0~2개(없으면 빈 배열, 예전 실행 · 가짜 모드에는 칸이 없을 수 있음). `spec`은 ChartSpec v1(4.5와 같은 camelCase)이고 값 · 제목 · 단위(억원)는 `build_chart`가 계산한 그대로다. 화면은 `claimIndexes` 가운데 가장 앞선 주장 아래에 `SvgChart`로 그리고, 스펙 모양이 아니거나 그릴 값이 없으면 그리지 않는다. 차트의 `cites`는 근거 칩으로 만들지 않는다 |
 | `result.summary.body` | 정리 본문. 빈 줄로 문단을 나누고 문장 끝 `[근거 ID]`를 칩으로 바꾼다. 마크다운 머리 · 목록 · 강조가 오면 기호 없이 구조로 그린다. 금액은 억원 단위까지 글에 적혀 온다 |
 | `result.summary.gaps[]` | 확인되지 않는 부분 |
 | `result.summary.cites[] { cite, cardId, label, source, publishedDate }` | 근거 칩. `cardId`가 캔버스에 있으면 그 카드로 이동 |
