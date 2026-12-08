@@ -33,14 +33,23 @@ it("서버 모드: 둘러보기 뉴스는 회사마다 불러 같은 기사를 �
   const fetch = vi.fn(async (u: string) => {
     const co = new URL(u, "http://x").searchParams.get("company");
     return data(co === "SKT"
-      ? [article("a", "SKT", "2026-03-01"), article("c", "3사", "2026-03-10")]
-      : [article("c", "3사", "2026-03-10"), article("b", "KT", "2026-03-05")]);
+      ? [article("a", "SKT", "2026-03-01"), article("c", "SKT", "2026-03-10")]
+      : [article("c", "KT", "2026-03-10"), article("b", "KT", "2026-03-05")]);
   });
   vi.stubGlobal("fetch", fetch);
   const { api } = await import("../api");
   const xs = await api.newsByCompany(["SKT", "KT"]);
   expect(fetch).toHaveBeenCalledTimes(2);
-  expect(xs.map((d) => d.id)).toEqual(["news:c", "news:b", "news:a"]);
+  expect(xs.docs.map((d) => d.id)).toEqual(["news:c", "news:b", "news:a"]);
+  expect(xs.docs[0].company).toBe("SKT");  // 두 회사에 걸린 기사는 처음 검색한 회사의 것을 남긴다
+  expect(xs.capped).toBe(false);
+});
+
+it("서버 모드: 어느 회사든 50건이 차면 capped로 알린다", async () => {
+  const full = Array.from({ length: 50 }, (_, i) => article(`k${i}`, "KT", "2026-03-01"));
+  vi.stubGlobal("fetch", vi.fn(async (u: string) => data(new URL(u, "http://x").searchParams.get("company") === "KT" ? full : [])));
+  const { api } = await import("../api");
+  expect((await api.newsByCompany(["SKT", "KT"])).capped).toBe(true);
 });
 
 it("로컬 모드: 서버를 부르지 않고 news.json 예시를 쓴다", async () => {

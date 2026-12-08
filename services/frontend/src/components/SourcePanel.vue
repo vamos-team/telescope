@@ -8,7 +8,7 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed, nextTick, onBeforeUnmount } from "vue";
-import { api, companyLabel, defaultDocQuarter, defaultFilingVersion, docAfterCutoff, docQuarter, docQuarters, docTitle, filingAfterCutoff, filingQuarter, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
+import { api, companyLabel, NEWS_LIST_LIMIT, defaultDocQuarter, defaultFilingVersion, docAfterCutoff, docQuarter, docQuarters, docTitle, filingAfterCutoff, filingQuarter, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
 import { displayQuarter, quarterIndex } from "../local/period";
 import { useCanvas } from "../stores/canvas";
 import { FILING_SYNC_MODE } from "../sync/config";
@@ -266,14 +266,14 @@ function pickHi(e: KeyboardEvent) { if (showSugg.value && hi.value >= 0) { e.pre
 watch(() => props.open, (o) => { if (o) { q.value = ""; sq.value = ""; } });
 
 // 공시·뉴스 탭 관련 뉴스: 서버 모드는 캔버스 회사로 뉴스 목록 API(#612), 로컬은 예시 추천
-const browseNews = ref<Doc[]>([]), newsSt = ref<"" | "loading" | "error">("");
+const browseNews = ref<Doc[]>([]), newsCapped = ref(false), newsSt = ref<"" | "loading" | "error">("");
 let newsRun = 0;
 async function loadBrowseNews() {
   const id = ++newsRun;
   newsSt.value = "loading";
   try {
     const xs = await api.newsByCompany(companies.value);
-    if (id === newsRun) { browseNews.value = xs; newsSt.value = ""; }
+    if (id === newsRun) { browseNews.value = xs.docs; newsCapped.value = xs.capped; newsSt.value = ""; }
   } catch { if (id === newsRun) newsSt.value = "error"; }
 }
 watch([tab, () => props.open, () => companies.value.join()], ([t, o], old) => {
@@ -568,7 +568,8 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
                   </div>
                 </div>
               </div>
-              <p v-else-if="!filteredNews.length" class="none">맞는 뉴스가 없습니다.</p>
+              <p v-else-if="!filteredNews.length" class="none">{{ newsCapped ? `회사별 최근 ${NEWS_LIST_LIMIT}건 중 맞는 뉴스가 없습니다.` : "맞는 뉴스가 없습니다." }}</p>
+              <p v-else-if="newsCapped" class="none">회사별 최근 {{ NEWS_LIST_LIMIT }}건 기준입니다.</p>
             </div>
           </template>
           <div v-else-if="browseSt === 'loading' && !browseDocs.length" class="sskel" aria-busy="true" role="status" aria-label="공시 자료를 불러오는 중">

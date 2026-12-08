@@ -132,6 +132,8 @@ export function parseTableTitle(tableId: string, title: string, fallbackDetail?:
 
 export const tableTitle = (tableId: string, title: string) => parseTableTitle(tableId, title).name;
 /** 화면 표시용 회사명 약칭(내부 비교·검색 키는 원본 company 문자열 유지) */
+/** 뉴스 목록 API가 한 번에 주는 최대 기사 수(backend NewsDocumentService.LIST_LIMIT) */
+export const NEWS_LIST_LIMIT = 50;
 export const companyLabel = (co: string) => co === "SK브로드밴드" ? "SKB" : co;
 // 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
 export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? displayQuarter(p) : p.endsWith("-12-31") ? p.slice(0, 4) : displayQuarter(quarterLabel(p));
@@ -401,9 +403,13 @@ export const api = {
   searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => latestPerTable(xs.map(toSearchResult))) : p(() => local.searchQuestion(q)),
   recommend: local.recommend,
   // 서버 모드 둘러보기 뉴스(#612): 회사마다 kind=news&company=를 불러 합친다(같은 기사는 한 번, 최신순). 뉴스 API는 태그를 받지 않는다
-  // ponytail: 회사당 서버 최신 50건까지만, 오래된 분기까지 보려면 offset 페이지 넘기기 추가
+  // 같은 기사는 처음 나온 회사의 것을 남긴다(Map은 마지막 값을 남기므로 뒤집어 넣는다). capped: 어느 회사든 서버 상한(50건)이 찼다
+  // ponytail: 회사당 서버 최신 50건까지만(화면은 "최근 50건 기준" 안내), 오래된 분기까지 보려면 offset 페이지 넘기기 추가
   newsByCompany: (companies: string[]) => Promise.all(companies.map((company) => listDocuments({ kind: ["news"], company: companyLabel(company) })))
-    .then((xs) => [...new Map(xs.flat().map((x) => [x.doc.id, x.doc])).values()].sort((a, b) => b.date.localeCompare(a.date))),
+    .then((xs) => ({
+      docs: [...new Map(xs.flat().reverse().map((x) => [x.doc.id, x.doc])).values()].sort((a, b) => b.date.localeCompare(a.date)),
+      capped: xs.some((x) => x.length >= NEWS_LIST_LIMIT),
+    })),
   tagName: local.tagName,
   conceptsFor: local.conceptsFor,
   // 서버 모드 대시보드 카드는 스펙을 다 받은 뒤 읽는다(받기 전·실패면 근거가 조용히 빠지므로 기다리고 실패는 그대로 던짐)
