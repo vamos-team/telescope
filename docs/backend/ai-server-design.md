@@ -410,6 +410,37 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
   - 기본값은 2다.
   - 종료 대기 시간을 넘긴 전용 자리 작업도 `FAILED`(종료 사유)로 남는다.
 
+#### A12. 작업 대기·실행을 지표로 내보낸다 (#295)
+
+- **상황**: job-shell `/metrics`는 HTTP 요청 수·처리 시간·처리 중 요청만 셌다. 카드 구성 전용 실행 자리(A11)로 동시 실행이 운영 4개에서 6개로 늘었다. #580으로 research에서 ai 대기 시간(`startedAt - createdAt`)을 알 수 있게 됐지만, job-shell 안에서 큐에 몇 개가 쌓였고 얼마나 기다렸는지는 볼 수 없었다.
+- **결정**: 작업 지표 5개를 같은 `/metrics`(prometheus_client 기본 레지스트리)에 더한다. 값은 프로세스(파드) 하나 기준이다.
+
+| 지표 | 종류 | 라벨 | 재는 곳 | 보려는 것 |
+|---|---|---|---|---|
+| `job_queue_depth` | Gauge | `lane`, `job_type` | `submit`에서 +1, 워커가 꺼낼 때 −1 | 큐에 쌓인 작업 수. 전용 자리가 모자라는지 |
+| `job_running` | Gauge | `lane`, `job_type` | 워커가 작업을 맡는 동안 +1 | 실행 자리 사용량. 시간 초과 뒤 자리를 붙잡은 동안도 센다 |
+| `job_wait_seconds` | Histogram | `job_type` | 큐에 들어온 때 → 실행 시작(`mark_running` 성공 뒤) | job-shell 안에서 기다린 시간 |
+| `job_run_seconds` | Histogram | `job_type`, `outcome`(`succeeded`·`failed`·`timeout`) | 실행 시작 → 결과가 정해진 때 | 실행 시간 분포. 시간 상한(A10)을 정할 근거 |
+| `job_slot_held_after_timeout_seconds` | Histogram | `job_type` | 시간 초과로 실패 처리한 때 → 파이프라인이 실제로 끝난 때 | 멈춘 파이프라인이 자리를 더 붙잡은 시간(A10, #581) |
+
+- `lane`은 `shared`(공용 자리)·`dedicated`(종류별 전용 자리, A11)다. `job_type`은 `analysis`·`prediction`·`card-plan`·`document-preparation`·`data-sync`다.
+- 버킷은 `0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1200, 3600`초다. 작업은 수 초~수십 분이라 HTTP 버킷(최대 60초)과 따로 둔다.
+- `timeout`의 실행 시간은 상한에 닿은 때까지만 잰다. 그 뒤 스레드가 자리를 붙잡은 시간은 `job_slot_held_after_timeout_seconds`로 따로 잰다. 한 숫자로 합치면 상한이 얼마나 지켜지는지와 멈춘 호출이 얼마나 오래 가는지를 구분할 수 없다.
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 큐 길이를 재는 법 | (a) 넣고 뺄 때 Gauge를 올리고 내림 (b) 수집할 때 `asyncio.Queue.qsize()` 읽기(콜백 Gauge) | **(a)** — 수집은 이벤트 루프 밖 스레드에서 일어난다. 그 스레드가 asyncio 큐를 직접 읽지 않게 한다. prometheus_client의 Gauge 증감은 스레드 안전하다 | (b): 이벤트 루프 밖에서 큐를 읽는다. 큐가 종류별로 여러 개라 콜백도 늘어난다 |
+| research 대기 시간과의 관계 | 둘 다 본다 | research `startedAt - createdAt`(#580)은 research → ai 전달을 포함한 대기다. `job_wait_seconds`는 job-shell 큐 안의 대기다. 둘의 차이가 전달 시간이다 | — |
+
+- **수집**: Prometheus(#349, `infra/k8s/prometheus.yaml`)가 이미 `agent:8000`·`ingestion-worker:8000`의 `/metrics`를 모은다. 배포하면 따로 설정하지 않아도 모인다.
+  - 예: 카드 구성 대기 p95는 `histogram_quantile(0.95, sum by (le) (rate(job_wait_seconds_bucket{job_type="card-plan"}[5m])))`.
+- **남은 일**: #295의 배포 환경 측정에서 볼 파드 CPU 스로틀링(`container_cpu_cfs_throttled_periods_total`)은 지금 수집 대상(앱 `/metrics`만)에 없다. kubelet/cAdvisor 수집을 더할지, 측정 때 `kubectl top`으로 볼지 infra와 정한다.
+- **확인**: `tests/test_metrics.py`
+  - 대기·실행 중 수가 자리별로 오르내리고, 끝나면 원래대로 돌아온다(공용 자리의 분석, 전용 자리의 카드 구성).
+  - 기다린 시간과 실행 시간을 성공·실패별로 남긴다.
+  - 시간 초과는 실행 시간과 자리를 더 붙잡은 시간을 따로 남긴다.
+  - `/metrics`에 작업 지표가 나온다.
+
 ### 2.9 설정 (환경변수)
 
 | 변수 | 필수 | 기본값 | 설명 |
