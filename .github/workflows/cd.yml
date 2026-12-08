@@ -261,17 +261,31 @@ jobs:
             kubectl -n "$NAMESPACE" get "$t" -o jsonpath='{.spec.template}' > "$PREV/${t/\//_}.json" 2>/dev/null || rm -f "$PREV/${t/\//_}.json"
           done
           FAILED=""
+          restart() {
+            local target=$1 replicas
+            replicas=$(kubectl -n "$NAMESPACE" get "$target" -o jsonpath='{.spec.replicas}')
+            kubectl -n "$NAMESPACE" patch "$target" --type=merge -p '{"spec":{"replicas":0}}'
+            kubectl -n "$NAMESPACE" wait "$target" --for=jsonpath='{.status.replicas}'=0 --timeout=120s || true
+            kubectl -n "$NAMESPACE" patch "$target" --type=merge -p "{\"spec\":{\"replicas\":${replicas:-1}}}"
+          }
+          restart_stuck() {
+            local target=$1 pod="${1#*/}-0" generation update state revision deleting ready
+            generation=$(kubectl -n "$NAMESPACE" get "$target" -o jsonpath='{.metadata.generation}') || return 0
+            kubectl -n "$NAMESPACE" wait "$target" --for=jsonpath='{.status.observedGeneration}'="$generation" --timeout=60s >/dev/null || return 0
+            update=$(kubectl -n "$NAMESPACE" get "$target" -o jsonpath='{.status.updateRevision}')
+            state=$(kubectl -n "$NAMESPACE" get pod "$pod" -o jsonpath='{.metadata.labels.controller-revision-hash}|{.metadata.deletionTimestamp}|{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null) || return 0
+            IFS='|' read -r revision deleting ready <<<"$state"
+            if [ -n "$update" ] && [ "$revision" != "$update" ] && [ -z "$deleting" ] && [ "$ready" != True ]; then
+              echo "::warning::$pod 이 이전 설정으로 멈춰 있어 다시 띄운다"
+              restart "$target"
+            fi
+          }
           rollback() {
-            local target=$1 prev="$PREV/${1/\//_}.json" replicas
+            local target=$1 prev="$PREV/${1/\//_}.json"
             [ -s "$prev" ] || { echo "::error::$target 의 이전 설정이 없어 되돌리지 못함"; return 1; }
             kubectl -n "$NAMESPACE" patch "$target" --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/template\",\"value\":$(cat "$prev")}]" \
               || { echo "::error::$target 이전 버전으로 되돌리지 못함"; return 1; }
-            if [ "${target%%/*}" = statefulset ]; then
-              replicas=$(kubectl -n "$NAMESPACE" get "$target" -o jsonpath='{.spec.replicas}')
-              kubectl -n "$NAMESPACE" patch "$target" --type=merge -p '{"spec":{"replicas":0}}'
-              kubectl -n "$NAMESPACE" wait "$target" --for=jsonpath='{.status.replicas}'=0 --timeout=120s || true
-              kubectl -n "$NAMESPACE" patch "$target" --type=merge -p "{\"spec\":{\"replicas\":${replicas:-1}}}"
-            fi
+            if [ "${target%%/*}" = statefulset ]; then restart "$target"; fi
             if kubectl -n "$NAMESPACE" rollout status "$target" --timeout=300s; then
               echo "::warning::$target 을 이전 버전으로 되돌렸다"
             else
@@ -280,6 +294,7 @@ jobs:
           }
           check() {
             local target=$1 timeout=$2 undo=${3:-undo}
+            if [ "${target%%/*}" = statefulset ]; then restart_stuck "$target"; fi
             kubectl -n "$NAMESPACE" rollout status "$target" --timeout="$timeout" && return 0
             echo "::error::$target 기동 실패"
             FAILED="$FAILED $target"
