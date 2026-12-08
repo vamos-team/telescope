@@ -117,3 +117,13 @@ it("뉴스 문서 ID는 인코딩해 다시 읽고, 숫자·news: 외 ID는 부�
   expect(api.docs.get("news:2226f8ed482eee86")).toMatchObject({ kind: "news", publisher: "연합뉴스" });
   expect(api.docs.has("news:gone")).toBe(false);
 });
+
+// 리뷰 반영: 옛 기사 ID(별칭)로 부르면 서버는 새 ID의 Doc을 준다. 카드가 든 옛 ID로도 찾을 수 있어야 한다
+it("옛 기사 ID로 받은 뉴스는 요청한 ID와 새 ID 모두로 등록한다", async () => {
+  const fresh = { ...doc, id: "news:bbbbbbbbbbbbbbbb", kind: "news", publisher: "연합뉴스", uploaded: false };
+  vi.stubGlobal("fetch", vi.fn(async () => data(fresh)));
+  setActivePinia(createPinia());
+  await useCanvas().loadServerDocs(["news:aaaaaaaaaaaaaaaa"]);
+  expect(api.docs.get("news:aaaaaaaaaaaaaaaa")).toMatchObject({ id: "news:aaaaaaaaaaaaaaaa", publisher: "연합뉴스" });
+  expect(api.docs.get("news:bbbbbbbbbbbbbbbb")).toMatchObject({ id: "news:bbbbbbbbbbbbbbbb" });
+});
