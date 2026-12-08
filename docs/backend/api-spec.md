@@ -891,6 +891,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 - 캔버스 편집 권한(소유자 · 편집)이 있어야 한다.
 - `instruction`은 앞뒤 공백을 뺀 뒤 1~2,000자(코드 포인트, job-shell과 같은 기준). `selectedCardIds`는 1~50개, 중복 없이, 모두 지금 캔버스에 있어야 한다. 빈 지시 · 긴 지시 · 카드 없음 · 50개 초과는 `agent-summary.md` 7.4의 문구 그대로 `400 C001`의 메시지로 돌려준다.
+- 검증 위치(`services/AGENTS.md` 4장 "요청 검증은 DTO"의 예외): 지시 길이 · 카드 개수 · 중복은 DTO의 Bean Validation이 아니라 `SummaryService.start`에서 본다. Bean Validation은 메시지가 `필드: 기본 문구`로 나가 계약 7.4 문구를 그대로 줄 수 없고, `@Size`는 길이를 UTF-16 단위로 세어 job-shell(코드 포인트)과 어긋나기 때문이다. DTO는 모양(`@NotNull`, 빈 카드 ID)만 본다.
 - 기준 시점은 받지 않고 캔버스 분기로 서버가 정한다. 활성 판 · 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다. 필터 결과가 비어도 전체로 되돌리지 않는다. 지시는 정리 방식일 뿐 범위를 바꾸지 못한다.
 - 보낸 곳(`createdSource`)은 캔버스 이벤트와 같은 규칙(5.2, `X-Client-Source` → `User-Agent`가 `stela/`로 시작 → `web`)으로 실행에 남긴다. 표시용이다.
 - 결과는 쌓인다. 같은 카드 · 지시로 다시 눌러도(다시 생성) 새 실행이 생기고 예전 실행은 남는다.
@@ -921,7 +922,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 **저장 때 cite 재확인** (`SummaryResultHandler`, ai-contract 2.14 C6 · C9 · C10)
 
 - 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드다. 문서는 허용 문서 중 **고른 문서 카드**(`docId` = 문서 번호)의 버전만 범위에 든다. 허용 문서 목록(분석과 같은 캔버스 전체 규칙)에 있어도 고르지 않은 문서는 근거가 아니다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
-- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
+- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
 - `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
 - `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
 - `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
