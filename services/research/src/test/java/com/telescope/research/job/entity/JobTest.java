@@ -154,4 +154,60 @@ class JobTest {
         assertThat(job.getResultSaveFailures()).isZero();
         assertThat(job.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
     }
+
+    @Test
+    void ai_시각을_받으면_그_시각으로_시작_종료를_남긴다() {
+        Job job = Job.create(JobType.CARD_PLAN);
+        job.start(NOW);
+
+        job.syncFrom(JobStatus.RUNNING, null, NOW.plusMinutes(5), NOW.plusSeconds(20), null);
+        assertThat(job.getStartedAt()).isEqualTo(NOW.plusSeconds(20));
+
+        job.syncFrom(JobStatus.SUCCEEDED, null, NOW.plusMinutes(5), NOW.plusSeconds(20), NOW.plusSeconds(40));
+        assertThat(job.getFinishedAt()).isEqualTo(NOW.plusSeconds(40));
+    }
+
+    @Test
+    void ai가_시각을_주지_않으면_반영하는_시각을_쓴다() {
+        Job job = Job.create(JobType.ANALYSIS);
+        job.start(NOW);
+
+        job.syncFrom(JobStatus.SUCCEEDED, null, NOW.plusMinutes(1), null, null);
+
+        assertThat(job.getStartedAt()).isEqualTo(NOW);
+        assertThat(job.getFinishedAt()).isEqualTo(NOW.plusMinutes(1));
+    }
+
+    @Test
+    void 시계_차이로_종료가_시작보다_앞서면_시작_시각으로_맞춘다() {
+        Job job = Job.create(JobType.ANALYSIS);
+        job.start(NOW);
+
+        // ai는 시작 시각을 주지 않고(접수 시각 NOW 유지), 종료 시각은 접수보다 1초 앞선다
+        job.syncFrom(JobStatus.FAILED, "실패", NOW.plusMinutes(1), null, NOW.minusSeconds(1));
+
+        assertThat(job.getFinishedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void QUEUED에서_바로_SUCCEEDED를_받아도_ai_시작_시각을_쓴다() {
+        Job job = Job.create(JobType.ANALYSIS);
+
+        job.syncFrom(JobStatus.SUCCEEDED, null, NOW.plusMinutes(1), NOW.plusSeconds(3), NOW.plusSeconds(8));
+
+        assertThat(job.getStartedAt()).isEqualTo(NOW.plusSeconds(3));
+        assertThat(job.getFinishedAt()).isEqualTo(NOW.plusSeconds(8));
+    }
+
+    @Test
+    void 끝난_작업은_ai_시각이_와도_바꾸지_않는다() {
+        Job job = Job.create(JobType.ANALYSIS);
+        job.start(NOW);
+        job.succeed(NOW.plusSeconds(10));
+
+        job.syncFrom(JobStatus.SUCCEEDED, null, NOW.plusMinutes(1), NOW.plusSeconds(1), NOW.plusSeconds(2));
+
+        assertThat(job.getStartedAt()).isEqualTo(NOW);
+        assertThat(job.getFinishedAt()).isEqualTo(NOW.plusSeconds(10));
+    }
 }

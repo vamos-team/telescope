@@ -46,12 +46,61 @@ def test_start_returns_job_id_immediately_and_transitions_to_succeeded(make_clie
 
     running = wait_for(client, job_id, {"RUNNING"})
     assert running["result"] is None and running["errorMessage"] is None
+    assert running["startedAt"] is not None and running["finishedAt"] is None
 
     release.set()
     done = wait_for(client, job_id, {"SUCCEEDED"})
+    times = {k: done.pop(k) for k in ("startedAt", "finishedAt")}
     assert done == {"jobId": job_id, "status": "SUCCEEDED", "result": {"answer": 42}, "errorMessage": None}
+    assert times["startedAt"] == running["startedAt"]
+    done |= times
     # 종료 후에도 같은 결과를 반복 조회할 수 있다
     assert client.get(f"{JOBS}/{job_id}", headers=HEADERS).json() == done
+
+
+def test_status_reports_actual_start_and_finish_times_in_utc(make_client):
+    """backend가 조회 시각이 아니라 실제 시각을 남기도록 시작·종료 시각을 시간대와 함께 준다(#580)."""
+    from datetime import datetime, timedelta, timezone
+
+    release = threading.Event()
+
+    def slow(ctx, payload):
+        release.wait(5)
+        return {"ok": True}
+
+    client = make_client(slow)
+    before = datetime.now(timezone.utc)
+    job_id = client.post(f"{JOBS}/analysis", json=ANALYSIS_BODY, headers=HEADERS).json()["jobId"]
+    running = wait_for(client, job_id, {"RUNNING"})
+    time.sleep(0.05)
+    release.set()
+    done = wait_for(client, job_id, {"SUCCEEDED"})
+    time.sleep(0.2)  # 조회를 늦게 해도 종료 시각은 그대로다
+    again = client.get(f"{JOBS}/{job_id}", headers=HEADERS).json()
+
+    started = datetime.fromisoformat(running["startedAt"])
+    finished = datetime.fromisoformat(done["finishedAt"])
+    assert started.utcoffset() == timedelta(0) and finished.utcoffset() == timedelta(0)
+    assert before <= started < finished <= datetime.now(timezone.utc)
+    assert again["finishedAt"] == done["finishedAt"]
+
+
+def test_queued_job_has_no_times_yet(make_client):
+    """동시 실행 자리가 차 기다리는 작업은 시작 전이라 시각이 없다."""
+    release = threading.Event()
+
+    def slow(ctx, payload):
+        release.wait(5)
+        return {"ok": True}
+
+    client = make_client(slow, max_concurrent_jobs=1)
+    first = client.post(f"{JOBS}/analysis", json=ANALYSIS_BODY, headers=HEADERS).json()["jobId"]
+    wait_for(client, first, {"RUNNING"})
+    second = client.post(f"{JOBS}/prediction", json=PREDICTION_BODY, headers=HEADERS).json()["jobId"]
+    queued = client.get(f"{JOBS}/{second}", headers=HEADERS).json()
+    release.set()
+    assert queued["status"] == "QUEUED"
+    assert queued["startedAt"] is None and queued["finishedAt"] is None
 
 
 def test_unknown_job_is_404(make_client):
