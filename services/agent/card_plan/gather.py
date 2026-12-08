@@ -406,6 +406,8 @@ def gather(ctx: JobContext, payload: dict[str, Any], interp: Interpretation, pro
             found["news"] += _news(ctx, interp, company, sources, warnings)
         found["doc"] += _docs(ctx, payload, interp, company, sources, has_embed, warnings, hits)
     found["dash"] = list({c.fields["panel"]: c for c in reversed(found["dash"])}.values())[::-1]
+    # 여러 회사가 걸린 기사는 회사마다 찾혀 겹친다. 같은 기사는 처음 것 하나만 후보로 둔다(카드 중복 방지)
+    found["news"] = list({c.fields["articleId"]: c for c in reversed(found["news"])}.values())[::-1]
     prefix = {"table": "t", "dash": "c", "doc": "d", "news": "n"}
     out: list[Candidate] = []
     for kind, cands in found.items():
