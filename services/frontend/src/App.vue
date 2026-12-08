@@ -30,7 +30,7 @@ import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import NoticeBanner from "./components/NoticeBanner.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
-import { useCanvas, collaboratorColor, type Card, type TableCard } from "./stores/canvas";
+import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { promptLayoutErrorMessage, type Job } from "./sync/http";
 import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
@@ -990,6 +990,9 @@ const key = (e: KeyboardEvent) => {
   if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
     tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
   }
+  // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
+  const undoAct = undoShortcut(e, typing());
+  if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
   // ⌘K: 오른쪽 사이드바(자료 검색) 열기 · 닫기
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !cv.readOnly) {
     e.preventDefault();

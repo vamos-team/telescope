@@ -21,7 +21,7 @@ export type FlushResult =
   | { status: "ok"; response: EventsResponse; batch: Batch }
   | { status: "retry"; error: unknown }               // 네트워크·5xx: 같은 묶음을 다음에 다시 보냄
   | { status: "conflict"; conflict: TextConflict }     // 409 K003: 충돌한 글만 빼고 나머지는 새 묶음으로
-  | { status: "rejected"; error: SyncError };          // 권한·형식 오류: 묶음을 버림
+  | { status: "rejected"; error: SyncError; batch: Batch };  // 권한·형식 오류: 묶음을 버림
 
 export class Outbox {
   private queue: CanvasEvent[] = [];
@@ -89,7 +89,7 @@ export class Outbox {
       }
       if (err instanceof SyncError && err.status >= 400 && err.status < 500) {
         this.inflight = null;
-        return { status: "rejected", error: err };
+        return { status: "rejected", error: err, batch };
       }
       return { status: "retry", error: err };
     }
