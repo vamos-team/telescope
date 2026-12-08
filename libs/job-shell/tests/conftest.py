@@ -74,8 +74,8 @@ def db_path(tmp_path) -> str:
 def make_client(db_path) -> Iterator[Callable[..., TestClient]]:
     clients: list[TestClient] = []
 
-    def _make(fn: PipelineFn, max_concurrent_jobs: int = 2) -> TestClient:
-        app = create_app(make_settings(db_path, max_concurrent_jobs), registry_with(fn))
+    def _make(fn: PipelineFn, max_concurrent_jobs: int = 2, **overrides) -> TestClient:
+        app = create_app(make_settings(db_path, max_concurrent_jobs, **overrides), registry_with(fn))
         client = TestClient(app)
         client.__enter__()
         clients.append(client)
