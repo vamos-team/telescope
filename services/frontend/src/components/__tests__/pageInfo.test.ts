@@ -18,10 +18,12 @@ function html(role: "owner" | "edit" | "view") {
   return renderToString(createSSRApp(PageInfo).use(pinia));
 }
 
-it("소유자만 기준 시점이 드롭다운 버튼이고, 협업자는 펼쳐진 접기 버튼으로 시작한다", async () => {
+it("소유자만 기준 시점이 드롭다운 버튼이고, 협업자는 접힌 채로 시작해 찾기 입력과 명단을 숨긴다", async () => {
   const owner = await html("owner");
   expect(owner).toContain('aria-label="기준 시점 바꾸기"');
-  expect(owner).toMatch(/class="gt" aria-expanded="true"/);
+  expect(owner).toMatch(/class="gt" aria-expanded="false"/);
+  expect(owner).not.toContain("초대할 사람 찾기");
+  expect(owner).not.toContain("권한 있는 사람");
   for (const role of ["edit", "view"] as const) {
     const other = await html(role);
     expect(other).not.toContain("기준 시점 바꾸기");

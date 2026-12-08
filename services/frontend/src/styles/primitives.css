@@ -672,7 +672,7 @@
 /* 접기 버튼의 안쪽 여백만큼 당겨 다른 제목과 글머리를 맞춘다 */
 .pinfo h3 .gt {
   width: calc(100% + 2 * var(--space-1-5));
-  margin-inline: calc(-1 * var(--space-1-5));
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5));
 }
 
 /* --- PeriodPicker Dropdown --- */

@@ -21,7 +21,7 @@ const s = computed(() => {
   return { ownerId: sh?.ownerId ?? 0, share: Object.fromEntries((sh?.members ?? []).map((m) => [String(m.userId), m.role])) as Record<string, "edit" | "view"> };
 });
 const q = ref(""), role = ref<"edit" | "view">("edit"), focused = ref(false);
-const open = ref(true);  // 협업자 접기. 공유를 바꾸는 유일한 곳이라 열 때마다 펼친 상태
+const open = ref(false);  // 협업자 접기. 열 때는 접혀 있고 제목 옆에 사람 수만 보인다
 const has = computed(() => new Set([s.value.ownerId, ...Object.keys(s.value.share).map(Number)]));
 const { found, hint } = usePeopleSearch(q, () => has.value);  // local은 빈 칸이면 추천, server는 입력해야 찾음
 // 후보를 누르기 전에 목록이 닫히지 않게 포커스가 창 안 다른 곳으로 갈 때만 닫음
