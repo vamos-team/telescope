@@ -367,7 +367,7 @@ flowchart LR
   "id": 31, "canvasId": 5, "jobId": 301, "status": "SUCCEEDED", "errorMessage": null,
   "asOfDate": "2026-03-31", "instruction": "…", "selectedCardIds": ["0d9f…", "a12…"],
   "requestedBy": 7, "createdAt": "2026-12-08T17:00:00",
-  "evidenceCards": [ { "id": "0d9f…", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5, 6], "cols": [0, 1], "memo": null } ],
+  "evidenceCards": [ { "id": "0d9f…", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5, 6], "cols": [0, 1], "edits": {}, "memo": null } ],
   "result": { "schemaVersion": 1, "summary": { … 7.3 … }, "meta": { … 7.3 … } }
 }
 ```
@@ -413,6 +413,15 @@ sequenceDiagram
 
 - 다시 생성은 같은 `selectedCardIds`(지금 남아 있는 카드)와 지시로 새 실행을 만들고, 끝나면 `update_summary`로 그 카드의 `summaryRunId`·`text`를 바꾼다. 예전 실행은 지우지 않는다.
 - "근거 바뀜"은 화면이 `evidenceCards[]`와 지금 캔버스의 카드를 견줘 표시한다. agent는 관여하지 않는다.
+- `evidenceCards[]`에 실을 칸(화면이 견주는 칸, #628): 모든 카드의 `id`·`kind`·카드 메모 `memo`와 종류별로 아래 칸이다. 위치(`x`·`y`)와 만든 곳은 싣지 않는다. `null`과 빈 값은 없는 것으로 본다. 대상 카드는 `selectedCardIds`와 그중 비교·차트 카드의 원본 표 카드다.
+
+  | 종류 | 칸 |
+  |---|---|
+  | `table` | `tableId`, `rows`, `cols`, `edits`(사용자 수정값. 빠지면 수정값이 있는 표가 늘 "근거 바뀜"으로 보인다) |
+  | `doc` | `docId` |
+  | `dash` | `panel` |
+  | `compare`·`chart` | `sources` |
+  | `memo` | `text` |
 
 ### 8.3 검토·카드 구성과의 관계
 
