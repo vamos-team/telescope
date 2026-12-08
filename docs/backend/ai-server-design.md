@@ -23,7 +23,7 @@ ai-server 하나가 맡던 일을 세 서비스로 나눴다. 작업 껍데기(`
 
 - 작업 종류 분배: `analysis`·`prediction`·`evaluation`·`card-plan`·`summary` → 에이전트, `document-preparation`·`data-sync` → ingestion-worker. backend가 `AI_SERVICE_BASE_URL`·`INGEST_SERVICE_BASE_URL`로 나눠 보낸다(상태 조회도 같은 기준).
 - 서비스마다 등록 방식이 다르다.
-  - agent: 실제 모드(`PIPELINE_MODE=real`)이고 `PIPELINE_ENTRYPOINT`(`prediction.register:register`)의 등록 함수를 불러 검토·질문 생성·예측 평가·카드 구성·정리를 붙인다. 실제 모드로 도는 조건은 2.6.3.
+  - agent: 실제 모드(`PIPELINE_MODE=real`)이고 `PIPELINE_ENTRYPOINT`(`prediction.register:register`)의 등록 함수를 불러 질문 생성·분석(검토)·예측 평가·카드 구성·정리(`SUMMARY`, #627)를 붙인다. 등록 함수는 이 하나뿐이고 안에서 차례로 붙인다. 정리는 job-shell의 `JobType`에 `SUMMARY`가 있을 때만 붙는다(`docs/ai/agent-summary.md` 14장).
   - ingestion-worker: 가짜 모드(`PIPELINE_MODE=fake`)라 `PIPELINE_ENTRYPOINT`를 주어도 등록 함수를 불러오지 않는다. 자료 준비는 가짜다. 데이터 적재만 `DATASYNC_DATA_DIR`이 있으면 모드와 상관없이 job-shell이 따로 등록해 실제로 돈다(`datasync.md` S16).
 
 ## 1. 디렉토리 구조
