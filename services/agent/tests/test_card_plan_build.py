@@ -34,9 +34,28 @@ def test_result_shape():
     assert out["meta"] == {"warnings": [], "droppedPicks": 0, "skippedExisting": 0}
 
 
-def test_unknown_and_news_picks_are_dropped_and_counted():
-    out = build([T1, N1], _picks("x9", "n1"), None, AS_OF, [])
-    assert out["meta"]["droppedPicks"] == 2 and out["cards"] == []
+def test_unknown_picks_are_dropped_and_counted():
+    out = build([T1, N1], _picks("x9"), None, AS_OF, [])
+    assert out["meta"]["droppedPicks"] == 1 and out["cards"] == []
+
+
+def test_news_pick_becomes_news_card_with_published_date():
+    out = build([T1, N1], [Pick(id="n1", reason="해킹 경위")], None, AS_OF, [])
+    assert out["cards"] == [{"key": "p1", "kind": "news", "articleId": "a1", "reason": "해킹 경위",
+                             "publishedDate": "2025-08-14"}]
+    assert out["links"] == []
+
+
+def test_news_already_on_canvas_as_doc_card_is_skipped():
+    canvas = {"cards": [{"kind": "doc", "docId": "news:a1"}]}
+    out = build([N1], _picks("n1"), canvas, AS_OF, [])
+    assert out["cards"] == [] and out["meta"]["skippedExisting"] == 1
+
+
+def test_news_cap_is_three():
+    news = [replace(N1, id=f"n{i}", fields={"articleId": f"a{i}"}) for i in range(1, 6)]
+    out = build(news, _picks(*(c.id for c in news)), None, AS_OF, [])
+    assert [c["articleId"] for c in out["cards"]] == ["a1", "a2", "a3"]
 
 
 def test_duplicate_picks_make_one_card():
