@@ -260,7 +260,7 @@ def verify(
     data_version_id: int | None,
     prompt_hash: str,
 ) -> dict[str, Any]:
-    """초안을 확인하고 계약 7.3 모양의 결과 dict를 돌려준다. 확인을 통과한 주장은 앞에서 MAX_CLAIMS개, 빈 곳은 MAX_GAPS개만 남긴다."""
+    """초안을 확인하고 계약 7.3 모양의 결과 dict를 돌려준다. 확인을 통과한 주장은 앞에서 MAX_CLAIMS개, 빈 곳은 MAX_GAPS개만 남기고 자른 수는 droppedItems에 센다."""
     valid_cites = set(lines)
     allowed = _Allowed(lines, facts)
     # 메모의 출처 이름(where)도 메모 문장에 함께 옮겨질 수 있어 허용한다
@@ -271,6 +271,8 @@ def verify(
         " ".join([instruction, *(m.get("text") or "" for m in memos)]))
 
     claims, dropped_cites, dropped_items = _verify_points(draft.claims, valid_cites, allowed)
+    # 상한으로 자른 항목도 뺀 수에 센다. 지시와 어긋나는 사실이 뒤쪽에서 흔적 없이 사라지지 않게 한다
+    dropped_items += max(0, len(claims) - MAX_CLAIMS)
     claims = claims[:MAX_CLAIMS]
 
     gaps: list[str] = []
@@ -280,6 +282,7 @@ def verify(
             gaps.append(text)
         elif text:
             dropped_items += 1
+    dropped_items += max(0, len(gaps) - MAX_GAPS)
     gaps = gaps[:MAX_GAPS]
 
     body, dc_b, blanked = _verify_body(draft.body, valid_cites, allowed, memo_nums)

@@ -12,7 +12,7 @@ from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
 
 from summary.expand import EMPTY_EVIDENCE_MESSAGE, TOO_MANY_LINES_MESSAGE, SummarySources
 from summary.pipeline import build_summary
-from summary.verify import EMPTY_AFTER_VERIFY_MESSAGE, MAX_CLAIMS
+from summary.verify import EMPTY_AFTER_VERIFY_MESSAGE, MAX_CLAIMS, MAX_GAPS
 
 SKT = "20260318000532:D320000"
 KT = "20260319000111:D320000"
@@ -895,8 +895,9 @@ def test_news_and_summary_cards_are_skipped_with_warning():
 def test_claims_are_capped_and_gaps_alone_is_a_failure():
     claim = {"text": "SKT 4Q25 감가상각비는 590.7십억원이다", "cites": [f"[{SKT}#r5c0]"]}
     result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
-                         llm=lambda m, s: _draft(claims=[claim] * (MAX_CLAIMS + 3)))
-    assert len(result["summary"]["claims"]) == MAX_CLAIMS
+                         llm=lambda m, s: _draft(claims=[claim] * (MAX_CLAIMS + 3), gaps=["원인 자료 없음"] * (MAX_GAPS + 2)))
+    assert len(result["summary"]["claims"]) == MAX_CLAIMS and len(result["summary"]["gaps"]) == MAX_GAPS
+    assert result["meta"]["droppedItems"] == 5  # 상한으로 자른 주장 3개와 빈 곳 2개도 센다
 
     with pytest.raises(PipelineError) as e:
         build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),

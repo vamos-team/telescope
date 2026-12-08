@@ -157,7 +157,7 @@ flowchart LR
 
 | 입력 | 출력 |
 |---|---|
-| `payload.canvas`, `payload.selected_card_ids`, `payload.allowed_documents`, `payload.data_version`, `ctx` | `lines`, `memos`, `links`, `used_card_ids`, `expanded_source_card_ids`, `skipped`, `warnings` |
+| `payload.canvas`, `payload.selected_card_ids`, `payload.allowed_documents`, `ctx`(기준 시점·허용 문서 버전·데이터 판) | `lines`, `memos`, `links`, `used_card_ids`, `expanded_source_card_ids`, `skipped`, `warnings` |
 
 최신 캔버스 카드 구조(`docs/frontend/canvas-cards.md`, D29~D35)에 맞춰 고른 카드를 아래와 같이 처리한다. retrieval 호출 시 범위 헤더는 `ctx.retrieval_scope_headers()`만 사용한다.
 
@@ -238,7 +238,7 @@ flowchart LR
 - 남는 한계: cite 없이 숫자 없는 사실 문장(예: "SKT가 경쟁사를 인수했다.")은 코드로 가를 수 없어 남는다. 한 항목이 여러 회사의 cite를 함께 달면 숫자와 회사를 잇지는 않는다.
 - 메모 출처 이름(`where`)의 숫자도 메모 숫자로 본다.
 - 사실 칸에 공시·발행·접수·제출 표현과 함께 적은 날짜는 인용한 근거의 `publishedDate`와 같아야 한다. `gaps`의 공시·발행일은 고른 근거의 공시일이거나 메모·지시에 적힌 날짜여야 한다(아니면 그 항목을 뺀다). 그 밖의 날짜(기간 끝 등)는 분기 표기로 바꿔 기간 대조에 쓴다.
-- 확인을 통과한 주장은 앞에서 7개, 빈 곳은 5개만 남긴다 [제안]. 카드 한 장에 담을 양이다.
+- 확인을 통과한 주장은 앞에서 7개, 빈 곳은 5개만 남긴다 [제안]. 카드 한 장에 담을 양이다. 자른 수는 `meta.droppedItems`에 센다.
 - 확인 뒤 `claims`와 `body`가 모두 비면 `PipelineError("근거로 확인되는 정리를 만들지 못했습니다.")`. `gaps`만 남은 결과는 정리가 아니다.
 - 코드가 채우는 칸(LLM이 쓴 값을 쓰지 않음):
   - `cites[]`: 남은 cite마다 `cardId`, `label`, `source`, `publishedDate`. `claims` → `body` 순서.
@@ -328,7 +328,7 @@ flowchart LR
 | `meta.expandedSourceCardIds` | 코드 | 비교·차트 카드에서 펼친 원본 표 카드 |
 | `meta.skippedCards[]` | 코드 | 건너뛴 카드와 사유(`NEWS_NOT_SUPPORTED`, `SUMMARY_NOT_SUPPORTED`, `DOC_NOT_ALLOWED`, `DOC_AFTER_AS_OF`, `NO_DATA_VERSION`, `SOURCE_MISSING`, `DASH_NOT_SUPPORTED`, `CARD_NOT_FOUND`, `UNSUPPORTED_KIND` 등) |
 | `meta.droppedCites` | 코드 | 근거 범위 밖이라 지운 cite 수 |
-| `meta.droppedItems` | 코드 | cite가 없거나 숫자가 맞지 않아 뺀 `claims`·`gaps` 항목 수 |
+| `meta.droppedItems` | 코드 | cite가 없거나 숫자가 맞지 않아 뺀 `claims`·`gaps` 항목 수. 상한(7개·5개)으로 자른 항목도 센다 |
 | `meta.blankedSentences` | 코드 | 숫자가 맞지 않아 지운 `body` 문장 수 |
 | `meta.promptHash` | 코드 | 지침(`system.md`+`write.md`) SHA-256 앞 12자 |
 | `meta.warnings[]` | 코드 | 사용자에게 보일 짧은 문장(뉴스 카드를 뺌, 판이 없음, 같은 셀을 다르게 고침 등) |
