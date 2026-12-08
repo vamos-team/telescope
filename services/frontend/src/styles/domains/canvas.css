@@ -1848,9 +1848,19 @@ tr:hover .rm {
 }
 
 /* --- Canvas Floating Panels: Dockbar, Tools, Zoom, Selbar, Linkbar --- */
+/* 사이드바가 접혀 있으면 열기 버튼은 헤더 좌우 여백(--space-5)과 같은 세로줄에 둔다(#620).
+   오른쪽 도구는 그 버튼 안쪽(버튼 + --space-2)에 */
+.flow-wrap .float.fl {
+  left: var(--space-5);
+}
+
+.flow-wrap .float.fr {
+  right: var(--space-5);
+}
+
 .flow-wrap .vue-flow__panel.top.right {
   right: 0;
-  margin: var(--space-3) 56px 0 0;
+  margin: var(--space-3) calc(var(--space-5) + var(--btn-h-md) + var(--space-2)) 0 0;
 }
 
 /* 사이드바가 열리면 접기 버튼을 캔버스 가장자리에 붙인다. 사이드바와의 간격은 사이드바 바깥 여백(--space-2)으로,

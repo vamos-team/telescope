@@ -640,7 +640,7 @@
 }
 
 .flow-wrap:has(.float.fl) .canvas-organize {
-  margin-left: 56px;
+  margin-left: calc(var(--space-5) + var(--btn-h-md) + var(--space-2));
 }
 
 .flow-wrap:has(.float.fl.open) .canvas-organize {
