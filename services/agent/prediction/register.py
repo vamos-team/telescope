@@ -59,4 +59,4 @@ def register(registry: PipelineRegistry) -> None:
 
     # agent 서버의 등록 함수는 하나라 검토도 여기서 붙인다(#357)
     register_analysis(registry, embedder)  # 모델 서빙 클라이언트를 함께 쓰게 같은 임베더를 넘긴다
-    register_evaluation(registry, client=client, llm=llm, target=target)
+    register_evaluation(registry, client=client, llm=llm, target=default_target)
