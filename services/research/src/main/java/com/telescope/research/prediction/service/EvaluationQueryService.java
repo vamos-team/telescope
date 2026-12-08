@@ -5,6 +5,7 @@ import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.service.JobService;
 import com.telescope.research.prediction.entity.EvaluationRun;
+import com.telescope.research.prediction.entity.PredictionRun;
 import com.telescope.research.prediction.repository.EvaluationRunRepository;
 import com.telescope.research.prediction.repository.PredictionRunRef;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +16,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 분석의 예측 평가 결과 조회(#289). 가장 최근에 성공한 실행의 결과를 보인다. 다시 평가하는 중이거나 실패해도 이전에 성공한 결과가
+ * 분석의 예측 평가 결과 조회(#289). 지금 보이는 질문(가장 최근에 성공한 질문 생성 실행)을 평가한 실행 중 가장 최근에 성공한
+ * 실행의 결과를 보인다. 질문을 다시 만들면 예전 질문의 평가는 보이지 않는다(analysis.md A33). 다시 평가하는 중이거나 실패해도 이전에 성공한 결과가
  * 보인다(질문 생성 A22와 같다). 진행 중·실패한 실행은 작업 폴링으로 본다. 작업 상태는 저장된 값을 쓰고 ai를 부르지 않는다.
  */
 @Service
@@ -23,11 +25,16 @@ import java.util.Map;
 public class EvaluationQueryService implements EvaluationResults {
 
     private final EvaluationRunRepository runRepository;
+    private final PredictionQueryService predictionQuery;
     private final JobService jobService;
 
     @Override
     public Map<String, Object> of(Long analysisId) {
-        List<PredictionRunRef> runs = runRepository.findRefsByAnalysisRunId(analysisId);
+        Long predictionRunId = predictionQuery.latestSucceeded(analysisId).map(PredictionRun::getId).orElse(null);
+        if (predictionRunId == null) {
+            return null;
+        }
+        List<PredictionRunRef> runs = runRepository.findRefsByPredictionRunId(predictionRunId);
         if (runs.isEmpty()) {
             return null;
         }

@@ -147,8 +147,9 @@ final class EvaluationCheck {
             }
         }
 
-        if (sectionsChanged && issues != null && matches != null) {
-            recomputeMetrics(root, issues, matches);
+        if (sectionsChanged) {
+            // 목록이 아니어서 빈 배열로 바꾼 쪽도 바뀐 값으로 계산한다
+            recomputeMetrics(root, (ArrayNode) root.get("issues"), (ArrayNode) root.get("matches"));
         }
         return dropped;
     }

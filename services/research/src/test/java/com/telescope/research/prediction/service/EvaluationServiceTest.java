@@ -92,6 +92,10 @@ class EvaluationServiceTest {
              "assumptions": [{"id": "a1", "tag": "da", "name": "감가상각비", "period": "2026Q1", "value": 1}],
              "meta": {"signals": {"missingInputs": []}}}""";
 
+    private static final String EMPTY_EVALUATION = """
+            {"schemaVersion": 1, "target": {}, "reports": [], "issues": [], "matches": [], "missed": [], "checks": [],
+             "precision": null, "recall": null}""";
+
     @Autowired EvaluationService evaluationService;
     @Autowired EvaluationResultHandler resultHandler;
     @Autowired EvaluationQueryService queryService;
@@ -210,6 +214,40 @@ class EvaluationServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.EVALUATION_NO_PREDICTION);
         assertThat(evaluationRepository.findRefsByAnalysisRunId(analysisId)).isEmpty();
+    }
+
+    @Test
+    void 성공한_질문_생성에_남은_질문이_없으면_P003이고_ai에_보내지_않는다() {
+        prediction(JobStatus.SUCCEEDED, """
+                {"schemaVersion": 1, "questions": [], "assumptions": [], "meta": {}}""", "[\"c1\"]");
+
+        assertThatThrownBy(() -> evaluationService.start(editor, analysisId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.EVALUATION_NO_PREDICTION);
+        assertThat(evaluationRepository.findRefsByAnalysisRunId(analysisId)).isEmpty();
+        assertThat(ai.started).isNull();
+    }
+
+    @Test
+    void 질문을_다시_만들면_예전_질문의_평가는_싣지_않고_진행_중이던_예전_평가도_돌려주지_않는다() {
+        PredictionRun oldPrediction = prediction(JobStatus.SUCCEEDED, PREDICTION_RESULT, "[\"c1\"]");
+        EvaluationStartResponse done = evaluationService.start(editor, analysisId);
+        complete(done.jobId(), EMPTY_EVALUATION);
+        EvaluationStartResponse running = evaluationService.start(editor, analysisId);
+        assertThat(queryService.of(analysisId)).isNotNull();
+
+        PredictionRun newPrediction = prediction(JobStatus.SUCCEEDED, PREDICTION_RESULT, "[\"c1\"]");
+
+        assertThat(queryService.of(analysisId)).isNull();
+        EvaluationStartResponse fresh = evaluationService.start(editor, analysisId);
+        assertThat(fresh.evaluationId()).isNotEqualTo(running.evaluationId());
+        assertThat(ai.started.predictionRunId()).isEqualTo(newPrediction.getId().toString());
+        // 예전 질문의 평가가 뒤늦게 끝나도 지금 질문 옆에 싣지 않는다
+        complete(running.jobId(), EMPTY_EVALUATION);
+        assertThat(queryService.of(analysisId)).isNull();
+        complete(fresh.jobId(), EMPTY_EVALUATION);
+        assertThat(queryService.of(analysisId)).isNotNull();
+        assertThat(evaluationRepository.findRefsByPredictionRunId(oldPrediction.getId())).hasSize(2);
     }
 
     @Test

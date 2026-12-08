@@ -61,30 +61,34 @@ public class EvaluationService {
      * 분석의 가장 최근 질문 생성 결과로 평가를 시작한다. ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
      *
      * @throws BusinessException 분석·캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 보기 권한이면 {@code K002},
-     *                           성공한 질문 생성이 없으면 {@code P003}, 평가 기간이 시작되지 않았으면 {@code P004}
+     *                           성공한 질문 생성이 없거나 그 결과에 질문이 없으면 {@code P003}, 평가 기간이 시작되지 않았으면 {@code P004}
      */
     public EvaluationStartResponse start(Long userId, Long analysisId) {
         AnalysisSource analysis = analysisService.source(analysisId);
         canvasClient.requireEdit(analysis.canvasId(), userId);
         PredictionRun prediction = predictionQuery.latestSucceeded(analysis.id())
                 .orElseThrow(() -> new BusinessException(ErrorCode.EVALUATION_NO_PREDICTION));
+        Map<String, Object> predictionResult = Objects.requireNonNullElse(
+                PredictionJson.object(PredictionJson.read(prediction.getResult())), Map.of());
+        // 근거 확인에서 질문이 모두 빠져도 질문 생성은 성공이다. 평가할 질문이 없으면 agent에 보내지 않고 거절한다
+        if (!(predictionResult.get("questions") instanceof List<?> questions) || questions.isEmpty()) {
+            throw new BusinessException(ErrorCode.EVALUATION_NO_PREDICTION);
+        }
         EvaluationWindow window = EvaluationWindow.of(prediction.getAsOfDate(), LocalDate.now(clock))
                 .orElseThrow(() -> new BusinessException(ErrorCode.EVALUATION_NOT_READY));
-        EvaluationStartResponse inProgress = unfinished(analysis.id());
+        EvaluationStartResponse inProgress = unfinished(prediction.getId());
         if (inProgress != null) {
             return inProgress;
         }
         DataVersionRef dataVersion = dataSyncService.activeVersion()
                 .map(v -> new DataVersionRef(v.getId(), v.getFilePath(), v.getEmbed()))
                 .orElse(null);
-        Map<String, Object> predictionResult = Objects.requireNonNullElse(
-                PredictionJson.object(PredictionJson.read(prediction.getResult())), Map.of());
         Map<String, Object> review = Map.of("claims", passedClaims(analysis.review(), prediction.getSelectedClaimIds()));
 
         Started started = Objects.requireNonNull(tx.execute(status -> {
             // 같은 분석의 시작을 한 줄로 세우고 다시 확인한다. 위의 확인과 이 사이에 다른 요청이 만들었을 수 있다
             runRepository.lockStart(analysis.id());
-            EvaluationStartResponse other = unfinished(analysis.id());
+            EvaluationStartResponse other = unfinished(prediction.getId());
             if (other != null) {
                 return new Started(other, false);
             }
@@ -119,9 +123,12 @@ public class EvaluationService {
                 .toList();
     }
 
-    /** 분석의 평가 중 끝나지 않은(QUEUED·RUNNING) 가장 최근 실행. 없으면 {@code null}. */
-    private EvaluationStartResponse unfinished(Long analysisId) {
-        List<PredictionRunRef> runs = runRepository.findRefsByAnalysisRunId(analysisId);
+    /**
+     * 이 질문 생성 실행의 평가 중 끝나지 않은(QUEUED·RUNNING) 가장 최근 실행. 없으면 {@code null}. 질문을 다시 만든 뒤에는
+     * 예전 질문의 진행 중 평가를 돌려주지 않고 새로 시작한다(analysis.md A34).
+     */
+    private EvaluationStartResponse unfinished(Long predictionRunId) {
+        List<PredictionRunRef> runs = runRepository.findRefsByPredictionRunId(predictionRunId);
         if (runs.isEmpty()) {
             return null;
         }

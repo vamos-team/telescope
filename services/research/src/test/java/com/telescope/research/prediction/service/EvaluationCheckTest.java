@@ -179,6 +179,27 @@ class EvaluationCheckTest {
         assertThat(dropped).isEqualTo(2);
     }
 
+    @Test
+    void 쟁점이나_판정_자리가_목록이_아니어서_비우면_지표도_다시_계산한다() {
+        ObjectNode noIssues = parse("""
+                {"issues": {}, "matches": [{"questionId": "q1", "issueId": "i1", "verdict": "hit"}],
+                 "precision": 80, "recall": 60}""");
+        ObjectNode noMatches = parse("""
+                {"reports": [{"id": "r1", "nid": "95120", "cite": "[report:95120]", "publishedDate": "2026-08-08"}],
+                 "issues": [{"id": "i1", "reports": ["r1"]}], "matches": "q1", "precision": 80, "recall": 60}""");
+
+        EvaluationCheck.check(noIssues, WINDOW, QUESTIONS, ASSUMPTIONS, CLAIMS);
+        EvaluationCheck.check(noMatches, WINDOW, QUESTIONS, ASSUMPTIONS, CLAIMS);
+
+        // 쟁점이 없으면 두 지표 모두 null이고, 남은 판정은 빗나감이 된다
+        assertThat(noIssues.get("precision").isNull()).isTrue();
+        assertThat(noIssues.get("recall").isNull()).isTrue();
+        assertThat(noIssues.at("/matches/0/verdict").asString()).isEqualTo("off");
+        // 판정이 없으면 정밀도는 null, 재현율은 맞힌 쟁점 0개 기준
+        assertThat(noMatches.get("precision").isNull()).isTrue();
+        assertThat(noMatches.get("recall").asInt()).isZero();
+    }
+
     private static ObjectNode parse(String json) {
         return (ObjectNode) JSON.readTree(json);
     }
