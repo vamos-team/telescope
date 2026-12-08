@@ -45,7 +45,6 @@
     --wts-gray-100: #171819;
     --wts-gray-200: #303235;
     --wts-gray-300: #36393e;
-    --wts-card-border: var(--p-gray-200);
     --wts-sidebar-surface: #252627;
     --brand-primary: #6855be;
     --brand-primary-hover: #5944b3;
@@ -144,7 +143,7 @@
   mask-image: linear-gradient(#000, transparent);
 }
 
-/* 모든 카드는 흰 바탕 + 1px 회색 테두리(성격색 상단 선 · 메모 노란 바탕 없음).
+/* 모든 카드는 같은 바탕 + 1px 회색 테두리(라이트 흰색, 다크는 아래 다크 블록. 성격색 상단 선 · 메모 노란 바탕 없음).
  * .cview를 붙여 .card.doc[data-kind] · .vue-flow__node .card.memo(canvas.css)보다 우선하게 한다(#560) */
 .cview .vue-flow__node .card {
   --card-bg: var(--p-white);
@@ -172,31 +171,10 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .vue-flow__node .card {
-    color-scheme: light;
+  /* 다크 모드 카드는 사이드 패널과 같은 어두운 면. 글자 · 선 · 상태색은 다크 토큰을 그대로 쓴다(#560) */
+  :root:not([data-theme="light"]) .cview .vue-flow__node .card {
+    --card-bg: var(--wts-sidebar-surface);
     --card-shadow: 0 2px 8px rgb(0 0 0 / 0.16);
-    --text-strong: var(--p-gray-900);
-    --text-primary: var(--p-gray-800);
-    --text-secondary: var(--p-gray-700);
-    --text-caption: var(--p-gray-600);
-    --text-placeholder: var(--p-gray-600);
-    --surface-canvas: var(--p-gray-100);
-    --surface-subtle: var(--p-gray-50);
-    --border-default: var(--p-gray-200);
-    --border-strong: var(--p-gray-300);
-    --brand-primary: var(--wts-purple);
-    --brand-primary-hover: var(--wts-purple-hover);
-    --brand-primary-text: var(--wts-purple);
-    --brand-primary-weak: color-mix(in srgb, var(--wts-purple) 12%, transparent);
-    --status-danger: var(--p-red-600);
-    --status-warning: var(--p-amber-700);
-    --status-success: var(--p-green-700);
-    --status-highlight: var(--p-amber-650);
-    --state-chip: var(--p-gray-100);
-    --btn-bg-secondary: var(--card-bg);
-    --btn-fg-secondary: var(--text-primary);
-    --btn-border-secondary: var(--border-default);
-    color: var(--text-primary);
   }
 }
 
@@ -509,6 +487,19 @@
 .medit .done:hover:not(:disabled),
 .addmemo:hover {
   background: var(--p-gray-100);
+}
+
+/* 다크 모드에서는 위 흰 버튼도 카드 · 캔버스와 같은 어두운 면으로(#560) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(.card.memo .co, .addmemo, .medit .done, .linkbar .lacts button[aria-pressed="true"]) {
+    background: var(--surface-elevated);
+    border-color: var(--border-default);
+    color: var(--text-secondary);
+  }
+
+  :root:not([data-theme="light"]) :is(.medit .done:hover:not(:disabled), .addmemo:hover) {
+    background: var(--surface-canvas);
+  }
 }
 
 .linkbar .lhead .lx {
