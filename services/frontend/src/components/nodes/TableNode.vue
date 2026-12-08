@@ -45,7 +45,8 @@ const val = (r: number, c: number) => {
   const k = `${r},${c}`, row = t.value!.rows[r];
   return shown(row, k in card.value.edits ? card.value.edits[k] : row.values[c]);
 };
-// 적재 판이 바뀌어 저장한 행이 표에 없을 수 있어 있는 행만 그림
+// 적재 판이 바뀌어 저장한 행·열이 표에 없을 수 있어 있는 행·열만 그림
+const cols = computed(() => card.value.cols.filter((c) => t.value && c < t.value.cols.length));
 const rows = computed(() => {
   const rs = card.value.rows.filter((r) => t.value && r < t.value.rows.length); const s = card.value.sort; if (!s || !t.value) return rs;
   const get = (r: number) => (s.key === "label" ? t.value!.rows[r].label : val(r, s.key as number));
@@ -97,14 +98,14 @@ function edit(r: number, c: number, e: Event) {
     <div v-else class="tw nodrag nowheel">
       <table class="g"><thead><tr>
         <th @click="cycleSort('label')">계정</th>
-        <th v-for="c in card.cols" :key="c" @click="cycleSort(c)">{{ displayQuarter(t.cols[c]) }}</th>
+        <th v-for="c in cols" :key="c" @click="cycleSort(c)">{{ displayQuarter(t.cols[c]) }}</th>
       </tr></thead><tbody>
         <tr v-for="r in rows" :key="r">
           <td :style="{ paddingLeft: 8 + t.rows[r].depth * 12 + 'px' }">{{ t.rows[r].label }}<small v-if="t.rows[r].grp"> {{ t.rows[r].grp }}</small>
             <template v-for="n in t.rows[r].notes" :key="n"><button v-if="noteId(n)" class="note"
               @click="cv.openSource(noteId(n))">주{{ n }}</button></template>
             <button class="rm" @click="cv.removeRow(card.id, r)" aria-label="행 제거">✕</button></td>
-          <td v-for="c in card.cols" :key="c" class="v" :class="{ edited: `${r},${c}` in card.edits }" contenteditable
+          <td v-for="c in cols" :key="c" class="v" :class="{ edited: `${r},${c}` in card.edits }" contenteditable
               :title="`${r},${c}` in card.edits ? '원본: ' + fmt(r, c, shown(t.rows[r], t.rows[r].values[c])) : ''" @blur="edit(r, c, $event)">{{ fmt(r, c, val(r, c)) }}</td>
         </tr>
       </tbody></table>
@@ -113,7 +114,7 @@ function edit(r: number, c: number, e: Event) {
       <span class="compare-column nodrag">
         <span>비교 열</span>
         <PeriodPicker :model-value="String(card.vcol)" :label="t.cols[card.vcol] ?? '선택'"
-          :options="card.cols.map((c) => ({ value: String(c), label: t!.cols[c] }))"
+          :options="cols.map((c) => ({ value: String(c), label: t!.cols[c] }))"
           aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(card.id, Number(c))" />
       </span></footer>
     </template>
