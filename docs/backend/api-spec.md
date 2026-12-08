@@ -915,6 +915,8 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `SummaryJobAccessPolicy`)로 본다.
 
+결과가 실제 정리인지는 실행 환경에 달렸다. 배포는 research `AI_SERVICE_MODE=http` + agent 실제 모드라 실제 LLM 결과다. 로컬 compose 기본(`AI_SERVICE_MODE=stub`)은 research 스텁의 가짜 결과("가짜 결과입니다" 문구)다. 실제로 돌리는 조건은 `ai-server-design.md` 2.6.3.
+
 **저장 때 cite 재확인** (`SummaryResultHandler`, ai-contract 2.14 C6 · C9 · C10)
 
 - 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드, 허용 문서다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
