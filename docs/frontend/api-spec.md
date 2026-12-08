@@ -950,7 +950,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
 
-캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 안내 문구를 두지 않는다. 카드를 고르지 않고 열면 카드 구성 추천(예시 문장을 채우고 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), 근거로 쓸 카드를 골랐으면 AI 정리 추천(7.9)으로 열린다(`components/stellaPrompt.ts`). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_PROMPT_NOTICE` · 정리 모드는 `EXTERNAL_AI_SUMMARY_NOTICE`, `docs/planning/external-llm.md` X2)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. 추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
+캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 안내 문구를 두지 않는다. 카드를 고르지 않고 열면 카드 구성 추천(예시 문장을 채우고 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), 근거로 쓸 카드를 골랐으면 AI 정리 추천(7.9)으로 열린다(`components/stellaPrompt.ts`). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_STELLA_NOTICE`: 카드 구성 · AI 정리의 전송 항목을 한 문장에 모두 담음, `docs/planning/external-llm.md` X2)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. 추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
 
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
@@ -963,7 +963,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 backend #630이 확정하기 전의 가칭이다. 결과 모양은 정리 에이전트 계약(#627, `docs/ai/agent-summary.md`)을 따르고, 화면은 `sync/summary.ts` `toSummaryRun` 한 곳에서 화면 모양으로 맞춘다.
 
-- **시작** `POST /api/v1/summaries` `{ canvasId, selectedCardIds, instruction }` → `202 { jobId, summaryId }`. `instruction`은 앞뒤 공백을 뺀 1~2,000자, `selectedCardIds`는 1~50개. 기준 시점과 허용 문서는 서버가 정한다. 편집 권한이 없으면 `403 K002`.
+- **시작** `POST /api/v1/summaries` `{ canvasId, selectedCardIds, instruction }` → `202 { jobId, summaryId }`. `instruction`은 앞뒤 공백을 뺀 1~2,000자(화면도 서버처럼 코드 포인트로 센다: 이모지 한 개 = 1자), `selectedCardIds`는 1~50개. 기준 시점과 허용 문서는 서버가 정한다. 서버는 저장된 캔버스를 읽으므로 화면은 요청 전에 대기 중인 캔버스 변경을 먼저 저장하고, 저장하지 못하면 요청하지 않고 다시 시도를 안내한다. 끝난 뒤 정리 카드 이벤트 저장이 연결 오류로 실패하면 `다시 저장`으로 같은 묶음을 다시 보내고, 서버가 묶음을 거절하면(4xx) 캔버스를 서버에서 다시 읽은 뒤 실패를 알리고 정리를 다시 실행하게 한다(성공으로 표시하지 않음). 다시 생성은 이번 실행에서 쓴 카드 중 아직 이어지지 않은 카드에 근거 선을 긋는다. 편집 권한이 없으면 `403 K002`.
 - **진행** 기존 `GET /api/v1/jobs/{jobId}`를 폴링한다. `FAILED`면 `errorMessage`를 stella 말풍선으로 그대로 말한다. 시작은 stella 입력창의 AI 정리 추천(근거로 쓸 카드를 고르고 연 경우)이나 카드의 다시 생성 아이콘이다.
 - **결과** `GET /api/v1/summaries/{summaryId}` (보기 권한 이상):
 
@@ -971,7 +971,7 @@ backend #630이 확정하기 전의 가칭이다. 결과 모양은 정리 에이
 |---|---|
 | `id`, `instruction`, `asOfDate`, `selectedCardIds` | 실행 식별, 다시 생성 때 지시 채우기, 꼬리 `기준 …` |
 | `evidenceCards[]` | 실행할 때의 근거 카드 스냅샷(캔버스 카드 모양, 위치 제외). 지금 카드와 견주어 근거가 바뀌었는지 가려 다시 생성 아이콘을 켠다. 화면이 견주는 칸은 `id`, `kind`와 종류별 `table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, 메모 카드: `text`, 그리고 카드 메모 `memo`다. 이 칸이 스냅샷에 빠지면 바뀐 것으로 보인다 |
-| `evidenceLinks[] { source, target, memo }` | 실행할 때 근거 카드 사이의 연결과 선 메모. 지금 같은 카드 사이의 연결과 견주어 `근거 바뀜` 표시(없으면 견주지 않음) |
+| `evidenceLinks[] { source, target, memo }` | 실행할 때 근거 카드 사이의 연결과 선 메모. 지금 같은 카드 사이의 연결과 견주어 `근거 바뀜` 표시(없으면 견주지 않음). 연결은 양 끝 카드로 식별하고 생김 · 없어짐 · 메모 바뀜을 연결마다 한 번씩 센다 |
 | `result.summary.title` | 카드 머리 제목(24자 이하, 마크다운 · 근거 ID 없음). 카드 `text`로 저장한다. 없으면(가짜 모드 · 예전 실행) 첫 주장, 주장도 없으면 본문 첫 문장 |
 | `result.summary.claims[] { text, cites[] }` | 주장 목록. `text`에는 근거 ID가 없고 `cites`로 따로 온다 |
 | `result.summary.charts[] { key, claimIndexes[], args, panel, spec, cites[] }` | 차트 0~2개(없으면 빈 배열, 예전 실행 · 가짜 모드에는 칸이 없을 수 있음). `spec`은 ChartSpec v1(4.5와 같은 camelCase)이고 값 · 제목 · 단위(억원)는 `build_chart`가 계산한 그대로다. 화면은 `claimIndexes` 가운데 가장 앞선 주장 아래에 `SvgChart`로 그리고, 스펙 모양이 아니거나 그릴 값이 없으면 그리지 않는다. 차트의 `cites`는 근거 칩으로 만들지 않는다 |
