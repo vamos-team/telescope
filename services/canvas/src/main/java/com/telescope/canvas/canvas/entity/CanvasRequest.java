@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -48,18 +49,26 @@ public class CanvasRequest extends BaseTimeEntity {
     @Column(nullable = false)
     private String response;
 
-    private CanvasRequest(Long canvasId, UUID requestId, Long authorId, Long firstSeq, long lastSeq, String responseJson) {
+    /** 묶음을 보낸 곳: {@code web} 또는 {@code stela}(#561). 표시용이다. */
+    // DB 기본값 web(V30)과 같게 둔다. 배포 중 이 칸을 모르는 예전 파드가 쓰는 행도 web이 된다
+    @ColumnDefault("'web'")
+    @Column(nullable = false, length = 20)
+    private String source;
+
+    private CanvasRequest(Long canvasId, UUID requestId, Long authorId, Long firstSeq, long lastSeq, String responseJson,
+                          String source) {
         this.canvasId = canvasId;
         this.requestId = requestId;
         this.authorId = authorId;
         this.firstSeq = firstSeq;
         this.lastSeq = lastSeq;
         this.response = responseJson;
+        this.source = source;
     }
 
     /** 처리를 마친 묶음과 그 응답을 기록한다. */
     public static CanvasRequest of(Long canvasId, UUID requestId, Long authorId, Long firstSeq, long lastSeq,
-                                   String responseJson) {
-        return new CanvasRequest(canvasId, requestId, authorId, firstSeq, lastSeq, responseJson);
+                                   String responseJson, String source) {
+        return new CanvasRequest(canvasId, requestId, authorId, firstSeq, lastSeq, responseJson, source);
     }
 }

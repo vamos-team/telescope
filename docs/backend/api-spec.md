@@ -303,7 +303,8 @@
   "lastSeq": 120,
   "cards": [
     { "id": "0d9f…", "kind": "table", "x": 120, "y": 80, "tableId": "SKT_2026Q1_is", "rows": [3, 5], "cols": [0, 1],
-      "vcol": 0, "edits": {}, "sort": null, "memo": null, "memoVersion": 0, "memoBy": null, "createdBy": 1 }
+      "vcol": 0, "edits": {}, "sort": null, "memo": null, "memoVersion": 0, "memoBy": null, "createdBy": 1,
+      "createdSource": "web", "cardPlanRunId": 12 }
   ],
   "links": [ { "id": "7a1c…", "source": "…", "target": "0d9f…", "memo": "근거", "memoVersion": 1, "memoBy": 1 } ],
   "warnings": []
@@ -338,6 +339,10 @@
 | `requestId` | 묶음마다 화면이 만드는 UUID. 같은 묶음을 다시 보낼 때는 **같은 값** |
 | `events` | 이벤트 목록 (종류는 프론트 명세). 작성자는 토큰의 사용자이며 요청 값을 쓰지 않는다 |
 
+| 요청 헤더 | 설명 |
+|---|---|
+| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다. 공유 변경(`PUT /api/v1/canvases/{id}/shares`)도 같은 헤더를 받아 `set_share` 이벤트에 남긴다 |
+
 | 응답 필드 | 설명 |
 |---|---|
 | `lastSeq` | 반영 후 마지막 이벤트 번호 |
@@ -347,6 +352,7 @@
 - 한 묶음은 한 트랜잭션이다. 카드 상태 변경과 이벤트 로그를 같이 저장하고, 하나라도 실패하면 묶음 전체를 반영하지 않는다.
 - 이벤트 번호(`seq`)는 캔버스 단위로 1씩 늘어난다. 같은 캔버스의 묶음은 순서대로 저장한다(캔버스 행 잠금).
 - 같은 `requestId`가 다시 오면 저장하지 않고 처음 응답을 그대로 돌려준다(전송 실패 후 재전송 대비).
+- 카드를 만드는 이벤트(`add_card` · `add_doc` · `add_dash` · `create_compare` · `add_memo`)는 선택 필드 `cardPlanRunId`(1 이상의 정수)를 받는다. 화면이 카드 구성 배치안(`GET /api/v1/card-plans/{id}`의 `id`)으로 놓은 카드에 싣는다. 정수가 아니거나 0 이하면 `400 C001`. 서버는 카드에 만든 곳 `createdSource`(이 묶음의 보낸 곳, 아래)와 함께 남기고, 열기 · 분석용 상태의 카드에 `createdSource`(`web` · `stela`) · `cardPlanRunId`(없으면 `null`)로 돌려준다. 이 기능 전에 만든 카드는 `web` · `null`이다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다(표시용, #571)
 
 ### 5.3 같은 카드를 동시에 고칠 때
 
@@ -422,9 +428,12 @@
   "requestId": "6f1c2a1e-6c1e-4d0f-9a43-7d3f8a0b9c21",
   "author": { "id": 2, "name": "박망", "dept": "네트워크센터" },
   "events": [ { "type": "move_card", "cardId": "0d9f…", "x": 140, "y": 96 } ],
-  "textVersions": { "7a21…": { "memo": 4 } }
+  "textVersions": { "7a21…": { "memo": 4 } },
+  "source": "web"
 }
 ```
+
+- `source`(#561): 묶음을 보낸 곳 `web` · `stela`(5.2, 표시용). 공유 변경(`set_share`)도 `PUT /shares`의 같은 헤더 규칙으로 정한다. 이 칸이 생기기 전 파드가 중계한 메시지(배포 중)에는 없으므로 비어 있으면 `web`으로 본다.
 
 - 받는 쪽은 `firstSeq`가 자신이 가진 마지막 `seq` + 1인지 확인한다. 아니면 캔버스를 다시 조회한다.
 - 보낸 사람도 같은 메시지를 받는다. 자기 `requestId`면 이미 화면에 반영했으므로 `seq`만 갱신한다.
@@ -473,13 +482,13 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 | API | 하는 일 | 설명 |
 |---|---|---|
-| `GET /api/v1/canvases` | 내 캔버스 목록 | 화면 명세 3.1 |
-| `POST /api/v1/canvases` | 만들기 | 화면 명세 3.2 |
+| `GET /api/v1/canvases` | 내 캔버스 목록. 항목마다 만든 곳 `createdSource`(`web` · `stela`, #570) | 화면 명세 3.1 |
+| `POST /api/v1/canvases` | 만들기. 만든 곳은 편집 저장과 같은 규칙(`X-Client-Source` → `User-Agent`, 5.2)으로 정한다(#570) | 화면 명세 3.2 |
 | `GET /api/v1/canvases/{id}` | 열기 | 5.4 |
 | `PATCH /api/v1/canvases/{id}` | 이름 변경 | 화면 명세 3.3 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
 | `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
-| `GET /api/v1/canvases/{id}/activities` | 활동 로그 | 화면 명세 3.7 |
+| `GET /api/v1/canvases/{id}/activities` | 활동 로그. 항목마다 보낸 곳 `source`(`web` · `stela`, #561) | 화면 명세 3.7 |
 | `GET /api/v1/canvases/{id}/shares` | 공유 명단 | 4장 |
 | `PUT /api/v1/canvases/{id}/shares` | 공유 명단 변경 | 4장 |
 | `GET /api/v1/ws` | 실시간 연결(WebSocket) | 5.5, 5.6 |
@@ -495,6 +504,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
 | `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
 | `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
+| `GET /api/v1/documents/search` | 공용 문서(IR·공시 원문) 내용 검색(#539) | 6.1 |
 | `POST /api/v1/dashboard/charts` | 회사 재무 차트(ChartSpec v1) | 6.1, [filing.md](filing.md) |
 | `GET /api/v1/documents` | 공시·IR 목록과 검색 | 7.3 |
 | `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
@@ -533,6 +543,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables/{tableId}` | `{접수번호 14자리}:D{6자리}`(표준 표) 또는 `{접수번호 14자리}:U{6자리}`(회사가 만든 주석 표, #412) | 화면 명세 4.2의 표 객체 |
 | `GET /api/v1/filings/tables` | `rceptNo`: 접수번호 14자리, `noteNo`: 주석 번호(`12`, `15-1`), `basis`: `연결` 또는 `별도` | 주석 표 목록 `[{ tableId, title, noteNo, basis }]`. 없으면 빈 목록 |
 | `GET /api/v1/filings/search` | `q`: 공백만 허용하지 않는 1~200자 검색어 | 화면 명세 4.1의 검색 결과 배열(최대 20개) |
+| `GET /api/v1/documents/search` (#539) | `q`: 1~200자 질문 문장(필수), `limit`: 1~50(기본 8), `corpCode`: 회사(선택) | `{ asOfDate, hits: [{ documentId, documentVersionId, documentKey, company, docType, period, publishedDate, unitId, page, section, tableIds, text, score }], missingDocuments }` |
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
 | `GET /api/v1/financials/metrics` (#540) | `companies`, `metrics`: **필수** 쉼표 목록(규칙은 대시보드와 같음), `from`, `to`: 선택 | `{ values, missing, dataset }`(대시보드와 같음, `dataset.dataVersionId` 포함) |
 | `GET /api/v1/financials/metrics/keys` (#540) | 없음 | `[{ id, name, kind, quarterly, separateFor }]` |
@@ -547,6 +558,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 - **공개 수치 조회 (#540)**: 사용자 토큰으로 회사·계정·기간을 골라 부르는 클라이언트(터미널 도구 등)용이다. 대시보드 조회(`DashboardService`)를 그대로 써서 활성 판을 서버가 정하고 retrieval 응답을 그대로 전달한다. 대시보드와 달리 `companies`·`metrics`를 생략할 수 없다(빠지면 `400 C001`). 기준 시점은 두지 않고 판 전체를 쓴다(화면용 공용 조회와 같음).
 - **계정 키 목록 (#540)**: 키 사전은 retrieval(`stores/duckdb/metrics.py`의 `METRICS`)에만 있어 그대로 전달한다. `kind`는 `flow`(기간 값)·`stock`(잔액)·`member`(차원 값)·`none`(XBRL에 없어 값이 오지 않음), `quarterly`는 분기 값도 오는지, `separateFor`는 별도 기준 값도 오는 회사다. 판과 상관없다. retrieval에 이 경로가 생기기 전이나 모양이 틀리면 `503 F002`, 내부 인증 실패는 다른 조회와 같이 `500 C999`다.
+
+- **문서 내용 검색 (#539)**: 활성 판의 공용 문서(공시·IR) 중 오늘까지 발행된 것에서만 찾는다. 사용자가 올린 문서는 넣지 않는다. 허용 문서가 없으면 빈 결과이고 전체 문서로 되돌리지 않는다. 활성 판이 없거나 그 판에 문서 임베딩(`embed`)이 없으면 `503 F002`. 조각의 `documentId`·`unitId`로 `GET /documents/{id}/units/{unitId}`, `tableIds`로 `GET /filings/document-tables/{tableId}`를 열 수 있다. `missingDocuments`는 허용됐지만 검색 저장소에 조각이 없는 문서 수다. 조각의 `text`는 검색 당시 내용 버전의 본문이다. 원문 조회(`/documents/{id}/units/{unitId}`)는 문서 번호로 지금 최신 버전을 읽으므로, 검색 뒤 같은 문서의 새 버전이 등록되면 검색 당시와 다른 본문이 열릴 수 있다(버전을 지정하는 원문 조회는 아직 없음, 알려진 한계). retrieval에 검색 경로가 생기기 전에는 `503 F002`다.
 
 요청·오류 매핑, 실행 설정과 후속 작업은 [공시·재무 조회](filing.md)를 따른다.
 공시·IR 원문과 원문 주석 표 조회(#436)의 형식도 같은 문서에 있다.
