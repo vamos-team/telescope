@@ -101,3 +101,15 @@ export function promptProgressMessage(jobStatus: string | null, elapsedSec: numb
   if (elapsedSec < 28) return "재무표 · IR · 대시보드 후보를 고르고 연결 이유를 정리하는 중…";
   return "카드 배치안을 마무리하는 중… (잠시만 기다려 주세요)";
 }
+
+/**
+ * 분석 화면 낡음 배너 문구. 캔버스가 바뀌었거나 결과의 기준 시점이 지금 페이지와 다르면(#617) 문구를 돌려주고,
+ * 화면은 같은 배너 하나에 업데이트 · 새로 분석하기를 붙인다. 낡지 않았으면 null.
+ */
+export function staleNotice(s: { interrupted: boolean; stale: boolean; resultQuarter?: string | null; pageQuarter: string }): string | null {
+  if (s.interrupted) return "분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.";
+  const quarter = s.resultQuarter && s.resultQuarter !== s.pageQuarter
+    ? `이 결과는 기준 시점 ${s.resultQuarter}로 만들었습니다. 지금 페이지 기준 시점은 ${s.pageQuarter}입니다. 새 기준으로 보려면 다시 분석하세요.` : "";
+  if (s.stale) return quarter ? `캔버스가 변경되었습니다. ${quarter}` : "캔버스가 변경되었습니다.";
+  return quarter || null;
+}

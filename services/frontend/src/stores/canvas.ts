@@ -428,8 +428,8 @@ export const useCanvas = defineStore("canvas", {
     // 서버 모드는 서버가 알려 준 권한, 로컬 모드는 저장된 공유 정보로 계산. 메타가 없으면(권한이 풀림 등) 권한 없음
     role(): Role | null { return SYNC_MODE === "server" ? this.serverRole : this.meta ? roleOf(this.meta, this.user) : null; },
     readOnly(): boolean { return this.role === "view"; },
-    canEdit(): boolean { return this.role === "owner" || this.role === "edit"; },
-    isOwner(): boolean { return this.role === "owner"; },  // 기준 시점(분기)은 소유자만 바꾼다  // 소유자 · 편집 권한만 편집
+    canEdit(): boolean { return this.role === "owner" || this.role === "edit"; },  // 소유자 · 편집 권한만 편집
+    isOwner(): boolean { return this.role === "owner"; },  // 기준 시점(분기)은 소유자만 바꾼다
     /** 내가 단 메모인지: id가 있으면 id로, 없으면(예전 local 저장본) 이름으로. 작성자를 모르면 남의 것으로 본다. 소유자도 예외 없음 */
     ownsMemo(): (id?: number, name?: string) => boolean {
       return (id, name) => (id != null ? id === this.user?.id : !!name && name === this.author);
