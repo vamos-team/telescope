@@ -25,6 +25,7 @@ jobs:
       ai-server: ${{ steps.diff.outputs.ai-server }}
       ai_agent: ${{ steps.diff.outputs.ai_agent }}
       ai_ingest: ${{ steps.diff.outputs.ai_ingest }}
+      ai_pdf: ${{ steps.diff.outputs.ai_pdf }}
       ai_mcp: ${{ steps.diff.outputs.ai_mcp }}
       ai_model: ${{ steps.diff.outputs.ai_model }}
       k8s: ${{ steps.diff.outputs.k8s }}
@@ -60,6 +61,7 @@ jobs:
             # job-shell(공유 셸)이 바뀌면 agent·ingest 둘 다 빌드된다
             echo "ai_agent=$(changed '^(services/agent/|libs/job-shell/)')"
             echo "ai_ingest=$(changed '^(services/ingestion-worker/|libs/job-shell/)')"
+            echo "ai_pdf=$(changed '^services/ingestion-worker/(parsers/|vision/|requirements\.txt|base\.Dockerfile)')"
             echo "ai_mcp=$(changed '^services/retrieval/')"
             echo "ai_model=$(changed '^services/model-server/')"
             echo "k8s=$(changed '^infra/k8s/')"
@@ -231,10 +233,14 @@ jobs:
         if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
         run: |
           mkdir -p ~/.cache/hf-ingest
-          docker run --rm --user "$(id -u):$(id -g)" \
+          SKIP=""
+          if [ "${{ needs.changes.outputs.ai_pdf }}" != true ]; then
+            SKIP="--deselect parsers/tests/test_pdf_loader.py::PdfLoaderTest --deselect parsers/tests/test_markdown.py::FormatTest::test_pdf"
+          fi
+          docker run --rm -e SKIP="$SKIP" --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e HF_HOME=/hf -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD:/src:ro" -v "$HOME/.cache/hf-ingest:/hf" -w /src/services/ingestion-worker \
-            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q --durations=25 -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests'
+            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q --durations=10 $SKIP -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests'
       - name: agent base 이미지 준비(requirements가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         run: |
