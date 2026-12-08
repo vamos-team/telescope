@@ -5,7 +5,12 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_downloader, make_s3_uploader
-from job_shell.jobs.fake_analysis import fake_analysis_result, fake_card_plan_result, fake_prediction_result
+from job_shell.jobs.fake_analysis import (
+    fake_analysis_result,
+    fake_card_plan_result,
+    fake_evaluation_result,
+    fake_prediction_result,
+)
 from job_shell.jobs.files import FileSource, LocalFileSource, S3FileSource, with_staged_file
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
@@ -64,10 +69,11 @@ def build_fake_registry(mode: str, delay_seconds: float) -> PipelineRegistry:
     registry = PipelineRegistry()
     for job_type in JobType:
         registry.register(job_type, make_fake_pipeline(mode, delay_seconds))
-    # 검토·질문 생성·카드 구성은 research가 근거 확인·저장·조회를 이어 볼 수 있게 계약 모양으로 돌려준다(#218, #219, #527)
+    # 검토·질문 생성·카드 구성·평가는 research가 근거 확인·저장·조회를 이어 볼 수 있게 계약 모양으로 돌려준다(#218, #219, #527, #289)
     registry.register(JobType.ANALYSIS, make_fake_pipeline(mode, delay_seconds, fake_analysis_result))
     registry.register(JobType.PREDICTION, make_fake_pipeline(mode, delay_seconds, fake_prediction_result))
     registry.register(JobType.CARD_PLAN, make_fake_pipeline(mode, delay_seconds, fake_card_plan_result))
+    registry.register(JobType.EVALUATION, make_fake_pipeline(mode, delay_seconds, fake_evaluation_result))
     registry.register(JobType.DATA_SYNC, _fake_data_sync)
     return registry
 
