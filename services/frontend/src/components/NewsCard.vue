@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 뉴스 썸네일 카드: 자료 검색 통합 검색과 공시·뉴스 탭에서 공통 사용한다.
+// 뉴스 줄(제목 · 출처 · 날짜, 오른쪽 썸네일): 자료 검색 통합 검색과 공시·뉴스 탭에서 공통 사용한다.
 import type { Doc } from "../api";
 import { displayQuarter } from "../local/period";
 import CompanyTag from "./CompanyTag.vue";
@@ -26,10 +26,10 @@ const noImg = (e: Event) => {
       <span v-if="!placeholder">{{ doc.publisher.slice(0, 1) }}</span>
     </div>
     <div class="ntext">
-      <div class="nm">{{ doc.publisher }}<span class="dotsep">·</span>{{ date(doc.date) }}</div>
       <div class="nt" :title="doc.title">{{ displayQuarter(doc.title) }}</div>
       <div class="nft">
         <CompanyTag :company="doc.company" size="sm" />
+        <div class="nm"><span class="pub">{{ doc.publisher }}</span><span class="dotsep">·</span>{{ date(doc.date) }}</div>
         <a v-if="doc.url" class="act-btn" :href="doc.url" target="_blank" rel="noopener" draggable="false" @click.stop>원본</a>
       </div>
     </div>
