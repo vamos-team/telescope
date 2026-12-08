@@ -1446,31 +1446,33 @@ tr:hover .rm {
   color: var(--text-secondary);
 }
 
-/* 근거 칩: 누르면 그 근거 카드로 이동한다. 카드가 지워졌으면 흐리게 두고 누르지 못한다 */
-.card.summary .sm-cite {
-  display: inline-flex;
-  align-items: center;
-  height: var(--badge-h-sm);
-  margin-left: var(--space-1);
-  padding: 0 var(--space-1-5);
-  border-radius: var(--badge-radius);
-  background: var(--badge-bg-neutral);
-  color: var(--badge-fg-neutral);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-semibold);
-  white-space: nowrap;
-  vertical-align: 1px;
+/* 근거가 달린 글: 칩을 달지 않고, 마우스를 올리거나 포커스하면 옅은 보라로 칠한다. 누르면 근거 카드로 이동한다 */
+.card.summary .sm-ref {
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: background var(--dur-fast) var(--ease-standard);
 }
 
-.card.summary .sm-cite:hover:not(:disabled) {
-  color: var(--text-strong);
-  background: var(--state-hover);
+.card.summary .sm-ref:is(:hover, :focus-visible) {
+  background: var(--card-accent-ai-weak);
+  box-shadow: 0 0 0 2px var(--card-accent-ai-weak);
 }
 
-.card.summary .sm-cite:disabled {
-  color: var(--text-placeholder);
-  cursor: default;
-  text-decoration: line-through;
+.card.summary .sm-ref:focus-visible {
+  outline: 2px solid var(--card-accent-ai-text);
+  outline-offset: 2px;
+}
+
+/* 갈 근거가 없는 구간(지워진 카드, 카드 밖 근거)은 칠하지 않고 툴팁으로만 알린다 */
+.card.summary .sm-ref.off {
+  cursor: help;
+}
+
+.card.summary .sm-ref.off:hover {
+  background: transparent;
+  box-shadow: none;
 }
 
 .card.summary .sm-skel {

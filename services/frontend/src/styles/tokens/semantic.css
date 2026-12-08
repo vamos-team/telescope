@@ -164,6 +164,8 @@
   --card-accent-ai-on: var(--p-white);
   /* 카드 바탕 위의 AI 보라 글자 · 아이콘(근거 바뀜 알림). 옅은 보라 띠 위 대비 4.5:1 이상 */
   --card-accent-ai-text: var(--p-purple-550);
+  /* 근거가 달린 글에 마우스를 올렸을 때의 연보라 칠(AI 보라 16% 틴트). 다크는 같은 식으로 --card-accent-ai를 따른다 */
+  --card-accent-ai-weak: color-mix(in srgb, var(--card-accent-ai) 16%, transparent);
   /* Solid memo button stays high-contrast with white icon in both themes */
   --card-accent-memo-solid: var(--p-amber-600);  /* 흰 아이콘 대비 3.37:1 */
   --card-accent-memo-solid-hover: var(--p-amber-650);

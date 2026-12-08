@@ -1,11 +1,12 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, evidenceState, isSummaryEvidenceLink, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, chartsByClaim, citedSegments, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, evidenceState, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
 import chartNodeSource from "../nodes/SummaryChart.vue?raw";
+import partsSource from "../nodes/SummaryParts.vue?raw";
 import { applyRemote, type CanvasState } from "../../sync/apply";
 import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
 import { replayEvents, toLocalCard } from "../../sync/snapshot";
@@ -98,26 +99,40 @@ describe("근거 스냅샷과 근거 바뀜", () => {
   });
 });
 
-describe("주장 · 본문의 근거 칩", () => {
-  it("본문의 근거 ID를 칩 자리로 나누고 목록에 없는 대괄호는 글로 둔다", () => {
-    expect(splitCites("감가상각비가 줄었다 [a#r1] [b#f1]. [참고] 이익은 늘었다", cites)).toEqual([
-      { text: "감가상각비가 줄었다" }, { cite: cites[0] }, { cite: cites[1] }, { text: ". [참고] 이익은 늘었다" }]);
-    expect(splitCites("근거 없는 문장", cites)).toEqual([{ text: "근거 없는 문장" }]);
+describe("주장 · 본문의 근거 구간", () => {
+  const seg = (text: string, cs: SummaryCite[] = []) => ({ parts: [{ text }], cites: cs });
+
+  it("본문은 근거 ID를 지우고 바로 앞 문장을 근거 구간으로 삼는다. 연달아 붙은 근거는 한 구간에 모은다", () => {
+    expect(citedSegments("배경 설명이다. 감가상각비가 줄었다 [a#r1] [b#f1]. [참고] 이익은 늘었다 [b#f1].", cites)).toEqual([
+      seg("배경 설명이다. "), seg("감가상각비가 줄었다", [cites[0], cites[1]]), seg(". "), seg("[참고] 이익은 늘었다", [cites[1]]), seg(".")]);
+    expect(citedSegments("근거 없는 문장 [모르는 것]", cites)).toEqual([seg("근거 없는 문장 [모르는 것]")]);
+    expect(citedSegments("[a#r1]", cites)).toEqual([seg("근거", [cites[0]])]);  // 글 없이 근거만 오면 누를 자리를 만든다
   });
 
-  it("주장은 문장 뒤에 아는 근거만 칩으로 붙인다", () => {
-    expect(claimParts({ text: "이익이 늘었다", cites: ["[b#f1]", "[없음]"] }, cites)).toEqual([{ text: "이익이 늘었다" }, { cite: cites[1] }]);
+  it("주장은 문장 전체가 근거 구간이고 아는 근거만 단다", () => {
+    expect(claimSegment({ text: "이익이 늘었다", cites: ["[b#f1]", "[없음]"] }, cites)).toEqual(seg("이익이 늘었다", [cites[1]]));
+    expect(claimSegment({ text: "**핵심** 주장", cites: ["[a#r1]"] }, cites)).toEqual({ parts: [{ text: "핵심", style: "bold" }, { text: " 주장" }], cites: [cites[0]] });
+  });
+
+  it("누를 때마다 다음 근거로 돌아가며 가고, 캔버스에 없는 근거는 건너뛴다", () => {
+    const three: SummaryCite[] = [cites[0], { cite: "[c]", cardId: null }, cites[1]];
+    const alive = (c: SummaryCite) => !!c.cardId;
+    expect(nextCite(three, alive)).toBe(0);
+    expect(nextCite(three, alive, 0)).toBe(2);   // 카드 밖 근거(1)는 건너뜀
+    expect(nextCite(three, alive, 2)).toBe(0);   // 끝에서 처음으로
+    expect(nextCite([cites[0]], alive, 0)).toBe(0);
+    expect(nextCite(three, () => false)).toBe(-1);  // 갈 근거가 없음
+    expect(nextCite([], alive)).toBe(-1);
   });
 
   it("본문의 마크다운 머리 · 목록 · 강조는 기호 없이 구조로 나눈다(문서 보고서와 같은 파서)", () => {
     const blocks = bodyBlocks("## 손익\n\n감가상각비가 **줄었다** [a#r1].\n\n- 이익은 늘었다 [b#f1]\n- 매출은 그대로다\n\n1. 첫째\n2. 둘째", cites);
     expect(blocks.map((b) => b.type)).toEqual(["heading", "paragraph", "list", "list"]);
-    expect(blocks[0]).toEqual({ type: "heading", parts: [{ text: "손익" }] });
-    expect(blocks[1]).toEqual({ type: "paragraph", parts: [{ text: "감가상각비가 " }, { text: "줄었다", style: "bold" }, { cite: cites[0] }, { text: "." }] });
-    expect(blocks[2]).toMatchObject({ ordered: false, items: [{ parts: [{ text: "이익은 늘었다" }, { cite: cites[1] }] }, { parts: [{ text: "매출은 그대로다" }] }] });
-    expect(blocks[3]).toMatchObject({ ordered: true, items: [{ parts: [{ text: "첫째" }] }, { parts: [{ text: "둘째" }] }] });
-    expect(JSON.stringify(blocks)).not.toMatch(/#{2}|\*\*/);
-    expect(claimParts({ text: "**핵심** 주장", cites: ["[a#r1]"] }, cites)).toEqual([{ text: "핵심", style: "bold" }, { text: " 주장" }, { cite: cites[0] }]);
+    expect(blocks[0]).toEqual({ type: "heading", segs: [seg("손익")] });
+    expect(blocks[1]).toEqual({ type: "paragraph", segs: [{ parts: [{ text: "감가상각비가 " }, { text: "줄었다", style: "bold" }], cites: [cites[0]] }, seg(".")] });
+    expect(blocks[2]).toMatchObject({ ordered: false, items: [{ segs: [seg("이익은 늘었다", [cites[1]])] }, { segs: [seg("매출은 그대로다")] }] });
+    expect(blocks[3]).toMatchObject({ ordered: true, items: [{ segs: [seg("첫째")] }, { segs: [seg("둘째")] }] });
+    expect(JSON.stringify(blocks.map((b) => ("segs" in b ? b.segs : b.items).map((x) => ("parts" in x ? x.parts : x.segs))))).not.toMatch(/#{2}|\*\*|\[a#r1\]/);
   });
 
   it("카드 제목은 에이전트 제목, 없으면 첫 주장, 그것도 없으면 본문 첫 문장이고 길면 글자 크기 단계를 낮춘다", () => {
@@ -208,7 +223,7 @@ describe("로컬 고정 예시와 서버 응답", () => {
     expect(run.claims.length).toBeGreaterThan(0);
     for (const c of run.claims) expect(c.cites.every((k) => run.cites.some((x) => x.cite === k))).toBe(true);
     expect(run.cites.map((c) => c.cardId)).toEqual(["a", "b"]);
-    expect(splitCites(run.body, run.cites).filter((p) => "cite" in p)).toHaveLength(2);
+    expect(bodyBlocks(run.body, run.cites).flatMap((b) => (b.type === "list" ? b.items.flatMap((it) => it.segs) : b.segs)).flatMap((x) => x.cites)).toHaveLength(2);
     expect(evidenceChanges(run, cards, ["a", "b"])).toBe(0);
     expect(run.gaps[0]).toContain("고정 예시");
     // 근거 카드끼리 이미 이어져 있으면 그 연결을 스냅샷에 담아, 만들자마자 근거 바뀜이 뜨지 않는다
@@ -307,6 +322,24 @@ describe("보라색 머리 토큰과 표시", () => {
     expect(rule).not.toMatch(/background|border/);
     // 다른 곳의 차트 모양(대시보드 카드 .dpanel · svg.dchart)은 건드리지 않는다
     expect(canvasCss).not.toMatch(/\.sm-chart[^{]*\{[^}]*(stroke|fill)/);
+  });
+
+  it("근거는 칩으로 달지 않고, 근거 구간에 올리면 연보라로 칠하며 키보드와 낭독기 이름을 갖는다", () => {
+    expect(nodeSource + partsSource).not.toMatch(/sm-cite/);
+    expect(canvasCss).not.toMatch(/\.sm-cite/);
+    expect(partsSource).toMatch(/class="sm-ref"[^>]*role="link" :tabindex="usable\(s\) \? 0 : undefined"/);
+    expect(partsSource).toMatch(/:aria-label="`\$\{text\(s\)\} \(\$\{tip\(s, i\)\}\)`" @click="go\(s, i\)" @keydown\.enter\.prevent="go\(s, i\)"/);
+    expect(partsSource).toContain("캔버스 카드에 없는 근거라 이동할 수 없습니다");
+    expect(partsSource).toContain("근거 카드가 지워져 이동할 수 없습니다");
+    expect(canvasCss).toMatch(/\.card\.summary \.sm-ref:is\(:hover, :focus-visible\) \{\s*background: var\(--card-accent-ai-weak\);/);
+    expect(semanticCss).toMatch(/--card-accent-ai-weak: color-mix\(in srgb, var\(--card-accent-ai\) 16%, transparent\);/);
+    // 연보라로 칠한 글도 읽힌다: 본문 글자색과 칠한 바탕의 대비 4.5 이상(밝은 · 어두운 화면)
+    const darkCard = [...css("domains/workspace.css").matchAll(/--wts-sidebar-surface:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1])[0];
+    const mix = (a: string, b: string, t: number) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * t + parseInt(b.slice(i, i + 2), 16) * (1 - t)).toString(16).padStart(2, "0")).join("");
+    expect(contrast(hex("--p-gray-800"), mix(light, hex("--p-white"), 0.16))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hex("--p-dark-100"), mix(dark, darkCard, 0.16))).toBeGreaterThanOrEqual(4.5);
+    // 누르면 근거 카드로 가고, 문서 근거는 검토와 같은 방식으로 그 대목을 강조한다
+    expect(appSource).toMatch(/function focusEvidence\(cardId: string, cite\?: string\) \{[\s\S]*?focusCard\(cardId\);[\s\S]*?cv\.setDocHighlight\(/);
   });
 
   it("머리는 토큰으로 칠하고 왼쪽 색 띠를 두지 않는다", () => {

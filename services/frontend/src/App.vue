@@ -255,7 +255,7 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
   const sh = resizeShift.get(c.id);
-  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag, onFocus: focusCard, onSummary: regenerateSummary }, dragHandle: ".drag-handle",
+  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag, onFocus: focusEvidence, onSummary: regenerateSummary }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
       srcRight.value.has(c.id) ? "has-sr" : "", srcLeft.value.has(c.id) ? "has-sl" : "",
       srcTop.value.has(c.id) ? "has-st" : "", srcBottom.value.has(c.id) ? "has-sb" : "",
@@ -489,6 +489,18 @@ function focusCite(raw: string, ctx?: CiteContext) {
         token: ++docHlSeq,
       });
     }
+  }
+}
+/**
+ * AI 정리 카드의 근거 구간을 눌렀을 때(#628): 그 근거 카드로 캔버스를 옮겨 잠깐 강조한다.
+ * 문서 근거면 검토 화면의 근거 이동과 같은 방식으로 그 대목(수치 · 단위)을 카드 안에서 강조한다. 표는 카드까지만 간다(칸 강조는 아직 없음)
+ */
+function focusEvidence(cardId: string, cite?: string) {
+  if (!cv.cards.some((c) => c.id === cardId)) return;
+  focusCard(cardId);
+  const doc = cite ? parseDocCite(stripCiteBrackets(cite)) : null;
+  if (doc && (doc.figureIdx !== undefined || doc.unitId)) {
+    cv.setDocHighlight({ cardId, figureIdx: doc.figureIdx, unitId: doc.unitId, ready: !doc.unitId, token: ++docHlSeq });
   }
 }
 function jumpFromDashPreview(cardId: string) {

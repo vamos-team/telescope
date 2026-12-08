@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // AI 정리 카드(#628): 정리 에이전트(#627)가 쓴 주장 목록 · 정리 본문 · 근거 카드 링크. 보라색 머리로 AI가 쓴 카드임을 알린다.
+// 근거는 칩으로 달지 않는다: 근거가 달린 글에 마우스를 올리면 옅은 보라로 칠하고 누르면 근거 카드로 이동한다(SummaryParts).
 // 머리에는 제목만 두고(배지 없음) 말줄임 없이 다 보인다. 본문은 IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc)로 그린다.
 // 머리 안에는 스텔라 그림을 두지 않는다. 스텔라 그림(AiMark, #569)은 "stella가 올린 카드"라는 뜻으로 카드 밖에 따로 붙는다.
 // 글은 사용자가 고치지 않는다. 근거가 바뀌면 "근거 바뀜"을 보이고 다시 생성하게 한다.
 import { computed, ref, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
-import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, evidenceState, summarySources, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, chartsByClaim, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceState, summarySources, titleSize, type SummaryCite } from "../summaryCard";
 import SummaryChart from "./SummaryChart.vue";
 import SummaryParts from "./SummaryParts.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
@@ -14,7 +15,7 @@ import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
-const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void; onFocus?: (id: string) => void; onSummary?: (id: string) => void } }>();
+const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void; onFocus?: (id: string, cite?: string) => void; onSummary?: (id: string) => void } }>();
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as SummaryCard | undefined);
 const state = computed(() => (card.value ? summaryRuns[String(card.value.summaryRunId)] : undefined));
@@ -29,13 +30,12 @@ const staleText = computed(() => [changed.value ? `카드 ${changed.value}장` :
 const staleKey = computed(() => `${card.value?.summaryRunId}|${evidenceState(cv.cards, cv.links, sources.value)}`);
 const dismissed = ref("");
 const showStale = computed(() => !!staleText.value && dismissed.value !== staleKey.value);
-const claims = computed(() => (run.value?.claims ?? []).map((c) => claimParts(c, run.value!.cites)));
+const claims = computed(() => (run.value?.claims ?? []).map((c) => [claimSegment(c, run.value!.cites)]));
 // 차트는 이어진 주장 아래에, 이어진 주장이 없으면 주장 목록 뒤('주장'과 '정리' 사이)에 둔다
 const charts = computed(() => chartsByClaim(run.value?.charts, claims.value.length));
 const body = computed(() => bodyBlocks(run.value?.body ?? "", run.value?.cites ?? []));
 const title = computed(() => card.value?.text || "AI 정리");
 const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.cardId);
-const citeTip = (c: SummaryCite) => (alive(c) ? [c.label, c.publishedDate].filter(Boolean).join(" · ") || "근거 카드로 이동" : "지워진 근거 카드");
 </script>
 
 <template>
@@ -58,8 +58,8 @@ const citeTip = (c: SummaryCite) => (alive(c) ? [c.label, c.publishedDate].filte
         <template v-if="claims.length">
           <h3>주장</h3>
           <ol class="docrep-list ordered">
-            <li v-for="(parts, i) in claims" :key="i"><span class="docrep-list-mk">{{ i + 1 }}.</span>
-              <span class="docrep-list-tx"><SummaryParts :parts="parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" />
+            <li v-for="(segs, i) in claims" :key="i"><span class="docrep-list-mk">{{ i + 1 }}.</span>
+              <span class="docrep-list-tx"><SummaryParts :segs="segs" :alive="alive" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" />
                 <SummaryChart v-for="c in charts.under.get(i) ?? []" :key="c.key" :spec="c.spec" /></span></li>
           </ol>
         </template>
@@ -67,18 +67,18 @@ const citeTip = (c: SummaryCite) => (alive(c) ? [c.label, c.publishedDate].filte
         <template v-if="body.length">
           <h3>정리</h3>
           <template v-for="(b, i) in body" :key="i">
-            <h4 v-if="b.type === 'heading'"><SummaryParts :parts="b.parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></h4>
+            <h4 v-if="b.type === 'heading'"><SummaryParts :segs="b.segs" :alive="alive" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" /></h4>
             <component :is="b.ordered ? 'ol' : 'ul'" v-else-if="b.type === 'list'" class="docrep-list" :class="{ ordered: b.ordered }">
               <li v-for="(it, j) in b.items" :key="j"><span class="docrep-list-mk">{{ it.marker }}</span>
-                <span class="docrep-list-tx"><SummaryParts :parts="it.parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></span></li>
+                <span class="docrep-list-tx"><SummaryParts :segs="it.segs" :alive="alive" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" /></span></li>
             </component>
-            <p v-else class="docrep-p"><SummaryParts :parts="b.parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></p>
+            <p v-else class="docrep-p"><SummaryParts :segs="b.segs" :alive="alive" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" /></p>
           </template>
         </template>
         <template v-if="run.gaps.length">
           <h3>확인되지 않는 부분</h3>
           <ul class="docrep-list sm-gaps">
-            <li v-for="(g, i) in run.gaps" :key="i"><span class="docrep-list-mk">•</span><span class="docrep-list-tx"><SummaryParts :parts="claimParts({ text: g, cites: [] }, [])" :alive="alive" :tip="citeTip" /></span></li>
+            <li v-for="(g, i) in run.gaps" :key="i"><span class="docrep-list-mk">•</span><span class="docrep-list-tx"><SummaryParts :segs="[claimSegment({ text: g, cites: [] }, [])]" :alive="alive" /></span></li>
           </ul>
         </template>
         <p v-if="!claims.length && !body.length" class="cempty">정리된 내용이 없습니다.</p>

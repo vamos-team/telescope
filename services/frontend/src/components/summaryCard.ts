@@ -132,7 +132,6 @@ export function evidenceLinkChanges(run: Pick<SummaryRun, "evidenceCards" | "evi
   return [...before].filter((k) => !after.has(k)).length + [...after].filter((k) => !before.has(k)).length;
 }
 
-/** 글 조각(굵게 · 기울임 · 코드 표시 포함) 또는 근거 칩 자리. */
 /**
  * 지금 근거 상태의 지문(근거 범위 카드의 내용과 그 사이 연결). '근거 바뀜' 알림을 닫은 뒤 근거가 다시 바뀌었는지 가리는 데 쓴다.
  * 좌표 이동처럼 내용이 아닌 변화로는 달라지지 않는다.
@@ -146,45 +145,59 @@ export function evidenceState(cards: Card[], links: Link[], sourceIds: string[])
   ]);
 }
 
-export type SummaryPart = { text: string; style?: "bold" | "italic" | "code" } | { cite: SummaryCite };
+/** 글 조각(굵게 · 기울임 · 코드 표시 포함). */
+export interface SummaryPart { text: string; style?: "bold" | "italic" | "code" }
+/**
+ * 글의 한 구간. cites가 있으면 근거가 달린 구간이다: 화면은 칩을 줄줄이 달지 않고,
+ * 그 구간에 마우스를 올리면 옅은 보라로 칠하고 누르면 근거 카드로 이동한다.
+ */
+export interface SummarySegment { parts: SummaryPart[]; cites: SummaryCite[] }
 
-/** 문장 속 `[근거 ID]`를 칩 자리로 나눈다. 근거 목록에 없는 대괄호는 글로 둔다. */
-export function splitCites(text: string, cites: SummaryCite[]): SummaryPart[] {
+/** 마크다운 강조(**굵게**, *기울임*, `코드`)를 기호 없이 표시로 바꾼다(문서 보고서와 같은 parseInline). */
+const styled = (text: string): SummaryPart[] => parseInline(text).filter((t) => t.text).map((t) => (t.type === "text" ? { text: t.text } : { text: t.text, style: t.type }));
+
+/**
+ * 글을 근거가 달린 구간과 아닌 구간으로 나눈다. 근거 ID(`[…]`)는 글에서 지우고, 바로 앞 문장을 그 근거의 구간으로 삼는다.
+ * 연달아 붙은 근거는 한 구간의 근거 여러 개가 된다. 근거 목록에 없는 대괄호는 글로 둔다.
+ */
+export function citedSegments(text: string, cites: SummaryCite[]): SummarySegment[] {
   const known = new Map(cites.map((c) => [c.cite, c]));
-  const out: SummaryPart[] = [];
-  let last = 0;
+  const out: SummarySegment[] = [];
+  const plain = (t: string) => { if (t) out.push({ parts: styled(t), cites: [] }); };
+  let last = 0, group: SummaryCite[] = [], start = 0, end = 0;
+  const flush = () => {
+    if (!group.length) return;
+    const before = text.slice(last, start);
+    // 앞 문장들은 근거 없는 글로 두고, 근거 바로 앞 문장만 근거 구간으로 삼는다
+    const m = /^([\s\S]*[.!?。]\s+)(\S[\s\S]*)$/.exec(before);
+    const [head, tail] = m ? [m[1], m[2]] : [/^[\s.!?。]*/.exec(before)![0], before.replace(/^[\s.!?。]*/, "")];
+    if (tail.trim()) { plain(head); out.push({ parts: styled(tail.replace(/\s+$/, "")), cites: group }); }
+    else if (out.length && !before.trim()) out[out.length - 1].cites.push(...group);  // 글 없이 이어진 근거는 앞 구간에 붙인다
+    else out.push({ parts: styled(before.trim() || "근거"), cites: group });
+    last = end; group = [];
+  };
   for (const m of text.matchAll(/\[[^[\]]+\]/g)) {
     const cite = known.get(m[0]);
     if (!cite) continue;
-    const before = text.slice(last, m.index).replace(/\s+$/, "");
-    if (before) out.push({ text: before });
-    out.push({ cite });
-    last = m.index + m[0].length;
+    if (group.length && text.slice(end, m.index).trim()) flush();  // 사이에 글이 있으면 다른 구간
+    if (!group.length) start = m.index;
+    group.push(cite); end = m.index + m[0].length;
   }
-  const rest = text.slice(last);
-  if (rest.trim() || !out.length) out.push({ text: rest });
-  return out;
+  flush();
+  plain(text.slice(last));
+  return out.length ? out : [{ parts: [], cites: [] }];
 }
 
-/**
- * 한 줄을 화면 조각으로: 마크다운 강조(**굵게**, *기울임*, `코드`)는 기호 없이 표시로 바꾸고(문서 보고서와 같은 parseInline),
- * 글 안의 근거 ID는 칩 자리로 나눈다.
- */
-export function inlineParts(text: string, cites: SummaryCite[]): SummaryPart[] {
-  return parseInline(text).flatMap((tk): SummaryPart[] =>
-    tk.type === "text" ? splitCites(tk.text, cites).filter((p) => "cite" in p || p.text) : [{ text: tk.text, style: tk.type }]);
-}
-
-/** 주장 하나를 글 + 근거 칩으로. 주장의 cites는 문장 밖에 따로 온다(#627 계약). */
-export function claimParts(claim: SummaryClaim, cites: SummaryCite[]): SummaryPart[] {
+/** 주장 하나: 문장 전체가 근거 구간이다. 주장의 cites는 문장 밖에 따로 온다(#627 계약). */
+export function claimSegment(claim: SummaryClaim, cites: SummaryCite[]): SummarySegment {
   const known = new Map(cites.map((c) => [c.cite, c]));
-  return [...inlineParts(claim.text, []), ...claim.cites.flatMap((k) => { const c = known.get(k); return c ? [{ cite: c }] : []; })];
+  return { parts: styled(claim.text), cites: claim.cites.flatMap((k) => { const c = known.get(k); return c ? [c] : []; }) };
 }
 
 export type SummaryBlock =
-  | { type: "heading"; parts: SummaryPart[] }
-  | { type: "paragraph"; parts: SummaryPart[] }
-  | { type: "list"; ordered: boolean; items: { marker: string; parts: SummaryPart[] }[] };
+  | { type: "heading"; segs: SummarySegment[] }
+  | { type: "paragraph"; segs: SummarySegment[] }
+  | { type: "list"; ordered: boolean; items: { marker: string; segs: SummarySegment[] }[] };
 
 /**
  * 정리 본문(Markdown)을 구조로 나눈다. IR · 공시 문서 보고서와 같은 파서(docReport.parseReportBlocks)를 써서
@@ -192,12 +205,23 @@ export type SummaryBlock =
  */
 export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
   return parseReportBlocks(body).flatMap((b): SummaryBlock[] => {
-    if (b.type === "heading") return [{ type: "heading", parts: inlineParts(b.text, cites) }];
-    if (b.type === "list") return [{ type: "list", ordered: b.ordered, items: b.items.map((it) => ({ marker: it.marker, parts: inlineParts(it.text, cites) })) }];
-    if (b.type === "paragraph" || b.type === "callout" || b.type === "footnote") return [{ type: "paragraph", parts: inlineParts(b.text, cites) }];
-    if (b.type === "mdtable") return [b.headers, ...b.rows].map((r) => ({ type: "paragraph" as const, parts: inlineParts(r.join(" · "), cites) }));
+    if (b.type === "heading") return [{ type: "heading", segs: citedSegments(b.text, cites) }];
+    if (b.type === "list") return [{ type: "list", ordered: b.ordered, items: b.items.map((it) => ({ marker: it.marker, segs: citedSegments(it.text, cites) })) }];
+    if (b.type === "paragraph" || b.type === "callout" || b.type === "footnote") return [{ type: "paragraph", segs: citedSegments(b.text, cites) }];
+    if (b.type === "mdtable") return [b.headers, ...b.rows].map((r) => ({ type: "paragraph" as const, segs: citedSegments(r.join(" · "), cites) }));
     return [];
   });
+}
+
+/**
+ * 근거 구간을 누를 때 갈 근거의 순번. 처음에는 첫 근거, 다시 누르면 다음 근거로 돌아가며 간다.
+ * 캔버스에 카드가 없는 근거(지워진 카드, 카드 밖 근거)는 건너뛴다. 갈 근거가 없으면 -1.
+ *
+ * @param last 바로 전에 간 순번(없으면 -1)
+ */
+export function nextCite(cites: SummaryCite[], alive: (c: SummaryCite) => boolean, last = -1): number {
+  for (let k = 1; k <= cites.length; k++) { const i = (last + k) % cites.length; if (alive(cites[i])) return i; }
+  return -1;
 }
 
 /**
