@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
@@ -15,6 +15,8 @@ ALIASES = {
     "LG유플러스": "LGU+", "엘지유플러스": "LGU+", "LGU": "LGU+", "LG U+": "LGU+",
     "SK브로드밴드": "SKB", "에스케이브로드밴드": "SKB",
 }
+# retrieval 응답의 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
+RETRIEVAL_COMPANY = {"SK브로드밴드": "SKB", "LG유플러스": "LGU+"}
 
 
 class Interpretation(BaseModel):
@@ -35,29 +37,65 @@ class Interpretation(BaseModel):
         return self._period_defaulted
 
 
+# ---- ② 도구 호출 루프가 내는 배치안(마감 도구 submit_plan의 인자) ----
+
+class PlanCard(BaseModel):
+    """LLM이 낸 카드 하나. 필드는 조회 기록과 대조해 확인한다(verify)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    key: str
+    kind: Literal["table", "doc", "dash", "compare", "news"]
+    table_id: str | None = None
+    rows: list[int] | None = None
+    cols: list[int] | None = None
+    document_id: str | None = None
+    panel: str | None = None
+    article_id: str | None = None
+    sources: list[str] | None = None
+    reason: str | None = None
+
+
+class PlanLink(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    source: str
+    target: str
+
+
+class Plan(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    cards: list[PlanCard]
+    links: list[PlanLink] = []
+
+
+# ---- 조회 기록: 이번 작업의 도구 결과에 나온 자료. 배치안의 ID는 여기 있어야 한다 ----
+
 @dataclass(frozen=True)
-class Candidate:
-    """② 후보 하나. fields는 결과 카드에 그대로 들어갈 필드다(코드가 만든다)."""
+class SeenTable:
+    """get_filing_table로 읽은 공시 표."""
 
-    id: str
-    kind: Literal["table", "dash", "doc", "news"]
-    fields: dict[str, Any]
-    title: str
-    snippet: str
+    table_id: str
+    company: str | None
+    rcept_date: date
+    n_rows: int
+    n_cols: int
+
+
+@dataclass(frozen=True)
+class SeenArticle:
+    """search_news 결과에 나온 기사(#611). 기사 ID·발행일은 retrieval 응답에서 코드가 옮긴다."""
+
+    article_id: str
+    company: str
     published_date: date
-    company: str | None = None
-    period: str | None = None  # 표만
-    extra: dict[str, Any] = field(default_factory=dict, compare=False)
 
 
-class Pick(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    id: str
-    reason: str
-
-
-class Picks(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    picks: list[Pick]
+@dataclass
+class Ledger:
+    tables: dict[str, SeenTable] = field(default_factory=dict)
+    docs: set[str] = field(default_factory=set)      # 본문·표·낱말 찾기로 내용을 본 문서의 document_id
+    panels: set[str] = field(default_factory=set)    # list_dashboard_panels로 받은 패널 ID
+    news: dict[str, SeenArticle] = field(default_factory=dict)  # search_news로 받은 기사(기사 ID → 기사)
+    calls: int = 0                                   # 부른 조회 도구 수(마감 도구 빼고)

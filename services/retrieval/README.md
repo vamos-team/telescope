@@ -49,6 +49,11 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 | `build_chart` | `kind`, `company`, `period`, `basis`, `unit` | 회사 재무 차트 스펙(ChartSpec v1). 점마다 값·cite·공시일. docs/ai/visualization.md |
 | `search_news` | `corp_code`, `keywords`, `date_from`, `limit` | 판의 뉴스 기사를 회사·낱말로 찾는다(제목·요약만, 글자 그대로). 기준 시점 이후 기사는 빠진다. cite는 `[news:{article_id}]`. docs/ai/agent-card-plan.md 8장 |
 | `search_document_tables` | `corp_code`, `keywords`, `limit` | 허용 문서(공시 원문·IR)의 원문 표에서 낱말이 든 행을 찾는다(글자 그대로, 대소문자 무시). 기준 시점 이후 문서는 빠진다. cite는 `[doc:{document_version_id}]`. docs/ai/agent-card-plan.md 8장 |
+| `search_filing_tables` | `q`, `limit` | 공시 재무제표·XBRL 주석 표에서 계정 이름이 낱말과 맞는 행을 찾는다(화면 검색과 같은 색인). 기준 시점 이후 공시는 빠진다. docs/ai/agent-card-plan.md 8.3 |
+| `list_note_tables` | `rcept_no`, `note_no`, `basis` | 공시 하나에서 주석 번호가 맞는 주석 표(XBRL 주석이 없으면 원문 주석 표). 기준 시점 이후 공시는 빈 목록. docs/ai/agent-card-plan.md 8.3 |
+| `list_document_units` | `document_version_id` | 허용 공용 문서의 본문 단위 목차(공시 절 `s12`, IR 쪽 `p3`). docs/ai/agent-card-plan.md 8.3 |
+| `get_document_unit` | `document_version_id`, `unit_id`, `start_char` | 허용 공용 문서의 본문 단위 하나(한 번에 6,000자, `next_start_char`로 이어 읽기). cite는 `[doc:{document_version_id}]`. docs/ai/agent-card-plan.md 8.3 |
+| `find_in_document` | `document_version_id`, `keywords` | 허용 공용 문서 하나의 본문에서 낱말이 나온 단위와 줄(글자 그대로, 대소문자 무시). docs/ai/agent-card-plan.md 8.3 |
 
 - 계정 키와 표준 계정 대응은 `stores/duckdb/grid.py`의 `ACCOUNTS`.
 - 손익·현금흐름은 기본이 누적 값, `cumulative: false`면 분기 3개월 값(3개월 값이 없는 분기는 `이번 누적 − 직전 분기 누적`을 `derived`로).

@@ -38,6 +38,7 @@ class FilingTable(BaseModel):
     report_code: str
     period: str
     title: str
+    note_no: str | None = None  # 주석 표의 주석 번호. 재무제표 본표는 None
     basis: Basis
     unit: str
     cols: list[Column]
@@ -58,6 +59,7 @@ class FilingTable(BaseModel):
             report_code=t["reportCode"],
             period=t["period"],
             title=t["title"],
+            note_no=t.get("noteNo"),
             basis="separate" if t["basis"] == "별도" else "consolidated",
             unit=t["unit"],
             cols=[
@@ -272,3 +274,78 @@ class DocumentTableHit(BaseModel):
 class DocumentTableSearch(BaseModel):
     data_version_id: int
     tables: list[DocumentTableHit]
+
+
+class FilingTableRowHit(BaseModel):
+    r: int
+    label: str
+    why: str
+
+
+class FilingTableHit(BaseModel):
+    table_id: str
+    company: str
+    title: str
+    basis: str | None
+    period: str | None
+    unit: str | None
+    score: float
+    rows: list[FilingTableRowHit]
+
+
+class FilingTableSearch(BaseModel):
+    data_version_id: int
+    tables: list[FilingTableHit]
+
+
+class NoteTable(BaseModel):
+    table_id: str
+    title: str
+    note_no: str | None
+    basis: str
+    source: Literal["xbrl", "doc"]
+
+
+class NoteTables(BaseModel):
+    data_version_id: int
+    tables: list[NoteTable]
+
+
+class DocumentUnitRef(BaseModel):
+    unit_id: str
+    title: str
+    page: int | None
+
+
+class DocumentUnits(BaseModel):
+    document_version_id: str
+    units: list[DocumentUnitRef]
+
+
+class DocumentUnit(BaseModel):
+    document_version_id: str
+    unit_id: str
+    title: str
+    page: int | None
+    text: str
+    table_ids: list[str]
+    total_chars: int
+    truncated: bool
+    next_start_char: int | None
+    cite: str
+
+
+class DocumentUnitMatch(BaseModel):
+    unit_id: str
+    title: str
+    page: int | None
+    lines: list[str]
+    table_ids: list[str]
+
+
+class DocumentFind(BaseModel):
+    document_version_id: str
+    keywords: list[str]
+    units: list[DocumentUnitMatch]
+    truncated: bool
+    cite: str
