@@ -55,8 +55,13 @@ public class CanvasEventService {
     private static final String LAYER_WORKSPACE = "L2_workspace";
     private static final String LAYER_EDITS = "L3_edits";
     private static final List<String> LAYER_ORDER = List.of(LAYER_SOURCES, LAYER_WORKSPACE, LAYER_EDITS);
+    /** 정리 카드 글({@code text}, 첫 주장) 최대 길이(#630). 넘으면 잘라 저장한다(전체 글은 research 정리 실행에 있다). */
+    static final int SUMMARY_TEXT_MAX = 500;
 
-    /** 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동)는 컨텍스트에 영향이 없다. */
+    /**
+     * 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동, AI 정리 카드 {@code add_summary}·{@code update_summary})는 컨텍스트에
+     * 영향이 없다. 정리 카드는 AI가 쓴 글이라 검토 입력이 아니다(#630, agent-summary.md 8.3).
+     */
     private static final Map<String, String> LAYER_OF = Map.ofEntries(
             Map.entry("add_card", LAYER_SOURCES), Map.entry("add_doc", LAYER_SOURCES),
             Map.entry("add_dash", LAYER_SOURCES), Map.entry("remove_card", LAYER_SOURCES),
@@ -154,6 +159,8 @@ public class CanvasEventService {
             case "add_dash" -> addCard(b, f, CardKind.DASH, props("panel", f.string("panel")));
             case "create_compare" -> addCompare(b, f);
             case "add_memo" -> addMemo(b, f);
+            case "add_summary" -> addCard(b, f, CardKind.SUMMARY, summaryProps(f));
+            case "update_summary" -> updateSummary(b, f);
             case "add_rows" -> updateTable(b, f, p -> p.put("rows", union(p.get("rows"), f.integers("rows"))));
             case "remove_row" -> updateTable(b, f, p -> p.put("rows", without(p.get("rows"), f.integer("r"))));
             case "select_period" -> updateTable(b, f, p -> p.put("vcol", f.integer("c")));
@@ -226,6 +233,51 @@ public class CanvasEventService {
         UUID id = f.uuid("cardId");
         CanvasCard card = card(b, id).orElseThrow();
         b.textVersion(id, card.changeText(text));
+        return true;
+    }
+
+    /**
+     * AI 정리 카드의 필드(#630): research 정리 실행 번호({@code summaryRunId})와 첫 주장({@code text}). 실행이 이 캔버스 것인지는
+     * 확인하지 않는다(research가 결과를 그 실행의 캔버스 권한으로만 보여 준다. 카드 구성 실행 번호와 같다).
+     */
+    private static Map<String, Object> summaryProps(EventFields f) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("summaryRunId", f.positiveId("summaryRunId"));
+        p.put("text", summaryText(f));
+        return p;
+    }
+
+    /**
+     * 정리 카드 글. 앞뒤 공백을 빼고 비면 거절하고, {@value #SUMMARY_TEXT_MAX}자(코드 포인트)를 넘으면 잘라 저장한다.
+     * 표시용 한 줄이고 전체 글은 research에 있어, 길다고 묶음(근거 선 포함)을 통째로 거절하지 않는다.
+     */
+    private static String summaryText(EventFields f) {
+        String text = f.string("text").strip();
+        if (text.isEmpty()) {
+            throw f.invalid("text", "비어 있을 수 없습니다");
+        }
+        if (text.codePointCount(0, text.length()) > SUMMARY_TEXT_MAX) {
+            text = text.substring(0, text.offsetByCodePoints(0, SUMMARY_TEXT_MAX));
+        }
+        return text;
+    }
+
+    /**
+     * 다시 생성(#630): 정리 카드가 새 실행을 가리키게 {@code summaryRunId}·{@code text}를 바꾼다. 위치·만든 곳·카드 메모는 그대로다.
+     * 사용자가 글을 고치는 이벤트가 아니다(정리 글은 AI가 쓴 글이고 고치지 않는다). 지운 카드면 무시한다.
+     */
+    private boolean updateSummary(Batch b, EventFields f) {
+        Optional<CanvasCard> found = card(b, f.uuid("cardId"));
+        if (found.isEmpty()) {
+            return false;
+        }
+        CanvasCard card = found.get();
+        if (card.getKind() != CardKind.SUMMARY) {
+            throw f.invalid("cardId", "AI 정리 카드가 아닙니다");
+        }
+        Map<String, Object> props = CanvasJson.readMap(card.getProps());
+        props.putAll(summaryProps(f));
+        card.replaceProps(CanvasJson.write(props));
         return true;
     }
 

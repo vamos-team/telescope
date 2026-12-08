@@ -598,6 +598,86 @@ class CanvasEventServiceTest {
         assertThat(cardView(owner, id)).containsEntry("createdSource", "web").containsEntry("cardPlanRunId", null);
     }
 
+    // ---- AI 정리 카드(#630) ----
+
+    @Test
+    void stela가_놓은_정리_카드는_실행_번호와_첫_주장을_담고_만든_곳이_stela로_남는다() {
+        UUID table = addTable(owner);
+        UUID summary = UUID.randomUUID();
+        CanvasEventsResponse response = eventService.apply(canvasId, editor, batch(
+                event("add_summary", "cardId", summary, "summaryRunId", 31, "text", "  SKT 감가상각비가 줄었다  ",
+                        "x", 880, "y", 120),
+                event("add_link", "linkId", UUID.randomUUID(), "source", table, "target", summary)),
+                RequestSource.STELA);
+
+        Map<String, Object> view = cardView(viewer, summary);
+        assertThat(view.get("kind")).isEqualTo(CardKind.SUMMARY);
+        assertThat(((Number) view.get("summaryRunId")).longValue()).isEqualTo(31L);
+        assertThat(view).containsEntry("text", "SKT 감가상각비가 줄었다").containsEntry("createdSource", "stela")
+                .containsEntry("x", 880.0).doesNotContainKey("textVersion");  // 메모 본문 경로(버전·작성자 제한)가 아니다
+        assertThat(response.textVersions()).doesNotContainKey(summary.toString());
+        assertThat(canvasService.snapshot(canvasId, owner).cards()).anySatisfy(c ->
+                assertThat(c).containsEntry("id", summary).containsEntry("text", "SKT 감가상각비가 줄었다"));
+        assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.text()).contains("AI 정리를 만듦");
+    }
+
+    @Test
+    void 다시_생성은_같은_카드의_실행_번호와_글만_바꾸고_위치와_만든_곳은_그대로다() {
+        UUID summary = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_summary", "cardId", summary, "summaryRunId", 31,
+                "text", "처음 정리", "x", 5, "y", 6)), RequestSource.STELA);
+
+        CanvasEventsResponse response = eventService.apply(canvasId, editor, batch(
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", "다시 만든 정리")));
+
+        assertThat(response.firstChangedLayer()).isNull();  // AI가 쓴 글이라 검토 컨텍스트에 영향이 없다
+        Map<String, Object> view = cardView(owner, summary);
+        assertThat(((Number) view.get("summaryRunId")).longValue()).isEqualTo(32L);
+        assertThat(view).containsEntry("text", "다시 만든 정리").containsEntry("createdSource", "stela")
+                .containsEntry("x", 5.0).containsEntry("y", 6.0);
+        assertThat(events()).last().extracting(CanvasEvent::getType).isEqualTo("update_summary");
+        assertThat(canvasService.activities(canvasId, owner)).first()
+                .satisfies(a -> assertThat(a.text()).isEqualTo("AI 정리를 다시 만듦"));
+    }
+
+    @Test
+    void 정리_카드_글은_상한을_넘으면_잘라_저장하고_비면_거절한다() {
+        UUID summary = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_summary", "cardId", summary, "summaryRunId", 31,
+                "text", "가".repeat(CanvasEventService.SUMMARY_TEXT_MAX) + "넘친 글")));
+        assertThat(cardView(owner, summary).get("text")).isEqualTo("가".repeat(CanvasEventService.SUMMARY_TEXT_MAX));
+
+        for (Map<String, Object> bad : List.of(
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 31, "text", "   "),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 31),
+                event("add_summary", "cardId", UUID.randomUUID(), "text", "실행 번호 없음"),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 0, "text", "0"),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", "31", "text", "문자열"),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 1.5, "text", "소수"),
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", " "),
+                event("update_summary", "cardId", addTable(owner), "summaryRunId", 32, "text", "표 카드"))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(bad)))
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        assertThatThrownBy(() -> eventService.apply(canvasId, viewer, batch(
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", "보기 권한"))))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.CANVAS_EDIT_DENIED);
+    }
+
+    @Test
+    void 지워진_정리_카드를_다시_생성하는_이벤트는_무시한다() {
+        UUID summary = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(
+                event("add_summary", "cardId", summary, "summaryRunId", 31, "text", "정리"),
+                event("remove_card", "cardId", summary)));
+        int before = events().size();
+
+        eventService.apply(canvasId, editor, batch(
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", "늦은 다시 생성")));
+
+        assertThat(events()).hasSize(before);
+    }
+
     private UUID addTable(Long who) {
         UUID id = UUID.randomUUID();
         eventService.apply(canvasId, who, batch(event("add_card", "cardId", id,
