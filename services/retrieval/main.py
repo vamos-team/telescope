@@ -15,6 +15,7 @@ from http_metrics import install_metrics
 from screen import router as screen_router
 from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersionStore
+from stores.embedder import QueryEmbedder
 from stores.files.prepared import PreparedStore
 
 
@@ -28,6 +29,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "settings": resolved,
                 "versions": versions,
                 "documents": DocumentStore(resolved),
+                "embedder": QueryEmbedder(resolved.model_server_url, resolved.model_server_timeout_seconds),
                 "prepared": PreparedStore(resolved),
             }
         versions.close()
