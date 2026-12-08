@@ -236,3 +236,20 @@ class UploadedDocument(BaseModel):
             tags=p.tags,
             cite=f"[{doc}]",
         )
+
+
+class NewsArticle(BaseModel):
+    article_id: str
+    title: str
+    publisher: str
+    published_date: str
+    url: str | None
+    description: str | None
+    image_url: str | None
+    matched: int
+    cite: str
+
+
+class NewsSearch(BaseModel):
+    data_version_id: int
+    articles: list[NewsArticle]
