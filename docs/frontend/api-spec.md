@@ -187,7 +187,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 3.1 `GET /api/v1/canvases`
 
-내가 볼 수 있는 캔버스 목록(페이지 홈 C00). 소유한 것과 초대받은 것을 담는다. 최근 수정 순. 서버 모드는 홈에 들어올 때마다 다시 읽는다(`loadCanvases`).
+내가 볼 수 있는 캔버스 목록(페이지 홈 C00). 소유한 것과 초대받은 것을 담는다. 최근 수정 순. 서버 모드는 홈에 들어올 때마다 다시 읽는다(`loadCanvases`). 항목마다 만든 곳 `createdSource`(`web` · `stela`, #570)가 오고, 화면은 `stela`면 타일 이름 앞에 스텔라 그림을 붙인다(#569, 표시용. 비었거나 다른 값은 `web`).
 
 
 | 쿼리       | 설명                                                                               | 타입      |
@@ -206,6 +206,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `updatedAt` | 마지막 수정 시각                                           | string |
 | `updatedBy` | 마지막 수정자 `UserRef`                                   | object |
 | `cardCount` | 카드 수                                                | number |
+| `createdSource` | 만든 곳 `web` / `stela` (#570, 표시용) | string |
 
 
 - 화면 메타(`CanvasMeta`)로 바꿀 때(`metaOfServer`): `updatedAt` → `updated`, `cardCount` → `count`, `owner`·`updatedBy`는 이름, `dept`는 소유자 부서, `myRole`은 그대로 둬서 `roleOf`가 이 값을 쓴다.
@@ -242,8 +243,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 응답 `data`  | 설명                                                                                                                                                                                                                           | 타입         |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `meta`     | 3.1의 항목 하나(`{ id, name, quarter, owner, myRole, updatedAt, updatedBy, cardCount }`). 화면은 홈 목록에도 넣어 페이지 정보가 홈을 거치지 않고 열어도 보이게 한다                                                                                              | object     |
-| `cards`    | 카드 목록. 공통 `{ id, kind, x, y, memo?, memoVersion?, memoBy?, createdBy? }` + 종류별 필드(3.5). 메모 카드는 `text`, `textVersion`(`memo` · `memoBy` 없음). `createdBy`는 만든 사람, `memoBy`는 카드 메모를 단 사람(#186, 예전 카드 메모는 `null`). 둘 다 `UserRef` | Card\[\]   |
+| `meta`     | 3.1의 항목 하나(`{ id, name, quarter, owner, myRole, updatedAt, updatedBy, cardCount, createdSource }`). 화면은 홈 목록에도 넣어 페이지 정보가 홈을 거치지 않고 열어도 보이게 한다                                                                                              | object     |
+| `cards`    | 카드 목록. 공통 `{ id, kind, x, y, memo?, memoVersion?, memoBy?, createdBy? }` + 종류별 필드(3.5). 메모 카드는 `text`, `textVersion`(`memo` · `memoBy` 없음). `createdBy`는 만든 사람, `memoBy`는 카드 메모를 단 사람(#186, 예전 카드 메모는 `null`). 둘 다 `UserRef`. 만든 경로 `createdSource`(`web` · `stela`)와 AI 카드 구성 실행 번호 `cardPlanRunId`(없으면 `null`)도 온다(#571). 화면은 `stela`이면 카드 밖 오른쪽 위에 스텔라 그림을 붙인다(#569, 표시용). 실행 번호는 표시하지 않는다 | Card\[\]   |
 | `links`    | `{ id, source, target, memo, memoVersion, memoBy? }` 목록. `memoBy`는 선 메모를 마지막으로 고친 사람 `UserRef`                                                                                                                               | Link\[\]   |
 | `lastSeq`  | 마지막 이벤트 번호                                                                                                                                                                                                                   | number     |
 | `warnings` | 복원하지 못한 카드의 이유. 서버는 표 카드의 원본 표가 있는지 확인하지 않으므로 표 카드 원본 없음은 여기에 오지 않는다(#266, 아래). 비어 있지 않으면 화면이 "'{이름}' 캔버스 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다."                                                                                  | string\[\] |
@@ -354,6 +355,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 ```
 
 - 새 카드를 만드는 이벤트(`add_card`, `add_doc`, `add_dash`, `add_memo`, `create_compare`)는 위치(`x`, `y`)를 함께 보낸다. 예전 시각화 카드는 `create_compare`(`view: chart`)로 만들었다. 시각화를 비교 카드에 합친 뒤(D35)에는 보내지 않는다.
+- AI 카드 구성 배치안(7.8)으로 놓는 카드의 `add_card` · `add_doc` · `add_dash` · `create_compare`에는 선택 필드 `cardPlanRunId`(배치안 `id`, 1 이상의 정수)를 싣는다. 정수가 아니거나 0 이하면 묶음 전체가 `400 C001`이므로 양의 정수일 때만 싣는다. 받는 화면은 이벤트의 `cardPlanRunId`를 카드에 남기고(표시는 하지 않음), 메시지의 `source`가 `stela`면 stella가 만든 카드로 보고 스텔라 그림을 붙인다(비었거나 다른 값이면 `web`, #569). 이벤트에 `createdSource`를 넣어도 서버는 쓰지 않는다.
 - `baseVersion`은 고치기 시작할 때 알고 있던 그 글의 버전이다. 한 묶음 안에서 같은 글을 여러 번 고쳤으면 마지막 것만 보낸다(같은 카드의 이동도 마지막 위치만).
 - 되돌리기 · 다시 실행(#614)은 화면에서만 처리하고 반대 이벤트를 같은 규약으로 보낸다(서버 변경 없음). 카드 올리기 → `remove_card`, 옮기기 → 이전 좌표 `move_card`, 글 고치기 → 이전 글(`baseVersion`은 그때 알고 있는 버전), 선 연결 → `remove_link`. 다시 실행의 카드 · 연결은 같은 ID로 다시 만든다(서버가 지운 ID를 다시 받음). 보내기 전에 지금 상태가 내가 바꾼 값과 다르거나, 서버가 거절(4xx · `409 K003`)하면 안내하고 그 항목을 기록에서 뺀다(거절이면 서버 상태로 다시 읽음).
 - 화면 안(목업 계산 엔진)에서는 기존 snake_case 형식(`card_id`)을 쓰고, 서버로 보낼 때만 이 형식으로 바꾼다(`services/frontend/src/sync/protocol.ts`).
@@ -931,7 +933,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
 - **폴링 (`GET /api/v1/jobs/{jobId}`)**: 기존 `waitJob`과 같은 간격(2초, RUNNING 1분 초과 시 5초)으로 `SUCCEEDED`·`FAILED`까지 폴링하며 경과 시간과 진행 상태를 표시한다.
 - **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`), 뉴스 카드는 제외), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
-- **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 원본 표 기준으로 행·열 슬라이스를 검증한 뒤 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한다. 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)으로 보내고 `flush()` 저장 응답을 확인한 뒤 완료 안내를 표시한다(실패 시 `다시 저장` 제공). 연결 이유(`links[].memo`)는 선 메모(`set_link_memo`)로 저장하지 않고 배치 직후 결과 안내에만 표시한다(#528). 응답의 `asOfDate`는 완료 안내에 `"기준: YYYY-MM-DD"`로 표시한다.
+- **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 원본 표 기준으로 행·열 슬라이스를 검증한 뒤 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한다. 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)으로 보내고(카드를 만드는 이벤트에는 `cardPlanRunId`를 싣는다, 3.6, #569) `flush()` 저장 응답을 확인한 뒤 완료 안내를 표시한다(실패 시 `다시 저장` 제공). 연결 이유(`links[].memo`)는 선 메모(`set_link_memo`)로 저장하지 않고 배치 직후 결과 안내에만 표시한다(#528). 응답의 `asOfDate`는 완료 안내에 `"기준: YYYY-MM-DD"`로 표시한다.
 - **실패와 빈 결과 구분**: 작업 `FAILED`·권한/네트워크 오류는 `errorMessage`와 함께 오류 배너 + `다시 시도`로 안내하고, `SUCCEEDED`이지만 `plan.cards`가 비면 `warnings[0]`을 경고 배너로 표시해 구분한다(전체 문서 폴백 없음).
 
 ## 8. 오류 처리 (화면)

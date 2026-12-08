@@ -92,6 +92,7 @@ describe("promptLayout", () => {
         ],
       },
     });
+    expect(plan.planId).toBe(12);
     expect(plan.asOfDate).toBe("2026-03-31");
     expect(plan.droppedCount).toBe(1);
     expect(plan.cards).toHaveLength(5);
@@ -169,6 +170,30 @@ describe("promptLayout", () => {
     for (const p of positions.values()) {
       expect(p.x).toBeGreaterThanOrEqual(40 + 420 + LAYOUT_COL_GAP);
     }
+  });
+
+  it("puts the plan run id (planId) on every card it places, and omits it without one (#569)", async () => {
+    const runIds: (number | undefined)[] = [];
+    let seq = 0;
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {}),
+      addTableCard: vi.fn((_t, _r, _c, _v, _p, run) => { runIds.push(run); return `u${++seq}`; }),
+      addDocCard: vi.fn((_d, _p, run) => { runIds.push(run); return `u${++seq}`; }),
+      addDash: vi.fn((_d, _p, run) => { runIds.push(run); return `u${++seq}`; }),
+      createCompare: vi.fn((_s, _o, _p, run) => { runIds.push(run); return `u${++seq}`; }),
+      addLink: vi.fn(() => `l${++seq}`),
+    };
+    const plan = await runLocalPromptLayout("SKT 영업이익 감소", { delayMs: 0, pageQuarter: "2026년 1분기" });
+    const opts = { existingRects: [], fetchTable: async (tid: string) => fakeTable(tid, 15), hasDoc: () => true };
+
+    await applyPromptLayout(cv, { ...plan, planId: 7 }, opts);
+    expect(runIds.length).toBeGreaterThan(0);
+    expect(runIds.every((r) => r === 7)).toBe(true);
+
+    runIds.length = 0;
+    await applyPromptLayout(cv, plan, opts);
+    expect(runIds.every((r) => r === undefined)).toBe(true);
   });
 
   it("skips table cards whose requested rows or cols do not exist in the source table along with dependent compare/links", async () => {

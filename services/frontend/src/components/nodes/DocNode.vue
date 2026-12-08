@@ -226,7 +226,7 @@ async function openStatements() {
 </script>
 
 <template>
-  <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
+  <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
     <SideHandles />
     <header class="drag-handle"><span class="kind" :data-kind="d.kind">{{ KIND_LABEL[d.kind] }}</span>

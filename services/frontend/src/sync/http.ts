@@ -12,7 +12,9 @@ import type { EventsResponse, TextVersions, UserRef } from "./protocol";
 export interface ServerCard {
   id: string; kind: string; x: number; y: number;
   text?: string | null; textVersion?: number; memo?: string | null; memoVersion?: number;
-  createdBy?: UserRef; memoBy?: UserRef | null; [k: string]: unknown;
+  createdBy?: UserRef; memoBy?: UserRef | null;
+  /** 만든 곳 web · stela, AI 카드 구성 실행 번호(#571, 표시용). 예전 카드는 web · null */
+  createdSource?: string; cardPlanRunId?: number | null; [k: string]: unknown;
 }
 
 export type ServerRole = "owner" | "edit" | "view";
@@ -21,6 +23,8 @@ export type ServerRole = "owner" | "edit" | "view";
 export interface CanvasSummary {
   id: number; name: string; quarter: string; owner: UserRef; myRole: ServerRole;
   updatedAt: string; updatedBy: UserRef; cardCount: number;
+  /** 캔버스를 만든 곳 web · stela(#570, 표시용). 예전 캔버스는 web */
+  createdSource?: string;
 }
 
 /** GET /api/v1/canvases/{id} 응답의 data. */

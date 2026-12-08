@@ -137,6 +137,14 @@ it("내가 지운 카드를 되돌리려 하면 원인을 단정하지 않는 �
   expect(cv.error).toBe("캔버스가 그사이 바뀌어 되돌릴 수 없습니다. 이 항목은 되돌리기 기록에서 뺐습니다.");
 });
 
+it("다시 실행은 카드 구성 배치안 번호(cardPlanRunId)도 다시 보낸다", async () => {
+  const cv = setup();
+  const id = cv.addDash("opi", { x: 0, y: 0 }, 7); await tick();
+  cv.undo(); cv.queue = [];
+  cv.redo();
+  expect(cv.queue).toMatchObject([{ type: "add_dash", card_id: id, cardPlanRunId: 7 }]);
+});
+
 it("단축키: 입력 중에는 캔버스 되돌리기가 끼어들지 않는다", () => {
   const k = (o: Partial<KeyboardEvent>) => ({ key: "z", code: "KeyZ", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
   expect(undoShortcut(k({ metaKey: true }), false)).toBe("undo");
