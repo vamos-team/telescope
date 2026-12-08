@@ -920,8 +920,8 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 **저장 때 cite 재확인** (`SummaryResultHandler`, ai-contract 2.14 C6 · C9 · C10)
 
-- 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드, 허용 문서다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
-- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다.
+- 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드다. 문서는 허용 문서 중 **고른 문서 카드**(`docId` = 문서 번호)의 버전만 범위에 든다. 허용 문서 목록(분석과 같은 캔버스 전체 규칙)에 있어도 고르지 않은 문서는 근거가 아니다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
+- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
 - `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
 - `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
 - `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
@@ -929,9 +929,9 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 **저장 때 차트 재확인** (`SummaryCharts`, 설계 7.3 "research가 `charts[]`에 하는 확인")
 
 - 차트 점의 cite는 그 회사 재무제표 셀이라 고른 카드의 행·열과 다를 수 있어 cite 범위로는 보지 않는다. research는 차트를 다시 계산하지 않는다(`build_chart`를 부르지 않는다).
-- 아래가 어긋난 차트만 빼고 수를 `droppedChartCount`에 남긴다: 2개 이하(넘는 것부터), 같은 `key`는 하나만, `args.kind`가 차트 프리셋(`kpis` 제외), `args.unit`이 `eok`, `args.company`가 통신 3사이고 결과 회사(`summary.companies`) 안, 기간 라벨(`2025`, `2025Q3`)의 기간 끝이 기준 시점 이하, 값이 있는 점의 `publishedDate`가 있고 기준 시점 이하.
+- 아래가 어긋난 차트만 빼고 수를 `droppedChartCount`에 남긴다: 2개 이하(넘는 것부터), 같은 `key`는 하나만, `args.kind`가 차트 프리셋(`kpis` 제외), `args.unit`이 `eok`, `args.company`가 통신 3사이고 결과 회사(`summary.companies`) 안, `spec.labels`가 비지 않은 목록이고 라벨이 모두 기간 모양(`2025`, `2025Q3`)이며 기간 끝이 기준 시점 이하(읽을 수 없는 라벨이 하나라도 있으면 뺀다), 값이 있는 점의 `publishedDate`가 있고 기준 시점 이하.
 - 주장을 뺐으면 `claimIndexes`를 남은 주장 순번으로 다시 매기고, 이어진 주장이 모두 빠진 차트는 뺀다.
-- `charts`가 목록이 아니면 비우고 1로 센다.
+- `charts`가 목록이 아니면 비우고 1로 센다. job-shell은 차트 칸을 보지 않아, 차트가 틀려도 주장 · 본문은 저장된다.
 
 ## 8. 코드와의 대응
 

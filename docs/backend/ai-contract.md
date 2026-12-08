@@ -666,7 +666,7 @@ def register(registry: PipelineRegistry) -> None:
 - 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
 - **범위 고정**: `asOfDate`·허용 문서 ID·`dataVersion`(판·`embed`·공용 문서 내용 버전)은 분석과 같이 `JobContext`로 고정한다(2.14). `instruction`·`selectedCardIds`·`canvas`는 payload에만 있어 범위를 바꾸지 못한다.
 - **요청 확인**(어긋나면 `422`): `instruction`은 앞뒤 공백을 지운 뒤 1~2,000자, `selectedCardIds`는 1~50개·중복 없음·모두 `canvas.cards`의 `id`에 있어야 한다. 허용 문서는 분석과 같은 규칙(기준 시점 뒤 발행 금지, 예산서 하나까지, 중복 금지, 공용 문서면 판과 `embed` 필요)이다. research가 같은 조건을 먼저 확인해 화면에 `400 C001`로 돌려준다.
-- **결과 확인**(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)과 `summary`(객체)가 있어야 하고, `summary.charts`는 있으면 목록이어야 한다. 칸별 확인, cite 재확인(C6·C9·C10), 차트 재확인은 research가 저장할 때 한다(`api-spec.md` 7.9). 어긋난 차트는 작업을 실패시키지 않고 그 차트만 뺀다.
+- **결과 확인**(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)과 `summary`(객체)가 있어야 한다. 칸별 확인, cite 재확인(C6·C9·C10), 차트 재확인은 research가 저장할 때 한다(`api-spec.md` 7.9). 차트 칸이 목록이 아니거나 어긋나도 작업을 실패시키지 않고 research가 그 차트만 뺀다(주장·본문은 살린다).
 - **시간 상한** `SUMMARY_TIMEOUT_SECONDS`(기본 300초, 카드 구성과 같은 임시 값). 넘기면 `FAILED`.
 - **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만들고(발행일은 기준 시점), 뉴스·정리 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 정리")과 `charts`(빈 목록)도 채운다. 가짜임을 `gaps`·`meta.warnings`에 밝힌다(`fake_summary_result`). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
 - **등록**: 실제 모드는 ai 등록 함수(`summary/register.py`)가 `JobType.SUMMARY`가 있으면 붙인다(설계 7.1). 붙이지 않으면 `501`.
