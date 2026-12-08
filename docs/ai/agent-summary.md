@@ -231,7 +231,7 @@ flowchart LR
 
 - 숫자 검사는 `prediction.pipeline.numbers`(#364 기간 매칭 포함)를 쓴다. 검사 전에 cite와 회사 수 표기(`통신 3사`의 `3사`)를 지운다. 마크다운 번호 목록(`1. `)과 헤더 번호(`## 1.`)는 검사에서 뺀다. 기간 표기(`4Q25`, `2026년 1분기`)는 남겨 기간 바꿔치기(`4Q24` 값을 `4Q25`로 쓰기)를 막는다.
 - 계산 사실(기간 간 증감·회사 간 비교)의 숫자는 `inputs`를 모두 인용했을 때만 쓸 수 있다. 독자가 cite를 따라가 두 값을 모두 확인할 수 있어야 한다.
-- 증감 표현이 붙은 숫자는 "~으로"(시점 값, `590.7십억원으로 줄었다`)가 아니면 증감 금액(`29.3십억원 줄었다`)으로 보고(숫자가 나온 자리마다 본다. 앞의 "10십억원으로"가 뒤의 같은 값 "10십억원 증가"를 풀지 않는다), 방향이 있는 근거(계산한 증감·증감률, 대시보드 성장률 점. 성장률 점은 그 기간으로만)와만 맞춘다. 시점 값을 증감처럼 쓰면(`전년 대비 590.7십억원 늘었다`) 뺀다.
+- 증감 표현이 붙은 숫자는 "~으로"·"~보다"·"~에서"(시점 값과 비교 기준, `590.7십억원으로 줄었다`, `620.0십억원보다 줄었다`)가 아니면 증감 금액(`29.3십억원 줄었다`)으로 보고(숫자가 나온 자리마다 본다. 앞의 "10십억원으로"가 뒤의 같은 값 "10십억원 증가"를 풀지 않는다), 방향이 있는 근거(계산한 증감·증감률, 대시보드 성장률 점. 성장률 점은 그 기간으로만)와만 맞춘다. 시점 값을 증감처럼 쓰면(`전년 대비 590.7십억원 늘었다`) 뺀다.
 - 메모 숫자는 cite 없는 `(메모)` 문장에만 허용한다. 공시 cite를 단 문장에 메모 숫자를 쓰면 공시가 그 숫자의 출처처럼 보이므로 뺀다.
 - 마침표 뒤에 따로 붙은 cite(`…줄었다. [cite]`)는 앞 문장의 cite로 본다.
 - 부호로 적힌 음수 근거(`-10.0`)는 글에 부호·감소 표현·손실 표현(손실·적자·마이너스. "실적자료"처럼 다른 단어 안의 일부는 제외)이 있을 때만 맞는 것으로 본다. 공유 함수 `numbers()`는 방향 없는 글을 통과시키므로 정리 쪽에서 막는다.
@@ -368,12 +368,13 @@ flowchart LR
   "asOfDate": "2026-03-31", "instruction": "…", "selectedCardIds": ["0d9f…", "a12…"],
   "requestedBy": 7, "createdAt": "2026-12-08T17:00:00",
   "evidenceCards": [ { "id": "0d9f…", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5, 6], "cols": [0, 1], "edits": {}, "memo": null } ],
+  "evidenceLinks": [ { "source": "0d9f…", "target": "a12…", "memo": "IR 설명과 표 수치가 일치하는지" } ],
   "result": { "schemaVersion": 1, "summary": { … 7.3 … }, "meta": { … 7.3 … } }
 }
 ```
 
 - `result`는 7.3을 research가 재확인한 뒤의 값이다. 작업이 끝나기 전에는 `null`.
-- `evidenceCards[]`는 실행할 때의 근거 카드 스냅샷이다(8.2).
+- `evidenceCards[]`·`evidenceLinks[]`는 실행할 때의 근거 카드와 그 사이 연결의 스냅샷이다(8.2).
 
 ## 8. AI 정리 카드 [합의: frontend #628, backend #630]
 
@@ -383,7 +384,7 @@ flowchart LR
 |---|---|---|
 | 카드에 저장하는 값 | `{ kind: "summary", summaryRunId, text }`. `text`는 첫 주장 문장(카드 제목, 왼쪽 목록, 활동 로그, 결과를 못 불러올 때 표시용) | `title`·`sources`·`evidenceHash`를 카드에 둔다: 근거 카드와 지문은 실행 결과에 이미 있어 두 곳에 두면 어긋날 수 있고, 지문 계산식을 화면과 stella가 따로 구현해야 한다 |
 | 다시 생성 이벤트 | `update_summary { cardId, summaryRunId, text }` | `set_summary_run`: 같은 일이고 바꾸는 칸만 다르다 |
-| "근거 바뀜" 판단 | `GET /api/v1/summaries/{id}`의 `evidenceCards[]`(실행할 때 근거 카드의 `id`, `kind`, 위치를 뺀 종류별 필드, 카드 메모)를 화면이 지금 카드와 견준다. 다르거나 카드가 없으면 "근거 바뀜" | 카드의 `evidenceHash`와 견준다: stella가 만든 카드에는 화면과 같은 식으로 계산한 지문이 없다. 스냅샷 비교는 누가 카드를 놓았든 같은 결과를 낸다 |
+| "근거 바뀜" 판단 | `GET /api/v1/summaries/{id}`의 `evidenceCards[]`(실행할 때 근거 카드의 `id`, `kind`, 위치를 뺀 종류별 필드, 카드 메모)와 `evidenceLinks[]`(그 카드 사이의 연결과 선 메모)를 화면이 지금 캔버스와 견준다. 다르거나 카드가 없으면 "근거 바뀜" | 카드의 `evidenceHash`와 견준다: stella가 만든 카드에는 화면과 같은 식으로 계산한 지문이 없다. 스냅샷 비교는 누가 카드를 놓았든 같은 결과를 낸다 |
 
 ### 8.1 저장과 카드
 
@@ -406,7 +407,8 @@ sequenceDiagram
 - research는 `summary_run`(캔버스 ID, 실행한 사람, `instruction`, `selectedCardIds`, 판, 허용 문서, 캔버스 스냅샷과 `lastSeq`, 결과 JSONB, 만든 시각)을 쌓는다. 고치지 않는다(K7).
 - 캔버스 카드에는 실행 번호와 첫 주장만 둔다. 주장 목록·본문·cite는 research에서 읽는다. 결과 권한은 그 캔버스 권한을 따른다.
 - 카드는 작업이 끝난 뒤 **부른 쪽**(화면 또는 stella)이 `add_summary`로 놓는다. research는 캔버스에 쓰지 않는다(카드 구성과 같다). 놓기 전에 사용자가 나가면 카드는 없지만 `summary_run`은 남아 목록 API로 다시 열 수 있다.
-- 근거 선은 `selectedCardIds`의 카드에서 정리 카드로 긋는다(`add_link`, 같은 묶음).
+- 근거 선은 `selectedCardIds`에서 `result.meta.skippedCards[].cardId`를 뺀 카드에서 정리 카드로 긋는다(`add_link`, 같은 묶음). 뉴스 카드처럼 쓰지 못한 카드가 근거로 쓴 것처럼 이어지지 않게 한다. 선은 표시일 뿐이고 cite 범위 확인(7.3)과는 별개다.
+- 카드의 `text`는 `result.summary.claims[0].text`다. 주장이 없으면 `body`에서 cite(`[…]`)와 마크다운 머리 기호(`#`, `-`, `1.`)를 지운 첫 문장을 쓴다. 화면과 stella가 같은 규칙을 쓴다. 길이는 canvas가 받는 상한(#630)에서 자른다.
 - 만든 곳은 다른 카드처럼 `createdSource`(`web`·`stela`)로 남는다. 보라색 머리(`kind === "summary"`, AI가 쓴 내용)와 스텔라 그림(`createdSource === "stela"`, stella가 놓은 카드)은 뜻이 다르고 함께 뜰 수 있다(#628).
 
 ### 8.2 다시 생성과 근거 바뀜
@@ -422,6 +424,8 @@ sequenceDiagram
   | `dash` | `panel` |
   | `compare`·`chart` | `sources` |
   | `memo` | `text` |
+
+- 선 메모도 정리 입력이다(6장 ①). 그래서 응답에 `evidenceLinks[]`(대상 카드 사이의 연결: `source`, `target`, `memo`)를 함께 싣고, 화면은 지금 캔버스에서 같은 카드 사이의 연결과 견준다. 연결이 생기거나 없어지거나 선 메모가 바뀌면 "근거 바뀜"이다. 정리 카드로 가는 근거 선은 대상이 아니다(양 끝이 모두 대상 카드인 연결만 본다).
 
 ### 8.3 검토·카드 구성과의 관계
 
@@ -481,7 +485,7 @@ JSON Schema로 풀면:
 | 1 | `POST /api/v1/summaries` `{ canvasId, selectedCardIds, instruction }` | `202 { jobId, summaryId }` |
 | 2 | `GET /api/v1/jobs/{jobId}` | `SUCCEEDED`·`FAILED`까지 폴링. 실패면 `errorMessage`를 도구 오류로 돌려준다 |
 | 3 | `GET /api/v1/summaries/{summaryId}` | 7.5의 응답 |
-| 4 | `POST /api/v1/canvases/{canvasId}/events` | 한 묶음(`requestId` 하나)으로 `add_summary { cardId, summaryRunId, text, x, y }`와 `card_ids`마다 `add_link { source: 근거 카드, target: 정리 카드 }`. `text`는 `result.summary.claims[0].text`(주장이 없으면 본문 첫 문장). `X-Client-Source: stela` |
+| 4 | `POST /api/v1/canvases/{canvasId}/events` | 한 묶음(`requestId` 하나)으로 `add_summary { cardId, summaryRunId, text, x, y }`와 `add_link { source: 근거 카드, target: 정리 카드 }`. 선은 `card_ids`에서 `result.meta.skippedCards[].cardId`를 뺀 카드에만 긋는다. `text`는 8.1의 규칙(첫 주장, 없으면 cite와 마크다운 머리 기호를 지운 본문 첫 문장). `X-Client-Source: stela` |
 
 돌려주는 값:
 
@@ -554,7 +558,7 @@ services/agent/summary/prompts/
 | # | 내용 | 막히는 곳 | 담당 |
 |---|---|---|---|
 | S1 | `JobType.SUMMARY`, 요청 모델, 결과 확인, 시간 상한, 가짜 모드 | agent 등록(그 전에는 건너뜀) | backend #630(job-shell) |
-| S2 | `summary_run` 저장, 공개 API(7.5), cite 재확인, `evidenceCards` | 결과 저장·조회 | backend #630(research) |
+| S2 | `summary_run` 저장, 공개 API(7.5), cite 재확인, `evidenceCards`·`evidenceLinks` | 결과 저장·조회 | backend #630(research) |
 | S3 | 카드 종류 `summary`, 이벤트 `add_summary`·`update_summary` | 카드 저장 | backend #630(canvas) |
 | S4 | 카드 고르기 → 지시 → 생성 → 다시 생성, 보라색 머리, 근거 바뀜, 외부 AI 안내 | 사용자 흐름 | frontend #628 |
 | S5 | stella 도구 `summarize_cards`(9장) | stella에서 부르기 | telescope-cli(S2·S3 뒤) |
