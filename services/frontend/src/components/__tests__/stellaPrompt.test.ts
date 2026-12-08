@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PLAN_EXAMPLE, STELLA_GREETING, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
-import { EXTERNAL_AI_PROMPT_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../../sync/config";
+import { EXTERNAL_AI_STELLA_NOTICE } from "../../sync/config";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
 import chipsSource from "../SelectionChips.vue?raw";
@@ -67,12 +67,12 @@ describe("입력창 동작", () => {
   });
 
   it("외부 AI 전송 안내는 말풍선이 같은 브라우저에서 처음 한 번만 말한다(정리 · 카드 구성 모두, 저장소를 못 써도 동작)", () => {
-    expect(EXTERNAL_AI_SUMMARY_NOTICE).toBe("고른 카드 내용 · 메모와 지시는 정리를 위해 외부 AI 서비스(OpenAI)로 전송돼요.");
-    expect(EXTERNAL_AI_PROMPT_NOTICE).toBe("입력한 문장은 카드 구성을 위해 외부 AI 서비스(OpenAI)로 전송돼요.");
+    // 한 번만 말하므로 어느 기능으로 처음 열든 두 기능의 전송 항목(입력한 문장, 고른 카드 내용 · 메모)을 모두 알린다
+    expect(EXTERNAL_AI_STELLA_NOTICE).toBe("입력한 문장과 고른 카드 내용 · 메모는 외부 AI 서비스(OpenAI)로 전송돼요.");
     // 추천을 말할 때(실행 전)만 덧붙이고, 안내할 것이 없으면 note를 두지 않는다
-    expect(stellaSay({ ...base, aiNote: EXTERNAL_AI_PROMPT_NOTICE })).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요", note: EXTERNAL_AI_PROMPT_NOTICE });
+    expect(stellaSay({ ...base, aiNote: EXTERNAL_AI_STELLA_NOTICE })).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요", note: EXTERNAL_AI_STELLA_NOTICE });
     expect(stellaSay(base)).not.toHaveProperty("note");
-    expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", aiNote: EXTERNAL_AI_PROMPT_NOTICE })).not.toHaveProperty("note");
+    expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", aiNote: EXTERNAL_AI_STELLA_NOTICE })).not.toHaveProperty("note");
     // 한 번 알리면 기록해 다시 띄우지 않는다
     localStorage.removeItem("telescope-stella-ai-note");
     expect(aiNoteSeen()).toBe(false);
@@ -84,7 +84,7 @@ describe("입력창 동작", () => {
     try { expect(aiNoteSeen()).toBe(false); expect(() => markAiNoteSeen()).not.toThrow(); }
     finally { Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: real }); }
     // 화면: 말한 순간 기록하고, 그 입력창이 닫힐 때까지는 계속 보인다
-    expect(appSource).toContain("aiNote: aiNoteDue.value ? (summaryJob.value ? EXTERNAL_AI_SUMMARY_NOTICE : EXTERNAL_AI_PROMPT_NOTICE) : undefined,");
+    expect(appSource).toContain("aiNote: aiNoteDue.value ? EXTERNAL_AI_STELLA_NOTICE : undefined,");
     expect(appSource).toContain("watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });");
     expect(appSource).toContain("watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false; });");
     expect(appSource).toContain('<small v-if="stella.note" class="stella-note">{{ stella.note }}</small>');

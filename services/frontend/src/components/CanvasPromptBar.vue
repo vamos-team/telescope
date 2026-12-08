@@ -4,7 +4,7 @@
 // 캔버스 바탕을 눌러도 접히지 않고, Esc나 입력창 밖 오른쪽 × 버튼(App)으로만 닫힌다. 외부 AI 전송 안내도 말풍선이 처음 한 번만 말한다. 같은 입력창을 AI 카드 구성(plan)과 AI 정리(summary)가 함께 쓴다.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { caretToEnd } from "./stellaPrompt";
-import { SUMMARY_INSTRUCTION_MAX } from "./summaryCard";
+import { SUMMARY_INSTRUCTION_MAX, instructionLength } from "./summaryCard";
 
 const MODES = {
   plan: { max: 500, region: "AI 카드 구성 입력창", input: "AI 카드 구성 문장 입력", send: "카드 구성 실행", unit: "문장은" },
@@ -37,7 +37,8 @@ const emit = defineEmits<{
 const box = ref<HTMLTextAreaElement | null>(null);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 
-const trimmedLen = computed(() => props.prompt.trim().length);
+// 정리 지시는 서버와 같이 코드 포인트로 센다(카드 구성 문장은 기존 계약 그대로)
+const trimmedLen = computed(() => { const t = props.prompt.trim(); return props.mode === "summary" ? instructionLength(t) : t.length; });
 const overLimit = computed(() => trimmedLen.value > m.value.max);
 const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && !overLimit.value);
 

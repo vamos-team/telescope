@@ -24,7 +24,7 @@ import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
 import { aiNoteSeen, markAiNoteSeen, recommendPrompt, stellaSay, type StellaRecommend } from "./components/stellaPrompt";
-import { isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
+import { isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX, instructionLength } from "./components/summaryCard";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -35,7 +35,7 @@ import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptB
 import SelectionChips from "./components/SelectionChips.vue";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_PROMPT_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "./sync/config";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE } from "./sync/config";
 import { promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
 import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
@@ -574,7 +574,7 @@ const stella = computed(() => stellaSay({
   busy: promptBusy.value, mode: summaryJob.value ? "summary" : "plan", jobStatus: promptJobStatus.value, elapsedSec: promptElapsed.value, quarter: cv.pageQuarter,
   feedback: promptFeedback.value, retryLabel: pendingPromptSave.value || summarySaveFailed.value ? "다시 저장" : undefined,
   result: promptResult.value, recommend: stellaRec.value, notice: stellaNotice.value,
-  aiNote: aiNoteDue.value ? (summaryJob.value ? EXTERNAL_AI_SUMMARY_NOTICE : EXTERNAL_AI_PROMPT_NOTICE) : undefined,
+  aiNote: aiNoteDue.value ? EXTERNAL_AI_STELLA_NOTICE : undefined,
 }));
 // 입력창 아래 외부 AI 전송 안내(#290, #553): 정리 모드면 근거 카드 수와 정리용 문구
 // 외부 AI 전송 안내(#290, #628): 이 브라우저에서 처음 한 번만 말풍선으로 알린다. 말한 순간 기록하고, 그 입력창이 닫힐 때까지는 계속 보인다
@@ -715,23 +715,35 @@ function finalizeSummary(cardId: string, sid: string, cid: string) {
   setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
 }
 let summaryPlacedId = "";
+/**
+ * 정리 카드 이벤트를 서버에 저장한다. 서버가 묶음을 거절해(4xx) 버렸으면 다시 보내도 저장되지 않으므로,
+ * 화면을 서버 상태로 되돌리고 "rejected"를 돌려준다(다시 저장이 아니라 정리를 다시 실행해야 한다).
+ */
+async function saveSummaryCard(): Promise<"ok" | "retry" | "rejected"> {
+  const rejected = cv.rejectedSeq;
+  const saved = await cv.flush();
+  if (cv.rejectedSeq === rejected) return saved ? "ok" : "retry";
+  await cv.reloadFromServer();
+  return "rejected";
+}
+const SUMMARY_REJECTED = "서버가 정리 카드를 받지 않아 화면을 서버 상태로 되돌렸어요. 다시 실행해 주세요.";
 async function submitSummary() {
   const job = summaryJob.value;
   const text = promptText.value.trim();
-  if (!job || !text || text.length > SUMMARY_INSTRUCTION_MAX) return;
+  if (!job || !text || instructionLength(text) > SUMMARY_INSTRUCTION_MAX) return;
   const sid = cv.sessionId, cid = cv.canvasId;
   if (summarySaveFailed.value) {
     promptBusy.value = true; promptFeedback.value = null;
     try {
-      const saved = await cv.flush();
+      const saved = await saveSummaryCard();
       if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-      if (saved) finalizeSummary(summaryPlacedId, sid, cid);
+      if (saved === "ok") finalizeSummary(summaryPlacedId, sid, cid);
+      else if (saved === "rejected") { summarySaveFailed.value = false; promptFeedback.value = { kind: "error", text: SUMMARY_REJECTED }; }
       else promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요." };
     } finally { promptBusy.value = false; }
     return;
   }
-  const sources = job.sources.map((id) => cv.cards.find((c) => c.id === id)).filter((c): c is Card => !!c);
-  if (!sources.length) { promptFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
+  if (!job.sources.some((id) => cv.cards.some((c) => c.id === id))) { promptFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
 
   stopFollowingByUser();
   promptFeedback.value = null;
@@ -746,6 +758,12 @@ async function submitSummary() {
   promptTimer = window.setInterval(() => { promptElapsed.value = Math.floor((Date.now() - startedAt) / 1000); }, 1000);
   const stillSame = () => !ctl.signal.aborted && cv.sessionId === sid && cv.canvasId === cid;
   try {
+    // 정리는 서버에 저장된 캔버스를 읽는다: 방금 만든 카드 · 고친 메모가 먼저 저장돼야 한다. 저장하지 못했으면 요청하지 않는다
+    const synced = await cv.flush();
+    if (!stillSame()) return;
+    if (!synced) { promptFeedback.value = { kind: "error", text: cv.error || "캔버스 변경을 서버에 저장하지 못해 정리를 시작하지 않았어요. 다시 시도해 주세요." }; return; }
+    const sources = job.sources.map((id) => cv.cards.find((c) => c.id === id)).filter((c): c is Card => !!c);
+    if (!sources.length) { promptFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
     const run = await requestSummary(cid, sources, text, {
       signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle, allCards: cv.cards, links: cv.links,
       onProgress: (status) => { if (stillSame()) promptJobStatus.value = status; },
@@ -760,6 +778,8 @@ async function submitSummary() {
       cv.updateSummary(cardId, runId, summaryText(run));
       // 다시 생성에서 쓰지 못한 카드는 근거 선을 끊는다
       for (const l of cv.links.filter((x) => !x.memo && run.skippedCardIds.includes(x.source === cardId ? x.target : x.target === cardId ? x.source : ""))) cv.removeLink(l.id);
+      // 이번 실행에서 쓴 카드 중 아직 이어지지 않은 카드(지난 실행에서 쓰지 못했던 카드 등)는 근거 선을 긋는다. 이미 이어진 카드는 addLink가 건너뛴다
+      for (const c of alive) cv.addLink(c.id, cardId);
     } else {
       const rect = (c: Card) => { const s = nodeSize(c.id, c.kind); return { x: c.x, y: c.y, width: s.width, height: s.height }; };
       const pos = placeBeside(alive.map(rect), cv.cards.map(rect), defaultCardSize("summary"));
@@ -769,9 +789,10 @@ async function submitSummary() {
     summaryPlacedId = cardId;
     // 카드를 놓은 뒤에는 취소해도 되돌리지 않는다. 같은 작업을 다시 실행해도 카드가 하나 더 생기지 않게 대상 카드를 남긴다
     job.cardId = cardId;
-    const saved = await cv.flush();
+    const saved = await saveSummaryCard();
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-    if (!saved) {
+    if (saved === "rejected") { promptOpen.value = true; promptFeedback.value = { kind: "error", text: SUMMARY_REJECTED }; return; }
+    if (saved === "retry") {
       summarySaveFailed.value = true;
       promptOpen.value = true;
       promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요." };

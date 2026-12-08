@@ -124,12 +124,18 @@ export function evidenceLinkChanges(run: Pick<SummaryRun, "evidenceCards" | "evi
   if (!run.evidenceLinks) return 0;
   // 정리 카드는 근거가 아니므로(고르면 건너뛴다) 그 카드로 가는 선은 범위에 넣지 않는다
   const skipped = (run.skippedCardIds ?? []).filter((id) => cards.some((c) => c.id === id && c.kind !== "summary"));
-  const key = (l: EvidenceLink) => `${[l.source, l.target].sort().join("|")}|${l.memo ?? ""}`;
+  // 연결은 양 끝 카드로 식별하고, 생김 · 없어짐 · 메모 바뀜을 연결마다 한 번씩 센다
+  const byEnds = (ls: EvidenceLink[]) => new Map(ls.map((l) => [[l.source, l.target].sort().join("|"), l.memo ?? ""]));
   const was = new Set(run.evidenceCards.map((e) => e.id));
   const scope = new Set(evidenceScope([...sourceIds, ...skipped], cards));
-  const before = new Set(run.evidenceLinks.filter((l) => was.has(l.source) && was.has(l.target)).map(key));
-  const after = new Set(links.filter((l) => scope.has(l.source) && scope.has(l.target)).map(key));
-  return [...before].filter((k) => !after.has(k)).length + [...after].filter((k) => !before.has(k)).length;
+  const before = byEnds(run.evidenceLinks.filter((l) => was.has(l.source) && was.has(l.target)));
+  const after = byEnds(links.filter((l) => scope.has(l.source) && scope.has(l.target)));
+  return [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)).length;
+}
+
+/** 정리 지시의 글자 수: 서버(#630)와 같이 코드 포인트로 센다(이모지 한 개 = 1자). */
+export function instructionLength(text: string): number {
+  return [...text].length;
 }
 
 /** 글 조각(굵게 · 기울임 · 코드 표시 포함). */

@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, chartsByClaim, citedSegments, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, chartsByClaim, citedSegments, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, instructionLength, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -70,7 +70,11 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     const toS = [link("1", "a", "s"), link("2", "b", "s")];
     expect(evidenceLinkChanges(run, cards, [...toS, link("3", "b", "a", "대조")], ["a", "b"])).toBe(0);  // 방향은 가리지 않는다
     expect(evidenceLinkChanges(run, cards, toS, ["a", "b"])).toBe(1);                                    // 없어짐
-    expect(evidenceLinkChanges(run, cards, [...toS, link("3", "a", "b", "다시")], ["a", "b"])).toBe(2);  // 메모 바뀜 = 옛 것 없어짐 + 새 것 생김
+    expect(evidenceLinkChanges(run, cards, [...toS, link("3", "a", "b", "다시")], ["a", "b"])).toBe(1);  // 메모 바뀜: 같은 연결이므로 한 번만 센다
+    expect(evidenceLinkChanges(run, cards, [...toS, link("3", "b", "a", "다시")], ["a", "b"])).toBe(1);  // 방향이 달라도 같은 연결
+    // 정리 지시 글자 수는 서버처럼 코드 포인트로 센다: 일반 글자 1,999자 + 이모지 1개 = 2,000자
+    expect(instructionLength("가".repeat(1999) + "😀")).toBe(2000);
+    expect(("가".repeat(1999) + "😀").length).toBe(2001);
     expect(evidenceLinkChanges({ evidenceCards: run.evidenceCards }, cards, toS, ["a", "b"])).toBe(0);   // 스냅샷에 연결이 없는 결과
   });
 

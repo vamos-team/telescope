@@ -66,8 +66,7 @@ export function setAccessToken(token: string | null) {
 }
 export const EXTERNAL_AI_EVALUATION_NOTICE =
   `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
-// stella 말풍선이 같은 브라우저에서 처음 한 번만 말하는 안내(#628). 말풍선 말투(해요체)로 쓴다
-export const EXTERNAL_AI_PROMPT_NOTICE =
-  `입력한 문장은 카드 구성을 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;
-export const EXTERNAL_AI_SUMMARY_NOTICE =
-  `고른 카드 내용 · 메모와 지시는 정리를 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;
+// stella 말풍선이 같은 브라우저에서 처음 한 번만 말하는 안내(#628). 말풍선 말투(해요체)로 쓴다.
+// 한 번만 말하므로 카드 구성(입력한 문장)과 AI 정리(고른 카드 내용 · 메모)의 전송 항목을 한 문장에 모두 담는다
+export const EXTERNAL_AI_STELLA_NOTICE =
+  `입력한 문장과 고른 카드 내용 · 메모는 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;

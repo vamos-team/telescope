@@ -423,6 +423,7 @@ export const useCanvas = defineStore("canvas", {
     saved: 0,  // 저장할 때마다 올려 목록을 다시 읽게 함
     rev: 0,  // 근거에 영향을 주는 조작마다 오름 (결과 패널의 "다시 생성" 안내 기준)
     error: "",  // 이벤트 반영·캔버스 복원 실패 안내
+    rejectedSeq: 0,  // 서버가 저장 묶음을 거절해(4xx) 버린 횟수. 다시 보내도 저장되지 않으므로 "다시 저장"과 구분하는 데 쓴다(#628)
     // ---- 서버 모드(SYNC_MODE=server)에서만 쓰는 상태 ----
     serverRole: null as Role | null,  // 캔버스 열기 응답·권한 변경 알림의 내 권한
     serverQuarter: null as string | null,
@@ -603,6 +604,7 @@ export const useCanvas = defineStore("canvas", {
         for (const e of result.batch.merged) undoSent.delete(e);  // 합쳐져 보내지 않은 이벤트
         if (dropUndo([...undoSent.keys()].filter((e) => { const t = textTarget(e); return t?.id === targetId && t.field === field; }))) this.error = UNDO_FAILED;
       } else if (result.status === "rejected") {
+        this.rejectedSeq++;
         this.error = result.error.code === "K002" ? "보기 권한만 있습니다."
           : result.error.code === "K004" ? "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
@@ -1347,6 +1349,8 @@ export const useCanvas = defineStore("canvas", {
       if (l.memo && this.notMyMemo(l.memoById, l.memoBy)) return;
       if (source === target || this.links.some((x) => x.id !== id && ((x.source === source && x.target === target) || (x.source === target && x.target === source)))) return;
       const memo = l.memo;
+      // 메모가 달린 선을 AI 정리 카드로 옮기면 근거 선이 되어 메모를 달 수 없다: 끊기 전에 거절해 메모를 잃지 않게 한다(#628)
+      if (memo && isSummaryEvidenceLink({ source, target }, (cid) => this.cards.find((c) => c.id === cid)?.kind)) { this.error = SUMMARY_LINK_NO_MEMO; return; }
       recordPaused = true;  // 다시 잇기는 되돌리기 기록에 넣지 않는다(끊은 선을 되살리는 것은 범위 밖, #614)
       try {
         this.removeLink(id);
