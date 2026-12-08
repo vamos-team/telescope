@@ -265,6 +265,8 @@ jobs:
           file: services/agent/Dockerfile
           platforms: linux/amd64
           push: false
+          load: true
+          tags: ci-agent:test
           build-args: AGENT_BASE=${{ env.AGENT_BASE_REF }}
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:agent
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:agent,mode=max
@@ -299,6 +301,38 @@ jobs:
           push: false
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:retrieval
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:retrieval,mode=max
+      - name: AI 서버 기동 확인
+        if: ${{ needs.changes.outputs.ai_agent == 'true' || needs.changes.outputs.ai_ingest == 'true' }}
+        env:
+          AI_AGENT: ${{ needs.changes.outputs.ai_agent }}
+          AI_INGEST: ${{ needs.changes.outputs.ai_ingest }}
+        run: |
+          wait_health() {
+            for i in $(seq 1 90); do
+              curl -fsS "http://127.0.0.1:$2/health" >/dev/null 2>&1 && { echo "$1 기동 확인"; return 0; }
+              [ "$(docker inspect -f '{{.State.Running}}' "$1")" = true ] || break
+              sleep 2
+            done
+            echo "::error::$1 기동 실패"; docker logs "$1"; return 1
+          }
+          ok=true
+          if [ "$AI_AGENT" = true ]; then
+            docker run -d --name agent-boot -p 18000:8000 \
+              -e INTERNAL_API_KEY=ci -e DB_PATH=/tmp/jobs.db \
+              -e PIPELINE_MODE=real -e PIPELINE_ENTRYPOINT=prediction.register:register \
+              -e RETRIEVAL_SERVICE_BASE_URL=http://127.0.0.1:9 -e MODEL_SERVER_URL=http://127.0.0.1:9 \
+              -e OPENAI_API_KEY=ci-dummy \
+              ci-agent:test
+            wait_health agent-boot 18000 || ok=false
+          fi
+          if [ "$AI_INGEST" = true ]; then
+            docker run -d --name worker-boot -p 18001:8000 --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e INTERNAL_API_KEY=ci -e DB_PATH=/tmp/jobs.db -e DATASYNC_DATA_DIR=/tmp/work \
+              -e PYTHONPATH=/src/services/ingestion-worker -v "$PWD:/src:ro" \
+              "$BASE_REF" sh -c 'cp -r /src/libs/job-shell /tmp/job-shell && pip install -q --user /tmp/job-shell && python -m uvicorn job_shell.main:app --host 0.0.0.0 --port 8000'
+            wait_health worker-boot 18001 || ok=false
+          fi
+          [ "$ok" = true ]
 
   k8s:
     needs: changes
