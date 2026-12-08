@@ -571,6 +571,44 @@ def unsupported(text: str, allowed: set[Num]) -> bool:
     )
 
 
+_NOT_A_VALUE_RE = re.compile(
+    r"(?<![\d.,A-Za-z])(?:"
+    r"[3-6]G(?![A-Za-z])"
+    r"|(?:[2-9]\s?개?사|\d{1,2}\s?위)(?=$|[^가-힣]|의|가|는|은|를|와|과|도|간|에|로|중|권)"
+    r")"
+)
+_HALF_FISCAL_RE = re.compile(r"(?<![A-Za-z\d])(?:FY|[12]H)\s?(\d{4}|\d{2})(?!\d)")
+
+
+_GLUED_AFTER_UNIT_RE = re.compile(r"(?<=\d)(\s?(?:십억원|백만원|천원|만원|억원|조원|원|%p|%|배))(?=보다|보단|대비|였|인|입|임|처럼|만큼)")
+_BASE_PERIOD_RE = re.compile(r"(?:\d{4}Q[1-4]|[1-4]Q\d{2}|(?:\d{4}|\d{2})\s*년(?:\s*[1-4]\s*분기)?|[1-4]\s*분기)(?=\s*(?:보다|대비))")
+
+
+_NEXT_VALUE_PERIOD_RE = re.compile(r"(?<=으로)\s+(?=(?:\d{4}Q[1-4]|[1-4]Q\d{2}|(?:\d{4}|\d{2})\s*년(?:\s*[1-4]\s*분기)?)\s*\d)")
+
+
+_ARROW_UNIT_RE = re.compile(r"(\d)(\s*→\s*(?:[1-4]Q\d{2}\s+)?[+\-−△]?\d[\d,]*(?:\.\d+)?\s?(십억원|백만원|천원|만원|억원|조원|원|%p|%|배))")
+
+
+def _normalize(text: str) -> str:
+    """예상 질문 검사에서만 쓴다. 수치가 아닌 표현과 비교 기준 기간(2024년보다)을 지우고,
+    FY26·1H25는 연도로 바꾸고, 단위에 붙은 말(원보다)은 띄우고, 뒤 숫자의 기간 앞은 끊고,
+    `7.8 → 141.4십억원`의 앞 값에도 단위를 붙인다."""
+    text = _HALF_FISCAL_RE.sub(lambda m: f"{2000 + int(m[1]) % 100}년", text)
+    text = _GLUED_AFTER_UNIT_RE.sub(r"\1 ", _BASE_PERIOD_RE.sub("", text))
+    text = _NEXT_VALUE_PERIOD_RE.sub(", ", text)
+    text = _ARROW_UNIT_RE.sub(r"\1\3\2", text)
+    return _NOT_A_VALUE_RE.sub(" ", text)
+
+
+def _numbers(text: str) -> set[Num]:
+    return numbers(_normalize(text))
+
+
+def _unsupported(text: str, allowed: set[Num]) -> bool:
+    return unsupported(_normalize(text), allowed)
+
+
 def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """인용할 수 없는 cite를 빼고, 근거에 없는 숫자가 든 글을 비운다. 근거를 모두 잃은 질문은 뺀다."""
     kept, dropped_cites, blanked, dropped_questions = [], 0, [], 0
@@ -580,16 +618,16 @@ def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple
         if not cites:
             dropped_questions += 1
             continue
-        allowed = set().union(*(numbers(citable[c]) for c in cites))
-        if unsupported(q.q, allowed):
+        allowed = set().union(*(_numbers(citable[c]) for c in cites))
+        if _unsupported(q.q, allowed):
             blanked.append(f"questions[{i}].q")
             dropped_questions += 1
             continue
         topic, why = q.topic, q.why
-        if unsupported(topic, allowed):
+        if _unsupported(topic, allowed):
             blanked.append(f"questions[{i}].topic")
             topic = ""
-        if unsupported(why, allowed):
+        if _unsupported(why, allowed):
             blanked.append(f"questions[{i}].why")
             why = ""
         kept.append({"topic": topic, "tags": q.tags, "q": q.q, "why": why, "level": q.level, "cite": cites})
@@ -604,20 +642,20 @@ def check_report(report: Report, citable: dict[str, str]) -> tuple[dict[str, Any
     """
     blanked: list[str] = []
     dropped_cites = 0
-    every = set().union(*(numbers(t) for t in citable.values()))
+    every = set().union(*(_numbers(t) for t in citable.values()))
     title, summary = report.title, report.summary
-    if unsupported(title, every):
+    if _unsupported(title, every):
         blanked.append("report.title")
         title = ""
-    if unsupported(summary, every):
+    if _unsupported(summary, every):
         blanked.append("report.summary")
         summary = ""
     sections = []
     for i, sec in enumerate(report.sections):
         cites = [c for c in dict.fromkeys(sec.cite) if c in citable]
         dropped_cites += len(sec.cite) - len(cites)
-        allowed = set().union(*(numbers(citable[c]) for c in cites)) if cites else set()
-        if not cites or unsupported(sec.heading, allowed) or unsupported(sec.body, allowed):
+        allowed = set().union(*(_numbers(citable[c]) for c in cites)) if cites else set()
+        if not cites or _unsupported(sec.heading, allowed) or _unsupported(sec.body, allowed):
             blanked.append(f"report.sections[{i}]")
             continue
         sections.append({"heading": sec.heading, "body": sec.body, "cite": cites})
