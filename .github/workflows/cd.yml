@@ -280,6 +280,14 @@ jobs:
               restart "$target"
             fi
           }
+          diagnose() {
+            local pod
+            for pod in $(kubectl -n "$NAMESPACE" get pods -l "app=${1#*/}" -o name); do
+              echo "== $pod 이벤트"; kubectl -n "$NAMESPACE" describe "$pod" | sed -n '/^Events:/,$p' | tail -25
+              echo "== $pod 로그"; kubectl -n "$NAMESPACE" logs "$pod" --all-containers --tail=40
+              kubectl -n "$NAMESPACE" logs "$pod" --all-containers --previous --tail=40 2>/dev/null
+            done
+          }
           rollback() {
             local target=$1 prev="$PREV/${1/\//_}.json"
             [ -s "$prev" ] || { echo "::error::$target 의 이전 설정이 없어 되돌리지 못함"; return 1; }
@@ -297,6 +305,7 @@ jobs:
             if [ "${target%%/*}" = statefulset ]; then restart_stuck "$target"; fi
             kubectl -n "$NAMESPACE" rollout status "$target" --timeout="$timeout" && return 0
             echo "::error::$target 기동 실패"
+            diagnose "$target"
             FAILED="$FAILED $target"
             if [ "$undo" = undo ]; then rollback "$target"; else echo "::warning::$target 은 되돌리지 않는다"; fi
             return 1
