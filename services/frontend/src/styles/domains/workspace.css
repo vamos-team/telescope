@@ -265,6 +265,24 @@
   transition: transform var(--dur-fast) var(--ease-standard);
 }
 
+/* 평소 스텔라 뒤: 캔버스 바탕색이 가운데서 퍼지며 흐려지는 원형 그라데이션 + 살짝 블러(뒤 카드 · 선이 비치지 않게).
+ * isolation으로 ::before(z -1)가 버튼 밖으로 내려가지 않게 한다. 툴팁은 ::after라 겹치지 않는다 */
+.ai-star {
+  isolation: isolate;
+}
+
+.ai-star::before {
+  content: "";
+  position: absolute;
+  inset: -18px;
+  z-index: -1;
+  border-radius: var(--radius-full);
+  background: radial-gradient(circle closest-side, var(--surface-canvas) 45%, color-mix(in srgb, var(--surface-canvas) 60%, transparent) 70%, transparent);
+  backdrop-filter: blur(3px);
+  mask-image: radial-gradient(circle closest-side, #000 55%, transparent);
+  pointer-events: none;
+}
+
 /* 바탕 없이 윤곽선을 입힌 그림만 두고(assets/ai/stella.png), 옅은 그림자로 캔버스에서 띄운다 */
 .ai-star img {
   width: 48px;
@@ -337,7 +355,7 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-4) calc(var(--layout-dock-offset) + var(--space-4));  /* 하단바보다 16px 위 */
+  padding: 0 var(--space-4) var(--space-6);  /* 24: 안내 문구 아래 여백. 위 여백(CanvasPromptBar 18 + gap 6)과 같아 안내 문구가 입력창과 화면 아래 사이 한가운데 */
   pointer-events: none;
 }
 
@@ -347,13 +365,28 @@
   transform-origin: calc(50% + var(--star-x, 0px)) bottom;  /* 스텔라 별 자리 */
 }
 
-/* 바닥 그라데이션: 스텔라 · 입력창 · 안내 문구가 놓인 층 전체와 그 위 80px까지, 캔버스 바탕과 같은 회색이
- * 아래에서 위로 투명해진다(블러 없음). 클릭은 통과시킨다 */
+/* 바닥 그라데이션: 스텔라 · 입력창 · 안내 문구가 놓인 층과 그 위 80px까지, 캔버스 바탕과 같은 회색이
+ * 아래 가운데에서 방사형으로 퍼지며 투명해진다(블러 없음). 클릭은 통과시킨다 */
 .prompt-scrim {
   position: absolute;
   inset: -80px 0 0 0;
   pointer-events: none;
-  background: linear-gradient(to top, var(--surface-canvas) 55%, transparent);
+  /* 입력창 · 스텔라가 놓인 아래 가운데를 중심으로 퍼지는 타원. 가로 반지름 37.5%(화면 폭의 3/4을 덮음), 세로는 층 높이만큼. 크기에 min()을 쓰면 브라우저가 배경 전체를 버린다 */
+  background: radial-gradient(ellipse 37.5% 100% at 50% 100%,
+    var(--surface-canvas) 0%, var(--surface-canvas) 55%,
+    color-mix(in srgb, var(--surface-canvas) 70%, transparent) 75%,
+    transparent 100%);
+}
+
+/* 질문 ↔ 진행 문구가 바뀔 때 서서히 */
+.ph-swap-enter-active,
+.ph-swap-leave-active {
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+
+.ph-swap-enter-from,
+.ph-swap-leave-to {
+  opacity: 0;
 }
 
 /* 입력창 위의 스텔라와 그 아래 질문 문구 */
@@ -362,8 +395,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-4);  /* 스텔라 ↔ 질문 문구 */
-  margin-bottom: var(--space-6);  /* 입력창에서 위로 띄운다(층의 gap 8과 합쳐 32) */
+  gap: 36px;  /* 스텔라 ↔ 문구 = 문구 ↔ 입력창(아래 margin 28 + 층 gap 8) → 문구가 스텔라와 입력창 사이 한가운데 */
+  margin-bottom: 28px;
   pointer-events: none;
 }
 
@@ -379,6 +412,9 @@
 }
 
 .ph-ask {
+  max-width: min(620px, calc(100vw - 48px));
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-md);
   font-weight: var(--weight-bold);
   color: var(--text-strong);
@@ -415,11 +451,11 @@
 
 .prompt-layer-enter-from .prompt-host img,
 .prompt-layer-leave-to .prompt-host img {
-  transform: translate(var(--star-x, 0px), 192px) scale(0.75);
+  transform: translate(var(--star-x, 0px), 216px) scale(0.75);
 }
 
 .prompt-layer-enter-active .ph-ask {
-  transition: opacity var(--dur-slow) var(--ease-standard) var(--dur-slow);
+  transition: opacity 900ms ease-in-out var(--dur-slow);  /* 스텔라가 도착한 뒤 천천히 */
 }
 
 .prompt-layer-leave-active .ph-ask {

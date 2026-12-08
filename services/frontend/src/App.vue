@@ -22,6 +22,7 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
+import { promptProgressMessage } from "./components/analysisLoading";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -509,6 +510,7 @@ const promptText = ref("");
 const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
 const promptElapsed = ref(0);
+const promptAsk = computed(() => promptBusy.value ? promptProgressMessage(promptJobStatus.value, promptElapsed.value) : "무엇을 도와드릴까요?");
 const promptFeedback = ref<PromptFeedback | null>(null);
 const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
 const pendingPromptSave = ref<{
@@ -1279,13 +1281,16 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
       <SourcePanel @contextmenu="openSidebarMenu($event, 'right')" :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
       <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
            캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
-      <Transition name="prompt-layer" :duration="{ enter: 640, leave: 320 }">
+      <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
         <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer" :style="{ '--star-x': `${starOffset}px` }">
           <div class="prompt-scrim" aria-hidden="true" />
           <!-- 하단바의 스텔라가 입력창 위 가운데로 옮겨 와 묻는다(#553) -->
-          <div class="prompt-host" :class="{ busy: promptBusy }" aria-hidden="true">
+          <div class="prompt-host" :class="{ busy: promptBusy }">
             <img :src="stellaImg" alt="" draggable="false" />
-            <span class="ph-ask">무엇을 도와드릴까요?</span>
+            <!-- 평소엔 질문, 카드 배치 중에는 진행 문구로 바뀐다(스크린리더에 진행 상황을 알림) -->
+            <Transition name="ph-swap" mode="out-in">
+              <span :key="promptAsk" class="ph-ask" :role="promptBusy ? 'status' : undefined" :aria-live="promptBusy ? 'polite' : undefined" :aria-hidden="promptBusy ? undefined : 'true'">{{ promptAsk }}</span>
+            </Transition>
           </div>
           <CanvasPromptBar
             v-model:prompt="promptText"
