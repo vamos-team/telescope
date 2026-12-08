@@ -2,15 +2,17 @@ import asyncio
 import contextvars
 import json
 import logging
+import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
 from job_shell.jobs.registry import PipelineRegistry
 from job_shell.jobs.repository import JobRepository
+from job_shell.metrics import JOB_HELD_AFTER_TIMEOUT, JOB_QUEUE_DEPTH, JOB_RUN, JOB_RUNNING, JOB_WAIT
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,8 @@ class QueuedJob:
     job_type: JobType
     context: JobContext
     payload: dict[str, Any]
+    # 큐에 들어온 때(time.monotonic). 기다린 시간 지표(job_wait_seconds, #295)에 쓴다
+    enqueued_at: float = field(default_factory=time.monotonic)
 
 
 @dataclass(frozen=True)
@@ -134,10 +138,17 @@ class JobWorker:
         if not self._accepting or self._loop is None:
             raise WorkerUnavailableError
         queue = self._dedicated_queues.get(job.job_type, self._queue)
+        depth = JOB_QUEUE_DEPTH.labels(self._lane(job.job_type), job.job_type.value)
+        depth.inc()
         try:
             self._loop.call_soon_threadsafe(queue.put_nowait, job)
         except RuntimeError as e:  # 루프가 이미 닫혔다
+            depth.dec()
             raise WorkerUnavailableError from e
+
+    def _lane(self, job_type: JobType) -> str:
+        """지표 라벨: 전용 자리로 도는 종류면 dedicated, 아니면 shared."""
+        return "dedicated" if job_type in self._dedicated else "shared"
 
     async def stop(self) -> None:
         self._accepting = False
@@ -173,11 +184,14 @@ class JobWorker:
                 return
             task = asyncio.current_task()
             self._running[task] = job.context.job_id
+            running = JOB_RUNNING.labels(self._lane(job.job_type), job.job_type.value)
+            running.inc()
             try:
                 await self._execute(job)
             except Exception:
                 logger.exception("작업 처리 중 예상하지 못한 오류: job_id=%s", job.context.job_id)
             finally:
+                running.dec()
                 self._running.pop(task, None)
                 queue.task_done()
 
@@ -197,6 +211,7 @@ class JobWorker:
         if get.cancelled() or not get.done():
             return None
         job = get.result()
+        JOB_QUEUE_DEPTH.labels(self._lane(job.job_type), job.job_type.value).dec()
         if self._stopping.is_set():
             # 종료 중에 꺼낸 작업은 시작하지 않는다. DB에 QUEUED로 남아 재시작 시 정리된다
             queue.task_done()
@@ -214,19 +229,25 @@ class JobWorker:
         if not started:
             return
 
+        job_type = job.job_type.value
+        run_started = time.monotonic()
+        JOB_WAIT.labels(job_type).observe(run_started - job.enqueued_at)
         try:
             fn = self._registry.get(job.job_type)
             result = await self._run_with_limit(fn, job)
             result_json = json.dumps(result, ensure_ascii=False)
         except _TimeLimitExceeded:
-            pass  # 이미 FAILED로 끝냈다
+            pass  # 이미 FAILED로 끝냈다. 실행 시간과 자리 점유 시간은 _run_with_limit가 남겼다
         except PipelineError as e:
+            JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.warning("파이프라인 실패: job_id=%s", job_id)
             await self._finalize(job_id, succeeded=False, value=_safe_message(e.user_message))
         except Exception:
+            JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.exception("파이프라인 예외: job_id=%s", job_id)
             await self._finalize(job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)
         else:
+            JOB_RUN.labels(job_type, "succeeded").observe(time.monotonic() - run_started)
             await self._finalize(job_id, succeeded=True, value=result_json)
 
     async def _run_with_limit(self, fn: PipelineFn, job: QueuedJob) -> dict[str, Any]:
@@ -237,6 +258,7 @@ class JobWorker:
         """
         job_id = job.context.job_id
         limit = self._time_limits.get(job.job_type)
+        started = time.monotonic()
         run = asyncio.get_running_loop().run_in_executor(
             self._pipeline_pool, contextvars.copy_context().run, fn, job.context, job.payload
         )
@@ -245,8 +267,11 @@ class JobWorker:
             if done:
                 return run.result()
             logger.warning("실행 시간 상한 초과: job_id=%s, limit=%s초", job_id, limit)
+            timed_out = time.monotonic()
+            JOB_RUN.labels(job.job_type.value, "timeout").observe(timed_out - started)
             await self._finalize(job_id, succeeded=False, value=TIMEOUT_ERROR_MESSAGE)
             await asyncio.wait({run})
+            JOB_HELD_AFTER_TIMEOUT.labels(job.job_type.value).observe(time.monotonic() - timed_out)
             error = run.exception()  # 늦게 온 결과·예외는 쓰지 않는다
             logger.info("상한을 넘긴 파이프라인이 끝났다: job_id=%s, error=%s", job_id, type(error).__name__ if error else None)
             raise _TimeLimitExceeded
