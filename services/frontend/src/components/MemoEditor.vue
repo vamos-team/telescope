@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 메모 입력 칸 (메모 카드 · 연결 메모 공용). Enter = 저장, Shift+Enter = 줄바꿈, 입력 완료 버튼 (화면에 사용법 문구는 두지 않음)
-// 저장하면 보기 모드가 되고, 수정 버튼으로 다시 고친다
+// 저장하면 보기 모드가 되고, 머리의 수정 아이콘으로 다시 고친다
 import { ref, watch, nextTick, onMounted } from "vue";
 import { receiveText } from "./memoDraft";
 
@@ -15,6 +15,8 @@ const focus = () => nextTick(() => { box.value?.focus(); box.value?.setSelection
 onMounted(() => { if (props.autofocus && editing.value) focus(); });
 function save() { const t = draft.value.trim(); emit("save", t); editing.value = !t; }
 function edit() { draft.value = props.text ?? ""; editing.value = true; focus(); }
+// 수정 버튼은 쓰는 쪽 머리(✕ 옆)에 둔다
+defineExpose({ edit, editing });
 function key(e: KeyboardEvent) {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(); }
   else if (e.key === "Escape") { e.stopPropagation(); draft.value = props.text ?? ""; editing.value = !props.text; (e.target as HTMLElement).blur(); }
@@ -29,7 +31,6 @@ function key(e: KeyboardEvent) {
     </template>
     <template v-else>
       <p class="mtext">{{ text }}</p>
-      <div v-if="!readonly" class="mrow"><button class="ed nodrag" @click="edit">수정</button></div>
     </template>
   </div>
 </template>

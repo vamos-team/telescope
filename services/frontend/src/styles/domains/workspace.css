@@ -170,6 +170,11 @@
   border-bottom-color: var(--border-default);
 }
 
+/* 비교 카드의 계정 매핑 머리 행도 비교 계정 머리 행과 같은 아래 줄을 둔다(#553) */
+.vue-flow__node .card.cmp table.g tr.grp td {
+  border-bottom: 1px solid var(--border-default);
+}
+
 @media (prefers-color-scheme: dark) {
   /* 다크 모드 카드는 사이드 패널과 같은 어두운 면. 글자 · 선 · 상태색은 다크 토큰을 그대로 쓴다(#560) */
   :root:not([data-theme="light"]) .cview .vue-flow__node .card {
@@ -208,11 +213,6 @@
   color: var(--text-strong);
   font-weight: var(--weight-semibold);
   letter-spacing: -.015em;
-}
-
-.adder.spanel .cin:focus-within {
-  outline: 2px solid var(--input-border-focus);
-  outline-offset: 1px;
 }
 
 :is(input, textarea, select):focus-visible {
@@ -275,18 +275,12 @@
   line-height: 1.2;
 }
 
-/* Center the visible glyphs within the compact controls. */
-:is(.tag, .co, .basis-tag, .kind, .card .per-btn, .bar .asof) {
-  padding-block: 4px 0;
+/* 웹폰트(Noto Sans KR) 글자는 줄 상자 가운데보다 0.5px쯤 아래에 그려진다. 아래 여백 1px로만 보정한다(#553) */
+:is(.tag, .co, .co-tag, .basis-tag, .kind, .card .per-btn, .alist .st, .bar .asof) {
+  padding-block: 0 1px;
 }
 
-/* 회사 태그(SKT · KT · SKB 등)는 영문 대문자라 위 보정이 과해 글자가 아래로 처진다. 아래쪽만 살짝 밀어 세로 가운데에 맞춘다 */
-.co-tag,
-.co-tag.sm {
-  padding-block: 0 2px;
-}
-
-:is(.seg > button, .tabs > button, .tools > button, .who .lo, .medit .done, .medit .ed) {
+:is(.seg > button, .tabs > button, .tools > button, .who .lo, .medit .done) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -360,20 +354,16 @@
   white-space: nowrap;
 }
 
-.compare-column .per-btn {
+/* 연도 박스는 숫자 크기에 맞춘다(#553) */
+:is(.compare-column, .card.cmp .periods) .per-btn {
+  height: 22px;
   min-width: 0;
   padding-inline: var(--space-1-5);
-  border: 0;
-  background: transparent;
+  border-radius: var(--radius-sm);
 }
 
 :is(.compare-column, .card.cmp .periods) .per-btn > svg {
   display: none;
-}
-
-.compare-column .per-btn:is(:hover:not(.static), .open) {
-  background: var(--state-hover);
-  color: var(--text-strong);
 }
 
 .who .ibtn {
@@ -484,7 +474,7 @@
 .addmemo:hover,
 .medit .done,
 .medit .done:hover:not(:disabled),
-.linkbar .lacts button[aria-pressed="true"] {
+.eav {
   background: var(--p-white);
   border-color: var(--p-gray-200);
   color: var(--p-gray-700);
@@ -498,7 +488,7 @@
 /* 다크 모드에서는 위 흰 버튼도 카드 · 캔버스와 같은 어두운 면으로(#560).
  * 비활성 입력 완료는 canvas.css의 .medit .done:disabled가 그대로 보이도록 빼 둔다 */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) :is(.card.memo .co, .addmemo, .medit .done:not(:disabled), .linkbar .lacts button[aria-pressed="true"]) {
+  :root:not([data-theme="light"]) :is(.card.memo .co, .addmemo, .medit .done:not(:disabled), .eav) {
     background: var(--surface-elevated);
     border-color: var(--border-default);
     color: var(--text-secondary);
@@ -507,17 +497,6 @@
   :root:not([data-theme="light"]) :is(.medit .done:hover:not(:disabled), .addmemo:hover) {
     background: var(--surface-canvas);
   }
-}
-
-.linkbar .lhead .lx {
-  width: auto;
-  padding-inline: 8px;
-  white-space: nowrap;
-}
-
-.linkbar .lacts {
-  grid-template-columns: minmax(36px, auto);
-  justify-content: start;
 }
 
 .adder.spanel .sph.has-sub::after {
@@ -688,16 +667,7 @@
 }
 
 .adder.spanel .dkpi {
-  padding-inline: var(--space-1);
-}
-
-.adder.spanel .dk .cap.miss {
-  position: relative;
-}
-
-.adder.spanel .dk .cap.miss::before {
-  position: absolute;
-  inset-inline-end: calc(100% + 2px);
+  padding-inline: var(--space-3);
 }
 
 .adder.spanel .bsec .sech h3,

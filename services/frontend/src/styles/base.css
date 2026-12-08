@@ -95,3 +95,18 @@ small {
     animation: none !important;
   }
 }
+
+/* 아이콘 선 굵기는 여기서 한 번에 정한다(#553). 보이는 굵기가 같도록 viewBox 크기에 비례해 둔다 */
+svg[viewBox="0 0 20 20"],
+svg[viewBox="0 0 20 20"] * {
+  stroke-width: 1.3 !important;
+}
+
+svg[viewBox="0 0 16 16"],
+svg[viewBox="0 0 16 16"] * {
+  stroke-width: 1.05 !important;
+}
+
+svg[viewBox="0 0 12 12"] * {
+  stroke-width: 0.9 !important;
+}

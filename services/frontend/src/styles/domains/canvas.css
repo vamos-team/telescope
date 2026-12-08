@@ -430,22 +430,58 @@ tr:hover .rm {
   color: var(--text-caption);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  text-align: left;
+}
+
+/* 확인 열은 머리글 · 매핑 머리글 · 버튼을 같은 가운데 선에 맞춘다(#553) */
+.card.cmp table.g tr > .chk {
+  text-align: center;
 }
 
 .periods {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5) 14px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  overflow-x: auto;
+  white-space: nowrap;
+  gap: var(--space-2);
   padding: 0 14px var(--space-2-5);
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
-.periods label {
-  display: inline-flex;
+.periods .src {
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+}
+
+.periods .src b {
+  font-size: var(--text-sm);
+  color: var(--text-strong);
+}
+
+.periods .src .per-wrap {
+  margin-left: auto;
+}
+
+.periods .src .drop {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-caption);
+}
+
+.periods .src .drop:hover {
+  background: var(--state-hover);
+}
+
+/* 비교표의 항목(원본 표 칸 · 계정명 · 값)은 줄바꿈하지 않는다(#553). 넘치면 가로로 밀어 본다 */
+.card.cmp table.g :is(th, td) {
+  white-space: nowrap;
 }
 
 .periods select {
@@ -483,7 +519,6 @@ tr:hover .rm {
   min-width: 26px;
   height: 24px;
   padding: 0 var(--space-1-5);
-  margin-right: 2px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
   background: var(--surface-elevated);
@@ -584,6 +619,7 @@ tr:hover .rm {
 .card.cmp .cmp-toggle button.primary:hover {
   background: var(--btn-bg-primary-hover);
   border-color: var(--btn-bg-primary-hover);
+  color: var(--btn-fg-primary);
 }
 
 /* Inline Comparison Bar Chart */
@@ -1007,7 +1043,7 @@ tr:hover .rm {
 
 .rep-hl-badge {
   flex: none;
-  padding: 1px var(--space-1-5);
+  padding: 0 var(--space-1-5) 2px;
   border-radius: var(--radius-xs);
   background: var(--status-highlight);
   color: var(--text-on-dark);
@@ -1089,7 +1125,7 @@ tr:hover .rm {
 .rep-tbl-tag {
   flex: none;
   height: 20px;
-  padding: 0 var(--space-1-5);
+  padding: 0 var(--space-1-5) 1px;
   border-radius: var(--radius-sm);
   background: var(--state-chip);
   color: var(--text-secondary);
@@ -1201,12 +1237,16 @@ tr:hover .rm {
   width: 100%;
   border: 0;
   background: transparent;
-  resize: vertical;
+  resize: none;
   font: inherit;
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
   color: var(--text-strong);
   min-height: 44px;
+}
+
+.medit textarea:focus-visible {
+  outline: none;
 }
 
 .medit textarea::placeholder {
@@ -1235,8 +1275,7 @@ tr:hover .rm {
   color: var(--text-placeholder);
 }
 
-.medit .done,
-.medit .ed {
+.medit .done {
   height: 26px;
   padding: 0 var(--space-2-5);
   border-radius: var(--radius-sm);
@@ -1259,18 +1298,7 @@ tr:hover .rm {
   cursor: not-allowed;
 }
 
-.medit .ed {
-  color: var(--text-secondary);
-  border: 1px solid var(--border-default);
-  background: var(--surface-elevated);
-}
-
-.medit .ed:hover {
-  background: var(--surface-canvas);
-}
-
-.cmemo,
-.lmemo {
+.cmemo {
   display: grid;
   gap: var(--space-1);
   padding: var(--space-2) var(--space-2-5);
@@ -1290,8 +1318,7 @@ tr:hover .rm {
   white-space: pre-wrap;
 }
 
-.cmemo .mlab,
-.lmemo .mlab {
+.cmemo .mlab {
   justify-self: start;
   font-size: var(--text-2xs);
   font-weight: var(--weight-bold);
@@ -1309,10 +1336,15 @@ tr:hover .rm {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1-5);
-  z-index: 3;
+  z-index: 6;  /* 선 연결점(.vue-flow__handle, 5)보다 위 */
   pointer-events: none;
   transform: scale(var(--iz, 1));
   transform-origin: left bottom;
+}
+
+/* 지적 창을 연 카드는 다른 카드(와 그 연결점)보다 위에 둔다 */
+.vue-flow__node:has(.flag-pop) {
+  z-index: 1001 !important;
 }
 
 .flags > * {
@@ -1468,7 +1500,8 @@ tr:hover .rm {
 }
 
 .fp-go {
-  margin-top: var(--space-3);
+  display: block;
+  margin: var(--space-3) 0 0 auto;
   height: var(--btn-h-sm);
   padding: 0 var(--space-3);
   border-radius: var(--radius-md);
@@ -2133,7 +2166,7 @@ tr:hover .rm {
   display: grid;
   gap: var(--space-2);
   min-width: 320px;
-  max-width: 520px;
+  max-width: min(720px, calc(100vw - 48px));
   padding: var(--space-3) 14px;
   background: var(--surface-elevated);
   border: 1px solid var(--border-default);
@@ -2147,61 +2180,98 @@ tr:hover .rm {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  white-space: nowrap;
 }
 
-.linkbar .lhead b {
-  font-size: var(--text-base);
-  color: var(--text-strong);
+.linkbar .lend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.linkbar .lend .tag {
+  flex: none;
+}
+
+.linkbar .lend b {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 0 1 auto;
+  font-size: var(--text-sm);
+  color: var(--text-strong);
+}
+
+.linkbar .arr {
+  flex: none;
+  color: var(--text-caption);
+  font-weight: var(--weight-bold);
+}
+
+.linkbar .lmrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.linkbar .lmrow .medit {
+  flex: 1;
   min-width: 0;
 }
 
-.linkbar .lhead .arr {
-  color: var(--text-caption);
-  font-weight: var(--weight-bold);
+.linkbar .lmacts {
+  display: flex;
+  flex: none;
 }
 
-.linkbar .lhead .lx {
-  margin-left: auto;
+.linkbar .lmacts button {
   width: var(--btn-h-sm);
   height: var(--btn-h-sm);
-  padding: 0;
-  border: 0;
   display: inline-grid;
   place-items: center;
-  line-height: 1;
+  border-radius: var(--radius-md);
   color: var(--text-caption);
 }
 
-.linkbar .lacts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-1-5);
+.linkbar .lmacts button:hover {
+  background: var(--state-hover);
 }
 
-.linkbar .lacts button {
-  height: 34px;
+/* 메모 카드 · 연결 바의 머리 버튼: ✕, 그 아래 수정(#553). 수정은 띄워 두어 머리 높이를 늘리지 않는다 */
+.hbtns {
+  position: relative;
+  flex: none;
+  display: flex;
+  margin-left: auto;
+}
+
+.hbtns button {
+  width: var(--btn-h-sm);
+  height: var(--btn-h-sm);
   display: inline-grid;
   place-items: center;
   line-height: 1;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-default);
-  background: var(--surface-elevated);
-  font-weight: var(--weight-bold);
-  font-size: var(--text-sm);
-  color: var(--text-primary);
+  border-radius: var(--radius-md);
+  color: var(--text-caption);
 }
 
-.linkbar .lacts button:hover {
-  background: var(--surface-canvas);
+.hbtns button:hover {
+  background: var(--state-hover);
 }
 
-.linkbar .lacts button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--card-accent-memo) 16%, var(--surface-elevated));
-  border-color: color-mix(in srgb, var(--card-accent-memo) 55%, var(--border-default));
+.hbtns button + button {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 1;
+}
+
+.card.memo .mtext {
+  padding-right: var(--btn-h-sm);
+  min-height: var(--btn-h-sm);
 }
 
 /* --- Remote Cursors & Presence Follow (#244) --- */
