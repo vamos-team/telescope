@@ -102,7 +102,9 @@ class SummaryServiceTest {
                 card("t3", "table", "tableId", "20260320000999:D320000", "rows", List.of(1), "cols", List.of(0)),
                 card("m1", "memo", "text", "예산 검토용"),
                 card("d1", "doc", "docId", "17"),     // 허용 문서 17(버전 41)
-                card("d2", "doc", "docId", "18")),    // 허용 문서 18(버전 42), 고르지 않음
+                card("d2", "doc", "docId", "18"),     // 허용 문서 18(버전 42), 고르지 않음
+                // 기준 시점(2026-03-31) 뒤 접수 표. 캔버스 분기를 앞으로 되돌리면(#616) 캔버스에 남아 있을 수 있다
+                card("t5", "table", "tableId", "20260415000777:D320000", "rows", List.of(1), "cols", List.of(0))),
                 List.of(link("t1", "c1", "비교"), link("c1", "t2", null), link("t1", "t3", "고르지 않은 카드")));
         canvas.roles.put(owner, "owner");
         canvas.roles.put(editor, "edit");
@@ -133,7 +135,8 @@ class SummaryServiceTest {
         assertThat(run.getAsOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));  // 캔버스 분기 끝
         assertThat(run.getInstruction()).isEqualTo("SKT 감가상각비 흐름을 세 줄로");
         assertThat(run.getSelectedCardIds()).contains("t1").contains("c1");
-        assertThat(run.getAllowedDocuments()).contains("41");
+        assertThat(run.getAllowedDocuments()).contains("41").contains("\"documentId\": \"17\"")
+                .contains("\"publishedDate\": \"2026-02-10\"");  // 카드 구성과 같은 모양
         assertThat(run.getRequestedBy()).isEqualTo(editor);
         assertThat(run.getCreatedSource()).isEqualTo("stela");
         assertThat(run.getCanvasLastSeq()).isEqualTo(120L);
@@ -146,7 +149,7 @@ class SummaryServiceTest {
         assertThat(sent.instruction()).isEqualTo("SKT 감가상각비 흐름을 세 줄로");
         assertThat(sent.selectedCardIds()).containsExactly("t1", "c1");
         assertThat(sent.allowedDocuments()).extracting(d -> d.documentVersionId()).containsExactly("41", "42");  // 허용 문서는 캔버스 전체 규칙(분석과 같음)
-        assertThat(sent.canvas().cards()).hasSize(7);  // 비교 카드의 원본 표와 연결을 agent가 찾는다
+        assertThat(sent.canvas().cards()).hasSize(8);  // 비교 카드의 원본 표와 연결을 agent가 찾는다
         assertThat(sent.dataVersion()).isNull();
     }
 
@@ -274,6 +277,26 @@ class SummaryServiceTest {
                 List.of(cite(T1_CELL, "t1", "2026-03-18"), cite("[doc:41]", "t1", "2026-02-10")), Map.of());
         assertThat(jobService.getJob(wrongCard.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(summaryService.get(viewer, wrongCard.summaryId()).droppedCiteCount()).isEqualTo(2);  // 근거 목록 1 + 주장 cite 1
+    }
+
+    @Test
+    void 표_cite는_워커가_보낸_발행일과_상관없이_tableId_접수일이_기준_시점_뒤면_뺀다() {
+        String late = "[20260415000777:D320000#r1c0]";
+        SummaryStartResponse response = summaryService.start(editor, request("뒤 접수 표", "t1", "t5"), "web");
+        ai.status = succeeded(List.of(claim("앞 표", T1_CELL), claim("뒤 접수 표", late)),
+                "앞 표 " + T1_CELL + ".",
+                List.of(cite(T1_CELL, "t1", "2026-03-18"), cite(late, "t5", "2026-03-20")), Map.of());  // 워커가 발행일을 잘못 보냄
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+
+        SummaryResponse shown = summaryService.get(viewer, response.summaryId());
+        Map<?, ?> summary = (Map<?, ?>) ((Map<?, ?>) shown.result()).get("summary");
+        assertThat(((List<?>) summary.get("claims")).stream().map(c -> (Object) ((Map<?, ?>) c).get("text")).toList())
+                .containsExactly("앞 표");
+        assertThat(((List<?>) summary.get("cites")).stream().map(c -> (Object) ((Map<?, ?>) c).get("cite")).toList())
+                .containsExactly(T1_CELL);
+        assertThat(shown.droppedCiteCount()).isEqualTo(2);  // 근거 목록 1 + 주장 cite 1
+        assertThat(SummaryResultHandler.tableFiledOnOrBefore("[doc:41]", LocalDate.of(2026, 3, 31))).isTrue();
+        assertThat(SummaryResultHandler.tableFiledOnOrBefore("SKT_2026Q1_is#r1c0", LocalDate.of(2026, 3, 31))).isTrue();
     }
 
     @Test

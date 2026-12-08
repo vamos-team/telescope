@@ -13,6 +13,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,7 +32,9 @@ import java.util.regex.Pattern;
  *       문서 cite({@code [doc:버전]})는 허용 문서 중 <b>고른 문서 카드</b>({@code docId})의 버전만 인정하고, 그 cite의
  *       {@code cardId}도 그 문서 카드여야 한다(고르지 않은 문서는 허용 목록에 있어도 근거가 아니다).
  *       워커가 돌려준 {@code meta.usedCardIds}·{@code expandedSourceCardIds}가 이 범위를 벗어나면 결과를 완료하지 않는다.</li>
- *   <li>기준 시점(C9): 근거의 발행일은 {@code summary.cites[].publishedDate}로 본다. 있고 기준 시점 이하여야 한다.</li>
+ *   <li>기준 시점(C9): 근거의 발행일은 {@code summary.cites[].publishedDate}로 본다. 있고 기준 시점 이하여야 한다.
+ *       공시 표 cite는 워커 값만 믿지 않고 {@code tableId} 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성
+ *       {@code CardPlanCheck}와 같은 방식). 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다.</li>
  *   <li>{@code summary.cites[]}에서 위 둘을 통과한 근거만 남기고, {@code claims[].cites}도 그 근거로 거른다. cite를 모두 잃은 주장은
  *       뺀다. 뺀 cite 수를 남긴다.</li>
  *   <li>{@code body}에 남은 근거 밖 cite가 있으면 결과를 완료하지 않는다(워커가 이미 문장째 지우므로 계약 어긋남이다).</li>
@@ -53,6 +56,9 @@ public class SummaryResultHandler implements JobResultHandler {
 
     /** 문서 cite {@code [doc:버전]}·{@code [doc:버전#f번호]}에서 버전 번호. */
     private static final Pattern DOC_CITE = Pattern.compile("^\\[?doc:([^#\\]]+)(?:#[^\\]]*)?]?$");
+
+    /** 공시 표 셀 cite: 접수번호(앞 8자리가 접수일) + 표 코드 + 행·열. */
+    private static final Pattern FILING_CELL_CITE = Pattern.compile("^\\[?(\\d{8})\\d{6}:[A-Za-z0-9_]+#r\\d+c\\d+]?$");
 
     private final SummaryRunRepository runRepository;
 
@@ -101,6 +107,7 @@ public class SummaryResultHandler implements JobResultHandler {
                 JsonNode c = cites.get(i);
                 String cite = text(c.get("cite"));
                 if (cite != null && scope.allows(cite) && docCardMatches(cite, c.get("cardId"), versionCards)
+                        && tableFiledOnOrBefore(cite, run.getAsOfDate())
                         && publishedOnOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
                     kept.add(cite);
                 } else {
@@ -175,6 +182,22 @@ public class SummaryResultHandler implements JobResultHandler {
             }
         }
         return removed;
+    }
+
+    /**
+     * 공시 표 cite({@code [접수번호14자리:표코드#r행c열]})면 접수번호 앞 8자리 접수일이 기준 시점 이하인지. 공시 표 모양이
+     * 아닌 cite(문서·대시보드)는 참이다.
+     */
+    static boolean tableFiledOnOrBefore(String cite, LocalDate asOfDate) {
+        Matcher m = FILING_CELL_CITE.matcher(cite.strip());
+        if (!m.matches()) {
+            return true;
+        }
+        try {
+            return !LocalDate.parse(m.group(1), DateTimeFormatter.BASIC_ISO_DATE).isAfter(asOfDate);
+        } catch (DateTimeParseException e) {
+            return false;
+        }
     }
 
     /** 문서 cite면 그 {@code cardId}가 그 문서를 담은 고른 문서 카드인지. 문서가 아닌 cite는 늘 참이다. */
