@@ -82,7 +82,7 @@ it("새 캔버스 기본 기준 분기에서는 평가 분기(2Q26) 값이 질�
   expect(ev.some((e) => e.period === "26.2Q")).toBe(false);
   const cited = new Set(ev.map((e) => e.cite));
   const late = dashEvidence("plq_op").filter((e) => e.period === "26.2Q").map((e) => e.cite);
-  expect(questions(api.analysis, ev).flatMap((q) => q.cite).some((c) => late.includes(c) || !cited.has(c))).toBe(false);
+  expect(questions(api.analysis, ev).flatMap((q) => q.cite).some((c) => late.includes(c.slice(1, -1)) || !cited.has(c.slice(1, -1)))).toBe(false);
   const result = await review(api.analysis, { canvas: "예산", quarter: DEFAULT_QUARTER, cards, sessionId, title: (id) => id,
     links: [], memos: [], notes: [], ev, tags: {} });
   expect(result.note).not.toContain("26.2Q");

@@ -4,8 +4,8 @@ import { displayQuarter } from "../local/period";
 // 분석 = 검토(검토 내역) → 질문하기 버튼 → 질문(애널리스트 질문) → 평가(예측 평가, 다음 분기 자료가 들어온 뒤). v01-stella 보고서 모양의 문서 (목차 없음)
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
-import { api, docTitle, isTableMissingError } from "../api";
-import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, normalizeEvaluation, evalSummary, issueReports, MISSED_KIND, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
+import { api, isTableMissingError } from "../api";
+import { review as makeReview, mockPrediction, evaluate, normalizeEvaluation, evalSummary, issueReports, MISSED_KIND, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
@@ -83,7 +83,6 @@ const evaluating = ref(false), evalErrorId = ref<string | null>(null);
 // 평가 분기: 캔버스 분기의 다음 분기(agent-evaluation.md 2.2). 서버 평가는 결과의 target.label을 쓴다
 const nextLabel = computed(() => {
   if (ev.value?.target.label) return ev.value.target.label;
-  if (ANALYSIS_SYNC_MODE !== "server") return A.next_quarter.label;
   const i = quarterIndex(cur.value?.quarter);
   return i === undefined ? "다음 분기" : `${((i) % 4) + 1}Q${String(Math.floor(i / 4)).slice(-2)}`;
 });
@@ -275,7 +274,7 @@ async function start(mode: "new" | "update" = "new", userInput = "", resume?: Re
     live.value.review = r;
     // 질문은 만들지 않고 검토 화면에 머문다. 질문은 사용자가 질문하기를 누를 때 (ask)
     const s: Session = { id: "a" + Date.now().toString(36), base: target ? lineOf(target) : undefined, at: new Date().toISOString(), sig, cards: cv.cards.length, quarter,
-      review: r, questions: null, assume: makeAssumptions(A, evs), eval: null };
+      review: normalizeReview(r), questions: null, assume: [], eval: null, by: cv.user?.name ?? "나" };  // 서버 결과와 같은 변환을 거친다
     if (staleRun()) return;
     cv.pushAnalysis(s);
     curId.value = s.id; doing.value = null;
@@ -393,9 +392,9 @@ async function ask(resume?: QuestionsResume) {
     }
     return;
   }
-  const q = makeQuestions(A, askContext(s.review, evs));
+  const parsed = normalizePredictionResult(mockPrediction(A, s.review, evs, s.quarter));
   if (staleAsk()) return;
-  cv.attachQuestions(s.id, q);
+  cv.attachQuestions(s.id, parsed.questions, { report: parsed.report, assume: parsed.assumptions ?? [], missingInputs: parsed.missingInputs });
   doing.value = null;
 }
 // 서버 분석 모드: 목록은 캔버스를 다 연 뒤 store가 읽는다(cv.loadServerAnalyses, #220). 캔버스를 바꾸면 화면이 다시 만들어지고 다시 읽는다
@@ -424,7 +423,7 @@ function delSession(key: string) {
   cv.hideAnalysis(key);
   if (was) { curId.value = cv.analyses[0]?.id ?? null; part.value = "review"; }
 }
-function applyNext() { if (cur.value?.questions) { cv.attachEval(cur.value.id, evaluate(A, cur.value.questions, cur.value.assume)); part.value = "eval"; } }
+function applyNext() { if (cur.value?.questions) { cv.attachEval(cur.value.id, normalizeEvaluation(evaluate(A, cur.value.questions, cur.value.assume))!); part.value = "eval"; } }
 // 서버 평가: 다음 분기 실적과 그 기간의 애널리스트 리포트로 이 세션의 질문·가정을 대조한다. 결과는 쌓이고 가장 최근 것을 보여 준다
 async function runEvaluation() {
   const s = cur.value;
@@ -470,7 +469,6 @@ const findingsByCard = computed(() => {
 // 지적 표에는 주장 카드에 나오지 않는 지적만 남긴다(#564)
 const tableRows = computed(() => tableFindings(findingsByCard.value, rv.value?.claims ?? []));
 const needs = computed(() => [...new Set((rv.value?.claims ?? []).filter((c) => c.need && c.verdict !== "충분").map((c) => c.need!))]);
-const newsOf = (id: string) => api.docs.get(id);
 const sortedQs = computed(() => sortQuestions(qs.value ?? []));
 const missingNote = computed(() => formatMissingInputs(cur.value?.missingInputs));
 const hasReportSummary = computed(() => {
@@ -619,8 +617,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <h3>{{ i.title }}</h3>
                 <div class="blk"><div class="lab">사실 <span class="tag">공시</span><span class="tag">계산</span></div>
                   <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <button v-if="f.cite" class="cite" @click="openCite(f.cite)">{{ f.cite }}</button></li></ul></div>
-                <div v-if="i.ai" class="aip"><div class="ai-lab"><span class="tag ai">AI 해석</span></div><p>{{ i.ai }}</p>
-                  <div v-if="i.news.length" class="srcs"><template v-for="n in i.news" :key="n"><a v-if="newsOf(n)" :href="newsOf(n)!.url || undefined" target="_blank" rel="noopener">{{ newsOf(n)!.publisher }} · {{ docTitle(newsOf(n)!) }}</a></template></div></div>
+                <div v-if="i.ai" class="aip"><div class="ai-lab"><span class="tag ai">AI 해석</span></div><p>{{ i.ai }}</p></div>
               </section>
 
               <h2 id="r4">4. 보완하면 좋을 근거</h2>
@@ -683,13 +680,13 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
 
           <!-- 예측 평가 -->
           <article v-else-if="cur?.questions" class="doc">
-            <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ displayQuarter(cur.quarter) }} 이전 자료로 예측 / 비교 대상 {{ displayQuarter(nextLabel) }} 실적 · 리포트<template v-if="ev?.target.from"> ({{ evalLabel(ev.target.from) }} ~ {{ evalLabel(ev.target.asOfDate ?? ev.target.to ?? "") }})</template><template v-else-if="!serverList"> ({{ A.next_quarter.date }} 이후)</template></span></div></div>
+            <div class="dtop"><h1>예측 평가</h1><div class="meta"><span>예상 질문 {{ cur.questions.length }}개, 기준 시점 {{ displayQuarter(cur.quarter) }} 이전 자료로 예측 / 비교 대상 {{ displayQuarter(nextLabel) }} 실적 · 리포트<template v-if="ev?.target.from"> ({{ evalLabel(ev.target.from) }} ~ {{ evalLabel(ev.target.asOfDate ?? ev.target.to ?? "") }})</template></span></div></div>
             <div v-if="!ev || evaluating" class="ewait">
               <b>{{ evaluating ? "다음 분기 자료를 읽고 평가하는 중이에요" : "다음 분기 자료를 기다리는 중이에요" }}</b>
               <p>{{ displayQuarter(nextLabel) }} 실적과 그 기간에 나온 애널리스트 리포트로 이 세션의 질문 {{ cur.questions.length }}개와 가정 {{ cur.assume.length }}개를 대조해요. 기준 시점 이후 자료는 평가에만 써요.</p>
               <p v-if="serverEval && cur.serverId" class="ai-notice" role="note">{{ EXTERNAL_AI_EVALUATION_NOTICE }}</p>
               <button v-if="serverEval && cur.serverId" class="btn fill" :disabled="evaluating || !!doing" @click="runEvaluation">{{ evaluating ? "평가 중…" : "평가하기" }}</button>
-              <button v-else class="btn fill" @click="applyNext">다음 분기 자료 반영 (데모)</button>
+              <button v-else class="btn fill" @click="applyNext">{{ serverList ? "다음 분기 자료 반영 (데모)" : "평가하기" }}</button>
             </div>
             <template v-else>
               <h2 id="e1">1. 총평</h2>

@@ -253,6 +253,7 @@
 
 .atop .anote {
   flex-basis: 100%;
+  border-left: 1px solid var(--nb-line);
 }
 
 .atop .atop-acts {
@@ -556,6 +557,16 @@
   font-weight: var(--weight-bold);
 }
 
+.aview td:is(.v-hit, .v-miss) {
+  white-space: nowrap;
+}
+
+/* 서버 지적 문구는 문장일 수 있어 배지가 줄바꿈되게 한다 */
+.aview .tag {
+  height: auto;
+  min-height: 20px;
+}
+
 .aview .tag.ok {
   background: var(--status-success-weak);
   color: var(--status-success);
@@ -695,18 +706,6 @@
   display: grid;
   gap: 3px;
   font-size: var(--text-base);
-}
-
-.aview .srcs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin-top: var(--space-2);
-  font-size: var(--text-xs);
-}
-
-.aview .srcs a {
-  color: var(--text-caption);
 }
 
 .aview .fix {

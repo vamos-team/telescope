@@ -1,11 +1,10 @@
 // 규칙 기반 목업 AI. 실제 서비스에서는 context()의 층을 LLM에 보내 검토 · 질문을 만들고, 응답의 근거 ID를 서버가 검증한다.
 // 여기서는 같은 입력(캔버스 카드 · 연결 · 메모 + data/demo/analysis.json 양식)으로 항상 같은 결과를 만든다.
+// 결과의 모양(인용 `[…]`, 근거 이름, 지적 문구, 분기 표기)은 서버(services/agent)와 같고, 화면은 서버 결과와 같은 normalize*를 거친다(#564).
 // 분석하기 = ① 검토(메모 분류 · 주장 추출 · 근거 충분/부족 · 점검 지적 · AI 인사이트) → ② 예상 질문(애널리스트 리포트) → ③ 평가(다음 분기 자료가 들어온 뒤)
 import { api, docTitle, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
-import { annualInsightTitle, panelOf, tableOf, dashCite, dashPanelColumns, dashColumns, dashPeriod } from "./dashboard";
+import { panelOf, tableOf, dashCite, dashPanelColumns, dashColumns, dashPeriod } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
-import { ANNUAL_INSIGHTS } from "./dart";
-import { FILING_SYNC_MODE } from "../sync/config";
 import { tableColumnWithinQuarter, tagsFor } from "./server";
 import { checkUpload, COMPANIES4 } from "./validate";
 import type { Card, Link, MemoCard, Note } from "../stores/canvas";
@@ -17,7 +16,7 @@ export type MemoKind = "지시" | "근거" | "의견";
 export interface MemoLine { key: string; kind: MemoKind; text: string; where: string; author?: string; cardId?: string; linkId?: string }
 export type Verdict = "충분" | "보통" | "부족";
 export interface Claim { id: string; text: string; from: string; source: string; cardId?: string; tags: string[]; company?: string; verdict: Verdict;
-  evidence: { cite: string; label: string; source: string; fit?: string; ok?: boolean }[]; need?: string }
+  evidence: { cite: string; label: string; source: string; fit?: string; ok?: boolean; publishedDate?: string }[]; need?: string; basis?: "fact" | "estimate" | "none" }
 export interface Finding { cardId: string; level: "bad" | "warn"; text: string; ref: string }
 export interface InsightItem { id: string; title: string; facts: { text: string; cite?: string }[]; ai: string; news: string[] }
 export interface Review { memos: MemoLine[]; claims: Claim[]; overall: { verdict: Verdict; text: string }; findings: Finding[]; insights: InsightItem[]; note: string }
@@ -52,6 +51,15 @@ const SRC_OF: Record<Doc["kind"], string> = { dart: "공시", ir: "IR", prelim: 
 
 export interface NoteInput { canvas: string; quarter: string; cards: Card[]; links: Link[]; memos: MemoCard[]; notes: Note[]; sessionId: string;
   title: (id: string) => string }
+
+// ---------- 서버(services/agent)와 같은 표기 ----------
+const fmt1 = (v: number) => v.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** 인용 ID는 서버처럼 대괄호로 감싼다("[doc:41]"). */
+const bracket = (cite: string) => `[${stripCiteBrackets(cite)}]`;
+/** 분기 번호(year*4+q) → "2026Q1". */
+const periodOf = (i: number) => `${Math.floor((i - 1) / 4)}Q${((i - 1) % 4) + 1}`;
+/** 열 이름 → "1Q26". 분기를 읽을 수 없으면 그대로. */
+const shortQuarter = (col: string) => { const i = quarterIndex(col); return i === undefined ? col : `${((i - 1) % 4) + 1}Q${String(Math.floor((i - 1) / 4)).slice(-2)}`; };
 
 // ---------- 메모 분류: 문장마다 지시 · 근거 · 의견 ----------
 const ORDER = /(할 것|말 것|쓸 것|넣을 것|뺄 것|해\s?줘|해\s?주세요|하세요|하자|바람|필요|보강|확인할|정리할|강조할|반영할|구분할)[.!]?$/;
@@ -168,8 +176,9 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
     const need = verdict === "충분" ? undefined : !c.tags.length && !near.size ? "이 주장과 이어진 카드가 없습니다. 근거가 되는 카드를 선으로 이으세요."
       : verdict === "부족" ? `${c.tags.map(name).join(" · ") || "관련 계정"} 공시 표나 IR 수치를 캔버스에 올리세요.`
       : "공시 숫자와 다른 출처(IR · 뉴스 · 사내 자료)를 하나 더 이으면 근거가 충분해집니다.";
-    return { ...c, verdict, need, evidence: uniq.slice(0, 4).map((e) => { const [f, ok] = fit(e);
-      return { cite: e.cite, label: `${e.company} ${e.label}${e.value != null ? ` ${num(e.value)}${e.unit}` : ""}`, source: e.source, fit: f, ok }; }) };
+    return { ...c, verdict, need, basis: verdict === "부족" ? "none" : "fact", evidence: uniq.slice(0, 4).map((e) => { const [f, ok] = fit(e);
+      return { cite: bracket(e.cite), label: e.value != null ? `${e.company} ${e.label} ${fmt1(e.value)}${e.unit}` : e.label, source: e.source,
+        publishedDate: e.published_date, fit: f, ok }; }) };
   };
   for (const m of memos.filter((m) => m.kind === "의견")) {
     const near = m.cardId ? linked(m.cardId) : new Set<string>();
@@ -177,7 +186,7 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
     if (m.cardId && !x.cards.find((c) => c.id === m.cardId && c.kind === "memo")) near.add(m.cardId);
     const own = tagsOf(m.text), tags = own.length ? own : [...new Set([...near].flatMap((id) => x.tags[id] ?? []))];
     const company = COMPANIES4.find(([, re]) => re.test(m.text))?.[0];
-    claims.push(judge({ id: m.key, text: m.text, from: `사용자 주장${m.author ? ` · ${m.author}` : ""}`, source: "사용자 주장", cardId: m.cardId, tags, company }, near));
+    claims.push(judge({ id: m.key, text: m.text, from: `사용자 주장${m.author ? ` · 사용자 ${m.author}` : ""}`, source: "사용자 주장", cardId: m.cardId, tags, company }, near));
   }
   for (const c of x.cards) {
     if (c.kind !== "doc") continue;
@@ -190,35 +199,28 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
       company: /3사|업계/.test(d.company) ? undefined : d.company }, linked(c.id), SRC_OF[d.kind]));
   }
   const cnt = (v: Verdict) => claims.filter((c) => c.verdict === v).length;
-  const overall = { verdict: (cnt("부족") ? "부족" : cnt("보통") ? "보통" : "충분") as Verdict,
-    text: claims.length ? `주장 ${claims.length}개 중 근거 충분 ${cnt("충분")}, 보통 ${cnt("보통")}, 부족 ${cnt("부족")}.${cnt("부족") ? " 부족한 주장부터 근거를 보강하세요." : cnt("보통") ? " 숫자 근거는 있으나 출처가 한 종류인 주장이 있습니다." : " 모든 주장에 공시 숫자와 다른 출처가 함께 있습니다."}`
-      : "검토할 주장이 없습니다. 의견 메모나 IR · 뉴스 카드를 올리면 주장으로 검토합니다." };
+  const overall = { verdict: (!claims.length || cnt("부족") ? "부족" : cnt("보통") ? "보통" : "충분") as Verdict,
+    text: claims.length ? `주장 ${claims.length}개 중 근거 충분 ${cnt("충분")}개, 보통 ${cnt("보통")}개, 부족 ${cnt("부족")}개입니다.${cnt("부족") ? " 부족한 주장부터 근거를 보강해야 합니다." : cnt("보통") ? " 숫자 근거는 있으나 출처가 한 종류인 주장이 있습니다." : " 모든 주장에 공시 숫자와 다른 출처가 함께 있습니다."}`
+      : "검토할 주장이 없습니다. 의견 메모나 올린 자료 카드를 올리면 주장으로 검토합니다." };
 
-  // 3. 점검 지적 (캔버스 카드 박스)
+  // 3. 점검 지적 (캔버스 카드 박스). 서버와 같은 순서: 코드 지적 → 문장 지적(서버는 LLM) → 근거 부족
   const findings: Finding[] = [];
-  for (const c of claims) if (c.verdict === "부족" && c.cardId) findings.push({ cardId: c.cardId, level: "bad", text: "근거 부족", ref: c.id });
   for (const c of x.cards) {
     if (c.kind === "compare" || c.kind === "chart") {
       try { const r = await api.compare(x.sessionId, c.id);
-        if (r.warnings.some((w) => /연결과 별도/.test(w))) findings.push({ cardId: c.id, level: "warn", text: "연결 · 별도 기준이 섞임", ref: "check" });
-        if (r.warnings.some((w) => /단위가 다른/.test(w))) findings.push({ cardId: c.id, level: "warn", text: "단위가 다른 표를 환산함", ref: "check" });
+        if (r.warnings.some((w) => /연결과 별도/.test(w))) findings.push({ cardId: c.id, level: "warn", text: "연결과 별도 값이 한 비교에 섞여 있습니다", ref: "check" });
       } catch { /* 원본이 지워짐 */ }
     }
     if (c.kind === "table" && Object.keys(c.edits).length) findings.push({ cardId: c.id, level: "warn", text: `사용자 수정값 ${Object.keys(c.edits).length}개`, ref: "check" });
     const inCmp = x.cards.some((k) => (k.kind === "compare" || k.kind === "chart") && (k.sources.includes(c.id) || k.id === c.id));
     if (!linked(c.id).size && !inCmp) findings.push({ cardId: c.id, level: "warn", text: "다른 카드와 연결 없음", ref: "check" });
   }
+  for (const c of claims) if (c.cardId && c.verdict !== "충분" && c.evidence.length && !linked(c.cardId).size)
+    findings.push({ cardId: c.cardId, level: "warn", text: "주장의 근거가 되는 카드가 이 카드와 연결되어 있지 않습니다", ref: c.id });
+  for (const c of claims) if (c.verdict === "부족" && c.cardId) findings.push({ cardId: c.cardId, level: "bad", text: "근거 부족", ref: c.id });
 
-  // 4. AI 인사이트: 연간 인사이트 + 카드 값 변화(코드 계산)
-  const tags = new Set(Object.values(x.tags).flat());
+  // 4. AI 인사이트: 서버처럼 카드 값 변화(코드 계산) 하나
   const insights: InsightItem[] = [];
-  const ANN: Record<string, string> = { ins_op: "opi", ins_capex: "capex" };
-  const hasDash = x.cards.some((c) => c.kind === "dash");
-  for (const i of ANNUAL_INSIGHTS) {
-    if (!withinQuarter("2025", cutoff) || !(hasDash || tags.has(ANN[i.id]))) continue;
-    const title = annualInsightTitle(i.id, FILING_SYNC_MODE === "server");
-    if (title) insights.push({ id: i.id, title, ai: "", news: [], facts: [{ text: i.ft }] });
-  }
   const moves: { text: string; cite: string; d: number }[] = [];
   for (const c of x.cards) {
     if (c.kind !== "table" || c.cols.length < 2) continue;
@@ -229,11 +231,11 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
     for (const r of c.rows) {
       const row = t.rows[r], cur = row?.values[c.vcol], prv = row?.values[other];
       if (cur == null || prv == null || !prv || !(x.tags[c.id] ?? []).length) continue;
-      moves.push({ text: `${t.company} ${row.label}: ${t.cols[other]} ${num(prv * UNIT_TO_BIL[t.unit])} → ${t.cols[c.vcol]} ${num(cur * UNIT_TO_BIL[t.unit])}십억원 (${pctTxt(prv, cur)})`,
-        cite: `${t.table_id}#r${r}c${c.vcol}`, d: Math.abs((cur - prv) / prv) });
+      moves.push({ text: `${t.company} ${row.label}: ${shortQuarter(t.cols[other])} ${fmt1(prv * UNIT_TO_BIL[t.unit])} → ${shortQuarter(t.cols[c.vcol])} ${fmt1(cur * UNIT_TO_BIL[t.unit])}십억원 (${pctTxt(prv, cur)})`,
+        cite: `[${t.table_id}#r${r}c${c.vcol}]`, d: Math.abs((cur - prv) / prv) });
     }
   }
-  if (moves.length) insights.unshift({ id: "moves", title: "캔버스 표에서 크게 움직인 계정", news: [],
+  if (moves.length) insights.push({ id: "moves", title: "캔버스 표에서 크게 움직인 계정", news: [],
     ai: "변화율이 큰 계정부터 보여 줍니다. 비율은 카드 값으로 코드에서 계산했고, 원인 해석은 이어진 IR · 뉴스 카드와 함께 확인해야 합니다.",
     facts: moves.sort((p, q) => q.d - p.d).slice(0, 5).map(({ text, cite }) => ({ text, cite })) });
 
@@ -243,14 +245,28 @@ export async function review(a: Analysis, x: ReviewInput): Promise<Review> {
 export function questions(a: Analysis, ev: Evidence[]): Question[] {
   const tags = new Set(ev.map((e) => e.tag));
   return a.questions.filter((q) => q.tags.some((t) => tags.has(t)))
-    .map((q) => ({ ...q, cite: [...new Set(ev.filter((e) => q.tags.includes(e.tag)).map((e) => e.cite))].slice(0, 3) }))
+    .map((q) => ({ ...q, cite: [...new Set(ev.filter((e) => q.tags.includes(e.tag)).map((e) => bracket(e.cite)))].slice(0, 3) }))
     .sort((x, y) => +(y.level === "높음") - +(x.level === "높음"));
 }
 
 // 질문 컨텍스트: 근거 충분 판정을 받은 주장이 쓴 근거만 넘긴다 (근거 없는 주장으로 질문을 만들지 않음)
 export function askContext(r: Review, ev: Evidence[]): Evidence[] {
-  const ok = new Set(r.claims.filter((c) => c.verdict === "충분").flatMap((c) => c.evidence.map((e) => e.cite)));
-  return ev.filter((e) => ok.has(e.cite));
+  const ok = new Set(r.claims.filter((c) => c.verdict === "충분").flatMap((c) => c.evidence.map((e) => stripCiteBrackets(e.cite))));
+  return ev.filter((e) => ok.has(stripCiteBrackets(e.cite)));
+}
+
+/** 목업 질문 생성 결과. 모양은 서버 PREDICTION 결과(docs/ai/api-spec.md 2.5)와 같고 normalizePredictionResult가 읽는다. */
+export function mockPrediction(a: Analysis, review: Review, ev: Evidence[], quarter: string) {
+  const qs = sortQuestions(questions(a, askContext(review, ev))).map((q, i) => ({ ...q, id: `q${i + 1}` }));
+  const assume = assumptions(a, ev);
+  const sections = qs.slice(0, 2).map((q) => ({ heading: topicName(a, q), body: q.why, cite: q.cite }));
+  return {
+    report: { title: sections.length ? `${a.focus} ${shortQuarter(quarter)}: ${sections.map((s) => s.heading).join(" · ")} 점검` : "",
+      summary: sections.length ? `${sections.map((s) => s.heading).join(", ")}이 이번 분기의 핵심 쟁점입니다.` : "", sections },
+    questions: qs,
+    assumptions: assume,
+    meta: { signals: { missingInputs: ["price", "prev_report"] } },
+  };
 }
 
 export const topicName = (a: Analysis, q: Question) => a.tag_names[q.tags?.[0] ?? ""] ?? q.topic;
@@ -376,29 +392,36 @@ export function assumptions(a: Analysis, ev: Evidence[]): Assumption[] {
   return tags.flatMap((tag) => {
     const e = ev.find((x) => x.tag === tag && x.company === a.focus && x.source === "공시" && x.value != null && !x.edited
       && (quarterIndex(x.period) === DEMO_QUARTER || CUR.test(x.period)));
-    return e ? [{ tag, name: a.tag_names[tag] ?? tag, value: e.value!, cite: e.cite, period: e.period }] : [];
-  });
+    return e ? [{ tag, name: a.tag_names[tag] ?? tag, value: e.value!, cite: bracket(e.cite), period: periodOf(quarterIndex(e.period) ?? DEMO_QUARTER!),
+      publishedDate: e.published_date }] : [];
+  }).map((x, i) => ({ id: `a${i + 1}`, ...x }));
 }
 
-// 다음 분기 평가(데모): 질문은 리포트 쟁점과 같은 주제면 적중, 가정은 실제 실적과 차이율로 판정. 결과 모양은 서버 평가와 같다
+// 다음 분기 평가(데모): 질문은 리포트 쟁점과 같은 주제면 적중, 가정은 실제 실적과 차이율로 판정. 결과 모양은 서버 평가(agent-evaluation.md 5장)와 같다
 export function evaluate(a: Analysis, qs: Question[], assume: Assumption[]): Evaluation {
-  const nq = a.next_quarter, qTopics = new Set(qs.map((q) => q.topic));
-  const reports: EvalReport[] = nq.issues.map((x, k) => ({ id: `r${k + 1}`, broker: x.publisher, publishedDate: nq.date, title: x.title, url: x.url }));
-  const issues: EvalIssue[] = nq.issues.map((x, k) => ({ id: x.id, title: x.title, reports: [`r${k + 1}`] }));
-  const matches: EvalMatch[] = qs.map((q, k) => {
+  const nq = a.next_quarter, qTopics = new Set(qs.map((q) => q.topic)), next = quarterIndex(nq.label)!;
+  const reports: EvalReport[] = nq.issues.map((x, k) => ({ id: `r${k + 1}`, nid: String(k + 1), cite: `[report:${k + 1}]`, broker: x.publisher,
+    publishedDate: nq.date, title: x.title, url: x.url, targetPrice: null, opinion: null, excerpt: "", hasPdf: false }));
+  const issues: EvalIssue[] = nq.issues.map((x, k) => ({ id: x.id, title: x.title, reports: [`r${k + 1}`], cites: [] }));
+  const matches: EvalMatch[] = sortQuestions(qs).map((q, k) => {
     const hit = nq.issues.find((x) => x.topic === q.topic);
-    return { questionId: `q${k + 1}`, question: q.q, issueId: hit?.id ?? null, verdict: hit ? "hit" : "off", reason: "" };
+    return { questionId: `q${k + 1}`, question: q.q, issueId: hit?.id ?? null, verdict: hit ? "hit" : "off",
+      reason: hit ? "리포트가 같은 쟁점을 다뤘습니다." : "평가 기간 리포트에서 다루지 않았습니다." };
   });
   const missed: EvalMissed[] = nq.issues.filter((x) => !qTopics.has(x.topic))
-    .map((x) => ({ issueId: x.id, kind: "no_evidence", claims: [], reason: "캔버스에 관련 근거가 없음" }));
+    .map((x) => ({ issueId: x.id, kind: "no_evidence", claims: [], reason: "이 쟁점을 다루는 자료가 캔버스에 올라와 있지 않았습니다." }));
   const pct = (x: number, n: number) => (n ? Math.round((x / n) * 100) : null);
-  const checks: EvalCheck[] = assume.filter((x) => nq.actuals[x.tag] != null).map((x) => {
-    const actual = nq.actuals[x.tag], diff = ((x.value - actual) / actual) * 100;
-    return { tag: x.tag, name: x.name, period: x.period, value: x.value, cite: x.cite, actual, diff, ok: Math.abs(diff) <= 5 };
+  const checks: EvalCheck[] = assume.filter((x) => nq.actuals[x.tag] != null).map((x, k) => {
+    const actual = nq.actuals[x.tag], diff = Math.round(((x.value - actual) / Math.abs(actual)) * 1000) / 10;
+    return { assumptionId: `a${k + 1}`, tag: x.tag, name: x.name, period: x.period, value: x.value, actualPeriod: periodOf(next), actual,
+      unit: "십억원", diff, ok: Math.abs(diff) <= 5, cite: x.cite };
   });
   const hits = matches.filter((m) => m.verdict === "hit").length;
-  return { target: { label: nq.label, company: nq.company }, issueBasis: "report", summary: "", reports, issues, matches, missed, checks,
-    precision: pct(hits, qs.length), recall: pct(nq.issues.length - missed.length, nq.issues.length), warnings: [] };
+  const from = new Date(Date.UTC(Math.floor((next - 1) / 4), ((next - 1) % 4) * 3, 1)).toISOString().slice(0, 10);  // 평가 분기 첫날
+  return { target: { quarter: periodOf(next), label: nq.label, company: nq.company, from, to: nq.date, asOfDate: nq.date },
+    issueBasis: "report", summary: `예상 질문 ${matches.length}개 중 ${hits}개가 평가 기간 리포트의 쟁점과 맞았습니다. 리포트 쟁점 ${issues.length}개 중 ${missed.length}개는 예측하지 못했습니다.`,
+    reports, issues, matches, missed, checks, precision: pct(hits, qs.length), recall: pct(nq.issues.length - missed.length, nq.issues.length),
+    warnings: [], evaluatedAt: new Date().toISOString() };
 }
 
 const str = (x: unknown) => (typeof x === "string" ? x : x == null ? "" : String(x));
@@ -482,7 +505,7 @@ export function claimPrompt(a: Analysis, r: Review, canvas: string, quarter: str
   if (!r.claims.length) L.push("- (주장 없음)");
   r.claims.forEach((c, i) => {
     L.push("", `${i + 1}. "${c.text}" (출처: ${c.from}, 현재 판정: 근거 ${c.verdict})`);
-    for (const e of c.evidence) L.push(`   - 근거: ${e.label} (${e.source}) [${e.cite}]`);
+    for (const e of c.evidence) L.push(`   - 근거: ${e.label} (${e.source}) ${formatCiteBracket(e.cite)}`);
     if (!c.evidence.length) L.push("   - 근거: 캔버스에 없음");
   });
   const orders = r.memos.filter((m) => m.kind === "지시");
@@ -499,12 +522,12 @@ export function analysisMd(a: Analysis, s: Session, canvas: string) {
     "## 1. 검토", "", `**총평** ${r.overall.text}`, "", "### 주장별 검토"];
   r.claims.forEach((c, i) => {
     L.push("", `#### ${i + 1}. ${c.from} — 근거 ${c.verdict}`, "", `> ${c.text}`, "");
-    L.push(...(c.evidence.length ? c.evidence.map((e) => `- ${e.label} (${e.source}) [${e.cite}]`) : ["- 캔버스에 근거 없음"]));
+    L.push(...(c.evidence.length ? c.evidence.map((e) => `- ${e.label} (${e.source}) ${formatCiteBracket(e.cite)}`) : ["- 캔버스에 근거 없음"]));
     if (c.need) L.push(`- 보완: ${c.need}`);
   });
   if (r.findings.length) L.push("", "### 캔버스에 표시한 지적", ...r.findings.map((f) => `- ${f.cardId}: ${f.text}`));
   if (r.memos.length) L.push("", "### 메모 분류", ...r.memos.map((m) => `- [${m.kind}] ${m.text} (${m.where})`));
-  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), ...(i.ai ? [`- AI 해석: ${i.ai}`] : [])]));
+  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` ${formatCiteBracket(f.cite)}` : ""}`), ...(i.ai ? [`- AI 해석: ${i.ai}`] : [])]));
   if (!s.questions) return L.join("\n");  // 아직 질문하기 전이면 검토까지만
   L.push("", "## 2. 애널리스트 리포트 · 예상 질문", "");
   if (s.report?.title?.trim()) L.push(`### ${s.report.title.trim()}`, "");
