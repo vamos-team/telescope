@@ -447,9 +447,13 @@ tr:hover .rm {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  padding: var(--space-1-5) var(--space-2);
+  padding: var(--space-1) var(--space-1-5);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-full);
+}
+
+.card.cmp .periods .src :is(.co-tag, .per-btn) {
+  border-radius: var(--radius-full);
 }
 
 .periods .src b {
@@ -2095,9 +2099,8 @@ tr:hover .rm {
 /* Selection Bar & Link Bar */
 .selbar {
   margin-top: 56px;
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
+  display: grid;
+  max-width: min(720px, calc(100vw - 48px));
   white-space: nowrap;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-2-5);
@@ -2107,6 +2110,67 @@ tr:hover .rm {
   box-shadow: var(--shadow-lg);
   font-size: var(--text-sm);
   color: var(--text-strong);
+}
+
+.selbar .slist {
+  display: flex;
+  gap: var(--space-1-5);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.selbar .slist .lend {
+  flex: none;
+  max-width: 280px;
+  padding-right: var(--space-1);
+}
+
+.selbar .lend .unpick {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.selbar .lend .unpick:hover {
+  background: var(--state-hover);
+  color: var(--text-strong);
+}
+
+.selbar .sacts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.selbar .sacts > span {
+  margin-right: auto;
+  padding-left: var(--space-1-5);
+  font-size: var(--text-sm);
+  color: var(--text-caption);
+}
+
+.selbar .sacts button {
+  border-radius: var(--radius-full);
+}
+
+.selbar .sacts button.clear {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.selbar .sacts button.clear:hover {
+  background: var(--state-hover);
 }
 
 .selbar small {
@@ -2177,21 +2241,23 @@ tr:hover .rm {
   white-space: nowrap;
 }
 
-.linkbar .lend {
+/* 카드를 가리키는 알약: 연결 바 · 선택 바(#553) */
+.lend {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-1-5) var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1-5);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-full);
 }
 
-.linkbar .lend .tag {
+.lend .tag {
   flex: none;
+  border-radius: var(--radius-full);
 }
 
-.linkbar .lend b {
+.lend b {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

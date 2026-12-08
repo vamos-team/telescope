@@ -58,7 +58,12 @@ const linkEditor = useTemplateRef("linkEditor");
 // 선 메모를 지우면 입력 칸을 새로 만들어 빈 입력 상태로 돌린다
 const linkMemoRev = ref(0);
 function removeLinkMemo(id: string) { cv.setLinkMemo(id, ""); linkEdit.value = false; linkMemoRev.value++; }
-// 연결 바의 출발 · 도착 칸에 붙이는 카드 종류
+// 선택 바에서 한 장만 빼기. 한 장이 남으면 바가 닫히고 그 카드가 고른 상태가 된다
+function unpick(id: string) {
+  cv.selected = cv.selected.filter((x) => x !== id);
+  active.value = cv.selected.length === 1 ? cv.selected[0] : null;
+}
+// 연결 바 · 선택 바의 카드 알약에 붙이는 카드 종류
 function cardKind(id: string) {
   const c = cv.cards.find((x) => x.id === id);
   if (c?.kind === "doc") { const d = api.docs.get(c.docId); return d ? KIND_LABEL[d.kind] : "문서"; }
@@ -1170,10 +1175,16 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           </Panel>
           <!-- Shift로 두 장 이상 고르면: 메모 연결 · 비교하기 (비교 대상이 아니면 버튼·안내 숨김) -->
           <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">
+            <ul class="slist" aria-label="선택한 카드">
+              <li v-for="id in cv.selected" :key="id" class="lend"><span class="tag">{{ cardKind(id) }}</span><b :title="cv.cardTitle(id)">{{ cv.cardTitle(id) }}</b>
+                <button type="button" class="unpick" :aria-label="`${cv.cardTitle(id)} 선택에서 빼기`" title="선택에서 빼기" @click="unpick(id)">✕</button></li>
+            </ul>
+            <div class="sacts">
             <span>{{ cv.selected.length }}장 선택</span>
+            <button type="button" class="clear" @click="clearSel">전체 해제</button>
             <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
             <button v-if="pickedTables.length >= 2" class="primary" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">비교하기</button>
-            <button aria-label="선택 해제" @click="clearSel">✕</button>
+            </div>
           </Panel>
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
