@@ -252,15 +252,6 @@
   color: var(--text-strong);
 }
 
-.sech h3 .ex-tag {
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-xs);
-  background: var(--state-hover);
-  color: var(--text-caption);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-bold);
-}
-
 .sech h3 small {
   font-size: var(--text-2xs);
   color: var(--text-caption);

@@ -394,12 +394,16 @@ export const api = {
   docUnitText,
   documentTable,
   // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
-  // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
-  searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")
+  // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스도 같은 API(kind=news, #612)
+  searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server"
     ? listDocuments({ kind: kinds, q })
     : p(() => local.searchDocs(q, kinds)),
   searchQuestion: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => latestPerTable(xs.map(toSearchResult))) : p(() => local.searchQuestion(q)),
   recommend: local.recommend,
+  // 서버 모드 둘러보기 뉴스(#612): 회사마다 kind=news&company=를 불러 합친다(같은 기사는 한 번, 최신순). 뉴스 API는 태그를 받지 않는다
+  // ponytail: 회사당 서버 최신 50건까지만, 오래된 분기까지 보려면 offset 페이지 넘기기 추가
+  newsByCompany: (companies: string[]) => Promise.all(companies.map((company) => listDocuments({ kind: ["news"], company: companyLabel(company) })))
+    .then((xs) => [...new Map(xs.flat().map((x) => [x.doc.id, x.doc])).values()].sort((a, b) => b.date.localeCompare(a.date))),
   tagName: local.tagName,
   conceptsFor: local.conceptsFor,
   // 서버 모드 대시보드 카드는 스펙을 다 받은 뒤 읽는다(받기 전·실패면 근거가 조용히 빠지므로 기다리고 실패는 그대로 던짐)

@@ -36,7 +36,7 @@ const tab = ref<SourceTab>("browse");
 const q = ref(""), sq = ref(""), input = ref<HTMLInputElement>(), inputOpen = ref(false), focused = ref(false);
 const dart = ref<SearchResult[]>([]), irar = ref<Doc[]>([]), found = ref<Doc[]>([]);
 const pickedVer = ref<Record<string, string>>({});
-// 서버 공시 모드: IR·AR 묶음은 서버 공용 문서(공시 원문·잠정실적 포함), 뉴스·추천은 예시 데이터(서버 API 전)
+// 서버 공시 모드: IR·AR 묶음은 서버 공용 문서(공시 원문·잠정실적 포함), 뉴스는 서버 뉴스 조회(#612)
 const SERVER_DOCS = FILING_SYNC_MODE === "server";
 const IRAR: Doc["kind"][] = SERVER_DOCS ? ["ir", "prelim", "ar", "dart"] : ["ir", "ar"];
 type Sec = "dart" | "irar" | "news";
@@ -265,8 +265,23 @@ function pickHi(e: KeyboardEvent) { if (showSugg.value && hi.value >= 0) { e.pre
 // 사이드바를 다시 열면 지난 검색을 지우고 탭 화면부터
 watch(() => props.open, (o) => { if (o) { q.value = ""; sq.value = ""; } });
 
-// 공시·뉴스 탭 관련 뉴스
-const news = computed(() => api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc));
+// 공시·뉴스 탭 관련 뉴스: 서버 모드는 캔버스 회사로 뉴스 목록 API(#612), 로컬은 예시 추천
+const browseNews = ref<Doc[]>([]), newsSt = ref<"" | "loading" | "error">("");
+let newsRun = 0;
+async function loadBrowseNews() {
+  const id = ++newsRun;
+  newsSt.value = "loading";
+  try {
+    const xs = await api.newsByCompany(companies.value);
+    if (id === newsRun) { browseNews.value = xs; newsSt.value = ""; }
+  } catch { if (id === newsRun) newsSt.value = "error"; }
+}
+watch([tab, () => props.open, () => companies.value.join()], ([t, o], old) => {
+  if (!SERVER_DOCS || !o || t !== "docs") return;
+  if (!old || old[2] !== companies.value.join() || (!browseNews.value.length && newsSt.value !== "loading")) loadBrowseNews();
+}, { immediate: true });
+const news = computed(() => SERVER_DOCS ? browseNews.value : api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc));
+const newsAfter = (d: Doc) => docAfterCutoff(d, cv.pageQuarter);
 const selectedQuarter = ref("all");
 const filingQuarterIndex = (r: SearchResult) => quarterIndex(filingQuarter(r) ?? r.period);
 const materialQuarter = (d: Doc) => quarterIndex(docQuarter(d) ?? undefined) ?? quarterIndex(d.date);
@@ -482,9 +497,9 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
             <p v-else-if="!sec.groups.length" class="none">{{ !SERVER_DOCS && sec.label === "보고서" ? "공시 원문 · 잠정실적은 서버 공시 모드에서만 보입니다." : `맞는 ${sec.label} 자료가 없습니다.` }}</p>
           </div>
           </template>
-          <div class="sech"><h3>뉴스 <small>{{ found.length }}</small><small v-if="SERVER_DOCS" class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small></h3></div>
+          <div class="sech"><h3>뉴스 <small>{{ found.length }}</small></h3></div>
           <div class="news">
-            <NewsCard v-for="d in found" :key="d.id" :doc="d" placeholder :selected="pickedPanel === `news:${d.id}`" v-bind="pk(docPick(d))" @click="selectPanel(`news:${d.id}`, $event)" />
+            <NewsCard v-for="d in found" :key="d.id" :doc="d" :placeholder="!SERVER_DOCS" :after="newsAfter(d)" :selected="pickedPanel === `news:${d.id}`" v-bind="pkDoc(d)" @click="selectPanel(`news:${d.id}`, $event)" />
             <p v-if="st.news === 'error'" class="none">뉴스를 불러오지 못했습니다.</p>
             <div v-else-if="st.news === 'loading' && !found.length" class="sskel" aria-busy="true" role="status" aria-label="뉴스를 찾는 중">
               <div v-for="i in 2" :key="i" class="sskel-row" aria-hidden="true">
@@ -539,10 +554,21 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
             </div>
           </template>
           <template v-else-if="side === '뉴스'">
-            <p v-if="SERVER_DOCS" class="none"><small class="ex-tag" title="뉴스 서버 API 전이라 예시 데이터입니다">예시</small> 뉴스는 서버 적재 전이라 예시 데이터입니다.</p>
             <div class="news">
-              <NewsCard v-for="d in filteredNews" :key="d.id" :doc="d" placeholder :selected="pickedPanel === `news:${d.id}`" v-bind="pk(docPick(d))" @click="selectPanel(`news:${d.id}`, $event)" />
-              <p v-if="!filteredNews.length" class="none">맞는 뉴스가 없습니다.</p>
+              <NewsCard v-for="d in filteredNews" :key="d.id" :doc="d" :placeholder="!SERVER_DOCS" :after="newsAfter(d)" :selected="pickedPanel === `news:${d.id}`" v-bind="pkDoc(d)" @click="selectPanel(`news:${d.id}`, $event)" />
+              <p v-if="newsSt === 'error' && !filteredNews.length" class="none">
+                뉴스를 불러오지 못했습니다.
+                <button type="button" class="retry-btn" @click="loadBrowseNews">다시 시도</button>
+              </p>
+              <div v-else-if="newsSt === 'loading' && !filteredNews.length" class="sskel" aria-busy="true" role="status" aria-label="뉴스를 불러오는 중">
+                <div v-for="i in 2" :key="i" class="sskel-row" aria-hidden="true">
+                  <div class="sskel-tx">
+                    <SkeletonBlock width="78%" height="14px" />
+                    <SkeletonBlock width="46%" height="11px" />
+                  </div>
+                </div>
+              </div>
+              <p v-else-if="!filteredNews.length" class="none">맞는 뉴스가 없습니다.</p>
             </div>
           </template>
           <div v-else-if="browseSt === 'loading' && !browseDocs.length" class="sskel" aria-busy="true" role="status" aria-label="공시 자료를 불러오는 중">
