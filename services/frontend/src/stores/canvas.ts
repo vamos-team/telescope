@@ -465,8 +465,8 @@ export const useCanvas = defineStore("canvas", {
     sig: (s) => JSON.stringify([s.cards.map((c) => { const { x: _x, y: _y, ...r } = c as Card & { version?: number; checked?: boolean };
       delete r.version; delete r.checked; return r; }), s.links.map((l) => [l.source, l.target, l.memo ?? ""])]),
     // 최신 분석의 카드별 지적 (캔버스 박스)
-    flags(): Record<string, { level: "bad" | "warn"; text: string }[]> {
-      const out: Record<string, { level: "bad" | "warn"; text: string }[]> = {};
+    flags(): Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> {
+      const out: Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> = {};
       for (const f of this.latest?.review.findings ?? []) if (this.cards.some((c) => c.id === f.cardId)) (out[f.cardId] ??= []).push(f);
       return out;
     },

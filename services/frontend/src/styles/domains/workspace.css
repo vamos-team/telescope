@@ -286,7 +286,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-:is(.tag, .tags > span, .co, .co-tag, .basis-tag, .kind, .flag, .badge, .ex-tag, .dpv-badge, .dpv-cite-period, .alist .st, .bar .asof) {
+:is(.tag, .tags > span, .co, .co-tag, .basis-tag, .kind, .badge, .ex-tag, .dpv-badge, .dpv-cite-period, .alist .st, .bar .asof) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -296,7 +296,7 @@
 }
 
 /* Center the visible glyphs within the compact controls. */
-:is(.tag, .co, .basis-tag, .kind, .flag, .card .per-btn, .bar .asof) {
+:is(.tag, .co, .basis-tag, .kind, .card .per-btn, .bar .asof) {
   padding-block: 4px 0;
 }
 
