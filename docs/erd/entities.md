@@ -17,7 +17,7 @@
 | job | `Job` | 오래 걸리는 작업(자료 준비, 분석, 예측)의 상태. 폴링 대상 |
 | datasync | `DataSyncRun`, `DataVersion`, `DataVersionDocument` | 재무 데이터(DuckDB)·공용 문서 적재 이력과 데이터 버전, 판에 들어간 공용 문서 목록 |
 | analysis | `AnalysisRun`, `AnalysisRunDocument` | 분석 실행(입력 스냅샷 + 결과 JSON), 사용 문서 스냅샷 |
-| prediction | `PredictionRun`, `PredictedQuestion`, `PredictionEvaluation` | 애널리스트 질문 예측, 예측 결과, 사후 평가 |
+| prediction | `PredictionRun`, `EvaluationRun` | 애널리스트 질문 예측(결과 포함), 사후 평가(#289) |
 | chat | `ChatSession`, `ChatMessage` | 대화와 메시지 |
 | canvas | `Canvas`, `CanvasShare`, `CanvasCard`, `CanvasLink`, `CanvasMapping`, `CanvasEvent`, `CanvasRequest` | 협업 캔버스, 공유 권한, 카드·연결 상태, 편집 이벤트 기록 |
 
@@ -149,25 +149,25 @@ erDiagram
         bigint jobId FK
         bigint requestedBy FK
     }
-    PREDICTED_QUESTION {
+    EVALUATION_RUN {
         bigint id PK
+        bigint analysisRunId FK
         bigint predictionRunId FK
-        string question
-        string rationale
-    }
-    PREDICTION_EVALUATION {
-        bigint id PK
-        bigint predictedQuestionId FK
-        bigint comparedDocumentVersionId FK
+        string quarter
+        date windowFrom
+        date windowTo
         date asOfDate
-        datetime evaluatedAt
-        string result
+        bigint dataVersionId FK
+        bigint jobId FK
+        bigint requestedBy
+        json result
     }
     ANALYSIS_RUN ||--o{ PREDICTION_RUN : "based on"
-    PREDICTION_RUN ||--o{ PREDICTED_QUESTION : "produces"
-    PREDICTED_QUESTION ||--o{ PREDICTION_EVALUATION : "evaluated by"
-    DOCUMENT_VERSION ||--o{ PREDICTION_EVALUATION : "compared against"
+    PREDICTION_RUN ||--o{ EVALUATION_RUN : "evaluated by"
+    ANALYSIS_RUN ||--o{ EVALUATION_RUN : "평가 목록"
+    DATA_VERSION ||--o{ EVALUATION_RUN : "재무 데이터 버전"
     JOB ||--o| PREDICTION_RUN : "예측 작업"
+    JOB ||--o| EVALUATION_RUN : "평가 작업"
     USER ||--o{ PREDICTION_RUN : "requests"
 
     CHAT_SESSION {
@@ -340,17 +340,19 @@ erDiagram
 ### 3.5 예측 (애널리스트 질문 예측)
 
 1. 사용자가 완료된 `AnalysisRun`에서 질문 버튼을 눌러 예측을 요청한다. 서버는 검토 결과에서 근거가 충분한 주장만 고르고, 없으면 거절한다(`409 P001`).
-   - 구현(#219): `asOfDate` · 허용 문서 · 재무 데이터 판은 바탕 분석과 같다. 결과는 `PredictionRun.result`(JSON)에 저장하고 4번의 `PredictedQuestion`은 쓰지 않는다.
+   - 구현(#219): `asOfDate` · 허용 문서 · 재무 데이터 판은 바탕 분석과 같다. 결과는 `PredictionRun.result`(JSON)에 질문 · 가정마다 `q1` · `a1` ID를 붙여 저장한다.
 2. 서버가 `PredictionRun`을 만든다. `asOfDate`(필수)와 `requestedBy`를 고정하고 `Job`을 연결한다. 이때 예측의 `asOfDate`는 바탕이 되는 `AnalysisRun.asOfDate`보다 이르면 안 된다(`예측 ≥ 분석`). 어기면 서버가 거부한다. 분석에 쓰인 문서는 분석 기준 시점 이전 발행분뿐이라, 이 규칙이 있으면 예측 기준 시점 이후 정보가 분석 결과를 통해 섞이지 않는다.
 3. ai는 기준 시점 이전에 발행된 자료만 사용한다. 이후 발행 문서는 서버가 허용 문서에서 제외한다. 결과가 비어도 전체 문서로 되돌아가지 않는다.
-4. 결과로 `PredictedQuestion`(질문, 근거)이 여러 건 저장된다.
+4. 결과로 질문(질문, 근거)과 가정이 `PredictionRun.result`에 저장된다(V7의 `PredictedQuestion` 테이블은 V32에서 지웠다).
 
 ### 3.6 예측 평가
 
-1. 예측의 기준 시점(`PredictionRun.asOfDate`) 이후에 새 리포트가 발행되어 `DocumentVersion`으로 들어온다.
-2. 평가를 요청할 때 평가 기준 시점(`asOfDate`, 필수)을 정한다. 비교 대상은 예측 기준 시점 이후부터 평가 기준 시점까지 발행된 문서로 서버가 제한한다.
-3. 예측했던 `PredictedQuestion`과 그 리포트를 견주어 맞았는지 평가한다.
-4. 결과를 `PredictionEvaluation`(`predictedQuestionId`, `comparedDocumentVersionId`, `asOfDate`, `evaluatedAt`, `result`)으로 새로 쌓는다. 다시 평가하면 새 row를 추가한다.
+구현(#289). 설계는 `docs/ai/agent-evaluation.md`, 결정은 `docs/backend/analysis.md` A28~A34.
+
+1. 사용자가 질문이 있는 분석에서 평가하기를 누른다. 서버는 그 분석의 가장 최근 성공한 `PredictionRun`을 평가 대상으로 고른다. 없으면 거절한다(`409 P003`).
+2. 서버가 평가 분기(예측 기준 시점의 다음 분기)와 리포트 기간(평가 분기가 끝난 다음 날부터 한 분기), 평가 기준 시점(`asOfDate` = min(기간 끝, 오늘))을 정한다. 기간이 시작되기 전이면 거절한다(`409 P004`). 비교 자료는 예측 기준 시점 이후부터 평가 기준 시점까지 발행된 것으로 서버가 제한하고, 비어도 넓히지 않는다.
+3. `EvaluationRun`을 만들고 `Job`(`EVALUATION`)을 연결한다. ai는 기간 안의 애널리스트 리포트(저장하지 않고 읽기만 한다)와 평가 분기 실적(시작할 때의 활성 판)으로 질문 · 가정을 견준다.
+4. 결과가 오면 서버가 리포트 발행일과 표 셀 접수일(≤ 평가 기준 시점)을 확인해 어긋난 항목을 빼고 `EvaluationRun.result`(JSON)에 한 번 저장한다. 다시 평가하면 새 `EvaluationRun`을 쌓는다.
 
 ### 3.7 채팅
 
@@ -574,27 +576,23 @@ erDiagram
 | `droppedCiteCount` | int | research가 근거 확인으로 뺀 근거 · 질문 · 가정 수. 끝나기 전에는 비어 있다 |
 
 - 한 분석에서 여러 번 만들 수 있다. 조회는 최근 실행의 진행 상태와 최근에 성공한 실행의 결과를 보인다(A22). V21(#219).
-- 아래 `PredictedQuestion` · `PredictionEvaluation`은 V21부터 쓰지 않는다(결과는 `result` JSON). 평가를 설계할 때 정리한다.
+- V7의 `PredictedQuestion` · `PredictionEvaluation`은 V21부터 쓰지 않았고 V32(#289)에서 지웠다. 질문은 `result` JSON, 평가는 `EvaluationRun`에 둔다.
 
-**PredictedQuestion** — 애널리스트가 던질 것으로 예측한 질문
-
-| 필드 | 타입 | 설명 |
-|---|---|---|
-| `id` | bigint PK | |
-| `predictionRunId` | bigint FK | |
-| `question` | string | 예측한 질문 |
-| `rationale` | string | 그렇게 예측한 근거 |
-
-**PredictionEvaluation** — 예측이 맞았는지 사후 평가
+**EvaluationRun** — 예측 평가 실행 1회 (#289, V32)
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `id` | bigint PK | |
-| `predictedQuestionId` | bigint FK | 평가 대상 질문 |
-| `comparedDocumentVersionId` | bigint FK | 견준 대상. 예측 기준 시점 이후, 평가 기준 시점까지 발행된 리포트 |
-| `asOfDate` | date | 평가 기준 시점. 필수. 예측의 `asOfDate`와 구분된다 |
-| `evaluatedAt` | datetime | 평가를 실행한 시각 (기준 시점이 아니다) |
-| `result` | string | 적중 여부 |
+| `analysisRunId` | bigint FK | 바탕 분석. 캔버스 권한은 이 분석의 캔버스로 본다 |
+| `predictionRunId` | bigint FK | 평가한 질문 생성(시작할 때 그 분석의 가장 최근 성공한 것) |
+| `quarter` | string | 평가 분기 `YYYYQn` |
+| `windowFrom`, `windowTo` | date | 리포트 기간. 평가 분기가 끝난 다음 날부터 한 분기 |
+| `asOfDate` | date | 평가 기준 시점 = min(`windowTo`, 시작한 날). 필수. 예측의 `asOfDate`와 구분된다. `windowFrom ≤ asOfDate ≤ windowTo`(CHECK) |
+| `dataVersionId` | bigint FK | 시작할 때의 활성 판. 없으면 비어 있다(가정 대조가 빈다) |
+| `jobId` | bigint FK | 평가 작업(`Job`, `EVALUATION`). 1 : 1. 평가를 실행한 시각은 작업의 끝난 시각(`evaluatedAt`) |
+| `requestedBy` | bigint | 요청한 사용자(auth 서비스 소관이라 FK 없음) |
+| `result` | json | ai 결과(`docs/ai/agent-evaluation.md` 5장: `target` · `reports` · `issues` · `matches` · `missed` · `checks` · 정밀도 · 재현율 · `meta`) 중 근거 확인을 거친 것. 끝나기 전에는 비어 있다 |
+| `droppedCiteCount` | int | research가 근거 확인으로 뺀 리포트 · 쟁점 · 판정 · 가정 대조 수 |
 
 - 평가는 `prediction`의 결과를 다루므로 별도 패키지 대신 `prediction`에 포함한다.
 - 수정하지 않고 새로 쌓는다.
@@ -750,4 +748,4 @@ erDiagram
 | `PredictionRun` | 사용자 입력(`userInput`) 필요 여부 |
 | 재무 데이터의 기준 시점 | 방식 결정(`ai-contract.md` 2.14 C9): 판에는 기준 시점이 없으므로, 읽을 때 retrieval이 공시일 ≤ `asOfDate`인 수치만 쓰고, 저장할 때 research가 근거의 발행일을 다시 확인한다. ai 담당자 확인 대기 |
 | 채팅 응답 방식 | 일반 JSON vs SSE |
-| 결과물과 캔버스 연결 | `AnalysisRun.canvasId`는 V20(#218)에서 더했다. `PredictionRun`은 바탕 `AnalysisRun`으로 캔버스를 찾을지, 평가는 어떻게 잇는지는 #219에서 정한다 |
+| 결과물과 캔버스 연결 | `AnalysisRun.canvasId`는 V20(#218)에서 더했다. `PredictionRun`(#219) · `EvaluationRun`(#289)은 바탕 `AnalysisRun`으로 캔버스를 찾는다 |
