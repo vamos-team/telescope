@@ -483,12 +483,28 @@ class CanvasEventServiceTest {
     }
 
     @Test
-    void 출처를_주지_않은_기존_호출과_공유_변경은_web이다() {
+    void 출처를_주지_않은_기존_호출은_web이다() {
         addTable(owner);
         canvasService.replaceShares(canvasId, owner, List.of(new ShareMember(editor, CanvasRole.VIEW)));
 
         assertThat(events()).extracting(CanvasEvent::getSource).containsOnly("web");
         assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.source()).containsOnly("web");
+    }
+
+    @Test
+    void stela가_바꾼_공유는_set_share_이벤트_활동_로그_중계에_stela로_남는다() {
+        canvasService.replaceShares(canvasId, owner, List.of(new ShareMember(editor, CanvasRole.VIEW)), RequestSource.STELA);
+
+        assertThat(events()).last().satisfies(e -> {
+            assertThat(e.getType()).isEqualTo("set_share");
+            assertThat(e.getSource()).isEqualTo("stela");
+        });
+        assertThat(canvasService.activities(canvasId, owner)).first().satisfies(a -> {
+            assertThat(a.text()).isEqualTo("공유 권한을 바꿈");
+            assertThat(a.source()).isEqualTo("stela");
+        });
+        assertThat(published.stream(CanvasEventsCommitted.class)).last()
+                .satisfies(c -> assertThat(c.source()).isEqualTo("stela"));
     }
 
     private UUID addTable(Long who) {

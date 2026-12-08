@@ -234,6 +234,15 @@ public class CanvasService {
      */
     @Transactional
     public CanvasSharesResponse replaceShares(Long canvasId, Long userId, List<ShareMember> members) {
+        return replaceShares(canvasId, userId, members, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #replaceShares(Long, Long, List)}와 같고, 변경을 보낸 곳({@link RequestSource})을 {@code set_share} 이벤트와
+     * 실시간 메시지에 남긴다(#561). 표시용이며 권한 판단은 지금처럼 소유자 여부로만 한다.
+     */
+    @Transactional
+    public CanvasSharesResponse replaceShares(Long canvasId, Long userId, List<ShareMember> members, String source) {
         Canvas canvas = access.loadActiveForUpdate(canvasId);
         access.requireOwner(canvas, userId);
         Map<Long, CanvasRole> wanted = validateMembers(canvas, members);
@@ -268,11 +277,11 @@ public class CanvasService {
             payload.put("members", members);
             long seq = canvas.nextSeq();
             UUID requestId = UUID.randomUUID();
-            // 공유 변경은 이 이슈(#561)의 출처 기록 범위 밖이라 브라우저로 둔다(canvas.md D29)
+            // 공유 변경도 보낸 곳을 남긴다(#561, 표시용). 요청 기록(canvas_request)은 만들지 않으므로 이벤트에만 둔다
             eventRepository.save(CanvasEvent.of(canvasId, seq, requestId, userId, SET_SHARE, CanvasJson.write(payload),
-                    RequestSource.WEB));
+                    source));
             publisher.publishEvent(new CanvasEventsCommitted(canvasId, seq, seq, requestId, people.ref(userId),
-                    List.of(payload), Map.of(), RequestSource.WEB));
+                    List.of(payload), Map.of(), source));
             publisher.publishEvent(new CanvasAccessChanged(canvasId, revoked, changed, false));
         }
         return sharesOf(canvas);

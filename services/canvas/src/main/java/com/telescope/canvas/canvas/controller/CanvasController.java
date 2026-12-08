@@ -106,7 +106,11 @@ public class CanvasController {
     /** 공유 명단을 통째로 바꾼다(소유자만). */
     @PutMapping("/{id}/shares")
     public ApiResponse<CanvasSharesResponse> replaceShares(@PathVariable Long id,
-                                                           @Valid @RequestBody CanvasSharesUpdateRequest request) {
-        return ApiResponse.success(canvasService.replaceShares(id, currentUser.currentUserId(), request.members()));
+                                                           @Valid @RequestBody CanvasSharesUpdateRequest request,
+                                                           @RequestHeader(value = RequestSource.HEADER, required = false) String source,
+                                                           @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        // 보낸 곳은 이벤트 저장과 같은 규칙으로 정해 set_share 이벤트에 남긴다(#561, 표시용)
+        return ApiResponse.success(canvasService.replaceShares(id, currentUser.currentUserId(), request.members(),
+                RequestSource.resolve(source, userAgent)));
     }
 }

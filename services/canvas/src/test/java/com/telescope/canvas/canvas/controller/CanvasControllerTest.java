@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -98,6 +99,21 @@ class CanvasControllerTest {
         Mockito.verify(eventService, Mockito.times(2)).apply(eq(1L), eq(7L), any(CanvasEventsRequest.class), eq("stela"));
         // 모르는 헤더 값은 User-Agent보다 앞서 web으로 본다(헤더가 있으면 헤더를 따른다), 브라우저도 web
         Mockito.verify(eventService, Mockito.times(2)).apply(eq(1L), eq(7L), any(CanvasEventsRequest.class), eq("web"));
+    }
+
+    @Test
+    void 공유_변경도_같은_규칙으로_보낸_곳을_정한다() throws Exception {
+        String body = "{\"members\":[{\"userId\":2,\"role\":\"view\"}]}";
+
+        loggedIn().perform(put("/api/v1/canvases/1/shares")
+                .contentType(MediaType.APPLICATION_JSON).content(body).header("User-Agent", "stela/0.3.1"))
+                .andExpect(status().isOk());
+        loggedIn().perform(put("/api/v1/canvases/1/shares")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+
+        Mockito.verify(canvasService).replaceShares(eq(1L), eq(7L), any(), eq("stela"));
+        Mockito.verify(canvasService).replaceShares(eq(1L), eq(7L), any(), eq("web"));
     }
 
     @Test
