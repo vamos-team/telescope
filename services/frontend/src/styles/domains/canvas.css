@@ -1850,12 +1850,21 @@ tr:hover .rm {
 /* --- Canvas Floating Panels: Dockbar, Tools, Zoom, Selbar, Linkbar --- */
 .flow-wrap .vue-flow__panel.top.right {
   right: 0;
-  margin: var(--space-3) var(--space-3) 0 0;
+  margin: var(--space-3) 56px 0 0;
 }
 
-.flow-wrap.spc .vue-flow__panel.top.right {
-  margin-top: var(--space-3);
-  margin-right: 56px;
+/* 캔버스가 좁으면 왼쪽 위 도구와 겹치지 않게 한 줄 아래로 */
+@container (max-width: 360px) {
+  .flow-wrap .vue-flow__panel.top.right {
+    margin: 56px var(--space-3) 0 0;
+  }
+}
+
+/* 자료 검색을 최대로 넓히면 두 사이드바 버튼이 겹치므로 오른쪽 버튼을 아래로 */
+@container (max-width: 100px) {
+  .flow-wrap .float.fr {
+    top: 56px;
+  }
 }
 
 .flow-wrap .vue-flow__panel.bottom.right {

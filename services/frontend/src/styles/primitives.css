@@ -1016,8 +1016,7 @@
   bottom: calc(100% + var(--space-2-5));
 }
 
-.float.fr[data-tip]:hover::after,
-.adder.spanel .pclose[data-tip]:hover::after {
+.float.fr[data-tip]:hover::after {
   left: auto;
   right: 0;
   transform: none;

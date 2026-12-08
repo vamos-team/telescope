@@ -1166,13 +1166,13 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     <div v-show="view === 'canvas'" ref="cview" class="cview">
       <LeftPanel v-if="lpOpen" :info-open="infoOpen" @info="infoOpen = !infoOpen"
         @focus="focusCard" @link="focusLink" @close="lpOpen = false" @contextmenu="openSidebarMenu($event, 'left')" />
-      <div class="flow-wrap" :class="{ ro: cv.readOnly, spc: !spOpen, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor }"
-        :style="{ '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor }"
+      <div class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor }"
+        :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor }"
         @pointerdown.capture="resizeCard" @pointerdown="boxStart" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="onCanvasLeave">
-        <!-- 닫힌 사이드바를 다시 열기 -->
-        <button v-if="!lpOpen" class="float fl" data-tip="근거 카드 · 메모 보기" aria-label="왼쪽 사이드바 보기" @click="lpOpen = true">
+        <!-- 사이드바 열기 · 접기. 캔버스 가장자리에 붙어 있어 열린 패널 너비를 그대로 따라간다 -->
+        <button type="button" class="float fl" :data-tip="lpOpen ? '사이드바 접기' : '근거 카드 · 메모 보기'" :aria-label="lpOpen ? '왼쪽 사이드바 접기' : '왼쪽 사이드바 보기'" @click="lpOpen = !lpOpen">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
-        <button v-if="!spOpen" class="float fr" data-tip="자료 검색 보기" aria-label="오른쪽 사이드바 보기" @click="openSearch">
+        <button type="button" class="float fr" :class="{ open: spOpen }" :data-tip="spOpen ? '사이드바 접기' : '자료 검색 보기'" :aria-label="spOpen ? '오른쪽 사이드바 접기' : '오른쪽 사이드바 보기'" @click="spOpen ? (spOpen = false) : openSearch()">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
         <!-- 빈 캔버스 안내(가운데 흰 안내창): 사이드바가 닫혀 있으면 자료 추가 버튼, 열려 있으면 끌어다 올리라는 문구 -->
         <div v-if="!cv.cards.length && cv.canEdit" class="canvas-empty"><div class="cebox">

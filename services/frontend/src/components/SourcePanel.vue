@@ -391,7 +391,6 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
         <PeriodPicker v-if="!sq && tab === 'docs'" class="source-filter" :model-value="selectedQuarter"
           :label="quarterOptions.find((q) => q.value === selectedQuarter)?.label ?? '전체'"
           :options="quarterOptions" aria-label="공시·뉴스 분기 선택" @update:model-value="(v) => selectedQuarter = v" />
-        <button type="button" class="pclose" data-tip="사이드바 접기" aria-label="오른쪽 사이드바 접기" @click="emit('close')"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
       </div>
     </header>
 
