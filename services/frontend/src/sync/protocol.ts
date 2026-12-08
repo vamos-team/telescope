@@ -25,6 +25,19 @@ export interface UserRef { id: number; name?: string | null; dept?: string | nul
 export interface EventsMessage {
   firstSeq: number; lastSeq: number; requestId: string; author: UserRef;
   events: ServerEvent[]; textVersions: Record<string, TextVersions>;
+  /** 묶음을 보낸 곳 web · stela(표시용, backend api-spec 5.5). 비어 있으면 web */
+  source?: string;
+}
+
+/** 카드를 만든 경로(#569, 표시용). stela(stella 에이전트)가 만들었거나 AI 카드 구성 실행 번호가 있을 때만 값을 둔다. */
+export interface CardOrigin { createdSource?: "stela"; cardPlanRunId?: number }
+
+/** 서버 값(카드 필드 또는 메시지 source · 이벤트 cardPlanRunId)을 카드 경로로 바꾼다. 값이 없거나 web · 0 이하면 비운다. */
+export function cardOrigin(source: unknown, planRunId: unknown): CardOrigin {
+  return {
+    ...(source === "stela" ? { createdSource: "stela" as const } : {}),
+    ...(typeof planRunId === "number" && Number.isInteger(planRunId) && planRunId > 0 ? { cardPlanRunId: planRunId } : {}),
+  };
 }
 
 /** /topic/canvases/{id}/cursors. 보낸 사람도 받으므로 자기 것은 무시한다. */

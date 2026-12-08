@@ -25,6 +25,8 @@ export interface PromptPlanLink {
 }
 
 export interface PromptLayoutPlan {
+  /** 서버 배치안 실행 번호(GET /card-plans/{id}의 id). 놓은 카드 이벤트에 cardPlanRunId로 싣는다(#569). 로컬 모드는 없음 */
+  planId?: number;
   asOfDate?: string | null;
   droppedCount?: number;
   cards: PromptPlanCard[];
@@ -109,6 +111,7 @@ export function normalizePromptLayout(res: ServerCardPlanResponse): PromptLayout
   }
 
   return {
+    ...(Number.isInteger(res.id) && res.id > 0 ? { planId: res.id } : {}),  // 0 이하면 서버가 묶음 전체를 거절(400 C001)
     asOfDate: res.asOfDate ?? null,
     droppedCount: res.droppedCount,
     cards,
@@ -164,10 +167,10 @@ export async function requestPromptLayout(
 export interface PromptCanvasTarget {
   canEdit: boolean;
   loadServerDocs: (ids: string[], refresh?: boolean) => Promise<void>;
-  addTableCard: (tableId: string, rows: number[], cols: number[], vcol: number, pos?: { x: number; y: number }) => string;
-  addDocCard: (docId: string, pos?: { x: number; y: number }) => string;
-  addDash: (panel: string, pos?: { x: number; y: number }) => string;
-  createCompare: (ids?: string[], openChart?: boolean, pos?: { x: number; y: number }) => string | null;
+  addTableCard: (tableId: string, rows: number[], cols: number[], vcol: number, pos?: { x: number; y: number }, planRunId?: number) => string;
+  addDocCard: (docId: string, pos?: { x: number; y: number }, planRunId?: number) => string;
+  addDash: (panel: string, pos?: { x: number; y: number }, planRunId?: number) => string;
+  createCompare: (ids?: string[], openChart?: boolean, pos?: { x: number; y: number }, planRunId?: number) => string | null;
   addLink: (source: string, target: string) => string | undefined;
 }
 
@@ -324,11 +327,11 @@ export async function applyPromptLayout(
     let realId = "";
     if (c.kind === "table") {
       const slice = sliceByKey.get(c.key)!;
-      realId = cv.addTableCard(c.tableId, slice.rows, slice.cols, slice.vcol, pos);
+      realId = cv.addTableCard(c.tableId, slice.rows, slice.cols, slice.vcol, pos, plan.planId);
     } else if (c.kind === "doc") {
-      realId = cv.addDocCard(c.documentId, pos);
+      realId = cv.addDocCard(c.documentId, pos, plan.planId);
     } else if (c.kind === "dash") {
-      realId = cv.addDash(c.panel, pos);
+      realId = cv.addDash(c.panel, pos, plan.planId);
     }
     if (realId) {
       keyToUuid.set(c.key, realId);
@@ -342,7 +345,7 @@ export async function applyPromptLayout(
     const realSources = c.sources.map((s) => keyToUuid.get(s)).filter((x): x is string => !!x);
     if (realSources.length < 2) { skipped++; continue; }
     const pos = positions.get(c.key) ?? origin;
-    const realId = cv.createCompare(realSources, Boolean(c.openChart), pos);
+    const realId = cv.createCompare(realSources, Boolean(c.openChart), pos, plan.planId);
     if (realId) {
       keyToUuid.set(c.key, realId);
       cardIds.push(realId);

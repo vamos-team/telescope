@@ -7,6 +7,7 @@ import CanvasThumbnail from "./CanvasThumbnail.vue";
 import Logo from "./Logo.vue";
 import MembersView from "./MembersView.vue";
 import TutorialDialog from "./TutorialDialog.vue";
+import stellaImg from "../assets/ai/stella.png";
 
 const cv = useCanvas();
 /** 관리자(server 모드만): 왼쪽 메뉴에 회원 관리(C01)가 보인다(#230) */
@@ -73,7 +74,7 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
         <li v-for="m in list" :key="m.id">
           <button class="tile" @click="cv.open(m.id)">
             <CanvasThumbnail :preview="cv.previewOf(m.id)" :count="m.count" :loading="!!cv.previewLoading[m.id]" />
-            <b>{{ m.name }}</b>
+            <b><span v-if="m.byStella" class="stella-mark" title="stella가 만든 페이지"><img :src="stellaImg" alt="stella가 만든 페이지" draggable="false" /></span>{{ m.name }}</b>
             <small>{{ m.updatedBy }} · {{ when(m.updated) }} 수정 · 카드 {{ m.count }}</small>
             <small>{{ ROLE[roleOf(m, cv.user)!] }}</small>
           </button>

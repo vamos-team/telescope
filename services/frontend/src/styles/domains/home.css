@@ -274,6 +274,19 @@
   text-overflow: ellipsis;
 }
 
+/* stella(telescope-cli)가 만든 페이지(#569): 이름 앞 스텔라. 긴 이름이 말줄임돼도 가려지지 않게 앞에 둔다 */
+.tile .stella-mark {
+  display: inline-block;
+  margin-right: var(--space-1);
+  vertical-align: -3px;
+}
+
+.tile .stella-mark img {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
 .tile small {
   font-size: var(--text-xs);
   color: var(--text-caption);
