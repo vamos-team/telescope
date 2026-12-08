@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, paragraphs, placeBeside, regenerateSources, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary } from "../../local/summaryMock";
 import { applyRemote, type CanvasState } from "../../sync/apply";
 import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
@@ -106,8 +106,22 @@ describe("주장 · 본문의 근거 칩", () => {
     expect(claimParts({ text: "이익이 늘었다", cites: ["[b#f1]", "[없음]"] }, cites)).toEqual([{ text: "이익이 늘었다" }, { cite: cites[1] }]);
   });
 
-  it("본문은 빈 줄로 문단을 나누고, 카드 한 줄은 첫 주장(없으면 본문)에서 만든다", () => {
-    expect(paragraphs("첫 문단\n\n둘째 문단\n")).toEqual(["첫 문단", "둘째 문단"]);
+  it("본문의 마크다운 머리 · 목록 · 강조는 기호 없이 구조로 나눈다(문서 보고서와 같은 파서)", () => {
+    const blocks = bodyBlocks("## 손익\n\n감가상각비가 **줄었다** [a#r1].\n\n- 이익은 늘었다 [b#f1]\n- 매출은 그대로다\n\n1. 첫째\n2. 둘째", cites);
+    expect(blocks.map((b) => b.type)).toEqual(["heading", "paragraph", "list", "list"]);
+    expect(blocks[0]).toEqual({ type: "heading", parts: [{ text: "손익" }] });
+    expect(blocks[1]).toEqual({ type: "paragraph", parts: [{ text: "감가상각비가 " }, { text: "줄었다", style: "bold" }, { cite: cites[0] }, { text: "." }] });
+    expect(blocks[2]).toMatchObject({ ordered: false, items: [{ parts: [{ text: "이익은 늘었다" }, { cite: cites[1] }] }, { parts: [{ text: "매출은 그대로다" }] }] });
+    expect(blocks[3]).toMatchObject({ ordered: true, items: [{ parts: [{ text: "첫째" }] }, { parts: [{ text: "둘째" }] }] });
+    expect(JSON.stringify(blocks)).not.toMatch(/#{2}|\*\*/);
+    expect(claimParts({ text: "**핵심** 주장", cites: ["[a#r1]"] }, cites)).toEqual([{ text: "핵심", style: "bold" }, { text: " 주장" }, { cite: cites[0] }]);
+  });
+
+  it("카드 제목은 에이전트 제목, 없으면 첫 주장, 그것도 없으면 본문 첫 문장이고 길면 글자 크기 단계를 낮춘다", () => {
+    expect(summaryText({ title: " **SKT 수익성** 정리 ", claims: [{ text: "첫 주장", cites: [] }], body: "" })).toBe("SKT 수익성 정리");
+    expect(titleSize("가".repeat(24))).toBe("");
+    expect(titleSize("가".repeat(25))).toBe("long");
+    expect(titleSize("가".repeat(73))).toBe("xlong");
     expect(summaryText({ claims: [{ text: " 첫 주장 ", cites: [] }], body: "본문" })).toBe("첫 주장");
     // 주장이 없으면 본문에서 근거 ID와 마크다운 머리 기호를 지운 첫 문장(#627 계약 8.1)
     expect(summaryText({ claims: [], body: "## 요약\n\n- 감가상각비가 줄었다 [a#r1]. 이익은 늘었다." })).toBe("요약");
@@ -205,13 +219,17 @@ describe("보라색 머리 토큰과 표시", () => {
     const block = canvasCss.slice(canvasCss.indexOf("Card Kind 6"), canvasCss.indexOf("Card Kind 5: Memo Card"));
     expect(block).toMatch(/\.card\.summary > header[^}]*background: var\(--card-accent-ai\)/s);
     expect(block).not.toMatch(/border-left|border-inline-start/);
-    // 배지는 면을 섞지 않아 글자 대비가 머리 대비 그대로다
-    expect(block).toMatch(/\.card\.summary > header \.co \{\s*background: transparent;/);
+    // 제목은 말줄임 없이 줄바꿈해 다 보이고, 머리에 배지 규칙은 없다
+    expect(block).toMatch(/\.card\.summary > header \.t b \{[^}]*white-space: normal;[^}]*text-overflow: clip;/s);
+    expect(block).not.toMatch(/header \.co\b/);
     expect(block).not.toMatch(/:\s*#[0-9a-fA-F]{3,6}\b/);  // 색은 토큰으로만
   });
 
-  it("카드는 AI 정리 배지를 달고, 스텔라 그림과 v-html은 쓰지 않는다(stella 출처 표시는 AiMark 그대로)", () => {
-    expect(nodeSource).toContain('<span class="co">AI 정리</span>');
+  it("카드 머리는 제목만 두고, 스텔라 그림과 v-html은 쓰지 않는다(stella 출처 표시는 AiMark 그대로)", () => {
+    // 머리에는 제목만 둔다(배지 없음). AI 카드임은 보라색 머리와 접근 이름으로 알린다
+    expect(nodeSource).not.toMatch(/class="co"/);
+    expect(nodeSource).toContain('aria-label="AI 정리 카드"');
+    expect(nodeSource).toContain('class="docrep-doc card-view"');
     expect(nodeSource).not.toMatch(/stella\.png|v-html/);
     expect(aiMarkSource).toContain(`card.createdSource === 'stela'`);
     expect(aiMarkSource).not.toContain("summary");

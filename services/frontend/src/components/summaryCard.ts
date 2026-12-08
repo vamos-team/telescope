@@ -1,6 +1,7 @@
 // AI 정리 카드(#628)의 순수 계산: 근거 스냅샷과 "근거 바뀜" 판정, 본문의 cite 나누기, 카드 놓을 자리.
 // 결과 계약은 #627(docs/ai/agent-summary.md), 저장 · 이벤트는 #630을 따른다.
 import type { Card, Link } from "../stores/canvas";
+import { parseInline, parseReportBlocks } from "./docReport";
 
 export interface SummaryClaim { text: string; cites: string[] }
 /** 근거 ID 하나. cardId는 그 근거가 나온 캔버스 카드(근거 카드로 가는 링크의 대상). */
@@ -17,6 +18,8 @@ export interface SummaryRun {
   evidenceCards: EvidenceCard[];
   /** 실행할 때 근거 카드 사이의 연결과 선 메모(선 메모도 정리 입력이다). 없으면 견주지 않는다 */
   evidenceLinks?: EvidenceLink[];
+  /** 에이전트가 쓴 짧은 제목(#627). 있으면 카드 머리 제목으로 쓴다 */
+  title?: string;
   claims: SummaryClaim[];
   body: string;
   gaps: string[];
@@ -121,7 +124,8 @@ export function evidenceLinkChanges(run: Pick<SummaryRun, "evidenceCards" | "evi
   return [...before].filter((k) => !after.has(k)).length + [...after].filter((k) => !before.has(k)).length;
 }
 
-export type SummaryPart = { text: string } | { cite: SummaryCite };
+/** 글 조각(굵게 · 기울임 · 코드 표시 포함) 또는 근거 칩 자리. */
+export type SummaryPart = { text: string; style?: "bold" | "italic" | "code" } | { cite: SummaryCite };
 
 /** 문장 속 `[근거 ID]`를 칩 자리로 나눈다. 근거 목록에 없는 대괄호는 글로 둔다. */
 export function splitCites(text: string, cites: SummaryCite[]): SummaryPart[] {
@@ -141,32 +145,70 @@ export function splitCites(text: string, cites: SummaryCite[]): SummaryPart[] {
   return out;
 }
 
+/**
+ * 한 줄을 화면 조각으로: 마크다운 강조(**굵게**, *기울임*, `코드`)는 기호 없이 표시로 바꾸고(문서 보고서와 같은 parseInline),
+ * 글 안의 근거 ID는 칩 자리로 나눈다.
+ */
+export function inlineParts(text: string, cites: SummaryCite[]): SummaryPart[] {
+  return parseInline(text).flatMap((tk): SummaryPart[] =>
+    tk.type === "text" ? splitCites(tk.text, cites).filter((p) => "cite" in p || p.text) : [{ text: tk.text, style: tk.type }]);
+}
+
 /** 주장 하나를 글 + 근거 칩으로. 주장의 cites는 문장 밖에 따로 온다(#627 계약). */
 export function claimParts(claim: SummaryClaim, cites: SummaryCite[]): SummaryPart[] {
   const known = new Map(cites.map((c) => [c.cite, c]));
-  return [{ text: claim.text }, ...claim.cites.flatMap((k) => { const c = known.get(k); return c ? [{ cite: c }] : []; })];
+  return [...inlineParts(claim.text, []), ...claim.cites.flatMap((k) => { const c = known.get(k); return c ? [{ cite: c }] : []; })];
 }
 
-/** 본문을 문단으로 나눈다(빈 줄 기준). Markdown은 풀지 않고 글로 보인다. */
-export const paragraphs = (body: string): string[] => body.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+export type SummaryBlock =
+  | { type: "heading"; parts: SummaryPart[] }
+  | { type: "paragraph"; parts: SummaryPart[] }
+  | { type: "list"; ordered: boolean; items: { marker: string; parts: SummaryPart[] }[] };
 
 /**
- * 카드에 남기는 한 줄(#627 계약 8.1, stella와 같은 규칙): 첫 주장. 주장이 없으면 본문에서 근거 ID와
- * 마크다운 머리 기호(#, -, 1.)를 지운 첫 문장. canvas가 500자(코드 포인트)를 넘으면 자르므로(canvas.md D32)
- * 화면도 같은 길이로 잘라 내 화면과 저장된 카드의 글이 어긋나지 않게 한다.
+ * 정리 본문(Markdown)을 구조로 나눈다. IR · 공시 문서 보고서와 같은 파서(docReport.parseReportBlocks)를 써서
+ * 머리(#) · 목록(-, 1.) · 문단을 가르고, 기호는 화면에 내지 않는다. 표 · 그림 설명 같은 다른 블록은 글이 있으면 문단으로 둔다.
  */
-export function summaryText(run: Pick<SummaryRun, "claims" | "body">): string {
-  return Array.from(firstLine(run)).slice(0, SUMMARY_TEXT_MAX).join("");
+export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
+  return parseReportBlocks(body).flatMap((b): SummaryBlock[] => {
+    if (b.type === "heading") return [{ type: "heading", parts: inlineParts(b.text, cites) }];
+    if (b.type === "list") return [{ type: "list", ordered: b.ordered, items: b.items.map((it) => ({ marker: it.marker, parts: inlineParts(it.text, cites) })) }];
+    if (b.type === "paragraph" || b.type === "callout" || b.type === "footnote") return [{ type: "paragraph", parts: inlineParts(b.text, cites) }];
+    if (b.type === "mdtable") return [b.headers, ...b.rows].map((r) => ({ type: "paragraph" as const, parts: inlineParts(r.join(" · "), cites) }));
+    return [];
+  });
 }
 
 /** 정리 카드 text 상한(코드 포인트 수, backend canvas.md D32). */
 export const SUMMARY_TEXT_MAX = 500;
+/**
+ * 에이전트가 쓰는 제목의 길이 상한(코드 포인트, #627과 맞춘 값). 에이전트는 늘 이 안으로 채워 보낸다.
+ * 가짜 모드 · 예전 실행처럼 제목이 없어 첫 주장을 쓰는 경우에만 넘을 수 있고, 그때는 머리 글자를 줄여 다 보인다.
+ */
+export const SUMMARY_TITLE_MAX = 24;
 
-function firstLine(run: Pick<SummaryRun, "claims" | "body">): string {
-  const claim = run.claims[0]?.text.trim();
-  if (claim) return claim;
-  const line = run.body.replace(/[ \t]*\[[^[\]]+\]/g, "").split("\n").map((l) => l.replace(/^\s*(#+|[-*]|\d+\.)\s+/, "").replace(/\s+/g, " ").trim()).find(Boolean) ?? "";
+/** 마크다운 강조 · 머리 기호를 지운 한 줄 글. */
+const plain = (s: string) => parseInline(s.replace(/^\s*(#+|[-*]|\d+\.)\s+/, "")).map((t) => t.text).join("").replace(/\s+/g, " ").trim();
+
+/**
+ * 카드에 남기는 제목(#627 계약 8.1, stella와 같은 규칙): 에이전트가 쓴 제목. 없으면 첫 주장, 그것도 없으면 본문에서
+ * 근거 ID와 마크다운 기호를 지운 첫 문장. canvas가 500자(코드 포인트)를 넘으면 자르므로(canvas.md D32) 화면도 같은 길이로 자른다.
+ */
+export function summaryText(run: Pick<SummaryRun, "claims" | "body"> & { title?: string }): string {
+  return Array.from(firstLine(run)).slice(0, SUMMARY_TEXT_MAX).join("");
+}
+
+function firstLine(run: Pick<SummaryRun, "claims" | "body"> & { title?: string }): string {
+  const head = plain(run.title ?? "") || plain(run.claims[0]?.text ?? "");
+  if (head) return head;
+  const line = run.body.replace(/[ \t]*\[[^[\]]+\]/g, "").split("\n").map(plain).find(Boolean) ?? "";
   return /^.*?[.!?。](?=\s|$)/.exec(line)?.[0] ?? line;
+}
+
+/** 머리 제목 글자 크기 단계: 상한 안이면 기본, 넘으면 줄이고, 아주 길면 한 번 더 줄인다(말줄임 없이 다 보이게). */
+export function titleSize(text: string): "" | "long" | "xlong" {
+  const n = Array.from(text).length;
+  return n <= SUMMARY_TITLE_MAX ? "" : n <= SUMMARY_TITLE_MAX * 3 ? "long" : "xlong";
 }
 
 export interface Rect { x: number; y: number; width: number; height: number }

@@ -46,8 +46,13 @@ export function buildLocalSummary(cards: Card[], instruction: string, asOfDate: 
     evidenceCards: scope.flatMap((id) => { const c = allCards.find((k) => k.id === id); return c ? [evidenceOf(c)] : []; }),
     // 서버와 같은 범위: 양 끝이 모두 근거 카드인 연결과 선 메모
     evidenceLinks: links.filter((l) => scope.includes(l.source) && scope.includes(l.target)).map((l) => ({ source: l.source, target: l.target, memo: l.memo })),
+    title: `근거 카드 ${evidence.length}장 정리 예시`,
     claims,
-    body: `고른 근거 카드 ${evidence.length}장을 지시("${instruction.trim()}")에 맞춰 정리한 예시다 ${cites.map((c) => c.cite).join(" ")}.`,
+    body: [
+      `고른 근거 카드 **${evidence.length}장**을 지시("${instruction.trim()}")에 맞춰 정리한 예시다.`,
+      "### 근거별 내용",
+      ...cites.map((c) => `- ${c.label ?? "고른 카드"}의 내용을 옮기는 자리다 ${c.cite}.`),
+    ].join("\n\n").replace(/\n\n- /g, "\n- ").replace("\n- ", "\n\n- "),
     gaps: ["로컬 데모의 고정 예시 결과다. 고른 카드의 실제 내용을 읽어 쓴 글이 아니다."],
     cites, warnings: [], skippedCardIds: cards.filter((c) => c.kind === "summary").map((c) => c.id),
   };

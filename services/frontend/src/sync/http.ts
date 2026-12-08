@@ -553,6 +553,7 @@ export interface ServerSummaryResponse {
   evidenceLinks?: { source: string; target: string; memo?: string | null }[] | null;
   result: {
     summary?: {
+      title?: string | null;
       claims?: { text: string; cites?: string[] | null }[] | null;
       body?: string | null;
       gaps?: string[] | null;

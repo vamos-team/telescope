@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // AI 정리 카드(#628): 정리 에이전트(#627)가 쓴 주장 목록 · 정리 본문 · 근거 카드 링크. 보라색 머리로 AI가 쓴 카드임을 알린다.
+// 머리에는 제목만 두고(배지 없음) 말줄임 없이 다 보인다. 본문은 IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc)로 그린다.
 // 머리 안에는 스텔라 그림을 두지 않는다. 스텔라 그림(AiMark, #569)은 "stella가 올린 카드"라는 뜻으로 카드 밖에 따로 붙는다.
 // 글은 사용자가 고치지 않는다. 근거가 바뀌면 "근거 바뀜"을 보이고 다시 생성하게 한다.
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
-import { claimParts, evidenceChanges, evidenceLinkChanges, paragraphs, splitCites, summarySources, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, claimParts, evidenceChanges, evidenceLinkChanges, summarySources, titleSize, type SummaryCite } from "../summaryCard";
+import SummaryParts from "./SummaryParts.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
@@ -23,42 +25,52 @@ const changed = computed(() => (run.value ? evidenceChanges(run.value, cv.cards,
 const linkChanged = computed(() => (run.value ? evidenceLinkChanges(run.value, cv.cards, cv.links, sources.value) : 0));
 const staleText = computed(() => [changed.value ? `카드 ${changed.value}장` : "", linkChanged.value ? `연결 ${linkChanged.value}개` : ""].filter(Boolean).join(" · "));
 const claims = computed(() => (run.value?.claims ?? []).map((c) => claimParts(c, run.value!.cites)));
-const body = computed(() => paragraphs(run.value?.body ?? "").map((p) => splitCites(p, run.value!.cites)));
+const body = computed(() => bodyBlocks(run.value?.body ?? "", run.value?.cites ?? []));
+const title = computed(() => card.value?.text || "AI 정리");
 const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.cardId);
 const citeTip = (c: SummaryCite) => (alive(c) ? [c.label, c.publishedDate].filter(Boolean).join(" · ") || "근거 카드로 이동" : "지워진 근거 카드");
 </script>
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card summary" :class="{ focus: cv.focus === card.id }">
+  <section v-if="card" class="card summary" aria-label="AI 정리 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><span class="co">AI 정리</span>
-      <div class="t"><b :title="card.text">{{ card.text || "AI 정리" }}</b></div>
+    <header class="drag-handle">
+      <div class="t"><b :class="titleSize(title)">{{ title }}</b></div>
       <button v-if="!cv.readOnly" class="nodrag" aria-label="카드 닫기" @click="cv.remove(card.id)">✕</button></header>
     <div class="sm-body nodrag nowheel">
       <div v-if="staleText" class="sm-stale" role="status">
         <span>근거 바뀜 · {{ staleText }}{{ linkChanged ? "가" : "이" }} 바뀌었습니다</span>
         <button v-if="!cv.readOnly" type="button" @click="data.onSummary?.(card.id)">다시 생성</button>
       </div>
-      <template v-if="run">
+      <!-- 구역 머리 · 번호 목록 · 문단은 문서 보고서와 같은 클래스(.docrep-doc.card-view)를 쓴다 -->
+      <article v-if="run" class="docrep-doc card-view">
         <template v-if="claims.length">
-          <h4>주장</h4>
-          <ol>
-            <li v-for="(parts, i) in claims" :key="i"><template v-for="(p, j) in parts" :key="j"><template v-if="'text' in p">{{ p.text }}</template><button
-              v-else type="button" class="sm-cite" :disabled="!alive(p.cite)" :title="citeTip(p.cite)" :aria-label="`${p.cite.source || '근거'} 근거: ${citeTip(p.cite)}`" @click="data.onFocus?.(p.cite.cardId!)">{{ p.cite.source || "근거" }}</button></template></li>
+          <h3>주장</h3>
+          <ol class="docrep-list ordered">
+            <li v-for="(parts, i) in claims" :key="i"><span class="docrep-list-mk">{{ i + 1 }}.</span>
+              <span class="docrep-list-tx"><SummaryParts :parts="parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></span></li>
           </ol>
         </template>
         <template v-if="body.length">
-          <h4>정리</h4>
-          <p v-for="(parts, i) in body" :key="i"><template v-for="(p, j) in parts" :key="j"><template v-if="'text' in p">{{ p.text }}</template><button
-            v-else type="button" class="sm-cite" :disabled="!alive(p.cite)" :title="citeTip(p.cite)" :aria-label="`${p.cite.source || '근거'} 근거: ${citeTip(p.cite)}`" @click="data.onFocus?.(p.cite.cardId!)">{{ p.cite.source || "근거" }}</button></template></p>
+          <h3>정리</h3>
+          <template v-for="(b, i) in body" :key="i">
+            <h4 v-if="b.type === 'heading'"><SummaryParts :parts="b.parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></h4>
+            <component :is="b.ordered ? 'ol' : 'ul'" v-else-if="b.type === 'list'" class="docrep-list" :class="{ ordered: b.ordered }">
+              <li v-for="(it, j) in b.items" :key="j"><span class="docrep-list-mk">{{ it.marker }}</span>
+                <span class="docrep-list-tx"><SummaryParts :parts="it.parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></span></li>
+            </component>
+            <p v-else class="docrep-p"><SummaryParts :parts="b.parts" :alive="alive" :tip="citeTip" @focus="(id) => data.onFocus?.(id)" /></p>
+          </template>
         </template>
         <template v-if="run.gaps.length">
-          <h4>확인되지 않는 부분</h4>
-          <ul class="sm-gaps"><li v-for="(g, i) in run.gaps" :key="i">{{ g }}</li></ul>
+          <h3>확인되지 않는 부분</h3>
+          <ul class="docrep-list sm-gaps">
+            <li v-for="(g, i) in run.gaps" :key="i"><span class="docrep-list-mk">•</span><span class="docrep-list-tx"><SummaryParts :parts="claimParts({ text: g, cites: [] }, [])" :alive="alive" :tip="citeTip" /></span></li>
+          </ul>
         </template>
         <p v-if="!claims.length && !body.length" class="cempty">정리된 내용이 없습니다.</p>
-      </template>
+      </article>
       <p v-else-if="state === 'error'" class="cempty">정리 결과를 불러오지 못했습니다.<button type="button" @click="ensureSummary(card.summaryRunId, true)">다시 시도</button></p>
       <div v-else class="sm-skel" role="status" aria-label="정리 결과를 불러오는 중"><SkeletonBlock :lines="3" /><SkeletonBlock :lines="4" /></div>
     </div>

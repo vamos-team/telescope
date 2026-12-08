@@ -1276,20 +1276,37 @@ tr:hover .rm {
   color: var(--card-accent-ai-on);
 }
 
-.card.summary > header .t b,
+.card.summary > header {
+  align-items: flex-start;
+}
+
+/* 머리에는 제목만 둔다. 말줄임 없이 다 보이게 줄바꿈하고, 길이 상한을 넘는 제목은 글자를 줄인다 */
+.card.summary > header .t b {
+  color: var(--card-accent-ai-on);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-snug);
+  padding-block: var(--space-1);
+}
+
+.card.summary > header .t b.long {
+  font-size: var(--text-sm);
+}
+
+.card.summary > header .t b.xlong {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
 .card.summary > header > button {
+  flex: none;
   color: var(--card-accent-ai-on);
 }
 
 .card.summary > header > button:hover {
   background: color-mix(in srgb, var(--card-accent-ai-on) 10%, transparent);
-}
-
-/* 배지는 면을 채우지 않고 선만 둔다: 글자 대비가 머리 바탕 대비(밝은 7.10, 어두운 5.01) 그대로 유지된다 */
-.card.summary > header .co {
-  background: transparent;
-  border: 1px solid var(--card-accent-ai-on);
-  color: var(--card-accent-ai-on);
 }
 
 .card.summary .sm-body {
@@ -1319,31 +1336,21 @@ tr:hover .rm {
   text-decoration: underline;
 }
 
-.card.summary h4 {
-  margin: var(--space-2-5) 0 var(--space-1);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  color: var(--text-caption);
+/* 본문은 IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc.card-view, report.css)를 쓰고 카드 폭에 맞춰 여백만 줄인다 */
+.card.summary .docrep-doc {
+  max-width: none;
+  margin: 0;
 }
 
-.card.summary h4:first-child {
+.card.summary .docrep-doc > h3:first-child {
   margin-top: 0;
 }
 
-.card.summary :is(ol, ul) {
-  margin: 0;
-  padding-left: 18px;
+.card.summary .docrep-doc .docrep-list {
+  font-size: var(--text-base);
 }
 
-.card.summary :is(li, p) {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.card.summary .sm-gaps li {
+.card.summary .sm-gaps {
   color: var(--text-secondary);
 }
 
