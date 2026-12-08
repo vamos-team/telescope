@@ -17,18 +17,23 @@ import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
@@ -63,12 +68,19 @@ public class JobService {
     static final String START_REQUEST_UNREADABLE_MESSAGE = "작업 요청을 읽지 못해 시작하지 못했습니다.";
 
     /** 이 서비스가 시작 요청을 저장해 보내고 다시 보내는 작업 종류와 그 요청 형식. */
+    /** ai에 오래 닿지 못해 research가 끝낸 작업의 사유(#590). 화면에 그대로 보인다. */
+    public static final String STALE_MESSAGE = "작업 상태를 오래 확인하지 못해 중단했습니다. 다시 시도해 주세요.";
+
     private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
             JobType.ANALYSIS, AnalysisRequest.class,
             JobType.PREDICTION, PredictionRequest.class,
             JobType.CARD_PLAN, CardPlanRequest.class);
 
     private final JobRepository jobRepository;
+    /** 주기 갱신이 지난번에 본 마지막 작업 ID. 다음 주기는 그다음부터 본다(#590). */
+    private final AtomicLong reconcileCursor = new AtomicLong();
+    /** ai에 처음 닿지 못한 시각(작업 ID별). ai가 답하거나 작업이 끝나면 지운다(#590). 이 서버의 메모리에만 있다. */
+    private final Map<Long, LocalDateTime> unansweredSince = new ConcurrentHashMap<>();
     private final PythonAiClient aiClient;
     private final TransactionTemplate tx;
     private final Clock clock;
@@ -222,20 +234,47 @@ public class JobService {
     /**
      * 작업 상태를 조회한다. 아직 끝나지 않은 작업이면 ai 서비스의 최신 상태를 받아 저장한 뒤 돌려준다.
      *
-     * <p>MVP: 조회할 때 갱신한다. 별도 갱신 배치(스케줄러)는 트리거 주체가 정해지지 않아 두지 않았다.
-     * 그래서 아무도 조회하지 않는 작업은 갱신되지 않고, 사용자가 늘면 ai 호출도 같이 늘어난다.
+     * <p>화면이 조회할 때 갱신하고, 아무도 조회하지 않는 작업은 {@link #reconcileUnfinished}가 주기적으로 같은 길로 갱신한다(#590).
      * ai 호출은 트랜잭션 밖에서 한다. 저장할 때는 행을 잠그고 다시 읽으므로, 그 사이 다른 요청이
      * 먼저 종료시켰다면 그 상태가 유지된다({@link Job#syncFrom}).
      */
     public JobResponse getJob(Long jobId) {
+        return refresh(jobId).job();
+    }
+
+    /**
+     * 한 번 갱신한 결과. {@code aiAnswered}는 이번 갱신에서 ai가 상태를 알려 줬는지다(작업이 없다는 답 포함).
+     * 이미 끝난 작업은 물어볼 필요가 없어 true, ai 접수 번호가 없거나 ai 호출이 실패했으면 false다.
+     */
+    record Refresh(JobResponse job, boolean aiAnswered) {
+    }
+
+    /**
+     * {@link #getJob}과 같고, ai가 답했는지를 함께 돌려준다. 화면 조회든 주기 갱신이든 ai가 답했거나 작업이 끝났으면
+     * "연속으로 닿지 못함" 기록({@link #unansweredSince})을 지운다. 그래서 주기 갱신이 실패한 직후 화면 조회가 성공하면
+     * 만료가 취소된다(#590, CodeRabbit 리뷰 반영).
+     */
+    Refresh refresh(Long jobId) {
+        Refresh refreshed = refreshOnce(jobId);
+        if (refreshed.aiAnswered() || refreshed.job().status().isTerminal()) {
+            unansweredSince.remove(jobId);
+        }
+        return refreshed;
+    }
+
+    /** 한 번 갱신한다. 답했는지 기록은 {@link #refresh}가 맡는다. */
+    private Refresh refreshOnce(Long jobId) {
         Job job = inTx(() -> findOrThrow(jobId));
         if (job.awaitsResend()) {
             // 접수됐는지 모르는 분석·질문 생성: 저장한 요청을 다시 보낸다(#64)
             send(jobId);
             job = inTx(() -> findOrThrow(jobId));
         }
-        if (job.isTerminal() || job.getExternalJobId() == null) {
-            return JobResponse.from(job);
+        if (job.isTerminal()) {
+            return new Refresh(JobResponse.from(job), true);
+        }
+        if (job.getExternalJobId() == null) {
+            return new Refresh(JobResponse.from(job), false);
         }
 
         JobStatusResponse ai;
@@ -243,16 +282,97 @@ public class JobService {
             ai = aiClient.getJobStatus(job.getJobType(), job.getExternalJobId());
         } catch (AiJobNotFoundException e) {
             // ai 쪽에서 작업이 사라졌다(예: Stub은 재시작하면 상태를 잃는다). 더 기다려도 끝나지 않는다.
-            return applyAiStatus(jobId, JobStatus.FAILED, "ai 서비스에서 작업을 찾을 수 없습니다.");
+            return new Refresh(applyAiStatus(jobId, JobStatus.FAILED, "ai 서비스에서 작업을 찾을 수 없습니다.", null), true);
         } catch (RuntimeException e) {
             // 일시적 오류일 수 있으므로 상태는 그대로 두고, 다음 폴링에서 다시 시도한다.
             log.warn("ai 작업 상태 조회 실패: jobId={}, reason={}", jobId, e.getMessage());
-            return JobResponse.from(job);
+            return new Refresh(JobResponse.from(job), false);
         }
         if (ai.status() == AiJobStatus.SUCCEEDED) {
-            return completeWithResult(jobId, ai.result());
+            return new Refresh(completeWithResult(jobId, ai), true);
         }
-        return applyAiStatus(jobId, toJobStatus(ai.status()), ai.errorMessage());
+        return new Refresh(applyAiStatus(jobId, toJobStatus(ai.status()), ai.errorMessage(), ai), true);
+    }
+
+    /**
+     * 끝나지 않은 작업을 {@code batchSize}개씩 갱신한다(#590). 화면이 폴링하지 않아도(탭을 닫음 등) 결과가 저장되고 완료로
+     * 바뀌게 스케줄러가 부른다. 갱신은 {@link #getJob}과 같은 길이라 결과 저장·완료 확정·다시 보내기·저장 실패 횟수가
+     * 모두 같게 처리되고, 화면 폴링과 겹쳐도 행 잠금으로 결과는 한 번만 저장된다(D5).
+     *
+     * <p>순환: 주기마다 지난번에 본 마지막 작업 다음부터 본다({@link #reconcileCursor}). 끝까지 보면 처음으로 돌아간다.
+     * 앞쪽 작업이 계속 진행 중이어도 뒤 작업이 빠지지 않는다. 재무 데이터 적재는 빼고 센다
+     * ({@code DataSyncScheduler}가 다시 보내기까지 따로 맡는다).
+     *
+     * <p>오래된 작업 정리: ai에 <b>연속으로</b> {@code staleAfter} 동안 닿지 못한 작업(접수 번호 없음·ai 호출 실패)만
+     * {@link #STALE_MESSAGE}로 끝낸다. 처음 닿지 못한 시각을 기록하고, 그 사이 누구의 조회든 ai가 한 번 답하면 기록을 지운다.
+     * ai가 아직 진행 중이라고 답하는 작업은 끝내지 않는다. ai가 실행 시간 상한으로 직접 끝내고, research가 먼저 끝내면
+     * ai가 나중에 낸 결과를 버리게 돼 두 서비스의 상태가 어긋나기 때문이다({@code ai-server-design.md} A10).
+     * 기록은 이 서버의 메모리에 있다. 재시작하면 처음부터 다시 잰다(끝내는 시점이 늦어질 뿐 잘못 끝내지는 않는다).
+     *
+     * @return 이번에 확인한 작업 수와 오래돼 끝낸 작업 수
+     */
+    public ReconcileResult reconcileUnfinished(int batchSize, Duration staleAfter) {
+        long after = reconcileCursor.get();
+        List<Long> ids = unfinishedAfter(after, batchSize);
+        if (ids.isEmpty() && after > 0) {
+            ids = unfinishedAfter(0, batchSize);
+        }
+        reconcileCursor.set(ids.size() < batchSize ? 0 : ids.get(ids.size() - 1));
+
+        int expired = 0;
+        for (Long id : ids) {
+            try {
+                Refresh refreshed = refresh(id);
+                if (!refreshed.aiAnswered() && !refreshed.job().status().isTerminal()) {
+                    unansweredSince.putIfAbsent(id, now());
+                    if (expireIfStale(id, staleAfter)) {
+                        expired++;
+                    }
+                }
+            } catch (RuntimeException e) {
+                // 한 작업의 실패가 나머지 확인을 막지 않는다. 다음 주기에 다시 본다
+                log.warn("작업 주기 갱신 실패: jobId={}, reason={}", id, e.getClass().getSimpleName());
+            }
+        }
+        return new ReconcileResult(ids.size(), expired);
+    }
+
+    /** 재무 데이터 적재를 뺀 끝나지 않은 작업 중 {@code after}보다 큰 ID를 작은 것부터 {@code limit}개. */
+    private List<Long> unfinishedAfter(long after, int limit) {
+        return jobRepository.findUnfinishedIdsAfter(JobType.DATA_SYNC, List.of(JobStatus.QUEUED, JobStatus.RUNNING),
+                after, PageRequest.of(0, limit));
+    }
+
+    /**
+     * 주기 갱신 한 번의 결과.
+     *
+     * @param checked 확인한 작업 수
+     * @param expired ai에 오래 닿지 못해 끝낸 작업 수
+     */
+    public record ReconcileResult(int checked, int expired) {
+    }
+
+    /**
+     * 행을 잠근 뒤, 아직 끝나지 않았고 ai에 처음 닿지 못한 때부터 {@code staleAfter}가 지났으면 실패로 끝낸다.
+     * 잠금 안에서 기록을 다시 읽으므로, 그 사이 다른 조회가 ai 응답을 받아 기록을 지웠으면 끝내지 않는다.
+     */
+    private boolean expireIfStale(Long jobId, Duration staleAfter) {
+        return inTx(() -> {
+            Job job = lockOrThrow(jobId);
+            if (job.isTerminal()) {
+                unansweredSince.remove(jobId);
+                return false;
+            }
+            LocalDateTime since = unansweredSince.get(jobId);
+            LocalDateTime now = now();
+            if (since == null || !since.plus(staleAfter).isBefore(now)) {
+                return false;
+            }
+            job.fail(STALE_MESSAGE, now);
+            unansweredSince.remove(jobId);
+            log.warn("ai에 오래 닿지 못한 작업을 실패로 끝냈다: jobId={}, jobType={}, unansweredSince={}", jobId, job.getJobType(), since);
+            return true;
+        });
     }
 
     /**
@@ -263,7 +383,8 @@ public class JobService {
      * 실패 횟수만 따로 기록해 다음 조회에서 다시 시도한다. 한도에 닿으면 FAILED로 끝낸다.
      * 처리기가 없는 작업 종류는 경고만 남기고 완료한다(대상 도메인이 처리기를 붙이기 전까지의 동작).
      */
-    private JobResponse completeWithResult(Long jobId, Object result) {
+    private JobResponse completeWithResult(Long jobId, JobStatusResponse ai) {
+        Object result = ai.result();
         try {
             return inTx(() -> {
                 Job job = lockOrThrow(jobId);
@@ -277,7 +398,7 @@ public class JobService {
                 } else {
                     handler.saveResult(jobId, result);
                 }
-                job.syncFrom(JobStatus.SUCCEEDED, null, now());
+                job.syncFrom(JobStatus.SUCCEEDED, null, now(), local(ai.startedAt()), local(ai.finishedAt()));
                 return JobResponse.from(job);
             });
         } catch (BusinessException e) {
@@ -345,11 +466,15 @@ public class JobService {
         });
     }
 
-    /** ai가 알려 준 진행 중·실패 상태를 행을 잠근 뒤 반영한다. 완료는 {@link #completeWithResult}가 맡는다. */
-    private JobResponse applyAiStatus(Long jobId, JobStatus aiStatus, String errorMessage) {
+    /**
+     * ai가 알려 준 진행 중·실패 상태를 행을 잠근 뒤 반영한다. 완료는 {@link #completeWithResult}가 맡는다.
+     * {@code ai}가 있으면 ai가 실제로 시작·종료한 시각을 함께 남긴다(#580). ai가 작업을 모를 때처럼 응답이 없으면 {@code null}.
+     */
+    private JobResponse applyAiStatus(Long jobId, JobStatus aiStatus, String errorMessage, JobStatusResponse ai) {
         return inTx(() -> {
             Job job = lockOrThrow(jobId);
-            job.syncFrom(aiStatus, errorMessage, now());
+            job.syncFrom(aiStatus, errorMessage, now(),
+                    ai == null ? null : local(ai.startedAt()), ai == null ? null : local(ai.finishedAt()));
             return JobResponse.from(job);
         });
     }
@@ -394,5 +519,10 @@ public class JobService {
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock);
+    }
+
+    /** ai가 준 시각(시간대 포함)을 이 서버 시계의 시간대 기준 시각으로 바꾼다. 작업 시각은 모두 이 기준이다. 없으면 {@code null}. */
+    private LocalDateTime local(OffsetDateTime time) {
+        return time == null ? null : time.atZoneSameInstant(clock.getZone()).toLocalDateTime();
     }
 }

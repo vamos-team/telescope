@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 
 import java.time.LocalDateTime;
 
@@ -49,15 +50,29 @@ public class Canvas extends BaseTimeEntity {
 
     private LocalDateTime deletedAt;
 
-    private Canvas(String name, String quarter, Long ownerId) {
+    /**
+     * 캔버스를 만든 요청을 보낸 곳: {@code web}(브라우저) 또는 {@code stela}(#570). 표시용이다.
+     * DB 기본값 web(V31)과 같게 두어, 배포 중 이 칸을 모르는 예전 파드가 만든 캔버스도 web이 된다.
+     */
+    @ColumnDefault("'web'")
+    @Column(nullable = false, length = 20)
+    private String createdSource;
+
+    private Canvas(String name, String quarter, Long ownerId, String createdSource) {
         this.name = normalizeName(name);
         this.quarter = quarter;
         this.ownerId = ownerId;
+        this.createdSource = createdSource;
     }
 
-    /** 새 캔버스를 만든다. 만든 사람이 소유자가 된다. 이름이 비면 {@link #UNTITLED}. */
+    /** 새 캔버스를 만든다. 만든 사람이 소유자가 된다. 이름이 비면 {@link #UNTITLED}. 브라우저에서 만든 것으로 둔다. */
     public static Canvas create(String name, String quarter, Long ownerId) {
-        return new Canvas(name, quarter, ownerId);
+        return create(name, quarter, ownerId, "web");
+    }
+
+    /** {@link #create(String, String, Long)}와 같고, 만든 요청을 보낸 곳({@code web}·{@code stela}, #570)을 남긴다. */
+    public static Canvas create(String name, String quarter, Long ownerId, String createdSource) {
+        return new Canvas(name, quarter, ownerId, createdSource);
     }
 
     /** 이름을 바꾼다. 비거나 공백이면 {@link #UNTITLED}. */

@@ -13,10 +13,12 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from agent_mcp.schemas import DocumentHits
 from auth import verify_internal_api_key
+from errors import InvalidQuery
 from stores.duckdb import xbrl
 from stores.duckdb.doc_tables import get_screen_table
-from stores.duckdb.metrics import query_metrics
+from stores.duckdb.metrics import metric_keys, query_metrics
 from stores.duckdb.search import TableIndex, search_tables
 from stores.duckdb.tables import find_note_tables, get_table
 from stores.duckdb.version import DataVersion, OpenVersion
@@ -102,6 +104,44 @@ def document_units(body: UnitsRequest, request: Request) -> dict[str, Any]:
 def document_unit(body: UnitRequest, request: Request) -> dict[str, Any]:
     """원문 단위 하나의 본문."""
     return request.state.documents.unit(body.doc_version, body.unit_id)
+
+
+class SearchDocument(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    document_version_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+    doc_version: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,200}@[A-Za-z0-9]{1,64}$")
+
+
+class DocumentSearchRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    data_version: DataVersion
+    as_of_date: date
+    embed: str = Field(pattern=r"^[A-Za-z0-9._/:-]{1,200}@[A-Za-z0-9]{1,64}$")
+    q: str = Field(min_length=1, max_length=200)
+    limit: int = Field(default=8, ge=1, le=50)
+    corp_code: str | None = Field(default=None, min_length=1, max_length=50)
+    documents: list[SearchDocument] = Field(max_length=20000)
+
+
+@router.post("/documents/search")
+def document_search(body: DocumentSearchRequest, request: Request) -> dict[str, Any]:
+    keys: dict[str, str] = {}
+    for d in body.documents:
+        if keys.setdefault(d.document_version_id, d.doc_version) != d.doc_version:
+            raise InvalidQuery("같은 문서 버전 번호에 문서 내용 버전이 둘입니다.", documentVersionId=d.document_version_id)
+    found: dict[str, Any] = {"hits": [], "missing_documents": []}
+    if keys:
+        vector = request.state.embedder.encode(body.embed, body.q)
+        found = request.state.documents.search(vector, keys, body.embed, body.as_of_date, body.limit, body.corp_code)
+    hits = DocumentHits(as_of_date=body.as_of_date.isoformat(), **found)
+    return {**_camel(hits.model_dump()), "dataset": {"dataVersionId": body.data_version.id}}
+
+
+@router.get("/financials/metrics/keys")
+def financial_metric_keys() -> dict[str, Any]:
+    return {"keys": metric_keys()}
 
 
 class MetricsRequest(ScopedRequest):

@@ -15,6 +15,20 @@ DURATION = Histogram(
 )
 IN_FLIGHT = Gauge("http_server_requests_in_flight", "처리 중인 HTTP 요청 수")
 
+# 작업 지표(#295). 라벨: job_type(analysis·prediction·card-plan·document-preparation·data-sync),
+# lane(shared: 공용 자리, dedicated: 종류별 전용 자리, #579). 값은 이 프로세스(파드) 하나 기준이다.
+# 작업은 수 초~수십 분이라 HTTP와 다른 버킷을 쓴다
+_JOB_BUCKETS = (0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1200, 3600)
+JOB_QUEUE_DEPTH = Gauge("job_queue_depth", "큐에서 실행을 기다리는 작업 수", ("lane", "job_type"))
+JOB_RUNNING = Gauge("job_running", "실행 중인 작업 수(실행 자리 사용량)", ("lane", "job_type"))
+JOB_WAIT = Histogram("job_wait_seconds", "큐에 들어와 실행을 시작하기까지 기다린 시간", ("job_type",), buckets=_JOB_BUCKETS)
+JOB_RUN = Histogram("job_run_seconds", "실행을 시작해 결과가 정해지기까지 걸린 시간",
+                    ("job_type", "outcome"), buckets=_JOB_BUCKETS)
+JOB_HELD_AFTER_TIMEOUT = Histogram(
+    "job_slot_held_after_timeout_seconds",
+    "실행 시간 상한을 넘겨 실패로 끝낸 뒤 파이프라인이 실제로 끝나 자리를 비우기까지 걸린 시간",
+    ("job_type",), buckets=_JOB_BUCKETS)
+
 
 def _route_label(scope: Scope) -> str:
     route = scope.get("route")

@@ -80,6 +80,12 @@ METRICS: tuple[Metric, ...] = (
 )
 BY_ID = {m.id: m for m in METRICS}
 
+
+def metric_keys() -> list[dict[str, Any]]:
+    return [{"id": m.id, "name": m.name, "kind": m.kind, "quarterly": m.quarterly,
+             "separateFor": [company_name(c) for c in m.separate_for]} for m in METRICS]
+
+
 # 자산 계정 지표의 멤버 이름(화면 키). 회사 확장 멤버는 이름에 든 낱말로 맞춘다.
 _CLASS_AXES = ("ifrs-full_ClassesOfPropertyPlantAndEquipmentAxis", "ifrs-full_ClassesOfIntangibleAssetsOtherThanGoodwillAxis")
 _MEMBER_KEYS = {

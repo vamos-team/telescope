@@ -47,6 +47,19 @@ import static org.assertj.core.api.Assertions.tuple;
 @RecordApplicationEvents
 class CanvasServiceTest {
 
+    @Test
+    void stela가_만든_캔버스는_목록과_열기에_만든_곳이_stela로_보이고_기본은_web이다() {  // #570
+        Long byStela = canvasService.create(owner, new CanvasCreateRequest("에이전트", "2026년 1분기", List.of()),
+                RequestSource.STELA).id();
+        Long byWeb = canvasService.create(owner, new CanvasCreateRequest("사람", "2026년 1분기", List.of())).id();
+
+        assertThat(canvasService.list(owner, "mine")).filteredOn(c -> c.id().equals(byStela))
+                .singleElement().extracting(CanvasSummaryResponse::createdSource).isEqualTo("stela");
+        assertThat(canvasService.list(owner, "mine")).filteredOn(c -> c.id().equals(byWeb))
+                .singleElement().extracting(CanvasSummaryResponse::createdSource).isEqualTo("web");
+        assertThat(canvasService.open(byStela, owner).meta().createdSource()).isEqualTo("stela");
+    }
+
     @TestConfiguration
     static class TestBeans {
         @Bean

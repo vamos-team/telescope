@@ -150,6 +150,21 @@ final class EventFields {
         throw invalid(name, "목록이어야 합니다");
     }
 
+    /**
+     * 선택 양의 정수 ID(예: 카드 구성 실행 번호). 키가 없거나 null이면 {@code null}이다.
+     * JSON 정수(Integer·Long)로 1 이상일 때만 받는다. 소수·문자열·0 이하·Long 범위를 넘는 수는 400이다.
+     */
+    Long optionalPositiveId(String name) {
+        Object v = event.get(name);
+        if (v == null) {
+            return null;
+        }
+        if ((v instanceof Integer || v instanceof Long) && ((Number) v).longValue() >= 1) {
+            return ((Number) v).longValue();
+        }
+        throw invalid(name, "1 이상의 정수여야 합니다");
+    }
+
     /** 값 그대로(정렬 키처럼 문자열·숫자·null이 모두 올 수 있는 값). */
     Object raw(String name) {
         return event.get(name);

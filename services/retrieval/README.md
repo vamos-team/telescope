@@ -111,6 +111,9 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 
 - `POST /documents/units` · `/documents/unit`: 절(공시)·쪽(IR) 목록과 본문. Chroma `document_units`에서 읽고 `docVersion`으로 고른다
 - `POST /documents/table`: 원문 표를 글자 그대로. 판 DuckDB의 `doc.doc_table`에서 읽는다
+- `POST /documents/search`: 문장으로 문서 조각 찾기(#568). 검색어를 model-server로 임베딩하고 `documents`(문서 버전 번호 → 내용 버전) 안에서만 찾는다
+
+`GET /financials/metrics/keys`: 계정 키 목록(`METRICS` 순서). 판과 상관없다(#568).
 
 ## 설정
 
@@ -128,6 +131,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 | `DUCKDB_MAX_QUERIES` | 1 | 판마다 동시에 실행하는 조회 수. 화면과 agent가 함께 쓴다 |
 | `DUCKDB_MAX_WAIT_SECONDS` | 10 | 조회가 자리를 기다리는 최대 시간. 넘기면 503 `BUSY` |
 | `MCP_MAX_CONCURRENCY` | 8 | `/mcp` 동시 처리 상한 |
+| `MODEL_SERVER_URL` | `http://model-server:8000` | 문서 검색의 검색어 임베딩 |
+| `MODEL_SERVER_TIMEOUT_SECONDS` | 30 | 임베딩 요청 시간 상한. 넘기면 503 `EMBED_UNAVAILABLE` |
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt

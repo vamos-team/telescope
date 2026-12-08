@@ -193,6 +193,7 @@ erDiagram
         bigint lastEditedBy FK
         datetime lastEditedAt
         datetime deletedAt
+        string createdSource
     }
     CANVAS_SHARE {
         bigint id PK
@@ -633,6 +634,7 @@ erDiagram
 | `lastEditedBy` | bigint FK | 마지막으로 고친 사용자 |
 | `lastEditedAt` | datetime | 마지막으로 고친 시각 |
 | `deletedAt` | datetime | 삭제 표시. 값이 있으면 목록에서 숨긴다 |
+| `createdSource` | string | 만든 곳 `web`(브라우저) · `stela`(telescope-cli). 표시용, 기본값 `web`(`V31__add_canvas_created_source.sql`, #570) |
 
 **CanvasShare** — 직접 초대한 사람별 권한
 
@@ -655,7 +657,7 @@ erDiagram
 | `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` |
 | `x` | double | 위치(가로) |
 | `y` | double | 위치(세로) |
-| `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표) |
+| `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표)와 만든 경로 `createdSource`(`web` · `stela`) · `cardPlanRunId`(카드 구성 실행 번호, #571). 예전 카드에는 만든 경로가 없고 응답에서 `web` · `null`로 채운다 |
 | `text` | string | 메모 카드 본문(`memo` 종류만) |
 | `textVersion` | int | `text`의 버전. 동시 수정 비교에 쓴다 |
 | `memo` | string | 카드 메모(메모 카드 제외) |
