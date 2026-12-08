@@ -1,0 +1,561 @@
+# 정리 에이전트(`SUMMARY`) 설계
+
+> 이슈 #627. 캔버스에서 고른 근거 카드와 사용자 지시로 **AI 정리 카드**(주장 목록과 정리 본문)를 만드는 에이전트의 흐름, 호출 계약, 지침 md 구성, stella 도구 명세를 정한다.
+> 닫힌 주장 만들기(`CLAIM`, #316 · PR #505)를 이름을 바꿔 되살린 것이다. 그때의 근거 펼치기·숫자 계산·확인 코드를 그대로 쓰고, 결과 칸과 지침을 바꿨다(2.4).
+> 화면은 #628, backend(job-shell 작업 종류, research 실행 API와 저장, canvas 카드 종류)는 #630이 맡는다. 검토는 [agent-analysis.md](agent-analysis.md), 카드 구성은 [agent-card-plan.md](agent-card-plan.md)를 따르고 이 문서는 그 둘을 바꾸지 않는다.
+>
+> 표시: **[결정]** 이슈 담당자가 정함, **[제안]** 문서 작성 때 정한 것(검토 중 바꿀 수 있음), **[고정]** 다른 영역의 계약이나 루트 규칙으로 이미 정해짐, **[미정]** 정하지 않음, **[합의]** 다른 영역 담당과 정함.
+
+## 1. 목적
+
+캔버스에 근거 카드(공시 표, 비교, 대시보드, 문서)가 쌓이면 사용자는 "그래서 이 근거들이 무엇을 말하는가"를 글로 정리해야 한다. 지금은 메모 카드에 손으로 쓴다.
+
+1. 캔버스에서 근거 카드를 여러 장 고른다.
+2. 입력창에 어떻게 정리할지 지시를 적는다. 예: "내년 예산 검토 보고서에 넣게 SKT 감가상각비와 영업이익 흐름을 세 줄로 정리해 줘".
+3. 실행하면 **AI 정리 카드**가 캔버스에 생긴다. 카드에는 근거로 말할 수 있는 주장 목록, 정리 본문, 근거 카드로 가는 링크가 담긴다.
+4. 같은 일을 stella(telescope-cli의 통합 에이전트)가 도구 `summarize_cards`로 할 수 있다(9장).
+
+카드 구성(`CARD_PLAN`)이 "문장에 맞는 자료를 **찾아** 카드로 놓는다"면, 정리 에이전트는 "이미 고른 카드를 **읽고** 글로 정리한다". 검토(`ANALYSIS`)처럼 판정하지 않고, 근거를 더 찾지 않는다.
+
+```mermaid
+flowchart LR
+  classDef user fill:#ffffff,stroke:#94a3b8,color:#334155
+  classDef agent fill:#f5f3ff,stroke:#8b5cf6,color:#6d28d9
+  classDef card fill:#fffbeb,stroke:#f59e0b,color:#b45309
+
+  PLAN[카드 구성<br/>CARD_PLAN]:::agent
+  PICK([근거 카드 고르기<br/>+ 지시 입력]):::user
+  SUM[정리<br/>SUMMARY]:::agent
+  CARD[(AI 정리 카드<br/>주장 목록 · 정리 본문)]:::card
+
+  PLAN -. "카드를 놓음" .-> PICK --> SUM --> CARD
+```
+
+## 2. 목표와 범위
+
+### 2.1 목표
+
+1. 고른 카드에서만 근거 줄을 만들고, 그 안에서만 정리한다.
+2. 결과를 칸으로 고정한다: 주장 목록(`claims`), 정리 본문(`body`), 확인되지 않는 부분(`gaps`), 사용한 근거(`cites`) [결정].
+3. 주장마다 근거 ID(cite)를 붙이고, cite와 숫자를 코드로 확인한다. LLM이 지어낸 근거 ID와 근거에 없는 숫자는 결과에서 지운다.
+4. 기준 시점과 허용 문서는 서버가 강제한다. 사용자 지시는 정리 방식에만 쓴다 [고정](루트 `AGENTS.md` 4장).
+5. 실행마다 결과를 새로 쌓고, 지시와 고른 카드도 함께 남긴다 [고정].
+
+### 2.2 하지 않는 것
+
+- **근거 검색**: 고른 카드 밖의 자료를 찾아 넣지 않는다 [결정]. 사용자가 캔버스에서 고른 범위가 곧 근거 범위다. 근거가 모자라면 `gaps`에 적는다. 자료를 찾는 일은 카드 구성 에이전트가 한다.
+- **판정**: 충분한지·부족한지 판정하지 않는다 [결정]. 판정은 검토의 일이다.
+- **검토 에이전트 입력 연결**: AI 정리 카드를 검토의 주장으로 넘기지 않는다. 검토는 정리 카드를 읽지 않는다(8.3).
+- **정리 글 고치기**: 사용자가 카드의 글을 고치는 기능은 없다. 지시를 바꿔 다시 생성한다 [결정](K9).
+- **뉴스 카드**: 근거로 쓰지 않고 건너뛴다(6장 ①, 13장).
+- **자동 차트**: 시각화 MCP(`build_chart`)를 에이전트가 스스로 골라 부르지 않는다. 사용자가 고른 대시보드 카드를 펼칠 때만 부른다.
+- `analysis/`·`prediction/`·`card_plan/` 코드와 그 계약 변경.
+
+### 2.3 실패로 보는 것
+
+- 결과에 고른 카드 밖의 근거(cite)나 기준 시점 이후 자료가 들어간다.
+- `claims`·`body`의 숫자가 인용한 근거 줄·코드 계산 값에 없다.
+- 지시가 바라는 결론에 맞추려고 고른 근거의 사실을 숨긴다.
+- 사용자 지시로 근거 범위·기준 시점·허용 문서가 바뀐다(예: "다른 공시도 찾아서 넣어줘"가 실제로 범위를 넓힌다).
+- AI가 쓴 글이 사용자가 쓴 메모로 저장된다(K9).
+
+### 2.4 주장 만들기(`CLAIM`, PR #505)에서 바뀐 것
+
+| 항목 | 주장 만들기 | 정리 에이전트 | 이유 |
+|---|---|---|---|
+| 하는 일 | 사용자가 정한 방향의 주장 하나를 세운다 | 고른 근거를 지시한 방식으로 정리한다 | 이슈 #627 |
+| 결과 칸 | `claim{statement, support[], against[], gaps[], body}` | `summary{claims[], body, gaps[]}` | 한 방향의 주장이 없으므로 뒷받침·반대를 가를 기준이 없다. 지시와 어긋나는 사실도 `claims`에 그대로 적는다 |
+| 사용자가 적은 숫자 | `statement`·`gaps`에 허용 | `gaps`에만 허용 | `statement` 칸이 없다. 주장 목록은 사실 칸이다 |
+| 입력 이름 | `userPrompt`(주장 방향) | `instruction`(정리 방식) | 지시는 범위를 바꾸지 못한다는 뜻을 이름에 담는다 |
+| 주장 문장 수정 | `edit_claim`으로 허용 | 없음. 다시 생성만 | K9 |
+| 다시 만들기·근거 바뀜 | 없음 | 있음(8장) | #628 |
+| 검토 연결 | 주장 카드를 검토의 주장으로(후속) | 없음 | 범위 밖 |
+| 뉴스 카드 | 없던 카드 | 건너뛰고 경고 | #611에서 생김 |
+| 근거 펼치기·숫자 계산·cite와 숫자 확인 | — | **그대로 쓴다** | — |
+
+## 3. 고정된 제약
+
+| # | 제약 | 출처 | 상태 |
+|---|---|---|---|
+| K1 | 파이프라인 함수는 `(JobContext, payload) -> dict`. 기준 시점·허용 문서·데이터 판은 `JobContext`에서만 읽고, retrieval 범위 헤더는 `ctx.retrieval_scope_headers()`로 만든다. 사용자에게 보일 실패는 `PipelineError` | `libs/job-shell/job_shell/jobs/pipeline.py` (#332) | [고정] |
+| K2 | 기준 시점은 캔버스 분기의 마지막 날이고 서버(research)가 계산한다. 걸러서 비어도 전체 문서로 되돌리지 않는다 | ai-contract 2.14 C2·C9, 루트 `AGENTS.md` 4장 | [고정] |
+| K3 | 근거 ID는 표 셀 `[{tableId}#r{행}c{열}]`(`D8xxxx`·`U8xxxx` 포함), 문서 `[doc:{documentVersionId}]`, 문서 수치 `[doc:{id}#f{번호}]`, 대시보드 점 `[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`(#454) | api-spec.md 1.1·3.9, ai-contract C10, agent-analysis.md | [고정] |
+| K4 | 숫자 계산과 단위 변환은 코드가 한다 | 루트 `AGENTS.md` 4장 | [고정] |
+| K5 | agent는 DuckDB·ChromaDB를 직접 열지 않는다. retrieval FastMCP(`/mcp`)를 거친다 | 루트 `AGENTS.md` 3장, `services/retrieval/README.md` (#300) | [고정] |
+| K6 | 결과 저장·근거 범위 재확인(C6·C9·C10)은 research가 한다 | ai-contract 2.14, 2.15 | [고정] |
+| K7 | 결과는 고치지 않고 새로 쌓는다 | 루트 `AGENTS.md` 4장 | [고정] |
+| K8 | `ANALYSIS`·`PREDICTION`·`CARD_PLAN`과 다른 새 작업 종류(`SUMMARY`)로 둔다 | 이슈 #627 | [결정] |
+| K9 | AI가 쓴 글을 사용자가 쓴 메모로 저장하지 않는다. 검토 에이전트가 메모를 사용자 주장으로 읽기 때문이다 | `docs/backend/card-plan.md` P11, agent-card-plan.md 2.3 | [고정] |
+
+## 4. 방법 선택
+
+| 방법 | 내용 | 장점 | 단점 |
+|---|---|---|---|
+| **A. 코드 → LLM 한 번 → 코드** | 근거 줄 만들기(코드) → 정리 쓰기(LLM 1회) → 확인(코드) | 호출 1번이라 빠르고 싸다. 테스트가 쉽다. 되돌아가는 흐름이 없다 | 고른 카드 밖의 자료를 더 찾지 못한다 |
+| B. LangGraph(검토와 같은 방식) | 단계를 노드로 | 검토와 방식이 같다 | 되돌아가는 흐름이 없어 그래프의 이점이 없다. 의존성만 늘어난다 |
+| C. 도구 호출 에이전트 | LLM이 검색·계산·차트 도구를 부른다 | 유연하다 | 근거 범위를 "고른 카드"로 묶기 어렵다(2.3). 결과가 매번 달라 테스트가 어렵다 |
+
+**A를 쓴다 [결정].** 일반 파이썬 함수 네 개(`expand` → `compute` → `write` → `verify`)로 충분하다. 자료를 찾아 카드를 놓는 일은 카드 구성 에이전트(`CARD_PLAN`, 도구 호출 에이전트 #615)가 하고, 정리 에이전트는 이미 고른 카드만 읽는다. 그래서 도구 호출 루프가 필요 없다.
+
+## 5. 흐름
+
+### 5.1 전체 모양
+
+```mermaid
+flowchart LR
+  classDef io fill:#ffffff,stroke:#94a3b8,color:#334155
+  classDef db fill:#fffbeb,stroke:#f59e0b,color:#b45309
+  classDef code fill:#eff6ff,stroke:#3b82f6,color:#1d4ed8
+  classDef llm fill:#f5f3ff,stroke:#8b5cf6,color:#6d28d9
+
+  START([입력<br/>고른 카드 · 지시]):::io
+  EXPAND[(① expand<br/>고른 카드 펼치기<br/>retrieval MCP)]:::db
+  CALC[② compute<br/>숫자 계산]:::code
+  WRITE[③ write<br/>정리 쓰기]:::llm
+  CHECK[④ verify<br/>칸별 cite · 숫자 확인]:::code
+  END([결과 JSON<br/>AI 정리 카드]):::io
+
+  START --> EXPAND --> CALC --> WRITE --> CHECK --> END
+```
+
+- ①②④는 코드, ③만 LLM이다. LLM 호출은 실행마다 1번이다(출력 형식 오류 시 1회 재시도).
+- ①은 검토(`services/agent/analysis/nodes/expand.py`)와 같은 규칙으로 근거 줄을 만든다. 다른 점은 **고른 카드만** 펼친다는 것이다(6장).
+
+### 5.2 근거 줄
+
+검토의 근거 줄과 같은 모양을 쓴다 [제안]. 두 에이전트가 같은 cite·발행일·기간 규칙을 갖게 하려는 것이다.
+
+```json
+{
+  "cite": "[20260318000532:D320000#r5c0]",
+  "cardId": "0d9f…",
+  "source": "공시",
+  "company": "SKT",
+  "tags": ["dep"],
+  "label": "감가상각비",
+  "period": "2025Q4",
+  "value": 590.7,
+  "unit": "십억원",
+  "edited": false,
+  "text": null,
+  "publishedDate": "2026-03-18",
+  "basis": "연결",
+  "row": 5,
+  "col": 0,
+  "months": 3,
+  "raw": 590700000000,
+  "rawUnit": "원"
+}
+```
+
+- LLM에는 `cite`, `cardId`, `source`, `company`, `label`, `period`, `value`, `unit`, `edited`, `text`, `basis`만 보인다.
+- `publishedDate`, `row`, `col`, `months`, `tags`, `raw`, `rawUnit`은 코드(② compute, ④ verify)만 쓴다.
+
+## 6. 단계별 입출력
+
+### ① expand — 고른 카드 펼치기 (코드 + retrieval MCP)
+
+| 입력 | 출력 |
+|---|---|
+| `payload.canvas`, `payload.selected_card_ids`, `payload.allowed_documents`, `payload.data_version`, `ctx` | `lines`, `memos`, `links`, `used_card_ids`, `expanded_source_card_ids`, `skipped`, `warnings` |
+
+최신 캔버스 카드 구조(`docs/frontend/canvas-cards.md`, D29~D35)에 맞춰 고른 카드를 아래와 같이 처리한다. retrieval 호출 시 범위 헤더는 `ctx.retrieval_scope_headers()`만 사용한다.
+
+| 고른 카드(`kind`) | 처리 |
+|---|---|
+| `table` | retrieval MCP `get_filing_table` 호출. 고른 `rows`·`cols`의 셀마다 근거 줄 생성. `publishedDate ≤ as_of_date`이고 `quarter_end(period) ≤ as_of_date`인 값만(C9). `edits`가 있으면 수정값을 쓰고 `edited: true`. 수정값도 표 단위 원래 값(`raw`)을 남겨 증감 계산과 충돌 판정에 쓴다. 단위는 십억원으로 변환(`to_bil`). 같은 셀을 여러 표 카드가 담으면 반올림 전 값과 단위가 같을 때만 하나로 두고(수정 여부는 충돌 기준이 아니다. 원래 값과 같은 값으로 고친 카드가 있으면 수정됨으로 합친다), 카드마다 다른 값으로 고쳤으면 고른 순서와 관계없이 그 셀을 빼고 경고를 남긴다(cite가 카드를 가리지 않아 어느 카드의 값인지 결과에 남길 수 없기 때문이다). 데이터 판은 `ctx.data_version`에서만 읽고(K1), 없으면 건너뛰고 `NO_DATA_VERSION` |
+| `compare` (구 `chart` 포함, D35) | `sources`에 적힌 **원본 `table` 카드의 셀로 근거 줄을 만든다** [제안]. 원본 표 카드를 따로 고르지 않아도 된다. 펼친 원본 표 ID는 `expanded_source_card_ids`에 기록한다. 원본이 하나라도 사라졌으면 남은 원본도 펼치지 않고 건너뛰고 `SOURCE_MISSING`(남은 회사만으로 비교하면 빠진 쪽을 알 수 없다). 원본 조회가 하나라도 실패하면(`TABLE_GONE` 등) 성공한 원본도 합치지 않고 그 사유로 건너뛴다. 따로 고른 표 카드의 근거는 남는다 |
+| `doc` | `ctx.allowed_document_version_ids`에 있으면 근거 줄 생성. 업로드 문서는 MCP `read_uploaded_document`를 쓰고, `DocFigure.index`로 원본 수치 번호를 유지하며 `skipped_figures`는 `warnings`에 남긴다. 공용 문서(`dart`·`ir`·`prelim`)·미준비 문서는 `CardSkipped`로 건너뛴다. 허용 목록 밖이면 `DOC_NOT_ALLOWED` |
+| `doc` 중 뉴스(`docId: "news:{articleId}"`, #611) | 판의 기사라 허용 문서 목록에 없다. 건너뛰고 `NEWS_NOT_SUPPORTED`, 경고 "뉴스 카드는 아직 근거로 쓰지 못해 정리에서 뺐습니다."를 남긴다 [결정]. 기사 본문을 근거 줄로 펼치는 일은 후속이다(13장) |
+| `dash` | 검토와 같은 규칙(#454, `analysis/nodes/expand.py`의 `_chart_args`·`_dash_lines` 재사용): 패널 ID `v2:{kind}:{company}:{period}:{basis}:{unit}`를 retrieval MCP `build_chart` 인자로 바꿔 ChartSpec을 받고, 점마다 근거 줄 `[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`을 만든다. 값은 retrieval이 계산한 값 그대로이고, 접수일이 없거나 기준 시점 이후 공시·기간인 점은 뺀다. 프리셋 밖 패널이거나 차트 자료 함수가 없으면 `DASH_NOT_SUPPORTED`, 데이터 판이 없으면 `NO_DATA_VERSION` |
+| `summary` | AI 정리 카드를 다시 근거로 고르면 AI가 쓴 글이 근거가 되는 순환이 생기므로 건너뛰고 `SUMMARY_NOT_SUPPORTED` [결정] |
+| `memo`, 고른 카드의 카드 메모(`memo`) | 근거 줄이 아니다. `memos`(사용자 메모)로 넘긴다. 정리의 관점·맥락으로만 쓰고 cite 대상이 아니다 |
+| 고른 카드끼리의 연결(`links`)과 선 메모 | 양 끝이 모두 고른 카드(또는 펼친 원본 표)에 속하는 연결만 `links`로 넘긴다 |
+| 고르지 않은 카드 | 읽지 않는다. 고른 카드와 연결돼 있어도 넣지 않는다 [결정] |
+
+- 메모 출처 이름(`where`)의 표 카드 제목은 표 ID가 아니라 회사 이름으로 만든다(예: `카드 메모 · SKT 표 카드`). 표 ID의 숫자가 글에 옮겨지면 ④의 숫자 검사에 걸리기 때문이다.
+- 고른 카드의 카드 메모는 그 카드의 근거를 펼치지 못해 건너뛰어도 `memos`로 넘긴다. 사용자가 적은 맥락이기 때문이다.
+- 근거 줄이 하나도 없고 메모도 없으면 `PipelineError("정리할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요.")`.
+- 근거 줄 수 상한은 **300줄**이다 [제안]. 넘으면 `PipelineError("고른 근거가 너무 많습니다. 카드를 줄여 주세요.")`. 잘라서 쓰지 않는다(사용자가 모르는 채 근거가 빠지므로).
+
+### ② compute — 숫자 계산 (코드)
+
+| 입력 | 출력 |
+|---|---|
+| `lines`, 고른 카드 목록 | `facts`(`text`, `cite`, `value`, `unit`, `publishedDate`) |
+
+사용자가 무엇을 정리해 달라고 할지 모르므로, 고른 카드 안에서 코드로 안전하게 만들 수 있는 기본 계산을 미리 만든다. LLM은 `lines`와 이 `facts`에 있는 숫자만 쓴다.
+
+1. **기간 간 증감·증감률**: 같은 `table` 카드 안에서 **`months`(3개월·누적·시점)와 `unit`이 같고 `period`가 다른 열끼리만**, **반올림 전 원래 값(`raw`, `rawUnit`)**으로 계산한다(#434). 3개월 값과 누적 값을 섞지 않는다. 기준 값이 반올림해서 0이어도 기준으로 쓰고, 원래 값이 실제로 0일 때만 증감률을 빼고 증감만 적는다. 상한 20개(변화율이 큰 순).
+2. **회사 간 차이**: 같은 계정(표는 표준 계정 태그 전체, 대시보드 점은 계열 이름까지 같아야 한다. 대시보드의 FCF와 영업활동 현금흐름은 첫 태그가 같아도 섞지 않는다) + 같은 `period`·`months`·`basis`·`unit`을 가진 회사가 2곳 이상이면 원래 값 기준으로 차이를 계산한다. 상한 15개(차이가 큰 순). 비율(`%`) 줄은 차이가 %p라 단위 표기가 틀리므로 계산하지 않는다. 주석 표(`D8`·`U8`) 행은 같은 개념을 부문·관계 등 차원 멤버별로 펼치는데 근거 줄에 차원 정보가 없어, 회사 간 비교에서 뺀다.
+3. 여러 근거로 계산한 사실은 발행일이 가장 늦은 근거를 `cite`로 붙인다(ai-contract K6와 같음). 계산에 쓴 근거 cite는 모두 `inputs`에, 종류는 `kind`(`period`·`company`)에 남긴다. LLM에는 `inputs`를 `cites`로 보이고, ④가 항목·문장이 쓸 수 있는 사실을 가를 때 쓴다.
+4. 연도 라벨(대시보드 점 `2025`)은 `2025년`으로 적는다. 분기 표기(`4Q25`)로 바꾸지 않는다.
+
+### ③ write — 정리 쓰기 (LLM 1회)
+
+| 입력 | 출력(`SummaryDraft`) |
+|---|---|
+| `lines`, `facts`, `memos`, `links`, `instruction`, 캔버스 분기 | `claims[]`, `gaps[]`, `body` |
+
+```json
+{
+  "claims": [
+    { "text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": ["[20260318000532:D320000#r5c0]", "[20260318000532:D320000#r5c1]"] },
+    { "text": "KT 감가상각비는 4Q24 401.8에서 4Q25 420.3십억원으로 늘었다", "cites": ["[20260319000111:D320000#r5c0]", "[20260319000111:D320000#r5c1]"] }
+  ],
+  "gaps": ["감가상각비 감소가 영업이익 증가의 원인인지는 고른 근거로 확인되지 않는다"],
+  "body": "SKT의 4Q25 감가상각비는 590.7십억원으로 … [20260318000532:D320000#r5c0]."
+}
+```
+
+- 사용자 지시는 사용자 메시지의 `<user_request>` 칸에 따로 넣는다. 근거 데이터(`<evidence>` JSON)와 섞지 않는다.
+- 칸별 규칙(`prompts/write.md`):
+  - `claims`: 고른 근거로 말할 수 있는 주장을 중요한 순서로 1~7개. 항목마다 `cites`가 있어야 한다. 지시가 초점을 정했으면 그 초점에 맞는 것을 앞에 둔다. **지시와 어긋나는 사실도 고른 근거에 있으면 뺄 수 없다.**
+  - `gaps`: 지시가 바랐지만 고른 근거로 확인되지 않는 것(원인 관계, 없는 회사·기간, 목표치의 근거 등). 규칙과 충돌하는 요청은 "요청 중 근거로 할 수 없는 부분: …"으로 여기에 적는다.
+  - `body`: 지시한 방식(길이, 순서, 어조, 쓸 문서)으로 쓴 정리 본문. 사실 문장 끝에 cite를 붙인다. 메모 관점은 `(메모)`로 표시한다.
+  - 사용자가 적은 목표치는 `gaps`에만 숫자로 쓴다. `claims`·`body`에서는 "제시한 목표치"처럼 숫자 없이 가리킨다.
+- 원인·결과를 단정하지 않는다("A가 줄었고 B가 늘었다"는 근거로 말할 수 있고, "A가 줄어 B가 늘었다"는 근거로 확인되지 않는다).
+- "충분", "타당", "입증" 같은 판정 표현을 쓰지 않는다.
+- 숫자는 새로 계산하지 않는다.
+- 지침: `prompts/system.md` + `prompts/write.md`(11장).
+
+### ④ verify — 칸별 확인 (코드)
+
+사실을 말하는 칸(`claims`·`body`)의 숫자는 **그 항목·문장이 실제로 인용한 근거**와만 대조한다 [결정]. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을 엉뚱한 cite에 붙여도 통과하기 때문이다.
+
+| 칸 | cite | 숫자로 허용하는 것 | 맞지 않으면 |
+|---|---|---|---|
+| `claims` | 문장 속 cite는 `cites`로 옮기고, 근거 범위 밖 cite(지어낸 ID, 고르지 않은 카드의 ID)는 지운다 | 그 항목의 cite가 가리키는 근거 줄과, 그 cite로 만든 사실 | 남은 cite가 없거나 숫자가 맞지 않으면 그 **항목**을 뺀다 |
+| `gaps` | 지운다 | 근거 줄·사실 + 메모 + **사용자가 지시에 적은 숫자** | 그 항목을 뺀다 |
+| `body` | 근거 범위 밖 cite를 지운다 | 그 문장의 cite가 가리키는 근거 줄과 사실. cite 없는 `(메모)` 문장만 메모 숫자 | 그 **문장**(또는 리스트 항목·표 행)만 지운다. cite를 달았는데 모두 범위 밖이면, 또는 cite 없이 숫자를 쓰면 그 문장을 뺀다 |
+
+- 숫자 검사는 `prediction.pipeline.numbers`(#364 기간 매칭 포함)를 쓴다. 검사 전에 cite와 회사 수 표기(`통신 3사`의 `3사`)를 지운다. 마크다운 번호 목록(`1. `)과 헤더 번호(`## 1.`)는 검사에서 뺀다. 기간 표기(`4Q25`, `2026년 1분기`)는 남겨 기간 바꿔치기(`4Q24` 값을 `4Q25`로 쓰기)를 막는다.
+- 계산 사실(기간 간 증감·회사 간 비교)의 숫자는 `inputs`를 모두 인용했을 때만 쓸 수 있다. 독자가 cite를 따라가 두 값을 모두 확인할 수 있어야 한다.
+- 증감 표현이 붙은 숫자는 "~으로"(시점 값, `590.7십억원으로 줄었다`)가 아니면 증감 금액(`29.3십억원 줄었다`)으로 보고(숫자가 나온 자리마다 본다. 앞의 "10십억원으로"가 뒤의 같은 값 "10십억원 증가"를 풀지 않는다), 방향이 있는 근거(계산한 증감·증감률, 대시보드 성장률 점. 성장률 점은 그 기간으로만)와만 맞춘다. 시점 값을 증감처럼 쓰면(`전년 대비 590.7십억원 늘었다`) 뺀다.
+- 메모 숫자는 cite 없는 `(메모)` 문장에만 허용한다. 공시 cite를 단 문장에 메모 숫자를 쓰면 공시가 그 숫자의 출처처럼 보이므로 뺀다.
+- 마침표 뒤에 따로 붙은 cite(`…줄었다. [cite]`)는 앞 문장의 cite로 본다.
+- 부호로 적힌 음수 근거(`-10.0`)는 글에 부호·감소 표현·손실 표현(손실·적자·마이너스. "실적자료"처럼 다른 단어 안의 일부는 제외)이 있을 때만 맞는 것으로 본다. 공유 함수 `numbers()`는 방향 없는 글을 통과시키므로 정리 쪽에서 막는다.
+- 남는 한계: cite 없이 숫자 없는 사실 문장(예: "SKT가 경쟁사를 인수했다.")은 코드로 가를 수 없어 남는다. 한 항목이 여러 회사의 cite를 함께 달면 숫자와 회사를 잇지는 않는다.
+- 메모 출처 이름(`where`)의 숫자도 메모 숫자로 본다.
+- 사실 칸에 공시·발행·접수·제출 표현과 함께 적은 날짜는 인용한 근거의 `publishedDate`와 같아야 한다. `gaps`의 공시·발행일은 고른 근거의 공시일이거나 메모·지시에 적힌 날짜여야 한다(아니면 그 항목을 뺀다). 그 밖의 날짜(기간 끝 등)는 분기 표기로 바꿔 기간 대조에 쓴다.
+- 확인을 통과한 주장은 앞에서 7개, 빈 곳은 5개만 남긴다 [제안]. 카드 한 장에 담을 양이다.
+- 확인 뒤 `claims`와 `body`가 모두 비면 `PipelineError("근거로 확인되는 정리를 만들지 못했습니다.")`. `gaps`만 남은 결과는 정리가 아니다.
+- 코드가 채우는 칸(LLM이 쓴 값을 쓰지 않음):
+  - `cites[]`: 남은 cite마다 `cardId`, `label`, `source`, `publishedDate`. `claims` → `body` 순서.
+  - `companies`, `tags`: 남은 cite가 가리키는 근거 줄의 회사·표준 계정.
+  - `meta`: 지운 cite 수, 뺀 항목 수, 지운 문장 수, 지침 해시 등(7.3).
+
+## 7. 호출 계약 [합의: backend #630]
+
+> 작업 종류·경로·요청 검증은 backend(`libs/job-shell`, research) 담당이다(ai-contract 2.15). 아래 모양으로 #630에서 구현하고, 구현하면서 `docs/backend/ai-contract.md`에 옮긴다. 카드 구성(`docs/backend/card-plan.md`)과 같은 경로다.
+
+### 7.1 작업 종류
+
+- `JobType.SUMMARY = "summary"`, `POST /internal/v1/jobs/summary` → `202 { jobId }`. 상태 조회는 공통(`GET /internal/v1/jobs/{jobId}`).
+- 결과 모양 확인(`jobs/results.py`): `{ "schemaVersion": int, "summary": dict }`. 칸별 확인은 research가 저장할 때 한다.
+- 시간 상한 `SUMMARY_TIMEOUT_SECONDS`, 기본 300초 [제안]. LLM 호출은 많아야 2번(형식 오류 재시도)이고 호출마다 시간 제한 45초 + 연결 재시도 1번이다.
+- 등록: `summary/register.py`를 통합 엔트리포인트(`prediction.register:register`)가 부른다. **job-shell의 `JobType`에 `SUMMARY`가 없으면 붙이지 않고 넘어간다**(`evaluation/register.py`와 같은 방식). #630의 job-shell 부분이 머지되면 코드 변경 없이 붙는다.
+
+### 7.2 요청
+
+```json
+{
+  "summaryRunId": "31",
+  "asOfDate": "2026-03-31",
+  "instruction": "내년 예산 검토 보고서에 넣게 SKT 감가상각비와 영업이익 흐름을 세 줄로 정리해 줘",
+  "selectedCardIds": ["0d9f…", "a12…"],
+  "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb", "embed": null },
+  "allowedDocuments": [
+    { "documentId": "17", "documentVersionId": "41", "docVersion": null, "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10" }
+  ],
+  "canvas": { "canvasId": 5, "lastSeq": 120, "quarter": "2026년 1분기", "cards": [], "links": [] }
+}
+```
+
+| 필드 | 정하는 곳 | 설명 |
+|---|---|---|
+| `summaryRunId` | research | 멱등 키 |
+| `asOfDate` | research(캔버스 분기에서 계산) | 화면도 stella도 보내지 않는다. `JobContext`로 고정 |
+| `instruction` | 사용자(필수) | 정리 방식. 앞뒤 공백을 뺀 1~2,000자. 빈 값·공백만은 research가 `400`으로 거절. 기본 문구로 채우지 않는다 |
+| `selectedCardIds` | 사용자 | 1~50개, 중복 없음, 모두 `canvas.cards`에 있어야 한다 |
+| `dataVersion` | research | 활성 판(`id`, `duckdbPath`, `embed?`). 없으면 `null` |
+| `allowedDocuments` | research | 분석·카드 구성과 같은 규칙(그 캔버스 문서 + 공용 문서, 기준 시점 이전, 준비 끝남). 0개 허용. 비어도 전체로 되돌리지 않는다 |
+| `canvas` | research(canvas 내부 API 스냅샷) | 캔버스 전체. 비교·차트 카드의 원본 표와 고른 카드 사이의 연결을 agent가 찾는다 |
+
+- `asOfDate`·`dataVersion`·`allowedDocuments`는 job-shell이 `JobContext`로 고정한다. `instruction`은 payload에만 있고 범위를 바꿀 수 없다.
+- 파이프라인은 payload를 snake_case(`instruction`, `selected_card_ids`, `allowed_documents`, `canvas`)로 읽는다. 다른 작업 종류와 같다.
+
+### 7.3 결과 (`result`)
+
+```json
+{
+  "schemaVersion": 1,
+  "summary": {
+    "claims": [
+      { "text": "SKT 감가상각비는 4Q24 620.0에서 4Q25 590.7십억원으로 줄었다", "cites": ["[20260318000532:D320000#r5c0]", "[20260318000532:D320000#r5c1]"] },
+      { "text": "SKT 영업이익은 4Q24 352.4에서 4Q25 410.2십억원으로 늘었다", "cites": ["[20260318000532:D320000#r6c0]", "[20260318000532:D320000#r6c1]"] }
+    ],
+    "body": "SKT의 4Q25 감가상각비는 590.7십억원으로 전년 같은 분기 620.0십억원보다 줄었다 [20260318000532:D320000#r5c0] [20260318000532:D320000#r5c1]. …",
+    "gaps": ["감가상각비 감소가 영업이익 증가의 원인인지는 고른 근거로 확인되지 않는다"],
+    "cites": [
+      { "cite": "[20260318000532:D320000#r5c0]", "cardId": "0d9f…", "label": "SKT 감가상각비 590.7십억원", "source": "공시", "publishedDate": "2026-03-18" }
+    ],
+    "companies": ["SKT"],
+    "tags": ["dep", "op"]
+  },
+  "meta": {
+    "usedCardIds": ["0d9f…", "a12…"],
+    "expandedSourceCardIds": [],
+    "skippedCards": [{ "cardId": "…", "reason": "NEWS_NOT_SUPPORTED" }],
+    "droppedCites": 0,
+    "droppedItems": 0,
+    "blankedSentences": 0,
+    "dataVersionId": 3,
+    "promptHash": "b121f75effa5",
+    "warnings": []
+  }
+}
+```
+
+| 칸 | 만든 곳 | 설명 |
+|---|---|---|
+| `summary.claims[]` | LLM(④ 확인) | 주장 목록. `{ text, cites[] }`, 최대 7개. `text`에는 cite가 없다 |
+| `summary.body` | LLM(④ 확인) | 정리 본문. Markdown, 문장 끝 cite |
+| `summary.gaps[]` | LLM(④ 확인) | 확인되지 않는 부분. 문자열 목록, 최대 5개 |
+| `summary.cites[]` | 코드 | **사용한 근거 ID**와 그 메타. 화면이 근거 카드 링크에 쓴다. `claims`·`body`에 쓴 cite는 모두 여기 있다 |
+| `summary.companies`, `summary.tags` | 코드 | 남은 cite의 근거 줄에서 |
+| `meta.usedCardIds` | 코드 | 근거 줄이나 메모를 낸 카드 |
+| `meta.expandedSourceCardIds` | 코드 | 비교·차트 카드에서 펼친 원본 표 카드 |
+| `meta.skippedCards[]` | 코드 | 건너뛴 카드와 사유(`NEWS_NOT_SUPPORTED`, `SUMMARY_NOT_SUPPORTED`, `DOC_NOT_ALLOWED`, `DOC_AFTER_AS_OF`, `NO_DATA_VERSION`, `SOURCE_MISSING`, `DASH_NOT_SUPPORTED`, `CARD_NOT_FOUND`, `UNSUPPORTED_KIND` 등) |
+| `meta.droppedCites` | 코드 | 근거 범위 밖이라 지운 cite 수 |
+| `meta.droppedItems` | 코드 | cite가 없거나 숫자가 맞지 않아 뺀 `claims`·`gaps` 항목 수 |
+| `meta.blankedSentences` | 코드 | 숫자가 맞지 않아 지운 `body` 문장 수 |
+| `meta.promptHash` | 코드 | 지침(`system.md`+`write.md`) SHA-256 앞 12자 |
+| `meta.warnings[]` | 코드 | 사용자에게 보일 짧은 문장(뉴스 카드를 뺌, 판이 없음, 같은 셀을 다르게 고침 등) |
+
+- research는 워커의 `usedCardIds`·`expandedSourceCardIds`를 믿지 않고, 실행할 때 고정한 `selectedCardIds`와 그중 비교·차트 카드의 `sources`로 허용 범위를 직접 계산한다(#498에서 정한 방식 그대로).
+- research는 저장할 때 `claims[].cites`와 `summary.cites[]`를 범위와 발행일(≤ 기준 시점)로 다시 확인한다. cite를 모두 잃은 주장은 뺀다. `body`에 범위 밖 cite가 남아 있으면 그 결과를 완료하지 않는다(④가 이미 지우므로 걸리면 계약이 어긋난 것이다).
+
+### 7.4 실패 문구
+
+| 상황 | `errorMessage` |
+|---|---|
+| 지시가 비었음 | 어떻게 정리할지 지시를 입력해 주세요. |
+| 지시가 2,000자를 넘음 | 지시는 2000자 이하로 입력해 주세요. |
+| 고른 카드 없음 | 정리할 근거 카드를 하나 이상 골라 주세요. |
+| 고른 카드가 50개를 넘음 | 한 번에 고를 수 있는 카드는 최대 50개입니다. |
+| 근거 줄·메모가 없음 | 정리할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요. |
+| 근거 줄 상한(300줄) 초과 | 고른 근거가 너무 많습니다. 카드를 줄여 주세요. |
+| 확인 뒤 주장과 본문이 모두 지워짐 | 근거로 확인되는 정리를 만들지 못했습니다. |
+| LLM 호출 실패 | 정리를 만들지 못했습니다. 잠시 후 다시 시도해 주세요. |
+
+### 7.5 공개 API (research) [합의: backend #630, frontend #628]
+
+| API | 권한 | 응답 |
+|---|---|---|
+| `POST /api/v1/summaries` `{ canvasId, selectedCardIds, instruction }` | 그 캔버스 편집 권한 이상(보기 권한이면 `403 K002`) | `202 { jobId, summaryId }` |
+| `GET /api/v1/summaries?canvasId=` | 보기 권한 이상 | 목록(최근 순, 결과 본문 없이) |
+| `GET /api/v1/summaries/{id}` | 보기 권한 이상 | 결과 하나(아래) |
+
+- 진행은 다른 작업처럼 `GET /api/v1/jobs/{jobId}`로 본다.
+- 입력 확인은 research가 먼저 하고 `400 C001`로 돌려준다: `instruction` 1~2,000자, 고른 카드 1~50개, 고른 카드가 캔버스 스냅샷에 있는지.
+
+`GET /api/v1/summaries/{id}`의 `data`:
+
+```json
+{
+  "id": 31, "canvasId": 5, "jobId": 301, "status": "SUCCEEDED", "errorMessage": null,
+  "asOfDate": "2026-03-31", "instruction": "…", "selectedCardIds": ["0d9f…", "a12…"],
+  "requestedBy": 7, "createdAt": "2026-12-08T17:00:00",
+  "evidenceCards": [ { "id": "0d9f…", "kind": "table", "tableId": "20260318000532:D320000", "rows": [5, 6], "cols": [0, 1], "memo": null } ],
+  "result": { "schemaVersion": 1, "summary": { … 7.3 … }, "meta": { … 7.3 … } }
+}
+```
+
+- `result`는 7.3을 research가 재확인한 뒤의 값이다. 작업이 끝나기 전에는 `null`.
+- `evidenceCards[]`는 실행할 때의 근거 카드 스냅샷이다(8.2).
+
+## 8. AI 정리 카드 [합의: frontend #628, backend #630]
+
+#630 본문 끝 "#629에서 합친 내용"에서 갈렸던 세 가지를 아래로 맞췄다(2026-12-08, 프런트 #628 담당과 합의).
+
+| 갈린 것 | 정한 안 | 버린 안과 이유 |
+|---|---|---|
+| 카드에 저장하는 값 | `{ kind: "summary", summaryRunId, text }`. `text`는 첫 주장 문장(카드 제목, 왼쪽 목록, 활동 로그, 결과를 못 불러올 때 표시용) | `title`·`sources`·`evidenceHash`를 카드에 둔다: 근거 카드와 지문은 실행 결과에 이미 있어 두 곳에 두면 어긋날 수 있고, 지문 계산식을 화면과 stella가 따로 구현해야 한다 |
+| 다시 생성 이벤트 | `update_summary { cardId, summaryRunId, text }` | `set_summary_run`: 같은 일이고 바꾸는 칸만 다르다 |
+| "근거 바뀜" 판단 | `GET /api/v1/summaries/{id}`의 `evidenceCards[]`(실행할 때 근거 카드의 `id`, `kind`, 위치를 뺀 종류별 필드, 카드 메모)를 화면이 지금 카드와 견준다. 다르거나 카드가 없으면 "근거 바뀜" | 카드의 `evidenceHash`와 견준다: stella가 만든 카드에는 화면과 같은 식으로 계산한 지문이 없다. 스냅샷 비교는 누가 카드를 놓았든 같은 결과를 낸다 |
+
+### 8.1 저장과 카드
+
+```mermaid
+sequenceDiagram
+  participant F as 화면 또는 stella
+  participant R as research
+  participant C as canvas
+  participant A as agent(job-shell)
+  F->>R: POST /api/v1/summaries (canvasId, selectedCardIds, instruction)
+  R->>C: 스냅샷 조회(권한 확인)
+  R->>A: POST /internal/v1/jobs/summary
+  F->>R: GET /api/v1/jobs/{jobId} (폴링)
+  A-->>R: SUCCEEDED + result
+  R->>R: cite 재확인 후 summary_run 저장
+  F->>R: GET /api/v1/summaries/{id}
+  F->>C: add_summary(summaryRunId, text, 위치) + 근거 카드 → 정리 카드 add_link
+```
+
+- research는 `summary_run`(캔버스 ID, 실행한 사람, `instruction`, `selectedCardIds`, 판, 허용 문서, 캔버스 스냅샷과 `lastSeq`, 결과 JSONB, 만든 시각)을 쌓는다. 고치지 않는다(K7).
+- 캔버스 카드에는 실행 번호와 첫 주장만 둔다. 주장 목록·본문·cite는 research에서 읽는다. 결과 권한은 그 캔버스 권한을 따른다.
+- 카드는 작업이 끝난 뒤 **부른 쪽**(화면 또는 stella)이 `add_summary`로 놓는다. research는 캔버스에 쓰지 않는다(카드 구성과 같다). 놓기 전에 사용자가 나가면 카드는 없지만 `summary_run`은 남아 목록 API로 다시 열 수 있다.
+- 근거 선은 `selectedCardIds`의 카드에서 정리 카드로 긋는다(`add_link`, 같은 묶음).
+- 만든 곳은 다른 카드처럼 `createdSource`(`web`·`stela`)로 남는다. 보라색 머리(`kind === "summary"`, AI가 쓴 내용)와 스텔라 그림(`createdSource === "stela"`, stella가 놓은 카드)은 뜻이 다르고 함께 뜰 수 있다(#628).
+
+### 8.2 다시 생성과 근거 바뀜
+
+- 다시 생성은 같은 `selectedCardIds`(지금 남아 있는 카드)와 지시로 새 실행을 만들고, 끝나면 `update_summary`로 그 카드의 `summaryRunId`·`text`를 바꾼다. 예전 실행은 지우지 않는다.
+- "근거 바뀜"은 화면이 `evidenceCards[]`와 지금 캔버스의 카드를 견줘 표시한다. agent는 관여하지 않는다.
+
+### 8.3 검토·카드 구성과의 관계
+
+- AI 정리 카드의 글은 `memo`나 메모 카드 `text` 경로로 저장하지 않는다(K9). 검토 에이전트는 `summary` 카드를 근거 줄로도 메모로도 읽지 않는다(`analysis/nodes/expand.py`는 모르는 종류를 지나친다).
+- 정리 에이전트는 `summary` 카드를 근거로 고르면 건너뛴다(6장 ①).
+- AI 정리 카드를 검토의 주장으로 넘기는 연결(PR #505 8.2)은 하지 않는다. 필요해지면 검토 쪽 이슈로 다시 정한다.
+
+## 9. stella 도구 `summarize_cards` [제안]
+
+stella(`yongmaengee/telescope-cli`의 `stella/`, Go)는 Claude Code를 에이전트로 부르고, 도구 묶음을 표준 입출력 MCP 서버(`internal/mcp`)로 내준다. 도구 하나는 `internal/tool`의 `Tool{Name, Description, Schema, Run}`이고, `internal/telescope`(조회)와 `internal/canvas`(페이지)가 사용자 토큰으로 telescope **공개 API**(`/api/v1/...`)를 불러 만든다. 페이지를 바꾸는 요청에는 `X-Client-Source: stela`가 붙는다(#561).
+
+2026-12-08 기준 stella `main`에는 조회 12개, 페이지 18개, 보고서 1개, 사내 자료 3개 도구가 있고 카드 구성·정리 도구는 아직 없다. 아래는 그 저장소의 도구 정의 모양에 맞춘 명세다. 도구 코드는 telescope-cli에서 구현한다(이 저장소 범위 밖). #630의 research API가 있어야 동작한다.
+
+### 9.1 도구 정의
+
+| 칸 | 값 |
+|---|---|
+| 묶음 | 페이지(`internal/canvas`) |
+| `Name` | `summarize_cards` |
+| `Description` | "페이지에서 고른 근거 카드를 지시한 방식으로 정리해 AI 정리 카드를 만듭니다. 카드에는 근거로 말할 수 있는 주장 목록과 정리 본문이 담기고, 주장마다 근거가 붙습니다. 고른 카드에 있는 내용만 쓰고 새 자료를 찾지 않으므로, 필요한 표와 문서를 먼저 카드로 올린 뒤 부릅니다. 기준 시점과 문서 범위는 telescope 서버가 페이지의 분기로 정하며 instruction 으로 바꿀 수 없습니다. 고른 카드의 내용과 instruction 은 telescope 서버를 거쳐 외부 AI 서비스로 전송되고, 정리 결과는 페이지를 함께 쓰는 사람 모두에게 보입니다. 사내 자료의 내용은 instruction 에 적지 않습니다. 끝나면 정리 카드의 card_id 와 주장 목록, 정리 본문, 확인되지 않는 부분, 쓰지 못한 카드를 돌려줍니다. 뉴스 카드와 AI 정리 카드는 근거로 쓰지 못합니다. 보통 수십 초가 걸립니다." |
+| `Run` | 9.3의 순서로 공개 API를 부른다 |
+
+### 9.2 입력 스키마
+
+stella의 다른 페이지 도구와 같은 도우미(`tool.Object`, `tool.Prop`, `arrayOf`, `withPos`)로 쓴다. 속성 이름은 그 저장소의 규칙대로 snake_case다.
+
+```go
+Schema: tool.Object(withPos(map[string]any{
+    "card_ids":    arrayOf("string", "근거로 쓸 카드의 card_id 목록입니다. 1장부터 50장까지이며 이 페이지에 있는 카드여야 합니다."),
+    "instruction": tool.Prop("string", "어떻게 정리할지입니다(2000자까지). 초점, 길이, 순서, 어조를 적습니다. 사내 자료의 내용은 적지 않습니다."),
+}), "card_ids", "instruction"),
+```
+
+JSON Schema로 풀면:
+
+```json
+{
+  "type": "object",
+  "required": ["card_ids", "instruction"],
+  "properties": {
+    "card_ids": { "type": "array", "items": { "type": "string" }, "description": "근거로 쓸 카드의 card_id 목록입니다. 1장부터 50장까지이며 이 페이지에 있는 카드여야 합니다." },
+    "instruction": { "type": "string", "description": "어떻게 정리할지입니다(2000자까지). 초점, 길이, 순서, 어조를 적습니다. 사내 자료의 내용은 적지 않습니다." },
+    "canvas_id": { "type": "string", "description": "(withCanvas 공통) 비우면 작업 중인 페이지입니다." },
+    "x": { "type": "number", "description": "(withPos 공통) 카드를 둘 가로 좌표입니다. x 와 y 를 모두 비우면 빈자리에 자동으로 놓습니다." },
+    "y": { "type": "number", "description": "(withPos 공통) 카드를 둘 세로 좌표입니다." }
+  }
+}
+```
+
+- 기준 시점, 허용 문서, 데이터 판은 입력에 없다. 서버가 정한다 [고정].
+- 개수와 길이는 도구가 먼저 보고 입력 오류로 돌려주고, 서버도 `400 C001`로 다시 막는다.
+
+### 9.3 부르는 API
+
+| 순서 | 호출 | 비고 |
+|---|---|---|
+| 1 | `POST /api/v1/summaries` `{ canvasId, selectedCardIds, instruction }` | `202 { jobId, summaryId }` |
+| 2 | `GET /api/v1/jobs/{jobId}` | `SUCCEEDED`·`FAILED`까지 폴링. 실패면 `errorMessage`를 도구 오류로 돌려준다 |
+| 3 | `GET /api/v1/summaries/{summaryId}` | 7.5의 응답 |
+| 4 | `POST /api/v1/canvases/{canvasId}/events` | 한 묶음(`requestId` 하나)으로 `add_summary { cardId, summaryRunId, text, x, y }`와 `card_ids`마다 `add_link { source: 근거 카드, target: 정리 카드 }`. `text`는 `result.summary.claims[0].text`(주장이 없으면 본문 첫 문장). `X-Client-Source: stela` |
+
+돌려주는 값:
+
+```json
+{
+  "summary_id": 31, "card_id": "새 카드 UUID", "x": 880, "y": 120,
+  "claims": [ { "text": "…", "cites": ["[…]"] } ],
+  "body": "…", "gaps": ["…"],
+  "skipped_cards": [ { "card_id": "…", "reason": "NEWS_NOT_SUPPORTED" } ],
+  "warnings": []
+}
+```
+
+- 다시 정리할 때는 같은 도구를 다시 부르면 새 카드가 생긴다. 기존 카드를 바꾸는 `update_summary`는 화면의 "다시 생성"이 쓴다. stella에도 필요하면 선택 입력 `card_id`(바꿀 정리 카드)를 더한다 [미정].
+- 카드 구성(`CARD_PLAN`)을 stella 도구로 여는 일도 같은 모양(`POST /api/v1/card-plans` → 작업 폴링 → `GET /api/v1/card-plans/{id}` → 캔버스 이벤트)이 된다. 두 도구를 이어 쓰면 "자료를 찾아 카드로 놓고 → 그 카드를 정리한다"가 된다.
+
+## 10. 사용자 입력과 외부 LLM 전송
+
+### 10.1 사용자 입력 다루기
+
+사용자 지시(`instruction`)는 **정리 방식**(초점, 길이, 순서, 어조, 쓸 문서)이다. 근거 범위·기준 시점·출력 규칙을 바꾸지 못한다.
+
+- 범위는 코드가 강제한다: LLM 입력에는 고른 카드의 근거 줄만 들어가고, 출력 cite는 ④에서 그 범위로 다시 거른다. 입력이 "다른 자료도 찾아줘"라고 해도 찾을 수단이 없다.
+- 시스템 프롬프트(`system.md`)가 우선한다고 적고, 사용자 입력은 사용자 메시지의 `<user_request>` 칸에 따로 넣는다.
+- 입력이 규칙과 충돌하면(예: "숫자는 대충 추정해서 채워줘") 규칙을 따르고, `gaps`에 "요청 중 근거로 할 수 없는 부분: …"을 적는다.
+- 화면 입력창에는 예시를 회색 안내 문구로 띄우고, 비어 있을 때 Tab을 누르면 예시가 입력되게 한다 [제안: frontend]. 예: "내년 예산 검토 보고서에 넣게 SKT 감가상각비와 영업이익 흐름을 세 줄로 정리해 줘".
+
+### 10.2 외부 LLM 전송 범위 (#290 확정)
+
+`docs/planning/external-llm.md`의 팀 결정(X1~X3)을 따른다 [고정].
+
+- MVP에서는 업로드 문서(요약·수치), 캔버스 메모, `instruction`을 외부 LLM(OpenAI)으로 전송할 수 있다(X1).
+- 화면은 **AI 정리 실행 위치(버튼·입력창 근처)**에 업로드 자료·메모·입력이 외부 AI 서비스로 전송된다는 안내 문구를 표시한다(X2, frontend 요청).
+- 실제 사내 데이터 적용 전에는 공급자와 전송 범위를 다시 결정한다(X3).
+
+- stella가 도구로 부를 때는 고른 카드의 내용과 지시가 telescope 서버를 거쳐 같은 외부 LLM으로 간다. stella의 사내 자료 폴더 내용은 페이지와 telescope 서버로 보내지 않는다는 stella의 규칙(telescope-cli `docs/design.md`)이 그대로 적용되므로, 도구 설명에 "사내 자료의 내용은 지시에 적지 않습니다"를 넣는다(9장).
+
+## 11. 지침 md
+
+```text
+services/agent/summary/prompts/
+├── system.md   역할(고른 근거를 지시한 방식으로 정리, 판정하지 않음), 입력의 뜻, 정직하게 쓰기(지시와 어긋나는 사실도 적기·인과 단정 금지),
+│               근거 범위 밖 사실·숫자 금지, cite 붙이는 법, 칸별 허용 숫자, 사용자 지시보다 규칙 우선, 한국어, JSON 출력
+└── write.md    출력 JSON 형식, 칸별 작성법(claims·gaps·body), 규칙과 충돌하는 요청 처리
+```
+
+- 검토(`analysis/prompts/`)의 지침을 가져다 쓰지 않는다. 역할이 다르다(판정 vs 정리).
+- 출력 스키마(`SummaryDraft`)는 Pydantic으로 정한다. 지침과 다르면 스키마가 맞다.
+- 서비스 시작 뒤 처음 쓸 때 한 번 읽고 내용 해시를 로그와 결과 `meta.promptHash`에 남긴다.
+
+## 12. 코드 위치와 시험
+
+- 코드: `services/agent/summary/` (`pipeline.py` 진입 함수 `build_summary`, `expand.py`, `compute.py`, `write.py`, `verify.py`, `register.py`, `prompts/`).
+- 공용 코드 재사용: `analysis/sources.py`(`TableCell`·`DocInfo`·`CardSkipped`·`ChartSource`), `analysis/nodes/expand.py`(`_chart_args`·`_dash_lines`), `analysis/retrieval.py`(`filing_table_source`·`uploaded_document_source`·`chart_source`), `analysis/common.py`(단위 변환·cite 포맷·`evidence_label`), `prediction/pipeline.py`(`numbers`), `prediction/llm.py`(`make_openai_llm`).
+- LLM·retrieval은 함수로 주입한다(`SummarySources(tables, doc_card, charts)`, `Callable[[messages, json_schema], Any]`).
+- 설정(`summary/register.py`): `SUMMARY_LLM_MODEL`(기본 `gpt-6.2-sol`, 다른 에이전트의 모델 변수를 따르지 않는다), `SUMMARY_LLM_TIMEOUT_SECONDS`(기본 45). `OPENAI_API_KEY`가 없거나 값이 틀리면 서버를 켤 때 실패한다. job-shell에 `SUMMARY`가 없으면 설정을 읽지 않고 넘어간다.
+- 시험(`services/agent/tests/test_summary.py`, `test_summary_register.py`, 가짜 LLM·가짜 retrieval):
+  - **결과 계약 모양**: `schemaVersion`, `summary`의 칸 여섯 개, `cites[]`의 `cardId`·`publishedDate`, `meta`. `companies`·`tags`·`cites[]`를 코드가 채운다. 지시가 `<user_request>` 칸에 그대로 들어간다.
+  - **기준 시점 필터**: 기준 시점 뒤 공시 셀과 발행일이 늦은 문서는 근거 줄·LLM 입력에 없고, 그 cite를 단 주장은 빠진다. 판은 payload가 아니라 `ctx`에서 읽는다.
+  - **없는 근거 ID 제거**: 지어낸 cite와 고르지 않은 카드의 cite는 주장·본문·cite 목록에서 지워지고 `droppedCites`에 센다. cite를 모두 잃은 주장·문장은 빠진다.
+  - **지시가 범위를 바꾸지 못함**: 지시에 다른 카드·문서·기준 시점을 적어도 근거 줄은 고른 카드에서만 나온다. 지시 속 숫자는 `gaps`에만 남는다.
+  - 뉴스 문서 카드와 AI 정리 카드는 건너뛰고, 뉴스는 경고를 남긴다. 주장은 7개까지만 남고, `gaps`만 남은 결과는 실패한다. 입력 확인 문구.
+  - 주장 만들기에서 가져온 시험: 비교 카드 펼치기, 대시보드 카드, 기간 길이가 다른 열, 반올림 전 값, 마크다운 번호·헤더, `(메모)` 문장, 기간 바꿔치기, 인용한 근거와만 숫자 대조, 같은 셀의 서로 다른 수정값, 부호 없는 음수, 증감 표현, 공시일, 공급자 오류 문구 등(PR #505 리뷰 회귀 포함).
+  - 등록: job-shell에 `SUMMARY`가 없으면 붙이지 않고 `False`, 있으면 붙인다. 모델 기본값, 틀린 설정은 켤 때 실패.
+- 실제 LLM 평가(`summary/eval.py`): 가짜 캔버스·가짜 retrieval에 실제 LLM을 붙여 시나리오 5개(근거와 맞는 지시, 어긋나는 지시, 목표치가 든 지시, 규칙과 충돌하는 요청, 프롬프트 주입)를 N번씩 돌리고 행동 기준 통과율과 지연을 출력한다. API 키가 필요하고 비용이 들며 결과가 매번 달라 pytest에 넣지 않는다. 지침·모델을 바꿀 때 돌린다.
+  - 실행: `services/agent`에서 `PYTHONPATH=.:../../libs/job-shell python -m summary.eval [N]` (`OPENAI_API_KEY`는 환경변수).
+
+## 13. 선행 조건과 후속
+
+| # | 내용 | 막히는 곳 | 담당 |
+|---|---|---|---|
+| S1 | `JobType.SUMMARY`, 요청 모델, 결과 확인, 시간 상한, 가짜 모드 | agent 등록(그 전에는 건너뜀) | backend #630(job-shell) |
+| S2 | `summary_run` 저장, 공개 API(7.5), cite 재확인, `evidenceCards` | 결과 저장·조회 | backend #630(research) |
+| S3 | 카드 종류 `summary`, 이벤트 `add_summary`·`update_summary` | 카드 저장 | backend #630(canvas) |
+| S4 | 카드 고르기 → 지시 → 생성 → 다시 생성, 보라색 머리, 근거 바뀜, 외부 AI 안내 | 사용자 흐름 | frontend #628 |
+| S5 | stella 도구 `summarize_cards`(9장) | stella에서 부르기 | telescope-cli(S2·S3 뒤) |
+
+S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시험한다.
+
+| 후속·남은 결정 | 상태 |
+|---|---|
+| 뉴스 카드를 근거로 쓰기(기사 제목·본문을 근거 줄로 펼치기, cite `[news:{articleId}]`) | [후속] retrieval에 기사 하나를 여는 도구가 필요하다 |
+| 공용 문서(`dart`·`ir`) 카드의 본문을 근거로 쓰기 | [후속] 지금은 검토와 같이 업로드 문서만 근거 줄을 만든다 |
+| 실제 LLM 평가로 `gpt-6.2-sol` 통과율과 지연 확인, `SUMMARY_TIMEOUT_SECONDS` 확정 | [미정] S1 뒤 운영 측정 |
+| stella에서 기존 정리 카드를 다시 생성하기(`card_id` 입력) | [미정] 9.3 |
+| AI 정리 카드를 검토의 주장으로 넘기기 | [하지 않음] 8.3 |
