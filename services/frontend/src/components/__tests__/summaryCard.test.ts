@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -290,7 +290,14 @@ describe("보라색 머리 토큰과 표시", () => {
   });
 
   it("근거 선은 사용자 근거 선과 같은 실선이다: 정리 카드용 점선(src) 분기를 두지 않는다", () => {
-    expect(appSource).not.toContain("isSummaryEvidenceLink");
+    // 모양은 같지만 다시 잇기는 막는다: 정리 카드와 다른 종류 카드를 잇는 메모 없는 선만 근거 선이다
+    const cards: Card[] = [table("a"), doc("b"), summary("s"), summary("s2")];
+    const kindOf = (id: string) => cards.find((c) => c.id === id)?.kind;
+    const is = (source: string, target: string, memo?: string) => isSummaryEvidenceLink({ source, target, memo }, kindOf);
+    expect([is("a", "s"), is("s", "b"), is("a", "s", "참고"), is("s2", "s"), is("a", "b"), is("a", "없음")]).toEqual([true, true, false, false, false, false]);
+    expect(appSource).toMatch(/const summaryEvidence = isSummaryEvidenceLink\(l,/);
+    expect(appSource).toMatch(/updatable: !summaryEvidence && !cv\.readOnly/);
+    expect(appSource).not.toMatch(/summaryEvidence[^\n]*class: "src"|selectable: false[^\n]*summaryEvidence/);
     expect(thumbnailSource).not.toContain("isSummaryEvidenceLink");
     // 점선(class "src")은 비교 원본과 대시보드 산출 근거 선 두 곳에만 남는다
     expect(appSource.match(/class: "src"/g)).toHaveLength(2);
