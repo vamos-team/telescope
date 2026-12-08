@@ -254,7 +254,7 @@ flowchart LR
 - `JobType.SUMMARY = "summary"`, `POST /internal/v1/jobs/summary` → `202 { jobId }`. 상태 조회는 공통(`GET /internal/v1/jobs/{jobId}`).
 - 결과 모양 확인(`jobs/results.py`): `{ "schemaVersion": int, "summary": dict }`. 칸별 확인은 research가 저장할 때 한다.
 - 시간 상한 `SUMMARY_TIMEOUT_SECONDS`, 기본 300초 [제안]. LLM 호출은 많아야 2번(형식 오류 재시도)이고 호출마다 시간 제한 45초 + 연결 재시도 1번이다.
-- 등록: `summary/register.py`를 통합 엔트리포인트(`prediction.register:register`)가 부른다. **job-shell의 `JobType`에 `SUMMARY`가 없으면 붙이지 않고 넘어간다**(`evaluation/register.py`와 같은 방식). #630의 job-shell 부분이 머지되면 코드 변경 없이 붙는다.
+- 등록: `summary/register.py`를 통합 엔트리포인트(`prediction.register:register`)가 부른다. **job-shell의 `JobType`에 `SUMMARY`가 없으면 붙이지 않고 넘어간다**(`evaluation/register.py`와 같은 방식). #630의 job-shell 부분이 머지되면 코드 변경 없이 붙는다. 실제 모드 조건과 머지 순서는 14장.
 
 ### 7.2 요청
 
@@ -573,3 +573,61 @@ S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시
 | 실제 LLM 평가로 `gpt-6.2-sol` 통과율과 지연 확인, `SUMMARY_TIMEOUT_SECONDS` 확정 | [미정] S1 뒤 운영 측정 |
 | stella에서 기존 정리 카드를 다시 생성하기(`card_id` 입력) | [미정] 9.3 |
 | AI 정리 카드를 검토의 주장으로 넘기기 | [하지 않음] 8.3 |
+
+## 14. 배포와 로컬 실행 (실제 모드)
+
+정리 에이전트는 가짜 결과가 아니라 **실제 모드**로 뜨는 것이 기본이다. 가짜 모드(`PIPELINE_MODE=fake`)의 정리 결과는 job-shell이 만드는 계약 모양의 고정 값이고(#630), 화면 연결을 볼 때만 쓴다.
+
+### 14.1 실제 모드 조건
+
+| 설정 | 값 | 누가 읽나 | 없으면 |
+|---|---|---|---|
+| `PIPELINE_MODE` | `real` | job-shell | 기본 `fake`라 가짜 결과가 나온다 |
+| `PIPELINE_ENTRYPOINT` | `prediction.register:register` | job-shell | 실제 모드에서 ai 파이프라인이 하나도 붙지 않아 모든 작업이 `501` |
+| `OPENAI_API_KEY` | 비밀 값(배포는 Secret `ai-server-secrets`) | 등록 함수 | 서버가 켜지지 않는다 |
+| `RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY` | 예: `http://retrieval:8000` | 등록 함수 | 서버가 켜지지 않는다 |
+| `MODEL_SERVER_URL` | 예: `http://model-server:8000` | 등록 함수(질문 생성·검토·카드 구성) | 서버가 켜지지 않는다 |
+| `SUMMARY_LLM_MODEL` | 기본 `gpt-6.2-sol` | `summary/register.py` | 기본값 |
+| `SUMMARY_LLM_TIMEOUT_SECONDS` | 기본 45(LLM 호출 한 번) | `summary/register.py` | 기본값. 0 이하·숫자가 아니면 서버가 켜지지 않는다 |
+| `SUMMARY_TIMEOUT_SECONDS` | 기본 300(작업 전체) | job-shell(#630) | 기본값 |
+
+- **모델 서버**: 정리 파이프라인 자체는 모델 서버를 쓰지 않는다(문서 검색·임베딩·예측모델이 없다. retrieval과 LLM만 부른다). 그런데 등록 함수가 하나라 질문 생성이 서버를 켤 때 예측모델과 임베더를 준비하므로, **agent 서버를 실제 모드로 켜려면 `MODEL_SERVER_URL`이 있어야 한다.** 켤 때는 주소가 설정됐는지만 보고 모델 서버에 연결하지는 않는다. 모델 서버가 내려가 있어도 정리 작업은 돈다.
+- **시간**: LLM 호출은 많아야 2번(형식 오류 재시도), 호출마다 45초에 연결 재시도 1번이라 최악 180초이고 작업 상한 300초 안이다. `SUMMARY_LLM_TIMEOUT_SECONDS`를 올리면 `SUMMARY_TIMEOUT_SECONDS`도 함께 본다.
+- 배포(`infra/k8s/agent.yaml`)는 이미 `PIPELINE_MODE=real`, `PIPELINE_ENTRYPOINT=prediction.register:register`, `MODEL_SERVER_URL`, `OPENAI_API_KEY`(Secret)를 갖고 있다. 정리 변수 두 개는 기본값을 쓰므로 배포 설정을 바꿀 것이 없다.
+
+### 14.2 등록 함수는 하나만 쓴다
+
+`PIPELINE_ENTRYPOINT`에는 늘 `prediction.register:register`를 준다. 이 함수가 질문 생성 → 검토 → 예측 평가 → 카드 구성 → 정리 순서로 모두 붙인다.
+
+- `summary.register:register`를 `PIPELINE_ENTRYPOINT`로 직접 주지 않는다. 그러면 정리만 붙고, 실제 모드에서 등록되지 않은 카드 구성·검토·질문 생성은 `501`로 거절된다. 로컬 시연에서 카드 구성이 멈춘 원인이 이것이었다(agent가 정리만 붙었거나 꺼져 있었다).
+- agent 프로세스 하나가 모든 작업 종류를 받는다. 작업 종류별로 agent를 따로 띄우지 않는다.
+
+### 14.3 머지 순서와 건너뛰기
+
+`summary/register.py`는 job-shell의 `JobType`에 `SUMMARY`가 없으면 **오류 없이 건너뛴다**. 이때 로그에 `job-shell에 SUMMARY 작업 종류가 없어 정리 에이전트를 붙이지 않았습니다`를 남기고 설정도 읽지 않는다.
+
+| 머지 상태 | agent에서 일어나는 일 |
+|---|---|
+| 이 PR(#632)만 머지 | 정리는 붙지 않는다. 다른 작업 종류는 그대로 돈다. 정리 요청을 보낼 경로(`/internal/v1/jobs/summary`)도 아직 없다 |
+| backend #630(PR #634)만 머지 | job-shell에 `SUMMARY`가 있지만 파이프라인이 없다. 실제 모드에서 정리 요청은 `501`(지원하지 않는 작업), 가짜 모드에서는 가짜 결과 |
+| 둘 다 머지 | 코드 변경 없이 정리가 실제 모드로 붙는다. 로그에 `정리 에이전트(SUMMARY)를 등록했습니다: 모델 …` |
+
+- 순서는 어느 쪽이 먼저여도 서버가 깨지지 않는다. 다만 **실제 정리 결과는 둘 다 머지되고 agent 이미지를 다시 빌드·배포한 뒤에** 나온다(job-shell은 agent 이미지에 라이브러리로 들어간다).
+- 권장 순서: #634(job-shell 작업 종류가 든 backend) → #632(이 PR). 반대로 머지하면 #634가 들어갈 때까지 정리가 조용히 빠져 있으므로, 배포 뒤 위 로그 두 줄 중 어느 것이 찍혔는지 확인한다.
+
+### 14.4 로컬에서 실제 모드로 켜기
+
+`services/agent/.env.example`의 변수 이름을 따라 환경변수를 준다(값은 저장소에 넣지 않는다).
+
+```bash
+cd services/agent
+PIPELINE_MODE=real PIPELINE_ENTRYPOINT=prediction.register:register \
+INTERNAL_API_KEY=… OPENAI_API_KEY=… \
+RETRIEVAL_SERVICE_BASE_URL=http://localhost:8001 MODEL_SERVER_URL=http://localhost:8002 \
+python -m uvicorn job_shell.main:app --port 8000
+```
+
+- 켠 뒤 로그에서 `카드 구성(CARD_PLAN)을 등록했습니다`와 `정리 에이전트(SUMMARY)를 등록했습니다`를 함께 확인한다. 둘 중 하나라도 없으면 그 작업은 `501`이다.
+- research는 `AI_SERVICE_MODE=http`와 `AI_SERVICE_BASE_URL`로 이 agent를 가리켜야 한다. `stub`이면 agent를 부르지 않고 research가 가짜 결과를 만든다.
+- 포트와 실행 명령은 로컬 구성에 맞춘다(위는 예시). 주소가 설정돼 있으면 서버는 켜진다. retrieval이 내려가 있으면 정리 작업은 근거를 펼치지 못해 실패한다.
+
