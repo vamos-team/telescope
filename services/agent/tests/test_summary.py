@@ -912,3 +912,18 @@ def test_payload_validation_messages():
             build_summary(_ctx(), {**_payload(selected=["c-skt"], cards=[TABLE_SKT]), **patch}, sources=_sources(),
                         llm=lambda m, s: _draft())
         assert word in e.value.user_message
+
+
+def test_comparison_base_value_is_a_level_not_a_change():
+    """PR #632 리뷰: "X보다 줄었다"·"X에서 줄었다"의 X는 비교 기준(시점 값)이다. 계약 7.3의 본문 예시가 지워지지 않는다.
+    시점 값을 증감 금액처럼 쓴 문장은 여전히 지운다."""
+    both = f"[{SKT}#r5c0] [{SKT}#r5c1]"
+    body = (f"SKT의 4Q25 감가상각비는 590.7십억원으로 전년 같은 분기 620.0십억원보다 줄었다 {both}. "
+            f"SKT 감가상각비는 4Q24 620.0십억원에서 줄었다 {both}. "
+            f"SKT 감가상각비는 전년보다 590.7십억원 줄었다 {both}.")
+    result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
+                         llm=lambda m, s: _draft(body=body))
+    assert "620.0십억원보다 줄었다" in result["summary"]["body"]
+    assert "620.0십억원에서 줄었다" in result["summary"]["body"]
+    assert "전년보다 590.7십억원 줄었다" not in result["summary"]["body"]
+    assert result["meta"]["blankedSentences"] == 1
