@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { claimParts, evidenceChanges, evidenceOf, isSummaryEvidenceLink, paragraphs, placeBeside, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
+import { claimParts, evidenceChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, paragraphs, placeBeside, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary } from "../../local/summaryMock";
 import { applyRemote, type CanvasState } from "../../sync/apply";
 import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
@@ -45,6 +45,17 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     expect(evidenceChanges(run, [table("a")], ["a"])).toBe(1);                         // b 삭제
     expect(evidenceChanges(run, [table("a"), doc("b")], ["a"])).toBe(1);               // b 선 끊김
     expect(evidenceChanges(run, [table("a"), doc("b"), doc("c")], ["a", "b", "c"])).toBe(1);  // c 새로 이음
+  });
+
+  it("비교 카드를 근거로 고르면 스냅샷에 함께 오는 원본 표는 선이 없어도 근거로 본다", () => {
+    const cmp: Card = { id: "c", kind: "compare", sources: ["a", "a2"], x: 0, y: 0, version: 0 };
+    const cards: Card[] = [table("a"), table("a2"), cmp];
+    const run = { evidenceCards: cards.map(evidenceOf) };
+    expect(evidenceScope(["c"], cards)).toEqual(["c", "a", "a2"]);
+    expect(evidenceChanges(run, cards, ["c"])).toBe(0);
+    expect(evidenceChanges(run, [table("a", { rows: [9] }), table("a2"), cmp], ["c"])).toBe(1);
+    // 로컬 예시도 같은 범위로 스냅샷을 남긴다
+    expect(buildLocalSummary([cmp], "정리", null, (id) => id, "l", cards).evidenceCards.map((e) => e.id)).toEqual(["c", "a", "a2"]);
   });
 
   it("근거 카드는 메모 없는 선으로 이어진 카드이고 다른 정리 카드는 뺀다", () => {
@@ -151,6 +162,8 @@ describe("보라색 머리 토큰과 표시", () => {
     const block = canvasCss.slice(canvasCss.indexOf("Card Kind 6"), canvasCss.indexOf("Card Kind 5: Memo Card"));
     expect(block).toMatch(/\.card\.summary > header[^}]*background: var\(--card-accent-ai\)/s);
     expect(block).not.toMatch(/border-left|border-inline-start/);
+    // 배지는 면을 섞지 않아 글자 대비가 머리 대비 그대로다
+    expect(block).toMatch(/\.card\.summary > header \.co \{\s*background: transparent;/);
     expect(block).not.toMatch(/:\s*#[0-9a-fA-F]{3,6}\b/);  // 색은 토큰으로만
   });
 

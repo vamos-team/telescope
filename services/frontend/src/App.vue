@@ -215,10 +215,11 @@ const allEdges = computed<Edge[]>(() => {
       continue;
     }
     // AI 정리 카드의 근거 선(메모 없음)도 산출 근거 선(점선)으로 그린다(#628)
+    // 비교 · 대시보드 근거 선과 달리 사용자가 이은 선일 수도 있어, 눌러서 연결을 끊을 수는 있게 둔다(다시 잇기만 막음)
     if (isSummaryEvidenceLink(l, (id) => cardById.get(id)?.kind)) {
       out.push({
         id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target),
-        selectable: false, updatable: false, class: "src", data: { kind: SRC_KIND, style },
+        updatable: false, class: ["src", selLink.value === l.id ? "sel" : ""].filter(Boolean).join(" "), data: { kind: LINK_KIND, style, onOpen: selectLink },
       });
       continue;
     }
@@ -604,7 +605,7 @@ function finalizePromptPlacement(
 const starOffset = ref(0);
 function openPrompt() {
   if (cv.readOnly || !PROMPT_ENABLED || promptBusy.value) return;
-  if (summaryJob.value) { summaryJob.value = null; promptText.value = ""; promptFeedback.value = null; }
+  if (summaryJob.value) { summaryJob.value = null; summarySaveFailed.value = false; promptText.value = ""; promptFeedback.value = null; }
   const star = promptBtn.value?.getBoundingClientRect();
   if (star) starOffset.value = Math.round(star.left + star.width / 2 - window.innerWidth / 2);
   view.value = "canvas";
@@ -697,7 +698,7 @@ async function submitSummary() {
   const stillSame = () => !ctl.signal.aborted && cv.sessionId === sid && cv.canvasId === cid;
   try {
     const run = await requestSummary(cid, sources, text, {
-      signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle,
+      signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle, allCards: cv.cards,
       onProgress: (status) => { if (stillSame()) promptJobStatus.value = status; },
     });
     if (!stillSame()) return;
@@ -714,8 +715,10 @@ async function submitSummary() {
     }
     if (!cardId) { promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 캔버스에 놓지 못했습니다." }; return; }
     summaryPlacedId = cardId;
+    // 카드를 놓은 뒤에는 취소해도 되돌리지 않는다. 같은 작업을 다시 실행해도 카드가 하나 더 생기지 않게 대상 카드를 남긴다
+    job.cardId = cardId;
     const saved = await cv.flush();
-    if (!stillSame()) return;
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
     if (!saved) {
       summarySaveFailed.value = true;
       promptOpen.value = true;
@@ -1187,7 +1190,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { summaryJob.value = null; summarySaveFailed.value = false; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)

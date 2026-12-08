@@ -43,13 +43,13 @@ const citeTip = (c: SummaryCite) => (alive(c) ? [c.label, c.publishedDate].filte
           <h4>주장</h4>
           <ol>
             <li v-for="(parts, i) in claims" :key="i"><template v-for="(p, j) in parts" :key="j"><template v-if="'text' in p">{{ p.text }}</template><button
-              v-else type="button" class="sm-cite" :disabled="!alive(p.cite)" :title="citeTip(p.cite)" @click="data.onFocus?.(p.cite.cardId!)">{{ p.cite.source || "근거" }}</button></template></li>
+              v-else type="button" class="sm-cite" :disabled="!alive(p.cite)" :title="citeTip(p.cite)" :aria-label="`${p.cite.source || '근거'} 근거: ${citeTip(p.cite)}`" @click="data.onFocus?.(p.cite.cardId!)">{{ p.cite.source || "근거" }}</button></template></li>
           </ol>
         </template>
         <template v-if="body.length">
           <h4>정리</h4>
           <p v-for="(parts, i) in body" :key="i"><template v-for="(p, j) in parts" :key="j"><template v-if="'text' in p">{{ p.text }}</template><button
-            v-else type="button" class="sm-cite" :disabled="!alive(p.cite)" :title="citeTip(p.cite)" @click="data.onFocus?.(p.cite.cardId!)">{{ p.cite.source || "근거" }}</button></template></p>
+            v-else type="button" class="sm-cite" :disabled="!alive(p.cite)" :title="citeTip(p.cite)" :aria-label="`${p.cite.source || '근거'} 근거: ${citeTip(p.cite)}`" @click="data.onFocus?.(p.cite.cardId!)">{{ p.cite.source || "근거" }}</button></template></p>
         </template>
         <template v-if="run.gaps.length">
           <h4>확인되지 않는 부분</h4>

@@ -34,11 +34,11 @@ export function toSummaryRun(r: ServerSummaryResponse): SummaryRun {
  */
 export async function requestSummary(
   canvasId: string, cards: Card[], instruction: string,
-  options: { signal?: AbortSignal; asOfDate?: string; titleOf?: (id: string) => string; onProgress?: (status: Job["status"]) => void; mode?: SyncMode } = {},
+  options: { signal?: AbortSignal; asOfDate?: string; titleOf?: (id: string) => string; onProgress?: (status: Job["status"]) => void; mode?: SyncMode; allCards?: Card[] } = {},
 ): Promise<SummaryRun> {
   if ((options.mode ?? SUMMARY_SYNC_MODE) !== "server") {
     options.onProgress?.("RUNNING");
-    return runLocalSummary(cards, instruction, options.asOfDate ?? null, options.titleOf ?? ((id) => id), options.signal);
+    return runLocalSummary(cards, instruction, options.asOfDate ?? null, options.titleOf ?? ((id) => id), options.signal, options.allCards);
   }
   const { jobId, summaryId } = await startSummary(canvasId, cards.map((c) => c.id), instruction, options.signal);
   const job = await waitJob(jobId, options.signal, (j) => options.onProgress?.(j.status));

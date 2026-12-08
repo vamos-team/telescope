@@ -1282,11 +1282,13 @@ tr:hover .rm {
 }
 
 .card.summary > header > button:hover {
-  background: color-mix(in srgb, var(--card-accent-ai-on) 18%, transparent);
+  background: color-mix(in srgb, var(--card-accent-ai-on) 10%, transparent);
 }
 
+/* 배지는 면을 채우지 않고 선만 둔다: 글자 대비가 머리 바탕 대비(밝은 7.10, 어두운 5.01) 그대로 유지된다 */
 .card.summary > header .co {
-  background: color-mix(in srgb, var(--card-accent-ai-on) 20%, transparent);
+  background: transparent;
+  border: 1px solid var(--card-accent-ai-on);
   color: var(--card-accent-ai-on);
 }
 

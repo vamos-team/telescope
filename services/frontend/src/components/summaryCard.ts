@@ -62,15 +62,25 @@ export function isSummaryEvidenceLink(l: { source: string; target: string; memo?
   return !!a && !!b && (a === "summary") !== (b === "summary");
 }
 
+/** 근거 범위: 고른 카드와 그중 비교 · 시각화 카드의 원본 표 카드(스냅샷 evidenceCards와 같은 범위). */
+export function evidenceScope(sourceIds: string[], cards: Card[]): string[] {
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const out = new Set(sourceIds);
+  for (const id of sourceIds) { const c = byId.get(id); if (c?.kind === "compare" || c?.kind === "chart") for (const s of c.sources) if (byId.has(s)) out.add(s); }
+  return [...out];
+}
+
 /**
  * 만든 뒤 근거가 바뀐 카드 수. 0이면 그대로다.
  * 내용이 달라진 카드, 지워진 카드, 근거 선이 끊긴 카드, 새로 근거로 이어진 카드를 센다.
+ * 스냅샷에는 고른 카드와 그중 비교 · 시각화 카드의 원본 표 카드가 함께 온다(#627 계약 8.2).
+ * 원본 표는 정리 카드에 직접 이어지지 않으므로, 이어진 비교 카드의 원본이면 근거로 본다.
  *
  * @param sourceIds 지금 근거로 이어진 카드(summarySources)
  */
 export function evidenceChanges(run: Pick<SummaryRun, "evidenceCards">, cards: Card[], sourceIds: string[]): number {
   const byId = new Map(cards.map((c) => [c.id, c]));
-  const now = new Set(sourceIds);
+  const now = new Set(evidenceScope(sourceIds, cards));
   let n = 0;
   for (const e of run.evidenceCards) {
     const c = byId.get(e.id);
