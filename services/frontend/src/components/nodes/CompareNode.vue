@@ -111,8 +111,7 @@ function dropSource(tableCardId: string) {
   const memos = lost.filter((l) => l.memo).length;
   const parts = [lost.length && `연결 ${lost.length}개${memos ? `(선 메모 ${memos}개 포함)` : ""}`, c.memo && "카드 메모"].filter(Boolean);
   if (parts.length && !window.confirm(`이 표를 빼면 비교 카드를 다시 만들어 ${parts.join(" · ")}가 사라집니다. 뺄까요?`)) return;
-  cv.remove(c.id);
-  if (!cv.cards.some((x) => x.id === c.id)) cv.createCompare(rest, false, pos);  // 남의 메모가 있으면 지워지지 않는다
+  cv.replaceCompareSources(c.id, rest, pos);
 }
 
 function toggleViz() {
@@ -123,7 +122,7 @@ function toggleViz() {
 </script>
 
 <template>
-  <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
+  <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-if="card" class="card cmp" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="co">비교</span>

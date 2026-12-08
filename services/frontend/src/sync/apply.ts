@@ -2,6 +2,7 @@
 // 내가 조작할 때 스토어가 하는 변경과 같은 결과가 나와야 한다(stores/canvas.ts의 각 동작과 짝).
 import type { CanvasEvent } from "../api";
 import type { Card, Link, MemoCard, TableCard } from "../stores/canvas";
+import { cardOrigin } from "./protocol";
 
 export interface CanvasState { cards: Card[]; links: Link[] }
 
@@ -14,9 +15,11 @@ const pos = (e: CanvasEvent) => ({ x: Number(e.x ?? 0), y: Number(e.y ?? 0) });
  *
  * @param authorName 이벤트를 보낸 사람 이름(메모 카드·선 메모 작성자 표시용)
  * @param authorId 이벤트를 보낸 사람 id(메모를 단 사람만 고치게 판단할 때 씀)
+ * @param source 묶음을 보낸 곳(메시지의 source). 새 카드에 만든 경로(stela · AI 카드 구성 번호)를 남길 때 씀
  * @return 화면 상태가 바뀌었으면 true
  */
-export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, authorId?: number): boolean {
+export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, authorId?: number, source?: string): boolean {
+  const o = cardOrigin(source, e.cardPlanRunId);
   const id = String(e.card_id ?? "");
   const card = s.cards.find((c) => c.id === id);
   const table = card?.kind === "table" ? (card as TableCard) : undefined;
@@ -24,16 +27,16 @@ export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, 
     case "add_card": {
       if (card) return false;
       const cols = sortedUnique(nums(e.cols));
-      s.cards.push({ id, kind: "table", tableId: String(e.table_id), rows: sortedUnique(nums(e.rows)), cols,
+      s.cards.push({ ...o, id, kind: "table", tableId: String(e.table_id), rows: sortedUnique(nums(e.rows)), cols,
         vcol: cols[0], edits: {}, sort: null, checked: false, ...pos(e) });
       return true;
     }
-    case "add_doc": return addOnce(s, card, { id, kind: "doc", docId: String(e.doc_id), ...pos(e) });
-    case "add_dash": return addOnce(s, card, { id, kind: "dash", panel: String(e.panel), ...pos(e) });
-    case "add_memo": return addOnce(s, card, { id, kind: "memo", author: authorName, authorId, text: String(e.text ?? ""), ...pos(e) });
+    case "add_doc": return addOnce(s, card, { ...o, id, kind: "doc", docId: String(e.doc_id), ...pos(e) });
+    case "add_dash": return addOnce(s, card, { ...o, id, kind: "dash", panel: String(e.panel), ...pos(e) });
+    case "add_memo": return addOnce(s, card, { ...o, id, kind: "memo", author: authorName, authorId, text: String(e.text ?? ""), ...pos(e) });
     case "create_compare": {
       const sources = (e.sources as string[]) ?? [];
-      return addOnce(s, card, e.view === "chart" ? { id, kind: "chart", sources, version: 0, ...pos(e) } : { id, kind: "compare", sources, version: 0, ...pos(e) });
+      return addOnce(s, card, e.view === "chart" ? { ...o, id, kind: "chart", sources, version: 0, ...pos(e) } : { ...o, id, kind: "compare", sources, version: 0, ...pos(e) });
     }
     case "add_rows": if (!table) return false; table.rows = sortedUnique([...table.rows, ...nums(e.rows)]); return true;
     case "remove_row": if (!table) return false; table.rows = table.rows.filter((r) => r !== Number(e.r)); return true;
@@ -66,7 +69,7 @@ export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, 
       l.memo = String(e.text ?? "") || undefined; l.memoBy = l.memo ? authorName : undefined; l.memoById = l.memo ? authorId : undefined; return true;
     }
     case "remove_link": { const before = s.links.length; s.links = s.links.filter((l) => l.id !== e.link_id); return s.links.length !== before; }
-    default: return false;  // confirm_mapping(화면 상태 없음), set_share(공유 변경은 알림으로 처리) 등
+    default: return false;  // confirm_mapping(화면 상태 없음), set_share(공유 변경은 알림으로 처리), set_quarter(분기는 스토어에서 처리) 등
   }
 }
 

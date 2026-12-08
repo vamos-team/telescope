@@ -19,6 +19,8 @@ import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
 import com.telescope.research.filing.dto.TableGoneResponse;
 import com.telescope.research.infra.retrieval.dto.DatasetResponse;
+import com.telescope.research.infra.retrieval.dto.NewsSearchResult;
+import com.telescope.research.document.dto.NewsDocumentResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
@@ -196,6 +198,44 @@ public class HttpRetrievalClient implements RetrievalClient {
         return result;
     }
 
+    /**
+     * 화면 뉴스 검색(#611, {@code docs/ai/api-spec.md} 3.9). 판이 다르거나 기사 모양이 계약과 다르면 {@code F002}.
+     */
+    @Override
+    public NewsSearchResult searchNews(RetrievalVersion version, String q, List<String> companies, int limit) {
+        NewsSearchResult result = post("/internal/v1/news/search",
+                new NewsSearchRequest(version, q, companies.isEmpty() ? null : companies, limit),
+                NewsSearchResult.class, null);
+        requireVersion(result.dataset(), version);
+        if (result.data() == null || result.total() == null
+                || result.data().stream().anyMatch(h -> h == null || !validNews(h.doc()) || h.why() == null)) {
+            throw unavailable();
+        }
+        return result;
+    }
+
+    /**
+     * 기사 하나(#611). 응답의 {@code doc}만 화면에 넘긴다. 옛 ID로 찾았으면 새 ID가 온다.
+     */
+    @Override
+    public NewsDocumentResponse newsArticle(RetrievalVersion version, String articleId) {
+        NewsArticleResponse result = post("/internal/v1/news/articles/{articleId}", new TableRequest(version),
+                NewsArticleResponse.class, articleId);
+        requireVersion(result.dataset(), version);
+        if (!validNews(result.doc())) {
+            throw unavailable();
+        }
+        return result.doc();
+    }
+
+    /** 뉴스 {@code Doc}이 계약 모양인지: {@code news:} ID, 종류, 제목·언론사·발행일, 빈 목록 칸. */
+    private static boolean validNews(NewsDocumentResponse doc) {
+        return doc != null && doc.id() != null && doc.id().startsWith(NewsDocumentResponse.ID_PREFIX)
+                && doc.id().length() > NewsDocumentResponse.ID_PREFIX.length() && "news".equals(doc.kind())
+                && doc.title() != null && doc.publisher() != null && doc.date() != null && doc.company() != null
+                && doc.figures() != null && doc.tags() != null && doc.url() != null && !doc.uploaded();
+    }
+
     private <T> T post(String path, Object request, Class<T> type, String tableId) {
         return call(() -> client.post().uri(path, tableId == null ? new Object[0] : new Object[]{tableId})
                 .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
@@ -248,6 +288,12 @@ public class HttpRetrievalClient implements RetrievalClient {
         }
         if (body == null) {
             return unavailable();
+        }
+        if (status == 404 && "NEWS_NOT_FOUND".equals(body.code())) {
+            return new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        if (status == 422 && "NEWS_UNAVAILABLE".equals(body.code())) {
+            return new NewsUnavailableException();
         }
         if (status == 404 && ("UNIT_NOT_FOUND".equals(body.code())
                 || "TABLE_NOT_FOUND".equals(body.code()) && tableId != null)) {
@@ -312,6 +358,11 @@ public class HttpRetrievalClient implements RetrievalClient {
     record SearchRequest(RetrievalVersion dataVersion, String q, int limit) {
     }
 
+    /** retrieval 화면 뉴스 검색 요청(#611). 검색어·회사가 없으면 본문에서 뺀다. */
+    record NewsSearchRequest(RetrievalVersion dataVersion, @JsonInclude(JsonInclude.Include.NON_NULL) String q,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) List<String> company, int limit) {
+    }
+
     record MetricsRequest(RetrievalVersion dataVersion, List<String> companies, List<String> metrics,
                           @JsonProperty("from") String periodFrom, @JsonProperty("to") String periodTo) {
     }
@@ -334,6 +385,11 @@ public class HttpRetrievalClient implements RetrievalClient {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record SearchResponse(List<FilingSearchItem> data, DatasetResponse dataset) {
+    }
+
+    /** retrieval 기사 열기 응답. 원문 필드(본문·수집 기록)는 화면에 넘기지 않아 읽지 않는다. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record NewsArticleResponse(NewsDocumentResponse doc, DatasetResponse dataset) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

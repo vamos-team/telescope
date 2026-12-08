@@ -72,7 +72,7 @@ const noteId = (n: string) => api.noteTable(t.value!.rcept_no, n);
 </script>
 
 <template>
-  <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
+  <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">

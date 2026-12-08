@@ -80,6 +80,19 @@ public class Canvas extends BaseTimeEntity {
         this.name = normalizeName(name);
     }
 
+    /**
+     * 분기(기준 시점)를 바꾼다(#616). 형식 검사는 요청 DTO가 한다. 이미 시작한 분석·카드 구성은 시작할 때 읽은 분기를 그대로 쓴다.
+     *
+     * @return 실제로 바뀌었으면 true. 같은 분기면 false(이벤트를 남기지 않게)
+     */
+    public boolean changeQuarter(String quarter) {
+        if (this.quarter.equals(quarter)) {
+            return false;
+        }
+        this.quarter = quarter;
+        return true;
+    }
+
     /** 다음 이벤트 번호를 발급한다. 이 행을 잠근 트랜잭션 안에서만 부른다. */
     public long nextSeq() {
         return ++lastSeq;

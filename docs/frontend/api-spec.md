@@ -47,11 +47,11 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 자료 검색 · 통합 검색          | 공시 재무 데이터 검색 (입력 즉시, 아래 두 줄과 같은 `q`로 함께 부름)               | `GET /filings/search`                                                       | `api.searchQuestion`                                                 |
 | 자료 검색 · 공시 탭             | 분기 선택 + 문서 줄 목록(재무제표 · 보고서 · IR)            | `GET /documents?kind=ir,prelim,ar,dart`                                     | `api.searchDocs("", ...)`                                            |
 | 캔버스 · 문서 카드 원문 펼치기    | 원문 단위 목록 · 단위 원문 (backend 추가 예정)                     | `GET /documents/{id}/units`, `GET /documents/{id}/units/{unitId}`           | `api.docUnits`, `api.docUnitText`                                    |
-| 자료 검색 · 통합 검색          | 보고서 · IR · 뉴스 검색                                        | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news`      | `api.searchDocs`                                                     |
+| 자료 검색 · 통합 검색          | 보고서 · IR · 뉴스 검색                                        | `GET /documents?kind=ir,prelim,ar,dart&q=`, `GET /documents?kind=news&q=`  | `api.searchDocs`                                                     |
 | 자료 검색 · 행 고르기 / 원본 보기  | 공시 표 조회                                                   | `GET /filings/tables/{tableId}`                                             | `api.table`, `api.noteTable`                                         |
 | 자료 검색 · 인사이트           | 3사 비교 인사이트(분기)                                            | `GET /insights`                                                             | `api.analysis.insights`, `api.peerFacts`                             |
 | 자료 검색 · 인사이트           | 연간 인사이트                                                   | `GET /dashboard` (인사이트 패널)                                                  | `local/dart.ts` `ANNUAL_INSIGHTS`                                    |
-| 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news`                                                  | `api.recommend`                                                      |
+| 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news&company=`                                         | `api.newsByCompany`(서버), `api.recommend`(로컬)                       |
 | 데이터 입력 (C16)           | 사내 자료를 파일별로 업로드하고 처리 결과로 카드 추가                            | `POST /documents/uploads`, `GET /jobs/{id}`, `GET /documents/{id}`          | `DataInputDialog.vue`, `sync/http.ts`, 로컬은 `validate.checkUpload`    |
 | 비교 카드 (시각화 포함)        | 표 비교 결과 (✓ 확인 반영). 화면이 계산하고 서버 API는 없음(6.1)          | — (화면 계산)                                      | `api.compare`                                                        |
 | 분석 (C20)               | 분석 세션 목록. 서버 분석 모드는 캔버스 권한자 모두의 분석 + 만든 사람(#220)         | `GET /analyses?canvasId=` + 검토가 끝난 분석마다 `GET /analyses/{id}`             | `canvas.loadServerAnalyses`, `sync/analysisSessions.ts` (로컬은 `canvas.analyses` 브라우저 저장) |
@@ -187,7 +187,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 3.1 `GET /api/v1/canvases`
 
-내가 볼 수 있는 캔버스 목록(페이지 홈 C00). 소유한 것과 초대받은 것을 담는다. 최근 수정 순. 서버 모드는 홈에 들어올 때마다 다시 읽는다(`loadCanvases`).
+내가 볼 수 있는 캔버스 목록(페이지 홈 C00). 소유한 것과 초대받은 것을 담는다. 최근 수정 순. 서버 모드는 홈에 들어올 때마다 다시 읽는다(`loadCanvases`). 항목마다 만든 곳 `createdSource`(`web` · `stela`, #570)가 오고, 화면은 `stela`면 타일 이름 앞에 스텔라 그림을 붙인다(#569, 표시용. 비었거나 다른 값은 `web`).
 
 
 | 쿼리       | 설명                                                                               | 타입      |
@@ -200,12 +200,13 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | ----------- | --------------------------------------------------- | ------ |
 | `id`        | 캔버스 ID                                              | number |
 | `name`      | 이름                                                  | string |
-| `quarter`   | 기준 시점 (예: `2026년 1분기`). 헤더 제목 옆 칩, 페이지 정보, 분석 기준에 씀 | string |
+| `quarter`   | 기준 시점 (예: `2026년 1분기`). 헤더 제목 옆 칩, 페이지 정보, 분석 기준에 씀. 소유자가 헤더 칩에서 바꿀 수 있음(3.3.1) | string |
 | `owner`     | 소유자 `UserRef`                                       | object |
 | `myRole`    | 내 권한 `owner` / `edit` / `view`                      | string |
 | `updatedAt` | 마지막 수정 시각                                           | string |
 | `updatedBy` | 마지막 수정자 `UserRef`                                   | object |
 | `cardCount` | 카드 수                                                | number |
+| `createdSource` | 만든 곳 `web` / `stela` (#570, 표시용) | string |
 
 
 - 화면 메타(`CanvasMeta`)로 바꿀 때(`metaOfServer`): `updatedAt` → `updated`, `cardCount` → `count`, `owner`·`updatedBy`는 이름, `dept`는 소유자 부서, `myRole`은 그대로 둬서 `roleOf`가 이 값을 쓴다.
@@ -235,6 +236,23 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 403  | `K002` | 이름 변경: 보기 권한 / 삭제: 소유자 아님 | 화면에서 버튼을 숨김. 이름은 두 번 눌러도 입력칸이 열리지 않음. 그래도 받으면 "이름을 바꾸지 못했습니다. 이 페이지를 바꿀 권한이 없습니다." / "페이지를 지우지 못했습니다. …" |
 
 
+### 3.3.1 `PUT /api/v1/canvases/{id}/quarter` (#617, 서버 #616)
+
+소유자만 기준 시점(분기)을 바꾼다. 본문 `{ "quarter": "2026년 2분기" }`, 값은 `QUARTERS`(`stores/canvas.ts`, `2025년 1분기`~`2026년 4분기`) 중 하나. 응답 `data`는 3.1 항목 하나(이름 변경과 같은 모양)라 화면은 홈 목록과 지금 분기(`serverQuarter`)를 바꾼다.
+
+- 화면: 소유자에게만 헤더 칩이 버튼(`PeriodPicker`, `aria-label="기준 시점 바꾸기"`)이다. 편집·보기 권한자는 지금처럼 표시만. 다른 값을 고르면 "기준 시점을 {이전}에서 {새 값}으로 바꿀까요? 이후 분석·질문 생성·카드 구성은 새 기준 시점으로 실행됩니다. 지난 결과는 그대로 남습니다. 공유받은 사람 모두에게 반영됩니다."를 확인한 뒤 부른다. 같은 값이면 부르지 않는다(서버도 같은 분기면 `200`, 이벤트 없음).
+- 바뀌면 서버가 `set_quarter` 이벤트(`{ type, from, to }`)를 만들어 바꾼 본인을 포함한 권한자 모두에게 보낸다(3.10). 활동 로그는 "기준 시점을 바꿈". `POST /events`로 `set_quarter`를 보내지 않는다(`400 C001`).
+- 분석 화면은 보고 있는 결과의 기준 시점이 지금 분기와 다르면 "이 결과는 기준 시점 {분석 분기}로 만들었습니다. 지금 페이지 기준 시점은 {지금 분기}입니다. 새 기준으로 보려면 다시 분석하세요."를 띄우고, 헤더 `분석` 탭에 변경 점을 켠다.
+- 데모(로컬) 모드는 저장된 페이지 메타의 `quarter`를 바꾸고 활동 로그를 남긴다.
+
+| HTTP | 코드     | 상황        | 화면 문구                                              |
+| ---- | ------ | --------- | -------------------------------------------------- |
+| 400  | `C001` | 형식 오류     | "기준 시점을 바꾸지 못했습니다. 올바른 분기가 아닙니다."               |
+| 403  | `K002` | 소유자 아님    | 버튼을 보이지 않아 정상적으로는 생기지 않음. 받으면 "기준 시점을 바꾸지 못했습니다. 소유자만 바꿀 수 있습니다." |
+| 403  | `K001` | 권한 없음     | "기준 시점을 바꾸지 못했습니다. 이 페이지를 볼 권한이 없습니다." (권한 회수 알림은 3.10) |
+| 404  | `C002` | 없거나 삭제된 캔버스 | "기준 시점을 바꾸지 못했습니다. 찾을 수 없는 사람이나 페이지입니다." (삭제 알림은 3.10) |
+
+
 ### 3.4 `GET /api/v1/canvases/{id}`
 
 캔버스를 연다. 데모는 저장한 이벤트를 새 세션에 다시 보내 상태를 복원하지만, 서버는 복원한 상태를 바로 돌려준다. 서버 모드 화면은 응답을 화면 카드로 바꾼 뒤(`sync/snapshot.ts` `fromSnapshot`) 비교 · 태그 계산용 목업 세션에 같은 상태를 다시 넣는다(`replayEvents`). 문서 카드의 `docId`가 숫자면 5.2로 문서를 받아 둔다.
@@ -242,8 +260,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 | 응답 `data`  | 설명                                                                                                                                                                                                                           | 타입         |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `meta`     | 3.1의 항목 하나(`{ id, name, quarter, owner, myRole, updatedAt, updatedBy, cardCount }`). 화면은 홈 목록에도 넣어 페이지 정보가 홈을 거치지 않고 열어도 보이게 한다                                                                                              | object     |
-| `cards`    | 카드 목록. 공통 `{ id, kind, x, y, memo?, memoVersion?, memoBy?, createdBy? }` + 종류별 필드(3.5). 메모 카드는 `text`, `textVersion`(`memo` · `memoBy` 없음). `createdBy`는 만든 사람, `memoBy`는 카드 메모를 단 사람(#186, 예전 카드 메모는 `null`). 둘 다 `UserRef` | Card\[\]   |
+| `meta`     | 3.1의 항목 하나(`{ id, name, quarter, owner, myRole, updatedAt, updatedBy, cardCount, createdSource }`). 화면은 홈 목록에도 넣어 페이지 정보가 홈을 거치지 않고 열어도 보이게 한다                                                                                              | object     |
+| `cards`    | 카드 목록. 공통 `{ id, kind, x, y, memo?, memoVersion?, memoBy?, createdBy? }` + 종류별 필드(3.5). 메모 카드는 `text`, `textVersion`(`memo` · `memoBy` 없음). `createdBy`는 만든 사람, `memoBy`는 카드 메모를 단 사람(#186, 예전 카드 메모는 `null`). 둘 다 `UserRef`. 만든 경로 `createdSource`(`web` · `stela`)와 AI 카드 구성 실행 번호 `cardPlanRunId`(없으면 `null`)도 온다(#571). 화면은 `stela`이면 카드 밖 오른쪽 위에 스텔라 그림을 붙인다(#569, 표시용). 실행 번호는 표시하지 않는다 | Card\[\]   |
 | `links`    | `{ id, source, target, memo, memoVersion, memoBy? }` 목록. `memoBy`는 선 메모를 마지막으로 고친 사람 `UserRef`                                                                                                                               | Link\[\]   |
 | `lastSeq`  | 마지막 이벤트 번호                                                                                                                                                                                                                   | number     |
 | `warnings` | 복원하지 못한 카드의 이유. 서버는 표 카드의 원본 표가 있는지 확인하지 않으므로 표 카드 원본 없음은 여기에 오지 않는다(#266, 아래). 비어 있지 않으면 화면이 "'{이름}' 캔버스 일부를 복원하지 못했습니다. 자료가 바뀌었을 수 있습니다."                                                                                  | string\[\] |
@@ -354,7 +372,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 ```
 
 - 새 카드를 만드는 이벤트(`add_card`, `add_doc`, `add_dash`, `add_memo`, `create_compare`)는 위치(`x`, `y`)를 함께 보낸다. 예전 시각화 카드는 `create_compare`(`view: chart`)로 만들었다. 시각화를 비교 카드에 합친 뒤(D35)에는 보내지 않는다.
+- AI 카드 구성 배치안(7.8)으로 놓는 카드의 `add_card` · `add_doc` · `add_dash` · `create_compare`에는 선택 필드 `cardPlanRunId`(배치안 `id`, 1 이상의 정수)를 싣는다. 정수가 아니거나 0 이하면 묶음 전체가 `400 C001`이므로 양의 정수일 때만 싣는다. 받는 화면은 이벤트의 `cardPlanRunId`를 카드에 남기고(표시는 하지 않음), 메시지의 `source`가 `stela`면 stella가 만든 카드로 보고 스텔라 그림을 붙인다(비었거나 다른 값이면 `web`, #569). 이벤트에 `createdSource`를 넣어도 서버는 쓰지 않는다.
 - `baseVersion`은 고치기 시작할 때 알고 있던 그 글의 버전이다. 한 묶음 안에서 같은 글을 여러 번 고쳤으면 마지막 것만 보낸다(같은 카드의 이동도 마지막 위치만).
+- 되돌리기 · 다시 실행(#614)은 화면에서만 처리하고 반대 이벤트를 같은 규약으로 보낸다(서버 변경 없음). 카드 올리기 → `remove_card`, 옮기기 → 이전 좌표 `move_card`, 글 고치기 → 이전 글(`baseVersion`은 그때 알고 있는 버전), 선 연결 → `remove_link`. 다시 실행의 카드 · 연결은 같은 ID로 다시 만든다(서버가 지운 ID를 다시 받음). 보내기 전에 지금 상태가 내가 바꾼 값과 다르거나, 서버가 거절(4xx · `409 K003`)하면 안내하고 그 항목을 기록에서 뺀다(거절이면 서버 상태로 다시 읽음).
 - 화면 안(목업 계산 엔진)에서는 기존 snake_case 형식(`card_id`)을 쓰고, 서버로 보낼 때만 이 형식으로 바꾼다(`services/frontend/src/sync/protocol.ts`).
 
 ### 3.7 `GET /api/v1/canvases/{id}/activities`
@@ -409,7 +429,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 연결       | `wss://{호스트}/api/v1/ws`, `CONNECT` 헤더 `Authorization: Bearer {토큰}`. 끊기면 3초 뒤 다시 연결                                                                                                                                                                                               |
 | 캔버스 열기   | 구독(`/topic/canvases/{id}/events` 등) → `GET /canvases/{id}` → `lastSeq` 뒤 메시지만 반영                                                                                                                                                                                                 |
-| 다른 사람 변경 | `firstSeq`가 내 마지막 번호 + 1이면 반영, 아니면 캔버스를 다시 조회. 내 `requestId`면 번호만 올림                                                                                                                                                                                                             |
+| 다른 사람 변경 | `firstSeq`가 내 마지막 번호 + 1이면 반영, 아니면 캔버스를 다시 조회. 내 `requestId`면 번호만 올림. `set_quarter`(3.3.1)는 번호를 하나 쓰고, `to`가 서버 형식(`YYYY년 N분기`)이면 선택지(`QUARTERS`) 밖이어도 지금 분기와 홈 목록의 분기를 바꾼다(다른 클라이언트가 바꾼 값도 서버와 맞춤)(카드·연결 상태가 아니라 `sync/apply.ts`가 아닌 스토어에서 처리). 서버가 `requestId`를 새로 만들어 바꾼 본인도 이 경로로 받고 활동 로그도 여기서 남는다                                                                                                                                                                                                             |
 | 커서       | 마우스 위치를 캔버스 좌표로 `/app/canvases/{id}/cursor`에 50ms마다 최대 1번. 받은 커서 중 내 것은 무시                                                                                                                                                                                                       |
 | 접속자      | `/app/canvases/{id}/presence`로 지금 목록을 한 번 받고, `/topic/canvases/{id}/presence`로 들어옴·나감 반영. 헤더의 `접속 {n}명` 버튼에서 접속자 팝오버를 열어 다른 협업자를 선택해 커서 위치를 따라갈 수 있음(커서 미수신·대상 퇴장·연결 단절 시 안내 후 안전 종료, #244). 커서 옆에도 이름. 이름은 메시지의 `user.name`을 기억해 쓰고(`rememberPerson`, `nameOf`), 모르면 `사용자 {id}` |
 | 권한 알림    | `/user/queue/canvases`: `revoked`·`deleted`면 남은 조작을 보내고 페이지 홈으로("이 캔버스를 볼 권한이 없습니다." · "캔버스가 삭제되었습니다."), `role_changed`면 편집 도구를 권한에 맞춤                                                                                                                                           |
@@ -670,7 +690,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 5.1 `GET /api/v1/documents`
 
-적재된 공용 문서(공시 원문 · IR · 잠정실적)의 목록과 검색. 백엔드 계약은 `docs/backend/api-spec.md` 7.3(#366).
+적재된 공용 문서(공시 원문 · IR · 잠정실적)와 뉴스의 목록과 검색. 백엔드 계약은 `docs/backend/api-spec.md` 7.3(#366, 뉴스 #611).
+
+`kind=news`는 활성 판의 뉴스 기사를 발행 최신순으로 최대 50건 준다(#611). 검색어의 회사 이름은 회사 조건이 되고, 남은 낱말은 **모두** 제목 · 요약 · 본문 중 한 곳에 있어야 한다(아래 `q` 설명은 공용 문서 규칙). 뉴스 `Doc`은 `id`가 `news:{articleId}`, `img`가 썸네일, `company`는 걸린 회사(여럿이면 검색한 회사 또는 `3사`), `url`은 원문 주소(없으면 구글 뉴스 주소)이고 `documentKey`가 없다. 종류를 섞으면 공용 문서 다음에 뉴스가 온다.
 
 | 쿼리        | 설명                                                                                       | 타입      |
 | --------- | ---------------------------------------------------------------------------------------- | ------- |
@@ -696,8 +718,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `공시·뉴스` 탭(분기 선택 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 단일 스크롤 · 헤더에서 분기 선택(`전체`는 회사 + 종류당 한 줄: 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 분기를 고르면 그 분기 문서 전부. 화면에서 거르며 요청은 같음) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
 | 통합 검색 · 추천 검색어의 보고서 · IR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 공시 탭과 같게 보고서(공시 원문 · 잠정실적) · IR(IR · AR) 두 묶음으로 나누고, 각각 `회사 + 종류` 한 줄로 묶어 (묶음의 기본 분기는 공시·뉴스 탭과 같게 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 사용자가 고르면 그 분기) 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
 | 문서 카드 `원문 펼치기` | `GET /documents/{id}/units`, `/units/{unitId}` | 미연결(backend API 추가 예정). 그 전에는 펼치기 버튼이 없고, 카드는 요약이 있으면 요약, 없으면 `…`로 접혀 있다 |
-| 통합 검색의 뉴스 묶음 | 없음 | 예시 데이터(`local/data.json`). 서버 뉴스 적재(#322) 전. 제목 옆 `예시` 표시 |
-| `공시·뉴스` → `뉴스`(`api.recommend`) | 없음 | 예시 데이터. 서버에 캔버스 기준 추천(`canvasId`)이 없다. 제목 옆 `예시` 표시 |
+| 통합 검색의 뉴스 묶음 | `kind=news&q=` | 서버 연결(#612). 낱말이 **모두** 맞는 기사만 온다(위 `kind=news` 규칙). 썸네일(`img`가 없으면 언론사 첫 글자) · 언론사 · 날짜 · `원본` 링크, 페이지 기준 시점 뒤 기사는 `기준 시점 이후` 표시. 캔버스에 올리는 순간 고른 기사만 `api.docs`에 등록 |
+| `공시·뉴스` → `뉴스`(`api.newsByCompany`) | 캔버스 회사마다 `kind=news&company=` | 서버 연결(#612). `company`는 하나만 받으므로 회사마다 불러 합치고 같은 기사는 한 번(처음 검색한 회사의 `company`), 최신순. 태그는 쓰지 않는다(뉴스 API가 받지 않음). 분기는 받은 목록에서 화면이 거른다(회사당 최신 50건. 한 회사라도 50건이 차면 `회사별 최근 50건 기준입니다.`, 빈 결과는 `회사별 최근 50건 중 맞는 뉴스가 없습니다.`). 로딩 · 실패(`뉴스를 불러오지 못했습니다.` + 다시 시도) · 빈 결과(`맞는 뉴스가 없습니다.`, 판에 뉴스가 없을 때 포함) |
 
 로컬 모드는 모두 예시 데이터다. 예시 데이터 점수: 낱말이 제목 · 요약에 있으면 2점(`본문: {낱말}`), 개념 태그로 닿으면 1점(`개념: {이름}`). 추천은 캔버스 회사와 같으면 2점, 3사 공통이면 1점에 겹치는 개념 수를 더한다. 캔버스에 표 · 문서 카드가 없으면 분석 대상 회사(`SKT`)를 기준 회사로 본다.
 
@@ -706,6 +728,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 ### 5.2 `GET /api/v1/documents/{id}`
 
 문서 카드와 왼쪽 근거 목록에 쓰는 `Doc`을 반환한다. 업로드 문서는 해당 캔버스 권한자만 조회할 수 있다. 서버 모드에서는 캔버스를 다시 열거나 다른 편집자가 문서 카드를 추가할 때 ID로 조회한다.
+
+뉴스는 `GET /api/v1/documents/news:{articleId}`(인코딩해서 `news%3A…`)로 같은 `Doc`을 받는다(#611). 옛 기사 ID로 부르면 새 ID(`id`)로 돌려준다. 없는 기사는 `404 C002`. 뉴스의 원문 단위(`/units`)는 빈 목록이다. 화면은 숫자 ID와 `news:` ID를 다시 읽고(`canvas.loadServerDocs`, 옛 ID로 받은 기사는 요청한 ID로도 등록), 읽지 못한 뉴스 카드는 캐시에 남기지 않는다(#612).
 
 ### 5.3 `POST /api/v1/documents/uploads`
 
@@ -929,8 +953,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
 - **폴링 (`GET /api/v1/jobs/{jobId}`)**: 기존 `waitJob`과 같은 간격(2초, RUNNING 1분 초과 시 5초)으로 `SUCCEEDED`·`FAILED`까지 폴링하며 경과 시간과 진행 상태를 표시한다.
-- **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`), 뉴스 카드는 제외), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
-- **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 원본 표 기준으로 행·열 슬라이스를 검증한 뒤 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한다. 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)으로 보내고 `flush()` 저장 응답을 확인한 뒤 완료 안내를 표시한다(실패 시 `다시 저장` 제공). 연결 이유(`links[].memo`)는 선 메모(`set_link_memo`)로 저장하지 않고 배치 직후 결과 안내에만 표시한다(#528). 응답의 `asOfDate`는 완료 안내에 `"기준: YYYY-MM-DD"`로 표시한다.
+- **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`)), 뉴스(`news`(`articleId`, #611): 화면은 `docId: "news:{articleId}"` 문서 카드로 올린다), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
+- **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 원본 표 기준으로 행·열 슬라이스를 검증한 뒤 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한다. 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)으로 보내고(카드를 만드는 이벤트에는 `cardPlanRunId`를 싣는다, 3.6, #569) `flush()` 저장 응답을 확인한 뒤 완료 안내를 표시한다(실패 시 `다시 저장` 제공). 연결 이유(`links[].memo`)는 선 메모(`set_link_memo`)로 저장하지 않고 배치 직후 결과 안내에만 표시한다(#528). 응답의 `asOfDate`는 완료 안내에 `"기준: YYYY-MM-DD"`로 표시한다.
 - **실패와 빈 결과 구분**: 작업 `FAILED`·권한/네트워크 오류는 `errorMessage`와 함께 오류 배너 + `다시 시도`로 안내하고, `SUCCEEDED`이지만 `plan.cards`가 비면 `warnings[0]`을 경고 배너로 표시해 구분한다(전체 문서 폴백 없음).
 
 ## 8. 오류 처리 (화면)

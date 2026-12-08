@@ -2,7 +2,9 @@ package com.telescope.canvas.canvas.controller;
 
 import com.telescope.canvas.canvas.dto.CanvasEventsRequest;
 import com.telescope.canvas.canvas.dto.CanvasEventsResponse;
+import com.telescope.canvas.canvas.dto.CanvasSummaryResponse;
 import com.telescope.canvas.canvas.dto.TextConflict;
+import com.telescope.canvas.canvas.entity.CanvasRole;
 import com.telescope.canvas.canvas.service.CanvasEventService;
 import com.telescope.canvas.canvas.service.CanvasService;
 import com.telescope.common.auth.CurrentUserProvider;
@@ -16,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 
@@ -146,6 +149,47 @@ class CanvasControllerTest {
                     .andExpect(jsonPath("$.error.code").value("C001"));
         }
         Mockito.verifyNoInteractions(canvasService);
+    }
+
+    @Test
+    void 분기_변경은_바꾼_캔버스_요약을_돌려주고_보낸_곳을_정한다() throws Exception {  // #616
+        when(canvasService.changeQuarter(eq(1L), eq(7L), eq("2026년 2분기"), any()))
+                .thenReturn(new CanvasSummaryResponse(1L, "검토", "2026년 2분기", null, CanvasRole.OWNER,
+                        LocalDateTime.of(2026, 12, 8, 14, 2), null, 3, "web"));
+        String body = "{\"quarter\":\"2026년 2분기\"}";
+
+        loggedIn().perform(put("/api/v1/canvases/1/quarter").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.quarter").value("2026년 2분기"))
+                .andExpect(jsonPath("$.data.myRole").value("owner"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+        loggedIn().perform(put("/api/v1/canvases/1/quarter").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header("User-Agent", "stela/0.3.1")).andExpect(status().isOk());
+
+        Mockito.verify(canvasService).changeQuarter(1L, 7L, "2026년 2분기", "web");
+        Mockito.verify(canvasService).changeQuarter(1L, 7L, "2026년 2분기", "stela");
+    }
+
+    @Test
+    void 분기_변경도_YYYY년_N분기_형식이_아니면_400_C001() throws Exception {  // #616
+        for (String body : new String[]{"{\"quarter\":\"2026-Q2\"}", "{\"quarter\":\"2026년 5분기\"}",
+                "{\"quarter\":\" \"}", "{}"}) {
+            loggedIn().perform(put("/api/v1/canvases/1/quarter").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("C001"));
+        }
+        Mockito.verifyNoInteractions(canvasService);
+    }
+
+    @Test
+    void 소유자가_아니면_분기_변경은_403_K002() throws Exception {  // #616
+        when(canvasService.changeQuarter(eq(1L), eq(7L), any(), any()))
+                .thenThrow(new BusinessException(ErrorCode.CANVAS_EDIT_DENIED));
+
+        loggedIn().perform(put("/api/v1/canvases/1/quarter").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quarter\":\"2026년 2분기\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("K002"));
     }
 
     @Test

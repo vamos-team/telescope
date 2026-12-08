@@ -8,6 +8,7 @@ defineProps<{
   doc: Doc;
   selected?: boolean;
   placeholder?: boolean;
+  after?: boolean;  // 페이지 기준 시점 이후 발행(IR 줄과 같은 표시)
 }>();
 
 const date = (d: string) => d.slice(2).replace(/-/g, ".");
@@ -29,7 +30,7 @@ const noImg = (e: Event) => {
       <div class="nt" :title="doc.title">{{ displayQuarter(doc.title) }}</div>
       <div class="nft">
         <CompanyTag :company="doc.company" size="sm" />
-        <div class="nm"><span class="pub">{{ doc.publisher }}</span><span class="dotsep">·</span>{{ date(doc.date) }}</div>
+        <div class="nm"><span class="pub">{{ doc.publisher }}</span><span class="dotsep">·</span>{{ date(doc.date) }}<template v-if="after"><span class="dotsep">·</span>기준 시점 이후</template></div>
         <a v-if="doc.url" class="act-btn" :href="doc.url" target="_blank" rel="noopener" draggable="false" @click.stop>원본</a>
       </div>
     </div>

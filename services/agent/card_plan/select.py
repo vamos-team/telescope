@@ -1,7 +1,7 @@
 """③ 카드 고르기: LLM이 카드 후보 중 문장과 관련된 것을 고르고 이유를 쓴다(설계 6장 ③).
 
-LLM에는 후보의 ID·종류·제목·짧은 내용·발행일만 보낸다. 카드 필드(표 ID, 문서 번호 등)는 보내지 않는다.
-뉴스는 고를 수 없고 이유를 쓸 때 참고만 한다.
+LLM에는 후보의 ID·종류·제목·짧은 내용·발행일만 보낸다. 카드 필드(표 ID, 문서 번호, 기사 ID 등)는 보내지 않는다.
+뉴스도 다른 후보와 같이 카드로 고를 수 있다(#611).
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ def _view(c: Candidate) -> dict[str, str]:
 
 
 def select(llm: LLM, prompt: str, candidates: list[Candidate]) -> list[Pick]:
-    cards = [_view(c) for c in candidates if c.kind != "news"]
-    if not cards:
+    """후보 중 문장과 관련된 것을 LLM이 고른다. 후보가 없으면 LLM을 부르지 않는다."""
+    if not candidates:
         return []
-    news = [_view(c) for c in candidates if c.kind == "news"]
-    return call_json(llm, "select", {"prompt": prompt, "candidates": cards, "news": news}, Picks, FAIL).picks
+    cards = [_view(c) for c in candidates]
+    return call_json(llm, "select", {"prompt": prompt, "candidates": cards}, Picks, FAIL).picks

@@ -12,7 +12,9 @@ import type { EventsResponse, TextVersions, UserRef } from "./protocol";
 export interface ServerCard {
   id: string; kind: string; x: number; y: number;
   text?: string | null; textVersion?: number; memo?: string | null; memoVersion?: number;
-  createdBy?: UserRef; memoBy?: UserRef | null; [k: string]: unknown;
+  createdBy?: UserRef; memoBy?: UserRef | null;
+  /** 만든 곳 web · stela, AI 카드 구성 실행 번호(#571, 표시용). 예전 카드는 web · null */
+  createdSource?: string; cardPlanRunId?: number | null; [k: string]: unknown;
 }
 
 export type ServerRole = "owner" | "edit" | "view";
@@ -21,6 +23,8 @@ export type ServerRole = "owner" | "edit" | "view";
 export interface CanvasSummary {
   id: number; name: string; quarter: string; owner: UserRef; myRole: ServerRole;
   updatedAt: string; updatedBy: UserRef; cardCount: number;
+  /** 캔버스를 만든 곳 web · stela(#570, 표시용). 예전 캔버스는 web */
+  createdSource?: string;
 }
 
 /** GET /api/v1/canvases/{id} 응답의 data. */
@@ -149,6 +153,11 @@ export function renameCanvas(canvasId: string, name: string): Promise<CanvasSumm
   return call("PATCH", `/canvases/${canvasId}`, { name });
 }
 
+/** 기준 시점(분기) 바꾸기(소유자만, 아니면 403 K002). 바뀌면 권한자 모두 set_quarter 이벤트를 받는다. */
+export function changeCanvasQuarter(canvasId: string, quarter: string): Promise<CanvasSummary> {
+  return call("PUT", `/canvases/${canvasId}/quarter`, { quarter });
+}
+
 /** 캔버스 삭제(소유자만). 다른 권한자는 실시간으로 deleted 알림을 받는다. */
 export function deleteCanvas(canvasId: string): Promise<void> {
   return call("DELETE", `/canvases/${canvasId}`);
@@ -273,12 +282,13 @@ export async function waitJob(jobId: number, signal?: AbortSignal, onStatus?: (j
 }
 
 // 서버 문서는 id가 숫자이고, 준비 전·공용 문서는 summary가 null로 올 수 있다 → 화면 Doc 모양으로 맞춘다
-type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null; documentKey?: string | null };
-const toDoc = (d: ServerDoc): Doc => ({ ...d, id: String(d.id), summary: d.summary ?? "", figures: d.figures ?? [], tags: d.tags ?? [] });
+// 뉴스 img는 썸네일이 없으면 null(#611): 화면은 언론사 첫 글자로 대신한다
+type ServerDoc = Omit<Doc, "id" | "summary" | "figures" | "tags" | "img"> & { id: string | number; summary: string | null; figures?: Doc["figures"] | null; tags?: string[] | null; img?: string | null; documentKey?: string | null };
+const toDoc = (d: ServerDoc): Doc => ({ ...d, id: String(d.id), summary: d.summary ?? "", figures: d.figures ?? [], tags: d.tags ?? [], img: d.img ?? undefined });
 
 /** GET /documents/{id}: 카드 데이터(Doc 모양). 업로드 문서는 그 캔버스 권한자만 조회. */
 export async function getDocument(id: string | number, signal?: AbortSignal): Promise<Doc> {
-  return toDoc(await call<ServerDoc>("GET", `/documents/${id}`, undefined, signal));
+  return toDoc(await call<ServerDoc>("GET", `/documents/${encodeURIComponent(String(id))}`, undefined, signal));
 }
 
 // 공용 문서 원문 단위(IR 페이지 · DART 섹션). backend가 파일 저장소의 문서 JSON(units)을 읽어 준다(백엔드 이슈 예정)
@@ -467,7 +477,8 @@ export type ServerCardPlanCard =
   | { key: string; kind: "table"; tableId: string; rows?: number[] | null; cols?: number[] | null; vcol?: number | null; reason?: string | null }
   | { key: string; kind: "compare"; sources: string[]; openChart?: boolean; reason?: string | null }
   | { key: string; kind: "dash"; panel: string; reason?: string | null }
-  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null };
+  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null }
+  | { key: string; kind: "news"; articleId: string; reason?: string | null };
 
 export interface ServerCardPlanLink {
   source: string;

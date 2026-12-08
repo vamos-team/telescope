@@ -5,6 +5,7 @@ import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.DocumentResponse;
+import com.telescope.research.document.dto.NewsDocumentResponse;
 import com.telescope.research.document.entity.Document;
 import com.telescope.research.document.entity.DocumentVersion;
 import com.telescope.research.document.repository.DocumentVersionRepository;
@@ -24,6 +25,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -34,7 +37,8 @@ class PublicDocumentListRulesTest {
 
     final DataSyncService dataSync = mock(DataSyncService.class);
     final DocumentVersionRepository versions = mock(DocumentVersionRepository.class);
-    final PublicDocumentListService service = new PublicDocumentListService(dataSync, versions,
+    final NewsDocumentService news = mock(NewsDocumentService.class);
+    final PublicDocumentListService service = new PublicDocumentListService(dataSync, versions, news,
             Clock.fixed(Instant.parse("2026-12-04T03:00:00Z"), ZoneId.of("Asia/Seoul")));
 
     @BeforeEach
@@ -81,8 +85,35 @@ class PublicDocumentListRulesTest {
         assertThat(response.url()).isEqualTo(url);
     }
 
+    @Test
+    void 뉴스만_요청하면_공용_문서를_읽지_않고_뉴스_서비스에_회사와_검색어를_넘긴다() {
+        DocumentListItem item = new DocumentListItem(NEWS_DOC, "회사 KT");
+        when(news.list("KT", "kt 요금")).thenReturn(List.of(item));
+
+        assertThat(service.list(List.of("news"), "KT", "kt 요금")).containsExactly(item);
+        verifyNoInteractions(versions);
+    }
+
+    @Test
+    void 종류가_없거나_섞이면_공용_문서_다음에_뉴스를_붙인다() {
+        DocumentListItem item = new DocumentListItem(NEWS_DOC, "");
+        when(news.list(null, null)).thenReturn(List.of(item));
+
+        assertThat(service.list(null, null, null)).extracting(DocumentListItem::doc)
+                .extracting(d -> d.kind()).containsExactly("dart", "prelim", "ir", "news");
+        assertThat(service.list(List.of("dart", "news"), null, null)).extracting(i -> i.doc().kind())
+                .containsExactly("dart", "news");
+        assertThat(service.list(List.of("dart"), null, null)).extracting(i -> i.doc().kind()).containsExactly("dart");
+        verify(news, times(2)).list(null, null);
+    }
+
+    static final NewsDocumentResponse NEWS_DOC = new NewsDocumentResponse("news:1111111111111111", "news", "KT",
+            "통신 요금 인하", "방송사", LocalDate.of(2025, 7, 1), "요금 경쟁", List.of(), List.of(),
+            "https://news.example/1", false, null);
+
     private List<Long> ids(List<String> kinds, String company, String q) {
-        return service.list(kinds, company, q).stream().map(DocumentListItem::doc).map(DocumentResponse::id).toList();
+        return service.list(kinds, company, q).stream().map(DocumentListItem::doc)
+                .map(d -> ((DocumentResponse) d).id()).toList();
     }
 
     private static DocumentVersion document(Long id, String type, String company, String title, String key, String published) {

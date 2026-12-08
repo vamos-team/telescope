@@ -393,3 +393,48 @@ agent는 이 값을 `X-Scope-Allowed-Document-Keys: 88=dart:…@…`, `X-Scope-E
 
 - 자료 준비 함수와 등록(ai), ingestion-worker의 실제 모드 설정(infra). 그 전까지 운영은 가짜 모드라 파일이 생기지 않는다.
 - 운영 ingestion-worker가 S3 `prepared/`에 쓸 수 있는지 확인.
+
+## 11. 뉴스 목록과 기사 열기 (#611)
+
+`GET /api/v1/documents?kind=news`와 `GET /api/v1/documents/news:{articleId}`의 결정 기록이다. 요청과 응답은 `api-spec.md` 7.3 "뉴스", retrieval 계약은 `docs/ai/api-spec.md` 3.9에 있다.
+
+**배경**: 뉴스 적재(#322)로 기사가 판 DuckDB `news` 스키마에 들어갔지만 화면이 부를 길이 없었다. `kind=news`는 받기만 하고 공용 문서 목록만 뒤져 늘 빈 결과였다. 캔버스의 뉴스 카드는 `docId: "news:{articleId}"`로 저장되므로(#612), 캔버스를 다시 열 때 ID로 기사를 받을 길도 필요했다.
+
+### N1. 뉴스는 research가 retrieval에 묻는다
+
+| 후보 | 판단 |
+|---|---|
+| **(a) research가 retrieval 화면용 뉴스 조회를 부른다** (선택) | 공시 표·지표와 같은 길이다. backend는 DuckDB를 직접 열지 않는다(루트 `AGENTS.md` 3장). 판은 research가 고른 활성 판이다 |
+| (b) 기사를 PostgreSQL 문서 목록에 등록 | 기사가 판마다 수천 건이고 판마다 바뀐다. 적재가 PostgreSQL에 쓰게 되거나 backend가 판을 읽어 옮겨야 한다 |
+
+### N2. 기사 열기는 기존 `GET /documents/{id}`에 `news:` ID로 둔다
+
+| 후보 | 판단 |
+|---|---|
+| **(a) `GET /documents/news:{articleId}`** (선택) | 화면이 문서 카드를 ID 하나로 다시 받는 길을 그대로 쓴다(#612 요청). 경로 변수를 문자열로 받아 `news:`면 뉴스, 숫자면 기존 문서, 둘 다 아니면 이전처럼 `400 C001` |
+| (b) `GET /news/{articleId}` 새 경로 | 화면이 카드 종류마다 다른 경로를 골라야 한다. 캔버스에는 `docId`만 있다 |
+
+- 응답은 `Doc`만 준다. 본문·수집 기록(retrieval 응답의 나머지)은 화면이 쓰지 않아 넘기지 않는다. 필요해지면 필드를 더한다.
+- 기준 시점 없이 활성 판 전체에서 찾는다. 공용 문서 `GET /documents/{id}`도 기준 시점을 보지 않는다. 기준 시점 이후 자료의 표시는 화면(분석 기준 시점 안내)이 맡는다.
+- 원문 단위(`/units`)는 업로드 문서처럼 빈 목록이다. 화면이 404·405·501을 "원문 없음"으로 보지만, 빈 목록이 기존 계약에 더 가깝다.
+
+### N3. 목록과 응답 모양
+
+- `Doc` 응답 타입을 `DocumentView`(sealed 인터페이스)로 두고 공용 문서(`DocumentResponse`, 숫자 ID)와 뉴스(`NewsDocumentResponse`, 문자열 ID·`img`)가 구현한다. `DocumentResponse.id`를 문자열로 바꾸는 안은 이 숫자 ID를 쓰는 코드가 많아 버렸다. 화면은 받은 곳에서 ID를 문자열로 맞춘다(frontend api-spec 5.1).
+- 종류를 섞어 요청하면 공용 문서 다음에 뉴스를 붙인다. 두 목록은 검색 규칙이 달라(공용 문서는 제목 낱말 하나 이상, 뉴스는 모든 낱말이 제목·요약·본문 중 한 곳) 점수를 섞어 정렬할 수 없다. 화면은 뉴스를 `kind=news`로 따로 부른다.
+- 목록에는 쪽 나누기가 없어 최신 50건만 준다. retrieval은 `total`·`offset`을 주므로, 더 보기가 필요해지면 `page`를 더한다.
+- 판에 뉴스가 없으면(`NEWS_UNAVAILABLE`, #322 전 판) 목록은 빈 결과, 기사 열기는 `C002`다. 다른 판으로 대신 찾지 않는다. retrieval 장애는 다른 조회와 같이 `F002`로 알리고 빈 목록으로 감추지 않는다.
+- 목록 메서드에서 트랜잭션을 뺐다. retrieval HTTP를 부르는 동안 DB 연결을 잡지 않기 위해서다. 공용 문서 조회는 문서를 `join fetch`로 함께 읽어 트랜잭션 밖에서도 지연 로딩이 없다.
+
+### 확인
+
+- `NewsDocumentServiceTest`: 회사·검색어 전달, 모르는 회사·판 없음·판에 뉴스 없음은 빈 목록, 검색어 200자 초과 `C001`, retrieval 장애 `F002`, 기사 ID 모양·판 없음 `C002`
+- `PublicDocumentListRulesTest`: 뉴스만 요청하면 공용 문서를 읽지 않음, 종류가 없거나 섞이면 공용 문서 다음에 뉴스
+- `DocumentControllerTest`: `news:`·`news%3A` 경로, 없는 기사 `404 C002`, 숫자도 뉴스도 아닌 ID `400 C001`, 뉴스 원문 단위, 로그인 전 `401`
+- `HttpRetrievalClientTest`: 요청 본문(검색어·회사가 없으면 뺌), 판·모양이 틀리면 `F002`, `NEWS_UNAVAILABLE`·`NEWS_NOT_FOUND` 변환
+- `CardPlanCheckTest`: 뉴스 카드 남기는 조건(card-plan.md P9-1)
+
+### 남은 일
+
+- 화면 연결은 #612(frontend).
+- 실시간 검색과 기사 고르기(`pin`)는 정하지 않았다(`docs/ai/api-spec.md` 3.9 [미정]).

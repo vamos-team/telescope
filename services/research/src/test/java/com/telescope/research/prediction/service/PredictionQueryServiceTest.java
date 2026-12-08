@@ -11,6 +11,7 @@ import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
 import com.telescope.research.job.service.JobService;
+import com.telescope.research.job.service.JobTransports;
 import com.telescope.research.prediction.entity.PredictionRun;
 import com.telescope.research.prediction.repository.PredictionRunRepository;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 분석 하나 조회에 붙는 질문 생성 결과: 최근 실행의 진행 상태와, 최근에 성공한 실행의 질문·가정. */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, PredictionQueryService.class, JobService.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, PredictionQueryService.class, JobService.class, JobTransports.class,
         PredictionQueryServiceTest.TestBeans.class})
 class PredictionQueryServiceTest {
 

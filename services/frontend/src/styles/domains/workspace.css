@@ -104,7 +104,8 @@
   box-shadow: none;
 }
 
-.cview :is(.tools, .zoom) {
+/* 캔버스 위 도구(.tools)는 사이드바 열기 · 접기 버튼(.float)과 같은 면 · 선 · 호버 색을 쓴다(#620). 확대 비율(.zoom)만 흰 면 */
+.cview .zoom {
   --surface-elevated: var(--p-white);
   --surface-canvas: var(--p-gray-100);
   --border-default: var(--p-gray-200);
@@ -114,13 +115,14 @@
   background: var(--surface-elevated);
 }
 
+/* 고른 쪽은 호버(--surface-canvas)보다 한 단계 진한 회색 */
 .cview .tools .seg button[aria-pressed="true"] {
-  background: var(--surface-canvas);
+  background: var(--surface-subtle);
   color: var(--text-strong);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .cview :is(.tools, .zoom) {
+  :root:not([data-theme="light"]) .cview .zoom {
     --surface-elevated: var(--p-dark-800);
     --surface-canvas: var(--p-dark-850);
     --border-default: var(--p-dark-700);
@@ -617,9 +619,7 @@
   background: var(--state-hover);
 }
 
-.who .ibtn svg,
-.tools > button > svg,
-.tools .seg button svg {
+.who .ibtn svg {
   width: 17px;
   height: 17px;
   fill: none;
@@ -634,23 +634,17 @@
   margin-left: auto;
 }
 
-.sidebar-context {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-}
-
-.sidebar-context .per-pop {
-  min-width: 100px;
-}
-
 .flow-wrap .canvas-organize {
   justify-content: flex-start;
   margin: var(--space-3);
 }
 
 .flow-wrap:has(.float.fl) .canvas-organize {
-  margin-left: 56px;
+  margin-left: calc(var(--space-5) + var(--btn-h-md) + var(--space-2));
+}
+
+.flow-wrap:has(.float.fl.open) .canvas-organize {
+  margin-left: calc(var(--btn-h-md) + var(--space-2));
 }
 
 .canvas-organize > button {
