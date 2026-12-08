@@ -1,7 +1,8 @@
 // #620 캔버스 UI: 왼쪽 사이드바 묶음 순서 · 기본 접힘, 클릭으로 잇기 방향
 import { describe, expect, it } from "vitest";
 import { linkEnds, linkOrigin, movedBetween } from "../edgeRouting";
-import { GROUP_ORDER, closedGroups, openedGroups, openedIn, resetOpenedGroups, toggleGroup } from "../leftPanelGroups";
+import { GROUP_ORDER, closedGroups, isLeftSidebarShortcut, openedGroups, openedIn, resetOpenedGroups, toggleGroup } from "../leftPanelGroups";
+import appSource from "../../App.vue?raw";
 
 describe("왼쪽 사이드바 묶음", () => {
   it("비교 묶음이 맨 위, 나머지는 기존 순서", () => {
@@ -56,5 +57,23 @@ describe("클릭 대기 중 끌어서 잇기", () => {
     expect(movedBetween({ x: 0, y: 0 }, { x: 0, y: 2 })).toBe(false);
     expect(movedBetween({ x: 0, y: 0 }, { x: 30, y: 40 })).toBe(true);
     expect(movedBetween(null, { x: 30, y: 40 })).toBe(false);
+  });
+});
+
+describe("⌘S / Ctrl+S 왼쪽 사이드바", () => {
+  const k = (o: Partial<KeyboardEvent>) => ({ key: "s", code: "KeyS", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
+  it("⌘S · Ctrl+S만 사이드바 단축키로 본다", () => {
+    expect(isLeftSidebarShortcut(k({ metaKey: true }))).toBe(true);
+    expect(isLeftSidebarShortcut(k({ ctrlKey: true, key: "S" }))).toBe(true);
+    expect(isLeftSidebarShortcut(k({ ctrlKey: true, key: "ㄴ" }))).toBe(true);  // 한글 자판도 물리 키(KeyS)로
+    expect(isLeftSidebarShortcut(k({}))).toBe(false);
+    expect(isLeftSidebarShortcut(k({ metaKey: true, shiftKey: true }))).toBe(false);
+    expect(isLeftSidebarShortcut(k({ ctrlKey: true, key: "z", code: "KeyZ" }))).toBe(false);
+  });
+});
+
+describe("사이드바 우클릭 숨기기 메뉴 삭제", () => {
+  it("App.vue에 사이드바 우클릭 메뉴가 남아 있지 않다", () => {
+    expect(appSource).not.toMatch(/openSidebarMenu|sidebar-context|hideSidebar/);
   });
 });

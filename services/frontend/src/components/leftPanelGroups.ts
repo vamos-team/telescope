@@ -20,6 +20,11 @@ export function toggleGroup(s: OpenedGroups, canvasId: string | null, g: string)
   return { canvasId, groups };
 }
 
+/** ⌘S / Ctrl+S: 왼쪽 사이드바 열기 · 닫기(#620). 브라우저 '페이지 저장' 대신 쓴다 */
+export function isLeftSidebarShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): boolean {
+  return (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyS" || e.key.toLowerCase() === "s");
+}
+
 /** 지금 연 묶음. 왼쪽 사이드바(v-if)를 닫았다 열어도 남도록 컴포넌트 밖에 둔다 */
 export const openedGroups = ref<OpenedGroups>(closedGroups());
 

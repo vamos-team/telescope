@@ -40,7 +40,7 @@ import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
 import { linkEnds, linkOrigin, movedBetween } from "./components/edgeRouting";
-import { resetOpenedGroups } from "./components/leftPanelGroups";
+import { isLeftSidebarShortcut, resetOpenedGroups } from "./components/leftPanelGroups";
 import { displayQuarter } from "./local/period";
 import { parse, sync, type Route } from "./router";
 
@@ -74,25 +74,6 @@ function cardKind(id: string) {
   return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : "비교";
 }
 const infoOpen = ref(false); // 페이지 정보 팝오버
-const sidebarMenu = ref<{ side: "left" | "right"; x: number; y: number }>();
-function openSidebarMenu(event: MouseEvent, side: "left" | "right") {
-  event.preventDefault();
-  sidebarMenu.value = {
-    side,
-    x: Math.min(event.clientX, window.innerWidth - 108),
-    y: Math.min(event.clientY, window.innerHeight - 48),
-  };
-  nextTick(() => document.querySelector<HTMLButtonElement>(".sidebar-context button")?.focus());
-}
-function hideSidebar() {
-  const side = sidebarMenu.value?.side;
-  if (side === "left") lpOpen.value = false;
-  if (side === "right") spOpen.value = false;
-  sidebarMenu.value = undefined;
-  nextTick(() => document.querySelector<HTMLButtonElement>(
-    side === "left" ? ".float.fl" : ".float.fr",
-  )?.focus());
-}
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
 // 왼쪽 · 위 변 조절로 옮긴 위치는 저장 좌표(cv.cards)와 분리한 화면 상태로 둔다. 크기도 저장하지 않으므로 다시 열면 둘 다 원래대로(#553).
 // 카드를 끌어 옮기면 그때 저장 좌표에 합친다
@@ -1016,6 +997,8 @@ const key = (e: KeyboardEvent) => {
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
+  // ⌘S: 왼쪽 사이드바 열기 · 닫기(#620). 캔버스 화면에서만, 브라우저 '페이지 저장'은 막음
+  if (isLeftSidebarShortcut(e) && view.value === "canvas") { e.preventDefault(); lpOpen.value = !lpOpen.value; }
   // ⌘K: 오른쪽 사이드바(자료 검색) 열기 · 닫기
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !cv.readOnly) {
     e.preventDefault();
@@ -1174,12 +1157,12 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
     <!-- 캔버스 화면 (숨겨도 Vue Flow 상태 유지) -->
     <div v-show="view === 'canvas'" ref="cview" class="cview">
       <LeftPanel v-if="lpOpen" :info-open="infoOpen" @info="infoOpen = !infoOpen"
-        @focus="focusCard" @link="focusLink" @close="lpOpen = false" @contextmenu="openSidebarMenu($event, 'left')" />
+        @focus="focusCard" @link="focusLink" @close="lpOpen = false" />
       <div class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor }"
         :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor }"
         @pointerdown.capture="resizeCard" @pointerdown="boxStart" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="onCanvasLeave">
         <!-- 사이드바 열기 · 접기. 캔버스 가장자리에 붙어 있어 열린 패널 너비를 그대로 따라간다 -->
-        <button type="button" class="float fl" :data-tip="lpOpen ? '사이드바 접기' : '근거 카드 · 메모 보기'" :aria-label="lpOpen ? '왼쪽 사이드바 접기' : '왼쪽 사이드바 보기'" @click="lpOpen = !lpOpen">
+        <button type="button" class="float fl" :class="{ open: lpOpen }" :data-tip="lpOpen ? '사이드바 접기 (⌘S)' : '근거 카드 · 메모 보기 (⌘S)'" :aria-label="lpOpen ? '왼쪽 사이드바 접기' : '왼쪽 사이드바 보기'" @click="lpOpen = !lpOpen">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
         <button type="button" class="float fr" :class="{ open: spOpen }" :data-tip="spOpen ? '사이드바 접기' : '자료 검색 보기'" :aria-label="spOpen ? '오른쪽 사이드바 접기' : '오른쪽 사이드바 보기'" @click="spOpen ? (spOpen = false) : openSearch()">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
@@ -1317,7 +1300,7 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
         </VueFlow>
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
-      <SourcePanel @contextmenu="openSidebarMenu($event, 'right')" :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
+      <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
       <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
            캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
@@ -1357,13 +1340,6 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
   <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" @close="cv.openDocReport(null)" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
-  <Teleport to="body">
-    <div v-if="sidebarMenu" class="sidebar-context" @pointerdown.self="sidebarMenu = undefined" @contextmenu.prevent @keydown.esc.stop="sidebarMenu = undefined">
-      <div class="per-pop" :style="{ left: sidebarMenu.x + 'px', top: sidebarMenu.y + 'px' }">
-        <button type="button" @click="hideSidebar">숨기기</button>
-      </div>
-    </div>
-  </Teleport>
   <PageInfo v-if="infoOpen" @close="infoOpen = false" />
   </template>
   <NewCanvasDialog v-if="cv.creating" />

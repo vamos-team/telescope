@@ -163,6 +163,9 @@
 
 .bar .ibtn svg,
 .float svg,
+.tools > button > svg,
+.tools .seg button svg,
+.tools .tbtn svg,
 .dockbar svg,
 .pclose svg,
 .bar .vsw button svg {
