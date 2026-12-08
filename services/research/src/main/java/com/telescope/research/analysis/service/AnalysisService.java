@@ -68,6 +68,7 @@ public class AnalysisService {
     private final JobService jobService;
     private final TransactionTemplate tx;
     private final QuestionResults questionResults;
+    private final EvaluationResults evaluationResults;
 
     /**
      * 캔버스의 지금 상태로 분석을 시작한다. ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
@@ -159,7 +160,8 @@ public class AnalysisService {
                 job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getUserInput(), run.getRequestedBy(),
                 run.getCanvasLastSeq(), run.getCreatedAt(), List.copyOf(new LinkedHashSet<>(warnings)), skippedCards,
                 run.getDroppedCiteCount(), AnalysisJson.plain(result.get("review")),
-                questions.report(), questions.questions(), questions.assumptions(), questions.missingInputs());
+                questions.report(), questions.questions(), questions.assumptions(), questions.missingInputs(),
+                evaluationResults.of(run.getId()));
     }
 
     /**

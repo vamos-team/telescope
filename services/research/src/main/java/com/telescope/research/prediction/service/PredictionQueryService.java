@@ -15,6 +15,7 @@ import tools.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 분석의 질문 생성 결과 조회(#219). 가장 최근에 성공한 실행의 질문·가정·빠진 입력을 보인다(#219 댓글 7).
@@ -30,9 +31,23 @@ public class PredictionQueryService implements QuestionResults {
 
     @Override
     public QuestionResult of(Long analysisId) {
+        return latestSucceeded(analysisId).map(run -> {
+            JsonNode result = PredictionJson.read(run.getResult());
+            List<String> missing = texts(result.path("meta").path("signals").path("missingInputs"));
+            // 빠진 입력이 없으면 null(화면은 배열이 오면 "반영되지 않았습니다" 줄을 그린다, #219 댓글 8)
+            return new QuestionResult(object(result.path("report")), objects(result.path("questions")),
+                    objects(result.path("assumptions")), missing.isEmpty() ? null : missing);
+        }).orElse(QuestionResult.NONE);
+    }
+
+    /**
+     * 분석의 가장 최근에 성공한 질문 생성 실행(결과 포함). 화면에 보이는 질문과 평가(#289)가 평가하는 질문이 같게 한 곳에서 고른다.
+     * 없으면 비어 있다. 권한 확인은 부르는 쪽이 한다.
+     */
+    public Optional<PredictionRun> latestSucceeded(Long analysisId) {
         List<PredictionRunRef> runs = runRepository.findRefsByAnalysisRunId(analysisId);
         if (runs.isEmpty()) {
-            return QuestionResult.NONE;
+            return Optional.empty();
         }
         Map<Long, JobResponse> jobs = jobService.peek(runs.stream().map(PredictionRunRef::jobId).toList());
         for (PredictionRunRef ref : runs) {
@@ -42,16 +57,11 @@ public class PredictionQueryService implements QuestionResults {
             }
             // 작업 상태를 읽은 뒤 실행을 읽는다. 결과 저장과 완료는 한 트랜잭션이라 SUCCEEDED면 결과도 보인다
             PredictionRun run = runRepository.findById(ref.id()).orElse(null);
-            if (run == null || run.getResult() == null) {
-                continue;
+            if (run != null && run.getResult() != null) {
+                return Optional.of(run);
             }
-            JsonNode result = PredictionJson.read(run.getResult());
-            List<String> missing = texts(result.path("meta").path("signals").path("missingInputs"));
-            // 빠진 입력이 없으면 null(화면은 배열이 오면 "반영되지 않았습니다" 줄을 그린다, #219 댓글 8)
-            return new QuestionResult(object(result.path("report")), objects(result.path("questions")),
-                    objects(result.path("assumptions")), missing.isEmpty() ? null : missing);
         }
-        return QuestionResult.NONE;
+        return Optional.empty();
     }
 
     private static List<String> texts(JsonNode array) {

@@ -92,7 +92,7 @@ class AnalysisControllerTest {
         when(analysisService.get(7L, 21L)).thenReturn(new AnalysisResponse(21L, 3L, 11L, JobStatus.SUCCEEDED, null,
                 LocalDate.of(2026, 3, 31), "설비투자", 7L, 120L, LocalDateTime.of(2026, 12, 1, 10, 0),
                 List.of("재무 데이터 판이 없습니다."), List.of(Map.of("cardId", "d1", "reason", "DASH_NOT_SUPPORTED")),
-                2, Map.of("overall", Map.of("verdict", "보통")), null, null, null, null));
+                2, Map.of("overall", Map.of("verdict", "보통")), null, null, null, null, null));
         when(analysisService.get(7L, 22L)).thenThrow(new BusinessException(ErrorCode.CANVAS_ACCESS_DENIED));
 
         mvc.perform(get("/api/v1/analyses/21"))
