@@ -510,3 +510,11 @@ export function routeStepEdge(input: StepRouteInput): RouteResult | null {
     points,
   };
 }
+
+/**
+ * 사용자 선의 출발 · 도착. 처음 누른(끌기 시작한) 카드 from이 출발이다(#620).
+ * Vue Flow는 들어오는 점에서 시작하거나 클릭으로 이을 때 source · target을 뒤집어 주므로 from 기준으로 되돌린다.
+ */
+export function linkEnds(c: { source: string; target: string }, from: string | null): [string, string] {
+  return c.target === from ? [c.target, c.source] : [c.source, c.target];
+}

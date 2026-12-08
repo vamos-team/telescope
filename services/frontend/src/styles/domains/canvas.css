@@ -1746,6 +1746,13 @@ tr:hover .rm {
   border-color: var(--surface-elevated);
 }
 
+/* 클릭으로 잇기에서 고른 연결점(.connecting)은 연결 여부와 관계없이 호버 모양을 그대로 유지(#620) */
+.vue-flow__node .vue-flow__handle.connecting:not(.hh) {
+  opacity: 1;
+  border-color: var(--text-strong);
+  background: var(--text-strong);
+}
+
 .vue-flow__edge {
   transition: opacity var(--dur-fast) var(--ease-standard);
 }

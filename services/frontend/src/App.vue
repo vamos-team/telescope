@@ -39,6 +39,7 @@ import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
+import { linkEnds } from "./components/edgeRouting";
 import { displayQuarter } from "./local/period";
 import { parse, sync, type Route } from "./router";
 
@@ -307,14 +308,26 @@ function onDragStop(e: NodeDragEvent) {
 }
 // 화살표는 끌기 시작한 카드 → 놓은 카드. Vue Flow는 들어오는 점(왼쪽 tl)에서 시작하면 출발 · 도착을 뒤집어 주므로 되돌린다
 // 붙는 점은 위 sides()가 카드 위치로 정함
+// 클릭으로 잇기(연결점 클릭 → 다른 카드 연결점 클릭, #620)는 처음 누른 카드가 출발. 두 번째 클릭의 mousedown도 끌기 시작(connectStart)을 보내므로 클릭 시작점을 먼저 본다
 let connectFrom: string | null = null;
-flow.onConnect((c) => c.target === connectFrom ? cv.addLink(c.target, c.source) : cv.addLink(c.source, c.target));
+flow.onConnect((c) => cv.addLink(...linkEnds(c, flow.connectionClickStartHandle.value?.nodeId ?? connectFrom)));
 // 다시 이으면 새 ID의 선이 생기므로 그 선을 골라 둔다(연결 바 유지, 바로 Delete로 끊을 수 있게)
 flow.onEdgeUpdate(({ edge, connection }) => { const nid = cv.relink(edge.id, connection.source, connection.target); if (nid) selectLink(nid); });
 // 선을 끄는 동안에는 모든 카드의 연결 점을 보여 줌(평소에는 마우스를 올린 카드만)
 const linking = ref(false);
 flow.onConnectStart(({ nodeId }) => { linking.value = true; connectFrom = nodeId ?? null; });
 flow.onConnectEnd(() => { linking.value = false; });
+// 클릭으로 잇기: 첫 클릭 뒤 다른 카드의 연결점을 모두 보여 주고, 두 번째 클릭 · 취소로 끝낸다
+flow.onClickConnectStart(() => { linking.value = true; });
+flow.onClickConnectEnd(() => { linking.value = false; });
+/** 클릭으로 잇기 대기 중이면 취소하고 true. Esc · 빈 곳 클릭 · 캔버스 전환 · 보기 전용 전환에서 부른다 */
+function cancelClickConnect(): boolean {
+  if (!flow.connectionClickStartHandle.value) return false;
+  flow.endConnection(undefined, true);
+  linking.value = false;
+  return true;
+}
+watch(() => cv.readOnly, (ro) => { if (ro) cancelClickConnect(); });
 // 선 끝을 끌어 다시 잇는 동안에도 모든 카드의 연결 점을 보여 줌(카드 바깥에서 연결 반경으로 붙일 때)
 flow.onEdgeUpdateStart(() => { linking.value = true; });
 flow.onEdgeUpdateEnd(() => { linking.value = false; });
@@ -334,6 +347,7 @@ const link = computed(() => cv.links.find((l) => l.id === selLink.value) ?? null
 const linkOwn = computed(() => !link.value?.memo || cv.ownsMemo(link.value.memoById, link.value.memoBy));
 // 카드 누르기: 그냥 누르면 그 카드 하나(이어진 카드 강조), Shift를 누른 채면 여러 장 고르기
 function onNodeClick({ node, event }: NodeMouseEvent) {
+  if ((event.target as Element | null)?.closest?.(".vue-flow__handle")) return;  // 연결점 클릭은 선 잇기만, 카드는 고르지 않는다(#620)
   selLink.value = null;
   if ((event as MouseEvent).shiftKey) {
     const base = cv.selected.length ? cv.selected : active.value ? [active.value] : [];
@@ -944,7 +958,7 @@ const pickedIds = () => cv.selected.length ? cv.selected : active.value ? [activ
 const tool = ref<"select" | "hand">("select");
 const spaceDown = ref(false);
 let boxed = false;
-const onPaneClick = () => { if (!boxed) clearSel(); };
+const onPaneClick = () => { cancelClickConnect(); if (!boxed) clearSel(); };
 const box = ref<{ x0: number; y0: number; x: number; y: number } | null>(null);
 const boxStyle = computed(() => { const b = box.value; if (!b) return {};
   return { left: Math.min(b.x0, b.x) + "px", top: Math.min(b.y0, b.y) + "px", width: Math.abs(b.x - b.x0) + "px", height: Math.abs(b.y - b.y0) + "px" }; });
@@ -1043,6 +1057,7 @@ const key = (e: KeyboardEvent) => {
     }
   }
   if (e.key === "Escape" && !typing()) {
+    if (cancelClickConnect()) return;
     if (promptOpen.value) closePrompt();
     else if (infoOpen.value) infoOpen.value = false;
     else if (cv.followingUserId != null) cv.stopFollowing();
@@ -1050,7 +1065,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, () => { resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, () => { cancelClickConnect(); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
