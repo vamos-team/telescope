@@ -1541,11 +1541,10 @@ tr:hover .rm {
   opacity: 1;
 }
 
-.vue-flow__edge:hover .vue-flow__edgeupdater,
-.vue-flow__edge.sel .vue-flow__edgeupdater {
-  fill: var(--surface-elevated);
-  stroke: var(--edge-selected);
-  stroke-width: 1.5;
+/* 끝점 다시 잇기 원은 Vue Flow 핸들 좌표에 그려져 선 끝과 어긋나므로 숨기고 잡는 영역만 남긴다(#553) */
+.vue-flow__edge .vue-flow__edgeupdater {
+  fill: transparent;
+  stroke: transparent;
 }
 
 .vue-flow__edge-textbg {
