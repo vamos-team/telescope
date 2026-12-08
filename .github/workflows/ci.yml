@@ -44,6 +44,10 @@ jobs:
             if printf '%s\n' "$files" | grep -qE '^\.github/workflows/'; then echo true; return; fi
             if printf '%s\n' "$files" | grep -qE "$1"; then echo true; else echo false; fi
           }
+          pdf_changed() {
+            if printf '%s\n' "$files" | grep -qE '^\.github/workflows/'; then echo true; return; fi
+            if printf '%s\n' "$files" | grep -E '^services/ingestion-worker/' | grep -qvE '^services/ingestion-worker/(collectors|loaders)/'; then echo true; else echo false; fi
+          }
           # JVM 모듈 이미지: 공통(backend-common·gradle 루트 파일)이 바뀌면 셋 다, 아니면 바뀐 모듈만
           be_module() {
             if printf '%s\n' "$files" | grep -qE '^\.github/workflows/|^libs/backend-common/|^(settings\.gradle|build\.gradle|gradlew|gradle/|infra/docker/Dockerfile\.jvm)'; then echo true; return; fi
@@ -61,7 +65,7 @@ jobs:
             # job-shell(공유 셸)이 바뀌면 agent·ingest 둘 다 빌드된다
             echo "ai_agent=$(changed '^(services/agent/|libs/job-shell/)')"
             echo "ai_ingest=$(changed '^(services/ingestion-worker/|libs/job-shell/)')"
-            echo "ai_pdf=$(changed '^services/ingestion-worker/(parsers/|vision/|requirements\.txt|base\.Dockerfile)')"
+            echo "ai_pdf=$(pdf_changed)"
             echo "ai_mcp=$(changed '^services/retrieval/')"
             echo "ai_model=$(changed '^services/model-server/')"
             echo "k8s=$(changed '^infra/k8s/')"
@@ -234,7 +238,7 @@ jobs:
         run: |
           mkdir -p ~/.cache/hf-ingest
           SKIP=""
-          if [ "${{ needs.changes.outputs.ai_pdf }}" != true ]; then
+          if [ "${{ needs.changes.outputs.ai_pdf }}" != true ] && ! grep -rqE '^\s*(from|import)\s+(collectors|loaders|job_shell)\b' --include='*.py' services/ingestion-worker/parsers; then
             SKIP="--deselect parsers/tests/test_pdf_loader.py::PdfLoaderTest --deselect parsers/tests/test_markdown.py::FormatTest::test_pdf"
           fi
           docker run --rm -e SKIP="$SKIP" --user "$(id -u):$(id -g)" \
