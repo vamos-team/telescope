@@ -24,7 +24,7 @@ import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
 import { promptProgressMessage, summaryProgressMessage } from "./components/analysisLoading";
-import { isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
+import { placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -214,15 +214,7 @@ const allEdges = computed<Edge[]>(() => {
       });
       continue;
     }
-    // AI 정리 카드의 근거 선(메모 없음)도 산출 근거 선(점선)으로 그린다(#628)
-    // 비교 · 대시보드 근거 선과 달리 사용자가 이은 선일 수도 있어, 눌러서 연결을 끊을 수는 있게 둔다(다시 잇기만 막음)
-    if (isSummaryEvidenceLink(l, (id) => cardById.get(id)?.kind)) {
-      out.push({
-        id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target),
-        updatable: false, class: ["src", selLink.value === l.id ? "sel" : ""].filter(Boolean).join(" "), data: { kind: LINK_KIND, style, onOpen: selectLink },
-      });
-      continue;
-    }
+    // AI 정리 카드의 근거 선은 주장의 근거를 가리키는 선이라 사용자 근거 선과 같은 실선으로 그린다(#628). 점선은 비교 · 대시보드 산출 근거 선만
     const selected = selLink.value === l.id;
     out.push({
       id: l.id, type: "link", source: l.source, target: l.target, ...sides(l.source, l.target),

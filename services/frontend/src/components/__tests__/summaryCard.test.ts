@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, chartsByClaim, claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, placeBeside, regenerateSources, splitCites, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -15,6 +15,8 @@ import nodeSource from "../nodes/SummaryNode.vue?raw";
 import aiMarkSource from "../nodes/AiMark.vue?raw";
 import configSource from "../../sync/config.ts?raw";
 import appSource from "../../App.vue?raw";
+import thumbnailSource from "../canvasThumbnail.ts?raw";
+import { computeThumbnailLayout, type PreviewCard } from "../canvasThumbnail";
 
 // vitest는 CSS의 ?raw를 빈 문자열로 주므로 파일로 읽는다
 const css = (path: string) => readFileSync(new URL(`../../styles/${path}`, import.meta.url), "utf8");
@@ -93,8 +95,6 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     const cards: Card[] = [table("a"), doc("b"), doc("c"), summary("s"), summary("s2")];
     const links = [link("1", "a", "s"), link("2", "s", "b"), link("3", "c", "s", "참고"), link("4", "s2", "s"), link("5", "a", "b")];
     expect(summarySources("s", cards, links)).toEqual(["a", "b"]);
-    const kindOf = (id: string) => cards.find((c) => c.id === id)?.kind;
-    expect(links.map((l) => isSummaryEvidenceLink(l, kindOf))).toEqual([true, true, false, false, false]);
   });
 });
 
@@ -287,6 +287,15 @@ describe("보라색 머리 토큰과 표시", () => {
     expect(nodeSource).not.toMatch(/stella\.png|v-html/);
     expect(aiMarkSource).toContain(`card.createdSource === 'stela'`);
     expect(aiMarkSource).not.toContain("summary");
+  });
+
+  it("근거 선은 사용자 근거 선과 같은 실선이다: 정리 카드용 점선(src) 분기를 두지 않는다", () => {
+    expect(appSource).not.toContain("isSummaryEvidenceLink");
+    expect(thumbnailSource).not.toContain("isSummaryEvidenceLink");
+    // 점선(class "src")은 비교 원본과 대시보드 산출 근거 선 두 곳에만 남는다
+    expect(appSource.match(/class: "src"/g)).toHaveLength(2);
+    const kinds = (cards: PreviewCard[], links: { id: string; source: string; target: string }[]) => computeThumbnailLayout({ cards, links })!.edges.map((e) => e.kind);
+    expect(kinds([{ id: "a", kind: "table", x: 0, y: 0 }, { id: "s", kind: "summary", x: 600, y: 0 }], [{ id: "1", source: "a", target: "s" }])).toEqual(["link"]);
   });
 
   it("버튼은 늘 보이고, 실행 여부는 SUMMARY_ENABLED 한 곳에서 정해 준비 중이면 안내만 한다", () => {

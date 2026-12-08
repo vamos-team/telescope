@@ -2,7 +2,6 @@
 import { UNIT_TO_BIL, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair } from "../local/dashboard";
 import type { Card, Link } from "../stores/canvas";
-import { isSummaryEvidenceLink } from "./summaryCard";
 
 export interface PreviewCard {
   id: string;
@@ -257,10 +256,6 @@ export function computeThumbnailLayout(preview: CanvasPreview | null | undefined
       const evTarget = byId.get(evPair.dash.id) ?? target;
       const curve = edgeCurve(evSource, evTarget);
       edges.push({ id: `src-${l.id}`, kind: "src", hasMemo: false, ...curve });
-      continue;
-    }
-    if (isSummaryEvidenceLink({ source: l.source, target: l.target, memo: l.hasMemo ? "m" : undefined }, (id) => byId.get(id)?.kind)) {
-      edges.push({ id: `src-${l.id}`, kind: "src", hasMemo: false, ...edgeCurve(source, target) });
       continue;
     }
     const curve = edgeCurve(source, target);

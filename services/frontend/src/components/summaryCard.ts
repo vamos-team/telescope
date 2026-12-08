@@ -54,7 +54,7 @@ export function evidenceOf(c: Card): EvidenceCard {
   }
 }
 
-/** 정리 카드의 근거 카드: 메모 없는 선으로 정리 카드에 이어진 카드(다른 정리 카드는 근거가 아니다). */
+/** 정리 카드의 근거 카드: 메모 없는 선으로 정리 카드에 이어진 카드(다른 정리 카드는 근거가 아니다). 선 모양은 사용자 근거 선과 같은 실선이다. */
 export function summarySources(cardId: string, cards: Card[], links: Link[]): string[] {
   const byId = new Map(cards.map((c) => [c.id, c]));
   const out: string[] = [];
@@ -74,13 +74,6 @@ export function regenerateSources(cardId: string, cards: Card[], links: Link[], 
   const linked = summarySources(cardId, cards, links);
   const skipped = (run?.skippedCardIds ?? []).filter((id) => !linked.includes(id) && cards.some((c) => c.id === id && c.kind !== "summary"));
   return [...linked, ...skipped];
-}
-
-/** 근거로 이어진 선인지: 정리 카드와 다른 종류 카드를 잇는 메모 없는 선. 캔버스에서 산출 근거 선(점선)으로 그린다. */
-export function isSummaryEvidenceLink(l: { source: string; target: string; memo?: string }, kindOf: (id: string) => string | undefined): boolean {
-  if (l.memo) return false;
-  const a = kindOf(l.source), b = kindOf(l.target);
-  return !!a && !!b && (a === "summary") !== (b === "summary");
 }
 
 /** 근거 범위: 고른 카드와 그중 비교 · 시각화 카드의 원본 표 카드(스냅샷 evidenceCards와 같은 범위). */
