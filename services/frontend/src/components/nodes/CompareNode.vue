@@ -132,15 +132,15 @@ function toggleViz() {
     <template v-else>
       <p v-if="loadError" class="cempty" role="status">원본 표를 불러오지 못했습니다.</p>
       <div class="periods nodrag nowheel">
-        <!-- 이어진 원본 표: 표마다 한 칸(#553) -->
+        <!-- 이어진 원본 표: 표마다 내용 크기만큼 한 칸, 빼기 ✕는 맨 오른쪽(#553) -->
         <div v-for="s in sources" :key="s.id" class="src">
           <CompanyTag :company="srcTables[s.tableId]?.company ?? ''" size="sm" />
           <b>{{ srcTables[s.tableId]?.title }}</b>
-          <button v-if="sources.length > 2 && !cv.readOnly" type="button" class="drop" :aria-label="`${srcTables[s.tableId]?.company} ${srcTables[s.tableId]?.title} 비교에서 빼기`" title="비교에서 빼기" @click="dropSource(s.id)">✕</button>
           <PeriodPicker :model-value="String(s.vcol)"
             :label="srcTables[s.tableId]?.cols[s.vcol] ?? '비교 열'"
             :options="s.cols.map((c) => ({ value: String(c), label: srcTables[s.tableId]?.cols[c] ?? String(c + 1) }))"
             aria-label="비교 열 선택" @update:model-value="(c) => cv.setPeriod(s.id, Number(c))" />
+          <button v-if="sources.length > 2 && !cv.readOnly" type="button" class="drop" :aria-label="`${srcTables[s.tableId]?.company} ${srcTables[s.tableId]?.title} 비교에서 빼기`" title="비교에서 빼기" @click="dropSource(s.id)">✕</button>
         </div>
       </div>
       <div class="tw nodrag nowheel"><table class="g">
