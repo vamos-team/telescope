@@ -489,9 +489,10 @@
   background: var(--p-gray-100);
 }
 
-/* 다크 모드에서는 위 흰 버튼도 카드 · 캔버스와 같은 어두운 면으로(#560) */
+/* 다크 모드에서는 위 흰 버튼도 카드 · 캔버스와 같은 어두운 면으로(#560).
+ * 비활성 입력 완료는 canvas.css의 .medit .done:disabled가 그대로 보이도록 빼 둔다 */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) :is(.card.memo .co, .addmemo, .medit .done, .linkbar .lacts button[aria-pressed="true"]) {
+  :root:not([data-theme="light"]) :is(.card.memo .co, .addmemo, .medit .done:not(:disabled), .linkbar .lacts button[aria-pressed="true"]) {
     background: var(--surface-elevated);
     border-color: var(--border-default);
     color: var(--text-secondary);
