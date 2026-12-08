@@ -23,9 +23,11 @@ import java.util.Map;
  * @param canvasLastSeq    실행할 때 캔버스의 마지막 이벤트 번호
  * @param createdAt        만든 시각
  * @param droppedCiteCount 재확인에서 뺀 cite 수. 끝나기 전에는 {@code null}
+ * @param droppedChartCount 재확인에서 뺀 차트 수. 끝나기 전에는 {@code null}
  * @param evidenceCards    실행할 때의 근거 카드 스냅샷(고른 카드와 그중 비교·차트 카드의 원본 표). 화면이 "근거 바뀜"을 판단한다
  * @param evidenceLinks    실행할 때 근거 카드 사이의 연결({@code source}, {@code target}, {@code memo})
- * @param result           cite를 다시 확인한 결과 {@code { schemaVersion, summary, meta }}. 끝나기 전에는 {@code null}
+ * @param result           cite·차트를 다시 확인한 결과 {@code { schemaVersion, summary, meta }}. {@code summary.charts}는 늘 목록이다.
+ *                         끝나기 전에는 {@code null}
  */
 public record SummaryResponse(
         Long id,
@@ -41,6 +43,7 @@ public record SummaryResponse(
         Long canvasLastSeq,
         LocalDateTime createdAt,
         Integer droppedCiteCount,
+        Integer droppedChartCount,
         List<Map<String, Object>> evidenceCards,
         List<Map<String, Object>> evidenceLinks,
         Object result

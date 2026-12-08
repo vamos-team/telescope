@@ -33,7 +33,10 @@ import java.util.regex.Pattern;
  *       뺀다. 뺀 cite 수를 남긴다.</li>
  *   <li>{@code body}에 남은 근거 밖 cite가 있으면 결과를 완료하지 않는다(워커가 이미 문장째 지우므로 계약 어긋남이다).</li>
  * </ul>
- * 빈 곳({@code gaps})은 cite가 없는 칸이라 고치지 않는다.
+ * 빈 곳({@code gaps})·제목({@code title})은 cite가 없는 칸이라 고치지 않는다.
+ *
+ * <p>차트({@code summary.charts}, agent-summary.md 7.3)는 {@link SummaryCharts}가 다시 확인한다. 차트 점의 cite는 고른 카드의
+ * 행·열과 다를 수 있어 cite 범위로는 보지 않고, 프리셋·단위·회사·기간·발행일과 이어진 주장으로 본다. 어긋난 차트만 빼고 수를 남긴다.
  *
  * <p>{@code JobService}가 작업 행을 잠근 트랜잭션 안에서 부른다. 실패하면 예외를 던져 완료 확정까지 함께 되돌린다.
  */
@@ -95,7 +98,10 @@ public class SummaryResultHandler implements JobResultHandler {
             summary.set("cites", summary.arrayNode());
             dropped++;
         }
-        dropped += filterClaims(summary, kept, jobId);
+        // 주장을 거르기 전 순번 → 남은 순번. 차트의 claimIndexes를 다시 매기는 데 쓴다
+        List<Integer> survivors = new ArrayList<>();
+        dropped += filterClaims(summary, kept, survivors, jobId);
+        int droppedCharts = SummaryCharts.check(summary, survivors, run.getAsOfDate());
 
         String body = text(summary.get("body"));
         Matcher m = BODY_CITE.matcher(body == null ? "" : body);
@@ -104,9 +110,10 @@ public class SummaryResultHandler implements JobResultHandler {
                 throw new IllegalStateException("정리 본문에 범위·기준 시점 밖 근거가 있습니다: jobId=" + jobId + ", cite=" + m.group());
             }
         }
-        run.complete(SummaryJson.write(tree), dropped);
-        if (dropped > 0) {
-            log.info("정리 결과에서 범위·기준 시점 밖 cite를 뺐다: summaryRunId={}, dropped={}", run.getId(), dropped);
+        run.complete(SummaryJson.write(tree), dropped, droppedCharts);
+        if (dropped > 0 || droppedCharts > 0) {
+            log.info("정리 결과에서 범위·기준 시점 밖 cite·차트를 뺐다: summaryRunId={}, droppedCites={}, droppedCharts={}",
+                    run.getId(), dropped, droppedCharts);
         }
     }
 
@@ -120,8 +127,10 @@ public class SummaryResultHandler implements JobResultHandler {
     /**
      * 주장의 {@code cites}를 남긴 근거로 거르고, cite를 모두 잃은 주장은 뺀다. 뺀 cite 수를 돌려준다.
      * 목록이 아닌 값이면 확인할 수 없어 빈 목록으로 바꾸고 1을 돌려준다.
+     *
+     * @param survivors 남은 주장의 원래 순번을 남은 순서대로 채운다
      */
-    private static int filterClaims(ObjectNode summary, Set<String> kept, Long jobId) {
+    private static int filterClaims(ObjectNode summary, Set<String> kept, List<Integer> survivors, Long jobId) {
         JsonNode node = summary.get("claims");
         if (node == null || node.isNull()) {
             return 0;
@@ -146,6 +155,8 @@ public class SummaryResultHandler implements JobResultHandler {
             }
             if (cites.isEmpty()) {
                 items.remove(i);
+            } else {
+                survivors.add(0, i);
             }
         }
         return removed;

@@ -193,9 +193,12 @@ class SummaryServiceTest {
     }
 
     @Test
-    void 끝나면_범위와_발행일로_cite를_다시_확인해_저장하고_근거_카드_스냅샷을_돌려준다() {
+    void 끝나면_범위와_발행일로_cite와_차트를_다시_확인해_저장하고_근거_카드_스냅샷을_돌려준다() {
         SummaryStartResponse response = start();
-        ai.status = succeeded(
+        ai.status = succeededWith("SKT 감가상각비 정리", List.of(
+                        chart("ch1", "SKT", List.of(2), "2026-03-18"),     // 주장 2가 1로 당겨진다
+                        chart("ch2", "SKT", List.of(1), "2026-03-18")),    // 이어진 주장이 빠져 뺀다
+                
                 List.of(claim("SKT 감가상각비가 줄었다", T1_CELL, T3_CELL),   // 고르지 않은 카드 cite만 빠진다
                         claim("고르지 않은 카드만 근거", T3_CELL),               // cite를 모두 잃어 빠진다
                         claim("KT와 견줬다", T2_CELL),                          // 비교 카드의 원본 표는 범위 안
@@ -213,11 +216,16 @@ class SummaryServiceTest {
         SummaryResponse shown = summaryService.get(viewer, response.summaryId());
         assertThat(shown.status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(shown.droppedCiteCount()).isEqualTo(5);  // 근거 목록 3 + 주장 cite 2
+        assertThat(shown.droppedChartCount()).isEqualTo(1);
         assertThat(shown.createdSource()).isEqualTo("web");
         Map<?, ?> summary = (Map<?, ?>) ((Map<?, ?>) shown.result()).get("summary");
         assertThat(((List<?>) summary.get("claims")).stream().map(c -> (Object) ((Map<?, ?>) c).get("text")).toList())
                 .containsExactly("SKT 감가상각비가 줄었다", "KT와 견줬다", "문서 근거");
         assertThat(((Map<?, ?>) ((List<?>) summary.get("claims")).get(0)).get("cites")).isEqualTo(List.of(T1_CELL));
+        assertThat((List<?>) summary.get("charts")).singleElement().satisfies(c -> {
+            assertThat(((Map<?, ?>) c).get("key")).isEqualTo("ch1");
+            assertThat(((Map<?, ?>) c).get("claimIndexes")).isEqualTo(List.of(1));
+        });
         assertThat(((List<?>) summary.get("cites")).stream().map(c -> (Object) ((Map<?, ?>) c).get("cite")).toList())
                 .containsExactlyInAnyOrder(T1_CELL, T2_CELL, "[doc:41]");
 
@@ -236,7 +244,7 @@ class SummaryServiceTest {
 
         assertThat(summaryService.list(viewer, canvasId)).singleElement().satisfies(s -> {
             assertThat(s.instruction()).isEqualTo("세 줄로");
-            assertThat(s.firstClaim()).isEqualTo("SKT 감가상각비가 줄었다");
+            assertThat(s.title()).isEqualTo("SKT 감가상각비 정리");
             assertThat(s.selectedCardIds()).containsExactly("t1", "c1", "m1");
             assertThat(s.status()).isEqualTo(JobStatus.SUCCEEDED);
         });
@@ -272,7 +280,7 @@ class SummaryServiceTest {
         assertThat(running.droppedCiteCount()).isNull();
         assertThat(running.evidenceCards()).extracting(c -> c.get("id")).containsExactly("t1");  // 스냅샷은 시작 때부터 있다
         assertThat(summaryService.list(viewer, canvasId)).singleElement()
-                .satisfies(s -> assertThat(s.firstClaim()).isNull());
+                .satisfies(s -> assertThat(s.title()).isNull());
     }
 
     /** 결과 저장 실패는 다음 조회에서 다시 시도하고 한도(테스트는 2번)에서 실패로 끝낸다. */
@@ -286,13 +294,40 @@ class SummaryServiceTest {
 
     private static JobStatusResponse succeeded(List<Map<String, Object>> claims, String body,
                                                List<Map<String, Object>> cites, Map<String, Object> meta) {
+        return succeededWith(null, List.of(), claims, body, cites, meta);
+    }
+
+    private static JobStatusResponse succeededWith(String title, List<Map<String, Object>> charts,
+                                                   List<Map<String, Object>> claims, String body,
+                                                   List<Map<String, Object>> cites, Map<String, Object> meta) {
         Map<String, Object> summary = new LinkedHashMap<>();
+        if (title != null) {
+            summary.put("title", title);
+        }
+        summary.put("charts", charts);
+        summary.put("companies", List.of("SKT", "KT"));
         summary.put("claims", claims);
         summary.put("body", body);
         summary.put("gaps", List.of("확인되지 않는 부분"));
         summary.put("cites", cites);
         return new JobStatusResponse("ext-s", AiJobStatus.SUCCEEDED,
                 Map.of("schemaVersion", 1, "summary", summary, "meta", meta), null);
+    }
+
+    static Map<String, Object> chart(String key, String company, List<Integer> claimIndexes, String publishedDate) {
+        Map<String, Object> point = new LinkedHashMap<>();
+        point.put("value", 3524.0);
+        point.put("publishedDate", publishedDate);
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("kind", "perf_combo");
+        spec.put("labels", List.of("2025Q4"));
+        spec.put("series", List.of(Map.of("name", "영업이익", "points", List.of(point))));
+        Map<String, Object> c = new LinkedHashMap<>();
+        c.put("key", key);
+        c.put("claimIndexes", claimIndexes);
+        c.put("args", Map.of("kind", "perf_combo", "company", company, "period", "q", "basis", "consolidated", "unit", "eok"));
+        c.put("spec", spec);
+        return c;
     }
 
     private static Map<String, Object> claim(String text, String... cites) {

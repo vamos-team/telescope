@@ -22,6 +22,8 @@ CREATE TABLE summary_run (
     result              JSONB        NULL,
     -- 재확인에서 뺀 cite 수(근거 목록·주장의 cite)
     dropped_cite_count  INTEGER      NULL,
+    -- 재확인에서 뺀 차트 수(summary.charts, 범위·기준 시점 밖이거나 이어진 주장이 빠진 것)
+    dropped_chart_count INTEGER      NULL,
     created_at          TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at          TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),

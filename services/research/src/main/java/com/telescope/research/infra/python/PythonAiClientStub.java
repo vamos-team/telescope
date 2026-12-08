@@ -331,10 +331,12 @@ public class PythonAiClientStub implements PythonAiClient {
             body.append(text).append(' ').append(cite).append(". ");
         }
         Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("title", "가짜 정리");
         summary.put("claims", claims);
         summary.put("body", body.isEmpty() ? FAKE_NOTICE : body.toString().strip());
         summary.put("gaps", List.of(FAKE_NOTICE));
         summary.put("cites", cites);
+        summary.put("charts", List.of());
         summary.put("companies", List.of());
         summary.put("tags", List.of());
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -344,6 +346,8 @@ public class PythonAiClientStub implements PythonAiClient {
         meta.put("droppedCites", 0);
         meta.put("droppedItems", 0);
         meta.put("blankedSentences", 0);
+        meta.put("titleRewritten", false);
+        meta.put("droppedCharts", 0);
         meta.put("dataVersionId", request.dataVersion() == null ? null : request.dataVersion().id());
         meta.put("promptHash", "fake");
         meta.put("warnings", List.of(FAKE_NOTICE));

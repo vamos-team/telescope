@@ -133,7 +133,7 @@ public class SummaryService {
         return runs.stream().map(run -> new SummaryListItem(run.getId(), run.getJobId(),
                 statusOf(jobs.get(run.getJobId())), run.getAsOfDate(), run.getInstruction(),
                 SummaryResultHandler.selectedOf(run),
-                SummaryJson.read(run.getResult()).path("summary").path("claims").path(0).path("text").asString(null),
+                titleOf(SummaryJson.read(run.getResult()).path("summary")),
                 run.getRequestedBy(), run.getCreatedSource(), run.getCreatedAt())).toList();
     }
 
@@ -156,9 +156,15 @@ public class SummaryService {
         return new SummaryResponse(run.getId(), run.getCanvasId(), run.getJobId(), statusOf(job),
                 job == null ? null : job.errorMessage(), run.getAsOfDate(), run.getInstruction(), selected,
                 run.getRequestedBy(), run.getCreatedSource(), run.getCanvasLastSeq(), run.getCreatedAt(),
-                run.getDroppedCiteCount(), SummaryScope.evidenceCards(snapshot.path("cards"), scope),
+                run.getDroppedCiteCount(), run.getDroppedChartCount(), SummaryScope.evidenceCards(snapshot.path("cards"), scope),
                 SummaryScope.evidenceLinks(snapshot.path("links"), scope),
                 run.getResult() == null ? null : SummaryJson.plain(SummaryJson.read(run.getResult())));
+    }
+
+    /** 정리 제목. {@code title}이 없는 결과(가짜 모드, 제목 칸이 생기기 전 실행)는 첫 주장 문장으로 대신한다(agent-summary.md 8.1). */
+    private static String titleOf(JsonNode summary) {
+        String title = summary.path("title").asString("").strip();
+        return title.isEmpty() ? summary.path("claims").path(0).path("text").asString(null) : title;
     }
 
     /** 작업이 없을 수는 없지만(같은 트랜잭션에서 만든다) 없으면 상태를 비운다. */

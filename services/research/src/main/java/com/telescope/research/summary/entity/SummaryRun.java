@@ -78,6 +78,9 @@ public class SummaryRun extends BaseTimeEntity {
     /** 재확인에서 뺀 cite 수. 결과를 저장할 때 채운다. */
     private Integer droppedCiteCount;
 
+    /** 재확인에서 뺀 차트 수. 결과를 저장할 때 채운다. */
+    private Integer droppedChartCount;
+
     private SummaryRun(Long canvasId, Long canvasLastSeq, String canvasSnapshot, LocalDate asOfDate, Long dataVersionId,
                        String allowedDocuments, String selectedCardIds, Long jobId, Long requestedBy,
                        String createdSource, String instruction) {
@@ -110,11 +113,12 @@ public class SummaryRun extends BaseTimeEntity {
      *
      * @throws IllegalStateException 이미 결과가 있을 때
      */
-    public void complete(String resultJson, int droppedCiteCount) {
+    public void complete(String resultJson, int droppedCiteCount, int droppedChartCount) {
         if (this.result != null) {
             throw new IllegalStateException("정리 결과가 이미 있습니다: summaryRunId=" + id);
         }
         this.result = Objects.requireNonNull(resultJson);
         this.droppedCiteCount = droppedCiteCount;
+        this.droppedChartCount = droppedChartCount;
     }
 }

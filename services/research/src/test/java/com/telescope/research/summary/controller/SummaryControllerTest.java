@@ -96,17 +96,17 @@ class SummaryControllerTest {
     @Test
     void 목록은_canvasId가_필요하고_조회는_결과와_스냅샷을_돌려준다() throws Exception {
         when(summaryService.list(7L, 3L)).thenReturn(List.of(new SummaryListItem(31L, 11L, JobStatus.SUCCEEDED,
-                LocalDate.of(2026, 3, 31), "세 줄로", List.of("a"), "첫 주장", 7L, "stela",
+                LocalDate.of(2026, 3, 31), "세 줄로", List.of("a"), "SKT 영업이익 정리", 7L, "stela",
                 LocalDateTime.of(2026, 12, 8, 10, 0))));
         when(summaryService.get(7L, 31L)).thenReturn(new SummaryResponse(31L, 3L, 11L, JobStatus.SUCCEEDED, null,
                 LocalDate.of(2026, 3, 31), "세 줄로", List.of("a"), 7L, "web", 120L, LocalDateTime.of(2026, 12, 8, 10, 0),
-                0, List.of(Map.of("id", "a", "kind", "doc", "docId", "17")),
+                0, 0, List.of(Map.of("id", "a", "kind", "doc", "docId", "17")),
                 List.of(), Map.of("schemaVersion", 1, "summary", Map.of("body", "본문"))));
         when(summaryService.get(7L, 32L)).thenThrow(new BusinessException(ErrorCode.CANVAS_ACCESS_DENIED));
 
         mvc.perform(get("/api/v1/summaries").param("canvasId", "3"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].firstClaim").value("첫 주장"))
+                .andExpect(jsonPath("$.data[0].title").value("SKT 영업이익 정리"))
                 .andExpect(jsonPath("$.data[0].createdSource").value("stela"));
         mvc.perform(get("/api/v1/summaries"))
                 .andExpect(status().isBadRequest())
