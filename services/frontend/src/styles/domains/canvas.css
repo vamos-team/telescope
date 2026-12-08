@@ -1302,6 +1302,13 @@ tr:hover .rm {
   outline: none;
 }
 
+/* 키보드로 들어왔을 때만 옅은 포커스 표시(마우스로 누를 때는 캐럿만, main.ts data-input) */
+:root[data-input="kbd"] .medit textarea:focus-visible {
+  outline: 2px solid var(--focus-ring-soft);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 .medit textarea::placeholder {
   color: var(--text-placeholder);
 }

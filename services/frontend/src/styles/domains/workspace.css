@@ -306,9 +306,16 @@
   cursor: not-allowed;
 }
 
-.ai-star:focus-visible {
-  outline: 2px solid var(--brand-primary-text);
+.ai-star:focus-visible,
+.cpbar-wrap .cpbar-act:focus-visible {
+  outline: 2px solid var(--focus-ring-soft);  /* 키보드로 돌아온 포커스도 보이되 눈에 덜 띄게(#553) */
   outline-offset: 2px;
+}
+
+/* 자료 검색 입력: 입력 자체는 외곽선이 없어 감싼 상자에 키보드일 때만 옅은 표시 */
+:root[data-input="kbd"] .adder.spanel .cin:focus-within {
+  outline: 2px solid var(--focus-ring-soft);
+  outline-offset: 1px;
 }
 
 /* 카드 배치 중이면 별이 숨쉬듯 커졌다 작아진다 */

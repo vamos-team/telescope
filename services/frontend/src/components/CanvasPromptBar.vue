@@ -98,8 +98,8 @@ watch(() => props.prompt, () => nextTick(resizeBox));
 watch(() => props.busy, (isBusy) => {
   nextTick(() => {
     if (isBusy) {
-      // 키보드 흐름은 취소 버튼으로 잇되, Enter로 실행한 직후 포커스 테두리는 띄우지 않는다(#553)
-      cancelBtn.value?.focus({ focusVisible: false } as FocusOptions);
+      // 키보드 흐름은 취소 버튼으로 잇는다. 포커스 표시는 옅은 토큰(--focus-ring-soft)(#553)
+      cancelBtn.value?.focus();
     } else {
       resizeBox();
       box.value?.focus();
@@ -241,6 +241,10 @@ onUnmounted(() => {
   margin:10px 0 0;
   min-width:0;text-align:center;font-size:11.5px;line-height:1.35;color:var(--t-ph);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+/* 좁은 화면(모바일)에서는 말줄임 대신 줄바꿈해 외부 AI 전송 안내를 끝까지 보인다(#553) */
+@media (max-width: 480px){
+  .cpbar-note{white-space:normal;overflow:visible}
 }
 
 .cpbar-busy{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 4px}

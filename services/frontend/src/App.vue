@@ -592,8 +592,8 @@ function closePrompt(restoreFocus = true) {
 function onDockAfterEnter() {
   if (!promptOpen.value && restorePromptFocus) {
     restorePromptFocus = false;
-    // 포커스는 별로 돌려주되(키보드 흐름 유지) 포커스 테두리는 띄우지 않는다
-    promptBtn.value?.focus({ focusVisible: false } as FocusOptions);
+    // 포커스는 스텔라로 돌려준다. 키보드 포커스 표시는 옅은 토큰(--focus-ring-soft)으로 보인다
+    promptBtn.value?.focus();
   }
 }
 function cancelPromptJob() {

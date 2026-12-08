@@ -96,17 +96,18 @@ small {
   }
 }
 
-/* 아이콘 선 굵기는 여기서 한 번에 정한다(#553). 보이는 굵기가 같도록 viewBox 크기에 비례해 둔다 */
-svg[viewBox="0 0 20 20"],
-svg[viewBox="0 0 20 20"] * {
-  stroke-width: 1.3 !important;
+/* 아이콘 선 굵기는 여기서 한 번에 정한다(#553). 값은 토큰(--icon-stroke-*), 보이는 굵기가 같도록 viewBox 크기에 비례.
+ * 화면 CSS · 인라인 stroke-width보다 앞서야 해서 !important를 쓴다. 굵기를 따로 둘 아이콘은 svg에 .icon-own-stroke를 붙인다 */
+svg[viewBox="0 0 20 20"]:not(.icon-own-stroke),
+svg[viewBox="0 0 20 20"]:not(.icon-own-stroke) * {
+  stroke-width: var(--icon-stroke-20) !important;
 }
 
-svg[viewBox="0 0 16 16"],
-svg[viewBox="0 0 16 16"] * {
-  stroke-width: 1.05 !important;
+svg[viewBox="0 0 16 16"]:not(.icon-own-stroke),
+svg[viewBox="0 0 16 16"]:not(.icon-own-stroke) * {
+  stroke-width: var(--icon-stroke-16) !important;
 }
 
-svg[viewBox="0 0 12 12"] * {
-  stroke-width: 0.9 !important;
+svg[viewBox="0 0 12 12"]:not(.icon-own-stroke) * {
+  stroke-width: var(--icon-stroke-12) !important;
 }
