@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 페이지 = 캔버스(사용자가 근거를 모음) + 분석(AI 검토 · 질문 · 평가). 최좌측 아이콘 레일로 두 화면을 오감
 // 헤더: 로고(누르면 홈) · 페이지 제목 · 기준 시점 · 오른쪽 페이지 정보(협업자 편집)
-import { computed, ref, watch, onMounted, onUnmounted, nextTick, useTemplateRef } from "vue";
+import { computed, reactive, ref, watch, onMounted, onUnmounted, nextTick, useTemplateRef } from "vue";
 import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
@@ -92,13 +92,23 @@ function hideSidebar() {
   )?.focus());
 }
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
+// 왼쪽 · 위 변 조절로 옮긴 위치는 저장 좌표(cv.cards)와 분리한 화면 상태로 둔다. 크기도 저장하지 않으므로 다시 열면 둘 다 원래대로(#553).
+// 카드를 끌어 옮기면 그때 저장 좌표에 합친다
+const resizeShift = reactive(new Map<string, { x: number; y: number }>());
+function foldResizeShift(id: string) {
+  const sh = resizeShift.get(id), c = cv.cards.find((k) => k.id === id);
+  if (!sh || !c) return;
+  resizeShift.delete(id);
+  cv.nudge(id, c.x + sh.x, c.y + sh.y);
+}
 type ResizeCursor = "ew-resize" | "ns-resize" | "nwse-resize" | "nesw-resize";
 const cardResizeCursor = ref<ResizeCursor>();
 const resizingCard = ref(false);
 const RESIZE_EDGE = 7;
 function cardResizeEdge(event: MouseEvent, target = event.target as Element | null) {
   if (!cv.canEdit) return;
-  if (!target || target.closest(".vue-flow__handle")) return;
+  // 연결점과 카드 안 조작 요소(버튼 · 입력)는 테두리 근처여도 조절하지 않는다(낮은 확대율에서 헤더 버튼 클릭을 가로채지 않게)
+  if (!target || target.closest(".vue-flow__handle, button, input, select, textarea, a, [contenteditable]")) return;
   const node = target.closest<HTMLElement>(".vue-flow__node");
   const card = node?.querySelector<HTMLElement>(".card");
   if (!node || !card) return;
@@ -118,7 +128,6 @@ function resizeCard(event: PointerEvent) {
   if (!edge) return;
   const { node, card, box, dx, dy, cursor } = edge;
   const id = node.dataset.id;
-  const c = id ? cv.cards.find((k) => k.id === id) : undefined;
   const x = event.clientX, y = event.clientY;
   event.preventDefault();
   event.stopPropagation();
@@ -127,8 +136,8 @@ function resizeCard(event: PointerEvent) {
   const cs = getComputedStyle(card);
   const minW = parseFloat(cs.minWidth) || 260, minH = Math.max(100, parseFloat(cs.minHeight) || 0);
   const w0 = box.width / scale, h0 = box.height / scale;
-  const startX = c?.x ?? 0, startY = c?.y ?? 0;
-  let nx = startX, ny = startY;
+  const sh0 = (id && resizeShift.get(id)) || { x: 0, y: 0 };
+  let sx = sh0.x, sy = sh0.y;
   card.setPointerCapture(event.pointerId);
   cardResizeCursor.value = cursor;
   resizingCard.value = true;
@@ -136,19 +145,18 @@ function resizeCard(event: PointerEvent) {
     if (dx) {
       const w = Math.max(minW, w0 + dx * (e.clientX - x) / scale);
       card.style.width = `${w}px`;
-      if (dx < 0) nx = startX - (w - w0);
+      if (dx < 0) sx = sh0.x - (w - w0);
     }
     if (dy) {
       const h = Math.max(minH, h0 + dy * (e.clientY - y) / scale);
       card.style.height = `${h}px`;
-      if (dy < 0) ny = startY - (h - h0);
+      if (dy < 0) sy = sh0.y - (h - h0);
     }
-    if (id && (dx < 0 || dy < 0)) cv.nudge(id, nx, ny);
+    if (id && (dx < 0 || dy < 0)) resizeShift.set(id, { x: sx, y: sy });
   }
   card.addEventListener("pointermove", move);
   card.addEventListener("lostpointercapture", (e) => {
     card.removeEventListener("pointermove", move);
-    // 카드 크기는 저장하지 않으므로 왼쪽 · 위 변으로 옮긴 위치도 저장하지 않는다(현재 화면에만). 위치만 저장하면 다시 열 때 폭은 기본값이라 반대편 변이 움직인다
     resizingCard.value = false;
     cardResizeCursor.value = cardResizeEdge(e, document.elementFromPoint(e.clientX, e.clientY))?.cursor;
   }, { once: true });
@@ -256,7 +264,8 @@ const dstBottom = computed(() => new Set(allEdges.value.filter((e) => e.targetHa
 const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
-  return { id: c.id, type: c.kind, position: { x: c.x, y: c.y }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
+  const sh = resizeShift.get(c.id);
+  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
       srcRight.value.has(c.id) ? "has-sr" : "", srcLeft.value.has(c.id) ? "has-sl" : "",
       srcTop.value.has(c.id) ? "has-st" : "", srcBottom.value.has(c.id) ? "has-sb" : "",
@@ -268,6 +277,8 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
 let dragGroup: { anchorId: string; startX: number; startY: number; peers: [string, number, number][] } | null = null;
 function onNodeDragStart(e: NodeDragEvent) {
   stopFollowingByUser();
+  // 테두리 조절로 화면에서만 옮긴 위치를 끄는 카드들의 저장 좌표에 합친 뒤 끈다
+  for (const id of new Set([e.node.id, ...e.nodes.map((n) => n.id), ...cv.selected])) foldResizeShift(id);
   if (cv.selected.length > 1 && cv.selected.includes(e.node.id)) {
     const peers = cv.selected
       .filter((id) => id !== e.node.id)
@@ -828,7 +839,8 @@ function pinch(e: WheelEvent) {
 // Safari 핀치(gesture 이벤트): 캔버스 밖에서만 막음. 캔버스 안은 통과시켜야 Safari 15+가 ctrl+wheel을 보내 위 pinch가 캔버스만 확대
 // ponytail: gesture만 보내는 Safari 14 이하는 캔버스 안 핀치가 화면을 확대함, 지원이 필요하면 gesturechange의 scale로 직접 확대
 const noGesture = (e: Event) => { if (!(e.target as Element).closest?.(".flow")) e.preventDefault(); };
-const typing = () => !!(document.activeElement as HTMLElement | null)?.closest("input,textarea,select,[contenteditable]");
+// 입력 중이거나 창(모달 · 달력 등 role=dialog) 안에 포커스가 있으면 캔버스 단축키(삭제 등)를 막는다(#553)
+const typing = () => !!(document.activeElement as HTMLElement | null)?.closest("input,textarea,select,[contenteditable],[role=dialog]");
 
 // ---- 서버 모드: 다른 사람 커서와 접속자 (docs/backend/api-spec.md 5.6) ----
 const realtime = SYNC_MODE === "server";
@@ -1035,7 +1047,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, () => { resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 공시 분기(시점) 선택 토글 팝오버: 검색 결과 줄과 공시 원본 창 툴바에서 공통 사용한다.
 // 키보드 접근성: 열면 선택된 옵션으로 포커스를 옮기고 방향키·Home·End 탐색, Enter/Space 선택, Esc/Tab 닫기 시 트리거로 복귀한다.
-import { ref, computed, nextTick, onBeforeUpdate, onUnmounted, useId } from "vue";
+import { ref, computed, nextTick, onBeforeUpdate, onUnmounted, useId, watch } from "vue";
 
 import { displayQuarter } from "../local/period";
 
@@ -165,9 +165,12 @@ function onMenuKey(e: KeyboardEvent) {
 }
 
 function choose(value: string) {
+  if (props.disabled) return close();
   emit("update:modelValue", value);
   close(true);
 }
+// 열린 채로 비활성화되면 목록도 닫아 값을 못 바꾸게 한다(#553)
+watch(() => props.disabled, (d) => { if (d) close(); });
 
 onUnmounted(detach);
 </script>

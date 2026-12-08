@@ -12,6 +12,8 @@ const emit = defineEmits<{ save: [text: string] }>();
 const editing = ref(!props.readonly && (props.editNow || (!props.text && props.startEditing !== false))), draft = ref(props.text ?? ""), box = ref<HTMLTextAreaElement>();
 // 다른 사람이 글을 바꾸면 반영한다. 내가 고치던 중이면 덮어쓰지 않는다(memoDraft.ts)
 watch(() => props.text, (t, prev) => { const s = receiveText({ editing: editing.value, draft: draft.value }, t, prev); editing.value = s.editing; draft.value = s.draft; });
+// 보던 메모가 원격에서 비워져 내가 쓸 수 있게 되면 바로 입력 모드로(빈 보기 모드에는 수정 진입점이 없다, #553)
+watch(() => [props.text, props.readonly] as const, ([t, ro]) => { if (!t && !ro && props.startEditing && !editing.value) { draft.value = ""; editing.value = true; } });
 const focus = () => nextTick(() => { box.value?.focus(); box.value?.setSelectionRange(draft.value.length, draft.value.length); });
 onMounted(() => { if (props.autofocus && editing.value) focus(); });
 function save() { const t = draft.value.trim(); emit("save", t); editing.value = !t; }

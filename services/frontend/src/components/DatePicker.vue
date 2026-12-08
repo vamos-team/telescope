@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 날짜 선택 팝오버. PeriodPicker와 같은 버튼·팝오버 모양(.per-btn · .per-pop)을 쓴다(#553).
 // 값은 input[type=date]와 같은 "YYYY-MM-DD", 비우면 "".
-import { computed, nextTick, onUnmounted, ref } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 
 const props = defineProps<{ modelValue: string; label: string; disabled?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
@@ -72,9 +72,12 @@ function toggle() {
   nextTick(() => (menu.value?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? menu.value?.querySelector<HTMLElement>(".cal-day"))?.focus());
 }
 function choose(value: string) {
+  if (props.disabled) return close(false);
   emit("update:modelValue", value);
   close(true);
 }
+// 열린 채로 비활성화되면(권한 변경 · 업로드 중) 달력도 닫아 값을 못 바꾸게 한다(#553)
+watch(() => props.disabled, (d) => { if (d && open.value) close(false); });
 
 onUnmounted(detach);
 </script>

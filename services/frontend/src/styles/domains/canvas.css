@@ -399,8 +399,8 @@ table.g td small {
   background: transparent;
 }
 
-/* 스크롤 중이 아니어도 마우스를 올리거나 안에 포커스가 있으면 막대를 보여 넘치는 내용이 있음을 알린다 */
-.card :is(.tw, .periods):is(:hover, :focus-within)::-webkit-scrollbar-thumb,
+/* 스크롤 중이 아니어도 마우스를 올리거나 안에 포커스가 있으면(.reveal, main.ts) 막대를 보여 넘치는 내용이 있음을 알린다 */
+.card :is(.tw, .periods).reveal::-webkit-scrollbar-thumb,
 .card :is(.tw, .periods).scrolling::-webkit-scrollbar-thumb {
   background: var(--border-strong);
 }

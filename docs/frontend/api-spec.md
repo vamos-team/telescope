@@ -588,7 +588,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 재무상태표 지표(`A` · `L` · `E` · `cash` · `ppe` · `asset` 등)의 4분기 값은 그 시점 잔액이라 계산하지 않고 공시 행을 그대로 읽으므로 `derived`가 없고 `tableId`가 있다.
 
-화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 카드의 `근거 펼치기` 버튼으로 `tableId`·`conceptId`·`period`·`derived.inputs`를 읽어 원본 표 카드를 생성·연결하고, 근거 표가 없는 값은 카드 바닥에 `"근거 표 없는 값 n개"`로 안내한다(D31·D32, #324). MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
+화면 구현 상태: 서버 공시 모드(`VITE_CANVAS_SYNC=server` + `VITE_FILING_SYNC=server`)에서는 로그인·토큰 복원 뒤 한 번 `GET /api/v1/dashboard?from=2021&to=2026`을 받아 `local/dart.ts`에 주입한다. 실패하면 빈 값과 오류 안내를 띄우고 목업으로 되돌아가지 않는다(D36, #324). 로컬 데모는 같은 모양의 고정 파일(`financials.json`)을 쓰며, 계산한 4분기 손익 16칸에 `derived`가 들어 있다(`tableId`는 `null`). 대시보드 카드의 `근거 펼치기` 버튼으로 `tableId`·`conceptId`·`period`·`derived.inputs`를 읽어 원본 표 카드를 생성·연결하고, 근거 표가 없는 값은 건너뛴다(개수 안내는 #553에서 없앰, D31·D32, #324). MVP에서 `asset` · `cf_dps` · `ins_div` 패널을 뺐다(D30, #324).
 
 
 | 지표 ID                    | 이름                     | XBRL 개념 (앞에서부터 있는 것)                                                                                                                                                                                                                      | 기준                    |
