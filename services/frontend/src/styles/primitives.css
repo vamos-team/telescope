@@ -587,6 +587,7 @@
 
 .share .note {
   margin: 0;
+  text-decoration: none; /* 캔버스 카드의 .note 밑줄이 새지 않게 */
   font-size: var(--text-xs);
   color: var(--text-caption);
 }
@@ -649,10 +650,13 @@
   overflow: auto;
 }
 
+/* 두 목록이 같은 라벨 열 폭과 줄 높이(분기 버튼 높이)를 쓴다 */
 .pmeta {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--space-1) var(--space-3);
+  grid-template-columns: 5em 1fr;
+  grid-auto-rows: minmax(var(--input-h-sm), auto);
+  align-items: center;
+  gap: 0 var(--space-3);
   margin: 0;
   font-size: var(--text-sm);
 }
@@ -665,11 +669,10 @@
   margin: 0;
   color: var(--text-strong);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
-/* 접기 버튼의 안쪽 여백만큼 당겨 다른 제목과 글머리를 맞춘다 */
+/* 접기 버튼의 안쪽 여백만큼 당겨, 글머리와 위아래 간격을 다른 제목과 맞춘다 */
 .pinfo h3 .gt {
   width: calc(100% + 2 * var(--space-1-5));
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5));
