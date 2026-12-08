@@ -32,6 +32,7 @@ import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import NoticeBanner from "./components/NoticeBanner.vue";
 import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
+import SelectionChips from "./components/SelectionChips.vue";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
@@ -358,17 +359,15 @@ const clearSel = () => {
   selLink.value = null; active.value = null; cv.selected = []; cv.focus = null; trashOpen.value = false;
   if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".vue-flow")) document.activeElement.blur();
 };
+// 고른 카드 목록(두 장 이상, 편집 권한): 하단 바 · stella 입력창 위에 가로로 늘어놓는다
+const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);
+const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), title: cv.cardTitle(id) })));
 const canCompare = computed(() => pickedTables.value.length >= 2);
 const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "table"));
-// 고른 표들 사이에 같은 개념(계정)이 하나라도 있는지: 없으면 만들어도 비교 · 막대가 비어서 미리 알림
-// 메모 1장 + 다른 카드 여러 장을 고르면 메모를 그 카드들에 한 번에 잇는다 (메모 하나가 여러 카드에 연결)
-const pickedMemo = computed(() => { const ms = cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "memo");
-  return ms.length === 1 && cv.selected.length > 1 ? ms[0] : null; });
 // AI 정리(#628)의 근거로 쓸 카드: 고른 카드 중 AI 정리 카드가 아닌 것
 const pickedEvidence = computed(() => cv.selected.filter((id) => { const k = cv.cards.find((c) => c.id === id)?.kind; return !!k && k !== "summary"; }));
 // 입력창이 열린 채 고른 카드가 바뀌면 추천도 따라 바꾼다(사용자가 고친 문장은 그대로 둔다)
 watch(() => pickedEvidence.value.join(","), () => { if (promptOpen.value) applyRecommend(); });
-function memoToAll() { const m = pickedMemo.value; if (!m) return; for (const id of cv.selected) if (id !== m) cv.addLink(m, id); clearSel(); }
 function makeTable() { const id = cv.createCompare(pickedTables.value); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
 // 왼쪽 메모 목록에서 선 메모를 누르면: 양 끝 카드를 화면에 맞추고 그 선을 선택
 function focusLink(id: string) {
@@ -1377,18 +1376,6 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <span><b>{{ cv.followingUser.name }}</b>님을 따라가는 중</span>
             <button type="button" @click="cv.stopFollowing()">종료</button>
           </Panel>
-          <!-- 두 장 이상 고르면: 고른 카드 목록을 세로로 쌓아 보인다. AI 정리는 stella 입력창, 비교하기는 하단 바 아이콘으로 한다(#628) -->
-          <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">
-            <ul class="slist" aria-label="선택한 카드">
-              <li v-for="id in cv.selected" :key="id" class="lend"><span class="tag">{{ cardKind(id) }}</span><b :title="cv.cardTitle(id)">{{ cv.cardTitle(id) }}</b>
-                <button type="button" class="unpick" :aria-label="`${cv.cardTitle(id)} 선택에서 빼기`" title="선택에서 빼기" @click="unpick(id)">✕</button></li>
-            </ul>
-            <div class="sacts">
-            <span>{{ cv.selected.length }}장 선택</span>
-            <button type="button" class="clear" @click="clearSel">전체 해제</button>
-            <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
-            </div>
-          </Panel>
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
             <div class="lhead">
@@ -1438,6 +1425,8 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           </Panel>
           <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). AI 입력창이 열리면 숨고, 입력창은 아래 prompt-layer에 뜬다(#528, #553) -->
           <Panel position="bottom-center" class="dock-slot">
+            <!-- 두 장 이상 고르면 하단 바 바로 위에 고른 카드 목록을 가로 한 줄로 보인다(#628). stella 입력창이 열려 있으면 그 층에서 말풍선 위에 보인다 -->
+            <SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
             <Transition name="dock-morph" @after-enter="onDockAfterEnter">
               <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
               <div class="dockbar">
@@ -1450,10 +1439,10 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <!-- 비교하기: 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁)를 알 수 있다 -->
+                <!-- 비교하기(나란히 선 두 막대 사이 양방향 화살표): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁)를 알 수 있다 -->
                 <button v-if="!cv.readOnly" class="dock-compare" :data-tip="canCompare ? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"
                   :aria-label="canCompare ? '고른 공시 표 비교하기' : '비교하기 (공시 표 카드를 2장 이상 고르면 쓸 수 있어요)'" :aria-disabled="canCompare ? undefined : 'true'" @click="canCompare && makeTable()">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4h5v12h-5zM11.5 4h5v12h-5z" /><path d="M5.5 8h1M5.5 11h1M13.5 8h1M13.5 11h1" /></svg></button>
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5v13M16 3.5v13" /><path d="M7 7.5h6M11 5.5l2 2-2 2M13 12.5H7M9 10.5l-2 2 2 2" /></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
               <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!AI_BAR_ENABLED" :data-tip="AI_BAR_ENABLED ? 'Stella ✦ (/)' : 'AI 서버 연동 준비 중'" aria-label="stella AI 입력창 열기" @click="openPrompt">
@@ -1484,6 +1473,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
         <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer">
           <div class="prompt-scrim" aria-hidden="true" />
           <!-- stella는 입력창 뒤에 살짝 숨어 위로 빼꼼 나오고, 말풍선으로 묻고 답한다(질문 · 추천 · 진행 · 결과 · 오류). 스크린리더에도 알린다 -->
+          <SelectionChips v-if="showPicked" :items="pickedItems" @unpick="unpick" />
           <div class="prompt-host" :class="{ busy: promptBusy }">
             <img :src="stellaImg" alt="" draggable="false" />
             <Transition name="ph-swap" mode="out-in">

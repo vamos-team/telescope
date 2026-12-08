@@ -2399,40 +2399,41 @@ tr:hover .rm {
 }
 
 /* Selection Bar & Link Bar */
-.selbar {
-  margin-top: 56px;
-  display: grid;
-  max-width: min(720px, calc(100vw - 48px));
-  white-space: nowrap;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  background: var(--surface-elevated);
+/* 고른 카드 목록(#628): 하단 중앙 바 · stella 입력창 바로 위에 가로 한 줄. 많으면 가로 스크롤 */
+.selchips {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  max-width: min(620px, calc(100vw - 48px));
+  padding: var(--space-1-5);
+  background: var(--wts-sidebar-surface, var(--surface-elevated));
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
   font-size: var(--text-sm);
   color: var(--text-strong);
+  white-space: nowrap;
+  pointer-events: auto;
 }
 
-/* 고른 카드 목록: 한 줄에 한 장씩 세로로 쌓는다(#628). 많으면 안에서 스크롤 */
-.selbar .slist {
-  display: grid;
-  gap: var(--space-1);
+.selchips .slist {
+  display: flex;
+  gap: var(--space-1-5);
   min-width: 0;
-  max-height: 232px;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
+  overflow-x: auto;
   list-style: none;
+  scrollbar-width: thin;
 }
 
-.selbar .slist .lend {
-  min-width: 0;
-  max-width: 360px;
+.selchips .slist .lend {
+  flex: none;
+  max-width: 240px;
   padding-right: var(--space-1);
 }
 
-.selbar .lend .unpick {
+.selchips .lend .unpick {
   width: 22px;
   height: 22px;
   flex: none;
@@ -2444,83 +2445,9 @@ tr:hover .rm {
   color: var(--text-caption);
 }
 
-.selbar .lend .unpick:hover {
+.selchips .lend .unpick:hover {
   background: var(--state-hover);
   color: var(--text-strong);
-}
-
-.selbar .sacts {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.selbar .sacts > span {
-  margin-right: auto;
-  padding-left: var(--space-1-5);
-  font-size: var(--text-sm);
-  color: var(--text-caption);
-}
-
-.selbar .sacts button {
-  border-radius: var(--radius-full);
-}
-
-.selbar .sacts button.clear {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.selbar .sacts button.clear:hover {
-  background: var(--state-hover);
-}
-
-.selbar small {
-  color: var(--text-caption);
-  white-space: nowrap;
-}
-
-.selbar small.warn {
-  color: var(--status-danger);
-}
-
-.selbar button {
-  height: 32px;
-  padding: 0 var(--space-3);
-  display: inline-grid;
-  place-items: center;
-  line-height: 1;
-  white-space: nowrap;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-default);
-  background: var(--surface-elevated);
-  font-weight: var(--weight-bold);
-  font-size: var(--text-sm);
-}
-
-.selbar button.primary {
-  background: var(--btn-bg-primary);
-  border-color: var(--btn-bg-primary);
-  color: var(--btn-fg-primary);
-}
-
-.selbar button.memo {
-  background: var(--card-accent-memo-solid);
-  border-color: var(--card-accent-memo-solid);
-  color: var(--text-on-dark);
-}
-
-.selbar button.memo:hover {
-  background: var(--card-accent-memo-solid-hover);
-}
-
-.selbar button:disabled {
-  background: var(--btn-bg-disabled);
-  border-color: transparent;
-  color: var(--btn-fg-disabled);
-  cursor: not-allowed;
 }
 
 .linkbar {

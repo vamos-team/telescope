@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { PLAN_EXAMPLE, STELLA_GREETING, recommendPrompt, stellaSay } from "../stellaPrompt";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
+import chipsSource from "../SelectionChips.vue?raw";
 
 const css = (path: string) => readFileSync(new URL(`../../styles/${path}`, import.meta.url), "utf8");
 const base = { busy: false, mode: "plan" as const, jobStatus: null, elapsedSec: 0, quarter: "2026년 1분기", feedback: null, result: null, recommend: recommendPrompt(0) };
@@ -74,12 +75,19 @@ describe("입력창 동작", () => {
 });
 
 describe("선택 창과 하단 바", () => {
-  it("선택 창은 고른 카드 목록만 세로로 쌓고 AI 정리 · 비교하기 버튼을 두지 않는다", () => {
-    const selbar = appSource.slice(appSource.indexOf('class="selbar"'), appSource.indexOf("<!-- 연결 정보와 메모 입력 -->"));
-    expect(selbar).toContain('<ul class="slist" aria-label="선택한 카드">');
-    expect(selbar).toContain("전체 해제");
-    expect(selbar).not.toMatch(/AI 정리|비교하기|openSummary|makeTable/);
-    expect(css("domains/canvas.css")).toMatch(/\.selbar \.slist \{\s*display: grid;[^}]*overflow-y: auto;/);
+  it("고른 카드 목록은 하단 바(열린 stella 입력창) 바로 위에 가로 한 줄이고, n장 선택 · 전체 해제 · AI 정리 · 비교하기를 두지 않는다", () => {
+    expect(appSource + chipsSource).not.toMatch(/class="selbar"|전체 해제|장 선택<|>AI 정리<\/button>|>비교하기<\/button>|메모 연결|memoToAll|pickedMemo/);
+    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다
+    const dock = appSource.slice(appSource.indexOf('class="dock-slot"'), appSource.indexOf('class="dock-row"'));
+    expect(dock).toContain('<SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)"');
+    const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-host"'));
+    expect(layer).toContain('<SelectionChips v-if="showPicked"');
+    expect(appSource).toContain("const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);");
+    expect(chipsSource).toContain('@click="emit(\'unpick\', it.id)">✕</button>');
+    expect(chipsSource).toContain(':aria-label="`선택한 카드 ${items.length}장`"');
+    const rules = css("domains/canvas.css");
+    expect(rules).toMatch(/\.selchips \.slist \{\s*display: flex;[^}]*overflow-x: auto;/);
+    expect(rules).not.toMatch(/\.selbar/);
   });
 
   it("비교하기는 하단 바 아이콘이고 공시 표를 2장 이상 골랐을 때만 켜진다", () => {
@@ -87,5 +95,7 @@ describe("선택 창과 하단 바", () => {
     expect(appSource).toMatch(/class="dock-compare" :data-tip="canCompare \? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"/);
     expect(appSource).toMatch(/:aria-disabled="canCompare \? undefined : 'true'" @click="canCompare && makeTable\(\)"/);
     expect(css("domains/canvas.css")).toMatch(/\.dockbar button\[aria-disabled="true"\] \{\s*color: var\(--text-placeholder\);/);
+    // 아이콘: 나란히 선 두 막대와 그 사이 양방향 화살표(두 카드를 나란히 견준다)
+    expect(appSource).toContain('<path d="M4 3.5v13M16 3.5v13" /><path d="M7 7.5h6M11 5.5l2 2-2 2M13 12.5H7M9 10.5l-2 2 2 2" />');
   });
 });
