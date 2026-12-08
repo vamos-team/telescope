@@ -675,6 +675,10 @@
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5));
 }
 
+.pinfo .inv .per-btn {
+  height: var(--input-h-md);
+}
+
 /* --- PeriodPicker Dropdown --- */
 .per-wrap {
   display: inline-flex;

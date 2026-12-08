@@ -7,6 +7,7 @@ import { displayQuarter } from "../local/period";
 import { SYNC_MODE } from "../sync/config";
 import { usePeopleSearch } from "./usePeopleSearch";
 import QuarterPicker from "./QuarterPicker.vue";
+import PeriodPicker from "./PeriodPicker.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const cv = useCanvas();
@@ -22,6 +23,8 @@ const s = computed(() => {
 });
 const q = ref(""), role = ref<"edit" | "view">("edit"), focused = ref(false);
 const open = ref(false);  // 협업자 접기. 열 때는 접혀 있고 제목 옆에 사람 수만 보인다
+const INVITE_ROLES = (["edit", "view"] as const).map((value) => ({ value, label: ROLE[value] }));
+const MEMBER_ROLES = [...INVITE_ROLES, { value: "remove", label: "권한 삭제" }];
 const has = computed(() => new Set([s.value.ownerId, ...Object.keys(s.value.share).map(Number)]));
 const { found, hint } = usePeopleSearch(q, () => has.value);  // local은 빈 칸이면 추천, server는 입력해야 찾음
 // 후보를 누르기 전에 목록이 닫히지 않게 포커스가 창 안 다른 곳으로 갈 때만 닫음
@@ -72,7 +75,7 @@ function setRole(id: number, v: string) {
         <template v-if="open">
           <div v-if="can" class="inv">
             <input v-model="q" placeholder="사번, 이름, 부서로 사내 사람 찾기" aria-label="초대할 사람 찾기" @keydown.enter.prevent="found[0] && invite(found[0].id)" @focus="focused = true" @click="focused = true" @input="focused = true" @blur="blur" />
-            <select v-model="role" aria-label="초대 권한"><option value="edit">편집 가능</option><option value="view">보기 가능</option></select>
+            <PeriodPicker :model-value="role" :label="ROLE[role]" :options="INVITE_ROLES" aria-label="초대 권한" @update:model-value="role = $event as 'edit' | 'view'" />
             <ul v-if="focused" class="found">
               <li v-if="!q.trim() && found.length" class="cap">추천</li>
               <li v-for="m in found" :key="m.id"><button @mousedown.prevent @click="invite(m.id)">
@@ -90,8 +93,8 @@ function setRole(id: number, v: string) {
               <span class="av" :data-me="m.id === cv.user!.id">{{ m.name[0] }}</span>
               <span class="nm"><b>{{ m.name }}<template v-if="m.id === cv.user!.id"> (나)</template></b><small>{{ m.detail }}</small></span>
               <span v-if="m.role === 'owner' || !can" class="rl">{{ ROLE[m.role] }}</span>
-              <select v-else :value="m.role" :aria-label="m.name + ' 권한'" @change="setRole(m.id, ($event.target as HTMLSelectElement).value)">
-                <option value="edit">편집 가능</option><option value="view">보기 가능</option><option value="remove">권한 삭제</option></select>
+              <PeriodPicker v-else :model-value="m.role" :label="ROLE[m.role]" :options="MEMBER_ROLES" :aria-label="m.name + ' 권한'"
+                @update:model-value="$event !== m.role && setRole(m.id, $event)" />
             </li>
           </ul>
         </template>
