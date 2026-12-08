@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, paragraphs, placeBeside, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
+import { claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, paragraphs, placeBeside, regenerateSources, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary } from "../../local/summaryMock";
 import { applyRemote, type CanvasState } from "../../sync/apply";
 import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
@@ -68,9 +68,22 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     expect(evidenceLinkChanges({ evidenceCards: run.evidenceCards }, cards, toS, ["a", "b"])).toBe(0);   // 스냅샷에 연결이 없는 결과
   });
 
-  it("쓰지 못한 카드(skippedCards)는 근거 선이 없어도 바뀜으로 세지 않는다", () => {
+  it("쓰지 못한 카드(skippedCards)는 근거 선이 없어도 그대로지만, 메모가 바뀌거나 지워지면 바뀜이다", () => {
     const run = { evidenceCards: [evidenceOf(table("a")), evidenceOf(doc("n"))], skippedCardIds: ["n"] };
     expect(evidenceChanges(run, [table("a"), doc("n")], ["a"])).toBe(0);
+    expect(evidenceChanges(run, [table("a"), { ...doc("n"), memo: "메모 고침" }], ["a"])).toBe(1);
+    expect(evidenceChanges(run, [table("a")], ["a"])).toBe(1);
+  });
+
+  it("다시 생성의 근거는 이어진 카드와 지난 실행에서 쓰지 못한 카드(남아 있는 것)다", () => {
+    const cards: Card[] = [table("a"), doc("n"), summary("s")];
+    const links = [link("1", "a", "s")];
+    expect(regenerateSources("s", cards, links, { skippedCardIds: ["n", "지워짐", "a"] })).toEqual(["a", "n"]);
+    expect(regenerateSources("s", cards, links, null)).toEqual(["a"]);
+    // 쓰지 못한 카드와 근거 카드 사이의 연결도 스냅샷과 같은 범위로 견준다
+    const run = { evidenceCards: [evidenceOf(table("a")), evidenceOf(doc("n"))], skippedCardIds: ["n"], evidenceLinks: [{ source: "a", target: "n", memo: "참고" }] };
+    expect(evidenceLinkChanges(run, cards, [...links, link("2", "a", "n", "참고")], ["a"])).toBe(0);
+    expect(evidenceLinkChanges(run, cards, links, ["a"])).toBe(1);
   });
 
   it("근거 카드는 메모 없는 선으로 이어진 카드이고 다른 정리 카드는 뺀다", () => {
@@ -123,6 +136,11 @@ describe("로컬 고정 예시와 서버 응답", () => {
     expect(splitCites(run.body, run.cites).filter((p) => "cite" in p)).toHaveLength(2);
     expect(evidenceChanges(run, cards, ["a", "b"])).toBe(0);
     expect(run.gaps[0]).toContain("고정 예시");
+    // 근거 카드끼리 이미 이어져 있으면 그 연결을 스냅샷에 담아, 만들자마자 근거 바뀜이 뜨지 않는다
+    const links = [link("1", "a", "b", "대조"), link("2", "a", "s")];
+    const linked = buildLocalSummary(cards, "정리", null, (id) => id, "local-2", cards, links);
+    expect(linked.evidenceLinks).toEqual([{ source: "a", target: "b", memo: "대조" }]);
+    expect(evidenceLinkChanges(linked, cards, links, ["a", "b"])).toBe(0);
   });
 
   it("서버 응답의 근거 카드 스냅샷을 화면 카드와 같은 기준으로 맞춘다", () => {

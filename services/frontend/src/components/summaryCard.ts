@@ -58,6 +58,16 @@ export function summarySources(cardId: string, cards: Card[], links: Link[]): st
   return out;
 }
 
+/**
+ * 다시 생성의 근거: 지금 근거 선으로 이어진 카드와, 지난 실행에서 쓰지 못해 선이 없는 카드 중 남아 있는 것.
+ * 쓰지 못한 카드도 카드 메모는 정리 입력이고 다음 실행에서는 쓸 수 있을 수 있어 빼지 않는다(#627 계약 8.2).
+ */
+export function regenerateSources(cardId: string, cards: Card[], links: Link[], run?: Pick<SummaryRun, "skippedCardIds"> | null): string[] {
+  const linked = summarySources(cardId, cards, links);
+  const skipped = (run?.skippedCardIds ?? []).filter((id) => !linked.includes(id) && cards.some((c) => c.id === id && c.kind !== "summary"));
+  return [...linked, ...skipped];
+}
+
 /** 근거로 이어진 선인지: 정리 카드와 다른 종류 카드를 잇는 메모 없는 선. 캔버스에서 산출 근거 선(점선)으로 그린다. */
 export function isSummaryEvidenceLink(l: { source: string; target: string; memo?: string }, kindOf: (id: string) => string | undefined): boolean {
   if (l.memo) return false;
@@ -87,9 +97,9 @@ export function evidenceChanges(run: Pick<SummaryRun, "evidenceCards"> & { skipp
   const now = new Set(evidenceScope(sourceIds, cards));
   let n = 0;
   for (const e of run.evidenceCards) {
-    if (skipped.has(e.id)) continue;  // 쓰지 못한 카드는 근거 선이 없다
     const c = byId.get(e.id);
-    if (!c || !now.has(e.id) || JSON.stringify(evidenceOf(c)) !== JSON.stringify(e)) n++;
+    // 쓰지 못한 카드는 근거 선이 없으므로 선 여부는 보지 않고 내용(카드 메모는 정리 입력이다)만 견준다
+    if (!c || (!skipped.has(e.id) && !now.has(e.id)) || JSON.stringify(evidenceOf(c)) !== JSON.stringify(e)) n++;
     now.delete(e.id);
   }
   return n + now.size;
@@ -101,10 +111,11 @@ export function evidenceChanges(run: Pick<SummaryRun, "evidenceCards"> & { skipp
  */
 export function evidenceLinkChanges(run: Pick<SummaryRun, "evidenceCards" | "evidenceLinks"> & { skippedCardIds?: string[] }, cards: Card[], links: Link[], sourceIds: string[]): number {
   if (!run.evidenceLinks) return 0;
-  const skipped = new Set(run.skippedCardIds ?? []);
+  // 정리 카드는 근거가 아니므로(고르면 건너뛴다) 그 카드로 가는 선은 범위에 넣지 않는다
+  const skipped = (run.skippedCardIds ?? []).filter((id) => cards.some((c) => c.id === id && c.kind !== "summary"));
   const key = (l: EvidenceLink) => `${[l.source, l.target].sort().join("|")}|${l.memo ?? ""}`;
-  const was = new Set(run.evidenceCards.map((e) => e.id).filter((id) => !skipped.has(id)));
-  const scope = new Set(evidenceScope(sourceIds, cards));
+  const was = new Set(run.evidenceCards.map((e) => e.id));
+  const scope = new Set(evidenceScope([...sourceIds, ...skipped], cards));
   const before = new Set(run.evidenceLinks.filter((l) => was.has(l.source) && was.has(l.target)).map(key));
   const after = new Set(links.filter((l) => scope.has(l.source) && scope.has(l.target)).map(key));
   return [...before].filter((k) => !after.has(k)).length + [...after].filter((k) => !before.has(k)).length;

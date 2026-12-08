@@ -1,7 +1,7 @@
 // AI 정리 로컬(데모) 고정 예시(#628). 결과 계약(#627)과 같은 모양으로 돌려준다.
 // 고른 카드의 내용을 읽지 않는다. 문장은 고정이고 근거 링크만 고른 카드로 채운다.
 import { evidenceOf, evidenceScope, type SummaryCite, type SummaryRun } from "../components/summaryCard";
-import type { Card } from "../stores/canvas";
+import type { Card, Link } from "../stores/canvas";
 
 const KEY = "telescope-summaries";
 /** 예시 문장: 숫자를 지어내지 않도록 고른 카드 이름만 넣는다. */
@@ -33,16 +33,19 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * 고정 예시 결과를 만든다(기다림 없음). 근거 ID는 고른 카드마다 하나씩 붙인다.
  *
  * @param allCards 캔버스의 모든 카드(비교 카드의 원본 표를 스냅샷에 싣는 데 쓴다)
+ * @param links 캔버스의 모든 연결(근거 카드 사이의 연결을 스냅샷에 싣는 데 쓴다)
  */
-export function buildLocalSummary(cards: Card[], instruction: string, asOfDate: string | null, titleOf: (id: string) => string, id: string, allCards: Card[] = cards): SummaryRun {
+export function buildLocalSummary(cards: Card[], instruction: string, asOfDate: string | null, titleOf: (id: string) => string, id: string, allCards: Card[] = cards, links: Link[] = []): SummaryRun {
   const evidence = cards.filter((c) => c.kind !== "summary");
   const cites: SummaryCite[] = evidence.map((c, i) => ({ cite: `[local:${i + 1}]`, cardId: c.id, label: titleOf(c.id), source: SOURCE[c.kind] ?? "근거", publishedDate: asOfDate }));
+  const scope = evidenceScope(evidence.map((c) => c.id), allCards);
   const claims = cites.slice(0, CLAIMS.length).map((c, i) => ({ text: CLAIMS[i](c.label ?? "고른 카드"), cites: [c.cite] }));
   return {
     id, instruction: instruction.trim(), asOfDate, selectedCardIds: evidence.map((c) => c.id), 
     // 서버와 같은 범위: 고른 카드와 그중 비교 · 시각화 카드의 원본 표
-    evidenceCards: evidenceScope(evidence.map((c) => c.id), allCards).flatMap((id) => { const c = allCards.find((k) => k.id === id); return c ? [evidenceOf(c)] : []; }),
-    evidenceLinks: [],
+    evidenceCards: scope.flatMap((id) => { const c = allCards.find((k) => k.id === id); return c ? [evidenceOf(c)] : []; }),
+    // 서버와 같은 범위: 양 끝이 모두 근거 카드인 연결과 선 메모
+    evidenceLinks: links.filter((l) => scope.includes(l.source) && scope.includes(l.target)).map((l) => ({ source: l.source, target: l.target, memo: l.memo })),
     claims,
     body: `고른 근거 카드 ${evidence.length}장을 지시("${instruction.trim()}")에 맞춰 정리한 예시다 ${cites.map((c) => c.cite).join(" ")}.`,
     gaps: ["로컬 데모의 고정 예시 결과다. 고른 카드의 실제 내용을 읽어 쓴 글이 아니다."],
@@ -51,9 +54,9 @@ export function buildLocalSummary(cards: Card[], instruction: string, asOfDate: 
 }
 
 /** 잠깐 기다린 뒤 고정 예시 결과를 돌려주고, 다시 열어도 보이게 브라우저에 남긴다. */
-export async function runLocalSummary(cards: Card[], instruction: string, asOfDate: string | null, titleOf: (id: string) => string, signal?: AbortSignal, allCards: Card[] = cards): Promise<SummaryRun> {
+export async function runLocalSummary(cards: Card[], instruction: string, asOfDate: string | null, titleOf: (id: string) => string, signal?: AbortSignal, allCards: Card[] = cards, links: Link[] = []): Promise<SummaryRun> {
   await sleep(1200, signal);
-  const run = buildLocalSummary(cards, instruction, asOfDate, titleOf, `local-${crypto.randomUUID()}`, allCards);
+  const run = buildLocalSummary(cards, instruction, asOfDate, titleOf, `local-${crypto.randomUUID()}`, allCards, links);
   writeAll({ ...readAll(), [run.id]: run });
   return run;
 }

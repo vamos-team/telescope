@@ -2,7 +2,7 @@
 import { reactive } from "vue";
 import { evidenceOf, type SummaryRun } from "../components/summaryCard";
 import { loadLocalSummary, runLocalSummary } from "../local/summaryMock";
-import type { Card } from "../stores/canvas";
+import type { Card, Link } from "../stores/canvas";
 import { SUMMARY_SYNC_MODE, SYNC_MODE, type SyncMode } from "./config";
 import { getSummary, startSummary, waitJob, type Job, type ServerSummaryResponse } from "./http";
 import { toLocalCard } from "./snapshot";
@@ -35,11 +35,11 @@ export function toSummaryRun(r: ServerSummaryResponse): SummaryRun {
  */
 export async function requestSummary(
   canvasId: string, cards: Card[], instruction: string,
-  options: { signal?: AbortSignal; asOfDate?: string; titleOf?: (id: string) => string; onProgress?: (status: Job["status"]) => void; mode?: SyncMode; allCards?: Card[] } = {},
+  options: { signal?: AbortSignal; asOfDate?: string; titleOf?: (id: string) => string; onProgress?: (status: Job["status"]) => void; mode?: SyncMode; allCards?: Card[]; links?: Link[] } = {},
 ): Promise<SummaryRun> {
   if ((options.mode ?? SUMMARY_SYNC_MODE) !== "server") {
     options.onProgress?.("RUNNING");
-    return runLocalSummary(cards, instruction, options.asOfDate ?? null, options.titleOf ?? ((id) => id), options.signal, options.allCards);
+    return runLocalSummary(cards, instruction, options.asOfDate ?? null, options.titleOf ?? ((id) => id), options.signal, options.allCards, options.links);
   }
   const { jobId, summaryId } = await startSummary(canvasId, cards.map((c) => c.id), instruction, options.signal);
   const job = await waitJob(jobId, options.signal, (j) => options.onProgress?.(j.status));

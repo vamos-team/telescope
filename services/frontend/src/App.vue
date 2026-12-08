@@ -24,7 +24,7 @@ import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
 import { promptProgressMessage, summaryProgressMessage } from "./components/analysisLoading";
-import { isSummaryEvidenceLink, placeBeside, summarySources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
+import { isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -650,12 +650,13 @@ function openSummary(sources: string[], cardId?: string, instruction = "") {
   view.value = "canvas";
   promptOpen.value = true;
 }
-// 다시 생성: 지금 근거 선으로 이어진 카드를 근거로, 지난 지시를 채워 연다
+// 다시 생성: 지금 근거 선으로 이어진 카드(와 지난 실행에서 쓰지 못한 카드)를 근거로, 지난 지시를 채워 연다
 function regenerateSummary(cardId: string) {
   const c = cv.cards.find((x) => x.id === cardId);
   if (c?.kind !== "summary") return;
   const run = summaryRuns[String(c.summaryRunId)];
-  openSummary(summarySources(cardId, cv.cards, cv.links), cardId, typeof run === "object" ? run.instruction : "");
+  const last = typeof run === "object" ? run : null;
+  openSummary(regenerateSources(cardId, cv.cards, cv.links, last), cardId, last?.instruction ?? "");
 }
 function finalizeSummary(cardId: string, sid: string, cid: string) {
   promptText.value = "";
@@ -698,7 +699,7 @@ async function submitSummary() {
   const stillSame = () => !ctl.signal.aborted && cv.sessionId === sid && cv.canvasId === cid;
   try {
     const run = await requestSummary(cid, sources, text, {
-      signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle, allCards: cv.cards,
+      signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle, allCards: cv.cards, links: cv.links,
       onProgress: (status) => { if (stillSame()) promptJobStatus.value = status; },
     });
     if (!stillSame()) return;
