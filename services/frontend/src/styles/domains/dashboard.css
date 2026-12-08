@@ -54,23 +54,6 @@
   margin: 0;
 }
 
-.dk .cap.miss {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--status-warning);
-  font-weight: var(--weight-medium);
-}
-
-.dk .cap.miss::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  background: var(--status-warning);
-  flex: none;
-}
-
 /* --- DashPanel Body, Legend & SVG Chart --- */
 .dpanel {
   display: grid;

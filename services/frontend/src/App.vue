@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 페이지 = 캔버스(사용자가 근거를 모음) + 분석(AI 검토 · 질문 · 평가). 최좌측 아이콘 레일로 두 화면을 오감
 // 헤더: 로고(누르면 홈) · 페이지 제목 · 기준 시점 · 오른쪽 페이지 정보(협업자 편집)
-import { computed, ref, watch, onMounted, onUnmounted, nextTick } from "vue";
+import { computed, reactive, ref, watch, onMounted, onUnmounted, nextTick, useTemplateRef } from "vue";
 import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
@@ -21,6 +21,8 @@ import LinkEdge from "./components/nodes/LinkEdge.vue";
 import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
+import stellaImg from "./assets/ai/stella.png";
+import { promptProgressMessage } from "./components/analysisLoading";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -32,7 +34,7 @@ import { useCanvas, collaboratorColor, type Card, type TableCard } from "./store
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
 import { promptLayoutErrorMessage, type Job } from "./sync/http";
 import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
-import { api } from "./api";
+import { api, KIND_LABEL } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
@@ -53,8 +55,22 @@ function resizeSp(e: PointerEvent) {
   const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("resizing"); };
   window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); document.body.classList.add("resizing");
 }
-const linkMemo = ref(false), linkEdit = ref(false);  // 연결 바에서 메모 입력 칸 펼침 · 버튼으로 펼쳤으면 바로 쓰는 중으로
-function toggleLinkMemo() { linkMemo.value = linkEdit.value = !linkMemo.value; }
+const linkEdit = ref(false);  // 선을 두 번 눌렀으면 있던 메모도 바로 쓰는 중으로
+const linkEditor = useTemplateRef("linkEditor");
+// 선 메모를 지우면 입력 칸을 새로 만들어 빈 입력 상태로 돌린다
+const linkMemoRev = ref(0);
+function removeLinkMemo(id: string) { cv.setLinkMemo(id, ""); linkEdit.value = false; linkMemoRev.value++; }
+// 선택 바에서 한 장만 빼기. 한 장이 남으면 바가 닫히고 그 카드가 고른 상태가 된다
+function unpick(id: string) {
+  cv.selected = cv.selected.filter((x) => x !== id);
+  active.value = cv.selected.length === 1 ? cv.selected[0] : null;
+}
+// 연결 바 · 선택 바의 카드 알약에 붙이는 카드 종류
+function cardKind(id: string) {
+  const c = cv.cards.find((x) => x.id === id);
+  if (c?.kind === "doc") { const d = api.docs.get(c.docId); return d ? KIND_LABEL[d.kind] : "문서"; }
+  return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : "비교";
+}
 const infoOpen = ref(false); // 페이지 정보 팝오버
 const sidebarMenu = ref<{ side: "left" | "right"; x: number; y: number }>();
 function openSidebarMenu(event: MouseEvent, side: "left" | "right") {
@@ -75,40 +91,68 @@ function hideSidebar() {
     side === "left" ? ".float.fl" : ".float.fr",
   )?.focus());
 }
-const cardResizeCursor = ref<"col-resize" | "row-resize" | "nwse-resize">();
+// 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
+// 왼쪽 · 위 변 조절로 옮긴 위치는 저장 좌표(cv.cards)와 분리한 화면 상태로 둔다. 크기도 저장하지 않으므로 다시 열면 둘 다 원래대로(#553).
+// 카드를 끌어 옮기면 그때 저장 좌표에 합친다
+const resizeShift = reactive(new Map<string, { x: number; y: number }>());
+function foldResizeShift(id: string) {
+  const sh = resizeShift.get(id), c = cv.cards.find((k) => k.id === id);
+  if (!sh || !c) return;
+  resizeShift.delete(id);
+  cv.nudge(id, c.x + sh.x, c.y + sh.y);
+}
+type ResizeCursor = "ew-resize" | "ns-resize" | "nwse-resize" | "nesw-resize";
+const cardResizeCursor = ref<ResizeCursor>();
 const resizingCard = ref(false);
+const RESIZE_EDGE = 7;
 function cardResizeEdge(event: MouseEvent, target = event.target as Element | null) {
   if (!cv.canEdit) return;
-  if (!target || target.closest(".vue-flow__handle")) return;
+  // 연결점과 카드 안 조작 요소(버튼 · 입력)는 테두리 근처여도 조절하지 않는다(낮은 확대율에서 헤더 버튼 클릭을 가로채지 않게)
+  if (!target || target.closest(".vue-flow__handle, button, input, select, textarea, a, [contenteditable]")) return;
   const node = target.closest<HTMLElement>(".vue-flow__node");
   const card = node?.querySelector<HTMLElement>(".card");
   if (!node || !card) return;
   const box = card.getBoundingClientRect();
   const x = event.clientX, y = event.clientY;
   if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
-  const widthEdge = x >= box.right - 7;
-  const heightEdge = y >= box.bottom - 7;
-  if (!widthEdge && !heightEdge) return;
-  const cursor = widthEdge && heightEdge ? "nwse-resize" : widthEdge ? "col-resize" : "row-resize";
-  return { node, card, box, widthEdge, heightEdge, cursor } as const;
+  const dx = x >= box.right - RESIZE_EDGE ? 1 : x <= box.left + RESIZE_EDGE ? -1 : 0;
+  const dy = y >= box.bottom - RESIZE_EDGE ? 1 : y <= box.top + RESIZE_EDGE ? -1 : 0;
+  if (!dx && !dy) return;
+  const cursor: ResizeCursor = !dy ? "ew-resize" : !dx ? "ns-resize" : dx === dy ? "nwse-resize" : "nesw-resize";
+  return { node, card, box, dx, dy, cursor } as const;
 }
 
 function resizeCard(event: PointerEvent) {
   if (event.button !== 0) return;
   const edge = cardResizeEdge(event);
   if (!edge) return;
-  const { node, card, box, widthEdge, heightEdge, cursor } = edge;
+  const { node, card, box, dx, dy, cursor } = edge;
+  const id = node.dataset.id;
   const x = event.clientX, y = event.clientY;
   event.preventDefault();
   event.stopPropagation();
-  if (node.dataset.id) selectCard(node.dataset.id);
+  if (id) selectCard(id);
   const scale = flow.viewport.value.zoom;
+  const cs = getComputedStyle(card);
+  const minW = parseFloat(cs.minWidth) || 260, minH = Math.max(100, parseFloat(cs.minHeight) || 0);
+  const w0 = box.width / scale, h0 = box.height / scale;
+  const sh0 = (id && resizeShift.get(id)) || { x: 0, y: 0 };
+  let sx = sh0.x, sy = sh0.y;
   card.setPointerCapture(event.pointerId);
   cardResizeCursor.value = cursor;
   resizingCard.value = true;
   function move(e: PointerEvent) {
-    if (widthEdge) card.style.width = `${Math.max(260, (box.width + e.clientX - x) / scale)}px`;
-    if (heightEdge) card.style.height = `${Math.max(100, (box.height + e.clientY - y) / scale)}px`;
+    if (dx) {
+      const w = Math.max(minW, w0 + dx * (e.clientX - x) / scale);
+      card.style.width = `${w}px`;
+      if (dx < 0) sx = sh0.x - (w - w0);
+    }
+    if (dy) {
+      const h = Math.max(minH, h0 + dy * (e.clientY - y) / scale);
+      card.style.height = `${h}px`;
+      if (dy < 0) sy = sh0.y - (h - h0);
+    }
+    if (id && (dx < 0 || dy < 0)) resizeShift.set(id, { x: sx, y: sy });
   }
   card.addEventListener("pointermove", move);
   card.addEventListener("lostpointercapture", (e) => {
@@ -220,7 +264,8 @@ const dstBottom = computed(() => new Set(allEdges.value.filter((e) => e.targetHa
 const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
-  return { id: c.id, type: c.kind, position: { x: c.x, y: c.y }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
+  const sh = resizeShift.get(c.id);
+  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
       srcRight.value.has(c.id) ? "has-sr" : "", srcLeft.value.has(c.id) ? "has-sl" : "",
       srcTop.value.has(c.id) ? "has-st" : "", srcBottom.value.has(c.id) ? "has-sb" : "",
@@ -232,6 +277,8 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
 let dragGroup: { anchorId: string; startX: number; startY: number; peers: [string, number, number][] } | null = null;
 function onNodeDragStart(e: NodeDragEvent) {
   stopFollowingByUser();
+  // 테두리 조절로 화면에서만 옮긴 위치를 끄는 카드들의 저장 좌표에 합친 뒤 끈다
+  for (const id of new Set([e.node.id, ...e.nodes.map((n) => n.id), ...cv.selected])) foldResizeShift(id);
   if (cv.selected.length > 1 && cv.selected.includes(e.node.id)) {
     const peers = cv.selected
       .filter((id) => id !== e.node.id)
@@ -279,9 +326,9 @@ const onEdgeClick = ({ edge }: EdgeMouseEvent) => {
 function onEdgeDblClick({ edge }: EdgeMouseEvent) {
   if (edge.data?.kind !== LINK_KIND || !cv.links.some((l) => l.id === edge.id)) return;
   selectLink(edge.id);
-  nextTick(() => { linkMemo.value = true; linkEdit.value = cv.canEdit && linkOwn.value; });
+  nextTick(() => { linkEdit.value = cv.canEdit && linkOwn.value; });
 }
-watch(selLink, () => { linkMemo.value = !!cv.links.find((l) => l.id === selLink.value)?.memo; linkEdit.value = false; });
+watch(selLink, () => { linkEdit.value = false; });
 const link = computed(() => cv.links.find((l) => l.id === selLink.value) ?? null);
 /** 고른 선에 메모가 없거나 내가 단 메모인지. 남의 선 메모는 고치지 못하고 연결도 끊지 못함 */
 const linkOwn = computed(() => !link.value?.memo || cv.ownsMemo(link.value.memoById, link.value.memoBy));
@@ -474,6 +521,7 @@ const promptText = ref("");
 const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
 const promptElapsed = ref(0);
+const promptAsk = computed(() => promptBusy.value ? promptProgressMessage(promptJobStatus.value, promptElapsed.value) : "무엇을 도와드릴까요?");
 const promptFeedback = ref<PromptFeedback | null>(null);
 const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
 const pendingPromptSave = ref<{
@@ -528,8 +576,12 @@ function finalizePromptPlacement(
     flow.fitView({ nodes: applied.cardIds, padding: 0.25, duration: 300, maxZoom: 1.1 });
   }, 200);
 }
+// 입력창이 스텔라 별 자리에서 펼쳐지도록, 열기 직전 별의 가로 위치를 화면 가운데 기준 오프셋으로 넘긴다(#553)
+const starOffset = ref(0);
 function openPrompt() {
   if (cv.readOnly || !PROMPT_ENABLED) return;
+  const star = promptBtn.value?.getBoundingClientRect();
+  if (star) starOffset.value = Math.round(star.left + star.width / 2 - window.innerWidth / 2);
   view.value = "canvas";
   promptOpen.value = true;
 }
@@ -540,6 +592,7 @@ function closePrompt(restoreFocus = true) {
 function onDockAfterEnter() {
   if (!promptOpen.value && restorePromptFocus) {
     restorePromptFocus = false;
+    // 포커스는 스텔라로 돌려준다. 키보드 포커스 표시는 옅은 토큰(--focus-ring-soft)으로 보인다
     promptBtn.value?.focus();
   }
 }
@@ -786,7 +839,8 @@ function pinch(e: WheelEvent) {
 // Safari 핀치(gesture 이벤트): 캔버스 밖에서만 막음. 캔버스 안은 통과시켜야 Safari 15+가 ctrl+wheel을 보내 위 pinch가 캔버스만 확대
 // ponytail: gesture만 보내는 Safari 14 이하는 캔버스 안 핀치가 화면을 확대함, 지원이 필요하면 gesturechange의 scale로 직접 확대
 const noGesture = (e: Event) => { if (!(e.target as Element).closest?.(".flow")) e.preventDefault(); };
-const typing = () => !!(document.activeElement as HTMLElement | null)?.closest("input,textarea,select,[contenteditable]");
+// 입력 중이거나 창(모달 · 달력 등 role=dialog) 안에 포커스가 있으면 캔버스 단축키(삭제 등)를 막는다(#553)
+const typing = () => !!(document.activeElement as HTMLElement | null)?.closest("input,textarea,select,[contenteditable],[role=dialog]");
 
 // ---- 서버 모드: 다른 사람 커서와 접속자 (docs/backend/api-spec.md 5.6) ----
 const realtime = SYNC_MODE === "server";
@@ -993,7 +1047,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, () => { clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, () => { resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1141,20 +1195,35 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
           </Panel>
           <!-- Shift로 두 장 이상 고르면: 메모 연결 · 비교하기 (비교 대상이 아니면 버튼·안내 숨김) -->
           <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">
+            <ul class="slist" aria-label="선택한 카드">
+              <li v-for="id in cv.selected" :key="id" class="lend"><span class="tag">{{ cardKind(id) }}</span><b :title="cv.cardTitle(id)">{{ cv.cardTitle(id) }}</b>
+                <button type="button" class="unpick" :aria-label="`${cv.cardTitle(id)} 선택에서 빼기`" title="선택에서 빼기" @click="unpick(id)">✕</button></li>
+            </ul>
+            <div class="sacts">
             <span>{{ cv.selected.length }}장 선택</span>
+            <button type="button" class="clear" @click="clearSel">전체 해제</button>
             <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
             <button v-if="pickedTables.length >= 2" class="primary" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">비교하기</button>
-            <button aria-label="선택 해제" @click="clearSel">✕</button>
+            </div>
           </Panel>
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
-            <div class="lhead"><b class="lfrom">{{ cv.cardTitle(link.source) }}</b><span class="arr" aria-label="에서">→</span><b class="lto">{{ cv.cardTitle(link.target) }}</b>
-              <button v-if="cv.canEdit && linkOwn" class="lx" @click="cv.removeLink(link.id); selLink = null">연결해제</button></div>
-            <div v-if="cv.canEdit" class="lacts">
-              <button :aria-pressed="linkMemo" :aria-label="link.memo ? '메모 보기' : '메모 입력'" @click="toggleLinkMemo">{{ linkMemo ? "−" : "+" }}</button>
+            <div class="lhead">
+              <div class="lend"><span class="tag">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
+              <span class="arr" aria-label="에서">→</span>
+              <div class="lend"><span class="tag">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
+              <span class="hbtns"><button v-if="cv.canEdit && linkOwn" aria-label="연결 해제" title="연결 해제" @click="cv.removeLink(link.id); selLink = null">✕</button></span>
             </div>
-            <div v-if="linkMemo || (cv.readOnly && link.memo)" class="lmemo">
-              <MemoEditor :key="`${link.id}:${linkEdit}`" :text="link.memo" :readonly="cv.readOnly || !linkOwn" :edit-now="linkEdit" autofocus placeholder="메모" @save="(t) => cv.setLinkMemo(link!.id, t)" /></div>
+            <!-- 연필 · 휴지통은 메모에 붙는다. 휴지통은 메모만 지우고 연결은 남긴다 -->
+            <div v-if="cv.canEdit || link.memo" class="lmrow">
+              <MemoEditor ref="linkEditor" :key="`${link.id}:${linkEdit}:${linkMemoRev}`" :text="link.memo" :readonly="cv.readOnly || !linkOwn" :edit-now="linkEdit" :autofocus="linkEdit" placeholder="메모" @save="(t) => cv.setLinkMemo(link!.id, t)" />
+              <span v-if="cv.canEdit && linkOwn && link.memo && linkEditor && !linkEditor.editing" class="lmacts">
+                <button aria-label="메모 수정" title="수정" @click="linkEditor.edit()">
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 3.5l3 3L7 16H4v-3z" /></svg></button>
+                <button aria-label="메모 삭제" title="메모 삭제" @click="removeLinkMemo(link.id)">
+                  <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.8 10h6.4L14 6M8.5 9v4.5M11.5 9v4.5" /></svg></button>
+              </span>
+            </div>
           </Panel>
           <!-- 자동 배치와 휴지통 -->
           <Panel v-if="!cv.readOnly" position="top-left" class="tools canvas-organize">
@@ -1184,26 +1253,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
               <button :aria-pressed="cv.unit === 'eok'" @click="cv.unit = 'eok'">억원</button>
             </div>
           </Panel>
-          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 · AI 프롬프트. AI 입력창이 열리면 같은 자리를 부드럽게 대체한다(#528) -->
+          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). AI 입력창이 열리면 숨고, 입력창은 아래 prompt-layer에 뜬다(#528, #553) -->
           <Panel position="bottom-center" class="dock-slot">
-            <Transition name="dock-morph" mode="out-in" @after-enter="onDockAfterEnter">
-              <CanvasPromptBar
-                v-if="promptOpen && !cv.readOnly"
-                key="prompt"
-                v-model:prompt="promptText"
-                :page-quarter="cv.pageQuarter"
-                :busy="promptBusy"
-                :job-status="promptJobStatus"
-                :elapsed-sec="promptElapsed"
-                :feedback="promptFeedback"
-                :retry-label="pendingPromptSave ? '다시 저장' : undefined"
-                @submit="submitPrompt"
-                @retry="retryPromptAction"
-                @cancel-job="cancelPromptJob"
-                @close="closePrompt"
-                @clear-feedback="promptFeedback = null; pendingPromptSave = null"
-              />
-              <div v-else key="dock" class="dockbar">
+            <Transition name="dock-morph" @after-enter="onDockAfterEnter">
+              <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
+              <div class="dockbar">
                 <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
                 <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
@@ -1213,9 +1267,11 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <button v-if="!cv.readOnly" ref="promptBtn" class="primary ai-trigger" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'AI로 카드 배치 (/)' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6z" /></svg></button>
               </div>
+              <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
+              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'Stella ✦' : 'AI 카드 배치 서버 연동 준비 중'" aria-label="AI 프롬프트 입력창 열기" @click="openPrompt">
+                <img :src="stellaImg" alt="" draggable="false" /></button>
+            </div>
             </Transition>
           </Panel>
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
@@ -1235,6 +1291,35 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
       <SourcePanel @contextmenu="openSidebarMenu($event, 'right')" :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
+      <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
+           캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
+      <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
+        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer" :style="{ '--star-x': `${starOffset}px` }">
+          <div class="prompt-scrim" aria-hidden="true" />
+          <!-- 하단바의 스텔라가 입력창 위 가운데로 옮겨 와 묻는다(#553) -->
+          <div class="prompt-host" :class="{ busy: promptBusy }">
+            <img :src="stellaImg" alt="" draggable="false" />
+            <!-- 평소엔 질문, 카드 배치 중에는 진행 문구로 바뀐다(스크린리더에 진행 상황을 알림) -->
+            <Transition name="ph-swap" mode="out-in">
+              <span :key="promptAsk" class="ph-ask" :role="promptBusy ? 'status' : undefined" :aria-live="promptBusy ? 'polite' : undefined" :aria-hidden="promptBusy ? undefined : 'true'">{{ promptAsk }}</span>
+            </Transition>
+          </div>
+          <CanvasPromptBar
+            v-model:prompt="promptText"
+            :page-quarter="cv.pageQuarter"
+            :busy="promptBusy"
+            :job-status="promptJobStatus"
+            :elapsed-sec="promptElapsed"
+            :feedback="promptFeedback"
+            :retry-label="pendingPromptSave ? '다시 저장' : undefined"
+            @submit="submitPrompt"
+            @retry="retryPromptAction"
+            @cancel-job="cancelPromptJob"
+            @close="closePrompt"
+            @clear-feedback="promptFeedback = null; pendingPromptSave = null"
+          />
+        </div>
+      </Transition>
     </div>
 
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->

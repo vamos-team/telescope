@@ -56,6 +56,8 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, PredictionRequest> predictionByJobId = boundedMap();
     /** 카드 구성 작업의 요청(#527). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, CardPlanRequest> cardPlanByJobId = boundedMap();
+    /** 평가 작업의 요청(#289). 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, EvaluationRequest> evaluationByJobId = boundedMap();
 
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
@@ -74,6 +76,14 @@ public class PythonAiClientStub implements PythonAiClient {
     public JobStartResponse startCardPlan(CardPlanRequest request) {
         JobStartResponse response = startJob("card-plan", request.cardPlanRunId());
         cardPlanByJobId.put(response.jobId(), request);
+        return response;
+    }
+
+    /** 예측 평가 작업을 시작한다(#289). 결과는 {@link #fakeEvaluationResult}로 만든다. */
+    @Override
+    public JobStartResponse startEvaluation(EvaluationRequest request) {
+        JobStartResponse response = startJob("evaluation", request.evaluationRunId());
+        evaluationByJobId.put(response.jobId(), request);
         return response;
     }
 
@@ -106,9 +116,11 @@ public class PythonAiClientStub implements PythonAiClient {
         AnalysisRequest analysis = analysisByJobId.get(jobId);
         PredictionRequest prediction = predictionByJobId.get(jobId);
         CardPlanRequest cardPlan = cardPlanByJobId.get(jobId);
+        EvaluationRequest evaluation = evaluationByJobId.get(jobId);
         Object result = analysis != null ? fakeAnalysisResult(analysis)
                 : prediction != null ? fakePredictionResult(prediction)
-                : cardPlan != null ? fakeCardPlanResult(cardPlan) : fakeResult();
+                : cardPlan != null ? fakeCardPlanResult(cardPlan)
+                : evaluation != null ? fakeEvaluationResult(evaluation) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -223,6 +235,54 @@ public class PythonAiClientStub implements PythonAiClient {
         meta.put("warnings", List.of(FAKE_NOTICE));
         meta.put("dataVersionId", request.dataVersion() == null ? null : request.dataVersion().id());
         return Map.of("schemaVersion", 1, "questions", questions, "assumptions", assumptions, "meta", meta);
+    }
+
+    /**
+     * 계약(docs/ai/agent-evaluation.md 5장) 모양의 가짜 평가 결과(#289). job-shell 가짜 모드({@code fake_evaluation_result})와
+     * 같은 규칙으로, 리포트·쟁점·가정 대조 없이 질문마다 빗나감 판정만 둔다. 그래서 research의 근거 확인을 그대로 통과한다.
+     */
+    static Map<String, Object> fakeEvaluationResult(EvaluationRequest request) {
+        List<Map<String, Object>> matches = new ArrayList<>();
+        if (request.prediction().get("questions") instanceof List<?> questions) {
+            for (Object q : questions) {
+                if (q instanceof Map<?, ?> question && question.get("id") instanceof String id) {
+                    Map<String, Object> match = new LinkedHashMap<>();
+                    match.put("questionId", id);
+                    match.put("question", question.get("q") instanceof String text ? text : "");
+                    match.put("issueId", null);
+                    match.put("verdict", "off");
+                    match.put("reason", FAKE_NOTICE);
+                    matches.add(match);
+                }
+            }
+        }
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("quarter", request.window().quarter());
+        target.put("label", request.window().quarter());
+        target.put("from", request.window().from().toString());
+        target.put("to", request.window().to().toString());
+        target.put("asOfDate", request.asOfDate().toString());
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("warnings", List.of(FAKE_NOTICE));
+        meta.put("blankedTexts", List.of());
+        meta.put("droppedIds", 0);
+        meta.put("reportsRead", 0);
+        meta.put("pdfRead", 0);
+        meta.put("dataVersionId", request.dataVersion() == null ? null : request.dataVersion().id());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("schemaVersion", 1);
+        result.put("target", target);
+        result.put("issueBasis", null);
+        result.put("summary", FAKE_NOTICE);
+        result.put("reports", List.of());
+        result.put("issues", List.of());
+        result.put("matches", matches);
+        result.put("missed", List.of());
+        result.put("checks", List.of());
+        result.put("precision", null);
+        result.put("recall", null);
+        result.put("meta", meta);
+        return result;
     }
 
     /** 최근 {@link #MAX_TRACKED_JOBS}개만 남기는 스레드 안전 맵. 스텁을 오래 띄워도 메모리가 계속 늘지 않게 한다. */

@@ -15,6 +15,8 @@ class JobType(StrEnum):
     PREDICTION = "prediction"
     # 프롬프트 카드 구성(#527, docs/backend/card-plan.md). 문장으로 캔버스 카드·연결 배치안을 만든다
     CARD_PLAN = "card-plan"
+    # 예측 평가(#289, docs/ai/agent-evaluation.md). 질문 생성 결과를 기준 시점 이후 리포트·실적과 견준다
+    EVALUATION = "evaluation"
     DATA_SYNC = "data-sync"
 
 

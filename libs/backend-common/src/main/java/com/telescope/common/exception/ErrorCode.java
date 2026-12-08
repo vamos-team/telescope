@@ -44,6 +44,9 @@ public enum ErrorCode {
     // 질문 생성(#219). 근거가 충분한 주장만 넘기므로 하나도 없으면 시작하지 않는다(전체 결과로 되돌리지 않음, A10)
     PREDICTION_NO_SUPPORTED_CLAIM(HttpStatus.CONFLICT, "P001", "근거가 충분한 주장이 없습니다."),
     PREDICTION_ANALYSIS_NOT_DONE(HttpStatus.CONFLICT, "P002", "검토가 아직 끝나지 않았습니다."),
+    // 예측 평가(#289). 평가할 질문 결과가 없거나, 평가 기간(평가 분기가 끝난 다음 날부터)이 아직 시작되지 않음
+    EVALUATION_NO_PREDICTION(HttpStatus.CONFLICT, "P003", "평가할 예상 질문이 없습니다. 질문을 먼저 생성해 주세요."),
+    EVALUATION_NOT_READY(HttpStatus.CONFLICT, "P004", "다음 분기 자료가 아직 없습니다."),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C999", "서버 내부 오류가 발생했습니다.");
 
     private final HttpStatus status;

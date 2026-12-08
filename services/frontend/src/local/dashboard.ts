@@ -1023,8 +1023,6 @@ export function panelEvidenceSources(id: string): PanelEvidenceSources {
     noTableCount,
   };
 }
-/** 패널에서 값은 있지만 근거 표가 없는 칸 수 (D32, 카드 바닥 "근거 표 없는 값 {n}개") */
-export const noTableCountOf = (id: string) => panelEvidenceSources(id).noTableCount;
 /** 두 카드가 대시보드와 그 산출 근거 공시 표 쌍인지 판별하고 { table, dash }로 정규화한다. */
 export function matchDashEvidencePair<
   T extends { kind: string; tableId?: string; panel?: string }

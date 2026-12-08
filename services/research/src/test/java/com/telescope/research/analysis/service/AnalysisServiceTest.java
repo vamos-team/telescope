@@ -100,6 +100,7 @@ class AnalysisServiceTest {
     @Autowired DataVersionRepository dataVersionRepository;
     @Autowired TransactionTemplate tx;
     @Autowired QuestionResults questionResults;
+    @Autowired EvaluationResults evaluationResults;
 
     Long canvasId;
     Long owner;
@@ -118,8 +119,9 @@ class AnalysisServiceTest {
         canvas.roles.put(editor, "edit");
         canvas.roles.put(viewer, "view");
         ai.reset();
-        Mockito.reset(documentService, dataSyncService, questionResults);
+        Mockito.reset(documentService, dataSyncService, questionResults, evaluationResults);
         when(questionResults.of(any())).thenReturn(QuestionResult.NONE);
+        when(evaluationResults.of(any())).thenReturn(null);
         document = savedDocument();
         when(documentService.analysisDocuments(any(), any(), any())).thenReturn(List.of(document));
         when(dataSyncService.activeVersion()).thenReturn(Optional.empty());
@@ -268,6 +270,7 @@ class AnalysisServiceTest {
         assertThat(running.questions()).isNull();
         assertThat(running.assumptions()).isNull();
         assertThat(running.missingInputs()).isNull();
+        assertThat(running.evaluation()).isNull();
         assertThat(running.review()).isNull();
         assertThat(running.droppedCiteCount()).isNull();
         assertThat(running.warnings()).containsExactly("비교 카드 c9의 원본 카드가 없습니다.");
@@ -280,7 +283,10 @@ class AnalysisServiceTest {
 
         when(questionResults.of(id)).thenReturn(new QuestionResult(Map.of("title", "리포트"),
                 List.of(Map.of("id", "q1", "q", "질문")), List.of(), List.of("주가")));
+        when(evaluationResults.of(id)).thenReturn(Map.of("schemaVersion", 1, "matches", List.of()));
         AnalysisResponse done = analysisService.get(viewer, id);
+        // 예측 평가(#289)는 평가 기능이 고른 가장 최근 성공 결과를 그대로 싣는다
+        assertThat(done.evaluation()).isEqualTo(Map.of("schemaVersion", 1, "matches", List.of()));
         assertThat(done.report()).isEqualTo(Map.of("title", "리포트"));
         assertThat(done.questions()).containsExactly(Map.of("id", "q1", "q", "질문"));
         assertThat(done.assumptions()).isEmpty();
@@ -416,6 +422,11 @@ class AnalysisServiceTest {
         QuestionResults questionResults() {
             return Mockito.mock(QuestionResults.class);
         }
+
+        @Bean
+        EvaluationResults evaluationResults() {
+            return Mockito.mock(EvaluationResults.class);
+        }
     }
 
     /** 권한과 캔버스 상태를 정할 수 있는 canvas 서비스 대역. 운영은 HttpCanvasClient. */
@@ -474,6 +485,11 @@ class AnalysisServiceTest {
 
         @Override
         public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public JobStartResponse startEvaluation(com.telescope.research.infra.python.EvaluationRequest request) {
             throw new UnsupportedOperationException();
         }
 

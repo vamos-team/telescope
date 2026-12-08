@@ -156,6 +156,44 @@ class CardPlanJobRequest(CamelModel):
         return self
 
 
+# 평가 분기 형식(agent-evaluation.md 2.2). 예: 2026Q2
+EVALUATION_QUARTER = r"^\d{4}Q[1-4]$"
+
+
+class EvaluationWindow(CamelModel):
+    """평가 분기와 리포트 기간(agent-evaluation.md 2.2). JSON은 `from`·`to`이고, payload에는 `start`·`end`로 남는다
+    (agent는 둘 다 읽는다)."""
+
+    quarter: str = Field(pattern=EVALUATION_QUARTER)
+    start: date = Field(alias="from")
+    end: date = Field(alias="to")
+
+
+class EvaluationJobRequest(CamelModel):
+    """예측 평가(EVALUATION) 요청(#289). 계약은 docs/ai/agent-evaluation.md 6장, ai-contract 2.14.
+
+    평가 기준 시점(`asOfDate`)은 JobContext로만, 판은 `_scope`로 고정한다. 평가는 공용 문서 조각을 쓰지 않아 허용 문서를
+    받지 않는다(리포트는 agent가 읽고, 실적은 판에서 읽는다). 저장된 질문 생성 결과와 그때 넘긴 주장을 실어 보낸다."""
+
+    evaluation_run_id: NonEmptyStr
+    prediction_run_id: NonEmptyStr
+    as_of_date: date
+    prediction_as_of_date: date
+    window: EvaluationWindow
+    data_version: DataVersionRef | None = None
+    prediction: dict[str, Any]
+    review: dict[str, Any]
+
+    @model_validator(mode="after")
+    def _check(self) -> "EvaluationJobRequest":
+        """평가 기간이 예측 기준 시점 뒤에 시작하고 평가 기준 시점을 담는지 확인한다(`from > predictionAsOfDate`,
+        `from ≤ asOfDate ≤ to`). research가 계산하지만 기준 시점은 서버가 강제하는 값이라 여기서도 막는다."""
+        w = self.window
+        if not self.prediction_as_of_date < w.start <= self.as_of_date <= w.end:
+            raise ValueError("평가 기간은 예측 기준 시점 뒤에 시작하고 평가 기준 시점을 담아야 합니다.")
+        return self
+
+
 class DataSyncActiveVersion(CamelModel):
     """적재의 비교 기준 판(#487). 워커는 이 판의 단계별 지문과 비교해 바뀐 단계만 다시 만든다."""
 
@@ -261,6 +299,20 @@ def start_prediction(body: PredictionJobRequest, service: ServiceDep) -> JobStar
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.prediction_run_id,
         **_scope(body.data_version, body.allowed_documents),
+    )
+    return JobStartResponse(job_id=job_id)
+
+
+@router.post("/evaluation", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
+def start_evaluation(body: EvaluationJobRequest, service: ServiceDep) -> JobStartResponse:
+    """예측 평가를 시작한다(#289). 같은 evaluationRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
+    job_id = service.create_job(
+        JobType.EVALUATION,
+        _payload(body),
+        as_of_date=body.as_of_date,
+        allowed_document_version_ids=[],
+        idempotency_key=body.evaluation_run_id,
+        **_scope(body.data_version, []),
     )
     return JobStartResponse(job_id=job_id)
 

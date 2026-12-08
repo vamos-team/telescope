@@ -31,6 +31,8 @@ import java.util.Map;
  * @param assumptions      같은 실행의 가정({@code a1}…). 규칙은 {@code questions}와 같다
  * @param missingInputs    같은 실행에서 질문을 만들 때 빠진 입력(예: {@code price}, {@code prev_report}). 성공한 실행이 없거나
  *                         빠진 입력이 없으면 {@code null}
+ * @param evaluation       가장 최근에 성공한 예측 평가 결과(docs/ai/agent-evaluation.md 5장 모양, 근거 확인을 거친 것)에
+ *                         {@code evaluatedAt}을 더한 것(#289). 평가한 적이 없거나 성공한 평가가 없으면 {@code null}
  */
 public record AnalysisResponse(
         Long id,
@@ -50,6 +52,7 @@ public record AnalysisResponse(
         Map<String, Object> report,
         List<Map<String, Object>> questions,
         List<Map<String, Object>> assumptions,
-        List<String> missingInputs
+        List<String> missingInputs,
+        Map<String, Object> evaluation
 ) {
 }
