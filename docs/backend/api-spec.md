@@ -480,8 +480,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 | API | 하는 일 | 설명 |
 |---|---|---|
-| `GET /api/v1/canvases` | 내 캔버스 목록 | 화면 명세 3.1 |
-| `POST /api/v1/canvases` | 만들기 | 화면 명세 3.2 |
+| `GET /api/v1/canvases` | 내 캔버스 목록. 항목마다 만든 곳 `createdSource`(`web` · `stela`, #570) | 화면 명세 3.1 |
+| `POST /api/v1/canvases` | 만들기. 만든 곳은 편집 저장과 같은 규칙(`X-Client-Source` → `User-Agent`, 5.2)으로 정한다(#570) | 화면 명세 3.2 |
 | `GET /api/v1/canvases/{id}` | 열기 | 5.4 |
 | `PATCH /api/v1/canvases/{id}` | 이름 변경 | 화면 명세 3.3 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
