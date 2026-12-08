@@ -117,26 +117,62 @@ public class Job extends BaseTimeEntity {
     }
 
     /**
-     * ai 서비스가 알려 준 상태를 반영한다. 폴링 때마다 호출되므로 예외 대신 무시하는 경우가 있다.
-     *  이미 종료됐거나 같은 상태면 아무것도 하지 않는다.
-     *  ai가 QUEUED라고 해도 되돌리지 않는다.
-     *  RUNNING을 건너뛰고 바로 SUCCEEDED를 받으면 시작 처리 후 완료한다.
+     * ai 서비스가 알려 준 상태를 반영한다. 시각은 반영하는 지금({@code now})으로 남긴다.
+     * ai가 시각을 주면 {@link #syncFrom(JobStatus, String, LocalDateTime, LocalDateTime, LocalDateTime)}를 쓴다.
      */
     public void syncFrom(JobStatus aiStatus, String aiErrorMessage, LocalDateTime now) {
-        if (isTerminal() || status == aiStatus) {
+        syncFrom(aiStatus, aiErrorMessage, now, null, null);
+    }
+
+    /**
+     * ai 서비스가 알려 준 상태와 시각을 반영한다. 폴링 때마다 호출되므로 예외 대신 무시하는 경우가 있다.
+     *  이미 종료됐으면 아무것도 하지 않는다.
+     *  ai가 QUEUED라고 해도 되돌리지 않는다.
+     *  RUNNING을 건너뛰고 바로 SUCCEEDED를 받으면 시작 처리 후 완료한다.
+     *
+     * <p>시각(#580): 조회한 시각이 아니라 ai가 실제로 시작·종료한 시각({@code aiStartedAt}, {@code aiFinishedAt})을 남긴다.
+     * 시작 시각은 접수할 때 넣어 둔 값(접수 시각)을 ai가 실제로 시작한 시각으로 고친다. 그래서 {@code startedAt - createdAt}이
+     * ai 대기열에서 기다린 시간이 된다. ai가 시각을 주지 않으면(예전 ai) 지금까지처럼 {@code now}를 쓴다.
+     * 두 서버의 시계가 조금 어긋나도 종료가 시작보다 앞서지 않게 맞춘다.
+     */
+    public void syncFrom(JobStatus aiStatus, String aiErrorMessage, LocalDateTime now,
+                         LocalDateTime aiStartedAt, LocalDateTime aiFinishedAt) {
+        if (isTerminal()) {
+            return;
+        }
+        if (status == aiStatus) {
+            correctStartedAt(aiStartedAt);
             return;
         }
         switch (aiStatus) {
             case QUEUED -> { }
-            case RUNNING -> start(now);
+            case RUNNING -> start(aiStartedAt != null ? aiStartedAt : now);
             case SUCCEEDED -> {
                 if (status == JobStatus.QUEUED) {
-                    start(now);
+                    start(aiStartedAt != null ? aiStartedAt : now);
+                } else {
+                    correctStartedAt(aiStartedAt);
                 }
-                succeed(now);
+                succeed(finishTime(aiFinishedAt, now));
             }
-            case FAILED -> fail(aiErrorMessage, now);
+            case FAILED -> {
+                correctStartedAt(aiStartedAt);
+                fail(aiErrorMessage, finishTime(aiFinishedAt, now));
+            }
         }
+    }
+
+    /** ai가 실제로 시작한 시각을 알면 시작 시각을 그 값으로 고친다. */
+    private void correctStartedAt(LocalDateTime aiStartedAt) {
+        if (aiStartedAt != null) {
+            this.startedAt = aiStartedAt;
+        }
+    }
+
+    /** 종료 시각: ai 값이 있으면 그 값, 없으면 지금. 시작보다 앞서면(시계 차이) 시작 시각으로 맞춘다. */
+    private LocalDateTime finishTime(LocalDateTime aiFinishedAt, LocalDateTime now) {
+        LocalDateTime finished = aiFinishedAt != null ? aiFinishedAt : now;
+        return startedAt != null && finished.isBefore(startedAt) ? startedAt : finished;
     }
 
     /**
