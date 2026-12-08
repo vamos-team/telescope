@@ -117,7 +117,8 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
 
     assert result["schemaVersion"] == 1
     claim = result["summary"]
-    assert set(claim) == {"title", "claims", "body", "gaps", "cites", "companies", "tags"}
+    assert set(claim) == {"title", "claims", "body", "gaps", "charts", "cites", "companies", "tags"}
+    assert claim["charts"] == [] and result["meta"]["droppedCharts"] == 0  # 차트 칸은 늘 있다
     assert claim["title"] == "SKT 감가상각비 정리" and result["meta"]["titleRewritten"] is True  # 초안에 제목이 없으면 코드가 만든다
     assert claim["gaps"] == ["감가상각비 감소가 이익 개선의 원인인지는 고른 근거로 확인되지 않는다"]
     assert claim["body"].endswith("[doc:41].")
@@ -994,3 +995,158 @@ def test_body_has_no_markdown_and_keeps_paragraphs():
         "다만 원인은 고른 근거로 확인되지 않는다.")
     assert not any(ch in result["summary"]["body"].replace(f"[{SKT}#r5c0]", "").replace(f"[{SKT}#r5c1]", "") for ch in "#*`|")
     assert result["meta"]["blankedSentences"] == 0
+
+
+# ── 차트(charts[], owner 결정 PR #632) ──────────────────────────────────────────
+
+PERF = {SKT: [_cell(1, 0, "매출", "rev", "SKT", "2025Q4", 4500.0, "2026-03-18"),
+              _cell(1, 1, "매출", "rev", "SKT", "2024Q4", 4400.0, "2025-03-19"),
+              _cell(2, 0, "영업이익", "op", "SKT", "2025Q4", 410.2, "2026-03-18"),
+              _cell(2, 1, "영업이익", "op", "SKT", "2024Q4", 352.4, "2025-03-19")],
+        KT: [_cell(1, 0, "매출", "rev", "KT", "2025Q4", 6500.0, "2026-03-19")]}
+PERF_CARD = {"id": "c-perf", "kind": "table", "tableId": SKT, "rows": [1, 2], "cols": [0, 1], "vcol": 0}
+OP_CLAIM = {"text": "SKT 영업이익은 4Q24 352.4억원에서 4Q25 410.2억원으로 늘었다", "cites": [f"[{SKT}#r2c0]", f"[{SKT}#r2c1]"]}
+QUARTERS = ["2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4", "2026Q1"]
+
+
+def _spec(args: dict[str, str], *, late_pub: str = "2026-05-15") -> dict[str, Any]:
+    """build_chart가 주는 모양(snake_case). 마지막 분기(2026Q1)는 기준 시점 뒤 공시다."""
+    pubs = ["2024-08-14", "2024-11-14", "2025-03-19", "2025-05-15", "2025-08-14", "2025-11-14", "2026-03-18", late_pub]
+    points = [{"value": 300.0 + i, "cites": [f"[{SKT}#r2c{i}]"], "published_date": pub, "cites_complete": True}
+              for i, pub in enumerate(pubs)]
+    return {"spec_version": 1, "kind": args["kind"], "chart_type": "combo", "title": "SKT 매출·영업이익", "subtitle": "연결 · 분기",
+            "companies": [args["company"]], "basis": args["basis"], "period": args["period"], "unit": args["unit"],
+            "unit_label": "억원", "as_of_date": "2026-03-31", "data_version_id": 3, "labels": list(QUARTERS),
+            "series": [{"name": "영업이익", "company": args["company"], "format": "amount", "mark": "bar", "axis": "left",
+                        "highlight": False, "points": points}],
+            "reference_lines": [], "missing_count": 0}
+
+
+def _chart_run(draft_charts, *, claims=(OP_CLAIM,), selected=("c-perf",), charts=None, calls=None):
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        return {**_draft(claims=list(claims)), "charts": draft_charts}
+
+    def fake_charts(ctx, args):
+        if calls is not None:
+            calls.append(dict(args))
+        return _spec(args)
+
+    sources = SummarySources(tables=lambda ctx, dv, card: list(PERF.get(card["tableId"], [])),
+                             doc_card=lambda ctx, doc, card: None, charts=charts or fake_charts)
+    cards = [PERF_CARD, {"id": "c-kt", "kind": "table", "tableId": KT, "rows": [1], "cols": [0]}]
+    result = build_summary(_ctx(), _payload(selected=list(selected), cards=cards), sources=sources, llm=fake_llm)
+    return result, seen
+
+
+def test_chart_options_come_only_from_selected_cards():
+    """허용 목록은 고른 카드의 회사와 대표 계정이 모두 있는 프리셋뿐이다. 차트 값은 LLM 입력에 없다."""
+    _, seen = _chart_run([])
+    ids = {o["id"] for o in seen["chartOptions"]}
+    assert ids == {"perf_combo:SKT:y:consolidated", "perf_combo:SKT:q:consolidated",
+                   "growth_rev_op:SKT:y:consolidated", "growth_rev_op:SKT:q:consolidated"}  # 순이익·부채가 없어 다른 프리셋은 없다
+    assert all(set(o) == {"id", "name"} for o in seen["chartOptions"])
+    assert not any(o["id"].split(":")[1] == "KT" for o in seen["chartOptions"])  # 고르지 않은 카드의 회사
+
+    _, seen = _chart_run([], selected=("c-perf", "c-kt"))
+    assert not any(o["id"].split(":")[1] == "KT" for o in seen["chartOptions"])  # KT는 매출만 있어 대표 계정(매출·영업이익)이 모자란다
+
+
+def test_picked_chart_is_built_trimmed_and_linked_to_claims():
+    """고른 차트는 build_chart(억원)로 계산하고, 근거 기간 범위(2024Q4~2025Q4)로 잘라 camelCase로 싣는다."""
+    calls: list[dict[str, str]] = []
+    result, _ = _chart_run([{"id": "perf_combo:SKT:q:consolidated", "claims": [0]}], calls=calls)
+
+    assert calls == [{"kind": "perf_combo", "company": "SKT", "period": "q", "basis": "consolidated", "unit": "eok"}]
+    [chart] = result["summary"]["charts"]
+    assert set(chart) == {"key", "claimIndexes", "panel", "args", "spec", "cites"}
+    assert chart["key"] == "ch1" and chart["claimIndexes"] == [0]
+    assert chart["panel"] == "v2:perf_combo:SKT:q:consolidated:eok" and chart["args"] == calls[0]
+    spec = chart["spec"]
+    assert spec["labels"] == ["2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4"]  # 근거 범위 밖 분기와 기준 시점 뒤 2026Q1은 없다
+    assert spec["specVersion"] == 1 and spec["chartType"] == "combo" and spec["unitLabel"] == "억원"
+    assert spec["dataset"] == {"dataVersionId": 3} and "dataVersionId" not in spec and "data_version_id" not in spec
+    points = spec["series"][0]["points"]
+    assert [p["value"] for p in points] == [302.0, 303.0, 304.0, 305.0, 306.0] and spec["missingCount"] == 0
+    assert set(points[0]) == {"value", "cites", "publishedDate", "citesComplete"}
+    assert chart["cites"] == [f"[{SKT}#r2c{i}]" for i in range(2, 7)]
+    assert not any(c["cite"] in chart["cites"] for c in result["summary"]["cites"])  # 차트 cite는 summary.cites에 넣지 않는다
+    assert result["meta"]["droppedCharts"] == 0 and result["meta"]["warnings"] == []
+
+
+def test_charts_outside_the_allow_list_are_dropped_with_warning():
+    """허용 목록에 없는 id(다른 회사, 대표 계정이 없는 프리셋, 지어낸 id)와 3개째는 버리고 build_chart를 부르지 않는다."""
+    calls: list[dict[str, str]] = []
+    picks = [{"id": "perf_combo:KT:y:consolidated", "claims": [0]}, {"id": "bs_le:SKT:y:consolidated", "claims": [0]},
+             {"id": "지어낸 차트", "claims": [0]}, {"id": "perf_combo:SKT:y:consolidated", "claims": [0]},
+             {"id": "perf_combo:SKT:y:consolidated", "claims": [0]},  # 같은 차트 두 번 → 하나만
+             {"id": "growth_rev_op:SKT:q:consolidated", "claims": [0]}, {"id": "perf_combo:SKT:q:consolidated", "claims": [0]}]
+    result, _ = _chart_run(picks, calls=calls)
+    assert [c["args"]["kind"] + ":" + c["args"]["period"] for c in result["summary"]["charts"]] == ["perf_combo:y", "growth_rev_op:q"]
+    assert [c["key"] for c in result["summary"]["charts"]] == ["ch1", "ch2"]
+    assert len(calls) == 2
+    assert result["meta"]["droppedCharts"] == 4
+    assert any("차트" in w for w in result["meta"]["warnings"])
+
+
+def test_chart_without_surviving_claim_or_values_is_dropped():
+    """이어진 주장이 확인에서 빠지면 차트도 버리고, 남은 주장으로 순번을 다시 매긴다. 기준 시점 뒤 값은 null이 된다."""
+    wrong = {"text": "SKT 영업이익은 4Q25 999.9억원이다", "cites": [f"[{SKT}#r2c0]"]}  # 틀린 숫자 → 빠짐
+    result, _ = _chart_run([{"id": "perf_combo:SKT:q:consolidated", "claims": [0]},
+                            {"id": "growth_rev_op:SKT:q:consolidated", "claims": [0, 1, 7]}], claims=(wrong, OP_CLAIM))
+    [chart] = result["summary"]["charts"]
+    assert chart["args"]["kind"] == "growth_rev_op" and chart["claimIndexes"] == [0] and chart["key"] == "ch1"
+    assert result["meta"]["droppedCharts"] == 1
+
+    def late(ctx, args):  # retrieval이 기준 시점 뒤 접수 값을 돌려준 경우(계약 위반)에도 값이 새지 않는다
+        spec = _spec(args)
+        for pt in spec["series"][0]["points"]:
+            pt["published_date"] = "2026-04-30"
+        return spec
+
+    result, _ = _chart_run([{"id": "perf_combo:SKT:q:consolidated", "claims": [0]}], charts=late)
+    assert result["summary"]["charts"] == [] and result["meta"]["droppedCharts"] == 1
+
+
+def test_chart_failure_does_not_fail_the_summary_and_no_options_without_data_version():
+    def boom(ctx, args):
+        raise PipelineError("retrieval 실패")
+
+    result, _ = _chart_run([{"id": "perf_combo:SKT:q:consolidated", "claims": [0]}], charts=boom)
+    assert result["summary"]["charts"] == [] and result["meta"]["droppedCharts"] == 1
+    assert result["summary"]["claims"]  # 정리는 그대로 나온다
+
+    seen: dict[str, Any] = {}
+    doc_only = build_summary(_ctx(), _payload(selected=["c-doc"], cards=[{"id": "c-doc", "kind": "doc", "docId": "17"}]),
+                             sources=_sources(), llm=lambda m, s: (seen.update(_evidence(m)), _draft())[1])
+    assert "chartOptions" not in seen and doc_only["summary"]["charts"] == []
+
+
+def test_selected_dash_card_allows_its_own_preset():
+    """고른 대시보드 카드의 프리셋은 대표 계정 조건과 상관없이 허용하고, 기간 범위는 그 카드의 근거 줄이다. kpis는 뺀다."""
+    def charts(ctx, args):
+        pt = lambda v, pub: {"value": v, "cites": [f"[{SKT}#r9c0]"], "published_date": pub, "cites_complete": True}
+        return {"spec_version": 1, "kind": args["kind"], "chart_type": "lines", "title": "SKT 안정성", "subtitle": "",
+                "companies": ["SKT"], "basis": "consolidated", "period": "y", "unit": args["unit"], "unit_label": "억원",
+                "as_of_date": "2026-03-31", "data_version_id": 3, "labels": ["2023", "2024", "2025"],
+                "series": [{"name": "부채비율", "company": "SKT", "format": "percent", "mark": "line", "axis": "left",
+                            "highlight": False, "points": [pt(140.0, "2024-03-20"), pt(135.0, "2025-03-19"), pt(130.0, "2026-03-18")]}],
+                "reference_lines": [{"value": 100, "label": "100%", "axis": "left"}], "missing_count": 0}
+
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        cites = sorted(ln["cite"] for ln in seen["lines"] if ln["period"] in ("2024", "2025"))
+        return {**_draft(claims=[{"text": "SKT 부채비율은 2024년 135.0%에서 2025년 130.0%로 낮아졌다", "cites": cites}]),
+                "charts": [{"id": "stab_ratios:SKT:y:consolidated", "claims": [0]}]}
+
+    cards = [{"id": "d1", "kind": "dash", "panel": "v2:stab_ratios:SKT:y:consolidated:bil"},
+             {"id": "d2", "kind": "dash", "panel": "v2:kpis:SKT:y:consolidated:bil"}]
+    sources = SummarySources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None, charts=charts)
+    result = build_summary(_ctx(), _payload(selected=["d1", "d2"], cards=cards), sources=sources, llm=fake_llm)
+    assert [o["id"] for o in seen["chartOptions"]] == ["stab_ratios:SKT:y:consolidated"]
+    [chart] = result["summary"]["charts"]
+    assert chart["spec"]["labels"] == ["2023", "2024", "2025"] and chart["spec"]["referenceLines"][0]["value"] == 100

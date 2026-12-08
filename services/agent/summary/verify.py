@@ -22,6 +22,7 @@ from analysis.common import evidence_label
 from job_shell.jobs.pipeline import PipelineError
 from prediction.pipeline import _same_direction, _same_period, numbers
 
+from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import period_text
 from summary.write import EvidencePoint, SummaryDraft
 
@@ -243,12 +244,13 @@ def _verify_title(raw: str, cited: list[dict[str, Any]], allowed: _Allowed) -> t
     return _fallback_title(cited), False
 
 
-def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int]:
+def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int, list[int]]:
     """주장 항목: 문장 안의 cite는 cites로 옮기고, 남은 cite가 없거나 그 cite의 숫자와 맞지 않으면 항목을 뺀다."""
     kept: list[dict[str, Any]] = []
+    kept_from: list[int] = []  # 남은 항목의 초안 순번(차트의 claimIndexes를 다시 매기는 데 쓴다)
     dropped_cites = 0
     dropped_items = 0
-    for p in points:
+    for i, p in enumerate(points):
         raw_cites = list(dict.fromkeys([*p.cites, *CITE_RE.findall(p.text)]))
         cites = [c for c in raw_cites if c in valid_cites]
         dropped_cites += len(raw_cites) - len(cites)
@@ -258,7 +260,8 @@ def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: 
             dropped_items += 1
             continue
         kept.append({"text": text, "cites": cites})
-    return kept, dropped_cites, dropped_items
+        kept_from.append(i)
+    return kept, dropped_cites, dropped_items, kept_from
 
 
 def verify(
@@ -274,6 +277,8 @@ def verify(
     warnings: list[str],
     data_version_id: int | None,
     prompt_hash: str,
+    charts: list[dict[str, Any]] | None = None,
+    dropped_charts: int = 0,
 ) -> dict[str, Any]:
     """초안을 확인하고 계약 7.3 모양의 결과 dict를 돌려준다. 확인을 통과한 주장은 앞에서 MAX_CLAIMS개, 빈 곳은 MAX_GAPS개만 남기고 자른 수는 droppedItems에 센다."""
     valid_cites = set(lines)
@@ -285,7 +290,8 @@ def verify(
     gap_dates = set(allowed.published.values()) | _all_dates(
         " ".join([instruction, *(m.get("text") or "" for m in memos)]))
 
-    claims, dropped_cites, dropped_items = _verify_points(draft.claims, valid_cites, allowed)
+    claims, dropped_cites, dropped_items, kept_from = _verify_points(draft.claims, valid_cites, allowed)
+    new_index = {old: new for new, old in enumerate(kept_from[:MAX_CLAIMS])}
     # 상한으로 자른 항목도 뺀 수에 센다. 지시와 어긋나는 사실이 뒤쪽에서 흔적 없이 사라지지 않게 한다
     dropped_items += max(0, len(claims) - MAX_CLAIMS)
     claims = claims[:MAX_CLAIMS]
@@ -321,6 +327,17 @@ def verify(
     ]
     subject = [lines[c] for c in dict.fromkeys(ordered) if c in lines]
     title, title_from_llm = _verify_title(draft.title, subject, allowed)
+
+    # 차트의 주장 순번을 남은 주장 기준으로 다시 매긴다. 이어진 주장이 모두 빠진 차트는 버린다
+    charts_out: list[dict[str, Any]] = []
+    for chart in charts or []:
+        indexes = sorted({new_index[i] for i in chart["claimIndexes"] if i in new_index})
+        if indexes:
+            charts_out.append({**chart, "key": f"ch{len(charts_out) + 1}", "claimIndexes": indexes})
+        else:
+            dropped_charts += 1
+    if dropped_charts:
+        warnings = [*warnings, CHART_DROPPED_WARNING]
     companies = sorted({ln["company"] for ln in subject if ln.get("company")})
     tags = sorted({t for ln in subject for t in ln.get("tags") or []})
 
@@ -331,6 +348,7 @@ def verify(
             "claims": claims,
             "body": body,
             "gaps": gaps,
+            "charts": charts_out,
             "companies": companies,
             "tags": tags,
             "cites": cites_out,
@@ -344,6 +362,7 @@ def verify(
             "blankedSentences": blanked,
             "dataVersionId": data_version_id,
             "titleRewritten": not title_from_llm,
+            "droppedCharts": dropped_charts,
             "promptHash": prompt_hash,
             "warnings": list(dict.fromkeys(warnings)),
         },

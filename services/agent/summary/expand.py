@@ -172,6 +172,7 @@ def expand(
     titles: dict[str, str] = {}
     fetched: dict[str, dict[str, dict[str, Any]]] = {}  # 표 카드 ID → 그 카드의 근거 줄(아직 합치지 않음)
     merged_table_ids: set[str] = set()
+    dash_charts: list[dict[str, str]] = []  # 고른 대시보드 카드의 build_chart 인자(차트 허용 목록에 쓴다)
     conflicted: set[str] = set()
 
     def merge_table_lines(added: dict[str, dict[str, Any]]) -> None:
@@ -308,6 +309,7 @@ def expand(
                 # _dash_lines는 금액 단위를 십억원으로 적는다. 값은 억원으로 받았으므로 단위 이름만 맞춘다
                 unit = UNIT if line.get("unit") == BIL_UNIT else line.get("unit")
                 lines[cite] = {**line, "cardId": cid, "unit": unit}
+            dash_charts.append(dict(args))
             used_card_ids.append(cid)
         elif kind == "summary":
             # AI 정리 카드를 다시 근거로 쓰면 AI가 쓴 글이 근거가 되는 순환이 생긴다
@@ -351,4 +353,5 @@ def expand(
         "expanded_source_card_ids": expanded_source_ids,
         "skipped": skipped,
         "warnings": warnings,
+        "dash_charts": dash_charts,
     }

@@ -28,6 +28,13 @@ class EvidencePoint(BaseModel):
     cites: list[str] = Field(default_factory=list)
 
 
+class ChartPick(BaseModel):
+    """LLM이 고른 차트. `id`는 입력 `chartOptions`의 값이어야 한다(아니면 코드가 버린다)."""
+
+    id: str = Field(min_length=1)
+    claims: list[int] = Field(default_factory=list, description="이 차트가 뒷받침하는 주장의 순번(0부터)")
+
+
 class SummaryDraft(BaseModel):
     """LLM이 반환하는 정리 초안(docs/ai/agent-summary.md 6장 ③)."""
 
@@ -35,6 +42,7 @@ class SummaryDraft(BaseModel):
     claims: list[EvidencePoint] = Field(default_factory=list, description="고른 근거로 말할 수 있는 주장 목록")
     gaps: list[str] = Field(default_factory=list, description="지시가 바랐지만 고른 근거로 확인되지 않는 부분")
     body: str = Field(default="", description="정리 본문(마크다운 기호 없는 문단, 문단 사이는 빈 줄, 사실 문장 끝 cite)")
+    charts: list[ChartPick] = Field(default_factory=list, description="chartOptions에서 고른 차트(없으면 빈 목록, 최대 2개)")
 
 
 @cache
@@ -56,6 +64,7 @@ def build_user_message(
     memos: list[dict[str, Any]],
     links: list[dict[str, Any]],
     instruction: str,
+    chart_options: list[dict[str, Any]] | None = None,
 ) -> str:
     """근거 JSON과 사용자 지시(<user_request>)를 분리해 사용자 메시지를 만든다."""
     evidence_payload = {
@@ -66,6 +75,9 @@ def build_user_message(
         "memos": memos,
         "links": links,
     }
+    if chart_options:
+        # 차트 값은 보이지 않는다. LLM은 id만 고르고 숫자는 build_chart가 계산한다
+        evidence_payload["chartOptions"] = [{"id": o["id"], "name": o["name"]} for o in chart_options]
     evidence_json = json.dumps(evidence_payload, ensure_ascii=False, default=str)
     return f"<evidence>\n{evidence_json}\n</evidence>\n\n<user_request>\n{instruction}\n</user_request>"
 
@@ -79,6 +91,7 @@ def write_summary(
     memos: list[dict[str, Any]],
     links: list[dict[str, Any]],
     instruction: str,
+    chart_options: list[dict[str, Any]] | None = None,
 ) -> tuple[SummaryDraft, str]:
     """LLM을 호출해 (SummaryDraft, 지침 해시)를 돌려준다. 스키마 검증 실패 시 사유를 알려 1회 재시도한다."""
     system_text, digest = load_system_prompt()
@@ -89,6 +102,7 @@ def write_summary(
         memos=memos,
         links=links,
         instruction=instruction,
+        chart_options=chart_options,
     )
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system_text},

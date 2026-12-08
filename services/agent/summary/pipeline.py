@@ -7,6 +7,7 @@ from typing import Any
 from analysis.llm import LLM
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from summary.charts import build_charts, chart_options
 from summary.compute import compute
 from summary.expand import MAX_LINES, SummarySources, expand
 from summary.verify import verify
@@ -49,6 +50,9 @@ def build_summary(
     active_table_ids = set(expanded["used_card_ids"]) | set(expanded["expanded_source_card_ids"])
     facts = compute(expanded["lines"], all_cards, active_table_ids)
 
+    # 차트 허용 목록: 고른 카드의 회사·계정·기간으로 만들 수 있는 프리셋만(판과 차트 자료 함수가 있을 때)
+    options = chart_options(expanded["lines"], expanded["dash_charts"]) if sources.charts and ctx.data_version else []
+
     draft, prompt_hash = write_summary(
         llm,
         quarter=canvas.get("quarter"),
@@ -57,7 +61,9 @@ def build_summary(
         memos=expanded["memos"],
         links=expanded["links"],
         instruction=instruction,
+        chart_options=options,
     )
+    charts, dropped_charts = build_charts(ctx, draft.charts, options, sources.charts)
 
     return verify(
         draft,
@@ -71,4 +77,6 @@ def build_summary(
         warnings=expanded["warnings"],
         data_version_id=ctx.data_version.id if ctx.data_version else None,  # K1: 서버가 고정한 판
         prompt_hash=prompt_hash,
+        charts=charts,
+        dropped_charts=dropped_charts,
     )
