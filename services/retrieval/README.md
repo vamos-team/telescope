@@ -116,6 +116,12 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 
 `GET /financials/metrics/keys`: 계정 키 목록(`METRICS` 순서). 판과 상관없다(#568).
 
+판의 뉴스(`news` 스키마, #322) 조회(#611). 규칙은 docs/ai/api-spec.md 3.9.
+
+- `POST /news/search`: 회사·낱말·기간·언론사 그룹으로 찾는다. 낱말은 모두 제목·요약·본문 중 한 곳에 있어야 한다(글자 그대로). 발행 최신순, `limit`·`offset`, `total`
+- `POST /news/articles/{articleId}`: 기사 하나의 원문 필드 전체. 옛 ID는 `news.article_alias`로 다시 찾고 새 ID로 준다
+- 없는 기사·기준 시점 뒤 기사는 `NEWS_NOT_FOUND`(404), 판에 `news` 스키마가 없으면 `NEWS_UNAVAILABLE`(422)
+
 ## 설정
 
 | 환경변수 | 기본 | |

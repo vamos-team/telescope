@@ -12,6 +12,8 @@ import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
+import com.telescope.research.document.dto.NewsDocumentResponse;
+import com.telescope.research.infra.retrieval.dto.NewsSearchResult;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -60,4 +62,19 @@ public interface RetrievalClient {
      * @param asOfDate 기준 시점. 분석 당시 차트(#482)에만 주고, 둘러보기는 {@code null}(판 전체)
      */
     ChartSpecResponse chart(RetrievalVersion version, LocalDate asOfDate, ChartRequest request);
+    /**
+     * 화면 뉴스 검색(#611). 판 전체에서 찾는다(기준 시점 없음). 판에 뉴스가 없으면 {@link NewsUnavailableException},
+     * 검색어가 틀리면 {@code C001}, 받지 못하면 {@code F002}.
+     *
+     * @param q         검색어. 회사 이름은 retrieval이 회사 조건으로 바꾼다. 없으면 {@code null}
+     * @param companies 화면 회사 이름({@code SKT, KT, LGU+, SKB}). 없으면 빈 목록
+     * @param limit     최대 건수(1~100)
+     */
+    NewsSearchResult searchNews(RetrievalVersion version, String q, List<String> companies, int limit);
+
+    /**
+     * 기사 하나의 {@code Doc}(#611). 옛 ID(별칭)로 찾으면 새 ID로 돌려준다. 없으면 {@code C002},
+     * 판에 뉴스가 없으면 {@link NewsUnavailableException}({@code C002}), 받지 못하면 {@code F002}.
+     */
+    NewsDocumentResponse newsArticle(RetrievalVersion version, String articleId);
 }

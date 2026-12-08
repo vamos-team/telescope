@@ -324,16 +324,25 @@ def build(path: Path) -> Path:
     return path
 
 
-# 뉴스 적재(ingestion-worker loaders/news.py)와 같은 열 이름. search_news가 쓰는 열만 둔다.
+# 뉴스 적재(ingestion-worker loaders/news.py)와 같은 스키마. 적재기 DDL을 바꾸면 여기도 맞춘다.
 NEWS_SCHEMA = """
 CREATE SCHEMA news;
 CREATE TABLE news.article (
     article_id VARCHAR PRIMARY KEY, url VARCHAR, publisher VARCHAR NOT NULL, publisher_group VARCHAR NOT NULL,
-    published_at TIMESTAMP NOT NULL, published_date DATE NOT NULL, title VARCHAR NOT NULL, description VARCHAR,
-    image_url VARCHAR, page_status VARCHAR NOT NULL
+    published_at TIMESTAMP NOT NULL, published_date DATE NOT NULL, modified_at TIMESTAMP,
+    title VARCHAR NOT NULL, description VARCHAR, body_text VARCHAR, image_url VARCHAR, author VARCHAR,
+    naver_link VARCHAR, google_link VARCHAR, page_file VARCHAR, page_status VARCHAR NOT NULL,
+    page_title VARCHAR, page_description VARCHAR, site_name VARCHAR, canonical_url VARCHAR, final_url VARCHAR,
+    content_type VARCHAR, page_sha256 VARCHAR
 );
+CREATE TABLE news.article_alias (alias_id VARCHAR PRIMARY KEY, article_id VARCHAR NOT NULL);
 CREATE TABLE news.article_corp (
     article_id VARCHAR NOT NULL, corp_code VARCHAR NOT NULL, queries VARCHAR NOT NULL, PRIMARY KEY (article_id, corp_code)
+);
+CREATE TABLE news.article_source (
+    article_id VARCHAR NOT NULL, source VARCHAR NOT NULL, corp_code VARCHAR, query VARCHAR,
+    raw_file VARCHAR NOT NULL, raw_index INTEGER NOT NULL, title_raw VARCHAR, description_raw VARCHAR,
+    link_raw VARCHAR, pub_raw VARCHAR, source_name VARCHAR, source_url VARCHAR, collected_at TIMESTAMP
 );
 """
 NEWS = (  # article_id, corp_code, 발행일, 제목, 요약
@@ -342,11 +351,26 @@ NEWS = (  # article_id, corp_code, 발행일, 제목, 요약
     ("a3", "00190321", date(2025, 5, 3), "KT 해킹 점검", None),
     ("a4", "00159023", date(2025, 6, 1), "100% 할인_이벤트", None),
 )
+# 화면 조회(#611)용: 원문 주소가 없어 구글 링크만 있고, 두 회사에 걸리고, 본문에만 낱말이 있다. 옛 ID(별칭)가 있다
+SHARED = "1111111111111111"
+SHARED_ALIAS = "2222222222222222"
 
 
 def _news(con) -> None:
     con.execute(NEWS_SCHEMA)
     for aid, corp, day, title, desc in NEWS:
-        con.execute("INSERT INTO news.article VALUES (?, ?, '언론사', 'daily', ?, ?, ?, ?, NULL, 'saved')",
+        con.execute("INSERT INTO news.article (article_id, url, publisher, publisher_group, published_at, published_date, "
+                    "title, description, page_status) VALUES (?, ?, '언론사', 'daily', ?, ?, ?, ?, 'saved')",
                     [aid, f"https://news.example/{aid}", f"{day} 09:00:00", day, title, desc])
-        con.execute("INSERT INTO news.article_corp VALUES (?, ?, '회사')", [aid, corp])
+        con.execute("INSERT INTO news.article_corp VALUES (?, ?, '[\"회사\"]')", [aid, corp])
+    con.execute("INSERT INTO news.article (article_id, url, publisher, publisher_group, published_at, published_date, "
+                "modified_at, title, description, body_text, image_url, author, naver_link, google_link, page_status) "
+                "VALUES (?, NULL, '방송사', 'broadcast', '2025-06-30 16:00:00', '2025-07-01', NULL, '통신 요금 인하', "
+                "'요금 경쟁', '두 회사가 임원 인사를 냈다', 'https://img.example/1.jpg', '기자', "
+                "'https://n.news.example/1', 'https://news.google.example/1', 'none')", [SHARED])
+    con.execute("INSERT INTO news.article_corp VALUES (?, '00159023', '[\"SKT\"]'), (?, '00190321', '[\"KT\", \"요금\"]')",
+                [SHARED, SHARED])
+    con.execute("INSERT INTO news.article_alias VALUES (?, ?)", [SHARED_ALIAS, SHARED])
+    con.execute("INSERT INTO news.article_source (article_id, source, corp_code, query, raw_file, raw_index, title_raw, "
+                "pub_raw, collected_at) VALUES (?, 'naver', '00159023', 'SKT', 'raw/news/1.json', 0, '통신 요금 인하', "
+                "'Tue, 01 Jul 2025 01:00:00 +0900', '2025-07-01 00:00:00')", [SHARED])

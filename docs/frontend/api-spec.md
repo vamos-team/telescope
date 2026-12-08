@@ -690,7 +690,9 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 
 ### 5.1 `GET /api/v1/documents`
 
-적재된 공용 문서(공시 원문 · IR · 잠정실적)의 목록과 검색. 백엔드 계약은 `docs/backend/api-spec.md` 7.3(#366).
+적재된 공용 문서(공시 원문 · IR · 잠정실적)와 뉴스의 목록과 검색. 백엔드 계약은 `docs/backend/api-spec.md` 7.3(#366, 뉴스 #611).
+
+`kind=news`는 활성 판의 뉴스 기사를 발행 최신순으로 최대 50건 준다(#611). 검색어의 회사 이름은 회사 조건이 되고, 남은 낱말은 **모두** 제목 · 요약 · 본문 중 한 곳에 있어야 한다(아래 `q` 설명은 공용 문서 규칙). 뉴스 `Doc`은 `id`가 `news:{articleId}`, `img`가 썸네일, `company`는 걸린 회사(여럿이면 검색한 회사 또는 `3사`), `url`은 원문 주소(없으면 구글 뉴스 주소)이고 `documentKey`가 없다. 종류를 섞으면 공용 문서 다음에 뉴스가 온다.
 
 | 쿼리        | 설명                                                                                       | 타입      |
 | --------- | ---------------------------------------------------------------------------------------- | ------- |
@@ -726,6 +728,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 ### 5.2 `GET /api/v1/documents/{id}`
 
 문서 카드와 왼쪽 근거 목록에 쓰는 `Doc`을 반환한다. 업로드 문서는 해당 캔버스 권한자만 조회할 수 있다. 서버 모드에서는 캔버스를 다시 열거나 다른 편집자가 문서 카드를 추가할 때 ID로 조회한다.
+
+뉴스는 `GET /api/v1/documents/news:{articleId}`(인코딩해서 `news%3A…`)로 같은 `Doc`을 받는다(#611). 옛 기사 ID로 부르면 새 ID(`id`)로 돌려준다. 없는 기사는 `404 C002`. 뉴스의 원문 단위(`/units`)는 빈 목록이다.
 
 ### 5.3 `POST /api/v1/documents/uploads`
 
@@ -949,7 +953,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
 - **폴링 (`GET /api/v1/jobs/{jobId}`)**: 기존 `waitJob`과 같은 간격(2초, RUNNING 1분 초과 시 5초)으로 `SUCCEEDED`·`FAILED`까지 폴링하며 경과 시간과 진행 상태를 표시한다.
-- **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`), 뉴스 카드는 제외), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
+- **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`)), 뉴스(`news`(`articleId`, #611): 화면은 `docId: "news:{articleId}"` 문서 카드로 올린다), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
 - **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 원본 표 기준으로 행·열 슬라이스를 검증한 뒤 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한다. 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)으로 보내고(카드를 만드는 이벤트에는 `cardPlanRunId`를 싣는다, 3.6, #569) `flush()` 저장 응답을 확인한 뒤 완료 안내를 표시한다(실패 시 `다시 저장` 제공). 연결 이유(`links[].memo`)는 선 메모(`set_link_memo`)로 저장하지 않고 배치 직후 결과 안내에만 표시한다(#528). 응답의 `asOfDate`는 완료 안내에 `"기준: YYYY-MM-DD"`로 표시한다.
 - **실패와 빈 결과 구분**: 작업 `FAILED`·권한/네트워크 오류는 `errorMessage`와 함께 오류 배너 + `다시 시도`로 안내하고, `SUCCEEDED`이지만 `plan.cards`가 비면 `warnings[0]`을 경고 배너로 표시해 구분한다(전체 문서 폴백 없음).
 

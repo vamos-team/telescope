@@ -11,22 +11,40 @@ from typing import Any
 
 from card_plan.models import Candidate, Pick
 
-PICK_LIMITS = {"table": 4, "dash": 3, "doc": 3}
+PICK_LIMITS = {"table": 4, "dash": 3, "doc": 3, "news": 3}
 REASON_CHARS = 100
 EMPTY = "문장과 관련된 공시 표·문서를 찾지 못했습니다."
-# 캔버스 카드 필드 ↔ 후보 필드(같은 자료인지 견줄 때)
-_SAME = {"table": ("tableId", "tableId"), "dash": ("panel", "panel"), "doc": ("docId", "documentId")}
+# 캔버스 카드 종류 → 자료를 가리키는 필드(같은 자료인지 견줄 때)
+_CANVAS_FIELD = {"table": "tableId", "dash": "panel", "doc": "docId"}
+NEWS_DOC_PREFIX = "news:"
 
 
 def _existing(canvas: dict[str, Any] | None) -> set[tuple[str, str]]:
     out: set[tuple[str, str]] = set()
     for card in (canvas or {}).get("cards") or []:
-        if not isinstance(card, dict) or card.get("kind") not in _SAME:
+        if not isinstance(card, dict) or card.get("kind") not in _CANVAS_FIELD:
             continue
-        value = card.get(_SAME[card["kind"]][0])
+        value = card.get(_CANVAS_FIELD[card["kind"]])
         if isinstance(value, str) and value:
             out.add((card["kind"], value))
     return out
+
+
+def _canvas_key(cand: Candidate) -> tuple[str, str]:
+    """후보가 캔버스에 올라가면 갖는 (카드 종류, 자료 필드). 뉴스는 문서 카드(docId=news:{articleId})로 올라간다."""
+    if cand.kind == "news":
+        return "doc", NEWS_DOC_PREFIX + cand.fields["articleId"]
+    if cand.kind == "doc":
+        return "doc", cand.fields["documentId"]
+    return cand.kind, cand.fields[_CANVAS_FIELD[cand.kind]]
+
+
+def _card(key: str, cand: Candidate, reason: str) -> dict[str, Any]:
+    """배치안 카드. 뉴스는 research가 기준 시점을 다시 확인하도록 발행일을 싣는다(research는 저장하지 않는다)."""
+    card = {"key": key, "kind": cand.kind, **cand.fields, "reason": reason}
+    if cand.kind == "news":
+        card["publishedDate"] = cand.published_date.isoformat()
+    return card
 
 
 def _statement(table_id: str) -> str:
@@ -49,7 +67,7 @@ def build(candidates: list[Candidate], picks: list[Pick], canvas: dict[str, Any]
         if p.id in seen or cand.published_date > as_of:
             continue
         seen.add(p.id)
-        if (cand.kind, cand.fields[_SAME[cand.kind][1]]) in existing:
+        if _canvas_key(cand) in existing:
             skipped += 1
             continue
         if counts[cand.kind] >= PICK_LIMITS[cand.kind]:
@@ -61,7 +79,7 @@ def build(candidates: list[Candidate], picks: list[Pick], canvas: dict[str, Any]
     keyed: list[tuple[str, Candidate]] = []
     for i, (cand, reason) in enumerate(chosen, start=1):
         key = f"p{i}"
-        cards.append({"key": key, "kind": cand.kind, **cand.fields, "reason": reason})
+        cards.append(_card(key, cand, reason))
         keyed.append((key, cand))
 
     # 비교 카드: 같은 회사·같은 표 코드의 표 카드가 2장 이상이면 하나

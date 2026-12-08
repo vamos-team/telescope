@@ -195,6 +195,14 @@ def test_news_candidates_and_date_from():
     assert [c.fields for c in cands if c.kind == "news"] == [{"articleId": "a1"}]
 
 
+def test_same_article_for_several_companies_is_one_candidate():
+    calls = []
+    cands, _ = gather(CTX, PAYLOAD, interp(companies=["SKT", "KT"], keywords=["해킹"]), "p",
+                      fake_sources(news_calls=calls))
+    assert len(calls) == 2
+    assert [c.fields for c in cands if c.kind == "news"] == [{"articleId": "a1"}]
+
+
 def test_no_news_call_without_keywords():
     calls = Counter()
     gather(CTX, PAYLOAD, interp(), "p", fake_sources(calls=calls))

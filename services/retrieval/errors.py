@@ -100,6 +100,18 @@ class EmbedMismatch(RetrievalError):
     code = "EMBED_MISMATCH"
 
 
+class NewsNotFound(RetrievalError):
+    """없는 기사이거나 기준 시점 뒤에 발행된 기사다(별칭으로도 찾지 못함)."""
+    status_code = 404
+    code = "NEWS_NOT_FOUND"
+
+
+class NewsUnavailable(RetrievalError):
+    """판에 news 스키마가 없다(#322 적재 전 판). 다른 판으로 대신 찾지 않는다."""
+    status_code = 422
+    code = "NEWS_UNAVAILABLE"
+
+
 class EmbedUnavailable(RetrievalError):
     status_code = 503
     code = "EMBED_UNAVAILABLE"

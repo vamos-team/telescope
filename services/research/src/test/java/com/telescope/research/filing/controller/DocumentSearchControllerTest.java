@@ -7,6 +7,7 @@ import com.telescope.common.exception.GlobalExceptionHandler;
 import com.telescope.research.document.controller.DocumentController;
 import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.document.service.DocumentUnitService;
+import com.telescope.research.document.service.NewsDocumentService;
 import com.telescope.research.document.service.PublicDocumentListService;
 import com.telescope.research.filing.dto.DocumentSearchQuery;
 import com.telescope.research.filing.dto.DocumentSearchResponse;
@@ -36,7 +37,7 @@ class DocumentSearchControllerTest {
     CurrentUserProvider user = () -> 7L;
     MockMvc mvc = MockMvcBuilders.standaloneSetup(new DocumentSearchController(service),
                     new DocumentController(documentService, Mockito.mock(PublicDocumentListService.class),
-                            Mockito.mock(DocumentUnitService.class), user))
+                            Mockito.mock(NewsDocumentService.class), Mockito.mock(DocumentUnitService.class), user))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 
