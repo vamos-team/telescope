@@ -303,7 +303,8 @@
   "lastSeq": 120,
   "cards": [
     { "id": "0d9f…", "kind": "table", "x": 120, "y": 80, "tableId": "SKT_2026Q1_is", "rows": [3, 5], "cols": [0, 1],
-      "vcol": 0, "edits": {}, "sort": null, "memo": null, "memoVersion": 0, "memoBy": null, "createdBy": 1 }
+      "vcol": 0, "edits": {}, "sort": null, "memo": null, "memoVersion": 0, "memoBy": null, "createdBy": 1,
+      "createdSource": "web", "cardPlanRunId": 12 }
   ],
   "links": [ { "id": "7a1c…", "source": "…", "target": "0d9f…", "memo": "근거", "memoVersion": 1, "memoBy": 1 } ],
   "warnings": []
@@ -351,6 +352,7 @@
 - 한 묶음은 한 트랜잭션이다. 카드 상태 변경과 이벤트 로그를 같이 저장하고, 하나라도 실패하면 묶음 전체를 반영하지 않는다.
 - 이벤트 번호(`seq`)는 캔버스 단위로 1씩 늘어난다. 같은 캔버스의 묶음은 순서대로 저장한다(캔버스 행 잠금).
 - 같은 `requestId`가 다시 오면 저장하지 않고 처음 응답을 그대로 돌려준다(전송 실패 후 재전송 대비).
+- 카드를 만드는 이벤트(`add_card` · `add_doc` · `add_dash` · `create_compare` · `add_memo`)는 선택 필드 `cardPlanRunId`(1 이상의 정수)를 받는다. 화면이 카드 구성 배치안(`GET /api/v1/card-plans/{id}`의 `id`)으로 놓은 카드에 싣는다. 정수가 아니거나 0 이하면 `400 C001`. 서버는 카드에 만든 곳 `createdSource`(이 묶음의 보낸 곳, 아래)와 함께 남기고, 열기 · 분석용 상태의 카드에 `createdSource`(`web` · `stela`) · `cardPlanRunId`(없으면 `null`)로 돌려준다. 이 기능 전에 만든 카드는 `web` · `null`이다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다(표시용, #571)
 
 ### 5.3 같은 카드를 동시에 고칠 때
 
