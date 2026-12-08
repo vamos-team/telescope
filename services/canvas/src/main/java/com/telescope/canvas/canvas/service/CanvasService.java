@@ -47,7 +47,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 캔버스 목록·생성·이름 변경·삭제·열기, 활동 로그, 공유 명단.
+ * 캔버스 목록·생성·이름 변경·분기 변경·삭제·열기, 활동 로그, 공유 명단.
  * 카드·연결 조작은 {@link CanvasEventService}가 맡는다. 권한 규칙은 {@link CanvasAccessService}.
  */
 @Service
@@ -55,6 +55,7 @@ import java.util.stream.Collectors;
 public class CanvasService {
 
     static final String SET_SHARE = "set_share";
+    static final String SET_QUARTER = "set_quarter";
 
     /** 활동 로그에 보이는 이벤트와 문구. 이동·행 선택처럼 잦고 사소한 조작은 남기지 않는다. */
     static final Map<String, String> ACTIVITY_TEXT = Map.ofEntries(
@@ -65,7 +66,8 @@ public class CanvasService {
             Map.entry("edit_cell", "값을 수정함"), Map.entry("create_compare", "비교 카드를 만듦"),
             Map.entry("confirm_mapping", "계정 대응을 확정함"), Map.entry("add_link", "카드를 연결함"),
             Map.entry("remove_link", "연결을 지움"),
-            Map.entry("remove_card", "카드를 지움"), Map.entry(SET_SHARE, "공유 권한을 바꿈"));
+            Map.entry("remove_card", "카드를 지움"), Map.entry(SET_SHARE, "공유 권한을 바꿈"),
+            Map.entry(SET_QUARTER, "기준 시점을 바꿈"));
 
     private static final int ACTIVITY_LIMIT = 200;
 
@@ -143,6 +145,43 @@ public class CanvasService {
         canvas.markEdited(userId, LocalDateTime.now(clock));
         Canvas saved = canvasRepository.save(canvas);
         return summary(saved, role, cardCount(canvasId), people.refs(summaryPeople(saved)));
+    }
+
+    /**
+     * 분기(기준 시점)를 바꾼다(소유자만, #616). research는 분석·카드 구성을 시작할 때 이 분기로 기준 시점을 계산하므로
+     * 바꾼 뒤 시작한 작업부터 새 분기가 적용되고, 지난 결과는 저장된 기준 시점을 그대로 둔다.
+     *
+     * @throws BusinessException 소유자가 아니면 {@code 403 K002}, 권한이 없으면 {@code 403 K001}, 없거나 삭제된 캔버스면 {@code 404 C002}
+     */
+    @Transactional
+    public CanvasSummaryResponse changeQuarter(Long canvasId, Long userId, String quarter) {
+        return changeQuarter(canvasId, userId, quarter, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #changeQuarter(Long, Long, String)}와 같고, 보낸 곳({@link RequestSource})을 {@code set_quarter} 이벤트와
+     * 실시간 메시지에 남긴다. 공유 변경처럼 이벤트로 기록해 활동 로그와 이벤트 번호 순서에 넣고, 커밋 뒤 다른 권한자에게 전달한다.
+     * 같은 분기면 이벤트를 남기지 않는다(번호를 쓰지 않아 다른 화면이 다시 조회하지 않게).
+     */
+    @Transactional
+    public CanvasSummaryResponse changeQuarter(Long canvasId, Long userId, String quarter, String source) {
+        Canvas canvas = access.loadActiveForUpdate(canvasId);
+        access.requireOwner(canvas, userId);
+        String from = canvas.getQuarter();
+        if (canvas.changeQuarter(quarter)) {
+            canvas.markEdited(userId, LocalDateTime.now(clock));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("type", SET_QUARTER);
+            payload.put("from", from);
+            payload.put("to", quarter);
+            long seq = canvas.nextSeq();
+            UUID requestId = UUID.randomUUID();
+            eventRepository.save(CanvasEvent.of(canvasId, seq, requestId, userId, SET_QUARTER, CanvasJson.write(payload),
+                    source));
+            publisher.publishEvent(new CanvasEventsCommitted(canvasId, seq, seq, requestId, people.ref(userId),
+                    List.of(payload), Map.of(), source));
+        }
+        return summary(canvas, CanvasRole.OWNER, cardCount(canvasId), people.refs(summaryPeople(canvas)));
     }
 
     /**
