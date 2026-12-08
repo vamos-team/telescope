@@ -52,6 +52,9 @@ class SummaryChartsTest {
         assertThat(kept(List.of(chart(c -> c.put("args", Map.of("kind", "perf_combo", "company", "SKT", "unit", "won")))))).isZero();
         assertThat(kept(List.of(chart(c -> c.put("args", Map.of("kind", "perf_combo", "company", "LGU+", "unit", "eok")))))).isZero(); // 결과 회사 밖
         assertThat(kept(List.of(chart(c -> spec(c).put("labels", List.of("2026Q2")))))).isZero();       // 기준 시점 뒤 기간
+        assertThat(kept(List.of(chart(c -> spec(c).put("labels", List.of("2025Q4", "2026-Q2")))))).isZero(); // 읽을 수 없는 기간
+        assertThat(kept(List.of(chart(c -> spec(c).put("labels", List.of()))))).isZero();
+        assertThat(kept(List.of(chart(c -> spec(c).remove("labels"))))).isZero();
         assertThat(kept(List.of(SummaryServiceTest.chart("ch", "SKT", List.of(0), "2026-04-01"))))     // 기준 시점 뒤 접수
                 .isZero();
         assertThat(kept(List.of(chart(c -> c.remove("spec"))))).isZero();

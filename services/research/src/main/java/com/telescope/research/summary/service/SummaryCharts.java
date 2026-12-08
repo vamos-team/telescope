@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  *   <li>목록이고 {@value #MAX_CHARTS}개 이하(넘는 것부터 뺀다)</li>
  *   <li>{@code args.kind}가 차트 프리셋({@code kpis} 제외), {@code args.unit}이 {@code eok}</li>
  *   <li>{@code args.company}가 통신 3사이고, 결과의 회사({@code summary.companies}, 남은 근거의 회사)가 있으면 그 안</li>
- *   <li>기간 라벨({@code 2025}, {@code 2025Q3})의 기간 끝이 기준 시점 이하</li>
+ *   <li>{@code spec.labels}가 비지 않은 목록이고, 라벨이 모두 기간 모양({@code 2025}, {@code 2025Q3})이며 기간 끝이 기준 시점 이하</li>
  *   <li>값이 있는 점의 {@code publishedDate}가 있고 기준 시점 이하</li>
  *   <li>{@code claimIndexes}가 남은 주장을 하나 이상 가리킴. 주장을 뺐으면 남은 순번으로 다시 매긴다</li>
  * </ul>
@@ -83,12 +83,14 @@ final class SummaryCharts {
             return false;
         }
         JsonNode spec = chart.path("spec");
-        if (!spec.isObject() || !spec.path("series").isArray()) {
+        if (!spec.isObject() || !spec.path("series").isArray() || !spec.path("labels").isArray()
+                || spec.path("labels").isEmpty()) {
             return false;
         }
+        // 기간을 읽을 수 없는 라벨(2026-Q2 등)은 기준 시점과 견줄 수 없으므로 그 차트를 뺀다
         for (JsonNode label : spec.path("labels")) {
-            LocalDate end = periodEnd(label.asString(""));
-            if (end != null && end.isAfter(asOfDate)) {
+            LocalDate end = label.isString() ? periodEnd(label.asString()) : null;
+            if (end == null || end.isAfter(asOfDate)) {
                 return false;
             }
         }
@@ -119,7 +121,7 @@ final class SummaryCharts {
         return true;
     }
 
-    /** {@code 2025} → 2025-12-31, {@code 2025Q3} → 2025-09-30. 기간 모양이 아니면 {@code null}(보지 않는다). */
+    /** {@code 2025} → 2025-12-31, {@code 2025Q3} → 2025-09-30. 기간 모양이 아니면 {@code null}. */
     static LocalDate periodEnd(String label) {
         Matcher m = PERIOD.matcher(label);
         if (!m.matches()) {
