@@ -1,7 +1,7 @@
 // #628 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PLAN_EXAMPLE, STELLA_GREETING, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { PLAN_EXAMPLE, STELLA_GREETING, caretToEnd, recommendPrompt, stellaSay } from "../stellaPrompt";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
 import chipsSource from "../SelectionChips.vue?raw";
@@ -50,16 +50,40 @@ describe("말풍선의 말", () => {
 describe("입력창 동작", () => {
   it("입력창 안에 안내 문구를 두지 않고, 바탕을 눌러도 접히지 않으며, Esc와 × 버튼으로만 닫힌다", () => {
     expect(barSource).not.toMatch(/placeholder|cpbar-ghost|pointerdown/);
-    expect(barSource).toContain('aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="emit(\'close\', true)"');
+    // ×는 입력창 밖 오른쪽(App), stella 그림은 입력창 왼쪽에 나란히 둔다
+    expect(barSource).not.toMatch(/cpbar-x|AI 입력창 닫기/);
+    expect(appSource).toContain('<button type="button" class="prompt-x" aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="closePrompt(true)">');
+    const row = appSource.slice(appSource.indexOf('class="prompt-row"'));
+    expect(row.indexOf('class="prompt-star"')).toBeLessThan(row.indexOf("<CanvasPromptBar"));
+    expect(row.indexOf("<CanvasPromptBar")).toBeLessThan(row.indexOf('class="prompt-x"'));
+    expect(css("domains/workspace.css")).toMatch(/\.prompt-row \{[^}]*grid-template-columns: 52px minmax\(0, 620px\) 52px;/s);
     expect(barSource).toMatch(/if \(e\.key === "Escape"\) \{[\s\S]*?emit\("close", true\);/);
     expect(barSource).toMatch(/if \(e\.key === "Enter" && !e\.shiftKey && !e\.isComposing\) \{[\s\S]*?emit\("submit"\)/);
-    expect(barSource).toContain(":aria-describedby=\"[describedBy, 'cpbar-ai-note'].filter(Boolean).join(' ')\"");
+    // 외부 AI 전송 안내는 입력창 아래 줄에 그대로 두고(AGENTS.md 4장) 입력칸 설명으로 잇는다
+    expect(barSource).toContain(':aria-describedby="describedBy"');
+    expect(appSource).toContain('described-by="stella-say prompt-ai-note"');
+    expect(appSource).toContain('<p id="prompt-ai-note" class="prompt-note" role="note" :title="promptNote">{{ promptNote }}</p>');
+    expect(appSource).toContain("summaryJob.value ? `근거 ${summaryJob.value.sources.length}장 · ${EXTERNAL_AI_SUMMARY_NOTICE}` : EXTERNAL_AI_PROMPT_NOTICE");
+  });
+
+  it("추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다", () => {
+    const calls: number[][] = [];
+    caretToEnd({ value: "고른 카드 2장의 주장과 내용을 정리해 줘", setSelectionRange: (a, b) => calls.push([a, b]) });
+    expect(calls).toEqual([[23, 23]]);
+    expect(barSource).not.toMatch(/\.select\(\)|selectAll/);
+    expect(barSource).toMatch(/el\.focus\(\);\s*caretToEnd\(el\);/);
+    expect(appSource).not.toMatch(/focusBox\(true\)/);
   });
 
   it("stella는 말풍선으로 말하고 진행 · 결과 토스트를 따로 띄우지 않는다", () => {
     expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
     expect(appSource).not.toMatch(/v-else-if="promptResult"|ph-ask|promptAsk/);
-    expect(appSource).toContain('described-by="stella-say"');
+    // 위에서부터 고른 카드 목록 → 말풍선(가운데) → [stella · 입력창 · 닫기] → 외부 AI 안내
+    const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'));
+    const order = ['<SelectionChips v-if="showPicked"', 'id="stella-say"', 'class="prompt-row"', 'id="prompt-ai-note"'].map((k) => layer.indexOf(k));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThan(0);
+    expect(css("domains/workspace.css")).toMatch(/\.stella-say \{[^}]*text-align: center;/s);
   });
 
   it("열 때와 고른 카드가 바뀔 때 추천을 다시 정하고, 사용자가 고친 문장은 지우지 않는다", () => {
@@ -80,7 +104,7 @@ describe("선택 창과 하단 바", () => {
     // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다
     const dock = appSource.slice(appSource.indexOf('class="dock-slot"'), appSource.indexOf('class="dock-row"'));
     expect(dock).toContain('<SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)"');
-    const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-host"'));
+    const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-row"'));
     expect(layer).toContain('<SelectionChips v-if="showPicked"');
     expect(appSource).toContain("const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);");
     expect(chipsSource).toContain('@click="emit(\'unpick\', it.id)">✕</button>');
@@ -95,8 +119,8 @@ describe("선택 창과 하단 바", () => {
     expect(appSource).toMatch(/class="dock-compare" :data-tip="canCompare \? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"/);
     expect(appSource).toMatch(/:aria-disabled="canCompare \? undefined : 'true'" @click="canCompare && makeTable\(\)"/);
     expect(css("domains/canvas.css")).toMatch(/\.dockbar button\[aria-disabled="true"\] \{\s*color: var\(--text-placeholder\);/);
-    // 아이콘: 나란히 선 두 막대와 그 사이 양방향 화살표(두 카드를 나란히 견준다)
-    expect(appSource).toContain('<path d="M4 3.5v13M16 3.5v13" /><path d="M7 7.5h6M11 5.5l2 2-2 2M13 12.5H7M9 10.5l-2 2 2 2" />');
+    // 아이콘: 나란히 놓인 카드 두 장(두 카드를 나란히 견준다)
+    expect(appSource).toContain('<rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" />');
   });
 });
 

@@ -359,7 +359,7 @@
   transform: translateY(4px) scaleX(.88);
 }
 
-/* AI 입력창 층(#553): 캔버스 화면 위 고정 층. 사이드창까지 덮는 바닥 그라데이션 위에 입력창을 화면 가운데에 둔다 */
+/* AI 입력창 층(#553, #628): 캔버스 화면 위 고정 층. 위에서부터 고른 카드 목록 → stella 말풍선(가운데) → [stella · 입력창 · 닫기] */
 .prompt-layer {
   position: fixed;
   inset: auto 0 0 0;
@@ -368,26 +368,108 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-4) var(--space-4);  /* 16: 안내 문구 아래 여백. 위 여백(CanvasPromptBar 10 + gap 6)과 같아 안내 문구가 입력창과 화면 아래 사이 한가운데 */
+  padding: 0 var(--space-4) var(--space-2);  /* 맨 아래 줄은 외부 AI 전송 안내 */
   pointer-events: none;
 }
 
-.prompt-layer > .cpbar-wrap {
+/* stella · 입력창 · 닫기를 한 줄에: 입력창이 화면 가로 가운데에 오게 양옆 칸 폭을 같게 둔다 */
+.prompt-row {
   position: relative;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 620px) 52px;
+  align-items: end;
+  gap: var(--space-2);
+  max-width: 100%;
   pointer-events: auto;
 }
 
-/* 바닥 그라데이션(#628): 고정된 입력창 · 그 뒤에서 빼꼼 나온 stella · 말풍선이 한 덩어리로 보이게, 캔버스 바탕과 같은 색이
- * 입력창 아래 가운데에서 타원으로 퍼지며 투명해진다(블러 없음). 입력창 폭(620)을 조금 넘는 가로 반지름과,
- * 말풍선 위 여유(56px)까지의 세로 반지름을 쓴다. 클릭은 통과시킨다 */
+.prompt-row > .cpbar-wrap {
+  width: auto;
+}
+
+.prompt-star {
+  width: 48px;
+  height: 48px;
+  justify-self: end;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 4px rgb(0 27 55 / 0.14));
+}
+
+.prompt-star.busy {
+  animation: ai-star-breathe 1.1s ease-in-out infinite;
+}
+
+/* 닫기: 입력창 밖 오른쪽 */
+.prompt-x {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  background: var(--wts-sidebar-surface);
+  color: var(--text-caption);
+  box-shadow: var(--shadow-xs);
+}
+
+.prompt-x:hover {
+  color: var(--text-strong);
+  border-color: var(--border-strong);
+}
+
+.prompt-x svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+/* 외부 AI 전송 안내(#290, #553): 입력창 아래 한 줄. 좁아지면 말줄임(전체 문장은 title), 모바일 폭에서는 줄바꿈해 끝까지 보인다 */
+.prompt-note {
+  position: relative;
+  max-width: 100%;
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--text-placeholder);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 480px) {
+  .prompt-note {
+    white-space: normal;
+    overflow: visible;
+  }
+}
+
+/* 바닥 그라데이션(#628): 하단 바 · 입력창이 캔버스 바탕에서 떠오르듯 보이게, 위는 투명하고 아래로 갈수록 캔버스 바탕색이 된다.
+ * 입력창 층은 사이드창 위에도 깔리므로 가로로는 가운데 절반만 칠하고 양옆으로 사라지게 가린다. 클릭은 통과시킨다 */
 .prompt-scrim {
   position: absolute;
-  inset: -56px 0 0 0;
+  inset: -32px 0 0 0;
   pointer-events: none;
-  background: radial-gradient(ellipse 480px 100% at 50% 100%,
-    var(--surface-canvas) 0%, var(--surface-canvas) 62%,
-    color-mix(in srgb, var(--surface-canvas) 70%, transparent) 80%,
-    transparent 100%);
+  background: linear-gradient(to bottom, transparent 0%, var(--surface-canvas) 68%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 24%, #000 76%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 24%, #000 76%, transparent 100%);
+}
+
+/* 하단 바(입력창이 닫혀 있을 때)도 같은 그라데이션 위에 뜬다: 캔버스 영역 안에서만 */
+.dock-slot::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: calc(-1 * var(--layout-dock-offset));
+  z-index: -1;
+  width: 200vw;
+  height: calc(100% + var(--layout-dock-offset) + 40px);
+  transform: translateX(-50%);
+  background: linear-gradient(to bottom, transparent 0%, var(--surface-canvas) 68%);
+  pointer-events: none;
 }
 
 /* 말풍선의 말이 바뀔 때 서서히 */
@@ -401,49 +483,21 @@
   opacity: 0;
 }
 
-/* stella는 입력창 뒤에 살짝 숨어 위로 빼꼼 나온다(#628): 그림 아랫부분이 입력창에 가려지게 아래로 겹친다. 말은 옆 말풍선으로 한다 */
-.prompt-host {
-  position: relative;
-  z-index: 0;
-  width: min(620px, calc(100vw - 48px));
-  height: 96px;  /* 두 줄 말풍선(아래 34px에서 위로 자람)이 이 안에 들어와, 위에 놓인 고른 카드 목록과 겹치지 않는다 */
-  margin-bottom: calc(-26px - var(--space-2));  /* 그림 아래 26px이 입력창 뒤로 들어간다(층 gap 포함) */
-  pointer-events: none;
-}
-
-.prompt-layer > .cpbar-wrap {
-  z-index: 1;
-}
-
-.prompt-host img {
-  position: absolute;
-  left: var(--space-5);
-  bottom: 0;
-  width: 56px;
-  height: 56px;
-  object-fit: contain;
-  filter: drop-shadow(0 2px 4px rgb(0 27 55 / 0.14));
-}
-
-.prompt-host.busy img {
-  animation: ai-star-breathe 1.1s ease-in-out infinite;
-}
-
-/* 말풍선: stella 오른쪽 위. 질문 · 추천 · 진행 · 결과 · 오류를 말한다 */
+/* 말풍선: 입력창 위, 화면 가로 가운데. 질문 · 추천 · 진행 · 결과 · 오류를 말한다 */
 .stella-say {
-  position: absolute;
-  left: 84px;
-  bottom: 34px;
-  max-width: calc(100% - 96px);
+  position: relative;
+  max-width: min(560px, calc(100vw - 48px));
   max-height: 40vh;
   overflow-y: auto;
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
+  justify-items: center;
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xl) var(--radius-xs);
+  border-radius: var(--radius-xl);
   background: var(--wts-sidebar-surface);
   box-shadow: var(--shadow-sm);
+  text-align: center;
   pointer-events: auto;
 }
 
@@ -481,7 +535,6 @@
 }
 
 .stella-retry {
-  justify-self: start;
   height: var(--btn-h-sm);
   padding: 0 var(--space-2-5);
   border: 1px solid var(--border-strong);
@@ -496,14 +549,14 @@
   background: var(--surface-canvas);
 }
 
-/* 열 때: 그라데이션은 서서히, 입력창은 아래에서 올라오고 stella는 입력창 뒤에서 빼꼼 올라온다. 닫을 때는 반대로 */
+/* 열 때: 그라데이션은 서서히, stella와 입력창은 아래에서 함께 올라온다. 닫을 때는 반대로 */
 .prompt-layer-enter-active,
 .prompt-layer-leave-active {
   transition: opacity var(--dur-slow) var(--ease-standard);
 }
 
-.prompt-layer-enter-active > .cpbar-wrap,
-.prompt-layer-leave-active > .cpbar-wrap {
+.prompt-layer-enter-active > .prompt-row,
+.prompt-layer-leave-active > .prompt-row {
   transition: opacity var(--dur-base) var(--ease-standard), transform var(--dur-base) var(--ease-standard);
 }
 
@@ -512,24 +565,14 @@
   opacity: 0;
 }
 
-.prompt-layer-enter-from > .cpbar-wrap,
-.prompt-layer-leave-to > .cpbar-wrap {
+.prompt-layer-enter-from > .prompt-row,
+.prompt-layer-leave-to > .prompt-row {
   opacity: 0;
   transform: translateY(12px);
 }
 
-.prompt-layer-enter-active .prompt-host img,
-.prompt-layer-leave-active .prompt-host img {
-  transition: transform var(--dur-slow) var(--ease-standard);
-}
-
-.prompt-layer-enter-from .prompt-host img,
-.prompt-layer-leave-to .prompt-host img {
-  transform: translateY(34px);
-}
-
 .prompt-layer-enter-active .stella-say {
-  transition: opacity var(--dur-slow) ease-in-out var(--dur-base);  /* stella가 올라온 뒤 말한다 */
+  transition: opacity var(--dur-slow) ease-in-out var(--dur-base);  /* 입력창이 올라온 뒤 말한다 */
 }
 
 .prompt-layer-leave-active .stella-say {
@@ -542,21 +585,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .prompt-layer-enter-active > .cpbar-wrap,
-  .prompt-layer-leave-active > .cpbar-wrap,
-  .prompt-layer-enter-active .stella-say,
-  .prompt-layer-enter-active .prompt-host img {
+  .prompt-layer-enter-active > .prompt-row,
+  .prompt-layer-leave-active > .prompt-row,
+  .prompt-layer-enter-active .stella-say {
     transition: opacity var(--dur-fast);
   }
 
-  .prompt-layer-enter-from > .cpbar-wrap,
-  .prompt-layer-leave-to > .cpbar-wrap,
-  .prompt-layer-enter-from .prompt-host img,
-  .prompt-layer-leave-to .prompt-host img {
+  .prompt-layer-enter-from > .prompt-row,
+  .prompt-layer-leave-to > .prompt-row {
     transform: none;
   }
 
-  .prompt-host.busy img {
+  .prompt-star.busy {
     animation: none;
   }
 }

@@ -48,3 +48,9 @@ export function stellaSay(s: {
   if (s.result) return { tone: "info", text: s.result.summary, lines: s.result.reasons.length ? s.result.reasons : undefined };
   return { tone: "ask", text: s.recommend.say, sub: s.notice || s.recommend.runAs };
 }
+
+/** 입력칸의 커서를 글 끝에 둔다(선택 없음). */
+export function caretToEnd(el: { value: string; setSelectionRange: (start: number, end: number) => void }): void {
+  const end = el.value.length;
+  el.setSelectionRange(end, end);
+}

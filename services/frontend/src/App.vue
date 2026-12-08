@@ -35,7 +35,7 @@ import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptB
 import SelectionChips from "./components/SelectionChips.vue";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE } from "./sync/config";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_PROMPT_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "./sync/config";
 import { promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
 import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
@@ -558,7 +558,7 @@ const summarySaveFailed = ref(false);
 const stellaRec = ref<StellaRecommend>(recommendPrompt(0));
 const stellaNotice = ref("");
 let lastRecText = "";
-const promptBar = useTemplateRef<{ focusBox: (selectAll?: boolean) => void }>("promptBar");
+const promptBar = useTemplateRef<{ focusBox: () => void }>("promptBar");
 const promptFeedback = ref<PromptFeedback | null>(null);
 const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
 const pendingPromptSave = ref<{
@@ -575,6 +575,8 @@ const stella = computed(() => stellaSay({
   feedback: promptFeedback.value, retryLabel: pendingPromptSave.value || summarySaveFailed.value ? "다시 저장" : undefined,
   result: promptResult.value, recommend: stellaRec.value, notice: stellaNotice.value,
 }));
+// 입력창 아래 외부 AI 전송 안내(#290, #553): 정리 모드면 근거 카드 수와 정리용 문구
+const promptNote = computed(() => (summaryJob.value ? `근거 ${summaryJob.value.sources.length}장 · ${EXTERNAL_AI_SUMMARY_NOTICE}` : EXTERNAL_AI_PROMPT_NOTICE));
 const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
@@ -640,7 +642,7 @@ const AI_BAR_ENABLED = PROMPT_ENABLED || SUMMARY_ENABLED;
 function openPrompt() {
   if (cv.readOnly || !AI_BAR_ENABLED || promptBusy.value) return;
   view.value = "canvas";
-  if (promptOpen.value) { promptBar.value?.focusBox(true); return; }
+  if (promptOpen.value) { promptBar.value?.focusBox(); return; }
   summaryJob.value = null;
   promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   applyRecommend(true);
@@ -688,7 +690,7 @@ function openSummary(sources: string[], cardId: string, instruction = "") {
     const rec = stellaRec.value = recommendPrompt(sources.length, instruction);
     promptText.value = rec.text; lastRecText = rec.text;
   }
-  if (promptOpen.value) promptBar.value?.focusBox(true);
+  if (promptOpen.value) promptBar.value?.focusBox();
   promptOpen.value = true;
 }
 // 다시 생성: 지금 근거 선으로 이어진 카드(와 지난 실행에서 쓰지 못한 카드)를 근거로, 지난 지시를 채워 연다
@@ -1439,10 +1441,10 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <!-- 비교하기(나란히 선 두 막대 사이 양방향 화살표): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁)를 알 수 있다 -->
+                <!-- 비교하기(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁)를 알 수 있다 -->
                 <button v-if="!cv.readOnly" class="dock-compare" :data-tip="canCompare ? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"
                   :aria-label="canCompare ? '고른 공시 표 비교하기' : '비교하기 (공시 표 카드를 2장 이상 고르면 쓸 수 있어요)'" :aria-disabled="canCompare ? undefined : 'true'" @click="canCompare && makeTable()">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5v13M16 3.5v13" /><path d="M7 7.5h6M11 5.5l2 2-2 2M13 12.5H7M9 10.5l-2 2 2 2" /></svg></button>
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" /><path d="M4.9 7.5h1.7M4.9 10h1.7M13.4 7.5h1.7M13.4 10h1.7" /></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
               <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!AI_BAR_ENABLED" :data-tip="AI_BAR_ENABLED ? 'Stella ✦ (/)' : 'AI 서버 연동 준비 중'" aria-label="stella AI 입력창 열기" @click="openPrompt">
@@ -1472,31 +1474,36 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
         <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer">
           <div class="prompt-scrim" aria-hidden="true" />
-          <!-- stella는 입력창 뒤에 살짝 숨어 위로 빼꼼 나오고, 말풍선으로 묻고 답한다(질문 · 추천 · 진행 · 결과 · 오류). 스크린리더에도 알린다 -->
+          <!-- 위에서부터: 고른 카드 목록 → stella 말풍선(화면 가로 가운데) → [stella · 입력창 · 닫기]. 서로 겹치지 않게 한 줄씩 쌓는다 -->
           <SelectionChips v-if="showPicked" :items="pickedItems" @unpick="unpick" />
-          <div class="prompt-host" :class="{ busy: promptBusy }">
-            <img :src="stellaImg" alt="" draggable="false" />
-            <Transition name="ph-swap" mode="out-in">
-              <div id="stella-say" :key="stella.text" class="stella-say" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
-                <p>{{ stella.text }}</p>
-                <ul v-if="stella.lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b>: {{ l.reason }}</li></ul>
-                <small v-if="stella.sub" :aria-hidden="promptBusy ? 'true' : undefined">{{ stella.sub }}</small>
-                <button v-if="stella.retry" type="button" class="stella-retry" @click="retryPromptAction">{{ stella.retry }}</button>
-              </div>
-            </Transition>
+          <!-- 말풍선: 질문 · 추천 · 진행 · 결과 · 오류를 모두 여기서 말한다. 스크린리더에도 알린다 -->
+          <Transition name="ph-swap" mode="out-in">
+            <div id="stella-say" :key="stella.text" class="stella-say" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
+              <p>{{ stella.text }}</p>
+              <ul v-if="stella.lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b>: {{ l.reason }}</li></ul>
+              <small v-if="stella.sub" :aria-hidden="promptBusy ? 'true' : undefined">{{ stella.sub }}</small>
+              <button v-if="stella.retry" type="button" class="stella-retry" @click="retryPromptAction">{{ stella.retry }}</button>
+            </div>
+          </Transition>
+          <!-- stella는 입력창 왼쪽에 나란히, 닫기 ×는 입력창 밖 오른쪽에 둔다 -->
+          <div class="prompt-row">
+            <img class="prompt-star" :class="{ busy: promptBusy }" :src="stellaImg" alt="" draggable="false" />
+            <CanvasPromptBar
+              ref="promptBar"
+              v-model:prompt="promptText"
+              :busy="promptBusy"
+              :mode="summaryJob ? 'summary' : 'plan'"
+              described-by="stella-say prompt-ai-note"
+              @submit="submitPrompt"
+              @cancel-job="cancelPromptJob"
+              @close="closePrompt"
+              @clear-feedback="clearPromptFeedback"
+            />
+            <button type="button" class="prompt-x" aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="closePrompt(true)">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></svg></button>
           </div>
-          <CanvasPromptBar
-            ref="promptBar"
-            v-model:prompt="promptText"
-            :busy="promptBusy"
-            :mode="summaryJob ? 'summary' : 'plan'"
-            :source-count="summaryJob?.sources.length"
-            described-by="stella-say"
-            @submit="submitPrompt"
-            @cancel-job="cancelPromptJob"
-            @close="closePrompt"
-            @clear-feedback="clearPromptFeedback"
-          />
+          <!-- 외부 AI 전송 안내는 입력창 아래에 그대로 둔다(AGENTS.md 4장: 전송 사실을 화면에서 알린다). 좁으면 말줄임, 전체 문장은 title -->
+          <p id="prompt-ai-note" class="prompt-note" role="note" :title="promptNote">{{ promptNote }}</p>
         </div>
       </Transition>
     </div>

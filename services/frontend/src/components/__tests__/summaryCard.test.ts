@@ -278,8 +278,15 @@ describe("AI 카드 표시와 토큰", () => {
     expect(glow).toEqual(["--p-amber-450", "--p-amber-300"]);  // 밝은 · 어두운 화면
     expect(semanticCss).not.toMatch(/--card-accent-ai-on/);     // 머리 색 · 태그를 없애 쓰이지 않는 토큰
     const rule = /\.vue-flow__node:not\(\.act\):not\(\.picked\) \.card\.summary:not\(\.focus\) \{([^}]*)\}/.exec(canvasCss)![1];
-    expect(rule).toMatch(/border-color: color-mix\(in srgb, var\(--card-accent-ai-glow\) 60%, var\(--card-border\)\);/);
-    expect(rule).toMatch(/box-shadow:[^;]*var\(--card-accent-ai-glow\)[^;]*var\(--card-shadow\);/s);
+    expect(rule).toMatch(/border-color: color-mix\(in srgb, var\(--card-accent-ai-glow\) 38%, var\(--card-border\)\);/);
+    // 번짐은 카드 뒤에 깔린 층(.sm-glow)에 두고 그 층의 투명도만 5초 주기로 바꾼다(다시 그리지 않음). 고른 · 강조한 카드와 움직임 줄이기 설정에서는 멈춘다
+    expect(nodeSource).toContain('<span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />');
+    const glowRule = /\.sm-glow \{([^}]*)\}/.exec(canvasCss)![1];
+    expect(glowRule).toMatch(/box-shadow:[^;]*var\(--card-accent-ai-glow\) 14%[^;]*var\(--card-accent-ai-glow\) 24%/s);
+    expect(glowRule).toMatch(/pointer-events: none;\s*animation: sm-glow-breathe 5s ease-in-out infinite;/);
+    expect(/@keyframes sm-glow-breathe \{([\s\S]*?)\n\}/.exec(canvasCss)![1].replace(/opacity: [\d.]+;/g, "")).not.toMatch(/[a-z-]+:\s/);  // opacity만 바꾼다
+    expect(canvasCss).toMatch(/\.vue-flow__node:is\(\.act, \.picked\) \.sm-glow,\s*\.sm-glow\.off \{\s*animation: none;\s*opacity: 0;/);
+    expect(canvasCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.sm-glow \{\s*animation: none;/);
   });
 
   it("다시 생성은 카드 맨 아래 회색 아이콘 하나다: 근거가 바뀌었을 때만 켜지고 보라색을 쓰지 않는다", () => {

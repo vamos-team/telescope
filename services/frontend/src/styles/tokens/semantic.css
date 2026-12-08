@@ -44,7 +44,7 @@
 
   --layout-header-h: 60px;
   --layout-sidebar-w: 264px;
-  --layout-dock-offset: 26px;
+  --layout-dock-offset: 12px;
 
   /* --- Radius --- */
   --radius-xs: var(--p-radius-xs);
