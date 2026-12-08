@@ -97,6 +97,11 @@ export function normalizePromptLayout(res: ServerCardPlanResponse): PromptLayout
     } else if (c.kind === "doc") {
       if (c.documentId == null || String(c.documentId).trim() === "") return;
       cards.push({ key, kind: "doc", documentId: String(c.documentId), ...(reason ? { reason } : {}) });
+    } else if (c.kind === "news") {
+      // 뉴스 카드(#611)는 문서 카드로 올린다: 문서 ID news:{articleId}
+      const articleId = String(c.articleId ?? "").trim().replace(/^news:/, "");
+      if (!articleId) return;
+      cards.push({ key, kind: "doc", documentId: `news:${articleId}`, ...(reason ? { reason } : {}) });
     }
   });
 

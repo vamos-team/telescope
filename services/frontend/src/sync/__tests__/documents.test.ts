@@ -104,3 +104,16 @@ it("열 때 문서와 본인 분석을 복원하고 권한 거절 시 문서 캐
     canvas.closeServer();
   }
 });
+
+// #612: 뉴스 카드(news:{articleId})도 ID로 다시 읽는다. 없는 기사(404 C002)는 캐시에 남기지 않는다
+it("뉴스 문서 ID는 인코딩해 다시 읽고, 숫자·news: 외 ID는 부르지 않는다", async () => {
+  const news = { ...doc, id: "news:2226f8ed482eee86", kind: "news", publisher: "연합뉴스", uploaded: false };
+  const fetch = vi.fn(async (url: string) => url.endsWith("news%3A2226f8ed482eee86") ? data(news)
+    : Response.json({ error: { code: "C002", message: "없는 기사" } }, { status: 404 }));
+  vi.stubGlobal("fetch", fetch);
+  setActivePinia(createPinia());
+  await useCanvas().loadServerDocs(["news:2226f8ed482eee86", "news:gone", "news-v01-0"]);
+  expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(["/api/v1/documents/news%3A2226f8ed482eee86", "/api/v1/documents/news%3Agone"]);
+  expect(api.docs.get("news:2226f8ed482eee86")).toMatchObject({ kind: "news", publisher: "연합뉴스" });
+  expect(api.docs.has("news:gone")).toBe(false);
+});

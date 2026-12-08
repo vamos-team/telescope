@@ -664,7 +664,7 @@ export const useCanvas = defineStore("canvas", {
     },
     async loadServerDocs(ids: string[], refresh = true) {
       const reload = serverReload;
-      await Promise.all([...new Set(ids)].filter((id) => /^[1-9]\d*$/.test(id) && (refresh || !api.docs.has(id))).map(async (id) => {
+      await Promise.all([...new Set(ids)].filter((id) => /^([1-9]\d*|news:.+)$/.test(id) && (refresh || !api.docs.has(id))).map(async (id) => {
         const doc = await getDocument(id).catch(() => null);
         if (reload !== serverReload) return;
         if (doc) this.cacheServerDoc(doc);

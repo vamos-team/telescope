@@ -1,6 +1,6 @@
 // 캔버스 AI 프롬프트 카드 배치 로컬(데모) 목업(#528, #527 PR #532 계약 기준).
 // 로컬 데모 모드(SYNC_MODE=local)에서만 사용하며, 서버 공유 캔버스에서는 실행하지 않는다.
-// 뉴스 카드는 이번 범위에서 제외되며(table · compare · doc(IR/공시) · dash만 반환),
+// 로컬 목업은 뉴스를 고르지 않으며(table · compare · doc(IR/공시) · dash만 반환. 서버 news 카드는 normalizePromptLayout이 doc으로 바꿈),
 // 서버 응답과 동일한 임시 키(p1…) · documentId · memo · asOfDate · warnings 형식을 반환한다.
 import { api } from "../api";
 import type { PromptJobProgress, PromptLayoutPlan, PromptPlanCard, PromptPlanLink } from "../sync/promptLayout";

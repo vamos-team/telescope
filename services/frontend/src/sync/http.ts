@@ -477,7 +477,8 @@ export type ServerCardPlanCard =
   | { key: string; kind: "table"; tableId: string; rows?: number[] | null; cols?: number[] | null; vcol?: number | null; reason?: string | null }
   | { key: string; kind: "compare"; sources: string[]; openChart?: boolean; reason?: string | null }
   | { key: string; kind: "dash"; panel: string; reason?: string | null }
-  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null };
+  | { key: string; kind: "doc"; documentId: string | number; reason?: string | null }
+  | { key: string; kind: "news"; articleId: string; reason?: string | null };
 
 export interface ServerCardPlanLink {
   source: string;
