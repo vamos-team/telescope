@@ -36,7 +36,7 @@ flowchart LR
 ### 2.1 목표
 
 1. 고른 카드에서만 근거 줄을 만들고, 그 안에서만 정리한다.
-2. 결과를 칸으로 고정한다: 짧은 제목(`title`), 주장 목록(`claims`), 정리 본문(`body`), 확인되지 않는 부분(`gaps`), 사용한 근거(`cites`) [결정]. 화면이 칸마다 구역 제목을 붙여 그리므로 글 안에는 마크다운 기호와 구역 제목을 넣지 않는다.
+2. 결과를 칸으로 고정한다: 짧은 제목(`title`), 주장 목록(`claims`), 정리 본문(`body`), 확인되지 않는 부분(`gaps`), 차트(`charts`, 없으면 빈 배열), 사용한 근거(`cites`) [결정]. 화면이 칸마다 구역 제목을 붙여 그리므로 글 안에는 마크다운 기호와 구역 제목을 넣지 않는다.
 3. 주장마다 근거 ID(cite)를 붙이고, cite와 숫자를 코드로 확인한다. LLM이 지어낸 근거 ID와 근거에 없는 숫자는 결과에서 지운다.
 4. 기준 시점과 허용 문서는 서버가 강제한다. 사용자 지시는 정리 방식에만 쓴다 [고정](루트 `AGENTS.md` 4장).
 5. 실행마다 결과를 새로 쌓고, 지시와 고른 카드도 함께 남긴다 [고정].
@@ -46,14 +46,16 @@ flowchart LR
 - **근거 검색**: 고른 카드 밖의 자료를 찾아 넣지 않는다 [결정]. 사용자가 캔버스에서 고른 범위가 곧 근거 범위다. 근거가 모자라면 `gaps`에 적는다. 자료를 찾는 일은 카드 구성 에이전트가 한다.
 - **판정**: 충분한지·부족한지 판정하지 않는다 [결정]. 판정은 검토의 일이다.
 - **검토 에이전트 입력 연결**: AI 정리 카드를 검토의 주장으로 넘기지 않는다. 검토는 정리 카드를 읽지 않는다(8.3).
+- **새 차트 종류와 계산**: 프리셋 9종([visualization.md](visualization.md) 4장) 밖의 차트, 계열을 골라 조합하는 차트는 만들지 않는다. 고른 표 카드의 행을 그대로 그리는 차트도 하지 않는다(13장).
 - **정리 글 고치기**: 사용자가 카드의 글을 고치는 기능은 없다. 지시를 바꿔 다시 생성한다 [결정](K9).
 - **뉴스 카드**: 근거로 쓰지 않고 건너뛴다(6장 ①, 13장).
-- **자동 차트**: 시각화 MCP(`build_chart`)를 에이전트가 스스로 골라 부르지 않는다. 사용자가 고른 대시보드 카드를 펼칠 때만 부른다.
+- **범위 밖 차트**: 정리 카드에 차트를 넣을 수 있지만(6장 ⑤, 최대 2개), 고른 카드의 회사·계정·기간 범위 안에서 코드가 만든 허용 목록에서만 고른다. LLM이 `build_chart` 인자를 자유롭게 정하지 않고, 차트의 숫자를 쓰거나 고치지도 않는다. 허용 목록 밖의 차트는 버린다 [결정: owner, PR #632].
 - `analysis/`·`prediction/`·`card_plan/` 코드와 그 계약 변경.
 
 ### 2.3 실패로 보는 것
 
 - 결과에 고른 카드 밖의 근거(cite)나 기준 시점 이후 자료가 들어간다.
+- 차트에 고른 카드에 없는 회사, 근거 기간 범위 밖의 기간, 기준 시점 이후 값이 들어간다. 차트의 숫자를 LLM이 만든다.
 - `claims`·`body`의 숫자가 인용한 근거 줄·코드 계산 값에 없다.
 - 지시가 바라는 결론에 맞추려고 고른 근거의 사실을 숨긴다.
 - 사용자 지시로 근거 범위·기준 시점·허용 문서가 바뀐다(예: "다른 공시도 찾아서 넣어줘"가 실제로 범위를 넓힌다).
@@ -74,6 +76,7 @@ flowchart LR
 | 금액 단위 | 십억원 | 억원 | 카드 화면과 같은 숫자(owner, PR #632) |
 | 본문 형식 | Markdown 한 단락 | 마크다운 기호 없는 문단 | 구역은 화면이 칸으로 그린다(owner, PR #632) |
 | 카드 제목 | 주장 문장(`statement`) | 24자 이하 `title` | 카드 머리 한 줄에 다 보이게(owner, PR #632) |
+| 차트 | 없음(자동 차트 금지) | `charts[]` 최대 2개, 허용 목록에서만 | 정리 카드 안에 시각화(owner, PR #632) |
 | 근거 펼치기·숫자 계산·cite와 숫자 확인 | — | **그대로 쓴다** | — |
 
 ## 3. 고정된 제약
@@ -116,12 +119,13 @@ flowchart LR
   CALC[② compute<br/>숫자 계산]:::code
   WRITE[③ write<br/>정리 쓰기]:::llm
   CHECK[④ verify<br/>칸별 cite · 숫자 확인]:::code
+  CHART[(⑤ charts<br/>고른 차트 계산 · 검사<br/>retrieval build_chart)]:::db
   END([결과 JSON<br/>AI 정리 카드]):::io
 
-  START --> EXPAND --> CALC --> WRITE --> CHECK --> END
+  START --> EXPAND --> CALC --> WRITE --> CHECK --> CHART --> END
 ```
 
-- ①②④는 코드, ③만 LLM이다. LLM 호출은 실행마다 1번이다(출력 형식 오류 시 1회 재시도).
+- ①②④⑤는 코드, ③만 LLM이다. LLM 호출은 실행마다 1번이다(출력 형식 오류 시 1회 재시도).
 - ①은 검토(`services/agent/analysis/nodes/expand.py`)와 같은 규칙으로 근거 줄을 만든다. 다른 점은 **고른 카드만** 펼친다는 것이다(6장).
 
 ### 5.2 근거 줄
@@ -255,6 +259,39 @@ flowchart LR
   - `title`: LLM이 쓴 제목이 위 조건을 지키면 그대로, 아니면 코드가 만든 제목.
   - `meta`: 지운 cite 수, 뺀 항목 수, 지운 문장 수, 제목을 다시 만들었는지, 지침 해시 등(7.3).
 
+### ⑤ charts — 차트 고르기와 계산 (코드 + retrieval `build_chart`)
+
+공통 시각화 도구([visualization.md](visualization.md), ChartSpec v1, #406)를 그대로 쓴다. 새 차트 종류나 계산을 만들지 않는다.
+
+**허용 목록(코드, ① 뒤)**: 고른 카드에서 만들 수 있는 차트만 `chartOptions`로 LLM에 보인다.
+
+| 조건 | 규칙 |
+|---|---|
+| 회사 | 공시 근거 줄(표·비교·대시보드 카드에서 나온 줄)에 있는 회사 중 `SKT`·`KT`·`LGU+` |
+| 프리셋 | 그 회사의 근거 줄 계정 태그에 프리셋의 대표 계정이 **모두** 있을 때: `perf_combo`(매출 `rev`·영업이익 `op`), `growth_rev_op`(`rev`·`op`), `margin_lines`(`op`·당기순이익 `ni`), `bs_le`·`stab_ratios`(부채총계 `L`·자본총계 `E`), `cf_act`(영업활동 현금흐름 `cfo`), `capex_combo`(`capex`). 고른 대시보드 카드의 프리셋은 그 회사·기준으로 늘 허용한다(`kpis` 제외. 차트가 아니라 지표 타일이다). `peer_opm`은 그 대시보드 카드를 골랐을 때만 |
+| 기간 종류 | 분기 차트(`q`)는 분기를 그리는 프리셋(`perf_combo`·`margin_lines`·`growth_rev_op`)이고 그 회사에 분기 근거 줄(`2025Q4` 같은 기간)이 있을 때만. 그 밖에는 연간(`y`) |
+| 연결·별도 | 그 회사 근거 줄의 `basis`(연결 → `consolidated`, 별도 → `separate`) |
+| 단위 | 늘 `eok`(억원). 정리 글과 같다 |
+
+- 허용 목록이 비면(문서·메모 카드만 고름, 판 없음, 차트 자료 함수 없음) `chartOptions`를 보이지 않고 `charts`는 빈 배열이다.
+- 선택지의 `id`는 `{kind}:{company}:{period}:{basis}`다(예: `perf_combo:SKT:q:consolidated`). LLM에는 `id`와 사람이 읽는 이름(`SKT 매출·영업이익·영업이익률 (분기, 연결)`)만 보인다. **차트 값은 LLM 입력에 없다.**
+
+**고르기(LLM, ③)**: `charts: [{ "id": "<chartOptions의 id>", "claims": [0, 1] }]`. 그 차트가 뒷받침하는 주장의 순번(0부터)을 적는다. 필요 없으면 빈 배열. 최대 2개.
+
+**계산과 검사(코드, ④ 뒤)**
+
+1. `id`가 `chartOptions`에 없으면 버린다. 같은 `id`가 두 번이면 하나만. 3개째부터 버린다.
+2. 이어진 주장이 ④에서 모두 빠졌으면 차트도 버린다(주장 없이 떠 있는 차트를 만들지 않는다). 남은 주장으로 `claimIndexes`를 다시 매긴다.
+3. `build_chart(kind, company, period, basis, unit="eok")`를 부른다. 범위(판, 기준 시점)는 다른 조회와 같이 연결 헤더(`ctx.retrieval_scope_headers()`)로만 간다. 인자 오류(`INVALID_QUERY`)면 버린다.
+4. **기간을 근거 범위로 자른다.** 그 회사 근거 줄의 가장 이른 기간부터 가장 늦은 기간까지만 `labels`와 점을 남긴다(연간 차트는 연도, 분기 차트는 분기로 견준다). 고른 카드가 4Q24·4Q25만 담았으면 분기 차트는 2024Q4~2025Q4만 보인다.
+5. **기준 시점을 다시 확인한다.** 기간 끝이 기준 시점 뒤인 라벨은 지우고, 접수일(`publishedDate`)이 기준 시점 뒤이거나 없는 점은 값을 `null`로 바꾼다(retrieval이 이미 걸렀으므로 정상이면 걸리지 않는다).
+6. 값이 있는 점이 하나도 남지 않으면 버린다. `missingCount`는 다시 센다.
+7. 버린 차트 수는 `meta.droppedCharts`에 세고, 하나라도 버렸으면 경고 "고른 근거 범위에서 만들 수 없는 차트는 넣지 않았습니다."를 남긴다.
+
+- 차트의 값·제목·단위는 `build_chart`가 준 것 그대로다. LLM은 고르기만 한다. 차트에 설명 글(caption)을 따로 두지 않는다. 설명은 이어진 주장이 한다.
+- 차트 값은 본문·주장의 숫자 검사(④)에 쓰이지 않는다. 글의 숫자는 여전히 인용한 근거 줄과만 대조한다.
+- 차트를 만들다 retrieval이 실패해도(연결 실패, 시간 초과) 정리 자체는 실패시키지 않고 그 차트만 버린다.
+
 ## 7. 호출 계약 [합의: backend #630]
 
 > 작업 종류·경로·요청 검증은 backend(`libs/job-shell`, research) 담당이다(ai-contract 2.15). 아래 모양으로 #630에서 구현하고, 구현하면서 `docs/backend/ai-contract.md`에 옮긴다. 카드 구성(`docs/backend/card-plan.md`)과 같은 경로다.
@@ -311,6 +348,27 @@ flowchart LR
     "cites": [
       { "cite": "[20260318000532:D320000#r5c0]", "cardId": "0d9f…", "label": "SKT 감가상각비 5,907.0억원", "source": "공시", "publishedDate": "2026-03-18" }
     ],
+    "charts": [
+      {
+        "key": "ch1",
+        "claimIndexes": [1],
+        "panel": "v2:perf_combo:SKT:q:consolidated:eok",
+        "args": { "kind": "perf_combo", "company": "SKT", "period": "q", "basis": "consolidated", "unit": "eok" },
+        "spec": {
+          "specVersion": 1, "kind": "perf_combo", "chartType": "combo",
+          "title": "SKT 매출·영업이익", "subtitle": "연결 · 분기", "companies": ["SKT"],
+          "basis": "consolidated", "period": "q", "unit": "eok", "unitLabel": "억원", "asOfDate": "2026-03-31",
+          "labels": ["2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4"],
+          "series": [
+            { "name": "영업이익", "company": "SKT", "format": "amount", "mark": "bar", "axis": "left", "highlight": false,
+              "points": [ { "value": 3524.0, "cites": ["[20250319000111:D310000#r6c0]"], "publishedDate": "2025-03-19", "citesComplete": true }, "…" ] }
+          ],
+          "referenceLines": [], "missingCount": 0,
+          "dataset": { "dataVersionId": 3 }
+        },
+        "cites": ["[20250319000111:D310000#r6c0]", "…"]
+      }
+    ],
     "companies": ["SKT"],
     "tags": ["dep", "op"]
   },
@@ -322,6 +380,7 @@ flowchart LR
     "droppedItems": 0,
     "blankedSentences": 0,
     "titleRewritten": false,
+    "droppedCharts": 0,
     "dataVersionId": 3,
     "promptHash": "b121f75effa5",
     "warnings": []
@@ -335,6 +394,7 @@ flowchart LR
 | `summary.claims[]` | LLM(④ 확인) | 주장 목록. `{ text, cites[] }`, 최대 7개. `text`에는 cite가 없다 |
 | `summary.body` | LLM(④ 확인) | 정리 본문. 마크다운 기호 없는 문단(문단 사이는 `\n\n`), 문장 끝 cite(`[…]`) |
 | `summary.gaps[]` | LLM(④ 확인) | 확인되지 않는 부분. 문자열 목록, 최대 5개 |
+| `summary.charts[]` | LLM이 고르고 코드가 계산(⑤) | 차트. **0~2개, 없으면 빈 배열**(칸은 늘 있다). 아래 표 |
 | `summary.cites[]` | 코드 | **사용한 근거 ID**와 그 메타. 화면이 근거 카드 링크에 쓴다. `claims`·`body`에 쓴 cite는 모두 여기 있다 |
 | `summary.companies`, `summary.tags` | 코드 | 남은 cite의 근거 줄에서 |
 | `meta.usedCardIds` | 코드 | 근거 줄이나 메모를 낸 카드 |
@@ -344,10 +404,25 @@ flowchart LR
 | `meta.droppedItems` | 코드 | cite가 없거나 숫자가 맞지 않아 뺀 `claims`·`gaps` 항목 수. 상한(7개·5개)으로 자른 항목도 센다 |
 | `meta.blankedSentences` | 코드 | 숫자가 맞지 않아 지운 `body` 문장 수 |
 | `meta.titleRewritten` | 코드 | LLM 제목을 쓰지 못해 코드가 제목을 다시 만들었으면 `true` |
+| `meta.droppedCharts` | 코드 | 허용 목록 밖이거나, 이어진 주장이 없거나, 값이 남지 않아 버린 차트 수 |
 | `meta.promptHash` | 코드 | 지침(`system.md`+`write.md`) SHA-256 앞 12자 |
 | `meta.warnings[]` | 코드 | 사용자에게 보일 짧은 문장(뉴스 카드를 뺌, 판이 없음, 같은 셀을 다르게 고침 등) |
 
-- 화면은 칸을 구역으로 그린다: 카드 머리 = `title`, "주장" = `claims[]`, "정리" = `body`의 문단, "확인되지 않는 부분" = `gaps[]`. 글 안의 금액은 모두 억원(소수 첫째 자리, 천 단위 쉼표)이고 단위까지 적혀 온다.
+`summary.charts[]`의 항목:
+
+| 칸 | 형식 | 설명 |
+|---|---|---|
+| `key` | string | 결과 안에서 유일한 키(`ch1`, `ch2`) |
+| `claimIndexes` | int[] (1개 이상) | 이 차트가 뒷받침하는 주장. `summary.claims[]`의 순번(0부터, ④ 뒤 기준). 화면은 그 주장 아래에 차트를 둔다 |
+| `args` | `{ kind, company, period, basis, unit }` | `build_chart` 인자. `unit`은 늘 `eok`. `peer_opm`은 `company`가 강조할 회사다 |
+| `panel` | string | 같은 차트의 대시보드 카드 패널 ID `v2:{kind}:{company}:{period}:{basis}:eok`. 화면이 이 차트를 대시보드 카드로 올릴 때 쓸 수 있다 |
+| `spec` | ChartSpec v1 | **화면 HTTP와 같은 camelCase**(`services/frontend/src/local/chartSpec.ts`의 `ChartSpec`, [visualization.md](visualization.md) 3장). agent가 MCP의 snake_case를 바꿔 싣고 판 번호는 `dataset.dataVersionId`에 둔다. `labels`와 점은 근거 기간 범위로 잘려 있다(⑤). 화면은 `SvgChart.vue`로 그대로 그린다 |
+| `cites` | string[] | 남은 점들의 공시 표 셀 근거를 모은 것(중복 없음). 표시·추적용이다 |
+
+- **차트의 cite는 `summary.cites[]`에 넣지 않는다.** 차트 점의 근거는 그 회사 재무제표의 셀이라 고른 카드의 행·열과 다를 수 있고, 고른 카드 ID(`cardId`)를 붙일 수 없다. research의 cite 범위 재확인(고른 카드 범위)은 `claims`·`body`·`summary.cites[]`에만 하고 `charts[]`에는 하지 않는다.
+- research가 `charts[]`에 하는 확인 [합의: backend #630]: 목록이고 2개 이하인지, 항목마다 `args.kind`가 프리셋 목록에 있고 `args.unit`이 `eok`인지, `spec.series[].points[].publishedDate`가 기준 시점 이하인지(값이 `null`인 점은 제외), `claimIndexes`가 재확인 뒤의 `claims` 범위 안인지. 어긋난 차트는 그 차트만 빼고 뺀 수를 남긴다. research가 cite를 잃은 주장을 빼면 `claimIndexes`도 다시 매기고, 이어진 주장이 모두 빠진 차트는 뺀다. research는 `build_chart`를 다시 부르지 않는다.
+- 가짜 모드 결과와 이 칸이 생기기 전 실행에는 `charts`가 없을 수 있다. 화면은 없으면 빈 배열로 본다.
+- 화면은 칸을 구역으로 그린다: 카드 머리 = `title`, "주장" = `claims[]`(차트는 `claimIndexes`가 가리키는 주장 아래), "정리" = `body`의 문단, "확인되지 않는 부분" = `gaps[]`. 글 안의 금액은 모두 억원(소수 첫째 자리, 천 단위 쉼표)이고 단위까지 적혀 온다.
 - research는 워커의 `usedCardIds`·`expandedSourceCardIds`를 믿지 않고, 실행할 때 고정한 `selectedCardIds`와 그중 비교·차트 카드의 `sources`로 허용 범위를 직접 계산한다(#498에서 정한 방식 그대로).
 - research는 저장할 때 `claims[].cites`와 `summary.cites[]`를 범위와 발행일(≤ 기준 시점)로 다시 확인한다. cite를 모두 잃은 주장은 뺀다. `body`에 범위 밖 cite가 남아 있으면 그 결과를 완료하지 않는다(④가 이미 지우므로 걸리면 계약이 어긋난 것이다).
 
@@ -420,7 +495,7 @@ sequenceDiagram
 ```
 
 - research는 `summary_run`(캔버스 ID, 실행한 사람, `instruction`, `selectedCardIds`, 판, 허용 문서, 캔버스 스냅샷과 `lastSeq`, 결과 JSONB, 만든 시각)을 쌓는다. 고치지 않는다(K7).
-- 캔버스 카드에는 실행 번호와 제목만 둔다. 주장 목록·본문·cite는 research에서 읽는다. 결과 권한은 그 캔버스 권한을 따른다.
+- 캔버스 카드에는 실행 번호와 제목만 둔다. 주장 목록·본문·차트·cite는 research에서 읽는다. 차트 스펙도 카드에 저장하지 않는다(결과 JSONB에 있다). 결과 권한은 그 캔버스 권한을 따른다.
 - 카드는 작업이 끝난 뒤 **부른 쪽**(화면 또는 stella)이 `add_summary`로 놓는다. research는 캔버스에 쓰지 않는다(카드 구성과 같다). 놓기 전에 사용자가 나가면 카드는 없지만 `summary_run`은 남아 목록 API로 다시 열 수 있다.
 - 근거 선은 `selectedCardIds`에서 `result.meta.skippedCards[].cardId`를 뺀 카드에서 정리 카드로 긋는다(`add_link`, 같은 묶음). 뉴스 카드처럼 쓰지 못한 카드가 근거로 쓴 것처럼 이어지지 않게 한다. 선은 표시일 뿐이고 cite 범위 확인(7.3)과는 별개다.
 - 카드의 `text`는 `result.summary.title`이다(24자 이하, 카드 머리 한 줄에 다 보인다). `title`이 없는 결과(가짜 모드, 이 칸이 생기기 전 실행)에서만 예전 규칙을 쓴다: `claims[0].text`, 주장이 없으면 `body`에서 cite(`[…]`)를 지운 첫 문장. 화면과 stella가 같은 규칙을 쓴다.
@@ -511,11 +586,13 @@ JSON Schema로 풀면:
   "title": "…",
   "claims": [ { "text": "…", "cites": ["[…]"] } ],
   "body": "…", "gaps": ["…"],
+  "charts": [ { "title": "SKT 매출·영업이익", "kind": "perf_combo", "claim_indexes": [1] } ],
   "skipped_cards": [ { "card_id": "…", "reason": "NEWS_NOT_SUPPORTED" } ],
   "warnings": []
 }
 ```
 
+- 차트는 스펙 전체를 에이전트에 돌려주지 않고 제목·프리셋·이어진 주장만 알린다(점 값이 많아 대화 맥락을 차지한다). 차트는 페이지의 정리 카드에서 본다.
 - 다시 정리할 때는 같은 도구를 다시 부르면 새 카드가 생긴다. 기존 카드를 바꾸는 `update_summary`는 화면의 "다시 생성"이 쓴다. stella에도 필요하면 선택 입력 `card_id`(바꿀 정리 카드)를 더한다 [미정].
 - 카드 구성(`CARD_PLAN`)을 stella 도구로 여는 일도 같은 모양(`POST /api/v1/card-plans` → 작업 폴링 → `GET /api/v1/card-plans/{id}` → 캔버스 이벤트)이 된다. 두 도구를 이어 쓰면 "자료를 찾아 카드로 놓고 → 그 카드를 정리한다"가 된다.
 
@@ -578,9 +655,9 @@ services/agent/summary/prompts/
 | # | 내용 | 막히는 곳 | 담당 |
 |---|---|---|---|
 | S1 | `JobType.SUMMARY`, 요청 모델, 결과 확인, 시간 상한, 가짜 모드 | agent 등록(그 전에는 건너뜀) | backend #630(job-shell) |
-| S2 | `summary_run` 저장, 공개 API(7.5), cite 재확인, `evidenceCards`·`evidenceLinks` | 결과 저장·조회 | backend #630(research) |
+| S2 | `summary_run` 저장, 공개 API(7.5), cite 재확인, `charts[]` 확인(7.3), `evidenceCards`·`evidenceLinks` | 결과 저장·조회 | backend #630(research) |
 | S3 | 카드 종류 `summary`, 이벤트 `add_summary`·`update_summary` | 카드 저장 | backend #630(canvas) |
-| S4 | 카드 고르기 → 지시 → 생성 → 다시 생성, 보라색 머리, 근거 바뀜, 외부 AI 안내 | 사용자 흐름 | frontend #628 |
+| S4 | 카드 고르기 → 지시 → 생성 → 다시 생성, 보라색 머리, 차트(`SvgChart.vue`), 근거 바뀜, 외부 AI 안내 | 사용자 흐름 | frontend #628 |
 | S5 | stella 도구 `summarize_cards`(9장) | stella에서 부르기 | telescope-cli(S2·S3 뒤) |
 
 S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시험한다.
@@ -588,6 +665,7 @@ S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시
 | 후속·남은 결정 | 상태 |
 |---|---|
 | 뉴스 카드를 근거로 쓰기(기사 제목·본문을 근거 줄로 펼치기, cite `[news:{articleId}]`) | [후속] retrieval에 기사 하나를 여는 도구가 필요하다 |
+| 고른 표 카드의 행·열을 그대로 그리는 차트, 프리셋 계열 중 고른 계정만 남기기 | [후속] 지금은 프리셋 묶음 전체를 싣는다(대표 계정이 모두 근거에 있을 때만 허용) |
 | 공용 문서(`dart`·`ir`) 카드의 본문을 근거로 쓰기 | [후속] 지금은 검토와 같이 업로드 문서만 근거 줄을 만든다 |
 | 실제 LLM 평가로 `gpt-6.2-sol` 통과율과 지연 확인, `SUMMARY_TIMEOUT_SECONDS` 확정 | [미정] S1 뒤 운영 측정 |
 | stella에서 기존 정리 카드를 다시 생성하기(`card_id` 입력) | [미정] 9.3 |
