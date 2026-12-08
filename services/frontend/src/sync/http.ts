@@ -51,16 +51,32 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   }
   const json = await res.json().catch(() => null);
   if (!res.ok) {
-    // 토큰을 붙여 보낸 요청이 강퇴(A009)로 거절되면 로그아웃한다(#517). 로그인 응답의 A009는 토큰이 없어 해당 없음
-    if (token && json?.error?.code === "A009" && accessToken() === token) accountRemovedHandler?.();
+    // 토큰을 붙여 보낸 요청이 강퇴(A009, #517)나 인증 실패(401: 만료 A003 · 무효 A002, #546)로 거절되면 로그아웃한다.
+    // 로그인 응답은 토큰이 없어 해당 없다. 그 사이 새로 받은 토큰이면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다
+    const code = json?.error?.code;
+    if (code === "A009") notifyAuthLost(token, "removed");
+    else if (res.status === 401 && code !== "A001") notifyAuthLost(token, "expired");
     throw new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
   }
   return json?.data as T;
 }
 
-let accountRemovedHandler: (() => void) | null = null;
-/** 사용 중에 강퇴(A009) 응답을 받으면 부를 함수를 건다(스토어가 로그아웃하고 안내를 띄움, #517). 하나만 걸린다 */
-export function onAccountRemoved(handler: (() => void) | null) { accountRemovedHandler = handler; }
+/** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) */
+export type AuthLostReason = "removed" | "expired";
+let authLostHandler: ((reason: AuthLostReason) => void) | null = null;
+/** 사용 중에 로그인이 끊기면 부를 함수를 건다(스토어가 로그아웃하고 로그인 화면에 안내를 띄움). 하나만 걸린다 */
+export function onAuthLost(handler: ((reason: AuthLostReason) => void) | null) { authLostHandler = handler; }
+
+/**
+ * 보낸 토큰이 인증 오류로 거절됐다고 알린다(HTTP · 실시간 연결 공통, #546).
+ * 그 사이 로그아웃했거나 새로 로그인해 토큰이 바뀌었으면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다.
+ * @returns 지금 토큰이 거절된 것이면 true(실시간 연결은 다시 붙지 않는다)
+ */
+export function notifyAuthLost(sentToken: string | null, reason: AuthLostReason): boolean {
+  if (!sentToken || accessToken() !== sentToken) return false;
+  authLostHandler?.(reason);
+  return true;
+}
 
 // ---------- 인증 (docs/backend/api-spec.md 3장) ----------
 /** 로그인한 사용자. `id`는 서버 숫자 ID, 사번은 `employeeNo`. */
@@ -95,6 +111,8 @@ export function fetchMe(): Promise<AuthUser> {
 /** 거절(A008) · 강퇴(A009) 계정 안내. 같은 사번으로 다시 가입 신청할 수 있다(#515) */
 export const ACCOUNT_REJECTED_MESSAGE = "가입이 거절되었습니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
 export const ACCOUNT_REMOVED_MESSAGE = "이용이 중지된 계정입니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
+/** 사용 중 · 새로고침 때 토큰이 만료되거나 무효여서 로그아웃됐을 때의 안내(#546) */
+export const SESSION_EXPIRED_MESSAGE = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
 
 /** 인증 실패를 화면 문구로 바꾼다. 검증 실패(C001)는 서버 메시지를 그대로 쓴다. */
 export function authErrorMessage(err: unknown): string {
@@ -149,7 +167,11 @@ export function putShares(canvasId: string, members: { userId: number; role: "ed
 // ---------- 회원 관리 (관리자, backend api-spec 3.6, #228 · #230 · #515) ----------
 /** 회원 관리 목록의 한 명. 관리자만 받는다. `createdAt`은 가입 시각 */
 export interface Member { id: number; employeeNo: string; name: string; dept: string | null; job: string | null;
-  role: "ADMIN" | "USER"; status: MemberStatus; createdAt: string }
+  role: "ADMIN" | "USER"; status: MemberStatus; createdAt: string;
+  /** 거절 · 강퇴 뒤 마지막으로 다시 신청한 시각(#535). 처음 가입이면 null, 필드가 없는 예전 서버는 undefined */
+  reappliedAt?: string | null;
+  /** 마지막으로 강퇴된 시각(UTC, #535 · #516). 강퇴된 적이 없으면 null. 재신청한 회원이 예전 페이지를 이어받는지 가른다 */
+  removedAt?: string | null }
 
 /** 회원 목록(최근 가입순). 상태를 주면 그 상태만. 관리자가 아니면 403 A004. */
 export function fetchMembers(status?: Member["status"]): Promise<Member[]> {
@@ -262,6 +284,14 @@ export async function getDocument(id: string | number, signal?: AbortSignal): Pr
 // 공용 문서 원문 단위(IR 페이지 · DART 섹션). backend가 파일 저장소의 문서 JSON(units)을 읽어 준다(백엔드 이슈 예정)
 export interface DocUnit { unitId: string; page: number | null; title: string; preview: string }
 export interface DocUnitText { unitId: string; page: number | null; title: string; text: string; tableIds: string[] }
+/** GET /filings/document-tables/{tableId}: 공시 원문 · IR 자료 안의 원문 표(검산하지 않은 글자 그대로, #436). */
+export interface ServerDocumentTable {
+  tableId: string;
+  title: string;
+  unit: string | null;
+  origin: string | null;
+  rows: string[][];
+}
 /** GET /documents/{id}/units: 단위 목록(본문 없이 앞 120자 preview). */
 export async function listDocUnits(id: string, signal?: AbortSignal): Promise<DocUnit[]> {
   return (await call<DocUnit[]>("GET", `/documents/${id}/units`, undefined, signal)) ?? [];
@@ -269,6 +299,10 @@ export async function listDocUnits(id: string, signal?: AbortSignal): Promise<Do
 /** GET /documents/{id}/units/{unitId}: 단위 하나의 원문. */
 export async function getDocUnit(id: string, unitId: string, signal?: AbortSignal): Promise<DocUnitText> {
   return call<DocUnitText>("GET", `/documents/${id}/units/${encodeURIComponent(unitId)}`, undefined, signal);
+}
+/** GET /filings/document-tables/{tableId}: 원문 표 본문(#436, #524). 번호의 '#'은 %23으로 인코딩한다. */
+export async function fetchDocumentTable(tableId: string, signal?: AbortSignal): Promise<ServerDocumentTable> {
+  return call<ServerDocumentTable>("GET", `/filings/document-tables/${encodeURIComponent(tableId)}`, undefined, signal);
 }
 
 /** GET /documents?kind=&company=&q=: 적재된 공용 문서(공시 원문·IR·잠정실적) 목록·검색. 제목·회사만 찾는다(api-spec 7.3). */

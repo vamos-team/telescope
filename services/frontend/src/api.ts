@@ -24,7 +24,8 @@ export type CanvasEvent = { type: string; [k: string]: unknown };
 export interface DocFigure { label: string; value: number; unit: string; period: string }
 // dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다. documentKey는 서버 공용 문서 키(#399: dart:<rcept>, ir:<corp>:<YYYY>Q<n>, prelim:<rcept>)
 export interface Doc { id: string; kind: "dart" | "ir" | "prelim" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
-  summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string; documentKey?: string | null }  // img: 뉴스 썸네일(og:image)
+  summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string; documentKey?: string | null;
+  reportUnits?: DocUnitText[] }
 // 자료 종류 표시 이름. 색은 data-src(공시 회색, IR·AR 초록, 뉴스 주황, 사내 검정)
 export const KIND_LABEL: Record<Doc["kind"], string> = { dart: "공시 원문", ir: "IR", prelim: "잠정실적", ar: "AR", news: "뉴스", internal: "사내 자료" };
 // 문서 분기 판정(#400): documentKey(#399)가 있으면 우선, 없으면 IR 제목(1Q26 · 2026Q1 · 2026년 1분기)·공시 원문 제목((2026.09))에서 읽는다
@@ -48,7 +49,7 @@ export function docRceptNo(d: Pick<Doc, "kind" | "documentKey">): string | null 
   return /^dart:(\d{14})$/.exec(d.documentKey)?.[1] ?? null;
 }
 // IR·잠정실적 제목은 회사명 + 분기만 (전체 제목은 title 속성으로). 그 밖은 원래 제목
-export const docTitle = (d: Doc) => d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${docQuarter(d) ?? d.date.slice(0, 7)}` : d.title;
+export const docTitle = (d: Doc) => displayQuarter(d.kind === "ir" || d.kind === "prelim" ? `${d.company} ${docQuarter(d) ?? d.date.slice(0, 7)}` : d.title);
 // 근거 한 줄: 표 셀(공시) 또는 문서 수치·요약. cite가 프롬프트·초안에서 쓰는 근거 ID
 export interface Evidence { tag: string; company: string; label: string; value: number | null; unit: string; period: string;
   cite: string; card_id: string; source: "공시" | "IR" | "AR" | "뉴스" | "사내"; text?: string; edited?: boolean;
@@ -66,11 +67,11 @@ export interface Context { layers: Record<string, string>; hashes: Record<string
 // 로컬 모드: src/local/server.ts의 브라우저 내 구현을 쓴다.
 // 서버 공시 모드(FILING_SYNC_MODE=server): 공시 검색·표는 research API로 받고 캐시에 넣어 compare·컨텍스트가 그대로 쓴다.
 import { shallowReactive } from "vue";
-import { quarterIndex, withinQuarter } from "./local/period";
+import { displayQuarter, quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { loadPanelSpecs } from "./local/dashboard";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
@@ -133,7 +134,7 @@ export const tableTitle = (tableId: string, title: string) => parseTableTitle(ta
 /** 화면 표시용 회사명 약칭(내부 비교·검색 키는 원본 company 문자열 유지) */
 export const companyLabel = (co: string) => co === "SK브로드밴드" ? "SKB" : co;
 // 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
-export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? p : p.endsWith("-12-31") ? p.slice(0, 4) : quarterLabel(p);
+export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? displayQuarter(p) : p.endsWith("-12-31") ? p.slice(0, 4) : displayQuarter(quarterLabel(p));
 // 검색 결과(공시)가 페이지 기준 시점보다 뒤에 접수·발행되었는지 판정(분석 필터 tableColumnWithinQuarter와 같은 기준).
 // 서버 DART 표 ID({rceptNo}:{roleCode})의 14자리 접수번호 앞 8자리가 접수일(YYYYMMDD)이다.
 export function filingAfterCutoff(r: Pick<SearchResult, "table_id" | "period">, pageQuarter?: string): boolean {
@@ -301,16 +302,17 @@ export function defaultDocQuarter(qs: string[], pageQuarter?: string): string | 
   return known.find((q) => quarterIndex(q) === cutoff) ?? known.find((q) => (quarterIndex(q) ?? 0) <= cutoff) ?? qs[0];
 }
 
-// 문서 카드 원문(#400): 서버 공용 문서(공시 원문 · IR · 잠정실적)만 단위별 원문이 있다. 로컬 예시는 요약을 원문 한 단위로 대신한다
+// 문서 카드 원문(#400): 로컬에서는 함께 제공된 원문 단위만 사용한다.
 export const SOURCE_TEXT_KINDS: Doc["kind"][] = ["dart", "ir", "prelim"];
 const unitLists = new Map<string, Promise<DocUnit[]>>();
 const unitTexts = new Map<string, Promise<DocUnitText>>();
-// 원문 API가 아직 없거나(404 · 405 · 501) 문서 JSON이 없으면 빈 목록 → 카드는 요약이 있으면 요약, 없으면 "…"
+const docTables = new Map<string, Promise<ServerDocumentTable>>();
+// 원문 API나 문서 JSON이 없으면 빈 목록을 반환한다.
 const noUnits = (err: unknown) => err instanceof SyncError && [404, 405, 501].includes(err.status);
 function docUnits(d: Doc): Promise<DocUnit[]> {
   if (!SOURCE_TEXT_KINDS.includes(d.kind)) return Promise.resolve([]);
   if (FILING_SYNC_MODE !== "server")
-    return Promise.resolve(d.summary ? [{ unitId: "0", page: null, title: "요약(예시)", preview: d.summary.slice(0, 120) }] : []);
+    return Promise.resolve((d.reportUnits ?? []).map(({ unitId, page, title, text }) => ({ unitId, page, title, preview: text.slice(0, 120) })));
   let req = unitLists.get(d.id);
   if (!req) {
     req = listDocUnits(d.id).catch((err) => { if (noUnits(err)) return []; unitLists.delete(d.id); throw err; });
@@ -319,12 +321,24 @@ function docUnits(d: Doc): Promise<DocUnit[]> {
   return req;
 }
 function docUnitText(d: Doc, unitId: string): Promise<DocUnitText> {
-  if (FILING_SYNC_MODE !== "server") return Promise.resolve({ unitId, page: null, title: "요약(예시)", text: d.summary, tableIds: [] });
+  if (FILING_SYNC_MODE !== "server") {
+    const unit = d.reportUnits?.find((candidate) => candidate.unitId === unitId);
+    return unit ? Promise.resolve(unit) : Promise.reject(new SyncError(404, "C002", null, "보고서 원문을 찾을 수 없습니다."));
+  }
   const k = `${d.id}|${unitId}`;
   let req = unitTexts.get(k);
   if (!req) {
     req = getDocUnit(d.id, unitId).catch((err) => { unitTexts.delete(k); throw err; });
     unitTexts.set(k, req);
+  }
+  return req;
+}
+function documentTable(tableId: string): Promise<ServerDocumentTable> {
+  if (FILING_SYNC_MODE !== "server") return Promise.reject(new SyncError(404, "C002", null, "로컬 모드에서는 원문 표를 지원하지 않습니다."));
+  let req = docTables.get(tableId);
+  if (!req) {
+    req = fetchDocumentTable(tableId).catch((err) => { docTables.delete(tableId); throw err; });
+    docTables.set(tableId, req);
   }
   return req;
 }
@@ -378,6 +392,7 @@ export const api = {
   registerDoc: local.registerDoc,
   docUnits,
   docUnitText,
+  documentTable,
   // 서버 공시 모드: 공용 문서 목록 API(#382). 결과만 돌려주고 docs에는 넣지 않는다(늦게 온 이전 응답이 카드 문서를 덮지 않게).
   // 캔버스에 올릴 때 고른 문서만 등록한다(SourcePanel pkDoc). 뉴스는 서버 적재 전(#322)이라 예시 데이터 그대로
   searchDocs: (q: string, kinds: Doc["kind"][]) => FILING_SYNC_MODE === "server" && !kinds.includes("news")

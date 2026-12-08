@@ -2,7 +2,7 @@
 // 저장 값과 카드 추가·반영 값은 원본 단위 그대로 두고 화면 표시만 바꾼다.
 import { shown, UNIT_TO_BIL, type Row, type SourceTable } from "../api";
 
-export type DisplayUnit = "raw" | "bil";
+export type DisplayUnit = "raw" | "bil" | "eok";
 export type RawCell = SourceTable["raw"][number][number];
 
 const EMPTY_DASH_RE = /^[-—–]+$/;
@@ -39,7 +39,7 @@ export function displayUnitLabel(
   mode: DisplayUnit,
   convertible = isCurrencyUnit(tableUnit),
 ): string {
-  return mode === "bil" && convertible ? "십억원" : (tableUnit ?? "");
+  return mode !== "raw" && convertible ? (mode === "eok" ? "억원" : "십억원") : (tableUnit ?? "");
 }
 
 function isNonMonetaryCol(colLabel: string | null | undefined): boolean {
@@ -103,9 +103,9 @@ export function cellFactor(
   mode: DisplayUnit,
   rawText?: string,
 ): number {
-  if (mode !== "bil") return 1;
+  if (mode === "raw") return 1;
   const unit = cellCurrencyUnit(t, rowIdx, colIdx, rawText);
-  return unit ? UNIT_TO_BIL[unit] : 1;
+  return unit ? UNIT_TO_BIL[unit] * (mode === "eok" ? 10 : 1) : 1;
 }
 
 /**
@@ -121,7 +121,7 @@ export function formatAmount(
 ): string {
   if (v == null || Number.isNaN(v)) return "—";
   const abs = Math.abs(v * factor);
-  const s = mode === "bil"
+  const s = mode !== "raw"
     ? abs.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
     : abs.toLocaleString("ko-KR", { maximumFractionDigits: 20 });
   return v < 0 ? `(${s})` : s;
@@ -135,10 +135,8 @@ export function formatTableCell(
   v: number | null | undefined,
   mode: DisplayUnit,
 ): string {
-  const unit = mode === "bil" ? cellCurrencyUnit(t, rowIdx, colIdx) : null;
-  return unit
-    ? formatAmount(v, "bil", UNIT_TO_BIL[unit])
-    : formatAmount(v, "raw", 1);
+  const unit = mode === "raw" ? null : cellCurrencyUnit(t, rowIdx, colIdx);
+  return unit ? formatAmount(v, mode, UNIT_TO_BIL[unit] * (mode === "eok" ? 10 : 1)) : formatAmount(v, "raw");
 }
 
 /**
@@ -170,7 +168,5 @@ export function formatRawCell(
 
   const unit = cellCurrencyUnit(t, br, ci, v);
   if (!unit) return v;
-  return mode === "bil"
-    ? formatAmount(numVal, "bil", UNIT_TO_BIL[unit])
-    : formatAmount(numVal, "raw", 1);
+  return formatAmount(numVal, mode, mode === "raw" ? 1 : UNIT_TO_BIL[unit] * (mode === "eok" ? 10 : 1));
 }

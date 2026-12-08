@@ -33,6 +33,7 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final Clock clock;
+    private final RefreshTokenService refreshTokenService;
 
     /**
      * 본인 정보. 권한: 로그인한 본인.
@@ -133,8 +134,12 @@ public class UserService {
      */
     @Transactional
     public MemberResponse remove(Long userId) {
-        User user = member(userId);
+        // 회원 행을 잠가 토큰 발급(TokenIssuer)과 한 줄로 선다. 발급 중이면 끝난 뒤 그 토큰까지 지운다(#541)
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "회원을 찾을 수 없습니다."));
         change(() -> user.remove(clock.instant()));
+        // 다시 승인돼도 강퇴 전에 받은 리프레시 토큰으로 들어오지 못하게 모두 폐기한다(#541)
+        refreshTokenService.revokeAll(userId);
         return MemberResponse.from(user);
     }
 

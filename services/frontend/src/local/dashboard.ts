@@ -32,6 +32,8 @@ export interface Panel { id: string; title: string; sub: string; span: number; u
 
 // ---------- 계산 ----------
 // 없는 값(NaN)은 "—" (api-spec 4.4 missing)
+const LGU_CHART_COLOR = "--company-lgu";
+
 export const com = (v: number) => Number.isNaN(v) ? "—" : (v < 0 ? "−" : "") + Math.round(Math.abs(v)).toLocaleString("ko-KR");
 export const pct = (a: number, b: number) => (a / b - 1) * 100;
 export const sgn = (v: number, d = 1, u = "%") => Number.isNaN(v) ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d) + u;
@@ -59,7 +61,7 @@ const cum = (a: number[]) => a.reduce<number[]>((o, v, i) => (o.push(v + (i ? o[
 // 3사 (각 사 자회사 포함)
 const p3 = (): Record<Peer, { rev: number[]; op: number[]; L: number[]; E: number[]; cx: number[]; c: string }> => ({
   SKT: { rev: CONS.rev, op: CONS.op, L: CONS.L, E: CONS.E, cx: capexSum(), c: "--s1" },
-  KT: { ...PEER.KT, cx: CAPEX.kt, c: "--s2" }, "LGU+": { ...PEER["LGU+"], cx: CAPEX.lgu, c: "--s3" } });
+  KT: { ...PEER.KT, cx: CAPEX.kt, c: "--s2" }, "LGU+": { ...PEER["LGU+"], cx: CAPEX.lgu, c: LGU_CHART_COLOR } });
 const peerSeries = (f: (k: Peer, p: ReturnType<typeof p3>) => number[]) => {
   const m = p3();
   return PEERS.map((k) => ({ name: k, v: f(k, m), c: m[k].c, bold: k === "SKT" }));
@@ -268,7 +270,7 @@ export function parseV2PanelId(id: string): { kind: V2Kind; params: BrowseParams
   };
 }
 
-const PEER_COLORS: Record<Peer, string> = { SKT: "--s1", KT: "--s2", "LGU+": "--s3" };
+const PEER_COLORS: Record<Peer, string> = { SKT: "--s1", KT: "--s2", "LGU+": LGU_CHART_COLOR };
 
 // ---------- ChartSpec v1 → Chart (서버 모드 둘러보기 9종, docs/ai/visualization.md 3장) ----------
 // 값은 서버가 단위 환산까지 끝낸 숫자다. null은 NaN(빈 칸), 표시 자릿수만 여기서 정한다. 계열 이름은 스펙 그대로(인용 dash:{패널}#{계열}@{열})

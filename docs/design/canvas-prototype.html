@@ -1,0 +1,1554 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Telescope Canvas — Toss WTS Style Draft</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <style>
+    /* ========================================================================
+     * 1. Primitive & Semantic Tokens (Toss Securities WTS Inspired)
+     * ======================================================================== */
+    :root {
+      --font-sans: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      /* Light Theme (Clean White + Soft Cool Gray Solid Canvas) */
+      --surface-canvas: #F3F5F8;
+      --surface-page: #FFFFFF;
+      --surface-elevated: #FFFFFF;
+      --surface-subtle: #F7F8FA;
+      --surface-tile: #F2F4F6;
+
+      --state-hover: rgba(2, 32, 71, 0.045);
+      --state-hover-strong: rgba(2, 32, 71, 0.08);
+
+      --border-subtle: rgba(2, 32, 71, 0.06);
+      --border-default: #E5E8EB;
+      --border-strong: #D1D6DB;
+
+      --text-strong: #191F28;
+      --text-primary: #333D4B;
+      --text-secondary: #4E5968;
+      --text-caption: #6B7684;
+      --text-placeholder: #8B95A1;
+
+      --brand-primary: #3617CE;
+      --brand-primary-hover: #2B12A8;
+      --brand-primary-text: #3617CE;
+      --brand-primary-weak: rgba(54, 23, 206, 0.08);
+      --brand-on-primary: #FFFFFF;
+      --brand-logo: #7B68E8;
+
+      /* Financial Delta (Toss WTS Convention) */
+      --delta-up: #F04452;
+      --delta-up-weak: rgba(240, 68, 82, 0.09);
+      --delta-down: #3182F6;
+      --delta-down-weak: rgba(49, 130, 246, 0.09);
+
+      /* Status */
+      --status-success: #03A66A;
+      --status-success-weak: rgba(3, 166, 106, 0.11);
+      --status-warning: #D97706;
+      --status-danger: #E11D48;
+      --status-danger-line: rgba(225, 29, 72, 0.28);
+
+      /* Canvas Card 6-Kind Accents */
+      --accent-dart: #8B95A1;
+      --accent-ir: #03A66A;
+      --accent-news: #F57C00;
+      --accent-internal: #191F28;
+      --accent-compare: #3617CE;
+      --accent-memo: #D99A00;
+      --accent-memo-bg: #FFFBEB;
+      --accent-memo-border: rgba(217, 154, 0, 0.32);
+
+      /* Edges */
+      --edge-default: #9AA3B0;
+      --edge-selected: #3617CE;
+
+      /* Radii & Shadows */
+      --r-sm: 6px;
+      --r-md: 8px;
+      --r-lg: 12px;
+      --r-xl: 16px;
+      --r-full: 999px;
+
+      --shadow-xs: 0 1px 2px rgba(0, 27, 55, 0.06);
+      --shadow-sm: 0 2px 12px rgba(0, 27, 55, 0.06);
+      --shadow-md: 0 8px 24px rgba(0, 27, 55, 0.10);
+      --shadow-lg: 0 16px 40px rgba(0, 27, 55, 0.14);
+
+      /* Strict 5-Step Icon Scale */
+      --icon-xs: 12px;
+      --icon-sm: 16px;
+      --icon-md: 20px;
+      --icon-lg: 24px;
+      --icon-stroke: 1.6;
+      --icon-stroke-bold: 1.8;
+
+      --header-h: 58px;
+      --sidebar-w: 260px;
+      --rpanel-w: 396px;
+    }
+
+    [data-theme="dark"] {
+      /* Dark Theme (Toss Securities WTS Deep Charcoal) */
+      --surface-canvas: #101014;
+      --surface-page: #17171C;
+      --surface-elevated: #1E1E24;
+      --surface-subtle: #1A1A20;
+      --surface-tile: #25252D;
+
+      --state-hover: rgba(255, 255, 255, 0.055);
+      --state-hover-strong: rgba(255, 255, 255, 0.10);
+
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --border-default: #2B2B34;
+      --border-strong: #3B3B47;
+
+      --text-strong: #F2F4F6;
+      --text-primary: #D8DCE2;
+      --text-secondary: #A7AEBA;
+      --text-caption: #828A98;
+      --text-placeholder: #606875;
+
+      --brand-primary: #7B68F5;
+      --brand-primary-hover: #6A55F2;
+      --brand-primary-text: #ABA0FF;
+      --brand-primary-weak: rgba(123, 104, 245, 0.16);
+      --brand-logo: #9C8CF5;
+
+      --delta-up: #FF6B76;
+      --delta-up-weak: rgba(255, 107, 118, 0.14);
+      --delta-down: #5CA2FF;
+      --delta-down-weak: rgba(92, 162, 255, 0.14);
+
+      --status-success: #34D399;
+      --status-success-weak: rgba(52, 211, 153, 0.14);
+      --status-danger: #FB7185;
+      --status-danger-line: rgba(251, 113, 133, 0.34);
+
+      --accent-dart: #7C8492;
+      --accent-ir: #34D399;
+      --accent-news: #FB923C;
+      --accent-internal: #E5E7EB;
+      --accent-compare: #7B68F5;
+      --accent-memo: #F5C451;
+      --accent-memo-bg: #262319;
+      --accent-memo-border: rgba(245, 196, 81, 0.34);
+
+      --edge-default: #636B7A;
+      --edge-selected: #ABA0FF;
+
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
+      --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.54);
+    }
+
+    * { box-sizing: border-box; scrollbar-width: none; }
+    *::-webkit-scrollbar { display: none; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-primary);
+      background: var(--surface-canvas);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    /* Unified Icon Utility */
+    .ico {
+      display: inline-block;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: var(--icon-stroke);
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .ico-xs { width: var(--icon-xs); height: var(--icon-xs); stroke-width: var(--icon-stroke-bold); }
+    .ico-sm { width: var(--icon-sm); height: var(--icon-sm); }
+    .ico-md { width: var(--icon-md); height: var(--icon-md); }
+    .ico-lg { width: var(--icon-lg); height: var(--icon-lg); }
+
+    /* ========================================================================
+     * 2. Company Symbol Icons (Toss WTS Stock Logo Style)
+     * ======================================================================== */
+    .co-sym {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+      vertical-align: middle;
+    }
+    .co-sym svg {
+      display: block;
+      border-radius: var(--r-full);
+      flex: none;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+    }
+    .co-sym.sm svg { width: 16px; height: 16px; }
+    .co-sym.md svg { width: 20px; height: 20px; }
+    .co-sym.lg svg { width: 24px; height: 24px; }
+    .co-sym .co-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-strong);
+      letter-spacing: -0.01em;
+    }
+    .co-sym[data-tip]:hover::after {
+      content: attr(data-tip);
+      position: absolute;
+      left: 50%;
+      bottom: calc(100% + 6px);
+      transform: translateX(-50%);
+      padding: 4px 8px;
+      border-radius: var(--r-sm);
+      background: var(--text-strong);
+      color: var(--surface-page);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 80;
+    }
+
+    /* ========================================================================
+     * 3. App Shell: Header Bar
+     * ======================================================================== */
+    .app {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .topbar {
+      height: var(--header-h);
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 20px;
+      background: var(--surface-page);
+      border-bottom: 1px solid var(--border-subtle);
+      z-index: 20;
+    }
+
+    .brand-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text-strong);
+      letter-spacing: -0.02em;
+    }
+
+    .sep-v {
+      width: 1px;
+      height: 16px;
+      background: var(--border-default);
+    }
+
+    .page-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-strong);
+      letter-spacing: -0.01em;
+    }
+
+    .asof-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: var(--r-full);
+      background: var(--surface-tile);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .topbar-acts {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Toss Pill Segment */
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: var(--r-lg);
+      background: var(--surface-tile);
+    }
+    .seg button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: var(--r-md);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      transition: background 120ms, color 120ms;
+    }
+    .seg button[aria-selected="true"],
+    .seg button[aria-pressed="true"] {
+      background: var(--surface-elevated);
+      color: var(--text-strong);
+      font-weight: 700;
+      box-shadow: var(--shadow-xs);
+    }
+
+    /* Toss Soft Gray & Primary Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--r-lg);
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background 120ms, transform 100ms;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: var(--brand-primary);
+      color: var(--brand-on-primary);
+    }
+    .btn-primary:hover { background: var(--brand-primary-hover); }
+    .btn-soft {
+      background: var(--surface-tile);
+      color: var(--text-primary);
+    }
+    .btn-soft:hover { background: var(--state-hover-strong); }
+    .btn-icon {
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border-radius: var(--r-lg);
+      color: var(--text-secondary);
+    }
+    .btn-icon:hover { background: var(--state-hover); color: var(--text-strong); }
+
+    .presence-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: var(--r-full);
+      background: var(--surface-tile);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .presence-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: var(--r-full);
+      background: var(--status-success);
+    }
+
+    /* ========================================================================
+     * 4. Workspace Layout (Left Panel | Solid Canvas | Right Source Panel)
+     * ======================================================================== */
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      position: relative;
+    }
+
+    /* Left Sidebar */
+    .left-panel {
+      width: var(--sidebar-w);
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface-page);
+      border-right: 1px solid var(--border-subtle);
+      transition: width 180ms ease;
+    }
+    .left-panel.collapsed { display: none; }
+
+    .lp-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 12px 8px;
+    }
+    .lp-head .seg { flex: 1; }
+    .lp-head .seg button { flex: 1; justify-content: center; height: 28px; font-size: 12px; padding: 0 8px; }
+
+    .lp-list {
+      flex: 1;
+      overflow: auto;
+      padding: 4px 10px 16px;
+      display: grid;
+      align-content: start;
+      gap: 14px;
+    }
+    .lp-grp-title {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 6px 4px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-caption);
+      letter-spacing: 0.01em;
+    }
+    .lp-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: var(--r-lg);
+      text-align: left;
+      transition: background 120ms;
+    }
+    .lp-item:hover { background: var(--state-hover); }
+    .lp-item.active { background: var(--brand-primary-weak); }
+    .lp-item .meta {
+      flex: 1;
+      min-width: 0;
+      display: grid;
+      gap: 1px;
+    }
+    .lp-item b {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-strong);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lp-item small {
+      font-size: 11px;
+      color: var(--text-caption);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lp-footer {
+      margin-top: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: var(--r-full);
+      background: var(--brand-primary-weak);
+      color: var(--brand-primary-text);
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex: none;
+    }
+    .lp-footer .who-txt { display: grid; line-height: 1.3; min-width: 0; }
+    .lp-footer .who-txt b { font-size: 13px; color: var(--text-strong); }
+    .lp-footer .who-txt small { font-size: 11px; color: var(--text-caption); }
+
+    /* ========================================================================
+     * 5. SOLID CANVAS (Zero Dot Grid!) + Cards + Edges
+     * ======================================================================== */
+    .canvas-stage {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      /* NO radial-gradient dot grid — clean Toss WTS solid surface */
+      background: var(--surface-canvas);
+    }
+
+    .edges-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .edge-path {
+      fill: none;
+      stroke: var(--edge-default);
+      stroke-width: 1.8;
+    }
+    .edge-path.dashed {
+      stroke-dasharray: 5 4;
+    }
+    .edge-path.selected {
+      stroke: var(--edge-selected);
+      stroke-width: 2.5;
+    }
+
+    /* Canvas Card Base — Toss WTS Soft Surface + Soft Shadow */
+    .card {
+      position: absolute;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-xl);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      transition: box-shadow 150ms ease, transform 150ms ease, border-color 150ms ease;
+    }
+    .card:hover {
+      box-shadow: var(--shadow-md);
+    }
+    .card.selected {
+      border-color: var(--brand-primary);
+      box-shadow: 0 0 0 2px var(--brand-primary-weak), var(--shadow-md);
+    }
+
+    /* Subtle top accent bar by card kind */
+    .card[data-kind="dart"] { border-top: 3px solid var(--accent-dart); }
+    .card[data-kind="compare"] { border-top: 3px solid var(--accent-compare); }
+    .card[data-kind="ir"] { border-top: 3px solid var(--accent-ir); }
+    .card[data-kind="news"] { border-top: 3px solid var(--accent-news); }
+    .card[data-kind="memo"] {
+      background: var(--accent-memo-bg);
+      border: 1px solid var(--accent-memo-border);
+      border-top: 3px solid var(--accent-memo);
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 16px 10px;
+      cursor: grab;
+    }
+    .card-head .titles {
+      flex: 1;
+      min-width: 0;
+      display: grid;
+      gap: 2px;
+    }
+    .card-head .titles b {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-strong);
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card-head .titles small {
+      font-size: 12px;
+      color: var(--text-caption);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .basis-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: var(--r-sm);
+      background: var(--surface-tile);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      flex: none;
+    }
+
+    .card-close {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--r-md);
+      display: grid;
+      place-items: center;
+      color: var(--text-caption);
+    }
+    .card-close:hover { background: var(--state-hover); color: var(--text-strong); }
+
+    .card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 16px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-caption);
+    }
+
+    /* ========================================================================
+     * 6. TOSS SECURITIES WTS TABLE STANDARD (Compact & Comfort)
+     * ======================================================================== */
+    .tbl-wrap {
+      overflow-x: auto;
+      padding: 0 4px 4px;
+    }
+
+    table.wts-tbl {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+    }
+
+    table.wts-tbl thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--surface-elevated);
+      color: var(--text-caption);
+      font-size: 12px;
+      font-weight: 500;
+      text-align: right;
+      padding: 8px 12px 10px;
+      border-bottom: 1px solid var(--border-default);
+      white-space: nowrap;
+    }
+
+    table.wts-tbl thead th:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 3;
+      text-align: left;
+    }
+
+    table.wts-tbl tbody td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      text-align: right;
+      white-space: nowrap;
+      color: var(--text-strong);
+      font-weight: 500;
+      transition: background 100ms;
+    }
+
+    table.wts-tbl tbody td:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background: var(--surface-elevated);
+      text-align: left;
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    table.wts-tbl tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    table.wts-tbl tbody tr:hover td {
+      background: var(--state-hover);
+    }
+
+    table.wts-tbl tbody tr.is-summary td {
+      font-weight: 700;
+      color: var(--text-strong);
+      background: var(--surface-subtle);
+    }
+
+    .delta-up { color: var(--delta-up) !important; font-weight: 600; }
+    .delta-down { color: var(--delta-down) !important; font-weight: 600; }
+
+    /* Compare Card Mini Toggle & Bar Viz */
+    .cmp-viz {
+      padding: 12px 16px 14px;
+      border-top: 1px solid var(--border-subtle);
+      display: grid;
+      gap: 10px;
+    }
+    .cmp-viz.hidden { display: none; }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 76px 1fr 68px;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .bar-track {
+      height: 10px;
+      border-radius: var(--r-full);
+      background: var(--surface-tile);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: var(--r-full);
+    }
+    .bar-val {
+      text-align: right;
+      font-weight: 600;
+      color: var(--text-strong);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cmp-action {
+      display: flex;
+      justify-content: center;
+      padding: 10px 16px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .cmp-action button {
+      height: 30px;
+      padding: 0 14px;
+      border-radius: var(--r-full);
+      background: var(--brand-primary-weak);
+      color: var(--brand-primary-text);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .cmp-action button:hover {
+      background: var(--brand-primary);
+      color: var(--brand-on-primary);
+    }
+
+    /* Doc Card Body */
+    .doc-body {
+      padding: 0 16px 14px;
+      display: grid;
+      gap: 10px;
+    }
+    .doc-summary {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+    .doc-toc {
+      border-radius: var(--r-lg);
+      background: var(--surface-subtle);
+      padding: 8px 10px;
+      display: grid;
+      gap: 4px;
+    }
+    .doc-toc-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-primary);
+      padding: 4px 6px;
+      border-radius: var(--r-sm);
+    }
+    .doc-toc-row:hover { background: var(--state-hover); }
+    .toc-p {
+      padding: 1px 6px;
+      border-radius: var(--r-sm);
+      background: var(--surface-tile);
+      color: var(--text-caption);
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Memo Card */
+    .memo-text {
+      margin: 0;
+      padding: 0 16px 14px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-strong);
+    }
+
+    /* Card Floating Flag */
+    .card-flag {
+      position: absolute;
+      top: -32px;
+      left: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: var(--r-full);
+      background: var(--surface-elevated);
+      border: 1px solid var(--status-danger-line);
+      color: var(--status-danger);
+      font-size: 11px;
+      font-weight: 700;
+      box-shadow: var(--shadow-sm);
+    }
+    .card-flag::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: var(--r-full);
+      background: currentColor;
+    }
+
+    /* Floating Canvas Controls */
+    .canvas-dock {
+      position: absolute;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px;
+      border-radius: var(--r-xl);
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-lg);
+      z-index: 10;
+    }
+    .canvas-dock button {
+      width: 40px;
+      height: 40px;
+      border-radius: var(--r-lg);
+      display: grid;
+      place-items: center;
+      color: var(--text-secondary);
+      transition: background 120ms, color 120ms;
+    }
+    .canvas-dock button:hover { background: var(--state-hover); color: var(--text-strong); }
+    .canvas-dock button[aria-pressed="true"] {
+      background: var(--brand-primary-weak);
+      color: var(--brand-primary-text);
+    }
+    .canvas-dock .dsep {
+      width: 1px;
+      height: 22px;
+      margin: 0 4px;
+      background: var(--border-default);
+    }
+
+    .canvas-zoom {
+      position: absolute;
+      right: 16px;
+      bottom: 26px;
+      display: flex;
+      gap: 6px;
+      z-index: 10;
+    }
+    .canvas-zoom button {
+      height: 36px;
+      min-width: 36px;
+      padding: 0 10px;
+      border-radius: var(--r-lg);
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-sm);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+    .canvas-zoom button:hover { background: var(--surface-tile); }
+
+    .canvas-tools-bl {
+      position: absolute;
+      left: 16px;
+      bottom: 26px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      z-index: 10;
+    }
+    .canvas-tools-bl .tool-btn {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: var(--r-lg);
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-sm);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .canvas-tools-bl .tool-btn:hover { background: var(--surface-tile); }
+
+    /* ========================================================================
+     * 7. Right Source Panel (Toss Securities WTS Browse Style)
+     * ======================================================================== */
+    .right-panel {
+      width: var(--rpanel-w);
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface-page);
+      border-left: 1px solid var(--border-subtle);
+      z-index: 12;
+    }
+    .right-panel.collapsed { display: none; }
+
+    .rp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .rp-tabs {
+      display: flex;
+      gap: 18px;
+    }
+    .rp-tabs button {
+      position: relative;
+      padding: 6px 2px 12px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-placeholder);
+    }
+    .rp-tabs button[aria-selected="true"] {
+      color: var(--text-strong);
+      font-weight: 700;
+    }
+    .rp-tabs button[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--text-strong);
+      border-radius: 1px;
+    }
+
+    .rp-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .co-switcher {
+      display: inline-flex;
+      gap: 4px;
+    }
+    .co-switcher button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--r-full);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: transparent;
+      transition: background 120ms;
+    }
+    .co-switcher button:hover { background: var(--state-hover); }
+    .co-switcher button[aria-pressed="true"] {
+      background: var(--surface-tile);
+      color: var(--text-strong);
+      font-weight: 700;
+    }
+
+    .rp-body {
+      flex: 1;
+      overflow: auto;
+      padding: 16px;
+      display: grid;
+      align-content: start;
+      gap: 20px;
+    }
+
+    .sec-title {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin: 0 0 10px;
+    }
+    .sec-title b { font-size: 15px; font-weight: 700; color: var(--text-strong); letter-spacing: -0.02em; }
+    .sec-title small { font-size: 12px; color: var(--text-caption); }
+
+    /* Toss WTS Borderless KPI Tiles */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .kpi-tile {
+      padding: 14px;
+      border-radius: var(--r-lg);
+      background: var(--surface-subtle);
+      display: grid;
+      gap: 4px;
+      transition: background 120ms;
+      cursor: grab;
+    }
+    .kpi-tile:hover { background: var(--surface-tile); }
+    .kpi-tile .k-lab { font-size: 12px; color: var(--text-caption); font-weight: 500; }
+    .kpi-tile .k-val { font-size: 19px; font-weight: 700; color: var(--text-strong); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+    .kpi-tile .k-delta { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+    /* Source List Rows */
+    .src-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 8px;
+      border-radius: var(--r-lg);
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: grab;
+    }
+    .src-row:hover { background: var(--state-hover); }
+    .src-row:last-child { border-bottom: 0; }
+    .src-row .sr-tx { flex: 1; min-width: 0; display: grid; gap: 2px; }
+    .src-row .sr-tx b { font-size: 13px; font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .src-row .sr-tx small { font-size: 11px; color: var(--text-caption); }
+
+    .rp-search {
+      padding: 12px 16px 16px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 12px;
+      border-radius: var(--r-lg);
+      background: var(--surface-tile);
+    }
+    .search-box input {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      outline: none;
+      font: inherit;
+      font-size: 13px;
+      color: var(--text-strong);
+    }
+    .search-box input::placeholder { color: var(--text-placeholder); }
+
+    /* Draft Badge */
+    .draft-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: var(--r-full);
+      background: var(--brand-primary-weak);
+      color: var(--brand-primary-text);
+      font-size: 11px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- ===================== TOP HEADER ===================== -->
+    <header class="topbar">
+      <button class="brand-btn" type="button">
+        <svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M32 4C34.6 22.6 41.4 29.4 60 32 41.4 34.6 34.6 41.4 32 60 29.4 41.4 22.6 34.6 4 32 22.6 29.4 29.4 22.6 32 4Z" fill="var(--brand-logo)" />
+        </svg>
+        Telescope
+      </button>
+      <span class="sep-v"></span>
+      <span class="page-title">2026년 CapEx 예산 검토</span>
+      <span class="asof-pill">기준 시점 2026년 1분기</span>
+      <span class="draft-pill">WTS Draft · 점자 제거 · 심볼 아이콘</span>
+
+      <div class="topbar-acts">
+        <div class="seg" role="tablist" aria-label="화면 전환">
+          <button type="button" role="tab" aria-selected="true">
+            <svg class="ico ico-sm" viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>
+            캔버스
+          </button>
+          <button type="button" role="tab" aria-selected="false">
+            <svg class="ico ico-sm" viewBox="0 0 20 20"><path d="M4 15V9M10 15V5M16 15v-3"/></svg>
+            분석
+          </button>
+        </div>
+
+        <button class="btn btn-primary" type="button">
+          <svg class="ico ico-sm" viewBox="0 0 20 20" style="fill:currentColor;stroke:none"><path d="M10 2l1.8 5.2L17 9l-5.2 1.8L10 16l-1.8-5.2L3 9l5.2-1.8z"/></svg>
+          분석하기
+        </button>
+
+        <button class="presence-pill" type="button">
+          <span class="presence-dot"></span>
+          접속 3명
+          <svg class="ico ico-xs" viewBox="0 0 20 20"><path d="M6 8l4 4 4-4"/></svg>
+        </button>
+
+        <button id="themeToggle" class="btn btn-soft" type="button" title="라이트/다크 모드 전환">
+          <svg class="ico ico-sm" viewBox="0 0 20 20"><path d="M10 3v1.5M10 15.5V17M4.5 10H3M17 10h-1.5M5.8 5.8L4.7 4.7M15.3 15.3l-1.1-1.1M14.2 5.8l1.1-1.1M4.7 15.3l1.1-1.1"/><circle cx="10" cy="10" r="3.2"/></svg>
+          <span id="themeLabel">다크 모드</span>
+        </button>
+
+        <button id="toggleLeft" class="btn-icon" type="button" title="왼쪽 패널 토글">
+          <svg class="ico ico-md" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg>
+        </button>
+        <button id="toggleRight" class="btn-icon" type="button" title="자료 검색 패널 토글">
+          <svg class="ico ico-md" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M12 4v12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================== WORKSPACE ===================== -->
+    <div class="workspace">
+      <!-- LEFT PANEL -->
+      <aside id="leftPanel" class="left-panel">
+        <div class="lp-head">
+          <div class="seg" role="tablist">
+            <button type="button" role="tab" aria-selected="true">근거 데이터 4</button>
+            <button type="button" role="tab" aria-selected="false">메모 1</button>
+          </div>
+        </div>
+
+        <div class="lp-list">
+          <div>
+            <div class="lp-grp-title">
+              <svg class="ico ico-xs" viewBox="0 0 20 20"><path d="M7 6l4 4-4 4"/></svg>
+              공시 재무표 · 2
+            </div>
+            <button class="lp-item active" type="button">
+              <span class="co-sym sm" data-tip="SKT" role="img" aria-label="SKT">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3617CE"/><path d="M7.5 8.5h9M12 8.5v8.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><path d="M15.8 6.4a4.2 4.2 0 0 1 2.2 2.2" stroke="#ABA0FF" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+              </span>
+              <span class="meta">
+                <b>연결 손익계산서</b>
+                <small>2025 사업보고서 · 4행</small>
+              </span>
+            </button>
+            <button class="lp-item" type="button">
+              <span class="co-sym sm" data-tip="KT" role="img" aria-label="KT">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E62020"/><path d="M7.5 7.5v9M7.8 12.2l3.4-3.2M9.5 11l2.2 5.5M14.8 8v8.5M13.2 10.2h3.4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+              </span>
+              <span class="meta">
+                <b>연결 현금흐름표 (CapEx)</b>
+                <small>2025 사업보고서 · 3행</small>
+              </span>
+            </button>
+          </div>
+
+          <div>
+            <div class="lp-grp-title">
+              <svg class="ico ico-xs" viewBox="0 0 20 20"><path d="M7 6l4 4-4 4"/></svg>
+              비교 · 문서 · 2
+            </div>
+            <button class="lp-item" type="button">
+              <span class="co-sym sm" data-tip="3사 공통" role="img" aria-label="3사 공통">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#6B7684"/><circle cx="12" cy="7.5" r="2.1" fill="#fff"/><circle cx="8" cy="15" r="2.1" fill="#fff"/><circle cx="16" cy="15" r="2.1" fill="#fff"/></svg>
+              </span>
+              <span class="meta">
+                <b>통신 3사 영업이익·CapEx 비교</b>
+                <small>계정 대응 비교 · 3사</small>
+              </span>
+            </button>
+            <button class="lp-item" type="button">
+              <span class="co-sym sm" data-tip="LGU+" role="img" aria-label="LGU+">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E6007E"/><path d="M7 8.5v4.5a3.5 3.5 0 0 0 7 0V8.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M17.2 7.2v4M15.2 9.2h4" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>
+              </span>
+              <span class="meta">
+                <b>4Q25 실적발표 IR 자료</b>
+                <small>IR · 2026.02.05</small>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="lp-footer">
+          <span class="avatar">이</span>
+          <span class="who-txt">
+            <b>이재무</b>
+            <small>네트워크센터 · 재무기획</small>
+          </span>
+        </div>
+      </aside>
+
+      <!-- SOLID CANVAS STAGE (NO DOT GRID) -->
+      <main class="canvas-stage">
+        <!-- SVG Connector Lines -->
+        <svg class="edges-svg" viewBox="0 0 1100 760" preserveAspectRatio="none">
+          <!-- Table -> Compare (dashed source edge) -->
+          <path class="edge-path dashed" d="M 416 178 C 460 178, 456 178, 496 178" />
+          <!-- Compare -> IR Doc (solid user edge, highlighted) -->
+          <path class="edge-path selected" d="M 680 398 C 680 432, 650 436, 650 458" />
+          <!-- Table -> Memo (solid user edge) -->
+          <path class="edge-path" d="M 218 358 C 218 408, 196 418, 196 458" />
+        </svg>
+
+        <!-- CARD 1: DART Table Card (Toss WTS Table Style + SKT Symbol) -->
+        <article class="card selected" data-kind="dart" style="left: 36px; top: 44px; width: 380px;">
+          <header class="card-head">
+            <span class="co-sym md" data-tip="SKT" role="img" aria-label="SKT">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3617CE"/><path d="M7.5 8.5h9M12 8.5v8.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><path d="M15.8 6.4a4.2 4.2 0 0 1 2.2 2.2" stroke="#ABA0FF" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+            </span>
+            <div class="titles">
+              <b>연결 손익계산서</b>
+              <small>2025 사업보고서 · 단위: 억원</small>
+            </div>
+            <span class="basis-pill">연결</span>
+            <button class="card-close" type="button" aria-label="닫기">
+              <svg class="ico ico-sm" viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+            </button>
+          </header>
+
+          <div class="tbl-wrap">
+            <table class="wts-tbl">
+              <thead>
+                <tr>
+                  <th>계정명</th>
+                  <th>2023</th>
+                  <th>2024</th>
+                  <th>2025</th>
+                  <th>YoY</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>영업수익</td>
+                  <td>176,085</td>
+                  <td>179,406</td>
+                  <td>182,310</td>
+                  <td class="delta-up">+1.6%</td>
+                </tr>
+                <tr>
+                  <td>감가상각비</td>
+                  <td>35,412</td>
+                  <td>34,890</td>
+                  <td>33,920</td>
+                  <td class="delta-down">-2.8%</td>
+                </tr>
+                <tr class="is-summary">
+                  <td>영업이익</td>
+                  <td>17,532</td>
+                  <td>18,234</td>
+                  <td>19,410</td>
+                  <td class="delta-up">+6.4%</td>
+                </tr>
+                <tr>
+                  <td>당기순이익</td>
+                  <td>11,459</td>
+                  <td>14,388</td>
+                  <td>13,905</td>
+                  <td class="delta-down">-3.4%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <footer class="card-foot">
+            <span>DART XBRL · 4개 행 선택</span>
+            <span>2026.03.18 공시</span>
+          </footer>
+        </article>
+
+        <!-- CARD 2: Compare Card (3-Company Symbols + Collapsible Bar Viz) -->
+        <article class="card" data-kind="compare" style="left: 472px; top: 44px; width: 410px;">
+          <header class="card-head">
+            <span class="co-sym md" data-tip="3사 공통" role="img" aria-label="3사 공통">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3617CE"/><circle cx="12" cy="7.5" r="2.1" fill="#fff"/><circle cx="8" cy="15" r="2.1" fill="#fff"/><circle cx="16" cy="15" r="2.1" fill="#fff"/></svg>
+            </span>
+            <div class="titles">
+              <b>통신 3사 주요 실적 비교</b>
+              <small>표준 계정 대응 · 2025 연간 (억원)</small>
+            </div>
+            <button class="card-close" type="button" aria-label="닫기">
+              <svg class="ico ico-sm" viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+            </button>
+          </header>
+
+          <div class="tbl-wrap">
+            <table class="wts-tbl">
+              <thead>
+                <tr>
+                  <th>비교 계정</th>
+                  <th>
+                    <span class="co-sym sm" data-tip="SKT"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3617CE"/><path d="M7.5 8.5h9M12 8.5v8.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+                  </th>
+                  <th>
+                    <span class="co-sym sm" data-tip="KT"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E62020"/><path d="M7.5 7.5v9M7.8 12.2l3.4-3.2M9.5 11l2.2 5.5M14.8 8v8.5M13.2 10.2h3.4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
+                  </th>
+                  <th>
+                    <span class="co-sym sm" data-tip="LGU+"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E6007E"/><path d="M7 8.5v4.5a3.5 3.5 0 0 0 7 0V8.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M17.2 7.2v4M15.2 9.2h4" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="is-summary">
+                  <td>영업이익</td>
+                  <td>19,410</td>
+                  <td>16,840</td>
+                  <td>9,980</td>
+                </tr>
+                <tr>
+                  <td>영업이익률</td>
+                  <td class="delta-up">10.6%</td>
+                  <td>6.4%</td>
+                  <td>6.8%</td>
+                </tr>
+                <tr>
+                  <td>CapEx</td>
+                  <td>22,066</td>
+                  <td>24,120</td>
+                  <td>19,450</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div id="cmpViz" class="cmp-viz">
+            <div class="bar-row">
+              <span class="co-sym sm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3617CE"/><path d="M7.5 8.5h9M12 8.5v8.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><span class="co-name">SKT</span></span>
+              <div class="bar-track"><div class="bar-fill" style="width: 92%; background: #3617CE;"></div></div>
+              <span class="bar-val">19,410억</span>
+            </div>
+            <div class="bar-row">
+              <span class="co-sym sm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E62020"/><path d="M7.5 7.5v9M7.8 12.2l3.4-3.2M9.5 11l2.2 5.5M14.8 8v8.5M13.2 10.2h3.4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="co-name">KT</span></span>
+              <div class="bar-track"><div class="bar-fill" style="width: 79%; background: #E62020;"></div></div>
+              <span class="bar-val">16,840억</span>
+            </div>
+            <div class="bar-row">
+              <span class="co-sym sm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E6007E"/><path d="M7 8.5v4.5a3.5 3.5 0 0 0 7 0V8.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M17.2 7.2v4M15.2 9.2h4" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg><span class="co-name">LGU+</span></span>
+              <div class="bar-track"><div class="bar-fill" style="width: 48%; background: #E6007E;"></div></div>
+              <span class="bar-val">9,980억</span>
+            </div>
+          </div>
+
+          <div class="cmp-action">
+            <button id="toggleViz" type="button">시각화 접기</button>
+          </div>
+        </article>
+
+        <!-- CARD 3: Memo Card -->
+        <article class="card" data-kind="memo" style="left: 56px; top: 432px; width: 310px;">
+          <header class="card-head">
+            <div class="titles">
+              <b>재무기획 메모</b>
+              <small>이재무 · 방금 전</small>
+            </div>
+            <button class="card-close" type="button" aria-label="닫기">
+              <svg class="ico ico-sm" viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+            </button>
+          </header>
+          <p class="memo-text">5G 전국망 투자 사이클 종료로 2025년 감가상각비가 전년 대비 -2.8% 감소. AI DC 신규 투자분은 별도 예산 트랙으로 분리 검토 필요.</p>
+        </article>
+
+        <!-- CARD 4: IR Document Card (LGU+ Symbol + AI Review Flag) -->
+        <article class="card" data-kind="ir" style="left: 446px; top: 436px; width: 390px; overflow: visible;">
+          <span class="card-flag">근거 보완 필요</span>
+          <header class="card-head">
+            <span class="co-sym md" data-tip="LGU+" role="img" aria-label="LGU+">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E6007E"/><path d="M7 8.5v4.5a3.5 3.5 0 0 0 7 0V8.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M17.2 7.2v4M15.2 9.2h4" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>
+            </span>
+            <div class="titles">
+              <b>4Q25 경영실적 발표 IR</b>
+              <small>IR · 2026.02.05</small>
+            </div>
+            <button class="card-close" type="button" aria-label="닫기">
+              <svg class="ico ico-sm" viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+            </button>
+          </header>
+          <div class="doc-body">
+            <p class="doc-summary">2026년 연간 CapEx는 AI 데이터센터 증설을 포함해 전년 수준 이내로 효율화 가이던스 제시.</p>
+            <div class="doc-toc">
+              <div class="doc-toc-row"><span class="toc-p">p.4</span><span>2025 연간 연결 실적 하이라이트</span></div>
+              <div class="doc-toc-row"><span class="toc-p">p.11</span><span>설비투자(CapEx) 추이 및 2026 가이던스</span></div>
+            </div>
+          </div>
+          <footer class="card-foot">
+            <span>원문 18페이지</span>
+            <button type="button" style="color:var(--brand-primary-text);font-weight:700;">원문 보기 →</button>
+          </footer>
+        </article>
+
+        <!-- Bottom-Left Canvas Tools -->
+        <div class="canvas-tools-bl">
+          <button class="tool-btn" type="button">자동 배치</button>
+          <div class="seg" style="background:var(--surface-elevated);border:1px solid var(--border-subtle);box-shadow:var(--shadow-sm);">
+            <button type="button" aria-pressed="true" style="height:28px;font-size:12px;">억원</button>
+            <button type="button" aria-pressed="false" style="height:28px;font-size:12px;">십억원</button>
+          </div>
+        </div>
+
+        <!-- Bottom-Center Floating Dock (Unified 20px icons) -->
+        <nav class="canvas-dock" aria-label="캔버스 도구">
+          <button type="button" aria-pressed="true" title="선택 (V)">
+            <svg class="ico ico-md" viewBox="0 0 20 20"><path d="M4.5 3.5l11 5.2-4.7 1.7-1.7 4.7z"/></svg>
+          </button>
+          <button type="button" aria-pressed="false" title="손 이동 (H)">
+            <svg class="ico ico-md" viewBox="0 0 20 20"><path d="M7 10V5.5a1 1 0 1 1 2 0V9m0-4.5a1 1 0 1 1 2 0V9m0-3.5a1 1 0 1 1 2 0V10m0-2.5a1 1 0 1 1 2 0V12a5 5 0 0 1-5 5H9a4 4 0 0 1-3.5-2l-2-3.5a1 1 0 0 1 1.7-1L7 12"/></svg>
+          </button>
+          <span class="dsep"></span>
+          <button type="button" title="자료 추가">
+            <svg class="ico ico-md" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></svg>
+          </button>
+          <button type="button" title="메모 추가 (/)">
+            <svg class="ico ico-md" viewBox="0 0 20 20"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v7.5L12.5 16h-7A1.5 1.5 0 0 1 4 14.5z"/><path d="M12.5 16v-3.5H16"/></svg>
+          </button>
+        </nav>
+
+        <!-- Bottom-Right Zoom Controls -->
+        <div class="canvas-zoom">
+          <button type="button">−</button>
+          <button type="button">100%</button>
+          <button type="button">+</button>
+        </div>
+      </main>
+
+      <!-- RIGHT SOURCE PANEL (Toss Securities WTS Browse Style) -->
+      <aside id="rightPanel" class="right-panel">
+        <div class="rp-head">
+          <div class="rp-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected="true">둘러보기</button>
+            <button type="button" role="tab" aria-selected="false">공시·뉴스</button>
+          </div>
+          <span style="font-size:12px;color:var(--text-caption);padding-bottom:10px;">요약</span>
+        </div>
+
+        <div class="rp-toolbar">
+          <div class="co-switcher" role="group" aria-label="회사 선택">
+            <button type="button" aria-pressed="true">
+              <span class="co-sym sm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3617CE"/><path d="M7.5 8.5h9M12 8.5v8.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+              SKT
+            </button>
+            <button type="button" aria-pressed="false">
+              <span class="co-sym sm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E62020"/><path d="M7.5 7.5v9M7.8 12.2l3.4-3.2M9.5 11l2.2 5.5M14.8 8v8.5M13.2 10.2h3.4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
+              KT
+            </button>
+            <button type="button" aria-pressed="false">
+              <span class="co-sym sm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E6007E"/><path d="M7 8.5v4.5a3.5 3.5 0 0 0 7 0V8.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M17.2 7.2v4M15.2 9.2h4" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+              LGU+
+            </button>
+          </div>
+          <div class="seg">
+            <button type="button" aria-pressed="true" style="height:24px;padding:0 8px;font-size:11px;">연간</button>
+            <button type="button" aria-pressed="false" style="height:24px;padding:0 8px;font-size:11px;">분기</button>
+          </div>
+        </div>
+
+        <div class="rp-body">
+          <section>
+            <div class="sec-title">
+              <b>핵심 KPI</b>
+              <small>2025 연결 · 억원</small>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi-tile">
+                <span class="k-lab">매출액</span>
+                <span class="k-val">182,310</span>
+                <span class="k-delta delta-up">+1.6% YoY</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="k-lab">영업이익</span>
+                <span class="k-val">19,410</span>
+                <span class="k-delta delta-up">+6.4% YoY</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="k-lab">영업이익률</span>
+                <span class="k-val">10.6%</span>
+                <span class="k-delta delta-up">+0.5%p</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="k-lab">CapEx</span>
+                <span class="k-val">22,066</span>
+                <span class="k-delta delta-down">-4.2% YoY</span>
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <div class="sec-title">
+              <b>최신 공시 · IR</b>
+              <small>끌어서 캔버스에 올리기</small>
+            </div>
+            <div>
+              <div class="src-row">
+                <span class="co-sym md" data-tip="SKT"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3617CE"/><path d="M7.5 8.5h9M12 8.5v8.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+                <span class="sr-tx">
+                  <b>연결 현금흐름표 (간접법)</b>
+                  <small>2025 사업보고서 · DART</small>
+                </span>
+                <span class="basis-pill">연결</span>
+              </div>
+              <div class="src-row">
+                <span class="co-sym md" data-tip="SKB"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#F59E0B"/><path d="M8.5 7.5h4.2a2.2 2.2 0 0 1 0 4.4H8.5zm0 4.4h4.8a2.3 2.3 0 0 1 0 4.6H8.5z" stroke="#191F28" stroke-width="1.9" stroke-linejoin="round" fill="none"/></svg></span>
+                <span class="sr-tx">
+                  <b>유형자산 취득 및 감가상각 주석</b>
+                  <small>2025 사업보고서 · SK브로드밴드</small>
+                </span>
+                <span class="basis-pill">별도</span>
+              </div>
+              <div class="src-row">
+                <span class="co-sym md" data-tip="KT"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#E62020"/><path d="M7.5 7.5v9M7.8 12.2l3.4-3.2M9.5 11l2.2 5.5M14.8 8v8.5M13.2 10.2h3.4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
+                <span class="sr-tx">
+                  <b>4Q25 실적발표 컨퍼런스콜 IR</b>
+                  <small>2026.02.10 · IR 자료</small>
+                </span>
+                <span class="basis-pill">IR</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="rp-search">
+          <div class="search-box">
+            <svg class="ico ico-sm" viewBox="0 0 20 20" style="color:var(--text-caption)"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
+            <input type="text" placeholder="공시 표 · IR · 뉴스 통합 검색 (⌘K)" />
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const html = document.documentElement;
+    const themeBtn = document.getElementById("themeToggle");
+    const themeLabel = document.getElementById("themeLabel");
+    themeBtn.addEventListener("click", () => {
+      const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      html.setAttribute("data-theme", next);
+      themeLabel.textContent = next === "dark" ? "라이트 모드" : "다크 모드";
+    });
+
+    document.getElementById("toggleLeft").addEventListener("click", () => {
+      document.getElementById("leftPanel").classList.toggle("collapsed");
+    });
+    document.getElementById("toggleRight").addEventListener("click", () => {
+      document.getElementById("rightPanel").classList.toggle("collapsed");
+    });
+
+    const viz = document.getElementById("cmpViz");
+    const toggleViz = document.getElementById("toggleViz");
+    toggleViz.addEventListener("click", () => {
+      const hidden = viz.classList.toggle("hidden");
+      toggleViz.textContent = hidden ? "시각화 펼치기" : "시각화 접기";
+    });
+
+    // Click to highlight card
+    document.querySelectorAll(".card").forEach((card) => {
+      card.addEventListener("click", () => {
+        document.querySelectorAll(".card").forEach((c) => c.classList.remove("selected"));
+        card.classList.add("selected");
+      });
+    });
+  </script>
+</body>
+</html>

@@ -61,23 +61,110 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.crit-bg{position:fixed;inset:0;z-index:60;display:grid;place-items:center}
-.crit-bg.dim{background:var(--dim)}
-.crit{width:min(380px,calc(100vw - 32px));display:grid;gap:8px;padding:16px;background:var(--surface);border:1px solid var(--line);
-  border-radius:var(--r-lg);box-shadow:var(--shadow-pop)}
-.crit.pinned{position:fixed}
-.crit h2{margin:0;font-size:15px;font-weight:700;color:var(--t-strong);display:flex;align-items:center;gap:6px}
-.crit h2 small{font-size:11.5px;font-weight:700;color:var(--primary-text);background:var(--primary-weak);padding:1px 7px;border-radius:999px}
-.crit p{margin:0;font-size:12.5px;color:var(--t-sub)}
-.crit textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:88px;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-md);
-  font:inherit;font-size:13.5px;line-height:1.5;color:var(--t);background:var(--bg)}
-.crit textarea:focus{outline:none;border-color:var(--primary)}
-.crit textarea::placeholder{color:var(--t-ph)}
-.cnote{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--t-cap)}
-.crit .ai-notice{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--t-cap)}
-.crit footer{display:flex;justify-content:flex-end;gap:6px;margin-top:4px}
-.crit footer button{height:34px;padding:0 14px;border-radius:var(--r-md);font-size:13.5px;font-weight:700;color:var(--t-sub);background:var(--bg-grey)}
-.crit footer button:hover{background:var(--hover)}
-.crit footer .go{background:var(--primary);color:var(--on-primary)}
-.crit footer .go:hover{background:var(--primary-press)}
+.crit-bg {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+}
+.crit-bg.dim {
+  background: var(--surface-scrim);
+}
+.crit {
+  width: min(380px, calc(100vw - var(--space-8)));
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--modal-bg);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--modal-shadow);
+}
+.crit.pinned {
+  position: fixed;
+}
+.crit h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  color: var(--text-strong);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.crit h2 small {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-bold);
+  color: var(--brand-primary-text);
+  background: var(--brand-primary-weak);
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+}
+.crit p {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.crit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 88px;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  background: var(--surface-page);
+}
+.crit textarea:focus {
+  outline: none;
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 3px var(--brand-primary-weak);
+}
+.crit textarea::placeholder {
+  color: var(--text-placeholder);
+}
+.cnote {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.crit .ai-notice {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text-caption);
+}
+.crit footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
+}
+.crit footer button {
+  height: var(--btn-h-md);
+  padding: 0 14px;
+  border-radius: var(--btn-radius-md);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+  background: var(--btn-bg-subtle);
+}
+.crit footer button:hover {
+  background: var(--state-hover);
+}
+.crit footer .go {
+  background: var(--btn-bg-primary);
+  color: var(--btn-fg-primary);
+}
+.crit footer .go:hover {
+  background: var(--btn-bg-primary-hover);
+}
 </style>

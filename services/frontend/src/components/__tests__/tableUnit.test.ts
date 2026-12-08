@@ -52,6 +52,7 @@ describe("단위 판별 및 라벨", () => {
       expect(isCurrencyUnit(u)).toBe(true);
       expect(displayUnitLabel(u, "raw")).toBe(u);
       expect(displayUnitLabel(u, "bil")).toBe("십억원");
+      expect(displayUnitLabel(u, "eok")).toBe("억원");
     }
     for (const u of ["%", "주", "원/shares", "USD", "", null, undefined]) {
       expect(isCurrencyUnit(u)).toBe(false);
@@ -109,6 +110,9 @@ describe("공통 숫자 포맷 및 표 카드(TableNode)", () => {
 
     // 편집 시 원본 복원 배수: 금액 셀 1e-9, EPS 셀 1, raw 모드 1
     expect(cellFactor(t, 0, 0, "bil")).toBe(1e-9);
+    expect(cellFactor(t, 0, 0, "eok")).toBe(1e-8);
+    expect(formatTableCell(t, 0, 0, t.rows[0].values[0], "eok")).toBe("44,972.8");
+    expect(formatTableCell(t, 2, 0, t.rows[2].values[0], "eok")).toBe("1,449");
     expect(cellFactor(t, 2, 0, "bil")).toBe(1);
     expect(cellFactor(t, 0, 0, "raw")).toBe(1);
   });

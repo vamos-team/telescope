@@ -29,6 +29,8 @@ public enum ErrorCode {
     ACCOUNT_REMOVED(HttpStatus.FORBIDDEN, "A009", "이용이 중지된 계정입니다. 같은 사번으로 다시 가입 신청할 수 있습니다."),
     // 회원 상태 때문에 거절·강퇴할 수 없음(#515). 예: 승인된 회원을 거절, 관리자·본인을 강퇴
     MEMBER_STATUS_CONFLICT(HttpStatus.CONFLICT, "A010", "지금 회원 상태에서는 할 수 없습니다."),
+    /** 리프레시 토큰이 없거나 만료 · 폐기됨(#541). 비밀번호로 다시 로그인해야 한다 */
+    REFRESH_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "A011", "로그인이 만료되었습니다. 다시 로그인해 주세요."),
     CANVAS_ACCESS_DENIED(HttpStatus.FORBIDDEN, "K001", "이 캔버스를 볼 권한이 없습니다."),
     CANVAS_EDIT_DENIED(HttpStatus.FORBIDDEN, "K002", "이 캔버스를 수정할 권한이 없습니다."),
     CANVAS_TEXT_CONFLICT(HttpStatus.CONFLICT, "K003", "다른 사람이 먼저 글을 고쳤습니다."),
