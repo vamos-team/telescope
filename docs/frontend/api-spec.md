@@ -293,6 +293,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `doc`     | `docId`                                                                         | IR·AR·뉴스·사내 자료 카드                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `memo`    | `author`, `text`                                                                | 메모 카드. 종류 구분 없음                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `dash`    | `panel`                                                                         | 대시보드 카드. `panel`은 4.4 패널 ID                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `summary` | `summaryRunId`, `text` | AI 정리 카드(#628, backend #630 확정 전 가칭). `summaryRunId`는 정리 실행 번호(7.9), `text`는 첫 주장 한 줄. 주장 · 본문 · 근거는 7.9 응답에서 읽는다. 사용자가 고치지 않는다 |
 
 
 메모 카드를 뺀 모든 카드는 `memo`(카드 메모)를 가질 수 있다. 지금 화면에는 카드 메모 입력칸이 없고(새 메모는 카드 오른쪽 위 `+`로 메모 카드를 달아 씀) 예전 저장본의 카드 메모만 읽기 전용으로 보인다(비교 카드는 보이지 않음). `set_card_memo`는 저장 · 재생 · 다른 사람 변경 반영용으로 남아 있다. 연결은 `source`, `target`, `memo`(선 메모)만 갖는다. 관계 종류(근거 · 설명 · 반박)는 저장하지 않고 분석에서 에이전트가 판단한다.
@@ -372,6 +373,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 ```
 
 - 새 카드를 만드는 이벤트(`add_card`, `add_doc`, `add_dash`, `add_memo`, `create_compare`)는 위치(`x`, `y`)를 함께 보낸다. 예전 시각화 카드는 `create_compare`(`view: chart`)로 만들었다. 시각화를 비교 카드에 합친 뒤(D35)에는 보내지 않는다.
+- AI 정리 카드(#628, backend #630 확정 전 가칭): `add_summary` `{ cardId, summaryRunId, text, x, y }`로 만들고 근거 카드 → 정리 카드 `add_link`를 같은 묶음에 싣는다. 다시 생성하면 `update_summary` `{ cardId, summaryRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. 받는 화면은 두 이벤트를 그대로 반영한다(같은 `add_summary`를 두 번 받아도 카드는 한 장).
 - AI 카드 구성 배치안(7.8)으로 놓는 카드의 `add_card` · `add_doc` · `add_dash` · `create_compare`에는 선택 필드 `cardPlanRunId`(배치안 `id`, 1 이상의 정수)를 싣는다. 정수가 아니거나 0 이하면 묶음 전체가 `400 C001`이므로 양의 정수일 때만 싣는다. 받는 화면은 이벤트의 `cardPlanRunId`를 카드에 남기고(표시는 하지 않음), 메시지의 `source`가 `stela`면 stella가 만든 카드로 보고 스텔라 그림을 붙인다(비었거나 다른 값이면 `web`, #569). 이벤트에 `createdSource`를 넣어도 서버는 쓰지 않는다.
 - `baseVersion`은 고치기 시작할 때 알고 있던 그 글의 버전이다. 한 묶음 안에서 같은 글을 여러 번 고쳤으면 마지막 것만 보낸다(같은 카드의 이동도 마지막 위치만).
 - 되돌리기 · 다시 실행(#614)은 화면에서만 처리하고 반대 이벤트를 같은 규약으로 보낸다(서버 변경 없음). 카드 올리기 → `remove_card`, 옮기기 → 이전 좌표 `move_card`, 글 고치기 → 이전 글(`baseVersion`은 그때 알고 있는 버전), 선 연결 → `remove_link`. 다시 실행의 카드 · 연결은 같은 ID로 다시 만든다(서버가 지운 ID를 다시 받음). 보내기 전에 지금 상태가 내가 바꾼 값과 다르거나, 서버가 거절(4xx · `409 K003`)하면 안내하고 그 항목을 기록에서 뺀다(거절이면 서버 상태로 다시 읽음).
@@ -956,6 +958,27 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - **결과 조회 (`GET /api/v1/card-plans/{planId}`)**: `{ id, canvasId, jobId, status, errorMessage, asOfDate, prompt, requestedBy, canvasLastSeq, createdAt, droppedCount, warnings, plan: { cards, links } | null }`을 받는다. `plan.cards`는 임시 키(`key`: `p1`, `p2`…)와 기존 카드 종류(`table` · `compare` · `dash` · `doc`(`documentId`)), 뉴스(`news`(`articleId`, #611): 화면은 `docId: "news:{articleId}"` 문서 카드로 올린다), `plan.links`는 `{ source, target, memo? }`로 구성되며 좌표는 서버가 정하지 않는다.
 - **배치와 공유**: 화면이 임시 키(`key`)마다 새 UUID를 발급하고, 원본 표 기준으로 행·열 슬라이스를 검증한 뒤 기존 자동 배치 기준(`canvasLayout.ts` `computeAutoLayout`)으로 기존 카드 바운딩 박스 오른쪽 빈 영역에 겹치지 않게 좌표를 계산한다. 카드(`add_card` · `add_doc` · `add_dash`) → 비교 카드(`create_compare`) → 연결(`add_link`) 순으로 기존 캔버스 이벤트 한 묶음(`requestId` 하나)으로 보내고(카드를 만드는 이벤트에는 `cardPlanRunId`를 싣는다, 3.6, #569) `flush()` 저장 응답을 확인한 뒤 완료 안내를 표시한다(실패 시 `다시 저장` 제공). 연결 이유(`links[].memo`)는 선 메모(`set_link_memo`)로 저장하지 않고 배치 직후 결과 안내에만 표시한다(#528). 응답의 `asOfDate`는 완료 안내에 `"기준: YYYY-MM-DD"`로 표시한다.
 - **실패와 빈 결과 구분**: 작업 `FAILED`·권한/네트워크 오류는 `errorMessage`와 함께 오류 배너 + `다시 시도`로 안내하고, `SUCCEEDED`이지만 `plan.cards`가 비면 `warnings[0]`을 경고 배너로 표시해 구분한다(전체 문서 폴백 없음).
+
+### 7.9 `POST /api/v1/summaries` · `GET /api/v1/summaries/{summaryId}` (캔버스 AI 정리, #628 · #627 · backend #630)
+
+backend #630이 확정하기 전의 가칭이다. 결과 모양은 정리 에이전트 계약(#627, `docs/ai/agent-summary.md`)을 따르고, 화면은 `sync/summary.ts` `toSummaryRun` 한 곳에서 화면 모양으로 맞춘다.
+
+- **시작** `POST /api/v1/summaries` `{ canvasId, selectedCardIds, instruction }` → `202 { jobId, summaryId }`. `instruction`은 앞뒤 공백을 뺀 1~2,000자, `selectedCardIds`는 1~50개. 기준 시점과 허용 문서는 서버가 정한다. 편집 권한이 없으면 `403 K002`.
+- **진행** 기존 `GET /api/v1/jobs/{jobId}`를 폴링한다. `FAILED`면 `errorMessage`를 입력창 위에 그대로 보인다.
+- **결과** `GET /api/v1/summaries/{summaryId}` (보기 권한 이상):
+
+| 필드 | 화면에서 쓰는 곳 |
+|---|---|
+| `id`, `instruction`, `asOfDate`, `selectedCardIds` | 실행 식별, 다시 생성 때 지시 채우기, 꼬리 `기준 …` |
+| `evidenceCards[]` | 실행할 때의 근거 카드 스냅샷(캔버스 카드 모양, 위치 제외). 지금 카드와 견주어 `근거 바뀜` 표시. 화면이 견주는 칸은 `id`, `kind`와 종류별 `table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, 메모 카드: `text`, 그리고 카드 메모 `memo`다. 이 칸이 스냅샷에 빠지면 바뀐 것으로 보인다 |
+| `result.summary.claims[] { text, cites[] }` | 주장 목록. `text`에는 근거 ID가 없고 `cites`로 따로 온다 |
+| `result.summary.body` | 정리 본문. 문장 끝 `[근거 ID]`를 칩으로 바꾼다. Markdown은 풀지 않는다 |
+| `result.summary.gaps[]` | 확인되지 않는 부분 |
+| `result.summary.cites[] { cite, cardId, label, source, publishedDate }` | 근거 칩. `cardId`가 캔버스에 있으면 그 카드로 이동 |
+| `result.meta.skippedCards[]`, `result.meta.warnings[]` | 끝난 뒤 안내(쓰지 못한 카드 수, 경고 첫 줄) |
+
+- **카드 저장** 끝나면 화면이 3.6 `add_summary`(다시 생성은 `update_summary`)와 `add_link`를 한 묶음으로 보낸다.
+- **연동 스위치** `VITE_SUMMARY_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `SUMMARY_ENABLED`). 아니면 서버 모드에서 `AI 정리`를 눌러도 실행하지 않고 "AI 정리는 준비 중입니다." 안내만 띄운다. 로컬(데모) 모드는 고정 예시 결과(`local/summaryMock.ts`)로 같은 흐름을 보여 준다. 이미 캔버스에 있는 AI 정리 카드의 결과는 서버 모드면 이 값과 상관없이 `GET`으로 읽는다.
 
 ## 8. 오류 처리 (화면)
 
