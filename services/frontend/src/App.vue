@@ -215,7 +215,7 @@ const allEdges = computed<Edge[]>(() => {
       continue;
     }
     // AI 정리 카드의 근거 선은 주장의 근거를 가리키는 선이라 사용자 근거 선과 같은 실선으로 그린다(#628). 점선은 비교 · 대시보드 산출 근거 선만.
-    // 모양만 같고, 근거는 실행 결과가 정한 것이라 끝점을 끌어 다시 잇기는 막는다(연결 해제 · 메모는 된다)
+    // 모양만 같고, 근거는 실행 결과가 정한 것이라 끝점을 끌어 다시 잇기와 메모 달기는 막는다(연결 해제는 된다)
     const summaryEvidence = isSummaryEvidenceLink(l, (id) => cardById.get(id)?.kind);
     const selected = selLink.value === l.id;
     out.push({
@@ -336,12 +336,14 @@ const onEdgeClick = ({ edge }: EdgeMouseEvent) => {
 function onEdgeDblClick({ edge }: EdgeMouseEvent) {
   if (edge.data?.kind !== LINK_KIND || !cv.links.some((l) => l.id === edge.id)) return;
   selectLink(edge.id);
-  nextTick(() => { linkEdit.value = cv.canEdit && linkOwn.value; });
+  nextTick(() => { linkEdit.value = cv.canEdit && linkOwn.value && !linkNoMemo.value; });
 }
 watch(selLink, () => { linkEdit.value = false; });
 const link = computed(() => cv.links.find((l) => l.id === selLink.value) ?? null);
 /** 고른 선에 메모가 없거나 내가 단 메모인지. 남의 선 메모는 고치지 못하고 연결도 끊지 못함 */
 const linkOwn = computed(() => !link.value?.memo || cv.ownsMemo(link.value.memoById, link.value.memoBy));
+/** 고른 선이 AI 정리 카드의 근거 선인지. 그 선에는 메모 칸을 보이지 않는다(#628) */
+const linkNoMemo = computed(() => !!link.value && isSummaryEvidenceLink(link.value, (id) => cv.cards.find((c) => c.id === id)?.kind));
 // 카드 누르기: 그냥 누르면 그 카드 하나(이어진 카드 강조), Shift를 누른 채면 여러 장 고르기
 function onNodeClick({ node, event }: NodeMouseEvent) {
   if ((event.target as Element | null)?.closest?.(".vue-flow__handle")) return;  // 연결점 클릭은 선 잇기만, 카드는 고르지 않는다(#620)
@@ -1360,7 +1362,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               <span class="hbtns"><button v-if="cv.canEdit && linkOwn" aria-label="연결 해제" title="연결 해제" @click="cv.removeLink(link.id); selLink = null">✕</button></span>
             </div>
             <!-- 연필 · 휴지통은 메모에 붙는다. 휴지통은 메모만 지우고 연결은 남긴다 -->
-            <div v-if="cv.canEdit || link.memo" class="lmrow">
+            <div v-if="(cv.canEdit || link.memo) && !linkNoMemo" class="lmrow">
               <MemoEditor ref="linkEditor" :key="`${link.id}:${linkEdit}:${linkMemoRev}`" :text="link.memo" :readonly="cv.readOnly || !linkOwn" :edit-now="linkEdit" :autofocus="linkEdit" placeholder="메모" @save="(t) => cv.setLinkMemo(link!.id, t)" />
               <span v-if="cv.canEdit && linkOwn && link.memo && linkEditor && !linkEditor.editing" class="lmacts">
                 <button aria-label="메모 수정" title="수정" @click="linkEditor.edit()">

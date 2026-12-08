@@ -20,6 +20,7 @@ import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
 import { fromSnapshot, replayEvents } from "../sync/snapshot";
 import { mergeSessions, serverSession } from "../sync/analysisSessions";
 import { buildCanvasPreview, type CanvasPreview } from "../components/canvasThumbnail";
+import { isSummaryEvidenceLink } from "../components/summaryCard";
 
 // 서버 모드 연동 객체. 반응형 상태(Pinia)에 넣지 않는다(클래스 내부 상태를 프록시로 감싸지 않게).
 let outbox: Outbox | null = null;
@@ -50,6 +51,7 @@ const undoSent = new Map<CanvasEvent, UndoEntry>();  // 되돌리기로 보낸 �
 const dragFrom = new Map<string, Pos>();  // 끌기 전 좌표(nudge가 처음 움직일 때 기억)
 // 원인은 다른 사람의 변경일 수도, 기록하지 않는 내 조작(카드 · 선 지우기, 선 다시 잇기)일 수도 있어 단정하지 않는다
 const UNDO_FAILED = "캔버스가 그사이 바뀌어 되돌릴 수 없습니다. 이 항목은 되돌리기 기록에서 뺐습니다.";
+export const SUMMARY_LINK_NO_MEMO = "AI 정리 카드의 근거 선에는 메모를 달 수 없습니다.";
 function recordUndo(e: CanvasEvent, from?: Pos | string) {
   const id = String(e.card_id ?? e.link_id ?? "");
   const to = { x: Number(e.x), y: Number(e.y) };
@@ -1315,6 +1317,8 @@ export const useCanvas = defineStore("canvas", {
     setLinkMemo(id: string, text: string) {
       if (this.blocked()) return;
       const l = this.links.find((x) => x.id === id); if (!l || (l.memo ?? "") === text) return;
+      // AI 정리 카드의 근거 선에는 메모를 달지 않는다(#628): 근거는 실행 결과가 정한 것이고, 메모가 달리면 근거에서 빠져 버린다
+      if (text && isSummaryEvidenceLink(l, (cid) => this.cards.find((c) => c.id === cid)?.kind)) { this.error = SUMMARY_LINK_NO_MEMO; return; }
       if (l.memo && this.notMyMemo(l.memoById, l.memoBy)) return;
       const from = l.memo ?? "";
       l.memo = text; l.memoBy = text ? this.author : undefined; l.memoById = text ? this.user?.id : undefined;

@@ -68,7 +68,7 @@ export function summarySources(cardId: string, cards: Card[], links: Link[]): st
 
 /**
  * AI 정리 카드의 근거 선인지: 정리 카드와 다른 종류 카드를 잇는 메모 없는 선.
- * 모양은 사용자 근거 선과 같은 실선이지만, 근거는 실행 결과가 정한 것이라 끝점을 끌어 다시 잇지는 못하게 한다(연결 해제 · 메모는 된다).
+ * 모양은 사용자 근거 선과 같은 실선이지만, 근거는 실행 결과가 정한 것이라 끝점을 끌어 다시 잇기와 메모 달기는 막는다(연결 해제는 된다).
  */
 export function isSummaryEvidenceLink(l: { source: string; target: string; memo?: string }, kindOf: (id: string) => string | undefined): boolean {
   if (l.memo) return false;
