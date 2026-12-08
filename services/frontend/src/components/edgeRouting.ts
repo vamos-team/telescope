@@ -518,3 +518,16 @@ export function routeStepEdge(input: StepRouteInput): RouteResult | null {
 export function linkEnds(c: { source: string; target: string }, from: string | null): [string, string] {
   return c.target === from ? [c.target, c.source] : [c.source, c.target];
 }
+
+/**
+ * 선 출발 카드. 끌어서 잇는 중이면 끌기 시작한 카드, 아니면 클릭으로 잇기에서 처음 누른 카드(#620).
+ * 클릭 대기 중에 다른 점을 끌어 이어도 끌기 시작한 카드가 출발이다.
+ */
+export function linkOrigin(dragFrom: string | null | undefined, clickFrom: string | null | undefined, last: string | null): string | null {
+  return dragFrom ?? clickFrom ?? last;
+}
+
+/** 연결점에서 누르고 뗀 사이 포인터가 움직였으면(끌기) true. 제자리에서 떼면 클릭으로 본다 */
+export function movedBetween(a: { x: number; y: number } | null, b: { x: number; y: number } | null, threshold = 4): boolean {
+  return !!a && !!b && Math.hypot(b.x - a.x, b.y - a.y) > threshold;
+}

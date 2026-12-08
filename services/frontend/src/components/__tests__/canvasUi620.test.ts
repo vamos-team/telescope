@@ -1,6 +1,6 @@
 // #620 캔버스 UI: 왼쪽 사이드바 묶음 순서 · 기본 접힘, 클릭으로 잇기 방향
 import { describe, expect, it } from "vitest";
-import { linkEnds } from "../edgeRouting";
+import { linkEnds, linkOrigin, movedBetween } from "../edgeRouting";
 import { GROUP_ORDER, closedGroups, openedIn, toggleGroup } from "../leftPanelGroups";
 
 describe("왼쪽 사이드바 묶음", () => {
@@ -29,5 +29,21 @@ describe("선 출발 · 도착", () => {
     expect(linkEnds({ source: "dash", target: "memo" }, "memo")).toEqual(["memo", "dash"]);
     expect(linkEnds({ source: "memo", target: "dash" }, "memo")).toEqual(["memo", "dash"]);
     expect(linkEnds({ source: "a", target: "b" }, null)).toEqual(["a", "b"]);
+  });
+});
+
+describe("클릭 대기 중 끌어서 잇기", () => {
+  it("끌기 시작한 카드가 클릭 대기 카드보다 먼저 출발이 된다", () => {
+    expect(linkOrigin("drag", "click", "last")).toBe("drag");
+    expect(linkOrigin(undefined, "click", "last")).toBe("click");
+    expect(linkOrigin(null, null, "last")).toBe("last");
+    // 클릭 대기(memo) 중 dash 점을 끌어 memo로 이으면 dash → memo
+    expect(linkEnds({ source: "memo", target: "dash" }, linkOrigin("dash", "memo", null))).toEqual(["dash", "memo"]);
+  });
+
+  it("움직였을 때만 끌기로 보고 클릭 대기를 푼다", () => {
+    expect(movedBetween({ x: 0, y: 0 }, { x: 0, y: 2 })).toBe(false);
+    expect(movedBetween({ x: 0, y: 0 }, { x: 30, y: 40 })).toBe(true);
+    expect(movedBetween(null, { x: 30, y: 40 })).toBe(false);
   });
 });

@@ -39,7 +39,7 @@ import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
 import { matchDashEvidencePair, parseDashCite } from "./local/dashboard";
-import { linkEnds } from "./components/edgeRouting";
+import { linkEnds, linkOrigin, movedBetween } from "./components/edgeRouting";
 import { displayQuarter } from "./local/period";
 import { parse, sync, type Route } from "./router";
 
@@ -308,15 +308,23 @@ function onDragStop(e: NodeDragEvent) {
 }
 // 화살표는 끌기 시작한 카드 → 놓은 카드. Vue Flow는 들어오는 점(왼쪽 tl)에서 시작하면 출발 · 도착을 뒤집어 주므로 되돌린다
 // 붙는 점은 위 sides()가 카드 위치로 정함
-// 클릭으로 잇기(연결점 클릭 → 다른 카드 연결점 클릭, #620)는 처음 누른 카드가 출발. 두 번째 클릭의 mousedown도 끌기 시작(connectStart)을 보내므로 클릭 시작점을 먼저 본다
+// 클릭으로 잇기(연결점 클릭 → 다른 카드 연결점 클릭, #620)는 처음 누른 카드가 출발. 끌어서 잇는 중(connectionStartHandle)이면 끌기 시작한 카드가 우선이다.
+// 두 번째 클릭의 mousedown도 끌기 시작(connectStart)을 보내지만 mouseup에서 끝나므로 클릭 연결 시점에는 끌기 시작점이 비어 있다
 let connectFrom: string | null = null;
-flow.onConnect((c) => cv.addLink(...linkEnds(c, flow.connectionClickStartHandle.value?.nodeId ?? connectFrom)));
+flow.onConnect((c) => cv.addLink(...linkEnds(c, linkOrigin(flow.connectionStartHandle.value?.nodeId, flow.connectionClickStartHandle.value?.nodeId, connectFrom))));
 // 다시 이으면 새 ID의 선이 생기므로 그 선을 골라 둔다(연결 바 유지, 바로 Delete로 끊을 수 있게)
 flow.onEdgeUpdate(({ edge, connection }) => { const nid = cv.relink(edge.id, connection.source, connection.target); if (nid) selectLink(nid); });
 // 선을 끄는 동안에는 모든 카드의 연결 점을 보여 줌(평소에는 마우스를 올린 카드만)
 const linking = ref(false);
-flow.onConnectStart(({ nodeId }) => { linking.value = true; connectFrom = nodeId ?? null; });
-flow.onConnectEnd(() => { linking.value = false; });
+// 클릭 대기 중에 실제로 끌어서 이었으면(포인터가 움직임) 클릭 대기를 풂. 제자리 누르기는 클릭 잇기의 두 번째 클릭이므로 두고 click에서 처리
+let connectDownAt: { x: number; y: number } | null = null;
+const pointOf = (e?: MouseEvent | TouchEvent) => !e ? null : "touches" in e ? (e.changedTouches[0] ? { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY } : null) : { x: e.clientX, y: e.clientY };
+flow.onConnectStart(({ nodeId, event }) => { linking.value = true; connectFrom = nodeId ?? null; connectDownAt = pointOf(event); });
+flow.onConnectEnd((event) => {
+  linking.value = false;
+  if (movedBetween(connectDownAt, pointOf(event))) cancelClickConnect();
+  connectDownAt = null;
+});
 // 클릭으로 잇기: 첫 클릭 뒤 다른 카드의 연결점을 모두 보여 주고, 두 번째 클릭 · 취소로 끝낸다
 flow.onClickConnectStart(() => { linking.value = true; });
 flow.onClickConnectEnd(() => { linking.value = false; });
