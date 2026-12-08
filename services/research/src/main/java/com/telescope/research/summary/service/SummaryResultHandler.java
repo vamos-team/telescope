@@ -1,0 +1,179 @@
+package com.telescope.research.summary.service;
+
+import com.telescope.research.analysis.service.EvidenceScope;
+import com.telescope.research.job.entity.JobType;
+import com.telescope.research.job.service.JobResultHandler;
+import com.telescope.research.summary.entity.SummaryRun;
+import com.telescope.research.summary.repository.SummaryRunRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 정리 작업이 끝나면 cite를 다시 확인해 그 실행의 결과로 저장한다(#630, docs/ai/agent-summary.md 7.3).
+ *
+ * <ul>
+ *   <li>범위(C6·C10): research가 실행할 때 고정한 고른 카드와 그중 비교·차트 카드의 원본 표({@link SummaryScope}), 허용 문서로 판단한다.
+ *       워커가 돌려준 {@code meta.usedCardIds}·{@code expandedSourceCardIds}가 이 범위를 벗어나면 결과를 완료하지 않는다.</li>
+ *   <li>기준 시점(C9): 근거의 발행일은 {@code summary.cites[].publishedDate}로 본다. 있고 기준 시점 이하여야 한다.</li>
+ *   <li>{@code summary.cites[]}에서 위 둘을 통과한 근거만 남기고, {@code claims[].cites}도 그 근거로 거른다. cite를 모두 잃은 주장은
+ *       뺀다. 뺀 cite 수를 남긴다.</li>
+ *   <li>{@code body}에 남은 근거 밖 cite가 있으면 결과를 완료하지 않는다(워커가 이미 문장째 지우므로 계약 어긋남이다).</li>
+ * </ul>
+ * 빈 곳({@code gaps})은 cite가 없는 칸이라 고치지 않는다.
+ *
+ * <p>{@code JobService}가 작업 행을 잠근 트랜잭션 안에서 부른다. 실패하면 예외를 던져 완료 확정까지 함께 되돌린다.
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class SummaryResultHandler implements JobResultHandler {
+
+    /** 본문 안의 근거 ID: 문서 {@code [doc:…]}, 대시보드 {@code [dash:…]}, 표 셀 {@code […#r{행}c{열}]}. */
+    private static final Pattern BODY_CITE = Pattern.compile("\\[(?:doc:[^\\[\\]]+|dash:[^\\[\\]]+|[^\\[\\]\\s]+#r\\d+c\\d+)]");
+
+    private final SummaryRunRepository runRepository;
+
+    /** 정리 작업을 맡는다. */
+    @Override
+    public JobType jobType() {
+        return JobType.SUMMARY;
+    }
+
+    /**
+     * 작업에 연결된 실행을 찾아 cite를 다시 확인한 결과를 저장한다.
+     *
+     * @throws IllegalStateException 실행이 없거나, 결과에 {@code summary}가 없거나, 워커가 쓴 카드가 범위 밖이거나,
+     *                               본문에 범위 밖 cite가 있을 때
+     */
+    @Override
+    public void saveResult(Long jobId, Object result) {
+        SummaryRun run = runRepository.findByJobId(jobId)
+                .orElseThrow(() -> new IllegalStateException("작업에 연결된 정리 실행이 없습니다: jobId=" + jobId));
+        JsonNode tree = SummaryJson.tree(result == null ? Map.of() : result);
+        if (!(tree instanceof ObjectNode root) || !(root.get("summary") instanceof ObjectNode summary)) {
+            throw new IllegalStateException("정리 결과에 summary가 없습니다: jobId=" + jobId);
+        }
+        JsonNode snapshotCards = SummaryJson.read(run.getCanvasSnapshot()).path("cards");
+        List<String> selected = selectedOf(run);
+        Set<String> cardIds = SummaryScope.cardIds(snapshotCards, selected);
+        requireWithin(root.path("meta").path("usedCardIds"), new HashSet<>(selected), "usedCardIds", jobId);
+        requireWithin(root.path("meta").path("expandedSourceCardIds"), cardIds, "expandedSourceCardIds", jobId);
+
+        List<Long> documents = new ArrayList<>();
+        SummaryJson.read(run.getAllowedDocuments()).forEach(n -> documents.add(n.asLong()));
+        EvidenceScope scope = EvidenceScope.of(SummaryScope.cardsIn(snapshotCards, cardIds), documents);
+
+        int dropped = 0;
+        Set<String> kept = new HashSet<>();
+        if (summary.get("cites") instanceof ArrayNode cites) {
+            for (int i = cites.size() - 1; i >= 0; i--) {
+                JsonNode c = cites.get(i);
+                String cite = text(c.get("cite"));
+                if (cite != null && scope.allows(cite) && publishedOnOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
+                    kept.add(cite);
+                } else {
+                    cites.remove(i);
+                    dropped++;
+                }
+            }
+        } else if (summary.has("cites") && !summary.get("cites").isNull()) {
+            log.warn("정리 결과의 cites가 목록이 아니어서 비웠다: jobId={}", jobId);
+            summary.set("cites", summary.arrayNode());
+            dropped++;
+        }
+        dropped += filterClaims(summary, kept, jobId);
+
+        String body = text(summary.get("body"));
+        Matcher m = BODY_CITE.matcher(body == null ? "" : body);
+        while (m.find()) {
+            if (!kept.contains(m.group())) {
+                throw new IllegalStateException("정리 본문에 범위·기준 시점 밖 근거가 있습니다: jobId=" + jobId + ", cite=" + m.group());
+            }
+        }
+        run.complete(SummaryJson.write(tree), dropped);
+        if (dropped > 0) {
+            log.info("정리 결과에서 범위·기준 시점 밖 cite를 뺐다: summaryRunId={}, dropped={}", run.getId(), dropped);
+        }
+    }
+
+    /** 실행에 고정한 고른 카드 목록. */
+    static List<String> selectedOf(SummaryRun run) {
+        List<String> ids = new ArrayList<>();
+        SummaryJson.read(run.getSelectedCardIds()).forEach(n -> ids.add(n.asString()));
+        return ids;
+    }
+
+    /**
+     * 주장의 {@code cites}를 남긴 근거로 거르고, cite를 모두 잃은 주장은 뺀다. 뺀 cite 수를 돌려준다.
+     * 목록이 아닌 값이면 확인할 수 없어 빈 목록으로 바꾸고 1을 돌려준다.
+     */
+    private static int filterClaims(ObjectNode summary, Set<String> kept, Long jobId) {
+        JsonNode node = summary.get("claims");
+        if (node == null || node.isNull()) {
+            return 0;
+        }
+        if (!(node instanceof ArrayNode items)) {
+            log.warn("정리 결과의 claims가 목록이 아니어서 비웠다: jobId={}", jobId);
+            summary.set("claims", summary.arrayNode());
+            return 1;
+        }
+        int removed = 0;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (!(items.get(i) instanceof ObjectNode item) || !(item.get("cites") instanceof ArrayNode cites)) {
+                items.remove(i);
+                removed++;
+                continue;
+            }
+            for (int j = cites.size() - 1; j >= 0; j--) {
+                if (!kept.contains(text(cites.get(j)))) {
+                    cites.remove(j);
+                    removed++;
+                }
+            }
+            if (cites.isEmpty()) {
+                items.remove(i);
+            }
+        }
+        return removed;
+    }
+
+    /** 워커가 돌려준 카드 목록이 범위 안에 있는지. 없거나 비어 있으면 통과한다. */
+    private static void requireWithin(JsonNode ids, Set<String> allowed, String field, Long jobId) {
+        for (JsonNode id : ids) {
+            if (!id.isString() || !allowed.contains(id.asString())) {
+                throw new IllegalStateException("정리 결과의 " + field + "에 범위 밖 카드가 있습니다: jobId=" + jobId);
+            }
+        }
+    }
+
+    /** 발행일이 있고 기준 시점 이하인지. 형식이 틀리면 없는 것으로 본다. */
+    private static boolean publishedOnOrBefore(JsonNode publishedDate, LocalDate asOfDate) {
+        String value = text(publishedDate);
+        if (value == null) {
+            return false;
+        }
+        try {
+            return !LocalDate.parse(value).isAfter(asOfDate);
+        } catch (DateTimeParseException e) {
+            return false;
+        }
+    }
+
+    private static String text(JsonNode node) {
+        return node != null && node.isString() ? node.asString() : null;
+    }
+}

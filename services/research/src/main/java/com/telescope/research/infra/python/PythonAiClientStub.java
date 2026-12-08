@@ -58,6 +58,8 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, CardPlanRequest> cardPlanByJobId = boundedMap();
     /** 평가 작업의 요청(#289). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, EvaluationRequest> evaluationByJobId = boundedMap();
+    /** 정리 작업의 요청(#630). 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, SummaryRequest> summaryByJobId = boundedMap();
 
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
@@ -84,6 +86,14 @@ public class PythonAiClientStub implements PythonAiClient {
     public JobStartResponse startEvaluation(EvaluationRequest request) {
         JobStartResponse response = startJob("evaluation", request.evaluationRunId());
         evaluationByJobId.put(response.jobId(), request);
+        return response;
+    }
+
+    /** 정리 작업을 시작한다(#630). 결과는 {@link #fakeSummaryResult}로 만든다. */
+    @Override
+    public JobStartResponse startSummary(SummaryRequest request) {
+        JobStartResponse response = startJob("summary", request.summaryRunId());
+        summaryByJobId.put(response.jobId(), request);
         return response;
     }
 
@@ -117,10 +127,12 @@ public class PythonAiClientStub implements PythonAiClient {
         PredictionRequest prediction = predictionByJobId.get(jobId);
         CardPlanRequest cardPlan = cardPlanByJobId.get(jobId);
         EvaluationRequest evaluation = evaluationByJobId.get(jobId);
+        SummaryRequest summary = summaryByJobId.get(jobId);
         Object result = analysis != null ? fakeAnalysisResult(analysis)
                 : prediction != null ? fakePredictionResult(prediction)
                 : cardPlan != null ? fakeCardPlanResult(cardPlan)
-                : evaluation != null ? fakeEvaluationResult(evaluation) : fakeResult();
+                : evaluation != null ? fakeEvaluationResult(evaluation)
+                : summary != null ? fakeSummaryResult(summary) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -281,6 +293,54 @@ public class PythonAiClientStub implements PythonAiClient {
         result.put("checks", List.of());
         result.put("precision", null);
         result.put("recall", null);
+        result.put("meta", meta);
+        return result;
+    }
+
+    /**
+     * 계약(docs/ai/agent-summary.md 7.3) 모양의 가짜 정리 결과(#630). job-shell 가짜 모드({@code fake_summary_result})와 같은
+     * 규칙으로, 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만든다(발행일은 기준 시점). 그래서 research의 cite 재확인을 통과한다.
+     */
+    static Map<String, Object> fakeSummaryResult(SummaryRequest request) {
+        Map<Object, Map<String, Object>> cards = new LinkedHashMap<>();
+        request.canvas().cards().forEach(c -> cards.put(c.get("id"), c));
+        List<Map<String, Object>> claims = new ArrayList<>();
+        List<Map<String, Object>> cites = new ArrayList<>();
+        StringBuilder body = new StringBuilder();
+        for (String id : request.selectedCardIds()) {
+            Map<String, Object> card = cards.getOrDefault(id, Map.of());
+            if (!"table".equals(card.get("kind")) || !(card.get("tableId") instanceof String tableId)
+                    || !(card.get("rows") instanceof List<?> rows) || rows.isEmpty()
+                    || !(card.get("cols") instanceof List<?> cols) || cols.isEmpty()) {
+                continue;
+            }
+            String cite = "[" + tableId + "#r" + rows.get(0) + "c" + cols.get(0) + "]";
+            String text = "고른 표 카드 " + (claims.size() + 1) + "의 첫 셀(가짜 주장)";
+            claims.add(Map.of("text", text, "cites", List.of(cite)));
+            cites.add(Map.of("cite", cite, "cardId", id, "label", "고른 표 카드의 첫 셀", "source", "공시",
+                    "publishedDate", request.asOfDate().toString()));
+            body.append(text).append(' ').append(cite).append(". ");
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("claims", claims);
+        summary.put("body", body.isEmpty() ? FAKE_NOTICE : body.toString().strip());
+        summary.put("gaps", List.of(FAKE_NOTICE));
+        summary.put("cites", cites);
+        summary.put("companies", List.of());
+        summary.put("tags", List.of());
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("usedCardIds", cites.stream().map(c -> c.get("cardId")).toList());
+        meta.put("expandedSourceCardIds", List.of());
+        meta.put("skippedCards", List.of());
+        meta.put("droppedCites", 0);
+        meta.put("droppedItems", 0);
+        meta.put("blankedSentences", 0);
+        meta.put("dataVersionId", request.dataVersion() == null ? null : request.dataVersion().id());
+        meta.put("promptHash", "fake");
+        meta.put("warnings", List.of(FAKE_NOTICE));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("schemaVersion", 1);
+        result.put("summary", summary);
         result.put("meta", meta);
         return result;
     }
