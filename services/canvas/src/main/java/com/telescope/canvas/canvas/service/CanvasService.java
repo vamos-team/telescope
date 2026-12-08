@@ -370,6 +370,7 @@ public class CanvasService {
         view.put("x", card.getX());
         view.put("y", card.getY());
         view.putAll(CanvasJson.readMap(card.getProps()));
+        CardOrigin.fillDefaults(view);
         if (card.getKind() == CardKind.MEMO) {
             view.put("text", card.getText());
             view.put("textVersion", card.getTextVersion());

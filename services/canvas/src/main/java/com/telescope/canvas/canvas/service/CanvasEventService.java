@@ -177,9 +177,19 @@ public class CanvasEventService {
 
     // ---- 카드 추가 ----
 
+    /**
+     * 카드를 만든다. 종류별 필드와 함께 만든 경로를 {@code props}에 남긴다(#571, canvas.md D31): 묶음을 보낸 곳
+     * ({@link CardOrigin#CREATED_SOURCE})과, 화면이 카드 구성 배치안으로 놓았으면 그 실행 번호({@link CardOrigin#CARD_PLAN_RUN_ID}).
+     * 둘 다 표시용이고 권한 판단에 쓰지 않는다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다.
+     */
     private boolean addCard(Batch b, EventFields f, CardKind kind, Map<String, Object> props) {
         UUID id = f.uuid("cardId");
         requireNewCardId(b, f, id);
+        props.put(CardOrigin.CREATED_SOURCE, b.source);
+        Long planRun = f.optionalPositiveId(CardOrigin.CARD_PLAN_RUN_ID);
+        if (planRun != null) {
+            props.put(CardOrigin.CARD_PLAN_RUN_ID, planRun);
+        }
         cardRepository.save(CanvasCard.create(id, b.canvasId(), kind, f.number("x", 0), f.number("y", 0),
                 CanvasJson.write(props), b.userId));
         return true;
