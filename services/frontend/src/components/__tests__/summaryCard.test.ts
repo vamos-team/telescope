@@ -1,7 +1,7 @@
 // #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, 보라색 머리 토큰 대비
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { claimParts, evidenceChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, paragraphs, placeBeside, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
+import { claimParts, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, paragraphs, placeBeside, splitCites, summarySources, summaryText, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary } from "../../local/summaryMock";
 import { applyRemote, type CanvasState } from "../../sync/apply";
 import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
@@ -58,6 +58,21 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     expect(buildLocalSummary([cmp], "정리", null, (id) => id, "l", cards).evidenceCards.map((e) => e.id)).toEqual(["c", "a", "a2"]);
   });
 
+  it("근거 카드 사이의 연결이 생기거나 없어지거나 선 메모가 바뀌면 바뀜이다(정리 카드로 가는 선은 빼고)", () => {
+    const cards: Card[] = [table("a"), doc("b"), summary("s")];
+    const run = { evidenceCards: [evidenceOf(table("a")), evidenceOf(doc("b"))], evidenceLinks: [{ source: "a", target: "b", memo: "대조" }] };
+    const toS = [link("1", "a", "s"), link("2", "b", "s")];
+    expect(evidenceLinkChanges(run, cards, [...toS, link("3", "b", "a", "대조")], ["a", "b"])).toBe(0);  // 방향은 가리지 않는다
+    expect(evidenceLinkChanges(run, cards, toS, ["a", "b"])).toBe(1);                                    // 없어짐
+    expect(evidenceLinkChanges(run, cards, [...toS, link("3", "a", "b", "다시")], ["a", "b"])).toBe(2);  // 메모 바뀜 = 옛 것 없어짐 + 새 것 생김
+    expect(evidenceLinkChanges({ evidenceCards: run.evidenceCards }, cards, toS, ["a", "b"])).toBe(0);   // 스냅샷에 연결이 없는 결과
+  });
+
+  it("쓰지 못한 카드(skippedCards)는 근거 선이 없어도 바뀜으로 세지 않는다", () => {
+    const run = { evidenceCards: [evidenceOf(table("a")), evidenceOf(doc("n"))], skippedCardIds: ["n"] };
+    expect(evidenceChanges(run, [table("a"), doc("n")], ["a"])).toBe(0);
+  });
+
   it("근거 카드는 메모 없는 선으로 이어진 카드이고 다른 정리 카드는 뺀다", () => {
     const cards: Card[] = [table("a"), doc("b"), doc("c"), summary("s"), summary("s2")];
     const links = [link("1", "a", "s"), link("2", "s", "b"), link("3", "c", "s", "참고"), link("4", "s2", "s"), link("5", "a", "b")];
@@ -80,9 +95,11 @@ describe("주장 · 본문의 근거 칩", () => {
 
   it("본문은 빈 줄로 문단을 나누고, 카드 한 줄은 첫 주장(없으면 본문)에서 만든다", () => {
     expect(paragraphs("첫 문단\n\n둘째 문단\n")).toEqual(["첫 문단", "둘째 문단"]);
-    expect(summaryText({ claims: [{ text: "첫  주장", cites: [] }], body: "본문" })).toBe("첫 주장");
-    expect(summaryText({ claims: [], body: "본문 [a#r1] 이다" })).toBe("본문 이다");
-    expect(summaryText({ claims: [{ text: "가".repeat(100), cites: [] }], body: "" })).toHaveLength(80);
+    expect(summaryText({ claims: [{ text: " 첫 주장 ", cites: [] }], body: "본문" })).toBe("첫 주장");
+    // 주장이 없으면 본문에서 근거 ID와 마크다운 머리 기호를 지운 첫 문장(#627 계약 8.1)
+    expect(summaryText({ claims: [], body: "## 요약\n\n- 감가상각비가 줄었다 [a#r1]. 이익은 늘었다." })).toBe("요약");
+    expect(summaryText({ claims: [], body: "1. 감가상각비가 3.5% 줄었다 [a#r1]. 이익은 늘었다." })).toBe("감가상각비가 3.5% 줄었다.");
+    expect(summaryText({ claims: [], body: "" })).toBe("");
   });
 });
 
@@ -99,7 +116,7 @@ describe("로컬 고정 예시와 서버 응답", () => {
   it("고정 예시는 결과 계약 모양이고 근거 링크는 모두 고른 카드를 가리킨다", () => {
     const cards: Card[] = [table("a"), doc("b"), summary("s")];
     const run = buildLocalSummary(cards, " 세 줄로 ", "2026년 1분기", (id) => `카드 ${id}`, "local-1");
-    expect(run).toMatchObject({ id: "local-1", instruction: "세 줄로", selectedCardIds: ["a", "b"], skipped: 1 });
+    expect(run).toMatchObject({ id: "local-1", instruction: "세 줄로", selectedCardIds: ["a", "b"], skippedCardIds: ["s"], evidenceLinks: [] });
     expect(run.claims.length).toBeGreaterThan(0);
     for (const c of run.claims) expect(c.cites.every((k) => run.cites.some((x) => x.cite === k))).toBe(true);
     expect(run.cites.map((c) => c.cardId)).toEqual(["a", "b"]);
@@ -111,8 +128,9 @@ describe("로컬 고정 예시와 서버 응답", () => {
   it("서버 응답의 근거 카드 스냅샷을 화면 카드와 같은 기준으로 맞춘다", () => {
     const run = toSummaryRun({ id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31", instruction: "정리",
       selectedCardIds: ["a"], evidenceCards: [{ id: "a", kind: "table", x: 30, y: 40, tableId: "T1", rows: [1, 2], cols: [0, 1], vcol: 1, edits: {}, createdSource: "web" }],
-      result: { summary: { claims: [{ text: "주장", cites: null }], body: null, cites: null }, meta: { skippedCards: [{}], warnings: null } } });
-    expect(run).toMatchObject({ id: "9", claims: [{ text: "주장", cites: [] }], body: "", gaps: [], cites: [], skipped: 1 });
+      evidenceLinks: [{ source: "a", target: "b", memo: null }],
+      result: { summary: { claims: [{ text: "주장", cites: null }], body: null, cites: null }, meta: { skippedCards: [{ cardId: "n", reason: "NEWS_NOT_SUPPORTED" }, {}], warnings: null } } });
+    expect(run).toMatchObject({ id: "9", claims: [{ text: "주장", cites: [] }], body: "", gaps: [], cites: [], skippedCardIds: ["n"], evidenceLinks: [{ source: "a", target: "b" }] });
     expect(evidenceChanges(run, [table("a")], ["a"])).toBe(0);
   });
 });

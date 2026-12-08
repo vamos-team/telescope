@@ -704,10 +704,13 @@ async function submitSummary() {
     if (!stillSame()) return;
     cacheSummary(run);
     const runId = /^[1-9]\d*$/.test(run.id) ? Number(run.id) : run.id;
-    const alive = sources.filter((c) => cv.cards.some((k) => k.id === c.id));
+    // 근거 선은 쓰지 못한 카드(skippedCards)를 뺀 카드에만 긋는다(#627 계약 8.1)
+    const alive = sources.filter((c) => cv.cards.some((k) => k.id === c.id) && !run.skippedCardIds.includes(c.id));
     let cardId = job.cardId && cv.cards.some((c) => c.id === job.cardId) ? job.cardId : "";
     if (cardId) {
       cv.updateSummary(cardId, runId, summaryText(run));
+      // 다시 생성에서 쓰지 못한 카드는 근거 선을 끊는다
+      for (const l of cv.links.filter((x) => !x.memo && run.skippedCardIds.includes(x.source === cardId ? x.target : x.target === cardId ? x.source : ""))) cv.removeLink(l.id);
     } else {
       const rect = (c: Card) => { const s = nodeSize(c.id, c.kind); return { x: c.x, y: c.y, width: s.width, height: s.height }; };
       const pos = placeBeside(alive.map(rect), cv.cards.map(rect), defaultCardSize("summary"));
@@ -726,7 +729,7 @@ async function submitSummary() {
       return;
     }
     finalizeSummary(cardId, sid, cid);
-    if (run.skipped || run.warnings.length) showPromptResult({ summary: run.warnings[0] || `카드 ${run.skipped}장은 근거로 쓰지 못했습니다.`, reasons: [] });
+    if (run.skippedCardIds.length || run.warnings.length) showPromptResult({ summary: run.warnings[0] || `카드 ${run.skippedCardIds.length}장은 근거로 쓰지 못했습니다.`, reasons: [] });
   } catch (err) {
     if (promptCanceledByUser || !stillSame()) return;
     promptOpen.value = true;

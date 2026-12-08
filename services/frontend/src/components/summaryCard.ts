@@ -7,6 +7,7 @@ export interface SummaryClaim { text: string; cites: string[] }
 export interface SummaryCite { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }
 /** 실행할 때의 근거 카드 스냅샷. 위치 · 화면 상태를 뺀 종류별 내용과 카드 메모만 담는다. */
 export interface EvidenceCard { id: string; kind: string; [k: string]: unknown }
+export interface EvidenceLink { source: string; target: string; memo?: string | null }
 /** 정리 실행 결과 하나(GET /api/v1/summaries/{id}를 화면 모양으로 맞춘 것). 고치지 않고 실행마다 쌓인다. */
 export interface SummaryRun {
   id: string;
@@ -14,13 +15,15 @@ export interface SummaryRun {
   asOfDate: string | null;
   selectedCardIds: string[];
   evidenceCards: EvidenceCard[];
+  /** 실행할 때 근거 카드 사이의 연결과 선 메모(선 메모도 정리 입력이다). 없으면 견주지 않는다 */
+  evidenceLinks?: EvidenceLink[];
   claims: SummaryClaim[];
   body: string;
   gaps: string[];
   cites: SummaryCite[];
   warnings: string[];
-  /** 근거로 쓰지 못하고 건너뛴 카드 수 */
-  skipped: number;
+  /** 근거로 쓰지 못하고 건너뛴 카드. 근거 선을 긋지 않고 근거 바뀜 판정에서도 뺀다 */
+  skippedCardIds: string[];
 }
 
 /** 지시 글자 수 상한(#627 계약: 앞뒤 공백을 뺀 1~2,000자). */
@@ -78,16 +81,33 @@ export function evidenceScope(sourceIds: string[], cards: Card[]): string[] {
  *
  * @param sourceIds 지금 근거로 이어진 카드(summarySources)
  */
-export function evidenceChanges(run: Pick<SummaryRun, "evidenceCards">, cards: Card[], sourceIds: string[]): number {
+export function evidenceChanges(run: Pick<SummaryRun, "evidenceCards"> & { skippedCardIds?: string[] }, cards: Card[], sourceIds: string[]): number {
   const byId = new Map(cards.map((c) => [c.id, c]));
+  const skipped = new Set(run.skippedCardIds ?? []);
   const now = new Set(evidenceScope(sourceIds, cards));
   let n = 0;
   for (const e of run.evidenceCards) {
+    if (skipped.has(e.id)) continue;  // 쓰지 못한 카드는 근거 선이 없다
     const c = byId.get(e.id);
     if (!c || !now.has(e.id) || JSON.stringify(evidenceOf(c)) !== JSON.stringify(e)) n++;
     now.delete(e.id);
   }
   return n + now.size;
+}
+
+/**
+ * 근거 카드 사이에서 달라진 연결 수: 생기거나 없어진 연결, 선 메모가 바뀐 연결(#627 계약 8.2).
+ * 정리 카드로 가는 근거 선은 대상이 아니다. 방향은 가리지 않는다. 스냅샷에 연결이 없으면(예전 결과) 0.
+ */
+export function evidenceLinkChanges(run: Pick<SummaryRun, "evidenceCards" | "evidenceLinks"> & { skippedCardIds?: string[] }, cards: Card[], links: Link[], sourceIds: string[]): number {
+  if (!run.evidenceLinks) return 0;
+  const skipped = new Set(run.skippedCardIds ?? []);
+  const key = (l: EvidenceLink) => `${[l.source, l.target].sort().join("|")}|${l.memo ?? ""}`;
+  const was = new Set(run.evidenceCards.map((e) => e.id).filter((id) => !skipped.has(id)));
+  const scope = new Set(evidenceScope(sourceIds, cards));
+  const before = new Set(run.evidenceLinks.filter((l) => was.has(l.source) && was.has(l.target)).map(key));
+  const after = new Set(links.filter((l) => scope.has(l.source) && scope.has(l.target)).map(key));
+  return [...before].filter((k) => !after.has(k)).length + [...after].filter((k) => !before.has(k)).length;
 }
 
 export type SummaryPart = { text: string } | { cite: SummaryCite };
@@ -119,10 +139,15 @@ export function claimParts(claim: SummaryClaim, cites: SummaryCite[]): SummaryPa
 /** 본문을 문단으로 나눈다(빈 줄 기준). Markdown은 풀지 않고 글로 보인다. */
 export const paragraphs = (body: string): string[] => body.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 
-/** 카드에 남기는 한 줄(첫 주장). 목록 · 선택 바 · 결과를 못 읽었을 때의 제목으로 쓴다. */
+/**
+ * 카드에 남기는 한 줄(#627 계약 8.1, stella와 같은 규칙): 첫 주장. 주장이 없으면 본문에서 근거 ID와
+ * 마크다운 머리 기호(#, -, 1.)를 지운 첫 문장. 길이는 서버(canvas)가 받는 상한에서 자른다.
+ */
 export function summaryText(run: Pick<SummaryRun, "claims" | "body">): string {
-  const s = (run.claims[0]?.text || run.body.replace(/\[[^[\]]+\]/g, "")).replace(/\s+/g, " ").trim();
-  return s.length > 80 ? `${s.slice(0, 79)}…` : s;
+  const claim = run.claims[0]?.text.trim();
+  if (claim) return claim;
+  const line = run.body.replace(/[ \t]*\[[^[\]]+\]/g, "").split("\n").map((l) => l.replace(/^\s*(#+|[-*]|\d+\.)\s+/, "").replace(/\s+/g, " ").trim()).find(Boolean) ?? "";
+  return /^.*?[.!?。](?=\s|$)/.exec(line)?.[0] ?? line;
 }
 
 export interface Rect { x: number; y: number; width: number; height: number }

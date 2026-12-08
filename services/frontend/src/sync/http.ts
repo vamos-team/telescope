@@ -549,6 +549,8 @@ export interface ServerSummaryResponse {
   selectedCardIds: string[];
   /** 실행할 때의 근거 카드 스냅샷. 화면이 지금 카드와 견주어 "근거 바뀜"을 표시한다 */
   evidenceCards?: ServerCard[] | null;
+  /** 실행할 때 근거 카드 사이의 연결과 선 메모 */
+  evidenceLinks?: { source: string; target: string; memo?: string | null }[] | null;
   result: {
     summary?: {
       claims?: { text: string; cites?: string[] | null }[] | null;
@@ -556,7 +558,7 @@ export interface ServerSummaryResponse {
       gaps?: string[] | null;
       cites?: { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }[] | null;
     } | null;
-    meta?: { skippedCards?: unknown[] | null; warnings?: string[] | null } | null;
+    meta?: { skippedCards?: { cardId?: string | null; reason?: string | null }[] | null; warnings?: string[] | null } | null;
   } | null;
 }
 

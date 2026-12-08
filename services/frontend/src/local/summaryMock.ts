@@ -42,10 +42,11 @@ export function buildLocalSummary(cards: Card[], instruction: string, asOfDate: 
     id, instruction: instruction.trim(), asOfDate, selectedCardIds: evidence.map((c) => c.id), 
     // 서버와 같은 범위: 고른 카드와 그중 비교 · 시각화 카드의 원본 표
     evidenceCards: evidenceScope(evidence.map((c) => c.id), allCards).flatMap((id) => { const c = allCards.find((k) => k.id === id); return c ? [evidenceOf(c)] : []; }),
+    evidenceLinks: [],
     claims,
     body: `고른 근거 카드 ${evidence.length}장을 지시("${instruction.trim()}")에 맞춰 정리한 예시다 ${cites.map((c) => c.cite).join(" ")}.`,
     gaps: ["로컬 데모의 고정 예시 결과다. 고른 카드의 실제 내용을 읽어 쓴 글이 아니다."],
-    cites, warnings: [], skipped: cards.length - evidence.length,
+    cites, warnings: [], skippedCardIds: cards.filter((c) => c.kind === "summary").map((c) => c.id),
   };
 }
 

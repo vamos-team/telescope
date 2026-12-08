@@ -17,12 +17,13 @@ export function toSummaryRun(r: ServerSummaryResponse): SummaryRun {
     selectedCardIds: r.selectedCardIds ?? [],
     // 서버 카드 모양을 화면 카드로 바꾼 뒤 같은 함수로 근거 내용만 남겨, 지금 카드와 같은 기준으로 견준다
     evidenceCards: (r.evidenceCards ?? []).flatMap((c) => { const local = toLocalCard({ ...c, x: 0, y: 0 }, () => ""); return local ? [evidenceOf(local)] : []; }),
+    evidenceLinks: r.evidenceLinks?.map((l) => ({ source: l.source, target: l.target, memo: l.memo || undefined })),
     claims: (s?.claims ?? []).map((c) => ({ text: c.text, cites: c.cites ?? [] })),
     body: s?.body ?? "",
     gaps: s?.gaps ?? [],
     cites: s?.cites ?? [],
     warnings: meta?.warnings ?? [],
-    skipped: meta?.skippedCards?.length ?? 0,
+    skippedCardIds: (meta?.skippedCards ?? []).flatMap((c) => (c?.cardId ? [c.cardId] : [])),
   };
 }
 

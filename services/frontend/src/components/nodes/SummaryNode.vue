@@ -5,7 +5,7 @@
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
-import { claimParts, evidenceChanges, paragraphs, splitCites, summarySources, type SummaryCite } from "../summaryCard";
+import { claimParts, evidenceChanges, evidenceLinkChanges, paragraphs, splitCites, summarySources, type SummaryCite } from "../summaryCard";
 import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
@@ -20,6 +20,8 @@ watch(() => card.value?.summaryRunId, (id) => { if (id != null) ensureSummary(id
 
 const sources = computed(() => (card.value ? summarySources(card.value.id, cv.cards, cv.links) : []));
 const changed = computed(() => (run.value ? evidenceChanges(run.value, cv.cards, sources.value) : 0));
+const linkChanged = computed(() => (run.value ? evidenceLinkChanges(run.value, cv.cards, cv.links, sources.value) : 0));
+const staleText = computed(() => [changed.value ? `카드 ${changed.value}장` : "", linkChanged.value ? `연결 ${linkChanged.value}개` : ""].filter(Boolean).join(" · "));
 const claims = computed(() => (run.value?.claims ?? []).map((c) => claimParts(c, run.value!.cites)));
 const body = computed(() => paragraphs(run.value?.body ?? "").map((p) => splitCites(p, run.value!.cites)));
 const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.cardId);
@@ -34,8 +36,8 @@ const citeTip = (c: SummaryCite) => (alive(c) ? [c.label, c.publishedDate].filte
       <div class="t"><b :title="card.text">{{ card.text || "AI 정리" }}</b></div>
       <button v-if="!cv.readOnly" class="nodrag" aria-label="카드 닫기" @click="cv.remove(card.id)">✕</button></header>
     <div class="sm-body nodrag nowheel">
-      <div v-if="changed" class="sm-stale" role="status">
-        <span>근거 바뀜 · 카드 {{ changed }}장이 바뀌었습니다</span>
+      <div v-if="staleText" class="sm-stale" role="status">
+        <span>근거 바뀜 · {{ staleText }}{{ linkChanged ? "가" : "이" }} 바뀌었습니다</span>
         <button v-if="!cv.readOnly" type="button" @click="data.onSummary?.(card.id)">다시 생성</button>
       </div>
       <template v-if="run">
