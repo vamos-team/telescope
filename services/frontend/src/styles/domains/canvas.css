@@ -352,6 +352,48 @@ table.g td small {
   margin-left: var(--space-1);
 }
 
+/* 카드가 좁으면 표는 가로로 밀어 보고, 맨 왼쪽 열(계정명)은 고정한다(#553). 밑으로 지나가는 값이 비치지 않게 바탕을 칠한다 */
+.card table.g :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background-color: var(--card-bg);
+}
+
+.card table.g thead th:first-child {
+  z-index: 2;
+}
+
+.card table.g tbody tr:hover > td:first-child {
+  background: linear-gradient(var(--state-hover), var(--state-hover)), var(--card-bg);
+}
+
+.card.cmp table.g tbody tr.pickrow.picked > td:first-child {
+  background: linear-gradient(var(--brand-primary-weak), var(--brand-primary-weak)), var(--card-bg);
+}
+
+/* 가로 스크롤바: 길 없이 옅고 얇은 막대만 */
+.card :is(.tw, .periods) {
+  scrollbar-width: auto;  /* base.css의 none을 풀어야 아래 막대 모양이 적용된다 */
+  overscroll-behavior-x: contain;
+}
+
+.card :is(.tw, .periods)::-webkit-scrollbar {
+  display: block;
+  width: 4px;
+  height: 4px;
+}
+
+.card :is(.tw, .periods)::-webkit-scrollbar-track,
+.card :is(.tw, .periods)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.card :is(.tw, .periods)::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+}
+
 td.v {
   outline: none;
   border-radius: var(--radius-xs);

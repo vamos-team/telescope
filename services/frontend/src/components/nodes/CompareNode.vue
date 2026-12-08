@@ -131,7 +131,7 @@ function toggleViz() {
     <p v-if="!res" class="cempty" role="status">{{ loadError ? "원본 표를 불러오지 못했습니다." : "원본 표를 불러오는 중…" }}</p>
     <template v-else>
       <p v-if="loadError" class="cempty" role="status">원본 표를 불러오지 못했습니다.</p>
-      <div class="periods nodrag">
+      <div class="periods nodrag nowheel">
         <!-- 이어진 원본 표: 표마다 한 칸(#553) -->
         <div v-for="s in sources" :key="s.id" class="src">
           <CompanyTag :company="srcTables[s.tableId]?.company ?? ''" size="sm" />
