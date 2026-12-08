@@ -12,7 +12,7 @@ import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
-import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
+import { cardOrigin, fromServerEvent, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
 import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
@@ -53,7 +53,8 @@ export interface ChartCard { id: string; kind: "chart"; sources: string[]; compa
 // 대시보드 카드: 자료 검색 대시보드 패널을 캔버스로 가져온 것 (panel = DASH_PANELS id)
 export interface DashCard { id: string; kind: "dash"; panel: string; x: number; y: number; memo?: string }
 // 카드 메모를 단 사람(이름 · id). 서버는 카드 메모 작성자를 주지 않아 서버에서 연 카드에는 없다
-export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard) & { memoBy?: string; memoById?: number };
+// createdSource · cardPlanRunId: 카드를 만든 경로(#569). stella가 만든 카드는 카드 밖 오른쪽 위에 스텔라 그림으로 표시(AiMark). 실행 번호는 남기기만 함
+export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard) & { memoBy?: string; memoById?: number } & CardOrigin;
 // 선: 관계 태그 없음(에이전트가 판단). memo = 선 메모. rel은 예전 저장본 호환용
 export interface Link { id: string; source: string; target: string; rel?: string; memo?: string; memoBy?: string; memoById?: number }  // memoBy · memoById: 선 메모를 단 사람
 // 메모 3종 (카드 메모 · 메모 카드 · 선 메모). 왼쪽 메모 목록과 분석 입력에 씀
@@ -92,11 +93,14 @@ export type Role = "owner" | "edit" | "view";
 // ownerId · share 키는 사용자 숫자 ID(share 키는 JSON이라 문자열 "3"). 예전 저장분은 사번 문자열("1001")이었다
 // myRole: 서버 모드에서 서버가 알려 준 내 권한(목록 · 열기 응답). 있으면 공유 정보로 계산하지 않고 이 값을 쓴다
 export interface CanvasMeta { id: string; name: string; dept: string; owner: string; updated: string; updatedBy: string; count: number;
-  ownerId?: number | string; share?: Record<string, "edit" | "view">; quarter?: string; myRole?: Role }
+  ownerId?: number | string; share?: Record<string, "edit" | "view">; quarter?: string; myRole?: Role;
+  /** stella(telescope-cli)가 만든 페이지면 true. 홈 타일에 스텔라 그림으로 표시(#569) */
+  byStella?: boolean }
 /** 서버 목록 한 줄 → 화면 메타. 공유 명단은 목록에 없어 공유 창을 열 때 따로 읽는다(loadShares) */
 export const metaOfServer = (s: CanvasSummary): CanvasMeta => ({
   id: String(s.id), name: s.name, dept: s.owner.dept ?? "", owner: nameOfUser(s.owner), ownerId: s.owner.id,
-  updated: s.updatedAt, updatedBy: nameOfUser(s.updatedBy), count: s.cardCount, quarter: s.quarter, share: {}, myRole: s.myRole });
+  updated: s.updatedAt, updatedBy: nameOfUser(s.updatedBy), count: s.cardCount, quarter: s.quarter, share: {}, myRole: s.myRole,
+  ...(s.createdSource === "stela" ? { byStella: true } : {}) });
 /**
  * 캔버스의 공유 정보(소유자 ID, 초대한 사람별 권한)를 돌려준다.
  * 예전 저장분은 사번으로 저장돼 있어(ownerId가 문자열) 숫자 ID로 바꿔 읽고, 공유 필드가 없으면 소유자만 있는 것으로 읽는다.
@@ -461,9 +465,10 @@ export const useCanvas = defineStore("canvas", {
     },
     memos: (s) => s.cards.filter((c): c is MemoCard => c.kind === "memo" && !!c.text.trim()),
     latest: (s): Session | null => s.analyses[0] ?? null,
-    // 분석에 영향을 주는 캔버스 내용의 지문 (좌표 · 화면 상태 제외). 마지막 분석과 다르면 "캔버스가 변경되었습니다"
+    // 분석에 영향을 주는 캔버스 내용의 지문 (좌표 · 화면 상태 · 출처 표시 제외). 마지막 분석과 다르면 "캔버스가 변경되었습니다"
+    // createdSource · cardPlanRunId(#569)는 표시용이라 빼야 그 전에 저장한 분석의 지문과 그대로 맞는다
     sig: (s) => JSON.stringify([s.cards.map((c) => { const { x: _x, y: _y, ...r } = c as Card & { version?: number; checked?: boolean };
-      delete r.version; delete r.checked; return r; }), s.links.map((l) => [l.source, l.target, l.memo ?? ""])]),
+      delete r.version; delete r.checked; delete r.createdSource; delete r.cardPlanRunId; return r; }), s.links.map((l) => [l.source, l.target, l.memo ?? ""])]),
     // 최신 분석의 카드별 지적 (캔버스 박스)
     flags(): Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> {
       const out: Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> = {};
@@ -614,7 +619,7 @@ export const useCanvas = defineStore("canvas", {
       const local = d.message.events.map(fromServerEvent);
       let changed = false;
       for (const e of local) {
-        if (applyRemote(this, e, author, authorId)) changed = true;
+        if (applyRemote(this, e, author, authorId, d.message.source)) changed = true;
         if (ACT[e.type]) this.activity.unshift({ author, text: ACT[e.type], time: hhmm(new Date()) });
       }
       if (!changed) return;
@@ -1065,11 +1070,12 @@ export const useCanvas = defineStore("canvas", {
     notMyMemo(id?: number, name?: string) { if (this.ownsMemo(id, name)) return false; this.error = "다른 사람이 단 메모는 고치거나 지울 수 없습니다."; return true; },
     /** 카드·연결 ID. 여러 사람이 동시에 만들어도 겹치지 않게 UUID로 만든다(docs/backend/canvas.md D1). */
     newId() { this.seq++; return crypto.randomUUID(); },
-    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }) {
+    /** planRunId: AI 카드 구성 실행 번호(배치안으로 놓을 때). 카드에 남기고 서버 이벤트에 cardPlanRunId로 싣는다(#569) */
+    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }, planRunId?: number) {
       if (this.blocked()) return "";
-      const id = this.newId();
-      this.cards.push({ id, kind: "table", tableId, rows, cols, vcol, edits: {}, sort: null, checked: false, ...pos });
-      this.emit({ type: "add_card", card_id: id, table_id: tableId, rows, cols });
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      this.cards.push({ ...o, id, kind: "table", tableId, rows, cols, vcol, edits: {}, sort: null, checked: false, ...pos });
+      this.emit({ type: "add_card", card_id: id, table_id: tableId, rows, cols, ...o });
       if (vcol !== cols[0]) this.emit({ type: "select_period", card_id: id, c: vcol });
       return id;
     },
@@ -1134,11 +1140,11 @@ export const useCanvas = defineStore("canvas", {
       if (!this.canEdit) return;
       const c = this.cards.find((k) => k.id === id); if (c) { c.x = x; c.y = y; }
     },
-    addDocCard(docId: string, pos = { x: 0, y: 0 }) {
+    addDocCard(docId: string, pos = { x: 0, y: 0 }, planRunId?: number) {
       if (this.blocked()) return "";
-      const id = this.newId();
-      this.cards.push({ id, kind: "doc", docId, ...pos });
-      this.emit({ type: "add_doc", card_id: id, doc_id: docId });
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      this.cards.push({ ...o, id, kind: "doc", docId, ...pos });
+      this.emit({ type: "add_doc", card_id: id, doc_id: docId, ...o });
       return id;
     },
     addMemo(text: string, pos = { x: 0, y: 0 }, author?: string) {
@@ -1179,11 +1185,11 @@ export const useCanvas = defineStore("canvas", {
       l.memo = text; l.memoBy = text ? this.author : undefined; l.memoById = text ? this.user?.id : undefined;
       this.emit({ type: "set_link_memo", link_id: id, text });
     },
-    addDash(panel: string, pos = { x: 0, y: 0 }) {
+    addDash(panel: string, pos = { x: 0, y: 0 }, planRunId?: number) {
       if (this.blocked()) return "";
-      const id = this.newId();
-      this.cards.push({ id, kind: "dash", panel, ...pos });
-      this.emit({ type: "add_dash", card_id: id, panel });
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      this.cards.push({ ...o, id, kind: "dash", panel, ...pos });
+      this.emit({ type: "add_dash", card_id: id, panel, ...o });
       return id;
     },
     addLink(source: string, target: string): string | undefined {
@@ -1233,16 +1239,16 @@ export const useCanvas = defineStore("canvas", {
       this.emit({ type: "remove_card", card_id: id });
     },
     // 비교표: 고른 표 카드(ids, Shift 다중 선택) 또는 체크한 표 카드(예시 불러오기)
-    createCompare(ids?: string[], openChart = false, pos?: { x: number; y: number }) {
+    createCompare(ids?: string[], openChart = false, pos?: { x: number; y: number }, planRunId?: number) {
       if (this.blocked()) return null;
       const src = ids ? this.cards.filter((c): c is TableCard => c.kind === "table" && ids.includes(c.id)) : this.checked; if (src.length < 2) return null;
-      const id = this.newId();
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
       const x = pos?.x ?? (Math.max(...src.map((c) => c.x)) + 620);
       const y = pos?.y ?? Math.min(...src.map((c) => c.y));
       if (openChart) this.openCharts.add(id);
-      this.cards.push({ id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
+      this.cards.push({ ...o, id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
       src.forEach((c) => (c.checked = false));
-      this.emit({ type: "create_compare", card_id: id, sources: src.map((c) => c.id) });
+      this.emit({ type: "create_compare", card_id: id, sources: src.map((c) => c.id), ...o });
       return id;
     },
     // 대응 확인 표시. accepted: true = 확인, null = 취소 (계산 결과는 바꾸지 않고 확인 표시만 기록)

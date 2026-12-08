@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyRemote, type CanvasState } from "../apply";
 import { fromServerEvent, toServerEvent } from "../protocol";
+import { toLocalCard } from "../snapshot";
 import type { ChartCard, CompareCard, MemoCard, TableCard } from "../../stores/canvas";
 
 const empty = (): CanvasState => ({ cards: [], links: [] });
@@ -98,5 +99,27 @@ describe("protocol", () => {
 
     expect(server).toEqual({ type: "confirm_mapping", conceptId: "da", company: "SKT", cells: ["t#r1c0"], accepted: true });
     expect(fromServerEvent(server)).toEqual({ type: "confirm_mapping", concept_id: "da", company: "SKT", cells: ["t#r1c0"], accepted: true });
+  });
+
+  it("새 카드에 만든 경로를 남긴다: 메시지 source가 stela면 createdSource, 이벤트 cardPlanRunId가 양의 정수면 실행 번호(#569)", () => {
+    const s = empty();
+    applyRemote(s, fromServerEvent({ type: "add_doc", cardId: "a", docId: "1", cardPlanRunId: 7 }), "x", 1, "stela");
+    applyRemote(s, fromServerEvent({ type: "add_dash", cardId: "b", panel: "p", cardPlanRunId: 0 }), "x", 1, "");
+    applyRemote(s, fromServerEvent({ type: "add_card", cardId: "c", tableId: "t", rows: [], cols: [] }), "x", 1, "web");
+
+    expect(s.cards[0]).toMatchObject({ createdSource: "stela", cardPlanRunId: 7 });
+    for (const c of s.cards.slice(1)) {
+      expect(c).not.toHaveProperty("createdSource");
+      expect(c).not.toHaveProperty("cardPlanRunId");
+    }
+  });
+
+  it("열기 응답 카드의 createdSource · cardPlanRunId를 옮기고, 예전 카드(web · null)는 비워 둔다(#569)", () => {
+    const name = () => "x";
+    expect(toLocalCard({ id: "a", kind: "doc", x: 0, y: 0, docId: "1", createdSource: "stela", cardPlanRunId: 12 }, name))
+      .toMatchObject({ createdSource: "stela", cardPlanRunId: 12 });
+    const old = toLocalCard({ id: "b", kind: "doc", x: 0, y: 0, docId: "1", createdSource: "web", cardPlanRunId: null }, name);
+    expect(old).not.toHaveProperty("createdSource");
+    expect(old).not.toHaveProperty("cardPlanRunId");
   });
 });

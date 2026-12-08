@@ -1580,6 +1580,23 @@ tr:hover .rm {
   outline: none;
 }
 
+/* stella(telescope-cli)가 만든 카드 표시(#569): 카드 밖 오른쪽 위에 스텔라. 카드 머리 ✕ 버튼과 같은 크기로, 확대·축소하면 카드와 함께 바뀐다 */
+.aimark {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 4;
+  display: block;
+  line-height: 0;
+  cursor: default;
+}
+
+.aimark img {
+  width: var(--btn-h-sm);
+  height: var(--btn-h-sm);
+  display: block;
+}
+
 .addmemo {
   position: absolute;
   top: 0;

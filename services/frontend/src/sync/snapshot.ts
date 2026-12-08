@@ -3,11 +3,11 @@
 import type { CanvasEvent } from "../api";
 import type { Card, Link } from "../stores/canvas";
 import type { CanvasSnapshot, ServerCard } from "./http";
-import type { UserRef } from "./protocol";
+import { cardOrigin, type UserRef } from "./protocol";
 
 /** 서버 카드 → 화면 카드. 모르는 종류는 버린다. */
 export function toLocalCard(c: ServerCard, authorName: (u: UserRef | null | undefined) => string): Card | null {
-  const base = { id: c.id, x: c.x, y: c.y, memo: c.memo ?? undefined, memoBy: c.memo ? authorName(c.memoBy) : undefined, memoById: c.memo ? c.memoBy?.id : undefined };
+  const base = { ...cardOrigin(c.createdSource, c.cardPlanRunId), id: c.id, x: c.x, y: c.y, memo: c.memo ?? undefined, memoBy: c.memo ? authorName(c.memoBy) : undefined, memoById: c.memo ? c.memoBy?.id : undefined };
   switch (c.kind) {
     case "table": {
       const sort = Array.isArray(c.sort) ? { key: c.sort[0] as string | number, desc: Boolean(c.sort[1]) } : null;
