@@ -319,5 +319,34 @@ def build(path: Path) -> Path:
 
     con.execute("INSERT INTO concept_match VALUES ('entity00159023_RevenueOfRevenue', 'same', 'concept_id', "
                 "'ifrs-full_Revenue', '영업수익', 1, NULL, NULL)")
+    _news(con)
     con.close()
     return path
+
+
+# 뉴스 적재(ingestion-worker loaders/news.py)와 같은 열 이름. search_news가 쓰는 열만 둔다.
+NEWS_SCHEMA = """
+CREATE SCHEMA news;
+CREATE TABLE news.article (
+    article_id VARCHAR PRIMARY KEY, url VARCHAR, publisher VARCHAR NOT NULL, publisher_group VARCHAR NOT NULL,
+    published_at TIMESTAMP NOT NULL, published_date DATE NOT NULL, title VARCHAR NOT NULL, description VARCHAR,
+    image_url VARCHAR, page_status VARCHAR NOT NULL
+);
+CREATE TABLE news.article_corp (
+    article_id VARCHAR NOT NULL, corp_code VARCHAR NOT NULL, queries VARCHAR NOT NULL, PRIMARY KEY (article_id, corp_code)
+);
+"""
+NEWS = (  # article_id, corp_code, 발행일, 제목, 요약
+    ("a1", "00159023", date(2025, 5, 2), "SKT 해킹 사고 유심 교체", "개인정보 유출"),
+    ("a2", "00159023", date(2025, 11, 20), "SKT 해킹 여파 3분기 영업이익 감소", None),
+    ("a3", "00190321", date(2025, 5, 3), "KT 해킹 점검", None),
+    ("a4", "00159023", date(2025, 6, 1), "100% 할인_이벤트", None),
+)
+
+
+def _news(con) -> None:
+    con.execute(NEWS_SCHEMA)
+    for aid, corp, day, title, desc in NEWS:
+        con.execute("INSERT INTO news.article VALUES (?, ?, '언론사', 'daily', ?, ?, ?, ?, NULL, 'saved')",
+                    [aid, f"https://news.example/{aid}", f"{day} 09:00:00", day, title, desc])
+        con.execute("INSERT INTO news.article_corp VALUES (?, ?, '회사')", [aid, corp])
