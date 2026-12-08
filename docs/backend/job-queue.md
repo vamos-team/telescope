@@ -61,7 +61,7 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 | `telescope.job.analysis-requested` | `jobId` | research → agent | 6 | 7일 |
 | `telescope.job.prediction-requested` | `jobId` | research → agent | 6 | 7일 |
 | `telescope.job.card-plan-requested` | `jobId` | research → agent | 6 | 7일 |
-| `telescope.job.document-preparation-requested` | `jobId` | research → agent | 6 | 7일 |
+| `telescope.job.document-preparation-requested` | `jobId` | research → ingestion-worker | 6 | 7일 |
 | `telescope.job.data-sync-requested` | `jobId` | research → ingestion-worker | 1 | 7일 |
 | `telescope.job.status` | `jobId` | job-shell → research | 6 | 7일 |
 | `telescope.job.requested-dlq` | `jobId` | job-shell → (운영 확인) | 1 | 30일 |
@@ -71,7 +71,7 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 |---|---|---|---|
 | 요청 토픽 단위 | (a) 토픽 하나 + `eventType`로 종류 구분 (b) **종류마다 토픽** | **(b)** — 종류마다 실행 자리(#579 전용 자리)·밀린 양(컨슈머 지연)·파티션 수를 따로 둔다. agent와 ingestion-worker가 자기 종류만 구독하므로, 지금 research가 종류마다 주소(`AI_SERVICE_BASE_URL`·`INGEST_SERVICE_BASE_URL`)를 고르는 일도 토픽으로 대신한다 | (a): 긴 분석이 파티션을 막으면 같은 파티션의 카드 구성도 기다린다(9장 "앞 메시지 막힘") |
 | 키 | `jobId`(research 작업 번호) | 같은 작업의 요청·상태가 같은 파티션에 들어가 순서가 지켜진다. 상태 이벤트도 같은 키라 research가 한 작업의 상태를 보낸 순서대로 받는다 | — |
-| 파티션 수 | 종류별로 worker 파드 수 × 파드당 동시 실행 수 이상 | 한 파티션은 한 번에 작업 하나만 처리한다(Q4). 지금 agent 공용 자리 4개·카드 구성 전용 2개라 파드 하나에 6이면 충분하다. 파티션은 늘릴 수만 있으니 처음에는 넉넉히 둔다 | — |
+| 파티션 수 | 종류별로 worker 파드 수 × 파드당 동시 실행 수 이상 | 한 파티션은 한 번에 작업 하나만 처리한다(Q4). 지금 agent 공용 자리 4개·카드 구성 전용 2개라 파드 하나에 6이면 충분하다. 자료 준비는 ingestion-worker(공용 자리 기본 2, `MAX_CONCURRENT_JOBS` 미설정)가 받으므로 6이면 넉넉하다. 파티션은 늘릴 수만 있으니 처음에는 넉넉히 둔다 | — |
 | DLQ | 요청 토픽마다 따로 / 하나로 | **하나**(`requested-dlq`)로 두고 원래 토픽을 헤더에 남긴다. 양이 적고 운영자가 한 곳만 보면 된다 | — |
 
 #### infra 확인(2026-12-08)
@@ -79,6 +79,8 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 - 위 표대로 토픽 8개(파티션 합계 35개)를 만든다. 지금 브로커는 1대라 복제본은 1개다(9장).
 - 브로커 볼륨은 4.9GB 중 288MB를 쓰고 있어, 7일·30일 보관으로도 여유가 있다.
 - agent·ingestion-worker에 `KAFKA_BOOTSTRAP_SERVERS=kafka:9092`를 넣는다(canvas와 같은 주소).
+- **바로잡음(2026-12-08, #604 리뷰)**: 처음 표에 자료 준비 요청을 "research → agent"로 적었는데, 지금 코드는 자료 준비를 ingest 주소로 보낸다(`PythonAiClientHttp.startDocumentPreparation`). 받는 쪽은 ingestion-worker이고 위 표를 고쳤다. 자료 준비를 옮길 때(4장) ingestion-worker의 job-shell이 이 토픽을 구독한다.
+- 요청 토픽에 쓰는 research에도 `KAFKA_BOOTSTRAP_SERVERS`가 필요하다. 전송 방식을 `kafka`로 켜는 단계에서 넣는다(#605).
 
 ### Q3. research 아웃박스 [결정]
 
