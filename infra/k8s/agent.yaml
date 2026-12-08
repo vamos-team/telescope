@@ -20,6 +20,8 @@ spec:
           env:
             - { name: TZ, value: Asia/Seoul }
             - { name: DB_PATH, value: /data/jobs.db }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
             - { name: PIPELINE_MODE, value: real }
             - { name: PIPELINE_ENTRYPOINT, value: "prediction.register:register" }
             - { name: RETRIEVAL_SERVICE_BASE_URL, value: "http://retrieval:8000" }

@@ -24,6 +24,8 @@ spec:
             # torch는 노드 전체 코어 수만큼 스레드를 띄워 CPU 상한에서 서로 밀린다. 상한에 맞춰 줄인다
             - { name: OMP_NUM_THREADS, value: "2" }
             - { name: DB_PATH, value: /data/jobs.db }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
             - { name: SHUTDOWN_TIMEOUT_SECONDS, value: "540" } # terminationGracePeriodSeconds(600)보다 짧게
             # 재무 데이터 적재 작업 폴더. 값이 있으면 PIPELINE_MODE와 상관없이 적재가 실제로 돈다.
             # 원본(<dir>/raw)과 처리 결과(<dir>/documents)는 공용 EFS(shared-efs)에 남기고, DuckDB 판은 S3로 올린다
