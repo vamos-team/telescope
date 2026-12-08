@@ -400,4 +400,78 @@ class HttpRetrievalClientTest {
         assertThatThrownBy(() -> client.searchDocuments(VERSION, "m@r", LocalDate.of(2026, 12, 7), "q", 8, null, List.of()))
                 .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
+    static final String NEWS_DOC = """
+            {"id":"news:1111111111111111","kind":"news","company":"KT","title":"통신 요금 인하","publisher":"방송사",
+             "date":"2025-07-01","summary":"요금 경쟁","figures":[],"url":"https://news.example/1","tags":[],
+             "uploaded":false,"img":null}""";
+
+    @Test
+    void 뉴스_검색은_판_검색어_회사_건수를_보내고_기사와_이유를_받는다() {
+        server.expect(requestTo("http://retrieval/internal/v1/news/search"))
+                .andExpect(method(HttpMethod.POST)).andExpect(header("X-Internal-Api-Key", "test-key"))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},"q":"kt 요금","company":["KT"],"limit":50}
+                        """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"data\":[{\"doc\":" + NEWS_DOC + ",\"why\":\"회사 KT\","
+                        + "\"publishedAt\":\"2025-06-30T16:00:00Z\",\"hasBody\":true}],\"total\":7,"
+                        + "\"dataset\":{\"dataVersionId\":3}}", MediaType.APPLICATION_JSON));
+
+        var result = client.searchNews(VERSION, "kt 요금", List.of("KT"), 50);
+        assertThat(result.total()).isEqualTo(7);
+        assertThat(result.data()).singleElement().satisfies(h -> {
+            assertThat(h.doc().id()).isEqualTo("news:1111111111111111");
+            assertThat(h.doc().date()).isEqualTo(LocalDate.of(2025, 7, 1));
+            assertThat(h.why()).isEqualTo("회사 KT");
+        });
+    }
+
+    @Test
+    void 뉴스_검색어와_회사가_없으면_본문에서_뺀다() {
+        server.expect(requestTo("http://retrieval/internal/v1/news/search"))
+                .andExpect(content().json("""
+                        {"dataVersion":{"id":3,"duckdbPath":"duckdb/finance-7.duckdb"},"limit":50}
+                        """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"data\":[],\"total\":0,\"dataset\":{\"dataVersionId\":3}}",
+                        MediaType.APPLICATION_JSON));
+        assertThat(client.searchNews(VERSION, null, List.of(), 50).data()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"data\":[],\"total\":0,\"dataset\":{\"dataVersionId\":4}}",
+            "{\"data\":[],\"dataset\":{\"dataVersionId\":3}}",
+            "{\"data\":[{\"doc\":{\"id\":\"1\",\"kind\":\"news\"},\"why\":\"\"}],\"total\":1,\"dataset\":{\"dataVersionId\":3}}",
+            "{\"data\":[{\"why\":\"\"}],\"total\":1,\"dataset\":{\"dataVersionId\":3}}"})
+    void 뉴스_검색_응답의_판이_다르거나_모양이_틀리면_F002(String body) {
+        server.expect(requestTo("http://retrieval/internal/v1/news/search"))
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.searchNews(VERSION, null, List.of(), 50))
+                .extracting("errorCode").isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    @Test
+    void 판에_뉴스가_없으면_구분되는_예외이고_코드는_C002다() {
+        server.expect(requestTo("http://retrieval/internal/v1/news/search"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(422)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"NEWS_UNAVAILABLE\",\"message\":\"\"}"));
+        assertThatThrownBy(() -> client.searchNews(VERSION, null, List.of(), 50))
+                .isInstanceOf(NewsUnavailableException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    void 기사_열기는_판만_보내고_doc만_돌려주며_없는_기사는_C002다() {
+        server.expect(requestTo("http://retrieval/internal/v1/news/articles/2222222222222222"))
+                .andExpect(content().json("{\"dataVersion\":{\"id\":3,\"duckdbPath\":\"duckdb/finance-7.duckdb\"}}",
+                        JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"doc\":" + NEWS_DOC + ",\"bodyText\":\"본문\",\"corps\":[],\"sources\":[],"
+                        + "\"dataset\":{\"dataVersionId\":3}}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://retrieval/internal/v1/news/articles/ffffffffffffffff"))
+                .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"NEWS_NOT_FOUND\",\"message\":\"\"}"));
+
+        assertThat(client.newsArticle(VERSION, "2222222222222222").id()).isEqualTo("news:1111111111111111");
+        assertThatThrownBy(() -> client.newsArticle(VERSION, "ffffffffffffffff"))
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
 }

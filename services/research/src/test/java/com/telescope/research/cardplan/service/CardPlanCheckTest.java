@@ -97,6 +97,35 @@ class CardPlanCheckTest {
     }
 
     @Test
+    void 뉴스는_기사_ID_모양이_맞고_발행일이_기준_시점_이하일_때만_남고_발행일은_저장하지_않는다() {
+        CardPlanCheck.Result r = check("""
+                {"cards":[
+                  {"key":"p1","kind":"news","articleId":"2226f8ed482eee86","publishedDate":"2026-03-31","reason":"해킹 보도"},
+                  {"key":"p2","kind":"news","articleId":"news:0123456789abcdef","publishedDate":"2026-01-02"},
+                  {"key":"p3","kind":"news","articleId":"2226f8ed482eee87","publishedDate":"2026-04-01"},
+                  {"key":"p4","kind":"news","articleId":"a1","publishedDate":"2026-01-02"},
+                  {"key":"p5","kind":"news","articleId":"2226f8ed482eee88"},
+                  {"key":"p6","kind":"news","articleId":"2226f8ed482eee89","publishedDate":"3월 2일"}],
+                 "links":[]}""", true);
+
+        assertThat(cards(r)).extracting(c -> c.get("articleId").asString())
+                .containsExactly("2226f8ed482eee86", "0123456789abcdef");
+        assertThat(cards(r).get(0).has("publishedDate")).isFalse();
+        assertThat(cards(r).get(0).get("reason").asString()).isEqualTo("해킹 보도");
+        assertThat(r.dropped()).isEqualTo(4);
+    }
+
+    @Test
+    void 판이_없으면_뉴스도_뺀다() {
+        CardPlanCheck.Result r = check("""
+                {"cards":[{"key":"p1","kind":"news","articleId":"2226f8ed482eee86","publishedDate":"2026-03-01"}],
+                 "links":[]}""", false);
+
+        assertThat(cards(r)).isEmpty();
+        assertThat(r.dropped()).isEqualTo(1);
+    }
+
+    @Test
     void 대시보드는_MVP_패널만_남는다() {
         CardPlanCheck.Result r = check("""
                 {"cards":[{"key":"p1","kind":"dash","panel":"pl_opm"},{"key":"p2","kind":"dash","panel":"opm"},

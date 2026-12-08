@@ -2,11 +2,13 @@ package com.telescope.research.document.controller;
 
 import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.DocumentResponse;
+import com.telescope.research.document.dto.NewsDocumentResponse;
 import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
 import com.telescope.research.document.dto.UploadRejection;
 import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.document.service.DocumentUnitService;
+import com.telescope.research.document.service.NewsDocumentService;
 import com.telescope.research.document.service.PublicDocumentListService;
 import com.telescope.common.auth.CurrentUserProvider;
 import com.telescope.common.auth.UnauthenticatedCurrentUserProvider;
@@ -22,6 +24,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.io.InputStream;
+import java.net.URI;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -41,10 +44,12 @@ class DocumentControllerTest {
 
     DocumentService documentService = Mockito.mock(DocumentService.class);
     PublicDocumentListService listService = Mockito.mock(PublicDocumentListService.class);
+    NewsDocumentService newsService = Mockito.mock(NewsDocumentService.class);
+    DocumentUnitService unitService = Mockito.mock(DocumentUnitService.class);
 
     MockMvc mvc(CurrentUserProvider user) {
-        return MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService,
-                        Mockito.mock(DocumentUnitService.class), user))
+        return MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService, newsService,
+                        unitService, user))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -161,8 +166,8 @@ class DocumentControllerTest {
     void 컨테이너가_상한을_알려_주지_않으면_설정_값으로_알린다() throws Exception {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
         handler.setMaxFileSize("50MB");
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService,
-                        Mockito.mock(DocumentUnitService.class), () -> 7L))
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DocumentController(documentService, listService, newsService,
+                        unitService, () -> 7L))
                 .setControllerAdvice(handler).build();
         when(documentService.upload(eq(7L), any(DocumentUploadCommand.class), any(InputStream.class)))
                 .thenThrow(new MaxUploadSizeExceededException(-1));
@@ -183,5 +188,57 @@ class DocumentControllerTest {
                 .andExpect(jsonPath("$.data.date").value("2026-06-30"))
                 .andExpect(jsonPath("$.data.tags[0]").value("capex"))
                 .andExpect(jsonPath("$.data.uploaded").value(true));
+    }
+    @Test
+    void 뉴스_ID는_인코딩해도_기사_Doc을_돌려준다() throws Exception {
+        when(newsService.get("1111111111111111")).thenReturn(new NewsDocumentResponse("news:1111111111111111", "news",
+                "KT", "통신 요금 인하", "방송사", LocalDate.of(2025, 7, 1), "요금 경쟁", List.of(), List.of(),
+                "https://news.example/1", false, "https://img.example/1.jpg"));
+
+        // URI로 넘겨 MockMvc가 %3A를 다시 인코딩하지 않게 한다(화면이 실제로 보내는 경로 그대로)
+        for (String path : List.of("/api/v1/documents/news:1111111111111111", "/api/v1/documents/news%3A1111111111111111")) {
+            loggedIn().perform(get(URI.create(path)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.id").value("news:1111111111111111"))
+                    .andExpect(jsonPath("$.data.kind").value("news"))
+                    .andExpect(jsonPath("$.data.img").value("https://img.example/1.jpg"))
+                    .andExpect(jsonPath("$.data.figures").isEmpty())
+                    .andExpect(jsonPath("$.data.uploaded").value(false));
+        }
+        Mockito.verifyNoInteractions(documentService);
+    }
+
+    @Test
+    void 없는_기사는_404_C002() throws Exception {
+        when(newsService.get("ffffffffffffffff")).thenThrow(new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+
+        loggedIn().perform(get("/api/v1/documents/news:ffffffffffffffff"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("C002"));
+    }
+
+    @Test
+    void 숫자도_뉴스도_아닌_ID는_400_C001() throws Exception {
+        loggedIn().perform(get("/api/v1/documents/abc")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("C001"));
+        loggedIn().perform(get("/api/v1/documents/abc/units")).andExpect(status().isBadRequest());
+        Mockito.verifyNoInteractions(documentService, newsService, unitService);
+    }
+
+    @Test
+    void 뉴스에는_원문_단위가_없다() throws Exception {
+        loggedIn().perform(get("/api/v1/documents/news:1111111111111111/units"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        loggedIn().perform(get("/api/v1/documents/news:1111111111111111/units/s1"))
+                .andExpect(status().isNotFound());
+        Mockito.verifyNoInteractions(unitService);
+    }
+
+    @Test
+    void 로그인_전에는_뉴스도_401() throws Exception {
+        mvc(new UnauthenticatedCurrentUserProvider()).perform(get("/api/v1/documents/news:1111111111111111"))
+                .andExpect(status().isUnauthorized());
+        Mockito.verifyNoInteractions(newsService);
     }
 }

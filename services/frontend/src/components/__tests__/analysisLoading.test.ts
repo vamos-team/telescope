@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { analysisLoadingMessage, formatElapsed, matchesFailedSession, retryAvailability } from "../analysisLoading";
+import { analysisLoadingMessage, formatElapsed, matchesFailedSession, retryAvailability, staleNotice } from "../analysisLoading";
 import { waitJob, type Job } from "../../sync/http";
 
 describe("analysisLoadingMessage", () => {
@@ -115,4 +115,18 @@ describe("retryAvailability", () => {
     expect(retryAvailability({ kind: "questions", sessionId: "a1" }, { ...baseCtx, canAsk: false }).enabled).toBe(false);
     expect(retryAvailability({ kind: "questions", sessionId: "a1" }, { ...baseCtx, canQuestion: false }).enabled).toBe(false);
   });
+});
+
+describe("staleNotice", () => {
+  const base = { interrupted: false, stale: false, resultQuarter: "2026년 1분기", pageQuarter: "2026년 1분기" };
+  it("낡지 않았으면 배너를 띄우지 않는다", () => expect(staleNotice(base)).toBeNull());
+  it("분기만 바뀌어도 다시 분석 배너를 띄운다(#617)", () => {
+    expect(staleNotice({ ...base, pageQuarter: "2026년 2분기" })).toBe(
+      "이 결과는 기준 시점 2026년 1분기로 만들었습니다. 지금 페이지 기준 시점은 2026년 2분기입니다. 새 기준으로 보려면 다시 분석하세요.");
+  });
+  it("캔버스와 분기가 함께 바뀌면 한 배너에 둘 다 적는다", () => {
+    expect(staleNotice({ ...base, stale: true, pageQuarter: "2026년 2분기" })).toMatch(/^캔버스가 변경되었습니다\. 이 결과는/);
+    expect(staleNotice({ ...base, stale: true })).toBe("캔버스가 변경되었습니다.");
+  });
+  it("분석 중단이 가장 먼저다", () => expect(staleNotice({ ...base, interrupted: true, pageQuarter: "x" })).toMatch(/^분석 중/));
 });

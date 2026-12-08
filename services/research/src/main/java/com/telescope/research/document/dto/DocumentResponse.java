@@ -37,7 +37,7 @@ public record DocumentResponse(
         String url,
         boolean uploaded,
         String documentKey
-) {
+) implements DocumentView {
     private static final Pattern DART_KEY = Pattern.compile("(?:dart|prelim):([0-9]{14})");
     private static final String DART_VIEWER = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 

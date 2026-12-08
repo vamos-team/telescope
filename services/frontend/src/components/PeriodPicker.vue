@@ -17,6 +17,8 @@ const props = withDefaults(defineProps<{
   align?: "left" | "right";
   ariaLabel?: string;
   disabled?: boolean;
+  /** 트리거 버튼 class. 주면 기본 모양(.per-btn·화살표) 대신 이 class로 그린다(헤더 기준 시점 칩) */
+  triggerClass?: string;
 }>(), {
   align: "right",
   ariaLabel: "분기 선택",
@@ -181,8 +183,7 @@ onUnmounted(detach);
       v-if="multi"
       ref="btn"
       type="button"
-      class="per-btn"
-      :class="{ open }"
+      :class="[triggerClass ?? 'per-btn', { open }]"
       :disabled="disabled"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
@@ -192,7 +193,7 @@ onUnmounted(detach);
       @keydown="onTriggerKey"
     >
       <span>{{ displayQuarter(label) }}</span>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8" /></svg>
+      <svg v-if="!triggerClass" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8" /></svg>
     </button>
     <span v-else class="per-btn static" :aria-label="ariaLabel">{{ displayQuarter(label) }}</span>
     <Teleport to="body">

@@ -153,6 +153,11 @@ export function renameCanvas(canvasId: string, name: string): Promise<CanvasSumm
   return call("PATCH", `/canvases/${canvasId}`, { name });
 }
 
+/** 기준 시점(분기) 바꾸기(소유자만, 아니면 403 K002). 바뀌면 권한자 모두 set_quarter 이벤트를 받는다. */
+export function changeCanvasQuarter(canvasId: string, quarter: string): Promise<CanvasSummary> {
+  return call("PUT", `/canvases/${canvasId}/quarter`, { quarter });
+}
+
 /** 캔버스 삭제(소유자만). 다른 권한자는 실시간으로 deleted 알림을 받는다. */
 export function deleteCanvas(canvasId: string): Promise<void> {
   return call("DELETE", `/canvases/${canvasId}`);

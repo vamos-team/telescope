@@ -14,6 +14,8 @@ import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.FilingSearchItem;
 import com.telescope.research.filing.dto.FilingTableResponse;
+import com.telescope.research.document.dto.NewsDocumentResponse;
+import com.telescope.research.infra.retrieval.dto.NewsSearchResult;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -71,6 +73,17 @@ public class RetrievalClientStub implements RetrievalClient {
 
     @Override
     public ChartSpecResponse chart(RetrievalVersion version, LocalDate asOfDate, ChartRequest request) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+    /** retrieval이 없으면 뉴스도 찾을 수 없다({@code F002}). */
+    @Override
+    public NewsSearchResult searchNews(RetrievalVersion version, String q, List<String> companies, int limit) {
+        throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
+    }
+
+    /** retrieval이 없으면 기사도 열 수 없다({@code F002}). */
+    @Override
+    public NewsDocumentResponse newsArticle(RetrievalVersion version, String articleId) {
         throw new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
     }
 }
