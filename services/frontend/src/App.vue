@@ -1279,9 +1279,14 @@ const staleDot = computed(() => !!cv.latest && cv.latest.sig !== cv.sig);
       <SourcePanel @contextmenu="openSidebarMenu($event, 'right')" :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
       <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
            캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
-      <Transition name="prompt-layer">
+      <Transition name="prompt-layer" :duration="{ enter: 640, leave: 320 }">
         <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer" :style="{ '--star-x': `${starOffset}px` }">
           <div class="prompt-scrim" aria-hidden="true" />
+          <!-- 하단바의 스텔라가 입력창 위 가운데로 옮겨 와 묻는다(#553) -->
+          <div class="prompt-host" :class="{ busy: promptBusy }" aria-hidden="true">
+            <img :src="stellaImg" alt="" draggable="false" />
+            <span class="ph-ask">무엇을 도와드릴까요?</span>
+          </div>
           <CanvasPromptBar
             v-model:prompt="promptText"
             :page-quarter="cv.pageQuarter"
