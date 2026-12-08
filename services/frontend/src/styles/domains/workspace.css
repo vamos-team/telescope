@@ -549,11 +549,11 @@
   top: 0;
   right: var(--source-content-gutter);
   display: grid;
-  grid-template-columns: repeat(2, 44px);
-  gap: 3px;
-  padding: 3px;
+  grid-template-columns: repeat(2, 36px);
+  gap: 2px;
+  padding: 2px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface-page) 82%, transparent);
   backdrop-filter: blur(8px);
   box-shadow: var(--shadow-xs);
@@ -567,10 +567,10 @@
 }
 
 .sfloat .browse-period button {
-  height: 26px;
+  height: 22px;
   padding: 0;
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
   color: var(--text-secondary);
 }
