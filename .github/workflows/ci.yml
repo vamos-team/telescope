@@ -20,6 +20,7 @@ jobs:
       be_research: ${{ steps.diff.outputs.be_research }}
       be_auth: ${{ steps.diff.outputs.be_auth }}
       be_canvas: ${{ steps.diff.outputs.be_canvas }}
+      be_common: ${{ steps.diff.outputs.be_common }}
       frontend: ${{ steps.diff.outputs.frontend }}
       ai-server: ${{ steps.diff.outputs.ai-server }}
       ai_agent: ${{ steps.diff.outputs.ai_agent }}
@@ -51,6 +52,7 @@ jobs:
             echo "be_research=$(be_module '^services/research/')"
             echo "be_auth=$(be_module '^services/auth/')"
             echo "be_canvas=$(be_module '^services/canvas/')"
+            echo "be_common=$(be_module '^libs/backend-common/')"
             echo "frontend=$(changed '^services/frontend/')"
             echo "ai-server=$(changed '^(services/(agent|ingestion-worker|retrieval|model-server)/|libs/job-shell/)')"
             # ai 이미지별 세분: agent=services/agent+job-shell, ingest=ingestion-worker+job-shell, mcp=retrieval
@@ -77,9 +79,11 @@ jobs:
           BE_RESEARCH: ${{ needs.changes.outputs.be_research }}
           BE_AUTH: ${{ needs.changes.outputs.be_auth }}
           BE_CANVAS: ${{ needs.changes.outputs.be_canvas }}
+          BE_COMMON: ${{ needs.changes.outputs.be_common }}
         run: |
           chmod +x gradlew
           TASKS=""
+          [ "$BE_COMMON" = true ] && TASKS="$TASKS :backend-common:test"
           [ "$BE_RESEARCH" = true ] && TASKS="$TASKS :research:test"
           [ "$BE_AUTH" = true ] && TASKS="$TASKS :auth:test"
           [ "$BE_CANVAS" = true ] && TASKS="$TASKS :canvas:test"
