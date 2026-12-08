@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -183,10 +183,17 @@ class JobStartResponse(CamelModel):
 
 
 class JobStatusResponse(CamelModel):
+    """작업 상태. started_at·finished_at은 이 셸이 실제로 실행을 시작·종료한 시각(UTC, 시간대 표기)이다(#580).
+
+    backend는 조회한 시각이 아니라 이 값을 작업 시각으로 남긴다. 아직 시작·종료 전이면 None이다.
+    """
+
     job_id: str
     status: JobStatus
     result: Any | None
     error_message: str | None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 # 기준 시점은 JobContext로만 넘긴다. 허용 문서는 ID를 JobContext로 고정하고, 역할·발행일 같은 정보는 payload에도 남긴다
@@ -283,4 +290,11 @@ def get_job(job_id: str, service: ServiceDep) -> JobStatusResponse:
         status=job.status,
         result=result,
         error_message=job.error_message if job.status == JobStatus.FAILED else None,
+        started_at=_time(job.started_at),
+        finished_at=_time(job.finished_at),
     )
+
+
+def _time(value: str | None) -> datetime | None:
+    """저장한 ISO 시각(UTC, repository._now)을 응답용 datetime으로 읽는다. 없으면 None."""
+    return datetime.fromisoformat(value) if value else None

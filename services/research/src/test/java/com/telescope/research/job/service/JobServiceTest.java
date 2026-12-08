@@ -39,7 +39,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -131,6 +133,41 @@ class JobServiceTest {
         assertThat(response.status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(response.finishedAt()).isEqualTo(NOW);
         assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+    }
+
+    @Test
+    void ai가_준_실제_시작_종료_시각을_조회_시각_대신_남긴다() {
+        Long id = startedJob();
+        LocalDateTime aiStarted = NOW.plusSeconds(30);
+        LocalDateTime aiFinished = NOW.plusSeconds(75);
+        aiClient.response = new JobStatusResponse("ext-1", AiJobStatus.RUNNING, null, null, utc(aiStarted), null);
+
+        // 접수할 때 넣은 시작 시각(NOW)을 ai가 실제로 시작한 시각으로 고친다
+        assertThat(jobService.getJob(id).startedAt()).isEqualTo(aiStarted);
+
+        aiClient.response = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, null, null, utc(aiStarted), utc(aiFinished));
+        JobResponse done = jobService.getJob(id);
+
+        // 조회한 시각(NOW)이 아니라 ai가 끝낸 시각이다. UTC로 받아 서버 시간대로 바꿔 남긴다
+        assertThat(done.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(done.startedAt()).isEqualTo(aiStarted);
+        assertThat(done.finishedAt()).isEqualTo(aiFinished);
+        Job saved = jobRepository.findById(id).orElseThrow();
+        assertThat(saved.getStartedAt()).isEqualTo(aiStarted);
+        assertThat(saved.getFinishedAt()).isEqualTo(aiFinished);
+    }
+
+    @Test
+    void ai가_실패한_시각도_남긴다() {
+        Long id = startedJob();
+        aiClient.response = new JobStatusResponse("ext-1", AiJobStatus.FAILED, null, "근거 부족",
+                utc(NOW.plusSeconds(5)), utc(NOW.plusSeconds(9)));
+
+        JobResponse response = jobService.getJob(id);
+
+        assertThat(response.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(response.startedAt()).isEqualTo(NOW.plusSeconds(5));
+        assertThat(response.finishedAt()).isEqualTo(NOW.plusSeconds(9));
     }
 
     @Test
@@ -459,6 +496,11 @@ class JobServiceTest {
         Job job = jobService.create(JobType.ANALYSIS);
         jobService.markStarted(job.getId(), "ext-1");
         return job.getId();
+    }
+
+    /** 서버 시간대의 시각을 ai가 보내는 모양(UTC, 시간대 표기)으로 바꾼다. */
+    private static OffsetDateTime utc(LocalDateTime local) {
+        return local.atZone(ZoneId.systemDefault()).toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
     }
 
     /** {@code @Transactional}이 적용되도록 서비스를 직접 만들지 않고 스프링 빈으로 등록한다. */

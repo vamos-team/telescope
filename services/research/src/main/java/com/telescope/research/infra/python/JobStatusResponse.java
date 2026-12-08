@@ -1,5 +1,7 @@
 package com.telescope.research.infra.python;
 
+import java.time.OffsetDateTime;
+
 /**
  * ai 서비스 작업의 상태 조회 응답.
  *
@@ -12,11 +14,20 @@ package com.telescope.research.infra.python;
  * @param status 현재 상태
  * @param result 성공 시 결과. 완료되지 않았으면 {@code null}
  * @param errorMessage 실패 시 사유. 실패가 아니면 {@code null}
+ * @param startedAt    ai가 실제로 실행을 시작한 시각(시간대 포함, #580). 시작 전이거나 예전 ai면 {@code null}
+ * @param finishedAt   ai가 실제로 끝낸 시각(시간대 포함, #580). 끝나기 전이거나 예전 ai면 {@code null}
  */
 public record JobStatusResponse(
         String jobId,
         AiJobStatus status,
         Object result,
-        String errorMessage
+        String errorMessage,
+        OffsetDateTime startedAt,
+        OffsetDateTime finishedAt
 ) {
+
+    /** 시각 없이 만든다(stub·테스트, 시각을 주지 않는 예전 ai와 같다). */
+    public JobStatusResponse(String jobId, AiJobStatus status, Object result, String errorMessage) {
+        this(jobId, status, result, errorMessage, null, null);
+    }
 }

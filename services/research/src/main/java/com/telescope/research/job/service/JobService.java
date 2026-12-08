@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -243,16 +244,16 @@ public class JobService {
             ai = aiClient.getJobStatus(job.getJobType(), job.getExternalJobId());
         } catch (AiJobNotFoundException e) {
             // ai 쪽에서 작업이 사라졌다(예: Stub은 재시작하면 상태를 잃는다). 더 기다려도 끝나지 않는다.
-            return applyAiStatus(jobId, JobStatus.FAILED, "ai 서비스에서 작업을 찾을 수 없습니다.");
+            return applyAiStatus(jobId, JobStatus.FAILED, "ai 서비스에서 작업을 찾을 수 없습니다.", null);
         } catch (RuntimeException e) {
             // 일시적 오류일 수 있으므로 상태는 그대로 두고, 다음 폴링에서 다시 시도한다.
             log.warn("ai 작업 상태 조회 실패: jobId={}, reason={}", jobId, e.getMessage());
             return JobResponse.from(job);
         }
         if (ai.status() == AiJobStatus.SUCCEEDED) {
-            return completeWithResult(jobId, ai.result());
+            return completeWithResult(jobId, ai);
         }
-        return applyAiStatus(jobId, toJobStatus(ai.status()), ai.errorMessage());
+        return applyAiStatus(jobId, toJobStatus(ai.status()), ai.errorMessage(), ai);
     }
 
     /**
@@ -263,7 +264,8 @@ public class JobService {
      * 실패 횟수만 따로 기록해 다음 조회에서 다시 시도한다. 한도에 닿으면 FAILED로 끝낸다.
      * 처리기가 없는 작업 종류는 경고만 남기고 완료한다(대상 도메인이 처리기를 붙이기 전까지의 동작).
      */
-    private JobResponse completeWithResult(Long jobId, Object result) {
+    private JobResponse completeWithResult(Long jobId, JobStatusResponse ai) {
+        Object result = ai.result();
         try {
             return inTx(() -> {
                 Job job = lockOrThrow(jobId);
@@ -277,7 +279,7 @@ public class JobService {
                 } else {
                     handler.saveResult(jobId, result);
                 }
-                job.syncFrom(JobStatus.SUCCEEDED, null, now());
+                job.syncFrom(JobStatus.SUCCEEDED, null, now(), local(ai.startedAt()), local(ai.finishedAt()));
                 return JobResponse.from(job);
             });
         } catch (BusinessException e) {
@@ -345,11 +347,15 @@ public class JobService {
         });
     }
 
-    /** ai가 알려 준 진행 중·실패 상태를 행을 잠근 뒤 반영한다. 완료는 {@link #completeWithResult}가 맡는다. */
-    private JobResponse applyAiStatus(Long jobId, JobStatus aiStatus, String errorMessage) {
+    /**
+     * ai가 알려 준 진행 중·실패 상태를 행을 잠근 뒤 반영한다. 완료는 {@link #completeWithResult}가 맡는다.
+     * {@code ai}가 있으면 ai가 실제로 시작·종료한 시각을 함께 남긴다(#580). ai가 작업을 모를 때처럼 응답이 없으면 {@code null}.
+     */
+    private JobResponse applyAiStatus(Long jobId, JobStatus aiStatus, String errorMessage, JobStatusResponse ai) {
         return inTx(() -> {
             Job job = lockOrThrow(jobId);
-            job.syncFrom(aiStatus, errorMessage, now());
+            job.syncFrom(aiStatus, errorMessage, now(),
+                    ai == null ? null : local(ai.startedAt()), ai == null ? null : local(ai.finishedAt()));
             return JobResponse.from(job);
         });
     }
@@ -394,5 +400,10 @@ public class JobService {
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock);
+    }
+
+    /** ai가 준 시각(시간대 포함)을 이 서버 시계의 시간대 기준 시각으로 바꾼다. 작업 시각은 모두 이 기준이다. 없으면 {@code null}. */
+    private LocalDateTime local(OffsetDateTime time) {
+        return time == null ? null : time.atZoneSameInstant(clock.getZone()).toLocalDateTime();
     }
 }
