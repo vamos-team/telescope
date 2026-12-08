@@ -301,6 +301,14 @@ describe("보라색 머리 토큰과 표시", () => {
     expect(evidenceState(cards, [links[0]], ["a"])).not.toBe(before);                                                        // 근거 선 끊김
   });
 
+  it("카드 안 차트는 상자(바탕 · 테두리 · 안쪽 여백) 없이 본문 바탕 위에 바로 놓는다", () => {
+    const rule = /\.card\.summary \.sm-chart \{([^}]*)\}/.exec(canvasCss)![1];
+    expect(rule).toMatch(/padding: 0;/);
+    expect(rule).not.toMatch(/background|border/);
+    // 다른 곳의 차트 모양(대시보드 카드 .dpanel · svg.dchart)은 건드리지 않는다
+    expect(canvasCss).not.toMatch(/\.sm-chart[^{]*\{[^}]*(stroke|fill)/);
+  });
+
   it("머리는 토큰으로 칠하고 왼쪽 색 띠를 두지 않는다", () => {
     const block = canvasCss.slice(canvasCss.indexOf("Card Kind 6"), canvasCss.indexOf("Card Kind 5: Memo Card"));
     expect(block).toMatch(/\.card\.summary > header[^}]*background: var\(--card-accent-ai\)/s);
