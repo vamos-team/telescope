@@ -254,9 +254,32 @@ jobs:
               kubectl -n "$NAMESPACE" apply -k .
             fi
           }
+          FAILED=""
+          rollback() {
+            local target=$1 kind=${1%%/*} sel bad
+            kubectl -n "$NAMESPACE" rollout undo "$target" || { echo "::error::$target 이전 버전으로 되돌리지 못함"; return 1; }
+            if [ "$kind" = statefulset ]; then
+              sel=$(kubectl -n "$NAMESPACE" get "$target" -o go-template='{{range $k, $v := .spec.selector.matchLabels}}{{$k}}={{$v}},{{end}}')
+              bad=$(kubectl -n "$NAMESPACE" get pods -l "${sel%,}" -o go-template='{{range .items}}{{$ready := false}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}{{$ready = true}}{{end}}{{end}}{{if not $ready}}{{.metadata.name}} {{end}}{{end}}')
+              [ -z "$bad" ] || kubectl -n "$NAMESPACE" delete pod $bad --wait=false
+            fi
+            if kubectl -n "$NAMESPACE" rollout status "$target" --timeout=300s; then
+              echo "::warning::$target 을 이전 버전으로 되돌렸다"
+            else
+              echo "::error::$target 을 되돌렸지만 기동하지 않음"
+            fi
+          }
+          check() {
+            local target=$1 timeout=$2 undo=${3:-undo}
+            kubectl -n "$NAMESPACE" rollout status "$target" --timeout="$timeout" && return 0
+            echo "::error::$target 기동 실패"
+            FAILED="$FAILED $target"
+            if [ "$undo" = undo ]; then rollback "$target"; else echo "::warning::$target 은 되돌리지 않는다"; fi
+            return 1
+          }
           # 순서: Kafka와 토픽 -> canvas(현재 개수 유지)와 나머지 -> 파티션 할당 확인 -> canvas 확장
           kubectl -n "$NAMESPACE" apply -f kafka.yaml
-          kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout=300s
+          check statefulset/kafka 300s || exit 1
           # 배포 역할에는 Job 삭제 권한이 없다. 실행마다 다른 이름으로 만들고, 끝난 Job은 ttlSecondsAfterFinished로 클러스터가 지운다
           TOPICS_JOB="kafka-topics-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           sed "s/name: kafka-topics,/name: ${TOPICS_JOB},/" kafka-topics.yaml | kubectl -n "$NAMESPACE" create -f -
@@ -265,9 +288,9 @@ jobs:
           cp kustomization.yaml "$RUNNER_TEMP/kustomization.full.yaml"
           "$RUNNER_TEMP/kustomize" edit set replicas "canvas=${CURRENT:-1}"
           apply_all
-          kubectl -n "$NAMESPACE" rollout status deployment/research --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/auth --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/canvas --timeout=300s
+          check deployment/research 300s keep || exit 1
+          check deployment/auth 300s || exit 1
+          check deployment/canvas 300s || exit 1
           for i in $(seq 1 24); do
             ready=true
             for pod in $(kubectl -n "$NAMESPACE" get pods -l app=canvas -o name); do
@@ -280,15 +303,15 @@ jobs:
           done
           cp "$RUNNER_TEMP/kustomization.full.yaml" kustomization.yaml
           apply_all
-          kubectl -n "$NAMESPACE" rollout status deployment/canvas --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/frontend --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status statefulset/chroma --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/pg-proxy --timeout=120s
-          kubectl -n "$NAMESPACE" rollout status statefulset/agent --timeout=300s
+          check deployment/canvas 300s || exit 1
+          check deployment/frontend 300s || exit 1
+          check statefulset/chroma 300s || exit 1
+          check deployment/pg-proxy 120s || exit 1
+          check statefulset/agent 300s || exit 1
           # 워커는 종료 신호 뒤 적재를 최대 540초 기다리므로 그보다 길게 본다
-          [ "$SKIP_WORKER" = true ] || kubectl -n "$NAMESPACE" rollout status statefulset/ingestion-worker --timeout=660s
-          kubectl -n "$NAMESPACE" rollout status deployment/retrieval --timeout=300s
-          kubectl -n "$NAMESPACE" rollout status deployment/model-server --timeout=300s
+          [ "$SKIP_WORKER" = true ] || check statefulset/ingestion-worker 660s || exit 1
+          check deployment/retrieval 300s || exit 1
+          check deployment/model-server 300s || exit 1
 
       - name: 배포 실패 원인 출력
         if: failure() && steps.deploy.outcome == 'failure'
