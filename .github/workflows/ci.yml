@@ -25,6 +25,7 @@ jobs:
       ai-server: ${{ steps.diff.outputs.ai-server }}
       ai_agent: ${{ steps.diff.outputs.ai_agent }}
       ai_ingest: ${{ steps.diff.outputs.ai_ingest }}
+      ai_pdf: ${{ steps.diff.outputs.ai_pdf }}
       ai_mcp: ${{ steps.diff.outputs.ai_mcp }}
       ai_model: ${{ steps.diff.outputs.ai_model }}
       k8s: ${{ steps.diff.outputs.k8s }}
@@ -43,6 +44,10 @@ jobs:
             if printf '%s\n' "$files" | grep -qE '^\.github/workflows/'; then echo true; return; fi
             if printf '%s\n' "$files" | grep -qE "$1"; then echo true; else echo false; fi
           }
+          pdf_changed() {
+            if printf '%s\n' "$files" | grep -qE '^\.github/workflows/'; then echo true; return; fi
+            if printf '%s\n' "$files" | grep -E '^services/ingestion-worker/' | grep -qvE '^services/ingestion-worker/(collectors|loaders)/'; then echo true; else echo false; fi
+          }
           # JVM 모듈 이미지: 공통(backend-common·gradle 루트 파일)이 바뀌면 셋 다, 아니면 바뀐 모듈만
           be_module() {
             if printf '%s\n' "$files" | grep -qE '^\.github/workflows/|^libs/backend-common/|^(settings\.gradle|build\.gradle|gradlew|gradle/|infra/docker/Dockerfile\.jvm)'; then echo true; return; fi
@@ -60,6 +65,7 @@ jobs:
             # job-shell(공유 셸)이 바뀌면 agent·ingest 둘 다 빌드된다
             echo "ai_agent=$(changed '^(services/agent/|libs/job-shell/)')"
             echo "ai_ingest=$(changed '^(services/ingestion-worker/|libs/job-shell/)')"
+            echo "ai_pdf=$(pdf_changed)"
             echo "ai_mcp=$(changed '^services/retrieval/')"
             echo "ai_model=$(changed '^services/model-server/')"
             echo "k8s=$(changed '^infra/k8s/')"
@@ -231,10 +237,14 @@ jobs:
         if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
         run: |
           mkdir -p ~/.cache/hf-ingest
-          docker run --rm --user "$(id -u):$(id -g)" \
+          SKIP=""
+          if [ "${{ needs.changes.outputs.ai_pdf }}" != true ] && ! grep -rqE '^\s*(from|import)\s+(collectors|loaders|job_shell)\b' --include='*.py' services/ingestion-worker/parsers; then
+            SKIP="--deselect parsers/tests/test_pdf_loader.py::PdfLoaderTest --deselect parsers/tests/test_markdown.py::FormatTest::test_pdf"
+          fi
+          docker run --rm -e SKIP="$SKIP" --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e HF_HOME=/hf -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD:/src:ro" -v "$HOME/.cache/hf-ingest:/hf" -w /src/services/ingestion-worker \
-            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests'
+            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q --durations=10 $SKIP -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests'
       - name: agent base 이미지 준비(requirements가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         run: |
@@ -283,15 +293,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:model-server,mode=max
       - name: ingestion-worker Image Build
         if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: services/ingestion-worker/Dockerfile
-          platforms: linux/amd64
-          push: false
-          build-args: INGEST_BASE=${{ env.BASE_REF }}
-          cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:ingestion-worker
-          cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:ingestion-worker,mode=max
+        run: docker buildx build --builder default --platform linux/amd64 -f services/ingestion-worker/Dockerfile --build-arg INGEST_BASE="$BASE_REF" .
       - name: retrieval Image Build
         if: ${{ needs.changes.outputs.ai_mcp == 'true' }}
         uses: docker/build-push-action@v6
