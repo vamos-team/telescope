@@ -296,8 +296,14 @@
 }
 
 /* Center the visible glyphs within the compact controls. */
-:is(.tag, .co, .co-tag, .basis-tag, .kind, .flag, .card .per-btn, .bar .asof) {
+:is(.tag, .co, .basis-tag, .kind, .flag, .card .per-btn, .bar .asof) {
   padding-block: 4px 0;
+}
+
+/* 회사 태그(SKT · KT · SKB 등)는 영문 대문자라 위 보정이 과해 글자가 아래로 처진다. 아래쪽만 살짝 밀어 세로 가운데에 맞춘다 */
+.co-tag,
+.co-tag.sm {
+  padding-block: 0 2px;
 }
 
 :is(.seg > button, .tabs > button, .tools > button, .who .lo, .medit .done, .medit .ed) {
