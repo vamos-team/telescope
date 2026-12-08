@@ -222,8 +222,8 @@ jobs:
 
       - name: 배포 권한 확인
         run: |
-          for perm in "create pods/exec" "get pods/log" "list events" "create jobs"; do
-            printf '%-18s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
+          for perm in "create pods/exec" "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets" "list controllerrevisions" "delete pods"; do
+            printf '%-26s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
           done
 
       - name: 배포
