@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from contextlib import AbstractContextManager
 from datetime import date
 from typing import Any, Literal
@@ -15,8 +16,8 @@ from pydantic.alias_generators import to_camel
 
 from agent_mcp.schemas import DocumentHits
 from auth import verify_internal_api_key
-from errors import InvalidQuery
-from stores.duckdb import xbrl
+from errors import InvalidQuery, NewsNotFound
+from stores.duckdb import news, xbrl
 from stores.duckdb.doc_tables import get_screen_table
 from stores.duckdb.metrics import metric_keys, query_metrics
 from stores.duckdb.search import TableIndex, search_tables
@@ -26,6 +27,8 @@ from viz.presets import cached_preset
 from viz.spec import Basis, Company, Period, PresetKind, Unit
 
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(verify_internal_api_key)])
+# 적재가 만드는 기사 ID·별칭은 sha256 앞 16자다(ingestion-worker parsers/news.py). 모양이 다르면 찾지 않는다
+ARTICLE_ID = re.compile(r"[0-9a-f]{16}")
 
 
 class ScopedRequest(BaseModel):
@@ -137,6 +140,40 @@ def document_search(body: DocumentSearchRequest, request: Request) -> dict[str, 
         found = request.state.documents.search(vector, keys, body.embed, body.as_of_date, body.limit, body.corp_code)
     hits = DocumentHits(as_of_date=body.as_of_date.isoformat(), **found)
     return {**_camel(hits.model_dump()), "dataset": {"dataVersionId": body.data_version.id}}
+
+
+ScreenCompany = Literal["SKT", "KT", "LGU+", "SKB"]
+PublisherGroup = Literal["daily", "broadcast", "cable", "wire", "economy", "it"]
+
+
+class NewsSearchRequest(ScopedRequest):
+    q: str | None = Field(default=None, max_length=200)
+    company: list[ScreenCompany] | None = Field(default=None, max_length=4)
+    date_from: date | None = Field(default=None, alias="from")     # 발행일(KST) 범위
+    date_to: date | None = Field(default=None, alias="to")
+    publisher_groups: list[PublisherGroup] | None = Field(default=None, max_length=6)
+    limit: int = Field(default=30, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=10000)
+
+
+@router.post("/news/search")
+def news_search(body: NewsSearchRequest, request: Request) -> dict[str, Any]:
+    """화면 뉴스 검색(#611, docs/ai/api-spec.md 3.9). 판에 뉴스가 없으면 NEWS_UNAVAILABLE."""
+    with lease_version(request, body.data_version) as opened:
+        data, total = news.screen_search(
+            opened.cursor(), q=body.q, companies=body.company, date_from=body.date_from, date_to=body.date_to,
+            publisher_groups=body.publisher_groups, as_of=body.as_of_date, limit=body.limit, offset=body.offset)
+    return {"data": data, "total": total, "dataset": {"dataVersionId": opened.version.id}}
+
+
+@router.post("/news/articles/{article_id}")
+def news_article(article_id: str, body: ScopedRequest, request: Request) -> dict[str, Any]:
+    """기사 하나의 원문 필드 전체. 별칭으로 찾으면 응답 ID는 새 ID다. 없거나 기준 시점 뒤면 NEWS_NOT_FOUND."""
+    if not ARTICLE_ID.fullmatch(article_id):
+        raise NewsNotFound("기사를 찾을 수 없습니다.", articleId=article_id[:64])
+    with lease_version(request, body.data_version) as opened:
+        article = news.screen_article(opened.cursor(), article_id, body.as_of_date)
+    return {**article, "dataset": {"dataVersionId": opened.version.id}}
 
 
 @router.get("/financials/metrics/keys")

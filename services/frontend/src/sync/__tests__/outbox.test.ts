@@ -72,10 +72,18 @@ describe("Outbox", () => {
     let resent: Batch | undefined;
     await box.flush(async (b) => { resent = b; return ok(); });
 
-    expect(result).toEqual({ status: "conflict", conflict });
+    expect(result).toMatchObject({ status: "conflict", conflict });
     expect(resent!.requestId).toBe("req-2");
     expect(resent!.events).toEqual([{ type: "move_card", cardId: "c-1", x: 5, y: 5 }]);
     expect(box.versions.get("c-1")?.memo).toBe(1);
+  });
+
+  it("합쳐져 보내지 않은 앞 이벤트는 merged에 담는다(되돌리기 기록 정리용, #614)", async () => {
+    const box = new Outbox(ids());
+    const first = { type: "edit_memo", card_id: "m-1", text: "a" }, last = { type: "edit_memo", card_id: "m-1", text: "b" };
+    box.push(first); box.push(last);
+    const result = await box.flush(async () => ({ lastSeq: 1, firstChangedLayer: null, textVersions: {} }));
+    expect(result.status === "ok" && [result.batch.local, result.batch.merged]).toEqual([[last], [first]]);
   });
 
   it("권한·형식 오류(4xx)는 다시 보내지 않고 버린다", async () => {

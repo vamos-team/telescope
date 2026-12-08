@@ -19,6 +19,7 @@ import {
   analysisLoadingMessage,
   matchesFailedSession,
   retryAvailability,
+  staleNotice,
   type AnalysisJobState,
   type FailedAnalysisAction,
   type QuestionsResume,
@@ -102,6 +103,9 @@ const lines = computed(() => { const m = new Map<string, Session[]>();
 const curKey = computed(() => cur.value ? lineOf(cur.value) : null);
 // 보고 있는 세션을 만든 뒤 캔버스가 바뀌었는지. 바뀌면 업데이트(이 세션을 다시 분석) · 새로 분석하기(새 세션) 중 고름
 const stale = computed(() => !doing.value && !!cur.value && cur.value.sig !== cv.sig);
+// 낡음 배너: 캔버스 변경 · 분석 중단 · 결과와 지금 페이지의 기준 시점(분기) 차이(#617). 하나의 배너에 다시 분석 버튼을 붙인다
+const staleText = computed(() => staleNotice({ interrupted: analysisInterrupted.value, stale: stale.value,
+  resultQuarter: doing.value ? null : cur.value?.quarter && displayQuarter(cur.value.quarter), pageQuarter: displayQuarter(cv.pageQuarter) }));
 
 // 프로세스 바: 검토 → 질문이 한 줄로 끝까지 채워짐. 평가는 다음 분기 자료가 들어와야 하는 별도 단계(점선 뒤)라 바가 중간에 멈추지 않음
 const st = (k: Step) => k === "eval" ? (ev.value && !doing.value ? "done" : "wait")
@@ -513,8 +517,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
 
     <main class="abody">
       <p class="sr" role="status" aria-live="polite" aria-atomic="true">{{ liveStatusText }}</p>
-      <NoticeBanner v-if="stale || analysisInterrupted" variant="bar" tone="warn">
-        {{ analysisInterrupted ? '분석 중 캔버스가 변경되었습니다. 다시 분석해 주세요.' : '캔버스가 변경되었습니다.' }}
+      <NoticeBanner v-if="staleText" variant="bar" tone="warn">
+        {{ staleText }}
         <template #actions>
           <button v-if="cur" type="button" class="btn line sm" data-tip="이 세션을 지금 캔버스로 다시 분석" @click="begin('update')">업데이트</button>
           <button type="button" class="btn fill sm" :disabled="!cv.cards.length" data-tip="새 세션으로 분석" @click="begin('new')">새로 분석하기</button>

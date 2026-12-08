@@ -5,6 +5,7 @@ import com.telescope.canvas.canvas.dto.CanvasCreateRequest;
 import com.telescope.canvas.canvas.dto.CanvasDetailResponse;
 import com.telescope.canvas.canvas.dto.CanvasEventsRequest;
 import com.telescope.canvas.canvas.dto.CanvasEventsResponse;
+import com.telescope.canvas.canvas.dto.CanvasQuarterRequest;
 import com.telescope.canvas.canvas.dto.CanvasRenameRequest;
 import com.telescope.canvas.canvas.dto.CanvasSharesResponse;
 import com.telescope.canvas.canvas.dto.CanvasSharesUpdateRequest;
@@ -68,6 +69,19 @@ public class CanvasController {
     @PatchMapping("/{id}")
     public ApiResponse<CanvasSummaryResponse> rename(@PathVariable Long id, @Valid @RequestBody CanvasRenameRequest request) {
         return ApiResponse.success(canvasService.rename(id, currentUser.currentUserId(), request.name()));
+    }
+
+    /**
+     * 캔버스 분기(기준 시점)를 바꾼다(소유자만, #616). 이름 변경과 권한이 달라 따로 둔다.
+     * 보낸 곳은 공유 변경과 같은 규칙으로 정해 {@code set_quarter} 이벤트에 남긴다(표시용).
+     */
+    @PutMapping("/{id}/quarter")
+    public ApiResponse<CanvasSummaryResponse> changeQuarter(@PathVariable Long id,
+                                                            @Valid @RequestBody CanvasQuarterRequest request,
+                                                            @RequestHeader(value = RequestSource.HEADER, required = false) String source,
+                                                            @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        return ApiResponse.success(canvasService.changeQuarter(id, currentUser.currentUserId(), request.quarter(),
+                RequestSource.resolve(source, userAgent)));
     }
 
     /** 캔버스를 지운다(소유자만). 본문 없이 204. */

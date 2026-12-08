@@ -87,10 +87,20 @@ public class Job extends BaseTimeEntity {
      * @throws BusinessException 이미 접수됐거나 끝난 작업이면 {@code JOB_INVALID_TRANSITION}
      */
     public void queueStartRequest(String requestJson) {
+        requireNotStarted();
+        this.startRequest = requestJson;
+    }
+
+    /**
+     * 아직 ai에 접수되지 않은 작업(QUEUED, 접수 번호 없음)인지 확인한다. 시작 요청을 두기 전에 부른다
+     * (HTTP는 {@link #queueStartRequest}, Kafka는 아웃박스에 쓰기 전).
+     *
+     * @throws BusinessException 이미 접수됐거나 끝난 작업이면 {@code JOB_INVALID_TRANSITION}
+     */
+    public void requireNotStarted() {
         if (status != JobStatus.QUEUED || externalJobId != null) {
             throw new BusinessException(ErrorCode.JOB_INVALID_TRANSITION, "이미 시작했거나 끝난 작업에는 시작 요청을 둘 수 없습니다.");
         }
-        this.startRequest = requestJson;
     }
 
     /** 접수 번호가 없어 시작 요청을 다시 보내야 하는 상태인지. */

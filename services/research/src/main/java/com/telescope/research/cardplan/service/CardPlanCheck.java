@@ -35,6 +35,9 @@ public final class CardPlanCheck {
     /** 공시 표 ID: 접수번호(앞 8자리가 접수일) + 표 코드. 예: {@code 20260310000123:D310000}. */
     private static final Pattern TABLE_ID = Pattern.compile("^(\\d{8})\\d{6}:[A-Za-z0-9_]+$");
     private static final DateTimeFormatter BASIC_DATE = DateTimeFormatter.BASIC_ISO_DATE;
+    /** 뉴스 기사 ID: 적재가 만드는 sha256 앞 16자(ingestion-worker {@code parsers/news.py}). */
+    private static final Pattern ARTICLE_ID = Pattern.compile("^[0-9a-f]{16}$");
+    private static final String NEWS_PREFIX = "news:";
 
     /**
      * MVP 대시보드 패널 39개(docs/frontend/canvas-cards.md D30). 화면이 그릴 수 있는 패널만 남긴다.
@@ -70,7 +73,7 @@ public final class CardPlanCheck {
      *
      * @param result           job-shell 결과({@code cards}, {@code links}, {@code meta})
      * @param asOfDate         기준 시점
-     * @param hasDataVersion   활성 판이 있었는지. 없으면 표·대시보드 카드를 뺀다
+     * @param hasDataVersion   활성 판이 있었는지. 없으면 표·대시보드·뉴스 카드를 뺀다
      * @param allowedDocuments 허용 문서 번호({@code documentId}) → 발행일
      * @throws IllegalArgumentException {@code cards}·{@code links}가 목록이 아닐 때(계약 위반, 작업 실패로 둔다)
      */
@@ -102,6 +105,8 @@ public final class CardPlanCheck {
                 }
             } else if ("doc".equals(kind)) {
                 out = doc(card, key, asOfDate, allowedDocuments);
+            } else if ("news".equals(kind) && hasDataVersion) {
+                out = news(card, key, asOfDate);
             } else if ("dash".equals(kind) && hasDataVersion) {
                 String panel = text(card.get("panel"));
                 if (panel != null && DASH_PANELS.contains(panel)) {
@@ -214,6 +219,33 @@ public final class CardPlanCheck {
         }
         ObjectNode out = base(key, "doc");
         out.put("documentId", documentId);
+        return out;
+    }
+
+    /**
+     * 뉴스 카드(#611): 기사 ID가 적재 모양(16자리 16진수)이고 발행일({@code publishedDate})이 기준 시점 이하일 때만
+     * 남긴다. 발행일은 확인에만 쓰고 저장하지 않는다. {@code news:} 앞머리가 붙어 와도 뗀다.
+     */
+    private static ObjectNode news(JsonNode card, String key, LocalDate asOfDate) {
+        String articleId = text(card.get("articleId"));
+        String published = text(card.get("publishedDate"));
+        if (articleId == null || published == null) {
+            return null;
+        }
+        if (articleId.startsWith(NEWS_PREFIX)) {
+            articleId = articleId.substring(NEWS_PREFIX.length());
+        }
+        LocalDate date;
+        try {
+            date = LocalDate.parse(published);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+        if (!ARTICLE_ID.matcher(articleId).matches() || date.isAfter(asOfDate)) {
+            return null;
+        }
+        ObjectNode out = base(key, "news");
+        out.put("articleId", articleId);
         return out;
     }
 

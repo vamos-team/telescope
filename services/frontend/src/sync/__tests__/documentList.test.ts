@@ -21,14 +21,14 @@ it("쿼리를 만들고 서버 문서를 화면 Doc 모양으로 맞춘다", asy
   expect(docTitle(x.doc)).toBe("SKT 1Q26");
 });
 
-it("서버 모드 searchDocs는 결과만 돌려주고 docs를 바꾸지 않으며, 뉴스는 예시 데이터로 찾는다", async () => {
-  const fetch = vi.fn(async () => ok([{ doc: { ...ir, id: 777 }, why: "" }]));
+it("서버 모드 searchDocs는 결과만 돌려주고 docs를 바꾸지 않으며, 뉴스도 같은 API로 찾는다(#612)", async () => {
+  const fetch = vi.fn(async (_url: string) => ok([{ doc: { ...ir, id: 777 }, why: "" }]));
   vi.stubGlobal("fetch", fetch);
   const xs = await api.searchDocs("SKT", ["ir", "prelim", "ar", "dart"]);
   expect(xs.map((x) => x.doc.id)).toEqual(["777"]);
   expect(api.docs.has("777")).toBe(false);  // 캔버스에 올릴 때 등록한다(SourcePanel pkDoc)
   await api.searchDocs("SKT", ["news"]);
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[1][0]).toBe("/api/v1/documents?kind=news&q=SKT");
 });
 
 it("같은 문서의 이전 판 응답이 늦게 와도 캔버스가 쓰는 docs의 발행일을 되돌리지 않는다", async () => {

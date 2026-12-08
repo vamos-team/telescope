@@ -19,7 +19,7 @@ const own = computed(() => cv.ownsMemo(card.value.authorId, card.value.author));
 </script>
 
 <template>
-  <CardChrome v-if="card" :id="card.id" memo @flag="(id) => data.onFlag?.(id)" />
+  <CardChrome v-if="card" :id="card.id" :card="card" memo @flag="(id) => data.onFlag?.(id)" />
   <section v-if="card" class="card memo drag-handle" data-src="memo" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">

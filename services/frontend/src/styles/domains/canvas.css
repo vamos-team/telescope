@@ -1580,6 +1580,23 @@ tr:hover .rm {
   outline: none;
 }
 
+/* stella(telescope-cli)가 만든 카드 표시(#569): 카드 밖 오른쪽 위에 스텔라. 카드 머리 ✕ 버튼과 같은 크기로, 확대·축소하면 카드와 함께 바뀐다 */
+.aimark {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 4;
+  display: block;
+  line-height: 0;
+  cursor: default;
+}
+
+.aimark img {
+  width: var(--btn-h-sm);
+  height: var(--btn-h-sm);
+  display: block;
+}
+
 .addmemo {
   position: absolute;
   top: 0;
@@ -1729,6 +1746,13 @@ tr:hover .rm {
   border-color: var(--surface-elevated);
 }
 
+/* 클릭으로 잇기에서 고른 연결점(.connecting)은 연결 여부와 관계없이 호버 모양을 그대로 유지(#620) */
+.vue-flow__node .vue-flow__handle.connecting:not(.hh) {
+  opacity: 1;
+  border-color: var(--text-strong);
+  background: var(--text-strong);
+}
+
 .vue-flow__edge {
   transition: opacity var(--dur-fast) var(--ease-standard);
 }
@@ -1824,14 +1848,47 @@ tr:hover .rm {
 }
 
 /* --- Canvas Floating Panels: Dockbar, Tools, Zoom, Selbar, Linkbar --- */
-.flow-wrap .vue-flow__panel.top.right {
-  right: 0;
-  margin: var(--space-3) var(--space-3) 0 0;
+/* 사이드바가 접혀 있으면 열기 버튼은 헤더 좌우 여백(--space-5)과 같은 세로줄에 둔다(#620).
+   오른쪽 도구는 그 버튼 안쪽(버튼 + --space-2)에 */
+.flow-wrap .float.fl {
+  left: var(--space-5);
 }
 
-.flow-wrap.spc .vue-flow__panel.top.right {
-  margin-top: var(--space-3);
-  margin-right: 56px;
+.flow-wrap .float.fr {
+  right: var(--space-5);
+}
+
+.flow-wrap .vue-flow__panel.top.right {
+  right: 0;
+  margin: var(--space-3) calc(var(--space-5) + var(--btn-h-md) + var(--space-2)) 0 0;
+}
+
+/* 사이드바가 열리면 접기 버튼을 캔버스 가장자리에 붙인다. 사이드바와의 간격은 사이드바 바깥 여백(--space-2)으로,
+   플로팅 버튼과 옆 도구 묶음 사이 간격(--space-2)과 같다(#620) */
+.flow-wrap .float.fl.open {
+  left: 0;
+}
+
+.flow-wrap .float.fr.open {
+  right: 0;
+}
+
+.flow-wrap:has(.float.fr.open) .vue-flow__panel.top.right {
+  margin-right: calc(var(--btn-h-md) + var(--space-2));
+}
+
+/* 캔버스가 좁으면 왼쪽 위 도구와 겹치지 않게 한 줄 아래로 */
+@container (max-width: 360px) {
+  .flow-wrap .vue-flow__panel.top.right {
+    margin: 56px var(--space-3) 0 0;
+  }
+}
+
+/* 자료 검색을 최대로 넓히면 두 사이드바 버튼이 겹치므로 오른쪽 버튼을 아래로 */
+@container (max-width: 100px) {
+  .flow-wrap .float.fr {
+    top: 56px;
+  }
 }
 
 .flow-wrap .vue-flow__panel.bottom.right {
@@ -1986,8 +2043,7 @@ tr:hover .rm {
   border-radius: var(--radius-lg);
   background: var(--surface-elevated);
   border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-sm);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
 }
@@ -2007,7 +2063,6 @@ tr:hover .rm {
   padding: 3px;
   background: var(--surface-elevated);
   border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-sm);
   border-radius: var(--radius-lg);
 }
 
@@ -2038,18 +2093,7 @@ tr:hover .rm {
   border-radius: var(--radius-lg);
   background: var(--surface-elevated);
   border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-sm);
   color: var(--text-secondary);
-}
-
-.tools .tbtn svg {
-  width: 19px;
-  height: 19px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .tools .tbtn:hover:not(:disabled),

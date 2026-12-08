@@ -12,8 +12,8 @@ import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
-import { fromServerEvent, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
-import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
+import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
+import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -32,6 +32,60 @@ let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
 let navAttempt = 0;  // 화면 이동(open · goHome · logout) 차례. 저장(flush)을 기다리는 동안 더 최근 이동이 있으면 앞 이동은 화면을 바꾸지 않는다(#360)
 let dashboardAttempt = 0;  // 대시보드 조회 요청 번호. 늦게 도착한 이전 응답이 최신 데이터·인증 상태를 덮지 않게
+// 되돌리기 기록(#614): 내 조작만 기록하고 새로고침하면 사라진다. 되돌리기는 반대 이벤트를 보낸다(서버 변경 없음).
+// 같은 동기 실행 안에서 기록된 조작(여러 카드 끌기 · AI 카드 구성 · 메모 카드+선 등)은 한 항목으로 묶는다.
+type Pos = { x: number; y: number };
+type TextEvent = "edit_memo" | "set_card_memo" | "set_link_memo";
+type UndoOp =
+  | { t: "add"; id: string; snap?: Card }   // snap: 되돌릴 때 떠 둔 카드(다시 실행에서 같은 ID로 다시 만든다)
+  | { t: "link"; id: string; snap?: Link }
+  | { t: "move"; id: string; from: Pos; to: Pos }
+  | { t: "text"; type: TextEvent; id: string; from: string; to: string };
+type UndoEntry = UndoOp[];
+let undoStack: UndoEntry[] = [], redoStack: UndoEntry[] = [];
+let openEntry: UndoEntry | null = null;  // 지금 동기 실행에서 쌓는 항목
+let recordPaused = false;  // 되돌리기 · 다시 실행 · 선 다시 잇기 중에는 기록하지 않는다
+let replayEntry: UndoEntry | null = null;
+const undoSent = new Map<CanvasEvent, UndoEntry>();  // 되돌리기로 보낸 이벤트 → 항목(서버가 거절하면 기록에서 뺀다)
+const dragFrom = new Map<string, Pos>();  // 끌기 전 좌표(nudge가 처음 움직일 때 기억)
+// 원인은 다른 사람의 변경일 수도, 기록하지 않는 내 조작(카드 · 선 지우기, 선 다시 잇기)일 수도 있어 단정하지 않는다
+const UNDO_FAILED = "캔버스가 그사이 바뀌어 되돌릴 수 없습니다. 이 항목은 되돌리기 기록에서 뺐습니다.";
+function recordUndo(e: CanvasEvent, from?: Pos | string) {
+  const id = String(e.card_id ?? e.link_id ?? "");
+  const to = { x: Number(e.x), y: Number(e.y) };
+  const op: UndoOp | null = ADD_TYPES.has(e.type) ? { t: "add", id }
+    : e.type === "add_link" ? { t: "link", id }
+    : e.type === "move_card" && typeof from === "object" ? (from.x === to.x && from.y === to.y ? null : { t: "move", id, from, to })
+    : textTarget(e) && typeof from === "string" ? { t: "text", type: e.type as TextEvent, id, from, to: String(e.text ?? "") }
+    : null;
+  if (!op) return;
+  redoStack = [];
+  if (!openEntry) {
+    undoStack.push(openEntry = []);
+    if (undoStack.length > 100) undoStack.shift();
+    queueMicrotask(() => { openEntry = null; });
+  }
+  openEntry.push(op);
+}
+/** 서버가 거절한 이벤트가 되돌리기로 보낸 것이면 그 항목을 기록에서 뺀다. 뺐으면 true */
+function dropUndo(events: CanvasEvent[]): boolean {
+  const hit = new Set(events.flatMap((e) => { const en = undoSent.get(e); undoSent.delete(e); return en ? [en] : []; }));
+  undoStack = undoStack.filter((x) => !hit.has(x)); redoStack = redoStack.filter((x) => !hit.has(x));
+  return hit.size > 0;
+}
+/** 글 되돌리기 대상의 지금 글. 대상이 없으면 undefined */
+function undoText(s: { cards: Card[]; links: Link[] }, op: Extract<UndoOp, { t: "text" }>): string | undefined {
+  if (op.type === "set_link_memo") { const l = s.links.find((x) => x.id === op.id); return l && (l.memo ?? ""); }
+  const c = s.cards.find((x) => x.id === op.id);
+  return op.type === "edit_memo" ? (c?.kind === "memo" ? c.text : undefined) : c && (c.memo ?? "");
+}
+function clearUndo() { undoStack = []; redoStack = []; openEntry = null; undoSent.clear(); dragFrom.clear(); }
+/** 캔버스 되돌리기 단축키: Ctrl/Cmd+Z = 되돌리기, Ctrl/Cmd+Shift+Z = 다시 실행. 입력 중이면 브라우저 기본 동작에 맡긴다 */
+export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">, typing: boolean): "undo" | "redo" | null {
+  if (typing || e.altKey || !(e.ctrlKey || e.metaKey) || (e.code !== "KeyZ" && e.key.toLowerCase() !== "z")) return null;
+  return e.shiftKey ? "redo" : "undo";
+}
+
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /** 협업자별 고정 색상(커서 · 접속자 목록 · 따라가기 배너 공통). */
@@ -53,7 +107,8 @@ export interface ChartCard { id: string; kind: "chart"; sources: string[]; compa
 // 대시보드 카드: 자료 검색 대시보드 패널을 캔버스로 가져온 것 (panel = DASH_PANELS id)
 export interface DashCard { id: string; kind: "dash"; panel: string; x: number; y: number; memo?: string }
 // 카드 메모를 단 사람(이름 · id). 서버는 카드 메모 작성자를 주지 않아 서버에서 연 카드에는 없다
-export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard) & { memoBy?: string; memoById?: number };
+// createdSource · cardPlanRunId: 카드를 만든 경로(#569). stella가 만든 카드는 카드 밖 오른쪽 위에 스텔라 그림으로 표시(AiMark). 실행 번호는 남기기만 함
+export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard) & { memoBy?: string; memoById?: number } & CardOrigin;
 // 선: 관계 태그 없음(에이전트가 판단). memo = 선 메모. rel은 예전 저장본 호환용
 export interface Link { id: string; source: string; target: string; rel?: string; memo?: string; memoBy?: string; memoById?: number }  // memoBy · memoById: 선 메모를 단 사람
 // 메모 3종 (카드 메모 · 메모 카드 · 선 메모). 왼쪽 메모 목록과 분석 입력에 씀
@@ -92,11 +147,14 @@ export type Role = "owner" | "edit" | "view";
 // ownerId · share 키는 사용자 숫자 ID(share 키는 JSON이라 문자열 "3"). 예전 저장분은 사번 문자열("1001")이었다
 // myRole: 서버 모드에서 서버가 알려 준 내 권한(목록 · 열기 응답). 있으면 공유 정보로 계산하지 않고 이 값을 쓴다
 export interface CanvasMeta { id: string; name: string; dept: string; owner: string; updated: string; updatedBy: string; count: number;
-  ownerId?: number | string; share?: Record<string, "edit" | "view">; quarter?: string; myRole?: Role }
+  ownerId?: number | string; share?: Record<string, "edit" | "view">; quarter?: string; myRole?: Role;
+  /** stella(telescope-cli)가 만든 페이지면 true. 홈 타일에 스텔라 그림으로 표시(#569) */
+  byStella?: boolean }
 /** 서버 목록 한 줄 → 화면 메타. 공유 명단은 목록에 없어 공유 창을 열 때 따로 읽는다(loadShares) */
 export const metaOfServer = (s: CanvasSummary): CanvasMeta => ({
   id: String(s.id), name: s.name, dept: s.owner.dept ?? "", owner: nameOfUser(s.owner), ownerId: s.owner.id,
-  updated: s.updatedAt, updatedBy: nameOfUser(s.updatedBy), count: s.cardCount, quarter: s.quarter, share: {}, myRole: s.myRole });
+  updated: s.updatedAt, updatedBy: nameOfUser(s.updatedBy), count: s.cardCount, quarter: s.quarter, share: {}, myRole: s.myRole,
+  ...(s.createdSource === "stela" ? { byStella: true } : {}) });
 /**
  * 캔버스의 공유 정보(소유자 ID, 초대한 사람별 권한)를 돌려준다.
  * 예전 저장분은 사번으로 저장돼 있어(ownerId가 문자열) 숫자 ID로 바꿔 읽고, 공유 필드가 없으면 소유자만 있는 것으로 읽는다.
@@ -115,6 +173,8 @@ export const when = (iso: string) => {
   return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : d.toLocaleDateString("ko-KR");
 };
 // 캔버스 분기: 만들 때 고름. 예전 저장분은 기본 분기로 읽음
+/** 서버가 받는 분기 형식(#616 QuarterFormat). 원격 set_quarter는 선택지(QUARTERS) 밖이어도 이 형식이면 반영한다 */
+export const QUARTER_FORMAT = /^\d{4}년 [1-4]분기$/;
 export const QUARTERS = ["2025년 1분기", "2025년 2분기", "2025년 3분기", "2025년 4분기", "2026년 1분기", "2026년 2분기", "2026년 3분기", "2026년 4분기"];
 // 대시보드 값의 기간(2025 · 2025Q1 · 2025Q1-Q3)에 맞는 표 열. 날짜(col_periods)를 먼저 보고, 날짜가 없는 열만 라벨로 찾는다
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -302,7 +362,8 @@ const writeAutoEv = (canvasId: string, ids: Iterable<string>) => {
 const now = () => new Date().toISOString();
 const ACT: Record<string, string> = { add_card: "공시 표를 올림", add_doc: "자료를 올림", add_memo: "메모를 남김", edit_memo: "메모를 고침", set_card_memo: "카드 메모를 고침", set_link_memo: "선 메모를 고침", add_dash: "대시보드를 올림",
   create_compare: "비교 카드를 만듦", add_link: "카드를 연결함", remove_link: "연결을 지움",
-  remove_card: "카드를 지움", clear_cards: "카드를 모두 지움", edit_cell: "값을 수정함", confirm_mapping: "계정 대응을 확정함" };
+  remove_card: "카드를 지움", clear_cards: "카드를 모두 지움", edit_cell: "값을 수정함", confirm_mapping: "계정 대응을 확정함",
+  set_quarter: "기준 시점을 바꿈" };
 
 // 예전 저장본 읽기: 프롬프트 → 메모, 메모 종류 · 선 관계는 버림. 이벤트 로그도 같이 바꿔 재생
 function migrate(x: Saved) {
@@ -424,6 +485,7 @@ export const useCanvas = defineStore("canvas", {
     role(): Role | null { return SYNC_MODE === "server" ? this.serverRole : this.meta ? roleOf(this.meta, this.user) : null; },
     readOnly(): boolean { return this.role === "view"; },
     canEdit(): boolean { return this.role === "owner" || this.role === "edit"; },  // 소유자 · 편집 권한만 편집
+    isOwner(): boolean { return this.role === "owner"; },  // 기준 시점(분기)은 소유자만 바꾼다
     /** 내가 단 메모인지: id가 있으면 id로, 없으면(예전 local 저장본) 이름으로. 작성자를 모르면 남의 것으로 본다. 소유자도 예외 없음 */
     ownsMemo(): (id?: number, name?: string) => boolean {
       return (id, name) => (id != null ? id === this.user?.id : !!name && name === this.author);
@@ -461,9 +523,10 @@ export const useCanvas = defineStore("canvas", {
     },
     memos: (s) => s.cards.filter((c): c is MemoCard => c.kind === "memo" && !!c.text.trim()),
     latest: (s): Session | null => s.analyses[0] ?? null,
-    // 분석에 영향을 주는 캔버스 내용의 지문 (좌표 · 화면 상태 제외). 마지막 분석과 다르면 "캔버스가 변경되었습니다"
+    // 분석에 영향을 주는 캔버스 내용의 지문 (좌표 · 화면 상태 · 출처 표시 제외). 마지막 분석과 다르면 "캔버스가 변경되었습니다"
+    // createdSource · cardPlanRunId(#569)는 표시용이라 빼야 그 전에 저장한 분석의 지문과 그대로 맞는다
     sig: (s) => JSON.stringify([s.cards.map((c) => { const { x: _x, y: _y, ...r } = c as Card & { version?: number; checked?: boolean };
-      delete r.version; delete r.checked; return r; }), s.links.map((l) => [l.source, l.target, l.memo ?? ""])]),
+      delete r.version; delete r.checked; delete r.createdSource; delete r.cardPlanRunId; return r; }), s.links.map((l) => [l.source, l.target, l.memo ?? ""])]),
     // 최신 분석의 카드별 지적 (캔버스 박스)
     flags(): Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> {
       const out: Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> = {};
@@ -473,8 +536,11 @@ export const useCanvas = defineStore("canvas", {
     checked: (s) => s.cards.filter((c): c is TableCard => c.kind === "table" && c.checked),
   },
   actions: {
-    emit(e: CanvasEvent) {
+    /** @param from 바꾸기 전 값(이동은 좌표, 글 수정은 글). 되돌리기 기록에 쓴다 */
+    emit(e: CanvasEvent, from?: Pos | string) {
       if (this.blocked()) return;  // 이벤트 단계에서도 한 번 더 막음
+      if (replayEntry) undoSent.set(e, replayEntry);
+      else if (!recordPaused) recordUndo(e, from);
       this.queue.push({ author: this.author, ...e });  // 예시 메모처럼 작성자를 지정한 이벤트는 그대로
       outbox?.push(e);  // 서버 모드: 서버로 보낼 대기열에도 쌓음(작성자는 서버가 토큰으로 정함)
       if (e.type !== "move_card") this.rev++;  // 이동은 생성 컨텍스트에 영향 없음
@@ -526,13 +592,17 @@ export const useCanvas = defineStore("canvas", {
         else if (card) card.memo = text ?? undefined;
         else if (link) link.memo = text ?? undefined;
         this.error = "다른 사람이 먼저 고쳤습니다. 최신 글로 바꿨으니 확인한 뒤 다시 고쳐 주세요.";
+        for (const e of result.batch.merged) undoSent.delete(e);  // 합쳐져 보내지 않은 이벤트
+        if (dropUndo([...undoSent.keys()].filter((e) => { const t = textTarget(e); return t?.id === targetId && t.field === field; }))) this.error = UNDO_FAILED;
       } else if (result.status === "rejected") {
         this.error = result.error.code === "K002" ? "보기 권한만 있습니다."
           : result.error.code === "K004" ? "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
+        if (dropUndo([...result.batch.local, ...result.batch.merged])) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
       } else if (result.status === "retry") {
         this.error = "서버에 연결하지 못했습니다. 연결되면 다시 보냅니다.";
       } else if (result.status === "ok") {
+        for (const e of [...result.batch.local, ...result.batch.merged]) undoSent.delete(e);
         this.syncCurrentPreview();
       }
       return (result.status === "ok" || result.status === "idle") && !outbox?.pending;
@@ -594,11 +664,14 @@ export const useCanvas = defineStore("canvas", {
     },
     async loadServerDocs(ids: string[], refresh = true) {
       const reload = serverReload;
-      await Promise.all([...new Set(ids)].filter((id) => /^[1-9]\d*$/.test(id) && (refresh || !api.docs.has(id))).map(async (id) => {
+      await Promise.all([...new Set(ids)].filter((id) => /^([1-9]\d*|news:.+)$/.test(id) && (refresh || !api.docs.has(id))).map(async (id) => {
         const doc = await getDocument(id).catch(() => null);
         if (reload !== serverReload) return;
-        if (doc) this.cacheServerDoc(doc);
-        else if (serverDocIds.delete(id)) api.docs.delete(id);
+        if (doc) {
+          this.cacheServerDoc(doc);
+          // 옛 기사 ID(별칭)로 부르면 서버는 새 ID의 Doc을 준다(#611). 카드는 옛 ID를 들고 있으므로 그 ID로도 등록한다
+          if (doc.id !== id) this.cacheServerDoc({ ...doc, id });
+        } else if (serverDocIds.delete(id)) api.docs.delete(id);
       }));
     },
     /** 서버 모드: 받은 이벤트 메시지를 번호 확인 후 반영한다. */
@@ -614,7 +687,11 @@ export const useCanvas = defineStore("canvas", {
       const local = d.message.events.map(fromServerEvent);
       let changed = false;
       for (const e of local) {
-        if (applyRemote(this, e, author, authorId)) changed = true;
+        if (e.type === "set_quarter") {  // 카드·연결 상태가 아니라 apply.ts 대신 여기서. 서버 형식이 아니면 무시
+          if (!QUARTER_FORMAT.test(String(e.to))) continue;
+          this.setServerQuarter(this.canvasId, String(e.to));
+        }
+        if (applyRemote(this, e, author, authorId, d.message.source)) changed = true;
         if (ACT[e.type]) this.activity.unshift({ author, text: ACT[e.type], time: hhmm(new Date()) });
       }
       if (!changed) return;
@@ -715,6 +792,7 @@ export const useCanvas = defineStore("canvas", {
     /** 서버 모드: 실시간 연결과 대기열을 닫는다(캔버스를 닫거나 바꿀 때). */
     closeServer() {
       serverReload++;
+      clearUndo();
       analysesCtl?.abort(); analysesCtl = null;
       for (const id of serverDocIds) api.docs.delete(id);
       serverDocIds.clear();
@@ -941,6 +1019,35 @@ export const useCanvas = defineStore("canvas", {
       }
       this.canvasName = name.trim() || "제목 없는 페이지"; this.save();
     },
+    /**
+     * 기준 시점(분기)을 바꾼다(소유자만). 서버 모드는 활동 로그를 여기서 넣지 않는다:
+     * 서버가 requestId를 새로 만들어 바꾼 본인에게도 set_quarter가 남의 이벤트처럼 와서 handleSeq가 넣는다.
+     */
+    async changeQuarter(quarter: string) {
+      if (!this.isOwner || quarter === this.pageQuarter || !QUARTERS.includes(quarter)) return;
+      if (SYNC_MODE === "server") {
+        const id = this.canvasId;
+        try {
+          const s = await changeCanvasQuarter(id, quarter);
+          this.upsertServerCanvas(s);
+          if (id === this.canvasId) this.serverQuarter = s.quarter;
+        } catch (err) {
+          const why = err instanceof SyncError && err.code === "C001" ? "올바른 분기가 아닙니다."
+            : err instanceof SyncError && err.code === "K002" ? "소유자만 바꿀 수 있습니다." : canvasErrorMessage(err);
+          this.error = `기준 시점을 바꾸지 못했습니다. ${why}`;
+        }
+        return;
+      }
+      // save()는 저장된 meta.quarter를 그대로 다시 쓰므로 저장본의 meta를 직접 바꾼다
+      const all = readAll(), x = all[this.canvasId]; if (!x) return;
+      x.meta = { ...x.meta, quarter, updated: now(), updatedBy: this.author }; writeAll(all); this.saved++;
+      this.activity.unshift({ author: this.author, text: ACT.set_quarter, time: hhmm(new Date()) });
+    },
+    /** 서버 모드: 실시간으로 받은 분기를 지금 화면과 홈 목록에 반영한다. */
+    setServerQuarter(id: string, quarter: string) {
+      if (id === this.canvasId) this.serverQuarter = quarter;
+      this.serverCanvases = this.serverCanvases.map((m) => (m.id === id ? { ...m, quarter } : m));
+    },
     async removeCanvas(id: string) {  // 소유자만
       if (SYNC_MODE === "server") {
         try { await deleteCanvas(id); } catch (err) { this.error = `페이지를 지우지 못했습니다. ${canvasErrorMessage(err)}`; return; }
@@ -1065,11 +1172,12 @@ export const useCanvas = defineStore("canvas", {
     notMyMemo(id?: number, name?: string) { if (this.ownsMemo(id, name)) return false; this.error = "다른 사람이 단 메모는 고치거나 지울 수 없습니다."; return true; },
     /** 카드·연결 ID. 여러 사람이 동시에 만들어도 겹치지 않게 UUID로 만든다(docs/backend/canvas.md D1). */
     newId() { this.seq++; return crypto.randomUUID(); },
-    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }) {
+    /** planRunId: AI 카드 구성 실행 번호(배치안으로 놓을 때). 카드에 남기고 서버 이벤트에 cardPlanRunId로 싣는다(#569) */
+    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }, planRunId?: number) {
       if (this.blocked()) return "";
-      const id = this.newId();
-      this.cards.push({ id, kind: "table", tableId, rows, cols, vcol, edits: {}, sort: null, checked: false, ...pos });
-      this.emit({ type: "add_card", card_id: id, table_id: tableId, rows, cols });
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      this.cards.push({ ...o, id, kind: "table", tableId, rows, cols, vcol, edits: {}, sort: null, checked: false, ...pos });
+      this.emit({ type: "add_card", card_id: id, table_id: tableId, rows, cols, ...o });
       if (vcol !== cols[0]) this.emit({ type: "select_period", card_id: id, c: vcol });
       return id;
     },
@@ -1126,19 +1234,23 @@ export const useCanvas = defineStore("canvas", {
     move(id: string, x: number, y: number) {
       if (this.blocked()) return;
       const c = this.cards.find((k) => k.id === id); if (!c) return;
+      const from = dragFrom.get(id) ?? { x: c.x, y: c.y }; dragFrom.delete(id);
       c.x = x; c.y = y;
-      this.emit({ type: "move_card", card_id: id, x, y }); // 컨텍스트에는 영향 없음 (서버에서 무시)
+      this.emit({ type: "move_card", card_id: id, x, y }, from); // 컨텍스트에는 영향 없음 (서버에서 무시)
     },
     /** 드래그 중 위치만 따라감(전송 없음). 선이 붙는 쪽(App sides)이 놓기 전에도 바뀌게. 놓을 때 move로 한 번 보냄 */
-    nudge(id: string, x: number, y: number) {
+    /** @param track 끌기 전 좌표를 되돌리기용으로 기억할지. 크기 조절로 화면에서만 옮긴 위치를 합칠 때는 false */
+    nudge(id: string, x: number, y: number, track = true) {
       if (!this.canEdit) return;
-      const c = this.cards.find((k) => k.id === id); if (c) { c.x = x; c.y = y; }
+      const c = this.cards.find((k) => k.id === id); if (!c) return;
+      if (track && !dragFrom.has(id)) dragFrom.set(id, { x: c.x, y: c.y });
+      c.x = x; c.y = y;
     },
-    addDocCard(docId: string, pos = { x: 0, y: 0 }) {
+    addDocCard(docId: string, pos = { x: 0, y: 0 }, planRunId?: number) {
       if (this.blocked()) return "";
-      const id = this.newId();
-      this.cards.push({ id, kind: "doc", docId, ...pos });
-      this.emit({ type: "add_doc", card_id: id, doc_id: docId });
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      this.cards.push({ ...o, id, kind: "doc", docId, ...pos });
+      this.emit({ type: "add_doc", card_id: id, doc_id: docId, ...o });
       return id;
     },
     addMemo(text: string, pos = { x: 0, y: 0 }, author?: string) {
@@ -1161,29 +1273,32 @@ export const useCanvas = defineStore("canvas", {
     editMemo(id: string, text: string) {
       const c = this.cards.find((x) => x.id === id) as MemoCard | undefined;
       if (!c || this.blocked() || this.notMyMemo(c.authorId, c.author)) return;
+      const from = c.text;
       c.text = text;
-      this.emit({ type: "edit_memo", card_id: id, text });
+      this.emit({ type: "edit_memo", card_id: id, text }, from);
     },
     // 카드 메모: 카드에 직접 적는 메모 (표·문서·비교·시각화·대시보드 카드)
     setCardMemo(id: string, text: string) {
       if (this.blocked()) return;
       const c = this.cards.find((x) => x.id === id); if (!c || (c.memo ?? "") === text) return;
       if (c.memo && this.notMyMemo(c.memoById, c.memoBy)) return;
+      const from = c.memo ?? "";
       c.memo = text; c.memoBy = text ? this.author : undefined; c.memoById = text ? this.user?.id : undefined;
-      this.emit({ type: "set_card_memo", card_id: id, text });
+      this.emit({ type: "set_card_memo", card_id: id, text }, from);
     },
     setLinkMemo(id: string, text: string) {
       if (this.blocked()) return;
       const l = this.links.find((x) => x.id === id); if (!l || (l.memo ?? "") === text) return;
       if (l.memo && this.notMyMemo(l.memoById, l.memoBy)) return;
+      const from = l.memo ?? "";
       l.memo = text; l.memoBy = text ? this.author : undefined; l.memoById = text ? this.user?.id : undefined;
-      this.emit({ type: "set_link_memo", link_id: id, text });
+      this.emit({ type: "set_link_memo", link_id: id, text }, from);
     },
-    addDash(panel: string, pos = { x: 0, y: 0 }) {
+    addDash(panel: string, pos = { x: 0, y: 0 }, planRunId?: number) {
       if (this.blocked()) return "";
-      const id = this.newId();
-      this.cards.push({ id, kind: "dash", panel, ...pos });
-      this.emit({ type: "add_dash", card_id: id, panel });
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      this.cards.push({ ...o, id, kind: "dash", panel, ...pos });
+      this.emit({ type: "add_dash", card_id: id, panel, ...o });
       return id;
     },
     addLink(source: string, target: string): string | undefined {
@@ -1202,10 +1317,13 @@ export const useCanvas = defineStore("canvas", {
       if (l.memo && this.notMyMemo(l.memoById, l.memoBy)) return;
       if (source === target || this.links.some((x) => x.id !== id && ((x.source === source && x.target === target) || (x.source === target && x.target === source)))) return;
       const memo = l.memo;
-      this.removeLink(id);
-      const nid = this.addLink(source, target);
-      if (nid && memo) this.setLinkMemo(nid, memo);
-      return nid;
+      recordPaused = true;  // 다시 잇기는 되돌리기 기록에 넣지 않는다(끊은 선을 되살리는 것은 범위 밖, #614)
+      try {
+        this.removeLink(id);
+        const nid = this.addLink(source, target);
+        if (nid && memo) this.setLinkMemo(nid, memo);
+        return nid;
+      } finally { recordPaused = false; }
     },
     removeLink(id: string) {
       if (this.blocked()) return;
@@ -1232,17 +1350,110 @@ export const useCanvas = defineStore("canvas", {
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.sources = c.sources.filter((s) => s !== id);
       this.emit({ type: "remove_card", card_id: id });
     },
+    /** 비교 카드에서 원본 표를 뺀다: 지우고 남은 원본으로 다시 만든다. 다시 잇기처럼 되돌리기 기록에 넣지 않는다(#614) */
+    replaceCompareSources(id: string, sources: string[], pos: { x: number; y: number }) {
+      recordPaused = true;
+      try {
+        this.remove(id);
+        if (!this.cards.some((x) => x.id === id)) this.createCompare(sources, false, pos);  // 남의 메모가 있으면 지워지지 않는다
+      } finally { recordPaused = false; }
+    },
+    undo() { this.replayUndo(true); },
+    redo() { this.replayUndo(false); },
+    /** 되돌리기(back) · 다시 실행. 그사이 캔버스가 바뀌어 맞지 않으면 안내하고 그 항목을 기록에서 뺀다 */
+    replayUndo(back: boolean) {
+      const stack = back ? undoStack : redoStack;
+      if (!stack.length || !this.canEdit) return;
+      const entry = stack.pop()!;
+      openEntry = null;
+      // 묶음의 모든 조작을 먼저 확인하고, 하나라도 맞지 않으면 아무것도 바꾸지 않는다(AI 카드 구성 일부만 지워지지 않게)
+      const ids = new Set(entry.flatMap((op) => op.t === "add" || op.t === "link" ? [op.id] : []));
+      let ok = entry.every((op) => this.undoReady(op, back, ids));
+      recordPaused = true; replayEntry = entry;
+      try {
+        if (ok) for (const op of back ? [...entry].reverse() : entry) if (!this.replayOp(op, back)) { ok = false; break; }
+      } finally { recordPaused = false; replayEntry = null; }
+      if (ok) (back ? redoStack : undoStack).push(entry);
+      else this.error = UNDO_FAILED;
+    },
+    /** 되돌리기 · 다시 실행 전 확인: 지금 상태가 내가 바꾼 그대로인지. ids는 같은 묶음에서 함께 지우거나 만드는 카드 · 선 */
+    undoReady(op: UndoOp, back: boolean, ids: Set<string>): boolean {
+      const card = (id: string) => this.cards.find((c) => c.id === id), link = (id: string) => this.links.find((l) => l.id === id);
+      const othersMemo = (x?: { memo?: string; memoById?: number; memoBy?: string }) => !!x?.memo && !this.ownsMemo(x.memoById, x.memoBy);
+      if (op.t === "move") {
+        const c = card(op.id), now = back ? op.to : op.from;
+        return !!c && c.x === now.x && c.y === now.y;
+      }
+      if (op.t === "text") return undoText(this, op) === (back ? op.to : op.from);
+      if (op.t === "add") {
+        if (!back) return !!op.snap && !card(op.id);
+        const c = card(op.id);
+        // 기록에 없는 선이 닿았거나 다른 비교 카드가 원본으로 쓰면 지우지 않는다(다른 사람의 작업까지 사라지므로)
+        return !!c && !othersMemo(c) && this.links.every((l) => (l.source !== op.id && l.target !== op.id) || ids.has(l.id))
+          && this.cards.every((x) => (x.kind !== "compare" && x.kind !== "chart") || !x.sources.includes(op.id) || ids.has(x.id));
+      }
+      if (back) { const l = link(op.id); return !!l && !othersMemo(l); }
+      const l = op.snap, has = (id: string) => !!card(id) || ids.has(id);
+      return !!l && !link(op.id) && has(l.source) && has(l.target);
+    },
+    replayOp(op: UndoOp, back: boolean): boolean {
+      const card = (id: string) => this.cards.find((c) => c.id === id), link = (id: string) => this.links.find((l) => l.id === id);
+      const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+      if (op.t === "move") {
+        const c = card(op.id), [now, go] = back ? [op.to, op.from] : [op.from, op.to];
+        if (!c || c.x !== now.x || c.y !== now.y) return false;
+        this.move(op.id, go.x, go.y);
+        return true;
+      }
+      if (op.t === "text") {
+        const text = () => undoText(this, op);
+        const [now, go] = back ? [op.to, op.from] : [op.from, op.to];
+        if (text() !== now) return false;
+        if (op.type === "edit_memo") this.editMemo(op.id, go);
+        else if (op.type === "set_card_memo") this.setCardMemo(op.id, go);
+        else this.setLinkMemo(op.id, go);
+        return text() === go;
+      }
+      if (op.t === "add") {
+        if (back) {
+          const c = card(op.id); if (!c) return false;
+          op.snap = clone(c);
+          this.remove(op.id);  // 남의 메모가 달렸으면 remove가 막는다
+          return !card(op.id);
+        }
+        if (!op.snap || card(op.id)) return false;
+        const c = clone(op.snap);
+        if (c.kind === "compare" || c.kind === "chart") c.sources = c.sources.filter((s) => card(s));
+        outbox?.versions.delete(op.id);  // 새로 만든 카드의 글 버전은 처음부터
+        this.cards.push(c);
+        const o = cardOrigin(undefined, (c as CardOrigin).cardPlanRunId);  // 카드 구성 배치안 번호도 다시 싣는다
+        for (const e of replayEvents([c], [])) this.emit(ADD_TYPES.has(e.type) ? { ...e, ...o } : e);
+        return true;
+      }
+      if (back) {
+        const l = link(op.id); if (!l) return false;
+        op.snap = clone(l);
+        this.removeLink(op.id);  // 남의 선 메모가 달렸으면 removeLink가 막는다
+        return !link(op.id);
+      }
+      const l = op.snap;
+      if (!l || link(op.id) || !card(l.source) || !card(l.target)) return false;
+      outbox?.versions.delete(op.id);
+      this.links.push({ id: l.id, source: l.source, target: l.target });
+      this.emit({ type: "add_link", link_id: l.id, source: l.source, target: l.target });
+      return true;
+    },
     // 비교표: 고른 표 카드(ids, Shift 다중 선택) 또는 체크한 표 카드(예시 불러오기)
-    createCompare(ids?: string[], openChart = false, pos?: { x: number; y: number }) {
+    createCompare(ids?: string[], openChart = false, pos?: { x: number; y: number }, planRunId?: number) {
       if (this.blocked()) return null;
       const src = ids ? this.cards.filter((c): c is TableCard => c.kind === "table" && ids.includes(c.id)) : this.checked; if (src.length < 2) return null;
-      const id = this.newId();
+      const id = this.newId(), o = cardOrigin(undefined, planRunId);
       const x = pos?.x ?? (Math.max(...src.map((c) => c.x)) + 620);
       const y = pos?.y ?? Math.min(...src.map((c) => c.y));
       if (openChart) this.openCharts.add(id);
-      this.cards.push({ id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
+      this.cards.push({ ...o, id, kind: "compare", sources: src.map((c) => c.id), x, y, version: 0 });
       src.forEach((c) => (c.checked = false));
-      this.emit({ type: "create_compare", card_id: id, sources: src.map((c) => c.id) });
+      this.emit({ type: "create_compare", card_id: id, sources: src.map((c) => c.id), ...o });
       return id;
     },
     // 대응 확인 표시. accepted: true = 확인, null = 취소 (계산 결과는 바꾸지 않고 확인 표시만 기록)

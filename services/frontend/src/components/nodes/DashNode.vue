@@ -73,7 +73,7 @@ async function toggleExpand() {
 </script>
 
 <template>
-  <CardChrome v-if="card" :id="card.id" @flag="(id) => data.onFlag?.(id)" />
+  <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <button v-if="showExpand" type="button" class="expandev nodrag" :class="{ open: isExpanded }" :disabled="expanding"
     :data-tip="expandTip"
     :aria-label="isExpanded ? '근거 표 접기' : '근거 표 펼치기'" @click.stop="toggleExpand">

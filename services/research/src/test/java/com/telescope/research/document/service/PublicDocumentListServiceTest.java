@@ -51,7 +51,7 @@ class PublicDocumentListServiceTest {
     void setUp() {
         DataSyncService dataSync = Mockito.mock(DataSyncService.class);
         Mockito.when(dataSync.activeVersion()).thenAnswer(call -> dataVersionRepository.findByActiveTrue());
-        service = new PublicDocumentListService(dataSync, versionRepository, CLOCK);
+        service = new PublicDocumentListService(dataSync, versionRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
         jdbc.update("update app.data_version set is_active = false");
         jobId = job();
         active = dataVersion();
