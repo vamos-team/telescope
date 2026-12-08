@@ -1,97 +1,92 @@
+"""카드 구성 파이프라인(#615): 해석 → 도구 호출 루프 → 배치안 확인. 가짜 LLM·가짜 retrieval로 본다."""
+
 from datetime import date
 
 import pytest
-from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
+from job_shell.jobs.pipeline import JobContext, PipelineError
 
-from analysis.retrieval import RetrievalError
-from card_plan.pipeline import ACCOUNTS, NO_COMPANY, make_card_plan_pipeline
-from card_plan.retrieval import make_sources
-from tests.test_card_plan_gather import fake_sources
+from card_plan.llm import Reply
+from card_plan.pipeline import ACCOUNTS, NO_COMPANY, NO_DATA_VERSION, make_card_plan_pipeline
+from card_plan.verify import NO_PLAN
+from tests.card_plan_fakes import (
+    ALLOWED,
+    CTX,
+    IS_TABLE,
+    NOTE_TABLE,
+    FakeInterpretLLM,
+    FakeRetrieval,
+    ScriptedLLM,
+    call,
+)
 
-CTX = JobContext(job_id="j", as_of_date=date(2025, 12, 31), allowed_document_version_ids=frozenset({"88"}),
-                 data_version=DataVersionScope(id=1, duckdb_path="x", embed="m@c"), allowed_document_keys={"88": "ir:x@1"})
-ALLOWED = [{"document_id": "30", "document_version_id": "88"}]
+PAYLOAD = {"prompt": "SKT 해킹 사태로 영업이익 감소", "allowed_documents": ALLOWED, "canvas": None}
 
 
-class FakeLLM:
-    def __init__(self, companies=("SKT",)):
-        self.calls = 0
-        self.companies = list(companies)
-
-    def __call__(self, messages, schema):
-        self.calls += 1
-        if "picks" in schema.get("properties", {}):
-            return {"picks": [{"id": i, "reason": "관련"} for i in ("t1", "t2", "c1", "d1")]}
-        return {"companies": self.companies, "periods": ["2025Q3"], "accounts": ["op_income"],
-                "keywords": ["해킹"], "query": "SKT 해킹 영향"}
+def _script() -> ScriptedLLM:
+    return ScriptedLLM([
+        Reply(None, [call("search_filing_tables", {"q": "SKT 기타영업비용"}, 1),
+                     call("find_in_document", {"document_version_id": "88", "keywords": ["해킹", "침해"]}, 2)]),
+        Reply(None, [call("get_filing_table", {"table_id": IS_TABLE}, 3),
+                     call("get_filing_table", {"table_id": NOTE_TABLE}, 4)]),
+        Reply(None, [call("submit_plan", {
+            "cards": [{"key": "a", "kind": "table", "table_id": IS_TABLE, "rows": [0, 5], "cols": [0, 1],
+                       "reason": "영업이익이 줄어든 손익계산서"},
+                      {"key": "b", "kind": "table", "table_id": NOTE_TABLE, "rows": [3], "cols": [0, 1],
+                       "reason": "침해사고 대응 비용"},
+                      {"key": "c", "kind": "doc", "document_id": "30", "reason": "사고 대응 비용을 설명한 IR"}],
+            "links": [{"source": "c", "target": "b"}, {"source": "b", "target": "a"}]}, 5)]),
+    ])
 
 
 def test_pipeline_end_to_end_with_fakes():
-    fn = make_card_plan_pipeline(FakeLLM(), fake_sources(), ACCOUNTS)
-    out = fn(CTX, {"prompt": "SKT 해킹 사태로 영업이익 감소", "card_plan_run_id": "7", "allowed_documents": ALLOWED,
-                   "canvas": None})
-    assert set(out) == {"cards", "links", "meta"}
-    assert [c["kind"] for c in out["cards"]] == ["table", "table", "dash", "doc", "compare"]
-    assert out["links"] == [{"source": "p4", "target": "p5"}]
-    assert len({c["key"] for c in out["cards"]}) == len(out["cards"]) <= 30
+    retrieval = FakeRetrieval()
+    llm = _script()
+    out = make_card_plan_pipeline(FakeInterpretLLM(), llm, retrieval, ACCOUNTS)(CTX, PAYLOAD)
+    assert [c["kind"] for c in out["cards"]] == ["doc", "table", "table"]
+    assert out["cards"][0] == {"key": "p1", "kind": "doc", "documentId": "30", "reason": "사고 대응 비용을 설명한 IR"}
+    assert out["cards"][1]["tableId"] == IS_TABLE and out["cards"][1]["rows"] == [0, 5]
+    # 연결은 바뀐 임시 키로 옮겨지고 memo가 없다
+    assert out["links"] == [{"source": "p1", "target": "p3"}, {"source": "p3", "target": "p2"}]
+    assert out["meta"] == {"warnings": [], "droppedPicks": 0, "skippedExisting": 0, "toolCalls": 4}
+    # 범위는 도구 인자가 아니라 ctx로 간다
+    assert all("as_of_date" not in args for _, args in retrieval.calls)
+
+
+def test_user_message_has_interpretation_and_canvas():
+    llm = _script()
+    canvas = {"cards": [{"kind": "table", "tableId": "x:y", "rows": [1], "cols": [0], "memo": "사용자 글"}]}
+    make_card_plan_pipeline(FakeInterpretLLM(), llm, FakeRetrieval(), ACCOUNTS)(CTX, {**PAYLOAD, "canvas": canvas})
+    user = llm.seen[0][0][1]["content"]
+    assert '"companies": ["SKT"]' in user and '"canvas_cards": [{"kind": "table", "tableId": "x:y"}]' in user
+    assert "사용자 글" not in user
 
 
 def test_pipeline_no_company_is_empty_success():
-    llm = FakeLLM(companies=["삼성"])
-    out = make_card_plan_pipeline(llm, fake_sources(), ACCOUNTS)(CTX, {"prompt": "삼성 실적", "allowed_documents": [],
-                                                                       "canvas": None})
-    assert out == {"cards": [], "links": [], "meta": {"warnings": [NO_COMPANY], "droppedPicks": 0, "skippedExisting": 0}}
-    assert NO_COMPANY == "문장에서 회사(SKT, KT, LG유플러스, SK브로드밴드)를 찾지 못했습니다."
-    assert llm.calls == 1
+    llm = FakeInterpretLLM(companies=["삼성"])
+    tool_llm = ScriptedLLM([])
+    out = make_card_plan_pipeline(llm, tool_llm, FakeRetrieval(), ACCOUNTS)(CTX, {**PAYLOAD, "prompt": "삼성 실적"})
+    assert out == {"cards": [], "links": [], "meta": {"warnings": [NO_COMPANY], "droppedPicks": 0, "skippedExisting": 0,
+                                                      "toolCalls": 0}}
+    assert llm.calls == 1 and tool_llm.seen == []
 
 
-def test_pipeline_calls_llm_twice():
-    llm = FakeLLM()
-    make_card_plan_pipeline(llm, fake_sources(), ACCOUNTS)(CTX, {"prompt": "SKT 영업이익", "allowed_documents": ALLOWED,
-                                                                 "canvas": None})
-    assert llm.calls == 2
+def test_pipeline_without_plan_warns():
+    out = make_card_plan_pipeline(FakeInterpretLLM(), ScriptedLLM([]), FakeRetrieval(), ACCOUNTS)(CTX, PAYLOAD)
+    assert out["cards"] == [] and out["meta"]["warnings"] == [NO_PLAN]
+
+
+def test_pipeline_without_data_version_hides_table_tools():
+    ctx = JobContext(job_id="j", as_of_date=CTX.as_of_date, allowed_document_version_ids=CTX.allowed_document_version_ids,
+                     data_version=None, allowed_document_keys=CTX.allowed_document_keys)
+    llm = ScriptedLLM([])
+    out = make_card_plan_pipeline(FakeInterpretLLM(), llm, FakeRetrieval(), ACCOUNTS)(ctx, PAYLOAD)
+    tools = llm.seen[0][1]
+    assert "get_filing_table" not in tools and "list_dashboard_panels" not in tools and "find_in_document" in tools
+    assert out["meta"]["warnings"][0] == NO_DATA_VERSION
 
 
 def test_pipeline_needs_as_of_date():
     ctx = JobContext(job_id="j", as_of_date=None, allowed_document_version_ids=frozenset())
     with pytest.raises(PipelineError, match="기준 시점이 없습니다."):
-        make_card_plan_pipeline(FakeLLM(), fake_sources(), ACCOUNTS)(ctx, {"prompt": "SKT", "allowed_documents": []})
-
-
-class RecordingClient:
-    def __init__(self, fail=None):
-        self.calls = []
-        self.fail = fail
-
-    def call(self, ctx, tool, args):
-        self.calls.append((ctx, tool, args))
-        if self.fail:
-            raise RetrievalError(self.fail, {"code": self.fail})
-        return {"rows": [], "articles": []}
-
-
-def test_make_sources_passes_tool_names():
-    client = RecordingClient()
-    src = make_sources(client, embedder=None)
-    src.news(CTX, {"corp_code": "00159023", "keywords": ["해킹"]})
-    src.financials(CTX, {"corp_code": "00159023", "accounts": ["op_income"]})
-    assert [c[1] for c in client.calls] == ["search_news", "query_financials"]
-    assert src.search(CTX, "q", "SKT", None) == []
-
-
-def test_make_sources_turns_retrieval_errors_into_pipeline_error():
-    src = make_sources(RecordingClient(fail="INVALID_SCOPE"), embedder=None)
-    with pytest.raises(PipelineError):
-        src.financials(CTX, {"corp_code": "00159023", "accounts": ["op_income"]})
-
-
-def test_make_sources_news_failure_is_unavailable_not_error():
-    src = make_sources(RecordingClient(fail="INTERNAL"), embedder=None)
-    assert src.news(CTX, {"corp_code": "00159023", "keywords": ["해킹"]}) == {"articles": [], "unavailable": True}
-
-
-def test_make_sources_news_timeout_is_unavailable():
-    class Slow(RecordingClient):
-        def call(self, ctx, tool, args):
-            raise TimeoutError
-    assert make_sources(Slow(), embedder=None).news(CTX, {"corp_code": "x", "keywords": ["k"]})["unavailable"] is True
+        make_card_plan_pipeline(FakeInterpretLLM(), ScriptedLLM([]), FakeRetrieval(), ACCOUNTS)(ctx, PAYLOAD)
+    assert date(2025, 12, 31) == CTX.as_of_date
