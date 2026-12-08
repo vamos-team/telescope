@@ -23,7 +23,7 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { recommendPrompt, stellaSay, type StellaRecommend } from "./components/stellaPrompt";
+import { aiNoteSeen, markAiNoteSeen, recommendPrompt, stellaSay, type StellaRecommend } from "./components/stellaPrompt";
 import { isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX } from "./components/summaryCard";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
@@ -574,9 +574,13 @@ const stella = computed(() => stellaSay({
   busy: promptBusy.value, mode: summaryJob.value ? "summary" : "plan", jobStatus: promptJobStatus.value, elapsedSec: promptElapsed.value, quarter: cv.pageQuarter,
   feedback: promptFeedback.value, retryLabel: pendingPromptSave.value || summarySaveFailed.value ? "다시 저장" : undefined,
   result: promptResult.value, recommend: stellaRec.value, notice: stellaNotice.value,
+  aiNote: aiNoteDue.value ? (summaryJob.value ? EXTERNAL_AI_SUMMARY_NOTICE : EXTERNAL_AI_PROMPT_NOTICE) : undefined,
 }));
 // 입력창 아래 외부 AI 전송 안내(#290, #553): 정리 모드면 근거 카드 수와 정리용 문구
-const promptNote = computed(() => (summaryJob.value ? `근거 ${summaryJob.value.sources.length}장 · ${EXTERNAL_AI_SUMMARY_NOTICE}` : EXTERNAL_AI_PROMPT_NOTICE));
+// 외부 AI 전송 안내(#290, #628): 이 브라우저에서 처음 한 번만 말풍선으로 알린다. 말한 순간 기록하고, 그 입력창이 닫힐 때까지는 계속 보인다
+const aiNoteDue = ref(!aiNoteSeen());
+watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });
+watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false; });
 const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
@@ -1482,6 +1486,8 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               <p>{{ stella.text }}</p>
               <ul v-if="stella.lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b>: {{ l.reason }}</li></ul>
               <small v-if="stella.sub" :aria-hidden="promptBusy ? 'true' : undefined">{{ stella.sub }}</small>
+              <!-- 외부 AI 전송 안내: 이 브라우저에서 처음 한 번만 말한다 -->
+              <small v-if="stella.note" class="stella-note">{{ stella.note }}</small>
               <button v-if="stella.retry" type="button" class="stella-retry" @click="retryPromptAction">{{ stella.retry }}</button>
             </div>
           </Transition>
@@ -1493,7 +1499,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               v-model:prompt="promptText"
               :busy="promptBusy"
               :mode="summaryJob ? 'summary' : 'plan'"
-              described-by="stella-say prompt-ai-note"
+              described-by="stella-say"
               @submit="submitPrompt"
               @cancel-job="cancelPromptJob"
               @close="closePrompt"
@@ -1502,8 +1508,6 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <button type="button" class="prompt-x" aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="closePrompt(true)">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></svg></button>
           </div>
-          <!-- 외부 AI 전송 안내는 입력창 아래에 그대로 둔다(AGENTS.md 4장: 전송 사실을 화면에서 알린다). 좁으면 말줄임, 전체 문장은 title -->
-          <p id="prompt-ai-note" class="prompt-note" role="note" :title="promptNote">{{ promptNote }}</p>
         </div>
       </Transition>
     </div>

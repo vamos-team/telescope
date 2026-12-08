@@ -1,7 +1,8 @@
 // #628 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PLAN_EXAMPLE, STELLA_GREETING, caretToEnd, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { PLAN_EXAMPLE, STELLA_GREETING, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { EXTERNAL_AI_PROMPT_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../../sync/config";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
 import chipsSource from "../SelectionChips.vue?raw";
@@ -59,11 +60,34 @@ describe("입력창 동작", () => {
     expect(css("domains/workspace.css")).toMatch(/\.prompt-row \{[^}]*grid-template-columns: 52px minmax\(0, 620px\) 52px;/s);
     expect(barSource).toMatch(/if \(e\.key === "Escape"\) \{[\s\S]*?emit\("close", true\);/);
     expect(barSource).toMatch(/if \(e\.key === "Enter" && !e\.shiftKey && !e\.isComposing\) \{[\s\S]*?emit\("submit"\)/);
-    // 외부 AI 전송 안내는 입력창 아래 줄에 그대로 두고(AGENTS.md 4장) 입력칸 설명으로 잇는다
+    // 입력창 아래에 안내 줄을 두지 않는다. 입력칸은 말풍선의 말로 설명된다
     expect(barSource).toContain(':aria-describedby="describedBy"');
-    expect(appSource).toContain('described-by="stella-say prompt-ai-note"');
-    expect(appSource).toContain('<p id="prompt-ai-note" class="prompt-note" role="note" :title="promptNote">{{ promptNote }}</p>');
-    expect(appSource).toContain("summaryJob.value ? `근거 ${summaryJob.value.sources.length}장 · ${EXTERNAL_AI_SUMMARY_NOTICE}` : EXTERNAL_AI_PROMPT_NOTICE");
+    expect(appSource).toContain('described-by="stella-say"');
+    expect(appSource + barSource + css("domains/workspace.css")).not.toMatch(/prompt-note|prompt-ai-note|cpbar-note/);
+  });
+
+  it("외부 AI 전송 안내는 말풍선이 같은 브라우저에서 처음 한 번만 말한다(정리 · 카드 구성 모두, 저장소를 못 써도 동작)", () => {
+    expect(EXTERNAL_AI_SUMMARY_NOTICE).toBe("고른 카드 내용 · 메모와 지시는 정리를 위해 외부 AI 서비스(OpenAI)로 전송돼요.");
+    expect(EXTERNAL_AI_PROMPT_NOTICE).toBe("입력한 문장은 카드 구성을 위해 외부 AI 서비스(OpenAI)로 전송돼요.");
+    // 추천을 말할 때(실행 전)만 덧붙이고, 안내할 것이 없으면 note를 두지 않는다
+    expect(stellaSay({ ...base, aiNote: EXTERNAL_AI_PROMPT_NOTICE })).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요", note: EXTERNAL_AI_PROMPT_NOTICE });
+    expect(stellaSay(base)).not.toHaveProperty("note");
+    expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", aiNote: EXTERNAL_AI_PROMPT_NOTICE })).not.toHaveProperty("note");
+    // 한 번 알리면 기록해 다시 띄우지 않는다
+    localStorage.removeItem("telescope-stella-ai-note");
+    expect(aiNoteSeen()).toBe(false);
+    markAiNoteSeen();
+    expect(aiNoteSeen()).toBe(true);
+    // 저장소가 막혀 있어도 던지지 않는다(알리지 않은 것으로 봄)
+    const real = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new Error("blocked"); } });
+    try { expect(aiNoteSeen()).toBe(false); expect(() => markAiNoteSeen()).not.toThrow(); }
+    finally { Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: real }); }
+    // 화면: 말한 순간 기록하고, 그 입력창이 닫힐 때까지는 계속 보인다
+    expect(appSource).toContain("aiNote: aiNoteDue.value ? (summaryJob.value ? EXTERNAL_AI_SUMMARY_NOTICE : EXTERNAL_AI_PROMPT_NOTICE) : undefined,");
+    expect(appSource).toContain("watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });");
+    expect(appSource).toContain("watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false; });");
+    expect(appSource).toContain('<small v-if="stella.note" class="stella-note">{{ stella.note }}</small>');
   });
 
   it("추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다", () => {
@@ -78,9 +102,9 @@ describe("입력창 동작", () => {
   it("stella는 말풍선으로 말하고 진행 · 결과 토스트를 따로 띄우지 않는다", () => {
     expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
     expect(appSource).not.toMatch(/v-else-if="promptResult"|ph-ask|promptAsk/);
-    // 위에서부터 고른 카드 목록 → 말풍선(가운데) → [stella · 입력창 · 닫기] → 외부 AI 안내
+    // 위에서부터 고른 카드 목록 → 말풍선(가운데) → [stella · 입력창 · 닫기]
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'));
-    const order = ['<SelectionChips v-if="showPicked"', 'id="stella-say"', 'class="prompt-row"', 'id="prompt-ai-note"'].map((k) => layer.indexOf(k));
+    const order = ['<SelectionChips v-if="showPicked"', 'id="stella-say"', 'class="prompt-row"'].map((k) => layer.indexOf(k));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(order[0]).toBeGreaterThan(0);
     expect(css("domains/workspace.css")).toMatch(/\.stella-say \{[^}]*text-align: center;/s);

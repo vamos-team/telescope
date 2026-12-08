@@ -368,7 +368,7 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-4) var(--space-2);  /* 맨 아래 줄은 외부 AI 전송 안내 */
+  padding: 0 var(--space-4) var(--space-3);  /* 입력창 아래 12: 닫혀 있을 때의 하단 바와 같은 높이 */
   pointer-events: none;
 }
 
@@ -424,27 +424,6 @@
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
-}
-
-/* 외부 AI 전송 안내(#290, #553): 입력창 아래 한 줄. 좁아지면 말줄임(전체 문장은 title), 모바일 폭에서는 줄바꿈해 끝까지 보인다 */
-.prompt-note {
-  position: relative;
-  max-width: 100%;
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.35;
-  color: var(--text-placeholder);
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@media (max-width: 480px) {
-  .prompt-note {
-    white-space: normal;
-    overflow: visible;
-  }
 }
 
 /* 바닥 그라데이션(#628): 하단 바 · 입력창이 캔버스 바탕에서 떠오르듯 보이게, 위는 투명하고 아래로 갈수록 캔버스 바탕색이 된다.

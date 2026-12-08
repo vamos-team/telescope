@@ -66,7 +66,8 @@ export function setAccessToken(token: string | null) {
 }
 export const EXTERNAL_AI_EVALUATION_NOTICE =
   `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
+// stella 말풍선이 같은 브라우저에서 처음 한 번만 말하는 안내(#628). 말풍선 말투(해요체)로 쓴다
 export const EXTERNAL_AI_PROMPT_NOTICE =
-  `입력한 문장은 관련 카드 구성을 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송됩니다.`;
+  `입력한 문장은 카드 구성을 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;
 export const EXTERNAL_AI_SUMMARY_NOTICE =
-  `고른 카드의 내용 · 메모와 입력한 지시는 정리를 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송됩니다.`;
+  `고른 카드 내용 · 메모와 지시는 정리를 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;

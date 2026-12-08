@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 화면 아래에 열린 채 고정되는 stella(AI) 입력창(#528, #628). 하단 중앙바 자리를 대신한다.
 // 안내 문구는 입력창 안에 두지 않는다: 질문 · 추천 · 진행 · 결과 · 오류는 입력창 위 stella 말풍선(App)이 말한다.
-// 캔버스 바탕을 눌러도 접히지 않고, Esc나 입력창 밖 오른쪽 × 버튼(App)으로만 닫힌다. 외부 AI 전송 안내는 입력창 아래 줄(App)에 둔다. 같은 입력창을 AI 카드 구성(plan)과 AI 정리(summary)가 함께 쓴다.
+// 캔버스 바탕을 눌러도 접히지 않고, Esc나 입력창 밖 오른쪽 × 버튼(App)으로만 닫힌다. 외부 AI 전송 안내도 말풍선이 처음 한 번만 말한다. 같은 입력창을 AI 카드 구성(plan)과 AI 정리(summary)가 함께 쓴다.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { caretToEnd } from "./stellaPrompt";
 import { SUMMARY_INSTRUCTION_MAX } from "./summaryCard";

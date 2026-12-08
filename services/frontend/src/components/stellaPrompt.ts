@@ -29,7 +29,7 @@ export function recommendPrompt(evidenceCount: number, regenerate?: string | nul
   return { mode: "plan", text: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: RUN_AS.plan };
 }
 
-export interface StellaSay { tone: "ask" | "busy" | "info" | "warn" | "error"; text: string; sub?: string; lines?: { label: string; reason: string }[]; retry?: string }
+export interface StellaSay { tone: "ask" | "busy" | "info" | "warn" | "error"; text: string; sub?: string; note?: string; lines?: { label: string; reason: string }[]; retry?: string }
 
 /**
  * 말풍선에 띄울 말. 진행 중 → 실패 · 빈 결과 → 결과 안내 → 평소(추천) 순으로 고른다.
@@ -39,6 +39,8 @@ export function stellaSay(s: {
   feedback: { kind: "error" | "empty"; text: string } | null; retryLabel?: string;
   result: { summary: string; reasons: { label: string; reason: string }[] } | null;
   recommend: StellaRecommend; notice?: string;
+  /** 외부 AI 전송 안내: 이 브라우저에서 아직 알리지 않았을 때만 넘긴다. 실행 전(추천을 말할 때)에 함께 말한다 */
+  aiNote?: string;
 }): StellaSay {
   if (s.busy) {
     return { tone: "busy", text: (s.mode === "summary" ? summaryProgressMessage : promptProgressMessage)(s.jobStatus, s.elapsedSec),
@@ -46,7 +48,16 @@ export function stellaSay(s: {
   }
   if (s.feedback) return { tone: s.feedback.kind === "error" ? "error" : "warn", text: s.feedback.text, retry: s.feedback.kind === "error" ? (s.retryLabel || "다시 시도") : undefined };
   if (s.result) return { tone: "info", text: s.result.summary, lines: s.result.reasons.length ? s.result.reasons : undefined };
-  return { tone: "ask", text: s.recommend.say, sub: s.notice || s.recommend.runAs };
+  return { tone: "ask", text: s.recommend.say, sub: s.notice || s.recommend.runAs, ...(s.aiNote ? { note: s.aiNote } : {}) };
+}
+
+// 외부 AI 전송 안내를 이 브라우저에서 이미 알렸는지. 저장소를 못 쓰면(시크릿 모드 등) 알리지 않은 것으로 보고, 그 탭에서는 열 때마다 한 번씩 알린다
+const AI_NOTE_KEY = "telescope-stella-ai-note";
+export function aiNoteSeen(): boolean {
+  try { return localStorage.getItem(AI_NOTE_KEY) === "1"; } catch { return false; }
+}
+export function markAiNoteSeen(): void {
+  try { localStorage.setItem(AI_NOTE_KEY, "1"); } catch { /* 저장 못 해도 동작은 그대로 */ }
 }
 
 /** 입력칸의 커서를 글 끝에 둔다(선택 없음). */
