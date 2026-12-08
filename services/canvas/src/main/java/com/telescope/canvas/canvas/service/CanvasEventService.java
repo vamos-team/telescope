@@ -394,12 +394,21 @@ public class CanvasEventService {
             return false;
         }
         CanvasLink link = found.get();
+        String text = f.string("text");
+        // AI 정리 카드의 근거 선에는 메모를 달지 않는다(#630, canvas.md D32). 빈 값(지우기)은 받아 예전 메모를 지울 수 있게 한다
+        if (!text.isBlank() && (isSummary(b, link.getSourceCardId()) || isSummary(b, link.getTargetCardId()))) {
+            throw f.invalid("linkId", "AI 정리 카드에 닿은 선에는 메모를 달 수 없습니다");
+        }
         if (link.getMemo() != null) {
             requireMemoAuthor(b, link.getMemoBy());
         }
         requireVersion(f, link.getId(), "memo", link.getMemo(), link.getMemoVersion());
-        b.memoVersion(link.getId(), link.changeMemo(f.string("text"), b.userId));
+        b.memoVersion(link.getId(), link.changeMemo(text, b.userId));
         return true;
+    }
+
+    private boolean isSummary(Batch b, UUID cardId) {
+        return card(b, cardId).filter(c -> c.getKind() == CardKind.SUMMARY).isPresent();
     }
 
     /**

@@ -670,6 +670,36 @@ class CanvasEventServiceTest {
     }
 
     @Test
+    void 정리_카드에_닿은_선에는_메모를_달_수_없고_빈_값으로_지우기는_받는다() {
+        UUID table = addTable(owner);
+        UUID summary = UUID.randomUUID();
+        UUID evidence = UUID.randomUUID();
+        UUID plain = UUID.randomUUID();
+        UUID other = addTable(owner);
+        eventService.apply(canvasId, owner, batch(
+                event("add_summary", "cardId", summary, "summaryRunId", 31, "text", "정리"),
+                event("add_link", "linkId", evidence, "source", table, "target", summary),
+                event("add_link", "linkId", plain, "source", table, "target", other)));
+        int before = events().size();
+
+        // 어느 쪽 끝이 정리 카드여도(stella처럼 화면을 거치지 않은 요청도) 묶음 전체를 400으로 거절한다
+        assertThatThrownBy(() -> eventService.apply(canvasId, editor, batch(
+                event("set_link_memo", "linkId", plain, "text", "같은 묶음의 다른 선", "baseVersion", 0),
+                event("set_link_memo", "linkId", evidence, "text", "근거 선 메모", "baseVersion", 0))))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        assertThat(events()).hasSize(before);
+
+        // 빈 값은 지우기라 받는다(이 규칙 전에 달린 메모를 지울 수 있게)
+        eventService.apply(canvasId, owner, batch(event("set_link_memo", "linkId", evidence, "text", "", "baseVersion", 0)));
+        // 정리 카드가 없는 선은 그대로 메모를 단다
+        eventService.apply(canvasId, editor, batch(event("set_link_memo", "linkId", plain, "text", "표끼리", "baseVersion", 0)));
+        assertThat(canvasService.open(canvasId, owner).links()).anySatisfy(l -> {
+            assertThat(l.id()).isEqualTo(plain);
+            assertThat(l.memo()).isEqualTo("표끼리");
+        });
+    }
+
+    @Test
     void 지워진_정리_카드를_다시_생성하는_이벤트는_무시한다() {
         UUID summary = UUID.randomUUID();
         eventService.apply(canvasId, owner, batch(
