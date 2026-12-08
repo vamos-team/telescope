@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig } from 'vite'
@@ -19,6 +20,8 @@ export default defineConfig(({ mode }) => ({
     vue(),
     vueDevTools(),
   ],
+  // Node 22에 없는 sessionStorage·localStorage를 테스트에서 채움
+  test: { setupFiles: ['./src/__tests__/setup.ts'] },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
