@@ -19,6 +19,7 @@ import SourceOverlay from "./SourceOverlay.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 import CompanyTag from "./CompanyTag.vue";
 import NewsCard from "./NewsCard.vue";
+import { needsNewsLoad } from "./newsBrowse";
 import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
@@ -267,18 +268,18 @@ watch(() => props.open, (o) => { if (o) { q.value = ""; sq.value = ""; } });
 
 // 공시·뉴스 탭 관련 뉴스: 서버 모드는 캔버스 회사로 뉴스 목록 API(#612), 로컬은 예시 추천
 const browseNews = ref<Doc[]>([]), newsCapped = ref(false), newsSt = ref<"" | "loading" | "error">("");
-let newsRun = 0;
+let newsRun = 0, newsKey: string | null = null;
 async function loadBrowseNews() {
   const id = ++newsRun;
+  newsKey = companies.value.join();
   newsSt.value = "loading";
   try {
     const xs = await api.newsByCompany(companies.value);
     if (id === newsRun) { browseNews.value = xs.docs; newsCapped.value = xs.capped; newsSt.value = ""; }
   } catch { if (id === newsRun) newsSt.value = "error"; }
 }
-watch([tab, () => props.open, () => companies.value.join()], ([t, o], old) => {
-  if (!SERVER_DOCS || !o || t !== "docs") return;
-  if (!old || old[2] !== companies.value.join() || (!browseNews.value.length && newsSt.value !== "loading")) loadBrowseNews();
+watch([tab, () => props.open, () => companies.value.join()], ([t, o, key]) => {
+  if (SERVER_DOCS && o && t === "docs" && needsNewsLoad(key, newsKey, browseNews.value.length > 0, newsSt.value)) loadBrowseNews();
 }, { immediate: true });
 const news = computed(() => SERVER_DOCS ? browseNews.value : api.recommend(companies.value, tags.value, ["news"]).map((x) => x.doc));
 const newsAfter = (d: Doc) => docAfterCutoff(d, cv.pageQuarter);
