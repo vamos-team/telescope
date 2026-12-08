@@ -155,7 +155,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ai-server == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -220,6 +220,19 @@ jobs:
             echo "base 빌드·푸시: $BASE_TAG"
             docker buildx build --platform linux/amd64 -f services/ingestion-worker/base.Dockerfile -t "$BASE_IMAGE:$BASE_TAG" --push .
           fi
+      - uses: actions/cache@v4
+        if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
+        with:
+          path: ~/.cache/hf-ingest
+          key: hf-ingest-${{ hashFiles('services/ingestion-worker/requirements.txt') }}
+      - name: ingestion-worker Test
+        if: ${{ needs.changes.outputs.ai_ingest == 'true' }}
+        run: |
+          mkdir -p ~/.cache/hf-ingest
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e HF_HOME=/hf -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD:/src:ro" -v "$HOME/.cache/hf-ingest:/hf" -w /src/services/ingestion-worker \
+            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests'
       - name: agent base 이미지 준비(requirements가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         run: |
