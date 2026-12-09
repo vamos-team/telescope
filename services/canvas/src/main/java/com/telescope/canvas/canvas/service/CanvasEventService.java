@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * 캔버스 이벤트 묶음을 저장한다. 규약은 {@code docs/backend/api-spec.md} 5장, 결정 이유는 {@code docs/backend/canvas.md}.
@@ -55,12 +56,16 @@ public class CanvasEventService {
     private static final String LAYER_WORKSPACE = "L2_workspace";
     private static final String LAYER_EDITS = "L3_edits";
     private static final List<String> LAYER_ORDER = List.of(LAYER_SOURCES, LAYER_WORKSPACE, LAYER_EDITS);
-    /** 정리 카드 글({@code text}, 첫 주장) 최대 길이(#630). 넘으면 잘라 저장한다(전체 글은 research 정리 실행에 있다). */
+    /**
+     * AI 카드 글({@code text}) 최대 길이. 정리 카드(#630)와 애널리스트 의견 카드(#657)가 같이 쓴다. 넘으면 잘라 저장한다
+     * (전체 글은 research 실행에 있다).
+     */
     static final int SUMMARY_TEXT_MAX = 500;
 
     /**
-     * 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동, AI 정리 카드 {@code add_summary}·{@code update_summary})는 컨텍스트에
-     * 영향이 없다. 정리 카드는 AI가 쓴 글이라 검토 입력이 아니다(#630, agent-summary.md 8.3).
+     * 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동, AI 정리 카드 {@code add_summary}·{@code update_summary}, 애널리스트 의견
+     * 카드 {@code add_analyst_view}·{@code update_analyst_view})는 컨텍스트에 영향이 없다. 두 카드는 AI가 쓴 글이라 검토 입력이
+     * 아니다(#630, agent-summary.md 8.3, #657 canvas.md D33).
      */
     private static final Map<String, String> LAYER_OF = Map.ofEntries(
             Map.entry("add_card", LAYER_SOURCES), Map.entry("add_doc", LAYER_SOURCES),
@@ -160,7 +165,10 @@ public class CanvasEventService {
             case "create_compare" -> addCompare(b, f);
             case "add_memo" -> addMemo(b, f);
             case "add_summary" -> addCard(b, f, CardKind.SUMMARY, summaryProps(f, raw));
-            case "update_summary" -> updateSummary(b, f, raw);
+            case "update_summary" -> updateAiCard(b, f, CardKind.SUMMARY, () -> summaryProps(f, raw), "AI 정리 카드가 아닙니다");
+            case "add_analyst_view" -> addCard(b, f, CardKind.ANALYST_VIEW, analystViewProps(f, raw));
+            case "update_analyst_view" -> updateAiCard(b, f, CardKind.ANALYST_VIEW, () -> analystViewProps(f, raw),
+                    "애널리스트 의견 카드가 아닙니다");
             case "add_rows" -> updateTable(b, f, p -> p.put("rows", union(p.get("rows"), f.integers("rows"))));
             case "remove_row" -> updateTable(b, f, p -> p.put("rows", without(p.get("rows"), f.integer("r"))));
             case "select_period" -> updateTable(b, f, p -> p.put("vcol", f.integer("c")));
@@ -243,17 +251,29 @@ public class CanvasEventService {
     private static Map<String, Object> summaryProps(EventFields f, Map<String, Object> raw) {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("summaryRunId", f.positiveId("summaryRunId"));
-        p.put("text", summaryText(f));
+        p.put("text", aiCardText(f));
         // 이벤트 기록·실시간 메시지에도 저장한 글을 실어, 다른 화면과 새로 고친 화면이 같은 글을 보게 한다
         raw.put("text", p.get("text"));
         return p;
     }
 
     /**
-     * 정리 카드 글. 앞뒤 공백을 빼고 비면 거절하고, {@value #SUMMARY_TEXT_MAX}자(코드 포인트)를 넘으면 잘라 저장한다.
-     * 표시용 한 줄이고 전체 글은 research에 있어, 길다고 묶음(근거 선 포함)을 통째로 거절하지 않는다.
+     * 애널리스트 의견 카드의 필드(#657, canvas.md D33): research 애널리스트 의견 실행 번호({@code analystViewRunId})와 요약
+     * 제목({@code text}). 정리 카드와 같이 실행이 이 캔버스 것인지는 확인하지 않는다.
      */
-    private static String summaryText(EventFields f) {
+    private static Map<String, Object> analystViewProps(EventFields f, Map<String, Object> raw) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("analystViewRunId", f.positiveId("analystViewRunId"));
+        p.put("text", aiCardText(f));
+        raw.put("text", p.get("text"));
+        return p;
+    }
+
+    /**
+     * AI 카드(정리·애널리스트 의견) 글. 앞뒤 공백을 빼고 비면 거절하고, {@value #SUMMARY_TEXT_MAX}자(코드 포인트)를 넘으면
+     * 잘라 저장한다. 표시용 한 줄이고 전체 글은 research에 있어, 길다고 묶음(근거 선 포함)을 통째로 거절하지 않는다.
+     */
+    private static String aiCardText(EventFields f) {
         String text = f.string("text").strip();
         if (text.isEmpty()) {
             throw f.invalid("text", "비어 있을 수 없습니다");
@@ -265,20 +285,25 @@ public class CanvasEventService {
     }
 
     /**
-     * 다시 생성(#630): 정리 카드가 새 실행을 가리키게 {@code summaryRunId}·{@code text}를 바꾼다. 위치·만든 곳·카드 메모는 그대로다.
-     * 사용자가 글을 고치는 이벤트가 아니다(정리 글은 AI가 쓴 글이고 고치지 않는다). 지운 카드면 무시한다.
+     * 다시 생성(정리 #630, 애널리스트 의견 #657): AI 카드가 새 실행을 가리키게 실행 번호·{@code text}를 바꾼다. 위치·만든 곳·카드
+     * 메모는 그대로다. 사용자가 글을 고치는 이벤트가 아니다(AI가 쓴 글이고 고치지 않는다). 지운 카드면 무시하고, 다른 종류면 거절한다.
+     *
+     * @param kind     바꿀 수 있는 카드 종류
+     * @param newProps 새 실행 번호와 글. 카드가 있고 종류가 맞을 때만 읽는다(지운 카드면 필드를 확인하지 않고 무시)
+     * @param notKind  다른 종류 카드일 때 오류 문구
      */
-    private boolean updateSummary(Batch b, EventFields f, Map<String, Object> raw) {
+    private boolean updateAiCard(Batch b, EventFields f, CardKind kind, Supplier<Map<String, Object>> newProps,
+                                 String notKind) {
         Optional<CanvasCard> found = card(b, f.uuid("cardId"));
         if (found.isEmpty()) {
             return false;
         }
         CanvasCard card = found.get();
-        if (card.getKind() != CardKind.SUMMARY) {
-            throw f.invalid("cardId", "AI 정리 카드가 아닙니다");
+        if (card.getKind() != kind) {
+            throw f.invalid("cardId", notKind);
         }
         Map<String, Object> props = CanvasJson.readMap(card.getProps());
-        props.putAll(summaryProps(f, raw));
+        props.putAll(newProps.get());
         card.replaceProps(CanvasJson.write(props));
         return true;
     }
@@ -395,9 +420,14 @@ public class CanvasEventService {
         }
         CanvasLink link = found.get();
         String text = f.string("text");
-        // AI 정리 카드의 근거 선에는 메모를 달지 않는다(#630, canvas.md D32). 빈 값(지우기)은 받아 예전 메모를 지울 수 있게 한다
-        if (!text.isBlank() && (isSummary(b, link.getSourceCardId()) || isSummary(b, link.getTargetCardId()))) {
-            throw f.invalid("linkId", "AI 정리 카드에 닿은 선에는 메모를 달 수 없습니다");
+        // AI 카드(정리·애널리스트 의견)의 근거 선에는 메모를 달지 않는다(#630 canvas.md D32, #657 D33).
+        // 빈 값(지우기)은 받아 예전 메모를 지울 수 있게 한다
+        if (!text.isBlank()) {
+            Optional<CardKind> aiKind = aiCardKind(b, link.getSourceCardId()).or(() -> aiCardKind(b, link.getTargetCardId()));
+            if (aiKind.isPresent()) {
+                throw f.invalid("linkId", (aiKind.get() == CardKind.SUMMARY ? "AI 정리 카드" : "애널리스트 의견 카드")
+                        + "에 닿은 선에는 메모를 달 수 없습니다");
+            }
         }
         if (link.getMemo() != null) {
             requireMemoAuthor(b, link.getMemoBy());
@@ -407,8 +437,10 @@ public class CanvasEventService {
         return true;
     }
 
-    private boolean isSummary(Batch b, UUID cardId) {
-        return card(b, cardId).filter(c -> c.getKind() == CardKind.SUMMARY).isPresent();
+    /** 그 카드가 AI 카드(정리·애널리스트 의견)면 종류를, 아니거나 없으면 비어 있다. */
+    private Optional<CardKind> aiCardKind(Batch b, UUID cardId) {
+        return card(b, cardId).map(CanvasCard::getKind)
+                .filter(k -> k == CardKind.SUMMARY || k == CardKind.ANALYST_VIEW);
     }
 
     /**
