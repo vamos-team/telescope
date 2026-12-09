@@ -47,8 +47,8 @@ describe("툴팁", () => {
 
   it("누를 수 없는 도구는 단축키 · 클릭 모두 실행하지 않고 같은 이유를 말풍선으로 알린다", () => {
     const fn = appSource.slice(appSource.indexOf("function pressDock("), appSource.indexOf("// 하단 바 위 말풍선의 말"));
-    expect(fn).toContain("if (reason) { if (!agentBusy.value) showAgentResult(dockTip(t, reason)); return; }");
+    expect(fn).toContain("if (reason) { if (agentBusy.value) flashBusyNote(dockTip(t, reason)); else showAgentResult(dockTip(t, reason)); return; }");
     expect(fn).toContain('else showAgentResult(dockTip("compare", COMPARE_REASON));');
-    expect(appSource).toContain("if (dock) { e.preventDefault(); pressDock(dock); }");
+    expect(appSource).toContain("if (dock && !hiddenDock) { e.preventDefault(); pressDock(dock); }");
   });
 });

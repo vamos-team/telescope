@@ -259,7 +259,7 @@ describe("둘러보기 연간 인사이트(#658 · backend #669)", () => {
     const server = appSource.slice(appSource.indexOf("async function placeInsightOnServer("), appSource.indexOf("function onDrop("));
     // 표 카드 ID를 먼저 만들어 요청에 싣고, 같은 ID로 add_card. 돌려받은 실행 번호로 add_analyst_view를 같은 동기 실행에서 보낸다
     expect(server).toContain("const cards = tables.map((tb) => ({ id: crypto.randomUUID(), ...tb }));");
-    expect(server).toContain("const moved = await moveInsightToCanvas(run.id, cid, cards);");
+    expect(server).toContain("const moved = await moveInsightToCanvas(run.id, cid, cards, ctl.signal);");
     expect(server).toMatch(/cv\.addTableCard\(c\.tableId, c\.rows, c\.cols, c\.cols\[0\], [^\n]*undefined, c\.id\)\)[\s\S]*cv\.addAnalystView\(Number\(moved\.id\)/);
     expect(server.slice(server.indexOf("const size"), server.indexOf("cv.addAnalystView("))).not.toContain("await ");  // 표 카드와 의견 카드 사이에 기다림이 없다(한 묶음)
     expect(server).toContain('agentFeedback.value = { kind: "error", text: analystViewErrorMessage(err) };');
@@ -325,5 +325,20 @@ describe("pre-PR 리뷰 반영(#658)", () => {
     expect(opinionHeadline({ label: "BUY", probs: { BUY: 0.6 } }, true).pre).toBe("모델이 추정한 투자의견은 ");
     expect(bodySource).toContain("{{ run.annual ? ANALYST_VIEW_DISCLAIMER_ANNUAL : ANALYST_VIEW_DISCLAIMER }}");
     expect(ANALYST_VIEW_DISCLAIMER_ANNUAL).not.toContain("고른");
+  });
+});
+
+describe("#674 리뷰: 숨은 하단 바 단축키 · 옮기기 중복", () => {
+  it("stella 입력창이 열려 있으면 비교 · 요약 · 애널리스트 단축키를 받지 않는다(숨은 말풍선으로 실행하지 않게)", () => {
+    expect(appSource).toContain('const hiddenDock = promptOpen.value && (dock === "compare" || dock === "summary" || dock === "analyst");');
+    expect(appSource).toContain("if (dock && !hiddenDock) { e.preventDefault(); pressDock(dock); }");
+  });
+
+  it("연간 결과 옮기기는 바쁜 동안 받지 않고 이유를 알리며, 옮기는 동안 바쁨으로 표시해 두 번 불리지 않는다(취소 가능)", () => {
+    const fn = appSource.slice(appSource.indexOf("async function placeInsightOnServer("), appSource.indexOf("function onDrop("));
+    expect(fn).toContain('if (agentBusy.value) { flashBusyNote("지금 실행 중이라 끝난 뒤에 다시 옮겨 주세요"); return; }');
+    expect(fn.indexOf("agentBusy.value = true;")).toBeLessThan(fn.indexOf("await moveInsightToCanvas("));
+    expect(fn).toContain("const ctl = agentCtl = new AbortController();");
+    expect(fn).toMatch(/finally \{[\s\S]*agentBusy\.value = false;/);
   });
 });
