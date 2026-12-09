@@ -325,6 +325,20 @@ export async function listDocuments(query: { kind?: Doc["kind"][]; company?: str
   return (xs ?? []).map((x) => ({ doc: toDoc(x.doc), why: x.why ?? "" }));
 }
 
+/** 뉴스 실시간 검색 카드(#694, backend api-spec 7.3). 저장 안 됨. `item`은 네이버 원본 항목으로 고르기에 그대로 보낸다 */
+export interface LiveNews { id: string; kind: "news"; company: string; title: string; publisher: string; date: string;
+  publishedAt: string | null; summary: string; url: string; item: Record<string, unknown> }
+export interface LiveNewsPin { articleId: string; note: string }
+/** GET /news/live?company=&q=: 네이버 뉴스 실시간 검색(최신순 최대 30건, 같은 검색은 서버가 60초 캐시). */
+export async function searchLiveNews(company: string, q: string, signal?: AbortSignal): Promise<LiveNews[]> {
+  const params = new URLSearchParams({ company, q });
+  return (await call<{ items: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal))?.items ?? [];
+}
+/** POST /news/live/pins: 기사 고르기(202). 다음 데이터 적재 뒤 `articleId`(= 카드 id) 문서로 열린다. */
+export function pinLiveNews(company: string, query: string, item: Record<string, unknown>): Promise<LiveNewsPin> {
+  return call<LiveNewsPin>("POST", "/news/live/pins", { company, query, item });
+}
+
 // ---------- 분석 · 예상 질문 (PR #276 #218 구현 + #219 예정, docs/backend/analysis.md, docs/ai/api-spec.md 2.4·2.5) ----------
 /** GET /analyses?canvasId={id} 목록의 한 줄(AnalysisSummaryResponse). 결과 본문(review)은 싣지 않는다. */
 export interface ServerAnalysisSummary {
