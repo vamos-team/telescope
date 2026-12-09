@@ -30,3 +30,11 @@ export function sameRect(a: ViewportRect | null, b: ViewportRect | null, eps = 0
   return Math.abs(a.x - b.x) < eps && Math.abs(a.y - b.y) < eps
     && Math.abs(a.width - b.width) < eps && Math.abs(a.height - b.height) < eps;
 }
+
+/**
+ * 다른 사람에게 알릴 영역. 누군가를 따라가는 중이면 그 사람 영역을, 아니면 내 창에 보이는 영역을 알린다.
+ * 내 창 영역(fitRect로 넓어진 범위)을 알리면 서로 따라갈 때 주고받을수록 영역이 커져 최소 확대까지 밀려난다.
+ */
+export function sharedRect(followed: ViewportRect | null, own: ViewportRect | null): ViewportRect | null {
+  return followed ?? own;
+}

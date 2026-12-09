@@ -5,10 +5,12 @@
 // - 끝내기: 중지 버튼 · Esc(unfollow)는 따라가기 전 내 화면으로 돌아간다. 직접 드래그 · 확대 · 편집(stopByUser)이나
 //   대상이 나감 · 연결 끊김은 지금 자리에 멈춘다.
 // - 프로그램이 옮긴 화면은 onMoveStart의 event가 없어 "직접 조작"으로 보지 않는다(Vue Flow 동작).
+// - 따라가는 중에는 내 창 영역 대신 대상 영역을 그대로 알린다(sharedRect). 창 비율이 다른 두 사람이 서로 따라가도
+//   영역이 점점 커지지 않고, A→B→C처럼 이어 따라가도 C가 A의 화면을 본다.
 import { onUnmounted, watch, type Ref } from "vue";
 import type { VueFlowStore } from "@vue-flow/core";
 import { useCanvas } from "../stores/canvas";
-import { fitRect, visibleRect, type FlowViewport } from "../sync/viewportSync";
+import { fitRect, sharedRect, visibleRect, type FlowViewport } from "../sync/viewportSync";
 
 /** 캔버스 확대 허용 범위(App.vue의 VueFlow min-zoom · max-zoom과 같게) */
 export const FOLLOW_MIN_ZOOM = 0.2;
@@ -34,8 +36,10 @@ export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "
 
   // ---- 내 화면 알리기 ----
   if (enabled) {
-    watch([() => flow.viewport.value, () => flow.dimensions.value.width, () => flow.dimensions.value.height], () => {
-      const rect = visibleRect(flow.viewport.value, size());  // 캔버스가 숨겨져 크기가 0이면 보내지 않는다
+    watch([() => flow.viewport.value, () => flow.dimensions.value.width, () => flow.dimensions.value.height,
+      () => cv.followingUser?.viewport], () => {
+      // 캔버스가 숨겨져 크기가 0이고 따라가는 영역도 없으면 보내지 않는다
+      const rect = sharedRect(cv.followingUser?.viewport ?? null, visibleRect(flow.viewport.value, size()));
       if (rect) cv.sendViewport(rect);
     }, { deep: true });
   }
@@ -69,6 +73,7 @@ export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "
     settled = false;  // 분석 화면에서 돌아오면 그 사이 움직인 만큼 다시 천천히 맞춘다
     schedule();
   });
+  // 시작 · 종료를 바뀌는 즉시 처리한다(sync). 한 틱 안에 "중지 → 다시 따라가기"가 겹쳐도 돌아가기 표시가 다음 종료로 새지 않는다
   watch(() => cv.followingUserId, (id, prev) => {
     cancelAnimationFrame(raf);
     if (id != null) {
@@ -80,7 +85,7 @@ export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "
     if (restoreOnStop && home) flow.setViewport(home, { duration: JUMP_MS });
     restoreOnStop = false;
     home = null;
-  });
+  }, { flush: "sync" });
 
   // 직접 드래그 · 휠 · 터치로 캔버스를 움직이면 그 자리에서 멈춘다(프로그램이 옮긴 화면은 event가 없다)
   flow.onMoveStart(({ event }) => {
@@ -110,8 +115,7 @@ export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "
   /** 직접 화면을 옮기거나 편집을 시작할 때: 지금 자리에 멈춘다. */
   function stopByUser() {
     if (cv.followingUserId == null) return;
-    cancelAnimationFrame(raf);
-    cv.stopFollowing();
+    cv.stopFollowing();  // 예약된 맞추기는 followingUserId 감시가 바로 취소한다
   }
 
   return { onFollowStart, unfollow, stopByUser };

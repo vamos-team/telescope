@@ -1,6 +1,6 @@
 // 따라가기 영역 계산(#637): 보내는 쪽의 보이는 영역과 받는 쪽의 맞춤이 창 크기가 달라도 같은 범위를 가리키는지 본다.
 import { expect, it } from "vitest";
-import { fitRect, sameRect, visibleRect } from "../viewportSync";
+import { fitRect, sameRect, sharedRect, visibleRect } from "../viewportSync";
 
 it("보이는 영역은 뷰포트 이동 · 확대를 되돌린 캔버스 좌표 사각형이다", () => {
   expect(visibleRect({ x: 100, y: -50, zoom: 2 }, { width: 1600, height: 900 }))
@@ -46,4 +46,19 @@ it("0.5 안쪽 차이는 같은 영역으로 본다", () => {
   expect(sameRect(a, { x: 1, y: 0, width: 100, height: 100 })).toBe(false);
   expect(sameRect(null, null)).toBe(true);
   expect(sameRect(a, null)).toBe(false);
+});
+
+it("창 비율이 다른 두 사람이 서로 따라가도 주고받는 영역이 커지지 않는다", () => {
+  const A = { width: 1440, height: 900 }, B = { width: 1180, height: 820 };
+  const fit = (r: Parameters<typeof fitRect>[0], s: typeof A) => visibleRect(fitRect(r, s, 0.2, 2)!, s);
+  // 예전 방식: 내 창 영역을 알리면 한 번 주고받을 때마다 영역이 넓어진다
+  let r = { x: 0, y: 0, width: 1440, height: 900 };
+  for (let i = 0; i < 6; i++) r = fit(fit(r, B)!, A)!;
+  expect(r.width).toBeGreaterThan(1440 * 1.5);
+  // 따라가는 중에는 대상 영역을 그대로 알리므로 처음 영역이 유지된다
+  const start = { x: 0, y: 0, width: 1440, height: 900 };
+  let shared = start;
+  for (let i = 0; i < 6; i++) shared = sharedRect(shared, fit(shared, i % 2 ? A : B))!;
+  expect(shared).toEqual(start);
+  expect(sharedRect(null, start)).toBe(start);  // 따라가지 않으면 내 창 영역
 });
