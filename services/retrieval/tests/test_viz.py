@@ -54,6 +54,16 @@ def test_every_preset_builds_valid_spec(cur) -> None:
             assert spec.kind == kind and spec.spec_version == 1
 
 
+def test_yoy_heat_rows_match_the_dashboard_panel(cur) -> None:
+    # 둘러보기 '주요 지표 전년 대비 증감' 패널의 행 이름과 같아야 요약·검토의 dash cite가 화면 행을 가리킨다
+    spec = _build(cur, "yoy_heat", unit="eok")
+    assert spec.chart_type == "kpis" and spec.labels == ["2025"]
+    assert [s.name for s in spec.series] == ["매출", "영업이익", "영업이익률", "당기순이익", "영업활동 현금흐름",
+                                             "부채비율", "자산총계", "현금및현금성자산"]
+    assert _series(spec, "매출").points[0].cites == [REV_2025]
+    assert _series(spec, "영업이익률").format == "percent"
+
+
 def test_annual_combo_values_are_scaled_and_cited(cur) -> None:
     spec = _build(cur, "perf_combo", unit="eok")
     assert spec.chart_type == "combo" and spec.labels == ["2025"] and spec.unit_label == "억원"

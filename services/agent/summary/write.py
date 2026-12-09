@@ -16,6 +16,8 @@ from analysis.llm import LLM
 from job_shell.jobs.pipeline import PipelineError
 from pydantic import BaseModel, Field, ValidationError
 
+from summary.compute import line_period
+
 log = logging.getLogger(__name__)
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
@@ -39,6 +41,7 @@ class SummaryDraft(BaseModel):
 
     body: str = Field(default="", description="요약 본문(마크다운 기호 없는 문단, 문단 사이는 빈 줄, 문장마다 끝에 cite)")
     charts: list[str] = Field(default_factory=list, description="chartOptions에서 고른 차트 id(없으면 빈 목록, 최대 2개)")
+    insights: list[str] = Field(default_factory=list, description="AI 인사이트(0~3개, 항목마다 1~2문장, 문장마다 끝에 cite)")
 
 
 @cache
@@ -59,12 +62,18 @@ def build_user_message(
     facts: list[dict[str, Any]],
     links: list[dict[str, Any]],
     chart_options: list[dict[str, Any]] | None = None,
+    opinion_lines: dict[str, list[str]] | None = None,
 ) -> str:
-    """근거 JSON(<evidence>)만으로 사용자 메시지를 만든다. 근거 줄은 회사 순서(SKT → KT → LGU+ → 그 밖)로 둔다."""
-    ordered = sorted(lines.values(), key=lambda ln: COMPANY_ORDER.get(ln.get("company"), len(COMPANY_ORDER)))
+    """근거 JSON(<evidence>)만으로 사용자 메시지를 만든다. 근거 줄은 묶음(공시·대시보드 → 업로드 문서 → IR → 잠정실적 → 뉴스,
+    expand의 `order`) 안에서 회사 순서(SKT → KT → LGU+ → 그 밖)로, 문서·뉴스는 같은 회사면 발행일 순으로 둔다."""
+    ordered = sorted(lines.values(), key=lambda ln: (
+        ln.get("order", 0), COMPANY_ORDER.get(ln.get("company"), len(COMPANY_ORDER)),
+        ln.get("publishedDate") if ln.get("order", 0) >= 2 else ""))
     evidence_payload = {
         "quarter": quarter,
-        "lines": [{k: line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None} for line in ordered],
+        # 기간은 사용자에게 보일 표기(2025년 4분기, 2025년, 3분기 누적, 4분기 말)로 넘긴다. 연간·분기를 LLM이 구분하게 한다
+        "lines": [{k: line_period(line) if k == "period" else line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None}
+                  for line in ordered],
         # 사실은 계산에 쓴 근거 cite를 모두 보인다. 사실의 숫자를 쓰려면 그 cite를 함께 달아야 한다(④ verify)
         "facts": [{"text": f["text"], "cites": f.get("inputs") or [f["cite"]]} for f in facts],
         "links": links,
@@ -72,6 +81,9 @@ def build_user_message(
     if chart_options:
         # 차트 값은 보이지 않는다. LLM은 id만 고르고 숫자는 build_chart가 계산한다
         evidence_payload["chartOptions"] = [{"id": o["id"], "name": o["name"]} for o in chart_options]
+    if opinion_lines:
+        # 문서·기사가 든 원인 설명·전망 문장. 본문에는 쓰지 않고 인사이트에만 쓴다(지침)
+        evidence_payload["opinionLines"] = [{"cite": c, "text": t} for c, ts in opinion_lines.items() for t in ts]
     evidence_json = json.dumps(evidence_payload, ensure_ascii=False, default=str)
     return f"<evidence>\n{evidence_json}\n</evidence>"
 
@@ -84,6 +96,7 @@ def write_summary(
     facts: list[dict[str, Any]],
     links: list[dict[str, Any]],
     chart_options: list[dict[str, Any]] | None = None,
+    opinion_lines: dict[str, list[str]] | None = None,
     rewrite_of: tuple[SummaryDraft, list[str]] | None = None,
 ) -> tuple[SummaryDraft, str]:
     """LLM을 호출해 (SummaryDraft, 지침 해시)를 돌려준다. 스키마 검증 실패 시 사유를 알려 1회 재시도한다."""
@@ -94,6 +107,7 @@ def write_summary(
         facts=facts,
         links=links,
         chart_options=chart_options,
+        opinion_lines=opinion_lines,
     )
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system_text},

@@ -121,7 +121,7 @@ TABLE_KT = {"id": "c-kt", "kind": "table", "tableId": KT, "rows": [5], "cols": [
 
 
 def test_result_shape_prompt_isolation_and_code_filled_fields():
-    """계약 7.3 결과 모양(v2), 지시 없는 입력, 고르지 않은 카드 배제, 코드가 채우는 제목·회사·태그·cite 메타를 확인한다."""
+    """계약 7.3 결과 모양(v3), 지시 없는 입력, 고르지 않은 카드 배제, 코드가 채우는 제목·회사·태그·cite 메타를 확인한다."""
     seen: list[list[dict[str, str]]] = []
 
     def fake_llm(messages, schema):
@@ -133,19 +133,21 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
     payload = {**_payload(selected=["c-skt", "c-doc"], cards=cards), "instruction": "예전 요청의 지시"}  # 와도 읽지 않는다
     result = build_summary(_ctx(), payload, sources=_sources(), llm=fake_llm)
 
-    assert result["schemaVersion"] == 2
+    assert result["schemaVersion"] == 3
     summary = result["summary"]
-    assert set(summary) == {"title", "body", "charts", "cites", "companies", "tags"}  # claims·gaps는 없다
+    assert set(summary) == {"title", "body", "charts", "insights", "cites", "companies", "tags"}  # claims·gaps는 없다
+    assert summary["insights"] == []  # 인사이트 칸은 늘 있다
     assert summary["charts"] == [] and result["meta"]["droppedCharts"] == 0  # 차트 칸은 늘 있다
     assert summary["title"] == "SKT 감가상각비 요약"  # 제목은 코드가 만든다
     assert summary["body"].endswith("[doc:41].")
     assert summary["companies"] == ["SKT"] and summary["tags"] == ["capex", "dep"]  # 본문이 인용한 IR의 태그도 든다
     assert [c["cite"] for c in summary["cites"]] == [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]", "[doc:41]"]
-    assert summary["cites"][0] == {"cite": f"[{SKT}#r5c0]", "cardId": "c-skt", "label": "SKT 감가상각비 590.7억원",
+    assert summary["cites"][0] == {"cite": f"[{SKT}#r5c0]", "cardId": "c-skt", "label": "SKT 2025년 4분기 감가상각비 590.7억원",
                                    "source": "공시", "publishedDate": "2026-03-18"}
     meta = result["meta"]
     assert set(meta) == {"usedCardIds", "expandedSourceCardIds", "skippedCards", "droppedCites", "blankedSentences",
-                         "droppedCharts", "dataVersionId", "promptHash", "warnings"}
+                         "droppedCharts", "dataVersionId", "promptHash", "warnings", "filteredDocSentences", "truncatedDocs",
+                         "blankedInsights", "opinionLines"}
     assert meta["usedCardIds"] == ["c-skt", "c-doc"]
     assert meta["droppedCites"] == meta["blankedSentences"] == 0
     assert meta["dataVersionId"] == 3 and len(meta["promptHash"]) == 12
@@ -308,7 +310,7 @@ def test_dash_card_expands_through_build_chart_like_analysis():
                          sources=sources, llm=fake_llm)
 
     assert seen_args == [{"kind": "perf_combo", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "eok"}]  # 억원으로 받는다
-    assert {ln["period"] for ln in captured["lines"]} == {"2024", "2025"}  # 2026 점(2027 공시)은 기준 시점 이후
+    assert {ln["period"] for ln in captured["lines"]} == {"2024년", "2025년"}  # 2026 점(2027 공시)은 기준 시점 이후
     assert f"[dash:{panel}#%EC%98%81%EC%97%85%EC%9D%B4%EC%9D%B5%EB%A5%A0@2025]" in _cites_of(result)[0]
     assert result["summary"]["cites"][0]["cardId"] == "d1"
     assert result["meta"]["usedCardIds"] == ["d1"]
@@ -545,7 +547,7 @@ def test_note_table_rows_are_not_compared_across_companies():
     run([skt_note, kt_main])
     run([SKT, kt_main])
     assert captured[0] == []
-    assert captured[1] == ["4Q25 매출 회사 간 비교: KT 200.0억원 vs SKT 180.0억원 (차이 20.0억원)"]
+    assert captured[1] == ["2025년 4분기 매출 회사 간 비교: KT 200.0억원 vs SKT 180.0억원 (차이 20.0억원)"]
 
 
 def test_edited_values_keep_raw_for_change_and_conflict():
@@ -753,16 +755,15 @@ def test_unknown_evidence_ids_are_removed():
     assert result["meta"]["droppedCites"] == 3 and result["meta"]["blankedSentences"] == 1
 
 
-def test_news_and_summary_cards_are_skipped_with_warning():
-    """뉴스 문서 카드(docId news:…)와 AI 요약 카드는 근거로 쓰지 않는다. 뉴스는 경고를 남긴다."""
+def test_news_without_source_and_summary_cards_are_skipped():
+    """AI 요약 카드는 근거로 쓰지 않는다. 뉴스 자료 함수가 없으면 뉴스 카드는 SOURCE_MISSING이다."""
     cards = [TABLE_SKT, {"id": "n1", "kind": "doc", "docId": "news:0123456789abcdef"},
              {"id": "s1", "kind": "summary", "summaryRunId": 3, "text": "예전 요약"}]
     result = build_summary(_ctx(), _payload(selected=["c-skt", "n1", "s1"], cards=cards), sources=_sources(),
                          llm=lambda m, s: _draft())
-    assert result["meta"]["skippedCards"] == [{"cardId": "n1", "reason": "NEWS_NOT_SUPPORTED"},
+    assert result["meta"]["skippedCards"] == [{"cardId": "n1", "reason": "SOURCE_MISSING"},
                                               {"cardId": "s1", "reason": "SUMMARY_NOT_SUPPORTED"}]
     assert result["meta"]["usedCardIds"] == ["c-skt"]
-    assert any("뉴스" in w for w in result["meta"]["warnings"])
 
 
 def test_payload_validation_messages():
@@ -814,13 +815,13 @@ def test_amounts_are_converted_to_eok_like_the_card_screen():
     result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
 
     by_label = {(ln["label"], ln["period"]): (ln["value"], ln["unit"]) for ln in seen["lines"]}
-    assert by_label[("영업이익", "2025Q4")] == (5523.1, "억원")
-    assert by_label[("매출", "2025Q4")] == (45000.0, "억원")
-    assert by_label[("설비투자", "2025Q4")] == (5907.0, "억원")
-    assert by_label[("영업이익률", "2025Q4")] == (12.3, "%")
-    assert any("5,000.0 → 4Q25 5,523.1억원 (증감 +523.1억원, +10.5%)" in f["text"] for f in seen["facts"])
+    assert by_label[("영업이익", "2025년 4분기")] == (5523.1, "억원")
+    assert by_label[("매출", "2025년 4분기")] == (45000.0, "억원")
+    assert by_label[("설비투자", "2025년 4분기")] == (5907.0, "억원")
+    assert by_label[("영업이익률", "2025년 4분기")] == (12.3, "%")
+    assert any("5,000.0 → 2025년 4분기 5,523.1억원 (증감 +523.1억원, +10.5%)" in f["text"] for f in seen["facts"])
     assert len(_texts(result)) == 1 and result["meta"]["blankedSentences"] == 1
-    assert result["summary"]["cites"][0]["label"] == "SKT 영업이익 5,523.1억원"
+    assert result["summary"]["cites"][0]["label"] == "SKT 2025년 4분기 영업이익 5,523.1억원"
 
 
 def test_body_has_no_markdown_and_keeps_paragraphs():
@@ -946,7 +947,7 @@ def test_selected_dash_card_allows_its_own_preset():
 
     def fake_llm(messages, schema):
         seen.update(_evidence(messages))
-        cites = sorted(ln["cite"] for ln in seen["lines"] if ln["period"] in ("2024", "2025"))
+        cites = sorted(ln["cite"] for ln in seen["lines"] if ln["period"] in ("2024년", "2025년"))
         return _draft(claims=[{"text": "SKT 부채비율은 2024년 135.0%에서 2025년 130.0%로 낮아졌다", "cites": cites}],
                       charts=["stab_ratios:SKT:y:consolidated"])
 
@@ -1039,7 +1040,7 @@ def test_memo_and_analyst_view_cards_are_not_used_and_memos_are_not_sent():
     def fake_llm(messages, schema):
         seen["content"] = messages[1]["content"]
         seen["evidence"] = _evidence(messages)
-        return _draft()
+        return _draft(body=f"{DEFAULT_BODY} IR 자료를 옮겼다 [doc:41].")
 
     cards = [{**TABLE_SKT, "memo": "감가상각 감소가 이익에 기여"},
              {"id": "c-doc", "kind": "doc", "docId": "17", "memo": "IR 설명 확인"},
@@ -1247,3 +1248,180 @@ def test_failed_rewrite_or_empty_draft_fails_with_the_summary_message():
     with pytest.raises(PipelineError):
         build_summary(_ctx(), payload, sources=_sources(), llm=lambda m, s: (calls.append(1), _draft(body=""))[1])
     assert len(calls) == 1
+
+
+# ── 기간 표기와 전년 대비 증감 대시보드 카드(#660) ─────────────────────────
+
+
+@pytest.mark.parametrize("period,months,text", [
+    ("2024Q4", 3, "2024년 4분기"), ("2024Q4", 12, "2024년"), ("2025Q3", 9, "2025년 3분기 누적"),
+    ("2025Q2", 6, "2025년 2분기 누적"), ("2024Q4", None, "2024년 4분기 말"), ("2025", None, "2025년"),
+])
+def test_period_text_tells_quarter_annual_cumulative_and_point_apart(period, months, text):
+    from summary.compute import period_text
+    assert period_text(period, months) == text
+
+
+def test_annual_report_values_are_written_as_years_not_fourth_quarters():
+    """사업보고서 연간 열(4분기 끝 12개월)은 사실 글·LLM 입력·근거 이름 모두 'YYYY년'이다. 'N분기'·'4Q'로 적지 않는다."""
+    cells = {SKT: [_cell(1, 0, "영업이익", "op", "SKT", "2025Q4", 10732.2, "2026-03-18", months=12),
+                   _cell(1, 1, "영업이익", "op", "SKT", "2024Q4", 18234.1, "2026-03-18", months=12)]}
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        return _draft(body=f"SKT 연결 영업이익은 2024년 18,234.1억원에서 2025년 10,732.2억원으로 줄었다 [{SKT}#r1c1] [{SKT}#r1c0].")
+
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [1], "cols": [0, 1], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
+    assert {ln["period"] for ln in seen["lines"]} == {"2024년", "2025년"}
+    assert seen["facts"][0]["text"].startswith("SKT 영업이익: 2024년 18,234.1 → 2025년 10,732.2억원")
+    assert not any("분기" in f["text"] or "4Q" in f["text"] for f in seen["facts"])
+    assert result["meta"]["blankedSentences"] == 0
+    assert [c["label"] for c in result["summary"]["cites"]] == ["SKT 2024년 영업이익 18,234.1억원", "SKT 2025년 영업이익 10,732.2억원"]
+
+
+def test_year_swapped_in_new_period_format_is_dropped():
+    """'YYYY년 N분기' 표기로도 기간 바꿔치기(2024년 4분기 값을 2025년 4분기로 쓰기)는 빠진다."""
+    result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
+                           llm=lambda m, s: _draft(claims=[
+                               {"text": "SKT 2025년 4분기 감가상각비는 590.7억원이다", "cites": [f"[{SKT}#r5c0]"]},
+                               {"text": "SKT 2025년 4분기 감가상각비는 620.0억원이다", "cites": [f"[{SKT}#r5c1]"]}]))
+    assert _texts(result) == ["SKT 2025년 4분기 감가상각비는 590.7억원이다"]
+
+
+def test_yoy_heat_dash_card_expands_with_year_over_year_facts():
+    """'주요 지표 전년 대비 증감'(yoy_heat) 카드는 build_chart로 다시 계산해 근거 줄이 되고, 계열마다 마지막 해의 전년 대비 증감이
+    사실로 들어간다. 차트 선택지에는 넣지 않는다."""
+    panel = "v2:yoy_heat:KT:y:consolidated:eok"
+    seen_args: list[dict[str, str]] = []
+
+    def charts(ctx, args):
+        seen_args.append(args)
+        pt = lambda v, pub: {"value": v, "cites": [f"[{KT}#r2c0]"], "published_date": pub, "cites_complete": True}
+        return {"kind": "yoy_heat", "title": "KT 주요 지표 전년 대비 증감", "basis": "consolidated", "labels": ["2023", "2024", "2025"],
+                "series": [{"name": "영업이익", "company": "KT", "format": "amount", "mark": "bar",
+                            "points": [pt(16497.7, "2024-03-12"), pt(8094.7, "2025-03-11"), pt(24691.3, "2026-03-23")]},
+                           {"name": "자산총계", "company": "KT", "format": "amount", "mark": "bar",
+                            "points": [pt(400000.0, "2024-03-12"), pt(410000.0, "2025-03-11"), pt(None, None)]}]}
+
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        cites = [ln["cite"] for ln in seen["lines"] if ln["label"] == "영업이익" and ln["period"] in ("2024년", "2025년")]
+        return _draft(body=f"KT 영업이익은 2024년 8,094.7억원에서 2025년 24,691.3억원으로 16,596.6억원 늘었다 {' '.join(cites)}.")
+
+    sources = SummarySources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None, charts=charts)
+    result = build_summary(_ctx(), _payload(selected=["d1"], cards=[{"id": "d1", "kind": "dash", "panel": panel}]),
+                           sources=sources, llm=fake_llm)
+    assert seen_args == [{"kind": "yoy_heat", "company": "KT", "period": "y", "basis": "consolidated", "unit": "eok"}]
+    assert result["meta"]["usedCardIds"] == ["d1"] and result["meta"]["skippedCards"] == []
+    assert [f["text"] for f in seen["facts"]] == [
+        "KT 영업이익: 2024년 8,094.7 → 2025년 24,691.3억원 (증감 +16,596.6억원, +205.0%)",
+        "KT 자산총계: 2023년 400,000.0 → 2024년 410,000.0억원 (증감 +10,000.0억원, +2.5%)",
+    ]
+    assert "chartOptions" not in seen  # yoy_heat는 그릴 차트가 아니다
+    assert result["summary"]["tags"] == ["op"]  # 계열 이름 → 계정 태그(SERIES_TAGS)
+    assert result["meta"]["blankedSentences"] == 0
+
+
+def test_unsupported_dash_panel_is_skipped_with_a_warning():
+    """다시 계산할 수 없는 대시보드 패널은 DASH_NOT_SUPPORTED로 빠지고 사용자에게 보이는 경고가 한 번 남는다."""
+    cards = [TABLE_SKT, {"id": "d1", "kind": "dash", "panel": "v2:op_bridge:KT:y:consolidated:eok"},
+             {"id": "d2", "kind": "dash", "panel": "v2:cash_bridge:KT:y:consolidated:eok"}]
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "d1", "d2"], cards=cards), sources=_sources(),
+                           llm=lambda m, s: _draft())
+    assert [s["reason"] for s in result["meta"]["skippedCards"]] == ["DASH_NOT_SUPPORTED", "DASH_NOT_SUPPORTED"]
+    assert [w for w in result["meta"]["warnings"] if "대시보드" in w] == ["다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."]
+
+
+def test_percent_rows_change_is_written_as_percent_points():
+    """비율(%) 행의 증감은 %p 차이로 쓰고 비율의 변화율은 쓰지 않는다. '6.2%p 올랐다'는 통과한다."""
+    cells = {SKT: [_cell(4, 0, "영업이익률", "opm", "SKT", "2025Q4", 9.2, "2026-03-18", months=12, unit="%"),
+                   _cell(4, 1, "영업이익률", "opm", "SKT", "2024Q4", 3.0, "2026-03-18", months=12, unit="%")]}
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        return _draft(body=f"SKT 영업이익률은 2024년 3.0%에서 2025년 9.2%로 6.2%p 올랐다 [{SKT}#r4c1] [{SKT}#r4c0].")
+
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [4], "cols": [0, 1], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
+    assert [f["text"] for f in seen["facts"]] == ["SKT 영업이익률: 2024년 3.0 → 2025년 9.2% (증감 +6.2%p)"]
+    assert result["meta"]["blankedSentences"] == 0
+
+
+def test_period_label_that_contradicts_the_cited_line_is_dropped():
+    """연간 값을 분기로, 누적 값을 3개월 분기로, 분기 값을 연간으로 쓴 문장은 숫자가 맞아도 빠진다.
+    날짜(2026년 3월 18일)와 같은 해 근거가 없는 기간은 보지 않는다."""
+    cells = {SKT: [_cell(1, 0, "영업이익", "op", "SKT", "2025Q4", 10732.2, "2026-03-18", months=12),
+                   _cell(2, 0, "매출", "rev", "SKT", "2025Q3", 130000.0, "2026-03-18", months=9),
+                   _cell(5, 0, "감가상각비", "dep", "SKT", "2025Q4", 590.7, "2026-03-18")]}
+    c = lambda r: f"[{SKT}#r{r}c0]"
+    claims = [
+        {"text": "SKT 2025년 영업이익은 10,732.2억원이다", "cites": [c(1)]},
+        {"text": "SKT 2025년 4분기 영업이익은 10,732.2억원이다", "cites": [c(1)]},  # 연간 → 분기: 뺌
+        {"text": "SKT 4Q25 영업이익은 10,732.2억원이다", "cites": [c(1)]},  # 연간 → 4Q25: 뺌
+        {"text": "SKT 2025년 3분기 누적 매출은 130,000.0억원이다", "cites": [c(2)]},
+        {"text": "SKT 2025년 3분기 매출은 130,000.0억원이다", "cites": [c(2)]},  # 누적 → 분기: 뺌
+        {"text": "SKT 2025년 감가상각비는 590.7억원이다", "cites": [c(5)]},  # 분기 → 연간: 뺌
+        {"text": "2026년 3월 18일 공시에서 SKT 2025년 4분기 감가상각비는 590.7억원이다", "cites": [c(5)]},
+    ]
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [1, 2, 5], "cols": [0], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells),
+                           llm=lambda m, s: _draft(claims=claims))
+    assert _texts(result) == ["SKT 2025년 영업이익은 10,732.2억원이다", "SKT 2025년 3분기 누적 매출은 130,000.0억원이다",
+                              "2026년 3월 18일 공시에서 SKT 2025년 4분기 감가상각비는 590.7억원이다"]
+
+
+def test_year_end_point_value_may_be_written_as_year_end():
+    """재무상태표 연말 시점 값('2025년 4분기 말')은 '2025년 말'로 써도 된다. 연간 값을 분기로 쓴 문장은 여전히 빠진다."""
+    cells = {SKT: [_cell(7, 0, "부채총계", "L", "SKT", "2025Q4", 300000.0, "2026-03-18", months=None),
+                   _cell(1, 0, "영업이익", "op", "SKT", "2025Q4", 10732.2, "2026-03-18", months=12)]}
+    claims = [
+        {"text": "SKT 2025년 말 부채총계는 300,000.0억원이다", "cites": [f"[{SKT}#r7c0]"]},
+        {"text": "SKT 2025년 4분기 말 부채총계는 300,000.0억원이다", "cites": [f"[{SKT}#r7c0]"]},
+        {"text": "SKT 2025년 부채총계는 300,000.0억원이다", "cites": [f"[{SKT}#r7c0]"]},  # 시점 → 연간: 뺌
+        {"text": "SKT 2025년 말 영업이익은 10,732.2억원이다", "cites": [f"[{SKT}#r1c0]"]},  # 연간 → 연말 시점: 뺌
+        {"text": "SKT 2025년 4분기 영업이익은 10,732.2억원이다", "cites": [f"[{SKT}#r1c0]"]},  # 연간 → 분기: 뺌
+    ]
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [1, 7], "cols": [0], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells),
+                           llm=lambda m, s: _draft(claims=claims))
+    assert _texts(result) == ["SKT 2025년 말 부채총계는 300,000.0억원이다", "SKT 2025년 4분기 말 부채총계는 300,000.0억원이다"]
+
+
+def test_yoy_heat_card_with_one_year_warns_and_yoy_facts_survive_the_cap(monkeypatch):
+    """판에 한 해만 있으면 전년 대비 증감을 계산할 짝이 없어 경고한다(로컬 1년 적재에서 그해 값만 쓰인 원인).
+    두 해가 있으면 전년 대비 증감 사실은 사실 상한에 밀리지 않는다."""
+    panel = "v2:yoy_heat:KT:y:consolidated:eok"
+    pt = lambda v, pub: {"value": v, "cites": [f"[{KT}#r2c0]"], "published_date": pub, "cites_complete": True}
+
+    def spec(labels, points):
+        return lambda ctx, args: {"kind": "yoy_heat", "title": "KT 주요 지표 전년 대비 증감", "basis": "consolidated",
+                                  "labels": labels, "series": [{"name": "영업이익", "company": "KT", "format": "amount",
+                                                                "mark": "bar", "points": points}]}
+
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        return _draft(body=f"KT 2025년 영업이익은 24,691.3억원이었다 {seen['lines'][-1]['cite']}.")
+
+    card = [{"id": "d1", "kind": "dash", "panel": panel}]
+    one = SummarySources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None,
+                         charts=spec(["2025"], [pt(24691.3, "2026-03-23")]))
+    result = build_summary(_ctx(), _payload(selected=["d1"], cards=card), sources=one, llm=fake_llm)
+    assert "전년 대비 증감 카드에 전년 값이 없어 증감 없이 그해 값만 근거로 썼습니다." in result["meta"]["warnings"]
+
+    monkeypatch.setattr("summary.compute.MAX_PERIOD_FACTS", 1)
+    two = SummarySources(tables=lambda c, dv, card: list(_sample_cells().get(card["tableId"], [])),
+                         doc_card=lambda c, d, card: None,
+                         charts=spec(["2024", "2025"], [pt(24000.0, "2025-03-11"), pt(24691.3, "2026-03-23")]))
+    seen.clear()
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "d1"], cards=[TABLE_SKT, *card]), sources=two,
+                           llm=fake_llm)
+    assert [f["text"] for f in seen["facts"] if "→" in f["text"]] == [
+        "KT 영업이익: 2024년 24,000.0 → 2025년 24,691.3억원 (증감 +691.3억원, +2.9%)"]
+    assert not any("전년 값이 없어" in w for w in result["meta"]["warnings"])
