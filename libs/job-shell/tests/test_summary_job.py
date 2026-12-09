@@ -99,7 +99,8 @@ def test_summary_route_needs_the_internal_key(make_client):
     ({"schemaVersion": 1}, False),
     ({"schemaVersion": 1, "summary": []}, False),
     ({"schemaVersion": 2, "summary": {"body": "본문"}}, True),   # 결과 v2(#660, #663): 주장 목록 없음
-    ({"schemaVersion": 3, "summary": {}}, False),
+    ({"schemaVersion": 3, "summary": {"body": "본문", "insights": []}}, True),  # 결과 v3(AI 인사이트, #718)
+    ({"schemaVersion": 4, "summary": {}}, False),
     ({"schemaVersion": 1, "summary": {"charts": []}}, True),
     ({"schemaVersion": 1, "summary": {"charts": "차트"}}, True),  # 차트 칸 형식은 research가 저장 때 보고 차트만 뺀다
 ])
@@ -116,18 +117,19 @@ def test_fake_summary_cites_only_selected_table_cards_and_skips_news_summary_and
     result = fake_summary_result(CTX, PAYLOAD)
 
     assert check_result(JobType.SUMMARY, result) is None
-    assert result["schemaVersion"] == 2
+    assert result["schemaVersion"] == 3
     summary = result["summary"]
-    assert "claims" not in summary  # 결과 v2(#660, #663)
+    assert "claims" not in summary and "gaps" not in summary  # 결과 v2(#660, #663)부터 없음
+    assert summary["insights"] == []  # 결과 v3(AI 인사이트, #718): 칸은 늘 있다
     assert summary["body"] == "고른 표 카드 1의 첫 셀(가짜 요약) [20260318000532:D320000#r5c0]."
     assert summary["cites"] == [{"cite": "[20260318000532:D320000#r5c0]", "cardId": "t1", "label": "고른 표 카드의 첫 셀",
                                  "source": "공시", "publishedDate": "2026-03-31"}]
-    assert FAKE_NOTICE in summary["gaps"]
     assert summary["title"] == "가짜 요약" and summary["charts"] == []  # 계약 칸(agent-summary.md 7.3)을 늘 채운다
     assert result["meta"]["skippedCards"] == [{"cardId": "n1", "reason": "NEWS_NOT_SUPPORTED"},
                                               {"cardId": "s1", "reason": "SUMMARY_NOT_SUPPORTED"},
                                               {"cardId": "a1", "reason": "ANALYST_VIEW_NOT_SUPPORTED"}]
     assert FAKE_NOTICE in result["meta"]["warnings"]
+    assert result["meta"]["blankedInsights"] == 0 and result["meta"]["opinionLines"] == 0
 
 
 def test_fake_summary_without_a_selected_table_still_has_a_body():

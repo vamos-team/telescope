@@ -14,8 +14,9 @@ logger = logging.getLogger(__name__)
 
 INVALID_RESULT_MESSAGE = "결과 형식이 올바르지 않습니다."
 SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
-# 작업 종류별로 더 받는 버전. 정리 결과 v2(#660, #663)는 주장 목록(claims)이 없다. 예전 v1도 계속 받는다
-SCHEMA_VERSIONS_BY_TYPE: dict[JobType, frozenset[int]] = {JobType.SUMMARY: frozenset({1, 2})}
+# 작업 종류별로 더 받는 버전. 정리 결과 v2(#660, #663)는 주장 목록(claims)이 없다. v3(#660 AI 인사이트, #718)는
+# summary.insights가 더해진다. 예전 v1·v2도 계속 받는다
+SCHEMA_VERSIONS_BY_TYPE: dict[JobType, frozenset[int]] = {JobType.SUMMARY: frozenset({1, 2, 3})}
 
 # 작업 종류별 반환 필수 키와 타입. 자료 준비는 저장하면서 확인한다(`prepared.py`)
 REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
