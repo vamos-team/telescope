@@ -1,6 +1,8 @@
 package com.telescope.research.infra.python;
 
+import com.telescope.research.datasync.service.DataSyncProperties;
 import io.micrometer.observation.ObservationRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -13,6 +15,7 @@ import org.springframework.web.client.RestClient;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Map;
 
 /**
  * {@code infra.python-ai-client.mode=http}일 때 ai/server를 실제로 호출하는 {@link PythonAiClientHttp}를 등록한다.
@@ -63,11 +66,12 @@ public class PythonAiClientConfig {
                 .observationRegistry(observations).build());
     }
 
-    /** 가짜 구현(기본 {@code stub}). 네이버를 부르지 않는다. */
+    /** 가짜 구현(기본 {@code stub}). 네이버를 부르지 않는다. 카드의 회사 이름은 적재 설정의 회사 이름으로 채운다. */
     @Bean
     @ConditionalOnProperty(prefix = "infra.python-ai-client", name = "mode", havingValue = "stub", matchIfMissing = true)
-    NewsLiveClient newsLiveClientStub() {
-        return new NewsLiveClientStub();
+    NewsLiveClient newsLiveClientStub(ObjectProvider<DataSyncProperties> dataSync) {
+        DataSyncProperties properties = dataSync.getIfAvailable();
+        return new NewsLiveClientStub(properties == null ? Map.of() : properties.companyNames());
     }
 
     /** 주소·비밀키 헤더·타임아웃을 갖춘 클라이언트 빌더. 테스트도 같은 설정으로 만든다. */

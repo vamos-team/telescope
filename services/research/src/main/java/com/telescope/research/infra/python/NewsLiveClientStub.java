@@ -15,13 +15,24 @@ public class NewsLiveClientStub implements NewsLiveClient {
 
     static final String FAKE_NOTICE = "가짜 결과입니다(NewsLiveClientStub). 실제 네이버 검색이 아닙니다.";
 
+    private final Map<String, String> companyNames;
+
+    /**
+     * @param companyNames DART 고유번호 → 회사 짧은 이름({@code app.datasync.company-names}). 가짜 카드의 {@code company}를
+     *                     실제 구현처럼 검색한 회사로 채운다. 없는 고유번호는 빈 글자다
+     */
+    public NewsLiveClientStub(Map<String, String> companyNames) {
+        this.companyNames = Map.copyOf(companyNames);
+    }
+
     /** {@inheritDoc} */
     @Override
     public List<NewsLiveCard> search(String query, String corpCode, int display) {
         String today = LocalDate.now().toString();
+        String company = companyNames.getOrDefault(corpCode, "");
         return List.of(1, 2).stream().limit(display).map(n -> {
             String url = "https://news.example/" + corpCode + "/" + n;
-            return new NewsLiveCard("news:" + key(url), "news", "", query + " 관련 가짜 기사 " + n, "가짜 언론사", today,
+            return new NewsLiveCard("news:" + key(url), "news", company, query + " 관련 가짜 기사 " + n, "가짜 언론사", today,
                     null, FAKE_NOTICE, url, Map.of("title", query + " 관련 가짜 기사 " + n, "originallink", url));
         }).toList();
     }
