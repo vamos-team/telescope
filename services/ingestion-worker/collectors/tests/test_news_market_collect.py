@@ -269,9 +269,6 @@ class CompanyTest(unittest.TestCase):
             self.assertNotIn("SECRETKEY", metas[0].read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WriteTest(unittest.TestCase):
     """같은 파일을 동시에 저장해도 모두 성공하는지(#709). 기사 고르기는 사용자 요청이라 겹칠 수 있다."""
@@ -299,6 +296,22 @@ class WriteTest(unittest.TestCase):
             self.assertIn(body, [f"{n}".encode() * 1000 for n in range(8)])  # 그중 하나의 내용이 통째로 남는다
             self.assertEqual(list(path.parent.glob("*.part")), [])
 
+    def test_partial_write_failure_removes_its_temp_file_and_raises(self):
+        real_write = Path.write_bytes
+        error = OSError("disk full")
+
+        def write_half_then_fail(self_path, data):
+            real_write(self_path, data[: len(data) // 2])  # 임시 파일에 일부만 쓴 뒤 실패
+            raise error
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "news_selected", "abc.json")
+            with mock.patch.object(Path, "write_bytes", write_half_then_fail):
+                with self.assertRaises(OSError) as raised:
+                    news_pages._write(path, b"0123456789")
+            self.assertIs(raised.exception, error)
+            self.assertEqual(list(path.parent.glob("*.part")), [])
+            self.assertFalse(path.exists())
+
     def test_failed_write_removes_its_temp_file_and_raises(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d, "news_selected", "abc.json")
@@ -307,3 +320,7 @@ class WriteTest(unittest.TestCase):
                     news_pages._write(path, b"x")
             self.assertEqual(list(path.parent.glob("*.part")), [])
             self.assertFalse(path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
