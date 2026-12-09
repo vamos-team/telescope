@@ -133,6 +133,18 @@ public class JobService {
         return jobRepository.save(Job.create(jobType));
     }
 
+    /**
+     * AI를 부르지 않고 이미 끝난 작업을 만든다(#679). 다른 실행의 결과를 옮겨 만든 실행(둘러보기 연간 결과 → 캔버스)처럼, 실행에는
+     * 작업이 있어야 하지만 실제로 돌릴 일이 없을 때 쓴다. 시작 요청을 두지 않으므로 ai로 보내거나 다시 보내지 않는다.
+     */
+    @Transactional
+    public Job createSucceeded(JobType jobType) {
+        Job job = Job.create(jobType);
+        job.start(now());
+        job.succeed(now());
+        return jobRepository.save(job);
+    }
+
     /** 작업 종류. ai를 부르지 않는다. 없는 작업이면 {@code 404 C002}. */
     @Transactional(readOnly = true)
     public JobType typeOf(Long jobId) {
