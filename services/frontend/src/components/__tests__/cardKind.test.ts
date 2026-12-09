@@ -115,13 +115,16 @@ describe("카드 윗선 · 고름 링 색(#689)", () => {
   });
   it("종류 띠: 머리 맨 위 가로 전체 22px 단색(--k), 종류 이름(.ktab) · 닫기 · 크게 보기는 띠 안, 윗 테두리도 같은 색, 고른 카드 링은 종류색", () => {
     const c = css("domains/canvas.css");
-    expect(c).toMatch(/\.cview \.card\[data-k\] > header::before \{[^}]*inset: 0 0 auto 0;[^}]*height: 22px;[^}]*background: var\(--k\)/);
     expect(c).toMatch(/\.ktab \{[^}]*height: 22px;[^}]*color: var\(--card-bg\)/);
     // 닫기 · 크게 보기 버튼은 띠 안(top 0), 글자는 카드 면색, 클릭 영역 28 × 28 + 포커스 링은 카드 면색
     expect(c).toMatch(/button\.docrep-expand \{\s*position: absolute;\s*top: 0;[^}]*width: 28px;\s*height: 28px;[^}]*color: var\(--card-bg\)/);
     expect(c).toContain('button[aria-label="카드 닫기"]:focus-visible');
     expect(c).toContain('outline: 2px solid var(--card-bg)');
-    expect(css("domains/workspace.css")).toMatch(/\.cview \.vue-flow__node \.card\[data-k\] \{\s*border-top-color: var\(--k\);/);
+    // 띠는 카드 배경 그림(23px = 띠 22 + 윗 테두리 1)이라 테두리 · 링과 틈이 없다. 머리는 그라데이션 블러 없이 평평하다
+    const ws = css("domains/workspace.css");
+    expect(ws).toMatch(/\.cview \.vue-flow__node \.card\[data-k\] \{\s*border-top-color: transparent;\s*background: linear-gradient\(var\(--k\), var\(--k\)\) 0 0 \/ 100% 23px no-repeat, var\(--card-bg\);/);
+    expect(ws).toMatch(/\.card\[data-k\] > header \{\s*padding-block: 28px 6px;\s*border-block-end: 0;[^}]*backdrop-filter: none;/);
+    expect(c).not.toContain("header::before");
     expect(css("domains/workspace.css")).toMatch(/\.vue-flow__node \.card\.focus \{[^}]*border-color: var\(--k, var\(--brand-primary-text\)\);[^}]*box-shadow: 0 0 0 1px var\(--k,/);
     for (const n of nodes) expect(readFileSync(new URL(`../nodes/${n}Node.vue`, import.meta.url), "utf8"), n).toMatch(/<KindTab :chip=/);
     for (const f of ["fin", "der", "ir", "news", "int", "memo", "ai", "bad"]) expect(c).toContain(`.card[data-k="${f}"]) { outline-color:`);
@@ -129,5 +132,23 @@ describe("카드 윗선 · 고름 링 색(#689)", () => {
   it("하단 도크 비교 · 요약 · 애널리스트 아이콘은 카드 칩과 같은 그림이다", () => {
     const app = readFileSync(new URL("../../App.vue", import.meta.url), "utf8");
     for (const k of ["compare", "summary", "analyst"]) expect(app).toContain(`v-html="KIND_ICON.${k}"`);
+  });
+});
+
+describe("고른 카드 목록 · Agent 첫 실행 안내(#689)", () => {
+  it("목록은 알약 상자 없이 그라데이션 블러 위에 있고 Agent 안내는 목록 위, 하단 바 아래로 목록이 놓인다", () => {
+    const c = css("domains/canvas.css");
+    const box = c.slice(c.indexOf(".selchips {"), c.indexOf(".selchips::before"));
+    expect(box).not.toMatch(/border-radius|box-shadow|background:/);
+    expect(c).toMatch(/\.selchips::before \{[^}]*backdrop-filter: blur\(10px\);[^}]*mask-image: radial-gradient/);
+    const app = readFileSync(new URL("../../App.vue", import.meta.url), "utf8");
+    const slot = app.slice(app.indexOf('class="dock-slot"'));
+    expect(slot.indexOf('class="stella-say agent-say"')).toBeLessThan(slot.indexOf("<SelectionChips"));
+    expect(slot.indexOf("<SelectionChips")).toBeLessThan(slot.indexOf('<Transition name="dock-morph"'));
+  });
+  it("첫 실행 안내는 반투명 블러 패널이고 버튼은 [취소][계속(주 버튼)] 순서다", () => {
+    expect(css("domains/workspace.css")).toMatch(/\.stella-say\.agent-say \{[^}]*padding: var\(--space-4\) var\(--space-6\);[^}]*color-mix\(in srgb, var\(--wts-sidebar-surface\) 68%, transparent\);[^}]*backdrop-filter: blur\(16px\)/);
+    const app = readFileSync(new URL("../../App.vue", import.meta.url), "utf8");
+    expect(app).toMatch(/dismissAgent">취소<\/button>\s*<button v-if="agentAsk\?\.type === 'note'" type="button" class="stella-retry primary" @click="confirmAgentNote">계속/);
   });
 });

@@ -1570,20 +1570,22 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           </Panel>
           <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). AI 입력창이 열리면 숨고, 입력창은 아래 prompt-layer에 뜬다(#528, #553) -->
           <Panel position="bottom-center" class="dock-slot">
-            <!-- 두 장 이상 고르면 하단 바 바로 위에 고른 카드 목록을 가로 한 줄로 보인다(#628). stella 입력창이 열려 있으면 그 층에서 말풍선 위에 보인다 -->
-            <SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
+            <!-- 위에서 아래로: Agent 안내(반투명 패널) → 고른 카드 목록(두 장 이상, 알약 상자 없이 그라데이션 블러 위에) → 하단 바(#628 · #689). stella 입력창이 열려 있으면 목록은 그 층에서 말풍선 위에 보인다 -->
             <!-- Agent 말풍선(#658): stella 말풍선과 같은 모양. 진행 · 취소, 첫 전송 안내 확인, 회사 고르기, 실패 · 다시 시도, 결과를 말한다 -->
             <div v-if="agentSay && !promptOpen && !cv.readOnly" class="stella-say agent-say" :data-tone="agentSay.tone" :role="agentSay.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="Agent 안내">
               <p>{{ agentSay.text }}</p>
               <small v-if="agentSay.sub">{{ agentSay.sub }}</small>
               <div v-if="agentBusy || agentAsk || agentFeedback" class="agent-acts">
                 <template v-if="agentAsk?.type === 'company'"><button v-for="c in agentAsk.choices" :key="c" type="button" class="stella-retry" @click="startAgent('analyst_view', c)">{{ c }}</button></template>
-                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry" @click="confirmAgentNote">계속</button>
+                <!-- 첫 전송 안내: 대화 상자 관례대로 [취소][계속(주 버튼)] -->
+                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry" @click="dismissAgent">취소</button>
+                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry primary" @click="confirmAgentNote">계속</button>
                 <button v-if="agentSay.retry" type="button" class="stella-retry" @click="retryAgent">{{ agentSay.retry }}</button>
                 <button v-if="agentBusy" type="button" class="stella-retry" @click="cancelAgent">취소</button>
-                <button v-else type="button" class="stella-retry" @click="dismissAgent">{{ agentFeedback ? "닫기" : "취소" }}</button>
+                <button v-else-if="agentAsk?.type !== 'note'" type="button" class="stella-retry" @click="dismissAgent">{{ agentFeedback ? "닫기" : "취소" }}</button>
               </div>
             </div>
+            <SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
             <Transition name="dock-morph" @after-enter="onDockAfterEnter">
               <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
               <div class="dockbar">
