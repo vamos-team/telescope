@@ -28,6 +28,7 @@ import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSa
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
+import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
 import { analystViewText, ANALYST_COMPANIES, companyChoices, isIrOrNewsCard, linkTargets } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
@@ -722,13 +723,28 @@ const agentActions = computed(() => {
   const busy = agentBusy.value ? "Agent가 실행 중이에요" : "";
   const over = ids.length > SUMMARY_CARDS_MAX ? `카드는 ${SUMMARY_CARDS_MAX}장까지 고를 수 있어요` : "";
   return {
-    summary: !SUMMARY_ENABLED ? "AI 요약은 준비 중이에요" : busy || (!ids.length ? "근거로 쓸 카드를 고르면 요약할 수 있어요" : over),
+    summary: !SUMMARY_ENABLED ? "AI 요약은 준비 중이에요" : busy || (!ids.length ? "요약할 카드를 골라 주세요" : over),
     analyst: !ANALYST_VIEW_ENABLED ? "애널리스트 Agent는 준비 중이에요" : busy
-      || (!ids.some((id) => isIrOrNewsCard(cv.cards.find((c) => c.id === id), docOf)) ? "IR 또는 뉴스 카드를 고르면 쓸 수 있어요" : over),
+      || (!ids.some((id) => isIrOrNewsCard(cv.cards.find((c) => c.id === id), docOf)) ? "IR 또는 뉴스 카드를 골라 주세요" : over),
   };
 });
 // 아이콘 버튼이라 툴팁 앞에 이름을 붙인다. 누를 수 없으면 이름 · 이유
-const AGENT_TIP = { summary: "요약 · 요약 Agent로 고른 카드 요약", analyst: "애널리스트 · 애널리스트 Agent로 고른 카드의 의견 추정" };
+const COMPARE_REASON = "공시 표 카드를 2장 이상 골라 주세요";
+/**
+ * 하단 중앙바 도구를 누른다(단축키 · 버튼 공통). 누를 수 없는 도구는 실행하지 않고, 툴팁과 같은 "이름 (단축키) · 이유"를 하단 바 위 말풍선으로 잠깐 알린다.
+ * 선택 · 손 · 메모 · 자료 추가 · stella는 버튼이 직접 부른다(메모 단축키는 마우스 위치에 놓음).
+ */
+function pressDock(t: DockTool) {
+  if (t === "select" || t === "hand") { tool.value = t; return; }
+  if (cv.readOnly) return;
+  if (t === "memo") { if (cv.canEdit) addMemo(pointer ?? undefined); return; }
+  if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }
+  if (t === "summary" || t === "analyst") {
+    const reason = agentActions.value[t];
+    if (reason) { if (!agentBusy.value) showAgentResult(dockTip(t, reason)); return; }
+    startFromDock(t === "summary" ? "summary" : "analyst_view");
+  }
+}
 // 하단 바 위 말풍선의 말: 진행 > 묻기 > 실패 > 결과 순. 말할 것이 없으면 null(말풍선을 숨긴다)
 const agentSay = computed(() => {
   const k = agentKind.value;
@@ -1263,10 +1279,9 @@ const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
   if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;  // 미리보기 · 문서 보고서 · 원본 표 창이 열린 동안 캔버스 단축키 중지
-  // V: 선택 도구, H: 손 도구
-  if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
-    tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
-  }
+  // 하단 중앙바 글자 단축키(#658): V 선택, H 손, M 메모, C 비교, S 요약, A 애널리스트. 입력 중 · 한글 조합 중 · 조합 키와 함께면 누르지 않는다
+  const dock = view.value === "canvas" ? dockShortcut(e, typing()) : null;
+  if (dock) { e.preventDefault(); pressDock(dock); }
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
@@ -1288,10 +1303,6 @@ const key = (e: KeyboardEvent) => {
       e.preventDefault();
       openPrompt();
     }
-  }
-  // M: 마우스 커서 위치에 메모 카드
-  if ((e.key === "m" || e.key === "M") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas" && cv.canEdit) {
-    e.preventDefault(); addMemo(pointer ?? undefined);
   }
   // Shift+1: 전체 맞추기, Shift+2: 고른 카드에 맞추기 (e.code라 자판 배열과 무관)
   if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.code === "Digit1" || e.code === "Digit2") && view.value === "canvas" && !typing()) {
@@ -1533,30 +1544,30 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <Transition name="dock-morph" @after-enter="onDockAfterEnter">
               <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
               <div class="dockbar">
-                <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
+                <button :data-tip="dockTip('select')" aria-label="선택" :aria-keyshortcuts="DOCK_TOOLS.select.aria" :aria-pressed="tool === 'select'" @click="tool = 'select'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
-                <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
+                <button :data-tip="dockTip('hand')" aria-label="손" :aria-keyshortcuts="DOCK_TOOLS.hand.aria" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
                 <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
-                <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
+                <button v-if="!cv.readOnly" :data-tip="dockTip('add')" aria-label="자료 추가" :aria-keyshortcuts="DOCK_TOOLS.add.aria" @click="openSearch">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
-                <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
+                <button v-if="!cv.readOnly" :data-tip="dockTip('memo')" aria-label="메모" :aria-keyshortcuts="DOCK_TOOLS.memo.aria" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <!-- 비교하기(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁)를 알 수 있다 -->
-                <button v-if="!cv.readOnly" class="dock-compare" :data-tip="canCompare ? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"
-                  :aria-label="canCompare ? '고른 공시 표 비교하기' : '비교하기 (공시 표 카드를 2장 이상 고르면 쓸 수 있어요)'" :aria-disabled="canCompare ? undefined : 'true'" @click="canCompare && makeTable()">
+                <!-- 비교(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁 · aria-description)를 알 수 있고, 누르면 말풍선으로 이유를 알린다 -->
+                <button v-if="!cv.readOnly" class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"
+                  aria-label="비교" :aria-keyshortcuts="DOCK_TOOLS.compare.aria" :aria-description="canCompare ? undefined : COMPARE_REASON" :aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" /><path d="M4.9 7.5h1.7M4.9 10h1.7M13.4 7.5h1.7M13.4 10h1.7" /></svg></button>
                 <!-- Agent 버튼(#658): [요약](요약 Agent) · [애널리스트](애널리스트 Agent). 비교하기와 같은 구역에 나란히 둔 아이콘 버튼(구분선 없음).
                      늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled + 툴팁 이유(낭독기에는 aria-description) -->
-                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="agentActions.summary ? `요약 · ${agentActions.summary}` : AGENT_TIP.summary" :aria-disabled="agentActions.summary ? 'true' : undefined"
-                  aria-label="요약" :aria-description="agentActions.summary || undefined" @click="startFromDock('summary')">
+                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('summary', agentActions.summary)" :aria-disabled="agentActions.summary ? 'true' : undefined"
+                  aria-label="요약" :aria-keyshortcuts="DOCK_TOOLS.summary.aria" :aria-description="agentActions.summary || undefined" @click="pressDock('summary')">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h7l3 3v10H5z" /><path d="M12 3.5v3h3M7.5 9.5h5M7.5 12h5M7.5 14.5h3" /></svg></button>
-                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="agentActions.analyst ? `애널리스트 · ${agentActions.analyst}` : AGENT_TIP.analyst" :aria-disabled="agentActions.analyst ? 'true' : undefined"
-                  aria-label="애널리스트" :aria-description="agentActions.analyst || undefined" @click="startFromDock('analyst_view')">
+                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('analyst', agentActions.analyst)" :aria-disabled="agentActions.analyst ? 'true' : undefined"
+                  aria-label="애널리스트" :aria-keyshortcuts="DOCK_TOOLS.analyst.aria" :aria-description="agentActions.analyst || undefined" @click="pressDock('analyst')">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 16.5h13" /><path d="M5.5 13.5v-3M9 13.5v-5M12.5 13.5v-2.5" /><path d="M4.5 8l4-3.5 3 2.5 4.5-3.5M13 3.5h3v3" /></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
-              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'Stella ✦ (/)' : 'AI 서버 연동 준비 중'" aria-label="stella AI 입력창 열기" @click="openPrompt">
+              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">
                 <img :src="stellaImg" alt="" draggable="false" /></button>
             </div>
             </Transition>
