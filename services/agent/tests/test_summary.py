@@ -753,16 +753,15 @@ def test_unknown_evidence_ids_are_removed():
     assert result["meta"]["droppedCites"] == 3 and result["meta"]["blankedSentences"] == 1
 
 
-def test_news_and_summary_cards_are_skipped_with_warning():
-    """뉴스 문서 카드(docId news:…)와 AI 요약 카드는 근거로 쓰지 않는다. 뉴스는 경고를 남긴다."""
+def test_news_without_source_and_summary_cards_are_skipped():
+    """AI 요약 카드는 근거로 쓰지 않는다. 뉴스 자료 함수가 없으면 뉴스 카드는 SOURCE_MISSING이다."""
     cards = [TABLE_SKT, {"id": "n1", "kind": "doc", "docId": "news:0123456789abcdef"},
              {"id": "s1", "kind": "summary", "summaryRunId": 3, "text": "예전 요약"}]
     result = build_summary(_ctx(), _payload(selected=["c-skt", "n1", "s1"], cards=cards), sources=_sources(),
                          llm=lambda m, s: _draft())
-    assert result["meta"]["skippedCards"] == [{"cardId": "n1", "reason": "NEWS_NOT_SUPPORTED"},
+    assert result["meta"]["skippedCards"] == [{"cardId": "n1", "reason": "SOURCE_MISSING"},
                                               {"cardId": "s1", "reason": "SUMMARY_NOT_SUPPORTED"}]
     assert result["meta"]["usedCardIds"] == ["c-skt"]
-    assert any("뉴스" in w for w in result["meta"]["warnings"])
 
 
 def test_payload_validation_messages():

@@ -11,7 +11,8 @@ from analysis.sources import CardSkipped
 from job_shell.jobs.pipeline import PipelineError
 
 from summary import documents
-from summary.documents import DocUnit, NewsArticle, PublicDoc, public_doc_source
+from analysis.retrieval import RetrievalError
+from summary.documents import DocUnit, NewsArticle, PublicDoc, news_source, public_doc_source
 from summary.expand import SummarySources
 from summary.pipeline import build_summary
 from test_summary import SKT, TABLE_SKT, _ctx, _evidence, _sample_cells
@@ -134,10 +135,35 @@ def test_news_after_as_of_missing_and_opinion_only_are_skipped():
     assert all(not ln["cite"].startswith("[news:") for ln in ev["lines"])
 
 
-def test_news_without_source_is_still_not_supported():
-    """기사 조회 API가 정해지기 전(운영)에는 뉴스 자료 함수가 없어 지금처럼 건너뛴다."""
+def test_news_without_source_is_source_missing():
     result, _ = _run(["c-skt", "n1"], CARDS, f"SKT 감가상각비를 옮겼다 [{SKT}#r5c0].", sources=_sources(with_news=False))
-    assert {"cardId": "n1", "reason": "NEWS_NOT_SUPPORTED"} in result["meta"]["skippedCards"]
+    assert {"cardId": "n1", "reason": "SOURCE_MISSING"} in result["meta"]["skippedCards"]
+
+
+class _NewsClient:
+    def __init__(self, result):
+        self.result, self.calls = result, []
+
+    def call(self, ctx, tool, args):
+        self.calls.append((tool, args))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def test_news_source_reads_article_and_skips_on_errors():
+    """운영 뉴스 자료 함수는 retrieval get_news_article로 연다(별칭이면 새 ID가 와도 cite는 카드 docId 값)."""
+    client = _NewsClient({"article_id": "1111111111111111", "title": "통신 요금 인하", "publisher": "방송사",
+                          "published_date": "2025-07-01", "description": "요금 경쟁", "corp_codes": ["00159023"]})
+    a = news_source(client)(_ctx(), "2222222222222222")
+    assert client.calls == [("get_news_article", {"article_id": "2222222222222222"})]
+    assert a == NewsArticle("1111111111111111", "통신 요금 인하", "방송사", date(2025, 7, 1), "요금 경쟁", ("00159023",))
+    for err, reason in ((RetrievalError("NEWS_NOT_FOUND", {}), "NEWS_NOT_FOUND"),
+                        (RetrievalError("NEWS_UNAVAILABLE", {}), "NEWS_UNAVAILABLE"),
+                        (RetrievalError("INVALID_SCOPE", {}), "NEWS_READ_FAILED"), (TimeoutError(), "NEWS_READ_FAILED")):
+        with pytest.raises(CardSkipped) as e:
+            news_source(_NewsClient(err))(_ctx(), "a1")
+        assert e.value.reason == reason
 
 
 def test_uncited_cards_move_to_skipped_as_not_cited():

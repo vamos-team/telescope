@@ -20,6 +20,7 @@ from summary.documents import (
     DART_WARNING,
     DOC_EMPTY_WARNING,
     PUBLIC_KINDS,
+    NEWS_SKIPPED_WARNING,
     READ_FAILED,
     READ_FAILED_WARNING,
     TOO_LONG_MESSAGE,
@@ -37,7 +38,6 @@ UNIT = "억원"
 BIL_UNIT = "십억원"
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
 EMPTY_EVIDENCE_MESSAGE = "요약할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요."
-NEWS_WARNING = "뉴스 카드는 아직 근거로 쓰지 못해 요약에서 뺐습니다."
 DASH_WARNING = "다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."
 TOO_MANY_LINES_MESSAGE = "고른 근거가 너무 많습니다. 카드를 줄여 주세요."
 EDIT_CONFLICT_WARNING = "같은 공시 셀을 카드마다 다른 값으로 고친 셀은 어느 값인지 정할 수 없어 근거에서 뺐습니다."
@@ -54,8 +54,7 @@ class SummarySources:
     charts: ChartSource | None = None
     # 공용 문서(IR·잠정실적) 원문 자료 함수. 없으면 공용 문서 카드를 PUBLIC_DOC_NOT_SUPPORTED로 건너뛴다
     public_doc: PublicDocSource | None = None
-    # 뉴스 기사 하나를 여는 자료 함수. 기사 조회 API가 설계되기 전(#660)에는 운영에서 넣지 않아 뉴스 카드는
-    # NEWS_NOT_SUPPORTED로 건너뛴다. 시험은 가짜 함수를 넣는다
+    # 뉴스 기사 하나를 여는 자료 함수(retrieval `get_news_article`). 없으면 뉴스 카드를 SOURCE_MISSING으로 건너뛴다
     news: NewsSource | None = None
 
 
@@ -281,14 +280,14 @@ def expand(
         elif kind == "doc":
             doc_id = str(card.get("docId") or "")
             if doc_id.startswith("news:"):
-                # 뉴스 기사(#611)는 판의 기사라 허용 문서 목록에 없다. 기사 하나를 여는 조회가 없으면 건너뛴다
+                # 뉴스 기사(#611)는 판의 기사라 허용 문서 목록에 없다
                 if sources.news is None:
-                    skip(cid, "NEWS_NOT_SUPPORTED", NEWS_WARNING)
+                    skip(cid, "SOURCE_MISSING")
                     continue
                 try:
                     article = sources.news(ctx, doc_id.removeprefix("news:"))
                 except CardSkipped as e:
-                    skip(cid, e.reason)
+                    skip(cid, e.reason, NEWS_SKIPPED_WARNING)
                     continue
                 if article.published_date > as_of:
                     skip(cid, "NEWS_AFTER_AS_OF")

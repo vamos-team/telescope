@@ -2,7 +2,7 @@
 
 > 이슈 #627에서 만들고 #660에서 다시 설계했다. 캔버스에서 고른 근거 카드에 **있는 사실과 수치만** 글로 옮긴 **AI 요약 카드**를 만드는 에이전트의 흐름, 호출 계약, 지침 md 구성, stella 도구 명세를 정한다.
 > 2026-12-09 owner 결정으로 이름을 "정리 에이전트"에서 **요약 에이전트**로 바꿨다(코드·API 이름 `summary`·`SUMMARY`·`summarize_cards`는 그대로). #660 전의 결과(`schemaVersion: 1`, 사용자 지시와 주장 목록이 있던 모양)는 7.3 끝의 "v1 결과"를 본다.
-> #660의 IR·뉴스 추가(#660 IR·뉴스을 합침)에서 IR·잠정실적 공용 문서 카드와 뉴스 카드를 근거 줄로 펼치게 넓혔다(6장 ①, 2.6). 뉴스 기사 하나를 여는 조회와 research의 `[news:]` cite 확인은 backend API 설계를 기다리며, 그 전까지 운영에서는 뉴스 카드를 지금처럼 건너뛴다.
+> #660의 IR·뉴스 추가(#660 IR·뉴스을 합침)에서 IR·잠정실적 공용 문서 카드와 뉴스 카드를 근거 줄로 펼치게 넓혔다(6장 ①, 2.6). 뉴스 기사는 retrieval MCP `get_news_article`로 연다. research가 `[news:]` cite를 받는 확인(backend)이 남았다(13장).
 > 닫힌 주장 만들기(`CLAIM`, #316 · PR #505)를 이름을 바꿔 되살린 것이다. 그때의 근거 펼치기·숫자 계산·확인 코드를 그대로 쓴다(2.4).
 > 화면은 #628·#658, backend(job-shell 작업 종류, research 실행 API와 저장, canvas 카드 종류)는 #630·#663이 맡는다. 검토는 [agent-analysis.md](agent-analysis.md), 카드 구성은 [agent-card-plan.md](agent-card-plan.md)를 따르고 이 문서는 그 둘을 바꾸지 않는다. 애널리스트 의견 카드는 별도의 애널리스트 에이전트(#659)가 만들며 이 문서의 범위가 아니다.
 >
@@ -115,7 +115,7 @@ flowchart LR
 | 항목 | #660 재설계 | #660 IR·뉴스 추가 | 이유 |
 |---|---|---|---|
 | IR·잠정실적 카드 | 건너뜀(`CardSkipped`) | 쪽(절)마다 근거 줄, cite `[doc:{documentVersionId}#{unitId}]` | 화면이 그 쪽을 강조한다. 문장마다 cite를 주면 줄이 수백 개가 된다 |
-| 뉴스 카드 | `NEWS_NOT_SUPPORTED` | 기사마다 근거 줄, cite `[news:{articleId}]`. 기사 조회 함수가 없으면 지금처럼 건너뜀 | 기사 조회 API 대기(13장) |
+| 뉴스 카드 | `NEWS_NOT_SUPPORTED` | 기사마다 근거 줄, cite `[news:{articleId}]`. retrieval MCP `get_news_article`로 연다 | 화면이 그 기사를 연다 |
 | 의견 문장 | ④에서만 지움 | 문서·기사 문장은 펼칠 때 미리 빼고 ④도 그대로 | IR·기사에 전망 문장이 많다 |
 | 분량 | 전체 12문장 | 문서·뉴스 8문장, 전체 16문장 | 문서 문단이 늘었다 |
 | 인용되지 않은 카드 | 근거 선을 그음 | `NOT_CITED`로 `skippedCards`에 옮김 | 분량 때문에 빠진 카드가 근거로 쓴 것처럼 이어지지 않게 |
@@ -226,7 +226,7 @@ flowchart LR
 | `compare` (구 `chart` 포함, D35) | `sources`에 적힌 **원본 `table` 카드의 셀로 근거 줄을 만든다** [제안]. 원본 표 카드를 따로 고르지 않아도 된다. 펼친 원본 표 ID는 `expanded_source_card_ids`에 기록한다. 원본이 하나라도 사라졌으면 남은 원본도 펼치지 않고 건너뛰고 `SOURCE_MISSING`(남은 회사만으로 비교하면 빠진 쪽을 알 수 없다). 원본 조회가 하나라도 실패하면(`TABLE_GONE` 등) 성공한 원본도 합치지 않고 그 사유로 건너뛴다. 따로 고른 표 카드의 근거는 남는다 |
 | `doc` | `ctx.allowed_document_version_ids`에 있으면 근거 줄 생성. 업로드 문서는 MCP `read_uploaded_document`를 쓰고, `DocFigure.index`로 원본 수치 번호를 유지하며 `skipped_figures`는 `warnings`에 남긴다. 미준비 문서는 `CardSkipped`로 건너뛴다. 허용 목록 밖이면 `DOC_NOT_ALLOWED` |
 | `doc` 중 공용 문서(허용 문서에 `docVersion`이 있음, #660 IR·뉴스) | `docVersion` 접두어로 가른다. `ir`·`prelim`은 MCP `list_document_units`→`get_document_unit`→`get_document_table`(`summary/documents.py`)로 앞 40개 쪽·절을 읽고, **쪽(절) 하나를 근거 줄 하나**로 만든다. cite `[doc:{documentVersionId}#{unitId}]`(예 `[doc:51#p3]`), `source` `IR`·`잠정실적`, `label` `{카드 제목} {쪽 제목}`, 값 없음, 발행일은 허용 문서 값. 글은 그 쪽 표의 행(질문 생성의 `table_rows` 인용 글, "영업이익 4Q24 2,400억원")을 먼저, 의견 표현 없는 본문 문장(`split_sentences`)을 뒤에 둔다. 값 없는 머리 행·기준 시점 뒤 표는 뺀다. `dart`는 `DART_NOT_SUPPORTED`와 경고. 발행일이 기준 시점 뒤면 `DOC_AFTER_AS_OF`, 줄이 하나도 안 나오면 `DOC_EMPTY`, 읽기 실패(연결·시간 초과)는 그 카드만 `DOC_READ_FAILED`와 경고 |
-| `doc` 중 뉴스(`docId: "news:{articleId}"`, #611·#660) | 판의 기사라 허용 문서 목록에 없다. 뉴스 자료 함수(`SummarySources.news`)로 기사를 열어 **기사 하나를 근거 줄 하나**로 만든다. cite `[news:{articleId}]`의 ID는 **카드 `docId`의 값**(별칭으로 새 ID가 와도), `source` `뉴스`, `label` `{언론사} 기사`, 글은 제목 + 요약의 완결된 문장(잘린 끝 문장 버림, 의견 문장 뺌), 회사는 기사 회사 중 통신 3사가 하나일 때만. 발행일이 기준 시점 뒤면 `NEWS_AFTER_AS_OF`, 의견 문장을 빼고 남는 글이 없으면 `NEWS_NO_FACT`와 경고. **기사 하나를 여는 조회 API가 아직 없어 운영 등록에서는 자료 함수를 넣지 않는다.** 그동안 뉴스 카드는 `NEWS_NOT_SUPPORTED`와 경고 "뉴스 카드는 아직 근거로 쓰지 못해 요약에서 뺐습니다."로 건너뛴다 |
+| `doc` 중 뉴스(`docId: "news:{articleId}"`, #611·#660) | 판의 기사라 허용 문서 목록에 없다. 뉴스 자료 함수(`SummarySources.news`)로 기사를 열어 **기사 하나를 근거 줄 하나**로 만든다. cite `[news:{articleId}]`의 ID는 **카드 `docId`의 값**(별칭으로 새 ID가 와도), `source` `뉴스`, `label` `{언론사} 기사`, 글은 제목 + 요약의 완결된 문장(잘린 끝 문장 버림, 의견 문장 뺌), 회사는 기사 회사 중 통신 3사가 하나일 때만. 발행일이 기준 시점 뒤면 `NEWS_AFTER_AS_OF`, 의견 문장을 빼고 남는 글이 없으면 `NEWS_NO_FACT`와 경고. 운영 자료 함수(`summary/documents.py` `news_source`)는 retrieval MCP `get_news_article`(별칭·기준 시점·판을 retrieval이 강제)을 부른다. 없거나 기준 시점 뒤 기사는 `NEWS_NOT_FOUND`, 뉴스 없는 판은 `NEWS_UNAVAILABLE`, 연결·시간 초과 등은 `NEWS_READ_FAILED`로 그 카드만 건너뛰고 경고 "기사를 열지 못한 뉴스 카드는 요약에서 뺐습니다."를 남긴다. 자료 함수가 없으면(시험) `SOURCE_MISSING` |
 | `dash` | 검토와 같은 규칙(#454, `analysis/nodes/expand.py`의 `_chart_args`·`_dash_lines` 재사용): 패널 ID `v2:{kind}:{company}:{period}:{basis}:{unit}`를 retrieval MCP `build_chart` 인자로 바꿔 ChartSpec을 받고, 점마다 근거 줄 `[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`을 만든다. 값은 retrieval이 계산한 값 그대로이고(요약 에이전트는 `build_chart`에 단위 `eok`를 주어 억원으로 받는다. cite의 패널 ID는 카드 값 그대로다), 접수일이 없거나 기준 시점 이후 공시·기간인 점은 뺀다. 프리셋 밖 패널이거나 차트 자료 함수가 없으면 `DASH_NOT_SUPPORTED`와 경고 "다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."(한 번만), 데이터 판이 없으면 `NO_DATA_VERSION`. '주요 지표 전년 대비 증감'(`yoy_heat`) 패널은 같은 이름의 `build_chart` 프리셋으로 펼친다(#660, visualization.md 4장) |
 | `summary` | AI 요약 카드를 다시 근거로 고르면 AI가 쓴 글이 근거가 되는 순환이 생기므로 건너뛰고 `SUMMARY_NOT_SUPPORTED` [결정] |
 | `analyst_view` | 애널리스트 의견 카드(#656, 애널리스트 에이전트가 만듦)도 AI가 쓴 글이라 건너뛰고 `ANALYST_VIEW_NOT_SUPPORTED` [결정: #656] |
@@ -459,7 +459,7 @@ flowchart LR
 | `summary.companies`, `summary.tags` | 코드 | 남은 cite의 근거 줄에서 |
 | `meta.usedCardIds` | 코드 | 근거 줄을 낸 카드 |
 | `meta.expandedSourceCardIds` | 코드 | 비교·차트 카드에서 펼친 원본 표 카드 |
-| `meta.skippedCards[]` | 코드 | 건너뛴 카드와 사유(`MEMO_NOT_USED`, `NEWS_NOT_SUPPORTED`, `SUMMARY_NOT_SUPPORTED`, `ANALYST_VIEW_NOT_SUPPORTED`, `DOC_NOT_ALLOWED`, `DOC_AFTER_AS_OF`, `NO_DATA_VERSION`, `SOURCE_MISSING`, `DASH_NOT_SUPPORTED`, `CARD_NOT_FOUND`, `UNSUPPORTED_KIND`, #660 IR·뉴스의 `DART_NOT_SUPPORTED`, `PUBLIC_DOC_NOT_SUPPORTED`, `DOC_EMPTY`, `DOC_READ_FAILED`, `NEWS_AFTER_AS_OF`, `NEWS_NO_FACT`, `NEWS_NOT_FOUND`, `NOT_CITED` 등). `NOT_CITED`는 펼쳤지만 낸 근거가 본문에 하나도 인용되지 않은 카드다(`usedCardIds`에서 빠지고 경고 "요약 분량 때문에 {n}장의 카드 내용은 요약에 들어가지 못했습니다.") |
+| `meta.skippedCards[]` | 코드 | 건너뛴 카드와 사유(`MEMO_NOT_USED`, `SUMMARY_NOT_SUPPORTED`, `ANALYST_VIEW_NOT_SUPPORTED`, `DOC_NOT_ALLOWED`, `DOC_AFTER_AS_OF`, `NO_DATA_VERSION`, `SOURCE_MISSING`, `DASH_NOT_SUPPORTED`, `CARD_NOT_FOUND`, `UNSUPPORTED_KIND`, #660 IR·뉴스의 `DART_NOT_SUPPORTED`, `PUBLIC_DOC_NOT_SUPPORTED`, `DOC_EMPTY`, `DOC_READ_FAILED`, `NEWS_AFTER_AS_OF`, `NEWS_NO_FACT`, `NEWS_NOT_FOUND`, `NEWS_UNAVAILABLE`, `NEWS_READ_FAILED`, `NOT_CITED` 등). `NOT_CITED`는 펼쳤지만 낸 근거가 본문에 하나도 인용되지 않은 카드다(`usedCardIds`에서 빠지고 경고 "요약 분량 때문에 {n}장의 카드 내용은 요약에 들어가지 못했습니다.") |
 | `meta.filteredDocSentences` | 코드 | 문서·기사를 펼칠 때 의견 표현으로 뺀 문장 수(#660 IR·뉴스) |
 | `meta.truncatedDocs[]` | 코드 | 길이 상한으로 잘린 공용 문서 `{cardId, keptUnits, totalUnits}`(#660 IR·뉴스) |
 | `meta.droppedCites` | 코드 | 근거 범위 밖이라 지운 cite 수 |
@@ -716,7 +716,7 @@ services/agent/summary/prompts/
   - **기준 시점 필터**: 기준 시점 뒤 공시 셀과 발행일이 늦은 문서는 근거 줄·LLM 입력에 없고, 그 cite를 단 문장은 빠진다. 판은 payload가 아니라 `ctx`에서 읽는다.
   - **없는 근거 ID 제거**: 지어낸 cite와 고르지 않은 카드의 cite는 본문·cite 목록에서 지워지고 `droppedCites`에 센다. cite를 모두 잃은 문장은 빠진다.
   - **문서 내용이 범위를 바꾸지 못함**: 문서에 다른 카드·문서·기준 시점을 적어도 근거 줄은 고른 카드에서만 나온다.
-  - 뉴스 자료 함수가 없으면 뉴스 카드는 건너뛰고 경고를 남긴다. 입력 확인 문구.
+  - 뉴스 자료 함수가 없으면 뉴스 카드는 `SOURCE_MISSING`으로 건너뛴다. 운영 자료 함수는 `get_news_article`의 오류를 `NEWS_NOT_FOUND`·`NEWS_UNAVAILABLE`·`NEWS_READ_FAILED`로 바꾼다. 입력 확인 문구.
   - IR·잠정실적·뉴스(#660 IR·뉴스, `tests/test_summary_documents.py`): 쪽마다 근거 줄과 cite, 표 행 먼저·머리 행과 기준 시점 뒤 표 제외, 의견 문장 사전 제거와 `filteredDocSentences`, 뉴스는 제목 + 요약의 완결 문장, 묶음 순서(공시 → IR → 잠정실적 → 뉴스), `DART_NOT_SUPPORTED`·`DOC_AFTER_AS_OF`·`NEWS_AFTER_AS_OF`·`NEWS_NO_FACT`·`NEWS_NOT_FOUND`·`DOC_EMPTY`·`DOC_READ_FAILED`, IR 숫자는 인용한 쪽과만 대조, `NOT_CITED`, 길이 상한 잘림·경고·`truncatedDocs`와 전체 길이 실패, 자료 함수의 쪽·표 상한.
   - 억원 단위: 원·조원·십억원 표가 억원(소수 첫째 자리, 천 단위 쉼표)으로 바뀌고 증감도 억원이며, 다른 단위로 쓴 문장은 빠진다. 대시보드 카드는 `build_chart`에 `eok`를 준다.
   - 본문: 머리 줄·표 머리·구분선은 버리고 목록 기호·굵게 표시는 지워, 마크다운 기호 없는 문단이 나온다.
@@ -742,9 +742,9 @@ S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시
 
 | 후속·남은 결정 | 상태 |
 |---|---|
-| 뉴스 카드를 운영에서 근거로 쓰기 | [대기, #660 IR·뉴스] 펼치기·지침·시험은 끝났다. 기사 하나를 여는 조회 API(backend와 설계)와 research의 `[news:]` cite 확인이 정해지면 `summary/register.py`에서 `SummarySources.news`를 넣는다 |
+| research가 요약 결과의 `[news:]` cite를 받기 | [backend 요청, #660 IR·뉴스] agent는 운영에서 `get_news_article`로 뉴스 카드를 펼친다. research `SummaryResultHandler`는 아직 `[news:]`를 `EvidenceScope.allows`에서 거절해 `summary.cites`에서 빼고 센다(저장은 된다). `AnalystViewResultHandler`의 뉴스 cite 확인(고른 뉴스 카드 `docId`와 `cardId`)을 옮겨야 한다 |
 | 고른 표 카드의 행·열을 그대로 그리는 차트, 프리셋 계열 중 고른 계정만 남기기 | [후속] 지금은 프리셋 묶음 전체를 싣는다(대표 계정이 모두 근거에 있을 때만 허용) |
-| 정기공시(`dart`) 카드의 본문을 근거로 쓰기 | [후속] `ir`·`prelim`은 #660 IR·뉴스에서 넣었다. research가 `[doc:{id}#{unitId}]` cite를 받는지 확인이 남았다(backend) |
+| 정기공시(`dart`) 카드의 본문을 근거로 쓰기 | [후속] `ir`·`prelim`은 #660 IR·뉴스에서 넣었다. research는 `[doc:{id}#{unitId}]` cite를 받는다(`EvidenceScope`가 `#` 뒤를 보지 않음, 확인함) |
 | 실제 LLM 평가로 `gpt-6.2-sol` 통과율과 지연 확인, `SUMMARY_TIMEOUT_SECONDS` 확정 | [미정] S1 뒤 운영 측정 |
 | 의견 표현 목록 조정(실제 LLM 평가에서 새는 표현·지나치게 지워지는 문장 확인) | [미정] #660 뒤 평가로 |
 | stella에서 기존 요약 카드를 다시 생성하기(`card_id` 입력) | [미정] 9.3 |

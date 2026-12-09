@@ -20,7 +20,7 @@ from job_shell.jobs.registry import PipelineRegistry
 
 from analysis.register import _number
 from analysis.retrieval import RetrievalClient, chart_source, filing_table_source, uploaded_document_source
-from summary.documents import public_doc_source
+from summary.documents import news_source, public_doc_source
 from summary.expand import SummarySources
 from summary.pipeline import build_summary
 
@@ -49,9 +49,9 @@ def register(registry: PipelineRegistry) -> bool:
         raise ValueError("요약 에이전트에는 OPENAI_API_KEY가 필요합니다.")
     client = RetrievalClient.from_env()
     model = summary_model()
-    # 뉴스 기사 조회(news)는 API가 정해지기 전이라 넣지 않는다. 뉴스 카드는 NEWS_NOT_SUPPORTED로 건너뛴다(#660)
     sources = SummarySources(tables=filing_table_source(client), doc_card=uploaded_document_source(client),
-                             charts=chart_source(client), public_doc=public_doc_source(client))
+                             charts=chart_source(client), public_doc=public_doc_source(client),
+                             news=news_source(client))
     # 공급자 오류 문구는 write가 요약 문구로 바꾼다
     llm = make_openai_llm(OpenAI(timeout=timeout, max_retries=1), model)
     registry.register(job_type, partial(build_summary, sources=sources, llm=llm))

@@ -8,8 +8,8 @@
 - 의견 표현(verify.OPINION_RE)이 든 문장은 LLM에 넘기기 전에 뺀다. 확인(④)의 의견 검사도 그대로 한다.
 - 길이 상한은 코드 상수다. 넘으면 잘라 경고하고, 고른 문서 전체가 너무 길면 실패한다(expand).
 
-자료 함수(`PublicDocSource`, `NewsSource`)는 주입한다. 기사 하나를 여는 조회는 아직 없어(backend·retrieval API 설계 대기)
-운영에서는 `NewsSource`를 넣지 않고, 뉴스 카드는 `NEWS_NOT_SUPPORTED`로 건너뛴다. 시험은 가짜 함수를 넣는다.
+자료 함수(`PublicDocSource`, `NewsSource`)는 주입한다. 운영은 retrieval MCP(`public_doc_source`, `news_source`)를 쓰고,
+시험은 가짜 함수를 넣는다.
 """
 
 from __future__ import annotations
@@ -42,6 +42,9 @@ READ_FAILED = "DOC_READ_FAILED"
 READ_FAILED_WARNING = "원문을 읽지 못한 문서 카드는 요약에서 뺐습니다."
 TOO_LONG_MESSAGE = "고른 문서가 너무 깁니다. 문서 카드를 줄여 주세요."
 NEWS_NO_FACT_WARNING = "사실 문장이 없는 뉴스 카드는 요약에서 뺐습니다."
+NEWS_READ_FAILED = "NEWS_READ_FAILED"
+NEWS_SKIP_CODES = ("NEWS_NOT_FOUND", "NEWS_UNAVAILABLE")
+NEWS_SKIPPED_WARNING = "기사를 열지 못한 뉴스 카드는 요약에서 뺐습니다."
 DOC_EMPTY_WARNING = "읽을 글이 없는 문서 카드는 요약에서 뺐습니다."
 DART_WARNING = "공시 원문 카드는 아직 요약 근거로 쓰지 못해 뺐습니다."
 
@@ -214,5 +217,26 @@ def public_doc_source(client: RetrievalClient) -> PublicDocSource:
             log.warning("공용 문서 %s를 읽지 못했습니다(작업 %s)", vid, ctx.job_id, exc_info=True)
             raise CardSkipped(READ_FAILED) from None
         return PublicDoc(units=units, total_units=len(refs), skipped_tables=skipped)
+
+    return read
+
+
+def news_source(client: RetrievalClient) -> NewsSource:
+    """retrieval MCP `get_news_article`로 기사 하나를 연다. 별칭·기준 시점·판은 retrieval이 연결 헤더로 강제한다.
+    없거나 기준 시점 뒤 기사(NEWS_NOT_FOUND)·뉴스 없는 판(NEWS_UNAVAILABLE)·읽기 실패는 그 카드만 건너뛴다."""
+
+    def read(ctx: JobContext, article_id: str) -> NewsArticle:
+        try:
+            a = client.call(ctx, "get_news_article", {"article_id": article_id})
+        except RetrievalError as e:
+            if e.code not in NEWS_SKIP_CODES:
+                log.warning("기사 %s를 읽지 못했습니다(작업 %s): %s", article_id, ctx.job_id, e.code)
+            raise CardSkipped(e.code if e.code in NEWS_SKIP_CODES else NEWS_READ_FAILED) from None
+        except Exception:  # 연결 실패, 시간 초과. 그 카드만 건너뛴다
+            log.warning("기사 %s를 읽지 못했습니다(작업 %s)", article_id, ctx.job_id, exc_info=True)
+            raise CardSkipped(NEWS_READ_FAILED) from None
+        return NewsArticle(article_id=a["article_id"], title=a["title"], publisher=a.get("publisher"),
+                           published_date=date.fromisoformat(a["published_date"]), description=a.get("description"),
+                           corp_codes=tuple(a.get("corp_codes") or ()))
 
     return read
