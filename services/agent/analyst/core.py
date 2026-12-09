@@ -35,6 +35,8 @@ class AnalystInput:
     used_card_ids: list[str] = field(default_factory=list)
     missing_inputs: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # 모델 문장 chunk_id → {cite, cardId, text}. 모델 결과의 근거 문장을 카드·cite로 되짚을 때 쓴다
+    chunks: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def levers() -> list[Lever]:
