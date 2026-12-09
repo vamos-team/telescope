@@ -359,6 +359,37 @@ class SummaryServiceTest {
                 .satisfies(item -> assertThat(item.title()).isEqualTo(SummaryService.UNTITLED));
     }
 
+    @Test
+    void 뉴스_근거는_같은_기사의_고른_뉴스_카드일_때만_남는다() {
+        String news = "[news:0123456789abcdef]";
+        List<Map<String, Object>> cards = new java.util.ArrayList<>(canvas.cards);
+        cards.add(card("n1", "doc", "docId", "news:0123456789abcdef"));
+        cards.add(card("n2", "doc", "docId", "news:fedcba9876543210"));  // 고르지 않음
+        canvas.cards = cards;
+        SummaryStartResponse response = summaryService.start(editor, request(null, "t1", "n1"), "web");
+        ai.status = succeeded(List.of(), "표 " + T1_CELL + ". 기사 " + news + ".",
+                List.of(cite(T1_CELL, "t1", "2026-03-18"),
+                        cite(news, "n1", "2026-03-02"),
+                        cite("[news:fedcba9876543210]", "n2", "2026-03-02"),   // 고르지 않은 기사
+                        cite(news, "t1", "2026-03-02"),                         // 그 기사를 담지 않은 카드
+                        cite(news, null, "2026-03-02"),                         // 카드 없음
+                        cite(news, "n1", "2026-04-02")),                        // 기준 시점 뒤
+                Map.of());
+
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        SummaryResponse shown = summaryService.get(viewer, response.summaryId());
+        Map<?, ?> summary = (Map<?, ?>) ((Map<?, ?>) shown.result()).get("summary");
+        assertThat(((List<?>) summary.get("cites")).stream().map(c -> ((Map<?, ?>) c).get("cite") + "@" + ((Map<?, ?>) c).get("cardId")).toList())
+                .containsExactlyInAnyOrder(T1_CELL + "@t1", news + "@n1");
+        assertThat(shown.droppedCiteCount()).isEqualTo(4);
+
+        // 본문에 범위 밖 뉴스 근거가 남으면 저장하지 않는다
+        SummaryStartResponse bad = summaryService.start(editor, request(null, "t1", "n1"), "web");
+        ai.status = succeeded(List.of(), "고르지 않은 기사 [news:fedcba9876543210].",
+                List.of(cite("[news:fedcba9876543210]", "n2", "2026-03-02")), Map.of());
+        assertThat(failsAfterRetries(bad.jobId())).isTrue();
+    }
+
     /** 결과 저장 실패는 다음 조회에서 다시 시도하고 한도(테스트는 2번)에서 실패로 끝낸다. */
     private boolean failsAfterRetries(Long jobId) {
         JobStatus last = null;

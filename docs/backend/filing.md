@@ -55,7 +55,7 @@
 
 retrieval의 공통 시각화 API(`docs/ai/visualization.md` 3~5장)를 화면에 그대로 전달한다. 차트 계산·단위 환산·근거 부착은 retrieval이 하고, research는 활성 판을 붙이고 인자를 검증만 한다. agent의 `build_chart`와 같은 계산·같은 스펙(ChartSpec v1)이다.
 
-- 요청 본문 `{ kind, company?, period?, basis?, unit? }`. 값은 retrieval의 목록과 같다(`kind` 프리셋 9종, `company` `SKT`·`KT`·`LGU+`, `period` `y`·`q`, `basis` `consolidated`·`separate`, `unit` `eok`·`bil`·`tril`). 틀린 값은 retrieval을 부르기 전에 `400 C001`로 거절한다.
+- 요청 본문 `{ kind, company?, period?, basis?, unit? }`. 값은 retrieval의 목록과 같다(`kind` 프리셋 10종(`yoy_heat` 주요 지표 전년 대비 증감은 #683에서 더함, 지표 타일과 같은 표 모양 `chartType: kpis`), `company` `SKT`·`KT`·`LGU+`, `period` `y`·`q`, `basis` `consolidated`·`separate`, `unit` `eok`·`bil`·`tril`). 틀린 값은 retrieval을 부르기 전에 `400 C001`로 거절한다.
 - 빠지거나 빈 문자열인 `period`·`basis`·`unit`은 화면 기본값 `y`·`consolidated`·`eok`으로 채워 보낸다. `company`는 `peer_opm` 말고는 필수이고, 빠지면 `400 C001`이다(다른 회사로 대신 그리지 않음).
 - 기준 시점(`asOfDate`)은 화면에서 받지 않는다. 화면용 공용 조회 규칙(위 호출 계약)과 같다. 단, 검토 근거를 열 때 `analysisId`를 주면 서버가 그 분석의 판·기준 시점을 붙인다(아래 "분석 당시 차트").
 - 응답은 retrieval의 camelCase ChartSpec을 그대로 `ApiResponse`로 감싼다. 점의 `null` 값, `cites`, `publishedDate`, `citesComplete`, 계열 이름을 바꾸지 않는다. 숫자는 BigDecimal로 받아 정밀도를 유지한다.

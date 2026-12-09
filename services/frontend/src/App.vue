@@ -30,7 +30,7 @@ import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, su
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
 import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
 import { cardChip, KIND_ICON } from "./components/cardKind";
-import { analystViewText, ANALYST_COMPANIES, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
+import { analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -48,7 +48,7 @@ import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST
 import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
 import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
-import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
+import { applyPromptLayout, requestPromptLayout, type ApplyPromptLayoutResult, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api, KIND_LABEL } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
@@ -445,7 +445,7 @@ function placeAnalyst(runId: string, at: { x: number; y: number }): number | und
 async function placeInsightOnServer(run: AnalystViewRun, at: { x: number; y: number }) {
   if (agentBusy.value || !cv.canEdit) return;
   const sid = cv.sessionId, cid = cv.canvasId;
-  const tables = run.evidenceTables ?? [];
+  const { tables, notice } = capEvidenceTables(run.evidenceTables ?? []);
   const cards = tables.map((tb) => ({ id: crypto.randomUUID(), ...tb }));
   agentFeedback.value = null; showAgentResult("연간 결과를 캔버스로 옮기는 중이에요.");
   try {
@@ -460,7 +460,7 @@ async function placeInsightOnServer(run: AnalystViewRun, at: { x: number; y: num
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
     if (saved === "rejected") { agentFeedback.value = { kind: "error", text: aiRejected("analyst_view") }; return; }
     if (saved === "retry") { aiSaveFailed.value = { kind: "analyst_view", cardId }; agentFeedback.value = { kind: "error", text: aiSaveError("analyst_view") }; return; }
-    showAgentResult(`연간 결과를 캔버스로 옮겼어요${ids.length ? `(근거 표 ${ids.length}개)` : ""}.`);
+    showAgentResult(`연간 결과를 캔버스로 옮겼어요${ids.length ? `(근거 표 ${ids.length}개)` : ""}.${notice ? ` ${notice}` : ""}`);
     setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
   } catch (err) {
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
@@ -589,11 +589,20 @@ function nodeSize(id: string, kind?: string) {
   const fb = defaultCardSize(kind);
   return { width: d && d.width > 0 ? d.width : fb.width, height: d && d.height > 0 ? d.height : fb.height };
 }
-function arrange() {
-  stopFollowingByUser();
+/**
+ * 자동 배치 규칙으로 카드를 다시 놓는다.
+ *
+ * @param ids 이 카드들만 놓는다(AI 배치 묶음, #677). 묶음의 왼쪽 위를 시작점으로 써서 다른 카드는 움직이지 않는다.
+ *            없으면 캔버스 전체를 기본 시작점에서 놓는다(자동 배치 버튼). 묶음만 놓을 때는 되돌리기 기록에 넣지 않는다:
+ *            AI 카드 구성은 놓기 한 번으로 되돌아간다(#614)
+ */
+function layoutCards(ids?: string[]) {
+  const only = ids ? new Set(ids) : null;
+  const cards = only ? cv.cards.filter((c) => only.has(c.id)) : cv.cards;
+  if (!cards.length) return;
   const cardById = new Map(cv.cards.map((c) => [c.id, c]));
   const layoutEdges: LayoutEdge[] = [];
-  for (const c of cv.cards) {
+  for (const c of cards) {
     if (c.kind === "compare" || c.kind === "chart") for (const s of c.sources) layoutEdges.push({ source: s, target: c.id });
   }
   for (const l of cv.links) {
@@ -601,12 +610,21 @@ function arrange() {
     if (evPair) layoutEdges.push({ source: evPair.table.id, target: evPair.dash.id });
     else layoutEdges.push({ source: l.source, target: l.target });
   }
+  const origin = only ? { x: Math.min(...cards.map((c) => c.x)), y: Math.min(...cards.map((c) => c.y)) } : undefined;
   const positions = computeAutoLayout(
-    cv.cards.map((c) => ({ id: c.id, kind: c.kind })),
-    layoutEdges,
+    cards.map((c) => ({ id: c.id, kind: c.kind })),
+    layoutEdges,  // 묶음 밖 카드에 닿는 선은 computeAutoLayout이 무시한다
     (id, kind) => nodeSize(id, kind),
+    origin,
   );
-  for (const [id, pos] of positions) cv.move(id, pos.x, pos.y);
+  for (const [id, pos] of positions) {
+    if (only) cv.settle(id, pos.x, pos.y);
+    else cv.move(id, pos.x, pos.y);
+  }
+}
+function arrange() {
+  stopFollowingByUser();
+  layoutCards();
   setTimeout(() => { flow.updateNodeInternals(); flow.fitView({ padding: 0.1, duration: 300 }); }, 200); // ponytail: Vue Flow가 위치를 반영할 때까지 고정 지연. 어긋나면 늘리기
 }
 
@@ -622,14 +640,10 @@ let lastRecText = "";
 const promptBar = useTemplateRef<{ focusBox: () => void }>("promptBar");
 const promptFeedback = ref<PromptFeedback | null>(null);
 const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
-const pendingPromptSave = ref<{
+const pendingPromptSave = ref<(ApplyPromptLayoutResult & {
   plan: PromptLayoutPlan;
-  cardIds: string[];
-  linkIds: string[];
-  linkReasons: PlacedLinkReason[];
-  skipped: number;
   retryableFlush: boolean;
-} | null>(null);
+}) | null>(null);
 // stella 말풍선: 질문 · 추천 · 진행 · 결과 · 오류를 모두 여기서 말한다(입력창 안 안내 문구와 위쪽 토스트 대신)
 const stella = computed(() => stellaSay({
   busy: promptBusy.value, jobStatus: promptJobStatus.value, elapsedSec: promptElapsed.value, quarter: cv.pageQuarter,
@@ -662,7 +676,7 @@ function showPromptResult(result: { summary: string; reasons: { label: string; r
 }
 function finalizePromptPlacement(
   plan: PromptLayoutPlan,
-  applied: { cardIds: string[]; linkIds: string[]; linkReasons: PlacedLinkReason[]; skipped: number },
+  applied: ApplyPromptLayoutResult,
   sid: string,
   cid: string,
 ) {
@@ -678,10 +692,18 @@ function finalizePromptPlacement(
     reason: r.reason,
   }));
   showPromptResult({ summary, reasons });
+  // 저장한 뒤 화면에 그려진 실제 크기로 새 묶음(프롬프트 메모 포함)만 자동 배치 규칙으로 다시 놓는다(#677).
+  // 놓기 전 크기는 추정값이라 카드가 겹칠 수 있다. 사용자가 놓은 기존 카드는 움직이지 않는다
+  const placed = applied.memoId ? [applied.memoId, ...applied.cardIds] : applied.cardIds;
   setTimeout(() => {
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
     flow.updateNodeInternals();
-    flow.fitView({ nodes: applied.cardIds, padding: 0.25, duration: 300, maxZoom: 1.1 });
+    layoutCards(placed);
+    setTimeout(() => {
+      if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+      flow.updateNodeInternals();
+      flow.fitView({ nodes: placed, padding: 0.25, duration: 300, maxZoom: 1.1 });
+    }, 200); // ponytail: Vue Flow가 옮긴 위치를 반영할 때까지 고정 지연(자동 배치와 같은 값)
   }, 200);
 }
 /**

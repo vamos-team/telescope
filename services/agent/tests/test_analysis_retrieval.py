@@ -19,13 +19,14 @@ from analysis.retrieval import (
     SEARCH_FAILED,
     RetrievalClient,
     document_search,
+    document_search_many,
     filing_table_source,
     hit_chunk,
     scope_headers,
     table_cells,
     uploaded_document_source,
 )
-from analysis.sources import CardSkipped, DocFigure, DocInfo, Sources
+from analysis.sources import CardSkipped, DocFigure, DocInfo, SearchDeadlineExceeded, Sources
 from test_analysis_graph import TAGS, FakeLLM
 
 AS_OF = date(2026, 8, 31)
@@ -501,3 +502,90 @@ def test_document_search_enforces_timeout_budget(monkeypatch):
     with pytest.raises(PipelineError) as e:
         fn4(search_ctx(), "질의", "SKT", None, timeout=15.0)
     assert e.value.user_message == SEARCH_FAILED
+
+
+# ---------- 묶음 검색 ----------
+
+
+class VectorEmbedder(FakeEmbedder):
+    def encode(self, embed, texts):
+        self.calls.append((embed, texts))
+        return [[float(len(t)), 0.0] for t in texts]
+
+
+def table_server(log: list[tuple[str, object]], table_error: str | None = None) -> FastMCP:
+    """질의 벡터·회사에 따라 다른 조각과 표를 돌려주는 가짜 retrieval."""
+    server = FastMCP("fake-batch-retrieval")
+
+    def hits(vec, corp_code):
+        n = int(vec[0])
+        tables = [f"k41#t{n % 3}", "k41#t9", f"k41#t{n}x", "k41#t-over-limit"]
+        return [{**_hit("41", "DART", text=f"조각 {n} {corp_code}"), "table_ids": tables}, _hit("42", "IR", text=f"글 {n}")]
+
+    @server.tool
+    def search_documents(query_embedding: list[float], top_k: int = 8, corp_code: str | None = None) -> dict:
+        log.append(("single", corp_code))
+        return {"hits": hits(query_embedding, corp_code), "missing_documents": []}
+
+    @server.tool
+    def search_documents_batch(query_embeddings: list[list[float]], top_k: int = 8, corp_code: str | None = None) -> dict:
+        log.append(("batch", (len(query_embeddings), corp_code)))
+        return {"results": [hits(v, corp_code) for v in query_embeddings], "missing_documents": []}
+
+    @server.tool
+    def get_document_table(table_id: str, max_rows: int | None = None) -> dict:
+        log.append(("table", table_id))
+        if table_id == "k41#t9" and table_error:
+            raise ToolError(json.dumps({"code": table_error, "message": "가짜 오류"}, ensure_ascii=False))
+        return {"title": table_id, "rows": [["구분", "2025"], ["투자", "1"]], "row_labels": ["구분", "투자"],
+                "cells": [{"r": 1, "c": 1, "col_path": ["2025"], "unit": "백만원", "value": 1.0}]}
+
+    return server
+
+
+REQUESTS = [("가", "SKT", None), ("나나", "KT", None), ("다다다", "SKT", None), ("가", None, ["42"]),
+            ("라라라라", None, None)]
+
+
+def batch_client(log, table_error=None):
+    server = table_server(log, table_error)
+    opened: list[dict[str, str]] = []
+
+    def connect(headers):
+        opened.append(headers)
+        return server
+
+    return RetrievalClient("http://unused/mcp/", "k", connect=connect), opened
+
+
+@pytest.mark.parametrize("table_error", [None, "TABLE_NOT_FOUND"])
+def test_search_many_matches_one_by_one(table_error):
+    single_log, batch_log = [], []
+    client, single_opened = batch_client(single_log, table_error)
+    one = document_search(client, VectorEmbedder())
+    expected = [one(search_ctx(), *r) for r in REQUESTS]
+
+    client, batch_opened = batch_client(batch_log, table_error)
+    embedder = VectorEmbedder()
+    got = document_search_many(client, embedder)(search_ctx(), REQUESTS)
+
+    assert got == expected and any("표" in c.text for c in got[0])
+    assert [texts for _, texts in embedder.calls] == [["가"], ["나나"], ["다다다"], ["라라라라"]]  # 하나씩, 같은 질의는 한 번
+    assert [x for kind, x in batch_log if kind == "batch"] == [(2, "00159023"), (1, "00190321"), (1, None), (1, None)]
+    assert len(batch_opened) == 4 and len(single_opened) > 4  # 범위마다 검색 1번, 표 1번
+    assert batch_opened[2]["X-Scope-Allowed-Document-Keys"] == "42=k42@1"
+    assert sum(kind == "table" for kind, _ in batch_log) < sum(kind == "table" for kind, _ in single_log)
+
+
+def test_search_many_fails_job_on_other_table_error():
+    client, _ = batch_client([], "DATA_VERSION_NOT_FOUND")
+    with pytest.raises(PipelineError):
+        document_search_many(client, VectorEmbedder())(search_ctx(), REQUESTS)
+
+
+def test_search_many_stops_when_budget_is_gone():
+    log: list = []
+    client, _ = batch_client(log)
+    with pytest.raises(SearchDeadlineExceeded):
+        document_search_many(client, VectorEmbedder())(search_ctx(), REQUESTS, timeout=-1.0)
+    assert log == []

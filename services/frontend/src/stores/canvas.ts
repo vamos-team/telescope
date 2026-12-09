@@ -1284,6 +1284,14 @@ export const useCanvas = defineStore("canvas", {
       c.x = x; c.y = y;
       this.emit({ type: "move_card", card_id: id, x, y }, from); // 컨텍스트에는 영향 없음 (서버에서 무시)
     },
+    /**
+     * 자리 맞추기: 옮기되 되돌리기 기록에 넣지 않는다. AI 카드 구성으로 방금 놓은 묶음을 그려진 크기로 다시 정렬할 때 쓴다(#677).
+     * 그 카드들은 놓기 기록 하나로 되돌아가고, 다시 실행하면 되돌릴 때의 자리(정렬한 자리)로 돌아온다
+     */
+    settle(id: string, x: number, y: number) {
+      recordPaused = true;
+      try { this.move(id, x, y); } finally { recordPaused = false; }
+    },
     /** 드래그 중 위치만 따라감(전송 없음). 선이 붙는 쪽(App sides)이 놓기 전에도 바뀌게. 놓을 때 move로 한 번 보냄 */
     /** @param track 끌기 전 좌표를 되돌리기용으로 기억할지. 크기 조절로 화면에서만 옮긴 위치를 합칠 때는 false */
     nudge(id: string, x: number, y: number, track = true) {
@@ -1299,12 +1307,13 @@ export const useCanvas = defineStore("canvas", {
       this.emit({ type: "add_doc", card_id: id, doc_id: docId, ...o });
       return id;
     },
-    addMemo(text: string, pos = { x: 0, y: 0 }, author?: string) {
+    /** @param focus 쓰는 중으로 열고 입력 포커스를 줄지. 내용이 정해진 메모(AI 배치의 프롬프트 메모, #677)는 false */
+    addMemo(text: string, pos = { x: 0, y: 0 }, author?: string, focus = true) {
       if (this.blocked()) return "";
       author ??= this.author;
       const id = this.newId();
       this.cards.push({ id, kind: "memo", author, authorId: author === this.author ? this.user?.id : undefined, text, ...pos });
-      this.myNewMemo = id;
+      if (focus) this.myNewMemo = id;
       this.emit({ type: "add_memo", card_id: id, text, author });
       return id;
     },

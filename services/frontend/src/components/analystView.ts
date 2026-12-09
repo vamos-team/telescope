@@ -11,6 +11,13 @@ export const ANALYST_COMPANIES = ["SKT", "KT", "LGU+"] as const;
 export const OPINION_LABEL: Record<Opinion, string> = { BUY: "매수", HOLD: "중립", SELL: "매도" };
 export const DIRECTION_LABEL: Record<Direction, string> = { UP: "상향", KEEP: "유지", DOWN: "하향" };
 /** 카드에 늘 보이는 표기(#656에서 문구 확정). */
+/** 연간 결과를 캔버스로 옮길 때(to-canvas, #679) 한 번에 보내는 근거 표 카드 상한 */
+export const TO_CANVAS_TABLES_MAX = 50;
+/** 근거 표를 결과 순서대로 앞에서부터 상한까지 자르고, 잘렸으면 안내 문구를 돌려준다 */
+export function capEvidenceTables<T>(tables: T[]): { tables: T[]; notice: string } {
+  const kept = tables.slice(0, TO_CANVAS_TABLES_MAX);
+  return { tables: kept, notice: kept.length < tables.length ? `근거 표 ${tables.length}개 중 ${kept.length}개만 옮겼어요.` : "" };
+}
 export const ANALYST_VIEW_DISCLAIMER = "고른 자료 기준 모델 추정이며 투자 권유가 아닙니다.";
 /** 둘러보기 연간 인사이트(카드를 고르지 않은 결과)의 표기 */
 export const ANALYST_VIEW_DISCLAIMER_ANNUAL = "모델 추정이며 투자 권유가 아닙니다.";
