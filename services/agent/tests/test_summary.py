@@ -145,7 +145,7 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
                                    "source": "공시", "publishedDate": "2026-03-18"}
     meta = result["meta"]
     assert set(meta) == {"usedCardIds", "expandedSourceCardIds", "skippedCards", "droppedCites", "blankedSentences",
-                         "droppedCharts", "dataVersionId", "promptHash", "warnings"}
+                         "droppedCharts", "dataVersionId", "promptHash", "warnings", "filteredDocSentences", "truncatedDocs"}
     assert meta["usedCardIds"] == ["c-skt", "c-doc"]
     assert meta["droppedCites"] == meta["blankedSentences"] == 0
     assert meta["dataVersionId"] == 3 and len(meta["promptHash"]) == 12
@@ -1039,7 +1039,7 @@ def test_memo_and_analyst_view_cards_are_not_used_and_memos_are_not_sent():
     def fake_llm(messages, schema):
         seen["content"] = messages[1]["content"]
         seen["evidence"] = _evidence(messages)
-        return _draft()
+        return _draft(body=f"{DEFAULT_BODY} IR 자료를 옮겼다 [doc:41].")
 
     cards = [{**TABLE_SKT, "memo": "감가상각 감소가 이익에 기여"},
              {"id": "c-doc", "kind": "doc", "docId": "17", "memo": "IR 설명 확인"},

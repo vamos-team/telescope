@@ -76,6 +76,9 @@ def build_summary(
                 charts=charts,
                 dropped_charts=dropped_charts,
                 dropped_sentences=notes,
+                card_cites=expanded["card_cites"],
+                filtered_doc_sentences=expanded["filtered_doc_sentences"],
+                truncated_docs=expanded["truncated_docs"],
             )
         except PipelineError:
             return None

@@ -23,12 +23,14 @@ from prediction.pipeline import _same_direction, _same_period, numbers
 
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import period_text
+from summary.opinion import OPINION_RE
 from summary.write import COMPANY_ORDER, SummaryDraft
 
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2
 EMPTY_AFTER_VERIFY_MESSAGE = "근거로 확인되는 요약을 만들지 못했습니다."
+NOT_CITED_WARNING = "요약 분량 때문에 {n}장의 카드 내용은 요약에 들어가지 못했습니다."
 # 카드 머리 한 줄(화면 #628)에 말줄임 없이 들어가는 길이
 TITLE_MAX = 24
 TITLE_SUFFIX = "요약"
@@ -58,17 +60,6 @@ DATE_RE = re.compile(_DATE)
 PUB_DATE_RE = re.compile(rf"(?:공시|발행|접수|제출)[일자]?\S{{0,3}}\s*{_DATE}|{_DATE}[^\d\n]{{0,6}}?(?:공시|발행|접수|제출)")
 # "590.7억원으로 늘었다"는 시점 값(~으로), "590.7억원 늘었다"는 증감 금액(~만큼)이다.
 # 비교 기준("620.0억원보다 줄었다", "620.0억원에서 줄었다")도 시점 값이다
-# AI 의견 표현(#660): 원인 단정·판정·전망·권고. 걸린 문장은 고치지 않고 지운다.
-# "개선"·"악화"는 방향을 뜻하는 말로도 쓰여 넣지 않는다(지침에서만 막는다)
-# 계정 이름 안의 글자(단기대여금·장기대출금의 "기대", 기대신용손실)는 의견이 아니다. 검사 전에 근거 줄의 계정 이름을 지우고,
-# 기대·예상은 낱말 첫머리일 때만 본다(근거 줄에 없는 계정 이름을 글이 줄여 쓴 경우까지 막는다)
-# ponytail: 단어 목록이라 우회 표현은 못 막는다. 실제 LLM 평가(eval.py)에서 새는 표현이 보이면 더한다
-OPINION_RE = re.compile(
-    r"때문|덕분|탓|(?:으로|로)\s*인(?:해|한)|영향으로|에\s*기인|이에\s*따라|따라서|결과적으로|견인|주도"  # 원인 단정
-    r"|충분|타당|입증|양호|우수|부진|호조|견조|긍정적|부정적|바람직"  # 판정
-    r"|전망|(?<![가-힣])예상|예측|(?<![가-힣])기대(?!신용)|것으로\s*보|[할될늘줄갈올]\s*것(?:이다|으로|이라)|가능성|우려|향후"  # 전망
-    r"|해야|필요(?:하|가\s*있|합|해)|권고|추천|권장|검토할"  # 권고
-)
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로|보다|에서)")
 
 
@@ -308,6 +299,9 @@ def verify(
     charts: list[dict[str, Any]] | None = None,
     dropped_charts: int = 0,
     dropped_sentences: list[str] | None = None,
+    card_cites: dict[str, set[str]] | None = None,
+    filtered_doc_sentences: int = 0,
+    truncated_docs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """초안을 확인하고 계약 7.3 모양(schemaVersion 2)의 결과 dict를 돌려준다. 본문이 모두 지워지면 PipelineError."""
     valid_cites = set(lines)
@@ -331,6 +325,15 @@ def verify(
         for c in ordered
     ]
     subject = [lines[c] for c in ordered]
+
+    # 낸 근거가 본문에 하나도 인용되지 않은 카드는 쓰지 못한 카드로 옮긴다(#668). 화면은 skippedCards를 뺀 카드에서만
+    # 근거 선을 그으므로, 분량 때문에 빠진 카드가 근거로 쓴 것처럼 이어지지 않는다
+    cited = set(ordered)
+    not_cited = [cid for cid in used_card_ids if (card_cites or {}).get(cid) is not None and not card_cites[cid] & cited]
+    if not_cited:
+        used_card_ids = [cid for cid in used_card_ids if cid not in not_cited]
+        skipped = [*skipped, *({"cardId": cid, "reason": "NOT_CITED"} for cid in not_cited)]
+        warnings = [*warnings, NOT_CITED_WARNING.format(n=len(not_cited))]
     companies = sorted({ln["company"] for ln in subject if ln.get("company")})
 
     # 차트는 본문 아래에 순서대로 그린다. 본문 근거에 없는 회사의 차트는 버린다(SKT 요약에 LGU+ 차트가 붙지 않게)
@@ -362,6 +365,8 @@ def verify(
             "droppedCharts": dropped_charts,
             "dataVersionId": data_version_id,
             "promptHash": prompt_hash,
+            "filteredDocSentences": filtered_doc_sentences,
+            "truncatedDocs": truncated_docs or [],
             "warnings": list(dict.fromkeys(warnings)),
         },
     }

@@ -1,0 +1,212 @@
+"""요약 에이전트의 공용 문서(IR·잠정실적)·뉴스 카드 펼치기(#668, docs/ai/agent-summary.md 6장 ①)."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import pytest
+from analysis.retrieval import RetrievalError
+from analysis.sources import CardSkipped
+from job_shell.jobs.pipeline import PipelineError
+
+from summary import documents
+from summary.documents import DocUnit, NewsArticle, PublicDoc, public_doc_source
+from summary.expand import SummarySources
+from summary.pipeline import build_summary
+from test_summary import SKT, TABLE_SKT, _ctx, _evidence, _sample_cells
+
+IR = {"document_id": "21", "document_version_id": "51", "role": "EVIDENCE", "company": "SKT",
+      "published_date": "2026-02-05", "doc_version": "ir:00159023:2025Q4@ab12"}
+PRELIM = {"document_id": "22", "document_version_id": "52", "role": "EVIDENCE", "company": "KT",
+          "published_date": "2026-02-06", "doc_version": "prelim:9001@cd34"}
+DART = {"document_id": "23", "document_version_id": "53", "role": "EVIDENCE", "company": "SKT",
+        "published_date": "2026-03-10", "doc_version": "dart:20260310000412@ef56"}
+LATE_IR = {**IR, "document_id": "24", "document_version_id": "54", "published_date": "2026-05-10"}
+VERSIONS = ("51", "52", "53", "54")
+
+IR_TABLE = {"published_date": "2026-02-05", "unit": "억원", "row_labels": ["구분", "영업이익"],
+            "rows": [["구분", "4Q24", "4Q25"], ["영업이익", "2,400", "2,610"]], "cells": []}
+LATE_TABLE = {**IR_TABLE, "published_date": "2026-05-10", "row_labels": ["구분", "매출"],
+              "rows": [["구분", "1Q26"], ["매출", "9,999"]]}
+
+IR_DOC = PublicDoc(units=[
+    DocUnit("p1", "1쪽", "2025년 4분기 실적발표"),
+    DocUnit("p2", "2쪽", "4Q25 영업이익은 2,610억원을 기록했습니다. 2026년 실적 개선이 기대됩니다.", [IR_TABLE, LATE_TABLE]),
+    DocUnit("p3", "3쪽", "본 자료의 예측정보는 실제와 다를 수 있습니다."),
+], total_units=3)
+PRELIM_DOC = PublicDoc(units=[DocUnit("s1", "잠정실적", "4Q25 매출액은 6조 6,000억원입니다.")], total_units=1)
+
+ARTICLE = NewsArticle(article_id="a1", title="SKT, 4분기 영업이익 2,610억원", publisher="한국일보",
+                      published_date=date(2026, 2, 6), description="SKT가 4분기 실적을 발표했다. 하반기 실적 개선이 예상된다. 회사는 배당을…",
+                      corp_codes=("00159023",))
+
+
+def _payload(selected: list[str], cards: list[dict[str, Any]], docs=(IR, PRELIM, DART, LATE_IR)) -> dict[str, Any]:
+    return {"selected_card_ids": selected, "allowed_documents": list(docs),
+            "canvas": {"quarter": "2026년 1분기", "cards": cards, "links": []}}
+
+
+def _sources(public: dict[str, PublicDoc] | None = None, news: dict[str, NewsArticle] | None = None, *,
+             with_news: bool = True) -> SummarySources:
+    public = {"51": IR_DOC, "52": PRELIM_DOC, "54": IR_DOC} if public is None else public
+    news = {"a1": ARTICLE} if news is None else news
+
+    def read_news(ctx, article_id):
+        if article_id not in news:
+            raise CardSkipped("NEWS_NOT_FOUND")
+        return news[article_id]
+
+    return SummarySources(
+        tables=lambda ctx, dv, card: list(_sample_cells().get(card["tableId"], [])),
+        doc_card=lambda ctx, doc, card: None,
+        public_doc=lambda ctx, doc: public[doc["document_version_id"]],
+        news=read_news if with_news else None,
+    )
+
+
+def _run(selected, cards, body, *, sources=None, docs=(IR, PRELIM, DART, LATE_IR)):
+    seen: dict[str, Any] = {}
+
+    def llm(messages, schema):
+        seen["evidence"] = _evidence(messages)
+        return {"body": body(seen["evidence"]) if callable(body) else body, "charts": []}
+
+    result = build_summary(_ctx(allowed_versions=VERSIONS), _payload(selected, cards, docs),
+                           sources=sources or _sources(), llm=llm)
+    return result, seen["evidence"]
+
+
+CARDS = [TABLE_SKT, {"id": "ir", "kind": "doc", "docId": "21", "title": "SKT 4Q25 실적발표"},
+         {"id": "pre", "kind": "doc", "docId": "22"}, {"id": "dart", "kind": "doc", "docId": "23"},
+         {"id": "late", "kind": "doc", "docId": "24"}, {"id": "n1", "kind": "doc", "docId": "news:a1"}]
+
+
+def test_ir_prelim_and_news_become_evidence_lines_in_order():
+    result, ev = _run(["ir", "pre", "n1", "c-skt", "dart", "late"], CARDS, lambda ev: " ".join(
+        f"{ln['label']}을 옮겼다 {ln['cite']}." for ln in ev["lines"]))
+    by_cite = {ln["cite"]: ln for ln in ev["lines"]}
+    # 쪽마다 줄 하나, cite는 쪽 번호. 표 행이 먼저, 의견 문장("기대됩니다")과 면책 문구("예측정보")는 빠진다
+    assert by_cite["[doc:51#p2]"]["text"] == "영업이익 4Q24 2,400억원, 4Q25 2,610억원 4Q25 영업이익은 2,610억원을 기록했습니다."
+    assert "[doc:51#p3]" not in by_cite and "9,999" not in str(ev)  # 의견만 있는 쪽, 기준 시점 뒤 표는 없다
+    assert by_cite["[doc:51#p1]"]["source"] == "IR" and by_cite["[doc:51#p1]"]["label"] == "SKT 4Q25 실적발표 1쪽"
+    assert by_cite["[doc:52#s1]"]["source"] == "잠정실적"
+    news = by_cite["[news:a1]"]
+    # 헤드라인 + 요약의 완결 문장. 의견 문장과 잘린 끝 문장은 빠진다
+    assert news["text"] == "SKT, 4분기 영업이익 2,610억원 SKT가 4분기 실적을 발표했다." and news["company"] == "SKT"
+    assert news["source"] == "뉴스" and news["label"] == "한국일보 기사"
+    # 묶음 순서: 공시 → IR → 잠정실적 → 뉴스(고른 순서와 무관)
+    assert [ln["cite"].split("#")[0] if ln["cite"].startswith("[doc") else ln["cite"][:6] for ln in ev["lines"]][-4:] == [
+        "[doc:51", "[doc:51", "[doc:52", "[news:"]
+    assert ev["lines"][0]["source"] == "공시"
+
+    meta = result["meta"]
+    assert {"cardId": "dart", "reason": "DART_NOT_SUPPORTED"} in meta["skippedCards"]
+    assert {"cardId": "late", "reason": "DOC_AFTER_AS_OF"} in meta["skippedCards"]
+    assert meta["usedCardIds"] == ["ir", "pre", "n1", "c-skt"]
+    assert meta["filteredDocSentences"] == 3  # 기대·예측정보·예상
+    assert documents.DART_WARNING in meta["warnings"]
+    cites = {c["cite"]: c for c in result["summary"]["cites"]}
+    assert cites["[news:a1]"] == {"cite": "[news:a1]", "cardId": "n1", "label": "한국일보 기사", "source": "뉴스",
+                                  "publishedDate": "2026-02-06"}
+    assert cites["[doc:51#p2]"]["publishedDate"] == "2026-02-05"
+
+
+def test_numbers_in_ir_text_are_checked_against_the_cited_page_only():
+    body = ("SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]. "
+            "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p1]. "  # 다른 쪽의 cite에 붙인 숫자
+            "SKT 실적 개선이 기대된다 [doc:51#p2].")  # 의견 표현
+    result, _ = _run(["ir"], CARDS, body)
+    assert result["summary"]["body"] == "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."
+    assert result["meta"]["blankedSentences"] == 2
+
+
+def test_news_after_as_of_missing_and_opinion_only_are_skipped():
+    late = NewsArticle("a2", "KT 신사업", "연합", date(2026, 4, 2), None)
+    opinion = NewsArticle("a3", "LGU+ 하반기 실적 개선 기대", "연합", date(2026, 2, 1), "호조가 예상된다.")
+    cards = [TABLE_SKT, *({"id": f"n{i}", "kind": "doc", "docId": f"news:a{i}"} for i in (2, 3, 4))]
+    result, ev = _run(["c-skt", "n2", "n3", "n4"], cards, f"SKT 감가상각비를 옮겼다 [{SKT}#r5c0].",
+                      sources=_sources(news={"a2": late, "a3": opinion}))
+    assert result["meta"]["skippedCards"] == [{"cardId": "n2", "reason": "NEWS_AFTER_AS_OF"},
+                                              {"cardId": "n3", "reason": "NEWS_NO_FACT"},
+                                              {"cardId": "n4", "reason": "NEWS_NOT_FOUND"}]
+    assert documents.NEWS_NO_FACT_WARNING in result["meta"]["warnings"]
+    assert all(not ln["cite"].startswith("[news:") for ln in ev["lines"])
+
+
+def test_news_without_source_is_still_not_supported():
+    """기사 조회 API가 정해지기 전(운영)에는 뉴스 자료 함수가 없어 지금처럼 건너뛴다."""
+    result, _ = _run(["c-skt", "n1"], CARDS, f"SKT 감가상각비를 옮겼다 [{SKT}#r5c0].", sources=_sources(with_news=False))
+    assert {"cardId": "n1", "reason": "NEWS_NOT_SUPPORTED"} in result["meta"]["skippedCards"]
+
+
+def test_uncited_cards_move_to_skipped_as_not_cited():
+    result, _ = _run(["c-skt", "ir", "n1"], CARDS, f"SKT 감가상각비를 옮겼다 [{SKT}#r5c0].")
+    meta = result["meta"]
+    assert meta["usedCardIds"] == ["c-skt"]
+    assert meta["skippedCards"] == [{"cardId": "ir", "reason": "NOT_CITED"}, {"cardId": "n1", "reason": "NOT_CITED"}]
+    assert "요약 분량 때문에 2장의 카드 내용은 요약에 들어가지 못했습니다." in meta["warnings"]
+
+
+def test_long_documents_are_cut_with_warning_and_too_long_fails(monkeypatch):
+    many = PublicDoc(units=[DocUnit(f"p{i}", f"{i}쪽", f"{i}쪽의 매출은 {i}억원입니다.") for i in range(1, 51)],
+                     total_units=50, skipped_tables=2)
+    result, ev = _run(["ir"], CARDS, "1쪽 매출은 1억원이다 [doc:51#p1].", sources=_sources(public={"51": many}))
+    assert len(ev["lines"]) == documents.DOC_UNITS
+    assert result["meta"]["truncatedDocs"] == [{"cardId": "ir", "keptUnits": 40, "totalUnits": 50}]
+    warnings = result["meta"]["warnings"]
+    assert "SKT 4Q25 실적발표은 길어 앞 40개 쪽·절만 요약에 넣었습니다." in warnings
+    assert "SKT 4Q25 실적발표의 표 2개는 상한을 넘어 요약에 넣지 않았습니다." in warnings
+
+    # 한 쪽은 UNIT_CHARS 안으로 자른다
+    long_page = PublicDoc(units=[DocUnit("p1", "1쪽", " ".join(f"문장 {i}번은 사실입니다." for i in range(400)))], total_units=1)
+    _, ev = _run(["ir"], CARDS, "문장 0번은 사실입니다 [doc:51#p1].", sources=_sources(public={"51": long_page}))
+    assert len(ev["lines"][0]["text"]) <= documents.UNIT_CHARS
+
+    monkeypatch.setattr("summary.expand.TOTAL_TEXT_CHARS", 50)
+    with pytest.raises(PipelineError) as e:
+        _run(["ir"], CARDS, "x [doc:51#p1].", sources=_sources(public={"51": many}))
+    assert e.value.user_message == documents.TOO_LONG_MESSAGE
+
+
+def test_empty_document_and_read_failure_are_skipped():
+    empty = PublicDoc(units=[DocUnit("p1", "1쪽", "")], total_units=1)
+
+    def failing(ctx, doc):
+        raise CardSkipped(documents.READ_FAILED)
+
+    src = _sources(public={"51": empty})
+    result, _ = _run(["c-skt", "ir"], CARDS, f"SKT 감가상각비를 옮겼다 [{SKT}#r5c0].", sources=src)
+    assert {"cardId": "ir", "reason": "DOC_EMPTY"} in result["meta"]["skippedCards"]
+    src = SummarySources(tables=src.tables, doc_card=src.doc_card, public_doc=failing)
+    result, _ = _run(["c-skt", "ir"], CARDS, f"SKT 감가상각비를 옮겼다 [{SKT}#r5c0].", sources=src)
+    assert {"cardId": "ir", "reason": "DOC_READ_FAILED"} in result["meta"]["skippedCards"]
+    assert documents.READ_FAILED_WARNING in result["meta"]["warnings"]
+
+
+class _Client:
+    def __init__(self, fail: str | None = None):
+        self.calls: list[tuple[str, dict]] = []
+        self.fail = fail
+
+    def call(self, ctx, tool, args):
+        self.calls.append((tool, args))
+        if tool == self.fail:
+            raise RetrievalError("DOCUMENT_NOT_ALLOWED", {})
+        if tool == "list_document_units":
+            return {"units": [{"unit_id": f"p{i}"} for i in range(1, 43)]}
+        if tool == "get_document_unit":
+            return {"unit_id": args["unit_id"], "title": "쪽", "text": "글", "table_ids": ["ir:x#t1", "ir:x#t2", "s5"]}
+        return IR_TABLE
+
+
+def test_public_doc_source_reads_units_and_caps_tables():
+    client = _Client()
+    doc = public_doc_source(client)(_ctx(), IR)
+    assert len(doc.units) == documents.DOC_UNITS and doc.total_units == 42
+    opened = [a for t, a in client.calls if t == "get_document_table"]
+    assert len(opened) == documents.DOC_TABLES and opened[0] == {"table_id": "ir:x#t1", "max_rows": documents.TABLE_ROWS}
+    assert doc.skipped_tables == 2 * documents.DOC_UNITS - documents.DOC_TABLES
+    with pytest.raises(CardSkipped) as e:
+        public_doc_source(_Client(fail="list_document_units"))(_ctx(), IR)
+    assert e.value.reason == "DOCUMENT_NOT_ALLOWED"
