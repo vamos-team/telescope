@@ -1,7 +1,8 @@
 // 보고 있는 영역 보내기(#637): 바뀔 때만, 100ms 간격으로 보내고 사이에 바뀐 마지막 값은 늦게라도 보낸다.
 // 다시 연결되거나 다른 사람이 들어오면(resendViewport) 같은 값이어도 다시 보낸다.
+// 영역 채널이 없는 서버(#636 전)가 거절하면 그 연결에서는 영역을 쓰지 않는다(재연결 반복 방지).
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { connectCanvas, VIEWPORT_INTERVAL_MS } from "../realtime";
+import { connectCanvas, viewportUnsupported, VIEWPORT_INTERVAL_MS } from "../realtime";
 
 vi.mock("../config", () => ({
   SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "",
@@ -20,6 +21,7 @@ vi.mock("@stomp/stompjs", () => ({
     async deactivate() {}
     publish(frame: { destination: string; body: string }) { this.published.push(frame); }
     subscribe(destination: string, cb: (m: { body: string }) => void) { this.subscribed[destination] = cb; }
+    resetSubscriptions() { this.subscribed = {}; }
   },
 }));
 
@@ -77,4 +79,31 @@ it("연결 전에 정한 영역은 연결되면 보낸다", () => {
   stomp.connected = true;
   stomp.config.onConnect();
   expect(sentViewports()).toEqual([7]);
+});
+
+it("영역 채널 거절은 C001과 영역 주소일 때만 알아본다", () => {
+  expect(viewportUnsupported("C001 구독할 수 없는 주소입니다: /topic/canvases/4/viewports")).toBe(true);
+  expect(viewportUnsupported("C001 보낼 수 없는 주소입니다: /app/canvases/4/viewport")).toBe(true);
+  expect(viewportUnsupported("C001 구독할 수 없는 주소입니다: /topic/canvases/4/cursors")).toBe(false);
+  expect(viewportUnsupported("K001 이 캔버스를 볼 권한이 없습니다.")).toBe(false);
+  expect(viewportUnsupported(undefined)).toBe(false);
+});
+
+it("서버가 영역 채널을 거절하면 다시 붙을 때 영역을 구독 · 전송하지 않고 나머지는 그대로 구독한다", () => {
+  const conn = connect();
+  conn.sendViewport(rect(1));
+  expect(Object.keys(stomp.subscribed)).toContain("/topic/canvases/c1/viewports");
+  expect(sentViewports()).toEqual([1]);
+
+  stomp.config.onStompError({ headers: { message: "C001 구독할 수 없는 주소입니다: /topic/canvases/c1/viewports" } });
+  (stomp as unknown as { resetSubscriptions(): void }).resetSubscriptions();
+  stomp.config.onConnect();  // 라이브러리가 다시 붙음
+  expect(Object.keys(stomp.subscribed)).not.toContain("/topic/canvases/c1/viewports");
+  expect(Object.keys(stomp.subscribed)).toEqual(expect.arrayContaining(["/topic/canvases/c1/events", "/topic/canvases/c1/cursors", "/topic/canvases/c1/presence"]));
+
+  vi.advanceTimersByTime(VIEWPORT_INTERVAL_MS);
+  conn.sendViewport(rect(2));
+  conn.resendViewport();
+  vi.advanceTimersByTime(VIEWPORT_INTERVAL_MS);
+  expect(sentViewports()).toEqual([1]);
 });

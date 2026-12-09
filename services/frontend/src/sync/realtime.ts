@@ -4,6 +4,8 @@
 // - 커서는 많아야 50ms에 한 번만 보낸다(서버도 그보다 잦으면 버림).
 // - 보고 있는 영역(#636)은 바뀔 때만 많아야 100ms에 한 번 보내고, 사이에 바뀐 마지막 값은 간격이 지나면 보낸다(멈춘 위치가 늘 도착).
 //   (다시) 연결되면 마지막 영역을 다시 보낸다. 다른 사람이 들어오면 화면이 resendViewport로 다시 보낸다.
+//   영역 채널이 없는 서버(#636 전)는 그 주소를 C001로 거절하고 연결을 끊는다. 그러면 이 연결에서는 영역을 쓰지 않고
+//   다시 붙는다(한 번만 끊기고, 따라가기는 커서 기준으로 동작).
 // - 서버가 인증 오류(ERROR 프레임 메시지 앞의 A002 · A003 · A009)로 거절하면 HTTP와 같이 로그아웃하고 다시 붙지 않는다(#546).
 import { Client, type IMessage } from "@stomp/stompjs";
 import { accessToken, wsUrl } from "./config";
@@ -39,6 +41,11 @@ const CURSOR_INTERVAL_MS = 50;
 /** 영역 보내기 간격. 서버 제한(50ms)보다 넉넉히 두어 네트워크 흔들림에 마지막 값이 버려지지 않게 한다 */
 export const VIEWPORT_INTERVAL_MS = 100;
 
+/** 서버가 영역 채널 주소(구독 `/viewports` · 보내기 `/viewport`)를 모른다는 C001 거절인지. #636 전 서버와 섞여 있을 때 */
+export function viewportUnsupported(message: string | undefined): boolean {
+  return /^C001 .*\/viewports?$/.test(message?.trim() ?? "");
+}
+
 /** STOMP ERROR 프레임 메시지(`"A003 로그인이 만료되었습니다…"`)의 앞 코드로 로그인이 끊긴 이유를 고른다. 인증 오류가 아니면 null */
 export function stompAuthLostReason(message: string | undefined): AuthLostReason | null {
   const code = /^(A\d{3})\b/.exec(message ?? "")?.[1];
@@ -56,10 +63,12 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
   let lastViewportAt = 0;
   let viewportTimer: ReturnType<typeof setTimeout> | null = null;
   let forceViewport = false;
+  /** 서버가 영역 채널을 지원하는지. 거절당하면 끄고 다시 붙는다 */
+  let viewportChannel = true;
   /** 지금 영역을 보낸다. 간격 안이면 남은 시간 뒤로 한 번만 미루고, 그때의 최신 값을 보낸다 */
   const flushViewport = () => {
     if (viewportTimer) { clearTimeout(viewportTimer); viewportTimer = null; }
-    if (!viewport || !client.connected || (!forceViewport && sameRect(viewport, sentViewport))) return;
+    if (!viewportChannel || !viewport || !client.connected || (!forceViewport && sameRect(viewport, sentViewport))) return;
     const wait = lastViewportAt + VIEWPORT_INTERVAL_MS - Date.now();
     if (wait > 0) { viewportTimer = setTimeout(flushViewport, wait); return; }
     lastViewportAt = Date.now();
@@ -82,7 +91,7 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
       const topic = `/topic/canvases/${canvasId}`;
       client.subscribe(`${topic}/events`, (m) => handlers.onEvents(json(m)));
       client.subscribe(`${topic}/cursors`, (m) => handlers.onCursor(json(m)));
-      client.subscribe(`${topic}/viewports`, (m) => handlers.onViewport(json(m)));
+      if (viewportChannel) client.subscribe(`${topic}/viewports`, (m) => handlers.onViewport(json(m)));
       client.subscribe(`${topic}/presence`, (m) => handlers.onPresence(json(m)));
       client.subscribe(`/app/canvases/${canvasId}/presence`, (m) => handlers.onPresenceSnapshot(json<{ users: UserRef[] }>(m).users));
       client.subscribe("/user/queue/canvases", (m) => handlers.onNotice(json(m)));
@@ -93,6 +102,7 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
     onWebSocketClose: () => handlers.onDisconnected(),
     // 만료된 토큰으로는 다시 붙어도 계속 거절되므로(3초마다) 로그아웃하고 멈춘다. 그 사이 새로 로그인했으면 새 토큰으로 다시 붙는다
     onStompError: (frame) => {
+      if (viewportUnsupported(frame.headers.message)) { viewportChannel = false; return; }  // 라이브러리가 다시 붙을 때 영역 없이 구독
       const reason = stompAuthLostReason(frame.headers.message);
       if (reason && notifyAuthLost(sentToken, reason)) void client.deactivate();
     },
