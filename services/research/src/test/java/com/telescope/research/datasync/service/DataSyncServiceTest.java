@@ -86,6 +86,7 @@ class DataSyncServiceTest {
     @Autowired JobService jobService;
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeAi ai;
+    @Autowired DataSyncReporterTest.RecordingSlack slack;
     @Autowired TransactionTemplate tx;
     @Autowired DataVersionDocumentRepository versionDocumentRepository;
     @Autowired DocumentVersionRepository documentVersionRepository;
@@ -102,6 +103,7 @@ class DataSyncServiceTest {
     @AfterEach
     void clean() {
         ai.reset();
+        slack.reset();
         // 테스트끼리 "가장 최근 실행"이 섞이지 않게 비운다(외래 키 순서대로)
         jdbc.update("delete from app.data_version_document");
         jdbc.update("delete from app.document_summary");
@@ -172,6 +174,47 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 새로_시작하면_슬랙으로_시작을_알린다() {
+        DataSyncRun run = service.start(admin).run();
+
+        assertThat(slack.sent).hasSize(1);
+        assertThat(slack.sent.get(0)).contains("데이터 적재 시작 · 실행 #" + run.getId(), "관리자 직접", "일반");
+        assertThat(slack.blocks.get(0)).isNotEmpty();
+    }
+
+    @Test
+    void 전체_다시_만들기와_예약_시작은_글에_표시한다() {
+        DataSyncRun forced = service.start(admin, true).run();
+        assertThat(slack.sent.get(0)).contains("실행 #" + forced.getId(), "전체 다시 만들기");
+
+        jdbc.update("delete from app.data_sync_run");
+        jdbc.update("delete from app.job where job_type = 'DATA_SYNC'");
+        slack.reset();
+        service.start(null);
+        assertThat(slack.sent.get(0)).contains("예약");
+    }
+
+    @Test
+    void 이미_진행_중이면_시작_알림을_다시_보내지_않는다() {
+        service.start(null);
+        slack.reset();
+
+        assertThat(service.start(null).started()).isFalse();
+
+        assertThat(slack.sent).isEmpty();
+    }
+
+    @Test
+    void 슬랙_전송이_실패해도_적재는_시작한다() {
+        slack.failNext = true;
+
+        DataSyncService.StartResult result = service.start(null);
+
+        assertThat(result.started()).isTrue();
+        assertThat(jobRepository.findById(result.run().getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
     void 예상하지_못한_오류도_실패로_확정하지_않고_다시_보낸다() {
         ai.startError = new IllegalStateException("내부 주소 http://ai-server:8000");
 
@@ -198,7 +241,7 @@ class DataSyncServiceTest {
     @Test
     void 대상_회사가_없으면_C001로_시작하지_않는다() {
         DataSyncService noCompanies = new DataSyncService(runRepository, versionRepository, jobService, ai, tx, jdbc,
-                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of()));
+                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of()), slack);
 
         assertThatThrownBy(() -> noCompanies.start(null)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
@@ -810,6 +853,11 @@ class DataSyncServiceTest {
         @Bean
         FakeAi fakeAi() {
             return new FakeAi();
+        }
+
+        @Bean
+        DataSyncReporterTest.RecordingSlack recordingSlack() {
+            return new DataSyncReporterTest.RecordingSlack();
         }
     }
 

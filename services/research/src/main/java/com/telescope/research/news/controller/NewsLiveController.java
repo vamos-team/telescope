@@ -1,0 +1,43 @@
+package com.telescope.research.news.controller;
+
+import com.telescope.common.auth.CurrentUserProvider;
+import com.telescope.common.response.ApiResponse;
+import com.telescope.research.news.dto.NewsLiveSearchResponse;
+import com.telescope.research.news.dto.NewsPinRequest;
+import com.telescope.research.news.dto.NewsPinResponse;
+import com.telescope.research.news.service.NewsLiveService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 네이버 뉴스 실시간 검색과 기사 고르기(#686). 규약은 {@code docs/backend/api-spec.md} 7.3 "뉴스 실시간 검색".
+ */
+@RestController
+@RequestMapping("/api/v1/news/live")
+@RequiredArgsConstructor
+public class NewsLiveController {
+
+    private final NewsLiveService service;
+    private final CurrentUserProvider currentUser;
+
+    /** 네이버 뉴스를 그 자리에서 찾는다(저장 안 함). 로그인한 사용자 모두. */
+    @GetMapping
+    public ApiResponse<NewsLiveSearchResponse> search(@RequestParam String company, @RequestParam("q") String query) {
+        return ApiResponse.success(service.search(currentUser.currentUserId(), company, query));
+    }
+
+    /** 고른 기사를 다음 적재 배치에서 판에 넣도록 남긴다. 로그인한 사용자 모두. */
+    @PostMapping("/pins")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public ApiResponse<NewsPinResponse> pin(@Valid @RequestBody NewsPinRequest request) {
+        return ApiResponse.success(service.pin(currentUser.currentUserId(), request));
+    }
+}
