@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
 from job_shell.auth import verify_internal_api_key
@@ -26,6 +26,9 @@ SEARCH_FAILED_MESSAGE = "네이버 뉴스 검색에 실패했습니다. 잠시 �
 PIN_FAILED_MESSAGE = "고른 기사를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."
 
 CorpCode = Annotated[str, StringConstraints(pattern=r"^\d{8}$")]
+
+# 고른 기사 원본에서 파서(`parsers.news.selected_item`)가 글자로 읽는 칸. 값이 있으면 글자여야 한다
+ITEM_TEXT_FIELDS = ("title", "description", "summary", "pubDate", "publishedAt", "originallink", "url", "link")
 
 
 class CamelModel(BaseModel):
@@ -46,6 +49,20 @@ class PinRequest(CamelModel):
     corp_code: CorpCode
     query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
     item: dict[str, Any]
+
+    @field_validator("item")
+    @classmethod
+    def _item_fields_are_text(cls, item: dict[str, Any]) -> dict[str, Any]:
+        """원본을 저장하기 전에 파서가 읽는 칸이 글자인지 본다. 아니면 422로 거절해 잘못된 원본이 남아 다음 뉴스 재생성을 깨지
+        않게 한다. 수집기가 받는 `raw` 감싸기도 그 안쪽 항목을 같은 기준으로 본다."""
+        inner = item.get("raw")
+        if inner is not None and not isinstance(inner, dict):
+            raise ValueError("item.raw는 네이버 원본 항목(객체)이어야 합니다")
+        target = inner or item
+        bad = [k for k in ITEM_TEXT_FIELDS if target.get(k) is not None and not isinstance(target[k], str)]
+        if bad:
+            raise ValueError(f"item의 {', '.join(bad)} 값은 글자여야 합니다")
+        return item
 
 
 def _collectors():

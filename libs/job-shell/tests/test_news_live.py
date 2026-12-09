@@ -117,6 +117,32 @@ def test_pin_rejects_bad_items_and_reports_save_failures(make_client, fake_colle
                        headers=HEADERS).status_code == 502
 
 
+@pytest.mark.parametrize("item", [
+    {"title": {"bad": 1}, "originallink": "https://news.example/1"},
+    {"title": "기사", "originallink": ["https://news.example/1"]},
+    {"raw": {"title": "기사", "pubDate": 20261209, "originallink": "https://news.example/1"}},
+    {"raw": "https://news.example/1"},
+])
+def test_pin_rejects_items_whose_text_fields_are_not_text_before_saving(make_client, fake_collectors, tmp_path, item):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+
+    res = client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": item}, headers=HEADERS)
+
+    assert res.status_code == 422
+    assert fake_collectors["calls"] == []  # 수집기(저장)까지 가지 않는다
+    assert not (tmp_path / "raw").exists()
+
+
+def test_pin_keeps_accepting_naver_items_and_raw_wrappers(make_client, fake_collectors, tmp_path):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    naver = {"title": "<b>요금</b> 기사", "originallink": "https://news.example/1", "link": "https://n.news.naver.com/1",
+             "description": "설명", "pubDate": "Wed, 09 Dec 2026 09:00:00 +0900"}
+
+    for item in (naver, {"raw": naver}):
+        res = client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": item}, headers=HEADERS)
+        assert res.status_code == 200
+
+
 def test_pin_needs_a_raw_folder_and_the_news_routes_need_the_internal_key(make_client, fake_collectors):
     client = make_client(lambda ctx, payload: {})  # datasync_data_dir 없음(agent 서버와 같은 설정)
     assert client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": {}}, headers=HEADERS).status_code == 501
