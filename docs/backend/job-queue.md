@@ -117,7 +117,15 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 | 그래도 겹치면 | 상한을 넘긴 작업은 새 주인이 다시 실행한다. 이때 두 실행이 모두 상태를 보낸다. 먼저 끝난 것을 받으면 **예전 실행의 `FAILED`가 새 실행의 `SUCCEEDED`를 덮는다**(시간 초과·리밸런스로 끊긴 예전 실행이 실패를 먼저 알리는 경우). 그래서 research는 **현재 실행 번호(`attemptId`)의 최종 상태만** 반영한다(Q5). 예전 실행의 상태는 버리므로 비용(LLM 한 번 더)만 든다 |
 
 - **데이터 적재**는 1시간 넘게 걸려 위 "넘겨주기 전에 기다림" 상한(5분 남짓)으로는 겹침을 막지 못한다. 적재를 옮기기 전에 Q11에서 정한다.
-- `aiokafka`는 고정 ID(`group_instance_id`, 0.10.0부터)와 비동기 리밸런스 콜백(끝날 때까지 리밸런스를 기다림)을 지원한다. 파티션을 조금씩 옮기는 방식(cooperative-sticky, KIP-429)은 문서에서 확인되지 않는다(기본 RoundRobin). 고정 ID로 재배포 리밸런스를 줄이므로 꼭 필요하지는 않다(Q8).
+- `confluent-kafka`(Q8)는 고정 ID(`group.instance.id`)와 리밸런스 콜백을 지원한다. 파티션을 조금씩 옮기는 방식(cooperative-sticky, KIP-429)도 지원하지만, 고정 ID로 재배포 리밸런스를 줄이므로 처음에는 기본 방식으로 둔다.
+- **구현(4a, `libs/job-shell/job_shell/kafka/`)**
+  - 소비자는 작업 종류마다 전용 스레드 하나다. librdkafka 소비자는 스레드 안전하지 않아 그 스레드에서만 만지고, 워커는 끝난 작업을 큐로 알린다.
+  - 끝나면 다음 오프셋을 커밋하고, 그 위치로 되감은(`seek`) 뒤 재개한다. 멈추는 동안 버려졌을 수 있는 미리 받은 메시지를 건너뛰지 않기 위해서다.
+  - 상태 발행·결과 저장이 실패하면 간격을 늘려(0.5초부터 30초까지) 성공할 때까지 다시 시도하고, 그동안 커밋하지 않는다(Q7). 종료할 때만 멈춘다.
+  - 종료 순서: 새 요청 받지 않기 → 워커 종료 대기(`SHUTDOWN_TIMEOUT_SECONDS`, 끝난 작업은 커밋) → 소비자 닫기. 종료 대기를 넘긴 작업은 `FAILED`를 남기지 않고 커밋하지 않아, 다시 뜬 파드나 다른 파드가 새 실행 번호로 다시 실행한다. 닫을 때 부르는 리밸런스 콜백에서는 이미 놓은 작업을 기다리지 않는다.
+  - 요청 검증과 `JobContext` 고정은 HTTP 라우터와 같은 요청 모델·규칙을 쓴다. 작업 번호는 메시지 키(research 작업 번호)다. 키가 작업 번호가 아니면 상태를 알릴 곳이 없어 기록만 하고 넘어간다.
+  - 설정은 `ai-server-design.md` 2.9(`KAFKA_JOB_TYPES`, `KAFKA_BOOTSTRAP_SERVERS`, `POD_NAME`, `KAFKA_SESSION_TIMEOUT_MS`, `KAFKA_REBALANCE_WAIT_SECONDS`). `KAFKA_JOB_TYPES`가 비어 있으면 소비자를 띄우지 않는다.
+  - 확인: 단위 시험(`tests/test_kafka_intake.py`)과, 로컬 실제 브로커(`apache/kafka:3.9.0`)로 한 파티션 요청 3개가 차례로 실행·커밋되는지와 실행 중 멈췄다 다시 띄우면 같은 요청을 새 실행 번호로 다시 실행하는지 확인했다(2026-12-09). 정식 통합 시험은 5장 6번.
 
 | 버린 대안 | 이유 |
 |---|---|
@@ -126,7 +134,8 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 
 ### Q5. 상태 이벤트와 결과 [결정, infra 확인 2026-12-08]
 
-- job-shell은 `telescope.job.status`에 `{ jobId, attemptId, status, startedAt?, finishedAt?, errorMessage?, result? }`를 발행한다. `status`는 `RUNNING`·`SUCCEEDED`·`FAILED`. 시각은 #580과 같은 UTC 표기다.
+- job-shell은 `telescope.job.status`에 `{ jobId, attemptId, status, startedAt?, finishedAt?, errorMessage?, resultLocation? }`를 발행한다(봉투 `eventType: "job.status"`, `eventVersion: 1`, 키는 `jobId`). `jobId`는 research 작업 번호(숫자), `status`는 `RUNNING`·`SUCCEEDED`·`FAILED`. 시각은 #580과 같은 UTC 표기(`…Z`)다. 값이 없는 칸은 싣지 않는다. 추적 ID(`traceId`)는 받은 요청의 것을 이어 싣는다.
+- **결과 위치(`resultLocation`, 2026-12-09 결정)**: `SUCCEEDED`에만 싣는다. 결과 본문(JSON)은 자료 준비 결과와 같은 파일 저장소(S3·로컬 `FILE_STORAGE_DIR`)의 `job-results/{jobId}/{attemptId}.json`에 쓰고 그 키를 싣는다. 실행 번호마다 파일이 달라 겹친 실행이 서로의 결과를 덮지 않는다. research는 현재 실행 번호의 `SUCCEEDED`일 때만 이 위치를 읽는다.
 - **실행 번호(`attemptId`)**: job-shell이 요청을 받아 실행을 시작할 때마다 새로 만든다(UUID). 같은 실행의 `RUNNING`과 최종 상태에는 같은 번호를 싣는다. 같은 요청을 다시 받으면(리밸런스·worker 재시작) 새 번호다.
 - research 상태 소비자는 받은 상태를 지금 `getJob`과 같은 길로 반영하되, 작업 행을 잠근 한 트랜잭션에서 실행 번호를 먼저 본다.
   - `RUNNING`: 저장한 현재 실행 번호(`job.current_attempt_id`, 새 칸)와 **다르면** 새 실행이다. 현재 번호를 바꾸고 시도 횟수를 올린다(Q7). **같으면** 다시 받은 이벤트라 아무것도 하지 않는다.
@@ -179,22 +188,31 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 
 - research의 주기 갱신(#590)은 Kafka로 옮긴 종류에서 job-shell에 묻지 않는다. 대신 "요청을 보낸 뒤 오래 `RUNNING`이 오지 않은 작업"을 찾는다. 이런 작업은 컨슈머가 멈췄거나 DLQ로 간 경우라 사유와 함께 `FAILED`로 닫는다(시간 기준은 10장에서 정한다).
 
-### Q8. Python Kafka 클라이언트 [제안, 사용자 확인]
+### Q8. Python Kafka 클라이언트 [결정, 2026-12-09]
 
-| 후보 | 버전(2026-12-08 PyPI) | 판단 |
+**`confluent-kafka==2.16.2`(2026-11-18, PyPI 최신 확인 2026-12-09)를 쓴다.** 이 서비스는 다른 기업이 운영하는 B2B 서비스가 될 예정이라, 코드가 짧은 것보다 운영 안정성과 장기 유지보수를 먼저 본다.
+
+| 볼 점 | `aiokafka` 0.15.0 | **`confluent-kafka` 2.16.2 (선택)** |
 |---|---|---|
-| **`aiokafka`** (제안) | 0.15.0 (2026-10-28, Python 3.11 이상) | job-shell은 이미 asyncio(FastAPI) 위에서 큐·워커를 돌린다. 같은 이벤트 루프에서 소비·발행하고, 수동 커밋과 파티션 멈춤·재개를 직접 쓴다. 순수 Python이라 이미지에 추가할 시스템 의존성이 없다 |
-| `confluent-kafka` | 2.16.2 (2026-11-18) | librdkafka(C) 기반이라 처리량과 운영 실적이 좋다. 하지만 API가 동기라 이벤트 루프와 섞으려면 스레드로 감싸야 한다. 바이너리 휠 의존성이 생긴다 |
+| 지금 구조와 맞는지 | asyncio라 job-shell 워커 task와 같은 루프에서 돈다. 리밸런스 콜백도 코루틴이다 | 동기 API라 소비 루프를 전용 스레드에 두고 이벤트 루프와 주고받아야 한다 |
+| 하트비트 | 이벤트 루프 위 코루틴이다. 파이프라인 스레드가 GIL을 오래 잡으면(적재·PDF 파싱) 밀릴 수 있다 | librdkafka C 스레드에서 돌아 GIL과 상관없다 |
+| 운영 실적·유지보수 | aio-libs 커뮤니티 프로젝트. 릴리스 간격이 길다 | Confluent가 관리한다. 사용자와 릴리스가 많다 |
+| 브로커 업그레이드 | 새 소비자 프로토콜(KIP-848)·cooperative-sticky가 문서에서 확인되지 않는다 | 둘 다 지원한다. 고객사 브로커가 4.x여도 쓸 수 있다 |
+| 설치 | 순수 Python | manylinux 휠에 librdkafka가 들어 있어 시스템 패키지가 필요 없다(Python 3.12 휠 확인) |
 
-| 기능 | `aiokafka` 0.15.0 | `confluent-kafka` 2.16.2 |
-|---|---|---|
-| 파티션 멈춤·재개, 오프셋 직접 커밋 | 지원 | 지원 |
-| 파드 고정 ID(static membership) | 지원(`group_instance_id`, 0.10.0부터) | 지원 |
-| 리밸런스 직전 콜백에서 기다리기 | 지원(코루틴 콜백, 끝날 때까지 리밸런스 대기) | 지원 |
-| 파티션 조금씩 옮기기(cooperative-sticky) | 문서에서 확인되지 않음(기본 RoundRobin) | 지원 |
+| 기능 (둘 다 지원) | 쓰는 곳 |
+|---|---|
+| 파티션 멈춤·재개, 오프셋 직접 커밋 | Q4 한 파티션에 한 작업 |
+| 파드 고정 ID(`group.instance.id`) | Q4 재배포 리밸런스 줄이기 |
+| 리밸런스 콜백(`on_revoke`)에서 기다리기 | Q4 넘겨주기 전 대기 |
 
-- 처리량은 초당 몇 건 수준이라 성능 차이보다 지금 구조(asyncio)에 맞는지가 중요하다. cooperative-sticky가 없는 점은 고정 ID로 재배포 리밸런스를 줄여 메운다(Q4). **`aiokafka==0.15.0`을 제안한다.** AGENTS.md 6장에 따라 버전 확인을 받은 뒤 `libs/job-shell` 의존성에 고정한다.
+- **구조**: 소비 루프는 job-shell 프로세스 안 전용 스레드 하나에서 `poll`한다. 받은 요청은 이벤트 루프의 워커(실행 자리, #579)로 넘기고, 끝나면 소비 스레드가 상태를 발행하고 커밋·재개한다. 소비자 객체는 그 스레드에서만 만진다(librdkafka 소비자는 스레드 안전하지 않다).
 - research(Java)는 `spring-boot-starter-kafka`(Boot가 버전 관리)와 `backend-common`의 Kafka 기반(#213)을 쓴다.
+
+| 버린 대안 | 이유 |
+|---|---|
+| `aiokafka` | 지금 구조와 가장 잘 맞고 코드가 짧지만, 하트비트가 이벤트 루프에 묶이고 유지보수 주체가 커뮤니티라 운영 안정성 목적에 맞지 않는다 |
+| `kafka-python` | 순수 Python 동기 클라이언트다. `confluent-kafka`와 같은 스레드 구조가 필요한데, librdkafka만큼의 운영 실적·기능(KIP-848)이 없다 |
 
 ### Q9. 별도 큐 시스템을 두지 않고 Kafka를 쓴다 [결정, infra 확인 2026-12-08]
 
@@ -283,7 +301,8 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 | 1 | 이 설계 문서 | docs(backend) |
 | 2 | 토픽 매니페스트 요청 | infra |
 | 3 | research 아웃박스·릴레이, 종류별 전송 방식 설정(#605) | backend |
-| 4 | job-shell 소비자(파티션 멈춤·실행 자리·고정 ID·리밸런스 대기)·실행 번호(`attemptId`)를 실은 상태 발행·취소 토픽 구독(끝까지 읽은 뒤 요청 구독)·재시도·DLQ | backend(job-shell) |
+| 4a | job-shell 소비자(파티션 멈춤·실행 자리·고정 ID·리밸런스 대기)·실행 번호(`attemptId`)를 실은 상태 발행·결과 파일 저장(`resultLocation`)·`confluent-kafka` 도입. 읽을 수 없는 요청은 `FAILED`만 남긴다 | backend(job-shell) |
+| 4b | 취소 토픽 구독(끝까지 읽은 뒤 요청 구독, Q7 5번)·재시도·DLQ(읽을 수 없는 요청을 DLQ로) | backend(job-shell) |
 | 5 | research 상태 소비자(현재 실행 번호만 반영, 결과 저장 실패 시 커밋하지 않음)·시도 횟수(`job.attempts`, `job.current_attempt_id`)·취소 이벤트를 아웃박스로 발행, 주기 갱신의 Kafka 종류 처리 | backend |
 | 6 | 통합 테스트(실행 중 worker를 죽였다 살려도 끝남, 중복 요청, 브로커 일시 장애, DLQ), 카드 구성 전환 | backend |
 | 7 | 나머지 종류 전환(분석 전 Q10, 적재 전 Q11), HTTP·SQLite 제거, `job.md`·`ai-contract.md`·`kafka.md` 갱신 | backend |
@@ -297,8 +316,8 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 | 팀 전체 | Q1 "콜백 제외" 해석 (a), Q10 1MB를 넘는 요청을 보내는 방법(제안 (a) 파일 저장소) |
 | ai | Q6 파이프라인을 다시 실행해도 안전한지(LLM 비용 외에 바깥에 남는 것이 있는지), Q11 데이터 적재 실행 잠금 위치 |
 | infra | 이전이 끝난 뒤 job-shell 작업 기록 볼륨(agent·ingestion-worker의 gp3 PVC 2개) 정리와, 그 전에 worker 파드를 늘리지 않는 순서. 볼륨을 빼도 StatefulSet을 유지하는지(파드 고정 ID, Q4). worker 파드 수 계획. 브로커 볼륨 백업 여부(9장). Q11 CD 적재 감지를 research 조회 API로 바꾸는 일 |
-| 사용자 | Q8 `aiokafka==0.15.0` 고정 |
 
+- 사용자 결정(2026-12-09)으로 끝난 것: Q8 `confluent-kafka==2.16.2`.
 - infra 답변(2026-12-08)으로 끝난 것: Q2 토픽·파티션·보관·`KAFKA_BOOTSTRAP_SERVERS`, Q4 `session.timeout.ms` 상한(30분), Q5 메시지 상한과 결과 위치, Q9 별도 큐 시스템과 4.x 업그레이드.
 - #604(2026-12-08 머지)로 끝난 것: 토픽 8개, agent·ingestion-worker·research의 `KAFKA_BOOTSTRAP_SERVERS`, agent·ingestion-worker의 `POD_NAME`.
 
@@ -322,7 +341,7 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 | 앞 메시지 막힘 | 한 파티션은 한 번에 작업 하나라, 같은 파티션의 뒤 작업은 앞 작업이 끝나야 시작한다 | 종류마다 토픽을 나누고 파티션을 자리 수보다 넉넉히 둔다. 밀린 양은 컨슈머 지연 지표로 본다 |
 | 다시 실행 비용 | worker가 실행 도중 죽으면 그 작업을 처음부터 다시 돌린다(LLM 비용) | 정상 종료 때는 실행 중 작업이 끝날 때까지 기다린다(종료 대기). 강제 종료 때만 다시 돈다 |
 | 브로커 장애 | 브로커가 1대라 Kafka가 재시작하는 동안 새 작업이 시작되지 않는다(요청은 아웃박스에 쌓인다) | 브로커가 돌아오면 릴레이가 이어서 보낸다. 화면에는 `QUEUED`로 보인다 |
-| 복제본 1개 | 브로커 볼륨을 잃으면 아직 처리하지 않은 요청과 커밋 오프셋이 함께 사라진다. 아웃박스는 이미 보낸 행이라 다시 보내지 않는다 | 요청을 잃은 작업은 research 주기 갱신이 "`RUNNING`이 오지 않은 작업"으로 `FAILED` 처리한다(Q7). 이미 `RUNNING`을 받은 뒤 끝 상태를 잃은 작업은 지금 기준으로 닫히지 않는다(10장). 볼륨 백업 여부는 infra와 확인한다(6장) |
+| 복제본 1개 | 브로커 볼륨을 잃으면 아직 처리하지 않은 요청과 커밋 오프셋이 함께 사라진다. 아웃박스는 이미 보낸 행이라 다시 보내지 않는다 | 요청을 잃은 작업은 research 주기 갱신이 "`RUNNING`이 오지 않은 작업"으로 `FAILED` 처리한다(Q7). 이미 `RUNNING`을 받은 뒤 끝 상태를 잃은 작업은 지금 기준으로 닫히지 않는다(10장). 볼륨 백업 여부는 infra와 확인한다(6장). 브로커를 늘리는 시점과 방법은 11장 |
 | 리밸런스 중 두 번 실행 | 기다리는 상한을 넘긴 작업은 새 주인이 다시 실행해 잠깐 두 군데서 돈다 | 고정 ID로 재배포 리밸런스를 줄이고, research는 현재 실행 번호의 최종 상태만 받는다(Q4·Q5). 데이터 적재는 Q11 |
 | 1MB를 넘는 요청 | 발행할 수 없다 | 지금은 사유와 함께 `FAILED`로 끝낸다(Q3). 보내는 방법은 Q10 |
 | 취소가 늦게 반영됨 | 실패 확정 뒤 릴레이가 취소를 보내기 전에 파드가 다시 떠 요청을 받으면, 독 요청이 한도보다 한 번 더 돈다 | 파드는 취소 토픽을 끝까지 읽은 뒤 요청을 받는다(Q7 5번). 릴레이는 몇 초, 파드 재시작은 수십 초라 브로커·릴레이 장애 때만 생긴다. 작업 상태는 `FAILED` 그대로다 |
@@ -338,3 +357,45 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 - 종료 대기(`terminationGracePeriodSeconds`)를 늘려 정상 종료 때 실행 중 작업이 끝나게 할지(infra)
 - 파티션 수와 worker 파드 수(#295 측정 뒤)
 - 큰 요청을 보내는 방법(Q10), 데이터 적재 겹침 막기와 배포 감지(Q11)
+
+## 11. 브로커 대수 [결정, 2026-12-09]
+
+**지금은 브로커 1대(복제본 1)로 간다. gp3 볼륨 한도 증설은 요청하지 않는다.** 지금 단계의 목표는 시연(발표)이고, 작업량(하루 수백 건)과 볼륨 사용량(4.9GB 중 288MB)으로는 1대로 충분하다. 1대의 약점은 처리량이 아니라 가용성(브로커가 멈추면 대신할 곳이 없음)과 내구성(볼륨을 잃으면 복구할 사본이 없음)이다. 늘리려면 브로커마다 gp3 볼륨이 하나씩 필요한데, 한도 5개를 이미 다 쓰고 있다(Q9 infra 확인). 브로커 1대가 멈추면 생기는 일은 9장 "브로커 장애"·"복제본 1개"에 있다.
+
+### 11.1 늘려야 하는 때
+
+아래 중 하나라도 해당하면 3대로 늘린다.
+
+| 때 | 이유 |
+|---|---|
+| 사내 실사용(운영) 투입 | 노드 교체·클러스터 업그레이드로 브로커가 재시작될 때마다 캔버스 실시간 전달(#294)이 끊기고 새 작업이 시작되지 않는다 |
+| 작업 종류를 Kafka로 켜서 사용자가 쓰기 시작할 때(4장) | 작업 요청의 원본이 브로커에 있게 된다. 볼륨을 잃으면 처리 전 요청이 함께 사라진다 |
+| 브로커 재시작·디스크 장애로 서비스가 멈춘 일이 실제로 생겼을 때 | 같은 일이 다시 생길 수 있다 |
+| 고객사 설치용 권장 구성을 검증할 때 | 고객사에 안내할 구성(3대)이 실제로 도는지 먼저 확인해야 한다 |
+
+### 11.2 늘릴 때 고칠 곳
+
+목표 구성: 브로커 3대, 토픽 복제본 3, `min.insync.replicas=2`. 브로커 1대가 멈춰도 읽기·쓰기가 계속되고 데이터가 남는다.
+
+| 고칠 곳 | 바꿀 것 | 담당 |
+|---|---|---|
+| gp3 볼륨 한도 | 2개 추가(브로커당 1개, 지금 브로커와 같은 5GiB) | infra(클라우드 담당자에게 요청) |
+| `infra/k8s/kafka.yaml` | `replicas: 3`. `KAFKA_NODE_ID`를 **파드 순번 + 1**로(고정값 `"1"` 대신, `kafka-0`→1·`kafka-1`→2·`kafka-2`→3). `KAFKA_CONTROLLER_QUORUM_VOTERS`에 세 대(`1@kafka-0.kafka:9093,2@kafka-1.kafka:9093,3@kafka-2.kafka:9093`). 노드 ID가 쿼럼 목록에 없으면 컨트롤러가 기동하지 않으므로 둘을 맞춘다(지금 `kafka-0`의 ID 1도 그대로 유지된다). `KAFKA_ADVERTISED_LISTENERS`를 파드마다 자기 주소(`kafka-N.kafka:9092`)로(지금은 Service 이름 하나). 내부 토픽 복제(`KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR`, `KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR`)를 3, `KAFKA_TRANSACTION_STATE_LOG_MIN_ISR`를 2로. 브로커 기본 `min.insync.replicas=2` | infra |
+| `infra/k8s/kafka-topics.yaml` | 토픽마다 `--replication-factor 3 --config min.insync.replicas=2`. 이미 만든 토픽은 `--if-not-exists`라 바뀌지 않으므로, 복제본을 늘리는 재할당(`kafka-reassign-partitions.sh`)을 따로 한 번 돌린다 | infra |
+| 내부 토픽 | `__consumer_offsets`(소비자 그룹 커밋 위치)와, 있으면 `__transaction_state`도 복제본 3으로 재할당하고 `kafka-topics.sh --describe`로 확인한다. 위 내부 토픽 복제 설정은 **새로 만들 때만** 쓰여 이미 있는 내부 토픽은 복제본 1로 남는다. 남으면 원래 브로커가 멈췄을 때 소비자 그룹이 커밋·진행하지 못한다 | infra |
+| `infra/kafka.md` | "단일 브로커·복제 1" 설명 | infra |
+| 서비스 설정 `KAFKA_BOOTSTRAP_SERVERS` | 그대로 `kafka:9092`(헤드리스 Service)여도 접속된다. 처음 접속이 한 브로커에 몰리지 않게 하려면 `kafka-0.kafka:9092,kafka-1.kafka:9092,kafka-2.kafka:9092`로 적는다 | infra(매니페스트 환경변수) |
+| 앱 코드 | 바꿀 것 없음. 프로듀서는 이미 `acks=all`·멱등이라(backend-common `KafkaEventAutoConfiguration`, job-shell 프로듀서도 같게) 복제본이 늘면 그대로 "사본 2개 이상에 쓰인 뒤 성공"이 된다 | — |
+
+- PDB(PodDisruptionBudget, `maxUnavailable: 1`)를 함께 두어 노드 교체 때 브로커가 한 번에 두 대 이상 내려가지 않게 한다.
+- 단일 브로커에서 3대로 바꾸는 일은 KRaft 쿼럼 구성이 바뀌는 작업이라, 데이터를 옮기기보다 새 클러스터를 만들고 토픽을 다시 만드는 편이 단순할 수 있다. 그때 남은 메시지가 없도록 작업 대기열이 비어 있는 시간에 한다. 방법은 infra가 정한다.
+
+### 11.3 고객사 설치
+
+외부 기업에 제공하면 그 회사의 서버·클라우드에 설치하므로, 브로커 대수·복제본은 고객사 인프라가 정한다. 그래서 앱은 다음을 지킨다.
+
+- **Kafka 연결은 설정으로만 받는다.** 브로커 주소 목록과 보안(SASL/TLS) 설정을 코드에 박지 않는다. 고객사가 관리형 Kafka(Amazon MSK, Confluent Cloud 등)를 써도 붙을 수 있어야 한다. Python 클라이언트를 `confluent-kafka`로 고른 이유 중 하나다(Q8).
+- **토픽은 앱이 만들지 않는다**(kafka.md K8). 복제본 수와 보관 기간은 고객사가 설치할 때 정한다.
+- **설치 안내에 권장 요건을 적는다**: 브로커 3대, 복제본 3, `min.insync.replicas=2`, 볼륨 백업, 디스크·브로커 다운 경보. 이 안내 문서는 설치 패키지를 만들 때 쓴다.
+- 보안 설정(SASL/TLS) 환경변수는 아직 없다. 고객사 설치를 준비할 때 backend-common과 job-shell에 함께 더한다.
+

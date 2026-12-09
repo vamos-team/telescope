@@ -10,12 +10,13 @@ from fastapi.responses import JSONResponse
 from job_shell.config import Settings
 from job_shell.db import init_db
 from job_shell.jobs.models import JobType
-from job_shell.jobs.registry import PipelineRegistry, build_registry
+from job_shell.jobs.registry import PipelineRegistry, build_file_source, build_registry
 from job_shell.jobs.repository import JobRepository
 from job_shell.jobs.router import router as jobs_router
 from job_shell.news import router as news_router
 from job_shell.jobs.service import JobService, UnsupportedJobTypeError
 from job_shell.jobs.worker import JobWorker, WorkerUnavailableError
+from job_shell.kafka.intake import KafkaIntake
 from job_shell.metrics import install_metrics
 from job_shell.tracing import install_tracing
 
@@ -52,15 +53,24 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
         )
         service = JobService(repository, worker)
         service.fail_interrupted_jobs()
+        # Kafka로 받는 작업 종류가 있을 때만 소비자를 띄운다(#214). 없으면 지금처럼 HTTP로만 받는다
+        intake = KafkaIntake(resolved, worker, build_file_source(resolved)) if resolved.kafka_job_type_list else None
 
         app.state.settings = resolved
         app.state.worker = worker
         app.state.job_service = service
         worker.start()
+        if intake is not None:
+            intake.start()
         try:
             yield
         finally:
+            # 새 요청을 먼저 막고, 실행 중 작업을 기다린 뒤(끝난 것은 커밋), 남은 발행을 멈추고 소비자를 닫는다
+            if intake is not None:
+                intake.stop_intake()
             await worker.stop()
+            if intake is not None:
+                await intake.close()
 
     app = FastAPI(title="telescope-ai-server", lifespan=lifespan)
     app.include_router(jobs_router)

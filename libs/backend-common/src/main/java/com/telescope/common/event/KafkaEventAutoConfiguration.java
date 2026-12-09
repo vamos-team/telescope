@@ -32,6 +32,19 @@ import java.util.Map;
  * </ul>
  * 이 값은 서비스 설정({@code spring.kafka.*})보다 우선한다. 서비스마다 다르게 두지 않으려는 것이다.
  * 지표(컨슈머 지연 포함)는 Actuator가 있으면 Boot가 클라이언트 지표를 붙인다.
+ *
+ * <p><b>브로커 대수(#214, 2026-12-09 결정)</b>: 지금은 브로커 1대·복제본 1이다(시연 단계). 이 기본값은 브로커 대수와
+ * 상관없이 맞게 두었다. {@code acks=all}은 복제본이 늘면 그대로 "사본 여럿에 쓰인 뒤 성공"이 되므로, 브로커를 늘려도
+ * 이 클래스는 고치지 않는다.
+ * <ul>
+ *   <li>늘려야 하는 때: 사내 실사용(운영) 투입, 작업 종류를 Kafka로 켜 사용자가 쓰기 시작할 때, 브로커 재시작·디스크
+ *       장애로 서비스가 멈춘 일이 생겼을 때. 1대면 브로커가 멈추는 동안 캔버스 실시간 전달과 새 작업이 멈추고,
+ *       볼륨을 잃으면 처리 전 요청이 사라진다.</li>
+ *   <li>고칠 곳(infra): {@code infra/k8s/kafka.yaml}(브로커 3대·쿼럼·광고 주소·내부 토픽 복제),
+ *       {@code infra/k8s/kafka-topics.yaml}(토픽 복제본 3·{@code min.insync.replicas=2}), 서비스의
+ *       {@code KAFKA_BOOTSTRAP_SERVERS}(브로커 목록). 자세한 값은 {@code docs/backend/job-queue.md} 11장.</li>
+ *   <li>고객사 설치: 브로커 주소·보안(SASL/TLS)은 설정으로만 받는다. 보안 설정은 아직 없고 설치를 준비할 때 여기에 더한다.</li>
+ * </ul>
  */
 @AutoConfiguration
 @ConditionalOnClass(KafkaTemplate.class)
