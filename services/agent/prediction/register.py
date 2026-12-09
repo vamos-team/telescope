@@ -73,4 +73,4 @@ def register(registry: PipelineRegistry) -> None:
     register_analysis(registry, embedder)  # 모델 서빙 클라이언트를 함께 쓰게 같은 임베더를 넘긴다
     register_evaluation(registry, client=client, llm=llm, target=default_target, embedder=embedder)
     register_card_plan(registry, embedder)  # 카드 구성(#526)도 같은 임베더를 쓴다
-    register_summary(registry)  # 정리 에이전트(#627). job-shell에 SUMMARY가 있을 때만 붙는다
+    register_summary(registry)  # 요약 에이전트(#627·#660). job-shell에 SUMMARY가 있을 때만 붙는다

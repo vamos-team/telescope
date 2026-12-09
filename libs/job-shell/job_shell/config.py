@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     # 정리(SUMMARY, #630) 전용 실행 자리. 카드 구성과 같은 이유(사용자가 화면에서 기다리는 짧은 LLM 작업)로 따로 센다.
     # 0이면 공용 자리를 같이 쓴다
     summary_concurrent_jobs: int = Field(default=2, ge=0)
+    # 애널리스트 의견(ANALYST_VIEW, #657) 전용 실행 자리. 정리와 같은 이유(사용자가 화면에서 기다리는 작업)로 따로 센다.
+    # 0이면 공용 자리를 같이 쓴다
+    analyst_view_concurrent_jobs: int = Field(default=2, ge=0)
+    # 둘러보기 연간 애널리스트 Agent(ANALYST_INSIGHT, #669) 전용 실행 자리. 적재 뒤 배치로 3사 × 연도가 한꺼번에 오므로
+    # 화면에서 기다리는 캔버스 작업과 자리를 나눈다. 0이면 공용 자리를 같이 쓴다
+    analyst_insight_concurrent_jobs: int = Field(default=1, ge=0)
 
     # fake: 모든 작업 종류에 가짜 구현. real: ai 등록 함수(pipeline_entrypoint)가 붙인 작업만 받고 나머지는 501.
     # 데이터 적재는 두 모드 모두 datasync_data_dir가 있으면 실제로 돈다(없으면 fake는 실패, real은 501)
@@ -60,6 +66,10 @@ class Settings(BaseSettings):
     evaluation_timeout_seconds: float = Field(default=600.0, gt=0)
     # 정리(#630)는 고른 카드만 펼치고 LLM을 많아야 두 번 부른다(agent-summary.md 7.1). 카드 구성과 같게 두고 운영 측정 뒤 정한다
     summary_timeout_seconds: float = Field(default=300.0, gt=0)
+    # 애널리스트 의견(#657)은 예측모델 한 번과 요약 LLM을 부른다. 정리와 같게 두고 운영 측정 뒤 정한다(ai-contract 2.19)
+    analyst_view_timeout_seconds: float = Field(default=300.0, gt=0)
+    # 둘러보기 연간 애널리스트 Agent(#669). 캔버스와 같은 일을 하므로 같게 두고 운영 측정 뒤 정한다(ai-contract 2.20)
+    analyst_insight_timeout_seconds: float = Field(default=300.0, gt=0)
     # 종료 시 실행 중인 작업을 기다리는 최대 시간. 넘기면 FAILED로 기록한다
     shutdown_timeout_seconds: float = Field(default=20.0, ge=0)
     # 저장소 호출 실패 시 즉시 재시도 횟수(첫 시도 포함)와 첫 대기 시간(지수 증가)

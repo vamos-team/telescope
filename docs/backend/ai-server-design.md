@@ -23,7 +23,7 @@ ai-server 하나가 맡던 일을 세 서비스로 나눴다. 작업 껍데기(`
 
 - 작업 종류 분배: `analysis`·`prediction`·`evaluation`·`card-plan`·`summary` → 에이전트, `document-preparation`·`data-sync` → ingestion-worker. backend가 `AI_SERVICE_BASE_URL`·`INGEST_SERVICE_BASE_URL`로 나눠 보낸다(상태 조회도 같은 기준).
 - 서비스마다 등록 방식이 다르다.
-  - agent: 실제 모드(`PIPELINE_MODE=real`)이고 `PIPELINE_ENTRYPOINT`(`prediction.register:register`)의 등록 함수를 불러 질문 생성·분석(검토)·예측 평가·카드 구성·정리(`SUMMARY`, #627)를 붙인다. 등록 함수는 이 하나뿐이고 안에서 차례로 붙인다. 정리는 job-shell의 `JobType`에 `SUMMARY`가 있을 때만 붙는다(`docs/ai/agent-summary.md` 14장).
+  - agent: 실제 모드(`PIPELINE_MODE=real`)이고 `PIPELINE_ENTRYPOINT`(`prediction.register:register`)의 등록 함수를 불러 질문 생성·분석(검토)·예측 평가·카드 구성·요약(`SUMMARY`, #627)을 붙인다. 등록 함수는 이 하나뿐이고 안에서 차례로 붙인다. 정리는 job-shell의 `JobType`에 `SUMMARY`가 있을 때만 붙는다(`docs/ai/agent-summary.md` 14장).
   - ingestion-worker: 가짜 모드(`PIPELINE_MODE=fake`)라 `PIPELINE_ENTRYPOINT`를 주어도 등록 함수를 불러오지 않는다. 자료 준비는 가짜다. 데이터 적재만 `DATASYNC_DATA_DIR`이 있으면 모드와 상관없이 job-shell이 따로 등록해 실제로 돈다(`datasync.md` S16).
 
 ## 1. 디렉토리 구조
@@ -97,7 +97,8 @@ CREATE TABLE jobs (
 - `asyncio.Queue` + `MAX_CONCURRENT_JOBS`(기본 2)개의 워커 코루틴으로 처리한다. 이 워커 수가 곧
   동시 실행 상한이다.
 - 카드 구성(`CARD_PLAN`)은 전용 큐와 `CARD_PLAN_CONCURRENT_JOBS`(기본 2)개의 전용 워커로 따로 돈다(#579, A11).
-  정리(`SUMMARY`, #630)도 같은 이유(사용자가 화면에서 기다리는 짧은 LLM 작업)로 `SUMMARY_CONCURRENT_JOBS`(기본 2)개의 전용 워커를 둔다.
+  요약(`SUMMARY`, #630)도 같은 이유(사용자가 화면에서 기다리는 짧은 LLM 작업)로 `SUMMARY_CONCURRENT_JOBS`(기본 2)개의 전용 워커를 둔다.
+  애널리스트 Agent(`ANALYST_VIEW`, #657)도 같은 이유로 `ANALYST_VIEW_CONCURRENT_JOBS`(기본 2)개의 전용 워커를 둔다(제안, `ai-contract.md` 2.19).
   공용 워커는 이 두 종류를 꺼내지 않고, 전용 워커는 자기 종류만 꺼낸다. 파이프라인 스레드 풀은 세 수를 합한 크기다.
 - 파이프라인 함수는 동기 함수로 받고 `asyncio.to_thread`로 실행해 이벤트 루프를 막지 않는다.
   상태 기록(DB 쓰기)은 파이프라인 스레드가 아니라 워커 코루틴이 하고, 저장소 호출도
@@ -466,12 +467,16 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `DB_PATH` | ○ | — | SQLite 파일 경로 (`data/` 아래 권장) |
 | `MAX_CONCURRENT_JOBS` | | 2 | 공용 동시 실행 상한 (1 이상) |
 | `CARD_PLAN_CONCURRENT_JOBS` | | 2 | 카드 구성 전용 실행 자리(0 이상, #579 A11). 공용 자리와 따로 센다. 0이면 공용 자리를 같이 쓴다 |
-| `SUMMARY_CONCURRENT_JOBS` | | 2 | 정리 전용 실행 자리(0 이상, #630). 카드 구성과 같은 규칙 |
+| `SUMMARY_CONCURRENT_JOBS` | | 2 | 요약 전용 실행 자리(0 이상, #630). 카드 구성과 같은 규칙 |
+| `ANALYST_INSIGHT_CONCURRENT_JOBS` | | 1 | 둘러보기 연간 애널리스트 Agent 전용 실행 자리(0 이상, #669). 적재 뒤 배치가 한꺼번에 보내도 캔버스 작업이 밀리지 않게 따로 센다 |
+| `ANALYST_VIEW_CONCURRENT_JOBS` | | 2 | 애널리스트 Agent 전용 실행 자리(0 이상, #657). 카드 구성과 같은 규칙 |
 | `ANALYSIS_TIMEOUT_SECONDS` | | 600 | 분석 실행 시간 상한(초). 임시 값(A10) |
 | `PREDICTION_TIMEOUT_SECONDS` | | 600 | 질문 생성 실행 시간 상한(초). 임시 값(A10) |
 | `CARD_PLAN_TIMEOUT_SECONDS` | | 300 | 프롬프트 카드 구성 실행 시간 상한(초). 임시 값, 운영 측정 뒤 정한다(#527, `card-plan.md` 5장) |
 | `EVALUATION_TIMEOUT_SECONDS` | | 600 | 예측 평가 실행 시간 상한(초). 질문 생성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#289, `ai-contract.md` 2.17) |
-| `SUMMARY_TIMEOUT_SECONDS` | | 300 | 정리 실행 시간 상한(초). 카드 구성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#630, `ai-contract.md` 2.18) |
+| `SUMMARY_TIMEOUT_SECONDS` | | 300 | 요약 실행 시간 상한(초). 카드 구성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#630, `ai-contract.md` 2.18) |
+| `ANALYST_INSIGHT_TIMEOUT_SECONDS` | | 300 | 둘러보기 연간 애널리스트 Agent 실행 시간 상한(초). 캔버스와 같게 둔 임시 값(#669, `ai-contract.md` 2.20) |
+| `ANALYST_VIEW_TIMEOUT_SECONDS` | | 300 | 애널리스트 Agent 실행 시간 상한(초). 요약과 같게 둔 임시 값, 운영 측정 뒤 정한다(#657, `ai-contract.md` 2.19) |
 | `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
 | `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |

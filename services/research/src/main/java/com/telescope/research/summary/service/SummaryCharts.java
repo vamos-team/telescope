@@ -27,7 +27,8 @@ import java.util.regex.Pattern;
  *   <li>{@code args.company}가 통신 3사이고, 결과의 회사({@code summary.companies}, 남은 근거의 회사)가 있으면 그 안</li>
  *   <li>{@code spec.labels}가 비지 않은 목록이고, 라벨이 모두 기간 모양({@code 2025}, {@code 2025Q3})이며 기간 끝이 기준 시점 이하</li>
  *   <li>값이 있는 점의 {@code publishedDate}가 있고 기준 시점 이하</li>
- *   <li>{@code claimIndexes}가 남은 주장을 하나 이상 가리킴. 주장을 뺐으면 남은 순번으로 다시 매긴다</li>
+ *   <li>{@code claimIndexes}가 남은 주장을 하나 이상 가리킴. 주장을 뺐으면 남은 순번으로 다시 매긴다. 주장이 없는 결과 v2
+ *       (#660, #663)는 이 확인을 하지 않는다</li>
  * </ul>
  * 이 칸이 없던 결과(가짜 모드, 예전 실행)도 응답에서 늘 목록이 되게 빈 목록을 넣는다.
  */
@@ -46,7 +47,7 @@ final class SummaryCharts {
     /**
      * {@code summary.charts}를 다시 확인해 어긋난 차트를 빼고 뺀 수를 돌려준다.
      *
-     * @param survivors 남은 주장의 원래 순번(남은 순서대로)
+     * @param survivors 남은 주장의 원래 순번(남은 순서대로). 결과 v2(주장 없음)면 {@code null}이고 주장 연결을 보지 않는다
      */
     static int check(ObjectNode summary, List<Integer> survivors, LocalDate asOfDate) {
         JsonNode node = summary.get("charts");
@@ -54,7 +55,7 @@ final class SummaryCharts {
         int dropped = 0;
         if (node instanceof ArrayNode charts) {
             Map<Integer, Integer> remap = new java.util.HashMap<>();
-            for (int i = 0; i < survivors.size(); i++) {
+            for (int i = 0; survivors != null && i < survivors.size(); i++) {
                 remap.put(survivors.get(i), i);
             }
             Set<String> companies = new HashSet<>();
@@ -62,7 +63,7 @@ final class SummaryCharts {
             Set<String> keys = new HashSet<>();
             for (JsonNode chart : charts) {
                 if (kept.size() < MAX_CHARTS && chart instanceof ObjectNode c && valid(c, companies, asOfDate)
-                        && keys.add(c.path("key").asString("")) && relink(c, remap)) {
+                        && keys.add(c.path("key").asString("")) && (survivors == null || relink(c, remap))) {
                     kept.add(c);
                 } else {
                     dropped++;
