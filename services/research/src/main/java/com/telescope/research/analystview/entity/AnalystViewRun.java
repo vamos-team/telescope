@@ -79,6 +79,9 @@ public class AnalystViewRun extends BaseTimeEntity {
     /** 재확인에서 뺀 cite 수. 결과를 저장할 때 채운다. */
     private Integer droppedCiteCount;
 
+    /** 둘러보기 연간 결과를 옮겨 만든 실행이면 그 연간 실행(#679). 캔버스에서 실행한 것은 비어 있다. */
+    private Long sourceInsightId;
+
     private AnalystViewRun(Long canvasId, Long canvasLastSeq, String canvasSnapshot, LocalDate asOfDate,
                            Long dataVersionId, String allowedDocuments, String selectedCardIds, String company,
                            Long jobId, Long requestedBy, String createdSource) {
@@ -104,6 +107,18 @@ public class AnalystViewRun extends BaseTimeEntity {
                 Objects.requireNonNull(dataVersionId), Objects.requireNonNull(allowedDocuments),
                 Objects.requireNonNull(selectedCardIds), Objects.requireNonNull(company), Objects.requireNonNull(jobId),
                 Objects.requireNonNull(requestedBy), Objects.requireNonNull(createdSource));
+    }
+
+    /**
+     * 둘러보기 연간 결과를 옮겨 만든 실행이라고 남긴다(#679). 결과를 저장하기 전에 한 번만 부른다.
+     *
+     * @throws IllegalStateException 이미 결과가 있을 때
+     */
+    public void markCopiedFrom(Long insightRunId) {
+        if (this.result != null) {
+            throw new IllegalStateException("결과가 있는 실행의 출처는 바꿀 수 없습니다: analystViewRunId=" + id);
+        }
+        this.sourceInsightId = Objects.requireNonNull(insightRunId);
     }
 
     /**

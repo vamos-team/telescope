@@ -9,6 +9,8 @@ import com.telescope.research.analystinsight.dto.AnalystInsightResponse;
 import com.telescope.research.analystinsight.dto.AnalystInsightStarted;
 import com.telescope.research.analystinsight.dto.AnalystInsightStatus;
 import com.telescope.research.analystinsight.service.AnalystInsightService;
+import com.telescope.research.analystinsight.service.AnalystInsightTransfer;
+import com.telescope.research.analystview.dto.AnalystViewStartResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -39,6 +41,7 @@ class AnalystInsightControllerTest {
     @Autowired MockMvc mvc;
     @Autowired JwtTokenProvider tokens;
     @MockitoBean AnalystInsightService service;
+    @MockitoBean AnalystInsightTransfer transfer;
 
     String bearer(long id, String role) {
         return "Bearer " + tokens.issue(id, role).accessToken();
@@ -74,5 +77,23 @@ class AnalystInsightControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.code").value("A004"));
         verify(service, never()).generateByAdmin(org.mockito.ArgumentMatchers.eq(7L), any(), any());
+    }
+
+    @Test
+    void 캔버스로_옮기면_201과_캔버스_실행_번호를_돌려주고_형식이_틀리면_400이다() throws Exception {
+        when(transfer.toCanvas(org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.eq(3L), any(), any()))
+                .thenReturn(new AnalystViewStartResponse(21L, 8L));
+        String body = "{\"canvasId\": 5, \"cards\": [{\"id\": \"0d9f3c1e-0000-4000-8000-000000000001\", "
+                + "\"tableId\": \"20250314000111:D320000\", \"rows\": [5], \"cols\": [0]}]}";
+
+        mvc.perform(post("/api/v1/analyst-insights/3/to-canvas").header(HttpHeaders.AUTHORIZATION, bearer(7L, "USER"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.analystViewId").value(8))
+                .andExpect(jsonPath("$.data.jobId").value(21));
+        mvc.perform(post("/api/v1/analyst-insights/3/to-canvas").header(HttpHeaders.AUTHORIZATION, bearer(7L, "USER"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"cards\": []}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("C001"));
     }
 }
