@@ -1,0 +1,29 @@
+"""작업 대기열 토픽 이름(#214, docs/backend/job-queue.md Q2). research `JobTransports.REQUEST_TOPICS`와 같아야 한다.
+
+토픽은 앱이 만들지 않는다(infra `kafka-topics.yaml`, kafka.md K8).
+"""
+
+from job_shell.jobs.models import JobType
+
+# Kafka로 받을 수 있는 작업 종류와 요청 토픽. research가 Kafka로 보낼 수 있는 종류와 같다(카드 구성·분석·질문 생성).
+# 자료 준비·데이터 적재·평가는 시작 방식이 달라 뒤 단계에서 옮긴다(job-queue.md 4장)
+KAFKA_REQUEST_TOPICS: dict[JobType, str] = {
+    JobType.CARD_PLAN: "telescope.job.card-plan-requested",
+    JobType.ANALYSIS: "telescope.job.analysis-requested",
+    JobType.PREDICTION: "telescope.job.prediction-requested",
+}
+
+# job-shell → research 상태 이벤트(job-queue.md Q5)
+STATUS_TOPIC = "telescope.job.status"
+
+# 요청 봉투의 eventType·eventVersion(research JobOutboxRelay.EVENT_TYPE·EVENT_VERSION)
+REQUEST_EVENT_TYPE = "job.requested"
+REQUEST_EVENT_VERSION = 1
+# 상태 봉투의 eventType·eventVersion
+STATUS_EVENT_TYPE = "job.status"
+STATUS_EVENT_VERSION = 1
+
+
+def consumer_group(job_type: JobType) -> str:
+    """작업 종류별 소비자 그룹(job-queue.md Q4). 같은 그룹의 파드들이 파티션을 나눠 갖는다."""
+    return f"job-shell-{job_type.value}"
