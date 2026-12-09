@@ -388,3 +388,24 @@ def test_insight_ban_words():
     assert not insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다", doc_cited=True)
     assert insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다")  # 문서·뉴스 cite가 없으면 풀지 않는다
     assert not insight_ban("감가상각비가 줄어든 영향으로 이익이 늘어난 흐름과 이어 볼 필요가 있다")
+
+
+def test_insight_cannot_state_forecast_numbers_as_fact():
+    """리뷰 회귀: 의견 문장(증권가 예상)의 숫자는 문서가 밝혔다고 적은 인사이트에서만 쓸 수 있다."""
+    article = NewsArticle("a2", "SKT 4분기 영업이익 2,610억원", "연합", date(2026, 2, 6),
+                          "SKT가 4분기 실적을 발표했다. 증권가는 1분기 영업이익을 3,000억원으로 예상했다.", ("00159023",))
+    seen: dict[str, Any] = {}
+
+    def llm(messages, schema):
+        seen["ev"] = _evidence(messages)
+        return {"body": "SKT 4분기 영업이익은 2,610억원이다 [news:a2].", "charts": [],
+                "insights": ["SKT 1분기 영업이익은 3,000억원이다 [news:a2].",
+                             "연합은 증권가가 SKT 1분기 영업이익을 3,000억원으로 예상했다고 밝혔다 [news:a2]."]}
+
+    result = build_summary(_ctx(allowed_versions=VERSIONS),
+                           _payload(["n2"], [{"id": "n2", "kind": "doc", "docId": "news:a2"}]),
+                           sources=_sources(news={"a2": article}), llm=llm)
+    assert seen["ev"]["opinionLines"] == [{"cite": "[news:a2]", "text": "증권가는 1분기 영업이익을 3,000억원으로 예상했다."}]
+    assert [i["text"] for i in result["summary"]["insights"]] == [
+        "연합은 증권가가 SKT 1분기 영업이익을 3,000억원으로 예상했다고 밝혔다 [news:a2]."]
+    assert result["meta"]["blankedInsights"] == 1

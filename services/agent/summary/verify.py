@@ -11,7 +11,8 @@
 본문은 마크다운 기호(머리 줄, 목록 기호, 굵게, 표)를 지운 문단으로 돌려준다.
 인사이트(insights, v3)도 문장마다 같은 cite·숫자·공시일·기간 검사를 한다. 의견 검사만 다르다: 원인 해석·시사점은 두고
 투자의견·목표가·판정·결정 권고·AI 전망(`summary.opinion.insight_ban`)이 든 문장을 지운다. 인사이트가 모두 지워져도 실패하지 않는다.
-숫자는 본문용 근거 줄과 펼칠 때 뺀 의견 문장(opinion_lines, 같은 cite)으로 대조한다.
+숫자는 본문용 근거 줄과 대조한다. 펼칠 때 뺀 의견 문장(opinion_lines, 같은 cite)의 숫자는 문서가 밝혔다고 적은 문장에서만 허용한다
+(증권가 예상치를 실적처럼 적지 못하게).
 제목(title)은 LLM에게 받지 않고 본문에 남은 cite의 회사·계정 이름으로 코드가 만든다.
 """
 
@@ -27,7 +28,7 @@ from prediction.pipeline import _same_direction, _same_period, numbers
 
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import line_period
-from summary.opinion import insight_ban, opinion
+from summary.opinion import ATTRIBUTED_RE, insight_ban, opinion
 from summary.write import COMPANY_ORDER, SummaryDraft
 
 log = logging.getLogger(__name__)
@@ -321,9 +322,11 @@ def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed) -> tuple[s
     return "\n\n".join(" ".join(p) for p in paragraphs if p), dropped_cites, blanked, notes
 
 
-def _verify_insights(items: list[str], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int]:
+def _verify_insights(items: list[str], valid_cites: set[str], allowed: _Allowed,
+                     attributed: _Allowed) -> tuple[list[dict[str, Any]], int, int]:
     """인사이트 항목을 문장 단위로 확인한다. 돌려주는 값: (항목 [{key, text, cites}], 지운 cite 수, 지운 문장 수).
-    문장이 모두 지워진 항목은 버리고, 남은 항목은 앞에서 INSIGHT_MAX개만 둔다."""
+    문장이 모두 지워진 항목은 버리고, 남은 항목은 앞에서 INSIGHT_MAX개만 둔다.
+    attributed(의견 문장 숫자까지 허용)는 회사·문서가 밝혔다고 적은 문장에만 쓴다."""
     out: list[dict[str, Any]] = []
     dropped_cites = blanked = 0
     for item in items:
@@ -331,7 +334,8 @@ def _verify_insights(items: list[str], valid_cites: set[str], allowed: _Allowed)
         line = MD_EMPHASIS_RE.sub("", " ".join(str(item).split()))
         lst = MD_LIST_PREFIX_RE.match(line)
         for sentence in _split_sentences(line[lst.end():] if lst else line):
-            s, d, _ = _check_sentence(sentence, valid_cites, allowed, insight=True)
+            s, d, _ = _check_sentence(sentence, valid_cites, attributed if ATTRIBUTED_RE.search(sentence) else allowed,
+                                      insight=True)
             dropped_cites += d
             if s:
                 kept.append(s)
@@ -385,10 +389,11 @@ def verify(
         dropped_sentences.extend(notes)  # 본문이 모두 지워졌을 때 pipeline이 이유를 알려 다시 쓰게 한다
     if not body:
         raise PipelineError(EMPTY_AFTER_VERIFY_MESSAGE)
-    # 인사이트의 숫자는 그 cite의 근거 줄 글과 펼칠 때 뺀 의견 문장(문서가 든 원인·전망)으로 대조한다
+    # 인사이트의 숫자는 그 cite의 근거 줄 글과 대조한다. 문서가 밝혔다고 적은 문장은 펼칠 때 뺀 의견 문장(원인·전망)의 숫자도 쓸 수 있다
     insight_lines = {c: {**ln, "text": " ".join([ln.get("text") or "", *(opinion_lines or {}).get(c, [])]).strip() or None}
                      for c, ln in lines.items()}
-    insights, insight_cites, blanked_insights = _verify_insights(draft.insights, valid_cites, _Allowed(insight_lines, facts))
+    insights, insight_cites, blanked_insights = _verify_insights(draft.insights, valid_cites, allowed,
+                                                                 _Allowed(insight_lines, facts))
     dropped_cites += insight_cites
     if draft.insights and not insights:
         warnings = [*warnings, INSIGHT_EMPTY_WARNING]
