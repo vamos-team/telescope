@@ -1,5 +1,5 @@
 // 캔버스 AI 프롬프트 카드 배치 요청 · 응답 정규화 · 자동 배치 적용(#528, #527 PR #532 계약)
-import { api, type SourceTable } from "../api";
+import { api, SOURCE_TEXT_KINDS, type Doc, type SourceTable } from "../api";
 import { computeAutoLayout, defaultCardSize, findOpenOrigin, startCards, type CardSize, type LayoutEdge, type LayoutRect } from "../components/canvasLayout";
 import { runLocalPromptLayout } from "../local/promptMock";
 import { PROMPT_SYNC_MODE, SYNC_MODE, type SyncMode } from "./config";
@@ -52,7 +52,11 @@ export interface PlacedLinkReason {
  * 실제 DOM 측정 전 카드 크기를 보수적으로 추정한다.
  * 공시 표·비교 카드의 .tw 영역은 CSS max-height: 420px 이므로 행 수와 크롬 높이를 반영해 겹침을 방지한다.
  */
-export function estimatePromptCardSize(card: PromptPlanCard, table?: SourceTable | null): CardSize {
+/**
+ * 놓기 전 카드 크기 추정값. 저장 전 정렬이 그려진 크기로 다시 놓지만, 그 전에 보이는 첫 배치가 덜 겹치도록 실제 크기에 맞춘다(#712).
+ * @param docKind 문서 카드의 자료 종류. 공시 원문 · IR · 잠정실적은 원문 보고서 카드(너비 620, 본문 높이 520 고정)라 크다
+ */
+export function estimatePromptCardSize(card: PromptPlanCard, table?: SourceTable | null, docKind?: Doc["kind"]): CardSize {
   if (card.kind === "table") {
     const rowCount = card.rows?.length ? card.rows.length : (table?.rows.length ?? 8);
     const colCount = card.cols?.length ? card.cols.length : (table?.cols.length ?? 2);
@@ -63,7 +67,11 @@ export function estimatePromptCardSize(card: PromptPlanCard, table?: SourceTable
     };
   }
   if (card.kind === "compare") return { width: 480, height: 540 };
-  if (card.kind === "doc") return { width: 360, height: 340 };
+  if (card.kind === "doc") {
+    if (docKind && SOURCE_TEXT_KINDS.includes(docKind)) return { width: 620, height: 640 };
+    if (docKind === "news" || card.documentId.startsWith("news:")) return { width: 360, height: 360 };
+    return { width: 360, height: 340 };
+  }
   if (card.kind === "dash") return { width: 640, height: 400 };
   return defaultCardSize();
 }
@@ -249,6 +257,8 @@ export async function applyPromptLayout(
     isStillValid?: () => boolean;
     fetchTable?: (tableId: string) => Promise<SourceTable>;
     hasDoc?: (docId: string) => boolean;
+    /** 문서 카드의 자료 종류(크기 추정용). 기본은 미리 불러온 문서 메타 */
+    docKind?: (docId: string) => Doc["kind"] | undefined;
     sizeOf?: (key: string, kind: string) => CardSize;
   },
 ): Promise<ApplyPromptLayoutResult> {
@@ -256,6 +266,7 @@ export async function applyPromptLayout(
   const isValid = options.isStillValid ?? (() => true);
   const fetchTable = options.fetchTable ?? ((id: string) => api.table(id));
   const hasDoc = options.hasDoc ?? ((id: string) => api.docs.has(id));
+  const docKind = options.docKind ?? ((id: string) => api.docs.get(id)?.kind);
 
   // 일부 선택 시: 빠진 카드 제외 → 원본이 2개 미만이 된 비교 카드 제외
   const baseCards = options.selectedKeys
@@ -347,6 +358,7 @@ export async function applyPromptLayout(
         slice?.table ?? null,
       );
     }
+    if (card.kind === "doc") return estimatePromptCardSize(card, null, docKind(card.documentId));
     return estimatePromptCardSize(card);
   });
   const positions = computeAutoLayout(layoutNodes, edges, sizeOf, origin);
