@@ -26,7 +26,7 @@ output = client.predict(payload)      # dict 또는 PredictionInput → Predicti
 | `retrieval.py` | retrieval `/mcp` 클라이언트. 범위 헤더는 `JobContext`에서만 만든다 |
 | `sources.py` | retrieval 응답 → 재무 수치(`FinRow`)·모델 문장(`DocChunk`, 학습 때 형태) |
 | `embed.py` | 문서 검색 질의 임베딩(판의 임베딩 모델, 적재와 같은 방식). 벡터는 모델 서빙이 만든다 |
-| `model_client.py` | 모델 서빙 호출(`/predict`, `/embed`). 서버 오류는 재시도하고 4xx는 바로 실패한다 |
+| `model_client.py` | 모델 서빙 호출(`/predict`, `/predict/levers`, `/embed`). `predict_levers`는 같은 입력에 레버만 바꾼 예측을 한 번에 받는다. 서버 오류는 재시도하고 4xx는 바로 실패한다 |
 | `llm.py` | 질문·리포트 LLM(OpenAI) |
 | `register.py` | job-shell 등록 함수(`PIPELINE_ENTRYPOINT=prediction.register:register`). 검토(`analysis.register`)도 함께 붙인다 |
 

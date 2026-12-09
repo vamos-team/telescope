@@ -66,3 +66,47 @@ def test_metrics는_요청과_임베딩_지표를_낸다(api):
     assert 'http_server_requests_total{method="POST",route="/embed",status="200"}' in body
     assert 'model_embed_texts_total{device="cpu",model="metrics-model"} 2.0' in body
     assert "model_embed_seconds_bucket" in body
+
+
+def test_predict_levers는_레버_순서대로_결과를_돌려준다(api, fakes):
+    _, predictor = fakes
+    levers = [{"mode": "AUTO"}, {"mode": "EARN_REVIEW"}, {"mode": "INITIATION", "broker_code": "B1"}]
+
+    res = api.post("/predict/levers", json={"input": {"a": 1}, "levers": levers})
+
+    assert res.status_code == 200
+    body = res.json()
+    assert [o["lever"] for o in body["outputs"]] == levers
+    assert body["model"] == predictor.info and body["device"] == "cpu"
+    assert predictor.lever_calls == [({"a": 1}, levers)]
+
+
+def test_predict_levers는_하나라도_틀리면_전체_422(api):
+    res = api.post("/predict/levers", json={"input": {"a": 1}, "levers": [{"mode": "AUTO"}, {"bad": True}]})
+
+    assert res.status_code == 422 and "outputs" not in res.json()
+
+
+def test_predict_levers는_레버_개수를_제한한다(api):
+    assert api.post("/predict/levers", json={"input": {"a": 1}, "levers": []}).status_code == 422
+    assert api.post("/predict/levers", json={"input": {"a": 1}, "levers": [{}] * 17}).status_code == 422
+    assert api.post("/predict/levers", json={"input": {"a": 1}, "levers": [{}] * 16}).status_code == 200
+
+
+def test_predict_는_그대로다(api, fakes):
+    _, predictor = fakes
+    api.post("/predict", json={"input": {"a": 1}})
+
+    assert predictor.inputs == [{"a": 1}] and predictor.lever_calls == []
+
+
+def test_metrics는_레버_묶음_지표를_낸다(api):
+    from prometheus_client import REGISTRY
+
+    before = REGISTRY.get_sample_value("model_predict_levers_total", {"device": "cpu"}) or 0.0
+    api.post("/predict/levers", json={"input": {"a": 1}, "levers": [{}, {}, {}]})
+    body = api.get("/metrics").text
+
+    assert 'http_server_requests_total{method="POST",route="/predict/levers",status="200"}' in body
+    assert REGISTRY.get_sample_value("model_predict_levers_total", {"device": "cpu"}) == before + 3
+    assert "model_predict_levers_seconds_bucket" in body

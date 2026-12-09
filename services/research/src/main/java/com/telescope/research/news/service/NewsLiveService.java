@@ -1,0 +1,170 @@
+package com.telescope.research.news.service;
+
+import com.telescope.common.exception.BusinessException;
+import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.datasync.service.DataSyncProperties;
+import com.telescope.research.infra.python.NewsLiveCard;
+import com.telescope.research.infra.python.NewsLiveClient;
+import com.telescope.research.infra.python.NewsLiveException;
+import com.telescope.research.news.dto.NewsLiveSearchResponse;
+import com.telescope.research.news.dto.NewsPinRequest;
+import com.telescope.research.news.dto.NewsPinResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 네이버 뉴스 실시간 검색과 기사 고르기(#686, docs/backend/document.md 12장, api-spec.md 7.3).
+ *
+ * <p>네이버 호출은 ingestion-worker가 한다({@link NewsLiveClient}). research는 회사 확인 · 사용자별 요청 빈도 제한 · 같은 검색의
+ * 짧은 캐시를 맡는다. 빈도 제한과 캐시는 이 서버 메모리에만 있다(파드마다 따로, 최선 노력). 고른 기사는 다음 적재 배치에서 판에
+ * 들어가므로 바로 열리지 않는다.
+ */
+@Slf4j
+@Service
+public class NewsLiveService {
+
+    /** 뉴스 수집 대상 회사(`news_sources.json`과 같음). */
+    static final Set<String> COMPANIES = Set.of("SKT", "KT", "LGU+", "SKB");
+    static final int QUERY_MAX = 100;
+    static final int DISPLAY = 30;
+    /** 사용자별 1분에 허용하는 검색 · 고르기 수. 네이버 API 호출량을 지킨다. */
+    static final int SEARCH_PER_MINUTE = 10;
+    static final int PIN_PER_MINUTE = 20;
+    static final Duration WINDOW = Duration.ofMinutes(1);
+    /** 같은 회사 · 검색어를 다시 부르지 않고 돌려주는 시간과 최대 개수. */
+    static final Duration CACHE_TTL = Duration.ofSeconds(60);
+    static final int CACHE_MAX = 300;
+    static final String PIN_NOTE = "고른 기사는 다음 데이터 적재 뒤 자료 검색과 카드에서 열 수 있어요.";
+
+    private final NewsLiveClient client;
+    private final Map<String, String> corpCodes;
+    private final Clock clock;
+    private final Map<String, Deque<Instant>> calls = new ConcurrentHashMap<>();
+    private final Map<String, Cached> cache = new LinkedHashMap<>(16, 0.75f, true);
+
+    public NewsLiveService(NewsLiveClient client, DataSyncProperties dataSync, Clock clock) {
+        this.client = client;
+        Map<String, String> codes = new LinkedHashMap<>();
+        dataSync.companyNames().forEach((code, name) -> codes.put(name, code));
+        this.corpCodes = Map.copyOf(codes);
+        this.clock = clock;
+    }
+
+    /**
+     * 네이버 뉴스를 그 자리에서 찾는다. 로그인한 사용자 모두.
+     *
+     * @throws BusinessException 회사가 목록 밖이거나 검색어가 비었거나 100자를 넘으면 {@code C001}, 요청이 잦으면 {@code D003},
+     *                           쓸 수 없으면(수집 서버 · 네이버 키 · 호출 실패) {@code D002}
+     */
+    public NewsLiveSearchResponse search(Long userId, String company, String query) {
+        String corp = corpCodeOf(company);
+        String q = query == null ? "" : query.strip();
+        if (q.isEmpty() || q.codePointCount(0, q.length()) > QUERY_MAX) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "검색어는 1~" + QUERY_MAX + "자로 입력해 주세요.");
+        }
+        String key = corp + "|" + q;
+        List<NewsLiveCard> cached = cached(key);
+        if (cached != null) {
+            return new NewsLiveSearchResponse(cached);
+        }
+        requireRate("search:" + userId, SEARCH_PER_MINUTE);
+        try {
+            List<NewsLiveCard> items = client.search(q, corp, DISPLAY);
+            remember(key, items);
+            return new NewsLiveSearchResponse(items);
+        } catch (NewsLiveException e) {
+            throw translate(e);
+        }
+    }
+
+    /**
+     * 고른 기사를 다음 적재 배치에서 판에 넣도록 남긴다. 로그인한 사용자 모두. 같은 기사를 다시 골라도 같은 원본을 덮어쓸 뿐이다.
+     *
+     * @throws BusinessException 회사가 목록 밖이거나 검색어가 앞뒤 공백을 뺀 뒤 100자를 넘거나 기사가 맞지 않으면(주소 없음 · 목록 밖
+     *                           언론사) {@code C001}, 요청이 잦으면
+     *                           {@code D003}, 쓸 수 없으면 {@code D002}
+     */
+    public NewsPinResponse pin(Long userId, NewsPinRequest request) {
+        String corp = corpCodeOf(request.company());
+        String query = request.query() == null ? "" : request.query().strip();
+        if (query.codePointCount(0, query.length()) > QUERY_MAX) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "검색어는 " + QUERY_MAX + "자 이하로 입력해 주세요.");
+        }
+        requireRate("pin:" + userId, PIN_PER_MINUTE);
+        try {
+            String articleId = client.pin(corp, query, request.item());
+            // 누가 어떤 기사를 골랐는지는 지금 로그로만 남긴다(document.md 12장 N5)
+            log.info("기사를 골랐다: userId={}, company={}, articleId={}", userId, request.company(), articleId);
+            return new NewsPinResponse("news:" + articleId, PIN_NOTE);
+        } catch (NewsLiveException e) {
+            throw translate(e);
+        }
+    }
+
+    private String corpCodeOf(String company) {
+        String c = company == null ? "" : company.strip();
+        String code = corpCodes.get(c);
+        if (!COMPANIES.contains(c) || code == null) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다.");
+        }
+        return code;
+    }
+
+    /** 1분 창 안의 요청 수를 세어 넘으면 거절한다. */
+    private void requireRate(String key, int limit) {
+        Instant now = clock.instant();
+        Deque<Instant> window = calls.computeIfAbsent(key, k -> new ArrayDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && !window.peekFirst().isAfter(now.minus(WINDOW))) {
+                window.pollFirst();
+            }
+            if (window.size() >= limit) {
+                throw new BusinessException(ErrorCode.NEWS_LIVE_TOO_MANY);
+            }
+            window.addLast(now);
+        }
+    }
+
+    private List<NewsLiveCard> cached(String key) {
+        synchronized (cache) {
+            Cached c = cache.get(key);
+            if (c == null) {
+                return null;
+            }
+            if (c.at().plus(CACHE_TTL).isBefore(clock.instant())) {
+                cache.remove(key);
+                return null;
+            }
+            return c.items();
+        }
+    }
+
+    private void remember(String key, List<NewsLiveCard> items) {
+        synchronized (cache) {
+            cache.put(key, new Cached(items, clock.instant()));
+            while (cache.size() > CACHE_MAX) {
+                cache.remove(cache.keySet().iterator().next());
+            }
+        }
+    }
+
+    private static BusinessException translate(NewsLiveException e) {
+        return e.kind() == NewsLiveException.Kind.INVALID
+                ? new BusinessException(ErrorCode.INVALID_INPUT, e.getMessage())
+                : new BusinessException(ErrorCode.NEWS_LIVE_UNAVAILABLE, e.getMessage());
+    }
+
+    private record Cached(List<NewsLiveCard> items, Instant at) {
+    }
+}

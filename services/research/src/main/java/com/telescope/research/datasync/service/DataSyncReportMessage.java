@@ -3,11 +3,13 @@ package com.telescope.research.datasync.service;
 import com.telescope.research.datasync.dto.DataSyncReport;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.dto.DataSyncWarnings;
+import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.infra.slack.SlackMessage;
 import com.telescope.research.job.entity.JobStatus;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,6 +19,7 @@ import java.util.Map;
 /** 끝난 적재 실행 하나를 슬랙 글(미리보기 글 + 표가 있는 블록)로 바꾼다. 비밀 값과 파일 경로는 싣지 않는다. */
 final class DataSyncReportMessage {
 
+    private static final DateTimeFormatter STARTED_AT = DateTimeFormatter.ofPattern("M월 d일 HH:mm:ss", Locale.KOREAN);
     private static final int ERROR_LIMIT = 300;
     private static final String NONE = "-";
     private static final List<String> DOCUMENT_STEPS = List.of("load.documents", "load.repair", "load.prelim_again",
@@ -32,6 +35,16 @@ final class DataSyncReportMessage {
     }
 
     private DataSyncReportMessage() {
+    }
+
+    /** 새로 시작한 실행 하나를 알리는 글. */
+    static SlackMessage started(DataSyncRun run) {
+        String origin = run.getRequestedBy() == null ? "예약" : "관리자 직접";
+        String mode = run.isForceRebuild() ? "전체 다시 만들기" : "일반";
+        String title = "데이터 적재 시작 · 실행 #" + run.getId() + " (" + origin + ")";
+        String at = run.getCreatedAt() == null ? NONE : run.getCreatedAt().format(STARTED_AT);
+        return new SlackMessage(title + "\n방식: " + mode + "\n시작 시각: " + at,
+                List.of(header(title), fields(field("방식", mode), field("시작 시각", at))));
     }
 
     /**

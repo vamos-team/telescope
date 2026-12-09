@@ -426,6 +426,26 @@ backend                                   ai
 - 읽기 연결(#266): research가 조회 순간의 활성 판 `{ id, duckdbPath }`를 retrieval에 전달한다. `duckdbPath`는 업로드가 끝난 S3 키이며 retrieval이 같은 버킷에서 내려받아 읽기 전용으로 연다. 화면용 HTTP 계약·오류 변환은 [공시·재무 조회](filing.md)를 따른다. 분석의 기준 시점·허용 문서 계약(2.14)은 별도로 유지한다.
 - 열린 것: 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
 
+### 2.13.1 뉴스 실시간 검색·기사 고르기 (#686·#687) — 구현됨
+
+작업 큐를 거치지 않는 **동기 내부 경로**다. job-shell(`job_shell/news.py`)이 경로를 열고, 수집기(`collectors.news_live`의 `search`·`pin`, ai 코드)는 데이터 적재처럼 실행할 때 불러 부른다. 수집기가 있는 ingestion-worker에서만 동작하고, 없는 서버(agent)는 `501`이다. 화면 API는 `api-spec.md` 7.3, 결정은 `document.md` 12장.
+
+| 경로 | 요청 | 응답 |
+|---|---|---|
+| `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30) }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
+| `POST /internal/v1/news/pins` | `{ corpCode, query?: 100자 이하, item: 네이버 원본 }` | `200 { articleId, selectedFile, page }` |
+
+| 상태 | 뜻 | research |
+|---|---|---|
+| `422` | 입력 모양 오류(고르기 `item`에서 파서가 글자로 읽는 칸 `title` · `description` · `summary` · `pubDate` · `publishedAt` · `originallink` · `url` · `link`가 글자가 아님 포함, `raw` 감싸기는 안쪽 항목을 본다), 뉴스 수집 대상이 아닌 회사, 주소 없음 · 목록 밖 언론사(`detail`이 사유 문구. 입력 모양 오류는 `detail`이 목록이라 research는 고정 문구를 쓴다) | `400 C001`, 사유 문구면 그대로 |
+| `501` | 수집기가 없는 서버, 적재 원본 폴더(`DATASYNC_DATA_DIR`)가 없는 서버(고르기) | `503 D002` |
+| `503` | 네이버 키(`NAVER_API_KEY_ID` · `NAVER_API_KEY`)가 없음 | `503 D002` |
+| `502` | 네이버 호출 · 원본 저장 실패 | `503 D002` |
+
+- 고르기의 `item` 칸 타입은 원본을 저장하기 **전에** job-shell이 본다. 잘못된 원본이 남으면 다음 뉴스 재생성(파서)이 깨지기 때문이다(#693 리뷰).
+- 고르기는 원본을 `DATASYNC_DATA_DIR/raw/news_selected/`에 남긴다. 다음 적재 배치가 판에 넣는다(`docs/ai/news-market-loading.md` 8장).
+- 인증은 다른 내부 경로와 같은 `X-Internal-Api-Key`다.
+
 ### 2.14 분석·예측 호출 계약 (#216) — 구현됨
 
 > **구현 범위:** 요청·결과 봉투, 결과 확인, 근거 범위·발행일 검증은 구현됐다. 검토 Agent는 허용 문서 중 공용 문서(IR·공시 원문·잠정실적)의 원문 조각을 retrieval `search_documents`로 검색해 근거로 쓴다(#450, PR #492). 캔버스의 공용 문서 카드는 요약하지 않고 검색 범위로 써서, 이어진 주장의 문서 검색을 그 문서로 좁힌다. 허용 공용 문서가 없거나 판에 임베딩 모델(`embed`)이 없으면 검색을 끄고 경고를 남긴다. **뉴스 근거(`[news:{articleId}]`)는 아직 나오지 않는다**(agent에 뉴스를 읽는 경로가 없음). 확인 방식은 C10의 뉴스 행.
