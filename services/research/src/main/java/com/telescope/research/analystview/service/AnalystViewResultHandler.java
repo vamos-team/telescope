@@ -15,8 +15,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -50,11 +48,6 @@ public class AnalystViewResultHandler implements JobResultHandler {
     /** 저장하는 결과 칸(ai-contract 2.19). 이 밖의 칸은 버린다. */
     static final List<String> FIELDS = List.of("schemaVersion", "company", "opinion", "targetDirection",
             "currentPrice", "agenda", "evidenceTypes", "summary", "evidenceCardIds", "meta");
-    static final Set<String> OPINION_LABELS = Set.of("BUY", "HOLD", "SELL");
-    static final Set<String> DIRECTION_LABELS = Set.of("UP", "KEEP", "DOWN");
-    static final int AGENDA_MAX = 8;
-    static final int EVIDENCE_TYPES_MAX = 3;
-    static final String PRICE_AFTER_AS_OF_WARNING = "현재 주가 기준일이 기준 시점 뒤라 현재 주가를 뺐습니다.";
 
     /** 본문 안의 근거 ID: 문서·대시보드·뉴스와 표 셀({@code SummaryResultHandler}의 규칙에 뉴스를 더함). */
     private static final Pattern BODY_CITE =
@@ -118,10 +111,10 @@ public class AnalystViewResultHandler implements JobResultHandler {
         if (summary.get("cites") instanceof ArrayNode cites) {
             for (int i = cites.size() - 1; i >= 0; i--) {
                 JsonNode c = cites.get(i);
-                String cite = text(c.get("cite"));
+                String cite = AnalystResultChecks.text(c.get("cite"));
                 if (cite != null && inScope(cite, c.get("cardId"), scope, versionCards, newsCards)
                         && SummaryResultHandler.tableFiledOnOrBefore(cite, run.getAsOfDate())
-                        && onOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
+                        && AnalystResultChecks.onOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
                     kept.add(cite);
                 } else {
                     cites.remove(i);
@@ -136,7 +129,7 @@ public class AnalystViewResultHandler implements JobResultHandler {
             summary.set("cites", summary.arrayNode());
         }
 
-        String body = text(summary.get("body"));
+        String body = AnalystResultChecks.text(summary.get("body"));
         Matcher m = BODY_CITE.matcher(body == null ? "" : body);
         while (m.find()) {
             if (!kept.contains(m.group())) {
@@ -145,10 +138,10 @@ public class AnalystViewResultHandler implements JobResultHandler {
             }
         }
 
-        checkCurrentPrice(root, meta, run.getAsOfDate());
+        AnalystResultChecks.checkCurrentPrice(root, meta, run.getAsOfDate());
         keepWithin(root, "evidenceCardIds", cardIds);
-        limit(root, "agenda", AGENDA_MAX);
-        limit(root, "evidenceTypes", EVIDENCE_TYPES_MAX);
+        AnalystResultChecks.limit(root, "agenda", AnalystResultChecks.AGENDA_MAX);
+        AnalystResultChecks.limit(root, "evidenceTypes", AnalystResultChecks.EVIDENCE_TYPES_MAX);
 
         run.complete(SummaryJson.write(root), dropped);
         if (dropped > 0) {
@@ -159,35 +152,7 @@ public class AnalystViewResultHandler implements JobResultHandler {
 
     /** 카드의 핵심 칸(버전·회사·투자의견·목표가 방향)이 계약 모양인지. 아니면 저장하지 않는다(V7). */
     private static void requireCore(ObjectNode root, AnalystViewRun run, Long jobId) {
-        JsonNode version = root.get("schemaVersion");
-        if (version == null || !version.isIntegralNumber() || version.asInt() != 1) {
-            throw new IllegalStateException("애널리스트 Agent 결과의 schemaVersion이 1이 아닙니다: jobId=" + jobId);
-        }
-        if (!run.getCompany().equals(text(root.get("company")))) {
-            throw new IllegalStateException("애널리스트 Agent 결과의 회사가 요청과 다릅니다: jobId=" + jobId);
-        }
-        requireLabeled(root.get("opinion"), OPINION_LABELS, "opinion", jobId);
-        requireLabeled(root.get("targetDirection"), DIRECTION_LABELS, "targetDirection", jobId);
-    }
-
-    /** {@code {label, probs}}: 라벨은 정해진 값, 확률은 정해진 키에 0~1 숫자. */
-    private static void requireLabeled(JsonNode node, Set<String> labels, String field, Long jobId) {
-        if (!(node instanceof ObjectNode obj) || !labels.contains(text(obj.get("label")))) {
-            throw new IllegalStateException("애널리스트 Agent 결과의 " + field + " 라벨이 계약과 다릅니다: jobId=" + jobId);
-        }
-        JsonNode probs = obj.get("probs");
-        if (probs == null || probs.isNull()) {
-            return;
-        }
-        if (!(probs instanceof ObjectNode p)) {
-            throw new IllegalStateException("애널리스트 Agent 결과의 " + field + " 확률이 객체가 아닙니다: jobId=" + jobId);
-        }
-        for (Map.Entry<String, JsonNode> e : p.properties()) {
-            JsonNode v = e.getValue();
-            if (!labels.contains(e.getKey()) || !v.isNumber() || v.asDouble() < 0 || v.asDouble() > 1) {
-                throw new IllegalStateException("애널리스트 Agent 결과의 " + field + " 확률이 계약과 다릅니다: jobId=" + jobId);
-            }
-        }
+        AnalystResultChecks.requireCore(root, run.getCompany(), "애널리스트 Agent", jobId);
     }
 
     /** 문서·뉴스 cite는 고른 카드와 이어지는지, 그 밖(표 셀·대시보드)은 범위 안인지. */
@@ -210,22 +175,6 @@ public class AnalystViewResultHandler implements JobResultHandler {
         return cards != null && id != null && cards.contains(id);
     }
 
-    /** 현재 주가 기준일이 없거나 기준 시점 뒤면 비우고, 뒤였으면 경고를 남긴다. */
-    private static void checkCurrentPrice(ObjectNode root, ObjectNode meta, LocalDate asOfDate) {
-        JsonNode price = root.get("currentPrice");
-        if (price == null || price.isNull()) {
-            root.putNull("currentPrice");
-            return;
-        }
-        boolean ok = price instanceof ObjectNode p && p.path("value").isNumber() && p.path("value").asDouble() > 0
-                && onOrBefore(p.get("date"), asOfDate);
-        if (!ok) {
-            root.putNull("currentPrice");
-            ArrayNode warnings = meta.get("warnings") instanceof ArrayNode w ? w : meta.putArray("warnings");
-            warnings.add(PRICE_AFTER_AS_OF_WARNING);
-        }
-    }
-
     /** 목록 칸에서 범위 밖 ID를 뺀다. 목록이 아니면 빈 목록으로 둔다. */
     private static void keepWithin(ObjectNode root, String field, Set<String> allowed) {
         if (!(root.get(field) instanceof ArrayNode items)) {
@@ -237,33 +186,5 @@ public class AnalystViewResultHandler implements JobResultHandler {
                 items.remove(i);
             }
         }
-    }
-
-    /** 목록 칸을 앞에서부터 {@code max}개로 줄인다. 목록이 아니면 빈 목록으로 둔다. */
-    private static void limit(ObjectNode root, String field, int max) {
-        if (!(root.get(field) instanceof ArrayNode items)) {
-            root.putArray(field);
-            return;
-        }
-        while (items.size() > max) {
-            items.remove(items.size() - 1);
-        }
-    }
-
-    /** 날짜가 있고 기준 시점 이하인지. 형식이 틀리면 없는 것으로 본다. */
-    private static boolean onOrBefore(JsonNode date, LocalDate asOfDate) {
-        String value = text(date);
-        if (value == null) {
-            return false;
-        }
-        try {
-            return !LocalDate.parse(value).isAfter(asOfDate);
-        } catch (DateTimeParseException e) {
-            return false;
-        }
-    }
-
-    private static String text(JsonNode node) {
-        return node != null && node.isString() ? node.asString() : null;
     }
 }
