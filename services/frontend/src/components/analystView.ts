@@ -124,6 +124,35 @@ export function linkTargets(run: Pick<AnalystViewRun, "evidenceCardIds" | "skipp
   return [...new Set(run.evidenceCardIds)].filter((id) => !skipped.has(id) && cards.some((c) => c.id === id && !isAiCardKind(c.kind)));
 }
 
+type InputRun = Pick<AnalystViewRun, "selectedCardIds" | "evidenceCardIds" | "skippedCardIds">;
+
+/**
+ * 애널리스트 Agent 카드의 지금 입력 카드: 근거 선으로 이어진 카드와, 지난 실행에 넣었지만 인용되지 않아 선이 없는 카드.
+ * 근거 선은 인용한 카드(evidenceCardIds)에만 긋지만(ai-contract 2.19), 실행 입력과 스냅샷(evidenceCards)은 고른 카드 전체다.
+ * 그래서 근거 바뀜 판정과 다시 생성은 인용되지 않은 고른 카드도 입력으로 본다. 인용되지 않은 카드 중 지금 캔버스에 남은 것만 넣고,
+ * 쓰지 못한 카드(skippedCardIds)는 요약 카드처럼 따로 다룬다. 인용된 카드의 선을 끊으면 여기서 빠져 근거 바뀜으로 보인다.
+ *
+ * @param linked 지금 근거 선으로 이어진 카드(summarySources)
+ * @param run 지난 실행. 없으면(불러오기 전) 이어진 카드만 돌려준다
+ */
+export function analystInputs(linked: string[], cards: Card[], run: InputRun | null | undefined): string[] {
+  if (!run) return linked;
+  const cited = new Set(run.evidenceCardIds);
+  const skipped = new Set(run.skippedCardIds);
+  const uncited = run.selectedCardIds.filter((id) => !cited.has(id) && !skipped.has(id) && !linked.includes(id)
+    && cards.some((c) => c.id === id && !isAiCardKind(c.kind)));
+  return [...linked, ...new Set(uncited)];
+}
+
+/**
+ * 애널리스트 Agent 다시 생성의 입력 카드: 요약과 같은 규칙(이어진 카드 + 쓰지 못한 카드)에 인용되지 않은 고른 카드를 더한다.
+ *
+ * @param base 요약과 같은 규칙의 다시 생성 입력(regenerateSources)
+ */
+export function analystRegenerateSources(base: string[], cards: Card[], run: InputRun | null | undefined): string[] {
+  return [...base, ...analystInputs(base, cards, run).filter((id) => !base.includes(id))];
+}
+
 // ---------- 차트(#658 디자인 기준 이미지): 투자의견 막대 · 목표주가 방향 부채꼴 ----------
 
 /** 투자의견 막대 순서(왼쪽 매도 → 오른쪽 매수, 기준 이미지와 같은 방향). */

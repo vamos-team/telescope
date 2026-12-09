@@ -31,7 +31,7 @@ import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen 
 import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
 import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
 import { tryTable } from "./local/server";
-import { analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
+import { analystRegenerateSources, analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -883,7 +883,8 @@ function retryAgent() {
 }
 /**
  * 다시 생성(카드 하단 아이콘): 입력창을 열지 않고 바로 그 카드의 Agent를 다시 실행한다.
- * 근거는 지금 근거 선으로 이어진 카드와 지난 실행에서 쓰지 못한 카드다. 애널리스트 Agent는 지난 실행의 회사를 그대로 쓴다.
+ * 근거는 지금 근거 선으로 이어진 카드와 지난 실행에서 쓰지 못한 카드다. 애널리스트 Agent는 지난 실행의 회사를 그대로 쓰고,
+ * 근거 선을 인용한 카드에만 긋기 때문에 지난 실행에 넣었지만 인용되지 않은 고른 카드도 다시 넣는다(analystRegenerateSources).
  *
  * @param cardId 다시 생성할 AI 요약 카드 · 애널리스트 Agent 카드
  */
@@ -893,7 +894,8 @@ function regenerateAi(cardId: string) {
   if (c?.kind !== "summary" && c?.kind !== "analyst_view") return;
   const state = c.kind === "summary" ? summaryRuns[runIdOf(c)] : analystViewRuns[runIdOf(c)];
   const last = typeof state === "object" ? state : null;
-  const sources = regenerateSources(cardId, cv.cards, cv.links, last);
+  const base = regenerateSources(cardId, cv.cards, cv.links, last);
+  const sources = c.kind === "analyst_view" ? analystRegenerateSources(base, cv.cards, last as AnalystViewRun | null) : base;
   view.value = "canvas";
   aiSaveFailed.value = null; agentAsk.value = null;
   const company = last && "company" in last ? last.company : undefined;

@@ -5,7 +5,7 @@
 import { computed, watch } from "vue";
 import { useCanvas, type AnalystViewCard } from "../../stores/canvas";
 import { analystViewRuns, ensureAnalystView } from "../../sync/analystView";
-import { resolveCite } from "../analystView";
+import { analystInputs, resolveCite } from "../analystView";
 import { evidenceChanges, evidenceLinkChanges, summarySources, titleSize, type SummaryCite } from "../summaryCard";
 import AnalystViewBody from "../AnalystViewBody.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
@@ -23,8 +23,10 @@ const run = computed(() => (typeof state.value === "object" ? { ...state.value, 
 watch(() => card.value?.analystViewRunId, (id) => { if (id != null) ensureAnalystView(id); }, { immediate: true });
 
 const sources = computed(() => (card.value ? summarySources(card.value.id, cv.cards, cv.links) : []));
-const changed = computed(() => (run.value && !run.value.annual ? evidenceChanges(run.value, cv.cards, sources.value) : 0));
-const linkChanged = computed(() => (run.value && !run.value.annual ? evidenceLinkChanges(run.value, cv.cards, cv.links, sources.value) : 0));
+// 근거 바뀜은 근거 선 카드가 아니라 실행 입력(인용되지 않은 고른 카드 포함)으로 본다. 선은 인용한 카드에만 긋기 때문이다
+const inputs = computed(() => analystInputs(sources.value, cv.cards, run.value));
+const changed = computed(() => (run.value && !run.value.annual ? evidenceChanges(run.value, cv.cards, inputs.value) : 0));
+const linkChanged = computed(() => (run.value && !run.value.annual ? evidenceLinkChanges(run.value, cv.cards, cv.links, inputs.value) : 0));
 const staleText = computed(() => [changed.value ? `카드 ${changed.value}장` : "", linkChanged.value ? `연결 ${linkChanged.value}개` : ""].filter(Boolean).join(" · "));
 const regenTip = computed(() => (staleText.value ? `근거가 바뀌었어요 · 다시 생성 (${staleText.value})` : run.value?.annual ? "둘러보기 연간 인사이트에서 옮긴 결과라 다시 생성하지 않아요" : "근거가 바뀌면 다시 생성할 수 있어요"));
 function regenerate() { if (staleText.value && card.value) props.data.onRegenerate?.(card.value.id); }
