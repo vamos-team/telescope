@@ -179,15 +179,18 @@ def test_long_documents_are_cut_with_warning_and_too_long_fails(monkeypatch):
                      total_units=50, skipped_tables=2)
     result, ev = _run(["ir"], CARDS, "1쪽 매출은 1억원이다 [doc:51#p1].", sources=_sources(public={"51": many}))
     assert len(ev["lines"]) == documents.DOC_UNITS
-    assert result["meta"]["truncatedDocs"] == [{"cardId": "ir", "keptUnits": 40, "totalUnits": 50}]
+    assert result["meta"]["truncatedDocs"] == [{"cardId": "ir", "keptUnits": 40, "totalUnits": 50, "cutUnits": 0,
+                                                "skippedTables": 2, "cutRows": 0}]
     warnings = result["meta"]["warnings"]
     assert "SKT 4Q25 실적발표은 길어 앞 40개 쪽·절만 요약에 넣었습니다." in warnings
     assert "SKT 4Q25 실적발표의 표 2개는 상한을 넘어 요약에 넣지 않았습니다." in warnings
 
     # 한 쪽은 UNIT_CHARS 안으로 자른다
     long_page = PublicDoc(units=[DocUnit("p1", "1쪽", " ".join(f"문장 {i}번은 사실입니다." for i in range(400)))], total_units=1)
-    _, ev = _run(["ir"], CARDS, "문장 0번은 사실입니다 [doc:51#p1].", sources=_sources(public={"51": long_page}))
+    result, ev = _run(["ir"], CARDS, "문장 0번은 사실입니다 [doc:51#p1].", sources=_sources(public={"51": long_page}))
     assert len(ev["lines"][0]["text"]) <= documents.UNIT_CHARS
+    assert "SKT 4Q25 실적발표의 쪽·절 1개는 길어 앞부분만 넣었습니다." in result["meta"]["warnings"]
+    assert result["meta"]["truncatedDocs"][0]["cutUnits"] == 1
 
     monkeypatch.setattr("summary.expand.TOTAL_TEXT_CHARS", 50)
     with pytest.raises(PipelineError) as e:
@@ -236,3 +239,40 @@ def test_public_doc_source_reads_units_and_caps_tables():
     with pytest.raises(CardSkipped) as e:
         public_doc_source(_Client(fail="list_document_units"))(_ctx(), IR)
     assert e.value.reason == "DOCUMENT_NOT_ALLOWED"
+
+
+def test_cut_table_rows_are_counted_in_warning_and_truncated_docs():
+    """retrieval이 max_rows로 자른 표(truncated·total_rows)와 행 상한을 넘은 행은 경고와 truncatedDocs에 센다."""
+    big = {**IR_TABLE, "rows": [["구분", "4Q25"]] + [[f"항목{i}", f"{i}"] for i in range(documents.TABLE_ROWS + 5)],
+           "row_labels": [], "total_rows": 100, "truncated": True}
+    doc = PublicDoc(units=[DocUnit("p1", "1쪽", "", [big])], total_units=1)
+    result, _ = _run(["ir"], CARDS, "항목0 4Q25 0 [doc:51#p1].", sources=_sources(public={"51": doc}))
+    assert "SKT 4Q25 실적발표의 표 행 60개는 상한을 넘어 요약에 넣지 않았습니다." in result["meta"]["warnings"]
+    assert result["meta"]["truncatedDocs"][0]["cutRows"] == 60
+
+
+def test_company_guidance_figures_are_kept_and_can_be_reported_when_attributed():
+    """회사가 문서에 적은 가이던스 수치(전망·예상)는 사실로 남기고, 본문은 회사가 제시했다고 밝히면 옮길 수 있다.
+    수치 없는 전망, 회사가 밝혔다고 적지 않은 전망 문장, 다른 의견 표현은 그대로 지운다."""
+    table = {**IR_TABLE, "rows": [["구분", "2026년"], ["매출 전망", "178,000억원"], ["성장 전망", "긍정적"]],
+             "row_labels": ["구분", "매출 전망", "성장 전망"]}
+    doc = PublicDoc(units=[DocUnit("p1", "1쪽", "2026년 영업이익은 1조 9,000억원으로 예상됩니다. 2026년 실적 개선이 기대됩니다. "
+                                                  "가입자는 늘 것으로 전망합니다.", [table])], total_units=1)
+    body = ("SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]. "
+            "SKT 2026년 영업이익은 1조 9,000억원으로 예상된다 [doc:51#p1]. "  # 회사가 밝혔다고 적지 않음
+            "SKT는 2026년 매출 전망을 178,000억원으로 발표했지만 부진하다 [doc:51#p1].")  # 다른 의견 표현
+    result, ev = _run(["ir"], CARDS, body, sources=_sources(public={"51": doc}))
+    text = ev["lines"][0]["text"]
+    assert "매출 전망" in text and "178,000억원" in text and "1조 9,000억원으로 예상됩니다" in text
+    assert "긍정적" not in text and "기대" not in text and "늘 것으로" not in text
+    assert result["meta"]["filteredDocSentences"] == 3  # 표 행 1(긍정적) + 문장 2
+    assert result["summary"]["body"] == "SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]."
+
+
+def test_news_forecasts_are_not_exempt_as_guidance():
+    from summary.opinion import opinion
+    assert opinion("증권가는 영업이익을 3,000억원으로 예상했다")
+    assert not opinion("2026년 매출 전망 17조원", guidance=True)
+    assert opinion("2026년 매출 전망 17조원", guidance=True, attributed=True)
+    assert not opinion("회사는 2026년 매출 전망 17조원을 제시했다", guidance=True, attributed=True)
+    assert opinion("2026년 실적이 좋아질 것으로 전망", guidance=True)  # 수치 없음

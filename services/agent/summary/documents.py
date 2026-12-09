@@ -5,7 +5,8 @@
   `split_sentences`·`table_rows`를 그대로 쓴다. 애널리스트 Agent(#659)도 이 모듈을 가져다 쓴다.
 - 뉴스: 기사 하나가 근거 줄 하나다. cite는 카드 `docId`의 기사 ID로 만든 `[news:{articleId}]`. 헤드라인 + 요약의 완결된 문장만 쓰고
   본문은 쓰지 않는다.
-- 의견 표현(verify.OPINION_RE)이 든 문장은 LLM에 넘기기 전에 뺀다. 확인(④)의 의견 검사도 그대로 한다.
+- 의견 표현(`summary.opinion`)이 든 문장과 표 행은 LLM에 넘기기 전에 뺀다. 확인(④)의 의견 검사도 그대로 한다.
+  공용 문서의 가이던스 수치("2026년 매출 전망 17조원")는 회사가 적은 사실이라 남긴다. 뉴스는 남기지 않는다.
 - 길이 상한은 코드 상수다. 넘으면 잘라 경고하고, 고른 문서 전체가 너무 길면 실패한다(expand).
 
 자료 함수(`PublicDocSource`, `NewsSource`)는 주입한다. 운영은 retrieval MCP(`public_doc_source`, `news_source`)를 쓰고,
@@ -26,7 +27,7 @@ from analysis.sources import CardSkipped
 from job_shell.jobs.pipeline import JobContext
 from prediction.sources import split_sentences, table_rows
 
-from summary.opinion import OPINION_RE
+from summary.opinion import opinion
 
 log = logging.getLogger(__name__)
 
@@ -95,9 +96,9 @@ def public_kind(doc: dict[str, Any]) -> str | None:
     return str(version).split(":", 1)[0] if version else None
 
 
-def _facts(sentences: list[str]) -> tuple[list[str], int]:
-    """의견 표현이 든 문장을 뺀 문장과 뺀 수."""
-    kept = [s for s in sentences if not OPINION_RE.search(s)]
+def _facts(sentences: list[str], *, guidance: bool = False) -> tuple[list[str], int]:
+    """의견 표현이 든 문장(표 행)을 뺀 것과 뺀 수. guidance면 수치가 있는 가이던스 문장은 남긴다(공용 문서)."""
+    kept = [s for s in sentences if not opinion(s, guidance=guidance)]
     return kept, len(sentences) - len(kept)
 
 
@@ -130,14 +131,22 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
     filtered = 0
     size = 0
     kept_units = 0
+    cut_units = cut_rows = 0
     for unit in body.units[:DOC_UNITS]:
-        rows = [r.cite_text for t in unit.tables
-                if t.get("published_date") and date.fromisoformat(str(t["published_date"])) <= as_of
+        tables = [t for t in unit.tables
+                  if t.get("published_date") and date.fromisoformat(str(t["published_date"])) <= as_of]
+        # 행 상한으로 빠진 행: retrieval이 max_rows로 자른 행(total_rows)과 여기서 자른 행
+        cut_rows += sum(max(int(t.get("total_rows") or 0), len(t.get("rows") or [])) - min(len(t.get("rows") or []), TABLE_ROWS)
+                        for t in tables)
+        rows = [r.cite_text for t in tables
                 for r in table_rows({**t, "rows": (t.get("rows") or [])[:TABLE_ROWS]})
                 if r.cite_text != r.label]  # 값 없는 머리 행은 뺀다
-        sentences, dropped = _facts(split_sentences(unit.text))
-        filtered += dropped
+        rows, dropped_rows = _facts(rows, guidance=True)
+        sentences, dropped = _facts(split_sentences(unit.text), guidance=True)
+        filtered += dropped + dropped_rows
         text = _fill(rows + sentences, UNIT_CHARS)
+        if len(text) < len(" ".join(rows + sentences)):
+            cut_units += 1
         if not text:
             kept_units += 1  # 표지·빈 쪽은 줄이 없어도 읽은 쪽이다
             continue
@@ -152,12 +161,18 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
             "text": text, "publishedDate": published, "order": ORDER[source],
         }
     warnings: list[str] = []
-    truncated = None
     if kept_units < body.total_units:
         warnings.append(f"{title}은 길어 앞 {kept_units}개 쪽·절만 요약에 넣었습니다.")
-        truncated = {"cardId": card["id"], "keptUnits": kept_units, "totalUnits": body.total_units}
-    if body.skipped_tables:
-        warnings.append(f"{title}의 표 {body.skipped_tables}개는 상한을 넘어 요약에 넣지 않았습니다.")
+    if cut_units:
+        warnings.append(f"{title}의 쪽·절 {cut_units}개는 길어 앞부분만 넣었습니다.")
+    if body.skipped_tables or cut_rows:
+        parts = [f"표 {body.skipped_tables}개"] if body.skipped_tables else []
+        parts += [f"표 행 {cut_rows}개"] if cut_rows else []
+        warnings.append(f"{title}의 {'·'.join(parts)}는 상한을 넘어 요약에 넣지 않았습니다.")
+    truncated = None
+    if warnings:
+        truncated = {"cardId": card["id"], "keptUnits": kept_units, "totalUnits": body.total_units,
+                     "cutUnits": cut_units, "skippedTables": body.skipped_tables, "cutRows": cut_rows}
     return Expanded(lines, warnings, filtered, truncated)
 
 
