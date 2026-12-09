@@ -248,7 +248,7 @@
 | `.hnav small.due` (알림 수) | 20 | 원, 브랜드 바탕 + 흰 11px bold | — |
 | `.toc-idx` (목차 번호) | 18 | 반경 4, 칩색 + 캡션 11px bold, `tabular-nums` | 고른 항목 브랜드 바탕 |
 | `.rep-page` · `.rep-hl-badge` | 글자 + 1px | 반경 4, 11px bold | 쪽 번호 칩색, 근거 강조 강조색 바탕 |
-| `.dpv-badge` · `.presence-pop .pbadge` | 글자 + 2~3px | 알약, 12px bold, 브랜드 옅음 | `.pbadge.on` 브랜드, `.wait` 점선 |
+| `.dpv-badge` · `.presence-pop .pbadge` | 글자 + 2~3px | 알약, 12px bold, 브랜드 옅음 | `.pbadge.on` 브랜드 |
 | `.ex-tag` (예시) | 글자 | 반경 4, hover색 + 캡션 11px bold | — |
 
 ### 3.5 알림 `NoticeBanner`
@@ -423,8 +423,10 @@
 
 ### 5.7 협업 표시
 
+- 협업자 색(사람 색, #637): `collaboratorColor`가 사용자 ID 순서로 8색을 돌려 씀 — 파랑 `#2F6FEB` · 장미 `#D6336C` · 청록 `#0B7D72` · 주황 `#C2410C` · 보라 `#6E56CF` · 황금 `#8A6A00` · 하늘 `#0B7FA3` · 초록 `#2A7F3B`. 흰 글자를 얹으므로 모두 흰색 대비 4.5:1 이상, 빨강처럼 오류로 읽히는 색은 쓰지 않음. 이웃한 ID는 다른 색.
 - 원격 커서 `.cursor`: 그 사람 색 화살표 + 이름표(11px bold 흰 글자, 반경 4). 따라가는 사람은 빛 번짐 + 흰 2px 링.
-- 따라가기 바 `.followbar`: 알약, 떠 있는 면 + 브랜드 45% 테두리 + `--shadow-lg`, 사람 점 9px, 버튼 28px 알약. 알림형은 화면 위 가운데 토스트.
+- 따라가기 안내 `.followbar.notice.follow-toast`: 알약, 떠 있는 면 + 1px 선 + `--shadow-lg`, 버튼 28px 알약. 화면 위 가운데 토스트(따라가기가 자동으로 끝났을 때).
+- 화면 따라가기(#637): `.follow-frame` 전체 화면 가장자리 3px 테두리(따라가는 사람 색, 안쪽 1px 30% 선 + 24px 14% 번짐, 눌리지 않음). `.follow-chip` 헤더 아래 가운데 알약(바탕 사람 색 · 흰 글자 14px · 사람 색 35% 그림자, 이니셜 24px 원 흰 22%, `따라가기 중지` 버튼 28px 흰 알약 · 사람 색 글자), `--z-toast`.
 - 접속자 메뉴: 3.6.
 
 ---

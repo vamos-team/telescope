@@ -43,6 +43,12 @@ export function cardOrigin(source: unknown, planRunId: unknown): CardOrigin {
 /** /topic/canvases/{id}/cursors. 보낸 사람도 받으므로 자기 것은 무시한다. */
 export interface CursorMessage { user: UserRef; x: number; y: number }
 
+/** 캔버스 좌표의 보이는 사각형(왼쪽 위 + 크기). /app/canvases/{id}/viewport로 보낸다(#636). */
+export interface ViewportRect { x: number; y: number; width: number; height: number }
+
+/** /topic/canvases/{id}/viewports. 다른 사람이 보고 있는 영역. 보낸 사람도 받으므로 자기 것은 무시한다(#636). */
+export interface ViewportMessage extends ViewportRect { user: UserRef }
+
 /** /topic/canvases/{id}/presence. */
 export interface PresenceMessage { type: "join" | "leave"; user: UserRef }
 
