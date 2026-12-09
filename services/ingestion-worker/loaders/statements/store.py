@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import os
 import time
 from collections import Counter
@@ -18,12 +19,13 @@ from typing import Any
 from loaders import repair
 from parsers import PARSER_VERSION
 
-from . import amend, checks, continuity, from_doc, pdf, schema, signs
+from . import amend, checks, continuity, from_doc, pdf, schema, signs, taxonomy as tx
 from .from_xbrl import extract, read
 from .main_tables import doc_as_xbrl, filed_on, put_filing, role_info
 from .plan import PERIOD_FROM, PERIOD_TO, RAW_DIR, plan
 
 LOADER_VERSION = f"statements-0.2/{PARSER_VERSION}"
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -40,12 +42,12 @@ class _Run:
 
 
 def load(out: str | Path, corp_codes: list[str], raw_dir: Path = RAW_DIR, embed: bool = True,
-         supplement_xml: bool = False, taxonomy_dir: str | Path | None = None, log=print,
+         supplement_xml: bool = False, log=print,
          period_from: str = PERIOD_FROM, period_to: str = PERIOD_TO) -> dict:
     import duckdb
     started = time.time()
     raw_dir = Path(raw_dir)
-    taxonomy = _taxonomy(Path(taxonomy_dir or raw_dir / "dart_taxonomy"), required=embed)
+    taxonomy = tx.concepts()
     out = Path(out)
     tmp = out.with_name(out.name + ".tmp")
     tmp.unlink(missing_ok=True)
@@ -61,24 +63,20 @@ def load(out: str | Path, corp_codes: list[str], raw_dir: Path = RAW_DIR, embed:
     return {"path": str(out), **result, "seconds": round(time.time() - started, 1)}
 
 
-def load_zips(out: str | Path, zips: list[Path], taxonomy_dir: str | Path, corp_codes: list[str] | None = None) -> dict:
+def load_zips(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None) -> dict:
     zips = [Path(z).resolve() for z in zips]
     roots = {z.parents[2] for z in zips if z.parent.parent.name == "dart_xbrl"}
     if len(roots) != 1 or any(z.parent.parent.name != "dart_xbrl" for z in zips):
         raise RuntimeError("적재할 XBRL zip이 수집기가 둔 자리(<원본 폴더>/dart_xbrl/<고유번호>/)에 없습니다 — 기존 파일은 그대로 둔다. "
                            f"받은 파일 {len(zips)}개: {[z.name for z in zips[:5]]}")
-    stats = load(out, sorted(set(corp_codes or ()) | {z.parent.name for z in zips}), raw_dir=roots.pop(), taxonomy_dir=taxonomy_dir,
+    missing = sorted(tx.versions_in(zips) - set(tx.concepts_file()["versions"]))
+    if missing:
+        logger.warning("저장소에 없는 택소노미 판을 쓰는 공시가 있음: %s — python -m loaders.statements.taxonomy concepts로 올리세요",
+                       missing)
+    stats = load(out, sorted(set(corp_codes or ()) | {z.parent.name for z in zips}), raw_dir=roots.pop(),
                  log=lambda *_: None, period_from="0000.00", period_to="9999.99")
     return {**stats, "filings": stats["main"]["filings"], "replaced": stats["main"].get("replaced", 0),
-            "skipped_private": stats["main"].get("skipped_private", 0)}
-
-
-def _taxonomy(folder: Path, required: bool) -> dict:
-    from parsers.xbrl_reader import read_taxonomy
-    taxonomy = read_taxonomy(folder) if folder.is_dir() else {}
-    if required and not taxonomy:
-        raise RuntimeError(f"택소노미가 없습니다: {folder} — python -m collectors.dart_xbrl로 받으세요")
-    return taxonomy
+            "skipped_private": stats["main"].get("skipped_private", 0), "taxonomy_missing": missing}
 
 
 def _build(con, corp_codes, raw_dir, taxonomy, embed, supplement_xml, log, period_from, period_to) -> tuple[dict, list[str]]:
@@ -324,9 +322,8 @@ def main() -> None:
     ap.add_argument("out", help="새 DuckDB 경로")
     ap.add_argument("corp_codes", nargs="+", help="OpenDART 고유번호(8자리)")
     ap.add_argument("--raw-dir", type=Path, default=RAW_DIR, help=f"원본 폴더 (기본: {RAW_DIR})")
-    ap.add_argument("--taxonomy", type=Path, default=None, help="DART 택소노미 폴더 (기본: <raw-dir>/dart_taxonomy)")
     ap.add_argument("--no-embed", action="store_true", help="임베딩 모델 없이 (문서 줄은 같은 이름만 붙이고 후보 계정명 단계를 건너뛴다)")
     ap.add_argument("--supplement-xml", action="store_true", help="유형자산 증감표 보충을 DART 원문 XML에서 한다")
     a = ap.parse_args()
-    print(json.dumps(load(a.out, a.corp_codes, a.raw_dir, embed=not a.no_embed, supplement_xml=a.supplement_xml,
-                          taxonomy_dir=a.taxonomy), ensure_ascii=False, indent=1, default=str))
+    print(json.dumps(load(a.out, a.corp_codes, a.raw_dir, embed=not a.no_embed, supplement_xml=a.supplement_xml),
+                     ensure_ascii=False, indent=1, default=str))

@@ -11,8 +11,7 @@ job-shell은 #281부터 이 묶음 함수를 부른다(`ai-contract.md` 2.15: �
 | 순서 | 함수 | 하는 일 |
 |---|---|---|
 | 1 | `collectors.sync.collect(corp, start, end, raw_dir)` (회사마다) | 정기공시 XBRL → 정기공시 원문(정정 포함) → 잠정실적 공정공시 → 공정공시가 나왔는데 IR PDF가 없는 분기의 IR → 기업개황·시세·뉴스(`news-market-loading.md`) |
-| 2 | `collectors.dart_xbrl.collect_taxonomy(raw_dir)` | XBRL이 참조하는 택소노미 |
-| 3 | `loaders.sync.load(out, zips, taxonomy_dir, corp_codes=None)` | 재무제표 판(`loaders/statements` `load_zips`, `docs/ai/statement-loading.md`) → 잠정실적 추정 수치 → 시세·기업개황·뉴스 판 DuckDB(`news-market-loading.md`) → IR 문서·정기공시 원문 글 ChromaDB |
+| 2 | `loaders.sync.load(out, zips, corp_codes=None)` | 재무제표 판(`loaders/statements` `load_zips`, `docs/ai/statement-loading.md`) → 잠정실적 추정 수치 → 시세·기업개황·뉴스 판 DuckDB(`news-market-loading.md`) → IR 문서·정기공시 원문 글 ChromaDB |
 
 시점별로 쓰는 숫자:
 
