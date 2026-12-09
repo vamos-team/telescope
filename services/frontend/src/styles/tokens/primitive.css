@@ -100,6 +100,7 @@
 
   /* --- Color Primitives: Brand Purple (SKT Purple + Telescope Nebula) --- */
   --p-purple-200: #D9D1FF;
+  --p-purple-250: #C4A5FF;
   --p-purple-300: #A99BFF;
   --p-purple-400: #9C8CF5;
   --p-purple-450: #9085E9;
@@ -142,13 +143,20 @@
   --p-green-500: #199E70;
   --p-green-300: #4FD39A;
 
+  --p-orange-700: #A84A06;
   --p-orange-600: #E8710A;
   --p-orange-550: #EB6834;
   --p-orange-500: #D95926;
   --p-orange-300: #FF9A4D;
 
+  --p-blue-650: #1F5FCC;
   --p-blue-500: #3182F6;
   --p-blue-300: #6AA6FF;
+
+  /* 청록(파생 카드: 비교 · 대시보드, #689) */
+  --p-teal-650: #0B7285;
+  --p-teal-500: #0E8FA6;
+  --p-teal-300: #5CCFE0;
 
   --p-magenta-600: #CC1B74;
   --p-magenta-300: #F065A8;
