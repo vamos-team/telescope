@@ -13,7 +13,8 @@ import static org.mockito.Mockito.when;
 class DataSyncSchedulerTest {
 
     DataSyncService service = mock(DataSyncService.class);
-    DataSyncScheduler scheduler = new DataSyncScheduler(service);
+    DataSyncReporter reporter = mock(DataSyncReporter.class);
+    DataSyncScheduler scheduler = new DataSyncScheduler(service, reporter);
 
     @Test
     void 예약_시작은_요청자_없이_시작하고_실패해도_예외를_올리지_않는다() {
@@ -29,6 +30,35 @@ class DataSyncSchedulerTest {
 
         assertThatCode(scheduler::pollScheduled).doesNotThrowAnyException();
         verify(service).pollUnfinished();
+    }
+
+    @Test
+    void 결과_확인_뒤에_끝난_실행을_알리고_확인이_실패해도_알린다() {
+        when(service.pollUnfinished()).thenThrow(new IllegalStateException("DB 끊김"));
+
+        scheduler.pollScheduled();
+
+        verify(reporter).reportFinished();
+    }
+
+    @Test
+    void 알림이_실패해도_예외를_올리지_않는다() {
+        when(reporter.reportFinished()).thenThrow(new IllegalStateException("DB 끊김"));
+
+        assertThatCode(scheduler::pollScheduled).doesNotThrowAnyException();
+    }
+
+    @Test
+    void 기록_확인은_오늘_기록이_없는지_부르고_실패해도_예외를_올리지_않는다() throws Exception {
+        scheduler.checkMissingScheduled();
+        verify(reporter).reportMissingToday();
+
+        when(reporter.reportMissingToday()).thenThrow(new IllegalStateException("DB 끊김"));
+        assertThatCode(scheduler::checkMissingScheduled).doesNotThrowAnyException();
+
+        Scheduled check = DataSyncScheduler.class.getMethod("checkMissingScheduled").getAnnotation(Scheduled.class);
+        assertThat(check.cron()).isEqualTo("${app.datasync.check-cron:-}");
+        assertThat(check.zone()).isEqualTo("Asia/Seoul");
     }
 
     @Test
