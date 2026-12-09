@@ -747,6 +747,43 @@ def register(registry: PipelineRegistry) -> None:
 - **가짜 모드**: `HOLD` · `KEEP`(확률 균등), `currentPrice: null`, 첫 고른 문서 카드를 근거로 단 한 문장 요약. 가짜임을 `summary.body`와 `meta.warnings`에 밝힌다. research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
 - **분석 · 정리 입력에서 제외**: research는 분석(`ANALYSIS`) 요청의 캔버스 스냅샷에서 `analyst_view` 카드와 그 카드에 닿은 연결을 뺀다. 요약(`SUMMARY`)은 스냅샷 그대로 보내므로 agent가 이 카드를 고른 카드에서 건너뛴다(`ANALYST_VIEW_NOT_SUPPORTED`, #660). research의 요약 근거 범위에서도 뺀다.
 
+### 2.20 둘러보기 연간 애널리스트 Agent 호출 계약 (#669) — 제안
+
+설계와 결정 이유는 `analyst-view.md` 4장, 화면 API는 `api-spec.md` 7.11, 파이프라인은 ai #670. 캔버스 애널리스트 Agent(2.19)와 결과 칸이 거의 같고, **고른 카드와 캔버스가 없다**는 점이 다르다.
+
+- 작업 종류 `ANALYST_INSIGHT`(값 `analyst-insight`), 경로 `POST /internal/v1/jobs/analyst-insight` → `202 { jobId }`. 같은 `analystInsightRunId`면 처음 작업(멱등, C8).
+- **실행 자리와 시간 상한**: `ANALYST_INSIGHT_CONCURRENT_JOBS`(기본 1, 적재 뒤 배치로 3사 × 연도가 한꺼번에 와서 캔버스 작업과 자리를 나눈다), `ANALYST_INSIGHT_TIMEOUT_SECONDS`(기본 300초).
+
+**요청** (`AnalystInsightRequest` ↔ job-shell `AnalystInsightJobRequest`)
+
+```json
+{
+  "analystInsightRunId": "3",
+  "asOfDate": "2025-12-31",
+  "company": "KT",
+  "year": 2025,
+  "dataVersion": { "id": 9, "duckdbPath": "duckdb/finance-9.duckdb", "embed": "skala3-telescope/kf_deberta_ft-finale@<커밋>" },
+  "allowedDocuments": [{ "documentId": "18", "documentVersionId": "42", "role": "EVIDENCE", "company": "KT", "publishedDate": "2025-11-12", "docVersion": "ir:…@…" }]
+}
+```
+
+- **범위 고정**: `asOfDate` · 허용 문서 ID · `dataVersion`은 `JobContext`로 고정한다(2.14). `company` · `year`는 payload에만 있다.
+- **요청 확인**(어긋나면 `422`): `company`는 3사, `year`는 2000~2100, `asOfDate`는 그해 12월 31일, `dataVersion`은 `null`이 아님, 허용 문서는 분석과 같은 규칙.
+- **허용 문서**: research가 그 판의 공용 문서 중 그 회사 것으로, 기준 시점까지 발행된 것만 싣는다(0개일 수 있다. 비어도 다른 범위로 되돌리지 않는다). agent는 이 중 IR을 문장 입력으로 쓴다.
+- **뉴스**: 허용 문서 목록에 없다. agent가 retrieval 뉴스 조회로 그 회사 · 기준 시점 이전 기사를 찾아 헤드라인으로 넣는다(cite `[news:{articleId}]`).
+
+**결과** (`result`): 2.19와 같고 아래만 다르다.
+
+| 칸 | 규칙 |
+|---|---|
+| `year` | 요청의 연도. 다르면 research가 저장하지 않는다 |
+| `summary.cites[]` | `{ cite, publishedDate }`. 고른 카드가 없어 `cardId`는 없다 |
+| `evidenceTables[]` | 요약 근거로 쓴 공시 표 셀 `{ tableId, rows, cols }`(`tableId`는 `접수번호:표코드`). 나중에 캔버스로 끌어 놓을 때 표 카드가 된다 |
+| `evidenceCardIds` | 없다 |
+
+- research가 저장할 때 하는 확인은 `api-spec.md` 7.11. job-shell(실제 모드)은 `schemaVersion`(1)과 `opinion` · `targetDirection` · `summary`(객체)만 본다.
+- **가짜 모드**: 중립 투자의견 · 방향(확률 균등), `currentPrice: null`, 첫 허용 문서를 근거로 단 한 문장, `evidenceTables: []`.
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |

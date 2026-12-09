@@ -343,6 +343,7 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | 예측 평가 | 바탕 분석을 한 캔버스의 보기 권한 이상(질문 생성과 같다). 실행이 없으면 `A004` | `EvaluationJobAccessPolicy`(#289) |
 | 정리 | 요약 실행 캔버스의 보기 권한 이상. 실행이 없으면 `A004` | `SummaryJobAccessPolicy`(#630) |
 | 애널리스트 Agent | 애널리스트 Agent 실행 캔버스의 보기 권한 이상. 실행이 없으면 `A004` | `AnalystViewJobAccessPolicy`(#657) |
+| 둘러보기 연간 애널리스트 Agent | 로그인한 사용자 모두(공용 자료 결과) | `AnalystInsightJobAccessPolicy`(#669) |
 | 규칙이 없는 종류 | 아무도 볼 수 없다(`403 A004`) | 모르면 막는다 |
 
 - 관리자라도 캔버스 기준 작업은 캔버스 권한이 있어야 본다. 캔버스에는 관리자 예외가 없다(`api-spec.md` 4장).
