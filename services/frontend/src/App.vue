@@ -727,7 +727,8 @@ const agentActions = computed(() => {
       || (!ids.some((id) => isIrOrNewsCard(cv.cards.find((c) => c.id === id), docOf)) ? "IR 또는 뉴스 카드를 고르면 쓸 수 있어요" : over),
   };
 });
-const AGENT_TIP = { summary: "요약 Agent로 고른 카드 요약", analyst: "애널리스트 Agent로 고른 카드의 의견 추정" };
+// 아이콘 버튼이라 툴팁 앞에 이름을 붙인다. 누를 수 없으면 이름 · 이유
+const AGENT_TIP = { summary: "요약 · 요약 Agent로 고른 카드 요약", analyst: "애널리스트 · 애널리스트 Agent로 고른 카드의 의견 추정" };
 // 하단 바 위 말풍선의 말: 진행 > 묻기 > 실패 > 결과 순. 말할 것이 없으면 null(말풍선을 숨긴다)
 const agentSay = computed(() => {
   const k = agentKind.value;
@@ -1545,15 +1546,14 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                 <button v-if="!cv.readOnly" class="dock-compare" :data-tip="canCompare ? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"
                   :aria-label="canCompare ? '고른 공시 표 비교하기' : '비교하기 (공시 표 카드를 2장 이상 고르면 쓸 수 있어요)'" :aria-disabled="canCompare ? undefined : 'true'" @click="canCompare && makeTable()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" /><path d="M4.9 7.5h1.7M4.9 10h1.7M13.4 7.5h1.7M13.4 10h1.7" /></svg></button>
-                <!-- Agent 버튼(#658): [요약](요약 Agent) | [애널리스트](애널리스트 Agent)를 구분선으로 나눈 한 묶음. 늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled + 툴팁 이유 -->
-                <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
-                <span v-if="!cv.readOnly" class="dock-agents" role="group" aria-label="Agent">
-                  <button class="dock-agent" :data-tip="agentActions.summary || AGENT_TIP.summary" :aria-disabled="agentActions.summary ? 'true' : undefined"
-                    :aria-label="agentActions.summary ? `요약 (${agentActions.summary})` : AGENT_TIP.summary" @click="startFromDock('summary')">요약</button>
-                  <i class="dsep" aria-hidden="true" />
-                  <button class="dock-agent" :data-tip="agentActions.analyst || AGENT_TIP.analyst" :aria-disabled="agentActions.analyst ? 'true' : undefined"
-                    :aria-label="agentActions.analyst ? `애널리스트 (${agentActions.analyst})` : AGENT_TIP.analyst" @click="startFromDock('analyst_view')">애널리스트</button>
-                </span>
+                <!-- Agent 버튼(#658): [요약](요약 Agent) · [애널리스트](애널리스트 Agent). 비교하기와 같은 구역에 나란히 둔 아이콘 버튼(구분선 없음).
+                     늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled + 툴팁 이유(낭독기에는 aria-description) -->
+                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="agentActions.summary ? `요약 · ${agentActions.summary}` : AGENT_TIP.summary" :aria-disabled="agentActions.summary ? 'true' : undefined"
+                  aria-label="요약" :aria-description="agentActions.summary || undefined" @click="startFromDock('summary')">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h7l3 3v10H5z" /><path d="M12 3.5v3h3M7.5 9.5h5M7.5 12h5M7.5 14.5h3" /></svg></button>
+                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="agentActions.analyst ? `애널리스트 · ${agentActions.analyst}` : AGENT_TIP.analyst" :aria-disabled="agentActions.analyst ? 'true' : undefined"
+                  aria-label="애널리스트" :aria-description="agentActions.analyst || undefined" @click="startFromDock('analyst_view')">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 16.5h13" /><path d="M5.5 13.5v-3M9 13.5v-5M12.5 13.5v-2.5" /><path d="M4.5 8l4-3.5 3 2.5 4.5-3.5M13 3.5h3v3" /></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
               <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="PROMPT_ENABLED ? 'Stella ✦ (/)' : 'AI 서버 연동 준비 중'" aria-label="stella AI 입력창 열기" @click="openPrompt">
