@@ -437,11 +437,12 @@ backend                                   ai
 
 | 상태 | 뜻 | research |
 |---|---|---|
-| `422` | 입력 모양 오류, 뉴스 수집 대상이 아닌 회사, 주소 없음 · 목록 밖 언론사(`detail`이 사유 문구) | `400 C001`, 문구 그대로 |
+| `422` | 입력 모양 오류(고르기 `item`에서 파서가 글자로 읽는 칸 `title` · `description` · `summary` · `pubDate` · `publishedAt` · `originallink` · `url` · `link`가 글자가 아님 포함, `raw` 감싸기는 안쪽 항목을 본다), 뉴스 수집 대상이 아닌 회사, 주소 없음 · 목록 밖 언론사(`detail`이 사유 문구. 입력 모양 오류는 `detail`이 목록이라 research는 고정 문구를 쓴다) | `400 C001`, 사유 문구면 그대로 |
 | `501` | 수집기가 없는 서버, 적재 원본 폴더(`DATASYNC_DATA_DIR`)가 없는 서버(고르기) | `503 D002` |
 | `503` | 네이버 키(`NAVER_API_KEY_ID` · `NAVER_API_KEY`)가 없음 | `503 D002` |
 | `502` | 네이버 호출 · 원본 저장 실패 | `503 D002` |
 
+- 고르기의 `item` 칸 타입은 원본을 저장하기 **전에** job-shell이 본다. 잘못된 원본이 남으면 다음 뉴스 재생성(파서)이 깨지기 때문이다(#693 리뷰).
 - 고르기는 원본을 `DATASYNC_DATA_DIR/raw/news_selected/`에 남긴다. 다음 적재 배치가 판에 넣는다(`docs/ai/news-market-loading.md` 8장).
 - 인증은 다른 내부 경로와 같은 `X-Internal-Api-Key`다.
 
