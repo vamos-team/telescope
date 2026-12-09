@@ -16,6 +16,8 @@ from analysis.llm import LLM
 from job_shell.jobs.pipeline import PipelineError
 from pydantic import BaseModel, Field, ValidationError
 
+from summary.compute import line_period
+
 log = logging.getLogger(__name__)
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
@@ -64,7 +66,9 @@ def build_user_message(
     ordered = sorted(lines.values(), key=lambda ln: COMPANY_ORDER.get(ln.get("company"), len(COMPANY_ORDER)))
     evidence_payload = {
         "quarter": quarter,
-        "lines": [{k: line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None} for line in ordered],
+        # 기간은 사용자에게 보일 표기(2025년 4분기, 2025년, 3분기 누적, 4분기 말)로 넘긴다. 연간·분기를 LLM이 구분하게 한다
+        "lines": [{k: line_period(line) if k == "period" else line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None}
+                  for line in ordered],
         # 사실은 계산에 쓴 근거 cite를 모두 보인다. 사실의 숫자를 쓰려면 그 cite를 함께 달아야 한다(④ verify)
         "facts": [{"text": f["text"], "cites": f.get("inputs") or [f["cite"]]} for f in facts],
         "links": links,

@@ -141,7 +141,7 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
     assert summary["body"].endswith("[doc:41].")
     assert summary["companies"] == ["SKT"] and summary["tags"] == ["capex", "dep"]  # 본문이 인용한 IR의 태그도 든다
     assert [c["cite"] for c in summary["cites"]] == [f"[{SKT}#r5c0]", f"[{SKT}#r5c1]", "[doc:41]"]
-    assert summary["cites"][0] == {"cite": f"[{SKT}#r5c0]", "cardId": "c-skt", "label": "SKT 감가상각비 590.7억원",
+    assert summary["cites"][0] == {"cite": f"[{SKT}#r5c0]", "cardId": "c-skt", "label": "SKT 2025년 4분기 감가상각비 590.7억원",
                                    "source": "공시", "publishedDate": "2026-03-18"}
     meta = result["meta"]
     assert set(meta) == {"usedCardIds", "expandedSourceCardIds", "skippedCards", "droppedCites", "blankedSentences",
@@ -308,7 +308,7 @@ def test_dash_card_expands_through_build_chart_like_analysis():
                          sources=sources, llm=fake_llm)
 
     assert seen_args == [{"kind": "perf_combo", "company": "SKT", "period": "y", "basis": "consolidated", "unit": "eok"}]  # 억원으로 받는다
-    assert {ln["period"] for ln in captured["lines"]} == {"2024", "2025"}  # 2026 점(2027 공시)은 기준 시점 이후
+    assert {ln["period"] for ln in captured["lines"]} == {"2024년", "2025년"}  # 2026 점(2027 공시)은 기준 시점 이후
     assert f"[dash:{panel}#%EC%98%81%EC%97%85%EC%9D%B4%EC%9D%B5%EB%A5%A0@2025]" in _cites_of(result)[0]
     assert result["summary"]["cites"][0]["cardId"] == "d1"
     assert result["meta"]["usedCardIds"] == ["d1"]
@@ -545,7 +545,7 @@ def test_note_table_rows_are_not_compared_across_companies():
     run([skt_note, kt_main])
     run([SKT, kt_main])
     assert captured[0] == []
-    assert captured[1] == ["4Q25 매출 회사 간 비교: KT 200.0억원 vs SKT 180.0억원 (차이 20.0억원)"]
+    assert captured[1] == ["2025년 4분기 매출 회사 간 비교: KT 200.0억원 vs SKT 180.0억원 (차이 20.0억원)"]
 
 
 def test_edited_values_keep_raw_for_change_and_conflict():
@@ -814,13 +814,13 @@ def test_amounts_are_converted_to_eok_like_the_card_screen():
     result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
 
     by_label = {(ln["label"], ln["period"]): (ln["value"], ln["unit"]) for ln in seen["lines"]}
-    assert by_label[("영업이익", "2025Q4")] == (5523.1, "억원")
-    assert by_label[("매출", "2025Q4")] == (45000.0, "억원")
-    assert by_label[("설비투자", "2025Q4")] == (5907.0, "억원")
-    assert by_label[("영업이익률", "2025Q4")] == (12.3, "%")
-    assert any("5,000.0 → 4Q25 5,523.1억원 (증감 +523.1억원, +10.5%)" in f["text"] for f in seen["facts"])
+    assert by_label[("영업이익", "2025년 4분기")] == (5523.1, "억원")
+    assert by_label[("매출", "2025년 4분기")] == (45000.0, "억원")
+    assert by_label[("설비투자", "2025년 4분기")] == (5907.0, "억원")
+    assert by_label[("영업이익률", "2025년 4분기")] == (12.3, "%")
+    assert any("5,000.0 → 2025년 4분기 5,523.1억원 (증감 +523.1억원, +10.5%)" in f["text"] for f in seen["facts"])
     assert len(_texts(result)) == 1 and result["meta"]["blankedSentences"] == 1
-    assert result["summary"]["cites"][0]["label"] == "SKT 영업이익 5,523.1억원"
+    assert result["summary"]["cites"][0]["label"] == "SKT 2025년 4분기 영업이익 5,523.1억원"
 
 
 def test_body_has_no_markdown_and_keeps_paragraphs():
@@ -946,7 +946,7 @@ def test_selected_dash_card_allows_its_own_preset():
 
     def fake_llm(messages, schema):
         seen.update(_evidence(messages))
-        cites = sorted(ln["cite"] for ln in seen["lines"] if ln["period"] in ("2024", "2025"))
+        cites = sorted(ln["cite"] for ln in seen["lines"] if ln["period"] in ("2024년", "2025년"))
         return _draft(claims=[{"text": "SKT 부채비율은 2024년 135.0%에서 2025년 130.0%로 낮아졌다", "cites": cites}],
                       charts=["stab_ratios:SKT:y:consolidated"])
 
@@ -1247,3 +1247,43 @@ def test_failed_rewrite_or_empty_draft_fails_with_the_summary_message():
     with pytest.raises(PipelineError):
         build_summary(_ctx(), payload, sources=_sources(), llm=lambda m, s: (calls.append(1), _draft(body=""))[1])
     assert len(calls) == 1
+
+
+# ── 기간 표기와 전년 대비 증감 대시보드 카드(#660) ─────────────────────────
+
+
+@pytest.mark.parametrize("period,months,text", [
+    ("2024Q4", 3, "2024년 4분기"), ("2024Q4", 12, "2024년"), ("2025Q3", 9, "2025년 3분기 누적"),
+    ("2025Q2", 6, "2025년 2분기 누적"), ("2024Q4", None, "2024년 4분기 말"), ("2025", None, "2025년"),
+])
+def test_period_text_tells_quarter_annual_cumulative_and_point_apart(period, months, text):
+    from summary.compute import period_text
+    assert period_text(period, months) == text
+
+
+def test_annual_report_values_are_written_as_years_not_fourth_quarters():
+    """사업보고서 연간 열(4분기 끝 12개월)은 사실 글·LLM 입력·근거 이름 모두 'YYYY년'이다. 'N분기'·'4Q'로 적지 않는다."""
+    cells = {SKT: [_cell(1, 0, "영업이익", "op", "SKT", "2025Q4", 10732.2, "2026-03-18", months=12),
+                   _cell(1, 1, "영업이익", "op", "SKT", "2024Q4", 18234.1, "2026-03-18", months=12)]}
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        return _draft(body=f"SKT 연결 영업이익은 2024년 18,234.1억원에서 2025년 10,732.2억원으로 줄었다 [{SKT}#r1c1] [{SKT}#r1c0].")
+
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [1], "cols": [0, 1], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
+    assert {ln["period"] for ln in seen["lines"]} == {"2024년", "2025년"}
+    assert seen["facts"][0]["text"].startswith("SKT 영업이익: 2024년 18,234.1 → 2025년 10,732.2억원")
+    assert not any("분기" in f["text"] or "4Q" in f["text"] for f in seen["facts"])
+    assert result["meta"]["blankedSentences"] == 0
+    assert [c["label"] for c in result["summary"]["cites"]] == ["SKT 2024년 영업이익 18,234.1억원", "SKT 2025년 영업이익 10,732.2억원"]
+
+
+def test_year_swapped_in_new_period_format_is_dropped():
+    """'YYYY년 N분기' 표기로도 기간 바꿔치기(2024년 4분기 값을 2025년 4분기로 쓰기)는 빠진다."""
+    result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
+                           llm=lambda m, s: _draft(claims=[
+                               {"text": "SKT 2025년 4분기 감가상각비는 590.7억원이다", "cites": [f"[{SKT}#r5c0]"]},
+                               {"text": "SKT 2025년 4분기 감가상각비는 620.0억원이다", "cites": [f"[{SKT}#r5c1]"]}]))
+    assert _texts(result) == ["SKT 2025년 4분기 감가상각비는 590.7억원이다"]

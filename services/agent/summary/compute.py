@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from analysis.common import fmt, quarter_label, table_cite
+from analysis.common import fmt, table_cite
 
 from summary.expand import to_eok
 
@@ -21,9 +21,22 @@ MAX_COMPANY_FACTS = 15
 NOTE_TABLE_CITE_RE = re.compile(r"^\[\d+:[DU]8\d")
 
 
-def period_text(period: str) -> str:
-    """'2025Q4' → '4Q25', 연간 라벨 '2025' → '2025년'(대시보드 점)."""
-    return quarter_label(period) if "Q" in period else f"{period}년"
+def period_text(period: str, months: int | None = 3) -> str:
+    """사용자에게 보이는 기간 표기(#660). 사실 글·LLM 입력·검사 허용 글·근거 이름이 모두 이 함수를 쓴다.
+    `months`는 표 열의 기간 길이다: 3 → '2025년 4분기', 4분기 끝 12 → '2025년'(사업보고서 연간 값),
+    6·9 등 → '2025년 3분기 누적', None(재무상태표 시점) → '2025년 4분기 말'. 연도 라벨 '2025'(대시보드 연간 점)는 '2025년'."""
+    if "Q" not in period:
+        return f"{period}년"
+    year, q = period[:4], period[-1]
+    if months == 12 and q == "4":
+        return f"{year}년"
+    suffix = {3: "", None: " 말"}.get(months, " 누적")
+    return f"{year}년 {q}분기{suffix}"
+
+
+def line_period(line: dict[str, Any]) -> str:
+    """근거 줄의 기간 표기. `months`가 없는 줄(대시보드 점·문서 수치)은 3개월 값으로 본다. 표 셀의 None은 시점 값이다."""
+    return period_text(str(line["period"]), line.get("months", 3))
 
 
 def _signed(val: float) -> str:
@@ -86,7 +99,7 @@ def compute(
     active_table_ids: set[str],
 ) -> list[dict[str, Any]]:
     """기간 간 증감·증감률과 회사 간 차이를 계산해 facts 목록을 돌려준다."""
-    period_moves: list[tuple[float, dict[str, Any]]] = []
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []  # (기준, 비교) 근거 줄
     for card in cards:
         if card.get("kind") != "table" or card.get("id") not in active_table_ids:
             continue
@@ -101,19 +114,22 @@ def compute(
             if not cur or cur["value"] is None:
                 continue
             prv = _base_col(table_id, row, others, cur, lines)
-            if prv is None:
-                continue
-            diff, ratio, pct = _diff_and_pct(prv, cur)
-            latest = max((cur, prv), key=lambda x: x["publishedDate"])
-            change = f"증감 {_signed(diff)}{cur['unit']}" + (f", {pct}" if pct else "")
-            text = (
-                f"{cur['company']} {cur['label']}: {period_text(prv['period'])} {fmt(prv['value'])} → "
-                f"{period_text(cur['period'])} {fmt(cur['value'])}{cur['unit']} ({change})"
-            )
-            period_moves.append((ratio, {
-                "kind": "period", "text": text, "cite": latest["cite"], "inputs": [prv["cite"], cur["cite"]],
-                "value": diff, "unit": cur["unit"], "publishedDate": latest["publishedDate"],
-            }))
+            if prv is not None:
+                pairs.append((prv, cur))
+
+    period_moves: list[tuple[float, dict[str, Any]]] = []
+    for prv, cur in pairs:
+        diff, ratio, pct = _diff_and_pct(prv, cur)
+        latest = max((cur, prv), key=lambda x: x["publishedDate"])
+        change = f"증감 {_signed(diff)}{cur['unit']}" + (f", {pct}" if pct else "")
+        text = (
+            f"{cur['company']} {cur['label']}: {line_period(prv)} {fmt(prv['value'])} → "
+            f"{line_period(cur)} {fmt(cur['value'])}{cur['unit']} ({change})"
+        )
+        period_moves.append((ratio, {
+            "kind": "period", "text": text, "cite": latest["cite"], "inputs": [prv["cite"], cur["cite"]],
+            "value": diff, "unit": cur["unit"], "publishedDate": latest["publishedDate"],
+        }))
 
     period_moves.sort(key=lambda m: m[0], reverse=True)
     facts = [m for _, m in period_moves[:MAX_PERIOD_FACTS]]
@@ -136,7 +152,7 @@ def compute(
             buckets[key][line["company"]] = line
 
     company_diffs: list[tuple[float, dict[str, Any]]] = []
-    for (_, period, _, _, unit), by_company in buckets.items():
+    for (_, _, _, _, unit), by_company in buckets.items():
         if len(by_company) < 2:
             continue
         ordered = sorted(by_company.values(), key=lambda x: x["value"], reverse=True)
@@ -150,7 +166,7 @@ def compute(
                     diff = round(hi["value"] - lo["value"], 1)
                 latest = max((hi, lo), key=lambda x: x["publishedDate"])
                 text = (
-                    f"{period_text(period)} {hi['label']} 회사 간 비교: "
+                    f"{line_period(hi)} {hi['label']} 회사 간 비교: "
                     f"{hi['company']} {fmt(hi['value'])}{unit} vs {lo['company']} {fmt(lo['value'])}{unit} "
                     f"(차이 {fmt(diff)}{unit})"
                 )

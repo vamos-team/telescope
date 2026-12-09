@@ -22,7 +22,7 @@ from job_shell.jobs.pipeline import PipelineError
 from prediction.pipeline import _same_direction, _same_period, numbers
 
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
-from summary.compute import period_text
+from summary.compute import line_period
 from summary.write import COMPANY_ORDER, SummaryDraft
 
 log = logging.getLogger(__name__)
@@ -135,6 +135,13 @@ def _pub_dates(text: str) -> set[str]:
     return out
 
 
+def _cite_label(line: dict[str, Any]) -> str:
+    """근거 이름에 기간을 넣는다(#660): 'SKT 2024년 영업이익 18,234.1억원'. 공용 evidence_label(검토 결과)은 그대로 둔다."""
+    if not line.get("period") or line.get("value") is None:
+        return evidence_label(line)
+    return evidence_label({**line, "label": f"{line_period(line)} {line['label']}"})
+
+
 class _Allowed:
     """cite별 허용 숫자. 항목·문장이 인용한 cite로만 숫자를 허용한다."""
 
@@ -142,13 +149,13 @@ class _Allowed:
         self.by_cite = {}
         self.growth: set = set()
         for cite, line in lines.items():
-            texts = [f"{period_text(line['period']) + ' ' if line.get('period') else ''}{evidence_label(line)}"]
+            texts = [_cite_label(line)]
             if line.get("text"):
                 texts.append(line["text"])
             if "성장률" in str(line.get("label")) and line.get("value") is not None:
                 # 성장률 점(대시보드)은 값 자체가 증감률이라 "3.2% 증가"로 쓸 수 있게 부호를 붙인 형태도 허용한다
                 # 기간을 붙여 다른 연도 성장률로 바꿔 쓴 글은 걸리게 한다
-                prefix = f"{period_text(line['period'])} " if line.get("period") else ""
+                prefix = f"{line_period(line)} " if line.get("period") else ""
                 growth = f"{prefix}{'+' if line['value'] >= 0 else ''}{line['value']}{line['unit']}"
                 texts.append(growth)
                 self.growth |= _nums([growth])
@@ -324,7 +331,7 @@ def verify(
         {
             "cite": c,
             "cardId": lines[c]["cardId"],
-            "label": evidence_label(lines[c]),
+            "label": _cite_label(lines[c]),
             "source": lines[c]["source"],
             "publishedDate": lines[c]["publishedDate"],
         }
