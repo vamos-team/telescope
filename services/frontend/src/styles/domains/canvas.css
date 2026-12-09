@@ -246,43 +246,51 @@
   position: static;
 }
 
-/* 띠 오른쪽의 버튼들: 클릭 영역은 28 × 28(띠 아래로 6px 더)이고 보이는 배경은 띠 안 22px만. 글자 · 아이콘은 카드 면색, 포커스 링은 띠 안쪽 2px 카드 면색 */
+/* 띠 오른쪽의 버튼들(#689): 18px 원형 버튼을 띠 위 · 오른쪽 가장자리에서 같은 간격 2px 안쪽에 둔다. 보이는 hover · 포커스 모양이 원이라 카드의 둥근 모서리를 벗어나거나 띠 모양을 깨지 않는다
+ * (원 중심이 모서리에서 11 · 11이라 모서리 호(반경 12) 안에 들어온다). 클릭 영역은 보이는 원보다 넓게 ::before로 늘려 28 × 28 이상을 지킨다. 글자 · 아이콘은 카드 면색 */
 .cview .card[data-k] > header > button[aria-label="카드 닫기"],
 .cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"],
 .cview .card[data-k] > header > button.docrep-expand {
   position: absolute;
-  top: 0;
+  top: 2px;
   z-index: 1;
-  width: 28px;
-  height: 28px;
-  padding: 0 0 6px;
-  border-radius: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
   background: transparent;
-  background-clip: content-box;
   color: var(--card-bg);
+  font-size: var(--text-xs);
+}
+
+.cview .card[data-k] > header > button[aria-label="카드 닫기"]::before,
+.cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"]::before,
+.cview .card[data-k] > header > button.docrep-expand::before {
+  content: "";
+  position: absolute;
+  inset: -2px -2px -8px -5px;
 }
 
 .cview .card[data-k] > header > button[aria-label="카드 닫기"],
 .cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"] {
-  right: 4px;
+  right: 2px;
 }
 
 .cview .card[data-k] > header > button.docrep-expand {
-  right: 32px;
+  right: 26px;
 }
 
 .cview .card[data-k] > header > button[aria-label="카드 닫기"]:hover,
 .cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"]:hover,
 .cview .card[data-k] > header > button.docrep-expand:hover {
   background: color-mix(in srgb, var(--card-bg) 24%, transparent);
-  background-clip: content-box;
 }
 
 .cview .card[data-k] > header > button[aria-label="카드 닫기"]:focus-visible,
 .cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"]:focus-visible,
 .cview .card[data-k] > header > button.docrep-expand:focus-visible {
   outline: 2px solid var(--card-bg);
-  outline-offset: -3px;
+  outline-offset: -1px;
 }
 
 .card > header .t small .klbl {

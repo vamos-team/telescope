@@ -116,8 +116,10 @@ describe("카드 윗선 · 고름 링 색(#689)", () => {
   it("종류 띠: 머리 맨 위 가로 전체 22px 단색(--k), 종류 이름(.ktab) · 닫기 · 크게 보기는 띠 안, 윗 테두리도 같은 색, 고른 카드 링은 종류색", () => {
     const c = css("domains/canvas.css");
     expect(c).toMatch(/\.ktab \{[^}]*height: 22px;[^}]*color: var\(--card-bg\)/);
-    // 닫기 · 크게 보기 버튼은 띠 안(top 0), 글자는 카드 면색, 클릭 영역 28 × 28 + 포커스 링은 카드 면색
-    expect(c).toMatch(/button\.docrep-expand \{\s*position: absolute;\s*top: 0;[^}]*width: 28px;\s*height: 28px;[^}]*color: var\(--card-bg\)/);
+    // 닫기 · 크게 보기 버튼은 띠 안의 18px 원형(위 · 오른쪽 가장자리에서 같은 2px 안쪽), 클릭 영역은 ::before로 확장, 글자는 카드 면색
+    expect(c).toMatch(/button\.docrep-expand \{\s*position: absolute;\s*top: 2px;[^}]*width: 18px;\s*height: 18px;[^}]*border-radius: 50%;[^}]*color: var\(--card-bg\)/);
+    expect(c).toMatch(/button\.docrep-expand::before \{\s*content: "";\s*position: absolute;\s*inset: -2px -2px -8px -5px;/);
+    expect(c).toMatch(/\{\s*right: 2px;\s*\}/);
     expect(c).toContain('button[aria-label="카드 닫기"]:focus-visible');
     expect(c).toContain('outline: 2px solid var(--card-bg)');
     // 띠는 카드 배경 그림(23px = 띠 22 + 윗 테두리 1)이라 테두리 · 링과 틈이 없다. 머리는 그라데이션 블러 없이 평평하다
