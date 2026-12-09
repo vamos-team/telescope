@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// 헤더 접속자 영역: 현재 로그인한 협업자 목록을 확인하고 따라갈 사용자를 선택한다(#244)
+// 헤더 접속자 영역: 현재 접속한 협업자 목록을 확인하고 화면을 따라갈 사람을 고른다(#244, #637). 따라가는 사람을 다시 누르면 중지
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useCanvas } from "../stores/canvas";
 
-const emit = defineEmits<{ follow: [userId: number] }>();
+const emit = defineEmits<{ follow: [userId: number]; unfollow: [] }>();
 const cv = useCanvas();
 
 const open = ref(false);
@@ -42,8 +42,8 @@ function close(restoreFocus = false) {
 function selectUser(id: number, isMe: boolean) {
   if (isMe) return;
   if (cv.followingUserId === id) {
-    cv.stopFollowing();
     close(true);
+    emit("unfollow");
     return;
   }
   const ok = cv.startFollowing(id);
@@ -115,17 +115,15 @@ onUnmounted(() => {
               type="button"
               role="menuitem"
               class="prow"
-              :class="{ active: c.isFollowing, nocursor: !c.hasCursor }"
+              :class="{ active: c.isFollowing }"
               @click="selectUser(c.id, c.isMe)"
             >
               <span class="pav" :style="{ '--c': c.color }">{{ c.name[0] }}</span>
               <span class="pname">
                 <b>{{ c.name }}</b>
-                <small>{{ c.isFollowing ? "따라가는 중 · 눌러서 종료" : c.hasCursor ? "눌러서 위치 따라가기" : "커서 위치 대기 중" }}</small>
+                <small>{{ c.isFollowing ? "화면 따라가는 중 · 눌러서 중지" : "눌러서 화면 따라가기" }}</small>
               </span>
-              <span class="pbadge" :class="{ on: c.isFollowing, wait: !c.hasCursor }">
-                {{ c.isFollowing ? "종료" : c.hasCursor ? "따라가기" : "대기" }}
-              </span>
+              <span class="pbadge" :class="{ on: c.isFollowing }">{{ c.isFollowing ? "중지" : "따라가기" }}</span>
             </button>
           </li>
         </ul>

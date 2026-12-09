@@ -17,6 +17,8 @@ class JobType(StrEnum):
     CARD_PLAN = "card-plan"
     # 예측 평가(#289, docs/ai/agent-evaluation.md). 질문 생성 결과를 기준 시점 이후 리포트·실적과 견준다
     EVALUATION = "evaluation"
+    # 정리(#627·#630, docs/ai/agent-summary.md). 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다
+    SUMMARY = "summary"
     DATA_SYNC = "data-sync"
 
 

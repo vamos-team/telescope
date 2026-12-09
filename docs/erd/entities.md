@@ -8,7 +8,7 @@
 
 ## 1. 한눈에 보기
 
-엔티티 24개, 도메인 8개.
+엔티티 25개, 도메인 9개.
 
 | 도메인 | 엔티티 | 한 줄 역할 |
 |---|---|---|
@@ -18,6 +18,7 @@
 | datasync | `DataSyncRun`, `DataVersion`, `DataVersionDocument` | 재무 데이터(DuckDB)·공용 문서 적재 이력과 데이터 버전, 판에 들어간 공용 문서 목록 |
 | analysis | `AnalysisRun`, `AnalysisRunDocument` | 분석 실행(입력 스냅샷 + 결과 JSON), 사용 문서 스냅샷 |
 | prediction | `PredictionRun`, `EvaluationRun` | 애널리스트 질문 예측(결과 포함), 사후 평가(#289) |
+| summary | `SummaryRun` | 캔버스 AI 정리 실행(고른 카드·지시·캔버스 스냅샷 + cite를 다시 확인한 결과, #630) |
 | chat | `ChatSession`, `ChatMessage` | 대화와 메시지 |
 | canvas | `Canvas`, `CanvasShare`, `CanvasCard`, `CanvasLink`, `CanvasMapping`, `CanvasEvent`, `CanvasRequest` | 협업 캔버스, 공유 권한, 카드·연결 상태, 편집 이벤트 기록 |
 
@@ -169,6 +170,20 @@ erDiagram
     JOB ||--o| PREDICTION_RUN : "예측 작업"
     JOB ||--o| EVALUATION_RUN : "평가 작업"
     USER ||--o{ PREDICTION_RUN : "requests"
+
+    SUMMARY_RUN {
+        bigint id PK
+        bigint canvasId
+        date asOfDate
+        bigint dataVersionId FK
+        json selectedCardIds
+        bigint jobId FK
+        bigint requestedBy
+        string createdSource
+        json result
+    }
+    DATA_VERSION ||--o{ SUMMARY_RUN : "재무 데이터 버전"
+    JOB ||--o| SUMMARY_RUN : "정리 작업"
 
     CHAT_SESSION {
         bigint id PK
@@ -353,6 +368,15 @@ erDiagram
 2. 서버가 평가 분기(예측 기준 시점의 다음 분기)와 리포트 기간(평가 분기가 끝난 다음 날부터 한 분기), 평가 기준 시점(`asOfDate` = min(기간 끝, 오늘))을 정한다. 기간이 시작되기 전이면 거절한다(`409 P004`). 비교 자료는 예측 기준 시점 이후부터 평가 기준 시점까지 발행된 것으로 서버가 제한하고, 비어도 넓히지 않는다.
 3. `EvaluationRun`을 만들고 `Job`(`EVALUATION`)을 연결한다. ai는 기간 안의 애널리스트 리포트(저장하지 않고 읽기만 한다)와 평가 분기 실적(시작할 때의 활성 판)으로 질문 · 가정을 견준다.
 4. 결과가 오면 서버가 리포트 발행일과 표 셀 접수일(≤ 평가 기준 시점)을 확인해 어긋난 항목을 빼고 `EvaluationRun.result`(JSON)에 한 번 저장한다. 다시 평가하면 새 `EvaluationRun`을 쌓는다. 분석 조회에는 지금 보이는 질문(가장 최근 성공한 `PredictionRun`)을 평가한 것만 싣는다.
+
+### 3.6.1 AI 정리
+
+구현(#630). 설계는 `docs/ai/agent-summary.md`, API는 `docs/backend/api-spec.md` 7.9.
+
+1. 사용자(또는 stella)가 캔버스에서 근거 카드를 고르고 지시를 적어 정리를 요청한다. 서버가 캔버스 분기로 기준 시점을, 분석과 같은 규칙으로 허용 문서·판을 정해 `SummaryRun`(캔버스 스냅샷·고른 카드·지시 고정)을 만들고 `Job`(`SUMMARY`)을 연결한다.
+2. ai는 고른 카드(와 그중 비교 카드의 원본 표)만 펼쳐 주장 목록·정리 본문을 만든다. 지시는 범위를 바꾸지 못한다.
+3. 결과가 오면 서버가 cite를 고른 카드 범위·허용 문서·발행일(≤ 기준 시점)로 다시 확인해 `SummaryRun.result`에 한 번 저장한다. 다시 생성하면 새 `SummaryRun`을 쌓는다.
+4. 부른 쪽이 캔버스에 정리 카드(`CanvasCard`, `summary`: `summaryRunId`·첫 주장)를 놓는다. 다시 생성하면 같은 카드가 새 실행을 가리킨다.
 
 ### 3.7 채팅
 
@@ -597,6 +621,30 @@ erDiagram
 - 평가는 `prediction`의 결과를 다루므로 별도 패키지 대신 `prediction`에 포함한다.
 - 수정하지 않고 새로 쌓는다.
 
+### 4.6.1 summary
+
+**SummaryRun** — 캔버스 AI 정리 실행 1회 (#630, V34)
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `id` | bigint PK | 정리 카드의 `summaryRunId` |
+| `canvasId` | bigint | 정리한 캔버스(canvas 서비스 소관이라 FK 없음). 결과 조회 권한은 이 캔버스 권한을 따른다 |
+| `canvasLastSeq` | bigint | 실행할 때 캔버스의 마지막 이벤트 번호 |
+| `canvasSnapshot` | json | 실행할 때의 캔버스 상태(`quarter` · `cards` · `links`). cite 재확인 범위와 응답의 근거 카드 스냅샷(`evidenceCards` · `evidenceLinks`)을 여기서 만든다 |
+| `asOfDate` | date | 기준 시점. 필수. 캔버스 분기 말일 |
+| `dataVersionId` | bigint FK | 시작할 때의 활성 판. 없으면 비어 있다 |
+| `allowedDocuments` | json | 허용 문서 `{ documentId, documentVersionId, publishedDate }` 목록(카드 구성과 같은 모양). 0개 허용 |
+| `selectedCardIds` | json | 사용자가 고른 근거 카드 ID(고른 순서) |
+| `jobId` | bigint FK | 정리 작업(`Job`, `SUMMARY`). 1 : 1 |
+| `requestedBy` | bigint | 요청한 사용자(auth 서비스 소관이라 FK 없음) |
+| `createdSource` | string | 시작 요청을 보낸 곳 `web` · `stela`(표시용, CHECK) |
+| `instruction` | text | 정리 지시(앞뒤 공백을 지운 1~2,000자) |
+| `result` | json | ai 결과(`schemaVersion` · `summary`(제목·주장·본문·차트 포함) · `meta`) 중 cite·차트 재확인을 거친 것. 끝나기 전에는 비어 있다 |
+| `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
+| `droppedChartCount` | int | 재확인에서 뺀 차트 수(`summary.charts`) |
+
+- 수정하지 않고 새로 쌓는다. 캔버스의 정리 카드에는 실행 번호와 첫 주장만 있고 주장 · 본문 · 근거는 여기서 읽는다.
+
 ### 4.7 chat
 
 **ChatSession** — 대화
@@ -652,7 +700,7 @@ erDiagram
 |---|---|---|
 | `id` | uuid PK | 화면이 만든 UUID |
 | `canvasId` | bigint FK | |
-| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` |
+| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` / `summary`(AI 정리 카드, #630. `props`에 `summaryRunId`·`text`) |
 | `x` | double | 위치(가로) |
 | `y` | double | 위치(세로) |
 | `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표)와 만든 경로 `createdSource`(`web` · `stela`) · `cardPlanRunId`(카드 구성 실행 번호, #571). 예전 카드에는 만든 경로가 없고 응답에서 `web` · `null`로 채운다 |

@@ -147,7 +147,8 @@ function apply(w: Workspace, e: CanvasEvent) {
     case "edit_memo": if (c) c.text = e.text as string; break;
     case "set_card_memo": { const t = (e.text as string).trim(); if (t) w.memos.set(e.card_id as string, t); else w.memos.delete(e.card_id as string); break; }
     case "set_link_memo": { const l = w.links.get(e.link_id as string); if (l) l.memo = (e.text as string).trim(); break; }
-    case "add_link": w.links.set(e.link_id as string, { source: e.source as string, target: e.target as string }); break;
+    // AI 정리 카드(add_summary)는 목업 계산에 넣지 않으므로, 그 카드에 닿는 근거 선도 뺀다(#628)
+    case "add_link": if (w.cards.has(e.source as string) && w.cards.has(e.target as string)) w.links.set(e.link_id as string, { source: e.source as string, target: e.target as string }); break;
     case "remove_link": w.links.delete(e.link_id as string); break;
     case "edit_cell": if (c) c.edits[`${e.r},${e.c}`] = e.value as number | null; break;
     case "revert_card": if (c) c.edits = {}; break;

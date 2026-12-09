@@ -25,6 +25,7 @@ import com.telescope.canvas.canvas.repository.CanvasRepository;
 import com.telescope.canvas.canvas.repository.CanvasShareRepository;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.common.web.RequestSource;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
@@ -62,6 +63,7 @@ public class CanvasService {
             Map.entry("add_card", "공시 표를 올림"), Map.entry("add_doc", "자료를 올림"),
             Map.entry("add_dash", "대시보드를 올림"),
             Map.entry("add_memo", "메모를 남김"), Map.entry("edit_memo", "메모를 고침"),
+            Map.entry("add_summary", "AI 정리를 만듦"), Map.entry("update_summary", "AI 정리를 다시 만듦"),
             Map.entry("set_card_memo", "카드 메모를 고침"), Map.entry("set_link_memo", "선 메모를 고침"),
             Map.entry("edit_cell", "값을 수정함"), Map.entry("create_compare", "비교 카드를 만듦"),
             Map.entry("confirm_mapping", "계정 대응을 확정함"), Map.entry("add_link", "카드를 연결함"),

@@ -5,6 +5,7 @@ import com.telescope.canvas.canvas.dto.CanvasUserNotice;
 import com.telescope.canvas.canvas.dto.CursorMessage;
 import com.telescope.canvas.canvas.dto.PresenceMessage;
 import com.telescope.canvas.canvas.dto.UserRef;
+import com.telescope.canvas.canvas.dto.ViewportMessage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -80,9 +81,11 @@ class CanvasRealtimeNotifierRelayTest {
         CanvasEventsMessage events = new CanvasEventsMessage(4, 4, UUID.randomUUID(), kim, List.of(), Map.of(), "web");
         notifier.onRemote(CanvasRelayMessage.events("other", CANVAS, events, 1L));
         notifier.onRemote(CanvasRelayMessage.cursor("other", CANVAS, new CursorMessage(kim, 1, 2)));
+        notifier.onRemote(CanvasRelayMessage.viewport("other", CANVAS, new ViewportMessage(kim, 0, 0, 800, 600)));
 
         verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.EVENTS)), eq((Object) events), anyMap());
         verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.CURSORS)), any(CursorMessage.class));
+        verify(messaging).convertAndSend(eq(CanvasDestination.topicOf(CANVAS, CanvasDestination.VIEWPORTS)), any(ViewportMessage.class));
         verifyNoInteractions(relay);
     }
 
@@ -248,5 +251,26 @@ class CanvasRealtimeNotifierRelayTest {
 
         assertThat(read.events().firstSeq()).isEqualTo(4);
         assertThat(read.events().source()).isNull();  // 화면은 비어 있으면 web으로 본다(api-spec 5.5)
+    }
+
+    @Test
+    void 보고_있는_영역은_자기_파드에_보내고_중계하며_예전_파드가_보낸_메시지에는_영역_칸이_없다() {
+        ViewportMessage viewport = new ViewportMessage(kim, -10, 20, 1600, 900);
+
+        notifier.viewport(CANVAS, viewport);
+
+        verify(messaging).convertAndSend(CanvasDestination.topicOf(CANVAS, CanvasDestination.VIEWPORTS), viewport);
+        CanvasRelayMessage sent = relayed();
+        assertThat(sent.kind()).isEqualTo(CanvasRelayMessage.VIEWPORT);
+        assertThat(sent.key()).isEqualTo(String.valueOf(CANVAS));  // 같은 캔버스 메시지는 순서대로
+        assertThat(sent.viewport()).isEqualTo(viewport);
+
+        String old = """
+                {"eventId":"e2","eventType":"cursor","eventVersion":1,"occurredAt":"2026-12-09T00:00:00Z","traceId":null,
+                 "payload":{"origin":"old-pod","kind":"cursor","canvasId":%d,"cursor":{"user":{"id":3},"x":1,"y":2}}}
+                """.formatted(CANVAS);
+        CanvasRelayMessage read = com.telescope.common.event.EventJson.read(old).payloadAs(CanvasRelayMessage.class);
+        assertThat(read.cursor().x()).isEqualTo(1);
+        assertThat(read.viewport()).isNull();
     }
 }

@@ -225,6 +225,27 @@ class CanvasRealtimeTest {
     }
 
     @Test
+    void 보고_있는_영역은_같은_캔버스_구독자에게_보낸_사람과_함께_가고_틀린_값은_버린다() throws Exception {
+        StompSession editorSession = connect(editor);
+        subscribe(editorSession, viewports());
+        BlockingQueue<Map<String, Object>> toViewer = subscribe(connect(viewer), viewports());
+        awaitSubscribers(viewports(), 2);
+
+        // 크기가 0이면 버린다
+        editorSession.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 0.0, "y", 0.0, "width", 0.0, "height", 600.0));
+        assertThat(toViewer.poll(1, TimeUnit.SECONDS)).isNull();
+
+        editorSession.send("/app/canvases/" + canvasId + "/viewport",
+                Map.of("x", -120.5, "y", 40.0, "width", 1600.0, "height", 900.0));
+
+        Map<String, Object> viewport = toViewer.poll(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertThat(viewport).isNotNull();
+        assertThat(viewport.get("user")).isEqualTo(person(editor));
+        assertThat(viewport).containsEntry("x", -120.5).containsEntry("y", 40.0)
+                .containsEntry("width", 1600.0).containsEntry("height", 900.0);
+    }
+
+    @Test
     void 구독하지_않은_캔버스로_보낸_커서는_버려지고_연결은_유지된다() throws Exception {
         BlockingQueue<Map<String, Object>> toViewer = subscribe(connect(viewer), cursors());
         awaitSubscribers(cursors(), 1);
@@ -279,6 +300,10 @@ class CanvasRealtimeTest {
 
     private String events() {
         return "/topic/canvases/" + canvasId + "/events";
+    }
+
+    private String viewports() {
+        return "/topic/canvases/" + canvasId + "/viewports";
     }
 
     private String cursors() {
