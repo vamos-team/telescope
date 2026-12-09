@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.parse
@@ -270,3 +271,39 @@ class CompanyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WriteTest(unittest.TestCase):
+    """같은 파일을 동시에 저장해도 모두 성공하는지(#709). 기사 고르기는 사용자 요청이라 겹칠 수 있다."""
+
+    def test_concurrent_writes_to_the_same_file_all_succeed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "news_selected", "abc.json")
+            start, errors = threading.Barrier(8), []
+
+            def save(n):
+                start.wait()
+                try:
+                    for _ in range(20):
+                        news_pages._write(path, f"{n}".encode() * 1000)
+                except Exception as e:  # noqa: BLE001 - 어떤 실패든 시험 실패로 본다
+                    errors.append(e)
+            threads = [threading.Thread(target=save, args=(n,)) for n in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+            self.assertEqual(errors, [])
+            body = path.read_bytes()
+            self.assertIn(body, [f"{n}".encode() * 1000 for n in range(8)])  # 그중 하나의 내용이 통째로 남는다
+            self.assertEqual(list(path.parent.glob("*.part")), [])
+
+    def test_failed_write_removes_its_temp_file_and_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "news_selected", "abc.json")
+            with mock.patch.object(Path, "replace", side_effect=OSError("disk")):
+                with self.assertRaises(OSError):
+                    news_pages._write(path, b"x")
+            self.assertEqual(list(path.parent.glob("*.part")), [])
+            self.assertFalse(path.exists())
