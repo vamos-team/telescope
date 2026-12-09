@@ -130,7 +130,7 @@ def compute(
         if prv is not None:
             pairs.append((prv, cur))
 
-    period_moves: list[tuple[float, dict[str, Any]]] = []
+    period_moves: list[tuple[tuple[bool, float], dict[str, Any]]] = []
     for prv, cur in pairs:
         unit = cur["unit"]
         if unit == "%":
@@ -145,7 +145,9 @@ def compute(
             f"{cur['company']} {cur['label']}: {line_period(prv)} {fmt(prv['value'])} → "
             f"{line_period(cur)} {fmt(cur['value'])}{cur['unit']} ({change})"
         )
-        period_moves.append((ratio, {
+        # 전년 대비 증감 카드의 사실은 그 카드를 고른 이유라 상한에 밀리지 않게 앞에 둔다
+        is_yoy = str(cur.get("group", "")).startswith(YOY_GROUP)
+        period_moves.append(((is_yoy, ratio), {
             "kind": "period", "text": text, "cite": latest["cite"], "inputs": [prv["cite"], cur["cite"]],
             "value": diff, "unit": unit, "publishedDate": latest["publishedDate"],
         }))

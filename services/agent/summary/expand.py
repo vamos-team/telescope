@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -40,6 +41,7 @@ BIL_UNIT = "십억원"
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
 EMPTY_EVIDENCE_MESSAGE = "요약할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요."
 DASH_WARNING = "다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."
+YOY_NO_PRIOR_WARNING = "전년 대비 증감 카드에 전년 값이 없어 증감 없이 그해 값만 근거로 썼습니다."
 TOO_MANY_LINES_MESSAGE = "고른 근거가 너무 많습니다. 카드를 줄여 주세요."
 EDIT_CONFLICT_WARNING = "같은 공시 셀을 카드마다 다른 값으로 고친 셀은 어느 값인지 정할 수 없어 근거에서 뺐습니다."
 
@@ -372,7 +374,16 @@ def expand(
                 skipped.append({"cardId": cid, "reason": e.reason})
                 continue
             card_cites[cid] = set()
-            for cite, line in _dash_lines(card, args, spec, as_of).items():
+            dash_lines = _dash_lines(card, args, spec, as_of)
+            # 전년 대비 증감은 compute가 이웃한 해끼리 계산한다. 판에 한 해만 있으면 계산할 짝이 없다
+            years = defaultdict(set)
+            for line in dash_lines.values():
+                if line.get("value") is not None:
+                    years[line["label"]].add(str(line["period"]))
+            if args["kind"] == "yoy_heat" and not any(len(y) > 1 for y in years.values()) \
+                    and YOY_NO_PRIOR_WARNING not in warnings:
+                warnings.append(YOY_NO_PRIOR_WARNING)
+            for cite, line in dash_lines.items():
                 # _dash_lines는 금액 단위를 십억원으로 적는다. 값은 억원으로 받았으므로 단위 이름만 맞춘다
                 unit = UNIT if line.get("unit") == BIL_UNIT else line.get("unit")
                 lines[cite] = {**line, "cardId": cid, "unit": unit}

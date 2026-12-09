@@ -1388,3 +1388,38 @@ def test_year_end_point_value_may_be_written_as_year_end():
     result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells),
                            llm=lambda m, s: _draft(claims=claims))
     assert _texts(result) == ["SKT 2025년 말 부채총계는 300,000.0억원이다", "SKT 2025년 4분기 말 부채총계는 300,000.0억원이다"]
+
+
+def test_yoy_heat_card_with_one_year_warns_and_yoy_facts_survive_the_cap(monkeypatch):
+    """판에 한 해만 있으면 전년 대비 증감을 계산할 짝이 없어 경고한다(로컬 1년 적재에서 그해 값만 쓰인 원인).
+    두 해가 있으면 전년 대비 증감 사실은 사실 상한에 밀리지 않는다."""
+    panel = "v2:yoy_heat:KT:y:consolidated:eok"
+    pt = lambda v, pub: {"value": v, "cites": [f"[{KT}#r2c0]"], "published_date": pub, "cites_complete": True}
+
+    def spec(labels, points):
+        return lambda ctx, args: {"kind": "yoy_heat", "title": "KT 주요 지표 전년 대비 증감", "basis": "consolidated",
+                                  "labels": labels, "series": [{"name": "영업이익", "company": "KT", "format": "amount",
+                                                                "mark": "bar", "points": points}]}
+
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        return _draft(body=f"KT 2025년 영업이익은 24,691.3억원이었다 {seen['lines'][-1]['cite']}.")
+
+    card = [{"id": "d1", "kind": "dash", "panel": panel}]
+    one = SummarySources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None,
+                         charts=spec(["2025"], [pt(24691.3, "2026-03-23")]))
+    result = build_summary(_ctx(), _payload(selected=["d1"], cards=card), sources=one, llm=fake_llm)
+    assert "전년 대비 증감 카드에 전년 값이 없어 증감 없이 그해 값만 근거로 썼습니다." in result["meta"]["warnings"]
+
+    monkeypatch.setattr("summary.compute.MAX_PERIOD_FACTS", 1)
+    two = SummarySources(tables=lambda c, dv, card: list(_sample_cells().get(card["tableId"], [])),
+                         doc_card=lambda c, d, card: None,
+                         charts=spec(["2024", "2025"], [pt(24000.0, "2025-03-11"), pt(24691.3, "2026-03-23")]))
+    seen.clear()
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "d1"], cards=[TABLE_SKT, *card]), sources=two,
+                           llm=fake_llm)
+    assert [f["text"] for f in seen["facts"] if "→" in f["text"]] == [
+        "KT 영업이익: 2024년 24,000.0 → 2025년 24,691.3억원 (증감 +691.3억원, +2.9%)"]
+    assert not any("전년 값이 없어" in w for w in result["meta"]["warnings"])
