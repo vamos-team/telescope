@@ -133,7 +133,7 @@ class SummaryServiceTest {
         SummaryRun run = runRepository.findById(response.summaryId()).orElseThrow();
         assertThat(run.getJobId()).isEqualTo(response.jobId());
         assertThat(run.getAsOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));  // 캔버스 분기 끝
-        assertThat(run.getInstruction()).isEqualTo("SKT 감가상각비 흐름을 세 줄로");
+        assertThat(run.getInstruction()).isNull();  // 지시는 받지 않는다(#660, #663)
         assertThat(run.getSelectedCardIds()).contains("t1").contains("c1");
         assertThat(run.getAllowedDocuments()).contains("41").contains("\"documentId\": \"17\"")
                 .contains("\"publishedDate\": \"2026-02-10\"");  // 카드 구성과 같은 모양
@@ -146,7 +146,7 @@ class SummaryServiceTest {
         SummaryRequest sent = ai.started;
         assertThat(sent.summaryRunId()).isEqualTo(run.getId().toString());
         assertThat(sent.asOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));
-        assertThat(sent.instruction()).isEqualTo("SKT 감가상각비 흐름을 세 줄로");
+        assertThat(sent.instruction()).isNull();
         assertThat(sent.selectedCardIds()).containsExactly("t1", "c1");
         assertThat(sent.allowedDocuments()).extracting(d -> d.documentVersionId()).containsExactly("41", "42");  // 허용 문서는 캔버스 전체 규칙(분석과 같음)
         assertThat(sent.canvas().cards()).hasSize(8);  // 비교 카드의 원본 표와 연결을 agent가 찾는다
@@ -164,13 +164,11 @@ class SummaryServiceTest {
     }
 
     @Test
-    void 지시가_비었거나_길거나_고른_카드가_없거나_많거나_중복되거나_캔버스에_없으면_계약_문구로_C001() {
+    void 고른_카드가_없거나_많거나_중복되거나_캔버스에_없으면_계약_문구로_C001() {
         List<String> many = java.util.stream.IntStream.rangeClosed(0, SummaryStartRequest.CARDS_MAX)
                 .mapToObj(i -> "c" + i).toList();
         Map<SummaryStartRequest, String> bad = new LinkedHashMap<>();
-        bad.put(request("   ", "t1"), "어떻게 정리할지 지시를 입력해 주세요.");
-        bad.put(request(" " + "가".repeat(SummaryStartRequest.INSTRUCTION_MAX + 1), "t1"), "지시는 2000자 이하로 입력해 주세요.");
-        bad.put(request("지시"), "정리할 근거 카드를 하나 이상 골라 주세요.");
+        bad.put(request("지시"), "요약할 근거 카드를 하나 이상 골라 주세요.");
         bad.put(new SummaryStartRequest(canvasId, many, "지시"), "한 번에 고를 수 있는 카드는 최대 50개입니다.");
         bad.put(request("지시", "t1", "t1"), "같은 카드를 두 번 고를 수 없습니다.");
         bad.put(request("지시", "t1", "gone"), "고른 카드가 캔버스에 없습니다. 캔버스를 새로 고친 뒤 다시 골라 주세요.");
@@ -179,11 +177,15 @@ class SummaryServiceTest {
                 .hasMessage(message)
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT));
         assertThat(ai.started).isNull();
+    }
 
-        // 앞뒤 공백을 뺀 코드 포인트 수로 본다(BMP 밖 글자도 한 글자)
-        String emoji = "😀".repeat(SummaryStartRequest.INSTRUCTION_MAX);
-        summaryService.start(editor, request("  " + emoji + "  ", "t1"), "web");
-        assertThat(ai.started.instruction()).isEqualTo(emoji);
+    @Test
+    void 지시는_받지_않는다_예전_클라이언트가_보내도_무시하고_비거나_길어도_거절하지_않는다() {
+        for (String instruction : new String[]{null, "   ", "가".repeat(3000), "세 줄로"}) {
+            SummaryStartResponse response = summaryService.start(editor, request(instruction, "t1"), "web");
+            assertThat(ai.started.instruction()).isNull();
+            assertThat(runRepository.findById(response.summaryId()).orElseThrow().getInstruction()).isNull();
+        }
     }
 
     @Test
@@ -250,7 +252,7 @@ class SummaryServiceTest {
                 ordered("source", "c1", "target", "t2", "memo", null));
 
         assertThat(summaryService.list(viewer, canvasId)).singleElement().satisfies(s -> {
-            assertThat(s.instruction()).isEqualTo("세 줄로");
+            assertThat(s.instruction()).isNull();
             assertThat(s.title()).isEqualTo("SKT 감가상각비 정리");
             assertThat(s.selectedCardIds()).containsExactly("t1", "c1", "m1", "d1");
             assertThat(s.status()).isEqualTo(JobStatus.SUCCEEDED);
@@ -330,6 +332,31 @@ class SummaryServiceTest {
         assertThat(running.evidenceCards()).extracting(c -> c.get("id")).containsExactly("t1");  // 스냅샷은 시작 때부터 있다
         assertThat(summaryService.list(viewer, canvasId)).singleElement()
                 .satisfies(s -> assertThat(s.title()).isNull());
+    }
+
+    @Test
+    void 주장이_없는_결과_v2는_cite만_다시_확인하고_차트를_주장과_잇지_않는다() {
+        SummaryStartResponse response = start();
+        Map<String, Object> chart = chart("ch1", "SKT", List.of(), "2026-03-18");
+        chart.remove("claimIndexes");
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("body", "감가상각비가 줄었다 " + T1_CELL + ".");
+        summary.put("cites", List.of(cite(T1_CELL, "t1", "2026-03-18"), cite(T3_CELL, "t3", "2026-03-20")));
+        summary.put("charts", List.of(chart));
+        summary.put("companies", List.of("SKT"));
+        ai.status = new JobStatusResponse("ext-s", AiJobStatus.SUCCEEDED,
+                Map.of("schemaVersion", 2, "summary", summary, "meta", Map.of()), null);
+
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        SummaryResponse shown = summaryService.get(viewer, response.summaryId());
+        Map<?, ?> saved = (Map<?, ?>) ((Map<?, ?>) shown.result()).get("summary");
+        assertThat(saved.containsKey("claims")).isFalse();
+        assertThat((List<?>) saved.get("charts")).hasSize(1);  // 주장이 없어도 차트는 남는다
+        assertThat(shown.droppedChartCount()).isZero();
+        assertThat(shown.droppedCiteCount()).isEqualTo(1);     // 고르지 않은 t3 근거
+        // 제목도 주장도 없으면 목록 제목은 "근거 요약"
+        assertThat(summaryService.list(viewer, canvasId)).singleElement()
+                .satisfies(item -> assertThat(item.title()).isEqualTo(SummaryService.UNTITLED));
     }
 
     /** 결과 저장 실패는 다음 조회에서 다시 시도하고 한도(테스트는 2번)에서 실패로 끝낸다. */
@@ -506,6 +533,11 @@ class SummaryServiceTest {
                 throw startError;
             }
             return new JobStartResponse("ext-s");
+        }
+
+        @Override
+        public JobStartResponse startAnalystView(com.telescope.research.infra.python.AnalystViewRequest request) {
+            throw new UnsupportedOperationException();
         }
 
         @Override

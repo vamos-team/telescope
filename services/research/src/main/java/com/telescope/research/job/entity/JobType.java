@@ -10,6 +10,8 @@ public enum JobType {
     EVALUATION,
     /** 정리(#630, docs/ai/agent-summary.md). 대상은 {@code SummaryRun}이 {@code jobId}로 가리킨다 */
     SUMMARY,
+    /** 애널리스트 의견(#657, docs/backend/analyst-view.md). 대상은 {@code AnalystViewRun}이 {@code jobId}로 가리킨다 */
+    ANALYST_VIEW,
     /** 재무 데이터 적재(#135). 대상은 {@code DataSyncRun}이 {@code jobId}로 가리킨다 */
     DATA_SYNC
 }

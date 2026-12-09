@@ -67,8 +67,7 @@ public class SummaryRun extends BaseTimeEntity {
     @Column(nullable = false)
     private String createdSource;
 
-    /** 정리 지시(앞뒤 공백을 지운 값). */
-    @Column(nullable = false)
+    /** 정리 지시(앞뒤 공백을 지운 값). 정리 Agent 재설계(#660, #663) 뒤의 실행은 비어 있다. */
     private String instruction;
 
     /** cite를 다시 확인한 결과 JSON({@code schemaVersion}, {@code summary}, {@code meta}). 작업이 끝나기 전에는 비어 있다. */
@@ -105,7 +104,7 @@ public class SummaryRun extends BaseTimeEntity {
                 Objects.requireNonNull(canvasSnapshot), Objects.requireNonNull(asOfDate), dataVersionId,
                 Objects.requireNonNull(allowedDocuments), Objects.requireNonNull(selectedCardIds),
                 Objects.requireNonNull(jobId), Objects.requireNonNull(requestedBy),
-                Objects.requireNonNull(createdSource), Objects.requireNonNull(instruction));
+                Objects.requireNonNull(createdSource), instruction);
     }
 
     /**

@@ -252,6 +252,11 @@ class AnalysisResultHandlerTest {
         }
 
         @Override
+        public JobStartResponse startAnalystView(com.telescope.research.infra.python.AnalystViewRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public JobStartResponse startEvaluation(com.telescope.research.infra.python.EvaluationRequest request) {
             throw new UnsupportedOperationException();
         }
