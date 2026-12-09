@@ -1,4 +1,4 @@
-"""공용 문서(IR·잠정실적)와 뉴스 카드를 근거 줄로 펼친다(#668, docs/ai/agent-summary.md 6장 ①).
+"""공용 문서(IR·잠정실적)와 뉴스 카드를 근거 줄로 펼친다(#660, docs/ai/agent-summary.md 6장 ①).
 
 - 공용 문서: 쪽(IR)·절(잠정실적) 하나가 근거 줄 하나다. cite는 `[doc:{documentVersionId}#{unitId}]`(화면이 그 쪽을 강조한다).
   글은 그 쪽 표의 행(열 이름·단위를 붙인 글)을 먼저, 문장을 뒤에 둔다. IR 문장·IR 표 행 만들기는 질문 생성(prediction)의

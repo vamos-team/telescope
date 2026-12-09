@@ -326,7 +326,7 @@ def verify(
     ]
     subject = [lines[c] for c in ordered]
 
-    # 낸 근거가 본문에 하나도 인용되지 않은 카드는 쓰지 못한 카드로 옮긴다(#668). 화면은 skippedCards를 뺀 카드에서만
+    # 낸 근거가 본문에 하나도 인용되지 않은 카드는 쓰지 못한 카드로 옮긴다(#660). 화면은 skippedCards를 뺀 카드에서만
     # 근거 선을 그으므로, 분량 때문에 빠진 카드가 근거로 쓴 것처럼 이어지지 않는다
     cited = set(ordered)
     not_cited = [cid for cid in used_card_ids if (card_cites or {}).get(cid) is not None and not card_cites[cid] & cited]

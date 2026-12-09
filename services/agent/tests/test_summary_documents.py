@@ -1,4 +1,4 @@
-"""요약 에이전트의 공용 문서(IR·잠정실적)·뉴스 카드 펼치기(#668, docs/ai/agent-summary.md 6장 ①)."""
+"""요약 에이전트의 공용 문서(IR·잠정실적)·뉴스 카드 펼치기(#660, docs/ai/agent-summary.md 6장 ①)."""
 
 from __future__ import annotations
 

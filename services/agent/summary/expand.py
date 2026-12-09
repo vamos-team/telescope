@@ -53,7 +53,7 @@ class SummarySources:
     charts: ChartSource | None = None
     # 공용 문서(IR·잠정실적) 원문 자료 함수. 없으면 공용 문서 카드를 PUBLIC_DOC_NOT_SUPPORTED로 건너뛴다
     public_doc: PublicDocSource | None = None
-    # 뉴스 기사 하나를 여는 자료 함수. 기사 조회 API가 설계되기 전(#668)에는 운영에서 넣지 않아 뉴스 카드는
+    # 뉴스 기사 하나를 여는 자료 함수. 기사 조회 API가 설계되기 전(#660)에는 운영에서 넣지 않아 뉴스 카드는
     # NEWS_NOT_SUPPORTED로 건너뛴다. 시험은 가짜 함수를 넣는다
     news: NewsSource | None = None
 
@@ -305,7 +305,7 @@ def expand(
                 continue
             kind_of_doc = public_kind(doc)
             if kind_of_doc is not None:
-                # 공용 문서(#668): IR·잠정실적은 쪽·절마다 근거 줄. 정기공시(dart)는 길고 요약이 AI 글이라 아직 쓰지 않는다
+                # 공용 문서(#660): IR·잠정실적은 쪽·절마다 근거 줄. 정기공시(dart)는 길고 요약이 AI 글이라 아직 쓰지 않는다
                 if kind_of_doc == "dart":
                     skip(cid, "DART_NOT_SUPPORTED", DART_WARNING)
                     continue
