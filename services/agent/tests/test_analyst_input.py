@@ -107,7 +107,8 @@ class FakeCall:
         if name == "get_document_unit":
             vid, unit = args["document_version_id"], args["unit_id"]
             if unit == "p1":
-                return {"text": "\n".join(self.sentences) + f"\n{vid}#t1", "table_ids": [f"{vid}#t1"], "truncated": False,
+                marks = f"[원문 표 {vid}#t1] 연결손익계산서\n[VLM 판독, 확인 필요] [원문 표 {vid}#vp4-1-1] 영업이익 표"
+                return {"text": "\n".join(self.sentences) + "\n" + marks, "table_ids": [f"{vid}#t1"], "truncated": False,
                         "next_start_char": None}
             return {"text": "2쪽 영업이익은 증가했다.", "table_ids": [], "truncated": False, "next_start_char": None}
         if name == "get_document_table":
@@ -165,6 +166,13 @@ def test_card_path_builds_model_input_from_selected_cards():
     assert ai.inp.lever.mode == "AUTO" and ai.inp.lever.angle_weights is None
     assert ai.inp.input_1_dashboard.current_price is None
     assert ai.inp.prev_report is None and ai.inp.input_1_dashboard.prelim is None
+
+
+def test_table_placeholders_are_not_model_sentences():
+    ai, _ = _run_cards()
+
+    assert not any("원문 표" in c.text or "VLM" in c.text for c in ai.inp.input_2_chunks)
+    assert "원문 표" not in ai.evidence["[doc:41]"]["text"]
 
 
 def test_price_history_and_current_price_come_from_the_tool():

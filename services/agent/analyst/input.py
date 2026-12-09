@@ -51,7 +51,7 @@ SKIP_KINDS = {
     "analyst_view": "ANALYST_VIEW_NOT_SUPPORTED",
 }
 CORP_COMPANY = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+", "00243988": "SKB"}
-_TABLE_MARK = re.compile(r"^\[?[^\s\]]+#[tv][\w-]+\]?$")
+_TABLE_MARK = re.compile(r"^(\[VLM[^\]]*\]\s*)?\[원문 표 [^\]]+\]")
 
 
 @dataclass(frozen=True)
