@@ -1215,10 +1215,13 @@ export const useCanvas = defineStore("canvas", {
     notMyMemo(id?: number, name?: string) { if (this.ownsMemo(id, name)) return false; this.error = "다른 사람이 단 메모는 고치거나 지울 수 없습니다."; return true; },
     /** 카드·연결 ID. 여러 사람이 동시에 만들어도 겹치지 않게 UUID로 만든다(docs/backend/canvas.md D1). */
     newId() { this.seq++; return crypto.randomUUID(); },
-    /** planRunId: AI 카드 구성 실행 번호(배치안으로 놓을 때). 카드에 남기고 서버 이벤트에 cardPlanRunId로 싣는다(#569) */
-    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }, planRunId?: number) {
+    /**
+     * planRunId: AI 카드 구성 실행 번호(배치안으로 놓을 때). 카드에 남기고 서버 이벤트에 cardPlanRunId로 싣는다(#569)
+     * presetId: 서버에 먼저 알린 카드 ID(연간 결과 캔버스 옮기기 #679는 화면이 만든 UUID를 요청에 싣고 같은 ID로 add_card를 보낸다)
+     */
+    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }, planRunId?: number, presetId?: string) {
       if (this.blocked()) return "";
-      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      const id = presetId ?? this.newId(), o = cardOrigin(undefined, planRunId);
       this.cards.push({ ...o, id, kind: "table", tableId, rows, cols, vcol, edits: {}, sort: null, checked: false, ...pos });
       this.emit({ type: "add_card", card_id: id, table_id: tableId, rows, cols, ...o });
       if (vcol !== cols[0]) this.emit({ type: "select_period", card_id: id, c: vcol });

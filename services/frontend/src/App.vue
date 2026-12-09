@@ -29,7 +29,7 @@ import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } fro
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
 import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
-import { analystViewText, ANALYST_COMPANIES, companyChoices, isIrOrNewsCard, linkTargets } from "./components/analystView";
+import { analystViewText, ANALYST_COMPANIES, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -45,7 +45,7 @@ import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard }
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
 import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
-import { analystViewRuns, cacheAnalystView, requestAnalystView } from "./sync/analystView";
+import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
 import { applyPromptLayout, requestPromptLayout, type PlacedLinkReason, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api, KIND_LABEL } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
@@ -410,9 +410,9 @@ async function place(items: Pick[], at: { x: number; y: number }) {
   }
 }
 /**
- * 둘러보기 연간 인사이트(#658 · backend #669): 근거 표 셀(evidenceTables { tableId, rows, cols })마다 표 카드를 왼쪽에 세로로 놓고,
- * 그 오른쪽에 애널리스트 Agent 카드를 놓아 근거 표 → 의견 카드로 잇는다. 모두 같은 동기 실행이라 한 묶음 이벤트 · 되돌리기 한 번이다.
- * 서버 캔버스에는 연간 결과(analystInsightId)를 가리키는 카드 이벤트가 아직 없어(add_analyst_view는 캔버스 실행 번호만 받음) 근거 표만 놓고 알린다.
+ * 둘러보기 연간 인사이트(#658 · backend #669 · #679): 근거 표 셀(evidenceTables { tableId, rows, cols })마다 표 카드를 왼쪽에 세로로 놓고,
+ * 그 오른쪽에 애널리스트 Agent 카드를 놓아 근거 표 → 의견 카드로 잇는다. 카드 이벤트는 모두 같은 동기 실행이라 한 묶음 · 되돌리기 한 번이다.
+ * 서버 캔버스는 먼저 연간 결과를 그 캔버스의 실행으로 옮긴 뒤(placeInsightOnServer) 돌려받은 실행 번호로 카드를 놓는다.
  *
  * @return 다음 항목을 놓을 x(결과를 못 읽었으면 undefined)
  */
@@ -420,16 +420,45 @@ function placeAnalyst(runId: string, at: { x: number; y: number }): number | und
   const run = analystViewRuns[runId];
   if (typeof run !== "object") return;
   const size = defaultCardSize("table");
-  const ids = (run.evidenceTables ?? []).map((tb, i) => cv.addTableCard(tb.tableId, tb.rows, tb.cols, tb.cols[0], { x: at.x, y: at.y + i * (size.height + 40) })).filter(Boolean);
-  const vx = ids.length ? at.x + size.width + 80 : at.x;
-  if (SYNC_MODE === "server") {
-    showAgentResult(ids.length ? `근거 표 ${ids.length}개를 놓았어요. 연간 애널리스트 Agent 카드는 서버 연결 뒤에 함께 놓여요.` : "연간 애널리스트 Agent 카드는 아직 캔버스에 놓을 수 없어요.");
-    if (ids[0]) setTimeout(() => focusCard(ids[0]), 200);
-    return vx;
-  }
+  const tables = run.evidenceTables ?? [];
+  const vx = tables.length ? at.x + size.width + 80 : at.x;
+  const next = vx + defaultCardSize("analyst_view").width + 80;
+  if (SYNC_MODE === "server") { void placeInsightOnServer(run, at); return next; }
+  const ids = tables.map((tb, i) => cv.addTableCard(tb.tableId, tb.rows, tb.cols, tb.cols[0], { x: at.x, y: at.y + i * (size.height + 40) })).filter(Boolean);
   const id = cv.addAnalystView(/^[1-9]\d*$/.test(runId) ? Number(runId) : runId, analystViewText(run), ids, { x: vx, y: at.y });
   if (id) setTimeout(() => focusCard(id), 200);
-  return vx + defaultCardSize("analyst_view").width + 80;
+  return next;
+}
+/**
+ * 서버 캔버스에서 연간 결과 놓기(#679): 표 카드 ID를 먼저 만들어 `POST /analyst-insights/{id}/to-canvas`로 캔버스 실행을 만들고,
+ * 돌려받은 실행 번호로 표 카드(add_card) · 애널리스트 Agent 카드(add_analyst_view) · 근거 선(add_link)을 한 묶음으로 보낸다.
+ * 서버가 거절하면(P006 결과 없음 · P007 캔버스 기준 시점보다 뒤 등) 카드를 놓지 않고 서버 문구를 말풍선으로 알린다.
+ */
+async function placeInsightOnServer(run: AnalystViewRun, at: { x: number; y: number }) {
+  if (agentBusy.value || !cv.canEdit) return;
+  const sid = cv.sessionId, cid = cv.canvasId;
+  const tables = run.evidenceTables ?? [];
+  const cards = tables.map((tb) => ({ id: crypto.randomUUID(), ...tb }));
+  agentFeedback.value = null; showAgentResult("연간 결과를 캔버스로 옮기는 중이에요.");
+  try {
+    const moved = await moveInsightToCanvas(run.id, cid, cards);
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    const size = defaultCardSize("table");
+    const ids = cards.map((c, i) => cv.addTableCard(c.tableId, c.rows, c.cols, c.cols[0], { x: at.x, y: at.y + i * (size.height + 40) }, undefined, c.id)).filter(Boolean);
+    const vx = ids.length ? at.x + size.width + 80 : at.x;
+    const cardId = cv.addAnalystView(Number(moved.id), analystViewText(moved), linkTargets(moved, cv.cards), { x: vx, y: at.y });
+    if (!cardId) { agentFeedback.value = { kind: "error", text: cv.error || "애널리스트 Agent 카드를 캔버스에 놓지 못했습니다." }; return; }
+    const saved = await saveAiCard();
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    if (saved === "rejected") { agentFeedback.value = { kind: "error", text: aiRejected("analyst_view") }; return; }
+    if (saved === "retry") { aiSaveFailed.value = { kind: "analyst_view", cardId }; agentFeedback.value = { kind: "error", text: aiSaveError("analyst_view") }; return; }
+    showAgentResult(`연간 결과를 캔버스로 옮겼어요${ids.length ? `(근거 표 ${ids.length}개)` : ""}.`);
+    setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
+  } catch (err) {
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    showAgentResult("");
+    agentFeedback.value = { kind: "error", text: analystViewErrorMessage(err) };
+  }
 }
 function onDrop(e: DragEvent) {
   const raw = e.dataTransfer?.getData("application/x-canvas"); if (!raw) return;

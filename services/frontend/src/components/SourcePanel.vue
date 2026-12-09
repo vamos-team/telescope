@@ -11,7 +11,7 @@ import { ref, watch, computed, nextTick, onBeforeUnmount } from "vue";
 import { api, companyLabel, NEWS_LIST_LIMIT, defaultDocQuarter, defaultFilingVersion, docAfterCutoff, docQuarter, docQuarters, docTitle, filingAfterCutoff, filingQuarter, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
 import { displayQuarter, quarterIndex } from "../local/period";
 import { useCanvas } from "../stores/canvas";
-import { FILING_SYNC_MODE, SYNC_MODE } from "../sync/config";
+import { FILING_SYNC_MODE } from "../sync/config";
 import { PEERS, type FinPeriod, type Peer } from "../local/dart";
 import { BROWSE_SECTIONS, SOURCE_TABS, panelOf, v2PanelId, type BrowseParams, type SourceTab, type V2Kind } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
@@ -73,8 +73,8 @@ function loadInsight() {
 watch(browseCo, loadInsight, { immediate: true });
 const insightRun = computed(() => (typeof insight.value === "object" && insight.value.status === "READY" ? insight.value.run : null));
 const insightStatus = computed(() => (typeof insight.value === "object" ? insight.value.status : insight.value));
-// 서버 캔버스에는 연간 결과를 가리키는 카드 이벤트가 아직 없어 근거 표만 놓는다(App.vue placeAnalyst, PR 요청 사항)
-const INSIGHT_DROP_NOTE = SYNC_MODE === "server" ? "캔버스로 옮기면 근거 표 카드가 놓여요(의견 카드는 서버 연결 뒤에 함께 놓여요)" : "캔버스로 옮기면 근거 표 카드와 함께 놓여요";
+// 캔버스로 옮기면 의견 카드와 근거 표 카드를 함께 놓는다(서버 캔버스는 #679 to-canvas로 캔버스 실행을 만든 뒤, App.vue placeAnalyst)
+const INSIGHT_DROP_NOTE = "캔버스로 옮기면 근거 표 카드와 함께 놓여요";
 const analystPick = (r: AnalystViewRun): Pick => ({ key: `analyst:${r.id}`, label: r.title || "애널리스트 Agent", tag: "애널리스트 Agent", src: "ai", kind: "analyst", runId: r.id });
 const selectPanel = (id: string, e: MouseEvent) => { if (!inner(e)) pickedPanel.value = id; };
 // 헤더 목차: 두 탭 모두 [data-sec] 섹션을 한 스크롤에 두고, 지금 보이는 섹션을 강조한다

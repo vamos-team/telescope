@@ -661,6 +661,16 @@ export function getAnalystInsight(company: string, year: number, signal?: AbortS
   return call("GET", `/analyst-insights?company=${encodeURIComponent(company)}&year=${year}`, undefined, signal);
 }
 
+/**
+ * POST /analyst-insights/{id}/to-canvas(backend 7.11, #679): 연간 결과를 그 캔버스의 애널리스트 Agent 실행(7.10)으로 복사한다(AI를 다시 부르지 않음).
+ * cards는 함께 놓을 근거 표 카드(화면이 만든 UUID와 결과 evidenceTables 안의 셀). 화면은 같은 ID로 add_card, 돌려받은 analystViewId로 add_analyst_view를 한 묶음으로 보낸다.
+ * 오류: 409 P006(결과 없음) · P007(캔버스 기준 시점보다 뒤), 400 C001, 403 K002 등은 서버 문구 그대로 보인다.
+ */
+export function insightToCanvas(insightId: number, canvasId: string, cards: { id: string; tableId: string; rows: number[]; cols: number[] }[], signal?: AbortSignal): Promise<{ jobId: number; analystViewId: number }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", `/analyst-insights/${insightId}/to-canvas`, { canvasId: Number(canvasId), cards }, signal);
+}
+
 /** GET /analyst-views/{id}: 애널리스트 의견 결과 하나(그 캔버스 보기 권한 이상). */
 export function getAnalystView(id: string | number, signal?: AbortSignal): Promise<ServerAnalystViewResponse> {
   return call("GET", `/analyst-views/${encodeURIComponent(String(id))}`, undefined, signal);

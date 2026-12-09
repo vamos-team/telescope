@@ -5,7 +5,7 @@ import { evidenceOf } from "../components/summaryCard";
 import { annualAnalystView, loadLocalAnalystView, runLocalAnalystView } from "../local/analystViewMock";
 import type { Card, Link } from "../stores/canvas";
 import { ANALYST_VIEW_SYNC_MODE, SYNC_MODE, type SyncMode } from "./config";
-import { getAnalystInsight, getAnalystView, startAnalystView, waitJob, type Job, type ServerAnalystInsightResponse, type ServerAnalystViewResponse } from "./http";
+import { getAnalystInsight, getAnalystView, insightToCanvas, startAnalystView, waitJob, type Job, type ServerAnalystInsightResponse, type ServerAnalystViewResponse } from "./http";
 import { toLocalCard } from "./snapshot";
 
 const OPINIONS: readonly Opinion[] = ["BUY", "HOLD", "SELL"];
@@ -92,6 +92,23 @@ export async function loadAnnualAnalystView(company: string, year: number, mode:
   const run = annualAnalystView(company, year);
   cacheAnalystView(run);
   return { status: "READY", run };
+}
+
+/**
+ * 연간 결과를 캔버스로 옮긴다(#679): 연간 결과를 그 캔버스의 애널리스트 Agent 실행으로 복사하고, 그 실행 결과를 읽어 둔다.
+ * 돌려받은 실행은 캔버스에서 만든 실행과 같아서 카드 조회 · 다시 생성 · 근거 바뀜 판정이 그대로 동작한다.
+ *
+ * @param insightRunId 둘러보기 결과의 화면 실행 번호(`insight-{analystInsightId}`)
+ * @param cards 함께 놓을 근거 표 카드(화면이 만든 UUID + 결과 evidenceTables의 셀). 같은 ID로 add_card를 보낸다
+ * @return 캔버스 실행 결과(실행 번호는 analystViewId)
+ */
+export async function moveInsightToCanvas(insightRunId: string, canvasId: string, cards: { id: string; tableId: string; rows: number[]; cols: number[] }[], signal?: AbortSignal): Promise<AnalystViewRun> {
+  const m = /^insight-([1-9]\d*)$/.exec(insightRunId);
+  if (!m) throw new Error("서버의 연간 결과만 캔버스로 옮길 수 있어요.");
+  const { analystViewId } = await insightToCanvas(Number(m[1]), canvasId, cards, signal);
+  const run = toAnalystViewRun(await getAnalystView(analystViewId, signal));
+  cacheAnalystView(run);
+  return run;
 }
 
 /** 읽어 둔 애널리스트 의견 결과(실행 번호 → 결과). 결과는 바뀌지 않으므로 한 번 읽으면 다시 읽지 않는다. */
