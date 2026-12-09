@@ -37,7 +37,6 @@ python -m loaders.statements <새 DuckDB 경로> 00159023 00243988 00190321 0023
 | 옵션 | 뜻 |
 |---|---|
 | `--raw-dir` | 원본 폴더. 기본은 저장소 루트의 `data/raw` |
-| `--taxonomy` | DART 택소노미 폴더. 기본은 `<raw-dir>/dart_taxonomy` |
 | `--no-embed` | 임베딩 모델 없이 돈다. 문서 줄은 이름이 같은 것만 붙이고, 후보 계정명 단계를 건너뛴다 |
 | `--supplement-xml` | 유형자산 증감표 보충(5.9)을 DART 원문 XML에서 한다 |
 
@@ -45,11 +44,11 @@ python -m loaders.statements <새 DuckDB 경로> 00159023 00243988 00190321 0023
 - 보고서 기간은 2020.12 ~ 2026.09로 거른다(`plan.PERIOD_FROM`, `PERIOD_TO`).
 - 새 파일은 `<경로>.tmp`에 만들고 검증(6장)을 통과해야 그 경로로 바꾼다. 실패하면 기존 파일은 그대로다.
 
-재무 데이터 적재 배치는 `loaders.xbrl.load(out, zips, taxonomy_dir)`를 부른다. 같은 모양으로 부를 수 있는 `loaders.statements.store.load_zips(out, zips, taxonomy_dir)`가 있다. zip이 놓인 원본 폴더에서 XBRL 없음 표시와 원문 XML도 함께 읽고, 보고서 기간으로 거르지 않는다. 반환에는 기존과 같은 키(`filings`, `replaced`, `skipped_private`, `path`)가 들어 있다. 배치가 이것을 부르게 바꾸는 일은 job-shell 담당의 몫이다(9장).
+재무 데이터 적재 배치는 `loaders.sync.load`를 거쳐 `loaders.statements.store.load_zips(out, zips, corp_codes)`를 부른다. 옛 적재기 `loaders.xbrl.load(out, zips)`도 같은 택소노미 JSON을 읽는다. zip이 놓인 원본 폴더에서 XBRL 없음 표시와 원문 XML도 함께 읽고, 보고서 기간으로 거르지 않는다. 반환에는 기존과 같은 키(`filings`, `replaced`, `skipped_private`, `path`)가 들어 있다. 배치가 이것을 부르게 바꾸는 일은 job-shell 담당의 몫이다(9장).
 
 ## 3. 입력 파일
 
-받는 일은 수집기가 하고, 적재기는 받아 둔 파일만 읽는다(네트워크를 쓰지 않는다).
+받는 일은 수집기가 하고, 적재기는 받아 둔 파일과 코드 옆 택소노미 JSON(5.10)만 읽는다(네트워크를 쓰지 않는다).
 
 | 파일 | 내용 |
 |---|---|
@@ -57,7 +56,6 @@ python -m loaders.statements <새 DuckDB 경로> 00159023 00243988 00190321 0023
 | `raw/dart_xbrl/<고유번호>/<접수번호>_<보고서코드>.noxbrl` | XBRL이 없는 공시의 표시(JSON: 접수번호, 보고서코드, 기간, 보고서 이름, OpenDART 응답) |
 | `raw/dart_document/<고유번호>/<접수번호>_<보고서코드>.zip` + `.json` | 원문 XML과 공시 정보 |
 | `raw/dart_pdf/<고유번호>/<접수번호>*.pdf` | 원문 PDF. 사람이 넣는다(수집하지 않는다) |
-| `raw/dart_taxonomy/…` | 받은 XBRL이 참조하는 DART 택소노미 스키마와 이름표 |
 
 수집기(`collectors/dart_xbrl.py`)가 하는 일:
 
@@ -308,12 +306,13 @@ encode(pdf_path: Path, meta: dict) -> bytes
 
 ### 5.10 택소노미 파일 (`taxonomy.py`)
 
-코드 옆에 두 파일을 둔다.
+코드 옆에 세 파일을 둔다. 적재는 DART 사이트에서 택소노미를 받지 않고 이 파일만 읽는다(#708).
 
 | 파일 | 내용 | 만드는 명령 |
 |---|---|---|
 | `taxonomy.json` | 금감원 DART 재무제표 표준계정과목체계(OpenDART `xbrlTaxonomy.json`) 26종. 어느 계정이 표준인지의 기준 | `python -m loaders.statements.taxonomy forms <xbrlTaxonomy JSON 폴더>` |
 | `taxonomy_dart_2019-10-01.json` | DART 택소노미 2019-10-01판의 재무제표 묶음(`role-D2…D6`) 표시 · 계산 구조와 한글 이름표. 5.2에서 쓴다 | `python -m loaders.statements.taxonomy base <DART 택소노미 폴더>` |
+| `taxonomy_concepts.json` | DART 택소노미 여러 판(지금 2019-10-01 · 2022-12-01 · 2024-06-30 · 2026-01-31)의 값 개념마다 기간 종류 · 값 형식 · 언어별 표준 이름표. 표준 이름표(`std_ko`)와 개념 잇기(`_concept_match`)에서 쓴다 | `python -m loaders.statements.taxonomy concepts <DART 택소노미 폴더>` |
 
 - `taxonomy.json`의 원본은 양식(`sj_div`)마다 파일 하나(BS1 … SCE2)다. 값과 이름을 바꾸지 않고 한 파일로 합친다. 줄 순서는 원본(= 양식의 표시 순서) 그대로다.
   `{"source", "bsns_de", "statements": {sj_div: {"desc", "kind", "scope", "rows": [[account_id, label_kor, label_eng, data_tp, ifrs_ref], …]}}}`
@@ -321,6 +320,8 @@ encode(pdf_path: Path, meta: dict) -> bytes
 - `data_tp`: `X` 금액, `(X)` 차감 표시 금액, 없음 = 묶음 제목, `table` · `axis` · `member` · `line items` = 자본변동표 구조.
 - 재무제표 종류의 표준계정은 여러 양식을 합쳐 본다(`POOL`): 손익계산서 줄은 손익계산서 · 단일 포괄손익계산서 · 포괄손익계산서 양식에서 찾는다.
 - 묶음 코드 → 표준 양식 대응(`ROLE_FORM`)은 DART 택소노미의 묶음 이름으로 확인한 것이다.
+- 개념 JSON: `{"versions", "source", "fields": ["period", "vtype", "labels"], "concepts": {개념: [기간 종류, 값 형식, {언어: 이름표}]}}`. `parsers.xbrl_reader.read_taxonomy(폴더)`와 같은 내용이다.
+- 새 판: 공시가 저장소에 없는 판을 쓰면 적재는 멈추지 않고 경고 로그와 결과의 `taxonomy_missing`(판 목록)으로 알린다. 그 판의 개념은 표준 이름표 없이 들어간다. 그때 `python -m collectors.dart_xbrl`로 택소노미를 손으로 받고 위 명령으로 JSON을 다시 만들어 올린다. 판은 1~2년에 한 번 바뀐다.
 - 기본 택소노미 JSON: `{"version", "source", "roles": {묶음 코드: 이름}, "presentation": {묶음 코드: [[부모, 자식, 순서, 이름표 역할], …]}, "calculation": {묶음 코드: [[합계, 항목, 순서, 가중치], …]}, "labels": {개념: {이름표 역할: 한글 이름표}}}`
 
 ## 6. 검증
@@ -394,5 +395,4 @@ SKT(00159023), SKB(00243988), KT(00190321), LGU+(00231363), 보고서 기간 202
 - 배치 연결: job-shell이 `loaders.xbrl.load` 대신 `loaders.statements.store.load_zips`를 부르게 바꾸는 일(담당: backend). 그 전까지 배포 동작은 수집기가 받는 파일이 늘어나는 것 말고는 그대로다.
 - 정정공시 계약: 기존 테이블은 "정정본만", 재무제표 층은 "최초 공시 기본"이다. 읽는 쪽(#265, #263)이 어느 쪽을 쓸지 팀에서 정한다.
 - PDF 인코더(5.9).
-- `loaders/xbrl.py`의 기본 택소노미 경로(`TAXONOMY_DIR`)가 저장소 루트가 아닌 `services/`를 가리킨다(#262의 할 일).
 - #248의 할 일 중 "자연어 적재 플로우로 전달할 API 명세"는 하지 않았다.

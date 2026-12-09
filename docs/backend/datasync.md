@@ -20,7 +20,7 @@
    │  ③ ai/server에 적재 작업 시작 요청 → 접수 markStarted / 거절 markFailed / 응답 못 받음 QUEUED로 두고 ⑥에서 다시 보냄(S12)
    ▼
 [ai/server] (한 번에 적재 하나, S13)
-            ④ 통합 수집기: 회사마다 XBRL·공시 원문·잠정실적·IR 받기 + 택소노미
+            ④ 통합 수집기: 회사마다 XBRL·공시 원문·잠정실적·IR 받기
             ⑤ 통합 적재기: 받아 둔 zip 전체로 새 DuckDB 파일 만들기 + 잠정실적, IR·공시 원문은 ChromaDB 적재
                → <DATASYNC_DATA_DIR>/duckdb/finance-<실행번호>.duckdb
             ⑤' 운영(S3_BUCKET 있음): S3 duckdb/finance-<실행번호>.duckdb로 올리고 파드 안 판 파일은 지움.
@@ -49,7 +49,7 @@
 | `DataSyncController` | `POST`·`GET /api/v1/data-sync-runs` (관리자 전용) |
 | `DataSyncRun`, `DataVersion` | 엔티티. 스키마는 `V5`, `V14`, 경고 JSON은 `V22` |
 | `global/config/SchedulingConfig` | `@EnableScheduling`, 배치 전용 스케줄러 스레드 |
-| ai/server `jobs/datasync.py` | 수집기 → 택소노미 → 적재기 순서로 부르는 연결 |
+| ai/server `jobs/datasync.py` | 수집기 → 적재기 순서로 부르는 연결 |
 
 설정(backend `application.yml` `app.datasync`)
 
@@ -230,7 +230,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - `DataSyncSchedulerTest`: 예외를 올리지 않음, cron 설정 이름·서울 시간·기본 꺼짐, 결과 확인 뒤 알림 호출
 - `DataSyncReporterTest`(PostgreSQL): 끝난 실행만 한 번씩 보냄, 이미 알린 실행 제외, 전송 실패 시 표시를 되돌려 재시도, 다른 서버가 먼저 가져간 실행 제외, 오늘 기록이 없을 때 알림(기록이 하나도 없는 경우 포함)과 진행 중 실행은 알리지 않음. `DataSyncReportMessageTest`: 글 구분, 요약 칸, 종류별 표 내용, 단계 시간, 요약이 없을 때. `DataSyncReportBuilderTest`: 회사 합산·종류별 항목·모양이 달라도 예외 없음. `DataSyncServiceTest`: 성공 시 요약 저장. `SlackNotifierHttpTest`: 웹훅 호출 규약(text·blocks), 실패해도 주소가 메시지에 새지 않음. job-shell `test_datasync.py`: `loaded` 정수만 전달
 - 알림 블록은 Slack `blocks.validate`로 실제 생성 결과를 확인했다(2026-12-09). 실제 채널로의 전송은 배포 뒤 확인한다
-- ai/server `test_datasync.py`·`test_registry.py`(가짜 수집기·적재기): 회사마다 수집 → 택소노미 → 적재 순서, 판마다 다른 파일, API 키 없음(`SystemExit`)·수집·적재 실패 문구, 받은 것이 없으면 적재 안 함, 요청 검증(`start` > `end`, 빈 회사 목록 `422`), 같은 실행 번호는 같은 작업(한 번만 실행), 두 실행이 원본 폴더를 겹쳐 쓰지 않음(잠금을 빼면 실패하는 것 확인), 실제 모드 등록, 가짜 모드는 적재를 하지 않음
+- ai/server `test_datasync.py`·`test_registry.py`(가짜 수집기·적재기): 회사마다 수집 → 적재 순서, 판마다 다른 파일, API 키 없음(`SystemExit`)·수집·적재 실패 문구, 받은 것이 없으면 적재 안 함, 요청 검증(`start` > `end`, 빈 회사 목록 `422`), 같은 실행 번호는 같은 작업(한 번만 실행), 두 실행이 원본 폴더를 겹쳐 쓰지 않음(잠금을 빼면 실패하는 것 확인), 실제 모드 등록, 가짜 모드는 적재를 하지 않음
 - `PythonAiClientHttpTest`: 응답이 온 거절은 `AiCallRejectedException`, 형식 오류는 거절이 아님
 - 로컬 끝까지: PostgreSQL + backend(`AI_SERVICE_MODE=http`) + ai/server(`PIPELINE_MODE=real`, `DATASYNC_DATA_DIR`) → `USER` 시작 `403`, `ADMIN` 시작 `202`, 다시 `200`(같은 실행), 약 3초 뒤 결과 확인 스케줄러가 ai의 실패("DART API 키가 설정되지 않았습니다.")를 받아 이력에 `FAILED`. 실제 DART 호출은 하지 않았다(키 없이, 저장소 `.env`를 읽지 않게 pipelines 복사본으로 실행)
 
@@ -311,7 +311,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 
 | 위치 | 단계 |
 |---|---|
-| job-shell | `collect`(회사별 수집 전체), `taxonomy`, `load`(적재기 전체), `upload`(S3, 운영만) |
+| job-shell | `collect`(회사별 수집 전체), `load`(적재기 전체), `upload`(S3, 운영만). `taxonomy` 단계는 #708에서 뺐다 |
 | 적재기(`load.` 접두어로 붙음) | `financials`(재무 판), `prelim`, `market`, `news`, `disclosures`(수시공시, #512), `documents`(IR·정기공시 문서), `repair`(대체 루프), `prelim_again`·`documents_again`(대체 루프가 처리한 날 다시 도는 것), `doc_tables`, `prelim_documents`, `links`(선, 맨 뒤, #512). 문서 적재를 건너뛰는 설정이면 `statements` |
 
 - **남는 곳**: 단계마다 로그 한 줄(`적재 단계 시간: step=… seconds=… ok=…`), 성공하면 요약 한 줄(`적재 단계 시간 요약: job_id=… collect=…s, load=…s, …`)과 작업 결과의 `timings`. 실패한 작업은 결과가 없으므로 단계 로그로 본다.

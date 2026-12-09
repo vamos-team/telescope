@@ -4,7 +4,7 @@
 
 | 파일 | 받는 것 | 저장 위치 |
 |---|---|---|
-| `dart_xbrl.py` | 정기공시의 재무제표 XBRL zip, DART 택소노미 | `data/raw/dart_xbrl/`, `data/raw/dart_taxonomy/` |
+| `dart_xbrl.py` | 정기공시의 재무제표 XBRL zip, DART 택소노미(택소노미는 손으로만 받는다. 적재 배치는 코드 옆 JSON을 읽는다) | `data/raw/dart_xbrl/`, `data/raw/dart_taxonomy/` |
 | `dart_document.py` | 정기공시의 원문 XML zip (문장과 모든 표. PDF와 내용이 같음) | `data/raw/dart_document/` |
 | `dart_disclosure.py` | 수시공시 목록과 원문 zip (주요사항·지분·기타·외부감사·거래소·공정위). 명세: `docs/ai/disclosure-loading.md` | `data/raw/dart_disclosure/` |
 | `naver_research.py` | 애널리스트 리포트 목록 페이지(HTML)와 상세 링크 | `data/raw/naver_research/` |

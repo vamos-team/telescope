@@ -2,6 +2,7 @@
 
     python -m loaders.statements.taxonomy forms <xbrlTaxonomy JSON 폴더>
     python -m loaders.statements.taxonomy base <DART 택소노미 폴더>
+    python -m loaders.statements.taxonomy concepts <DART 택소노미 폴더>
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 
 PATH = Path(__file__).with_name("taxonomy.json")
+CONCEPTS_PATH = Path(__file__).with_name("taxonomy_concepts.json")
+_VERSION_IN_URL = re.compile(rb"dart\.fss\.or\.kr/Resource/Taxonomy/ifrs/(\d{4}-\d{2}-\d{2})/")
 BASE_VERSIONS = ("2019-10-01",)
 ROLE_FORM = {"D210000": "BS1", "D210005": "BS2", "D220000": "BS3", "D220005": "BS4",
              "D310000": "IS1", "D310005": "IS2", "D320000": "IS3", "D320005": "IS4",
@@ -94,6 +97,41 @@ def build_base(src_dir: str | Path) -> dict:
             "roles": roles, "presentation": pre, "calculation": cal, "labels": labels}
 
 
+def build_concepts(src_dir: str | Path) -> dict:
+    from parsers.xbrl_reader import read_taxonomy
+    src = Path(src_dir)
+    versions = sorted({m.group(1) for p in src.rglob("*.xsd")
+                       for m in [re.search(r"/ifrs/(\d{4}-\d{2}-\d{2})/", p.as_posix())] if m})
+    concepts = read_taxonomy(src)
+    if not concepts or not versions:
+        raise FileNotFoundError(f"택소노미 스키마가 없습니다: {src}")
+    return {"versions": versions, "source": "금감원 DART 택소노미 (dart.fss.or.kr/Resource/Taxonomy)",
+            "fields": ["period", "vtype", "labels"],
+            "concepts": {k: [v["period"], v["vtype"], v["labels"]] for k, v in sorted(concepts.items())}}
+
+
+@lru_cache(maxsize=None)
+def concepts_file(path: str | Path = CONCEPTS_PATH) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def concepts() -> dict[str, dict]:
+    return {k: {"period": p, "vtype": t, "labels": dict(labels)}
+            for k, (p, t, labels) in concepts_file()["concepts"].items()}
+
+
+def versions_in(zips) -> set[str]:
+    import zipfile
+    out: set[str] = set()
+    for z in zips:
+        with zipfile.ZipFile(z) as f:
+            for n in f.namelist():
+                if n.endswith(".xsd"):
+                    out |= {m.decode() for m in _VERSION_IN_URL.findall(f.read(n))}
+    return out
+
+
 @lru_cache(maxsize=None)
 def base(version: str) -> dict:
     path = Path(__file__).with_name(f"taxonomy_dart_{version}.json")
@@ -130,11 +168,14 @@ def best_form(kind: str, scope: str, concepts: set[str]) -> tuple[str, int]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] not in ("forms", "base"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("forms", "base", "concepts"):
         sys.exit(__doc__)
     if sys.argv[1] == "forms":
         tx, dest = build(sys.argv[2]), PATH
         note = f"양식 {len(tx['statements'])}개, 줄 {sum(len(s['rows']) for s in tx['statements'].values())}개, 기준일 {tx['bsns_de']}"
+    elif sys.argv[1] == "concepts":
+        tx, dest = build_concepts(sys.argv[2]), CONCEPTS_PATH
+        note = f"판 {tx['versions']}, 개념 {len(tx['concepts'])}개"
     else:
         tx = build_base(sys.argv[2])
         dest = Path(__file__).with_name(f"taxonomy_dart_{tx['version']}.json")
