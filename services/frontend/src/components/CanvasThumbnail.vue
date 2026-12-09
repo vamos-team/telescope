@@ -245,9 +245,9 @@ const compareMap = computed(() => {
           </div>
         </section>
 
-        <!-- AI 정리 카드 -->
-        <section v-else-if="item.kind === 'summary'" class="card summary">
-          <header><div class="t"><b>{{ item.card.text || "AI 정리" }}</b></div></header>
+        <!-- AI 카드(AI 요약 · 애널리스트 의견) -->
+        <section v-else-if="item.kind === 'summary' || item.kind === 'analyst_view'" class="card summary">
+          <header><div class="t"><b>{{ item.card.text || (item.kind === "summary" ? "AI 요약" : "애널리스트 Agent") }}</b></div></header>
         </section>
 
         <!-- 비교표 카드 -->

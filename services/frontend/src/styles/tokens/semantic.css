@@ -159,10 +159,19 @@
   --card-accent-internal: var(--p-gray-900);
   --card-accent-viz: var(--p-blue-500);
   --card-accent-memo: var(--p-amber-500);
-  /* AI 정리 카드(#628)의 AI 보라: 근거 글 칠(-weak) · 포커스 선(-text)의 바탕색 */
+  /* AI 카드(요약 #628 · 애널리스트 의견 #658)의 AI 보라: 근거 글 칠(-weak) · 포커스 선(-text)의 바탕색 */
   --card-accent-ai: var(--p-purple-550);
-  /* AI 정리 카드 테두리의 은은한 노란 글로우(카드 밖 스텔라 그림과 같은 노란 계열) */
+  /* AI 카드 테두리의 은은한 노란 글로우(카드 밖 스텔라 그림과 같은 노란 계열) */
   --card-accent-ai-glow: var(--p-amber-450);
+  /* 애널리스트 Agent 차트(#658, 디자인 기준 이미지): 매수 · 상향은 빨강, 하향은 파랑, 유지는 초록(한국 시장 관례), 매도 · 중립 막대는 회색 */
+  --av-up: var(--status-danger);
+  --av-up-soft: var(--p-red-300);
+  --av-up-weak: var(--status-danger-weak);
+  --av-keep: var(--status-success);
+  --av-keep-weak: var(--status-success-weak);
+  --av-down: var(--p-blue-500);
+  --av-down-weak: rgba(49, 130, 246, 0.12);
+  --av-muted: var(--p-gray-300);
   /* 카드 바탕 위의 AI 보라 선(근거 글의 키보드 포커스 외곽선). 카드 바탕 대비 3:1 이상 */
   --card-accent-ai-text: var(--p-purple-550);
   /* 근거가 달린 글에 마우스를 올렸을 때의 연보라 칠(AI 보라 16% 틴트). 다크는 같은 식으로 --card-accent-ai를 따른다 */
@@ -303,6 +312,10 @@
     --card-accent-ai: var(--p-purple-600);
     --card-accent-ai-text: var(--p-purple-300);
     --card-accent-ai-glow: var(--p-amber-300);
+    --av-up-soft: rgba(255, 138, 143, 0.55);
+    --av-down: var(--p-blue-300);
+    --av-down-weak: rgba(106, 166, 255, 0.18);
+    --av-muted: var(--border-strong);
 
     --icon-default: var(--p-dark-500);
     --icon-active: var(--p-dark-300);

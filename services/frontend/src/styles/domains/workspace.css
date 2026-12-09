@@ -251,6 +251,30 @@
   height: 40px;
 }
 
+/* Agent 버튼(#658): 하단 바의 글자 버튼. 아이콘 버튼과 같은 높이 · 색 · 비활성 모양(aria-disabled)을 쓰고 폭만 글자에 맞춘다 */
+.dockbar button.dock-agent {
+  width: auto;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+/* [요약] | [애널리스트] 묶음: 두 버튼 사이에 하단 바와 같은 구분선 */
+.dockbar .dock-agents {
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* Agent 말풍선(#658): stella 말풍선과 같은 모양으로 하단 바 바로 위에 뜬다. 버튼은 다시 시도 버튼과 같은 모양 */
+.agent-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
+}
+
 /* 하단바와 그 오른쪽에 따로 띄운 AI 별 버튼(#553) */
 .dock-row {
   display: flex;
