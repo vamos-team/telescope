@@ -55,6 +55,9 @@ infra:
     connect-timeout: 2s
     start-read-timeout: 5s
     status-read-timeout: 3s
+  slack:
+    # 비어 있으면 알림을 보내지 않는다. 배포는 Secret에서 넣는다
+    webhook-url: ${SLACK_WEBHOOK_URL:}
 
 # API 문서(Swagger, #371). 화면은 <base-path>/docs. Ingress가 이 서비스로 보내는 경로 아래에 둔다. SWAGGER_ENABLED=false면 끈다
 springdoc:
@@ -81,6 +84,8 @@ app:
   # 재무 데이터 적재 배치(#135). 시작은 cron(서울 시간), "-"이면 꺼짐(로컬·테스트 기본). 배포는 DATASYNC_CRON="0 0 3 * * *"
   datasync:
     cron: ${DATASYNC_CRON:-}
+    # 오늘 적재 기록이 없으면 슬랙으로 알리는 확인 시각(서울 시간). "-"이면 꺼짐. 배포는 DATASYNC_CHECK_CRON="0 30 4 * * *"
+    check-cron: ${DATASYNC_CHECK_CRON:-}
     poll-interval: ${DATASYNC_POLL_INTERVAL:PT1M}
     # 대상 회사 DART 고유번호(쉼표로 구분). 비어 있으면 적재를 시작하지 않는다
     corp-codes: ${DATASYNC_CORP_CODES:}

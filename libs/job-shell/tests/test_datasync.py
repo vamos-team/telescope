@@ -400,7 +400,7 @@ READY = {"documentKey": "dart:20260515000123", "docVersion": "dart:2026051500012
          "docType": "DART", "title": "분기보고서", "publishedDate": "2026-05-15", "validTo": None, "sha256": "ab" * 32,
          "parseStatus": "parsed", "ready": True, "reason": None, "chunks": 3, "units": 1, "storedChunks": 3,
          "storedUnits": 1, "sourceFile": "dart/00159023/20260515000123_11013.zip", "docJson": "versions/dart_x.json",
-         "units_detail": "not forwarded"}
+         "summary": "요약", "summaryVersion": "s1", "units_detail": "not forwarded"}
 
 
 def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path):
@@ -420,6 +420,7 @@ def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path)
     assert result["documentList"][0]["sourceFile"] == READY["sourceFile"]
     assert result["documentList"][0]["docJson"] == "versions/dart_x.json"
     assert "units_detail" not in result["documentList"][0]
+    assert (result["documentList"][0]["summary"], result["documentList"][0]["summaryVersion"]) == ("요약", "s1")
     # 절대 경로·상위 폴더는 넘기지 않는다
     assert result["documentList"][1]["sourceFile"] is None and result["documentList"][1]["docJson"] is None
     assert "/work/raw" not in str(result)
@@ -834,3 +835,27 @@ def test_valid_document_skip_survives_a_malformed_other_stage(tmp_path):
 
     assert result["stages"] == {"documents": "skipped"}
     assert result["stageFingerprints"] == {"financials": "f2"}
+
+
+def test_loaded_counts_keep_only_non_negative_integers_per_step(tmp_path):
+    f = Fakes(tmp_path)
+
+    def load(out, zips, taxonomy_dir, corp_codes):
+        out.write_bytes(b"duckdb")
+        return {"filings": 1, "replaced": 0,
+                "news": {"articles": 3812, "with_body": 3100, "pages": 9, "error": "x"},
+                "market": {"companies": 4, "symbols": 12, "price_rows": True, "bad_files": 0},
+                "disclosures": {"filings": -1, "fields": "7"},
+                "prelim": "not-a-dict"}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["loaded"] == {"news": {"articles": 3812, "with_body": 3100}, "market": {"companies": 4, "symbols": 12}}
+
+
+def test_loaded_is_empty_when_the_loader_returns_no_step_counts(tmp_path):
+    f = Fakes(tmp_path)
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+
+    assert result["loaded"] == {}

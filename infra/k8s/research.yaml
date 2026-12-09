@@ -23,6 +23,7 @@ spec:
             - { name: TZ, value: Asia/Seoul }
             - { name: AI_SERVICE_MODE, value: http }
             - { name: DATASYNC_CRON, value: "0 0 3 * * *" } # 매일 03:00(서울)
+            - { name: DATASYNC_CHECK_CRON, value: "0 30 4 * * *" } # 매일 04:30(서울) 오늘 적재 기록이 없으면 슬랙 알림
             - { name: DATASYNC_CORP_CODES, value: "00159023,00243988,00190321,00231363" } # DART 고유번호: SKT, SKB, KT, LGU+
             - { name: DATASYNC_YEARS, value: "5" } # 수집할 사업연도 수
             - { name: AI_SERVICE_BASE_URL, value: "http://agent:8000" }
@@ -35,6 +36,8 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
             - name: INTERNAL_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
+            - name: SLACK_WEBHOOK_URL
+              valueFrom: { secretKeyRef: { name: alertmanager-slack, key: url, optional: true } }
           envFrom:
             - secretRef: { name: rds-credentials }   
             - configMapRef: { name: s3-config }

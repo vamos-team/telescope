@@ -14,6 +14,8 @@ import java.time.LocalDate;
  * @param publishedDate 발행일(공시 접수일)
  * @param validTo       정정공시로 대체된 날. 없으면 {@code null}
  * @param sha256        원본 파일 지문. 없으면 {@code null}
+ * @param summary       전체 요약. 없으면 {@code null}
+ * @param summaryVersion 요약 버전. 요약이 없으면 {@code null}
  */
 public record PublicDocument(
         String documentKey,
@@ -23,6 +25,8 @@ public record PublicDocument(
         String title,
         LocalDate publishedDate,
         LocalDate validTo,
-        String sha256
+        String sha256,
+        String summary,
+        String summaryVersion
 ) {
 }

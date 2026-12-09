@@ -31,6 +31,8 @@ record DataSyncDocuments(String embed, List<PublicDocument> ready, List<NotReady
     private static final int KEY_MAX = 200;
     private static final int VERSION_MAX = 255;
     private static final int SHA256_MAX = 64;
+    private static final int SUMMARY_MAX = 10_000;
+    private static final int SUMMARY_VERSION_MAX = 100;
     /** 실행 이력에 남기는 필드. 적재 결과 목록(document-loading.md 5.4)에서 고른다. */
     private static final List<String> HISTORY_FIELDS = List.of("documentKey", "docVersion", "corpCode", "docType", "title",
             "publishedDate", "validTo", "sha256", "sourceFile", "docJson", "parseStatus", "ready", "reason", "chunks",
@@ -105,9 +107,17 @@ record DataSyncDocuments(String embed, List<PublicDocument> ready, List<NotReady
         if (sha256 != null && !(sha256 instanceof String s && s.length() <= SHA256_MAX)) {
             throw new IllegalArgumentException("원본 지문 형식이 올바르지 않습니다: " + key);
         }
+        String summary = bounded(m.get("summary"), SUMMARY_MAX);
+        String summaryVersion = bounded(m.get("summaryVersion"), SUMMARY_VERSION_MAX);
+        boolean summarized = summary != null && summaryVersion != null;
         return new PublicDocument(key, version, company, type,
                 title instanceof String t && !t.isBlank() ? t.strip() : key,
-                publishedDate, date(m.get("validTo"), "validTo"), (String) sha256);
+                publishedDate, date(m.get("validTo"), "validTo"), (String) sha256,
+                summarized ? summary : null, summarized ? summaryVersion : null);
+    }
+
+    private static String bounded(Object value, int max) {
+        return value instanceof String s && !s.isBlank() && s.length() <= max ? s : null;
     }
 
     /** 준비되지 않은 문서의 값. 문자열이 아니면 비운다(경고 표시용이라 계약 위반으로 보지 않는다). */

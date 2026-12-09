@@ -3,8 +3,10 @@ package com.telescope.research.document.service;
 import com.telescope.research.document.dto.PublicDocument;
 import com.telescope.research.document.dto.RegisteredPublicDocument;
 import com.telescope.research.document.entity.Document;
+import com.telescope.research.document.entity.DocumentSummary;
 import com.telescope.research.document.entity.DocumentVersion;
 import com.telescope.research.document.repository.DocumentRepository;
+import com.telescope.research.document.repository.DocumentSummaryRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +46,7 @@ public class PublicDocumentRegistrar {
 
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository versionRepository;
+    private final DocumentSummaryRepository summaryRepository;
 
     /** 새로 적재한 문서에 공시·IR이 하나도 없는데 이 판에는 있는지. 그대로 판을 바꾸면 분석 근거에서 공시·IR이 모두 빠진다(#339). */
     @Transactional(readOnly = true)
@@ -78,6 +81,7 @@ public class PublicDocumentRegistrar {
         }
 
         List<RegisteredPublicDocument> registered = new ArrayList<>();
+        Map<Long, PublicDocument> summarized = new LinkedHashMap<>();
         for (PublicDocument d : byVersion.values()) {
             DocumentVersion version = versions.get(d.docVersion());
             if (version == null) {
@@ -88,8 +92,27 @@ public class PublicDocumentRegistrar {
                         d.docVersion(), version.getPublishedDate(), d.publishedDate());
             }
             registered.add(new RegisteredPublicDocument(version.getId(), d.validTo()));
+            if (d.summary() != null) {
+                summarized.put(version.getId(), d);
+            }
         }
+        saveSummaries(summarized);
         return registered;
+    }
+
+    /** 아직 없는 요약 버전만 쌓는다. */
+    private void saveSummaries(Map<Long, PublicDocument> summarized) {
+        if (summarized.isEmpty()) {
+            return;
+        }
+        Set<String> saved = summaryRepository.findByDocumentVersionIdInOrderById(summarized.keySet()).stream()
+                .map(s -> s.getDocumentVersionId() + "|" + s.getSummaryVersion())
+                .collect(Collectors.toSet());
+        summarized.forEach((versionId, d) -> {
+            if (!saved.contains(versionId + "|" + d.summaryVersion())) {
+                summaryRepository.save(DocumentSummary.of(versionId, d.summaryVersion(), d.summary()));
+            }
+        });
     }
 
     /** 새 내용 버전을 등록한다. 문서가 없으면 먼저 만들고, 버전 번호는 그 문서의 마지막 번호(미리 읽은 값) 다음이다. */

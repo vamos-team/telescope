@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from loaders import dart_documents, disclosures, doc_tables, ir_documents, links, market, news, prelim, repair, stages, xbrl
+from loaders import dart_documents, disclosures, doc_tables, ir_documents, links, market, news, prelim, repair, stages, summaries, xbrl
 from loaders.statements.store import load_zips
 from parsers.align import begin_embed_route, embed_route_report
 
@@ -200,9 +200,15 @@ def _prelim(out, raw_dir: Path, corps: list[str]) -> dict:
         con.close()
 
 
+def _summarizer():
+    key = ir_documents._env("OPENAI_API_KEY")
+    return summaries.Summarizer(key) if key else None
+
+
 def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], again: bool = False) -> None:
     steps = (("documents", ir_documents.load, [c for c in corps if c in ir_documents.IR_CORPS], {"use_vision": not again}),
-             ("dart_documents", dart_documents.load, corps, {"statements_db": out}))
+             ("dart_documents", dart_documents.load, corps,
+              {"statements_db": out, "summarizer": _summarizer()}))
     for name, step, codes, more in steps:
         try:
             stats[name] = step(raw_dir, data_dir / "documents", chroma, codes, log=log.info, **more)

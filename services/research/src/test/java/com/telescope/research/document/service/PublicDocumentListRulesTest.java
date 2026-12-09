@@ -8,6 +8,7 @@ import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.dto.NewsDocumentResponse;
 import com.telescope.research.document.entity.Document;
 import com.telescope.research.document.entity.DocumentVersion;
+import com.telescope.research.document.repository.DocumentSummaryRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +39,8 @@ class PublicDocumentListRulesTest {
     final DataSyncService dataSync = mock(DataSyncService.class);
     final DocumentVersionRepository versions = mock(DocumentVersionRepository.class);
     final NewsDocumentService news = mock(NewsDocumentService.class);
-    final PublicDocumentListService service = new PublicDocumentListService(dataSync, versions, news,
+    final DocumentSummaryRepository summaries = mock(DocumentSummaryRepository.class);
+    final PublicDocumentListService service = new PublicDocumentListService(dataSync, versions, summaries, news,
             Clock.fixed(Instant.parse("2026-12-04T03:00:00Z"), ZoneId.of("Asia/Seoul")));
 
     @BeforeEach
@@ -79,7 +81,7 @@ class PublicDocumentListRulesTest {
             "DART,   dart:123,              ''",
             "DART,   없음,                  ''"})
     void 문서_키를_싣고_DART_공시만_원문_주소를_채운다(String type, String key, String url) {
-        DocumentResponse response = DocumentResponse.publicOf(document(1L, type, "SKT", "제목", key, "2026-11-16"));
+        DocumentResponse response = DocumentResponse.publicOf(document(1L, type, "SKT", "제목", key, "2026-11-16"), null);
 
         assertThat(response.documentKey()).isEqualTo(key);
         assertThat(response.url()).isEqualTo(url);

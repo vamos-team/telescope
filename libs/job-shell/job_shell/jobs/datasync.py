@@ -129,6 +129,24 @@ def _stages(stats: dict, job_id: str) -> dict[str, str] | None:
     return kept or None
 
 
+# 적재기가 단계마다 돌려주는 적재 건수 중 research가 알림에 쓰는 것. 숫자만 골라 넘긴다
+LOADED_FIELDS = {"prelim": ("filings", "values", "superseded"), "market": ("companies", "symbols", "price_rows"),
+                 "news": ("articles", "with_body"), "disclosures": ("filings", "fields")}
+
+
+def _loaded(stats: dict) -> dict[str, dict[str, int]]:
+    """단계별 적재 건수. 정수가 아닌 값·음수는 버리고, 단계 결과가 없으면(건너뛴 단계) 그 단계도 뺀다. 진단용이라 실패시키지 않는다."""
+    out: dict[str, dict[str, int]] = {}
+    for step, keys in LOADED_FIELDS.items():
+        raw = stats.get(step)
+        if not isinstance(raw, dict):
+            continue
+        kept = {k: raw[k] for k in keys if type(raw.get(k)) is int and raw[k] >= 0}
+        if kept:
+            out[step] = kept
+    return out
+
+
 # 경고로 보이는 단계. 앞의 넷은 공용 문서, 그다음 둘은 판의 뉴스·시세(#506), 마지막 둘은 판의 수시공시·선(#512)
 DOCUMENT_STEPS = ("documents", "dart_documents", "repair", "prelim_documents", "news", "market", "disclosures", "links")
 # 적재기가 단계 전체 예외를 잡아 `{"error": 예외 이름}`만 남기고 `failedSteps`에는 넣지 않을 수 있는 단계(#506, #512)
@@ -162,7 +180,7 @@ def _document_warnings(stats: dict) -> dict:
 # backend가 실행 이력에 추적용으로만 남긴다
 DOCUMENT_FIELDS = ("documentKey", "docVersion", "corpCode", "docType", "title", "publishedDate", "validTo", "sha256",
                    "sourceFile", "docJson", "parseStatus", "ready", "reason", "chunks", "units", "storedChunks",
-                   "storedUnits")
+                   "storedUnits", "summary", "summaryVersion")
 PATH_FIELDS = ("sourceFile", "docJson")
 
 
@@ -334,7 +352,7 @@ def make_data_sync_pipeline(
     적재기가 `unchanged: true`를 돌려주면 새 판을 올리지 않고 `{ "unchanged": true, "basedOnDataVersionId", ... }`를
     돌려준다. 새 판이면 적재기의 `stageFingerprints`·`stages`를 결과에 함께 싣는다.
     결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
-    "documentList", "timings" }`. `timings`는 단계별 시간 목록이다(job-shell 단계 `collect`·`taxonomy`·`load`·`upload`와
+    "documentList", "loaded", "timings" }`. `loaded`는 단계별 적재 건수(`prelim`·`market`·`news`·`disclosures`)다. `timings`는 단계별 시간 목록이다(job-shell 단계 `collect`·`taxonomy`·`load`·`upload`와
     적재기 세부 단계 `load.<단계>`, #487).
     `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
@@ -442,6 +460,7 @@ def make_data_sync_pipeline(
             "collected": collected,
             **warnings,
             **documents,
+            "loaded": _loaded(stats),
             "stageFingerprints": fingerprints,
             "stages": stages,
             "timings": timings.items,

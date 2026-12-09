@@ -84,6 +84,14 @@ def _join_snippets(snippets: list[str], prev: str | None) -> str:
     return " … ".join(parts)[:MAX_TEXT]
 
 
+def _requests(claim: dict[str, Any], links: list[dict[str, Any]],
+              scope_of: dict[str, str]) -> list[tuple[str, str | None, list[str] | None]]:
+    """주장 하나의 검색 요청 (검색어, 회사, versions). 이어진 공용 문서로 좁힌 검색이 먼저다."""
+    query = claim["text"] if not claim["queries"] else claim["nextQuery"]
+    narrow = sorted({scope_of[c] for c in near_cards(claim, links) if c in scope_of})
+    return [*([(query, None, narrow)] if narrow else []), (query, claim["company"], None)]
+
+
 def search(state: AnalysisState, sources: Sources, deadline_seconds: float | None = None) -> dict[str, Any]:
     ctx, payload = state["ctx"], state["payload"]
     as_of = ctx.as_of_date
@@ -104,12 +112,35 @@ def search(state: AnalysisState, sources: Sources, deadline_seconds: float | Non
     new_lines: dict[str, dict[str, Any]] = {}
     updates: dict[str, dict[str, Any]] = {}
     timed_out = False
+    pending = state.get("pending") or []
+    requests = {cid: _requests(state["claims"][cid], links, scope_of) if can_search else [] for cid in pending}
 
-    for cid in state.get("pending") or []:
+    batched: dict[str, list[Any] | None] | None = None
+    if sources.search_many is not None and can_search and pending:
+        bounded = deadline_at is not None and all(state["claims"][cid]["queries"] for cid in pending)
+        flat = [(cid, r) for cid in pending for r in requests[cid]]
+        try:
+            if bounded:
+                remaining = deadline_at - time.monotonic()
+                if remaining <= 0:
+                    raise SearchDeadlineExceeded()
+                results = sources.search_many(ctx, [r for _, r in flat], timeout=remaining)
+            else:
+                results = sources.search_many(ctx, [r for _, r in flat])
+        except SearchDeadlineExceeded as e:
+            results = e.partial or [None] * len(flat)
+        batched = {cid: [] for cid in pending}
+        for (cid, _), found_chunks in zip(flat, results, strict=True):
+            if found_chunks is None:
+                batched[cid] = None
+            elif batched[cid] is not None:
+                batched[cid] += found_chunks
+
+    for cid in pending:
         claim = state["claims"][cid]
         first = not claim["queries"]
         bounded = not first and deadline_at is not None
-        if bounded and timed_out:
+        if batched is None and bounded and timed_out:
             updates[cid] = {"nextQuery": None}
             continue
         query = claim["text"] if first else claim["nextQuery"]
@@ -120,16 +151,13 @@ def search(state: AnalysisState, sources: Sources, deadline_seconds: float | Non
         round_snippets: dict[str, list[str]] = {}
 
         # 이어진 공용 문서로 좁힌 검색을 먼저 넣어 800자 한도 안에서 일반 검색에 밀리지 않게 한다
-        narrow = sorted({scope_of[c] for c in near if c in scope_of})
         try:
-            chunks = (
-                _search_call(sources.search, ctx, query, None, narrow, deadline_at,
-                             bounded=bounded, with_timeout=with_timeout)
-                if can_search and narrow else []
-            )
-            if can_search:
-                chunks += _search_call(sources.search, ctx, query, claim["company"], None, deadline_at,
-                                       bounded=bounded, with_timeout=with_timeout)
+            if batched is None:
+                chunks = [chunk for request in requests[cid]
+                          for chunk in _search_call(sources.search, ctx, *request, deadline_at,
+                                                    bounded=bounded, with_timeout=with_timeout)]
+            elif (chunks := batched[cid]) is None:
+                raise SearchDeadlineExceeded()
         except SearchDeadlineExceeded:
             timed_out = True
             updates[cid] = {"nextQuery": None}
