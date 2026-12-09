@@ -7,6 +7,7 @@ import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.entity.DocumentVersion;
+import com.telescope.research.document.repository.DocumentSummaryRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,6 +18,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,6 +51,7 @@ public class PublicDocumentListService {
 
     private final DataSyncService dataSyncService;
     private final DocumentVersionRepository versionRepository;
+    private final DocumentSummaryRepository summaryRepository;
     private final NewsDocumentService newsService;
     private final Clock clock;
 
@@ -84,8 +87,14 @@ public class PublicDocumentListService {
     /** 공용 문서(공시·IR) 목록. 종류·회사·검색어로 거르고 맞은 낱말 수, 발행일 순으로 둔다. */
     private List<DocumentListItem> publicDocuments(Set<String> wanted, String company, String q) {
         Query query = Query.parse(q);
-        return currentDocuments().stream()
-                .map(v -> match(v, query))
+        Collection<DocumentVersion> current = currentDocuments();
+        Map<Long, String> summaries = new HashMap<>();
+        if (!current.isEmpty()) {
+            summaryRepository.findByDocumentVersionIdInOrderById(current.stream().map(DocumentVersion::getId).toList())
+                    .forEach(s -> summaries.put(s.getDocumentVersionId(), s.getSummary()));
+        }
+        return current.stream()
+                .map(v -> match(v, summaries.get(v.getId()), query))
                 .filter(m -> m != null
                         && (wanted.isEmpty() || wanted.contains(m.doc().kind()))
                         && (!StringUtils.hasText(company) || m.doc().company().equalsIgnoreCase(company.strip())))
@@ -109,8 +118,8 @@ public class PublicDocumentListService {
     }
 
     /** 문서가 검색어와 맞으면 이유와 점수를, 맞지 않으면 {@code null}을 돌려준다. */
-    private static Match match(DocumentVersion version, Query query) {
-        DocumentResponse doc = DocumentResponse.publicOf(version);
+    private static Match match(DocumentVersion version, String summary, Query query) {
+        DocumentResponse doc = DocumentResponse.publicOf(version, summary);
         List<String> why = new ArrayList<>();
         if (!query.companies().isEmpty()) {
             if (!query.companies().contains(doc.company())) {

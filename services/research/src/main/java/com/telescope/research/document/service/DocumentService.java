@@ -6,9 +6,11 @@ import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
 import com.telescope.research.document.dto.UploadRejection;
 import com.telescope.research.document.entity.Document;
+import com.telescope.research.document.entity.DocumentSummary;
 import com.telescope.research.document.entity.DocumentVersion;
 import com.telescope.research.document.repository.DocumentPreparationResultRepository;
 import com.telescope.research.document.repository.DocumentRepository;
+import com.telescope.research.document.repository.DocumentSummaryRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
@@ -68,6 +70,7 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository versionRepository;
     private final DocumentPreparationResultRepository resultRepository;
+    private final DocumentSummaryRepository summaryRepository;
     private final CanvasClient canvasAccess;
     private final FileStorage fileStorage;
     private final PythonAiClient aiClient;
@@ -120,7 +123,10 @@ public class DocumentService {
         Document document = documentRepository.findById(documentId).orElseThrow(() -> notFound(documentId));
         DocumentVersion version = viewableVersion(userId, documentId);
         if (!version.isUploaded()) {
-            return DocumentResponse.publicOf(version);
+            return DocumentResponse.publicOf(version, summaryRepository
+                    .findFirstByDocumentVersionIdOrderByIdDesc(version.getId())
+                    .map(DocumentSummary::getSummary)
+                    .orElse(null));
         }
         Map<String, Object> result = resultRepository.findByDocumentVersionId(version.getId())
                 .map(r -> DocumentJson.readMap(r.getResult()))

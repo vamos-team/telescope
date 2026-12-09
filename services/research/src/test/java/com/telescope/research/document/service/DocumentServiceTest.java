@@ -302,6 +302,7 @@ class DocumentServiceTest {
     @org.junit.jupiter.api.AfterEach
     void cleanPublicDocuments() {
         jdbc.update("delete from app.data_version_document");
+        jdbc.update("delete from app.document_summary");
         jdbc.update("delete from app.document_version where doc_version is not null");
         jdbc.update("delete from app.document where document_key is not null");
     }
@@ -401,7 +402,7 @@ class DocumentServiceTest {
             Map<String, Long> ids = new java.util.HashMap<>();
             documents.forEach((key, dates) -> {
                 Long versionId = registrar.register(jobId, List.of(new com.telescope.research.document.dto.PublicDocument(
-                        key, key + "@f1", "SKT", "DART", "보고서 " + key, dates[0], dates[1], null)))
+                        key, key + "@f1", "SKT", "DART", "보고서 " + key, dates[0], dates[1], null, null, null)))
                         .getFirst().documentVersionId();
                 jdbc.update("insert into app.data_version_document (data_version_id, document_version_id, valid_to) values (?, ?, ?)",
                         dataVersionId, versionId, dates[1]);
