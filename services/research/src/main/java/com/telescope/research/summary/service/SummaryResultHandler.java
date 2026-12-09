@@ -35,6 +35,8 @@ import java.util.regex.Pattern;
  *   <li>기준 시점(C9): 근거의 발행일은 {@code summary.cites[].publishedDate}로 본다. 있고 기준 시점 이하여야 한다.
  *       공시 표 cite는 워커 값만 믿지 않고 {@code tableId} 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성
  *       {@code CardPlanCheck}와 같은 방식). 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다.</li>
+ *   <li>뉴스 cite({@code [news:기사]}, #703)는 같은 기사의 고른 뉴스 카드({@code docId} = {@code news:기사})가 있고 {@code cardId}가
+ *       그 카드일 때만 인정한다. 발행일 확인(C9)은 다른 근거와 같다.</li>
  *   <li>{@code summary.cites[]}에서 위 둘을 통과한 근거만 남기고, {@code claims[].cites}도 그 근거로 거른다. cite를 모두 잃은 주장은
  *       뺀다. 뺀 cite 수를 남긴다.</li>
  *   <li>{@code body}에 남은 근거 밖 cite가 있으면 결과를 완료하지 않는다(워커가 이미 문장째 지우므로 계약 어긋남이다).</li>
@@ -51,14 +53,21 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class SummaryResultHandler implements JobResultHandler {
 
-    /** 본문 안의 근거 ID: 문서 {@code [doc:…]}, 대시보드 {@code [dash:…]}, 표 셀 {@code […#r{행}c{열}]}. */
-    private static final Pattern BODY_CITE = Pattern.compile("\\[(?:doc:[^\\[\\]]+|dash:[^\\[\\]]+|[^\\[\\]\\s]+#r\\d+c\\d+)]");
+    /** 본문 안의 근거 ID: 문서 {@code [doc:…]}, 대시보드 {@code [dash:…]}, 뉴스 {@code [news:…]}(#703), 표 셀 {@code […#r{행}c{열}]}. */
+    private static final Pattern BODY_CITE =
+            Pattern.compile("\\[(?:doc:[^\\[\\]]+|dash:[^\\[\\]]+|news:[^\\[\\]]+|[^\\[\\]\\s]+#r\\d+c\\d+)]");
+
+    /** 뉴스 cite {@code [news:기사]}에서 기사 ID(#703). 고른 뉴스 카드의 {@code docId}는 {@code news:기사}다. */
+    private static final Pattern NEWS_CITE = Pattern.compile("^\\[?news:([^\\]]+)]?$");
 
     /** 문서 cite {@code [doc:버전]}·{@code [doc:버전#f번호]}에서 버전 번호. */
     private static final Pattern DOC_CITE = Pattern.compile("^\\[?doc:([^#\\]]+)(?:#[^\\]]*)?]?$");
 
     /** 공시 표 셀 cite: 접수번호(앞 8자리가 접수일) + 표 코드 + 행·열. */
     private static final Pattern FILING_CELL_CITE = Pattern.compile("^\\[?(\\d{8})\\d{6}:[A-Za-z0-9_]+#r\\d+c\\d+]?$");
+
+    /** 뉴스 카드의 {@code docId} 앞머리. */
+    private static final String NEWS_PREFIX = "news:";
 
     private final SummaryRunRepository runRepository;
 
@@ -97,6 +106,13 @@ public class SummaryResultHandler implements JobResultHandler {
                 versionCards.put(d.path("documentVersionId").asString(), cards);
             }
         });
+        // 고른 뉴스 카드(#703): 기사 ID → 그 기사를 담은 고른 카드
+        Map<String, Set<String>> newsCards = new HashMap<>();
+        docCards.forEach((docId, cards) -> {
+            if (docId.startsWith(NEWS_PREFIX)) {
+                newsCards.put(docId.substring(NEWS_PREFIX.length()), cards);
+            }
+        });
         EvidenceScope scope = EvidenceScope.of(SummaryScope.cardsIn(snapshotCards, cardIds),
                 versionCards.keySet().stream().map(Long::valueOf).toList());
 
@@ -106,7 +122,7 @@ public class SummaryResultHandler implements JobResultHandler {
             for (int i = cites.size() - 1; i >= 0; i--) {
                 JsonNode c = cites.get(i);
                 String cite = text(c.get("cite"));
-                if (cite != null && scope.allows(cite) && docCardMatches(cite, c.get("cardId"), versionCards)
+                if (cite != null && inScope(cite, c.get("cardId"), scope, versionCards, newsCards)
                         && tableFiledOnOrBefore(cite, run.getAsOfDate())
                         && publishedOnOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
                     kept.add(cite);
@@ -200,6 +216,20 @@ public class SummaryResultHandler implements JobResultHandler {
         } catch (DateTimeParseException e) {
             return false;
         }
+    }
+
+    /**
+     * 근거가 범위 안인지. 뉴스 cite(#703)는 같은 기사의 고른 뉴스 카드가 있고 {@code cardId}가 그 카드여야 한다(애널리스트 Agent와
+     * 같은 규칙, 판의 기사라 허용 문서 목록에는 없다). 그 밖은 범위({@link EvidenceScope})와 문서 카드 일치로 본다.
+     */
+    private static boolean inScope(String cite, JsonNode cardId, EvidenceScope scope, Map<String, Set<String>> versionCards,
+                                   Map<String, Set<String>> newsCards) {
+        Matcher news = NEWS_CITE.matcher(cite.strip());
+        if (news.matches()) {
+            Set<String> cards = newsCards.get(news.group(1).strip());
+            return cards != null && cardId != null && cardId.isString() && cards.contains(cardId.asString());
+        }
+        return scope.allows(cite) && docCardMatches(cite, cardId, versionCards);
     }
 
     /** 문서 cite면 그 {@code cardId}가 그 문서를 담은 고른 문서 카드인지. 문서가 아닌 cite는 늘 참이다. */

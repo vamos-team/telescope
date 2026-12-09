@@ -10,7 +10,7 @@ from agent_mcp.deps import (
     current_scope,
     document_store,
 )
-from agent_mcp.schemas import DocumentHits
+from agent_mcp.schemas import DocumentHits, DocumentHitsBatch
 from stores.chroma.documents import DocumentStore
 
 
@@ -39,3 +39,23 @@ def search_documents(
     허용됐지만 저장소에 없는 문서는 missing_documents에 따로 나온다."""
     found = store.search(query_embedding, keys, embed, scope.as_of, top_k, corp_code)
     return DocumentHits(as_of_date=scope.as_of.isoformat(), **found)
+
+
+def search_documents_batch(
+    query_embeddings: Annotated[
+        list[Annotated[list[float], Field(min_length=1)]],
+        Field(min_length=1, max_length=32, description="질의 문장 벡터 목록. 작업의 임베딩 모델(X-Scope-Embed)로 만든다"),
+    ],
+    top_k: Annotated[int, Field(ge=1, le=50, description="질의마다 돌려줄 조각 수")] = 8,
+    corp_code: Annotated[
+        str | None,
+        Field(description="이 회사 문서만. DART 고유번호 또는 회사 이름. 비우면 전부"),
+    ] = None,
+    scope: Scope = Depends(current_scope),
+    keys: dict[str, str] = Depends(allowed_document_keys),
+    embed: str = Depends(current_embed),
+    store: DocumentStore = Depends(document_store),
+) -> DocumentHitsBatch:
+    """search_documents를 질의 여러 개에 대해 한 번에 한다. 범위와 조각 모양은 같고, results는 질의 순서다."""
+    found = store.search_many(query_embeddings, keys, embed, scope.as_of, top_k, corp_code)
+    return DocumentHitsBatch(as_of_date=scope.as_of.isoformat(), **found)

@@ -210,3 +210,14 @@ export function computeAutoLayout(
 
   return positions;
 }
+
+/**
+ * 시작 카드: 다른 카드에서 들어오는 선이 없는 카드. 배치 순서를 지킨다.
+ * 프롬프트 메모는 이 카드들에만 선을 긋고, 나머지 카드는 시작 카드를 거쳐 이어진다(#677).
+ */
+export function startCards(nodes: LayoutNode[], edges: LayoutEdge[]): string[] {
+  const ids = new Set(nodes.map((n) => n.id));
+  const hasIncoming = new Set(edges.filter((e) => e.source !== e.target && ids.has(e.source)).map((e) => e.target));
+  return nodes.filter((n) => !hasIncoming.has(n.id)).map((n) => n.id);
+}
+

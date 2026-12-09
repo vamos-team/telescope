@@ -835,3 +835,27 @@ def test_valid_document_skip_survives_a_malformed_other_stage(tmp_path):
 
     assert result["stages"] == {"documents": "skipped"}
     assert result["stageFingerprints"] == {"financials": "f2"}
+
+
+def test_loaded_counts_keep_only_non_negative_integers_per_step(tmp_path):
+    f = Fakes(tmp_path)
+
+    def load(out, zips, taxonomy_dir, corp_codes):
+        out.write_bytes(b"duckdb")
+        return {"filings": 1, "replaced": 0,
+                "news": {"articles": 3812, "with_body": 3100, "pages": 9, "error": "x"},
+                "market": {"companies": 4, "symbols": 12, "price_rows": True, "bad_files": 0},
+                "disclosures": {"filings": -1, "fields": "7"},
+                "prelim": "not-a-dict"}
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+
+    assert result["loaded"] == {"news": {"articles": 3812, "with_body": 3100}, "market": {"companies": 4, "symbols": 12}}
+
+
+def test_loaded_is_empty_when_the_loader_returns_no_step_counts(tmp_path):
+    f = Fakes(tmp_path)
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+
+    assert result["loaded"] == {}

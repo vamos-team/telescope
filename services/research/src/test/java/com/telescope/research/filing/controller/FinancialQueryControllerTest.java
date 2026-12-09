@@ -252,6 +252,17 @@ class FinancialQueryControllerTest {
         verify(retrieval).chart(VERSION, null, new ChartRequest("peer_opm", null, "q", "consolidated", "eok"));
     }
 
+    @Test
+    void 전년_대비_증감_표_yoy_heat도_중계한다() throws Exception {
+        activeVersion();
+        when(retrieval.chart(any(), any(), any())).thenReturn(json.readValue(CHART, ChartSpecResponse.class));
+        mvc.perform(post("/api/v1/dashboard/charts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"yoy_heat\",\"company\":\"KT\"}")
+                        .header(HttpHeaders.AUTHORIZATION, token("USER")))
+                .andExpect(status().isOk());
+        verify(retrieval).chart(VERSION, null, new ChartRequest("yoy_heat", "KT", "y", "consolidated", "eok"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"kind\":\"waterfall\",\"company\":\"SKT\"}", "{\"kind\":\"kpis\"}",
             "{\"kind\":\"kpis\",\"company\":\"SK브로드밴드\"}", "{\"kind\":\"kpis\",\"company\":\"SKT\",\"period\":\"m\"}",

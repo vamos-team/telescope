@@ -44,6 +44,7 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 | `get_filing_table` | `table_id`, `max_rows` | 공시 재무제표 표 하나. 칸 cite는 `[table_id#r{r}c{c}]` |
 | `query_financials` | `corp_code`, `accounts`, `basis`, `max_quarters`, `cumulative`, `compact` | 계정 × 최근 분기 값과 cite·공시일 |
 | `search_documents` | `query_embedding`, `top_k`, `corp_code` | 허용 공용 문서 안 문서 조각. cite는 `[doc:{document_version_id}]`, 쪽은 `page`, 조각 안 표는 `table_ids` |
+| `search_documents_batch` | `query_embeddings`(최대 32), `top_k`, `corp_code` | 같은 범위의 질의 여러 개를 한 번에 찾는다. `results`는 질의 순서 |
 | `get_document_table` | `table_id`, `max_rows` | 공용 문서 원문 표 하나(`{문서 키}#t{번호}`, `{문서 키}#v{블록}-{번호}`). cite는 `[doc:{document_version_id}]` |
 | `read_uploaded_document` | `document_version_id` | 올린 자료의 준비 결과(요약·숫자·태그). 숫자 cite는 `[doc:{id}#f{번호}]`, 번호는 0부터 |
 | `build_chart` | `kind`, `company`, `period`, `basis`, `unit` | 회사 재무 차트 스펙(ChartSpec v1). 점마다 값·cite·공시일. docs/ai/visualization.md |
