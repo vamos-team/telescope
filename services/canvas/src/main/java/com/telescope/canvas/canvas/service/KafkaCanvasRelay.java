@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import com.telescope.common.event.ConditionalOnKafka;
 import com.telescope.common.event.EventPublisher;
+import io.opentelemetry.context.Context;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -57,7 +58,7 @@ public class KafkaCanvasRelay implements CanvasRelay, MeterBinder {
     @Override
     public void publish(CanvasRelayMessage message) {
         try {
-            executor.execute(() -> send(message));
+            executor.execute(Context.current().wrap(() -> send(message)));
         } catch (RejectedExecutionException e) {
             // 종료 중이면 버린다(다른 파드는 만료로 정리한다)
         }

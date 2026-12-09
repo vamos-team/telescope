@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RetrievalClientConfigTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withBean(io.micrometer.observation.ObservationRegistry.class, () -> io.micrometer.observation.ObservationRegistry.NOOP)
             .withUserConfiguration(RetrievalClientConfig.class);
 
     @Test

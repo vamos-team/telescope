@@ -14,6 +14,11 @@ data:
         access: proxy
         url: http://prometheus:9090
         isDefault: true
+      - name: Tempo
+        uid: tempo
+        type: tempo
+        access: proxy
+        url: http://tempo:3200
   dashboards.yml: |
     apiVersion: 1
     providers:
@@ -240,7 +245,9 @@ spec:
   strategy: { type: Recreate }
   selector: { matchLabels: { app: grafana } }
   template:
-    metadata: { labels: { app: grafana } }
+    metadata:
+      labels: { app: grafana }
+      annotations: { telescope/datasources: "prometheus,tempo" }
     spec:
       enableServiceLinks: false
       containers:

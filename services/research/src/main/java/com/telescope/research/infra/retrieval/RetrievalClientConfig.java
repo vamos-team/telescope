@@ -2,6 +2,7 @@ package com.telescope.research.infra.retrieval;
 
 import com.telescope.common.auth.InternalApiKeyFilter;
 import com.telescope.common.web.RequestIdInterceptor;
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,9 +17,9 @@ import java.net.http.HttpClient;
 @EnableConfigurationProperties(RetrievalClientProperties.class)
 public class RetrievalClientConfig {
     @Bean
-    RetrievalClient retrievalClient(RetrievalClientProperties properties) {
+    RetrievalClient retrievalClient(RetrievalClientProperties properties, ObservationRegistry observations) {
         return "http".equals(properties.mode())
-                ? new HttpRetrievalClient(builder(properties).build(), properties.maxConcurrent(), properties.maxWait()) : new RetrievalClientStub();
+                ? new HttpRetrievalClient(builder(properties).observationRegistry(observations).build(), properties.maxConcurrent(), properties.maxWait()) : new RetrievalClientStub();
     }
 
     static RestClient.Builder builder(RetrievalClientProperties properties) {

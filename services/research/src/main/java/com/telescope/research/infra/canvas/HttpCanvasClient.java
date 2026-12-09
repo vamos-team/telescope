@@ -5,6 +5,7 @@ import com.telescope.common.auth.InternalApiKeyFilter;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.web.RequestIdInterceptor;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,7 +33,8 @@ public class HttpCanvasClient implements CanvasClient {
 
     @Autowired
     public HttpCanvasClient(@Value("${app.canvas-service.base-url}") String baseUrl,
-                            @Value("${app.internal-api-key:}") String apiKey) {
+                            @Value("${app.internal-api-key:}") String apiKey,
+                            ObservationRegistry observations) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -44,6 +46,7 @@ public class HttpCanvasClient implements CanvasClient {
                 .defaultHeader(InternalApiKeyFilter.HEADER, apiKey)
                 .requestInterceptor(new RequestIdInterceptor())
                 .requestFactory(requestFactory)
+                .observationRegistry(observations)
                 .build();
     }
 

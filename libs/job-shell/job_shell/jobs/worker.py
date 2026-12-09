@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+from opentelemetry import context as trace_context, trace
+
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
 from job_shell.jobs.registry import PipelineRegistry
@@ -36,6 +38,8 @@ class QueuedJob:
     payload: dict[str, Any]
     # 큐에 들어온 때(time.monotonic). 기다린 시간 지표(job_wait_seconds, #295)에 쓴다
     enqueued_at: float = field(default_factory=time.monotonic)
+    # 작업을 받은 요청의 추적 문맥. 워커가 같은 추적에 이어 붙인다
+    trace_parent: Any = field(default_factory=trace_context.get_current, compare=False)
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,16 @@ class _PendingFinal:
     job_id: str
     succeeded: bool
     value: str  # succeeded면 result_json, 아니면 error_message
+
+
+def _run_traced(fn: PipelineFn, job: QueuedJob) -> dict[str, Any]:
+    token = trace_context.attach(job.trace_parent)
+    try:
+        with trace.get_tracer(__name__).start_as_current_span(
+                f"job {job.job_type.value}", attributes={"job.id": job.context.job_id}, record_exception=False):
+            return fn(job.context, job.payload)
+    finally:
+        trace_context.detach(token)
 
 
 def _safe_message(message: str) -> str:
@@ -260,7 +274,7 @@ class JobWorker:
         limit = self._time_limits.get(job.job_type)
         started = time.monotonic()
         run = asyncio.get_running_loop().run_in_executor(
-            self._pipeline_pool, contextvars.copy_context().run, fn, job.context, job.payload
+            self._pipeline_pool, contextvars.copy_context().run, _run_traced, fn, job
         )
         try:
             done, _ = await asyncio.wait({run}, timeout=limit)

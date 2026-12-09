@@ -6,3 +6,7 @@ duckdb==2.0.0           # 재무 수치 판을 읽기 전용으로 연다
 chromadb==1.5.9         # 문서 검색(읽기)
 fastmcp==4.2.6          # agent용 MCP 입구(/mcp)
 boto3==1.44.0           # DuckDB 판을 S3에서 받을 때. 자격증명은 기본 체인(IRSA)
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-instrumentation-fastapi==0.67b1
+opentelemetry-instrumentation-httpx==0.67b1

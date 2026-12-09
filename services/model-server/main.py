@@ -15,6 +15,7 @@ from embedder import Embedders
 from jupeter import JupeterBackend
 from metrics import EMBED_SECONDS, EMBED_TEXTS, PREDICT_SECONDS, install_metrics
 from model_pins import read_file
+from tracing import install_tracing
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ def create_app(embedders: Embedders | None = None, predictor: JupeterBackend | N
 
     app = FastAPI(title="telescope-model-server", lifespan=lifespan)
     install_metrics(app)
+    install_tracing(app)
 
     @app.middleware("http")
     async def mark_work(request, call_next):

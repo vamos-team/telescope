@@ -23,6 +23,8 @@ spec:
           image: skala-registry.skala-ai.com/p3-1/model-server
           ports: [{ containerPort: 8000 }]
           env:
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://tempo:4318" }
+            - { name: OTEL_SERVICE_NAME, value: model-server-gpu }
             - { name: TZ, value: Asia/Seoul }
             - { name: MODEL_SERVER_IDLE_EXIT_SECONDS, value: "900" }
           resources:
