@@ -443,7 +443,9 @@ def test_consumer_uses_static_membership_and_manual_commit(tmp_path):
 @pytest.mark.parametrize("overrides,message", [
     ({"kafka_job_types": "analysis"}, "KAFKA_BOOTSTRAP_SERVERS"),
     ({"kafka_job_types": "analysis", "kafka_bootstrap_servers": "k:9092"}, "S3_BUCKET"),
-    ({"kafka_job_types": "summary", "kafka_bootstrap_servers": "k:9092", "file_storage_dir": "x"}, "모르는 작업 종류"),
+    ({"kafka_job_types": "no-such-job", "kafka_bootstrap_servers": "k:9092", "file_storage_dir": "x"}, "모르는 작업 종류"),
+    # 요약(SUMMARY)은 작업 종류지만 아직 요청 토픽이 없다
+    ({"kafka_job_types": "summary", "kafka_bootstrap_servers": "k:9092", "file_storage_dir": "x"}, "아직 Kafka"),
     ({"kafka_job_types": "data-sync", "kafka_bootstrap_servers": "k:9092", "file_storage_dir": "x"}, "아직 Kafka"),
 ])
 def test_invalid_kafka_settings_fail_at_startup(tmp_path, overrides, message):
