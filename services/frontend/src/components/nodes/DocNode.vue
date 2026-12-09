@@ -3,7 +3,7 @@
 // 공시 원문 · IR · 잠정실적은 처음부터 에이전트 보고서(.aview .doc)와 동일한 연속 보고서 형태로 보여 준다(#400, #494, #524)
 import { computed, nextTick, ref, watch } from "vue";
 import { displayQuarter } from "../../local/period";
-import { api, docQuarter, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
+import { api, companyLabel, docQuarter, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
 import { FILING_SYNC_MODE } from "../../sync/config";
@@ -11,10 +11,8 @@ import { splitUnitTitle } from "../docReport";
 import ReportContent from "../ReportContent.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
-import KindTab from "./KindTab.vue";
-import CardCompany from "./CardCompany.vue";
-import { cardChip, MISSING_CHIP } from "../cardKind";
 import SideHandles from "./SideHandles.vue";
+import { cardFamily } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -22,7 +20,6 @@ const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => voi
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as DocCard);
 const d = computed(() => api.docs.get(card.value.docId));
-const chip = computed(() => cardChip("doc", d.value?.kind));
 const summary = computed(() => {
   const s = d.value?.summary?.trim() ?? "";
   return s && s !== d.value?.title ? s : "";
@@ -232,10 +229,10 @@ async function openStatements() {
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="d" v-card-size="{ kind: 'doc', report: hasSource }" class="card doc" :data-kind="d.kind" :data-k="chip.family" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
+  <section v-if="d" v-card-size="{ kind: 'doc', report: hasSource }" class="card doc" :data-kind="d.kind" :data-k="cardFamily('doc', d.kind)" :data-cc="d.kind === 'dart' ? companyLabel(d.company) : undefined" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
     <SideHandles />
-    <header class="drag-handle"><KindTab :chip="chip" /><CardCompany :card="card" />
-      <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small>{{ d.publisher }} / {{ d.date }}</small></div>
+    <header class="drag-handle"><span class="kind" :data-kind="d.kind" :data-co="d.kind === 'dart' ? companyLabel(d.company) : undefined">{{ d.kind === "dart" ? companyLabel(d.company) : KIND_LABEL[d.kind] }}</span>
+      <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small>{{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
       <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal()"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div v-if="d.img" class="nimg"><img :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="($event.target as HTMLElement).remove()"><span>{{ d.publisher.slice(0, 1) }}</span></div>
@@ -308,9 +305,9 @@ async function openStatements() {
     <CardMemo :id="card.id" :text="card.memo" />
   </section>
   <!-- 문서를 찾을 수 없을 때(예: 지난 데이터의 자료)도 카드를 숨기지 않고 상태를 보여 줌 -->
-  <section v-else-if="card" class="card doc missing" :data-k="MISSING_CHIP.family" :class="{ focus: cv.focus === card.id }">
+  <section v-else-if="card" class="card doc missing" data-k="gray" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><KindTab :chip="MISSING_CHIP" />
+    <header class="drag-handle"><span class="kind">자료 없음</span>
       <div class="t"><b>자료를 찾을 수 없습니다</b><small>{{ card.docId }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
   </section>

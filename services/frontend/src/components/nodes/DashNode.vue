@@ -12,9 +12,6 @@ import DashPanel from "../DashPanel.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
-import KindTab from "./KindTab.vue";
-import CardCompany from "./CardCompany.vue";
-import { cardChip } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome · 근거 토글) + 카드 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -22,7 +19,6 @@ const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => voi
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as DashCard);
-const chip = cardChip("dash");
 const p = computed(() => { void finVersion.value; return panelOf(card.value?.panel ?? ""); });
 const evidence = computed(() => { void finVersion.value; return p.value ? panelEvidenceSources(p.value.id) : { tables: [], noTableCount: 0 }; });
 const evTableIds = computed(() => new Set(evidence.value.tables.map((t) => t.tableId)));
@@ -85,9 +81,9 @@ async function toggleExpand() {
     <svg v-if="isExpanded" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M11 6l4 4-4 4" /></svg>
     <svg v-else viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4" width="13" height="12" rx="1.8" /><path d="M3.5 8h13M8 8v8" /></svg>
   </button>
-  <section v-card-size="{ kind: 'dash' }" v-if="card" class="card chart dash drag-handle" :data-k="chip.family" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'dash' }" v-if="card" class="card chart dash drag-handle" data-k="gray" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><KindTab :chip="chip" /><CardCompany :card="card" />
+    <header class="drag-handle"><span class="co">대시보드</span>
       <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small>{{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div class="card-body">

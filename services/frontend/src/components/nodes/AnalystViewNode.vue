@@ -11,16 +11,12 @@ import AnalystViewBody from "../AnalystViewBody.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
-import KindTab from "./KindTab.vue";
-import CardCompany from "./CardCompany.vue";
-import { cardChip } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void; onFocus?: (id: string, cite?: string) => void; onRegenerate?: (id: string) => void } }>();
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as AnalystViewCard | undefined);
-const chip = cardChip("analyst_view");
 const state = computed(() => (card.value ? analystViewRuns[String(card.value.analystViewRunId)] : undefined));
 // 연간 결과의 근거(패널)는 캔버스의 같은 패널 대시보드 카드로 이어 준다
 const run = computed(() => (typeof state.value === "object" ? { ...state.value, cites: state.value.cites.map((c) => resolveCite(c, cv.cards)) } : null));
@@ -39,10 +35,9 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />
-  <section v-card-size="{ kind: 'analyst_view' }" v-if="card" class="card analyst" :data-k="chip.family" aria-label="애널리스트 Agent 카드" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'analyst_view' }" v-if="card" class="card analyst" data-k="analyst" aria-label="애널리스트 Agent 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle">
-      <KindTab :chip="chip" /><CardCompany :company="run?.company" />
+    <header class="drag-handle"><span class="kind" data-kind="analyst">애널리스트</span>
       <div class="t"><b :class="titleSize(title)">{{ title }}</b></div>
       <button v-if="!cv.readOnly" class="nodrag" aria-label="카드 닫기" @click="cv.remove(card.id)">✕</button></header>
     <div class="sm-body nodrag nowheel">

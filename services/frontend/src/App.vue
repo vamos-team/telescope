@@ -29,7 +29,8 @@ import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } fro
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
 import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
-import { cardChip, KIND_ICON } from "./components/cardKind";
+import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
+import { tryTable } from "./local/server";
 import { analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
@@ -49,7 +50,7 @@ import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage,
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
 import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
 import { applyPromptLayout, requestPromptLayout, type ApplyPromptLayoutResult, type PromptLayoutPlan } from "./sync/promptLayout";
-import { api, KIND_LABEL } from "./api";
+import { api, companyLabel, KIND_LABEL } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
@@ -91,7 +92,13 @@ function cardKind(id: string) {
 // 같은 알약 태그의 색 계열(#689): 카드 머리 칩과 같은 색
 function cardFamily(id: string) {
   const c = cv.cards.find((x) => x.id === id);
-  return cardChip(c?.kind, c?.kind === "doc" ? api.docs.get(c.docId)?.kind : undefined).family;
+  return familyOf(c?.kind, c?.kind === "doc" ? api.docs.get(c.docId)?.kind : undefined);
+}
+// 공시 카드(표 · 공시 원문)의 회사: 알약 태그가 회사색을 쓴다
+function cardCompany(id: string) {
+  const c = cv.cards.find((x) => x.id === id);
+  const co = c?.kind === "table" ? tryTable(c.tableId)?.company : c?.kind === "doc" && api.docs.get(c.docId)?.kind === "dart" ? api.docs.get(c.docId)?.company : undefined;
+  return co ? companyLabel(co) : undefined;
 }
 const infoOpen = ref(false); // 페이지 정보 팝오버
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
@@ -377,7 +384,7 @@ const clearSel = () => {
 };
 // 고른 카드 목록(두 장 이상, 편집 권한): 하단 바 · stella 입력창 위에 가로로 늘어놓는다
 const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);
-const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), family: cardFamily(id), title: cv.cardTitle(id) })));
+const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), family: cardFamily(id), cc: cardCompany(id), title: cv.cardTitle(id) })));
 const canCompare = computed(() => pickedTables.value.length >= 2);
 const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "table"));
 // 요약 Agent(#628) · 애널리스트 Agent(#658)의 근거로 쓸 카드: 고른 카드 중 AI 카드가 아닌 것
@@ -1546,9 +1553,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
             <div class="lhead">
-              <div class="lend"><span class="tag" :data-k="cardFamily(link.source)">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.source)" :data-cc="cardCompany(link.source)">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
               <span class="arr" aria-label="에서">→</span>
-              <div class="lend"><span class="tag" :data-k="cardFamily(link.target)">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.target)" :data-cc="cardCompany(link.target)">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
               <span class="hbtns"><button v-if="cv.canEdit && linkOwn" aria-label="연결 해제" title="연결 해제" @click="cv.removeLink(link.id); selLink = null">✕</button></span>
             </div>
             <!-- 연필 · 휴지통은 메모에 붙는다. 휴지통은 메모만 지우고 연결은 남긴다 -->

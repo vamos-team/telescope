@@ -227,8 +227,7 @@
 /* Source Accent Inheritance */
 [data-src="dart"],
 [data-kind="dart"] {
-  --src: var(--card-kind-fin-fill);
-  --src-text: var(--card-kind-fin);
+  --src: var(--card-accent-dart);
 }
 
 [data-src="ir"],
@@ -237,41 +236,49 @@
 [data-kind="ir"],
 [data-kind="ar"],
 [data-kind="prelim"] {
-  --src: var(--card-kind-ir-fill);
-  --src-text: var(--card-kind-ir);
+  --src: var(--card-accent-ir);
 }
 
 [data-src="news"],
 [data-kind="news"] {
-  --src: var(--card-kind-news-fill);
-  --src-text: var(--card-kind-news);
+  --src: var(--card-accent-news);
 }
 
 [data-src="internal"],
 [data-kind="internal"] {
-  --src: var(--card-kind-int-fill);
-  --src-text: var(--card-kind-int);
+  --src: var(--card-accent-internal);
 }
 
 [data-src="viz"] {
-  --src: var(--card-kind-der-fill);
-  --src-text: var(--card-kind-der);
+  --src: var(--card-accent-viz);
 }
 
 [data-src="memo"] {
-  --src: var(--card-kind-memo-fill);
-  --src-text: var(--card-kind-memo);
+  --src: var(--card-accent-memo);
 }
 
-/* 카드 종류 칩 · 고른 카드 알약의 종류 태그(#689): data-k = 색 계열. --k 글자 · 아이콘, --kf 틴트 바탕 */
-[data-k="fin"] { --k: var(--card-kind-fin); --kf: var(--card-kind-fin-fill); }
-[data-k="der"] { --k: var(--card-kind-der); --kf: var(--card-kind-der-fill); }
-[data-k="ir"] { --k: var(--card-kind-ir); --kf: var(--card-kind-ir-fill); }
-[data-k="news"] { --k: var(--card-kind-news); --kf: var(--card-kind-news-fill); }
-[data-k="int"] { --k: var(--card-kind-int); --kf: var(--card-kind-int-fill); }
-[data-k="memo"] { --k: var(--card-kind-memo); --kf: var(--card-kind-memo-fill); }
-[data-k="ai"] { --k: var(--card-kind-ai); --kf: var(--card-kind-ai-fill); }
-[data-k="bad"] { --k: var(--status-danger); --kf: var(--status-danger); }
+[data-kind="summary"] {
+  --src: var(--card-accent-summary);
+}
+
+[data-kind="analyst"] {
+  --src: var(--card-accent-analyst);
+}
+
+/* 카드 색 계열 --k(#689): 카드 맨 위 얇은 힌트 · 고른 카드 링 · 고른 카드 알약 태그가 쓴다.
+ * co = 공시 카드(표 · 공시 원문)는 회사색(data-cc), gray = 비교 · 대시보드 */
+[data-k="gray"],
+[data-k="co"] { --k: var(--edge-default); }
+[data-k="co"][data-cc="SKT"] { --k: var(--chart-1); }
+[data-k="co"][data-cc="KT"] { --k: var(--chart-2); }
+[data-k="co"][data-cc="LGU+"] { --k: var(--company-lgu); }
+[data-k="co"][data-cc="SKB"] { --k: var(--chart-4); }
+[data-k="ir"] { --k: var(--card-accent-ir); }
+[data-k="news"] { --k: var(--card-accent-news); }
+[data-k="int"] { --k: var(--card-accent-internal); }
+[data-k="memo"] { --k: var(--card-accent-memo); }
+[data-k="summary"] { --k: var(--card-accent-summary); }
+[data-k="analyst"] { --k: var(--card-accent-analyst); }
 
 .kind {
   display: inline-flex;
@@ -288,8 +295,24 @@
 }
 
 .kind[data-kind] {
-  background: color-mix(in srgb, var(--src) var(--card-kind-tint), transparent);
-  color: var(--src-text, var(--src));
+  background: color-mix(in srgb, var(--src) 15%, transparent);
+  color: var(--src);
+}
+
+.kind[data-kind="dart"] {
+  color: var(--text-secondary);
+}
+
+/* 공시 원문 카드의 앞 표시는 회사 이름만, 그 회사색(#689) */
+.kind[data-kind="dart"][data-co="SKT"] { --src: var(--chart-1); color: var(--src); }
+.kind[data-kind="dart"][data-co="KT"] { --src: var(--chart-2); color: var(--src); }
+.kind[data-kind="dart"][data-co="LGU+"] { --src: var(--company-lgu); color: var(--src); }
+.kind[data-kind="dart"][data-co="SKB"] { --src: var(--chart-4); color: var(--src); }
+
+/* AI 카드 배지는 12% 틴트(글자 대비 4.5:1 이상) */
+.kind[data-kind="summary"],
+.kind[data-kind="analyst"] {
+  background: color-mix(in srgb, var(--src) 12%, transparent);
 }
 
 .kind[data-kind="internal"] {

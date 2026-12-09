@@ -116,16 +116,6 @@
   border-radius: var(--radius-xl);
 }
 
-/* 키보드 포커스 외곽선도 카드 종류색(#689). 노드 바깥 요소라 안쪽 카드의 data-k를 :has로 읽는다 */
-.vue-flow__node:focus-visible:has(.card[data-k="fin"]) { outline-color: var(--card-kind-fin); }
-.vue-flow__node:focus-visible:has(.card[data-k="der"]) { outline-color: var(--card-kind-der); }
-.vue-flow__node:focus-visible:has(.card[data-k="ir"]) { outline-color: var(--card-kind-ir); }
-.vue-flow__node:focus-visible:has(.card[data-k="news"]) { outline-color: var(--card-kind-news); }
-.vue-flow__node:focus-visible:has(.card[data-k="int"]) { outline-color: var(--card-kind-int); }
-.vue-flow__node:focus-visible:has(.card[data-k="memo"]) { outline-color: var(--card-kind-memo); }
-.vue-flow__node:focus-visible:has(.card[data-k="ai"]) { outline-color: var(--card-kind-ai); }
-.vue-flow__node:focus-visible:has(.card[data-k="bad"]) { outline-color: var(--status-danger); }
-
 .vue-flow__node.dim {
   opacity: 0.62;
 }
@@ -219,89 +209,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* 카드 종류 띠(#689, 소유자 결정: #560의 "상단 선 없음"을 되돌림): 카드 맨 위 가로 전체 22px 단색 띠(종류 색 --k, 글자 대비를 맞춘 계열색).
- * 띠는 카드 배경 그림(background-image)으로 테두리 박스 맨 위까지 깔아(workspace.css) 둥근 모서리 바깥선을 그대로 따른다: 테두리 · 고름 링과 사이에 틈이 생기지 않고 확대 · 축소에서도 한 장으로 그려진다.
- * 띠 왼쪽에 종류 이름(.ktab), 오른쪽에 닫기(✕) · 크게 보기 버튼이 들어간다. 글자 · 아이콘은 카드 면색(라이트: 흰색, 다크: 어두운 색)이라 계열색 위 5:1 이상이다 */
-.ktab {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 1px 12px 0 14px;
-  color: var(--card-bg);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-/* 메모 머리의 버튼 묶음은 위치 기준에서 빼서 닫기 버튼이 머리(띠) 기준으로 놓이게 한다 */
-.cview .card[data-k] > header .hbtns {
-  position: static;
-}
-
-/* 띠 오른쪽의 버튼들(#689): 18px 원형 버튼을 띠 위 · 오른쪽 가장자리에서 같은 간격 2px 안쪽에 둔다. 보이는 hover · 포커스 모양이 원이라 카드의 둥근 모서리를 벗어나거나 띠 모양을 깨지 않는다
- * (원 중심이 모서리에서 11 · 11이라 모서리 호(반경 12) 안에 들어온다). 클릭 영역은 보이는 원보다 넓게 ::before로 늘려 28 × 28 이상을 지킨다. 글자 · 아이콘은 카드 면색 */
-.cview .card[data-k] > header > button[aria-label="카드 닫기"],
-.cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"],
-.cview .card[data-k] > header > button.docrep-expand {
-  position: absolute;
-  top: 2px;
-  z-index: 1;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--card-bg);
-  font-size: var(--text-xs);
-}
-
-.cview .card[data-k] > header > button[aria-label="카드 닫기"]::before,
-.cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"]::before,
-.cview .card[data-k] > header > button.docrep-expand::before {
-  content: "";
-  position: absolute;
-  inset: -2px -2px -8px -5px;
-}
-
-.cview .card[data-k] > header > button[aria-label="카드 닫기"],
-.cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"] {
-  right: 2px;
-}
-
-.cview .card[data-k] > header > button.docrep-expand {
-  right: 26px;
-}
-
-.cview .card[data-k] > header > button[aria-label="카드 닫기"]:hover,
-.cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"]:hover,
-.cview .card[data-k] > header > button.docrep-expand:hover {
-  background: color-mix(in srgb, var(--card-bg) 24%, transparent);
-}
-
-.cview .card[data-k] > header > button[aria-label="카드 닫기"]:focus-visible,
-.cview .card[data-k] > header .hbtns > button[aria-label="메모 닫기"]:focus-visible,
-.cview .card[data-k] > header > button.docrep-expand:focus-visible {
-  outline: 2px solid var(--card-bg);
-  outline-offset: -1px;
-}
-
-.card > header .t small .klbl {
-  display: none;
-}
-
-/* 카드 머리 회사 태그(#689): 자료 검색(공시 · 뉴스 결과)과 왼쪽 패널이 쓰는 CompanyTag(.co-tag[data-co])를 그대로 쓴다. 모양 · 색 · 크기를 따로 두지 않고 가로 배치만 한다 */
-.kco {
-  flex: none;
-  display: inline-flex;
-  gap: var(--space-1);
 }
 
 .card > header label {
@@ -2712,15 +2619,19 @@ svg.dchart.av-chart {
   border-radius: var(--radius-full);
 }
 
-/* 종류 태그는 카드 머리 칩과 같은 색 계열(#689) */
+/* 종류 태그는 카드 색(#689): 공시 = 회사색, 비교 · 대시보드 = 회색 */
 .lend .tag[data-k] {
-  background: color-mix(in srgb, var(--kf) var(--card-kind-tint), transparent);
+  background: color-mix(in srgb, var(--k) 15%, transparent);
   color: var(--k);
   font-weight: var(--weight-bold);
 }
 
+.lend .tag[data-k="gray"] {
+  color: var(--text-secondary);
+}
+
 .lend .tag[data-k="int"] {
-  background: var(--card-kind-int-fill);
+  background: var(--card-accent-internal);
   color: var(--surface-page);
 }
 

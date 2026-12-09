@@ -5,8 +5,6 @@ import { useCanvas, memberOf, type MemoCard } from "../../stores/canvas";
 import MemoEditor from "../MemoEditor.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
-import KindTab from "./KindTab.vue";
-import { cardChip } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -14,7 +12,6 @@ const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => voi
 const cv = useCanvas();
 const editor = useTemplateRef("editor");
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as MemoCard);
-const chip = cardChip("memo");
 const m = computed(() => memberOf(card.value.author));
 /** 내가 이 화면에서 방금 만든 메모인지 */
 const mine = computed(() => cv.myNewMemo === props.data.cardId);
@@ -24,11 +21,10 @@ const own = computed(() => cv.ownsMemo(card.value.authorId, card.value.author));
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" memo @flag="(id) => data.onFlag?.(id)" />
-  <section v-card-size="{ kind: 'memo' }" v-if="card" class="card memo drag-handle" data-src="memo" :data-k="chip.family" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'memo' }" v-if="card" class="card memo drag-handle" data-src="memo" data-k="memo" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <KindTab :chip="chip" />
-      <div class="t"><b>{{ card.author }}</b><small><template v-if="m">{{ m.dept }} · {{ m.job }}</template></small></div>
+      <div class="t"><b>{{ card.author }}</b><small v-if="m">{{ m.dept }} · {{ m.job }}</small></div>
       <span class="hbtns">
         <button v-if="own && !cv.readOnly" class="nodrag" @click="cv.remove(card.id)" aria-label="메모 닫기">✕</button>
         <button v-if="own && !cv.readOnly && editor && !editor.editing" class="nodrag" @click="editor.edit()" aria-label="메모 수정" title="수정">

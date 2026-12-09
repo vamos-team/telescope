@@ -153,29 +153,15 @@
   --company-lgu: var(--p-magenta-600);
 
   /* --- Canvas Card 6-kind Accent Colors (Light) --- */
-  /* 카드 종류색 계열 7개(#689). -fill = 칩 · 점 · 사이드바 틴트의 바탕색, 글자 · 아이콘은 AA를 넘는 더 진한 값(--card-kind-*).
-     글자 대비는 카드 면 + 칩 틴트 위 4.5:1 이상. 다크는 같은 이름을 아래 다크 블록에서 바꾼다 */
-  --card-kind-tint: 12%;
-  --card-kind-fin: var(--p-blue-650);
-  --card-kind-fin-fill: var(--p-blue-500);
-  --card-kind-der: var(--p-teal-650);
-  --card-kind-der-fill: var(--p-teal-500);
-  --card-kind-ir: var(--p-green-700);
-  --card-kind-ir-fill: var(--p-green-600);
-  --card-kind-news: var(--p-orange-700);
-  --card-kind-news-fill: var(--p-orange-600);
-  --card-kind-int: var(--p-gray-900);
-  --card-kind-int-fill: var(--p-gray-900);
-  --card-kind-memo: var(--p-amber-650);
-  --card-kind-memo-fill: var(--p-amber-500);
-  --card-kind-ai: var(--p-purple-550);
-  --card-kind-ai-fill: var(--p-purple-550);
-  --card-accent-dart: var(--card-kind-fin-fill);
-  --card-accent-ir: var(--card-kind-ir-fill);
-  --card-accent-news: var(--card-kind-news-fill);
-  --card-accent-internal: var(--card-kind-int-fill);
-  --card-accent-viz: var(--card-kind-der-fill);
+  --card-accent-dart: var(--p-gray-500);
+  --card-accent-ir: var(--p-green-600);
+  --card-accent-news: var(--p-orange-600);
+  --card-accent-internal: var(--p-gray-900);
+  --card-accent-viz: var(--p-blue-500);
   --card-accent-memo: var(--p-amber-500);
+  /* AI 카드 둘은 각자 색(#689): 요약 = 청록, 애널리스트 = 파랑. 배지 글자는 12% 틴트 위에서 4.5:1 이상(라이트 4.5 · 4.7, 다크 5.9 · 4.7) */
+  --card-accent-summary: var(--p-teal-650);
+  --card-accent-analyst: var(--p-blue-650);
   /* AI 카드(요약 #628 · 애널리스트 의견 #658)의 AI 보라: 근거 글 칠(-weak) · 포커스 선(-text)의 바탕색 */
   --card-accent-ai: var(--p-purple-550);
   /* AI 카드 테두리의 은은한 노란 글로우(카드 밖 스텔라 그림과 같은 노란 계열) */
@@ -319,22 +305,14 @@
     --chart-4: var(--p-amber-400);
     --company-lgu: var(--p-magenta-300);
 
-    --card-kind-tint: 15%;
-    --card-kind-fin: var(--p-blue-300);
-    --card-kind-fin-fill: var(--p-blue-300);
-    --card-kind-der: var(--p-teal-300);
-    --card-kind-der-fill: var(--p-teal-300);
-    --card-kind-ir: var(--p-green-300);
-    --card-kind-ir-fill: var(--p-green-300);
-    --card-kind-news: var(--p-orange-300);
-    --card-kind-news-fill: var(--p-orange-300);
-    --card-kind-int: var(--p-dark-0);
-    --card-kind-int-fill: var(--p-dark-0);
-    --card-kind-memo: var(--p-amber-300);
-    --card-kind-memo-fill: var(--p-amber-300);
-    --card-kind-ai: var(--p-purple-250);
-    --card-kind-ai-fill: var(--p-purple-250);
+    --card-accent-dart: var(--p-dark-400);
+    --card-accent-ir: var(--p-green-300);
+    --card-accent-news: var(--p-orange-300);
+    --card-accent-internal: var(--p-dark-0);
+    --card-accent-viz: var(--p-blue-300);
     --card-accent-memo: var(--p-amber-300);
+    --card-accent-summary: var(--p-teal-300);
+    --card-accent-analyst: var(--p-blue-300);
     /* 어두운 카드 바탕과 구분되게 한 단계 밝은 보라. 흰 글자 대비 5.01:1, 캔버스 카드 바탕(#252627) 대비 3.03:1 */
     --card-accent-ai: var(--p-purple-600);
     --card-accent-ai-text: var(--p-purple-300);
