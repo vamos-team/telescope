@@ -1181,7 +1181,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 **관리자 실행** `POST /api/v1/analyst-insights/runs` `{ "company": "KT", "year": 2025 }`(둘 다 선택, 비우면 3사 × 연도 전체) — 관리자만(`403 A004`). 지금 활성 판으로 만든다. 같은 회사 · 연도 · 판으로 진행 중이거나 성공한 실행이 있으면 건너뛰고, 실패한 것은 새로 만든다. `202` + 새로 시작한 실행 `[{ analystInsightId, jobId, company, year }]`(건너뛴 것은 싣지 않음). 활성 판이 없으면 `409 P005`.
 
-**배치**: 재무 데이터 적재가 새 판을 활성화하면(커밋 뒤) 3사 × 연도를 만든다. 그 사이 다른 판으로 바뀌었으면 만들지 않는다. `app.analyst-insight.auto-generate=false`로 끌 수 있다. 실패해도 적재 결과에는 영향이 없다.
+**배치**: 재무 데이터 적재가 새 판을 활성화하면(커밋 뒤) 3사 × 연도를 만든다. 그 사이 다른 판으로 바뀌었으면 만들지 않는다. **기본은 꺼져 있고** `app.analyst-insight.auto-generate=true`일 때만 만든다(#723). agent 실제 모드에 연간 파이프라인이 붙기 전(#670)에는 켜면 작업이 모두 실패하기 때문이다. 실패해도 적재 결과에는 영향이 없다.
 
 진행은 `GET /api/v1/jobs/{jobId}`(로그인한 사용자 모두, `AnalystInsightJobAccessPolicy`)로도 볼 수 있다.
 
