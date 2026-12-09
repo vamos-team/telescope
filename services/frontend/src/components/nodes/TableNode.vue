@@ -11,6 +11,7 @@ import CardChrome from "./CardChrome.vue";
 import PeriodPicker from "../PeriodPicker.vue";
 import { displayQuarter } from "../../local/period";
 import SideHandles from "./SideHandles.vue";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
@@ -73,10 +74,10 @@ const noteId = (n: string) => api.noteTable(t.value!.rcept_no, n);
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'table' }" v-if="card" class="card drag-handle" data-src="dart" data-k="co" :data-cc="t ? companyLabel(t.company) : undefined" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <template v-if="t"><span class="co">공시 {{ companyLabel(t.company) }}</span><div class="t"><b>{{ titleInfo!.name }}</b><small>{{ cardSub }}</small></div>
+      <template v-if="t"><span class="co" :data-co="companyLabel(t.company)">{{ companyLabel(t.company) }}</span><div class="t"><b>{{ titleInfo!.name }}</b><small>{{ cardSub }}</small></div>
         <button class="nodrag txt" @click="cv.openSource(card.tableId, [], card.id)" title="원본 표에서 행 고르기">원본</button></template>
       <template v-else><span class="co">공시</span><div class="t"><b>{{ loadErr === "error" ? "조회 실패" : loadErr === "missing" ? "원본 없음" : "공시 표" }}</b><small>{{ card.tableId }}</small></div></template>
       <button v-if="!isPureDashEvidence" class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>

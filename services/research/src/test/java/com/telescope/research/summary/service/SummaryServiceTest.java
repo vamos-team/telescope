@@ -133,7 +133,7 @@ class SummaryServiceTest {
         SummaryRun run = runRepository.findById(response.summaryId()).orElseThrow();
         assertThat(run.getJobId()).isEqualTo(response.jobId());
         assertThat(run.getAsOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));  // 캔버스 분기 끝
-        assertThat(run.getInstruction()).isEqualTo("SKT 감가상각비 흐름을 세 줄로");
+        assertThat(run.getInstruction()).isNull();  // 지시는 받지 않는다(#660, #663)
         assertThat(run.getSelectedCardIds()).contains("t1").contains("c1");
         assertThat(run.getAllowedDocuments()).contains("41").contains("\"documentId\": \"17\"")
                 .contains("\"publishedDate\": \"2026-02-10\"");  // 카드 구성과 같은 모양
@@ -146,7 +146,7 @@ class SummaryServiceTest {
         SummaryRequest sent = ai.started;
         assertThat(sent.summaryRunId()).isEqualTo(run.getId().toString());
         assertThat(sent.asOfDate()).isEqualTo(LocalDate.of(2026, 3, 31));
-        assertThat(sent.instruction()).isEqualTo("SKT 감가상각비 흐름을 세 줄로");
+        assertThat(sent.instruction()).isNull();
         assertThat(sent.selectedCardIds()).containsExactly("t1", "c1");
         assertThat(sent.allowedDocuments()).extracting(d -> d.documentVersionId()).containsExactly("41", "42");  // 허용 문서는 캔버스 전체 규칙(분석과 같음)
         assertThat(sent.canvas().cards()).hasSize(8);  // 비교 카드의 원본 표와 연결을 agent가 찾는다
@@ -164,13 +164,11 @@ class SummaryServiceTest {
     }
 
     @Test
-    void 지시가_비었거나_길거나_고른_카드가_없거나_많거나_중복되거나_캔버스에_없으면_계약_문구로_C001() {
+    void 고른_카드가_없거나_많거나_중복되거나_캔버스에_없으면_계약_문구로_C001() {
         List<String> many = java.util.stream.IntStream.rangeClosed(0, SummaryStartRequest.CARDS_MAX)
                 .mapToObj(i -> "c" + i).toList();
         Map<SummaryStartRequest, String> bad = new LinkedHashMap<>();
-        bad.put(request("   ", "t1"), "어떻게 정리할지 지시를 입력해 주세요.");
-        bad.put(request(" " + "가".repeat(SummaryStartRequest.INSTRUCTION_MAX + 1), "t1"), "지시는 2000자 이하로 입력해 주세요.");
-        bad.put(request("지시"), "정리할 근거 카드를 하나 이상 골라 주세요.");
+        bad.put(request("지시"), "요약할 근거 카드를 하나 이상 골라 주세요.");
         bad.put(new SummaryStartRequest(canvasId, many, "지시"), "한 번에 고를 수 있는 카드는 최대 50개입니다.");
         bad.put(request("지시", "t1", "t1"), "같은 카드를 두 번 고를 수 없습니다.");
         bad.put(request("지시", "t1", "gone"), "고른 카드가 캔버스에 없습니다. 캔버스를 새로 고친 뒤 다시 골라 주세요.");
@@ -179,11 +177,15 @@ class SummaryServiceTest {
                 .hasMessage(message)
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT));
         assertThat(ai.started).isNull();
+    }
 
-        // 앞뒤 공백을 뺀 코드 포인트 수로 본다(BMP 밖 글자도 한 글자)
-        String emoji = "😀".repeat(SummaryStartRequest.INSTRUCTION_MAX);
-        summaryService.start(editor, request("  " + emoji + "  ", "t1"), "web");
-        assertThat(ai.started.instruction()).isEqualTo(emoji);
+    @Test
+    void 지시는_받지_않는다_예전_클라이언트가_보내도_무시하고_비거나_길어도_거절하지_않는다() {
+        for (String instruction : new String[]{null, "   ", "가".repeat(3000), "세 줄로"}) {
+            SummaryStartResponse response = summaryService.start(editor, request(instruction, "t1"), "web");
+            assertThat(ai.started.instruction()).isNull();
+            assertThat(runRepository.findById(response.summaryId()).orElseThrow().getInstruction()).isNull();
+        }
     }
 
     @Test
@@ -250,7 +252,7 @@ class SummaryServiceTest {
                 ordered("source", "c1", "target", "t2", "memo", null));
 
         assertThat(summaryService.list(viewer, canvasId)).singleElement().satisfies(s -> {
-            assertThat(s.instruction()).isEqualTo("세 줄로");
+            assertThat(s.instruction()).isNull();
             assertThat(s.title()).isEqualTo("SKT 감가상각비 정리");
             assertThat(s.selectedCardIds()).containsExactly("t1", "c1", "m1", "d1");
             assertThat(s.status()).isEqualTo(JobStatus.SUCCEEDED);
@@ -332,6 +334,114 @@ class SummaryServiceTest {
                 .satisfies(s -> assertThat(s.title()).isNull());
     }
 
+    @Test
+    void 주장이_없는_결과_v2는_cite만_다시_확인하고_차트를_주장과_잇지_않는다() {
+        SummaryStartResponse response = start();
+        Map<String, Object> chart = chart("ch1", "SKT", List.of(), "2026-03-18");
+        chart.remove("claimIndexes");
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("body", "감가상각비가 줄었다 " + T1_CELL + ".");
+        summary.put("cites", List.of(cite(T1_CELL, "t1", "2026-03-18"), cite(T3_CELL, "t3", "2026-03-20")));
+        summary.put("charts", List.of(chart));
+        summary.put("companies", List.of("SKT"));
+        ai.status = new JobStatusResponse("ext-s", AiJobStatus.SUCCEEDED,
+                Map.of("schemaVersion", 2, "summary", summary, "meta", Map.of()), null);
+
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        SummaryResponse shown = summaryService.get(viewer, response.summaryId());
+        Map<?, ?> saved = (Map<?, ?>) ((Map<?, ?>) shown.result()).get("summary");
+        assertThat(saved.containsKey("claims")).isFalse();
+        assertThat(saved.containsKey("insights")).isFalse();  // v2는 인사이트 칸을 만들지 않는다
+        assertThat(((Map<?, ?>) ((Map<?, ?>) shown.result()).get("meta")).containsKey(SummaryResultHandler.DROPPED_INSIGHT_COUNT))
+                .isFalse();
+        assertThat((List<?>) saved.get("charts")).hasSize(1);  // 주장이 없어도 차트는 남는다
+        assertThat(shown.droppedChartCount()).isZero();
+        assertThat(shown.droppedCiteCount()).isEqualTo(1);     // 고르지 않은 t3 근거
+        // 제목도 주장도 없으면 목록 제목은 "근거 요약"
+        assertThat(summaryService.list(viewer, canvasId)).singleElement()
+                .satisfies(item -> assertThat(item.title()).isEqualTo(SummaryService.UNTITLED));
+    }
+
+    @Test
+    void 결과_v3의_인사이트는_근거가_모두_남은_항목만_남기고_뺀_수를_meta에_적는다() {
+        SummaryStartResponse response = start();
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("body", "감가상각비가 줄었다 " + T1_CELL + ".");
+        summary.put("cites", List.of(cite(T1_CELL, "t1", "2026-03-18"), cite(T3_CELL, "t3", "2026-03-20")));
+        summary.put("charts", List.of());
+        summary.put("insights", List.of(
+                insight("in1", "감가상각 부담과 이익을 함께 볼 만하다 " + T1_CELL + ".", T1_CELL),         // 남음
+                insight("in2", "고르지 않은 표와 엇갈린다 " + T3_CELL + ".", T3_CELL),                     // 범위 밖 근거
+                insight("in3", "글에만 다른 근거가 있다 " + T1_CELL + " " + T2_CELL + ".", T1_CELL),     // 글 안 cite가 목록 밖
+                insight("in4", "근거가 없는 해석이다.", null),                                             // cite 없음
+                Map.of("key", "in5", "cites", List.of(T1_CELL))));                                        // 글 없음
+        summary.put("companies", List.of("SKT"));
+        ai.status = new JobStatusResponse("ext-s", AiJobStatus.SUCCEEDED,
+                Map.of("schemaVersion", 3, "summary", summary, "meta", Map.of("blankedInsights", 0)), null);
+
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);  // 인사이트는 결과를 실패시키지 않는다
+        SummaryResponse shown = summaryService.get(viewer, response.summaryId());
+        Map<?, ?> result = (Map<?, ?>) shown.result();
+        List<?> insights = (List<?>) ((Map<?, ?>) result.get("summary")).get("insights");
+        assertThat(insights.stream().map(i -> String.valueOf(((Map<?, ?>) i).get("key"))).toList()).containsExactly("in1");
+        Map<?, ?> meta = (Map<?, ?>) result.get("meta");
+        assertThat(meta.get(SummaryResultHandler.DROPPED_INSIGHT_COUNT)).isEqualTo(4);
+        assertThat(meta.get("blankedInsights")).isEqualTo(0);  // 워커가 쓴 칸은 그대로 둔다
+        assertThat(shown.droppedCiteCount()).isEqualTo(1);     // 고르지 않은 t3 근거(인사이트 항목 수는 세지 않는다)
+    }
+
+    @Test
+    void 결과_v3의_인사이트_칸이_없거나_목록이_아니면_빈_목록으로_둔다() {
+        for (Object insights : java.util.Arrays.asList(null, "해석")) {
+            SummaryStartResponse response = start();
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("body", "감가상각비가 줄었다 " + T1_CELL + ".");
+            summary.put("cites", List.of(cite(T1_CELL, "t1", "2026-03-18")));
+            if (insights != null) {
+                summary.put("insights", insights);
+            }
+            ai.status = new JobStatusResponse("ext-s", AiJobStatus.SUCCEEDED,
+                    Map.of("schemaVersion", 3, "summary", summary), null);  // meta 없음
+
+            assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+            Map<?, ?> result = (Map<?, ?>) summaryService.get(viewer, response.summaryId()).result();
+            assertThat((List<?>) ((Map<?, ?>) result.get("summary")).get("insights")).isEmpty();
+            assertThat(((Map<?, ?>) result.get("meta")).get(SummaryResultHandler.DROPPED_INSIGHT_COUNT))
+                    .isEqualTo(insights == null ? 0 : 1);
+        }
+    }
+
+    @Test
+    void 뉴스_근거는_같은_기사의_고른_뉴스_카드일_때만_남는다() {
+        String news = "[news:0123456789abcdef]";
+        List<Map<String, Object>> cards = new java.util.ArrayList<>(canvas.cards);
+        cards.add(card("n1", "doc", "docId", "news:0123456789abcdef"));
+        cards.add(card("n2", "doc", "docId", "news:fedcba9876543210"));  // 고르지 않음
+        canvas.cards = cards;
+        SummaryStartResponse response = summaryService.start(editor, request(null, "t1", "n1"), "web");
+        ai.status = succeeded(List.of(), "표 " + T1_CELL + ". 기사 " + news + ".",
+                List.of(cite(T1_CELL, "t1", "2026-03-18"),
+                        cite(news, "n1", "2026-03-02"),
+                        cite("[news:fedcba9876543210]", "n2", "2026-03-02"),   // 고르지 않은 기사
+                        cite(news, "t1", "2026-03-02"),                         // 그 기사를 담지 않은 카드
+                        cite(news, null, "2026-03-02"),                         // 카드 없음
+                        cite(news, "n1", "2026-04-02")),                        // 기준 시점 뒤
+                Map.of());
+
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        SummaryResponse shown = summaryService.get(viewer, response.summaryId());
+        Map<?, ?> summary = (Map<?, ?>) ((Map<?, ?>) shown.result()).get("summary");
+        assertThat(((List<?>) summary.get("cites")).stream().map(c -> ((Map<?, ?>) c).get("cite") + "@" + ((Map<?, ?>) c).get("cardId")).toList())
+                .containsExactlyInAnyOrder(T1_CELL + "@t1", news + "@n1");
+        assertThat(shown.droppedCiteCount()).isEqualTo(4);
+
+        // 본문에 범위 밖 뉴스 근거가 남으면 저장하지 않는다
+        SummaryStartResponse bad = summaryService.start(editor, request(null, "t1", "n1"), "web");
+        ai.status = succeeded(List.of(), "고르지 않은 기사 [news:fedcba9876543210].",
+                List.of(cite("[news:fedcba9876543210]", "n2", "2026-03-02")), Map.of());
+        assertThat(failsAfterRetries(bad.jobId())).isTrue();
+    }
+
     /** 결과 저장 실패는 다음 조회에서 다시 시도하고 한도(테스트는 2번)에서 실패로 끝낸다. */
     private boolean failsAfterRetries(Long jobId) {
         JobStatus last = null;
@@ -361,6 +471,11 @@ class SummaryServiceTest {
         summary.put("cites", cites);
         return new JobStatusResponse("ext-s", AiJobStatus.SUCCEEDED,
                 Map.of("schemaVersion", 1, "summary", summary, "meta", meta), null);
+    }
+
+    /** 결과 v3의 인사이트 항목(#718). {@code cite}가 {@code null}이면 cites가 빈 목록이다. */
+    private static Map<String, Object> insight(String key, String text, String cite) {
+        return Map.of("key", key, "text", text, "cites", cite == null ? List.of() : List.of(cite));
     }
 
     static Map<String, Object> chart(String key, String company, List<Integer> claimIndexes, String publishedDate) {
@@ -506,6 +621,16 @@ class SummaryServiceTest {
                 throw startError;
             }
             return new JobStartResponse("ext-s");
+        }
+
+        @Override
+        public JobStartResponse startAnalystView(com.telescope.research.infra.python.AnalystViewRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public JobStartResponse startAnalystInsight(com.telescope.research.infra.python.AnalystInsightRequest request) {
+            throw new UnsupportedOperationException();
         }
 
         @Override

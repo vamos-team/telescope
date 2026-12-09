@@ -1,4 +1,7 @@
-"""③ write: 고른 근거 줄·사실·메모를 사용자 지시에 맞춰 정리한 초안을 쓴다(LLM 1회, 형식 오류 시 1회 재시도)."""
+"""③ write: 고른 근거 줄·사실을 정해진 순서로 요약한 초안을 쓴다(LLM 1회, 형식 오류 시 1회 재시도).
+
+사용자 지시는 받지 않는다(#660). 무엇을 어떤 순서로 쓸지는 지침(prompts/)이 정한다.
+"""
 
 from __future__ import annotations
 
@@ -13,43 +16,32 @@ from analysis.llm import LLM
 from job_shell.jobs.pipeline import PipelineError
 from pydantic import BaseModel, Field, ValidationError
 
+from summary.compute import line_period
+
 log = logging.getLogger(__name__)
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
-LLM_FAILED_MESSAGE = "정리를 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
+LLM_FAILED_MESSAGE = "요약을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
 
 REWRITE_NOTE = (
-    "코드 확인에서 `claims`가 모두 빠졌습니다. 아래 이유를 보고 전체 JSON을 다시 쓰세요. "
+    "코드 확인에서 `body`의 문장이 모두 빠졌습니다. 아래 이유를 보고 전체 JSON을 다시 쓰세요. "
+    "문장마다 입력의 cite를 하나 이상 달고, 원인·판정·전망·권고 표현을 쓰지 마세요. "
     "숫자는 `lines`·`facts`에 적힌 값과 단위(억원, 소수 첫째 자리)를 한 글자도 바꾸지 말고 옮기고, "
     "그 숫자가 나온 cite를 빠짐없이 다세요. 증감·증감률·차이는 `facts`의 `cites`를 모두 답니다. "
     "숫자를 그대로 쓰기 어려우면 숫자 없이 방향만 쓰세요."
 )
 
 _LLM_LINE_KEYS = ("cite", "cardId", "source", "company", "label", "period", "value", "unit", "edited", "text", "basis")
-
-
-class EvidencePoint(BaseModel):
-    """주장 하나. 문장(`text`)에는 cite를 넣지 않고 `cites`에 따로 적는다."""
-
-    text: str = Field(min_length=1)
-    cites: list[str] = Field(default_factory=list)
-
-
-class ChartPick(BaseModel):
-    """LLM이 고른 차트. `id`는 입력 `chartOptions`의 값이어야 한다(아니면 코드가 버린다)."""
-
-    id: str = Field(min_length=1)
-    claims: list[int] = Field(default_factory=list, description="이 차트가 뒷받침하는 주장의 순번(0부터)")
+# 본문은 회사별 문단을 이 순서로 쓴다(지침 1번). 근거 줄도 이 순서로 보여 같은 카드면 같은 구성이 나오게 한다
+COMPANY_ORDER = {"SKT": 0, "KT": 1, "LGU+": 2}
 
 
 class SummaryDraft(BaseModel):
-    """LLM이 반환하는 정리 초안(docs/ai/agent-summary.md 6장 ③)."""
+    """LLM이 반환하는 요약 초안(docs/ai/agent-summary.md 6장 ③). 제목은 코드가 만든다."""
 
-    title: str = Field(default="", description="카드 머리에 들어갈 짧은 제목(24자 이하, 숫자 금액·cite·마크다운 없음)")
-    claims: list[EvidencePoint] = Field(default_factory=list, description="고른 근거로 말할 수 있는 주장 목록")
-    gaps: list[str] = Field(default_factory=list, description="지시가 바랐지만 고른 근거로 확인되지 않는 부분")
-    body: str = Field(default="", description="정리 본문(마크다운 기호 없는 문단, 문단 사이는 빈 줄, 사실 문장 끝 cite)")
-    charts: list[ChartPick] = Field(default_factory=list, description="chartOptions에서 고른 차트(없으면 빈 목록, 최대 2개)")
+    body: str = Field(default="", description="요약 본문(마크다운 기호 없는 문단, 문단 사이는 빈 줄, 문장마다 끝에 cite)")
+    charts: list[str] = Field(default_factory=list, description="chartOptions에서 고른 차트 id(없으면 빈 목록, 최대 2개)")
+    insights: list[str] = Field(default_factory=list, description="AI 인사이트(0~3개, 항목마다 1~2문장, 문장마다 끝에 cite)")
 
 
 @cache
@@ -68,25 +60,32 @@ def build_user_message(
     quarter: str | None,
     lines: dict[str, dict[str, Any]],
     facts: list[dict[str, Any]],
-    memos: list[dict[str, Any]],
     links: list[dict[str, Any]],
-    instruction: str,
     chart_options: list[dict[str, Any]] | None = None,
+    opinion_lines: dict[str, list[str]] | None = None,
 ) -> str:
-    """근거 JSON과 사용자 지시(<user_request>)를 분리해 사용자 메시지를 만든다."""
+    """근거 JSON(<evidence>)만으로 사용자 메시지를 만든다. 근거 줄은 묶음(공시·대시보드 → 업로드 문서 → IR → 잠정실적 → 뉴스,
+    expand의 `order`) 안에서 회사 순서(SKT → KT → LGU+ → 그 밖)로, 문서·뉴스는 같은 회사면 발행일 순으로 둔다."""
+    ordered = sorted(lines.values(), key=lambda ln: (
+        ln.get("order", 0), COMPANY_ORDER.get(ln.get("company"), len(COMPANY_ORDER)),
+        ln.get("publishedDate") if ln.get("order", 0) >= 2 else ""))
     evidence_payload = {
         "quarter": quarter,
-        "lines": [{k: line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None} for line in lines.values()],
+        # 기간은 사용자에게 보일 표기(2025년 4분기, 2025년, 3분기 누적, 4분기 말)로 넘긴다. 연간·분기를 LLM이 구분하게 한다
+        "lines": [{k: line_period(line) if k == "period" else line.get(k) for k in _LLM_LINE_KEYS if line.get(k) is not None}
+                  for line in ordered],
         # 사실은 계산에 쓴 근거 cite를 모두 보인다. 사실의 숫자를 쓰려면 그 cite를 함께 달아야 한다(④ verify)
         "facts": [{"text": f["text"], "cites": f.get("inputs") or [f["cite"]]} for f in facts],
-        "memos": memos,
         "links": links,
     }
     if chart_options:
         # 차트 값은 보이지 않는다. LLM은 id만 고르고 숫자는 build_chart가 계산한다
         evidence_payload["chartOptions"] = [{"id": o["id"], "name": o["name"]} for o in chart_options]
+    if opinion_lines:
+        # 문서·기사가 든 원인 설명·전망 문장. 본문에는 쓰지 않고 인사이트에만 쓴다(지침)
+        evidence_payload["opinionLines"] = [{"cite": c, "text": t} for c, ts in opinion_lines.items() for t in ts]
     evidence_json = json.dumps(evidence_payload, ensure_ascii=False, default=str)
-    return f"<evidence>\n{evidence_json}\n</evidence>\n\n<user_request>\n{instruction}\n</user_request>"
+    return f"<evidence>\n{evidence_json}\n</evidence>"
 
 
 def write_summary(
@@ -95,10 +94,9 @@ def write_summary(
     quarter: str | None,
     lines: dict[str, dict[str, Any]],
     facts: list[dict[str, Any]],
-    memos: list[dict[str, Any]],
     links: list[dict[str, Any]],
-    instruction: str,
     chart_options: list[dict[str, Any]] | None = None,
+    opinion_lines: dict[str, list[str]] | None = None,
     rewrite_of: tuple[SummaryDraft, list[str]] | None = None,
 ) -> tuple[SummaryDraft, str]:
     """LLM을 호출해 (SummaryDraft, 지침 해시)를 돌려준다. 스키마 검증 실패 시 사유를 알려 1회 재시도한다."""
@@ -107,17 +105,16 @@ def write_summary(
         quarter=quarter,
         lines=lines,
         facts=facts,
-        memos=memos,
         links=links,
-        instruction=instruction,
         chart_options=chart_options,
+        opinion_lines=opinion_lines,
     )
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system_text},
         {"role": "user", "content": user_content},
     ]
     if rewrite_of is not None:
-        # 확인에서 주장이 모두 빠진 초안을 한 번 다시 쓰게 한다. 형식 오류 재시도는 하지 않는다(호출 수 상한)
+        # 확인에서 본문 문장이 모두 빠진 초안을 한 번 다시 쓰게 한다. 형식 오류 재시도는 하지 않는다(호출 수 상한)
         previous, notes = rewrite_of
         messages += [
             {"role": "assistant", "content": previous.model_dump_json()},
@@ -129,7 +126,7 @@ def write_summary(
         try:
             raw = llm(messages, schema)
         except Exception as e:
-            # 공급자 어댑터(prediction.llm)는 자기 작업의 문구로 PipelineError를 낸다. 정리 문구로 바꾼다
+            # 공급자 어댑터(prediction.llm)는 자기 작업의 문구로 PipelineError를 낸다. 요약 문구로 바꾼다
             log.warning("SUMMARY LLM 호출 실패: %s", type(e).__name__)
             raise PipelineError(LLM_FAILED_MESSAGE) from None
 

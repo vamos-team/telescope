@@ -35,9 +35,14 @@ import java.util.regex.Pattern;
  *   <li>기준 시점(C9): 근거의 발행일은 {@code summary.cites[].publishedDate}로 본다. 있고 기준 시점 이하여야 한다.
  *       공시 표 cite는 워커 값만 믿지 않고 {@code tableId} 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성
  *       {@code CardPlanCheck}와 같은 방식). 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다.</li>
+ *   <li>뉴스 cite({@code [news:기사]}, #703)는 같은 기사의 고른 뉴스 카드({@code docId} = {@code news:기사})가 있고 {@code cardId}가
+ *       그 카드일 때만 인정한다. 발행일 확인(C9)은 다른 근거와 같다.</li>
  *   <li>{@code summary.cites[]}에서 위 둘을 통과한 근거만 남기고, {@code claims[].cites}도 그 근거로 거른다. cite를 모두 잃은 주장은
  *       뺀다. 뺀 cite 수를 남긴다.</li>
  *   <li>{@code body}에 남은 근거 밖 cite가 있으면 결과를 완료하지 않는다(워커가 이미 문장째 지우므로 계약 어긋남이다).</li>
+ *   <li>결과 v3(AI 인사이트, #718)는 {@code summary.insights[]} 항목마다 {@code cites}와 {@code text} 안의 cite가 모두 위에서 남은
+ *       근거여야 한다. 하나라도 어긋나거나 모양이 틀린 항목은 <b>그 항목만</b> 빼고(인사이트는 부가 칸이라 결과를 실패시키지 않는다)
+ *       뺀 수를 {@code meta.droppedInsightCount}에 남긴다.</li>
  * </ul>
  * 빈 곳({@code gaps})·제목({@code title})은 cite가 없는 칸이라 고치지 않는다.
  *
@@ -51,14 +56,27 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class SummaryResultHandler implements JobResultHandler {
 
-    /** 본문 안의 근거 ID: 문서 {@code [doc:…]}, 대시보드 {@code [dash:…]}, 표 셀 {@code […#r{행}c{열}]}. */
-    private static final Pattern BODY_CITE = Pattern.compile("\\[(?:doc:[^\\[\\]]+|dash:[^\\[\\]]+|[^\\[\\]\\s]+#r\\d+c\\d+)]");
+    /** 본문 안의 근거 ID: 문서 {@code [doc:…]}, 대시보드 {@code [dash:…]}, 뉴스 {@code [news:…]}(#703), 표 셀 {@code […#r{행}c{열}]}. */
+    private static final Pattern BODY_CITE =
+            Pattern.compile("\\[(?:doc:[^\\[\\]]+|dash:[^\\[\\]]+|news:[^\\[\\]]+|[^\\[\\]\\s]+#r\\d+c\\d+)]");
+
+    /** 뉴스 cite {@code [news:기사]}에서 기사 ID(#703). 고른 뉴스 카드의 {@code docId}는 {@code news:기사}다. */
+    private static final Pattern NEWS_CITE = Pattern.compile("^\\[?news:([^\\]]+)]?$");
 
     /** 문서 cite {@code [doc:버전]}·{@code [doc:버전#f번호]}에서 버전 번호. */
     private static final Pattern DOC_CITE = Pattern.compile("^\\[?doc:([^#\\]]+)(?:#[^\\]]*)?]?$");
 
     /** 공시 표 셀 cite: 접수번호(앞 8자리가 접수일) + 표 코드 + 행·열. */
     private static final Pattern FILING_CELL_CITE = Pattern.compile("^\\[?(\\d{8})\\d{6}:[A-Za-z0-9_]+#r\\d+c\\d+]?$");
+
+    /** AI 인사이트 칸({@code summary.insights})이 생긴 결과 버전(#660, #718). */
+    static final int INSIGHTS_SCHEMA_VERSION = 3;
+
+    /** research가 결과 {@code meta}에 남기는 뺀 인사이트 항목 수의 칸 이름(#718). */
+    static final String DROPPED_INSIGHT_COUNT = "droppedInsightCount";
+
+    /** 뉴스 카드의 {@code docId} 앞머리. */
+    private static final String NEWS_PREFIX = "news:";
 
     private final SummaryRunRepository runRepository;
 
@@ -97,6 +115,13 @@ public class SummaryResultHandler implements JobResultHandler {
                 versionCards.put(d.path("documentVersionId").asString(), cards);
             }
         });
+        // 고른 뉴스 카드(#703): 기사 ID → 그 기사를 담은 고른 카드
+        Map<String, Set<String>> newsCards = new HashMap<>();
+        docCards.forEach((docId, cards) -> {
+            if (docId.startsWith(NEWS_PREFIX)) {
+                newsCards.put(docId.substring(NEWS_PREFIX.length()), cards);
+            }
+        });
         EvidenceScope scope = EvidenceScope.of(SummaryScope.cardsIn(snapshotCards, cardIds),
                 versionCards.keySet().stream().map(Long::valueOf).toList());
 
@@ -106,7 +131,7 @@ public class SummaryResultHandler implements JobResultHandler {
             for (int i = cites.size() - 1; i >= 0; i--) {
                 JsonNode c = cites.get(i);
                 String cite = text(c.get("cite"));
-                if (cite != null && scope.allows(cite) && docCardMatches(cite, c.get("cardId"), versionCards)
+                if (cite != null && inScope(cite, c.get("cardId"), scope, versionCards, newsCards)
                         && tableFiledOnOrBefore(cite, run.getAsOfDate())
                         && publishedOnOrBefore(c.get("publishedDate"), run.getAsOfDate())) {
                     kept.add(cite);
@@ -120,10 +145,19 @@ public class SummaryResultHandler implements JobResultHandler {
             summary.set("cites", summary.arrayNode());
             dropped++;
         }
-        // 주장을 거르기 전 순번 → 남은 순번. 차트의 claimIndexes를 다시 매기는 데 쓴다
+        // 주장을 거르기 전 순번 → 남은 순번. 차트의 claimIndexes를 다시 매기는 데 쓴다.
+        // 결과 v2(#660, #663)는 주장이 없어 차트를 주장과 잇지 않는다(null을 넘긴다)
         List<Integer> survivors = new ArrayList<>();
         dropped += filterClaims(summary, kept, survivors, jobId);
-        int droppedCharts = SummaryCharts.check(summary, survivors, run.getAsOfDate());
+        boolean v2 = root.path("schemaVersion").asInt(1) >= 2;
+        int droppedCharts = SummaryCharts.check(summary, v2 ? null : survivors, run.getAsOfDate());
+
+        int droppedInsights = 0;
+        if (root.path("schemaVersion").asInt(1) >= INSIGHTS_SCHEMA_VERSION) {
+            droppedInsights = filterInsights(summary, kept, jobId);
+            ObjectNode meta = root.get("meta") instanceof ObjectNode existing ? existing : root.putObject("meta");
+            meta.put(DROPPED_INSIGHT_COUNT, droppedInsights);
+        }
 
         String body = text(summary.get("body"));
         Matcher m = BODY_CITE.matcher(body == null ? "" : body);
@@ -133,9 +167,9 @@ public class SummaryResultHandler implements JobResultHandler {
             }
         }
         run.complete(SummaryJson.write(tree), dropped, droppedCharts);
-        if (dropped > 0 || droppedCharts > 0) {
-            log.info("정리 결과에서 범위·기준 시점 밖 cite·차트를 뺐다: summaryRunId={}, droppedCites={}, droppedCharts={}",
-                    run.getId(), dropped, droppedCharts);
+        if (dropped > 0 || droppedCharts > 0 || droppedInsights > 0) {
+            log.info("정리 결과에서 범위·기준 시점 밖 cite·차트·인사이트를 뺐다: summaryRunId={}, droppedCites={}, droppedCharts={}, "
+                    + "droppedInsights={}", run.getId(), dropped, droppedCharts, droppedInsights);
         }
     }
 
@@ -185,10 +219,62 @@ public class SummaryResultHandler implements JobResultHandler {
     }
 
     /**
+     * 결과 v3의 인사이트 항목을 남은 근거로 거른다(#718). 항목은 {@code { key, text, cites[] }}이고, {@code cites}와 {@code text} 안의
+     * cite를 합쳐 하나 이상 있어야 하며 모두 {@code kept}에 있어야 남는다. 모양이 틀리거나 근거 밖 cite가 든 항목은 통째로 뺀다
+     * (문장 일부만 남기면 해석이 근거와 어긋날 수 있다). 칸이 없으면 빈 목록으로 두고, 목록이 아니면 비우고 1을 돌려준다.
+     *
+     * @return 뺀 항목 수
+     */
+    private static int filterInsights(ObjectNode summary, Set<String> kept, Long jobId) {
+        JsonNode node = summary.get("insights");
+        if (node == null || node.isNull()) {
+            summary.set("insights", summary.arrayNode());
+            return 0;
+        }
+        if (!(node instanceof ArrayNode items)) {
+            log.warn("정리 결과의 insights가 목록이 아니어서 비웠다: jobId={}", jobId);
+            summary.set("insights", summary.arrayNode());
+            return 1;
+        }
+        int removed = 0;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (!insightGrounded(items.get(i), kept)) {
+                items.remove(i);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    /** 인사이트 항목 하나가 모양이 맞고, 그 cite(목록 + 글 안)가 하나 이상이며 모두 남은 근거인지. */
+    private static boolean insightGrounded(JsonNode item, Set<String> kept) {
+        if (!(item instanceof ObjectNode insight) || !(insight.get("cites") instanceof ArrayNode cites)) {
+            return false;
+        }
+        String text = text(insight.get("text"));
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        Set<String> used = new HashSet<>();
+        for (JsonNode c : cites) {
+            String cite = text(c);
+            if (cite == null) {
+                return false;
+            }
+            used.add(cite);
+        }
+        Matcher m = BODY_CITE.matcher(text);
+        while (m.find()) {
+            used.add(m.group());
+        }
+        return !used.isEmpty() && kept.containsAll(used);
+    }
+
+    /**
      * 공시 표 cite({@code [접수번호14자리:표코드#r행c열]})면 접수번호 앞 8자리 접수일이 기준 시점 이하인지. 공시 표 모양이
      * 아닌 cite(문서·대시보드)는 참이다.
      */
-    static boolean tableFiledOnOrBefore(String cite, LocalDate asOfDate) {
+    public static boolean tableFiledOnOrBefore(String cite, LocalDate asOfDate) {
         Matcher m = FILING_CELL_CITE.matcher(cite.strip());
         if (!m.matches()) {
             return true;
@@ -198,6 +284,20 @@ public class SummaryResultHandler implements JobResultHandler {
         } catch (DateTimeParseException e) {
             return false;
         }
+    }
+
+    /**
+     * 근거가 범위 안인지. 뉴스 cite(#703)는 같은 기사의 고른 뉴스 카드가 있고 {@code cardId}가 그 카드여야 한다(애널리스트 Agent와
+     * 같은 규칙, 판의 기사라 허용 문서 목록에는 없다). 그 밖은 범위({@link EvidenceScope})와 문서 카드 일치로 본다.
+     */
+    private static boolean inScope(String cite, JsonNode cardId, EvidenceScope scope, Map<String, Set<String>> versionCards,
+                                   Map<String, Set<String>> newsCards) {
+        Matcher news = NEWS_CITE.matcher(cite.strip());
+        if (news.matches()) {
+            Set<String> cards = newsCards.get(news.group(1).strip());
+            return cards != null && cardId != null && cardId.isString() && cards.contains(cardId.asString());
+        }
+        return scope.allows(cite) && docCardMatches(cite, cardId, versionCards);
     }
 
     /** 문서 cite면 그 {@code cardId}가 그 문서를 담은 고른 문서 카드인지. 문서가 아닌 cite는 늘 참이다. */

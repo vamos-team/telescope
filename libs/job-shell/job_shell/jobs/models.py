@@ -19,6 +19,10 @@ class JobType(StrEnum):
     EVALUATION = "evaluation"
     # 정리(#627·#630, docs/ai/agent-summary.md). 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다
     SUMMARY = "summary"
+    # 애널리스트 의견(#657, docs/backend/analyst-view.md). 고른 카드로 예측모델의 투자의견·목표가 방향과 요약을 만든다
+    ANALYST_VIEW = "analyst-view"
+    # 둘러보기 연간 애널리스트 Agent(#669·#670). 고른 카드 없이 서버가 정한 문서로 회사·연도 결과를 만든다
+    ANALYST_INSIGHT = "analyst-insight"
     DATA_SYNC = "data-sync"
 
 

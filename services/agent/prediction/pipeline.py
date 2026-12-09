@@ -271,6 +271,36 @@ def select_chunks(model_chunks: list[dict[str, Any]], as_of: date, limit: int = 
 
 
 @dataclass
+class FinGrid:
+    picked: dict[tuple[str, str], FinRow]  # (계정, 분기) → 격자에 넣은 수치
+    periods: list[str]  # 오래된 분기부터, 최대 MAX_QUARTERS개
+    fin_grid: dict[str, list[float | None]]  # 16계정 고정 키, 분기마다 값(없으면 None)
+    warnings: list[str]
+
+
+def build_fin_grid(rows: list[FinRow], as_of: date, empty_message: str = "기준 시점 이전 재무 수치가 없어 질문을 만들 수 없습니다.") -> FinGrid:
+    """대상 회사 재무 수치 → 최근 12분기 격자. 기준 시점 이후 공시 칸은 빼고, 같은 칸의 정정공시는 기준 시점 이전 것 중 마지막이다.
+    격자에 넣을 분기가 하나도 없으면 empty_message로 실패한다."""
+    picked: dict[tuple[str, str], FinRow] = {}
+    late = 0
+    for r in rows:
+        if r.published_date > as_of:
+            late += 1
+            continue
+        key = (r.account, r.period)
+        # 같은 칸에 정정공시가 있으면 기준 시점 이전 것 중 마지막
+        if r.account in FIN_ACCOUNTS and (key not in picked or r.published_date >= picked[key].published_date):
+            picked[key] = r
+    warnings = [f"기준 시점 이후 공시된 재무 수치 {late}칸을 뺐습니다"] if late else []
+    periods = sorted({p for _, p in picked})[-MAX_QUARTERS:]
+    if not periods:
+        raise PipelineError(empty_message)
+    picked = {k: v for k, v in picked.items() if k[1] in periods}
+    fin_grid = {a: [picked[(a, p)].value if (a, p) in picked else None for p in periods] for a in FIN_ACCOUNTS}
+    return FinGrid(picked, periods, fin_grid, warnings)
+
+
+@dataclass
 class Assembled:
     inp: PredictionInput
     chunks: dict[str, dict[str, Any]]  # chunk_id → {cite, text}
@@ -297,23 +327,9 @@ def assemble(
         raise PipelineError("기준 시점이 없어 질문을 만들 수 없습니다.")
     warnings: list[str] = []
 
-    picked: dict[tuple[str, str], FinRow] = {}
-    late = 0
-    for r in rows:
-        if r.published_date > as_of:
-            late += 1
-            continue
-        key = (r.account, r.period)
-        # 같은 칸에 정정공시가 있으면 기준 시점 이전 것 중 마지막
-        if r.account in FIN_ACCOUNTS and (key not in picked or r.published_date >= picked[key].published_date):
-            picked[key] = r
-    if late:
-        warnings.append(f"기준 시점 이후 공시된 재무 수치 {late}칸을 뺐습니다")
-    periods = sorted({p for _, p in picked})[-MAX_QUARTERS:]
-    if not periods:
-        raise PipelineError("기준 시점 이전 재무 수치가 없어 질문을 만들 수 없습니다.")
-    picked = {k: v for k, v in picked.items() if k[1] in periods}
-    fin_grid = {a: [picked[(a, p)].value if (a, p) in picked else None for p in periods] for a in FIN_ACCOUNTS}
+    grid = build_fin_grid(rows, as_of)
+    picked, periods, fin_grid = grid.picked, grid.periods, grid.fin_grid
+    warnings.extend(grid.warnings)
 
     # 주장 근거는 검토 결과에서 발행일을 확인한 것만, 문서 조각은 허용 문서의 doc: cite만 넣는다(agent-prediction.md 3.8)
     candidates = [

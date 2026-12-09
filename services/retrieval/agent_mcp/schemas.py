@@ -263,6 +263,44 @@ class NewsSearch(BaseModel):
     articles: list[NewsArticle]
 
 
+class NewsArticleFull(BaseModel):
+    article_id: str
+    title: str
+    publisher: str
+    published_date: str
+    url: str | None
+    description: str | None
+    body_text: str | None
+    corp_codes: list[str]
+    cite: str
+    requested_ids: list[str]  # 이 기사로 풀린 요청 ID(옛 ID 포함, 요청 순서). article_id가 요청한 ID와 다를 수 있다
+
+
+class NewsArticles(BaseModel):
+    data_version_id: int
+    articles: list[NewsArticleFull]
+    missing: list[str]  # 없는 기사·기준 시점 뒤 기사의 요청 ID
+
+
+class ClosePoint(BaseModel):
+    date: str
+    close: float
+
+
+class CurrentPrice(BaseModel):
+    value: float
+    unit: str
+    date: str
+
+
+class PriceHistory(BaseModel):
+    data_version_id: int
+    corp_code: str
+    current_price: CurrentPrice | None  # 기준 시점 이하 마지막 종가. 없으면 None
+    stock: list[ClosePoint]  # 오래된 순
+    kospi: list[ClosePoint]
+
+
 class DocumentTableHit(BaseModel):
     table_id: str
     document_version_id: str

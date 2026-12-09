@@ -6,6 +6,7 @@
 
 import logging
 import os
+from functools import partial
 from typing import Any
 
 from job_shell.jobs.models import JobType
@@ -14,6 +15,8 @@ from job_shell.jobs.registry import PipelineRegistry
 from job_shell.metrics import PREDICTION_REMOVED
 
 from analysis.register import register as register_analysis
+from analyst.input import build_analyst_input, build_company_input
+from analyst.register import register as register_analyst
 from card_plan.register import register as register_card_plan
 from evaluation.register import register as register_evaluation
 from prediction.embed import QueryEmbedder
@@ -73,4 +76,6 @@ def register(registry: PipelineRegistry) -> None:
     register_analysis(registry, embedder)  # 모델 서빙 클라이언트를 함께 쓰게 같은 임베더를 넘긴다
     register_evaluation(registry, client=client, llm=llm, target=default_target, embedder=embedder)
     register_card_plan(registry, embedder)  # 카드 구성(#526)도 같은 임베더를 쓴다
-    register_summary(registry)  # 정리 에이전트(#627). job-shell에 SUMMARY가 있을 때만 붙는다
+    register_summary(registry)  # 요약 에이전트(#627·#660). job-shell에 SUMMARY가 있을 때만 붙는다
+    register_analyst(registry, model_client, builders={"ANALYST_VIEW": partial(build_analyst_input, client=client),
+                                                       "ANALYST_INSIGHT": partial(build_company_input, client=client)})

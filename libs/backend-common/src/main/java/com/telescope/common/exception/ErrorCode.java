@@ -51,6 +51,12 @@ public enum ErrorCode {
     // 예측 평가(#289). 평가할 질문 결과가 없거나, 평가 기간(평가 분기가 끝난 다음 날부터)이 아직 시작되지 않음
     EVALUATION_NO_PREDICTION(HttpStatus.CONFLICT, "P003", "평가할 예상 질문이 없습니다. 질문을 먼저 생성해 주세요."),
     EVALUATION_NOT_READY(HttpStatus.CONFLICT, "P004", "다음 분기 자료가 아직 없습니다."),
+    /** 애널리스트 Agent 시작(#657). 예측모델 입력(재무 격자)이 판에서 나오므로 판 없이 보내지 않는다. */
+    ANALYST_VIEW_NO_DATA_VERSION(HttpStatus.CONFLICT, "P005", "재무 데이터가 아직 준비되지 않아 애널리스트 Agent를 실행할 수 없습니다."),
+    /** 둘러보기 연간 결과를 캔버스로 옮기기(#679). 결과가 아직 없다(만드는 중이거나 실패). */
+    ANALYST_INSIGHT_NOT_READY(HttpStatus.CONFLICT, "P006", "연간 애널리스트 Agent 결과가 아직 없습니다."),
+    /** 둘러보기 연간 결과를 캔버스로 옮기기(#679). 결과의 기준 시점이 캔버스 기준 시점보다 뒤다. */
+    ANALYST_INSIGHT_AFTER_CANVAS(HttpStatus.CONFLICT, "P007", "캔버스 기준 시점보다 뒤의 연간 결과는 옮길 수 없습니다."),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C999", "서버 내부 오류가 발생했습니다.");
 
     private final HttpStatus status;

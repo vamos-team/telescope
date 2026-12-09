@@ -4,6 +4,7 @@ import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.entity.DataVersionDocument;
+import com.telescope.research.datasync.event.DataVersionActivated;
 import com.telescope.research.datasync.repository.DataSyncRunRepository;
 import com.telescope.research.datasync.repository.DataVersionDocumentRepository;
 import com.telescope.research.datasync.repository.DataVersionRepository;
@@ -12,6 +13,7 @@ import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.service.JobResultHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -42,6 +44,7 @@ public class DataSyncResultHandler implements JobResultHandler {
     private final DataVersionDocumentRepository versionDocumentRepository;
     private final PublicDocumentRegistrar publicDocumentRegistrar;
     private final DataSyncProperties properties;
+    private final ApplicationEventPublisher events;
 
     /** 데이터 적재 작업을 맡는다. */
     @Override
@@ -94,6 +97,8 @@ public class DataSyncResultHandler implements JobResultHandler {
         versionDocumentRepository.saveAll(publicDocumentRegistrar.register(jobId, documents.ready()).stream()
                 .map(d -> DataVersionDocument.of(version.getId(), d.documentVersionId(), d.validTo()))
                 .toList());
+        // 커밋된 뒤 판에 기대는 결과(둘러보기 연간 애널리스트 Agent, #669)를 만든다
+        events.publishEvent(new DataVersionActivated(version.getId()));
     }
 
     /**
@@ -156,5 +161,6 @@ public class DataSyncResultHandler implements JobResultHandler {
                 .toList());
         log.info("문서 단계를 건너뛰어 기준 판의 문서 목록을 새 판에 옮겼다: runId={}, from={}, to={}, documents={}",
                 run.getId(), previous.getId(), version.getId(), carried.size());
+        events.publishEvent(new DataVersionActivated(version.getId()));
     }
 }

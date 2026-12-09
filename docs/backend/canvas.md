@@ -41,7 +41,7 @@
 | `dash` | `panel` | `memo` |
 | `chart` | `sources`(원본 표 카드 ID) | `memo` |
 | `memo` | — | `text` (메모 카드 본문) |
-| `summary` (#630) | `summaryRunId`(research 정리 실행 번호), `text`(첫 주장, 표시용) | `memo` |
+| `summary` (#630) | `summaryRunId`(research 요약 실행 번호), `text`(첫 주장, 표시용) | `memo` |
 
 ## 3. 이벤트 묶음 처리 순서 (`CanvasEventService.apply`)
 
@@ -176,7 +176,7 @@
 | `L1_sources` | `add_card`, `add_doc`, `add_dash`, `remove_card` |
 | `L2_workspace` | `add_memo`, `edit_memo`, `set_card_memo`, `set_link_memo`, `add_rows`, `remove_row`, `create_compare`, `add_link`, `remove_link` |
 | `L3_edits` | `edit_cell`, `revert_card`, `select_period`, `sort_card`, `confirm_mapping` |
-| 영향 없음 | `move_card`, `add_summary`, `update_summary`(AI 정리 카드는 검토 입력이 아니다, D32) |
+| 영향 없음 | `move_card`, `add_summary`, `update_summary`(AI 요약 카드는 검토 입력이 아니다, D32) |
 
 묶음 안에서 가장 앞 층을 돌려준다. ai의 컨텍스트 층 구성이 정해지면 맞춘다.
 
@@ -377,9 +377,9 @@ backend를 화면 규약(`docs/frontend/api-spec.md` 3.5·3.6)에 맞췄다. 바
 - **범위 밖**: 화면 표시(카드의 stela 배지, "AI 제안" 표시)와 배치안을 놓을 때 `cardPlanRunId`를 싣는 일은 frontend 담당이다.
 - **확인**: `CanvasEventServiceTest`(stela가 만든 카드·메모가 열기·분석용 상태에 `stela`, 배치안 카드의 실행 번호가 카드를 고쳐도 남고 중계 이벤트에 실림, 손으로 만든 카드는 `null`, 0·음수·문자열·소수·불리언은 400이고 `null`은 받음, 만든 경로가 없는 예전 카드는 `web`·`null`).
 
-#### D32. AI 정리 카드(`summary`, #630)
+#### D32. AI 요약 카드(`summary`, #630)
 
-설계는 `docs/ai/agent-summary.md` 8장(#627·#628과 합의). research가 만든 정리 실행(`api-spec.md` 7.9)을 부른 쪽(화면, stella)이 카드로 놓는다. 닫힌 주장 카드(#498, PR #523)와 달리 사용자가 글을 고치지 않는다.
+설계는 `docs/ai/agent-summary.md` 8장(#627·#628과 합의). research가 만든 요약 실행(`api-spec.md` 7.9)을 부른 쪽(화면, stella)이 카드로 놓는다. 닫힌 주장 카드(#498, PR #523)와 달리 사용자가 글을 고치지 않는다.
 
 | 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
 |---|---|---|---|
@@ -391,11 +391,29 @@ backend를 화면 규약(`docs/frontend/api-spec.md` 3.5·3.6)에 맞췄다. 바
 | 컨텍스트 층 | L2 / 영향 없음 | **영향 없음** — 검토 에이전트는 `summary` 카드를 읽지 않는다(설계 8.3). 같은 묶음의 `add_link`는 L2다 | — |
 
 - 자른 글은 카드뿐 아니라 이벤트 기록(`canvas_event.payload`)과 실시간 메시지에도 그대로 싣는다. 다른 화면과 새로 고친 화면이 같은 글을 본다.
-- 지운 정리 카드를 가리키는 `update_summary`는 다른 수정 이벤트처럼 무시하고 기록하지 않는다(D9). 정리 카드가 아닌 카드면 `400 C001`.
-- **근거 선 메모 금지**(owner 결정): 한쪽 끝이 정리 카드인 선에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 묶음 전체를 `400 C001`로 거절한다(화면을 거치지 않는 stella 요청도 같다). 근거 선은 "이 카드를 근거로 썼다"는 표시일 뿐이고, 선 메모는 정리 입력(설계 6장 ①)이라 AI 결과 쪽 선에 사람 메모가 붙으면 다시 생성 때 입력과 표시가 섞인다. 빈 값(지우기)은 받는다. 이 규칙 전에 달린 메모를 작성자가 지울 수 있게 하려는 것이고, 작성자 확인(K004)·버전 확인(K003)은 다른 선 메모와 같다.
-- 활동 로그: `add_summary` "AI 정리를 만듦", `update_summary` "AI 정리를 다시 만듦".
+- 지운 요약 카드를 가리키는 `update_summary`는 다른 수정 이벤트처럼 무시하고 기록하지 않는다(D9). 요약 카드가 아닌 카드면 `400 C001`.
+- **근거 선 메모 금지**(owner 결정): 한쪽 끝이 요약 카드인 선에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 묶음 전체를 `400 C001`로 거절한다(화면을 거치지 않는 stella 요청도 같다). 근거 선은 "이 카드를 근거로 썼다"는 표시일 뿐이고, 선 메모는 정리 입력(설계 6장 ①)이라 AI 결과 쪽 선에 사람 메모가 붙으면 다시 생성 때 입력과 표시가 섞인다. 빈 값(지우기)은 받는다. 이 규칙 전에 달린 메모를 작성자가 지울 수 있게 하려는 것이고, 작성자 확인(K004)·버전 확인(K003)은 다른 선 메모와 같다.
+- 활동 로그: `add_summary` "AI 요약을 만듦", `update_summary` "AI 요약을 다시 만듦".
 - 분석용 상태(12장)에도 같은 모양으로 들어간다. 정리 에이전트는 `summary` 카드를 근거로 고르면 건너뛴다(설계 6장 ①).
-- 확인: `CanvasEventServiceTest`(stela가 놓은 카드의 실행 번호·글·만든 곳·`textVersion` 없음·활동 로그, 다시 생성 뒤 위치·만든 곳 유지와 층 없음, 500자 자르기·빈 글·형식 오류·다른 종류·보기 권한 거절, 지운 카드 무시, 정리 카드에 닿은 선의 메모 거절·빈 값 지우기 허용).
+- 확인: `CanvasEventServiceTest`(stela가 놓은 카드의 실행 번호·글·만든 곳·`textVersion` 없음·활동 로그, 다시 생성 뒤 위치·만든 곳 유지와 층 없음, 500자 자르기·빈 글·형식 오류·다른 종류·보기 권한 거절, 지운 카드 무시, 요약 카드에 닿은 선의 메모 거절·빈 값 지우기 허용).
+
+#### D33. 애널리스트 Agent 카드(`analyst_view`, #657)
+
+설계는 `analyst-view.md`(#656·#658·#659와 함께). research가 만든 애널리스트 Agent 실행(`api-spec.md` 7.10)을 부른 쪽(화면)이 카드로 놓는다. 저장 방식은 요약 카드(D32)를 그대로 따른다.
+
+| 정할 것 | 선택과 이유 | 버린 대안 |
+|---|---|---|
+| 카드에 둘 값 | **`analystViewRunId`, `text`** — 투자의견 · 확률 · 요약 · 근거 스냅샷은 research 실행에 있다. 두 곳에 두면 어긋난다(D32와 같은 이유) | 결과 전체를 `props`에: 이벤트가 커지고 결과가 두 곳에 생긴다 |
+| 글을 어디에 둘지 | **`props.text`**(결과의 `summary.title`). AI가 쓴 글이라 메모 본문 경로(버전 비교 · 작성자 제한)를 쓰지 않는다 | `text` 컬럼: 메모처럼 다뤄진다 |
+| 다시 생성 | **`update_analyst_view { cardId, analystViewRunId, text }`** — 위치 · 근거 선 · 만든 곳을 그대로 둔다 | 지우고 새로 놓기: 선이 사라진다 |
+| `text` 길이 | **500자(코드 포인트)에서 자른다**, 비면 `400 C001`(D32와 같음) | 거절: 근거 선까지 든 묶음이 통째로 실패한다 |
+| `analystViewRunId` 확인 | **형식만**(1 이상의 정수). research가 결과를 캔버스 권한으로만 보여 준다(D31 · D32와 같음) | research에 물어보기: 저장 경로에 서비스 간 호출이 생긴다 |
+| 컨텍스트 층 | **영향 없음** — 분석은 이 카드를 읽지 않는다. research가 분석 스냅샷에서 이 카드와 닿은 연결을 뺀다(`analyst-view.md` V8). 같은 묶음의 `add_link`는 L2다 | — |
+| 근거 선 메모 | **금지**(D32와 같음). 한쪽 끝이 이 카드인 선에 `set_link_memo`로 글을 달면 `400 C001`, 빈 값(지우기)은 받는다 | 허용: AI 결과 쪽 선에 사람 메모가 붙어 입력과 표시가 섞인다 |
+
+- 활동 로그: `add_analyst_view` "애널리스트 Agent 카드를 만듦", `update_analyst_view` "애널리스트 Agent 카드를 다시 만듦".
+- 지운 카드를 가리키는 `update_analyst_view`는 무시하고 기록하지 않는다(D9). 애널리스트 Agent 카드가 아닌 카드면 `400 C001`.
+- 열기 · 분석용 상태 · 실시간 메시지에서 카드 모양은 `{ id, kind: "analyst_view", analystViewRunId, text, x, y, createdSource, … }`다. 분석용 상태는 canvas가 그대로 주고, 빼는 일은 research가 한다.
 
 ## 8. 사람 이름·부서 채우기 (#149)
 

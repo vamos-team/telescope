@@ -1,7 +1,7 @@
-// #628 AI 정리 카드: 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
+// #628 AI 요약 카드(#660 주장 없음): 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, chartsByClaim, citedSegments, claimSegment, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, instructionLength, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -61,10 +61,10 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     expect(evidenceChanges(run, cards, ["c"])).toBe(0);
     expect(evidenceChanges(run, [table("a", { rows: [9] }), table("a2"), cmp], ["c"])).toBe(1);
     // 로컬 예시도 같은 범위로 스냅샷을 남긴다
-    expect(buildLocalSummary([cmp], "정리", null, (id) => id, "l", cards).evidenceCards.map((e) => e.id)).toEqual(["c", "a", "a2"]);
+    expect(buildLocalSummary([cmp], null, (id) => id, "l", cards).evidenceCards.map((e) => e.id)).toEqual(["c", "a", "a2"]);
   });
 
-  it("근거 카드 사이의 연결이 생기거나 없어지거나 선 메모가 바뀌면 바뀜이다(정리 카드로 가는 선은 빼고)", () => {
+  it("근거 카드 사이의 연결이 생기거나 없어지거나 선 메모가 바뀌면 바뀜이다(요약 카드로 가는 선은 빼고)", () => {
     const cards: Card[] = [table("a"), doc("b"), summary("s")];
     const run = { evidenceCards: [evidenceOf(table("a")), evidenceOf(doc("b"))], evidenceLinks: [{ source: "a", target: "b", memo: "대조" }] };
     const toS = [link("1", "a", "s"), link("2", "b", "s")];
@@ -72,9 +72,6 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     expect(evidenceLinkChanges(run, cards, toS, ["a", "b"])).toBe(1);                                    // 없어짐
     expect(evidenceLinkChanges(run, cards, [...toS, link("3", "a", "b", "다시")], ["a", "b"])).toBe(1);  // 메모 바뀜: 같은 연결이므로 한 번만 센다
     expect(evidenceLinkChanges(run, cards, [...toS, link("3", "b", "a", "다시")], ["a", "b"])).toBe(1);  // 방향이 달라도 같은 연결
-    // 정리 지시 글자 수는 서버처럼 코드 포인트로 센다: 일반 글자 1,999자 + 이모지 1개 = 2,000자
-    expect(instructionLength("가".repeat(1999) + "😀")).toBe(2000);
-    expect(("가".repeat(1999) + "😀").length).toBe(2001);
     expect(evidenceLinkChanges({ evidenceCards: run.evidenceCards }, cards, toS, ["a", "b"])).toBe(0);   // 스냅샷에 연결이 없는 결과
   });
 
@@ -96,14 +93,16 @@ describe("근거 스냅샷과 근거 바뀜", () => {
     expect(evidenceLinkChanges(run, cards, links, ["a"])).toBe(1);
   });
 
-  it("근거 카드는 메모 없는 선으로 이어진 카드이고 다른 정리 카드는 뺀다", () => {
-    const cards: Card[] = [table("a"), doc("b"), doc("c"), summary("s"), summary("s2")];
-    const links = [link("1", "a", "s"), link("2", "s", "b"), link("3", "c", "s", "참고"), link("4", "s2", "s"), link("5", "a", "b")];
+  it("근거 카드는 메모 없는 선으로 이어진 카드이고 다른 AI 카드(요약 · 애널리스트 의견)는 뺀다", () => {
+    const av: Card = { id: "v", kind: "analyst_view", analystViewRunId: 3, text: "의견", x: 0, y: 0 };
+    const cards: Card[] = [table("a"), doc("b"), doc("c"), summary("s"), summary("s2"), av];
+    const links = [link("1", "a", "s"), link("2", "s", "b"), link("3", "c", "s", "참고"), link("4", "s2", "s"), link("5", "a", "b"), link("6", "v", "s")];
     expect(summarySources("s", cards, links)).toEqual(["a", "b"]);
+    expect(summarySources("v", cards, [...links, link("7", "a", "v")])).toEqual(["a"]);
   });
 });
 
-describe("주장 · 본문의 근거 구간", () => {
+describe("본문의 근거 구간", () => {
   const seg = (text: string, cs: SummaryCite[] = []) => ({ parts: [{ text }], cites: cs });
 
   it("본문은 근거 ID를 지우고 바로 앞 문장을 근거 구간으로 삼는다. 연달아 붙은 근거는 한 구간에 모은다", () => {
@@ -113,9 +112,18 @@ describe("주장 · 본문의 근거 구간", () => {
     expect(citedSegments("[a#r1]", cites)).toEqual([seg("근거", [cites[0]])]);  // 글 없이 근거만 오면 누를 자리를 만든다
   });
 
-  it("주장은 문장 전체가 근거 구간이고 아는 근거만 단다", () => {
-    expect(claimSegment({ text: "이익이 늘었다", cites: ["[b#f1]", "[없음]"] }, cites)).toEqual(seg("이익이 늘었다", [cites[1]]));
-    expect(claimSegment({ text: "**핵심** 주장", cites: ["[a#r1]"] }, cites)).toEqual({ parts: [{ text: "핵심", style: "bold" }, { text: " 주장" }], cites: [cites[0]] });
+  it("주장이 있던 예전 결과(schemaVersion 1)는 legacy로 표시하고, 본문이 비었을 때만 주장 문장을 근거가 달린 본문 문단으로 옮긴다", () => {
+    const base = { id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED" as const, errorMessage: null, asOfDate: "2026-03-31", instruction: "예전 지시", selectedCardIds: [] };
+    const claims = [{ text: "이익이 늘었다", cites: ["[b#f1]"] }, { text: "**핵심** 주장", cites: null }];
+    const empty = toSummaryRun({ ...base, result: { summary: { claims, body: "", cites } } });
+    expect(empty).toMatchObject({ legacy: true, body: "이익이 늘었다 [b#f1]\n\n**핵심** 주장" });
+    expect(bodyBlocks(empty.body, cites)[0]).toEqual({ type: "paragraph", segs: [seg("이익이 늘었다", [cites[1]])] });
+    expect(toSummaryRun({ ...base, result: { summary: { claims, body: "본문 [a#r1].", cites } } })).toMatchObject({ legacy: true, body: "본문 [a#r1]." });
+    expect(toSummaryRun({ ...base, result: { schemaVersion: 2, summary: { body: "본문", cites } } }).legacy).toBe(false);
+    // schemaVersion이 오면 그것을 따른다(주장이 없어도 1이면 예전 형식, 주장이 남아 있어도 2면 새 형식)
+    expect(toSummaryRun({ ...base, result: { schemaVersion: 1, summary: { body: "본문", cites } } }).legacy).toBe(true);
+    expect(toSummaryRun({ ...base, result: { schemaVersion: 2, summary: { claims, body: "본문", cites } } }).legacy).toBe(false);
+    expect(toSummaryRun({ ...base, result: { schemaVersion: 2, summary: { body: "본문", cites } } })).not.toHaveProperty("instruction");
   });
 
   it("누를 때마다 다음 근거로 돌아가며 가고, 캔버스에 없는 근거는 건너뛴다", () => {
@@ -139,27 +147,26 @@ describe("주장 · 본문의 근거 구간", () => {
     expect(JSON.stringify(blocks.map((b) => ("segs" in b ? b.segs : b.items).map((x) => ("parts" in x ? x.parts : x.segs))))).not.toMatch(/#{2}|\*\*|\[a#r1\]/);
   });
 
-  it("카드 제목은 에이전트 제목, 없으면 첫 주장, 그것도 없으면 본문 첫 문장이고 길면 글자 크기 단계를 낮춘다", () => {
-    expect(summaryText({ title: " **SKT 수익성** 정리 ", claims: [{ text: "첫 주장", cites: [] }], body: "" })).toBe("SKT 수익성 정리");
+  it("카드 제목은 에이전트 제목, 없으면 본문 첫 문장이고 길면 글자 크기 단계를 낮춘다", () => {
+    expect(summaryText({ title: " **SKT 수익성** 요약 ", body: "본문" })).toBe("SKT 수익성 요약");
     expect(titleSize("가".repeat(24))).toBe("");
     expect(titleSize("가".repeat(25))).toBe("long");
     expect(titleSize("가".repeat(73))).toBe("xlong");
-    expect(summaryText({ claims: [{ text: " 첫 주장 ", cites: [] }], body: "본문" })).toBe("첫 주장");
-    // 주장이 없으면 본문에서 근거 ID와 마크다운 머리 기호를 지운 첫 문장(#627 계약 8.1)
-    expect(summaryText({ claims: [], body: "## 요약\n\n- 감가상각비가 줄었다 [a#r1]. 이익은 늘었다." })).toBe("요약");
-    expect(summaryText({ claims: [], body: "1. 감가상각비가 3.5% 줄었다 [a#r1]. 이익은 늘었다." })).toBe("감가상각비가 3.5% 줄었다.");
-    expect(summaryText({ claims: [], body: "" })).toBe("");
+    // 제목이 없으면 본문에서 근거 ID와 마크다운 머리 기호를 지운 첫 문장(#627 계약 8.1)
+    expect(summaryText({ body: "## 요약\n\n- 감가상각비가 줄었다 [a#r1]. 이익은 늘었다." })).toBe("요약");
+    expect(summaryText({ body: "1. 감가상각비가 3.5% 줄었다 [a#r1]. 이익은 늘었다." })).toBe("감가상각비가 3.5% 줄었다.");
+    expect(summaryText({ body: "" })).toBe("");
     // 500자(코드 포인트)를 넘으면 자른다(canvas.md D32). 이모지처럼 UTF-16 두 칸인 글자를 반으로 가르지 않는다
-    expect(summaryText({ claims: [{ text: "가".repeat(500), cites: [] }], body: "" })).toHaveLength(500);
-    expect(summaryText({ claims: [{ text: "가".repeat(501), cites: [] }], body: "" })).toBe("가".repeat(500));
-    const emoji = summaryText({ claims: [{ text: "😀".repeat(600), cites: [] }], body: "" });
+    expect(summaryText({ title: "가".repeat(500), body: "" })).toHaveLength(500);
+    expect(summaryText({ title: "가".repeat(501), body: "" })).toBe("가".repeat(500));
+    const emoji = summaryText({ title: "😀".repeat(600), body: "" });
     expect(Array.from(emoji)).toHaveLength(500);
     expect(emoji).toBe("😀".repeat(500));
-    expect(Array.from(summaryText({ claims: [], body: "나".repeat(700) }))).toHaveLength(500);
+    expect(Array.from(summaryText({ body: "나".repeat(700) }))).toHaveLength(500);
   });
 });
 
-describe("정리 카드 안의 차트", () => {
+describe("요약 카드 안의 차트", () => {
   const pt = (value: number | null) => ({ value, cites: [], publishedDate: "2026-03-18", citesComplete: true });
   const spec = (over: Partial<ChartSpec> = {}): ChartSpec => ({
     specVersion: 1, kind: "perf_combo", chartType: "combo", title: "SKT 매출·영업이익", subtitle: "연결 · 분기", companies: ["SKT"], basis: "consolidated", period: "q",
@@ -169,12 +176,10 @@ describe("정리 카드 안의 차트", () => {
       { name: "영업이익률", company: "SKT", format: "percent", mark: "line", axis: "right", highlight: false, points: [pt(8.1), pt(9.4)] },
     ], ...over });
 
-  it("차트는 이어진 주장 가운데 가장 앞선 주장 아래에, 이어진 주장이 없으면 주장 목록 뒤에 둔다", () => {
-    const a = { key: "ch1", claimIndexes: [2, 1], spec: spec() }, b = { key: "ch2", claimIndexes: [9], spec: spec() }, c = { key: "ch3", claimIndexes: [1], spec: spec() };
-    const { under, rest } = chartsByClaim([a, b, c], 3);
-    expect([...under.entries()]).toEqual([[1, [a, c]]]);
-    expect(rest).toEqual([b]);
-    expect(chartsByClaim(undefined, 3)).toEqual({ under: new Map(), rest: [] });  // 차트가 없으면 아무것도 그리지 않는다
+  it("차트는 본문 뒤에 순서대로 그리고 주장 구역은 없다(#660)", () => {
+    expect(nodeSource).toContain('<SummaryChart v-for="c in run.charts ?? []" :key="c.key" :spec="c.spec" />');
+    expect(nodeSource).not.toMatch(/<h3>주장<\/h3>|chartsByClaim|claimSegment/);
+    expect(nodeSource.indexOf("<SummaryChart v-for")).toBeGreaterThan(nodeSource.indexOf('v-for="(b, i) in body"'));
   });
 
   it("스펙의 값 · 제목 · 단위를 그대로 대시보드 차트 모양으로 바꾼다(숫자를 다시 계산하지 않음)", () => {
@@ -192,25 +197,25 @@ describe("정리 카드 안의 차트", () => {
   });
 
   it("서버 응답의 charts를 읽고, 스펙 모양이 아니거나 칸이 없으면 뺀다", () => {
-    const base = { id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED" as const, errorMessage: null, asOfDate: "2026-03-31", instruction: "정리", selectedCardIds: [] };
-    const run = toSummaryRun({ ...base, result: { summary: { claims: [{ text: "주장" }], charts: [{ key: "ch1", claimIndexes: [0], spec: spec() }, { key: "ch2", claimIndexes: [0], spec: { specVersion: 2 } }, {}] } } });
-    expect(run.charts).toEqual([{ key: "ch1", claimIndexes: [0], spec: spec() }]);
-    expect(toSummaryRun({ ...base, result: { summary: { claims: [] } } }).charts).toEqual([]);  // 예전 실행 · 가짜 모드
+    const base = { id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED" as const, errorMessage: null, asOfDate: "2026-03-31", selectedCardIds: [] };
+    const run = toSummaryRun({ ...base, result: { schemaVersion: 2, summary: { charts: [{ key: "ch1", spec: spec() }, { key: "ch2", spec: { specVersion: 2 } }, {}] } } });
+    expect(run.charts).toEqual([{ key: "ch1", spec: spec() }]);
+    expect(toSummaryRun({ ...base, result: { summary: {} } }).charts).toEqual([]);  // 가짜 모드
   });
 
   it("로컬 예시는 고른 대시보드 카드의 패널로만 억원 차트 하나를 넣고, 없으면 넣지 않는다", () => {
     const dash: Card = { id: "d", kind: "dash", panel: "v2:perf_combo:SKT:y:consolidated:bil", x: 0, y: 0 };
-    const withDash = buildLocalSummary([table("a"), dash], "정리", "2026년 1분기", (id) => id, "l1");
+    const withDash = buildLocalSummary([table("a"), dash], "2026년 1분기", (id) => id, "l1");
     expect(withDash.charts).toHaveLength(1);
-    expect(withDash.charts![0]).toMatchObject({ key: "ch1", claimIndexes: [1], spec: { specVersion: 1, kind: "perf_combo", unit: "eok", unitLabel: "억원", companies: ["SKT"], asOfDate: null } });
+    expect(withDash.charts![0]).toMatchObject({ key: "ch1", spec: { specVersion: 1, kind: "perf_combo", unit: "eok", unitLabel: "억원", companies: ["SKT"], asOfDate: null } });
     expect(summaryChartView(withDash.charts![0].spec)).not.toBeNull();
-    expect(buildLocalSummary([table("a"), doc("b")], "정리", null, (id) => id, "l2").charts).toEqual([]);
+    expect(buildLocalSummary([table("a"), doc("b")], null, (id) => id, "l2").charts).toEqual([]);
     expect(localChartSpec("v2:kpis:SKT:y:consolidated:eok", null)).toBeNull();
     expect(localChartSpec("capex", null)).toBeNull();
   });
 });
 
-describe("정리 카드 놓을 자리", () => {
+describe("AI 카드 놓을 자리", () => {
   it("근거 묶음의 오른쪽에 놓고, 다른 카드와 겹치면 그 아래로 내린다", () => {
     const src = [{ x: 0, y: 100, width: 400, height: 300 }, { x: 100, y: 500, width: 500, height: 200 }];
     const size = { width: 380, height: 320 };
@@ -222,32 +227,32 @@ describe("정리 카드 놓을 자리", () => {
 describe("로컬 고정 예시와 서버 응답", () => {
   it("고정 예시는 결과 계약 모양이고 근거 링크는 모두 고른 카드를 가리킨다", () => {
     const cards: Card[] = [table("a"), doc("b"), summary("s")];
-    const run = buildLocalSummary(cards, " 세 줄로 ", "2026년 1분기", (id) => `카드 ${id}`, "local-1");
-    expect(run).toMatchObject({ id: "local-1", instruction: "세 줄로", selectedCardIds: ["a", "b"], skippedCardIds: ["s"], evidenceLinks: [] });
-    expect(run.claims.length).toBeGreaterThan(0);
-    for (const c of run.claims) expect(c.cites.every((k) => run.cites.some((x) => x.cite === k))).toBe(true);
+    const run = buildLocalSummary(cards, "2026년 1분기", (id) => `카드 ${id}`, "local-1");
+    expect(run).toMatchObject({ id: "local-1", selectedCardIds: ["a", "b"], skippedCardIds: ["s"], evidenceLinks: [] });
+    expect(run).not.toHaveProperty("instruction");
+    expect(run).not.toHaveProperty("claims");
     expect(run.cites.map((c) => c.cardId)).toEqual(["a", "b"]);
     expect(bodyBlocks(run.body, run.cites).flatMap((b) => (b.type === "list" ? b.items.flatMap((it) => it.segs) : b.segs)).flatMap((x) => x.cites)).toHaveLength(2);
     expect(evidenceChanges(run, cards, ["a", "b"])).toBe(0);
     expect(run.gaps[0]).toContain("고정 예시");
     // 근거 카드끼리 이미 이어져 있으면 그 연결을 스냅샷에 담아, 만들자마자 근거 바뀜이 뜨지 않는다
     const links = [link("1", "a", "b", "대조"), link("2", "a", "s")];
-    const linked = buildLocalSummary(cards, "정리", null, (id) => id, "local-2", cards, links);
+    const linked = buildLocalSummary(cards, null, (id) => id, "local-2", cards, links);
     expect(linked.evidenceLinks).toEqual([{ source: "a", target: "b", memo: "대조" }]);
     expect(evidenceLinkChanges(linked, cards, links, ["a", "b"])).toBe(0);
   });
 
   it("서버 응답의 근거 카드 스냅샷을 화면 카드와 같은 기준으로 맞춘다", () => {
-    const run = toSummaryRun({ id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31", instruction: "정리",
+    const run = toSummaryRun({ id: 9, canvasId: 5, jobId: 1, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31", instruction: "예전 지시",
       selectedCardIds: ["a"], evidenceCards: [{ id: "a", kind: "table", x: 30, y: 40, tableId: "T1", rows: [1, 2], cols: [0, 1], vcol: 1, edits: {}, createdSource: "web" }],
       evidenceLinks: [{ source: "a", target: "b", memo: null }],
       result: { summary: { claims: [{ text: "주장", cites: null }], body: null, cites: null }, meta: { skippedCards: [{ cardId: "n", reason: "NEWS_NOT_SUPPORTED" }, {}], warnings: null } } });
-    expect(run).toMatchObject({ id: "9", claims: [{ text: "주장", cites: [] }], body: "", gaps: [], cites: [], skippedCardIds: ["n"], evidenceLinks: [{ source: "a", target: "b" }] });
+    expect(run).toMatchObject({ id: "9", legacy: true, body: "주장", gaps: [], cites: [], skippedCardIds: ["n"], evidenceLinks: [{ source: "a", target: "b" }] });
     expect(evidenceChanges(run, [table("a")], ["a"])).toBe(0);
   });
 });
 
-describe("정리 카드 이벤트", () => {
+describe("요약 카드 이벤트", () => {
   it("add_summary는 카드를 한 장만 만들고 update_summary는 같은 카드의 실행만 바꾼다", () => {
     const s: CanvasState = { cards: [], links: [] };
     const add = fromServerEvent({ type: "add_summary", cardId: "s", summaryRunId: 7, text: "첫 주장", x: 10, y: 20 });
@@ -259,7 +264,7 @@ describe("정리 카드 이벤트", () => {
     expect(applyRemote(s, { type: "update_summary", card_id: "없음", summaryRunId: 9, text: "" }, "박망")).toBe(false);
   });
 
-  it("서버로 보낼 때 위치를 싣고, 서버 카드와 되돌리기 재생에서도 정리 카드가 살아난다", () => {
+  it("서버로 보낼 때 위치를 싣고, 서버 카드와 되돌리기 재생에서도 요약 카드가 살아난다", () => {
     expect(ADD_TYPES.has("add_summary")).toBe(true);
     expect(toServerEvent({ type: "add_summary", card_id: "s", summaryRunId: 7, text: "첫 주장" }, { x: 1, y: 2 }))
       .toEqual({ type: "add_summary", cardId: "s", summaryRunId: 7, text: "첫 주장", x: 1, y: 2 });
@@ -281,7 +286,7 @@ describe("AI 카드 표시와 토큰", () => {
     const glow = [...semanticCss.matchAll(/--card-accent-ai-glow:\s*var\((--p-[a-z0-9-]+)\)/g)].map((m) => m[1]);
     expect(glow).toEqual(["--p-amber-450", "--p-amber-300"]);  // 밝은 · 어두운 화면
     expect(semanticCss).not.toMatch(/--card-accent-ai-on/);     // 머리 색 · 태그를 없애 쓰이지 않는 토큰
-    const rule = /\.vue-flow__node:not\(\.act\):not\(\.picked\) \.card\.summary:not\(\.focus\) \{([^}]*)\}/.exec(canvasCss)![1];
+    const rule = /\.vue-flow__node:not\(\.act\):not\(\.picked\) \.card:is\(\.summary, \.analyst\):not\(\.focus\) \{([^}]*)\}/.exec(canvasCss)![1];
     expect(rule).toMatch(/border-color: color-mix\(in srgb, var\(--card-accent-ai-glow\) 38%, var\(--card-border\)\);/);
     // 번짐은 카드 뒤에 깔린 층(.sm-glow)에 두고 그 층의 투명도만 5초 주기로 바꾼다(다시 그리지 않음). 고른 · 강조한 카드와 움직임 줄이기 설정에서는 멈춘다
     expect(nodeSource).toContain('<span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />');
@@ -293,15 +298,16 @@ describe("AI 카드 표시와 토큰", () => {
     expect(canvasCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.sm-glow \{\s*animation: none;/);
   });
 
-  it("다시 생성은 카드 맨 아래 회색 아이콘 하나다: 근거가 바뀌었을 때만 켜지고 보라색을 쓰지 않는다", () => {
+  it("다시 생성은 카드 맨 아래 회색 아이콘 하나다: 근거가 바뀌었거나 예전 형식일 때만 켜지고 보라색을 쓰지 않는다", () => {
     expect(nodeSource).not.toMatch(/sm-stale|act-btn|>다시 생성</);
     expect(canvasCss).not.toMatch(/\.sm-stale/);
-    expect(nodeSource).toMatch(/class="sm-regen nodrag" :class="\{ on: !!staleText \}" :aria-disabled="staleText \? undefined : 'true'"/);
+    expect(nodeSource).toMatch(/class="sm-regen nodrag" :class="\{ on: canRegen \}" :aria-disabled="canRegen \? undefined : 'true'"/);
+    expect(nodeSource).toContain("const canRegen = computed(() => !!staleText.value || !!run.value?.legacy);");
     expect(nodeSource).toMatch(/:title="regenTip" :aria-label="regenTip" @click="regenerate"/);
-    expect(nodeSource).toContain('`근거가 바뀌었어요 · 다시 생성 (${staleText.value})` : "근거가 바뀌면 다시 생성할 수 있어요"');
+    expect(nodeSource).toContain('"예전 형식의 요약이에요 · 다시 생성" : "근거가 바뀌면 다시 생성할 수 있어요"');
     // 꺼져 있을 때는 눌러도 다시 생성 흐름을 타지 않는다
-    expect(nodeSource).toContain("function regenerate() { if (staleText.value && card.value) props.data.onSummary?.(card.value.id); }");
-    const rules = canvasCss.slice(canvasCss.indexOf(".card.summary .sm-regen {"), canvasCss.indexOf("/* --- Card Kind 5: Memo Card"));
+    expect(nodeSource).toContain("function regenerate() { if (canRegen.value && card.value) props.data.onRegenerate?.(card.value.id); }");
+    const rules = canvasCss.slice(canvasCss.indexOf(".card:is(.summary, .analyst) .sm-regen {"), canvasCss.indexOf("/* 애널리스트 Agent 결과 칸(#658"));
     expect(rules).not.toMatch(/card-accent-ai|brand-primary|:\s*#[0-9a-fA-F]{3,6}\b/);
     expect(rules).toMatch(/\.sm-regen\.on:hover \{[^}]*color: var\(--text-strong\);/s);
     // 근거 글의 포커스 외곽선(AI 보라 선)은 카드 바탕과 3:1 이상
@@ -318,7 +324,7 @@ describe("AI 카드 표시와 토큰", () => {
     expect(partsSource).toMatch(/:aria-label="`\$\{text\(s\)\} \(\$\{tip\(s, i\)\}\)`" @click="go\(s, i\)" @keydown\.enter\.prevent="go\(s, i\)"/);
     expect(partsSource).toContain("캔버스 카드에 없는 근거라 이동할 수 없습니다");
     expect(partsSource).toContain("근거 카드가 지워져 이동할 수 없습니다");
-    expect(canvasCss).toMatch(/\.card\.summary \.sm-ref:is\(:hover, :focus-visible\) \{\s*background: var\(--card-accent-ai-weak\);/);
+    expect(canvasCss).toMatch(/\.card:is\(\.summary, \.analyst\) \.sm-ref:is\(:hover, :focus-visible\) \{\s*background: var\(--card-accent-ai-weak\);/);
     expect(semanticCss).toMatch(/--card-accent-ai-weak: color-mix\(in srgb, var\(--card-accent-ai\) 16%, transparent\);/);
     // 연보라로 칠한 글도 읽힌다: 본문 글자색과 칠한 바탕의 대비 4.5 이상(밝은 · 어두운 화면)
     const darkCard = [...css("domains/workspace.css").matchAll(/--wts-sidebar-surface:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1])[0];
@@ -331,31 +337,31 @@ describe("AI 카드 표시와 토큰", () => {
 
   it("머리는 다른 카드와 같다: 색으로 채우지 않고 태그 · 왼쪽 색 띠를 두지 않는다", () => {
     const block = canvasCss.slice(canvasCss.indexOf("Card Kind 6"), canvasCss.indexOf("Card Kind 5: Memo Card"));
-    expect(block).not.toMatch(/\.card\.summary > header(,| \{)[^}]*background/s);
+    expect(block).not.toMatch(/\.card:is\(\.summary, \.analyst\) > header(,| \{)[^}]*background/s);
     expect(block).not.toMatch(/header \.co\b|border-left|border-inline-start/);
     // 제목은 말줄임 없이 줄바꿈해 다 보인다
-    expect(block).toMatch(/\.card\.summary > header \.t b \{[^}]*white-space: normal;[^}]*text-overflow: clip;/s);
+    expect(block).toMatch(/\.card:is\(\.summary, \.analyst\) > header \.t b \{[^}]*white-space: normal;[^}]*text-overflow: clip;/s);
     expect(block).not.toMatch(/:\s*#[0-9a-fA-F]{3,6}\b/);  // 색은 토큰으로만
   });
 
   it("카드 밖 오른쪽 위에 스텔라 그림을 하나 붙이고, 누가 올렸는지는 문구로 가린다", () => {
     expect(nodeSource).not.toMatch(/class="co"|stella\.png|v-html/);
-    expect(nodeSource).toContain('aria-label="AI 정리 카드"');
+    expect(nodeSource).toContain('aria-label="AI 요약 카드"');
     expect(nodeSource).toContain('class="docrep-doc card-view"');
     expect(nodeSource).toContain('<CardChrome v-if="card" :id="card.id" :card="card"');  // AiMark는 CardChrome이 그린다
-    // AI 정리 카드는 늘(화면 · stella), 다른 카드는 stella가 만들었을 때만
-    expect(aiMarkSource).toContain('props.card.kind === "summary"');
-    expect(aiMarkSource).toContain('? (props.card.createdSource === "stela" ? "AI가 정리한 카드 · stella가 만듦" : "AI가 정리한 카드")');
+    // AI 카드(요약 · 애널리스트 의견)는 늘(화면 · stella), 다른 카드는 stella가 만들었을 때만
+    expect(aiMarkSource).toContain('const AI_TIP: Record<string, string> = { summary: "AI가 요약한 카드", analyst_view: "애널리스트 Agent가 추정한 카드" };');
+    expect(aiMarkSource).toContain('? (props.card.createdSource === "stela" ? `${AI_TIP[props.card.kind]} · stella가 만듦` : AI_TIP[props.card.kind])');
     expect(aiMarkSource).toContain(': props.card.createdSource === "stela" ? "stella가 만든 카드" : "");');
     expect(aiMarkSource).toContain('<span v-if="tip" class="aimark" :data-tip="tip">');
   });
 
-  it("근거 선은 사용자 근거 선과 같은 실선이다: 정리 카드용 점선(src) 분기를 두지 않는다", () => {
-    // 모양은 같지만 다시 잇기는 막는다: 정리 카드와 다른 종류 카드를 잇는 메모 없는 선만 근거 선이다
-    const cards: Card[] = [table("a"), doc("b"), summary("s"), summary("s2")];
+  it("근거 선은 사용자 근거 선과 같은 실선이다: AI 카드용 점선(src) 분기를 두지 않는다", () => {
+    // 모양은 같지만 다시 잇기는 막는다: AI 카드와 AI 카드가 아닌 카드를 잇는 메모 없는 선만 근거 선이다
+    const cards: Card[] = [table("a"), doc("b"), summary("s"), summary("s2"), { id: "v", kind: "analyst_view", analystViewRunId: 1, text: "", x: 0, y: 0 }];
     const kindOf = (id: string) => cards.find((c) => c.id === id)?.kind;
     const is = (source: string, target: string, memo?: string) => isSummaryEvidenceLink({ source, target, memo }, kindOf);
-    expect([is("a", "s"), is("s", "b"), is("a", "s", "참고"), is("s2", "s"), is("a", "b"), is("a", "없음")]).toEqual([true, true, false, false, false, false]);
+    expect([is("a", "s"), is("s", "b"), is("a", "s", "참고"), is("s2", "s"), is("a", "b"), is("a", "없음"), is("b", "v"), is("v", "s")]).toEqual([true, true, false, false, false, false, true, false]);
     expect(appSource).toMatch(/const summaryEvidence = isSummaryEvidenceLink\(l,/);
     expect(appSource).toMatch(/updatable: !summaryEvidence && !cv\.readOnly/);
     expect(appSource).not.toMatch(/summaryEvidence[^\n]*class: "src"|selectable: false[^\n]*summaryEvidence/);
@@ -366,9 +372,12 @@ describe("AI 카드 표시와 토큰", () => {
     expect(kinds([{ id: "a", kind: "table", x: 0, y: 0 }, { id: "s", kind: "summary", x: 600, y: 0 }], [{ id: "1", source: "a", target: "s" }])).toEqual(["link"]);
   });
 
-  it("AI 정리 실행 여부는 SUMMARY_ENABLED 한 곳에서 정하고, 준비 중이면 실행하지 않고 stella가 말로 알린다", () => {
+  it("AI 요약 · 애널리스트 Agent 실행 여부는 각각 한 곳에서 정하고, 준비 중이면 버튼이 비활성이며 툴팁으로 알린다", () => {
     expect(configSource).toMatch(/export const SUMMARY_ENABLED: boolean = SYNC_MODE === "local" \|\| SUMMARY_SYNC_MODE === "server";/);
-    expect(appSource).toContain('"AI 정리는 준비 중이에요. 지금은 카드 구성으로 실행해요"');
-    expect(appSource).toMatch(/if \(!SUMMARY_ENABLED\) \{\s*summaryJob\.value = null;[^}]*showPromptResult\(\{ summary: "AI 정리는 준비 중이에요/);
+    expect(configSource).toMatch(/export const ANALYST_VIEW_ENABLED: boolean = SYNC_MODE === "local" \|\| ANALYST_VIEW_SYNC_MODE === "server";/);
+    expect(appSource).toContain('summary: !SUMMARY_ENABLED ? "AI 요약은 준비 중이에요"');
+    expect(appSource).toContain('analyst: !ANALYST_VIEW_ENABLED ? "애널리스트 Agent는 준비 중이에요"');
+    // 비활성 버튼은 눌러도 실행하지 않는다(실행 함수도 한 번 더 막는다. 다시 생성은 고른 카드와 상관없다)
+    expect(appSource).toContain('if (!rg && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;');
   });
 });

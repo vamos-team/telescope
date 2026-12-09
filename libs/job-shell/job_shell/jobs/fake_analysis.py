@@ -1,5 +1,5 @@
-"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN)·예측 평가(EVALUATION)·정리(SUMMARY) 결과
-(#218, #219, #527, #289, #630).
+"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN)·예측 평가(EVALUATION)·정리(SUMMARY)·애널리스트 Agent
+(ANALYST_VIEW·ANALYST_INSIGHT) 결과(#218, #219, #527, #289, #630, #657, #669).
 
 실제 파이프라인이 붙기 전에 research의 시작 → 결과 저장(근거 확인) → 조회와 화면(#220)을 이어 볼 수 있도록,
 계약(ai-contract 2.14, docs/ai/api-spec.md 2.4·2.6) 모양의 결과를 받은 요청으로 만든다.
@@ -144,14 +144,14 @@ def fake_evaluation_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str
 
 
 def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
-    """고른 카드로 계약 모양(docs/ai/agent-summary.md 7.3)의 정리 결과를 만든다(#630).
+    """고른 카드로 계약 v3(요약 Agent AI 인사이트 #660, #718) 모양의 정리 결과를 만든다. 인사이트는 늘 빈 목록이다.
 
-    주장은 고른 표 카드마다 첫 셀 하나를 근거로 단다(고른 카드 밖 근거 없음, 발행일은 기준 시점이라 research의 cite
-    재확인을 통과한다). 뉴스·정리 카드는 실제 에이전트처럼 건너뛴다. 고른 표 카드가 없으면 빈 곳(gaps)만 채운다."""
+    본문은 고른 표 카드마다 첫 셀 하나를 근거로 단 문장이다(고른 카드 밖 근거 없음, 발행일은 기준 시점이라 research의 cite
+    재확인을 통과한다). 주장 목록은 없고 지시도 읽지 않는다. 뉴스·정리·애널리스트 Agent 카드는 건너뛴다."""
     selected = payload.get("selected_card_ids") or []
     cards = {c.get("id"): c for c in (payload.get("canvas") or {}).get("cards") or [] if isinstance(c, dict)}
     as_of = ctx.as_of_date.isoformat() if ctx.as_of_date else None
-    claims: list[dict[str, Any]] = []
+    sentences: list[str] = []
     cites: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     for card_id in selected:
@@ -159,24 +159,25 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
         kind = card.get("kind")
         if kind == "summary":
             skipped.append({"cardId": card_id, "reason": "SUMMARY_NOT_SUPPORTED"})
+        elif kind == "analyst_view":
+            skipped.append({"cardId": card_id, "reason": "ANALYST_VIEW_NOT_SUPPORTED"})
         elif kind == "doc" and str(card.get("docId") or "").startswith("news:"):
             skipped.append({"cardId": card_id, "reason": "NEWS_NOT_SUPPORTED"})
         elif (kind == "table" and as_of is not None and isinstance(card.get("tableId"), str)
               and card["tableId"].strip() and card.get("rows") and card.get("cols")):
             cite = f"[{card['tableId']}#r{card['rows'][0]}c{card['cols'][0]}]"
-            claims.append({"text": f"고른 표 카드 {len(claims) + 1}의 첫 셀(가짜 주장)", "cites": [cite]})
+            sentences.append(f"고른 표 카드 {len(sentences) + 1}의 첫 셀(가짜 요약) {cite}.")
             cites.append({"cite": cite, "cardId": card_id, "label": "고른 표 카드의 첫 셀", "source": "공시",
                           "publishedDate": as_of})
-    body = " ".join(f"{c['text']} {c['cites'][0]}." for c in claims) or FAKE_NOTICE
+    body = " ".join(sentences) or FAKE_NOTICE
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 3,
         "summary": {
-            "title": "가짜 정리",
-            "claims": claims,
+            "title": "가짜 요약",
             "body": body,
-            "gaps": [FAKE_NOTICE, f"지시: {str(payload.get('instruction') or '').strip()[:100]}"],
             "cites": cites,
             "charts": [],
+            "insights": [],
             "companies": [],
             "tags": [],
         },
@@ -185,12 +186,80 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
             "expandedSourceCardIds": [],
             "skippedCards": skipped,
             "droppedCites": 0,
-            "droppedItems": 0,
             "blankedSentences": 0,
-            "titleRewritten": False,
+            "blankedInsights": 0,
+            "opinionLines": 0,
             "droppedCharts": 0,
             "dataVersionId": ctx.data_version.id if ctx.data_version else None,
             "promptHash": "fake",
             "warnings": [FAKE_NOTICE],
         },
+    }
+
+
+def fake_analyst_view_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """고른 카드로 계약 모양(docs/backend/ai-contract.md 2.19)의 애널리스트 Agent 결과를 만든다(#657).
+
+    투자의견·목표가 방향은 중립(`HOLD`·`KEEP`, 확률 균등), 현재 주가는 없다. 요약은 고른 카드 중 허용 문서에 있는 첫
+    문서 카드(뉴스 제외)를 근거로 단 한 문장이다. 그 문서의 발행일이 기준 시점 이하라 research의 cite 재확인을 통과한다.
+    그런 카드가 없으면 근거 없이 가짜 안내만 쓴다."""
+    selected = payload.get("selected_card_ids") or []
+    cards = {c.get("id"): c for c in (payload.get("canvas") or {}).get("cards") or [] if isinstance(c, dict)}
+    documents = {str(d.get("document_id")): d for d in payload.get("allowed_documents") or []}
+    cites: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for card_id in selected:
+        card = cards.get(card_id) or {}
+        kind = card.get("kind")
+        doc_id = str(card.get("docId") or "")
+        if kind == "analyst_view":
+            skipped.append({"cardId": card_id, "reason": "ANALYST_VIEW_NOT_SUPPORTED"})
+        elif kind == "doc" and not doc_id.startswith("news:") and doc_id in documents and not cites:
+            doc = documents[doc_id]
+            cites.append({"cite": f"[doc:{doc['document_version_id']}]", "cardId": card_id,
+                          "publishedDate": doc["published_date"]})
+    body = f"고른 문서 카드를 근거로 쓴 가짜 요약입니다. {FAKE_NOTICE} {cites[0]['cite']}" if cites else FAKE_NOTICE
+    return {
+        "schemaVersion": 1,
+        "company": payload.get("company"),
+        "opinion": {"label": "HOLD", "probs": {"BUY": 1 / 3, "HOLD": 1 / 3, "SELL": 1 / 3}},
+        "targetDirection": {"label": "KEEP", "probs": {"UP": 1 / 3, "KEEP": 1 / 3, "DOWN": 1 / 3}},
+        "currentPrice": None,
+        "agenda": [],
+        "evidenceTypes": [],
+        "summary": {"title": "가짜 애널리스트 Agent 결과", "body": body, "cites": cites},
+        "evidenceCardIds": [c["cardId"] for c in cites],
+        "meta": {
+            "model": {"name": "fake", "revision": None},
+            "missingInputs": ["주가"],
+            "warnings": [FAKE_NOTICE],
+            "skippedCards": skipped,
+            "usedCardIds": [c["cardId"] for c in cites],
+        },
+    }
+
+
+def fake_analyst_insight_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """둘러보기 연간 애널리스트 Agent의 계약 모양(docs/backend/ai-contract.md 2.20) 가짜 결과(#669).
+
+    투자의견·목표가 방향은 중립(확률 균등), 현재 주가는 없다. 요약은 첫 허용 문서를 근거로 단 한 문장이고, 근거 표 셀은 없다.
+    그 문서의 발행일이 기준 시점 이하라 research의 cite 재확인을 통과한다."""
+    documents = payload.get("allowed_documents") or []
+    cites = []
+    if documents:
+        doc = documents[0]
+        cites.append({"cite": f"[doc:{doc['document_version_id']}]", "publishedDate": doc["published_date"]})
+    body = f"허용 문서를 근거로 쓴 가짜 요약입니다. {FAKE_NOTICE} {cites[0]['cite']}" if cites else FAKE_NOTICE
+    return {
+        "schemaVersion": 1,
+        "company": payload.get("company"),
+        "year": payload.get("year"),
+        "opinion": {"label": "HOLD", "probs": {"BUY": 1 / 3, "HOLD": 1 / 3, "SELL": 1 / 3}},
+        "targetDirection": {"label": "KEEP", "probs": {"UP": 1 / 3, "KEEP": 1 / 3, "DOWN": 1 / 3}},
+        "currentPrice": None,
+        "agenda": [],
+        "evidenceTypes": [],
+        "summary": {"title": "가짜 애널리스트 Agent 결과", "body": body, "cites": cites},
+        "evidenceTables": [],
+        "meta": {"model": {"name": "fake", "revision": None}, "missingInputs": ["주가"], "warnings": [FAKE_NOTICE]},
     }

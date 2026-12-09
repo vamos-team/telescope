@@ -45,6 +45,16 @@ public interface PythonAiClient {
     JobStartResponse startSummary(SummaryRequest request);
 
     /**
+     * 애널리스트 의견 작업을 시작한다(#657). 고른 카드로 예측모델의 투자의견·목표가 방향과 아젠다 요약을 만든다.
+     */
+    JobStartResponse startAnalystView(AnalystViewRequest request);
+
+    /**
+     * 둘러보기 연간 애널리스트 Agent 작업을 시작한다(#669). 고른 카드 없이 서버가 정한 문서로 회사·연도 결과를 만든다.
+     */
+    JobStartResponse startAnalystInsight(AnalystInsightRequest request);
+
+    /**
      * 재무 데이터 적재 작업(DART 수집 → 새 DuckDB 파일)을 시작한다(#135).
      */
     JobStartResponse startDataSync(DataSyncRequest request);

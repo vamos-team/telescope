@@ -15,7 +15,7 @@ import java.util.List;
  *
  * @param summaryRunId     정리 실행 번호. 멱등 키
  * @param asOfDate         기준 시점. 캔버스 분기의 마지막 날
- * @param instruction      정리 방식 지시(앞뒤 공백을 지운 값)
+ * @param instruction      정리 방식 지시. 정리 Agent 재설계(#660, #663) 뒤로는 보내지 않는다({@code null})
  * @param selectedCardIds  근거로 고른 카드 ID. 모두 {@code canvas.cards}에 있다
  * @param dataVersion      활성 재무 데이터 판. 없으면 {@code null}
  * @param allowedDocuments 근거로 허용된 문서(분석과 같은 규칙). 0개 허용
@@ -24,7 +24,7 @@ import java.util.List;
 public record SummaryRequest(
         @NotBlank String summaryRunId,
         @NotNull LocalDate asOfDate,
-        @NotBlank String instruction,
+        String instruction,
         @NotEmpty List<@NotBlank String> selectedCardIds,
         @Valid DataVersionRef dataVersion,
         @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,

@@ -466,7 +466,7 @@ backend                                   ai
 | C8 | 다시 보내기 | — | 실행 번호(`analysisRunId`, `predictionRunId`)를 멱등 키로 쓴다. 같은 번호로 다시 오면 job-shell은 처음 작업의 `jobId`를 돌려준다(2.13 적재와 같은 방식) | — |
 | C9 | 기준 시점 이후 재무 수치·표 근거 | (a) 읽을 때만 거름 (b) 저장할 때만 거름 (c) 둘 다 | **(c)** — 활성 판(C4)에는 기준 시점 이후에 발행된 공시(예: 5월의 1분기 실적)도 들어 있어서, 판 단위로는 기준 시점을 지킬 수 없다. **읽을 때** retrieval과 근거 줄 만들기가 기준 시점 이전 것만 쓰고, **저장할 때** research가 근거의 발행일을 다시 확인한다(아래 "기준 시점 필터"). 기준 시점은 `JobContext`에서 오고 LLM이 정하지 않는다 | (a): ai 쪽 실수를 서버가 다시 잡지 못한다 / (b): 미래 수치를 본 채 글(`note`·`insights`)을 쓸 수 있다 |
 | C10 | 근거 ID가 "있는 것"인지 어디까지 확인하나(C6) | 근거 종류별로 아래 | **표 셀 `[{tableId}#r{행}c{열}]`**: 스냅샷의 표 카드 중 `tableId`가 같고 행이 `rows`, 열이 `cols`에 있는 카드가 있으면 있음. 사용자가 고친 셀(`edits`)도 근거로 인정한다(캔버스에서 사람이 맞춘 값). 비교·시각화 카드는 원본 표 카드의 셀을 인용하므로 같은 규칙. **대시보드 `dash:{panelId}#…@{열}`**: 스냅샷에 그 `panel`의 대시보드 카드가 있으면 있음. 행 이름·열은 보지 않는다(캔버스에 패널 내용이 없다). **문서 `doc:{id}`·`doc:{id}#f{번호}`**: `id`는 문서 버전 번호(`documentVersionId`)이고 허용 문서에 있으면 있음. `#f{번호}`는 보지 않는다. 캔버스 문서 카드의 `docId`(문서 번호)와는 비교하지 않는다 (2026-11-30, #218) | 대시보드 행·열까지 확인: 패널 데이터를 따로 읽어야 해 MVP 범위를 넘는다 / 문서 번호로 확인: 같은 문서의 다른 버전을 구분하지 못한다 / 고친 셀 제외: 사용자가 맞춘 값을 근거로 쓸 수 없다 |
-| C10 (뉴스) | 뉴스 근거 `[news:{articleId}]`가 "있는 기사"인지 어떻게 확인하나 (#322) | (a) 형식과 발행일 ≤ 기준 시점만 확인 (b) 저장할 때 retrieval 기사 열기(`POST /internal/v1/news/articles/{articleId}`)로 존재와 기준 시점 확인 | **(a)로 시작하고, 필요하면 (b)를 더한다** (2026-12-07, 뉴스·시세 적재 담당과 합의). 뉴스는 허용 문서 목록에 없어 다른 근거처럼 목록으로 확인할 수 없다. 지금은 agent에 뉴스 경로가 없어 이 근거가 나오지 않으므로 경로를 붙일 때 구현한다. 근거의 `publishedDate`는 retrieval 응답의 발행일을 그대로 싣는다. 기사 ID는 판이 바뀌어도 retrieval이 별칭 표(`news.article_alias`)로 찾으므로 예전 판의 ID도 열린다. 구현 전까지 research는 뉴스 근거를 C6에 따라 범위 밖으로 빼고 저장한다 | (b)부터: 결과를 저장하는 트랜잭션 앞에 근거마다 외부 호출이 생기는데, 근거가 아직 나오지 않아 지금 필요하지 않다 / 확인 없이 인정: 없는 ID나 기준 시점 뒤 기사를 걸러내지 못한다 |
+| C10 (뉴스) | 뉴스 근거 `[news:{articleId}]`가 "있는 기사"인지 어떻게 확인하나 (#322) | (a) 형식과 발행일 ≤ 기준 시점만 확인 (b) 저장할 때 retrieval 기사 열기(`POST /internal/v1/news/articles/{articleId}`)로 존재와 기준 시점 확인 | **(a)로 시작하고, 필요하면 (b)를 더한다** (2026-12-07, 뉴스·시세 적재 담당과 합의). 뉴스는 허용 문서 목록에 없어 다른 근거처럼 목록으로 확인할 수 없다. 지금은 agent에 뉴스 경로가 없어 이 근거가 나오지 않으므로 경로를 붙일 때 구현한다. 근거의 `publishedDate`는 retrieval 응답의 발행일을 그대로 싣는다. 기사 ID는 판이 바뀌어도 retrieval이 별칭 표(`news.article_alias`)로 찾으므로 예전 판의 ID도 열린다. 요약(`SUMMARY`, #703)과 애널리스트 Agent(`ANALYST_VIEW`, #663)는 **같은 기사의 고른 뉴스 카드**(`docId` = `news:{articleId}`)가 있고 근거의 `cardId`가 그 카드이며 발행일 ≤ 기준 시점이면 인정한다. 둘러보기 연간(`ANALYST_INSIGHT`, #669)은 고른 카드가 없어 형식(16자리 16진수)과 발행일만 본다. 검토(`ANALYSIS`)는 아직 뉴스 근거를 C6에 따라 범위 밖으로 빼고 저장한다 | (b)부터: 결과를 저장하는 트랜잭션 앞에 근거마다 외부 호출이 생기는데, 근거가 아직 나오지 않아 지금 필요하지 않다 / 확인 없이 인정: 없는 ID나 기준 시점 뒤 기사를 걸러내지 못한다 |
 
 #### 기준 시점 필터 (C9)
 
@@ -678,9 +678,11 @@ def register(registry: PipelineRegistry) -> None:
 - 가짜 모드: 리포트·쟁점·가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 둔 결과. 글에 가짜 결과라고 적는다.
 - 실제 모드에서 ai 등록 함수가 `EVALUATION`을 붙이지 않으면 `501`. agent의 `evaluation.register`는 `JobType.EVALUATION`이 있으면 붙인다(#299).
 
-### 2.18 정리 호출 계약 (#630) — 구현됨
+### 2.18 요약 호출 계약 (#630) — 구현됨
 
-설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 정리 카드는 `canvas.md` D32.
+설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 요약 카드는 `canvas.md` D32.
+
+> **바뀜(#663, 요약 Agent 재설계 #660)**: `instruction`은 선택 칸이고 research는 보내지 않는다(`null`). 예전 요청이 보내도 거절하지 않고 payload에 두며 agent는 읽지 않는다. 결과 확인은 `schemaVersion` 1·2·3을 모두 받는다. 2는 `summary.claims`가 없고, 차트의 `claimIndexes`도 보지 않는다. 3(AI 인사이트, #718)은 2에 `summary.insights[]`(`{ key, text, cites[] }`, 0~3개)와 `meta.blankedInsights`·`meta.opinionLines`가 더해진다. research는 인사이트 cite를 본문 근거와 같은 규칙으로 다시 보고 어긋난 항목만 뺀다(`api-spec.md` 7.9). 가짜 모드와 research 스텁은 3을 돌려준다(인사이트는 빈 목록). 뉴스 근거 `[news:{articleId}]`는 같은 기사의 고른 뉴스 카드 근거면 research가 인정한다(#703, C10 뉴스). 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한다. 그 전까지 research는 `gaps`가 있으면 그대로 저장한다. 아래 본문 중 `instruction` 확인(1~2,000자)과 가짜 모드의 주장은 이 변경 전 내용이다. 결정 이유는 `analyst-view.md` 3장.
 
 - 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
 - 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
@@ -688,9 +690,119 @@ def register(registry: PipelineRegistry) -> None:
 - **요청 확인**(어긋나면 `422`): `instruction`은 앞뒤 공백을 지운 뒤 1~2,000자, `selectedCardIds`는 1~50개·중복 없음·모두 `canvas.cards`의 `id`에 있어야 한다. 허용 문서는 분석과 같은 규칙(기준 시점 뒤 발행 금지, 예산서 하나까지, 중복 금지, 공용 문서면 판과 `embed` 필요)이다. research가 같은 조건을 먼저 확인해 화면에 `400 C001`로 돌려준다.
 - **결과 확인**(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)과 `summary`(객체)가 있어야 한다. 칸별 확인, cite 재확인(C6·C9·C10), 차트 재확인은 research가 저장할 때 한다(`api-spec.md` 7.9). 차트 칸이 목록이 아니거나 어긋나도 작업을 실패시키지 않고 research가 그 차트만 뺀다(주장·본문은 살린다).
 - **시간 상한** `SUMMARY_TIMEOUT_SECONDS`(기본 300초, 카드 구성과 같은 임시 값). 넘기면 `FAILED`.
-- **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만들고(발행일은 기준 시점), 뉴스·정리 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 정리")과 `charts`(빈 목록)도 채운다. 가짜임을 `gaps`·`meta.warnings`에 밝힌다(`fake_summary_result`). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+- **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 문장을 본문에 쓰고(발행일은 기준 시점), 뉴스·요약·애널리스트 Agent 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 요약"), `charts`·`insights`(빈 목록)도 채운다. 가짜임을 `meta.warnings`에 밝힌다(`fake_summary_result`, v3 #718). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
 - **등록**: 실제 모드는 ai 등록 함수(`summary/register.py`)가 `JobType.SUMMARY`가 있으면 붙인다(설계 7.1). 붙이지 않으면 `501`.
 - **배포에서 실제로 도는 조건**: agent가 `PIPELINE_MODE=real`, `PIPELINE_ENTRYPOINT=prediction.register:register`(이 함수가 정리 등록을 부른다)이고, 이미지에 `JobType.SUMMARY`와 `services/agent/summary`가 함께 있으며, `OPENAI_API_KEY`가 있어야 한다(없으면 기동 실패). research는 `AI_SERVICE_MODE=http`여야 한다. 전용 실행 자리 `SUMMARY_CONCURRENT_JOBS`(기본 2). 로컬 compose와 함께 `ai-server-design.md` 2.6.3에 정리했다.
+
+### 2.19 애널리스트 Agent 호출 계약 (#657) — 제안
+
+설계와 결정 이유는 `analyst-view.md`, 화면 API는 `api-spec.md` 7.10, 카드는 `canvas.md` D33, 파이프라인은 ai #659.
+
+- 작업 종류 `ANALYST_VIEW`(값 `analyst-view`), 경로 `POST /internal/v1/jobs/analyst-view` → `202 { jobId }`(에이전트가 맡는다). 같은 `analystViewRunId`면 처음 작업을 돌려준다(멱등, C8). Kafka 토픽은 처음에는 두지 않는다(`analyst-view.md` V10).
+- **등록**: ai 등록 함수가 `JobType.ANALYST_VIEW`가 있으면 붙인다. 붙이지 않으면 `501`. 파이프라인은 `(JobContext, payload) -> dict`, 사용자에게 보일 실패는 `PipelineError`(2.15).
+- **실행 자리와 시간 상한**: 전용 실행 자리 `ANALYST_VIEW_CONCURRENT_JOBS`(기본 2), `ANALYST_VIEW_TIMEOUT_SECONDS`(기본 300초). 요약과 같게 둔 임시 값이고 운영 측정 뒤 정한다.
+
+**요청** (`AnalystViewRequest` ↔ job-shell `AnalystViewJobRequest`)
+
+```json
+{
+  "analystViewRunId": "7",
+  "asOfDate": "2026-03-31",
+  "company": "SKT",
+  "selectedCardIds": ["0d9f…", "a12…"],
+  "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb", "embed": "skala3-telescope/kf_deberta_ft-finale@<커밋>" },
+  "allowedDocuments": [{ "documentId": "17", "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10", "docVersion": "ir:…@…" }],
+  "canvas": { "canvasId": 5, "lastSeq": 120, "quarter": "2026년 1분기", "cards": [], "links": [] }
+}
+```
+
+- **범위 고정**: `asOfDate` · 허용 문서 ID · `dataVersion`(판 · `embed` · 공용 문서 내용 버전)은 분석 · 요약과 같이 `JobContext`로 고정한다(2.14). `company` · `selectedCardIds` · `canvas`는 payload에만 있다.
+- **요청 확인**(어긋나면 `422`): `company`는 `SKT` · `KT` · `LGU+`. `selectedCardIds`는 1~50개 · 중복 없음 · 모두 `canvas.cards`의 `id`에 있음. `dataVersion`은 `null`이 아님(재무 격자가 필요하다. research가 먼저 `409 P005`로 막는다). 허용 문서는 분석과 같은 규칙.
+- **research가 먼저 확인한 것**: 고른 카드에 기준 시점 이전 발행 IR 문서 카드 또는 뉴스 카드(`docId` = `news:{articleId}`)가 1장 이상 있다. 뉴스 기사의 발행일은 research가 모르므로 agent가 기준 시점 이후 기사를 뺀다.
+- **대상 회사**: `company`가 예측모델의 종목 · 재무 격자 회사다. 다른 회사 카드는 모델 입력에 넣지 않고 요약의 비교 근거로만 쓴다(#656).
+
+**결과** (`result`)
+
+```json
+{
+  "schemaVersion": 1,
+  "company": "SKT",
+  "opinion": { "label": "BUY", "probs": { "BUY": 0.82, "HOLD": 0.17, "SELL": 0.01 } },
+  "targetDirection": { "label": "KEEP", "probs": { "UP": 0.21, "KEEP": 0.74, "DOWN": 0.05 } },
+  "currentPrice": { "value": 52300, "unit": "원", "date": "2026-03-31" },
+  "agenda": [{ "keyword": "감가상각비", "weight": 0.155 }],
+  "evidenceTypes": [{ "type": "segment", "name": "사업부", "prob": 0.69 }],
+  "summary": {
+    "title": "B2B 성장 속 비용 관리 주목",
+    "body": "문단. 사실 문장 끝에 근거 ID [doc:41]",
+    "cites": [{ "cite": "[doc:41]", "cardId": "a12…", "publishedDate": "2026-02-10" }]
+  },
+  "evidenceCardIds": ["a12…"],
+  "meta": {
+    "model": { "name": "skala3-telescope/Jupeter-v1.1", "revision": "…" },
+    "missingInputs": ["직전 리포트", "잠정실적"],
+    "warnings": [],
+    "skippedCards": [{ "cardId": "…", "reason": "MEMO_NOT_USED" }],
+    "usedCardIds": ["…"]
+  }
+}
+```
+
+| 칸 | 규칙 |
+|---|---|
+| `opinion` | 모델 `tuple_prediction.opinion`. `label` ∈ `BUY` · `HOLD` · `SELL`, `probs` 값 0~1 |
+| `targetDirection` | 모델 `target_price.direction`. `label` ∈ `UP` · `KEEP` · `DOWN` |
+| `currentPrice` | 기준 시점 당일까지(이하)의 마지막 종가(코드). 기준 시점은 분기 말일·연말이라 그날 장 마감 종가를 포함한다(#692 리뷰, #703). 없으면 `null`이고 `meta.missingInputs`에 "주가" |
+| `agenda` | 모델 `agenda_weights`, 8개까지 |
+| `evidenceTypes` | 확률 상위 3개. `name`은 한글 이름 |
+| `summary.title` | 공백 포함 28자 이하, 숫자 · cite 없음. 카드 머리 한 줄(`text`) |
+| `summary.body` | 마크다운 없는 문단. 사실 문장 끝에 고른 카드 범위의 cite. 숫자는 근거에 있는 값만(코드 검사) |
+| `summary.cites` | 본문에 쓴 cite 전부. `cardId`는 그 근거를 담은 고른 카드, `publishedDate` 필수 |
+| `evidenceCardIds` | 요약 근거로 쓴 카드. 화면이 이 카드에서 의견 카드로 근거 선을 긋는다 |
+| `meta` | 그대로 저장한다. `missingInputs` · `warnings` · `skippedCards`는 화면에 보인다 |
+
+- **넣지 않는 것**: `predicted_price` · `predicted_return_pct` · `base_current_price`(`analyst-view.md` V6), 예상 질문, 모델 내부 `chunk_id`.
+- **cite 모양**: 요약과 같다(K3). 여기에 뉴스 `[news:{articleId}]`가 더해진다. 확인 방식은 2.14 C10(뉴스) (a).
+- **결과 확인**: job-shell(`results.py`, 실제 모드)은 `schemaVersion`(정수 1)과 `opinion` · `targetDirection` · `summary`(객체)가 있는지만 본다. 칸별 확인과 cite 재확인은 research가 저장할 때 한다(`api-spec.md` 7.10).
+- **가짜 모드**: `HOLD` · `KEEP`(확률 균등), `currentPrice: null`, 첫 고른 문서 카드를 근거로 단 한 문장 요약. 가짜임을 `summary.body`와 `meta.warnings`에 밝힌다. research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+- **분석 · 정리 입력에서 제외**: research는 분석(`ANALYSIS`) 요청의 캔버스 스냅샷에서 `analyst_view` 카드와 그 카드에 닿은 연결을 뺀다. 요약(`SUMMARY`)은 스냅샷 그대로 보내므로 agent가 이 카드를 고른 카드에서 건너뛴다(`ANALYST_VIEW_NOT_SUPPORTED`, #660). research의 요약 근거 범위에서도 뺀다.
+
+### 2.20 둘러보기 연간 애널리스트 Agent 호출 계약 (#669) — 제안
+
+설계와 결정 이유는 `analyst-view.md` 4장, 화면 API는 `api-spec.md` 7.11, 파이프라인은 ai #670. 캔버스 애널리스트 Agent(2.19)와 결과 칸이 거의 같고, **고른 카드와 캔버스가 없다**는 점이 다르다.
+
+- 작업 종류 `ANALYST_INSIGHT`(값 `analyst-insight`), 경로 `POST /internal/v1/jobs/analyst-insight` → `202 { jobId }`. 같은 `analystInsightRunId`면 처음 작업(멱등, C8).
+- **실행 자리와 시간 상한**: `ANALYST_INSIGHT_CONCURRENT_JOBS`(기본 1, 적재 뒤 배치로 3사 × 연도가 한꺼번에 와서 캔버스 작업과 자리를 나눈다), `ANALYST_INSIGHT_TIMEOUT_SECONDS`(기본 300초).
+
+**요청** (`AnalystInsightRequest` ↔ job-shell `AnalystInsightJobRequest`)
+
+```json
+{
+  "analystInsightRunId": "3",
+  "asOfDate": "2025-12-31",
+  "company": "KT",
+  "year": 2025,
+  "dataVersion": { "id": 9, "duckdbPath": "duckdb/finance-9.duckdb", "embed": "skala3-telescope/kf_deberta_ft-finale@<커밋>" },
+  "allowedDocuments": [{ "documentId": "18", "documentVersionId": "42", "role": "EVIDENCE", "company": "KT", "publishedDate": "2025-11-12", "docVersion": "ir:…@…" }]
+}
+```
+
+- **범위 고정**: `asOfDate` · 허용 문서 ID · `dataVersion`은 `JobContext`로 고정한다(2.14). `company` · `year`는 payload에만 있다.
+- **요청 확인**(어긋나면 `422`): `company`는 3사, `year`는 2000~2100, `asOfDate`는 그해 12월 31일, `dataVersion`은 `null`이 아님, 허용 문서는 분석과 같은 규칙.
+- **허용 문서**: research가 그 판의 공용 문서 중 그 회사 것으로, 기준 시점까지 발행된 것만 싣는다(0개일 수 있다. 비어도 다른 범위로 되돌리지 않는다). agent는 이 중 IR을 문장 입력으로 쓴다.
+- **뉴스**: 허용 문서 목록에 없다. agent가 retrieval 뉴스 조회로 그 회사 · 기준 시점 이전 기사를 찾아 헤드라인으로 넣는다(cite `[news:{articleId}]`).
+
+**결과** (`result`): 2.19와 같고 아래만 다르다.
+
+| 칸 | 규칙 |
+|---|---|
+| `year` | 요청의 연도. 다르면 research가 저장하지 않는다 |
+| `summary.cites[]` | `{ cite, publishedDate }`. 고른 카드가 없어 `cardId`는 없다 |
+| `evidenceTables[]` | 요약 근거로 쓴 공시 표 셀 `{ tableId, rows, cols }`(`tableId`는 `접수번호:표코드`). 나중에 캔버스로 끌어 놓을 때 표 카드가 된다 |
+| `evidenceCardIds` | 없다 |
+
+- research가 저장할 때 하는 확인은 `api-spec.md` 7.11. job-shell(실제 모드)은 `schemaVersion`(1)과 `opinion` · `targetDirection` · `summary`(객체)만 본다.
+- **가짜 모드**: 중립 투자의견 · 방향(확률 균등), `currentPrice: null`, 첫 허용 문서를 근거로 단 한 문장, `evidenceTables: []`.
 
 ## 3. 아직 정해지지 않은 것 (요약)
 

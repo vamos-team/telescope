@@ -16,10 +16,12 @@ import java.util.Locale;
  *   <li>{@code CHART}: 시각화 (sources: 원본 표 카드 ID. 비교와 같은 계산을 쓴다)</li>
  *   <li>{@code SUMMARY}: AI 정리 카드(#630) (summaryRunId, text: 첫 주장). 주장 목록·본문·근거는 research 정리 실행에서 읽는다.
  *       AI가 쓴 글이라 메모 카드의 {@code text} 컬럼이 아니라 {@code props}에 둔다</li>
+ *   <li>{@code ANALYST_VIEW}: 애널리스트 의견 카드(#657) (analystViewRunId, text: 요약 제목). 투자의견·요약·근거는 research
+ *       애널리스트 의견 실행에서 읽는다. 정리 카드와 같은 이유로 글을 {@code props}에 둔다</li>
  * </ul>
  */
 public enum CardKind {
-    TABLE, COMPARE, DOC, MEMO, DASH, CHART, SUMMARY;
+    TABLE, COMPARE, DOC, MEMO, DASH, CHART, SUMMARY, ANALYST_VIEW;
 
     /** API에서 쓰는 소문자 값을 돌려준다. */
     @JsonValue

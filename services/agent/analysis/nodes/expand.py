@@ -19,7 +19,7 @@ NO_EMBED_WARNING = "데이터 판에 문서 임베딩 모델이 없어 문서 �
 
 # build_chart가 그리는 프리셋(docs/ai/visualization.md 4장). 둘러보기의 나머지 패널은 건너뛴다
 CHART_KINDS = frozenset({"kpis", "perf_combo", "margin_lines", "growth_rev_op", "stab_ratios", "bs_le", "cf_act",
-                         "capex_combo", "peer_opm"})
+                         "capex_combo", "peer_opm", "yoy_heat"})
 # 분기를 그리는 프리셋. 나머지는 화면 둘러보기가 연간 전용이라 패널 ID가 q여도 연간으로 계산한다(#453과 같은 규칙)
 QUARTER_KINDS = frozenset({"perf_combo", "margin_lines", "growth_rev_op"})
 ENCODE_SAFE = "!~*'()"  # encodeURIComponent가 그대로 두는 문자(quote 기본 안전 문자 외)
@@ -31,6 +31,7 @@ SERIES_TAGS = {
     "당기순이익": ["ni"], "순이익률": ["ni"], "부채비율": ["L"], "부채총계": ["L"], "자본총계": ["E"],
     "유동비율": ["curA"], "CapEx": ["capex"], "영업활동": ["cfo"], "투자활동": ["cfi"], "재무활동": ["cff"],
     "FCF": ["cfo", "capex"], "유형자산 감가상각비": ["ppeDep"], "CapEx/유형자산 감가상각비": ["capex", "ppeDep"],
+    "영업활동 현금흐름": ["cfo"], "자산총계": ["A"], "현금및현금성자산": ["cash"],
 }
 
 

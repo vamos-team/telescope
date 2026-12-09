@@ -56,28 +56,20 @@ public class SummaryService {
     private final TransactionTemplate tx;
 
     /**
-     * 고른 카드와 지시로 정리를 시작한다. ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
+     * 고른 카드로 정리를 시작한다. 지시는 받지 않는다(#660). ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
      *
      * @param source 시작 요청을 보낸 곳({@code web}·{@code stela}). 표시용으로 남긴다
      * @throws BusinessException 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 보기 권한이면 {@code K002},
-     *                           지시가 비었거나 길거나 고른 카드가 없거나 50개를 넘거나 중복되거나 캔버스에 없으면 {@code C001}
+     *                           고른 카드가 없거나 50개를 넘거나 중복되거나 캔버스에 없으면 {@code C001}
      *                           (문구는 agent-summary.md 7.4),
      *                           캔버스 분기 형식이 다르면 {@code C999}
      */
     public SummaryStartResponse start(Long userId, SummaryStartRequest request, String source) {
         Long canvasId = request.canvasId();
-        String instruction = request.instruction().strip();
-        if (instruction.isEmpty()) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "어떻게 정리할지 지시를 입력해 주세요.");
-        }
-        // job-shell(파이썬 str 길이)과 같게 코드 포인트로 센다
-        if (instruction.codePointCount(0, instruction.length()) > SummaryStartRequest.INSTRUCTION_MAX) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT,
-                    "지시는 " + SummaryStartRequest.INSTRUCTION_MAX + "자 이하로 입력해 주세요.");
-        }
+        // 정리 지시는 받지 않는다(#660, #663). 예전 클라이언트가 보내도 무시해 정리가 멈추지 않게 한다(analyst-view.md S1)
         List<String> selected = request.selectedCardIds();
         if (selected.isEmpty()) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "정리할 근거 카드를 하나 이상 골라 주세요.");
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "요약할 근거 카드를 하나 이상 골라 주세요.");
         }
         if (selected.size() > SummaryStartRequest.CARDS_MAX) {
             throw new BusinessException(ErrorCode.INVALID_INPUT,
@@ -96,7 +88,7 @@ public class SummaryService {
         }
         LocalDate asOfDate = AsOfDate.fromQuarter(snapshot.quarter()).orElseThrow(() -> {
             log.error("캔버스 분기 형식이 달라 기준 시점을 정하지 못했다: canvasId={}, quarter={}", canvasId, snapshot.quarter());
-            return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "캔버스 분기를 읽지 못해 정리할 수 없습니다.");
+            return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "캔버스 분기를 읽지 못해 요약할 수 없습니다.");
         });
         // 공용 문서는 보낼 판의 문서 목록에서 고른다. 판을 먼저 읽어 둘이 같은 배치가 되게 한다(분석과 같음)
         DataVersionRef dataVersion = dataSyncService.activeVersion()
@@ -111,8 +103,8 @@ public class SummaryService {
                     SummaryJson.write(snapshotJson(snapshot.quarter(), cards, links)), asOfDate,
                     dataVersion == null ? null : dataVersion.id(),
                     SummaryJson.write(documents.stream().map(SummaryService::allowedJson).toList()),
-                    SummaryJson.write(selected), jobId, userId, source, instruction));
-            jobService.queueStartRequest(jobId, new SummaryRequest(run.getId().toString(), asOfDate, instruction,
+                    SummaryJson.write(selected), jobId, userId, source, null));
+            jobService.queueStartRequest(jobId, new SummaryRequest(run.getId().toString(), asOfDate, null,
                     selected, dataVersion, documents.stream().map(SummaryService::allowed).toList(),
                     new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links)));
             return new SummaryStartResponse(jobId, run.getId());
@@ -144,7 +136,7 @@ public class SummaryService {
      */
     public SummaryResponse get(Long userId, Long summaryId) {
         SummaryRun found = runRepository.findById(summaryId).orElseThrow(() ->
-                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "정리를 찾을 수 없습니다: " + summaryId));
+                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "요약을 찾을 수 없습니다: " + summaryId));
         // 권한 확인은 외부 호출이라 트랜잭션 밖에서 한다
         canvasClient.requireView(found.getCanvasId(), userId);
         JobResponse job = jobService.peek(List.of(found.getJobId())).get(found.getJobId());
@@ -161,11 +153,24 @@ public class SummaryService {
                 run.getResult() == null ? null : SummaryJson.plain(SummaryJson.read(run.getResult())));
     }
 
-    /** 정리 제목. {@code title}이 없는 결과(가짜 모드, 제목 칸이 생기기 전 실행)는 첫 주장 문장으로 대신한다(agent-summary.md 8.1). */
-    private static String titleOf(JsonNode summary) {
+    /**
+     * 정리 제목. {@code title}이 없는 결과는 첫 주장 문장(예전 결과, agent-summary.md 8.1)으로, 주장도 없으면(결과 v2, #660)
+     * {@value #UNTITLED}로 대신한다. 결과가 없으면(끝나기 전) {@code null}.
+     */
+    static String titleOf(JsonNode summary) {
+        if (summary.isMissingNode() || summary.isNull()) {
+            return null;
+        }
         String title = summary.path("title").asString("").strip();
-        return title.isEmpty() ? summary.path("claims").path(0).path("text").asString(null) : title;
+        if (!title.isEmpty()) {
+            return title;
+        }
+        String claim = summary.path("claims").path(0).path("text").asString("").strip();
+        return claim.isEmpty() ? UNTITLED : claim;
     }
+
+    /** 제목도 주장도 없는 정리 결과의 목록 제목. */
+    static final String UNTITLED = "근거 요약";
 
     /** 작업이 없을 수는 없지만(같은 트랜잭션에서 만든다) 없으면 상태를 비운다. */
     private static JobStatus statusOf(JobResponse job) {

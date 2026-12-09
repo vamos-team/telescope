@@ -550,8 +550,8 @@ export function promptLayoutErrorMessage(err: unknown): string {
   return err instanceof Error && err.message ? err.message : "카드를 구성하지 못했습니다.";
 }
 
-// ---------- AI 정리 (#627 계약 · #628 화면 · #630 backend) ----------
-/** GET /summaries/{id} 응답. result는 정리 에이전트 결과(#627)이고 작업이 끝나기 전에는 null이다. */
+// ---------- AI 요약 (#627 · #660 계약 · #628 · #658 화면 · #630 · #657 backend) ----------
+/** GET /summaries/{id} 응답. result는 요약 에이전트 결과(#627)이고 작업이 끝나기 전에는 null이다. */
 export interface ServerSummaryResponse {
   id: number;
   canvasId: number;
@@ -559,17 +559,21 @@ export interface ServerSummaryResponse {
   status: Job["status"];
   errorMessage: string | null;
   asOfDate: string | null;
-  instruction: string;
+  /** 예전(#660 이전) 실행의 지시. 새 실행은 null */
+  instruction?: string | null;
   selectedCardIds: string[];
   /** 실행할 때의 근거 카드 스냅샷. 화면이 지금 카드와 견주어 "근거 바뀜"을 표시한다 */
   evidenceCards?: ServerCard[] | null;
   /** 실행할 때 근거 카드 사이의 연결과 선 메모 */
   evidenceLinks?: { source: string; target: string; memo?: string | null }[] | null;
   result: {
+    /** 2: 주장 없는 결과(#660). 1 또는 없음: 주장(claims)이 있던 예전 결과 */
+    schemaVersion?: number | null;
     summary?: {
       title?: string | null;
       /** 차트 0~2개. spec은 ChartSpec v1(camelCase). 예전 실행 · 가짜 모드에는 없을 수 있다 */
-      charts?: { key?: string | null; claimIndexes?: number[] | null; spec?: unknown }[] | null;
+      charts?: { key?: string | null; spec?: unknown }[] | null;
+      /** 예전 결과(schemaVersion 1)에만 있다 */
       claims?: { text: string; cites?: string[] | null }[] | null;
       body?: string | null;
       gaps?: string[] | null;
@@ -579,26 +583,109 @@ export interface ServerSummaryResponse {
   } | null;
 }
 
-/** POST /summaries: 정리 작업 시작(202 + { jobId, summaryId }). 기준 시점 · 허용 문서는 서버가 정한다. 편집 권한이 없으면 403 K002. */
-export function startSummary(canvasId: string, selectedCardIds: string[], instruction: string, signal?: AbortSignal): Promise<{ jobId: number; summaryId: number }> {
+/** POST /summaries: 요약 작업 시작(202 + { jobId, summaryId }). 지시 입력은 없다(#660). 기준 시점 · 허용 문서는 서버가 정한다. 편집 권한이 없으면 403 K002. */
+export function startSummary(canvasId: string, selectedCardIds: string[], signal?: AbortSignal): Promise<{ jobId: number; summaryId: number }> {
   if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
-  return call("POST", "/summaries", { canvasId: Number(canvasId), selectedCardIds, instruction: instruction.trim() }, signal);
+  return call("POST", "/summaries", { canvasId: Number(canvasId), selectedCardIds }, signal);
 }
 
-/** GET /summaries/{id}: 정리 결과 하나(그 캔버스 보기 권한 이상). */
+/** GET /summaries/{id}: 요약 결과 하나(그 캔버스 보기 권한 이상). */
 export function getSummary(id: string | number, signal?: AbortSignal): Promise<ServerSummaryResponse> {
   return call("GET", `/summaries/${encodeURIComponent(String(id))}`, undefined, signal);
 }
 
-/** 정리 요청 실패를 화면 안내 문구로 바꾼다. */
-export function summaryErrorMessage(err: unknown): string {
+/**
+ * AI 카드(요약 · 애널리스트 의견) 요청 실패를 화면 안내 문구로 바꾼다. 서버 문구(400 C001 · 409 P005 등)는 그대로 보인다.
+ *
+ * @param name 기능 이름("AI 요약", "애널리스트 Agent")
+ */
+function aiCardErrorMessage(err: unknown, name: string, fallback: string): string {
   if (err instanceof DOMException && err.name === "AbortError") return "요청이 취소되었거나 시간이 초과되었습니다.";
   if (err instanceof SyncError) {
     if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
-    if (err.code === "K002") return "편집 권한이 있어야 AI 정리를 실행할 수 있습니다.";
+    if (err.code === "K002") return `${name} 실행은 편집 권한이 있어야 할 수 있습니다.`;
     if (err.code === "K001") return "이 캔버스를 볼 권한이 없습니다.";
     if (err.status === 403) return "작업 상태를 확인할 권한이 없습니다.";
-    return err.message || "정리를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    return err.message || `${fallback} 잠시 후 다시 시도해 주세요.`;
   }
-  return err instanceof Error && err.message ? err.message : "정리를 만들지 못했습니다.";
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+export const summaryErrorMessage = (err: unknown) => aiCardErrorMessage(err, "AI 요약", "요약을 만들지 못했습니다.");
+export const analystViewErrorMessage = (err: unknown) => aiCardErrorMessage(err, "애널리스트 Agent", "애널리스트 Agent 결과를 만들지 못했습니다.");
+
+// ---------- 애널리스트 의견 (#656 · #658 화면 · #657 backend api-spec 7.10) ----------
+/** 투자의견 · 목표가 방향 하나: 라벨과 3분류 확률(0~1). */
+export interface ServerLabelProbs<L extends string> { label: L; probs: Partial<Record<L, number>> }
+/** GET /analyst-views/{id} 응답. result는 끝나기 전에는 null이다. */
+export interface ServerAnalystViewResponse {
+  id: number;
+  canvasId: number;
+  jobId: number;
+  status: Job["status"];
+  errorMessage: string | null;
+  asOfDate: string | null;
+  company: string;
+  selectedCardIds: string[];
+  evidenceCards?: ServerCard[] | null;
+  evidenceLinks?: { source: string; target: string; memo?: string | null }[] | null;
+  result: {
+    schemaVersion?: number;
+    company?: string;
+    opinion?: ServerLabelProbs<"BUY" | "HOLD" | "SELL"> | null;
+    targetDirection?: ServerLabelProbs<"UP" | "KEEP" | "DOWN"> | null;
+    currentPrice?: { value: number; unit?: string | null; date?: string | null } | null;
+    /** 기준 시점까지의 최근 종가(제안, 계약에 아직 없음 #657): 목표주가 방향 차트의 선 */
+    priceHistory?: { date: string; close: number }[] | null;
+    agenda?: { keyword: string; weight?: number | null }[] | null;
+    summary?: {
+      title?: string | null;
+      body?: string | null;
+      cites?: { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }[] | null;
+    } | null;
+    evidenceCardIds?: string[] | null;
+    meta?: { missingInputs?: string[] | null; warnings?: string[] | null; skippedCards?: { cardId?: string | null; reason?: string | null }[] | null } | null;
+  } | null;
+}
+
+/** POST /analyst-views: 애널리스트 의견 작업 시작(202 + { jobId, analystViewId }). 같은 카드 묶음 · 회사로 끝나지 않은 실행이 있으면 그 실행을 돌려준다. */
+export function startAnalystView(canvasId: string, selectedCardIds: string[], company: string, signal?: AbortSignal): Promise<{ jobId: number; analystViewId: number }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", "/analyst-views", { canvasId: Number(canvasId), selectedCardIds, company }, signal);
+}
+
+/** 둘러보기 연간 애널리스트 Agent 상태(backend 7.11). READY일 때만 result가 있다 */
+export type AnalystInsightStatus = "READY" | "PENDING" | "FAILED" | "NONE";
+/** GET /analyst-insights?company=&year= 응답(backend 7.11, #669). result는 7.10 결과 모양 + year + evidenceTables(표 셀) */
+export interface ServerAnalystInsightResponse {
+  company: string;
+  year: number;
+  status: AnalystInsightStatus;
+  analystInsightId: number | null;
+  jobId: number | null;
+  asOfDate: string | null;
+  dataVersionId?: number | null;
+  errorMessage: string | null;
+  createdAt?: string | null;
+  droppedCiteCount?: number | null;
+  result: (ServerAnalystViewResponse["result"] & { year?: number; evidenceTables?: { tableId: string; rows?: number[] | null; cols?: number[] | null }[] | null }) | null;
+}
+
+/** GET /analyst-insights: 회사 · 연도의 연간 애널리스트 Agent 결과와 상태(로그인한 사용자 모두). 조회는 새로 만들지 않는다. */
+export function getAnalystInsight(company: string, year: number, signal?: AbortSignal): Promise<ServerAnalystInsightResponse> {
+  return call("GET", `/analyst-insights?company=${encodeURIComponent(company)}&year=${year}`, undefined, signal);
+}
+
+/**
+ * POST /analyst-insights/{id}/to-canvas(backend 7.11, #679): 연간 결과를 그 캔버스의 애널리스트 Agent 실행(7.10)으로 복사한다(AI를 다시 부르지 않음).
+ * cards는 함께 놓을 근거 표 카드(화면이 만든 UUID와 결과 evidenceTables 안의 셀). 화면은 같은 ID로 add_card, 돌려받은 analystViewId로 add_analyst_view를 한 묶음으로 보낸다.
+ * 오류: 409 P006(결과 없음) · P007(캔버스 기준 시점보다 뒤), 400 C001, 403 K002 등은 서버 문구 그대로 보인다.
+ */
+export function insightToCanvas(insightId: number, canvasId: string, cards: { id: string; tableId: string; rows: number[]; cols: number[] }[], signal?: AbortSignal): Promise<{ jobId: number; analystViewId: number }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", `/analyst-insights/${insightId}/to-canvas`, { canvasId: Number(canvasId), cards }, signal);
+}
+
+/** GET /analyst-views/{id}: 애널리스트 의견 결과 하나(그 캔버스 보기 권한 이상). */
+export function getAnalystView(id: string | number, signal?: AbortSignal): Promise<ServerAnalystViewResponse> {
+  return call("GET", `/analyst-views/${encodeURIComponent(String(id))}`, undefined, signal);
 }

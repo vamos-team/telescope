@@ -21,7 +21,7 @@ MAX_CHARTS = 2
 UNIT = "eok"
 DROPPED_WARNING = "고른 근거 범위에서 만들 수 없는 차트는 넣지 않았습니다."
 # 프리셋 → (LLM에 보일 이름, 대표 계정 태그). 그 회사의 근거 줄에 대표 계정이 모두 있을 때만 허용한다.
-# kpis(지표 타일)와 peer_opm(3사 순위)은 그 대시보드 카드를 골랐을 때만 다룬다(kpis는 차트가 아니라 뺀다)
+# kpis(지표 타일)와 peer_opm(3사 순위)은 그 대시보드 카드를 골랐을 때만 다룬다(kpis·yoy_heat는 차트가 아니라 뺀다)
 PRESETS: dict[str, tuple[str, frozenset[str]]] = {
     "perf_combo": ("매출·영업이익·영업이익률", frozenset({"rev", "op"})),
     "growth_rev_op": ("매출·영업이익 성장률", frozenset({"rev", "op"})),
@@ -78,7 +78,7 @@ def chart_options(lines: dict[str, dict[str, Any]], dash_charts: list[dict[str, 
                     add(kind, company, "q", basis, name, scope["periods"])
     # 고른 대시보드 카드의 프리셋은 그 회사·기준으로 늘 허용한다. 기간 범위는 그 카드에서 나온 근거 줄의 기간이다
     for args in dash_charts:
-        if args["kind"] == "kpis":
+        if args["kind"] in ("kpis", "yoy_heat"):
             continue
         periods = [str(ln["period"]) for ln in lines.values()
                    if str(ln.get("cite", "")).startswith("[dash:") and ln.get("group") == _group(args) and ln.get("period")]
@@ -119,19 +119,20 @@ def _trim(spec: dict[str, Any], span: tuple[str, str], as_of: date) -> dict[str,
     return {**spec, "labels": [spec["labels"][i] for i in keep], "series": series, "missing_count": missing}
 
 
-def build_charts(ctx: JobContext, picks: list[Any], options: list[dict[str, Any]],
+def build_charts(ctx: JobContext, picks: list[str], options: list[dict[str, Any]],
                  charts: ChartSource | None) -> tuple[list[dict[str, Any]], int]:
-    """LLM이 고른 차트(`{id, claims}`)를 계산한다. (항목 목록, 허용 목록 밖이거나 만들지 못해 버린 수). claimIndexes는 초안의 주장 순번 그대로다(verify가 다시 매긴다)."""
+    """LLM이 고른 차트 id를 계산한다. (항목 목록, 허용 목록 밖이거나 만들지 못해 버린 수).
+    차트는 본문 아래에 이 순서대로 그린다. 본문 근거에 없는 회사의 차트는 verify가 뺀다."""
     by_id = {o["id"]: o for o in options}
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     dropped = 0
     for pick in picks:
         # 같은 차트를 또 골랐거나 상한을 넘은 것은 조용히 버린다. "만들 수 없는 차트"가 아니라서 버린 수에 세지 않는다
-        if pick.id in seen or len(out) >= MAX_CHARTS:
+        if pick in seen or len(out) >= MAX_CHARTS:
             continue
-        seen.add(pick.id)
-        option = by_id.get(pick.id)
+        seen.add(pick)
+        option = by_id.get(pick)
         if option is None or charts is None or ctx.as_of_date is None:
             dropped += 1
             continue
@@ -139,8 +140,8 @@ def build_charts(ctx: JobContext, picks: list[Any], options: list[dict[str, Any]
         try:
             spec = _trim(charts(ctx, args), option["span"], ctx.as_of_date)
         except (CardSkipped, PipelineError) as e:
-            # 차트 하나를 못 만들어도 정리 전체를 실패시키지 않는다
-            log.info("정리 차트를 만들지 못했습니다(작업 %s, %s): %s", ctx.job_id, pick.id, type(e).__name__)
+            # 차트 하나를 못 만들어도 요약 전체를 실패시키지 않는다
+            log.info("요약 차트를 만들지 못했습니다(작업 %s, %s): %s", ctx.job_id, pick, type(e).__name__)
             spec = None
         if spec is None:
             dropped += 1
@@ -149,7 +150,6 @@ def build_charts(ctx: JobContext, picks: list[Any], options: list[dict[str, Any]
         cites = list(dict.fromkeys(c for s in spec["series"] for pt in s["points"] for c in pt.get("cites") or []))
         out.append({
             "key": f"ch{len(out) + 1}",
-            "claimIndexes": list(dict.fromkeys(i for i in pick.claims if i >= 0)),
             "panel": f"v2:{option_id(args)}:{UNIT}",
             "args": dict(args),
             "spec": {**_camel(spec), "dataset": {"dataVersionId": version}},

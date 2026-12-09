@@ -148,7 +148,8 @@
         "bs_le",
         "cf_act",
         "capex_combo",
-        "peer_opm"
+        "peer_opm",
+        "yoy_heat"
       ],
       "title": "Kind",
       "type": "string"
