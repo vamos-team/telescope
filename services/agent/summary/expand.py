@@ -54,7 +54,7 @@ class SummarySources:
     charts: ChartSource | None = None
     # 공용 문서(IR·잠정실적) 원문 자료 함수. 없으면 공용 문서 카드를 PUBLIC_DOC_NOT_SUPPORTED로 건너뛴다
     public_doc: PublicDocSource | None = None
-    # 뉴스 기사 하나를 여는 자료 함수(retrieval `get_news_article`). 없으면 뉴스 카드를 SOURCE_MISSING으로 건너뛴다
+    # 뉴스 기사 하나를 여는 자료 함수(retrieval `get_news_articles`). 없으면 뉴스 카드를 SOURCE_MISSING으로 건너뛴다
     news: NewsSource | None = None
 
 

@@ -152,13 +152,15 @@ class _NewsClient:
 
 
 def test_news_source_reads_article_and_skips_on_errors():
-    """운영 뉴스 자료 함수는 retrieval get_news_article로 연다(별칭이면 새 ID가 와도 cite는 카드 docId 값)."""
-    client = _NewsClient({"article_id": "1111111111111111", "title": "통신 요금 인하", "publisher": "방송사",
-                          "published_date": "2025-07-01", "description": "요금 경쟁", "corp_codes": ["00159023"]})
+    """운영 뉴스 자료 함수는 retrieval get_news_articles로 연다(별칭이면 새 ID가 와도 cite는 카드 docId 값)."""
+    client = _NewsClient({"data_version_id": 1, "missing": [], "articles": [
+        {"article_id": "1111111111111111", "title": "통신 요금 인하", "publisher": "방송사", "published_date": "2025-07-01",
+         "url": None, "description": "요금 경쟁", "body_text": "본문", "corp_codes": ["00159023"],
+         "cite": "[news:1111111111111111]"}]})
     a = news_source(client)(_ctx(), "2222222222222222")
-    assert client.calls == [("get_news_article", {"article_id": "2222222222222222"})]
+    assert client.calls == [("get_news_articles", {"article_ids": ["2222222222222222"]})]
     assert a == NewsArticle("1111111111111111", "통신 요금 인하", "방송사", date(2025, 7, 1), "요금 경쟁", ("00159023",))
-    for err, reason in ((RetrievalError("NEWS_NOT_FOUND", {}), "NEWS_NOT_FOUND"),
+    for err, reason in (({"data_version_id": 1, "articles": [], "missing": ["a1"]}, "NEWS_NOT_FOUND"),
                         (RetrievalError("NEWS_UNAVAILABLE", {}), "NEWS_UNAVAILABLE"),
                         (RetrievalError("INVALID_SCOPE", {}), "NEWS_READ_FAILED"), (TimeoutError(), "NEWS_READ_FAILED")):
         with pytest.raises(CardSkipped) as e:

@@ -258,8 +258,12 @@ class NewsArticle(BaseModel):
     cite: str
 
 
-class NewsArticleDetail(BaseModel):
+class NewsSearch(BaseModel):
     data_version_id: int
+    articles: list[NewsArticle]
+
+
+class NewsArticleFull(BaseModel):
     article_id: str
     title: str
     publisher: str
@@ -271,9 +275,10 @@ class NewsArticleDetail(BaseModel):
     cite: str
 
 
-class NewsSearch(BaseModel):
+class NewsArticles(BaseModel):
     data_version_id: int
-    articles: list[NewsArticle]
+    articles: list[NewsArticleFull]
+    missing: list[str]  # 없는 기사·기준 시점 뒤 기사의 요청 ID
 
 
 class DocumentTableHit(BaseModel):

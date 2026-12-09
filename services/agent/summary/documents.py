@@ -237,12 +237,13 @@ def public_doc_source(client: RetrievalClient) -> PublicDocSource:
 
 
 def news_source(client: RetrievalClient) -> NewsSource:
-    """retrieval MCP `get_news_article`로 기사 하나를 연다. 별칭·기준 시점·판은 retrieval이 연결 헤더로 강제한다.
-    없거나 기준 시점 뒤 기사(NEWS_NOT_FOUND)·뉴스 없는 판(NEWS_UNAVAILABLE)·읽기 실패는 그 카드만 건너뛴다."""
+    """retrieval MCP `get_news_articles`로 기사 하나를 연다. 별칭·기준 시점·판은 retrieval이 연결 헤더로 강제한다.
+    없거나 기준 시점 뒤 기사(`missing`, NEWS_NOT_FOUND)·뉴스 없는 판(NEWS_UNAVAILABLE)·읽기 실패는 그 카드만 건너뛴다.
+    본문(`body_text`)은 받아도 쓰지 않는다(외부 LLM에 보내지 않음)."""
 
     def read(ctx: JobContext, article_id: str) -> NewsArticle:
         try:
-            a = client.call(ctx, "get_news_article", {"article_id": article_id})
+            got = client.call(ctx, "get_news_articles", {"article_ids": [article_id]})
         except RetrievalError as e:
             if e.code not in NEWS_SKIP_CODES:
                 log.warning("기사 %s를 읽지 못했습니다(작업 %s): %s", article_id, ctx.job_id, e.code)
@@ -250,6 +251,9 @@ def news_source(client: RetrievalClient) -> NewsSource:
         except Exception:  # 연결 실패, 시간 초과. 그 카드만 건너뛴다
             log.warning("기사 %s를 읽지 못했습니다(작업 %s)", article_id, ctx.job_id, exc_info=True)
             raise CardSkipped(NEWS_READ_FAILED) from None
+        if not got.get("articles"):  # missing에 요청 ID가 있다
+            raise CardSkipped("NEWS_NOT_FOUND")
+        a = got["articles"][0]
         return NewsArticle(article_id=a["article_id"], title=a["title"], publisher=a.get("publisher"),
                            published_date=date.fromisoformat(a["published_date"]), description=a.get("description"),
                            corp_codes=tuple(a.get("corp_codes") or ()))

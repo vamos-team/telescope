@@ -15,26 +15,27 @@ from errors import InvalidQuery, NewsNotFound, NewsUnavailable
 
 MAX_KEYWORDS = 10
 MAX_LIMIT = 30
+MAX_ARTICLES = 50
 DESCRIPTION_CHARS = 300
 
 
 def search_news(cur, corp_code: str, keywords: list[str], as_of: date,
                 date_from: date | None = None, limit: int = 10) -> list[dict[str, Any]]:
+    """낱말이 비면 낱말 조건 없이 그 회사의 최근 기사를 발행 최신순으로 준다(matched는 0)."""
     words = list(dict.fromkeys(w.strip() for w in keywords if w and w.strip()))
-    if not words:
-        raise InvalidQuery("낱말이 1개 이상 필요합니다.")
     if len(words) > MAX_KEYWORDS:
         raise InvalidQuery(f"낱말은 {MAX_KEYWORDS}개까지입니다.")
     limit = max(1, min(int(limit), MAX_LIMIT))
     hits = " + ".join(
-        "CAST(instr(lower(a.title || ' ' || coalesce(a.description, '')), lower(?)) > 0 AS INTEGER)" for _ in words)
+        "CAST(instr(lower(a.title || ' ' || coalesce(a.description, '')), lower(?)) > 0 AS INTEGER)" for _ in words) or "0"
+    only_matched = "WHERE matched > 0" if words else ""
     sql = f"""
         SELECT * FROM (
             SELECT a.article_id, a.title, a.publisher, a.published_date, a.published_at, a.url, a.description,
                    a.image_url, ({hits}) AS matched
             FROM news.article a JOIN news.article_corp c ON c.article_id = a.article_id
             WHERE c.corp_code = ? AND a.published_date <= ? AND (? IS NULL OR a.published_date >= ?)
-        ) WHERE matched > 0
+        ) {only_matched}
         ORDER BY matched DESC, published_at DESC, article_id
         LIMIT ?
     """
@@ -167,11 +168,8 @@ def screen_search(cur, *, q: str | None, companies: list[str] | None, date_from:
 def screen_article(cur, article_id: str, as_of: date | None) -> dict[str, Any]:
     """기사 하나의 원문 필드 전체. 없으면 별칭(news.article_alias)으로 한 번 더 찾는다. 응답 ID는 새 ID다."""
     _require_news(cur)
-    row = _article_row(cur, article_id)
+    row = _resolve_article(cur, article_id, as_of)
     if row is None:
-        alias = cur.execute("SELECT article_id FROM news.article_alias WHERE alias_id = ?", [article_id]).fetchone()
-        row = _article_row(cur, alias[0]) if alias else None
-    if row is None or (as_of is not None and row["published_date"] > as_of):
         raise NewsNotFound("기사를 찾을 수 없습니다.", articleId=article_id)
     aid = row["article_id"]
     corps = cur.execute("SELECT corp_code, queries FROM news.article_corp WHERE article_id = ? ORDER BY corp_code",
@@ -191,6 +189,47 @@ def screen_article(cur, article_id: str, as_of: date | None) -> dict[str, Any]:
         "sources": [{"source": s, "query": qy, "rawFile": f, "rawIndex": i, "titleRaw": t, "pubRaw": p,
                      "collectedAt": _utc(at)} for s, qy, f, i, t, p, at in sources],
     }
+
+
+def _resolve_article(cur, article_id: str, as_of: date | None) -> dict[str, Any] | None:
+    """ID로 기사 행을 찾는다. 없으면 별칭으로 한 번 더 찾고, 기준 시점 뒤 기사는 없는 것으로 친다."""
+    row = _article_row(cur, article_id)
+    if row is None:
+        alias = cur.execute("SELECT article_id FROM news.article_alias WHERE alias_id = ?", [article_id]).fetchone()
+        row = _article_row(cur, alias[0]) if alias else None
+    if row is None or (as_of is not None and row["published_date"] > as_of):
+        return None
+    return row
+
+
+def articles_by_ids(cur, article_ids: list[str], as_of: date | None) -> tuple[list[dict[str, Any]], list[str]]:
+    """에이전트용 기사 여러 개 읽기. (기사들, 못 찾은 ID들). 못 찾은 것은 없는 기사·기준 시점 뒤 기사다.
+    같은 기사로 풀리는 ID(별칭 포함)는 한 번만 준다. 기사 ID는 새 ID다."""
+    _require_news(cur)
+    ids = list(dict.fromkeys(i.strip() for i in article_ids if i and i.strip()))
+    if not ids:
+        raise InvalidQuery("기사 ID가 1개 이상 필요합니다.")
+    if len(ids) > MAX_ARTICLES:
+        raise InvalidQuery(f"기사 ID는 {MAX_ARTICLES}개까지입니다.")
+    found: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    for asked in ids:
+        row = _resolve_article(cur, asked, as_of)
+        if row is None:
+            missing.append(asked)
+            continue
+        aid = row["article_id"]
+        if aid in found:
+            continue
+        corps = cur.execute("SELECT corp_code FROM news.article_corp WHERE article_id = ? ORDER BY corp_code",
+                            [aid]).fetchall()
+        found[aid] = {
+            "article_id": aid, "title": row["title"], "publisher": row["publisher"],
+            "published_date": row["published_date"].isoformat(), "url": row["url"],
+            "description": row["description"], "body_text": row["body_text"],
+            "corp_codes": [c for (c,) in corps], "cite": f"[news:{aid}]",
+        }
+    return list(found.values()), missing
 
 
 _ARTICLE_COLS = ("article_id", "url", "publisher", "published_at", "published_date", "modified_at", "title",
