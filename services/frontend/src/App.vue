@@ -1336,33 +1336,6 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               {{ cv.error }}
             </NoticeBanner>
           </Panel>
-          <Panel v-else-if="promptResult" position="top-center" class="err-panel">
-            <NoticeBanner variant="toast" tone="info" dismissible @dismiss="showPromptResult(null)">
-              {{ promptResult.summary }}
-              <template v-if="promptResult.reasons.length" #sub>
-                <span v-for="(r, i) in promptResult.reasons" :key="i" class="presult-line">
-                  <b>{{ r.label }}</b>: {{ r.reason }}
-                </span>
-              </template>
-            </NoticeBanner>
-          </Panel>
-          <!-- Shift로 두 장 이상 고르면: 메모 연결 · 비교하기 (비교 대상이 아니면 버튼·안내 숨김) -->
-          <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">
-            <ul class="slist" aria-label="선택한 카드">
-              <li v-for="id in cv.selected" :key="id" class="lend"><span class="tag">{{ cardKind(id) }}</span><b :title="cv.cardTitle(id)">{{ cv.cardTitle(id) }}</b>
-                <button type="button" class="unpick" :aria-label="`${cv.cardTitle(id)} 선택에서 빼기`" title="선택에서 빼기" @click="unpick(id)">✕</button></li>
-            </ul>
-            <div class="sacts">
-            <span>{{ cv.selected.length }}장 선택</span>
-            <button type="button" class="clear" @click="clearSel">전체 해제</button>
-            <button v-if="pickedMemo" class="memo" title="고른 메모를 함께 고른 카드 모두에 선으로 이음" @click="memoToAll">메모 연결</button>
-            <button v-if="pickedTables.length >= 2" class="primary" title="고른 공시 표로 비교표를 만듦 (계정이 안 겹치면 표 그대로)" @click="makeTable">비교하기</button>
-            </div>
-          <Panel v-else-if="cv.followingUser" position="top-center" class="followbar" role="status" aria-live="polite">
-            <i class="fdot" :style="{ background: cv.followingUser.color }" aria-hidden="true" />
-            <span><b>{{ cv.followingUser.name }}</b>님을 따라가는 중</span>
-            <button type="button" @click="cv.stopFollowing()">종료</button>
-          </Panel>
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
             <div class="lhead">
