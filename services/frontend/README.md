@@ -49,6 +49,7 @@ npm run dev          # 브라우저 개발 서버 (http://localhost:5173, HMR)
 |---|---|---|
 | `VITE_CANVAS_SYNC` | `server` / 기본 `local` | 로그인·회원가입·회원관리·페이지·공유·캔버스 이벤트·실시간(STOMP)·업로드를 서버 API로 전환 |
 | `VITE_FILING_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 공시 검색·원본 표·대시보드를 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 조회 |
+| `VITE_INTRO_URL` | 주소 / 기본 `https://telescope-introduce.vercel.app` | 로그인 화면 왼쪽 위 `소개 페이지` 링크가 가는 주소(#716) |
 | `VITE_ANALYSIS_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 검토·질문 생성을 research 분석 API(`/api/v1/analyses`)로 연결 |
 | `VITE_EVALUATION_SYNC` | `server` / 기본 `local` | `VITE_ANALYSIS_SYNC=server`와 함께 켤 때 예측 평가 실행을 research 평가 API로 연결 |
 | `VITE_PROMPT_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 AI 카드 구성을 research 카드 구성 API(`/api/v1/card-plans`)로 연결. 꺼져 있으면 서버 캔버스에서 AI 입력창이 꺼짐 |

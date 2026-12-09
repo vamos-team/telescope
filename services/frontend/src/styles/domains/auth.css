@@ -80,34 +80,78 @@
     0 -70px 180px -30px rgba(130, 110, 255, 0.34);
 }
 
+/* ─── 소개 페이지로 돌아가기 (#716) ─── */
+.auth-back {
+  position: fixed;
+  top: 22px;
+  left: 24px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--sky-ink-2);
+  text-decoration: none;
+  transition: color 0.2s, background 0.2s;
+  animation: auth-rise 0.9s var(--sky-ease) 1.2s both;
+}
+
+.auth-back svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: translate 0.2s;
+}
+
+.auth-back:hover {
+  color: var(--sky-ink);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.auth-back:hover svg {
+  translate: -2px 0;
+}
+
+.auth-back:focus-visible {
+  outline: 2px solid rgba(214, 200, 255, 0.8);
+  outline-offset: 2px;
+}
+
 /* ─── 로고 · 문구 ─── */
 .auth-col {
   width: min(400px, 100%);
   display: grid;
-  gap: 32px;
+  gap: 36px;
 }
 
 .auth-head {
   display: grid;
   justify-items: center;
-  gap: 18px;
+  gap: 14px;
   text-align: center;
 }
 
 .auth-brand {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
 }
 
 /* 별이 날아와 앉기 전에는 비워 두고, 앉으면 빛이 맺히듯 나타난다 */
 .auth-mark {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   flex: none;
   opacity: 0;
   scale: 0.3;
-  filter: drop-shadow(0 0 6px rgba(255, 226, 170, 0.55));
+  filter: drop-shadow(0 0 8px rgba(255, 226, 170, 0.55));
   transition: opacity 0.5s var(--sky-ease), scale 0.7s var(--sky-ease);
 }
 
@@ -122,25 +166,24 @@
   height: 100%;
 }
 
+/* 소개 페이지 첫 화면의 TELESCOPE 와 같은 굵기 · 자간 · 빛 */
 .auth-word {
-  margin-right: -0.32em; /* 자간 때문에 생기는 오른쪽 여백 상쇄 */
-  font-size: 15px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.32em;
+  margin-right: -0.16em; /* 자간 때문에 생기는 오른쪽 여백 상쇄 */
+  font-size: clamp(28px, 2.7vw, 36px);
+  font-weight: 400;
+  letter-spacing: 0.16em;
   line-height: 1;
-  color: var(--sky-ink);
+  color: #fff;
+  text-shadow: 0 0 40px rgba(170, 150, 255, 0.45);
 }
 
 .auth-title {
   margin: 0;
-  font-size: clamp(28px, 4.2vw, 38px);
-  line-height: 1.15;
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.03em;
-  background: linear-gradient(180deg, #fff 30%, rgba(214, 206, 255, 0.72));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: var(--weight-regular);
+  letter-spacing: 0.02em;
+  color: rgba(232, 228, 255, 0.58);
 }
 
 /* 별이 로고에 앉는 동안(약 1.4초) 글자와 패널이 차례로 떠오른다 */
@@ -204,9 +247,9 @@
 }
 
 .auth-foot img {
-  height: 18px;
+  height: 24px;
   width: auto;
-  opacity: 0.5;
+  opacity: 0.6;
 }
 
 .auth-form {
@@ -350,6 +393,15 @@
 
 .auth-col:has(.signup) .auth-title {
   display: none;
+}
+
+.auth-col:has(.signup) .auth-word {
+  font-size: 28px;
+}
+
+.auth-col:has(.signup) .auth-mark {
+  width: 22px;
+  height: 22px;
 }
 
 /* 회원가입 패널과 겹치지 않게 지평선을 조금 내리고, 아래 로고는 숨긴다 */
@@ -553,12 +605,30 @@
     gap: 24px;
   }
 
+  .auth-brand {
+    gap: 11px;
+  }
+
+  .auth-mark {
+    width: 22px;
+    height: 22px;
+  }
+
+  .auth-title {
+    font-size: 14px;
+  }
+
   .auth:has(.signup) {
     padding-top: 48px;
   }
 
   .auth-foot img {
-    height: 15px;
+    height: 19px;
+  }
+
+  .auth-back {
+    top: 14px;
+    left: 12px;
   }
 
   .auth-card {
@@ -569,6 +639,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .auth-nebula,
+  .auth-back,
   .auth-word,
   .auth-title,
   .auth-card {
