@@ -17,6 +17,8 @@ XBRL이 없는 보고서: 어느 공시에도 XBRL이 없는 보고서·기간�
 택소노미: data/raw/dart_taxonomy/<dart.fss.or.kr/Resource/Taxonomy/ 뒤 경로>
     받은 XBRL이 참조하는 DART 택소노미 스키마와 이름표 파일. 이름표는 스키마 안 참조와 DART 배포 규칙
     (<스키마 폴더>/labels/lab_<이름>-<언어>_<날짜>.xml)으로 찾고, 없는 파일은 건너뛴다.
+    적재 배치는 이것을 부르지 않는다. 새 판이 나왔을 때 손으로 받아 저장소 JSON을 다시 만드는 데만 쓴다
+    (python -m loaders.statements.taxonomy concepts <폴더>).
 
 이미 받은 파일은 다시 받지 않는다.
 
@@ -201,7 +203,8 @@ def _fetch(url: str) -> bytes | None:
     except urllib.error.HTTPError:
         return None
     time.sleep(SLEEP_SECONDS)
-    return raw if raw.lstrip()[:5] == b"<?xml" else None
+    head = re.sub(rb"^(\s*<!--.*?-->)*\s*", b"", raw[:4096], flags=re.S)[:40]
+    return raw if head.startswith(b"<?xml") or re.match(rb"<(\w+:)?(schema|linkbase)\b", head) else None
 
 
 def collect_taxonomy(raw_dir: Path = RAW_DIR) -> dict:

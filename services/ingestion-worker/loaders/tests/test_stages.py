@@ -43,11 +43,10 @@ class FingerprintTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         make_raw(self.dir / "raw")
         self.raw = self.dir / "raw"
-        self.tax = self.dir / "tax"
 
     def fps(self):
         with mock.patch.object(stages.ir_documents, "revision_of", return_value="r"):
-            return stages.fingerprints(self.raw, [CORP], self.tax, "m")
+            return stages.fingerprints(self.raw, [CORP], "m")
 
     def changed(self, rel: str, body: bytes) -> set[str]:
         before = self.fps()
@@ -77,7 +76,7 @@ class FingerprintTest(unittest.TestCase):
     def test_embed_revision_change_touches_everything_but_market_and_news(self):
         before = self.fps()
         with mock.patch.object(stages.ir_documents, "revision_of", return_value="r2"):
-            after = stages.fingerprints(self.raw, [CORP], self.tax, "m")
+            after = stages.fingerprints(self.raw, [CORP], "m")
         self.assertEqual({s for s in stages.STAGES if before[s] != after[s]}, {"financials", "prelim", "documents"})
 
     def test_rule_version_bump_touches_only_that_stage(self):
@@ -159,7 +158,7 @@ class SkipFlowTest(unittest.TestCase):
 
     def previous(self, **override):
         with mock.patch.object(stages.ir_documents, "revision_of", return_value="r"):
-            fps = stages.fingerprints(self.dir / "raw", [CORP], sync.xbrl.TAXONOMY_DIR, "m")
+            fps = stages.fingerprints(self.dir / "raw", [CORP], "m")
 
         def fetch():
             self.fetches += 1
@@ -168,7 +167,7 @@ class SkipFlowTest(unittest.TestCase):
         return {"dataVersionId": 7, "stageFingerprints": {**fps, **override}, "fetchDuckdb": fetch}
 
     def run_load(self, previous):
-        return sync.load(self.out, self.zips, sync.xbrl.TAXONOMY_DIR, [CORP], previous=previous)
+        return sync.load(self.out, self.zips, [CORP], previous=previous)
 
     def test_nothing_changed_is_unchanged_and_downloads_nothing(self):
         prev = self.previous()
