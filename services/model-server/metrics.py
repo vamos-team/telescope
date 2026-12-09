@@ -64,6 +64,8 @@ def install_metrics(app: FastAPI) -> None:
 EMBED_TEXTS = Counter("model_embed_texts_total", "임베딩한 문장 수", ("model", "device"))
 EMBED_SECONDS = Histogram("model_embed_seconds", "임베딩 요청 처리 시간", ("model", "device"), buckets=_BUCKETS)
 PREDICT_SECONDS = Histogram("model_predict_seconds", "예측 요청 처리 시간", ("device",), buckets=_BUCKETS)
+PREDICT_LEVERS_SECONDS = Histogram("model_predict_levers_seconds", "레버 묶음 예측 요청 처리 시간", ("device",), buckets=_BUCKETS)
+PREDICT_LEVERS = Counter("model_predict_levers_total", "레버 묶음 예측으로 돌린 레버 수", ("device",))
 
 
 def _cuda_bytes(fn: str) -> float:

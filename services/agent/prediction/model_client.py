@@ -12,7 +12,7 @@ from typing import Any
 
 from opentelemetry.propagate import inject
 
-from prediction.schema import ModelInfo, PredictionInput, PredictionOutput
+from prediction.schema import Lever, ModelInfo, PredictionInput, PredictionOutput
 
 EMBED_TIMEOUT = 120
 PREDICT_TIMEOUT = 300
@@ -68,6 +68,19 @@ class ModelServerClient:
         out = PredictionOutput.model_validate(body["output"])
         model = ModelInfo(**body["model"], warnings=out.model.warnings)
         return out.model_copy(update={"model": model})
+
+    def predict_levers(self, inp: PredictionInput | dict[str, Any], levers: list[Lever]) -> list[PredictionOutput]:
+        """같은 입력에 레버만 바꾼 예측 여러 개를 한 번에 받는다. 결과는 레버 순서와 같다."""
+        if not isinstance(inp, PredictionInput):
+            inp = PredictionInput.model_validate(inp)
+        body = self._post("/predict/levers", {"input": inp.model_dump(mode="json"),
+                                              "levers": [lever.model_dump(mode="json") for lever in levers]},
+                          PREDICT_TIMEOUT)
+        self.last_device = body.get("device")
+        outs = [PredictionOutput.model_validate(o) for o in body["outputs"]]
+        if len(outs) != len(levers):
+            raise ModelServerError(f"모델 서빙이 레버 {len(levers)}개에 결과 {len(outs)}개를 돌려줬습니다.")
+        return [o.model_copy(update={"model": ModelInfo(**body["model"], warnings=o.model.warnings)}) for o in outs]
 
     def _gpu_ready(self, deadline_at: float | None = None) -> bool:
         if not self._gpu:

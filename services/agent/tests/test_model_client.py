@@ -16,6 +16,7 @@ class _Server(BaseHTTPRequestHandler):
     status = 200
     fail_first = 0
     predict_output: dict = {}
+    levers_outputs: list = []
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -32,6 +33,9 @@ class _Server(BaseHTTPRequestHandler):
         if self.path == "/embed":
             flat = array.array("f", [0.5, 1 / 3, 2.0, 0.1])
             out = {"shape": [2, 2], "vectors": base64.b64encode(flat.tobytes()).decode()}
+        elif self.path == "/predict/levers":
+            out = {"outputs": type(self).levers_outputs, "model": {"name": "org/m", "revision": "a" * 40,
+                                                                   "embed_model": "org/e", "embed_revision": "b" * 40}}
         else:
             out = {"output": type(self).predict_output, "model": {"name": "org/m", "revision": "a" * 40,
                                                                   "embed_model": "org/e", "embed_revision": "b" * 40}}
@@ -217,3 +221,53 @@ def test_embed_respects_timeout_budget_without_sleeping_past_deadline(monkeypatc
     # 남은 0.9초가 재시도 대기(1초)보다 짧아 sleep 없이 바로 중단한다
     assert seen_timeouts == [1.5]
     assert slept == []
+
+
+def _model_output() -> dict:
+    return {
+        "tuple_prediction": {
+            "opinion": {"label": "BUY", "probs": {"BUY": 0.8, "HOLD": 0.15, "SELL": 0.05}, "non_buy_prob": 0.2},
+            "target_price": {"predicted_price": 70000.0, "predicted_return_pct": 12.0, "base_current_price": 52300.0,
+                             "direction": {"label": "KEEP", "probs": {"UP": 0.2, "KEEP": 0.7, "DOWN": 0.1}}},
+            "analysis_type": {"label": "EARN_REVIEW", "probs": {"EARN_REVIEW": 1.0}},
+            "agenda_weights": [{"keyword": "요금", "weight": 0.1}],
+            "evidence_types": {"segment": 0.69, "valuation": 0.4, "timing": 0.1, "one_off": 0.05},
+        },
+        "grounding_pointers": {"cell_pointer": {"top_cells": [], "fin_heatmap_2d": None, "prelim_weights": {}},
+                               "context_pointer": [{"chunk_id": "c1", "weight": 1.0}]},
+        "model": {"name": "x", "revision": "y", "embed_model": None, "embed_revision": None},
+    }
+
+
+def test_predict_levers_sends_levers_in_order_and_fills_model_info(server, sample_input):
+    from prediction.schema import Lever
+
+    _Server.levers_outputs = [_model_output(), _model_output()]
+    levers = [Lever(mode="EARN_REVIEW"), Lever(mode="AUTO", broker_code="B1")]
+
+    outs = server.predict_levers(sample_input, levers)
+
+    path, body = _Server.seen[0]
+    assert path == "/predict/levers" and [lv["mode"] for lv in body["levers"]] == ["EARN_REVIEW", "AUTO"]
+    assert body["levers"][1]["broker_code"] == "B1" and body["input"]["stock_code"] == sample_input["stock_code"]
+    assert len(outs) == 2 and outs[0].model.name == "org/m" and outs[0].model.revision == "a" * 40
+
+
+def test_predict_levers_rejects_wrong_output_count(server, sample_input):
+    from prediction.schema import Lever
+
+    _Server.levers_outputs = [_model_output()]
+
+    with pytest.raises(ModelServerError):
+        server.predict_levers(sample_input, [Lever(), Lever()])
+
+
+def test_predict_levers_client_error_is_not_retried(server, sample_input):
+    from prediction.schema import Lever
+
+    _Server.status = 422
+
+    with pytest.raises(ModelServerError) as e:
+        server.predict_levers(sample_input, [Lever()])
+
+    assert e.value.client_error and len(_Server.seen) == 1
