@@ -47,7 +47,9 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 | `get_document_table` | `table_id`, `max_rows` | 공용 문서 원문 표 하나(`{문서 키}#t{번호}`, `{문서 키}#v{블록}-{번호}`). cite는 `[doc:{document_version_id}]` |
 | `read_uploaded_document` | `document_version_id` | 올린 자료의 준비 결과(요약·숫자·태그). 숫자 cite는 `[doc:{id}#f{번호}]`, 번호는 0부터 |
 | `build_chart` | `kind`, `company`, `period`, `basis`, `unit` | 회사 재무 차트 스펙(ChartSpec v1). 점마다 값·cite·공시일. docs/ai/visualization.md |
-| `search_news` | `corp_code`, `keywords`, `date_from`, `limit` | 판의 뉴스 기사를 회사·낱말로 찾는다(제목·요약만, 글자 그대로). 기준 시점 이후 기사는 빠진다. cite는 `[news:{article_id}]`. docs/ai/agent-card-plan.md 8장 |
+| `search_news` | `corp_code`, `keywords`, `date_from`, `limit` | 판의 뉴스 기사를 회사·낱말로 찾는다(제목·요약만, 글자 그대로). `keywords`를 비우면 그 회사의 최근 기사를 최근 순으로 준다. 기준 시점 이후 기사는 빠진다. cite는 `[news:{article_id}]`. docs/ai/agent-card-plan.md 8장 |
+| `get_news_articles` | `article_ids` | 기사 ID 여러 개(50개까지)의 제목·발행일·본문·관련 회사(`corp_codes`)·cite. 옛 ID는 별칭으로 풀어 새 ID로 주고 같은 기사는 한 번만 준다(화면 `news/articles`와 같은 규칙). 없는 기사·기준 시점 이후 기사는 `missing`에 요청 ID로 나온다 |
+| `get_price_history` | `corp_code`, `days` | 판의 `market.price_daily`에서 종목·KOSPI 일별 종가(오래된 순, 기준 시점 이하 최근 `days`거래일, 기본 121)와 `current_price {value, unit, date}`(기준 시점 이하 마지막 종가, 단위 원, 없으면 `null`). 종가가 비었거나 0 이하인 날은 뺀다. 판에 시세가 없으면 빈 결과 |
 | `search_document_tables` | `corp_code`, `keywords`, `limit` | 허용 문서(공시 원문·IR)의 원문 표에서 낱말이 든 행을 찾는다(글자 그대로, 대소문자 무시). 기준 시점 이후 문서는 빠진다. cite는 `[doc:{document_version_id}]`. docs/ai/agent-card-plan.md 8장 |
 | `search_filing_tables` | `q`, `limit` | 공시 재무제표·XBRL 주석 표에서 계정 이름이 낱말과 맞는 행을 찾는다(화면 검색과 같은 색인). 기준 시점 이후 공시는 빠진다. docs/ai/agent-card-plan.md 8.3 |
 | `list_note_tables` | `rcept_no`, `note_no`, `basis` | 공시 하나에서 주석 번호가 맞는 주석 표(XBRL 주석이 없으면 원문 주석 표). 기준 시점 이후 공시는 빈 목록. docs/ai/agent-card-plan.md 8.3 |

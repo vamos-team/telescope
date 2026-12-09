@@ -6,7 +6,8 @@ from agent_mcp.tools.documents import search_documents
 from agent_mcp.tools.filing_search import list_note_tables, search_filing_tables
 from agent_mcp.tools.filings import get_filing_table
 from agent_mcp.tools.financials import query_financials
-from agent_mcp.tools.news import search_news
+from agent_mcp.tools.news import get_news_articles, search_news
+from agent_mcp.tools.prices import get_price_history
 from agent_mcp.tools.uploads import read_uploaded_document
 
 TOOLS = (
@@ -17,6 +18,8 @@ TOOLS = (
     read_uploaded_document,
     build_chart,
     search_news,
+    get_news_articles,
+    get_price_history,
     search_document_tables,
     search_filing_tables,
     list_note_tables,
