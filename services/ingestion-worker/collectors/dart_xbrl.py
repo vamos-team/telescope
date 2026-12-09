@@ -203,7 +203,8 @@ def _fetch(url: str) -> bytes | None:
     except urllib.error.HTTPError:
         return None
     time.sleep(SLEEP_SECONDS)
-    head = re.sub(rb"^(\s*<!--.*?-->)*\s*", b"", raw[:4096], flags=re.S)[:40]
+    start = re.match(rb"(?:\s*<!--.*?-->)*\s*", raw, re.S).end()
+    head = raw[start:start + 40]
     return raw if head.startswith(b"<?xml") or re.match(rb"<(\w+:)?(schema|linkbase)\b", head) else None
 
 
