@@ -303,11 +303,11 @@
   color: var(--text-secondary);
 }
 
-/* 공시 원문 카드의 앞 표시는 회사 이름만, 그 회사색(#689) */
-.kind[data-kind="dart"][data-co="SKT"] { --src: var(--chart-1); color: var(--src); }
-.kind[data-kind="dart"][data-co="KT"] { --src: var(--chart-2); color: var(--src); }
-.kind[data-kind="dart"][data-co="LGU+"] { --src: var(--company-lgu); color: var(--src); }
-.kind[data-kind="dart"][data-co="SKB"] { --src: var(--chart-4); color: var(--src); }
+/* 공시 원문 카드의 앞 표시는 회사 이름만, 그 회사색 틴트(#689). 글자는 회사색 50% + 제목색 50%로 어둡게(12px bold 4.5:1 이상: 라이트 5.1 · 다크 6.1 이상) */
+.kind[data-kind="dart"][data-co="SKT"] { --src: var(--chart-1); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
+.kind[data-kind="dart"][data-co="KT"] { --src: var(--chart-2); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
+.kind[data-kind="dart"][data-co="LGU+"] { --src: var(--company-lgu); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
+.kind[data-kind="dart"][data-co="SKB"] { --src: var(--chart-4); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
 
 /* AI 카드 배지는 12% 틴트(글자 대비 4.5:1 이상) */
 .kind[data-kind="summary"],

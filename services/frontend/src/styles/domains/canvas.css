@@ -2619,12 +2619,18 @@ svg.dchart.av-chart {
   border-radius: var(--radius-full);
 }
 
-/* 종류 태그는 카드 색(#689): 공시 = 회사색, 비교 · 대시보드 = 회색 */
+/* 종류 태그는 카드 색 틴트(#689): 공시 = 회사색, 비교 · 대시보드 = 회색. 글자는 카드 색 50% + 제목색 50%로 어둡게(4.5:1 이상) */
 .lend .tag[data-k] {
   background: color-mix(in srgb, var(--k) 15%, transparent);
-  color: var(--k);
+  color: color-mix(in srgb, var(--k) 50%, var(--text-strong));
   font-weight: var(--weight-bold);
 }
+
+/* 공시 표 카드 머리의 회사 배지도 같은 규칙(틴트는 회사색 그대로, 글자만 어둡게) */
+.card > header .co[data-co="SKT"] { color: color-mix(in srgb, var(--chart-1) 50%, var(--text-strong)); }
+.card > header .co[data-co="KT"] { color: color-mix(in srgb, var(--chart-2) 50%, var(--text-strong)); }
+.card > header .co[data-co="LGU+"] { color: color-mix(in srgb, var(--company-lgu) 50%, var(--text-strong)); }
+.card > header .co[data-co="SKB"] { color: color-mix(in srgb, var(--chart-4) 50%, var(--text-strong)); }
 
 .lend .tag[data-k="gray"] {
   color: var(--text-secondary);

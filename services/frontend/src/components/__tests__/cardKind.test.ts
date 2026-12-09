@@ -45,7 +45,7 @@ describe("카드 색 계열(#689)", () => {
   it("공시 카드 앞 표시는 회사 이름 하나(회사색), 비교 · 대시보드 배지는 회색, 요약 · 애널리스트는 자기 이름 배지", () => {
     expect(node("Table")).toContain('<span class="co" :data-co="companyLabel(t.company)">{{ companyLabel(t.company) }}</span>');
     expect(node("Doc")).toContain('{{ d.kind === "dart" ? companyLabel(d.company) : KIND_LABEL[d.kind] }}');
-    expect(css("primitives.css")).toContain('.kind[data-kind="dart"][data-co="KT"] { --src: var(--chart-2); color: var(--src); }');
+    expect(css("primitives.css")).toContain('.kind[data-kind="dart"][data-co="KT"] { --src: var(--chart-2);');
     expect(css("domains/canvas.css")).not.toMatch(/\.card\.cmp > header \.co \{[^}]*brand-primary/);
     expect(node("Summary")).toContain('<span class="kind" data-kind="summary">AI 요약</span>');
     expect(node("AnalystView")).toContain('<span class="kind" data-kind="analyst">애널리스트</span>');
@@ -53,7 +53,7 @@ describe("카드 색 계열(#689)", () => {
 
   it("윗 힌트는 테두리를 건드리지 않고 안쪽 맨 위 3px ::before(카드 색 --k)이며 고른 카드 링은 카드 색이다. 전체 너비 띠 · 탭은 없다", () => {
     const ws = css("domains/workspace.css");
-    expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*inset: 0 0 auto 0;[^}]*height: 3px;[^}]*background: var\(--k\)/);
+    expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*height: 3px;[^}]*background: var\(--k\)/);
     expect(ws).not.toMatch(/border-width: 3px 1px 1px/);
     expect(ws).toMatch(/\.card\[data-k\]\.focus::before \{\s*display: none;/);
     expect(ws).toMatch(/\.card\[data-k\]\.focus \{\s*border-color: var\(--k\);\s*box-shadow: 0 0 0 1px var\(--k\)/);
@@ -65,6 +65,14 @@ describe("카드 색 계열(#689)", () => {
     expect(node("Table")).not.toContain("KindTab");
     for (const f of ["fin", "der"]) expect(css("primitives.css")).not.toContain(`[data-k="${f}"]`);
     for (const k of ["gray", "ir", "news", "int", "memo", "summary", "analyst", "co"]) expect(css("primitives.css")).toContain(`[data-k="${k}"]`);
+  });
+
+  it("배지 · 알약 글자는 색 50% + 제목색 50%로 어둡게(AA), 윗 힌트는 스크롤 상자에서도 고정(sticky)", () => {
+    const prim = css("primitives.css"), canvas = css("domains/canvas.css"), ws = css("domains/workspace.css");
+    expect(prim).toContain('.kind[data-kind="dart"][data-co="SKB"] { --src: var(--chart-4); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }');
+    expect(canvas).toContain('.card > header .co[data-co="KT"] { color: color-mix(in srgb, var(--chart-2) 50%, var(--text-strong)); }');
+    expect(canvas).toMatch(/\.lend \.tag\[data-k\] \{[^}]*color: color-mix\(in srgb, var\(--k\) 50%, var\(--text-strong\)\)/);
+    expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*position: sticky;\s*top: 0;[^}]*margin-bottom: -3px/);
   });
 
   it("하단 도크 비교 · 요약 · 애널리스트 아이콘은 KIND_ICON을 쓴다", () => {
@@ -88,7 +96,7 @@ describe("고른 카드 목록 · Agent 첫 실행 안내(#689)", () => {
     expect(slot.indexOf("<SelectionChips")).toBeLessThan(slot.indexOf('<Transition name="dock-morph"'));
   });
   it("고른 카드 알약 태그는 카드 색(공시 = 회사색, 비교 · 대시보드 = 회색)이다", () => {
-    expect(css("domains/canvas.css")).toMatch(/\.lend \.tag\[data-k\] \{\s*background: color-mix\(in srgb, var\(--k\) 15%, transparent\);\s*color: var\(--k\);/);
+    expect(css("domains/canvas.css")).toMatch(/\.lend \.tag\[data-k\] \{\s*background: color-mix\(in srgb, var\(--k\) 15%, transparent\);/);
     expect(rd("../SelectionChips.vue")).toContain(':data-cc="it.cc"');
   });
   it("첫 실행 안내는 반투명 블러 패널이고 버튼은 [취소][계속(주 버튼)] 순서다", () => {

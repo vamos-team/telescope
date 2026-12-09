@@ -89,7 +89,7 @@ function cardKind(id: string) {
   if (c?.kind === "doc") { const d = api.docs.get(c.docId); return d ? KIND_LABEL[d.kind] : "문서"; }
   return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : c?.kind === "summary" ? "AI 요약" : c?.kind === "analyst_view" ? "애널리스트 Agent" : "비교";
 }
-// 같은 알약 태그의 색 계열(#689): 카드 머리 칩과 같은 색
+// 같은 알약 태그의 색 계열(#689): 카드 맨 위 힌트 · 고른 카드 링과 같은 색
 function cardFamily(id: string) {
   const c = cv.cards.find((x) => x.id === id);
   return familyOf(c?.kind, c?.kind === "doc" ? api.docs.get(c.docId)?.kind : undefined);
