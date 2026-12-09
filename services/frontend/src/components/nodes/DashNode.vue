@@ -12,6 +12,7 @@ import DashPanel from "../DashPanel.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome · 근거 토글) + 카드 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
@@ -80,13 +81,15 @@ async function toggleExpand() {
     <svg v-if="isExpanded" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M11 6l4 4-4 4" /></svg>
     <svg v-else viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4" width="13" height="12" rx="1.8" /><path d="M3.5 8h13M8 8v8" /></svg>
   </button>
-  <section v-if="card" class="card chart dash drag-handle" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'dash' }" v-if="card" class="card chart dash drag-handle" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="co">대시보드</span>
       <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small>{{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
-    <DashPanel v-if="p" :panel="card.panel" compact />
-    <p v-else class="empty" role="alert">패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
+    <div class="card-body">
+      <DashPanel v-if="p" :panel="card.panel" compact />
+      <p v-else class="empty" role="alert">패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>
+    </div>
     <CardMemo :id="card.id" :text="card.memo" />
   </section>
 </template>

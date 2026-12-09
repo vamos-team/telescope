@@ -5,6 +5,7 @@ import { useCanvas, memberOf, type MemoCard } from "../../stores/canvas";
 import MemoEditor from "../MemoEditor.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
@@ -20,7 +21,7 @@ const own = computed(() => cv.ownsMemo(card.value.authorId, card.value.author));
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" memo @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card memo drag-handle" data-src="memo" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'memo' }" v-if="card" class="card memo drag-handle" data-src="memo" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
       <div class="t"><b>{{ card.author }}</b><small v-if="m">{{ m.dept }} · {{ m.job }}</small></div>

@@ -40,6 +40,7 @@ import NoticeBanner from "./components/NoticeBanner.vue";
 import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import SelectionChips from "./components/SelectionChips.vue";
+import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
@@ -130,7 +131,8 @@ function resizeCard(event: PointerEvent) {
   if (id) selectCard(id);
   const scale = flow.viewport.value.zoom;
   const cs = getComputedStyle(card);
-  const minW = parseFloat(cs.minWidth) || 260, minH = Math.max(100, parseFloat(cs.minHeight) || 0);
+  const minW = parseFloat(cs.minWidth) || 260, minH = cardMinHeight(card);
+  const maxW = readMax(cs, "--card-max-w"), maxH = readMax(cs, "--card-max-h");  // 종류별 최대 폭 · 내용이 다 보이는 최대 높이(#691)
   const w0 = box.width / scale, h0 = box.height / scale;
   const sh0 = (id && resizeShift.get(id)) || { x: 0, y: 0 };
   let sx = sh0.x, sy = sh0.y;
@@ -139,12 +141,12 @@ function resizeCard(event: PointerEvent) {
   resizingCard.value = true;
   function move(e: PointerEvent) {
     if (dx) {
-      const w = Math.max(minW, w0 + dx * (e.clientX - x) / scale);
+      const w = clampSize(w0 + dx * (e.clientX - x) / scale, minW, maxW);
       card.style.width = `${w}px`;
       if (dx < 0) sx = sh0.x - (w - w0);
     }
     if (dy) {
-      const h = Math.max(minH, h0 + dy * (e.clientY - y) / scale);
+      const h = clampSize(h0 + dy * (e.clientY - y) / scale, minH, maxH);
       card.style.height = `${h}px`;
       if (dy < 0) sy = sh0.y - (h - h0);
     }

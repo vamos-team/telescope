@@ -11,6 +11,7 @@ import AnalystViewBody from "../AnalystViewBody.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void; onFocus?: (id: string, cite?: string) => void; onRegenerate?: (id: string) => void } }>();
@@ -34,7 +35,7 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />
-  <section v-if="card" class="card analyst" aria-label="애널리스트 Agent 카드" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'analyst_view' }" v-if="card" class="card analyst" aria-label="애널리스트 Agent 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
       <div class="t"><b :class="titleSize(title)">{{ title }}</b></div>
