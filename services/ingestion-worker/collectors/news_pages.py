@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 import urllib.robotparser
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -32,10 +33,16 @@ USER_AGENT = "Mozilla/5.0 (compatible; TelescopeNewsCollector/1.0)"
 
 
 def _write(path: Path, data: bytes) -> None:
+    """임시 파일에 다 쓴 뒤 최종 이름으로 옮긴다. 임시 이름은 호출마다 달라 같은 파일을 동시에 저장해도 서로의 임시 파일을
+    옮기지 않는다(기사 고르기는 사용자 요청이라 겹칠 수 있다, #709). 나중에 옮긴 쪽이 최종 파일이 된다. 실패하면 임시 파일을 지운다."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".part")
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 _UNREADABLE = (OSError, ValueError, KeyError)
