@@ -4,6 +4,7 @@
 숫자(차이율·정밀도·재현율)는 코드가 계산하고, LLM 글의 숫자는 질문 생성과 같은 규칙으로 확인한다.
 """
 
+import hashlib
 import logging
 import re
 from collections.abc import Callable
@@ -13,6 +14,8 @@ from typing import Any
 
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from evaluation import issues as issues_module
+from evaluation.guard import has_quote, strip_instructions
 from evaluation.issues import IssueDraft, generate_issues
 from evaluation.reports import Report, ReportFetch, ReportSource, Window, llm_text
 from prediction.pipeline import TAG_ACCOUNT, Fetched, Target, _unpack, bn, numbers, unsupported
@@ -26,6 +29,7 @@ EXCERPT_CHARS = 600
 WINDOW_INVALID = "평가 기간이 올바르지 않아 평가할 수 없습니다."
 NO_QUESTIONS = "평가할 예상 질문이 없습니다."
 NO_REPORT_SUMMARY = "평가 기간에 발행된 애널리스트 리포트가 없어 질문 대조를 하지 않았습니다."
+NO_QUOTE = "근거 문장을 확인하지 못해 맞힘으로 보지 않았습니다."
 
 _QUARTER_RE = re.compile(r"^(\d{4})Q([1-4])$")
 
@@ -72,6 +76,8 @@ class IssueSection:
     summary: str
     blanked: list[str] = field(default_factory=list)
     dropped_ids: int = 0
+    stripped: int = 0
+    unquoted: int = 0
 
 
 SelfEvaluate = Callable[[EvaluationInput], "IssueSection | None"]
@@ -183,28 +189,35 @@ def report_section(
     reports: list[Report], questions: list[dict[str, Any]], claims: list[dict[str, Any]], llm: LLM
 ) -> IssueSection:
     ids = [f"r{i}" for i in range(1, len(reports) + 1)]
-    texts = {rid: f"{r.title}\n{llm_text(r)}" for rid, r in zip(ids, reports)}
+    bodies, stripped = {}, 0
+    for rid, r in zip(ids, reports):
+        bodies[rid], n = strip_instructions(llm_text(r))
+        stripped += n
+    texts = {rid: f"{r.title}\n{bodies[rid]}" for rid, r in zip(ids, reports)}
     context = {
         "reports": [{"id": rid, "broker": r.broker, "publishedDate": r.published_date.isoformat(), "title": r.title,
-                     "targetPrice": r.target_price, "opinion": r.opinion, "text": llm_text(r)}
+                     "targetPrice": r.target_price, "opinion": r.opinion, "text": bodies[rid]}
                     for rid, r in zip(ids, reports)],
         "questions": [{"id": q["id"], "topic": q.get("topic", ""), "q": q.get("q", ""), "why": q.get("why", "")}
                       for q in questions],
         "claims": claims,
     }
     draft = generate_issues(context, llm)
-    return check_draft(draft, texts, questions, claims)
+    section = check_draft(draft, texts, questions, claims)
+    section.stripped = stripped
+    return section
 
 
 def check_draft(
     draft: IssueDraft, texts: dict[str, str], questions: list[dict[str, Any]], claims: list[dict[str, Any]]
 ) -> IssueSection:
     """LLM 초안의 ID·숫자를 확인한다(agent-evaluation.md 4.3). 고쳐 쓰지 않고 빼거나 비운다."""
-    dropped, blanked = 0, []
+    dropped, unquoted, blanked = 0, 0, []
     every = set().union(*(numbers(t) for t in texts.values())) if texts else set()
 
     issues: list[dict[str, Any]] = []
     allowed_by_issue: dict[str, set] = {}
+    refs_by_issue: dict[str, list[str]] = {}
     for i, x in enumerate(draft.issues):
         refs = [r for r in dict.fromkeys(x.reports) if r in texts]
         dropped += len(x.reports) - len(refs)
@@ -213,6 +226,7 @@ def check_draft(
             continue
         allowed = set().union(*(numbers(texts[r]) for r in refs))
         allowed_by_issue[x.id] = allowed
+        refs_by_issue[x.id] = refs
         title = x.title
         if unsupported(title, allowed):
             blanked.append(f"issues[{i}].title")
@@ -233,7 +247,10 @@ def check_draft(
         if m.issue is not None and issue is None:
             dropped += 1
         reason = m.reason
-        if unsupported(reason, allowed_by_issue.get(m.issue, set())):
+        if issue is not None and not has_quote(reason, [texts[r] for r in refs_by_issue[m.issue]]):
+            issue, reason = None, NO_QUOTE
+            unquoted += 1
+        elif unsupported(reason, allowed_by_issue.get(m.issue, set())):
             blanked.append(f"matches[{i}].reason")
             reason = ""
         matches[m.question] = {"questionId": m.question, "issueId": issue, "reason": reason}
@@ -256,10 +273,14 @@ def check_draft(
     if unsupported(summary, every):
         blanked.append("summary")
         summary = ""
-    return IssueSection("report", issues, list(matches.values()), missed, summary, blanked, dropped)
+    return IssueSection("report", issues, list(matches.values()), missed, summary, blanked, dropped, unquoted=unquoted)
 
 
 # ---------- ⑤ 확인·지표
+
+
+def prompt_hash() -> str:
+    return hashlib.sha256(issues_module.SYSTEM_PROMPT.encode()).hexdigest()[:12]
 
 
 def finish(section: IssueSection, questions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -352,5 +373,9 @@ def run_evaluation(
             "reportsRead": len(reports),
             "pdfRead": sum(1 for r in reports if r.has_pdf),
             "dataVersionId": ctx.data_version.id if ctx.data_version else None,
+            "promptHash": prompt_hash(),
+            "model": getattr(llm, "model", None),
+            "strippedInstructions": section.stripped if section else 0,
+            "unquotedHits": section.unquoted if section else 0,
         },
     }
