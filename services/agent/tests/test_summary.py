@@ -1372,3 +1372,20 @@ def test_period_label_that_contradicts_the_cited_line_is_dropped():
                            llm=lambda m, s: _draft(claims=claims))
     assert _texts(result) == ["SKT 2025년 영업이익은 10,732.2억원이다", "SKT 2025년 3분기 누적 매출은 130,000.0억원이다",
                               "2026년 3월 18일 공시에서 SKT 2025년 4분기 감가상각비는 590.7억원이다"]
+
+
+def test_year_end_point_value_may_be_written_as_year_end():
+    """재무상태표 연말 시점 값('2025년 4분기 말')은 '2025년 말'로 써도 된다. 연간 값을 분기로 쓴 문장은 여전히 빠진다."""
+    cells = {SKT: [_cell(7, 0, "부채총계", "L", "SKT", "2025Q4", 300000.0, "2026-03-18", months=None),
+                   _cell(1, 0, "영업이익", "op", "SKT", "2025Q4", 10732.2, "2026-03-18", months=12)]}
+    claims = [
+        {"text": "SKT 2025년 말 부채총계는 300,000.0억원이다", "cites": [f"[{SKT}#r7c0]"]},
+        {"text": "SKT 2025년 4분기 말 부채총계는 300,000.0억원이다", "cites": [f"[{SKT}#r7c0]"]},
+        {"text": "SKT 2025년 부채총계는 300,000.0억원이다", "cites": [f"[{SKT}#r7c0]"]},  # 시점 → 연간: 뺌
+        {"text": "SKT 2025년 말 영업이익은 10,732.2억원이다", "cites": [f"[{SKT}#r1c0]"]},  # 연간 → 연말 시점: 뺌
+        {"text": "SKT 2025년 4분기 영업이익은 10,732.2억원이다", "cites": [f"[{SKT}#r1c0]"]},  # 연간 → 분기: 뺌
+    ]
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [1, 7], "cols": [0], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells),
+                           llm=lambda m, s: _draft(claims=claims))
+    assert _texts(result) == ["SKT 2025년 말 부채총계는 300,000.0억원이다", "SKT 2025년 4분기 말 부채총계는 300,000.0억원이다"]

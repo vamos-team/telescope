@@ -70,7 +70,10 @@ OPINION_RE = re.compile(
     r"|해야|필요(?:하|가\s*있|합|해)|권고|추천|권장|검토할"  # 권고
 )
 # 글에 적은 기간 표기(#660). 연·월·일 날짜(2026년 3월 18일)는 기간이 아니다
-PERIOD_LABEL_RE = re.compile(r"(\d{4})\s*년(?!\s*\d{1,2}\s*월)(?:\s*([1-4])\s*분기(?:\s*(누적|말))?)?|(?<![\dA-Za-z])([1-4])Q(\d{2})(?![\dA-Za-z])")
+# 'YYYY년 말'은 연말 시점 값이라 'YYYY년 4분기 말'과 같다
+PERIOD_LABEL_RE = re.compile(
+    r"(?P<y>\d{4})\s*년(?!\s*\d{1,2}\s*월)(?:\s*(?P<q>[1-4])\s*분기(?:\s*(?P<kind>누적|말))?|\s*(?P<ye>말)(?![가-힣]))?"
+    r"|(?<![\dA-Za-z])(?P<sq>[1-4])Q(?P<sy>\d{2})(?![\dA-Za-z])")
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로|보다|에서)")
 
 
@@ -182,11 +185,13 @@ class _Allowed:
         같은 해의 근거가 없는 기간(문서가 적은 계획 연도 등)은 보지 않는다."""
         cited = [self.periods[c] for c in cites if c in self.periods]
         for m in PERIOD_LABEL_RE.finditer(text):
-            if m.group(4):
-                year, label = f"20{m.group(5)}", f"20{m.group(5)}년 {m.group(4)}분기"
+            if m["sq"]:
+                year, label = f"20{m['sy']}", f"20{m['sy']}년 {m['sq']}분기"
+            elif m["ye"]:
+                year, label = m["y"], f"{m['y']}년 4분기 말"
             else:
-                year = m.group(1)
-                label = f"{year}년" + (f" {m.group(2)}분기" if m.group(2) else "") + (f" {m.group(3)}" if m.group(3) else "")
+                year = m["y"]
+                label = f"{year}년" + (f" {m['q']}분기" if m["q"] else "") + (f" {m['kind']}" if m["kind"] else "")
             same_year = [p for p in cited if p.startswith(f"{year}년")]
             if same_year and label not in same_year:
                 return False
