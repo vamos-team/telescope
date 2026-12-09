@@ -7,6 +7,8 @@ import json
 import urllib.error
 import urllib.request
 
+from opentelemetry.propagate import inject
+
 from errors import EmbedUnavailable
 
 
@@ -18,7 +20,9 @@ class QueryEmbedder:
     def encode(self, embed: str, text: str) -> list[float]:
         model, _, revision = embed.rpartition("@")
         payload = json.dumps({"model": model, "revision": revision or None, "texts": [text]}).encode()
-        req = urllib.request.Request(self._url, data=payload, headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        inject(headers)
+        req = urllib.request.Request(self._url, data=payload, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as res:
                 body = json.loads(res.read())

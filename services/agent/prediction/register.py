@@ -11,6 +11,7 @@ from typing import Any
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.registry import PipelineRegistry
+from job_shell.metrics import PREDICTION_REMOVED
 
 from analysis.register import register as register_analysis
 from card_plan.register import register as register_card_plan
@@ -38,6 +39,13 @@ def _positive_int(name: str, default: int) -> int:
     return value
 
 
+def count_removed(result: dict[str, Any]) -> None:
+    meta = result.get("meta") or {}
+    for kind, count in (("question", meta.get("droppedQuestions") or 0), ("text", len(meta.get("blankedTexts") or [])),
+                        ("cite", meta.get("droppedCites") or 0)):
+        PREDICTION_REMOVED.labels(kind).inc(count)
+
+
 def register(registry: PipelineRegistry) -> None:
     # 설정이 빠졌으면 첫 작업이 아니라 서버를 켤 때 실패하게, 설정부터 읽는다
     client = RetrievalClient.from_env()
@@ -51,10 +59,12 @@ def register(registry: PipelineRegistry) -> None:
 
     def prediction(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         target = resolve_target(payload, default_target)
-        return run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,
-                              fin_source=make_fin_source(client, target),
-                              doc_source=make_doc_source(client, embedder, target), target=target,
-                              bypass_max_chunks=bypass_max_chunks)
+        result = run_prediction(ctx, payload, predict=predict, backend=backend, llm=llm,
+                                fin_source=make_fin_source(client, target),
+                                doc_source=make_doc_source(client, embedder, target), target=target,
+                                bypass_max_chunks=bypass_max_chunks)
+        count_removed(result)
+        return result
 
     registry.register(JobType.PREDICTION, prediction)
     log.info("질문 생성(PREDICTION)을 등록했습니다: %s, 기본 대상 %s", backend, default_target.stock_name)

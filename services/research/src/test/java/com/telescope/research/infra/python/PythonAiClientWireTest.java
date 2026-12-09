@@ -51,7 +51,7 @@ class PythonAiClientWireTest {
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         PythonAiClientProperties props = new PythonAiClientProperties(
                 "http", baseUrl, baseUrl, "test-key", Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(3));
-        PythonAiClient client = new PythonAiClientConfig().pythonAiClientHttp(props);
+        PythonAiClient client = new PythonAiClientConfig().pythonAiClientHttp(props, io.micrometer.observation.ObservationRegistry.NOOP);
 
         JobStartResponse started = client.startDocumentPreparation(new DocumentPreparationRequest(
                 "1", "2", "abc.pdf", "예산서", LocalDate.of(2026, 3, 2)));

@@ -17,6 +17,7 @@ from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersionStore
 from stores.embedder import QueryEmbedder
 from stores.files.prepared import PreparedStore
+from tracing import install_tracing
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -37,6 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(lifespan=lifespan)
     app.include_router(screen_router)
     install_metrics(app)
+    install_tracing(app)
     mcp_lifespan = mount(app, create_server())
 
     @app.exception_handler(RetrievalError)

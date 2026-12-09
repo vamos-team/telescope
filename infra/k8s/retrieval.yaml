@@ -18,6 +18,9 @@ spec:
           image: skala-registry.skala-ai.com/p3-1/retrieval
           ports: [{ containerPort: 8000 }]
           env:
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://tempo:4318" }
+            - { name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, value: "http://loki:3100/otlp/v1/logs" }
+            - { name: OTEL_SERVICE_NAME, value: retrieval }
             - { name: TZ, value: Asia/Seoul }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
             - { name: DUCKDB_MEMORY_LIMIT, value: 512MB }
