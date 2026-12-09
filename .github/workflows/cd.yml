@@ -257,7 +257,7 @@ jobs:
           PREV="$RUNNER_TEMP/prev"
           mkdir -p "$PREV"
           for t in statefulset/kafka deployment/auth deployment/canvas deployment/frontend statefulset/chroma deployment/pg-proxy \
-                   statefulset/agent statefulset/ingestion-worker deployment/retrieval deployment/model-server deployment/alertmanager deployment/tempo; do
+                   statefulset/agent statefulset/ingestion-worker deployment/retrieval deployment/model-server deployment/alertmanager deployment/tempo deployment/loki; do
             kubectl -n "$NAMESPACE" get "$t" -o jsonpath='{.spec.template}' > "$PREV/${t/\//_}.json" 2>/dev/null || rm -f "$PREV/${t/\//_}.json"
           done
           FAILED=""
@@ -356,6 +356,7 @@ jobs:
           check deployment/model-server 300s || true
           check deployment/alertmanager 120s || true
           check deployment/tempo 120s || true
+          check deployment/loki 120s || true
           if [ -n "$FAILED" ]; then echo "::error::배포 실패:$FAILED"; exit 1; fi
 
       - name: 배포 실패 원인 출력

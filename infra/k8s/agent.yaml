@@ -19,6 +19,7 @@ spec:
           ports: [{ containerPort: 8000 }]
           env:
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://tempo:4318" }
+            - { name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, value: "http://loki:3100/otlp/v1/logs" }
             - { name: OTEL_SERVICE_NAME, value: agent }
             - { name: TZ, value: Asia/Seoul }
             - { name: DB_PATH, value: /data/jobs.db }

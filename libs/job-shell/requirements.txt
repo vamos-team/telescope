@@ -7,6 +7,7 @@ opentelemetry-sdk==1.46.1
 opentelemetry-exporter-otlp-proto-http==1.46.1
 opentelemetry-instrumentation-fastapi==0.67b1
 opentelemetry-instrumentation-httpx==0.67b1
+opentelemetry-instrumentation-logging==0.67b1
 boto3==1.44.0          # 자료 준비 원본을 S3에서 받을 때(S3_BUCKET 설정 시). 자격증명은 기본 체인(IRSA)
 
 # 테스트

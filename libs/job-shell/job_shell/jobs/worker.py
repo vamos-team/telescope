@@ -51,14 +51,8 @@ class _PendingFinal:
     value: str  # succeeded면 result_json, 아니면 error_message
 
 
-def _run_traced(fn: PipelineFn, job: QueuedJob) -> dict[str, Any]:
-    token = trace_context.attach(job.trace_parent)
-    try:
-        with trace.get_tracer(__name__).start_as_current_span(
-                f"job {job.job_type.value}", attributes={"job.id": job.context.job_id}, record_exception=False):
-            return fn(job.context, job.payload)
-    finally:
-        trace_context.detach(token)
+def _mark_span_failed() -> None:
+    trace.get_current_span().set_status(trace.StatusCode.ERROR)
 
 
 def _safe_message(message: str) -> str:
@@ -233,6 +227,16 @@ class JobWorker:
         return job
 
     async def _execute(self, job: QueuedJob) -> None:
+        """작업 전체를 요청의 추적에 이어 붙인다. 파이프라인 스레드와 실패 로그가 같은 추적 ID를 갖는다."""
+        token = trace_context.attach(job.trace_parent)
+        try:
+            with trace.get_tracer(__name__).start_as_current_span(
+                    f"job {job.job_type.value}", attributes={"job.id": job.context.job_id}, record_exception=False):
+                await self._run_job(job)
+        finally:
+            trace_context.detach(token)
+
+    async def _run_job(self, job: QueuedJob) -> None:
         job_id = job.context.job_id
         try:
             started = await self._store(self._repository.mark_running, job_id)
@@ -251,12 +255,14 @@ class JobWorker:
             result = await self._run_with_limit(fn, job)
             result_json = json.dumps(result, ensure_ascii=False)
         except _TimeLimitExceeded:
-            pass  # 이미 FAILED로 끝냈다. 실행 시간과 자리 점유 시간은 _run_with_limit가 남겼다
+            _mark_span_failed()  # 이미 FAILED로 끝냈다. 실행 시간과 자리 점유 시간은 _run_with_limit가 남겼다
         except PipelineError as e:
+            _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.warning("파이프라인 실패: job_id=%s", job_id)
             await self._finalize(job_id, succeeded=False, value=_safe_message(e.user_message))
         except Exception:
+            _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.exception("파이프라인 예외: job_id=%s", job_id)
             await self._finalize(job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)
@@ -274,7 +280,7 @@ class JobWorker:
         limit = self._time_limits.get(job.job_type)
         started = time.monotonic()
         run = asyncio.get_running_loop().run_in_executor(
-            self._pipeline_pool, contextvars.copy_context().run, _run_traced, fn, job
+            self._pipeline_pool, contextvars.copy_context().run, fn, job.context, job.payload
         )
         try:
             done, _ = await asyncio.wait({run}, timeout=limit)

@@ -19,6 +19,7 @@ resources:
   - prometheus.yaml
   - alertmanager.yaml
   - tempo.yaml
+  - loki.yaml
   - grafana.yaml
 images:
   - name: skala-registry.skala-ai.com/p3-1/research

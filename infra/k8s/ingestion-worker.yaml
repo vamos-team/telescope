@@ -21,6 +21,7 @@ spec:
           ports: [{ containerPort: 8000 }]
           env:
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://tempo:4318" }
+            - { name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, value: "http://loki:3100/otlp/v1/logs" }
             - { name: OTEL_SERVICE_NAME, value: ingestion-worker }
             - { name: TZ, value: Asia/Seoul }
             # torch는 노드 전체 코어 수만큼 스레드를 띄워 CPU 상한에서 서로 밀린다. 상한에 맞춰 줄인다
