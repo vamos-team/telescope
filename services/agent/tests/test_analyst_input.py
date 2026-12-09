@@ -231,16 +231,17 @@ def test_evidence_lines_have_card_company_source_and_date():
     ir = ai.evidence["[doc:41]"]
     assert ir["cardId"] == "c-ir" and ir["company"] == "SKT" and ir["source"] == "IR" and ir["publishedDate"] == "2026-02-10"
     assert "B2B 매출이 전년보다 늘었다." in ir["text"] and "영업이익" in ir["text"] and "4,820" in ir["text"]
-    news = ai.evidence[f"[news:{NEWS_NEW}]"]
+    news = ai.evidence[f"[news:{NEWS_OLD_ID}]"]
     assert news["cardId"] == "c-news" and news["source"] == "뉴스" and news["text"] == "SKT 해킹 여파 영업이익 감소"
     assert set(ir) == {"cite", "cardId", "company", "source", "publishedDate", "text"}
 
 
-def test_alias_news_card_maps_to_the_new_article_id_through_requested_ids():
+def test_alias_news_card_keeps_the_card_news_id_as_cite():
     ai, _ = _run_cards()
 
-    assert f"[news:{NEWS_NEW}]" in ai.evidence and f"[news:{NEWS_OLD_ID}]" not in ai.evidence
-    assert ai.evidence[f"[news:{NEWS_NEW}]"]["cardId"] == "c-news"
+    assert f"[news:{NEWS_OLD_ID}]" in ai.evidence and f"[news:{NEWS_NEW}]" not in ai.evidence
+    assert ai.evidence[f"[news:{NEWS_OLD_ID}]"]["cardId"] == "c-news"
+    assert any(v["cite"] == f"[news:{NEWS_OLD_ID}]" for v in ai.chunks.values())
 
 
 def test_chunk_map_points_back_to_card_and_cite():

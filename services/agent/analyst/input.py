@@ -173,11 +173,11 @@ def _headline(title: str) -> str:
     return " ".join((title or "").split())
 
 
-def _news_piece(card_id: str | None, company: str, article: dict[str, Any]) -> Piece | None:
+def _news_piece(card_id: str | None, company: str, article: dict[str, Any], cite: str | None = None) -> Piece | None:
     title = _headline(article.get("title") or "")
     if not title or not article.get("published_date"):
         return None
-    return Piece(card_id, company, article["cite"], "뉴스", "NEWS", date.fromisoformat(article["published_date"]),
+    return Piece(card_id, company, cite or article["cite"], "뉴스", "NEWS", date.fromisoformat(article["published_date"]),
                  title, None, title)
 
 
@@ -311,8 +311,10 @@ def build_analyst_input(ctx: JobContext, payload: dict[str, Any], client: Retrie
             skipped.append({"cardId": cid, "reason": "DOC_EMPTY"})
     resolved: set[str] = set()
     for article in fetched.news:
-        card_id = next((news_cards[r] for r in article.get("requested_ids") or [] if r in news_cards), None)
-        piece = _news_piece(card_id, _news_company(article.get("corp_codes") or [], key), article)
+        requested = next((r for r in article.get("requested_ids") or [] if r in news_cards), None)
+        card_id = news_cards[requested] if requested else None
+        cite = f"[news:{requested}]" if requested else None
+        piece = _news_piece(card_id, _news_company(article.get("corp_codes") or [], key), article, cite)
         if card_id is None or piece is None or piece.published > as_of:
             continue
         resolved.add(card_id)
