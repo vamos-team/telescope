@@ -1,8 +1,8 @@
 // #658 애널리스트 의견 카드: 버튼 조건, 대상 회사 후보, 라벨 · 확률 표기, 서버 응답 변환, 근거 선 대상, 고정 예시, 이벤트 반영
 import { describe, expect, it, vi } from "vitest";
 import type { Doc } from "../../api";
-import { ANALYST_VIEW_DISCLAIMER_ANNUAL, analystViewText, capEvidenceTables, TO_CANVAS_TABLES_MAX, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
-import { evidenceChanges } from "../summaryCard";
+import { ANALYST_VIEW_DISCLAIMER_ANNUAL, analystInputs, analystRegenerateSources, analystViewText, capEvidenceTables, TO_CANVAS_TABLES_MAX, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
+import { evidenceChanges, regenerateSources } from "../summaryCard";
 import { analystViewRuns, loadAnnualAnalystView, moveInsightToCanvas, toAnalystViewRun, toAnnualRun } from "../../sync/analystView";
 import type { ServerAnalystInsightResponse } from "../../sync/http";
 import { annualAnalystView, buildLocalAnalystView, loadLocalAnalystView } from "../../local/analystViewMock";
@@ -11,7 +11,7 @@ import panelSource from "../SourcePanel.vue?raw";
 import { applyRemote, type CanvasState } from "../../sync/apply";
 import { ADD_TYPES, fromServerEvent, toServerEvent } from "../../sync/protocol";
 import { replayEvents, toLocalCard } from "../../sync/snapshot";
-import type { AnalystViewCard, Card } from "../../stores/canvas";
+import type { AnalystViewCard, Card, Link } from "../../stores/canvas";
 import nodeSource from "../nodes/AnalystViewNode.vue?raw";
 import bodySource from "../AnalystViewBody.vue?raw";
 
@@ -93,6 +93,34 @@ describe("서버 응답과 근거 선", () => {
   it("근거 선은 evidenceCardIds 중 캔버스에 있고 쓰지 못한 카드와 AI 카드가 아닌 카드에만 긋는다", () => {
     const cards = [doc("a", "1"), doc("b", "2"), memo("m"), av("v")];
     expect(linkTargets({ evidenceCardIds: ["a", "a", "b", "m", "v", "없음"], skippedCardIds: ["b"] }, cards)).toEqual(["a", "m"]);
+  });
+
+  it("근거 바뀜 · 다시 생성은 인용되지 않아 선이 없는 고른 카드도 입력으로 본다(놓자마자 바뀜으로 뜨지 않는다)", () => {
+    // 뉴스 n만 인용되어 선이 있고, 문서 d는 고른 카드지만 인용되지 않아 선이 없다. 메모 m · AI 카드 v는 쓰지 못한 카드
+    const cards = [doc("n", "news:00000000000000aa"), memo("m"), av("v"), doc("d", "3")];
+    const run = buildLocalAnalystView(cards, "LGU+", "2026년 1분기", (id) => `카드 ${id}`, "local-1");
+    const linked = linkTargets(run, cards);
+    expect(linked).toEqual(["n"]);
+    expect(evidenceChanges(run, cards, linked)).toBe(1);  // 선 카드만 견주면 d가 바뀐 것으로 잡힌다(고친 문제)
+    expect(analystInputs(linked, cards, run)).toEqual(["n", "d"]);
+    expect(evidenceChanges(run, cards, analystInputs(linked, cards, run))).toBe(0);
+    // 인용되지 않은 카드가 지워지거나 내용이 바뀌면 바뀜이다
+    const gone = cards.filter((c) => c.id !== "d");
+    expect(evidenceChanges(run, gone, analystInputs(linked, gone, run))).toBe(1);
+    const edited = cards.map((c) => (c.id === "d" ? { ...c, memo: "새 메모" } : c));
+    expect(evidenceChanges(run, edited, analystInputs(linked, edited, run))).toBe(1);
+    // 인용된 카드의 선을 끊으면 입력에서 빠져 바뀜이다
+    expect(analystInputs([], cards, run)).toEqual(["d"]);
+    expect(evidenceChanges(run, cards, analystInputs([], cards, run))).toBe(1);
+    // 결과를 불러오기 전에는 이어진 카드만 본다
+    expect(analystInputs(linked, cards, null)).toEqual(["n"]);
+    // 다시 생성: 요약 규칙(이어진 카드 + 쓰지 못한 카드)에 인용되지 않은 고른 카드를 더해 입력 카드가 줄지 않는다
+    const links: Link[] = [{ id: "l1", source: "n", target: "card" }];
+    const base = regenerateSources("card", [...cards, av("card")], links, run);
+    expect(base).toEqual(["n", "m"]);
+    expect(analystRegenerateSources(base, cards, run)).toEqual(["n", "m", "d"]);
+    expect(appSource).toContain('const sources = c.kind === "analyst_view" ? analystRegenerateSources(base, cv.cards, last as AnalystViewRun | null) : base;');
+    expect(nodeSource).toContain("evidenceChanges(run.value, cv.cards, inputs.value)");
   });
 });
 
