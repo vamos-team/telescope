@@ -128,6 +128,7 @@ async function submit() {
     <Transition name="su">
       <button v-if="shown >= 5" class="auth-submit" :disabled="busy || !allOk">{{ busy ? "가입 중…" : "가입하기" }}</button>
     </Transition>
-    <p class="auth-switch">이미 계정이 있으신가요? <button type="button" @click="emit('back')">로그인</button></p>
+    <!-- 누르는 순간 입력칸 포커스가 빠지면 검사 안내가 떠서 버튼이 밀리고 첫 클릭이 빗나간다. 포커스를 그대로 두고 돌아간다 -->
+    <p class="auth-switch">이미 계정이 있으신가요? <button type="button" @mousedown.prevent @click="emit('back')">로그인</button></p>
   </form>
 </template>

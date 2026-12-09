@@ -1,5 +1,6 @@
 package com.telescope.research.datasync.service;
 
+import com.telescope.research.datasync.dto.DataSyncReport;
 import com.telescope.research.datasync.dto.DataSyncWarnings;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -68,6 +69,27 @@ final class DataSyncJson {
     /** 아직 끝나지 않았거나 경고 저장 기능 이전의 실행이면 null. 확인하지 않은 결과를 경고 없음으로 표시하지 않는다. */
     static DataSyncWarnings readWarnings(String json) {
         return json == null ? null : MAPPER.readValue(json, DataSyncWarnings.class);
+    }
+
+    /** 적재 결과에서 알림용 요약 JSON을 만든다. 만들지 못하면 {@code null}(진단용이라 결과 저장을 막지 않는다). */
+    static String reportJson(Map<?, ?> result) {
+        try {
+            return MAPPER.writeValueAsString(DataSyncReportBuilder.from(result));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** 저장한 알림용 요약을 읽는다. 없거나 읽지 못하면 {@code null}. */
+    static DataSyncReport readReport(String json) {
+        if (json == null) {
+            return null;
+        }
+        try {
+            return MAPPER.readValue(json, DataSyncReport.class);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private static int count(Object value) {
