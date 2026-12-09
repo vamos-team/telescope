@@ -11,7 +11,7 @@ import { ref, watch, computed, nextTick, onBeforeUnmount } from "vue";
 import { api, companyLabel, NEWS_LIST_LIMIT, defaultDocQuarter, defaultFilingVersion, docAfterCutoff, docQuarter, docQuarters, docTitle, filingAfterCutoff, filingQuarter, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
 import { displayQuarter, quarterIndex } from "../local/period";
 import { useCanvas } from "../stores/canvas";
-import { FILING_SYNC_MODE } from "../sync/config";
+import { FILING_SYNC_MODE, SYNC_MODE } from "../sync/config";
 import { PEERS, type FinPeriod, type Peer } from "../local/dart";
 import { BROWSE_SECTIONS, SOURCE_TABS, panelOf, v2PanelId, type BrowseParams, type SourceTab, type V2Kind } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
@@ -25,7 +25,7 @@ import DataInputDialog from "./DataInputDialog.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
 import AnalystViewBody from "./AnalystViewBody.vue";
 import type { AnalystViewRun } from "./analystView";
-import { loadAnnualAnalystView } from "../sync/analystView";
+import { loadAnnualAnalystView, type AnnualInsight } from "../sync/analystView";
 
 // 캔버스로 보내는 항목. 끌기 데이터(application/x-canvas)와 "추가하기"가 같은 모양을 씀
 // analyst: 둘러보기 연간 인사이트의 애널리스트 Agent 결과(runId). 캔버스에 놓으면 근거 테이블 카드와 함께 놓인다(#658)
@@ -64,14 +64,17 @@ const toggleTable = (k: string) => { expandedTables.value = { ...expandedTables.
 const panelId = (kind: V2Kind) => v2PanelId(kind, browseParams.value);
 // 연간 인사이트(#658): 지금 회사의 연간 애널리스트 Agent 결과. 회사를 바꾸면 다시 읽는다(로딩 · 실패 · 결과 없음)
 const INSIGHT_YEAR = 2025;
-const insight = ref<AnalystViewRun | null | "loading" | "error">("loading");
+const insight = ref<AnnualInsight | "loading" | "error">("loading");
 function loadInsight() {
   const co = browseCo.value;
   insight.value = "loading";
   loadAnnualAnalystView(co, INSIGHT_YEAR).then((r) => { if (browseCo.value === co) insight.value = r; }, () => { if (browseCo.value === co) insight.value = "error"; });
 }
 watch(browseCo, loadInsight, { immediate: true });
-const insightRun = computed(() => (typeof insight.value === "object" ? insight.value : null));
+const insightRun = computed(() => (typeof insight.value === "object" && insight.value.status === "READY" ? insight.value.run : null));
+const insightStatus = computed(() => (typeof insight.value === "object" ? insight.value.status : insight.value));
+// 서버 캔버스에는 연간 결과를 가리키는 카드 이벤트가 아직 없어 근거 표만 놓는다(App.vue placeAnalyst, PR 요청 사항)
+const INSIGHT_DROP_NOTE = SYNC_MODE === "server" ? "캔버스로 옮기면 근거 표 카드가 놓여요(의견 카드는 서버 연결 뒤에 함께 놓여요)" : "캔버스로 옮기면 근거 표 카드와 함께 놓여요";
 const analystPick = (r: AnalystViewRun): Pick => ({ key: `analyst:${r.id}`, label: r.title || "애널리스트 Agent", tag: "애널리스트 Agent", src: "ai", kind: "analyst", runId: r.id });
 const selectPanel = (id: string, e: MouseEvent) => { if (!inner(e)) pickedPanel.value = id; };
 // 헤더 목차: 두 탭 모두 [data-sec] 섹션을 한 스크롤에 두고, 지금 보이는 섹션을 강조한다
@@ -677,11 +680,15 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
               <span class="lk">애널리스트 Agent</span>
               <header><b>{{ insightRun.title || "애널리스트 Agent" }}</b></header>
               <AnalystViewBody :run="insightRun" :alive="() => false" />
-              <p v-if="insightRun.evidenceTables?.length" class="av-note">근거 테이블: {{ insightRun.evidenceTables.map((t) => t.label).join(" · ") }} — 캔버스로 옮기면 함께 놓여요</p>
+              <p v-if="insightRun.evidenceTables?.length" class="av-note">근거 표 {{ insightRun.evidenceTables.length }}개 · {{ INSIGHT_DROP_NOTE }}</p>
             </section>
             <div v-else-if="insight === 'loading'" class="dk s12" role="status" aria-label="연간 인사이트를 불러오는 중"><SkeletonBlock :lines="4" /></div>
             <p v-else-if="insight === 'error'" class="none">연간 인사이트를 불러오지 못했습니다. <button type="button" class="stella-retry" @click="loadInsight">다시 시도</button></p>
-            <p v-else class="none">{{ browseCo }}의 {{ INSIGHT_YEAR }}년 애널리스트 Agent 결과가 아직 없어요.</p>
+            <!-- backend 7.11 상태: PENDING 만드는 중, FAILED 실패(관리자가 다시 실행), NONE 아직 없음 -->
+            <p v-else-if="insightStatus === 'PENDING'" class="none" role="status">{{ browseCo }}의 {{ INSIGHT_YEAR }}년 애널리스트 Agent 결과를 만드는 중이에요.</p>
+            <p v-else-if="insightStatus === 'FAILED'" class="none">{{ browseCo }}의 {{ INSIGHT_YEAR }}년 애널리스트 Agent 결과를 만들지 못했어요. {{ (insight as { error?: string }).error }}
+              <button type="button" class="stella-retry" @click="loadInsight">다시 불러오기</button></p>
+            <p v-else class="none">{{ browseCo }}의 {{ INSIGHT_YEAR }}년 애널리스트 Agent 결과는 준비 중이에요.</p>
           </section>
         </template>
       </div>

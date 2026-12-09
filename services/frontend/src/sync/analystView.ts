@@ -5,7 +5,7 @@ import { evidenceOf } from "../components/summaryCard";
 import { annualAnalystView, loadLocalAnalystView, runLocalAnalystView } from "../local/analystViewMock";
 import type { Card, Link } from "../stores/canvas";
 import { ANALYST_VIEW_SYNC_MODE, SYNC_MODE, type SyncMode } from "./config";
-import { getAnalystView, startAnalystView, waitJob, type Job, type ServerAnalystViewResponse } from "./http";
+import { getAnalystInsight, getAnalystView, startAnalystView, waitJob, type Job, type ServerAnalystInsightResponse, type ServerAnalystViewResponse } from "./http";
 import { toLocalCard } from "./snapshot";
 
 const OPINIONS: readonly Opinion[] = ["BUY", "HOLD", "SELL"];
@@ -60,18 +60,38 @@ export async function requestAnalystView(
   return toAnalystViewRun(await getAnalystView(analystViewId, options.signal));
 }
 
+/** 둘러보기 연간 인사이트의 상태(backend 7.11). READY일 때만 결과가 있다 */
+export type AnnualInsight =
+  | { status: "READY"; run: AnalystViewRun }
+  | { status: "PENDING" | "NONE" }
+  | { status: "FAILED"; error: string };
+
+/** 연간 결과(backend 7.11)를 화면 결과 모양으로 맞춘다. 7.10과 같은 칸 + 근거 표 셀(evidenceTables). 계약이 바뀌면 여기만 고친다. */
+export function toAnnualRun(r: ServerAnalystInsightResponse): AnalystViewRun {
+  const base = toAnalystViewRun({ id: r.analystInsightId ?? 0, canvasId: 0, jobId: r.jobId ?? 0, status: "SUCCEEDED", errorMessage: null,
+    asOfDate: r.asOfDate, company: r.company, selectedCardIds: [], result: r.result });
+  const tables = (r.result?.evidenceTables ?? []).flatMap((t) => (t?.tableId && t.rows?.length && t.cols?.length ? [{ tableId: t.tableId, rows: t.rows, cols: t.cols }] : []));
+  return { ...base, id: `insight-${r.analystInsightId}`, annual: true, evidenceTables: tables };
+}
+
 /**
- * 둘러보기 연간 인사이트(#658): 회사 · 연도의 애널리스트 Agent 결과를 읽는다. 결과가 없으면 null.
- * 서버 API가 아직 없어 서버 모드는 결과 없음(null)으로 둔다(PR에 API 필요 사항으로 남김). 고정 예시는 로컬 데모 캔버스에서만 보인다:
- * 서버 캔버스에서 예시를 끌어 놓으면 로컬 실행 번호로 add_analyst_view를 보내 서버가 묶음을 거절하기 때문이다.
+ * 둘러보기 연간 인사이트(#658 · backend #669): 회사 · 연도의 애널리스트 Agent 결과와 상태를 읽는다(`GET /api/v1/analyst-insights`).
+ * 서버 캔버스는 애널리스트 연동(VITE_ANALYST_VIEW_SYNC=server)이 켜져 있을 때만 서버에서 읽고, 꺼져 있으면 준비 중(NONE)으로 둔다.
+ * 고정 예시는 로컬 데모 캔버스에서만 쓴다: 서버 캔버스에서 예시를 끌어 놓으면 로컬 실행 번호로 이벤트를 보내 서버가 묶음을 거절하기 때문이다.
  *
- * @param canvasMode 캔버스 연동 방식(서버 캔버스면 애널리스트 연동이 꺼져 있어도 예시를 보이지 않는다)
+ * @param canvasMode 캔버스 연동 방식
  */
-export async function loadAnnualAnalystView(company: string, year: number, mode: SyncMode = ANALYST_VIEW_SYNC_MODE, canvasMode: SyncMode = SYNC_MODE): Promise<AnalystViewRun | null> {
-  if (mode === "server" || canvasMode === "server") return null;  // ponytail: 서버 연간 결과 API(#657 후속)가 생기면 여기서 부른다
+export async function loadAnnualAnalystView(company: string, year: number, mode: SyncMode = ANALYST_VIEW_SYNC_MODE, canvasMode: SyncMode = SYNC_MODE, signal?: AbortSignal): Promise<AnnualInsight> {
+  if (canvasMode === "server") {
+    if (mode !== "server") return { status: "NONE" };
+    const r = await getAnalystInsight(company, year, signal);
+    if (r.status === "READY" && r.result) { const run = toAnnualRun(r); cacheAnalystView(run); return { status: "READY", run }; }
+    if (r.status === "FAILED") return { status: "FAILED", error: r.errorMessage || "연간 인사이트를 만들지 못했습니다." };
+    return { status: r.status === "PENDING" ? "PENDING" : "NONE" };
+  }
   const run = annualAnalystView(company, year);
   cacheAnalystView(run);
-  return run;
+  return { status: "READY", run };
 }
 
 /** 읽어 둔 애널리스트 의견 결과(실행 번호 → 결과). 결과는 바뀌지 않으므로 한 번 읽으면 다시 읽지 않는다. */

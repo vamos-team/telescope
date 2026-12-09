@@ -85,10 +85,13 @@ export const annualRunId = (company: string, year: number) => `annual-${company}
  * 확률 · 주가 흐름은 예시다(캔버스 예시와 같음). 근거 cite는 패널을 가리킨다.
  */
 export function annualAnalystView(company: string, year: number): AnalystViewRun {
-  const p = (kind: string) => `v2:${kind}:${company}:y:consolidated:eok`;
-  const tables = [{ panel: p("perf_combo"), label: "매출 · 영업이익" }, { panel: p("capex_combo"), label: "CapEx · 감가상각비" }];
-  const cites = tables.map((t, i) => ({ cite: `[dash:${t.panel}]`, cardId: null, panel: t.panel, label: `${company} ${t.label}`, source: "대시보드", publishedDate: `${year}-12-31`, i }))
-    .map(({ i: _i, ...c }) => c);
+  // backend 7.11과 같은 모양: 근거 표 셀 { tableId, rows, cols }와 표 셀 cite. 로컬 예시 표는 회사의 연결 손익계산서(영업수익 · 영업비용 행)
+  const tableId = `${company === "LGU+" ? "LGU" : company}_2026Q1:1:1`;
+  const tables = [{ tableId, rows: [0, 1], cols: [0, 1] }];
+  const cites = [
+    { cite: `[${tableId}#r0c1]`, cardId: null, label: `${company} 영업수익`, source: "공시", publishedDate: `${year}-12-31` },
+    { cite: `[${tableId}#r1c1]`, cardId: null, label: `${company} 영업비용`, source: "공시", publishedDate: `${year}-12-31` },
+  ];
   const history = examplePriceHistory(company, `${year}-12-31`);
   return {
     id: annualRunId(company, year), asOfDate: `${year}-12-31`, company, selectedCardIds: [], evidenceCards: [], annual: true, evidenceTables: tables,

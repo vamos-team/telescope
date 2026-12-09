@@ -42,8 +42,8 @@ export interface AnalystViewRun {
   skippedCardIds: string[];
   /** 둘러보기 연간 인사이트(#658) 결과: 캔버스 실행이 아니라서 근거 바뀜 · 다시 생성을 쓰지 않는다 */
   annual?: boolean;
-  /** 연간 결과의 근거 테이블(대시보드 패널). 캔버스로 옮기면 이 패널 카드를 함께 놓고 의견 카드로 잇는다 */
-  evidenceTables?: { panel: string; label: string }[];
+  /** 연간 결과의 근거 표 셀(backend 7.11 `evidenceTables[] { tableId, rows, cols }`). 캔버스로 옮기면 이 표 카드를 함께 놓는다 */
+  evidenceTables?: { tableId: string; rows: number[]; cols: number[] }[];
 }
 
 /**
@@ -100,11 +100,15 @@ export function analystViewText(run: Pick<AnalystViewRun, "title" | "body">): st
   return summaryText(run) || "애널리스트 Agent";
 }
 
-/** 근거 구간의 이동 대상: cite의 카드가 캔버스에 없고 근거 패널이 있으면, 캔버스의 같은 패널 대시보드 카드로 바꾼다. */
+/**
+ * 근거 구간의 이동 대상: cite의 카드가 캔버스에 없고 표 셀 cite(`[tableId#r…c…]`)면, 캔버스의 같은 표 카드로 바꾼다.
+ * 연간 인사이트(#669)는 카드 없이 표 셀 cite만 오므로, 캔버스로 옮긴 근거 표 카드로 이동하게 한다.
+ */
 export function resolveCite(c: SummaryCite, cards: Card[]): SummaryCite {
-  if ((c.cardId && cards.some((k) => k.id === c.cardId)) || !c.panel) return c;
-  const dash = cards.find((k) => k.kind === "dash" && k.panel === c.panel);
-  return dash ? { ...c, cardId: dash.id } : c;
+  if (c.cardId && cards.some((k) => k.id === c.cardId)) return c;
+  const m = /^\[([^#\]]+)#r\d+c\d+\]$/.exec(c.cite);
+  const table = m ? cards.find((k) => k.kind === "table" && k.tableId === m[1]) : undefined;
+  return table ? { ...c, cardId: table.id } : c;
 }
 
 /** 근거 선을 그을 카드: 결과의 evidenceCardIds 중 지금 캔버스에 있고, 쓰지 못한 카드와 AI 카드가 아닌 것. */

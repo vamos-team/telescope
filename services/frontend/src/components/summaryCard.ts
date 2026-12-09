@@ -6,9 +6,7 @@ import type { Card, Link } from "../stores/canvas";
 import { parseInline, parseReportBlocks } from "./docReport";
 
 /** 근거 ID 하나. cardId는 그 근거가 나온 캔버스 카드(근거 카드로 가는 링크의 대상). */
-export interface SummaryCite { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null;
-  /** 연간 인사이트(#658)처럼 캔버스 밖 결과의 근거 테이블(대시보드 패널 ID). 캔버스에 같은 패널 카드가 있으면 그 카드로 이동한다 */
-  panel?: string | null }
+export interface SummaryCite { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }
 /** 실행할 때의 근거 카드 스냅샷. 위치 · 화면 상태를 뺀 종류별 내용과 카드 메모만 담는다. */
 export interface EvidenceCard { id: string; kind: string; [k: string]: unknown }
 /** 요약 카드 안의 차트 하나. 본문 뒤에 순서대로 그린다(#660에서 주장 연결 claimIndexes가 없어짐) */

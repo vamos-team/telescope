@@ -639,6 +639,28 @@ export function startAnalystView(canvasId: string, selectedCardIds: string[], co
   return call("POST", "/analyst-views", { canvasId: Number(canvasId), selectedCardIds, company }, signal);
 }
 
+/** 둘러보기 연간 애널리스트 Agent 상태(backend 7.11). READY일 때만 result가 있다 */
+export type AnalystInsightStatus = "READY" | "PENDING" | "FAILED" | "NONE";
+/** GET /analyst-insights?company=&year= 응답(backend 7.11, #669). result는 7.10 결과 모양 + year + evidenceTables(표 셀) */
+export interface ServerAnalystInsightResponse {
+  company: string;
+  year: number;
+  status: AnalystInsightStatus;
+  analystInsightId: number | null;
+  jobId: number | null;
+  asOfDate: string | null;
+  dataVersionId?: number | null;
+  errorMessage: string | null;
+  createdAt?: string | null;
+  droppedCiteCount?: number | null;
+  result: (ServerAnalystViewResponse["result"] & { year?: number; evidenceTables?: { tableId: string; rows?: number[] | null; cols?: number[] | null }[] | null }) | null;
+}
+
+/** GET /analyst-insights: 회사 · 연도의 연간 애널리스트 Agent 결과와 상태(로그인한 사용자 모두). 조회는 새로 만들지 않는다. */
+export function getAnalystInsight(company: string, year: number, signal?: AbortSignal): Promise<ServerAnalystInsightResponse> {
+  return call("GET", `/analyst-insights?company=${encodeURIComponent(company)}&year=${year}`, undefined, signal);
+}
+
 /** GET /analyst-views/{id}: 애널리스트 의견 결과 하나(그 캔버스 보기 권한 이상). */
 export function getAnalystView(id: string | number, signal?: AbortSignal): Promise<ServerAnalystViewResponse> {
   return call("GET", `/analyst-views/${encodeURIComponent(String(id))}`, undefined, signal);

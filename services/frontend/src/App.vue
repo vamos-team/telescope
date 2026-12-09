@@ -410,17 +410,23 @@ async function place(items: Pick[], at: { x: number; y: number }) {
   }
 }
 /**
- * 둘러보기 연간 인사이트(#658): 애널리스트 Agent 카드와 그 근거 테이블(대시보드 패널) 카드를 함께 놓고 근거 → 의견 카드로 잇는다.
- * 모두 같은 동기 실행에서 만들어 한 묶음 이벤트 · 되돌리기 한 번이 된다. 근거 카드는 왼쪽에 세로로, 의견 카드는 그 오른쪽에 둔다.
+ * 둘러보기 연간 인사이트(#658 · backend #669): 근거 표 셀(evidenceTables { tableId, rows, cols })마다 표 카드를 왼쪽에 세로로 놓고,
+ * 그 오른쪽에 애널리스트 Agent 카드를 놓아 근거 표 → 의견 카드로 잇는다. 모두 같은 동기 실행이라 한 묶음 이벤트 · 되돌리기 한 번이다.
+ * 서버 캔버스에는 연간 결과(analystInsightId)를 가리키는 카드 이벤트가 아직 없어(add_analyst_view는 캔버스 실행 번호만 받음) 근거 표만 놓고 알린다.
  *
  * @return 다음 항목을 놓을 x(결과를 못 읽었으면 undefined)
  */
 function placeAnalyst(runId: string, at: { x: number; y: number }): number | undefined {
   const run = analystViewRuns[runId];
   if (typeof run !== "object") return;
-  const dash = defaultCardSize("dash");
-  const ids = (run.evidenceTables ?? []).map((tb, i) => cv.addDash(tb.panel, { x: at.x, y: at.y + i * (dash.height + 40) })).filter(Boolean);
-  const vx = ids.length ? at.x + dash.width + 80 : at.x;
+  const size = defaultCardSize("table");
+  const ids = (run.evidenceTables ?? []).map((tb, i) => cv.addTableCard(tb.tableId, tb.rows, tb.cols, tb.cols[0], { x: at.x, y: at.y + i * (size.height + 40) })).filter(Boolean);
+  const vx = ids.length ? at.x + size.width + 80 : at.x;
+  if (SYNC_MODE === "server") {
+    showAgentResult(ids.length ? `근거 표 ${ids.length}개를 놓았어요. 연간 애널리스트 Agent 카드는 서버 연결 뒤에 함께 놓여요.` : "연간 애널리스트 Agent 카드는 아직 캔버스에 놓을 수 없어요.");
+    if (ids[0]) setTimeout(() => focusCard(ids[0]), 200);
+    return vx;
+  }
   const id = cv.addAnalystView(/^[1-9]\d*$/.test(runId) ? Number(runId) : runId, analystViewText(run), ids, { x: vx, y: at.y });
   if (id) setTimeout(() => focusCard(id), 200);
   return vx + defaultCardSize("analyst_view").width + 80;
