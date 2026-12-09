@@ -731,6 +731,46 @@ def test_values_are_still_checked(text):
     assert kept == [] and checks["droppedQuestions"] == 1
 
 
+def _rewrite(*questions, **kw) -> dict:
+    return {"questions": list(questions), **kw}
+
+
+def test_failed_question_is_rewritten_once_and_rechecked():
+    bad = _question(q="감가상각비 999.9십억원의 이유는?")
+    good = _question(q="감가상각비 590.7십억원의 이유는?")
+    llm = FakeLLM(_draft(_question(topic="유지"), bad), _rewrite(good))
+    result = _run(llm)
+    assert [q["q"] for q in result["questions"]][1] == good["q"]
+    assert result["questions"][0]["topic"] == "유지"
+    assert result["meta"]["droppedQuestions"] == 0
+    assert len(llm.calls) == 2 and "999.9" in llm.calls[1][-1]["content"]
+    assert "AI DC 감가상각 부담은" not in llm.calls[1][-1]["content"]
+
+
+@pytest.mark.parametrize("second", [
+    _rewrite(_question(q="감가상각비 888.8십억원의 이유는?")),
+    _rewrite(_question(), _question()),
+    {"bad": 1},
+])
+def test_unusable_rewrite_keeps_the_old_behaviour(second):
+    llm = FakeLLM(_draft(_question(), _question(q="감가상각비 999.9십억원의 이유는?")), second)
+    result = _run(llm)
+    assert len(result["questions"]) == 1 and result["meta"]["droppedQuestions"] == 1
+    assert len(llm.calls) == 2
+
+
+def test_rewrite_can_rescue_a_job_with_no_valid_question():
+    llm = FakeLLM(_draft(_question(cite=["[none]"])), _rewrite(_question()))
+    assert len(_run(llm)["questions"]) == 1
+
+
+def test_slow_first_answer_skips_the_rewrite(monkeypatch):
+    monkeypatch.setattr(P, "REWRITE_AFTER_AT_MOST_SECONDS", -1.0)
+    llm = FakeLLM(_draft(_question(), _question(q="감가상각비 999.9십억원의 이유는?")))
+    assert _run(llm)["meta"]["droppedQuestions"] == 1
+    assert len(llm.calls) == 1
+
+
 @pytest.mark.parametrize("text,ok", [
     ("2025년 매출액 17099.2십억원은 2024년 17940.6십억원보다 낮았다", True),
     ("2025년 매출액은 17099.2십억원으로 2024년보다 낮다", True),
