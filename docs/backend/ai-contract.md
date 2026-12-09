@@ -662,6 +662,8 @@ def register(registry: PipelineRegistry) -> None:
 
 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 정리 카드는 `canvas.md` D32.
 
+> **변경 예정(#660, #657)**: `instruction`을 선택 칸으로 바꾸고 research는 보내지 않는다(agent는 읽지 않는다). 결과 확인은 `schemaVersion` 1·2를 모두 받는다. 2는 `summary.claims`와 차트 `claimIndexes`가 없다. 가짜 모드와 research 스텁은 2로 바꾼다. 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한 뒤 이 절을 고친다. 결정 이유는 `analyst-view.md` 3장.
+
 - 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
 - 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
 - **범위 고정**: `asOfDate`·허용 문서 ID·`dataVersion`(판·`embed`·공용 문서 내용 버전)은 분석과 같이 `JobContext`로 고정한다(2.14). `instruction`·`selectedCardIds`·`canvas`는 payload에만 있어 범위를 바꾸지 못한다.
@@ -671,6 +673,79 @@ def register(registry: PipelineRegistry) -> None:
 - **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만들고(발행일은 기준 시점), 뉴스·정리 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 정리")과 `charts`(빈 목록)도 채운다. 가짜임을 `gaps`·`meta.warnings`에 밝힌다(`fake_summary_result`). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
 - **등록**: 실제 모드는 ai 등록 함수(`summary/register.py`)가 `JobType.SUMMARY`가 있으면 붙인다(설계 7.1). 붙이지 않으면 `501`.
 - **배포에서 실제로 도는 조건**: agent가 `PIPELINE_MODE=real`, `PIPELINE_ENTRYPOINT=prediction.register:register`(이 함수가 정리 등록을 부른다)이고, 이미지에 `JobType.SUMMARY`와 `services/agent/summary`가 함께 있으며, `OPENAI_API_KEY`가 있어야 한다(없으면 기동 실패). research는 `AI_SERVICE_MODE=http`여야 한다. 전용 실행 자리 `SUMMARY_CONCURRENT_JOBS`(기본 2). 로컬 compose와 함께 `ai-server-design.md` 2.6.3에 정리했다.
+
+### 2.19 애널리스트 의견 호출 계약 (#657) — 제안
+
+설계와 결정 이유는 `analyst-view.md`, 화면 API는 `api-spec.md` 7.10, 카드는 `canvas.md` D33, 파이프라인은 ai #659.
+
+- 작업 종류 `ANALYST_VIEW`(`analyst_view`), 경로 `POST /internal/v1/jobs/analyst-view` → `202 { jobId }`(에이전트가 맡는다). 같은 `analystViewRunId`면 처음 작업을 돌려준다(멱등, C8). Kafka 토픽은 처음에는 두지 않는다(`analyst-view.md` V10).
+- **등록**: ai 등록 함수가 `JobType.ANALYST_VIEW`가 있으면 붙인다. 붙이지 않으면 `501`. 파이프라인은 `(JobContext, payload) -> dict`, 사용자에게 보일 실패는 `PipelineError`(2.15).
+- **실행 자리와 시간 상한**: 전용 실행 자리 `ANALYST_VIEW_CONCURRENT_JOBS`(기본 2), `ANALYST_VIEW_TIMEOUT_SECONDS`(기본 300초). 정리와 같게 둔 임시 값이고 운영 측정 뒤 정한다.
+
+**요청** (`AnalystViewRequest` ↔ job-shell `AnalystViewJobRequest`)
+
+```json
+{
+  "analystViewRunId": "7",
+  "asOfDate": "2026-03-31",
+  "company": "SKT",
+  "selectedCardIds": ["0d9f…", "a12…"],
+  "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb", "embed": "skala3-telescope/kf_deberta_ft-finale@<커밋>" },
+  "allowedDocuments": [{ "documentId": "17", "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-02-10", "docVersion": "ir:…@…" }],
+  "canvas": { "canvasId": 5, "lastSeq": 120, "quarter": "2026년 1분기", "cards": [], "links": [] }
+}
+```
+
+- **범위 고정**: `asOfDate` · 허용 문서 ID · `dataVersion`(판 · `embed` · 공용 문서 내용 버전)은 분석 · 정리와 같이 `JobContext`로 고정한다(2.14). `company` · `selectedCardIds` · `canvas`는 payload에만 있다.
+- **요청 확인**(어긋나면 `422`): `company`는 `SKT` · `KT` · `LGU+`. `selectedCardIds`는 1~50개 · 중복 없음 · 모두 `canvas.cards`의 `id`에 있음. `dataVersion`은 `null`이 아님(재무 격자가 필요하다. research가 먼저 `409 P005`로 막는다). 허용 문서는 분석과 같은 규칙.
+- **research가 먼저 확인한 것**: 고른 카드에 기준 시점 이전 발행 IR 문서 카드 또는 뉴스 카드(`docId` = `news:{articleId}`)가 1장 이상 있다. 뉴스 기사의 발행일은 research가 모르므로 agent가 기준 시점 이후 기사를 뺀다.
+- **대상 회사**: `company`가 예측모델의 종목 · 재무 격자 회사다. 다른 회사 카드는 모델 입력에 넣지 않고 요약의 비교 근거로만 쓴다(#656).
+
+**결과** (`result`)
+
+```json
+{
+  "schemaVersion": 1,
+  "company": "SKT",
+  "opinion": { "label": "BUY", "probs": { "BUY": 0.82, "HOLD": 0.17, "SELL": 0.01 } },
+  "targetDirection": { "label": "KEEP", "probs": { "UP": 0.21, "KEEP": 0.74, "DOWN": 0.05 } },
+  "currentPrice": { "value": 52300, "unit": "원", "date": "2026-03-31" },
+  "agenda": [{ "keyword": "감가상각비", "weight": 0.155 }],
+  "evidenceTypes": [{ "type": "segment", "name": "사업부", "prob": 0.69 }],
+  "summary": {
+    "title": "B2B 성장 속 비용 관리 주목",
+    "body": "문단. 사실 문장 끝에 근거 ID [doc:41]",
+    "cites": [{ "cite": "[doc:41]", "cardId": "a12…", "publishedDate": "2026-02-10" }]
+  },
+  "evidenceCardIds": ["a12…"],
+  "meta": {
+    "model": { "name": "skala3-telescope/Jupeter-v1.1", "revision": "…" },
+    "missingInputs": ["직전 리포트", "잠정실적"],
+    "warnings": [],
+    "skippedCards": [{ "cardId": "…", "reason": "MEMO_NOT_USED" }],
+    "usedCardIds": ["…"]
+  }
+}
+```
+
+| 칸 | 규칙 |
+|---|---|
+| `opinion` | 모델 `tuple_prediction.opinion`. `label` ∈ `BUY` · `HOLD` · `SELL`, `probs` 값 0~1 |
+| `targetDirection` | 모델 `target_price.direction`. `label` ∈ `UP` · `KEEP` · `DOWN` |
+| `currentPrice` | 기준 시점 이전 마지막 종가(코드). 없으면 `null`이고 `meta.missingInputs`에 "주가" |
+| `agenda` | 모델 `agenda_weights`, 8개까지 |
+| `evidenceTypes` | 확률 상위 3개. `name`은 한글 이름 |
+| `summary.title` | 공백 포함 28자 이하, 숫자 · cite 없음. 카드 머리 한 줄(`text`) |
+| `summary.body` | 마크다운 없는 문단. 사실 문장 끝에 고른 카드 범위의 cite. 숫자는 근거에 있는 값만(코드 검사) |
+| `summary.cites` | 본문에 쓴 cite 전부. `cardId`는 그 근거를 담은 고른 카드, `publishedDate` 필수 |
+| `evidenceCardIds` | 요약 근거로 쓴 카드. 화면이 이 카드에서 의견 카드로 근거 선을 긋는다 |
+| `meta` | 그대로 저장한다. `missingInputs` · `warnings` · `skippedCards`는 화면에 보인다 |
+
+- **넣지 않는 것**: `predicted_price` · `predicted_return_pct` · `base_current_price`(`analyst-view.md` V6), 예상 질문, 모델 내부 `chunk_id`.
+- **cite 모양**: 정리와 같다(K3). 여기에 뉴스 `[news:{articleId}]`가 더해진다. 확인 방식은 2.14 C10(뉴스) (a).
+- **결과 확인**: job-shell(`results.py`, 실제 모드)은 `schemaVersion`(정수 1)과 `opinion` · `targetDirection` · `summary`(객체)가 있는지만 본다. 칸별 확인과 cite 재확인은 research가 저장할 때 한다(`api-spec.md` 7.10).
+- **가짜 모드**: `HOLD` · `KEEP`(확률 균등), `currentPrice: null`, 첫 고른 문서 카드를 근거로 단 한 문장 요약. 가짜임을 `summary.body`와 `meta.warnings`에 밝힌다. research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+- **분석 · 정리 입력에서 제외**: research는 분석(`ANALYSIS`) 요청의 캔버스 스냅샷에서 `analyst_view` 카드와 그 카드에 닿은 연결을 뺀다. 정리(`SUMMARY`)는 스냅샷 그대로 보내므로 agent가 이 카드를 고른 카드에서 건너뛴다(`ANALYST_VIEW_NOT_SUPPORTED`, #660). research의 정리 근거 범위에서도 뺀다.
 
 ## 3. 아직 정해지지 않은 것 (요약)
 
