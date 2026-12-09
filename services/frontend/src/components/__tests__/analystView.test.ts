@@ -1,11 +1,11 @@
 // #658 애널리스트 의견 카드: 버튼 조건, 대상 회사 후보, 라벨 · 확률 표기, 서버 응답 변환, 근거 선 대상, 고정 예시, 이벤트 반영
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Doc } from "../../api";
 import { ANALYST_VIEW_DISCLAIMER_ANNUAL, analystViewText, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
 import { evidenceChanges } from "../summaryCard";
-import { analystViewRuns, loadAnnualAnalystView, toAnalystViewRun } from "../../sync/analystView";
+import { analystViewRuns, loadAnnualAnalystView, toAnalystViewRun, toAnnualRun } from "../../sync/analystView";
+import type { ServerAnalystInsightResponse } from "../../sync/http";
 import { annualAnalystView, buildLocalAnalystView, loadLocalAnalystView } from "../../local/analystViewMock";
-import { parseV2PanelId } from "../../local/dashboard";
 import appSource from "../../App.vue?raw";
 import panelSource from "../SourcePanel.vue?raw";
 import { applyRemote, type CanvasState } from "../../sync/apply";
@@ -134,44 +134,78 @@ describe("애널리스트 의견 카드 이벤트", () => {
   });
 });
 
-describe("둘러보기 연간 인사이트(#658)", () => {
-  it("고정 예시는 연간 결과(annual)이고 근거 테이블(대시보드 패널)과 그 패널을 가리키는 근거를 싣는다(확률 · 주가는 예시)", () => {
+describe("둘러보기 연간 인사이트(#658 · backend #669)", () => {
+  const insight = (over: Partial<ServerAnalystInsightResponse> = {}): ServerAnalystInsightResponse => ({
+    company: "KT", year: 2025, status: "READY", analystInsightId: 3, jobId: 11, asOfDate: "2025-12-31", errorMessage: null,
+    result: { schemaVersion: 1, company: "KT", year: 2025,
+      opinion: { label: "BUY", probs: { BUY: 0.8, HOLD: 0.15, SELL: 0.05 } }, targetDirection: { label: "UP", probs: { UP: 0.6, KEEP: 0.3, DOWN: 0.1 } },
+      currentPrice: { value: 41250, unit: "원", date: "2025-12-30" }, agenda: [{ keyword: "B2B", weight: 0.2 }],
+      summary: { title: "B2B 성장", body: "본문 [doc:41].", cites: [{ cite: "[doc:41]", publishedDate: "2025-11-10" }] },
+      evidenceTables: [{ tableId: "20250314000111:D320000", rows: [5], cols: [0] }, { tableId: "빈행", rows: [], cols: [0] }],
+      meta: { missingInputs: [], warnings: [] } },
+    ...over });
+
+  it("backend 7.11 응답을 화면 결과로 맞춘다: 연간(annual) · 실행 번호 insight-{id} · 근거 표 셀(빈 행 · 열은 뺌)", () => {
+    const run = toAnnualRun(insight());
+    expect(run).toMatchObject({ id: "insight-3", company: "KT", annual: true, asOfDate: "2025-12-31", opinion: { label: "BUY" }, targetDirection: { label: "UP" },
+      currentPrice: { value: 41250, unit: "원", date: "2025-12-30" }, agenda: ["B2B"], title: "B2B 성장" });
+    expect(run.evidenceTables).toEqual([{ tableId: "20250314000111:D320000", rows: [5], cols: [0] }]);
+    expect(run.priceHistory).toEqual([]);  // 주가 흐름은 아직 계약에 없다
+  });
+
+  it("서버 캔버스는 연동이 켜져 있을 때만 서버에서 읽고 상태(READY · PENDING · FAILED · NONE)를 그대로 돌려준다", async () => {
+    const reply = (data: unknown) => vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ data }), { status: 200 }));
+    expect(await loadAnnualAnalystView("KT", 2025, "local", "server")).toEqual({ status: "NONE" });  // 연동 꺼짐: 예시도 서버 요청도 없음
+    reply(insight());
+    const ready = await loadAnnualAnalystView("KT", 2025, "server", "server");
+    expect(ready).toMatchObject({ status: "READY", run: { id: "insight-3" } });
+    expect(analystViewRuns["insight-3"]).toMatchObject({ annual: true });
+    expect(String(vi.mocked(fetch).mock.calls.at(-1)![0])).toContain("/api/v1/analyst-insights?company=KT&year=2025");
+    reply(insight({ status: "PENDING", result: null }));
+    expect(await loadAnnualAnalystView("KT", 2025, "server", "server")).toEqual({ status: "PENDING" });
+    reply(insight({ status: "FAILED", result: null, errorMessage: "모델 서버 오류" }));
+    expect(await loadAnnualAnalystView("KT", 2025, "server", "server")).toEqual({ status: "FAILED", error: "모델 서버 오류" });
+    reply(insight({ status: "NONE", analystInsightId: null, result: null }));
+    expect(await loadAnnualAnalystView("KT", 2025, "server", "server")).toEqual({ status: "NONE" });
+    vi.restoreAllMocks();
+  });
+
+  it("로컬 예시는 backend와 같은 모양(근거 표 셀 · 표 셀 cite)이고 로컬 데모 캔버스에서만 READY다", async () => {
     const run = annualAnalystView("KT", 2025);
     expect(run).toMatchObject({ id: "annual-KT-2025", company: "KT", annual: true, opinion: { label: "BUY" } });
     expect(run.priceHistory!.at(-1)!.date).toBe("2025-12-31");
-    expect(run.evidenceTables!.map((t) => t.panel)).toEqual(["v2:perf_combo:KT:y:consolidated:eok", "v2:capex_combo:KT:y:consolidated:eok"]);
-    expect(run.evidenceTables!.every((t) => parseV2PanelId(t.panel))).toBe(true);
-    expect(run.cites.map((c) => c.panel)).toEqual(run.evidenceTables!.map((t) => t.panel));
+    expect(run.evidenceTables).toEqual([{ tableId: "KT_2026Q1:1:1", rows: [0, 1], cols: [0, 1] }]);
+    expect(run.cites.map((c) => c.cite)).toEqual(["[KT_2026Q1:1:1#r0c1]", "[KT_2026Q1:1:1#r1c1]"]);
+    expect(annualAnalystView("LGU+", 2025).evidenceTables![0].tableId).toBe("LGU_2026Q1:1:1");
     expect(loadLocalAnalystView("annual-KT-2025")).toEqual(run);  // 캔버스에 놓은 카드가 다시 읽을 수 있다
+    const local = await loadAnnualAnalystView("SKT", 2025, "local", "local");
+    expect(local.status).toBe("READY");
+    if (local.status === "READY") expect(analystViewRuns[local.run.id]).toEqual(local.run);
   });
 
-  it("서버 모드는 연간 결과 API가 없어 결과 없음으로 두고, 로컬은 예시를 읽어 캐시한다", async () => {
-    expect(await loadAnnualAnalystView("SKT", 2025, "server")).toBeNull();
-    const run = await loadAnnualAnalystView("SKT", 2025, "local");
-    expect(analystViewRuns[run!.id]).toEqual(run);
-  });
-
-  it("근거 패널은 캔버스의 같은 패널 대시보드 카드로 이동하고, 없으면 그대로 둔다", () => {
-    const c = { cite: "[dash:p]", cardId: null, panel: "p" };
-    const dash: Card = { id: "d", kind: "dash", panel: "p", x: 0, y: 0 };
-    expect(resolveCite(c, [dash]).cardId).toBe("d");
+  it("표 셀 근거는 캔버스의 같은 표 카드로 이동하고, 없으면 그대로 둔다", () => {
+    const c = { cite: "[KT_2026Q1:1:1#r0c1]", cardId: null };
+    const tb: Card = { id: "t", kind: "table", tableId: "KT_2026Q1:1:1", rows: [0], cols: [0], vcol: 0, edits: {}, sort: null, checked: false, x: 0, y: 0 };
+    expect(resolveCite(c, [tb]).cardId).toBe("t");
     expect(resolveCite(c, []).cardId).toBeNull();
-    expect(resolveCite({ ...c, cardId: "x" }, [doc("x", "1"), dash]).cardId).toBe("x");
+    expect(resolveCite({ cite: "[doc:41]", cardId: null }, [tb]).cardId).toBeNull();
+    expect(resolveCite({ ...c, cardId: "x" }, [doc("x", "1"), tb]).cardId).toBe("x");
   });
 
-  it("끌어 놓으면 근거 테이블 카드와 의견 카드를 같은 동기 실행에서 만들고 근거 → 의견 카드로 잇는다(한 묶음 · 되돌리기 한 번)", () => {
+  it("끌어 놓으면 근거 표 카드와 의견 카드를 같은 동기 실행에서 만들고 근거 → 의견 카드로 잇는다(한 묶음 · 되돌리기 한 번). 서버 캔버스는 근거 표만 놓는다", () => {
     const fn = appSource.slice(appSource.indexOf("function placeAnalyst("), appSource.indexOf("function onDrop("));
     expect(fn).not.toMatch(/await|setTimeout\(\(\) => cv\./);
-    expect(fn).toContain("(run.evidenceTables ?? []).map((tb, i) => cv.addDash(tb.panel,");
-    expect(fn).toContain("cv.addAnalystView(");
+    expect(fn).toContain("(run.evidenceTables ?? []).map((tb, i) => cv.addTableCard(tb.tableId, tb.rows, tb.cols, tb.cols[0],");
+    expect(fn.indexOf('if (SYNC_MODE === "server")')).toBeLessThan(fn.indexOf("cv.addAnalystView("));
     expect(appSource).toContain('else if (p.kind === "analyst") x = placeAnalyst(p.runId!, pos) ?? x;');
     expect(panelSource).toContain('<AnalystViewBody :run="insightRun" :alive="() => false" />');
     expect(panelSource).toContain('v-bind="pk(analystPick(insightRun))"');
-    expect(panelSource).toMatch(/insight === 'loading'[\s\S]*insight === 'error'[\s\S]*결과가 아직 없어요/);
+    expect(panelSource).toMatch(/insight === 'loading'[\s\S]*insight === 'error'[\s\S]*insightStatus === 'PENDING'[\s\S]*insightStatus === 'FAILED'[\s\S]*준비 중이에요/);
     // 연간 결과는 캔버스 실행이 아니라 근거 바뀜 · 다시 생성을 끈다
     expect(nodeSource).toContain("run.value && !run.value.annual ? evidenceChanges(");
   });
 });
+
 
 describe("투자의견 · 목표주가 방향 차트(디자인 기준 이미지)", () => {
   it("머리 문장은 핵심 말을 따로 돌려주고 매수 · 상향은 빨강, 매도 · 하향은 파랑, 나머지는 진한 글자로 칠한다", () => {
@@ -217,9 +251,8 @@ describe("pre-PR 리뷰 반영(#658)", () => {
   });
 
   it("서버 캔버스에서는 애널리스트 연동이 꺼져 있어도 연간 인사이트 예시를 보이지 않는다(로컬 실행 번호로 놓지 않게)", async () => {
-    expect(await loadAnnualAnalystView("SKT", 2025, "local", "server")).toBeNull();
-    expect(await loadAnnualAnalystView("SKT", 2025, "server", "server")).toBeNull();
-    expect(await loadAnnualAnalystView("SKT", 2025, "local", "local")).not.toBeNull();
+    expect(await loadAnnualAnalystView("SKT", 2025, "local", "server")).toEqual({ status: "NONE" });
+    expect((await loadAnnualAnalystView("SKT", 2025, "local", "local")).status).toBe("READY");
   });
 
   it("연간 결과는 카드를 고르지 않았으므로 '고른 자료'를 빼고 말하고 표기한다", () => {
