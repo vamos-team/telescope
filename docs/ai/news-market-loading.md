@@ -150,7 +150,7 @@ JSON-LD를 읽은 뒤, 본문은 `itemprop="articleBody"`가 있으면 그것, �
 
 ## 8. 실시간 검색과 기사 고르기
 
-`collectors/news_live.py`. 지금 부르는 곳은 없다(연결은 backend·retrieval과 정한다).
+`collectors/news_live.py`. job-shell 동기 내부 경로(`POST /internal/v1/news/live-search`·`/pins`, `docs/backend/ai-contract.md` 2.13.1)가 ingestion-worker에서 부르고, research가 화면 API(`GET /api/v1/news/live`, `POST /api/v1/news/live/pins`, #686·#687)를 둔다. 고르기의 `raw_dir`는 `DATASYNC_DATA_DIR/raw`다.
 
 - `search(query, corp_code, display=30)`: 네이버 검색 결과를 목록 언론사만 남겨 문서 카드(`kind: "news"`) 배열로 돌려준다. 저장하지 않는다.
   카드마다 네이버 원본 항목을 `raw`에 같이 넣는다.
