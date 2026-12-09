@@ -252,6 +252,19 @@ class NewsArticle(BaseModel):
     cite: str
 
 
+class NewsArticleDetail(BaseModel):
+    data_version_id: int
+    article_id: str
+    title: str
+    publisher: str
+    published_date: str
+    url: str | None
+    description: str | None
+    body_text: str | None
+    corp_codes: list[str]
+    cite: str
+
+
 class NewsSearch(BaseModel):
     data_version_id: int
     articles: list[NewsArticle]

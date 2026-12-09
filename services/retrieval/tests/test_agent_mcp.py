@@ -16,6 +16,7 @@ from config import Settings
 from main import create_app
 from stores.duckdb.grid import query_grid
 from tests.conftest import API_KEY, EMBED, FIXTURE, KEYS, QUERY
+from tests.xbrl_fixture import SHARED, SHARED_ALIAS
 
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-Of-Date": "2026-12-31",
          "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42,51,52,55,60",
@@ -65,7 +66,7 @@ def test_tools_have_no_scope_arguments(server) -> None:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
-                          "read_uploaded_document", "build_chart", "search_news",
+                          "read_uploaded_document", "build_chart", "search_news", "get_news_article",
                           "search_document_tables", "search_filing_tables", "list_note_tables",
                           "list_document_units", "get_document_unit", "find_in_document"}
     for t in tools.values():
@@ -317,6 +318,17 @@ def test_search_news_follows_scope_as_of(server) -> None:
     out = _run(_call(server, "search_news", {"corp_code": "SKT", "keywords": ["해킹"]}, headers)).structured_content
     assert [a["article_id"] for a in out["articles"]] == ["a1"] and out["data_version_id"] == 1
     assert out["articles"][0]["cite"] == "[news:a1]"
+
+
+def test_get_news_article_follows_alias_and_as_of(server) -> None:
+    out = _run(_call(server, "get_news_article", {"article_id": SHARED_ALIAS})).structured_content
+    assert out["article_id"] == SHARED and out["cite"] == f"[news:{SHARED}]" and out["data_version_id"] == 1
+    assert out["title"] == "통신 요금 인하" and out["published_date"] == "2025-07-01"
+    assert out["corp_codes"] == ["00159023", "00190321"] and out["url"] == "https://news.google.example/1"
+    # 기준 시점 뒤, 모양이 틀린 ID는 NEWS_NOT_FOUND
+    late = SCOPE | {"X-Scope-As-Of-Date": "2025-06-30"}
+    assert _error(_run(_call(server, "get_news_article", {"article_id": SHARED}, late)))["code"] == "NEWS_NOT_FOUND"
+    assert _error(_run(_call(server, "get_news_article", {"article_id": "a1"})))["code"] == "NEWS_NOT_FOUND"
 
 
 def test_search_news_needs_data_version(server) -> None:
