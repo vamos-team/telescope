@@ -10,6 +10,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.infra.python.AiCallRejectedException;
 import com.telescope.research.infra.python.DataSyncRequest;
 import com.telescope.research.infra.python.PythonAiClient;
+import com.telescope.research.infra.slack.SlackNotifier;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobType;
@@ -62,6 +63,7 @@ public class DataSyncService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final DataSyncProperties properties;
+    private final SlackNotifier notifier;
 
     /**
      * 적재를 시작한다. 이미 끝나지 않은 실행이 있으면 새로 만들지 않고 그 실행을 돌려준다.
@@ -91,7 +93,16 @@ public class DataSyncService {
             return created;
         }
         send(created.run());
+        notifyStarted(created.run());
         return created;
+    }
+
+    private void notifyStarted(DataSyncRun run) {
+        try {
+            notifier.send(DataSyncReportMessage.started(run));
+        } catch (RuntimeException e) {
+            log.warn("적재 시작 슬랙 알림 실패: runId={}, reason={}", run.getId(), e.getClass().getSimpleName());
+        }
     }
 
     /**
