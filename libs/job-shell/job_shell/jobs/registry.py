@@ -8,6 +8,7 @@ from job_shell.jobs.datasync import make_data_sync_pipeline, make_s3_downloader,
 from job_shell.jobs.fake_analysis import (
     fake_analysis_result,
     fake_card_plan_result,
+    fake_summary_result,
     fake_evaluation_result,
     fake_prediction_result,
 )
@@ -74,6 +75,7 @@ def build_fake_registry(mode: str, delay_seconds: float) -> PipelineRegistry:
     registry.register(JobType.PREDICTION, make_fake_pipeline(mode, delay_seconds, fake_prediction_result))
     registry.register(JobType.CARD_PLAN, make_fake_pipeline(mode, delay_seconds, fake_card_plan_result))
     registry.register(JobType.EVALUATION, make_fake_pipeline(mode, delay_seconds, fake_evaluation_result))
+    registry.register(JobType.SUMMARY, make_fake_pipeline(mode, delay_seconds, fake_summary_result))
     registry.register(JobType.DATA_SYNC, _fake_data_sync)
     return registry
 

@@ -27,19 +27,20 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class CanvasRealtimeRegistry {
 
-    /** 커서 메시지 최소 간격(나노초). 초당 20번. */
-    static final long CURSOR_INTERVAL_NANOS = 50_000_000L;
+    /** 보내기 메시지(커서 · 보고 있는 영역) 최소 간격(나노초). 채널마다 초당 20번. */
+    static final long SEND_INTERVAL_NANOS = 50_000_000L;
 
     /** 세션 ID → (구독 ID → 구독). */
     private final Map<String, Map<String, Subscription>> sessions = new ConcurrentHashMap<>();
-    /** (세션 ID + 캔버스 ID) → 마지막으로 커서를 통과시킨 시각(나노초). */
-    private final Map<String, Long> lastCursor = new ConcurrentHashMap<>();
+    /** (세션 ID + 캔버스 ID + 보내기 채널) → 마지막으로 통과시킨 시각(나노초). */
+    private final Map<String, Long> lastSend = new ConcurrentHashMap<>();
 
     /**
      * 권한 확인을 통과한 구독 하나.
      *
      * @param user    구독한 사람. 이름·부서는 구독할 때 한 번 읽어 둔다. 커서(초당 최대 20번)·접속자 알림이 매번 DB를 보지 않게(#149)
-     * @param channel {@link CanvasDestination#EVENTS} / {@link CanvasDestination#CURSORS} / {@link CanvasDestination#PRESENCE}
+     * @param channel {@link CanvasDestination#EVENTS} / {@link CanvasDestination#CURSORS} / {@link CanvasDestination#VIEWPORTS} /
+     *                {@link CanvasDestination#PRESENCE}
      */
     public record Subscription(String sessionId, String subscriptionId, Long canvasId, UserRef user, String channel) {
 
@@ -81,7 +82,7 @@ public class CanvasRealtimeRegistry {
      */
     public synchronized List<Subscription> removeSession(String sessionId) {
         Map<String, Subscription> subs = sessions.remove(sessionId);
-        lastCursor.keySet().removeIf(k -> k.startsWith(sessionId + ":"));
+        lastSend.keySet().removeIf(k -> k.startsWith(sessionId + ":"));
         return subs == null ? List.of() : leftAfterRemoving(subs.values());
     }
 
@@ -133,15 +134,17 @@ public class CanvasRealtimeRegistry {
     }
 
     /**
-     * 커서 메시지를 통과시킬지 정한다. 같은 세션·캔버스에서 50ms 안에 다시 오면 버린다.
+     * 보내기 메시지(커서 · 보고 있는 영역)를 통과시킬지 정한다. 같은 세션·캔버스·채널에서 50ms 안에 다시 오면 버린다.
+     * 채널마다 따로 세므로 커서와 영역을 함께 보내도 서로를 막지 않는다.
      *
+     * @param channel  {@link CanvasDestination#CURSOR_SEND} 또는 {@link CanvasDestination#VIEWPORT_SEND}
      * @param nowNanos 지금 시각({@code System.nanoTime()}). 테스트에서 시각을 정해 넣을 수 있게 받는다
      */
-    public boolean allowCursor(String sessionId, Long canvasId, long nowNanos) {
-        String key = sessionId + ":" + canvasId;
+    public boolean allowSend(String sessionId, Long canvasId, String channel, long nowNanos) {
+        String key = sessionId + ":" + canvasId + ":" + channel;
         boolean[] allowed = {false};
-        lastCursor.compute(key, (k, last) -> {
-            if (last == null || nowNanos - last >= CURSOR_INTERVAL_NANOS) {
+        lastSend.compute(key, (k, last) -> {
+            if (last == null || nowNanos - last >= SEND_INTERVAL_NANOS) {
                 allowed[0] = true;
                 return nowNanos;
             }

@@ -64,7 +64,7 @@ const TO_LOCAL: Record<string, string> = Object.fromEntries(Object.entries(TO_SE
 const LOCAL_ONLY = new Set(["author"]);
 /** 카드를 새로 만드는 이벤트. 서버에 위치(x, y)를 함께 보낸다. */
 /** 시각화 카드는 create_compare(view: "chart")로 만든다. */
-export const ADD_TYPES = new Set(["add_card", "add_doc", "add_dash", "add_memo", "create_compare"]);
+export const ADD_TYPES = new Set(["add_card", "add_doc", "add_dash", "add_memo", "create_compare", "add_summary"]);
 
 /**
  * 화면 이벤트를 서버 이벤트로 바꾼다.

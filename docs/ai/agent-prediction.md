@@ -417,7 +417,15 @@ agent도 질문 요청의 `review`를 **근거 항목마다** 발행일과 허�
 | 우회 때 LLM 입력 상한 | 지금은 문장 수 상한(400개)이다 | 문장 길이가 크게 늘어 응답 지연·토큰 초과가 보이면 글자 수 예산으로 바꾼다 |
 | IR 문장 잡음 | 실제 배포 Chroma로 확인하니 `ㅣ AIX 매출` 같은 제목 조각, `기간`·`3Q24` 같은 표 머리·기간 행이 문장으로 들어간다 | 적재 쪽 조각 나누기·표 행 이름 정리와 함께 본다 |
 
-등록은 `PIPELINE_ENTRYPOINT=prediction.register:register`다(#336). 서버를 켤 때 예측모델을 한 번 올리고 질문 생성(`PREDICTION`)만 붙인다. 설정이 빠지면 서버가 켜지지 않는다.
+등록은 `PIPELINE_ENTRYPOINT=prediction.register:register`다(#336). 서버를 켤 때 예측모델을 한 번 올리고 질문 생성(`PREDICTION`)을 붙인다. agent 서버의 등록 함수는 이 하나라, 같은 함수가 이어서 아래 작업 종류도 붙인다. 설정이 빠지면 서버가 켜지지 않는다.
+
+| 순서 | 작업 종류 | 등록 코드 | 설계 |
+|---|---|---|---|
+| 1 | 질문 생성 `PREDICTION` | `prediction/register.py` | 이 문서 |
+| 2 | 검토 `ANALYSIS` | `analysis/register.py` | [agent-analysis.md](agent-analysis.md) |
+| 3 | 예측 평가 `EVALUATION` | `evaluation/register.py` | [agent-evaluation.md](agent-evaluation.md) |
+| 4 | 카드 구성 `CARD_PLAN` | `card_plan/register.py` | [agent-card-plan.md](agent-card-plan.md) |
+| 5 | 정리 `SUMMARY` | `summary/register.py`. job-shell의 `JobType`에 `SUMMARY`가 있을 때만 붙는다 | [agent-summary.md](agent-summary.md) 14장 |
 
 ## 6. 설정
 

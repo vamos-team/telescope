@@ -465,6 +465,11 @@ class EvaluationServiceTest {
         }
 
         @Override
+        public JobStartResponse startSummary(com.telescope.research.infra.python.SummaryRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public JobStartResponse startEvaluation(EvaluationRequest request) {
             started = request;
             if (startError != null) {

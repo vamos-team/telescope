@@ -144,6 +144,10 @@
   --hl: var(--card-accent-memo);
 }
 
+.vue-flow__node.src-ai {
+  --hl: var(--card-accent-ai);
+}
+
 /* --- Base Card Shell --- */
 .card {
   background: var(--card-bg);
@@ -1255,6 +1259,218 @@ tr:hover .rm {
   margin-right: 2px;
 }
 
+/* --- Card Kind 6: AI 정리 카드(#628) ---
+ * 카드 틀 · 머리 · 간격 · 글꼴은 다른 카드와 같다. AI가 쓴 카드임은 은은한 노란 글로우 테두리와
+ * 카드 밖 오른쪽 위 스텔라 그림(AiMark)으로 알린다(머리 색 · 태그 없음). */
+.card.summary,
+.vue-flow__node .card.summary {
+  width: 380px;
+  min-width: 0;
+}
+
+/* 노란 글로우(연하게, 살짝 움직임): 테두리에는 노란색을 조금만 섞고, 번짐은 카드 뒤에 깔린 층(.sm-glow)에 둔다.
+ * 그 층의 투명도만 5초 주기로 천천히 바뀐다(opacity만 바꿔 카드가 많아도 다시 그리지 않는다).
+ * 고르거나(.act · .picked) 근거 이동으로 강조한(.focus) 카드는 글로우를 서서히 꺼 그 테두리 · 링과 부딪히지 않는다 */
+.vue-flow__node:not(.act):not(.picked) .card.summary:not(.focus) {
+  border-color: color-mix(in srgb, var(--card-accent-ai-glow) 38%, var(--card-border));
+}
+
+.sm-glow {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--card-radius);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-accent-ai-glow) 14%, transparent),
+    0 0 14px color-mix(in srgb, var(--card-accent-ai-glow) 24%, transparent);
+  pointer-events: none;
+  animation: sm-glow-breathe 5s ease-in-out infinite;
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+
+@keyframes sm-glow-breathe {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+.vue-flow__node:is(.act, .picked) .sm-glow,
+.sm-glow.off {
+  animation: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sm-glow {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+.card.summary > header {
+  align-items: flex-start;
+}
+
+/* 제목은 말줄임 없이 다 보이게 줄바꿈하고, 길이 상한을 넘는 제목은 글자를 줄인다 */
+.card.summary > header .t b {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-snug);
+  padding-block: var(--space-1);
+}
+
+.card.summary > header .t b.long {
+  font-size: var(--text-sm);
+}
+
+.card.summary > header .t b.xlong {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.card.summary > header > button {
+  flex: none;
+}
+
+.card.summary .sm-body {
+  max-height: 420px;
+  overflow-y: auto;
+  padding: var(--space-3) 14px var(--space-1);
+  cursor: auto;
+}
+
+/* 본문은 IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc.card-view, report.css)를 쓰고 카드 폭에 맞춰 여백만 줄인다 */
+.card.summary .docrep-doc {
+  max-width: none;
+  margin: 0;
+}
+
+.card.summary .docrep-doc > h3:first-child {
+  margin-top: 0;
+}
+
+.card.summary .docrep-doc .docrep-list {
+  font-size: var(--text-base);
+}
+
+/* 카드 안 차트: 대시보드 카드와 같은 SvgChart · 범례를 쓴다. 상자(바탕 · 테두리 · 안쪽 여백) 없이 본문 바탕 위에 바로 놓고 문단 간격에 맞춘다 */
+.card.summary .sm-chart {
+  display: block;
+  margin: var(--space-2) 0 var(--space-3);
+  padding: 0;
+}
+
+.card.summary .sm-chart figcaption {
+  display: grid;
+  margin-bottom: var(--space-1-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--text-strong);
+}
+
+.card.summary .sm-chart figcaption small {
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.card.summary .sm-chart .dchart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.card.summary .sm-gaps {
+  color: var(--text-secondary);
+}
+
+/* 근거가 달린 글: 칩을 달지 않고, 마우스를 올리거나 포커스하면 옅은 보라로 칠한다. 누르면 근거 카드로 이동한다 */
+.card.summary .sm-ref {
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: background var(--dur-fast) var(--ease-standard);
+}
+
+.card.summary .sm-ref:is(:hover, :focus-visible) {
+  background: var(--card-accent-ai-weak);
+  box-shadow: 0 0 0 2px var(--card-accent-ai-weak);
+}
+
+.card.summary .sm-ref:focus-visible {
+  outline: 2px solid var(--card-accent-ai-text);
+  outline-offset: 2px;
+}
+
+/* 갈 근거가 없는 구간(지워진 카드, 카드 밖 근거)은 칠하지 않고 툴팁으로만 알린다 */
+.card.summary .sm-ref.off {
+  cursor: help;
+}
+
+.card.summary .sm-ref.off:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
+.card.summary .sm-skel {
+  display: grid;
+  gap: var(--space-2-5);
+}
+
+.card.summary .cempty {
+  margin: 0 0 var(--space-2-5);
+}
+
+.card.summary .cempty button {
+  margin-left: var(--space-1);
+  color: var(--brand-primary-text);
+  font-weight: var(--weight-semibold);
+}
+
+.card.summary > footer {
+  border-top: 0;
+}
+
+/* 다시 생성 아이콘: 옅은 회색 둥근 네모 + 회색 새로 고침 아이콘(보라 아님). 근거가 바뀌었을 때만 켜지고 호버에 진해진다 */
+.card.summary .sm-regen {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--btn-h-sm);
+  height: var(--btn-h-sm);
+  border-radius: var(--radius-md);
+  background: var(--state-hover-soft);
+  color: var(--text-placeholder);
+  cursor: not-allowed;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.card.summary .sm-regen svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.card.summary .sm-regen.on {
+  background: var(--state-chip);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.card.summary .sm-regen.on:hover {
+  background: var(--border-strong);
+  color: var(--text-strong);
+}
+
+.card.summary .sm-regen:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
 /* --- Card Kind 5: Memo Card & Shared Memo Editor --- */
 .card.memo,
 .vue-flow__node .card.memo {
@@ -2002,6 +2218,16 @@ tr:hover .rm {
   background: var(--surface-canvas);
 }
 
+/* 지금 쓸 수 없는 도구(비교하기: 공시 표 2장 이상 골라야 함). 툴팁으로 이유를 알린다 */
+.dockbar button[aria-disabled="true"] {
+  color: var(--text-placeholder);
+  cursor: not-allowed;
+}
+
+.dockbar button[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
 .dockbar button[aria-pressed="true"] {
   background: var(--brand-primary-weak);
   color: var(--brand-primary-text);
@@ -2208,22 +2434,24 @@ tr:hover .rm {
 }
 
 /* Selection Bar & Link Bar */
-.selbar {
-  margin-top: 56px;
-  display: grid;
-  max-width: min(720px, calc(100vw - 48px));
-  white-space: nowrap;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  background: var(--surface-elevated);
+/* 고른 카드 목록(#628): 하단 중앙 바 · stella 입력창 바로 위에 가로 한 줄. 많으면 가로 스크롤 */
+.selchips {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  max-width: min(620px, calc(100vw - 48px));
+  padding: var(--space-1-5);
+  background: var(--wts-sidebar-surface, var(--surface-elevated));
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
   font-size: var(--text-sm);
   color: var(--text-strong);
+  white-space: nowrap;
+  pointer-events: auto;
 }
 
-.selbar .slist {
+.selchips .slist {
   display: flex;
   gap: var(--space-1-5);
   min-width: 0;
@@ -2231,15 +2459,16 @@ tr:hover .rm {
   padding: 0;
   overflow-x: auto;
   list-style: none;
+  scrollbar-width: thin;
 }
 
-.selbar .slist .lend {
+.selchips .slist .lend {
   flex: none;
-  max-width: 280px;
+  max-width: 240px;
   padding-right: var(--space-1);
 }
 
-.selbar .lend .unpick {
+.selchips .lend .unpick {
   width: 22px;
   height: 22px;
   flex: none;
@@ -2251,83 +2480,9 @@ tr:hover .rm {
   color: var(--text-caption);
 }
 
-.selbar .lend .unpick:hover {
+.selchips .lend .unpick:hover {
   background: var(--state-hover);
   color: var(--text-strong);
-}
-
-.selbar .sacts {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.selbar .sacts > span {
-  margin-right: auto;
-  padding-left: var(--space-1-5);
-  font-size: var(--text-sm);
-  color: var(--text-caption);
-}
-
-.selbar .sacts button {
-  border-radius: var(--radius-full);
-}
-
-.selbar .sacts button.clear {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.selbar .sacts button.clear:hover {
-  background: var(--state-hover);
-}
-
-.selbar small {
-  color: var(--text-caption);
-  white-space: nowrap;
-}
-
-.selbar small.warn {
-  color: var(--status-danger);
-}
-
-.selbar button {
-  height: 32px;
-  padding: 0 var(--space-3);
-  display: inline-grid;
-  place-items: center;
-  line-height: 1;
-  white-space: nowrap;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-default);
-  background: var(--surface-elevated);
-  font-weight: var(--weight-bold);
-  font-size: var(--text-sm);
-}
-
-.selbar button.primary {
-  background: var(--btn-bg-primary);
-  border-color: var(--btn-bg-primary);
-  color: var(--btn-fg-primary);
-}
-
-.selbar button.memo {
-  background: var(--card-accent-memo-solid);
-  border-color: var(--card-accent-memo-solid);
-  color: var(--text-on-dark);
-}
-
-.selbar button.memo:hover {
-  background: var(--card-accent-memo-solid-hover);
-}
-
-.selbar button:disabled {
-  background: var(--btn-bg-disabled);
-  border-color: transparent;
-  color: var(--btn-fg-disabled);
-  cursor: not-allowed;
 }
 
 .linkbar {
