@@ -17,6 +17,7 @@ class PythonAiClientConfigTest {
         runner.run(context -> {
             assertThat(context).hasSingleBean(PythonAiClient.class);
             assertThat(context.getBean(PythonAiClient.class)).isInstanceOf(PythonAiClientStub.class);
+            assertThat(context.getBean(NewsLiveClient.class)).isInstanceOf(NewsLiveClientStub.class);
         });
     }
 
@@ -30,6 +31,8 @@ class PythonAiClientConfigTest {
                 .run(context -> {
                     assertThat(context).hasSingleBean(PythonAiClient.class);
                     assertThat(context.getBean(PythonAiClient.class)).isInstanceOf(PythonAiClientHttp.class);
+                    // 뉴스 실시간 검색(#686)도 같은 모드를 따른다
+                    assertThat(context.getBean(NewsLiveClient.class)).isInstanceOf(NewsLiveClientHttp.class);
                 });
     }
 

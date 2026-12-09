@@ -1,8 +1,10 @@
 package com.telescope.research.infra.python;
 
 import io.micrometer.observation.ObservationRegistry;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -44,6 +46,28 @@ public class PythonAiClientConfig {
                 builder(properties.baseUrl(), properties, properties.statusReadTimeout()).observationRegistry(observations).build(),
                 builder(properties.ingestBaseUrl(), properties, properties.startReadTimeout()).observationRegistry(observations).build(),
                 builder(properties.ingestBaseUrl(), properties, properties.statusReadTimeout()).observationRegistry(observations).build());
+    }
+
+    /**
+     * 네이버 뉴스 실시간 검색·기사 고르기(#686) 실제 구현. ingestion-worker 동기 내부 경로를 부른다. 네이버 호출과 원문 페이지
+     * 받기를 기다리므로 읽기 타임아웃을 따로 길게 둔다({@code infra.python-ai-client.news-read-timeout}, 기본 30초).
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "infra.python-ai-client", name = "mode", havingValue = "http")
+    NewsLiveClient newsLiveClientHttp(PythonAiClientProperties properties, ObservationRegistry observations,
+                                      @Value("${infra.python-ai-client.news-read-timeout:30s}") String readTimeout) {
+        if (!StringUtils.hasText(properties.ingestBaseUrl()) || !StringUtils.hasText(properties.apiKey())) {
+            throw new IllegalStateException("infra.python-ai-client.mode=http이면 INGEST_SERVICE_BASE_URL과 AI_SERVICE_API_KEY가 필요합니다.");
+        }
+        return new NewsLiveClientHttp(builder(properties.ingestBaseUrl(), properties, DurationStyle.detectAndParse(readTimeout))
+                .observationRegistry(observations).build());
+    }
+
+    /** 가짜 구현(기본 {@code stub}). 네이버를 부르지 않는다. */
+    @Bean
+    @ConditionalOnProperty(prefix = "infra.python-ai-client", name = "mode", havingValue = "stub", matchIfMissing = true)
+    NewsLiveClient newsLiveClientStub() {
+        return new NewsLiveClientStub();
     }
 
     /** 주소·비밀키 헤더·타임아웃을 갖춘 클라이언트 빌더. 테스트도 같은 설정으로 만든다. */
