@@ -188,7 +188,7 @@ public class SummaryResultHandler implements JobResultHandler {
      * 공시 표 cite({@code [접수번호14자리:표코드#r행c열]})면 접수번호 앞 8자리 접수일이 기준 시점 이하인지. 공시 표 모양이
      * 아닌 cite(문서·대시보드)는 참이다.
      */
-    static boolean tableFiledOnOrBefore(String cite, LocalDate asOfDate) {
+    public static boolean tableFiledOnOrBefore(String cite, LocalDate asOfDate) {
         Matcher m = FILING_CELL_CITE.matcher(cite.strip());
         if (!m.matches()) {
             return true;

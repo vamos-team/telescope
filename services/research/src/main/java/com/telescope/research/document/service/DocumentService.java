@@ -41,7 +41,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * 사용자 문서 업로드와 문서 조회. 설계와 결정 이유는 {@code docs/backend/document.md}.
@@ -187,6 +189,21 @@ public class DocumentService {
             latestByDocument.putIfAbsent(version.getDocument().getId(), analysisDocument(version));
         }
         return List.copyOf(latestByDocument.values());
+    }
+
+    /**
+     * 주어진 문서 번호 중 IR 문서(문서 종류 {@code IR})의 번호(#657). 애널리스트 의견을 시작할 때 고른 문서 카드에 IR이 있는지
+     * 서버가 확인하는 데 쓴다. 없는 번호는 빠진다. 권한 확인은 부르는 쪽이 한다.
+     */
+    @Transactional(readOnly = true)
+    public Set<Long> irDocumentIds(Collection<Long> documentIds) {
+        if (documentIds.isEmpty()) {
+            return Set.of();
+        }
+        return documentRepository.findAllById(documentIds).stream()
+                .filter(d -> "IR".equals(d.getDocumentType()))
+                .map(Document::getId)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /**

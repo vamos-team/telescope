@@ -41,6 +41,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 분석(검토) 시작과 결과 조회. 설계와 결정 이유는 {@code docs/backend/analysis.md}, 호출 계약은 {@code ai-contract.md} 2.14.
@@ -92,8 +94,9 @@ public class AnalysisService {
         List<AnalysisDocument> documents = documentService.analysisDocuments(canvasId, asOfDate,
                 dataVersion == null ? null : dataVersion.id());
         String userInput = StringUtils.hasText(request.userInput()) ? request.userInput().strip() : null;
-        List<Map<String, Object>> cards = Objects.requireNonNullElse(snapshot.cards(), List.of());
-        List<Map<String, Object>> links = Objects.requireNonNullElse(snapshot.links(), List.of());
+        // 애널리스트 의견 카드(#657)는 AI가 쓴 글이라 검토 입력이 아니다. 이 카드와 닿은 연결도 뺀다(analyst-view.md V8)
+        List<Map<String, Object>> cards = withoutAnalystViews(Objects.requireNonNullElse(snapshot.cards(), List.of()));
+        List<Map<String, Object>> links = linksAmong(Objects.requireNonNullElse(snapshot.links(), List.of()), cards);
 
         AnalysisStartResponse started = Objects.requireNonNull(tx.execute(status -> {
             Long jobId = jobService.create(JobType.ANALYSIS).getId();
@@ -218,6 +221,17 @@ public class AnalysisService {
         if (node.isString() && !node.asString().isBlank()) {
             out.add(node.asString());
         }
+    }
+
+    /** 애널리스트 의견 카드({@code analyst_view}, #657)를 뺀 카드 목록. */
+    static List<Map<String, Object>> withoutAnalystViews(List<Map<String, Object>> cards) {
+        return cards.stream().filter(c -> !"analyst_view".equals(c.get("kind"))).toList();
+    }
+
+    /** 양 끝이 모두 남은 카드인 연결만. 빠진 카드에 닿은 연결은 검토에 넘기지 않는다. */
+    static List<Map<String, Object>> linksAmong(List<Map<String, Object>> links, List<Map<String, Object>> cards) {
+        Set<Object> ids = cards.stream().map(c -> c.get("id")).collect(Collectors.toSet());
+        return links.stream().filter(l -> ids.contains(l.get("source")) && ids.contains(l.get("target"))).toList();
     }
 
     /** 실행에 저장할 캔버스 상태. 근거 확인(C10)은 이 카드로 한다. */
