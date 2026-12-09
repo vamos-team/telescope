@@ -663,13 +663,13 @@ erDiagram
 | `jobId` | bigint FK | 정리 작업(`Job`, `SUMMARY`). 1 : 1 |
 | `requestedBy` | bigint | 요청한 사용자(auth 서비스 소관이라 FK 없음) |
 | `createdSource` | string | 시작 요청을 보낸 곳 `web` · `stela`(표시용, CHECK) |
-| `instruction` | text | 정리 지시(앞뒤 공백을 지운 1~2,000자) |
+| `instruction` | text | 정리 지시(앞뒤 공백을 지운 1~2,000자). 정리 Agent 재설계(#660, #663, V37) 뒤의 실행은 비어 있다 |
 | `result` | json | ai 결과(`schemaVersion` · `summary`(제목·주장·본문·차트 포함) · `meta`) 중 cite·차트 재확인을 거친 것. 끝나기 전에는 비어 있다 |
 | `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
 | `droppedChartCount` | int | 재확인에서 뺀 차트 수(`summary.charts`) |
 
 - 수정하지 않고 새로 쌓는다. 캔버스의 정리 카드에는 실행 번호와 첫 주장만 있고 주장 · 본문 · 근거는 여기서 읽는다.
-- 정리 재설계(#660)로 `instruction`의 `NOT NULL`을 풀 예정이다(새 실행은 비어 있음, `docs/backend/analyst-view.md` S2).
+- 정리 재설계(#660, #663)로 `instruction`의 `NOT NULL`을 풀었다(V37, 새 실행은 비어 있음, `docs/backend/analyst-view.md` S2).
 
 ### 4.6.2 analystview
 

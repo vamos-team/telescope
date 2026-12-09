@@ -662,7 +662,7 @@ def register(registry: PipelineRegistry) -> None:
 
 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 정리 카드는 `canvas.md` D32.
 
-> **변경 예정(#660, #657)**: `instruction`을 선택 칸으로 바꾸고 research는 보내지 않는다(agent는 읽지 않는다). 결과 확인은 `schemaVersion` 1·2를 모두 받는다. 2는 `summary.claims`와 차트 `claimIndexes`가 없다. 가짜 모드와 research 스텁은 2로 바꾼다. 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한 뒤 이 절을 고친다. 결정 이유는 `analyst-view.md` 3장.
+> **바뀜(#663, 정리 Agent 재설계 #660)**: `instruction`은 선택 칸이고 research는 보내지 않는다(`null`). 예전 요청이 보내도 거절하지 않고 payload에 두며 agent는 읽지 않는다. 결과 확인은 `schemaVersion` 1·2를 모두 받는다. 2는 `summary.claims`가 없고, 차트의 `claimIndexes`도 보지 않는다. 가짜 모드와 research 스텁은 2를 돌려준다. 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한다. 그 전까지 research는 `gaps`가 있으면 그대로 저장한다. 아래 본문 중 `instruction` 확인(1~2,000자)과 가짜 모드의 주장은 이 변경 전 내용이다. 결정 이유는 `analyst-view.md` 3장.
 
 - 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
 - 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.

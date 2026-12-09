@@ -900,7 +900,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ### 7.9 정리 [현재] (#630)
 
-> **변경 예정(#660, #657)**: 정리 Agent 재설계로 시작 요청의 `instruction`이 없어지고(보내도 무시), 결과 `schemaVersion: 2`에서 `summary.claims`와 차트 `claimIndexes`가 빠진다. 예전(1) 결과는 저장된 그대로 돌려준다. 결과 칸 일부(`gaps` 등)는 #660에서 정한 뒤 이 절을 고친다. 결정 이유는 `analyst-view.md` 3장.
+> **바뀜(#663, 정리 Agent 재설계 #660)**: 시작 요청에 `instruction`을 받지 않는다. 보내도 무시하고 비거나 길어도 거절하지 않으며, 새 실행의 `instruction`은 `null`이다(목록 · 하나도 `null`, 예전 실행만 값이 있음). 결과 `schemaVersion: 2`는 `summary.claims`가 없고 차트를 주장과 잇지 않는다(`claimIndexes`를 보지 않음). 예전(1) 결과는 저장된 그대로 돌려준다. 목록 `title`은 제목, 없으면 첫 주장, 둘 다 없으면 "근거 정리"다. 고른 애널리스트 의견 카드(7.10)는 근거 범위에서 뺀다. 아래 본문 중 지시 길이 확인과 `claims` 재확인은 예전(1) 결과에만 해당한다. 결과 칸 일부(`gaps` 등)는 #660에서 정한다. 결정 이유는 `analyst-view.md` 3장.
 
 캔버스에서 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다(AI 정리 카드). 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, job-shell 호출 계약은 `ai-contract.md` 2.18, 정리 카드는 `canvas.md` D32. research는 결과만 저장하고 캔버스에 쓰지 않는다. 부른 쪽(화면, stella)이 끝난 뒤 `add_summary`(다시 생성은 `update_summary`)와 근거 선 `add_link`를 한 묶음으로 보낸다(5장).
 
