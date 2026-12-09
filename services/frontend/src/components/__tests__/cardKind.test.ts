@@ -100,3 +100,24 @@ describe("카드 회사 태그(#689)", () => {
     expect(css("domains/canvas.css")).toMatch(/\.kco \.co-tag\[data-co="KT"\] \{ color: color-mix\(in srgb, var\(--chart-2\) 50%/);
   });
 });
+
+describe("카드 윗선 · 고름 링 색(#689)", () => {
+  const nodes = ["Table", "Doc", "Compare", "Dash", "Memo", "Summary", "AnalystView"];
+  it("모든 카드 뿌리에 종류 계열(data-k)이 붙는다", () => {
+    for (const n of nodes) {
+      const src = readFileSync(new URL(`../nodes/${n}Node.vue`, import.meta.url), "utf8");
+      expect(src.match(/<section[^>]*class="card[^"]*"[^>]*:data-k=/g)?.length, n).toBeGreaterThanOrEqual(1);
+    }
+    // 자료 없음 문서 카드도
+    expect(readFileSync(new URL("../nodes/DocNode.vue", import.meta.url), "utf8")).toContain(':data-k="MISSING_CHIP.family"');
+  });
+  it("윗선은 종류 fill 색 3px이고 고른 카드 링은 종류색(--k)이다", () => {
+    expect(css("domains/canvas.css")).toMatch(/\.card\[data-k\]::before \{[^}]*height: 3px;[^}]*background: var\(--kf\)/);
+    expect(css("domains/workspace.css")).toMatch(/\.vue-flow__node \.card\.focus \{[^}]*border-color: var\(--k, var\(--brand-primary-text\)\);[^}]*box-shadow: 0 0 0 1px var\(--k,/);
+    for (const f of ["fin", "der", "ir", "news", "int", "memo", "ai", "bad"]) expect(css("domains/canvas.css")).toContain(`.card[data-k="${f}"]) { outline-color:`);
+  });
+  it("하단 도크 비교 · 요약 · 애널리스트 아이콘은 카드 칩과 같은 그림이다", () => {
+    const app = readFileSync(new URL("../../App.vue", import.meta.url), "utf8");
+    for (const k of ["compare", "summary", "analyst"]) expect(app).toContain(`v-html="KIND_ICON.${k}"`);
+  });
+});

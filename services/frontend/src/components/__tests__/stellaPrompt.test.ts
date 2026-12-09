@@ -169,8 +169,8 @@ describe("선택 창과 하단 바", () => {
     // 누를 수 없으면 실행하지 않고 이유를 말풍선으로 알린다(단축키 C와 같다)
     expect(appSource).toContain(`if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }`);
     expect(css("domains/canvas.css")).toMatch(/\.dockbar button\[aria-disabled="true"\] \{\s*color: var\(--text-placeholder\);/);
-    // 아이콘: 나란히 놓인 카드 두 장(두 카드를 나란히 견준다)
-    expect(appSource).toContain('<rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" />');
+    // 아이콘: 비교 카드 머리 칩과 같은 그림(나란히 놓인 두 칸, #689 cardKind.ts)
+    expect(appSource).toContain('v-html="KIND_ICON.compare"');
   });
 });
 

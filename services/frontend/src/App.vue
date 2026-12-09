@@ -1599,7 +1599,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                 <!-- 비교(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁 · aria-description)를 알 수 있고, 누르면 말풍선으로 이유를 알린다 -->
                 <button v-if="!cv.readOnly" class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"
                   aria-label="비교" :aria-keyshortcuts="DOCK_TOOLS.compare.aria" :aria-description="canCompare ? undefined : COMPARE_REASON" :aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" /><path d="M4.9 7.5h1.7M4.9 10h1.7M13.4 7.5h1.7M13.4 10h1.7" /></svg></button>
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.compare" aria-hidden="true"></svg></button>
                 <!-- Agent 버튼(#658): [요약](요약 Agent) · [애널리스트](애널리스트 Agent). 비교하기와 같은 구역에 나란히 둔 아이콘 버튼(구분선 없음).
                      늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled + 툴팁 이유(낭독기에는 aria-description) -->
                 <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('summary', agentActions.summary)" :aria-disabled="agentActions.summary ? 'true' : undefined"

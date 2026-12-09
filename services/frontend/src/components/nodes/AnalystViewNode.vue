@@ -39,7 +39,7 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />
-  <section v-card-size="{ kind: 'analyst_view' }" v-if="card" class="card analyst" aria-label="애널리스트 Agent 카드" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'analyst_view' }" v-if="card" class="card analyst" :data-k="chip.family" aria-label="애널리스트 Agent 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
       <KindChip :chip="chip" /><CardCompany :company="run?.company" />

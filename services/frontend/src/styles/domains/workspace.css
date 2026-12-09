@@ -190,8 +190,9 @@
 .vue-flow__node .card.focus {
   margin: 0;
   border-width: 1px;
-  border-color: var(--brand-primary-text);
-  box-shadow: 0 0 0 1px var(--brand-primary-text), var(--card-shadow);
+  /* 고른 카드 링은 그 카드의 종류색(--k, #689). 종류색이 없는 카드(썸네일 등)만 브랜드색 */
+  border-color: var(--k, var(--brand-primary-text));
+  box-shadow: 0 0 0 1px var(--k, var(--brand-primary-text)), var(--card-shadow);
 }
 
 .lp .ly.on,

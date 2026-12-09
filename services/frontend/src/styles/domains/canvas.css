@@ -116,6 +116,16 @@
   border-radius: var(--radius-xl);
 }
 
+/* 키보드 포커스 외곽선도 카드 종류색(#689). 노드 바깥 요소라 안쪽 카드의 data-k를 :has로 읽는다 */
+.vue-flow__node:focus-visible:has(.card[data-k="fin"]) { outline-color: var(--card-kind-fin); }
+.vue-flow__node:focus-visible:has(.card[data-k="der"]) { outline-color: var(--card-kind-der); }
+.vue-flow__node:focus-visible:has(.card[data-k="ir"]) { outline-color: var(--card-kind-ir); }
+.vue-flow__node:focus-visible:has(.card[data-k="news"]) { outline-color: var(--card-kind-news); }
+.vue-flow__node:focus-visible:has(.card[data-k="int"]) { outline-color: var(--card-kind-int); }
+.vue-flow__node:focus-visible:has(.card[data-k="memo"]) { outline-color: var(--card-kind-memo); }
+.vue-flow__node:focus-visible:has(.card[data-k="ai"]) { outline-color: var(--card-kind-ai); }
+.vue-flow__node:focus-visible:has(.card[data-k="bad"]) { outline-color: var(--status-danger); }
+
 .vue-flow__node.dim {
   opacity: 0.62;
 }
@@ -253,6 +263,22 @@
 .kco .co-tag[data-co="KT"] { color: color-mix(in srgb, var(--chart-2) 50%, var(--text-strong)); }
 .kco .co-tag[data-co="LGU+"] { color: color-mix(in srgb, var(--company-lgu) 50%, var(--text-strong)); }
 .kco .co-tag[data-co="SKB"] { color: color-mix(in srgb, var(--chart-4) 50%, var(--text-strong)); }
+
+/* 카드 윗선(#689): 모든 카드 맨 위에 종류 계열색(fill) 3px 띠. #560의 "상단 선 없음"을 소유자 결정으로 되돌림.
+ * 카드 overflow가 둥근 모서리로 잘라 주므로 테두리 안쪽 맨 위에 둔다. 머리(sticky)보다 위 */
+.cview .card[data-k] {
+  position: relative;
+}
+
+.card[data-k]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--kf);
+  z-index: 3;
+  pointer-events: none;
+}
 
 /* 사내 자료는 반전(검정 바탕 + 카드색 아이콘) */
 .kchip[data-k="int"] {

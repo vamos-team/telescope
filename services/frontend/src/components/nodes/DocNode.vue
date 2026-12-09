@@ -232,7 +232,7 @@ async function openStatements() {
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="d" v-card-size="{ kind: 'doc', report: hasSource }" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
+  <section v-if="d" v-card-size="{ kind: 'doc', report: hasSource }" class="card doc" :data-kind="d.kind" :data-k="chip.family" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
     <SideHandles />
     <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
       <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
@@ -308,7 +308,7 @@ async function openStatements() {
     <CardMemo :id="card.id" :text="card.memo" />
   </section>
   <!-- 문서를 찾을 수 없을 때(예: 지난 데이터의 자료)도 카드를 숨기지 않고 상태를 보여 줌 -->
-  <section v-else-if="card" class="card doc missing" :class="{ focus: cv.focus === card.id }">
+  <section v-else-if="card" class="card doc missing" :data-k="MISSING_CHIP.family" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><KindChip :chip="MISSING_CHIP" />
       <div class="t"><b>자료를 찾을 수 없습니다</b><small><span class="klbl">{{ MISSING_CHIP.label }}</span> · {{ card.docId }}</small></div>
