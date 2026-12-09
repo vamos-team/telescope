@@ -12,7 +12,7 @@ import DashPanel from "../DashPanel.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
-import KindChip from "./KindChip.vue";
+import KindTab from "./KindTab.vue";
 import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
@@ -87,8 +87,8 @@ async function toggleExpand() {
   </button>
   <section v-card-size="{ kind: 'dash' }" v-if="card" class="card chart dash drag-handle" :data-k="chip.family" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
-      <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
+    <header class="drag-handle"><KindTab :chip="chip" /><CardCompany :card="card" />
+      <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small>{{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div class="card-body">
       <DashPanel v-if="p" :panel="card.panel" compact />

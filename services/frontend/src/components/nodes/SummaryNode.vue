@@ -12,7 +12,7 @@ import SummaryParts from "./SummaryParts.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
-import KindChip from "./KindChip.vue";
+import KindTab from "./KindTab.vue";
 import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
@@ -48,8 +48,8 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
   <section v-card-size="{ kind: 'summary' }" v-if="card" class="card summary" :data-k="chip.family" aria-label="AI 요약 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <KindChip :chip="chip" /><CardCompany :evidence="evCards" />
-      <div class="t"><b :class="titleSize(title)">{{ title }}</b><small><span class="klbl">{{ chip.label }}</span></small></div>
+      <KindTab :chip="chip" /><CardCompany :evidence="evCards" />
+      <div class="t"><b :class="titleSize(title)">{{ title }}</b></div>
       <button v-if="!cv.readOnly" class="nodrag" aria-label="카드 닫기" @click="cv.remove(card.id)">✕</button></header>
     <div class="sm-body nodrag nowheel">
       <!-- 구역 머리 · 번호 목록 · 문단은 문서 보고서와 같은 클래스(.docrep-doc.card-view)를 쓴다 -->

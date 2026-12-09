@@ -15,10 +15,10 @@ describe("카드 종류 칩(#689)", () => {
     expect(cardChip("analyst_view")).toMatchObject({ family: "ai", icon: "analyst" });
   });
 
-  it("같은 계열 안은 아이콘으로 가른다", () => {
-    expect(cardChip("table").icon).not.toBe(cardChip("doc", "dart").icon);
-    expect(cardChip("compare").icon).not.toBe(cardChip("dash").icon);
-    expect(cardChip("summary").icon).not.toBe(cardChip("analyst_view").icon);
+  it("같은 계열 안은 탭 이름으로 가른다", () => {
+    expect(cardChip("table").label).not.toBe(cardChip("doc", "dart").label);
+    expect(cardChip("compare").label).not.toBe(cardChip("dash").label);
+    expect(cardChip("summary").label).not.toBe(cardChip("analyst_view").label);
   });
 
   it("문서는 문서 종류로 정하고 이름이 문서 종류 이름과 같다", () => {
@@ -37,7 +37,7 @@ describe("카드 종류 칩(#689)", () => {
     expect(cardChip("chart")).toEqual(cardChip("compare"));
   });
 
-  it("쓰는 아이콘은 모두 그림이 있다", () => {
+  it("도크 버튼용 아이콘은 모두 그림이 있다", () => {
     const names = new Set([...Object.values(DOC_CHIP), MISSING_CHIP, ...["table", "compare", "dash", "memo", "summary", "analyst_view"].map((k) => cardChip(k))].map((c) => c.icon));
     for (const n of names) expect(KIND_ICON[n]).toMatch(/</);
   });
@@ -96,8 +96,10 @@ describe("카드 회사 태그(#689)", () => {
     expect(dashCompany({ title: "KT 요약 재무상태표", company: "KT" })).toBe("KT");
     expect(dashCompany({ title: "주요 지표 (2025)" })).toBe("SKT");
   });
-  it("회사 태그 글자색은 회사색 50% + 제목색 50%로 CSS에 있다", () => {
-    expect(css("domains/canvas.css")).toMatch(/\.kco \.co-tag\[data-co="KT"\] \{ color: color-mix\(in srgb, var\(--chart-2\) 50%/);
+  it("회사 태그는 자료 검색과 같은 CompanyTag를 그대로 쓰고 따로 색을 두지 않는다", () => {
+    const vue = readFileSync(new URL("../nodes/CardCompany.vue", import.meta.url), "utf8");
+    expect(vue).toContain("<CompanyTag");
+    expect(css("domains/canvas.css")).not.toMatch(/\.kco \.co-tag/);
   });
 });
 
@@ -111,8 +113,11 @@ describe("카드 윗선 · 고름 링 색(#689)", () => {
     // 자료 없음 문서 카드도
     expect(readFileSync(new URL("../nodes/DocNode.vue", import.meta.url), "utf8")).toContain(':data-k="MISSING_CHIP.family"');
   });
-  it("윗선은 종류 fill 색 3px이고 고른 카드 링은 종류색(--k)이다", () => {
-    expect(css("domains/canvas.css")).toMatch(/\.card\[data-k\]::before \{[^}]*height: 3px;[^}]*background: var\(--kf\)/);
+  it("윗선은 종류색(--k) 3px, 왼쪽 끝 탭(.ktab)에 종류 이름, 고른 카드 링은 종류색이다", () => {
+    expect(css("domains/canvas.css")).toMatch(/\.card\[data-k\]::before \{[^}]*height: 3px;[^}]*background: var\(--k\)/);
+    expect(css("domains/canvas.css")).toMatch(/\.ktab \{[^}]*background: var\(--k\);[^}]*color: var\(--card-bg\)/);
+    for (const n of nodes) expect(readFileSync(new URL(`../nodes/${n}Node.vue`, import.meta.url), "utf8"), n).toMatch(/<KindTab :chip=/);
+    expect(KIND_LABEL.dart).toBeTruthy();
     expect(css("domains/workspace.css")).toMatch(/\.vue-flow__node \.card\.focus \{[^}]*border-color: var\(--k, var\(--brand-primary-text\)\);[^}]*box-shadow: 0 0 0 1px var\(--k,/);
     for (const f of ["fin", "der", "ir", "news", "int", "memo", "ai", "bad"]) expect(css("domains/canvas.css")).toContain(`.card[data-k="${f}"]) { outline-color:`);
   });

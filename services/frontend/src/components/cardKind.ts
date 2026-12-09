@@ -1,6 +1,6 @@
-// 캔버스 카드 종류 표시(#689): 종류 → 색 계열(family) · 아이콘 · 이름을 한 곳에서 정한다.
-// 색은 계열 7개(공시 · 파생 · IR · 뉴스 · 사내 · 메모 · AI)라 같은 계열 안(표 ↔ 공시 원문, 비교 ↔ 대시보드, 요약 ↔ 애널리스트)은 아이콘과 이름으로 가른다.
-// 색각 이상에서는 색만으로 못 가르는 쌍이 있으므로 아이콘 + 이름이 1차, 색은 보조다.
+// 캔버스 카드 종류 표시(#689): 종류 → 색 계열(family) · 탭 이름(label) · 도크 아이콘을 한 곳에서 정한다.
+// 색은 계열 7개(공시 · 파생 · IR · 뉴스 · 사내 · 메모 · AI)라 같은 계열 안(표 ↔ 공시 원문, 비교 ↔ 대시보드, 요약 ↔ 애널리스트)은 윗선 탭의 이름으로 가른다.
+// 색각 이상에서는 색만으로 못 가르는 쌍이 있으므로 이름(글자)이 1차, 색은 보조다.
 export type KindFamily = "fin" | "der" | "ir" | "news" | "int" | "memo" | "ai" | "bad";
 export type KindIconName = "table" | "compare" | "dash" | "dart" | "ir" | "news" | "internal" | "memo" | "summary" | "analyst";
 export interface KindChip { family: KindFamily; icon: KindIconName; label: string }
@@ -34,7 +34,7 @@ export function cardChip(cardKind: string | undefined, docKind?: string): KindCh
   return (cardKind && CARD_CHIP[cardKind]) || CARD_CHIP.compare;
 }
 
-// 아이콘(20 × 20, 선): 카드 머리 칩과 하단 도크의 [요약] · [애널리스트] 버튼이 같은 그림을 쓴다. 고정 문자열이라 v-html로 그린다
+// 아이콘(20 × 20, 선): 하단 도크의 [비교] · [요약] · [애널리스트] 버튼이 쓴다(카드 머리에는 아이콘을 두지 않는다). 고정 문자열이라 v-html로 그린다
 export const KIND_ICON: Record<KindIconName, string> = {
   table: '<rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 8.5h14M8 8.5V16"/>',
   compare: '<rect x="2.5" y="5" width="6" height="10" rx="1.5"/><rect x="11.5" y="5" width="6" height="10" rx="1.5"/><path d="M8.5 10h3"/>',

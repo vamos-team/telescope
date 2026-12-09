@@ -5,7 +5,7 @@ import { useCanvas, memberOf, type MemoCard } from "../../stores/canvas";
 import MemoEditor from "../MemoEditor.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
-import KindChip from "./KindChip.vue";
+import KindTab from "./KindTab.vue";
 import { cardChip } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
 
@@ -27,8 +27,8 @@ const own = computed(() => cv.ownsMemo(card.value.authorId, card.value.author));
   <section v-card-size="{ kind: 'memo' }" v-if="card" class="card memo drag-handle" data-src="memo" :data-k="chip.family" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <KindChip :chip="chip" />
-      <div class="t"><b>{{ card.author }}</b><small><span class="klbl">{{ chip.label }}</span><template v-if="m"> · {{ m.dept }} · {{ m.job }}</template></small></div>
+      <KindTab :chip="chip" />
+      <div class="t"><b>{{ card.author }}</b><small><template v-if="m">{{ m.dept }} · {{ m.job }}</template></small></div>
       <span class="hbtns">
         <button v-if="own && !cv.readOnly" class="nodrag" @click="cv.remove(card.id)" aria-label="메모 닫기">✕</button>
         <button v-if="own && !cv.readOnly && editor && !editor.editing" class="nodrag" @click="editor.edit()" aria-label="메모 수정" title="수정">

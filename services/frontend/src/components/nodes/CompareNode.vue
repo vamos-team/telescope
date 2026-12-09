@@ -8,7 +8,7 @@ import CardChrome from "./CardChrome.vue";
 import PeriodPicker from "../PeriodPicker.vue";
 import CompanyTag from "../CompanyTag.vue";
 import SideHandles from "./SideHandles.vue";
-import KindChip from "./KindChip.vue";
+import KindTab from "./KindTab.vue";
 import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 import { cardSize as vCardSize } from "../cardSize";
@@ -130,11 +130,11 @@ function toggleViz() {
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-card-size="{ kind: 'compare' }" v-if="card" class="card cmp" :data-k="chip.family" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
+    <header class="drag-handle"><KindTab :chip="chip" /><CardCompany :card="card" />
       <div class="t">
         <b v-if="res">{{ plain ? "표 모음" : "계정 대응 비교" }}: {{ res.groups.map((g) => g.company + " " + g.basis).join(" vs ") }}</b>
         <b v-else>계정 대응 비교</b>
-        <small><span class="klbl">{{ chip.label }}</span> · {{ sub || "단위 억원" }}</small>
+        <small>{{ sub || "단위 억원" }}</small>
       </div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>
     </header>

@@ -221,51 +221,9 @@
   text-overflow: ellipsis;
 }
 
-/* 카드 종류 칩(#689): 30px 둥근 칩 = 종류 아이콘 + 종류색 틴트. 종류 이름은 부제 첫머리(.klbl)에 종류색 bold로 */
-.kchip {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--kf) var(--card-kind-tint), transparent);
-  color: var(--k);
-}
-
-.kchip svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* 카드 머리 회사 태그(#689): 칩 옆의 작은 회사색 태그. 색은 회사색(.co-tag[data-co]), 글자는 회사색 50% + 제목색 50%로 AA(5:1 이상)를 맞춘다.
- * 3사 · 회사 없음은 중립색. 종류 칩보다 작게(18px, 11px) 둔다 */
-.kco {
-  flex: none;
-  display: inline-flex;
-  gap: var(--space-1);
-}
-
-.kco .co-tag {
-  height: 18px;
-  padding: 0 6px 1px;
-  font-size: 11px;
-  font-weight: var(--weight-bold);
-  background: var(--state-chip);
-  color: var(--text-secondary);
-}
-
-.kco .co-tag[data-co="SKT"] { color: color-mix(in srgb, var(--chart-1) 50%, var(--text-strong)); }
-.kco .co-tag[data-co="KT"] { color: color-mix(in srgb, var(--chart-2) 50%, var(--text-strong)); }
-.kco .co-tag[data-co="LGU+"] { color: color-mix(in srgb, var(--company-lgu) 50%, var(--text-strong)); }
-.kco .co-tag[data-co="SKB"] { color: color-mix(in srgb, var(--chart-4) 50%, var(--text-strong)); }
-
-/* 카드 윗선(#689): 모든 카드 맨 위에 종류 계열색(fill) 3px 띠. #560의 "상단 선 없음"을 소유자 결정으로 되돌림.
- * 카드 overflow가 둥근 모서리로 잘라 주므로 테두리 안쪽 맨 위에 둔다. 머리(sticky)보다 위 */
+/* 카드 윗선 + 종류 탭(#689, 소유자 결정: #560의 "상단 선 없음"을 되돌림). 카드 맨 위 3px 선을 종류 색(--k: 글자 대비를 맞춘 계열색)으로 긋고,
+ * 왼쪽 끝은 선이 아래로 내려온 폴더 탭 모양(.ktab)이다. 탭 안에 종류 이름이 카드 면색 글자로 들어간다(라이트: 흰 글자 + 진한 계열색, 다크: 어두운 글자 + 밝은 계열색, 대비 5:1 이상).
+ * 카드의 overflow가 둥근 모서리를 잘라 준다. 머리(sticky)보다 위(z-index 3), 클릭은 막지 않는다 */
 .cview .card[data-k] {
   position: relative;
 }
@@ -275,20 +233,44 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 3px;
-  background: var(--kf);
+  background: var(--k);
   z-index: 3;
   pointer-events: none;
 }
 
-/* 사내 자료는 반전(검정 바탕 + 카드색 아이콘) */
-.kchip[data-k="int"] {
-  background: var(--card-kind-int-fill);
+.ktab {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 1px 12px 0 14px;
+  border-radius: 0 0 var(--radius-md) 0;
+  background: var(--k);
   color: var(--card-bg);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 탭 아래로 머리 내용이 시작한다 */
+.cview .card[data-k] > header {
+  padding-top: 30px;
 }
 
 .card > header .t small .klbl {
-  color: var(--k);
-  font-weight: var(--weight-bold);
+  display: none;
+}
+
+/* 카드 머리 회사 태그(#689): 자료 검색(공시 · 뉴스 결과)과 왼쪽 패널이 쓰는 CompanyTag(.co-tag[data-co])를 그대로 쓴다. 모양 · 색 · 크기를 따로 두지 않고 가로 배치만 한다 */
+.kco {
+  flex: none;
+  display: inline-flex;
+  gap: var(--space-1);
 }
 
 .card > header label {
