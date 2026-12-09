@@ -1003,7 +1003,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ### 7.9 요약 [현재] (#630)
 
-> **바뀜(#663, 요약 Agent 재설계 #660)**: 시작 요청에 `instruction`을 받지 않는다. 보내도 무시하고 비거나 길어도 거절하지 않으며, 새 실행의 `instruction`은 `null`이다(목록 · 하나도 `null`, 예전 실행만 값이 있음). 결과 `schemaVersion: 2`는 `summary.claims`가 없고 차트를 주장과 잇지 않는다(`claimIndexes`를 보지 않음). 예전(1) 결과는 저장된 그대로 돌려준다. 목록 `title`은 제목, 없으면 첫 주장, 둘 다 없으면 "근거 요약"이다. 고른 애널리스트 Agent 카드(7.10)는 근거 범위에서 뺀다. 아래 본문 중 지시 길이 확인과 `claims` 재확인은 예전(1) 결과에만 해당한다. 결과 칸 일부(`gaps` 등)는 #660에서 정한다. 결정 이유는 `analyst-view.md` 3장.
+> **바뀜(#663, 요약 Agent 재설계 #660)**: 시작 요청에 `instruction`을 받지 않는다. 보내도 무시하고 비거나 길어도 거절하지 않으며, 새 실행의 `instruction`은 `null`이다(목록 · 하나도 `null`, 예전 실행만 값이 있음). 결과 `schemaVersion: 2`는 `summary.claims`가 없고 차트를 주장과 잇지 않는다(`claimIndexes`를 보지 않음). 예전(1) 결과는 저장된 그대로 돌려준다. 목록 `title`은 제목, 없으면 첫 주장, 둘 다 없으면 "근거 요약"이다. 고른 애널리스트 Agent 카드(7.10)는 근거 범위에서 뺀다. 아래 본문 중 지시 길이 확인과 `claims` 재확인은 예전(1) 결과에만 해당한다. 결과 칸 일부(`gaps` 등)는 #660에서 정한다. 결과 `schemaVersion: 3`(AI 인사이트, #718)은 `summary.insights[]`가 더해지고, 아래 "저장 때 cite 재확인"의 인사이트 규칙을 거친다. 결정 이유는 `analyst-view.md` 3장.
 
 캔버스에서 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다(AI 요약 카드). 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, job-shell 호출 계약은 `ai-contract.md` 2.18, 요약 카드는 `canvas.md` D32. research는 결과만 저장하고 캔버스에 쓰지 않는다. 부른 쪽(화면, stella)이 끝난 뒤 `add_summary`(다시 생성은 `update_summary`)와 근거 선 `add_link`를 한 묶음으로 보낸다(5장).
 
@@ -1045,7 +1045,8 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드, 뉴스 `[news:{articleId}]`는 같은 기사의 고른 뉴스 카드이고 `cardId`가 그 카드(#703))이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
 - `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
 - `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
-- `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
+- `summary.insights[]`(결과 v3, #718): 항목 `{ key, text, cites[] }`마다 `cites`와 `text` 안의 cite를 합쳐 하나 이상이고 **모두** 위에서 남은 근거여야 남는다. 하나라도 어긋나거나 모양이 틀리면(`text`가 비었거나 `cites`가 목록이 아님) **그 항목만** 뺀다. 인사이트는 부가 칸이라 본문과 달리 결과를 실패시키지 않는다. 뺀 항목 수는 research가 `result.meta.droppedInsightCount`에 적는다(v3만. agent가 지운 인사이트 문장 수는 `meta.blankedInsights`). 칸이 없으면 빈 목록, 목록이 아니면 비우고 1로 센다. 인사이트 항목 수는 `droppedCiteCount`에 더하지 않는다.
+- `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고(research가 더한 `droppedInsightCount` 포함) 응답에 싣는다.
 
 **저장 때 차트 재확인** (`SummaryCharts`, 설계 7.3 "research가 `charts[]`에 하는 확인")
 

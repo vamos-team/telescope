@@ -682,7 +682,7 @@ def register(registry: PipelineRegistry) -> None:
 
 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 요약 카드는 `canvas.md` D32.
 
-> **바뀜(#663, 요약 Agent 재설계 #660)**: `instruction`은 선택 칸이고 research는 보내지 않는다(`null`). 예전 요청이 보내도 거절하지 않고 payload에 두며 agent는 읽지 않는다. 결과 확인은 `schemaVersion` 1·2를 모두 받는다. 2는 `summary.claims`가 없고, 차트의 `claimIndexes`도 보지 않는다. 가짜 모드와 research 스텁은 2를 돌려준다. 뉴스 근거 `[news:{articleId}]`는 같은 기사의 고른 뉴스 카드 근거면 research가 인정한다(#703, C10 뉴스). 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한다. 그 전까지 research는 `gaps`가 있으면 그대로 저장한다. 아래 본문 중 `instruction` 확인(1~2,000자)과 가짜 모드의 주장은 이 변경 전 내용이다. 결정 이유는 `analyst-view.md` 3장.
+> **바뀜(#663, 요약 Agent 재설계 #660)**: `instruction`은 선택 칸이고 research는 보내지 않는다(`null`). 예전 요청이 보내도 거절하지 않고 payload에 두며 agent는 읽지 않는다. 결과 확인은 `schemaVersion` 1·2·3을 모두 받는다. 2는 `summary.claims`가 없고, 차트의 `claimIndexes`도 보지 않는다. 3(AI 인사이트, #718)은 2에 `summary.insights[]`(`{ key, text, cites[] }`, 0~3개)와 `meta.blankedInsights`·`meta.opinionLines`가 더해진다. research는 인사이트 cite를 본문 근거와 같은 규칙으로 다시 보고 어긋난 항목만 뺀다(`api-spec.md` 7.9). 가짜 모드와 research 스텁은 3을 돌려준다(인사이트는 빈 목록). 뉴스 근거 `[news:{articleId}]`는 같은 기사의 고른 뉴스 카드 근거면 research가 인정한다(#703, C10 뉴스). 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한다. 그 전까지 research는 `gaps`가 있으면 그대로 저장한다. 아래 본문 중 `instruction` 확인(1~2,000자)과 가짜 모드의 주장은 이 변경 전 내용이다. 결정 이유는 `analyst-view.md` 3장.
 
 - 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
 - 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
@@ -690,7 +690,7 @@ def register(registry: PipelineRegistry) -> None:
 - **요청 확인**(어긋나면 `422`): `instruction`은 앞뒤 공백을 지운 뒤 1~2,000자, `selectedCardIds`는 1~50개·중복 없음·모두 `canvas.cards`의 `id`에 있어야 한다. 허용 문서는 분석과 같은 규칙(기준 시점 뒤 발행 금지, 예산서 하나까지, 중복 금지, 공용 문서면 판과 `embed` 필요)이다. research가 같은 조건을 먼저 확인해 화면에 `400 C001`로 돌려준다.
 - **결과 확인**(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)과 `summary`(객체)가 있어야 한다. 칸별 확인, cite 재확인(C6·C9·C10), 차트 재확인은 research가 저장할 때 한다(`api-spec.md` 7.9). 차트 칸이 목록이 아니거나 어긋나도 작업을 실패시키지 않고 research가 그 차트만 뺀다(주장·본문은 살린다).
 - **시간 상한** `SUMMARY_TIMEOUT_SECONDS`(기본 300초, 카드 구성과 같은 임시 값). 넘기면 `FAILED`.
-- **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만들고(발행일은 기준 시점), 뉴스·요약 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 요약")과 `charts`(빈 목록)도 채운다. 가짜임을 `gaps`·`meta.warnings`에 밝힌다(`fake_summary_result`). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+- **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 문장을 본문에 쓰고(발행일은 기준 시점), 뉴스·요약·애널리스트 Agent 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 요약"), `charts`·`insights`(빈 목록)도 채운다. 가짜임을 `meta.warnings`에 밝힌다(`fake_summary_result`, v3 #718). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
 - **등록**: 실제 모드는 ai 등록 함수(`summary/register.py`)가 `JobType.SUMMARY`가 있으면 붙인다(설계 7.1). 붙이지 않으면 `501`.
 - **배포에서 실제로 도는 조건**: agent가 `PIPELINE_MODE=real`, `PIPELINE_ENTRYPOINT=prediction.register:register`(이 함수가 정리 등록을 부른다)이고, 이미지에 `JobType.SUMMARY`와 `services/agent/summary`가 함께 있으며, `OPENAI_API_KEY`가 있어야 한다(없으면 기동 실패). research는 `AI_SERVICE_MODE=http`여야 한다. 전용 실행 자리 `SUMMARY_CONCURRENT_JOBS`(기본 2). 로컬 compose와 함께 `ai-server-design.md` 2.6.3에 정리했다.
 
