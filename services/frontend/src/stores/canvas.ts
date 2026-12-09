@@ -1,6 +1,6 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
-import { acceptHMRUpdate, defineStore } from "pinia";
+import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { resetChartSpecs } from "../local/chartSpec";
@@ -45,6 +45,7 @@ type UndoOp =
 type UndoEntry = UndoOp[];
 let undoStack: UndoEntry[] = [], redoStack: UndoEntry[] = [];
 let openEntry: UndoEntry | null = null;  // 지금 동기 실행에서 쌓는 항목
+let autoFlushHold = 0;  // 0보다 크면 조작마다 잡는 자동 저장(150ms)을 미룬다. AI 카드 구성이 놓기부터 정렬까지를 한 번에 저장할 때 쓴다(#712)
 let recordPaused = false;  // 되돌리기 · 다시 실행 · 선 다시 잇기 중에는 기록하지 않는다
 let replayEntry: UndoEntry | null = null;
 const undoSent = new Map<CanvasEvent, UndoEntry>();  // 되돌리기로 보낸 이벤트 → 항목(서버가 거절하면 기록에서 뺀다)
@@ -575,7 +576,22 @@ export const useCanvas = defineStore("canvas", {
       if (ACT[e.type]) this.activity.unshift({ author: this.author, text: ACT[e.type] + (e.card_id ? ` (${e.card_id})` : ""),
         time: new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) });
       clearTimeout(this.timer);
-      this.timer = window.setTimeout(() => { this.flush().catch((err) => console.error(err)); }, 150); // 드래그 등 연속 조작은 묶어서 전송
+      if (!autoFlushHold) this.timer = window.setTimeout(() => { this.flush().catch((err) => console.error(err)); }, 150); // 드래그 등 연속 조작은 묶어서 전송
+    },
+    /**
+     * 자동 저장을 미룬다(#712). 미루는 동안 쌓인 조작은 부른 쪽이 flush로 보내고 결과를 처리한다.
+     * 반드시 releaseAutoFlush와 짝으로 부른다
+     */
+    holdAutoFlush() {
+      autoFlushHold++;
+      clearTimeout(this.timer);
+    },
+    /** 미룬 자동 저장을 푼다. 아직 보내지 않은 조작이 있으면 평소처럼 150ms 뒤 보낸다 */
+    releaseAutoFlush() {
+      autoFlushHold = Math.max(0, autoFlushHold - 1);
+      if (autoFlushHold || (!this.queue.length && !outbox?.pending)) return;
+      clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => { this.flush().catch((err) => console.error(err)); }, 150);
     },
     /** 대기 중인 조작을 보낸다. 남김없이 반영했으면 true (분석은 false면 시작하지 않는다). */
     async flush(): Promise<boolean> {
@@ -1776,4 +1792,10 @@ export const useCanvas = defineStore("canvas", {
   },
 });
 
-if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));
+if (import.meta.hot) {
+  // 브랜치 전환처럼 App.vue와 이 파일이 함께 바뀌면 vite가 App.vue 업데이트에서 새 모듈을 먼저 읽고 옛 모듈의 콜백을 지운다.
+  // 새 모듈의 useCanvas는 Pinia를 모르므로 acceptHMRUpdate가 그냥 끝나고 열린 탭의 스토어에 새 함수가 붙지 않는다(#712).
+  // hot.data는 모듈 판이 바뀌어도 남으므로 여기 Pinia를 미리 넣어 둔다
+  import.meta.hot.data.pinia ??= getActivePinia();
+  import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));
+}

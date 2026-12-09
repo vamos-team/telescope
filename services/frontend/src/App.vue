@@ -699,19 +699,96 @@ function finalizePromptPlacement(
     reason: r.reason,
   }));
   showPromptResult({ summary, reasons });
-  // 저장한 뒤 화면에 그려진 실제 크기로 새 묶음(프롬프트 메모 포함)만 자동 배치 규칙으로 다시 놓는다(#677).
-  // 놓기 전 크기는 추정값이라 카드가 겹칠 수 있다. 사용자가 놓은 기존 카드는 움직이지 않는다
-  const placed = applied.memoId ? [applied.memoId, ...applied.cardIds] : applied.cardIds;
+  // 정렬은 저장 전에 끝났다(settlePromptPlacement). 여기서는 새 묶음을 화면에 맞춰 보여 주고, 저장 뒤 커진 카드만 살핀다
+  const placed = promptPlacedIds(applied);
   setTimeout(() => {
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
     flow.updateNodeInternals();
-    layoutCards(placed);
-    setTimeout(() => {
-      if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-      flow.updateNodeInternals();
-      flow.fitView({ nodes: placed, padding: 0.25, duration: 300, maxZoom: 1.1 });
-    }, 200); // ponytail: Vue Flow가 옮긴 위치를 반영할 때까지 고정 지연(자동 배치와 같은 값)
-  }, 200);
+    flow.fitView({ nodes: placed, padding: 0.25, duration: 300, maxZoom: 1.1 });
+  }, 200); // ponytail: Vue Flow가 옮긴 위치를 반영할 때까지 고정 지연(자동 배치와 같은 값)
+  resettleAfterSave(placed, sid, cid);
+}
+type SizeMap = Map<string, { width: number; height: number }>;
+/** 저장 전 정렬에 쓴 카드 크기(묶음 ID 목록 → 크기). 저장 뒤 크기가 바뀌었는지 견줄 때 쓴다(#712) */
+const settledSizes = new Map<string, SizeMap>();
+function measuredSizes(ids: string[]): SizeMap {
+  const out: SizeMap = new Map();
+  for (const id of ids) {
+    const d = flow.findNode(id)?.dimensions;
+    if (d && d.width > 0) out.set(id, { width: d.width, height: d.height });
+  }
+  return out;
+}
+function sameSizes(a: SizeMap, b: SizeMap): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, s] of a) {
+    const t = b.get(id);
+    if (!t || Math.abs(t.width - s.width) > 1 || Math.abs(t.height - s.height) > 1) return false;
+  }
+  return true;
+}
+/**
+ * 저장 뒤 크기가 바뀐 카드가 있으면 새 묶음을 한 번만 다시 정렬하고 저장한다(#712).
+ * 비교 카드는 저장해야 결과 표를 계산하므로, 저장 전 정렬은 안내 문구 높이로 놓는다. 결과 표가 그려져 커지면 여기서 맞춘다.
+ * 저장 전 정렬을 못 했으면(크기 재기 시간 초과) 크기가 자리 잡은 뒤 한 번 정렬한다.
+ * 그사이 사용자가 묶음의 카드를 옮겼거나 4초 안에 크기가 자리 잡지 않으면 그대로 둔다.
+ */
+function resettleAfterSave(placed: string[], sid: string, cid: string) {
+  const key = placed.join(",");
+  const used = settledSizes.get(key);
+  settledSizes.delete(key);
+  const posOf = () => new Map(cv.cards.filter((c) => placed.includes(c.id)).map((c) => [c.id, `${c.x},${c.y}`]));
+  const startPos = posOf();
+  const deadline = performance.now() + 4000;
+  let prev = measuredSizes(placed);
+  let stable = 0;
+  const tick = () => {
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    const pos = posOf();
+    if ([...startPos].some(([id, p]) => pos.get(id) !== p)) return;  // 사용자가 옮겼거나 지웠다
+    const now = measuredSizes(placed);
+    stable = sameSizes(now, prev) ? stable + 1 : 0;
+    prev = now;
+    if (now.size === placed.length && stable >= 2 && (!used || !sameSizes(now, used))) {
+      flow.updateNodeInternals(placed);
+      layoutCards(placed);
+      cv.flush().catch((err) => console.error(err));
+      setTimeout(() => {
+        if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+        flow.fitView({ nodes: placed, padding: 0.25, duration: 300, maxZoom: 1.1 });
+      }, 200);
+      return;
+    }
+    if (performance.now() < deadline) setTimeout(tick, 150);
+  };
+  setTimeout(tick, 150);
+}
+/** AI 카드 구성으로 새로 놓은 묶음(프롬프트 메모 포함, #677) */
+function promptPlacedIds(applied: ApplyPromptLayoutResult): string[] {
+  return applied.memoId ? [applied.memoId, ...applied.cardIds] : applied.cardIds;
+}
+/**
+ * 새 묶음만 화면에 그려진 실제 크기로 자동 배치 규칙에 맞춰 다시 놓는다(#677). 저장하기 전에 부른다(#712):
+ * 놓기 전 크기는 추정값이라 저장을 기다리는 동안 겹친 배치가 보이고, 저장 뒤에 놓으면 그 사이 화면을 떠났을 때 정렬이 빠진다.
+ * 옮긴 자리는 settle로 같은 저장 묶음에 실리고 되돌리기 기록에는 남지 않는다(#614). 사용자가 놓은 기존 카드는 움직이지 않는다.
+ *
+ * @returns 정렬했으면 true. 제한 시간 안에 크기를 재지 못했거나 화면을 떠났으면 false(추정 크기 배치를 그대로 둔다)
+ */
+async function settlePromptPlacement(applied: ApplyPromptLayoutResult, stillSame: () => boolean): Promise<boolean> {
+  const placed = promptPlacedIds(applied);
+  if (!placed.length) return false;
+  await nextTick();
+  const measured = () => placed.every((id) => (flow.findNode(id)?.dimensions.width ?? 0) > 0);
+  const deadline = performance.now() + 1500;
+  while (!measured() && performance.now() < deadline) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (!stillSame()) return false;
+  }
+  if (!stillSame() || !measured()) return false;
+  flow.updateNodeInternals(placed);
+  settledSizes.set(placed.join(","), measuredSizes(placed));
+  layoutCards(placed);
+  return true;
 }
 /**
  * 카드 구성 추천 문장을 채운다. 입력창이 비었거나 지난 추천 그대로일 때만 바꾼다(사용자가 고친 문장은 지우지 않는다).
@@ -1060,6 +1137,7 @@ async function submitPrompt() {
   const sid = cv.sessionId;
   const cid = cv.canvasId;
   const stillSame = () => !ctl.signal.aborted && cv.sessionId === sid && cv.canvasId === cid;
+  let held = false;
 
   try {
     const plan = await requestPromptLayout(cid, text, {
@@ -1080,6 +1158,9 @@ async function submitPrompt() {
       return;
     }
 
+    // 놓기부터 정렬까지 자동 저장을 미루고 아래 flush 한 번으로 보낸다. 결과(성공 · 다시 저장)는 이 흐름이 처리한다(#712)
+    cv.holdAutoFlush();
+    held = true;
     const applied = await applyPromptLayout(cv, plan, {
       existingRects: () => cv.cards.map((c) => {
         const s = nodeSize(c.id, c.kind);
@@ -1098,6 +1179,8 @@ async function submitPrompt() {
       return;
     }
 
+    await settlePromptPlacement(applied, stillSame);
+    if (!stillSame()) return;
     const saved = await cv.flush();
     if (!stillSame()) return;
     if (!saved) {
@@ -1120,6 +1203,7 @@ async function submitPrompt() {
     promptOpen.value = true;
     promptFeedback.value = { kind: "error", text: promptLayoutErrorMessage(err) };
   } finally {
+    if (held) cv.releaseAutoFlush();
     if (promptCtl === ctl) {
       promptCtl = null;
       promptBusy.value = false;
@@ -1138,6 +1222,7 @@ async function retryPromptAction() {
   const sid = cv.sessionId;
   const cid = cv.canvasId;
   const stillSame = () => cv.sessionId === sid && cv.canvasId === cid;
+  let held = false;
 
   promptBusy.value = true;
   promptFeedback.value = null;
@@ -1158,6 +1243,8 @@ async function retryPromptAction() {
     // 4xx 거절로 묶음이 버려진 경우: 서버 상태로 정리한 뒤 같은 배치안을 다시 적용·저장한다
     if (SYNC_MODE === "server") await cv.reloadFromServer();
     if (!stillSame()) return;
+    cv.holdAutoFlush();  // 다시 놓기부터 정렬까지 한 번에 저장한다(#712)
+    held = true;
     const applied = await applyPromptLayout(cv, pending.plan, {
       existingRects: () => cv.cards.map((c) => {
         const s = nodeSize(c.id, c.kind);
@@ -1165,6 +1252,8 @@ async function retryPromptAction() {
       }),
       isStillValid: stillSame,
     });
+    if (!stillSame()) return;
+    await settlePromptPlacement(applied, stillSame);
     if (!stillSame()) return;
     const saved = await cv.flush();
     if (!stillSame()) return;
@@ -1182,6 +1271,7 @@ async function retryPromptAction() {
     }
     finalizePromptPlacement(pending.plan, applied, sid, cid);
   } finally {
+    if (held) cv.releaseAutoFlush();
     promptBusy.value = false;
   }
 }

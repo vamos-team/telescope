@@ -455,6 +455,40 @@ describe("promptLayout", () => {
     for (const id of res.cardIds) expect(positions.get(id)!.x).toBeGreaterThanOrEqual(memoRight + LAYOUT_COL_GAP);
   });
 
+  // ---- 문서 카드 추정 크기(#712): 첫 배치가 실제 크기와 가깝게 ----
+  it("estimates report doc cards (dart, ir, prelim) at their real size and news smaller", () => {
+    const doc = { key: "p1", kind: "doc" as const, documentId: "41" };
+    for (const kind of ["dart", "ir", "prelim"] as const) {
+      expect(estimatePromptCardSize(doc, null, kind)).toEqual({ width: 620, height: 640 });
+    }
+    expect(estimatePromptCardSize(doc, null, "news")).toEqual({ width: 360, height: 360 });
+    // 메타를 못 읽어도 뉴스 문서 ID면 뉴스 크기
+    expect(estimatePromptCardSize({ ...doc, documentId: "news:abc" })).toEqual({ width: 360, height: 360 });
+    expect(estimatePromptCardSize(doc, null, "internal")).toEqual({ width: 360, height: 340 });
+    expect(estimatePromptCardSize(doc)).toEqual({ width: 360, height: 340 });
+  });
+
+  it("stacks report doc cards by their real height so the first placement does not overlap", async () => {
+    const { cv, calls, positions } = memoCanvas();
+    const plan = {
+      prompt: "SKT 해킹 사태 관련 공시와 뉴스",  // 메모가 세 문서를 이어 한 열에 쌓인다
+      cards: [
+        { key: "p1", kind: "doc" as const, documentId: "41" },
+        { key: "p2", kind: "doc" as const, documentId: "42" },
+        { key: "p3", kind: "doc" as const, documentId: "news:abc" },
+      ],
+      links: [],
+      warnings: [],
+    };
+    const kinds: Record<string, "dart" | "ir" | "news"> = { "41": "dart", "42": "ir", "news:abc": "news" };
+    await applyPromptLayout(cv, plan, { existingRects: [], hasDoc: () => true, docKind: (id) => kinds[id] });
+    const ys = calls.filter((c) => c.startsWith("doc:")).map((c) => positions.get(c.split(":")[1])!.y);
+    expect(ys).toHaveLength(3);
+    // 같은 열에 쌓이는 보고서형 문서는 실제 높이(640) 이상 떨어진다
+    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(640 + LAYOUT_GAP);
+    expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(640 + LAYOUT_GAP);
+  });
+
   it("does not add a prompt memo when no card could be placed or no prompt is given", async () => {
     const none = memoCanvas();
     const empty = await applyPromptLayout(none.cv, { ...NEWS_PLAN, cards: [NEWS_PLAN.cards[2]], links: [] }, {

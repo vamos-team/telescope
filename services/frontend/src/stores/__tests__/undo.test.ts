@@ -173,3 +173,21 @@ it("단축키: 입력 중에는 캔버스 되돌리기가 끼어들지 않는다
   expect(undoShortcut(k({ ctrlKey: true }), true)).toBeNull();
   expect(undoShortcut(k({}), false)).toBeNull();
 });
+
+it("자동 저장을 미루는 동안에는 조작마다 저장 타이머를 잡지 않고, 풀면 남은 조작을 한 번 보낸다(#712)", () => {
+  const timers: number[] = [];
+  vi.stubGlobal("window", { setTimeout: (_fn: () => void, ms: number) => { timers.push(ms); return timers.length; } });
+  const cv = setup();
+  cv.holdAutoFlush();
+  cv.addDash("opi", { x: 10, y: 10 });
+  cv.settle("a", 30, 30);
+  expect(timers).toEqual([]);  // 놓기 · 정렬 중에는 자동 저장이 나가지 않는다
+  cv.releaseAutoFlush();
+  expect(timers).toEqual([150]);  // 남은 조작은 평소처럼 한 번 보낸다
+  cv.queue = [];
+  cv.holdAutoFlush();
+  cv.releaseAutoFlush();
+  expect(timers).toEqual([150]);  // 보낼 조작이 없으면 타이머를 잡지 않는다
+  cv.move("a", 40, 40);
+  expect(timers).toEqual([150, 150]);  // 푼 뒤에는 평소대로
+});
