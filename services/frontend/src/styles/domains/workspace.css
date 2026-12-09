@@ -783,7 +783,7 @@
   overflow: hidden;
 }
 
-.vue-flow__node .card[style*="height"] > :is(header, footer, .nimg, .cmemo) {
+.vue-flow__node .card[style*="height"] > :is(header, footer, .nimg, .cmemo, .doc-rest:not(.card-body)) {
   flex: none;
 }
 
@@ -807,11 +807,6 @@
   height: auto !important;
   max-height: none !important;
   overflow: visible !important;
-}
-
-/* 문서 카드의 보고서 아래 요소(수치 표 등)는 본문이 아니다. 보고서가 없는 문서는 이 묶음이 본문이다 */
-.card .doc-rest:not(.card-body) {
-  display: contents;
 }
 
 .card.memo .co,

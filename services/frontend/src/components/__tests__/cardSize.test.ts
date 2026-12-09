@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_MAX_W, DOC_REPORT_MAX_W, clampSize, fitToMax, maxWidthOf, readMax } from "../cardSize";
+import { CARD_MAX_H_CAP, CARD_MAX_W, DOC_REPORT_MAX_W, cardFixedHeight, clampSize, fitToMax, maxHeightOf, maxWidthFor, maxWidthOf, readMax } from "../cardSize";
 
 describe("카드 크기 제한(#691)", () => {
   it("끌어 정한 크기는 최소~최대 안으로 맞춘다", () => {
@@ -38,5 +38,31 @@ describe("카드 크기 제한(#691)", () => {
     const fake = (v: string) => ({ getPropertyValue: () => v }) as unknown as CSSStyleDeclaration;
     expect(readMax(fake(""), "--card-max-h")).toBe(Number.POSITIVE_INFINITY);
     expect(readMax(fake(" 420px"), "--card-max-h")).toBe(420);
+  });
+
+  it("내용이 아주 짧아도 최대 높이는 최소 높이보다 작아지지 않는다(끌 때 깜빡이지 않게)", () => {
+    const minH = 190;  // 머리 + 꼬리 + 본문 최소 60
+    const max = maxHeightOf(120, minH);
+    expect(max).toBe(minH);
+    expect(clampSize(150, minH, max)).toBe(minH);
+    expect(fitToMax(minH, max)).toBe(minH);  // 지시자가 현재 높이(최소)를 다시 줄이지 않는다
+  });
+
+  it("최대 높이는 내용 높이를 따르되 상한을 넘지 않는다", () => {
+    expect(maxHeightOf(400, 190)).toBe(400);
+    expect(maxHeightOf(5000, 190)).toBe(CARD_MAX_H_CAP);
+  });
+
+  it("처음부터 상수보다 넓은 카드(열이 많은 표)는 그 폭까지 허용한다", () => {
+    expect(maxWidthFor(900, 700)).toBe(900);
+    expect(maxWidthFor(900, 1100)).toBe(1100);
+    expect(clampSize(1100, 340, maxWidthFor(900, 1100))).toBe(1100);  // 끌기 시작해도 줄지 않는다
+  });
+
+  it("고정 부분 높이는 머리 · 꼬리 · 카드 메모 · 보고서 문서의 수치 표 묶음만 센다", () => {
+    const part = (cls: string, h: number) => ({ offsetHeight: h, matches: (sel: string) => sel.split(", ").some((q) => q.replace(/^\./, "").replace(":not(.card-body)", "") === cls) && !(cls === "card-body") });
+    const card = { children: [part("header", 40), part("card-body", 300), part("doc-rest", 70), part("footer", 30), part("cmemo", 20)] } as unknown as HTMLElement;
+    // .card-body는 본문이라 세지 않는다. .doc-rest는 :not(.card-body)로 세고, .cmemo · header · footer도 센다
+    expect(cardFixedHeight(card)).toBe(40 + 70 + 30 + 20);
   });
 });
