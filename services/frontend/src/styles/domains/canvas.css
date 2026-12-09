@@ -1963,6 +1963,11 @@ tr:hover .rm {
   max-width: calc(100% - var(--space-6));
 }
 
+/* 따라가는 중에는 상단 가운데 알약(.follow-chip)과 겹치지 않게 내린다(.selbar와 같은 높이) */
+.flow-wrap.following .vue-flow__panel.err-panel {
+  margin-top: 56px;
+}
+
 .flow-wrap .vue-flow__panel.err-panel .nbanner--toast {
   max-width: min(560px, 100%);
 }
