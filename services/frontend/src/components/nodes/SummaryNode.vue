@@ -15,6 +15,7 @@ import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
 import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void; onFocus?: (id: string, cite?: string) => void; onRegenerate?: (id: string) => void } }>();
@@ -44,7 +45,7 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <!-- 노란 글로우: 카드 뒤에 깔린 층의 투명도만 천천히 바꾼다(카드를 고르거나 근거 이동으로 강조한 동안에는 끈다) -->
   <span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />
-  <section v-if="card" class="card summary" aria-label="AI 요약 카드" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'summary' }" v-if="card" class="card summary" aria-label="AI 요약 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
       <KindChip :chip="chip" /><CardCompany :evidence="evCards" />

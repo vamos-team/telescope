@@ -14,6 +14,7 @@ import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
 import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
@@ -77,7 +78,7 @@ const noteId = (n: string) => api.noteTable(t.value!.rcept_no, n);
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'table' }" v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
       <template v-if="t"><KindChip :chip="chip" /><CardCompany :card="card" /><div class="t"><b>{{ titleInfo!.name }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ companyLabel(t.company) }} · {{ cardSub }}</small></div>

@@ -7,6 +7,7 @@ import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
 import { cardChip } from "../cardKind";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
@@ -23,7 +24,7 @@ const own = computed(() => cv.ownsMemo(card.value.authorId, card.value.author));
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" memo @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card memo drag-handle" data-src="memo" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'memo' }" v-if="card" class="card memo drag-handle" data-src="memo" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
       <KindChip :chip="chip" />

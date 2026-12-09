@@ -11,6 +11,7 @@ import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
 import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
@@ -127,7 +128,7 @@ function toggleViz() {
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="card" class="card cmp" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'compare' }" v-if="card" class="card cmp" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
       <div class="t">
@@ -137,6 +138,7 @@ function toggleViz() {
       </div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>
     </header>
+    <div class="card-body">
     <p v-if="!res" class="cempty" role="status">{{ loadError ? "원본 표를 불러오지 못했습니다." : "원본 표를 불러오는 중…" }}</p>
     <template v-else>
       <p v-if="loadError" class="cempty" role="status">원본 표를 불러오지 못했습니다.</p>
@@ -216,5 +218,6 @@ function toggleViz() {
         </button>
       </div>
     </template>
+    </div>
   </section>
 </template>

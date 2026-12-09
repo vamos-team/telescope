@@ -15,6 +15,7 @@ import KindChip from "./KindChip.vue";
 import CardCompany from "./CardCompany.vue";
 import { cardChip, MISSING_CHIP } from "../cardKind";
 import SideHandles from "./SideHandles.vue";
+import { cardSize as vCardSize } from "../cardSize";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
@@ -231,7 +232,7 @@ async function openStatements() {
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
+  <section v-if="d" v-card-size="{ kind: 'doc', report: hasSource }" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
     <SideHandles />
     <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
       <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
@@ -289,13 +290,15 @@ async function openStatements() {
         </article>
       </div>
     </template>
-    <p v-else-if="summary" class="sum">{{ summary }}</p>
+    <div class="doc-rest" :class="{ 'card-body': !hasSource }">
+    <p v-if="!hasSource && summary" class="sum">{{ summary }}</p>
 
     <table v-if="d.figures.length" class="g"><tbody>
       <tr v-for="(f, i) in d.figures" :key="i" :class="{ hl: myHighlight?.figureIdx === i }"><td>{{ f.label }}<small>{{ displayQuarter(f.period) }}</small></td>
         <td>{{ f.value.toLocaleString("ko-KR") }} {{ f.unit }}</td><td class="fid">f{{ i }}</td></tr>
     </tbody></table>
     <p v-if="stmtErr" class="stmt-err">{{ stmtErr }}</p>
+    </div>
     <footer><span class="tags"><span v-for="t in d.tags" :key="t" class="tag">{{ api.analysis.tag_names[t] ?? t }}</span></span>
       <span class="factions">
         <button v-if="rceptNo" type="button" class="nodrag act-btn" :disabled="stmtLoading" @click="openStatements">{{ stmtLoading ? "여는 중…" : "재무제표 보기" }}</button>
