@@ -5,15 +5,17 @@ from opentelemetry import trace
 
 from conftest import ANALYSIS_BODY, HEADERS, make_settings, registry_with, wait_for
 from job_shell.main import create_app
+from job_shell.metrics import CURRENT_JOB_TYPE
 
 TRACE_ID = 0x1234567890ABCDEF1234567890ABCDEF
 
 
-def test_job_keeps_the_trace_of_the_start_request(db_path):
+def test_job_keeps_the_trace_and_type_of_the_start_request(db_path):
     seen = {}
 
     def pipeline(ctx, payload):
         seen["pipeline"] = trace.get_current_span().get_span_context().trace_id
+        seen["job_type"] = CURRENT_JOB_TYPE.get()
         raise RuntimeError("실패")
 
     class Recorder(logging.Handler):
@@ -39,4 +41,4 @@ def test_job_keeps_the_trace_of_the_start_request(db_path):
     finally:
         logger.removeHandler(recorder)
 
-    assert seen == {"pipeline": TRACE_ID, "failure_log": TRACE_ID}
+    assert seen == {"pipeline": TRACE_ID, "job_type": "analysis", "failure_log": TRACE_ID}

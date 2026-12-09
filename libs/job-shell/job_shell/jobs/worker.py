@@ -14,7 +14,8 @@ from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
 from job_shell.jobs.registry import PipelineRegistry
 from job_shell.jobs.repository import JobRepository
-from job_shell.metrics import JOB_HELD_AFTER_TIMEOUT, JOB_QUEUE_DEPTH, JOB_RUN, JOB_RUNNING, JOB_WAIT
+from job_shell.metrics import (CURRENT_JOB_TYPE, JOB_HELD_AFTER_TIMEOUT, JOB_QUEUE_DEPTH, JOB_RUN, JOB_RUNNING,
+                               JOB_WAIT)
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,7 @@ class JobWorker:
     async def _execute(self, job: QueuedJob) -> None:
         """작업 전체를 요청의 추적에 이어 붙인다. 파이프라인 스레드와 실패 로그가 같은 추적 ID를 갖는다."""
         token = trace_context.attach(job.trace_parent)
+        CURRENT_JOB_TYPE.set(job.job_type.value)
         try:
             with trace.get_tracer(__name__).start_as_current_span(
                     f"job {job.job_type.value}", attributes={"job.id": job.context.job_id}, record_exception=False):
