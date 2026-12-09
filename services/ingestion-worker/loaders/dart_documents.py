@@ -9,7 +9,7 @@ import zipfile
 from datetime import timedelta
 from pathlib import Path
 
-from loaders import note_cells, repair
+from loaders import note_cells, repair, summaries
 from loaders.ir_documents import (COMPANIES, MODEL_ENV, ROOT, _collection, _env, _sha256, _write, changed,
                                   chunks, document_item, store)
 from parsers.encoder import ENCODER_VERSION, encode_or_fallback
@@ -38,12 +38,13 @@ _STRUCTURAL = ("Table", "Axis", "Domain", "Member", "LineItems")
 
 
 def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=tuple(COMPANIES),
-         model: str | None = None, log=print, statements_db=None) -> dict:
+         model: str | None = None, log=print, statements_db=None, summarizer=None) -> dict:
     model = model or _env(MODEL_ENV)
     if not model:
         raise RuntimeError(f"{MODEL_ENV}가 없습니다")
     collection = _collection(chroma or str(ROOT / "data/chroma"))
     done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "table_pointers": 0, "table_links": 0, "failed_docs": []}
+    jobs: list[tuple[dict, str]] = []
     con = _open(statements_db)
     try:
         for corp in corp_codes:
@@ -51,7 +52,9 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
                 try:
                     have = known(con, meta["rcept_no"]) if con else None
                     doc = _document(Path(raw_dir) / SOURCE / corp, meta, valid_to, Path(out_dir) / "dart" / corp, have)
-                    store(collection, doc, model, done, out_dir)
+                    item = store(collection, doc, model, done, out_dir)
+                    if item["ready"]:
+                        jobs.append((item, summaries.source_text(doc)))
                     done["table_pointers"] += len(doc["table_pointers"])
                     done["table_links"] += len(doc["table_links"])
                     log(f"{doc['document_key']}: 조각 {len(doc['chunks'])}개, 공시 표로 바꾼 표 {len(doc['table_pointers'])}개, "
@@ -67,6 +70,9 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
     finally:
         if con:
             con.close()
+    result = summaries.attach(jobs, out_dir, summarizer, log)
+    done["summaries"] = result["summaries"]
+    done["pending"] = len(result["summary_failed"])
     return done
 
 
@@ -289,7 +295,8 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "data/documents"))
     ap.add_argument("--chroma", default=_env("CHROMA_URL") or str(ROOT / "data/chroma"))
     a = ap.parse_args()
-    print(load(a.raw, a.out, a.chroma, a.corp_codes))
+    key = _env("OPENAI_API_KEY")
+    print(load(a.raw, a.out, a.chroma, a.corp_codes, summarizer=summaries.Summarizer(key) if key else None))
 
 
 if __name__ == "__main__":
