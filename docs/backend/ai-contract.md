@@ -446,7 +446,7 @@ backend                                   ai
 | C8 | 다시 보내기 | — | 실행 번호(`analysisRunId`, `predictionRunId`)를 멱등 키로 쓴다. 같은 번호로 다시 오면 job-shell은 처음 작업의 `jobId`를 돌려준다(2.13 적재와 같은 방식) | — |
 | C9 | 기준 시점 이후 재무 수치·표 근거 | (a) 읽을 때만 거름 (b) 저장할 때만 거름 (c) 둘 다 | **(c)** — 활성 판(C4)에는 기준 시점 이후에 발행된 공시(예: 5월의 1분기 실적)도 들어 있어서, 판 단위로는 기준 시점을 지킬 수 없다. **읽을 때** retrieval과 근거 줄 만들기가 기준 시점 이전 것만 쓰고, **저장할 때** research가 근거의 발행일을 다시 확인한다(아래 "기준 시점 필터"). 기준 시점은 `JobContext`에서 오고 LLM이 정하지 않는다 | (a): ai 쪽 실수를 서버가 다시 잡지 못한다 / (b): 미래 수치를 본 채 글(`note`·`insights`)을 쓸 수 있다 |
 | C10 | 근거 ID가 "있는 것"인지 어디까지 확인하나(C6) | 근거 종류별로 아래 | **표 셀 `[{tableId}#r{행}c{열}]`**: 스냅샷의 표 카드 중 `tableId`가 같고 행이 `rows`, 열이 `cols`에 있는 카드가 있으면 있음. 사용자가 고친 셀(`edits`)도 근거로 인정한다(캔버스에서 사람이 맞춘 값). 비교·시각화 카드는 원본 표 카드의 셀을 인용하므로 같은 규칙. **대시보드 `dash:{panelId}#…@{열}`**: 스냅샷에 그 `panel`의 대시보드 카드가 있으면 있음. 행 이름·열은 보지 않는다(캔버스에 패널 내용이 없다). **문서 `doc:{id}`·`doc:{id}#f{번호}`**: `id`는 문서 버전 번호(`documentVersionId`)이고 허용 문서에 있으면 있음. `#f{번호}`는 보지 않는다. 캔버스 문서 카드의 `docId`(문서 번호)와는 비교하지 않는다 (2026-11-30, #218) | 대시보드 행·열까지 확인: 패널 데이터를 따로 읽어야 해 MVP 범위를 넘는다 / 문서 번호로 확인: 같은 문서의 다른 버전을 구분하지 못한다 / 고친 셀 제외: 사용자가 맞춘 값을 근거로 쓸 수 없다 |
-| C10 (뉴스) | 뉴스 근거 `[news:{articleId}]`가 "있는 기사"인지 어떻게 확인하나 (#322) | (a) 형식과 발행일 ≤ 기준 시점만 확인 (b) 저장할 때 retrieval 기사 열기(`POST /internal/v1/news/articles/{articleId}`)로 존재와 기준 시점 확인 | **(a)로 시작하고, 필요하면 (b)를 더한다** (2026-12-07, 뉴스·시세 적재 담당과 합의). 뉴스는 허용 문서 목록에 없어 다른 근거처럼 목록으로 확인할 수 없다. 지금은 agent에 뉴스 경로가 없어 이 근거가 나오지 않으므로 경로를 붙일 때 구현한다. 근거의 `publishedDate`는 retrieval 응답의 발행일을 그대로 싣는다. 기사 ID는 판이 바뀌어도 retrieval이 별칭 표(`news.article_alias`)로 찾으므로 예전 판의 ID도 열린다. 구현 전까지 research는 뉴스 근거를 C6에 따라 범위 밖으로 빼고 저장한다 | (b)부터: 결과를 저장하는 트랜잭션 앞에 근거마다 외부 호출이 생기는데, 근거가 아직 나오지 않아 지금 필요하지 않다 / 확인 없이 인정: 없는 ID나 기준 시점 뒤 기사를 걸러내지 못한다 |
+| C10 (뉴스) | 뉴스 근거 `[news:{articleId}]`가 "있는 기사"인지 어떻게 확인하나 (#322) | (a) 형식과 발행일 ≤ 기준 시점만 확인 (b) 저장할 때 retrieval 기사 열기(`POST /internal/v1/news/articles/{articleId}`)로 존재와 기준 시점 확인 | **(a)로 시작하고, 필요하면 (b)를 더한다** (2026-12-07, 뉴스·시세 적재 담당과 합의). 뉴스는 허용 문서 목록에 없어 다른 근거처럼 목록으로 확인할 수 없다. 지금은 agent에 뉴스 경로가 없어 이 근거가 나오지 않으므로 경로를 붙일 때 구현한다. 근거의 `publishedDate`는 retrieval 응답의 발행일을 그대로 싣는다. 기사 ID는 판이 바뀌어도 retrieval이 별칭 표(`news.article_alias`)로 찾으므로 예전 판의 ID도 열린다. 요약(`SUMMARY`, #703)과 애널리스트 Agent(`ANALYST_VIEW`, #663)는 **같은 기사의 고른 뉴스 카드**(`docId` = `news:{articleId}`)가 있고 근거의 `cardId`가 그 카드이며 발행일 ≤ 기준 시점이면 인정한다. 둘러보기 연간(`ANALYST_INSIGHT`, #669)은 고른 카드가 없어 형식(16자리 16진수)과 발행일만 본다. 검토(`ANALYSIS`)는 아직 뉴스 근거를 C6에 따라 범위 밖으로 빼고 저장한다 | (b)부터: 결과를 저장하는 트랜잭션 앞에 근거마다 외부 호출이 생기는데, 근거가 아직 나오지 않아 지금 필요하지 않다 / 확인 없이 인정: 없는 ID나 기준 시점 뒤 기사를 걸러내지 못한다 |
 
 #### 기준 시점 필터 (C9)
 
@@ -662,7 +662,7 @@ def register(registry: PipelineRegistry) -> None:
 
 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 요약 카드는 `canvas.md` D32.
 
-> **바뀜(#663, 요약 Agent 재설계 #660)**: `instruction`은 선택 칸이고 research는 보내지 않는다(`null`). 예전 요청이 보내도 거절하지 않고 payload에 두며 agent는 읽지 않는다. 결과 확인은 `schemaVersion` 1·2를 모두 받는다. 2는 `summary.claims`가 없고, 차트의 `claimIndexes`도 보지 않는다. 가짜 모드와 research 스텁은 2를 돌려준다. 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한다. 그 전까지 research는 `gaps`가 있으면 그대로 저장한다. 아래 본문 중 `instruction` 확인(1~2,000자)과 가짜 모드의 주장은 이 변경 전 내용이다. 결정 이유는 `analyst-view.md` 3장.
+> **바뀜(#663, 요약 Agent 재설계 #660)**: `instruction`은 선택 칸이고 research는 보내지 않는다(`null`). 예전 요청이 보내도 거절하지 않고 payload에 두며 agent는 읽지 않는다. 결과 확인은 `schemaVersion` 1·2를 모두 받는다. 2는 `summary.claims`가 없고, 차트의 `claimIndexes`도 보지 않는다. 가짜 모드와 research 스텁은 2를 돌려준다. 뉴스 근거 `[news:{articleId}]`는 같은 기사의 고른 뉴스 카드 근거면 research가 인정한다(#703, C10 뉴스). 남은 결과 칸(`gaps`, 차트와 본문 연결, `(메모)` 문장)은 #660에서 정한다. 그 전까지 research는 `gaps`가 있으면 그대로 저장한다. 아래 본문 중 `instruction` 확인(1~2,000자)과 가짜 모드의 주장은 이 변경 전 내용이다. 결정 이유는 `analyst-view.md` 3장.
 
 - 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
 - 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
@@ -732,7 +732,7 @@ def register(registry: PipelineRegistry) -> None:
 |---|---|
 | `opinion` | 모델 `tuple_prediction.opinion`. `label` ∈ `BUY` · `HOLD` · `SELL`, `probs` 값 0~1 |
 | `targetDirection` | 모델 `target_price.direction`. `label` ∈ `UP` · `KEEP` · `DOWN` |
-| `currentPrice` | 기준 시점 이전 마지막 종가(코드). 없으면 `null`이고 `meta.missingInputs`에 "주가" |
+| `currentPrice` | 기준 시점 당일까지(이하)의 마지막 종가(코드). 기준 시점은 분기 말일·연말이라 그날 장 마감 종가를 포함한다(#692 리뷰, #703). 없으면 `null`이고 `meta.missingInputs`에 "주가" |
 | `agenda` | 모델 `agenda_weights`, 8개까지 |
 | `evidenceTypes` | 확률 상위 3개. `name`은 한글 이름 |
 | `summary.title` | 공백 포함 28자 이하, 숫자 · cite 없음. 카드 머리 한 줄(`text`) |
