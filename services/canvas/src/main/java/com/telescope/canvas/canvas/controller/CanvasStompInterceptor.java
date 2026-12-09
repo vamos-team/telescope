@@ -19,6 +19,7 @@ import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 /**
  * 화면에서 들어오는 캔버스 STOMP 프레임의 권한을 확인한다(인증은 {@code StompAuthChannelInterceptor}가 먼저 한다).
@@ -26,7 +27,7 @@ import java.util.Optional;
  * <ul>
  *   <li>{@code SUBSCRIBE}: 캔버스 주소면 그 캔버스 권한(소유자·편집·보기)이 있어야 한다. 없으면 {@code ERROR}(K001).
  *       통과한 구독은 {@link CanvasRealtimeRegistry}에 기록하고, 접속자 구독이면 들어옴을 알린다.</li>
- *   <li>{@code SEND} 커서: 그 캔버스를 구독 중인 세션의 것만 전달한다. 구독 기록이 없거나 50ms보다 잦은 메시지는 조용히 버린다.</li>
+ *   <li>{@code SEND} 커서 · 보고 있는 영역: 그 캔버스를 구독 중인 세션의 것만 전달한다. 구독 기록이 없거나 채널마다 50ms보다 잦은 메시지는 조용히 버린다.</li>
  *   <li>{@code UNSUBSCRIBE}: 기록에서 빼고, 그 사람이 캔버스에서 완전히 나갔으면 나감을 알린다.</li>
  *   <li>알 수 없는 주소로의 구독·보내기는 막는다.</li>
  * </ul>
@@ -40,6 +41,13 @@ public class CanvasStompInterceptor implements ChannelInterceptor {
     private final CanvasPeople people;
     /** 메시지 전송 빈은 WebSocket 설정이 끝난 뒤 만들어지므로 늦게 가져온다(순환 참조 방지). */
     private final ObjectProvider<CanvasRealtimeNotifier> notifier;
+    /** 빈도 제한에 쓰는 시각(나노초). 운영은 실제 시각, 테스트는 {@link #useClock}으로 정해 실제 시간에 기대지 않는다. */
+    private LongSupplier clock = System::nanoTime;
+
+    /** 테스트용: 빈도 제한 시각을 정한다. */
+    void useClock(LongSupplier clock) {
+        this.clock = clock;
+    }
 
     /**
      * 들어오는 프레임을 확인한다.
@@ -112,7 +120,7 @@ public class CanvasStompInterceptor implements ChannelInterceptor {
         if (!registry.isSubscribed(accessor.getSessionId(), canvasId)) {
             return null;
         }
-        return registry.allowSend(accessor.getSessionId(), canvasId, app.get().channel(), System.nanoTime()) ? message : null;
+        return registry.allowSend(accessor.getSessionId(), canvasId, app.get().channel(), clock.getAsLong()) ? message : null;
     }
 
     private void requireRole(Long canvasId, Long userId) {

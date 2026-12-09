@@ -17,6 +17,7 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
 
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -41,6 +42,9 @@ class CanvasStompInterceptorTest {
     CanvasPeople people = mock(CanvasPeople.class);
     CanvasRealtimeRegistry registry = new CanvasRealtimeRegistry();
     CanvasStompInterceptor interceptor;
+    /** 빈도 제한 시각(나노초). 실제 시간이 아니라 테스트가 정한 값으로 센다(GC 등으로 늦어져도 결과가 같다) */
+    long now = 1_000_000_000L;
+    static final long SEND_INTERVAL = TimeUnit.MILLISECONDS.toNanos(50);
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -49,6 +53,7 @@ class CanvasStompInterceptorTest {
         when(provider.getObject()).thenReturn(notifier);
         when(people.ref(USER)).thenReturn(PERSON);
         interceptor = new CanvasStompInterceptor(access, registry, people, provider);
+        interceptor.useClock(() -> now);
     }
 
     @Test
@@ -86,7 +91,10 @@ class CanvasStompInterceptorTest {
         interceptor.preSend(subscribe("/topic/canvases/1/cursors"), null);
 
         assertThat(interceptor.preSend(send("/app/canvases/1/cursor"), null)).isNotNull();
+        now += SEND_INTERVAL - 1;
         assertThat(interceptor.preSend(send("/app/canvases/1/cursor"), null)).isNull();
+        now += 1;
+        assertThat(interceptor.preSend(send("/app/canvases/1/cursor"), null)).isNotNull();
     }
 
     @Test
@@ -97,8 +105,11 @@ class CanvasStompInterceptorTest {
         interceptor.preSend(subscribe("/topic/canvases/1/viewports"), null);
 
         assertThat(interceptor.preSend(send("/app/canvases/1/cursor"), null)).isNotNull();
-        assertThat(interceptor.preSend(send("/app/canvases/1/viewport"), null)).isNotNull();
+        assertThat(interceptor.preSend(send("/app/canvases/1/viewport"), null)).isNotNull();  // 같은 시각이어도 커서와 따로 센다
+        now += SEND_INTERVAL - 1;
         assertThat(interceptor.preSend(send("/app/canvases/1/viewport"), null)).isNull();
+        now += 1;
+        assertThat(interceptor.preSend(send("/app/canvases/1/viewport"), null)).isNotNull();
     }
 
     @Test
