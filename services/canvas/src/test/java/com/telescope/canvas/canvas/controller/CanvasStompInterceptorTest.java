@@ -90,6 +90,18 @@ class CanvasStompInterceptorTest {
     }
 
     @Test
+    void 보고_있는_영역은_커서와_따로_간격을_세고_구독하지_않은_캔버스면_버린다() {
+        assertThat(interceptor.preSend(send("/app/canvases/1/viewport"), null)).isNull();
+
+        when(access.roleOf(CANVAS, USER)).thenReturn(Optional.of(CanvasRole.VIEW));
+        interceptor.preSend(subscribe("/topic/canvases/1/viewports"), null);
+
+        assertThat(interceptor.preSend(send("/app/canvases/1/cursor"), null)).isNotNull();
+        assertThat(interceptor.preSend(send("/app/canvases/1/viewport"), null)).isNotNull();
+        assertThat(interceptor.preSend(send("/app/canvases/1/viewport"), null)).isNull();
+    }
+
+    @Test
     void 알_수_없는_주소의_구독은_거절한다() {
         assertThatThrownBy(() -> interceptor.preSend(subscribe("/topic/other"), null))
                 .isInstanceOf(MessageDeliveryException.class)

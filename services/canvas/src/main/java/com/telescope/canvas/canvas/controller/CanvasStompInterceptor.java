@@ -44,7 +44,7 @@ public class CanvasStompInterceptor implements ChannelInterceptor {
     /**
      * 들어오는 프레임을 확인한다.
      *
-     * @return 그대로 통과시킬 메시지. 커서 빈도 제한에 걸리면 null(조용히 버림)
+     * @return 그대로 통과시킬 메시지. 커서 · 보고 있는 영역이 빈도 제한에 걸리면 null(조용히 버림)
      * @throws MessageDeliveryException 권한이 없거나 알 수 없는 주소. 화면은 STOMP {@code ERROR}를 받는다
      */
     @Override
@@ -102,17 +102,17 @@ public class CanvasStompInterceptor implements ChannelInterceptor {
 
     private Message<?> send(StompHeaderAccessor accessor, Message<?> message) {
         Optional<CanvasDestination> app = CanvasDestination.app(accessor.getDestination());
-        if (app.isEmpty() || !CanvasDestination.CURSOR_SEND.equals(app.get().channel())) {
+        if (app.isEmpty() || !app.get().isSend()) {
             throw new MessageDeliveryException("C001 보낼 수 없는 주소입니다: " + accessor.getDestination());
         }
         Long canvasId = app.get().canvasId();
         // 구독 기록이 없으면 조용히 버린다. 같은 세션의 프레임이 병렬로 처리돼 구독 직후의 커서가 구독보다 먼저 올 수 있는데,
-        // 이때 연결을 닫으면 권한 있는 사람도 다시 연결해야 한다. 커서는 50ms 뒤 다음 위치가 오므로 한 번 버려도 된다.
-        // 권한이 없는 사람은 애초에 구독 기록이 없으므로 커서를 보낼 수 없다.
+        // 이때 연결을 닫으면 권한 있는 사람도 다시 연결해야 한다. 커서 · 영역은 곧 다음 값이 오므로 한 번 버려도 된다.
+        // 권한이 없는 사람은 애초에 구독 기록이 없으므로 보낼 수 없다.
         if (!registry.isSubscribed(accessor.getSessionId(), canvasId)) {
             return null;
         }
-        return registry.allowCursor(accessor.getSessionId(), canvasId, System.nanoTime()) ? message : null;
+        return registry.allowSend(accessor.getSessionId(), canvasId, app.get().channel(), System.nanoTime()) ? message : null;
     }
 
     private void requireRole(Long canvasId, Long userId) {
