@@ -52,6 +52,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 자료 검색 · 인사이트           | 3사 비교 인사이트(분기)                                            | `GET /insights`                                                             | `api.analysis.insights`, `api.peerFacts`                             |
 | 자료 검색 · 인사이트           | 연간 인사이트                                                   | `GET /dashboard` (인사이트 패널)                                                  | `local/dart.ts` `ANNUAL_INSIGHTS`                                    |
 | 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news&company=`                                         | `api.newsByCompany`(서버), `api.recommend`(로컬)                       |
+| 자료 검색 · 공시·뉴스 → 뉴스      | 네이버 뉴스 실시간 검색 · 기사 고르기(#694, 5.4)                        | `GET /news/live?company=&q=`, `POST /news/live/pins`                        | `NewsLive.vue`, `api.liveNews` · `api.pinNews`(로컬은 목업)              |
 | 데이터 입력 (C16)           | 사내 자료를 파일별로 업로드하고 처리 결과로 카드 추가                            | `POST /documents/uploads`, `GET /jobs/{id}`, `GET /documents/{id}`          | `DataInputDialog.vue`, `sync/http.ts`, 로컬은 `validate.checkUpload`    |
 | 비교 카드 (시각화 포함)        | 표 비교 결과 (✓ 확인 반영). 화면이 계산하고 서버 API는 없음(6.1)          | — (화면 계산)                                      | `api.compare`                                                        |
 | 분석 (C20)               | 분석 세션 목록. 서버 분석 모드는 캔버스 권한자 모두의 분석 + 만든 사람(#220)         | `GET /analyses?canvasId=` + 검토가 끝난 분석마다 `GET /analyses/{id}`             | `canvas.loadServerAnalyses`, `sync/analysisSessions.ts` (로컬은 `canvas.analyses` 브라우저 저장) |
@@ -771,6 +772,24 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 화면은 서버 모드에서만 `대상 회사`(필수) · `발행일 (선택)` 칸을 보여 준다. 회사를 고르기 전에는 파일을 고를 수 없다. 파일 줄 오류 문구: 413은 "파일이 너무 큽니다 (최대 50MB).", 작업 `FAILED`는 `errorMessage`(없으면 "파일을 처리하지 못했습니다."), 그 밖은 서버 `error.message`. `D001`이 아닌 실패는 ‘올리지 못함’으로 표시한다. 실패한 파일이 하나라도 남아 있으면 `캔버스에 올리기`가 비활성이다. 업로드 문서 ID는 숫자이며 문서 카드의 `docId`가 된다.
 
 로컬 데모(`validate.checkUpload`)는 회사를 고르지 않는다. 확장자와 파일 내용을 검사하고(텍스트 형식은 비어 있거나 UTF-8로 읽을 수 없으면 거절, JSON은 문법 검사, pdf · xlsx · xlsm · pptx는 파일 머리 시그니처 확인), 파일 이름과 본문의 `대상 회사:`(또는 `회사:` · `company:`) 줄에서 4사 중 정확히 한 곳을 찾는다. 4사가 아니거나 여러 곳이면 `COMPANY_MISMATCH`. 통과하면 읽을 수 있는 텍스트의 앞 180자를 요약, 숫자 + 단위 최대 4개를 수치, 키워드로 개념 태그를 붙여 `up{UUID}` ID의 문서로 등록한다(발행처 `업로드 (파서 요약)`, 발행일은 올린 날).
+
+### 5.4 `GET /api/v1/news/live` · `POST /api/v1/news/live/pins` (뉴스 실시간 검색 · 기사 고르기, #694)
+
+서버 규약은 backend `docs/backend/api-spec.md` 7.3(#686, PR #693). 로그인한 사용자 모두 쓴다. 검색 결과는 저장되지 않고, 고른 기사는 **다음 재무 데이터 적재 배치** 뒤에 적재된 뉴스(5.1 `kind=news`)와 기사 열기(5.2)에 나온다.
+
+- **검색** `GET /news/live?company={SKT|KT|LGU+|SKB}&q={1~100자}` → `{ items: [{ id, kind: "news", company, title, publisher, date, publishedAt, summary, url, item }] }`. 최신순 최대 30건, 없으면 `items: []`. 같은 회사 · 검색어는 서버가 60초 동안 같은 결과를 준다(빈도 제한에 세지 않음).
+  - `id`는 `news:` + 16자리 키로 적재 뒤 문서 ID와 같다. 적재 뒤에는 캔버스 뉴스 카드 · 요약 · 분석 Agent가 이 ID를 그대로 쓴다.
+  - `item`은 네이버 원본 항목이다. 화면은 그리지도 읽지도 않고 고르기에 그대로 싣는다.
+- **고르기** `POST /news/live/pins { company, query, item }` → `202 { articleId, note }`. `company` · `query`는 그 결과를 찾은 검색의 값(입력창의 지금 값이 아님), `item`은 받은 그대로. `articleId`는 카드 `id`와 같고 다시 골라도 같다.
+
+| 화면 | 동작 |
+|---|---|
+| 위치 | `공시·뉴스` → `뉴스` 섹션 맨 위(`NewsLive.vue`). 회사 선택(기본: 캔버스 회사 중 첫 번째, 없으면 `SKT`. 직접 고르기 전까지는 캔버스 회사가 바뀌면 따라감) · 검색어(최대 100자) · `검색`. 아래에 "검색어는 네이버 뉴스 검색으로 보냅니다…" 안내(외부 LLM 전송은 아님) |
+| 결과 | `실시간 검색 결과 n건 · {회사} '{검색어}'` 다음에 뉴스 줄 모양 카드(`NewsCard` `live`): 제목 · 요약 · `[회사]` · `실시간` · 언론사 · 발행일 · `원본` · `고르기`. 썸네일 자리는 없다. 서버는 가짜 모드(stub)에서도 `company`를 검색한 회사로 채운다(#693). 그래도 비어 오면 검색한 회사로 채운다. 빈 결과는 `'{검색어}'에 맞는 {회사} 최신 기사가 없습니다.` |
+| 캔버스 | 실시간 카드는 끌기 · 두 번 누르기가 없다(적재 전 `GET /documents/news:{키}`는 `404 C002`). 카드에 "고른 뒤 다음 데이터 적재 때 캔버스에 놓을 수 있어요" 툴팁 |
+| 고른 뒤 | 응답 `note`를 결과 위에 보이고(새 검색을 하면 지움), `articleId`가 같은 카드는 `고름`(비활성). 고른 표시 · 결과는 `공시·뉴스` 탭을 떠나거나 통합 검색을 하거나 패널을 닫으면 지워진다(서버 기록은 그대로) |
+| 오류 | `400 C001`은 서버 `error.message` 그대로. `429 D003`은 "요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.", `503 D002`는 "뉴스 실시간 검색을 지금 쓸 수 없습니다. 잠시 후 다시 시도해 주세요.", 그 밖(네트워크 등)은 "뉴스 실시간 검색에 실패했습니다." (`liveNewsError`) |
+| 로컬 모드 | 서버를 부르지 않는 목업: 검색어로 예시 기사 두 건(`예시 언론사`, 요약 "로컬 예시 결과입니다…"), 고르기는 저장 없이 주소로 만든 `articleId`(= 카드 `id`)와 같은 `note`. 빈 검색어 · 100자 초과 · 주소 없는 `item`은 `C001` |
 
 ## 6. 비교
 

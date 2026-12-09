@@ -37,27 +37,22 @@ class Fakes:
         (zip_dir / "20260515000123_11013.zip").write_bytes(b"zip")
         return {"saved": 1, "exists": 0}
 
-    def collect_taxonomy(self, raw_dir):
-        self.calls.append(("taxonomy",))
-        return {"saved": 0}
-
-    def load(self, out, zips, taxonomy_dir, corp_codes):
-        self.calls.append(("load", out.name, len(zips), taxonomy_dir.name, corp_codes))
+    def load(self, out, zips, corp_codes):
+        self.calls.append(("load", out.name, len(zips), corp_codes))
         out.write_bytes(b"duckdb")
         return {"filings": len(zips), "replaced": 0}
 
 
 def test_collects_every_company_then_loads_into_a_new_file_per_run(tmp_path):
     f = Fakes(tmp_path)
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.load)
 
     result = run(CTX, PAYLOAD)
 
     assert f.calls == [
         ("collect", "00159023", "20210101", "20261127"),
         ("collect", "00190321", "20210101", "20261127"),
-        ("taxonomy",),
-        ("load", "finance-7.duckdb", 2, "dart_taxonomy", PAYLOAD["corp_codes"]),
+        ("load", "finance-7.duckdb", 2, PAYLOAD["corp_codes"]),
     ]
     assert result["duckdbPath"] == str(tmp_path / "duckdb" / "finance-7.duckdb")
     assert result["filings"] == 2
@@ -82,7 +77,7 @@ def test_collect_and_load_failures_use_generic_messages(tmp_path, stage, message
     def boom(*args):
         raise RuntimeError("/secret/path 내부 오류")
 
-    run = make_data_sync_pipeline(str(tmp_path), boom if stage == "collect" else f.collect, f.collect_taxonomy,
+    run = make_data_sync_pipeline(str(tmp_path), boom if stage == "collect" else f.collect,
                                   boom if stage == "load" else f.load)
     with pytest.raises(PipelineError) as e:
         run(CTX, PAYLOAD)
@@ -91,7 +86,7 @@ def test_collect_and_load_failures_use_generic_messages(tmp_path, stage, message
 
 def test_nothing_collected_does_not_overwrite_anything(tmp_path):
     f = Fakes(tmp_path)
-    run = make_data_sync_pipeline(str(tmp_path), lambda *a: {"saved": 0}, f.collect_taxonomy, f.load)
+    run = make_data_sync_pipeline(str(tmp_path), lambda *a: {"saved": 0}, f.load)
 
     with pytest.raises(PipelineError, match=NOTHING_TO_LOAD_MESSAGE):
         run(CTX, PAYLOAD)
@@ -154,8 +149,8 @@ def test_runs_sharing_the_raw_folder_do_not_overlap(tmp_path):
             active[0] -= 1
         return {}
 
-    run = make_data_sync_pipeline(str(tmp_path), collect=collect, collect_taxonomy=lambda raw: {},
-                                  load=lambda out, zips, tax, corps: {"filings": len(zips)})
+    run = make_data_sync_pipeline(str(tmp_path), collect=collect,
+                                  load=lambda out, zips, corps: {"filings": len(zips)})
     threads = [threading.Thread(target=run, args=(CTX, {**PAYLOAD, "data_sync_run_id": str(i)})) for i in range(2)]
     for t in threads:
         t.start()
@@ -172,7 +167,7 @@ def test_uploads_the_new_version_to_s3_and_returns_its_key(tmp_path):
     def upload(path, key):
         uploaded.append((path.name, path.read_bytes(), key))
 
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=upload)
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.load, upload=upload)
     result = run(CTX, PAYLOAD)
 
     assert uploaded == [("finance-7.duckdb", b"duckdb", "duckdb/finance-7.duckdb")]
@@ -190,7 +185,7 @@ def test_separate_duckdb_dir_builds_the_version_there_and_keeps_raw_in_the_data_
     def upload(path, key):
         built.append(path.parent)
 
-    run = make_data_sync_pipeline(str(data_dir), f.collect, f.collect_taxonomy, f.load, upload=upload,
+    run = make_data_sync_pipeline(str(data_dir), f.collect, f.load, upload=upload,
                                   duckdb_dir=str(scratch))
     result = run(CTX, PAYLOAD)
 
@@ -204,7 +199,7 @@ def test_separate_duckdb_dir_builds_the_version_there_and_keeps_raw_in_the_data_
 def test_separate_duckdb_dir_without_upload_returns_the_local_path(tmp_path):
     f = Fakes(tmp_path)
     scratch = tmp_path / "scratch"
-    run = make_data_sync_pipeline(str(tmp_path / "work"), f.collect, f.collect_taxonomy, f.load, duckdb_dir=str(scratch))
+    run = make_data_sync_pipeline(str(tmp_path / "work"), f.collect, f.load, duckdb_dir=str(scratch))
 
     assert run(CTX, PAYLOAD)["duckdbPath"] == str(scratch / "finance-7.duckdb")
 
@@ -215,7 +210,7 @@ def test_upload_failure_fails_the_job_and_keeps_the_local_file(tmp_path):
     def upload(path, key):
         raise RuntimeError("AccessDenied s3://secret-bucket/duckdb")
 
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=upload)
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.load, upload=upload)
     with pytest.raises(PipelineError) as raised:
         run(CTX, PAYLOAD)
 
@@ -226,7 +221,7 @@ def test_upload_failure_fails_the_job_and_keeps_the_local_file(tmp_path):
 def test_rerun_of_the_same_run_uploads_to_the_same_key(tmp_path):
     f = Fakes(tmp_path)
     keys = []
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda p, k: keys.append(k))
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.load, upload=lambda p, k: keys.append(k))
 
     run(CTX, PAYLOAD)
     run(CTX, PAYLOAD)
@@ -249,7 +244,7 @@ def test_s3_uploader_puts_the_file_into_the_bucket(tmp_path):
 
 def test_failing_to_delete_the_local_file_after_upload_still_succeeds(tmp_path, monkeypatch, caplog):
     f = Fakes(tmp_path)
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda p, k: None)
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.load, upload=lambda p, k: None)
     original_unlink = Path.unlink
 
     def unlink(self, missing_ok=False):
@@ -279,9 +274,9 @@ def test_defaults_call_integrated_ai_functions_and_forward_company_codes(tmp_pat
         monkeypatch.setitem(sys.modules, package, parent)
         monkeypatch.setitem(sys.modules, f"{package}.sync", module)
 
-    result = make_data_sync_pipeline(str(tmp_path), collect_taxonomy=f.collect_taxonomy)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path))(CTX, PAYLOAD)
 
-    assert f.calls[-1] == ("load", "finance-7.duckdb", 2, "dart_taxonomy", PAYLOAD["corp_codes"])
+    assert f.calls[-1] == ("load", "finance-7.duckdb", 2, PAYLOAD["corp_codes"])
     assert [call[1] for call in f.calls if call[0] == "collect"] == PAYLOAD["corp_codes"]
     assert result["failedSteps"] == []
     assert result["rawOnly"] == result["parsePending"] == 0
@@ -295,7 +290,7 @@ def test_document_failures_keep_financial_version_and_return_safe_warnings(tmp_p
         return {**f.load(*args), "failedSteps": ["repair"], "rawOnly": 2, "parsePending": 3,
                 "documents": {"failed_docs": ["/private/source.pdf:SecretError"]}}
 
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, load,
                                   upload=lambda path, key: keys.append(key))
     result = run(CTX, PAYLOAD)
 
@@ -316,7 +311,7 @@ def test_news_and_market_failures_are_warnings_and_keep_the_financial_version(tm
     def load(*args):
         return {**f.load(*args), "news": {"error": "HTTPError"}, "market": {"price_rows": 10}}
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load,
                                      upload=lambda path, key: keys.append(key))(CTX, PAYLOAD)
 
     assert keys == ["duckdb/finance-7.duckdb"]
@@ -331,7 +326,7 @@ def test_news_and_market_in_failed_steps_are_accepted(tmp_path):
     def load(*args):
         return {**f.load(*args), "failedSteps": ["market", "news"], "market": {"error": "ValueError"}}
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
     assert result["failedSteps"] == ["news", "market"]
 
@@ -345,7 +340,7 @@ def test_disclosure_and_link_failures_are_warnings_and_keep_the_financial_versio
         return {**f.load(*args), "failedSteps": ["links"], "disclosures": {"error": "BinderException"},
                 "links": {"error": "CatalogException"}}
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load,
                                      upload=lambda path, key: keys.append(key))(CTX, PAYLOAD)
 
     assert keys == ["duckdb/finance-7.duckdb"]
@@ -370,7 +365,7 @@ def test_invalid_warning_contract_does_not_upload_a_version(tmp_path, warnings):
     def load(*args):
         return {**f.load(*args), **warnings}
 
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, load,
                                   upload=lambda path, key: keys.append(key))
 
     with pytest.raises(PipelineError, match=LOAD_FAILED_MESSAGE):
@@ -384,7 +379,7 @@ def test_job_status_keeps_partial_document_warning_results(make_client, tmp_path
     def load(*args):
         return {**f.load(*args), "failedSteps": ["dart_documents"], "rawOnly": 1, "parsePending": 2}
 
-    client = make_client(make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load))
+    client = make_client(make_data_sync_pipeline(str(tmp_path), f.collect, load))
     res = client.post("/internal/v1/jobs/data-sync", headers=HEADERS,
                       json={"dataSyncRunId": "7", "corpCodes": PAYLOAD["corp_codes"],
                             "start": "2021-01-01", "end": "2026-11-27"})
@@ -412,7 +407,7 @@ def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path)
     def load(*args):
         return {**f.load(*args), "embed": "m@c1", "documentList": [READY, failed]}
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
     assert result["embed"] == "m@c1"
     assert [d["docVersion"] for d in result["documentList"]] == [READY["docVersion"], None]
@@ -429,7 +424,7 @@ def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path)
 def test_previous_loader_result_without_documents_is_an_empty_list(tmp_path):
     """문서 목록이 없던 적재기 결과도 받는다(빈 목록, 모델 없음)."""
     f = Fakes(tmp_path)
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load)(CTX, PAYLOAD)
 
     assert result["embed"] is None
     assert result["documentList"] == []
@@ -454,7 +449,7 @@ def test_invalid_document_contract_does_not_upload_a_version(tmp_path, documents
     def load(*args):
         return {**f.load(*args), **documents}
 
-    run = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+    run = make_data_sync_pipeline(str(tmp_path), f.collect, load,
                                   upload=lambda path, key: keys.append(key))
 
     with pytest.raises(PipelineError, match=LOAD_FAILED_MESSAGE):
@@ -482,7 +477,7 @@ def test_stale_files_of_failed_runs_are_removed_when_versions_live_in_s3(tmp_pat
     f = Fakes(tmp_path)
     folder = _leftovers(tmp_path)
 
-    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
 
     assert sorted(p.name for p in folder.iterdir()) == ["finance-4.duckdb", "finance-manual.duckdb"]
 
@@ -493,7 +488,7 @@ def test_local_versions_are_never_removed(tmp_path):
     folder = _leftovers(tmp_path)
     before = {p.name for p in folder.iterdir()}
 
-    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.load)(CTX, PAYLOAD)
 
     assert {p.name for p in folder.iterdir()} == before | {"finance-7.duckdb"}
 
@@ -509,7 +504,7 @@ def test_failing_to_remove_a_leftover_does_not_stop_the_load(tmp_path, monkeypat
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "unlink", unlink)
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load,
                                      upload=lambda path, key: None)(CTX, PAYLOAD)
 
     assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
@@ -527,7 +522,7 @@ def test_unreadable_version_folder_does_not_stop_the_load(tmp_path, monkeypatch)
         return original(self)
 
     monkeypatch.setattr(Path, "iterdir", iterdir)
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load,
                                      upload=lambda path, key: None)(CTX, PAYLOAD)
 
     assert result["duckdbPath"] == "duckdb/finance-7.duckdb"
@@ -538,10 +533,10 @@ def test_step_timings_are_returned_in_order_and_logged(tmp_path, caplog):
     f = Fakes(tmp_path)
     caplog.set_level("INFO", logger="job_shell.jobs.datasync")
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load,
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load,
                                      upload=lambda path, key: None)(CTX, PAYLOAD)
 
-    assert [t["step"] for t in result["timings"]] == ["collect", "taxonomy", "load", "upload"]
+    assert [t["step"] for t in result["timings"]] == ["collect", "load", "upload"]
     for t in result["timings"]:
         assert set(t) == {"step", "startedAt", "finishedAt", "seconds", "ok", "skipped"}
         assert t["ok"] is True and t["seconds"] >= 0 and t["skipped"] is False
@@ -558,14 +553,14 @@ def test_loader_step_timings_are_forwarded_under_load(tmp_path):
              {"step": "market", "startedAt": "2026-12-07T03:21:00+00:00", "finishedAt": "2026-12-07T03:21:00+00:00",
               "seconds": 0.01, "ok": True, "skipped": True}]
 
-    def load(out, zips, taxonomy_dir, corp_codes):
+    def load(out, zips, corp_codes):
         out.write_bytes(b"duckdb")
         return {"filings": 1, "replaced": 0, "timings": inner}
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
     steps = {t["step"]: t for t in result["timings"]}
-    assert list(steps) == ["collect", "taxonomy", "load", "load.financials", "load.news", "load.market"]
+    assert list(steps) == ["collect", "load", "load.financials", "load.news", "load.market"]
     assert steps["load.financials"]["seconds"] == 1200.0
     assert steps["load.news"]["ok"] is False
     assert "extra" not in steps["load.news"]
@@ -581,13 +576,13 @@ def test_malformed_loader_timings_are_dropped_without_failing_the_load(tmp_path,
     """시간은 진단용이라 모양이 틀려도 판 적재를 실패시키지 않는다."""
     f = Fakes(tmp_path)
 
-    def load(out, zips, taxonomy_dir, corp_codes):
+    def load(out, zips, corp_codes):
         out.write_bytes(b"duckdb")
         return {"filings": 1, "replaced": 0, "timings": bad}
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
-    assert [t["step"] for t in result["timings"]] == ["collect", "taxonomy", "load"]
+    assert [t["step"] for t in result["timings"]] == ["collect", "load"]
     assert result["duckdbPath"].endswith("finance-7.duckdb")
 
 
@@ -595,11 +590,11 @@ def test_failed_step_is_logged_with_its_time(tmp_path, caplog):
     f = Fakes(tmp_path)
     caplog.set_level("INFO", logger="job_shell.jobs.datasync")
 
-    def load(out, zips, taxonomy_dir, corp_codes):
+    def load(out, zips, corp_codes):
         raise RuntimeError("boom")
 
     with pytest.raises(PipelineError):
-        make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+        make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
     assert any("step=load" in r.getMessage() and "ok=False" in r.getMessage() for r in caplog.records)
 
 
@@ -637,7 +632,7 @@ class PreviousAwareLoader:
                                  "stages": {"financials": "rebuilt"}}
         self.fetch = fetch
 
-    def __call__(self, out, zips, taxonomy_dir, corp_codes, previous=None):
+    def __call__(self, out, zips, corp_codes, previous=None):
         self.previous = previous
         if previous is not None and self.fetch:
             self.fetched = previous["fetchDuckdb"]()
@@ -651,7 +646,7 @@ def test_previous_version_is_passed_to_a_loader_that_supports_it(tmp_path):
     f = Fakes(tmp_path)
     load = PreviousAwareLoader()
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(
         CTX, {**PAYLOAD, "active_version": ACTIVE, "force": False})
 
     assert load.previous["dataVersionId"] == 3
@@ -672,7 +667,7 @@ def test_no_previous_version_means_a_full_rebuild(tmp_path, payload):
     f = Fakes(tmp_path)
     load = PreviousAwareLoader()
 
-    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, {**PAYLOAD, **payload})
+    make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, {**PAYLOAD, **payload})
 
     assert load.previous is None
 
@@ -681,7 +676,7 @@ def test_loader_without_skip_support_still_builds_everything(tmp_path):
     """건너뛰기를 붙이기 전의 적재기(previous 인자 없음)는 지금처럼 전체를 다시 만든다."""
     f = Fakes(tmp_path)
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load)(
         CTX, {**PAYLOAD, "active_version": ACTIVE})
 
     assert result["duckdbPath"].endswith("finance-7.duckdb")
@@ -698,12 +693,12 @@ def test_previous_version_is_downloaded_only_when_the_loader_asks_and_removed_af
         path.write_bytes(b"old")
 
     lazy = PreviousAwareLoader(fetch=False)
-    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, lazy, upload=lambda p, k: uploads.append(k),
+    make_data_sync_pipeline(str(tmp_path), f.collect, lazy, upload=lambda p, k: uploads.append(k),
                             download=download)(CTX, {**PAYLOAD, "active_version": ACTIVE})
     assert downloads == []  # 지난 판이 필요 없으면 받지 않는다
 
     eager = PreviousAwareLoader(fetch=True)
-    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, eager, upload=lambda p, k: uploads.append(k),
+    make_data_sync_pipeline(str(tmp_path), f.collect, eager, upload=lambda p, k: uploads.append(k),
                             download=download)(CTX, {**PAYLOAD, "active_version": ACTIVE})
     assert downloads == [("duckdb/finance-5.duckdb", "base-3.duckdb")]
     assert not eager.fetched.exists()  # 받은 지난 판은 적재가 끝나면 지운다
@@ -716,7 +711,7 @@ def test_local_previous_version_is_read_in_place(tmp_path):
     old.write_bytes(b"old")
     load = PreviousAwareLoader(fetch=True)
 
-    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(
+    make_data_sync_pipeline(str(tmp_path), f.collect, load)(
         CTX, {**PAYLOAD, "active_version": {**ACTIVE, "duckdb_path": str(old)}})
 
     assert load.fetched == old
@@ -730,7 +725,7 @@ def test_unchanged_returns_no_version_and_uploads_nothing(tmp_path):
                                        "stageFingerprints": {"financials": "f1"},
                                        "stages": {"financials": "skipped"}, "failedSteps": []})
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load,
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load,
                                      upload=lambda p, k: uploads.append(k))(CTX, {**PAYLOAD, "active_version": ACTIVE})
 
     assert uploads == []
@@ -738,7 +733,7 @@ def test_unchanged_returns_no_version_and_uploads_nothing(tmp_path):
     assert result["basedOnDataVersionId"] == 3
     assert "duckdbPath" not in result
     assert result["stages"] == {"financials": "skipped"}
-    assert [t["step"] for t in result["timings"]] == ["collect", "taxonomy", "load"]
+    assert [t["step"] for t in result["timings"]] == ["collect", "load"]
     assert not (tmp_path / "duckdb" / "finance-7.duckdb").exists()
 
 
@@ -746,11 +741,11 @@ def test_unchanged_without_a_previous_version_fails_the_load(tmp_path):
     """비교할 판을 주지 않았는데 변경 없음이면 계약 위반이다(다른 판을 유지하지 않게)."""
     f = Fakes(tmp_path)
 
-    def load(out, zips, taxonomy_dir, corp_codes):
+    def load(out, zips, corp_codes):
         return {"unchanged": True}
 
     with pytest.raises(PipelineError) as e:
-        make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+        make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
     assert str(e.value) == LOAD_FAILED_MESSAGE
 
 
@@ -760,7 +755,7 @@ def test_malformed_fingerprints_are_dropped_so_the_next_run_rebuilds(tmp_path, b
     load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": bad,
                                        "stages": {"financials": "maybe"}})
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
     assert result["stageFingerprints"] is None
     assert result["stages"] is None
@@ -789,7 +784,7 @@ def test_unhashable_stage_results_are_dropped_without_failing_the_load(tmp_path,
     load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": {"financials": "f2"},
                                        "stages": bad_stages})
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
     assert result["stages"] is None
     assert result["stageFingerprints"] == {"financials": "f2"}
@@ -800,11 +795,11 @@ def test_relative_local_version_path_is_read_as_returned(tmp_path, monkeypatch):
     """작업 폴더가 상대 경로면 판 위치도 상대 경로로 돌려준다. 다음 적재는 그 경로를 그대로 읽고 작업 폴더를 다시 붙이지 않는다."""
     monkeypatch.chdir(tmp_path)
     f = Fakes(tmp_path)
-    first = make_data_sync_pipeline("data", f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+    first = make_data_sync_pipeline("data", f.collect, f.load)(CTX, PAYLOAD)
     assert first["duckdbPath"] == str(Path("data") / "duckdb" / "finance-7.duckdb")
 
     load = PreviousAwareLoader(fetch=True)
-    make_data_sync_pipeline("data", f.collect, f.collect_taxonomy, load)(
+    make_data_sync_pipeline("data", f.collect, load)(
         CTX, {**PAYLOAD, "data_sync_run_id": "8", "active_version": {**ACTIVE, "duckdb_path": first["duckdbPath"]}})
 
     assert load.fetched == Path("data") / "duckdb" / "finance-7.duckdb"
@@ -820,7 +815,7 @@ def test_downloaded_previous_versions_left_by_a_crash_are_removed_later(tmp_path
     two_days_ago = time.time() - 2 * 24 * 60 * 60
     os.utime(stale, (two_days_ago, two_days_ago))
 
-    make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
+    make_data_sync_pipeline(str(tmp_path), f.collect, f.load, upload=lambda path, key: None)(CTX, PAYLOAD)
 
     assert not stale.exists()
 
@@ -831,7 +826,7 @@ def test_valid_document_skip_survives_a_malformed_other_stage(tmp_path):
     load = PreviousAwareLoader(result={"filings": 1, "replaced": 0, "stageFingerprints": {"financials": "f2"},
                                        "stages": {"documents": "skipped", "financials": [], "news": "maybe"}})
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
     assert result["stages"] == {"documents": "skipped"}
     assert result["stageFingerprints"] == {"financials": "f2"}
@@ -840,7 +835,7 @@ def test_valid_document_skip_survives_a_malformed_other_stage(tmp_path):
 def test_loaded_counts_keep_only_non_negative_integers_per_step(tmp_path):
     f = Fakes(tmp_path)
 
-    def load(out, zips, taxonomy_dir, corp_codes):
+    def load(out, zips, corp_codes):
         out.write_bytes(b"duckdb")
         return {"filings": 1, "replaced": 0,
                 "news": {"articles": 3812, "with_body": 3100, "pages": 9, "error": "x"},
@@ -848,7 +843,7 @@ def test_loaded_counts_keep_only_non_negative_integers_per_step(tmp_path):
                 "disclosures": {"filings": -1, "fields": "7"},
                 "prelim": "not-a-dict"}
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, load)(CTX, PAYLOAD)
 
     assert result["loaded"] == {"news": {"articles": 3812, "with_body": 3100}, "market": {"companies": 4, "symbols": 12}}
 
@@ -856,6 +851,6 @@ def test_loaded_counts_keep_only_non_negative_integers_per_step(tmp_path):
 def test_loaded_is_empty_when_the_loader_returns_no_step_counts(tmp_path):
     f = Fakes(tmp_path)
 
-    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.collect_taxonomy, f.load)(CTX, PAYLOAD)
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load)(CTX, PAYLOAD)
 
     assert result["loaded"] == {}

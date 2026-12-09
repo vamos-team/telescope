@@ -1,6 +1,6 @@
 """정기공시 XBRL 재무제표 → DuckDB 원본 적재 + annotation.
 
-    python -m loaders.xbrl <새 DuckDB 경로> <XBRL zip 또는 폴더>... [--taxonomy <택소노미 폴더>]
+    python -m loaders.xbrl <새 DuckDB 경로> <XBRL zip 또는 폴더>...
 
 원본 층(값·이름을 바꾸지 않음): filing, context, context_dim, unit, fact_numeric, fact_text, label,
 presentation, calculation, definition, role(묶음 주소·이름). annotation 층(원본에서 계산, 다시 만들 수 있음): fact_annotation.
@@ -43,7 +43,7 @@ import numpy as np
 
 from parsers import PARSER_VERSION
 from parsers.facts import _precision, _x_period
-from parsers.xbrl_reader import _PRIVATE_PREFIX, filing_key, read_taxonomy, read_xbrl
+from parsers.xbrl_reader import _PRIVATE_PREFIX, filing_key, read_xbrl
 
 LOADER_VERSION = f"xbrl-1.0/{PARSER_VERSION}"
 _SCOPE_AX = "ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis"
@@ -55,7 +55,6 @@ _POSITION_ROLES = {"periodStartLabel", "periodEndLabel", "totalLabel", "negatedT
                    "negatedPeriodStartLabel", "negatedPeriodEndLabel"}
 _MATCH_MIN_VALUE = 1e8     # 원. 같은 숫자로 잇기: 이보다 작은 값은 우연히 같을 수 있어 쓰지 않는다
 _MATCH_MIN_FACTS = 2       # 같은 숫자로 잇기: 겹친 숫자가 이만큼은 있어야
-TAXONOMY_DIR = Path(__file__).resolve().parents[2] / "data" / "raw" / "dart_taxonomy"
 _MATCH_BATCH = 500        # 임베딩 점수 행렬을 이만큼씩 나눠 계산(이름이 수만 개라 메모리)
 _VOTE_MIN_SCORE = 0.9     # 다른 회사 투표: 이름 점수
 _VOTE_MIN_SHARE = 0.7     # 다른 회사 투표: 가장 많은 표준 개념의 몫
@@ -331,13 +330,11 @@ def _insert(con, table: str, rows: list[tuple]) -> None:
         con.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(rows[0]))})", rows)
 
 
-def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = TAXONOMY_DIR) -> dict:
-    """zip들 → 새 DuckDB 파일. 검증을 통과해야 out 경로로 바꾼다.
-    taxonomy_dir: collectors/dart_xbrl.py가 받은 DART 택소노미 폴더. 반환: {"filings", "replaced", "skipped_private", "path"}."""
+def load(out: str | Path, zips: list[Path]) -> dict:
+    """zip들 → 새 DuckDB 파일. 검증을 통과해야 out 경로로 바꾼다. 반환: {"filings", "replaced", "skipped_private", "path"}."""
     import duckdb
-    taxonomy = read_taxonomy(taxonomy_dir) if Path(taxonomy_dir).is_dir() else {}
-    if not taxonomy:
-        raise RuntimeError(f"택소노미가 없습니다: {taxonomy_dir} — python -m collectors.dart_xbrl로 받으세요")
+    from loaders.statements.taxonomy import concepts
+    taxonomy = concepts()
     std_ko = {k: v["labels"]["ko"] for k, v in taxonomy.items() if v["labels"].get("ko")}
     latest: dict[tuple, dict] = {}             # (회사, 기간 말, 보고서코드) → {접수번호: zip} — 정정본 교체
     for z in zips:
@@ -425,6 +422,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out", help="새 DuckDB 경로")
     ap.add_argument("zips", nargs="+", help="XBRL zip 또는 폴더")
-    ap.add_argument("--taxonomy", default=TAXONOMY_DIR, help=f"택소노미 폴더 (기본: {TAXONOMY_DIR})")
     a = ap.parse_args()
-    print(load(a.out, _zips(a.zips), a.taxonomy))
+    print(load(a.out, _zips(a.zips)))

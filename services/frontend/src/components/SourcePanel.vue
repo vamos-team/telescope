@@ -19,6 +19,7 @@ import SourceOverlay from "./SourceOverlay.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 import CompanyTag from "./CompanyTag.vue";
 import NewsCard from "./NewsCard.vue";
+import NewsLive from "./NewsLive.vue";
 import { needsNewsLoad } from "./newsBrowse";
 import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
@@ -572,6 +573,7 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
             </div>
           </template>
           <template v-else-if="side === '뉴스'">
+            <NewsLive :companies="companies" />
             <div class="news">
               <NewsCard v-for="d in filteredNews" :key="d.id" :doc="d" :placeholder="!SERVER_DOCS" :after="newsAfter(d)" :selected="pickedPanel === `news:${d.id}`" v-bind="pkDoc(d)" @click="selectPanel(`news:${d.id}`, $event)" />
               <p v-if="newsSt === 'error' && !filteredNews.length" class="none">

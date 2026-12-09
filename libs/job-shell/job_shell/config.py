@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from job_shell.jobs.models import JobType
+
 
 class Settings(BaseSettings):
     # 같은 .env에 ai 파이프라인 코드가 직접 읽는 키(OPENAI_API_KEY, PARSER_EMBED_MODEL, HF_TOKEN 등)가 함께 있을 수 있다.
@@ -79,6 +81,19 @@ class Settings(BaseSettings):
     pending_retry_interval_seconds: float = Field(default=5.0, gt=0)
     log_level: str = "INFO"
 
+    # Kafka 작업 대기열(#214, docs/backend/job-queue.md Q4·Q5). KAFKA_JOB_TYPES가 비어 있으면 소비자를 띄우지 않는다
+    # (지금과 같이 HTTP로만 받는다). research의 전송 방식(app.job.transport)과 같은 종류를 켠다.
+    kafka_bootstrap_servers: str | None = None
+    # Kafka로 받을 작업 종류. 쉼표로 여러 개(예: "card-plan,analysis"). 받을 수 있는 종류는 KAFKA_REQUEST_TOPICS
+    kafka_job_types: str = ""
+    # 파드 이름(StatefulSet: agent-0 등). 소비자 고정 ID(group.instance.id)에 쓴다. 없으면 고정 ID 없이 붙는다
+    pod_name: str | None = None
+    # 소비자가 응답하지 않을 때 그룹에서 빼기까지 기다리는 시간. 고정 ID로 재배포 때 리밸런스를 피하려면 파드 재시작
+    # 시간보다 길어야 한다(브로커 상한 30분). TODO(#214 10장): 파드 재시작 시간을 재 보고 정한다
+    kafka_session_timeout_ms: int = Field(default=45_000, ge=6_000, le=1_800_000)
+    # 파티션을 넘겨주기 전에 그 파티션의 실행 중 작업이 끝나기를 기다리는 상한(초). 카드 구성 상한(5분)보다 길게 둔다
+    kafka_rebalance_wait_seconds: float = Field(default=330.0, gt=0)
+
     @model_validator(mode="after")
     def _check_pipeline_settings(self) -> "Settings":
         """잘못된 조합을 기동 시점에 막는다. 빈 문자열은 값이 없는 것으로 본다."""
@@ -88,7 +103,40 @@ class Settings(BaseSettings):
         self.file_storage_dir = self.file_storage_dir or None
         self.datasync_data_dir = self.datasync_data_dir or None
         self.datasync_duckdb_dir = self.datasync_duckdb_dir or None
+        self.kafka_bootstrap_servers = self.kafka_bootstrap_servers or None
+        self.pod_name = self.pod_name or None
         if self.s3_bucket is not None and self.aws_region is None:
             raise ValueError("S3_BUCKET이 설정됐지만 AWS_REGION이 비어 있습니다.")
         # 자료 준비 원본 위치(S3_BUCKET 또는 FILE_STORAGE_DIR)는 자료 준비가 등록될 때 확인한다(jobs.registry)
+        if self.kafka_job_type_list:
+            if self.kafka_bootstrap_servers is None:
+                raise ValueError("KAFKA_JOB_TYPES가 설정됐지만 KAFKA_BOOTSTRAP_SERVERS가 비어 있습니다.")
+            # 결과 본문은 파일 저장소에 쓰고 상태 이벤트에는 위치만 싣는다(job-queue.md Q5)
+            if self.s3_bucket is None and self.file_storage_dir is None:
+                raise ValueError("KAFKA_JOB_TYPES가 설정됐지만 결과를 쓸 S3_BUCKET·FILE_STORAGE_DIR가 모두 비어 있습니다.")
         return self
+
+    @property
+    def kafka_job_type_list(self) -> list[JobType]:
+        """KAFKA_JOB_TYPES를 작업 종류 목록으로 읽는다(중복 제거, 순서 유지).
+
+        Raises:
+            ValueError: 모르는 종류이거나 아직 Kafka로 받을 수 없는 종류일 때
+        """
+        from job_shell.kafka.topics import KAFKA_REQUEST_TOPICS
+
+        types: list[JobType] = []
+        for raw in self.kafka_job_types.split(","):
+            name = raw.strip()
+            if not name:
+                continue
+            try:
+                job_type = JobType(name)
+            except ValueError as e:
+                raise ValueError(f"KAFKA_JOB_TYPES에 모르는 작업 종류가 있습니다: {name}") from e
+            if job_type not in KAFKA_REQUEST_TOPICS:
+                raise ValueError(f"{name}은 아직 Kafka로 받을 수 없습니다. 받을 수 있는 종류: "
+                                 + ", ".join(t.value for t in KAFKA_REQUEST_TOPICS))
+            if job_type not in types:
+                types.append(job_type)
+        return types

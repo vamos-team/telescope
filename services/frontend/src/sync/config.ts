@@ -80,3 +80,6 @@ export const EXTERNAL_AI_SUMMARY_NOTICE =
   `요약 Agent는 고른 카드 내용 · 메모를 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 보내 요약을 써요.`;
 export const EXTERNAL_AI_ANALYST_NOTICE =
   `애널리스트 Agent는 고른 카드 내용과 모델 결과를 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 보내 의견 글을 써요.`;
+
+/** 소개 페이지 주소(#716). 로그인 화면 왼쪽 위 링크가 여기로 간다. 배포 환경마다 VITE_INTRO_URL 로 바꿀 수 있다. */
+export const INTRO_URL: string = import.meta.env.VITE_INTRO_URL || "https://telescope-introduce.vercel.app";

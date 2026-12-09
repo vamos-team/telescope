@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from opentelemetry import context as trace_context, trace
 
@@ -32,6 +32,17 @@ class WorkerUnavailableError(Exception):
     """종료 중이거나 시작 전이라 작업을 받을 수 없다."""
 
 
+class StatusSink(Protocol):
+    """작업 상태를 남기는 곳. HTTP로 받은 작업은 파드 안 SQLite 저장소(JobRepository), Kafka로 받은 작업은 상태 토픽
+    발행기(`job_shell.kafka.status.KafkaStatusSink`, #214)다. 워커는 어느 쪽인지 모르고 이 세 메서드만 부른다."""
+
+    def mark_running(self, job_id: str) -> bool: ...
+
+    def mark_succeeded(self, job_id: str, result_json: str) -> Any: ...
+
+    def mark_failed(self, job_id: str, error_message: str) -> Any: ...
+
+
 @dataclass(frozen=True)
 class QueuedJob:
     job_type: JobType
@@ -39,6 +50,11 @@ class QueuedJob:
     payload: dict[str, Any]
     # 큐에 들어온 때(time.monotonic). 기다린 시간 지표(job_wait_seconds, #295)에 쓴다
     enqueued_at: float = field(default_factory=time.monotonic)
+    # 상태를 남기는 곳. 없으면 워커의 저장소(SQLite)다
+    sink: StatusSink | None = None
+    # 요청이 브로커에 남아 있어 다시 전달되는 작업(Kafka, #214). 종료하거나 시작 상태를 남기지 못하면 FAILED를 남기지 않고
+    # 그대로 둔다. 받은 쪽이 커밋하지 않았으므로 다른 파드(또는 다시 뜬 이 파드)가 같은 요청을 다시 받아 실행한다
+    redeliverable: bool = False
     # 작업을 받은 요청의 추적 문맥. 워커가 같은 추적에 이어 붙인다
     trace_parent: Any = field(default_factory=trace_context.get_current, compare=False)
 
@@ -50,6 +66,7 @@ class _PendingFinal:
     job_id: str
     succeeded: bool
     value: str  # succeeded면 result_json, 아니면 error_message
+    sink: StatusSink
 
 
 def _mark_span_failed() -> None:
@@ -81,6 +98,8 @@ class JobWorker:
     - dedicated에 있는 작업 종류는 자기 전용 큐와 전용 워커(그 개수만큼)로만 돈다(#579). 공용 워커(concurrency)는
       나머지 종류만 꺼낸다. 그래서 긴 작업(분석·질문 생성)이 공용 자리를 모두 차지해도 사용자가 기다리는
       짧은 작업(카드 구성)은 바로 시작한다. 전용 자리가 다 차면 그 종류끼리만 줄을 선다.
+    - 상태는 작업마다 정한 곳(QueuedJob.sink)에 남긴다. HTTP로 받은 작업은 SQLite 저장소, Kafka로 받은 작업은 상태 토픽이다(#214).
+      Kafka 작업(redeliverable)은 종료·시작 실패 때 FAILED를 남기지 않는다. 커밋하지 않은 요청을 다른 파드가 다시 받는다.
 
     큐 길이는 제한하지 않는다(한도 초과 시 429 응답 여부는 ai-contract 2.8 열림).
     """
@@ -121,7 +140,7 @@ class JobWorker:
         self._accepting = False
         self._tasks: list[asyncio.Task] = []
         self._retry_task: asyncio.Task | None = None
-        self._running: dict[asyncio.Task, str] = {}  # 워커 task → 실행 중인 job_id
+        self._running: dict[asyncio.Task, QueuedJob] = {}  # 워커 task → 실행 중인 작업
         self._pending: dict[str, _PendingFinal] = {}
 
     @property
@@ -170,9 +189,14 @@ class JobWorker:
             for task in unfinished:
                 task.cancel()
             await asyncio.gather(*unfinished, return_exceptions=True)
-            for job_id in timed_out:
+            for job in timed_out:
+                job_id = job.context.job_id
+                if job.redeliverable:
+                    # 커밋하지 않은 요청이라 다른 파드가 다시 받는다. 여기서 FAILED를 남기면 다시 실행한 결과를 덮는다
+                    logger.warning("종료 대기 시간 초과로 작업을 중단했다(다시 전달 대기): job_id=%s", job_id)
+                    continue
                 logger.warning("종료 대기 시간 초과로 작업을 중단했다: job_id=%s", job_id)
-                await self._finalize(job_id, succeeded=False, value=SHUTDOWN_ERROR_MESSAGE)
+                await self._finalize(self._sink(job), job_id, succeeded=False, value=SHUTDOWN_ERROR_MESSAGE)
         self._tasks = []
         self._pipeline_pool.shutdown(wait=False)
 
@@ -192,7 +216,7 @@ class JobWorker:
             if job is None:
                 return
             task = asyncio.current_task()
-            self._running[task] = job.context.job_id
+            self._running[task] = job
             running = JOB_RUNNING.labels(self._lane(job.job_type), job.job_type.value)
             running.inc()
             try:
@@ -227,6 +251,10 @@ class JobWorker:
             return None
         return job
 
+    def _sink(self, job: QueuedJob) -> StatusSink:
+        """작업 상태를 남길 곳. 따로 주지 않았으면 이 워커의 저장소다."""
+        return job.sink if job.sink is not None else self._repository
+
     async def _execute(self, job: QueuedJob) -> None:
         """작업 전체를 요청의 추적에 이어 붙인다. 파이프라인 스레드와 실패 로그가 같은 추적 ID를 갖는다."""
         token = trace_context.attach(job.trace_parent)
@@ -240,11 +268,16 @@ class JobWorker:
 
     async def _run_job(self, job: QueuedJob) -> None:
         job_id = job.context.job_id
+        sink = self._sink(job)
         try:
-            started = await self._store(self._repository.mark_running, job_id)
+            started = await self._store(sink.mark_running, job_id)
         except Exception:
+            if job.redeliverable:
+                # 실행하지 않았고 커밋도 하지 않았다. FAILED를 남기지 않아야 다시 받은 요청이 정상으로 돈다
+                logger.warning("작업 시작 상태를 남기지 못해 실행하지 않았다(다시 전달 대기): job_id=%s", job_id)
+                return
             logger.exception("작업 시작 상태 저장 실패: job_id=%s", job_id)
-            await self._finalize(job_id, succeeded=False, value=START_ERROR_MESSAGE)
+            await self._finalize(sink, job_id, succeeded=False, value=START_ERROR_MESSAGE)
             return
         if not started:
             return
@@ -262,15 +295,15 @@ class JobWorker:
             _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.warning("파이프라인 실패: job_id=%s", job_id)
-            await self._finalize(job_id, succeeded=False, value=_safe_message(e.user_message))
+            await self._finalize(sink, job_id, succeeded=False, value=_safe_message(e.user_message))
         except Exception:
             _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.exception("파이프라인 예외: job_id=%s", job_id)
-            await self._finalize(job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)
+            await self._finalize(sink, job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)
         else:
             JOB_RUN.labels(job_type, "succeeded").observe(time.monotonic() - run_started)
-            await self._finalize(job_id, succeeded=True, value=result_json)
+            await self._finalize(sink, job_id, succeeded=True, value=result_json)
 
     async def _run_with_limit(self, fn: PipelineFn, job: QueuedJob) -> dict[str, Any]:
         """파이프라인을 스레드에서 실행한다. 상한을 넘으면 작업을 바로 FAILED로 끝내고, 스레드가 끝날 때까지 자리를 잡아 둔다.
@@ -291,7 +324,7 @@ class JobWorker:
             logger.warning("실행 시간 상한 초과: job_id=%s, limit=%s초", job_id, limit)
             timed_out = time.monotonic()
             JOB_RUN.labels(job.job_type.value, "timeout").observe(timed_out - started)
-            await self._finalize(job_id, succeeded=False, value=TIMEOUT_ERROR_MESSAGE)
+            await self._finalize(self._sink(job), job_id, succeeded=False, value=TIMEOUT_ERROR_MESSAGE)
             await asyncio.wait({run})
             JOB_HELD_AFTER_TIMEOUT.labels(job.job_type.value).observe(time.monotonic() - timed_out)
             error = run.exception()  # 늦게 온 결과·예외는 쓰지 않는다
@@ -300,13 +333,14 @@ class JobWorker:
         finally:
             run.cancel()  # 종료로 취소됐을 때만 의미가 있다. 끝난 실행에는 영향이 없다
 
-    async def _finalize(self, job_id: str, succeeded: bool, value: str) -> None:
-        fn = self._repository.mark_succeeded if succeeded else self._repository.mark_failed
+    async def _finalize(self, sink: StatusSink, job_id: str, succeeded: bool, value: str) -> None:
+        """최종 상태를 남긴다. 실패하면 결과를 보관해 두고 저장만 다시 시도한다(파이프라인은 다시 돌리지 않음)."""
+        fn = sink.mark_succeeded if succeeded else sink.mark_failed
         try:
             await self._store(fn, job_id, value)
         except Exception:
             logger.exception("최종 상태 저장 실패, 복구 재시도 대기: job_id=%s", job_id)
-            self._pending[job_id] = _PendingFinal(job_id, succeeded, value)
+            self._pending[job_id] = _PendingFinal(job_id, succeeded, value, sink)
 
     async def _store(self, fn: Callable[..., T], *args: Any) -> T:
         """저장소 호출을 스레드에서 실행하고, 실패하면 정해진 횟수만큼 다시 시도한다."""
@@ -327,7 +361,7 @@ class JobWorker:
 
     async def _flush_pending(self) -> None:
         for pending in list(self._pending.values()):
-            fn = self._repository.mark_succeeded if pending.succeeded else self._repository.mark_failed
+            fn = pending.sink.mark_succeeded if pending.succeeded else pending.sink.mark_failed
             try:
                 await asyncio.to_thread(fn, pending.job_id, pending.value)
             except Exception:
