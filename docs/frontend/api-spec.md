@@ -1013,7 +1013,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - **카드 저장** 끝나면 3.6 `add_analyst_view`(다시 생성은 `update_analyst_view`)와 `add_link`를 한 묶음으로 보낸다.
 - **연동 스위치** `VITE_CANVAS_SYNC=server` + `VITE_ANALYST_VIEW_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `ANALYST_VIEW_ENABLED`). 배포 이미지는 `server`로 빌드하고(`services/frontend/Dockerfile`), 끄려면 `--build-arg VITE_ANALYST_VIEW_SYNC=local`. 꺼져 있으면 [애널리스트]가 비활성이고 툴팁으로 "애널리스트 Agent는 준비 중이에요"라고 알린다. 로컬(데모)은 고정 예시(`local/analystViewMock.ts`): 차트가 보이도록 예시 확률(매수 62% · 유지 58% 등)과 예시 주가 흐름(`priceHistory`, 기준 시점까지 13개월, 마지막 종가를 현재 주가로)을 넣고 제목 · 경고에 예시라고 밝힌다(서버 가짜 모드는 중립 · 유지 · 균등 확률 · 현재 주가 없음). 연간 인사이트 예시는 로컬 데모 캔버스에서만 보인다. 이미 놓인 카드의 결과는 이 값과 상관없이 읽는다.
 
-### 7.11 `GET /api/v1/analyst-insights` (둘러보기 연간 인사이트, #658 · backend #669 · PR #672)
+### 7.11 `GET /api/v1/analyst-insights` · `POST /api/v1/analyst-insights/{id}/to-canvas` (둘러보기 연간 인사이트, #658 · backend #669 · #679)
 
 자료 검색 `둘러보기`의 연간 인사이트는 회사 · 연도별 애널리스트 Agent 결과를 보인다(`canvas-cards.md` 10장, `source-panel.md` 섹션 8). 계약은 backend `api-spec.md` 7.11을 따르고, 화면은 `sync/analystView.ts` `toAnnualRun` 한 곳에서 화면 결과 모양으로 맞춘다.
 
@@ -1029,9 +1029,9 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | 요청 실패 | "연간 인사이트를 불러오지 못했습니다" + [다시 시도] |
 
 - **결과 칸**: 7.10과 같고(`opinion` · `targetDirection` · `currentPrice` · `agenda` · `summary` · `meta`), `year`와 근거 표 셀 `evidenceTables[] { tableId, rows, cols }`가 더해진다. 행 · 열이 빈 셀은 화면이 뺀다. `summary.cites[]`에는 카드 ID가 없으므로, 표 셀 cite(`[tableId#r…c…]`)는 캔버스에 같은 `tableId` 표 카드가 있으면 그 카드로 이동한다(`analystView.ts` `resolveCite`). 문서 · 뉴스 cite는 이동하지 않는다.
-- **캔버스로 옮기기**: 근거 표 셀마다 표 카드(`add_card`)를 놓는다. 로컬(데모)은 애널리스트 Agent 카드도 함께 놓고 근거 표 → 의견 카드로 잇는다(한 묶음 · 되돌리기 한 번). **서버 캔버스는 근거 표 카드만 놓는다**: `add_analyst_view`의 `analystViewRunId`는 캔버스 실행 번호(7.10)만 받아 연간 결과(`analystInsightId`)를 가리킬 수 없기 때문이다(아래 요청).
+- **캔버스로 옮기기**(#679): 화면이 근거 표 셀마다 표 카드 UUID를 먼저 만들어 `POST /api/v1/analyst-insights/{analystInsightId}/to-canvas` `{ canvasId, cards: [{ id, tableId, rows, cols }] }`를 보낸다. 서버는 AI를 다시 부르지 않고 연간 결과를 그 캔버스의 애널리스트 Agent 실행(7.10)으로 복사해 `201 { jobId, analystViewId }`를 돌려준다. 화면은 그 실행(`GET /api/v1/analyst-views/{analystViewId}`)을 읽어 두고, 같은 UUID의 표 카드(`add_card`) · 애널리스트 Agent 카드(`add_analyst_view`, `analystViewRunId` = `analystViewId`) · 근거 표 → 의견 카드 선(`add_link`)을 **한 묶음**으로 보낸다(되돌리기 한 번, `App.vue` `placeInsightOnServer`). 이후 카드 조회 · 다시 생성 · 근거 바뀜은 캔버스에서 실행한 카드와 같다(다시 생성은 IR · 뉴스 카드를 함께 골라야 함, 7.10). `409 P006`(결과 없음) · `P007`(캔버스 기준 시점보다 뒤) · `400 C001` · `403 K002`는 카드를 놓지 않고 서버 문구를 하단 바 위 말풍선으로 알린다. 로컬(데모)은 서버 없이 예시 결과로 같은 배치를 한다.
 - **연동 스위치**: 서버 캔버스는 `VITE_ANALYST_VIEW_SYNC=server`일 때만 부르고, 꺼져 있으면 `NONE`(준비 중)으로 둔다. 로컬(데모)은 같은 모양의 예시(`local/analystViewMock.ts` `annualAnalystView`, 근거 표는 로컬 예시 손익계산서 표)를 쓴다.
-- **아직 없는 것(backend 요청)**: (1) 연간 결과를 가리키는 캔버스 카드 이벤트(예: `add_analyst_view`에 `analystInsightId`)와 그 결과를 캔버스에서 다시 읽는 조회, (2) 목표주가 방향 차트용 `result.priceHistory[] { date, close }`(7.10과 같음, 없으면 선 없이 방향만 그림), (3) 근거 표의 표시 이름(지금은 "근거 표 N개"로만 보임).
+- **아직 없는 것(backend 요청)**: (1) 목표주가 방향 차트용 `result.priceHistory[] { date, close }`(7.10과 같음, 없으면 선 없이 방향만 그림), (2) 근거 표의 표시 이름(지금은 "근거 표 N개"로만 보임).
 
 ## 8. 오류 처리 (화면)
 

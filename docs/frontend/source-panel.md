@@ -130,7 +130,7 @@ flowchart TB
 ### 섹션 8. 연간 인사이트 (Annual Insights)
 
 - 지금 회사(헤더 회사)의 2025년 **애널리스트 Agent 결과**(backend 7.11 `GET /api/v1/analyst-insights`, #669)를 캔버스의 애널리스트 Agent 카드와 같은 칸(투자의견 막대 · 목표주가 방향 부채꼴 · 현재 주가 · 아젠다 · 의견 글 · 빠진 입력 · 투자 권유 아님 표기, `AnalystViewBody.vue`)으로 보인다(#658). 상태는 로딩 · 결과(`READY`) · 만드는 중(`PENDING`) · 실패(`FAILED`, 다시 불러오기) · 준비 중(`NONE`) · 요청 실패(다시 시도). 연간 기준이라 `연간 | 분기`와 상관없다.
-- 끌어 놓거나 두 번 누르면 결과의 근거 표 셀(`evidenceTables`)마다 표 카드를 놓는다. 로컬(데모)은 애널리스트 Agent 카드도 함께 놓고 근거 → 의견 카드로 잇는다(한 묶음 · 되돌리기 한 번). 서버 캔버스는 연간 결과를 가리키는 카드 이벤트가 아직 없어 근거 표만 놓는다(`api-spec.md` 7.11, `canvas-cards.md` 10장).
+- 끌어 놓거나 두 번 누르면 결과의 근거 표 셀(`evidenceTables`)마다 표 카드를 놓고, 애널리스트 Agent 카드를 함께 놓아 근거 → 의견 카드로 잇는다(한 묶음 · 되돌리기 한 번). 서버 캔버스는 `POST /api/v1/analyst-insights/{id}/to-canvas`(#679)로 캔버스 실행을 만든 뒤 놓는다(`api-spec.md` 7.11, `canvas-cards.md` 10장).
 - 로컬(데모)은 같은 모양의 예시 결과(`local/analystViewMock.ts` `annualAnalystView`)를 보인다. 예전 `ins_op` · `ins_capex` 사실 패널은 이 섹션에서 뺐고, 이미 캔버스에 올린 그 카드는 그대로 보인다.
 
 ---
