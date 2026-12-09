@@ -43,6 +43,9 @@
 | `DataSyncDocuments` | 결과의 `embed`·`documentList`를 읽고 계약을 확인(#288) |
 | `DataVersionDocument` | 판에 들어간 공용 문서 버전(V23) |
 | `DataSyncScheduler` | 시작 신호(cron)와 결과 확인(주기). 예외는 로그로만 남김 |
+| `DataSyncReporter` | 끝났지만 아직 알리지 않은 실행을 찾아 결과 요약을 슬랙으로 보내고, 오늘 실행 기록이 없으면 알림(S23). 스케줄러가 결과 확인 뒤·확인 시각에 부름 |
+| `DataSyncReportBuilder`·`DataSyncReportMessage` | 적재 결과에서 알림용 숫자 요약(`data_sync_run.report`)을 만들고, 그것으로 슬랙 표 메시지를 만듦 |
+| `infra/slack/SlackNotifier` | 슬랙 웹훅으로 글을 보냄. 주소가 없으면 아무것도 보내지 않는 구현 |
 | `DataSyncController` | `POST`·`GET /api/v1/data-sync-runs` (관리자 전용) |
 | `DataSyncRun`, `DataVersion` | 엔티티. 스키마는 `V5`, `V14`, 경고 JSON은 `V22` |
 | `global/config/SchedulingConfig` | `@EnableScheduling`, 배치 전용 스케줄러 스레드 |
@@ -56,6 +59,9 @@
 | `poll-interval` | `DATASYNC_POLL_INTERVAL` | `PT1M` | 결과 확인 주기 |
 | `corp-codes` | `DATASYNC_CORP_CODES` | 비어 있음 | 대상 회사 DART 고유번호(쉼표). 비어 있으면 시작하지 않음 |
 | `years` | `DATASYNC_YEARS` | 5 | 오늘부터 몇 년 전 공시까지 받을지 |
+| `check-cron` | `DATASYNC_CHECK_CRON` | `-`(꺼짐) | 오늘 적재 기록이 없으면 슬랙으로 알리는 확인 시각. 배포는 `0 30 4 * * *`(S23) |
+
+슬랙 알림(`infra.slack.webhook-url`, 환경변수 `SLACK_WEBHOOK_URL`, 기본 비어 있음): 비어 있으면 알림을 보내지 않는다. 배포는 Secret `alertmanager-slack`의 `url`(서버 상태 알림과 같은 웹훅)을 넣고, 따로 받으려면 `research.yaml`의 `secretKeyRef`를 다른 Secret으로 바꾼다. 주소는 비밀 값이라 저장소에 두지 않는다.
 
 job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면 `PIPELINE_MODE`와 상관없이 실제로 적재, S16), `S3_BUCKET`·`AWS_REGION`(있으면 새 판을 S3에 올림, S15), `OPENDART_API_KEY`(DART API 키), 적재기의 `PARSER_EMBED_MODEL`·`CHROMA_URL`(운영 예: `http://chroma:8000`)을 쓴다. 파싱 수리·VLM은 AI 코드가 `OPENAI_API_KEY`를 사용한다. 키 값은 코드·문서에 넣지 않는다.
 
@@ -219,7 +225,9 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 
 - `DataSyncServiceTest`(PostgreSQL, 실제 커밋, 12개): 시작(대상 회사·5년 기간을 ai에 보냄, 작업 RUNNING), 진행 중이면 같은 실행, ai 거절 사유와 다음 시작, 응답을 못 받으면 QUEUED로 두고 새 실행을 막은 뒤 다음 확인 때 같은 실행으로 다시 보냄, 예상하지 못한 오류도 다시 보냄, 커밋 뒤 요청 전에 멈춘 실행도 다음 확인 때 보냄, 대상 회사 없음, 성공 시 새 판 켜고 이전 판 끔(활성 하나), 결과에 파일 위치 없음 → 완료 안 함, ai 실패 → 판 유지, **동시 시작 → 실행 하나**, 이력
 - `DataSyncControllerTest`(실제 보안 설정): 관리자 `202`/`200`, `USER` `403 A004`, 토큰 없음 `401`, 이력
-- `DataSyncSchedulerTest`: 예외를 올리지 않음, cron 설정 이름·서울 시간·기본 꺼짐
+- `DataSyncSchedulerTest`: 예외를 올리지 않음, cron 설정 이름·서울 시간·기본 꺼짐, 결과 확인 뒤 알림 호출
+- `DataSyncReporterTest`(PostgreSQL): 끝난 실행만 한 번씩 보냄, 이미 알린 실행 제외, 전송 실패 시 표시를 되돌려 재시도, 다른 서버가 먼저 가져간 실행 제외, 오늘 기록이 없을 때 알림(기록이 하나도 없는 경우 포함)과 진행 중 실행은 알리지 않음. `DataSyncReportMessageTest`: 글 구분, 요약 칸, 종류별 표 내용, 단계 시간, 요약이 없을 때. `DataSyncReportBuilderTest`: 회사 합산·종류별 항목·모양이 달라도 예외 없음. `DataSyncServiceTest`: 성공 시 요약 저장. `SlackNotifierHttpTest`: 웹훅 호출 규약(text·blocks), 실패해도 주소가 메시지에 새지 않음. job-shell `test_datasync.py`: `loaded` 정수만 전달
+- 알림 블록은 Slack `blocks.validate`로 실제 생성 결과를 확인했다(2026-12-09). 실제 채널로의 전송은 배포 뒤 확인한다
 - ai/server `test_datasync.py`·`test_registry.py`(가짜 수집기·적재기): 회사마다 수집 → 택소노미 → 적재 순서, 판마다 다른 파일, API 키 없음(`SystemExit`)·수집·적재 실패 문구, 받은 것이 없으면 적재 안 함, 요청 검증(`start` > `end`, 빈 회사 목록 `422`), 같은 실행 번호는 같은 작업(한 번만 실행), 두 실행이 원본 폴더를 겹쳐 쓰지 않음(잠금을 빼면 실패하는 것 확인), 실제 모드 등록, 가짜 모드는 적재를 하지 않음
 - `PythonAiClientHttpTest`: 응답이 온 거절은 `AiCallRejectedException`, 형식 오류는 거절이 아님
 - 로컬 끝까지: PostgreSQL + backend(`AI_SERVICE_MODE=http`) + ai/server(`PIPELINE_MODE=real`, `DATASYNC_DATA_DIR`) → `USER` 시작 `403`, `ADMIN` 시작 `202`, 다시 `200`(같은 실행), 약 3초 뒤 결과 확인 스케줄러가 ai의 실패("DART API 키가 설정되지 않았습니다.")를 받아 이력에 `FAILED`. 실제 DART 호출은 하지 않았다(키 없이, 저장소 `.env`를 읽지 않게 pipelines 복사본으로 실행)
@@ -341,6 +349,25 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 |---|---|
 | **판 테이블에 JSONB 칸 하나** (선택) | 판과 함께 고정되고 `warnings`(JSONB)·`embed`와 같은 방식이다. 단계는 ai가 늘리거나 바꿀 수 있어 맵이 유연하다 |
 | 단계별 행을 두는 별도 테이블 | 조회가 늘고 단계가 바뀔 때마다 스키마를 맞춰야 한다 |
+
+### S23. 끝난 적재 결과는 슬랙으로 알린다 (#667)
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 끝났는데 알리지 않은 실행을 주기적으로 찾아 보냄** (선택) | 작업을 끝내는 길이 여럿이다(결과 확인, 관리자 화면 조회, 시작 거절, 결과 저장 실패 한도). 어느 길로 끝나도 같은 곳에서 한 번 보낸다 |
+| (b) 결과 처리기가 저장할 때 보냄 | 성공 한 갈래만 잡힌다. 처리기는 트랜잭션 안이라 외부 호출을 하지 않는 약속(`JobResultHandler`)과도 맞지 않는다 |
+| (c) K8s CronJob이 관리자 API를 조회 | 관리자 토큰을 CronJob에 넣어야 해서 S1에서 이미 제외했다 |
+
+- `data_sync_run.notified_at`(V36)이 비어 있고 작업이 끝난(SUCCEEDED·FAILED) 실행이 대상이다. 마이그레이션 때 기존 행은 모두 알린 것으로 표시해 과거 실행이 한꺼번에 나가지 않는다.
+- 보내기 전에 `notified_at`을 먼저 채운 쪽만 보낸다(조건부 UPDATE). backend가 여러 대여도 한 번만 나간다. 보내지 못하면 표시를 지워 다음 확인 때 다시 보낸다.
+- 웹훅 주소가 없으면 보내지 않고 표시만 남긴다. 나중에 주소를 넣어도 지난 실행이 쏟아지지 않는다.
+- **요약 저장**: 알림에 쓰는 숫자는 결과를 저장할 때 `data_sync_run.report`(JSONB, V36)에 한 번 담는다. 결과 원본은 남기지 않고 숫자만 고른다(경로·예외 원문 없음). 만들지 못하면 `null`이고 알림은 표 없이 나간다. 이 칸은 관리자 이력 API에 싣지 않는다.
+  - 수집: 종류별 합계(회사 합산). `xbrl`·`document`·`prelim`·`disclosure`(새로 받음 `saved`, 이미 있음 `exists`, 원천에 없음, 대기, 목록 실패), `ir`(필요 `wanted`, 받음 `saved`, 못 받음 `missing`), `news`(검색 새 기사, 원문 페이지 새로·이미·실패·대기), `market`(수집 성공·실패 수)
+  - 적재: `loaded`(`prelim`·`market`·`news`·`disclosures`)는 job-shell이 적재기 결과에서 정수만 골라 넘긴다(`ai-contract.md`). 재무제표 공시 수(`filings`), 정정 반영 수(`replaced`), 공용 문서 종류별 건수
+  - 단계: `stages`(재작성·건너뜀), `timings`(단계별 초, 건너뜀 여부)
+  - 건너뛴 단계는 적재기가 단계 건수를 돌려주지 않으므로 "건너뜀"만 표시한다. 시세는 수집 함수가 건수를 돌려주지 않아 수집 성공 여부만 있다.
+- **글 모양**: 슬랙 Block Kit 메시지다. 머리글(구분·실행 번호·시작 방식), 요약 칸(소요 시간·판·재무제표 공시·공용 문서), **종류별 표**(새로 받음·이미 있음·적재·시간·비고), 단계 시간 한 줄, 실패·경고 줄. 알림 미리보기용 `text`는 항상 따로 보낸다. 구분은 완료·확인 필요·변경 없음·주의(판 유지)·실패다. 웹훅은 마크다운 표를 그리지 못해 표 블록(`table`, 메시지당 하나)을 쓴다.
+- **기록 없음 알림**: `app.datasync.check-cron`(배포 `0 30 4 * * *`)에 오늘 날짜의 실행 기록이 하나도 없으면 "[적재 기록 없음]"을 보낸다. 마지막 실행 번호·시각을 함께 적는다. 진행 중인 실행도 기록이라 알리지 않는다. 스케줄러가 안 돈 날을 잡기 위한 것이다.
 
 ### 운영 반영과 전체 적재 결과 인계
 
