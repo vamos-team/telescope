@@ -5,7 +5,8 @@
   `split_sentences`·`table_rows`를 그대로 쓴다. 애널리스트 Agent(#659)도 이 모듈을 가져다 쓴다.
 - 뉴스: 기사 하나가 근거 줄 하나다. cite는 카드 `docId`의 기사 ID로 만든 `[news:{articleId}]`. 헤드라인 + 요약의 완결된 문장만 쓰고
   본문은 쓰지 않는다.
-- 의견 표현(`summary.opinion`)이 든 문장과 표 행은 LLM에 넘기기 전에 뺀다. 확인(④)의 의견 검사도 그대로 한다.
+- 의견 표현(`summary.opinion`)이 든 문장과 표 행은 본문용 근거 줄에서 뺀다. 확인(④)의 의견 검사도 그대로 한다.
+  뺀 문장(원인 설명·전망)은 문서마다 몇 개만 `opinions`로 따로 모아 인사이트에만 넘긴다(표 행은 넘기지 않는다).
   공용 문서의 가이던스 수치("2026년 매출 전망 17조원")는 회사가 적은 사실이라 남긴다. 뉴스는 남기지 않는다.
 - 길이 상한은 코드 상수다. 넘으면 잘라 경고하고, 고른 문서 전체가 너무 길면 실패한다(expand).
 
@@ -37,7 +38,8 @@ DOC_UNITS = 40         # 문서 하나에서 읽는 쪽·절 수
 DOC_CHARS = 12000      # 문서 하나의 글자
 DOC_TABLES = 20        # 문서 하나에서 여는 표 수
 TABLE_ROWS = 40        # 표마다 행 수
-TOTAL_TEXT_CHARS = 40000  # 고른 문서·뉴스 전체 글자(넘으면 실패)
+TOTAL_TEXT_CHARS = 40000  # 고른 문서·뉴스 전체 글자(넘으면 실패). 인사이트에 넘기는 의견 문장도 센다
+OPINIONS_PER_DOC = 3   # 문서(기사) 하나에서 인사이트에 넘기는 의견 문장 수
 
 READ_FAILED = "DOC_READ_FAILED"
 READ_FAILED_WARNING = "원문을 읽지 못한 문서 카드는 요약에서 뺐습니다."
@@ -123,10 +125,10 @@ def public_kind(doc: dict[str, Any]) -> str | None:
     return str(version).split(":", 1)[0] if version else None
 
 
-def _facts(sentences: list[str], *, guidance: bool = False) -> tuple[list[str], int]:
-    """의견 표현이 든 문장(표 행)을 뺀 것과 뺀 수. guidance면 수치가 있는 가이던스 문장은 남긴다(공용 문서)."""
+def _facts(sentences: list[str], *, guidance: bool = False) -> tuple[list[str], list[str]]:
+    """의견 표현이 든 문장(표 행)을 뺀 것과 뺀 것. guidance면 수치가 있는 가이던스 문장은 남긴다(공용 문서)."""
     kept = [s for s in sentences if not opinion(s, guidance=guidance)]
-    return kept, len(sentences) - len(kept)
+    return kept, [s for s in sentences if s not in kept]
 
 
 def _fill(parts: list[str], limit: int) -> str:
@@ -147,6 +149,8 @@ class Expanded:
     warnings: list[str]
     filtered: int = 0
     truncated: dict[str, Any] | None = None
+    # 펼칠 때 뺀 의견 문장(원인 설명·전망). 본문에는 넘기지 않고 인사이트에만 넘긴다(cite → 문장, 문서마다 OPINIONS_PER_DOC개)
+    opinions: dict[str, list[str]] = field(default_factory=dict)
 
 
 def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc, *, title: str, as_of: date) -> Expanded:
@@ -155,6 +159,7 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
     source = PUBLIC_KINDS[public_kind(doc) or ""]
     published = str(doc["published_date"])
     lines: dict[str, dict[str, Any]] = {}
+    opinions: dict[str, list[str]] = {}
     filtered = 0
     size = 0
     kept_units = 0
@@ -173,7 +178,7 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
                 if r.cite_text != r.label]  # 값 없는 머리 행은 뺀다
         rows, dropped_rows = _facts(rows, guidance=True)
         sentences, dropped = _facts(split_sentences(unit.text), guidance=True)
-        filtered += dropped + dropped_rows
+        filtered += len(dropped) + len(dropped_rows)
         text = _fill(rows + sentences, UNIT_CHARS)
         if len(text) < len(" ".join(rows + sentences)):
             cut_units += 1
@@ -190,6 +195,9 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
             "label": f"{title} {unit.title}".strip(), "period": None, "value": None, "unit": None, "edited": False,
             "text": text, "publishedDate": published, "order": ORDER[source],
         }
+        room = OPINIONS_PER_DOC - sum(map(len, opinions.values()))
+        if dropped and room > 0:
+            opinions[cite] = dropped[:room]
     warnings: list[str] = []
     if kept_units < body.total_units:
         warnings.append(f"{title}{_eun(title)} 길어 앞 {kept_units}개 쪽·절만 요약에 넣었습니다.")
@@ -203,7 +211,7 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
     if warnings:
         truncated = {"cardId": card["id"], "keptUnits": kept_units, "totalUnits": body.total_units,
                      "cutUnits": cut_units, "skippedTables": body.skipped_tables, "cutRows": cut_rows}
-    return Expanded(lines, warnings, filtered, truncated)
+    return Expanded(lines, warnings, filtered, truncated, opinions)
 
 
 def news_line(card: dict[str, Any], article: NewsArticle) -> Expanded:
@@ -212,9 +220,9 @@ def news_line(card: dict[str, Any], article: NewsArticle) -> Expanded:
     summary = split_sentences(article.description or "")
     if summary and (summary[-1].endswith(("…", "...")) or not _ENDS.search(summary[-1])):
         summary = summary[:-1]  # 요약 끝의 잘린 문장
-    sentences, filtered = _facts([" ".join(article.title.split()), *summary])
+    sentences, dropped = _facts([" ".join(article.title.split()), *summary])
     if not sentences:
-        return Expanded({}, [NEWS_NO_FACT_WARNING], filtered)
+        return Expanded({}, [NEWS_NO_FACT_WARNING], len(dropped))
     companies = [c for code in article.corp_codes if (c := COMPANY_OF_CORP.get(code))]
     cite = f"[news:{article_id}]"
     line = {
@@ -223,7 +231,7 @@ def news_line(card: dict[str, Any], article: NewsArticle) -> Expanded:
         "edited": False, "text": " ".join(sentences), "publishedDate": article.published_date.isoformat(),
         "order": ORDER["뉴스"],
     }
-    return Expanded({cite: line}, [], filtered)
+    return Expanded({cite: line}, [], len(dropped), opinions={cite: dropped[:OPINIONS_PER_DOC]} if dropped else {})
 
 
 def public_doc_source(client: RetrievalClient) -> PublicDocSource:

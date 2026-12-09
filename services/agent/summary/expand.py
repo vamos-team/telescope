@@ -36,6 +36,7 @@ from summary.documents import (
 )
 
 MAX_LINES = 300
+OPINIONS_TOTAL = 20  # 인사이트에 넘기는 의견 문장 전체 수(문서마다는 documents.OPINIONS_PER_DOC)
 UNIT = "억원"
 BIL_UNIT = "십억원"
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
@@ -193,6 +194,7 @@ def expand(
     card_cites: dict[str, set[str]] = {}  # 쓴 카드 → 그 카드가 낸 cite(인용되지 않은 카드를 가리는 데 쓴다, verify)
     doc_text = 0  # 고른 문서·뉴스 글자 합(TOTAL_TEXT_CHARS)
     filtered = 0  # 펼칠 때 뺀 의견 문장 수
+    opinion_lines: dict[str, list[str]] = {}  # 인사이트에만 넘기는 의견 문장(cite → 문장, 전체 OPINIONS_TOTAL개)
     truncated: list[dict[str, Any]] = []
 
     def skip(cid: str, reason: str, warning: str | None = None) -> None:
@@ -200,12 +202,18 @@ def expand(
         if warning and warning not in warnings:
             warnings.append(warning)
 
-    def add_doc_lines(cid: str, added: dict[str, dict[str, Any]]) -> None:
+    def add_doc_lines(cid: str, added: dict[str, dict[str, Any]], opinions: dict[str, list[str]] | None = None) -> None:
         nonlocal doc_text
         lines.update(added)
         card_cites[cid] = set(added)
         doc_text += sum(len(ln.get("text") or "") for ln in added.values())
         used_card_ids.append(cid)
+        for cite, sentences in (opinions or {}).items():
+            room = OPINIONS_TOTAL - sum(map(len, opinion_lines.values()))
+            if room <= 0:
+                break
+            opinion_lines[cite] = sentences[:room]
+            doc_text += sum(map(len, opinion_lines[cite]))
 
     def merge_table_lines(added: dict[str, dict[str, Any]]) -> None:
         """같은 셀을 여러 표 카드가 담으면 값이 같을 때만 하나로 둔다. 카드마다 다르게 고쳤으면 그 셀을 뺀다.
@@ -300,7 +308,7 @@ def expand(
                 if not got.lines:
                     skip(cid, "NEWS_NO_FACT", got.warnings[0])
                     continue
-                add_doc_lines(cid, got.lines)
+                add_doc_lines(cid, got.lines, got.opinions)
                 continue
             doc = allowed.get(card.get("docId"))
             if doc is None:
@@ -332,7 +340,7 @@ def expand(
                 warnings.extend(w for w in got.warnings if w not in warnings)
                 if got.truncated:
                     truncated.append(got.truncated)
-                add_doc_lines(cid, got.lines)
+                add_doc_lines(cid, got.lines, got.opinions)
                 continue
             try:
                 info = sources.doc_card(ctx, doc, card)
@@ -427,5 +435,6 @@ def expand(
         "dash_charts": dash_charts,
         "card_cites": card_cites,
         "filtered_doc_sentences": filtered,
+        "opinion_lines": opinion_lines,
         "truncated_docs": truncated,
     }

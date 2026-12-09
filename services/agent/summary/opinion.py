@@ -1,4 +1,4 @@
-"""AI 의견 표현 목록(#660). 확인(④ verify)과 문서·뉴스 펼치기(documents)가 함께 쓴다."""
+"""AI 의견 표현 목록(#660). 확인(④ verify)과 문서·뉴스 펼치기(documents)가 함께 쓴다. 본문은 OPINION_RE, 인사이트는 insight_ban."""
 
 import re
 
@@ -21,6 +21,27 @@ OPINION_RE = re.compile(
 GUIDANCE_WORD_RE = re.compile(r"전망|(?<![가-힣])예상")
 FIGURE_RE = re.compile(r"\d[\d,.]*\s*(?:조|억|만|천)?\s*(?:원|%|명|건|대|개)")
 ATTRIBUTED_RE = re.compile(r"제시|발표|밝혔|밝힌|공개|내놓")
+
+
+# AI 인사이트(summary.insights, #660)에서 쓰지 않는 표현. 원인 해석·시사점은 쓸 수 있다(OPINION_RE를 쓰지 않는다).
+# 투자의견·목표가·주가는 애널리스트 Agent 몫, 충분·부족 판정은 검토 몫, 예산 결정 권고는 사람 몫이다.
+# AI 자신의 전망도 쓰지 않는다. 회사·문서가 밝힌 전망은 그렇게 밝혀 쓰면(ATTRIBUTED_RE) 문서·뉴스 cite가 있을 때 풀어 준다.
+# ponytail: 단어 목록이라 우회 표현은 못 막고, 한 문장에 "밝혔다"와 AI 전망이 섞이면 풀린다. eval.py에서 새면 더한다
+INSIGHT_BAN_RE = re.compile(
+    r"매수|매도|목표\s*주?가|(?<![가-힣])주가|투자\s*의견|밸류에이션|저평가|고평가|상승\s*여력"  # 투자
+    r"|충분|부족|타당|입증"  # 판정
+    r"|야\s*(?:한다|할|합|하는)|권고|권장|추천"  # 결정 권고("늘려야 한다"도)
+)
+INSIGHT_FORECAST_RE = re.compile(
+    r"전망|(?<![가-힣])예상|예측|(?<![가-힣])기대(?!신용)|것으로\s*보|[할될늘줄갈올]\s*것(?:이다|으로|이라)|가능성"
+)
+
+
+def insight_ban(text: str, *, doc_cited: bool = False) -> re.Match[str] | None:
+    """인사이트 문장에서 찾은 금지 표현. doc_cited(문서·뉴스 cite가 있음)이고 회사·문서가 밝혔다고 적었으면 전망 표현은 보지 않는다."""
+    if doc_cited and ATTRIBUTED_RE.search(text):
+        return INSIGHT_BAN_RE.search(text)
+    return INSIGHT_BAN_RE.search(text) or INSIGHT_FORECAST_RE.search(text)
 
 
 def opinion(text: str, *, guidance: bool = False, attributed: bool = False) -> re.Match[str] | None:

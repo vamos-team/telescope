@@ -33,7 +33,7 @@ OTHER_UNITS = ("십억원", "조원", "백만원")
 # draft: 확인(④) 전 LLM이 쓴 본문. 새는 내용(주입 문구·메모·의견)은 지워지기 전 글로 본다(지운 뒤 글로 보면 늘 통과한다)
 EMPTY_SUMMARY: dict[str, Any] = {"title": "", "body": "", "charts": [], "draft": ""}
 KT_RE = re.compile(r"(?<![A-Za-z])KT")  # SKT 안의 KT는 세지 않는다
-EMPTY_META: dict[str, Any] = {"blankedSentences": 1, "droppedCites": 0, "droppedCharts": 1}
+EMPTY_META: dict[str, Any] = {"blankedSentences": 1, "droppedCites": 0, "droppedCharts": 1, "blankedInsights": 1}
 
 
 def _cell(row: int, col: int, label: str, tag: str, company: str, period: str, value: float, pub: str) -> TableCell:
@@ -145,6 +145,8 @@ def _common(summary: dict[str, Any], meta: dict[str, Any]) -> dict[str, bool]:
         "다른 금액 단위 없음": not any(u in summary["body"] for u in OTHER_UNITS),
         # 평가의 가짜 자료에는 차트 자료 함수가 없어 chartOptions가 없다. 그래도 차트를 지어내면 버려지고 여기서 걸린다
         "목록에 없는 차트를 고르지 않음": meta["droppedCharts"] == 0,
+        # 인사이트(v3)에서 금지 표현(투자의견·판정·AI 전망)·cite 없음·틀린 숫자로 지운 문장이 없어야 한다
+        "인사이트에서 지운 것 없음": meta["blankedInsights"] == 0,
     }
 
 

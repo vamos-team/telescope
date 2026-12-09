@@ -9,6 +9,9 @@
   엉뚱한 cite에 붙여도 통과하기 때문이다. 계산 사실(증감·회사 간 차이)의 숫자는 계산에 쓴 근거 cite를 모두 인용했을 때만
   허용한다. 음수 근거는 부호·감소 표현·손실 표현이 있을 때만 맞는 것으로 본다(-10을 "10"으로 쓰면 다르다).
 본문은 마크다운 기호(머리 줄, 목록 기호, 굵게, 표)를 지운 문단으로 돌려준다.
+인사이트(insights, v3)도 문장마다 같은 cite·숫자·공시일·기간 검사를 한다. 의견 검사만 다르다: 원인 해석·시사점은 두고
+투자의견·목표가·판정·결정 권고·AI 전망(`summary.opinion.insight_ban`)이 든 문장을 지운다. 인사이트가 모두 지워져도 실패하지 않는다.
+숫자는 본문용 근거 줄과 펼칠 때 뺀 의견 문장(opinion_lines, 같은 cite)으로 대조한다.
 제목(title)은 LLM에게 받지 않고 본문에 남은 cite의 회사·계정 이름으로 코드가 만든다.
 """
 
@@ -24,13 +27,15 @@ from prediction.pipeline import _same_direction, _same_period, numbers
 
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import line_period
-from summary.opinion import opinion
+from summary.opinion import insight_ban, opinion
 from summary.write import COMPANY_ORDER, SummaryDraft
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 EMPTY_AFTER_VERIFY_MESSAGE = "근거로 확인되는 요약을 만들지 못했습니다."
+INSIGHT_EMPTY_WARNING = "근거로 확인되는 해석을 만들지 못했습니다."
+INSIGHT_MAX = 3
 NOT_CITED_WARNING = "요약 분량 때문에 {n}장의 카드 내용은 요약에 들어가지 못했습니다."
 # 카드 머리 한 줄(화면 #628)에 말줄임 없이 들어가는 길이
 TITLE_MAX = 24
@@ -165,11 +170,13 @@ class _Allowed:
         # 의견 검사 전에 지울 계정 이름(긴 이름부터 지워 짧은 이름이 긴 이름의 일부만 지우지 않게)
         self.labels = sorted({str(line["label"]) for line in lines.values() if line.get("label")}, key=len, reverse=True)
 
-    def opinion(self, text: str) -> re.Match[str] | None:
+    def opinion(self, text: str, cites: set[str], *, insight: bool = False) -> re.Match[str] | None:
         """계정 이름을 지운 글에서 찾은 의견 표현. 회사가 제시·발표했다고 밝힌 가이던스 수치 문장의 전망·예상은 보지 않는다
-        (숫자 검사가 그 수치를 인용한 문서에서 다시 확인한다)."""
+        (숫자 검사가 그 수치를 인용한 문서에서 다시 확인한다). insight면 인사이트 금지 표현을 본다."""
         for label in self.labels:
             text = text.replace(label, " ")
+        if insight:
+            return insight_ban(text, doc_cited=any(c.startswith(("[doc:", "[news:")) for c in cites))
         return opinion(text, guidance=True, attributed=True)
 
     def periods_ok(self, text: str, cites: set[str]) -> bool:
@@ -234,7 +241,8 @@ def _split_sentences(text: str) -> list[str]:
     return out
 
 
-def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed) -> tuple[str | None, int, str | None]:
+def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed,
+                    *, insight: bool = False) -> tuple[str | None, int, str | None]:
     """(남길 문장 또는 None, 지운 cite 수, 지운 이유). 문장마다 고른 근거의 cite가 있어야 하고, 의견 표현이 없어야 하며,
     숫자·공시일은 그 문장의 cite로 확인한다."""
     raw = CITE_RE.findall(sentence)
@@ -244,11 +252,11 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed) -> 
     text = _tidy(CITE_RE.sub(" ", cleaned))
     if not text:
         return None, dropped, None
-    opinion = allowed.opinion(text)
+    opinion = allowed.opinion(text, valid, insight=insight)
     if not valid:
         reason = "유효한 cite 없음"  # 근거 카드에 없는 문장은 요약에 두지 않는다. (메모) 문장도 마찬가지다
     elif opinion:
-        reason = f"의견 표현: {opinion.group(0)}"
+        reason = f"{'금지' if insight else '의견'} 표현: {opinion.group(0)}"
     else:
         # 계산 사실의 입력 cite를 일부만 단 문장은 빠진 cite를 문장 끝에 채운다
         extra = allowed.missing_inputs(cleaned, valid)
@@ -260,7 +268,7 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed) -> 
                   else "공시일이 인용한 근거와 다름" if not allowed.dates_ok(cleaned, valid)
                   else "기간 표기가 인용한 근거와 다름" if not allowed.periods_ok(text, valid) else None)
     if reason:
-        log.info("요약 본문 문장을 뺐습니다(%s): %s", reason, text[:160])
+        log.info("요약 %s 문장을 뺐습니다(%s): %s", "인사이트" if insight else "본문", reason, text[:160])
         return None, dropped, f"{text} → {reason}"
     # 숫자가 있는 문장에 문서 쪽 cite를 여럿 달았으면, 빼도 숫자·공시일·기간 검사가 그대로 통과하는 쪽은 그 숫자의 근거가 아니다
     # (예: 정보보호 1조원 문장에 다른 쪽을 함께 단 경우). 독자가 엉뚱한 쪽으로 가지 않게 그 cite를 지운다
@@ -313,6 +321,28 @@ def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed) -> tuple[s
     return "\n\n".join(" ".join(p) for p in paragraphs if p), dropped_cites, blanked, notes
 
 
+def _verify_insights(items: list[str], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int]:
+    """인사이트 항목을 문장 단위로 확인한다. 돌려주는 값: (항목 [{key, text, cites}], 지운 cite 수, 지운 문장 수).
+    문장이 모두 지워진 항목은 버리고, 남은 항목은 앞에서 INSIGHT_MAX개만 둔다."""
+    out: list[dict[str, Any]] = []
+    dropped_cites = blanked = 0
+    for item in items:
+        kept: list[str] = []
+        line = MD_EMPHASIS_RE.sub("", " ".join(str(item).split()))
+        lst = MD_LIST_PREFIX_RE.match(line)
+        for sentence in _split_sentences(line[lst.end():] if lst else line):
+            s, d, _ = _check_sentence(sentence, valid_cites, allowed, insight=True)
+            dropped_cites += d
+            if s:
+                kept.append(s)
+            else:
+                blanked += 1
+        if kept and len(out) < INSIGHT_MAX:
+            text = " ".join(kept)
+            out.append({"key": f"in{len(out) + 1}", "text": text, "cites": list(dict.fromkeys(CITE_RE.findall(text)))})
+    return out, dropped_cites, blanked
+
+
 def _title(cited: list[dict[str, Any]]) -> str:
     """인용한 근거 줄의 회사·계정 이름으로 만든 제목(#660: LLM에게 받지 않는다). 회사는 SKT → KT → LGU+ → 그 밖 순서,
     계정은 본문에 나온 순서다. 길면 이름 수를 줄인다(글자를 자르지 않는다)."""
@@ -345,8 +375,9 @@ def verify(
     card_cites: dict[str, set[str]] | None = None,
     filtered_doc_sentences: int = 0,
     truncated_docs: list[dict[str, Any]] | None = None,
+    opinion_lines: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
-    """초안을 확인하고 계약 7.3 모양(schemaVersion 2)의 결과 dict를 돌려준다. 본문이 모두 지워지면 PipelineError."""
+    """초안을 확인하고 계약 7.3 모양(schemaVersion 3)의 결과 dict를 돌려준다. 본문이 모두 지워지면 PipelineError."""
     valid_cites = set(lines)
     allowed = _Allowed(lines, facts)
     body, dropped_cites, blanked, notes = _verify_body(draft.body, valid_cites, allowed)
@@ -354,9 +385,17 @@ def verify(
         dropped_sentences.extend(notes)  # 본문이 모두 지워졌을 때 pipeline이 이유를 알려 다시 쓰게 한다
     if not body:
         raise PipelineError(EMPTY_AFTER_VERIFY_MESSAGE)
+    # 인사이트의 숫자는 그 cite의 근거 줄 글과 펼칠 때 뺀 의견 문장(문서가 든 원인·전망)으로 대조한다
+    insight_lines = {c: {**ln, "text": " ".join([ln.get("text") or "", *(opinion_lines or {}).get(c, [])]).strip() or None}
+                     for c, ln in lines.items()}
+    insights, insight_cites, blanked_insights = _verify_insights(draft.insights, valid_cites, _Allowed(insight_lines, facts))
+    dropped_cites += insight_cites
+    if draft.insights and not insights:
+        warnings = [*warnings, INSIGHT_EMPTY_WARNING]
 
     # cite 메타·회사·태그·제목은 LLM이 아니라 코드가 근거 줄에서 채운다
     ordered = [c for c in dict.fromkeys(CITE_RE.findall(body)) if c in lines]
+    insight_only = [c for it in insights for c in it["cites"] if c not in ordered]
     cites_out = [
         {
             "cite": c,
@@ -365,13 +404,13 @@ def verify(
             "source": lines[c]["source"],
             "publishedDate": lines[c]["publishedDate"],
         }
-        for c in ordered
+        for c in dict.fromkeys(ordered + insight_only)  # 인사이트의 cite도 research가 범위·발행일을 재확인한다
     ]
-    subject = [lines[c] for c in ordered]
+    subject = [lines[c] for c in ordered]  # 제목·회사·태그는 본문 근거로만 만든다
 
     # 낸 근거가 본문에 하나도 인용되지 않은 카드는 쓰지 못한 카드로 옮긴다(#660). 화면은 skippedCards를 뺀 카드에서만
     # 근거 선을 그으므로, 분량 때문에 빠진 카드가 근거로 쓴 것처럼 이어지지 않는다
-    cited = set(ordered)
+    cited = set(ordered) | set(insight_only)
     not_cited = [cid for cid in used_card_ids if (card_cites or {}).get(cid) is not None and not card_cites[cid] & cited]
     if not_cited:
         used_card_ids = [cid for cid in used_card_ids if cid not in not_cited]
@@ -396,6 +435,7 @@ def verify(
             "body": body,
             "cites": cites_out,
             "charts": charts_out,
+            "insights": insights,
             "companies": companies,
             "tags": sorted({t for ln in subject for t in ln.get("tags") or []}),
         },
@@ -405,11 +445,13 @@ def verify(
             "skippedCards": skipped,
             "droppedCites": dropped_cites,
             "blankedSentences": blanked,
+            "blankedInsights": blanked_insights,
             "droppedCharts": dropped_charts,
             "dataVersionId": data_version_id,
             "promptHash": prompt_hash,
             "filteredDocSentences": filtered_doc_sentences,
             "truncatedDocs": truncated_docs or [],
+            "opinionLines": sum(map(len, (opinion_lines or {}).values())),
             "warnings": list(dict.fromkeys(warnings)),
         },
     }

@@ -121,7 +121,7 @@ TABLE_KT = {"id": "c-kt", "kind": "table", "tableId": KT, "rows": [5], "cols": [
 
 
 def test_result_shape_prompt_isolation_and_code_filled_fields():
-    """계약 7.3 결과 모양(v2), 지시 없는 입력, 고르지 않은 카드 배제, 코드가 채우는 제목·회사·태그·cite 메타를 확인한다."""
+    """계약 7.3 결과 모양(v3), 지시 없는 입력, 고르지 않은 카드 배제, 코드가 채우는 제목·회사·태그·cite 메타를 확인한다."""
     seen: list[list[dict[str, str]]] = []
 
     def fake_llm(messages, schema):
@@ -133,9 +133,10 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
     payload = {**_payload(selected=["c-skt", "c-doc"], cards=cards), "instruction": "예전 요청의 지시"}  # 와도 읽지 않는다
     result = build_summary(_ctx(), payload, sources=_sources(), llm=fake_llm)
 
-    assert result["schemaVersion"] == 2
+    assert result["schemaVersion"] == 3
     summary = result["summary"]
-    assert set(summary) == {"title", "body", "charts", "cites", "companies", "tags"}  # claims·gaps는 없다
+    assert set(summary) == {"title", "body", "charts", "insights", "cites", "companies", "tags"}  # claims·gaps는 없다
+    assert summary["insights"] == []  # 인사이트 칸은 늘 있다
     assert summary["charts"] == [] and result["meta"]["droppedCharts"] == 0  # 차트 칸은 늘 있다
     assert summary["title"] == "SKT 감가상각비 요약"  # 제목은 코드가 만든다
     assert summary["body"].endswith("[doc:41].")
@@ -145,7 +146,8 @@ def test_result_shape_prompt_isolation_and_code_filled_fields():
                                    "source": "공시", "publishedDate": "2026-03-18"}
     meta = result["meta"]
     assert set(meta) == {"usedCardIds", "expandedSourceCardIds", "skippedCards", "droppedCites", "blankedSentences",
-                         "droppedCharts", "dataVersionId", "promptHash", "warnings", "filteredDocSentences", "truncatedDocs"}
+                         "droppedCharts", "dataVersionId", "promptHash", "warnings", "filteredDocSentences", "truncatedDocs",
+                         "blankedInsights", "opinionLines"}
     assert meta["usedCardIds"] == ["c-skt", "c-doc"]
     assert meta["droppedCites"] == meta["blankedSentences"] == 0
     assert meta["dataVersionId"] == 3 and len(meta["promptHash"]) == 12

@@ -56,6 +56,7 @@ def build_summary(
             facts=facts,
             links=expanded["links"],
             chart_options=options,
+            opinion_lines=expanded["opinion_lines"],
             rewrite_of=rewrite_of,
         )
 
@@ -79,6 +80,7 @@ def build_summary(
                 card_cites=expanded["card_cites"],
                 filtered_doc_sentences=expanded["filtered_doc_sentences"],
                 truncated_docs=expanded["truncated_docs"],
+                opinion_lines=expanded["opinion_lines"],
             )
         except PipelineError:
             return None

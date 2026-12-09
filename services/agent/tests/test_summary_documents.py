@@ -15,6 +15,7 @@ from analysis.retrieval import RetrievalError
 from summary.documents import DocUnit, NewsArticle, PublicDoc, news_source, public_doc_source
 from summary.expand import SummarySources
 from summary.pipeline import build_summary
+from summary.verify import INSIGHT_EMPTY_WARNING
 from test_summary import SKT, TABLE_SKT, _ctx, _evidence, _sample_cells
 
 IR = {"document_id": "21", "document_version_id": "51", "role": "EVIDENCE", "company": "SKT",
@@ -315,3 +316,75 @@ def test_extra_ir_page_cite_that_backs_no_number_is_dropped():
     result, _ = _run(["ir"], CARDS, body)
     assert result["summary"]["body"] == "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."
     assert [c["cite"] for c in result["summary"]["cites"]] == ["[doc:51#p2]"]
+
+
+def _run_insights(insights: list[str], body: str = "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."):
+    seen: dict[str, Any] = {}
+
+    def llm(messages, schema):
+        seen["evidence"] = _evidence(messages)
+        return {"body": body, "charts": [], "insights": insights}
+
+    result = build_summary(_ctx(allowed_versions=VERSIONS), _payload(["ir", "n1", "c-skt"], CARDS),
+                           sources=_sources(), llm=llm)
+    return result, seen["evidence"]
+
+
+def test_opinion_sentences_go_to_insights_only():
+    """펼칠 때 뺀 문서·기사의 의견 문장은 본문 근거 줄이 아니라 opinionLines(인사이트용)로 같은 cite에 붙어 간다."""
+    result, ev = _run_insights([])
+    assert ev["opinionLines"] == [{"cite": "[doc:51#p2]", "text": "2026년 실적 개선이 기대됩니다."},
+                                  {"cite": "[news:a1]", "text": "하반기 실적 개선이 예상된다."}]
+    assert all("기대됩니다" not in ln.get("text", "") for ln in ev["lines"])
+    assert result["meta"]["opinionLines"] == 2 and result["meta"]["blankedInsights"] == 0
+    assert result["summary"]["insights"] == [] and INSIGHT_EMPTY_WARNING not in result["meta"]["warnings"]
+
+
+def test_insights_keep_interpretation_and_drop_banned_uncited_or_wrong_numbers():
+    """인사이트: 원인 해석·시사점·문서가 밝힌 전망은 남고, cite 없음·투자의견·판정·권고·AI 전망·틀린 숫자는 그 문장만 지운다."""
+    keep = [
+        "SKT 4Q25 영업이익은 2,610억원으로 4Q24 2,400억원보다 늘었고, 회사는 이를 비용 효율화 때문이라고 설명했다 [doc:51#p2].",
+        "회사는 2026년 실적 개선이 기대된다고 밝혔다 [doc:51#p2].",  # 문서가 밝힌 전망
+        "IR의 이익 흐름은 기사가 전한 SKT 실적과 함께 볼 만하다 [doc:51#p2] [news:a1].",  # 시사점
+    ]
+    banned = [
+        "SKT 영업이익 흐름은 예산 검토에서 함께 볼 점이다.",  # cite 없음
+        "SKT 목표주가를 높일 근거다 [doc:51#p2].",
+        "SKT 이익 규모는 예산을 뒷받침하기에 충분하다 [doc:51#p2].",
+        "SKT는 예산을 늘려야 한다 [doc:51#p2].",
+        "SKT 영업이익은 2026년에도 늘 것이다 [doc:51#p2].",  # AI 전망
+        "SKT 4Q25 영업이익은 3,000억원이다 [doc:51#p2].",  # 근거와 다른 숫자
+    ]
+    result, _ = _run_insights([keep[0], f"{keep[1]} {banned[4]}", *banned[:4], banned[5], keep[2]])
+    insights = result["summary"]["insights"]
+    assert [i["text"] for i in insights] == keep[:3]  # 섞인 항목은 남은 문장만, 최대 3개
+    assert [i["key"] for i in insights] == ["in1", "in2", "in3"]
+    assert insights[2]["cites"] == ["[doc:51#p2]", "[news:a1]"]
+    assert result["meta"]["blankedInsights"] == 6
+    assert "[news:a1]" in {c["cite"] for c in result["summary"]["cites"]}  # 인사이트만 인용한 cite도 재확인 목록에 든다
+    assert "n1" in result["meta"]["usedCardIds"]  # 인사이트만 인용한 카드도 쓴 카드다
+    assert result["summary"]["body"] == "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."
+
+
+def test_all_insights_dropped_warns_but_succeeds():
+    result, _ = _run_insights(["SKT 매수 의견을 유지한다 [doc:51#p2].", "근거 없는 해석이다."])
+    assert result["summary"]["insights"] == [] and result["meta"]["blankedInsights"] == 2
+    assert INSIGHT_EMPTY_WARNING in result["meta"]["warnings"]
+    assert result["summary"]["body"]  # 본문은 그대로
+
+
+def test_body_still_drops_interpretation():
+    """본문 규칙은 그대로: 원인 해석은 인사이트에만 쓴다."""
+    result, _ = _run_insights([], body=("SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]. "
+                                        "SKT 영업이익은 비용 효율화 때문에 늘었다 [doc:51#p2]."))
+    assert result["summary"]["body"] == "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."
+    assert result["meta"]["blankedSentences"] == 1
+
+
+def test_insight_ban_words():
+    from summary.opinion import insight_ban
+    assert insight_ban("목표가를 올릴 만하다") and insight_ban("저평가 구간이다") and insight_ban("근거가 부족하다")
+    assert insight_ban("내년에도 늘 것으로 보인다", doc_cited=True)  # 밝혔다는 말이 없으면 AI 전망
+    assert not insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다", doc_cited=True)
+    assert insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다")  # 문서·뉴스 cite가 없으면 풀지 않는다
+    assert not insight_ban("감가상각비가 줄어든 영향으로 이익이 늘어난 흐름과 이어 볼 필요가 있다")
