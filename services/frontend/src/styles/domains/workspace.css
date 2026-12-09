@@ -168,6 +168,12 @@
   background-clip: border-box, border-box;
 }
 
+/* 평소 카드의 회색 테두리는 띠 위 좌우에서 띠 곡선과 따로 놀지 않게 박스 바깥 1px 링(box-shadow)으로 그린다: 박스 테두리는 투명이라 띠 · 카드 면이 같은 곡선 하나로 끝나고, 그 바깥을 회색 링이 한 겹으로 감싼다(고른 카드의 종류색 링과 같은 위치) */
+.cview .vue-flow__node:not(.act, .picked) .card[data-k]:not(.focus) {
+  border-color: transparent;
+  box-shadow: 0 0 0 1px var(--wts-card-border), var(--card-shadow);
+}
+
 /* 카드 머리(#689): 그라데이션 · 블러 · 아래 여백 띠를 없애고 평평한 카드 면색으로. 띠 아래부터 불투명이라 스크롤해도 비치지 않지만
  * 머리와 본문 사이에 구분선 · 그림자는 두지 않는다. 높이는 띠 22 + 위 6 + 내용 + 아래 6 */
 .cview .vue-flow__node .card[data-k] > header {
