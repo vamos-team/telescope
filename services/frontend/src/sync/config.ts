@@ -27,15 +27,21 @@ export const PROMPT_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.
  */
 export const PROMPT_ENABLED: boolean = SYNC_MODE === "local" || PROMPT_SYNC_MODE === "server";
 
-/** AI 정리(#628) 서버 연동. research 정리 API와 canvas 정리 카드(#630)가 준비된 환경에서 VITE_SUMMARY_SYNC=server 로 켠다. */
+/** AI 요약(#628) 서버 연동. research 요약 API와 canvas 요약 카드(#630)가 준비된 환경에서 VITE_SUMMARY_SYNC=server 로 켠다. */
 export const SUMMARY_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_SUMMARY_SYNC === "server" ? "server" : "local";
 
 /**
- * AI 정리 실행 가능 여부. 버튼 동작은 이 값 하나로 정한다.
+ * AI 요약 실행 가능 여부. 버튼 동작은 이 값 하나로 정한다.
  * 버튼은 늘 보이고, false면 누를 때 실행하지 않고 "준비 중"이라고 안내한다.
  * 로컬 데모는 고정 예시로 동작하고, 서버 모드는 #630이 준비돼 VITE_SUMMARY_SYNC=server 일 때만 실행한다.
  */
 export const SUMMARY_ENABLED: boolean = SYNC_MODE === "local" || SUMMARY_SYNC_MODE === "server";
+
+/** 애널리스트 의견(#658) 서버 연동. research 애널리스트 의견 API와 canvas 의견 카드(#657)가 준비된 환경에서 VITE_ANALYST_VIEW_SYNC=server 로 켠다. */
+export const ANALYST_VIEW_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_ANALYST_VIEW_SYNC === "server" ? "server" : "local";
+
+/** 애널리스트 의견 실행 가능 여부(요약과 같은 규칙). false면 버튼을 누를 때 실행하지 않고 "준비 중"이라고 안내한다. */
+export const ANALYST_VIEW_ENABLED: boolean = SYNC_MODE === "local" || ANALYST_VIEW_SYNC_MODE === "server";
 
 /** 외부 AI 전송 사용자 안내(#290). 공급자가 바뀌면 EXTERNAL_AI_PROVIDER만 고친다. */
 export const EXTERNAL_AI_PROVIDER = "OpenAI";
@@ -66,7 +72,14 @@ export function setAccessToken(token: string | null) {
 }
 export const EXTERNAL_AI_EVALUATION_NOTICE =
   `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
-// stella 말풍선이 같은 브라우저에서 처음 한 번만 말하는 안내(#628). 말풍선 말투(해요체)로 쓴다.
-// 한 번만 말하므로 카드 구성(입력한 문장)과 AI 정리(고른 카드 내용 · 메모)의 전송 항목을 한 문장에 모두 담는다
+// stella 말풍선이 같은 브라우저에서 처음 한 번만 말하는 안내(#628). 말풍선 말투(해요체)로 쓴다. stella는 카드 구성만 실행한다(#658)
 export const EXTERNAL_AI_STELLA_NOTICE =
-  `입력한 문장과 고른 카드 내용 · 메모는 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;
+  `입력한 문장은 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;
+// 하단 중앙바 Agent 버튼(#658)을 처음 누를 때 Agent마다 한 번 알린다(확인해야 실행)
+export const EXTERNAL_AI_SUMMARY_NOTICE =
+  `요약 Agent는 고른 카드 내용 · 메모를 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 보내 요약을 써요.`;
+export const EXTERNAL_AI_ANALYST_NOTICE =
+  `애널리스트 Agent는 고른 카드 내용과 모델 결과를 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 보내 의견 글을 써요.`;
+
+/** 소개 페이지 주소(#716). 로그인 화면 왼쪽 위 링크가 여기로 간다. 배포 환경마다 VITE_INTRO_URL 로 바꿀 수 있다. */
+export const INTRO_URL: string = import.meta.env.VITE_INTRO_URL || "https://telescope-introduce.vercel.app";

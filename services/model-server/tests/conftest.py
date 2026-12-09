@@ -41,12 +41,19 @@ class FakePredictor:
 
     def __init__(self) -> None:
         self.inputs: list[dict] = []
+        self.lever_calls: list[tuple[dict, list[dict]]] = []
 
     def predict(self, payload: dict) -> dict:
         self.inputs.append(payload)
         if "bad" in payload:
             raise ValueError("입력이 올바르지 않습니다")
         return {"tuple_prediction": {"analysis_type": "x"}}
+
+    def predict_levers(self, payload: dict, levers: list[dict]) -> list[dict]:
+        self.lever_calls.append((payload, levers))
+        if "bad" in payload or any("bad" in lever for lever in levers):
+            raise ValueError("입력이 올바르지 않습니다")
+        return [{"tuple_prediction": {"analysis_type": "x"}, "lever": lever} for lever in levers]
 
 
 @pytest.fixture

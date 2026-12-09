@@ -92,6 +92,7 @@ def test_register_builds_sources_for_each_jobs_target(monkeypatch):
     monkeypatch.setattr(R, "register_analysis", lambda registry, embedder=None: None)
     monkeypatch.setattr(R, "register_card_plan", lambda registry, embedder=None: None)
     monkeypatch.setattr(R, "register_summary", lambda registry: None)
+    monkeypatch.setattr(R, "register_analyst", lambda registry, model, builders=None: None)
     monkeypatch.setattr(R, "make_fin_source", lambda client, target: seen.append(("fin", target.corp_code)))
     monkeypatch.setattr(R, "make_doc_source", lambda client, emb, target: seen.append(("doc", target.corp_code)))
     monkeypatch.setattr(R, "run_prediction", lambda ctx, payload, **kw: {"target": kw["target"].stock_name})

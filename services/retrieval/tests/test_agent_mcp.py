@@ -54,6 +54,36 @@ async def _call(url, tool, args, headers=None, **kw):
         return await c.call_tool(tool, args, raise_on_error=False, **kw)
 
 
+def test_search_news_without_keywords_lists_recent(server) -> None:
+    out = _run(_call(server, "search_news", {"corp_code": "SKT"})).structured_content
+    assert [a["article_id"] for a in out["articles"]][:2] == ["a2", "1111111111111111"]
+
+
+def test_get_news_articles_follows_scope_as_of(server) -> None:
+    headers = SCOPE | {"X-Scope-As-Of-Date": "2025-09-30"}
+    out = _run(_call(server, "get_news_articles", {"article_ids": ["a1", "a2", "2222222222222222"]}, headers)).structured_content
+    assert [a["article_id"] for a in out["articles"]] == ["a1", "1111111111111111"]
+    assert out["missing"] == ["a2"] and out["data_version_id"] == 1
+    assert out["articles"][0]["corp_codes"] == ["00159023"] and out["articles"][0]["cite"] == "[news:a1]"
+    assert [a["requested_ids"] for a in out["articles"]] == [["a1"], ["2222222222222222"]]
+
+
+def test_get_news_articles_rejects_empty_ids(server) -> None:
+    assert _run(_call(server, "get_news_articles", {"article_ids": []})).is_error
+
+
+def test_get_price_history_follows_scope_as_of(server) -> None:
+    headers = SCOPE | {"X-Scope-As-Of-Date": "2025-09-30"}
+    out = _run(_call(server, "get_price_history", {"corp_code": "SKT"}, headers)).structured_content
+    assert out["current_price"] == {"value": 51000.0, "unit": "원", "date": "2025-09-30"}
+    assert [p["close"] for p in out["stock"]] == [50000.0, 51000.0] and len(out["kospi"]) == 2
+    assert out["corp_code"] == "00159023"
+
+
+def test_get_price_history_unknown_company_is_invalid_query(server) -> None:
+    assert _error(_run(_call(server, "get_price_history", {"corp_code": "삼성"})))["code"] == "INVALID_QUERY"
+
+
 def _error(result) -> dict:
     assert result.is_error
     return json.loads(result.content[0].text)
@@ -66,7 +96,7 @@ def test_tools_have_no_scope_arguments(server) -> None:
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
                           "search_documents_batch",
-                          "read_uploaded_document", "build_chart", "search_news",
+                          "read_uploaded_document", "build_chart", "search_news", "get_news_articles", "get_price_history",
                           "search_document_tables", "search_filing_tables", "list_note_tables",
                           "list_document_units", "get_document_unit", "find_in_document"}
     for t in tools.values():

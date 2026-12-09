@@ -1,0 +1,31 @@
+package com.telescope.research.infra.python;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * ai 서비스에 둘러보기 연간 애널리스트 Agent 실행을 요청하는 계약(#669, ai-contract 2.20).
+ *
+ * <p>고른 카드·캔버스가 없다. 기준 시점(그해 12월 31일)·허용 문서·판은 research가 정하고 job-shell이 {@code JobContext}로
+ * 고정한다. 허용 문서는 그 판의 그 회사 공용 문서 중 기준 시점 이전 발행이다.
+ *
+ * @param analystInsightRunId 연간 실행 번호. 멱등 키
+ * @param asOfDate            기준 시점. 그해 12월 31일
+ * @param company             대상 회사({@code SKT}·{@code KT}·{@code LGU+})
+ * @param year                연도
+ * @param dataVersion         실행할 때의 활성 재무 데이터 판
+ * @param allowedDocuments    근거로 허용된 문서. 0개 허용
+ */
+public record AnalystInsightRequest(
+        @NotBlank String analystInsightRunId,
+        @NotNull LocalDate asOfDate,
+        @NotBlank String company,
+        int year,
+        @NotNull @Valid DataVersionRef dataVersion,
+        @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments
+) {
+}

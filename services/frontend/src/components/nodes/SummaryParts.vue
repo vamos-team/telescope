@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// AI 정리 카드의 한 줄(#628). 근거가 달린 구간은 칩을 달지 않고, 마우스를 올리거나 포커스하면 옅은 보라로 칠하고
+// AI 요약 카드 · 애널리스트 의견 카드의 한 줄(#628, #658). 근거가 달린 구간은 칩을 달지 않고, 마우스를 올리거나 포커스하면 옅은 보라로 칠하고
 // 누르면(Enter · Space 포함) 그 근거 카드로 이동한다. 근거가 여러 개면 다시 누를 때마다 다음 근거로 간다.
 import { reactive } from "vue";
 import { nextCite, type SummaryCite, type SummarySegment } from "../summaryCard";

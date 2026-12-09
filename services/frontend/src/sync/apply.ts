@@ -35,11 +35,15 @@ export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, 
     case "add_doc": return addOnce(s, card, { ...o, id, kind: "doc", docId: String(e.doc_id), ...pos(e) });
     case "add_dash": return addOnce(s, card, { ...o, id, kind: "dash", panel: String(e.panel), ...pos(e) });
     case "add_memo": return addOnce(s, card, { ...o, id, kind: "memo", author: authorName, authorId, text: String(e.text ?? ""), ...pos(e) });
-    // AI 정리 카드(#628): 카드에는 실행 번호와 첫 주장만 있고, 다시 생성하면 같은 카드가 새 실행을 가리킨다
+    // AI 요약 카드(#628) · 애널리스트 의견 카드(#658): 카드에는 실행 번호와 제목만 있고, 다시 생성하면 같은 카드가 새 실행을 가리킨다
     case "add_summary": return addOnce(s, card, { ...o, id, kind: "summary", summaryRunId: runId(e.summaryRunId), text: String(e.text ?? ""), ...pos(e) });
     case "update_summary":
       if (card?.kind !== "summary") return false;
       card.summaryRunId = runId(e.summaryRunId); card.text = String(e.text ?? ""); return true;
+    case "add_analyst_view": return addOnce(s, card, { ...o, id, kind: "analyst_view", analystViewRunId: runId(e.analystViewRunId), text: String(e.text ?? ""), ...pos(e) });
+    case "update_analyst_view":
+      if (card?.kind !== "analyst_view") return false;
+      card.analystViewRunId = runId(e.analystViewRunId); card.text = String(e.text ?? ""); return true;
     case "create_compare": {
       const sources = (e.sources as string[]) ?? [];
       return addOnce(s, card, e.view === "chart" ? { ...o, id, kind: "chart", sources, version: 0, ...pos(e) } : { ...o, id, kind: "compare", sources, version: 0, ...pos(e) });

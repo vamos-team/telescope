@@ -50,7 +50,6 @@ LEFTOVER_AGE_SECONDS = 24 * 60 * 60
 DUCKDB_KEY_PREFIX = "duckdb/"
 
 Collector = Callable[[str, str, str, Path], dict]
-TaxonomyCollector = Callable[[Path], dict]
 Loader = Callable[..., dict]
 # 로컬 판 파일을 저장소 키로 올린다. 실패하면 예외를 던진다
 Uploader = Callable[[Path, str], None]
@@ -68,14 +67,7 @@ def _default_collect(corp_code: str, start: str, end: str, raw_dir: Path) -> dic
     return collect(corp_code, start, end, raw_dir)
 
 
-def _default_collect_taxonomy(raw_dir: Path) -> dict:
-    """ai 담당 수집기로 받은 XBRL이 참조하는 DART 택소노미를 받는다."""
-    from collectors.dart_xbrl import collect_taxonomy
-
-    return collect_taxonomy(raw_dir)
-
-
-def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path, corp_codes: list[str],
+def _default_load(out: Path, zips: list[Path], corp_codes: list[str],
                   previous: dict[str, Any] | None = None) -> dict:
     """ai 담당 통합 적재기를 부른다(DuckDB 판·ChromaDB 문서).
 
@@ -83,8 +75,8 @@ def _default_load(out: Path, zips: list[Path], taxonomy_dir: Path, corp_codes: l
     from loaders.sync import load
 
     if previous is not None and _accepts_previous(load):
-        return load(out, zips, taxonomy_dir, corp_codes, previous=previous)
-    return load(out, zips, taxonomy_dir, corp_codes)
+        return load(out, zips, corp_codes, previous=previous)
+    return load(out, zips, corp_codes)
 
 
 def _accepts_previous(fn: Callable[..., Any]) -> bool:
@@ -334,7 +326,6 @@ def _is_missing_api_key(error: BaseException) -> bool:
 def make_data_sync_pipeline(
     data_dir: str,
     collect: Collector = _default_collect,
-    collect_taxonomy: TaxonomyCollector = _default_collect_taxonomy,
     load: Loader = _default_load,
     upload: Uploader | None = None,
     duckdb_dir: str | None = None,
@@ -352,7 +343,7 @@ def make_data_sync_pipeline(
     적재기가 `unchanged: true`를 돌려주면 새 판을 올리지 않고 `{ "unchanged": true, "basedOnDataVersionId", ... }`를
     돌려준다. 새 판이면 적재기의 `stageFingerprints`·`stages`를 결과에 함께 싣는다.
     결과: `{ "duckdbPath", "filings", "replaced", "collected", "failedSteps", "rawOnly", "parsePending", "embed",
-    "documentList", "loaded", "timings" }`. `loaded`는 단계별 적재 건수(`prelim`·`market`·`news`·`disclosures`)다. `timings`는 단계별 시간 목록이다(job-shell 단계 `collect`·`taxonomy`·`load`·`upload`와
+    "documentList", "loaded", "timings" }`. `loaded`는 단계별 적재 건수(`prelim`·`market`·`news`·`disclosures`)다. `timings`는 단계별 시간 목록이다(job-shell 단계 `collect`·`load`·`upload`와
     적재기 세부 단계 `load.<단계>`, #487).
     `duckdbPath`는 upload가 있으면(운영) S3 키, 없으면(로컬) 파드 안 파일 경로다.
     """
@@ -366,7 +357,7 @@ def make_data_sync_pipeline(
             return _run(ctx, payload)
 
     def _run(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
-        """회사별 수집 → 택소노미 → 받아 둔 zip 전체로 새 DuckDB 파일."""
+        """회사별 수집 → 받아 둔 zip 전체로 새 DuckDB 파일."""
         raw_dir = root / "raw"
         out = versions_dir / f"finance-{payload['data_sync_run_id']}.duckdb"
         start = str(payload["start"]).replace("-", "")
@@ -380,8 +371,6 @@ def make_data_sync_pipeline(
             with timings.step("collect"):
                 for corp_code in payload["corp_codes"]:
                     collected[corp_code] = collect(corp_code, start, end, raw_dir)
-            with timings.step("taxonomy"):
-                collect_taxonomy(raw_dir)
         # 수집기는 네트워크·API 오류를 여러 종류로 던지고, API 키가 없으면 SystemExit를 던진다(명령줄 도구로 만들어져서).
         # SystemExit는 Exception이 아니라 그냥 두면 작업 실행기 스레드까지 올라가므로 여기서 함께 잡는다.
         except (Exception, SystemExit) as e:
@@ -398,11 +387,11 @@ def make_data_sync_pipeline(
         try:
             with timings.step("load"):
                 if previous is not None and _accepts_previous(load):
-                    stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]), previous=previous)
+                    stats = load(out, zips, list(payload["corp_codes"]), previous=previous)
                 else:
                     if previous is not None:
                         logger.info("적재기가 건너뛰기를 지원하지 않아 전체를 다시 만든다: job_id=%s", ctx.job_id)
-                    stats = load(out, zips, raw_dir / "dart_taxonomy", list(payload["corp_codes"]))
+                    stats = load(out, zips, list(payload["corp_codes"]))
             timings.add_loader(stats)
             warnings = _document_warnings(stats)
             unchanged = stats.get("unchanged") is True

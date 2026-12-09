@@ -19,14 +19,19 @@ import SourceOverlay from "./SourceOverlay.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 import CompanyTag from "./CompanyTag.vue";
 import NewsCard from "./NewsCard.vue";
+import NewsLive from "./NewsLive.vue";
 import { needsNewsLoad } from "./newsBrowse";
 import { pickSuggestions } from "./suggest";
 import DataInputDialog from "./DataInputDialog.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
+import AnalystViewBody from "./AnalystViewBody.vue";
+import type { AnalystViewRun } from "./analystView";
+import { loadAnnualAnalystView, type AnnualInsight } from "../sync/analystView";
 
 // 캔버스로 보내는 항목. 끌기 데이터(application/x-canvas)와 "추가하기"가 같은 모양을 씀
-export interface Pick { key: string; label: string; tag: string; src: string; kind: "doc" | "table" | "dash";
-  id?: string; tableId?: string; rows?: number[]; cols?: number[]; panel?: string }
+// analyst: 둘러보기 연간 인사이트의 애널리스트 Agent 결과(runId). 캔버스에 놓으면 근거 테이블 카드와 함께 놓인다(#658)
+export interface Pick { key: string; label: string; tag: string; src: string; kind: "doc" | "table" | "dash" | "analyst";
+  id?: string; tableId?: string; rows?: number[]; cols?: number[]; panel?: string; runId?: string }
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: []; add: [items: Pick[]] }>();
@@ -58,7 +63,20 @@ const browseParams = computed<BrowseParams>(() => ({
 }));
 const toggleTable = (k: string) => { expandedTables.value = { ...expandedTables.value, [k]: !expandedTables.value[k] }; };
 const panelId = (kind: V2Kind) => v2PanelId(kind, browseParams.value);
-const insightIds = computed(() => (["ins_op", "ins_capex"] as const).map(panelId));
+// 연간 인사이트(#658): 지금 회사의 연간 애널리스트 Agent 결과. 회사를 바꾸면 다시 읽는다(로딩 · 실패 · 결과 없음)
+const INSIGHT_YEAR = 2025;
+const insight = ref<AnnualInsight | "loading" | "error">("loading");
+function loadInsight() {
+  const co = browseCo.value;
+  insight.value = "loading";
+  loadAnnualAnalystView(co, INSIGHT_YEAR).then((r) => { if (browseCo.value === co) insight.value = r; }, () => { if (browseCo.value === co) insight.value = "error"; });
+}
+watch(browseCo, loadInsight, { immediate: true });
+const insightRun = computed(() => (typeof insight.value === "object" && insight.value.status === "READY" ? insight.value.run : null));
+const insightStatus = computed(() => (typeof insight.value === "object" ? insight.value.status : insight.value));
+// 캔버스로 옮기면 의견 카드와 근거 표 카드를 함께 놓는다(서버 캔버스는 #679 to-canvas로 캔버스 실행을 만든 뒤, App.vue placeAnalyst)
+const INSIGHT_DROP_NOTE = "캔버스로 옮기면 근거 표 카드와 함께 놓여요";
+const analystPick = (r: AnalystViewRun): Pick => ({ key: `analyst:${r.id}`, label: r.title || "애널리스트 Agent", tag: "애널리스트 Agent", src: "ai", kind: "analyst", runId: r.id });
 const selectPanel = (id: string, e: MouseEvent) => { if (!inner(e)) pickedPanel.value = id; };
 // 헤더 목차: 두 탭 모두 [data-sec] 섹션을 한 스크롤에 두고, 지금 보이는 섹션을 강조한다
 // 끝쪽 섹션은 맨 위까지 올라오지 못하므로, 목차로 이동한 뒤에는 사용자가 직접 본문을 움직이기 전까지 누른 항목을 강조한다
@@ -555,6 +573,7 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
             </div>
           </template>
           <template v-else-if="side === '뉴스'">
+            <NewsLive :companies="companies" />
             <div class="news">
               <NewsCard v-for="d in filteredNews" :key="d.id" :doc="d" :placeholder="!SERVER_DOCS" :after="newsAfter(d)" :selected="pickedPanel === `news:${d.id}`" v-bind="pkDoc(d)" @click="selectPanel(`news:${d.id}`, $event)" />
               <p v-if="newsSt === 'error' && !filteredNews.length" class="none">
@@ -655,24 +674,23 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
 
           <section id="bsec-insights" data-sec="insights" class="bsec">
             <div class="sech">
-              <h3>연간 인사이트 <small>2025 · {{ insightIds.length }}</small></h3>
-              <span v-if="browsePeriod === 'q'" class="tag">연간 기준</span>
+              <h3>연간 인사이트 <small>{{ INSIGHT_YEAR }} · {{ browseCo }}</small></h3>
+              <span class="tag">애널리스트 Agent</span>
             </div>
-            <div class="dgrid hrow">
-              <section
-                v-for="id in insightIds"
-                :key="id"
-                class="dk icard2"
-                :class="[span(id), { sel: pickedPanel === id }]"
-                v-bind="pk(dashPick(id))"
-                @click="selectPanel(id, $event)"
-              >
-                <span class="lk">대시보드</span>
-                <header><b>{{ panelOf(id)!.title }}</b></header>
-                <div class="lab2">사실 <span class="tag">공시</span><span class="tag">계산</span><small>{{ panelOf(id)!.sub }}</small></div>
-                <DashPanel :panel="id" />
-              </section>
-            </div>
+            <!-- 애널리스트 Agent 결과(#658): 캔버스 카드와 같은 칸. 끌어 놓거나 두 번 누르면 의견 카드와 근거 테이블 카드를 함께 놓는다 -->
+            <section v-if="insightRun" class="dk s12 icard2 av-insight" v-bind="pk(analystPick(insightRun))">
+              <span class="lk">애널리스트 Agent</span>
+              <header><b>{{ insightRun.title || "애널리스트 Agent" }}</b></header>
+              <AnalystViewBody :run="insightRun" :alive="() => false" />
+              <p v-if="insightRun.evidenceTables?.length" class="av-note">근거 표 {{ insightRun.evidenceTables.length }}개 · {{ INSIGHT_DROP_NOTE }}</p>
+            </section>
+            <div v-else-if="insight === 'loading'" class="dk s12" role="status" aria-label="연간 인사이트를 불러오는 중"><SkeletonBlock :lines="4" /></div>
+            <p v-else-if="insight === 'error'" class="none">연간 인사이트를 불러오지 못했습니다. <button type="button" class="stella-retry" @click="loadInsight">다시 시도</button></p>
+            <!-- backend 7.11 상태: PENDING 만드는 중, FAILED 실패(관리자가 다시 실행), NONE 아직 없음 -->
+            <p v-else-if="insightStatus === 'PENDING'" class="none" role="status">{{ browseCo }}의 {{ INSIGHT_YEAR }}년 애널리스트 Agent 결과를 만드는 중이에요.</p>
+            <p v-else-if="insightStatus === 'FAILED'" class="none">{{ browseCo }}의 {{ INSIGHT_YEAR }}년 애널리스트 Agent 결과를 만들지 못했어요. {{ (insight as { error?: string }).error }}
+              <button type="button" class="stella-retry" @click="loadInsight">다시 불러오기</button></p>
+            <p v-else class="none">{{ browseCo }}의 {{ INSIGHT_YEAR }}년 애널리스트 Agent 결과는 준비 중이에요.</p>
           </section>
         </template>
       </div>

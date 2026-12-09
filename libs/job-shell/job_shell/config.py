@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from job_shell.jobs.models import JobType
+
 
 class Settings(BaseSettings):
     # 같은 .env에 ai 파이프라인 코드가 직접 읽는 키(OPENAI_API_KEY, PARSER_EMBED_MODEL, HF_TOKEN 등)가 함께 있을 수 있다.
@@ -24,6 +26,12 @@ class Settings(BaseSettings):
     # 정리(SUMMARY, #630) 전용 실행 자리. 카드 구성과 같은 이유(사용자가 화면에서 기다리는 짧은 LLM 작업)로 따로 센다.
     # 0이면 공용 자리를 같이 쓴다
     summary_concurrent_jobs: int = Field(default=2, ge=0)
+    # 애널리스트 의견(ANALYST_VIEW, #657) 전용 실행 자리. 정리와 같은 이유(사용자가 화면에서 기다리는 작업)로 따로 센다.
+    # 0이면 공용 자리를 같이 쓴다
+    analyst_view_concurrent_jobs: int = Field(default=2, ge=0)
+    # 둘러보기 연간 애널리스트 Agent(ANALYST_INSIGHT, #669) 전용 실행 자리. 적재 뒤 배치로 3사 × 연도가 한꺼번에 오므로
+    # 화면에서 기다리는 캔버스 작업과 자리를 나눈다. 0이면 공용 자리를 같이 쓴다
+    analyst_insight_concurrent_jobs: int = Field(default=1, ge=0)
 
     # fake: 모든 작업 종류에 가짜 구현. real: ai 등록 함수(pipeline_entrypoint)가 붙인 작업만 받고 나머지는 501.
     # 데이터 적재는 두 모드 모두 datasync_data_dir가 있으면 실제로 돈다(없으면 fake는 실패, real은 501)
@@ -60,6 +68,10 @@ class Settings(BaseSettings):
     evaluation_timeout_seconds: float = Field(default=600.0, gt=0)
     # 정리(#630)는 고른 카드만 펼치고 LLM을 많아야 두 번 부른다(agent-summary.md 7.1). 카드 구성과 같게 두고 운영 측정 뒤 정한다
     summary_timeout_seconds: float = Field(default=300.0, gt=0)
+    # 애널리스트 의견(#657)은 예측모델 한 번과 요약 LLM을 부른다. 정리와 같게 두고 운영 측정 뒤 정한다(ai-contract 2.19)
+    analyst_view_timeout_seconds: float = Field(default=300.0, gt=0)
+    # 둘러보기 연간 애널리스트 Agent(#669). 캔버스와 같은 일을 하므로 같게 두고 운영 측정 뒤 정한다(ai-contract 2.20)
+    analyst_insight_timeout_seconds: float = Field(default=300.0, gt=0)
     # 종료 시 실행 중인 작업을 기다리는 최대 시간. 넘기면 FAILED로 기록한다
     shutdown_timeout_seconds: float = Field(default=20.0, ge=0)
     # 저장소 호출 실패 시 즉시 재시도 횟수(첫 시도 포함)와 첫 대기 시간(지수 증가)
@@ -68,6 +80,19 @@ class Settings(BaseSettings):
     # 최종 상태 저장에 끝내 실패한 작업을 다시 저장해 보는 주기
     pending_retry_interval_seconds: float = Field(default=5.0, gt=0)
     log_level: str = "INFO"
+
+    # Kafka 작업 대기열(#214, docs/backend/job-queue.md Q4·Q5). KAFKA_JOB_TYPES가 비어 있으면 소비자를 띄우지 않는다
+    # (지금과 같이 HTTP로만 받는다). research의 전송 방식(app.job.transport)과 같은 종류를 켠다.
+    kafka_bootstrap_servers: str | None = None
+    # Kafka로 받을 작업 종류. 쉼표로 여러 개(예: "card-plan,analysis"). 받을 수 있는 종류는 KAFKA_REQUEST_TOPICS
+    kafka_job_types: str = ""
+    # 파드 이름(StatefulSet: agent-0 등). 소비자 고정 ID(group.instance.id)에 쓴다. 없으면 고정 ID 없이 붙는다
+    pod_name: str | None = None
+    # 소비자가 응답하지 않을 때 그룹에서 빼기까지 기다리는 시간. 고정 ID로 재배포 때 리밸런스를 피하려면 파드 재시작
+    # 시간보다 길어야 한다(브로커 상한 30분). TODO(#214 10장): 파드 재시작 시간을 재 보고 정한다
+    kafka_session_timeout_ms: int = Field(default=45_000, ge=6_000, le=1_800_000)
+    # 파티션을 넘겨주기 전에 그 파티션의 실행 중 작업이 끝나기를 기다리는 상한(초). 카드 구성 상한(5분)보다 길게 둔다
+    kafka_rebalance_wait_seconds: float = Field(default=330.0, gt=0)
 
     @model_validator(mode="after")
     def _check_pipeline_settings(self) -> "Settings":
@@ -78,7 +103,40 @@ class Settings(BaseSettings):
         self.file_storage_dir = self.file_storage_dir or None
         self.datasync_data_dir = self.datasync_data_dir or None
         self.datasync_duckdb_dir = self.datasync_duckdb_dir or None
+        self.kafka_bootstrap_servers = self.kafka_bootstrap_servers or None
+        self.pod_name = self.pod_name or None
         if self.s3_bucket is not None and self.aws_region is None:
             raise ValueError("S3_BUCKET이 설정됐지만 AWS_REGION이 비어 있습니다.")
         # 자료 준비 원본 위치(S3_BUCKET 또는 FILE_STORAGE_DIR)는 자료 준비가 등록될 때 확인한다(jobs.registry)
+        if self.kafka_job_type_list:
+            if self.kafka_bootstrap_servers is None:
+                raise ValueError("KAFKA_JOB_TYPES가 설정됐지만 KAFKA_BOOTSTRAP_SERVERS가 비어 있습니다.")
+            # 결과 본문은 파일 저장소에 쓰고 상태 이벤트에는 위치만 싣는다(job-queue.md Q5)
+            if self.s3_bucket is None and self.file_storage_dir is None:
+                raise ValueError("KAFKA_JOB_TYPES가 설정됐지만 결과를 쓸 S3_BUCKET·FILE_STORAGE_DIR가 모두 비어 있습니다.")
         return self
+
+    @property
+    def kafka_job_type_list(self) -> list[JobType]:
+        """KAFKA_JOB_TYPES를 작업 종류 목록으로 읽는다(중복 제거, 순서 유지).
+
+        Raises:
+            ValueError: 모르는 종류이거나 아직 Kafka로 받을 수 없는 종류일 때
+        """
+        from job_shell.kafka.topics import KAFKA_REQUEST_TOPICS
+
+        types: list[JobType] = []
+        for raw in self.kafka_job_types.split(","):
+            name = raw.strip()
+            if not name:
+                continue
+            try:
+                job_type = JobType(name)
+            except ValueError as e:
+                raise ValueError(f"KAFKA_JOB_TYPES에 모르는 작업 종류가 있습니다: {name}") from e
+            if job_type not in KAFKA_REQUEST_TOPICS:
+                raise ValueError(f"{name}은 아직 Kafka로 받을 수 없습니다. 받을 수 있는 종류: "
+                                 + ", ".join(t.value for t in KAFKA_REQUEST_TOPICS))
+            if job_type not in types:
+                types.append(job_type)
+        return types

@@ -96,7 +96,12 @@
 | `P002` | 409 | 검토가 아직 끝나지 않았습니다. | 질문 생성 시작. 바탕 분석이 `SUCCEEDED`가 아니거나 결과가 없음 (7.6) | [현재] |
 | `P003` | 409 | 평가할 예상 질문이 없습니다. 질문을 먼저 생성해 주세요. | 평가 시작. 그 분석에 성공한 질문 생성이 없거나, 그 결과에 남은 질문이 없음 (7.8, #289) | [현재] |
 | `P004` | 409 | 다음 분기 자료가 아직 없습니다. | 평가 시작. 평가 기간(평가 분기가 끝난 다음 날부터)이 아직 시작되지 않음. 기간을 넓히지 않는다 (7.8, #289) | [현재] |
+| `P005` | 409 | 재무 데이터가 아직 준비되지 않아 애널리스트 Agent를 실행할 수 없습니다. | 애널리스트 Agent 시작. 활성 재무 데이터 판이 없음. 판 없이 보내지 않는다 (7.10, #657) | [제안] |
+| `P006` | 409 | 연간 애널리스트 Agent 결과가 아직 없습니다. | 둘러보기 연간 결과를 캔버스로 옮기기. 그 실행에 결과가 없음(만드는 중 · 실패) (7.11, #679) | [제안] |
+| `P007` | 409 | 캔버스 기준 시점보다 뒤의 연간 결과는 옮길 수 없습니다. | 둘러보기 연간 결과를 캔버스로 옮기기. 연간 결과의 기준 시점(그해 12월 31일)이 캔버스 기준 시점보다 뒤 (7.11, #679) | [제안] |
 | `D001` | 400 | 올릴 수 없는 파일입니다. | 문서 업로드 거절. `data.reason`이 `FORMAT_MISMATCH`(형식·빈 파일) 또는 `COMPANY_MISMATCH`(대상 회사 아님) (7.3) | [현재] |
+| `D002` | 503 | 뉴스 실시간 검색을 지금 쓸 수 없습니다. | 뉴스 실시간 검색 · 기사 고르기. 수집 서버가 아님 · 네이버 키 없음 · 네이버 또는 내부 호출 실패. 실패 문구는 서버 문구 그대로 (7.3, #686) | [현재] |
+| `D003` | 429 | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. | 뉴스 실시간 검색 · 기사 고르기. 사용자별 1분 요청 수를 넘음(검색 10번, 고르기 20번) (7.3, #686) | [현재] |
 | `F001` | 410 | 정정공시로 대체된 표입니다. | `TABLE_GONE`. `data`에 `tableId`·`supersededBy`(없으면 `null`)를 담음 (6.1) | [현재] |
 | `F002` | 503 | 재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요. | 활성 판 없음, 조회 미설정·시간 초과·파일 없음·응답 계약 오류 (6.1) | [현재] |
 | `F003` | 410 | 분석 당시 재무 자료를 볼 수 없습니다. | 분석 당시 차트(`analysisId`)에서 분석에 판이 없거나 그 판 파일이 없음. 다시 시도해도 같다 (`filing.md` 분석 당시 차트, #482) | [현재] |
@@ -372,7 +377,8 @@
 - 이벤트 번호(`seq`)는 캔버스 단위로 1씩 늘어난다. 같은 캔버스의 묶음은 순서대로 저장한다(캔버스 행 잠금).
 - 같은 `requestId`가 다시 오면 저장하지 않고 처음 응답을 그대로 돌려준다(전송 실패 후 재전송 대비).
 - 카드를 만드는 이벤트(`add_card` · `add_doc` · `add_dash` · `create_compare` · `add_memo`)는 선택 필드 `cardPlanRunId`(1 이상의 정수)를 받는다. 화면이 카드 구성 배치안(`GET /api/v1/card-plans/{id}`의 `id`)으로 놓은 카드에 싣는다. 정수가 아니거나 0 이하면 `400 C001`. 서버는 카드에 만든 곳 `createdSource`(이 묶음의 보낸 곳, 아래)와 함께 남기고, 열기 · 분석용 상태의 카드에 `createdSource`(`web` · `stela`) · `cardPlanRunId`(없으면 `null`)로 돌려준다. 이 기능 전에 만든 카드는 `web` · `null`이다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다(표시용, #571)
-- AI 정리 카드(#630, 7.9)는 `add_summary` `{ cardId, summaryRunId, text, x, y }`로 만들고, 다시 생성하면 `update_summary` `{ cardId, summaryRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `summaryRunId`는 1 이상의 정수(정리 실행 번호), `text`는 첫 주장(표시용 한 줄)이다. `text`는 앞뒤 공백을 뺀 뒤 비면 `400 C001`, 500자(코드 포인트)를 넘으면 **잘라서** 저장한다(전체 글은 7.9 결과에 있어 묶음의 근거 선까지 거절하지 않는다). 만든 곳 `createdSource`는 다른 카드와 같이 남고 다시 생성해도 바뀌지 않는다. 사용자가 글을 고치는 이벤트는 없고, 메모 카드 본문 경로(`text` 버전 · 작성자 제한)를 쓰지 않는다. 지운 카드를 가리키는 `update_summary`는 무시한다. 두 이벤트는 컨텍스트 층에 영향이 없다(`firstChangedLayer`에 넣지 않는다). 한쪽 끝이 정리 카드인 선(근거 선)에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 `400 C001`, 빈 값(지우기)은 받는다. 자세한 결정은 `canvas.md` D32
+- AI 요약 카드(#630, 7.9)는 `add_summary` `{ cardId, summaryRunId, text, x, y }`로 만들고, 다시 생성하면 `update_summary` `{ cardId, summaryRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `summaryRunId`는 1 이상의 정수(요약 실행 번호), `text`는 첫 주장(표시용 한 줄)이다. `text`는 앞뒤 공백을 뺀 뒤 비면 `400 C001`, 500자(코드 포인트)를 넘으면 **잘라서** 저장한다(전체 글은 7.9 결과에 있어 묶음의 근거 선까지 거절하지 않는다). 만든 곳 `createdSource`는 다른 카드와 같이 남고 다시 생성해도 바뀌지 않는다. 사용자가 글을 고치는 이벤트는 없고, 메모 카드 본문 경로(`text` 버전 · 작성자 제한)를 쓰지 않는다. 지운 카드를 가리키는 `update_summary`는 무시한다. 두 이벤트는 컨텍스트 층에 영향이 없다(`firstChangedLayer`에 넣지 않는다). 한쪽 끝이 요약 카드인 선(근거 선)에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 `400 C001`, 빈 값(지우기)은 받는다. 자세한 결정은 `canvas.md` D32
+- 애널리스트 Agent 카드(#657, 7.10)는 `add_analyst_view` `{ cardId, analystViewRunId, text, x, y }`로 만들고, 다시 생성하면 `update_analyst_view` `{ cardId, analystViewRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `analystViewRunId`는 1 이상의 정수(애널리스트 Agent 실행 번호), `text`는 결과의 `summary.title`(표시용 한 줄)이다. 글 길이 · 만든 곳 · 지운 카드 무시 · 컨텍스트 층 · 근거 선 메모 금지 규칙은 요약 카드와 같다. 자세한 결정은 `canvas.md` D33
 
 ### 5.3 같은 카드를 동시에 고칠 때
 
@@ -538,6 +544,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/dashboard/charts` | 회사 재무 차트(ChartSpec v1) | 6.1, [filing.md](filing.md) |
 | `GET /api/v1/documents` | 공시·IR 목록과 검색 | 7.3 |
 | `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
+| `GET /api/v1/news/live` | 네이버 뉴스 실시간 검색(저장 안 함) | 7.3 |
+| `POST /api/v1/news/live/pins` | 고른 기사를 다음 적재에 넣기 | 7.3 |
 | `GET /api/v1/documents/{id}/units` | 원문 목록 | [filing.md](filing.md) |
 | `GET /api/v1/documents/{id}/units/{unitId}` | 원문 본문 | [filing.md](filing.md) |
 | `POST /api/v1/documents/uploads` | 파일 올리기 | 7.3 |
@@ -549,9 +557,15 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/card-plans` | 프롬프트 카드 구성 시작 | 7.7 |
 | `GET /api/v1/card-plans` | 카드 구성 목록 | 7.7 |
 | `GET /api/v1/card-plans/{id}` | 카드 구성 결과(배치안) | 7.7 |
-| `POST /api/v1/summaries` | 정리 시작 | 7.9 |
-| `GET /api/v1/summaries` | 정리 목록 | 7.9 |
-| `GET /api/v1/summaries/{id}` | 정리 결과와 근거 카드 스냅샷 | 7.9 |
+| `POST /api/v1/summaries` | 요약 시작 | 7.9 |
+| `GET /api/v1/summaries` | 요약 목록 | 7.9 |
+| `GET /api/v1/summaries/{id}` | 요약 결과와 근거 카드 스냅샷 | 7.9 |
+| `POST /api/v1/analyst-views` | 애널리스트 Agent 시작 | 7.10 |
+| `GET /api/v1/analyst-views` | 애널리스트 Agent 목록 | 7.10 |
+| `GET /api/v1/analyst-views/{id}` | 애널리스트 Agent 결과와 근거 카드 스냅샷 | 7.10 |
+| `GET /api/v1/analyst-insights` | 둘러보기 연간 애널리스트 Agent 결과(회사·연도) | 7.11 |
+| `POST /api/v1/analyst-insights/runs` | 연간 애널리스트 Agent 만들기(관리자) | 7.11 |
+| `POST /api/v1/analyst-insights/{id}/to-canvas` | 연간 결과를 캔버스 애널리스트 Agent 실행으로 옮기기 | 7.11 |
 | `GET /api/v1/jobs/{id}` | 작업 상태 | 7.2 |
 | `POST /api/v1/data-sync-runs` | 데이터 적재 시작(관리자) | 7.4 |
 | `GET /api/v1/data-sync-runs` | 데이터 적재 이력(관리자) | 7.4 |
@@ -581,7 +595,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
 | `GET /api/v1/financials/metrics` (#540) | `companies`, `metrics`: **필수** 쉼표 목록(규칙은 대시보드와 같음), `from`, `to`: 선택 | `{ values, missing, dataset }`(대시보드와 같음, `dataset.dataVersionId` 포함) |
 | `GET /api/v1/financials/metrics/keys` (#540) | 없음 | `[{ id, name, kind, quarterly, separateFor }]` |
-| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
+| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `kind`는 retrieval 프리셋 10종(`yoy_heat` 포함, #683), 그 밖이면 `400 C001`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
 
 - 회사 생략 시 SKT·KT·LGU+ 3사를 명시해 전달한다(#305). SK브로드밴드는 `companies=SK브로드밴드` 또는 `00243988`로 요청한다. `LGU+`의 `+`는 URL에서 `%2B`로 인코딩한다.
 - 필터 목록의 앞뒤 공백·중복은 정리한다. 빈 항목·역전된 기간은 `400 C001`이다. 회사·지표의 유효성은 retrieval이 확인하며 `INVALID_QUERY`를 `400 C001`로 변환한다. 지표·기간 생략 시 retrieval 기본 범위를 쓴다.
@@ -701,6 +715,100 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 ```
 
 `company`는 기사에 걸린 회사가 하나면 그 회사, 여럿이면 검색한 회사 중 첫 회사, 검색 회사가 없으면 `3사`다. `url`은 원문 주소가 없으면 구글 뉴스 주소다. 공용 문서와 달리 `documentKey`가 없다.
+
+#### 뉴스 실시간 검색과 기사 고르기 [현재] (#686)
+
+적재된 판에 없는 최신 기사를 네이버 뉴스 검색(NAVER API HUB)으로 그 자리에서 찾고, 고른 기사를 다음 적재 배치에서 판에 넣는다. 네이버 키와 적재 원본 폴더가 ingestion-worker에만 있어 research가 ingestion-worker 동기 내부 경로를 부른다(`ai-contract.md` 2.13.1). 결정 이유는 `document.md` 12장. 화면 이슈는 #694.
+
+**흐름**
+
+1. 화면이 회사 · 검색어로 실시간 검색을 부른다 → 기사 카드 목록(저장 안 됨).
+2. 사용자가 카드 하나를 고르면, 화면이 그 카드의 `item`을 **고치지 않고** 고르기로 보낸다 → `202`와 안내 문구.
+3. 다음 재무 데이터 적재 배치가 고른 기사를 판에 넣는다. 그 뒤에는 적재된 뉴스 목록(`GET /api/v1/documents?kind=news`)과 기사 열기(`GET /api/v1/documents/news:{키}`)에 나오고 캔버스 문서 카드로 놓을 수 있다. **적재 전에는 열리지 않는다(`404 C002`)**.
+
+**실시간 검색** `GET /api/v1/news/live?company=KT&q=요금 인하` — 로그인한 사용자 모두. 저장하지 않는다.
+
+| 쿼리 | 필수 | 규칙 |
+|---|---|---|
+| `company` | ○ | `SKT` · `KT` · `LGU+` · `SKB` |
+| `q` | ○ | 앞뒤 공백을 뺀 1~100자(코드 포인트). 네이버 검색어로 그대로 쓴다 |
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "id": "news:2226f8ed482eee86",
+        "kind": "news",
+        "company": "KT",
+        "title": "KT, 5G 요금제 개편…중저가 구간 확대",
+        "publisher": "전자신문",
+        "date": "2026-12-09",
+        "publishedAt": "2026-12-09T09:12:00+09:00",
+        "summary": "KT가 5G 중저가 요금 구간을 넓힌다…",
+        "url": "https://www.etnews.com/20261209000001",
+        "item": {
+          "title": "KT, 5G <b>요금</b>제 개편…중저가 구간 확대",
+          "originallink": "https://www.etnews.com/20261209000001",
+          "link": "https://n.news.naver.com/mnews/article/030/0000000001",
+          "description": "KT가 5G 중저가 <b>요금</b> 구간을 넓힌다…",
+          "pubDate": "Tue, 09 Dec 2026 09:12:00 +0900"
+        }
+      }
+    ]
+  },
+  "error": null
+}
+```
+
+| 칸 | 뜻 |
+|---|---|
+| `id` | 기사 ID(`news:` + 주소 키 16자리). 적재 뒤 문서 ID와 같은 값이다. 고르기 전에는 문서 조회가 되지 않는다 |
+| `kind` | 늘 `news` |
+| `company` | 검색한 회사의 짧은 이름 |
+| `title` · `summary` | 네이버 제목 · 설명에서 HTML 태그를 지운 글 |
+| `publisher` | 목록 언론사 이름. 목록 밖 언론사 기사는 결과에서 이미 빠져 있다 |
+| `date` · `publishedAt` | 발행일(`YYYY-MM-DD`, 한국 시각) · 발행 시각(ISO 8601). 시각을 모르면 `publishedAt`은 `null`, `date`는 빈 문자열 |
+| `url` | 기사 원문 주소(없으면 네이버 주소) |
+| `item` | **네이버 원본 항목**. 화면에 그리지 않고 고르기 요청에 그대로 싣는다. 모양은 네이버 API를 따르고 바뀔 수 있으므로 화면이 안의 칸에 기대지 않는다 |
+
+- 최신순 최대 30건. 결과가 없으면 `items: []`(오류 아님).
+- 같은 회사 · 검색어는 60초 동안 서버가 같은 결과를 준다(서버마다 메모리, 최대 300개). 이 동안은 빈도 제한에 세지 않는다.
+
+**기사 고르기** `POST /api/v1/news/live/pins` — 로그인한 사용자 모두.
+
+```json
+{ "company": "KT", "query": "요금 인하", "item": { "title": "KT, 5G <b>요금</b>제 개편…", "originallink": "https://www.etnews.com/20261209000001", "link": "…", "description": "…", "pubDate": "…" } }
+```
+
+| 필드 | 필수 | 규칙 |
+|---|---|---|
+| `company` | ○ | 검색할 때의 회사(`SKT` · `KT` · `LGU+` · `SKB`) |
+| `query` | | 그 기사를 찾은 검색어. 기록용. 검색과 같이 앞뒤 공백을 뺀 뒤 100자(코드 포인트) 이하 |
+| `item` | ○ | 실시간 검색 카드의 `item` 그대로(비면 `400 C001`) |
+
+```json
+{ "data": { "articleId": "news:2226f8ed482eee86", "note": "고른 기사는 다음 데이터 적재 뒤 자료 검색과 카드에서 열 수 있어요." }, "error": null }
+```
+
+- `202 Accepted`. 원본을 적재 원본 폴더에 남기고 원문 페이지를 받아 둔다(원문이 막혀도 고르기는 성공한다). 판에는 **다음 재무 데이터 적재 배치**에서 들어간다.
+- `articleId`는 검색 카드의 `id`와 같다. 화면은 이것으로 `고름` 상태를 표시한다.
+- 같은 기사를 다시 골라도 같은 원본을 덮어쓰고 같은 `articleId`를 준다(중복이 생기지 않음).
+
+**오류** (응답 봉투 1.2, `error.message`는 표시용 문구)
+
+| 응답 | 코드 | 상황 | 예시 `error.message` |
+|---|---|---|---|
+| `400` | `C001` | 회사가 목록 밖 | 회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다. |
+| `400` | `C001` | 검색어가 비었거나 100자 초과 | 검색어는 1~100자로 입력해 주세요. |
+| `400` | `C001` | 고르기: 검색어가 앞뒤 공백을 뺀 뒤 100자 초과 | 검색어는 100자 이하로 입력해 주세요. |
+| `400` | `C001` | 고르기: `item`이 없음 · 주소 없음 · 목록 밖 언론사 · 글자여야 하는 칸(제목 · 설명 · 발행일 · 주소)이 글자가 아님 | 기사 주소가 없습니다 / 목록 언론사 기사가 아닙니다 |
+| `401` | `A002` | 로그인 안 됨 | |
+| `429` | `D003` | 사용자마다 1분에 검색 10번 · 고르기 20번을 넘음(서버 메모리, 파드마다 따로) | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. |
+| `503` | `D002` | 수집 서버가 아님 · 네이버 키 없음 · 네이버나 내부 호출 실패(읽기 시간 제한 30초, `infra.python-ai-client.news-read-timeout`) | 뉴스 실시간 검색을 지금 쓸 수 없습니다. / 네이버 뉴스 검색에 실패했습니다. 잠시 후 다시 시도해 주세요. |
+
+- 가짜 모드(research `AI_SERVICE_MODE=stub`)는 네이버를 부르지 않고 검색어로 가짜 기사 두 건을 만든다(`summary`에 "가짜 결과", `company`는 검색한 회사). 고르기는 아무것도 저장하지 않고 주소로 만든 `articleId`를 준다.
+
 ### 7.4 재무 데이터 적재 (관리자) [결정] (#135)
 
 설계와 결정 이유는 `docs/backend/datasync.md`. 두 API 모두 `ADMIN`만(아니면 `403 A004`).
@@ -893,9 +1001,11 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 뺀 수는 실행의 `dropped_cite_count`에 남기고 응답에는 싣지 않는다. 결과의 `meta`는 그대로 저장하고 응답에 싣는다.
 - 가짜 모드(research `AI_SERVICE_MODE=stub`, job-shell `PIPELINE_MODE=fake`)는 리포트 · 쟁점 · 가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 있는 결과를 돌려준다. 글에 "가짜 결과"라고 적혀 있다.
 
-### 7.9 정리 [현재] (#630)
+### 7.9 요약 [현재] (#630)
 
-캔버스에서 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다(AI 정리 카드). 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, job-shell 호출 계약은 `ai-contract.md` 2.18, 정리 카드는 `canvas.md` D32. research는 결과만 저장하고 캔버스에 쓰지 않는다. 부른 쪽(화면, stella)이 끝난 뒤 `add_summary`(다시 생성은 `update_summary`)와 근거 선 `add_link`를 한 묶음으로 보낸다(5장).
+> **바뀜(#663, 요약 Agent 재설계 #660)**: 시작 요청에 `instruction`을 받지 않는다. 보내도 무시하고 비거나 길어도 거절하지 않으며, 새 실행의 `instruction`은 `null`이다(목록 · 하나도 `null`, 예전 실행만 값이 있음). 결과 `schemaVersion: 2`는 `summary.claims`가 없고 차트를 주장과 잇지 않는다(`claimIndexes`를 보지 않음). 예전(1) 결과는 저장된 그대로 돌려준다. 목록 `title`은 제목, 없으면 첫 주장, 둘 다 없으면 "근거 요약"이다. 고른 애널리스트 Agent 카드(7.10)는 근거 범위에서 뺀다. 아래 본문 중 지시 길이 확인과 `claims` 재확인은 예전(1) 결과에만 해당한다. 결과 칸 일부(`gaps` 등)는 #660에서 정한다. 결과 `schemaVersion: 3`(AI 인사이트, #718)은 `summary.insights[]`가 더해지고, 아래 "저장 때 cite 재확인"의 인사이트 규칙을 거친다. 결정 이유는 `analyst-view.md` 3장.
+
+캔버스에서 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다(AI 요약 카드). 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, job-shell 호출 계약은 `ai-contract.md` 2.18, 요약 카드는 `canvas.md` D32. research는 결과만 저장하고 캔버스에 쓰지 않는다. 부른 쪽(화면, stella)이 끝난 뒤 `add_summary`(다시 생성은 `update_summary`)와 근거 선 `add_link`를 한 묶음으로 보낸다(5장).
 
 **시작** `POST /api/v1/summaries` `{ "canvasId": 5, "selectedCardIds": ["0d9f…", "a12…"], "instruction": "SKT 감가상각비 흐름을 세 줄로" }`
 
@@ -914,7 +1024,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
 | `404` `C002` | 없는 캔버스 |
 
-**목록** `GET /api/v1/summaries?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, instruction, selectedCardIds, title, requestedBy, createdSource, createdAt }`. `title`은 결과의 `summary.title`(정리 카드 `text`와 같은 값)이고, 제목이 없는 예전·가짜 결과는 첫 주장 문장으로 대신한다. 끝나기 전이거나 둘 다 없으면 `null`. 결과 본문은 싣지 않는다.
+**목록** `GET /api/v1/summaries?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, instruction, selectedCardIds, title, requestedBy, createdSource, createdAt }`. `title`은 결과의 `summary.title`(요약 카드 `text`와 같은 값)이고, 제목이 없는 예전·가짜 결과는 첫 주장 문장으로 대신한다. 끝나기 전이거나 둘 다 없으면 `null`. 결과 본문은 싣지 않는다.
 
 **하나** `GET /api/v1/summaries/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, instruction, selectedCardIds, requestedBy, createdSource, canvasLastSeq, createdAt, droppedCiteCount, droppedChartCount, evidenceCards, evidenceLinks, result }`.
 
@@ -932,10 +1042,11 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 **저장 때 cite 재확인** (`SummaryResultHandler`, ai-contract 2.14 C6 · C9 · C10)
 
 - 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드다. 문서는 허용 문서 중 **고른 문서 카드**(`docId` = 문서 번호)의 버전만 범위에 든다. 허용 문서 목록(분석과 같은 캔버스 전체 규칙)에 있어도 고르지 않은 문서는 근거가 아니다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
-- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
+- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드, 뉴스 `[news:{articleId}]`는 같은 기사의 고른 뉴스 카드이고 `cardId`가 그 카드(#703))이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
 - `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
 - `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
-- `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
+- `summary.insights[]`(결과 v3, #718): 항목 `{ key, text, cites[] }`마다 `cites`와 `text` 안의 cite를 합쳐 하나 이상이고 **모두** 위에서 남은 근거여야 남는다. 하나라도 어긋나거나 모양이 틀리면(`text`가 비었거나 `cites`가 목록이 아님) **그 항목만** 뺀다. 인사이트는 부가 칸이라 본문과 달리 결과를 실패시키지 않는다. 뺀 항목 수는 research가 `result.meta.droppedInsightCount`에 적는다(v3만. agent가 지운 인사이트 문장 수는 `meta.blankedInsights`). 칸이 없으면 빈 목록, 목록이 아니면 비우고 1로 센다. 인사이트 항목 수는 `droppedCiteCount`에 더하지 않는다.
+- `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고(research가 더한 `droppedInsightCount` 포함) 응답에 싣는다.
 
 **저장 때 차트 재확인** (`SummaryCharts`, 설계 7.3 "research가 `charts[]`에 하는 확인")
 
@@ -943,6 +1054,168 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 아래가 어긋난 차트만 빼고 수를 `droppedChartCount`에 남긴다: 2개 이하(넘는 것부터), 같은 `key`는 하나만, `args.kind`가 차트 프리셋(`kpis` 제외), `args.unit`이 `eok`, `args.company`가 통신 3사이고 결과 회사(`summary.companies`) 안, `spec.labels`가 비지 않은 목록이고 라벨이 모두 기간 모양(`2025`, `2025Q3`)이며 기간 끝이 기준 시점 이하(읽을 수 없는 라벨이 하나라도 있으면 뺀다), 값이 있는 점의 `publishedDate`가 있고 기준 시점 이하.
 - 주장을 뺐으면 `claimIndexes`를 남은 주장 순번으로 다시 매기고, 이어진 주장이 모두 빠진 차트는 뺀다.
 - `charts`가 목록이 아니면 비우고 1로 센다. job-shell은 차트 칸을 보지 않아, 차트가 틀려도 주장 · 본문은 저장된다.
+
+### 7.10 애널리스트 Agent [제안] (#657)
+
+캔버스에서 IR·뉴스 카드를 포함해 고른 카드로 예측모델(Jupeter)을 돌려 투자의견 · 목표가 방향과 확률, 현재 주가, 아젠다를 담은 요약을 만든다(애널리스트 Agent 카드). 설계와 결정 이유는 `analyst-view.md`, job-shell 호출 계약은 `ai-contract.md` 2.19, 카드는 `canvas.md` D33. research는 결과만 저장하고 캔버스에 쓰지 않는다. 화면이 끝난 뒤 `add_analyst_view`(다시 생성은 `update_analyst_view`)와 근거 선 `add_link`를 한 묶음으로 보낸다(5장). 이 카드는 분석(7.5)과 요약(7.9)의 입력에 쓰지 않는다.
+
+**시작** `POST /api/v1/analyst-views` `{ "canvasId": 5, "selectedCardIds": ["0d9f…", "a12…"], "company": "SKT" }`
+
+| 요청 | 필수 | 설명 |
+|---|---|---|
+| `canvasId` | ○ | 캔버스. 편집 권한(소유자 · 편집)이 있어야 한다 |
+| `selectedCardIds` | ○ | 고른 카드 ID. 1~50개, 중복 없이, 모두 지금 캔버스에 있어야 한다 |
+| `company` | ○ | 대상 회사 `SKT` · `KT` · `LGU+`. 예측모델이 한 회사만 받는다. 화면은 고른 IR 카드의 회사를 기본값으로 넣는다(`analyst-view.md` V2) |
+
+- **IR · 뉴스 카드 조건**: 고른 카드에 IR 문서 카드(카드 `docId`가 허용 문서 안에 있고 문서 종류가 `IR`) 또는 뉴스 카드(`docId`가 `news:` + 16자리 16진수)가 1장 이상 있어야 한다. 허용 문서는 기준 시점까지 발행된 것이라 기준 시점 뒤 IR은 세지 않는다. 뉴스 발행일은 agent가 확인한다.
+- 기준 시점은 받지 않고 캔버스 분기로 서버가 정한다. 활성 판 · 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다. 판이 없으면 시작하지 않는다(`P005`). 필터 결과가 비어도 전체로 되돌리지 않는다.
+- 같은 캔버스 · 같은 카드 집합(순서 무관) · 같은 회사로 끝나지 않은(`QUEUED` · `RUNNING`) 실행이 있으면 새로 만들지 않고 그 `{ jobId, analystViewId }`를 `202`로 돌려준다.
+- 보낸 곳(`createdSource`)은 요약(7.9)과 같은 규칙으로 실행에 남긴다.
+- 결과는 쌓인다. 끝난 뒤 다시 누르면(다시 생성) 새 실행이 생기고 예전 실행은 남는다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, analystViewId }` | 접수. ai가 거절하면 작업이 `FAILED`, 응답을 못 받으면 `QUEUED`로 두고 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `400` `C001` | 형식 오류와 아래 메시지 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 캔버스 |
+| `409` `P005` | 활성 재무 데이터 판이 없음 |
+| `500` `C999` | 캔버스 분기 형식이 `YYYY년 N분기`가 아님(데이터 오류) |
+
+`400 C001` 메시지(화면이 그대로 보인다):
+
+| 상황 | 메시지 |
+|---|---|
+| 고른 카드 없음 | 애널리스트 Agent를 실행할 카드를 하나 이상 골라 주세요. |
+| 50개 초과 | 한 번에 고를 수 있는 카드는 최대 50개입니다. |
+| 중복 | 같은 카드를 두 번 고를 수 없습니다. |
+| 캔버스에 없음 | 고른 카드가 캔버스에 없습니다. 캔버스를 새로 고친 뒤 다시 골라 주세요. |
+| IR · 뉴스 카드 없음 | 기준 시점 이전에 발행된 IR 또는 뉴스 카드를 함께 골라 주세요. |
+| 회사가 3사 밖 | 회사는 SKT, KT, LGU+ 중 하나여야 합니다. |
+
+**목록** `GET /api/v1/analyst-views?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, company, selectedCardIds, title, opinion, targetDirection, requestedBy, createdSource, createdAt }`. `title`은 `summary.title`, `opinion` · `targetDirection`은 라벨(`BUY` 등)이고 끝나기 전에는 `null`. 결과 본문은 싣지 않는다.
+
+**하나** `GET /api/v1/analyst-views/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, company, selectedCardIds, requestedBy, createdSource, canvasLastSeq, createdAt, droppedCiteCount, evidenceCards, evidenceLinks, result }`.
+
+- `result`는 계약 2.19의 결과를 아래 재확인을 거친 값이다. 끝나기 전에는 `null`.
+
+```json
+{
+  "schemaVersion": 1,
+  "company": "SKT",
+  "opinion": { "label": "BUY", "probs": { "BUY": 0.82, "HOLD": 0.17, "SELL": 0.01 } },
+  "targetDirection": { "label": "KEEP", "probs": { "UP": 0.21, "KEEP": 0.74, "DOWN": 0.05 } },
+  "currentPrice": { "value": 52300, "unit": "원", "date": "2026-03-31" },
+  "agenda": [{ "keyword": "감가상각비", "weight": 0.155 }],
+  "evidenceTypes": [{ "type": "segment", "name": "사업부", "prob": 0.69 }],
+  "summary": { "title": "B2B 성장 속 비용 관리 주목", "body": "… [doc:41]", "cites": [{ "cite": "[doc:41]", "cardId": "a12…", "publishedDate": "2026-02-10" }] },
+  "evidenceCardIds": ["a12…"],
+  "meta": { "missingInputs": ["직전 리포트", "잠정실적"], "warnings": [], "skippedCards": [] }
+}
+```
+
+- 라벨: 투자의견 `BUY` · `HOLD` · `SELL`, 목표가 방향 `UP` · `KEEP` · `DOWN`. 확률은 0~1 소수다. 목표가 금액과 예상 상승률은 싣지 않는다(`analyst-view.md` V6).
+- `currentPrice`는 기준 시점 당일까지(이하)의 마지막 종가이고 없으면 `null`(`meta.missingInputs`에 "주가"). 기준 시점은 분기 말일이라 그날 종가를 포함한다.
+- `evidenceCards[]` · `evidenceLinks[]`: 실행할 때의 근거 카드 스냅샷과 그 사이 연결. 모양과 대상(고른 카드와 그중 비교 · 차트 카드의 원본 표 카드)은 요약(7.9)과 같다. 화면은 지금 캔버스와 견줘 "근거 바뀜"을 표시한다.
+- `droppedCiteCount`: 재확인에서 뺀 cite 수. 끝나기 전에는 `null`.
+- 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 실행은 `C002`.
+
+진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `AnalystViewJobAccessPolicy`)로 본다.
+
+**저장 때 재확인** (`analyst-view.md` V7, ai-contract 2.14 C6 · C9 · C10)
+
+- `schemaVersion`이 1이고 `company`가 요청과 같으며, `opinion` · `targetDirection`의 라벨이 정해진 값이고 확률이 0~1이어야 한다. 어긋나면 저장하지 않는다. 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
+- `summary.cites[]`: 범위(고른 카드와 그중 비교 · 차트 카드의 원본 표 카드) 안이고 `publishedDate`가 기준 시점 이하인 것만 남긴다. 표 셀은 `tableId` 앞 8자리 접수일도 직접 본다. 문서 cite는 고른 문서 카드의 허용 버전이어야 하고 `cardId`가 그 카드여야 한다. 뉴스 cite `[news:{articleId}]`는 같은 `articleId`의 고른 뉴스 카드가 있어야 한다. 뺀 수는 `droppedCiteCount`.
+- `summary.body`에 남은 cite 밖의 cite가 있으면 저장하지 않는다(agent가 이미 지우므로 계약 어긋남).
+- `currentPrice.date`가 기준 시점 뒤면 `currentPrice`를 `null`로 바꾸고 `meta.warnings`에 남긴다.
+- `evidenceCardIds`는 범위 안의 것만 남긴다. `agenda`는 8개, `evidenceTypes`는 3개를 넘는 것부터 뺀다.
+- 계약 밖 칸(목표가 금액 · 예상 상승률 등)은 저장하지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
+- 가짜 모드(research `AI_SERVICE_MODE=stub`, job-shell `PIPELINE_MODE=fake`)는 `HOLD` · `KEEP`(확률 균등), `currentPrice: null`, 첫 고른 문서 카드를 근거로 단 한 문장 요약을 돌려준다. 글에 "가짜 결과"라고 적혀 있다.
+
+### 7.11 둘러보기 연간 애널리스트 Agent [제안] (#669)
+
+자료 검색 `둘러보기` 탭의 연간 인사이트에 보여 줄 회사·연도별 애널리스트 Agent 결과. 캔버스 애널리스트 Agent(7.10)가 고른 카드로 그때그때 실행하는 것과 달리, 재무 데이터 적재 뒤 배치와 관리자 실행으로 3사 × 연도 결과를 미리 만들고 둘러보기는 저장된 결과만 읽는다. 결정 이유는 `analyst-view.md` 4장, job-shell 계약은 `ai-contract.md` 2.20, 파이프라인은 ai #670.
+
+**조회** `GET /api/v1/analyst-insights?company=KT&year=2025` — 로그인한 사용자 모두(공용 자료만 쓴 결과). 조회는 새로 만들지 않는다.
+
+| 쿼리 | 설명 |
+|---|---|
+| `company` | `SKT` · `KT` · `LGU+` |
+| `year` | 만드는 연도 중 하나. 기본은 올해 직전 5개 연도(2026년이면 2021~2025, `app.analyst-insight.years`로 바꿀 수 있음) |
+
+```json
+{
+  "company": "KT", "year": 2025, "status": "READY",
+  "analystInsightId": 3, "jobId": 11, "asOfDate": "2025-12-31", "dataVersionId": 9,
+  "errorMessage": null, "createdAt": "2026-12-10T03:00:00", "droppedCiteCount": 0,
+  "result": {
+    "schemaVersion": 1, "company": "KT", "year": 2025,
+    "opinion": { "label": "BUY", "probs": { "BUY": 0.8, "HOLD": 0.15, "SELL": 0.05 } },
+    "targetDirection": { "label": "UP", "probs": { "UP": 0.6, "KEEP": 0.3, "DOWN": 0.1 } },
+    "currentPrice": { "value": 41250, "unit": "원", "date": "2025-12-30" },
+    "agenda": [{ "keyword": "B2B", "weight": 0.2 }],
+    "evidenceTypes": [{ "type": "segment", "name": "사업부", "prob": 0.69 }],
+    "summary": { "title": "…", "body": "… [doc:41]", "cites": [{ "cite": "[doc:41]", "publishedDate": "2025-11-10" }] },
+    "evidenceTables": [{ "tableId": "20250314000111:D320000", "rows": [5], "cols": [0] }],
+    "meta": { "missingInputs": [], "warnings": [] }
+  }
+}
+```
+
+| `status` | 뜻 | 화면 |
+|---|---|---|
+| `READY` | 지금 활성 판으로 만든 결과가 있다. `result`가 있다 | 결과를 그린다 |
+| `PENDING` | 결과는 없고 만드는 중이다 | "만드는 중" |
+| `FAILED` | 결과는 없고 마지막 실행이 실패했다. `errorMessage`가 있다 | 실패 안내. 관리자가 다시 실행할 수 있다 |
+| `NONE` | 지금 활성 판으로 만든 실행이 없다(판이 없거나 아직 배치 전) | "준비 중" |
+
+- 기준 시점은 그해 12월 31일이다. 결과는 그날까지 발행된 공용 자료만 쓴다.
+- 결과 칸은 7.10과 같고, `year`가 더해지며 카드 ID 대신 근거 표 셀 `evidenceTables[] { tableId, rows, cols }`가 있다. 나중에 캔버스로 끌어 놓을 때 표 카드로 만든다(화면 연결은 후속). 문서 · 뉴스 근거는 `summary.cites`에만 있다.
+- 판이 바뀌면 그 판으로 새로 만든다. 새 판의 결과가 생기기 전에는 `NONE` 또는 `PENDING`이다(예전 판 결과로 되돌리지 않는다).
+
+| 오류 | 상황 |
+|---|---|
+| `400` `C001` | 회사가 3사 밖, 연도가 만드는 연도 밖("연도는 2021~2025 중 하나여야 합니다.") |
+| `401` `A002` | 로그인 안 됨 |
+
+**관리자 실행** `POST /api/v1/analyst-insights/runs` `{ "company": "KT", "year": 2025 }`(둘 다 선택, 비우면 3사 × 연도 전체) — 관리자만(`403 A004`). 지금 활성 판으로 만든다. 같은 회사 · 연도 · 판으로 진행 중이거나 성공한 실행이 있으면 건너뛰고, 실패한 것은 새로 만든다. `202` + 새로 시작한 실행 `[{ analystInsightId, jobId, company, year }]`(건너뛴 것은 싣지 않음). 활성 판이 없으면 `409 P005`.
+
+**배치**: 재무 데이터 적재가 새 판을 활성화하면(커밋 뒤) 3사 × 연도를 만든다. 그 사이 다른 판으로 바뀌었으면 만들지 않는다. 기본은 켜져 있고 `app.analyst-insight.auto-generate=false`로 끌 수 있다(#727. #723에서 잠시 껐다가 agent 실제 모드에 연간 파이프라인이 붙어(#670) 다시 켰다). 실패해도 적재 결과에는 영향이 없다.
+
+진행은 `GET /api/v1/jobs/{jobId}`(로그인한 사용자 모두, `AnalystInsightJobAccessPolicy`)로도 볼 수 있다.
+
+**캔버스로 옮기기** `POST /api/v1/analyst-insights/{id}/to-canvas` (#679) — 둘러보기 결과를 캔버스로 끌어 놓을 때 쓴다. AI를 다시 부르지 않고 그 결과를 그 캔버스의 애널리스트 Agent 실행(7.10)으로 복사한다. 화면은 돌려받은 `analystViewId`로 `add_analyst_view`, 함께 놓을 표 카드 `add_card`, 표 → 의견 카드 `add_link`를 **한 묶음**으로 보낸다(5장). 그러면 카드 조회(`GET /api/v1/analyst-views/{id}`) · 다시 생성 · 근거 바뀜 판정이 캔버스에서 실행한 것과 똑같이 동작한다.
+
+```json
+{ "canvasId": 5, "cards": [{ "id": "0d9f3c1e-…", "tableId": "20250314000111:D320000", "rows": [5], "cols": [0] }] }
+```
+
+| 요청 | 필수 | 설명 |
+|---|---|---|
+| `canvasId` | ○ | 옮길 캔버스. 편집 권한(소유자 · 편집)이 있어야 한다 |
+| `cards[]` | ○ | 함께 놓을 근거 표 카드 0~50장. `id`는 화면이 만든 UUID(서로 다르고 지금 캔버스에 없어야 함), `tableId` · `rows` · `cols`는 결과의 `evidenceTables` 중 같은 표의 셀 안이어야 한다. 화면은 같은 값으로 `add_card`를 보낸다 |
+
+- 결과가 있는(`READY`) 연간 실행만 옮긴다(`409 P006`). 연간 결과의 기준 시점(그해 12월 31일)이 캔버스 기준 시점보다 뒤면 옮기지 않는다(`409 P007`, 캔버스는 기준 시점 이전 자료만 쓴다).
+- 만든 캔버스 실행: 회사 · 판 · 허용 문서는 연간 실행 것, 기준 시점은 캔버스 것, 고른 카드는 `cards[].id`, 근거 스냅샷(`evidenceCards`)은 지금 캔버스에 놓을 표 카드를 더한 상태다. 작업은 AI를 부르지 않은 성공 작업(`SUCCEEDED`)으로 남는다.
+- 결과는 7.10 모양으로 바꾼다: `year` · `evidenceTables`를 빼고, `evidenceCardIds`는 놓을 표 카드, 표 셀 cite에는 그 셀을 담은 놓을 카드를 `cardId`로 붙인다. 문서 · 뉴스 cite는 놓을 카드가 없어 `cardId` 없이 남는다. `meta.copiedFromInsightId`에 연간 실행 번호를 남긴다.
+- 다시 생성(`POST /api/v1/analyst-views`)은 캔버스 규칙 그대로다. 놓은 표 카드만으로는 IR · 뉴스 카드 조건(7.10)에 걸리므로, 다시 생성하려면 IR · 뉴스 카드를 함께 골라야 한다.
+
+| 응답 | 상황 |
+|---|---|
+| `201` + `{ jobId, analystViewId }` | 옮김 |
+| `400` `C001` | 형식 오류, 표 카드 50장 초과 · ID 중복 · UUID 아님 · 이미 캔버스에 있음 · 근거 표 셀 밖 |
+| `401` `A002` / `403` `K001` / `403` `K002` | 로그인 안 됨 / 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 연간 실행, 없는 캔버스 |
+| `409` `P006` / `P007` | 결과 없음 / 캔버스 기준 시점보다 뒤 |
+
+**저장 때 재확인** (`AnalystInsightResultHandler`)
+
+- 핵심 칸(버전 · 회사 · 투자의견 · 목표가 방향 라벨과 확률)은 7.10과 같고, `year`도 실행과 같아야 한다. 어긋나면 저장하지 않는다(다시 시도하다 한도에서 `FAILED`).
+- `summary.cites[]`: 문서 cite는 실행의 허용 문서(그 판의 그 회사 공용 문서, 기준 시점 이전), 표 셀 cite는 접수일(앞 8자리) ≤ 기준 시점, 뉴스 cite는 `[news:16자리 16진수]`만 범위 안이다. 대시보드 cite는 받지 않는다. `publishedDate`가 있고 기준 시점 이하여야 한다. 어긋난 cite만 빼고 `droppedCiteCount`에 센다. 본문에 남은 cite 밖의 cite가 있으면 저장하지 않는다.
+- `evidenceTables[]`: 표 ID가 `접수번호14자리:표코드` 모양이고 접수일 ≤ 기준 시점, 행 · 열이 비지 않은 0 이상 정수 목록인 것만 남긴다.
+- 현재 주가 · 아젠다 · 근거 유형 · 계약 밖 칸은 7.10과 같다.
+- 가짜 모드(research 스텁, job-shell `PIPELINE_MODE=fake`)는 중립 투자의견 · 방향, 현재 주가 없음, 첫 허용 문서를 근거로 단 한 문장, 근거 표 셀 없음이다.
 
 ## 8. 코드와의 대응
 
@@ -958,7 +1231,9 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.4 데이터 적재 | `services/research`의 `datasync` |
 | 7.5 분석, 7.6 질문 생성, 7.8 예측 평가 | `services/research`의 `analysis`, `prediction` |
 | 7.7 프롬프트 카드 구성 | `services/research`의 `cardplan` |
-| 7.9 정리 | `services/research`의 `summary` |
+| 7.9 요약 | `services/research`의 `summary` |
+| 7.10 애널리스트 Agent | `services/research`의 `analystview` |
+| 7.11 둘러보기 연간 애널리스트 Agent | `services/research`의 `analystinsight` |
 
 ## 9. 프론트 명세와 다른 것
 

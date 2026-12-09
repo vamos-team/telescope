@@ -1,0 +1,98 @@
+package com.telescope.research.infra.python;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.json.JsonCompareMode;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+/** 뉴스 실시간 검색·고르기 내부 호출(#686, ai-contract 2.21): 경로·헤더·본문과 내부 응답 → 실패 종류 매핑. */
+class NewsLiveClientHttpTest {
+
+    private static final String BASE = "http://ingestion-worker:8000";
+    private static final String KEY = "test-key";
+
+    MockRestServiceServer server;
+    NewsLiveClientHttp client;
+
+    @BeforeEach
+    void setUp() {
+        PythonAiClientProperties props = new PythonAiClientProperties(
+                "http", BASE, BASE, KEY, Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(3));
+        RestClient.Builder builder = PythonAiClientConfig.builder(BASE, props, Duration.ofSeconds(30));
+        server = MockRestServiceServer.bindTo(builder).build();
+        client = new NewsLiveClientHttp(builder.build());
+    }
+
+    @Test
+    void 검색은_규약대로_보내고_카드와_네이버_원본을_받는다() {
+        server.expect(requestTo(BASE + "/internal/v1/news/live-search"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Api-Key", KEY))
+                .andExpect(content().json("{\"query\":\"요금\",\"corpCode\":\"00159023\",\"display\":30}", JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"items":[{"id":"news:0123456789abcdef","kind":"news","company":"SKT","title":"기사","publisher":"언론사",
+                          "date":"2026-12-09","publishedAt":null,"summary":"요약","figures":[],"url":"https://n/1","tags":[],
+                          "item":{"originallink":"https://n/1"}}]}""", MediaType.APPLICATION_JSON));
+
+        List<NewsLiveCard> items = client.search("요금", "00159023", 30);
+
+        assertThat(items).singleElement().satisfies(c -> {
+            assertThat(c.id()).isEqualTo("news:0123456789abcdef");
+            assertThat(c.item()).containsEntry("originallink", "https://n/1");
+        });
+        server.verify();
+    }
+
+    @Test
+    void 고르기는_규약대로_보내고_기사_키를_받는다() {
+        server.expect(requestTo(BASE + "/internal/v1/news/pins"))
+                .andExpect(content().json("{\"corpCode\":\"00159023\",\"query\":\"요금\",\"item\":{\"originallink\":\"https://n/1\"}}",
+                        JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"articleId\":\"0123456789abcdef\",\"selectedFile\":\"news_selected/x.json\",\"page\":\"saved\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(client.pin("00159023", "요금", Map.of("originallink", "https://n/1"))).isEqualTo("0123456789abcdef");
+    }
+
+    @Test
+    void 내부_응답에_따라_실패_종류를_가른다() {
+        server.expect(requestTo(BASE + "/internal/v1/news/pins")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"목록 언론사 기사가 아닙니다\"}"));
+        assertThatThrownBy(() -> client.pin("00159023", "", Map.of("x", 1)))
+                .isInstanceOf(NewsLiveException.class).hasMessage("목록 언론사 기사가 아닙니다")
+                .extracting("kind").isEqualTo(NewsLiveException.Kind.INVALID);
+        server.reset();
+
+        server.expect(requestTo(BASE + "/internal/v1/news/live-search")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"네이버 뉴스 키가 없어 실시간 검색을 할 수 없습니다.\"}"));
+        assertThatThrownBy(() -> client.search("요금", "00159023", 30))
+                .extracting("kind").isEqualTo(NewsLiveException.Kind.UNAVAILABLE);
+        server.reset();
+
+        server.expect(requestTo(BASE + "/internal/v1/news/live-search")).andRespond(withStatus(HttpStatus.NOT_IMPLEMENTED));
+        assertThatThrownBy(() -> client.search("요금", "00159023", 30))
+                .extracting("kind").isEqualTo(NewsLiveException.Kind.UNAVAILABLE);
+        server.reset();
+
+        server.expect(requestTo(BASE + "/internal/v1/news/live-search")).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+        assertThatThrownBy(() -> client.search("요금", "00159023", 30))
+                .hasMessage(NewsLiveClientHttp.SEARCH_FAILED).extracting("kind").isEqualTo(NewsLiveException.Kind.FAILED);
+    }
+}

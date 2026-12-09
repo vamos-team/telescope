@@ -37,6 +37,10 @@ public enum ErrorCode {
     // 메모(메모 카드·카드 메모·선 메모)는 단 사람만 고치고 지운다. 소유자도 예외 없음(#170)
     CANVAS_MEMO_NOT_MINE(HttpStatus.FORBIDDEN, "K004", "다른 사람이 단 메모는 고치거나 지울 수 없습니다."),
     DOCUMENT_UPLOAD_REJECTED(HttpStatus.BAD_REQUEST, "D001", "올릴 수 없는 파일입니다."),
+    /** 네이버 뉴스 실시간 검색·기사 고르기(#686). 수집 서버가 아니거나 네이버 키가 없거나 네이버 · 내부 호출이 실패했다. */
+    NEWS_LIVE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "D002", "뉴스 실시간 검색을 지금 쓸 수 없습니다."),
+    /** 네이버 뉴스 실시간 검색·기사 고르기(#686). 사용자별 요청 빈도 제한을 넘었다. */
+    NEWS_LIVE_TOO_MANY(HttpStatus.TOO_MANY_REQUESTS, "D003", "요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요."),
     FILING_TABLE_GONE(HttpStatus.GONE, "F001", "정정공시로 대체된 표입니다."),
     FINANCIAL_DATA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "F002", "재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     // 분석 당시 차트(#482). 분석에 판이 없거나 그 판 파일이 지워져 다시 시도해도 열 수 없다(일시 장애 F002와 구분)
@@ -47,6 +51,12 @@ public enum ErrorCode {
     // 예측 평가(#289). 평가할 질문 결과가 없거나, 평가 기간(평가 분기가 끝난 다음 날부터)이 아직 시작되지 않음
     EVALUATION_NO_PREDICTION(HttpStatus.CONFLICT, "P003", "평가할 예상 질문이 없습니다. 질문을 먼저 생성해 주세요."),
     EVALUATION_NOT_READY(HttpStatus.CONFLICT, "P004", "다음 분기 자료가 아직 없습니다."),
+    /** 애널리스트 Agent 시작(#657). 예측모델 입력(재무 격자)이 판에서 나오므로 판 없이 보내지 않는다. */
+    ANALYST_VIEW_NO_DATA_VERSION(HttpStatus.CONFLICT, "P005", "재무 데이터가 아직 준비되지 않아 애널리스트 Agent를 실행할 수 없습니다."),
+    /** 둘러보기 연간 결과를 캔버스로 옮기기(#679). 결과가 아직 없다(만드는 중이거나 실패). */
+    ANALYST_INSIGHT_NOT_READY(HttpStatus.CONFLICT, "P006", "연간 애널리스트 Agent 결과가 아직 없습니다."),
+    /** 둘러보기 연간 결과를 캔버스로 옮기기(#679). 결과의 기준 시점이 캔버스 기준 시점보다 뒤다. */
+    ANALYST_INSIGHT_AFTER_CANVAS(HttpStatus.CONFLICT, "P007", "캔버스 기준 시점보다 뒤의 연간 결과는 옮길 수 없습니다."),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C999", "서버 내부 오류가 발생했습니다.");
 
     private final HttpStatus status;

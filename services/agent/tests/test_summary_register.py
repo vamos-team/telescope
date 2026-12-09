@@ -1,4 +1,4 @@
-"""정리 에이전트 등록(summary/register.py) 시험. 외부 연결 없이 설정 확인과 등록만 본다."""
+"""요약 에이전트 등록(summary/register.py) 시험. 외부 연결 없이 설정 확인과 등록만 본다."""
 
 from enum import StrEnum
 
@@ -58,8 +58,8 @@ def test_bad_settings_fail_at_startup(env):
 
 
 def test_unified_entrypoint_attaches_summary_with_the_other_agents(env):
-    """배포의 PIPELINE_ENTRYPOINT(prediction.register:register) 하나로 정리와 카드 구성·검토·질문 생성이 함께 붙는다.
-    정리만 따로 붙이면 실제 모드에서 나머지가 501이 된다(docs/ai/agent-summary.md 14.2)."""
+    """배포의 PIPELINE_ENTRYPOINT(prediction.register:register) 하나로 요약과 카드 구성·검토·질문 생성이 함께 붙는다.
+    요약만 따로 붙이면 실제 모드에서 나머지가 501이 된다(docs/ai/agent-summary.md 14.2)."""
     from job_shell.jobs.models import JobType
 
     from prediction import register as pred

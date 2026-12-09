@@ -13,7 +13,7 @@ from pydantic import BaseModel, model_validator
 
 PresetKind = Literal[
     "kpis", "perf_combo", "margin_lines", "growth_rev_op",
-    "stab_ratios", "bs_le", "cf_act", "capex_combo", "peer_opm",
+    "stab_ratios", "bs_le", "cf_act", "capex_combo", "peer_opm", "yoy_heat",
 ]
 ChartType = Literal["kpis", "bars", "lines", "combo", "hbars"]  # hbars: 마지막 기간 하나, 계열 하나가 막대 하나(순서 = 순위)
 Company = Literal["SKT", "KT", "LGU+"]

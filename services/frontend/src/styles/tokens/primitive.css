@@ -147,8 +147,13 @@
   --p-orange-500: #D95926;
   --p-orange-300: #FF9A4D;
 
+  --p-blue-650: #1F5FCC;
   --p-blue-500: #3182F6;
   --p-blue-300: #6AA6FF;
+
+  /* 청록(AI 요약 카드 색, #689) */
+  --p-teal-650: #0B7285;
+  --p-teal-300: #5CCFE0;
 
   --p-magenta-600: #CC1B74;
   --p-magenta-300: #F065A8;

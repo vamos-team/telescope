@@ -1,15 +1,12 @@
 <script setup lang="ts">
-// 화면 아래에 열린 채 고정되는 stella(AI) 입력창(#528, #628). 하단 중앙바 자리를 대신한다.
+// 화면 아래에 열린 채 고정되는 stella(AI) 입력창(#528). 하단 중앙바 자리를 대신한다.
 // 안내 문구는 입력창 안에 두지 않는다: 질문 · 추천 · 진행 · 결과 · 오류는 입력창 위 stella 말풍선(App)이 말한다.
-// 캔버스 바탕을 눌러도 접히지 않고, Esc나 입력창 밖 오른쪽 × 버튼(App)으로만 닫힌다. 외부 AI 전송 안내도 말풍선이 처음 한 번만 말한다. 같은 입력창을 AI 카드 구성(plan)과 AI 정리(summary)가 함께 쓴다.
+// 캔버스 바탕을 눌러도 접히지 않고, Esc나 입력창 밖 오른쪽 × 버튼(App)으로만 닫힌다. 외부 AI 전송 안내도 말풍선이 처음 한 번만 말한다.
+// stella는 카드 배치(구성) Agent만 실행한다. 요약 Agent · 애널리스트 Agent 버튼은 하단 중앙바에 있다(#658).
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { caretToEnd } from "./stellaPrompt";
-import { SUMMARY_INSTRUCTION_MAX, instructionLength } from "./summaryCard";
 
-const MODES = {
-  plan: { max: 500, region: "AI 카드 구성 입력창", input: "AI 카드 구성 문장 입력", send: "카드 구성 실행", unit: "문장은" },
-  summary: { max: SUMMARY_INSTRUCTION_MAX, region: "AI 정리 지시 입력창", input: "AI 정리 지시 입력", send: "정리 실행", unit: "지시는" },
-} as const;
+const PLAN_MAX = 500;
 
 export interface PromptFeedback {
   kind: "error" | "empty";
@@ -19,12 +16,9 @@ export interface PromptFeedback {
 const props = defineProps<{
   prompt: string;
   busy: boolean;
-  /** 기본은 AI 카드 구성. summary면 고른 근거 카드를 정리한다 */
-  mode?: keyof typeof MODES;
   /** 말풍선의 말(stella가 지금 하는 말). 입력창이 그 말로 설명되게 잇는다 */
   describedBy?: string;
 }>();
-const m = computed(() => MODES[props.mode ?? "plan"]);
 
 const emit = defineEmits<{
   "update:prompt": [value: string];
@@ -37,9 +31,8 @@ const emit = defineEmits<{
 const box = ref<HTMLTextAreaElement | null>(null);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 
-// 정리 지시는 서버와 같이 코드 포인트로 센다(카드 구성 문장은 기존 계약 그대로)
-const trimmedLen = computed(() => { const t = props.prompt.trim(); return props.mode === "summary" ? instructionLength(t) : t.length; });
-const overLimit = computed(() => trimmedLen.value > m.value.max);
+const trimmedLen = computed(() => props.prompt.trim().length);
+const overLimit = computed(() => trimmedLen.value > PLAN_MAX);
 const canSubmit = computed(() => !props.busy && trimmedLen.value >= 1 && !overLimit.value);
 
 function resizeBox() {
@@ -80,7 +73,7 @@ function focusBox() {
 }
 defineExpose({ focusBox });
 
-// 추천으로 문장이 통째로 바뀌어도(고른 카드가 바뀜 · 다시 생성) 선택 없이 커서를 끝에 둔다
+// 추천으로 문장이 통째로 바뀌어도 선택 없이 커서를 끝에 둔다
 watch(() => props.prompt, (v) => nextTick(() => { resizeBox(); const el = box.value; if (el && document.activeElement === el && el.value === v && el.selectionStart !== el.selectionEnd) caretToEnd(el); }));
 // 실행 시작(busy=true) 시 취소 버튼으로, 취소·실패 복귀(busy=false) 시 다시 생긴 textarea로 키보드 포커스를 잇는다
 watch(() => props.busy, (isBusy) => {
@@ -91,7 +84,7 @@ onMounted(focusBox);
 </script>
 
 <template>
-  <div class="cpbar-wrap" role="region" :aria-label="m.region" @keydown.esc.stop.prevent="emit('close', true)">
+  <div class="cpbar-wrap" role="region" aria-label="AI 카드 구성 입력창" @keydown.esc.stop.prevent="emit('close', true)">
     <form class="cpbar" @submit.prevent="canSubmit && emit('submit')">
       <!-- 진행 문구 · 경과 시간은 stella 말풍선이 말한다. 여기는 취소만 -->
       <div v-if="busy" class="cpbar-busy">
@@ -107,23 +100,22 @@ onMounted(focusBox);
             class="cpbar-in"
             :value="prompt"
             rows="1"
-            :aria-label="m.input"
+            aria-label="AI 카드 구성 문장 입력"
             :aria-invalid="overLimit || undefined"
             :aria-describedby="describedBy"
             @input="onInput"
             @keydown="onKeydown"
           />
         </div>
-
-        <button type="submit" class="cpbar-send" :disabled="!canSubmit" :aria-label="m.send" title="실행 (Enter)">
+        <button type="submit" class="cpbar-send" :disabled="!canSubmit" aria-label="카드 구성 실행" title="실행 (Enter)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5" /></svg>
         </button>
       </div>
     </form>
 
     <!-- 글자 수 초과만 입력창 아래에 알린다 -->
-    <p v-if="overLimit" class="cpbar-over" role="alert">
-      {{ m.unit }} 앞뒤 공백 제외 {{ m.max.toLocaleString() }}자 이하로 입력해 주세요. (현재 {{ trimmedLen.toLocaleString() }}자)
+    <p v-if="overLimit && !busy" class="cpbar-over" role="alert">
+      문장은 앞뒤 공백 제외 {{ PLAN_MAX.toLocaleString() }}자 이하로 입력해 주세요. (현재 {{ trimmedLen.toLocaleString() }}자)
     </p>
   </div>
 </template>
@@ -177,4 +169,5 @@ onMounted(focusBox);
   color:var(--t-sub);background:var(--bg-grey);
 }
 .cpbar-act:hover{background:var(--hover);color:var(--t)}
+
 </style>

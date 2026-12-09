@@ -1,6 +1,6 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
-import { acceptHMRUpdate, defineStore } from "pinia";
+import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { resetChartSpecs } from "../local/chartSpec";
@@ -20,7 +20,7 @@ import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
 import { fromSnapshot, replayEvents } from "../sync/snapshot";
 import { mergeSessions, serverSession } from "../sync/analysisSessions";
 import { buildCanvasPreview, type CanvasPreview } from "../components/canvasThumbnail";
-import { isSummaryEvidenceLink } from "../components/summaryCard";
+import { isAiCardKind, isSummaryEvidenceLink } from "../components/summaryCard";
 
 // 서버 모드 연동 객체. 반응형 상태(Pinia)에 넣지 않는다(클래스 내부 상태를 프록시로 감싸지 않게).
 let outbox: Outbox | null = null;
@@ -45,13 +45,14 @@ type UndoOp =
 type UndoEntry = UndoOp[];
 let undoStack: UndoEntry[] = [], redoStack: UndoEntry[] = [];
 let openEntry: UndoEntry | null = null;  // 지금 동기 실행에서 쌓는 항목
+let autoFlushHold = 0;  // 0보다 크면 조작마다 잡는 자동 저장(150ms)을 미룬다. AI 카드 구성이 놓기부터 정렬까지를 한 번에 저장할 때 쓴다(#712)
 let recordPaused = false;  // 되돌리기 · 다시 실행 · 선 다시 잇기 중에는 기록하지 않는다
 let replayEntry: UndoEntry | null = null;
 const undoSent = new Map<CanvasEvent, UndoEntry>();  // 되돌리기로 보낸 이벤트 → 항목(서버가 거절하면 기록에서 뺀다)
 const dragFrom = new Map<string, Pos>();  // 끌기 전 좌표(nudge가 처음 움직일 때 기억)
 // 원인은 다른 사람의 변경일 수도, 기록하지 않는 내 조작(카드 · 선 지우기, 선 다시 잇기)일 수도 있어 단정하지 않는다
 const UNDO_FAILED = "캔버스가 그사이 바뀌어 되돌릴 수 없습니다. 이 항목은 되돌리기 기록에서 뺐습니다.";
-export const SUMMARY_LINK_NO_MEMO = "AI 정리 카드의 근거 선에는 메모를 달 수 없습니다.";
+export const SUMMARY_LINK_NO_MEMO = "AI 카드의 근거 선에는 메모를 달 수 없습니다.";
 function recordUndo(e: CanvasEvent, from?: Pos | string) {
   const id = String(e.card_id ?? e.link_id ?? "");
   const to = { x: Number(e.x), y: Number(e.y) };
@@ -122,12 +123,14 @@ export interface MemoCard { id: string; kind: "memo"; author: string; authorId?:
 export interface ChartCard { id: string; kind: "chart"; sources: string[]; compareId?: string; version: number; x: number; y: number; memo?: string }
 // 대시보드 카드: 자료 검색 대시보드 패널을 캔버스로 가져온 것 (panel = DASH_PANELS id)
 export interface DashCard { id: string; kind: "dash"; panel: string; x: number; y: number; memo?: string }
-// AI 정리 카드(#628): 정리 에이전트(#627)가 쓴 글. 카드에는 실행 번호와 첫 주장(text)만 두고 주장 · 본문 · 근거는 실행 결과에서 읽는다.
+// AI 요약 카드(#628): 요약 에이전트(#627)가 쓴 글. 카드에는 실행 번호와 제목(text)만 두고 본문 · 근거는 실행 결과에서 읽는다.
 // 사용자가 고치지 않는다. 다시 생성하면 같은 카드가 새 실행을 가리킨다(update_summary). 서버 실행 번호는 숫자, 로컬 예시는 문자열
 export interface SummaryCard { id: string; kind: "summary"; summaryRunId: number | string; text: string; x: number; y: number; memo?: string }
+// 애널리스트 의견 카드(#658): 고른 카드로 예측모델이 추정한 투자의견 · 목표가 방향과 요약. 요약 카드와 같이 실행 번호와 제목만 두고 나머지는 실행 결과에서 읽는다
+export interface AnalystViewCard { id: string; kind: "analyst_view"; analystViewRunId: number | string; text: string; x: number; y: number; memo?: string }
 // 카드 메모를 단 사람(이름 · id). 서버는 카드 메모 작성자를 주지 않아 서버에서 연 카드에는 없다
 // createdSource · cardPlanRunId: 카드를 만든 경로(#569). stella가 만든 카드는 카드 밖 오른쪽 위에 스텔라 그림으로 표시(AiMark). 실행 번호는 남기기만 함
-export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard | SummaryCard) & { memoBy?: string; memoById?: number } & CardOrigin;
+export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard | SummaryCard | AnalystViewCard) & { memoBy?: string; memoById?: number } & CardOrigin;
 // 선: 관계 태그 없음(에이전트가 판단). memo = 선 메모. rel은 예전 저장본 호환용
 export interface Link { id: string; source: string; target: string; rel?: string; memo?: string; memoBy?: string; memoById?: number }  // memoBy · memoById: 선 메모를 단 사람
 // 메모 3종 (카드 메모 · 메모 카드 · 선 메모). 왼쪽 메모 목록과 분석 입력에 씀
@@ -379,7 +382,8 @@ const writeAutoEv = (canvasId: string, ids: Iterable<string>) => {
   try { localStorage.setItem(`${KEY}:auto-ev:${canvasId}`, JSON.stringify([...new Set(ids)])); } catch { /* 저장 불가 */ }
 };
 const now = () => new Date().toISOString();
-const ACT: Record<string, string> = { add_card: "공시 표를 올림", add_doc: "자료를 올림", add_memo: "메모를 남김", edit_memo: "메모를 고침", set_card_memo: "카드 메모를 고침", set_link_memo: "선 메모를 고침", add_dash: "대시보드를 올림", add_summary: "AI 정리를 만듦", update_summary: "AI 정리를 다시 만듦",
+const ACT: Record<string, string> = { add_card: "공시 표를 올림", add_doc: "자료를 올림", add_memo: "메모를 남김", edit_memo: "메모를 고침", set_card_memo: "카드 메모를 고침", set_link_memo: "선 메모를 고침", add_dash: "대시보드를 올림", add_summary: "AI 요약을 만듦", update_summary: "AI 요약을 다시 만듦",
+  add_analyst_view: "애널리스트 Agent 카드를 만듦", update_analyst_view: "애널리스트 Agent 카드를 다시 만듦",
   create_compare: "비교 카드를 만듦", add_link: "카드를 연결함", remove_link: "연결을 지움",
   remove_card: "카드를 지움", clear_cards: "카드를 모두 지움", edit_cell: "값을 수정함", confirm_mapping: "계정 대응을 확정함",
   set_quarter: "기준 시점을 바꿈" };
@@ -532,7 +536,8 @@ export const useCanvas = defineStore("canvas", {
       if (c.kind === "doc") { const d = api.docs.get(c.docId); return d ? docTitle(d) : id; }
       if (c.kind === "dash") return panelOf(c.panel)?.title ?? `패널 없음 ${c.panel}`;  // 패널 ID가 없어짐
       if (c.kind === "memo") return `${c.author} 메모`;
-      if (c.kind === "summary") return c.text || "AI 정리";
+      if (c.kind === "summary") return c.text || "AI 요약";
+      if (c.kind === "analyst_view") return c.text || "애널리스트 Agent";
       return "계정 대응 비교";
     },
     // 메모 3종 전부: 카드 메모, 메모 카드(이어진 카드 이름), 선 메모
@@ -547,10 +552,10 @@ export const useCanvas = defineStore("canvas", {
     latest: (s): Session | null => s.analyses[0] ?? null,
     // 분석에 영향을 주는 캔버스 내용의 지문 (좌표 · 화면 상태 · 출처 표시 제외). 마지막 분석과 다르면 "캔버스가 변경되었습니다"
     // createdSource · cardPlanRunId(#569)는 표시용이라 빼야 그 전에 저장한 분석의 지문과 그대로 맞는다
-    // AI 정리 카드(#628)와 그 카드에 닿는 선은 AI가 쓴 글이라 뺀다(검토 입력으로 넘길지는 ai 쪽 후속 결정)
-    sig: (s) => JSON.stringify([s.cards.filter((c) => c.kind !== "summary").map((c) => { const { x: _x, y: _y, ...r } = c as Card & { version?: number; checked?: boolean };
+    // AI 카드(요약 #628 · 애널리스트 의견 #658)와 그 카드에 닿는 선은 AI가 쓴 글이라 뺀다(서버도 분석 입력에서 애널리스트 의견을 뺀다, #657)
+    sig: (s) => JSON.stringify([s.cards.filter((c) => !isAiCardKind(c.kind)).map((c) => { const { x: _x, y: _y, ...r } = c as Card & { version?: number; checked?: boolean };
       delete r.version; delete r.checked; delete r.createdSource; delete r.cardPlanRunId; return r; }),
-      s.links.filter((l) => !s.cards.some((c) => c.kind === "summary" && (c.id === l.source || c.id === l.target))).map((l) => [l.source, l.target, l.memo ?? ""])]),
+      s.links.filter((l) => !s.cards.some((c) => isAiCardKind(c.kind) && (c.id === l.source || c.id === l.target))).map((l) => [l.source, l.target, l.memo ?? ""])]),
     // 최신 분석의 카드별 지적 (캔버스 박스)
     flags(): Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> {
       const out: Record<string, { level: "bad" | "warn"; text: string; ref?: string }[]> = {};
@@ -571,7 +576,22 @@ export const useCanvas = defineStore("canvas", {
       if (ACT[e.type]) this.activity.unshift({ author: this.author, text: ACT[e.type] + (e.card_id ? ` (${e.card_id})` : ""),
         time: new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) });
       clearTimeout(this.timer);
-      this.timer = window.setTimeout(() => { this.flush().catch((err) => console.error(err)); }, 150); // 드래그 등 연속 조작은 묶어서 전송
+      if (!autoFlushHold) this.timer = window.setTimeout(() => { this.flush().catch((err) => console.error(err)); }, 150); // 드래그 등 연속 조작은 묶어서 전송
+    },
+    /**
+     * 자동 저장을 미룬다(#712). 미루는 동안 쌓인 조작은 부른 쪽이 flush로 보내고 결과를 처리한다.
+     * 반드시 releaseAutoFlush와 짝으로 부른다
+     */
+    holdAutoFlush() {
+      autoFlushHold++;
+      clearTimeout(this.timer);
+    },
+    /** 미룬 자동 저장을 푼다. 아직 보내지 않은 조작이 있으면 평소처럼 150ms 뒤 보낸다 */
+    releaseAutoFlush() {
+      autoFlushHold = Math.max(0, autoFlushHold - 1);
+      if (autoFlushHold || (!this.queue.length && !outbox?.pending)) return;
+      clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => { this.flush().catch((err) => console.error(err)); }, 150);
     },
     /** 대기 중인 조작을 보낸다. 남김없이 반영했으면 true (분석은 false면 시작하지 않는다). */
     async flush(): Promise<boolean> {
@@ -1211,10 +1231,13 @@ export const useCanvas = defineStore("canvas", {
     notMyMemo(id?: number, name?: string) { if (this.ownsMemo(id, name)) return false; this.error = "다른 사람이 단 메모는 고치거나 지울 수 없습니다."; return true; },
     /** 카드·연결 ID. 여러 사람이 동시에 만들어도 겹치지 않게 UUID로 만든다(docs/backend/canvas.md D1). */
     newId() { this.seq++; return crypto.randomUUID(); },
-    /** planRunId: AI 카드 구성 실행 번호(배치안으로 놓을 때). 카드에 남기고 서버 이벤트에 cardPlanRunId로 싣는다(#569) */
-    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }, planRunId?: number) {
+    /**
+     * planRunId: AI 카드 구성 실행 번호(배치안으로 놓을 때). 카드에 남기고 서버 이벤트에 cardPlanRunId로 싣는다(#569)
+     * presetId: 서버에 먼저 알린 카드 ID(연간 결과 캔버스 옮기기 #679는 화면이 만든 UUID를 요청에 싣고 같은 ID로 add_card를 보낸다)
+     */
+    addTableCard(tableId: string, rows: number[], cols: number[], vcol = cols[0], pos = { x: 0, y: 0 }, planRunId?: number, presetId?: string) {
       if (this.blocked()) return "";
-      const id = this.newId(), o = cardOrigin(undefined, planRunId);
+      const id = presetId ?? this.newId(), o = cardOrigin(undefined, planRunId);
       this.cards.push({ ...o, id, kind: "table", tableId, rows, cols, vcol, edits: {}, sort: null, checked: false, ...pos });
       this.emit({ type: "add_card", card_id: id, table_id: tableId, rows, cols, ...o });
       if (vcol !== cols[0]) this.emit({ type: "select_period", card_id: id, c: vcol });
@@ -1311,9 +1334,9 @@ export const useCanvas = defineStore("canvas", {
       return id;
     },
     /**
-     * AI 정리 카드를 놓고 근거 카드와 선으로 잇는다(#628). 같은 동기 실행이라 되돌리기 한 번에 함께 되돌아간다.
+     * AI 요약 카드를 놓고 근거 카드와 선으로 잇는다(#628). 같은 동기 실행이라 되돌리기 한 번에 함께 되돌아간다.
      *
-     * @param sources 근거 카드 ID. 근거 → 정리 카드 방향으로 잇는다
+     * @param sources 근거 카드 ID. 근거 → 요약 카드 방향으로 잇는다
      */
     addSummary(summaryRunId: number | string, text: string, sources: string[], pos = { x: 0, y: 0 }) {
       if (this.blocked()) return "";
@@ -1329,6 +1352,26 @@ export const useCanvas = defineStore("canvas", {
       if (c?.kind !== "summary" || this.blocked()) return;
       c.summaryRunId = summaryRunId; c.text = text;
       this.emit({ type: "update_summary", card_id: id, summaryRunId, text });
+    },
+    /**
+     * 애널리스트 의견 카드를 놓고 근거 카드와 선으로 잇는다(#658). add_analyst_view와 add_link가 같은 묶음으로 간다(되돌리기도 한 번).
+     *
+     * @param sources 근거 카드 ID(결과의 evidenceCardIds 중 쓰지 못한 카드를 뺀 것). 근거 → 의견 카드 방향으로 잇는다
+     */
+    addAnalystView(analystViewRunId: number | string, text: string, sources: string[], pos = { x: 0, y: 0 }) {
+      if (this.blocked()) return "";
+      const id = this.newId();
+      this.cards.push({ id, kind: "analyst_view", analystViewRunId, text, ...pos });
+      this.emit({ type: "add_analyst_view", card_id: id, analystViewRunId, text });
+      for (const s of sources) if (this.cards.some((c) => c.id === s)) this.addLink(s, id);
+      return id;
+    },
+    /** 애널리스트 의견 다시 생성: 같은 카드가 새 실행 결과를 가리키게 한다. 위치 · 연결선은 그대로 */
+    updateAnalystView(id: string, analystViewRunId: number | string, text: string) {
+      const c = this.cards.find((x) => x.id === id);
+      if (c?.kind !== "analyst_view" || this.blocked()) return;
+      c.analystViewRunId = analystViewRunId; c.text = text;
+      this.emit({ type: "update_analyst_view", card_id: id, analystViewRunId, text });
     },
     // 카드 오른쪽 위 + : 그 카드 오른쪽에 빈 메모 카드를 만들고 선으로 잇는다
     addMemoFor(cardId: string, width = 420) {
@@ -1357,7 +1400,7 @@ export const useCanvas = defineStore("canvas", {
     setLinkMemo(id: string, text: string) {
       if (this.blocked()) return;
       const l = this.links.find((x) => x.id === id); if (!l || (l.memo ?? "") === text) return;
-      // AI 정리 카드의 근거 선에는 메모를 달지 않는다(#628): 근거는 실행 결과가 정한 것이고, 메모가 달리면 근거에서 빠져 버린다
+      // AI 카드(요약 · 애널리스트 의견)의 근거 선에는 메모를 달지 않는다(#628, #658): 근거는 실행 결과가 정한 것이고, 메모가 달리면 근거에서 빠져 버린다
       if (text && isSummaryEvidenceLink(l, (cid) => this.cards.find((c) => c.id === cid)?.kind)) { this.error = SUMMARY_LINK_NO_MEMO; return; }
       if (l.memo && this.notMyMemo(l.memoById, l.memoBy)) return;
       const from = l.memo ?? "";
@@ -1387,7 +1430,7 @@ export const useCanvas = defineStore("canvas", {
       if (l.memo && this.notMyMemo(l.memoById, l.memoBy)) return;
       if (source === target || this.links.some((x) => x.id !== id && ((x.source === source && x.target === target) || (x.source === target && x.target === source)))) return;
       const memo = l.memo;
-      // 메모가 달린 선을 AI 정리 카드로 옮기면 근거 선이 되어 메모를 달 수 없다: 끊기 전에 거절해 메모를 잃지 않게 한다(#628)
+      // 메모가 달린 선을 AI 카드로 옮기면 근거 선이 되어 메모를 달 수 없다: 끊기 전에 거절해 메모를 잃지 않게 한다(#628)
       if (memo && isSummaryEvidenceLink({ source, target }, (cid) => this.cards.find((c) => c.id === cid)?.kind)) { this.error = SUMMARY_LINK_NO_MEMO; return; }
       recordPaused = true;  // 다시 잇기는 되돌리기 기록에 넣지 않는다(끊은 선을 되살리는 것은 범위 밖, #614)
       try {
@@ -1749,4 +1792,10 @@ export const useCanvas = defineStore("canvas", {
   },
 });
 
-if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));
+if (import.meta.hot) {
+  // 브랜치 전환처럼 App.vue와 이 파일이 함께 바뀌면 vite가 App.vue 업데이트에서 새 모듈을 먼저 읽고 옛 모듈의 콜백을 지운다.
+  // 새 모듈의 useCanvas는 Pinia를 모르므로 acceptHMRUpdate가 그냥 끝나고 열린 탭의 스토어에 새 함수가 붙지 않는다(#712).
+  // hot.data는 모듈 판이 바뀌어도 남으므로 여기 Pinia를 미리 넣어 둔다
+  import.meta.hot.data.pinia ??= getActivePinia();
+  import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));
+}

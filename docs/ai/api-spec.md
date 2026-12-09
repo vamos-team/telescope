@@ -513,15 +513,21 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 | `matched` | 맞은 낱말 수 |
 | `cite` | `[news:{article_id}]` |
 
-#### agent용 `get_news_article` [제안, 미구현]
+#### agent용 `get_news_articles` [현재] (#660·#673)
 
-인자 `article_id`. 응답은 화면용 기사 열기와 같은 필드(snake_case)와 `cite`. 지금 쓰는 곳이 없어 만들지 않았다.
+기사 ID 여러 개를 한 번에 연다. 요약 에이전트가 뉴스 카드를 근거 줄로 펼칠 때 쓴다(`docs/ai/agent-summary.md` 6장 ①). 화면용 기사 열기(`news.screen_article`)와 같은 조회(`_resolve_article`)라 별칭으로 찾고, 기준 시점 뒤 기사는 없는 것으로 본다.
+
+| 인자 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `article_ids` | string[] | ✓ | 1 ~ 50개. 옛 ID(별칭)면 새 ID의 기사를 준다. 같은 기사로 풀리는 ID는 한 번만 준다 |
+
+판 헤더와 `X-Scope-As-Of-Date`가 필요하다. 응답: `data_version_id`, `articles[]`(`article_id`(새 ID), `title`, `publisher`, `published_date`, `url`, `description`, `body_text`, `corp_codes[]`, `cite`(`[news:{article_id}]`)), `missing[]`(없는 기사·기준 시점 뒤 기사의 요청 ID). 없는 기사는 오류가 아니라 `missing`으로 나온다.
 
 #### 오류
 
 | `code` | 상황 |
 |---|---|
-| `NEWS_NOT_FOUND` (`404`) | 없는 기사, 기준 시점 뒤 기사, 모양이 틀린 기사 ID |
+| `NEWS_NOT_FOUND` (`404`) | 화면 기사 열기에서 없는 기사, 기준 시점 뒤 기사, 모양이 틀린 기사 ID(agent `get_news_articles`는 `missing`으로 준다) |
 | `NEWS_UNAVAILABLE` (`422`) | 판에 `news` 스키마가 없음(#322 전 판). 다른 판으로 대신 찾지 않는다. backend는 목록이면 빈 결과, 기사 열기면 `C002`로 바꾼다 |
 
 #### 정하지 않은 것 [미정]
@@ -546,6 +552,6 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 | `services/agent` | 질의 임베딩을 만들어 `search_documents` 호출, 범위 헤더를 붙인 MCP 클라이언트 | ai |
 | `services/agent` | 등록 함수(`register(registry)`)로 `ANALYSIS`·`PREDICTION` 붙이기 | ai |
 | 적재(#322) | 판 DuckDB `news`·`market` 스키마 | ai |
-| retrieval | 뉴스 조회(3.9): agent `search_news`(#526)·화면용 2개(#611) 완료, agent `get_news_article` 남음 | retrieval 담당 |
+| retrieval | 뉴스 조회(3.9): agent `search_news`(#526)·`get_news_articles`(#660·#673)·화면용 2개(#611) 완료 | retrieval 담당 |
 | backend `GET /api/v1/documents?kind=news`, `/documents/news:{articleId}` | 3.9 화면용 뉴스 조회를 불러 `Doc`으로 넘기기. 완료(#611) | backend |
 | research C6·C10 | `[news:{articleId}]` 근거 형식 | backend |

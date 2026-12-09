@@ -6,7 +6,7 @@
 // local 모드는 목업 구성원으로 들어가고 비밀번호는 검사하지 않음(기본 계정 1001이 미리 입력됨)
 import { ref } from "vue";
 import { useCanvas } from "../stores/canvas";
-import { SYNC_MODE } from "../sync/config";
+import { INTRO_URL, SYNC_MODE } from "../sync/config";
 import { authErrorMessage } from "../sync/http";
 import SignupForm from "./SignupForm.vue";
 import LoginSky from "./LoginSky.vue";
@@ -60,6 +60,11 @@ async function submit() {
 <template>
   <main class="auth">
     <LoginSky ref="sky" :anchor="mark" @landed="landed = true" />
+    <!-- 소개 페이지로 돌아가기(#716) -->
+    <a class="auth-back" :href="INTRO_URL">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
+      소개 페이지
+    </a>
     <div class="auth-col">
       <header class="auth-head">
         <div class="auth-brand">

@@ -25,7 +25,7 @@ UNIT_LABEL = {"eok": "억원", "bil": "십억원", "tril": "조원"}
 WINDOW = {"y": 5, "q": 8}                  # 보여 줄 기간 수
 _MAX_QUARTERS = 40
 CHART_CACHE_PREFIX = "chart:"
-CHART_CACHE_MAX = 512                     # 기준 시점 없는 전체 조합(312건) + 기준 시점 조회 여유분
+CHART_CACHE_MAX = 512                     # 기준 시점 없는 전체 조합(348건) + 기준 시점 조회 여유분
 
 
 @dataclass(frozen=True)
@@ -193,6 +193,16 @@ def _peer_opm(c: _Ctx):
             for p in PEERS], []
 
 
+def _yoy_heat(c: _Ctx):
+    # 둘러보기 '주요 지표 전년 대비 증감' 패널의 행(계열 이름도 같아 dash cite가 화면 행과 맞는다). 값은 그해 값이고
+    # 전년 대비 증감은 그리는 쪽·요약 compute가 이웃한 해끼리 계산한다
+    return [c.s("매출", c.amount("revenue")), c.s("영업이익", c.amount("op_income")),
+            c.s("영업이익률", ratio(c.get("op_income"), c.get("revenue")), "percent"),
+            c.s("당기순이익", c.amount("net_income")), c.s("영업활동 현금흐름", c.amount("ocf")),
+            c.s("부채비율", ratio(c.get("total_liabilities"), c.get("total_equity")), "percent"),
+            c.s("자산총계", c.amount("total_assets")), c.s("현금및현금성자산", c.amount("cash"))], []
+
+
 PRESETS: dict[str, Preset] = {
     "kpis": Preset("주요 지표", "kpis", ("revenue", "op_income", "net_income", "total_liabilities",
                                          "total_equity", "capex"), _kpis),
@@ -205,6 +215,10 @@ PRESETS: dict[str, Preset] = {
     "cf_act": Preset("활동별 현금흐름·FCF", "combo", ("ocf", "investing_cf", "financing_cf", "capex"), _cf_act),
     "capex_combo": Preset("CapEx·유형자산 감가상각비", "combo", ("capex", "ppe_depreciation"), _capex_combo),
     "peer_opm": Preset("3사 영업이익률 순위", "hbars", ("revenue", "op_income"), _peer_opm, peers=True),
+    # 표 모양(열 = 연도, 행 = 지표)이라 지표 타일과 같은 kpis 형식으로 돌려준다
+    "yoy_heat": Preset("주요 지표 전년 대비 증감", "kpis", ("revenue", "op_income", "net_income", "ocf",
+                                                     "total_liabilities", "total_equity", "total_assets", "cash"),
+                       _yoy_heat),
 }
 assert set(PRESETS) == set(PresetKind.__args__)  # spec의 kind 목록과 맞춘다
 

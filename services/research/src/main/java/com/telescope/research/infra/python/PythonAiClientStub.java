@@ -60,6 +60,10 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, EvaluationRequest> evaluationByJobId = boundedMap();
     /** 정리 작업의 요청(#630). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, SummaryRequest> summaryByJobId = boundedMap();
+    /** 애널리스트 Agent 작업의 요청(#657). 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, AnalystViewRequest> analystViewByJobId = boundedMap();
+    /** 둘러보기 연간 애널리스트 Agent 작업의 요청(#669). 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, AnalystInsightRequest> analystInsightByJobId = boundedMap();
 
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
@@ -97,6 +101,22 @@ public class PythonAiClientStub implements PythonAiClient {
         return response;
     }
 
+    /** 애널리스트 Agent 작업을 시작한다(#657). 결과는 {@link #fakeAnalystViewResult}로 만든다. */
+    @Override
+    public JobStartResponse startAnalystView(AnalystViewRequest request) {
+        JobStartResponse response = startJob("analyst-view", request.analystViewRunId());
+        analystViewByJobId.put(response.jobId(), request);
+        return response;
+    }
+
+    /** 둘러보기 연간 애널리스트 Agent 작업을 시작한다(#669). 결과는 {@link #fakeAnalystInsightResult}로 만든다. */
+    @Override
+    public JobStartResponse startAnalystInsight(AnalystInsightRequest request) {
+        JobStartResponse response = startJob("analyst-insight", request.analystInsightRunId());
+        analystInsightByJobId.put(response.jobId(), request);
+        return response;
+    }
+
     @Override
     public JobStartResponse startPrediction(PredictionRequest request) {
         JobStartResponse response = startJob("prediction", request.predictionRunId());
@@ -128,11 +148,15 @@ public class PythonAiClientStub implements PythonAiClient {
         CardPlanRequest cardPlan = cardPlanByJobId.get(jobId);
         EvaluationRequest evaluation = evaluationByJobId.get(jobId);
         SummaryRequest summary = summaryByJobId.get(jobId);
+        AnalystViewRequest analystView = analystViewByJobId.get(jobId);
+        AnalystInsightRequest analystInsight = analystInsightByJobId.get(jobId);
         Object result = analysis != null ? fakeAnalysisResult(analysis)
                 : prediction != null ? fakePredictionResult(prediction)
                 : cardPlan != null ? fakeCardPlanResult(cardPlan)
                 : evaluation != null ? fakeEvaluationResult(evaluation)
-                : summary != null ? fakeSummaryResult(summary) : fakeResult();
+                : summary != null ? fakeSummaryResult(summary)
+                : analystView != null ? fakeAnalystViewResult(analystView)
+                : analystInsight != null ? fakeAnalystInsightResult(analystInsight) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -298,13 +322,13 @@ public class PythonAiClientStub implements PythonAiClient {
     }
 
     /**
-     * 계약(docs/ai/agent-summary.md 7.3) 모양의 가짜 정리 결과(#630). job-shell 가짜 모드({@code fake_summary_result})와 같은
-     * 규칙으로, 뉴스·정리 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만든다(발행일은 기준 시점). 그래서 research의 cite 재확인을 통과한다.
+     * 계약 v3(요약 Agent AI 인사이트 #660, #718) 모양의 가짜 정리 결과. 인사이트는 늘 빈 목록이다. job-shell 가짜 모드({@code fake_summary_result})와 같은
+     * 규칙으로, 뉴스·정리·애널리스트 Agent 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 문장을 본문에 쓴다(발행일은
+     * 기준 시점). 그래서 research의 cite 재확인을 통과한다. 주장 목록은 없다.
      */
     static Map<String, Object> fakeSummaryResult(SummaryRequest request) {
         Map<Object, Map<String, Object>> cards = new LinkedHashMap<>();
         request.canvas().cards().forEach(c -> cards.put(c.get("id"), c));
-        List<Map<String, Object>> claims = new ArrayList<>();
         List<Map<String, Object>> cites = new ArrayList<>();
         List<Map<String, Object>> skipped = new ArrayList<>();
         StringBuilder body = new StringBuilder();
@@ -312,6 +336,10 @@ public class PythonAiClientStub implements PythonAiClient {
             Map<String, Object> card = cards.getOrDefault(id, Map.of());
             if ("summary".equals(card.get("kind"))) {
                 skipped.add(Map.of("cardId", id, "reason", "SUMMARY_NOT_SUPPORTED"));
+                continue;
+            }
+            if ("analyst_view".equals(card.get("kind"))) {
+                skipped.add(Map.of("cardId", id, "reason", "ANALYST_VIEW_NOT_SUPPORTED"));
                 continue;
             }
             if ("doc".equals(card.get("kind")) && String.valueOf(card.get("docId")).startsWith("news:")) {
@@ -324,19 +352,17 @@ public class PythonAiClientStub implements PythonAiClient {
                 continue;
             }
             String cite = "[" + tableId + "#r" + rows.get(0) + "c" + cols.get(0) + "]";
-            String text = "고른 표 카드 " + (claims.size() + 1) + "의 첫 셀(가짜 주장)";
-            claims.add(Map.of("text", text, "cites", List.of(cite)));
+            String text = "고른 표 카드 " + (cites.size() + 1) + "의 첫 셀(가짜 요약)";
             cites.add(Map.of("cite", cite, "cardId", id, "label", "고른 표 카드의 첫 셀", "source", "공시",
                     "publishedDate", request.asOfDate().toString()));
             body.append(text).append(' ').append(cite).append(". ");
         }
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("title", "가짜 정리");
-        summary.put("claims", claims);
+        summary.put("title", "가짜 요약");
         summary.put("body", body.isEmpty() ? FAKE_NOTICE : body.toString().strip());
-        summary.put("gaps", List.of(FAKE_NOTICE));
         summary.put("cites", cites);
         summary.put("charts", List.of());
+        summary.put("insights", List.of());
         summary.put("companies", List.of());
         summary.put("tags", List.of());
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -344,15 +370,15 @@ public class PythonAiClientStub implements PythonAiClient {
         meta.put("expandedSourceCardIds", List.of());
         meta.put("skippedCards", skipped);
         meta.put("droppedCites", 0);
-        meta.put("droppedItems", 0);
         meta.put("blankedSentences", 0);
-        meta.put("titleRewritten", false);
+        meta.put("blankedInsights", 0);
+        meta.put("opinionLines", 0);
         meta.put("droppedCharts", 0);
         meta.put("dataVersionId", request.dataVersion() == null ? null : request.dataVersion().id());
         meta.put("promptHash", "fake");
         meta.put("warnings", List.of(FAKE_NOTICE));
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schemaVersion", 1);
+        result.put("schemaVersion", 3);
         result.put("summary", summary);
         result.put("meta", meta);
         return result;
@@ -389,5 +415,89 @@ public class PythonAiClientStub implements PythonAiClient {
         card.put("cols", table.get("cols"));
         card.put("reason", "캔버스에 있는 표와 같은 표(가짜 제안)");
         return Map.of("cards", List.of(card), "links", List.of(), "meta", Map.of("warnings", List.of(FAKE_NOTICE)));
+    }
+
+    /**
+     * 계약(ai-contract 2.19) 모양의 가짜 애널리스트 Agent 결과 결과(#657). job-shell 가짜 모드({@code fake_analyst_view_result})와 같은
+     * 규칙으로, 투자의견·목표가 방향은 중립(확률 균등), 현재 주가는 없고, 요약은 고른 카드 중 허용 문서에 있는 첫 문서 카드(뉴스
+     * 제외)를 근거로 단 한 문장이다. 그 문서의 발행일이 기준 시점 이하라 research의 cite 재확인을 통과한다.
+     */
+    static Map<String, Object> fakeAnalystViewResult(AnalystViewRequest request) {
+        Map<Object, Map<String, Object>> cards = new LinkedHashMap<>();
+        request.canvas().cards().forEach(c -> cards.put(c.get("id"), c));
+        Map<String, AllowedDocument> documents = new LinkedHashMap<>();
+        request.allowedDocuments().forEach(d -> documents.putIfAbsent(d.documentId(), d));
+        List<Map<String, Object>> cites = new ArrayList<>();
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        for (String id : request.selectedCardIds()) {
+            Map<String, Object> card = cards.getOrDefault(id, Map.of());
+            String docId = String.valueOf(card.get("docId"));
+            if ("analyst_view".equals(card.get("kind"))) {
+                skipped.add(Map.of("cardId", id, "reason", "ANALYST_VIEW_NOT_SUPPORTED"));
+            } else if ("doc".equals(card.get("kind")) && !docId.startsWith("news:") && documents.containsKey(docId)
+                    && cites.isEmpty()) {
+                AllowedDocument doc = documents.get(docId);
+                cites.add(Map.of("cite", "[doc:" + doc.documentVersionId() + "]", "cardId", id,
+                        "publishedDate", String.valueOf(doc.publishedDate())));
+            }
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("title", "가짜 애널리스트 Agent 결과");
+        summary.put("body", cites.isEmpty() ? FAKE_NOTICE
+                : "고른 문서 카드를 근거로 쓴 가짜 요약입니다. " + FAKE_NOTICE + " " + cites.get(0).get("cite"));
+        summary.put("cites", cites);
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("model", Map.of("name", "fake"));
+        meta.put("missingInputs", List.of("주가"));
+        meta.put("warnings", List.of(FAKE_NOTICE));
+        meta.put("skippedCards", skipped);
+        meta.put("usedCardIds", cites.stream().map(c -> c.get("cardId")).toList());
+        double third = 1.0 / 3;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("schemaVersion", 1);
+        result.put("company", request.company());
+        result.put("opinion", Map.of("label", "HOLD", "probs", Map.of("BUY", third, "HOLD", third, "SELL", third)));
+        result.put("targetDirection", Map.of("label", "KEEP", "probs", Map.of("UP", third, "KEEP", third, "DOWN", third)));
+        result.put("currentPrice", null);
+        result.put("agenda", List.of());
+        result.put("evidenceTypes", List.of());
+        result.put("summary", summary);
+        result.put("evidenceCardIds", cites.stream().map(c -> c.get("cardId")).toList());
+        result.put("meta", meta);
+        return result;
+    }
+
+    /**
+     * 계약(ai-contract 2.20) 모양의 가짜 둘러보기 연간 애널리스트 Agent 결과(#669). job-shell 가짜 모드
+     * ({@code fake_analyst_insight_result})와 같은 규칙으로, 중립 투자의견·방향, 현재 주가 없음, 첫 허용 문서를 근거로 단 한 문장
+     * 요약이다. 근거 표 셀은 없다.
+     */
+    static Map<String, Object> fakeAnalystInsightResult(AnalystInsightRequest request) {
+        List<Map<String, Object>> cites = new ArrayList<>();
+        if (!request.allowedDocuments().isEmpty()) {
+            AllowedDocument doc = request.allowedDocuments().get(0);
+            cites.add(Map.of("cite", "[doc:" + doc.documentVersionId() + "]", "publishedDate",
+                    String.valueOf(doc.publishedDate())));
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("title", "가짜 애널리스트 Agent 결과");
+        summary.put("body", cites.isEmpty() ? FAKE_NOTICE
+                : "허용 문서를 근거로 쓴 가짜 요약입니다. " + FAKE_NOTICE + " " + cites.get(0).get("cite"));
+        summary.put("cites", cites);
+        double third = 1.0 / 3;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("schemaVersion", 1);
+        result.put("company", request.company());
+        result.put("year", request.year());
+        result.put("opinion", Map.of("label", "HOLD", "probs", Map.of("BUY", third, "HOLD", third, "SELL", third)));
+        result.put("targetDirection", Map.of("label", "KEEP", "probs", Map.of("UP", third, "KEEP", third, "DOWN", third)));
+        result.put("currentPrice", null);
+        result.put("agenda", List.of());
+        result.put("evidenceTypes", List.of());
+        result.put("summary", summary);
+        result.put("evidenceTables", List.of());
+        result.put("meta", Map.of("model", Map.of("name", "fake"), "missingInputs", List.of("주가"),
+                "warnings", List.of(FAKE_NOTICE)));
+        return result;
     }
 }

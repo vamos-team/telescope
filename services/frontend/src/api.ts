@@ -71,7 +71,7 @@ import { displayQuarter, quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { loadPanelSpecs } from "./local/dashboard";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, searchFilings, type DocUnit, type DocUnitText, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, pinLiveNews, searchFilings, searchLiveNews, type DocUnit, type DocUnitText, type LiveNews, type LiveNewsPin, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
@@ -378,6 +378,41 @@ function getTableStatus(id: string): TableFetchStatus {
   try { local.getCachedTable(id); return "ready"; } catch { return tableFetchStates.get(id) ?? "idle"; }
 }
 
+// 뉴스 실시간 검색(#694): 회사는 서버 뉴스 수집 대상과 같다. 오류는 C001만 서버 문구 그대로, 그 밖은 화면 문구
+export const LIVE_NEWS_COMPANIES = ["SKT", "KT", "LGU+", "SKB"] as const;
+export const LIVE_NEWS_QUERY_MAX = 100;
+export function liveNewsError(err: unknown): string {
+  const code = err instanceof SyncError ? err.code : null;
+  if (code === "C001" && err instanceof SyncError) return err.message;
+  if (code === "D003") return "요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.";
+  if (code === "D002") return "뉴스 실시간 검색을 지금 쓸 수 없습니다. 잠시 후 다시 시도해 주세요.";
+  return "뉴스 실시간 검색에 실패했습니다.";
+}
+// 로컬 목업(서버 모드가 아닐 때): research 가짜 모드처럼 검색어로 예시 기사 두 건, 고르기는 저장 없이 주소로 만든 ID
+// ponytail: 주소 키는 FNV 해시 두 번(서버는 SHA-256 앞 16자리). 목업 안에서만 같은 주소 → 같은 ID면 된다
+const mockKey = (url: string) => [0x811c9dc5, 0x01000193].map((seed) => {
+  let h = seed;
+  for (const ch of url) h = Math.imul(h ^ ch.codePointAt(0)!, 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}).join("");
+const mockError = (message: string) => new SyncError(400, "C001", null, message);
+function mockLiveNews(company: string, q: string): LiveNews[] {
+  const s = q.trim();
+  if (!s || [...s].length > LIVE_NEWS_QUERY_MAX) throw mockError(`검색어는 1~${LIVE_NEWS_QUERY_MAX}자로 입력해 주세요.`);
+  const today = new Date().toISOString().slice(0, 10);
+  return [1, 2].map((n) => {
+    const url = `https://news.example/${encodeURIComponent(company)}/${n}?q=${encodeURIComponent(s)}`;
+    const title = `${s} 관련 예시 기사 ${n}`;
+    return { id: `news:${mockKey(url)}`, kind: "news", company, title, publisher: "예시 언론사", date: today, publishedAt: null,
+      summary: "로컬 예시 결과입니다. 실제 네이버 검색이 아닙니다.", url, item: { title, originallink: url } };
+  });
+}
+function mockPin(item: Record<string, unknown>): LiveNewsPin {
+  const url = item.originallink || item.link;
+  if (typeof url !== "string" || !url) throw mockError("기사 주소가 없습니다");
+  return { articleId: `news:${mockKey(url)}`, note: "고른 기사는 다음 데이터 적재 뒤 자료 검색과 카드에서 열 수 있어요." };
+}
+
 const p = <T>(f: () => T) => new Promise<T>((ok, no) => { try { ok(f()); } catch (e) { no(e); } });
 export const api = {
   search: (q: string) => FILING_SYNC_MODE === "server" ? searchFilings(q).then((xs) => xs.map(toSearchResult)) : p(() => local.search(q)),
@@ -410,6 +445,10 @@ export const api = {
       docs: [...new Map(xs.flat().reverse().map((x) => [x.doc.id, x.doc])).values()].sort((a, b) => b.date.localeCompare(a.date)),
       capped: xs.some((x) => x.length >= NEWS_LIST_LIMIT),
     })),
+  // 뉴스 실시간 검색 · 기사 고르기(#694). 결과는 저장되지 않고 적재 전에는 문서로 열리지 않는다(404 C002)
+  liveNews: (company: string, q: string) => FILING_SYNC_MODE === "server" ? searchLiveNews(company, q.trim()) : p(() => mockLiveNews(company, q)),
+  pinNews: (company: string, query: string, item: Record<string, unknown>) =>
+    FILING_SYNC_MODE === "server" ? pinLiveNews(company, query, item) : p(() => mockPin(item)),
   tagName: local.tagName,
   conceptsFor: local.conceptsFor,
   // 서버 모드 대시보드 카드는 스펙을 다 받은 뒤 읽는다(받기 전·실패면 근거가 조용히 빠지므로 기다리고 실패는 그대로 던짐)

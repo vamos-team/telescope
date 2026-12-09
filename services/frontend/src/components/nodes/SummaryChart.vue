@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// AI 정리 카드 안의 작은 차트(#628). 대시보드 카드와 같은 SvgChart · 범례(.dpanel .dleg)를 쓴다. 그릴 것이 없으면 아무것도 그리지 않는다
+// AI 요약 카드 안의 작은 차트(#628). 대시보드 카드와 같은 SvgChart · 범례(.dpanel .dleg)를 쓴다. 그릴 것이 없으면 아무것도 그리지 않는다
 import { computed } from "vue";
 import type { ChartSpec } from "../../local/chartSpec";
 import SvgChart from "../dash/SvgChart.vue";

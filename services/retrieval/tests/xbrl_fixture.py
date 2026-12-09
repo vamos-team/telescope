@@ -320,6 +320,7 @@ def build(path: Path) -> Path:
     con.execute("INSERT INTO concept_match VALUES ('entity00159023_RevenueOfRevenue', 'same', 'concept_id', "
                 "'ifrs-full_Revenue', '영업수익', 1, NULL, NULL)")
     _news(con)
+    _market(con)
     con.close()
     return path
 
@@ -374,3 +375,31 @@ def _news(con) -> None:
     con.execute("INSERT INTO news.article_source (article_id, source, corp_code, query, raw_file, raw_index, title_raw, "
                 "pub_raw, collected_at) VALUES (?, 'naver', '00159023', 'SKT', 'raw/news/1.json', 0, '통신 요금 인하', "
                 "'Tue, 01 Jul 2025 01:00:00 +0900', '2025-07-01 00:00:00')", [SHARED])
+
+
+# 시세 적재(ingestion-worker loaders/market.py)와 같은 스키마. 적재기 DDL을 바꾸면 여기도 맞춘다.
+MARKET_SCHEMA = """
+CREATE SCHEMA market;
+CREATE TABLE market.company (
+    corp_code VARCHAR PRIMARY KEY, corp_name VARCHAR, corp_name_eng VARCHAR, stock_name VARCHAR, stock_code VARCHAR
+);
+CREATE TABLE market.price_daily (
+    symbol VARCHAR NOT NULL, trade_date DATE NOT NULL, close DOUBLE, PRIMARY KEY (symbol, trade_date)
+);
+"""
+SKT_SYMBOL = "017670"
+# (종목, 거래일, 종가). 비었거나 0 이하인 종가는 읽을 때 빠진다
+PRICES = (
+    (SKT_SYMBOL, date(2025, 9, 25), 50000.0), (SKT_SYMBOL, date(2025, 9, 26), 0.0),
+    (SKT_SYMBOL, date(2025, 9, 29), None), (SKT_SYMBOL, date(2025, 9, 30), 51000.0),
+    (SKT_SYMBOL, date(2025, 10, 1), 52000.0),
+    ("KOSPI", date(2025, 9, 29), 3400.5), ("KOSPI", date(2025, 9, 30), 3450.25), ("KOSPI", date(2025, 10, 1), 3500.0),
+)
+
+
+def _market(con) -> None:
+    con.execute(MARKET_SCHEMA)
+    con.execute("INSERT INTO market.company VALUES ('00159023', 'SK텔레콤', NULL, 'SK텔레콤', ?)", [SKT_SYMBOL])
+    con.execute("INSERT INTO market.company VALUES ('00190321', '케이티', NULL, 'KT', NULL)")  # 종목 코드 없음
+    for symbol, day, close in PRICES:
+        con.execute("INSERT INTO market.price_daily VALUES (?, ?, ?)", [symbol, day, close])

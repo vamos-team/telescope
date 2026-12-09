@@ -1,9 +1,9 @@
-// AI 정리 카드 안의 차트(#628): 공통 시각화 스펙(ChartSpec v1, docs/ai/visualization.md)을 대시보드 카드와 같은 변환으로 그린다.
+// AI 요약 카드 안의 차트(#628): 공통 시각화 스펙(ChartSpec v1, docs/ai/visualization.md)을 대시보드 카드와 같은 변환으로 그린다.
 // 숫자는 서버(build_chart)가 계산한 값 그대로다. 화면은 표시 자릿수만 정한다.
 import type { ChartSpec } from "../local/chartSpec";
 import { specTitle, specToChart, type Chart } from "../local/dashboard";
 
-/** 정리 카드 안 차트의 그림 폭(SVG 좌표). 대시보드 카드(560~640)보다 좁다 */
+/** 요약 카드 안 차트의 그림 폭(SVG 좌표). 대시보드 카드(560~640)보다 좁다 */
 const CARD_CHART_W = 420;
 
 export interface SummaryChartView { title: string; sub: string; unit: string; legend: [string, string][]; chart: Chart }
