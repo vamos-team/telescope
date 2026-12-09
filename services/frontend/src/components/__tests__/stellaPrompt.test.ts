@@ -121,12 +121,21 @@ describe("입력창 동작", () => {
     expect(appSource).toMatch(/function regenerateAi\(cardId: string\) \{[\s\S]*?startAgent\(c\.kind, company\);/);
   });
 
-  it("[요약] | [애널리스트]는 하단 중앙바에 구분선으로 나눈 한 묶음으로 늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled와 툴팁 이유로 막는다. stella 입력창에는 없다", () => {
+  it("[요약] · [애널리스트]는 하단 중앙바에 비교하기와 같은 구역의 따로 떨어진 아이콘 버튼 두 개로 늘 보이고(구분선 · 글자 없음), 조건이 안 맞으면 비교하기처럼 aria-disabled와 툴팁 이유로 막는다. stella 입력창에는 없다", () => {
     const dock = appSource.slice(appSource.indexOf('<div class="dockbar">'), appSource.indexOf("<!-- AI 입력 버튼은 하단바 오른쪽에"));
-    expect(dock).toContain(':data-tip="agentActions.summary || AGENT_TIP.summary" :aria-disabled="agentActions.summary ? \'true\' : undefined"');
-    expect(dock).toContain(':data-tip="agentActions.analyst || AGENT_TIP.analyst" :aria-disabled="agentActions.analyst ? \'true\' : undefined"');
-    expect(dock).toMatch(/<span v-if="!cv\.readOnly" class="dock-agents" role="group"[\s\S]*>요약<\/button>\s*<i class="dsep" aria-hidden="true" \/>[\s\S]*>애널리스트<\/button>\s*<\/span>/);
-    expect(appSource).not.toMatch(/요약하기|>애널리스트 Agent</);
+    expect(dock).toContain(':data-tip="agentActions.summary ? `요약 · ${agentActions.summary}` : AGENT_TIP.summary" :aria-disabled="agentActions.summary ? \'true\' : undefined"');
+    expect(dock).toContain(':data-tip="agentActions.analyst ? `애널리스트 · ${agentActions.analyst}` : AGENT_TIP.analyst" :aria-disabled="agentActions.analyst ? \'true\' : undefined"');
+    // 접근 이름은 '요약' · '애널리스트', 누를 수 없는 이유는 aria-description
+    expect(dock).toContain('aria-label="요약" :aria-description="agentActions.summary || undefined"');
+    expect(dock).toContain('aria-label="애널리스트" :aria-description="agentActions.analyst || undefined"');
+    // 두 버튼은 묶음 · 구분선 · 글자 없이 아이콘(svg)만
+    const agents = dock.slice(dock.indexOf('class="dock-agent"') - 40);
+    expect(agents).not.toMatch(/dock-agents|role="group"/);
+    expect(agents).toMatch(/startFromDock\('summary'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>\s*<button v-if="!cv\.readOnly" class="dock-agent"[\s\S]*?startFromDock\('analyst_view'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>/);
+    expect(dock).not.toMatch(/>요약<\/button>|>애널리스트<\/button>/);
+    // 비교하기 · 요약 · 애널리스트는 같은 구역: 비교하기와 요약 사이에 구분선이 없다
+    const section = dock.slice(dock.indexOf('class="dock-compare"'), dock.indexOf("startFromDock('analyst_view')"));
+    expect(section).not.toContain('class="dsep"');
     expect(barSource.slice(barSource.indexOf("<template>"))).not.toMatch(/요약하기|애널리스트|cpbar-pick|SUMMARY_INSTRUCTION_MAX|instructionLength|AI 정리 지시/);
     expect(appSource).toContain('"근거로 쓸 카드를 고르면 요약할 수 있어요"');
     expect(appSource).toContain('"IR 또는 뉴스 카드를 고르면 쓸 수 있어요"');

@@ -32,8 +32,8 @@ describe("다시 생성 대상은 같은 Agent의 실행에서만 쓴다", () =>
 
 describe("남은 regen이 버튼 실행을 가로채지 않는다", () => {
   it("하단 바 버튼은 남은 다시 생성 대상 · 묻기 · 저장 실패를 비우고 누른 Agent를 새로 시작한다", () => {
-    expect(appSource).toContain(`@click="startFromDock('summary')">요약</button>`);
-    expect(appSource).toContain(`@click="startFromDock('analyst_view')">애널리스트</button>`);
+    expect(appSource).toContain(`@click="startFromDock('summary')">`);
+    expect(appSource).toContain(`@click="startFromDock('analyst_view')">`);
     expect(fn("startFromDock", "function confirmAgentNote(")).toMatch(/regen\.value = null; agentAsk\.value = null; aiSaveFailed\.value = null; agentFeedback\.value = null;\s*startAgent\(kind\);/);
   });
 
