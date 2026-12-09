@@ -69,3 +69,24 @@ it("로컬 모드: 서버를 부르지 않고 예시 기사 두 건, 고르기�
   await expect(api.pinNews("SKB", "", {})).rejects.toMatchObject({ code: "C001" });
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("화면 상태: 새 검색은 지난 고르기 안내를 지우고, 회사는 직접 고르기 전까지 캔버스 회사를 따른다", async () => {
+  mode.filing = "local";
+  vi.stubGlobal("fetch", vi.fn());
+  const { nextTick, ref } = await import("vue");
+  const { useNewsLive } = await import("../components/useNewsLive");
+  const cos = ref(["SK브로드밴드"]);
+  const s = useNewsLive(() => cos.value);
+  expect(s.company.value).toBe("SKB");
+  cos.value = ["KT"]; await nextTick();
+  expect(s.company.value).toBe("KT");
+  s.q.value = "요금"; await s.search();
+  await s.pin(s.shown.value!.items[0]);
+  expect(s.note.value).not.toBe("");
+  expect(s.picked.value.has(s.shown.value!.items[0].id)).toBe(true);
+  s.q.value = "5G"; await s.search();
+  expect(s.note.value).toBe("");
+  s.choose("LGU+");
+  cos.value = ["SKT"]; await nextTick();
+  expect(s.company.value).toBe("LGU+");
+});
