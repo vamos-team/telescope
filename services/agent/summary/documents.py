@@ -55,6 +55,33 @@ PUBLIC_KINDS = {"ir": "IR", "prelim": "잠정실적"}
 ORDER = {"사내 자료": 1, "IR": 2, "잠정실적": 3, "뉴스": 4}
 COMPANY_OF_CORP = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+"}
 _ENDS = re.compile(r"[.!?。다]$")
+# 근거가 아닌 쪽: 면책 고지·목차·표지. 쪽 제목이나 본문의 면책 문구로 가른다
+NON_EVIDENCE_TITLE_RE = re.compile(r"disclaimer|forward[- ]looking|contents|목차|면책|유의\s*사항|표지|cover", re.I)
+NON_EVIDENCE_TEXT_RE = re.compile(r"forward[- ]looking|예측정보|미래에\s*대한\s*예측", re.I)
+# 문서 키 `ir:{고유번호}:{YYYYQn}`(ingestion-worker loaders/ir_documents.py)
+_IR_KEY_RE = re.compile(r"ir:(\d{8}):(\d{4})Q([1-4])")
+
+
+def public_title(card: dict[str, Any], doc: dict[str, Any]) -> str:
+    """공용 문서 이름: 카드 제목, 없으면 문서 키의 회사·분기로 만든 이름(적재가 붙이는 IR 카드 제목과 같음)."""
+    if card.get("title"):
+        return str(card["title"])
+    kind = public_kind(doc) or ""
+    m = _IR_KEY_RE.match(str(doc.get("doc_version") or ""))
+    company = (COMPANY_OF_CORP.get(m.group(1)) if m else None) or doc.get("company") or ""
+    if m:
+        return f"{company} {m.group(2)}년 {m.group(3)}분기 실적발표".strip()
+    return f"{company} {PUBLIC_KINDS.get(kind, '공용')} 자료({doc.get('published_date')} 발행)".strip()
+
+
+def _eun(word: str) -> str:
+    """'은'·'는' 중 앞말에 맞는 것."""
+    last = word[-1:] or "가"
+    return "은" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "는"
+
+
+def _non_evidence(unit: "DocUnit") -> bool:
+    return bool(NON_EVIDENCE_TITLE_RE.search(unit.title) or NON_EVIDENCE_TEXT_RE.search(unit.text))
 
 
 @dataclass(frozen=True)
@@ -133,6 +160,9 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
     kept_units = 0
     cut_units = cut_rows = 0
     for unit in body.units[:DOC_UNITS]:
+        if _non_evidence(unit):
+            kept_units += 1  # 면책 고지·목차·표지는 읽었지만 근거로 내지 않는다
+            continue
         tables = [t for t in unit.tables
                   if t.get("published_date") and date.fromisoformat(str(t["published_date"])) <= as_of]
         # 행 상한으로 빠진 행: retrieval이 max_rows로 자른 행(total_rows)과 여기서 자른 행
@@ -162,13 +192,13 @@ def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc,
         }
     warnings: list[str] = []
     if kept_units < body.total_units:
-        warnings.append(f"{title}은 길어 앞 {kept_units}개 쪽·절만 요약에 넣었습니다.")
+        warnings.append(f"{title}{_eun(title)} 길어 앞 {kept_units}개 쪽·절만 요약에 넣었습니다.")
     if cut_units:
         warnings.append(f"{title}의 쪽·절 {cut_units}개는 길어 앞부분만 넣었습니다.")
     if body.skipped_tables or cut_rows:
         parts = [f"표 {body.skipped_tables}개"] if body.skipped_tables else []
         parts += [f"표 행 {cut_rows}개"] if cut_rows else []
-        warnings.append(f"{title}의 {'·'.join(parts)}는 상한을 넘어 요약에 넣지 않았습니다.")
+        warnings.append(f"{title}의 {'·'.join(parts)}{_eun(parts[-1])} 상한을 넘어 요약에 넣지 않았습니다.")
     truncated = None
     if warnings:
         truncated = {"cardId": card["id"], "keptUnits": kept_units, "totalUnits": body.total_units,

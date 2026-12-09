@@ -105,7 +105,7 @@ def test_ir_prelim_and_news_become_evidence_lines_in_order():
     assert {"cardId": "dart", "reason": "DART_NOT_SUPPORTED"} in meta["skippedCards"]
     assert {"cardId": "late", "reason": "DOC_AFTER_AS_OF"} in meta["skippedCards"]
     assert meta["usedCardIds"] == ["ir", "pre", "n1", "c-skt"]
-    assert meta["filteredDocSentences"] == 3  # 기대·예측정보·예상
+    assert meta["filteredDocSentences"] == 2  # 기대·예상. 예측정보 면책 쪽(p3)은 쪽째 빠진다
     assert documents.DART_WARNING in meta["warnings"]
     cites = {c["cite"]: c for c in result["summary"]["cites"]}
     assert cites["[news:a1]"] == {"cite": "[news:a1]", "cardId": "n1", "label": "한국일보 기사", "source": "뉴스",
@@ -184,7 +184,7 @@ def test_long_documents_are_cut_with_warning_and_too_long_fails(monkeypatch):
     assert result["meta"]["truncatedDocs"] == [{"cardId": "ir", "keptUnits": 40, "totalUnits": 50, "cutUnits": 0,
                                                 "skippedTables": 2, "cutRows": 0}]
     warnings = result["meta"]["warnings"]
-    assert "SKT 4Q25 실적발표은 길어 앞 40개 쪽·절만 요약에 넣었습니다." in warnings
+    assert "SKT 4Q25 실적발표는 길어 앞 40개 쪽·절만 요약에 넣었습니다." in warnings
     assert "SKT 4Q25 실적발표의 표 2개는 상한을 넘어 요약에 넣지 않았습니다." in warnings
 
     # 한 쪽은 UNIT_CHARS 안으로 자른다
@@ -278,3 +278,40 @@ def test_news_forecasts_are_not_exempt_as_guidance():
     assert opinion("2026년 매출 전망 17조원", guidance=True, attributed=True)
     assert not opinion("회사는 2026년 매출 전망 17조원을 제시했다", guidance=True, attributed=True)
     assert opinion("2026년 실적이 좋아질 것으로 전망", guidance=True)  # 수치 없음
+
+
+def test_disclaimer_contents_and_cover_pages_are_not_evidence():
+    """면책 고지·목차·표지 쪽은 근거 줄이 되지 않는다(쪽 제목 또는 면책 문구로 가른다). 읽은 쪽으로는 센다."""
+    doc = PublicDoc(units=[DocUnit("p1", "Cover", "KT 2025년 4분기 실적발표"),
+                           DocUnit("p2", "Disclaimer", "정보보호 투자 1조원 등은 회사의 계획입니다."),
+                           DocUnit("p3", "Contents", "1. 실적 2. 배당"),
+                           DocUnit("p4", "고객 신뢰회복", "정보보호에 5년간 1조원을 투자합니다."),
+                           DocUnit("p5", "참고", "This presentation contains forward-looking statements.")], total_units=5)
+    result, ev = _run(["ir"], CARDS, "SKT는 정보보호에 5년간 1조원을 투자한다고 밝혔다 [doc:51#p4].",
+                      sources=_sources(public={"51": doc}))
+    assert [ln["cite"] for ln in ev["lines"] if ln["cite"].startswith("[doc:")] == ["[doc:51#p4]"]
+    assert result["meta"]["truncatedDocs"] == []
+
+
+def test_ir_title_comes_from_document_key_when_card_has_no_title():
+    """카드에 제목이 없으면 문서 키의 회사·분기로 이름을 짓는다('IR 자료 21'이 아니다). 근거 이름과 경고에 쓴다."""
+    from summary.documents import public_title
+    ir = {**IR, "doc_version": "ir:00190321:2025Q4@ab12", "company": "KT"}
+    assert public_title({}, ir) == "KT 2025년 4분기 실적발표"
+    assert public_title({"title": "카드 제목"}, ir) == "카드 제목"
+    assert public_title({}, PRELIM) == "KT 잠정실적 자료(2026-02-06 발행)"
+    many = PublicDoc(units=[DocUnit(f"p{i}", f"{i}쪽", f"{i}쪽 매출은 {i}억원입니다.") for i in range(1, 51)], total_units=50)
+    cards = [{"id": "ir", "kind": "doc", "docId": "21"}]
+    result, ev = _run(["ir"], cards, "1쪽 매출은 1억원이다 [doc:51#p1].", sources=_sources(public={"51": many}),
+                      docs=(ir, PRELIM, DART, LATE_IR))
+    assert ev["lines"][0]["label"] == "KT 2025년 4분기 실적발표 1쪽"
+    assert result["summary"]["cites"][0]["label"] == "KT 2025년 4분기 실적발표 1쪽"
+    assert "KT 2025년 4분기 실적발표는 길어 앞 40개 쪽·절만 요약에 넣었습니다." in result["meta"]["warnings"]
+
+
+def test_extra_ir_page_cite_that_backs_no_number_is_dropped():
+    """숫자 문장에 단 문서 쪽 cite 중, 빼도 숫자 검사가 그대로 통과하는 쪽(그 숫자가 없는 쪽)은 지운다."""
+    body = "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p1] [doc:51#p2]."
+    result, _ = _run(["ir"], CARDS, body)
+    assert result["summary"]["body"] == "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."
+    assert [c["cite"] for c in result["summary"]["cites"]] == ["[doc:51#p2]"]

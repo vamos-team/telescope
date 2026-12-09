@@ -30,6 +30,7 @@ from summary.documents import (
     PublicDocSource,
     news_line,
     public_doc_lines,
+    public_title,
     public_kind,
 )
 
@@ -320,7 +321,7 @@ def expand(
                 except CardSkipped as e:
                     skip(cid, e.reason, READ_FAILED_WARNING if e.reason == READ_FAILED else None)
                     continue
-                title = str(card.get("title") or f"{PUBLIC_KINDS[kind_of_doc]} 자료 {doc['document_id']}")
+                title = public_title(card, doc)
                 got = public_doc_lines(card, doc, body, title=title, as_of=as_of)
                 filtered += got.filtered
                 if not got.lines:

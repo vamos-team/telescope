@@ -262,6 +262,15 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed) -> 
     if reason:
         log.info("요약 본문 문장을 뺐습니다(%s): %s", reason, text[:160])
         return None, dropped, f"{text} → {reason}"
+    # 숫자가 있는 문장에 문서 쪽 cite를 여럿 달았으면, 빼도 숫자·공시일·기간 검사가 그대로 통과하는 쪽은 그 숫자의 근거가 아니다
+    # (예: 정보보호 1조원 문장에 다른 쪽을 함께 단 경우). 독자가 엉뚱한 쪽으로 가지 않게 그 cite를 지운다
+    if numbers(_for_check(text)):
+        for c in sorted(c for c in valid if c.startswith("[doc:")):
+            rest = valid - {c}
+            trimmed = _tidy(cleaned.replace(c, ""))
+            if any(r.startswith("[doc:") for r in rest) and _passes(trimmed, allowed.for_cites(rest), allowed.changes) and allowed.dates_ok(trimmed, rest) \
+                    and allowed.periods_ok(text, rest):
+                valid, cleaned, dropped = rest, trimmed, dropped + 1
     return cleaned, dropped, None
 
 
