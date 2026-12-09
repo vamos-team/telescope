@@ -678,7 +678,7 @@ def register(registry: PipelineRegistry) -> None:
 
 설계와 결정 이유는 `analyst-view.md`, 화면 API는 `api-spec.md` 7.10, 카드는 `canvas.md` D33, 파이프라인은 ai #659.
 
-- 작업 종류 `ANALYST_VIEW`(`analyst_view`), 경로 `POST /internal/v1/jobs/analyst-view` → `202 { jobId }`(에이전트가 맡는다). 같은 `analystViewRunId`면 처음 작업을 돌려준다(멱등, C8). Kafka 토픽은 처음에는 두지 않는다(`analyst-view.md` V10).
+- 작업 종류 `ANALYST_VIEW`(값 `analyst-view`), 경로 `POST /internal/v1/jobs/analyst-view` → `202 { jobId }`(에이전트가 맡는다). 같은 `analystViewRunId`면 처음 작업을 돌려준다(멱등, C8). Kafka 토픽은 처음에는 두지 않는다(`analyst-view.md` V10).
 - **등록**: ai 등록 함수가 `JobType.ANALYST_VIEW`가 있으면 붙인다. 붙이지 않으면 `501`. 파이프라인은 `(JobContext, payload) -> dict`, 사용자에게 보일 실패는 `PipelineError`(2.15).
 - **실행 자리와 시간 상한**: 전용 실행 자리 `ANALYST_VIEW_CONCURRENT_JOBS`(기본 2), `ANALYST_VIEW_TIMEOUT_SECONDS`(기본 300초). 정리와 같게 둔 임시 값이고 운영 측정 뒤 정한다.
 
