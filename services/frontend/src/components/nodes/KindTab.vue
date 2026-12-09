@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 카드 윗선 왼쪽 끝의 종류 탭(#689): 윗선이 아래로 내려온 폴더 탭 모양, 안에 종류 이름. 색 · 모양은 canvas.css .ktab
+// 카드 맨 위 종류 띠(#689)의 왼쪽 종류 이름. 띠 자체(색 · 모양)는 canvas.css header::before, 이 글자는 .ktab
 import type { KindChip } from "../cardKind";
 defineProps<{ chip: KindChip }>();
 </script>

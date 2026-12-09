@@ -159,6 +159,11 @@
   border-color: var(--wts-card-border);
 }
 
+/* 카드 종류 띠와 같은 색의 윗 테두리(#689): 띠와 테두리 사이에 틈이 없게 한다 */
+.cview .vue-flow__node .card[data-k] {
+  border-top-color: var(--k);
+}
+
 .vue-flow__node.dim {
   opacity: 1;
 }
