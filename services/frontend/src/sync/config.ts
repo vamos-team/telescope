@@ -70,3 +70,6 @@ export const EXTERNAL_AI_EVALUATION_NOTICE =
 // 한 번만 말하므로 카드 구성(입력한 문장)과 AI 정리(고른 카드 내용 · 메모)의 전송 항목을 한 문장에 모두 담는다
 export const EXTERNAL_AI_STELLA_NOTICE =
   `입력한 문장과 고른 카드 내용 · 메모는 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;
+
+/** 소개 페이지 주소(#716). 로그인 화면 왼쪽 위 링크가 여기로 간다. 배포 환경마다 VITE_INTRO_URL 로 바꿀 수 있다. */
+export const INTRO_URL: string = import.meta.env.VITE_INTRO_URL || "https://telescope-introduce.vercel.app";
