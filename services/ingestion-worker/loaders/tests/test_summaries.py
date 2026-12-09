@@ -57,3 +57,19 @@ def test_attach_keeps_document_without_summary_when_generation_fails(tmp_path):
 
     assert "summary" not in item
     assert result == {"summaries": 0, "summary_failed": ["dart:1"]}
+
+
+def test_failure_that_would_repeat_is_remembered_and_not_retried(tmp_path):
+    llm = FakeLlm(["777이다."], ["777이다."])
+    jobs = [({"documentKey": "dart:1"}, summaries.source_text(DOC))]
+
+    first = summaries.attach(jobs, tmp_path, llm, log=lambda _: None)
+    second = summaries.attach(jobs, tmp_path, llm, log=lambda _: None)
+
+    assert first == second == {"summaries": 0, "summary_failed": []}
+    assert len(llm.prompts) == 2 and "summary" not in jobs[0][0]
+
+
+def test_stage_fingerprint_follows_key_and_model():
+    assert summaries.fingerprint("") == "off"
+    assert summaries.fingerprint("key").startswith(f"{summaries.PROMPT_VERSION}:")

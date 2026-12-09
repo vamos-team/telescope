@@ -84,7 +84,7 @@ def fingerprints(raw_dir, corps: list[str], taxonomy_dir, model: str) -> dict[st
                              _files(raw_dir, [f"{dart_disclosure.SOURCE}/{c}/*" for c in corps]
                                     + ["dart_prelim/*/*", "dart_company/*/*"], cache))
     documents = _digest(RULES["documents"], PARSER_VERSION, ENCODER_VERSION, CHUNK_RULE, RULE_VERSION, embed, corps,
-                        summaries.PROMPT_VERSION,
+                        summaries.fingerprint(ir_documents._env("OPENAI_API_KEY")),
                         financials,
                         _files(raw_dir, [f"ir/{c}/*" for c in corps if c in IR_CORPS]
                                + [f"dart_document/{c}/*" for c in corps] + ["dart_prelim/*/*"], cache),

@@ -334,7 +334,9 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
     숫자가 있는지만 보며, 항목이나 단위를 잘못 붙인 경우는 잡지 못한다.
   - `documents/summaries/<해시>.json`에 두고, 입력·프롬프트 버전·모델이 같으면 다시 만들지 않는다.
   - 문서 목록 항목의 `summary`·`summaryVersion`(`프롬프트 버전:모델`)으로 넘긴다. 조각·내용 버전에는 넣지 않는다.
-  - 실패해도 원문은 적재한다. `dart_documents.pending`에 세어 다음 배치가 문서 단계를 다시 한다. `OPENAI_API_KEY`가 없으면 요약하지 않는다.
+  - 실패해도 원문은 적재한다. API 오류처럼 다시 하면 될 수 있는 실패는 `dart_documents.pending`에 세어 다음 배치가 문서 단계를 다시 한다.
+    남는 문장이 없거나 응답이 잘렸거나 입력 한도를 넘은 실패는 `summaries/<해시>.json`에 표시해 두고, 입력·프롬프트 버전·모델이 바뀔 때만 다시 한다.
+  - `OPENAI_API_KEY`가 없으면 요약하지 않는다. 키 유무·프롬프트 버전·모델은 문서 단계 지문에 들어가, 바뀌면 다음 배치가 문서 단계를 다시 한다.
   IR 조각은 `valid_to`가 `99991231`이다.
 - 메타데이터는 IR과 같고 `doc_type = "DART"`, `rcept_no`, `report_code`, `valid_to`가 채워진다. 쪽이 없어 `page = 0`.
 

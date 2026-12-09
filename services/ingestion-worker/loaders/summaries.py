@@ -42,6 +42,15 @@ class Summarizer:
         return json.loads(resp.output_text)["sentences"]
 
 
+def fingerprint(api_key: str) -> str:
+    from vision.openai_handler import DEFAULT_MODEL
+    return f"{PROMPT_VERSION}:{DEFAULT_MODEL}" if api_key else "off"
+
+
+def _repeats(e: Exception) -> bool:
+    return isinstance(e, ValueError) or getattr(e, "code", None) == "context_length_exceeded"
+
+
 def source_text(doc: dict) -> str:
     tables = {t["table_no"]: t["rows"] for t in doc["tables"]}
 
@@ -105,8 +114,13 @@ def attach(jobs: list[tuple[dict, str]], out_dir, llm, log=print) -> dict:
         except Exception as e:
             if type(e).__name__ in API_DOWN:
                 down.set()
-            done["summary_failed"].append(item["documentKey"])
             log(f"{item['documentKey']}: 요약 실패({type(e).__name__})")
+            if _repeats(e):
+                repair.write_json(path, {"failed": type(e).__name__, "version": version})
+            else:
+                done["summary_failed"].append(item["documentKey"])
+            return
+        if "failed" in saved:
             return
         item.update(summary=saved["summary"], summaryVersion=saved["version"])
         done["summaries"] += 1
