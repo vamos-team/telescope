@@ -944,7 +944,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 **저장 때 cite 재확인** (`SummaryResultHandler`, ai-contract 2.14 C6 · C9 · C10)
 
 - 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드다. 문서는 허용 문서 중 **고른 문서 카드**(`docId` = 문서 번호)의 버전만 범위에 든다. 허용 문서 목록(분석과 같은 캔버스 전체 규칙)에 있어도 고르지 않은 문서는 근거가 아니다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
-- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
+- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드, 뉴스 `[news:{articleId}]`는 같은 기사의 고른 뉴스 카드이고 `cardId`가 그 카드(#703))이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
 - `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
 - `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
 - `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
@@ -1017,7 +1017,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 ```
 
 - 라벨: 투자의견 `BUY` · `HOLD` · `SELL`, 목표가 방향 `UP` · `KEEP` · `DOWN`. 확률은 0~1 소수다. 목표가 금액과 예상 상승률은 싣지 않는다(`analyst-view.md` V6).
-- `currentPrice`는 기준 시점 이전 마지막 종가이고 없으면 `null`(`meta.missingInputs`에 "주가").
+- `currentPrice`는 기준 시점 당일까지(이하)의 마지막 종가이고 없으면 `null`(`meta.missingInputs`에 "주가"). 기준 시점은 분기 말일이라 그날 종가를 포함한다.
 - `evidenceCards[]` · `evidenceLinks[]`: 실행할 때의 근거 카드 스냅샷과 그 사이 연결. 모양과 대상(고른 카드와 그중 비교 · 차트 카드의 원본 표 카드)은 요약(7.9)과 같다. 화면은 지금 캔버스와 견줘 "근거 바뀜"을 표시한다.
 - `droppedCiteCount`: 재확인에서 뺀 cite 수. 끝나기 전에는 `null`.
 - 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 실행은 `C002`.
