@@ -13,3 +13,19 @@ OPINION_RE = re.compile(
     r"|전망|(?<![가-힣])예상|예측|(?<![가-힣])기대(?!신용)|것으로\s*보|[할될늘줄갈올]\s*것(?:이다|으로|이라)|가능성|우려|향후"  # 전망
     r"|해야|필요(?:하|가\s*있|합|해)|권고|추천|권장|검토할"  # 권고
 )
+
+# 회사가 문서에 제시한 가이던스·계획 수치(#660 IR·뉴스). "2026년 매출 전망 17조 8,000억원"은 회사가 적은 사실이라 옮긴다.
+# 전망·예상 두 낱말만 풀어 주고, 금액·비율 같은 수치가 있어야 한다(연도·분기 숫자만으로는 안 됨). 다른 의견 표현은 그대로 걸린다.
+# 요약 본문(verify)은 "제시했다·발표했다"처럼 회사가 밝힌 것으로 적은 문장만 풀어 준다(AI가 스스로 전망한 글과 가르기 위해).
+# 뉴스는 기자·증권가의 전망이라 풀어 주지 않는다.
+GUIDANCE_WORD_RE = re.compile(r"전망|(?<![가-힣])예상")
+FIGURE_RE = re.compile(r"\d[\d,.]*\s*(?:조|억|만|천)?\s*(?:원|%|명|건|대|개)")
+ATTRIBUTED_RE = re.compile(r"제시|발표|밝혔|밝힌|공개|내놓")
+
+
+def opinion(text: str, *, guidance: bool = False, attributed: bool = False) -> re.Match[str] | None:
+    """글에서 찾은 의견 표현. guidance면 수치가 있는 가이던스 문장의 전망·예상을 의견으로 보지 않는다.
+    attributed면 그 문장이 회사가 제시·발표했다고 밝혀야 풀어 준다."""
+    if guidance and FIGURE_RE.search(text) and (not attributed or ATTRIBUTED_RE.search(text)):
+        text = GUIDANCE_WORD_RE.sub(" ", text)
+    return OPINION_RE.search(text)

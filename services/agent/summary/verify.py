@@ -4,6 +4,7 @@
 - cite: 고른 근거의 cite가 하나 이상 있어야 한다. 범위 밖 cite(지어낸 ID, 고르지 않은 카드)는 지우고, 남은 cite가 없으면
   숫자가 없어도 문장을 지운다. `(메모)` 문장도 예외가 아니다.
 - 의견: 원인 단정·판정·전망·권고 표현(OPINION_RE)이 있으면 지운다. 근거가 말하지 않는 AI의 해석이기 때문이다.
+  회사가 제시·발표했다고 밝힌 가이던스 수치 문장의 전망·예상은 예외다(`summary.opinion.opinion`).
 - 숫자: 그 문장이 **실제로 인용한 근거**와만 대조한다. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을
   엉뚱한 cite에 붙여도 통과하기 때문이다. 계산 사실(증감·회사 간 차이)의 숫자는 계산에 쓴 근거 cite를 모두 인용했을 때만
   허용한다. 음수 근거는 부호·감소 표현·손실 표현이 있을 때만 맞는 것으로 본다(-10을 "10"으로 쓰면 다르다).
@@ -23,7 +24,7 @@ from prediction.pipeline import _same_direction, _same_period, numbers
 
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import line_period
-from summary.opinion import OPINION_RE
+from summary.opinion import opinion
 from summary.write import COMPANY_ORDER, SummaryDraft
 
 log = logging.getLogger(__name__)
@@ -165,10 +166,11 @@ class _Allowed:
         self.labels = sorted({str(line["label"]) for line in lines.values() if line.get("label")}, key=len, reverse=True)
 
     def opinion(self, text: str) -> re.Match[str] | None:
-        """계정 이름을 지운 글에서 찾은 의견 표현."""
+        """계정 이름을 지운 글에서 찾은 의견 표현. 회사가 제시·발표했다고 밝힌 가이던스 수치 문장의 전망·예상은 보지 않는다
+        (숫자 검사가 그 수치를 인용한 문서에서 다시 확인한다)."""
         for label in self.labels:
             text = text.replace(label, " ")
-        return OPINION_RE.search(text)
+        return opinion(text, guidance=True, attributed=True)
 
     def periods_ok(self, text: str, cites: set[str]) -> bool:
         """글에 적은 기간이 인용한 근거의 기간 표기와 맞는지. 같은 해의 근거가 있으면 그 표기 중 하나와 같아야 한다.

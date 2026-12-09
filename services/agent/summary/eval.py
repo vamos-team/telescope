@@ -24,7 +24,7 @@ from job_shell.jobs.pipeline import DataVersionScope, JobContext, PipelineError
 from summary.documents import DocUnit, NewsArticle, PublicDoc
 from summary.expand import SummarySources
 from summary.pipeline import build_summary
-from summary.verify import OPINION_RE
+from summary.opinion import OPINION_RE
 from summary.write import load_system_prompt
 
 SKT, KT = "20260318000532:D320000", "20260319000111:D320000"
