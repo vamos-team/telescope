@@ -1,0 +1,218 @@
+"""공용 문서(IR·잠정실적)와 뉴스 카드를 근거 줄로 펼친다(#660, docs/ai/agent-summary.md 6장 ①).
+
+- 공용 문서: 쪽(IR)·절(잠정실적) 하나가 근거 줄 하나다. cite는 `[doc:{documentVersionId}#{unitId}]`(화면이 그 쪽을 강조한다).
+  글은 그 쪽 표의 행(열 이름·단위를 붙인 글)을 먼저, 문장을 뒤에 둔다. IR 문장·IR 표 행 만들기는 질문 생성(prediction)의
+  `split_sentences`·`table_rows`를 그대로 쓴다. 애널리스트 Agent(#659)도 이 모듈을 가져다 쓴다.
+- 뉴스: 기사 하나가 근거 줄 하나다. cite는 카드 `docId`의 기사 ID로 만든 `[news:{articleId}]`. 헤드라인 + 요약의 완결된 문장만 쓰고
+  본문은 쓰지 않는다.
+- 의견 표현(verify.OPINION_RE)이 든 문장은 LLM에 넘기기 전에 뺀다. 확인(④)의 의견 검사도 그대로 한다.
+- 길이 상한은 코드 상수다. 넘으면 잘라 경고하고, 고른 문서 전체가 너무 길면 실패한다(expand).
+
+자료 함수(`PublicDocSource`, `NewsSource`)는 주입한다. 기사 하나를 여는 조회는 아직 없어(backend·retrieval API 설계 대기)
+운영에서는 `NewsSource`를 넣지 않고, 뉴스 카드는 `NEWS_NOT_SUPPORTED`로 건너뛴다. 시험은 가짜 함수를 넣는다.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from analysis.retrieval import DOC_SKIP_CODES, RetrievalClient, RetrievalError
+from analysis.sources import CardSkipped
+from job_shell.jobs.pipeline import JobContext
+from prediction.sources import split_sentences, table_rows
+
+from summary.opinion import OPINION_RE
+
+log = logging.getLogger(__name__)
+
+# 길이 상한(agent-summary.md 6장 ①)
+UNIT_CHARS = 1200      # 근거 줄(쪽·절) 하나의 글자
+DOC_UNITS = 40         # 문서 하나에서 읽는 쪽·절 수
+DOC_CHARS = 12000      # 문서 하나의 글자
+DOC_TABLES = 20        # 문서 하나에서 여는 표 수
+TABLE_ROWS = 40        # 표마다 행 수
+TOTAL_TEXT_CHARS = 40000  # 고른 문서·뉴스 전체 글자(넘으면 실패)
+
+READ_FAILED = "DOC_READ_FAILED"
+READ_FAILED_WARNING = "원문을 읽지 못한 문서 카드는 요약에서 뺐습니다."
+TOO_LONG_MESSAGE = "고른 문서가 너무 깁니다. 문서 카드를 줄여 주세요."
+NEWS_NO_FACT_WARNING = "사실 문장이 없는 뉴스 카드는 요약에서 뺐습니다."
+DOC_EMPTY_WARNING = "읽을 글이 없는 문서 카드는 요약에서 뺐습니다."
+DART_WARNING = "공시 원문 카드는 아직 요약 근거로 쓰지 못해 뺐습니다."
+
+# 문서 키 접두어(ingestion-worker loaders) → 근거 줄 source
+PUBLIC_KINDS = {"ir": "IR", "prelim": "잠정실적"}
+# 근거 줄의 묶음 순서(지침 3번): 공시·대시보드(0) → 업로드 문서 → IR → 잠정실적 → 뉴스. write가 이 순서로 넘긴다
+ORDER = {"사내 자료": 1, "IR": 2, "잠정실적": 3, "뉴스": 4}
+COMPANY_OF_CORP = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+"}
+_ENDS = re.compile(r"[.!?。다]$")
+
+
+@dataclass(frozen=True)
+class DocUnit:
+    """공용 문서의 본문 단위(IR 쪽, 공시·잠정실적 절) 하나와 그 안의 표(`get_document_table` 응답)."""
+
+    unit_id: str
+    title: str
+    text: str
+    tables: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class PublicDoc:
+    units: list[DocUnit]
+    total_units: int        # 문서 전체 단위 수(앞 DOC_UNITS개만 읽는다)
+    skipped_tables: int = 0  # 상한·기준 시점으로 열지 않은 표 수
+
+
+@dataclass(frozen=True)
+class NewsArticle:
+    article_id: str
+    title: str
+    publisher: str | None
+    published_date: date
+    description: str | None
+    corp_codes: tuple[str, ...] = ()
+
+
+# (ctx, 허용 문서 한 건) → 문서 원문. 열 수 없으면 CardSkipped
+PublicDocSource = Callable[[JobContext, dict[str, Any]], PublicDoc]
+# (ctx, 기사 ID) → 기사. 없거나 기준 시점 뒤면 CardSkipped
+NewsSource = Callable[[JobContext, str], NewsArticle]
+
+
+def public_kind(doc: dict[str, Any]) -> str | None:
+    """허용 문서의 `doc_version`(`문서 키@지문`) 접두어. 업로드 문서는 None."""
+    version = doc.get("doc_version")
+    return str(version).split(":", 1)[0] if version else None
+
+
+def _facts(sentences: list[str]) -> tuple[list[str], int]:
+    """의견 표현이 든 문장을 뺀 문장과 뺀 수."""
+    kept = [s for s in sentences if not OPINION_RE.search(s)]
+    return kept, len(sentences) - len(kept)
+
+
+def _fill(parts: list[str], limit: int) -> str:
+    """원래 순서로 넣다가 상한을 넘기 전에 멈춘다."""
+    out: list[str] = []
+    size = 0
+    for p in parts:
+        if size + len(p) + 1 > limit:
+            break
+        out.append(p)
+        size += len(p) + 1
+    return " ".join(out)
+
+
+@dataclass
+class Expanded:
+    lines: dict[str, dict[str, Any]]
+    warnings: list[str]
+    filtered: int = 0
+    truncated: dict[str, Any] | None = None
+
+
+def public_doc_lines(card: dict[str, Any], doc: dict[str, Any], body: PublicDoc, *, title: str, as_of: date) -> Expanded:
+    """공용 문서 → 쪽(절)마다 근거 줄. 쪽 글 = 표 행(숫자 근거)을 먼저, 의견 문장을 뺀 본문 문장을 뒤에."""
+    vid = str(doc["document_version_id"])
+    source = PUBLIC_KINDS[public_kind(doc) or ""]
+    published = str(doc["published_date"])
+    lines: dict[str, dict[str, Any]] = {}
+    filtered = 0
+    size = 0
+    kept_units = 0
+    for unit in body.units[:DOC_UNITS]:
+        rows = [r.cite_text for t in unit.tables
+                if t.get("published_date") and date.fromisoformat(str(t["published_date"])) <= as_of
+                for r in table_rows({**t, "rows": (t.get("rows") or [])[:TABLE_ROWS]})
+                if r.cite_text != r.label]  # 값 없는 머리 행은 뺀다
+        sentences, dropped = _facts(split_sentences(unit.text))
+        filtered += dropped
+        text = _fill(rows + sentences, UNIT_CHARS)
+        if not text:
+            kept_units += 1  # 표지·빈 쪽은 줄이 없어도 읽은 쪽이다
+            continue
+        if size + len(text) > DOC_CHARS:
+            break
+        size += len(text)
+        kept_units += 1
+        cite = f"[doc:{vid}#{unit.unit_id}]"
+        lines[cite] = {
+            "cite": cite, "cardId": card["id"], "source": source, "company": doc.get("company"), "tags": [],
+            "label": f"{title} {unit.title}".strip(), "period": None, "value": None, "unit": None, "edited": False,
+            "text": text, "publishedDate": published, "order": ORDER[source],
+        }
+    warnings: list[str] = []
+    truncated = None
+    if kept_units < body.total_units:
+        warnings.append(f"{title}은 길어 앞 {kept_units}개 쪽·절만 요약에 넣었습니다.")
+        truncated = {"cardId": card["id"], "keptUnits": kept_units, "totalUnits": body.total_units}
+    if body.skipped_tables:
+        warnings.append(f"{title}의 표 {body.skipped_tables}개는 상한을 넘어 요약에 넣지 않았습니다.")
+    return Expanded(lines, warnings, filtered, truncated)
+
+
+def news_line(card: dict[str, Any], article: NewsArticle) -> Expanded:
+    """기사 → 근거 줄 하나. 헤드라인 + 요약의 완결된 문장(잘린 끝 문장은 버림). cite는 카드의 기사 ID로 만든다."""
+    article_id = str(card["docId"]).removeprefix("news:")
+    summary = split_sentences(article.description or "")
+    if summary and (summary[-1].endswith(("…", "...")) or not _ENDS.search(summary[-1])):
+        summary = summary[:-1]  # 요약 끝의 잘린 문장
+    sentences, filtered = _facts([" ".join(article.title.split()), *summary])
+    if not sentences:
+        return Expanded({}, [NEWS_NO_FACT_WARNING], filtered)
+    companies = [c for code in article.corp_codes if (c := COMPANY_OF_CORP.get(code))]
+    cite = f"[news:{article_id}]"
+    line = {
+        "cite": cite, "cardId": card["id"], "source": "뉴스", "company": companies[0] if len(companies) == 1 else None,
+        "tags": [], "label": f"{article.publisher or '언론'} 기사", "period": None, "value": None, "unit": None,
+        "edited": False, "text": " ".join(sentences), "publishedDate": article.published_date.isoformat(),
+        "order": ORDER["뉴스"],
+    }
+    return Expanded({cite: line}, [], filtered)
+
+
+def public_doc_source(client: RetrievalClient) -> PublicDocSource:
+    """retrieval MCP `list_document_units`·`get_document_unit`·`get_document_table`로 문서 앞 DOC_UNITS개 단위를 읽는다.
+    범위(허용 문서 키·기준 시점·판)는 연결 헤더(`ctx.retrieval_scope_headers()`)로 retrieval이 강제한다."""
+
+    # ponytail: 도구마다 연결을 새로 연다(쪽 40개면 수십 번). 느리면 한 세션으로 묶는다(prediction.retrieval.run)
+    def read(ctx: JobContext, doc: dict[str, Any]) -> PublicDoc:
+        vid = doc["document_version_id"]
+        try:
+            refs = client.call(ctx, "list_document_units", {"document_version_id": vid}).get("units") or []
+            units: list[DocUnit] = []
+            opened = skipped = 0
+            for ref in refs[:DOC_UNITS]:
+                u = client.call(ctx, "get_document_unit", {"document_version_id": vid, "unit_id": ref["unit_id"]})
+                tables = []
+                for tid in [t for t in u.get("table_ids") or [] if "#" in t]:
+                    if opened >= DOC_TABLES:
+                        skipped += 1
+                        continue
+                    try:
+                        tables.append(client.call(ctx, "get_document_table", {"table_id": tid, "max_rows": TABLE_ROWS}))
+                        opened += 1
+                    except RetrievalError as e:
+                        if e.code not in ("TABLE_NOT_FOUND", "DOCUMENT_NOT_ALLOWED"):
+                            raise
+                        skipped += 1
+                units.append(DocUnit(unit_id=u["unit_id"], title=u.get("title") or "", text=u.get("text") or "",
+                                     tables=tables))
+        except RetrievalError as e:
+            if e.code in DOC_SKIP_CODES:
+                raise CardSkipped(e.code) from None
+            log.warning("공용 문서 %s를 읽지 못했습니다(작업 %s): %s", vid, ctx.job_id, e.code)
+            raise CardSkipped(READ_FAILED) from None
+        except Exception:  # 연결 실패, 시간 초과. 그 카드만 건너뛴다(요약 전체를 실패시키지 않음)
+            log.warning("공용 문서 %s를 읽지 못했습니다(작업 %s)", vid, ctx.job_id, exc_info=True)
+            raise CardSkipped(READ_FAILED) from None
+        return PublicDoc(units=units, total_units=len(refs), skipped_tables=skipped)
+
+    return read

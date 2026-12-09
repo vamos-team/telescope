@@ -62,8 +62,11 @@ def build_user_message(
     links: list[dict[str, Any]],
     chart_options: list[dict[str, Any]] | None = None,
 ) -> str:
-    """근거 JSON(<evidence>)만으로 사용자 메시지를 만든다. 근거 줄은 회사 순서(SKT → KT → LGU+ → 그 밖)로 둔다."""
-    ordered = sorted(lines.values(), key=lambda ln: COMPANY_ORDER.get(ln.get("company"), len(COMPANY_ORDER)))
+    """근거 JSON(<evidence>)만으로 사용자 메시지를 만든다. 근거 줄은 묶음(공시·대시보드 → 업로드 문서 → IR → 잠정실적 → 뉴스,
+    expand의 `order`) 안에서 회사 순서(SKT → KT → LGU+ → 그 밖)로, 문서·뉴스는 같은 회사면 발행일 순으로 둔다."""
+    ordered = sorted(lines.values(), key=lambda ln: (
+        ln.get("order", 0), COMPANY_ORDER.get(ln.get("company"), len(COMPANY_ORDER)),
+        ln.get("publishedDate") if ln.get("order", 0) >= 2 else ""))
     evidence_payload = {
         "quarter": quarter,
         # 기간은 사용자에게 보일 표기(2025년 4분기, 2025년, 3분기 누적, 4분기 말)로 넘긴다. 연간·분기를 LLM이 구분하게 한다

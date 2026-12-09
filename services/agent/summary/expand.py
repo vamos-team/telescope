@@ -16,6 +16,22 @@ from analysis.nodes.expand import _chart_args, _dash_lines
 from analysis.sources import CardSkipped, ChartSource, DocCardSource, TableSource
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from summary.documents import (
+    DART_WARNING,
+    DOC_EMPTY_WARNING,
+    PUBLIC_KINDS,
+    READ_FAILED,
+    READ_FAILED_WARNING,
+    TOO_LONG_MESSAGE,
+    TOTAL_TEXT_CHARS,
+    ORDER,
+    NewsSource,
+    PublicDocSource,
+    news_line,
+    public_doc_lines,
+    public_kind,
+)
+
 MAX_LINES = 300
 UNIT = "억원"
 BIL_UNIT = "십억원"
@@ -36,6 +52,11 @@ class SummarySources:
     doc_card: DocCardSource
     # 대시보드 카드 자료 함수(retrieval `build_chart`). 없으면 대시보드 카드를 DASH_NOT_SUPPORTED로 건너뛴다
     charts: ChartSource | None = None
+    # 공용 문서(IR·잠정실적) 원문 자료 함수. 없으면 공용 문서 카드를 PUBLIC_DOC_NOT_SUPPORTED로 건너뛴다
+    public_doc: PublicDocSource | None = None
+    # 뉴스 기사 하나를 여는 자료 함수. 기사 조회 API가 설계되기 전(#660)에는 운영에서 넣지 않아 뉴스 카드는
+    # NEWS_NOT_SUPPORTED로 건너뛴다. 시험은 가짜 함수를 넣는다
+    news: NewsSource | None = None
 
 
 def to_eok(value: float | None, unit: str) -> tuple[float | None, str]:
@@ -119,12 +140,14 @@ def _doc_lines(card: dict[str, Any], vid: str, info: Any, published: date) -> di
             "value": None,
             "unit": None,
             "text": summary or info.title,
+            "order": ORDER["사내 자료"],
         }
     }
     for i, f in enumerate(info.figures):
         value, unit = to_eok(f.value, f.unit)
         fc = doc_cite(vid, i if f.index is None else f.index)
-        out[fc] = {**base, "cite": fc, "label": f.label, "period": f.period, "value": value, "unit": unit, "text": None}
+        out[fc] = {**base, "cite": fc, "label": f.label, "period": f.period, "value": value, "unit": unit, "text": None,
+                   "order": ORDER["사내 자료"]}
     return out
 
 
@@ -165,6 +188,22 @@ def expand(
     merged_table_ids: set[str] = set()
     dash_charts: list[dict[str, str]] = []  # 고른 대시보드 카드의 build_chart 인자(차트 허용 목록에 쓴다)
     conflicted: set[str] = set()
+    card_cites: dict[str, set[str]] = {}  # 쓴 카드 → 그 카드가 낸 cite(인용되지 않은 카드를 가리는 데 쓴다, verify)
+    doc_text = 0  # 고른 문서·뉴스 글자 합(TOTAL_TEXT_CHARS)
+    filtered = 0  # 펼칠 때 뺀 의견 문장 수
+    truncated: list[dict[str, Any]] = []
+
+    def skip(cid: str, reason: str, warning: str | None = None) -> None:
+        skipped.append({"cardId": cid, "reason": reason})
+        if warning and warning not in warnings:
+            warnings.append(warning)
+
+    def add_doc_lines(cid: str, added: dict[str, dict[str, Any]]) -> None:
+        nonlocal doc_text
+        lines.update(added)
+        card_cites[cid] = set(added)
+        doc_text += sum(len(ln.get("text") or "") for ln in added.values())
+        used_card_ids.append(cid)
 
     def merge_table_lines(added: dict[str, dict[str, Any]]) -> None:
         """같은 셀을 여러 표 카드가 담으면 값이 같을 때만 하나로 둔다. 카드마다 다르게 고쳤으면 그 셀을 뺀다.
@@ -224,6 +263,7 @@ def expand(
             if fetch_table(card, cid):
                 use_table(card)
                 used_card_ids.append(cid)
+                card_cites[cid] = set(fetched[card["id"]])
         elif kind in ("compare", "chart"):
             src_ids = [s for s in card.get("sources") or [] if isinstance(s, str)]
             src_cards = [by_id.get(sid) for sid in src_ids]
@@ -237,16 +277,60 @@ def expand(
                 for c in src_cards:
                     use_table(c, is_expanded_source=True)
                 used_card_ids.append(cid)
+                card_cites[cid] = set().union(*(fetched[c["id"]] for c in src_cards))
         elif kind == "doc":
-            if str(card.get("docId") or "").startswith("news:"):
-                # 뉴스 기사(#611)는 판의 기사라 허용 문서 목록에 없다. 기사 본문을 근거 줄로 펼치는 일은 후속이다
-                skipped.append({"cardId": cid, "reason": "NEWS_NOT_SUPPORTED"})
-                if NEWS_WARNING not in warnings:
-                    warnings.append(NEWS_WARNING)
+            doc_id = str(card.get("docId") or "")
+            if doc_id.startswith("news:"):
+                # 뉴스 기사(#611)는 판의 기사라 허용 문서 목록에 없다. 기사 하나를 여는 조회가 없으면 건너뛴다
+                if sources.news is None:
+                    skip(cid, "NEWS_NOT_SUPPORTED", NEWS_WARNING)
+                    continue
+                try:
+                    article = sources.news(ctx, doc_id.removeprefix("news:"))
+                except CardSkipped as e:
+                    skip(cid, e.reason)
+                    continue
+                if article.published_date > as_of:
+                    skip(cid, "NEWS_AFTER_AS_OF")
+                    continue
+                got = news_line(card, article)
+                filtered += got.filtered
+                if not got.lines:
+                    skip(cid, "NEWS_NO_FACT", got.warnings[0])
+                    continue
+                add_doc_lines(cid, got.lines)
                 continue
             doc = allowed.get(card.get("docId"))
             if doc is None:
                 skipped.append({"cardId": cid, "reason": "DOC_NOT_ALLOWED"})
+                continue
+            kind_of_doc = public_kind(doc)
+            if kind_of_doc is not None:
+                # 공용 문서(#660): IR·잠정실적은 쪽·절마다 근거 줄. 정기공시(dart)는 길고 요약이 AI 글이라 아직 쓰지 않는다
+                if kind_of_doc == "dart":
+                    skip(cid, "DART_NOT_SUPPORTED", DART_WARNING)
+                    continue
+                if kind_of_doc not in PUBLIC_KINDS or sources.public_doc is None:
+                    skip(cid, "PUBLIC_DOC_NOT_SUPPORTED")
+                    continue
+                if date.fromisoformat(str(doc["published_date"])) > as_of:
+                    skip(cid, "DOC_AFTER_AS_OF")
+                    continue
+                try:
+                    body = sources.public_doc(ctx, doc)
+                except CardSkipped as e:
+                    skip(cid, e.reason, READ_FAILED_WARNING if e.reason == READ_FAILED else None)
+                    continue
+                title = str(card.get("title") or f"{PUBLIC_KINDS[kind_of_doc]} 자료 {doc['document_id']}")
+                got = public_doc_lines(card, doc, body, title=title, as_of=as_of)
+                filtered += got.filtered
+                if not got.lines:
+                    skip(cid, "DOC_EMPTY", DOC_EMPTY_WARNING)
+                    continue
+                warnings.extend(w for w in got.warnings if w not in warnings)
+                if got.truncated:
+                    truncated.append(got.truncated)
+                add_doc_lines(cid, got.lines)
                 continue
             try:
                 info = sources.doc_card(ctx, doc, card)
@@ -261,10 +345,9 @@ def expand(
                 skipped.append({"cardId": cid, "reason": "DOC_AFTER_AS_OF"})
                 continue
             vid = doc["document_version_id"]
-            lines.update(_doc_lines(card, vid, info, published))
+            add_doc_lines(cid, _doc_lines(card, vid, info, published))
             if getattr(info, "skipped_figures", 0):
                 warnings.append(f"{info.title}의 수치 {info.skipped_figures}개는 값이 없거나 형식이 맞지 않아 뺐습니다.")
-            used_card_ids.append(cid)
         elif kind == "memo":
             # 메모는 사용자의 관점이지 근거가 아니다. 요약 칸에 cite 없는 문장을 두지 않으므로 넘기지 않는다(#660)
             skipped.append({"cardId": cid, "reason": "MEMO_NOT_USED"})
@@ -288,10 +371,12 @@ def expand(
             except CardSkipped as e:
                 skipped.append({"cardId": cid, "reason": e.reason})
                 continue
+            card_cites[cid] = set()
             for cite, line in _dash_lines(card, args, spec, as_of).items():
                 # _dash_lines는 금액 단위를 십억원으로 적는다. 값은 억원으로 받았으므로 단위 이름만 맞춘다
                 unit = UNIT if line.get("unit") == BIL_UNIT else line.get("unit")
                 lines[cite] = {**line, "cardId": cid, "unit": unit}
+                card_cites[cid].add(cite)
             dash_charts.append(dict(args))
             used_card_ids.append(cid)
         elif kind == "summary":
@@ -316,6 +401,8 @@ def expand(
 
     if len(lines) > max_lines:
         raise PipelineError(TOO_MANY_LINES_MESSAGE)
+    if doc_text > TOTAL_TEXT_CHARS:
+        raise PipelineError(TOO_LONG_MESSAGE)
     if not lines:
         raise PipelineError(EMPTY_EVIDENCE_MESSAGE)
 
@@ -327,4 +414,7 @@ def expand(
         "skipped": skipped,
         "warnings": warnings,
         "dash_charts": dash_charts,
+        "card_cites": card_cites,
+        "filtered_doc_sentences": filtered,
+        "truncated_docs": truncated,
     }
