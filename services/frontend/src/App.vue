@@ -29,6 +29,8 @@ import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } fro
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
 import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
+import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
+import { tryTable } from "./local/server";
 import { analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
@@ -48,7 +50,7 @@ import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage,
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
 import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
 import { applyPromptLayout, requestPromptLayout, type ApplyPromptLayoutResult, type PromptLayoutPlan } from "./sync/promptLayout";
-import { api, KIND_LABEL } from "./api";
+import { api, companyLabel, KIND_LABEL } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
@@ -86,6 +88,17 @@ function cardKind(id: string) {
   const c = cv.cards.find((x) => x.id === id);
   if (c?.kind === "doc") { const d = api.docs.get(c.docId); return d ? KIND_LABEL[d.kind] : "문서"; }
   return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : c?.kind === "summary" ? "AI 요약" : c?.kind === "analyst_view" ? "애널리스트 Agent" : "비교";
+}
+// 같은 알약 태그의 색 계열(#689): 카드 맨 위 힌트 · 고른 카드 링과 같은 색
+function cardFamily(id: string) {
+  const c = cv.cards.find((x) => x.id === id);
+  return familyOf(c?.kind, c?.kind === "doc" ? api.docs.get(c.docId)?.kind : undefined);
+}
+// 공시 카드(표 · 공시 원문)의 회사: 알약 태그가 회사색을 쓴다
+function cardCompany(id: string) {
+  const c = cv.cards.find((x) => x.id === id);
+  const co = c?.kind === "table" ? tryTable(c.tableId)?.company : c?.kind === "doc" && api.docs.get(c.docId)?.kind === "dart" ? api.docs.get(c.docId)?.company : undefined;
+  return co ? companyLabel(co) : undefined;
 }
 const infoOpen = ref(false); // 페이지 정보 팝오버
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
@@ -371,7 +384,7 @@ const clearSel = () => {
 };
 // 고른 카드 목록(두 장 이상, 편집 권한): 하단 바 · stella 입력창 위에 가로로 늘어놓는다
 const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);
-const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), title: cv.cardTitle(id) })));
+const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), family: cardFamily(id), cc: cardCompany(id), title: cv.cardTitle(id) })));
 const canCompare = computed(() => pickedTables.value.length >= 2);
 const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "table"));
 // 요약 Agent(#628) · 애널리스트 Agent(#658)의 근거로 쓸 카드: 고른 카드 중 AI 카드가 아닌 것
@@ -1540,9 +1553,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
             <div class="lhead">
-              <div class="lend"><span class="tag">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.source)" :data-cc="cardCompany(link.source)">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
               <span class="arr" aria-label="에서">→</span>
-              <div class="lend"><span class="tag">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.target)" :data-cc="cardCompany(link.target)">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
               <span class="hbtns"><button v-if="cv.canEdit && linkOwn" aria-label="연결 해제" title="연결 해제" @click="cv.removeLink(link.id); selLink = null">✕</button></span>
             </div>
             <!-- 연필 · 휴지통은 메모에 붙는다. 휴지통은 메모만 지우고 연결은 남긴다 -->
@@ -1586,20 +1599,22 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           </Panel>
           <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). AI 입력창이 열리면 숨고, 입력창은 아래 prompt-layer에 뜬다(#528, #553) -->
           <Panel position="bottom-center" class="dock-slot">
-            <!-- 두 장 이상 고르면 하단 바 바로 위에 고른 카드 목록을 가로 한 줄로 보인다(#628). stella 입력창이 열려 있으면 그 층에서 말풍선 위에 보인다 -->
-            <SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
+            <!-- 위에서 아래로: Agent 안내(반투명 패널) → 고른 카드 목록(두 장 이상, 알약 상자 없이 그라데이션 블러 위에) → 하단 바(#628 · #689). stella 입력창이 열려 있으면 목록은 그 층에서 말풍선 위에 보인다 -->
             <!-- Agent 말풍선(#658): stella 말풍선과 같은 모양. 진행 · 취소, 첫 전송 안내 확인, 회사 고르기, 실패 · 다시 시도, 결과를 말한다 -->
             <div v-if="agentSay && !promptOpen && !cv.readOnly" class="stella-say agent-say" :data-tone="agentSay.tone" :role="agentSay.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="Agent 안내">
               <p>{{ agentSay.text }}</p>
               <small v-if="agentSay.sub">{{ agentSay.sub }}</small>
               <div v-if="agentBusy || agentAsk || agentFeedback" class="agent-acts">
                 <template v-if="agentAsk?.type === 'company'"><button v-for="c in agentAsk.choices" :key="c" type="button" class="stella-retry" @click="startAgent('analyst_view', c)">{{ c }}</button></template>
-                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry" @click="confirmAgentNote">계속</button>
+                <!-- 첫 전송 안내: 대화 상자 관례대로 [취소][계속(주 버튼)] -->
+                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry" @click="dismissAgent">취소</button>
+                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry primary" @click="confirmAgentNote">계속</button>
                 <button v-if="agentSay.retry" type="button" class="stella-retry" @click="retryAgent">{{ agentSay.retry }}</button>
                 <button v-if="agentBusy" type="button" class="stella-retry" @click="cancelAgent">취소</button>
-                <button v-else type="button" class="stella-retry" @click="dismissAgent">{{ agentFeedback ? "닫기" : "취소" }}</button>
+                <button v-else-if="agentAsk?.type !== 'note'" type="button" class="stella-retry" @click="dismissAgent">{{ agentFeedback ? "닫기" : "취소" }}</button>
               </div>
             </div>
+            <SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
             <Transition name="dock-morph" @after-enter="onDockAfterEnter">
               <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
               <div class="dockbar">
@@ -1615,15 +1630,15 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                 <!-- 비교(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁 · aria-description)를 알 수 있고, 누르면 말풍선으로 이유를 알린다 -->
                 <button v-if="!cv.readOnly" class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"
                   aria-label="비교" :aria-keyshortcuts="DOCK_TOOLS.compare.aria" :aria-description="canCompare ? undefined : COMPARE_REASON" :aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" /><path d="M4.9 7.5h1.7M4.9 10h1.7M13.4 7.5h1.7M13.4 10h1.7" /></svg></button>
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.compare" aria-hidden="true"></svg></button>
                 <!-- Agent 버튼(#658): [요약](요약 Agent) · [애널리스트](애널리스트 Agent). 비교하기와 같은 구역에 나란히 둔 아이콘 버튼(구분선 없음).
                      늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled + 툴팁 이유(낭독기에는 aria-description) -->
                 <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('summary', agentActions.summary)" :aria-disabled="agentActions.summary ? 'true' : undefined"
                   aria-label="요약" :aria-keyshortcuts="DOCK_TOOLS.summary.aria" :aria-description="agentActions.summary || undefined" @click="pressDock('summary')">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h7l3 3v10H5z" /><path d="M12 3.5v3h3M7.5 9.5h5M7.5 12h5M7.5 14.5h3" /></svg></button>
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.summary" aria-hidden="true"></svg></button>
                 <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('analyst', agentActions.analyst)" :aria-disabled="agentActions.analyst ? 'true' : undefined"
                   aria-label="애널리스트" :aria-keyshortcuts="DOCK_TOOLS.analyst.aria" :aria-description="agentActions.analyst || undefined" @click="pressDock('analyst')">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 16.5h13" /><path d="M5.5 13.5v-3M9 13.5v-5M12.5 13.5v-2.5" /><path d="M4.5 8l4-3.5 3 2.5 4.5-3.5M13 3.5h3v3" /></svg></button>
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.analyst" aria-hidden="true"></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
               <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">

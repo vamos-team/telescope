@@ -257,6 +257,29 @@
   --src: var(--card-accent-memo);
 }
 
+[data-kind="summary"] {
+  --src: var(--card-accent-summary);
+}
+
+[data-kind="analyst"] {
+  --src: var(--card-accent-analyst);
+}
+
+/* 카드 색 계열 --k(#689): 카드 맨 위 얇은 힌트 · 고른 카드 링 · 고른 카드 알약 태그가 쓴다.
+ * co = 공시 카드(표 · 공시 원문)는 회사색(data-cc), gray = 비교 · 대시보드 */
+[data-k="gray"],
+[data-k="co"] { --k: var(--edge-default); }
+[data-k="co"][data-cc="SKT"] { --k: var(--chart-1); }
+[data-k="co"][data-cc="KT"] { --k: var(--chart-2); }
+[data-k="co"][data-cc="LGU+"] { --k: var(--company-lgu); }
+[data-k="co"][data-cc="SKB"] { --k: var(--chart-4); }
+[data-k="ir"] { --k: var(--card-accent-ir); }
+[data-k="news"] { --k: var(--card-accent-news); }
+[data-k="int"] { --k: var(--card-accent-internal); }
+[data-k="memo"] { --k: var(--card-accent-memo); }
+[data-k="summary"] { --k: var(--card-accent-summary); }
+[data-k="analyst"] { --k: var(--card-accent-analyst); }
+
 .kind {
   display: inline-flex;
   align-items: center;
@@ -278,6 +301,18 @@
 
 .kind[data-kind="dart"] {
   color: var(--text-secondary);
+}
+
+/* 공시 원문 카드의 앞 표시는 회사 이름만, 그 회사색 틴트(#689). 글자는 회사색 50% + 제목색 50%로 어둡게(12px bold 4.5:1 이상: 라이트 5.1 · 다크 6.1 이상) */
+.kind[data-kind="dart"][data-co="SKT"] { --src: var(--chart-1); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
+.kind[data-kind="dart"][data-co="KT"] { --src: var(--chart-2); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
+.kind[data-kind="dart"][data-co="LGU+"] { --src: var(--company-lgu); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
+.kind[data-kind="dart"][data-co="SKB"] { --src: var(--chart-4); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }
+
+/* AI 카드 배지는 12% 틴트(글자 대비 4.5:1 이상) */
+.kind[data-kind="summary"],
+.kind[data-kind="analyst"] {
+  background: color-mix(in srgb, var(--src) 12%, transparent);
 }
 
 .kind[data-kind="internal"] {

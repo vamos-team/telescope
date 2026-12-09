@@ -145,7 +145,7 @@
   mask-image: linear-gradient(#000, transparent);
 }
 
-/* 모든 카드는 같은 바탕 + 1px 회색 테두리(라이트 흰색, 다크는 아래 다크 블록. 성격색 상단 선 · 메모 노란 바탕 없음).
+/* 모든 카드는 같은 바탕 + 1px 회색 테두리(라이트 흰색, 다크는 아래 다크 블록. 메모 노란 바탕 없음. 맨 위 얇은 색 힌트만 아래 #689 규칙).
  * .cview를 붙여 .card.doc[data-kind] · .vue-flow__node .card.memo(canvas.css)보다 우선하게 한다(#560) */
 .cview .vue-flow__node .card {
   --card-bg: var(--p-white);
@@ -185,10 +185,6 @@
   }
 }
 
-.vue-flow__node .card.doc.missing {
-  border-top-color: var(--status-danger);
-}
-
 .vue-flow__node.act .card,
 .vue-flow__node.picked .card,
 .vue-flow__node .card.focus {
@@ -196,6 +192,37 @@
   border-width: 1px;
   border-color: var(--brand-primary-text);
   box-shadow: 0 0 0 1px var(--brand-primary-text), var(--card-shadow);
+}
+
+/* 카드 색 힌트(#689, #560 결정은 유지하고 얇은 윗 힌트만 더함): 테두리는 원래대로 사방 1px 회색 하나(곡선 이음새가 생기지 않게 건드리지 않는다).
+ * 힌트 3px는 카드 안쪽 맨 위(테두리 바로 안쪽)에 ::before로 얹는다(sticky top 0 + 음수 아래 여백이라 자리를 차지하지 않고, 높이를 직접 조정해 카드가 overflow:auto로 스크롤돼도 맨 위에 고정). 카드 overflow가 안쪽 모서리 곡선으로 잘라 주므로 곡선 테두리에 틈 없이 붙어 모서리에서 자연스럽게 사라진다.
+ * 머리(sticky)보다 위(z-index 3), 클릭은 막지 않는다. 고른 카드는 테두리 전체 · 링이 그 카드 색 */
+.cview .card[data-k] {
+  position: relative;
+}
+
+.cview .card[data-k]::before {
+  content: "";
+  position: sticky;
+  top: 0;
+  display: block;
+  height: 3px;
+  margin-bottom: -3px;
+  background: var(--k);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.cview .vue-flow__node:is(.act, .picked) .card[data-k],
+.cview .vue-flow__node .card[data-k].focus {
+  border-color: var(--k);
+  box-shadow: 0 0 0 1px var(--k), var(--card-shadow);
+}
+
+/* 고른 카드는 테두리 전체가 이미 카드 색이라 윗 힌트를 접는다(힌트와 곡선 테두리 사이에 가는 틈이 보이지 않게, 사방 같은 굵기) */
+.cview .vue-flow__node:is(.act, .picked) .card[data-k]::before,
+.cview .vue-flow__node .card[data-k].focus::before {
+  display: none;
 }
 
 .lp .ly.on,
@@ -535,6 +562,32 @@
 
 .stella-retry:hover {
   background: var(--surface-canvas);
+}
+
+/* 주 버튼(대화 상자 [취소][계속] 관례, 오버레이 꼬리 .primary와 같은 브랜드 바탕) */
+.stella-retry.primary {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--brand-on-primary);
+}
+
+.stella-retry.primary:hover {
+  background: var(--brand-primary-hover);
+}
+
+/* Agent 안내(#689): 반투명 · 블러 패널(다른 말풍선보다 넉넉한 여백) */
+.stella-say.agent-say {
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-6);
+  border-color: color-mix(in srgb, var(--border-default) 70%, transparent);
+  background: color-mix(in srgb, var(--wts-sidebar-surface) 68%, transparent);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+
+.agent-say .agent-acts {
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 /* 열 때: 그라데이션은 서서히, stella와 입력창은 아래에서 함께 올라온다. 닫을 때는 반대로 */

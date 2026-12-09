@@ -124,7 +124,7 @@ function toggleViz() {
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <section v-card-size="{ kind: 'compare' }" v-if="card" class="card cmp" :class="{ focus: cv.focus === card.id }">
+  <section v-card-size="{ kind: 'compare' }" v-if="card" class="card cmp" data-k="gray" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="co">비교</span>
       <div class="t">

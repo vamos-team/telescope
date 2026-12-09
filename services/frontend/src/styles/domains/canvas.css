@@ -282,16 +282,6 @@
   color: var(--text-secondary);
 }
 
-/* --- Card Kind 1: DART Table --- */
-.card[data-src="dart"] {
-  border-top: 3px solid var(--card-accent-dart);
-}
-
-.card[data-src="dart"] .co {
-  background: color-mix(in srgb, var(--card-accent-dart) 18%, transparent);
-  color: var(--text-secondary);
-}
-
 .tw {
   max-height: 70vh;
   height: auto;
@@ -445,17 +435,6 @@ tr:hover .rm {
   background: var(--card-bg);
   border: 1px solid color-mix(in srgb, var(--border-default) 70%, transparent);
   box-shadow: var(--card-shadow);
-}
-
-.card.cmp {
-  border-top: 3px solid var(--brand-primary);
-}
-
-.card.cmp > header .co {
-  background: var(--brand-primary);
-  border-color: var(--brand-primary);
-  color: var(--brand-on-primary);
-  font-weight: var(--weight-bold);
 }
 
 .card.chart {
@@ -786,14 +765,6 @@ tr:hover .rm {
 
 .card.doc.expanded {
   width: 420px;
-}
-
-.card.doc[data-kind] {
-  border-top: 3px solid var(--src);
-}
-
-.card.doc.missing {
-  border-top-color: var(--status-danger);
 }
 
 .card.doc.missing .sum {
@@ -2549,20 +2520,29 @@ svg.dchart.av-chart {
 
 /* Selection Bar & Link Bar */
 /* 고른 카드 목록(#628): 하단 중앙 바 · stella 입력창 바로 위에 가로 한 줄. 많으면 가로 스크롤 */
+/* 고른 카드 목록(#689): 알약 상자 없이 칩만 가로로 늘어놓고, 캔버스와는 뒤의 그라데이션 블러(부드럽게 사라지는 타원 마스크)로 떼어 놓는다. 하단 바 바로 위 */
 .selchips {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
   max-width: min(620px, calc(100vw - 48px));
-  padding: var(--space-1-5);
-  background: var(--wts-sidebar-surface, var(--surface-elevated));
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-full);
-  box-shadow: var(--shadow-sm);
   font-size: var(--text-sm);
   color: var(--text-strong);
   white-space: nowrap;
   pointer-events: auto;
+}
+
+.selchips::before {
+  content: "";
+  position: absolute;
+  inset: -14px -48px -10px;
+  z-index: -1;
+  background: color-mix(in srgb, var(--surface-canvas) 70%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  mask-image: radial-gradient(ellipse at center, #000 45%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 45%, transparent 100%);
+  pointer-events: none;
 }
 
 .selchips .slist {
@@ -2570,7 +2550,7 @@ svg.dchart.av-chart {
   gap: var(--space-1-5);
   min-width: 0;
   margin: 0;
-  padding: 0;
+  padding: 2px;
   overflow-x: auto;
   list-style: none;
   scrollbar-width: thin;
@@ -2580,6 +2560,8 @@ svg.dchart.av-chart {
   flex: none;
   max-width: 240px;
   padding-right: var(--space-1);
+  background: var(--wts-sidebar-surface, var(--surface-elevated));
+  box-shadow: var(--shadow-xs);
 }
 
 .selchips .lend .unpick {
@@ -2635,6 +2617,28 @@ svg.dchart.av-chart {
 .lend .tag {
   flex: none;
   border-radius: var(--radius-full);
+}
+
+/* 종류 태그는 카드 색 틴트(#689): 공시 = 회사색, 비교 · 대시보드 = 회색. 글자는 카드 색 50% + 제목색 50%로 어둡게(4.5:1 이상) */
+.lend .tag[data-k] {
+  background: color-mix(in srgb, var(--k) 15%, transparent);
+  color: color-mix(in srgb, var(--k) 50%, var(--text-strong));
+  font-weight: var(--weight-bold);
+}
+
+/* 공시 표 카드 머리의 회사 배지도 같은 규칙(틴트는 회사색 그대로, 글자만 어둡게) */
+.card > header .co[data-co="SKT"] { color: color-mix(in srgb, var(--chart-1) 50%, var(--text-strong)); }
+.card > header .co[data-co="KT"] { color: color-mix(in srgb, var(--chart-2) 50%, var(--text-strong)); }
+.card > header .co[data-co="LGU+"] { color: color-mix(in srgb, var(--company-lgu) 50%, var(--text-strong)); }
+.card > header .co[data-co="SKB"] { color: color-mix(in srgb, var(--chart-4) 50%, var(--text-strong)); }
+
+.lend .tag[data-k="gray"] {
+  color: var(--text-secondary);
+}
+
+.lend .tag[data-k="int"] {
+  background: var(--card-accent-internal);
+  color: var(--surface-page);
 }
 
 .lend b {
