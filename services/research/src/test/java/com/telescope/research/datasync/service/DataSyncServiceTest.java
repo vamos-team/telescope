@@ -463,6 +463,27 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 성공하면_알림용_요약을_실행에_저장한다() {
+        DataSyncRun run = service.start(admin).run();
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", "duckdb/finance-9.duckdb", "filings", 126,
+                        "collected", Map.of("00159023", Map.of("saved", 2, "exists", 30)),
+                        "loaded", Map.of("news", Map.of("articles", 3812)),
+                        "stages", Map.of("news", "rebuilt"),
+                        "timings", List.of(Map.of("step", "collect", "seconds", 12.5, "skipped", false))), null);
+
+        service.pollUnfinished();
+
+        com.telescope.research.datasync.dto.DataSyncReport report =
+                DataSyncJson.readReport(runRepository.findById(run.getId()).orElseThrow().getReport());
+        assertThat(report.filings()).isEqualTo(126);
+        assertThat(report.collected("xbrl", "new")).isEqualTo(2);
+        assertThat(report.loaded("news", "articles")).isEqualTo(3812);
+        assertThat(report.stages()).containsEntry("news", "rebuilt");
+        assertThat(report.seconds("collect")).isEqualTo(12.5);
+    }
+
+    @Test
     void 문서_단계에_경고가_있어도_재무_판을_켜고_이력에_경고를_저장한다() {
         DataSyncRun run = service.start(admin).run();
         ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,

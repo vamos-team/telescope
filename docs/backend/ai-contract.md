@@ -401,7 +401,7 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, loaded, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
 
 - **바뀌지 않은 단계 건너뛰기(#487·#488, 2026-12-07 ai 담당과 합의)**. 결정 이유는 `datasync.md` S22.
   - 요청 `activeVersion`: 비교 기준 판 `{ dataVersionId, duckdbPath(운영은 S3 키), stageFingerprints: { 단계 이름: 지문 } | null }`. 실행을 만들 때 활성이던 판이고, 다시 보낼 때도 같다. 활성 판이 없거나 `force`면 `null`이다.
