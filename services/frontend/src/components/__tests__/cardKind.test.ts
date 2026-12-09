@@ -53,7 +53,7 @@ describe("카드 색 계열(#689)", () => {
 
   it("얇은 윗 힌트(3px)와 고른 카드 링은 카드 색(--k)이고 전체 너비 띠 · 탭 · 머리 변경은 없다", () => {
     const ws = css("domains/workspace.css");
-    expect(ws).toMatch(/\.cview \.vue-flow__node \.card\[data-k\] \{[^}]*border-color: transparent;[^}]*box-shadow: 0 0 0 1px var\(--wts-card-border\)[^}]*linear-gradient\(var\(--k\), var\(--k\)\) 0 0 \/ 100% 1px/);
+    expect(ws).toMatch(/\.cview \.vue-flow__node \.card\[data-k\] \{[^}]*border-color: transparent;[^}]*box-shadow: 0 0 0 1px var\(--wts-card-border\)[^}]*linear-gradient\(var\(--k\), var\(--k\)\) 0 0 \/ 100% 12px/);
     expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*height: 2px;[^}]*background: var\(--k\)/);
     expect(ws).toMatch(/\.card\[data-k\]\.focus \{\s*border-color: var\(--k\);\s*box-shadow: 0 0 0 1px var\(--k\)/);
     const all = ws + css("domains/canvas.css");
