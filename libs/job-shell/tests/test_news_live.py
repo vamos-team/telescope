@@ -1,0 +1,130 @@
+"""네이버 뉴스 실시간 검색·기사 고르기 내부 경로(#686·#687). 계약: docs/backend/ai-contract.md 2.21.
+
+수집기 코드(ingestion-worker `collectors`·`parsers`)는 이 저장소 테스트 환경에 없으므로 가짜 모듈을 끼워 확인한다."""
+
+import sys
+import types
+import urllib.error
+
+import pytest
+
+from conftest import HEADERS
+
+NEWS = "/internal/v1/news"
+CORPS = {"00159023": {"short": "SKT"}, "00190321": {"short": "KT"}}
+
+
+class NaverNewsError(Exception):
+    pass
+
+
+@pytest.fixture
+def fake_collectors(monkeypatch):
+    """`collectors.naver_news`·`collectors.news_live`·`parsers.news`를 가짜로 끼운다. 호출 기록과 동작을 바꿀 수 있다."""
+    state = {"creds": ("id", "key"), "search_error": None, "pin_error": None, "calls": []}
+
+    naver_news = types.ModuleType("collectors.naver_news")
+    naver_news.NaverNewsError = NaverNewsError
+    naver_news.credentials = lambda: state["creds"]
+
+    news_live = types.ModuleType("collectors.news_live")
+
+    def search(query, corp_code=None, display=30):
+        state["calls"].append(("search", query, corp_code, display))
+        if state["search_error"]:
+            raise state["search_error"]
+        return [{"id": "news:0123456789abcdef", "kind": "news", "company": "SKT", "title": "기사", "publisher": "언론사",
+                 "date": "2026-12-09", "publishedAt": "2026-12-09T09:00:00+09:00", "summary": "요약", "figures": [],
+                 "url": "https://news.example/1", "tags": [], "raw": {"title": "기사", "originallink": "https://news.example/1"}}]
+
+    def pin(item, corp_code, query="", *, raw_dir):
+        state["calls"].append(("pin", item, corp_code, query, str(raw_dir)))
+        if state["pin_error"]:
+            raise state["pin_error"]
+        return {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json", "page": "saved"}
+
+    news_live.search, news_live.pin = search, pin
+    collectors = types.ModuleType("collectors")
+    collectors.naver_news, collectors.news_live = naver_news, news_live
+    parsers = types.ModuleType("parsers")
+    news_parser = types.ModuleType("parsers.news")
+    news_parser.sources = lambda: {"corps": CORPS}
+    parsers.news = news_parser
+    for name, module in {"collectors": collectors, "collectors.naver_news": naver_news,
+                         "collectors.news_live": news_live, "parsers": parsers, "parsers.news": news_parser}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    return state
+
+
+def test_live_search_returns_cards_with_the_naver_item_for_pinning(make_client, fake_collectors):
+    client = make_client(lambda ctx, payload: {})
+    res = client.post(f"{NEWS}/live-search", json={"query": "  요금 인하 ", "corpCode": "00159023"}, headers=HEADERS)
+
+    assert res.status_code == 200
+    item = res.json()["items"][0]
+    assert item["id"] == "news:0123456789abcdef" and item["kind"] == "news"
+    assert "raw" not in item and item["item"] == {"title": "기사", "originallink": "https://news.example/1"}
+    assert fake_collectors["calls"] == [("search", "요금 인하", "00159023", 30)]
+
+
+@pytest.mark.parametrize("body", [
+    {"query": " ", "corpCode": "00159023"},
+    {"query": "가" * 101, "corpCode": "00159023"},
+    {"query": "요금", "corpCode": "SKT"},
+    {"query": "요금", "corpCode": "00159023", "display": 51},
+])
+def test_invalid_live_search_requests_are_rejected(make_client, fake_collectors, body):
+    client = make_client(lambda ctx, payload: {})
+    assert client.post(f"{NEWS}/live-search", json=body, headers=HEADERS).status_code == 422
+
+
+def test_live_search_explains_unknown_company_missing_key_and_naver_failure(make_client, fake_collectors):
+    client = make_client(lambda ctx, payload: {})
+    assert client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00000000"},
+                       headers=HEADERS).status_code == 422
+
+    fake_collectors["creds"] = None
+    res = client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00190321"}, headers=HEADERS)
+    assert res.status_code == 503 and "네이버 뉴스 키" in res.json()["detail"]
+
+    fake_collectors["creds"] = ("id", "key")
+    fake_collectors["search_error"] = urllib.error.URLError("timeout")
+    assert client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00190321"},
+                       headers=HEADERS).status_code == 502
+
+
+def test_pin_saves_into_the_datasync_raw_folder(make_client, fake_collectors, tmp_path):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    item = {"title": "기사", "originallink": "https://news.example/1"}
+
+    res = client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "query": "요금", "item": item}, headers=HEADERS)
+
+    assert res.status_code == 200
+    assert res.json() == {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json",
+                          "page": "saved"}
+    assert fake_collectors["calls"] == [("pin", item, "00159023", "요금", str(tmp_path / "raw"))]
+
+
+def test_pin_rejects_bad_items_and_reports_save_failures(make_client, fake_collectors, tmp_path):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    fake_collectors["pin_error"] = ValueError("목록 언론사 기사가 아닙니다")
+    res = client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": {"originallink": "https://x/1"}},
+                      headers=HEADERS)
+    assert res.status_code == 422 and res.json()["detail"] == "목록 언론사 기사가 아닙니다"
+
+    fake_collectors["pin_error"] = OSError("disk")
+    assert client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": {"originallink": "https://x/1"}},
+                       headers=HEADERS).status_code == 502
+
+
+def test_pin_needs_a_raw_folder_and_the_news_routes_need_the_internal_key(make_client, fake_collectors):
+    client = make_client(lambda ctx, payload: {})  # datasync_data_dir 없음(agent 서버와 같은 설정)
+    assert client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": {}}, headers=HEADERS).status_code == 501
+    assert client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00159023"}).status_code == 401
+
+
+def test_servers_without_collectors_answer_not_implemented(make_client, monkeypatch):
+    monkeypatch.setitem(sys.modules, "collectors", None)  # import가 실패하는 서버(agent)
+    client = make_client(lambda ctx, payload: {})
+    res = client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00159023"}, headers=HEADERS)
+    assert res.status_code == 501

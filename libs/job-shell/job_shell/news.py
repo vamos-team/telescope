@@ -1,0 +1,107 @@
+"""네이버 뉴스 실시간 검색과 기사 고르기 내부 경로(#686·#687). 계약은 docs/backend/ai-contract.md 2.21.
+
+작업 큐를 거치지 않는 동기 호출이다. 네이버 키와 원본 폴더가 있는 ingestion-worker에서만 동작한다. 수집기 코드
+(`collectors.news_live`)는 ai 담당이고, 이 모듈은 데이터 적재(`jobs/datasync.py`)와 같이 그 함수를 실행할 때 불러 부르는
+연결만 한다. 수집기가 없는 서버(agent)는 `501`로 답한다.
+"""
+
+import logging
+import urllib.error
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic.alias_generators import to_camel
+
+from job_shell.auth import verify_internal_api_key
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/internal/v1/news", dependencies=[Depends(verify_internal_api_key)])
+
+NOT_SUPPORTED_MESSAGE = "이 서버는 뉴스 실시간 검색을 맡지 않습니다."
+NO_CREDENTIALS_MESSAGE = "네이버 뉴스 키가 없어 실시간 검색을 할 수 없습니다."
+SEARCH_FAILED_MESSAGE = "네이버 뉴스 검색에 실패했습니다. 잠시 후 다시 시도해 주세요."
+PIN_FAILED_MESSAGE = "고른 기사를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."
+
+CorpCode = Annotated[str, StringConstraints(pattern=r"^\d{8}$")]
+
+
+class CamelModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class LiveSearchRequest(CamelModel):
+    """실시간 검색 요청. 결과는 저장하지 않는다."""
+
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    corp_code: CorpCode
+    display: int = Field(default=30, ge=1, le=50)
+
+
+class PinRequest(CamelModel):
+    """기사 고르기 요청. `item`은 실시간 검색이 돌려준 네이버 원본 항목 그대로다."""
+
+    corp_code: CorpCode
+    query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+    item: dict[str, Any]
+
+
+def _collectors():
+    """수집기 모듈을 불러온다. 없으면(agent 서버) 501."""
+    try:
+        from collectors import naver_news, news_live
+    except ImportError as e:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=NOT_SUPPORTED_MESSAGE) from e
+    return naver_news, news_live
+
+
+def _known_corp(corp_code: str) -> None:
+    """뉴스 수집 대상 회사인지. 아니면 422."""
+    try:
+        from parsers import news as parse
+    except ImportError as e:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=NOT_SUPPORTED_MESSAGE) from e
+    if corp_code not in parse.sources()["corps"]:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="뉴스 수집 대상 회사가 아닙니다.")
+
+
+@router.post("/live-search")
+def live_search(body: LiveSearchRequest) -> dict[str, Any]:
+    """네이버 뉴스를 그 자리에서 찾아 목록 언론사 기사만 문서 카드 모양으로 돌려준다(저장 안 함).
+    카드마다 고르기에 넘길 네이버 원본 항목을 `item`에 싣는다. 키가 없으면 503, 네이버 호출이 실패하면 502."""
+    naver_news, news_live = _collectors()
+    _known_corp(body.corp_code)
+    if naver_news.credentials() is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=NO_CREDENTIALS_MESSAGE)
+    try:
+        cards = news_live.search(body.query, body.corp_code, display=body.display)
+    except (naver_news.NaverNewsError, urllib.error.URLError, OSError, ValueError) as e:
+        logger.warning("네이버 실시간 검색 실패: corp=%s (%s)", body.corp_code, type(e).__name__)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=SEARCH_FAILED_MESSAGE) from e
+    items = []
+    for c in cards:
+        card = {k: v for k, v in c.items() if k != "raw"}
+        card["item"] = c.get("raw") or {}
+        items.append(card)
+    return {"items": items}
+
+
+@router.post("/pins")
+def pin(body: PinRequest, request: Request) -> dict[str, Any]:
+    """고른 기사의 네이버 원본을 적재 원본 폴더(`DATASYNC_DATA_DIR/raw`)에 저장하고 원문 페이지를 받는다. 판에는 다음 적재
+    배치에서 들어간다. 원본 폴더가 없는 서버는 501, 회사·주소·언론사가 맞지 않으면 422, 저장 실패는 502."""
+    _, news_live = _collectors()
+    _known_corp(body.corp_code)
+    data_dir = request.app.state.settings.datasync_data_dir
+    if not data_dir:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=NOT_SUPPORTED_MESSAGE)
+    try:
+        result = news_live.pin(body.item, body.corp_code, body.query, raw_dir=Path(data_dir) / "raw")
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
+    except (urllib.error.URLError, OSError) as e:
+        logger.warning("고른 기사 저장 실패: corp=%s (%s)", body.corp_code, type(e).__name__)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=PIN_FAILED_MESSAGE) from e
+    return {"articleId": result["articleId"], "selectedFile": result["selectedFile"], "page": result.get("page")}
