@@ -94,6 +94,7 @@ def test_tools_have_no_scope_arguments(server) -> None:
             return await c.list_tools()
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
+                          "search_documents_batch",
                           "read_uploaded_document", "build_chart", "search_news", "get_news_articles", "get_price_history",
                           "search_document_tables", "search_filing_tables", "list_note_tables",
                           "list_document_units", "get_document_unit", "find_in_document"}
@@ -221,6 +222,22 @@ def test_search_documents_reports_missing_and_mismatch(server) -> None:
     mismatch = {**SCOPE, **ids, "X-Scope-Allowed-Document-Keys": f"41={KEYS['41']},45={KEYS['45']}"}
     err = _error(_run(_call(server, "search_documents", {"query_embedding": QUERY}, mismatch)))
     assert err["code"] == "EMBED_MISMATCH" and err["documents"][0]["document_version_id"] == "45"
+
+
+def test_search_documents_batch_matches_single(server) -> None:
+    other = [-x for x in QUERY]
+    singles = [_run(_call(server, "search_documents", {"query_embedding": q})).structured_content for q in (QUERY, other)]
+    got = _run(_call(server, "search_documents_batch", {"query_embeddings": [QUERY, other]})).structured_content
+    assert got["results"] == [s["hits"] for s in singles] and got["results"][0]
+    assert got["missing_documents"] == singles[0]["missing_documents"]
+    earlier = {**SCOPE, "X-Scope-As-Of-Date": "2026-01-31"}
+    got = _run(_call(server, "search_documents_batch", {"query_embeddings": [QUERY]}, earlier)).structured_content
+    assert {h["document_version_id"] for h in got["results"][0]} == {"42"}
+    empty = {**SCOPE, "X-Scope-Allowed-Document-Ids": "", "X-Scope-Allowed-Document-Keys": ""}
+    got = _run(_call(server, "search_documents_batch", {"query_embeddings": [QUERY, other]}, empty)).structured_content
+    assert got["results"] == [[], []]
+    err = _error(_run(_call(server, "search_documents_batch", {"query_embeddings": [QUERY] * 33})))
+    assert err["code"] == "INVALID_QUERY"
 
 
 def test_get_document_table(server) -> None:

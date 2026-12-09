@@ -83,6 +83,7 @@ public class DataSyncResultHandler implements JobResultHandler {
         // 문서 일부만 실패하면 유효한 재무 판을 켠다. 경고·문서 목록 저장과 판 전환은 같은 트랜잭션이다.
         run.recordWarnings(warnings);
         run.recordDocuments(DataSyncJson.documentsJson(documents.history()));
+        run.recordReport(DataSyncJson.reportJson(map));
         if (keepCurrent) {
             log.warn("공시·IR 적재가 모두 실패해 지금 판을 유지한다: runId={}, dataVersionId={}", run.getId(), current.get().getId());
             return;
@@ -117,6 +118,7 @@ public class DataSyncResultHandler implements JobResultHandler {
         }
         run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), DataSyncWarnings.KEPT_UNCHANGED));
         run.recordDocuments(DataSyncJson.documentsJson(List.of()));
+        run.recordReport(DataSyncJson.reportJson(result));
         log.info("단계별 입력이 모두 같아 지금 판을 유지한다: runId={}, dataVersionId={}", run.getId(), current);
     }
 
@@ -149,6 +151,7 @@ public class DataSyncResultHandler implements JobResultHandler {
         List<DataVersionDocument> carried = versionDocumentRepository.findByDataVersionId(previous.getId());
         run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), null));
         run.recordDocuments(DataSyncJson.documentsJson(List.of()));
+        run.recordReport(DataSyncJson.reportJson(result));
         previous.deactivate();
         versionRepository.saveAndFlush(previous);
         DataVersion version = versionRepository.save(

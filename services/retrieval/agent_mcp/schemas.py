@@ -170,6 +170,12 @@ class DocumentHits(BaseModel):
     missing_documents: list[DocumentRef]
 
 
+class DocumentHitsBatch(BaseModel):
+    as_of_date: str
+    results: list[list[DocumentHit]]
+    missing_documents: list[DocumentRef]
+
+
 class DocumentCell(BaseModel):
     r: int
     c: int
