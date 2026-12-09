@@ -59,18 +59,26 @@ class SummaryControllerTest {
     }
 
     @Test
-    void 캔버스나_카드_목록이나_지시가_빠졌거나_빈_카드_ID면_400_C001() throws Exception {
+    void 캔버스나_카드_목록이_빠졌거나_빈_카드_ID면_400_C001() throws Exception {
+        // 지시(instruction)는 받지 않는다(#660, #663). 없어도 거절하지 않는다(아래 테스트)
         for (String body : List.of(
                 "{\"selectedCardIds\": [\"a\"], \"instruction\": \"x\"}",
                 "{\"canvasId\": 3, \"instruction\": \"x\"}",
                 "{\"canvasId\": 0, \"selectedCardIds\": [\"a\"], \"instruction\": \"x\"}",
-                "{\"canvasId\": 3, \"selectedCardIds\": [\" \"], \"instruction\": \"x\"}",
-                "{\"canvasId\": 3, \"selectedCardIds\": [\"a\"]}")) {
+                "{\"canvasId\": 3, \"selectedCardIds\": [\" \"], \"instruction\": \"x\"}")) {
             mvc.perform(start(body))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error.code").value("C001"));
         }
         verify(summaryService, never()).start(any(), any(), any());
+    }
+
+    @Test
+    void 지시_없이_시작해도_받는다() throws Exception {
+        when(summaryService.start(eq(7L), any(), anyString())).thenReturn(new SummaryStartResponse(11L, 21L));
+
+        mvc.perform(start("{\"canvasId\": 3, \"selectedCardIds\": [\"a\"]}"))
+                .andExpect(status().isAccepted());
     }
 
     @Test

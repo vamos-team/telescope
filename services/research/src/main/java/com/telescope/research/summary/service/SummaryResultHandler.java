@@ -120,10 +120,12 @@ public class SummaryResultHandler implements JobResultHandler {
             summary.set("cites", summary.arrayNode());
             dropped++;
         }
-        // 주장을 거르기 전 순번 → 남은 순번. 차트의 claimIndexes를 다시 매기는 데 쓴다
+        // 주장을 거르기 전 순번 → 남은 순번. 차트의 claimIndexes를 다시 매기는 데 쓴다.
+        // 결과 v2(#660, #663)는 주장이 없어 차트를 주장과 잇지 않는다(null을 넘긴다)
         List<Integer> survivors = new ArrayList<>();
         dropped += filterClaims(summary, kept, survivors, jobId);
-        int droppedCharts = SummaryCharts.check(summary, survivors, run.getAsOfDate());
+        boolean v2 = root.path("schemaVersion").asInt(1) >= 2;
+        int droppedCharts = SummaryCharts.check(summary, v2 ? null : survivors, run.getAsOfDate());
 
         String body = text(summary.get("body"));
         Matcher m = BODY_CITE.matcher(body == null ? "" : body);

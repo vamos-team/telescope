@@ -310,13 +310,13 @@ public class PythonAiClientStub implements PythonAiClient {
     }
 
     /**
-     * 계약(docs/ai/agent-summary.md 7.3) 모양의 가짜 정리 결과(#630). job-shell 가짜 모드({@code fake_summary_result})와 같은
-     * 규칙으로, 뉴스·정리 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만든다(발행일은 기준 시점). 그래서 research의 cite 재확인을 통과한다.
+     * 계약 v2(정리 Agent 재설계 #660, #663) 모양의 가짜 정리 결과. job-shell 가짜 모드({@code fake_summary_result})와 같은
+     * 규칙으로, 뉴스·정리·애널리스트 의견 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 문장을 본문에 쓴다(발행일은
+     * 기준 시점). 그래서 research의 cite 재확인을 통과한다. 주장 목록은 없다.
      */
     static Map<String, Object> fakeSummaryResult(SummaryRequest request) {
         Map<Object, Map<String, Object>> cards = new LinkedHashMap<>();
         request.canvas().cards().forEach(c -> cards.put(c.get("id"), c));
-        List<Map<String, Object>> claims = new ArrayList<>();
         List<Map<String, Object>> cites = new ArrayList<>();
         List<Map<String, Object>> skipped = new ArrayList<>();
         StringBuilder body = new StringBuilder();
@@ -324,6 +324,10 @@ public class PythonAiClientStub implements PythonAiClient {
             Map<String, Object> card = cards.getOrDefault(id, Map.of());
             if ("summary".equals(card.get("kind"))) {
                 skipped.add(Map.of("cardId", id, "reason", "SUMMARY_NOT_SUPPORTED"));
+                continue;
+            }
+            if ("analyst_view".equals(card.get("kind"))) {
+                skipped.add(Map.of("cardId", id, "reason", "ANALYST_VIEW_NOT_SUPPORTED"));
                 continue;
             }
             if ("doc".equals(card.get("kind")) && String.valueOf(card.get("docId")).startsWith("news:")) {
@@ -336,15 +340,13 @@ public class PythonAiClientStub implements PythonAiClient {
                 continue;
             }
             String cite = "[" + tableId + "#r" + rows.get(0) + "c" + cols.get(0) + "]";
-            String text = "고른 표 카드 " + (claims.size() + 1) + "의 첫 셀(가짜 주장)";
-            claims.add(Map.of("text", text, "cites", List.of(cite)));
+            String text = "고른 표 카드 " + (cites.size() + 1) + "의 첫 셀(가짜 정리)";
             cites.add(Map.of("cite", cite, "cardId", id, "label", "고른 표 카드의 첫 셀", "source", "공시",
                     "publishedDate", request.asOfDate().toString()));
             body.append(text).append(' ').append(cite).append(". ");
         }
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("title", "가짜 정리");
-        summary.put("claims", claims);
         summary.put("body", body.isEmpty() ? FAKE_NOTICE : body.toString().strip());
         summary.put("gaps", List.of(FAKE_NOTICE));
         summary.put("cites", cites);
@@ -364,7 +366,7 @@ public class PythonAiClientStub implements PythonAiClient {
         meta.put("promptHash", "fake");
         meta.put("warnings", List.of(FAKE_NOTICE));
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schemaVersion", 1);
+        result.put("schemaVersion", 2);
         result.put("summary", summary);
         result.put("meta", meta);
         return result;

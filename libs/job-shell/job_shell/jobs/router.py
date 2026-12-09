@@ -157,19 +157,19 @@ class CardPlanJobRequest(CamelModel):
 
 
 # 정리 입력 상한(docs/ai/agent-summary.md 7.2). research가 먼저 400으로 거르고, 여기서 한 번 더 막는다
-SUMMARY_INSTRUCTION_MAX = 2000
 SUMMARY_CARDS_MAX = 50
 
 
 class SummaryJobRequest(CamelModel):
     """정리(SUMMARY) 요청(#630). 계약은 docs/backend/ai-contract.md 2.18, 설계는 docs/ai/agent-summary.md 7장.
 
-    기준 시점·허용 문서·판은 JobContext로 고정한다. `instruction`은 payload에만 있고 범위를 바꾸지 못한다.
+    기준 시점·허용 문서·판은 JobContext로 고정한다. `instruction`은 정리 Agent 재설계(#660, #663)로 받지 않는다.
+    예전 요청이 보내도 거절하지 않고 payload에 그대로 두며 agent는 읽지 않는다.
     고른 카드는 모두 캔버스 스냅샷에 있어야 한다(agent가 고른 카드만 펼친다)."""
 
     summary_run_id: NonEmptyStr
     as_of_date: date
-    instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=SUMMARY_INSTRUCTION_MAX)]
+    instruction: str | None = None
     selected_card_ids: list[NonEmptyStr] = Field(min_length=1, max_length=SUMMARY_CARDS_MAX)
     data_version: DataVersionRef | None = None
     allowed_documents: list[AllowedDocument] = Field(default_factory=list)

@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 INVALID_RESULT_MESSAGE = "결과 형식이 올바르지 않습니다."
 SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
+# 작업 종류별로 더 받는 버전. 정리 결과 v2(#660, #663)는 주장 목록(claims)이 없다. 예전 v1도 계속 받는다
+SCHEMA_VERSIONS_BY_TYPE: dict[JobType, frozenset[int]] = {JobType.SUMMARY: frozenset({1, 2})}
 
 # 작업 종류별 반환 필수 키와 타입. 자료 준비는 저장하면서 확인한다(`prepared.py`)
 REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
@@ -74,7 +76,8 @@ def check_result(job_type: JobType, result: Any) -> str | None:
     wrong = [key for key, expected in fields.items() if type(result[key]) is not expected]
     if wrong:
         return "타입이 다른 키: " + ", ".join(wrong)
-    if "schemaVersion" in fields and result["schemaVersion"] not in SUPPORTED_SCHEMA_VERSIONS:
+    versions = SCHEMA_VERSIONS_BY_TYPE.get(job_type, SUPPORTED_SCHEMA_VERSIONS)
+    if "schemaVersion" in fields and result["schemaVersion"] not in versions:
         return "지원하지 않는 schemaVersion"
     extra = EXTRA_CHECKS.get(job_type)
     return extra(result) if extra else None
