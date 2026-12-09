@@ -104,7 +104,7 @@ JSON Schema는 `services/retrieval/viz/chart_spec.schema.json`(snake_case)이고
 
 ## 6. agent 연결
 
-- **정리 Agent(#316)** [제안]: 결과 시각화는 `build_chart`가 준 스펙을 그대로 싣는다. 숫자를 LLM이 다시 쓰지 않고, 해석 글에 인용하는 숫자는 점의 `cites`를 단다.
+- **정리 에이전트(`SUMMARY`, #627)** [현재]: 결과의 `summary.charts[]`(최대 2개)에 `build_chart`가 준 스펙을 싣는다([agent-summary.md](agent-summary.md) 6장 ⑤, 7.3). LLM은 코드가 만든 허용 목록(고른 카드의 회사·계정·기간)에서 프리셋을 고르기만 하고 숫자를 쓰지 않는다. 단위는 `eok`, 기간은 근거 범위로 자르고, 화면 HTTP와 같은 camelCase로 바꿔 싣는다.
 - **검토 Agent** [현재, #454]: 대시보드 카드(`v2:{kind}:{company}:{period}:{basis}:{unit}`)의 kind가 4장에 있으면 `build_chart`로 다시 계산해 근거 줄(`[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`, 기간 라벨은 `labels` 원문)로 읽는다. 4장 밖 패널만 `DASH_NOT_SUPPORTED`로 건너뛴다. 세부는 agent-analysis.md 6장 ①.
 
 ## 7. 남은 일 [후속]

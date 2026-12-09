@@ -93,7 +93,7 @@ QUEUED ──▶ RUNNING ──▶ SUCCEEDED
 2. 트랜잭션 밖: `PythonAiClient.startXxx` 호출
 3. 트랜잭션 2: 성공하면 `markStarted`, 실패하면 `markFailed`
 
-분석·질문 생성·카드 구성·평가(analysis, prediction, cardplan, #64, #527, #289):
+분석·질문 생성·카드 구성·평가·정리(analysis, prediction, cardplan, summary, #64, #527, #289, #630):
 
 1. 트랜잭션 1: 대상(실행 기록) 저장, `create`, `queueStartRequest`를 함께 커밋
 2. 커밋한 뒤 `send`. ai가 응답하며 거절하면 `FAILED`, 응답을 못 받았거나 접수 번호를 저장하지 못하면 `QUEUED`로 두고 다음 `getJob` 때 다시 보낸다(아래 D7)
@@ -302,7 +302,7 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 
 - 저장한 요청은 시작(접수)되거나 실패로 끝나면 지운다. 접수된 뒤에는 다시 보낼 일이 없고, 캔버스 카드가 담겨 크다.
 - 저장한 요청을 읽지 못하면(배포로 요청 record의 필드 타입이 바뀜 등) ai를 부르지 않고 "작업 요청을 읽지 못해 시작하지 못했습니다."로 `FAILED`가 된다. 보내지 않았으니 접수되지 않은 것이 확실하고, 다시 보내도 같은 이유로 실패하기 때문이다. 처음에는 읽기 실패도 "응답 못 받음"으로 처리돼 `QUEUED`에 계속 남았다(PR #269 리뷰). 모르는 필드는 Jackson 3 기본값이 무시라 읽기 실패가 아니다.
-- 요청을 둘 수 있는 것은 아직 접수되지 않은 작업(QUEUED, 접수 번호 없음)뿐이고, 작업 종류와 요청 형식이 맞아야 한다(분석 `AnalysisRequest`, 질문 생성 `PredictionRequest`, 카드 구성 `CardPlanRequest`, 평가 `EvaluationRequest`).
+- 요청을 둘 수 있는 것은 아직 접수되지 않은 작업(QUEUED, 접수 번호 없음)뿐이고, 작업 종류와 요청 형식이 맞아야 한다(분석 `AnalysisRequest`, 질문 생성 `PredictionRequest`, 카드 구성 `CardPlanRequest`, 평가 `EvaluationRequest`, 정리 `SummaryRequest`).
 - #214(작업 대기열 Kafka 전환)가 끝나면 시작 요청이 아웃박스 메시지가 되어 이 방식을 대체한다.
 
 #### 실제 연결 확인 (#270)
@@ -341,6 +341,7 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | 질문 생성 | 바탕 분석을 한 캔버스의 보기 권한 이상. 질문 생성 실행에는 캔버스가 없어 바탕 분석(`AnalysisService.canvasIdOf`)에서 찾는다 | `PredictionJobAccessPolicy`(#219) |
 | 프롬프트 카드 구성 | 카드 구성 실행 캔버스의 보기 권한 이상. 실행이 없으면 `A004` | `CardPlanJobAccessPolicy`(#527) |
 | 예측 평가 | 바탕 분석을 한 캔버스의 보기 권한 이상(질문 생성과 같다). 실행이 없으면 `A004` | `EvaluationJobAccessPolicy`(#289) |
+| 정리 | 정리 실행 캔버스의 보기 권한 이상. 실행이 없으면 `A004` | `SummaryJobAccessPolicy`(#630) |
 | 규칙이 없는 종류 | 아무도 볼 수 없다(`403 A004`) | 모르면 막는다 |
 
 - 관리자라도 캔버스 기준 작업은 캔버스 권한이 있어야 본다. 캔버스에는 관리자 예외가 없다(`api-spec.md` 4장).

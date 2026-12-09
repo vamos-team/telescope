@@ -102,6 +102,14 @@ export function promptProgressMessage(jobStatus: string | null, elapsedSec: numb
   return "카드 배치안을 마무리하는 중… (잠시만 기다려 주세요)";
 }
 
+/** AI 정리 진행 문구(#628). 카드 구성과 같은 자리에 보인다 */
+export function summaryProgressMessage(jobStatus: string | null, elapsedSec: number): string {
+  if (jobStatus === "QUEUED") return "정리 요청을 순서대로 준비하는 중…";
+  if (elapsedSec < 10) return "고른 근거 카드를 읽는 중…";
+  if (elapsedSec < 28) return "주장과 정리 본문을 쓰고 근거를 확인하는 중…";
+  return "정리를 마무리하는 중… (잠시만 기다려 주세요)";
+}
+
 /**
  * 분석 화면 낡음 배너 문구. 캔버스가 바뀌었거나 결과의 기준 시점이 지금 페이지와 다르면(#617) 문구를 돌려주고,
  * 화면은 같은 배너 하나에 업데이트 · 새로 분석하기를 붙인다. 낡지 않았으면 null.

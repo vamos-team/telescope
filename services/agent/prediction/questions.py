@@ -84,6 +84,33 @@ class QuestionDraft(BaseModel):
     questions: list[Question] = Field(min_length=1, max_length=8)
 
 
+class Rewrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(default="", max_length=TITLE_MAX)
+    summary: str = ""
+    sections: list[Section] = []
+    questions: list[Question] = []
+
+
+REWRITE_PROMPT = """아래 항목은 근거 확인을 통과하지 못했다. 이 항목만 고쳐 쓴다.
+- cite에는 citable에 있는 ID만 쓴다.
+- 숫자는 그 항목이 인용한 근거에 적힌 값을 부호·단위 그대로 쓰고, 근거에 없으면 숫자 없이 쓴다.
+- questions와 sections에는 걸린 항목만 받은 순서대로 같은 개수로 담는다. title과 summary는 걸린 경우에만 채운다.
+
+걸린 항목: """
+
+
+def rewrite_failed(context: dict[str, Any], draft: QuestionDraft, failed: dict[str, Any], llm: LLM) -> Rewrite:
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+        {"role": "assistant", "content": draft.model_dump_json()},
+        {"role": "user", "content": REWRITE_PROMPT + json.dumps(failed, ensure_ascii=False)},
+    ]
+    return Rewrite.model_validate(llm(messages, Rewrite.model_json_schema()))
+
+
 def generate_questions(context: dict[str, Any], llm: LLM) -> QuestionDraft:
     """모양이 틀리면 오류를 알려 한 번 다시 부르고, 또 틀리면 PipelineError."""
     messages = [

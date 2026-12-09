@@ -40,6 +40,11 @@ public interface PythonAiClient {
     JobStartResponse startEvaluation(EvaluationRequest request);
 
     /**
+     * 정리 작업을 시작한다(#630). 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다.
+     */
+    JobStartResponse startSummary(SummaryRequest request);
+
+    /**
      * 재무 데이터 적재 작업(DART 수집 → 새 DuckDB 파일)을 시작한다(#135).
      */
     JobStartResponse startDataSync(DataSyncRequest request);

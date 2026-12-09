@@ -8,6 +8,8 @@
 >
 > 질문(`PREDICTION`) 단계의 자세한 설계와 예측모델(Jupeter-v1.1)은 [agent-prediction.md](agent-prediction.md)(#273)에 있다. 이 문서와 다르면 그 문서가 맞다.
 >
+> 같은 agent 서버에 붙는 다른 작업 종류는 문서가 따로 있다: 카드 구성(`CARD_PLAN`)은 [agent-card-plan.md](agent-card-plan.md), 예측 평가(`EVALUATION`)는 [agent-evaluation.md](agent-evaluation.md), 정리 에이전트(`SUMMARY`, #627)는 [agent-summary.md](agent-summary.md). 정리 에이전트는 캔버스에서 고른 근거 카드와 사용자 지시로 주장 목록과 정리 본문(AI 정리 카드)을 만들고, 이 문서의 검토·질문 흐름과는 독립이다. 등록은 모두 `prediction.register:register` 하나가 한다(실제 모드 등록 목록과 순서는 [agent-prediction.md](agent-prediction.md) 5장 끝, 정리 에이전트의 실제 모드 조건은 [agent-summary.md](agent-summary.md) 14장).
+>
 > 지켜야 할 원칙(루트 `AGENTS.md` 4장): 기준 시점 이전 자료만 쓴다. 필터 결과가 비어도 전체로 되돌아가지 않는다.
 > 숫자는 코드로 계산하고 LLM이 새 숫자를 만들지 않는다.
 

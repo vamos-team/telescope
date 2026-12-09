@@ -9,6 +9,7 @@
 import logging
 import os
 import re
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from job_shell.jobs.pipeline import JobContext, PipelineError
 from pydantic import BaseModel, Field
 
 from prediction.model_client import ModelServerClient
-from prediction.questions import LLM, Question, Report, generate_questions
+from prediction.questions import LLM, Question, QuestionDraft, Report, generate_questions, rewrite_failed
 from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, PredictionInput, PredictionOutput, SourceType
 from prediction.signals import ACCOUNT_NAMES, build_report, bypass_report, llm_view
 
@@ -34,6 +35,8 @@ BYPASS_MAX_CHUNKS = MAX_CHUNKS
 # ponytail: 문장 수 상한. 문장 길이가 크게 늘면 글자 수 예산으로 바꾼다
 LLM_MAX_CHUNKS = 400
 REPORT_OTHER_PENALTY_DAYS = 50
+# 첫 생성이 이보다 오래 걸리면 작업 시간 제한을 넘지 않게 다시 쓰기를 건너뛴다
+REWRITE_AFTER_AT_MOST_SECONDS = 150.0
 
 Predict = Callable[[PredictionInput], PredictionOutput]
 # 모델에 넣지 않고 LLM 인용 가능 목록(citable)에만 넣는 조각 종류: DART 공시 본문·주석(#497)
@@ -571,6 +574,44 @@ def unsupported(text: str, allowed: set[Num]) -> bool:
     )
 
 
+_NOT_A_VALUE_RE = re.compile(
+    r"(?<![\d.,A-Za-z])(?:"
+    r"[3-6]G(?![A-Za-z])"
+    r"|(?:[2-9]\s?개?사|\d{1,2}\s?위)(?=$|[^가-힣]|의|가|는|은|를|와|과|도|간|에|로|중|권)"
+    r")"
+)
+_HALF_FISCAL_RE = re.compile(r"(?<![A-Za-z\d])(?:FY|[12]H)\s?(\d{4}|\d{2})(?!\d)")
+
+
+_GLUED_AFTER_UNIT_RE = re.compile(r"(?<=\d)(\s?(?:십억원|백만원|천원|만원|억원|조원|원|%p|%|배))(?=보다|보단|대비|였|인|입|임|처럼|만큼)")
+_BASE_PERIOD_RE = re.compile(r"(?:\d{4}Q[1-4]|[1-4]Q\d{2}|(?:\d{4}|\d{2})\s*년(?:\s*[1-4]\s*분기)?|[1-4]\s*분기)(?=\s*(?:보다|대비))")
+
+
+_NEXT_VALUE_PERIOD_RE = re.compile(r"(?<=으로)\s+(?=(?:\d{4}Q[1-4]|[1-4]Q\d{2}|(?:\d{4}|\d{2})\s*년(?:\s*[1-4]\s*분기)?)\s*\d)")
+
+
+_ARROW_UNIT_RE = re.compile(r"(\d)(\s*→\s*(?:[1-4]Q\d{2}\s+)?[+\-−△]?\d[\d,]*(?:\.\d+)?\s?(십억원|백만원|천원|만원|억원|조원|원|%p|%|배))")
+
+
+def _normalize(text: str) -> str:
+    """예상 질문 검사에서만 쓴다. 수치가 아닌 표현과 비교 기준 기간(2024년보다)을 지우고,
+    FY26·1H25는 연도로 바꾸고, 단위에 붙은 말(원보다)은 띄우고, 뒤 숫자의 기간 앞은 끊고,
+    `7.8 → 141.4십억원`의 앞 값에도 단위를 붙인다."""
+    text = _HALF_FISCAL_RE.sub(lambda m: f"{2000 + int(m[1]) % 100}년", text)
+    text = _GLUED_AFTER_UNIT_RE.sub(r"\1 ", _BASE_PERIOD_RE.sub("", text))
+    text = _NEXT_VALUE_PERIOD_RE.sub(", ", text)
+    text = _ARROW_UNIT_RE.sub(r"\1\3\2", text)
+    return _NOT_A_VALUE_RE.sub(" ", text)
+
+
+def _numbers(text: str) -> set[Num]:
+    return numbers(_normalize(text))
+
+
+def _unsupported(text: str, allowed: set[Num]) -> bool:
+    return unsupported(_normalize(text), allowed)
+
+
 def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """인용할 수 없는 cite를 빼고, 근거에 없는 숫자가 든 글을 비운다. 근거를 모두 잃은 질문은 뺀다."""
     kept, dropped_cites, blanked, dropped_questions = [], 0, [], 0
@@ -580,16 +621,16 @@ def check_questions(questions: list[Question], citable: dict[str, str]) -> tuple
         if not cites:
             dropped_questions += 1
             continue
-        allowed = set().union(*(numbers(citable[c]) for c in cites))
-        if unsupported(q.q, allowed):
+        allowed = set().union(*(_numbers(citable[c]) for c in cites))
+        if _unsupported(q.q, allowed):
             blanked.append(f"questions[{i}].q")
             dropped_questions += 1
             continue
         topic, why = q.topic, q.why
-        if unsupported(topic, allowed):
+        if _unsupported(topic, allowed):
             blanked.append(f"questions[{i}].topic")
             topic = ""
-        if unsupported(why, allowed):
+        if _unsupported(why, allowed):
             blanked.append(f"questions[{i}].why")
             why = ""
         kept.append({"topic": topic, "tags": q.tags, "q": q.q, "why": why, "level": q.level, "cite": cites})
@@ -604,24 +645,78 @@ def check_report(report: Report, citable: dict[str, str]) -> tuple[dict[str, Any
     """
     blanked: list[str] = []
     dropped_cites = 0
-    every = set().union(*(numbers(t) for t in citable.values()))
+    every = set().union(*(_numbers(t) for t in citable.values()))
     title, summary = report.title, report.summary
-    if unsupported(title, every):
+    if _unsupported(title, every):
         blanked.append("report.title")
         title = ""
-    if unsupported(summary, every):
+    if _unsupported(summary, every):
         blanked.append("report.summary")
         summary = ""
     sections = []
     for i, sec in enumerate(report.sections):
         cites = [c for c in dict.fromkeys(sec.cite) if c in citable]
         dropped_cites += len(sec.cite) - len(cites)
-        allowed = set().union(*(numbers(citable[c]) for c in cites)) if cites else set()
-        if not cites or unsupported(sec.heading, allowed) or unsupported(sec.body, allowed):
+        allowed = set().union(*(_numbers(citable[c]) for c in cites)) if cites else set()
+        if not cites or _unsupported(sec.heading, allowed) or _unsupported(sec.body, allowed):
             blanked.append(f"report.sections[{i}]")
             continue
         sections.append({"heading": sec.heading, "body": sec.body, "cite": cites})
     return {"title": title, "summary": summary, "sections": sections}, blanked, dropped_cites
+
+
+def _question_ok(q: Question, citable: dict[str, str]) -> bool:
+    _, checks = check_questions([q], citable)
+    return not checks["droppedQuestions"] and not checks["blankedTexts"]
+
+
+def _section_ok(report: Report, section: Any, citable: dict[str, str]) -> bool:
+    checked, _, _ = check_report(report.model_copy(update={"sections": [section]}), citable)
+    return bool(checked["sections"])
+
+
+def repair_draft(context: dict[str, Any], draft: QuestionDraft, citable: dict[str, str], llm: LLM) -> QuestionDraft:
+    """검사에 걸린 항목만 한 번 다시 쓰게 해, 통과한 것만 바꿔 넣는다. 실패하면 원래 초안을 돌려준다."""
+    report = draft.report
+    bad_questions = [i for i, q in enumerate(draft.questions) if not _question_ok(q, citable)]
+    bad_sections = [i for i, s in enumerate(report.sections) if not _section_ok(report, s, citable)]
+    _, blanked, _ = check_report(report, citable)
+    bad_heads = [name for name in ("title", "summary") if f"report.{name}" in blanked]
+    if not (bad_questions or bad_sections or bad_heads):
+        return draft
+
+    no_cite = sum(not any(c in citable for c in draft.questions[i].cite) for i in bad_questions)
+    log.info("예상 질문 검사에 걸림: 질문 %d(근거 없음 %d, 숫자 %d), 절 %d, 제목·요지 %d",
+             len(bad_questions), no_cite, len(bad_questions) - no_cite, len(bad_sections), len(bad_heads))
+    failed = {
+        "questions": [draft.questions[i].model_dump() for i in bad_questions],
+        "sections": [report.sections[i].model_dump() for i in bad_sections],
+        **{name: getattr(report, name) for name in bad_heads},
+    }
+    try:
+        new = rewrite_failed(context, draft, failed, llm)
+    except Exception as e:
+        log.warning("예상 질문 다시 쓰기 실패: %s", type(e).__name__)
+        return draft
+
+    questions, sections = list(draft.questions), list(report.sections)
+    fixed = 0
+    if len(new.questions) == len(bad_questions):
+        for i, q in zip(bad_questions, new.questions):
+            if _question_ok(q, citable):
+                questions[i], fixed = q, fixed + 1
+    if len(new.sections) == len(bad_sections):
+        for i, s in zip(bad_sections, new.sections):
+            if _section_ok(report, s, citable):
+                sections[i], fixed = s, fixed + 1
+    every = set().union(*(_numbers(t) for t in citable.values()))
+    heads = {n: v for n in bad_heads if (v := getattr(new, n)) and not _unsupported(v, every)}
+    log.info("예상 질문 다시 쓰기로 살린 항목: %d/%d", fixed + len(heads),
+             len(bad_questions) + len(bad_sections) + len(bad_heads))
+    return draft.model_copy(update={
+        "questions": questions,
+        "report": report.model_copy(update={"sections": sections, **heads}),
+    })
 
 
 # ---------- 전체
@@ -696,13 +791,18 @@ def run_prediction(
         "assumptions": [{k: x[k] for k in ("tag", "name", "value", "period", "cite")} for x in assumptions],
         "citable": [{"cite": k, "label": v} for k, v in citable.items()],
     }
+    started = time.monotonic()
     draft = generate_questions(context, llm)
+    if time.monotonic() - started <= REWRITE_AFTER_AT_MOST_SECONDS:
+        draft = repair_draft(context, draft, citable, llm)
     questions, checks = check_questions(draft.questions, citable)
     if not questions:
         raise PipelineError("근거가 확인된 질문을 만들지 못했습니다.")
     report, report_blanked, report_dropped = check_report(draft.report, citable)
     checks["blankedTexts"] += report_blanked
     checks["droppedCites"] += report_dropped
+    log.info("예상 질문에서 지운 항목: 질문 %d, 글 %d, 근거 %d",
+             checks["droppedQuestions"], len(checks["blankedTexts"]), checks["droppedCites"])
 
     return {
         "schemaVersion": RESULT_SCHEMA_VERSION,

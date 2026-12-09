@@ -262,6 +262,22 @@ class CanvasMultiPodRealtimeTest {
     }
 
     @Test
+    void 한_파드에_보낸_보고_있는_영역을_다른_파드의_구독자가_받는다() throws Exception {
+        StompSession onA = connect(podA, editor);
+        subscribe(onA, topic("viewports"));
+        BlockingQueue<Map<String, Object>> onB = subscribe(connect(podB, viewer), topic("viewports"));
+        awaitSubscribers(podA, topic("viewports"), 1);
+        awaitSubscribers(podB, topic("viewports"), 1);
+
+        onA.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 10.0, "y", 20.0, "width", 800.0, "height", 450.0));
+
+        Map<String, Object> received = onB.poll(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertThat(received).isNotNull();
+        assertThat(((Map<?, ?>) received.get("user")).get("id")).isEqualTo(editor.intValue());
+        assertThat(received).containsEntry("width", 800.0).containsEntry("height", 450.0);
+    }
+
+    @Test
     void 접속자는_모든_파드를_합쳐_보고_한_사람이_두_파드에_있으면_마지막_창이_닫힐_때만_나간다() throws Exception {
         // owner는 A에서 접속자를 본다
         BlockingQueue<Map<String, Object>> ownerSees = subscribe(connect(podA, owner), topic("presence"));

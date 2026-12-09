@@ -1,0 +1,159 @@
+// #628 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { PLAN_EXAMPLE, STELLA_GREETING, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { EXTERNAL_AI_STELLA_NOTICE } from "../../sync/config";
+import appSource from "../../App.vue?raw";
+import barSource from "../CanvasPromptBar.vue?raw";
+import chipsSource from "../SelectionChips.vue?raw";
+
+const css = (path: string) => readFileSync(new URL(`../../styles/${path}`, import.meta.url), "utf8");
+const base = { busy: false, mode: "plan" as const, jobStatus: null, elapsedSec: 0, quarter: "2026년 1분기", feedback: null, result: null, recommend: recommendPrompt(0) };
+
+describe("고른 카드에 맞춘 추천", () => {
+  it("카드를 고르지 않았으면 카드 구성을 권하고 인사말을 한다", () => {
+    expect(recommendPrompt(0)).toEqual({ mode: "plan", text: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" });
+    expect(STELLA_GREETING).toBe("무엇을 도와드릴까요?");
+  });
+
+  it("근거로 쓸 카드를 골랐으면 AI 정리를 권하고 문장을 채운다", () => {
+    expect(recommendPrompt(2)).toEqual({ mode: "summary", text: "고른 카드 2장의 주장과 내용을 정리해 줘", say: "고른 카드 2장을 정리해 드릴까요?", runAs: "Enter를 누르면 AI 정리로 실행해요" });
+  });
+
+  it("다시 생성으로 열면 지난 지시를 채우고 근거가 바뀌었다고 말한다", () => {
+    expect(recommendPrompt(3, "세 줄로")).toMatchObject({ mode: "summary", text: "세 줄로", say: "근거가 바뀌었어요. 근거 카드 3장으로 다시 정리할까요?" });
+    expect(recommendPrompt(3, "").text).toBe("근거 카드 3장의 주장과 내용을 다시 정리해 줘");
+  });
+});
+
+describe("말풍선의 말", () => {
+  it("평소에는 추천을 말하고 어떤 기능으로 실행되는지 덧붙인다", () => {
+    expect(stellaSay(base)).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요" });
+    expect(stellaSay({ ...base, mode: "summary", recommend: recommendPrompt(2) })).toEqual({ tone: "ask", text: "고른 카드 2장을 정리해 드릴까요?", sub: "Enter를 누르면 AI 정리로 실행해요" });
+    expect(stellaSay({ ...base, notice: "AI 정리는 준비 중이에요. 지금은 카드 구성으로 실행해요" }).sub).toContain("준비 중");
+  });
+
+  it("실행 중에는 기능에 맞는 진행 문구와 기준 시점 · 경과 시간을 말한다", () => {
+    expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED" })).toMatchObject({ tone: "busy", text: "카드 구성 요청을 순서대로 준비하는 중…", sub: "기준: 2026년 1분기 · 0초" });
+    expect(stellaSay({ ...base, busy: true, mode: "summary", jobStatus: "RUNNING", elapsedSec: 3 }).text).toBe("고른 근거 카드를 읽는 중…");
+  });
+
+  it("실패 · 빈 결과 · 결과 안내도 말풍선으로 말하고, 진행 중 > 실패 > 결과 > 추천 순으로 고른다", () => {
+    const result = { summary: "카드 3장을 자동 배치했습니다.", reasons: [{ label: "A → B", reason: "대조" }] };
+    expect(stellaSay({ ...base, feedback: { kind: "error", text: "서버에 연결할 수 없습니다." }, result })).toEqual({ tone: "error", text: "서버에 연결할 수 없습니다.", retry: "다시 시도" });
+    expect(stellaSay({ ...base, feedback: { kind: "error", text: "저장 실패" }, retryLabel: "다시 저장" }).retry).toBe("다시 저장");
+    expect(stellaSay({ ...base, feedback: { kind: "empty", text: "자료를 찾지 못했습니다." } })).toEqual({ tone: "warn", text: "자료를 찾지 못했습니다.", retry: undefined });
+    expect(stellaSay({ ...base, result })).toEqual({ tone: "info", text: "카드 3장을 자동 배치했습니다.", lines: result.reasons });
+    expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", feedback: { kind: "error", text: "x" }, result }).tone).toBe("busy");
+  });
+});
+
+describe("입력창 동작", () => {
+  it("입력창 안에 안내 문구를 두지 않고, 바탕을 눌러도 접히지 않으며, Esc와 × 버튼으로만 닫힌다", () => {
+    expect(barSource).not.toMatch(/placeholder|cpbar-ghost|pointerdown/);
+    // ×는 입력창 밖 오른쪽(App), stella 그림은 입력창 왼쪽에 나란히 둔다
+    expect(barSource).not.toMatch(/cpbar-x|AI 입력창 닫기/);
+    expect(appSource).toContain('<button type="button" class="prompt-x" aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="closePrompt(true)">');
+    const row = appSource.slice(appSource.indexOf('class="prompt-row"'));
+    expect(row.indexOf('class="prompt-star"')).toBeLessThan(row.indexOf("<CanvasPromptBar"));
+    expect(row.indexOf("<CanvasPromptBar")).toBeLessThan(row.indexOf('class="prompt-x"'));
+    expect(css("domains/workspace.css")).toMatch(/\.prompt-row \{[^}]*grid-template-columns: 52px minmax\(0, 620px\) 52px;/s);
+    expect(barSource).toMatch(/if \(e\.key === "Escape"\) \{[\s\S]*?emit\("close", true\);/);
+    expect(barSource).toMatch(/if \(e\.key === "Enter" && !e\.shiftKey && !e\.isComposing\) \{[\s\S]*?emit\("submit"\)/);
+    // 입력창 아래에 안내 줄을 두지 않는다. 입력칸은 말풍선의 말로 설명된다
+    expect(barSource).toContain(':aria-describedby="describedBy"');
+    expect(appSource).toContain('described-by="stella-say"');
+    expect(appSource + barSource + css("domains/workspace.css")).not.toMatch(/prompt-note|prompt-ai-note|cpbar-note/);
+  });
+
+  it("외부 AI 전송 안내는 말풍선이 같은 브라우저에서 처음 한 번만 말한다(정리 · 카드 구성 모두, 저장소를 못 써도 동작)", () => {
+    // 한 번만 말하므로 어느 기능으로 처음 열든 두 기능의 전송 항목(입력한 문장, 고른 카드 내용 · 메모)을 모두 알린다
+    expect(EXTERNAL_AI_STELLA_NOTICE).toBe("입력한 문장과 고른 카드 내용 · 메모는 외부 AI 서비스(OpenAI)로 전송돼요.");
+    // 추천을 말할 때(실행 전)만 덧붙이고, 안내할 것이 없으면 note를 두지 않는다
+    expect(stellaSay({ ...base, aiNote: EXTERNAL_AI_STELLA_NOTICE })).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요", note: EXTERNAL_AI_STELLA_NOTICE });
+    expect(stellaSay(base)).not.toHaveProperty("note");
+    expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", aiNote: EXTERNAL_AI_STELLA_NOTICE })).not.toHaveProperty("note");
+    // 한 번 알리면 기록해 다시 띄우지 않는다
+    localStorage.removeItem("telescope-stella-ai-note");
+    expect(aiNoteSeen()).toBe(false);
+    markAiNoteSeen();
+    expect(aiNoteSeen()).toBe(true);
+    // 저장소가 막혀 있어도 던지지 않는다(알리지 않은 것으로 봄)
+    const real = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new Error("blocked"); } });
+    try { expect(aiNoteSeen()).toBe(false); expect(() => markAiNoteSeen()).not.toThrow(); }
+    finally { Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: real }); }
+    // 화면: 말한 순간 기록하고, 그 입력창이 닫힐 때까지는 계속 보인다
+    expect(appSource).toContain("aiNote: aiNoteDue.value ? EXTERNAL_AI_STELLA_NOTICE : undefined,");
+    expect(appSource).toContain("watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });");
+    expect(appSource).toContain("watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false; });");
+    expect(appSource).toContain('<small v-if="stella.note" class="stella-note">{{ stella.note }}</small>');
+  });
+
+  it("추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다", () => {
+    const calls: number[][] = [];
+    caretToEnd({ value: "고른 카드 2장의 주장과 내용을 정리해 줘", setSelectionRange: (a, b) => calls.push([a, b]) });
+    expect(calls).toEqual([[23, 23]]);
+    expect(barSource).not.toMatch(/\.select\(\)|selectAll/);
+    expect(barSource).toMatch(/el\.focus\(\);\s*caretToEnd\(el\);/);
+    expect(appSource).not.toMatch(/focusBox\(true\)/);
+  });
+
+  it("stella는 말풍선으로 말하고 진행 · 결과 토스트를 따로 띄우지 않는다", () => {
+    expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
+    expect(appSource).not.toMatch(/v-else-if="promptResult"|ph-ask|promptAsk/);
+    // 위에서부터 고른 카드 목록 → 말풍선(가운데) → [stella · 입력창 · 닫기]
+    const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'));
+    const order = ['<SelectionChips v-if="showPicked"', 'id="stella-say"', 'class="prompt-row"'].map((k) => layer.indexOf(k));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThan(0);
+    expect(css("domains/workspace.css")).toMatch(/\.stella-say \{[^}]*text-align: center;/s);
+  });
+
+  it("열 때와 고른 카드가 바뀔 때 추천을 다시 정하고, 사용자가 고친 문장은 지우지 않는다", () => {
+    expect(appSource).toContain("if (force || !promptText.value.trim() || promptText.value === lastRecText) { promptText.value = rec.text; lastRecText = rec.text; }");
+    expect(appSource).toContain('watch(() => pickedEvidence.value.join(","), () => { if (promptOpen.value) applyRecommend(); });');
+    expect(appSource).toMatch(/function openPrompt\(\) \{[\s\S]*?applyRecommend\(true\);\s*promptOpen\.value = true;/);
+    // 추천을 그대로 보내면 그 기능이 실행된다: 정리 대상이 있으면 AI 정리, 없으면 카드 구성(#528 흐름 그대로)
+    expect(appSource).toMatch(/async function submitPrompt\(\) \{\s*if \(promptBusy\.value \|\| !cv\.canEdit\) return;\s*if \(summaryJob\.value\) return submitSummary\(\);/);
+    expect(appSource).toMatch(/const plan = await requestPromptLayout\(cid, text,/);
+    // 다시 생성 아이콘도 같은 입력창을 정리 모드 추천으로 연다
+    expect(appSource).toMatch(/function openSummary\([^)]*\) \{[\s\S]*?recommendPrompt\(sources\.length, instruction\)/);
+  });
+});
+
+describe("선택 창과 하단 바", () => {
+  it("고른 카드 목록은 하단 바(열린 stella 입력창) 바로 위에 가로 한 줄이고, n장 선택 · 전체 해제 · AI 정리 · 비교하기를 두지 않는다", () => {
+    expect(appSource + chipsSource).not.toMatch(/class="selbar"|전체 해제|장 선택<|>AI 정리<\/button>|>비교하기<\/button>|메모 연결|memoToAll|pickedMemo/);
+    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다
+    const dock = appSource.slice(appSource.indexOf('class="dock-slot"'), appSource.indexOf('class="dock-row"'));
+    expect(dock).toContain('<SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)"');
+    const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-row"'));
+    expect(layer).toContain('<SelectionChips v-if="showPicked"');
+    expect(appSource).toContain("const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);");
+    expect(chipsSource).toContain('@click="emit(\'unpick\', it.id)">✕</button>');
+    expect(chipsSource).toContain(':aria-label="`선택한 카드 ${items.length}장`"');
+    const rules = css("domains/canvas.css");
+    expect(rules).toMatch(/\.selchips \.slist \{\s*display: flex;[^}]*overflow-x: auto;/);
+    expect(rules).not.toMatch(/\.selbar/);
+  });
+
+  it("비교하기는 하단 바 아이콘이고 공시 표를 2장 이상 골랐을 때만 켜진다", () => {
+    expect(appSource).toContain("const canCompare = computed(() => pickedTables.value.length >= 2);");
+    expect(appSource).toMatch(/class="dock-compare" :data-tip="canCompare \? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"/);
+    expect(appSource).toMatch(/:aria-disabled="canCompare \? undefined : 'true'" @click="canCompare && makeTable\(\)"/);
+    expect(css("domains/canvas.css")).toMatch(/\.dockbar button\[aria-disabled="true"\] \{\s*color: var\(--text-placeholder\);/);
+    // 아이콘: 나란히 놓인 카드 두 장(두 카드를 나란히 견준다)
+    expect(appSource).toContain('<rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" />');
+  });
+});
+
+describe("고칠 수 없는 글자의 드래그 선택", () => {
+  it("캔버스 화면 루트에서 한 번에 막고, 입력칸 · 편집 중인 글자만 다시 푼다(문서 원문은 예외로 선택된다)", () => {
+    const layout = css("domains/layout.css");
+    expect(layout).toMatch(/\.cview \{[^}]*user-select: none;\s*-webkit-user-select: none;\s*\}/s);
+    expect(layout).toMatch(/\.cview :is\(input, textarea, select, \[contenteditable\]:not\(\[contenteditable="false"\]\)\) \{\s*user-select: text;/);
+    expect(css("domains/report.css")).toMatch(/user-select: text;/);   // 문서 보고서 원문(복사 필요)
+    expect(appSource).toMatch(/ref="cview" class="cview"/);
+  });
+});

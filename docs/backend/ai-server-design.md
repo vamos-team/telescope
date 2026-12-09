@@ -17,13 +17,13 @@ ai-server 하나가 맡던 일을 세 서비스로 나눴다. 작업 껍데기(`
 
 | 서비스 | 코드 | 맡는 일 | 주소 |
 |---|---|---|---|
-| 에이전트 `agent` | `libs/job-shell` + `services/agent` | 분석·질문 생성 | `http://agent:8000` |
+| 에이전트 `agent` | `libs/job-shell` + `services/agent` | 검토·질문 생성·예측 평가·카드 구성·정리 | `http://agent:8000` |
 | 데이터 파이프라인 `ingestion-worker` | `libs/job-shell` + `services/ingestion-worker` | 문서 파싱·재무 적재(docling·torch·duckdb) | `http://ingestion-worker:8000` |
 | 조회 `retrieval` | `services/retrieval` | DuckDB·Chroma 읽기 전용 조회 | `http://retrieval:8000` |
 
-- 작업 종류 분배: `analysis`·`prediction` → 에이전트, `document-preparation`·`data-sync` → ingestion-worker. backend가 `AI_SERVICE_BASE_URL`·`INGEST_SERVICE_BASE_URL`로 나눠 보낸다(상태 조회도 같은 기준).
+- 작업 종류 분배: `analysis`·`prediction`·`evaluation`·`card-plan`·`summary` → 에이전트, `document-preparation`·`data-sync` → ingestion-worker. backend가 `AI_SERVICE_BASE_URL`·`INGEST_SERVICE_BASE_URL`로 나눠 보낸다(상태 조회도 같은 기준).
 - 서비스마다 등록 방식이 다르다.
-  - agent: 실제 모드(`PIPELINE_MODE=real`)이고 `PIPELINE_ENTRYPOINT`(`prediction.register:register`)의 등록 함수를 불러 분석·질문 생성을 붙인다.
+  - agent: 실제 모드(`PIPELINE_MODE=real`)이고 `PIPELINE_ENTRYPOINT`(`prediction.register:register`)의 등록 함수를 불러 질문 생성·분석(검토)·예측 평가·카드 구성·정리(`SUMMARY`, #627)를 붙인다. 등록 함수는 이 하나뿐이고 안에서 차례로 붙인다. 정리는 job-shell의 `JobType`에 `SUMMARY`가 있을 때만 붙는다(`docs/ai/agent-summary.md` 14장).
   - ingestion-worker: 가짜 모드(`PIPELINE_MODE=fake`)라 `PIPELINE_ENTRYPOINT`를 주어도 등록 함수를 불러오지 않는다. 자료 준비는 가짜다. 데이터 적재만 `DATASYNC_DATA_DIR`이 있으면 모드와 상관없이 job-shell이 따로 등록해 실제로 돈다(`datasync.md` S16).
 
 ## 1. 디렉토리 구조
@@ -97,7 +97,8 @@ CREATE TABLE jobs (
 - `asyncio.Queue` + `MAX_CONCURRENT_JOBS`(기본 2)개의 워커 코루틴으로 처리한다. 이 워커 수가 곧
   동시 실행 상한이다.
 - 카드 구성(`CARD_PLAN`)은 전용 큐와 `CARD_PLAN_CONCURRENT_JOBS`(기본 2)개의 전용 워커로 따로 돈다(#579, A11).
-  공용 워커는 카드 구성을 꺼내지 않고, 전용 워커는 카드 구성만 꺼낸다. 파이프라인 스레드 풀은 두 수를 합한 크기다.
+  정리(`SUMMARY`, #630)도 같은 이유(사용자가 화면에서 기다리는 짧은 LLM 작업)로 `SUMMARY_CONCURRENT_JOBS`(기본 2)개의 전용 워커를 둔다.
+  공용 워커는 이 두 종류를 꺼내지 않고, 전용 워커는 자기 종류만 꺼낸다. 파이프라인 스레드 풀은 세 수를 합한 크기다.
 - 파이프라인 함수는 동기 함수로 받고 `asyncio.to_thread`로 실행해 이벤트 루프를 막지 않는다.
   상태 기록(DB 쓰기)은 파이프라인 스레드가 아니라 워커 코루틴이 하고, 저장소 호출도
   `asyncio.to_thread`로 실행한다.
@@ -297,6 +298,22 @@ def register(registry: PipelineRegistry) -> None:
 - 대가: 서버 키 이름을 틀리게 쓰면(예: `MAX_CONCURENT_JOBS`) 오류 없이 무시되고 기본값이 쓰인다. 이름은 `.env.example`을 따른다고 주석에 적었다.
 - 같은 리뷰에서 S3 응답 스트림을 실패 경로에서도 닫도록(`contextlib.closing`) 고쳤다. 쓰기 실패를 흉내 낸 테스트가 수정 전 코드에서 실패하는 것을 확인했다.
 
+### 2.6.3 실제 모드로 도는 조건 (배포·로컬 compose, #630)
+
+정리를 포함한 ai 작업이 가짜가 아닌 실제 파이프라인으로 돌려면 아래가 모두 맞아야 한다. 하나라도 빠지면 그 작업은 가짜 결과(research 스텁) 또는 `501`(agent가 붙이지 않음)이 된다.
+
+| 조건 | 배포(`infra/k8s`) | 로컬 compose(`docker-compose.yml`) |
+|---|---|---|
+| research가 agent를 부른다 | `research.yaml` `AI_SERVICE_MODE=http`, `AI_SERVICE_BASE_URL=http://agent:8000` | 기본 `AI_SERVICE_MODE=stub`(가짜 결과, agent 없이 뜸). `AI_SERVICE_MODE=http`로 켜면 `http://agent:8000`으로 보낸다 |
+| agent가 실제 모드·전체 등록 함수 | `agent.yaml` `PIPELINE_MODE=real`, `PIPELINE_ENTRYPOINT=prediction.register:register` | `--profile ai`의 `agent`(같은 값, `AGENT_PIPELINE_MODE=fake`로 바꿀 수 있음). 먼저 `docker build -f services/agent/base.Dockerfile -t telescope-agent-base:local .` |
+| job-shell에 작업 종류가 있다 | 이미지가 같은 커밋의 `libs/job-shell`을 넣는다. 정리는 `JobType.SUMMARY`(#630)와 `services/agent/summary`(#627)가 둘 다 있어야 붙는다(없으면 등록 함수가 건너뛰고 `501`) | 같음 |
+| LLM 키 | Secret `ai-server-secrets`의 `OPENAI_API_KEY` | `.env`의 `OPENAI_API_KEY`(셸의 같은 이름 값은 넘기지 않는다) |
+| retrieval·모델 서빙 | `http://retrieval:8000`, `http://model-server:8000` | `--profile msa`의 `retrieval`. 모델 서빙은 compose에 없어 임베딩 검색·질문 예측 모델 단계는 실패할 수 있다 |
+
+- **키가 없을 때**: 카드 구성·정리 등록 함수는 `OPENAI_API_KEY`가 없거나 틀리면 기동을 실패시킨다(가짜로 떨어지지 않는다). 배포는 파드가 뜨지 않아 바로 드러난다. 로컬은 키가 없으면 지금 관례대로 research 스텁(기본)이나 `AGENT_PIPELINE_MODE=fake`로 띄운다. 키가 틀려(만료 등) 기동은 됐는데 호출이 `401`이면 작업이 "정리를 만들지 못했습니다. 잠시 후 다시 시도해 주세요."로 실패한다.
+- **agent가 꺼져 있을 때**: research는 시작 요청을 보내지 못한 작업을 `QUEUED`로 두고 조회 때마다 다시 보낸다. 연속으로 `JOB_RECONCILE_STALE_AFTER`(기본 1시간) 동안 닿지 못하면 실패로 끝낸다(`job.md`). 그동안 화면은 작업 중으로 보이므로, 로컬에서 agent를 끄면 진행 중이던 카드 구성·정리가 오래 멈춰 보인다.
+- **확인**: CI의 "AI 서버 기동 확인"이 agent 이미지를 실제 모드·같은 등록 함수로 띄우고, 기동 로그에서 검토·질문 생성·예측 평가·카드 구성(정리 모듈과 `JobType.SUMMARY`가 있으면 정리까지)이 등록됐는지 본다. 빠지면 실패한다.
+
 ### 2.7 재시작 처리 — 미종료 작업은 `FAILED`로 확정
 
 서버가 내려가면 메모리 큐와 실행 중이던 스레드가 사라진다. 그런데 DB에는 `QUEUED`/`RUNNING`이
@@ -401,7 +418,7 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 
 - **값**: 기본 2. 카드 구성은 LLM·retrieval·모델 서버 HTTP 응답을 기다리는 작업이라 스레드 두 개를 더해도 CPU·메모리 부담이 작다.
   기본값이 들어 있어 배포 설정을 바꾸지 않아도 적용된다. `0`이면 전용 자리 없이 공용 자리를 같이 쓴다(이전 동작, 되돌리기용).
-- **영향**: 동시에 도는 파이프라인 최대 수가 `MAX_CONCURRENT_JOBS + CARD_PLAN_CONCURRENT_JOBS`가 된다(운영 4 + 2).
+- **영향**: 동시에 도는 파이프라인 최대 수가 `MAX_CONCURRENT_JOBS + CARD_PLAN_CONCURRENT_JOBS + SUMMARY_CONCURRENT_JOBS`가 된다(운영 4 + 2 + 2, 정리 자리는 #630에서 더함).
   ingest-worker처럼 카드 구성을 등록하지 않은 서버는 전용 워커가 놀기만 한다(작업이 오지 않음).
 - **확인**: `tests/test_dedicated_slots.py`
   - 공용 자리 1개를 분석이 쥐고 있어도 카드 구성이 바로 성공한다.
@@ -449,10 +466,12 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `DB_PATH` | ○ | — | SQLite 파일 경로 (`data/` 아래 권장) |
 | `MAX_CONCURRENT_JOBS` | | 2 | 공용 동시 실행 상한 (1 이상) |
 | `CARD_PLAN_CONCURRENT_JOBS` | | 2 | 카드 구성 전용 실행 자리(0 이상, #579 A11). 공용 자리와 따로 센다. 0이면 공용 자리를 같이 쓴다 |
+| `SUMMARY_CONCURRENT_JOBS` | | 2 | 정리 전용 실행 자리(0 이상, #630). 카드 구성과 같은 규칙 |
 | `ANALYSIS_TIMEOUT_SECONDS` | | 600 | 분석 실행 시간 상한(초). 임시 값(A10) |
 | `PREDICTION_TIMEOUT_SECONDS` | | 600 | 질문 생성 실행 시간 상한(초). 임시 값(A10) |
 | `CARD_PLAN_TIMEOUT_SECONDS` | | 300 | 프롬프트 카드 구성 실행 시간 상한(초). 임시 값, 운영 측정 뒤 정한다(#527, `card-plan.md` 5장) |
 | `EVALUATION_TIMEOUT_SECONDS` | | 600 | 예측 평가 실행 시간 상한(초). 질문 생성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#289, `ai-contract.md` 2.17) |
+| `SUMMARY_TIMEOUT_SECONDS` | | 300 | 정리 실행 시간 상한(초). 카드 구성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#630, `ai-contract.md` 2.18) |
 | `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |
 | `DATASYNC_DATA_DIR` | | — | 재무 데이터 적재 작업 폴더(#135). 값이 있으면 모드와 상관없이 실제로 적재한다(#215). `S3_BUCKET`이 있으면 새 판을 S3 `duckdb/`에 올린다 |
