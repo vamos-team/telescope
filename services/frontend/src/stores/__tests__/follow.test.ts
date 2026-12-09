@@ -40,13 +40,11 @@ async function setupLoggedInCanvas() {
 
 it("접속자 목록에서 중복을 제거하고 다른 협업자를 본인보다 앞에 정렬한다", async () => {
   const cv = await setupLoggedInCanvas();
-  cv.onRemoteViewport({ user: { id: 2, name: "박망" }, ...RECT });
-
   expect(cv.present).toEqual([1, 2, 3]);
-  expect(cv.onlineCollaborators.map((c) => ({ id: c.id, isMe: c.isMe, hasView: c.hasView }))).toEqual([
-    { id: 2, isMe: false, hasView: true },
-    { id: 3, isMe: false, hasView: false },
-    { id: 1, isMe: true, hasView: false },
+  expect(cv.onlineCollaborators.map((c) => ({ id: c.id, isMe: c.isMe }))).toEqual([
+    { id: 2, isMe: false },
+    { id: 3, isMe: false },
+    { id: 1, isMe: true },
   ]);
 });
 

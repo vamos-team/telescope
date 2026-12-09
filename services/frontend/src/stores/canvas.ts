@@ -457,7 +457,7 @@ export const useCanvas = defineStore("canvas", {
     /** 사람 이름(커서 · 접속자). 실시간 메시지로 받은 이름이 없으면 ID로 보인다 */
     nameOf: (s) => (id: number) => s.people[id] ?? `사용자 ${id}`,
     /** 지금 캔버스에 접속한 협업자 목록(중복 제거, 다른 협업자 먼저 · 본인은 마지막). */
-    onlineCollaborators(s): { id: number; name: string; color: string; isMe: boolean; hasView: boolean; isFollowing: boolean }[] {
+    onlineCollaborators(s): { id: number; name: string; color: string; isMe: boolean; isFollowing: boolean }[] {
       const me = s.user?.id;
       const unique = [...new Set(s.present)];
       return unique.map((id) => ({
@@ -465,7 +465,6 @@ export const useCanvas = defineStore("canvas", {
         name: s.people[id] ?? (id === me && s.user?.name ? s.user.name : `사용자 ${id}`),
         color: collaboratorColor(id),
         isMe: id === me,
-        hasView: Boolean(s.viewports[String(id)]),
         isFollowing: s.followingUserId === id,
       })).sort((a, b) => Number(a.isMe) - Number(b.isMe));
     },
