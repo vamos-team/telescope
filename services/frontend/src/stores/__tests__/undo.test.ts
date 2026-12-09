@@ -69,6 +69,27 @@ it("AI 카드 구성으로 놓은 카드·연결은 한 번의 되돌리기로 �
   expect(cv.cards.map((c) => c.id)).toEqual(["a"]);
 });
 
+it("프롬프트 메모 카드와 그 선, 저장 뒤 정렬(settle)까지 한 번의 되돌리기로 지운다(#677)", async () => {
+  const cv = setup();
+  const res = await applyPromptLayout(cv, {
+    prompt: "SKT 영업이익 감소 원인",
+    cards: [{ key: "p1", kind: "dash", panel: "opi" }, { key: "p2", kind: "dash", panel: "rev" }],
+    links: [], warnings: [],
+  }, { existingRects: [] });
+  await tick();
+  expect(res.memoId).toBeDefined();
+  expect(cv.myNewMemo).toBeNull();  // 쓰는 중으로 열지 않는다
+  for (const id of [res.memoId!, ...res.cardIds]) cv.settle(id, 500, 500);
+  await tick();
+  expect(cv.queue.filter((e) => e.type === "move_card")).toHaveLength(3);  // 정렬은 다른 사람에게도 보낸다
+  cv.queue = [];
+  cv.undo();
+  expect(sent(cv)).toEqual(["remove_link", "remove_link", "remove_card", "remove_card", "remove_card"]);
+  expect(cv.cards.map((c) => c.id)).toEqual(["a"]);
+  cv.redo();
+  expect(cv.cards.find((c) => c.id === res.memoId)).toMatchObject({ kind: "memo", x: 500, y: 500 });  // 정렬한 자리로
+});
+
 it("그사이 다른 사람이 바꿨으면 되돌리지 않고 안내한 뒤 기록에서 뺀다", async () => {
   const cv = setup();
   cv.move("a", 100, 100); await tick();

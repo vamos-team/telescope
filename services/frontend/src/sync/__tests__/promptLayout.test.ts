@@ -5,6 +5,7 @@ import { LOCAL_DEMO_AS_OF_DATE, quarterToAsOfDate, runLocalPromptLayout } from "
 import {
   applyPromptLayout,
   estimatePromptCardSize,
+  estimatePromptMemoSize,
   normalizePromptLayout,
   requestPromptLayout,
   type PromptCanvasTarget,
@@ -351,5 +352,123 @@ describe("promptLayout", () => {
     expect(vi.mocked(cv.addDocCard).mock.calls[0][0]).toBe("news:2226f8ed482eee86");
     expect(res.skipped).toBe(1);
     expect(res.linkIds).toHaveLength(1);
+  });
+
+  // ---- 프롬프트 메모 카드(#677): 사용자 문장을 메모 카드로 올리고 올린 카드마다 선을 긋는다 ----
+  function memoCanvas() {
+    let seq = 0;
+    const calls: string[] = [];
+    const positions = new Map<string, { x: number; y: number }>();
+    const add = (label: string) => (pos?: { x: number; y: number }) => {
+      const id = `uuid-${++seq}`;
+      calls.push(`${label}:${id}`);
+      if (pos) positions.set(id, pos);
+      return id;
+    };
+    const cv: PromptCanvasTarget = {
+      canEdit: true,
+      loadServerDocs: vi.fn(async () => {}),
+      addTableCard: vi.fn((_t, _r, _c, _v, pos) => add("table")(pos)),
+      addDocCard: vi.fn((_d, pos) => add("doc")(pos)),
+      addDash: vi.fn((_p, pos) => add("dash")(pos)),
+      createCompare: vi.fn((_s, _o, pos) => add("compare")(pos)),
+      addMemo: vi.fn((_text, pos) => add("memo")(pos)),
+      addLink: vi.fn((source, target) => {
+        calls.push(`link:${source}->${target}`);
+        return `link-${++seq}`;
+      }),
+    };
+    return { cv, calls, positions };
+  }
+
+  const NEWS_PLAN = {
+    prompt: "SKT 해킹 사태로 영업이익이 감소한 원인과 관련 뉴스를 찾아줘",
+    asOfDate: "2026-12-09",
+    cards: [
+      { key: "p1", kind: "doc" as const, documentId: "41" },
+      { key: "p2", kind: "doc" as const, documentId: "news:2226f8ed482eee86" },
+      { key: "p3", kind: "table" as const, tableId: "T1" },
+      { key: "p4", kind: "table" as const, tableId: "T2" },
+      { key: "p5", kind: "compare" as const, sources: ["p3", "p4"] },
+      { key: "p6", kind: "dash" as const, panel: "plq_op" },
+    ],
+    links: [{ source: "p1", target: "p3" }],
+    warnings: [],
+  };
+
+  it("normalizes the request prompt into the plan so a retry can place the same memo", () => {
+    const plan = normalizePromptLayout({
+      id: 14, canvasId: 5, jobId: 303, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31",
+      prompt: "  SKT 영업이익 감소 원인  ", requestedBy: 7, canvasLastSeq: 12, createdAt: "2026-12-09T10:00:00",
+      warnings: [], plan: { cards: [{ key: "p1", kind: "dash", panel: "opm" }], links: [] },
+    });
+    expect(plan.prompt).toBe("SKT 영업이익 감소 원인");
+  });
+
+  it("keeps the request prompt on local mock plans", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis); // 목업 대기는 window.setTimeout을 쓴다(테스트 환경은 node)
+    try {
+      const pending = requestPromptLayout("local-1", " SKT 영업이익 감소 ", { syncMode: "local", mode: "local", pageQuarter: "2026년 1분기" });
+      await vi.runAllTimersAsync();
+      expect((await pending).prompt).toBe("SKT 영업이익 감소");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("adds one prompt memo card and links it only to start cards (no line comes into them)", async () => {
+    const { cv, calls } = memoCanvas();
+    const res = await applyPromptLayout(cv, NEWS_PLAN, {
+      existingRects: [], fetchTable: async (tid) => fakeTable(tid, 3), hasDoc: () => true,
+    });
+
+    expect(cv.addMemo).toHaveBeenCalledTimes(1);
+    const [text, , author, focus] = vi.mocked(cv.addMemo!).mock.calls[0];
+    expect(text).toBe(NEWS_PLAN.prompt);
+    expect(author).toBeUndefined(); // 작성자는 요청한 사용자(스토어 기본값)
+    expect(focus).toBe(false); // 쓰는 중으로 열지 않는다
+    expect(res.memoId).toBeDefined();
+
+    // AI 연결 1개는 그대로. 메모 선은 시작 카드 4장(문서 p1, 뉴스 p2, 표 p4, 시각화 p6)에만.
+    // 표 p3(문서에서 옴)와 비교 카드(원본 표에서 옴)는 시작 카드를 거쳐 이어진다
+    expect(res.linkIds).toHaveLength(1);
+    expect(res.memoLinkIds).toHaveLength(4);
+    const idOf = (label: string, n: number) => calls.filter((c) => c.startsWith(`${label}:`))[n].split(":")[1];
+    const memoTargets = calls.filter((c) => c.startsWith(`link:${res.memoId}->`)).map((c) => c.split("->")[1]);
+    expect(memoTargets).toEqual([idOf("doc", 0), idOf("doc", 1), idOf("table", 1), idOf("dash", 0)]);
+    // 카드 수 안내에는 메모 카드를 넣지 않는다
+    expect(res.cardIds).toHaveLength(6);
+    expect(res.cardIds).not.toContain(res.memoId);
+  });
+
+  it("lays the prompt memo out as the leftmost card, left of every placed card", async () => {
+    const { cv, positions } = memoCanvas();
+    const res = await applyPromptLayout(cv, NEWS_PLAN, {
+      existingRects: [{ x: 40, y: 40, width: 420, height: 300 }], fetchTable: async (tid) => fakeTable(tid, 3), hasDoc: () => true,
+    });
+    const memoPos = positions.get(res.memoId!)!;
+    const left = 40 + 420 + LAYOUT_COL_GAP;  // 기존 카드 오른쪽 빈 영역
+    expect(memoPos.x).toBeGreaterThanOrEqual(left);
+    const memoRight = memoPos.x + estimatePromptMemoSize(NEWS_PLAN.prompt).width;
+    for (const id of res.cardIds) expect(positions.get(id)!.x).toBeGreaterThanOrEqual(memoRight + LAYOUT_COL_GAP);
+  });
+
+  it("does not add a prompt memo when no card could be placed or no prompt is given", async () => {
+    const none = memoCanvas();
+    const empty = await applyPromptLayout(none.cv, { ...NEWS_PLAN, cards: [NEWS_PLAN.cards[2]], links: [] }, {
+      existingRects: [], fetchTable: async () => { throw new Error("없음"); }, hasDoc: () => true,
+    });
+    expect(empty.cardIds).toEqual([]);
+    expect(none.cv.addMemo).not.toHaveBeenCalled();
+
+    const noPrompt = memoCanvas();
+    const res = await applyPromptLayout(noPrompt.cv, { ...NEWS_PLAN, prompt: "  " }, {
+      existingRects: [], fetchTable: async (tid) => fakeTable(tid, 3), hasDoc: () => true,
+    });
+    expect(noPrompt.cv.addMemo).not.toHaveBeenCalled();
+    expect(res.memoId).toBeUndefined();
+    expect(res.memoLinkIds).toEqual([]);
   });
 });
