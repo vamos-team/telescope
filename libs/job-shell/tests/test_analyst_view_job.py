@@ -1,4 +1,4 @@
-"""애널리스트 의견(ANALYST_VIEW) 작업(#657): 요청 검증, JobContext 고정, 멱등, 결과 모양 확인, 가짜 결과.
+"""애널리스트 Agent(ANALYST_VIEW) 작업(#657): 요청 검증, JobContext 고정, 멱등, 결과 모양 확인, 가짜 결과.
 계약: docs/backend/ai-contract.md 2.19."""
 
 from datetime import date

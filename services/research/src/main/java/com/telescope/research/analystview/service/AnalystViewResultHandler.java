@@ -26,7 +26,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 애널리스트 의견 작업이 끝나면 결과를 다시 확인해 그 실행의 결과로 저장한다(#657, api-spec.md 7.10, analyst-view.md V6·V7).
+ * 애널리스트 Agent 작업이 끝나면 결과를 다시 확인해 그 실행의 결과로 저장한다(#657, api-spec.md 7.10, analyst-view.md V6·V7).
  *
  * <ul>
  *   <li>핵심 칸: {@code schemaVersion}이 1, {@code company}가 실행과 같고, 투자의견·목표가 방향의 라벨이 정해진 값이며 확률이
@@ -68,7 +68,7 @@ public class AnalystViewResultHandler implements JobResultHandler {
 
     private final AnalystViewRunRepository runRepository;
 
-    /** 애널리스트 의견 작업을 맡는다. */
+    /** 애널리스트 Agent 작업을 맡는다. */
     @Override
     public JobType jobType() {
         return JobType.ANALYST_VIEW;
@@ -82,14 +82,14 @@ public class AnalystViewResultHandler implements JobResultHandler {
     @Override
     public void saveResult(Long jobId, Object result) {
         AnalystViewRun run = runRepository.findByJobId(jobId)
-                .orElseThrow(() -> new IllegalStateException("작업에 연결된 애널리스트 의견 실행이 없습니다: jobId=" + jobId));
+                .orElseThrow(() -> new IllegalStateException("작업에 연결된 애널리스트 Agent 실행이 없습니다: jobId=" + jobId));
         JsonNode tree = SummaryJson.tree(result == null ? Map.of() : result);
         if (!(tree instanceof ObjectNode root)) {
-            throw new IllegalStateException("애널리스트 의견 결과가 객체가 아닙니다: jobId=" + jobId);
+            throw new IllegalStateException("애널리스트 Agent 결과가 객체가 아닙니다: jobId=" + jobId);
         }
         requireCore(root, run, jobId);
         if (!(root.get("summary") instanceof ObjectNode summary)) {
-            throw new IllegalStateException("애널리스트 의견 결과에 summary가 없습니다: jobId=" + jobId);
+            throw new IllegalStateException("애널리스트 Agent 결과에 summary가 없습니다: jobId=" + jobId);
         }
         root.retain(FIELDS);
         ObjectNode meta = root.get("meta") instanceof ObjectNode m ? m : root.putObject("meta");
@@ -130,7 +130,7 @@ public class AnalystViewResultHandler implements JobResultHandler {
             }
         } else {
             if (summary.has("cites") && !summary.get("cites").isNull()) {
-                log.warn("애널리스트 의견 결과의 cites가 목록이 아니어서 비웠다: jobId={}", jobId);
+                log.warn("애널리스트 Agent 결과의 cites가 목록이 아니어서 비웠다: jobId={}", jobId);
                 dropped++;
             }
             summary.set("cites", summary.arrayNode());
@@ -140,7 +140,7 @@ public class AnalystViewResultHandler implements JobResultHandler {
         Matcher m = BODY_CITE.matcher(body == null ? "" : body);
         while (m.find()) {
             if (!kept.contains(m.group())) {
-                throw new IllegalStateException("애널리스트 의견 본문에 범위·기준 시점 밖 근거가 있습니다: jobId=" + jobId
+                throw new IllegalStateException("애널리스트 Agent 본문에 범위·기준 시점 밖 근거가 있습니다: jobId=" + jobId
                         + ", cite=" + m.group());
             }
         }
@@ -152,7 +152,7 @@ public class AnalystViewResultHandler implements JobResultHandler {
 
         run.complete(SummaryJson.write(root), dropped);
         if (dropped > 0) {
-            log.info("애널리스트 의견 결과에서 범위·기준 시점 밖 cite를 뺐다: analystViewRunId={}, droppedCites={}",
+            log.info("애널리스트 Agent 결과에서 범위·기준 시점 밖 cite를 뺐다: analystViewRunId={}, droppedCites={}",
                     run.getId(), dropped);
         }
     }
@@ -161,10 +161,10 @@ public class AnalystViewResultHandler implements JobResultHandler {
     private static void requireCore(ObjectNode root, AnalystViewRun run, Long jobId) {
         JsonNode version = root.get("schemaVersion");
         if (version == null || !version.isIntegralNumber() || version.asInt() != 1) {
-            throw new IllegalStateException("애널리스트 의견 결과의 schemaVersion이 1이 아닙니다: jobId=" + jobId);
+            throw new IllegalStateException("애널리스트 Agent 결과의 schemaVersion이 1이 아닙니다: jobId=" + jobId);
         }
         if (!run.getCompany().equals(text(root.get("company")))) {
-            throw new IllegalStateException("애널리스트 의견 결과의 회사가 요청과 다릅니다: jobId=" + jobId);
+            throw new IllegalStateException("애널리스트 Agent 결과의 회사가 요청과 다릅니다: jobId=" + jobId);
         }
         requireLabeled(root.get("opinion"), OPINION_LABELS, "opinion", jobId);
         requireLabeled(root.get("targetDirection"), DIRECTION_LABELS, "targetDirection", jobId);
@@ -173,19 +173,19 @@ public class AnalystViewResultHandler implements JobResultHandler {
     /** {@code {label, probs}}: 라벨은 정해진 값, 확률은 정해진 키에 0~1 숫자. */
     private static void requireLabeled(JsonNode node, Set<String> labels, String field, Long jobId) {
         if (!(node instanceof ObjectNode obj) || !labels.contains(text(obj.get("label")))) {
-            throw new IllegalStateException("애널리스트 의견 결과의 " + field + " 라벨이 계약과 다릅니다: jobId=" + jobId);
+            throw new IllegalStateException("애널리스트 Agent 결과의 " + field + " 라벨이 계약과 다릅니다: jobId=" + jobId);
         }
         JsonNode probs = obj.get("probs");
         if (probs == null || probs.isNull()) {
             return;
         }
         if (!(probs instanceof ObjectNode p)) {
-            throw new IllegalStateException("애널리스트 의견 결과의 " + field + " 확률이 객체가 아닙니다: jobId=" + jobId);
+            throw new IllegalStateException("애널리스트 Agent 결과의 " + field + " 확률이 객체가 아닙니다: jobId=" + jobId);
         }
         for (Map.Entry<String, JsonNode> e : p.properties()) {
             JsonNode v = e.getValue();
             if (!labels.contains(e.getKey()) || !v.isNumber() || v.asDouble() < 0 || v.asDouble() > 1) {
-                throw new IllegalStateException("애널리스트 의견 결과의 " + field + " 확률이 계약과 다릅니다: jobId=" + jobId);
+                throw new IllegalStateException("애널리스트 Agent 결과의 " + field + " 확률이 계약과 다릅니다: jobId=" + jobId);
             }
         }
     }

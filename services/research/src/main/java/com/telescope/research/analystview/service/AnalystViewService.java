@@ -42,7 +42,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 애널리스트 의견 실행(#657, docs/backend/analyst-view.md, api-spec.md 7.10).
+ * 애널리스트 Agent 실행(#657, docs/backend/analyst-view.md, api-spec.md 7.10).
  *
  * <p>정리와 같은 순서다: 입력 확인 → 권한 → 캔버스 상태 → 기준 시점·판·허용 문서 → IR·뉴스 카드 확인 → 진행 중 실행 확인 →
  * 실행·작업 저장 → ai 시작. 기준 시점·허용 문서·판은 서버가 정한다. 결과는 {@link AnalystViewResultHandler}가 다시 확인해
@@ -64,7 +64,7 @@ public class AnalystViewService {
     private final TransactionTemplate tx;
 
     /**
-     * 고른 카드와 대상 회사로 애널리스트 의견을 시작한다. 같은 캔버스·같은 카드 집합·같은 회사로 끝나지 않은 실행이 있으면
+     * 고른 카드와 대상 회사로 애널리스트 Agent를 시작한다. 같은 캔버스·같은 카드 집합·같은 회사로 끝나지 않은 실행이 있으면
      * 새로 만들지 않고 그 실행을 돌려준다(analyst-view.md V5). ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
      *
      * @param source 시작 요청을 보낸 곳({@code web}·{@code stela}). 표시용으로 남긴다
@@ -77,7 +77,7 @@ public class AnalystViewService {
         Long canvasId = request.canvasId();
         List<String> selected = request.selectedCardIds();
         if (selected.isEmpty()) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "애널리스트 의견을 만들 카드를 하나 이상 골라 주세요.");
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "애널리스트 Agent를 실행할 카드를 하나 이상 골라 주세요.");
         }
         if (selected.size() > AnalystViewStartRequest.CARDS_MAX) {
             throw new BusinessException(ErrorCode.INVALID_INPUT,
@@ -101,7 +101,7 @@ public class AnalystViewService {
         }
         LocalDate asOfDate = AsOfDate.fromQuarter(snapshot.quarter()).orElseThrow(() -> {
             log.error("캔버스 분기 형식이 달라 기준 시점을 정하지 못했다: canvasId={}, quarter={}", canvasId, snapshot.quarter());
-            return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "캔버스 분기를 읽지 못해 애널리스트 의견을 만들 수 없습니다.");
+            return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "캔버스 분기를 읽지 못해 애널리스트 Agent를 실행할 수 없습니다.");
         });
         // 예측모델 입력(재무 격자)이 판에서 나온다. 판 없이 보내면 agent가 반드시 실패하므로 작업을 만들기 전에 막는다(V4)
         DataVersionRef dataVersion = dataSyncService.activeVersion()
@@ -140,7 +140,7 @@ public class AnalystViewService {
     }
 
     /**
-     * 캔버스의 애널리스트 의견을 최근 것부터 돌려준다. 그 캔버스를 볼 수 있는 사람 모두가 본다. 작업 상태는 저장된 값이고 ai를
+     * 캔버스의 애널리스트 Agent를 최근 것부터 돌려준다. 그 캔버스를 볼 수 있는 사람 모두가 본다. 작업 상태는 저장된 값이고 ai를
      * 부르지 않는다.
      *
      * @throws BusinessException 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}
@@ -160,13 +160,13 @@ public class AnalystViewService {
     }
 
     /**
-     * 애널리스트 의견 하나를 돌려준다. 그 캔버스를 볼 수 있는 사람 모두가 본다.
+     * 애널리스트 Agent 하나를 돌려준다. 그 캔버스를 볼 수 있는 사람 모두가 본다.
      *
      * @throws BusinessException 실행이나 캔버스가 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}
      */
     public AnalystViewResponse get(Long userId, Long analystViewId) {
         AnalystViewRun found = runRepository.findById(analystViewId).orElseThrow(() ->
-                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "애널리스트 의견을 찾을 수 없습니다: " + analystViewId));
+                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "애널리스트 Agent 결과를 찾을 수 없습니다: " + analystViewId));
         // 권한 확인은 외부 호출이라 트랜잭션 밖에서 한다
         canvasClient.requireView(found.getCanvasId(), userId);
         JobResponse job = jobService.peek(List.of(found.getJobId())).get(found.getJobId());

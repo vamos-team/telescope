@@ -60,7 +60,7 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, EvaluationRequest> evaluationByJobId = boundedMap();
     /** 정리 작업의 요청(#630). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, SummaryRequest> summaryByJobId = boundedMap();
-    /** 애널리스트 의견 작업의 요청(#657). 규칙은 {@link #analysisByJobId}와 같다. */
+    /** 애널리스트 Agent 작업의 요청(#657). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, AnalystViewRequest> analystViewByJobId = boundedMap();
 
     @Override
@@ -99,7 +99,7 @@ public class PythonAiClientStub implements PythonAiClient {
         return response;
     }
 
-    /** 애널리스트 의견 작업을 시작한다(#657). 결과는 {@link #fakeAnalystViewResult}로 만든다. */
+    /** 애널리스트 Agent 작업을 시작한다(#657). 결과는 {@link #fakeAnalystViewResult}로 만든다. */
     @Override
     public JobStartResponse startAnalystView(AnalystViewRequest request) {
         JobStartResponse response = startJob("analyst-view", request.analystViewRunId());
@@ -311,7 +311,7 @@ public class PythonAiClientStub implements PythonAiClient {
 
     /**
      * 계약 v2(정리 Agent 재설계 #660, #663) 모양의 가짜 정리 결과. job-shell 가짜 모드({@code fake_summary_result})와 같은
-     * 규칙으로, 뉴스·정리·애널리스트 의견 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 문장을 본문에 쓴다(발행일은
+     * 규칙으로, 뉴스·정리·애널리스트 Agent 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 문장을 본문에 쓴다(발행일은
      * 기준 시점). 그래서 research의 cite 재확인을 통과한다. 주장 목록은 없다.
      */
     static Map<String, Object> fakeSummaryResult(SummaryRequest request) {
@@ -340,13 +340,13 @@ public class PythonAiClientStub implements PythonAiClient {
                 continue;
             }
             String cite = "[" + tableId + "#r" + rows.get(0) + "c" + cols.get(0) + "]";
-            String text = "고른 표 카드 " + (cites.size() + 1) + "의 첫 셀(가짜 정리)";
+            String text = "고른 표 카드 " + (cites.size() + 1) + "의 첫 셀(가짜 요약)";
             cites.add(Map.of("cite", cite, "cardId", id, "label", "고른 표 카드의 첫 셀", "source", "공시",
                     "publishedDate", request.asOfDate().toString()));
             body.append(text).append(' ').append(cite).append(". ");
         }
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("title", "가짜 정리");
+        summary.put("title", "가짜 요약");
         summary.put("body", body.isEmpty() ? FAKE_NOTICE : body.toString().strip());
         summary.put("gaps", List.of(FAKE_NOTICE));
         summary.put("cites", cites);
@@ -406,7 +406,7 @@ public class PythonAiClientStub implements PythonAiClient {
     }
 
     /**
-     * 계약(ai-contract 2.19) 모양의 가짜 애널리스트 의견 결과(#657). job-shell 가짜 모드({@code fake_analyst_view_result})와 같은
+     * 계약(ai-contract 2.19) 모양의 가짜 애널리스트 Agent 결과 결과(#657). job-shell 가짜 모드({@code fake_analyst_view_result})와 같은
      * 규칙으로, 투자의견·목표가 방향은 중립(확률 균등), 현재 주가는 없고, 요약은 고른 카드 중 허용 문서에 있는 첫 문서 카드(뉴스
      * 제외)를 근거로 단 한 문장이다. 그 문서의 발행일이 기준 시점 이하라 research의 cite 재확인을 통과한다.
      */
@@ -430,7 +430,7 @@ public class PythonAiClientStub implements PythonAiClient {
             }
         }
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("title", "가짜 애널리스트 의견");
+        summary.put("title", "가짜 애널리스트 Agent 결과");
         summary.put("body", cites.isEmpty() ? FAKE_NOTICE
                 : "고른 문서 카드를 근거로 쓴 가짜 요약입니다. " + FAKE_NOTICE + " " + cites.get(0).get("cite"));
         summary.put("cites", cites);

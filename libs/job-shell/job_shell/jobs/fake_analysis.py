@@ -1,4 +1,4 @@
-"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN)·예측 평가(EVALUATION)·정리(SUMMARY)·애널리스트 의견(ANALYST_VIEW) 결과
+"""가짜 모드의 검토(ANALYSIS)·질문 생성(PREDICTION)·카드 구성(CARD_PLAN)·예측 평가(EVALUATION)·정리(SUMMARY)·애널리스트 Agent(ANALYST_VIEW) 결과
 (#218, #219, #527, #289, #630, #657).
 
 실제 파이프라인이 붙기 전에 research의 시작 → 결과 저장(근거 확인) → 조회와 화면(#220)을 이어 볼 수 있도록,
@@ -147,7 +147,7 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
     """고른 카드로 계약 v2(정리 Agent 재설계 #660, #663) 모양의 정리 결과를 만든다.
 
     본문은 고른 표 카드마다 첫 셀 하나를 근거로 단 문장이다(고른 카드 밖 근거 없음, 발행일은 기준 시점이라 research의 cite
-    재확인을 통과한다). 주장 목록은 없고 지시도 읽지 않는다. 뉴스·정리·애널리스트 의견 카드는 건너뛴다."""
+    재확인을 통과한다). 주장 목록은 없고 지시도 읽지 않는다. 뉴스·정리·애널리스트 Agent 카드는 건너뛴다."""
     selected = payload.get("selected_card_ids") or []
     cards = {c.get("id"): c for c in (payload.get("canvas") or {}).get("cards") or [] if isinstance(c, dict)}
     as_of = ctx.as_of_date.isoformat() if ctx.as_of_date else None
@@ -166,14 +166,14 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
         elif (kind == "table" and as_of is not None and isinstance(card.get("tableId"), str)
               and card["tableId"].strip() and card.get("rows") and card.get("cols")):
             cite = f"[{card['tableId']}#r{card['rows'][0]}c{card['cols'][0]}]"
-            sentences.append(f"고른 표 카드 {len(sentences) + 1}의 첫 셀(가짜 정리) {cite}.")
+            sentences.append(f"고른 표 카드 {len(sentences) + 1}의 첫 셀(가짜 요약) {cite}.")
             cites.append({"cite": cite, "cardId": card_id, "label": "고른 표 카드의 첫 셀", "source": "공시",
                           "publishedDate": as_of})
     body = " ".join(sentences) or FAKE_NOTICE
     return {
         "schemaVersion": 2,
         "summary": {
-            "title": "가짜 정리",
+            "title": "가짜 요약",
             "body": body,
             "gaps": [FAKE_NOTICE],
             "cites": cites,
@@ -198,7 +198,7 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
 
 
 def fake_analyst_view_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
-    """고른 카드로 계약 모양(docs/backend/ai-contract.md 2.19)의 애널리스트 의견 결과를 만든다(#657).
+    """고른 카드로 계약 모양(docs/backend/ai-contract.md 2.19)의 애널리스트 Agent 결과를 만든다(#657).
 
     투자의견·목표가 방향은 중립(`HOLD`·`KEEP`, 확률 균등), 현재 주가는 없다. 요약은 고른 카드 중 허용 문서에 있는 첫
     문서 카드(뉴스 제외)를 근거로 단 한 문장이다. 그 문서의 발행일이 기준 시점 이하라 research의 cite 재확인을 통과한다.
@@ -227,7 +227,7 @@ def fake_analyst_view_result(ctx: JobContext, payload: dict[str, Any]) -> dict[s
         "currentPrice": None,
         "agenda": [],
         "evidenceTypes": [],
-        "summary": {"title": "가짜 애널리스트 의견", "body": body, "cites": cites},
+        "summary": {"title": "가짜 애널리스트 Agent 결과", "body": body, "cites": cites},
         "evidenceCardIds": [c["cardId"] for c in cites],
         "meta": {
             "model": {"name": "fake", "revision": None},

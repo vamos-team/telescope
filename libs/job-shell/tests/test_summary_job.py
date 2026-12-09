@@ -119,11 +119,11 @@ def test_fake_summary_cites_only_selected_table_cards_and_skips_news_summary_and
     assert result["schemaVersion"] == 2
     summary = result["summary"]
     assert "claims" not in summary  # 결과 v2(#660, #663)
-    assert summary["body"] == "고른 표 카드 1의 첫 셀(가짜 정리) [20260318000532:D320000#r5c0]."
+    assert summary["body"] == "고른 표 카드 1의 첫 셀(가짜 요약) [20260318000532:D320000#r5c0]."
     assert summary["cites"] == [{"cite": "[20260318000532:D320000#r5c0]", "cardId": "t1", "label": "고른 표 카드의 첫 셀",
                                  "source": "공시", "publishedDate": "2026-03-31"}]
     assert FAKE_NOTICE in summary["gaps"]
-    assert summary["title"] == "가짜 정리" and summary["charts"] == []  # 계약 칸(agent-summary.md 7.3)을 늘 채운다
+    assert summary["title"] == "가짜 요약" and summary["charts"] == []  # 계약 칸(agent-summary.md 7.3)을 늘 채운다
     assert result["meta"]["skippedCards"] == [{"cardId": "n1", "reason": "NEWS_NOT_SUPPORTED"},
                                               {"cardId": "s1", "reason": "SUMMARY_NOT_SUPPORTED"},
                                               {"cardId": "a1", "reason": "ANALYST_VIEW_NOT_SUPPORTED"}]

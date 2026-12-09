@@ -7,7 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 정리 · 애널리스트 의견의 근거 범위에서 애널리스트 의견 카드를 뺀다(#657, analyst-view.md V8). */
+/** 정리 · 애널리스트 Agent의 근거 범위에서 애널리스트 Agent 카드를 뺀다(#657, analyst-view.md V8). */
 class SummaryScopeAnalystViewTest {
 
     @Test

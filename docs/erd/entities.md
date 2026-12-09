@@ -18,8 +18,8 @@
 | datasync | `DataSyncRun`, `DataVersion`, `DataVersionDocument` | 재무 데이터(DuckDB)·공용 문서 적재 이력과 데이터 버전, 판에 들어간 공용 문서 목록 |
 | analysis | `AnalysisRun`, `AnalysisRunDocument` | 분석 실행(입력 스냅샷 + 결과 JSON), 사용 문서 스냅샷 |
 | prediction | `PredictionRun`, `EvaluationRun` | 애널리스트 질문 예측(결과 포함), 사후 평가(#289) |
-| summary | `SummaryRun` | 캔버스 AI 정리 실행(고른 카드·지시·캔버스 스냅샷 + cite를 다시 확인한 결과, #630) |
-| analystview | `AnalystViewRun` | 캔버스 애널리스트 의견 실행(고른 카드·대상 회사·캔버스 스냅샷 + 다시 확인한 결과, #657) |
+| summary | `SummaryRun` | 캔버스 AI 요약 실행(고른 카드·지시·캔버스 스냅샷 + cite를 다시 확인한 결과, #630) |
+| analystview | `AnalystViewRun` | 캔버스 애널리스트 Agent 실행(고른 카드·대상 회사·캔버스 스냅샷 + 다시 확인한 결과, #657) |
 | chat | `ChatSession`, `ChatMessage` | 대화와 메시지 |
 | canvas | `Canvas`, `CanvasShare`, `CanvasCard`, `CanvasLink`, `CanvasMapping`, `CanvasEvent`, `CanvasRequest` | 협업 캔버스, 공유 권한, 카드·연결 상태, 편집 이벤트 기록 |
 
@@ -199,7 +199,7 @@ erDiagram
         json result
     }
     DATA_VERSION ||--o{ ANALYST_VIEW_RUN : "재무 데이터 버전"
-    JOB ||--o| ANALYST_VIEW_RUN : "애널리스트 의견 작업"
+    JOB ||--o| ANALYST_VIEW_RUN : "애널리스트 Agent 작업"
 
     CHAT_SESSION {
         bigint id PK
@@ -385,23 +385,23 @@ erDiagram
 3. `EvaluationRun`을 만들고 `Job`(`EVALUATION`)을 연결한다. ai는 기간 안의 애널리스트 리포트(저장하지 않고 읽기만 한다)와 평가 분기 실적(시작할 때의 활성 판)으로 질문 · 가정을 견준다.
 4. 결과가 오면 서버가 리포트 발행일과 표 셀 접수일(≤ 평가 기준 시점)을 확인해 어긋난 항목을 빼고 `EvaluationRun.result`(JSON)에 한 번 저장한다. 다시 평가하면 새 `EvaluationRun`을 쌓는다. 분석 조회에는 지금 보이는 질문(가장 최근 성공한 `PredictionRun`)을 평가한 것만 싣는다.
 
-### 3.6.1 AI 정리
+### 3.6.1 AI 요약
 
 구현(#630). 설계는 `docs/ai/agent-summary.md`, API는 `docs/backend/api-spec.md` 7.9.
 
 1. 사용자(또는 stella)가 캔버스에서 근거 카드를 고르고 지시를 적어 정리를 요청한다. 서버가 캔버스 분기로 기준 시점을, 분석과 같은 규칙으로 허용 문서·판을 정해 `SummaryRun`(캔버스 스냅샷·고른 카드·지시 고정)을 만들고 `Job`(`SUMMARY`)을 연결한다.
 2. ai는 고른 카드(와 그중 비교 카드의 원본 표)만 펼쳐 주장 목록·정리 본문을 만든다. 지시는 범위를 바꾸지 못한다.
 3. 결과가 오면 서버가 cite를 고른 카드 범위·허용 문서·발행일(≤ 기준 시점)로 다시 확인해 `SummaryRun.result`에 한 번 저장한다. 다시 생성하면 새 `SummaryRun`을 쌓는다.
-4. 부른 쪽이 캔버스에 정리 카드(`CanvasCard`, `summary`: `summaryRunId`·첫 주장)를 놓는다. 다시 생성하면 같은 카드가 새 실행을 가리킨다.
+4. 부른 쪽이 캔버스에 요약 카드(`CanvasCard`, `summary`: `summaryRunId`·첫 주장)를 놓는다. 다시 생성하면 같은 카드가 새 실행을 가리킨다.
 
-### 3.6.2 애널리스트 의견
+### 3.6.2 애널리스트 Agent
 
 제안(#657). 설계는 `docs/backend/analyst-view.md`, API는 `docs/backend/api-spec.md` 7.10.
 
 1. 사용자가 캔버스에서 IR·뉴스 카드를 포함해 카드를 고르고 대상 회사를 정해 요청한다. 서버가 IR·뉴스 카드가 있는지 확인하고, 기준 시점·허용 문서·판을 정해 `AnalystViewRun`(캔버스 스냅샷·고른 카드·회사 고정)을 만들고 `Job`(`ANALYST_VIEW`)을 연결한다. 판이 없으면 만들지 않는다.
 2. ai는 예측모델로 투자의견·목표가 방향과 확률을, 코드로 현재 주가를, LLM으로 아젠다를 담은 요약을 만든다.
 3. 결과가 오면 서버가 라벨·확률 범위와 cite(고른 카드 범위·발행일 ≤ 기준 시점)를 다시 확인해 `AnalystViewRun.result`에 한 번 저장한다. 다시 생성하면 새 `AnalystViewRun`을 쌓는다.
-4. 부른 쪽이 캔버스에 애널리스트 의견 카드(`CanvasCard`, `analyst_view`: `analystViewRunId`·제목)를 놓는다. 분석 요청에는 서버가 이 카드와 닿은 연결을 빼고 보낸다.
+4. 부른 쪽이 캔버스에 애널리스트 Agent 카드(`CanvasCard`, `analyst_view`: `analystViewRunId`·제목)를 놓는다. 분석 요청에는 서버가 이 카드와 닿은 연결을 빼고 보낸다.
 
 ### 3.7 채팅
 
@@ -648,11 +648,11 @@ erDiagram
 
 ### 4.6.1 summary
 
-**SummaryRun** — 캔버스 AI 정리 실행 1회 (#630, V34)
+**SummaryRun** — 캔버스 AI 요약 실행 1회 (#630, V34)
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `id` | bigint PK | 정리 카드의 `summaryRunId` |
+| `id` | bigint PK | 요약 카드의 `summaryRunId` |
 | `canvasId` | bigint | 정리한 캔버스(canvas 서비스 소관이라 FK 없음). 결과 조회 권한은 이 캔버스 권한을 따른다 |
 | `canvasLastSeq` | bigint | 실행할 때 캔버스의 마지막 이벤트 번호 |
 | `canvasSnapshot` | json | 실행할 때의 캔버스 상태(`quarter` · `cards` · `links`). cite 재확인 범위와 응답의 근거 카드 스냅샷(`evidenceCards` · `evidenceLinks`)을 여기서 만든다 |
@@ -663,27 +663,27 @@ erDiagram
 | `jobId` | bigint FK | 정리 작업(`Job`, `SUMMARY`). 1 : 1 |
 | `requestedBy` | bigint | 요청한 사용자(auth 서비스 소관이라 FK 없음) |
 | `createdSource` | string | 시작 요청을 보낸 곳 `web` · `stela`(표시용, CHECK) |
-| `instruction` | text | 정리 지시(앞뒤 공백을 지운 1~2,000자). 정리 Agent 재설계(#660, #663, V37) 뒤의 실행은 비어 있다 |
+| `instruction` | text | 정리 지시(앞뒤 공백을 지운 1~2,000자). 요약 Agent 재설계(#660, #663, V37) 뒤의 실행은 비어 있다 |
 | `result` | json | ai 결과(`schemaVersion` · `summary`(제목·주장·본문·차트 포함) · `meta`) 중 cite·차트 재확인을 거친 것. 끝나기 전에는 비어 있다 |
 | `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
 | `droppedChartCount` | int | 재확인에서 뺀 차트 수(`summary.charts`) |
 
-- 수정하지 않고 새로 쌓는다. 캔버스의 정리 카드에는 실행 번호와 첫 주장만 있고 주장 · 본문 · 근거는 여기서 읽는다.
+- 수정하지 않고 새로 쌓는다. 캔버스의 요약 카드에는 실행 번호와 첫 주장만 있고 주장 · 본문 · 근거는 여기서 읽는다.
 - 정리 재설계(#660, #663)로 `instruction`의 `NOT NULL`을 풀었다(V37, 새 실행은 비어 있음, `docs/backend/analyst-view.md` S2).
 
 ### 4.6.2 analystview
 
-**AnalystViewRun** — 캔버스 애널리스트 의견 실행 1회 (#657, 제안)
+**AnalystViewRun** — 캔버스 애널리스트 Agent 실행 1회 (#657, 제안)
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `id` | bigint PK | 애널리스트 의견 카드의 `analystViewRunId` |
+| `id` | bigint PK | 애널리스트 Agent 카드의 `analystViewRunId` |
 | `canvasId` | bigint | 캔버스(canvas 서비스 소관이라 FK 없음). 결과 조회 권한은 이 캔버스 권한을 따른다 |
 | `canvasLastSeq` | bigint | 실행할 때 캔버스의 마지막 이벤트 번호 |
 | `canvasSnapshot` | json | 실행할 때의 캔버스 상태(`quarter` · `cards` · `links`). cite 재확인 범위와 근거 카드 스냅샷을 여기서 만든다 |
 | `asOfDate` | date | 기준 시점. 필수. 캔버스 분기 말일 |
 | `dataVersionId` | bigint FK | 시작할 때의 활성 판. 필수(없으면 시작하지 않음, `P005`) |
-| `allowedDocuments` | json | 허용 문서 `{ documentId, documentVersionId, publishedDate }` 목록(정리와 같은 모양) |
+| `allowedDocuments` | json | 허용 문서 `{ documentId, documentVersionId, publishedDate }` 목록(요약과 같은 모양) |
 | `selectedCardIds` | json | 사용자가 고른 카드 ID(고른 순서) |
 | `company` | string | 대상 회사 `SKT` · `KT` · `LGU+`(CHECK) |
 | `jobId` | bigint FK | 작업(`Job`, `ANALYST_VIEW`). 1 : 1 |
@@ -692,7 +692,7 @@ erDiagram
 | `result` | json | ai 결과(투자의견 · 목표가 방향 · 현재 주가 · 아젠다 · 요약 · `meta`) 중 재확인을 거친 것. 끝나기 전에는 비어 있다 |
 | `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
 
-- 수정하지 않고 새로 쌓는다. 캔버스의 애널리스트 의견 카드에는 실행 번호와 제목만 있고 나머지는 여기서 읽는다.
+- 수정하지 않고 새로 쌓는다. 캔버스의 애널리스트 Agent 카드에는 실행 번호와 제목만 있고 나머지는 여기서 읽는다.
 
 ### 4.7 chat
 
@@ -749,7 +749,7 @@ erDiagram
 |---|---|---|
 | `id` | uuid PK | 화면이 만든 UUID |
 | `canvasId` | bigint FK | |
-| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` / `summary`(AI 정리 카드, #630. `props`에 `summaryRunId`·`text`) / `analyst_view`(애널리스트 의견 카드, #657. `props`에 `analystViewRunId`·`text`) |
+| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` / `summary`(AI 요약 카드, #630. `props`에 `summaryRunId`·`text`) / `analyst_view`(애널리스트 Agent 카드, #657. `props`에 `analystViewRunId`·`text`) |
 | `x` | double | 위치(가로) |
 | `y` | double | 위치(세로) |
 | `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표)와 만든 경로 `createdSource`(`web` · `stela`) · `cardPlanRunId`(카드 구성 실행 번호, #571). 예전 카드에는 만든 경로가 없고 응답에서 `web` · `null`로 채운다 |

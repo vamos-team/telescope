@@ -67,7 +67,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * 애널리스트 의견(#657): 시작 확인(입력 · 권한 · 판 · IR·뉴스 카드), 진행 중 실행 돌려주기, 결과 재확인 저장, 목록 · 조회.
+ * 애널리스트 Agent(#657): 시작 확인(입력 · 권한 · 판 · IR·뉴스 카드), 진행 중 실행 돌려주기, 결과 재확인 저장, 목록 · 조회.
  * 실제 PostgreSQL에 커밋되는 상태로 확인한다.
  */
 @DataJpaTest(properties = "app.job.result-save-max-attempts=2")
@@ -163,7 +163,7 @@ class AnalystViewServiceTest {
     void 입력이_틀리거나_IR_뉴스_카드가_없으면_계약_문구로_C001이고_아무것도_만들지_않는다() {
         List<String> many = IntStream.rangeClosed(0, AnalystViewStartRequest.CARDS_MAX).mapToObj(i -> "c" + i).toList();
         Map<AnalystViewStartRequest, String> bad = new LinkedHashMap<>();
-        bad.put(request("SKT"), "애널리스트 의견을 만들 카드를 하나 이상 골라 주세요.");
+        bad.put(request("SKT"), "애널리스트 Agent를 실행할 카드를 하나 이상 골라 주세요.");
         bad.put(new AnalystViewStartRequest(canvasId, many, "SKT"), "한 번에 고를 수 있는 카드는 최대 50개입니다.");
         bad.put(request("SKT", "ir", "ir"), "같은 카드를 두 번 고를 수 없습니다.");
         bad.put(request("SKB", "ir"), "회사는 SKT, KT, LGU+ 중 하나여야 합니다.");

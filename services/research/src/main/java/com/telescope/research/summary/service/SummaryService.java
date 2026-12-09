@@ -69,7 +69,7 @@ public class SummaryService {
         // 정리 지시는 받지 않는다(#660, #663). 예전 클라이언트가 보내도 무시해 정리가 멈추지 않게 한다(analyst-view.md S1)
         List<String> selected = request.selectedCardIds();
         if (selected.isEmpty()) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "정리할 근거 카드를 하나 이상 골라 주세요.");
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "요약할 근거 카드를 하나 이상 골라 주세요.");
         }
         if (selected.size() > SummaryStartRequest.CARDS_MAX) {
             throw new BusinessException(ErrorCode.INVALID_INPUT,
@@ -88,7 +88,7 @@ public class SummaryService {
         }
         LocalDate asOfDate = AsOfDate.fromQuarter(snapshot.quarter()).orElseThrow(() -> {
             log.error("캔버스 분기 형식이 달라 기준 시점을 정하지 못했다: canvasId={}, quarter={}", canvasId, snapshot.quarter());
-            return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "캔버스 분기를 읽지 못해 정리할 수 없습니다.");
+            return new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "캔버스 분기를 읽지 못해 요약할 수 없습니다.");
         });
         // 공용 문서는 보낼 판의 문서 목록에서 고른다. 판을 먼저 읽어 둘이 같은 배치가 되게 한다(분석과 같음)
         DataVersionRef dataVersion = dataSyncService.activeVersion()
@@ -136,7 +136,7 @@ public class SummaryService {
      */
     public SummaryResponse get(Long userId, Long summaryId) {
         SummaryRun found = runRepository.findById(summaryId).orElseThrow(() ->
-                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "정리를 찾을 수 없습니다: " + summaryId));
+                new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "요약을 찾을 수 없습니다: " + summaryId));
         // 권한 확인은 외부 호출이라 트랜잭션 밖에서 한다
         canvasClient.requireView(found.getCanvasId(), userId);
         JobResponse job = jobService.peek(List.of(found.getJobId())).get(found.getJobId());
@@ -170,7 +170,7 @@ public class SummaryService {
     }
 
     /** 제목도 주장도 없는 정리 결과의 목록 제목. */
-    static final String UNTITLED = "근거 정리";
+    static final String UNTITLED = "근거 요약";
 
     /** 작업이 없을 수는 없지만(같은 트랜잭션에서 만든다) 없으면 상태를 비운다. */
     private static JobStatus statusOf(JobResponse job) {

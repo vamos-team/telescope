@@ -7,7 +7,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 애널리스트 의견 목록의 한 줄(#657). 결과 본문은 싣지 않는다.
+ * 애널리스트 Agent 목록의 한 줄(#657). 결과 본문은 싣지 않는다.
  *
  * @param id              실행 번호
  * @param jobId           작업 번호

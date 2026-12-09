@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 애널리스트 의견 시작과 결과 조회(#657). 인그레스는 {@code /api}의 나머지 경로를 research로 보낸다.
+ * 애널리스트 Agent 시작과 결과 조회(#657). 인그레스는 {@code /api}의 나머지 경로를 research로 보낸다.
  * 규약은 {@code docs/backend/api-spec.md} 7.10, 결정은 {@code docs/backend/analyst-view.md}.
  */
 @RestController
@@ -37,7 +37,7 @@ public class AnalystViewController {
     private final CurrentUserProvider currentUser;
 
     /**
-     * 고른 카드와 대상 회사로 애널리스트 의견을 시작한다. 소유자·편집만(보기 권한은 {@code 403 K002}). 보낸 곳은 정리와 같은
+     * 고른 카드와 대상 회사로 애널리스트 Agent를 시작한다. 소유자·편집만(보기 권한은 {@code 403 K002}). 보낸 곳은 정리와 같은
      * 규칙({@code X-Client-Source}, 없으면 {@code User-Agent})으로 남긴다.
      */
     @PostMapping
@@ -50,13 +50,13 @@ public class AnalystViewController {
                 RequestSource.resolve(clientSource, userAgent)));
     }
 
-    /** 캔버스의 애널리스트 의견 목록(최근 순). 그 캔버스를 볼 수 있는 사람 모두가 본다. 결과 본문은 싣지 않는다. */
+    /** 캔버스의 애널리스트 Agent 목록(최근 순). 그 캔버스를 볼 수 있는 사람 모두가 본다. 결과 본문은 싣지 않는다. */
     @GetMapping
     public ApiResponse<List<AnalystViewListItem>> list(@RequestParam Long canvasId) {
         return ApiResponse.success(analystViewService.list(currentUser.currentUserId(), canvasId));
     }
 
-    /** 애널리스트 의견 하나(다시 확인한 결과와 근거 카드 스냅샷 포함). 그 캔버스를 볼 수 있는 사람 모두가 본다. */
+    /** 애널리스트 Agent 하나(다시 확인한 결과와 근거 카드 스냅샷 포함). 그 캔버스를 볼 수 있는 사람 모두가 본다. */
     @GetMapping("/{id}")
     public ApiResponse<AnalystViewResponse> get(@PathVariable Long id) {
         return ApiResponse.success(analystViewService.get(currentUser.currentUserId(), id));

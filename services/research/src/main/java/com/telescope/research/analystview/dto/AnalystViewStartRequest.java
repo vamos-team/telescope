@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 애널리스트 의견 시작 요청(#657, api-spec.md 7.10). 기준 시점·허용 문서·판은 받지 않는다(서버가 캔버스 분기로 정함).
+ * 애널리스트 Agent 시작 요청(#657, api-spec.md 7.10). 기준 시점·허용 문서·판은 받지 않는다(서버가 캔버스 분기로 정함).
  *
  * @param canvasId        캔버스 번호
  * @param selectedCardIds 고른 카드 ID. 1~{@value #CARDS_MAX}개, 중복 없이, 모두 캔버스에 있어야 한다. IR 또는 뉴스 카드가 있어야 한다

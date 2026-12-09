@@ -84,12 +84,12 @@ class SummaryControllerTest {
     @Test
     void 서비스가_계약_문구로_거절하면_400_C001과_그_문구가_나간다() throws Exception {
         when(summaryService.start(eq(7L), any(), anyString()))
-                .thenThrow(new BusinessException(ErrorCode.INVALID_INPUT, "정리할 근거 카드를 하나 이상 골라 주세요."));
+                .thenThrow(new BusinessException(ErrorCode.INVALID_INPUT, "요약할 근거 카드를 하나 이상 골라 주세요."));
 
         mvc.perform(start("{\"canvasId\": 3, \"selectedCardIds\": [], \"instruction\": \"x\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("C001"))
-                .andExpect(jsonPath("$.error.message").value("정리할 근거 카드를 하나 이상 골라 주세요."));
+                .andExpect(jsonPath("$.error.message").value("요약할 근거 카드를 하나 이상 골라 주세요."));
     }
 
     @Test

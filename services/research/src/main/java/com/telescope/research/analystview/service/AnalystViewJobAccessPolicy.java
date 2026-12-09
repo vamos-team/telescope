@@ -11,7 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
- * 애널리스트 의견 작업의 상태는 그 실행을 한 캔버스의 보기 권한 이상인 사람이 본다(#657). 결과 조회({@code GET /analyst-views/{id}})와 같은 규칙이다.
+ * 애널리스트 Agent 작업의 상태는 그 실행을 한 캔버스의 보기 권한 이상인 사람이 본다(#657). 결과 조회({@code GET /analyst-views/{id}})와 같은 규칙이다.
  */
 @Component
 @RequiredArgsConstructor
@@ -20,7 +20,7 @@ public class AnalystViewJobAccessPolicy implements JobAccessPolicy {
     private final AnalystViewRunRepository runRepository;
     private final CanvasClient canvasClient;
 
-    /** 애널리스트 의견 작업을 맡는다. */
+    /** 애널리스트 Agent 작업을 맡는다. */
     @Override
     public JobType jobType() {
         return JobType.ANALYST_VIEW;

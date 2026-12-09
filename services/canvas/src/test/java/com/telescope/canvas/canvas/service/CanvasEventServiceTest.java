@@ -598,7 +598,7 @@ class CanvasEventServiceTest {
         assertThat(cardView(owner, id)).containsEntry("createdSource", "web").containsEntry("cardPlanRunId", null);
     }
 
-    // ---- AI 정리 카드(#630) ----
+    // ---- AI 요약 카드(#630) ----
 
     @Test
     void stela가_놓은_정리_카드는_실행_번호와_첫_주장을_담고_만든_곳이_stela로_남는다() {
@@ -618,7 +618,7 @@ class CanvasEventServiceTest {
         assertThat(response.textVersions()).doesNotContainKey(summary.toString());
         assertThat(canvasService.snapshot(canvasId, owner).cards()).anySatisfy(c ->
                 assertThat(c).containsEntry("id", summary).containsEntry("text", "SKT 감가상각비가 줄었다"));
-        assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.text()).contains("AI 정리를 만듦");
+        assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.text()).contains("AI 요약을 만듦");
     }
 
     @Test
@@ -637,7 +637,7 @@ class CanvasEventServiceTest {
                 .containsEntry("x", 5.0).containsEntry("y", 6.0);
         assertThat(events()).last().extracting(CanvasEvent::getType).isEqualTo("update_summary");
         assertThat(canvasService.activities(canvasId, owner)).first()
-                .satisfies(a -> assertThat(a.text()).isEqualTo("AI 정리를 다시 만듦"));
+                .satisfies(a -> assertThat(a.text()).isEqualTo("AI 요약을 다시 만듦"));
     }
 
     @Test
@@ -713,7 +713,7 @@ class CanvasEventServiceTest {
         assertThat(events()).hasSize(before);
     }
 
-    // ---- 애널리스트 의견 카드(#657) ----
+    // ---- 애널리스트 Agent 카드(#657) ----
 
     @Test
     void 애널리스트_의견_카드는_실행_번호와_제목을_담고_근거_선과_함께_놓인다() {
@@ -734,7 +734,7 @@ class CanvasEventServiceTest {
         assertThat(response.firstChangedLayer()).isEqualTo("L2_workspace");  // 같은 묶음의 add_link만 층을 바꾼다
         assertThat(canvasService.snapshot(canvasId, owner).cards()).anySatisfy(c ->
                 assertThat(c).containsEntry("id", view).containsEntry("kind", CardKind.ANALYST_VIEW));
-        assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.text()).contains("애널리스트 의견을 만듦");
+        assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.text()).contains("애널리스트 Agent 카드를 만듦");
     }
 
     @Test
@@ -751,7 +751,7 @@ class CanvasEventServiceTest {
         assertThat(((Number) card.get("analystViewRunId")).longValue()).isEqualTo(8L);
         assertThat(card).containsEntry("text", "다시 만든 의견").containsEntry("x", 5.0).containsEntry("y", 6.0);
         assertThat(canvasService.activities(canvasId, owner)).first()
-                .satisfies(a -> assertThat(a.text()).isEqualTo("애널리스트 의견을 다시 만듦"));
+                .satisfies(a -> assertThat(a.text()).isEqualTo("애널리스트 Agent 카드를 다시 만듦"));
     }
 
     @Test
@@ -791,7 +791,7 @@ class CanvasEventServiceTest {
         assertThatThrownBy(() -> eventService.apply(canvasId, editor, batch(
                 event("set_link_memo", "linkId", evidence, "text", "근거 선 메모", "baseVersion", 0))))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("애널리스트 의견 카드에 닿은 선에는 메모를 달 수 없습니다");
+                .hasMessageContaining("애널리스트 Agent 카드에 닿은 선에는 메모를 달 수 없습니다");
         eventService.apply(canvasId, owner, batch(event("set_link_memo", "linkId", evidence, "text", "", "baseVersion", 0)));
 
         eventService.apply(canvasId, owner, batch(event("remove_card", "cardId", view)));

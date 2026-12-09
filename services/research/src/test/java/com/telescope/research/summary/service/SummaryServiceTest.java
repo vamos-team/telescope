@@ -168,7 +168,7 @@ class SummaryServiceTest {
         List<String> many = java.util.stream.IntStream.rangeClosed(0, SummaryStartRequest.CARDS_MAX)
                 .mapToObj(i -> "c" + i).toList();
         Map<SummaryStartRequest, String> bad = new LinkedHashMap<>();
-        bad.put(request("지시"), "정리할 근거 카드를 하나 이상 골라 주세요.");
+        bad.put(request("지시"), "요약할 근거 카드를 하나 이상 골라 주세요.");
         bad.put(new SummaryStartRequest(canvasId, many, "지시"), "한 번에 고를 수 있는 카드는 최대 50개입니다.");
         bad.put(request("지시", "t1", "t1"), "같은 카드를 두 번 고를 수 없습니다.");
         bad.put(request("지시", "t1", "gone"), "고른 카드가 캔버스에 없습니다. 캔버스를 새로 고친 뒤 다시 골라 주세요.");
@@ -354,7 +354,7 @@ class SummaryServiceTest {
         assertThat((List<?>) saved.get("charts")).hasSize(1);  // 주장이 없어도 차트는 남는다
         assertThat(shown.droppedChartCount()).isZero();
         assertThat(shown.droppedCiteCount()).isEqualTo(1);     // 고르지 않은 t3 근거
-        // 제목도 주장도 없으면 목록 제목은 "근거 정리"
+        // 제목도 주장도 없으면 목록 제목은 "근거 요약"
         assertThat(summaryService.list(viewer, canvasId)).singleElement()
                 .satisfies(item -> assertThat(item.title()).isEqualTo(SummaryService.UNTITLED));
     }

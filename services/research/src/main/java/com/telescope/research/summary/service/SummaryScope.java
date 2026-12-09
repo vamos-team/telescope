@@ -16,7 +16,7 @@ import java.util.Set;
  * 정리의 근거로 쓸 수 있는 카드 범위와 그 스냅샷(#630, docs/ai/agent-summary.md 6장 ①·7.3·8.2).
  *
  * <p>범위는 고른 카드와, 그중 비교·차트 카드({@code compare}·{@code chart})가 가리키는 원본 표 카드({@code sources})다.
- * 고른 카드라도 애널리스트 의견 카드(#657)는 넣지 않는다. 애널리스트 의견(#657)도 같은 범위 규칙을 쓴다.
+ * 고른 카드라도 애널리스트 Agent 카드(#657)는 넣지 않는다. 애널리스트 Agent(#657)도 같은 범위 규칙을 쓴다.
  * 고르지 않은 카드는 고른 카드와 이어져 있어도 넣지 않는다. 워커가 돌려준 {@code usedCardIds}·{@code expandedSourceCardIds}를
  * 믿지 않고 research가 실행할 때 고정한 캔버스 상태로 직접 계산한다(#498과 같은 방식).
  */
@@ -32,7 +32,7 @@ public final class SummaryScope {
             "memo", List.of("text"),
             "summary", List.of("summaryRunId"));
 
-    /** 애널리스트 의견 카드 종류(canvas.md D33). */
+    /** 애널리스트 Agent 카드 종류(canvas.md D33). */
     private static final String ANALYST_VIEW = "analyst_view";
 
     private SummaryScope() {
@@ -50,7 +50,7 @@ public final class SummaryScope {
                 continue;
             }
             String kind = card.path("kind").asString("");
-            // 애널리스트 의견 카드(#657)는 AI가 쓴 글이라 근거 범위가 아니다(analyst-view.md V8)
+            // 애널리스트 Agent 카드(#657)는 AI가 쓴 글이라 근거 범위가 아니다(analyst-view.md V8)
             if (ANALYST_VIEW.equalsIgnoreCase(kind)) {
                 ids.remove(card.path("id").asString(""));
                 continue;

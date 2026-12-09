@@ -17,7 +17,7 @@ import java.time.LocalDate;
 import java.util.Objects;
 
 /**
- * 애널리스트 의견 실행 한 번(#657, docs/backend/analyst-view.md). 실행할 때의 캔버스 상태·기준 시점·판·허용 문서·고른 카드·
+ * 애널리스트 Agent 실행 한 번(#657, docs/backend/analyst-view.md). 실행할 때의 캔버스 상태·기준 시점·판·허용 문서·고른 카드·
  * 대상 회사를 고정해 남기고, 다시 확인한 결과를 한 번 저장한다. 고치지 않고 실행마다 쌓는다(다시 생성도 새 실행).
  */
 @Getter
@@ -113,7 +113,7 @@ public class AnalystViewRun extends BaseTimeEntity {
      */
     public void complete(String resultJson, int droppedCiteCount) {
         if (this.result != null) {
-            throw new IllegalStateException("애널리스트 의견 결과가 이미 있습니다: analystViewRunId=" + id);
+            throw new IllegalStateException("애널리스트 Agent 결과가 이미 있습니다: analystViewRunId=" + id);
         }
         this.result = Objects.requireNonNull(resultJson);
         this.droppedCiteCount = droppedCiteCount;

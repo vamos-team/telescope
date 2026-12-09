@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 애널리스트 의견 실행 하나(#657, api-spec.md 7.10).
+ * 애널리스트 Agent 실행 하나(#657, api-spec.md 7.10).
  *
  * @param id               실행 번호
  * @param canvasId         캔버스 번호
