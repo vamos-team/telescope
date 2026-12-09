@@ -220,6 +220,29 @@ class AnalystViewJobRequest(CamelModel):
         return self
 
 
+class AnalystInsightJobRequest(CamelModel):
+    """둘러보기 연간 애널리스트 Agent(ANALYST_INSIGHT) 요청(#669). 계약은 docs/backend/ai-contract.md 2.20.
+
+    고른 카드·캔버스가 없다. 근거는 research가 정한 허용 문서(그 판의 그 회사 공용 문서, 기준 시점 이전)와 판의 재무 수치다.
+    기준 시점은 그해 12월 31일이고 JobContext로 고정한다."""
+
+    analyst_insight_run_id: NonEmptyStr
+    as_of_date: date
+    company: Literal[ANALYST_VIEW_COMPANIES]
+    year: int = Field(ge=2000, le=2100)
+    data_version: DataVersionRef
+    allowed_documents: list[AllowedDocument] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> "AnalystInsightJobRequest":
+        """기준 시점이 그해 12월 31일인지와 허용 문서 규칙을 확인한다."""
+        if self.as_of_date != date(self.year, 12, 31):
+            raise ValueError("기준 시점은 그해 12월 31일이어야 합니다.")
+        _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        _check_public_scope(self.data_version, self.allowed_documents)
+        return self
+
+
 # 평가 분기 형식(agent-evaluation.md 2.2). 예: 2026Q2
 EVALUATION_QUARTER = r"^\d{4}Q[1-4]$"
 
@@ -376,6 +399,20 @@ def start_analyst_view(body: AnalystViewJobRequest, service: ServiceDep) -> JobS
         as_of_date=body.as_of_date,
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.analyst_view_run_id,
+        **_scope(body.data_version, body.allowed_documents),
+    )
+    return JobStartResponse(job_id=job_id)
+
+
+@router.post("/analyst-insight", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
+def start_analyst_insight(body: AnalystInsightJobRequest, service: ServiceDep) -> JobStartResponse:
+    """둘러보기 연간 애널리스트 Agent를 시작한다(#669). 같은 analystInsightRunId면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
+    job_id = service.create_job(
+        JobType.ANALYST_INSIGHT,
+        _payload(body),
+        as_of_date=body.as_of_date,
+        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
+        idempotency_key=body.analyst_insight_run_id,
         **_scope(body.data_version, body.allowed_documents),
     )
     return JobStartResponse(job_id=job_id)

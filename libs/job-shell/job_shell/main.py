@@ -46,10 +46,12 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
                 JobType.EVALUATION: resolved.evaluation_timeout_seconds,
                 JobType.SUMMARY: resolved.summary_timeout_seconds,
                 JobType.ANALYST_VIEW: resolved.analyst_view_timeout_seconds,
+                JobType.ANALYST_INSIGHT: resolved.analyst_insight_timeout_seconds,
             },
             dedicated={JobType.CARD_PLAN: resolved.card_plan_concurrent_jobs,
                        JobType.SUMMARY: resolved.summary_concurrent_jobs,
-                       JobType.ANALYST_VIEW: resolved.analyst_view_concurrent_jobs},
+                       JobType.ANALYST_VIEW: resolved.analyst_view_concurrent_jobs,
+                       JobType.ANALYST_INSIGHT: resolved.analyst_insight_concurrent_jobs},
         )
         service = JobService(repository, worker)
         service.fail_interrupted_jobs()
