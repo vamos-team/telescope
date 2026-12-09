@@ -12,6 +12,7 @@ import PeriodPicker from "../PeriodPicker.vue";
 import { displayQuarter } from "../../local/period";
 import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
+import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -79,9 +80,9 @@ const noteId = (n: string) => api.noteTable(t.value!.rcept_no, n);
   <section v-if="card" class="card drag-handle" data-src="dart" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <template v-if="t"><KindChip :chip="chip" /><div class="t"><b>{{ titleInfo!.name }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ companyLabel(t.company) }} · {{ cardSub }}</small></div>
+      <template v-if="t"><KindChip :chip="chip" /><CardCompany :card="card" /><div class="t"><b>{{ titleInfo!.name }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ companyLabel(t.company) }} · {{ cardSub }}</small></div>
         <button class="nodrag txt" @click="cv.openSource(card.tableId, [], card.id)" title="원본 표에서 행 고르기">원본</button></template>
-      <template v-else><KindChip :chip="chip" /><div class="t"><b>{{ loadErr === "error" ? "조회 실패" : loadErr === "missing" ? "원본 없음" : "공시 표" }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ card.tableId }}</small></div></template>
+      <template v-else><KindChip :chip="chip" /><CardCompany :card="card" /><div class="t"><b>{{ loadErr === "error" ? "조회 실패" : loadErr === "missing" ? "원본 없음" : "공시 표" }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ card.tableId }}</small></div></template>
       <button v-if="!isPureDashEvidence" class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button>
     </header>
     <p v-if="loadErr === 'error'" class="empty" role="alert">공시 표를 불러오지 못했습니다. 잠시 후 다시 시도하세요.</p>

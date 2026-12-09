@@ -12,6 +12,7 @@ import ReportContent from "../ReportContent.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import KindChip from "./KindChip.vue";
+import CardCompany from "./CardCompany.vue";
 import { cardChip, MISSING_CHIP } from "../cardKind";
 import SideHandles from "./SideHandles.vue";
 
@@ -232,7 +233,7 @@ async function openStatements() {
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
     <SideHandles />
-    <header class="drag-handle"><KindChip :chip="chip" />
+    <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
       <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
       <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal()"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>

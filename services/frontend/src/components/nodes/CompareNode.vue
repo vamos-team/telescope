@@ -9,6 +9,7 @@ import PeriodPicker from "../PeriodPicker.vue";
 import CompanyTag from "../CompanyTag.vue";
 import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
+import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -128,7 +129,7 @@ function toggleViz() {
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-if="card" class="card cmp" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><KindChip :chip="chip" />
+    <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
       <div class="t">
         <b v-if="res">{{ plain ? "표 모음" : "계정 대응 비교" }}: {{ res.groups.map((g) => g.company + " " + g.basis).join(" vs ") }}</b>
         <b v-else>계정 대응 비교</b>

@@ -12,6 +12,7 @@ import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
+import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -40,7 +41,7 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
   <section v-if="card" class="card analyst" aria-label="애널리스트 Agent 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <KindChip :chip="chip" />
+      <KindChip :chip="chip" /><CardCompany :company="run?.company" />
       <div class="t"><b :class="titleSize(title)">{{ title }}</b><small><span class="klbl">{{ chip.label }}</span></small></div>
       <button v-if="!cv.readOnly" class="nodrag" aria-label="카드 닫기" @click="cv.remove(card.id)">✕</button></header>
     <div class="sm-body nodrag nowheel">

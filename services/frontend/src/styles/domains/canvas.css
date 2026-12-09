@@ -232,6 +232,28 @@
   stroke-linejoin: round;
 }
 
+/* 카드 머리 회사 태그(#689): 칩 옆의 작은 회사색 태그. 색은 회사색(.co-tag[data-co]), 글자는 회사색 50% + 제목색 50%로 AA(5:1 이상)를 맞춘다.
+ * 3사 · 회사 없음은 중립색. 종류 칩보다 작게(18px, 11px) 둔다 */
+.kco {
+  flex: none;
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.kco .co-tag {
+  height: 18px;
+  padding: 0 6px 1px;
+  font-size: 11px;
+  font-weight: var(--weight-bold);
+  background: var(--state-chip);
+  color: var(--text-secondary);
+}
+
+.kco .co-tag[data-co="SKT"] { color: color-mix(in srgb, var(--chart-1) 50%, var(--text-strong)); }
+.kco .co-tag[data-co="KT"] { color: color-mix(in srgb, var(--chart-2) 50%, var(--text-strong)); }
+.kco .co-tag[data-co="LGU+"] { color: color-mix(in srgb, var(--company-lgu) 50%, var(--text-strong)); }
+.kco .co-tag[data-co="SKB"] { color: color-mix(in srgb, var(--chart-4) 50%, var(--text-strong)); }
+
 /* 사내 자료는 반전(검정 바탕 + 카드색 아이콘) */
 .kchip[data-k="int"] {
   background: var(--card-kind-int-fill);

@@ -13,6 +13,7 @@ import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
+import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -25,6 +26,8 @@ const run = computed(() => (typeof state.value === "object" ? state.value : null
 watch(() => card.value?.summaryRunId, (id) => { if (id != null) ensureSummary(id); }, { immediate: true });
 
 const sources = computed(() => (card.value ? summarySources(card.value.id, cv.cards, cv.links) : []));
+// 머리의 회사 태그: 실행한 근거 카드들의 회사(결과가 오기 전에는 지금 이어진 근거 카드)
+const evCards = computed(() => run.value?.evidenceCards ?? sources.value.flatMap((id) => cv.cards.filter((c) => c.id === id)));
 const changed = computed(() => (run.value ? evidenceChanges(run.value, cv.cards, sources.value) : 0));
 const linkChanged = computed(() => (run.value ? evidenceLinkChanges(run.value, cv.cards, cv.links, sources.value) : 0));
 const staleText = computed(() => [changed.value ? `카드 ${changed.value}장` : "", linkChanged.value ? `연결 ${linkChanged.value}개` : ""].filter(Boolean).join(" · "));
@@ -44,7 +47,7 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
   <section v-if="card" class="card summary" aria-label="AI 요약 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle">
-      <KindChip :chip="chip" />
+      <KindChip :chip="chip" /><CardCompany :evidence="evCards" />
       <div class="t"><b :class="titleSize(title)">{{ title }}</b><small><span class="klbl">{{ chip.label }}</span></small></div>
       <button v-if="!cv.readOnly" class="nodrag" aria-label="카드 닫기" @click="cv.remove(card.id)">✕</button></header>
     <div class="sm-body nodrag nowheel">

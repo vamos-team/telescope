@@ -59,3 +59,44 @@ describe("카드 종류 칩(#689)", () => {
     expect(ws + canvas).not.toMatch(/\.card\.doc\.missing\s*\{\s*border-top-color/);
   });
 });
+
+import { cardCompanies, companyTags, dashCompany, type CompanyDeps } from "../cardCompany";
+
+describe("카드 회사 태그(#689)", () => {
+  const cards: Record<string, { kind: string; [k: string]: unknown }> = {
+    t1: { kind: "table", tableId: "KT_Q1" }, t2: { kind: "table", tableId: "SKT_Q1" }, t3: { kind: "table", tableId: "LGU_Q1" },
+  };
+  const deps: CompanyDeps = {
+    table: (id) => ({ KT_Q1: "KT", SKT_Q1: "SKT", LGU_Q1: "LGU+", SKB_Q1: "SK브로드밴드" })[id],
+    doc: (id) => ({ d1: "SKT", d2: "3사" })[id],
+    dash: (id) => (id === "peer" ? "3사" : "SKT"),
+    card: (id) => cards[id],
+  };
+  it("표 · 문서 · 대시보드는 자기 회사, 메모 · AI 카드는 없다", () => {
+    expect(cardCompanies({ kind: "table", tableId: "KT_Q1" }, deps)).toEqual(["KT"]);
+    expect(cardCompanies({ kind: "doc", docId: "d1" }, deps)).toEqual(["SKT"]);
+    expect(cardCompanies({ kind: "dash", panel: "peer" }, deps)).toEqual(["3사"]);
+    expect(cardCompanies({ kind: "memo" }, deps)).toEqual([]);
+    expect(cardCompanies({ kind: "summary" }, deps)).toEqual([]);
+    expect(cardCompanies({ kind: "table", tableId: "없음" }, deps)).toEqual([]);  // 아직 못 받은 표
+  });
+  it("비교 카드는 근거 표들의 회사를 모은다", () => {
+    expect(companyTags(cardCompanies({ kind: "compare", sources: ["t1", "t2"] }, deps))).toEqual([{ label: "SKT", co: "SKT" }, { label: "KT", co: "KT" }]);
+    expect(companyTags(cardCompanies({ kind: "compare", sources: ["t1", "t2", "t3"] }, deps))).toEqual([{ label: "3사", co: "" }]);
+  });
+  it("태그: 순서 SKT · KT · LGU+ · SKB, SK브로드밴드는 SKB, 3사 공통은 중립 `3사`, 없으면 없음", () => {
+    expect(companyTags(["KT", "SK브로드밴드", "SKT", "KT"]).map((t) => t.label)).toEqual(["SKT", "KT", "SKB"]);
+    expect(companyTags(["3사 공통"])).toEqual([{ label: "3사", co: "" }]);
+    expect(companyTags(["업계"])).toEqual([{ label: "3사", co: "" }]);
+    expect(companyTags([])).toEqual([]);
+  });
+  it("대시보드 패널: 3사 비교 · 인사이트는 3사, 회사가 있으면 그 회사, 없으면 SKT", () => {
+    expect(dashCompany({ title: "영업이익률 3사 비교 (2025)" })).toBe("3사");
+    expect(dashCompany({ title: "2025년 3사 영업이익", insight: true })).toBe("3사");
+    expect(dashCompany({ title: "KT 요약 재무상태표", company: "KT" })).toBe("KT");
+    expect(dashCompany({ title: "주요 지표 (2025)" })).toBe("SKT");
+  });
+  it("회사 태그 글자색은 회사색 50% + 제목색 50%로 CSS에 있다", () => {
+    expect(css("domains/canvas.css")).toMatch(/\.kco \.co-tag\[data-co="KT"\] \{ color: color-mix\(in srgb, var\(--chart-2\) 50%/);
+  });
+});

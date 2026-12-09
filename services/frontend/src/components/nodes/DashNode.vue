@@ -13,6 +13,7 @@ import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
 import KindChip from "./KindChip.vue";
+import CardCompany from "./CardCompany.vue";
 import { cardChip } from "../cardKind";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome · 근거 토글) + 카드 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -85,7 +86,7 @@ async function toggleExpand() {
   </button>
   <section v-if="card" class="card chart dash drag-handle" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><KindChip :chip="chip" />
+    <header class="drag-handle"><KindChip :chip="chip" /><CardCompany :card="card" />
       <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <DashPanel v-if="p" :panel="card.panel" compact />
