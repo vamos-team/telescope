@@ -247,9 +247,9 @@
 }
 
 .auth-foot img {
-  height: 18px;
+  height: 24px;
   width: auto;
-  opacity: 0.5;
+  opacity: 0.6;
 }
 
 .auth-form {
@@ -623,7 +623,7 @@
   }
 
   .auth-foot img {
-    height: 15px;
+    height: 19px;
   }
 
   .auth-back {
