@@ -10,6 +10,7 @@ import { SYNC_MODE } from "../sync/config";
 import { authErrorMessage } from "../sync/http";
 import SignupForm from "./SignupForm.vue";
 import LoginSky from "./LoginSky.vue";
+import partnerLogo from "../assets/brand/partner-vamos-skt.png";
 
 const cv = useCanvas();
 const card = ref<HTMLElement | null>(null);
@@ -96,6 +97,7 @@ async function submit() {
         <SignupForm v-else @back="view = 'login'" @done="signedUp" />
       </section>
     </div>
-    <p class="auth-foot">VAMOS × SK telecom</p>
+    <!-- 소개 페이지와 같은 VAMOS × SK telecom 로고 -->
+    <p class="auth-foot"><img :src="partnerLogo" alt="VAMOS × SK telecom" width="1200" height="182" /></p>
   </main>
 </template>

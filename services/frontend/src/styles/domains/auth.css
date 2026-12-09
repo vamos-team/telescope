@@ -75,6 +75,7 @@
   translate: -50% calc(100% - 12svh);
   border-radius: 50%;
   background: radial-gradient(closest-side, #06050f 98%, transparent 100%);
+  transition: translate 0.8s var(--sky-ease);
   box-shadow: 0 -1.5px 0 rgba(255, 236, 214, 0.5), 0 -18px 50px -12px rgba(255, 210, 170, 0.28),
     0 -70px 180px -30px rgba(130, 110, 255, 0.34);
 }
@@ -197,11 +198,15 @@
   right: 0;
   bottom: 22px;
   margin: 0;
-  text-align: center;
-  font-size: var(--text-xs);
-  letter-spacing: 0.08em;
-  color: rgba(232, 228, 255, 0.3);
+  display: flex;
+  justify-content: center;
   pointer-events: none;
+}
+
+.auth-foot img {
+  height: 18px;
+  width: auto;
+  opacity: 0.5;
 }
 
 .auth-form {
@@ -332,8 +337,28 @@
 }
 
 /* Step-by-Step Signup Form */
+/* 회원가입은 단계가 열릴수록 길어지므로 문구를 숨기고 위 여백을 줄여 지평선 위에 들어오게 한다 */
+.auth:has(.signup) {
+  padding-top: 40px;
+  padding-bottom: 14svh;
+}
+
 .auth-col:has(.signup) {
   width: min(420px, 100%);
+  gap: 22px;
+}
+
+.auth-col:has(.signup) .auth-title {
+  display: none;
+}
+
+/* 회원가입 패널과 겹치지 않게 지평선을 조금 내리고, 아래 로고는 숨긴다 */
+.auth:has(.signup) .auth-horizon {
+  translate: -50% calc(100% - 5svh);
+}
+
+.auth:has(.signup) .auth-foot {
+  opacity: 0;
 }
 
 .su-steps {
@@ -526,6 +551,14 @@
 
   .auth-col {
     gap: 24px;
+  }
+
+  .auth:has(.signup) {
+    padding-top: 48px;
+  }
+
+  .auth-foot img {
+    height: 15px;
   }
 
   .auth-card {
