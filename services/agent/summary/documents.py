@@ -58,7 +58,10 @@ ORDER = {"사내 자료": 1, "IR": 2, "잠정실적": 3, "뉴스": 4}
 COMPANY_OF_CORP = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+"}
 _ENDS = re.compile(r"[.!?。다]$")
 # 근거가 아닌 쪽: 면책 고지·목차·표지. 쪽 제목이나 본문의 면책 문구로 가른다
-NON_EVIDENCE_TITLE_RE = re.compile(r"disclaimer|forward[- ]looking|contents|목차|면책|유의\s*사항|표지|cover", re.I)
+# 제목 전체가 그 낱말이거나 그 낱말 뒤에 구분 기호(-, :, |, ·)가 올 때만 본다. "5G Coverage"·"Media & Contents" 같은 실적 쪽은 남긴다
+NON_EVIDENCE_TITLE_RE = re.compile(
+    r"^\s*(?:disclaimer|forward[- ]looking(?:\s+statements?)?|(?:table\s+of\s+)?contents|cover(?:\s+page)?|목차|표지|면책(?:\s*조항)?|유의\s*사항)"
+    r"\s*(?:[-:|·].*)?$", re.I)
 NON_EVIDENCE_TEXT_RE = re.compile(r"forward[- ]looking|예측정보|미래에\s*대한\s*예측", re.I)
 # 문서 키 `ir:{고유번호}:{YYYYQn}`(ingestion-worker loaders/ir_documents.py)
 _IR_KEY_RE = re.compile(r"ir:(\d{8}):(\d{4})Q([1-4])")
@@ -83,7 +86,7 @@ def _eun(word: str) -> str:
 
 
 def _non_evidence(unit: "DocUnit") -> bool:
-    return bool(NON_EVIDENCE_TITLE_RE.search(unit.title) or NON_EVIDENCE_TEXT_RE.search(unit.text))
+    return bool(NON_EVIDENCE_TITLE_RE.match(unit.title) or NON_EVIDENCE_TEXT_RE.search(unit.text))
 
 
 @dataclass(frozen=True)

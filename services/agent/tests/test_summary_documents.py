@@ -409,3 +409,13 @@ def test_insight_cannot_state_forecast_numbers_as_fact():
     assert [i["text"] for i in result["summary"]["insights"]] == [
         "연합은 증권가가 SKT 1분기 영업이익을 3,000억원으로 예상했다고 밝혔다 [news:a2]."]
     assert result["meta"]["blankedInsights"] == 1
+
+
+def test_non_evidence_title_matches_whole_title_or_leading_label_only():
+    """면책·목차·표지는 제목 전체이거나 앞머리 라벨일 때만 거른다. 낱말 일부가 같은 실적 쪽은 근거로 남긴다."""
+    from summary.documents import _non_evidence
+    for title in ("Disclaimer", "Contents", "Table of Contents", "목차", "Cover", "표지", "면책 조항", "유의사항",
+                  "Disclaimer - 유의사항", "Forward-looking statements"):
+        assert _non_evidence(DocUnit("p1", title, "")), title
+    for title in ("5G Coverage", "Media & Contents", "Recovery of ARPU", "고객 신뢰회복 1-2", "Contents Business"):
+        assert not _non_evidence(DocUnit("p3", title, "무선 매출 2조원")), title
