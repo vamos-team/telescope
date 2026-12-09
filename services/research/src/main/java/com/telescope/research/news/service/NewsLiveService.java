@@ -91,13 +91,17 @@ public class NewsLiveService {
     /**
      * 고른 기사를 다음 적재 배치에서 판에 넣도록 남긴다. 로그인한 사용자 모두. 같은 기사를 다시 골라도 같은 원본을 덮어쓸 뿐이다.
      *
-     * @throws BusinessException 회사가 목록 밖이거나 기사가 맞지 않으면(주소 없음 · 목록 밖 언론사) {@code C001}, 요청이 잦으면
+     * @throws BusinessException 회사가 목록 밖이거나 검색어가 앞뒤 공백을 뺀 뒤 100자를 넘거나 기사가 맞지 않으면(주소 없음 · 목록 밖
+     *                           언론사) {@code C001}, 요청이 잦으면
      *                           {@code D003}, 쓸 수 없으면 {@code D002}
      */
     public NewsPinResponse pin(Long userId, NewsPinRequest request) {
         String corp = corpCodeOf(request.company());
-        requireRate("pin:" + userId, PIN_PER_MINUTE);
         String query = request.query() == null ? "" : request.query().strip();
+        if (query.codePointCount(0, query.length()) > QUERY_MAX) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "검색어는 " + QUERY_MAX + "자 이하로 입력해 주세요.");
+        }
+        requireRate("pin:" + userId, PIN_PER_MINUTE);
         try {
             String articleId = client.pin(corp, query, request.item());
             // 누가 어떤 기사를 골랐는지는 지금 로그로만 남긴다(document.md 12장 N5)

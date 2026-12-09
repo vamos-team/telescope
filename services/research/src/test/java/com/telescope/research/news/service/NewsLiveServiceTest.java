@@ -103,6 +103,17 @@ class NewsLiveServiceTest {
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
     }
 
+    @Test
+    void 고르기의_검색어는_검색과_같이_앞뒤_공백을_뺀_뒤_100자까지다() {
+        String hundred = "가".repeat(100);
+        when(client.pin("00190321", hundred, Map.of("originallink", "https://n/1"))).thenReturn("0123456789abcdef");
+
+        assertThat(service.pin(7L, new NewsPinRequest("KT", " " + hundred + " ", Map.of("originallink", "https://n/1")))
+                .articleId()).isEqualTo("news:0123456789abcdef");
+        assertThatThrownBy(() -> service.pin(7L, new NewsPinRequest("KT", hundred + "가", Map.of("originallink", "https://n/1"))))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+    }
+
     /** 시각을 앞으로 돌릴 수 있는 시계. */
     static final class MutableClock extends Clock {
         private Instant now;
