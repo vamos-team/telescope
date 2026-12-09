@@ -56,7 +56,7 @@ flowchart LR
 - **판정**: 충분한지·부족한지 판정하지 않는다 [결정]. 판정은 검토의 일이다.
 - **검토 에이전트 입력 연결**: AI 요약 카드를 검토의 주장으로 넘기지 않는다. 검토는 요약 카드를 읽지 않는다(8.3).
 - **새 차트 종류와 계산**: 프리셋 9종([visualization.md](visualization.md) 4장) 밖의 차트, 계열을 골라 조합하는 차트는 만들지 않는다. 고른 표 카드의 행을 그대로 그리는 차트도 하지 않는다(13장).
-- **agent가 요약 글 고치기**: 사용자가 고친 글은 agent가 다시 확인하거나 고쳐 쓰지 않는다. **AI 인사이트 결정(2026-12-09)으로 바뀌었다**: 예전에는 "사용자가 카드 글을 고치는 기능 없음, 다시 생성만"(K9 근거)이었지만, 이제 사용자는 제목·본문·인사이트를 고칠 수 있다. 고친 글은 research 수정 기록에 쌓고 메모 경로로 가지 않으므로 K9(AI 글을 사용자 메모로 저장하지 않음)는 그대로다(8.4).
+- **요약 글 고치기**: 사용자가 카드의 글을 고치는 기능은 없다. 다시 생성만 한다 [결정](K9).
 - **정기공시 원문 카드(`dart`)**: 근거로 쓰지 않고 `DART_NOT_SUPPORTED`로 건너뛴다 [결정: owner, #660 IR·뉴스]. 절이 수백 개라 잘라 쓰면 빠지는 근거가 크고, 공시 요약(#645)은 AI가 쓴 글이다. 공시 수치는 표 카드로 근거가 된다.
 - **뉴스 본문**: 기사는 제목과 요약 문장만 쓴다 [결정: owner, #660 IR·뉴스]. 본문은 길고 섞인 글(광고·관련 기사)이 많다.
 - **AI가 쓴 카드**: AI 요약 카드와 애널리스트 의견 카드(#656)는 근거로 쓰지 않는다(AI 글이 근거가 되는 순환 방지).
@@ -123,9 +123,9 @@ flowchart LR
 | 인용되지 않은 카드 | 근거 선을 그음 | `NOT_CITED`로 `skippedCards`에 옮김 | 분량 때문에 빠진 카드가 근거로 쓴 것처럼 이어지지 않게 |
 | `schemaVersion` | 2 | 2(칸은 그대로, `meta`에 두 칸 추가) | — |
 
-### 2.7 AI 인사이트·사용자 수정에서 바뀐 것 (2026-12-09 owner 결정)
+### 2.7 AI 인사이트에서 바뀐 것 (2026-12-09 owner 결정)
 
-owner 요청 "요약 Agent에 AI 인사이트도 추출할 수 있도록 하자. 다만, 이 카드 내 내용을 사용자가 수정할 수 있도록 해줘."와 그 질문 답(Q1 전망 범위, Q3 다시 생성)을 반영했다. 이 절의 결정은 2.2의 "AI 의견 금지"와 "요약 글 고치기 없음(K9 근거)"을 바꾼다.
+owner 요청 "요약 Agent에 AI 인사이트도 추출할 수 있도록 하자."와 그 질문 답(Q1 전망 범위)을 반영했다. 이 절의 결정은 2.2의 "AI 의견 금지"를 바꾼다.
 
 | 항목 | #660(v2) | 인사이트(v3) | 이유 |
 |---|---|---|---|
@@ -135,8 +135,6 @@ owner 요청 "요약 Agent에 AI 인사이트도 추출할 수 있도록 하자.
 | 인사이트 확인 | — | 문장마다 cite 필수, 숫자·공시일·기간 검사는 본문과 같음, 금지 목록(`insight_ban`)으로 문장 삭제. 모두 지워져도 실패하지 않고 경고 | 인사이트는 부가 칸이다 |
 | 입력 | 문서·기사의 의견 문장은 펼칠 때 버림 | 버린 문장 중 문서마다 3개·전체 20개를 `opinionLines`로 인사이트에만 넘김 | "문서가 밝힌 원인"이 바로 그 문장이다 |
 | LLM 호출 | write 1번(+다시 쓰기 1번) | 같다. 같은 호출에서 `insights`를 함께 받는다 | 호출 수·시간 상한 유지 |
-| 사용자 수정 | 없음, 다시 생성만(K9 근거) | 제목·본문·인사이트 칸을 고칠 수 있다. research 수정 기록에 쌓고 AI 원본은 그대로(8.4) | owner 요청. 메모 경로를 쓰지 않아 K9는 그대로 |
-| 다시 생성 | 새 결과로 바꿈 | **사용자가 고친 칸만 유지**하고 나머지 칸은 새 결과로. 유지한 칸이 새 근거와 어긋날 수 있으면 경고(8.4) | owner Q3 |
 | `schemaVersion` | 2 | 3(칸 추가: `summary.insights`, `meta.blankedInsights`, `meta.opinionLines`) | research가 인사이트 cite를 재확인하고, 화면이 "해석 없음"(v3 빈 배열)과 "그런 칸이 없던 실행"(v2)을 가른다 |
 
 ## 3. 고정된 제약
@@ -581,7 +579,6 @@ v1에서 빠진 칸: `summary.claims`, `summary.gaps`, `summary.charts[].claimIn
 }
 ```
 
-- `edit`(제안, 8.4·R3): 사용자가 고친 최신 판. 고친 적이 없으면 `null`. `result`는 늘 AI 원본이다.
 - `result`는 7.3을 research가 재확인한 뒤의 값이다. 작업이 끝나기 전에는 `null`. 예전 실행은 `schemaVersion: 1` 모양 그대로다(7.3 끝).
 - `evidenceCards[]`·`evidenceLinks[]`는 실행할 때의 근거 카드와 그 사이 연결의 스냅샷이다(8.2).
 
@@ -623,7 +620,7 @@ sequenceDiagram
 
 ### 8.2 다시 생성과 근거 바뀜
 
-- 다시 생성은 같은 `selectedCardIds`(지금 남아 있는 카드)로 새 실행을 만들고(지시는 없다), 끝나면 `update_summary`로 그 카드의 `summaryRunId`·`text`를 바꾼다. 예전 실행은 지우지 않는다. 사용자가 고친 칸은 새 실행으로 옮기고(`previousSummaryId`), `text`는 옮긴 제목이 있으면 그 값이다(8.4).
+- 다시 생성은 같은 `selectedCardIds`(지금 남아 있는 카드)로 새 실행을 만들고(지시는 없다), 끝나면 `update_summary`로 그 카드의 `summaryRunId`·`text`를 바꾼다. 예전 실행은 지우지 않는다.
 - "근거 바뀜"은 화면이 `evidenceCards[]`와 지금 캔버스의 카드를 견줘 표시한다. agent는 관여하지 않는다.
 - `evidenceCards[]`에 실을 칸(화면이 견주는 칸, #628): 모든 카드의 `id`·`kind`·카드 메모 `memo`와 종류별로 아래 칸이다. 위치(`x`·`y`)와 만든 곳은 싣지 않는다. `null`과 빈 값은 없는 것으로 본다. 대상 카드는 `selectedCardIds`와 그중 비교·차트 카드의 원본 표 카드다.
 
@@ -642,76 +639,6 @@ sequenceDiagram
 - AI 요약 카드의 글은 `memo`나 메모 카드 `text` 경로로 저장하지 않는다(K9). 검토 에이전트는 `summary` 카드를 근거 줄로도 메모로도 읽지 않는다(`analysis/nodes/expand.py`는 모르는 종류를 지나친다).
 - 요약 에이전트는 `summary` 카드와 `analyst_view` 카드를 근거로 고르면 건너뛴다(6장 ①).
 - AI 요약 카드를 검토의 주장으로 넘기는 연결(PR #505 8.2)은 하지 않는다. 필요해지면 검토 쪽 이슈로 다시 정한다.
-
-### 8.4 사용자 수정 [결정: owner, 2026-12-09 · 설계 제안, backend 요청 R3~R5]
-
-사용자는 AI 요약 카드의 **제목·본문·인사이트** 세 칸을 고칠 수 있다. agent는 관여하지 않는다(고친 글을 다시 확인하거나 고쳐 쓰지 않는다). 저장·다시 생성 처리는 research, 표시는 화면이 한다.
-
-**고칠 수 있는 칸**
-
-| 칸 | 고침 | 비고 |
-|---|---|---|
-| 제목 `title` | 가능, 1~40자 | AI 제목 24자 규칙은 AI 쪽만. 카드 `text`(canvas, 500자 자름)도 이 값으로 바꾼다 |
-| 본문 `body` | 가능, 1~4,000자 | 문단·문장 추가·삭제·수정 |
-| 인사이트 `insights` | 가능, 최대 5개 | 항목 고치기·지우기·추가. **목록 전체가 한 칸**이다 |
-| 차트 `charts` | 불가 | 숫자는 코드가 계산한다(K4). 손으로 고치면 공시 대조가 깨진다 |
-| cite | 지우기만 가능 | 새 cite는 그 실행의 `summary.cites[]` 안에서만. 고른 근거 범위 밖 링크가 생기지 않게 |
-
-- 화면은 편집할 때 cite를 `[1]`처럼 번호로 보이고, 저장할 때 원래 cite 문자열로 되돌린다. 번호를 지우면 cite가 빠진다.
-- 사용자가 쓴 숫자는 검사하지 않는다(사람이 쓴 글이다). 대신 고친 칸에 "수정됨" 표시를 달아 AI가 확인한 글이 아님을 알린다.
-
-**저장 — AI 원본과 고친 판을 둘 다 남긴다**
-
-- AI 원본은 `summary_run.result` 그대로다(K7, 결과는 고치지 않는다).
-- 고친 판은 research 새 테이블 `summary_edit`에 판마다 한 행 쌓는다. 칸은 **고친 칸만 값이 있고 나머지는 `null`(AI 값을 씀)**이다. 칸마다 원본으로 되돌리기는 그 칸을 `null`로 둔 새 행이다. 행을 지우거나 고치지 않는다.
-
-  | 칼럼 | 뜻 |
-  |---|---|
-  | `id`, `summary_run_id` | |
-  | `base_edit_id` | 고치기 시작한 판(`null`이면 AI 원본에서) |
-  | `title`, `body`(text, null 가능), `insights`(JSONB, null 가능) | 고친 칸의 값. `null`이면 그 칸은 AI 원본 |
-  | `carried_from_edit_id` | 다시 생성으로 옮겨 온 판이면 원래 판(아래) |
-  | `stale_fields`(JSONB) | 새 근거와 어긋날 수 있는 칸 `[{ field, reason, cites[] }]`(아래). 없으면 `[]` |
-  | `edited_by`, `created_at` | |
-
-- 고친 글은 `memo`·`edit_memo`·선 메모 경로로 가지 않고 research에만 있다. AI 글이 사용자 메모로 저장되지 않으므로 K9는 그대로다. 요약 Agent도 계속 `summary` 카드를 근거로 쓰지 않는다(6장 ①).
-
-**다시 생성 — 고친 칸만 유지한다** [결정: owner Q3, 2026-12-09]
-
-- 다시 생성 요청에 앞 실행을 적는다: `POST /api/v1/summaries { canvasId, selectedCardIds, previousSummaryId }`.
-- research는 새 실행이 `SUCCEEDED`로 저장될 때, 앞 실행의 최신 판에서 **값이 있는 칸(사용자가 고친 칸)만** 새 실행의 첫 판으로 옮긴다(`carried_from_edit_id`). 고치지 않은 칸은 새 AI 결과를 쓴다. 앞 실행에 고친 판이 없으면 아무것도 옮기지 않는다. 실패한 실행에는 옮기지 않는다.
-- 옮긴 칸의 cite 중 새 실행의 `summary.cites[]`(새 근거 범위)에 없는 것은 글에서 지운다. 새 실행에서 research 재확인을 통과할 수 없기 때문이다.
-- 화면은 다시 생성 전에 확인 창 대신 안내 한 줄을 보인다(고친 칸이 있을 때만): "직접 고친 제목·본문·인사이트는 그대로 두고 나머지만 새로 만듭니다."
-
-**어긋남 경고** — 유지한 칸이 새 근거와 맞지 않을 수 있을 때
-
-research가 옮길 때 칸마다 아래를 보고, 걸리면 `stale_fields`에 남긴다. 숫자는 보지 않는다(사람이 쓴 글이고, 근거 카드 스냅샷 비교만으로 충분히 알린다).
-
-| `reason` | 조건 | 화면 문구 |
-|---|---|---|
-| `CITE_REMOVED` | 그 칸의 cite 중 새 근거 범위에 없어 지운 것이 있다(`cites`에 지운 cite) | "고친 {칸}이 인용한 근거 중 새 요약에 없는 것이 있어 링크를 뺐습니다. 내용을 확인해 주세요." |
-| `EVIDENCE_CHANGED` | 그 칸이 인용한 카드의 스냅샷(`evidenceCards[]`, 8.2의 칸)이 앞 실행과 새 실행에서 다르다(`cites`에 해당 cite) | "고친 {칸}이 인용한 근거 카드가 바뀌었습니다. 새 근거와 맞는지 확인해 주세요." |
-| `UNCITED` | 그 칸에 cite가 하나도 없고, 앞 실행과 새 실행의 `evidenceCards[]`·`evidenceLinks[]`가 하나라도 다르다 | "고친 {칸}은 근거 링크가 없어 바뀐 근거와 맞는지 확인할 수 없습니다." |
-
-- 카드는 경고가 있는 칸 위에 노란 안내 줄(기존 경고 스타일, 왼쪽 색 띠 없이)과 두 버튼을 단다: "새 AI 결과로 바꾸기"(그 칸을 `null`로 둔 새 판), "그대로 두기"(같은 내용에 `stale_fields`에서 그 칸을 뺀 새 판). 둘 다 새 행이라 기록이 남는다.
-- 경고는 그 칸을 다시 고쳐 저장해도 사라진다(새 판은 `stale_fields`를 앞 판에서 고친 칸만 빼고 이어받는다).
-- 근거가 그대로인데 다시 생성한 경우(같은 스냅샷)에는 경고가 없다.
-
-**표시**
-
-- 카드는 칸마다 고친 판이 있으면 그 값을, 없으면 AI 원본을 그린다. 고친 칸 옆에 "수정됨" 작은 글씨, 카드 머리에 "수정됨 · {이름}".
-- "원본 보기" 전환으로 AI 원본(`result`)을 그대로 보인다. 보라색 머리(AI 카드)는 고쳐도 유지한다.
-- 보기 권한이면 편집 버튼을 숨긴다. 새 시각 요소는 기존 디자인 안에서만 쓴다(시안은 #658 담당과 먼저 맞춘다).
-
-**API(research, 요청 모양 — R3·R4)**
-
-- `POST /api/v1/summaries/{id}/edits` `{ baseEditId, title, body, insights, ackStaleFields }` — 그 캔버스 **편집 권한 이상**(보기 권한 `403 K002`). 실행이 `SUCCEEDED`가 아니면 `400 C001`.
-  - `title`·`body`·`insights`는 `null`이면 AI 원본. 세 칸 모두 `null`이면 "원본으로 되돌림" 판이다. `ackStaleFields`(칸 이름 목록)는 "그대로 두기"로 경고를 끈 칸이다.
-  - 동시 수정: `baseEditId`가 지금 최신 판과 다르면 `409 K003`, `data`에 최신 판(canvas D3와 같은 방식). 나중 사람이 최신 글을 보고 다시 고친다.
-  - 확인: 길이, `insights` 개수(5개 이하, 항목마다 `{ text }`), 글 안의 cite가 그 실행의 `summary.cites[]` 안인지(밖이면 `400 C001`). 숫자는 보지 않는다.
-  - `201 { editId, editedBy, createdAt }`. 저장 뒤 부른 쪽이 canvas `update_summary { cardId, summaryRunId, text, summaryEditId }`를 보내 다른 사람 화면이 다시 읽게 한다(`text`는 고친 제목, 없으면 AI 제목).
-- `GET /api/v1/summaries/{id}` 응답에 `edit` 칸: 최신 판 `{ id, title, body, insights, staleFields, carriedFromEditId, editedBy, editedAt }` 또는 `null`(고친 적 없음). 판 목록 API는 만들지 않는다(필요해지면 `GET …/edits`).
-- 인사이트 항목에 사용자가 쓴 글은 `{ key, text, cites }` 모양으로 저장한다(`cites`는 research가 `text`에서 뽑는다). 화면은 v3 결과와 같은 코드로 그린다.
 
 ## 9. stella 도구 `summarize_cards` [제안]
 
@@ -861,25 +788,20 @@ services/agent/summary/prompts/
 
 S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시험한다.
 
-**AI 인사이트·사용자 수정 backend 요청 (2026-12-09, PR #675에 모아 전달. agent 쪽은 backend 코드를 고치지 않는다)**
+**AI 인사이트 backend 요청 (2026-12-09, PR #675에 모아 전달. agent 쪽은 backend 코드를 고치지 않는다)**
 
 | # | 대상 | 내용 | 막히는 곳 |
 |---|---|---|---|
 | R1 | `libs/job-shell` `jobs/results.py`, 가짜 모드 | `SUMMARY` 결과 지원 버전에 3 추가. 가짜 모드 결과도 v3(`summary.insights: []`, `meta.blankedInsights: 0`, `meta.opinionLines: 0`) | **이 브랜치의 agent가 실제 모드에서 v3를 내므로 R1이 먼저 머지되어야 결과 확인에서 실패하지 않는다**(S6과 같은 순서 문제) |
 | R2 | research `SummaryResultHandler` | v3면 `summary.insights[].cites`를 `summary.cites[]`와 같은 범위·발행일로 재확인하고, 범위 밖 cite가 든 **항목만** 빼서 `dropped_insight_count`에 남긴다. v1·v2는 그대로 | v3 결과 저장 |
-| R3 | research `summary_edit` 테이블(새 Flyway 마이그레이션), `POST /api/v1/summaries/{id}/edits`, `GET /{id}`의 `edit` 칸 | 8.4 모양. 칸(`title`·`body`·`insights`)마다 `null`이면 AI 원본. 권한은 캔버스 편집 이상, `409 K003` 동시 수정, cite는 그 실행의 `summary.cites[]` 안 | 사용자 수정 |
-| R4 | research 다시 생성 | `POST /api/v1/summaries`에 선택 칸 `previousSummaryId`(같은 캔버스, 편집 권한). 새 실행이 `SUCCEEDED`로 저장될 때 앞 실행 최신 판의 **고친 칸만** 새 실행 첫 판으로 옮기고(`carried_from_edit_id`), 새 범위 밖 cite는 지우며, 칸마다 `CITE_REMOVED`·`EVIDENCE_CHANGED`·`UNCITED`를 `stale_fields`에 남긴다(8.4 표). `ackStaleFields`로 경고 끄기 | 다시 생성 때 고친 칸 유지·어긋남 경고 |
-| R5 | canvas `update_summary`, 문서 | 선택 칸 `summaryEditId`(형식만 확인, D32의 `summaryRunId`와 같은 이유), 활동 로그는 `summaryEditId`가 있으면 "AI 요약을 고침". 컨텍스트 층은 지금처럼 영향 없음. 문서: `ai-contract.md` 2.18 v3, `api-spec.md` 7.9(edits API·`previousSummaryId`·`edit` 칸), `canvas.md` D32("사용자가 글을 고치지 않는다" → research 수정 기록 + `summaryEditId`), `analyst-view.md` S3(결과 버전 1·2·3) | 다른 사람 화면 갱신 |
 
-- 머지 순서: R1 → 이 브랜치(agent v3) → 화면의 "AI 해석" 구역. 수정은 R3·R5 → R4 → 화면 편집. 인사이트와 수정은 서로 기다리지 않는다(수정은 v2 결과에도 쓸 수 있다. 인사이트 칸만 없다).
+- 머지 순서: R1 → 이 브랜치(agent v3) → 화면의 "AI 해석" 구역.
 - stella `summarize_cards`는 바꾸지 않는다(만들기만 한다).
 
 **frontend 할 일 (#628·#658 담당과)**
 
-- `summaryCard.ts`: v3 `insights` 읽기. `edit`가 있으면 칸마다 고친 값, 없으면 AI 원본.
+- `summaryCard.ts`: v3 `insights` 읽기.
 - `SummaryNode.vue`: 본문 아래 "AI 해석" 구역(사실 구역과 제목으로 갈림), cite 링크는 본문과 같은 방식. v2(칸 없음)는 구역을 그리지 않는다.
-- 편집: 편집 모드(제목·본문·인사이트 글상자, cite 번호 표시) → 저장 `POST edits` → `update_summary(summaryEditId)` 한 묶음. 칸마다 "수정됨", 카드 머리 "수정됨 · 이름", "원본 보기", 칸별·전체 원본으로 되돌리기, `409` 때 최신 글 보여 주기. 보기 권한이면 편집 버튼 숨김.
-- 다시 생성: `previousSummaryId`를 함께 보내고, 고친 칸이 있으면 안내 한 줄("직접 고친 제목·본문·인사이트는 그대로 두고 나머지만 새로 만듭니다."). 끝나면 `edit.staleFields`의 칸마다 경고 줄과 "새 AI 결과로 바꾸기"·"그대로 두기"(8.4).
 - 외부 LLM 안내 문구는 그대로(입력이 바뀌지 않음).
 
 | 후속·남은 결정 | 상태 |
