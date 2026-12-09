@@ -2,7 +2,7 @@ from agent_mcp.tools.charts import build_chart
 from agent_mcp.tools.doc_table_search import search_document_tables
 from agent_mcp.tools.doc_tables import get_document_table
 from agent_mcp.tools.document_units import find_in_document, get_document_unit, list_document_units
-from agent_mcp.tools.documents import search_documents
+from agent_mcp.tools.documents import search_documents, search_documents_batch
 from agent_mcp.tools.filing_search import list_note_tables, search_filing_tables
 from agent_mcp.tools.filings import get_filing_table
 from agent_mcp.tools.financials import query_financials
@@ -13,6 +13,7 @@ TOOLS = (
     get_filing_table,
     query_financials,
     search_documents,
+    search_documents_batch,
     get_document_table,
     read_uploaded_document,
     build_chart,

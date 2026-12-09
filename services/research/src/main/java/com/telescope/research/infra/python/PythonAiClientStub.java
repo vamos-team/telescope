@@ -62,6 +62,8 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, SummaryRequest> summaryByJobId = boundedMap();
     /** 애널리스트 Agent 작업의 요청(#657). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, AnalystViewRequest> analystViewByJobId = boundedMap();
+    /** 둘러보기 연간 애널리스트 Agent 작업의 요청(#669). 규칙은 {@link #analysisByJobId}와 같다. */
+    private final Map<String, AnalystInsightRequest> analystInsightByJobId = boundedMap();
 
     @Override
     public JobStartResponse startDocumentPreparation(DocumentPreparationRequest request) {
@@ -107,6 +109,14 @@ public class PythonAiClientStub implements PythonAiClient {
         return response;
     }
 
+    /** 둘러보기 연간 애널리스트 Agent 작업을 시작한다(#669). 결과는 {@link #fakeAnalystInsightResult}로 만든다. */
+    @Override
+    public JobStartResponse startAnalystInsight(AnalystInsightRequest request) {
+        JobStartResponse response = startJob("analyst-insight", request.analystInsightRunId());
+        analystInsightByJobId.put(response.jobId(), request);
+        return response;
+    }
+
     @Override
     public JobStartResponse startPrediction(PredictionRequest request) {
         JobStartResponse response = startJob("prediction", request.predictionRunId());
@@ -139,12 +149,14 @@ public class PythonAiClientStub implements PythonAiClient {
         EvaluationRequest evaluation = evaluationByJobId.get(jobId);
         SummaryRequest summary = summaryByJobId.get(jobId);
         AnalystViewRequest analystView = analystViewByJobId.get(jobId);
+        AnalystInsightRequest analystInsight = analystInsightByJobId.get(jobId);
         Object result = analysis != null ? fakeAnalysisResult(analysis)
                 : prediction != null ? fakePredictionResult(prediction)
                 : cardPlan != null ? fakeCardPlanResult(cardPlan)
                 : evaluation != null ? fakeEvaluationResult(evaluation)
                 : summary != null ? fakeSummaryResult(summary)
-                : analystView != null ? fakeAnalystViewResult(analystView) : fakeResult();
+                : analystView != null ? fakeAnalystViewResult(analystView)
+                : analystInsight != null ? fakeAnalystInsightResult(analystInsight) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -452,6 +464,40 @@ public class PythonAiClientStub implements PythonAiClient {
         result.put("summary", summary);
         result.put("evidenceCardIds", cites.stream().map(c -> c.get("cardId")).toList());
         result.put("meta", meta);
+        return result;
+    }
+
+    /**
+     * 계약(ai-contract 2.20) 모양의 가짜 둘러보기 연간 애널리스트 Agent 결과(#669). job-shell 가짜 모드
+     * ({@code fake_analyst_insight_result})와 같은 규칙으로, 중립 투자의견·방향, 현재 주가 없음, 첫 허용 문서를 근거로 단 한 문장
+     * 요약이다. 근거 표 셀은 없다.
+     */
+    static Map<String, Object> fakeAnalystInsightResult(AnalystInsightRequest request) {
+        List<Map<String, Object>> cites = new ArrayList<>();
+        if (!request.allowedDocuments().isEmpty()) {
+            AllowedDocument doc = request.allowedDocuments().get(0);
+            cites.add(Map.of("cite", "[doc:" + doc.documentVersionId() + "]", "publishedDate",
+                    String.valueOf(doc.publishedDate())));
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("title", "가짜 애널리스트 Agent 결과");
+        summary.put("body", cites.isEmpty() ? FAKE_NOTICE
+                : "허용 문서를 근거로 쓴 가짜 요약입니다. " + FAKE_NOTICE + " " + cites.get(0).get("cite"));
+        summary.put("cites", cites);
+        double third = 1.0 / 3;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("schemaVersion", 1);
+        result.put("company", request.company());
+        result.put("year", request.year());
+        result.put("opinion", Map.of("label", "HOLD", "probs", Map.of("BUY", third, "HOLD", third, "SELL", third)));
+        result.put("targetDirection", Map.of("label", "KEEP", "probs", Map.of("UP", third, "KEEP", third, "DOWN", third)));
+        result.put("currentPrice", null);
+        result.put("agenda", List.of());
+        result.put("evidenceTypes", List.of());
+        result.put("summary", summary);
+        result.put("evidenceTables", List.of());
+        result.put("meta", Map.of("model", Map.of("name", "fake"), "missingInputs", List.of("주가"),
+                "warnings", List.of(FAKE_NOTICE)));
         return result;
     }
 }

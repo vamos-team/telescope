@@ -28,6 +28,7 @@ from analysis.retrieval import (
     RetrievalClient,
     chart_source,
     document_search,
+    document_search_many,
     filing_table_source,
     uploaded_document_source,
 )
@@ -104,10 +105,12 @@ def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) 
 
     client = RetrievalClient.from_env()
     llm = analysis_llm_from_env(llm_timeout)
+    embedder = embedder or QueryEmbedder(ModelServerClient.from_env())
     sources = Sources(
         tables=filing_table_source(client),
         doc_card=uploaded_document_source(client),
-        search=document_search(client, embedder or QueryEmbedder(ModelServerClient.from_env())),
+        search=document_search(client, embedder),
+        search_many=document_search_many(client, embedder),
         tags=METRIC_TAGS,
         charts=chart_source(client),
     )

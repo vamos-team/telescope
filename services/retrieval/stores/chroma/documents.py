@@ -34,8 +34,22 @@ class DocumentStore:
         corp_code: str | None = None,
     ) -> dict[str, Any]:
         """keys: 문서 버전 번호 → 문서 내용 버전. 결과는 {hits, missing_documents}."""
+        found = self.search_many([query_embedding], keys, embed, as_of, top_k, corp_code)
+        return {"hits": found["results"][0], "missing_documents": found["missing_documents"]}
+
+    def search_many(
+        self,
+        query_embeddings: list[list[float]],
+        keys: dict[str, str],
+        embed: str,
+        as_of: date,
+        top_k: int,
+        corp_code: str | None = None,
+    ) -> dict[str, Any]:
+        """같은 범위의 질의 여러 개를 한 번에 찾는다. 결과는 {results: 질의마다 hits, missing_documents}."""
+        empty = [[] for _ in query_embeddings]
         if not keys:
-            return {"hits": [], "missing_documents": []}
+            return {"results": empty, "missing_documents": []}
         collection = self._open()
         stored = self._stored_embeds(collection, set(keys.values()))
         mismatched = [
@@ -52,7 +66,7 @@ class DocumentStore:
         ]
         present = sorted({v for v in keys.values() if v in stored})
         if not present:
-            return {"hits": [], "missing_documents": missing}
+            return {"results": empty, "missing_documents": missing}
 
         where = [
             {"doc_version": {"$in": present}},
@@ -63,7 +77,7 @@ class DocumentStore:
             where.append({"corp_code": corp_code_of(corp_code) or corp_code})
         try:
             got = collection.query(
-                query_embeddings=[query_embedding],
+                query_embeddings=query_embeddings,
                 n_results=top_k,
                 where={"$and": where},
                 include=["documents", "metadatas", "distances"],
@@ -73,13 +87,11 @@ class DocumentStore:
                 raise InvalidQuery("질의 벡터의 차원이 적재본과 다릅니다. 판의 모델로 만드세요.") from e
             raise DocumentsUnavailable("문서 검색 저장소를 읽지 못했습니다.") from e
         ids = {v: i for i, v in keys.items()}
-        hits = [
-            _hit(ids[meta["doc_version"]], text, meta, 1 - dist)
-            for text, meta, dist in zip(
-                got["documents"][0], got["metadatas"][0], got["distances"][0]
-            )
+        results = [
+            [_hit(ids[meta["doc_version"]], text, meta, 1 - dist) for text, meta, dist in zip(texts, metas, dists)]
+            for texts, metas, dists in zip(got["documents"], got["metadatas"], got["distances"])
         ]
-        return {"hits": hits, "missing_documents": missing}
+        return {"results": results, "missing_documents": missing}
 
     def _stored_embeds(self, collection, versions: set[str]) -> dict[str, str]:
         """문서 내용 버전마다 저장된 조각의 embed. 조각이 없는 버전은 빠진다. 버전은 불변이라 찾은 값은 기억한다."""

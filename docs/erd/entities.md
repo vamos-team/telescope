@@ -19,6 +19,7 @@
 | analysis | `AnalysisRun`, `AnalysisRunDocument` | 분석 실행(입력 스냅샷 + 결과 JSON), 사용 문서 스냅샷 |
 | prediction | `PredictionRun`, `EvaluationRun` | 애널리스트 질문 예측(결과 포함), 사후 평가(#289) |
 | summary | `SummaryRun` | 캔버스 AI 요약 실행(고른 카드·지시·캔버스 스냅샷 + cite를 다시 확인한 결과, #630) |
+| analystinsight | `AnalystInsightRun` | 둘러보기 연간 애널리스트 Agent 실행(회사·연도·기준 시점·판 + 다시 확인한 결과, #669) |
 | analystview | `AnalystViewRun` | 캔버스 애널리스트 Agent 실행(고른 카드·대상 회사·캔버스 스냅샷 + 다시 확인한 결과, #657) |
 | chat | `ChatSession`, `ChatMessage` | 대화와 메시지 |
 | canvas | `Canvas`, `CanvasShare`, `CanvasCard`, `CanvasLink`, `CanvasMapping`, `CanvasEvent`, `CanvasRequest` | 협업 캔버스, 공유 권한, 카드·연결 상태, 편집 이벤트 기록 |
@@ -663,17 +664,17 @@ erDiagram
 | `jobId` | bigint FK | 정리 작업(`Job`, `SUMMARY`). 1 : 1 |
 | `requestedBy` | bigint | 요청한 사용자(auth 서비스 소관이라 FK 없음) |
 | `createdSource` | string | 시작 요청을 보낸 곳 `web` · `stela`(표시용, CHECK) |
-| `instruction` | text | 정리 지시(앞뒤 공백을 지운 1~2,000자). 요약 Agent 재설계(#660, #663, V37) 뒤의 실행은 비어 있다 |
+| `instruction` | text | 정리 지시(앞뒤 공백을 지운 1~2,000자). 요약 Agent 재설계(#660, #663, V38) 뒤의 실행은 비어 있다 |
 | `result` | json | ai 결과(`schemaVersion` · `summary`(제목·주장·본문·차트 포함) · `meta`) 중 cite·차트 재확인을 거친 것. 끝나기 전에는 비어 있다 |
 | `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
 | `droppedChartCount` | int | 재확인에서 뺀 차트 수(`summary.charts`) |
 
 - 수정하지 않고 새로 쌓는다. 캔버스의 요약 카드에는 실행 번호와 첫 주장만 있고 주장 · 본문 · 근거는 여기서 읽는다.
-- 정리 재설계(#660, #663)로 `instruction`의 `NOT NULL`을 풀었다(V37, 새 실행은 비어 있음, `docs/backend/analyst-view.md` S2).
+- 정리 재설계(#660, #663)로 `instruction`의 `NOT NULL`을 풀었다(V38, 새 실행은 비어 있음, `docs/backend/analyst-view.md` S2).
 
 ### 4.6.2 analystview
 
-**AnalystViewRun** — 캔버스 애널리스트 Agent 실행 1회 (#657, 제안)
+**AnalystViewRun** — 캔버스 애널리스트 Agent 실행 1회 (#657·#663, V37, 제안)
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
@@ -691,8 +692,29 @@ erDiagram
 | `createdSource` | string | 시작 요청을 보낸 곳 `web` · `stela`(표시용, CHECK) |
 | `result` | json | ai 결과(투자의견 · 목표가 방향 · 현재 주가 · 아젠다 · 요약 · `meta`) 중 재확인을 거친 것. 끝나기 전에는 비어 있다 |
 | `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
+| `sourceInsightId` | bigint FK | 둘러보기 연간 결과를 옮겨 만든 실행이면 그 연간 실행(#679, V40). 캔버스에서 실행한 것은 비어 있다 |
 
 - 수정하지 않고 새로 쌓는다. 캔버스의 애널리스트 Agent 카드에는 실행 번호와 제목만 있고 나머지는 여기서 읽는다.
+
+### 4.6.3 analystinsight
+
+**AnalystInsightRun** — 둘러보기 연간 애널리스트 Agent 실행 1회 (#669, V39, 제안)
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `id` | bigint PK | 실행 번호 |
+| `company` | string | 회사 `SKT` · `KT` · `LGU+`(CHECK) |
+| `year` | int | 연도 |
+| `asOfDate` | date | 기준 시점. 그해 12월 31일 |
+| `dataVersionId` | bigint FK | 만든 판. 필수. 조회는 지금 활성 판의 실행만 본다 |
+| `allowedDocuments` | json | 허용 문서 `{ documentId, documentVersionId, publishedDate }` 목록(그 판의 그 회사 공용 문서, 기준 시점 이전) |
+| `jobId` | bigint FK | 작업(`Job`, `ANALYST_INSIGHT`). 1 : 1 |
+| `createdSource` | string | 만든 경로 `batch`(적재 뒤 배치) · `admin`(관리자 실행)(CHECK) |
+| `requestedBy` | bigint | 관리자 실행이면 그 관리자, 배치면 비어 있다 |
+| `result` | json | 다시 확인한 결과(`api-spec.md` 7.11). 끝나기 전에는 비어 있다 |
+| `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
+
+- 수정하지 않고 새로 쌓는다. 캔버스와 무관해 로그인한 사용자 모두가 본다.
 
 ### 4.7 chat
 

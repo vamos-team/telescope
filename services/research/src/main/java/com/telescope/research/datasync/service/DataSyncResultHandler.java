@@ -4,6 +4,7 @@ import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.entity.DataVersionDocument;
+import com.telescope.research.datasync.event.DataVersionActivated;
 import com.telescope.research.datasync.repository.DataSyncRunRepository;
 import com.telescope.research.datasync.repository.DataVersionDocumentRepository;
 import com.telescope.research.datasync.repository.DataVersionRepository;
@@ -12,6 +13,7 @@ import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.service.JobResultHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -42,6 +44,7 @@ public class DataSyncResultHandler implements JobResultHandler {
     private final DataVersionDocumentRepository versionDocumentRepository;
     private final PublicDocumentRegistrar publicDocumentRegistrar;
     private final DataSyncProperties properties;
+    private final ApplicationEventPublisher events;
 
     /** 데이터 적재 작업을 맡는다. */
     @Override
@@ -80,6 +83,7 @@ public class DataSyncResultHandler implements JobResultHandler {
         // 문서 일부만 실패하면 유효한 재무 판을 켠다. 경고·문서 목록 저장과 판 전환은 같은 트랜잭션이다.
         run.recordWarnings(warnings);
         run.recordDocuments(DataSyncJson.documentsJson(documents.history()));
+        run.recordReport(DataSyncJson.reportJson(map));
         if (keepCurrent) {
             log.warn("공시·IR 적재가 모두 실패해 지금 판을 유지한다: runId={}, dataVersionId={}", run.getId(), current.get().getId());
             return;
@@ -93,6 +97,8 @@ public class DataSyncResultHandler implements JobResultHandler {
         versionDocumentRepository.saveAll(publicDocumentRegistrar.register(jobId, documents.ready()).stream()
                 .map(d -> DataVersionDocument.of(version.getId(), d.documentVersionId(), d.validTo()))
                 .toList());
+        // 커밋된 뒤 판에 기대는 결과(둘러보기 연간 애널리스트 Agent, #669)를 만든다
+        events.publishEvent(new DataVersionActivated(version.getId()));
     }
 
     /**
@@ -112,6 +118,7 @@ public class DataSyncResultHandler implements JobResultHandler {
         }
         run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), DataSyncWarnings.KEPT_UNCHANGED));
         run.recordDocuments(DataSyncJson.documentsJson(List.of()));
+        run.recordReport(DataSyncJson.reportJson(result));
         log.info("단계별 입력이 모두 같아 지금 판을 유지한다: runId={}, dataVersionId={}", run.getId(), current);
     }
 
@@ -144,6 +151,7 @@ public class DataSyncResultHandler implements JobResultHandler {
         List<DataVersionDocument> carried = versionDocumentRepository.findByDataVersionId(previous.getId());
         run.recordWarnings(DataSyncJson.warningsFrom(result, List.of(), null));
         run.recordDocuments(DataSyncJson.documentsJson(List.of()));
+        run.recordReport(DataSyncJson.reportJson(result));
         previous.deactivate();
         versionRepository.saveAndFlush(previous);
         DataVersion version = versionRepository.save(
@@ -153,5 +161,6 @@ public class DataSyncResultHandler implements JobResultHandler {
                 .toList());
         log.info("문서 단계를 건너뛰어 기준 판의 문서 목록을 새 판에 옮겼다: runId={}, from={}, to={}, documents={}",
                 run.getId(), previous.getId(), version.getId(), carried.size());
+        events.publishEvent(new DataVersionActivated(version.getId()));
     }
 }
