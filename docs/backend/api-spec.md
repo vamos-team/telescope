@@ -372,6 +372,7 @@
 - 이벤트 번호(`seq`)는 캔버스 단위로 1씩 늘어난다. 같은 캔버스의 묶음은 순서대로 저장한다(캔버스 행 잠금).
 - 같은 `requestId`가 다시 오면 저장하지 않고 처음 응답을 그대로 돌려준다(전송 실패 후 재전송 대비).
 - 카드를 만드는 이벤트(`add_card` · `add_doc` · `add_dash` · `create_compare` · `add_memo`)는 선택 필드 `cardPlanRunId`(1 이상의 정수)를 받는다. 화면이 카드 구성 배치안(`GET /api/v1/card-plans/{id}`의 `id`)으로 놓은 카드에 싣는다. 정수가 아니거나 0 이하면 `400 C001`. 서버는 카드에 만든 곳 `createdSource`(이 묶음의 보낸 곳, 아래)와 함께 남기고, 열기 · 분석용 상태의 카드에 `createdSource`(`web` · `stela`) · `cardPlanRunId`(없으면 `null`)로 돌려준다. 이 기능 전에 만든 카드는 `web` · `null`이다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다(표시용, #571)
+- AI 정리 카드(#630, 7.9)는 `add_summary` `{ cardId, summaryRunId, text, x, y }`로 만들고, 다시 생성하면 `update_summary` `{ cardId, summaryRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `summaryRunId`는 1 이상의 정수(정리 실행 번호), `text`는 첫 주장(표시용 한 줄)이다. `text`는 앞뒤 공백을 뺀 뒤 비면 `400 C001`, 500자(코드 포인트)를 넘으면 **잘라서** 저장한다(전체 글은 7.9 결과에 있어 묶음의 근거 선까지 거절하지 않는다). 만든 곳 `createdSource`는 다른 카드와 같이 남고 다시 생성해도 바뀌지 않는다. 사용자가 글을 고치는 이벤트는 없고, 메모 카드 본문 경로(`text` 버전 · 작성자 제한)를 쓰지 않는다. 지운 카드를 가리키는 `update_summary`는 무시한다. 두 이벤트는 컨텍스트 층에 영향이 없다(`firstChangedLayer`에 넣지 않는다). 한쪽 끝이 정리 카드인 선(근거 선)에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 `400 C001`, 빈 값(지우기)은 받는다. 자세한 결정은 `canvas.md` D32
 
 ### 5.3 같은 카드를 동시에 고칠 때
 
@@ -539,6 +540,9 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/card-plans` | 프롬프트 카드 구성 시작 | 7.7 |
 | `GET /api/v1/card-plans` | 카드 구성 목록 | 7.7 |
 | `GET /api/v1/card-plans/{id}` | 카드 구성 결과(배치안) | 7.7 |
+| `POST /api/v1/summaries` | 정리 시작 | 7.9 |
+| `GET /api/v1/summaries` | 정리 목록 | 7.9 |
+| `GET /api/v1/summaries/{id}` | 정리 결과와 근거 카드 스냅샷 | 7.9 |
 | `GET /api/v1/jobs/{id}` | 작업 상태 | 7.2 |
 | `POST /api/v1/data-sync-runs` | 데이터 적재 시작(관리자) | 7.4 |
 | `GET /api/v1/data-sync-runs` | 데이터 적재 이력(관리자) | 7.4 |
@@ -879,6 +883,57 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 뺀 수는 실행의 `dropped_cite_count`에 남기고 응답에는 싣지 않는다. 결과의 `meta`는 그대로 저장하고 응답에 싣는다.
 - 가짜 모드(research `AI_SERVICE_MODE=stub`, job-shell `PIPELINE_MODE=fake`)는 리포트 · 쟁점 · 가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 있는 결과를 돌려준다. 글에 "가짜 결과"라고 적혀 있다.
 
+### 7.9 정리 [현재] (#630)
+
+캔버스에서 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다(AI 정리 카드). 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, job-shell 호출 계약은 `ai-contract.md` 2.18, 정리 카드는 `canvas.md` D32. research는 결과만 저장하고 캔버스에 쓰지 않는다. 부른 쪽(화면, stella)이 끝난 뒤 `add_summary`(다시 생성은 `update_summary`)와 근거 선 `add_link`를 한 묶음으로 보낸다(5장).
+
+**시작** `POST /api/v1/summaries` `{ "canvasId": 5, "selectedCardIds": ["0d9f…", "a12…"], "instruction": "SKT 감가상각비 흐름을 세 줄로" }`
+
+- 캔버스 편집 권한(소유자 · 편집)이 있어야 한다.
+- `instruction`은 앞뒤 공백을 뺀 뒤 1~2,000자(코드 포인트, job-shell과 같은 기준). `selectedCardIds`는 1~50개, 중복 없이, 모두 지금 캔버스에 있어야 한다. 빈 지시 · 긴 지시 · 카드 없음 · 50개 초과는 `agent-summary.md` 7.4의 문구 그대로 `400 C001`의 메시지로 돌려준다.
+- 검증 위치(`services/AGENTS.md` 4장 "요청 검증은 DTO"의 예외): 지시 길이 · 카드 개수 · 중복은 DTO의 Bean Validation이 아니라 `SummaryService.start`에서 본다. Bean Validation은 메시지가 `필드: 기본 문구`로 나가 계약 7.4 문구를 그대로 줄 수 없고, `@Size`는 길이를 UTF-16 단위로 세어 job-shell(코드 포인트)과 어긋나기 때문이다. DTO는 모양(`@NotNull`, 빈 카드 ID)만 본다.
+- 기준 시점은 받지 않고 캔버스 분기로 서버가 정한다. 활성 판 · 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다. 필터 결과가 비어도 전체로 되돌리지 않는다. 지시는 정리 방식일 뿐 범위를 바꾸지 못한다.
+- 보낸 곳(`createdSource`)은 캔버스 이벤트와 같은 규칙(5.2, `X-Client-Source` → `User-Agent`가 `stela/`로 시작 → `web`)으로 실행에 남긴다. 표시용이다.
+- 결과는 쌓인다. 같은 카드 · 지시로 다시 눌러도(다시 생성) 새 실행이 생기고 예전 실행은 남는다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, summaryId }` | 접수. ai가 거절하면 작업이 `FAILED`, 응답을 못 받으면 `QUEUED`로 두고 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `400` `C001` | 형식 오류, 지시가 비었거나 2,000자 초과, 고른 카드가 없거나 50개 초과 · 중복 · 캔버스에 없음 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 캔버스 |
+
+**목록** `GET /api/v1/summaries?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, instruction, selectedCardIds, title, requestedBy, createdSource, createdAt }`. `title`은 결과의 `summary.title`(정리 카드 `text`와 같은 값)이고, 제목이 없는 예전·가짜 결과는 첫 주장 문장으로 대신한다. 끝나기 전이거나 둘 다 없으면 `null`. 결과 본문은 싣지 않는다.
+
+**하나** `GET /api/v1/summaries/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, instruction, selectedCardIds, requestedBy, createdSource, canvasLastSeq, createdAt, droppedCiteCount, droppedChartCount, evidenceCards, evidenceLinks, result }`.
+
+- `result`는 설계 7.3의 `{ schemaVersion, summary: { title, claims, body, gaps, charts, cites, companies, tags }, meta }`를 아래 재확인을 거친 값이다. `summary.charts`는 늘 목록이다(차트가 없거나 이 칸이 생기기 전 결과면 빈 목록). 끝나기 전에는 `null`.
+- `droppedChartCount`: 재확인에서 뺀 차트 수(agent가 뺀 수는 `result.meta.droppedCharts`). 끝나기 전에는 `null`.
+- `evidenceCards[]`: 실행할 때의 근거 카드 스냅샷(설계 8.2). 대상은 고른 카드(고른 순서)와 그중 비교 · 차트 카드의 원본 표 카드다. 카드마다 `id`, `kind`, 종류별 칸(`table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, `memo`: `text`, `summary`: `summaryRunId`), 카드 메모 `memo`(있을 때만)를 싣는다. 위치 · 만든 곳 · 보는 기간 · 정렬은 싣지 않는다. 시작할 때 고정한 스냅샷이라 작업이 끝나기 전에도 있다.
+- `evidenceLinks[]`: 양 끝이 모두 위 대상 카드인 연결 `{ source, target, memo }`(빈 선 메모는 `null`). 화면은 두 스냅샷을 지금 캔버스와 견줘 "근거 바뀜"을 표시한다.
+- `droppedCiteCount`: 재확인에서 뺀 cite 수. 끝나기 전에는 `null`.
+- 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 실행은 `C002`.
+
+진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `SummaryJobAccessPolicy`)로 본다.
+
+결과가 실제 정리인지는 실행 환경에 달렸다. 배포는 research `AI_SERVICE_MODE=http` + agent 실제 모드라 실제 LLM 결과다. 로컬 compose 기본(`AI_SERVICE_MODE=stub`)은 research 스텁의 가짜 결과("가짜 결과입니다" 문구)다. 실제로 돌리는 조건은 `ai-server-design.md` 2.6.3.
+
+**저장 때 cite 재확인** (`SummaryResultHandler`, ai-contract 2.14 C6 · C9 · C10)
+
+- 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드다. 문서는 허용 문서 중 **고른 문서 카드**(`docId` = 문서 번호)의 버전만 범위에 든다. 허용 문서 목록(분석과 같은 캔버스 전체 규칙)에 있어도 고르지 않은 문서는 근거가 아니다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
+- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
+- `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
+- `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
+- `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
+
+**저장 때 차트 재확인** (`SummaryCharts`, 설계 7.3 "research가 `charts[]`에 하는 확인")
+
+- 차트 점의 cite는 그 회사 재무제표 셀이라 고른 카드의 행·열과 다를 수 있어 cite 범위로는 보지 않는다. research는 차트를 다시 계산하지 않는다(`build_chart`를 부르지 않는다).
+- 아래가 어긋난 차트만 빼고 수를 `droppedChartCount`에 남긴다: 2개 이하(넘는 것부터), 같은 `key`는 하나만, `args.kind`가 차트 프리셋(`kpis` 제외), `args.unit`이 `eok`, `args.company`가 통신 3사이고 결과 회사(`summary.companies`) 안, `spec.labels`가 비지 않은 목록이고 라벨이 모두 기간 모양(`2025`, `2025Q3`)이며 기간 끝이 기준 시점 이하(읽을 수 없는 라벨이 하나라도 있으면 뺀다), 값이 있는 점의 `publishedDate`가 있고 기준 시점 이하.
+- 주장을 뺐으면 `claimIndexes`를 남은 주장 순번으로 다시 매기고, 이어진 주장이 모두 빠진 차트는 뺀다.
+- `charts`가 목록이 아니면 비우고 1로 센다. job-shell은 차트 칸을 보지 않아, 차트가 틀려도 주장 · 본문은 저장된다.
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -893,6 +948,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.4 데이터 적재 | `services/research`의 `datasync` |
 | 7.5 분석, 7.6 질문 생성, 7.8 예측 평가 | `services/research`의 `analysis`, `prediction` |
 | 7.7 프롬프트 카드 구성 | `services/research`의 `cardplan` |
+| 7.9 정리 | `services/research`의 `summary` |
 
 ## 9. 프론트 명세와 다른 것
 

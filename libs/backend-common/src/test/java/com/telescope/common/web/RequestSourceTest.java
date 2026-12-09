@@ -1,4 +1,4 @@
-package com.telescope.canvas.canvas.service;
+package com.telescope.common.web;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -6,7 +6,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 캔버스 변경을 보낸 곳 판정(#561). 표시용이라 정해 둔 값만 받는다. */
+/** 캔버스 변경을 보낸 곳 판정(#561, #630). 표시용이라 정해 둔 값만 받는다. */
 class RequestSourceTest {
 
     @ParameterizedTest

@@ -1,8 +1,9 @@
-"""카드 구성 전용 실행 자리(#579). 긴 작업이 공용 자리를 모두 차지해도 사용자가 기다리는 카드 구성은 바로 시작한다."""
+"""카드 구성(#579)·정리(#630) 전용 실행 자리. 긴 작업이 공용 자리를 모두 차지해도 사용자가 기다리는 카드 구성은 바로 시작한다."""
 import threading
 
 from conftest import ANALYSIS_BODY, HEADERS, wait_for
 from test_card_plan_job import BODY as CARD_PLAN_BODY
+from test_summary_job import BODY as SUMMARY_BODY, OK as SUMMARY_OK
 
 JOBS = "/internal/v1/jobs"
 EMPTY_PLAN = {"cards": [], "links": []}
@@ -14,6 +15,8 @@ def blocking_pipeline(release: threading.Event):
     def pipeline(ctx, payload):
         if "prompt" in payload:
             return EMPTY_PLAN
+        if "instruction" in payload:
+            return SUMMARY_OK
         release.wait(5)
         return {"ok": True}
 
@@ -23,6 +26,8 @@ def blocking_pipeline(release: threading.Event):
 def start(client, kind: str, run: str = "") -> str:
     if kind == "card-plan":
         body = CARD_PLAN_BODY | {"cardPlanRunId": run or "12"}
+    elif kind == "summary":
+        body = SUMMARY_BODY | {"summaryRunId": run or "31"}
     else:
         body = ANALYSIS_BODY | ({"analysisRunId": run} if run else {})
     res = client.post(f"{JOBS}/{kind}", json=body, headers=HEADERS)
@@ -87,10 +92,28 @@ def test_card_plans_do_not_take_shared_slots_from_long_jobs(make_client):
     wait_for(client, second, {"SUCCEEDED"})
 
 
-def test_dedicated_slots_default_to_two_for_card_plans():
+def test_dedicated_slots_default_to_two_for_card_plans_and_summaries():
     from job_shell.config import Settings
 
-    assert Settings(_env_file=None, internal_api_key="k", db_path="x").card_plan_concurrent_jobs == 2
+    settings = Settings(_env_file=None, internal_api_key="k", db_path="x")
+    assert settings.card_plan_concurrent_jobs == 2
+    assert settings.summary_concurrent_jobs == 2
+
+
+def test_summary_starts_even_when_long_jobs_fill_every_shared_slot(make_client):
+    release = threading.Event()
+    client = make_client(blocking_pipeline(release), max_concurrent_jobs=1, summary_concurrent_jobs=1)
+    try:
+        analysis = start(client, "analysis")
+        wait_for(client, analysis, {"RUNNING"})
+
+        summary = start(client, "summary")
+
+        # 공용 자리 1개는 분석이 쥐고 있지만, 정리는 전용 자리에서 바로 끝난다
+        assert wait_for(client, summary, {"SUCCEEDED"})["result"] == SUMMARY_OK
+    finally:
+        release.set()
+    wait_for(client, analysis, {"SUCCEEDED"})
 
 
 def test_shutdown_fails_a_stuck_card_plan_on_its_dedicated_slot(db_path):

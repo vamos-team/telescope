@@ -1,5 +1,7 @@
 # 에이전트(job-shell 공유 셸 + 에이전트 코드). 클러스터 내부 전용: http://agent:8000
-# 분석·예측을 맡는다(문서 파싱·재무 적재는 ingestion-worker). 실제 모드: 등록 함수가 붙인 작업만 받고 나머지는 501.
+# 검토·질문 생성·예측 평가·카드 구성·정리를 맡는다(문서 파싱·재무 적재는 ingestion-worker). 실제 모드: 등록 함수가 붙인 작업만 받고
+# 나머지는 501. 등록 함수 prediction.register:register가 다섯 작업을 모두 붙인다(정리는 job-shell에 SUMMARY가 있을 때, #630).
+# 카드 구성·정리는 OPENAI_API_KEY가 없거나 틀리면 기동이 실패한다(가짜 결과로 떨어지지 않는다).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata: { name: agent, labels: { app: agent } }
@@ -28,6 +30,10 @@ spec:
             - { name: MODEL_SERVER_URL, value: "http://model-server:8000" }
             - { name: MODEL_SERVER_GPU_URL, value: "http://model-server-gpu:8000" }
             - { name: MAX_CONCURRENT_JOBS, value: "4" }
+            # 카드 구성·정리는 공용 자리와 따로 도는 전용 자리를 둔다(#579, #630). 기본값과 같고, 바꿀 때 여기서 바꾼다
+            - { name: CARD_PLAN_CONCURRENT_JOBS, value: "2" }
+            - { name: SUMMARY_CONCURRENT_JOBS, value: "2" }
+            - { name: SUMMARY_TIMEOUT_SECONDS, value: "300" } # 정리 실행 시간 상한(#630, ai-contract 2.18)
             - name: INTERNAL_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
             - name: OPENAI_API_KEY

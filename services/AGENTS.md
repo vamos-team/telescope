@@ -34,6 +34,7 @@ Gradle 루트(저장소 루트)에는 공통 빌드 설정만 두고, 코드는 
 | `analysis` | research | 분석 실행, 허용 문서 스냅샷, 근거 점검 결과 |
 | `prediction` | research | 예상 질문 실행과 결과, 예측 평가 |
 | `cardplan` | research | 프롬프트 카드 구성 실행과 배치안(범위 재확인) |
+| `summary` | research | AI 정리 실행과 결과(cite 재확인, 근거 카드 스냅샷) |
 | `canvas` | canvas | 캔버스, 공유 권한(소유자·편집·보기), 카드·연결 상태, 편집 이벤트, 실시간 전달(WebSocket) |
 | `chat` | research | 대화와 메시지, Spring AI 오케스트레이션 |
 | `infra` | research, canvas | 외부 연동: `python`(ai 서비스 호출), `retrieval`(공시 표·재무 지표 HTTP 조회), `storage`(파일), `ai`(ChatClient, MCP Client 설정), `auth`(canvas가 auth 서비스 호출), `canvas`(research가 canvas 서비스 호출) |
