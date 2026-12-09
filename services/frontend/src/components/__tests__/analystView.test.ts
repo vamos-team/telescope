@@ -1,7 +1,7 @@
 // #658 애널리스트 의견 카드: 버튼 조건, 대상 회사 후보, 라벨 · 확률 표기, 서버 응답 변환, 근거 선 대상, 고정 예시, 이벤트 반영
 import { describe, expect, it, vi } from "vitest";
 import type { Doc } from "../../api";
-import { ANALYST_VIEW_DISCLAIMER_ANNUAL, analystViewText, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
+import { ANALYST_VIEW_DISCLAIMER_ANNUAL, analystViewText, capEvidenceTables, TO_CANVAS_TABLES_MAX, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
 import { evidenceChanges } from "../summaryCard";
 import { analystViewRuns, loadAnnualAnalystView, moveInsightToCanvas, toAnalystViewRun, toAnnualRun } from "../../sync/analystView";
 import type { ServerAnalystInsightResponse } from "../../sync/http";
@@ -171,6 +171,17 @@ describe("둘러보기 연간 인사이트(#658 · backend #669)", () => {
     expect(analystViewRuns["9"]).toEqual(run);
     await expect(moveInsightToCanvas("annual-KT-2025", "5", [])).rejects.toThrow("서버의 연간 결과만");
     vi.restoreAllMocks();
+  });
+
+  it("to-canvas로 옮길 근거 표는 결과 순서대로 앞에서부터 50개까지만 보내고, 잘렸으면 알린다", () => {
+    const many = Array.from({ length: 53 }, (_, i) => ({ tableId: `T${i}`, rows: [i], cols: [0] }));
+    const cut = capEvidenceTables(many);
+    expect(TO_CANVAS_TABLES_MAX).toBe(50);
+    expect(cut.tables.map((t) => t.tableId)).toEqual(many.slice(0, 50).map((t) => t.tableId));
+    expect(cut.notice).toBe("근거 표 53개 중 50개만 옮겼어요.");
+    expect(capEvidenceTables(many.slice(0, 50))).toEqual({ tables: many.slice(0, 50), notice: "" });
+    const server = appSource.slice(appSource.indexOf("async function placeInsightOnServer("), appSource.indexOf("function onDrop("));
+    expect(server).toContain("const { tables, notice } = capEvidenceTables(run.evidenceTables ?? []);");
   });
 
   it("서버 캔버스는 연동이 켜져 있을 때만 서버에서 읽고 상태(READY · PENDING · FAILED · NONE)를 그대로 돌려준다", async () => {
