@@ -26,6 +26,8 @@ REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
     JobType.EVALUATION: {"schemaVersion": int, "target": dict, "matches": list, "checks": list},
     # 정리(#630, docs/ai/agent-summary.md 7.3). 칸별 확인과 cite 재확인은 research가 저장할 때 한다
     JobType.SUMMARY: {"schemaVersion": int, "summary": dict},
+    # 애널리스트 의견(#657, ai-contract 2.19). 라벨·확률 범위와 cite 재확인은 research가 저장할 때 한다
+    JobType.ANALYST_VIEW: {"schemaVersion": int, "opinion": dict, "targetDirection": dict, "summary": dict},
 }
 
 # 카드 구성 결과 상한(card-plan.md 5장). 넘으면 작업을 실패로 둔다
