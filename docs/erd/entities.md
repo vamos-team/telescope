@@ -692,6 +692,7 @@ erDiagram
 | `createdSource` | string | 시작 요청을 보낸 곳 `web` · `stela`(표시용, CHECK) |
 | `result` | json | ai 결과(투자의견 · 목표가 방향 · 현재 주가 · 아젠다 · 요약 · `meta`) 중 재확인을 거친 것. 끝나기 전에는 비어 있다 |
 | `droppedCiteCount` | int | 재확인에서 뺀 cite 수 |
+| `sourceInsightId` | bigint FK | 둘러보기 연간 결과를 옮겨 만든 실행이면 그 연간 실행(#679, V39). 캔버스에서 실행한 것은 비어 있다 |
 
 - 수정하지 않고 새로 쌓는다. 캔버스의 애널리스트 Agent 카드에는 실행 번호와 제목만 있고 나머지는 여기서 읽는다.
 
