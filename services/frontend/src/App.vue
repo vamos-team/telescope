@@ -634,19 +634,39 @@ function finalizePromptPlacement(
     reason: r.reason,
   }));
   showPromptResult({ summary, reasons });
-  // 저장한 뒤 화면에 그려진 실제 크기로 새 묶음(프롬프트 메모 포함)만 자동 배치 규칙으로 다시 놓는다(#677).
-  // 놓기 전 크기는 추정값이라 카드가 겹칠 수 있다. 사용자가 놓은 기존 카드는 움직이지 않는다
-  const placed = applied.memoId ? [applied.memoId, ...applied.cardIds] : applied.cardIds;
+  // 정렬은 저장 전에 끝났다(settlePromptPlacement). 여기서는 새 묶음을 화면에 맞춰 보여 주기만 한다
+  const placed = promptPlacedIds(applied);
   setTimeout(() => {
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
     flow.updateNodeInternals();
-    layoutCards(placed);
-    setTimeout(() => {
-      if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-      flow.updateNodeInternals();
-      flow.fitView({ nodes: placed, padding: 0.25, duration: 300, maxZoom: 1.1 });
-    }, 200); // ponytail: Vue Flow가 옮긴 위치를 반영할 때까지 고정 지연(자동 배치와 같은 값)
-  }, 200);
+    flow.fitView({ nodes: placed, padding: 0.25, duration: 300, maxZoom: 1.1 });
+  }, 200); // ponytail: Vue Flow가 옮긴 위치를 반영할 때까지 고정 지연(자동 배치와 같은 값)
+}
+/** AI 카드 구성으로 새로 놓은 묶음(프롬프트 메모 포함, #677) */
+function promptPlacedIds(applied: ApplyPromptLayoutResult): string[] {
+  return applied.memoId ? [applied.memoId, ...applied.cardIds] : applied.cardIds;
+}
+/**
+ * 새 묶음만 화면에 그려진 실제 크기로 자동 배치 규칙에 맞춰 다시 놓는다(#677). 저장하기 전에 부른다(#712):
+ * 놓기 전 크기는 추정값이라 저장을 기다리는 동안 겹친 배치가 보이고, 저장 뒤에 놓으면 그 사이 화면을 떠났을 때 정렬이 빠진다.
+ * 옮긴 자리는 settle로 같은 저장 묶음에 실리고 되돌리기 기록에는 남지 않는다(#614). 사용자가 놓은 기존 카드는 움직이지 않는다.
+ *
+ * @returns 정렬했으면 true. 제한 시간 안에 크기를 재지 못했거나 화면을 떠났으면 false(추정 크기 배치를 그대로 둔다)
+ */
+async function settlePromptPlacement(applied: ApplyPromptLayoutResult, stillSame: () => boolean): Promise<boolean> {
+  const placed = promptPlacedIds(applied);
+  if (!placed.length) return false;
+  await nextTick();
+  const measured = () => placed.every((id) => (flow.findNode(id)?.dimensions.width ?? 0) > 0);
+  const deadline = performance.now() + 1500;
+  while (!measured() && performance.now() < deadline) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (!stillSame()) return false;
+  }
+  if (!stillSame() || !measured()) return false;
+  flow.updateNodeInternals(placed);
+  layoutCards(placed);
+  return true;
 }
 /**
  * 고른 카드에 맞춰 추천을 다시 정한다: 근거로 쓸 카드를 골랐으면 AI 정리, 아니면 카드 구성.
@@ -900,6 +920,8 @@ async function submitPrompt() {
       return;
     }
 
+    await settlePromptPlacement(applied, stillSame);
+    if (!stillSame()) return;
     const saved = await cv.flush();
     if (!stillSame()) return;
     if (!saved) {
@@ -967,6 +989,8 @@ async function retryPromptAction() {
       }),
       isStillValid: stillSame,
     });
+    if (!stillSame()) return;
+    await settlePromptPlacement(applied, stillSame);
     if (!stillSame()) return;
     const saved = await cv.flush();
     if (!stillSame()) return;

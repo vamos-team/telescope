@@ -1,6 +1,6 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
-import { acceptHMRUpdate, defineStore } from "pinia";
+import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { resetChartSpecs } from "../local/chartSpec";
@@ -1749,4 +1749,10 @@ export const useCanvas = defineStore("canvas", {
   },
 });
 
-if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));
+if (import.meta.hot) {
+  // 브랜치 전환처럼 App.vue와 이 파일이 함께 바뀌면 vite가 App.vue 업데이트에서 새 모듈을 먼저 읽고 옛 모듈의 콜백을 지운다.
+  // 새 모듈의 useCanvas는 Pinia를 모르므로 acceptHMRUpdate가 그냥 끝나고 열린 탭의 스토어에 새 함수가 붙지 않는다(#712).
+  // hot.data는 모듈 판이 바뀌어도 남으므로 여기 Pinia를 미리 넣어 둔다
+  import.meta.hot.data.pinia ??= getActivePinia();
+  import.meta.hot.accept(acceptHMRUpdate(useCanvas, import.meta.hot));
+}
