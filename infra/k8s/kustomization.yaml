@@ -17,6 +17,7 @@ resources:
   - retrieval.yaml
   - retrieval-hpa.yaml
   - prometheus.yaml
+  - alertmanager.yaml
   - grafana.yaml
 images:
   - name: skala-registry.skala-ai.com/p3-1/research
