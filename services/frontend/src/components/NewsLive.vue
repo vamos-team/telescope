@@ -12,7 +12,7 @@ const props = defineProps<{ companies: string[] }>();
 const coOptions = LIVE_NEWS_COMPANIES.map((c) => ({ value: c, label: c }));
 const { company, choose, q, shown, st, err, picked, pinning, note, search, pin } = useNewsLive(() => props.companies);
 
-// 카드 모양은 적재된 뉴스와 같게(NewsCard). 가짜 모드는 company가 비어 오므로 검색한 회사로 채운다
+// 카드 모양은 적재된 뉴스와 같게(NewsCard). 서버는 가짜 모드에서도 검색한 회사를 채워 주지만(#693), 비어 오면 검색한 회사로 채운다
 const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.company || shown.value!.company, title: x.title, publisher: x.publisher,
   date: x.date, summary: x.summary, figures: [], url: x.url, tags: [] });
 </script>
