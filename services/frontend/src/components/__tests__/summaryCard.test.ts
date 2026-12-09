@@ -120,6 +120,9 @@ describe("본문의 근거 구간", () => {
     expect(bodyBlocks(empty.body, cites)[0]).toEqual({ type: "paragraph", segs: [seg("이익이 늘었다", [cites[1]])] });
     expect(toSummaryRun({ ...base, result: { summary: { claims, body: "본문 [a#r1].", cites } } })).toMatchObject({ legacy: true, body: "본문 [a#r1]." });
     expect(toSummaryRun({ ...base, result: { schemaVersion: 2, summary: { body: "본문", cites } } }).legacy).toBe(false);
+    // schemaVersion이 오면 그것을 따른다(주장이 없어도 1이면 예전 형식, 주장이 남아 있어도 2면 새 형식)
+    expect(toSummaryRun({ ...base, result: { schemaVersion: 1, summary: { body: "본문", cites } } }).legacy).toBe(true);
+    expect(toSummaryRun({ ...base, result: { schemaVersion: 2, summary: { claims, body: "본문", cites } } }).legacy).toBe(false);
     expect(toSummaryRun({ ...base, result: { schemaVersion: 2, summary: { body: "본문", cites } } })).not.toHaveProperty("instruction");
   });
 

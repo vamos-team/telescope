@@ -1,7 +1,7 @@
 // #658 애널리스트 의견 카드: 버튼 조건, 대상 회사 후보, 라벨 · 확률 표기, 서버 응답 변환, 근거 선 대상, 고정 예시, 이벤트 반영
 import { describe, expect, it } from "vitest";
 import type { Doc } from "../../api";
-import { analystViewText, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
+import { ANALYST_VIEW_DISCLAIMER_ANNUAL, analystViewText, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
 import { evidenceChanges } from "../summaryCard";
 import { analystViewRuns, loadAnnualAnalystView, toAnalystViewRun } from "../../sync/analystView";
 import { annualAnalystView, buildLocalAnalystView, loadLocalAnalystView } from "../../local/analystViewMock";
@@ -67,7 +67,7 @@ describe("표기", () => {
   });
 
   it("카드에는 투자 권유가 아니라는 표기가 늘 있다", () => {
-    expect(bodySource).toContain('<p class="av-note">{{ ANALYST_VIEW_DISCLAIMER }}</p>');
+    expect(bodySource).toContain('<p class="av-note">{{ run.annual ? ANALYST_VIEW_DISCLAIMER_ANNUAL : ANALYST_VIEW_DISCLAIMER }}</p>');
     expect(nodeSource).toContain('<AnalystViewBody v-if="run" :run="run" :alive="alive"');  // 카드와 둘러보기가 같은 본문을 쓴다
   });
 });
@@ -201,5 +201,30 @@ describe("투자의견 · 목표주가 방향 차트(디자인 기준 이미지)
     expect(bodySource).not.toMatch(/import .*(chart\.js|echarts|d3|apexcharts)/i);
     expect(bodySource).toContain('"var(--av-up)"');
     expect(bodySource).toContain('fill: f.bg');
+  });
+});
+
+describe("pre-PR 리뷰 반영(#658)", () => {
+  it("다시 생성도 연동 스위치를 본다: 꺼져 있으면 실행하지 않고 준비 중이라고 알린다(서버 캔버스에 로컬 실행 번호를 보내지 않게)", () => {
+    const start = appSource.slice(appSource.indexOf("function startAgent("), appSource.indexOf("function confirmAgentNote("));
+    // 연동 스위치 검사가 regen 예외보다 먼저 온다
+    expect(start.indexOf("if (!agentEnabled(kind))")).toBeGreaterThan(0);
+    expect(start.indexOf("if (!agentEnabled(kind))")).toBeLessThan(start.indexOf("if (!regen.value && agentActions"));
+    expect(appSource).toContain('const agentEnabled = (kind: AiKind) => (kind === "summary" ? SUMMARY_ENABLED : ANALYST_VIEW_ENABLED);');
+    expect(appSource).toContain("if (agentBusy.value || !cv.canEdit || !agentEnabled(kind) ||");
+    const regen = appSource.slice(appSource.indexOf("function regenerateAi("), appSource.indexOf("function finalizeAi("));
+    expect(regen).toContain("startAgent(c.kind, company);");  // 다시 생성도 startAgent의 검사를 지난다
+  });
+
+  it("서버 캔버스에서는 애널리스트 연동이 꺼져 있어도 연간 인사이트 예시를 보이지 않는다(로컬 실행 번호로 놓지 않게)", async () => {
+    expect(await loadAnnualAnalystView("SKT", 2025, "local", "server")).toBeNull();
+    expect(await loadAnnualAnalystView("SKT", 2025, "server", "server")).toBeNull();
+    expect(await loadAnnualAnalystView("SKT", 2025, "local", "local")).not.toBeNull();
+  });
+
+  it("연간 결과는 카드를 고르지 않았으므로 '고른 자료'를 빼고 말하고 표기한다", () => {
+    expect(opinionHeadline({ label: "BUY", probs: { BUY: 0.6 } }, true).pre).toBe("모델이 추정한 투자의견은 ");
+    expect(bodySource).toContain("{{ run.annual ? ANALYST_VIEW_DISCLAIMER_ANNUAL : ANALYST_VIEW_DISCLAIMER }}");
+    expect(ANALYST_VIEW_DISCLAIMER_ANNUAL).not.toContain("고른");
   });
 });
