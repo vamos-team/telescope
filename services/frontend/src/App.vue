@@ -450,13 +450,18 @@ function placeAnalyst(runId: string, at: { x: number; y: number }): number | und
  * 서버가 거절하면(P006 결과 없음 · P007 캔버스 기준 시점보다 뒤 등) 카드를 놓지 않고 서버 문구를 말풍선으로 알린다.
  */
 async function placeInsightOnServer(run: AnalystViewRun, at: { x: number; y: number }) {
-  if (agentBusy.value || !cv.canEdit) return;
+  if (!cv.canEdit) return;
+  // 실행 · 옮기기 중에는 받지 않고 이유를 알린다(같은 결과를 두 번 놓아 to-canvas가 두 번 불리지 않게)
+  if (agentBusy.value) { flashBusyNote("지금 실행 중이라 끝난 뒤에 다시 옮겨 주세요"); return; }
   const sid = cv.sessionId, cid = cv.canvasId;
   const { tables, notice } = capEvidenceTables(run.evidenceTables ?? []);
   const cards = tables.map((tb) => ({ id: crypto.randomUUID(), ...tb }));
-  agentFeedback.value = null; showAgentResult("연간 결과를 캔버스로 옮기는 중이에요.");
+  agentFeedback.value = null; showAgentResult(""); agentAsk.value = null;
+  agentKind.value = "analyst_view"; agentBusyText.value = "연간 결과를 캔버스로 옮기는 중이에요."; agentBusy.value = true; agentStatus.value = null; agentElapsed.value = 0;
+  agentCanceledByUser = false;
+  const ctl = agentCtl = new AbortController();
   try {
-    const moved = await moveInsightToCanvas(run.id, cid, cards);
+    const moved = await moveInsightToCanvas(run.id, cid, cards, ctl.signal);
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
     const size = defaultCardSize("table");
     const ids = cards.map((c, i) => cv.addTableCard(c.tableId, c.rows, c.cols, c.cols[0], { x: at.x, y: at.y + i * (size.height + 40) }, undefined, c.id)).filter(Boolean);
@@ -470,9 +475,11 @@ async function placeInsightOnServer(run: AnalystViewRun, at: { x: number; y: num
     showAgentResult(`연간 결과를 캔버스로 옮겼어요${ids.length ? `(근거 표 ${ids.length}개)` : ""}.${notice ? ` ${notice}` : ""}`);
     setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
   } catch (err) {
-    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-    showAgentResult("");
+    if (agentCanceledByUser || cv.sessionId !== sid || cv.canvasId !== cid) return;
     agentFeedback.value = { kind: "error", text: analystViewErrorMessage(err) };
+  } finally {
+    if (agentCtl === ctl) agentCtl = null;
+    if (agentBusyText.value) { agentBusy.value = false; agentBusyText.value = ""; }
   }
 }
 function onDrop(e: DragEvent) {
@@ -813,15 +820,24 @@ function pressDock(t: DockTool) {
   if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }
   if (t === "summary" || t === "analyst") {
     const reason = agentActions.value[t];
-    if (reason) { if (!agentBusy.value) showAgentResult(dockTip(t, reason)); return; }
+    if (reason) { if (agentBusy.value) flashBusyNote(dockTip(t, reason)); else showAgentResult(dockTip(t, reason)); return; }
     startFromDock(t === "summary" ? "summary" : "analyst_view");
   }
 }
 // 하단 바 위 말풍선의 말: 진행 > 묻기 > 실패 > 결과 순. 말할 것이 없으면 null(말풍선을 숨긴다)
+// 바쁜 동안의 말: 옮기기처럼 단계가 없는 일은 agentBusyText를 그대로 말하고, 바쁠 때 받지 않은 조작의 이유는 agentBusyNote로 잠깐 덧붙인다
+const agentBusyText = ref("");
+const agentBusyNote = ref("");
+let busyNoteTimer = 0;
+function flashBusyNote(text: string) {
+  agentBusyNote.value = text;
+  clearTimeout(busyNoteTimer);
+  busyNoteTimer = window.setTimeout(() => { agentBusyNote.value = ""; }, 4500);
+}
 const agentSay = computed(() => {
   const k = agentKind.value;
-  if (agentBusy.value) return { tone: "busy", text: (k === "summary" ? summaryProgressMessage : analystViewProgressMessage)(agentStatus.value, agentElapsed.value),
-    sub: `${AI_NAME[k]} · 기준: ${cv.pageQuarter} · ${formatElapsed(agentElapsed.value)}` };
+  if (agentBusy.value) return { tone: "busy", text: agentBusyText.value || (k === "summary" ? summaryProgressMessage : analystViewProgressMessage)(agentStatus.value, agentElapsed.value),
+    sub: agentBusyNote.value || `${AI_NAME[k]} · 기준: ${cv.pageQuarter} · ${formatElapsed(agentElapsed.value)}` };
   const a = agentAsk.value;
   if (a?.type === "note") return { tone: "ask", text: `${AI_NAME[a.kind]} 첫 실행이에요`, sub: AGENT_NOTE[a.kind].text };
   if (a?.type === "company") return { tone: "ask", text: "어느 회사 기준으로 볼까요?", sub: "다른 회사 카드는 비교 근거로만 써요" };
@@ -1355,7 +1371,9 @@ const key = (e: KeyboardEvent) => {
   if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;  // 미리보기 · 문서 보고서 · 원본 표 창이 열린 동안 캔버스 단축키 중지
   // 하단 중앙바 글자 단축키(#658): V 선택, H 손, M 메모, C 비교, S 요약, A 애널리스트. 입력 중 · 한글 조합 중 · 조합 키와 함께면 누르지 않는다
   const dock = view.value === "canvas" ? dockShortcut(e, typing()) : null;
-  if (dock) { e.preventDefault(); pressDock(dock); }
+  // stella 입력창이 열려 있으면 하단 바가 숨어 있어 그 말풍선(회사 고르기 · 전송 안내 · 진행)도 보이지 않는다: 비교 · 요약 · 애널리스트 단축키는 받지 않는다
+  const hiddenDock = promptOpen.value && (dock === "compare" || dock === "summary" || dock === "analyst");
+  if (dock && !hiddenDock) { e.preventDefault(); pressDock(dock); }
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
