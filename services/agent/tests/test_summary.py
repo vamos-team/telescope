@@ -1333,3 +1333,42 @@ def test_unsupported_dash_panel_is_skipped_with_a_warning():
                            llm=lambda m, s: _draft())
     assert [s["reason"] for s in result["meta"]["skippedCards"]] == ["DASH_NOT_SUPPORTED", "DASH_NOT_SUPPORTED"]
     assert [w for w in result["meta"]["warnings"] if "대시보드" in w] == ["다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."]
+
+
+def test_percent_rows_change_is_written_as_percent_points():
+    """비율(%) 행의 증감은 %p 차이로 쓰고 비율의 변화율은 쓰지 않는다. '6.2%p 올랐다'는 통과한다."""
+    cells = {SKT: [_cell(4, 0, "영업이익률", "opm", "SKT", "2025Q4", 9.2, "2026-03-18", months=12, unit="%"),
+                   _cell(4, 1, "영업이익률", "opm", "SKT", "2024Q4", 3.0, "2026-03-18", months=12, unit="%")]}
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        return _draft(body=f"SKT 영업이익률은 2024년 3.0%에서 2025년 9.2%로 6.2%p 올랐다 [{SKT}#r4c1] [{SKT}#r4c0].")
+
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [4], "cols": [0, 1], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells), llm=fake_llm)
+    assert [f["text"] for f in seen["facts"]] == ["SKT 영업이익률: 2024년 3.0 → 2025년 9.2% (증감 +6.2%p)"]
+    assert result["meta"]["blankedSentences"] == 0
+
+
+def test_period_label_that_contradicts_the_cited_line_is_dropped():
+    """연간 값을 분기로, 누적 값을 3개월 분기로, 분기 값을 연간으로 쓴 문장은 숫자가 맞아도 빠진다.
+    날짜(2026년 3월 18일)와 같은 해 근거가 없는 기간은 보지 않는다."""
+    cells = {SKT: [_cell(1, 0, "영업이익", "op", "SKT", "2025Q4", 10732.2, "2026-03-18", months=12),
+                   _cell(2, 0, "매출", "rev", "SKT", "2025Q3", 130000.0, "2026-03-18", months=9),
+                   _cell(5, 0, "감가상각비", "dep", "SKT", "2025Q4", 590.7, "2026-03-18")]}
+    c = lambda r: f"[{SKT}#r{r}c0]"
+    claims = [
+        {"text": "SKT 2025년 영업이익은 10,732.2억원이다", "cites": [c(1)]},
+        {"text": "SKT 2025년 4분기 영업이익은 10,732.2억원이다", "cites": [c(1)]},  # 연간 → 분기: 뺌
+        {"text": "SKT 4Q25 영업이익은 10,732.2억원이다", "cites": [c(1)]},  # 연간 → 4Q25: 뺌
+        {"text": "SKT 2025년 3분기 누적 매출은 130,000.0억원이다", "cites": [c(2)]},
+        {"text": "SKT 2025년 3분기 매출은 130,000.0억원이다", "cites": [c(2)]},  # 누적 → 분기: 뺌
+        {"text": "SKT 2025년 감가상각비는 590.7억원이다", "cites": [c(5)]},  # 분기 → 연간: 뺌
+        {"text": "2026년 3월 18일 공시에서 SKT 2025년 4분기 감가상각비는 590.7억원이다", "cites": [c(5)]},
+    ]
+    cards = [{"id": "c", "kind": "table", "tableId": SKT, "rows": [1, 2, 5], "cols": [0], "vcol": 0}]
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=cards), sources=_sources(cells_by_table=cells),
+                           llm=lambda m, s: _draft(claims=claims))
+    assert _texts(result) == ["SKT 2025년 영업이익은 10,732.2억원이다", "SKT 2025년 3분기 누적 매출은 130,000.0억원이다",
+                              "2026년 3월 18일 공시에서 SKT 2025년 4분기 감가상각비는 590.7억원이다"]

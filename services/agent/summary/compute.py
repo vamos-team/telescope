@@ -132,16 +132,22 @@ def compute(
 
     period_moves: list[tuple[float, dict[str, Any]]] = []
     for prv, cur in pairs:
-        diff, ratio, pct = _diff_and_pct(prv, cur)
+        unit = cur["unit"]
+        if unit == "%":
+            # 비율끼리의 증감은 %p 차이다. 비율의 변화율(+206.7%)은 쓰지 않는다
+            diff, unit, pct = round(cur["value"] - prv["value"], 1), "%p", None
+            ratio = abs(diff) / 100
+        else:
+            diff, ratio, pct = _diff_and_pct(prv, cur)
         latest = max((cur, prv), key=lambda x: x["publishedDate"])
-        change = f"증감 {_signed(diff)}{cur['unit']}" + (f", {pct}" if pct else "")
+        change = f"증감 {_signed(diff)}{unit}" + (f", {pct}" if pct else "")
         text = (
             f"{cur['company']} {cur['label']}: {line_period(prv)} {fmt(prv['value'])} → "
             f"{line_period(cur)} {fmt(cur['value'])}{cur['unit']} ({change})"
         )
         period_moves.append((ratio, {
             "kind": "period", "text": text, "cite": latest["cite"], "inputs": [prv["cite"], cur["cite"]],
-            "value": diff, "unit": cur["unit"], "publishedDate": latest["publishedDate"],
+            "value": diff, "unit": unit, "publishedDate": latest["publishedDate"],
         }))
 
     period_moves.sort(key=lambda m: m[0], reverse=True)

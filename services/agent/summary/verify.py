@@ -69,6 +69,8 @@ OPINION_RE = re.compile(
     r"|전망|(?<![가-힣])예상|예측|(?<![가-힣])기대(?!신용)|것으로\s*보|[할될늘줄갈올]\s*것(?:이다|으로|이라)|가능성|우려|향후"  # 전망
     r"|해야|필요(?:하|가\s*있|합|해)|권고|추천|권장|검토할"  # 권고
 )
+# 글에 적은 기간 표기(#660). 연·월·일 날짜(2026년 3월 18일)는 기간이 아니다
+PERIOD_LABEL_RE = re.compile(r"(\d{4})\s*년(?!\s*\d{1,2}\s*월)(?:\s*([1-4])\s*분기(?:\s*(누적|말))?)?|(?<![\dA-Za-z])([1-4])Q(\d{2})(?![\dA-Za-z])")
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로|보다|에서)")
 
 
@@ -164,6 +166,7 @@ class _Allowed:
         # 계산한 증감·증감률(부호가 붙은 숫자). 시점 값과 달리 감소 표현이 숫자와 떨어져 있어도 된다
         self.changes = {n for _, nums in self.facts for n in nums if n[0] is not None and n[3]} | self.growth
         self.published = {cite: line.get("publishedDate") for cite, line in lines.items()}
+        self.periods = {cite: line_period(line) for cite, line in lines.items() if line.get("period")}
         # 의견 검사 전에 지울 계정 이름(긴 이름부터 지워 짧은 이름이 긴 이름의 일부만 지우지 않게)
         self.labels = sorted({str(line["label"]) for line in lines.values() if line.get("label")}, key=len, reverse=True)
 
@@ -172,6 +175,22 @@ class _Allowed:
         for label in self.labels:
             text = text.replace(label, " ")
         return OPINION_RE.search(text)
+
+    def periods_ok(self, text: str, cites: set[str]) -> bool:
+        """글에 적은 기간이 인용한 근거의 기간 표기와 맞는지. 같은 해의 근거가 있으면 그 표기 중 하나와 같아야 한다.
+        연간 값을 '2025년 4분기'로, 누적 값을 '2025년 3분기'로 쓰면 숫자 검사(분기가 없으면 맞는 것으로 봄)는 통과하므로 따로 본다.
+        같은 해의 근거가 없는 기간(문서가 적은 계획 연도 등)은 보지 않는다."""
+        cited = [self.periods[c] for c in cites if c in self.periods]
+        for m in PERIOD_LABEL_RE.finditer(text):
+            if m.group(4):
+                year, label = f"20{m.group(5)}", f"20{m.group(5)}년 {m.group(4)}분기"
+            else:
+                year = m.group(1)
+                label = f"{year}년" + (f" {m.group(2)}분기" if m.group(2) else "") + (f" {m.group(3)}" if m.group(3) else "")
+            same_year = [p for p in cited if p.startswith(f"{year}년")]
+            if same_year and label not in same_year:
+                return False
+        return True
 
     def dates_ok(self, text: str, cites: set[str]) -> bool:
         """글에 적은 공시·발행일이 모두 인용한 근거의 공시일인지."""
@@ -240,7 +259,8 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed) -> 
             m = re.search(r"[.!?。]$", cleaned)
             cleaned = f"{cleaned[:m.start()] if m else cleaned} {' '.join(extra)}{m.group() if m else ''}"
         reason = ("숫자가 인용한 근거와 다름" if not _passes(cleaned, allowed.for_cites(valid), allowed.changes)
-                  else "공시일이 인용한 근거와 다름" if not allowed.dates_ok(cleaned, valid) else None)
+                  else "공시일이 인용한 근거와 다름" if not allowed.dates_ok(cleaned, valid)
+                  else "기간 표기가 인용한 근거와 다름" if not allowed.periods_ok(text, valid) else None)
     if reason:
         log.info("요약 본문 문장을 뺐습니다(%s): %s", reason, text[:160])
         return None, dropped, f"{text} → {reason}"
