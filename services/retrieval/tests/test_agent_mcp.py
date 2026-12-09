@@ -65,6 +65,7 @@ def test_get_news_articles_follows_scope_as_of(server) -> None:
     assert [a["article_id"] for a in out["articles"]] == ["a1", "1111111111111111"]
     assert out["missing"] == ["a2"] and out["data_version_id"] == 1
     assert out["articles"][0]["corp_codes"] == ["00159023"] and out["articles"][0]["cite"] == "[news:a1]"
+    assert [a["requested_ids"] for a in out["articles"]] == [["a1"], ["2222222222222222"]]
 
 
 def test_get_news_articles_rejects_empty_ids(server) -> None:

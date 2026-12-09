@@ -1,8 +1,9 @@
 from datetime import date
 
+import duckdb
 import pytest
 
-from errors import InvalidQuery
+from errors import InvalidQuery, NewsUnavailable
 from stores.duckdb.news import articles_by_ids, search_news
 from tests.xbrl_fixture import SHARED, SHARED_ALIAS
 
@@ -55,6 +56,8 @@ def test_articles_by_ids_resolves_alias_and_reports_missing(cur):
     assert shared["corp_codes"] == ["00159023", "00190321"] and shared["cite"] == f"[news:{SHARED}]"
     assert shared["body_text"] == "두 회사가 임원 인사를 냈다" and shared["published_date"] == "2025-07-01"
     assert out[0]["title"] == "SKT 해킹 사고 유심 교체" and out[0]["body_text"] is None
+    # 요청한 ID가 새 ID와 달라도 어느 요청이 어느 기사로 풀렸는지 남는다
+    assert out[0]["requested_ids"] == ["a1"] and shared["requested_ids"] == [SHARED_ALIAS, SHARED]
 
 
 def test_articles_by_ids_validates_input(cur):
@@ -62,3 +65,10 @@ def test_articles_by_ids_validates_input(cur):
         articles_by_ids(cur, [" "], as_of=LATE)
     with pytest.raises(InvalidQuery):
         articles_by_ids(cur, [f"a{i}" for i in range(51)], as_of=LATE)
+
+
+def test_articles_by_ids_without_news_schema_is_unavailable(tmp_path):
+    con = duckdb.connect(str(tmp_path / "empty.duckdb"))
+    with pytest.raises(NewsUnavailable):
+        articles_by_ids(con.cursor(), ["a1"], as_of=LATE)
+    con.close()
