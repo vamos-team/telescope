@@ -27,6 +27,7 @@ import stellaImg from "./assets/ai/stella.png";
 import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, type StellaRecommend } from "./components/stellaPrompt";
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
+import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
 import { analystViewText, ANALYST_COMPANIES, companyChoices, isIrOrNewsCard, linkTargets } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
@@ -681,7 +682,6 @@ function cancelPromptJob() {
 }
 // ---- 하단 중앙바 Agent 버튼(#658): [요약](요약 Agent) | [애널리스트](애널리스트 Agent) ----
 // 두 Agent는 별개이고 버튼 자리와 실행 흐름(저장 → 시작 → 폴링 → 놓기 → 저장)만 같다. 진행 · 취소 · 실패 · 회사 고르기 · 첫 전송 안내는 하단 바 위 말풍선(agentSay)이 말한다
-type AiKind = "summary" | "analyst_view";
 const AI_NAME: Record<AiKind, string> = { summary: "AI 요약", analyst_view: "애널리스트 Agent" };
 const AGENT_NOTE: Record<AiKind, { key: string; text: string }> = {
   summary: { key: SUMMARY_NOTE_KEY, text: EXTERNAL_AI_SUMMARY_NOTICE }, analyst_view: { key: ANALYST_NOTE_KEY, text: EXTERNAL_AI_ANALYST_NOTICE } };
@@ -693,16 +693,18 @@ const agentFeedback = ref<PromptFeedback | null>(null);
 const agentResult = ref("");
 // 말풍선이 묻는 것: 첫 전송 안내 확인(확인해야 실행), 애널리스트 Agent의 대상 회사
 const agentAsk = ref<{ type: "note"; kind: AiKind; company?: string } | { type: "company"; choices: string[] } | null>(null);
-// regen: 카드의 다시 생성 아이콘으로 실행하는 대상(근거 카드 · 대상 카드 · 회사). 카드를 놓은 뒤에도 남겨 다시 실행해도 카드가 하나 더 생기지 않게 한다
-const regen = ref<{ kind: AiKind; cardId: string; sources: string[]; company?: string } | null>(null);
+// regen: 카드의 다시 생성 아이콘으로 실행하는 대상(근거 카드 · 대상 카드 · 회사). 다시 생성 아이콘만 채우고, 실행이 시작되면 꺼내 쓰고 비운다(runAi).
+// 하단 바 버튼은 늘 비우고 새로 시작하므로 남은 regen이 버튼 실행을 가로채지 않는다. 같은 종류의 실행에서만 쓴다(regenOf)
+const regen = ref<Regen | null>(null);
+const regenOf = (kind: AiKind) => regenFor(regen.value, kind);
 // 카드는 놓았는데 저장에 실패함: 다시 저장은 결과를 다시 만들지 않고 저장만 한다
 const aiSaveFailed = ref<{ kind: AiKind; cardId: string } | null>(null);
 let agentCtl: AbortController | null = null;
 let agentTimer = 0;
 let agentResultTimer = 0;
 let agentCanceledByUser = false;
-// 실패 뒤 다시 시도가 같은 Agent · 회사로 다시 실행하도록 남긴다
-let lastAi: { kind: AiKind; company?: string } | null = null;
+// 실패 뒤 다시 시도가 같은 Agent · 회사(다시 생성이었으면 같은 대상 카드)로 다시 실행하도록 남긴다
+let lastAi: { kind: AiKind; company?: string; regen: Regen | null } | null = null;
 function stopAgentTimer() { clearInterval(agentTimer); agentTimer = 0; }
 function showAgentResult(text: string) {
   agentResult.value = text;
@@ -747,17 +749,25 @@ function startAgent(kind: AiKind, company?: string) {
   if (agentBusy.value || !cv.canEdit) return;
   // 다시 생성(regen)도 연동 스위치는 본다: 서버 캔버스에서 로컬 예시 실행 번호로 카드 이벤트를 보내면 서버가 거절한다
   if (!agentEnabled(kind)) { regen.value = null; agentFeedback.value = { kind: "empty", text: `${AI_NAME[kind]} 실행은 준비 중이에요. 서버 연동이 끝나면 쓸 수 있어요.` }; return; }
-  if (!regen.value && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;
+  if (regen.value && regen.value.kind !== kind) regen.value = null;  // 다른 Agent의 다시 생성 대상은 쓰지 않는다
+  const rg = regenOf(kind);
+  if (!rg && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;
   agentFeedback.value = null; showAgentResult("");
   if (!aiNoteSeen(AGENT_NOTE[kind].key)) { agentAsk.value = { type: "note", kind, company }; return; }
   if (kind === "analyst_view" && !company) {
-    const cards = (regen.value?.sources ?? pickedEvidence.value).flatMap((id) => cv.cards.filter((c) => c.id === id));
-    const choices = regen.value?.company ? [regen.value.company] : companyChoices(cards, docOf);
+    const cards = (rg?.sources ?? pickedEvidence.value).flatMap((id) => cv.cards.filter((c) => c.id === id));
+    const choices = rg?.company ? [rg.company] : companyChoices(cards, docOf);
     if (choices.length !== 1) { agentAsk.value = { type: "company", choices: choices.length ? choices : [...ANALYST_COMPANIES] }; return; }
     company = choices[0];
   }
   agentAsk.value = null;
   void runAi(kind, company);
+}
+/** 하단 바 [요약] · [애널리스트]: 남은 다시 생성 대상 · 묻기 · 저장 실패 상태를 비우고, 누른 Agent를 고른 카드로 새로 실행한다 */
+function startFromDock(kind: AiKind) {
+  if (agentBusy.value) return;
+  regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null;
+  startAgent(kind);
 }
 function confirmAgentNote() {
   const a = agentAsk.value;
@@ -778,9 +788,10 @@ function cancelAgent() {
 }
 function retryAgent() {
   if (aiSaveFailed.value) return void retryAiSave();
-  if (lastAi) startAgent(lastAi.kind, lastAi.company);
+  if (!lastAi) return;
+  regen.value = lastAi.regen;
+  startAgent(lastAi.kind, lastAi.company);
 }
-const runIdOf = (c: Card) => (c.kind === "summary" ? String(c.summaryRunId) : c.kind === "analyst_view" ? String(c.analystViewRunId) : "");
 /**
  * 다시 생성(카드 하단 아이콘): 입력창을 열지 않고 바로 그 카드의 Agent를 다시 실행한다.
  * 근거는 지금 근거 선으로 이어진 카드와 지난 실행에서 쓰지 못한 카드다. 애널리스트 Agent는 지난 실행의 회사를 그대로 쓴다.
@@ -797,8 +808,8 @@ function regenerateAi(cardId: string) {
   view.value = "canvas";
   aiSaveFailed.value = null; agentAsk.value = null;
   const company = last && "company" in last ? last.company : undefined;
+  if (!sources.length) { regen.value = null; agentFeedback.value = { kind: "empty", text: "근거로 쓸 카드를 하나 이상 이어 주세요." }; return; }
   regen.value = { kind: c.kind, cardId, sources, company };
-  if (!sources.length) { agentFeedback.value = { kind: "empty", text: "근거로 쓸 카드를 하나 이상 이어 주세요." }; return; }
   startAgent(c.kind, company);
 }
 function finalizeAi(kind: AiKind, cardId: string, sid: string, cid: string) {
@@ -841,11 +852,13 @@ async function retryAiSave() {
  * @param company 애널리스트 의견의 대상 회사
  */
 async function runAi(kind: AiKind, company?: string) {
-  if (agentBusy.value || !cv.canEdit || !agentEnabled(kind) || (!regen.value && agentActions.value[kind === "summary" ? "summary" : "analyst"])) return;
+  if (agentBusy.value || !cv.canEdit || !agentEnabled(kind) || (!regenOf(kind) && agentActions.value[kind === "summary" ? "summary" : "analyst"])) return;
   agentAsk.value = null;
-  lastAi = { kind, company };
-  const r = regen.value;
-  const ids = [...(regen.value?.sources ?? pickedEvidence.value)];
+  // 다시 생성 대상은 이 실행에서 꺼내 쓰고 바로 비운다(실패 · 취소 · 저장 실패 뒤에도 다음 버튼 실행을 가로채지 않게)
+  const r = regenOf(kind);
+  regen.value = null;
+  lastAi = { kind, company, regen: r };
+  const ids = [...(r?.sources ?? pickedEvidence.value)];
   if (!ids.some((id) => cv.cards.some((c) => c.id === id))) { agentFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
   const sid = cv.sessionId, cid = cv.canvasId;
 
@@ -890,9 +903,12 @@ async function runAi(kind: AiKind, company?: string) {
     const same = cv.cards.find((c) => c.kind === kind && runIdOf(c) === run.id);
     if (same) { finalizeAi(kind, same.id, sid, cid); return; }
     const alive = targets.filter((id) => cv.cards.some((c) => c.id === id));
-    let cardId = r?.cardId && cv.cards.some((c) => c.id === r.cardId) ? r.cardId : "";
+    // 다시 생성은 같은 종류의 대상 카드에만 반영한다(다른 종류 카드에 결과를 덮어쓰지 않는다)
+    let cardId = regenTarget(r, kind, cv.cards);
     if (cardId) {
       if (kind === "summary") cv.updateSummary(cardId, runId, text); else cv.updateAnalystView(cardId, runId, text);
+      // 반영되지 않았으면(권한 · 카드 종류 등) 성공으로 알리지 않는다
+      if (!updateApplied(cv.cards, cardId, run.id)) { agentFeedback.value = { kind: "error", text: cv.error || `${AI_NAME[kind]} 카드에 결과를 반영하지 못했어요. 다시 시도해 주세요.` }; return; }
       // 다시 생성에서 쓰지 못한 카드는 근거 선을 끊는다
       for (const l of cv.links.filter((x) => !x.memo && run.skippedCardIds.includes(x.source === cardId ? x.target : x.target === cardId ? x.source : ""))) cv.removeLink(l.id);
       // 이번 실행에서 쓴 카드 중 아직 이어지지 않은 카드는 근거 선을 긋는다. 이미 이어진 카드는 addLink가 건너뛴다
@@ -904,11 +920,12 @@ async function runAi(kind: AiKind, company?: string) {
       cardId = kind === "summary" ? cv.addSummary(runId, text, alive, pos) : cv.addAnalystView(runId, text, alive, pos);
     }
     if (!cardId) { agentFeedback.value = { kind: "error", text: cv.error || `${AI_NAME[kind]} 카드를 캔버스에 놓지 못했습니다.` }; return; }
-    // 카드를 놓은 뒤에는 취소해도 되돌리지 않는다. 같은 작업을 다시 실행해도 카드가 하나 더 생기지 않게 대상 카드를 남긴다
-    regen.value = { kind, cardId, sources: ids, company };
+    // 카드를 놓은 뒤에는 취소해도 되돌리지 않는다. 저장에 실패하면 다시 저장(aiSaveFailed)으로 같은 카드를 저장한다
+    // 실패 뒤 다시 시도해도 카드가 하나 더 생기지 않게, 다시 시도의 대상을 놓은 카드로 바꿔 둔다
+    lastAi = { kind, company, regen: { kind, cardId, sources: ids, company } };
     const saved = await saveAiCard();
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-    if (saved === "rejected") { regen.value = null; agentFeedback.value = { kind: "error", text: aiRejected(kind) }; return; }
+    if (saved === "rejected") { lastAi = { kind, company, regen: r }; agentFeedback.value = { kind: "error", text: aiRejected(kind) }; return; }
     if (saved === "retry") {
       aiSaveFailed.value = { kind, cardId };
       agentFeedback.value = { kind: "error", text: aiSaveError(kind) };
@@ -1532,10 +1549,10 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                 <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
                 <span v-if="!cv.readOnly" class="dock-agents" role="group" aria-label="Agent">
                   <button class="dock-agent" :data-tip="agentActions.summary || AGENT_TIP.summary" :aria-disabled="agentActions.summary ? 'true' : undefined"
-                    :aria-label="agentActions.summary ? `요약 (${agentActions.summary})` : AGENT_TIP.summary" @click="startAgent('summary')">요약</button>
+                    :aria-label="agentActions.summary ? `요약 (${agentActions.summary})` : AGENT_TIP.summary" @click="startFromDock('summary')">요약</button>
                   <i class="dsep" aria-hidden="true" />
                   <button class="dock-agent" :data-tip="agentActions.analyst || AGENT_TIP.analyst" :aria-disabled="agentActions.analyst ? 'true' : undefined"
-                    :aria-label="agentActions.analyst ? `애널리스트 (${agentActions.analyst})` : AGENT_TIP.analyst" @click="startAgent('analyst_view')">애널리스트</button>
+                    :aria-label="agentActions.analyst ? `애널리스트 (${agentActions.analyst})` : AGENT_TIP.analyst" @click="startFromDock('analyst_view')">애널리스트</button>
                 </span>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
