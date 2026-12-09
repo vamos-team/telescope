@@ -71,8 +71,7 @@ import static org.mockito.Mockito.when;
  * 둘러보기 연간 애널리스트 Agent(#669): 관리자 실행·배치의 생성 규칙(회사·연도·기준 시점·허용 문서, 중복 건너뛰기), 상태 조회,
  * 결과 재확인 저장. 실제 PostgreSQL에 커밋되는 상태로 확인한다. 연도는 설정으로 2024·2025 두 해만 둔다.
  */
-@DataJpaTest(properties = {"app.job.result-save-max-attempts=2", "app.analyst-insight.years=2024,2025",
-        "app.analyst-insight.auto-generate=true"})
+@DataJpaTest(properties = {"app.job.result-save-max-attempts=2", "app.analyst-insight.years=2024,2025"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, AnalystInsightService.class,
         AnalystInsightResultHandler.class, JobService.class, JobTransports.class, AnalystInsightServiceTest.TestBeans.class})
@@ -247,10 +246,8 @@ class AnalystInsightServiceTest {
         new AnalystInsightBatch(service, new AnalystInsightProperties(List.of(2025), false), Runnable::run)
                 .onActivated(new DataVersionActivated(version.getId()));
         assertThat(ai.started).isEmpty();
-        // 설정이 없으면 꺼져 있다(#723): agent 실제 모드에 연간 파이프라인이 붙기 전에는 만들지 않는다
-        new AnalystInsightBatch(service, new AnalystInsightProperties(List.of(2025), null), Runnable::run)
-                .onActivated(new DataVersionActivated(version.getId()));
-        assertThat(ai.started).isEmpty();
+        // 설정이 없으면 켜져 있다(#727): 위 배치도 auto-generate 없이 만들었다
+        assertThat(new AnalystInsightProperties(List.of(2025), null).autoGenerateEnabled()).isTrue();
     }
 
     @Test
