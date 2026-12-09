@@ -342,6 +342,19 @@ def test_company_path_collects_target_ir_docs_and_recent_news():
     assert ai.current_price["value"] == 52300.0
 
 
+def test_company_path_adds_filing_values_as_evidence_only():
+    payload = {"company": "SKT", "year": 2026, "allowed_documents": _allowed()}
+
+    ai = build_company_input(_ctx(), payload, FakeClient(FakeCall()))
+
+    fin = {c: line for c, line in ai.evidence.items() if line["source"] == "공시"}
+    assert fin["[20260318000532:D320000#r0c1]"]["text"] == "매출액 2025Q4 누계 100.0십억원"
+    assert fin["[20260318000532:D320000#r0c1]"]["publishedDate"] == "2026-03-18"
+    assert len(fin) == len(FIN_ACCOUNTS) and all(c.endswith("c1]") for c in fin)
+    model_cites = {ai.chunks[c.chunk_id]["cite"] for c in ai.inp.input_2_chunks}
+    assert not model_cites & set(fin)
+
+
 def test_company_path_without_target_text_fails():
     payload = {"company": "KT", "year": 2026, "allowed_documents": [d for d in _allowed() if d["company"] == "SKT"]}
 

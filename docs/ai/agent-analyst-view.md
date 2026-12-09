@@ -34,7 +34,14 @@ flowchart LR
 | `missing_inputs` | 입력 준비에서 빠진 것 |
 | `warnings` | 화면에 보일 경고 |
 
-- 캔버스 입력 준비는 #673 3번, 둘러보기 입력 준비는 #670에서 만든다. 둘 다 이 모양만 지키면 ②~⑤는 그대로 돈다.
+- 캔버스 입력 준비는 `analyst/input.py`의 `build_analyst_input`(#673), 둘러보기 입력 준비는 `build_company_input`(#673 3번에서 만들고 #670에서 등록)이다. 둘 다 이 모양만 지키면 ②~⑤는 그대로 돈다.
+
+### 2.1 둘러보기 입력 (#670)
+
+- 모델 문장: 허용 문서 중 대상 회사 IR(기준 시점 이전)의 문장·표 행과, retrieval `search_news`로 찾은 그 회사의 최근 1년 기사 헤드라인(최대 30건). 허용 문서가 비어도 다른 범위로 되돌리지 않는다.
+- 재무 격자: 대상 회사 연결 12분기. 현재 주가는 기준 시점 이하 마지막 종가.
+- **공시 수치 근거 줄**: 격자에 넣은 칸 중 마지막 분기와 1년 전 같은 분기 값을 요약 근거로만 더한다(모델에는 넣지 않는다). cite는 그 값의 공시 표 셀(`[{접수번호}:{표코드}#r{행}c{열}]`), `source`는 "공시", 글은 `매출액 2025Q3 누계 4,312.3십억원`처럼 계정 · 분기 · 값(십억원)이다. 손익 · 현금흐름은 연초부터 누계라 "누계"를 붙이고, 재무상태표 계정은 붙이지 않는다. 표 셀을 찾지 못한 값(cite 없음)은 넣지 않는다.
+- 요약이 이 줄을 인용하면 그 셀이 `evidenceTables`가 된다(6장). 두 분기로 줄인 이유는 연간 의견에 필요한 최근 수준과 전년 비교만 남기고 근거 줄이 수백 개로 늘지 않게 하려는 것이다.
 
 ## 3. ② 모델: 레버 9개
 
@@ -100,14 +107,14 @@ flowchart LR
 
 | | 캔버스 `ANALYST_VIEW` | 둘러보기 `ANALYST_INSIGHT` |
 |---|---|---|
-| 입력 준비 | 고른 카드(#673) | 회사·연도, 허용 문서 IR·회사 뉴스(#670) |
+| 입력 준비 | 고른 카드(#673) | 회사·연도, 허용 문서 IR·회사 뉴스, 공시 수치 근거 줄(2.1) |
 | 결과에만 있는 칸 | `evidenceCardIds`, `meta.skippedCards`, `meta.usedCardIds` | `year`, `evidenceTables` |
 | `summary.cites[]` | `{cite, cardId, publishedDate}` | `{cite, publishedDate}` |
 
 ## 8. 등록과 설정
 
 - `analyst/register.py`가 job-shell에 `ANALYST_VIEW`·`ANALYST_INSIGHT`가 있을 때만 붙인다. 질문 생성 등록 함수(`prediction.register:register`)가 함께 부른다.
-- 입력 준비 함수가 아직 없는 작업은 붙이지 않는다(job-shell이 `501`). #673·#670이 들어오면 붙는다.
+- 입력 준비 함수가 없는 작업은 붙이지 않는다(job-shell이 `501`). 지금은 두 작업 모두 붙는다(`ANALYST_VIEW` #673, `ANALYST_INSIGHT` #670).
 
 | 변수 | 기본 | 뜻 |
 |---|---|---|
@@ -124,4 +131,8 @@ flowchart LR
 - 근거 문장이 없을 때 한 번 다시 쓰기, 본문이 모두 지워지거나 LLM이 실패할 때 대신 문단
 - 제목 규칙 위반 시 대신 제목
 - 현재 주가가 없을 때 `null`과 `missingInputs`의 "주가"
-- 둘러보기의 `evidenceTables` 묶기
+- 둘러보기의 `evidenceTables` 묶기, 두 작업 등록
+
+`services/agent/tests/test_analyst_input.py`(가짜 retrieval)
+
+- 둘러보기 입력: 대상 회사 IR · 최근 뉴스로 모델 문장을 만들고, 공시 수치 근거 줄은 모델 문장에 넣지 않는다
