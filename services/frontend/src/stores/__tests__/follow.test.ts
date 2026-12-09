@@ -1,7 +1,7 @@
 // 협업자 화면 따라가기(#244, #637): 접속자 목록, 따라가기 시작 · 전환 · 안전 종료, 다른 사람 영역 기억, 들어온 사람에게 내 영역 다시 알리기
 import { beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { useCanvas } from "../canvas";
+import { COLLABORATOR_COLORS, collaboratorColor, useCanvas } from "../canvas";
 
 vi.mock("../../sync/config", () => ({
   SYNC_MODE: "server",
@@ -139,4 +139,16 @@ it("캔버스를 닫으면 따라가기 상태 · 영역 · 안내를 초기화�
   expect(cv.followingUserId).toBeNull();
   expect(cv.viewports).toEqual({});
   expect(cv.followNotice).toBe("");
+});
+
+it("협업자 색은 모두 흰 글자 대비 4.5:1 이상이고, 이웃한 사용자 ID는 다른 색이다", () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  for (const c of COLLABORATOR_COLORS) expect(1.05 / (luminance(c) + 0.05)).toBeGreaterThanOrEqual(4.5);
+  expect(new Set(COLLABORATOR_COLORS).size).toBe(COLLABORATOR_COLORS.length);
+  for (let id = 0; id < 20; id++) expect(collaboratorColor(id)).not.toBe(collaboratorColor(id + 1));
+  expect(collaboratorColor(-3)).toMatch(/^#[0-9A-F]{6}$/);
 });

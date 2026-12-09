@@ -88,8 +88,22 @@ export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" |
 
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
-/** 협업자별 고정 색상(커서 · 접속자 목록 · 따라가기 배너 공통). */
-export const collaboratorColor = (id: number) => `hsl(${(id * 67) % 360} 70% 45%)`;
+/**
+ * 협업자 색(커서 · 접속자 아바타 · 따라가기 테두리와 이름표). 흰 글자를 얹으므로 모두 흰색 대비 4.5:1 이상이고,
+ * 서로 잘 구분되도록 차가운 색 · 따뜻한 색을 번갈아 둔다. 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID는 색이 다르다(#637)
+ */
+export const COLLABORATOR_COLORS = [
+  "#2F6FEB",  // 파랑
+  "#D6336C",  // 장미
+  "#0B7D72",  // 청록
+  "#C2410C",  // 주황
+  "#6E56CF",  // 보라
+  "#8A6A00",  // 황금
+  "#0B7FA3",  // 하늘
+  "#2A7F3B",  // 초록
+] as const;
+export const collaboratorColor = (id: number) =>
+  COLLABORATOR_COLORS[((Math.trunc(id) % COLLABORATOR_COLORS.length) + COLLABORATOR_COLORS.length) % COLLABORATOR_COLORS.length];
 /** 시각을 활동 로그 표시(시:분)로. */
 const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
