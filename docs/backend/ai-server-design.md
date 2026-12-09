@@ -467,6 +467,11 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `STORE_RETRY_DELAY_SECONDS` | | 0.5 | 재시도 첫 대기 시간(지수 증가) |
 | `PENDING_RETRY_INTERVAL_SECONDS` | | 5.0 | 최종 저장 실패분을 다시 시도하는 주기 |
 | `LOG_LEVEL` | | `INFO` | |
+| `KAFKA_JOB_TYPES` | | — | Kafka로 받을 작업 종류(쉼표, 예: `card-plan,analysis`). 비어 있으면 소비자를 띄우지 않고 HTTP로만 받는다. 받을 수 있는 종류: `card-plan`·`analysis`·`prediction`(#214, `job-queue.md` Q4) |
+| `KAFKA_BOOTSTRAP_SERVERS` | `KAFKA_JOB_TYPES`면 ○ | — | 브로커 주소(쉼표로 여러 개). 결과 본문을 쓸 `S3_BUCKET` 또는 `FILE_STORAGE_DIR`도 있어야 한다(Q5) |
+| `POD_NAME` | | — | 파드 이름. 소비자 고정 ID(`{파드}-{종류}`)에 쓴다. 없으면 고정 ID 없이 붙는다(Q4) |
+| `KAFKA_SESSION_TIMEOUT_MS` | | 45000 | 응답 없는 소비자를 그룹에서 빼기까지의 시간(6초~30분). 재배포 리밸런스를 피하려면 파드 재시작 시간보다 길게(Q4, 10장) |
+| `KAFKA_REBALANCE_WAIT_SECONDS` | | 330 | 파티션을 넘겨주기 전에 실행 중 작업을 기다리는 상한(Q4) |
 
 `.env`에서 위 표에 없는 키(ai 파이프라인용 `OPENAI_API_KEY` 등)는 서버 설정이 무시한다. 같은 `.env`를 공유해도 기동이 실패하지 않는다. 표의 키는 그대로 검증한다.
 
