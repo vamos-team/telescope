@@ -68,14 +68,14 @@ spec:
                   rules:
                     - alert: ServiceDown
                       expr: up{job!="model-server-gpu"} == 0
-                      for: 3m
+                      for: 1m
                       labels: { severity: critical }
-                      annotations: { summary: "{{ $labels.job }} 지표 수집이 3분째 실패" }
+                      annotations: { summary: "{{ $labels.job }} 지표 수집이 1분째 실패" }
                     - alert: ServiceMissing
                       expr: absent(up{job="canvas"}) or absent(up{job="retrieval"})
-                      for: 3m
+                      for: 1m
                       labels: { severity: critical }
-                      annotations: { summary: "{{ $labels.job }} 파드가 3분째 하나도 없음" }
+                      annotations: { summary: "{{ $labels.job }} 파드가 1분째 하나도 없음" }
                     - alert: HighErrorRate
                       expr: |
                         (
@@ -102,6 +102,11 @@ spec:
                       for: 5m
                       labels: { severity: warning }
                       annotations: { summary: "{{ $labels.job }} Kafka 밀림 {{ $value | humanize }}건" }
+                    - alert: KafkaDisconnected
+                      expr: sum by (job) (kafka_consumer_connection_count{job="canvas"}) == 0
+                      for: 2m
+                      labels: { severity: critical }
+                      annotations: { summary: "{{ $labels.job }}가 Kafka와 2분째 연결이 없음(캔버스 서버 간 커서·접속 정보 전달 중단)" }
                     - alert: JobQueueBacklog
                       expr: job_queue_depth > 3
                       for: 10m

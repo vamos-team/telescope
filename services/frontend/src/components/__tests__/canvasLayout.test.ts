@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeAutoLayout, DEFAULT_ORIGIN, defaultCardSize, findOpenOrigin, LAYOUT_COL_GAP, LAYOUT_GAP } from "../canvasLayout";
+import { computeAutoLayout, DEFAULT_ORIGIN, defaultCardSize, findOpenOrigin, LAYOUT_COL_GAP, LAYOUT_GAP, startCards } from "../canvasLayout";
 
 describe("canvasLayout", () => {
   it("returns default origin on an empty canvas and right-side open origin when cards exist", () => {
@@ -54,5 +54,19 @@ describe("canvasLayout", () => {
     for (const p of pos.values()) {
       expect(p.x).toBeGreaterThanOrEqual(existing[0].x + existing[0].width + LAYOUT_COL_GAP);
     }
+  });
+
+  // ---- 프롬프트 메모가 선을 긋는 시작 카드(#677) ----
+  const START_NODES = [
+    { id: "d1", kind: "doc" }, { id: "d2", kind: "doc" }, { id: "t1", kind: "table" }, { id: "t2", kind: "table" },
+    { id: "c1", kind: "compare" }, { id: "n1", kind: "doc" },
+  ];
+  const START_EDGES = [
+    { source: "d1", target: "t1" }, { source: "d2", target: "t2" }, { source: "t1", target: "c1" }, { source: "t2", target: "c1" },
+  ];
+
+  it("finds start cards: cards no line comes into", () => {
+    expect(startCards(START_NODES, START_EDGES)).toEqual(["d1", "d2", "n1"]);
+    expect(startCards(START_NODES, [...START_EDGES, { source: "x", target: "n1" }, { source: "d1", target: "d1" }])).toEqual(["d1", "d2", "n1"]);
   });
 });

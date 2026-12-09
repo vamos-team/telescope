@@ -23,7 +23,11 @@ class CardSkipped(Exception):
 
 
 class SearchDeadlineExceeded(TimeoutError):
-    """재검색이 남은 시간 예산을 넘겨 멈췄을 때 던진다."""
+    """재검색이 남은 시간 예산을 넘겨 멈췄을 때 던진다. partial은 묶음 검색에서 끝낸 요청의 결과(못 끝낸 것은 None)."""
+
+    def __init__(self, partial: list | None = None):
+        super().__init__()
+        self.partial = partial
 
 
 class TableCell(BaseModel):
@@ -102,6 +106,10 @@ SearchSource = Callable[..., list[Chunk]]
 ChartSource = Callable[[JobContext, dict[str, str]], dict[str, Any]]
 
 
+# (ctx, [(검색어, 회사, versions)], timeout=) → 요청 순서의 조각 목록. 결과는 SearchSource를 하나씩 부른 것과 같다
+SearchManySource = Callable[..., list[list[Chunk]]]
+
+
 @dataclass(frozen=True)
 class Sources:
     tables: TableSource
@@ -112,3 +120,4 @@ class Sources:
     companies: tuple[str, ...] = ("SKT", "KT", "LGU+", "SKB")
     # 대시보드 카드 자료 함수. 없으면 대시보드 카드를 DASH_NOT_SUPPORTED로 건너뛴다
     charts: ChartSource | None = None
+    search_many: SearchManySource | None = None
