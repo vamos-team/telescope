@@ -953,7 +953,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
 
-캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 안내 문구를 두지 않는다. 카드를 고르지 않고 열면 카드 구성 추천(예시 문장을 채우고 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), stella는 카드 구성만 실행한다. 요약(7.9) · 애널리스트 Agent(7.10)는 하단 중앙바 버튼으로 실행한다(`canvas-cards.md` 10장). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_STELLA_NOTICE`: 카드 구성 · AI 요약의 전송 항목을 한 문장에 모두 담음, `docs/planning/external-llm.md` X2)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. 추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
+캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 안내 문구를 두지 않는다. 카드를 고르지 않고 열면 카드 구성 추천(예시 문장을 채우고 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), stella는 카드 구성만 실행한다. 요약(7.9) · 애널리스트 Agent(7.10)는 하단 중앙바 버튼으로 실행한다(`canvas-cards.md` 10장). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_STELLA_NOTICE` "입력한 문장은 외부 AI 서비스(OpenAI)로 전송돼요.": stella는 카드 구성만 실행하므로 입력한 문장의 전송만 알림, `docs/planning/external-llm.md` X2. 요약 · 애널리스트 Agent는 하단 중앙바 버튼을 처음 누를 때 Agent마다 따로 확인받는다: `EXTERNAL_AI_SUMMARY_NOTICE` · `EXTERNAL_AI_ANALYST_NOTICE`, `localStorage` `telescope-agent-note-summary` · `telescope-stella-ai-note-analyst`, `canvas-cards.md` 10장)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. 추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
 
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
@@ -991,7 +991,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 애널리스트 Agent(요약 Agent와 별개)가 고른 카드로 예측모델을 돌린 결과다. 계약은 backend `api-spec.md` 7.10(#657 명세 초안 v1, #658 코멘트)을 따르고, 화면은 `sync/analystView.ts` `toAnalystViewRun` 한 곳에서 화면 모양으로 맞춘다. 카드 규칙은 `canvas-cards.md` 10장.
 
 - **시작** `POST /api/v1/analyst-views` `{ canvasId, selectedCardIds, company }` → `202 { jobId, analystViewId }`. `company`는 `SKT` · `KT` · `LGU+` 중 하나(고른 IR · 뉴스 카드의 회사가 한 곳이면 그 회사, 아니면 사용자가 고름). 기준 시점 · 재무 데이터 판 · 허용 문서는 보내지 않는다(서버가 정함). 같은 캔버스 · 카드 묶음(순서 무관) · 회사로 끝나지 않은 실행이 있으면 서버가 그 실행을 돌려주고, 화면은 그 작업을 기다린 뒤 같은 실행 번호의 카드가 이미 있으면 새로 놓지 않는다. 요청 전 캔버스 저장 · 저장 실패 · 거절 처리는 7.9와 같다.
-- **오류** `400 C001`(카드 조건 · 회사 · 50장 초과 등, 서버 문구 그대로), `409 P005`("재무 데이터가 아직 준비되지 않아 애널리스트 의견을 만들 수 없습니다."), `403 K002`(편집 권한 없음), `404 C002`. 모두 하단 바 위 말풍선으로 알린다(`sync/http.ts` `analystViewErrorMessage`).
+- **오류** `400 C001`(카드 조건 · 회사 · 50장 초과 등, 서버 문구 그대로), `409 P005`("재무 데이터가 아직 준비되지 않아 애널리스트 Agent를 실행할 수 없습니다.", backend 문구 그대로), `403 K002`(편집 권한 없음), `404 C002`. 모두 하단 바 위 말풍선으로 알린다(`sync/http.ts` `analystViewErrorMessage`).
 - **진행** `GET /api/v1/jobs/{jobId}` 폴링(7.9와 같음). 취소는 화면 대기만 멈춘다.
 - **결과** `GET /api/v1/analyst-views/{id}` (보기 권한 이상):
 
@@ -1011,7 +1011,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `result.evidenceTypes[]` | 쓰지 않는다 |
 
 - **카드 저장** 끝나면 3.6 `add_analyst_view`(다시 생성은 `update_analyst_view`)와 `add_link`를 한 묶음으로 보낸다.
-- **연동 스위치** `VITE_CANVAS_SYNC=server` + `VITE_ANALYST_VIEW_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `ANALYST_VIEW_ENABLED`). 배포 이미지는 `server`로 빌드하고(`services/frontend/Dockerfile`), 끄려면 `--build-arg VITE_ANALYST_VIEW_SYNC=local`. 꺼져 있으면 [애널리스트]가 비활성이고 툴팁으로 "애널리스트 Agent는 준비 중이에요"라고 알린다. 로컬(데모)은 고정 예시(`local/analystViewMock.ts`, 서버 가짜 모드처럼 중립 · 유지 · 균등 확률 · 현재 주가 없음). 이미 놓인 카드의 결과는 이 값과 상관없이 읽는다.
+- **연동 스위치** `VITE_CANVAS_SYNC=server` + `VITE_ANALYST_VIEW_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `ANALYST_VIEW_ENABLED`). 배포 이미지는 `server`로 빌드하고(`services/frontend/Dockerfile`), 끄려면 `--build-arg VITE_ANALYST_VIEW_SYNC=local`. 꺼져 있으면 [애널리스트]가 비활성이고 툴팁으로 "애널리스트 Agent는 준비 중이에요"라고 알린다. 로컬(데모)은 고정 예시(`local/analystViewMock.ts`): 차트가 보이도록 예시 확률(매수 62% · 유지 58% 등)과 예시 주가 흐름(`priceHistory`, 기준 시점까지 13개월, 마지막 종가를 현재 주가로)을 넣고 제목 · 경고에 예시라고 밝힌다(서버 가짜 모드는 중립 · 유지 · 균등 확률 · 현재 주가 없음). 연간 인사이트 예시는 로컬 데모 캔버스에서만 보인다. 이미 놓인 카드의 결과는 이 값과 상관없이 읽는다.
 
 ### 7.11 둘러보기 연간 인사이트(애널리스트 Agent, #658) — API 없음(제안)
 
