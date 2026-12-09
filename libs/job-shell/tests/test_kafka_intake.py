@@ -284,6 +284,7 @@ async def test_pipeline_failure_publishes_failed_and_commits(tmp_path):
     request(eventType="job.other"),
     request(eventVersion=2),
     request(body={**ANALYSIS_BODY, "asOfDate": "2026-04-01"}),   # 허용 문서가 기준 시점 뒤(서버 규칙 위반)
+    b"[" * 100_000 + b"]" * 100_000,                              # 너무 깊은 중첩(RecursionError)
 ])
 @pytest.mark.asyncio
 async def test_unreadable_request_fails_with_same_attempt_and_commits(tmp_path, value):
@@ -296,6 +297,17 @@ async def test_unreadable_request_fails_with_same_attempt_and_commits(tmp_path, 
     assert [s["status"] for s in statuses] == ["RUNNING", "FAILED"]
     assert statuses[0]["attemptId"] == statuses[1]["attemptId"]
     assert statuses[1]["errorMessage"] == UNREADABLE_MESSAGE
+    await h.stop()
+
+
+@pytest.mark.asyncio
+async def test_consumer_keeps_running_after_unreadable_request(tmp_path):
+    h = Harness(tmp_path, lambda ctx, payload: {"schemaVersion": 1, "review": {}})
+    h.consumer.add(0, b"11", b"[" * 100_000 + b"]" * 100_000)
+    h.consumer.add(0, b"12", request())
+    h.start()
+    await until(lambda: h.consumer.commits == [(0, 1), (0, 2)])
+    assert [s["status"] for s in h.producer.statuses(12)] == ["RUNNING", "SUCCEEDED"]
     await h.stop()
 
 

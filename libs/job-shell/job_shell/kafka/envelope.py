@@ -46,6 +46,9 @@ def read(value: bytes | str | None) -> Envelope:
         data = json.loads(value)
     except (ValueError, UnicodeDecodeError) as e:
         raise InvalidEnvelopeError("JSON이 아님") from e
+    except RecursionError as e:
+        # 아주 깊게 중첩된 값. 잡지 않으면 소비 스레드가 멈춰 그 작업 종류를 더 받지 못한다
+        raise InvalidEnvelopeError("JSON 중첩이 너무 깊음") from e
     if not isinstance(data, dict):
         raise InvalidEnvelopeError("객체가 아님")
     event_id, event_type, version = data.get("eventId"), data.get("eventType"), data.get("eventVersion")
