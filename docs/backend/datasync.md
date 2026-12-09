@@ -63,6 +63,8 @@
 
 슬랙 알림(`infra.slack.webhook-url`, 환경변수 `SLACK_WEBHOOK_URL`, 기본 비어 있음): 비어 있으면 알림을 보내지 않는다. 배포는 Secret `alertmanager-slack`의 `url`(서버 상태 알림과 같은 웹훅)을 넣고, 따로 받으려면 `research.yaml`의 `secretKeyRef`를 다른 Secret으로 바꾼다. 주소는 비밀 값이라 저장소에 두지 않는다.
 
+시작 알림(#705): 새 실행을 만들었을 때(`202`, 예약 포함)만 "데이터 적재 시작" 글(실행 번호, 예약·관리자 직접, 일반·전체 다시 만들기, 시작 시각)을 보낸다. 이미 진행 중인 실행을 돌려줄 때는 보내지 않고, 전송에 실패해도 적재 시작은 그대로 성공하며 경고 로그만 남긴다.
+
 job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면 `PIPELINE_MODE`와 상관없이 실제로 적재, S16), `S3_BUCKET`·`AWS_REGION`(있으면 새 판을 S3에 올림, S15), `OPENDART_API_KEY`(DART API 키), 적재기의 `PARSER_EMBED_MODEL`·`CHROMA_URL`(운영 예: `http://chroma:8000`)을 쓴다. 파싱 수리·VLM은 AI 코드가 `OPENAI_API_KEY`를 사용한다. 키 값은 코드·문서에 넣지 않는다.
 
 `OPENDART_API_KEY`는 **ai/server 설정(`ai/server/.env`)으로는 전달되지 않는다.** 수집기(`_api_key()`)가 ① 프로세스 환경변수, ② 저장소 루트 `.env` 순서로만 읽고, ai/server 설정은 이 키를 선언하지 않으며 `.env` 값을 환경변수로 올리지도 않는다.

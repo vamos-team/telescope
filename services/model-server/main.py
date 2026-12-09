@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from embedder import Embedders
 from jupeter import JupeterBackend
-from metrics import EMBED_SECONDS, EMBED_TEXTS, PREDICT_SECONDS, install_metrics
+from metrics import EMBED_SECONDS, EMBED_TEXTS, PREDICT_LEVERS, PREDICT_LEVERS_SECONDS, PREDICT_SECONDS, install_metrics
 from model_pins import read_file
 from tracing import install_tracing
 
@@ -21,7 +21,8 @@ log = logging.getLogger(__name__)
 
 MAX_TEXTS = 20000
 IDLE_ENV = "MODEL_SERVER_IDLE_EXIT_SECONDS"
-WORK_PATHS = ("/embed", "/predict")
+MAX_LEVERS = 16
+WORK_PATHS = ("/embed", "/predict", "/predict/levers")
 
 
 class EmbedRequest(BaseModel):
@@ -32,6 +33,11 @@ class EmbedRequest(BaseModel):
 
 class PredictRequest(BaseModel):
     input: dict[str, Any]
+
+
+class PredictLeversRequest(BaseModel):
+    input: dict[str, Any]
+    levers: list[dict[str, Any]] = Field(min_length=1, max_length=MAX_LEVERS)
 
 
 def idle_seconds_from_env() -> float:
@@ -115,6 +121,18 @@ def create_app(embedders: Embedders | None = None, predictor: JupeterBackend | N
             raise HTTPException(status_code=422, detail=str(e)) from e
         PREDICT_SECONDS.labels(backend.device).observe(time.perf_counter() - started)
         return {"output": output, "model": backend.info, "device": backend.device}
+
+    @app.post("/predict/levers")
+    def predict_levers(req: PredictLeversRequest) -> dict[str, Any]:
+        backend: JupeterBackend = app.state.predictor
+        started = time.perf_counter()
+        try:
+            outputs = backend.predict_levers(req.input, req.levers)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        PREDICT_LEVERS_SECONDS.labels(backend.device).observe(time.perf_counter() - started)
+        PREDICT_LEVERS.labels(backend.device).inc(len(outputs))
+        return {"outputs": outputs, "model": backend.info, "device": backend.device}
 
     return app
 

@@ -1,0 +1,144 @@
+package com.telescope.research.news.service;
+
+import com.telescope.common.exception.BusinessException;
+import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.datasync.service.DataSyncProperties;
+import com.telescope.research.infra.python.NewsLiveCard;
+import com.telescope.research.infra.python.NewsLiveClient;
+import com.telescope.research.infra.python.NewsLiveException;
+import com.telescope.research.news.dto.NewsPinRequest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** 뉴스 실시간 검색·고르기(#686): 회사·검색어 확인, 같은 검색 캐시, 사용자별 빈도 제한, 내부 실패 → 화면 오류. */
+class NewsLiveServiceTest {
+
+    static final Map<String, String> NAMES = Map.of("00159023", "SKT", "00190321", "KT", "00231363", "LGU+", "00243988", "SKB");
+    static final NewsLiveCard CARD = new NewsLiveCard("news:0123456789abcdef", "news", "KT", "기사", "언론사", "2026-12-09",
+            null, "요약", "https://n/1", Map.of("originallink", "https://n/1"));
+
+    NewsLiveClient client;
+    MutableClock clock;
+    NewsLiveService service;
+
+    @BeforeEach
+    void setUp() {
+        client = mock(NewsLiveClient.class);
+        clock = new MutableClock(Instant.parse("2026-12-09T00:00:00Z"));
+        service = new NewsLiveService(client, new DataSyncProperties(List.of(), 5, NAMES), clock);
+        when(client.search(anyString(), anyString(), anyInt())).thenReturn(List.of(CARD));
+    }
+
+    @Test
+    void 회사를_고유번호로_바꿔_찾고_같은_검색은_잠깐_캐시에서_돌려준다() {
+        assertThat(service.search(7L, "KT", "  요금 인하 ").items()).containsExactly(CARD);
+        assertThat(service.search(8L, "KT", "요금 인하").items()).containsExactly(CARD);  // 다른 사람이어도 캐시
+        verify(client, times(1)).search("요금 인하", "00190321", NewsLiveService.DISPLAY);
+
+        clock.add(NewsLiveService.CACHE_TTL.plusSeconds(1));
+        service.search(7L, "KT", "요금 인하");
+        verify(client, times(2)).search("요금 인하", "00190321", NewsLiveService.DISPLAY);
+    }
+
+    @Test
+    void 회사나_검색어가_틀리면_C001이다() {
+        assertThatThrownBy(() -> service.search(7L, "SK텔레콤", "요금")).hasMessage("회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다.");
+        assertThatThrownBy(() -> service.search(7L, "KT", "  ")).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        assertThatThrownBy(() -> service.search(7L, "KT", "가".repeat(101))).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        verify(client, times(0)).search(anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    void 사용자마다_1분에_10번까지_찾고_넘으면_D003이다() {
+        for (int i = 0; i < NewsLiveService.SEARCH_PER_MINUTE; i++) {
+            service.search(7L, "SKT", "검색 " + i);
+        }
+        assertThatThrownBy(() -> service.search(7L, "SKT", "검색 넘침")).extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_TOO_MANY);
+        service.search(8L, "SKT", "다른 사람");                       // 다른 사람은 따로 센다
+        service.search(7L, "SKT", "검색 0");                          // 캐시는 세지 않는다
+        clock.add(Duration.ofMinutes(1));
+        service.search(7L, "SKT", "1분 뒤");                          // 창이 지나면 다시 된다
+    }
+
+    @Test
+    void 내부_실패는_입력_오류면_C001_나머지는_D002로_바꾼다() {
+        when(client.search(anyString(), anyString(), anyInt()))
+                .thenThrow(new NewsLiveException(NewsLiveException.Kind.UNAVAILABLE, "뉴스 실시간 검색을 지금 쓸 수 없습니다.", null));
+        assertThatThrownBy(() -> service.search(7L, "KT", "요금")).extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_UNAVAILABLE);
+
+        when(client.pin(anyString(), anyString(), any()))
+                .thenThrow(new NewsLiveException(NewsLiveException.Kind.INVALID, "목록 언론사 기사가 아닙니다", null));
+        assertThatThrownBy(() -> service.pin(7L, new NewsPinRequest("KT", "요금", Map.of("originallink", "x"))))
+                .isInstanceOf(BusinessException.class).hasMessage("목록 언론사 기사가 아닙니다")
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+    }
+
+    @Test
+    void 고르기는_기사_문서_ID와_다음_적재_안내를_돌려준다() {
+        when(client.pin("00243988", "망 투자", Map.of("originallink", "https://n/1"))).thenReturn("0123456789abcdef");
+
+        var response = service.pin(7L, new NewsPinRequest("SKB", " 망 투자 ", Map.of("originallink", "https://n/1")));
+
+        assertThat(response.articleId()).isEqualTo("news:0123456789abcdef");
+        assertThat(response.note()).isEqualTo(NewsLiveService.PIN_NOTE);
+        assertThatThrownBy(() -> service.pin(7L, new NewsPinRequest("삼성", "", Map.of("x", 1))))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+    }
+
+    @Test
+    void 고르기의_검색어는_검색과_같이_앞뒤_공백을_뺀_뒤_100자까지다() {
+        String hundred = "가".repeat(100);
+        when(client.pin("00190321", hundred, Map.of("originallink", "https://n/1"))).thenReturn("0123456789abcdef");
+
+        assertThat(service.pin(7L, new NewsPinRequest("KT", " " + hundred + " ", Map.of("originallink", "https://n/1")))
+                .articleId()).isEqualTo("news:0123456789abcdef");
+        assertThatThrownBy(() -> service.pin(7L, new NewsPinRequest("KT", hundred + "가", Map.of("originallink", "https://n/1"))))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+    }
+
+    /** 시각을 앞으로 돌릴 수 있는 시계. */
+    static final class MutableClock extends Clock {
+        private Instant now;
+
+        MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        void add(Duration d) {
+            now = now.plus(d);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+}

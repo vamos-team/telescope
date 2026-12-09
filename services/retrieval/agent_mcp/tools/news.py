@@ -40,7 +40,8 @@ def get_news_articles(
     opened: OpenVersion = Depends(leased_version),
 ) -> NewsArticles:
     """기사 ID 여러 개의 제목·발행일·본문·관련 회사를 읽는다. 없는 기사와 기준 시점 이후 기사는 missing에 요청 ID로 나온다.
-    옛 ID는 새 ID로 풀어 주고, 같은 기사는 한 번만 나온다. cite는 [news:{article_id}]다."""
+    옛 ID는 새 ID로 풀어 주고, 같은 기사는 한 번만 나온다. article_id·cite는 새 ID이고,
+    요청한 ID는 기사마다 requested_ids에 담긴다. 이 판에 뉴스가 없으면 NEWS_UNAVAILABLE 오류다. cite는 [news:{article_id}]다."""
     rows, missing = news.articles_by_ids(opened.cursor(), article_ids, scope.as_of)
     return NewsArticles(data_version_id=opened.version.id, articles=[NewsArticleFull.model_validate(r) for r in rows],
                         missing=missing)

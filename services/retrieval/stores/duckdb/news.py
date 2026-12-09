@@ -204,7 +204,8 @@ def _resolve_article(cur, article_id: str, as_of: date | None) -> dict[str, Any]
 
 def articles_by_ids(cur, article_ids: list[str], as_of: date | None) -> tuple[list[dict[str, Any]], list[str]]:
     """에이전트용 기사 여러 개 읽기. (기사들, 못 찾은 ID들). 못 찾은 것은 없는 기사·기준 시점 뒤 기사다.
-    같은 기사로 풀리는 ID(별칭 포함)는 한 번만 준다. 기사 ID는 새 ID다."""
+    같은 기사로 풀리는 ID(별칭 포함)는 한 번만 주고, 그 기사를 가리킨 요청 ID는 `requested_ids`에 요청 순서대로 모두 담는다.
+    기사 ID와 cite는 새 ID다(옛 ID로 만든 카드와 이어 붙일 때는 `requested_ids`를 쓴다)."""
     _require_news(cur)
     ids = list(dict.fromkeys(i.strip() for i in article_ids if i and i.strip()))
     if not ids:
@@ -220,6 +221,7 @@ def articles_by_ids(cur, article_ids: list[str], as_of: date | None) -> tuple[li
             continue
         aid = row["article_id"]
         if aid in found:
+            found[aid]["requested_ids"].append(asked)
             continue
         corps = cur.execute("SELECT corp_code FROM news.article_corp WHERE article_id = ? ORDER BY corp_code",
                             [aid]).fetchall()
@@ -227,7 +229,7 @@ def articles_by_ids(cur, article_ids: list[str], as_of: date | None) -> tuple[li
             "article_id": aid, "title": row["title"], "publisher": row["publisher"],
             "published_date": row["published_date"].isoformat(), "url": row["url"],
             "description": row["description"], "body_text": row["body_text"],
-            "corp_codes": [c for (c,) in corps], "cite": f"[news:{aid}]",
+            "corp_codes": [c for (c,) in corps], "cite": f"[news:{aid}]", "requested_ids": [asked],
         }
     return list(found.values()), missing
 
