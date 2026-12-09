@@ -62,10 +62,13 @@ export async function requestAnalystView(
 
 /**
  * 둘러보기 연간 인사이트(#658): 회사 · 연도의 애널리스트 Agent 결과를 읽는다. 결과가 없으면 null.
- * 서버 API가 아직 없어 서버 모드는 결과 없음(null)으로 둔다(PR에 API 필요 사항으로 남김). 로컬은 고정 예시.
+ * 서버 API가 아직 없어 서버 모드는 결과 없음(null)으로 둔다(PR에 API 필요 사항으로 남김). 고정 예시는 로컬 데모 캔버스에서만 보인다:
+ * 서버 캔버스에서 예시를 끌어 놓으면 로컬 실행 번호로 add_analyst_view를 보내 서버가 묶음을 거절하기 때문이다.
+ *
+ * @param canvasMode 캔버스 연동 방식(서버 캔버스면 애널리스트 연동이 꺼져 있어도 예시를 보이지 않는다)
  */
-export async function loadAnnualAnalystView(company: string, year: number, mode: SyncMode = ANALYST_VIEW_SYNC_MODE): Promise<AnalystViewRun | null> {
-  if (mode === "server") return null;  // ponytail: 서버 연간 결과 API(#657 후속)가 생기면 여기서 부른다
+export async function loadAnnualAnalystView(company: string, year: number, mode: SyncMode = ANALYST_VIEW_SYNC_MODE, canvasMode: SyncMode = SYNC_MODE): Promise<AnalystViewRun | null> {
+  if (mode === "server" || canvasMode === "server") return null;  // ponytail: 서버 연간 결과 API(#657 후속)가 생기면 여기서 부른다
   const run = annualAnalystView(company, year);
   cacheAnalystView(run);
   return run;

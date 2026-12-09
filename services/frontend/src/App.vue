@@ -710,6 +710,7 @@ function showAgentResult(text: string) {
   if (text) agentResultTimer = window.setTimeout(() => { agentResult.value = ""; }, 4500);
 }
 const docOf = (id: string) => api.docs.get(id);
+const agentEnabled = (kind: AiKind) => (kind === "summary" ? SUMMARY_ENABLED : ANALYST_VIEW_ENABLED);
 /**
  * 버튼 상태: 두 버튼은 늘 보이고, 누를 수 없으면 그 이유(툴팁)를 돌려준다. 빈 문자열이면 누를 수 있다(비교하기 버튼과 같은 방식).
  * [요약]은 근거 카드 1장 이상, [애널리스트]는 IR · 뉴스 카드 1장 이상. 서버도 같은 조건을 다시 확인한다.
@@ -744,6 +745,8 @@ const agentSay = computed(() => {
  */
 function startAgent(kind: AiKind, company?: string) {
   if (agentBusy.value || !cv.canEdit) return;
+  // 다시 생성(regen)도 연동 스위치는 본다: 서버 캔버스에서 로컬 예시 실행 번호로 카드 이벤트를 보내면 서버가 거절한다
+  if (!agentEnabled(kind)) { regen.value = null; agentFeedback.value = { kind: "empty", text: `${AI_NAME[kind]} 실행은 준비 중이에요. 서버 연동이 끝나면 쓸 수 있어요.` }; return; }
   if (!regen.value && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;
   agentFeedback.value = null; showAgentResult("");
   if (!aiNoteSeen(AGENT_NOTE[kind].key)) { agentAsk.value = { type: "note", kind, company }; return; }
@@ -838,7 +841,7 @@ async function retryAiSave() {
  * @param company 애널리스트 의견의 대상 회사
  */
 async function runAi(kind: AiKind, company?: string) {
-  if (agentBusy.value || !cv.canEdit || (!regen.value && agentActions.value[kind === "summary" ? "summary" : "analyst"])) return;
+  if (agentBusy.value || !cv.canEdit || !agentEnabled(kind) || (!regen.value && agentActions.value[kind === "summary" ? "summary" : "analyst"])) return;
   agentAsk.value = null;
   lastAi = { kind, company };
   const r = regen.value;
