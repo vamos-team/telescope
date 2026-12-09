@@ -26,6 +26,8 @@ import { promptProgressMessage } from "./components/analysisLoading";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
+import FollowFrame from "./components/FollowFrame.vue";
+import { useCollaboratorFollow } from "./components/useCollaboratorFollow";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import NoticeBanner from "./components/NoticeBanner.vue";
 import QuarterPicker from "./components/QuarterPicker.vue";
@@ -857,76 +859,11 @@ const remoteCursors = computed(() => {
     following: Number(id) === cv.followingUserId,
   }));
 });
-// ---- 협업자 따라가기(#244): 대상 커서 기준으로 뷰포트를 이동하고, 직접 조작하면 해제 ----
-let followRaf = 0;
-let followAnimating = false;
-let followAnimTimer = 0;
-let followNoticeTimer = 0;
-function moveToCursor(x: number, y: number, duration: number) {
-  followAnimating = true;
-  clearTimeout(followAnimTimer);
-  flow.setCenter(x, y, { zoom: flow.viewport.value.zoom, duration });
-  followAnimTimer = window.setTimeout(() => { followAnimating = false; }, duration + 30);
-}
-/** 실행 중인 따라가기 전환 애니메이션을 즉시 중단한다(사용자 직접 이동은 방해하지 않음). */
-function stopFollowMotion() {
-  cancelAnimationFrame(followRaf);
-  clearTimeout(followAnimTimer);
-  if (followAnimating) {
-    followAnimating = false;
-    flow.setViewport({ ...flow.viewport.value }, { duration: 0 });
-  }
-}
-/** 사용자가 직접 화면 이동/편집을 시작해 따라가기를 해제할 때: 예약 프레임만 취소하고 사용자 이동을 유지한다. */
-function stopFollowingByUser() {
-  if (cv.followingUserId == null) return;
-  cancelAnimationFrame(followRaf);
-  clearTimeout(followAnimTimer);
-  followAnimating = false;
-  cv.stopFollowing();
-}
-function onFollowStart() {
-  const move = () => {
-    const pos = cv.followingUser?.cursor;
-    if (pos) moveToCursor(pos.x, pos.y, 250);
-  };
-  if (view.value !== "canvas") {
-    view.value = "canvas";
-    nextTick(move);
-  } else {
-    move();
-  }
-}
+// ---- 협업자 화면 따라가기(#244, #637): 내 화면 알리기 · 대상 화면 맞추기 · 끝내기는 useCollaboratorFollow ----
+const { onFollowStart, unfollow, stopByUser: stopFollowingByUser } = useCollaboratorFollow(flow, view, realtime);
 function zoomOutCanvas() { stopFollowingByUser(); flow.zoomOut({ duration: 150 }); }
 function fitCanvas() { stopFollowingByUser(); flow.fitView({ padding: 0.1, duration: 300 }); }
 function zoomInCanvas() { stopFollowingByUser(); flow.zoomIn({ duration: 150 }); }
-// 사용자가 직접 캔버스를 드래그·휠·터치로 움직이면 따라가기를 즉시 해제한다(프로그램적 이동은 라이브러리에서 걸러짐)
-flow.onMoveStart(({ event }) => {
-  if (event && cv.followingUserId != null) stopFollowingByUser();
-});
-watch(() => cv.followingUserId, (id, prev) => {
-  if (prev != null && id == null) stopFollowMotion();
-});
-watch([() => cv.followingUser?.cursor, view], ([pos, v], [, prevView]) => {
-  cancelAnimationFrame(followRaf);
-  if (!pos || v !== "canvas") return;
-  if (prevView && prevView !== "canvas") {
-    nextTick(() => {
-      const latest = cv.followingUser?.cursor;
-      if (view.value === "canvas" && latest) moveToCursor(latest.x, latest.y, 200);
-    });
-    return;
-  }
-  followRaf = requestAnimationFrame(() => {
-    const latest = cv.followingUser?.cursor;
-    if (view.value !== "canvas" || !latest) return;
-    moveToCursor(latest.x, latest.y, 80);
-  });
-}, { deep: true });
-watch(() => cv.followNotice, (msg) => {
-  clearTimeout(followNoticeTimer);
-  if (msg) followNoticeTimer = window.setTimeout(() => { cv.clearFollowNotice(); }, 5000);
-});
 /** 내 마우스 위치를 캔버스 좌표로 바꿔 보낸다(보내는 빈도는 연결 쪽에서 50ms로 제한). */
 let pointer: { x: number; y: number } | null = null;  // 캔버스 위 마지막 마우스 위치(화면 좌표). / 키 메모 위치
 function onPointerMove(e: MouseEvent) {
@@ -1054,7 +991,7 @@ const key = (e: KeyboardEvent) => {
     if (cancelClickConnect()) return;
     if (promptOpen.value) closePrompt();
     else if (infoOpen.value) infoOpen.value = false;
-    else if (cv.followingUserId != null) cv.stopFollowing();
+    else if (cv.followingUserId != null) unfollow();
     else clearSel();
   }
 };
@@ -1109,7 +1046,7 @@ onMounted(() => { nextTick(fitSp);
   window.addEventListener("keydown", trackSpace); window.addEventListener("pointerdown", rememberPressed, true); window.addEventListener("keyup", trackSpace); window.addEventListener("blur", resetSpace);
   window.addEventListener("wheel", pinch, { passive: false, capture: true });
   document.addEventListener("gesturestart", noGesture); document.addEventListener("gesturechange", noGesture); (window as unknown as Record<string, unknown>).__aiSelfCheck = () => selfCheck(api.analysis); });
-onUnmounted(() => { window.removeEventListener("popstate", onPop); cancelAnimationFrame(followRaf); clearTimeout(followAnimTimer); clearTimeout(followNoticeTimer);
+onUnmounted(() => { window.removeEventListener("popstate", onPop);
   cancelPromptJob(); clearTimeout(promptNoticeTimer);
   window.removeEventListener("keydown", key);
   window.removeEventListener("keydown", trackSpace); window.removeEventListener("pointerdown", rememberPressed, true); window.removeEventListener("keyup", trackSpace); window.removeEventListener("blur", resetSpace); window.removeEventListener("wheel", pinch, { capture: true });
@@ -1138,7 +1075,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
     <QuarterPicker v-if="cv.isOwner" trigger-class="asof" />
     <span v-else class="asof" title="기준 시점: 이 시점 이전에 발행된 자료만 예측에 씀">{{ displayQuarter(cv.pageQuarter) }}</span>
     <div class="acts">
-      <PresenceMenu v-if="realtime && cv.present.length" @follow="onFollowStart" />
+      <PresenceMenu v-if="realtime && cv.present.length" @follow="onFollowStart" @unfollow="unfollow" />
       <!-- 화면 전환: 캔버스(사용자) / 분석(AI) -->
       <div class="vsw" role="tablist" aria-label="페이지 화면">
         <button role="tab" :aria-selected="view === 'canvas'" @click="view = 'canvas'">캔버스</button>
@@ -1153,6 +1090,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
     </div>
   </div>
   <div class="main">
+    <FollowFrame v-if="cv.followingUser" :name="cv.followingUser.name" :color="cv.followingUser.color" @stop="unfollow" />
     <div v-if="cv.followNotice && !cv.error" class="followbar notice follow-toast" role="status" aria-live="polite">
       <span>{{ cv.followNotice }}</span>
       <button type="button" @click="cv.clearFollowNotice()">닫기</button>
@@ -1201,11 +1139,6 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                 </span>
               </template>
             </NoticeBanner>
-          </Panel>
-          <Panel v-else-if="cv.followingUser" position="top-center" class="followbar" role="status" aria-live="polite">
-            <i class="fdot" :style="{ background: cv.followingUser.color }" aria-hidden="true" />
-            <span><b>{{ cv.followingUser.name }}</b>님을 따라가는 중</span>
-            <button type="button" @click="cv.stopFollowing()">종료</button>
           </Panel>
           <!-- Shift로 두 장 이상 고르면: 메모 연결 · 비교하기 (비교 대상이 아니면 버튼·안내 숨김) -->
           <Panel v-else-if="cv.selected.length > 1 && cv.canEdit" position="top-center" class="selbar">

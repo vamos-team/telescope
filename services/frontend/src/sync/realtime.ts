@@ -2,15 +2,19 @@
 // - CONNECT 헤더로 토큰을 보낸다(주소에 넣지 않음). 하트비트 10초.
 // - 끊기면 라이브러리가 다시 연결하고, 연결될 때마다 다시 구독한 뒤 onConnected로 알린다(화면은 캔버스를 다시 조회).
 // - 커서는 많아야 50ms에 한 번만 보낸다(서버도 그보다 잦으면 버림).
+// - 보고 있는 영역(#636)은 바뀔 때만 많아야 100ms에 한 번 보내고, 사이에 바뀐 마지막 값은 간격이 지나면 보낸다(멈춘 위치가 늘 도착).
+//   (다시) 연결되면 마지막 영역을 다시 보낸다. 다른 사람이 들어오면 화면이 resendViewport로 다시 보낸다.
 // - 서버가 인증 오류(ERROR 프레임 메시지 앞의 A002 · A003 · A009)로 거절하면 HTTP와 같이 로그아웃하고 다시 붙지 않는다(#546).
 import { Client, type IMessage } from "@stomp/stompjs";
 import { accessToken, wsUrl } from "./config";
 import { notifyAuthLost, type AuthLostReason } from "./http";
-import type { CanvasNotice, CursorMessage, EventsMessage, PresenceMessage, UserRef } from "./protocol";
+import type { CanvasNotice, CursorMessage, EventsMessage, PresenceMessage, UserRef, ViewportMessage, ViewportRect } from "./protocol";
+import { sameRect } from "./viewportSync";
 
 export interface RealtimeHandlers {
   onEvents(message: EventsMessage): void;
   onCursor(message: CursorMessage): void;
+  onViewport(message: ViewportMessage): void;
   onPresence(message: PresenceMessage): void;
   onPresenceSnapshot(users: UserRef[]): void;
   onNotice(notice: CanvasNotice): void;
@@ -23,11 +27,17 @@ export interface RealtimeHandlers {
 export interface RealtimeConnection {
   /** 내 커서 위치(캔버스 좌표)를 보낸다. 50ms보다 잦으면 버린다. */
   sendCursor(x: number, y: number): void;
+  /** 내가 보고 있는 영역(캔버스 좌표)을 보낸다. 마지막으로 보낸 값과 같으면 보내지 않는다. */
+  sendViewport(rect: ViewportRect): void;
+  /** 마지막 영역을 같은 값이어도 다시 보낸다(새로 들어온 사람이 내 화면을 알 수 있게). */
+  resendViewport(): void;
   /** 연결을 닫는다(캔버스를 닫을 때). */
   close(): void;
 }
 
 const CURSOR_INTERVAL_MS = 50;
+/** 영역 보내기 간격. 서버 제한(50ms)보다 넉넉히 두어 네트워크 흔들림에 마지막 값이 버려지지 않게 한다 */
+export const VIEWPORT_INTERVAL_MS = 100;
 
 /** STOMP ERROR 프레임 메시지(`"A003 로그인이 만료되었습니다…"`)의 앞 코드로 로그인이 끊긴 이유를 고른다. 인증 오류가 아니면 null */
 export function stompAuthLostReason(message: string | undefined): AuthLostReason | null {
@@ -40,6 +50,23 @@ export function stompAuthLostReason(message: string | undefined): AuthLostReason
 export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): RealtimeConnection {
   const json = <T>(m: IMessage) => JSON.parse(m.body) as T;
   let lastCursor = 0;
+  /** 화면의 지금 영역(아직 안 보냈을 수 있음) · 마지막으로 보낸 영역 · 보낸 시각 · 미뤄 둔 전송 · 같은 값이어도 다음에 보낼지 */
+  let viewport: ViewportRect | null = null;
+  let sentViewport: ViewportRect | null = null;
+  let lastViewportAt = 0;
+  let viewportTimer: ReturnType<typeof setTimeout> | null = null;
+  let forceViewport = false;
+  /** 지금 영역을 보낸다. 간격 안이면 남은 시간 뒤로 한 번만 미루고, 그때의 최신 값을 보낸다 */
+  const flushViewport = () => {
+    if (viewportTimer) { clearTimeout(viewportTimer); viewportTimer = null; }
+    if (!viewport || !client.connected || (!forceViewport && sameRect(viewport, sentViewport))) return;
+    const wait = lastViewportAt + VIEWPORT_INTERVAL_MS - Date.now();
+    if (wait > 0) { viewportTimer = setTimeout(flushViewport, wait); return; }
+    lastViewportAt = Date.now();
+    sentViewport = viewport;
+    forceViewport = false;
+    client.publish({ destination: `/app/canvases/${canvasId}/viewport`, body: JSON.stringify(viewport) });
+  };
   /** 마지막 CONNECT에 보낸 토큰. 거절됐을 때 지금 토큰과 같은지 본다 */
   let sentToken: string | null = null;
   const client = new Client({
@@ -55,10 +82,13 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
       const topic = `/topic/canvases/${canvasId}`;
       client.subscribe(`${topic}/events`, (m) => handlers.onEvents(json(m)));
       client.subscribe(`${topic}/cursors`, (m) => handlers.onCursor(json(m)));
+      client.subscribe(`${topic}/viewports`, (m) => handlers.onViewport(json(m)));
       client.subscribe(`${topic}/presence`, (m) => handlers.onPresence(json(m)));
       client.subscribe(`/app/canvases/${canvasId}/presence`, (m) => handlers.onPresenceSnapshot(json<{ users: UserRef[] }>(m).users));
       client.subscribe("/user/queue/canvases", (m) => handlers.onNotice(json(m)));
       handlers.onConnected();
+      forceViewport = true;
+      flushViewport();  // 끊긴 동안 다른 사람이 들어왔을 수 있어 지금 영역을 다시 알린다
     },
     onWebSocketClose: () => handlers.onDisconnected(),
     // 만료된 토큰으로는 다시 붙어도 계속 거절되므로(3초마다) 로그아웃하고 멈춘다. 그 사이 새로 로그인했으면 새 토큰으로 다시 붙는다
@@ -75,7 +105,17 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
       lastCursor = now;
       client.publish({ destination: `/app/canvases/${canvasId}/cursor`, body: JSON.stringify({ x, y }) });
     },
+    sendViewport(rect) {
+      viewport = rect;
+      // 간격 안이면 마지막 값만 남겨 두었다가 보낸다(이미 예약돼 있으면 그 예약이 최신 값을 보낸다)
+      if (!viewportTimer) flushViewport();
+    },
+    resendViewport() {
+      forceViewport = true;
+      if (!viewportTimer) flushViewport();
+    },
     close() {
+      if (viewportTimer) clearTimeout(viewportTimer);
       void client.deactivate();
     },
   };

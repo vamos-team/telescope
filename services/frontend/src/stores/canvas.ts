@@ -12,7 +12,7 @@ import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
-import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef } from "../sync/protocol";
+import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
 import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
@@ -428,9 +428,10 @@ export const useCanvas = defineStore("canvas", {
     serverShares: null as CanvasShares | null,  // 지금 캔버스의 공유 명단(GET·PUT /shares). 공유 창을 열 때 읽는다
     people: {} as Record<number, string>,  // 실시간 메시지로 알게 된 사람 이름(커서·접속자 표시), 키는 사용자 ID
     cursors: {} as Record<string, { x: number; y: number }>,  // 다른 사람 커서(캔버스 좌표), 키는 사용자 ID
+    viewports: {} as Record<string, ViewportRect>,  // 다른 사람이 보고 있는 영역(캔버스 좌표), 키는 사용자 ID(#637)
     present: [] as number[],  // 지금 이 캔버스에 들어와 있는 사람(사용자 ID)
-    followingUserId: null as number | null,  // 현재 따라가고 있는 협업자 ID(#244)
-    followNotice: "",  // 따라가기 불가 · 자동 종료 안내 문구(#244)
+    followingUserId: null as number | null,  // 현재 화면을 따라가고 있는 협업자 ID(#244, #637)
+    followNotice: "",  // 따라가기 자동 종료 안내 문구(#244)
   }),
   getters: {
     // 볼 수 있는 캔버스 전부 (소유 · 초대 · 부서 · 회사 접근)
@@ -456,7 +457,7 @@ export const useCanvas = defineStore("canvas", {
     /** 사람 이름(커서 · 접속자). 실시간 메시지로 받은 이름이 없으면 ID로 보인다 */
     nameOf: (s) => (id: number) => s.people[id] ?? `사용자 ${id}`,
     /** 지금 캔버스에 접속한 협업자 목록(중복 제거, 다른 협업자 먼저 · 본인은 마지막). */
-    onlineCollaborators(s): { id: number; name: string; color: string; isMe: boolean; hasCursor: boolean; isFollowing: boolean }[] {
+    onlineCollaborators(s): { id: number; name: string; color: string; isMe: boolean; hasView: boolean; isFollowing: boolean }[] {
       const me = s.user?.id;
       const unique = [...new Set(s.present)];
       return unique.map((id) => ({
@@ -464,18 +465,19 @@ export const useCanvas = defineStore("canvas", {
         name: s.people[id] ?? (id === me && s.user?.name ? s.user.name : `사용자 ${id}`),
         color: collaboratorColor(id),
         isMe: id === me,
-        hasCursor: Boolean(s.cursors[String(id)]),
+        hasView: Boolean(s.viewports[String(id)]),
         isFollowing: s.followingUserId === id,
       })).sort((a, b) => Number(a.isMe) - Number(b.isMe));
     },
-    /** 현재 따라가고 있는 협업자 정보와 최신 커서 좌표. */
-    followingUser(s): { id: number; name: string; color: string; cursor: { x: number; y: number } | null } | null {
+    /** 현재 따라가고 있는 협업자 정보와 그 사람이 보고 있는 영역 · 커서. 영역을 아직 못 받았으면 null(받는 대로 맞춤) */
+    followingUser(s): { id: number; name: string; color: string; viewport: ViewportRect | null; cursor: { x: number; y: number } | null } | null {
       if (s.followingUserId == null) return null;
       const id = s.followingUserId;
       return {
         id,
         name: s.people[id] ?? `사용자 ${id}`,
         color: collaboratorColor(id),
+        viewport: s.viewports[String(id)] ?? null,
         cursor: s.cursors[String(id)] ?? null,
       };
     },
@@ -712,27 +714,41 @@ export const useCanvas = defineStore("canvas", {
       this.rememberPerson(m.user);
       this.cursors = { ...this.cursors, [m.user.id]: { x: m.x, y: m.y } };
     },
+    onRemoteViewport(m: ViewportMessage) {
+      if (m.user.id === this.user?.id) return;  // 보낸 사람도 받으므로 내 영역은 무시
+      this.rememberPerson(m.user);
+      this.viewports = { ...this.viewports, [m.user.id]: { x: m.x, y: m.y, width: m.width, height: m.height } };
+    },
     onPresence(m: PresenceMessage) {
       this.rememberPerson(m.user);
-      if (m.type === "join") { if (!this.present.includes(m.user.id)) this.present = [...this.present, m.user.id]; return; }
+      if (m.type === "join") {
+        if (!this.present.includes(m.user.id)) this.present = [...this.present, m.user.id];
+        // 새로 들어온 사람은 가만히 있는 사람의 화면을 모르므로 내 영역을 한 번 더 알린다(따라가기를 바로 시작할 수 있게)
+        if (m.user.id !== this.user?.id) connection?.resendViewport();
+        return;
+      }
       this.present = this.present.filter((id) => id !== m.user.id);
-      const { [m.user.id]: _gone, ...rest } = this.cursors;
-      this.cursors = rest;
-      if (this.followingUserId === m.user.id) {
-        this.stopFollowing(`${this.nameOf(m.user.id)}님이 캔버스에서 나가 따라가기를 종료했습니다.`);
+      this.keepRemoteOf(new Set(this.present));
+    },
+    /** 접속자에 없는 사람의 커서 · 영역을 지우고, 따라가던 사람이 없으면 따라가기를 끝낸다 */
+    keepRemoteOf(ids: Set<number>) {
+      const keep = <T>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([id]) => ids.has(Number(id))));
+      this.cursors = keep(this.cursors);
+      this.viewports = keep(this.viewports);
+      if (this.followingUserId != null && !ids.has(this.followingUserId)) {
+        this.stopFollowing(`${this.nameOf(this.followingUserId)}님이 캔버스에서 나가 따라가기를 종료했습니다.`);
       }
     },
     /** 실시간 메시지의 사람 이름을 기억한다(커서 · 접속자 표시). 이름이 없으면(사용자 없음) 기억하지 않는다 */
     rememberPerson(u: UserRef) { if (u.name && this.people[u.id] !== u.name) this.people = { ...this.people, [u.id]: u.name }; },
-    /** 선택한 협업자를 따라가기 시작한다. 본인이거나 접속·커서 정보가 없으면 안전하게 종료하고 안내를 남긴다(#244). */
+    /**
+     * 선택한 협업자의 화면을 따라가기 시작한다(#637). 본인이거나 접속해 있지 않으면 시작하지 않는다.
+     * 그 사람의 영역을 아직 못 받았어도 시작하고, 화면은 영역이 오는 대로 맞춘다(들어온 사람에게는 모두가 영역을 다시 보낸다).
+     */
     startFollowing(userId: number): boolean {
       if (userId === this.user?.id) return false;
       if (!this.present.includes(userId)) {
         this.stopFollowing("선택한 협업자가 현재 캔버스에 접속해 있지 않습니다.");
-        return false;
-      }
-      if (!this.cursors[String(userId)]) {
-        this.stopFollowing(`${this.nameOf(userId)}님의 커서 위치 정보가 아직 없어 따라갈 수 없습니다.`);
         return false;
       }
       this.followingUserId = userId;
@@ -747,20 +763,17 @@ export const useCanvas = defineStore("canvas", {
     clearFollowNotice() {
       this.followNotice = "";
     },
-    /** 실시간 접속자 스냅숏 반영. 스냅숏에 없는 사용자의 커서를 정리하고, 대상이 사라졌으면 따라가기를 안전 종료한다. */
+    /** 실시간 접속자 스냅숏 반영. 스냅숏에 없는 사용자의 커서 · 영역을 정리하고, 대상이 사라졌으면 따라가기를 안전 종료한다. */
     onPresenceSnapshot(users: UserRef[]) {
       users.forEach((u) => this.rememberPerson(u));
       const ids = [...new Set(users.map((u) => u.id))];
-      const idSet = new Set(ids);
       this.present = ids;
-      this.cursors = Object.fromEntries(Object.entries(this.cursors).filter(([id]) => idSet.has(Number(id))));
-      if (this.followingUserId != null && !idSet.has(this.followingUserId)) {
-        this.stopFollowing(`${this.nameOf(this.followingUserId)}님이 캔버스에서 나가 따라가기를 종료했습니다.`);
-      }
+      this.keepRemoteOf(new Set(ids));
     },
-    /** 실시간 연결이 끊겼을 때 커서를 비우고, 따라가기 중이었다면 안전 종료한다. */
+    /** 실시간 연결이 끊겼을 때 커서 · 영역을 비우고, 따라가기 중이었다면 안전 종료한다. */
     onRealtimeDisconnected() {
       this.cursors = {};
+      this.viewports = {};
       if (this.followingUserId != null) {
         this.stopFollowing("실시간 연결이 끊어져 따라가기를 종료했습니다.");
       }
@@ -781,6 +794,7 @@ export const useCanvas = defineStore("canvas", {
       connection = connectCanvas(id, {
         onEvents: (m) => this.onRemoteEvents(m),
         onCursor: (m) => this.onRemoteCursor(m),
+        onViewport: (m) => this.onRemoteViewport(m),
         onPresence: (m) => this.onPresence(m),
         onPresenceSnapshot: (users) => { this.onPresenceSnapshot(users); },
         onNotice: (n) => { this.onNotice(n); },
@@ -798,12 +812,14 @@ export const useCanvas = defineStore("canvas", {
       serverDocIds.clear();
       connection?.close();
       connection = null; outbox = null; tracker = null;
-      Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, present: [], followingUserId: null, followNotice: "" });
+      Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, viewports: {}, present: [], followingUserId: null, followNotice: "" });
       // 분석 목록 상태도 캔버스마다 새로(앞 캔버스의 검토 중 수 · 오류가 남지 않게, #220)
       Object.assign(this, { analysesPending: 0, analysesError: "", analysesLoading: false, openedCanvasId: "", analyzing: false });
     },
     /** 서버 모드: 내 커서 위치(캔버스 좌표)를 다른 사람에게 보낸다. */
     sendCursor(x: number, y: number) { connection?.sendCursor(x, y); },
+    /** 서버 모드: 내가 보고 있는 영역(캔버스 좌표)을 다른 사람에게 알린다. 같은 값이면 보내지 않는다(#637). */
+    sendViewport(rect: ViewportRect) { connection?.sendViewport(rect); },
     /**
      * 로그인 화면에서 들어감. server 모드는 backend 로그인(비밀번호 검사), local 모드는 목업 구성원(비밀번호 검사 없음).
      * 실패하면 오류를 던짐(문구는 authErrorMessage)
