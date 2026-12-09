@@ -541,6 +541,11 @@ class SummaryServiceTest {
         }
 
         @Override
+        public JobStartResponse startAnalystInsight(com.telescope.research.infra.python.AnalystInsightRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public JobStatusResponse getJobStatus(JobType jobType, String jobId) {
             return status != null ? status : new JobStatusResponse(jobId, AiJobStatus.RUNNING, null, null);
         }

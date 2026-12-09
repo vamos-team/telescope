@@ -12,6 +12,8 @@ public enum JobType {
     SUMMARY,
     /** 애널리스트 의견(#657, docs/backend/analyst-view.md). 대상은 {@code AnalystViewRun}이 {@code jobId}로 가리킨다 */
     ANALYST_VIEW,
+    /** 둘러보기 연간 애널리스트 Agent(#669). 대상은 {@code AnalystInsightRun}이 {@code jobId}로 가리킨다 */
+    ANALYST_INSIGHT,
     /** 재무 데이터 적재(#135). 대상은 {@code DataSyncRun}이 {@code jobId}로 가리킨다 */
     DATA_SYNC
 }

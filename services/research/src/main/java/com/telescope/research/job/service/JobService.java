@@ -6,6 +6,7 @@ import com.telescope.research.infra.python.AiCallRejectedException;
 import com.telescope.research.infra.python.AiJobNotFoundException;
 import com.telescope.research.infra.python.AiJobStatus;
 import com.telescope.research.infra.python.AnalysisRequest;
+import com.telescope.research.infra.python.AnalystInsightRequest;
 import com.telescope.research.infra.python.AnalystViewRequest;
 import com.telescope.research.infra.python.CardPlanRequest;
 import com.telescope.research.infra.python.EvaluationRequest;
@@ -86,7 +87,8 @@ public class JobService {
             JobType.CARD_PLAN, CardPlanRequest.class,
             JobType.EVALUATION, EvaluationRequest.class,
             JobType.SUMMARY, SummaryRequest.class,
-            JobType.ANALYST_VIEW, AnalystViewRequest.class);
+            JobType.ANALYST_VIEW, AnalystViewRequest.class,
+            JobType.ANALYST_INSIGHT, AnalystInsightRequest.class);
 
     private final JobRepository jobRepository;
     private final JobOutboxRepository outboxRepository;
@@ -466,6 +468,7 @@ public class JobService {
             case EvaluationRequest evaluation -> aiClient.startEvaluation(evaluation).jobId();
             case SummaryRequest summary -> aiClient.startSummary(summary).jobId();
             case AnalystViewRequest analystView -> aiClient.startAnalystView(analystView).jobId();
+            case AnalystInsightRequest insight -> aiClient.startAnalystInsight(insight).jobId();
             default -> throw new IllegalStateException("보낼 수 없는 시작 요청 형식: " + request.getClass().getSimpleName());
         };
     }
