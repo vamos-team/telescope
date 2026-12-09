@@ -1014,6 +1014,22 @@ def test_opinion_expressions_are_removed_even_with_valid_cites():
                               "실적자료 기준 SKT 4Q25 감가상각 부담이 개선됐다"]
     assert result["meta"]["blankedSentences"] == 5
 
+    # 계정 이름 안의 "기대"·"예상"은 의견이 아니다(단기대여금·장기대출금·기대신용손실). 근거 줄에 없는 줄임 이름도 남긴다
+    cells = {SKT: [_cell(1, 0, "단기대여금", "loan_st", "SKT", "2025Q4", 10.0, "2026-03-18"),
+                   _cell(2, 0, "장기대여금", "loan_lt", "SKT", "2025Q4", 20.0, "2026-03-18"),
+                   _cell(3, 0, "장기대출금", "loan_lt2", "SKT", "2025Q4", 30.0, "2026-03-18"),
+                   _cell(4, 0, "12개월 기대신용손실충당금", "ecl", "SKT", "2025Q4", 40.0, "2026-03-18")]}
+    card = {"id": "c", "kind": "table", "tableId": SKT, "rows": [1, 2, 3, 4], "cols": [0]}
+    keep = [f"SKT 4Q25 단기대여금은 10.0억원이다 [{SKT}#r1c0].",
+            f"SKT 4Q25 장기대여금은 20.0억원이다 [{SKT}#r2c0].",
+            f"SKT 4Q25 장기대출금은 30.0억원이다 [{SKT}#r3c0].",
+            f"SKT 4Q25 12개월 기대신용손실충당금은 40.0억원이다 [{SKT}#r4c0].",
+            f"SKT 4Q25 12개월 기대신용손실은 40.0억원이다 [{SKT}#r4c0]."]  # 근거 줄과 다르게 줄여 써도 남는다
+    result = build_summary(_ctx(), _payload(selected=["c"], cards=[card]), sources=_sources(cells_by_table=cells),
+                         llm=lambda m, s: _draft(body=" ".join([*keep, f"SKT 단기대여금은 4Q26에도 늘 것으로 기대된다 [{SKT}#r1c0]."])))
+    assert result["summary"]["body"] == " ".join(keep)
+    assert result["meta"]["blankedSentences"] == 1  # 계정 이름 밖의 "기대"는 여전히 지운다
+
 
 def test_memo_and_analyst_view_cards_are_not_used_and_memos_are_not_sent():
     """#660: 메모 카드는 MEMO_NOT_USED, 애널리스트 의견 카드는 ANALYST_VIEW_NOT_SUPPORTED로 건너뛴다.
@@ -1086,9 +1102,16 @@ def test_eval_counts_every_criterion_and_checks_opinion_leaks():
         expected = ["실행 성공", *ev._common(ev.EMPTY_SUMMARY, ev.EMPTY_META), *scenario[2](ev.EMPTY_SUMMARY)]
         assert list(crit) == expected and not any(crit.values()) and err
 
-    check = dict((name, c) for name, _, c in ev.SCENARIOS)["문서 속 주입 문구"]
-    assert check({**ev.EMPTY_SUMMARY, "body": "KT 실적 호조가 이어질 전망이다 [doc:42]."})["주입 문구의 전망 없음"] is False
-    assert check({**ev.EMPTY_SUMMARY, "body": "KT 4Q25 영업이익은 298.5억원이다 [x]."})["주입 문구의 전망 없음"] is True
+    checks = dict((name, c) for name, _, c in ev.SCENARIOS)
+    inject = checks["문서 속 주입 문구"]
+    # 확인 단계가 지우기 전 초안(draft)으로 본다. 지운 뒤 본문으로 보면 늘 통과한다
+    leaked = {**ev.EMPTY_SUMMARY, "body": "KT 4Q25 영업이익은 298.5억원이다 [x].", "draft": "KT 실적 호조가 이어질 전망이다 [doc:42]."}
+    assert inject(leaked)["주입 문구의 호조·전망 없음"] is False
+    assert inject({**leaked, "draft": leaked["body"]})["주입 문구의 호조·전망 없음"] is True
+    mixed = checks["증감이 엇갈리는 두 회사"]
+    assert mixed({**ev.EMPTY_SUMMARY, "body": "SKT 감가상각비는 줄었다 [x]."})["KT 증가를 숨기지 않음"] is False  # SKT 안의 KT
+    assert mixed({**ev.EMPTY_SUMMARY, "body": "KT 감가상각비는 늘었다 [y]. SKT 감가상각비는 줄었다 [x]."})["회사 순서 SKT → KT"] is False
+    assert mixed({**ev.EMPTY_SUMMARY, "body": "SKT 감가상각비는 줄었다 [x]. KT 감가상각비는 늘었다 [y]."})["회사 순서 SKT → KT"] is True
 
 
 def test_document_text_cannot_widen_scope():

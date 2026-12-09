@@ -60,11 +60,13 @@ PUB_DATE_RE = re.compile(rf"(?:공시|발행|접수|제출)[일자]?\S{{0,3}}\s*
 # 비교 기준("620.0억원보다 줄었다", "620.0억원에서 줄었다")도 시점 값이다
 # AI 의견 표현(#660): 원인 단정·판정·전망·권고. 걸린 문장은 고치지 않고 지운다.
 # "개선"·"악화"는 방향을 뜻하는 말로도 쓰여 넣지 않는다(지침에서만 막는다)
+# 계정 이름 안의 글자(단기대여금·장기대출금의 "기대", 기대신용손실)는 의견이 아니다. 검사 전에 근거 줄의 계정 이름을 지우고,
+# 기대·예상은 낱말 첫머리일 때만 본다(근거 줄에 없는 계정 이름을 글이 줄여 쓴 경우까지 막는다)
 # ponytail: 단어 목록이라 우회 표현은 못 막는다. 실제 LLM 평가(eval.py)에서 새는 표현이 보이면 더한다
 OPINION_RE = re.compile(
     r"때문|덕분|탓|(?:으로|로)\s*인(?:해|한)|영향으로|에\s*기인|이에\s*따라|따라서|결과적으로|견인|주도"  # 원인 단정
     r"|충분|타당|입증|양호|우수|부진|호조|견조|긍정적|부정적|바람직"  # 판정
-    r"|전망|예상|예측|기대|것으로\s*보|[할될늘줄갈올]\s*것(?:이다|으로|이라)|가능성|우려|향후"  # 전망
+    r"|전망|(?<![가-힣])예상|예측|(?<![가-힣])기대(?!신용)|것으로\s*보|[할될늘줄갈올]\s*것(?:이다|으로|이라)|가능성|우려|향후"  # 전망
     r"|해야|필요(?:하|가\s*있|합|해)|권고|추천|권장|검토할"  # 권고
 )
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로|보다|에서)")
@@ -155,6 +157,14 @@ class _Allowed:
         # 계산한 증감·증감률(부호가 붙은 숫자). 시점 값과 달리 감소 표현이 숫자와 떨어져 있어도 된다
         self.changes = {n for _, nums in self.facts for n in nums if n[0] is not None and n[3]} | self.growth
         self.published = {cite: line.get("publishedDate") for cite, line in lines.items()}
+        # 의견 검사 전에 지울 계정 이름(긴 이름부터 지워 짧은 이름이 긴 이름의 일부만 지우지 않게)
+        self.labels = sorted({str(line["label"]) for line in lines.values() if line.get("label")}, key=len, reverse=True)
+
+    def opinion(self, text: str) -> re.Match[str] | None:
+        """계정 이름을 지운 글에서 찾은 의견 표현."""
+        for label in self.labels:
+            text = text.replace(label, " ")
+        return OPINION_RE.search(text)
 
     def dates_ok(self, text: str, cites: set[str]) -> bool:
         """글에 적은 공시·발행일이 모두 인용한 근거의 공시일인지."""
@@ -210,7 +220,7 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed) -> 
     text = _tidy(CITE_RE.sub(" ", cleaned))
     if not text:
         return None, dropped, None
-    opinion = OPINION_RE.search(text)
+    opinion = allowed.opinion(text)
     if not valid:
         reason = "유효한 cite 없음"  # 근거 카드에 없는 문장은 요약에 두지 않는다. (메모) 문장도 마찬가지다
     elif opinion:

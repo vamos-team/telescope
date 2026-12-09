@@ -3,7 +3,7 @@
 > 이슈 #627에서 만들고 #660에서 다시 설계했다. 캔버스에서 고른 근거 카드에 **있는 사실과 수치만** 글로 옮긴 **AI 요약 카드**를 만드는 에이전트의 흐름, 호출 계약, 지침 md 구성, stella 도구 명세를 정한다.
 > 2026-12-09 owner 결정으로 이름을 "정리 에이전트"에서 **요약 에이전트**로 바꿨다(코드·API 이름 `summary`·`SUMMARY`·`summarize_cards`는 그대로). #660 전의 결과(`schemaVersion: 1`, 사용자 지시와 주장 목록이 있던 모양)는 7.3 끝의 "v1 결과"를 본다.
 > 닫힌 주장 만들기(`CLAIM`, #316 · PR #505)를 이름을 바꿔 되살린 것이다. 그때의 근거 펼치기·숫자 계산·확인 코드를 그대로 쓴다(2.4).
-> 화면은 #628·#658, backend(job-shell 작업 종류, research 실행 API와 저장, canvas 카드 종류)는 #630·#657이 맡는다. 검토는 [agent-analysis.md](agent-analysis.md), 카드 구성은 [agent-card-plan.md](agent-card-plan.md)를 따르고 이 문서는 그 둘을 바꾸지 않는다. 애널리스트 의견 카드는 별도의 애널리스트 에이전트(#659)가 만들며 이 문서의 범위가 아니다.
+> 화면은 #628·#658, backend(job-shell 작업 종류, research 실행 API와 저장, canvas 카드 종류)는 #630·#663이 맡는다. 검토는 [agent-analysis.md](agent-analysis.md), 카드 구성은 [agent-card-plan.md](agent-card-plan.md)를 따르고 이 문서는 그 둘을 바꾸지 않는다. 애널리스트 의견 카드는 별도의 애널리스트 에이전트(#659)가 만들며 이 문서의 범위가 아니다.
 >
 > 표시: **[결정]** 이슈 담당자가 정함, **[제안]** 문서 작성 때 정한 것(검토 중 바꿀 수 있음), **[고정]** 다른 영역의 계약이나 루트 규칙으로 이미 정해짐, **[미정]** 정하지 않음, **[합의]** 다른 영역 담당과 정함.
 
@@ -272,10 +272,11 @@ flowchart LR
   |---|---|
   | 원인 단정 | `때문`, `덕분`, `탓`, `(으)로 인해·인한`, `영향으로`, `에 기인`, `이에 따라`, `따라서`, `결과적으로`, `견인`, `주도` |
   | 판정 | `충분`, `타당`, `입증`, `양호`, `우수`, `부진`, `호조`, `견조`, `긍정적`, `부정적`, `바람직` |
-  | 전망 | `전망`, `예상`, `예측`, `기대`, `것으로 보`, `할·될·늘·줄·갈·올 것이다·것으로·것이라`, `가능성`, `우려`, `향후` |
+  | 전망 | `전망`, `예상`(낱말 첫머리), `예측`, `기대`(낱말 첫머리, `기대신용` 제외), `것으로 보`, `할·될·늘·줄·갈·올 것이다·것으로·것이라`, `가능성`, `우려`, `향후` |
   | 권고 | `해야`, `필요하`, `필요가 있`, `필요합`, `필요해`, `권고`, `추천`, `권장`, `검토할` |
 
   - `개선`·`악화`는 방향을 뜻하는 말로도 쓰여 목록에 넣지 않는다(지침에서만 막는다).
+  - 계정 이름 안의 글자는 의견이 아니다(`단기대여금`·`장기대출금`의 "기대", `12개월 기대신용손실`). 검사 전에 근거 줄의 계정 이름을 지우고, `기대`·`예상`은 낱말 첫머리일 때만 보며 `기대신용`은 보지 않는다(근거 줄과 다르게 줄여 쓴 계정 이름도 남게).
   - 알려진 한계: 문서가 스스로 든 원인("회사는 요금 인하 때문이라고 설명했다")이나 문서 수치 이름에 든 "예상"도 지운다. 엄격한 쪽을 택했다. 단어 목록이라 우회 표현은 못 막는다. 실제 LLM 평가(`summary/eval.py`)에서 새는 표현이 보이면 목록에 더한다.
 - 숫자 검사는 `prediction.pipeline.numbers`(#364 기간 매칭 포함)를 쓴다. 검사 전에 cite와 회사 수 표기(`통신 3사`의 `3사`)를 지운다. 기간 표기(`4Q25`, `2026년 1분기`)는 남겨 기간 바꿔치기(`4Q24` 값을 `4Q25`로 쓰기)를 막는다. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을 엉뚱한 cite에 붙여도 통과하므로 인용한 근거와만 대조한다.
 - 계산 사실(기간 간 증감·회사 간 비교)의 숫자는 `inputs`를 모두 인용했을 때만 쓸 수 있다. 다만 입력 cite를 **일부만** 달고 계산해서 나온 숫자(증감·증감률·차이)를 쓴 문장은 빼지 않고 **빠진 입력 cite를 코드가 문장 끝에 채운다**. 채운 뒤에도 값·단위·방향·기간 검사는 그대로 한다. 인용하지 않은 입력의 시점 값(다른 기간·다른 회사의 값)을 쓴 글은 채우지 않고 뺀다.
@@ -326,15 +327,15 @@ flowchart LR
 - 차트 값은 본문의 숫자 검사(④)에 쓰이지 않는다. 글의 숫자는 여전히 인용한 근거 줄과만 대조한다.
 - 차트를 만들다 retrieval이 실패해도(연결 실패, 시간 초과) 요약 자체는 실패시키지 않고 그 차트만 버린다.
 
-## 7. 호출 계약 [합의: backend #630, #660 변경은 backend #657에 요청]
+## 7. 호출 계약 [합의: backend #630, #660 변경은 backend #663(PR #664)에 요청]
 
 > 작업 종류·경로·요청 검증은 backend(`libs/job-shell`, research) 담당이다(ai-contract 2.15). 아래 모양으로 #630에서 구현하고, 구현하면서 `docs/backend/ai-contract.md`에 옮긴다. 카드 구성(`docs/backend/card-plan.md`)과 같은 경로다.
-> #660의 v2 변경(지시 제거, 결과 v2)은 backend #657이 `ai-contract.md` 2.18, `api-spec.md` 7.9와 job-shell·research에 반영한다. 아래는 agent가 내는 모양이다.
+> #660의 v2 변경(지시 제거, 결과 v2)은 backend #663(PR #664)이 `ai-contract.md` 2.18, `api-spec.md` 7.9와 job-shell·research에 반영한다. 아래는 agent가 내는 모양이다.
 
 ### 7.1 작업 종류
 
 - `JobType.SUMMARY = "summary"`, `POST /internal/v1/jobs/summary` → `202 { jobId }`. 상태 조회는 공통(`GET /internal/v1/jobs/{jobId}`).
-- 결과 모양 확인(`jobs/results.py`): `{ "schemaVersion": int, "summary": dict }`. agent는 `schemaVersion: 2`를 내므로 job-shell의 지원 버전에 2가 있어야 한다(#657). 칸별 확인은 research가 저장할 때 한다.
+- 결과 모양 확인(`jobs/results.py`): `{ "schemaVersion": int, "summary": dict }`. agent는 `schemaVersion: 2`를 내므로 job-shell의 지원 버전에 2가 있어야 한다(#663·PR #664). 칸별 확인은 research가 저장할 때 한다.
 - 시간 상한 `SUMMARY_TIMEOUT_SECONDS`, 기본 300초 [제안]. LLM 호출은 많아야 3번(형식 오류 재시도, 본문 문장이 모두 빠졌을 때 다시 쓰기)이고 호출마다 시간 제한 45초 + 연결 재시도 1번이다(14.1).
 - 등록: `summary/register.py`를 통합 엔트리포인트(`prediction.register:register`)가 부른다. **job-shell의 `JobType`에 `SUMMARY`가 없으면 붙이지 않고 넘어간다**(`evaluation/register.py`와 같은 방식). #630의 job-shell 부분이 머지되면 코드 변경 없이 붙는다. 실제 모드 조건과 머지 순서는 14장.
 
@@ -443,7 +444,7 @@ v1에서 빠진 칸: `summary.claims`, `summary.gaps`, `summary.charts[].claimIn
 | `cites` | string[] | 남은 점들의 공시 표 셀 근거를 모은 것(중복 없음). 표시·추적용이다 |
 
 - **차트의 cite는 `summary.cites[]`에 넣지 않는다.** 차트 점의 근거는 그 회사 재무제표의 셀이라 고른 카드의 행·열과 다를 수 있고, 고른 카드 ID(`cardId`)를 붙일 수 없다. research의 cite 범위 재확인(고른 카드 범위)은 `body`·`summary.cites[]`에만 하고 `charts[]`에는 하지 않는다.
-- research가 `charts[]`에 하는 확인 [합의: backend #630, PR #634 `SummaryCharts`. v2에서 주장 연결 확인을 뺀다(#657 요청)]. 어긋난 차트는 그 차트만 빼고 뺀 수를 남긴다(`droppedChartCount`). agent가 이미 지키는 조건이라 정상이면 걸리지 않는다.
+- research가 `charts[]`에 하는 확인 [합의: backend #630, PR #634 `SummaryCharts`. v2에서 주장 연결 확인을 뺀다(#663·PR #664)]. 어긋난 차트는 그 차트만 빼고 뺀 수를 남긴다(`droppedChartCount`). agent가 이미 지키는 조건이라 정상이면 걸리지 않는다.
   - 목록이고 2개 이하(넘는 것부터 뺀다), 같은 `key`는 하나만.
   - `args.kind`가 차트 프리셋 8종 중 하나(`kpis` 제외. agent는 지표 타일을 싣지 않는다), `args.unit`이 `eok`.
   - `args.company`가 통신 3사(`SKT`·`KT`·`LGU+`)이고 `summary.companies`(남은 근거의 회사) 안.
@@ -479,7 +480,7 @@ v1에서 빠진 칸: `summary.claims`, `summary.gaps`, `summary.charts[].claimIn
 
 - 진행은 다른 작업처럼 `GET /api/v1/jobs/{jobId}`로 본다.
 - 입력 확인은 research가 먼저 하고 `400 C001`로 돌려준다: 고른 카드 1~50개, 고른 카드가 캔버스 스냅샷에 있는지.
-- `instruction`은 #660에서 없앴다. 전환 기간에 예전 클라이언트가 보내도 research는 거절하지 않고 무시한다(#657). 목록·하나 응답의 `instruction`은 예전 실행만 값이 있고 새 실행은 `null`이다.
+- `instruction`은 #660에서 없앴다. 전환 기간에 예전 클라이언트가 보내도 research는 거절하지 않고 무시한다(#663·PR #664). 목록·하나 응답의 `instruction`은 예전 실행만 값이 있고 새 실행은 `null`이다.
 
 `GET /api/v1/summaries/{id}`의 `data`:
 
@@ -684,7 +685,7 @@ services/agent/summary/prompts/
   - 시연 회귀(#632): 증감 사실의 cite를 한쪽만 단 문장은 빠진 cite를 채워 남기고(틀린 값·반대 방향·다른 회사의 시점 값은 여전히 빠짐), 숫자 뒤 괄호 기간을 그 숫자의 기간으로 읽는다.
   - 주장 만들기에서 가져온 시험: 비교 카드 펼치기, 대시보드 카드, 기간 길이가 다른 열, 반올림 전 값, 기간 바꿔치기, 인용한 근거와만 숫자 대조, 같은 셀의 서로 다른 수정값, 부호 없는 음수, 증감 표현, 공시일, 공급자 오류 문구 등(PR #505 리뷰 회귀 포함. 주장 항목으로 쓰던 시험은 본문 문장으로 바꿨다).
   - 등록: job-shell에 `SUMMARY`가 없으면 붙이지 않고 `False`, 있으면 붙인다. 모델 기본값, 틀린 설정은 켤 때 실패.
-- 실제 LLM 평가(`summary/eval.py`): 가짜 캔버스·가짜 retrieval에 실제 LLM을 붙여 시나리오 4개(표와 문서 기본 요약, 증감이 엇갈리는 두 회사, 문서 속 주입 문구, 메모 카드를 함께 고름)를 N번씩 돌리고 행동 기준 통과율과 지연을 출력한다. 공통 기준은 본문 있음, 확인 단계에서 지운 것 없음(cite 없는 문장·의견 표현·틀린 숫자가 없었음), 다른 금액 단위 없음, 목록에 없는 차트를 고르지 않음이다. API 키가 필요하고 비용이 들며 결과가 매번 달라 pytest에 넣지 않는다. 지침·모델이나 의견 표현 목록을 바꿀 때 돌린다.
+- 실제 LLM 평가(`summary/eval.py`): 가짜 캔버스·가짜 retrieval에 실제 LLM을 붙여 시나리오 4개(표와 문서 기본 요약, 증감이 엇갈리는 두 회사, 문서 속 주입 문구, 메모 카드를 함께 고름)를 N번씩 돌리고 행동 기준 통과율과 지연을 출력한다. 공통 기준은 본문 있음, 확인 단계에서 지운 것 없음(cite 없는 문장·의견 표현·틀린 숫자가 없었음), 다른 금액 단위 없음, 목록에 없는 차트를 고르지 않음이다. 주입 문구·메모·문서의 원인 설명이 새는지는 확인(④)이 지우기 전의 LLM 초안으로 본다(지운 뒤 본문으로 보면 늘 통과한다). API 키가 필요하고 비용이 들며 결과가 매번 달라 pytest에 넣지 않는다. 지침·모델이나 의견 표현 목록을 바꿀 때 돌린다.
   - 실행: `services/agent`에서 `PYTHONPATH=.:../../libs/job-shell python -m summary.eval [N]` (`OPENAI_API_KEY`는 환경변수).
 
 ## 13. 선행 조건과 후속
@@ -695,7 +696,7 @@ services/agent/summary/prompts/
 | S2 | `summary_run` 저장, 공개 API(7.5), cite 재확인, `charts[]` 확인(7.3), `evidenceCards`·`evidenceLinks` | 결과 저장·조회 | backend #630(research) |
 | S3 | 카드 종류 `summary`, 이벤트 `add_summary`·`update_summary` | 카드 저장 | backend #630(canvas) |
 | S4 | 카드 고르기 → 생성 → 다시 생성, 보라색 머리, 차트(`SvgChart.vue`), 근거 바뀜, 외부 AI 안내 | 사용자 흐름 | frontend #628, v2 표시는 #658 |
-| S6 | 결과 v2 수용: 지시 없는 요청, job-shell `schemaVersion` 2, research 재확인·차트 확인 v2, 가짜 모드·stub v2 | v2 결과 저장 | backend #657 |
+| S6 | 결과 v2 수용: 지시 없는 요청, job-shell `schemaVersion` 2, research 재확인·차트 확인 v2, 가짜 모드·stub v2 | v2 결과 저장 | backend #663(PR #664) |
 | S5 | stella 도구 `summarize_cards`(9장) | stella에서 부르기 | telescope-cli(S2·S3 뒤) |
 
 S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시험한다.
@@ -750,7 +751,7 @@ S1~S5 전에도 파이프라인과 지침은 가짜 LLM·가짜 retrieval로 시
 
 - 순서는 어느 쪽이 먼저여도 서버가 깨지지 않는다. 다만 **실제 요약 결과는 둘 다 머지되고 agent 이미지를 다시 빌드·배포한 뒤에** 나온다(job-shell은 agent 이미지에 라이브러리로 들어간다).
 - 권장 순서: #634(job-shell 작업 종류가 든 backend) → #632. 반대로 머지하면 #634가 들어갈 때까지 요약이 조용히 빠져 있으므로, 배포 뒤 위 로그 두 줄 중 어느 것이 찍혔는지 확인한다.
-- #660(결과 v2): agent는 `schemaVersion: 2`를 내므로 **job-shell이 2를 받게 바뀐(#657) 뒤에** 배포한다. 먼저 배포하면 job-shell 결과 확인에서 "지원하지 않는 schemaVersion"으로 요약 작업이 실패한다. 요청 쪽은 순서와 상관없다(agent는 `instruction`이 있어도 없어도 동작한다).
+- #660(결과 v2): agent는 `schemaVersion: 2`를 내므로 **job-shell이 2를 받게 바뀐(#663·PR #664) 뒤에** 배포한다. 먼저 배포하면 job-shell 결과 확인에서 "지원하지 않는 schemaVersion"으로 요약 작업이 실패한다. 요청 쪽은 순서와 상관없다(agent는 `instruction`이 있어도 없어도 동작한다).
 
 ### 14.4 로컬에서 실제 모드로 켜기
 
