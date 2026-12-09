@@ -1,7 +1,8 @@
-"""① expand: 고른 캔버스 카드만 근거 줄·메모·연결로 펼친다(docs/ai/agent-summary.md 6장 ①).
+"""① expand: 고른 캔버스 카드만 근거 줄과 연결로 펼친다(docs/ai/agent-summary.md 6장 ①).
 
 기준 시점 이후의 값과 허용 문서 밖의 문서는 줄을 만들지 않는다. 비어도 다른 자료로 채우지 않는다(K2).
 고르지 않은 카드는 읽지 않는다(단, compare/chart 카드의 원본 표는 sources를 따라 펼친다).
+메모(메모 카드·카드 메모·선 메모)는 근거가 아니라 넘기지 않는다(#660). 요약 문장은 모두 고른 근거의 cite로 확인한다.
 """
 
 from __future__ import annotations
@@ -19,25 +20,16 @@ MAX_LINES = 300
 UNIT = "억원"
 BIL_UNIT = "십억원"
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
-EMPTY_EVIDENCE_MESSAGE = "정리할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요."
-NEWS_WARNING = "뉴스 카드는 아직 근거로 쓰지 못해 정리에서 뺐습니다."
+EMPTY_EVIDENCE_MESSAGE = "요약할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요."
+NEWS_WARNING = "뉴스 카드는 아직 근거로 쓰지 못해 요약에서 뺐습니다."
 TOO_MANY_LINES_MESSAGE = "고른 근거가 너무 많습니다. 카드를 줄여 주세요."
 EDIT_CONFLICT_WARNING = "같은 공시 셀을 카드마다 다른 값으로 고친 셀은 어느 값인지 정할 수 없어 근거에서 뺐습니다."
 
-KIND_TITLE = {
-    "table": "표 카드",
-    "compare": "비교 카드",
-    "chart": "비교 카드",
-    "dash": "대시보드 카드",
-    "memo": "메모 카드",
-    "doc": "문서 카드",
-    "summary": "AI 정리 카드",
-}
 
 
 @dataclass(frozen=True)
 class SummarySources:
-    """정리 에이전트에 주입하는 자료 조회 함수(문서 검색은 쓰지 않는다)."""
+    """요약 에이전트에 주입하는 자료 조회 함수(문서 검색은 쓰지 않는다)."""
 
     tables: TableSource
     doc_card: DocCardSource
@@ -142,9 +134,9 @@ def expand(
     *,
     max_lines: int = MAX_LINES,
 ) -> dict[str, Any]:
-    """고른 카드만 펼쳐 lines, memos, links, expanded_source_card_ids, skipped, warnings를 반환한다."""
+    """고른 카드만 펼쳐 lines, links, expanded_source_card_ids, skipped, warnings를 반환한다."""
     if ctx.as_of_date is None:
-        raise PipelineError("기준 시점이 없어 정리를 만들 수 없습니다.")
+        raise PipelineError("기준 시점이 없어 요약을 만들 수 없습니다.")
     as_of = ctx.as_of_date
     canvas = payload.get("canvas") or {}
     all_cards = [c for c in canvas.get("cards") or [] if isinstance(c, dict) and c.get("id")]
@@ -164,12 +156,10 @@ def expand(
     )
 
     lines: dict[str, dict[str, Any]] = {}
-    memos: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     warnings: list[str] = []
     used_card_ids: list[str] = []
     expanded_source_ids: list[str] = []
-    titles: dict[str, str] = {}
     fetched: dict[str, dict[str, dict[str, Any]]] = {}  # 표 카드 ID → 그 카드의 근거 줄(아직 합치지 않음)
     merged_table_ids: set[str] = set()
     dash_charts: list[dict[str, str]] = []  # 고른 대시보드 카드의 build_chart 인자(차트 허용 목록에 쓴다)
@@ -200,8 +190,6 @@ def expand(
         if not isinstance(table_id, str) or not table_id.strip():
             skipped.append({"cardId": owner_card_id, "reason": "NO_TABLE_ID"})
             return False
-        # 제목에 표 ID(숫자)를 넣지 않는다. 메모 출처 이름이 글에 옮겨지면 숫자 검사에 걸리기 때문이다
-        titles.setdefault(tid, "표 카드")
         if data_version is None:
             skipped.append({"cardId": owner_card_id, "reason": "NO_DATA_VERSION"})
             if NO_DATA_VERSION_WARNING not in warnings:
@@ -214,9 +202,6 @@ def expand(
                 skipped.append({"cardId": owner_card_id, "reason": e.reason})
                 return False
             fetched[tid] = _table_lines(table_card, cells, as_of)
-            companies = sorted({c.company for c in cells})
-            if companies:
-                titles[tid] = "·".join(companies) + " 표 카드"
         return True
 
     def use_table(table_card: dict[str, Any], *, is_expanded_source: bool = False) -> None:
@@ -233,7 +218,6 @@ def expand(
             skipped.append({"cardId": cid, "reason": "CARD_NOT_FOUND"})
             continue
         kind = card.get("kind")
-        titles[cid] = KIND_TITLE.get(kind, "카드")
 
         if kind == "table":
             if fetch_table(card, cid):
@@ -276,16 +260,14 @@ def expand(
                 skipped.append({"cardId": cid, "reason": "DOC_AFTER_AS_OF"})
                 continue
             vid = doc["document_version_id"]
-            titles[cid] = info.title
             lines.update(_doc_lines(card, vid, info, published))
             if getattr(info, "skipped_figures", 0):
                 warnings.append(f"{info.title}의 수치 {info.skipped_figures}개는 값이 없거나 형식이 맞지 않아 뺐습니다.")
             used_card_ids.append(cid)
         elif kind == "memo":
-            text = (card.get("text") or "").strip()
-            if text:
-                memos.append({"where": "메모 카드", "cardId": cid, "text": text})
-                used_card_ids.append(cid)
+            # 메모는 사용자의 관점이지 근거가 아니다. 요약 칸에 cite 없는 문장을 두지 않으므로 넘기지 않는다(#660)
+            skipped.append({"cardId": cid, "reason": "MEMO_NOT_USED"})
+            continue
         elif kind == "dash":
             # 검토와 같은 규칙(#454): 패널을 build_chart로 다시 계산해 점마다 [dash:…] 근거 줄을 만든다
             args = _chart_args(card.get("panel"))
@@ -303,8 +285,6 @@ def expand(
             except CardSkipped as e:
                 skipped.append({"cardId": cid, "reason": e.reason})
                 continue
-            # 제목에 기간·숫자를 넣지 않는다(메모 출처 이름이 숫자 검사에 걸리지 않게)
-            titles[cid] = f"{args['company']} 대시보드 카드"
             for cite, line in _dash_lines(card, args, spec, as_of).items():
                 # _dash_lines는 금액 단위를 십억원으로 적는다. 값은 억원으로 받았으므로 단위 이름만 맞춘다
                 unit = UNIT if line.get("unit") == BIL_UNIT else line.get("unit")
@@ -312,42 +292,32 @@ def expand(
             dash_charts.append(dict(args))
             used_card_ids.append(cid)
         elif kind == "summary":
-            # AI 정리 카드를 다시 근거로 쓰면 AI가 쓴 글이 근거가 되는 순환이 생긴다
+            # AI 요약 카드를 다시 근거로 쓰면 AI가 쓴 글이 근거가 되는 순환이 생긴다
             skipped.append({"cardId": cid, "reason": "SUMMARY_NOT_SUPPORTED"})
+            continue
+        elif kind == "analyst_view":
+            # 애널리스트 의견 카드(#656)도 AI가 쓴 글이다. 근거로 쓰지 않는다
+            skipped.append({"cardId": cid, "reason": "ANALYST_VIEW_NOT_SUPPORTED"})
             continue
         else:
             skipped.append({"cardId": cid, "reason": "UNSUPPORTED_KIND"})
             continue
-
-    # 고른 카드에 달린 카드 메모는 근거 줄이 아니라 맥락(memos)으로 넘긴다.
-    # 근거를 펼치지 못해 건너뛴 카드의 메모도 사용자가 적은 맥락이므로 넘긴다
-    for cid in selected_ids:
-        card_memo = (by_id.get(cid, {}).get("memo") or "").strip()
-        if card_memo:
-            memos.append({"where": f"카드 메모 · {titles[cid]}", "cardId": cid, "text": card_memo})
-            if cid not in used_card_ids:
-                used_card_ids.append(cid)
 
     active_ids = set(selected_ids) | set(expanded_source_ids)
     links: list[dict[str, Any]] = []
     for link in all_links:
         src, tgt = link.get("source"), link.get("target")
         if src in active_ids and tgt in active_ids:
-            memo_text = (link.get("memo") or "").strip() or None
-            links.append({"id": link.get("id"), "source": src, "target": tgt, "memo": memo_text})
-            if memo_text:
-                src_title = titles.get(src, "카드")
-                tgt_title = titles.get(tgt, "카드")
-                memos.append({"where": f"선 메모 · {src_title} — {tgt_title}", "cardId": None, "text": memo_text})
+            # 선 메모는 넘기지 않는다. 연결은 이어진 카드의 사실을 같은 문단에 묶는 데만 쓴다
+            links.append({"source": src, "target": tgt})
 
     if len(lines) > max_lines:
         raise PipelineError(TOO_MANY_LINES_MESSAGE)
-    if not lines and not memos:
+    if not lines:
         raise PipelineError(EMPTY_EVIDENCE_MESSAGE)
 
     return {
         "lines": lines,
-        "memos": memos,
         "links": links,
         "used_card_ids": used_card_ids,
         "expanded_source_card_ids": expanded_source_ids,
