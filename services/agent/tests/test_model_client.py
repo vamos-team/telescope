@@ -17,6 +17,7 @@ class _Server(BaseHTTPRequestHandler):
     fail_first = 0
     predict_output: dict = {}
     levers_outputs: list = []
+    not_found_paths: tuple = ()
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -28,6 +29,10 @@ class _Server(BaseHTTPRequestHandler):
             return
         if type(self).status != 200:
             self.send_response(type(self).status)
+            self.end_headers()
+            return
+        if self.path in type(self).not_found_paths:
+            self.send_response(404)
             self.end_headers()
             return
         if self.path == "/embed":
@@ -51,7 +56,7 @@ class _Server(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server(monkeypatch):
-    _Server.seen, _Server.status, _Server.fail_first = [], 200, 0
+    _Server.seen, _Server.status, _Server.fail_first, _Server.not_found_paths = [], 200, 0, ()
     httpd = HTTPServer(("127.0.0.1", 0), _Server)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     monkeypatch.setattr(M.time, "sleep", lambda s: None)
@@ -133,7 +138,7 @@ class _Gpu(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def gpu_pair(monkeypatch):
-    _Server.seen, _Server.status, _Server.fail_first = [], 200, 0
+    _Server.seen, _Server.status, _Server.fail_first, _Server.not_found_paths = [], 200, 0, ()
     _Gpu.healthy, _Gpu.down, _Gpu.seen = True, False, []
     cpu = HTTPServer(("127.0.0.1", 0), _Server)
     gpu = HTTPServer(("127.0.0.1", 0), _Gpu)
@@ -271,3 +276,28 @@ def test_predict_levers_client_error_is_not_retried(server, sample_input):
         server.predict_levers(sample_input, [Lever()])
 
     assert e.value.client_error and len(_Server.seen) == 1
+
+
+def test_predict_levers_falls_back_to_one_by_one_when_server_has_no_batch_path(server, sample_input):
+    from prediction.schema import Lever
+
+    _Server.not_found_paths = ("/predict/levers",)
+    _Server.predict_output = _model_output()
+    levers = [Lever(mode="AUTO"), Lever(mode="EARN_REVIEW"), Lever(mode="INITIATION")]
+
+    outs = server.predict_levers(sample_input, levers)
+
+    assert [p for p, _ in _Server.seen] == ["/predict/levers", "/predict", "/predict", "/predict"]
+    assert [b["input"]["lever"]["mode"] for p, b in _Server.seen if p == "/predict"] == ["AUTO", "EARN_REVIEW", "INITIATION"]
+    assert len(outs) == 3 and outs[0].model.name == "org/m"
+
+
+def test_predict_levers_does_not_fall_back_on_other_client_errors(server, sample_input):
+    from prediction.schema import Lever
+
+    _Server.status = 422
+
+    with pytest.raises(ModelServerError):
+        server.predict_levers(sample_input, [Lever()])
+
+    assert [p for p, _ in _Server.seen] == ["/predict/levers"]

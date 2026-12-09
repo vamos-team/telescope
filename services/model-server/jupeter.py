@@ -20,6 +20,15 @@ def pick_device() -> str:
     return "cpu"
 
 
+def _fresh(value: Any) -> Any:
+    """결과를 호출한 쪽이 바꿔도 저장된 값이 변하지 않게 복사한다(numpy는 copy, torch 텐서는 clone)."""
+    for name in ("copy", "clone"):
+        fn = getattr(value, name, None)
+        if callable(fn):
+            return fn()
+    return value
+
+
 class ReusableEmbedder:
     """문장 임베더를 감싼다. `reuse()` 안에서는 같은 문장·옵션의 결과를 다시 계산하지 않고 재사용한다.
     결과 저장소는 ContextVar라 동시에 들어온 다른 요청과 섞이지 않는다. `reuse()` 밖에서는 그대로 통과시킨다."""
@@ -38,7 +47,7 @@ class ReusableEmbedder:
         key = (tuple(texts), tuple(sorted(kwargs.items())))
         if key not in cache:
             cache[key] = self._inner.encode(texts, **kwargs)
-        return cache[key].copy()
+        return _fresh(cache[key])
 
     @contextmanager
     def reuse(self) -> Iterator[None]:

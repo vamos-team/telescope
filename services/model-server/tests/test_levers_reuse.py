@@ -135,3 +135,28 @@ def test_다른_문장이나_옵션이면_다시_계산한다():
         emb.encode(["가"], batch_size=1)
 
     assert len(inner.calls) == 3
+
+
+def test_텐서처럼_clone만_있는_결과도_재사용한다():
+    class Tensorish:
+        def __init__(self, v):
+            self.v = v
+
+        def clone(self):
+            return Tensorish(list(self.v))
+
+    class Inner:
+        calls = 0
+
+        def encode(self, texts, **kwargs):
+            type(self).calls += 1
+            return Tensorish([1.0, 2.0])
+
+    emb = ReusableEmbedder(Inner())
+
+    with emb.reuse():
+        first = emb.encode(["가"])
+        first.v[0] = 99.0
+        second = emb.encode(["가"])
+
+    assert Inner.calls == 1 and second.v == [1.0, 2.0] and second is not first

@@ -22,9 +22,10 @@ GPU_HEALTH_TIMEOUT = 2
 
 
 class ModelServerError(RuntimeError):
-    def __init__(self, message: str, client_error: bool = False) -> None:
+    def __init__(self, message: str, client_error: bool = False, status: int | None = None) -> None:
         super().__init__(message)
         self.client_error = client_error
+        self.status = status
 
 
 class ModelServerClient:
@@ -70,12 +71,19 @@ class ModelServerClient:
         return out.model_copy(update={"model": model})
 
     def predict_levers(self, inp: PredictionInput | dict[str, Any], levers: list[Lever]) -> list[PredictionOutput]:
-        """같은 입력에 레버만 바꾼 예측 여러 개를 한 번에 받는다. 결과는 레버 순서와 같다."""
+        """같은 입력에 레버만 바꾼 예측 여러 개를 한 번에 받는다. 결과는 레버 순서와 같다.
+        서버에 묶음 경로가 없으면(404) 레버마다 `/predict`를 부른다."""
         if not isinstance(inp, PredictionInput):
             inp = PredictionInput.model_validate(inp)
-        body = self._post("/predict/levers", {"input": inp.model_dump(mode="json"),
-                                              "levers": [lever.model_dump(mode="json") for lever in levers]},
-                          PREDICT_TIMEOUT)
+        try:
+            body = self._post("/predict/levers", {"input": inp.model_dump(mode="json"),
+                                                  "levers": [lever.model_dump(mode="json") for lever in levers]},
+                              PREDICT_TIMEOUT)
+        except ModelServerError as e:
+            if e.status != 404:
+                raise
+            # 묶음 경로가 없는 이전 이미지(손으로 띄운 GPU 서버 등)면 레버마다 단건으로 부른다. 결과는 같고 느리다
+            return [self.predict(inp.model_copy(update={"lever": lever})) for lever in levers]
         self.last_device = body.get("device")
         outs = [PredictionOutput.model_validate(o) for o in body["outputs"]]
         if len(outs) != len(levers):
@@ -133,7 +141,8 @@ class ModelServerClient:
                     return json.loads(res.read())
             except urllib.error.HTTPError as e:
                 if e.code < 500:
-                    raise ModelServerError(f"모델 서빙이 요청을 거절했습니다: {path} {e.code}", client_error=True) from e
+                    raise ModelServerError(f"모델 서빙이 요청을 거절했습니다: {path} {e.code}", client_error=True,
+                                       status=e.code) from e
                 last = e
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last = e
