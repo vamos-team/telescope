@@ -33,9 +33,10 @@ def test_register_uses_given_embedder_for_search(env, monkeypatch):
     """질문 생성의 임베더를 넘기면 검색이 그 인스턴스를 쓴다. 등록할 때 모델을 올리지 않는다."""
     seen = {}
     monkeypatch.setattr(reg, "document_search", lambda client, embedder: seen.setdefault("embedder", embedder))
+    monkeypatch.setattr(reg, "document_search_many", lambda client, embedder: seen.setdefault("many", embedder))
     shared = object()
     reg.register(PipelineRegistry(), shared)
-    assert seen["embedder"] is shared
+    assert seen["embedder"] is shared and seen["many"] is shared
 
 
 @pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "RETRIEVAL_SERVICE_BASE_URL", "MODEL_SERVER_URL"])
