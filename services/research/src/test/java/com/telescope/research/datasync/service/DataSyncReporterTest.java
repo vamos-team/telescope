@@ -138,14 +138,15 @@ class DataSyncReporterTest {
         assertThat(reporter.reportMissingToday()).isTrue();
 
         assertThat(slack.sent).singleElement().satisfies(t -> assertThat(t)
-                .startsWith("[적재 기록 없음] 오늘(").contains("마지막 실행: #" + old.getId()));
+                .startsWith("[데이터 적재] 오늘(").contains("예약 적재가 실행된 기록이 없습니다").contains("마지막 실행: #" + old.getId()));
+        assertThat(slack.blocks.getFirst()).hasSize(3);
     }
 
     @Test
     void 실행_기록이_하나도_없어도_알린다() {
         assertThat(reporter.reportMissingToday()).isTrue();
 
-        assertThat(slack.sent).singleElement().satisfies(t -> assertThat(t).contains("지금까지 실행 기록이 없음"));
+        assertThat(slack.sent).singleElement().satisfies(t -> assertThat(t).endsWith("마지막 실행: 없음"));
     }
 
     @Test
@@ -170,6 +171,7 @@ class DataSyncReporterTest {
 
     static class RecordingSlack implements SlackNotifier {
         final List<String> sent = new ArrayList<>();
+        final List<List<java.util.Map<String, Object>>> blocks = new ArrayList<>();
         boolean failNext;
 
         @Override
@@ -179,10 +181,12 @@ class DataSyncReporterTest {
                 throw new IllegalStateException("슬랙 전송 실패");
             }
             sent.add(message.text());
+            blocks.add(message.blocks());
         }
 
         void reset() {
             sent.clear();
+            blocks.clear();
             failNext = false;
         }
     }

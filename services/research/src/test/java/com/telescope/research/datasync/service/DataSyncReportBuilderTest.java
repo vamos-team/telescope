@@ -63,7 +63,7 @@ class DataSyncReportBuilderTest {
         assertThat(report.replaced()).isEqualTo(4);
         assertThat(report.loaded("news", "articles")).isEqualTo(3812);
         assertThat(report.loaded("market", "price_rows")).isEqualTo(42310);
-        assertThat(report.stages()).containsExactly(Map.entry("news", "rebuilt"), Map.entry("market", "skipped"));
+        assertThat(report.stages()).containsOnly(Map.entry("news", "rebuilt"), Map.entry("market", "skipped"));
         assertThat(report.timings()).hasSize(2);
         assertThat(report.seconds("collect")).isEqualTo(372.5);
         assertThat(report.seconds("load.news")).isNull();

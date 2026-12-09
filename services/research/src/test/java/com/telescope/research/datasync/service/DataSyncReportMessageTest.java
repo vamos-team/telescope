@@ -76,7 +76,7 @@ class DataSyncReportMessageTest {
         SlackMessage message = DataSyncReportMessage.format(
                 run(JobStatus.SUCCEEDED, 1384, null, 23L, warnings(List.of(), 0, 0, false, null), null), report());
 
-        assertThat(blockTexts(message, "header")).containsExactly("적재 완료 · 실행 #12 (예약)");
+        assertThat(blockTexts(message, "header")).containsExactly("데이터 적재 완료 · 실행 #12 (예약)");
         assertThat(blockTexts(message, "section")).containsExactly("*소요 시간*\n23분 4초", "*판*\n#23 (활성)",
                 "*재무제표 공시*\n126건 (정정 반영 4)", "*공용 문서*\n214건");
         assertThat(tableTexts(message)).containsExactly(
@@ -88,7 +88,7 @@ class DataSyncReportMessageTest {
                 List.of("시세", "수집 성공", "-", "재작성 · 42,310행 (종목 12개)", "40초", "-"),
                 List.of("정기공시 원문·IR", "2", "102", "재작성 · 문서 214건", "9분 10초", "대기 1"));
         assertThat(blockTexts(message, "context")).containsExactly("*단계 시간* 수집 6분 12초 · 택소노미 3초 · 적재 16분 40초 · 선 20초 · 업로드 8초");
-        assertThat(message.text()).startsWith("적재 완료 · 실행 #12 (예약)").contains("소요 시간: 23분 4초").contains("받은 공용 문서: 214건");
+        assertThat(message.text()).startsWith("데이터 적재 완료 · 실행 #12 (예약)").contains("소요 시간: 23분 4초").contains("받은 공용 문서: 214건");
     }
 
     @Test
@@ -96,7 +96,7 @@ class DataSyncReportMessageTest {
         SlackMessage message = DataSyncReportMessage.format(
                 run(JobStatus.SUCCEEDED, 3723, null, 24L, warnings(List.of("news", "market"), 3, 2, false, null), 5L), report());
 
-        assertThat(blockTexts(message, "header")).containsExactly("적재 완료: 확인 필요 · 실행 #12 (관리자 직접)");
+        assertThat(blockTexts(message, "header")).containsExactly("데이터 적재 완료: 확인 필요 · 실행 #12 (관리자 직접)");
         assertThat(blockTexts(message, "section")).contains("*실패한 단계* news, market\n*원본 글만 넣은 문서* 3건\n*다시 시도 대기* 2건");
         assertThat(blockTexts(message, "section").getFirst()).isEqualTo("*소요 시간*\n1시간 2분 3초");
     }
@@ -110,7 +110,7 @@ class DataSyncReportMessageTest {
         SlackMessage message = DataSyncReportMessage.format(
                 run(JobStatus.SUCCEEDED, 42, null, null, warnings(List.of(), 0, 0, true, DataSyncWarnings.KEPT_UNCHANGED), null), skipped);
 
-        assertThat(blockTexts(message, "header")).containsExactly("적재 완료: 변경 없음 · 실행 #12 (예약)");
+        assertThat(blockTexts(message, "header")).containsExactly("데이터 적재 완료: 변경 없음 · 실행 #12 (예약)");
         assertThat(blockTexts(message, "section")).contains("*판*\n지금 판 유지 (모든 단계의 입력이 지난 판과 같음)");
         assertThat(tableTexts(message).get(1)).containsExactly("재무제표(XBRL)", "0", "134", "건너뜀", "-", "-");
         assertThat(message.text()).contains("지금 판 유지: 모든 단계의 입력이 지난 판과 같음");
@@ -122,7 +122,7 @@ class DataSyncReportMessageTest {
                 run(JobStatus.SUCCEEDED, 610, null, null,
                         warnings(List.of("documents"), 0, 0, true, DataSyncWarnings.KEPT_DOCUMENTS_FAILED), null), null);
 
-        assertThat(blockTexts(message, "header")).containsExactly("적재 주의 · 실행 #12 (예약)");
+        assertThat(blockTexts(message, "header")).containsExactly("데이터 적재 주의 · 실행 #12 (예약)");
         assertThat(message.text()).contains("지금 판 유지: 공시·IR 적재가 모두 실패").contains("실패한 단계 documents");
         assertThat(message.blocks()).noneMatch(b -> "table".equals(b.get("type")));
     }
@@ -142,7 +142,7 @@ class DataSyncReportMessageTest {
                 run(JobStatus.FAILED, 95, "ai 서비스가 아직 지원하지 않는 작업입니다.", null, null, null), null);
         SlackMessage longText = DataSyncReportMessage.format(run(JobStatus.FAILED, 95, "가".repeat(500), null, null, null), null);
 
-        assertThat(blockTexts(shortText, "header")).containsExactly("적재 실패 · 실행 #12 (예약)");
+        assertThat(blockTexts(shortText, "header")).containsExactly("데이터 적재 실패 · 실행 #12 (예약)");
         assertThat(blockTexts(shortText, "section")).contains("*사유*\nai 서비스가 아직 지원하지 않는 작업입니다.");
         assertThat(shortText.text()).contains("사유: ai 서비스가 아직 지원하지 않는 작업입니다.");
         assertThat(longText.text()).contains("사유: " + "가".repeat(300) + "…").doesNotContain("가".repeat(301));

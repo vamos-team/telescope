@@ -2,6 +2,7 @@ package com.telescope.research.datasync.service;
 
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.repository.DataSyncRunRepository;
+import com.telescope.research.infra.slack.SlackMessage;
 import com.telescope.research.infra.slack.SlackNotifier;
 import com.telescope.research.job.entity.JobStatus;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -67,10 +69,17 @@ public class DataSyncReporter {
         if (latest.isPresent() && !latest.get().getCreatedAt().toLocalDate().isBefore(today)) {
             return false;
         }
-        String last = latest.map(r -> "마지막 실행: #" + r.getId() + " (" + r.getCreatedAt().format(LAST_RUN) + ")")
-                .orElse("지금까지 실행 기록이 없음");
+        String last = latest.map(r -> "#" + r.getId() + " (" + r.getCreatedAt().format(LAST_RUN) + ")").orElse("없음");
+        String todayText = today.format(TODAY);
         try {
-            notifier.send("[적재 기록 없음] 오늘(" + today.format(TODAY) + ") 적재 실행 기록이 없습니다. 스케줄러가 돌지 않았는지 확인해 주세요.\n" + last);
+            notifier.send(new SlackMessage(
+                    "[데이터 적재] 오늘(" + todayText + ") 예약 적재가 실행된 기록이 없습니다. 마지막 실행: " + last,
+                    List.of(Map.of("type", "header", "text", Map.of("type", "plain_text", "text", "데이터 적재 기록 없음")),
+                            Map.of("type", "section", "text", Map.of("type", "mrkdwn", "text",
+                                    "오늘(" + todayText + ") 매일 03:00 예약 적재(DART 공시·뉴스·시세를 받아 새 판을 만드는 작업)가 "
+                                            + "실행된 기록이 없습니다. research 서버의 스케줄러가 돌지 않았는지 확인해 주세요.")),
+                            Map.of("type", "section", "fields", List.of(
+                                    Map.of("type", "mrkdwn", "text", "*마지막 실행*\n" + last))))));
             return true;
         } catch (RuntimeException e) {
             log.warn("적재 기록 없음 슬랙 알림 실패: reason={}", e.getClass().getSimpleName());

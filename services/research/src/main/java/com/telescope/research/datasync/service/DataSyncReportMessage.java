@@ -92,15 +92,15 @@ final class DataSyncReportMessage {
 
     private static String title(DataSyncRunResponse run) {
         if (run.status() == JobStatus.FAILED) {
-            return "적재 실패";
+            return "데이터 적재 실패";
         }
         DataSyncWarnings warnings = run.warnings();
         if (warnings != null && warnings.versionKept()) {
-            return DataSyncWarnings.KEPT_UNCHANGED.equals(warnings.keptReason()) ? "적재 완료: 변경 없음" : "적재 주의";
+            return DataSyncWarnings.KEPT_UNCHANGED.equals(warnings.keptReason()) ? "데이터 적재 완료: 변경 없음" : "데이터 적재 주의";
         }
         boolean needsCheck = warnings != null
                 && (!warnings.failedSteps().isEmpty() || !warnings.notReadyDocuments().isEmpty());
-        return needsCheck ? "적재 완료: 확인 필요" : "적재 완료";
+        return needsCheck ? "데이터 적재 완료: 확인 필요" : "데이터 적재 완료";
     }
 
     private static String versionLine(DataSyncRunResponse run) {
