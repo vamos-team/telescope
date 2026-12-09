@@ -7,7 +7,7 @@
 // 차트는 대시보드 차트와 같은 SVG 글자 · 격자 클래스(svg.dchart)를 쓰고 새 차트 라이브러리를 쓰지 않는다.
 import { computed } from "vue";
 import {
-  ANALYST_VIEW_DISCLAIMER, DIRECTION_FAN_ORDER, DIRECTION_LABEL, directionHeadline, fanLabel, missingText, OPINION_BAR_ORDER, OPINION_LABEL,
+  ANALYST_VIEW_DISCLAIMER, ANALYST_VIEW_DISCLAIMER_ANNUAL, DIRECTION_FAN_ORDER, DIRECTION_LABEL, directionHeadline, fanLabel, missingText, OPINION_BAR_ORDER, OPINION_LABEL,
   opinionHeadline, percent, pricePoints, priceText, type AnalystViewRun, type Direction,
 } from "./analystView";
 import { bodyBlocks, type SummaryCite } from "./summaryCard";
@@ -18,7 +18,7 @@ const emit = defineEmits<{ focus: [cite: SummaryCite] }>();
 
 // 투자의견 막대: 그림 폭 340 · 높이 150, 막대 영역 x 8~286, y 22~116, 오른쪽에 0 · 50 · 100% 축
 const BAR = { w: 340, h: 150, x0: 8, x1: 286, top: 22, base: 116 };
-const opHead = computed(() => opinionHeadline(props.run.opinion));
+const opHead = computed(() => opinionHeadline(props.run.opinion, !!props.run.annual));
 const bars = computed(() => {
   const gw = (BAR.x1 - BAR.x0) / OPINION_BAR_ORDER.length, bw = 34;
   return OPINION_BAR_ORDER.map((k, i) => {
@@ -116,6 +116,7 @@ const missing = computed(() => missingText(props.run.missingInputs));
       <p v-else class="docrep-p"><SummaryParts :segs="b.segs" :alive="alive" @focus="(c) => emit('focus', c)" /></p>
     </template>
     <p v-if="missing" class="av-note">{{ missing }}</p>
-    <p class="av-note">{{ ANALYST_VIEW_DISCLAIMER }}</p>
+    <!-- 연간 결과는 카드를 고르지 않았으므로 "고른 자료 기준"을 빼고 표기한다 -->
+    <p class="av-note">{{ run.annual ? ANALYST_VIEW_DISCLAIMER_ANNUAL : ANALYST_VIEW_DISCLAIMER }}</p>
   </article>
 </template>

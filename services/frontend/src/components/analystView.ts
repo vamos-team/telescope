@@ -12,6 +12,8 @@ export const OPINION_LABEL: Record<Opinion, string> = { BUY: "매수", HOLD: "�
 export const DIRECTION_LABEL: Record<Direction, string> = { UP: "상향", KEEP: "유지", DOWN: "하향" };
 /** 카드에 늘 보이는 표기(#656에서 문구 확정). */
 export const ANALYST_VIEW_DISCLAIMER = "고른 자료 기준 모델 추정이며 투자 권유가 아닙니다.";
+/** 둘러보기 연간 인사이트(카드를 고르지 않은 결과)의 표기 */
+export const ANALYST_VIEW_DISCLAIMER_ANNUAL = "모델 추정이며 투자 권유가 아닙니다.";
 
 export interface LabelProbs<L extends string> { label: L; probs: Partial<Record<L, number>> }
 /** 애널리스트 의견 실행 결과 하나(GET /api/v1/analyst-views/{id}를 화면 모양으로 맞춘 것). 고치지 않고 실행마다 쌓인다. */
@@ -121,9 +123,10 @@ export const DIRECTION_FAN_ORDER: readonly Direction[] = ["UP", "KEEP", "DOWN"];
 /** 머리 문장: 앞말 · 색으로 칠할 핵심 말 · 뒷말. tone은 핵심 말의 색(매수 · 상향 빨강, 매도 · 하향 파랑, 나머지는 진한 글자, 한국 시장 관례). */
 export interface Headline { pre: string; key: string; post: string; tone: "up" | "down" | "flat" }
 
-export function opinionHeadline(v: LabelProbs<Opinion> | null): Headline {
+/** @param annual 둘러보기 연간 결과(고른 카드가 없음)면 "고른 자료로"를 빼고 말한다 */
+export function opinionHeadline(v: LabelProbs<Opinion> | null, annual = false): Headline {
   if (!v) return { pre: "모델이 추정한 투자의견이 없어요", key: "", post: ".", tone: "flat" };
-  return { pre: "고른 자료로 모델이 추정한 투자의견은 ", key: OPINION_LABEL[v.label], post: `${copula(OPINION_LABEL[v.label])}(확률 ${percent(v.probs[v.label])}%).`,
+  return { pre: annual ? "모델이 추정한 투자의견은 " : "고른 자료로 모델이 추정한 투자의견은 ", key: OPINION_LABEL[v.label], post: `${copula(OPINION_LABEL[v.label])}(확률 ${percent(v.probs[v.label])}%).`,
     tone: v.label === "BUY" ? "up" : v.label === "SELL" ? "down" : "flat" };
 }
 

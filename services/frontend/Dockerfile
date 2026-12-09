@@ -22,11 +22,11 @@ ENV VITE_EVALUATION_SYNC=$VITE_EVALUATION_SYNC
 ARG VITE_PROMPT_SYNC=server
 ENV VITE_PROMPT_SYNC=$VITE_PROMPT_SYNC
 # 캔버스 AI 요약(#628)도 서버(research 요약 API #630, 요약 Agent #627)로 보낸다.
-# 끄려면 --build-arg VITE_SUMMARY_SYNC=local(서버 캔버스에서 [요약하기] 버튼은 보이지만 비활성이고 툴팁으로 "준비 중"이라고 알린다)
+# 끄려면 --build-arg VITE_SUMMARY_SYNC=local(서버 캔버스에서 하단 중앙바 [요약] 버튼은 보이지만 비활성이고 툴팁으로 "준비 중"이라고 알린다)
 ARG VITE_SUMMARY_SYNC=server
 ENV VITE_SUMMARY_SYNC=$VITE_SUMMARY_SYNC
-# 캔버스 애널리스트 의견(#658)도 서버(research 애널리스트 의견 API #657, 애널리스트 Agent #659)로 보낸다.
-# 끄려면 --build-arg VITE_ANALYST_VIEW_SYNC=local([애널리스트 의견] 버튼은 보이지만 비활성이고 툴팁으로 "준비 중"이라고 알린다)
+# 캔버스 애널리스트 Agent 카드(#658)도 서버(research 애널리스트 Agent API #657, 애널리스트 Agent #659)로 보낸다.
+# 끄려면 --build-arg VITE_ANALYST_VIEW_SYNC=local([애널리스트] 버튼은 보이지만 비활성이고 툴팁으로 "준비 중"이라고 알린다)
 ARG VITE_ANALYST_VIEW_SYNC=server
 ENV VITE_ANALYST_VIEW_SYNC=$VITE_ANALYST_VIEW_SYNC
 RUN npm run build

@@ -24,7 +24,8 @@ export function toSummaryRun(r: ServerSummaryResponse): SummaryRun {
   const body = s?.body?.trim() ? s.body : claims.map((c) => [c.text, ...(c.cites ?? [])].join(" ")).join("\n\n");
   return {
     id: String(r.id),
-    legacy: claims.length > 0,
+    // schemaVersion이 오면 그것으로(2 미만이면 예전 형식), 없으면 주장 유무로 가린다
+    legacy: typeof r.result?.schemaVersion === "number" ? r.result.schemaVersion < 2 : claims.length > 0,
     asOfDate: r.asOfDate ?? null,
     selectedCardIds: r.selectedCardIds ?? [],
     // 서버 카드 모양을 화면 카드로 바꾼 뒤 같은 함수로 근거 내용만 남겨, 지금 카드와 같은 기준으로 견준다
