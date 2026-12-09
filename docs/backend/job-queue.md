@@ -380,8 +380,9 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 | 고칠 곳 | 바꿀 것 | 담당 |
 |---|---|---|
 | gp3 볼륨 한도 | 2개 추가(브로커당 1개, 지금 브로커와 같은 5GiB) | infra(클라우드 담당자에게 요청) |
-| `infra/k8s/kafka.yaml` | `replicas: 3`. `KAFKA_NODE_ID`를 파드 순번으로(고정값 `"1"` 대신). `KAFKA_CONTROLLER_QUORUM_VOTERS`에 세 대(`1@kafka-0.kafka:9093,2@kafka-1.kafka:9093,3@kafka-2.kafka:9093`). `KAFKA_ADVERTISED_LISTENERS`를 파드마다 자기 주소(`kafka-N.kafka:9092`)로(지금은 Service 이름 하나). 내부 토픽 복제(`KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR`, `KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR`)를 3, `KAFKA_TRANSACTION_STATE_LOG_MIN_ISR`를 2로. 브로커 기본 `min.insync.replicas=2` | infra |
+| `infra/k8s/kafka.yaml` | `replicas: 3`. `KAFKA_NODE_ID`를 **파드 순번 + 1**로(고정값 `"1"` 대신, `kafka-0`→1·`kafka-1`→2·`kafka-2`→3). `KAFKA_CONTROLLER_QUORUM_VOTERS`에 세 대(`1@kafka-0.kafka:9093,2@kafka-1.kafka:9093,3@kafka-2.kafka:9093`). 노드 ID가 쿼럼 목록에 없으면 컨트롤러가 기동하지 않으므로 둘을 맞춘다(지금 `kafka-0`의 ID 1도 그대로 유지된다). `KAFKA_ADVERTISED_LISTENERS`를 파드마다 자기 주소(`kafka-N.kafka:9092`)로(지금은 Service 이름 하나). 내부 토픽 복제(`KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR`, `KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR`)를 3, `KAFKA_TRANSACTION_STATE_LOG_MIN_ISR`를 2로. 브로커 기본 `min.insync.replicas=2` | infra |
 | `infra/k8s/kafka-topics.yaml` | 토픽마다 `--replication-factor 3 --config min.insync.replicas=2`. 이미 만든 토픽은 `--if-not-exists`라 바뀌지 않으므로, 복제본을 늘리는 재할당(`kafka-reassign-partitions.sh`)을 따로 한 번 돌린다 | infra |
+| 내부 토픽 | `__consumer_offsets`(소비자 그룹 커밋 위치)와, 있으면 `__transaction_state`도 복제본 3으로 재할당하고 `kafka-topics.sh --describe`로 확인한다. 위 내부 토픽 복제 설정은 **새로 만들 때만** 쓰여 이미 있는 내부 토픽은 복제본 1로 남는다. 남으면 원래 브로커가 멈췄을 때 소비자 그룹이 커밋·진행하지 못한다 | infra |
 | `infra/kafka.md` | "단일 브로커·복제 1" 설명 | infra |
 | 서비스 설정 `KAFKA_BOOTSTRAP_SERVERS` | 그대로 `kafka:9092`(헤드리스 Service)여도 접속된다. 처음 접속이 한 브로커에 몰리지 않게 하려면 `kafka-0.kafka:9092,kafka-1.kafka:9092,kafka-2.kafka:9092`로 적는다 | infra(매니페스트 환경변수) |
 | 앱 코드 | 바꿀 것 없음. 프로듀서는 이미 `acks=all`·멱등이라(backend-common `KafkaEventAutoConfiguration`, job-shell 프로듀서도 같게) 복제본이 늘면 그대로 "사본 2개 이상에 쓰인 뒤 성공"이 된다 | — |
