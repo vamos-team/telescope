@@ -400,7 +400,7 @@ READY = {"documentKey": "dart:20260515000123", "docVersion": "dart:2026051500012
          "docType": "DART", "title": "분기보고서", "publishedDate": "2026-05-15", "validTo": None, "sha256": "ab" * 32,
          "parseStatus": "parsed", "ready": True, "reason": None, "chunks": 3, "units": 1, "storedChunks": 3,
          "storedUnits": 1, "sourceFile": "dart/00159023/20260515000123_11013.zip", "docJson": "versions/dart_x.json",
-         "units_detail": "not forwarded"}
+         "summary": "요약", "summaryVersion": "s1", "units_detail": "not forwarded"}
 
 
 def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path):
@@ -420,6 +420,7 @@ def test_document_list_and_embed_are_forwarded_with_relative_locations(tmp_path)
     assert result["documentList"][0]["sourceFile"] == READY["sourceFile"]
     assert result["documentList"][0]["docJson"] == "versions/dart_x.json"
     assert "units_detail" not in result["documentList"][0]
+    assert (result["documentList"][0]["summary"], result["documentList"][0]["summaryVersion"]) == ("요약", "s1")
     # 절대 경로·상위 폴더는 넘기지 않는다
     assert result["documentList"][1]["sourceFile"] is None and result["documentList"][1]["docJson"] is None
     assert "/work/raw" not in str(result)

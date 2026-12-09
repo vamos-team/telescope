@@ -162,7 +162,7 @@ def _document_warnings(stats: dict) -> dict:
 # backend가 실행 이력에 추적용으로만 남긴다
 DOCUMENT_FIELDS = ("documentKey", "docVersion", "corpCode", "docType", "title", "publishedDate", "validTo", "sha256",
                    "sourceFile", "docJson", "parseStatus", "ready", "reason", "chunks", "units", "storedChunks",
-                   "storedUnits")
+                   "storedUnits", "summary", "summaryVersion")
 PATH_FIELDS = ("sourceFile", "docJson")
 
 

@@ -42,12 +42,12 @@ public record DocumentResponse(
     private static final String DART_VIEWER = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 
     /** 공용 문서(공시·IR)의 버전을 응답으로 바꾼다. 저장한 요약·수치·태그가 없어 비워 둔다. */
-    public static DocumentResponse publicOf(DocumentVersion version) {
+    public static DocumentResponse publicOf(DocumentVersion version, String summary) {
         String documentKey = version.getDocument().getDocumentKey();
         return new DocumentResponse(version.getDocument().getId(),
                 version.getDocument().getDocumentType().toLowerCase(Locale.ROOT), version.getDocument().getCompany(),
                 version.getDocument().getTitle(), version.getSource(), version.getPublishedDate(),
-                null, List.of(), List.of(), originalUrl(documentKey), false, documentKey);
+                summary, List.of(), List.of(), originalUrl(documentKey), false, documentKey);
     }
 
     /** DART 공시의 원문 주소. 문서 키에 접수번호가 있는 공시 원문·잠정실적만 있고, IR은 주소를 저장하지 않아 빈 값이다(#399). */

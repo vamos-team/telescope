@@ -8,7 +8,9 @@ import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.repository.DataVersionRepository;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.DocumentListItem;
+import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.dto.PublicDocument;
+import com.telescope.research.document.repository.DocumentSummaryRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,7 @@ class PublicDocumentListServiceTest {
 
     @Autowired PublicDocumentRegistrar registrar;
     @Autowired DocumentVersionRepository versionRepository;
+    @Autowired DocumentSummaryRepository summaryRepository;
     @Autowired DataVersionRepository dataVersionRepository;
     @Autowired JdbcTemplate jdbc;
 
@@ -51,7 +54,7 @@ class PublicDocumentListServiceTest {
     void setUp() {
         DataSyncService dataSync = Mockito.mock(DataSyncService.class);
         Mockito.when(dataSync.activeVersion()).thenAnswer(call -> dataVersionRepository.findByActiveTrue());
-        service = new PublicDocumentListService(dataSync, versionRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
+        service = new PublicDocumentListService(dataSync, versionRepository, summaryRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
         jdbc.update("update app.data_version set is_active = false");
         jobId = job();
         active = dataVersion();
@@ -69,6 +72,17 @@ class PublicDocumentListServiceTest {
         assertThat(items).allSatisfy(i -> assertThat(i.why()).isEmpty());
         assertThat(items.getFirst().doc().publisher()).isEqualTo("DART 전자공시");
         assertThat(items.getFirst().doc().uploaded()).isFalse();
+    }
+
+    @Test
+    void 요약이_있는_문서는_가장_최근_요약을_함께_돌려준다() {
+        for (String version : List.of("s1", "s2")) {
+            registrar.register(jobId, List.of(new PublicDocument("dart:skt-q3", "dart:skt-q3@f1", "SKT", "DART",
+                    "분기보고서 (2026.09)", LocalDate.parse("2026-11-16"), null, null, "요약 " + version, version)));
+        }
+
+        assertThat(service.list(List.of("dart"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summary()).containsExactly("요약 s2");
+        assertThat(service.list(List.of("ir"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summary()).containsOnlyNulls();
     }
 
     @Test
@@ -138,7 +152,7 @@ class PublicDocumentListServiceTest {
     private void add(Long dataVersionId, String key, String type, String company, String title, String published, String validTo) {
         LocalDate until = validTo == null ? null : LocalDate.parse(validTo);
         Long versionId = registrar.register(jobId, List.of(new PublicDocument(
-                key, key + "@f1", company, type, title, LocalDate.parse(published), until, null))).getFirst().documentVersionId();
+                key, key + "@f1", company, type, title, LocalDate.parse(published), until, null, null, null))).getFirst().documentVersionId();
         versionRepository.flush();
         jdbc.update("insert into app.data_version_document (data_version_id, document_version_id, valid_to) values (?, ?, ?)",
                 dataVersionId, versionId, until);

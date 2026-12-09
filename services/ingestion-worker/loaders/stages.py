@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 from collectors import dart_disclosure, naver_news, news_pages
-from loaders import disclosures, ir_documents, market, news, repair
+from loaders import disclosures, ir_documents, market, news, repair, summaries
 from loaders.dart_documents import RULE_VERSION
 from loaders.ir_documents import CHUNK_RULE, IR_CORPS
 from loaders.statements.store import LOADER_VERSION
@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 STAGES = ("financials", "prelim", "market", "news", "disclosures", "documents")
 RULES = {"financials": "financials-1", "prelim": "prelim-1", "market": "market-1", "news": "news-1",
-         "disclosures": "disclosures-1", "documents": "documents-1"}
+         "disclosures": "disclosures-1", "documents": "documents-2"}
 UNCLEAN = "!"
 MARKERS = {"financials": "stmt.report", "prelim": "main.prelim_filing", "market": "market.company",
            "news": "news.article", "disclosures": "disc.filing", "documents": "doc.doc_table"}
@@ -84,6 +84,7 @@ def fingerprints(raw_dir, corps: list[str], taxonomy_dir, model: str) -> dict[st
                              _files(raw_dir, [f"{dart_disclosure.SOURCE}/{c}/*" for c in corps]
                                     + ["dart_prelim/*/*", "dart_company/*/*"], cache))
     documents = _digest(RULES["documents"], PARSER_VERSION, ENCODER_VERSION, CHUNK_RULE, RULE_VERSION, embed, corps,
+                        summaries.fingerprint(ir_documents._env("OPENAI_API_KEY")),
                         financials,
                         _files(raw_dir, [f"ir/{c}/*" for c in corps if c in IR_CORPS]
                                + [f"dart_document/{c}/*" for c in corps] + ["dart_prelim/*/*"], cache),

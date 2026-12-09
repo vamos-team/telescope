@@ -175,7 +175,7 @@
 |---|---|---|
 | 배포된 ingestion-worker의 자료 준비가 가짜 모드 | 지금 올리면 가짜 결과가 저장되어 카드의 요약·수치가 비어 있다 | 자료 준비 함수(ai)가 나온 뒤 실제 모드로 바꾼다(10장) |
 | 업로드 원본·결과를 지우는 길이 없다 | S3와 DB에 계속 쌓인다 | 문서 보관·삭제 정책(루트 `AGENTS.md` 7장) |
-| 공용 문서의 요약·수치·태그가 비어 있다 | `GET /documents/{id}`는 종류·회사·제목·발행처·발행일·원문 주소(`url`)·문서 키(`documentKey`)는 돌려주지만, 자료 준비 결과가 없어 요약(`summary`)·수치(`figures`)·태그(`tags`)는 비어 있다 | 원문은 `GET /documents/{id}/units`로 읽는다(`filing.md`) |
+| 공용 문서의 요약·수치·태그가 비어 있다 | `GET /documents/{id}`는 종류·회사·제목·발행처·발행일·원문 주소(`url`)·문서 키(`documentKey`)는 돌려주지만, 자료 준비 결과가 없어 수치(`figures`)·태그(`tags`)는 비어 있다. 요약(`summary`)은 적재가 만든 공시 원문에만 있다 | 원문은 `GET /documents/{id}/units`로 읽는다(`filing.md`) |
 
 ## 6. 테스트
 
@@ -311,7 +311,7 @@ agent는 이 값을 `X-Scope-Allowed-Document-Keys: 88=dart:…@…`, `X-Scope-E
 
 | 위치 | 필드 |
 |---|---|
-| 적재 결과(job-shell → research) | `embed`, `documentList[]`(`documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`, `sha256`, `sourceFile`, `docJson`, `parseStatus`, `ready`, `reason`, 개수들). 위치는 각각 `raw/`·`documents/` 기준 상대 경로만 |
+| 적재 결과(job-shell → research) | `embed`, `documentList[]`(`documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`, `sha256`, `sourceFile`, `docJson`, `parseStatus`, `ready`, `reason`, 개수들, 공시 원문의 `summary`·`summaryVersion`). 위치는 각각 `raw/`·`documents/` 기준 상대 경로만 |
 | 관리자 적재 이력 `warnings` | `notReadyDocuments: [{ documentKey, docVersion, docType, reason }]` 추가(이전 이력은 빈 목록) |
 | `data_sync_run.documents`(DB만) | 받은 목록 전체(위치 포함). API에는 싣지 않는다 |
 | 분석·질문 생성 요청(research → job-shell) | `dataVersion.embed`, `allowedDocuments[].docVersion`(업로드 문서는 `null`) |

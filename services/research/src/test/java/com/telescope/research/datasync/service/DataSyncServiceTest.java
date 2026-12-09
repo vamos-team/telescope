@@ -104,6 +104,7 @@ class DataSyncServiceTest {
         ai.reset();
         // 테스트끼리 "가장 최근 실행"이 섞이지 않게 비운다(외래 키 순서대로)
         jdbc.update("delete from app.data_version_document");
+        jdbc.update("delete from app.document_summary");
         jdbc.update("delete from app.document_version where doc_version is not null");
         jdbc.update("delete from app.document where document_key is not null");
         jdbc.update("delete from app.data_version");
@@ -638,6 +639,22 @@ class DataSyncServiceTest {
         assertThat(members).containsKey(changed.getId()).hasSize(2);
         assertThat(jdbc.queryForObject("select count(*) from app.document where document_key is not null", Integer.class))
                 .isEqualTo(2);
+    }
+
+    @Test
+    void 요약은_이미_등록한_내용_버전에도_붙고_같은_요약_버전은_한_번만_쌓인다() {
+        Map<String, Object> plain = document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true);
+        Map<String, Object> first = with(with(plain, "summary", "첫 요약"), "summaryVersion", "s1");
+        Map<String, Object> second = with(with(plain, "summary", "새 요약"), "summaryVersion", "s2");
+
+        for (Map<String, Object> item : List.of(plain, first, first, second)) {
+            service.start(admin);
+            ai.status = withDocuments("duckdb/finance-1.duckdb", "m@c1", List.of(item));
+            service.pollUnfinished();
+        }
+
+        assertThat(jdbc.queryForList("select summary from app.document_summary order by id", String.class))
+                .containsExactly("첫 요약", "새 요약");
     }
 
     @Test
