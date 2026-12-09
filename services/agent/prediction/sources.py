@@ -32,6 +32,7 @@ TOP_K = 8
 MAX_QUERIES = 12
 MAX_TABLES = 8
 MAX_TABLE_ROWS = 40
+TABLE_SKIP_CODES = ("TABLE_NOT_FOUND", "DOCUMENT_NOT_ALLOWED")
 # 문장으로 보지 않는 짧은 조각(쪽 번호, 단위 표시 등)
 MIN_SENTENCE_CHARS = 8
 # 문서 종류(적재의 doc_type) → 모델 문장 종류. 없는 종류(DART, PRELIM 등)는 모델에 넣지 않는다
@@ -261,9 +262,14 @@ def make_doc_source(
             # IR 표(모델 입력)를 먼저, 공시 표(주석 등, 인용만)를 뒤에 연다
             table_ids = list(dict.fromkeys(
                 t for kind in TABLE_SOURCE for h in hits.values() if h.get("doc_type") == kind
-                for t in h.get("table_ids") or []))
-            tables = [await call("get_document_table", {"table_id": t, "max_rows": MAX_TABLE_ROWS})
-                      for t in table_ids[:MAX_TABLES]]
+                for t in h.get("table_ids") or [] if "#" in t))
+            tables = []
+            for t in table_ids[:MAX_TABLES]:
+                try:
+                    tables.append(await call("get_document_table", {"table_id": t, "max_rows": MAX_TABLE_ROWS}))
+                except RetrievalError as e:
+                    if e.code not in TABLE_SKIP_CODES:
+                        raise
             return list(hits.values()), tables
 
         hits, tables = _run(client, ctx, work)

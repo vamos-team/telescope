@@ -423,7 +423,7 @@ def _open_tables(client: RetrievalClient, ctx: JobContext, hits: list[Any], dead
     """
     out: dict[str, dict[str, Any]] = {}
     for tid in list(dict.fromkeys(t for h in hits if isinstance(h, dict) and h.get("doc_type") in DOC_SOURCE
-                                  for t in _table_ids(h)))[:MAX_TABLES_PER_SEARCH]:
+                                  for t in _table_ids(h) if "#" in t))[:MAX_TABLES_PER_SEARCH]:
         args = {"table_id": tid, "max_rows": MAX_TABLE_ROWS}
         try:
             if deadline_at is not None:

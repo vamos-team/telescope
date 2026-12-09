@@ -140,3 +140,10 @@ def test_disclosure_text_is_cross_evidence_but_not_disclosure_number():
     c = claim(result, "m1.0")
     assert {e["cite"]: e["source"] for e in c["evidence"]} == {"[doc:60]": "공시", "[doc:41]": "IR"}
     assert (c["verdict"], c["basis"]) == ("보통", "fact")  # 코드가 충분을 보통으로 낮춘다
+
+
+def test_filing_table_ids_are_not_opened_and_do_not_take_the_cap():
+    filing = [f"20260310000412:D21000{i}" for i in range(MAX_TABLES_PER_SEARCH)]
+    client = Client([hit(table_ids=[*filing, TID])])
+    search(client)
+    assert [a["table_id"] for t, a in client.calls if t == "get_document_table"] == [TID]
