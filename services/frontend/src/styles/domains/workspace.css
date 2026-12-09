@@ -194,39 +194,23 @@
   box-shadow: 0 0 0 1px var(--brand-primary-text), var(--card-shadow);
 }
 
-/* 카드 색 힌트(#689, #560 결정은 유지하고 얇은 윗 힌트만 더함): 카드 맨 위에 그 카드 색(--k, primitives.css [data-k]) 3px 힌트, 고른 카드 링도 그 카드 색.
- * 힌트의 윗 테두리 줄과 모서리 곡선(위 12px)은 카드 배경 그림(테두리 박스 맨 위, 윗 테두리는 투명. 머리가 덮는 안쪽은 보이지 않고 모서리 곡선 테두리 줄만 색이 남는다)이고 나머지 2px은 아래 ::before라 모서리 곡선과 한 겹으로 이어져 틈이 없다.
- * 평소 회색 테두리는 박스 바깥 1px 링(box-shadow)으로 그려 힌트 곡선과 따로 놀지 않게 한다 */
+/* 카드 색 힌트(#689, #560 결정은 유지하고 얇은 윗 힌트만 더함): 카드 윗 테두리만 3px로 그 카드 색(--k, primitives.css [data-k]), 나머지 테두리는 그대로 1px 회색.
+ * 진짜 테두리라 둥근 모서리에서 브라우저가 한 곡선으로 이어 그리고(덧그림 · 따로 깐 층 없음) 머리(sticky)가 가리지도 않는다. 고른 카드 링도 그 카드 색 */
 .cview .vue-flow__node .card[data-k] {
-  position: relative;
-  border-color: transparent;
-  box-shadow: 0 0 0 1px var(--wts-card-border), var(--card-shadow);
-  background: linear-gradient(var(--k), var(--k)) 0 0 / 100% 12px no-repeat, var(--card-bg);
-  background-origin: border-box, padding-box;
-  background-clip: border-box, border-box;
+  border-width: 3px 1px 1px;
+  border-top-color: var(--k);
 }
 
-.cview .card[data-k]::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: var(--k);
-  z-index: 3;
-  pointer-events: none;
-}
-
-/* 고른 · 강조한 카드: 링이 그 카드 색 */
+/* 고른 · 강조한 카드: 테두리 전체 + 링이 그 카드 색 */
 .cview .vue-flow__node:is(.act, .picked) .card[data-k],
 .cview .vue-flow__node .card[data-k].focus {
   border-color: var(--k);
   box-shadow: 0 0 0 1px var(--k), var(--card-shadow);
 }
 
-/* AI 카드의 은은한 노란 글로우 테두리도 박스 바깥 링으로(고르지 않았을 때) */
+/* AI 카드의 노란 글로우 테두리(고르지 않았을 때)에서도 윗 테두리는 카드 색 */
 .cview .vue-flow__node:not(.act):not(.picked) .card[data-k]:is(.summary, .analyst):not(.focus) {
-  border-color: transparent;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-accent-ai-glow) 38%, var(--wts-card-border)), var(--card-shadow);
+  border-top-color: var(--k);
 }
 
 .lp .ly.on,
