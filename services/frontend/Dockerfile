@@ -21,6 +21,10 @@ ENV VITE_EVALUATION_SYNC=$VITE_EVALUATION_SYNC
 # 끄려면 --build-arg VITE_PROMPT_SYNC=local(서버 캔버스에서는 입력창이 꺼지고 목업 저장은 막힌다)
 ARG VITE_PROMPT_SYNC=server
 ENV VITE_PROMPT_SYNC=$VITE_PROMPT_SYNC
+# 캔버스 AI 정리(#628)도 서버(research 정리 API #630, 정리 에이전트 #627)로 보낸다.
+# 끄려면 --build-arg VITE_SUMMARY_SYNC=local(서버 캔버스에서 AI 정리 버튼은 보이지만 누르면 "준비 중" 안내만 뜬다)
+ARG VITE_SUMMARY_SYNC=server
+ENV VITE_SUMMARY_SYNC=$VITE_SUMMARY_SYNC
 RUN npm run build
 
 FROM nginx:1.27-alpine

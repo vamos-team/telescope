@@ -30,6 +30,7 @@ export function defaultCardSize(kind?: string): CardSize {
   if (kind === "dash") return { width: 640, height: 360 };
   if (kind === "compare" || kind === "chart") return { width: 460, height: 300 };
   if (kind === "memo") return { width: 280, height: 180 };
+  if (kind === "summary") return { width: 380, height: 320 };
   return { width: 420, height: 300 };
 }
 
