@@ -378,6 +378,6 @@ describe("AI 카드 표시와 토큰", () => {
     expect(appSource).toContain('summary: !SUMMARY_ENABLED ? "AI 요약은 준비 중이에요"');
     expect(appSource).toContain('analyst: !ANALYST_VIEW_ENABLED ? "애널리스트 Agent는 준비 중이에요"');
     // 비활성 버튼은 눌러도 실행하지 않는다(실행 함수도 한 번 더 막는다. 다시 생성은 고른 카드와 상관없다)
-    expect(appSource).toContain('if (!regen.value && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;');
+    expect(appSource).toContain('if (!rg && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;');
   });
 });

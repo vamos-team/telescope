@@ -49,7 +49,7 @@ it("AI 카드 실행은 캔버스 저장을 먼저 확인하고, 서버가 거�
   expect(appSource).toMatch(/const synced = await cv\.flush\(\);\s*if \(!stillSame\(\)\) return;\s*if \(!synced\) \{ agentFeedback\.value = [^\n]*return; \}[\s\S]*?await requestSummary\([\s\S]*?await requestAnalystView\(/);
   // 4xx로 버려진 묶음은 다시 보내도 저장되지 않는다: 서버 상태로 되돌리고 실패 안내를 유지한다
   expect(appSource).toMatch(/const rejected = cv\.rejectedSeq;\s*const saved = await cv\.flush\(\);\s*if \(cv\.rejectedSeq === rejected\) return saved \? "ok" : "retry";\s*await cv\.reloadFromServer\(\);\s*return "rejected";/);
-  expect(appSource).toContain('if (saved === "rejected") { regen.value = null; agentFeedback.value = { kind: "error", text: aiRejected(kind) }; return; }');
+  expect(appSource).toContain('if (saved === "rejected") { lastAi = { kind, company, regen: r }; agentFeedback.value = { kind: "error", text: aiRejected(kind) }; return; }');
   expect(appSource).toContain('else if (saved === "rejected") { aiSaveFailed.value = null; agentFeedback.value = { kind: "error", text: aiRejected(f.kind) }; }');
   expect(appSource).toContain("for (const id of alive) cv.addLink(id, cardId);");
   // 같은 실행을 가리키는 카드가 이미 있으면 새로 놓지 않는다(중복 실행 응답)

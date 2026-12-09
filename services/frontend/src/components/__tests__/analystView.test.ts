@@ -209,7 +209,7 @@ describe("pre-PR 리뷰 반영(#658)", () => {
     const start = appSource.slice(appSource.indexOf("function startAgent("), appSource.indexOf("function confirmAgentNote("));
     // 연동 스위치 검사가 regen 예외보다 먼저 온다
     expect(start.indexOf("if (!agentEnabled(kind))")).toBeGreaterThan(0);
-    expect(start.indexOf("if (!agentEnabled(kind))")).toBeLessThan(start.indexOf("if (!regen.value && agentActions"));
+    expect(start.indexOf("if (!agentEnabled(kind))")).toBeLessThan(start.indexOf("if (!rg && agentActions"));
     expect(appSource).toContain('const agentEnabled = (kind: AiKind) => (kind === "summary" ? SUMMARY_ENABLED : ANALYST_VIEW_ENABLED);');
     expect(appSource).toContain("if (agentBusy.value || !cv.canEdit || !agentEnabled(kind) ||");
     const regen = appSource.slice(appSource.indexOf("function regenerateAi("), appSource.indexOf("function finalizeAi("));
