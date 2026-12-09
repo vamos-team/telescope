@@ -21,7 +21,7 @@ MAX_CHARTS = 2
 UNIT = "eok"
 DROPPED_WARNING = "고른 근거 범위에서 만들 수 없는 차트는 넣지 않았습니다."
 # 프리셋 → (LLM에 보일 이름, 대표 계정 태그). 그 회사의 근거 줄에 대표 계정이 모두 있을 때만 허용한다.
-# kpis(지표 타일)와 peer_opm(3사 순위)은 그 대시보드 카드를 골랐을 때만 다룬다(kpis는 차트가 아니라 뺀다)
+# kpis(지표 타일)와 peer_opm(3사 순위)은 그 대시보드 카드를 골랐을 때만 다룬다(kpis·yoy_heat는 차트가 아니라 뺀다)
 PRESETS: dict[str, tuple[str, frozenset[str]]] = {
     "perf_combo": ("매출·영업이익·영업이익률", frozenset({"rev", "op"})),
     "growth_rev_op": ("매출·영업이익 성장률", frozenset({"rev", "op"})),
@@ -78,7 +78,7 @@ def chart_options(lines: dict[str, dict[str, Any]], dash_charts: list[dict[str, 
                     add(kind, company, "q", basis, name, scope["periods"])
     # 고른 대시보드 카드의 프리셋은 그 회사·기준으로 늘 허용한다. 기간 범위는 그 카드에서 나온 근거 줄의 기간이다
     for args in dash_charts:
-        if args["kind"] == "kpis":
+        if args["kind"] in ("kpis", "yoy_heat"):
             continue
         periods = [str(ln["period"]) for ln in lines.values()
                    if str(ln.get("cite", "")).startswith("[dash:") and ln.get("group") == _group(args) and ln.get("period")]

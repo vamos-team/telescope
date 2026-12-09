@@ -213,7 +213,7 @@ flowchart LR
 | `compare` (구 `chart` 포함, D35) | `sources`에 적힌 **원본 `table` 카드의 셀로 근거 줄을 만든다** [제안]. 원본 표 카드를 따로 고르지 않아도 된다. 펼친 원본 표 ID는 `expanded_source_card_ids`에 기록한다. 원본이 하나라도 사라졌으면 남은 원본도 펼치지 않고 건너뛰고 `SOURCE_MISSING`(남은 회사만으로 비교하면 빠진 쪽을 알 수 없다). 원본 조회가 하나라도 실패하면(`TABLE_GONE` 등) 성공한 원본도 합치지 않고 그 사유로 건너뛴다. 따로 고른 표 카드의 근거는 남는다 |
 | `doc` | `ctx.allowed_document_version_ids`에 있으면 근거 줄 생성. 업로드 문서는 MCP `read_uploaded_document`를 쓰고, `DocFigure.index`로 원본 수치 번호를 유지하며 `skipped_figures`는 `warnings`에 남긴다. 공용 문서(`dart`·`ir`·`prelim`)·미준비 문서는 `CardSkipped`로 건너뛴다. 허용 목록 밖이면 `DOC_NOT_ALLOWED` |
 | `doc` 중 뉴스(`docId: "news:{articleId}"`, #611) | 판의 기사라 허용 문서 목록에 없다. 건너뛰고 `NEWS_NOT_SUPPORTED`, 경고 "뉴스 카드는 아직 근거로 쓰지 못해 요약에서 뺐습니다."를 남긴다 [결정]. 기사 본문을 근거 줄로 펼치는 일은 후속이다(13장) |
-| `dash` | 검토와 같은 규칙(#454, `analysis/nodes/expand.py`의 `_chart_args`·`_dash_lines` 재사용): 패널 ID `v2:{kind}:{company}:{period}:{basis}:{unit}`를 retrieval MCP `build_chart` 인자로 바꿔 ChartSpec을 받고, 점마다 근거 줄 `[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`을 만든다. 값은 retrieval이 계산한 값 그대로이고(요약 에이전트는 `build_chart`에 단위 `eok`를 주어 억원으로 받는다. cite의 패널 ID는 카드 값 그대로다), 접수일이 없거나 기준 시점 이후 공시·기간인 점은 뺀다. 프리셋 밖 패널이거나 차트 자료 함수가 없으면 `DASH_NOT_SUPPORTED`, 데이터 판이 없으면 `NO_DATA_VERSION` |
+| `dash` | 검토와 같은 규칙(#454, `analysis/nodes/expand.py`의 `_chart_args`·`_dash_lines` 재사용): 패널 ID `v2:{kind}:{company}:{period}:{basis}:{unit}`를 retrieval MCP `build_chart` 인자로 바꿔 ChartSpec을 받고, 점마다 근거 줄 `[dash:{패널 ID}#{계열 이름}@{기간 라벨}]`을 만든다. 값은 retrieval이 계산한 값 그대로이고(요약 에이전트는 `build_chart`에 단위 `eok`를 주어 억원으로 받는다. cite의 패널 ID는 카드 값 그대로다), 접수일이 없거나 기준 시점 이후 공시·기간인 점은 뺀다. 프리셋 밖 패널이거나 차트 자료 함수가 없으면 `DASH_NOT_SUPPORTED`와 경고 "다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."(한 번만), 데이터 판이 없으면 `NO_DATA_VERSION`. '주요 지표 전년 대비 증감'(`yoy_heat`) 패널은 같은 이름의 `build_chart` 프리셋으로 펼친다(#660, visualization.md 4장) |
 | `summary` | AI 요약 카드를 다시 근거로 고르면 AI가 쓴 글이 근거가 되는 순환이 생기므로 건너뛰고 `SUMMARY_NOT_SUPPORTED` [결정] |
 | `analyst_view` | 애널리스트 의견 카드(#656, 애널리스트 에이전트가 만듦)도 AI가 쓴 글이라 건너뛰고 `ANALYST_VIEW_NOT_SUPPORTED` [결정: #656] |
 | `memo`, 고른 카드의 카드 메모(`memo`), 선 메모 | 근거가 아니다. **LLM에 넘기지 않는다** [결정: owner, #660]. 메모 카드는 `MEMO_NOT_USED`로 건너뛰고 근거 선도 긋지 않는다. 카드 메모가 달린 표·문서 카드는 그대로 근거로 쓴다 |
@@ -232,7 +232,7 @@ flowchart LR
 고른 카드 안에서 코드로 안전하게 만들 수 있는 기본 계산을 미리 만든다. LLM은 `lines`와 이 `facts`에 있는 숫자만 쓴다.
 
 0. 증감과 차이도 억원(소수 첫째 자리)으로 적는다.
-1. **기간 간 증감·증감률**: 같은 `table` 카드 안에서 **`months`(3개월·누적·시점)와 `unit`이 같고 `period`가 다른 열끼리만**, **반올림 전 원래 값(`raw`, `rawUnit`)**으로 계산한다(#434). 3개월 값과 누적 값을 섞지 않는다. 기준 값이 반올림해서 0이어도 기준으로 쓰고, 원래 값이 실제로 0일 때만 증감률을 빼고 증감만 적는다. 상한 20개(변화율이 큰 순).
+1. **기간 간 증감·증감률**: 같은 `table` 카드 안에서 **`months`(3개월·누적·시점)와 `unit`이 같고 `period`가 다른 열끼리만**, **반올림 전 원래 값(`raw`, `rawUnit`)**으로 계산한다(#434). 3개월 값과 누적 값을 섞지 않는다. 기준 값이 반올림해서 0이어도 기준으로 쓰고, 원래 값이 실제로 0일 때만 증감률을 빼고 증감만 적는다. '주요 지표 전년 대비 증감'(`yoy_heat`) 대시보드 카드의 근거 줄은 계열마다 가장 늦은 해를 그 전해와 견준다(#660). 상한 20개(변화율이 큰 순, 표·대시보드 합쳐서).
 2. **회사 간 차이**: 같은 계정(표는 표준 계정 태그 전체, 대시보드 점은 계열 이름까지 같아야 한다. 대시보드의 FCF와 영업활동 현금흐름은 첫 태그가 같아도 섞지 않는다) + 같은 `period`·`months`·`basis`·`unit`을 가진 회사가 2곳 이상이면 원래 값 기준으로 차이를 계산한다. 상한 15개(차이가 큰 순). 비율(`%`) 줄은 차이가 %p라 단위 표기가 틀리므로 계산하지 않는다. 주석 표(`D8`·`U8`) 행은 같은 개념을 부문·관계 등 차원 멤버별로 펼치는데 근거 줄에 차원 정보가 없어, 회사 간 비교에서 뺀다.
 3. 여러 근거로 계산한 사실은 발행일이 가장 늦은 근거를 `cite`로 붙인다(ai-contract K6와 같음). 계산에 쓴 근거 cite는 모두 `inputs`에, 종류는 `kind`(`period`·`company`)에 남긴다. LLM에는 `inputs`를 `cites`로 보이고, ④가 항목·문장이 쓸 수 있는 사실을 가를 때 쓴다.
 4. 사실 글의 기간은 5.2의 기간 표기를 따른다(예: `SKT 영업이익: 2024년 18,234.1 → 2025년 10,732.2억원 (증감 -7,501.9억원, -41.1%)`).

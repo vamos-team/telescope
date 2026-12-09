@@ -19,6 +19,8 @@ MAX_COMPANY_FACTS = 15
 # 주석 표(`{접수번호}:D8xxxxx`·`U8xxxxx`)의 셀. 같은 XBRL 개념을 부문·관계 등 차원 멤버별 행으로 펼치는데,
 # 근거 줄에는 차원 정보가 없어 한 회사의 부문 값과 다른 회사의 전체 값이 같은 계정으로 묶일 수 있다
 NOTE_TABLE_CITE_RE = re.compile(r"^\[\d+:[DU]8\d")
+# 전년 대비 증감 대시보드 카드의 근거 줄(analysis `_dash_lines`의 group이 `chart:{kind}:…`)
+YOY_GROUP = "chart:yoy_heat:"
 
 
 def period_text(period: str, months: int | None = 3) -> str:
@@ -116,6 +118,17 @@ def compute(
             prv = _base_col(table_id, row, others, cur, lines)
             if prv is not None:
                 pairs.append((prv, cur))
+
+    # 전년 대비 증감 대시보드 카드(yoy_heat): 계열마다 가장 늦은 해를 그 전해와 견준다
+    yoy: dict[tuple[str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
+    for line in lines.values():
+        if str(line.get("group", "")).startswith(YOY_GROUP) and line.get("value") is not None:
+            yoy[(line["group"], line["label"])][str(line["period"])] = line
+    for by_year in yoy.values():
+        cur = by_year[max(by_year)]
+        prv = by_year.get(str(int(cur["period"]) - 1))
+        if prv is not None:
+            pairs.append((prv, cur))
 
     period_moves: list[tuple[float, dict[str, Any]]] = []
     for prv, cur in pairs:

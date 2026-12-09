@@ -1287,3 +1287,49 @@ def test_year_swapped_in_new_period_format_is_dropped():
                                {"text": "SKT 2025년 4분기 감가상각비는 590.7억원이다", "cites": [f"[{SKT}#r5c0]"]},
                                {"text": "SKT 2025년 4분기 감가상각비는 620.0억원이다", "cites": [f"[{SKT}#r5c1]"]}]))
     assert _texts(result) == ["SKT 2025년 4분기 감가상각비는 590.7억원이다"]
+
+
+def test_yoy_heat_dash_card_expands_with_year_over_year_facts():
+    """'주요 지표 전년 대비 증감'(yoy_heat) 카드는 build_chart로 다시 계산해 근거 줄이 되고, 계열마다 마지막 해의 전년 대비 증감이
+    사실로 들어간다. 차트 선택지에는 넣지 않는다."""
+    panel = "v2:yoy_heat:KT:y:consolidated:eok"
+    seen_args: list[dict[str, str]] = []
+
+    def charts(ctx, args):
+        seen_args.append(args)
+        pt = lambda v, pub: {"value": v, "cites": [f"[{KT}#r2c0]"], "published_date": pub, "cites_complete": True}
+        return {"kind": "yoy_heat", "title": "KT 주요 지표 전년 대비 증감", "basis": "consolidated", "labels": ["2023", "2024", "2025"],
+                "series": [{"name": "영업이익", "company": "KT", "format": "amount", "mark": "bar",
+                            "points": [pt(16497.7, "2024-03-12"), pt(8094.7, "2025-03-11"), pt(24691.3, "2026-03-23")]},
+                           {"name": "자산총계", "company": "KT", "format": "amount", "mark": "bar",
+                            "points": [pt(400000.0, "2024-03-12"), pt(410000.0, "2025-03-11"), pt(None, None)]}]}
+
+    seen: dict[str, Any] = {}
+
+    def fake_llm(messages, schema):
+        seen.update(_evidence(messages))
+        cites = [ln["cite"] for ln in seen["lines"] if ln["label"] == "영업이익" and ln["period"] in ("2024년", "2025년")]
+        return _draft(body=f"KT 영업이익은 2024년 8,094.7억원에서 2025년 24,691.3억원으로 16,596.6억원 늘었다 {' '.join(cites)}.")
+
+    sources = SummarySources(tables=lambda c, dv, card: [], doc_card=lambda c, d, card: None, charts=charts)
+    result = build_summary(_ctx(), _payload(selected=["d1"], cards=[{"id": "d1", "kind": "dash", "panel": panel}]),
+                           sources=sources, llm=fake_llm)
+    assert seen_args == [{"kind": "yoy_heat", "company": "KT", "period": "y", "basis": "consolidated", "unit": "eok"}]
+    assert result["meta"]["usedCardIds"] == ["d1"] and result["meta"]["skippedCards"] == []
+    assert [f["text"] for f in seen["facts"]] == [
+        "KT 영업이익: 2024년 8,094.7 → 2025년 24,691.3억원 (증감 +16,596.6억원, +205.0%)",
+        "KT 자산총계: 2023년 400,000.0 → 2024년 410,000.0억원 (증감 +10,000.0억원, +2.5%)",
+    ]
+    assert "chartOptions" not in seen  # yoy_heat는 그릴 차트가 아니다
+    assert result["summary"]["tags"] == ["op"]  # 계열 이름 → 계정 태그(SERIES_TAGS)
+    assert result["meta"]["blankedSentences"] == 0
+
+
+def test_unsupported_dash_panel_is_skipped_with_a_warning():
+    """다시 계산할 수 없는 대시보드 패널은 DASH_NOT_SUPPORTED로 빠지고 사용자에게 보이는 경고가 한 번 남는다."""
+    cards = [TABLE_SKT, {"id": "d1", "kind": "dash", "panel": "v2:op_bridge:KT:y:consolidated:eok"},
+             {"id": "d2", "kind": "dash", "panel": "v2:cash_bridge:KT:y:consolidated:eok"}]
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "d1", "d2"], cards=cards), sources=_sources(),
+                           llm=lambda m, s: _draft())
+    assert [s["reason"] for s in result["meta"]["skippedCards"]] == ["DASH_NOT_SUPPORTED", "DASH_NOT_SUPPORTED"]
+    assert [w for w in result["meta"]["warnings"] if "대시보드" in w] == ["다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."]

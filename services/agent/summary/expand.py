@@ -22,6 +22,7 @@ BIL_UNIT = "십억원"
 NO_DATA_VERSION_WARNING = "재무 데이터 판이 없어 공시 표 카드를 펼치지 않았습니다."
 EMPTY_EVIDENCE_MESSAGE = "요약할 근거 자료가 없습니다. 표·문서 카드를 골라 주세요."
 NEWS_WARNING = "뉴스 카드는 아직 근거로 쓰지 못해 요약에서 뺐습니다."
+DASH_WARNING = "다시 계산할 수 없는 대시보드 카드는 근거로 쓰지 못해 요약에서 뺐습니다."
 TOO_MANY_LINES_MESSAGE = "고른 근거가 너무 많습니다. 카드를 줄여 주세요."
 EDIT_CONFLICT_WARNING = "같은 공시 셀을 카드마다 다른 값으로 고친 셀은 어느 값인지 정할 수 없어 근거에서 뺐습니다."
 
@@ -273,6 +274,8 @@ def expand(
             args = _chart_args(card.get("panel"))
             if args is None or sources.charts is None:
                 skipped.append({"cardId": cid, "reason": "DASH_NOT_SUPPORTED"})
+                if DASH_WARNING not in warnings:
+                    warnings.append(DASH_WARNING)
                 continue
             if data_version is None:
                 skipped.append({"cardId": cid, "reason": "NO_DATA_VERSION"})
