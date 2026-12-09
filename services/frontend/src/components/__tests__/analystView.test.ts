@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Doc } from "../../api";
 import { ANALYST_VIEW_DISCLAIMER_ANNUAL, analystViewText, companyChoices, directionHeadline, DIRECTION_FAN_ORDER, fanLabel, opinionHeadline, OPINION_BAR_ORDER, pricePoints, resolveCite, DIRECTION_LABEL, isIrOrNewsCard, linkTargets, missingText, OPINION_LABEL, percent, priceText, probRows } from "../analystView";
 import { evidenceChanges } from "../summaryCard";
-import { analystViewRuns, loadAnnualAnalystView, toAnalystViewRun, toAnnualRun } from "../../sync/analystView";
+import { analystViewRuns, loadAnnualAnalystView, moveInsightToCanvas, toAnalystViewRun, toAnnualRun } from "../../sync/analystView";
 import type { ServerAnalystInsightResponse } from "../../sync/http";
 import { annualAnalystView, buildLocalAnalystView, loadLocalAnalystView } from "../../local/analystViewMock";
 import appSource from "../../App.vue?raw";
@@ -153,6 +153,26 @@ describe("둘러보기 연간 인사이트(#658 · backend #669)", () => {
     expect(run.priceHistory).toEqual([]);  // 주가 흐름은 아직 계약에 없다
   });
 
+  it("연간 결과를 캔버스로 옮기면(to-canvas) 돌려받은 캔버스 실행을 읽어 둔다", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      calls.push([String(url), init]);
+      const data = String(url).includes("/to-canvas") ? { jobId: 40, analystViewId: 9 }
+        : { id: 9, canvasId: 5, jobId: 40, status: "SUCCEEDED", errorMessage: null, asOfDate: "2026-03-31", company: "KT", selectedCardIds: ["c1"],
+          result: { opinion: { label: "BUY", probs: { BUY: 0.8 } }, summary: { title: "옮긴 결과", body: "", cites: [] }, evidenceCardIds: ["c1"] } };
+      return new Response(JSON.stringify({ data }), { status: String(url).includes("/to-canvas") ? 201 : 200 });
+    });
+    const run = await moveInsightToCanvas("insight-3", "5", [{ id: "c1", tableId: "T", rows: [5], cols: [0] }]);
+    expect(calls[0][0]).toContain("/api/v1/analyst-insights/3/to-canvas");
+    expect(JSON.parse(String(calls[0][1]!.body))).toEqual({ canvasId: 5, cards: [{ id: "c1", tableId: "T", rows: [5], cols: [0] }] });
+    expect(calls[1][0]).toContain("/api/v1/analyst-views/9");
+    expect(run).toMatchObject({ id: "9", title: "옮긴 결과", evidenceCardIds: ["c1"] });
+    expect(run.annual).toBeUndefined();  // 캔버스 실행이라 근거 바뀜 · 다시 생성이 그대로 동작한다
+    expect(analystViewRuns["9"]).toEqual(run);
+    await expect(moveInsightToCanvas("annual-KT-2025", "5", [])).rejects.toThrow("서버의 연간 결과만");
+    vi.restoreAllMocks();
+  });
+
   it("서버 캔버스는 연동이 켜져 있을 때만 서버에서 읽고 상태(READY · PENDING · FAILED · NONE)를 그대로 돌려준다", async () => {
     const reply = (data: unknown) => vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ data }), { status: 200 }));
     expect(await loadAnnualAnalystView("KT", 2025, "local", "server")).toEqual({ status: "NONE" });  // 연동 꺼짐: 예시도 서버 요청도 없음
@@ -192,11 +212,18 @@ describe("둘러보기 연간 인사이트(#658 · backend #669)", () => {
     expect(resolveCite({ ...c, cardId: "x" }, [doc("x", "1"), tb]).cardId).toBe("x");
   });
 
-  it("끌어 놓으면 근거 표 카드와 의견 카드를 같은 동기 실행에서 만들고 근거 → 의견 카드로 잇는다(한 묶음 · 되돌리기 한 번). 서버 캔버스는 근거 표만 놓는다", () => {
-    const fn = appSource.slice(appSource.indexOf("function placeAnalyst("), appSource.indexOf("function onDrop("));
-    expect(fn).not.toMatch(/await|setTimeout\(\(\) => cv\./);
-    expect(fn).toContain("(run.evidenceTables ?? []).map((tb, i) => cv.addTableCard(tb.tableId, tb.rows, tb.cols, tb.cols[0],");
-    expect(fn.indexOf('if (SYNC_MODE === "server")')).toBeLessThan(fn.indexOf("cv.addAnalystView("));
+  it("끌어 놓으면 근거 표 카드와 의견 카드를 같은 동기 실행에서 만들고 근거 → 의견 카드로 잇는다(한 묶음 · 되돌리기 한 번). 서버 캔버스는 to-canvas로 실행을 만든 뒤 같은 ID로 놓는다", () => {
+    const local = appSource.slice(appSource.indexOf("function placeAnalyst("), appSource.indexOf("async function placeInsightOnServer("));
+    expect(local).not.toMatch(/await|setTimeout\(\(\) => cv\./);
+    expect(local).toContain("tables.map((tb, i) => cv.addTableCard(tb.tableId, tb.rows, tb.cols, tb.cols[0],");
+    expect(local.indexOf('if (SYNC_MODE === "server") { void placeInsightOnServer(run, at); return next; }')).toBeLessThan(local.indexOf("cv.addAnalystView("));
+    const server = appSource.slice(appSource.indexOf("async function placeInsightOnServer("), appSource.indexOf("function onDrop("));
+    // 표 카드 ID를 먼저 만들어 요청에 싣고, 같은 ID로 add_card. 돌려받은 실행 번호로 add_analyst_view를 같은 동기 실행에서 보낸다
+    expect(server).toContain("const cards = tables.map((tb) => ({ id: crypto.randomUUID(), ...tb }));");
+    expect(server).toContain("const moved = await moveInsightToCanvas(run.id, cid, cards);");
+    expect(server).toMatch(/cv\.addTableCard\(c\.tableId, c\.rows, c\.cols, c\.cols\[0\], [^\n]*undefined, c\.id\)\)[\s\S]*cv\.addAnalystView\(Number\(moved\.id\)/);
+    expect(server.slice(server.indexOf("const size"), server.indexOf("cv.addAnalystView("))).not.toContain("await ");  // 표 카드와 의견 카드 사이에 기다림이 없다(한 묶음)
+    expect(server).toContain('agentFeedback.value = { kind: "error", text: analystViewErrorMessage(err) };');
     expect(appSource).toContain('else if (p.kind === "analyst") x = placeAnalyst(p.runId!, pos) ?? x;');
     expect(panelSource).toContain('<AnalystViewBody :run="insightRun" :alive="() => false" />');
     expect(panelSource).toContain('v-bind="pk(analystPick(insightRun))"');

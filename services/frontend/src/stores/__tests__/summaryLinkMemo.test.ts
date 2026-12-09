@@ -103,3 +103,10 @@ it("연간 인사이트를 옮기면 근거 테이블 카드 · 의견 카드 ·
   cv.undo();
   expect({ cards: cv.cards.length, links: cv.links.length }).toEqual(before);
 });
+
+it("연간 결과 옮기기(#679): 서버에 먼저 알린 카드 ID로 표 카드를 놓는다", () => {
+  const cv = setup();
+  const id = cv.addTableCard("20250314000111:D320000", [5], [0], 0, { x: 0, y: 0 }, undefined, "11111111-1111-4111-8111-111111111111");
+  expect(id).toBe("11111111-1111-4111-8111-111111111111");
+  expect(cv.queue.at(-1)).toMatchObject({ type: "add_card", card_id: id, table_id: "20250314000111:D320000", rows: [5], cols: [0] });
+});
