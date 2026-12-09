@@ -221,11 +221,14 @@ def test_register_attaches_with_builder(sample_input):
         predict_levers = FakePredict()
 
     reg = _Registry()
-    names = register(reg, Client(), builders={"ANALYST_VIEW": lambda ctx, p: _input(sample_input)},
+    names = register(reg, Client(), builders={"ANALYST_VIEW": lambda ctx, p: _input(sample_input),
+                                              "ANALYST_INSIGHT": lambda ctx, p: _input(sample_input)},
                      llm=FakeLLM(GOOD))
-    assert names == ["ANALYST_VIEW"]
+    assert names == ["ANALYST_VIEW", "ANALYST_INSIGHT"]
     result = reg.got[JobType.ANALYST_VIEW](_ctx(), {"company": "SKT"})
     assert result["opinion"]["label"] == "BUY"
+    insight = reg.got[JobType.ANALYST_INSIGHT](_ctx(), {"company": "SKT", "year": 2025})
+    assert insight["year"] == 2025 and "evidenceCardIds" not in insight
 
 
 def test_product_terms_are_not_numbers(sample_input):

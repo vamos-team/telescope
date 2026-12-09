@@ -21,12 +21,15 @@ from prediction.pipeline import (
     COMPANY_TARGETS,
     MAX_CHUNKS,
     Target,
+    FinRow,
     _company_key,
+    bn,
     build_fin_grid,
     select_chunks,
 )
 from prediction.retrieval import Call, RetrievalClient, RetrievalError
-from prediction.schema import MAX_QUARTERS, PredictionInput, SourceType
+from prediction.schema import FIN_ACCOUNTS, MAX_QUARTERS, PredictionInput, SourceType
+from prediction.signals import ACCOUNT_NAMES
 from prediction.sources import RETRIEVAL_FAILED, TABLE_SKIP_CODES, split_sentences, table_chunks, to_fin_rows
 
 log = logging.getLogger(__name__)
@@ -43,6 +46,7 @@ MAX_TABLE_ROWS = 40
 NEWS_RECENT_LIMIT = 30  # 카드 없이 실행할 때 모으는 최근 기사 수
 NEWS_RECENT_DAYS = 365
 MAX_EVIDENCE_CHARS = 4000  # 근거 줄 하나(같은 cite)의 글자 수 상한
+STOCK_ACCOUNTS = frozenset({"total_assets", "total_liabilities", "total_equity", "cash", "ppe", "borrowings"})
 
 # 고른 카드 중 모델에 넣지 않는 종류 → 사유(meta.skippedCards.reason)
 SKIP_KINDS = {
@@ -198,6 +202,23 @@ def _evidence(pieces: list[Piece], as_of: date) -> dict[str, dict[str, Any]]:
     return {c: line for c, line in lines.items() if line["text"]}
 
 
+def _fin_evidence(rows: list[FinRow], as_of: date, company: str) -> dict[str, dict[str, Any]]:
+    grid = build_fin_grid(rows, as_of, NO_FIN_MESSAGE)
+    last = grid.periods[-1]
+    periods = [p for p in grid.periods if p in {f"{int(last[:4]) - 1}{last[4:]}", last}]
+    lines: dict[str, dict[str, Any]] = {}
+    for period in periods:
+        for account in FIN_ACCOUNTS:
+            r = grid.picked.get((account, period))
+            if r is None or not r.cite or r.cite in lines:
+                continue
+            flow = "" if account in STOCK_ACCOUNTS else "누계 "
+            lines[r.cite] = {"cite": r.cite, "cardId": None, "company": company, "source": "공시",
+                             "publishedDate": r.published_date.isoformat(),
+                             "text": f"{ACCOUNT_NAMES[account]} {period} {flow}{bn(r.value):,}십억원"}
+    return lines
+
+
 def _price_input(price: dict[str, Any], as_of: date) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     current = price.get("current_price")
     if current is not None and date.fromisoformat(current["date"]) > as_of:
@@ -349,4 +370,6 @@ def build_company_input(ctx: JobContext, payload: dict[str, Any], client: Retrie
         piece = _news_piece(None, key, article)
         if piece is not None and piece.published <= as_of:
             pieces.append(piece)
-    return _assemble(as_of, key, target, fetched, pieces, [], [])
+    ai = _assemble(as_of, key, target, fetched, pieces, [], [])
+    ai.evidence.update({c: line for c, line in _fin_evidence(fetched.fin.items, as_of, key).items() if c not in ai.evidence})
+    return ai
