@@ -29,6 +29,7 @@ import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } fro
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
 import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
+import { cardChip, KIND_ICON } from "./components/cardKind";
 import { analystViewText, ANALYST_COMPANIES, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
@@ -85,6 +86,11 @@ function cardKind(id: string) {
   const c = cv.cards.find((x) => x.id === id);
   if (c?.kind === "doc") { const d = api.docs.get(c.docId); return d ? KIND_LABEL[d.kind] : "문서"; }
   return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : c?.kind === "summary" ? "AI 요약" : c?.kind === "analyst_view" ? "애널리스트 Agent" : "비교";
+}
+// 같은 알약 태그의 색 계열(#689): 카드 머리 칩과 같은 색
+function cardFamily(id: string) {
+  const c = cv.cards.find((x) => x.id === id);
+  return cardChip(c?.kind, c?.kind === "doc" ? api.docs.get(c.docId)?.kind : undefined).family;
 }
 const infoOpen = ref(false); // 페이지 정보 팝오버
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
@@ -369,7 +375,7 @@ const clearSel = () => {
 };
 // 고른 카드 목록(두 장 이상, 편집 권한): 하단 바 · stella 입력창 위에 가로로 늘어놓는다
 const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);
-const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), title: cv.cardTitle(id) })));
+const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), family: cardFamily(id), title: cv.cardTitle(id) })));
 const canCompare = computed(() => pickedTables.value.length >= 2);
 const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "table"));
 // 요약 Agent(#628) · 애널리스트 Agent(#658)의 근거로 쓸 카드: 고른 카드 중 AI 카드가 아닌 것
@@ -1516,9 +1522,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
             <div class="lhead">
-              <div class="lend"><span class="tag">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.source)">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
               <span class="arr" aria-label="에서">→</span>
-              <div class="lend"><span class="tag">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.target)">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
               <span class="hbtns"><button v-if="cv.canEdit && linkOwn" aria-label="연결 해제" title="연결 해제" @click="cv.removeLink(link.id); selLink = null">✕</button></span>
             </div>
             <!-- 연필 · 휴지통은 메모에 붙는다. 휴지통은 메모만 지우고 연결은 남긴다 -->
@@ -1596,10 +1602,10 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                      늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled + 툴팁 이유(낭독기에는 aria-description) -->
                 <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('summary', agentActions.summary)" :aria-disabled="agentActions.summary ? 'true' : undefined"
                   aria-label="요약" :aria-keyshortcuts="DOCK_TOOLS.summary.aria" :aria-description="agentActions.summary || undefined" @click="pressDock('summary')">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h7l3 3v10H5z" /><path d="M12 3.5v3h3M7.5 9.5h5M7.5 12h5M7.5 14.5h3" /></svg></button>
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.summary" aria-hidden="true"></svg></button>
                 <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('analyst', agentActions.analyst)" :aria-disabled="agentActions.analyst ? 'true' : undefined"
                   aria-label="애널리스트" :aria-keyshortcuts="DOCK_TOOLS.analyst.aria" :aria-description="agentActions.analyst || undefined" @click="pressDock('analyst')">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 16.5h13" /><path d="M5.5 13.5v-3M9 13.5v-5M12.5 13.5v-2.5" /><path d="M4.5 8l4-3.5 3 2.5 4.5-3.5M13 3.5h3v3" /></svg></button>
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.analyst" aria-hidden="true"></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
               <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">

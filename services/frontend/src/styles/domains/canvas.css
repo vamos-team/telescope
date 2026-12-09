@@ -211,6 +211,38 @@
   text-overflow: ellipsis;
 }
 
+/* 카드 종류 칩(#689): 30px 둥근 칩 = 종류 아이콘 + 종류색 틴트. 종류 이름은 부제 첫머리(.klbl)에 종류색 bold로 */
+.kchip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--kf) var(--card-kind-tint), transparent);
+  color: var(--k);
+}
+
+.kchip svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 사내 자료는 반전(검정 바탕 + 카드색 아이콘) */
+.kchip[data-k="int"] {
+  background: var(--card-kind-int-fill);
+  color: var(--card-bg);
+}
+
+.card > header .t small .klbl {
+  color: var(--k);
+  font-weight: var(--weight-bold);
+}
+
 .card > header label {
   display: inline-flex;
   align-items: center;
@@ -279,16 +311,6 @@
   background: var(--surface-canvas);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
-  color: var(--text-secondary);
-}
-
-/* --- Card Kind 1: DART Table --- */
-.card[data-src="dart"] {
-  border-top: 3px solid var(--card-accent-dart);
-}
-
-.card[data-src="dart"] .co {
-  background: color-mix(in srgb, var(--card-accent-dart) 18%, transparent);
   color: var(--text-secondary);
 }
 
@@ -445,17 +467,6 @@ tr:hover .rm {
   background: var(--card-bg);
   border: 1px solid color-mix(in srgb, var(--border-default) 70%, transparent);
   box-shadow: var(--card-shadow);
-}
-
-.card.cmp {
-  border-top: 3px solid var(--brand-primary);
-}
-
-.card.cmp > header .co {
-  background: var(--brand-primary);
-  border-color: var(--brand-primary);
-  color: var(--brand-on-primary);
-  font-weight: var(--weight-bold);
 }
 
 .card.chart {
@@ -786,14 +797,6 @@ tr:hover .rm {
 
 .card.doc.expanded {
   width: 420px;
-}
-
-.card.doc[data-kind] {
-  border-top: 3px solid var(--src);
-}
-
-.card.doc.missing {
-  border-top-color: var(--status-danger);
 }
 
 .card.doc.missing .sum {
@@ -2635,6 +2638,18 @@ svg.dchart.av-chart {
 .lend .tag {
   flex: none;
   border-radius: var(--radius-full);
+}
+
+/* 종류 태그는 카드 머리 칩과 같은 색 계열(#689) */
+.lend .tag[data-k] {
+  background: color-mix(in srgb, var(--kf) var(--card-kind-tint), transparent);
+  color: var(--k);
+  font-weight: var(--weight-bold);
+}
+
+.lend .tag[data-k="int"] {
+  background: var(--card-kind-int-fill);
+  color: var(--surface-page);
 }
 
 .lend b {

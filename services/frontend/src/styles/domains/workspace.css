@@ -185,10 +185,6 @@
   }
 }
 
-.vue-flow__node .card.doc.missing {
-  border-top-color: var(--status-danger);
-}
-
 .vue-flow__node.act .card,
 .vue-flow__node.picked .card,
 .vue-flow__node .card.focus {

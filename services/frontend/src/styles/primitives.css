@@ -227,7 +227,8 @@
 /* Source Accent Inheritance */
 [data-src="dart"],
 [data-kind="dart"] {
-  --src: var(--card-accent-dart);
+  --src: var(--card-kind-fin-fill);
+  --src-text: var(--card-kind-fin);
 }
 
 [data-src="ir"],
@@ -236,26 +237,41 @@
 [data-kind="ir"],
 [data-kind="ar"],
 [data-kind="prelim"] {
-  --src: var(--card-accent-ir);
+  --src: var(--card-kind-ir-fill);
+  --src-text: var(--card-kind-ir);
 }
 
 [data-src="news"],
 [data-kind="news"] {
-  --src: var(--card-accent-news);
+  --src: var(--card-kind-news-fill);
+  --src-text: var(--card-kind-news);
 }
 
 [data-src="internal"],
 [data-kind="internal"] {
-  --src: var(--card-accent-internal);
+  --src: var(--card-kind-int-fill);
+  --src-text: var(--card-kind-int);
 }
 
 [data-src="viz"] {
-  --src: var(--card-accent-viz);
+  --src: var(--card-kind-der-fill);
+  --src-text: var(--card-kind-der);
 }
 
 [data-src="memo"] {
-  --src: var(--card-accent-memo);
+  --src: var(--card-kind-memo-fill);
+  --src-text: var(--card-kind-memo);
 }
+
+/* 카드 종류 칩 · 고른 카드 알약의 종류 태그(#689): data-k = 색 계열. --k 글자 · 아이콘, --kf 틴트 바탕 */
+[data-k="fin"] { --k: var(--card-kind-fin); --kf: var(--card-kind-fin-fill); }
+[data-k="der"] { --k: var(--card-kind-der); --kf: var(--card-kind-der-fill); }
+[data-k="ir"] { --k: var(--card-kind-ir); --kf: var(--card-kind-ir-fill); }
+[data-k="news"] { --k: var(--card-kind-news); --kf: var(--card-kind-news-fill); }
+[data-k="int"] { --k: var(--card-kind-int); --kf: var(--card-kind-int-fill); }
+[data-k="memo"] { --k: var(--card-kind-memo); --kf: var(--card-kind-memo-fill); }
+[data-k="ai"] { --k: var(--card-kind-ai); --kf: var(--card-kind-ai-fill); }
+[data-k="bad"] { --k: var(--status-danger); --kf: var(--status-danger); }
 
 .kind {
   display: inline-flex;
@@ -272,12 +288,8 @@
 }
 
 .kind[data-kind] {
-  background: color-mix(in srgb, var(--src) 15%, transparent);
-  color: var(--src);
-}
-
-.kind[data-kind="dart"] {
-  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--src) var(--card-kind-tint), transparent);
+  color: var(--src-text, var(--src));
 }
 
 .kind[data-kind="internal"] {

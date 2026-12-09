@@ -11,6 +11,8 @@ import { splitUnitTitle } from "../docReport";
 import ReportContent from "../ReportContent.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
+import KindChip from "./KindChip.vue";
+import { cardChip, MISSING_CHIP } from "../cardKind";
 import SideHandles from "./SideHandles.vue";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌리라 Vue Flow 속성은 넘기지 않음
@@ -18,6 +20,7 @@ const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => voi
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as DocCard);
 const d = computed(() => api.docs.get(card.value.docId));
+const chip = computed(() => cardChip("doc", d.value?.kind));
 const summary = computed(() => {
   const s = d.value?.summary?.trim() ?? "";
   return s && s !== d.value?.title ? s : "";
@@ -229,8 +232,8 @@ async function openStatements() {
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
   <section v-if="d" class="card doc" :data-kind="d.kind" :class="{ focus: cv.focus === card.id, 'doc-report': hasSource }">
     <SideHandles />
-    <header class="drag-handle"><span class="kind" :data-kind="d.kind">{{ KIND_LABEL[d.kind] }}</span>
-      <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small>{{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
+    <header class="drag-handle"><KindChip :chip="chip" />
+      <div class="t"><b :title="d.title">{{ docTitle(d) }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ d.company }} / {{ d.publisher }} / {{ d.date }}</small></div>
       <button v-if="hasSource && (units.length || summary)" type="button" class="nodrag docrep-expand" title="크게 보기" aria-label="보고서 크게 보기" @click="openReportModal()"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" /></svg></button>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div v-if="d.img" class="nimg"><img :src="d.img" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" @error="($event.target as HTMLElement).remove()"><span>{{ d.publisher.slice(0, 1) }}</span></div>
@@ -303,8 +306,8 @@ async function openStatements() {
   <!-- 문서를 찾을 수 없을 때(예: 지난 데이터의 자료)도 카드를 숨기지 않고 상태를 보여 줌 -->
   <section v-else-if="card" class="card doc missing" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><span class="kind">자료 없음</span>
-      <div class="t"><b>자료를 찾을 수 없습니다</b><small>{{ card.docId }}</small></div>
+    <header class="drag-handle"><KindChip :chip="MISSING_CHIP" />
+      <div class="t"><b>자료를 찾을 수 없습니다</b><small><span class="klbl">{{ MISSING_CHIP.label }}</span> · {{ card.docId }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
   </section>
 </template>

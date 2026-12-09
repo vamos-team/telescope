@@ -12,12 +12,15 @@ import DashPanel from "../DashPanel.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
+import KindChip from "./KindChip.vue";
+import { cardChip } from "../cardKind";
 
 defineOptions({ inheritAttrs: false });  // 장식(CardChrome · 근거 토글) + 카드 뿌리라 Vue Flow 속성은 넘기지 않음
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void } }>();
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as DashCard);
+const chip = cardChip("dash");
 const p = computed(() => { void finVersion.value; return panelOf(card.value?.panel ?? ""); });
 const evidence = computed(() => { void finVersion.value; return p.value ? panelEvidenceSources(p.value.id) : { tables: [], noTableCount: 0 }; });
 const evTableIds = computed(() => new Set(evidence.value.tables.map((t) => t.tableId)));
@@ -82,8 +85,8 @@ async function toggleExpand() {
   </button>
   <section v-if="card" class="card chart dash drag-handle" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
-    <header class="drag-handle"><span class="co">대시보드</span>
-      <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small>{{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
+    <header class="drag-handle"><KindChip :chip="chip" />
+      <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small><span class="klbl">{{ chip.label }}</span> · {{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <DashPanel v-if="p" :panel="card.panel" compact />
     <p v-else class="empty" role="alert">패널을 찾을 수 없습니다. 자료가 바뀌었을 수 있습니다.</p>

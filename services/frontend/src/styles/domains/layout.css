@@ -580,8 +580,8 @@ body.resizing iframe {
 }
 
 .lp .ly .co[data-src] {
-  background: color-mix(in srgb, var(--src, var(--border-strong)) 16%, transparent);
-  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--src, var(--border-strong)) var(--card-kind-tint), transparent);
+  color: var(--src-text, var(--text-secondary));
 }
 
 .lp .ly .co[data-src="internal"] {
@@ -589,9 +589,6 @@ body.resizing iframe {
   color: var(--surface-page);
 }
 
-.lp .ly .co[data-src="memo"] {
-  background: color-mix(in srgb, var(--status-highlight) 22%, transparent);
-}
 
 /* Left Panel Memo List */
 .lp .plist {
