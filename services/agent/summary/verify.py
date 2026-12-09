@@ -1,16 +1,14 @@
-"""④ verify: 정리 초안의 cite와 숫자를 근거 줄·사실과 대조한다(docs/ai/agent-summary.md 6장 ④).
+"""④ verify: 요약 초안의 cite·숫자·표현을 근거 줄·사실과 대조한다(docs/ai/agent-summary.md 6장 ④).
 
-숫자는 그 항목·문장이 **실제로 인용한 근거**와만 대조한다. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을
-엉뚱한 cite에 붙여도 통과하기 때문이다.
-- 주장(claims): 항목의 cite가 가리키는 근거 줄과 그 cite로 만든 계산 사실의 숫자만. 남은 cite가 없으면 뺀다.
-- 제목(title): 카드 머리 한 줄에 들어가야 한다. 비었거나 TITLE_MAX자를 넘거나 근거에 없는 숫자가 있으면
-  자르지 않고 코드가 회사·계정 이름으로 다시 만든다.
-- 본문(body): 마크다운 기호(머리 줄, 목록 기호, 굵게, 표)를 지운 문단으로 돌려준다. 구역 제목은 화면이 그린다.
-  문장마다 그 문장의 cite로 같은 확인을 한다. cite를 달았는데 모두 근거 범위 밖이면 그 문장을 뺀다.
-  cite 없이 숫자를 쓴 문장도 뺀다. cite 없는 `(메모)` 문장만 메모 숫자를 허용한다.
-- 계산 사실(증감·회사 간 차이)의 숫자는 계산에 쓴 근거 cite를 모두 인용했을 때만 허용한다.
-- 빈 곳(gaps): 사실 칸이 아니므로 고른 근거 전체·메모·사용자가 지시에 적은 숫자까지 허용한다.
-- 음수 근거는 부호·감소 표현·손실 표현이 있을 때만 맞는 것으로 본다(-10을 "10"으로 쓰면 다르다).
+요약은 고른 근거 카드에 있는 사실만 담는다(#660). 본문(body)의 문장마다 아래를 본다. 하나라도 어긋나면 그 문장을 지운다.
+- cite: 고른 근거의 cite가 하나 이상 있어야 한다. 범위 밖 cite(지어낸 ID, 고르지 않은 카드)는 지우고, 남은 cite가 없으면
+  숫자가 없어도 문장을 지운다. `(메모)` 문장도 예외가 아니다.
+- 의견: 원인 단정·판정·전망·권고 표현(OPINION_RE)이 있으면 지운다. 근거가 말하지 않는 AI의 해석이기 때문이다.
+- 숫자: 그 문장이 **실제로 인용한 근거**와만 대조한다. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을
+  엉뚱한 cite에 붙여도 통과하기 때문이다. 계산 사실(증감·회사 간 차이)의 숫자는 계산에 쓴 근거 cite를 모두 인용했을 때만
+  허용한다. 음수 근거는 부호·감소 표현·손실 표현이 있을 때만 맞는 것으로 본다(-10을 "10"으로 쓰면 다르다).
+본문은 마크다운 기호(머리 줄, 목록 기호, 굵게, 표)를 지운 문단으로 돌려준다.
+제목(title)은 LLM에게 받지 않고 본문에 남은 cite의 회사·계정 이름으로 코드가 만든다.
 """
 
 from __future__ import annotations
@@ -25,17 +23,15 @@ from prediction.pipeline import _same_direction, _same_period, numbers
 
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import period_text
-from summary.write import EvidencePoint, SummaryDraft
+from summary.write import COMPANY_ORDER, SummaryDraft
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
-EMPTY_AFTER_VERIFY_MESSAGE = "근거로 확인되는 정리를 만들지 못했습니다."
-MAX_CLAIMS = 7
-MAX_GAPS = 5
+SCHEMA_VERSION = 2
+EMPTY_AFTER_VERIFY_MESSAGE = "근거로 확인되는 요약을 만들지 못했습니다."
 # 카드 머리 한 줄(화면 #628)에 말줄임 없이 들어가는 길이
 TITLE_MAX = 24
-TITLE_SUFFIX = "정리"
+TITLE_SUFFIX = "요약"
 
 CITE_RE = re.compile(r"\[[^\[\]\s]+\]")
 LEADING_CITES_RE = re.compile(r"^((?:\[[^\[\]\s]+\]\s*)+)(.*)$", re.S)
@@ -62,6 +58,15 @@ DATE_RE = re.compile(_DATE)
 PUB_DATE_RE = re.compile(rf"(?:공시|발행|접수|제출)[일자]?\S{{0,3}}\s*{_DATE}|{_DATE}[^\d\n]{{0,6}}?(?:공시|발행|접수|제출)")
 # "590.7억원으로 늘었다"는 시점 값(~으로), "590.7억원 늘었다"는 증감 금액(~만큼)이다.
 # 비교 기준("620.0억원보다 줄었다", "620.0억원에서 줄었다")도 시점 값이다
+# AI 의견 표현(#660): 원인 단정·판정·전망·권고. 걸린 문장은 고치지 않고 지운다.
+# "개선"·"악화"는 방향을 뜻하는 말로도 쓰여 넣지 않는다(지침에서만 막는다)
+# ponytail: 단어 목록이라 우회 표현은 못 막는다. 실제 LLM 평가(eval.py)에서 새는 표현이 보이면 더한다
+OPINION_RE = re.compile(
+    r"때문|덕분|탓|(?:으로|로)\s*인(?:해|한)|영향으로|에\s*기인|이에\s*따라|따라서|결과적으로|견인|주도"  # 원인 단정
+    r"|충분|타당|입증|양호|우수|부진|호조|견조|긍정적|부정적|바람직"  # 판정
+    r"|전망|예상|예측|기대|것으로\s*보|[할될늘줄갈올]\s*것(?:이다|으로|이라)|가능성|우려|향후"  # 전망
+    r"|해야|필요(?:하|가\s*있|합|해)|권고|추천|권장|검토할"  # 권고
+)
 TO_LEVEL_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:조원|십억원|백만원|천원|억원|원|%p|%)?\s*(?:으로|로|보다|에서)")
 
 
@@ -118,10 +123,6 @@ def _passes(segment: str, allowed: set, changes: frozenset | set = frozenset()) 
 
 def _iso(y: str, mo: str, d: str) -> str:
     return f"{int(y):04d}-{int(mo):02d}-{int(d):02d}"
-
-
-def _all_dates(text: str) -> set[str]:
-    return {_iso(*m.groups()) for m in DATE_RE.finditer(text)}
 
 
 def _pub_dates(text: str) -> set[str]:
@@ -185,9 +186,6 @@ class _Allowed:
                 extra += [c for c in inputs if c not in cites and c not in extra]
         return extra
 
-    def everything(self) -> set:
-        return self.for_cites(set(self.by_cite))
-
 
 def _split_sentences(text: str) -> list[str]:
     """문장으로 나누되, 마침표 뒤에 따로 붙은 cite(`…줄었다. [cite]`)는 앞 문장에 붙인다."""
@@ -202,35 +200,43 @@ def _split_sentences(text: str) -> list[str]:
     return out
 
 
-def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed, memo_nums: set) -> tuple[str | None, int]:
-    """(남길 문장 또는 None, 지운 cite 수). 문장의 cite로 숫자를 확인한다."""
+def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed) -> tuple[str | None, int, str | None]:
+    """(남길 문장 또는 None, 지운 cite 수, 지운 이유). 문장마다 고른 근거의 cite가 있어야 하고, 의견 표현이 없어야 하며,
+    숫자·공시일은 그 문장의 cite로 확인한다."""
     raw = CITE_RE.findall(sentence)
     valid = {c for c in raw if c in valid_cites}
     dropped = len(raw) - len([c for c in raw if c in valid_cites])
     cleaned = _tidy(CITE_RE.sub(lambda m: m.group(0) if m.group(0) in valid_cites else "", sentence))
-    if raw and not valid:
-        return None, dropped  # 근거라며 단 cite가 모두 범위 밖이면 그 사실을 믿을 수 없다
-    # 메모 숫자는 cite 없는 (메모) 문장에만 허용한다. 공시 cite가 달린 문장에 메모 숫자를 쓰면 공시가 그 숫자의 출처처럼 보인다
-    if valid:
+    text = _tidy(CITE_RE.sub(" ", cleaned))
+    if not text:
+        return None, dropped, None
+    opinion = OPINION_RE.search(text)
+    if not valid:
+        reason = "유효한 cite 없음"  # 근거 카드에 없는 문장은 요약에 두지 않는다. (메모) 문장도 마찬가지다
+    elif opinion:
+        reason = f"의견 표현: {opinion.group(0)}"
+    else:
         # 계산 사실의 입력 cite를 일부만 단 문장은 빠진 cite를 문장 끝에 채운다
         extra = allowed.missing_inputs(cleaned, valid)
         if extra:
             valid |= set(extra)
             m = re.search(r"[.!?。]$", cleaned)
             cleaned = f"{cleaned[:m.start()] if m else cleaned} {' '.join(extra)}{m.group() if m else ''}"
-    nums = allowed.for_cites(valid) if valid else (memo_nums if "(메모)" in sentence else set())
-    ok = cleaned and _passes(cleaned, nums, allowed.changes) and allowed.dates_ok(cleaned, valid)
-    if not ok and cleaned:
-        log.info("정리 본문 문장을 뺐습니다(숫자·날짜가 인용한 근거와 다름): %s", cleaned[:160])
-    return (cleaned if ok else None), dropped
+        reason = ("숫자가 인용한 근거와 다름" if not _passes(cleaned, allowed.for_cites(valid), allowed.changes)
+                  else "공시일이 인용한 근거와 다름" if not allowed.dates_ok(cleaned, valid) else None)
+    if reason:
+        log.info("요약 본문 문장을 뺐습니다(%s): %s", reason, text[:160])
+        return None, dropped, f"{text} → {reason}"
+    return cleaned, dropped, None
 
 
-def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed, memo_nums: set) -> tuple[str, int, int]:
+def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed) -> tuple[str, int, int, list[str]]:
     """본문을 문단·문장 단위로 확인하고 마크다운 기호 없는 글로 돌려준다(문단 사이는 빈 줄).
-    머리 줄(`## …`)·구분선·표 구분 줄은 버린다. 구역 제목은 화면이 claims·body·gaps 칸으로 그린다.
+    머리 줄(`## …`)·구분선·표 구분 줄은 버린다. 돌려주는 값: (본문, 지운 cite 수, 지운 문장 수, 지운 문장과 이유).
     목록 기호와 굵게·코드 표시는 지우고 글만 남긴다. 표 행은 칸을 띄어 쓴 한 문장으로 본다."""
     dropped_cites = 0
     blanked = 0
+    notes: list[str] = []
     paragraphs: list[list[str]] = [[]]
 
     raw_lines = body.splitlines()
@@ -251,19 +257,23 @@ def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed, memo_nums:
         else:
             sentences = _split_sentences(line)
         for sentence in sentences:
-            s, d = _check_sentence(sentence, valid_cites, allowed, memo_nums)
+            s, d, note = _check_sentence(sentence, valid_cites, allowed)
             dropped_cites += d
             if s:
                 paragraphs[-1].append(s)
             else:
                 blanked += 1
+                if note:
+                    notes.append(note)
 
-    return "\n\n".join(" ".join(p) for p in paragraphs if p), dropped_cites, blanked
+    return "\n\n".join(" ".join(p) for p in paragraphs if p), dropped_cites, blanked, notes
 
 
-def _fallback_title(cited: list[dict[str, Any]]) -> str:
-    """인용한 근거 줄의 회사·계정 이름으로 만든 제목. 길면 이름 수를 줄인다(글자를 자르지 않는다)."""
-    companies = list(dict.fromkeys(ln["company"] for ln in cited if ln.get("company")))
+def _title(cited: list[dict[str, Any]]) -> str:
+    """인용한 근거 줄의 회사·계정 이름으로 만든 제목(#660: LLM에게 받지 않는다). 회사는 SKT → KT → LGU+ → 그 밖 순서,
+    계정은 본문에 나온 순서다. 길면 이름 수를 줄인다(글자를 자르지 않는다)."""
+    companies = sorted(dict.fromkeys(ln["company"] for ln in cited if ln.get("company")),
+                       key=lambda c: COMPANY_ORDER.get(c, len(COMPANY_ORDER)))
     labels = list(dict.fromkeys(ln["label"] for ln in cited if ln.get("label") and ln.get("value") is not None))
     for n_co, n_label in ((3, 2), (2, 2), (2, 1), (1, 1), (3, 0), (1, 0)):
         names = [p for p in ("·".join(companies[:n_co]), "·".join(labels[:n_label])) if p]
@@ -274,49 +284,11 @@ def _fallback_title(cited: list[dict[str, Any]]) -> str:
     return f"근거 {TITLE_SUFFIX}"
 
 
-def _verify_title(raw: str, cited: list[dict[str, Any]], allowed: _Allowed) -> tuple[str, bool]:
-    """(제목, LLM이 쓴 제목을 썼는지). 한 줄, TITLE_MAX자 이하, 숫자는 고른 근거에 있는 것만."""
-    title = _tidy(MD_EMPHASIS_RE.sub("", CITE_RE.sub(" ", raw)).lstrip("#-* ")) if "\n" not in raw.strip() else ""
-    if title and len(title) <= TITLE_MAX and _passes(title, allowed.everything(), allowed.changes):
-        return title, True
-    return _fallback_title(cited), False
-
-
-def _verify_points(points: list[EvidencePoint], valid_cites: set[str], allowed: _Allowed) -> tuple[list[dict[str, Any]], int, int, list[int], list[str]]:
-    """주장 항목: 문장 안의 cite는 cites로 옮기고, 남은 cite가 없거나 그 cite의 숫자와 맞지 않으면 항목을 뺀다."""
-    kept: list[dict[str, Any]] = []
-    kept_from: list[int] = []  # 남은 항목의 초안 순번(차트의 claimIndexes를 다시 매기는 데 쓴다)
-    dropped_notes: list[str] = []
-    dropped_cites = 0
-    dropped_items = 0
-    for i, p in enumerate(points):
-        raw_cites = list(dict.fromkeys([*p.cites, *CITE_RE.findall(p.text)]))
-        cites = [c for c in raw_cites if c in valid_cites]
-        dropped_cites += len(raw_cites) - len(cites)
-        text = _tidy(CITE_RE.sub(" ", p.text))
-        if cites:
-            cites += allowed.missing_inputs(text, set(cites))  # 계산 사실의 입력 cite를 일부만 달았으면 채운다
-        reason = ("빈 문장" if not text else "유효한 cite 없음" if not cites
-                  else "숫자가 인용한 근거와 다름" if not _passes(text, allowed.for_cites(set(cites)), allowed.changes)
-                  else "공시일이 인용한 근거와 다름" if not allowed.dates_ok(text, set(cites)) else None)
-        if reason:
-            # 왜 빠졌는지 나중에 볼 수 있게 남긴다. 주장은 고른 공시 근거를 옮긴 글이다
-            log.info("정리 주장을 뺐습니다(%s): %s", reason, text[:160])
-            dropped_items += 1
-            dropped_notes.append(f"{text} → {reason}")
-            continue
-        kept.append({"text": text, "cites": cites})
-        kept_from.append(i)
-    return kept, dropped_cites, dropped_items, kept_from, dropped_notes
-
-
 def verify(
     draft: SummaryDraft,
     *,
     lines: dict[str, dict[str, Any]],
     facts: list[dict[str, Any]],
-    memos: list[dict[str, Any]],
-    instruction: str,
     used_card_ids: list[str],
     expanded_source_card_ids: list[str],
     skipped: list[dict[str, str]],
@@ -325,45 +297,19 @@ def verify(
     prompt_hash: str,
     charts: list[dict[str, Any]] | None = None,
     dropped_charts: int = 0,
-    dropped_claims: list[str] | None = None,
+    dropped_sentences: list[str] | None = None,
 ) -> dict[str, Any]:
-    """초안을 확인하고 계약 7.3 모양의 결과 dict를 돌려준다. 확인을 통과한 주장은 앞에서 MAX_CLAIMS개, 빈 곳은 MAX_GAPS개만 남기고 자른 수는 droppedItems에 센다."""
+    """초안을 확인하고 계약 7.3 모양(schemaVersion 2)의 결과 dict를 돌려준다. 본문이 모두 지워지면 PipelineError."""
     valid_cites = set(lines)
     allowed = _Allowed(lines, facts)
-    # 메모의 출처 이름(where)도 메모 문장에 함께 옮겨질 수 있어 허용한다
-    memo_nums = _nums([m[k] for m in memos for k in ("text", "where") if m.get(k)])
-    gap_allowed = allowed.everything() | memo_nums | _nums([instruction])
-    # 빈 곳에 적은 공시·발행일: 고른 근거의 공시일이거나 메모·지시에 실제로 적힌 날짜만
-    gap_dates = set(allowed.published.values()) | _all_dates(
-        " ".join([instruction, *(m.get("text") or "" for m in memos)]))
-
-    claims, dropped_cites, dropped_items, kept_from, dropped_notes = _verify_points(draft.claims, valid_cites, allowed)
-    new_index = {old: new for new, old in enumerate(kept_from[:MAX_CLAIMS])}
-    # 상한으로 자른 항목도 뺀 수에 센다. 지시와 어긋나는 사실이 뒤쪽에서 흔적 없이 사라지지 않게 한다
-    dropped_items += max(0, len(claims) - MAX_CLAIMS)
-    claims = claims[:MAX_CLAIMS]
-
-    gaps: list[str] = []
-    for g in draft.gaps:
-        text = _tidy(CITE_RE.sub(" ", g))
-        if text and _passes(text, gap_allowed, allowed.changes) and _pub_dates(text) <= gap_dates:
-            gaps.append(text)
-        elif text:
-            dropped_items += 1
-    dropped_items += max(0, len(gaps) - MAX_GAPS)
-    gaps = gaps[:MAX_GAPS]
-
-    body, dc_b, blanked = _verify_body(draft.body, valid_cites, allowed, memo_nums)
-
-    if dropped_claims is not None:
-        dropped_claims.extend(dropped_notes)  # 주장이 모두 빠졌을 때 pipeline이 이유를 알려 다시 쓰게 한다
-
-    # 빈 곳만 남은 결과는 정리가 아니다
-    if not (claims or body):
+    body, dropped_cites, blanked, notes = _verify_body(draft.body, valid_cites, allowed)
+    if dropped_sentences is not None:
+        dropped_sentences.extend(notes)  # 본문이 모두 지워졌을 때 pipeline이 이유를 알려 다시 쓰게 한다
+    if not body:
         raise PipelineError(EMPTY_AFTER_VERIFY_MESSAGE)
 
-    # cite 메타와 회사·태그는 LLM이 아니라 코드가 근거 줄에서 채운다
-    ordered = [*(c for p in claims for c in p["cites"]), *CITE_RE.findall(body)]
+    # cite 메타·회사·태그·제목은 LLM이 아니라 코드가 근거 줄에서 채운다
+    ordered = [c for c in dict.fromkeys(CITE_RE.findall(body)) if c in lines]
     cites_out = [
         {
             "cite": c,
@@ -372,50 +318,39 @@ def verify(
             "source": lines[c]["source"],
             "publishedDate": lines[c]["publishedDate"],
         }
-        for c in dict.fromkeys(ordered)
-        if c in lines
+        for c in ordered
     ]
-    subject = [lines[c] for c in dict.fromkeys(ordered) if c in lines]
-    title, title_from_llm = _verify_title(draft.title, subject, allowed)
+    subject = [lines[c] for c in ordered]
+    companies = sorted({ln["company"] for ln in subject if ln.get("company")})
 
-    # 차트의 주장 순번을 남은 주장 기준으로 다시 매긴다. 그 차트의 회사를 근거로 인용한 주장에만 잇고,
-    # 이어진 주장이 하나도 남지 않은 차트는 버린다(SKT 주장에 LGU+ 차트가 붙지 않게)
+    # 차트는 본문 아래에 순서대로 그린다. 본문 근거에 없는 회사의 차트는 버린다(SKT 요약에 LGU+ 차트가 붙지 않게)
     charts_out: list[dict[str, Any]] = []
     for chart in charts or []:
-        indexes = sorted({new_index[i] for i in chart["claimIndexes"] if i in new_index})
-        indexes = [i for i in indexes
-                   if any(lines[c].get("company") == chart["args"]["company"] for c in claims[i]["cites"])]
-        if indexes:
-            charts_out.append({**chart, "key": f"ch{len(charts_out) + 1}", "claimIndexes": indexes})
+        if chart["args"]["company"] in companies:
+            charts_out.append({**chart, "key": f"ch{len(charts_out) + 1}"})
         else:
             dropped_charts += 1
     if dropped_charts:
         warnings = [*warnings, CHART_DROPPED_WARNING]
-    companies = sorted({ln["company"] for ln in subject if ln.get("company")})
-    tags = sorted({t for ln in subject for t in ln.get("tags") or []})
 
     return {
         "schemaVersion": SCHEMA_VERSION,
         "summary": {
-            "title": title,
-            "claims": claims,
+            "title": _title(subject),
             "body": body,
-            "gaps": gaps,
+            "cites": cites_out,
             "charts": charts_out,
             "companies": companies,
-            "tags": tags,
-            "cites": cites_out,
+            "tags": sorted({t for ln in subject for t in ln.get("tags") or []}),
         },
         "meta": {
             "usedCardIds": used_card_ids,
             "expandedSourceCardIds": expanded_source_card_ids,
             "skippedCards": skipped,
-            "droppedCites": dropped_cites + dc_b,
-            "droppedItems": dropped_items,
+            "droppedCites": dropped_cites,
             "blankedSentences": blanked,
-            "dataVersionId": data_version_id,
-            "titleRewritten": not title_from_llm,
             "droppedCharts": dropped_charts,
+            "dataVersionId": data_version_id,
             "promptHash": prompt_hash,
             "warnings": list(dict.fromkeys(warnings)),
         },

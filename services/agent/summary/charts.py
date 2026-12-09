@@ -119,19 +119,20 @@ def _trim(spec: dict[str, Any], span: tuple[str, str], as_of: date) -> dict[str,
     return {**spec, "labels": [spec["labels"][i] for i in keep], "series": series, "missing_count": missing}
 
 
-def build_charts(ctx: JobContext, picks: list[Any], options: list[dict[str, Any]],
+def build_charts(ctx: JobContext, picks: list[str], options: list[dict[str, Any]],
                  charts: ChartSource | None) -> tuple[list[dict[str, Any]], int]:
-    """LLM이 고른 차트(`{id, claims}`)를 계산한다. (항목 목록, 허용 목록 밖이거나 만들지 못해 버린 수). claimIndexes는 초안의 주장 순번 그대로다(verify가 다시 매긴다)."""
+    """LLM이 고른 차트 id를 계산한다. (항목 목록, 허용 목록 밖이거나 만들지 못해 버린 수).
+    차트는 본문 아래에 이 순서대로 그린다. 본문 근거에 없는 회사의 차트는 verify가 뺀다."""
     by_id = {o["id"]: o for o in options}
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     dropped = 0
     for pick in picks:
         # 같은 차트를 또 골랐거나 상한을 넘은 것은 조용히 버린다. "만들 수 없는 차트"가 아니라서 버린 수에 세지 않는다
-        if pick.id in seen or len(out) >= MAX_CHARTS:
+        if pick in seen or len(out) >= MAX_CHARTS:
             continue
-        seen.add(pick.id)
-        option = by_id.get(pick.id)
+        seen.add(pick)
+        option = by_id.get(pick)
         if option is None or charts is None or ctx.as_of_date is None:
             dropped += 1
             continue
@@ -139,8 +140,8 @@ def build_charts(ctx: JobContext, picks: list[Any], options: list[dict[str, Any]
         try:
             spec = _trim(charts(ctx, args), option["span"], ctx.as_of_date)
         except (CardSkipped, PipelineError) as e:
-            # 차트 하나를 못 만들어도 정리 전체를 실패시키지 않는다
-            log.info("정리 차트를 만들지 못했습니다(작업 %s, %s): %s", ctx.job_id, pick.id, type(e).__name__)
+            # 차트 하나를 못 만들어도 요약 전체를 실패시키지 않는다
+            log.info("요약 차트를 만들지 못했습니다(작업 %s, %s): %s", ctx.job_id, pick, type(e).__name__)
             spec = None
         if spec is None:
             dropped += 1
@@ -149,7 +150,6 @@ def build_charts(ctx: JobContext, picks: list[Any], options: list[dict[str, Any]
         cites = list(dict.fromkeys(c for s in spec["series"] for pt in s["points"] for c in pt.get("cites") or []))
         out.append({
             "key": f"ch{len(out) + 1}",
-            "claimIndexes": list(dict.fromkeys(i for i in pick.claims if i >= 0)),
             "panel": f"v2:{option_id(args)}:{UNIT}",
             "args": dict(args),
             "spec": {**_camel(spec), "dataset": {"dataVersionId": version}},
