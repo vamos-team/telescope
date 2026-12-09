@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -28,7 +29,7 @@ public class PythonAiClientConfig {
      */
     @Bean
     @ConditionalOnProperty(prefix = "infra.python-ai-client", name = "mode", havingValue = "http")
-    PythonAiClient pythonAiClientHttp(PythonAiClientProperties properties) {
+    PythonAiClient pythonAiClientHttp(PythonAiClientProperties properties, ObservationRegistry observations) {
         if (!StringUtils.hasText(properties.baseUrl())) {
             throw new IllegalStateException("infra.python-ai-client.mode=http이면 AI_SERVICE_BASE_URL이 필요합니다.");
         }
@@ -39,10 +40,10 @@ public class PythonAiClientConfig {
             throw new IllegalStateException("infra.python-ai-client.mode=http이면 AI_SERVICE_API_KEY가 필요합니다.");
         }
         return new PythonAiClientHttp(
-                builder(properties.baseUrl(), properties, properties.startReadTimeout()).build(),
-                builder(properties.baseUrl(), properties, properties.statusReadTimeout()).build(),
-                builder(properties.ingestBaseUrl(), properties, properties.startReadTimeout()).build(),
-                builder(properties.ingestBaseUrl(), properties, properties.statusReadTimeout()).build());
+                builder(properties.baseUrl(), properties, properties.startReadTimeout()).observationRegistry(observations).build(),
+                builder(properties.baseUrl(), properties, properties.statusReadTimeout()).observationRegistry(observations).build(),
+                builder(properties.ingestBaseUrl(), properties, properties.startReadTimeout()).observationRegistry(observations).build(),
+                builder(properties.ingestBaseUrl(), properties, properties.statusReadTimeout()).observationRegistry(observations).build());
     }
 
     /** 주소·비밀키 헤더·타임아웃을 갖춘 클라이언트 빌더. 테스트도 같은 설정으로 만든다. */

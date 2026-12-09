@@ -3,6 +3,8 @@ package com.telescope.canvas.canvas.controller;
 import com.telescope.canvas.canvas.dto.CursorPosition;
 import com.telescope.canvas.canvas.dto.PresenceSnapshot;
 import com.telescope.canvas.canvas.dto.UserRef;
+import com.telescope.canvas.canvas.dto.ViewportMessage;
+import com.telescope.canvas.canvas.dto.ViewportRect;
 import com.telescope.canvas.canvas.service.CanvasRealtimeNotifier;
 import com.telescope.canvas.canvas.service.CanvasRealtimeRegistry;
 import com.telescope.common.auth.UserPrincipal;
@@ -38,6 +40,20 @@ public class CanvasRealtimeController {
         // 구독할 때 읽어 둔 이름을 쓴다(커서마다 DB를 보지 않게, #149). 구독 기록이 없으면 인터셉터가 이미 버렸다
         UserRef person = registry.personOf(sessionId, canvasId).orElseGet(() -> UserRef.unknown(user.id()));
         notifier.cursor(canvasId, person, position.x(), position.y());
+    }
+
+    /**
+     * 내가 보고 있는 영역을 같은 캔버스 사람들에게 보낸다({@code /app/canvases/{id}/viewport}, #636). 따라가기(Follow)가
+     * 이 값으로 상대 화면을 맞춘다. 형식이 틀리면 버린다.
+     */
+    @MessageMapping("/canvases/{canvasId}/viewport")
+    public void viewport(@DestinationVariable Long canvasId, @Payload ViewportRect rect, Principal principal,
+                         @Header(SimpMessageHeaderAccessor.SESSION_ID_HEADER) String sessionId) {
+        if (rect == null || !rect.isValid() || !(principal instanceof UserPrincipal user)) {
+            return;
+        }
+        UserRef person = registry.personOf(sessionId, canvasId).orElseGet(() -> UserRef.unknown(user.id()));
+        notifier.viewport(canvasId, new ViewportMessage(person, rect.x(), rect.y(), rect.width(), rect.height()));
     }
 
     /** 처음 구독할 때 지금 접속자 목록을 한 번 돌려준다({@code /app/canvases/{id}/presence}). 다른 파드의 접속자도 합친다(#294). */

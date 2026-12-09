@@ -43,6 +43,12 @@ export function cardOrigin(source: unknown, planRunId: unknown): CardOrigin {
 /** /topic/canvases/{id}/cursors. 보낸 사람도 받으므로 자기 것은 무시한다. */
 export interface CursorMessage { user: UserRef; x: number; y: number }
 
+/** 캔버스 좌표의 보이는 사각형(왼쪽 위 + 크기). /app/canvases/{id}/viewport로 보낸다(#636). */
+export interface ViewportRect { x: number; y: number; width: number; height: number }
+
+/** /topic/canvases/{id}/viewports. 다른 사람이 보고 있는 영역. 보낸 사람도 받으므로 자기 것은 무시한다(#636). */
+export interface ViewportMessage extends ViewportRect { user: UserRef }
+
 /** /topic/canvases/{id}/presence. */
 export interface PresenceMessage { type: "join" | "leave"; user: UserRef }
 
@@ -58,7 +64,7 @@ const TO_LOCAL: Record<string, string> = Object.fromEntries(Object.entries(TO_SE
 const LOCAL_ONLY = new Set(["author"]);
 /** 카드를 새로 만드는 이벤트. 서버에 위치(x, y)를 함께 보낸다. */
 /** 시각화 카드는 create_compare(view: "chart")로 만든다. */
-export const ADD_TYPES = new Set(["add_card", "add_doc", "add_dash", "add_memo", "create_compare"]);
+export const ADD_TYPES = new Set(["add_card", "add_doc", "add_dash", "add_memo", "create_compare", "add_summary"]);
 
 /**
  * 화면 이벤트를 서버 이벤트로 바꾼다.

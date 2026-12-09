@@ -41,6 +41,7 @@
 | `dash` | `panel` | `memo` |
 | `chart` | `sources`(원본 표 카드 ID) | `memo` |
 | `memo` | — | `text` (메모 카드 본문) |
+| `summary` (#630) | `summaryRunId`(research 정리 실행 번호), `text`(첫 주장, 표시용) | `memo` |
 
 ## 3. 이벤트 묶음 처리 순서 (`CanvasEventService.apply`)
 
@@ -175,7 +176,7 @@
 | `L1_sources` | `add_card`, `add_doc`, `add_dash`, `remove_card` |
 | `L2_workspace` | `add_memo`, `edit_memo`, `set_card_memo`, `set_link_memo`, `add_rows`, `remove_row`, `create_compare`, `add_link`, `remove_link` |
 | `L3_edits` | `edit_cell`, `revert_card`, `select_period`, `sort_card`, `confirm_mapping` |
-| 영향 없음 | `move_card` |
+| 영향 없음 | `move_card`, `add_summary`, `update_summary`(AI 정리 카드는 검토 입력이 아니다, D32) |
 
 묶음 안에서 가장 앞 층을 돌려준다. ai의 컨텍스트 층 구성이 정해지면 맞춘다.
 
@@ -203,11 +204,11 @@
 | `global/config/WebSocketConfig` | 주소 `/api/v1/ws`, 메모리 브로커(`/topic`, `/queue`), 하트비트 10초, 인터셉터 등록 |
 | `global/auth/StompAuthChannelInterceptor` | `CONNECT`의 `Authorization: Bearer` 토큰 검증, 세션에 사용자(`UserPrincipal`) 붙임 |
 | `global/auth/AccessTokenVerifier` | 토큰 → 사용자 ID. 구현은 #34의 `JwtTokenProvider`. 구현이 없을 때만 기본 구현이 모든 토큰을 거절 |
-| `canvas/controller/CanvasStompInterceptor` | 구독·보내기 권한 확인, 구독 기록, 커서 빈도 제한, 들어옴·나감 알림 |
+| `canvas/controller/CanvasStompInterceptor` | 구독·보내기 권한 확인, 구독 기록, 커서·보고 있는 영역 빈도 제한, 들어옴·나감 알림 |
 | `canvas/controller/CanvasOutboundInterceptor` | 권한 기록이 없는 세션으로 가는 캔버스 메시지를 버림 |
-| `canvas/controller/CanvasRealtimeController` | 커서 받아 전달, 접속자 목록 응답 |
+| `canvas/controller/CanvasRealtimeController` | 커서·보고 있는 영역(17장) 받아 전달, 접속자 목록 응답 |
 | `canvas/controller/CanvasSessionListener` | 연결이 끊기면 구독 기록 정리, 나감 알림 |
-| `canvas/service/CanvasRealtimeRegistry` | 세션별 구독 기록(서버 메모리), 접속자 계산, 커서 빈도 제한 |
+| `canvas/service/CanvasRealtimeRegistry` | 세션별 구독 기록(서버 메모리), 접속자 계산, 커서·보고 있는 영역 빈도 제한(채널마다 따로) |
 | `canvas/service/CanvasRealtimeNotifier` | 커밋 후 알림을 받아 메시지 전송 |
 
 ### 6.2 결정 기록
@@ -254,6 +255,7 @@
 - 토큰이 없거나 틀리면 연결이 거절된다
 - 권한 없는 사람의 구독은 거절되고 메시지를 받지 못한다
 - 커서는 같은 캔버스 구독자에게 보낸 사람 ID와 함께 간다
+- 보고 있는 영역도 같은 캔버스 구독자에게 보낸 사람과 함께 가고, 크기가 0 이하인 값은 버린다(17장)
 - 공유가 풀리면 개인 알림을 받고 이후 변경은 받지 못한다
 - 접속자 들어옴·나감, 처음 구독 시 지금 목록
 
@@ -375,6 +377,26 @@ backend를 화면 규약(`docs/frontend/api-spec.md` 3.5·3.6)에 맞췄다. 바
 - **범위 밖**: 화면 표시(카드의 stela 배지, "AI 제안" 표시)와 배치안을 놓을 때 `cardPlanRunId`를 싣는 일은 frontend 담당이다.
 - **확인**: `CanvasEventServiceTest`(stela가 만든 카드·메모가 열기·분석용 상태에 `stela`, 배치안 카드의 실행 번호가 카드를 고쳐도 남고 중계 이벤트에 실림, 손으로 만든 카드는 `null`, 0·음수·문자열·소수·불리언은 400이고 `null`은 받음, 만든 경로가 없는 예전 카드는 `web`·`null`).
 
+#### D32. AI 정리 카드(`summary`, #630)
+
+설계는 `docs/ai/agent-summary.md` 8장(#627·#628과 합의). research가 만든 정리 실행(`api-spec.md` 7.9)을 부른 쪽(화면, stella)이 카드로 놓는다. 닫힌 주장 카드(#498, PR #523)와 달리 사용자가 글을 고치지 않는다.
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 카드에 둘 값 | (a) `summaryRunId`, `text` (b) #629 안: `summaryRunId`, `title`, `sources`, `evidenceHash` | **(a)** — 주장 목록·본문·근거와 "근거 바뀜" 스냅샷은 research 실행에 이미 있다. 두 곳에 두면 어긋난다(설계 8장 합의) | (b): 지문 계산식을 화면과 stella가 따로 구현해야 하고 stella가 만든 카드에는 같은 지문이 없다 |
+| 글을 어디에 둘지 | (a) `props.text` (b) 메모 카드처럼 `text` 컬럼 | **(a)** — AI가 쓴 글이라 메모 본문 경로(버전 비교·작성자 제한)와 검토 에이전트의 메모 입력에 섞이지 않게 한다(설계 K9). 응답에서는 `props`가 펼쳐져 `text`로 보인다 | (b): `textVersion`이 생기고 메모처럼 다뤄진다 |
+| 다시 생성 | (a) `update_summary { cardId, summaryRunId, text }` (b) 카드를 지우고 새로 놓기 | **(a)** — 위치·근거 선·카드 메모·만든 곳(`createdSource`)을 그대로 둔다. 예전 실행은 research에 남는다 | (b): 선과 카드 메모가 사라진다 |
+| `text` 길이 상한 | 거절 / 자르기 | **500자(코드 포인트)에서 자른다**. 비면 `400 C001`. 표시용 한 줄이고 전체 글은 research에 있어, 길다는 이유로 근거 선까지 든 묶음을 통째로 거절하지 않는다. 화면·stella도 같은 상한에서 자르면 서버에서 잘릴 일이 없다 | 거절: LLM이 쓴 첫 주장이 길면 stella 도구가 카드를 못 놓고 실패한다 |
+| `summaryRunId` 확인 | 형식만(1 이상의 정수) / research에 물어보기 | **형식만** — D31의 `cardPlanRunId`와 같은 이유. research가 결과를 실행의 캔버스 권한으로만 보여 준다 | 서비스 간 호출이 저장 경로에 생긴다 |
+| 컨텍스트 층 | L2 / 영향 없음 | **영향 없음** — 검토 에이전트는 `summary` 카드를 읽지 않는다(설계 8.3). 같은 묶음의 `add_link`는 L2다 | — |
+
+- 자른 글은 카드뿐 아니라 이벤트 기록(`canvas_event.payload`)과 실시간 메시지에도 그대로 싣는다. 다른 화면과 새로 고친 화면이 같은 글을 본다.
+- 지운 정리 카드를 가리키는 `update_summary`는 다른 수정 이벤트처럼 무시하고 기록하지 않는다(D9). 정리 카드가 아닌 카드면 `400 C001`.
+- **근거 선 메모 금지**(owner 결정): 한쪽 끝이 정리 카드인 선에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 묶음 전체를 `400 C001`로 거절한다(화면을 거치지 않는 stella 요청도 같다). 근거 선은 "이 카드를 근거로 썼다"는 표시일 뿐이고, 선 메모는 정리 입력(설계 6장 ①)이라 AI 결과 쪽 선에 사람 메모가 붙으면 다시 생성 때 입력과 표시가 섞인다. 빈 값(지우기)은 받는다. 이 규칙 전에 달린 메모를 작성자가 지울 수 있게 하려는 것이고, 작성자 확인(K004)·버전 확인(K003)은 다른 선 메모와 같다.
+- 활동 로그: `add_summary` "AI 정리를 만듦", `update_summary` "AI 정리를 다시 만듦".
+- 분석용 상태(12장)에도 같은 모양으로 들어간다. 정리 에이전트는 `summary` 카드를 근거로 고르면 건너뛴다(설계 6장 ①).
+- 확인: `CanvasEventServiceTest`(stela가 놓은 카드의 실행 번호·글·만든 곳·`textVersion` 없음·활동 로그, 다시 생성 뒤 위치·만든 곳 유지와 층 없음, 500자 자르기·빈 글·형식 오류·다른 종류·보기 권한 거절, 지운 카드 무시, 정리 카드에 닿은 선의 메모 거절·빈 값 지우기 허용).
+
 ## 8. 사람 이름·부서 채우기 (#149)
 
 캔버스 응답의 사람(`UserRef`)이 `{ id }`에서 `{ id, name, dept }`가 됐다. 사용자가 없으면(삭제 등) `name`·`dept`는 `null`이고, 부서가 없는 사람은 `dept`만 `null`이다.
@@ -492,7 +514,7 @@ JWT(#34, #133), 캔버스(#82, #83), 화면 연동(#84, #150), 사람 이름(#14
 | **(a) 토픽 하나, 메시지 종류는 봉투의 `eventType`으로 구분, 키는 캔버스 ID** (선택) | 같은 캔버스의 변경·커서·접속자·권한 회수가 같은 파티션에 들어가 보낸 순서대로 받는다. 토픽 매니페스트가 하나다 |
 | (b) 종류마다 토픽(`events`·`cursors`·`presence`·`access`) | 종류 사이 순서(예: 권한 회수 뒤의 변경)가 보장되지 않는다. 토픽이 넷이다 |
 
-- 종류: `events`(커밋된 이벤트 묶음), `cursor`, `presence`(들어옴·나감), `access`(공유 변경·삭제), `presence-sync`(파드의 접속자 전체), `presence-sync-request`(새 파드가 전체를 요청). 파드 단위 메시지(`presence-sync*`)는 키를 실행 ID로 둔다.
+- 종류: `events`(커밋된 이벤트 묶음), `cursor`, `viewport`(보고 있는 영역, 17장), `presence`(들어옴·나감), `access`(공유 변경·삭제), `presence-sync`(파드의 접속자 전체), `presence-sync-request`(새 파드가 전체를 요청). 파드 단위 메시지(`presence-sync*`)는 키를 실행 ID로 둔다.
 - 봉투·직렬화는 #213 규약(`EventPublisher`, `EventJson`)을 그대로 쓴다.
 
 #### M3. 파드마다 다른 컨슈머 그룹, 지난 메시지는 읽지 않는다(`latest`)
@@ -529,7 +551,7 @@ JWT(#34, #133), 캔버스(#82, #83), 화면 연동(#84, #150), 사람 이름(#14
 
 | 테스트 | 확인하는 것 |
 |---|---|
-| `CanvasMultiPodRealtimeTest` | 실제 Kafka(`apache/kafka:3.9.0`)·PostgreSQL에 canvas 앱 두 개를 띄워, 서로 다른 파드에 연결한 사람끼리 변경·커서를 받는지, 처음 받는 접속자 목록에 다른 파드 사람이 있는지, 한 사람이 두 파드에 창을 열면 마지막 창이 닫힐 때만 나감이 가는지, 다른 파드에서 공유가 풀리면 이 파드의 개인 알림이 오고 이후 변경이 오지 않는지, **회수 중계를 놓쳐도(이벤트 없이 DB에서 공유를 지움) 바로 다음 변경을 보내기 전에 끊기고 그 변경은 가지 않는지**(주기 재확인은 1시간으로 두어 끼어들지 않게 함) |
+| `CanvasMultiPodRealtimeTest` | 실제 Kafka(`apache/kafka:3.9.0`)·PostgreSQL에 canvas 앱 두 개를 띄워, 서로 다른 파드에 연결한 사람끼리 변경·커서·보고 있는 영역을 받는지, 처음 받는 접속자 목록에 다른 파드 사람이 있는지, 한 사람이 두 파드에 창을 열면 마지막 창이 닫힐 때만 나감이 가는지, 다른 파드에서 공유가 풀리면 이 파드의 개인 알림이 오고 이후 변경이 오지 않는지, **회수 중계를 놓쳐도(이벤트 없이 DB에서 공유를 지움) 바로 다음 변경을 보내기 전에 끊기고 그 변경은 가지 않는지**(주기 재확인은 1시간으로 두어 끼어들지 않게 함) |
 | `CanvasRealtimeNotifierRelayTest` | 자기 파드 전달과 중계(자기 실행 ID, 키), 다른 파드 메시지는 다시 중계하지 않음, 들어옴·나감을 모든 파드를 통틀어 바뀔 때만 알림, 전체 목록 차이, 소식이 끊긴 파드의 나감, 다른 파드의 권한 회수, 권한 재확인(잃은 사람만 끊기, 모두 있으면 아무것도 안 함), 다른 파드 변경을 보내기 전 권한 확인(회수 알림이 변경보다 먼저), 함께 만료된 두 파드의 같은 사람은 나감 한 번, 접속자 요청 응답, 중계가 꺼졌을 때 |
 | `RemotePresenceTest` | 파드별 기억, 전체 목록 바꾸기·빈 목록이면 파드 지우기, 만료 |
 | `CanvasAccessLostAccessTest` | 재확인(M7)이 소유자·공유받은 사람을 빼고 고르는지, 캔버스가 없거나 삭제됐으면 모두 잃는지 |
@@ -868,3 +890,45 @@ canvas 파드를 언제 늘릴지 판단할 지표를 `GET /actuator/prometheus`
 - `CanvasEventServiceTest`: 이벤트 묶음의 `set_quarter`는 `C001`이고 분기가 그대로, stela가 바꾸면 이벤트·활동 로그·중계에 `stela`
 - `CanvasControllerTest`: `PUT /quarter` 응답 모양과 보낸 곳(`User-Agent`), 형식 오류(`2026-Q2`, `2026년 5분기`, 공백, 없음) `400 C001`, 소유자 아님 `403 K002`
 - `./gradlew :canvas:test` 135개 통과(2026-12-08, 로컬)
+
+## 17. 협업자 화면 따라가기용 보고 있는 영역 공유 (#636)
+
+**배경**: 화면(#637)이 접속자 목록에서 고른 사람의 화면을 그대로 따라가는 기능(Follow)을 만든다. 지금까지는 커서 좌표만 주고받아(5.6), 따라가는 쪽이 상대의 확대 비율·보이는 범위를 몰라 커서를 화면 가운데로 옮기는 것까지만 할 수 있었다(#244). 각 사람이 보고 있는 캔버스 영역을 커서처럼 실시간으로 공유한다.
+
+### V1. 커서와 다른 채널로 보낸다 (`/app/canvases/{id}/viewport` → `/topic/canvases/{id}/viewports`)
+
+| 후보 | 판단 |
+|---|---|
+| (a) 커서 메시지에 영역 칸을 더함 | 마우스가 캔버스 밖에 있거나 버튼·키보드로 화면만 움직일 때도 영역을 보내야 해서 커서 좌표를 비워 보내는 경우가 생긴다. 커서 칸이 선택값이 되면 기존 화면·중계가 모두 흔들린다 |
+| **(b) 영역 전용 채널** (선택) | 커서는 포인터, 영역은 화면이라 뜻이 다르다. 권한 확인·구독 기록·빈도 제한·중계는 커서와 같은 길을 그대로 쓰고, 기존 커서 메시지 모양은 바뀌지 않는다 |
+| (c) 따라가기를 시작할 때만 상대에게 영역을 요청 | 요청·응답과 "누가 나를 따라가는지" 상태가 서버에 생긴다. 화면이 바뀔 때만 보내는 방식(아래)으로도 부담이 작다 |
+
+- 저장하지 않는다. 이벤트 로그·`seq`·활동 로그에 남기지 않는다(커서와 같다).
+- 권한: 구독할 때 캔버스 권한을 확인하고(D19), 보내기는 그 캔버스를 구독 중인 연결만 받는다(D20). 보기 권한도 보낼 수 있다(따라가는 대상이 보기 권한일 수 있다).
+- 보낸 사람에게도 가고 화면이 자기 것을 무시한다(D18과 같다).
+
+### V2. 영역은 캔버스 좌표의 사각형(왼쪽 위 + 크기)으로 보낸다
+
+- 화면 픽셀이나 확대 비율(`zoom`)로 보내면 창 크기가 다른 사람이 같은 범위를 볼 수 없다. 캔버스 좌표의 사각형이면 받는 쪽이 자기 창 크기에 맞춰 같은 범위를 맞춘다(Figma의 Follow와 같다).
+- 받는 값: `{ x, y, width, height }`. 네 값이 모두 유한한 숫자이고 `0 < width, height ≤ 1,000,000`, `|x|, |y| ≤ 10,000,000`이어야 한다(`ViewportRect`). 아니면 오류 없이 버린다(커서와 같다).
+- 보내는 값: `{ user, x, y, width, height }`(`ViewportMessage`). 사람 정보는 구독할 때 읽어 둔 값이다(8장).
+
+### V3. 빈도 제한은 채널마다 따로 센다
+
+- 연결(STOMP 세션)·캔버스·채널마다 50ms보다 짧은 간격으로 온 메시지는 버린다(`CanvasRealtimeRegistry.allowSend`). 커서와 영역을 함께 움직여도(드래그로 화면을 옮기는 중 등) 서로를 막지 않는다.
+- 화면은 영역이 바뀔 때만 보내고, 다른 사람이 들어오거나 다시 연결되면 한 번 더 보낸다(#637). 가만히 있는 사람은 보내지 않는다.
+
+### V4. 다중 파드는 `viewport` 종류로 중계한다
+
+- 커서와 같이 `CanvasRelayMessage`에 `viewport` 종류와 칸을 더해 같은 토픽·캔버스 키로 보낸다(11.1). 다른 파드는 자기 파드 구독자에게만 보내고 다시 중계하지 않는다.
+- 배포 중 예전 파드는 `viewport` 종류를 몰라 버린다(모르는 종류는 버림). 그 사이 다른 파드 사람의 영역만 잠깐 안 오고, 커서·변경은 그대로다.
+
+### 확인
+
+- `ViewportRectTest`: 값이 없거나 유한하지 않거나 크기가 0 이하이거나 상한을 넘으면 버림
+- `CanvasRealtimeRegistryTest`: 영역은 커서와 따로 50ms를 세고, 연결이 끊기면 기록을 지움
+- `CanvasStompInterceptorTest`: 구독하지 않은 캔버스로 보낸 영역은 버리고, 구독하면 커서와 따로 간격을 셈
+- `CanvasRealtimeTest`: 영역이 같은 캔버스 구독자에게 보낸 사람과 함께 가고 크기 0은 버려짐
+- `CanvasRealtimeNotifierRelayTest`: 자기 파드에 보내고 `viewport` 종류·캔버스 키로 중계, 다른 파드에서 온 영역은 다시 중계하지 않음, 예전 파드 메시지에는 영역 칸이 없음
+- `CanvasMultiPodRealtimeTest`: 한 파드에 보낸 영역을 다른 파드 구독자가 받음
+- `./gradlew :canvas:test` 143개 통과(2026-12-09, 로컬)

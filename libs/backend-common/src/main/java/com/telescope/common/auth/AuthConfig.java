@@ -1,7 +1,9 @@
 package com.telescope.common.auth;
 
 import com.telescope.common.web.RequestIdInterceptor;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -46,7 +48,8 @@ public class AuthConfig {
             @Value("${app.internal-api-key:}") String apiKey,
             @Value("${app.auth-service.account-check.enabled:true}") boolean enabled,
             @Value("${app.auth-service.account-check.cache-ttl:PT5S}") Duration ttl,
-            Clock clock) {
+            Clock clock,
+            ObjectProvider<ObservationRegistry> observations) {
         if (!enabled || !StringUtils.hasText(baseUrl)) {
             log.warn("회원 상태 검사를 하지 않습니다(auth 주소 없음 또는 꺼짐). 강퇴된 회원도 토큰 만료까지 쓸 수 있습니다");
             return AccountStatusGuard.NONE;
@@ -62,6 +65,7 @@ public class AuthConfig {
                 .defaultHeader(InternalApiKeyFilter.HEADER, apiKey)
                 .requestInterceptor(new RequestIdInterceptor())
                 .requestFactory(requestFactory)
+                .observationRegistry(observations.getIfAvailable(() -> ObservationRegistry.NOOP))
                 .build();
         return new HttpAccountStatusGuard(client, ttl, clock);
     }

@@ -658,6 +658,20 @@ def register(registry: PipelineRegistry) -> None:
 - 가짜 모드: 리포트·쟁점·가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 둔 결과. 글에 가짜 결과라고 적는다.
 - 실제 모드에서 ai 등록 함수가 `EVALUATION`을 붙이지 않으면 `501`. agent의 `evaluation.register`는 `JobType.EVALUATION`이 있으면 붙인다(#299).
 
+### 2.18 정리 호출 계약 (#630) — 구현됨
+
+설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 정리 카드는 `canvas.md` D32.
+
+- 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
+- 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
+- **범위 고정**: `asOfDate`·허용 문서 ID·`dataVersion`(판·`embed`·공용 문서 내용 버전)은 분석과 같이 `JobContext`로 고정한다(2.14). `instruction`·`selectedCardIds`·`canvas`는 payload에만 있어 범위를 바꾸지 못한다.
+- **요청 확인**(어긋나면 `422`): `instruction`은 앞뒤 공백을 지운 뒤 1~2,000자, `selectedCardIds`는 1~50개·중복 없음·모두 `canvas.cards`의 `id`에 있어야 한다. 허용 문서는 분석과 같은 규칙(기준 시점 뒤 발행 금지, 예산서 하나까지, 중복 금지, 공용 문서면 판과 `embed` 필요)이다. research가 같은 조건을 먼저 확인해 화면에 `400 C001`로 돌려준다.
+- **결과 확인**(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)과 `summary`(객체)가 있어야 한다. 칸별 확인, cite 재확인(C6·C9·C10), 차트 재확인은 research가 저장할 때 한다(`api-spec.md` 7.9). 차트 칸이 목록이 아니거나 어긋나도 작업을 실패시키지 않고 research가 그 차트만 뺀다(주장·본문은 살린다).
+- **시간 상한** `SUMMARY_TIMEOUT_SECONDS`(기본 300초, 카드 구성과 같은 임시 값). 넘기면 `FAILED`.
+- **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만들고(발행일은 기준 시점), 뉴스·정리 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 정리")과 `charts`(빈 목록)도 채운다. 가짜임을 `gaps`·`meta.warnings`에 밝힌다(`fake_summary_result`). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+- **등록**: 실제 모드는 ai 등록 함수(`summary/register.py`)가 `JobType.SUMMARY`가 있으면 붙인다(설계 7.1). 붙이지 않으면 `501`.
+- **배포에서 실제로 도는 조건**: agent가 `PIPELINE_MODE=real`, `PIPELINE_ENTRYPOINT=prediction.register:register`(이 함수가 정리 등록을 부른다)이고, 이미지에 `JobType.SUMMARY`와 `services/agent/summary`가 함께 있으며, `OPENAI_API_KEY`가 있어야 한다(없으면 기동 실패). research는 `AI_SERVICE_MODE=http`여야 한다. 전용 실행 자리 `SUMMARY_CONCURRENT_JOBS`(기본 2). 로컬 compose와 함께 `ai-server-design.md` 2.6.3에 정리했다.
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |

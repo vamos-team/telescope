@@ -5,6 +5,7 @@ import com.telescope.canvas.canvas.dto.UserRef;
 import com.telescope.canvas.canvas.service.UserDirectory;
 import com.telescope.common.auth.InternalApiKeyFilter;
 import com.telescope.common.web.RequestIdInterceptor;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,7 +34,8 @@ public class HttpUserDirectory implements UserDirectory {
 
     @Autowired
     public HttpUserDirectory(@Value("${app.auth-service.base-url}") String baseUrl,
-                             @Value("${app.internal-api-key:}") String apiKey) {
+                             @Value("${app.internal-api-key:}") String apiKey,
+                             ObservationRegistry observations) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -45,6 +47,7 @@ public class HttpUserDirectory implements UserDirectory {
                 .defaultHeader(InternalApiKeyFilter.HEADER, apiKey)
                 .requestInterceptor(new RequestIdInterceptor())
                 .requestFactory(requestFactory)
+                .observationRegistry(observations)
                 .build();
     }
 

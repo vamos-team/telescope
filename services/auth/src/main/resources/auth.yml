@@ -48,6 +48,16 @@ logging:
     level: "%5p [%X{requestId:-}]"
 
 management:
+  opentelemetry:
+    resource-attributes:
+      "[service.name]": auth
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false
   endpoints:
     web:
       exposure:

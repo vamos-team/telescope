@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PythonAiClientConfigTest {
 
     ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withBean(io.micrometer.observation.ObservationRegistry.class, () -> io.micrometer.observation.ObservationRegistry.NOOP)
             .withUserConfiguration(PythonAiClientConfig.class, PythonAiClientStub.class);
 
     @Test

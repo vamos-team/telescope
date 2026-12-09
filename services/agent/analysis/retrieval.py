@@ -527,7 +527,7 @@ def document_search_many(client: RetrievalClient, embedder: QueryEmbedder) -> Se
 def _wanted_tables(hits: list[Any]) -> list[str]:
     """검색 한 번의 조각에서 열 원문 표. 앞에서부터 MAX_TABLES_PER_SEARCH개."""
     return list(dict.fromkeys(t for h in hits if isinstance(h, dict) and h.get("doc_type") in DOC_SOURCE
-                              for t in _table_ids(h)))[:MAX_TABLES_PER_SEARCH]
+                              for t in _table_ids(h) if "#" in t))[:MAX_TABLES_PER_SEARCH]
 
 
 def _open_many(client: RetrievalClient, ctx: JobContext, searches: list[list[Any]],
@@ -575,11 +575,17 @@ def _open_tables(client: RetrievalClient, ctx: JobContext, hits: list[Any], dead
     return out
 
 
+def _keeps_cells(original: str, joined: str) -> bool:
+    cells = (" ".join(c.split()) for ln in original.splitlines() for c in ln.split(" | "))
+    return all(c in joined for c in cells if c not in ("", "-", "－"))
+
+
 def table_text(table: dict[str, Any]) -> str:
     """원문 표 → "표 {제목}: 행 열 값단위, …; 행 …". 값은 표 글자 그대로이고 열 이름과 단위만 붙인다(#497)."""
-    body = "; ".join(r.cite_text for r in table_rows(table))
-    if not body:
+    rows = table_rows(table)
+    if all(r.cite_text == r.label for r in rows):
         return ""
+    body = "; ".join(r.cite_text for r in rows)
     title = " ".join(str(table.get("title") or "").split())
     return f"표 {title}: {body}" if title else f"표: {body}"
 
@@ -588,7 +594,7 @@ def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]] | None = None) -
     """`search_documents` hit(api-spec 3.5) → 조각. 모르는 종류(뉴스 등)나 빈 글은 None.
 
     tables는 이 조각에 걸린 원문 표다(#497). 열 이름·단위를 붙인 표 글을 잇고, 표만 담은 조각(행을 " | "로 이은 글)은
-    그 표 글로 바꾼다. 숫자가 어느 기간·단위인지 남아야 판정과 분해추정이 쓸 수 있다.
+    원래 칸이 모두 표 글에 남을 때만 그 표 글로 바꾼다. 숫자가 어느 기간·단위인지 남아야 판정과 분해추정이 쓸 수 있다.
     """
     if not isinstance(hit, dict):
         raise ValueError("search_documents hit 형식이 잘못되었습니다.")
@@ -599,7 +605,7 @@ def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]] | None = None) -
     extra = [t for t in (table_text(tb) for tb in tables or []) if t]
     if extra:
         joined = " … ".join(extra)[:MAX_TABLE_TEXT]
-        text = joined if is_table_text(hit) else f"{text} … {joined}"
+        text = joined if is_table_text(hit) and _keeps_cells(text, joined) else f"{text} … {joined}"
     title = " ".join(filter(None, [hit.get("company"), DOC_KIND[doc_type], hit.get("period")]))
     return Chunk(document_version_id=hit["document_version_id"], title=title, source=DOC_SOURCE[doc_type],
                  company=hit.get("company"), text=text, published_date=date.fromisoformat(hit["published_date"]))
