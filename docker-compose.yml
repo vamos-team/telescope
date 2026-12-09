@@ -21,6 +21,13 @@ services:
       # JWT_SECRET은 auth·canvas·research가 같은 값이어야 토큰 검증이 맞고, INTERNAL_API_KEY는 retrieval과도 같아야 한다
       JWT_SECRET: ${JWT_SECRET:-local-dev-only-insecure-32byte-default}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
+      # ai 작업(검토·질문 생성·평가·카드 구성·정리) 호출 방식. 기본 stub은 research 안의 가짜 결과라 agent 없이 뜬다.
+      # 실제 agent로 돌리려면 AI_SERVICE_MODE=http 로 켜고 --profile ai 로 agent를 함께 띄운다(아래 agent 항목, ai-server-design.md 9장)
+      AI_SERVICE_MODE: ${AI_SERVICE_MODE:-stub}
+      AI_SERVICE_BASE_URL: http://agent:8000
+      AI_SERVICE_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
+      # compose에는 자료 준비 서버(ingestion-worker)가 없다. agent로 보내면 자료 준비·적재 작업은 501로 실패한다
+      INGEST_SERVICE_BASE_URL: ${INGEST_SERVICE_BASE_URL:-http://agent:8000}
     depends_on:
       postgres:
         condition: service_healthy
@@ -98,6 +105,33 @@ services:
       # 문서 검색 Chroma 주소(로컬은 비워도 /health는 뜬다)
       CHROMA_URL: ${CHROMA_URL:-}
     profiles: ["msa"]
+
+  # ai 에이전트(job-shell + services/agent). 배포(infra/k8s/agent.yaml)와 같은 실제 모드·같은 등록 함수로 뜬다:
+  # 검토·질문 생성·평가·카드 구성·정리를 모두 붙이고, 붙이지 못한 작업은 501로 답한다.
+  # 켜기: docker build -f services/agent/base.Dockerfile -t telescope-agent-base:local . 을 한 번 한 뒤
+  #       AI_SERVICE_MODE=http docker compose --profile msa --profile ai up -d
+  # OPENAI_API_KEY는 .env에서만 읽는다(셸의 같은 이름 값으로 덮지 않는다). 없거나 틀리면 카드 구성·정리 등록이 실패해 agent가 뜨지 않는다.
+  # 키 없이 화면만 확인하려면 AGENT_PIPELINE_MODE=fake(모든 작업 가짜 결과)로 띄운다.
+  # 모델 서빙(model-server)은 compose에 없어 임베딩 문서 검색·질문 예측 모델을 쓰는 단계는 실패할 수 있다.
+  agent:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+      args: { AGENT_BASE: "${AGENT_BASE_IMAGE:-telescope-agent-base:local}" }
+    image: ${AGENT_IMAGE:-telescope-agent}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PIPELINE_MODE: ${AGENT_PIPELINE_MODE:-real}
+      PIPELINE_ENTRYPOINT: prediction.register:register
+      RETRIEVAL_SERVICE_BASE_URL: http://retrieval:8000
+      MODEL_SERVER_URL: ${MODEL_SERVER_URL:-http://model-server:8000}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
+      DB_PATH: /app/data/agent-jobs.db
+    volumes:
+      - ./data:/app/data
+    profiles: ["ai"]
 
   frontend:
     build: ./services/frontend

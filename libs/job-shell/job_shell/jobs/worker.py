@@ -8,11 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Protocol, TypeVar
 
+from opentelemetry import context as trace_context, trace
+
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
 from job_shell.jobs.registry import PipelineRegistry
 from job_shell.jobs.repository import JobRepository
-from job_shell.metrics import JOB_HELD_AFTER_TIMEOUT, JOB_QUEUE_DEPTH, JOB_RUN, JOB_RUNNING, JOB_WAIT
+from job_shell.metrics import (CURRENT_JOB_TYPE, JOB_HELD_AFTER_TIMEOUT, JOB_QUEUE_DEPTH, JOB_RUN, JOB_RUNNING,
+                               JOB_WAIT)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +55,8 @@ class QueuedJob:
     # 요청이 브로커에 남아 있어 다시 전달되는 작업(Kafka, #214). 종료하거나 시작 상태를 남기지 못하면 FAILED를 남기지 않고
     # 그대로 둔다. 받은 쪽이 커밋하지 않았으므로 다른 파드(또는 다시 뜬 이 파드)가 같은 요청을 다시 받아 실행한다
     redeliverable: bool = False
+    # 작업을 받은 요청의 추적 문맥. 워커가 같은 추적에 이어 붙인다
+    trace_parent: Any = field(default_factory=trace_context.get_current, compare=False)
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,10 @@ class _PendingFinal:
     succeeded: bool
     value: str  # succeeded면 result_json, 아니면 error_message
     sink: StatusSink
+
+
+def _mark_span_failed() -> None:
+    trace.get_current_span().set_status(trace.StatusCode.ERROR)
 
 
 def _safe_message(message: str) -> str:
@@ -247,6 +256,17 @@ class JobWorker:
         return job.sink if job.sink is not None else self._repository
 
     async def _execute(self, job: QueuedJob) -> None:
+        """작업 전체를 요청의 추적에 이어 붙인다. 파이프라인 스레드와 실패 로그가 같은 추적 ID를 갖는다."""
+        token = trace_context.attach(job.trace_parent)
+        CURRENT_JOB_TYPE.set(job.job_type.value)
+        try:
+            with trace.get_tracer(__name__).start_as_current_span(
+                    f"job {job.job_type.value}", attributes={"job.id": job.context.job_id}, record_exception=False):
+                await self._run_job(job)
+        finally:
+            trace_context.detach(token)
+
+    async def _run_job(self, job: QueuedJob) -> None:
         job_id = job.context.job_id
         sink = self._sink(job)
         try:
@@ -270,12 +290,14 @@ class JobWorker:
             result = await self._run_with_limit(fn, job)
             result_json = json.dumps(result, ensure_ascii=False)
         except _TimeLimitExceeded:
-            pass  # 이미 FAILED로 끝냈다. 실행 시간과 자리 점유 시간은 _run_with_limit가 남겼다
+            _mark_span_failed()  # 이미 FAILED로 끝냈다. 실행 시간과 자리 점유 시간은 _run_with_limit가 남겼다
         except PipelineError as e:
+            _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.warning("파이프라인 실패: job_id=%s", job_id)
             await self._finalize(sink, job_id, succeeded=False, value=_safe_message(e.user_message))
         except Exception:
+            _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.exception("파이프라인 예외: job_id=%s", job_id)
             await self._finalize(sink, job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)

@@ -2,6 +2,7 @@
 
 import copy
 import json
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -11,7 +12,9 @@ from job_shell.jobs.results import check_result
 
 from analysis import make_analysis_pipeline
 from analysis.nodes.expand import NO_EMBED_WARNING, NO_PUBLIC_DOC_WARNING
-from analysis.sources import Chunk, DocFigure, DocInfo, Sources, TableCell
+from analysis.nodes.search import search as search_node
+from analysis.sources import Chunk, DocFigure, DocInfo, SearchDeadlineExceeded, Sources, TableCell
+from analysis.state import DEADLINE_WARNING
 
 AS_OF = date(2026, 6, 30)
 TAGS = ({"tag": "da", "name": "감가상각비"}, {"tag": "capex", "name": "설비투자"}, {"tag": "ai_dc", "name": "AI 데이터센터"})
@@ -1202,3 +1205,40 @@ def test_deadline_stops_between_narrow_and_general_retry_search(monkeypatch):
     assert llm.count("judge") == 1
     assert result["review"]["claims"][0]["verdict"] == "부족"
     assert "실행 시간 상한을 넘어 남은 다시 찾기를 멈췄습니다." in result["meta"]["warnings"]
+
+
+class BatchedSources(FakeSources):
+    def __init__(self):
+        super().__init__()
+        self.rounds: list[int] = []
+
+    def search_many(self, ctx, requests):
+        self.rounds.append(len(requests))
+        return [self.search(ctx, *r) for r in requests]
+
+    def build(self):
+        return replace(super().build(), search_many=self.search_many)
+
+
+def test_batched_search_gives_the_same_result_as_one_by_one():
+    single, batched = FakeSources(), BatchedSources()
+    expected = run(sources=single)[0]
+    got = run(sources=batched)[0]
+    rounds = batched.rounds
+    assert got == expected
+    assert batched.searches == single.searches
+    assert sum(rounds) == len(single.searches) and len(rounds) < len(single.searches)
+
+
+def test_batched_search_keeps_claims_finished_before_the_deadline():
+    class Partial(BatchedSources):
+        def search_many(self, ctx, requests, **kw):
+            done = [self.search(ctx, *r) for r in requests]
+            raise SearchDeadlineExceeded([done[0], *[None] * (len(done) - 1)])
+
+    claims = {cid: {"text": cid, "queries": [], "company": "SKT", "tags": [], "candidates": [], "retries": 0,
+                    "cardId": None} for cid in ("c1", "c2")}
+    state = {"ctx": ctx(), "payload": PAYLOAD, "claims": claims, "pending": ["c1", "c2"]}
+    out = search_node(state, Partial().build())
+    assert out["claims"]["c1"]["queries"] == ["c1"] and out["claims"]["c2"] == {"nextQuery": None}
+    assert out["pending"] == [] and out["warnings"] == [DEADLINE_WARNING]

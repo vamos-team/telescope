@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from job_shell.jobs.pipeline import PipelineError
+from job_shell.metrics import record_llm
 from pydantic import BaseModel, ValidationError
 
 from analysis.llm import LLM
@@ -114,13 +116,16 @@ def make_openai_tool_llm(client: Any, model: str) -> ToolLLM:
 
     def llm(messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str) -> Reply:
         choice: Any = "auto" if tool_choice == "auto" else {"type": "function", "name": tool_choice}
+        started = time.monotonic()
         try:
             resp = client.responses.create(model=model, input=_responses_input(messages),
                                            tools=_responses_tools(tools), tool_choice=choice, store=False)
         except Exception as e:
             # 오류 원문에는 키 일부가 들어갈 수 있어(401) 종류와 상태 코드만 남긴다
+            record_llm(model, started, failed=True)
             log.warning("카드 구성 LLM 호출 실패: %s status=%s", type(e).__name__, getattr(e, "status_code", None))
             raise PipelineError(TOOL_LLM_FAILED) from None
+        record_llm(model, started, getattr(resp, "usage", None))
         calls: list[ToolCall] = []
         texts: list[str] = []
         for item in resp.output or []:

@@ -269,6 +269,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | `get_filing_table` | 공시 재무제표 표 하나를 행·열 그대로 | 판 DuckDB |
 | `query_financials` | 회사 하나의 계정 × 최근 분기 값 | 판 DuckDB |
 | `search_documents` | 허용 공용 문서에서 질의 벡터와 가까운 조각 | Chroma |
+| `search_documents_batch` | `search_documents`를 질의 여러 개에 대해 한 번에(3.5) | Chroma |
 | `get_document_table` | 공용 문서 안의 원문 표 하나 | 판 DuckDB `doc` 스키마 |
 | `read_uploaded_document` | 올린 자료의 준비 결과(요약·숫자·태그) | 파일 저장소 |
 | `build_chart` | 회사 재무 차트 스펙(ChartSpec v1). 인자·응답은 [visualization.md](visualization.md) 3·5장 | 판 DuckDB |
@@ -335,6 +336,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 
 - 찾는 범위: `Allowed-Document-Keys`의 `doc_version` ∩ 발행일 ≤ 기준 시점 ∩ 파싱 오류 없는 조각. 같은 문서의 다른 버전은 나오지 않는다.
 - 키가 0개면 결과 0건이다(폴백 없음).
+- `search_documents_batch`는 `query_embedding` 대신 `query_embeddings`(1 ~ 32개)를 받는다. 범위와 조각 모양은 같고, 응답은 `hits` 대신 질의 순서의 `results`(조각 목록의 목록)다. 하나씩 부른 것과 결과가 같다.
 
 | 응답 | 타입 | 설명 |
 |---|---|---|

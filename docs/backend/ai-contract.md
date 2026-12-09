@@ -401,7 +401,7 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, loaded, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
 
 - **바뀌지 않은 단계 건너뛰기(#487·#488, 2026-12-07 ai 담당과 합의)**. 결정 이유는 `datasync.md` S22.
   - 요청 `activeVersion`: 비교 기준 판 `{ dataVersionId, duckdbPath(운영은 S3 키), stageFingerprints: { 단계 이름: 지문 } | null }`. 실행을 만들 때 활성이던 판이고, 다시 보낼 때도 같다. 활성 판이 없거나 `force`면 `null`이다.
@@ -413,9 +413,9 @@ backend                                   ai
   - job-shell → research: `unchanged`면 S3에 올리지 않고 `duckdbPath` 없이 `basedOnDataVersionId`(비교 기준 판 번호)를 돌려준다. 기준 판 없이 `unchanged`를 받으면 계약 위반으로 적재 실패다. 모양이 틀린 값은 버린다. 지문(`stageFingerprints`)이 틀리면 새 판은 지문 없이 저장되고 다음 적재가 전체를 다시 만든다. 단계 결과(`stages`)는 틀린 항목만 버리고 맞는 항목은 남긴다. research가 `documents: skipped`로 문서 승계를 정하므로, 다른 단계 값이 틀렸다고 이 표시까지 버리면 문서 연결 없는 판이 활성화될 수 있다. 지문이 맞으면 다음 적재는 그대로 건너뛸 수 있다(다시 만드는 범위는 지문만으로 정한다).
   - research: 새 판이면 `stageFingerprints`를 `data_version.stage_fingerprints`(JSONB)에 저장한다. 모양이 틀리면 완료하지 않는다. job-shell이 틀린 지문을 버려 `null`로 오면(또는 적재기가 지문을 주지 않으면) **새 판은 지문 없이 그대로 완료**하고, 다음 적재는 기준 판에 지문이 없어 전체를 다시 만든다. `unchanged`면 결과의 기준 판이 실행의 기준 판·지금 활성 판과 같고 `force`가 아닐 때만 판을 유지하고 성공으로 남긴다(`warnings.keptReason: unchanged`). 아니면 완료하지 않는다.
   - 단계 이름(확정, 2026-12-07 ai 담당): `financials`, `prelim`, `market`, `news`, `disclosures`(#512), `documents`. 대체 루프·원문 표(`doc_tables`)·잠정실적 글(`prelim_documents`)은 `documents`에 들어간다. 시간 기록(`timings`, S21)의 세부 단계와 지문 단계는 같은 이름을 쓰되, 시간 기록이 더 잘게 나뉜다.
-- 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, taxonomy_dir, corp_codes)`를 호출한다. 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
+- 통합 수집·적재 연결(#281): job-shell이 `collectors.sync.collect`와 `loaders.sync.load(out, zips, corp_codes)`를 호출한다(택소노미는 적재기가 코드 옆 JSON을 읽어 따로 받지 않는다, #708). 수집은 회사별, 적재는 한 실행의 회사 목록을 넘겨 한 번 호출한다.
 - 문서 단계가 실패해도 유효한 DuckDB 판은 S3에 올리고 성공 결과를 반환한다. `failedSteps`는 고정 단계명(`documents`, `dart_documents`, `repair`, `prelim_documents`, `news`, `market`, `disclosures`, `links`), `rawOnly`·`parsePending`은 0 이상 정수다. job-shell은 개별 문서 실패(`failed_docs`)와 뉴스·시세·수시공시·선 판 적재 오류(`stats["news"|"market"|"disclosures"|"links"].error`, #506·#512)도 해당 단계 경고에 포함하고, 경고에는 예외 원문·원본 경로를 싣지 않는다. research는 이 요약을 실행 이력에 저장한다.
-- 공용 문서 목록(#288·#325): `embed`는 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`(문서 적재가 없으면 `null`), `documentList`는 판에 들어간 문서(재사용 포함)다. 항목은 `documentKey`, `docVersion`(`문서 키@지문`), `corpCode`, `docType`(`DART`/`IR`/`PRELIM`), `title`, `publishedDate`, `validTo`, `sha256`, `parseStatus`, `ready`, `reason`, `chunks`·`units`·`storedChunks`·`storedUnits`, `sourceFile`·`docJson`(각각 `raw/`·`documents/` 기준 상대 위치, 절대 경로는 job-shell이 비움)이다. research는 `ready=true`만 `Document`·`DocumentVersion`으로 등록해 새 판의 문서 목록(`DataVersionDocument`)에 묶고, 나머지는 `warnings.notReadyDocuments`(문서 키·사유 코드)로 남긴다. 받은 목록 전체는 `data_sync_run.documents`에 추적용으로 남긴다. 목록 모양이 다르거나 준비된 문서가 있는데 `embed`가 없으면 판을 올리지 않는다(job-shell)·완료하지 않는다(research). 설계는 `document.md` 8장.
+- 공용 문서 목록(#288·#325): `embed`는 판의 공용 문서 조각을 만든 임베딩 모델 `모델@커밋`(문서 적재가 없으면 `null`), `documentList`는 판에 들어간 문서(재사용 포함)다. 항목은 `documentKey`, `docVersion`(`문서 키@지문`), `corpCode`, `docType`(`DART`/`IR`/`PRELIM`), `title`, `publishedDate`, `validTo`, `sha256`, `parseStatus`, `ready`, `reason`, `chunks`·`units`·`storedChunks`·`storedUnits`, `sourceFile`·`docJson`(각각 `raw/`·`documents/` 기준 상대 위치, 절대 경로는 job-shell이 비움)이다. 정기공시(`DART`)에는 전체 요약 `summary`와 `summaryVersion`이 함께 올 수 있다. 둘 중 하나가 없거나 길이 제한(1만 자·100자)을 넘으면 요약만 버리고 문서는 등록한다. 요약은 `document_summary`에 문서 버전·요약 버전마다 한 번 쌓고, 이미 등록한 문서 버전에도 붙인다. research는 `ready=true`만 `Document`·`DocumentVersion`으로 등록해 새 판의 문서 목록(`DataVersionDocument`)에 묶고, 나머지는 `warnings.notReadyDocuments`(문서 키·사유 코드)로 남긴다. 받은 목록 전체는 `data_sync_run.documents`에 추적용으로 남긴다. 목록 모양이 다르거나 준비된 문서가 있는데 `embed`가 없으면 판을 올리지 않는다(job-shell)·완료하지 않는다(research). 설계는 `document.md` 8장.
 
 - 상태 조회 규약은 다른 작업과 같다(2.4). 화면이 폴링하지 않으므로 backend 스케줄러가 1분마다 확인한다.
 - **멱등(다른 작업과 다름)**: 같은 `dataSyncRunId`로 다시 오면 ai/server는 새로 만들지 않고 처음 작업의 `jobId`를 돌려준다(두 번째 요청 내용은 쓰지 않음). 그래서 backend는 시작 실패 중 **응답이 온 거절**(`4xx`/`5xx`)만 `markFailed`로 끝내고, 응답을 못 받았거나 받은 번호를 저장하지 못한 작업은 QUEUED로 두고 다음 확인 때 다시 보낸다(2.5·2.8과 다름, `datasync.md` S12).
@@ -425,6 +425,26 @@ backend                                   ai
 - 실패 문구: "DART API 키가 설정되지 않았습니다." / "DART에서 공시를 받지 못했습니다." / "적재할 공시가 없습니다." / "재무 데이터를 적재하지 못했습니다." (내부 경로·키·예외 원문 없음)
 - 읽기 연결(#266): research가 조회 순간의 활성 판 `{ id, duckdbPath }`를 retrieval에 전달한다. `duckdbPath`는 업로드가 끝난 S3 키이며 retrieval이 같은 버킷에서 내려받아 읽기 전용으로 연다. 화면용 HTTP 계약·오류 변환은 [공시·재무 조회](filing.md)를 따른다. 분석의 기준 시점·허용 문서 계약(2.14)은 별도로 유지한다.
 - 열린 것: 지난 판 보관 기간, ai/server 이미지의 수집·적재 의존성(#109와 함께)
+
+### 2.13.1 뉴스 실시간 검색·기사 고르기 (#686·#687) — 구현됨
+
+작업 큐를 거치지 않는 **동기 내부 경로**다. job-shell(`job_shell/news.py`)이 경로를 열고, 수집기(`collectors.news_live`의 `search`·`pin`, ai 코드)는 데이터 적재처럼 실행할 때 불러 부른다. 수집기가 있는 ingestion-worker에서만 동작하고, 없는 서버(agent)는 `501`이다. 화면 API는 `api-spec.md` 7.3, 결정은 `document.md` 12장.
+
+| 경로 | 요청 | 응답 |
+|---|---|---|
+| `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30) }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
+| `POST /internal/v1/news/pins` | `{ corpCode, query?: 100자 이하, item: 네이버 원본 }` | `200 { articleId, selectedFile, page }` |
+
+| 상태 | 뜻 | research |
+|---|---|---|
+| `422` | 입력 모양 오류(고르기 `item`에서 파서가 글자로 읽는 칸 `title` · `description` · `summary` · `pubDate` · `publishedAt` · `originallink` · `url` · `link`가 글자가 아님 포함, `raw` 감싸기는 안쪽 항목을 본다), 뉴스 수집 대상이 아닌 회사, 주소 없음 · 목록 밖 언론사(`detail`이 사유 문구. 입력 모양 오류는 `detail`이 목록이라 research는 고정 문구를 쓴다) | `400 C001`, 사유 문구면 그대로 |
+| `501` | 수집기가 없는 서버, 적재 원본 폴더(`DATASYNC_DATA_DIR`)가 없는 서버(고르기) | `503 D002` |
+| `503` | 네이버 키(`NAVER_API_KEY_ID` · `NAVER_API_KEY`)가 없음 | `503 D002` |
+| `502` | 네이버 호출 · 원본 저장 실패 | `503 D002` |
+
+- 고르기의 `item` 칸 타입은 원본을 저장하기 **전에** job-shell이 본다. 잘못된 원본이 남으면 다음 뉴스 재생성(파서)이 깨지기 때문이다(#693 리뷰).
+- 고르기는 원본을 `DATASYNC_DATA_DIR/raw/news_selected/`에 남긴다. 다음 적재 배치가 판에 넣는다(`docs/ai/news-market-loading.md` 8장).
+- 인증은 다른 내부 경로와 같은 `X-Internal-Api-Key`다.
 
 ### 2.14 분석·예측 호출 계약 (#216) — 구현됨
 
@@ -657,6 +677,20 @@ def register(registry: PipelineRegistry) -> None:
 - 시간 상한 `EVALUATION_TIMEOUT_SECONDS`(기본 600초, 질문 생성과 같게 둔 임시 값).
 - 가짜 모드: 리포트·쟁점·가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 둔 결과. 글에 가짜 결과라고 적는다.
 - 실제 모드에서 ai 등록 함수가 `EVALUATION`을 붙이지 않으면 `501`. agent의 `evaluation.register`는 `JobType.EVALUATION`이 있으면 붙인다(#299).
+
+### 2.18 정리 호출 계약 (#630) — 구현됨
+
+설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, 화면 API는 `api-spec.md` 7.9, 정리 카드는 `canvas.md` D32.
+
+- 작업 종류 `SUMMARY`, 경로 `POST /internal/v1/jobs/summary` → `202 { jobId }`(에이전트가 맡는다). 같은 `summaryRunId`면 처음 작업을 돌려준다(멱등, C8).
+- 요청(`SummaryRequest` ↔ job-shell `SummaryJobRequest`): `{ summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas }`. 모양은 설계 7.2.
+- **범위 고정**: `asOfDate`·허용 문서 ID·`dataVersion`(판·`embed`·공용 문서 내용 버전)은 분석과 같이 `JobContext`로 고정한다(2.14). `instruction`·`selectedCardIds`·`canvas`는 payload에만 있어 범위를 바꾸지 못한다.
+- **요청 확인**(어긋나면 `422`): `instruction`은 앞뒤 공백을 지운 뒤 1~2,000자, `selectedCardIds`는 1~50개·중복 없음·모두 `canvas.cards`의 `id`에 있어야 한다. 허용 문서는 분석과 같은 규칙(기준 시점 뒤 발행 금지, 예산서 하나까지, 중복 금지, 공용 문서면 판과 `embed` 필요)이다. research가 같은 조건을 먼저 확인해 화면에 `400 C001`로 돌려준다.
+- **결과 확인**(`results.py`, 실제 모드에서만): `schemaVersion`(정수 1)과 `summary`(객체)가 있어야 한다. 칸별 확인, cite 재확인(C6·C9·C10), 차트 재확인은 research가 저장할 때 한다(`api-spec.md` 7.9). 차트 칸이 목록이 아니거나 어긋나도 작업을 실패시키지 않고 research가 그 차트만 뺀다(주장·본문은 살린다).
+- **시간 상한** `SUMMARY_TIMEOUT_SECONDS`(기본 300초, 카드 구성과 같은 임시 값). 넘기면 `FAILED`.
+- **가짜 모드**: 고른 표 카드마다 첫 셀 하나를 근거로 단 주장을 만들고(발행일은 기준 시점), 뉴스·정리 카드는 `skippedCards`로 건너뛴다. 계약 칸 `title`("가짜 정리")과 `charts`(빈 목록)도 채운다. 가짜임을 `gaps`·`meta.warnings`에 밝힌다(`fake_summary_result`). research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+- **등록**: 실제 모드는 ai 등록 함수(`summary/register.py`)가 `JobType.SUMMARY`가 있으면 붙인다(설계 7.1). 붙이지 않으면 `501`.
+- **배포에서 실제로 도는 조건**: agent가 `PIPELINE_MODE=real`, `PIPELINE_ENTRYPOINT=prediction.register:register`(이 함수가 정리 등록을 부른다)이고, 이미지에 `JobType.SUMMARY`와 `services/agent/summary`가 함께 있으며, `OPENAI_API_KEY`가 있어야 한다(없으면 기동 실패). research는 `AI_SERVICE_MODE=http`여야 한다. 전용 실행 자리 `SUMMARY_CONCURRENT_JOBS`(기본 2). 로컬 compose와 함께 `ai-server-design.md` 2.6.3에 정리했다.
 
 ## 3. 아직 정해지지 않은 것 (요약)
 

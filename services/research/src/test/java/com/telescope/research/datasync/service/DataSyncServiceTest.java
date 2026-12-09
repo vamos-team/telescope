@@ -86,6 +86,7 @@ class DataSyncServiceTest {
     @Autowired JobService jobService;
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeAi ai;
+    @Autowired DataSyncReporterTest.RecordingSlack slack;
     @Autowired TransactionTemplate tx;
     @Autowired DataVersionDocumentRepository versionDocumentRepository;
     @Autowired DocumentVersionRepository documentVersionRepository;
@@ -102,8 +103,10 @@ class DataSyncServiceTest {
     @AfterEach
     void clean() {
         ai.reset();
+        slack.reset();
         // 테스트끼리 "가장 최근 실행"이 섞이지 않게 비운다(외래 키 순서대로)
         jdbc.update("delete from app.data_version_document");
+        jdbc.update("delete from app.document_summary");
         jdbc.update("delete from app.document_version where doc_version is not null");
         jdbc.update("delete from app.document where document_key is not null");
         jdbc.update("delete from app.data_version");
@@ -171,6 +174,47 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 새로_시작하면_슬랙으로_시작을_알린다() {
+        DataSyncRun run = service.start(admin).run();
+
+        assertThat(slack.sent).hasSize(1);
+        assertThat(slack.sent.get(0)).contains("데이터 적재 시작 · 실행 #" + run.getId(), "관리자 직접", "일반");
+        assertThat(slack.blocks.get(0)).isNotEmpty();
+    }
+
+    @Test
+    void 전체_다시_만들기와_예약_시작은_글에_표시한다() {
+        DataSyncRun forced = service.start(admin, true).run();
+        assertThat(slack.sent.get(0)).contains("실행 #" + forced.getId(), "전체 다시 만들기");
+
+        jdbc.update("delete from app.data_sync_run");
+        jdbc.update("delete from app.job where job_type = 'DATA_SYNC'");
+        slack.reset();
+        service.start(null);
+        assertThat(slack.sent.get(0)).contains("예약");
+    }
+
+    @Test
+    void 이미_진행_중이면_시작_알림을_다시_보내지_않는다() {
+        service.start(null);
+        slack.reset();
+
+        assertThat(service.start(null).started()).isFalse();
+
+        assertThat(slack.sent).isEmpty();
+    }
+
+    @Test
+    void 슬랙_전송이_실패해도_적재는_시작한다() {
+        slack.failNext = true;
+
+        DataSyncService.StartResult result = service.start(null);
+
+        assertThat(result.started()).isTrue();
+        assertThat(jobRepository.findById(result.run().getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
     void 예상하지_못한_오류도_실패로_확정하지_않고_다시_보낸다() {
         ai.startError = new IllegalStateException("내부 주소 http://ai-server:8000");
 
@@ -197,7 +241,7 @@ class DataSyncServiceTest {
     @Test
     void 대상_회사가_없으면_C001로_시작하지_않는다() {
         DataSyncService noCompanies = new DataSyncService(runRepository, versionRepository, jobService, ai, tx, jdbc,
-                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of()));
+                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of()), slack);
 
         assertThatThrownBy(() -> noCompanies.start(null)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
@@ -462,6 +506,27 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 성공하면_알림용_요약을_실행에_저장한다() {
+        DataSyncRun run = service.start(admin).run();
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
+                Map.of("duckdbPath", "duckdb/finance-9.duckdb", "filings", 126,
+                        "collected", Map.of("00159023", Map.of("saved", 2, "exists", 30)),
+                        "loaded", Map.of("news", Map.of("articles", 3812)),
+                        "stages", Map.of("news", "rebuilt"),
+                        "timings", List.of(Map.of("step", "collect", "seconds", 12.5, "skipped", false))), null);
+
+        service.pollUnfinished();
+
+        com.telescope.research.datasync.dto.DataSyncReport report =
+                DataSyncJson.readReport(runRepository.findById(run.getId()).orElseThrow().getReport());
+        assertThat(report.filings()).isEqualTo(126);
+        assertThat(report.collected("xbrl", "new")).isEqualTo(2);
+        assertThat(report.loaded("news", "articles")).isEqualTo(3812);
+        assertThat(report.stages()).containsEntry("news", "rebuilt");
+        assertThat(report.seconds("collect")).isEqualTo(12.5);
+    }
+
+    @Test
     void 문서_단계에_경고가_있어도_재무_판을_켜고_이력에_경고를_저장한다() {
         DataSyncRun run = service.start(admin).run();
         ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED,
@@ -641,6 +706,22 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 요약은_이미_등록한_내용_버전에도_붙고_같은_요약_버전은_한_번만_쌓인다() {
+        Map<String, Object> plain = document("dart:A", "dart:A@v1", "00159023", "DART", "2026-03-02", null, true);
+        Map<String, Object> first = with(with(plain, "summary", "첫 요약"), "summaryVersion", "s1");
+        Map<String, Object> second = with(with(plain, "summary", "새 요약"), "summaryVersion", "s2");
+
+        for (Map<String, Object> item : List.of(plain, first, first, second)) {
+            service.start(admin);
+            ai.status = withDocuments("duckdb/finance-1.duckdb", "m@c1", List.of(item));
+            service.pollUnfinished();
+        }
+
+        assertThat(jdbc.queryForList("select summary from app.document_summary order by id", String.class))
+                .containsExactly("첫 요약", "새 요약");
+    }
+
+    @Test
     void 공시와_IR이_모두_실패하면_지금_판을_유지하고_다음_성공에서_바꾼다() {
         service.start(admin);
         ai.status = withDocuments("duckdb/finance-1.duckdb", "m@c1", List.of(
@@ -773,6 +854,11 @@ class DataSyncServiceTest {
         FakeAi fakeAi() {
             return new FakeAi();
         }
+
+        @Bean
+        DataSyncReporterTest.RecordingSlack recordingSlack() {
+            return new DataSyncReporterTest.RecordingSlack();
+        }
     }
 
     /** 적재 시작 응답과 상태 응답을 정할 수 있는 ai 서비스 대역. 동시 호출에 안전하다. */
@@ -811,6 +897,11 @@ class DataSyncServiceTest {
 
         @Override
         public JobStartResponse startAnalysis(AnalysisRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public JobStartResponse startSummary(com.telescope.research.infra.python.SummaryRequest request) {
             throw new UnsupportedOperationException();
         }
 

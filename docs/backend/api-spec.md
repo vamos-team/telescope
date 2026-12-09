@@ -97,6 +97,8 @@
 | `P003` | 409 | 평가할 예상 질문이 없습니다. 질문을 먼저 생성해 주세요. | 평가 시작. 그 분석에 성공한 질문 생성이 없거나, 그 결과에 남은 질문이 없음 (7.8, #289) | [현재] |
 | `P004` | 409 | 다음 분기 자료가 아직 없습니다. | 평가 시작. 평가 기간(평가 분기가 끝난 다음 날부터)이 아직 시작되지 않음. 기간을 넓히지 않는다 (7.8, #289) | [현재] |
 | `D001` | 400 | 올릴 수 없는 파일입니다. | 문서 업로드 거절. `data.reason`이 `FORMAT_MISMATCH`(형식·빈 파일) 또는 `COMPANY_MISMATCH`(대상 회사 아님) (7.3) | [현재] |
+| `D002` | 503 | 뉴스 실시간 검색을 지금 쓸 수 없습니다. | 뉴스 실시간 검색 · 기사 고르기. 수집 서버가 아님 · 네이버 키 없음 · 네이버 또는 내부 호출 실패. 실패 문구는 서버 문구 그대로 (7.3, #686) | [현재] |
+| `D003` | 429 | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. | 뉴스 실시간 검색 · 기사 고르기. 사용자별 1분 요청 수를 넘음(검색 10번, 고르기 20번) (7.3, #686) | [현재] |
 | `F001` | 410 | 정정공시로 대체된 표입니다. | `TABLE_GONE`. `data`에 `tableId`·`supersededBy`(없으면 `null`)를 담음 (6.1) | [현재] |
 | `F002` | 503 | 재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요. | 활성 판 없음, 조회 미설정·시간 초과·파일 없음·응답 계약 오류 (6.1) | [현재] |
 | `F003` | 410 | 분석 당시 재무 자료를 볼 수 없습니다. | 분석 당시 차트(`analysisId`)에서 분석에 판이 없거나 그 판 파일이 없음. 다시 시도해도 같다 (`filing.md` 분석 당시 차트, #482) | [현재] |
@@ -372,6 +374,7 @@
 - 이벤트 번호(`seq`)는 캔버스 단위로 1씩 늘어난다. 같은 캔버스의 묶음은 순서대로 저장한다(캔버스 행 잠금).
 - 같은 `requestId`가 다시 오면 저장하지 않고 처음 응답을 그대로 돌려준다(전송 실패 후 재전송 대비).
 - 카드를 만드는 이벤트(`add_card` · `add_doc` · `add_dash` · `create_compare` · `add_memo`)는 선택 필드 `cardPlanRunId`(1 이상의 정수)를 받는다. 화면이 카드 구성 배치안(`GET /api/v1/card-plans/{id}`의 `id`)으로 놓은 카드에 싣는다. 정수가 아니거나 0 이하면 `400 C001`. 서버는 카드에 만든 곳 `createdSource`(이 묶음의 보낸 곳, 아래)와 함께 남기고, 열기 · 분석용 상태의 카드에 `createdSource`(`web` · `stela`) · `cardPlanRunId`(없으면 `null`)로 돌려준다. 이 기능 전에 만든 카드는 `web` · `null`이다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다(표시용, #571)
+- AI 정리 카드(#630, 7.9)는 `add_summary` `{ cardId, summaryRunId, text, x, y }`로 만들고, 다시 생성하면 `update_summary` `{ cardId, summaryRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `summaryRunId`는 1 이상의 정수(정리 실행 번호), `text`는 첫 주장(표시용 한 줄)이다. `text`는 앞뒤 공백을 뺀 뒤 비면 `400 C001`, 500자(코드 포인트)를 넘으면 **잘라서** 저장한다(전체 글은 7.9 결과에 있어 묶음의 근거 선까지 거절하지 않는다). 만든 곳 `createdSource`는 다른 카드와 같이 남고 다시 생성해도 바뀌지 않는다. 사용자가 글을 고치는 이벤트는 없고, 메모 카드 본문 경로(`text` 버전 · 작성자 제한)를 쓰지 않는다. 지운 카드를 가리키는 `update_summary`는 무시한다. 두 이벤트는 컨텍스트 층에 영향이 없다(`firstChangedLayer`에 넣지 않는다). 한쪽 끝이 정리 카드인 선(근거 선)에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 `400 C001`, 빈 값(지우기)은 받는다. 자세한 결정은 `canvas.md` D32
 
 ### 5.3 같은 카드를 동시에 고칠 때
 
@@ -428,14 +431,16 @@
 |---|---|---|---|
 | 구독 | `/topic/canvases/{id}/events` | 커밋된 이벤트 묶음 | 캔버스 권한자 |
 | 구독 | `/topic/canvases/{id}/cursors` | 다른 사람의 커서 (5.6) | 캔버스 권한자 |
+| 구독 | `/topic/canvases/{id}/viewports` | 다른 사람이 보고 있는 영역 (5.6, #636) | 캔버스 권한자 |
 | 구독 | `/topic/canvases/{id}/presence` | 접속자 들어옴·나감 (5.6) | 캔버스 권한자 |
 | 구독 | `/app/canvases/{id}/presence` | 지금 접속자 목록을 한 번만 받음 (5.6) | 캔버스 권한자 |
 | 구독 | `/user/queue/canvases` | 나에게만 오는 알림: 권한 바뀜·회수, 캔버스 삭제 | 본인 |
 | 보내기 | `/app/canvases/{id}/cursor` | 내 커서 위치 (5.6) | 캔버스 권한자 |
+| 보내기 | `/app/canvases/{id}/viewport` | 내가 보고 있는 영역 (5.6, #636) | 캔버스 권한자 |
 
 - 구독(`SUBSCRIBE`) 때마다 서버가 캔버스 권한을 확인한다. 권한이 없으면 STOMP `ERROR`(`K001`)로 거절한다.
   STOMP 규약상 `ERROR`를 보낸 연결은 닫히므로, 화면은 다시 연결해야 한다. 권한이 있는 캔버스만 구독하면 이 일은 생기지 않는다.
-- 커서 보내기는 그 캔버스를 (권한 확인을 거쳐) 구독 중인 연결에서만 받는다. 구독 기록이 없는 커서는 `ERROR` 없이 버리고 연결은 유지한다.
+- 커서 · 보고 있는 영역 보내기는 그 캔버스를 (권한 확인을 거쳐) 구독 중인 연결에서만 받는다. 구독 기록이 없으면 `ERROR` 없이 버리고 연결은 유지한다.
 - 편집 저장은 WebSocket으로 받지 않는다. 항상 HTTP(5.2)로 보낸다.
 
 **이벤트 메시지** (`/topic/canvases/{id}/events`)
@@ -476,6 +481,13 @@
 
 - 서버가 보내는 커서 메시지: `{ "user": { "id": 2, "name": "박망", "dept": "네트워크센터" }, "x": 512.5, "y": 230.0 }`. 보낸 사람도 받으므로 화면은 `user.id`가 자기면 무시한다.
   (보낸 사람만 빼려면 받는 사람마다 따로 보내야 해서 메시지가 늘어난다. `docs/backend/canvas.md` D18)
+- **보고 있는 영역(#636)**: 협업자 화면 따라가기(Follow)에 쓴다. 저장하지 않는 것, 보낸 사람도 받는 것, 50ms 간격 제한은 커서와 같다(간격은 커서와 따로 센다). 화면은 캔버스 좌표의 보이는 사각형(왼쪽 위 + 크기)을 보내고, 받는 쪽은 자기 창 크기에 맞춰 같은 범위를 맞춘다. 네 값이 유한한 숫자이고 크기가 0보다 커야 하며(상한 `canvas.md` 17장), 아니면 버린다.
+
+```json
+{ "x": -120.5, "y": 40.0, "width": 1600.0, "height": 900.0 }
+```
+
+- 서버가 보내는 영역 메시지: `{ "user": { "id": 2, "name": "박망", "dept": "네트워크센터" }, "x": -120.5, "y": 40.0, "width": 1600.0, "height": 900.0 }`.
 - 접속자: 구독하면 `{ "type": "join", "user": {…} }`, 연결이 끊기거나 구독을 풀면 `{ "type": "leave", "user": {…} }`를 보낸다. 지금 접속자 목록은 `/app/canvases/{id}/presence`를 구독하면 한 번 받는다(`{ "users": [{ "id": 1, "name": "이재무", "dept": "네트워크센터" }] }`). 이름·부서는 구독할 때 한 번 읽은 값이다(`canvas.md` 8장 N2).
 - 한 사람이 창을 여러 개 열어도 접속자 목록에는 한 번만 나온다.
 
@@ -528,6 +540,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/dashboard/charts` | 회사 재무 차트(ChartSpec v1) | 6.1, [filing.md](filing.md) |
 | `GET /api/v1/documents` | 공시·IR 목록과 검색 | 7.3 |
 | `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
+| `GET /api/v1/news/live` | 네이버 뉴스 실시간 검색(저장 안 함) | 7.3 |
+| `POST /api/v1/news/live/pins` | 고른 기사를 다음 적재에 넣기 | 7.3 |
 | `GET /api/v1/documents/{id}/units` | 원문 목록 | [filing.md](filing.md) |
 | `GET /api/v1/documents/{id}/units/{unitId}` | 원문 본문 | [filing.md](filing.md) |
 | `POST /api/v1/documents/uploads` | 파일 올리기 | 7.3 |
@@ -539,6 +553,9 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/card-plans` | 프롬프트 카드 구성 시작 | 7.7 |
 | `GET /api/v1/card-plans` | 카드 구성 목록 | 7.7 |
 | `GET /api/v1/card-plans/{id}` | 카드 구성 결과(배치안) | 7.7 |
+| `POST /api/v1/summaries` | 정리 시작 | 7.9 |
+| `GET /api/v1/summaries` | 정리 목록 | 7.9 |
+| `GET /api/v1/summaries/{id}` | 정리 결과와 근거 카드 스냅샷 | 7.9 |
 | `GET /api/v1/jobs/{id}` | 작업 상태 | 7.2 |
 | `POST /api/v1/data-sync-runs` | 데이터 적재 시작(관리자) | 7.4 |
 | `GET /api/v1/data-sync-runs` | 데이터 적재 이력(관리자) | 7.4 |
@@ -666,6 +683,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
   "documentKey": "ir:00126380:2026Q1" }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
 ```
 
+- `summary`는 공시 원문(`dart`)에 적재가 만든 전체 요약이 있으면 가장 최근 것이고(줄바꿈으로 문장 구분), 없으면 `null`이다. 단건 조회도 같다.
 - `documentKey`는 문서의 고유 키다(#399): 공시 원문 `dart:접수번호`, 잠정실적 `prelim:접수번호`, IR `ir:고유번호:2026Q1`. 단건 조회(`GET /documents/{id}`)도 같고, 사용자가 올린 문서는 `null`이다.
 - `url`은 공시 원문과 잠정실적만 DART 원문 주소가 있다. IR은 빈 값이다.
 - 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
@@ -687,6 +705,100 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 ```
 
 `company`는 기사에 걸린 회사가 하나면 그 회사, 여럿이면 검색한 회사 중 첫 회사, 검색 회사가 없으면 `3사`다. `url`은 원문 주소가 없으면 구글 뉴스 주소다. 공용 문서와 달리 `documentKey`가 없다.
+
+#### 뉴스 실시간 검색과 기사 고르기 [현재] (#686)
+
+적재된 판에 없는 최신 기사를 네이버 뉴스 검색(NAVER API HUB)으로 그 자리에서 찾고, 고른 기사를 다음 적재 배치에서 판에 넣는다. 네이버 키와 적재 원본 폴더가 ingestion-worker에만 있어 research가 ingestion-worker 동기 내부 경로를 부른다(`ai-contract.md` 2.13.1). 결정 이유는 `document.md` 12장. 화면 이슈는 #694.
+
+**흐름**
+
+1. 화면이 회사 · 검색어로 실시간 검색을 부른다 → 기사 카드 목록(저장 안 됨).
+2. 사용자가 카드 하나를 고르면, 화면이 그 카드의 `item`을 **고치지 않고** 고르기로 보낸다 → `202`와 안내 문구.
+3. 다음 재무 데이터 적재 배치가 고른 기사를 판에 넣는다. 그 뒤에는 적재된 뉴스 목록(`GET /api/v1/documents?kind=news`)과 기사 열기(`GET /api/v1/documents/news:{키}`)에 나오고 캔버스 문서 카드로 놓을 수 있다. **적재 전에는 열리지 않는다(`404 C002`)**.
+
+**실시간 검색** `GET /api/v1/news/live?company=KT&q=요금 인하` — 로그인한 사용자 모두. 저장하지 않는다.
+
+| 쿼리 | 필수 | 규칙 |
+|---|---|---|
+| `company` | ○ | `SKT` · `KT` · `LGU+` · `SKB` |
+| `q` | ○ | 앞뒤 공백을 뺀 1~100자(코드 포인트). 네이버 검색어로 그대로 쓴다 |
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "id": "news:2226f8ed482eee86",
+        "kind": "news",
+        "company": "KT",
+        "title": "KT, 5G 요금제 개편…중저가 구간 확대",
+        "publisher": "전자신문",
+        "date": "2026-12-09",
+        "publishedAt": "2026-12-09T09:12:00+09:00",
+        "summary": "KT가 5G 중저가 요금 구간을 넓힌다…",
+        "url": "https://www.etnews.com/20261209000001",
+        "item": {
+          "title": "KT, 5G <b>요금</b>제 개편…중저가 구간 확대",
+          "originallink": "https://www.etnews.com/20261209000001",
+          "link": "https://n.news.naver.com/mnews/article/030/0000000001",
+          "description": "KT가 5G 중저가 <b>요금</b> 구간을 넓힌다…",
+          "pubDate": "Tue, 09 Dec 2026 09:12:00 +0900"
+        }
+      }
+    ]
+  },
+  "error": null
+}
+```
+
+| 칸 | 뜻 |
+|---|---|
+| `id` | 기사 ID(`news:` + 주소 키 16자리). 적재 뒤 문서 ID와 같은 값이다. 고르기 전에는 문서 조회가 되지 않는다 |
+| `kind` | 늘 `news` |
+| `company` | 검색한 회사의 짧은 이름 |
+| `title` · `summary` | 네이버 제목 · 설명에서 HTML 태그를 지운 글 |
+| `publisher` | 목록 언론사 이름. 목록 밖 언론사 기사는 결과에서 이미 빠져 있다 |
+| `date` · `publishedAt` | 발행일(`YYYY-MM-DD`, 한국 시각) · 발행 시각(ISO 8601). 시각을 모르면 `publishedAt`은 `null`, `date`는 빈 문자열 |
+| `url` | 기사 원문 주소(없으면 네이버 주소) |
+| `item` | **네이버 원본 항목**. 화면에 그리지 않고 고르기 요청에 그대로 싣는다. 모양은 네이버 API를 따르고 바뀔 수 있으므로 화면이 안의 칸에 기대지 않는다 |
+
+- 최신순 최대 30건. 결과가 없으면 `items: []`(오류 아님).
+- 같은 회사 · 검색어는 60초 동안 서버가 같은 결과를 준다(서버마다 메모리, 최대 300개). 이 동안은 빈도 제한에 세지 않는다.
+
+**기사 고르기** `POST /api/v1/news/live/pins` — 로그인한 사용자 모두.
+
+```json
+{ "company": "KT", "query": "요금 인하", "item": { "title": "KT, 5G <b>요금</b>제 개편…", "originallink": "https://www.etnews.com/20261209000001", "link": "…", "description": "…", "pubDate": "…" } }
+```
+
+| 필드 | 필수 | 규칙 |
+|---|---|---|
+| `company` | ○ | 검색할 때의 회사(`SKT` · `KT` · `LGU+` · `SKB`) |
+| `query` | | 그 기사를 찾은 검색어. 기록용. 검색과 같이 앞뒤 공백을 뺀 뒤 100자(코드 포인트) 이하 |
+| `item` | ○ | 실시간 검색 카드의 `item` 그대로(비면 `400 C001`) |
+
+```json
+{ "data": { "articleId": "news:2226f8ed482eee86", "note": "고른 기사는 다음 데이터 적재 뒤 자료 검색과 카드에서 열 수 있어요." }, "error": null }
+```
+
+- `202 Accepted`. 원본을 적재 원본 폴더에 남기고 원문 페이지를 받아 둔다(원문이 막혀도 고르기는 성공한다). 판에는 **다음 재무 데이터 적재 배치**에서 들어간다.
+- `articleId`는 검색 카드의 `id`와 같다. 화면은 이것으로 `고름` 상태를 표시한다.
+- 같은 기사를 다시 골라도 같은 원본을 덮어쓰고 같은 `articleId`를 준다(중복이 생기지 않음).
+
+**오류** (응답 봉투 1.2, `error.message`는 표시용 문구)
+
+| 응답 | 코드 | 상황 | 예시 `error.message` |
+|---|---|---|---|
+| `400` | `C001` | 회사가 목록 밖 | 회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다. |
+| `400` | `C001` | 검색어가 비었거나 100자 초과 | 검색어는 1~100자로 입력해 주세요. |
+| `400` | `C001` | 고르기: 검색어가 앞뒤 공백을 뺀 뒤 100자 초과 | 검색어는 100자 이하로 입력해 주세요. |
+| `400` | `C001` | 고르기: `item`이 없음 · 주소 없음 · 목록 밖 언론사 · 글자여야 하는 칸(제목 · 설명 · 발행일 · 주소)이 글자가 아님 | 기사 주소가 없습니다 / 목록 언론사 기사가 아닙니다 |
+| `401` | `A002` | 로그인 안 됨 | |
+| `429` | `D003` | 사용자마다 1분에 검색 10번 · 고르기 20번을 넘음(서버 메모리, 파드마다 따로) | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. |
+| `503` | `D002` | 수집 서버가 아님 · 네이버 키 없음 · 네이버나 내부 호출 실패(읽기 시간 제한 30초, `infra.python-ai-client.news-read-timeout`) | 뉴스 실시간 검색을 지금 쓸 수 없습니다. / 네이버 뉴스 검색에 실패했습니다. 잠시 후 다시 시도해 주세요. |
+
+- 가짜 모드(research `AI_SERVICE_MODE=stub`)는 네이버를 부르지 않고 검색어로 가짜 기사 두 건을 만든다(`summary`에 "가짜 결과", `company`는 검색한 회사). 고르기는 아무것도 저장하지 않고 주소로 만든 `articleId`를 준다.
+
 ### 7.4 재무 데이터 적재 (관리자) [결정] (#135)
 
 설계와 결정 이유는 `docs/backend/datasync.md`. 두 API 모두 `ADMIN`만(아니면 `403 A004`).
@@ -879,6 +991,57 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 뺀 수는 실행의 `dropped_cite_count`에 남기고 응답에는 싣지 않는다. 결과의 `meta`는 그대로 저장하고 응답에 싣는다.
 - 가짜 모드(research `AI_SERVICE_MODE=stub`, job-shell `PIPELINE_MODE=fake`)는 리포트 · 쟁점 · 가정 대조 없이(`issueBasis: null`) 질문마다 빗나감 판정만 있는 결과를 돌려준다. 글에 "가짜 결과"라고 적혀 있다.
 
+### 7.9 정리 [현재] (#630)
+
+캔버스에서 고른 근거 카드를 지시한 방식으로 주장 목록·정리 본문으로 정리한다(AI 정리 카드). 설계는 `docs/ai/agent-summary.md`(ai, #627) 7·8장, job-shell 호출 계약은 `ai-contract.md` 2.18, 정리 카드는 `canvas.md` D32. research는 결과만 저장하고 캔버스에 쓰지 않는다. 부른 쪽(화면, stella)이 끝난 뒤 `add_summary`(다시 생성은 `update_summary`)와 근거 선 `add_link`를 한 묶음으로 보낸다(5장).
+
+**시작** `POST /api/v1/summaries` `{ "canvasId": 5, "selectedCardIds": ["0d9f…", "a12…"], "instruction": "SKT 감가상각비 흐름을 세 줄로" }`
+
+- 캔버스 편집 권한(소유자 · 편집)이 있어야 한다.
+- `instruction`은 앞뒤 공백을 뺀 뒤 1~2,000자(코드 포인트, job-shell과 같은 기준). `selectedCardIds`는 1~50개, 중복 없이, 모두 지금 캔버스에 있어야 한다. 빈 지시 · 긴 지시 · 카드 없음 · 50개 초과는 `agent-summary.md` 7.4의 문구 그대로 `400 C001`의 메시지로 돌려준다.
+- 검증 위치(`services/AGENTS.md` 4장 "요청 검증은 DTO"의 예외): 지시 길이 · 카드 개수 · 중복은 DTO의 Bean Validation이 아니라 `SummaryService.start`에서 본다. Bean Validation은 메시지가 `필드: 기본 문구`로 나가 계약 7.4 문구를 그대로 줄 수 없고, `@Size`는 길이를 UTF-16 단위로 세어 job-shell(코드 포인트)과 어긋나기 때문이다. DTO는 모양(`@NotNull`, 빈 카드 ID)만 본다.
+- 기준 시점은 받지 않고 캔버스 분기로 서버가 정한다. 활성 판 · 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다. 필터 결과가 비어도 전체로 되돌리지 않는다. 지시는 정리 방식일 뿐 범위를 바꾸지 못한다.
+- 보낸 곳(`createdSource`)은 캔버스 이벤트와 같은 규칙(5.2, `X-Client-Source` → `User-Agent`가 `stela/`로 시작 → `web`)으로 실행에 남긴다. 표시용이다.
+- 결과는 쌓인다. 같은 카드 · 지시로 다시 눌러도(다시 생성) 새 실행이 생기고 예전 실행은 남는다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ jobId, summaryId }` | 접수. ai가 거절하면 작업이 `FAILED`, 응답을 못 받으면 `QUEUED`로 두고 다음 작업 조회 때 같은 요청을 다시 보낸다(#64) |
+| `400` `C001` | 형식 오류, 지시가 비었거나 2,000자 초과, 고른 카드가 없거나 50개 초과 · 중복 · 캔버스에 없음 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 캔버스 |
+
+**목록** `GET /api/v1/summaries?canvasId=` — 최근 순. `{ id, jobId, status, asOfDate, instruction, selectedCardIds, title, requestedBy, createdSource, createdAt }`. `title`은 결과의 `summary.title`(정리 카드 `text`와 같은 값)이고, 제목이 없는 예전·가짜 결과는 첫 주장 문장으로 대신한다. 끝나기 전이거나 둘 다 없으면 `null`. 결과 본문은 싣지 않는다.
+
+**하나** `GET /api/v1/summaries/{id}` — `{ id, canvasId, jobId, status, errorMessage, asOfDate, instruction, selectedCardIds, requestedBy, createdSource, canvasLastSeq, createdAt, droppedCiteCount, droppedChartCount, evidenceCards, evidenceLinks, result }`.
+
+- `result`는 설계 7.3의 `{ schemaVersion, summary: { title, claims, body, gaps, charts, cites, companies, tags }, meta }`를 아래 재확인을 거친 값이다. `summary.charts`는 늘 목록이다(차트가 없거나 이 칸이 생기기 전 결과면 빈 목록). 끝나기 전에는 `null`.
+- `droppedChartCount`: 재확인에서 뺀 차트 수(agent가 뺀 수는 `result.meta.droppedCharts`). 끝나기 전에는 `null`.
+- `evidenceCards[]`: 실행할 때의 근거 카드 스냅샷(설계 8.2). 대상은 고른 카드(고른 순서)와 그중 비교 · 차트 카드의 원본 표 카드다. 카드마다 `id`, `kind`, 종류별 칸(`table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, `memo`: `text`, `summary`: `summaryRunId`), 카드 메모 `memo`(있을 때만)를 싣는다. 위치 · 만든 곳 · 보는 기간 · 정렬은 싣지 않는다. 시작할 때 고정한 스냅샷이라 작업이 끝나기 전에도 있다.
+- `evidenceLinks[]`: 양 끝이 모두 위 대상 카드인 연결 `{ source, target, memo }`(빈 선 메모는 `null`). 화면은 두 스냅샷을 지금 캔버스와 견줘 "근거 바뀜"을 표시한다.
+- `droppedCiteCount`: 재확인에서 뺀 cite 수. 끝나기 전에는 `null`.
+- 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 실행은 `C002`.
+
+진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `SummaryJobAccessPolicy`)로 본다.
+
+결과가 실제 정리인지는 실행 환경에 달렸다. 배포는 research `AI_SERVICE_MODE=http` + agent 실제 모드라 실제 LLM 결과다. 로컬 compose 기본(`AI_SERVICE_MODE=stub`)은 research 스텁의 가짜 결과("가짜 결과입니다" 문구)다. 실제로 돌리는 조건은 `ai-server-design.md` 2.6.3.
+
+**저장 때 cite 재확인** (`SummaryResultHandler`, ai-contract 2.14 C6 · C9 · C10)
+
+- 범위는 실행에 고정한 고른 카드와 그중 비교 · 차트 카드의 원본 표 카드다. 문서는 허용 문서 중 **고른 문서 카드**(`docId` = 문서 번호)의 버전만 범위에 든다. 허용 문서 목록(분석과 같은 캔버스 전체 규칙)에 있어도 고르지 않은 문서는 근거가 아니다. 워커가 돌려준 `meta.usedCardIds` · `expandedSourceCardIds`는 믿지 않고 이 범위로 직접 계산한다.
+- `summary.cites[]`: cite가 범위 안(표 셀은 그 카드의 행 · 열, 문서는 고른 문서 카드의 허용 문서 버전, 대시보드는 그 패널 카드)이고 `publishedDate`가 있고 기준 시점 이하인 것만 남긴다. 공시 표 셀 cite는 워커가 보낸 `publishedDate`만 믿지 않고 `tableId` 앞 8자리 접수일도 기준 시점 이하인지 직접 본다(카드 구성 `CardPlanCheck`와 같은 방식. 캔버스 분기를 앞으로 되돌리면(#616) 기준 시점 뒤 접수 표 카드가 캔버스에 있을 수 있다). 문서 cite는 `cardId`도 그 문서를 담은 고른 문서 카드여야 한다(화면의 근거 카드 링크가 다른 카드로 가지 않게).
+- `claims[].cites`: 남은 cite만 남긴다. cite를 모두 잃은 주장은 뺀다. 뺀 cite 수는 `droppedCiteCount`.
+- `body`에 남은 cite 밖의 cite가 있거나, `meta.usedCardIds`가 고른 카드 밖 · `expandedSourceCardIds`가 범위 밖이면 결과를 저장하지 않는다(agent가 이미 지우므로 계약 어긋남). 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
+- `gaps`·`title`은 cite가 없는 칸이라 고치지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
+
+**저장 때 차트 재확인** (`SummaryCharts`, 설계 7.3 "research가 `charts[]`에 하는 확인")
+
+- 차트 점의 cite는 그 회사 재무제표 셀이라 고른 카드의 행·열과 다를 수 있어 cite 범위로는 보지 않는다. research는 차트를 다시 계산하지 않는다(`build_chart`를 부르지 않는다).
+- 아래가 어긋난 차트만 빼고 수를 `droppedChartCount`에 남긴다: 2개 이하(넘는 것부터), 같은 `key`는 하나만, `args.kind`가 차트 프리셋(`kpis` 제외), `args.unit`이 `eok`, `args.company`가 통신 3사이고 결과 회사(`summary.companies`) 안, `spec.labels`가 비지 않은 목록이고 라벨이 모두 기간 모양(`2025`, `2025Q3`)이며 기간 끝이 기준 시점 이하(읽을 수 없는 라벨이 하나라도 있으면 뺀다), 값이 있는 점의 `publishedDate`가 있고 기준 시점 이하.
+- 주장을 뺐으면 `claimIndexes`를 남은 주장 순번으로 다시 매기고, 이어진 주장이 모두 빠진 차트는 뺀다.
+- `charts`가 목록이 아니면 비우고 1로 센다. job-shell은 차트 칸을 보지 않아, 차트가 틀려도 주장 · 본문은 저장된다.
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -893,6 +1056,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.4 데이터 적재 | `services/research`의 `datasync` |
 | 7.5 분석, 7.6 질문 생성, 7.8 예측 평가 | `services/research`의 `analysis`, `prediction` |
 | 7.7 프롬프트 카드 구성 | `services/research`의 `cardplan` |
+| 7.9 정리 | `services/research`의 `summary` |
 
 ## 9. 프론트 명세와 다른 것
 

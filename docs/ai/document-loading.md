@@ -11,8 +11,7 @@ job-shell은 #281부터 이 묶음 함수를 부른다(`ai-contract.md` 2.15: �
 | 순서 | 함수 | 하는 일 |
 |---|---|---|
 | 1 | `collectors.sync.collect(corp, start, end, raw_dir)` (회사마다) | 정기공시 XBRL → 정기공시 원문(정정 포함) → 잠정실적 공정공시 → 공정공시가 나왔는데 IR PDF가 없는 분기의 IR → 기업개황·시세·뉴스(`news-market-loading.md`) |
-| 2 | `collectors.dart_xbrl.collect_taxonomy(raw_dir)` | XBRL이 참조하는 택소노미 |
-| 3 | `loaders.sync.load(out, zips, taxonomy_dir, corp_codes=None)` | 재무제표 판(`loaders/statements` `load_zips`, `docs/ai/statement-loading.md`) → 잠정실적 추정 수치 → 시세·기업개황·뉴스 판 DuckDB(`news-market-loading.md`) → IR 문서·정기공시 원문 글 ChromaDB |
+| 2 | `loaders.sync.load(out, zips, corp_codes=None)` | 재무제표 판(`loaders/statements` `load_zips`, `docs/ai/statement-loading.md`) → 잠정실적 추정 수치 → 시세·기업개황·뉴스 판 DuckDB(`news-market-loading.md`) → IR 문서·정기공시 원문 글 ChromaDB |
 
 시점별로 쓰는 숫자:
 
@@ -328,6 +327,15 @@ ChromaDB(`chromadb==1.5.9`, 컬렉션 `documents`, 코사인)
 - 기준 시점: `published_date` = 접수일. 같은 보고서(회사·보고서 종류·기간)의 정정공시가 나오면 이전 판의 `valid_to`에
   정정 접수일을 적는다. 검색은 `published_date <= 기준일 < valid_to`로 그 시점에 유효한 판 하나만 본다.
   원문 글은 줄 단위로 정정을 덮어쓸 수 없어 판 단위로 바꾼다(숫자는 #248처럼 최초 공시가 기본이고 정정된 줄만 바뀐다).
+- 전체 요약(`loaders/summaries.py`): `ready`인 공시마다 OpenAI로 5~8문장 요약을 만든다. 입력은 `회사의 개요`·`사업의 내용`·`경영진단` 장과
+  `요약재무정보` 절이고(`[원문 표 …]` 자리는 표 내용으로 채운다), 20만 자를 넘으면 절마다 같은 길이로 자른다.
+  - 숫자는 입력 원문에 있는 것만 남긴다. 없는 숫자가 있으면 한 번 다시 쓰게 하고, 그래도 있는 문장은 지운다.
+    숫자가 있는지만 보며, 항목이나 단위를 잘못 붙인 경우는 잡지 못한다.
+  - `documents/summaries/<해시>.json`에 두고, 입력·프롬프트 버전·모델이 같으면 다시 만들지 않는다.
+  - 문서 목록 항목의 `summary`·`summaryVersion`(`프롬프트 버전:모델`)으로 넘긴다. 조각·내용 버전에는 넣지 않는다.
+  - 실패해도 원문은 적재한다. API 오류처럼 다시 하면 될 수 있는 실패는 `dart_documents.pending`에 세어 다음 배치가 문서 단계를 다시 한다.
+    남는 문장이 없거나 응답이 잘렸거나 입력 한도를 넘은 실패는 `summaries/<해시>.json`에 표시해 두고, 입력·프롬프트 버전·모델이 바뀔 때만 다시 한다.
+  - `OPENAI_API_KEY`가 없으면 요약하지 않는다. 키 유무·프롬프트 버전·모델은 문서 단계 지문에 들어가, 바뀌면 다음 배치가 문서 단계를 다시 한다.
   IR 조각은 `valid_to`가 `99991231`이다.
 - 메타데이터는 IR과 같고 `doc_type = "DART"`, `rcept_no`, `report_code`, `valid_to`가 채워진다. 쪽이 없어 `page = 0`.
 

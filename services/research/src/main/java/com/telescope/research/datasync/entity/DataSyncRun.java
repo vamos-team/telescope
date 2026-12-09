@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+import java.time.LocalDateTime;
 import java.util.Objects;
 
 /**
@@ -52,6 +53,10 @@ public class DataSyncRun extends BaseTimeEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     private String documents;
 
+    /** 적재 결과에서 알림에 쓰는 숫자만 모은 요약 JSON. 결과를 저장할 때 한 번 채우고, 요약을 만들지 못했거나 기존 이력은 null이다. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private String report;
+
     /**
      * 실행을 만들 때 활성이던 판(#487). 워커는 이 판의 단계별 지문과 비교해 바뀐 단계만 다시 만든다. 활성 판이 없었으면 비어 있다.
      * 시작 요청을 다시 보낼 때도 이 판을 보내고, "변경 없음" 결과가 이 판과 같다는 뜻인지 확인한다.
@@ -61,6 +66,9 @@ public class DataSyncRun extends BaseTimeEntity {
     /** 관리자가 건너뛰기 없이 전체를 다시 만들라고 했는지(#487). 스케줄러 실행은 {@code false}. */
     @Column(nullable = false)
     private boolean forceRebuild;
+
+    /** 끝난 결과를 슬랙으로 알린 시각. 아직 알리지 않았으면 비어 있다. */
+    private LocalDateTime notifiedAt;
 
     private DataSyncRun(String source, Long jobId, Long requestedBy, Long baseDataVersionId, boolean forceRebuild) {
         this.source = source;
@@ -91,6 +99,12 @@ public class DataSyncRun extends BaseTimeEntity {
             throw new IllegalStateException("적재 실행 문서 목록이 이미 저장됐습니다: runId=" + id);
         }
         documents = Objects.requireNonNull(documentsJson);
+    }
+
+    public void recordReport(String reportJson) {
+        if (report == null) {
+            report = reportJson;
+        }
     }
 
     public void recordWarnings(String warningsJson) {

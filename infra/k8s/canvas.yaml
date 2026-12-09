@@ -17,6 +17,8 @@ spec:
           lifecycle:
             preStop: { exec: { command: ["sh", "-c", "sleep 10"] } }
           env:
+            - { name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT, value: "http://tempo:4318/v1/traces" }
+            - { name: MANAGEMENT_OPENTELEMETRY_LOGGING_EXPORT_OTLP_ENDPOINT, value: "http://loki:3100/otlp/v1/logs" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75" }
             - { name: TZ, value: Asia/Seoul }
             - { name: AUTH_SERVICE_BASE_URL, value: "http://auth:8080" }

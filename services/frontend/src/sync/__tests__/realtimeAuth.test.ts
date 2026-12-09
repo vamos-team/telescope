@@ -22,7 +22,7 @@ vi.mock("@stomp/stompjs", () => ({
   },
 }));
 
-const handlers = { onEvents() {}, onCursor() {}, onPresence() {}, onPresenceSnapshot() {}, onNotice() {}, onConnected() {}, onDisconnected() {} };
+const handlers = { onEvents() {}, onCursor() {}, onViewport() {}, onPresence() {}, onPresenceSnapshot() {}, onNotice() {}, onConnected() {}, onDisconnected() {} };
 const lost = vi.fn();
 
 beforeEach(() => { token = "jwt-1"; lost.mockReset(); onAuthLost(lost); });

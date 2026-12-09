@@ -175,7 +175,7 @@
 |---|---|---|
 | 배포된 ingestion-worker의 자료 준비가 가짜 모드 | 지금 올리면 가짜 결과가 저장되어 카드의 요약·수치가 비어 있다 | 자료 준비 함수(ai)가 나온 뒤 실제 모드로 바꾼다(10장) |
 | 업로드 원본·결과를 지우는 길이 없다 | S3와 DB에 계속 쌓인다 | 문서 보관·삭제 정책(루트 `AGENTS.md` 7장) |
-| 공용 문서의 요약·수치·태그가 비어 있다 | `GET /documents/{id}`는 종류·회사·제목·발행처·발행일·원문 주소(`url`)·문서 키(`documentKey`)는 돌려주지만, 자료 준비 결과가 없어 요약(`summary`)·수치(`figures`)·태그(`tags`)는 비어 있다 | 원문은 `GET /documents/{id}/units`로 읽는다(`filing.md`) |
+| 공용 문서의 요약·수치·태그가 비어 있다 | `GET /documents/{id}`는 종류·회사·제목·발행처·발행일·원문 주소(`url`)·문서 키(`documentKey`)는 돌려주지만, 자료 준비 결과가 없어 수치(`figures`)·태그(`tags`)는 비어 있다. 요약(`summary`)은 적재가 만든 공시 원문에만 있다 | 원문은 `GET /documents/{id}/units`로 읽는다(`filing.md`) |
 
 ## 6. 테스트
 
@@ -311,7 +311,7 @@ agent는 이 값을 `X-Scope-Allowed-Document-Keys: 88=dart:…@…`, `X-Scope-E
 
 | 위치 | 필드 |
 |---|---|
-| 적재 결과(job-shell → research) | `embed`, `documentList[]`(`documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`, `sha256`, `sourceFile`, `docJson`, `parseStatus`, `ready`, `reason`, 개수들). 위치는 각각 `raw/`·`documents/` 기준 상대 경로만 |
+| 적재 결과(job-shell → research) | `embed`, `documentList[]`(`documentKey`, `docVersion`, `corpCode`, `docType`, `title`, `publishedDate`, `validTo`, `sha256`, `sourceFile`, `docJson`, `parseStatus`, `ready`, `reason`, 개수들, 공시 원문의 `summary`·`summaryVersion`). 위치는 각각 `raw/`·`documents/` 기준 상대 경로만 |
 | 관리자 적재 이력 `warnings` | `notReadyDocuments: [{ documentKey, docVersion, docType, reason }]` 추가(이전 이력은 빈 목록) |
 | `data_sync_run.documents`(DB만) | 받은 목록 전체(위치 포함). API에는 싣지 않는다 |
 | 분석·질문 생성 요청(research → job-shell) | `dataVersion.embed`, `allowedDocuments[].docVersion`(업로드 문서는 `null`) |
@@ -438,3 +438,17 @@ agent는 이 값을 `X-Scope-Allowed-Document-Keys: 88=dart:…@…`, `X-Scope-E
 
 - 화면 연결은 #612(frontend).
 - 실시간 검색과 기사 고르기(`pin`)는 정하지 않았다(`docs/ai/api-spec.md` 3.9 [미정]).
+
+## 12. 뉴스 실시간 검색과 기사 고르기 (#686·#687)
+
+네이버 뉴스 검색으로 적재되지 않은 최신 기사를 찾고, 고른 기사를 다음 적재에 넣는다. 수집기 함수(`collectors/news_live.py`)는 있었지만 부르는 곳이 없었다(`news-market-loading.md` 8장). 화면 API는 `api-spec.md` 7.3, 내부 계약은 `ai-contract.md` 2.13.1.
+
+| # | 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|---|
+| N1 | 네이버를 누가 부르나 | (a) research가 직접 (b) ingestion-worker | **(b) [결정]** — 네이버 키와 적재 원본 폴더가 ingestion-worker에만 있고, 외부 수집은 수집기(`collectors`)가 맡는다(루트 `AGENTS.md` 2장). 목록 언론사 거르기도 수집기에 있다 | (a): 키를 research에도 두고 언론사 목록을 두 곳에서 관리한다 |
+| N2 | 호출 방식 | (a) 작업(job)으로 (b) 동기 내부 경로 | **(b) [결정]** — 사용자가 화면에서 결과를 기다리는 짧은 호출이다. 작업 상태 · 폴링이 필요 없다. 데이터 적재처럼 job-shell이 수집기를 실행할 때 불러 부른다 | (a): 검색 한 번에 작업 기록 · 폴링이 생긴다 |
+| N3 | 고르기에 넘길 기사 | (a) research가 검색 결과를 기억 (b) 화면이 원본 항목(`item`)을 그대로 보냄 | **(b) [결정]** — research가 여러 파드라 기억한 결과를 다른 파드가 모를 수 있다. 위조해도 수집기가 주소 · 목록 언론사를 다시 확인하고, 공용 뉴스라 잃을 것이 없다 | (a): 파드 간 공유 저장소가 필요하다 |
+| N4 | 네이버 호출량 | 제한 없음 / 사용자별 빈도 제한 + 짧은 캐시 | **사용자별 1분 검색 10번 · 고르기 20번, 같은 검색 60초 캐시 [결정]** — 서버 메모리라 파드마다 따로 센다(최선 노력). 네이버 일일 호출량을 지키는 것이 목적이다 | 공유 저장소(Redis) 제한: 지금 쓰는 곳이 없어 이것 때문에 들이지 않는다 |
+| N5 | 누가 골랐는지 기록 | (a) 테이블 (b) 로그 | **(b) 로그 [결정, 지금]** — 같은 기사를 다시 고르면 같은 원본을 덮어써 중복이 생기지 않는다. 테이블은 마이그레이션 번호가 진행 중인 다른 브랜치(#656, V37~V40. develop은 V36까지 썼다)와 겹칠 수 있어 그 브랜치가 develop에 들어간 뒤 필요하면 더한다 | (a) 지금: 번호 충돌로 Flyway 검증이 깨질 수 있다 |
+| N6 | 고른 기사가 보이는 때 | 바로 / 다음 적재 뒤 | **다음 적재 뒤 [고정]** — 판은 적재 배치만 만든다(루트 `AGENTS.md` 3장). 응답 `note`로 알린다 | — |
+

@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 from collectors import dart_disclosure, naver_news, news_pages
-from loaders import disclosures, ir_documents, market, news, repair
+from loaders import disclosures, ir_documents, market, news, repair, summaries
 from loaders.dart_documents import RULE_VERSION
 from loaders.ir_documents import CHUNK_RULE, IR_CORPS
 from loaders.statements.store import LOADER_VERSION
@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 STAGES = ("financials", "prelim", "market", "news", "disclosures", "documents")
 RULES = {"financials": "financials-1", "prelim": "prelim-1", "market": "market-1", "news": "news-1",
-         "disclosures": "disclosures-1", "documents": "documents-1"}
+         "disclosures": "disclosures-1", "documents": "documents-2"}
 UNCLEAN = "!"
 MARKERS = {"financials": "stmt.report", "prelim": "main.prelim_filing", "market": "market.company",
            "news": "news.article", "disclosures": "disc.filing", "documents": "doc.doc_table"}
@@ -44,12 +44,6 @@ def _files(root: Path, patterns: list[str], cache: dict) -> list[list[str]]:
             for pattern in patterns for p in sorted(root.glob(pattern)) if p.is_file()]
 
 
-def _tree(root: Path, cache: dict) -> list[list[str]]:
-    root = Path(root)
-    return [[p.relative_to(root).as_posix(), _sha(p, cache)] for p in sorted(root.rglob("*")) if p.is_file()] \
-        if root.is_dir() else []
-
-
 def _repair_state(raw_dir: Path, kinds: tuple[str, ...]) -> list[list]:
     out = []
     for kind in kinds:
@@ -64,11 +58,11 @@ def _digest(*parts) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
-def fingerprints(raw_dir, corps: list[str], taxonomy_dir, model: str) -> dict[str, str]:
+def fingerprints(raw_dir, corps: list[str], model: str) -> dict[str, str]:
     raw_dir, cache = Path(raw_dir), {}
     embed = f"{model}@{ir_documents.revision_of(model)}" if model else ""
     code_taxonomy = _files(Path(__file__).parent / "statements", ["taxonomy*.json"], cache)
-    financials = _digest(RULES["financials"], LOADER_VERSION, embed, corps, code_taxonomy, _tree(taxonomy_dir, cache),
+    financials = _digest(RULES["financials"], LOADER_VERSION, embed, corps, code_taxonomy,
                          _files(raw_dir, [p for c in corps for p in (f"dart_xbrl/{c}/*", f"dart_document/{c}/*.zip",
                                                                      f"dart_pdf/{c}/*.pdf")], cache),
                          _repair_state(raw_dir, ("statement",)))
@@ -84,6 +78,7 @@ def fingerprints(raw_dir, corps: list[str], taxonomy_dir, model: str) -> dict[st
                              _files(raw_dir, [f"{dart_disclosure.SOURCE}/{c}/*" for c in corps]
                                     + ["dart_prelim/*/*", "dart_company/*/*"], cache))
     documents = _digest(RULES["documents"], PARSER_VERSION, ENCODER_VERSION, CHUNK_RULE, RULE_VERSION, embed, corps,
+                        summaries.fingerprint(ir_documents._env("OPENAI_API_KEY")),
                         financials,
                         _files(raw_dir, [f"ir/{c}/*" for c in corps if c in IR_CORPS]
                                + [f"dart_document/{c}/*" for c in corps] + ["dart_prelim/*/*"], cache),

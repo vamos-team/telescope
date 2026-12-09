@@ -15,6 +15,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+from opentelemetry.propagate import inject
+
 from job_shell.jobs.pipeline import JobContext
 
 log = logging.getLogger(__name__)
@@ -55,7 +57,9 @@ class RetrievalClient:
         return cls(base_url.rstrip("/"), api_key, timeout)
 
     def headers(self, ctx: JobContext) -> dict[str, str]:
-        return {"X-Internal-Api-Key": self.api_key, **ctx.retrieval_scope_headers()}
+        headers = {"X-Internal-Api-Key": self.api_key, **ctx.retrieval_scope_headers()}
+        inject(headers)
+        return headers
 
     def run(self, ctx: JobContext, work: Callable[[Call], Awaitable[T]]) -> T:
         """연결을 하나 열고 work(call)을 돌린다. call(도구 이름, 인자)는 구조화된 응답 dict를 준다."""

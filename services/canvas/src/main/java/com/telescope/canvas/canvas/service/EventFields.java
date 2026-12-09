@@ -67,6 +67,15 @@ final class EventFields {
         throw invalid(name, "정수여야 합니다");
     }
 
+    /** 필수 1 이상의 정수(다른 서비스의 숫자 ID, 예: 정리 실행 번호). */
+    long positiveId(String name) {
+        Long id = optionalPositiveId(name);
+        if (id == null) {
+            throw invalid(name, "1 이상의 정수여야 합니다");
+        }
+        return id;
+    }
+
     /** 선택 실수(좌표). 없으면 기본값. */
     double number(String name, double defaultValue) {
         Object v = event.get(name);

@@ -11,6 +11,7 @@ import com.telescope.research.infra.python.EvaluationRequest;
 import com.telescope.research.infra.python.JobStatusResponse;
 import com.telescope.research.infra.python.PredictionRequest;
 import com.telescope.research.infra.python.PythonAiClient;
+import com.telescope.research.infra.python.SummaryRequest;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobOutbox;
@@ -82,7 +83,8 @@ public class JobService {
             JobType.ANALYSIS, AnalysisRequest.class,
             JobType.PREDICTION, PredictionRequest.class,
             JobType.CARD_PLAN, CardPlanRequest.class,
-            JobType.EVALUATION, EvaluationRequest.class);
+            JobType.EVALUATION, EvaluationRequest.class,
+            JobType.SUMMARY, SummaryRequest.class);
 
     private final JobRepository jobRepository;
     private final JobOutboxRepository outboxRepository;
@@ -460,6 +462,7 @@ public class JobService {
             case PredictionRequest prediction -> aiClient.startPrediction(prediction).jobId();
             case CardPlanRequest cardPlan -> aiClient.startCardPlan(cardPlan).jobId();
             case EvaluationRequest evaluation -> aiClient.startEvaluation(evaluation).jobId();
+            case SummaryRequest summary -> aiClient.startSummary(summary).jobId();
             default -> throw new IllegalStateException("보낼 수 없는 시작 요청 형식: " + request.getClass().getSimpleName());
         };
     }

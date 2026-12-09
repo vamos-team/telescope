@@ -17,6 +17,7 @@ import com.telescope.canvas.canvas.repository.CanvasMappingRepository;
 import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.common.web.RequestSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -595,6 +596,121 @@ class CanvasEventServiceTest {
                 "{\"tableId\":\"SKT_2026Q1_is\",\"rows\":[3,5],\"cols\":[0,1],\"vcol\":0,\"edits\":{},\"sort\":null}", id);
 
         assertThat(cardView(owner, id)).containsEntry("createdSource", "web").containsEntry("cardPlanRunId", null);
+    }
+
+    // ---- AI 정리 카드(#630) ----
+
+    @Test
+    void stela가_놓은_정리_카드는_실행_번호와_첫_주장을_담고_만든_곳이_stela로_남는다() {
+        UUID table = addTable(owner);
+        UUID summary = UUID.randomUUID();
+        CanvasEventsResponse response = eventService.apply(canvasId, editor, batch(
+                event("add_summary", "cardId", summary, "summaryRunId", 31, "text", "  SKT 감가상각비가 줄었다  ",
+                        "x", 880, "y", 120),
+                event("add_link", "linkId", UUID.randomUUID(), "source", table, "target", summary)),
+                RequestSource.STELA);
+
+        Map<String, Object> view = cardView(viewer, summary);
+        assertThat(view.get("kind")).isEqualTo(CardKind.SUMMARY);
+        assertThat(((Number) view.get("summaryRunId")).longValue()).isEqualTo(31L);
+        assertThat(view).containsEntry("text", "SKT 감가상각비가 줄었다").containsEntry("createdSource", "stela")
+                .containsEntry("x", 880.0).doesNotContainKey("textVersion");  // 메모 본문 경로(버전·작성자 제한)가 아니다
+        assertThat(response.textVersions()).doesNotContainKey(summary.toString());
+        assertThat(canvasService.snapshot(canvasId, owner).cards()).anySatisfy(c ->
+                assertThat(c).containsEntry("id", summary).containsEntry("text", "SKT 감가상각비가 줄었다"));
+        assertThat(canvasService.activities(canvasId, owner)).extracting(a -> a.text()).contains("AI 정리를 만듦");
+    }
+
+    @Test
+    void 다시_생성은_같은_카드의_실행_번호와_글만_바꾸고_위치와_만든_곳은_그대로다() {
+        UUID summary = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_summary", "cardId", summary, "summaryRunId", 31,
+                "text", "처음 정리", "x", 5, "y", 6)), RequestSource.STELA);
+
+        CanvasEventsResponse response = eventService.apply(canvasId, editor, batch(
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", "다시 만든 정리")));
+
+        assertThat(response.firstChangedLayer()).isNull();  // AI가 쓴 글이라 검토 컨텍스트에 영향이 없다
+        Map<String, Object> view = cardView(owner, summary);
+        assertThat(((Number) view.get("summaryRunId")).longValue()).isEqualTo(32L);
+        assertThat(view).containsEntry("text", "다시 만든 정리").containsEntry("createdSource", "stela")
+                .containsEntry("x", 5.0).containsEntry("y", 6.0);
+        assertThat(events()).last().extracting(CanvasEvent::getType).isEqualTo("update_summary");
+        assertThat(canvasService.activities(canvasId, owner)).first()
+                .satisfies(a -> assertThat(a.text()).isEqualTo("AI 정리를 다시 만듦"));
+    }
+
+    @Test
+    void 정리_카드_글은_상한을_넘으면_잘라_저장하고_비면_거절한다() {
+        UUID summary = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_summary", "cardId", summary, "summaryRunId", 31,
+                "text", "가".repeat(CanvasEventService.SUMMARY_TEXT_MAX) + "넘친 글")));
+        assertThat(cardView(owner, summary).get("text")).isEqualTo("가".repeat(CanvasEventService.SUMMARY_TEXT_MAX));
+        // 이벤트 기록과 다른 화면에 보내는 메시지에도 자른 글이 간다
+        assertThat(events()).last().satisfies(e -> assertThat(e.getPayload()).doesNotContain("넘친 글"));
+        assertThat(published.stream(CanvasEventsCommitted.class)).last().satisfies(c ->
+                assertThat(c.events()).first().satisfies(e -> assertThat(e).containsEntry("text",
+                        "가".repeat(CanvasEventService.SUMMARY_TEXT_MAX))));
+
+        for (Map<String, Object> bad : List.of(
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 31, "text", "   "),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 31),
+                event("add_summary", "cardId", UUID.randomUUID(), "text", "실행 번호 없음"),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 0, "text", "0"),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", "31", "text", "문자열"),
+                event("add_summary", "cardId", UUID.randomUUID(), "summaryRunId", 1.5, "text", "소수"),
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", " "),
+                event("update_summary", "cardId", addTable(owner), "summaryRunId", 32, "text", "표 카드"))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(bad)))
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        assertThatThrownBy(() -> eventService.apply(canvasId, viewer, batch(
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", "보기 권한"))))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.CANVAS_EDIT_DENIED);
+    }
+
+    @Test
+    void 정리_카드에_닿은_선에는_메모를_달_수_없고_빈_값으로_지우기는_받는다() {
+        UUID table = addTable(owner);
+        UUID summary = UUID.randomUUID();
+        UUID evidence = UUID.randomUUID();
+        UUID plain = UUID.randomUUID();
+        UUID other = addTable(owner);
+        eventService.apply(canvasId, owner, batch(
+                event("add_summary", "cardId", summary, "summaryRunId", 31, "text", "정리"),
+                event("add_link", "linkId", evidence, "source", table, "target", summary),
+                event("add_link", "linkId", plain, "source", table, "target", other)));
+        int before = events().size();
+
+        // 어느 쪽 끝이 정리 카드여도(stella처럼 화면을 거치지 않은 요청도) 묶음 전체를 400으로 거절한다
+        assertThatThrownBy(() -> eventService.apply(canvasId, editor, batch(
+                event("set_link_memo", "linkId", plain, "text", "같은 묶음의 다른 선", "baseVersion", 0),
+                event("set_link_memo", "linkId", evidence, "text", "근거 선 메모", "baseVersion", 0))))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        assertThat(events()).hasSize(before);
+
+        // 빈 값은 지우기라 받는다(이 규칙 전에 달린 메모를 지울 수 있게)
+        eventService.apply(canvasId, owner, batch(event("set_link_memo", "linkId", evidence, "text", "", "baseVersion", 0)));
+        // 정리 카드가 없는 선은 그대로 메모를 단다
+        eventService.apply(canvasId, editor, batch(event("set_link_memo", "linkId", plain, "text", "표끼리", "baseVersion", 0)));
+        assertThat(canvasService.open(canvasId, owner).links()).anySatisfy(l -> {
+            assertThat(l.id()).isEqualTo(plain);
+            assertThat(l.memo()).isEqualTo("표끼리");
+        });
+    }
+
+    @Test
+    void 지워진_정리_카드를_다시_생성하는_이벤트는_무시한다() {
+        UUID summary = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(
+                event("add_summary", "cardId", summary, "summaryRunId", 31, "text", "정리"),
+                event("remove_card", "cardId", summary)));
+        int before = events().size();
+
+        eventService.apply(canvasId, editor, batch(
+                event("update_summary", "cardId", summary, "summaryRunId", 32, "text", "늦은 다시 생성")));
+
+        assertThat(events()).hasSize(before);
     }
 
     private UUID addTable(Long who) {

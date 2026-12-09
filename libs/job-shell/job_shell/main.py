@@ -13,10 +13,12 @@ from job_shell.jobs.models import JobType
 from job_shell.jobs.registry import PipelineRegistry, build_file_source, build_registry
 from job_shell.jobs.repository import JobRepository
 from job_shell.jobs.router import router as jobs_router
+from job_shell.news import router as news_router
 from job_shell.jobs.service import JobService, UnsupportedJobTypeError
 from job_shell.jobs.worker import JobWorker, WorkerUnavailableError
 from job_shell.kafka.intake import KafkaIntake
 from job_shell.metrics import install_metrics
+from job_shell.tracing import install_tracing
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +46,10 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
                 JobType.PREDICTION: resolved.prediction_timeout_seconds,
                 JobType.CARD_PLAN: resolved.card_plan_timeout_seconds,
                 JobType.EVALUATION: resolved.evaluation_timeout_seconds,
+                JobType.SUMMARY: resolved.summary_timeout_seconds,
             },
-            dedicated={JobType.CARD_PLAN: resolved.card_plan_concurrent_jobs},
+            dedicated={JobType.CARD_PLAN: resolved.card_plan_concurrent_jobs,
+                       JobType.SUMMARY: resolved.summary_concurrent_jobs},
         )
         service = JobService(repository, worker)
         service.fail_interrupted_jobs()
@@ -70,7 +74,9 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
 
     app = FastAPI(title="telescope-ai-server", lifespan=lifespan)
     app.include_router(jobs_router)
+    app.include_router(news_router)
     install_metrics(app)
+    install_tracing(app)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:

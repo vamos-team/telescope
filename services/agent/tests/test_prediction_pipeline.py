@@ -714,3 +714,86 @@ def test_joined_citable_pieces_do_not_lend_their_period():
     """같은 cite의 근거를 이을 때 뒤 근거의 기간이 앞 근거의 숫자에 붙지 않는다."""
     allowed = P.numbers("SKT 감가상각비 590.7십억원\n감가상각비 2025Q4 3467.1십억원")
     assert not P.unsupported("2025년 3분기 감가상각비 590.7십억원", allowed)
+
+
+@pytest.mark.parametrize("text", ["통신 3사의 경쟁 영향은?", "업계 1위 지위가 유지되나?", "5G 전환 효과는?",
+                                  "FY26 투자 계획은?", "1H25 집행 속도는?"])
+def test_expressions_that_are_not_values_pass_the_check(text):
+    kept, checks = P.check_questions([Question(**_question(q=text, why=""))], {CLAIM_CITE: "마케팅비가 늘었다"})
+    assert len(kept) == 1 and checks["blankedTexts"] == []
+
+
+@pytest.mark.parametrize("text", ["3위안 환율 영향은?", "5GW 증설 계획은?", "3사업부 재편은?", "점유율 3%의 의미는?",
+                                  "FY26 영업이익 2,400억원은?"])
+def test_values_are_still_checked(text):
+    citable = {CLAIM_CITE: "영업이익 4Q24 2,400억원"}
+    kept, checks = P.check_questions([Question(**_question(q=text, why=""))], citable)
+    assert kept == [] and checks["droppedQuestions"] == 1
+
+
+def _rewrite(*questions, **kw) -> dict:
+    return {"questions": list(questions), **kw}
+
+
+def test_failed_question_is_rewritten_once_and_rechecked():
+    bad = _question(q="감가상각비 999.9십억원의 이유는?")
+    good = _question(q="감가상각비 590.7십억원의 이유는?")
+    llm = FakeLLM(_draft(_question(topic="유지"), bad), _rewrite(good))
+    result = _run(llm)
+    assert [q["q"] for q in result["questions"]][1] == good["q"]
+    assert result["questions"][0]["topic"] == "유지"
+    assert result["meta"]["droppedQuestions"] == 0
+    assert len(llm.calls) == 2 and "999.9" in llm.calls[1][-1]["content"]
+    assert "AI DC 감가상각 부담은" not in llm.calls[1][-1]["content"]
+
+
+@pytest.mark.parametrize("second", [
+    _rewrite(_question(q="감가상각비 888.8십억원의 이유는?")),
+    _rewrite(_question(), _question()),
+    {"bad": 1},
+])
+def test_unusable_rewrite_keeps_the_old_behaviour(second):
+    llm = FakeLLM(_draft(_question(), _question(q="감가상각비 999.9십억원의 이유는?")), second)
+    result = _run(llm)
+    assert len(result["questions"]) == 1 and result["meta"]["droppedQuestions"] == 1
+    assert len(llm.calls) == 2
+
+
+def test_rewrite_can_rescue_a_job_with_no_valid_question():
+    llm = FakeLLM(_draft(_question(cite=["[none]"])), _rewrite(_question()))
+    assert len(_run(llm)["questions"]) == 1
+
+
+def test_slow_first_answer_skips_the_rewrite(monkeypatch):
+    monkeypatch.setattr(P, "REWRITE_AFTER_AT_MOST_SECONDS", -1.0)
+    llm = FakeLLM(_draft(_question(), _question(q="감가상각비 999.9십억원의 이유는?")))
+    assert _run(llm)["meta"]["droppedQuestions"] == 1
+    assert len(llm.calls) == 1
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("2025년 매출액 17099.2십억원은 2024년 17940.6십억원보다 낮았다", True),
+    ("2025년 매출액은 17099.2십억원으로 2024년보다 낮다", True),
+    ("2025년 매출액 17099.2십억원은 2024년 대비 낮다", True),
+    ("2025년 매출액은 17099.2십억원였다", True),
+    ("매출액은 17099.2십억원으로 2024년 17940.6십억원보다 낮다", True),
+    ("매출액은 17940.6십억원으로 2025년 17940.6십억원이다", False),
+    ("2025년 매출액 99999.9십억원보다 낮다", False),
+    ("2024년 매출액은 17099.2십억원이다", False),
+    ("2025년 매출액 17099.2조원보다 낮다", False),
+])
+def test_comparison_wording_does_not_hide_or_invent_values(text, ok):
+    citable = {CLAIM_CITE: "매출액 2024년 17940.6십억원\n매출액 2025년 17099.2십억원"}
+    kept, _ = P.check_questions([Question(**_question(q=text, why=""))], citable)
+    assert bool(kept) is ok
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("기타영업외비용이 3Q24 7.8십억원에서 3Q25 141.4십억원으로 늘었다", True),
+    ("기타영업외비용이 3Q24 7.8조원에서 늘었다", False),
+    ("기타영업외비용이 3Q25 7.8십억원이다", False),
+])
+def test_arrow_evidence_gives_the_unit_to_both_values(text, ok):
+    citable = {CLAIM_CITE: "SKT 기타영업외비용: 3Q24 7.8 → 3Q25 141.4십억원 (+1712.8%)"}
+    kept, _ = P.check_questions([Question(**_question(q=text, why=""))], citable)
+    assert bool(kept) is ok

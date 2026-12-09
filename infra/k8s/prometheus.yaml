@@ -23,6 +23,12 @@ spec:
               cat > /etc/prometheus/prometheus.yml <<'EOF'
               global:
                 scrape_interval: 15s
+                evaluation_interval: 15s
+              rule_files: [/etc/prometheus/rules.yml]
+              alerting:
+                alertmanagers:
+                  - static_configs:
+                      - targets: [alertmanager:9093]
               scrape_configs:
                 - job_name: canvas
                   metrics_path: /actuator/prometheus
@@ -56,6 +62,57 @@ spec:
                   static_configs:
                     - targets: [ingestion-worker:8000]
               EOF
+              cat > /etc/prometheus/rules.yml <<'EOF'
+              groups:
+                - name: telescope
+                  rules:
+                    - alert: ServiceDown
+                      expr: up{job!="model-server-gpu"} == 0
+                      for: 1m
+                      labels: { severity: critical }
+                      annotations: { summary: "{{ $labels.job }} 지표 수집이 1분째 실패" }
+                    - alert: ServiceMissing
+                      expr: absent(up{job="canvas"}) or absent(up{job="retrieval"})
+                      for: 1m
+                      labels: { severity: critical }
+                      annotations: { summary: "{{ $labels.job }} 파드가 1분째 하나도 없음" }
+                    - alert: HighErrorRate
+                      expr: |
+                        (
+                          sum by (job) (increase(http_server_requests_seconds_count{status=~"5.."}[5m])) >= 3
+                          and sum by (job) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+                            / sum by (job) (rate(http_server_requests_seconds_count[5m])) > 0.05
+                        ) or (
+                          sum by (job) (increase(http_server_requests_total{status=~"5.."}[5m])) >= 3
+                          and sum by (job) (rate(http_server_requests_total{status=~"5.."}[5m]))
+                            / sum by (job) (rate(http_server_requests_total[5m])) > 0.05
+                        )
+                      labels: { severity: critical }
+                      annotations: { summary: "{{ $labels.job }} 5xx 비율 {{ $value | humanizePercentage }}" }
+                    - alert: HighLatency
+                      expr: |
+                        histogram_quantile(0.95, sum by (job, le) (rate(http_server_requests_seconds_bucket{job=~"auth|canvas"}[5m]))) > 2
+                        or histogram_quantile(0.95, sum by (job, le) (rate(http_server_requests_seconds_bucket{job="research"}[5m]))) > 10
+                        or histogram_quantile(0.95, sum by (job, le) (rate(http_server_request_duration_seconds_bucket{job="retrieval", route!="/health"}[5m]))) > 10
+                      for: 10m
+                      labels: { severity: warning }
+                      annotations: { summary: "{{ $labels.job }} p95 지연 {{ $value | humanizeDuration }}" }
+                    - alert: KafkaConsumerLag
+                      expr: max by (job) (kafka_consumer_fetch_manager_records_lag_max) > 1000
+                      for: 5m
+                      labels: { severity: warning }
+                      annotations: { summary: "{{ $labels.job }} Kafka 밀림 {{ $value | humanize }}건" }
+                    - alert: KafkaDisconnected
+                      expr: sum by (job) (kafka_consumer_connection_count{job="canvas"}) == 0
+                      for: 2m
+                      labels: { severity: critical }
+                      annotations: { summary: "{{ $labels.job }}가 Kafka와 2분째 연결이 없음(캔버스 서버 간 커서·접속 정보 전달 중단)" }
+                    - alert: JobQueueBacklog
+                      expr: job_queue_depth > 3
+                      for: 10m
+                      labels: { severity: warning }
+                      annotations: { summary: "{{ $labels.job }} 대기 작업 {{ $value }}건이 10분째" }
+              EOF
               exec /bin/prometheus \
                 --config.file=/etc/prometheus/prometheus.yml \
                 --storage.tsdb.path=/prometheus \
@@ -82,7 +139,7 @@ spec:
             periodSeconds: 20
       volumes:
         - name: config
-          emptyDir: { medium: Memory, sizeLimit: 1Mi }   # 시작 명령이 쓰는 설정 파일 하나
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }   # 시작 명령이 쓰는 설정·규칙 파일
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

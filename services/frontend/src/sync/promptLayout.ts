@@ -1,6 +1,6 @@
 // 캔버스 AI 프롬프트 카드 배치 요청 · 응답 정규화 · 자동 배치 적용(#528, #527 PR #532 계약)
 import { api, type SourceTable } from "../api";
-import { computeAutoLayout, defaultCardSize, findOpenOrigin, type CardSize, type LayoutEdge, type LayoutRect } from "../components/canvasLayout";
+import { computeAutoLayout, defaultCardSize, findOpenOrigin, startCards, type CardSize, type LayoutEdge, type LayoutRect } from "../components/canvasLayout";
 import { runLocalPromptLayout } from "../local/promptMock";
 import { PROMPT_SYNC_MODE, SYNC_MODE, type SyncMode } from "./config";
 import {
@@ -29,6 +29,8 @@ export interface PromptLayoutPlan {
   planId?: number;
   asOfDate?: string | null;
   droppedCount?: number;
+  /** 사용자가 입력한 문장. 놓을 때 이 문장으로 메모 카드를 만들어 올린 카드와 잇는다(#677) */
+  prompt?: string;
   cards: PromptPlanCard[];
   links: PromptPlanLink[];
   warnings: string[];
@@ -119,6 +121,7 @@ export function normalizePromptLayout(res: ServerCardPlanResponse): PromptLayout
     ...(Number.isInteger(res.id) && res.id > 0 ? { planId: res.id } : {}),  // 0 이하면 서버가 묶음 전체를 거절(400 C001)
     asOfDate: res.asOfDate ?? null,
     droppedCount: res.droppedCount,
+    ...(res.prompt?.trim() ? { prompt: res.prompt.trim() } : {}),
     cards,
     links,
     warnings,
@@ -146,11 +149,12 @@ export async function requestPromptLayout(
     throw new Error("AI 카드 배치 서버 연동(#527)이 아직 준비되지 않아 서버 캔버스에서는 실행할 수 없습니다.");
   }
   if (mode !== "server") {
-    return runLocalPromptLayout(prompt, {
+    const plan = await runLocalPromptLayout(prompt, {
       signal: options.signal,
       onProgress: options.onProgress,
       pageQuarter: options.pageQuarter,
     });
+    return { ...plan, prompt: prompt.trim() };
   }
 
   options.onProgress?.({ status: "QUEUED" });
@@ -176,14 +180,32 @@ export interface PromptCanvasTarget {
   addDocCard: (docId: string, pos?: { x: number; y: number }, planRunId?: number) => string;
   addDash: (panel: string, pos?: { x: number; y: number }, planRunId?: number) => string;
   createCompare: (ids?: string[], openChart?: boolean, pos?: { x: number; y: number }, planRunId?: number) => string | null;
+  /** 프롬프트 메모 카드(#677). 없으면 메모 카드를 만들지 않는다. focus=false면 쓰는 중으로 열지 않는다 */
+  addMemo?: (text: string, pos?: { x: number; y: number }, author?: string, focus?: boolean) => string;
   addLink: (source: string, target: string) => string | undefined;
 }
 
 export interface ApplyPromptLayoutResult {
+  /** AI 배치안으로 올린 카드. 프롬프트 메모 카드는 넣지 않는다 */
   cardIds: string[];
+  /** AI 배치안의 연결 */
   linkIds: string[];
   linkReasons: PlacedLinkReason[];
   skipped: number;
+  /** 프롬프트 메모 카드(#677). 만들지 않았으면 없음 */
+  memoId?: string;
+  /** 프롬프트 메모 카드 → 올린 카드 선 */
+  memoLinkIds: string[];
+}
+
+/** 자동 배치 계산에서 프롬프트 메모 카드를 가리키는 임시 키. 배치안 키(p1, p2…)와 겹치지 않는다 */
+const PROMPT_MEMO_KEY = "__prompt_memo";
+
+/** 프롬프트 메모 카드 크기 추정. 메모 카드 폭(280px)에 한 줄 약 18자, 줄 높이 22px로 본다 */
+export function estimatePromptMemoSize(text: string): CardSize {
+  const base = defaultCardSize("memo");
+  const lines = text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 18)), 0);
+  return { width: base.width, height: Math.max(base.height, 90 + lines * 22) };
 }
 
 interface ResolvedTableSlice {
@@ -230,7 +252,7 @@ export async function applyPromptLayout(
     sizeOf?: (key: string, kind: string) => CardSize;
   },
 ): Promise<ApplyPromptLayoutResult> {
-  if (!cv.canEdit || !plan.cards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0 };
+  if (!cv.canEdit || !plan.cards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0, memoLinkIds: [] };
   const isValid = options.isStillValid ?? (() => true);
   const fetchTable = options.fetchTable ?? ((id: string) => api.table(id));
   const hasDoc = options.hasDoc ?? ((id: string) => api.docs.has(id));
@@ -243,7 +265,7 @@ export async function applyPromptLayout(
   const chosenCards = baseCards.filter((c) =>
     c.kind !== "compare" || c.sources.filter((s) => nonCompareKeys.has(s)).length >= 2,
   );
-  if (!chosenCards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0 };
+  if (!chosenCards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0, memoLinkIds: [] };
 
   // 1) 서버 문서 메타와 공시 표 메타 선조회
   const docIds = chosenCards.filter((c): c is Extract<PromptPlanCard, { kind: "doc" }> => c.kind === "doc").map((c) => c.documentId);
@@ -261,7 +283,7 @@ export async function applyPromptLayout(
     docIds.length ? cv.loadServerDocs(docIds, false) : Promise.resolve(),
   ]);
 
-  if (!isValid()) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0 };
+  if (!isValid()) return { cardIds: [], linkIds: [], linkReasons: [], skipped: 0, memoLinkIds: [] };
   const tableByKey = new Map<string, SourceTable | null>(tableEntries);
 
   // 2) 조회 실패하거나 유효한 행·열 슬라이스가 없는 표 · 조회 실패 문서와 종속 비교 카드 · 연결 제외
@@ -291,7 +313,7 @@ export async function applyPromptLayout(
   const readyCards: PromptPlanCard[] = [...readyNonCompare, ...readyCompare];
   const readyKeys = new Set(readyCards.map((c) => c.key));
   const readyLinks = plan.links.filter((l) => readyKeys.has(l.source) && readyKeys.has(l.target));
-  if (!readyCards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped };
+  if (!readyCards.length) return { cardIds: [], linkIds: [], linkReasons: [], skipped, memoLinkIds: [] };
 
   // 3) 메타 조회 직후 최신 캔버스 좌표 기준으로 빈 영역 및 보수적 카드 크기 기반 자동 배치 계산
   const latestRects = typeof options.existingRects === "function" ? options.existingRects() : options.existingRects;
@@ -302,24 +324,32 @@ export async function applyPromptLayout(
     for (const s of c.sources) if (readyBaseKeys.has(s)) edges.push({ source: s, target: c.key });
   }
   for (const l of readyLinks) edges.push({ source: l.source, target: l.target });
+  // 프롬프트 메모 카드(#677): 시작 카드(들어오는 선이 없는 카드)에만 선을 긋고 맨 왼쪽 열에 놓는다.
+  // 나머지 카드는 시작 카드를 거쳐 이어지므로 결과는 메모에서 출발하는 그래프 하나다.
+  // 모든 카드에 그으면 메모 옆 열에 카드가 쌓이고, 열을 건너뛰는 선을 피하느라 세로로 길어진다
+  const promptText = plan.prompt?.trim() ?? "";
+  const withMemo = Boolean(promptText && cv.addMemo);
+  const layoutNodes = readyCards.map((c) => ({ id: c.key, kind: c.kind as string }));
+  const memoTargets = withMemo ? startCards(layoutNodes, edges) : [];
+  if (withMemo) {
+    layoutNodes.unshift({ id: PROMPT_MEMO_KEY, kind: "memo" });
+    for (const key of memoTargets) edges.push({ source: PROMPT_MEMO_KEY, target: key });
+  }
 
-  const positions = computeAutoLayout(
-    readyCards.map((c) => ({ id: c.key, kind: c.kind })),
-    edges,
-    options.sizeOf ?? ((key, kind) => {
-      const card = cardByKey.get(key);
-      if (!card) return defaultCardSize(kind);
-      if (card.kind === "table") {
-        const slice = sliceByKey.get(key);
-        return estimatePromptCardSize(
-          slice ? { ...card, rows: slice.rows, cols: slice.cols } : card,
-          slice?.table ?? null,
-        );
-      }
-      return estimatePromptCardSize(card);
-    }),
-    origin,
-  );
+  const sizeOf = options.sizeOf ?? ((key: string, kind: string) => {
+    if (key === PROMPT_MEMO_KEY) return estimatePromptMemoSize(promptText);
+    const card = cardByKey.get(key);
+    if (!card) return defaultCardSize(kind);
+    if (card.kind === "table") {
+      const slice = sliceByKey.get(key);
+      return estimatePromptCardSize(
+        slice ? { ...card, rows: slice.rows, cols: slice.cols } : card,
+        slice?.table ?? null,
+      );
+    }
+    return estimatePromptCardSize(card);
+  });
+  const positions = computeAutoLayout(layoutNodes, edges, sizeOf, origin);
 
   // 4) 임시 키(p1, p2…) → 새 UUID로 치환하며 카드(table·doc·dash) → 비교 카드(compare) → 연결(add_link) 순으로 생성
   const keyToUuid = new Map<string, string>();
@@ -370,5 +400,20 @@ export async function applyPromptLayout(
     }
   }
 
-  return { cardIds, linkIds, linkReasons, skipped };
+  // 5) 프롬프트 메모 카드와 그 선. 같은 동기 실행이라 되돌리기 한 번에 카드와 함께 되돌아간다.
+  //    작성자는 요청한 사용자(스토어 기본값)다. 사용자가 쓴 문장이라 메모 정책(K9)을 지킨다
+  let memoId: string | undefined;
+  const memoLinkIds: string[] = [];
+  if (withMemo && cardIds.length) {
+    memoId = cv.addMemo!(promptText, positions.get(PROMPT_MEMO_KEY) ?? origin, undefined, false) || undefined;
+    if (memoId) {
+      for (const key of memoTargets) {
+        const target = keyToUuid.get(key);
+        const linkId = target ? cv.addLink(memoId, target) : undefined;
+        if (linkId) memoLinkIds.push(linkId);
+      }
+    }
+  }
+
+  return { cardIds, linkIds, linkReasons, skipped, ...(memoId ? { memoId } : {}), memoLinkIds };
 }

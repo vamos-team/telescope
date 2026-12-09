@@ -49,8 +49,25 @@ npm run dev          # 브라우저 개발 서버 (http://localhost:5173, HMR)
 |---|---|---|
 | `VITE_CANVAS_SYNC` | `server` / 기본 `local` | 로그인·회원가입·회원관리·페이지·공유·캔버스 이벤트·실시간(STOMP)·업로드를 서버 API로 전환 |
 | `VITE_FILING_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 공시 검색·원본 표·대시보드를 research API(`/api/v1/filings`, `/api/v1/dashboard`)로 조회 |
+| `VITE_INTRO_URL` | 주소 / 기본 `https://telescope-introduce.vercel.app` | 로그인 화면 왼쪽 위 `소개 페이지` 링크가 가는 주소(#716) |
 | `VITE_ANALYSIS_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 검토·질문 생성을 research 분석 API(`/api/v1/analyses`)로 연결 |
+| `VITE_EVALUATION_SYNC` | `server` / 기본 `local` | `VITE_ANALYSIS_SYNC=server`와 함께 켤 때 예측 평가 실행을 research 평가 API로 연결 |
+| `VITE_PROMPT_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 AI 카드 구성을 research 카드 구성 API(`/api/v1/card-plans`)로 연결. 꺼져 있으면 서버 캔버스에서 AI 입력창이 꺼짐 |
+| `VITE_SUMMARY_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 AI 정리를 research 정리 API(`/api/v1/summaries`)로 연결. 꺼져 있으면 서버 캔버스에서 `AI 정리`를 눌러도 "준비 중" 안내만 뜸. `VITE_CANVAS_SYNC`가 `local`이면 이 값과 상관없이 고정 예시로 동작 |
 | `VITE_API_BASE` | 기본 빈 문자열(동일 출처) | 백엔드 API 기본 URL. 화면과 출처가 다를 때 지정 |
+
+배포 이미지(`Dockerfile`)는 위 `*_SYNC` 값을 모두 `server`로 빌드합니다. CD(`.github/workflows/cd.yml`)와 `docker-compose.yml`은 build-arg를 따로 주지 않아 이 기본값이 그대로 쓰입니다. 값은 빌드할 때 코드에 박히므로 실행 중에는 바꿀 수 없습니다.
+
+로컬 dev 서버에서 서버 연동을 켜려면 환경변수를 붙여 실행합니다(backend가 `localhost:8080`에 떠 있어야 하고, 주소는 `DEV_API_TARGET`으로 바꿉니다). AI 정리를 실제로 돌리려면 agent가 실제 모드(`PIPELINE_MODE=real`)로 떠서 정리 작업(`summary`)을 받아야 합니다.
+
+```bash
+# 캔버스 + AI 정리만 서버로
+VITE_CANVAS_SYNC=server VITE_SUMMARY_SYNC=server npm run dev
+
+# 배포 이미지와 같은 구성(모두 서버)
+VITE_CANVAS_SYNC=server VITE_FILING_SYNC=server VITE_ANALYSIS_SYNC=server \
+VITE_EVALUATION_SYNC=server VITE_PROMPT_SYNC=server VITE_SUMMARY_SYNC=server npm run dev
+```
 
 - **로컬 모드 초기화**: 캔버스 왼쪽 아래 `전체 지우기` 또는 브라우저 `localStorage`의 `telescope-canvas:v1`, `telescope-analyses:v1` 삭제.
 - **로컬 판정 규칙 점검**: 브라우저 콘솔에서 `__aiSelfCheck()` 실행.

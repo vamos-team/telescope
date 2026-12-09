@@ -325,7 +325,20 @@ jobs:
               -e RETRIEVAL_SERVICE_BASE_URL=http://127.0.0.1:9 -e MODEL_SERVER_URL=http://127.0.0.1:9 \
               -e OPENAI_API_KEY=ci-dummy \
               ci-agent:test
-            wait_health agent-boot 18000 || ok=false
+            if wait_health agent-boot 18000; then
+              # 배포(infra/k8s/agent.yaml)와 같은 등록 함수가 작업을 모두 붙였는지 기동 로그로 본다. 빠지면 그 작업은 배포에서 501이 된다
+              logs=$(docker logs agent-boot 2>&1)
+              need="(PREDICTION)을 (ANALYSIS)를 (EVALUATION)를 (CARD_PLAN)을"
+              # 정리(#627·#630)는 agent 모듈과 job-shell 작업 종류가 둘 다 있을 때 붙는다
+              if [ -f services/agent/summary/register.py ] && grep -q 'SUMMARY = "summary"' libs/job-shell/job_shell/jobs/models.py; then
+                need="$need (SUMMARY)를"
+              fi
+              for t in $need; do
+                echo "$logs" | grep -qF "$t 등록했습니다" || { echo "::error::agent 실제 모드에 등록되지 않음: $t"; ok=false; }
+              done
+            else
+              ok=false
+            fi
           fi
           if [ "$AI_INGEST" = true ]; then
             docker run -d --name worker-boot -p 18001:8000 --user "$(id -u):$(id -g)" \

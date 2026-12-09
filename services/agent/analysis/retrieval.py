@@ -5,7 +5,7 @@
 - 주소와 키는 질문 생성(`prediction/retrieval.py`)과 같은 환경 변수(`RETRIEVAL_SERVICE_BASE_URL`, `INTERNAL_API_KEY`,
   `RETRIEVAL_TIMEOUT_SECONDS`)를 쓴다.
 - 그래프 노드는 동기 함수이고 job-shell은 파이프라인을 작업 스레드에서 돌린다. 그래서 호출마다 `asyncio.run`으로
-  비동기 MCP 클라이언트를 한 번 연다.
+  비동기 MCP 클라이언트를 한 번 연다. 검토의 문서 검색은 `call_many`로 연결 하나에 여러 호출을 보낸다.
 - 표를 찾지 못하면(`TABLE_NOT_FOUND`, `TABLE_GONE`) 카드를 건너뛴다. 그 밖의 오류는 작업 실패다. 다른 판이나 다른
   표로 대신 찾지 않는다.
 - 대시보드 카드는 `build_chart`로 패널을 다시 계산한다(#454). 숫자는 retrieval이 계산한 값만 쓴다.
@@ -13,6 +13,7 @@
   공용 문서 카드는 expand가 검색 범위 카드로 따로 다룬다.
 - 문서 검색은 `search_documents`로 허용된 공용 문서 조각을 찾는다. 질의 임베딩은 예측과 같은 `QueryEmbedder`다.
   조각에 걸린 원문 표는 `get_document_table`로 열어 열 이름·단위를 붙인 글로 잇는다(#497).
+  한 회차의 검색은 `search_documents_batch`로 묶어 보낸다. 질의 임베딩은 하나씩 만든다.
 - 계정 태그는 retrieval `METRICS` ID다(`docs/frontend/canvas-cards.md` D29).
 """
 
@@ -44,6 +45,7 @@ from analysis.sources import (
     DocFigure,
     DocInfo,
     SearchDeadlineExceeded,
+    SearchManySource,
     SearchSource,
     TableCell,
     TableSource,
@@ -62,6 +64,7 @@ DOC_SKIP_CODES = ("UPLOAD_NOT_READY", "UPLOAD_INVALID", "DOCUMENT_NOT_ALLOWED")
 TIMEOUT_SECONDS = 60.0  # 질문 생성 클라이언트와 같은 기본값
 SEARCH_FAILED = "문서 검색에 실패했습니다."
 SEARCH_TOP_K = 8  # 질문 생성과 같다
+MAX_BATCH_QUERIES = 32  # search_documents_batch의 상한
 # 캔버스 회사 이름 → DART 고유번호(retrieval `stores/companies.py`). SKB는 넣지 않는다: SKB 주장은 SKT 값도
 # 근거로 보므로(company_ok) 회사로 좁히지 않고, 다른 회사 조각은 sameCompany 플래그가 막는다
 CORP_CODES = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363"}
@@ -171,9 +174,41 @@ class RetrievalClient:
             result = await asyncio.wait_for(_run(), timeout=timeout)
         except ToolError as e:
             raise _retrieval_error(str(e)) from None
-        if not isinstance(result.structured_content, dict):
-            raise RetrievalError("BAD_RESPONSE", {"code": "BAD_RESPONSE", "message": "구조화된 응답이 없습니다."})
-        return result.structured_content
+        return _structured(result)
+
+    def call_many(
+        self, ctx: JobContext, calls: list[tuple[str, dict[str, Any]]], *, deadline_at: float | None = None
+    ) -> list[dict[str, Any] | RetrievalError]:
+        """연결 하나로 도구를 차례로 부른다. 도구 오류는 그 자리에 RetrievalError로 담는다.
+        시간 예산(deadline_at)이 다 되면 거기까지의 응답만 돌려준다."""
+        if not calls or (deadline_at is not None and deadline_at <= time.monotonic()):
+            return []
+        target = self._connect(scope_headers(ctx, self.api_key))
+        return asyncio.run(self._call_many(target, calls, deadline_at))
+
+    async def _call_many(
+        self, target: Any, calls: list[tuple[str, dict[str, Any]]], deadline_at: float | None
+    ) -> list[dict[str, Any] | RetrievalError]:
+        def budget() -> float:
+            return self.timeout if deadline_at is None else min(self.timeout, deadline_at - time.monotonic())
+
+        out: list[dict[str, Any] | RetrievalError] = []
+        async with Client(target, timeout=max(budget(), 0.001)) as client:
+            for tool, args in calls:
+                timeout = budget()
+                if timeout <= 0:
+                    break
+                try:
+                    out.append(_structured(await asyncio.wait_for(client.call_tool(tool, args), timeout=timeout)))
+                except ToolError as e:
+                    out.append(_retrieval_error(str(e)))
+        return out
+
+
+def _structured(result: Any) -> dict[str, Any]:
+    if not isinstance(result.structured_content, dict):
+        raise RetrievalError("BAD_RESPONSE", {"code": "BAD_RESPONSE", "message": "구조화된 응답이 없습니다."})
+    return result.structured_content
 
 
 def _retrieval_error(text: str) -> RetrievalError:
@@ -328,6 +363,28 @@ def _is_timeout(exc: BaseException) -> bool:
     return False
 
 
+def _embed(embedder: QueryEmbedder, ctx: JobContext, query: str, deadline_at: float | None,
+           with_timeout: bool) -> list[float]:
+    embed = ctx.data_version.embed
+    rem: float | None = None
+    if deadline_at is not None:
+        rem = deadline_at - time.monotonic()
+        if rem <= 0:
+            raise SearchDeadlineExceeded()
+    try:
+        if rem is not None and with_timeout:
+            return embedder.encode(embed, [query], timeout=rem)[0]
+        return embedder.encode(embed, [query])[0]
+    except Exception as e:
+        if deadline_at is not None and (
+            isinstance(e, SearchDeadlineExceeded)
+            or (_is_timeout(e) and ((rem is not None and rem < EMBED_TIMEOUT) or time.monotonic() >= deadline_at))
+        ):
+            raise SearchDeadlineExceeded() from e
+        log.exception("검색어 임베딩 실패(작업 %s)", ctx.job_id)
+        raise PipelineError(SEARCH_FAILED) from e
+
+
 def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchSource:
     """문서 검색 자료 함수(`Sources.search`). 허용된 공용 문서 조각을 `search_documents`로 찾는다.
 
@@ -356,24 +413,7 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
         if not keys or dv is None or not dv.embed:
             return []
         deadline_at = None if timeout is None else time.monotonic() + timeout
-        embed_rem: float | None = None
-        if deadline_at is not None:
-            embed_rem = deadline_at - time.monotonic()
-            if embed_rem <= 0:
-                raise SearchDeadlineExceeded()
-        try:
-            if embed_rem is not None and embed_with_timeout:
-                vec = embedder.encode(dv.embed, [query], timeout=embed_rem)[0]
-            else:
-                vec = embedder.encode(dv.embed, [query])[0]
-        except Exception as e:
-            if deadline_at is not None and (
-                isinstance(e, SearchDeadlineExceeded)
-                or (_is_timeout(e) and ((embed_rem is not None and embed_rem < EMBED_TIMEOUT) or time.monotonic() >= deadline_at))
-            ):
-                raise SearchDeadlineExceeded() from e
-            log.exception("검색어 임베딩 실패(작업 %s)", ctx.job_id)
-            raise PipelineError(SEARCH_FAILED) from e
+        vec = _embed(embedder, ctx, query, deadline_at, embed_with_timeout)
         args: dict[str, Any] = {"query_embedding": vec, "top_k": SEARCH_TOP_K}
         scoped = ctx
         if versions is not None:
@@ -409,6 +449,102 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
     return search
 
 
+def document_search_many(client: RetrievalClient, embedder: QueryEmbedder) -> SearchManySource:
+    """`document_search`를 요청 여러 개에 대해 한다. 결과는 하나씩 부른 것과 같다.
+
+    범위(허용 문서)가 같은 요청은 연결 하나를 쓰고, 회사까지 같으면 `search_documents_batch` 한 번으로 찾는다.
+    원문 표는 범위마다 한 번씩만 연다.
+    """
+    embed_with_timeout = _accepts_timeout(embedder.encode)
+
+    def search_many(
+        ctx: JobContext,
+        requests: list[tuple[str, str | None, list[str] | None]],
+        *,
+        timeout: float | None = None,
+    ) -> list[list[Chunk]]:
+        dv = ctx.data_version
+        if dv is None or not dv.embed:
+            return [[] for _ in requests]
+        out: list[list[Chunk] | None] = [[] for _ in requests]
+        deadline_at = None if timeout is None else time.monotonic() + timeout
+        vectors: dict[str, list[float]] = {}
+        scopes: dict[tuple[str, ...] | None, dict[str | None, list[int]]] = {}
+        for i, (query, company, versions) in enumerate(requests):
+            keys = ctx.allowed_document_keys
+            if versions is not None:
+                keys = {v: keys[v] for v in versions if v in keys}
+            if not keys:
+                continue
+            if query not in vectors:
+                vectors[query] = _embed(embedder, ctx, query, deadline_at, embed_with_timeout)
+            scope = None if versions is None else tuple(keys)
+            corp = CORP_CODES.get(company) if versions is None else None
+            scopes.setdefault(scope, {}).setdefault(corp, []).append(i)
+            out[i] = None
+        try:
+            for scope, by_corp in scopes.items():
+                scoped = ctx if scope is None else replace(
+                    ctx, allowed_document_keys=MappingProxyType({v: ctx.allowed_document_keys[v] for v in scope}))
+                batches = [(corp, idx[n:n + MAX_BATCH_QUERIES])
+                           for corp, idx in by_corp.items() for n in range(0, len(idx), MAX_BATCH_QUERIES)]
+                calls = []
+                for corp, idx in batches:
+                    args: dict[str, Any] = {"query_embeddings": [vectors[requests[i][0]] for i in idx],
+                                            "top_k": SEARCH_TOP_K}
+                    if corp:
+                        args["corp_code"] = corp
+                    calls.append(("search_documents_batch", args))
+                responses = client.call_many(scoped, calls, deadline_at=deadline_at)
+                if len(responses) < len(calls):
+                    raise SearchDeadlineExceeded()
+                hits: dict[int, list[Any]] = {}
+                for (_, idx), body in zip(batches, responses):
+                    if isinstance(body, RetrievalError):
+                        raise body
+                    results = body.get("results")
+                    if not isinstance(results, list) or len(results) != len(idx) \
+                            or not all(isinstance(r, list) for r in results):
+                        raise ValueError("search_documents_batch 응답의 results가 요청과 맞지 않습니다.")
+                    hits.update(zip(idx, results))
+                tables = _open_many(client, scoped, list(hits.values()), deadline_at)
+                for i, raw in hits.items():
+                    own = {t: tables[t] for t in _wanted_tables(raw) if t in tables}
+                    out[i] = [c for h in raw if (c := hit_chunk(h, [own[t] for t in _table_ids(h) if t in own]))]
+            return out
+        except Exception as e:
+            if deadline_at is not None and (
+                isinstance(e, SearchDeadlineExceeded)
+                or (_is_timeout(e) and (timeout < client.timeout or time.monotonic() >= deadline_at))
+            ):
+                raise SearchDeadlineExceeded(out) from e
+            log.warning("문서 검색 실패(작업 %s): %s", ctx.job_id, e)
+            raise PipelineError(SEARCH_FAILED) from e
+
+    return search_many
+
+
+def _wanted_tables(hits: list[Any]) -> list[str]:
+    """검색 한 번의 조각에서 열 원문 표. 앞에서부터 MAX_TABLES_PER_SEARCH개."""
+    return list(dict.fromkeys(t for h in hits if isinstance(h, dict) and h.get("doc_type") in DOC_SOURCE
+                              for t in _table_ids(h) if "#" in t))[:MAX_TABLES_PER_SEARCH]
+
+
+def _open_many(client: RetrievalClient, ctx: JobContext, searches: list[list[Any]],
+               deadline_at: float | None) -> dict[str, dict[str, Any]]:
+    ids = list(dict.fromkeys(t for hits in searches for t in _wanted_tables(hits)))
+    responses = client.call_many(
+        ctx, [("get_document_table", {"table_id": t, "max_rows": MAX_TABLE_ROWS}) for t in ids],
+        deadline_at=deadline_at)
+    out: dict[str, dict[str, Any]] = {}
+    for tid, body in zip(ids, responses):
+        if not isinstance(body, RetrievalError):
+            out[tid] = body
+        elif body.code not in DOC_TABLE_SKIP_CODES:
+            raise body
+    return out
+
+
 def _table_ids(hit: Any) -> list[str]:
     ids = hit.get("table_ids") if isinstance(hit, dict) else None
     return [t for t in ids if isinstance(t, str) and t] if isinstance(ids, list) else []
@@ -422,8 +558,7 @@ def _open_tables(client: RetrievalClient, ctx: JobContext, hits: list[Any], dead
     없는 표·허용 범위 밖 표는 건너뛴다. 그 밖의 오류는 부르는 쪽이 검색 실패로 바꾼다.
     """
     out: dict[str, dict[str, Any]] = {}
-    for tid in list(dict.fromkeys(t for h in hits if isinstance(h, dict) and h.get("doc_type") in DOC_SOURCE
-                                  for t in _table_ids(h)))[:MAX_TABLES_PER_SEARCH]:
+    for tid in _wanted_tables(hits):
         args = {"table_id": tid, "max_rows": MAX_TABLE_ROWS}
         try:
             if deadline_at is not None:
@@ -440,11 +575,17 @@ def _open_tables(client: RetrievalClient, ctx: JobContext, hits: list[Any], dead
     return out
 
 
+def _keeps_cells(original: str, joined: str) -> bool:
+    cells = (" ".join(c.split()) for ln in original.splitlines() for c in ln.split(" | "))
+    return all(c in joined for c in cells if c not in ("", "-", "－"))
+
+
 def table_text(table: dict[str, Any]) -> str:
     """원문 표 → "표 {제목}: 행 열 값단위, …; 행 …". 값은 표 글자 그대로이고 열 이름과 단위만 붙인다(#497)."""
-    body = "; ".join(r.cite_text for r in table_rows(table))
-    if not body:
+    rows = table_rows(table)
+    if all(r.cite_text == r.label for r in rows):
         return ""
+    body = "; ".join(r.cite_text for r in rows)
     title = " ".join(str(table.get("title") or "").split())
     return f"표 {title}: {body}" if title else f"표: {body}"
 
@@ -453,7 +594,7 @@ def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]] | None = None) -
     """`search_documents` hit(api-spec 3.5) → 조각. 모르는 종류(뉴스 등)나 빈 글은 None.
 
     tables는 이 조각에 걸린 원문 표다(#497). 열 이름·단위를 붙인 표 글을 잇고, 표만 담은 조각(행을 " | "로 이은 글)은
-    그 표 글로 바꾼다. 숫자가 어느 기간·단위인지 남아야 판정과 분해추정이 쓸 수 있다.
+    원래 칸이 모두 표 글에 남을 때만 그 표 글로 바꾼다. 숫자가 어느 기간·단위인지 남아야 판정과 분해추정이 쓸 수 있다.
     """
     if not isinstance(hit, dict):
         raise ValueError("search_documents hit 형식이 잘못되었습니다.")
@@ -464,7 +605,7 @@ def hit_chunk(hit: dict[str, Any], tables: list[dict[str, Any]] | None = None) -
     extra = [t for t in (table_text(tb) for tb in tables or []) if t]
     if extra:
         joined = " … ".join(extra)[:MAX_TABLE_TEXT]
-        text = joined if is_table_text(hit) else f"{text} … {joined}"
+        text = joined if is_table_text(hit) and _keeps_cells(text, joined) else f"{text} … {joined}"
     title = " ".join(filter(None, [hit.get("company"), DOC_KIND[doc_type], hit.get("period")]))
     return Chunk(document_version_id=hit["document_version_id"], title=title, source=DOC_SOURCE[doc_type],
                  company=hit.get("company"), text=text, published_date=date.fromisoformat(hit["published_date"]))

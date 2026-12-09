@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from loaders import dart_documents, disclosures, doc_tables, ir_documents, links, market, news, prelim, repair, stages, xbrl
+from loaders import dart_documents, disclosures, doc_tables, ir_documents, links, market, news, prelim, repair, stages, summaries
 from loaders.statements.store import load_zips
 from parsers.align import begin_embed_route, embed_route_report
 
@@ -36,8 +36,7 @@ def _timed(timings: list[dict], step: str):
         log.info("적재 단계 시간: step=%s seconds=%.1f ok=%s", step, seconds, ok)
 
 
-def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXONOMY_DIR,
-         corp_codes: list[str] | None = None, previous: dict | None = None) -> dict:
+def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None, previous: dict | None = None) -> dict:
     timings: list[dict] = []
     corps = sorted(set(corp_codes or ()) | {Path(z).parent.name for z in zips})
     raw_dir = Path(zips[0]).parents[2]
@@ -46,7 +45,7 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
     chroma = str(data_dir / "chroma") if chroma == "local" else chroma
     model = ir_documents._env(ir_documents.MODEL_ENV)
     with _timed(timings, "fingerprint"):
-        fps = stages.fingerprints(raw_dir, corps, taxonomy_dir, model)
+        fps = stages.fingerprints(raw_dir, corps, model)
     rebuild = stages.decide(fps, previous)
     if previous is not None and not any(rebuild.values()):
         log.info("모든 단계의 입력이 지난 판과 같아 적재를 건너뜀")
@@ -59,7 +58,7 @@ def load(out: str | Path, zips: list[Path], taxonomy_dir: str | Path = xbrl.TAXO
             stats = {"filings": stages.filing_count(Path(out)), "replaced": 0}
     else:
         with _timed(timings, "financials"):
-            stats = load_zips(out, zips, taxonomy_dir, corp_codes)
+            stats = load_zips(out, zips, corp_codes)
     if rebuild["prelim"]:
         with _timed(timings, "prelim"):
             stats["prelim"] = _prelim(out, raw_dir, corps)
@@ -200,9 +199,15 @@ def _prelim(out, raw_dir: Path, corps: list[str]) -> dict:
         con.close()
 
 
+def _summarizer():
+    key = ir_documents._env("OPENAI_API_KEY")
+    return summaries.Summarizer(key) if key else None
+
+
 def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], again: bool = False) -> None:
     steps = (("documents", ir_documents.load, [c for c in corps if c in ir_documents.IR_CORPS], {"use_vision": not again}),
-             ("dart_documents", dart_documents.load, corps, {"statements_db": out}))
+             ("dart_documents", dart_documents.load, corps,
+              {"statements_db": out, "summarizer": _summarizer()}))
     for name, step, codes, more in steps:
         try:
             stats[name] = step(raw_dir, data_dir / "documents", chroma, codes, log=log.info, **more)
