@@ -144,7 +144,7 @@ def fake_evaluation_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str
 
 
 def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
-    """고른 카드로 계약 v2(정리 Agent 재설계 #660, #663) 모양의 정리 결과를 만든다.
+    """고른 카드로 계약 v3(요약 Agent AI 인사이트 #660, #718) 모양의 정리 결과를 만든다. 인사이트는 늘 빈 목록이다.
 
     본문은 고른 표 카드마다 첫 셀 하나를 근거로 단 문장이다(고른 카드 밖 근거 없음, 발행일은 기준 시점이라 research의 cite
     재확인을 통과한다). 주장 목록은 없고 지시도 읽지 않는다. 뉴스·정리·애널리스트 Agent 카드는 건너뛴다."""
@@ -171,13 +171,13 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
                           "publishedDate": as_of})
     body = " ".join(sentences) or FAKE_NOTICE
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "summary": {
             "title": "가짜 요약",
             "body": body,
-            "gaps": [FAKE_NOTICE],
             "cites": cites,
             "charts": [],
+            "insights": [],
             "companies": [],
             "tags": [],
         },
@@ -186,9 +186,9 @@ def fake_summary_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, A
             "expandedSourceCardIds": [],
             "skippedCards": skipped,
             "droppedCites": 0,
-            "droppedItems": 0,
             "blankedSentences": 0,
-            "titleRewritten": False,
+            "blankedInsights": 0,
+            "opinionLines": 0,
             "droppedCharts": 0,
             "dataVersionId": ctx.data_version.id if ctx.data_version else None,
             "promptHash": "fake",

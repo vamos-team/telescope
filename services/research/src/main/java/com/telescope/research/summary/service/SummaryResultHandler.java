@@ -40,6 +40,9 @@ import java.util.regex.Pattern;
  *   <li>{@code summary.cites[]}에서 위 둘을 통과한 근거만 남기고, {@code claims[].cites}도 그 근거로 거른다. cite를 모두 잃은 주장은
  *       뺀다. 뺀 cite 수를 남긴다.</li>
  *   <li>{@code body}에 남은 근거 밖 cite가 있으면 결과를 완료하지 않는다(워커가 이미 문장째 지우므로 계약 어긋남이다).</li>
+ *   <li>결과 v3(AI 인사이트, #718)는 {@code summary.insights[]} 항목마다 {@code cites}와 {@code text} 안의 cite가 모두 위에서 남은
+ *       근거여야 한다. 하나라도 어긋나거나 모양이 틀린 항목은 <b>그 항목만</b> 빼고(인사이트는 부가 칸이라 결과를 실패시키지 않는다)
+ *       뺀 수를 {@code meta.droppedInsightCount}에 남긴다.</li>
  * </ul>
  * 빈 곳({@code gaps})·제목({@code title})은 cite가 없는 칸이라 고치지 않는다.
  *
@@ -65,6 +68,12 @@ public class SummaryResultHandler implements JobResultHandler {
 
     /** 공시 표 셀 cite: 접수번호(앞 8자리가 접수일) + 표 코드 + 행·열. */
     private static final Pattern FILING_CELL_CITE = Pattern.compile("^\\[?(\\d{8})\\d{6}:[A-Za-z0-9_]+#r\\d+c\\d+]?$");
+
+    /** AI 인사이트 칸({@code summary.insights})이 생긴 결과 버전(#660, #718). */
+    static final int INSIGHTS_SCHEMA_VERSION = 3;
+
+    /** research가 결과 {@code meta}에 남기는 뺀 인사이트 항목 수의 칸 이름(#718). */
+    static final String DROPPED_INSIGHT_COUNT = "droppedInsightCount";
 
     /** 뉴스 카드의 {@code docId} 앞머리. */
     private static final String NEWS_PREFIX = "news:";
@@ -143,6 +152,13 @@ public class SummaryResultHandler implements JobResultHandler {
         boolean v2 = root.path("schemaVersion").asInt(1) >= 2;
         int droppedCharts = SummaryCharts.check(summary, v2 ? null : survivors, run.getAsOfDate());
 
+        int droppedInsights = 0;
+        if (root.path("schemaVersion").asInt(1) >= INSIGHTS_SCHEMA_VERSION) {
+            droppedInsights = filterInsights(summary, kept, jobId);
+            ObjectNode meta = root.get("meta") instanceof ObjectNode existing ? existing : root.putObject("meta");
+            meta.put(DROPPED_INSIGHT_COUNT, droppedInsights);
+        }
+
         String body = text(summary.get("body"));
         Matcher m = BODY_CITE.matcher(body == null ? "" : body);
         while (m.find()) {
@@ -151,9 +167,9 @@ public class SummaryResultHandler implements JobResultHandler {
             }
         }
         run.complete(SummaryJson.write(tree), dropped, droppedCharts);
-        if (dropped > 0 || droppedCharts > 0) {
-            log.info("정리 결과에서 범위·기준 시점 밖 cite·차트를 뺐다: summaryRunId={}, droppedCites={}, droppedCharts={}",
-                    run.getId(), dropped, droppedCharts);
+        if (dropped > 0 || droppedCharts > 0 || droppedInsights > 0) {
+            log.info("정리 결과에서 범위·기준 시점 밖 cite·차트·인사이트를 뺐다: summaryRunId={}, droppedCites={}, droppedCharts={}, "
+                    + "droppedInsights={}", run.getId(), dropped, droppedCharts, droppedInsights);
         }
     }
 
@@ -200,6 +216,58 @@ public class SummaryResultHandler implements JobResultHandler {
             }
         }
         return removed;
+    }
+
+    /**
+     * 결과 v3의 인사이트 항목을 남은 근거로 거른다(#718). 항목은 {@code { key, text, cites[] }}이고, {@code cites}와 {@code text} 안의
+     * cite를 합쳐 하나 이상 있어야 하며 모두 {@code kept}에 있어야 남는다. 모양이 틀리거나 근거 밖 cite가 든 항목은 통째로 뺀다
+     * (문장 일부만 남기면 해석이 근거와 어긋날 수 있다). 칸이 없으면 빈 목록으로 두고, 목록이 아니면 비우고 1을 돌려준다.
+     *
+     * @return 뺀 항목 수
+     */
+    private static int filterInsights(ObjectNode summary, Set<String> kept, Long jobId) {
+        JsonNode node = summary.get("insights");
+        if (node == null || node.isNull()) {
+            summary.set("insights", summary.arrayNode());
+            return 0;
+        }
+        if (!(node instanceof ArrayNode items)) {
+            log.warn("정리 결과의 insights가 목록이 아니어서 비웠다: jobId={}", jobId);
+            summary.set("insights", summary.arrayNode());
+            return 1;
+        }
+        int removed = 0;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (!insightGrounded(items.get(i), kept)) {
+                items.remove(i);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    /** 인사이트 항목 하나가 모양이 맞고, 그 cite(목록 + 글 안)가 하나 이상이며 모두 남은 근거인지. */
+    private static boolean insightGrounded(JsonNode item, Set<String> kept) {
+        if (!(item instanceof ObjectNode insight) || !(insight.get("cites") instanceof ArrayNode cites)) {
+            return false;
+        }
+        String text = text(insight.get("text"));
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        Set<String> used = new HashSet<>();
+        for (JsonNode c : cites) {
+            String cite = text(c);
+            if (cite == null) {
+                return false;
+            }
+            used.add(cite);
+        }
+        Matcher m = BODY_CITE.matcher(text);
+        while (m.find()) {
+            used.add(m.group());
+        }
+        return !used.isEmpty() && kept.containsAll(used);
     }
 
     /**

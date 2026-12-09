@@ -322,7 +322,7 @@ public class PythonAiClientStub implements PythonAiClient {
     }
 
     /**
-     * 계약 v2(정리 Agent 재설계 #660, #663) 모양의 가짜 정리 결과. job-shell 가짜 모드({@code fake_summary_result})와 같은
+     * 계약 v3(요약 Agent AI 인사이트 #660, #718) 모양의 가짜 정리 결과. 인사이트는 늘 빈 목록이다. job-shell 가짜 모드({@code fake_summary_result})와 같은
      * 규칙으로, 뉴스·정리·애널리스트 Agent 카드는 건너뛰고 고른 표 카드마다 첫 셀 하나를 근거로 단 문장을 본문에 쓴다(발행일은
      * 기준 시점). 그래서 research의 cite 재확인을 통과한다. 주장 목록은 없다.
      */
@@ -360,9 +360,9 @@ public class PythonAiClientStub implements PythonAiClient {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("title", "가짜 요약");
         summary.put("body", body.isEmpty() ? FAKE_NOTICE : body.toString().strip());
-        summary.put("gaps", List.of(FAKE_NOTICE));
         summary.put("cites", cites);
         summary.put("charts", List.of());
+        summary.put("insights", List.of());
         summary.put("companies", List.of());
         summary.put("tags", List.of());
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -370,15 +370,15 @@ public class PythonAiClientStub implements PythonAiClient {
         meta.put("expandedSourceCardIds", List.of());
         meta.put("skippedCards", skipped);
         meta.put("droppedCites", 0);
-        meta.put("droppedItems", 0);
         meta.put("blankedSentences", 0);
-        meta.put("titleRewritten", false);
+        meta.put("blankedInsights", 0);
+        meta.put("opinionLines", 0);
         meta.put("droppedCharts", 0);
         meta.put("dataVersionId", request.dataVersion() == null ? null : request.dataVersion().id());
         meta.put("promptHash", "fake");
         meta.put("warnings", List.of(FAKE_NOTICE));
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schemaVersion", 2);
+        result.put("schemaVersion", 3);
         result.put("summary", summary);
         result.put("meta", meta);
         return result;
