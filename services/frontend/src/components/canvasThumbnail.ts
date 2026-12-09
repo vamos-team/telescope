@@ -48,7 +48,7 @@ export interface CanvasPreview {
 export interface ThumbnailCard {
   id: string;
   kind: Card["kind"];
-  /** 카드 성격색 키: dart · ir · news · internal · doc · memo · viz · ai(AI 정리) */
+  /** 카드 성격색 키: dart · ir · news · internal · doc · memo · viz · ai(AI 요약 · 애널리스트 의견) */
   src: string;
   x: number;
   y: number;
@@ -117,7 +117,7 @@ export function buildCanvasPreview(
         base.author = c.author;
         base.text = c.text;
         base.textLen = c.text.trim().length;
-      } else if (c.kind === "summary") {
+      } else if (c.kind === "summary" || c.kind === "analyst_view") {
         base.text = c.text;
       } else if (c.kind === "dash") {
         base.panel = c.panel;
@@ -140,7 +140,7 @@ export function estimateCardSize(card: PreviewCard): { w: number; h: number } {
       const h = clamp(128 + Math.min(rows, 8) * 32 + (card.memo || card.hasMemo ? 56 : 0), 220, 440);
       return { w, h };
     }
-    case "summary":
+    case "summary": case "analyst_view":
       return { w: 380, h: 300 };
     case "compare":
       return { w: 520, h: 360 };
@@ -161,7 +161,7 @@ export function estimateCardSize(card: PreviewCard): { w: number; h: number } {
 export function previewSrcOf(card: PreviewCard): string {
   if (card.kind === "table") return "dart";
   if (card.kind === "memo") return "memo";
-  if (card.kind === "summary") return "ai";
+  if (card.kind === "summary" || card.kind === "analyst_view") return "ai";
   if (card.kind === "doc") {
     const k = card.doc?.kind ?? card.docKind;
     if (k === "ar" || k === "ir" || k === "prelim") return "ir";

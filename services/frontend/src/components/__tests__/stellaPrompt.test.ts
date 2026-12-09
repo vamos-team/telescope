@@ -1,41 +1,30 @@
-// #628 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
+// #628 · #658 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PLAN_EXAMPLE, STELLA_GREETING, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
-import { EXTERNAL_AI_STELLA_NOTICE } from "../../sync/config";
+import { ANALYST_NOTE_KEY, PLAN_EXAMPLE, STELLA_GREETING, SUMMARY_NOTE_KEY, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { EXTERNAL_AI_ANALYST_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../../sync/config";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
 import chipsSource from "../SelectionChips.vue?raw";
 
 const css = (path: string) => readFileSync(new URL(`../../styles/${path}`, import.meta.url), "utf8");
-const base = { busy: false, mode: "plan" as const, jobStatus: null, elapsedSec: 0, quarter: "2026년 1분기", feedback: null, result: null, recommend: recommendPrompt(0) };
+const base = { busy: false, jobStatus: null, elapsedSec: 0, quarter: "2026년 1분기", feedback: null, result: null, recommend: recommendPrompt() };
 
 describe("고른 카드에 맞춘 추천", () => {
-  it("카드를 고르지 않았으면 카드 구성을 권하고 인사말을 한다", () => {
-    expect(recommendPrompt(0)).toEqual({ mode: "plan", text: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" });
+  it("stella는 카드 구성만 권하고 인사말을 한다(요약 · 애널리스트 Agent는 하단 중앙바, #658)", () => {
+    expect(recommendPrompt()).toEqual({ text: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" });
     expect(STELLA_GREETING).toBe("무엇을 도와드릴까요?");
-  });
-
-  it("근거로 쓸 카드를 골랐으면 AI 정리를 권하고 문장을 채운다", () => {
-    expect(recommendPrompt(2)).toEqual({ mode: "summary", text: "고른 카드 2장의 주장과 내용을 정리해 줘", say: "고른 카드 2장을 정리해 드릴까요?", runAs: "Enter를 누르면 AI 정리로 실행해요" });
-  });
-
-  it("다시 생성으로 열면 지난 지시를 채우고 근거가 바뀌었다고 말한다", () => {
-    expect(recommendPrompt(3, "세 줄로")).toMatchObject({ mode: "summary", text: "세 줄로", say: "근거가 바뀌었어요. 근거 카드 3장으로 다시 정리할까요?" });
-    expect(recommendPrompt(3, "").text).toBe("근거 카드 3장의 주장과 내용을 다시 정리해 줘");
   });
 });
 
 describe("말풍선의 말", () => {
   it("평소에는 추천을 말하고 어떤 기능으로 실행되는지 덧붙인다", () => {
     expect(stellaSay(base)).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요" });
-    expect(stellaSay({ ...base, mode: "summary", recommend: recommendPrompt(2) })).toEqual({ tone: "ask", text: "고른 카드 2장을 정리해 드릴까요?", sub: "Enter를 누르면 AI 정리로 실행해요" });
-    expect(stellaSay({ ...base, notice: "AI 정리는 준비 중이에요. 지금은 카드 구성으로 실행해요" }).sub).toContain("준비 중");
   });
 
   it("실행 중에는 기능에 맞는 진행 문구와 기준 시점 · 경과 시간을 말한다", () => {
     expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED" })).toMatchObject({ tone: "busy", text: "카드 구성 요청을 순서대로 준비하는 중…", sub: "기준: 2026년 1분기 · 0초" });
-    expect(stellaSay({ ...base, busy: true, mode: "summary", jobStatus: "RUNNING", elapsedSec: 3 }).text).toBe("고른 근거 카드를 읽는 중…");
+    expect(stellaSay({ ...base, busy: true, jobStatus: "RUNNING", elapsedSec: 3 }).text).toContain("문장에서");
   });
 
   it("실패 · 빈 결과 · 결과 안내도 말풍선으로 말하고, 진행 중 > 실패 > 결과 > 추천 순으로 고른다", () => {
@@ -66,9 +55,9 @@ describe("입력창 동작", () => {
     expect(appSource + barSource + css("domains/workspace.css")).not.toMatch(/prompt-note|prompt-ai-note|cpbar-note/);
   });
 
-  it("외부 AI 전송 안내는 말풍선이 같은 브라우저에서 처음 한 번만 말한다(정리 · 카드 구성 모두, 저장소를 못 써도 동작)", () => {
-    // 한 번만 말하므로 어느 기능으로 처음 열든 두 기능의 전송 항목(입력한 문장, 고른 카드 내용 · 메모)을 모두 알린다
-    expect(EXTERNAL_AI_STELLA_NOTICE).toBe("입력한 문장과 고른 카드 내용 · 메모는 외부 AI 서비스(OpenAI)로 전송돼요.");
+  it("외부 AI 전송 안내는 말풍선이 같은 브라우저에서 처음 한 번만 말한다(카드 구성, 저장소를 못 써도 동작)", () => {
+    // stella는 카드 구성만 실행하므로 입력한 문장의 전송만 알린다(요약 · 애널리스트 Agent는 하단 바에서 따로)
+    expect(EXTERNAL_AI_STELLA_NOTICE).toBe("입력한 문장은 외부 AI 서비스(OpenAI)로 전송돼요.");
     // 추천을 말할 때(실행 전)만 덧붙이고, 안내할 것이 없으면 note를 두지 않는다
     expect(stellaSay({ ...base, aiNote: EXTERNAL_AI_STELLA_NOTICE })).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요", note: EXTERNAL_AI_STELLA_NOTICE });
     expect(stellaSay(base)).not.toHaveProperty("note");
@@ -87,12 +76,24 @@ describe("입력창 동작", () => {
     expect(appSource).toContain("aiNote: aiNoteDue.value ? EXTERNAL_AI_STELLA_NOTICE : undefined,");
     expect(appSource).toContain("watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });");
     expect(appSource).toContain("watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false; });");
+  });
+
+  it("요약 · 애널리스트 Agent는 처음 누를 때 Agent마다 전송 안내를 확인받고(계속) 따로 기록한다", () => {
+    expect(EXTERNAL_AI_SUMMARY_NOTICE).toBe("요약 Agent는 고른 카드 내용 · 메모를 외부 AI 서비스(OpenAI)로 보내 요약을 써요.");
+    expect(EXTERNAL_AI_ANALYST_NOTICE).toBe("애널리스트 Agent는 고른 카드 내용과 모델 결과를 외부 AI 서비스(OpenAI)로 보내 의견 글을 써요.");
+    localStorage.removeItem(ANALYST_NOTE_KEY); localStorage.removeItem(SUMMARY_NOTE_KEY);
+    markAiNoteSeen();
+    expect([aiNoteSeen(SUMMARY_NOTE_KEY), aiNoteSeen(ANALYST_NOTE_KEY)]).toEqual([false, false]);  // stella 안내를 봤어도 Agent 안내는 따로
+    markAiNoteSeen(ANALYST_NOTE_KEY);
+    expect([aiNoteSeen(SUMMARY_NOTE_KEY), aiNoteSeen(ANALYST_NOTE_KEY)]).toEqual([false, true]);
+    expect(appSource).toContain('if (!aiNoteSeen(AGENT_NOTE[kind].key)) { agentAsk.value = { type: "note", kind, company }; return; }');
+    expect(appSource).toMatch(/function confirmAgentNote\(\) \{[\s\S]*?markAiNoteSeen\(AGENT_NOTE\[a\.kind\]\.key\);/);
     expect(appSource).toContain('<small v-if="stella.note" class="stella-note">{{ stella.note }}</small>');
   });
 
   it("추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다", () => {
     const calls: number[][] = [];
-    caretToEnd({ value: "고른 카드 2장의 주장과 내용을 정리해 줘", setSelectionRange: (a, b) => calls.push([a, b]) });
+    caretToEnd({ value: "고른 카드 2장의 주장과 내용을 요약해 줘", setSelectionRange: (a, b) => calls.push([a, b]) });
     expect(calls).toEqual([[23, 23]]);
     expect(barSource).not.toMatch(/\.select\(\)|selectAll/);
     expect(barSource).toMatch(/el\.focus\(\);\s*caretToEnd\(el\);/);
@@ -110,20 +111,43 @@ describe("입력창 동작", () => {
     expect(css("domains/workspace.css")).toMatch(/\.stella-say \{[^}]*text-align: center;/s);
   });
 
-  it("열 때와 고른 카드가 바뀔 때 추천을 다시 정하고, 사용자가 고친 문장은 지우지 않는다", () => {
+  it("열 때 추천을 다시 정하고, 사용자가 고친 문장은 지우지 않는다", () => {
     expect(appSource).toContain("if (force || !promptText.value.trim() || promptText.value === lastRecText) { promptText.value = rec.text; lastRecText = rec.text; }");
-    expect(appSource).toContain('watch(() => pickedEvidence.value.join(","), () => { if (promptOpen.value) applyRecommend(); });');
     expect(appSource).toMatch(/function openPrompt\(\) \{[\s\S]*?applyRecommend\(true\);\s*promptOpen\.value = true;/);
-    // 추천을 그대로 보내면 그 기능이 실행된다: 정리 대상이 있으면 AI 정리, 없으면 카드 구성(#528 흐름 그대로)
-    expect(appSource).toMatch(/async function submitPrompt\(\) \{\s*if \(promptBusy\.value \|\| !cv\.canEdit\) return;\s*if \(summaryJob\.value\) return submitSummary\(\);/);
+    // stella는 카드 구성만 실행한다(#528 흐름 그대로)
+    expect(appSource).toMatch(/async function submitPrompt\(\) \{\s*if \(promptBusy\.value \|\| !cv\.canEdit\) return;\s*if \(!PROMPT_ENABLED\)/);
     expect(appSource).toMatch(/const plan = await requestPromptLayout\(cid, text,/);
-    // 다시 생성 아이콘도 같은 입력창을 정리 모드 추천으로 연다
-    expect(appSource).toMatch(/function openSummary\([^)]*\) \{[\s\S]*?recommendPrompt\(sources\.length, instruction\)/);
+    // 다시 생성 아이콘은 입력창을 열지 않고 그 카드의 Agent를 바로 실행한다
+    expect(appSource).toMatch(/function regenerateAi\(cardId: string\) \{[\s\S]*?startAgent\(c\.kind, company\);/);
+  });
+
+  it("[요약] · [애널리스트]는 하단 중앙바에 비교하기와 같은 구역의 따로 떨어진 아이콘 버튼 두 개로 늘 보이고(구분선 · 글자 없음), 조건이 안 맞으면 비교하기처럼 aria-disabled와 툴팁 이유로 막는다. stella 입력창에는 없다", () => {
+    const dock = appSource.slice(appSource.indexOf('<div class="dockbar">'), appSource.indexOf("<!-- AI 입력 버튼은 하단바 오른쪽에"));
+    expect(dock).toContain(`:data-tip="dockTip('summary', agentActions.summary)" :aria-disabled="agentActions.summary ? 'true' : undefined"`);
+    expect(dock).toContain(`:data-tip="dockTip('analyst', agentActions.analyst)" :aria-disabled="agentActions.analyst ? 'true' : undefined"`);
+    // 접근 이름은 '요약' · '애널리스트', 누를 수 없는 이유는 aria-description
+    expect(dock).toContain('aria-label="요약" :aria-keyshortcuts="DOCK_TOOLS.summary.aria" :aria-description="agentActions.summary || undefined"');
+    expect(dock).toContain('aria-label="애널리스트" :aria-keyshortcuts="DOCK_TOOLS.analyst.aria" :aria-description="agentActions.analyst || undefined"');
+    // 두 버튼은 묶음 · 구분선 · 글자 없이 아이콘(svg)만
+    const agents = dock.slice(dock.indexOf('class="dock-agent"') - 40);
+    expect(agents).not.toMatch(/dock-agents|role="group"/);
+    expect(agents).toMatch(/pressDock\('summary'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>\s*<button v-if="!cv\.readOnly" class="dock-agent"[\s\S]*?pressDock\('analyst'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>/);
+    expect(dock).not.toMatch(/>요약<\/button>|>애널리스트<\/button>/);
+    // 비교하기 · 요약 · 애널리스트는 같은 구역: 비교하기와 요약 사이에 구분선이 없다
+    const section = dock.slice(dock.indexOf('class="dock-compare"'), dock.indexOf("pressDock('analyst')"));
+    expect(section).not.toContain('class="dsep"');
+    expect(barSource.slice(barSource.indexOf("<template>"))).not.toMatch(/요약하기|애널리스트|cpbar-pick|SUMMARY_INSTRUCTION_MAX|instructionLength|AI 정리 지시/);
+    expect(appSource).toContain('"요약할 카드를 골라 주세요"');
+    expect(appSource).toContain('"IR 또는 뉴스 카드를 골라 주세요"');
+    // 진행 · 취소 · 회사 고르기 · 실패는 하단 바 위 말풍선(stella 말풍선 모양)이 말한다
+    expect(appSource).toContain('class="stella-say agent-say"');
+    expect(appSource).toMatch(/<button v-if="agentBusy" type="button" class="stella-retry" @click="cancelAgent">취소<\/button>/);
+    expect(appSource).toContain("if (choices.length !== 1) { agentAsk.value = { type: \"company\", choices: choices.length ? choices : [...ANALYST_COMPANIES] }; return; }");
   });
 });
 
 describe("선택 창과 하단 바", () => {
-  it("고른 카드 목록은 하단 바(열린 stella 입력창) 바로 위에 가로 한 줄이고, n장 선택 · 전체 해제 · AI 정리 · 비교하기를 두지 않는다", () => {
+  it("고른 카드 목록은 하단 바(열린 stella 입력창) 바로 위에 가로 한 줄이고, n장 선택 · 전체 해제 · AI 요약 · 비교하기를 두지 않는다", () => {
     expect(appSource + chipsSource).not.toMatch(/class="selbar"|전체 해제|장 선택<|>AI 정리<\/button>|>비교하기<\/button>|메모 연결|memoToAll|pickedMemo/);
     // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다
     const dock = appSource.slice(appSource.indexOf('class="dock-slot"'), appSource.indexOf('class="dock-row"'));
@@ -140,11 +164,13 @@ describe("선택 창과 하단 바", () => {
 
   it("비교하기는 하단 바 아이콘이고 공시 표를 2장 이상 골랐을 때만 켜진다", () => {
     expect(appSource).toContain("const canCompare = computed(() => pickedTables.value.length >= 2);");
-    expect(appSource).toMatch(/class="dock-compare" :data-tip="canCompare \? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"/);
-    expect(appSource).toMatch(/:aria-disabled="canCompare \? undefined : 'true'" @click="canCompare && makeTable\(\)"/);
+    expect(appSource).toContain(`class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"`);
+    expect(appSource).toContain(`:aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')"`);
+    // 누를 수 없으면 실행하지 않고 이유를 말풍선으로 알린다(단축키 C와 같다)
+    expect(appSource).toContain(`if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }`);
     expect(css("domains/canvas.css")).toMatch(/\.dockbar button\[aria-disabled="true"\] \{\s*color: var\(--text-placeholder\);/);
-    // 아이콘: 나란히 놓인 카드 두 장(두 카드를 나란히 견준다)
-    expect(appSource).toContain('<rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" />');
+    // 아이콘: 나란히 놓인 두 칸(#689 cardKind.ts KIND_ICON)
+    expect(appSource).toContain('v-html="KIND_ICON.compare"');
   });
 });
 

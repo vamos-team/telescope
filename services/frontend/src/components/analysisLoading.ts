@@ -102,12 +102,21 @@ export function promptProgressMessage(jobStatus: string | null, elapsedSec: numb
   return "카드 배치안을 마무리하는 중… (잠시만 기다려 주세요)";
 }
 
-/** AI 정리 진행 문구(#628). 카드 구성과 같은 자리에 보인다 */
+/** AI 요약 진행 문구(#628). 카드 구성과 같은 자리에 보인다 */
 export function summaryProgressMessage(jobStatus: string | null, elapsedSec: number): string {
-  if (jobStatus === "QUEUED") return "정리 요청을 순서대로 준비하는 중…";
+  if (jobStatus === "QUEUED") return "요약 요청을 순서대로 준비하는 중…";
   if (elapsedSec < 10) return "고른 근거 카드를 읽는 중…";
-  if (elapsedSec < 28) return "주장과 정리 본문을 쓰고 근거를 확인하는 중…";
-  return "정리를 마무리하는 중… (잠시만 기다려 주세요)";
+  if (elapsedSec < 28) return "요약 본문을 쓰고 근거를 확인하는 중…";
+  return "요약을 마무리하는 중… (잠시만 기다려 주세요)";
+}
+
+/** 애널리스트 의견(#658) 진행 문구: 카드 읽기 → 모델 추정 → 요약 쓰기 순서로 경과 시간에 따라 바꾼다. */
+export function analystViewProgressMessage(jobStatus: string | null, elapsedSec: number): string {
+  if (jobStatus === "QUEUED") return "애널리스트 Agent 요청을 순서대로 준비하는 중…";
+  if (elapsedSec < 10) return "고른 카드를 읽는 중…";
+  if (elapsedSec < 30) return "모델로 투자의견과 목표가 방향을 추정하는 중…";
+  if (elapsedSec < 60) return "요약을 쓰고 근거를 확인하는 중…";
+  return "의견을 마무리하는 중… (잠시만 기다려 주세요)";
 }
 
 /**

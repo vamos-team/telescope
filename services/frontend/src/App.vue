@@ -16,6 +16,7 @@ import CompareNode from "./components/nodes/CompareNode.vue";
 import DocNode from "./components/nodes/DocNode.vue";
 import MemoNode from "./components/nodes/MemoNode.vue";
 import SummaryNode from "./components/nodes/SummaryNode.vue";
+import AnalystViewNode from "./components/nodes/AnalystViewNode.vue";
 import DashNode from "./components/nodes/DashNode.vue";
 import MemoEditor from "./components/MemoEditor.vue";
 import LinkEdge from "./components/nodes/LinkEdge.vue";
@@ -23,8 +24,14 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { aiNoteSeen, markAiNoteSeen, recommendPrompt, stellaSay, type StellaRecommend } from "./components/stellaPrompt";
-import { isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX, SUMMARY_INSTRUCTION_MAX, instructionLength } from "./components/summaryCard";
+import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, type StellaRecommend } from "./components/stellaPrompt";
+import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
+import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
+import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
+import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
+import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
+import { tryTable } from "./local/server";
+import { analystRegenerateSources, analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -35,13 +42,15 @@ import NoticeBanner from "./components/NoticeBanner.vue";
 import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import SelectionChips from "./components/SelectionChips.vue";
+import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, collaboratorColor, undoShortcut, type Card, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE } from "./sync/config";
-import { promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
+import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
+import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
+import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
 import { applyPromptLayout, requestPromptLayout, type ApplyPromptLayoutResult, type PromptLayoutPlan } from "./sync/promptLayout";
-import { api, KIND_LABEL } from "./api";
+import { api, companyLabel, KIND_LABEL } from "./api";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
@@ -78,7 +87,18 @@ function unpick(id: string) {
 function cardKind(id: string) {
   const c = cv.cards.find((x) => x.id === id);
   if (c?.kind === "doc") { const d = api.docs.get(c.docId); return d ? KIND_LABEL[d.kind] : "문서"; }
-  return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : c?.kind === "summary" ? "AI 정리" : "비교";
+  return c?.kind === "table" ? "공시" : c?.kind === "dash" ? "대시보드" : c?.kind === "memo" ? "메모" : c?.kind === "summary" ? "AI 요약" : c?.kind === "analyst_view" ? "애널리스트 Agent" : "비교";
+}
+// 같은 알약 태그의 색 계열(#689): 카드 맨 위 힌트 · 고른 카드 링과 같은 색
+function cardFamily(id: string) {
+  const c = cv.cards.find((x) => x.id === id);
+  return familyOf(c?.kind, c?.kind === "doc" ? api.docs.get(c.docId)?.kind : undefined);
+}
+// 공시 카드(표 · 공시 원문)의 회사: 알약 태그가 회사색을 쓴다
+function cardCompany(id: string) {
+  const c = cv.cards.find((x) => x.id === id);
+  const co = c?.kind === "table" ? tryTable(c.tableId)?.company : c?.kind === "doc" && api.docs.get(c.docId)?.kind === "dart" ? api.docs.get(c.docId)?.company : undefined;
+  return co ? companyLabel(co) : undefined;
 }
 const infoOpen = ref(false); // 페이지 정보 팝오버
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
@@ -124,7 +144,8 @@ function resizeCard(event: PointerEvent) {
   if (id) selectCard(id);
   const scale = flow.viewport.value.zoom;
   const cs = getComputedStyle(card);
-  const minW = parseFloat(cs.minWidth) || 260, minH = Math.max(100, parseFloat(cs.minHeight) || 0);
+  const minW = parseFloat(cs.minWidth) || 260, minH = cardMinHeight(card);
+  const maxW = readMax(cs, "--card-max-w"), maxH = readMax(cs, "--card-max-h");  // 종류별 최대 폭 · 내용이 다 보이는 최대 높이(#691)
   const w0 = box.width / scale, h0 = box.height / scale;
   const sh0 = (id && resizeShift.get(id)) || { x: 0, y: 0 };
   let sx = sh0.x, sy = sh0.y;
@@ -133,12 +154,12 @@ function resizeCard(event: PointerEvent) {
   resizingCard.value = true;
   function move(e: PointerEvent) {
     if (dx) {
-      const w = Math.max(minW, w0 + dx * (e.clientX - x) / scale);
+      const w = clampSize(w0 + dx * (e.clientX - x) / scale, minW, maxW);
       card.style.width = `${w}px`;
       if (dx < 0) sx = sh0.x - (w - w0);
     }
     if (dy) {
-      const h = Math.max(minH, h0 + dy * (e.clientY - y) / scale);
+      const h = clampSize(h0 + dy * (e.clientY - y) / scale, minH, maxH);
       card.style.height = `${h}px`;
       if (dy < 0) sy = sh0.y - (h - h0);
     }
@@ -176,7 +197,7 @@ const edgeStyle = ref<"curve" | "step">("curve");  // 연결선 모양: curve(�
 
 // 카드 성격(강조색): dart 공시 / ir / news / internal / viz / memo
 const srcOf = (c: Card) => c.kind === "table" ? "dart" : c.kind === "doc" ? ({ ar: "ir", prelim: "ir" } as Record<string, string>)[api.docs.get(c.docId)?.kind ?? ""] ?? api.docs.get(c.docId)?.kind ?? "internal"
-  : c.kind === "memo" ? "memo" : c.kind === "summary" ? "ai" : "viz";
+  : c.kind === "memo" ? "memo" : isAiCardKind(c.kind) ? "ai" : "viz";
 // 선은 상·하·좌·우 4방향 자율 연결: 카드 상대 위치(가로 겹침 여부 + 폭·높이 비율)에 따라 가장 자연스러운 변끼리 연결
 const cardBox = (id: string) => {
   const c = cv.cards.find((k) => k.id === id);
@@ -217,7 +238,7 @@ const allEdges = computed<Edge[]>(() => {
       });
       continue;
     }
-    // AI 정리 카드의 근거 선은 주장의 근거를 가리키는 선이라 사용자 근거 선과 같은 실선으로 그린다(#628). 점선은 비교 · 대시보드 산출 근거 선만.
+    // AI 카드(요약 · 애널리스트 의견)의 근거 선은 글의 근거를 가리키는 선이라 사용자 근거 선과 같은 실선으로 그린다(#628). 점선은 비교 · 대시보드 산출 근거 선만.
     // 모양만 같고, 근거는 실행 결과가 정한 것이라 끝점을 끌어 다시 잇기와 메모 달기는 막는다(연결 해제는 된다)
     const summaryEvidence = isSummaryEvidenceLink(l, (id) => cardById.get(id)?.kind);
     const selected = selLink.value === l.id;
@@ -258,7 +279,7 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
   const sh = resizeShift.get(c.id);
-  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag, onFocus: focusEvidence, onSummary: regenerateSummary }, dragHandle: ".drag-handle",
+  return { id: c.id, type: c.kind, position: { x: c.x + (sh?.x ?? 0), y: c.y + (sh?.y ?? 0) }, data: { cardId: c.id, onFlag: openFlag, onFocus: focusEvidence, onRegenerate: regenerateAi }, dragHandle: ".drag-handle",
     class: [`src-${srcOf(c)}`, lv && `flag-${lv}`, multi && cv.selected.includes(c.id) ? "picked" : "",
       srcRight.value.has(c.id) ? "has-sr" : "", srcLeft.value.has(c.id) ? "has-sl" : "",
       srcTop.value.has(c.id) ? "has-st" : "", srcBottom.value.has(c.id) ? "has-sb" : "",
@@ -345,7 +366,7 @@ watch(selLink, () => { linkEdit.value = false; });
 const link = computed(() => cv.links.find((l) => l.id === selLink.value) ?? null);
 /** 고른 선에 메모가 없거나 내가 단 메모인지. 남의 선 메모는 고치지 못하고 연결도 끊지 못함 */
 const linkOwn = computed(() => !link.value?.memo || cv.ownsMemo(link.value.memoById, link.value.memoBy));
-/** 고른 선이 AI 정리 카드의 근거 선인지. 그 선에는 메모 칸을 보이지 않는다(#628) */
+/** 고른 선이 AI 카드(요약 · 애널리스트 의견)의 근거 선인지. 그 선에는 메모 칸을 보이지 않는다(#628) */
 const linkNoMemo = computed(() => !!link.value && isSummaryEvidenceLink(link.value, (id) => cv.cards.find((c) => c.id === id)?.kind));
 // 카드 누르기: 그냥 누르면 그 카드 하나(이어진 카드 강조), Shift를 누른 채면 여러 장 고르기
 function onNodeClick({ node, event }: NodeMouseEvent) {
@@ -363,13 +384,11 @@ const clearSel = () => {
 };
 // 고른 카드 목록(두 장 이상, 편집 권한): 하단 바 · stella 입력창 위에 가로로 늘어놓는다
 const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);
-const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), title: cv.cardTitle(id) })));
+const pickedItems = computed(() => cv.selected.map((id) => ({ id, kind: cardKind(id), family: cardFamily(id), cc: cardCompany(id), title: cv.cardTitle(id) })));
 const canCompare = computed(() => pickedTables.value.length >= 2);
 const pickedTables = computed(() => cv.selected.filter((id) => cv.cards.find((c) => c.id === id)?.kind === "table"));
-// AI 정리(#628)의 근거로 쓸 카드: 고른 카드 중 AI 정리 카드가 아닌 것
-const pickedEvidence = computed(() => cv.selected.filter((id) => { const k = cv.cards.find((c) => c.id === id)?.kind; return !!k && k !== "summary"; }));
-// 입력창이 열린 채 고른 카드가 바뀌면 추천도 따라 바꾼다(사용자가 고친 문장은 그대로 둔다)
-watch(() => pickedEvidence.value.join(","), () => { if (promptOpen.value) applyRecommend(); });
+// 요약 Agent(#628) · 애널리스트 Agent(#658)의 근거로 쓸 카드: 고른 카드 중 AI 카드가 아닌 것
+const pickedEvidence = computed(() => cv.selected.filter((id) => { const k = cv.cards.find((c) => c.id === id)?.kind; return !!k && !isAiCardKind(k); }));
 function makeTable() { const id = cv.createCompare(pickedTables.value); if (id) { clearSel(); setTimeout(() => focusCard(id), 200); } }
 // 왼쪽 메모 목록에서 선 메모를 누르면: 양 끝 카드를 화면에 맞추고 그 선을 선택
 function focusLink(id: string) {
@@ -402,6 +421,58 @@ async function place(items: Pick[], at: { x: number; y: number }) {
     if (p.kind === "doc") { cv.addDocCard(p.id!, pos); x += 400; }
     else if (p.kind === "table") { await addFound(p.tableId!, p.rows ?? [], pos, p.cols); x += 640; }
     else if (p.kind === "dash") { cv.addDash(p.panel!, pos); x += 600; }
+    else if (p.kind === "analyst") x = placeAnalyst(p.runId!, pos) ?? x;
+  }
+}
+/**
+ * 둘러보기 연간 인사이트(#658 · backend #669 · #679): 근거 표 셀(evidenceTables { tableId, rows, cols })마다 표 카드를 왼쪽에 세로로 놓고,
+ * 그 오른쪽에 애널리스트 Agent 카드를 놓아 근거 표 → 의견 카드로 잇는다. 카드 이벤트는 모두 같은 동기 실행이라 한 묶음 · 되돌리기 한 번이다.
+ * 서버 캔버스는 먼저 연간 결과를 그 캔버스의 실행으로 옮긴 뒤(placeInsightOnServer) 돌려받은 실행 번호로 카드를 놓는다.
+ *
+ * @return 다음 항목을 놓을 x(결과를 못 읽었으면 undefined)
+ */
+function placeAnalyst(runId: string, at: { x: number; y: number }): number | undefined {
+  const run = analystViewRuns[runId];
+  if (typeof run !== "object") return;
+  const size = defaultCardSize("table");
+  const tables = run.evidenceTables ?? [];
+  const vx = tables.length ? at.x + size.width + 80 : at.x;
+  const next = vx + defaultCardSize("analyst_view").width + 80;
+  if (SYNC_MODE === "server") { void placeInsightOnServer(run, at); return next; }
+  const ids = tables.map((tb, i) => cv.addTableCard(tb.tableId, tb.rows, tb.cols, tb.cols[0], { x: at.x, y: at.y + i * (size.height + 40) })).filter(Boolean);
+  const id = cv.addAnalystView(/^[1-9]\d*$/.test(runId) ? Number(runId) : runId, analystViewText(run), ids, { x: vx, y: at.y });
+  if (id) setTimeout(() => focusCard(id), 200);
+  return next;
+}
+/**
+ * 서버 캔버스에서 연간 결과 놓기(#679): 표 카드 ID를 먼저 만들어 `POST /analyst-insights/{id}/to-canvas`로 캔버스 실행을 만들고,
+ * 돌려받은 실행 번호로 표 카드(add_card) · 애널리스트 Agent 카드(add_analyst_view) · 근거 선(add_link)을 한 묶음으로 보낸다.
+ * 서버가 거절하면(P006 결과 없음 · P007 캔버스 기준 시점보다 뒤 등) 카드를 놓지 않고 서버 문구를 말풍선으로 알린다.
+ */
+async function placeInsightOnServer(run: AnalystViewRun, at: { x: number; y: number }) {
+  if (agentBusy.value || !cv.canEdit) return;
+  const sid = cv.sessionId, cid = cv.canvasId;
+  const { tables, notice } = capEvidenceTables(run.evidenceTables ?? []);
+  const cards = tables.map((tb) => ({ id: crypto.randomUUID(), ...tb }));
+  agentFeedback.value = null; showAgentResult("연간 결과를 캔버스로 옮기는 중이에요.");
+  try {
+    const moved = await moveInsightToCanvas(run.id, cid, cards);
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    const size = defaultCardSize("table");
+    const ids = cards.map((c, i) => cv.addTableCard(c.tableId, c.rows, c.cols, c.cols[0], { x: at.x, y: at.y + i * (size.height + 40) }, undefined, c.id)).filter(Boolean);
+    const vx = ids.length ? at.x + size.width + 80 : at.x;
+    const cardId = cv.addAnalystView(Number(moved.id), analystViewText(moved), linkTargets(moved, cv.cards), { x: vx, y: at.y });
+    if (!cardId) { agentFeedback.value = { kind: "error", text: cv.error || "애널리스트 Agent 카드를 캔버스에 놓지 못했습니다." }; return; }
+    const saved = await saveAiCard();
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    if (saved === "rejected") { agentFeedback.value = { kind: "error", text: aiRejected("analyst_view") }; return; }
+    if (saved === "retry") { aiSaveFailed.value = { kind: "analyst_view", cardId }; agentFeedback.value = { kind: "error", text: aiSaveError("analyst_view") }; return; }
+    showAgentResult(`연간 결과를 캔버스로 옮겼어요${ids.length ? `(근거 표 ${ids.length}개)` : ""}.${notice ? ` ${notice}` : ""}`);
+    setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
+  } catch (err) {
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    showAgentResult("");
+    agentFeedback.value = { kind: "error", text: analystViewErrorMessage(err) };
   }
 }
 function onDrop(e: DragEvent) {
@@ -496,7 +567,7 @@ function focusCite(raw: string, ctx?: CiteContext) {
   }
 }
 /**
- * AI 정리 카드의 근거 구간을 눌렀을 때(#628): 그 근거 카드로 캔버스를 옮겨 잠깐 강조한다.
+ * AI 카드(요약 · 애널리스트 의견)의 근거 구간을 눌렀을 때(#628, #658): 그 근거 카드로 캔버스를 옮겨 잠깐 강조한다.
  * 문서 근거면 검토 화면의 근거 이동과 같은 방식으로 그 대목(수치 · 단위)을 카드 안에서 강조한다. 표는 카드까지만 간다(칸 강조는 아직 없음)
  */
 function focusEvidence(cardId: string, cite?: string) {
@@ -570,13 +641,8 @@ const promptText = ref("");
 const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
 const promptElapsed = ref(0);
-// AI 정리(#628)는 같은 입력창을 정리 모드로 쓴다. summaryJob: 근거 카드와, 다시 생성이면 대상 정리 카드
-const summaryJob = ref<{ sources: string[]; cardId?: string } | null>(null);
-// 정리 카드는 놓았는데 저장에 실패함: 다시 시도는 정리를 다시 만들지 않고 저장만 한다
-const summarySaveFailed = ref(false);
-// stella가 지금 권하는 것(고른 카드에 맞춘 추천)과, 추천으로 채운 문장(사용자가 고쳤는지 가리는 데 씀)
-const stellaRec = ref<StellaRecommend>(recommendPrompt(0));
-const stellaNotice = ref("");
+// stella가 지금 권하는 것과, 추천으로 채운 문장(사용자가 고쳤는지 가리는 데 씀). stella는 카드 구성만 실행한다(#658)
+const stellaRec = ref<StellaRecommend>(recommendPrompt());
 let lastRecText = "";
 const promptBar = useTemplateRef<{ focusBox: () => void }>("promptBar");
 const promptFeedback = ref<PromptFeedback | null>(null);
@@ -587,12 +653,11 @@ const pendingPromptSave = ref<(ApplyPromptLayoutResult & {
 }) | null>(null);
 // stella 말풍선: 질문 · 추천 · 진행 · 결과 · 오류를 모두 여기서 말한다(입력창 안 안내 문구와 위쪽 토스트 대신)
 const stella = computed(() => stellaSay({
-  busy: promptBusy.value, mode: summaryJob.value ? "summary" : "plan", jobStatus: promptJobStatus.value, elapsedSec: promptElapsed.value, quarter: cv.pageQuarter,
-  feedback: promptFeedback.value, retryLabel: pendingPromptSave.value || summarySaveFailed.value ? "다시 저장" : undefined,
-  result: promptResult.value, recommend: stellaRec.value, notice: stellaNotice.value,
+  busy: promptBusy.value, jobStatus: promptJobStatus.value, elapsedSec: promptElapsed.value, quarter: cv.pageQuarter,
+  feedback: promptFeedback.value, retryLabel: pendingPromptSave.value ? "다시 저장" : undefined,
+  result: promptResult.value, recommend: stellaRec.value,
   aiNote: aiNoteDue.value ? EXTERNAL_AI_STELLA_NOTICE : undefined,
 }));
-// 입력창 아래 외부 AI 전송 안내(#290, #553): 정리 모드면 근거 카드 수와 정리용 문구
 // 외부 AI 전송 안내(#290, #628): 이 브라우저에서 처음 한 번만 말풍선으로 알린다. 말한 순간 기록하고, 그 입력창이 닫힐 때까지는 계속 보인다
 const aiNoteDue = ref(!aiNoteSeen());
 watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });
@@ -649,29 +714,20 @@ function finalizePromptPlacement(
   }, 200);
 }
 /**
- * 고른 카드에 맞춰 추천을 다시 정한다: 근거로 쓸 카드를 골랐으면 AI 정리, 아니면 카드 구성.
- * 입력창이 비었거나 지난 추천 그대로일 때만 문장을 바꾼다(사용자가 고친 문장은 지우지 않는다).
+ * 카드 구성 추천 문장을 채운다. 입력창이 비었거나 지난 추천 그대로일 때만 바꾼다(사용자가 고친 문장은 지우지 않는다).
  *
  * @param force 입력창 문장을 추천으로 덮어쓸지(새로 열 때)
  */
 function applyRecommend(force = false) {
-  if (promptBusy.value || summaryJob.value?.cardId) return;  // 실행 중이거나 다시 생성 대상이 정해졌으면 그대로 둔다
-  const picked = pickedEvidence.value;
-  const ev = SUMMARY_ENABLED && picked.length <= SUMMARY_CARDS_MAX ? picked : [];
-  stellaNotice.value = !picked.length ? "" : !SUMMARY_ENABLED ? "AI 정리는 준비 중이에요. 지금은 카드 구성으로 실행해요"
-    : picked.length > SUMMARY_CARDS_MAX ? `근거 카드는 ${SUMMARY_CARDS_MAX}장까지 정리할 수 있어요. 지금은 카드 구성으로 실행해요` : "";
-  summaryJob.value = ev.length ? { sources: [...ev] } : null;
-  summarySaveFailed.value = false;
-  const rec = stellaRec.value = recommendPrompt(ev.length);
+  if (promptBusy.value) return;
+  const rec = stellaRec.value = recommendPrompt();
   if (force || !promptText.value.trim() || promptText.value === lastRecText) { promptText.value = rec.text; lastRecText = rec.text; }
 }
-const AI_BAR_ENABLED = PROMPT_ENABLED || SUMMARY_ENABLED;
-// stella 아이콘 · / : 입력창을 화면 아래에 연다. 고른 카드가 있으면 그에 맞는 추천을 말하고 문장을 채운다
+// stella 아이콘 · / : 입력창을 화면 아래에 연다
 function openPrompt() {
-  if (cv.readOnly || !AI_BAR_ENABLED || promptBusy.value) return;
+  if (cv.readOnly || !PROMPT_ENABLED || promptBusy.value) return;
   view.value = "canvas";
   if (promptOpen.value) { promptBar.value?.focusBox(); return; }
-  summaryJob.value = null;
   promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   applyRecommend(true);
   promptOpen.value = true;
@@ -697,149 +753,291 @@ function cancelPromptJob() {
   promptJobStatus.value = null;
   stopPromptTimer();
 }
+// ---- 하단 중앙바 Agent 버튼(#658): [요약](요약 Agent) | [애널리스트](애널리스트 Agent) ----
+// 두 Agent는 별개이고 버튼 자리와 실행 흐름(저장 → 시작 → 폴링 → 놓기 → 저장)만 같다. 진행 · 취소 · 실패 · 회사 고르기 · 첫 전송 안내는 하단 바 위 말풍선(agentSay)이 말한다
+const AI_NAME: Record<AiKind, string> = { summary: "AI 요약", analyst_view: "애널리스트 Agent" };
+const AGENT_NOTE: Record<AiKind, { key: string; text: string }> = {
+  summary: { key: SUMMARY_NOTE_KEY, text: EXTERNAL_AI_SUMMARY_NOTICE }, analyst_view: { key: ANALYST_NOTE_KEY, text: EXTERNAL_AI_ANALYST_NOTICE } };
+const agentBusy = ref(false);
+const agentKind = ref<AiKind>("summary");
+const agentStatus = ref<Job["status"] | null>(null);
+const agentElapsed = ref(0);
+const agentFeedback = ref<PromptFeedback | null>(null);
+const agentResult = ref("");
+// 말풍선이 묻는 것: 첫 전송 안내 확인(확인해야 실행), 애널리스트 Agent의 대상 회사
+const agentAsk = ref<{ type: "note"; kind: AiKind; company?: string } | { type: "company"; choices: string[] } | null>(null);
+// regen: 카드의 다시 생성 아이콘으로 실행하는 대상(근거 카드 · 대상 카드 · 회사). 다시 생성 아이콘만 채우고, 실행이 시작되면 꺼내 쓰고 비운다(runAi).
+// 하단 바 버튼은 늘 비우고 새로 시작하므로 남은 regen이 버튼 실행을 가로채지 않는다. 같은 종류의 실행에서만 쓴다(regenOf)
+const regen = ref<Regen | null>(null);
+const regenOf = (kind: AiKind) => regenFor(regen.value, kind);
+// 카드는 놓았는데 저장에 실패함: 다시 저장은 결과를 다시 만들지 않고 저장만 한다
+const aiSaveFailed = ref<{ kind: AiKind; cardId: string } | null>(null);
+let agentCtl: AbortController | null = null;
+let agentTimer = 0;
+let agentResultTimer = 0;
+let agentCanceledByUser = false;
+// 실패 뒤 다시 시도가 같은 Agent · 회사(다시 생성이었으면 같은 대상 카드)로 다시 실행하도록 남긴다
+let lastAi: { kind: AiKind; company?: string; regen: Regen | null } | null = null;
+function stopAgentTimer() { clearInterval(agentTimer); agentTimer = 0; }
+function showAgentResult(text: string) {
+  agentResult.value = text;
+  clearTimeout(agentResultTimer);
+  if (text) agentResultTimer = window.setTimeout(() => { agentResult.value = ""; }, 4500);
+}
+const docOf = (id: string) => api.docs.get(id);
+const agentEnabled = (kind: AiKind) => (kind === "summary" ? SUMMARY_ENABLED : ANALYST_VIEW_ENABLED);
 /**
- * 다시 생성(카드 하단 아이콘): 같은 입력창을 정리 모드 추천으로 연다. 실행할 수 없는 환경(SUMMARY_ENABLED=false)이면 말풍선으로 "준비 중"이라고 알린다.
- *
- * @param cardId 다시 생성할 정리 카드
+ * 버튼 상태: 두 버튼은 늘 보이고, 누를 수 없으면 그 이유(툴팁)를 돌려준다. 빈 문자열이면 누를 수 있다(비교하기 버튼과 같은 방식).
+ * [요약]은 근거 카드 1장 이상, [애널리스트]는 IR · 뉴스 카드 1장 이상. 서버도 같은 조건을 다시 확인한다.
  */
-function openSummary(sources: string[], cardId: string, instruction = "") {
-  if (cv.readOnly || promptBusy.value) return;
-  view.value = "canvas";
-  promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
-  summarySaveFailed.value = false; stellaNotice.value = "";
-  if (!SUMMARY_ENABLED) {
-    summaryJob.value = null; stellaRec.value = recommendPrompt(0);
-    showPromptResult({ summary: "AI 정리는 준비 중이에요. 서버 연동이 끝나면 쓸 수 있어요.", reasons: [] });
-  } else if (!sources.length || sources.length > SUMMARY_CARDS_MAX) {
-    summaryJob.value = null; stellaRec.value = recommendPrompt(0);
-    promptFeedback.value = { kind: "empty", text: sources.length ? `근거 카드는 ${SUMMARY_CARDS_MAX}장까지 정리할 수 있어요.` : "정리의 근거로 쓸 카드를 하나 이상 이어 주세요." };
-  } else {
-    summaryJob.value = { sources: [...sources], cardId };
-    const rec = stellaRec.value = recommendPrompt(sources.length, instruction);
-    promptText.value = rec.text; lastRecText = rec.text;
+const agentActions = computed(() => {
+  const ids = pickedEvidence.value;
+  const busy = agentBusy.value ? "Agent가 실행 중이에요" : "";
+  const over = ids.length > SUMMARY_CARDS_MAX ? `카드는 ${SUMMARY_CARDS_MAX}장까지 고를 수 있어요` : "";
+  return {
+    summary: !SUMMARY_ENABLED ? "AI 요약은 준비 중이에요" : busy || (!ids.length ? "요약할 카드를 골라 주세요" : over),
+    analyst: !ANALYST_VIEW_ENABLED ? "애널리스트 Agent는 준비 중이에요" : busy
+      || (!ids.some((id) => isIrOrNewsCard(cv.cards.find((c) => c.id === id), docOf)) ? "IR 또는 뉴스 카드를 골라 주세요" : over),
+  };
+});
+// 아이콘 버튼이라 툴팁 앞에 이름을 붙인다. 누를 수 없으면 이름 · 이유
+const COMPARE_REASON = "공시 표 카드를 2장 이상 골라 주세요";
+/**
+ * 하단 중앙바 도구를 누른다(단축키 · 버튼 공통). 누를 수 없는 도구는 실행하지 않고, 툴팁과 같은 "이름 (단축키) · 이유"를 하단 바 위 말풍선으로 잠깐 알린다.
+ * 선택 · 손 · 메모 · 자료 추가 · stella는 버튼이 직접 부른다(메모 단축키는 마우스 위치에 놓음).
+ */
+function pressDock(t: DockTool) {
+  if (t === "select" || t === "hand") { tool.value = t; return; }
+  if (cv.readOnly) return;
+  if (t === "memo") { if (cv.canEdit) addMemo(pointer ?? undefined); return; }
+  if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }
+  if (t === "summary" || t === "analyst") {
+    const reason = agentActions.value[t];
+    if (reason) { if (!agentBusy.value) showAgentResult(dockTip(t, reason)); return; }
+    startFromDock(t === "summary" ? "summary" : "analyst_view");
   }
-  if (promptOpen.value) promptBar.value?.focusBox();
-  promptOpen.value = true;
 }
-// 다시 생성: 지금 근거 선으로 이어진 카드(와 지난 실행에서 쓰지 못한 카드)를 근거로, 지난 지시를 채워 연다
-function regenerateSummary(cardId: string) {
+// 하단 바 위 말풍선의 말: 진행 > 묻기 > 실패 > 결과 순. 말할 것이 없으면 null(말풍선을 숨긴다)
+const agentSay = computed(() => {
+  const k = agentKind.value;
+  if (agentBusy.value) return { tone: "busy", text: (k === "summary" ? summaryProgressMessage : analystViewProgressMessage)(agentStatus.value, agentElapsed.value),
+    sub: `${AI_NAME[k]} · 기준: ${cv.pageQuarter} · ${formatElapsed(agentElapsed.value)}` };
+  const a = agentAsk.value;
+  if (a?.type === "note") return { tone: "ask", text: `${AI_NAME[a.kind]} 첫 실행이에요`, sub: AGENT_NOTE[a.kind].text };
+  if (a?.type === "company") return { tone: "ask", text: "어느 회사 기준으로 볼까요?", sub: "다른 회사 카드는 비교 근거로만 써요" };
+  const f = agentFeedback.value;
+  if (f) return { tone: f.kind === "error" ? "error" : "warn", text: f.text, retry: f.kind === "error" ? (aiSaveFailed.value ? "다시 저장" : "다시 시도") : undefined };
+  if (agentResult.value) return { tone: "info", text: agentResult.value };
+  return null;
+});
+/**
+ * Agent 버튼 · 다시 생성 아이콘: 처음이면 전송 안내를 확인받고, 애널리스트 Agent는 대상 회사를 정한 뒤 실행한다.
+ * 회사는 고른 IR · 뉴스 카드의 회사가 한 곳이면 그 회사, 없거나 여러 곳이면 묻는다(다시 생성은 지난 회사 그대로).
+ */
+function startAgent(kind: AiKind, company?: string) {
+  if (agentBusy.value || !cv.canEdit) return;
+  // 다시 생성(regen)도 연동 스위치는 본다: 서버 캔버스에서 로컬 예시 실행 번호로 카드 이벤트를 보내면 서버가 거절한다
+  if (!agentEnabled(kind)) { regen.value = null; agentFeedback.value = { kind: "empty", text: `${AI_NAME[kind]} 실행은 준비 중이에요. 서버 연동이 끝나면 쓸 수 있어요.` }; return; }
+  if (regen.value && regen.value.kind !== kind) regen.value = null;  // 다른 Agent의 다시 생성 대상은 쓰지 않는다
+  const rg = regenOf(kind);
+  if (!rg && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;
+  agentFeedback.value = null; showAgentResult("");
+  if (!aiNoteSeen(AGENT_NOTE[kind].key)) { agentAsk.value = { type: "note", kind, company }; return; }
+  if (kind === "analyst_view" && !company) {
+    const cards = (rg?.sources ?? pickedEvidence.value).flatMap((id) => cv.cards.filter((c) => c.id === id));
+    const choices = rg?.company ? [rg.company] : companyChoices(cards, docOf);
+    if (choices.length !== 1) { agentAsk.value = { type: "company", choices: choices.length ? choices : [...ANALYST_COMPANIES] }; return; }
+    company = choices[0];
+  }
+  agentAsk.value = null;
+  void runAi(kind, company);
+}
+/** 하단 바 [요약] · [애널리스트]: 남은 다시 생성 대상 · 묻기 · 저장 실패 상태를 비우고, 누른 Agent를 고른 카드로 새로 실행한다 */
+function startFromDock(kind: AiKind) {
+  if (agentBusy.value) return;
+  regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null;
+  startAgent(kind);
+}
+function confirmAgentNote() {
+  const a = agentAsk.value;
+  if (a?.type !== "note") return;
+  markAiNoteSeen(AGENT_NOTE[a.kind].key);
+  agentAsk.value = null;
+  startAgent(a.kind, a.company);
+}
+function dismissAgent() { agentAsk.value = null; agentFeedback.value = null; regen.value = null; aiSaveFailed.value = null; }
+function cancelAgent() {
+  if (!agentCtl) return;
+  agentCanceledByUser = true;
+  agentCtl.abort();
+  agentCtl = null;
+  agentBusy.value = false;
+  agentStatus.value = null;
+  stopAgentTimer();
+}
+function retryAgent() {
+  if (aiSaveFailed.value) return void retryAiSave();
+  if (!lastAi) return;
+  regen.value = lastAi.regen;
+  startAgent(lastAi.kind, lastAi.company);
+}
+/**
+ * 다시 생성(카드 하단 아이콘): 입력창을 열지 않고 바로 그 카드의 Agent를 다시 실행한다.
+ * 근거는 지금 근거 선으로 이어진 카드와 지난 실행에서 쓰지 못한 카드다. 애널리스트 Agent는 지난 실행의 회사를 그대로 쓰고,
+ * 근거 선을 인용한 카드에만 긋기 때문에 지난 실행에 넣었지만 인용되지 않은 고른 카드도 다시 넣는다(analystRegenerateSources).
+ *
+ * @param cardId 다시 생성할 AI 요약 카드 · 애널리스트 Agent 카드
+ */
+function regenerateAi(cardId: string) {
+  if (cv.readOnly || agentBusy.value) return;
   const c = cv.cards.find((x) => x.id === cardId);
-  if (c?.kind !== "summary") return;
-  const run = summaryRuns[String(c.summaryRunId)];
-  const last = typeof run === "object" ? run : null;
-  openSummary(regenerateSources(cardId, cv.cards, cv.links, last), cardId, last?.instruction ?? "");
+  if (c?.kind !== "summary" && c?.kind !== "analyst_view") return;
+  const state = c.kind === "summary" ? summaryRuns[runIdOf(c)] : analystViewRuns[runIdOf(c)];
+  const last = typeof state === "object" ? state : null;
+  const base = regenerateSources(cardId, cv.cards, cv.links, last);
+  const sources = c.kind === "analyst_view" ? analystRegenerateSources(base, cv.cards, last as AnalystViewRun | null) : base;
+  view.value = "canvas";
+  aiSaveFailed.value = null; agentAsk.value = null;
+  const company = last && "company" in last ? last.company : undefined;
+  if (!sources.length) { regen.value = null; agentFeedback.value = { kind: "empty", text: "근거로 쓸 카드를 하나 이상 이어 주세요." }; return; }
+  regen.value = { kind: c.kind, cardId, sources, company };
+  startAgent(c.kind, company);
 }
-function finalizeSummary(cardId: string, sid: string, cid: string) {
-  promptText.value = ""; lastRecText = "";
-  summaryJob.value = null;
-  summarySaveFailed.value = false;
-  showPromptResult({ summary: "정리 카드를 만들었어요.", reasons: [] });
+function finalizeAi(kind: AiKind, cardId: string, sid: string, cid: string) {
+  regen.value = null;
+  aiSaveFailed.value = null;
+  showAgentResult(`${AI_NAME[kind]} 카드를 만들었어요.`);
   clearSel();
-  applyRecommend();
   setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
 }
-let summaryPlacedId = "";
 /**
- * 정리 카드 이벤트를 서버에 저장한다. 서버가 묶음을 거절해(4xx) 버렸으면 다시 보내도 저장되지 않으므로,
- * 화면을 서버 상태로 되돌리고 "rejected"를 돌려준다(다시 저장이 아니라 정리를 다시 실행해야 한다).
+ * AI 카드 이벤트를 서버에 저장한다. 서버가 묶음을 거절해(4xx) 버렸으면 다시 보내도 저장되지 않으므로,
+ * 화면을 서버 상태로 되돌리고 "rejected"를 돌려준다(다시 저장이 아니라 다시 실행해야 한다).
  */
-async function saveSummaryCard(): Promise<"ok" | "retry" | "rejected"> {
+async function saveAiCard(): Promise<"ok" | "retry" | "rejected"> {
   const rejected = cv.rejectedSeq;
   const saved = await cv.flush();
   if (cv.rejectedSeq === rejected) return saved ? "ok" : "retry";
   await cv.reloadFromServer();
   return "rejected";
 }
-const SUMMARY_REJECTED = "서버가 정리 카드를 받지 않아 화면을 서버 상태로 되돌렸어요. 다시 실행해 주세요.";
-async function submitSummary() {
-  const job = summaryJob.value;
-  const text = promptText.value.trim();
-  if (!job || !text || instructionLength(text) > SUMMARY_INSTRUCTION_MAX) return;
+const aiRejected = (kind: AiKind) => `서버가 ${AI_NAME[kind]} 카드를 받지 않아 화면을 서버 상태로 되돌렸어요. 다시 실행해 주세요.`;
+const aiSaveError = (kind: AiKind) => cv.error || `${AI_NAME[kind]} 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요.`;
+async function retryAiSave() {
+  const f = aiSaveFailed.value;
+  if (!f || agentBusy.value) return;
   const sid = cv.sessionId, cid = cv.canvasId;
-  if (summarySaveFailed.value) {
-    promptBusy.value = true; promptFeedback.value = null;
-    try {
-      const saved = await saveSummaryCard();
-      if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-      if (saved === "ok") finalizeSummary(summaryPlacedId, sid, cid);
-      else if (saved === "rejected") { summarySaveFailed.value = false; promptFeedback.value = { kind: "error", text: SUMMARY_REJECTED }; }
-      else promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요." };
-    } finally { promptBusy.value = false; }
-    return;
-  }
-  if (!job.sources.some((id) => cv.cards.some((c) => c.id === id))) { promptFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
+  agentBusy.value = true; agentFeedback.value = null;
+  try {
+    const saved = await saveAiCard();
+    if (cv.sessionId !== sid || cv.canvasId !== cid) return;
+    if (saved === "ok") finalizeAi(f.kind, f.cardId, sid, cid);
+    else if (saved === "rejected") { aiSaveFailed.value = null; agentFeedback.value = { kind: "error", text: aiRejected(f.kind) }; }
+    else agentFeedback.value = { kind: "error", text: aiSaveError(f.kind) };
+  } finally { agentBusy.value = false; }
+}
+/**
+ * 요약 Agent 또는 애널리스트 Agent를 실행하고 카드를 놓는다. 두 Agent는 별개이고 흐름(저장 → 시작 → 폴링 → 놓기 → 저장)만 같다.
+ * 같은 실행을 가리키는 카드가 이미 있으면(서버가 진행 중인 같은 실행을 돌려줬고 다른 탭 · 다른 사람이 먼저 놓음) 새로 놓지 않고 그 카드로 간다.
+ *
+ * @param company 애널리스트 의견의 대상 회사
+ */
+async function runAi(kind: AiKind, company?: string) {
+  if (agentBusy.value || !cv.canEdit || !agentEnabled(kind) || (!regenOf(kind) && agentActions.value[kind === "summary" ? "summary" : "analyst"])) return;
+  agentAsk.value = null;
+  // 다시 생성 대상은 이 실행에서 꺼내 쓰고 바로 비운다(실패 · 취소 · 저장 실패 뒤에도 다음 버튼 실행을 가로채지 않게)
+  const r = regenOf(kind);
+  regen.value = null;
+  lastAi = { kind, company, regen: r };
+  const ids = [...(r?.sources ?? pickedEvidence.value)];
+  if (!ids.some((id) => cv.cards.some((c) => c.id === id))) { agentFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
+  const sid = cv.sessionId, cid = cv.canvasId;
 
   stopFollowingByUser();
-  promptFeedback.value = null;
-  promptBusy.value = true;
-  promptJobStatus.value = "QUEUED";
-  promptElapsed.value = 0;
-  promptCanceledByUser = false;
-  promptCtl?.abort();
-  const ctl = promptCtl = new AbortController();
+  agentFeedback.value = null;
+  aiSaveFailed.value = null;
+  agentKind.value = kind;
+  agentBusy.value = true;
+  agentStatus.value = "QUEUED";
+  agentElapsed.value = 0;
+  agentCanceledByUser = false;
+  agentCtl?.abort();
+  const ctl = agentCtl = new AbortController();
   const startedAt = Date.now();
-  stopPromptTimer();
-  promptTimer = window.setInterval(() => { promptElapsed.value = Math.floor((Date.now() - startedAt) / 1000); }, 1000);
+  stopAgentTimer();
+  agentTimer = window.setInterval(() => { agentElapsed.value = Math.floor((Date.now() - startedAt) / 1000); }, 1000);
   const stillSame = () => !ctl.signal.aborted && cv.sessionId === sid && cv.canvasId === cid;
   try {
-    // 정리는 서버에 저장된 캔버스를 읽는다: 방금 만든 카드 · 고친 메모가 먼저 저장돼야 한다. 저장하지 못했으면 요청하지 않는다
+    // 서버는 저장된 캔버스를 읽는다: 방금 만든 카드 · 고친 메모가 먼저 저장돼야 한다. 저장하지 못했으면 요청하지 않는다
     const synced = await cv.flush();
     if (!stillSame()) return;
-    if (!synced) { promptFeedback.value = { kind: "error", text: cv.error || "캔버스 변경을 서버에 저장하지 못해 정리를 시작하지 않았어요. 다시 시도해 주세요." }; return; }
-    const sources = job.sources.map((id) => cv.cards.find((c) => c.id === id)).filter((c): c is Card => !!c);
-    if (!sources.length) { promptFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
-    const run = await requestSummary(cid, sources, text, {
-      signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle, allCards: cv.cards, links: cv.links,
-      onProgress: (status) => { if (stillSame()) promptJobStatus.value = status; },
-    });
-    if (!stillSame()) return;
-    cacheSummary(run);
+    if (!synced) { agentFeedback.value = { kind: "error", text: cv.error || `캔버스 변경을 서버에 저장하지 못해 ${AI_NAME[kind]} 실행을 시작하지 않았어요. 다시 시도해 주세요.` }; return; }
+    const sources = ids.map((id) => cv.cards.find((c) => c.id === id)).filter((c): c is Card => !!c);
+    if (!sources.length) { agentFeedback.value = { kind: "error", text: "근거 카드가 캔버스에 없습니다. 카드를 다시 골라 주세요." }; return; }
+    const opts = { signal: ctl.signal, asOfDate: cv.pageQuarter, titleOf: cv.cardTitle, allCards: cv.cards, links: cv.links,
+      onProgress: (status: Job["status"]) => { if (stillSame()) agentStatus.value = status; } };
+    let run: { id: string; skippedCardIds: string[]; warnings: string[] }, text: string, targets: string[];
+    if (kind === "summary") {
+      const s = await requestSummary(cid, sources, opts);
+      if (!stillSame()) return;
+      cacheSummary(s);
+      // 근거 선은 쓰지 못한 카드(skippedCards)를 뺀 카드에만 긋는다(#627 계약 8.1)
+      run = s; text = summaryText(s); targets = sources.filter((c) => !s.skippedCardIds.includes(c.id)).map((c) => c.id);
+    } else {
+      const a = await requestAnalystView(cid, sources, company ?? "", opts);
+      if (!stillSame()) return;
+      cacheAnalystView(a);
+      // 근거 선은 결과의 evidenceCardIds 중 쓰지 못한 카드를 뺀 카드에만 긋는다(#657 D33)
+      run = a; text = analystViewText(a); targets = linkTargets(a, cv.cards);
+    }
     const runId = /^[1-9]\d*$/.test(run.id) ? Number(run.id) : run.id;
-    // 근거 선은 쓰지 못한 카드(skippedCards)를 뺀 카드에만 긋는다(#627 계약 8.1)
-    const alive = sources.filter((c) => cv.cards.some((k) => k.id === c.id) && !run.skippedCardIds.includes(c.id));
-    let cardId = job.cardId && cv.cards.some((c) => c.id === job.cardId) ? job.cardId : "";
+    const same = cv.cards.find((c) => c.kind === kind && runIdOf(c) === run.id);
+    if (same) { finalizeAi(kind, same.id, sid, cid); return; }
+    const alive = targets.filter((id) => cv.cards.some((c) => c.id === id));
+    // 다시 생성은 같은 종류의 대상 카드에만 반영한다(다른 종류 카드에 결과를 덮어쓰지 않는다)
+    let cardId = regenTarget(r, kind, cv.cards);
     if (cardId) {
-      cv.updateSummary(cardId, runId, summaryText(run));
+      if (kind === "summary") cv.updateSummary(cardId, runId, text); else cv.updateAnalystView(cardId, runId, text);
+      // 반영되지 않았으면(권한 · 카드 종류 등) 성공으로 알리지 않는다
+      if (!updateApplied(cv.cards, cardId, run.id)) { agentFeedback.value = { kind: "error", text: cv.error || `${AI_NAME[kind]} 카드에 결과를 반영하지 못했어요. 다시 시도해 주세요.` }; return; }
       // 다시 생성에서 쓰지 못한 카드는 근거 선을 끊는다
       for (const l of cv.links.filter((x) => !x.memo && run.skippedCardIds.includes(x.source === cardId ? x.target : x.target === cardId ? x.source : ""))) cv.removeLink(l.id);
-      // 이번 실행에서 쓴 카드 중 아직 이어지지 않은 카드(지난 실행에서 쓰지 못했던 카드 등)는 근거 선을 긋는다. 이미 이어진 카드는 addLink가 건너뛴다
-      for (const c of alive) cv.addLink(c.id, cardId);
+      // 이번 실행에서 쓴 카드 중 아직 이어지지 않은 카드는 근거 선을 긋는다. 이미 이어진 카드는 addLink가 건너뛴다
+      for (const id of alive) cv.addLink(id, cardId);
     } else {
       const rect = (c: Card) => { const s = nodeSize(c.id, c.kind); return { x: c.x, y: c.y, width: s.width, height: s.height }; };
-      const pos = placeBeside(alive.map(rect), cv.cards.map(rect), defaultCardSize("summary"));
-      cardId = cv.addSummary(runId, summaryText(run), alive.map((c) => c.id), pos);
+      const near = (alive.length ? alive : ids).flatMap((id) => cv.cards.filter((c) => c.id === id));
+      const pos = placeBeside(near.map(rect), cv.cards.map(rect), defaultCardSize(kind));
+      cardId = kind === "summary" ? cv.addSummary(runId, text, alive, pos) : cv.addAnalystView(runId, text, alive, pos);
     }
-    if (!cardId) { promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 캔버스에 놓지 못했습니다." }; return; }
-    summaryPlacedId = cardId;
-    // 카드를 놓은 뒤에는 취소해도 되돌리지 않는다. 같은 작업을 다시 실행해도 카드가 하나 더 생기지 않게 대상 카드를 남긴다
-    job.cardId = cardId;
-    const saved = await saveSummaryCard();
+    if (!cardId) { agentFeedback.value = { kind: "error", text: cv.error || `${AI_NAME[kind]} 카드를 캔버스에 놓지 못했습니다.` }; return; }
+    // 카드를 놓은 뒤에는 취소해도 되돌리지 않는다. 저장에 실패하면 다시 저장(aiSaveFailed)으로 같은 카드를 저장한다
+    // 실패 뒤 다시 시도해도 카드가 하나 더 생기지 않게, 다시 시도의 대상을 놓은 카드로 바꿔 둔다
+    lastAi = { kind, company, regen: { kind, cardId, sources: ids, company } };
+    const saved = await saveAiCard();
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
-    if (saved === "rejected") { promptOpen.value = true; promptFeedback.value = { kind: "error", text: SUMMARY_REJECTED }; return; }
+    if (saved === "rejected") { lastAi = { kind, company, regen: r }; agentFeedback.value = { kind: "error", text: aiRejected(kind) }; return; }
     if (saved === "retry") {
-      summarySaveFailed.value = true;
-      promptOpen.value = true;
-      promptFeedback.value = { kind: "error", text: cv.error || "정리 카드를 서버에 저장하지 못했습니다. 다시 저장해 주세요." };
+      aiSaveFailed.value = { kind, cardId };
+      agentFeedback.value = { kind: "error", text: aiSaveError(kind) };
       return;
     }
-    finalizeSummary(cardId, sid, cid);
-    if (run.skippedCardIds.length || run.warnings.length) showPromptResult({ summary: run.warnings[0] || `카드 ${run.skippedCardIds.length}장은 근거로 쓰지 못했습니다.`, reasons: [] });
+    finalizeAi(kind, cardId, sid, cid);
+    if (run.skippedCardIds.length || run.warnings.length) showAgentResult(run.warnings[0] || `카드 ${run.skippedCardIds.length}장은 근거로 쓰지 못했습니다.`);
   } catch (err) {
-    if (promptCanceledByUser || !stillSame()) return;
-    promptOpen.value = true;
-    promptFeedback.value = { kind: "error", text: summaryErrorMessage(err) };
+    if (agentCanceledByUser || !stillSame()) return;
+    agentFeedback.value = { kind: "error", text: kind === "summary" ? summaryErrorMessage(err) : analystViewErrorMessage(err) };
   } finally {
-    if (promptCtl === ctl) {
-      promptCtl = null;
-      promptBusy.value = false;
-      promptJobStatus.value = null;
-      stopPromptTimer();
+    if (agentCtl === ctl) {
+      agentCtl = null;
+      agentBusy.value = false;
+      agentStatus.value = null;
+      stopAgentTimer();
     }
   }
 }
 async function submitPrompt() {
   if (promptBusy.value || !cv.canEdit) return;
-  if (summaryJob.value) return submitSummary();
   if (!PROMPT_ENABLED) { promptFeedback.value = { kind: "empty", text: "AI 카드 구성은 준비 중이에요. 서버 연동이 끝나면 쓸 수 있어요." }; return; }
   const text = promptText.value.trim();
   if (!text || text.length > 500) return;
@@ -1155,10 +1353,9 @@ const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
   if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;  // 미리보기 · 문서 보고서 · 원본 표 창이 열린 동안 캔버스 단축키 중지
-  // V: 선택 도구, H: 손 도구
-  if ((e.key === "v" || e.key === "h" || e.key === "V" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas") {
-    tool.value = e.key.toLowerCase() === "v" ? "select" : "hand";
-  }
+  // 하단 중앙바 글자 단축키(#658): V 선택, H 손, M 메모, C 비교, S 요약, A 애널리스트. 입력 중 · 한글 조합 중 · 조합 키와 함께면 누르지 않는다
+  const dock = view.value === "canvas" ? dockShortcut(e, typing()) : null;
+  if (dock) { e.preventDefault(); pressDock(dock); }
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
@@ -1171,7 +1368,7 @@ const key = (e: KeyboardEvent) => {
     if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
   }
   // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
-  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && AI_BAR_ENABLED) {
+  if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
     if ((e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (view.value === "canvas" && promptOpen.value) closePrompt(true);
@@ -1180,10 +1377,6 @@ const key = (e: KeyboardEvent) => {
       e.preventDefault();
       openPrompt();
     }
-  }
-  // M: 마우스 커서 위치에 메모 카드
-  if ((e.key === "m" || e.key === "M") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && view.value === "canvas" && cv.canEdit) {
-    e.preventDefault(); addMemo(pointer ?? undefined);
   }
   // Shift+1: 전체 맞추기, Shift+2: 고른 카드에 맞추기 (e.code라 자판 배열과 무관)
   if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.code === "Digit1" || e.code === "Digit2") && view.value === "canvas" && !typing()) {
@@ -1223,7 +1416,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { summaryJob.value = null; summarySaveFailed.value = false; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1350,6 +1543,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <template #node-doc="p"><DocNode v-bind="p" /></template>
           <template #node-memo="p"><MemoNode v-bind="p" /></template>
           <template #node-summary="p"><SummaryNode v-bind="p" /></template>
+          <template #node-analyst_view="p"><AnalystViewNode v-bind="p" /></template>
           <template #node-dash="p"><DashNode v-bind="p" /></template>
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
@@ -1361,9 +1555,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <!-- 연결 정보와 메모 입력 -->
           <Panel v-else-if="link" position="top-center" class="linkbar">
             <div class="lhead">
-              <div class="lend"><span class="tag">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.source)" :data-cc="cardCompany(link.source)">{{ cardKind(link.source) }}</span><b :title="cv.cardTitle(link.source)">{{ cv.cardTitle(link.source) }}</b></div>
               <span class="arr" aria-label="에서">→</span>
-              <div class="lend"><span class="tag">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
+              <div class="lend"><span class="tag" :data-k="cardFamily(link.target)" :data-cc="cardCompany(link.target)">{{ cardKind(link.target) }}</span><b :title="cv.cardTitle(link.target)">{{ cv.cardTitle(link.target) }}</b></div>
               <span class="hbtns"><button v-if="cv.canEdit && linkOwn" aria-label="연결 해제" title="연결 해제" @click="cv.removeLink(link.id); selLink = null">✕</button></span>
             </div>
             <!-- 연필 · 휴지통은 메모에 붙는다. 휴지통은 메모만 지우고 연결은 남긴다 -->
@@ -1407,27 +1601,49 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           </Panel>
           <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). AI 입력창이 열리면 숨고, 입력창은 아래 prompt-layer에 뜬다(#528, #553) -->
           <Panel position="bottom-center" class="dock-slot">
-            <!-- 두 장 이상 고르면 하단 바 바로 위에 고른 카드 목록을 가로 한 줄로 보인다(#628). stella 입력창이 열려 있으면 그 층에서 말풍선 위에 보인다 -->
+            <!-- 위에서 아래로: Agent 안내(반투명 패널) → 고른 카드 목록(두 장 이상, 알약 상자 없이 그라데이션 블러 위에) → 하단 바(#628 · #689). stella 입력창이 열려 있으면 목록은 그 층에서 말풍선 위에 보인다 -->
+            <!-- Agent 말풍선(#658): stella 말풍선과 같은 모양. 진행 · 취소, 첫 전송 안내 확인, 회사 고르기, 실패 · 다시 시도, 결과를 말한다 -->
+            <div v-if="agentSay && !promptOpen && !cv.readOnly" class="stella-say agent-say" :data-tone="agentSay.tone" :role="agentSay.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="Agent 안내">
+              <p>{{ agentSay.text }}</p>
+              <small v-if="agentSay.sub">{{ agentSay.sub }}</small>
+              <div v-if="agentBusy || agentAsk || agentFeedback" class="agent-acts">
+                <template v-if="agentAsk?.type === 'company'"><button v-for="c in agentAsk.choices" :key="c" type="button" class="stella-retry" @click="startAgent('analyst_view', c)">{{ c }}</button></template>
+                <!-- 첫 전송 안내: 대화 상자 관례대로 [취소][계속(주 버튼)] -->
+                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry" @click="dismissAgent">취소</button>
+                <button v-if="agentAsk?.type === 'note'" type="button" class="stella-retry primary" @click="confirmAgentNote">계속</button>
+                <button v-if="agentSay.retry" type="button" class="stella-retry" @click="retryAgent">{{ agentSay.retry }}</button>
+                <button v-if="agentBusy" type="button" class="stella-retry" @click="cancelAgent">취소</button>
+                <button v-else-if="agentAsk?.type !== 'note'" type="button" class="stella-retry" @click="dismissAgent">{{ agentFeedback ? "닫기" : "취소" }}</button>
+              </div>
+            </div>
             <SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
             <Transition name="dock-morph" @after-enter="onDockAfterEnter">
               <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
               <div class="dockbar">
-                <button data-tip="선택 (V)" aria-label="선택 도구" :aria-pressed="tool === 'select'" @click="tool = 'select'">
+                <button :data-tip="dockTip('select')" aria-label="선택" :aria-keyshortcuts="DOCK_TOOLS.select.aria" :aria-pressed="tool === 'select'" @click="tool = 'select'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
-                <button data-tip="손 (H)" aria-label="손 도구" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
+                <button :data-tip="dockTip('hand')" aria-label="손" :aria-keyshortcuts="DOCK_TOOLS.hand.aria" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
                 <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
-                <button v-if="!cv.readOnly" data-tip="자료 추가 (⌘K)" aria-label="자료 추가" @click="openSearch">
+                <button v-if="!cv.readOnly" :data-tip="dockTip('add')" aria-label="자료 추가" :aria-keyshortcuts="DOCK_TOOLS.add.aria" @click="openSearch">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
-                <button v-if="!cv.readOnly" data-tip="메모 카드 추가 (M)" aria-label="메모 카드 추가" @click="addMemo()">
+                <button v-if="!cv.readOnly" :data-tip="dockTip('memo')" aria-label="메모" :aria-keyshortcuts="DOCK_TOOLS.memo.aria" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <!-- 비교하기(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁)를 알 수 있다 -->
-                <button v-if="!cv.readOnly" class="dock-compare" :data-tip="canCompare ? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"
-                  :aria-label="canCompare ? '고른 공시 표 비교하기' : '비교하기 (공시 표 카드를 2장 이상 고르면 쓸 수 있어요)'" :aria-disabled="canCompare ? undefined : 'true'" @click="canCompare && makeTable()">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" /><path d="M4.9 7.5h1.7M4.9 10h1.7M13.4 7.5h1.7M13.4 10h1.7" /></svg></button>
+                <!-- 비교(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁 · aria-description)를 알 수 있고, 누르면 말풍선으로 이유를 알린다 -->
+                <button v-if="!cv.readOnly" class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"
+                  aria-label="비교" :aria-keyshortcuts="DOCK_TOOLS.compare.aria" :aria-description="canCompare ? undefined : COMPARE_REASON" :aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')">
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.compare" aria-hidden="true"></svg></button>
+                <!-- Agent 버튼(#658): [요약](요약 Agent) · [애널리스트](애널리스트 Agent). 비교하기와 같은 구역에 나란히 둔 아이콘 버튼(구분선 없음).
+                     늘 보이고, 조건이 안 맞으면 비교하기처럼 aria-disabled + 툴팁 이유(낭독기에는 aria-description) -->
+                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('summary', agentActions.summary)" :aria-disabled="agentActions.summary ? 'true' : undefined"
+                  aria-label="요약" :aria-keyshortcuts="DOCK_TOOLS.summary.aria" :aria-description="agentActions.summary || undefined" @click="pressDock('summary')">
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.summary" aria-hidden="true"></svg></button>
+                <button v-if="!cv.readOnly" class="dock-agent" :data-tip="dockTip('analyst', agentActions.analyst)" :aria-disabled="agentActions.analyst ? 'true' : undefined"
+                  aria-label="애널리스트" :aria-keyshortcuts="DOCK_TOOLS.analyst.aria" :aria-description="agentActions.analyst || undefined" @click="pressDock('analyst')">
+                  <svg viewBox="0 0 20 20" v-html="KIND_ICON.analyst" aria-hidden="true"></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
-              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!AI_BAR_ENABLED" :data-tip="AI_BAR_ENABLED ? 'Stella ✦ (/)' : 'AI 서버 연동 준비 중'" aria-label="stella AI 입력창 열기" @click="openPrompt">
+              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">
                 <img :src="stellaImg" alt="" draggable="false" /></button>
             </div>
             </Transition>
@@ -1474,7 +1690,6 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               ref="promptBar"
               v-model:prompt="promptText"
               :busy="promptBusy"
-              :mode="summaryJob ? 'summary' : 'plan'"
               described-by="stella-say"
               @submit="submitPrompt"
               @cancel-job="cancelPromptJob"
