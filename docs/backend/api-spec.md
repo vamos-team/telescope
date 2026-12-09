@@ -557,6 +557,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `POST /api/v1/analyst-views` | 애널리스트 Agent 시작 | 7.10 |
 | `GET /api/v1/analyst-views` | 애널리스트 Agent 목록 | 7.10 |
 | `GET /api/v1/analyst-views/{id}` | 애널리스트 Agent 결과와 근거 카드 스냅샷 | 7.10 |
+| `GET /api/v1/analyst-insights` | 둘러보기 연간 애널리스트 Agent 결과(회사·연도) | 7.11 |
+| `POST /api/v1/analyst-insights/runs` | 연간 애널리스트 Agent 만들기(관리자) | 7.11 |
 | `GET /api/v1/jobs/{id}` | 작업 상태 | 7.2 |
 | `POST /api/v1/data-sync-runs` | 데이터 적재 시작(관리자) | 7.4 |
 | `GET /api/v1/data-sync-runs` | 데이터 적재 이력(관리자) | 7.4 |
@@ -1029,6 +1031,66 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 계약 밖 칸(목표가 금액 · 예상 상승률 등)은 저장하지 않는다. `meta`는 그대로 저장하고 응답에 싣는다.
 - 가짜 모드(research `AI_SERVICE_MODE=stub`, job-shell `PIPELINE_MODE=fake`)는 `HOLD` · `KEEP`(확률 균등), `currentPrice: null`, 첫 고른 문서 카드를 근거로 단 한 문장 요약을 돌려준다. 글에 "가짜 결과"라고 적혀 있다.
 
+### 7.11 둘러보기 연간 애널리스트 Agent [제안] (#669)
+
+자료 검색 `둘러보기` 탭의 연간 인사이트에 보여 줄 회사·연도별 애널리스트 Agent 결과. 캔버스 애널리스트 Agent(7.10)가 고른 카드로 그때그때 실행하는 것과 달리, 재무 데이터 적재 뒤 배치와 관리자 실행으로 3사 × 연도 결과를 미리 만들고 둘러보기는 저장된 결과만 읽는다. 결정 이유는 `analyst-view.md` 4장, job-shell 계약은 `ai-contract.md` 2.20, 파이프라인은 ai #670.
+
+**조회** `GET /api/v1/analyst-insights?company=KT&year=2025` — 로그인한 사용자 모두(공용 자료만 쓴 결과). 조회는 새로 만들지 않는다.
+
+| 쿼리 | 설명 |
+|---|---|
+| `company` | `SKT` · `KT` · `LGU+` |
+| `year` | 만드는 연도 중 하나. 기본은 올해 직전 5개 연도(2026년이면 2021~2025, `app.analyst-insight.years`로 바꿀 수 있음) |
+
+```json
+{
+  "company": "KT", "year": 2025, "status": "READY",
+  "analystInsightId": 3, "jobId": 11, "asOfDate": "2025-12-31", "dataVersionId": 9,
+  "errorMessage": null, "createdAt": "2026-12-10T03:00:00", "droppedCiteCount": 0,
+  "result": {
+    "schemaVersion": 1, "company": "KT", "year": 2025,
+    "opinion": { "label": "BUY", "probs": { "BUY": 0.8, "HOLD": 0.15, "SELL": 0.05 } },
+    "targetDirection": { "label": "UP", "probs": { "UP": 0.6, "KEEP": 0.3, "DOWN": 0.1 } },
+    "currentPrice": { "value": 41250, "unit": "원", "date": "2025-12-30" },
+    "agenda": [{ "keyword": "B2B", "weight": 0.2 }],
+    "evidenceTypes": [{ "type": "segment", "name": "사업부", "prob": 0.69 }],
+    "summary": { "title": "…", "body": "… [doc:41]", "cites": [{ "cite": "[doc:41]", "publishedDate": "2025-11-10" }] },
+    "evidenceTables": [{ "tableId": "20250314000111:D320000", "rows": [5], "cols": [0] }],
+    "meta": { "missingInputs": [], "warnings": [] }
+  }
+}
+```
+
+| `status` | 뜻 | 화면 |
+|---|---|---|
+| `READY` | 지금 활성 판으로 만든 결과가 있다. `result`가 있다 | 결과를 그린다 |
+| `PENDING` | 결과는 없고 만드는 중이다 | "만드는 중" |
+| `FAILED` | 결과는 없고 마지막 실행이 실패했다. `errorMessage`가 있다 | 실패 안내. 관리자가 다시 실행할 수 있다 |
+| `NONE` | 지금 활성 판으로 만든 실행이 없다(판이 없거나 아직 배치 전) | "준비 중" |
+
+- 기준 시점은 그해 12월 31일이다. 결과는 그날까지 발행된 공용 자료만 쓴다.
+- 결과 칸은 7.10과 같고, `year`가 더해지며 카드 ID 대신 근거 표 셀 `evidenceTables[] { tableId, rows, cols }`가 있다. 나중에 캔버스로 끌어 놓을 때 표 카드로 만든다(화면 연결은 후속). 문서 · 뉴스 근거는 `summary.cites`에만 있다.
+- 판이 바뀌면 그 판으로 새로 만든다. 새 판의 결과가 생기기 전에는 `NONE` 또는 `PENDING`이다(예전 판 결과로 되돌리지 않는다).
+
+| 오류 | 상황 |
+|---|---|
+| `400` `C001` | 회사가 3사 밖, 연도가 만드는 연도 밖("연도는 2021~2025 중 하나여야 합니다.") |
+| `401` `A002` | 로그인 안 됨 |
+
+**관리자 실행** `POST /api/v1/analyst-insights/runs` `{ "company": "KT", "year": 2025 }`(둘 다 선택, 비우면 3사 × 연도 전체) — 관리자만(`403 A004`). 지금 활성 판으로 만든다. 같은 회사 · 연도 · 판으로 진행 중이거나 성공한 실행이 있으면 건너뛰고, 실패한 것은 새로 만든다. `202` + 새로 시작한 실행 `[{ analystInsightId, jobId, company, year }]`(건너뛴 것은 싣지 않음). 활성 판이 없으면 `409 P005`.
+
+**배치**: 재무 데이터 적재가 새 판을 활성화하면(커밋 뒤) 3사 × 연도를 만든다. 그 사이 다른 판으로 바뀌었으면 만들지 않는다. `app.analyst-insight.auto-generate=false`로 끌 수 있다. 실패해도 적재 결과에는 영향이 없다.
+
+진행은 `GET /api/v1/jobs/{jobId}`(로그인한 사용자 모두, `AnalystInsightJobAccessPolicy`)로도 볼 수 있다.
+
+**저장 때 재확인** (`AnalystInsightResultHandler`)
+
+- 핵심 칸(버전 · 회사 · 투자의견 · 목표가 방향 라벨과 확률)은 7.10과 같고, `year`도 실행과 같아야 한다. 어긋나면 저장하지 않는다(다시 시도하다 한도에서 `FAILED`).
+- `summary.cites[]`: 문서 cite는 실행의 허용 문서(그 판의 그 회사 공용 문서, 기준 시점 이전), 표 셀 cite는 접수일(앞 8자리) ≤ 기준 시점, 뉴스 cite는 `[news:16자리 16진수]`만 범위 안이다. 대시보드 cite는 받지 않는다. `publishedDate`가 있고 기준 시점 이하여야 한다. 어긋난 cite만 빼고 `droppedCiteCount`에 센다. 본문에 남은 cite 밖의 cite가 있으면 저장하지 않는다.
+- `evidenceTables[]`: 표 ID가 `접수번호14자리:표코드` 모양이고 접수일 ≤ 기준 시점, 행 · 열이 비지 않은 0 이상 정수 목록인 것만 남긴다.
+- 현재 주가 · 아젠다 · 근거 유형 · 계약 밖 칸은 7.10과 같다.
+- 가짜 모드(research 스텁, job-shell `PIPELINE_MODE=fake`)는 중립 투자의견 · 방향, 현재 주가 없음, 첫 허용 문서를 근거로 단 한 문장, 근거 표 셀 없음이다.
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -1045,6 +1107,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.7 프롬프트 카드 구성 | `services/research`의 `cardplan` |
 | 7.9 요약 | `services/research`의 `summary` |
 | 7.10 애널리스트 Agent | `services/research`의 `analystview` |
+| 7.11 둘러보기 연간 애널리스트 Agent | `services/research`의 `analystinsight` |
 
 ## 9. 프론트 명세와 다른 것
 

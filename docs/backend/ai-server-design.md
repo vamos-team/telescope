@@ -468,12 +468,14 @@ PipelineFn = Callable[[JobContext, dict], dict]          # (ctx, payload) -> res
 | `MAX_CONCURRENT_JOBS` | | 2 | 공용 동시 실행 상한 (1 이상) |
 | `CARD_PLAN_CONCURRENT_JOBS` | | 2 | 카드 구성 전용 실행 자리(0 이상, #579 A11). 공용 자리와 따로 센다. 0이면 공용 자리를 같이 쓴다 |
 | `SUMMARY_CONCURRENT_JOBS` | | 2 | 요약 전용 실행 자리(0 이상, #630). 카드 구성과 같은 규칙 |
+| `ANALYST_INSIGHT_CONCURRENT_JOBS` | | 1 | 둘러보기 연간 애널리스트 Agent 전용 실행 자리(0 이상, #669). 적재 뒤 배치가 한꺼번에 보내도 캔버스 작업이 밀리지 않게 따로 센다 |
 | `ANALYST_VIEW_CONCURRENT_JOBS` | | 2 | 애널리스트 Agent 전용 실행 자리(0 이상, #657). 카드 구성과 같은 규칙 |
 | `ANALYSIS_TIMEOUT_SECONDS` | | 600 | 분석 실행 시간 상한(초). 임시 값(A10) |
 | `PREDICTION_TIMEOUT_SECONDS` | | 600 | 질문 생성 실행 시간 상한(초). 임시 값(A10) |
 | `CARD_PLAN_TIMEOUT_SECONDS` | | 300 | 프롬프트 카드 구성 실행 시간 상한(초). 임시 값, 운영 측정 뒤 정한다(#527, `card-plan.md` 5장) |
 | `EVALUATION_TIMEOUT_SECONDS` | | 600 | 예측 평가 실행 시간 상한(초). 질문 생성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#289, `ai-contract.md` 2.17) |
 | `SUMMARY_TIMEOUT_SECONDS` | | 300 | 요약 실행 시간 상한(초). 카드 구성과 같게 둔 임시 값, 운영 측정 뒤 정한다(#630, `ai-contract.md` 2.18) |
+| `ANALYST_INSIGHT_TIMEOUT_SECONDS` | | 300 | 둘러보기 연간 애널리스트 Agent 실행 시간 상한(초). 캔버스와 같게 둔 임시 값(#669, `ai-contract.md` 2.20) |
 | `ANALYST_VIEW_TIMEOUT_SECONDS` | | 300 | 애널리스트 Agent 실행 시간 상한(초). 요약과 같게 둔 임시 값, 운영 측정 뒤 정한다(#657, `ai-contract.md` 2.19) |
 | `PIPELINE_MODE` | | `fake` | `fake`(모든 작업 가짜) / `real`(등록된 작업만, 나머지 `501`). 데이터 적재는 두 모드 모두 `DATASYNC_DATA_DIR`이 있으면 실제(#215) |
 | `PIPELINE_ENTRYPOINT` | | — | ai 담당 등록 함수 `모듈경로:함수명`. 없으면 ai 파이프라인을 붙이지 않는다 |

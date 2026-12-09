@@ -475,6 +475,11 @@ class EvaluationServiceTest {
         }
 
         @Override
+        public JobStartResponse startAnalystInsight(com.telescope.research.infra.python.AnalystInsightRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public JobStartResponse startEvaluation(EvaluationRequest request) {
             started = request;
             if (startError != null) {

@@ -329,6 +329,11 @@ class CardPlanServiceTest {
         }
 
         @Override
+        public JobStartResponse startAnalystInsight(com.telescope.research.infra.python.AnalystInsightRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public JobStartResponse startEvaluation(com.telescope.research.infra.python.EvaluationRequest request) {
             throw new UnsupportedOperationException();
         }

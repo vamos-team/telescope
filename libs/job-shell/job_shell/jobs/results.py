@@ -30,6 +30,8 @@ REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
     JobType.SUMMARY: {"schemaVersion": int, "summary": dict},
     # 애널리스트 의견(#657, ai-contract 2.19). 라벨·확률 범위와 cite 재확인은 research가 저장할 때 한다
     JobType.ANALYST_VIEW: {"schemaVersion": int, "opinion": dict, "targetDirection": dict, "summary": dict},
+    # 둘러보기 연간 애널리스트 Agent(#669, ai-contract 2.20). 근거 범위·근거 표 셀은 research가 저장할 때 확인한다
+    JobType.ANALYST_INSIGHT: {"schemaVersion": int, "opinion": dict, "targetDirection": dict, "summary": dict},
 }
 
 # 카드 구성 결과 상한(card-plan.md 5장). 넘으면 작업을 실패로 둔다

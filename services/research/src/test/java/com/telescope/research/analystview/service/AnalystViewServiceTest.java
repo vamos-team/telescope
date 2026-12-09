@@ -248,8 +248,8 @@ class AnalystViewServiceTest {
         assertThat(saved.containsKey("currentPrice")).isTrue();
         assertThat(saved.get("currentPrice")).isNull();
         assertThat(((List<?>) ((Map<?, ?>) saved.get("meta")).get("warnings")).stream().map(Object::toString).toList())
-                .contains(AnalystViewResultHandler.PRICE_AFTER_AS_OF_WARNING);
-        assertThat((List<?>) saved.get("agenda")).hasSize(AnalystViewResultHandler.AGENDA_MAX);
+                .contains(AnalystResultChecks.PRICE_AFTER_AS_OF_WARNING);
+        assertThat((List<?>) saved.get("agenda")).hasSize(AnalystResultChecks.AGENDA_MAX);
         assertThat(saved.get("evidenceCardIds")).isEqualTo(List.of("ir", "news"));  // 고르지 않은 카드·의견 카드는 범위 밖
         List<?> cites = (List<?>) ((Map<?, ?>) saved.get("summary")).get("cites");
         assertThat(cites.stream().map(c -> (Object) ((Map<?, ?>) c).get("cite")).toList())
@@ -466,6 +466,11 @@ class AnalystViewServiceTest {
                 throw startError;
             }
             return new JobStartResponse("ext-a-" + request.analystViewRunId());
+        }
+
+        @Override
+        public JobStartResponse startAnalystInsight(com.telescope.research.infra.python.AnalystInsightRequest request) {
+            throw new UnsupportedOperationException();
         }
 
         @Override
