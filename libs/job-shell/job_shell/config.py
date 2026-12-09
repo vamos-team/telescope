@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # 모두 차지해도 사용자가 기다리는 카드 구성은 바로 시작한다. 0이면 전용 자리 없이 공용 자리를 같이 쓴다(이전 동작).
     # 카드 구성은 LLM·retrieval 호출을 기다리는 짧은 작업이라 자리를 더해도 CPU·메모리 부담이 작다
     card_plan_concurrent_jobs: int = Field(default=2, ge=0)
+    # 정리(SUMMARY, #630) 전용 실행 자리. 카드 구성과 같은 이유(사용자가 화면에서 기다리는 짧은 LLM 작업)로 따로 센다.
+    # 0이면 공용 자리를 같이 쓴다
+    summary_concurrent_jobs: int = Field(default=2, ge=0)
 
     # fake: 모든 작업 종류에 가짜 구현. real: ai 등록 함수(pipeline_entrypoint)가 붙인 작업만 받고 나머지는 501.
     # 데이터 적재는 두 모드 모두 datasync_data_dir가 있으면 실제로 돈다(없으면 fake는 실패, real은 501)
@@ -55,6 +58,8 @@ class Settings(BaseSettings):
     card_plan_timeout_seconds: float = Field(default=300.0, gt=0)
     # 예측 평가(#289)는 리포트 목록·PDF를 읽고 LLM을 한 번(형식이 틀리면 두 번) 부른다. 질문 생성과 같게 두고 운영 측정 뒤 정한다
     evaluation_timeout_seconds: float = Field(default=600.0, gt=0)
+    # 정리(#630)는 고른 카드만 펼치고 LLM을 많아야 두 번 부른다(agent-summary.md 7.1). 카드 구성과 같게 두고 운영 측정 뒤 정한다
+    summary_timeout_seconds: float = Field(default=300.0, gt=0)
     # 종료 시 실행 중인 작업을 기다리는 최대 시간. 넘기면 FAILED로 기록한다
     shutdown_timeout_seconds: float = Field(default=20.0, ge=0)
     # 저장소 호출 실패 시 즉시 재시도 횟수(첫 시도 포함)와 첫 대기 시간(지수 증가)

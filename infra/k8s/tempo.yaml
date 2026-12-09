@@ -1,0 +1,80 @@
+# 요청 추적 저장소. 클러스터 내부 전용이며 Grafana에서 본다. 파드가 다시 뜨면 추적은 사라진다.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: tempo, labels: { app: tempo } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: tempo } }
+  template:
+    metadata: { labels: { app: tempo } }
+    spec:
+      enableServiceLinks: false
+      securityContext: { fsGroup: 10001 }
+      containers:
+        - name: tempo
+          image: grafana/tempo:3.1.1
+          command: ["/tempo"]
+          args: ["-config.file=/etc/tempo/tempo.yaml"]
+          ports: [{ containerPort: 3200 }, { containerPort: 4318 }]
+          env:
+            - { name: TZ, value: Asia/Seoul }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits:   { cpu: 300m, memory: 512Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/tempo }
+            - { name: data, mountPath: /var/tempo }
+          readinessProbe:
+            httpGet: { path: /ready, port: 3200 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /ready, port: 3200 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+      volumes:
+        - name: config
+          configMap: { name: tempo-config }
+        - name: data
+          emptyDir: { sizeLimit: 1Gi }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: tempo-config }
+data:
+  tempo.yaml: |
+    server:
+      http_listen_port: 3200
+    distributor:
+      receivers:
+        otlp:
+          protocols:
+            http:
+              endpoint: 0.0.0.0:4318
+    backend_scheduler:
+      provider:
+        compaction:
+          compaction:
+            block_retention: 24h
+    backend_worker:
+      compaction:
+        block_retention: 24h
+    storage:
+      trace:
+        backend: local
+        local:
+          path: /var/tempo/blocks
+        wal:
+          path: /var/tempo/wal
+    usage_report:
+      reporting_enabled: false
+---
+apiVersion: v1
+kind: Service
+metadata: { name: tempo }
+spec:
+  selector: { app: tempo }
+  ports:
+    - { name: http, port: 3200, targetPort: 3200 }
+    - { name: otlp, port: 4318, targetPort: 4318 }

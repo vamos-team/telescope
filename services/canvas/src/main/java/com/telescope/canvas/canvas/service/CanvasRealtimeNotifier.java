@@ -5,6 +5,7 @@ import com.telescope.canvas.canvas.dto.CanvasUserNotice;
 import com.telescope.canvas.canvas.dto.CursorMessage;
 import com.telescope.canvas.canvas.dto.PresenceMessage;
 import com.telescope.canvas.canvas.dto.UserRef;
+import com.telescope.canvas.canvas.dto.ViewportMessage;
 import com.telescope.canvas.canvas.entity.CanvasRole;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -76,6 +77,12 @@ public class CanvasRealtimeNotifier {
         relay(CanvasRelayMessage.cursor(instance.id(), canvasId, message));
     }
 
+    /** 다른 사람에게 보고 있는 영역을 보낸다(저장하지 않음, #636). 커서와 같이 다른 파드로도 중계한다. */
+    public void viewport(Long canvasId, ViewportMessage message) {
+        sendViewport(canvasId, message);
+        relay(CanvasRelayMessage.viewport(instance.id(), canvasId, message));
+    }
+
     /**
      * 이 파드에서 처음 들어옴({@code join})·완전히 나감({@code leave})을 알린다. 그 사람이 다른 파드에도 있으면
      * 모든 파드를 통틀어서는 바뀐 게 없으므로 이 파드 구독자에게 보내지 않는다(M5). 다른 파드에는 늘 중계한다.
@@ -112,6 +119,11 @@ public class CanvasRealtimeNotifier {
             case CanvasRelayMessage.CURSOR -> {
                 if (message.canvasId() != null && message.cursor() != null) {
                     sendCursor(message.canvasId(), message.cursor());
+                }
+            }
+            case CanvasRelayMessage.VIEWPORT -> {
+                if (message.canvasId() != null && message.viewport() != null) {
+                    sendViewport(message.canvasId(), message.viewport());
                 }
             }
             case CanvasRelayMessage.PRESENCE -> remotePresence(message, now);
@@ -255,6 +267,10 @@ public class CanvasRealtimeNotifier {
 
     private void sendCursor(Long canvasId, CursorMessage message) {
         messaging.convertAndSend(CanvasDestination.topicOf(canvasId, CanvasDestination.CURSORS), message);
+    }
+
+    private void sendViewport(Long canvasId, ViewportMessage message) {
+        messaging.convertAndSend(CanvasDestination.topicOf(canvasId, CanvasDestination.VIEWPORTS), message);
     }
 
     private void sendPresence(Long canvasId, String type, UserRef user) {

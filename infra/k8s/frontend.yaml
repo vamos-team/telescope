@@ -12,6 +12,8 @@ spec:
         - name: frontend
           image: skala-registry.skala-ai.com/p3-1/frontend 
           ports: [{ containerPort: 80 }]
+          lifecycle:
+            preStop: { exec: { command: ["sh", "-c", "sleep 10"] } }
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits:   { cpu: 200m, memory: 128Mi }

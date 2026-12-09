@@ -66,7 +66,8 @@ def test_tools_have_no_scope_arguments(server) -> None:
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
                           "read_uploaded_document", "build_chart", "search_news",
-                          "search_document_tables"}
+                          "search_document_tables", "search_filing_tables", "list_note_tables",
+                          "list_document_units", "get_document_unit", "find_in_document"}
     for t in tools.values():
         props = set(t.input_schema["properties"])
         assert not props & {"scope", "opened", "allowed", "store", "as_of_date", "data_version", "duckdb_path",

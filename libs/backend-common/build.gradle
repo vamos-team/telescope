@@ -6,6 +6,8 @@ dependencies {
 	api 'org.springframework.boot:spring-boot-starter-webmvc'
 	api 'org.springframework.boot:spring-boot-starter-validation'
 	api 'org.springframework.boot:spring-boot-starter-websocket'
+	api 'org.springframework.boot:spring-boot-starter-opentelemetry'
+	implementation 'io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0:2.28.1-alpha'
 	api 'org.springframework.boot:spring-boot-starter-security'
 	api 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
 	api 'org.springframework.boot:spring-boot-starter-data-jpa'

@@ -140,3 +140,32 @@ def test_disclosure_text_is_cross_evidence_but_not_disclosure_number():
     c = claim(result, "m1.0")
     assert {e["cite"]: e["source"] for e in c["evidence"]} == {"[doc:60]": "공시", "[doc:41]": "IR"}
     assert (c["verdict"], c["basis"]) == ("보통", "fact")  # 코드가 충분을 보통으로 낮춘다
+
+
+def test_filing_table_ids_are_not_opened_and_do_not_take_the_cap():
+    filing = [f"20260310000412:D21000{i}" for i in range(MAX_TABLES_PER_SEARCH)]
+    client = Client([hit(table_ids=[*filing, TID])])
+    search(client)
+    assert [a["table_id"] for t, a in client.calls if t == "get_document_table"] == [TID]
+
+
+SANCTION_ROWS = "일자 | 조치기관 | 처벌 내용\n2021.2.3 | 방송통신위원회 | 과태료 부과"
+
+
+def test_table_without_numbers_keeps_the_original_text():
+    class TextTable(Client):
+        def call(self, ctx, tool, args, *, timeout=None):
+            if tool == "search_documents":
+                return {"hits": self.hits}
+            return {**NOTE_TABLE, "rows": [ln.split(" | ") for ln in SANCTION_ROWS.splitlines()],
+                    "row_labels": ["일자", "2021.2.3"],
+                    "cells": [{"r": 1, "c": 1, "col_path": ["조치기관"], "unit": None, "value": None}]}
+
+    [chunk] = search(TextTable([hit(text=SANCTION_ROWS)]))
+    assert chunk.text == SANCTION_ROWS
+
+
+def test_text_cells_are_not_replaced_by_table_text():
+    original = "구분 | 2025 | 사유\nAI 데이터센터 | 360,000 | 설비 증설"
+    [chunk] = search(Client([hit(text=original)]))
+    assert chunk.text.startswith(original + " … 표 유형자산 취득:")

@@ -1,0 +1,95 @@
+# 매일 02:00(서울) RDS와 Chroma를 S3 backups/ 아래에 올린다. 적재 배치(03:00)보다 먼저 돈다.
+# 올리는 코드는 backup/backup.py(ConfigMap backup-script)이고, boto3가 있는 retrieval 이미지로 실행한다.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: backup-rds, labels: { app: backup-rds } }
+spec:
+  schedule: "0 2 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata: { labels: { app: backup-rds } }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: s3-access
+          enableServiceLinks: false
+          initContainers:
+            # 실패해도 다음 단계로 넘어가야 알림을 보낼 수 있다. 덤프 파일이 없으면 upload가 실패로 처리한다
+            - name: dump
+              image: postgres:18.6
+              command:
+                - sh
+                - -c
+                - pg_dump -Fc --no-owner --no-privileges -f /work/db.tmp && mv /work/db.tmp /work/db.dump || echo "pg_dump 실패" >&2
+              envFrom:
+                - secretRef: { name: rds-credentials }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits:   { cpu: 500m, memory: 512Mi }
+              volumeMounts: [{ name: work, mountPath: /work }]
+          containers:
+            - name: upload
+              image: skala-registry.skala-ai.com/p3-1/retrieval
+              command: [python, /backup/backup.py, rds, /work/db.dump]
+              envFrom:
+                - configMapRef: { name: s3-config }
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits:   { cpu: 500m, memory: 512Mi }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: script, mountPath: /backup }
+          volumes:
+            - name: work
+              emptyDir: { sizeLimit: 1Gi }
+            - name: script
+              configMap: { name: backup-script }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: backup-chroma, labels: { app: backup-chroma } }
+spec:
+  schedule: "0 2 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        metadata: { labels: { app: backup-chroma } }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: s3-access
+          enableServiceLinks: false
+          # Chroma 디스크(RWO)는 같은 노드의 파드만 함께 붙일 수 있다
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector: { matchLabels: { app: chroma } }
+                  topologyKey: kubernetes.io/hostname
+          containers:
+            - name: upload
+              image: skala-registry.skala-ai.com/p3-1/retrieval
+              command: [python, /backup/backup.py, chroma, /data]
+              envFrom:
+                - configMapRef: { name: s3-config }
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits:   { cpu: 500m, memory: 768Mi }
+              volumeMounts:
+                - { name: data, mountPath: /data, readOnly: true }
+                - { name: script, mountPath: /backup }
+          volumes:
+            - name: data
+              persistentVolumeClaim: { claimName: data-chroma-0, readOnly: true }
+            - name: script
+              configMap: { name: backup-script }

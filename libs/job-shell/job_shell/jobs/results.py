@@ -24,6 +24,8 @@ REQUIRED_FIELDS: dict[JobType, dict[str, type]] = {
     JobType.CARD_PLAN: {"cards": list, "links": list},
     # 예측 평가(#289, docs/ai/agent-evaluation.md 5장). 리포트 기간·근거 셀 접수일은 research가 저장할 때 확인한다
     JobType.EVALUATION: {"schemaVersion": int, "target": dict, "matches": list, "checks": list},
+    # 정리(#630, docs/ai/agent-summary.md 7.3). 칸별 확인과 cite 재확인은 research가 저장할 때 한다
+    JobType.SUMMARY: {"schemaVersion": int, "summary": dict},
 }
 
 # 카드 구성 결과 상한(card-plan.md 5장). 넘으면 작업을 실패로 둔다
@@ -53,6 +55,8 @@ def _check_card_plan(result: dict[str, Any]) -> str | None:
 
 
 # 필수 키 확인 뒤 더 보는 모양 확인
+# 정리(SUMMARY)는 더 보지 않는다. 차트 칸(summary.charts)의 모양·범위는 research가 저장할 때 확인하고 어긋난 차트만 빼서,
+# 차트가 틀려도 주장·본문은 살린다(api-spec.md 7.9)
 EXTRA_CHECKS = {JobType.CARD_PLAN: _check_card_plan}
 
 

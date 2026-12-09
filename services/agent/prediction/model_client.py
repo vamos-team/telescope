@@ -10,6 +10,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from opentelemetry.propagate import inject
+
 from prediction.schema import ModelInfo, PredictionInput, PredictionOutput
 
 EMBED_TIMEOUT = 120
@@ -111,7 +113,9 @@ class ModelServerClient:
                     raise TimeoutError("남은 시간 예산을 넘겼습니다.")
                 req_timeout = min(timeout, remaining)
             try:
-                req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+                headers = {"Content-Type": "application/json"}
+                inject(headers)
+                req = urllib.request.Request(url, data=data, headers=headers)
                 with urllib.request.urlopen(req, timeout=req_timeout) as res:
                     return json.loads(res.read())
             except urllib.error.HTTPError as e:

@@ -332,3 +332,28 @@ def test_live_doc_source_searches_chroma_and_opens_ir_tables():
     assert all(c.cite.strip("[]").removeprefix("doc:") in LIVE_DOC_KEYS for c in got.items)
     assert all(c.published_date <= as_of for c in got.items)  # 기준 시점 뒤 문서는 retrieval이 거른다
     assert all(c.values for c in got.items if c.source_type == "IR_TABLE")
+
+
+def test_doc_source_opens_only_document_table_ids():
+    filing = [f"20260310000412:D21000{i}" for i in range(S.MAX_TABLES)]
+    client = FakeClient({"search_documents": {"hits": [_hit(doc_type="DART", table_ids=[*filing, TABLE["table_id"]])]},
+                         "get_document_table": TABLE})
+    S.make_doc_source(client, FakeEmbedder(), TARGET)(CTX, [], CLAIMS)
+    assert [a["table_id"] for n, a in client.calls if n == "get_document_table"] == [TABLE["table_id"]]
+
+
+@pytest.mark.parametrize("code", S.TABLE_SKIP_CODES)
+def test_doc_source_skips_a_table_it_cannot_open(code):
+    client = FakeClient({
+        "search_documents": {"hits": [_hit(table_ids=["ir:00159023:q4#t9", TABLE["table_id"]])]},
+        "get_document_table": lambda a: TABLE if a["table_id"] == TABLE["table_id"] else RetrievalError(code, "없음"),
+    })
+    got = S.make_doc_source(client, FakeEmbedder(), TARGET)(CTX, [], CLAIMS)
+    assert "IR_TABLE" in {c.source_type for c in got.items}
+
+
+def test_doc_source_fails_on_other_table_errors():
+    client = FakeClient({"search_documents": {"hits": [_hit(table_ids=[TABLE["table_id"]])]},
+                         "get_document_table": RetrievalError("UNAVAILABLE", "연결 실패")})
+    with pytest.raises(PipelineError):
+        S.make_doc_source(client, FakeEmbedder(), TARGET)(CTX, [], CLAIMS)
