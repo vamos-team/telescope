@@ -123,22 +123,22 @@ describe("입력창 동작", () => {
 
   it("[요약] · [애널리스트]는 하단 중앙바에 비교하기와 같은 구역의 따로 떨어진 아이콘 버튼 두 개로 늘 보이고(구분선 · 글자 없음), 조건이 안 맞으면 비교하기처럼 aria-disabled와 툴팁 이유로 막는다. stella 입력창에는 없다", () => {
     const dock = appSource.slice(appSource.indexOf('<div class="dockbar">'), appSource.indexOf("<!-- AI 입력 버튼은 하단바 오른쪽에"));
-    expect(dock).toContain(':data-tip="agentActions.summary ? `요약 · ${agentActions.summary}` : AGENT_TIP.summary" :aria-disabled="agentActions.summary ? \'true\' : undefined"');
-    expect(dock).toContain(':data-tip="agentActions.analyst ? `애널리스트 · ${agentActions.analyst}` : AGENT_TIP.analyst" :aria-disabled="agentActions.analyst ? \'true\' : undefined"');
+    expect(dock).toContain(`:data-tip="dockTip('summary', agentActions.summary)" :aria-disabled="agentActions.summary ? 'true' : undefined"`);
+    expect(dock).toContain(`:data-tip="dockTip('analyst', agentActions.analyst)" :aria-disabled="agentActions.analyst ? 'true' : undefined"`);
     // 접근 이름은 '요약' · '애널리스트', 누를 수 없는 이유는 aria-description
-    expect(dock).toContain('aria-label="요약" :aria-description="agentActions.summary || undefined"');
-    expect(dock).toContain('aria-label="애널리스트" :aria-description="agentActions.analyst || undefined"');
+    expect(dock).toContain('aria-label="요약" :aria-keyshortcuts="DOCK_TOOLS.summary.aria" :aria-description="agentActions.summary || undefined"');
+    expect(dock).toContain('aria-label="애널리스트" :aria-keyshortcuts="DOCK_TOOLS.analyst.aria" :aria-description="agentActions.analyst || undefined"');
     // 두 버튼은 묶음 · 구분선 · 글자 없이 아이콘(svg)만
     const agents = dock.slice(dock.indexOf('class="dock-agent"') - 40);
     expect(agents).not.toMatch(/dock-agents|role="group"/);
-    expect(agents).toMatch(/startFromDock\('summary'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>\s*<button v-if="!cv\.readOnly" class="dock-agent"[\s\S]*?startFromDock\('analyst_view'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>/);
+    expect(agents).toMatch(/pressDock\('summary'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>\s*<button v-if="!cv\.readOnly" class="dock-agent"[\s\S]*?pressDock\('analyst'\)">\s*<svg[^>]*aria-hidden="true">[\s\S]*?<\/svg><\/button>/);
     expect(dock).not.toMatch(/>요약<\/button>|>애널리스트<\/button>/);
     // 비교하기 · 요약 · 애널리스트는 같은 구역: 비교하기와 요약 사이에 구분선이 없다
-    const section = dock.slice(dock.indexOf('class="dock-compare"'), dock.indexOf("startFromDock('analyst_view')"));
+    const section = dock.slice(dock.indexOf('class="dock-compare"'), dock.indexOf("pressDock('analyst')"));
     expect(section).not.toContain('class="dsep"');
     expect(barSource.slice(barSource.indexOf("<template>"))).not.toMatch(/요약하기|애널리스트|cpbar-pick|SUMMARY_INSTRUCTION_MAX|instructionLength|AI 정리 지시/);
-    expect(appSource).toContain('"근거로 쓸 카드를 고르면 요약할 수 있어요"');
-    expect(appSource).toContain('"IR 또는 뉴스 카드를 고르면 쓸 수 있어요"');
+    expect(appSource).toContain('"요약할 카드를 골라 주세요"');
+    expect(appSource).toContain('"IR 또는 뉴스 카드를 골라 주세요"');
     // 진행 · 취소 · 회사 고르기 · 실패는 하단 바 위 말풍선(stella 말풍선 모양)이 말한다
     expect(appSource).toContain('class="stella-say agent-say"');
     expect(appSource).toMatch(/<button v-if="agentBusy" type="button" class="stella-retry" @click="cancelAgent">취소<\/button>/);
@@ -164,8 +164,10 @@ describe("선택 창과 하단 바", () => {
 
   it("비교하기는 하단 바 아이콘이고 공시 표를 2장 이상 골랐을 때만 켜진다", () => {
     expect(appSource).toContain("const canCompare = computed(() => pickedTables.value.length >= 2);");
-    expect(appSource).toMatch(/class="dock-compare" :data-tip="canCompare \? '비교하기' : '공시 표 카드를 2장 이상 고르면 비교할 수 있어요'"/);
-    expect(appSource).toMatch(/:aria-disabled="canCompare \? undefined : 'true'" @click="canCompare && makeTable\(\)"/);
+    expect(appSource).toContain(`class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"`);
+    expect(appSource).toContain(`:aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')"`);
+    // 누를 수 없으면 실행하지 않고 이유를 말풍선으로 알린다(단축키 C와 같다)
+    expect(appSource).toContain(`if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }`);
     expect(css("domains/canvas.css")).toMatch(/\.dockbar button\[aria-disabled="true"\] \{\s*color: var\(--text-placeholder\);/);
     // 아이콘: 나란히 놓인 카드 두 장(두 카드를 나란히 견준다)
     expect(appSource).toContain('<rect x="2.75" y="4" width="6" height="12" rx="1.5" /><rect x="11.25" y="4" width="6" height="12" rx="1.5" />');
