@@ -92,25 +92,28 @@ export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" |
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /**
- * 사람 색 = 도장 색(#737). stella 도장 7색 그룹이 곧 협업자 색이라, 내 커서 · 아바타 · 따라가기 테두리와
- * 내가 찍는 도장(#245, 같은 색 그룹만 고름)이 같은 색이다. `stamps`는 그 색으로 찍히는 도장 종류(원본 파일 이름의 종류).
- * 흰 글자를 얹으므로 흰색 대비 4.5:1 이상을 기본으로, 원본 도장 중 대비가 모자란 분홍 · 초록은 명도만 낮추고
- * 금색(아이디어)은 어둡게 하면 탁해져 하늘색으로 바꿔 도장 이미지를 이 색으로 다시 칠했다(번짐 · 질감은 그대로).
- * 주황은 밝은 원본 도장 색이 더 예쁘다는 결정으로 원본 그대로 둔다(흰색 대비 3.1:1, 예외).
- * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록, 비슷한 색(빨강 · 분홍 · 주황, 파랑 · 하늘)을 서로 떼어 둔다.
+ * 사람 색 = 도장 색 = 캐릭터(#737). 색마다 stella 캐릭터 하나와 그 캐릭터의 도장 5종을 묶는다.
+ * 내 커서 · 아바타 · 따라가기 테두리와 내가 찍는 도장(#245, 내 묶음만 고름)이 같은 색 · 같은 캐릭터라,
+ * 캔버스에 남은 도장만 보고도 누가 남겼는지 알 수 있다.
+ * - `character`: 도장 원본(`stella-stamps`)의 캐릭터. 원본은 캐릭터 3명씩 두 묶음이 서로 다른 도장 5종을 갖는다
+ *   (펭귄 · 코끼리 · 여우 = 최고예요 · 별로예요 · 검토 요청 · 확인 완료 · 아이디어, 당근 · 토끼 · 호랑이 = 좋아요 · 중요 · 주목 · 수정 필요 · 고마워요).
+ * - `stamps`: 그 캐릭터의 도장 종류(원본 파일 이름의 종류). 도장 이미지는 이 색으로 다시 칠해 둔다(번짐 · 질감은 그대로).
+ * 흰 글자를 얹으므로 흰색 대비 4.5:1 이상이 기본이고, 주황만 밝은 원본 도장 색을 그대로 써 3.1:1이다(예외).
+ * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록, 파랑 · 하늘은 떼어 두고 두 캐릭터 묶음을 번갈아 둔다.
  */
+const PICKS = ["best", "meh", "review", "checked", "idea"] as const;
+const CHEERS = ["like", "important", "attention", "fix", "thanks"] as const;
 export const STAMP_COLORS = [
-  { key: "red", name: "빨강", color: "#D82939", stamps: ["best", "important"] },
-  { key: "blue", name: "파랑", color: "#1D5ED0", stamps: ["review"] },
-  { key: "orange", name: "주황", color: "#F06818", stamps: ["attention", "fix"] },
-  { key: "purple", name: "보라", color: "#6A4ED2", stamps: ["meh"] },
-  { key: "sky", name: "하늘", color: "#0B7FA3", stamps: ["idea"] },
-  { key: "pink", name: "분홍", color: "#E01D63", stamps: ["like", "thanks"] },
-  { key: "green", name: "초록", color: "#18854C", stamps: ["checked"] },
+  { key: "blue", name: "파랑", color: "#1D5ED0", character: "penguin", characterName: "펭귄", stamps: PICKS },
+  { key: "orange", name: "주황", color: "#F06818", character: "carrot", characterName: "당근", stamps: CHEERS },
+  { key: "purple", name: "보라", color: "#6A4ED2", character: "fox", characterName: "여우", stamps: PICKS },
+  { key: "pink", name: "분홍", color: "#E01D63", character: "rabbit", characterName: "토끼", stamps: CHEERS },
+  { key: "sky", name: "하늘", color: "#0B7FA3", character: "elephant", characterName: "코끼리", stamps: PICKS },
+  { key: "green", name: "초록", color: "#18854C", character: "tiger", characterName: "호랑이", stamps: CHEERS },
 ] as const;
 export type StampColor = (typeof STAMP_COLORS)[number];
 export const COLLABORATOR_COLORS = STAMP_COLORS.map((c) => c.color);
-/** 사용자의 색 그룹(사람 색 = 도장 색 · 쓸 수 있는 도장). 음수 · 소수 ID도 안전하게 돌린다 */
+/** 사용자의 묶음(사람 색 = 도장 색 · 캐릭터 · 쓸 수 있는 도장). 음수 · 소수 ID도 안전하게 돌린다 */
 export const collaboratorTone = (id: number): StampColor =>
   STAMP_COLORS[((Math.trunc(id) % STAMP_COLORS.length) + STAMP_COLORS.length) % STAMP_COLORS.length]!;
 export const collaboratorColor = (id: number) => collaboratorTone(id).color;

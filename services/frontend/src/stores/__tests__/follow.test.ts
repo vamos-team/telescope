@@ -154,14 +154,16 @@ it("협업자 색은 흰 글자 대비 4.5:1 이상(밝은 원본 주황만 3:1 
   expect(collaboratorColor(-3)).toMatch(/^#[0-9A-F]{6}$/);
 });
 
-it("사람 색은 도장 색 그룹과 같고, 도장 10종이 7색에 한 번씩만 들어간다(#737)", () => {
-  expect(STAMP_COLORS).toHaveLength(7);
-  for (let id = 0; id < 14; id++) {
+it("사람 색은 캐릭터 하나와 그 도장 5종 묶음이고, 6묶음이 원본 도장 30장(캐릭터 6 × 종류 5)과 겹치지 않게 맞는다(#737)", () => {
+  expect(STAMP_COLORS).toHaveLength(6);
+  for (let id = 0; id < 12; id++) {
     expect(collaboratorColor(id)).toBe(collaboratorTone(id).color);
-    expect(collaboratorTone(id)).toBe(STAMP_COLORS[id % 7]);
+    expect(collaboratorTone(id)).toBe(STAMP_COLORS[id % 6]);
   }
-  const kinds = STAMP_COLORS.flatMap((c) => c.stamps);
-  expect(new Set(kinds).size).toBe(kinds.length);
-  expect([...kinds].sort()).toEqual(
+  expect(new Set(STAMP_COLORS.map((c) => c.character)).size).toBe(6);
+  const pairs = STAMP_COLORS.flatMap((c) => c.stamps.map((k) => `${c.character}:${k}`));
+  expect(new Set(pairs).size).toBe(30);
+  for (const c of STAMP_COLORS) expect(c.stamps).toHaveLength(5);
+  expect([...new Set(STAMP_COLORS.flatMap((c) => c.stamps))].sort()).toEqual(
     ["attention", "best", "checked", "fix", "idea", "important", "like", "meh", "review", "thanks"]);
 });

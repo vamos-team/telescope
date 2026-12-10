@@ -76,7 +76,7 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
       </div>
     </section>
 
-    <div class="who"><span class="av tone" data-me="true" :style="{ '--c': myTone.color }" :title="`내 색(도장 색): ${myTone.name}`">{{ cv.user!.name[0] }}</span>
+    <div class="who"><span class="av tone" data-me="true" :style="{ '--c': myTone.color }" :title="`내 색 · 도장: ${myTone.name} ${myTone.characterName}`">{{ cv.user!.name[0] }}</span>
       <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small></div>
       <button class="ibtn" :aria-pressed="infoOpen" aria-label="캔버스 및 사용자 정보" title="캔버스 및 사용자 정보" @click="emit('info')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg>
