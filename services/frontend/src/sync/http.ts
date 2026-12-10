@@ -325,9 +325,10 @@ export async function listDocuments(query: { kind?: Doc["kind"][]; company?: str
   return (xs ?? []).map((x) => ({ doc: toDoc(x.doc), why: x.why ?? "" }));
 }
 
-/** 뉴스 실시간 검색 카드(#694, backend api-spec 7.3). 저장 안 됨. `item`은 네이버 원본 항목으로 고르기에 그대로 보낸다 */
+/** 뉴스 실시간 검색 카드(#694, backend api-spec 7.3). 저장 안 됨. `item`은 네이버 원본 항목으로 고르기에 그대로 보낸다.
+ *  `img`는 언론사 원문 썸네일(#734 요청, 적재 뉴스 `img`와 같은 값). 아직 서버가 싣지 않아 없거나 null일 수 있다 */
 export interface LiveNews { id: string; kind: "news"; company: string; title: string; publisher: string; date: string;
-  publishedAt: string | null; summary: string; url: string; item: Record<string, unknown> }
+  publishedAt: string | null; summary: string; url: string; img?: string | null; item: Record<string, unknown> }
 export interface LiveNewsPin { articleId: string; note: string }
 /** 뉴스 실시간 검색 정렬(#733·#734): date(최신순, 기본) · sim(관련도순, 과거 기사 찾기). */
 export type LiveNewsSort = "date" | "sim";

@@ -29,7 +29,7 @@ watch(() => props.auto, (a) => void autoSearch(a), { immediate: true });
 
 // 카드 모양은 적재된 뉴스와 같게(NewsCard). 서버는 가짜 모드에서도 회사를 채워 주지만(#693), 비어 오면 서버가 정한 회사로 채운다
 const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.company || shown.value!.company || "", title: x.title, publisher: x.publisher,
-  date: x.date, summary: x.summary, figures: [], url: x.url, tags: [] });
+  date: x.date, summary: x.summary, figures: [], url: x.url, tags: [], img: x.img ?? undefined });
 </script>
 
 <template>
