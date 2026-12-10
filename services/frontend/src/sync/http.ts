@@ -329,9 +329,12 @@ export async function listDocuments(query: { kind?: Doc["kind"][]; company?: str
 export interface LiveNews { id: string; kind: "news"; company: string; title: string; publisher: string; date: string;
   publishedAt: string | null; summary: string; url: string; item: Record<string, unknown> }
 export interface LiveNewsPin { articleId: string; note: string }
-/** GET /news/live?company=&q=: 네이버 뉴스 실시간 검색(최신순 최대 30건, 같은 검색은 서버가 60초 캐시). */
-export async function searchLiveNews(company: string, q: string, signal?: AbortSignal): Promise<LiveNews[]> {
+/** 뉴스 실시간 검색 정렬(#733·#734): date(최신순, 기본) · sim(관련도순, 과거 기사 찾기). */
+export type LiveNewsSort = "date" | "sim";
+/** GET /news/live?company=&q=&sort=: 네이버 뉴스 실시간 검색(최대 30건, 같은 검색은 서버가 60초 캐시). sort=sim은 관련도순으로 과거 기사까지 찾는다(#733). */
+export async function searchLiveNews(company: string, q: string, sort: LiveNewsSort = "date", signal?: AbortSignal): Promise<LiveNews[]> {
   const params = new URLSearchParams({ company, q });
+  if (sort !== "date") params.set("sort", sort);  // 기본값은 보내지 않는다(서버 기본과 같음)
   return (await call<{ items: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal))?.items ?? [];
 }
 /** POST /news/live/pins: 기사 고르기(202). 다음 데이터 적재 뒤 `articleId`(= 카드 id) 문서로 열린다. */

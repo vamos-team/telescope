@@ -71,7 +71,7 @@ import { displayQuarter, quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { loadPanelSpecs } from "./local/dashboard";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, pinLiveNews, searchFilings, searchLiveNews, type DocUnit, type DocUnitText, type LiveNews, type LiveNewsPin, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, pinLiveNews, searchFilings, searchLiveNews, type DocUnit, type DocUnitText, type LiveNews, type LiveNewsPin, type LiveNewsSort, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
@@ -396,14 +396,17 @@ const mockKey = (url: string) => [0x811c9dc5, 0x01000193].map((seed) => {
   return (h >>> 0).toString(16).padStart(8, "0");
 }).join("");
 const mockError = (message: string) => new SyncError(400, "C001", null, message);
-function mockLiveNews(company: string, q: string): LiveNews[] {
+function mockLiveNews(company: string, q: string, sort: LiveNewsSort = "date"): LiveNews[] {
   const s = q.trim();
   if (!s || [...s].length > LIVE_NEWS_QUERY_MAX) throw mockError(`검색어는 1~${LIVE_NEWS_QUERY_MAX}자로 입력해 주세요.`);
   const today = new Date().toISOString().slice(0, 10);
+  // 관련도순(sim)은 과거 기사까지 찾는 용도라 예시도 지난 발행일을 섞는다(기준 시점 이후 표시·과거 기사 확인용). 최신순(date)은 오늘로 둔다
+  const dateOf = (n: number) => sort === "sim" ? `${2025 + (n - 1)}-0${n}-15` : today;
   return [1, 2].map((n) => {
-    const url = `https://news.example/${encodeURIComponent(company)}/${n}?q=${encodeURIComponent(s)}`;
+    const url = `https://news.example/${encodeURIComponent(company)}/${n}?q=${encodeURIComponent(s)}&sort=${sort}`;
     const title = `${s} 관련 예시 기사 ${n}`;
-    return { id: `news:${mockKey(url)}`, kind: "news", company, title, publisher: "예시 언론사", date: today, publishedAt: null,
+    const date = dateOf(n);
+    return { id: `news:${mockKey(url)}`, kind: "news", company, title, publisher: "예시 언론사", date, publishedAt: `${date}T09:00:00`,
       summary: "로컬 예시 결과입니다. 실제 네이버 검색이 아닙니다.", url, item: { title, originallink: url } };
   });
 }
@@ -446,7 +449,7 @@ export const api = {
       capped: xs.some((x) => x.length >= NEWS_LIST_LIMIT),
     })),
   // 뉴스 실시간 검색 · 기사 고르기(#694). 결과는 저장되지 않고 적재 전에는 문서로 열리지 않는다(404 C002)
-  liveNews: (company: string, q: string) => FILING_SYNC_MODE === "server" ? searchLiveNews(company, q.trim()) : p(() => mockLiveNews(company, q)),
+  liveNews: (company: string, q: string, sort: LiveNewsSort = "date") => FILING_SYNC_MODE === "server" ? searchLiveNews(company, q.trim(), sort) : p(() => mockLiveNews(company, q, sort)),
   pinNews: (company: string, query: string, item: Record<string, unknown>) =>
     FILING_SYNC_MODE === "server" ? pinLiveNews(company, query, item) : p(() => mockPin(item)),
   tagName: local.tagName,

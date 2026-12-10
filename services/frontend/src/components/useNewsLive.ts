@@ -1,7 +1,7 @@
 // 뉴스 실시간 검색 · 기사 고르기 상태(#694, NewsLive.vue). 화면 없이 테스트할 수 있게 따로 둔다.
 import { ref, watch } from "vue";
 import { api, companyLabel, liveNewsError, LIVE_NEWS_COMPANIES } from "../api";
-import type { LiveNews } from "../sync/http";
+import type { LiveNews, LiveNewsSort } from "../sync/http";
 
 /** 캔버스 회사 중 실시간 검색이 받는 첫 회사(없으면 SKT). */
 export const liveDefaultCompany = (companies: string[]) =>
@@ -14,8 +14,10 @@ export function useNewsLive(companies: () => string[]) {
   watch(() => liveDefaultCompany(companies()), (c) => { if (!chosen) company.value = c; });
   const choose = (c: string) => { chosen = true; company.value = c; };
   const q = ref("");
-  // 지금 보이는 결과의 회사 · 검색어: 고르기는 입력창이 아니라 이 값으로 보낸다
-  const shown = ref<{ company: string; q: string; items: LiveNews[] } | null>(null);
+  // 정렬(#734): 최신순(date, 기본) · 관련도순(sim, 과거 기사). 바꾸면 보이는 결과를 같은 회사·검색어로 다시 검색한다
+  const sort = ref<LiveNewsSort>("date");
+  // 지금 보이는 결과의 회사 · 검색어 · 정렬: 고르기는 입력창이 아니라 이 값으로 보낸다
+  const shown = ref<{ company: string; q: string; sort: LiveNewsSort; items: LiveNews[] } | null>(null);
   const st = ref<"" | "loading">(""), err = ref("");
   // 고른 기사 ID(= 응답 articleId = 카드 id). 같은 기사를 다시 골라도 같은 ID라 한 번만 표시된다
   const picked = ref(new Set<string>()), pinning = ref(""), note = ref("");
@@ -24,17 +26,24 @@ export function useNewsLive(companies: () => string[]) {
   async function search() {
     const s = q.value.trim();
     if (!s || st.value) return;
-    const id = ++run, co = company.value;
+    const id = ++run, co = company.value, so = sort.value;
     // 지난 고르기 안내는 새 결과 위에 남기지 않는다
     st.value = "loading"; err.value = ""; note.value = "";
     try {
-      const items = await api.liveNews(co, s);
-      if (id === run) shown.value = { company: co, q: s, items };
+      const items = await api.liveNews(co, s, so);
+      if (id === run) shown.value = { company: co, q: s, sort: so, items };
     } catch (e) {
       if (id === run) err.value = liveNewsError(e);
     } finally {
       if (id === run) st.value = "";
     }
+  }
+
+  // 정렬을 바꾸면 보이는 결과가 있을 때만 같은 회사·검색어로 다시 검색한다(검색 전에는 입력만 바꿔 둔다)
+  function chooseSort(s: LiveNewsSort) {
+    if (sort.value === s) return;
+    sort.value = s;
+    if (shown.value) { company.value = shown.value.company; q.value = shown.value.q; void search(); }
   }
 
   async function pin(x: LiveNews) {
@@ -52,5 +61,5 @@ export function useNewsLive(companies: () => string[]) {
     }
   }
 
-  return { company, choose, q, shown, st, err, picked, pinning, note, search, pin };
+  return { company, choose, q, sort, chooseSort, shown, st, err, picked, pinning, note, search, pin };
 }
