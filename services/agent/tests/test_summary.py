@@ -1112,7 +1112,12 @@ def test_eval_counts_every_criterion_and_checks_opinion_leaks():
     mixed = checks["증감이 엇갈리는 두 회사"]
     # 회사 문단 줄에는 회사 이름이 없어(#775) 본문 글이 아니라 결과의 회사·cite(본문에 나온 순서)로 본다
     skt, kt = {"cardId": "c-skt"}, {"cardId": "c-kt"}
-    assert mixed({**ev.EMPTY_SUMMARY, "companies": ["SKT"], "cites": [skt]})["KT 증가를 숨기지 않음"] is False
+    skt, kt = {"cite": "[s]", **skt}, {"cite": "[k]", **kt}
+    assert mixed({**ev.EMPTY_SUMMARY, "body": "값 [s]", "companies": ["SKT"], "cites": [skt]})["KT 증가를 숨기지 않음"] is False
+    # KT가 비교 문단에만 나오면(companies에는 있다) 숨긴 것이다. KT cite만 단 문단이 있어야 한다
+    both = {**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [skt, kt]}
+    assert mixed({**both, "body": "값 [s]\n\n차이 [s] [k]"})["KT 증가를 숨기지 않음"] is False
+    assert mixed({**both, "body": "값 [s]\n\n값 [k]\n값 [k]\n\n차이 [s] [k]"})["KT 증가를 숨기지 않음"] is True
     assert mixed({**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [kt, skt]})["회사 순서 SKT → KT"] is False
     assert mixed({**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [skt, kt]})["회사 순서 SKT → KT"] is True
 
@@ -1484,3 +1489,12 @@ def test_company_paragraph_lines_without_company_name_pass_the_same_checks():
     assert result["meta"]["blankedSentences"] == 2
     assert result["summary"]["companies"] == ["KT", "SKT"] and result["summary"]["title"].startswith("SKT·KT")
     assert "tables" not in result["summary"]
+
+
+def test_bullet_symbols_are_stripped_from_body_lines():
+    """리뷰: 줄 앞의 글머리 기호(•, ·)도 목록 기호처럼 지운다(화면이 글머리 기호를 그린다)."""
+    body = f"• 2025년 4분기 감가상각비 590.7억원 [{SKT}#r5c0]\n· 2024년 4분기 감가상각비 620.0억원 [{SKT}#r5c1]"
+    result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
+                           llm=lambda m, s: _draft(body=body))
+    assert result["summary"]["body"] == (f"2025년 4분기 감가상각비 590.7억원 [{SKT}#r5c0]\n"
+                                         f"2024년 4분기 감가상각비 620.0억원 [{SKT}#r5c1]")
