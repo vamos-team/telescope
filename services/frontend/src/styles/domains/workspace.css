@@ -488,12 +488,13 @@
   width: auto;
 }
 
-/* 쉬는 입력창(결과를 말하는 동안 비어 있을 때): 흐리게, 올리거나 포커스가 가면 바로 또렷하게 */
+/* 쉬는 입력창(결과를 말하는 동안 비어 있을 때): 흐리게만 하고 막지는 않는다. 올리면 또렷해지고, 글을 쓰면 결과가 걷히며 깨어난다.
+ * 결과가 뜨면 포커스가 입력창으로 돌아오므로 포커스로는 깨우지 않는다(그러면 결과 직후에 쉬지 못함) */
 .prompt-row > .cpbar-wrap {
   transition: opacity var(--dur-base) var(--ease-standard);
 }
 
-.prompt-row.rest > .cpbar-wrap:not(:hover):not(:focus-within) {
+.prompt-row.rest > .cpbar-wrap:not(:hover) {
   opacity: 0.45;
 }
 
@@ -601,7 +602,7 @@
 .stella-say p {
   margin: 0;
   font-size: var(--text-base);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);  /* 말풍선 제목: 굵기는 한 단계 낮추고 제목색으로 위계를 준다 */
   line-height: var(--leading-snug);
   color: var(--text-strong);
   overflow-wrap: anywhere;
@@ -613,28 +614,142 @@
   color: var(--text-caption);
 }
 
-/* 연결 이유: 여러 줄이라 왼쪽 정렬 · 한 단계 큰 글씨 · 넉넉한 줄 간격으로 읽기 쉽게. 카드 이름은 진하게, 이유는 보통 굵기 */
-.stella-say ul {
-  justify-self: stretch;
-  margin: var(--space-1) 0 0;
-  padding: var(--space-2) 0 0;
-  border-top: 1px solid var(--border-default);
-  list-style: none;
-  display: grid;
-  gap: var(--space-1-5);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  color: var(--text-secondary);
+/* 결과 말풍선(.list): 제목 줄(완료 표시 · 제목 · 기준일 배지) → 연결 목록 → [이유 보기]. 목록이 있어 왼쪽 정렬로 읽는다.
+ * 위계는 굵기보다 색 · 크기로: 제목 세미볼드 제목색, 보조 줄 캡션, 연결은 출발(보조색) → 도착(본문색 미디엄), 이유는 캡션 보통 굵기 */
+.stella-say.list {
+  justify-items: stretch;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4) var(--space-2);
   text-align: left;
 }
 
-.stella-say li b {
-  display: block;
-  font-weight: var(--weight-semibold);
+/* 제목 줄: 평소엔 가운데, 결과(.list)면 [완료 표시 · 제목 ········ 기준일 배지] */
+.stella-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.stella-say.list .stella-head {
+  justify-content: flex-start;
+}
+
+.stella-say.list .stella-head p {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 완료 표시: 옅은 브랜드 원 + 체크(브랜드 글자색) */
+.stella-done {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--brand-primary-weak);
+  fill: none;
+  stroke: var(--brand-primary-text);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 기준일 배지: 옅은 브랜드 바탕 알약 + 달력 아이콘 */
+.stella-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 var(--space-2) 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--brand-primary-weak);
+  color: var(--brand-primary-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stella-meta svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.stella-links {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-1) var(--space-2-5);
+  list-style: none;
+  display: grid;
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+}
+
+.stella-links li {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-1-5) 0;
+}
+
+.stella-links li + li {
+  border-top: 1px solid var(--border-default);
+}
+
+.stella-links .lk {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.stella-links .lk-from,
+.stella-links .lk-to {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stella-links .lk-from {
+  flex: 0 1 auto;
+  color: var(--text-secondary);
+}
+
+.stella-links .lk-to {
+  flex: 0 1 auto;
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
 
-/* [연결 이유 n개 보기 / 접기]: 말풍선 안 글자 버튼(테두리 없이, 올리면 옅은 바탕) */
+.stella-links .lk-arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--brand-primary);  /* 연결 흐름이 눈에 들어오게 화살표만 브랜드색 */
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.stella-links .lk-why {
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text-caption);
+}
+
+.stella-say.list .stella-more {
+  justify-self: end;
+  margin-top: var(--space-1);
+}
+
+/* [이유 보기 / 이유 접기]: 말풍선 안 글자 버튼(테두리 없이, 올리면 옅은 바탕) */
 .stella-more {
   display: inline-flex;
   align-items: center;

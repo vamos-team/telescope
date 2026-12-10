@@ -104,14 +104,24 @@ describe("세로 툴바 (#738)", () => {
     expect(appSource).toContain("watch(dockShown, () => nextTick(measureStella));");
   });
 
-  it("결과 말풍선의 연결 이유는 접어 두고 [연결 이유 n개 보기]로 펼치며, 새 말이 오면 다시 접는다", () => {
-    expect(appSource).toContain('<ul v-show="sayMore" id="stella-lines">');
+  it("결과 말풍선: 제목 → 기준일 → 연결 목록(출발 → 도착, 앞 3개) → [이유 보기]로 이유와 나머지를 펼치고, 새 말이 오면 다시 접는다", () => {
+    expect(appSource).toContain('<svg v-if="stella.tone === \'info\'" class="stella-done"');
+    expect(appSource).toMatch(/<small v-if="stella\.meta" class="stella-meta"><svg[\s\S]*?<\/svg>\{\{ stella\.meta \}\}<\/small>/);
+    expect(appSource).toContain('<ul id="stella-lines" class="stella-links">');
+    expect(appSource).toContain('<span v-if="sayMore" class="lk-why">{{ l.reason }}</span>');
+    expect(appSource).toContain("const sayLines = computed(() => { const l = stella.value.lines ?? []; return sayMore.value ? l : l.slice(0, SAY_LINES); });");
     expect(appSource).toContain(':aria-expanded="sayMore" aria-controls="stella-lines" @click="sayMore = !sayMore"');
     expect(appSource).toContain("watch(() => stella.value.text, () => { sayMore.value = false; });");
+    // 기준일은 제목 문장에서 떼어 보조 줄로
+    expect(appSource).toContain("...(plan.asOfDate ? { meta: `기준 ${plan.asOfDate}` } : {})");
     // stella 계산값이 aiNoteDue를 읽으므로 그 선언 뒤에 둬야 한다(앞에 두면 setup에서 초기화 전 접근 오류)
     expect(appSource.indexOf("const sayMore = ref(false);")).toBeGreaterThan(appSource.indexOf("const aiNoteDue = ref("));
     const w = css("workspace.css");
-    expect(w).toMatch(/\.stella-say ul \{[^}]*font-size: var\(--text-sm\);[^}]*text-align: left;/);
+    expect(w).toMatch(/\.stella-say\.list \{[^}]*text-align: left;/);
+    expect(w).toMatch(/\.stella-say p \{[^}]*font-weight: var\(--weight-semibold\);/);
+    // 기준일 배지 · 완료 표시는 옅은 브랜드 바탕 + 브랜드 글자색, 연결 화살표는 브랜드색
+    expect(w).toMatch(/\.stella-meta \{[^}]*background: var\(--brand-primary-weak\);[^}]*color: var\(--brand-primary-text\);/);
+    expect(w).toMatch(/\.stella-links \.lk-arrow \{[^}]*stroke: var\(--brand-primary\);/);
   });
 
   it("stella 말풍선은 입력창과 같은 폭이고, 결과를 말하는 동안 빈 입력창은 흐리게 쉰다", () => {
@@ -119,7 +129,7 @@ describe("세로 툴바 (#738)", () => {
     expect(w).toMatch(/\.prompt-layer \.stella-say \{\s*width: min\(620px, calc\(100% - 120px\)\);/);
     expect(appSource).toContain("const promptResting = computed(() => !!promptResult.value && !promptBusy.value && !promptText.value.trim());");
     expect(appSource).toContain(`<div class="prompt-row" :class="{ rest: promptResting }">`);
-    expect(w).toMatch(/\.prompt-row\.rest > \.cpbar-wrap:not\(:hover\):not\(:focus-within\) \{\s*opacity: 0\.45;/);
+    expect(w).toMatch(/\.prompt-row\.rest > \.cpbar-wrap:not\(:hover\) \{\s*opacity: 0\.45;/);
   });
 
   it("빈 캔버스 안내는 Vue Flow 안에서 도구 패널(z 5) 아래에 깔린다", () => {

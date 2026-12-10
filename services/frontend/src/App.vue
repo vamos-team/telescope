@@ -24,7 +24,7 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, type StellaRecommend } from "./components/stellaPrompt";
+import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, type StellaRecommend, type StellaResult } from "./components/stellaPrompt";
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
@@ -692,7 +692,7 @@ const stellaRec = ref<StellaRecommend>(recommendPrompt());
 let lastRecText = "";
 const promptBar = useTemplateRef<{ focusBox: () => void }>("promptBar");
 const promptFeedback = ref<PromptFeedback | null>(null);
-const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
+const promptResult = ref<StellaResult | null>(null);
 const pendingPromptSave = ref<(ApplyPromptLayoutResult & {
   plan: PromptLayoutPlan;
   retryableFlush: boolean;
@@ -711,6 +711,10 @@ watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false
 // 결과 말풍선의 연결 이유를 펼쳤는지. 새 말이 오면 다시 접는다
 const sayMore = ref(false);
 watch(() => stella.value.text, () => { sayMore.value = false; });
+// 접혀 있을 때는 연결 앞 3개만, 펼치면 전부(이유와 함께)
+const SAY_LINES = 3;
+const sayLines = computed(() => { const l = stella.value.lines ?? []; return sayMore.value ? l : l.slice(0, SAY_LINES); });
+const sayHidden = computed(() => Math.max(0, (stella.value.lines?.length ?? 0) - SAY_LINES));
 // 결과 말풍선이 떠 있고 입력할 것이 없을 때: 빈 입력창이 결과와 같은 무게로 보이지 않게 쉬게 한다
 const promptResting = computed(() => !!promptResult.value && !promptBusy.value && !promptText.value.trim());
 const promptBtn = ref<HTMLButtonElement | null>(null);
@@ -724,7 +728,7 @@ function stopPromptTimer() {
   clearInterval(promptTimer);
   promptTimer = 0;
 }
-function showPromptResult(result: { summary: string; reasons: { label: string; reason: string }[] } | null) {
+function showPromptResult(result: StellaResult | null) {
   promptResult.value = result;
   clearTimeout(promptNoticeTimer);
   // 연결 이유가 없을 때만 자동 닫힘, 연결 이유가 있으면 사용자가 확인 후 직접 닫을 수 있게 유지한다(#528)
@@ -740,16 +744,16 @@ function finalizePromptPlacement(
 ) {
   promptText.value = ""; lastRecText = "";
   pendingPromptSave.value = null;
-  const asOfSuffix = plan.asOfDate ? ` (기준: ${plan.asOfDate})` : "";
+  // 말풍선은 제목(무엇을 했는지) → 보조 줄(기준일) → 연결 목록 순으로 그린다. 기준일은 제목 문장에서 떼어 보조 줄로
   const baseMsg = applied.linkIds.length
-    ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다${asOfSuffix}.`
-    : `카드 ${applied.cardIds.length}장을 자동 배치했습니다${asOfSuffix}.`;
+    ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다.`
+    : `카드 ${applied.cardIds.length}장을 자동 배치했습니다.`;
   const summary = applied.skipped ? `${baseMsg} 일부 ${applied.skipped}건은 불러오지 못해 건너뛰었습니다.` : baseMsg;
-  const reasons = applied.linkReasons.map((r) => ({
-    label: `${cv.cardTitle(r.sourceId)} → ${cv.cardTitle(r.targetId)}`,
-    reason: r.reason,
-  }));
-  showPromptResult({ summary, reasons });
+  const reasons = applied.linkReasons.map((r) => {
+    const from = cv.cardTitle(r.sourceId), to = cv.cardTitle(r.targetId);
+    return { label: `${from} → ${to}`, from, to, reason: r.reason };
+  });
+  showPromptResult({ summary, ...(plan.asOfDate ? { meta: `기준 ${plan.asOfDate}` } : {}), reasons });
   // 정렬은 저장 전에 끝났다(settlePromptPlacement). 여기서는 새 묶음을 화면에 맞춰 보여 주고, 저장 뒤 커진 카드만 살핀다
   const placed = promptPlacedIds(applied);
   setTimeout(() => {
@@ -1884,13 +1888,23 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <SelectionChips v-if="showPicked" :items="pickedItems" @unpick="unpick" />
           <!-- 말풍선: 질문 · 추천 · 진행 · 결과 · 오류를 모두 여기서 말한다. 스크린리더에도 알린다 -->
           <Transition name="ph-swap" mode="out-in">
-            <div id="stella-say" :key="stella.text" class="stella-say" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
-              <p>{{ stella.text }}</p>
-              <!-- 연결 이유는 접어 두고 [연결 이유 n개 보기]로 펼친다: 말풍선이 짧아 세로 툴바 · 고른 카드와 겹치지 않고, 펼치면 왼쪽 정렬로 읽기 쉽게 -->
+            <div id="stella-say" :key="stella.text" class="stella-say" :class="{ list: !!stella.lines }" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
+              <!-- 제목 줄: 결과면 왼쪽에 완료 표시, 오른쪽 끝에 기준일 배지 -->
+              <div class="stella-head">
+                <svg v-if="stella.tone === 'info'" class="stella-done" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 10.2l2.4 2.4 4.6-4.8" /></svg>
+                <p>{{ stella.text }}</p>
+                <small v-if="stella.meta" class="stella-meta"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="12" rx="2.5" /><path d="M3.5 8.5h13M7 3v3M13 3v3" /></svg>{{ stella.meta }}</small>
+              </div>
+              <!-- 결과: 제목 아래 연결 목록(출발 → 도착, 앞 3개), [이유 보기]로 항목마다 이유와 나머지 항목을 펼친다 -->
               <template v-if="stella.lines">
-                <ul v-show="sayMore" id="stella-lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b> {{ l.reason }}</li></ul>
+                <ul id="stella-lines" class="stella-links">
+                  <li v-for="(l, i) in sayLines" :key="i">
+                    <span class="lk"><template v-if="l.from"><span class="lk-from">{{ l.from }}</span><svg class="lk-arrow" viewBox="0 0 20 20" role="img" aria-label="에서"><path d="M4 10h11M11 6l4 4-4 4" /></svg><span class="lk-to">{{ l.to }}</span></template><template v-else>{{ l.label }}</template></span>
+                    <span v-if="sayMore" class="lk-why">{{ l.reason }}</span>
+                  </li>
+                </ul>
                 <button type="button" class="stella-more" :aria-expanded="sayMore" aria-controls="stella-lines" @click="sayMore = !sayMore">
-                  {{ sayMore ? "접기" : `연결 이유 ${stella.lines.length}개 보기` }}<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
+                  {{ sayMore ? "이유 접기" : sayHidden > 0 ? `이유 · 나머지 ${sayHidden}개 보기` : "이유 보기" }}<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
                 </button>
               </template>
               <small v-if="stella.sub" :aria-hidden="promptBusy ? 'true' : undefined">{{ stella.sub }}</small>
@@ -1900,7 +1914,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             </div>
           </Transition>
           <!-- stella는 입력창 왼쪽에 나란히, 닫기 ×는 입력창 밖 오른쪽에 둔다 -->
-          <!-- 결과를 말하는 동안 입력창이 비어 있으면 흐리게 쉰다(올리거나 포커스가 가면 바로 또렷하게) -->
+          <!-- 결과를 말하는 동안 입력창이 비어 있으면 흐리게 쉰다(올리면 또렷, 글을 쓰면 결과가 걷히며 깨어남. 입력은 늘 가능) -->
           <div class="prompt-row" :class="{ rest: promptResting }">
             <img class="prompt-star" :class="{ busy: promptBusy }" :src="stellaImg" alt="" draggable="false" />
             <CanvasPromptBar

@@ -33,6 +33,8 @@ describe("말풍선의 말", () => {
     expect(stellaSay({ ...base, feedback: { kind: "error", text: "저장 실패" }, retryLabel: "다시 저장" }).retry).toBe("다시 저장");
     expect(stellaSay({ ...base, feedback: { kind: "empty", text: "자료를 찾지 못했습니다." } })).toEqual({ tone: "warn", text: "자료를 찾지 못했습니다.", retry: undefined });
     expect(stellaSay({ ...base, result })).toEqual({ tone: "info", text: "카드 3장을 자동 배치했습니다.", lines: result.reasons });
+    // 기준일 등 보조 줄은 제목과 따로 넘긴다
+    expect(stellaSay({ ...base, result: { ...result, meta: "기준 2026-05-15" } }).meta).toBe("기준 2026-05-15");
     expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", feedback: { kind: "error", text: "x" }, result }).tone).toBe("busy");
   });
 });
@@ -101,7 +103,7 @@ describe("입력창 동작", () => {
   });
 
   it("stella는 말풍선으로 말하고 진행 · 결과 토스트를 따로 띄우지 않는다", () => {
-    expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
+    expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :class="\{ list: !!stella\.lines \}" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
     expect(appSource).not.toMatch(/v-else-if="promptResult"|ph-ask|promptAsk/);
     // 위에서부터 고른 카드 목록 → 말풍선(가운데) → [stella · 입력창 · 닫기]
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'));
