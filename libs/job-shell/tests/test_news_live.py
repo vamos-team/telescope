@@ -21,7 +21,7 @@ class NaverNewsError(Exception):
 @pytest.fixture
 def fake_collectors(monkeypatch):
     """`collectors.naver_news`·`collectors.news_live`·`parsers.news`를 가짜로 끼운다. 호출 기록과 동작을 바꿀 수 있다."""
-    state = {"creds": ("id", "key"), "search_error": None, "pin_error": None, "calls": []}
+    state = {"creds": ("id", "key"), "search_error": None, "pin_error": None, "calls": [], "dates": ["2026-12-09"]}
 
     naver_news = types.ModuleType("collectors.naver_news")
     naver_news.NaverNewsError = NaverNewsError
@@ -29,13 +29,14 @@ def fake_collectors(monkeypatch):
 
     news_live = types.ModuleType("collectors.news_live")
 
-    def search(query, corp_code=None, display=30):
-        state["calls"].append(("search", query, corp_code, display))
+    def search(query, corp_code=None, display=30, sort="date"):
+        state["calls"].append(("search", query, corp_code, display, sort))
         if state["search_error"]:
             raise state["search_error"]
-        return [{"id": "news:0123456789abcdef", "kind": "news", "company": "SKT", "title": "기사", "publisher": "언론사",
-                 "date": "2026-12-09", "publishedAt": "2026-12-09T09:00:00+09:00", "summary": "요약", "figures": [],
-                 "url": "https://news.example/1", "tags": [], "raw": {"title": "기사", "originallink": "https://news.example/1"}}]
+        return [{"id": f"news:{n:016x}", "kind": "news", "company": "SKT", "title": f"기사 {n}", "publisher": "언론사",
+                 "date": day, "publishedAt": None, "summary": "요약", "figures": [],
+                 "url": f"https://news.example/{n}", "tags": [], "raw": {"title": f"기사 {n}", "originallink": f"https://news.example/{n}"}}
+                for n, day in enumerate(state["dates"])]
 
     def pin(item, corp_code, query="", *, raw_dir):
         state["calls"].append(("pin", item, corp_code, query, str(raw_dir)))
@@ -62,9 +63,27 @@ def test_live_search_returns_cards_with_the_naver_item_for_pinning(make_client, 
 
     assert res.status_code == 200
     item = res.json()["items"][0]
-    assert item["id"] == "news:0123456789abcdef" and item["kind"] == "news"
-    assert "raw" not in item and item["item"] == {"title": "기사", "originallink": "https://news.example/1"}
-    assert fake_collectors["calls"] == [("search", "요금 인하", "00159023", 30)]
+    assert item["id"] == "news:0000000000000000" and item["kind"] == "news"
+    assert "raw" not in item and item["item"] == {"title": "기사 0", "originallink": "https://news.example/0"}
+    assert fake_collectors["calls"] == [("search", "요금 인하", "00159023", 30, "date")]  # 정렬 기본은 최신순
+
+
+def test_live_search_passes_the_sort_and_keeps_only_articles_on_or_before_the_as_of_date(make_client, fake_collectors):
+    client = make_client(lambda ctx, payload: {})
+    fake_collectors["dates"] = ["2025-04-22", "2025-06-30", "2025-07-01", "", "날짜 아님"]
+
+    res = client.post(f"{NEWS}/live-search", json={"query": "유심 해킹", "corpCode": "00159023", "sort": "sim",
+                                                   "asOfDate": "2025-06-30"}, headers=HEADERS)
+
+    assert res.status_code == 200
+    # 기준 시점 당일까지만, 발행일을 알 수 없는 기사는 뺀다
+    assert [i["date"] for i in res.json()["items"]] == ["2025-04-22", "2025-06-30"]
+    assert fake_collectors["calls"] == [("search", "유심 해킹", "00159023", 30, "sim")]
+
+    # 기준 시점이 없으면(사용자 실시간 검색) 거르지 않는다
+    res = client.post(f"{NEWS}/live-search", json={"query": "유심 해킹", "corpCode": "00159023", "sort": "sim"},
+                      headers=HEADERS)
+    assert len(res.json()["items"]) == 5
 
 
 @pytest.mark.parametrize("body", [
@@ -72,6 +91,8 @@ def test_live_search_returns_cards_with_the_naver_item_for_pinning(make_client, 
     {"query": "가" * 101, "corpCode": "00159023"},
     {"query": "요금", "corpCode": "SKT"},
     {"query": "요금", "corpCode": "00159023", "display": 51},
+    {"query": "요금", "corpCode": "00159023", "sort": "relevance"},
+    {"query": "요금", "corpCode": "00159023", "asOfDate": "2025-13-01"},
 ])
 def test_invalid_live_search_requests_are_rejected(make_client, fake_collectors, body):
     client = make_client(lambda ctx, payload: {})
