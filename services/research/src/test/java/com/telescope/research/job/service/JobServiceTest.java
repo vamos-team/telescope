@@ -262,14 +262,29 @@ class JobServiceTest {
     }
 
     @Test
-    void Kafka_작업은_주기_갱신이_오래됐다고_실패시키지_않는다() {
+    void 진행_중인_Kafka_작업은_주기_갱신이_끝내지_않고_ai에도_묻지_않는다() {
         Job job = jobService.create(JobType.CARD_PLAN);
+        jobService.applyStatusEvent(job.getId(), "a1", JobStatus.RUNNING, null, null, utc(NOW), null);   // RUNNING = 진행 중
 
-        // staleAfter를 0으로 줘도(바로 만료 대상) Kafka 작업은 미응답으로 쌓이지 않아 끝나지 않는다
+        // staleAfter를 0으로 줘도 RUNNING인 Kafka 작업은 답한 것으로 보아 끝내지 않는다
         jobService.reconcileUnfinished(10, Duration.ZERO);
         jobService.reconcileUnfinished(10, Duration.ZERO);
 
-        assertThat(jobRepository.findById(job.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.QUEUED);
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+        assertThat(aiClient.calls.get()).isZero();   // Kafka 작업은 HTTP로 묻지 않는다
+    }
+
+    @Test
+    void QUEUED인_채_RUNNING이_오지_않는_Kafka_작업은_staleAfter_뒤_끝낸다() {
+        Job job = jobService.create(JobType.CARD_PLAN);   // QUEUED, RUNNING 안 옴(소비자 멈춤 등)
+
+        jobService.reconcileUnfinished(10, Duration.ofMinutes(30));   // 처음 닿지 못한 시각 기록
+        clock.advance(Duration.ofMinutes(31));
+        jobService.reconcileUnfinished(10, Duration.ofMinutes(30));   // staleAfter 지남 → 끝냄
+
+        JobResponse done = jobService.getJob(job.getId());
+        assertThat(done.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(done.errorMessage()).isEqualTo(JobService.STALE_MESSAGE);
         assertThat(aiClient.calls.get()).isZero();
     }
 

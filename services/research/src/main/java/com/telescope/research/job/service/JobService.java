@@ -319,9 +319,11 @@ public class JobService {
         Job job = inTx(() -> findOrThrow(jobId));
         if (transports.usesKafka(job.getJobType())) {
             // Kafka 작업은 상태를 Kafka 이벤트(JobStatusListener)로 받는다. HTTP로 묻지 않고 저장된 상태를 돌려준다(#810).
-            // ai 미응답으로 보지 않아(answered=true) 주기 갱신이 잘못 만료시키지 않는다. 멈춘 Kafka 작업 감지(오래 RUNNING이
-            // 오지 않음)의 시간 기준은 뒤 단계에서 정한다.
-            return new Refresh(JobResponse.from(job), true);
+            // 단, QUEUED인 채 RUNNING이 오지 않는 작업은 소비자 중단 등으로 멈춘 것일 수 있어 "미응답"으로 보아(answered=false)
+            // 주기 갱신이 staleAfter 뒤 끝내게 한다(#816, Q7). RUNNING이면 진행 중이라 답한 것으로 본다(job-shell 시간 상한이
+            // 끝내고 그 FAILED 상태를 보낸다).
+            boolean answered = job.getStatus() != JobStatus.QUEUED;
+            return new Refresh(JobResponse.from(job), answered);
         }
         if (job.awaitsResend()) {
             // 접수됐는지 모르는 분석·질문 생성: 저장한 요청을 다시 보낸다(#64)
