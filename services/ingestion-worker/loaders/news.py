@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import timedelta
+import re
+from datetime import date, timedelta
 from pathlib import Path
 
 from collectors import news_pages
@@ -41,6 +42,10 @@ ARTICLE_COLS = ("article_id", "url", "publisher", "publisher_group", "published_
 SOURCE_COLS = ("article_id", "source", "corp_code", "query", "raw_file", "raw_index", "title_raw", "description_raw",
                "link_raw", "pub_raw", "source_name", "source_url", "collected_at")
 RANK = {"selected": 0, "naver": 1, "seed": 2}
+# 고른 기사 원본 폴더(collectors/news_live.py SELECTED_SOURCE)와 그 파일 이름인 기사 ID(주소 키, sha256 앞 16자)
+SELECTED_DIR = "news_selected"
+_ARTICLE_ID = re.compile(r"^[0-9a-f]{16}$")
+MAX_SELECTED = 50
 SOURCE_KEY = ("article_id", "source", "corp_code", "query", "link_raw", "title_raw", "pub_raw")
 
 
@@ -171,3 +176,54 @@ def load(db_path: str | Path, raw_dir: Path, corp_codes: list[str] | None = None
         raise
     finally:
         con.close()
+
+
+def selected_articles(raw_dir: Path, article_ids: list[str], as_of: date | None = None) -> tuple[list[dict], list[str]]:
+    """고른 기사(`news_selected/{기사 ID}.json`) 원본으로 판의 기사와 같은 칸을 만든다(#758). 적재 전 기사를 바로 읽을 때 쓴다.
+
+    발행일은 `articles()`와 같은 규칙이다: 원문 페이지에서 읽은 발행 시각, 없으면 고른 원본의 네이버 `pubDate`(KST 날짜).
+    적재는 같은 기사가 여러 출처로 와도 고른 원본을 1순위로 쓰므로 적재 전후로 발행일이 같다. 본문은 원문 페이지에서 읽는다.
+    돌려주는 값: (기사들, 못 찾은 ID들). 고른 적 없는 ID·모양이 틀린 ID·발행일을 알 수 없는 기사·`as_of`보다 뒤인 기사는 못 찾은 것이다.
+    칸 이름은 retrieval `get_news_articles`와 같다(snake_case).
+    """
+    raw_dir = Path(raw_dir)
+    ids = list(dict.fromkeys(i.strip() for i in article_ids if isinstance(i, str) and i.strip()))[:MAX_SELECTED]
+    found: list[dict] = []
+    missing: list[str] = []
+    for aid in ids:
+        article = _selected_article(raw_dir, aid) if _ARTICLE_ID.fullmatch(aid) else None
+        if article is None or (as_of is not None and article["published_date"] > as_of.isoformat()):
+            missing.append(aid)
+        else:
+            found.append(article)
+    return found, missing
+
+
+def _selected_article(raw_dir: Path, aid: str) -> dict | None:
+    """고른 기사 하나. 파일이 없거나 읽지 못하거나 목록 밖 언론사이거나 발행일을 알 수 없으면 None."""
+    rel = f"{SELECTED_DIR}/{aid}.json"
+    path = raw_dir / rel
+    if not path.is_file():
+        return None
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        item = parse.selected_item(rec, rel)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        log.warning("고른 기사 원본을 읽지 못함: %s", rel)
+        return None
+    url = item.get("url") or ""
+    pub = parse.publisher_for_url(url) or parse.item_publisher(item)
+    if not url or pub is None:
+        return None
+    _, page, _ = _page(raw_dir, url)
+    when = page.get("published_at") or item.get("published_at")
+    if when is None:
+        return None
+    return {
+        "article_id": aid, "title": item.get("title") or page.get("page_title") or "", "publisher": pub["name"],
+        "published_date": when.astimezone(parse.KST).date().isoformat(), "url": url,
+        "description": item.get("description") or page.get("page_description") or None,
+        "body_text": page.get("body_text") or None,
+        "corp_codes": [item["corp_code"]] if item.get("corp_code") else [],
+        "cite": f"[news:{aid}]", "requested_ids": [aid],
+    }
