@@ -375,9 +375,25 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 
 - `CHROMA_URL`·모델 다운로드·S3 권한·실행 자원은 인프라 확인이 필요하다. 이 이슈의 backend 코드에서 `infra/` 매니페스트는 바꾸지 않는다.
 - 배포는 research에서 V22를 적용하고 경고 저장·조회가 가능한 상태를 먼저 만든 뒤 새 ingestion-worker를 연결한다. 이전 worker 결과의 경고 키가 없어도 research는 처리할 수 있다.
-- `<DATASYNC_DATA_DIR>/raw`(원본·재시도 기록)와 `documents`(파싱·VLM 결과)를 보존해야 다음 실행이 재사용할 수 있다. `/work`가 `emptyDir`인 현재 구성은 파드 재생성 때 사라지므로 PVC 또는 S3 보관·복원 방식을 인프라와 정한다.
+- `<DATASYNC_DATA_DIR>/raw`(원본·재시도 기록)와 `documents`(파싱·VLM 결과)를 보존해야 다음 실행이 재사용할 수 있다. 배포에서는 `/work`가 EFS(`shared-efs` PVC)라 파드 재시작·재생성에도 남는다(`infra/k8s/ingestion-worker.yaml`).
 - 별도 환경에서 만든 DuckDB를 S3에 복사하는 것만으로 research의 `DataVersion`이 등록되지는 않는다. 오늘 전체 적재의 실행 방식과 DuckDB 위치, ChromaDB 대상, `raw`·`documents` 위치를 확인한 뒤 정상 배치로 이어받는 방법을 정한다. 외부 결과 자동 반입 기능은 이번 연결 코드에 포함하지 않는다.
 - 운영 확인은 관리자 수동 실행으로 수집 → DuckDB·문서 적재 → S3 업로드 → 활성 판 전환 → 경고 조회까지 한다. 재처리 비용과 실패 경로는 소량 자료로 먼저 확인한다. 클러스터 확인 전에는 배포 완료로 간주하지 않는다.
+
+### 과거 뉴스 시드 넣기 (#732)
+
+네이버 뉴스 검색은 검색어당 최신 1,000건까지만 주고 기간 인자가 없어, 수집만으로는 최근 2주 정도만 쌓인다. 캔버스 기준 시점(분기 말일) 이전 기사를 쓰려면 과거 시드(JSONL)를 원본 폴더에 **직접 넣어야** 한다. 시드 형식·회사별 건수·기간은 `docs/ai/news-market-loading.md` 2장을 따른다(통신 3사, 2021-01 ~ 2026-08, SK브로드밴드 없음).
+
+- **넣는 위치**: `<DATASYNC_DATA_DIR>/raw/news_seed/*.jsonl`. 적재가 `news_seed/`의 `*.jsonl`을 모두 읽는다(`services/ingestion-worker/collectors/news_pages.py`). 파일 이름은 자유다. 배포에서 `DATASYNC_DATA_DIR=/work`이므로 경로는 `ingestion-worker-0:/work/raw/news_seed/`다.
+- **넣는 방법(배포)**: 시드 파일은 git에 올리지 않으므로(`data/`는 `.gitkeep`만) 운영자가 파드 저장소에 직접 복사한다.
+  ```
+  kubectl exec ingestion-worker-0 -- mkdir -p /work/raw/news_seed
+  kubectl cp <시드>.jsonl ingestion-worker-0:/work/raw/news_seed/<이름>.jsonl
+  # 확인: 줄 수·체크섬이 원본과 같은지
+  kubectl exec ingestion-worker-0 -- sh -c 'wc -l /work/raw/news_seed/*.jsonl; md5sum /work/raw/news_seed/*.jsonl'
+  ```
+- **반영 시점**: 다음 데이터 적재(예약 `DATASYNC_CRON` 또는 관리자 `POST /api/v1/data-sync-runs`)가 시드를 읽어 새 판에 넣는다. 시드 기사는 원문 주소를 찾으려고 제목으로 네이버를 검색하므로, 회사당 배치마다 500건까지만 처리된다. 주소·본문이 다 붙으려면 적재가 2~3번 지나야 한다(`news-market-loading.md` 10장).
+- **확인**: 새 판의 `news.article_source`에서 `seed` 건수와 회사별 발행일 범위를 본다(읽기 전용 조회). 넣기 전에는 `seed` 0건이다.
+- **다시 넣어야 하는 경우**: `/work`는 EFS(`shared-efs` PVC)라 파드 재시작·재생성에도 시드가 남는다. 다시 넣어야 하는 경우는 EFS PVC/볼륨 자체를 지우거나 새로 만들 때(새 클러스터·네임스페이스 등), 또는 `news_seed/` 내용을 지운 때다. 안 넣으면 과거 뉴스가 없는 상태로 돌아간다.
 
 ## 9. 회사 정의 일원화 (#799)
 
