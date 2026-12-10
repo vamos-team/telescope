@@ -62,11 +62,13 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
     <p v-if="noCompany" class="none">회사명을 포함해서 검색하면 더 적절한 기사를 찾아드릴 수 있어요.</p>
     <template v-else-if="shown">
       <div class="news" :aria-busy="st === 'loading'">
-        <NewsCard v-for="x in shown.items" :key="x.id" :doc="asDoc(x)" live :after="afterCutoff(x)" placeholder title="실시간 결과는 고른 뒤 다음 데이터 적재 때 캔버스에 놓을 수 있어요">
-          <button type="button" class="act-btn" :disabled="picked.has(x.id) || !!pinning" :aria-pressed="picked.has(x.id)" @click.stop="pin(x)">
-            <svg v-if="picked.has(x.id)" class="pick-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-            {{ picked.has(x.id) ? "고름" : pinning === x.id ? "고르는 중" : "고르기" }}
-          </button>
+        <!-- 고르기는 카드를 누르면 된다(따로 버튼 없음). 고른 카드는 테두리 -->
+        <NewsCard v-for="x in shown.items" :key="x.id" :doc="asDoc(x)" live :after="afterCutoff(x)"
+          role="button" :tabindex="picked.has(x.id) ? -1 : 0" :aria-pressed="picked.has(x.id)" :aria-disabled="picked.has(x.id) || !!pinning"
+          :aria-label="`${x.title} ${picked.has(x.id) ? '고름' : '고르기'}`"
+          :title="picked.has(x.id) ? '고른 기사예요. 다음 데이터 적재 뒤 캔버스에 놓을 수 있어요' : '눌러서 고르면 다음 데이터 적재 뒤 캔버스에 놓을 수 있어요'"
+          :class="{ picked: picked.has(x.id), pinning: pinning === x.id }"
+          @click="pin(x)" @keydown.enter.prevent="pin(x)" @keydown.space.prevent="pin(x)">
         </NewsCard>
       </div>
       <p v-if="!shown.items.length" class="none">'{{ shown.q }}'에 맞는 {{ shown.company }} 최신 기사가 없습니다.</p>
@@ -76,6 +78,8 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
 
 <style scoped>
 .nlive {
+  /* 바깥 뉴스 격자(.news) 안에 놓여도 한 칸이 아니라 한 줄 전체를 쓴다 */
+  grid-column: 1 / -1;
   display: grid;
   gap: var(--space-2);
   margin-bottom: var(--space-3);
@@ -206,52 +210,20 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
   border-radius: var(--radius-sm);
 }
 
-/* 카드 버튼: [원본] · [고르기]를 오른쪽에 한 묶음으로(공용 규칙은 둘 다 margin-left: auto라 원본이 가운데로 뜬다).
-   원본은 보조라 테두리 없이 글자만, 고르기는 기본 act-btn. 고른 뒤에는 테두리를 걷고 체크 + 진한 글자(상태 표시) */
-/* 실시간 카드는 끌기 · 선택이 없어 카드 hover 회색 배경을 끈다(누를 수 있는 건 버튼뿐) */
-.news :deep(.ncard:hover) {
+/* 누를 수 있음은 hover 때 옅은 테두리로(회색 배경 없음), 고른 카드는 진한 테두리 한 줄. 고른 카드는 더 누를 수 없음 */
+.news :deep(.ncard.live:hover) {
   background: transparent;
+  border-color: var(--border-default);
 }
 
-.news :deep(.nft .act-btn + .act-btn) {
-  margin-left: 0;
+.news :deep(.ncard.live.picked) {
+  border-color: var(--text-strong);
+  cursor: default;
 }
 
-.news :deep(.nft a.act-btn) {
-  padding: 0 var(--space-1-5);
-  border-color: transparent;
-  background: none;
-  color: var(--text-secondary);
-  font-weight: var(--weight-medium);
-}
-
-.news :deep(.nft a.act-btn:hover) {
-  background: none;
-  border-color: transparent;
-  color: var(--text-strong);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.news button.act-btn {
-  gap: var(--space-1);
-}
-
-.news button.act-btn[aria-pressed="true"] {
-  padding: 0 var(--space-1-5);
-  border-color: transparent;
-  background: none;
-  color: var(--text-strong);
-}
-
-.pick-ic {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.news :deep(.ncard.live.pinning) {
+  border-color: var(--border-strong);
+  cursor: progress;
 }
 
 .nlive-msg {

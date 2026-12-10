@@ -62,7 +62,7 @@ export function useNewsLive(companies: () => string[]) {
 
   async function pin(x: LiveNews) {
     const co = shown.value?.company;
-    if (!co || pinning.value) return;
+    if (!co || pinning.value || picked.value.has(x.id)) return;  // 카드 누르기로 고르므로 고른 카드는 다시 보내지 않는다
     pinning.value = x.id; err.value = "";
     try {
       // item은 받은 그대로 보낸다(고치지 않음)

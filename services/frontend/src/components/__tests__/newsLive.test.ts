@@ -1,5 +1,6 @@
 // 뉴스 실시간 검색 정렬(#734, useNewsLive). 로컬 목업: 관련도순(sim)은 과거 발행일, 최신순(date)은 오늘.
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { api } from "../../api";
 import { useNewsLive } from "../useNewsLive";
 
 const flush = () => new Promise((r) => setTimeout(r));
@@ -95,4 +96,17 @@ it("수동 검색은 고른 회사를 보내고 고르기도 그 회사로 보�
   expect(nl.shown.value?.company).toBe("LGU+");
   await nl.pin(nl.shown.value!.items[0]);
   expect(nl.picked.value.size).toBe(1);
+});
+
+it("카드 누르기로 고르므로 이미 고른 기사를 다시 눌러도 다시 보내지 않는다", async () => {
+  const spy = vi.spyOn(api, "pinNews");
+  const nl = useNewsLive(() => ["SKT"]);
+  nl.q.value = "요금";
+  await nl.search();
+  const x = nl.shown.value!.items[0];
+  await nl.pin(x);
+  await nl.pin(x);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(nl.picked.value.has(x.id)).toBe(true);
+  spy.mockRestore();
 });
