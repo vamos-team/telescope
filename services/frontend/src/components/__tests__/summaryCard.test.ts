@@ -500,7 +500,7 @@ describe("근거 알약(#713)", () => {
 });
 
 describe("글머리표의 숫자 강조와 ▲▼(#713)", () => {
-  const show = (text: string, heading: string | null = null) => factParts([{ text }], heading).map((p) => (p.style === "bold" ? `[${p.text}]` : p.text)).join("");
+  const show = (text: string, heading: string | null = null) => factParts([{ text }], heading).map((p) => (p.style === "bold" ? `[${p.text}]` : p.text)).join("").replace(/\u00a0/g, " ");
 
   it("단위가 있는 숫자만 굵게 하고 연도는 두며, 증감 부호는 세모로 바꾼다", () => {
     expect(show("연결 영업수익 282,441.6억원, 2024년 대비 +18,129.6억원, +6.9%")).toBe("연결 영업수익 [282,441.6억원], 2024년 대비 [▲ 18,129.6억원], [▲ 6.9%]");

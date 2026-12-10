@@ -274,7 +274,8 @@ export function factParts(parts: SummaryPart[], heading: string | null): Summary
     for (const m of text.matchAll(AMOUNT_RE)) {
       const [all, sign = "", amount] = m;
       const change = /대비|증감/.test(before + text.slice(0, m.index));
-      const mark = sign === "+" ? "▲ " : /^[-−]$/.test(sign) && change ? "▼ " : sign;
+      // 세모와 숫자가 줄바꿈으로 떨어지지 않게 안 끊기는 공백(\u00a0)으로 잇는다
+      const mark = sign === "+" ? "▲\u00a0" : /^[-−]$/.test(sign) && change ? "▼\u00a0" : sign.replace(" ", "\u00a0");
       if (m.index > last) out.push({ text: text.slice(last, m.index) });
       out.push({ text: mark + amount, style: "bold" });
       last = m.index + all.length;
