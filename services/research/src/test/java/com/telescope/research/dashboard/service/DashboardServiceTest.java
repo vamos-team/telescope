@@ -5,6 +5,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.analysis.dto.AnalysisChartScope;
 import com.telescope.research.analysis.service.AnalysisService;
 import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.dashboard.dto.ChartSpecResponse;
 import com.telescope.research.dashboard.dto.DashboardQuery;
 import com.telescope.research.dashboard.dto.DashboardResponse;
 import com.telescope.research.datasync.entity.DataVersion;
@@ -21,11 +22,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 class DashboardServiceTest {
@@ -143,10 +150,26 @@ class DashboardServiceTest {
         }
         verify(filings, times(2)).search(any());
         verify(retrieval, times(1)).metrics(any(), any(), any(), any(), any());
+        // 준비를 마친 판에서 둘러보기 기본 차트를 한 번씩 받는다(#754)
+        verify(retrieval, times(DashboardWarmer.BROWSE_CHARTS.size())).chart(eq(version), isNull(), any());
 
         when(dataSync.activeVersion()).thenReturn(Optional.empty());
         warmer.warm();
         verify(filings, times(2)).search(any());
+    }
+
+    @Test
+    void 둘러보기_기본_차트는_세_회사의_연간_분기이고_연간_전용은_연간만이다() {
+        assertThat(DashboardWarmer.BROWSE_CHARTS).hasSize(42).doesNotHaveDuplicates()
+                .allSatisfy(r -> {
+                    assertThat(r.analysisId()).isNull();
+                    assertThat(r.basis()).isEqualTo("consolidated");
+                    assertThat(r.unit()).isEqualTo("eok");
+                    if (DashboardWarmer.ANNUAL_ONLY.contains(r.kind())) {
+                        assertThat(r.period()).isEqualTo("y");
+                    }
+                });
+        assertThat(DashboardWarmer.BROWSE_CHARTS).extracting(ChartRequest::company).containsOnly("SKT", "KT", "LGU+");
     }
 
     private RetrievalVersion activate(Long id) {
@@ -174,21 +197,54 @@ class DashboardServiceTest {
     }
 
     @Test
-    void 차트는_저장하지_않고_요청마다_그때의_활성판으로_부른다() {
+    void 둘러보기_차트는_판과_요청_값마다_한_번만_받고_실패는_저장하지_않으며_새_판이면_다시_받는다() {
         ChartRequest request = new ChartRequest("kpis", "SKT", null, null, null);
         RetrievalVersion old = activate(3L);
         when(retrieval.chart(old, null, request)).thenThrow(new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE));
         assertThatThrownBy(() -> service.chart(USER, request)).extracting("errorCode")
                 .isEqualTo(ErrorCode.FINANCIAL_DATA_UNAVAILABLE);
         reset(retrieval);
-        service.chart(USER, request);
-        verify(retrieval).chart(old, null, request);
+        ChartSpecResponse spec = mock(ChartSpecResponse.class);
+        when(retrieval.chart(old, null, request)).thenReturn(spec);
+        assertThat(service.chart(USER, request)).isSameAs(spec);                                  // 실패 뒤 다시 받는다
+        assertThat(service.chart(7L, new ChartRequest("kpis", "SKT", "y", "consolidated", "eok"))).isSameAs(spec);  // 같은 값이면 저장한 것
+        verify(retrieval, times(1)).chart(old, null, request);
+
+        ChartRequest other = new ChartRequest("kpis", "KT", null, null, null);
+        service.chart(USER, other);
+        verify(retrieval, times(1)).chart(old, null, other);                                      // 다른 값은 따로 받는다
 
         RetrievalVersion next = activate(4L);
         service.chart(USER, request);
-        verify(retrieval).chart(next, null, request);
+        verify(retrieval).chart(next, null, request);                                             // 새 판이면 다시 받는다
         verify(retrieval, never()).metrics(any(), any(), any(), any(), any());
         verifyNoInteractions(analyses);
+    }
+
+    @Test
+    void 동시에_온_같은_둘러보기_차트_요청은_한_번의_조회를_함께_기다린다() throws Exception {
+        ChartRequest request = new ChartRequest("perf_combo", "SKT", "q", null, null);
+        RetrievalVersion version = activate(3L);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ChartSpecResponse spec = mock(ChartSpecResponse.class);
+        when(retrieval.chart(version, null, request)).thenAnswer(inv -> {
+            entered.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            return spec;
+        });
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<ChartSpecResponse> first = pool.submit(() -> service.chart(USER, request));
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<ChartSpecResponse> second = pool.submit(() -> service.chart(USER, request));
+            release.countDown();
+            assertThat(first.get(5, TimeUnit.SECONDS)).isSameAs(spec);
+            assertThat(second.get(5, TimeUnit.SECONDS)).isSameAs(spec);
+        } finally {
+            pool.shutdownNow();
+        }
+        verify(retrieval, times(1)).chart(version, null, request);
     }
 
     @Test

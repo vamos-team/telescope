@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -13,15 +14,25 @@ public interface NewsLiveClient {
      * 네이버 뉴스를 그 자리에서 찾는다. 저장하지 않는다.
      *
      * @param corpCode DART 고유번호(뉴스 수집 대상 회사)
+     * @param sort     네이버 정렬 {@code date}(최신순) · {@code sim}(관련도순, #733)
      * @throws NewsLiveException 실패하면
      */
-    List<NewsLiveCard> search(String query, String corpCode, int display);
+    List<NewsLiveCard> search(String query, String corpCode, int display, String sort);
 
     /**
      * 고른 기사의 네이버 원본을 적재 원본 폴더에 남긴다. 판에는 다음 적재 배치에서 들어간다.
      *
-     * @return 기사 키(문서 ID의 {@code news:} 뒤)
+     * @return 기사 키와 서버가 계산한 발행일(#758)
      * @throws NewsLiveException 실패하면
      */
-    String pin(String corpCode, String query, Map<String, Object> item);
+    NewsPinned pin(String corpCode, String query, Map<String, Object> item);
+
+    /**
+     * 판에 들어가기 전의 고른 기사를 읽는다(#758).
+     *
+     * @param articleIds 기사 ID(1~50개)
+     * @param asOfDate   기준 시점. 주면 발행일이 그보다 뒤인 기사는 {@code missing}이다. {@code null}이면 거르지 않는다
+     * @throws NewsLiveException 실패하면(수집 서버가 아니면 {@code UNAVAILABLE})
+     */
+    NewsPinnedLookup lookup(List<String> articleIds, LocalDate asOfDate);
 }

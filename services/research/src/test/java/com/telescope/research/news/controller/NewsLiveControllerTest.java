@@ -43,11 +43,15 @@ class NewsLiveControllerTest {
 
     @Test
     void 로그인한_사용자는_찾고_고를_수_있고_로그인하지_않으면_401이다() throws Exception {
-        when(service.search(7L, "KT", "요금")).thenReturn(new NewsLiveSearchResponse(List.of()));
+        when(service.search(7L, "KT", "요금", null)).thenReturn(new NewsLiveSearchResponse(List.of()));
+        when(service.search(7L, "KT", "유심 해킹", "sim")).thenReturn(new NewsLiveSearchResponse(List.of()));
         when(service.pin(eq(7L), any())).thenReturn(new NewsPinResponse("news:0123456789abcdef", "안내"));
 
         mvc.perform(get("/api/v1/news/live").param("company", "KT").param("q", "요금").header(HttpHeaders.AUTHORIZATION, user()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isArray());
+        mvc.perform(get("/api/v1/news/live").param("company", "KT").param("q", "유심 해킹").param("sort", "sim")
+                        .header(HttpHeaders.AUTHORIZATION, user()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isArray());  // 관련도순(#733)
         mvc.perform(post("/api/v1/news/live/pins").header(HttpHeaders.AUTHORIZATION, user())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"company\":\"KT\",\"query\":\"요금\",\"item\":{\"originallink\":\"https://n/1\"}}"))

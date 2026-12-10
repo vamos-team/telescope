@@ -1,7 +1,7 @@
 // 협업자 화면 따라가기(#244, #637): 접속자 목록, 따라가기 시작 · 전환 · 안전 종료, 다른 사람 영역 기억, 들어온 사람에게 내 영역 다시 알리기
 import { beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { COLLABORATOR_COLORS, collaboratorColor, useCanvas } from "../canvas";
+import { COLLABORATOR_COLORS, STAMP_COLORS, STAMP_KINDS, collaboratorColor, collaboratorTone, memberOrderOf, toneIn, toneStyle, useCanvas } from "../canvas";
 
 vi.mock("../../sync/config", () => ({
   SYNC_MODE: "server",
@@ -141,14 +141,66 @@ it("캔버스를 닫으면 따라가기 상태 · 영역 · 안내를 초기화�
   expect(cv.followNotice).toBe("");
 });
 
-it("협업자 색은 모두 흰 글자 대비 4.5:1 이상이고, 이웃한 사용자 ID는 다른 색이다", () => {
+it("사람 색 위 글자(주황만 3:1) · 흰 바탕 위 사람 색 글자가 대비 4.5:1 이상이고, 이웃한 사용자 ID는 다른 색이다", () => {
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
       .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
   };
-  for (const c of COLLABORATOR_COLORS) expect(1.05 / (luminance(c) + 0.05)).toBeGreaterThanOrEqual(4.5);
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [luminance(a), luminance(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  // 밝은 원본 주황(#737)은 흰 글자를 그대로 얹기로 해 3:1만 지키고, 흰 바탕 글자는 진한 주황을 쓴다
+  for (const t of STAMP_COLORS) {
+    expect(contrast(t.on, t.color)).toBeGreaterThanOrEqual(t.key === "orange" ? 3 : 4.5);
+    expect(contrast(t.text, "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
+    expect(toneStyle(t.color)).toEqual({ "--c": t.color, "--c-on": t.on, "--c-text": t.text });
+  }
   expect(new Set(COLLABORATOR_COLORS).size).toBe(COLLABORATOR_COLORS.length);
   for (let id = 0; id < 20; id++) expect(collaboratorColor(id)).not.toBe(collaboratorColor(id + 1));
   expect(collaboratorColor(-3)).toMatch(/^#[0-9A-F]{6}$/);
+});
+
+it("사람마다 캐릭터 하나 · 고유 색이고, 도장 10종을 모두 그 캐릭터로 쓴다(#737)", () => {
+  expect(STAMP_COLORS).toHaveLength(6);
+  for (let id = 0; id < 12; id++) {
+    expect(collaboratorColor(id)).toBe(collaboratorTone(id).color);
+    expect(collaboratorTone(id)).toBe(STAMP_COLORS[id % 6]);
+  }
+  expect(new Set(STAMP_COLORS.map((c) => c.character)).size).toBe(6);
+  expect([...STAMP_KINDS].sort()).toEqual(
+    ["attention", "best", "checked", "fix", "idea", "important", "like", "meh", "review", "thanks"]);
+});
+
+it("한 캔버스 안에서는 멤버 순서(소유자 → 초대 순)로 색을 나눠 6명까지 겹치지 않는다(#737 리뷰)", () => {
+  // ID 3과 9는 ID로만 정하면 같은 색이지만, 같은 캔버스 멤버면 다른 색이다
+  expect(collaboratorTone(3)).toBe(collaboratorTone(9));
+  const order = memberOrderOf(9, [3, 14, 20, 26, 32]);
+  expect(order).toEqual([9, 3, 14, 20, 26, 32]);
+  expect(new Set(order.map((id) => toneIn(order, id).key)).size).toBe(6);
+  expect(toneIn(order, 9)).toBe(STAMP_COLORS[0]);  // 소유자가 첫 색
+  expect(toneIn(order, 3)).toBe(STAMP_COLORS[1]);
+  // 7번째 멤버부터 처음 색부터 다시 돈다
+  expect(toneIn([...order, 40], 40)).toBe(STAMP_COLORS[0]);
+  // 명단에 없는 사람(명단을 못 읽음 등)은 사용자 ID로 정한다. 소유자가 초대 명단에 또 있어도 한 번만 센다
+  expect(toneIn(order, 7)).toBe(collaboratorTone(7));
+  expect(memberOrderOf(9, [9, 3])).toEqual([9, 3]);
+});
+
+it("공유 명단을 읽으면 접속자 · 따라가기 색이 멤버 순서를 따르고, 명단에 없는 사람이 들어오면 명단을 다시 읽는다", async () => {
+  const cv = await setupLoggedInCanvas();
+  cv.serverShares = { ownerId: 9, owner: { id: 9, name: "소유자" }, members: [{ userId: 1, role: "edit" }, { userId: 3, role: "view" }] };
+  cv.onPresenceSnapshot([{ id: 9, name: "소유자" }, { id: 3, name: "보기" }, { id: 1, name: "이재무" }]);
+  const color = (id: number) => cv.onlineCollaborators.find((c) => c.id === id)!.color;
+  expect([color(9), color(1), color(3)]).toEqual(STAMP_COLORS.slice(0, 3).map((c) => c.color));
+  cv.startFollowing(3);
+  expect(cv.followingUser?.color).toBe(STAMP_COLORS[2].color);
+
+  const fetchMock = vi.mocked(fetch);
+  fetchMock.mockClear();
+  cv.onPresence({ type: "join", user: { id: 15, name: "새 멤버" } } as never);
+  cv.onPresence({ type: "leave", user: { id: 15, name: "새 멤버" } } as never);
+  cv.onPresence({ type: "join", user: { id: 15, name: "새 멤버" } } as never);
+  expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/shares"))).toHaveLength(1);
 });

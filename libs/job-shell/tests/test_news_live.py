@@ -21,7 +21,8 @@ class NaverNewsError(Exception):
 @pytest.fixture
 def fake_collectors(monkeypatch):
     """`collectors.naver_news`·`collectors.news_live`·`parsers.news`를 가짜로 끼운다. 호출 기록과 동작을 바꿀 수 있다."""
-    state = {"creds": ("id", "key"), "search_error": None, "pin_error": None, "calls": []}
+    state = {"creds": ("id", "key"), "search_error": None, "pin_error": None, "calls": [], "dates": ["2026-12-09"],
+             "selected": {"0123456789abcdef": "2025-04-22"}}
 
     naver_news = types.ModuleType("collectors.naver_news")
     naver_news.NaverNewsError = NaverNewsError
@@ -29,13 +30,14 @@ def fake_collectors(monkeypatch):
 
     news_live = types.ModuleType("collectors.news_live")
 
-    def search(query, corp_code=None, display=30):
-        state["calls"].append(("search", query, corp_code, display))
+    def search(query, corp_code=None, display=30, sort="date"):
+        state["calls"].append(("search", query, corp_code, display, sort))
         if state["search_error"]:
             raise state["search_error"]
-        return [{"id": "news:0123456789abcdef", "kind": "news", "company": "SKT", "title": "기사", "publisher": "언론사",
-                 "date": "2026-12-09", "publishedAt": "2026-12-09T09:00:00+09:00", "summary": "요약", "figures": [],
-                 "url": "https://news.example/1", "tags": [], "raw": {"title": "기사", "originallink": "https://news.example/1"}}]
+        return [{"id": f"news:{n:016x}", "kind": "news", "company": "SKT", "title": f"기사 {n}", "publisher": "언론사",
+                 "date": day, "publishedAt": None, "summary": "요약", "figures": [],
+                 "url": f"https://news.example/{n}", "tags": [], "raw": {"title": f"기사 {n}", "originallink": f"https://news.example/{n}"}}
+                for n, day in enumerate(state["dates"])]
 
     def pin(item, corp_code, query="", *, raw_dir):
         state["calls"].append(("pin", item, corp_code, query, str(raw_dir)))
@@ -44,6 +46,25 @@ def fake_collectors(monkeypatch):
         return {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json", "page": "saved"}
 
     news_live.search, news_live.pin = search, pin
+
+    loaders = types.ModuleType("loaders")
+    news_loader = types.ModuleType("loaders.news")
+
+    def selected_articles(raw_dir, article_ids, as_of=None):
+        state["calls"].append(("lookup", str(raw_dir), list(article_ids), as_of))
+        found, missing = [], []
+        for aid in article_ids:
+            day = state["selected"].get(aid)
+            if day is None or (as_of is not None and day > as_of.isoformat()):
+                missing.append(aid)
+            else:
+                found.append({"article_id": aid, "title": "기사", "publisher": "전자신문", "published_date": day,
+                              "url": "https://news.example/1", "description": "요약", "body_text": None,
+                              "corp_codes": ["00159023"], "cite": f"[news:{aid}]", "requested_ids": [aid]})
+        return found, missing
+
+    news_loader.selected_articles = selected_articles
+    loaders.news = news_loader
     collectors = types.ModuleType("collectors")
     collectors.naver_news, collectors.news_live = naver_news, news_live
     parsers = types.ModuleType("parsers")
@@ -51,7 +72,8 @@ def fake_collectors(monkeypatch):
     news_parser.sources = lambda: {"corps": CORPS}
     parsers.news = news_parser
     for name, module in {"collectors": collectors, "collectors.naver_news": naver_news,
-                         "collectors.news_live": news_live, "parsers": parsers, "parsers.news": news_parser}.items():
+                         "collectors.news_live": news_live, "parsers": parsers, "parsers.news": news_parser,
+                         "loaders": loaders, "loaders.news": news_loader}.items():
         monkeypatch.setitem(sys.modules, name, module)
     return state
 
@@ -62,9 +84,27 @@ def test_live_search_returns_cards_with_the_naver_item_for_pinning(make_client, 
 
     assert res.status_code == 200
     item = res.json()["items"][0]
-    assert item["id"] == "news:0123456789abcdef" and item["kind"] == "news"
-    assert "raw" not in item and item["item"] == {"title": "기사", "originallink": "https://news.example/1"}
-    assert fake_collectors["calls"] == [("search", "요금 인하", "00159023", 30)]
+    assert item["id"] == "news:0000000000000000" and item["kind"] == "news"
+    assert "raw" not in item and item["item"] == {"title": "기사 0", "originallink": "https://news.example/0"}
+    assert fake_collectors["calls"] == [("search", "요금 인하", "00159023", 30, "date")]  # 정렬 기본은 최신순
+
+
+def test_live_search_passes_the_sort_and_keeps_only_articles_on_or_before_the_as_of_date(make_client, fake_collectors):
+    client = make_client(lambda ctx, payload: {})
+    fake_collectors["dates"] = ["2025-04-22", "2025-06-30", "2025-07-01", "", "날짜 아님"]
+
+    res = client.post(f"{NEWS}/live-search", json={"query": "유심 해킹", "corpCode": "00159023", "sort": "sim",
+                                                   "asOfDate": "2025-06-30"}, headers=HEADERS)
+
+    assert res.status_code == 200
+    # 기준 시점 당일까지만, 발행일을 알 수 없는 기사는 뺀다
+    assert [i["date"] for i in res.json()["items"]] == ["2025-04-22", "2025-06-30"]
+    assert fake_collectors["calls"] == [("search", "유심 해킹", "00159023", 30, "sim")]
+
+    # 기준 시점이 없으면(사용자 실시간 검색) 거르지 않는다
+    res = client.post(f"{NEWS}/live-search", json={"query": "유심 해킹", "corpCode": "00159023", "sort": "sim"},
+                      headers=HEADERS)
+    assert len(res.json()["items"]) == 5
 
 
 @pytest.mark.parametrize("body", [
@@ -72,6 +112,8 @@ def test_live_search_returns_cards_with_the_naver_item_for_pinning(make_client, 
     {"query": "가" * 101, "corpCode": "00159023"},
     {"query": "요금", "corpCode": "SKT"},
     {"query": "요금", "corpCode": "00159023", "display": 51},
+    {"query": "요금", "corpCode": "00159023", "sort": "relevance"},
+    {"query": "요금", "corpCode": "00159023", "asOfDate": "2025-13-01"},
 ])
 def test_invalid_live_search_requests_are_rejected(make_client, fake_collectors, body):
     client = make_client(lambda ctx, payload: {})
@@ -101,8 +143,9 @@ def test_pin_saves_into_the_datasync_raw_folder(make_client, fake_collectors, tm
 
     assert res.status_code == 200
     assert res.json() == {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json",
-                          "page": "saved"}
-    assert fake_collectors["calls"] == [("pin", item, "00159023", "요금", str(tmp_path / "raw"))]
+                          "page": "saved", "publishedDate": "2025-04-22"}  # 적재와 같은 규칙으로 계산한 발행일(#758)
+    assert fake_collectors["calls"] == [("pin", item, "00159023", "요금", str(tmp_path / "raw")),
+                                        ("lookup", str(tmp_path / "raw"), ["0123456789abcdef"], None)]
 
 
 def test_pin_rejects_bad_items_and_reports_save_failures(make_client, fake_collectors, tmp_path):
@@ -141,6 +184,42 @@ def test_pin_keeps_accepting_naver_items_and_raw_wrappers(make_client, fake_coll
     for item in (naver, {"raw": naver}):
         res = client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": item}, headers=HEADERS)
         assert res.status_code == 200
+
+
+def test_pin_reports_null_when_the_published_date_is_unknown(make_client, fake_collectors, tmp_path):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    fake_collectors["selected"] = {}
+    res = client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": {"originallink": "https://news.example/1"}},
+                      headers=HEADERS)
+    assert res.status_code == 200 and res.json()["publishedDate"] is None
+
+
+def test_lookup_returns_selected_articles_and_respects_the_as_of_date(make_client, fake_collectors, tmp_path):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    fake_collectors["selected"] = {"0123456789abcdef": "2025-04-22", "fedcba9876543210": "2025-07-01"}
+
+    res = client.post(f"{NEWS}/pins/lookup", json={"articleIds": ["0123456789abcdef", "fedcba9876543210", "1111111111111111"],
+                                                   "asOfDate": "2025-06-30"}, headers=HEADERS)
+
+    assert res.status_code == 200
+    body = res.json()
+    assert [a["article_id"] for a in body["articles"]] == ["0123456789abcdef"]  # 판과 같은 snake_case 칸
+    assert body["articles"][0]["cite"] == "[news:0123456789abcdef]"
+    assert body["missing"] == ["fedcba9876543210", "1111111111111111"]       # 기준 시점 뒤 · 고른 적 없음
+    assert fake_collectors["calls"][-1][:3] == ("lookup", str(tmp_path / "raw"),
+                                                ["0123456789abcdef", "fedcba9876543210", "1111111111111111"])
+
+
+@pytest.mark.parametrize("body", [{"articleIds": []}, {"articleIds": ["a"] * 51}, {"articleIds": ["a"], "asOfDate": "2025-13-01"}])
+def test_invalid_lookup_requests_are_rejected(make_client, fake_collectors, tmp_path, body):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    assert client.post(f"{NEWS}/pins/lookup", json=body, headers=HEADERS).status_code == 422
+
+
+def test_lookup_needs_a_raw_folder_and_the_internal_key(make_client, fake_collectors):
+    client = make_client(lambda ctx, payload: {})  # datasync_data_dir 없음(agent 서버와 같은 설정)
+    assert client.post(f"{NEWS}/pins/lookup", json={"articleIds": ["0123456789abcdef"]}, headers=HEADERS).status_code == 501
+    assert client.post(f"{NEWS}/pins/lookup", json={"articleIds": ["0123456789abcdef"]}).status_code == 401
 
 
 def test_pin_needs_a_raw_folder_and_the_news_routes_need_the_internal_key(make_client, fake_collectors):

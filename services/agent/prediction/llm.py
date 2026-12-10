@@ -14,6 +14,7 @@ from typing import Any
 from job_shell.jobs.pipeline import PipelineError
 from job_shell.metrics import record_llm
 
+from prediction.llm_usage import record_call
 from prediction.questions import LLM
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ def make_openai_llm(
             raise PipelineError(LLM_FAILED) from None
         usage = getattr(resp, "usage", None)
         record_llm(model, started, usage)
+        record_call(messages, usage)
         if on_call is not None:
             on_call(model, time.monotonic() - started, usage)
         content = resp.choices[0].message.content or ""
@@ -69,4 +71,5 @@ def make_openai_llm(
             # 모양이 틀린 출력은 generate_questions가 오류를 알려 한 번 다시 부른다
             return content
 
+    llm.model = model
     return llm

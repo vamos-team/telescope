@@ -21,6 +21,7 @@ from job_shell.metrics import record_llm
 from pydantic import BaseModel, ValidationError
 
 from analysis.llm import LLM
+from prediction.llm_usage import record_call
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +134,7 @@ def make_openai_tool_llm(
             raise PipelineError(TOOL_LLM_FAILED) from None
         usage = getattr(resp, "usage", None)
         record_llm(model, started, usage)
+        record_call(messages, usage)
         if on_call is not None:
             on_call(model, time.monotonic() - started, usage)
         calls: list[ToolCall] = []

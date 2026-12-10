@@ -7,8 +7,9 @@
 
 import logging
 import urllib.error
+from datetime import date
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -36,11 +37,25 @@ class CamelModel(BaseModel):
 
 
 class LiveSearchRequest(CamelModel):
-    """실시간 검색 요청. 결과는 저장하지 않는다."""
+    """실시간 검색 요청. 결과는 저장하지 않는다.
+
+    `sort`는 네이버 정렬이다(`date` 최신순, `sim` 관련도순, #733). 네이버는 기간 인자가 없어 과거 기사는 관련도순으로 찾는다.
+    `as_of_date`를 주면 발행일(KST 날짜)이 그 이하인 기사만 돌려준다(서버 강제, #733·#735). 발행일을 알 수 없는 기사는 뺀다.
+    """
 
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     corp_code: CorpCode
     display: int = Field(default=30, ge=1, le=50)
+    sort: Literal["date", "sim"] = "date"
+    as_of_date: date | None = None
+
+
+class LookupRequest(CamelModel):
+    """고른 기사 읽기 요청(#758). `as_of_date`를 주면 발행일이 그보다 뒤인 기사는 `missing`이다(서버 강제)."""
+
+    article_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]] = Field(
+        min_length=1, max_length=50)
+    as_of_date: date | None = None
 
 
 class PinRequest(CamelModel):
@@ -74,6 +89,23 @@ def _collectors():
     return naver_news, news_live
 
 
+def _news_loader():
+    """적재 모듈의 뉴스 쪽을 불러온다(고른 기사 읽기, #758). 없으면(agent 서버) 501."""
+    try:
+        from loaders import news as news_loader
+    except ImportError as e:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=NOT_SUPPORTED_MESSAGE) from e
+    return news_loader
+
+
+def _raw_dir(request: Request) -> Path:
+    """적재 원본 폴더(`DATASYNC_DATA_DIR/raw`). 원본 폴더가 없는 서버는 501."""
+    data_dir = request.app.state.settings.datasync_data_dir
+    if not data_dir:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=NOT_SUPPORTED_MESSAGE)
+    return Path(data_dir) / "raw"
+
+
 def _known_corp(corp_code: str) -> None:
     """뉴스 수집 대상 회사인지. 아니면 422."""
     try:
@@ -93,10 +125,12 @@ def live_search(body: LiveSearchRequest) -> dict[str, Any]:
     if naver_news.credentials() is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=NO_CREDENTIALS_MESSAGE)
     try:
-        cards = news_live.search(body.query, body.corp_code, display=body.display)
+        cards = news_live.search(body.query, body.corp_code, display=body.display, sort=body.sort)
     except (naver_news.NaverNewsError, urllib.error.URLError, OSError, ValueError) as e:
         logger.warning("네이버 실시간 검색 실패: corp=%s (%s)", body.corp_code, type(e).__name__)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=SEARCH_FAILED_MESSAGE) from e
+    if body.as_of_date is not None:
+        cards = [c for c in cards if _published_on_or_before(c.get("date"), body.as_of_date)]
     items = []
     for c in cards:
         card = {k: v for k, v in c.items() if k != "raw"}
@@ -105,20 +139,44 @@ def live_search(body: LiveSearchRequest) -> dict[str, Any]:
     return {"items": items}
 
 
+def _published_on_or_before(day: Any, as_of: date) -> bool:
+    """카드 발행일(`YYYY-MM-DD`, KST)이 기준 시점 이하인지. 비었거나 읽을 수 없으면 거짓(기준 시점을 확인할 수 없는 기사는 뺀다)."""
+    try:
+        return date.fromisoformat(str(day)) <= as_of
+    except ValueError:
+        return False
+
+
 @router.post("/pins")
 def pin(body: PinRequest, request: Request) -> dict[str, Any]:
     """고른 기사의 네이버 원본을 적재 원본 폴더(`DATASYNC_DATA_DIR/raw`)에 저장하고 원문 페이지를 받는다. 판에는 다음 적재
-    배치에서 들어간다. 원본 폴더가 없는 서버는 501, 회사·주소·언론사가 맞지 않으면 422, 저장 실패는 502."""
+    배치에서 들어간다. 원본 폴더가 없는 서버는 501, 회사·주소·언론사가 맞지 않으면 422, 저장 실패는 502.
+
+    응답의 `publishedDate`는 저장한 원본으로 적재와 같은 규칙(원문 페이지 시각 → 네이버 `pubDate`, KST 날짜)으로 계산한
+    발행일이다(#758). 알 수 없으면 `null`이다. 부르는 쪽은 이 값으로 기준 시점을 확인한다."""
     _, news_live = _collectors()
     _known_corp(body.corp_code)
-    data_dir = request.app.state.settings.datasync_data_dir
-    if not data_dir:
-        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=NOT_SUPPORTED_MESSAGE)
+    raw_dir = _raw_dir(request)
+    news_loader = _news_loader()
     try:
-        result = news_live.pin(body.item, body.corp_code, body.query, raw_dir=Path(data_dir) / "raw")
+        result = news_live.pin(body.item, body.corp_code, body.query, raw_dir=raw_dir)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
     except (urllib.error.URLError, OSError) as e:
         logger.warning("고른 기사 저장 실패: corp=%s (%s)", body.corp_code, type(e).__name__)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=PIN_FAILED_MESSAGE) from e
-    return {"articleId": result["articleId"], "selectedFile": result["selectedFile"], "page": result.get("page")}
+    found, _ = news_loader.selected_articles(raw_dir, [result["articleId"]])
+    published = found[0]["published_date"] if found else None
+    return {"articleId": result["articleId"], "selectedFile": result["selectedFile"], "page": result.get("page"),
+            "publishedDate": published}
+
+
+@router.post("/pins/lookup")
+def lookup_pins(body: LookupRequest, request: Request) -> dict[str, Any]:
+    """고른 기사 읽기(#758). 판에 들어가기 전의 고른 기사를 판과 같은 칸(snake_case, retrieval `get_news_articles`와 같음)으로
+    돌려준다. 고른 적 없는 ID·발행일을 알 수 없는 기사·`asOfDate`보다 뒤인 기사는 `missing`이다. 원본 폴더·적재 모듈이 없는
+    서버는 501."""
+    raw_dir = _raw_dir(request)
+    news_loader = _news_loader()
+    articles, missing = news_loader.selected_articles(raw_dir, body.article_ids, body.as_of_date)
+    return {"articles": articles, "missing": missing}
