@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteSource, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteSource, referenceList, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import viewSource from "../ReportView.vue?raw";
 import blocksSource from "../ReportBlocks.vue?raw";
@@ -74,7 +74,7 @@ describe("docOrder", () => {
     expect(docOrder(doc()).map((p) => p.key)).toEqual(["lead", "sections"]);
     const full = doc({ opinions: [opinion("OK")], aiCards: [{ cardId: "s1", kind: "summary", text: "x" }], notes: ["n"],
       appendix: [{ cardId: "t2", kind: "table", label: "표", content: {} }], basis: [{ cardId: "m1", kind: "memo", label: "m", usedInBody: false }] });
-    expect(docOrder(full).map((p) => p.title)).toEqual(["결론 요약", "본문", "참고 의견", "AI 카드", "확인하지 못한 것", "부록", "바탕 묶음"]);
+    expect(docOrder(full).map((p) => p.title)).toEqual(["결론 요약", "본문", "참고 의견", "AI 카드", "확인하지 못한 것", "참고한 카드"]);
   });
 
   it("skipped opinions still show the reason", () => {
@@ -206,5 +206,34 @@ describe("opinion bars", () => {
     expect(viewSource).toMatch(/v-if="o\.currentPrice"/);
     expect(viewSource).toMatch(/v-if="o\.evidenceTypes\.length"/);
     expect(viewSource).toMatch(/v-if="o\.missingInputs\.length"/);
+  });
+});
+
+describe("end of report", () => {
+  it("processing_record_goes_last", () => {
+    expect(docOrder(doc({ warnings: ["앞 17개 쪽만 요약에 넣었습니다"], notes: ["n"] })).map((p) => [p.key, p.title])).toEqual([
+      ["lead", "결론 요약"], ["sections", "본문"], ["notes", "확인하지 못한 것"], ["warnings", "처리 기록"]]);
+  });
+  it("reference_list_merges_basis_and_appendix_in_basis_order", () => {
+    const d = doc({
+      basis: [{ cardId: "m1", kind: "memo", label: "메모", usedInBody: false }, { cardId: "t1", kind: "table", label: "손익", usedInBody: true },
+        { cardId: "n1", kind: "news", label: "기사", usedInBody: false }],
+      appendix: [{ cardId: "n1", kind: "news", label: "기사", content: { publishedDate: "2025-08-06" } }],
+    });
+    expect(referenceList(d)).toEqual([
+      { cardId: "m1", kind: "memo", label: "메모", inReport: false, lines: [] },
+      { cardId: "t1", kind: "table", label: "손익", inReport: true, lines: [] },
+      { cardId: "n1", kind: "news", label: "기사", inReport: false, lines: ["발행 2025-08-06"] },
+    ]);
+  });
+  it("appendix_card_missing_from_basis_is_still_listed", () => {
+    const d = doc({ appendix: [{ cardId: "x", kind: "doc", label: "IR", content: {} }] });
+    expect(referenceList(d).map((r) => r.cardId)).toEqual(["x"]);
+  });
+  it("view_has_no_top_warning_box_and_one_reference_list", () => {
+    expect(viewSource).not.toMatch(/class="rwarn"/);
+    expect(viewSource).toMatch(/referenceList\(/);
+    expect(viewSource).toMatch(/보고서에 실림/);
+    expect(viewSource).not.toMatch(/p\.key === 'appendix'/);
   });
 });

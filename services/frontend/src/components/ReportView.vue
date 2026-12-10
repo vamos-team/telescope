@@ -6,7 +6,7 @@ import { DIRECTION_LABEL, OPINION_LABEL, priceText } from "./analystView";
 import ReportBlocks from "./ReportBlocks.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
 import type { ReportOpinion, ReportSession, ReportSessionSummary } from "./report";
-import { appendixLines, cardName, docOrder, evidenceMap, kindLabel, listLabel, opinionBars, opinionMessage, tabLabel, DIRECTION_ORDER, OPINION_ORDER } from "./reportView";
+import { cardName, docOrder, evidenceMap, kindLabel, listLabel, opinionBars, opinionMessage, referenceList, tabLabel, DIRECTION_ORDER, OPINION_ORDER } from "./reportView";
 import { displayQuarter } from "../local/period";
 
 // cardTitle: 캔버스의 카드 이름(스토어 cardTitle). 서버 이름표가 종류 이름뿐일 때 쓴다
@@ -80,7 +80,6 @@ function goTo(blockId: string) {
             <div class="dtop">
               <h1>{{ doc.title }}</h1>
               <div class="meta"><span class="when">작성 일자 {{ day(session.createdAt) }} · 기준 분기 {{ displayQuarter(doc.quarter) }}</span></div>
-              <ul v-if="doc.warnings.length" class="rwarn" role="note"><li v-for="(w, i) in doc.warnings" :key="i">{{ w }}</li></ul>
             </div>
 
             <template v-for="p in parts" :key="p.key">
@@ -138,26 +137,25 @@ function goTo(blockId: string) {
                 <ul><li v-for="(n, i) in doc.notes" :key="i">{{ n }}</li></ul>
               </section>
 
-              <section v-else-if="p.key === 'appendix'" class="rappx">
+              <section v-else-if="p.key === 'refs'" class="rrefs">
                 <h2>{{ p.title }}</h2>
-                <p class="cap">본문에서 쓰지 않은 카드입니다. 에이전트의 글 없이 카드 내용만 싣습니다.</p>
-                <div v-for="a in doc.appendix" :key="a.cardId" class="rbox">
-                  <b>{{ cardName(a, cardTitle) }} <small>{{ kindLabel(a.kind) }}</small></b>
-                  <ul><li v-for="(ln, i) in appendixLines(a)" :key="i">{{ ln }}</li></ul>
-                  <button type="button" class="rcard" @click="emit('card', a.cardId)">카드 보기</button>
-                </div>
+                <p class="cap">이 보고서가 바탕으로 삼은 캔버스 카드입니다. 본문에 쓴 카드에는 표시가 붙습니다.</p>
+                <ul class="rref-list">
+                  <li v-for="c in referenceList(doc)" :key="c.cardId">
+                    <span class="rref-kind">{{ kindLabel(c.kind) }}</span>
+                    <div class="rref-main">
+                      <button type="button" class="rlink" @click="emit('card', c.cardId)">{{ cardName(c, cardTitle) }}</button>
+                      <span v-if="c.inReport" class="rref-in">보고서에 실림</span>
+                      <ul v-if="c.lines.length" class="rref-lines"><li v-for="(ln, i) in c.lines" :key="i">{{ ln }}</li></ul>
+                    </div>
+                  </li>
+                </ul>
               </section>
 
-              <section v-else-if="p.key === 'basis'" class="rbasis">
-                <h2>{{ p.title }}</h2>
-                <div class="tbl"><table>
-                  <thead><tr><th>카드</th><th>종류</th><th>본문에 씀</th></tr></thead>
-                  <tbody><tr v-for="c in doc.basis" :key="c.cardId">
-                    <td><button type="button" class="rlink" @click="emit('card', c.cardId)">{{ cardName(c, cardTitle) }}</button></td>
-                    <td>{{ kindLabel(c.kind) }}</td><td>{{ c.usedInBody ? "✓" : "–" }}</td>
-                  </tr></tbody>
-                </table></div>
-              </section>
+              <details v-else-if="p.key === 'warnings'" class="rlog">
+                <summary>{{ p.title }} {{ doc.warnings.length }}개</summary>
+                <ul><li v-for="(w, i) in doc.warnings" :key="i">{{ w }}</li></ul>
+              </details>
             </template>
           </article>
         </div>

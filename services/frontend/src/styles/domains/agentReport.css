@@ -26,7 +26,10 @@
   color: var(--text-secondary);
   font: inherit;
   font-weight: 600;
+  max-width: 320px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -49,17 +52,6 @@
   color: var(--status-danger);
 }
 
-.rview .rwarn {
-  margin: var(--space-2) 0 0;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--status-warning-weak);
-  color: var(--text-primary);
-  font-size: 13px;
-  list-style: none;
-}
-
-.rview .rref,
 .rview .rlink {
   padding: 0 2px;
   border: 0;
@@ -70,7 +62,6 @@
   cursor: pointer;
 }
 
-.rview .rref:hover,
 .rview .rlink:hover {
   text-decoration: underline;
 }
@@ -341,4 +332,83 @@
   border-top: 1px solid var(--border-default);
   color: var(--text-caption);
   font-size: 12px;
+}
+
+/* 제목 아래 줄(stella 머리말처럼) */
+.rview .rdoc .dtop {
+  padding-bottom: var(--space-4);
+  border-bottom: 2px solid var(--text-strong);
+}
+
+/* 본문 속 근거 표시: 작은 테두리 칩 */
+.rview .rref {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-page);
+  color: var(--text-caption);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  vertical-align: 1px;
+  cursor: pointer;
+}
+
+.rview .rref:hover {
+  border-color: var(--brand-primary-text);
+  color: var(--brand-primary-text);
+}
+
+/* 참고한 카드: 종류 · 이름 · "보고서에 실림" 한 줄씩 */
+.rview .rref-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rview .rref-list > li {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border-default);
+  font-size: 14px;
+}
+
+.rview .rref-kind {
+  color: var(--text-caption);
+}
+
+.rview .rref-in {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--status-success);
+  border-radius: 4px;
+  color: var(--status-success);
+  font-size: 12px;
+}
+
+.rview .rref-lines {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* 처리 기록: 맨 끝에 접어 둔다 */
+.rview .rlog {
+  margin-top: var(--space-6);
+  color: var(--text-caption);
+  font-size: 13px;
+}
+
+.rview .rlog summary {
+  cursor: pointer;
+}
+
+.rview .rlog ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
 }

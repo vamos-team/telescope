@@ -60,8 +60,8 @@ export function docOrder(doc: ReportDoc): { key: string; title: string }[] {
     ["opinions", "참고 의견", doc.opinions.length > 0 || !!doc.opinionsSkippedReason],
     ["aiCards", "AI 카드", doc.aiCards.length > 0],
     ["notes", "확인하지 못한 것", doc.notes.length > 0],
-    ["appendix", "부록", doc.appendix.length > 0],
-    ["basis", "바탕 묶음", doc.basis.length > 0],
+    ["refs", "참고한 카드", doc.basis.length > 0 || doc.appendix.length > 0],
+    ["warnings", "처리 기록", doc.warnings.length > 0],
   ];
   return parts.filter(([, , show]) => show).map(([key, title]) => ({ key, title }));
 }
@@ -151,3 +151,18 @@ export function opinionBars<T extends string>(lp: LabelProbs<T>, order: readonly
 
 export const OPINION_ORDER = ["BUY", "HOLD", "SELL"] as const;
 export const DIRECTION_ORDER = ["UP", "KEEP", "DOWN"] as const;
+
+export interface ReferenceRow { cardId: string; kind: string; label: string; inReport: boolean; lines: string[] }
+
+/** "참고한 카드" 한 목록(stella 참고한 페이지처럼). 바탕 묶음 차례로, 본문에 쓴 카드는 inReport, 부록 카드는 카드 내용 줄을 붙인다.
+ *  바탕 묶음에 없는 부록 카드도 뒤에 싣는다(서버가 둘을 따로 만들므로 빠뜨리지 않는다) */
+export function referenceList(doc: ReportDoc): ReferenceRow[] {
+  const appx = new Map(doc.appendix.map((a) => [a.cardId, a]));
+  const rows: ReferenceRow[] = doc.basis.map((b) => {
+    const a = appx.get(b.cardId);
+    return { cardId: b.cardId, kind: b.kind, label: b.label, inReport: b.usedInBody, lines: a ? appendixLines(a) : [] };
+  });
+  const seen = new Set(rows.map((r) => r.cardId));
+  for (const a of doc.appendix) if (!seen.has(a.cardId)) rows.push({ cardId: a.cardId, kind: a.kind, label: a.label, inReport: false, lines: appendixLines(a) });
+  return rows;
+}
