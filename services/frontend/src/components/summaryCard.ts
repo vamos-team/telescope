@@ -193,6 +193,7 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
     if (b.type === "heading") return [{ type: "heading", segs: citedSegments(b.text, cites) }];
     if (b.type === "list") return [{ type: "list", ordered: b.ordered, items: b.items.map((it) => ({ marker: it.marker, segs: citedSegments(it.text, cites) })) }];
     if (b.type === "paragraph" || b.type === "callout" || b.type === "footnote") return [{ type: "paragraph", segs: citedSegments(b.text, cites) }];
+    if (b.type === "vision") return [b.title, b.subtitle, b.lead, ...b.chips, ...b.lines].filter(Boolean).map((t) => ({ type: "paragraph" as const, segs: citedSegments(t, cites) }));
     if (b.type === "mdtable") return [b.headers, ...b.rows].map((r) => ({ type: "paragraph" as const, segs: citedSegments(r.join(" · "), cites) }));
     return [];
   });

@@ -93,7 +93,7 @@ const hiddenCount = computed(() => Math.max(0, grid.value.rows.length - visibleR
       <span class="docrep-tbl-l">
         <b v-if="displayTitle">{{ displayTitle }}</b>
         <span v-if="displayUnit" class="cap">단위: {{ displayUnit }}</span>
-        <span v-if="isVlm" class="tag">VLM 판독</span>
+        <span v-if="isVlm" class="tag">이미지에서 추출</span>
       </span>
       <span class="docrep-tbl-r">
         <button v-if="xbrl" type="button" class="docrep-link" @click="cv.openSource(tableId)">원본 표 열기</button>
