@@ -44,7 +44,7 @@ import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptB
 import SelectionChips from "./components/SelectionChips.vue";
 import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
-import { useCanvas, collaboratorColor, toneStyle, undoShortcut, type Card, type TableCard } from "./stores/canvas";
+import { useCanvas, toneStyle, undoShortcut, type Card, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
 import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
@@ -1370,7 +1370,7 @@ const realtime = SYNC_MODE === "server";
 const remoteCursors = computed(() => {
   const { x: vx, y: vy, zoom: z } = flow.viewport.value;
   return Object.entries(cv.cursors).map(([id, c]) => ({
-    id, left: c.x * z + vx, top: c.y * z + vy, color: collaboratorColor(Number(id)), label: cv.nameOf(Number(id)),
+    id, left: c.x * z + vx, top: c.y * z + vy, color: cv.toneOf(Number(id)).color, label: cv.nameOf(Number(id)),
     following: Number(id) === cv.followingUserId,
   }));
 });

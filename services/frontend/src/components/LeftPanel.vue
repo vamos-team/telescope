@@ -2,7 +2,7 @@
 // 캔버스 왼쪽 사이드바: 근거 데이터(캔버스에 올라간 자료) / 메모(카드 메모 · 메모 카드 · 선 메모). 헤더 아래 플로팅 버튼으로 열고 닫음
 import { ref, computed } from "vue";
 import { api, companyLabel, docTitle, KIND_LABEL, parseTableTitle, periodLabel, type Doc } from "../api";
-import { collaboratorTone, toneStyle, useCanvas } from "../stores/canvas";
+import { toneStyle, useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 import { GROUP_ORDER, openedGroups, openedIn, toggleGroup } from "./leftPanelGroups";
 
@@ -10,7 +10,7 @@ defineProps<{ infoOpen?: boolean }>();
 const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: []; info: [] }>();
 const cv = useCanvas();
 /** 내 사람 색 = 내 도장 색(#737). 협업자에게 보이는 내 커서 · 아바타와 같은 색을 내 프로필에도 쓴다 */
-const myTone = computed(() => collaboratorTone(cv.user!.id));
+const myTone = computed(() => cv.toneOf(cv.user!.id));
 const view = ref<"layers" | "memos">("layers");
 // 연 데이터 유형. 캔버스를 열 때마다 모두 접힌 채 시작하고(App.vue canvasId watch가 비움), 같은 캔버스에서 연 묶음은 사이드바를 닫았다 열어도 그대로 둔다(#620)
 const opened = computed(() => openedIn(openedGroups.value, cv.canvasId));

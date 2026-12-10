@@ -1,7 +1,7 @@
 // 협업자 화면 따라가기(#244, #637): 접속자 목록, 따라가기 시작 · 전환 · 안전 종료, 다른 사람 영역 기억, 들어온 사람에게 내 영역 다시 알리기
 import { beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { COLLABORATOR_COLORS, STAMP_COLORS, STAMP_KINDS, collaboratorColor, collaboratorTone, toneStyle, useCanvas } from "../canvas";
+import { COLLABORATOR_COLORS, STAMP_COLORS, STAMP_KINDS, collaboratorColor, collaboratorTone, memberOrderOf, toneIn, toneStyle, useCanvas } from "../canvas";
 
 vi.mock("../../sync/config", () => ({
   SYNC_MODE: "server",
@@ -171,4 +171,36 @@ it("사람마다 캐릭터 하나 · 고유 색이고, 도장 10종을 모두 �
   expect(new Set(STAMP_COLORS.map((c) => c.character)).size).toBe(6);
   expect([...STAMP_KINDS].sort()).toEqual(
     ["attention", "best", "checked", "fix", "idea", "important", "like", "meh", "review", "thanks"]);
+});
+
+it("한 캔버스 안에서는 멤버 순서(소유자 → 초대 순)로 색을 나눠 6명까지 겹치지 않는다(#737 리뷰)", () => {
+  // ID 3과 9는 ID로만 정하면 같은 색이지만, 같은 캔버스 멤버면 다른 색이다
+  expect(collaboratorTone(3)).toBe(collaboratorTone(9));
+  const order = memberOrderOf(9, [3, 14, 20, 26, 32]);
+  expect(order).toEqual([9, 3, 14, 20, 26, 32]);
+  expect(new Set(order.map((id) => toneIn(order, id).key)).size).toBe(6);
+  expect(toneIn(order, 9)).toBe(STAMP_COLORS[0]);  // 소유자가 첫 색
+  expect(toneIn(order, 3)).toBe(STAMP_COLORS[1]);
+  // 7번째 멤버부터 처음 색부터 다시 돈다
+  expect(toneIn([...order, 40], 40)).toBe(STAMP_COLORS[0]);
+  // 명단에 없는 사람(명단을 못 읽음 등)은 사용자 ID로 정한다. 소유자가 초대 명단에 또 있어도 한 번만 센다
+  expect(toneIn(order, 7)).toBe(collaboratorTone(7));
+  expect(memberOrderOf(9, [9, 3])).toEqual([9, 3]);
+});
+
+it("공유 명단을 읽으면 접속자 · 따라가기 색이 멤버 순서를 따르고, 명단에 없는 사람이 들어오면 명단을 다시 읽는다", async () => {
+  const cv = await setupLoggedInCanvas();
+  cv.serverShares = { ownerId: 9, owner: { id: 9, name: "소유자" }, members: [{ userId: 1, role: "edit" }, { userId: 3, role: "view" }] };
+  cv.onPresenceSnapshot([{ id: 9, name: "소유자" }, { id: 3, name: "보기" }, { id: 1, name: "이재무" }]);
+  const color = (id: number) => cv.onlineCollaborators.find((c) => c.id === id)!.color;
+  expect([color(9), color(1), color(3)]).toEqual(STAMP_COLORS.slice(0, 3).map((c) => c.color));
+  cv.startFollowing(3);
+  expect(cv.followingUser?.color).toBe(STAMP_COLORS[2].color);
+
+  const fetchMock = vi.mocked(fetch);
+  fetchMock.mockClear();
+  cv.onPresence({ type: "join", user: { id: 15, name: "새 멤버" } } as never);
+  cv.onPresence({ type: "leave", user: { id: 15, name: "새 멤버" } } as never);
+  cv.onPresence({ type: "join", user: { id: 15, name: "새 멤버" } } as never);
+  expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/shares"))).toHaveLength(1);
 });
