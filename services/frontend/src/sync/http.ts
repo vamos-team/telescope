@@ -325,14 +325,23 @@ export async function listDocuments(query: { kind?: Doc["kind"][]; company?: str
   return (xs ?? []).map((x) => ({ doc: toDoc(x.doc), why: x.why ?? "" }));
 }
 
-/** 뉴스 실시간 검색 카드(#694, backend api-spec 7.3). 저장 안 됨. `item`은 네이버 원본 항목으로 고르기에 그대로 보낸다 */
+/** 뉴스 실시간 검색 카드(#694, backend api-spec 7.3). 저장 안 됨. `item`은 네이버 원본 항목으로 고르기에 그대로 보낸다.
+ *  썸네일은 검색 응답에 없다. 목록을 먼저 보인 뒤 썸네일 API(#821)로 따로 채운다(#822) */
 export interface LiveNews { id: string; kind: "news"; company: string; title: string; publisher: string; date: string;
   publishedAt: string | null; summary: string; url: string; item: Record<string, unknown> }
 export interface LiveNewsPin { articleId: string; note: string }
-/** GET /news/live?company=&q=: 네이버 뉴스 실시간 검색(최신순 최대 30건, 같은 검색은 서버가 60초 캐시). */
-export async function searchLiveNews(company: string, q: string, signal?: AbortSignal): Promise<LiveNews[]> {
-  const params = new URLSearchParams({ company, q });
-  return (await call<{ items: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal))?.items ?? [];
+/** 뉴스 실시간 검색 정렬(#733·#734): date(최신순, 기본) · sim(관련도순, 과거 기사 찾기). */
+export type LiveNewsSort = "date" | "sim";
+/** 실시간 검색 응답: company는 서버가 정한 회사(보낸 회사, 없으면 검색어에서 찾은 회사). 못 찾으면 null이고 items는 빈 목록(#734 B안). */
+export interface LiveNewsResult { company: string | null; items: LiveNews[] }
+/** GET /news/live?q=&company=?&sort=?: 네이버 뉴스 실시간 검색(최대 30건, 같은 검색은 서버가 60초 캐시).
+ *  company를 빼면 서버가 q에서 회사를 찾는다(화면은 회사를 파싱하지 않음). sort=sim은 관련도순으로 과거 기사까지 찾는다(#733). */
+export async function searchLiveNews(q: string, sort: LiveNewsSort = "date", company?: string, signal?: AbortSignal): Promise<LiveNewsResult> {
+  const params = new URLSearchParams({ q });
+  if (company) params.set("company", company);
+  if (sort !== "date") params.set("sort", sort);  // 기본값은 보내지 않는다(서버 기본과 같음)
+  const r = await call<{ company?: string | null; items?: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal);
+  return { company: r?.company ?? null, items: r?.items ?? [] };
 }
 /** POST /news/live/pins: 기사 고르기(202). 다음 데이터 적재 뒤 `articleId`(= 카드 id) 문서로 열린다. */
 export function pinLiveNews(company: string, query: string, item: Record<string, unknown>): Promise<LiveNewsPin> {

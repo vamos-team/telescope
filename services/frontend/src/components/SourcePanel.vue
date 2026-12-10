@@ -528,7 +528,9 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
                 </div>
               </div>
             </div>
-            <p v-else-if="!found.length" class="none">맞는 뉴스가 없습니다.</p>
+            <!-- 적재된 뉴스가 0건이면 같은 검색어를 실시간(관련도순)으로 자동 조회해 그 자리에 보여 준다(#734 B안).
+                 회사는 보내지 않고 서버가 검색어에서 정한다. 안내 문구는 응답 company로 NewsLive가 가른다 -->
+            <NewsLive v-else-if="!found.length" :companies="companies" :auto="sq" :place="pkDoc" />
           </div>
         </template>
 
@@ -573,7 +575,7 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
             </div>
           </template>
           <template v-else-if="side === '뉴스'">
-            <NewsLive :companies="companies" />
+            <NewsLive :companies="companies" :place="pkDoc" />
             <div class="news">
               <NewsCard v-for="d in filteredNews" :key="d.id" :doc="d" :placeholder="!SERVER_DOCS" :after="newsAfter(d)" :selected="pickedPanel === `news:${d.id}`" v-bind="pkDoc(d)" @click="selectPanel(`news:${d.id}`, $event)" />
               <p v-if="newsSt === 'error' && !filteredNews.length" class="none">
