@@ -652,31 +652,26 @@
   word-break: keep-all;  /* 좁아도 "했습/니다"처럼 낱말 가운데서 꺾지 않는다 */
 }
 
-/* 완료 표시: 옅은 브랜드 원 + 체크(브랜드 글자색) */
+/* 완료 표시: 바탕 없는 원 + 체크 선 아이콘(24 격자, 선 1.6). 옅은 바탕(연보라 · 회색) 없이 진한 브랜드색 선만(#741) */
 .stella-done {
   flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-full);
-  background: var(--brand-primary-weak);
+  width: 18px;
+  height: 18px;
   fill: none;
-  stroke: var(--brand-primary-text);
-  stroke-width: 1.8;
+  stroke: var(--brand-primary);
+  stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-/* 기준일 배지: 옅은 브랜드 바탕 알약 + 달력 아이콘 */
+/* 기준일: 바탕 없이 브랜드색 달력 선 아이콘 + 본문색 글자(숫자 폭 고정) */
 .stella-meta {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   height: 22px;
-  padding: 0 var(--space-2) 0 var(--space-1-5);
-  border-radius: var(--radius-full);
-  background: var(--brand-primary-weak);
-  color: var(--brand-primary-text);
+  color: var(--text-primary);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
@@ -684,12 +679,13 @@
 }
 
 .stella-meta svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
+  stroke: var(--brand-primary);
+  stroke-width: 1.6;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .stella-links {
@@ -747,7 +743,7 @@
   width: 14px;
   height: 14px;
   fill: none;
-  stroke: var(--brand-primary);  /* 연결 흐름이 눈에 들어오게 화살표만 브랜드색 */
+  stroke: var(--brand-primary);  /* 연결 흐름이 눈에 들어오게 화살표만 진한 브랜드색 선 */
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;

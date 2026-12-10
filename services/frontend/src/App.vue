@@ -982,7 +982,7 @@ function placeLensNow() {
   // 아래에서 피할 것: 하단 바 줄 · stella 층의 줄들(화면 고정 층이라 같은 화면 좌표)
   const below = [...document.querySelectorAll<HTMLElement>(".dock-slot:not(.side) .dock-row, .prompt-layer :is(.prompt-row, .stella-say, .selchips)")]
     .map((n) => n.getBoundingClientRect()).filter((o) => o.height > 0);
-  const top = Math.max(gap, ...[...wrap.querySelectorAll<HTMLElement>(".vue-flow__panel.top")].map((n) => n.getBoundingClientRect().bottom - w.top + gap / 2));
+  const top = Math.max(gap, ...[...wrap.querySelectorAll<HTMLElement>(".vue-flow__panel.top:not(.dock-slot)")].map((n) => n.getBoundingClientRect().bottom - w.top + gap / 2));
   const place = (side: "left" | "right") => {
     const x = side === "left" && bar ? bar.right - w.left + gap : gap;
     const l = side === "left" ? w.left + x : w.right - x - lw;
@@ -1943,9 +1943,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <div id="stella-say" :key="stella.text" class="stella-say" :class="{ list: !!stella.lines }" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
               <!-- 제목 줄: 결과면 왼쪽에 완료 표시, 오른쪽 끝에 기준일 배지 -->
               <div class="stella-head">
-                <svg v-if="stella.tone === 'info'" class="stella-done" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 10.2l2.4 2.4 4.6-4.8" /></svg>
+                <svg v-if="stella.tone === 'info'" class="stella-done" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8.6 12.2l2.3 2.3 4.5-4.7" /></svg>
                 <p>{{ stella.text }}</p>
-                <small v-if="stella.meta" class="stella-meta"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="12" rx="2.5" /><path d="M3.5 8.5h13M7 3v3M13 3v3" /></svg>{{ stella.meta }}</small>
+                <small v-if="stella.meta" class="stella-meta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5" /><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5" /></svg>{{ stella.meta }}</small>
               </div>
               <!-- 결과: 제목 아래 연결 목록(출발 → 도착, 앞 3개), [이유 보기]로 항목마다 이유와 나머지 항목을 펼친다 -->
               <template v-if="stella.lines">

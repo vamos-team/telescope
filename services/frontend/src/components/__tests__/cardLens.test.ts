@@ -85,15 +85,15 @@ describe("모습", () => {
   it("카드와 구분되는 도구 창: 툴바와 같은 도구 면 + 캔버스 바탕색 안쪽 칸", () => {
     expect(css).toMatch(/\.lens \{[^}]*background: var\(--surface-elevated\);[^}]*box-shadow: var\(--shadow-lg\);/);
     expect(css).toMatch(/\.lens-body \{[^}]*background: var\(--surface-canvas\);/);
-    expect(css).toMatch(/\.vue-flow__node\.lensed \{\s*outline: 1\.5px dashed var\(--text-caption\);/);
+    expect(css).toMatch(/\.vue-flow__node\.lensed \{\s*outline: 1\.5px dashed var\(--brand-primary\);/);
   });
 
   it("표: 높이 제한을 풀고, 머리글은 위에 붙고, 올린 행을 강조한다", () => {
     expect(helperSource).toContain('card.style.removeProperty("--card-max-h")');
     expect(css).toMatch(/\.lens-stage \.lens-node thead th \{\s*position: sticky;\s*top: calc\(-1 \* var\(--space-3\) \/ var\(--lz, 1\)\);/);
-    expect(css).toMatch(/\.lens-stage \.lens-node tbody tr:hover > \* \{\s*background: var\(--hover\);/);
-    // 돋보기 창 자체에는 브랜드(보라) 바탕을 쓰지 않는다
-    expect(css.slice(css.indexOf("/* --- 돋보기 (#741)"))).not.toMatch(/brand-primary/);
+    expect(css).toMatch(/\.lens-stage \.lens-node tbody tr:hover > \* \{\s*box-shadow: inset 0 1px 0 var\(--brand-primary\), inset 0 -1px 0 var\(--brand-primary\);/);
+    // 옅은 바탕색(연보라 · 회색)은 쓰지 않는다
+    expect(css.slice(css.indexOf("/* --- 돋보기 (#741)"))).not.toMatch(/brand-primary-weak|var\(--hover\)|text-caption/);
   });
 
   it("넘어갈 때 자연스럽게: 새 내용이 떠오르고, 반대쪽으로 옮기면 옅어진 뒤 새 자리에서 나타난다", () => {
