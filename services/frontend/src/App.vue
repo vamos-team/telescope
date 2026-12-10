@@ -708,6 +708,9 @@ const stella = computed(() => stellaSay({
 const aiNoteDue = ref(!aiNoteSeen());
 watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });
 watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false; });
+// 결과 말풍선의 연결 이유를 펼쳤는지. 새 말이 오면 다시 접는다
+const sayMore = ref(false);
+watch(() => stella.value.text, () => { sayMore.value = false; });
 const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
@@ -1881,7 +1884,13 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <Transition name="ph-swap" mode="out-in">
             <div id="stella-say" :key="stella.text" class="stella-say" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
               <p>{{ stella.text }}</p>
-              <ul v-if="stella.lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b>: {{ l.reason }}</li></ul>
+              <!-- 연결 이유는 접어 두고 [연결 이유 n개 보기]로 펼친다: 말풍선이 짧아 세로 툴바 · 고른 카드와 겹치지 않고, 펼치면 왼쪽 정렬로 읽기 쉽게 -->
+              <template v-if="stella.lines">
+                <ul v-show="sayMore" id="stella-lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b> {{ l.reason }}</li></ul>
+                <button type="button" class="stella-more" :aria-expanded="sayMore" aria-controls="stella-lines" @click="sayMore = !sayMore">
+                  {{ sayMore ? "접기" : `연결 이유 ${stella.lines.length}개 보기` }}<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
+                </button>
+              </template>
               <small v-if="stella.sub" :aria-hidden="promptBusy ? 'true' : undefined">{{ stella.sub }}</small>
               <!-- 외부 AI 전송 안내: 이 브라우저에서 처음 한 번만 말한다 -->
               <small v-if="stella.note" class="stella-note">{{ stella.note }}</small>

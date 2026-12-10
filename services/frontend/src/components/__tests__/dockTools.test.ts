@@ -82,7 +82,7 @@ describe("세로 툴바 (#738)", () => {
 
   it("세로 띠: 위쪽 도구 아래 ~ stella 층 위 가운데, 위 자동 배치 묶음 선에 맞추고(사이드바를 닫으면 따라감) 툴팁 · 도장 메뉴는 캔버스 쪽으로", () => {
     const ws = css("workspace.css");
-    expect(ws).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{[^}]*bottom: calc\(var\(--stella-h, 0px\) \+ var\(--space-3\)\);[^}]*justify-content: center;\s*margin: calc\(var\(--space-3\) \+ var\(--btn-h-md\) \+ var\(--space-3\)\) 0 0 calc\(var\(--space-5\) \+ var\(--btn-h-md\) \+ var\(--space-2\)\);/);
+    expect(ws).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{[^}]*bottom: calc\(var\(--stella-h, 0px\) \+ var\(--space-3\)\);[^}]*justify-content: safe center;[^\n]*\n\s*margin: calc\(var\(--space-3\) \+ var\(--btn-h-md\) \+ var\(--space-3\)\) 0 0 calc\(var\(--space-5\) \+ var\(--btn-h-md\) \+ var\(--space-2\)\);/);
     expect(ws).toMatch(/\.flow-wrap:has\(\.float\.fl\.open\) \.vue-flow__panel\.dock-slot\.side \{\s*margin-left: calc\(var\(--btn-h-md\) \+ var\(--space-2\)\);/);
     expect(ws).toMatch(/\.dock-slot\.side \.stamp-menu \{\s*top: 50%;\s*bottom: auto;\s*left: calc\(100% \+ var\(--space-2-5\)\);/);
     expect(appSource).toContain(`'--stella-h': dockSide ? stellaBox.h + 'px' : undefined`);
@@ -100,8 +100,18 @@ describe("세로 툴바 (#738)", () => {
     const w = css("workspace.css");
     expect(w).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{\s*pointer-events: none !important;/);
     expect(w).toMatch(/\.dock-slot\.side \.dock-row \{\s*pointer-events: auto;/);
-    expect(w).toMatch(/\.prompt-layer \.stella-say \{\s*max-height: min\(40vh, var\(--say-max, 40vh\)\);/);
+    expect(w).toMatch(/\.prompt-layer \.stella-say \{\s*max-height: min\(40vh, max\(4\.5rem, var\(--say-max, 40vh\)\)\);/);
     expect(appSource).toContain("watch(dockShown, () => nextTick(measureStella));");
+  });
+
+  it("결과 말풍선의 연결 이유는 접어 두고 [연결 이유 n개 보기]로 펼치며, 새 말이 오면 다시 접는다", () => {
+    expect(appSource).toContain('<ul v-show="sayMore" id="stella-lines">');
+    expect(appSource).toContain(':aria-expanded="sayMore" aria-controls="stella-lines" @click="sayMore = !sayMore"');
+    expect(appSource).toContain("watch(() => stella.value.text, () => { sayMore.value = false; });");
+    // stella 계산값이 aiNoteDue를 읽으므로 그 선언 뒤에 둬야 한다(앞에 두면 setup에서 초기화 전 접근 오류)
+    expect(appSource.indexOf("const sayMore = ref(false);")).toBeGreaterThan(appSource.indexOf("const aiNoteDue = ref("));
+    const w = css("workspace.css");
+    expect(w).toMatch(/\.stella-say ul \{[^}]*font-size: var\(--text-sm\);[^}]*text-align: left;/);
   });
 
   it("빈 캔버스 안내는 Vue Flow 안에서 도구 패널(z 5) 아래에 깔린다", () => {
