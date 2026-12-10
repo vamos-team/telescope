@@ -29,9 +29,12 @@ const noImg = (e: Event) => {
     </div>
     <div class="ntext">
       <div class="nt" :title="doc.title">{{ displayQuarter(doc.title) }}</div>
+      <!-- 기준 시점 이후: 정보 줄에 끼우면 좁은 카드에서 잘려 따로 한 줄 -->
+      <p v-if="after" class="nafter">기준 시점 이후</p>
       <div class="nft">
         <CompanyTag :company="doc.company" size="sm" />
-        <div class="nm"><span class="pub">{{ doc.publisher }}</span><template v-if="doc.date"><span class="dotsep">·</span>{{ date(doc.date) }}</template><template v-if="after"><span class="dotsep">·</span>기준 시점 이후</template></div>
+        <!-- 좁은 카드에서는 언론사만 말줄임으로 줄이고 날짜는 늘 다 보인다 -->
+        <div class="nm" :title="`${doc.publisher}${doc.date ? ' · ' + date(doc.date) : ''}`"><span class="pub">{{ doc.publisher }}</span><template v-if="doc.date"><span class="dotsep">·</span><span class="ndate">{{ date(doc.date) }}</span></template></div>
         <a v-if="doc.url" class="act-btn" :href="doc.url" target="_blank" rel="noopener" draggable="false" @click.stop @keydown.stop>원본</a>
       </div>
     </div>
@@ -39,9 +42,45 @@ const noImg = (e: Event) => {
 </template>
 
 <style scoped>
+/* 정보 줄: 회사 태그 · 원본 버튼 사이 남는 폭만 쓰고, 넘치면 언론사를 말줄임(날짜는 줄이지 않음) */
+.ntext .nm {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ntext .nm .pub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ntext .nm .ndate,
+.ntext .nm .dotsep {
+  flex: none;
+}
+
+.nafter {
+  margin: 0;
+  font-size: var(--text-2xs);
+  color: var(--text-caption);
+}
+
 /* 끌 수 없을 때(place 없음)만 손가락. 끌 수 있으면 적재 뉴스와 같은 잡기 손(.pickable) */
 .ncard.live:not(.pickable) {
   cursor: pointer;
+}
+
+/* 실시간 썸네일은 목록 뒤에 늦게 온다(#822): 칸 크기는 그대로(aspect-ratio) 두고 그림만 살짝 나타나게 */
+.ncard.live .nimg img {
+  animation: nimg-in var(--dur-base, 200ms) var(--ease-standard);
+}
+
+@keyframes nimg-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ncard.live .nimg img { animation: none; }
 }
 
 .ncard.live:focus-visible {

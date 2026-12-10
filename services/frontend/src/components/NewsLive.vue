@@ -19,7 +19,7 @@ const coOptions = LIVE_NEWS_COMPANIES.map((c) => ({ value: c, label: c }));
 // 정렬(#734): 최신순(date) · 관련도순(sim). 관련도순은 과거 기사(사건 낱말)까지 찾는다
 const SORT_LABEL: Record<LiveNewsSort, string> = { date: "최신순", sim: "관련도순" };
 const SORTS = Object.keys(SORT_LABEL) as LiveNewsSort[];
-const { company, choose, q, sort, chooseSort, autoSearch, shown, st, err, picked, pinning, note, search, pin } = useNewsLive(() => props.companies);
+const { company, choose, q, sort, chooseSort, autoSearch, shown, st, err, picked, pinning, note, thumbs, search, pin } = useNewsLive(() => props.companies);
 // 발행일이 캔버스 기준 시점보다 뒤면 이 캔버스 근거로는 쓰이지 않음을 알린다(고르기는 막지 않음)
 const afterCutoff = (x: LiveNews) => docAfterCutoff({ date: x.date, title: x.title }, cv.pageQuarter);
 // 서버가 검색어에서 회사를 찾지 못함(응답 company = null, #734 B안): 결과 대신 회사명을 넣어 다시 찾으라고 안내한다
@@ -30,7 +30,7 @@ watch(() => props.auto, (a) => void autoSearch(a), { immediate: true });
 
 // 카드 모양은 적재된 뉴스와 같게(NewsCard). 서버는 가짜 모드에서도 회사를 채워 주지만(#693), 비어 오면 서버가 정한 회사로 채운다
 const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.company || shown.value!.company || "", title: x.title, publisher: x.publisher,
-  date: x.date, summary: x.summary, figures: [], url: x.url, tags: [] });  // 썸네일은 검색 응답에 없어 언론사 첫 글자. 채우기는 #822(#821 썸네일 API)
+  date: x.date, summary: x.summary, figures: [], url: x.url, tags: [], img: thumbs.value[x.url] ?? undefined });  // 썸네일은 목록이 뜬 뒤 따로 받아 채운다(#822). 받기 전 · 없음은 언론사 첫 글자. 캔버스로 끌어 놓을 때도 이 img를 넘긴다
 // 끌기 시작 · 두 번 누르기(캔버스에 올림)면 아직 안 고른 기사를 함께 고른다(서버가 적재 전에도 그 기사를 열 수 있게)
 function placeOf(x: LiveNews) {
   const h = props.place?.(asDoc(x));
