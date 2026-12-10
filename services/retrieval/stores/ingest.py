@@ -20,6 +20,7 @@ LIVE_SEARCH_PATH = "/internal/v1/news/live-search"
 
 # ingestion-worker가 주는 상태별 안내. 그 밖의 상태는 _FAILED
 _MESSAGES = {
+    401: "뉴스 실시간 검색 서버와 연결 설정(내부 키)이 맞지 않습니다. 다시 불러도 같은 결과입니다.",
     501: "이 서버는 뉴스 실시간 검색을 맡지 않습니다.",
     503: "네이버 뉴스 키가 없어 실시간 검색을 할 수 없습니다.",
 }

@@ -8,7 +8,7 @@ from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastmcp.dependencies import Depends
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from agent_mcp.deps import Scope, current_scope, ingest_client
 from agent_mcp.schemas import NewsLiveArticle, NewsLiveSearch
@@ -26,8 +26,9 @@ def search_news_live(
     corp_code: Annotated[str, Field(description="회사. DART 고유번호(예: 00159023) 또는 이름(SKT, KT, LGU+)")],
     query: Annotated[
         str,
-        Field(min_length=1, max_length=100,
-              description="네이버 뉴스 검색어. 회사명과 사건 낱말을 함께 넣는다(예: 'SKT 해킹'). 글자 검색이라 같은 사건도 "
+        # ingestion-worker(LiveSearchRequest)와 같은 규칙: 앞뒤 공백을 지운 뒤 1~100자. 공백만 있으면 여기서 INVALID_QUERY
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
+        Field(description="네이버 뉴스 검색어. 회사명과 사건 낱말을 함께 넣는다(예: 'SKT 해킹'). 글자 검색이라 같은 사건도 "
                           "낱말이 다르면('해킹 사태', '유심 정보 유출') 결과가 다르다"),
     ],
     sort: Annotated[Literal["sim", "date"], Field(description="sim 관련도순(과거 사건을 찾을 때), date 최신순")] = "sim",

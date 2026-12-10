@@ -202,3 +202,18 @@ def test_client_422_without_text_detail_is_invalid_query() -> None:
             IngestClient(fake.url, API_KEY, 1).live_search("00159023", "x" * 101, "sim", date(2025, 6, 30), 10)
     finally:
         fake.http.shutdown()
+
+
+def test_blank_query_is_rejected_here_and_padded_query_is_stripped(server, ingest) -> None:
+    ingest.reply(200, {"items": []})
+    body = _error(_call(server, {"corp_code": "SKT", "query": "   "}))
+    assert body["code"] == "INVALID_QUERY" and [e["field"] for e in body["errors"]] == ["query"]
+    assert ingest.requests == []
+    _call(server, {"corp_code": "SKT", "query": "  SKT 해킹 "})
+    assert ingest.requests[0]["body"]["query"] == "SKT 해킹"
+
+
+def test_wrong_key_says_it_is_a_setting_problem(server, ingest) -> None:
+    ingest.reply(401, {"code": "UNAUTHORIZED"})
+    body = _error(_call(server, {"corp_code": "SKT", "query": "SKT"}))
+    assert body["status"] == 401 and "연결 설정" in body["message"] and "다시 시도" not in body["message"]

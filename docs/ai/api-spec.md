@@ -531,7 +531,7 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 | 인자 | 타입 | 필수 | 설명 |
 |---|---|---|---|
 | `corp_code` | string | ✓ | DART 고유번호 또는 회사 이름. 뉴스 수집 대상이 아니면 `INVALID_QUERY` |
-| `query` | string | ✓ | 네이버 검색어 1 ~ 100자. 글자 검색이라 같은 사건도 낱말에 따라 결과가 다르다 |
+| `query` | string | ✓ | 네이버 검색어. 앞뒤 공백을 지운 뒤 1 ~ 100자(ingestion-worker와 같은 규칙, 공백만 있으면 `INVALID_QUERY`). 글자 검색이라 같은 사건도 낱말에 따라 결과가 다르다 |
 | `sort` | `sim` \| `date` | | 기본 `sim`(관련도순). 과거 사건은 `sim`으로 찾는다 |
 | `limit` | number | | 1 ~ 20, 기본 10 |
 
@@ -555,7 +555,7 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 |---|---|
 | `NEWS_NOT_FOUND` (`404`) | 화면 기사 열기에서 없는 기사, 기준 시점 뒤 기사, 모양이 틀린 기사 ID(agent `get_news_articles`는 `missing`으로 준다) |
 | `NEWS_UNAVAILABLE` (`422`) | 판에 `news` 스키마가 없음(#322 전 판). 다른 판으로 대신 찾지 않는다. backend는 목록이면 빈 결과, 기사 열기면 `C002`로 바꾼다 |
-| `NEWS_LIVE_UNAVAILABLE` (`503`) | `search_news_live`를 할 수 없음: ingestion-worker 주소 없음·연결 실패·네이버 키 없음·네이버 호출 실패. `status`에 ingestion-worker의 HTTP 상태가 붙을 수 있다. 판의 뉴스(`search_news`)는 그대로 쓴다 |
+| `NEWS_LIVE_UNAVAILABLE` (`503`) | `search_news_live`를 할 수 없음: ingestion-worker 주소 없음·연결 실패·내부 키 불일치(`status: 401`, 설정 문제라 다시 불러도 같음)·네이버 키 없음·네이버 호출 실패. `status`에 ingestion-worker의 HTTP 상태가 붙을 수 있다. 판의 뉴스(`search_news`)는 그대로 쓴다 |
 
 #### 정하지 않은 것 [미정]
 
