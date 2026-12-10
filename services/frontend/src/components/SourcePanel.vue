@@ -528,7 +528,8 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
                 </div>
               </div>
             </div>
-            <p v-else-if="!found.length" class="none">맞는 뉴스가 없습니다.</p>
+            <!-- 적재된 뉴스가 0건이면 같은 검색어로 실시간(관련도순)을 자동으로 불러 아래에 보여 준다(#734). 검색어가 있을 때만 -->
+            <NewsLive v-else-if="!found.length" :companies="companies" :auto="sq" />
           </div>
         </template>
 

@@ -46,6 +46,17 @@ export function useNewsLive(companies: () => string[]) {
     if (shown.value) { company.value = shown.value.company; q.value = shown.value.q; void search(); }
   }
 
+  // 자동 검색(#734): 적재된 뉴스가 0건일 때 통합 검색어로 관련도순 실시간 검색을 한 번 부른다.
+  // 같은 검색어는 다시 부르지 않는다(서버 빈도 제한·60초 캐시와 맞춤). 사용자가 토글로 정렬은 바꿀 수 있다
+  let lastAuto: string | null = null;
+  async function autoSearch(query: string | undefined) {
+    const s = query?.trim();
+    if (!s || s === lastAuto) return;
+    lastAuto = s;
+    sort.value = "sim"; q.value = s;  // 과거 기사를 찾는 용도라 관련도순으로 시작
+    await search();
+  }
+
   async function pin(x: LiveNews) {
     if (!shown.value || pinning.value) return;
     pinning.value = x.id; err.value = "";
@@ -61,5 +72,5 @@ export function useNewsLive(companies: () => string[]) {
     }
   }
 
-  return { company, choose, q, sort, chooseSort, shown, st, err, picked, pinning, note, search, pin };
+  return { company, choose, q, sort, chooseSort, autoSearch, shown, st, err, picked, pinning, note, search, pin };
 }

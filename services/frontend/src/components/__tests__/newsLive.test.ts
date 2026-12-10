@@ -43,3 +43,33 @@ it("같은 정렬을 다시 고르면 아무 일도 하지 않는다", async () 
   await flush();
   expect(nl.shown.value).toBe(shown);  // 다시 검색하지 않아 같은 객체
 });
+
+// 판 0건 → 자동 실시간(#734)
+it("자동 검색은 관련도순으로 그 검색어를 불러온다", async () => {
+  const nl = useNewsLive(() => ["SKT"]);
+  await nl.autoSearch("유심 해킹");
+  expect(nl.sort.value).toBe("sim");
+  expect(nl.shown.value?.q).toBe("유심 해킹");
+  expect(nl.shown.value?.sort).toBe("sim");
+});
+
+it("자동 검색은 같은 검색어를 다시 부르지 않고, 빈 검색어는 무시한다", async () => {
+  const nl = useNewsLive(() => ["SKT"]);
+  await nl.autoSearch("요금 인하");
+  const shown = nl.shown.value;
+  await nl.autoSearch("요금 인하");  // 같은 검색어
+  expect(nl.shown.value).toBe(shown);  // 다시 부르지 않음
+  await nl.autoSearch(undefined);
+  await nl.autoSearch("   ");
+  expect(nl.shown.value).toBe(shown);  // 빈 검색어도 무시
+});
+
+it("자동 검색 뒤 사용자가 최신순으로 바꾸면 같은 검색어로 다시 검색한다", async () => {
+  const nl = useNewsLive(() => ["SKT"]);
+  await nl.autoSearch("유심 해킹");
+  nl.chooseSort("date");
+  await flush();
+  expect(nl.sort.value).toBe("date");
+  expect(nl.shown.value?.q).toBe("유심 해킹");
+  expect(nl.shown.value?.sort).toBe("date");
+});
