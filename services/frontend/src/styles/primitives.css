@@ -343,19 +343,6 @@
   font-weight: var(--weight-bold);
 }
 
-.cite {
-  margin: 0 2px;
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-canvas);
-  color: var(--brand-primary-text);
-  font: var(--text-2xs) var(--font-mono);
-}
-
-.cite:hover {
-  background: var(--brand-primary-weak);
-}
-
 /* --- Empty / Note / Error / AI Notice --- */
 .empty,
 .none {

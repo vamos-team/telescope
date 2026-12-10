@@ -116,3 +116,12 @@ it("sessionCiteOf는 주장 근거의 이름을 먼저 쓰고, 모르면 근거 
   expect(of("[doc:nope]").source).toBe("문서");
   expect(shortCiteName(of("[unknown#r1c1]"))).toBe("공시");
 });
+
+it("sessionCiteOf는 표가 캐시에 없어도 같은 접수번호의 주장 근거 · 공시 원문에서 회사를 찾는다(#743)", () => {
+  const of = sessionCiteOf({ claims: [{ evidence: [{ cite: "[20990101000001:D100000#r0c0]", label: "KT 영업수익 1조원", source: "공시" }] } as never] });
+  expect(shortCiteName(of("[20990101000001:D999999#r2c1]"))).toBe("KT 공시");
+  api.docs.set("t-dart", { id: "t-dart", kind: "dart", company: "SKT", title: "사업보고서", publisher: "DART", date: "2099-01-02", documentKey: "dart:20990102000002" } as never);
+  try { expect(shortCiteName(of("[20990102000002:D999999#r0c0]"))).toBe("SKT 공시"); }
+  finally { api.docs.delete("t-dart"); }
+  expect(shortCiteName(of("[20990103000003:D999999#r0c0]"))).toBe("공시");
+});

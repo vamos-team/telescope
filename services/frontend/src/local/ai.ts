@@ -1,7 +1,7 @@
 // 규칙 기반 목업 AI. 실제 서비스에서는 context()의 층을 LLM에 보내 검토 · 질문을 만들고, 응답의 근거 ID를 서버가 검증한다.
 // 여기서는 같은 입력(캔버스 카드 · 연결 · 메모 + data/demo/analysis.json 양식)으로 항상 같은 결과를 만든다.
 // 분석하기 = ① 검토(메모 분류 · 주장 추출 · 근거 충분/부족 · 점검 지적 · AI 인사이트) → ② 예상 질문(애널리스트 리포트) → ③ 평가(다음 분기 자료가 들어온 뒤)
-import { api, docTitle, KIND_LABEL, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
+import { api, docRceptNo, docTitle, KIND_LABEL, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
 import { annualInsightTitle, panelOf, parseDashCite, tableOf, dashCite, dashPanelColumns, dashColumns, dashPeriod } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
 import { ANNUAL_INSIGHTS } from "./dart";
@@ -260,10 +260,15 @@ export const topicName = (a: Analysis, q: Question) => a.tag_names[q.tags?.[0] ?
 export const stripCiteBrackets = (cite: string) => cite.trim().replace(/^\[+/, "").replace(/\]+$/, "");
 /**
  * 근거 ID 하나를 출처 태그용 근거로(#743, 이름 규칙은 요약 카드의 shortCiteName). 주장 근거의 이름 · 출처가 먼저이고,
- * 없으면 표 · 문서 · 대시보드 정보로 짓는다. 모르는 표 셀 근거는 출처만("공시") 남는다.
+ * 없으면 표 · 문서 · 대시보드 정보로 짓는다. 표가 캐시에 없으면 같은 접수번호로 회사를 찾고, 그래도 모르면 출처만("공시") 남는다.
  */
 export function sessionCiteOf(r: Pick<Review, "claims"> | null | undefined): (cite: string) => SummaryCite {
   const known = new Map((r?.claims ?? []).flatMap((c) => c.evidence).map((e) => [stripCiteBrackets(e.cite), e]));
+  // 표가 캐시에 없으면(서버 공시 모드) 같은 접수번호의 주장 근거 · 공시 원문 문서에서 회사를 찾는다. 같은 공시는 같은 회사다
+  const rceptOf = (id: string) => id.split("#")[0].split(":")[0];
+  const companyOfRcept = (rcept: string): string | null =>
+    [...known].find(([id]) => rceptOf(id) === rcept && !/^(dash|doc|news)$/.test(rcept))?.[1].label.split(" ")[0]
+    ?? [...api.docs.values()].find((d) => docRceptNo(d) === rcept)?.company ?? null;
   return (cite) => {
     const id = stripCiteBrackets(cite), k = known.get(id);
     if (k) return { cite, label: k.label, source: k.source };
@@ -271,7 +276,7 @@ export function sessionCiteOf(r: Pick<Review, "claims"> | null | undefined): (ci
     const ref = parseDocCite(id), d = ref && api.docs.get(ref.docId);
     if (ref) return { cite, label: d ? (docTitle(d).startsWith(d.company) ? docTitle(d) : `${d.company} ${docTitle(d)}`) : null, source: d ? KIND_LABEL[d.kind] : "문서" };
     try { const t = api.tableInfo(id.split("#")[0]); return { cite, label: `${t.company} ${t.title}`, source: "공시" }; }
-    catch { return { cite, source: "공시" }; }
+    catch { return { cite, label: companyOfRcept(rceptOf(id)), source: "공시" }; }
   };
 }
 const MISSING_LABEL: Record<string, string> = {

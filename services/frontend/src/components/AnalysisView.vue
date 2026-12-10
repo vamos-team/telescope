@@ -619,7 +619,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <p v-if="!rv.insights.length" class="none">캔버스 근거와 맞는 인사이트가 없어요.</p>
               <section v-for="i in rv.insights" :key="i.id" class="ins">
                 <h3>{{ i.title }}</h3>
-                <div class="blk"><div class="lab">사실 <span class="tag">공시</span><span class="tag">계산</span></div>
+                <div class="blk"><div class="lab">사실 · 공시 · 계산</div>
                   <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <SummaryCiteChips v-if="f.cite" :cites="[citeOf(f.cite)]" :alive="always" :name="citeName" @focus="(x) => openCite(x.cite)" /></li></ul></div>
                 <div v-if="i.ai" class="aip"><div class="ai-lab">AI 해석</div><p>{{ i.ai }}</p>
                   <div v-if="i.news.length" class="srcs"><template v-for="n in i.news" :key="n"><a v-if="newsOf(n)" :href="newsOf(n)!.url || undefined" target="_blank" rel="noopener">{{ newsOf(n)!.publisher }} · {{ docTitle(newsOf(n)!) }}</a></template></div></div>
