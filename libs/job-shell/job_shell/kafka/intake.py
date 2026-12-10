@@ -90,16 +90,20 @@ class _ConfluentCancelConsumer:
 
         self._consumer = Consumer(config)
 
-    def assign_from_beginning(self, topic: str) -> dict[int, int]:
+    def assign_from_beginning(self, topic: str) -> dict[int, tuple[int, int]]:
         from confluent_kafka import OFFSET_BEGINNING, TopicPartition
 
         metadata = self._consumer.list_topics(topic, timeout=10)
-        partitions = list(metadata.topics[topic].partitions)
+        topic_metadata = metadata.topics.get(topic)
+        # 토픽이 없거나(아직 안 만들어짐) 메타데이터 오류면 빈 할당으로 조용히 뜨지 않고 실패한다(취소를 모른 채 실행하지 않게).
+        if topic_metadata is None or topic_metadata.error is not None or not topic_metadata.partitions:
+            raise RuntimeError(f"취소 토픽 메타데이터를 읽지 못했습니다: topic={topic} error={getattr(topic_metadata, 'error', 'no-topic')}")
+        partitions = list(topic_metadata.partitions)
         self._consumer.assign([TopicPartition(topic, p, OFFSET_BEGINNING) for p in partitions])
-        ends: dict[int, int] = {}
+        ends: dict[int, tuple[int, int]] = {}
         for partition in partitions:
-            _, high = self._consumer.get_watermark_offsets(TopicPartition(topic, partition), timeout=10)
-            ends[partition] = high
+            low, high = self._consumer.get_watermark_offsets(TopicPartition(topic, partition), timeout=10)
+            ends[partition] = (low, high)
         return ends
 
     def poll(self, timeout: float) -> Any:

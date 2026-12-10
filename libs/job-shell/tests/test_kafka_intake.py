@@ -133,8 +133,8 @@ class FakeCancelConsumer:
     def add(self, key: bytes | None, value: bytes | None = b"{}") -> None:
         self.log.append((key, value))
 
-    def assign_from_beginning(self, topic: str) -> dict[int, int]:
-        return {0: len(self.log)}
+    def assign_from_beginning(self, topic):
+        return {0: (0, len(self.log))}
 
     def poll(self, timeout: float):
         if self.pos < len(self.log):

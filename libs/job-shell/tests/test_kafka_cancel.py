@@ -29,12 +29,15 @@ class FakeCancelConsumer:
         self.log = []
         self.pos = 0
         self.closed = False
+        self.all_expired = 0
 
     def add(self, key, value=b"{}"):
         self.log.append((key, value))
 
     def assign_from_beginning(self, topic):
-        return {0: len(self.log)}
+        # (low, high). all_expired로 보관 기간 지난 빈 파티션(low==high>0)을 흉내 낸다
+        low = self.all_expired
+        return {0: (low, low + len(self.log))}
 
     def poll(self, timeout):
         if self.pos < len(self.log):
@@ -78,6 +81,16 @@ def test_tombstone_undoes_cancellation():
     cancelled.catch_up()
 
     assert not cancelled.contains(7)
+
+
+def test_expired_partition_with_no_records_catches_up():
+    consumer = FakeCancelConsumer()
+    consumer.all_expired = 10   # low == high == 10, 레코드 없음(보관 기간 지남)
+    cancelled = CancelledJobs(lambda: consumer, threading.Event(), poll_timeout=0.01)
+
+    cancelled.catch_up()   # 무한 대기하지 않고 바로 끝난다
+
+    assert not cancelled.contains(1)
 
 
 def test_catch_up_stops_when_aborted():

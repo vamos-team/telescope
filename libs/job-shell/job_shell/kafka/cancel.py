@@ -23,8 +23,9 @@ logger = logging.getLogger(__name__)
 class CancelConsumerLike(Protocol):
     """취소 토픽 소비자 중 쓰는 부분. 시험에서는 가짜로 바꾼다."""
 
-    def assign_from_beginning(self, topic: str) -> dict[int, int]:
-        """토픽의 모든 파티션을 처음부터 읽도록 붙이고, 파티션별 끝 오프셋(high watermark)을 돌려준다."""
+    def assign_from_beginning(self, topic: str) -> dict[int, tuple[int, int]]:
+        """토픽의 모든 파티션을 처음부터 읽도록 붙이고, 파티션별 (low, high) 오프셋을 돌려준다.
+        토픽이 없거나 메타데이터 오류면 예외를 던져 시작을 실패시킨다(취소를 모른 채 뜨지 않게)."""
         ...
 
     def poll(self, timeout: float) -> Any: ...
@@ -42,7 +43,7 @@ class CancelledJobs:
         self._ids: set[int] = set()
         self._lock = threading.Lock()
         self._consumer: CancelConsumerLike | None = None
-        self._ends: dict[int, int] = {}
+        self._ends: dict[int, tuple[int, int]] = {}
         self._seen: dict[int, int] = {}
         self._thread: threading.Thread | None = None
 
@@ -106,9 +107,10 @@ class CancelledJobs:
         self._seen[message.partition()] = message.offset()
 
     def _caught_up(self) -> bool:
-        """붙은 모든 파티션에서 끝 오프셋 직전까지 읽었는지. 빈 파티션은 이미 끝난 것으로 본다."""
-        for partition, high in self._ends.items():
-            if high <= 0:
+        """붙은 모든 파티션에서 끝 오프셋 직전까지 읽었는지. 레코드가 없는 파티션(low == high, 보관 기간이 지나
+        모두 지워졌거나 비어 있음)은 이미 끝난 것으로 본다. 레코드가 있으면 마지막 오프셋(high-1)까지 읽어야 한다."""
+        for partition, (low, high) in self._ends.items():
+            if high <= low:
                 continue
             if self._seen.get(partition, -1) < high - 1:
                 return False
