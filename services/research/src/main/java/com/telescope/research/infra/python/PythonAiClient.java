@@ -55,6 +55,11 @@ public interface PythonAiClient {
     JobStartResponse startAnalystInsight(AnalystInsightRequest request);
 
     /**
+     * 보고서 한 편(묶음 하나)의 생성 작업을 시작한다(#830, ai-contract 2.21). 판이 없어도 보낸다.
+     */
+    JobStartResponse startReport(ReportRequest request);
+
+    /**
      * 재무 데이터 적재 작업(DART 수집 → 새 DuckDB 파일)을 시작한다(#135).
      */
     JobStartResponse startDataSync(DataSyncRequest request);
