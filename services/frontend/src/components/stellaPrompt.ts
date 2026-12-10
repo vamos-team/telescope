@@ -22,6 +22,9 @@ export const STELLA_CHATTER = [
   "/ 키를 누르면 언제든 저를 부를 수 있어요.",
 ] as const;
 
+/** 입력창이 닫힌 동안 카드 구성이 끝났을 때(#808) 별 위 말풍선이 열어 볼 때까지 띄우는 알림 */
+export const STELLA_DONE_CHAT = "카드 배치를 마쳤어요. 눌러서 확인해 보세요.";
+
 /** 말 걸기 박자(ms): 조용해진 뒤 첫 말까지 · 한 문구를 보이는 시간 · 다음 문구까지 쉬는 시간. 한 바퀴 9초(5~10초 간격) */
 export const CHAT_FIRST_MS = 6000;
 export const CHAT_SHOW_MS = 6000;
