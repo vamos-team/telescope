@@ -1,7 +1,7 @@
 // 협업자 화면 따라가기(#244, #637): 접속자 목록, 따라가기 시작 · 전환 · 안전 종료, 다른 사람 영역 기억, 들어온 사람에게 내 영역 다시 알리기
 import { beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { COLLABORATOR_COLORS, collaboratorColor, useCanvas } from "../canvas";
+import { COLLABORATOR_COLORS, STAMP_COLORS, collaboratorColor, collaboratorTone, useCanvas } from "../canvas";
 
 vi.mock("../../sync/config", () => ({
   SYNC_MODE: "server",
@@ -151,4 +151,16 @@ it("협업자 색은 모두 흰 글자 대비 4.5:1 이상이고, 이웃한 사�
   expect(new Set(COLLABORATOR_COLORS).size).toBe(COLLABORATOR_COLORS.length);
   for (let id = 0; id < 20; id++) expect(collaboratorColor(id)).not.toBe(collaboratorColor(id + 1));
   expect(collaboratorColor(-3)).toMatch(/^#[0-9A-F]{6}$/);
+});
+
+it("사람 색은 도장 색 그룹과 같고, 도장 10종이 7색에 한 번씩만 들어간다(#737)", () => {
+  expect(STAMP_COLORS).toHaveLength(7);
+  for (let id = 0; id < 14; id++) {
+    expect(collaboratorColor(id)).toBe(collaboratorTone(id).color);
+    expect(collaboratorTone(id)).toBe(STAMP_COLORS[id % 7]);
+  }
+  const kinds = STAMP_COLORS.flatMap((c) => c.stamps);
+  expect(new Set(kinds).size).toBe(kinds.length);
+  expect([...kinds].sort()).toEqual(
+    ["attention", "best", "checked", "fix", "idea", "important", "like", "meh", "review", "thanks"]);
 });

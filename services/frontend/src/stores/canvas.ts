@@ -92,21 +92,27 @@ export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" |
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /**
- * 협업자 색(커서 · 접속자 아바타 · 따라가기 테두리와 이름표). 흰 글자를 얹으므로 모두 흰색 대비 4.5:1 이상이고,
- * 서로 잘 구분되도록 차가운 색 · 따뜻한 색을 번갈아 둔다. 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID는 색이 다르다(#637)
+ * 사람 색 = 도장 색(#737). stella 도장 7색 그룹이 곧 협업자 색이라, 내 커서 · 아바타 · 따라가기 테두리와
+ * 내가 찍는 도장(#245, 같은 색 그룹만 고름)이 같은 색이다.
+ * - `ink`: 도장 원본(`stella-stamps`) 잉크 색. `stamps`: 그 색으로 찍히는 도장 종류(원본 파일 이름의 종류).
+ * - `color`: 화면에 쓰는 사람 색. 흰 글자를 얹으므로 흰색 대비 4.5:1이 안 되는 잉크 색은 같은 색상에서 명도만 낮췄다.
+ * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록, 비슷한 따뜻한 색(빨강 · 분홍 · 주황 · 금색)을 서로 떼어 둔다.
  */
-export const COLLABORATOR_COLORS = [
-  "#2F6FEB",  // 파랑
-  "#D6336C",  // 장미
-  "#0B7D72",  // 청록
-  "#C2410C",  // 주황
-  "#6E56CF",  // 보라
-  "#8A6A00",  // 황금
-  "#0B7FA3",  // 하늘
-  "#2A7F3B",  // 초록
+export const STAMP_COLORS = [
+  { key: "red", name: "빨강", ink: "#D82939", color: "#D82939", stamps: ["best", "important"] },
+  { key: "blue", name: "파랑", ink: "#1D5ED0", color: "#1D5ED0", stamps: ["review"] },
+  { key: "orange", name: "주황", ink: "#F06818", color: "#C3500D", stamps: ["attention", "fix"] },
+  { key: "purple", name: "보라", ink: "#6A4ED2", color: "#6A4ED2", stamps: ["meh"] },
+  { key: "gold", name: "금색", ink: "#DFA700", color: "#926E00", stamps: ["idea"] },
+  { key: "pink", name: "분홍", ink: "#E7437E", color: "#E01D63", stamps: ["like", "thanks"] },
+  { key: "green", name: "초록", ink: "#1C9D59", color: "#18854C", stamps: ["checked"] },
 ] as const;
-export const collaboratorColor = (id: number) =>
-  COLLABORATOR_COLORS[((Math.trunc(id) % COLLABORATOR_COLORS.length) + COLLABORATOR_COLORS.length) % COLLABORATOR_COLORS.length];
+export type StampColor = (typeof STAMP_COLORS)[number];
+export const COLLABORATOR_COLORS = STAMP_COLORS.map((c) => c.color);
+/** 사용자의 색 그룹(사람 색 · 도장 잉크 색 · 쓸 수 있는 도장). 음수 · 소수 ID도 안전하게 돌린다 */
+export const collaboratorTone = (id: number): StampColor =>
+  STAMP_COLORS[((Math.trunc(id) % STAMP_COLORS.length) + STAMP_COLORS.length) % STAMP_COLORS.length]!;
+export const collaboratorColor = (id: number) => collaboratorTone(id).color;
 /** 시각을 활동 로그 표시(시:분)로. */
 const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
