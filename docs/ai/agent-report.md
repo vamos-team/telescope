@@ -169,10 +169,10 @@ flowchart LR
 | `list_document_units` / `get_document_unit` | 문서 목차와 본문 단위 읽기 | ①의 문서만 |
 | `find_in_document` | 문서 안에서 낱말 찾기 | ①의 문서만 |
 | `get_news_articles` | 뉴스 제목·요약 | ①의 뉴스만 |
-| `calculate` | 표 셀 값으로 계산(미리 보기) | 값의 출처가 ①의 표 셀 |
+| `calculate` | 표 셀 값으로 계산(미리 보기). 결과는 `{value, display}`이고 글에는 `display`를 그대로 쓴다 | 값의 출처가 ①의 표 셀 |
 | `submit_report` | 보고서 제출(마감 도구) | ④가 확인 |
 
-- 읽기 도구는 retrieval MCP 도구를 그대로 부르고, 범위는 연결 헤더 `X-Scope-*`와 ①의 허용 목록으로 이중으로 막는다(`agent-card-plan.md` K4와 같다).
+- 읽기 도구는 retrieval MCP 도구를 그대로 부르고, 범위는 연결 헤더 `X-Scope-*`와 ①의 허용 목록으로 이중으로 막는다(`agent-card-plan.md` K4와 같다). 허용 목록 밖 ID는 retrieval을 부르지 않고 `{"error": "OUT_OF_BUNDLE"}`을 돌려준다.
 - 메모 글은 `list_bundle_cards`로 LLM에 준다. 메모는 보고서의 주제와 장 구성을 정하는 데 쓰고, 근거 번호를 달 수 없다.
 - 요약·애널리스트 카드의 글은 LLM에 주지 않는다 [제안]. 그 글이 본문 사실로 새어 들어가는 것을 막는다. 두 카드는 5.1의 5번 구역에 코드가 싣는다.
 - 상한은 카드 구성과 같은 방식(조회 호출 수, 시간)이다. 닿으면 `submit_report`만 부르게 강제한다. 조회 도구 호출 30회, 도구 호출 반복 200초, 다시 제출 2회로 둔다 [결정]. 운영 측정 뒤 다시 본다.
@@ -186,7 +186,7 @@ flowchart LR
 3. 표의 행·열 번호가 표 안에 있다.
 4. `chart`가 허용 목록에 있다.
 5. `calc` 값의 출처가 묶음의 표 셀이고, 계산은 코드가 한다.
-6. `text`·`note`·결론 요약의 숫자는 그 장의 블록 값(코드가 채운 값과 표기)에 있는 것만 허용한다. 요약 에이전트의 숫자 검사(`summary/verify.py`의 `_passes`)를 다시 쓴다 [제안].
+6. 제목·결론 요약·`text`·`note`·`notes`의 숫자는 그 보고서의 블록 값(코드가 채운 값과 표기)과 묶음 표 셀 값에 있는 것만 허용한다. 요약 에이전트의 숫자 검사(`summary/verify.py`의 `_passes`)를 다시 쓴다 [제안]. 장 제목은 보지 않는다.
 7. `[[id]]`가 있는 블록을 가리킨다.
 8. 기준 시점 이후 자료가 없다.
 
@@ -199,7 +199,12 @@ flowchart LR
 - research는 스냅샷으로 묶음을 다시 계산하고, 요청한 묶음이 맞는지 본다(4.2).
 - 생성 한 번 = 보고서 세션 하나 + 묶음마다 작업 하나. 화면은 세션 단위로 폴링한다.
 - 같은 캔버스·같은 묶음으로 진행 중인 실행이 있으면 그 실행을 돌려준다(`docs/backend/analyst-view.md` V5와 같다) [제안].
-- LLM 공급자는 OpenAI다 [고정]. 모델 이름은 정하지 않았다 [미정]. 변수 `REPORT_LLM_MODEL`, 기본값은 카드 구성과 같은 `gpt-6.2-sol`로 둔다.
+- LLM 공급자는 OpenAI다 [고정]. 모델 이름은 정하지 않았다 [미정]. 설정 변수는 아래와 같다. `OPENAI_API_KEY`가 없으면 서버를 켤 때 실패한다. job-shell에 `REPORT`가 없으면 붙이지 않고 설정도 읽지 않는다.
+
+| 변수 | 기본 | 뜻 |
+|---|---|---|
+| `REPORT_LLM_MODEL` | `gpt-6.2-sol` | 보고서 LLM 모델(카드 구성과 같은 등급). 다른 에이전트의 모델 변수는 따르지 않는다 |
+| `REPORT_LLM_TIMEOUT_SECONDS` | 45 | LLM 호출 한 번의 시간 제한 |
 - 상한: 생성 한 번에 묶음 5개, 묶음당 카드 200장, 장 6개, 블록 24개(장 합계), 작업 시간 300초, 전용 실행 자리 2 [결정].
 - 화면용 API는 `docs/backend/api-spec.md` 7.12다.
 
@@ -229,3 +234,22 @@ flowchart LR
 **[미정] 남은 것**
 - 검토·질문 예측·예측 평가의 기존 코드와 화면을 언제 지울지(이 설계 밖).
 - LLM 모델 이름(8.1).
+
+## 11. 구현 위치
+
+등록은 `prediction.register:register`(서버의 등록 함수 하나)가 `report.register:register`를 함께 부른다.
+
+| 모듈 (`services/agent/report/`) | 하는 일 | 시험 (`services/agent/tests/`) |
+|---|---|---|
+| `bundles.py` | 묶음 규칙(4.1), 묶음 카드 나누기 | `test_report_bundles.py` |
+| `scope.py` | ① 허용 목록과 카드 값 펼치기, `list_bundle_cards` 결과 | `test_report_scope.py` |
+| `opinion.py` | 참고 의견(Jupeter AUTO, 5.3) | `test_report_opinion.py` |
+| `calc.py` | 계산과 표기(`ratio` · `diff` · `growth` · `sum`) | `test_report_calc.py` |
+| `tools.py` | 도구(6.3) | `test_report_tools.py` |
+| `loop.py` | 도구 호출 반복, 상한, 다시 제출 | `test_report_loop.py` |
+| `fill.py` | ④ 블록 채우기(7장 1~5) | `test_report_fill.py` |
+| `verify.py` | ④ 확인(7장 6~8, 상한) | `test_report_verify.py` |
+| `appendix.py` | 부록 · 바탕 묶음 · AI 카드(5.4) | `test_report_pipeline.py` |
+| `pipeline.py` | ①~⑤ 연결, 계약 2.21 결과 | `test_report_pipeline.py` |
+| `register.py` | 작업 등록과 설정 | `test_report_register.py` |
+| `prompts/system.md`, `prompts/agent.md` | LLM 지침 | — |
