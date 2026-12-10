@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// AI 해석 한 항목(#713): 옅은 노란 테두리 · 바탕 · 작은 스텔라 별(이름 'AI 해석') · 근거 알약으로 사실 문장과 가른다.
+// AI 해석 한 항목(#713): 아주 옅은 노란 바탕(테두리 없음) 상자로 사실 문장과 가른다. 왼쪽 열은 스텔라 별(이름 'AI 해석'), 오른쪽 열은 글과 근거 알약.
 import { computed } from "vue";
 import { insightView, type SummaryCite, type SummaryInsight } from "../summaryCard";
 import SummaryCiteChips from "./SummaryCiteChips.vue";
@@ -14,10 +14,12 @@ const name = (g: SummaryCite[]) => (g[0].label || g[0].source || "근거") + (g.
 
 <template>
   <aside class="sm-insight" aria-label="AI 해석">
-    <p><img class="sm-insight-star" :src="stellaImg" alt="AI 해석" title="AI 해석 · 근거를 이어 본 AI의 해석이에요. 확인된 사실이 아닐 수 있어요." draggable="false" />
-      <SummaryParts :segs="[{ parts: view.parts, cites: [] }]" :alive="alive" /></p>
-    <div v-if="view.chips.length" class="sm-chips">
-      <SummaryCiteChips :cites="view.chips.flat()" :alive="alive" :name="name" @focus="(c) => emit('focus', c)" />
+    <img class="sm-insight-star" :src="stellaImg" alt="AI 해석" title="AI 해석 · 근거를 이어 본 AI의 해석이에요. 확인된 사실이 아닐 수 있어요." draggable="false" />
+    <div class="sm-insight-body">
+      <p><SummaryParts :segs="[{ parts: view.parts, cites: [] }]" :alive="alive" /></p>
+      <div v-if="view.chips.length" class="sm-chips">
+        <SummaryCiteChips :cites="view.chips.flat()" :alive="alive" :name="name" @focus="(c) => emit('focus', c)" />
+      </div>
     </div>
   </aside>
 </template>

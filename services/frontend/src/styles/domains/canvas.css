@@ -1356,27 +1356,35 @@ tr:hover .rm {
   height: auto;
 }
 
-/* AI 해석(#713): 관련 본문 문단 아래의 노란 테두리 · 아주 옅은 노란 바탕 상자(AI 카드 글로우와 같은 토큰). 작은 스텔라 별과 작은 글자로 사실 문장과 가른다 */
+/* AI 해석(#713): 관련 본문 문단 아래의 상자. 카드 메모(.cmemo) · 알림 상자와 같은 모서리 · 여백 · 글자이고,
+ * 테두리 없이 아주 옅은 노란 바탕만 강조로 쓴다. 별은 왼쪽 고정 열이라 글과 근거 알약의 모든 줄이 글 열에 맞는다 */
 .card.summary .sm-insight {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: var(--space-2);
   margin: 0 0 var(--space-3);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  border: 1.5px solid color-mix(in srgb, var(--card-accent-ai-glow) 50%, transparent);
-  background: color-mix(in srgb, var(--card-accent-ai-glow) 5%, transparent);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--card-accent-ai-glow) 8%, var(--surface-elevated));
+}
+
+.card.summary .sm-insight-body {
+  display: grid;
+  gap: var(--space-2);
 }
 
 .card.summary .sm-insight p {
-  margin: 0 0 var(--space-1-5);
+  margin: 0;
   font-size: var(--text-sm);
-  line-height: var(--leading-snug);
-  color: var(--text-secondary);
+  line-height: var(--leading-normal, 1.5);
+  color: var(--text-strong);
 }
 
+/* 별은 글 첫 줄 가운데에 맞춘다 */
 .card.summary .sm-insight-star {
   width: 16px;
   height: 16px;
-  margin-right: var(--space-1);
-  vertical-align: text-bottom;
+  margin-top: calc((var(--text-sm) * var(--leading-normal, 1.5) - 16px) / 2);
   object-fit: contain;
 }
 
