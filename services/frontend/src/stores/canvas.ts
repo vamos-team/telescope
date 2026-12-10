@@ -94,16 +94,16 @@ const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사�
 /**
  * 사람 색 = 도장 색(#737). stella 도장 7색 그룹이 곧 협업자 색이라, 내 커서 · 아바타 · 따라가기 테두리와
  * 내가 찍는 도장(#245, 같은 색 그룹만 고름)이 같은 색이다. `stamps`는 그 색으로 찍히는 도장 종류(원본 파일 이름의 종류).
- * 흰 글자를 얹으므로 모두 흰색 대비 4.5:1 이상이다. 원본 도장 중 대비가 모자란 주황 · 금색 · 분홍 · 초록은
- * 도장 이미지 쪽을 이 색으로 다시 칠해 맞췄다(명도만 낮춤, 번짐 · 질감은 그대로).
- * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록, 비슷한 따뜻한 색(빨강 · 분홍 · 주황 · 금색)을 서로 떼어 둔다.
+ * 흰 글자를 얹으므로 모두 흰색 대비 4.5:1 이상이다. 원본 도장 중 대비가 모자란 주황 · 분홍 · 초록은 명도만 낮춰,
+ * 금색(아이디어)은 어둡게 하면 탁해져 하늘색으로 바꿔 도장 이미지를 이 색으로 다시 칠했다(번짐 · 질감은 그대로).
+ * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록, 비슷한 색(빨강 · 분홍 · 주황, 파랑 · 하늘)을 서로 떼어 둔다.
  */
 export const STAMP_COLORS = [
   { key: "red", name: "빨강", color: "#D82939", stamps: ["best", "important"] },
   { key: "blue", name: "파랑", color: "#1D5ED0", stamps: ["review"] },
   { key: "orange", name: "주황", color: "#C3500D", stamps: ["attention", "fix"] },
   { key: "purple", name: "보라", color: "#6A4ED2", stamps: ["meh"] },
-  { key: "gold", name: "금색", color: "#926E00", stamps: ["idea"] },
+  { key: "sky", name: "하늘", color: "#0B7FA3", stamps: ["idea"] },
   { key: "pink", name: "분홍", color: "#E01D63", stamps: ["like", "thanks"] },
   { key: "green", name: "초록", color: "#18854C", stamps: ["checked"] },
 ] as const;
