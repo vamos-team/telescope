@@ -87,7 +87,7 @@ function goTo(blockId: string) {
               <template v-else-if="p.key === 'sections'">
                 <section v-for="(s, si) in doc.sections" :key="si" class="rsec">
                   <h2>{{ si + 1 }}. {{ s.heading }}</h2>
-                  <ReportBlocks :blocks="s.blocks" :evidence="evidence" @ref="goTo" @card="emit('card', $event)" />
+                  <ReportBlocks :blocks="s.blocks" :evidence="evidence" :card-title="cardTitle" @ref="goTo" @card="emit('card', $event)" />
                 </section>
               </template>
 

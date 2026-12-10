@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, listLabel, opinionMessage, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, listLabel, moneyText, opinionMessage, quoteSource, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import viewSource from "../ReportView.vue?raw";
 import blocksSource from "../ReportBlocks.vue?raw";
@@ -130,5 +130,37 @@ describe("components", () => {
 
   it("quote paints only the matched phrase", () => {
     expect(blocksSource).toMatch(/<mark[^>]*>\{\{ quote\(b\)\.match \}\}<\/mark>/);
+  });
+});
+
+describe("money and source text", () => {
+  it("money_in_eok_is_whole_and_jo_above_ten_thousand", () => {
+    expect(moneyText(10732.2, "억원")).toBe("1조 732억원");
+    expect(moneyText(-8414.4, "억원")).toBe("-8,414억원");
+    expect(moneyText(9999.6, "억원")).toBe("1조원");
+    expect(moneyText(0, "억원")).toBe("0억원");
+    expect(moneyText(-175021, "억원")).toBe("-17조 5,021억원");
+  });
+
+  it("table_cell_in_eok_drops_decimal_other_units_keep_one", () => {
+    expect(cellText(170992.1, "억원")).toBe("170,992");
+    expect(cellText(13.85, "%")).toBe("13.9");
+    expect(cellText(null, "억원")).toBe("–");
+  });
+
+  it("quote_source_hides_internal_document_id", () => {
+    const f = { documentVersionId: "v", title: "dart:20260318000532@89c6b70b5bc04b24", publishedDate: "2026-03-18", before: "", match: "", after: "" };
+    expect(quoteSource(f, "사업보고서 (2025.12)")).toBe("사업보고서 (2025.12) · 발행 2026-03-18");
+    expect(quoteSource({ ...f, title: "SK텔레콤 2025년 2분기 실적발표" }, "x")).toBe("SK텔레콤 2025년 2분기 실적발표 · 발행 2026-03-18");
+    expect(quoteSource({ ...f, title: null, publishedDate: null }, "IR 자료")).toBe("IR 자료");
+  });
+
+  it("appendix_panel_id_is_not_shown", () => {
+    expect(appendixLines({ cardId: "d1", kind: "dash", label: "영업이익", content: { panel: "plq_op" } })).toEqual([]);
+  });
+
+  it("blocks_pass_unit_and_use_quoteSource", () => {
+    expect(blocksSource).toMatch(/cellText\(v, table\(b\)\.unit\)/);
+    expect(blocksSource).toMatch(/quoteSource\(/);
   });
 });

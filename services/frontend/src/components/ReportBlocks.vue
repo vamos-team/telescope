@@ -5,9 +5,10 @@ import { computed } from "vue";
 import type { ChartSpec } from "../local/chartSpec";
 import SummaryChart from "./nodes/SummaryChart.vue";
 import type { CalcFilled, ChartFilled, QuoteFilled, ReportBlock, TableFilled } from "./report";
-import { OP_LABEL, cellText, segments } from "./reportView";
+import { OP_LABEL, cardName, cellText, quoteSource, segments } from "./reportView";
 
-const props = defineProps<{ blocks: ReportBlock[]; evidence: Map<string, number> }>();
+// cardTitle: 캔버스 카드 이름(스토어 cardTitle). 인용 출처의 문서 제목이 내부 id일 때 쓴다
+const props = defineProps<{ blocks: ReportBlock[]; evidence: Map<string, number>; cardTitle?: (cardId: string) => string }>();
 const emit = defineEmits<{ ref: [blockId: string]; card: [cardId: string] }>();
 
 const table = (b: ReportBlock) => b.filled as unknown as TableFilled;
@@ -43,7 +44,7 @@ const shown = computed(() => props.blocks.filter((b) => b.type === "text" || b.t
           <tbody>
             <tr v-for="row in table(b).rows" :key="row.r">
               <td>{{ row.label }}</td>
-              <td v-for="(v, i) in row.values" :key="i" class="n" :class="{ lit: lit(b, row.r, i) }">{{ cellText(v) }}</td>
+              <td v-for="(v, i) in row.values" :key="i" class="n" :class="{ lit: lit(b, row.r, i) }">{{ cellText(v, table(b).unit) }}</td>
             </tr>
           </tbody>
         </table>
@@ -52,7 +53,7 @@ const shown = computed(() => props.blocks.filter((b) => b.type === "text" || b.t
 
       <blockquote v-else-if="b.type === 'quote'" class="rquote">
         <p>…{{ quote(b).before }}<mark class="rmatch">{{ quote(b).match }}</mark>{{ quote(b).after }}…</p>
-        <small class="rsrc">{{ quote(b).title }}<template v-if="quote(b).publishedDate"> · 발행 {{ quote(b).publishedDate }}</template></small>
+        <small class="rsrc">{{ quoteSource(quote(b), cardName({ cardId: b.cardId ?? "", kind: "doc", label: "" }, cardTitle)) }}</small>
       </blockquote>
 
       <div v-else-if="b.type === 'calc'" class="rcalc">

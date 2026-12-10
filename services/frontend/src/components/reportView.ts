@@ -2,7 +2,7 @@
  * 보고서 화면 논리(#832, docs/ai/agent-report.md 5장). `ReportView.vue` · `ReportBlocks.vue`는 이 함수를 그리기만 한다.
  * 숫자는 agent가 채운 값(`filled`) 그대로다. 화면은 자릿수 표기만 정한다.
  */
-import type { ReportDoc, ReportOpinion, ReportRunView } from "./report";
+import type { QuoteFilled, ReportDoc, ReportOpinion, ReportRunView } from "./report";
 
 export type Segment = { t: "text"; text: string } | { t: "ref"; blockId: string; label: string };
 
@@ -66,8 +66,29 @@ export function docOrder(doc: ReportDoc): { key: string; title: string }[] {
 }
 
 /** 표 칸 값: 소수 첫째 자리까지, 천 단위 쉼표. 값이 없으면 – */
-export function cellText(v: number | null | undefined): string {
-  return typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("ko-KR", { maximumFractionDigits: 1 }) : "–";
+/** 표 칸. 억원은 정수(소수 아래는 읽는 데 뜻이 없다), 그 밖은 소수 한 자리까지 */
+export function cellText(v: number | null | undefined, unit?: string): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "–";
+  if (unit === "억원") return (Math.round(v) || 0).toLocaleString("ko-KR");
+  return v.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
+}
+
+/** 금액 한 덩이. 억원이면 정수로 반올림해 1만 억원부터 "1조 732억원"처럼 쓴다. 그 밖의 단위는 cellText 뒤에 단위를 붙인다 */
+export function moneyText(v: number, unit: string): string {
+  if (unit !== "억원") return `${cellText(v)}${unit}`;
+  const n = Math.round(v) || 0, sign = n < 0 ? "-" : "", abs = Math.abs(n);
+  const jo = Math.floor(abs / 10000), eok = abs % 10000;
+  if (!jo) return `${sign}${abs.toLocaleString("ko-KR")}억원`;
+  return eok ? `${sign}${jo.toLocaleString("ko-KR")}조 ${eok.toLocaleString("ko-KR")}억원` : `${sign}${jo.toLocaleString("ko-KR")}조원`;
+}
+
+/** 내부 문서 id 모양(`dart:접수번호@해시`, 공백 없는 `…@…`)이면 사람이 읽을 이름이 아니다 */
+const looksLikeId = (t: string): boolean => !/\s/.test(t) && (/@/.test(t) || /^[a-z]+:\S+$/.test(t));
+
+/** 인용 출처 줄. 문서 제목이 내부 id면 카드 이름(name)을 쓴다 */
+export function quoteSource(f: QuoteFilled, name: string): string {
+  const title = f.title?.trim() && !looksLikeId(f.title.trim()) ? f.title.trim() : name;
+  return f.publishedDate ? `${title} · 발행 ${f.publishedDate}` : title;
 }
 
 const KIND_LABEL: Record<string, string> = { card: "카드", memo: "메모", table: "표", compare: "비교", chart: "시각화", doc: "문서", news: "뉴스",
@@ -89,7 +110,6 @@ export function appendixLines(item: ReportDoc["appendix"][number]): string[] {
   if (typeof c.publishedDate === "string" && c.publishedDate) out.push(`발행 ${c.publishedDate}`);
   if (typeof c.summary === "string" && c.summary.trim()) out.push(c.summary.trim());
   if (!out.length && typeof c.title === "string" && c.title !== item.label) out.push(c.title);
-  if (!out.length && typeof c.panel === "string") out.push(`패널 ${c.panel}`);
   return out;
 }
 
