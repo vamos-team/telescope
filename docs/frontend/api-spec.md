@@ -1090,7 +1090,7 @@ Markdown 내보내기(`analysisMd`)의 근거는 출처 태그 이름의 참조�
 | `meta.warnings[]` | 머리 아래 노란 상자 |
 
 - **오류 문구** `reportErrorMessage`: 400 `C001`은 서버 문구 그대로("보고서를 만들 묶음을 1~5개 골라 주세요." · "같은 묶음을 두 번 고를 수 없습니다." · "캔버스가 바뀌었습니다. 새로 고친 뒤 다시 골라 주세요."), 403 `K002`는 "보고서는 편집 권한이 있어야 만들 수 있습니다.", 그 밖은 "보고서를 만들지 못했습니다." 시작 요청이 거절되면 C27을 닫지 않고 문구를 보인다. 실행이 실패하면 그 탭만 실패 문구를 보이고 다른 탭은 그대로다.
-- **연동 스위치** `VITE_CANVAS_SYNC=server` + `VITE_REPORT_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `REPORT_SYNC_MODE`). 꺼져 있으면 로컬 예시(`local/reportMock.ts`): 묶음마다 같은 모양의 고정 보고서(글 · 표 · 원문 · 계산 블록, 참고 의견 하나)와 경고 "로컬 예시 보고서입니다. 실제 자료로 쓴 결과가 아닙니다."를 보이고, 목록은 메모리에만 있어 새로 고치면 사라진다. 배포 이미지(`services/frontend/Dockerfile`)에는 아직 `VITE_REPORT_SYNC`가 없다(infra 담당, #832 범위 밖).
+- **연동 스위치** `VITE_CANVAS_SYNC=server` + `VITE_REPORT_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `REPORT_SYNC_MODE`). 꺼져 있으면 로컬 예시(`local/reportMock.ts`): 묶음마다 같은 모양의 고정 보고서(글 · 표 · 원문 · 계산 블록, 참고 의견 하나)와 경고 "로컬 예시 보고서입니다. 실제 자료로 쓴 결과가 아닙니다."를 보이고, 목록은 메모리에만 있어 새로 고치면 사라진다. 배포 이미지(`services/frontend/Dockerfile`)는 `VITE_REPORT_SYNC=server`로 빌드한다(#850).
 
 ## 8. 오류 처리 (화면)
 
