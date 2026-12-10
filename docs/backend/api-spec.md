@@ -678,7 +678,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 - 허용 형식(임시): `pdf, xlsx, xlsm, csv, pptx, html, htm, xml, txt, md, json`. 업로드 정책이 정해지면 바꾼다(루트 `AGENTS.md` 7장).
 - `GET /jobs/{jobId}`가 `SUCCEEDED`가 되면 `GET /api/v1/documents/{id}`로 카드 데이터(`Doc`)를 받는다. 업로드 문서는 그 캔버스 권한자(소유자·편집·보기)만 조회한다.
-  `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다.
+  `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다. `summaryVersion`은 늘 `null`이다(#782).
 
 #### 공시·IR 목록과 검색 [현재] (#366)
 
@@ -692,11 +692,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ```json
 { "data": [ { "doc": { "id": 41, "kind": "ir", "company": "SKT", "title": "SK텔레콤 2026년 1분기 실적발표", "publisher": "회사 IR",
-  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false,
+  "date": "2026-05-08", "summary": null, "summaryVersion": null, "figures": [], "tags": [], "url": "", "uploaded": false,
   "documentKey": "ir:00126380:2026Q1" }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
 ```
 
 - `summary`는 공시 원문(`dart`)에 적재가 만든 전체 요약이 있으면 가장 최근 것이고(줄바꿈으로 문장 구분), 없으면 `null`이다. 단건 조회도 같다.
+- `summaryVersion`은 그 요약을 만든 버전 `프롬프트 버전:모델`(예: `dart-summary-1:gpt-6.1-terra`)이다. 요약이 없으면 `null`이다. 화면은 이 값이 있으면 외부 LLM이 만든 AI 요약으로 표시한다(#782). 단건 조회도 같다.
 - `documentKey`는 문서의 고유 키다(#399): 공시 원문 `dart:접수번호`, 잠정실적 `prelim:접수번호`, IR `ir:고유번호:2026Q1`. 단건 조회(`GET /documents/{id}`)도 같고, 사용자가 올린 문서는 `null`이다.
 - `url`은 공시 원문과 잠정실적만 DART 원문 주소가 있다. IR은 빈 값이다.
 - 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
