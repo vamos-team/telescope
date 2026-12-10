@@ -1,8 +1,13 @@
 """뉴스 실시간 검색(저장 안 함)과 사용자가 고른 기사 원본 저장(다음 적재 배치에서 판에 들어감). 명세: docs/ai/news-market-loading.md"""
 from __future__ import annotations
 
+import gzip
 import json
+import logging
 import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,7 +15,18 @@ from collectors import naver_news, news_pages
 from loaders import news
 from parsers import news as parse
 
+logger = logging.getLogger(__name__)
+
 SELECTED_SOURCE = "news_selected"
+
+# 실시간 검색 결과 썸네일 찾기(#820). 검색 응답을 늦추지 않도록 검색과 따로 부른다. 값은 실측해 조정한다(결정 기록).
+THUMBNAIL_WORKERS = 8            # 동시에 받을 원문 페이지 수
+THUMBNAIL_DEADLINE_SECONDS = 10.0  # 한 번 호출에서 전체로 기다리는 상한(넘긴 주소는 null)
+THUMBNAIL_CACHE_MAX = 500        # 기억해 둘 주소 수
+THUMBNAIL_CACHE_TTL_SECONDS = 600.0  # 기억 유지 시간
+_MISS = object()
+_thumb_cache: "OrderedDict[str, tuple]" = OrderedDict()  # 주소 → (썸네일 주소|None, 넣은 시각)
+_thumb_lock = threading.Lock()
 # 같은 기사의 고정 시각을 읽고 저장하는 동안 다른 고르기가 끼어들지 않게 하는 잠금(기사 키로 나눔, 이 프로세스 안에서만)
 _PIN_LOCKS = tuple(threading.Lock() for _ in range(64))
 
@@ -68,3 +84,94 @@ def _fixed_time(path: Path) -> datetime | None:
     except (OSError, ValueError, AttributeError):
         return None
     return parse.parse_time(old) if isinstance(old, str) else None
+
+
+def thumbnails(urls, raw_dir: Path, *, fetch=news_pages._fetch, allowed=news_pages._allowed,
+               workers: int = THUMBNAIL_WORKERS, deadline: float = THUMBNAIL_DEADLINE_SECONDS,
+               clock=time.monotonic) -> dict:
+    """기사 주소 목록 → {주소: 썸네일 주소|None}. 목록 언론사만, robots 지킴, 이미 받아 둔 페이지는 네트워크 없이 읽고
+    없으면 받되 raw에 저장하지 않으며, 찾은 값은 메모리에 잠시 기억한다. 전체 제한 시간을 넘긴 주소는 None."""
+    result: dict = {}
+    todo: list[str] = []
+    for url in dict.fromkeys(urls):  # 중복 제거, 순서 유지
+        cached = _thumb_cached(url, clock)
+        if cached is not _MISS:
+            result[url] = cached
+        elif parse.publisher_for_url(url) is None:  # 목록 밖 언론사
+            result[url] = None
+        else:
+            todo.append(url)
+    if todo:
+        pool = ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo))))
+        try:
+            futures = {pool.submit(_thumbnail_one, u, raw_dir, fetch, allowed): u for u in todo}
+            done, _ = wait(futures, timeout=max(0.0, deadline))
+            for future, url in futures.items():
+                image = None
+                if future in done:
+                    try:
+                        image = future.result()
+                    except Exception:  # 개별 기사 실패는 그 기사만 None
+                        logger.warning("썸네일 찾기 실패: %s", url, exc_info=True)
+                        image = None
+                else:  # 제한 시간 초과
+                    logger.info("썸네일 찾기 제한 시간 초과: %s", url)
+                result[url] = image
+                _thumb_remember(url, image, clock)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+    return result
+
+
+def _thumbnail_one(url: str, raw_dir: Path, fetch, allowed) -> str | None:
+    page = news_pages.page_path(raw_dir, url)
+    if page.exists():  # 이미 받아 둔 원문 페이지(네트워크 없이)
+        try:
+            raw = gzip.decompress(page.read_bytes())
+        except (OSError, gzip.BadGzipFile):
+            return None
+        return _image_from(raw, _saved_content_type(raw_dir, url))
+    if not allowed(url):  # robots 모름(None)·불허(False)면 받지 않는다
+        return None
+    try:
+        status, _final, content_type, raw = fetch(url)
+    except news_pages._FETCH_ERRORS + (news_pages.PageTooLarge,):
+        return None
+    if status != 200:
+        return None
+    return _image_from(raw, content_type)
+
+
+def _image_from(raw: bytes, content_type: str) -> str | None:
+    image = (parse.page_fields(raw, content_type) or {}).get("image_url") or ""
+    return image or None
+
+
+def _saved_content_type(raw_dir: Path, url: str) -> str:
+    try:
+        meta = json.loads(news_pages.meta_path(raw_dir, url).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return meta.get("content_type") or ""
+
+
+def _thumb_cached(url: str, clock):
+    now = clock()
+    with _thumb_lock:
+        hit = _thumb_cache.get(url)
+        if hit is None:
+            return _MISS
+        image, at = hit
+        if now - at > THUMBNAIL_CACHE_TTL_SECONDS:  # 유지 시간 지남
+            _thumb_cache.pop(url, None)
+            return _MISS
+        _thumb_cache.move_to_end(url)
+        return image
+
+
+def _thumb_remember(url: str, image, clock) -> None:
+    with _thumb_lock:
+        _thumb_cache[url] = (image, clock())
+        _thumb_cache.move_to_end(url)
+        while len(_thumb_cache) > THUMBNAIL_CACHE_MAX:  # 오래된 것부터 버린다
+            _thumb_cache.popitem(last=False)
