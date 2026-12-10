@@ -62,3 +62,22 @@ def test_section_and_block_limits():
 def test_chart_limit():
     chart = {"type": "chart", "filled": {"cites": []}}
     assert check(*[{**chart, "id": f"c{i}", "evidenceNo": i} for i in range(3)]) == ["차트는 2개까지입니다"]
+
+
+def test_title_longer_than_45_is_a_problem():
+    assert check(TABLE, title="가" * 46) == ["title: 제목은 45자 이내로 보고서 결론을 요약합니다"]
+    assert check(TABLE, title="가" * 45) == []
+
+
+def test_title_equal_to_memo_is_a_problem():
+    assert check(TABLE, title=" 질문 ") == ["title: 메모를 옮기지 말고 보고서 결론을 요약한 제목을 씁니다"]
+
+
+def test_short_conclusion_title_passes():
+    assert check(TABLE, title="SKT 2025Q4 영업이익 1조 732억원, 매출 감소가 주된 원인") == []
+
+
+def test_text_with_whole_eok_calc_display_passes():
+    diff = {"id": "b4", "type": "calc", "evidenceNo": 2, "op": "diff", "inputs": [],
+            "filled": {"value": -7501.9, "display": "-7,502억원", "inputs": []}}
+    assert check(text("영업이익은 7,502억원 줄었다 [[b4]]."), TABLE, diff) == []

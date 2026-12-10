@@ -1,6 +1,6 @@
 """보고서 참고 의견(docs/ai/agent-report.md 5.3, ai-contract 2.21 `opinions[]`).
 
-묶음에 나온 회사마다 Jupeter를 AUTO 레버 하나로 부른다. 투자의견·목표가 방향 라벨과 확률, 아젠다 앞 5개, 모델 이름만 싣는다.
+묶음에 나온 회사마다 Jupeter를 AUTO 레버 하나로 부른다. 투자의견·목표가 방향 라벨과 확률, 아젠다 앞 5개, 모델 이름, 현재 주가, 주로 본 근거 종류, 입력에 없던 것만 싣는다(#845).
 목표가 금액·예상 상승률은 싣지 않는다(analyst-view.md V6). LLM은 이 결과를 보지 않는다.
 판이 없으면 부르지 않고 `NO_DATA_VERSION`, 회사 하나가 실패하면 그 회사만 `FAILED`다. 둘 다 보고서는 만든다.
 """
@@ -13,7 +13,7 @@ from typing import Any
 
 from job_shell.jobs.pipeline import JobContext
 
-from analyst.core import AnalystInput, PredictLevers, _direction, _opinion
+from analyst.core import AnalystInput, PredictLevers, _direction, _opinion, missing_inputs, signals
 from prediction.schema import Lever
 
 log = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ BuildInput = Callable[[JobContext, dict[str, Any]], AnalystInput]
 
 def _box(company: str, status: str, message: str | None = None, **fields: Any) -> dict[str, Any]:
     box = {"company": company, "status": status, "opinion": None, "targetDirection": None, "agenda": [],
-           "model": None, "message": message}
+           "model": None, "message": message, "currentPrice": None, "evidenceTypes": [], "missingInputs": []}
     box.update(fields)
     return box
 
@@ -48,7 +48,9 @@ def opinions(ctx: JobContext, payload: dict[str, Any], companies: list[str], bui
             tp = out.tuple_prediction
             boxes.append(_box(company, "OK", opinion=_opinion(out), targetDirection=_direction(out),
                               agenda=[a.keyword for a in (tp.agenda_weights or [])[:AGENDA_MAX]],
-                              model={"name": out.model.name, "revision": out.model.revision}))
+                              model={"name": out.model.name, "revision": out.model.revision},
+                              currentPrice=ai.current_price, evidenceTypes=signals([out])["evidenceTypes"],
+                              missingInputs=missing_inputs(ai)))
         except Exception:  # noqa: BLE001 - 한 회사의 실패가 보고서 전체를 막지 않는다
             log.warning("참고 의견을 받지 못했다: job_id=%s, company=%s", ctx.job_id, company, exc_info=True)
             boxes.append(_box(company, "FAILED", FAILED_MESSAGE))

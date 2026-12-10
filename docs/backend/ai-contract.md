@@ -867,7 +867,9 @@ def register(registry: PipelineRegistry) -> None:
     "notes": ["확인하지 못한 것"],
     "opinions": [{ "company": "SKT", "status": "OK", "opinion": { "label": "BUY", "probs": { "BUY": 0.8, "HOLD": 0.18, "SELL": 0.02 } },
                    "targetDirection": { "label": "UP", "probs": { "UP": 0.6, "KEEP": 0.35, "DOWN": 0.05 } }, "agenda": ["감가상각비"],
-                   "model": { "name": "skala3-telescope/Jupeter-v1.1", "revision": "…" }, "message": null }],
+                   "model": { "name": "skala3-telescope/Jupeter-v1.1", "revision": "…" }, "message": null,
+                   "currentPrice": { "value": 53500, "unit": "원", "date": "2025-12-30" },
+                   "evidenceTypes": [{ "type": "segment", "name": "사업부", "prob": 0.69 }], "missingInputs": ["직전 리포트", "잠정실적"] }],
     "opinionsSkippedReason": null,
     "aiCards": [{ "cardId": "s1", "kind": "summary", "runId": "30", "text": "카드 글 그대로" }],
     "appendix": [{ "cardId": "t2", "kind": "table", "label": "SKT 연결 재무상태표", "content": {} }],
@@ -892,11 +894,12 @@ def register(registry: PipelineRegistry) -> None:
 |---|---|
 | `title` · `lead` · `text` · `note` | LLM이 쓴다. 숫자는 그 보고서 블록의 `filled` 값과 표기에 있는 것만(코드 검사) |
 | `quote` | 공용 문서(IR · 잠정실적 · 공시 원문) 카드만. 뉴스 카드는 인용하지 않는다 |
-| `opinions[]` | 묶음 카드에 나온 회사(`SKT` · `KT` · `LGU+`)마다 하나. `status`는 `OK`, `FAILED`(`message` "참고 의견을 받지 못했습니다."), `NO_DATA_VERSION`(`message` "재무 데이터 판이 없어 참고 의견을 받지 못했습니다.") |
+| `opinions[]` | 묶음 카드에 나온 회사(`SKT` · `KT` · `LGU+`)마다 하나. `status`는 `OK`, `FAILED`(`message` "참고 의견을 받지 못했습니다."), `NO_DATA_VERSION`(`message` "재무 데이터 판이 없어 참고 의견을 받지 못했습니다."). `OK`이면 `currentPrice`(예측 입력의 현재 주가, 없으면 `null`), `evidenceTypes`(모델이 주로 본 근거 종류, 확률 차례), `missingInputs`(모델 입력에 없던 것, 주가가 없으면 맨 앞 `주가`)를 싣는다. 실패 상자는 `null` · `[]` · `[]`(#845). 목표가 금액 · 예상 상승률은 싣지 않는다 |
 | `opinionsSkippedReason` | 회사를 정하지 못하면 "묶음에서 회사를 찾지 못해 참고 의견을 싣지 않았습니다."이고 `opinions`는 `[]` |
 | `aiCards[]` | 묶음의 `summary` · `analyst_view` 카드. `text`는 스냅샷 카드 글 그대로이며 LLM에 주지 않는다 |
 | `appendix[]` | 본문 근거 블록이 한 번도 쓰지 않은 근거 카드. 에이전트의 글 없이 카드 내용만 |
 | `basis[]` | 묶음의 모든 카드. `usedInBody`는 본문 근거 블록이 그 카드를 썼는지 |
+| `appendix[].label` · `basis[].label` | 사람이 읽는 카드 이름(#845): 표는 `회사 표 이름`, 공용 문서는 카드 · 문서 제목이나 IR 문서 키로 만든 이름("SKT 2025년 2분기 실적발표"), 뉴스는 기사 제목, 메모는 첫 줄. 대시보드 · 비교 · 시각화와 읽지 못한 카드는 종류 이름(화면이 캔버스 카드 이름으로 바꾼다). `quote`의 `filled.title`도 같은 문서 이름이며, 이름을 알 수 없으면 `null`(문서 키를 쓰지 않는다) |
 | `meta` | 그대로 저장한다. `warnings`는 화면에 보인다 |
 
 - **넣지 않는 것**: 목표가 금액 · 예상 상승률(`analyst-view.md` V6), Jupeter 결과에 대한 LLM의 글. LLM은 참고 의견 결과를 보지 않는다.
