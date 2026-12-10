@@ -3066,3 +3066,168 @@ svg.dchart.av-chart {
 .followbar button:hover {
   background: var(--border-default);
 }
+
+/* --- 도장 (#245) ---
+   찍힌 도장: Vue Flow 확대 층(카드 위, 상자 고르기 아래)에 화면 좌표로 그린다. 72px(캔버스 좌표) × 확대, 줄인 화면에서도 56px 아래로는 작아지지 않는다. 그림은 256px라 확대 2배 · 레티나에서도 또렷하다.
+   흰 원 바탕 그림 + 옅은 그림자로 카드 위에서도 구분된다. 내 도장만 끌어 옮기고(손 커서) 지운다(× 버튼 · Delete). */
+.stamp-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.stamp {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 50%;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 18%));
+  outline: none;
+}
+
+.stamp img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.stamp.mine {
+  cursor: grab;
+}
+
+.stamp.mine.dragging {
+  cursor: grabbing;
+  filter: drop-shadow(0 4px 8px rgb(0 0 0 / 25%));
+}
+
+.stamp.mine:focus-visible {
+  box-shadow: 0 0 0 3px var(--focus-ring, var(--brand-primary-text));
+}
+
+.stamp-del {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.stamp-del svg {
+  width: 10px;
+  height: 10px;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  fill: none;
+}
+
+.stamp.mine:hover:not(.dragging) .stamp-del,
+.stamp.mine:focus-within .stamp-del {
+  display: inline-grid;
+}
+
+.stamp-del:hover {
+  color: var(--text-primary);
+}
+
+/* 찍을 준비: 캔버스 전체를 덮어 누른 자리에 찍는다. 미리 보기는 반투명 */
+.stamp-aim {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-canvas-ui);
+  cursor: crosshair;
+}
+
+.stamp-ghost {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  opacity: 0.7;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* [도장] 버튼 · 고르기 메뉴(하단 중앙바 위로 열림). 내 사람 색(--c)으로 머리 표시 */
+.stamp-pick {
+  position: relative;
+  display: inline-grid;
+}
+
+.stamp-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + var(--space-2-5));
+  transform: translateX(-50%);
+  z-index: var(--z-popover);
+  width: 372px;
+  padding: var(--space-3);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.stamp-menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.stamp-menu-head .sw {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.stamp-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--space-1);
+}
+
+.dockbar .stamp-grid button {
+  width: auto;
+  height: auto;
+  padding: var(--space-1-5, 6px) 2px var(--space-1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.dockbar .stamp-grid button:hover,
+.dockbar .stamp-grid button:focus-visible {
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+}
+
+.stamp-grid img {
+  width: 56px;
+  height: 56px;
+  user-select: none;
+}
+
+.stamp-menu-foot {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary, var(--text-secondary));
+  text-align: center;
+}

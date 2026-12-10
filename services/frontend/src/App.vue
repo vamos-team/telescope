@@ -36,6 +36,9 @@ import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import FollowFrame from "./components/FollowFrame.vue";
+import StampLayer from "./components/StampLayer.vue";
+import StampPicker from "./components/StampPicker.vue";
+import { STAMP_MIN_SCREEN, STAMP_SIZE, stampSrc } from "./components/stamps";
 import { useCollaboratorFollow } from "./components/useCollaboratorFollow";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import NoticeBanner from "./components/NoticeBanner.vue";
@@ -44,7 +47,7 @@ import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptB
 import SelectionChips from "./components/SelectionChips.vue";
 import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
-import { useCanvas, toneStyle, undoShortcut, type Card, type TableCard } from "./stores/canvas";
+import { useCanvas, toneStyle, undoShortcut, STAMP_NAMES, type Card, type StampKind, type TableCard } from "./stores/canvas";
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
 import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
@@ -887,6 +890,7 @@ function pressDock(t: DockTool) {
   if (t === "select" || t === "hand") { tool.value = t; return; }
   if (cv.readOnly) return;
   if (t === "memo") { if (cv.canEdit) addMemo(pointer ?? undefined); return; }
+  if (t === "stamp") { if (cv.canEdit) { stampAim.value = null; stampMenu.value = !stampMenu.value; } return; }
   if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }
   if (t === "summary" || t === "analyst") {
     const reason = agentActions.value[t];
@@ -1399,6 +1403,24 @@ const pickedIds = () => cv.selected.length ? cv.selected : active.value ? [activ
 // Space는 Vue Flow 기본 처리(panActivationKeyCode)를 끄고 spaceDown으로 직접 다룸: Vue Flow는 입력창 안의 keyup을 무시해 Space 상태가 남음
 // 상자는 Vue Flow 선택 기능을 꺼 두었으므로(카드 선택은 cv.selected로 직접 관리) 직접 그림
 const tool = ref<"select" | "hand">("select");
+// ---- 도장(#245): [도장] 메뉴에서 고르면 찍을 준비(stampAim), 캔버스를 누른 자리에 찍는다. Esc · 오른쪽 클릭이면 취소 ----
+const stampMenu = ref(false);
+const stampAim = ref<StampKind | null>(null);
+const aimAt = ref<{ x: number; y: number } | null>(null);  // 미리 보기 위치(화면 좌표, .flow 기준)
+const aimSrc = computed(() => (stampAim.value ? stampSrc(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
+const aimSize = computed(() => Math.max(STAMP_SIZE * flow.viewport.value.zoom, STAMP_MIN_SCREEN));
+function aimMove(e: PointerEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  aimAt.value = { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+function aimDown(e: PointerEvent) {
+  const kind = stampAim.value; if (!kind) return;
+  e.preventDefault(); e.stopPropagation();
+  stampAim.value = null; aimAt.value = null;
+  if (e.button !== 0) return;  // 오른쪽 · 가운데 클릭은 취소만
+  const p = flow.screenToFlowCoordinate({ x: e.clientX, y: e.clientY });
+  cv.addStamp(kind, { x: Math.round(p.x - STAMP_SIZE / 2), y: Math.round(p.y - STAMP_SIZE / 2) });
+}
 const spaceDown = ref(false);
 let boxed = false;
 const onPaneClick = () => { cancelClickConnect(); if (!boxed) clearSel(); };
@@ -1498,6 +1520,7 @@ const key = (e: KeyboardEvent) => {
     }
   }
   if (e.key === "Escape" && !typing()) {
+    if (stampAim.value) { stampAim.value = null; aimAt.value = null; return; }
     if (cancelClickConnect()) return;
     if (promptOpen.value) closePrompt();
     else if (infoOpen.value) infoOpen.value = false;
@@ -1506,7 +1529,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { stampMenu.value = false; stampAim.value = null; cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1637,6 +1660,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <template #node-dash="p"><DashNode v-bind="p" /></template>
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
+          <template #zoom-pane><StampLayer /></template>
           <Panel v-if="cv.error" position="top-center" class="err-panel">
             <NoticeBanner variant="toast" tone="error" dismissible @dismiss="cv.error = ''">
               {{ cv.error }}
@@ -1719,6 +1743,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" :data-tip="dockTip('memo')" aria-label="메모" :aria-keyshortcuts="DOCK_TOOLS.memo.aria" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
+                <StampPicker v-if="!cv.readOnly" v-model:open="stampMenu" :aiming="stampAim" @pick="(k) => (stampAim = k)" />
                 <!-- 비교(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁 · aria-description)를 알 수 있고, 누르면 말풍선으로 이유를 알린다 -->
                 <button v-if="!cv.readOnly" class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"
                   aria-label="비교" :aria-keyshortcuts="DOCK_TOOLS.compare.aria" :aria-description="canCompare ? undefined : COMPARE_REASON" :aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')">
@@ -1740,6 +1765,12 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           </Panel>
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
           <div v-if="box" class="selbox" :style="boxStyle" aria-hidden="true" />
+          <!-- 도장 찍을 준비(#245): 캔버스 전체를 덮어 누른 자리에 찍는다. 카드 위에도 찍힌다 -->
+          <div v-if="stampAim" class="stamp-aim" role="application" :aria-label="`${STAMP_NAMES[stampAim]} 도장을 찍을 자리를 누르세요. Esc로 취소`"
+            @pointermove="aimMove" @pointerleave="aimAt = null" @pointerdown="aimDown" @contextmenu.prevent>
+            <img v-if="aimAt" class="stamp-ghost" :src="aimSrc" alt="" draggable="false"
+              :style="{ left: aimAt.x + 'px', top: aimAt.y + 'px', width: aimSize + 'px', height: aimSize + 'px' }" />
+          </div>
           <div v-if="realtime" class="cursors" aria-hidden="true">
             <div v-for="c in remoteCursors" :key="c.id" class="cursor" :class="{ following: c.following }" :style="{ left: c.left + 'px', top: c.top + 'px', ...toneStyle(c.color) }">
               <svg width="14" height="18" viewBox="0 0 14 18"><path d="M1 1l12 7-5 1.5L5.5 17z" /></svg><span>{{ c.label }}</span>
