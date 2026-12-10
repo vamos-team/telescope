@@ -20,6 +20,7 @@ import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
+import com.telescope.research.job.repository.JobOutboxRepository;
 import com.telescope.research.job.repository.JobRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,7 +62,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 서비스가 트랜잭션 경계를 직접 다루므로(ai 호출은 트랜잭션 밖) 테스트 전체를 감싸는
  * 트랜잭션을 끄고, 실제로 커밋되는 상태에서 검증한다. ai 서비스는 고정 응답을 주는 가짜로 대신한다.
  */
-@DataJpaTest(properties = "app.job.result-save-max-attempts=3")
+@DataJpaTest(properties = {"app.job.result-save-max-attempts=3", "app.job.max-attempts=2"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, JobService.class, JobTransports.class, JobServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -71,6 +72,9 @@ class JobServiceTest {
 
     @Autowired
     JobRepository jobRepository;
+
+    @Autowired
+    JobOutboxRepository outboxRepository;
 
     @Autowired
     FakeAiClient aiClient;
@@ -93,6 +97,7 @@ class JobServiceTest {
 
     @AfterEach
     void tearDown() {
+        outboxRepository.deleteAll();   // job_outbox는 job을 참조하므로 먼저 지운다(취소 이벤트 행)
         jobRepository.deleteAll();
     }
 
@@ -227,6 +232,21 @@ class JobServiceTest {
         jobService.applyStatusEvent(id, "a2", JobStatus.SUCCEEDED, null, Map.of("ok", true), utc(NOW), utc(NOW.plusSeconds(2)));
         assertThat(jobService.getJob(id).status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(resultHandler.saved).containsExactly(Map.of("ok", true));
+    }
+
+    @Test
+    void 실행_횟수가_한도를_넘으면_독_메시지로_끝내고_취소를_아웃박스에_남긴다() {
+        Long id = startedJob();   // app.job.max-attempts=2
+
+        jobService.applyStatusEvent(id, "a1", JobStatus.RUNNING, null, null, utc(NOW), null);
+        jobService.applyStatusEvent(id, "a2", JobStatus.RUNNING, null, null, utc(NOW), null);
+        jobService.applyStatusEvent(id, "a3", JobStatus.RUNNING, null, null, utc(NOW), null);   // 한도 초과
+
+        JobResponse done = jobService.getJob(id);
+        assertThat(done.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(done.errorMessage()).isEqualTo(JobService.POISON_MESSAGE);
+        assertThat(outboxRepository.findAll())
+                .anySatisfy(row -> assertThat(row.getTopic()).isEqualTo("telescope.job.cancelled"));
     }
 
     @Test
@@ -439,14 +459,14 @@ class JobServiceTest {
         FakeResultHandler a = new FakeResultHandler(null);
         FakeResultHandler b = new FakeResultHandler(null);
 
-        assertThatThrownBy(() -> new JobService(jobRepository, null, null, aiClient, null, null, List.of(a, b), 3))
+        assertThatThrownBy(() -> new JobService(jobRepository, null, null, aiClient, null, null, List.of(a, b), 3, 3))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ANALYSIS");
     }
 
     @Test
     void 재시도_한도는_1_이상이어야_한다() {
-        assertThatThrownBy(() -> new JobService(jobRepository, null, null, aiClient, null, null, List.of(), 0))
+        assertThatThrownBy(() -> new JobService(jobRepository, null, null, aiClient, null, null, List.of(), 0, 3))
                 .isInstanceOf(IllegalStateException.class);
     }
 
