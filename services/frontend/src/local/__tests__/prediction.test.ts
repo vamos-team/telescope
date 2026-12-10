@@ -2,20 +2,19 @@ import { expect, it } from "vitest";
 import { api } from "../../api";
 import {
   analysisMd,
-  formatCiteBracket,
   formatMissingInputs,
   normalizePredictionResult,
+  sessionCiteOf,
   sortQuestions,
   stripCiteBrackets,
   type Session,
 } from "../ai";
+import { shortCiteName } from "../../components/summaryCard";
 
 it("근거 ID 대괄호를 정식 스키마와 로컬 목업 양쪽에서 정규화한다", () => {
   expect(stripCiteBrackets("[doc:41]")).toBe("doc:41");
   expect(stripCiteBrackets("doc:41#f2")).toBe("doc:41#f2");
   expect(stripCiteBrackets("[20260318000532:D320000#r5c1]")).toBe("20260318000532:D320000#r5c1");
-  expect(formatCiteBracket("[doc:41]")).toBe("[doc:41]");
-  expect(formatCiteBracket("doc:41")).toBe("[doc:41]");
 });
 
 it("정식 PREDICTION 결과 스키마를 검증하고 missingInputs 중복·영문 키를 정리한다", () => {
@@ -61,7 +60,7 @@ it("questions 배열이 없는 잘못된 예측 응답은 거부한다", () => {
   expect(() => normalizePredictionResult({ report: { title: "제목" } })).toThrow("예측 응답에 예상 질문 목록이 없습니다.");
 });
 
-it("analysisMd는 대괄호가 있는 cite를 이중 대괄호 없이 내보낸다", () => {
+it("analysisMd는 근거 ID 대신 출처 태그 링크를 쓰고, 근거 ID는 파일 끝 정의에만 이중 대괄호 없이 남긴다(#743)", () => {
   const session: Session & { questions: NonNullable<Session["questions"]> } = {
     id: "a1",
     at: "2026-12-01T00:00:00.000Z",
@@ -80,11 +79,19 @@ it("analysisMd는 대괄호가 있는 cite를 이중 대괄호 없이 내보낸�
     missingInputs: ["주가", "직전 리포트"],
   };
 
-  const md = analysisMd(api.analysis, session, "SKT 1Q26");
+  const md = analysisMd(api.analysis, session, "SKT 1Q26", "http://x/#/canvas/1");
+  const [body, defs] = md.split("<!-- 근거 목록");
   expect(md).toContain("리포트 제목");
   expect(md).toContain("투자 요지 본문");
-  expect(md).toContain("[doc:41]");
-  expect(md).toContain("[20260318000532:D320000#r5c1]");
+  // 본문에는 근거 ID가 없고 출처 태그 이름의 참조식 링크만 있다
+  expect(body).not.toMatch(/doc:41|#r5c1/);
+  expect(body).toContain("| 감가상각비 | 2026Q1 | 590.7 | [SKT 공시][근거1] |");
+  expect(body).toMatch(/- 근거: \[[^\]]+\]\[근거2\]/);
+  expect(body).toContain("- 미리 준비할 근거: [SKT 공시][근거3]");
+  // 정의(렌더링하면 안 보임)의 제목에 근거 ID가 남는다
+  expect(defs).toContain("[doc:41]");
+  expect(defs).toContain("[20260318000532:D320000#r5c1]");
+  expect(defs).toContain("<http://x/#/canvas/1>");
   expect(md).not.toContain("[[");
   expect(md).toContain("주가 · 직전 리포트 자료는 이번 분석에 반영되지 않았습니다.");
 });
@@ -100,4 +107,12 @@ it("Markdown 질문 번호는 화면과 같은 중요도 순서(sortQuestions)�
   }, "c");
   expect(md.indexOf("> 나?")).toBeLessThan(md.indexOf("> 가?"));
   expect(md).toMatch(/#### Q1\. .*\(중요도 높음\)/);
+});
+
+it("sessionCiteOf는 주장 근거의 이름을 먼저 쓰고, 모르면 근거 ID 모양으로 출처를 짓는다(#743)", () => {
+  const of = sessionCiteOf({ claims: [{ evidence: [{ cite: "[t9#r0c0]", label: "LGU+ 매출 1조원", source: "공시" }] } as never] });
+  expect(shortCiteName(of("t9#r0c0"))).toBe("LGU+ 공시");
+  expect(of("[dash:none#a@2025]").source).toBe("대시보드");
+  expect(of("[doc:nope]").source).toBe("문서");
+  expect(shortCiteName(of("[unknown#r1c1]"))).toBe("공시");
 });

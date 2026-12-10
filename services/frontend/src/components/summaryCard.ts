@@ -205,7 +205,7 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
 }
 
 /**
- * 근거를 알약 하나씩으로 묶는다: 짧은 이름(shortCiteName, "KT 공시")이 같으면 다른 카드의 근거여도 한 알약이다.
+ * 근거를 출처 태그 하나씩으로 묶는다: 짧은 이름(shortCiteName, "KT 공시")이 같으면 다른 카드의 근거여도 한 출처 태그다.
  * 같은 근거 ID는 한 번만 센다. 누를 때마다 다음 근거로 가므로, 카드를 번갈아 놓아 두 번째 누름에 바로 다른 카드로 간다.
  */
 export function citeGroups(cites: SummaryCite[]): SummaryCite[][] {
@@ -218,9 +218,26 @@ export function citeGroups(cites: SummaryCite[]): SummaryCite[][] {
   });
 }
 
-/** 본문 글머리표 끝의 짧은 알약 이름: "SKT 공시", "KT IR". 전체 근거 이름은 툴팁에 있다. */
+/** 본문 글머리표 끝의 짧은 출처 태그 이름: "SKT 공시", "KT IR". 전체 근거 이름은 툴팁에 있다. */
 export function shortCiteName(c: SummaryCite): string {
   return [COMPANY_RE.exec(c.label ?? "")?.[1], c.source].filter(Boolean).join(" ") || c.label || "근거";
+}
+
+/** 출처 태그 툴팁 · 접근 이름에 쓰는 전체 근거 이름: "공시 · KT 감가상각비 590.7십억원". */
+export const citeFullName = (c: SummaryCite): string => [c.source, c.label].filter(Boolean).join(" · ") || "근거 카드";
+
+/**
+ * Markdown 내보내기의 출처 태그(#743): 화면과 같은 묶음(citeGroups) · 이름(shortCiteName)의 참조식 링크 `[KT 공시][근거3]`.
+ * 정의는 refs에 쌓고 파일 끝에 붙인다. 렌더링하면 정의는 보이지 않고, 툴팁(제목)에 전체 근거 이름과 근거 ID(추적용)를 남긴다.
+ *
+ * @param href 링크 대상(캔버스 주소). 파일 밖에서 카드 하나를 가리키는 주소는 아직 없다
+ */
+export function citeMdLinks(cites: SummaryCite[], refs: string[], href: string): string {
+  return citeGroups(cites).map((g) => {
+    const title = g.map((c) => `${citeFullName(c)} ${c.cite.startsWith("[") ? c.cite : `[${c.cite}]`}`).join("; ").replace(/"/g, "'");
+    refs.push(`[근거${refs.length + 1}]: <${href}> "${title}"`);
+    return `[${shortCiteName(g[0])}][근거${refs.length}]`;
+  }).join(" ");
 }
 
 /**

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// AI 해석 한 항목(#713): 스텔라 별(이름 'AI 해석')이 말하는 말풍선으로 사실 문장과 가른다. 말풍선(아주 옅은 노란 바탕, 테두리 없음) 안에 글과 근거 알약.
+// AI 해석 한 항목(#713): 스텔라 별(이름 'AI 해석')이 말하는 말풍선으로 사실 문장과 가른다. 말풍선(아주 옅은 노란 바탕, 테두리 없음) 안에 글과 근거 출처 태그.
 import { computed } from "vue";
 import { insightView, type SummaryCite, type SummaryInsight } from "../summaryCard";
 import SummaryCiteChips from "./SummaryCiteChips.vue";

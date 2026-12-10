@@ -1358,7 +1358,7 @@ tr:hover .rm {
   height: auto;
 }
 
-/* AI 해석(#713): 관련 본문 문단 아래에서 스텔라 별이 말하는 말풍선. 별은 왼쪽 고정 열, 글과 근거 알약은 말풍선 안에 있다.
+/* AI 해석(#713): 관련 본문 문단 아래에서 스텔라 별이 말하는 말풍선. 별은 왼쪽 고정 열, 글과 근거 출처 태그는 말풍선 안에 있다.
  * 모서리 · 여백 · 글자는 카드 메모(.cmemo) · 알림 상자와 같고, 테두리 없이 아주 옅은 노란 바탕만 강조로 쓴다 */
 .card.summary .sm-insight {
   --sm-bubble: color-mix(in srgb, var(--card-accent-ai-glow) 8%, var(--surface-elevated));
@@ -1410,14 +1410,14 @@ tr:hover .rm {
   color: var(--text-caption);
 }
 
-.card.summary .sm-chips {
+:is(.card.summary, .aview) .sm-chips {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
 }
 
-/* 근거 알약: 모양(높이 · 모서리 · 글자 · 채움)은 다른 카드의 태그(.tag)를 그대로 쓰고 버튼 동작만 더한다 */
-.card.summary .sm-chip {
+/* 근거 출처 태그(요약 카드 · 분석 화면, #743): 모양(높이 · 모서리 · 글자 · 채움)은 다른 카드의 태그(.tag)를 그대로 쓰고 버튼 동작만 더한다 */
+:is(.card.summary, .aview) .sm-chip {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1427,18 +1427,18 @@ tr:hover .rm {
   cursor: pointer;
 }
 
-.card.summary .sm-chip:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+:is(.card.summary, .aview) .sm-chip:not([aria-disabled="true"]):is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--card-accent-ai-glow) 22%, transparent);
   color: var(--text-strong);
 }
 
 /* 포커스 테두리는 바탕과 3:1 이상 나게 노란색에 글자색을 섞는다 */
-.card.summary .sm-chip:focus-visible {
+:is(.card.summary, .aview) .sm-chip:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--card-accent-ai-glow) 60%, var(--text-strong));
   outline-offset: 2px;
 }
 
-.card.summary .sm-chip[aria-disabled="true"] {
+:is(.card.summary, .aview) .sm-chip[aria-disabled="true"] {
   color: var(--text-placeholder);
   cursor: help;
 }
@@ -1456,7 +1456,7 @@ tr:hover .rm {
   margin-top: 0;
 }
 
-/* 사실 목록: 첫 줄 가운데에 맞춘 작은 둥근 점, 항목 사이 같은 간격. 근거 알약은 글 뒤에 이어져 넘치면 다음 줄로 간다 */
+/* 사실 목록: 첫 줄 가운데에 맞춘 작은 둥근 점, 항목 사이 같은 간격. 근거 출처 태그는 글 뒤에 이어져 넘치면 다음 줄로 간다 */
 .card.summary .sm-facts {
   display: grid;
   gap: var(--space-2);

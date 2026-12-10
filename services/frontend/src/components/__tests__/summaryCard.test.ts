@@ -1,7 +1,7 @@
 // #628 AI 요약 카드(#660 주장 없음): 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, citedSegments, insightView, factParts, citeGroups, shortCiteName, paragraphHeading, placeInsights, splitFacts, summaryParagraphs, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, insightView, factParts, citeGroups, citeMdLinks, shortCiteName, paragraphHeading, placeInsights, splitFacts, summaryParagraphs, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -553,5 +553,23 @@ describe("PR 전 리뷰 반영(#713)", () => {
     expect(show("전년 대비 매출 +3%, 영업손실 -120억원")).toBe("전년 대비 매출 ▲ 3%, 영업손실 -120억원");
     expect(show("2024년 대비 -8,414.0억원, -4.7%")).toBe("2024년 대비 ▼ 8,414.0억원, ▼ 4.7%");
     expect(show("매출 전년 대비 -3%, 당기순이익 -5억원, -1%")).toBe("매출 전년 대비 ▼ 3%, 당기순이익 -5억원, -1%");
+  });
+});
+
+describe("citeMdLinks: Markdown 내보내기 출처 태그(#743)", () => {
+  it("같은 이름은 한 링크로 합치고, 근거 ID는 정의 제목에만 남긴다", () => {
+    const refs: string[] = [];
+    const out = citeMdLinks([
+      { cite: "[t1#r0c0]", label: "KT 영업수익", source: "공시" },
+      { cite: "t1#r1c0", label: "KT 영업비용", source: "공시" },
+      { cite: "[doc:9]", label: "KT 1Q26", source: "IR" },
+    ], refs, "http://x/#/canvas/1");
+    expect(out).toBe("[KT 공시][근거1] [KT IR][근거2]");
+    expect(refs).toEqual([
+      '[근거1]: <http://x/#/canvas/1> "공시 · KT 영업수익 [t1#r0c0]; 공시 · KT 영업비용 [t1#r1c0]"',
+      '[근거2]: <http://x/#/canvas/1> "IR · KT 1Q26 [doc:9]"',
+    ]);
+    // 이어 쓰면 번호가 이어진다
+    expect(citeMdLinks([{ cite: "[x]", source: "뉴스" }], refs, "#")).toBe("[뉴스][근거3]");
   });
 });
