@@ -87,7 +87,8 @@
 
 **D9 SSRF·실패 처리 [결정, 2026-12-10, #821]**
 
-- **SSRF 두 겹**: ① research가 http(s)·공개 호스트 주소만 ingestion-worker로 넘긴다(IP 리터럴·localhost·`.local`·`.internal`·사용자정보(`user@host`)·단일 이름·다른 스킴은 거른다). ② ingestion-worker가 목록 언론사(`publisher_for_url`)만 최종으로 받아 온다. 언론사 도메인 목록은 `news_sources.json`(ingestion-worker)에만 두고 research에 복제하지 않는다(#799 회사 정의 일원화와 같은 뜻) — 그래서 research는 "공개 호스트"까지만 막고, 정확한 언론사 허용은 ingestion-worker가 맡는 역할 분담이다. 거른 주소는 `imageUrl: null`.
+- **SSRF 두 겹**: ① research가 http(s)이고 호스트 이름이 공개 도메인 모양인 주소만 ingestion-worker로 넘긴다(IP 리터럴·localhost·`.local`·`.internal`(끝의 점을 뗀 뒤 비교)·사용자정보(`user@host`)·단일 이름·다른 스킴은 거른다). **주소 문자열만 보는 검사라 DNS를 풀어 사설 IP인지 확인하지는 않는다.** 공개 도메인처럼 보이지만 사설 IP로 풀리는 이름은 ②가 막는다(목록 언론사 도메인만 받으므로). ② ingestion-worker가 목록 언론사(`publisher_for_url`)만 최종으로 받아 온다. 언론사 도메인 목록은 `news_sources.json`(ingestion-worker)에만 두고 research에 복제하지 않는다(#799 회사 정의 일원화와 같은 뜻) — 그래서 research는 "공개 도메인 모양"까지만 막고, 실제로 받아 올 곳(정확한 언론사)은 ingestion-worker가 정하는 역할 분담이다. 버린 대안: research에서 DNS를 풀어 사설 IP를 거름(research가 푼 IP와 ingestion-worker가 실제로 접속하는 IP가 다를 수 있어 완전하지 않고, ②가 이미 언론사 도메인만 받음). 거른 주소는 `imageUrl: null`.
+- **빈도 제한은 요청마다 센다**: 걸러진 뒤 넘길 주소가 없어도(거부된 주소만 보낸 요청) 사용자별 1분 20번에 센다. 거부된 주소만 보내 제한을 피하지 못하게.
 - **실패·시간 초과 → 모두 `null`(오류 아님)**: 썸네일이 없어도 목록은 쓸 수 있어야 한다. ingestion-worker 호출이 실패하거나 시간을 넘기면 research가 오류(`D002`)를 올리지 않고 `imageUrl`을 모두 `null`로 돌려준다. 버린 대안: 검색처럼 `D002`로 올리기(썸네일 때문에 목록 전체가 막혀 더 나쁨).
 - **기본값(실측 전 임시)**: 조회 상한 50개, 사용자별 1분 20번(research). ingestion-worker 동시 8·제한 10초·캐시 500개·600초(`news-market-loading.md` 8장). 전환·부하를 보고 조정한다.
 
