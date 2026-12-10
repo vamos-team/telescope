@@ -73,7 +73,7 @@ public class NewsLiveClientStub implements NewsLiveClient {
         LocalDate published = publishedDate(item.get("pubDate"));
         if (published != null) {
             pinned.put(id, new NewsPinnedArticle(id, String.valueOf(item.getOrDefault("title", "")), "가짜 언론사", published, s,
-                    item.get("description") instanceof String d ? d : null, null, List.of(corpCode), "[news:" + id + "]"));
+                    item.get("description") instanceof String d ? d : null, null, null, List.of(corpCode), "[news:" + id + "]"));
         }
         return new NewsPinned(id, published);
     }

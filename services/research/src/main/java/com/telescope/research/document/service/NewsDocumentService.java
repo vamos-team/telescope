@@ -121,6 +121,10 @@ public class NewsDocumentService {
         }
     }
 
+    /**
+     * 고른 기사를 화면 {@code Doc}으로 옮긴다({@code pending: true}). 썸네일은 고를 때 받은 원문 페이지의 {@code og:image}라
+     * 적재 뒤 판의 썸네일과 같다(#778). 원문 페이지를 못 받았으면 {@code null}이다.
+     */
     private NewsDocumentResponse toDoc(NewsPinnedArticle a) {
         Map<String, String> names = dataSyncProperties.companyNames();
         List<String> companies = a.corpCodes() == null ? List.of()
@@ -128,7 +132,7 @@ public class NewsDocumentService {
         String company = companies.size() == 1 ? companies.get(0) : companies.isEmpty() ? "" : "3사";
         return new NewsDocumentResponse(NewsDocumentResponse.ID_PREFIX + a.articleId(), "news", company, a.title(),
                 a.publisher(), a.publishedDate(), a.description() == null ? "" : a.description(), List.of(), List.of(),
-                a.url(), false, null, true);
+                a.url(), false, StringUtils.hasText(a.imageUrl()) ? a.imageUrl() : null, true);
     }
 
     /** 활성 판. DB 조회 트랜잭션은 여기서 끝나고 retrieval 호출 중에는 잡지 않는다. */
