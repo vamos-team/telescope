@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 OPS = ("ratio", "diff", "growth", "sum")
 MONEY = "억원"
 
@@ -13,16 +15,15 @@ def _num(value: float) -> str:
 
 
 def eok_text(value: float) -> str:
-    """억원 값을 "1조 732억원" 모양으로 쓴다."""
-    sign = "-" if value < 0 else ""
-    v = round(abs(value), 1)
-    jo, eok = divmod(v, 10000)
-    eok = round(eok, 1)
+    """억원 값을 정수 억원으로 반올림해 "1조 732억원" 모양으로 쓴다(#845, 화면 표기와 같다). 반올림은 0.5를 올린다."""
+    n = math.floor(abs(value) + 0.5)
+    sign = "-" if value < 0 and n else ""
+    jo, eok = divmod(n, 10000)
     if jo and eok:
-        return f"{sign}{int(jo)}조 {_num(eok)}억원"
+        return f"{sign}{jo:,}조 {eok:,}억원"
     if jo:
-        return f"{sign}{int(jo)}조원"
-    return f"{sign}{_num(eok)}억원"
+        return f"{sign}{jo:,}조원"
+    return f"{sign}{eok:,}억원"
 
 
 def compute_calc(op: str, values: list[float], unit: str = MONEY) -> tuple[float, str]:
