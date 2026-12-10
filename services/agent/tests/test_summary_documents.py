@@ -89,13 +89,13 @@ def test_ir_prelim_and_news_become_evidence_lines_in_order():
         f"{ln['label']}을 옮겼다 {ln['cite']}." for ln in ev["lines"]))
     by_cite = {ln["cite"]: ln for ln in ev["lines"]}
     # 쪽마다 줄 하나, cite는 쪽 번호. 표 행이 먼저, 의견 문장("기대됩니다")과 면책 문구("예측정보")는 빠진다
-    assert by_cite["[doc:51#p2]"]["text"] == "영업이익 4Q24 2,400억원, 4Q25 2,610억원 4Q25 영업이익은 2,610억원을 기록했습니다."
+    assert by_cite["[doc:51#p2]"]["text"] == "영업이익 4Q24 2,400.0억원, 4Q25 2,610.0억원 4Q25 영업이익은 2,610.0억원을 기록했습니다."  # 금액은 억원 소수 첫째 자리로(#775)
     assert "[doc:51#p3]" not in by_cite and "9,999" not in str(ev)  # 의견만 있는 쪽, 기준 시점 뒤 표는 없다
     assert by_cite["[doc:51#p1]"]["source"] == "IR" and by_cite["[doc:51#p1]"]["label"] == "SKT 4Q25 실적발표 1쪽"
     assert by_cite["[doc:52#s1]"]["source"] == "잠정실적"
     news = by_cite["[news:a1]"]
     # 헤드라인 + 요약의 완결 문장. 의견 문장과 잘린 끝 문장은 빠진다
-    assert news["text"] == "SKT, 4분기 영업이익 2,610억원 SKT가 4분기 실적을 발표했다." and news["company"] == "SKT"
+    assert news["text"] == "SKT, 4분기 영업이익 2,610.0억원 SKT가 4분기 실적을 발표했다." and news["company"] == "SKT"
     assert news["source"] == "뉴스" and news["label"] == "한국일보 기사"
     # 묶음 순서: 공시 → IR → 잠정실적 → 뉴스(고른 순서와 무관)
     assert [ln["cite"].split("#")[0] if ln["cite"].startswith("[doc") else ln["cite"][:6] for ln in ev["lines"]][-4:] == [
@@ -261,15 +261,16 @@ def test_company_guidance_figures_are_kept_and_can_be_reported_when_attributed()
              "row_labels": ["구분", "매출 전망", "성장 전망"]}
     doc = PublicDoc(units=[DocUnit("p1", "1쪽", "2026년 영업이익은 1조 9,000억원으로 예상됩니다. 2026년 실적 개선이 기대됩니다. "
                                                   "가입자는 늘 것으로 전망합니다.", [table])], total_units=1)
-    body = ("SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]. "
-            "SKT 2026년 영업이익은 1조 9,000억원으로 예상된다 [doc:51#p1]. "  # 회사가 밝혔다고 적지 않음
-            "SKT는 2026년 매출 전망을 178,000억원으로 발표했지만 부진하다 [doc:51#p1].")  # 다른 의견 표현
+    body = ("SKT는 2026년 영업이익 가이던스를 19,000.0억원으로 예상한다고 제시했다 [doc:51#p1]. "
+            "SKT 2026년 영업이익은 19,000.0억원으로 예상된다 [doc:51#p1]. "  # 회사가 밝혔다고 적지 않음
+            "SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 제시했다 [doc:51#p1]. "  # 억원으로 바꾼 값과 다른 표기(#775)
+            "SKT는 2026년 매출 전망을 178,000.0억원으로 발표했지만 부진하다 [doc:51#p1].")  # 다른 의견 표현
     result, ev = _run(["ir"], CARDS, body, sources=_sources(public={"51": doc}))
     text = ev["lines"][0]["text"]
-    assert "매출 전망" in text and "178,000억원" in text and "1조 9,000억원으로 예상됩니다" in text
+    assert "매출 전망" in text and "178,000.0억원" in text and "19,000.0억원으로 예상됩니다" in text  # 억원으로 바꾼 글(#775)
     assert "긍정적" not in text and "기대" not in text and "늘 것으로" not in text
     assert result["meta"]["filteredDocSentences"] == 3  # 표 행 1(긍정적) + 문장 2
-    assert result["summary"]["body"] == "SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]."
+    assert result["summary"]["body"] == "SKT는 2026년 영업이익 가이던스를 19,000.0억원으로 예상한다고 제시했다 [doc:51#p1]."
 
 
 def test_news_forecasts_are_not_exempt_as_guidance():
@@ -288,7 +289,7 @@ def test_disclaimer_contents_and_cover_pages_are_not_evidence():
                            DocUnit("p3", "Contents", "1. 실적 2. 배당"),
                            DocUnit("p4", "고객 신뢰회복", "정보보호에 5년간 1조원을 투자합니다."),
                            DocUnit("p5", "참고", "This presentation contains forward-looking statements.")], total_units=5)
-    result, ev = _run(["ir"], CARDS, "SKT는 정보보호에 5년간 1조원을 투자한다고 밝혔다 [doc:51#p4].",
+    result, ev = _run(["ir"], CARDS, "SKT는 정보보호에 5년간 10,000.0억원을 투자한다고 밝혔다 [doc:51#p4].",
                       sources=_sources(public={"51": doc}))
     assert [ln["cite"] for ln in ev["lines"] if ln["cite"].startswith("[doc:")] == ["[doc:51#p4]"]
     assert result["meta"]["truncatedDocs"] == []
@@ -434,7 +435,7 @@ def test_insight_cannot_state_forecast_numbers_as_fact():
     result = build_summary(_ctx(allowed_versions=VERSIONS),
                            _payload(["n2"], [{"id": "n2", "kind": "doc", "docId": "news:a2"}]),
                            sources=_sources(news={"a2": article}), llm=llm)
-    assert seen["ev"]["opinionLines"] == [{"cite": "[news:a2]", "text": "증권가는 1분기 영업이익을 3,000억원으로 예상했다."}]
+    assert seen["ev"]["opinionLines"] == [{"cite": "[news:a2]", "text": "증권가는 1분기 영업이익을 3,000.0억원으로 예상했다."}]
     assert [i["text"] for i in result["summary"]["insights"]] == [
         "연합은 증권가가 SKT 1분기 영업이익을 3,000억원으로 예상했다고 밝혔다 [news:a2]."]
     assert result["meta"]["blankedInsights"] == 1
@@ -448,3 +449,43 @@ def test_non_evidence_title_matches_whole_title_or_leading_label_only():
         assert _non_evidence(DocUnit("p1", title, "")), title
     for title in ("5G Coverage", "Media & Contents", "Recovery of ARPU", "고객 신뢰회복 1-2", "Contents Business"):
         assert not _non_evidence(DocUnit("p3", title, "무선 매출 2조원")), title
+
+
+def test_text_money_is_converted_to_eok():
+    """#775: 문서·기사 글 속 금액은 억원(소수 첫째 자리, 천 단위 쉼표)으로 바꾼다. 작은 금액과 금액이 아닌 단위는 그대로 둔다."""
+    from summary.expand import text_to_eok
+    for raw, want in (
+        ("감가상각비 2025 4,592.8십억원, 전년 대비 -18.3%", "감가상각비 2025 45,928.0억원, 전년 대비 -18.3%"),
+        ("별도 CAPEX 2조 1,439억원 집행", "별도 CAPEX 21,439.0억원 집행"),
+        ("매출 26조 4,312억 원", "매출 264,312.0억원"),
+        ("정보보호에 5년간 1조원을 투자", "정보보호에 5년간 10,000.0억원을 투자"),
+        ("1조 5천억원", "15,000.0억원"), ("3천억 원", "3,000.0억원"), ("0.5조원", "5,000.0억원"),
+        ("매출 1,234,567백만원", "매출 12,345.7억원"), ("매출 1,234,567천원", "매출 12.3억원"),
+        ("자산 1,234,567,890원", "자산 12.3억원"), ("영업손실 -1,234억원으로", "영업손실 -1,234.0억원으로"),
+        ("영업이익 2,610.0억원", "영업이익 2,610.0억원"),
+    ):
+        assert text_to_eok(raw) == want, raw
+    for same in ("주당 배당금 2,400원", "요금 5천원", "ARPU 35,000원", "영업이익률 8.7%", "가입자 1,234만명",
+                 "2025년 4분기", "1조 9,000억 규모", "5억 달러"):
+        assert text_to_eok(same) == same, same
+
+
+def test_document_money_is_reported_in_eok_and_other_units_are_dropped():
+    """#775: 근거 줄·의견 문장의 금액이 억원으로 넘어가고, 확인은 바꾼 값과 대조한다. 원문 단위로 쓴 줄은 지운다."""
+    table = {**IR_TABLE, "rows": [["구분", "2025"], ["감가상각비", "4,592.8십억원"]], "row_labels": ["구분", "감가상각비"]}
+    doc = PublicDoc(units=[DocUnit("p1", "1쪽", "별도 CAPEX는 2조 1,439억원을 집행했습니다. 주당 배당금은 2,400원입니다. "
+                                                  "2026년 CAPEX는 2조원을 넘을 것으로 기대됩니다.", [table])], total_units=1)
+    body = ("KT 2025년 감가상각비 45,928.0억원 [doc:51#p1]\n"
+            "KT 2025년 감가상각비 4,592.8십억원 [doc:51#p1]\n"   # 원문 단위
+            "KT 별도 CAPEX 21,439.0억원 집행 [doc:51#p1]\n"
+            "KT 별도 CAPEX 2조 1,439억원 집행 [doc:51#p1]\n"     # 원문 표기
+            "KT 주당 배당금 2,400원 [doc:51#p1]")
+    result, ev = _run(["ir"], CARDS, body, sources=_sources(public={"51": doc}))
+    text = ev["lines"][0]["text"]
+    assert "45,928.0억원" in text and "21,439.0억원" in text and "2,400원" in text
+    assert "십억원" not in text and "2조" not in text
+    assert ev["opinionLines"] == [{"cite": "[doc:51#p1]", "text": "2026년 CAPEX는 20,000.0억원을 넘을 것으로 기대됩니다."}]
+    assert result["summary"]["body"] == ("KT 2025년 감가상각비 45,928.0억원 [doc:51#p1]\n"
+                                         "KT 별도 CAPEX 21,439.0억원 집행 [doc:51#p1]\n"
+                                         "KT 주당 배당금 2,400원 [doc:51#p1]")
+    assert result["meta"]["blankedSentences"] == 2

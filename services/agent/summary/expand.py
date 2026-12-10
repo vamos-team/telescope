@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
@@ -69,6 +70,29 @@ def to_eok(value: float | None, unit: str) -> tuple[float | None, str]:
     if k is None:
         return (None if value is None else round(value, 1)), unit
     return (None if value is None else round(value * k * 10, 1)), UNIT
+
+
+_NUM = r"\d[\d,]*(?:\.\d+)?"
+# 글 속 금액: "2조 1,439억원"·"1조원"·"1조 5천억원", "4,592.8십억원"·"1,234백만원"·"3천억원"·"2,610억 원"·"1,234,567,890원"
+# ponytail: "원"으로 끝난 금액만 본다("1조 9,000억"처럼 원을 뺀 표기, "5,000만원"은 그대로 둔다). 새는 표기가 보이면 더한다
+MONEY_RE = re.compile(
+    rf"(?<![\d.,])(?:(?P<jo>{_NUM})\s*조\s*(?:(?P<eok>{_NUM})\s*(?P<k>천)?\s*억\s*)?원"
+    rf"|(?P<n>{_NUM})\s*(?P<u>십억|백만|천억|억|천|)\s*원)")
+_TEXT_TO_EOK = {"십억": 10.0, "백만": 0.01, "천억": 1000.0, "억": 1.0, "천": 1e-5, "": 1e-8}
+
+
+def text_to_eok(text: str) -> str:
+    """문서·기사 글 속 금액을 억원(소수 첫째 자리, 천 단위 쉼표)으로 바꾼 글(#775: 요약의 금액 단위를 하나로).
+    "4,592.8십억원" → "45,928.0억원", "2조 1,439억원" → "21,439.0억원". 바꾼 글이 근거 줄이 되므로 확인(④)의 숫자 검사도
+    바꾼 값과 대조한다. 0.1억원에 못 미치는 금액(주당 배당금 2,400원, 요금 5천원)과 금액이 아닌 단위(%, 명)는 그대로 둔다."""
+    def repl(m: re.Match[str]) -> str:
+        num = lambda g: float(m[g].replace(",", ""))  # noqa: E731
+        if m["jo"]:
+            eok = num("jo") * 10000 + (num("eok") * (1000 if m["k"] else 1) if m["eok"] else 0)
+        else:
+            eok = num("n") * _TEXT_TO_EOK[m["u"]]
+        return f"{eok:,.1f}{UNIT}" if round(eok, 1) >= 0.1 else m[0]
+    return MONEY_RE.sub(repl, text)
 
 
 def _within(as_of: date, published: date, period: str | None) -> bool:
@@ -142,7 +166,7 @@ def _doc_lines(card: dict[str, Any], vid: str, info: Any, published: date) -> di
             "period": None,
             "value": None,
             "unit": None,
-            "text": summary or info.title,
+            "text": text_to_eok(summary) or info.title,
             "order": ORDER["사내 자료"],
         }
     }
@@ -204,6 +228,9 @@ def expand(
 
     def add_doc_lines(cid: str, added: dict[str, dict[str, Any]], opinions: dict[str, list[str]] | None = None) -> None:
         nonlocal doc_text
+        # 문서·기사 글의 금액은 억원으로 바꿔 넘긴다(본문·인사이트·숫자 검사가 모두 이 글을 쓴다)
+        added = {c: {**ln, "text": text_to_eok(ln["text"])} if ln.get("text") else ln for c, ln in added.items()}
+        opinions = {c: [text_to_eok(t) for t in ts] for c, ts in (opinions or {}).items()}
         lines.update(added)
         card_cites[cid] = set(added)
         doc_text += sum(len(ln.get("text") or "") for ln in added.values())
