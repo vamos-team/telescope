@@ -1,4 +1,5 @@
 // #658 하단 중앙바 도구: 단축키 · 툴팁 한 줄 · 입력 중 · 한글 조합 중 · 누를 수 없을 때
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "../dockTools";
 import appSource from "../../App.vue?raw";
@@ -50,5 +51,44 @@ describe("툴팁", () => {
     expect(fn).toContain("if (reason) { if (!agentBusy.value) showAgentResult(dockTip(t, reason)); return; }");
     expect(fn).toContain('else showAgentResult(dockTip("compare", COMPARE_REASON));');
     expect(appSource).toContain("if (dock) { e.preventDefault(); pressDock(dock); }");
+  });
+});
+
+// #738 stella 입력창이 열려도 툴바를 숨기지 않고 캔버스 옆에 세로로 옮겨 함께 쓴다
+describe("세로 툴바 (#738)", () => {
+  const css = (p: string) => readFileSync(new URL(`../../styles/domains/${p}`, import.meta.url), "utf8");
+
+  it("입력창이 열리면 오른쪽, 자료 검색이 열려 있으면 왼쪽, 보기 전용 · 닫힘은 하단", () => {
+    expect(appSource).toContain(`const dockMode = computed<DockMode>(() => !promptOpen.value || cv.readOnly ? "bottom" : spOpen.value ? "left" : "right");`);
+    expect(appSource).toContain(`const DOCK_POS = { bottom: "bottom-center", right: "top-right", left: "top-left" } as const;`);
+    // 툴바는 늘 그리고(숨기지 않음) 자리만 key로 바꾼다. 스텔라 버튼은 하단에서만
+    expect(appSource).toContain(`<div :key="dockMode" :data-mode="dockMode" class="dock-row" :class="{ side: dockMode !== 'bottom' }">`);
+    expect(appSource).not.toContain('v-if="!promptOpen || cv.readOnly" key="dock"');
+    expect(appSource).toContain(`<button v-if="!cv.readOnly && dockMode === 'bottom'" ref="promptBtn" class="ai-star"`);
+  });
+
+  it("패널은 이전 툴바가 제자리에서 사라진 뒤 들어오는 툴바가 옮긴다(out-in)", () => {
+    expect(appSource).toContain(`<Transition name="dock-morph" mode="out-in" @before-enter="onDockBeforeEnter" @after-enter="onDockAfterEnter">`);
+    expect(appSource).toContain(`<Panel :position="DOCK_POS[dockShown]" class="dock-slot" :class="{ side: dockSide }">`);
+    expect(appSource).toContain("function onDockBeforeEnter(el: Element) { dockShown.value = (el as HTMLElement).dataset.mode as DockMode; }");
+  });
+
+  it("세로 툴바에서 Agent 말풍선에 말할 도구를 누르면 입력창을 닫아 말풍선이 보이게 하고, 자리를 옮기면 도장 메뉴를 닫는다", () => {
+    expect(appSource).toContain(`if (promptOpen.value && (t === "summary" || t === "analyst" || (t === "compare" && !canCompare.value))) closePrompt(false);`);
+    expect(appSource).toContain("watch(dockMode, () => { stampMenu.value = false; });");
+  });
+
+  it("세로 띠: 위쪽 도구 아래 ~ stella 층 위 가운데, 같은 쪽 위 도구 묶음 선에 맞추고 툴팁 · 도장 메뉴는 캔버스 쪽으로", () => {
+    const ws = css("workspace.css");
+    expect(ws).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{[^}]*justify-content: center;[^}]*margin-top: calc\(var\(--space-3\) \+ var\(--btn-h-md\) \+ var\(--space-3\)\);[^}]*margin-bottom: calc\(var\(--stella-h, 0px\) \+ var\(--space-3\)\);/);
+    expect(ws).toMatch(/\.dock-slot\.side\.right \.stamp-menu \{\s*left: auto;\s*right: calc\(100% \+ var\(--space-2-5\)\);/);
+    expect(ws).toMatch(/\.dock-slot\.side\.left \.stamp-menu \{\s*left: calc\(100% \+ var\(--space-2-5\)\);/);
+    expect(appSource).toContain(`'--stella-h': dockSide ? stellaH + 'px' : undefined`);
+  });
+
+  it("빈 캔버스 안내는 Vue Flow 안에서 도구 패널(z 5) 아래에 깔린다", () => {
+    const flow = appSource.slice(appSource.indexOf("<VueFlow"), appSource.indexOf("</VueFlow>"));
+    expect(flow).toContain('<div v-if="!cv.cards.length && cv.canEdit" class="canvas-empty">');
+    expect(css("canvas.css")).toMatch(/\.canvas-empty \{\s*position: absolute;\s*inset: 0;\s*z-index: 4;/);
   });
 });

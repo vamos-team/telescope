@@ -397,6 +397,78 @@
   transform: translateY(4px) scaleX(.88);
 }
 
+/* 세로 툴바(#738): stella 입력창이 열리면 하단 바가 캔버스 오른쪽(자료 검색이 열려 있으면 왼쪽)으로 옮겨 세로로 선다.
+ * 버튼 구성 · 크기 · 색은 하단 바 그대로, 방향만 바뀐다.
+ * 세로: 위쪽 도구 줄(위 여백 + 버튼 높이) 아래 한 칸부터 stella 층(--stella-h, App이 잼) 위 한 칸까지의 띠 가운데 → 위아래 간격이 같고 겹치지 않는다.
+ * 가로: 같은 쪽 위 도구 묶음의 바깥 선에 맞춘다(오른쪽 = 연결선 · 단위 묶음, 왼쪽 = 자동 배치 · 지우기 묶음. 사이드바 열기 버튼 안쪽) */
+.flow-wrap .vue-flow__panel.dock-slot.side {
+  top: 0;
+  bottom: 0;
+  max-width: none;
+  justify-content: center;
+  margin-top: calc(var(--space-3) + var(--btn-h-md) + var(--space-3));
+  margin-bottom: calc(var(--stella-h, 0px) + var(--space-3));
+}
+
+.flow-wrap .vue-flow__panel.dock-slot.side.right {
+  margin-right: calc(var(--space-5) + var(--btn-h-md) + var(--space-2));
+}
+
+.flow-wrap .vue-flow__panel.dock-slot.side.left {
+  margin-left: calc(var(--space-5) + var(--btn-h-md) + var(--space-2));
+}
+
+.flow-wrap:has(.float.fl.open) .vue-flow__panel.dock-slot.side.left {
+  margin-left: calc(var(--btn-h-md) + var(--space-2));
+}
+
+.dock-slot.side::before {
+  display: none;  /* 바닥 그라데이션은 하단 가로 바 전용 */
+}
+
+.dock-row.side .dockbar {
+  flex-direction: column;
+}
+
+.dock-row.side .dockbar .dsep {
+  width: auto;
+  height: 1px;
+  margin: 2px var(--space-1-5);
+}
+
+/* 툴팁 · 도장 메뉴는 위가 아니라 캔버스 쪽으로 연다: 오른쪽 바는 왼쪽으로, 왼쪽 바는 오른쪽으로 */
+.dock-slot.side .dockbar [data-tip]:hover::after,
+.dock-slot.side .dockbar [data-tip]:focus-visible::after,
+.dock-slot.side .stamp-menu {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+.dock-slot.side.right .dockbar [data-tip]:hover::after,
+.dock-slot.side.right .dockbar [data-tip]:focus-visible::after,
+.dock-slot.side.right .stamp-menu {
+  left: auto;
+  right: calc(100% + var(--space-2-5));
+}
+
+.dock-slot.side.left .dockbar [data-tip]:hover::after,
+.dock-slot.side.left .dockbar [data-tip]:focus-visible::after,
+.dock-slot.side.left .stamp-menu {
+  left: calc(100% + var(--space-2-5));
+}
+
+/* 가로 ↔ 세로 전환: 세로 바는 아래서 펼쳐지는 모양 대신 제자리에서 옅게 나타나고 사라진다 */
+.dock-row.side.dock-morph-enter-active,
+.dock-row.side.dock-morph-leave-active {
+  transform-origin: center;
+}
+
+.dock-row.side.dock-morph-enter-from,
+.dock-row.side.dock-morph-leave-to {
+  transform: scale(0.94);
+}
+
 /* AI 입력창 층(#553, #628): 캔버스 화면 위 고정 층. 위에서부터 고른 카드 목록 → stella 말풍선(가운데) → [stella · 입력창 · 닫기] */
 .prompt-layer {
   position: fixed;

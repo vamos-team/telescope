@@ -47,10 +47,11 @@
   display: none;
 }
 
+/* Vue Flow 안(쌓임 맥락 .vue-flow)의 층: 바탕(pane 1) · 카드(viewport 4) 위, 도구 패널(5) 아래(#738) */
 .canvas-empty {
   position: absolute;
   inset: 0;
-  z-index: var(--z-canvas-ui);
+  z-index: 4;
   display: grid;
   place-content: center;
   pointer-events: none;

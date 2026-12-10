@@ -149,9 +149,11 @@ describe("입력창 동작", () => {
 describe("선택 창과 하단 바", () => {
   it("고른 카드 목록은 하단 바(열린 stella 입력창) 바로 위에 가로 한 줄이고, n장 선택 · 전체 해제 · AI 요약 · 비교하기를 두지 않는다", () => {
     expect(appSource + chipsSource).not.toMatch(/class="selbar"|전체 해제|장 선택<|>AI 정리<\/button>|>비교하기<\/button>|메모 연결|memoToAll|pickedMemo/);
-    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다
+    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다.
+    // 툴바가 세로 자리에서 하단으로 돌아오는 중(#738)에는 세로 자리에 잠깐 뜨지 않게 하단에 그려진 뒤에 보인다
     const dock = appSource.slice(appSource.indexOf('class="dock-slot"'), appSource.indexOf('class="dock-row"'));
-    expect(dock).toContain('<SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)"');
+    expect(dock).toContain('<SelectionChips v-if="showPicked && !dockSide && (!promptOpen || cv.readOnly)"');
+    expect(dock).toContain('v-if="agentSay && !promptOpen && !dockSide && !cv.readOnly"');
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-row"'));
     expect(layer).toContain('<SelectionChips v-if="showPicked"');
     expect(appSource).toContain("const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);");
