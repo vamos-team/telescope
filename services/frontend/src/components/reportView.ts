@@ -1,0 +1,90 @@
+/**
+ * 보고서 화면 논리(#832, docs/ai/agent-report.md 5장). `ReportView.vue` · `ReportBlocks.vue`는 이 함수를 그리기만 한다.
+ * 숫자는 agent가 채운 값(`filled`) 그대로다. 화면은 자릿수 표기만 정한다.
+ */
+import type { ReportDoc, ReportOpinion, ReportRunView } from "./report";
+
+export type Segment = { t: "text"; text: string } | { t: "ref"; blockId: string; label: string };
+
+export const OPINION_FAILED = "참고 의견을 받지 못했습니다.";
+export const OPINION_NO_DATA = "재무 데이터 판이 없어 참고 의견을 받지 못했습니다.";
+const REF = /\[\[([^[\]]+)\]\]/g;
+
+/** 근거 블록 ID → 근거 번호. 모든 장을 본다 */
+export function evidenceMap(doc: ReportDoc): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of doc.sections) for (const b of s.blocks) if (b.evidenceNo != null) out.set(b.id, b.evidenceNo);
+  return out;
+}
+
+/** 글을 조각으로 나눈다. `[[id]]`가 근거 블록이면 "근거 n" 고리, 없는 블록이면 글자 그대로 둔다 */
+export function segments(text: string, evidenceNo: Map<string, number>): Segment[] {
+  const out: Segment[] = [];
+  const push = (s: string) => {
+    if (!s) return;
+    const last = out[out.length - 1];
+    if (last?.t === "text") last.text += s;
+    else out.push({ t: "text", text: s });
+  };
+  let at = 0;
+  for (const m of text.matchAll(REF)) {
+    push(text.slice(at, m.index));
+    const id = m[1]!.trim(), n = evidenceNo.get(id);
+    if (n != null) out.push({ t: "ref", blockId: id, label: `근거 ${n}` });
+    else push(m[0]);
+    at = m.index! + m[0].length;
+  }
+  push(text.slice(at));
+  return out;
+}
+
+/** 참고 의견 칸의 안내 문구. 받은 칸(OK)은 null */
+export function opinionMessage(o: ReportOpinion): string | null {
+  if (o.status === "FAILED") return OPINION_FAILED;
+  if (o.status === "NO_DATA_VERSION") return OPINION_NO_DATA;
+  return null;
+}
+
+export const tabLabel = (run: ReportRunView): string => (run.status === "FAILED" ? `${run.bundleName} · 실패` : run.bundleName);
+
+/** 설계 5.1 구역 차례. 제목 줄(1번)은 늘 그리므로 넣지 않고, 빈 구역은 뺀다 */
+export function docOrder(doc: ReportDoc): { key: string; title: string }[] {
+  const parts: [string, string, boolean][] = [
+    ["lead", "결론 요약", doc.lead.trim().length > 0],
+    ["sections", "본문", doc.sections.length > 0],
+    ["opinions", "참고 의견", doc.opinions.length > 0 || !!doc.opinionsSkippedReason],
+    ["aiCards", "AI 카드", doc.aiCards.length > 0],
+    ["notes", "확인하지 못한 것", doc.notes.length > 0],
+    ["appendix", "부록", doc.appendix.length > 0],
+    ["basis", "바탕 묶음", doc.basis.length > 0],
+  ];
+  return parts.filter(([, , show]) => show).map(([key, title]) => ({ key, title }));
+}
+
+/** 표 칸 값: 소수 첫째 자리까지, 천 단위 쉼표. 값이 없으면 – */
+export function cellText(v: number | null | undefined): string {
+  return typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("ko-KR", { maximumFractionDigits: 1 }) : "–";
+}
+
+const KIND_LABEL: Record<string, string> = { memo: "메모", table: "표", compare: "비교", chart: "시각화", doc: "문서", news: "뉴스",
+  dash: "대시보드", summary: "AI 요약", analyst_view: "애널리스트" };
+export const kindLabel = (kind: string): string => KIND_LABEL[kind] ?? kind;
+
+export const OP_LABEL: Record<string, string> = { ratio: "비율", diff: "차이", growth: "증가율", sum: "합계" };
+
+type Cell = { label?: unknown; period?: unknown; value?: unknown; unit?: unknown };
+const cellLine = (c: Cell) =>
+  [c.period, c.label].filter((x) => typeof x === "string" && x).join(" ") + ` ${cellText(typeof c.value === "number" ? c.value : null)}${typeof c.unit === "string" ? c.unit : ""}`;
+
+/** 부록 카드 내용 줄(에이전트 글 없이 카드 내용만). 표 · 비교 · 대시보드는 셀 값, 문서는 발행일 · 카드 요약, 뉴스는 제목 */
+export function appendixLines(item: ReportDoc["appendix"][number]): string[] {
+  const c = item.content;
+  const cells = Array.isArray(c.cells) ? (c.cells as Cell[]).map(cellLine) : [];
+  if (cells.length) return cells;
+  const out: string[] = [];
+  if (typeof c.publishedDate === "string" && c.publishedDate) out.push(`발행 ${c.publishedDate}`);
+  if (typeof c.summary === "string" && c.summary.trim()) out.push(c.summary.trim());
+  if (!out.length && typeof c.title === "string" && c.title !== item.label) out.push(c.title);
+  if (!out.length && typeof c.panel === "string") out.push(`패널 ${c.panel}`);
+  return out;
+}

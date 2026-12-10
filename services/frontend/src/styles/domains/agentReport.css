@@ -1,0 +1,208 @@
+/* ================= #832 보고서 에이전트 화면 (.aview 목록 · .doc 본문 · .tbl 표를 그대로 쓰고, 탭 · 블록만 더한다) ================= */
+.rview .abody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.rview .rtabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-3) 40px 0;
+  border-bottom: 1px solid var(--border-default);
+  overflow-x: auto;
+}
+
+.rview .rtabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rview .rtabs button[aria-selected="true"] {
+  color: var(--text-strong);
+  border-bottom-color: var(--brand-primary);
+}
+
+.rview .rtabs button[data-st="FAILED"] {
+  color: var(--status-danger);
+}
+
+.rview .rtabs small {
+  color: var(--text-caption);
+  font-weight: 400;
+}
+
+.rview .rerr {
+  margin: var(--space-3) 0;
+  color: var(--status-danger);
+}
+
+.rview .rwarn {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--status-warning-weak);
+  color: var(--text-primary);
+  font-size: 13px;
+  list-style: none;
+}
+
+.rview .rref,
+.rview .rlink {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--brand-primary-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rview .rref:hover,
+.rview .rlink:hover {
+  text-decoration: underline;
+}
+
+.rview .rnote {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--status-warning);
+  background: var(--surface-subtle);
+}
+
+.rview .rnote b {
+  margin-right: var(--space-2);
+}
+
+.rview .rblock {
+  margin: var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  scroll-margin: 80px;
+}
+
+.rview .rblock figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.rview .rno {
+  color: var(--brand-primary-text);
+  font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.rview .rcap {
+  flex: 1;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.rview .rcard {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rview .rblock .tbl td.lit {
+  background: var(--status-highlight-weak);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.rview .rsrc {
+  display: block;
+  margin-top: var(--space-1-5);
+  color: var(--text-caption);
+  font-size: 12px;
+}
+
+.rview .rquote {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--border-strong);
+}
+
+.rview .rquote p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.rview .rmatch {
+  background: var(--status-highlight-weak);
+  color: var(--text-strong);
+}
+
+.rview .rcalc strong {
+  margin-right: var(--space-2);
+  color: var(--text-strong);
+  font-size: 20px;
+}
+
+.rview .rcalc .rop {
+  color: var(--text-caption);
+  font-size: 13px;
+}
+
+.rview .rcalc ul {
+  margin: var(--space-1-5) 0 0;
+  padding-left: var(--space-4);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.rview .rboxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.rview .rbox {
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+}
+
+.rview .rbox p {
+  margin: var(--space-1) 0;
+}
+
+.rview .rbox small {
+  color: var(--text-caption);
+  font-weight: 400;
+}
+
+.rview .ragenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.rview .ragenda span {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--state-chip);
+  font-size: 12px;
+}

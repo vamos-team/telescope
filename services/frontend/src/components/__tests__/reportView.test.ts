@@ -1,0 +1,96 @@
+// #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
+import { describe, expect, it } from "vitest";
+import { appendixLines, cellText, docOrder, evidenceMap, kindLabel, opinionMessage, segments, tabLabel } from "../reportView";
+import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
+import viewSource from "../ReportView.vue?raw";
+import blocksSource from "../ReportBlocks.vue?raw";
+
+const doc = (over: Partial<ReportDoc> = {}): ReportDoc => ({
+  title: "제목", lead: "요약", bundleName: "묶음", quarter: "2026년 1분기", asOfDate: "2026-03-31",
+  sections: [{ heading: "장", blocks: [{ id: "b1", type: "text", text: "글" }, { id: "b2", type: "table", evidenceNo: 1 }] }],
+  notes: [], opinions: [], opinionsSkippedReason: null, aiCards: [], appendix: [], basis: [], warnings: [], ...over,
+});
+const run = (over: Partial<ReportRunView> = {}): ReportRunView =>
+  ({ runId: "1", jobId: 2, bundleIndex: 0, bundleName: "SKT 영업이익", status: "SUCCEEDED", errorMessage: null, doc: null, ...over });
+const opinion = (status: ReportOpinion["status"]): ReportOpinion =>
+  ({ company: "SKT", status, opinion: null, targetDirection: null, agenda: [], message: null });
+
+describe("tabs", () => {
+  it("tab label is bundle name, failed tab adds mark", () => {
+    expect(tabLabel(run())).toBe("SKT 영업이익");
+    expect(tabLabel(run({ status: "RUNNING" }))).toBe("SKT 영업이익");
+    expect(tabLabel(run({ status: "FAILED" }))).toBe("SKT 영업이익 · 실패");
+  });
+});
+
+describe("segments", () => {
+  it("evidence refs become links to evidence numbers", () => {
+    expect(segments("늘었다 [[b2]].", new Map([["b2", 1]]))).toEqual([
+      { t: "text", text: "늘었다 " }, { t: "ref", blockId: "b2", label: "근거 1" }, { t: "text", text: "." }]);
+  });
+
+  it("unknown_ref_stays_text", () => {
+    expect(segments("글 [[b9]] 끝", new Map())).toEqual([{ t: "text", text: "글 [[b9]] 끝" }]);
+  });
+
+  it("evidence map reads every section", () => {
+    expect([...evidenceMap(doc())]).toEqual([["b2", 1]]);
+  });
+});
+
+describe("opinions", () => {
+  it("failed opinion shows the fixed message", () => {
+    expect(opinionMessage(opinion("FAILED"))).toBe("참고 의견을 받지 못했습니다.");
+    expect(opinionMessage(opinion("OK"))).toBeNull();
+  });
+
+  it("no data version opinion message", () => {
+    expect(opinionMessage(opinion("NO_DATA_VERSION"))).toBe("재무 데이터 판이 없어 참고 의견을 받지 못했습니다.");
+  });
+});
+
+describe("docOrder", () => {
+  it("doc order follows design 5.1 and drops empty parts", () => {
+    expect(docOrder(doc()).map((p) => p.key)).toEqual(["lead", "sections"]);
+    const full = doc({ opinions: [opinion("OK")], aiCards: [{ cardId: "s1", kind: "summary", text: "x" }], notes: ["n"],
+      appendix: [{ cardId: "t2", kind: "table", label: "표", content: {} }], basis: [{ cardId: "m1", kind: "memo", label: "m", usedInBody: false }] });
+    expect(docOrder(full).map((p) => p.title)).toEqual(["결론 요약", "본문", "참고 의견", "AI 카드", "확인하지 못한 것", "부록", "바탕 묶음"]);
+  });
+
+  it("skipped opinions still show the reason", () => {
+    expect(docOrder(doc({ opinionsSkippedReason: "묶음에서 회사를 찾지 못해 참고 의견을 싣지 않았습니다." })).map((p) => p.key))
+      .toContain("opinions");
+  });
+});
+
+describe("display helpers", () => {
+  it("cell text keeps one decimal and thousands separators", () => {
+    expect(cellText(10732)).toBe("10,732");
+    expect(cellText(590.7)).toBe("590.7");
+    expect(cellText(null)).toBe("–");
+  });
+
+  it("kind labels", () => {
+    expect(kindLabel("analyst_view")).toBe("애널리스트");
+    expect(kindLabel("memo")).toBe("메모");
+  });
+
+  it("appendix lines show card content without agent text", () => {
+    expect(appendixLines({ cardId: "t2", kind: "table", label: "표", content: { cells: [{ label: "영업이익", period: "2025Q4", value: 10000, unit: "억원" }] } }))
+      .toEqual(["2025Q4 영업이익 10,000억원"]);
+    expect(appendixLines({ cardId: "d1", kind: "doc", label: "IR", content: { title: "IR", publishedDate: "2026-02-10", summary: "요약" } }))
+      .toEqual(["발행 2026-02-10", "요약"]);
+  });
+});
+
+describe("components", () => {
+  it("view draws tabs, skeletons and fixed parts", () => {
+    expect(viewSource).toMatch(/role="tablist"/);
+    expect(viewSource).toMatch(/SkeletonBlock/);
+    expect(viewSource).toMatch(/docOrder\(/);
+  });
+
+  it("quote paints only the matched phrase", () => {
+    expect(blocksSource).toMatch(/<mark[^>]*>\{\{ quote\(b\)\.match \}\}<\/mark>/);
+  });
+});
