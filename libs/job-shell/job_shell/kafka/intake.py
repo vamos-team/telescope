@@ -18,7 +18,7 @@ from job_shell.jobs.files import FileSource
 from job_shell.jobs.models import JobType
 from job_shell.jobs.worker import JobWorker
 from job_shell.kafka.consumer import ConsumerLike, JobRequestConsumer
-from job_shell.kafka.status import ProducerLike, ResultStore, StatusPublisher
+from job_shell.kafka.status import DlqPublisher, ProducerLike, ResultStore, StatusPublisher
 from job_shell.kafka.topics import consumer_group
 
 logger = logging.getLogger(__name__)
@@ -91,10 +91,13 @@ class KafkaIntake:
         if missing:
             raise ValueError("KAFKA_JOB_TYPES의 작업이 등록돼 있지 않습니다: " + ", ".join(missing))
         self._abort = threading.Event()
-        self._publisher = StatusPublisher(producer_factory(producer_config(settings)))
+        # 상태 발행기와 DLQ 발행기는 프로듀서 하나를 함께 쓴다(닫기는 상태 발행기가 맡는다).
+        producer = producer_factory(producer_config(settings))
+        self._publisher = StatusPublisher(producer)
+        self._dlq = DlqPublisher(producer)
         results = ResultStore(file_source)
         self._consumers = [
-            JobRequestConsumer(t, worker, self._publisher, results,
+            JobRequestConsumer(t, worker, self._publisher, results, self._dlq,
                                lambda t=t: consumer_factory(consumer_config(settings, t)), self._abort,
                                settings.kafka_rebalance_wait_seconds, **consumer_options)
             for t in job_types

@@ -164,6 +164,45 @@ class JobServiceTest {
     }
 
     @Test
+    void 상태_이벤트_SUCCEEDED는_결과를_저장하고_완료로_바꾼다() {
+        Long id = startedJob();
+        LocalDateTime started = NOW.plusSeconds(10);
+        LocalDateTime finished = NOW.plusSeconds(40);
+
+        jobService.applyStatusEvent(id, JobStatus.SUCCEEDED, null, Map.of("summary", "요약"), utc(started), utc(finished));
+
+        JobResponse done = jobService.getJob(id);
+        assertThat(done.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(done.startedAt()).isEqualTo(started);
+        assertThat(done.finishedAt()).isEqualTo(finished);
+        assertThat(resultHandler.saved).containsExactly(Map.of("summary", "요약"));
+    }
+
+    @Test
+    void 상태_이벤트_FAILED는_사유와_함께_실패로_바꾸고_결과를_저장하지_않는다() {
+        Long id = startedJob();
+
+        jobService.applyStatusEvent(id, JobStatus.FAILED, "검토 결과를 만들지 못했습니다.", null,
+                utc(NOW.plusSeconds(5)), utc(NOW.plusSeconds(20)));
+
+        JobResponse done = jobService.getJob(id);
+        assertThat(done.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(done.errorMessage()).isEqualTo("검토 결과를 만들지 못했습니다.");
+        assertThat(resultHandler.saved).isEmpty();
+    }
+
+    @Test
+    void 끝난_작업에_상태_이벤트가_다시_와도_결과를_덮지_않는다() {
+        Long id = startedJob();
+        jobService.applyStatusEvent(id, JobStatus.SUCCEEDED, null, Map.of("n", 1), utc(NOW), utc(NOW.plusSeconds(1)));
+
+        jobService.applyStatusEvent(id, JobStatus.SUCCEEDED, null, Map.of("n", 2), utc(NOW), utc(NOW.plusSeconds(1)));
+
+        assertThat(jobService.getJob(id).status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(resultHandler.saved).containsExactly(Map.of("n", 1));   // 두 번째는 저장되지 않는다(멱등)
+    }
+
+    @Test
     void ai가_실패한_시각도_남긴다() {
         Long id = startedJob();
         aiClient.response = new JobStatusResponse("ext-1", AiJobStatus.FAILED, null, "근거 부족",

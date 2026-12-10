@@ -424,6 +424,42 @@ public class JobService {
      * 실패 횟수만 따로 기록해 다음 조회에서 다시 시도한다. 한도에 닿으면 FAILED로 끝낸다.
      * 처리기가 없는 작업 종류는 경고만 남기고 완료한다(대상 도메인이 처리기를 붙이기 전까지의 동작).
      */
+    /**
+     * Kafka 상태 이벤트(#795)를 반영한다. 폴링 경로({@link #completeWithResult}·{@link #applyAiStatus})와 같은 저장·전이를
+     * 쓰되, 실패하면 {@link #recordResultSaveFailure}로 삼키지 않고 예외를 던진다. 받는 쪽(상태 소비자)이 오프셋을 커밋하지 않고
+     * 다시 받게 하려는 것이다(최소 한 번 처리). 이미 끝난 작업은 그대로 둔다(같은 상태를 다시 받아도 안전, 멱등).
+     *
+     * @param result {@code SUCCEEDED}일 때 파일에서 읽은 결과 본문. 그 밖에는 {@code null}
+     */
+    void applyStatusEvent(Long jobId, JobStatus status, String errorMessage, Object result,
+                          OffsetDateTime startedAt, OffsetDateTime finishedAt) {
+        if (status != JobStatus.SUCCEEDED) {
+            inTx(() -> {
+                Job job = lockOrThrow(jobId);
+                if (!job.isTerminal()) {
+                    job.syncFrom(status, errorMessage, now(), local(startedAt), local(finishedAt));
+                }
+                return job;
+            });
+            return;
+        }
+        Object prepared = prepareResult(jobId, result);
+        inTx(() -> {
+            Job job = lockOrThrow(jobId);
+            if (job.isTerminal()) {
+                return job;
+            }
+            JobResultHandler handler = resultHandlers.get(job.getJobType());
+            if (handler == null) {
+                log.warn("결과 처리기가 없어 결과를 저장하지 않고 완료한다: jobId={}, jobType={}", jobId, job.getJobType());
+            } else {
+                handler.saveResult(jobId, prepared);
+            }
+            job.syncFrom(JobStatus.SUCCEEDED, null, now(), local(startedAt), local(finishedAt));
+            return job;
+        });
+    }
+
     private JobResponse completeWithResult(Long jobId, JobStatusResponse ai) {
         Object result;
         try {

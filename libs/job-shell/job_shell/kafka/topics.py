@@ -16,6 +16,11 @@ KAFKA_REQUEST_TOPICS: dict[JobType, str] = {
 # job-shell → research 상태 이벤트(job-queue.md Q5)
 STATUS_TOPIC = "telescope.job.status"
 
+# 읽을 수 없는 요청을 옮기는 DLQ(job-queue.md Q2·Q7). 요청 토픽마다 두지 않고 하나로 모으고 원래 토픽을 헤더에 남긴다
+DLQ_TOPIC = "telescope.job.requested-dlq"
+DLQ_HEADER_ORIGINAL_TOPIC = "original-topic"
+DLQ_HEADER_REASON = "reason"
+
 # 요청 봉투의 eventType·eventVersion(research JobOutboxRelay.EVENT_TYPE·EVENT_VERSION)
 REQUEST_EVENT_TYPE = "job.requested"
 REQUEST_EVENT_VERSION = 1
