@@ -96,7 +96,8 @@ def test_tools_have_no_scope_arguments(server) -> None:
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
                           "search_documents_batch",
-                          "read_uploaded_document", "build_chart", "search_news", "get_news_articles", "get_price_history",
+                          "read_uploaded_document", "build_chart", "search_news", "get_news_articles", "search_news_live",
+                          "get_price_history",
                           "search_document_tables", "search_filing_tables", "list_note_tables",
                           "list_document_units", "get_document_unit", "find_in_document"}
     for t in tools.values():

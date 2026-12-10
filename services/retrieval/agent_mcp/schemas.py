@@ -282,6 +282,22 @@ class NewsArticles(BaseModel):
     missing: list[str]  # 없는 기사·기준 시점 뒤 기사의 요청 ID
 
 
+class NewsLiveArticle(BaseModel):
+    """네이버 뉴스 실시간 검색 기사(판 밖, #756). published_date는 네이버 시각의 KST 날짜이고, 고른 뒤 정해지는 발행일과 다를 수 있다."""
+    article_id: str
+    title: str
+    publisher: str
+    published_date: str
+    url: str | None
+    description: str | None
+    cite: str
+    item: dict[str, Any]  # 네이버 원본 항목. 고르기(research)에 그대로 넘긴다(#735 D2)
+
+
+class NewsLiveSearch(BaseModel):
+    articles: list[NewsLiveArticle]
+
+
 class ClosePoint(BaseModel):
     date: str
     close: float
