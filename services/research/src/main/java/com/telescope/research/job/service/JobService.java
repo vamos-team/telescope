@@ -425,7 +425,15 @@ public class JobService {
      * 처리기가 없는 작업 종류는 경고만 남기고 완료한다(대상 도메인이 처리기를 붙이기 전까지의 동작).
      */
     private JobResponse completeWithResult(Long jobId, JobStatusResponse ai) {
-        Object result = ai.result();
+        Object result;
+        try {
+            result = prepareResult(jobId, ai.result());
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("작업 결과 준비 실패, 다음 조회에서 다시 시도한다: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
+            return recordResultSaveFailure(jobId);
+        }
         try {
             return inTx(() -> {
                 Job job = lockOrThrow(jobId);
@@ -449,6 +457,19 @@ public class JobService {
             log.warn("작업 결과 저장 실패, 다음 조회에서 다시 시도한다: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
             return recordResultSaveFailure(jobId);
         }
+    }
+
+    /**
+     * 저장 전 준비(#759). 트랜잭션·행 잠금 밖에서 처리기의 {@link JobResultHandler#prepareResult}를 부른다.
+     * 이미 끝난 작업이거나 처리기가 없으면 결과를 그대로 둔다(끝났는지는 저장 때 잠근 뒤 다시 본다).
+     */
+    private Object prepareResult(Long jobId, Object result) {
+        Job job = inTx(() -> findOrThrow(jobId));
+        JobResultHandler handler = resultHandlers.get(job.getJobType());
+        if (handler == null || job.isTerminal()) {
+            return result;
+        }
+        return handler.prepareResult(jobId, result);
     }
 
     /** 결과 저장 실패를 새 트랜잭션에서 기록한다(저장 트랜잭션은 이미 되돌려졌다). 한도에 닿으면 FAILED가 된다. */

@@ -33,6 +33,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -272,6 +273,24 @@ class JobServiceTest {
 
         assertThat(response.status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(resultHandler.saved).containsExactly(Map.of("summary", "요약"));
+    }
+
+    @Test
+    void 저장_전_준비는_트랜잭션_밖에서_돌고_그_결과가_저장되며_실패하면_다음_조회에서_다시_한다() {
+        Long id = startedJob();
+        aiClient.response = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of("summary", "요약"), null);
+        resultHandler.preparing = true;
+        resultHandler.prepareFailuresLeft.set(1);
+
+        JobResponse first = jobService.getJob(id);
+        assertThat(first.status()).isEqualTo(JobStatus.RUNNING);  // 준비 실패는 저장 실패와 같이 다음 조회에서 다시
+        assertThat(jobRepository.findById(id).orElseThrow().getResultSaveFailures()).isEqualTo(1);
+        assertThat(resultHandler.saved).isEmpty();
+
+        JobResponse second = jobService.getJob(id);
+        assertThat(second.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(resultHandler.saved).containsExactly(Map.of("prepared", Map.of("summary", "요약")));
+        assertThat(resultHandler.preparedInTransaction).containsOnly(false);  // 행 잠금 트랜잭션 밖
     }
 
     @Test
@@ -724,6 +743,10 @@ class JobServiceTest {
         final List<Object> saved = new CopyOnWriteArrayList<>();
         final AtomicInteger failuresLeft = new AtomicInteger();
         volatile boolean writeBeforeFailing;
+        /** 저장 전 준비(#759)를 켜면 결과에 표시를 더해 돌려주고, 부른 때 트랜잭션이 있었는지 남긴다. */
+        volatile boolean preparing;
+        final AtomicInteger prepareFailuresLeft = new AtomicInteger();
+        final List<Boolean> preparedInTransaction = new CopyOnWriteArrayList<>();
         private final JobRepository jobRepository;
 
         FakeResultHandler(JobRepository jobRepository) {
@@ -734,6 +757,21 @@ class JobServiceTest {
             saved.clear();
             failuresLeft.set(0);
             writeBeforeFailing = false;
+            preparing = false;
+            prepareFailuresLeft.set(0);
+            preparedInTransaction.clear();
+        }
+
+        @Override
+        public Object prepareResult(Long jobId, Object result) {
+            if (!preparing) {
+                return result;
+            }
+            preparedInTransaction.add(TransactionSynchronizationManager.isActualTransactionActive());
+            if (prepareFailuresLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                throw new IllegalStateException("결과 준비 실패(테스트)");
+            }
+            return Map.of("prepared", result);
         }
 
         @Override
