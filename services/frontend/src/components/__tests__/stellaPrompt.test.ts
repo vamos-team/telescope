@@ -33,6 +33,8 @@ describe("말풍선의 말", () => {
     expect(stellaSay({ ...base, feedback: { kind: "error", text: "저장 실패" }, retryLabel: "다시 저장" }).retry).toBe("다시 저장");
     expect(stellaSay({ ...base, feedback: { kind: "empty", text: "자료를 찾지 못했습니다." } })).toEqual({ tone: "warn", text: "자료를 찾지 못했습니다.", retry: undefined });
     expect(stellaSay({ ...base, result })).toEqual({ tone: "info", text: "카드 3장을 자동 배치했습니다.", lines: result.reasons });
+    // 기준일 등 보조 줄은 제목과 따로 넘긴다
+    expect(stellaSay({ ...base, result: { ...result, meta: "기준 2026-05-15" } }).meta).toBe("기준 2026-05-15");
     expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", feedback: { kind: "error", text: "x" }, result }).tone).toBe("busy");
   });
 });
@@ -101,7 +103,7 @@ describe("입력창 동작", () => {
   });
 
   it("stella는 말풍선으로 말하고 진행 · 결과 토스트를 따로 띄우지 않는다", () => {
-    expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
+    expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :class="\{ list: !!stella\.lines \}" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
     expect(appSource).not.toMatch(/v-else-if="promptResult"|ph-ask|promptAsk/);
     // 위에서부터 고른 카드 목록 → 말풍선(가운데) → [stella · 입력창 · 닫기]
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'));
@@ -149,15 +151,19 @@ describe("입력창 동작", () => {
 describe("선택 창과 하단 바", () => {
   it("고른 카드 목록은 하단 바(열린 stella 입력창) 바로 위에 가로 한 줄이고, n장 선택 · 전체 해제 · AI 요약 · 비교하기를 두지 않는다", () => {
     expect(appSource + chipsSource).not.toMatch(/class="selbar"|전체 해제|장 선택<|>AI 정리<\/button>|>비교하기<\/button>|메모 연결|memoToAll|pickedMemo/);
-    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다
+    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다.
+    // 툴바가 세로 자리에서 하단으로 돌아오는 중(#738)에는 세로 자리에 잠깐 뜨지 않게 하단에 그려진 뒤에 보인다
     const dock = appSource.slice(appSource.indexOf('class="dock-slot"'), appSource.indexOf('class="dock-row"'));
-    expect(dock).toContain('<SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)"');
+    expect(dock).toContain('<SelectionChips v-if="showPicked && !dockSide && (!promptOpen || cv.readOnly)"');
+    expect(dock).toContain('v-if="agentSay && !promptOpen && !dockSide && !cv.readOnly"');
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-row"'));
     expect(layer).toContain('<SelectionChips v-if="showPicked"');
     expect(appSource).toContain("const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);");
-    expect(chipsSource).toContain('@click="emit(\'unpick\', it.id)">✕</button>');
+    expect(chipsSource).toMatch(/@click="emit\('unpick', it\.id\)">\s*<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" \/><\/svg><\/button>/);
     expect(chipsSource).toContain(':aria-label="`선택한 카드 ${items.length}장`"');
     const rules = css("domains/canvas.css");
+    // 칩 정리(#738): 종류는 카드 색 점 + 캡션 글자, 제목은 미디엄, 그림자 없음
+    expect(rules).toMatch(/\.selchips \.lend \.tag::before \{[^}]*background: var\(--k, var\(--text-caption\)\);/);
     expect(rules).toMatch(/\.selchips \.slist \{\s*display: flex;[^}]*overflow-x: auto;/);
     expect(rules).not.toMatch(/\.selbar/);
   });

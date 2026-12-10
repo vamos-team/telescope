@@ -397,6 +397,67 @@
   transform: translateY(4px) scaleX(.88);
 }
 
+/* 세로 툴바(#738): stella 입력창이 열리면 하단 바가 캔버스 왼쪽으로 옮겨 세로로 선다(오른쪽 자료 검색을 열고 닫아도 그대로).
+ * 버튼 구성 · 크기 · 색은 하단 바 그대로, 방향만 바뀐다.
+ * 세로: 위쪽 도구 줄(위 여백 + 버튼 높이) 아래 한 칸부터 stella 층(--stella-h, App이 잼) 위 한 칸까지의 띠 가운데 → 위아래 간격이 같고 겹치지 않는다.
+ * 가로: 위 자동 배치 · 지우기 묶음의 왼쪽 선에 맞춘다. 왼쪽 사이드바를 닫으면 그 묶음처럼 열기 버튼 안쪽으로 따라간다 */
+.flow-wrap .vue-flow__panel.dock-slot.side {
+  top: 0;
+  bottom: calc(var(--stella-h, 0px) + var(--space-3));  /* 띠 아래 끝은 margin이 아니라 bottom으로: 말풍선 높이가 바뀔 때 margin(var)만 바뀌면 Chrome이 다시 배치하지 않는다 */
+  max-width: none;
+  justify-content: safe center;  /* 띠가 툴바보다 낮으면 위에 붙인다(위쪽 도구 줄로 넘어가지 않게) */
+  margin: calc(var(--space-3) + var(--btn-h-md) + var(--space-3)) 0 0 calc(var(--space-5) + var(--btn-h-md) + var(--space-2));
+}
+
+.flow-wrap:has(.float.fl.open) .vue-flow__panel.dock-slot.side {
+  margin-left: calc(var(--btn-h-md) + var(--space-2));
+}
+
+.dock-slot.side::before {
+  display: none;  /* 바닥 그라데이션은 하단 가로 바 전용 */
+}
+
+/* 세로 패널은 띠 높이만큼 늘어나 툴바 위아래가 비어 있다. 빈 곳은 캔버스(상자 고르기 · 끌기)로 통과시키고 툴바(메뉴 포함)만 입력을 받는다.
+ * Vue Flow Panel이 인라인으로 pointer-events: all을 넣어 !important로 덮는다 */
+.flow-wrap .vue-flow__panel.dock-slot.side {
+  pointer-events: none !important;
+}
+
+.dock-slot.side .dock-row {
+  pointer-events: auto;
+}
+
+.dock-row.side .dockbar {
+  flex-direction: column;
+}
+
+.dock-row.side .dockbar .dsep {
+  width: auto;
+  height: 1px;
+  margin: 2px var(--space-1-5);
+}
+
+/* 툴팁 · 도장 메뉴는 위가 아니라 캔버스 쪽(오른쪽)으로 연다 */
+.dock-slot.side .dockbar [data-tip]:hover::after,
+.dock-slot.side .dockbar [data-tip]:focus-visible::after,
+.dock-slot.side .stamp-menu {
+  top: 50%;
+  bottom: auto;
+  left: calc(100% + var(--space-2-5));
+  transform: translateY(-50%);
+}
+
+/* 가로 ↔ 세로 전환: 세로 바는 아래서 펼쳐지는 모양 대신 제자리에서 옅게 나타나고 사라진다 */
+.dock-row.side.dock-morph-enter-active,
+.dock-row.side.dock-morph-leave-active {
+  transform-origin: center;
+}
+
+.dock-row.side.dock-morph-enter-from,
+.dock-row.side.dock-morph-leave-to {
+  transform: scale(0.94);
+}
+
 /* AI 입력창 층(#553, #628): 캔버스 화면 위 고정 층. 위에서부터 고른 카드 목록 → stella 말풍선(가운데) → [stella · 입력창 · 닫기] */
 .prompt-layer {
   position: fixed;
@@ -421,8 +482,20 @@
   pointer-events: auto;
 }
 
-.prompt-row > .cpbar-wrap {
+/* 입력창 폭은 가운데 칸(최대 620)을 따른다. 컴포넌트 안 폭(화면 기준 min(620px, 100vw − 48px))보다 앞서야
+ * 양옆 사이드바 · 자료 검색이 다 열려 좁아진 캔버스(#738)에서도 칸 밖으로 넘치지 않는다 */
+.prompt-layer .prompt-row > .cpbar-wrap {
   width: auto;
+}
+
+/* 쉬는 입력창(결과를 말하는 동안 비어 있을 때): 흐리게만 하고 막지는 않는다. 올리면 또렷해지고, 글을 쓰면 결과가 걷히며 깨어난다.
+ * 결과가 뜨면 포커스가 입력창으로 돌아오므로 포커스로는 깨우지 않는다(그러면 결과 직후에 쉬지 못함) */
+.prompt-row > .cpbar-wrap {
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+
+.prompt-row.rest > .cpbar-wrap:not(:hover) {
+  opacity: 0.45;
 }
 
 .prompt-star {
@@ -465,7 +538,7 @@
 }
 
 /* 바닥 그라데이션(#628): 하단 바 · 입력창이 캔버스 바탕에서 떠오르듯 보이게, 위는 투명하고 아래로 갈수록 캔버스 바탕색이 된다.
- * 입력창 층은 사이드창 위에도 깔리므로 가로로는 가운데 절반만 칠하고 양옆으로 사라지게 가린다. 클릭은 통과시킨다 */
+ * 입력창 층은 캔버스 영역 폭(#738)이고, 가로로는 가운데 절반만 칠해 양옆으로 사라지게 가린다. 클릭은 통과시킨다 */
 .prompt-scrim {
   position: absolute;
   inset: -32px 0 0 0;
@@ -518,10 +591,18 @@
   pointer-events: auto;
 }
 
+/* 세로 툴바가 떠 있을 때(#738) 말풍선은 툴바가 위아래 띠에 다 들어갈 만큼만 자란다(App이 --say-max를 잼). 짧은 말에는 영향 없음.
+ * 단 두 줄(4.5rem)보다 작게는 줄이지 않는다: 낮은 화면 + 고른 카드 목록에서 말풍선이 안 보이는 것보다 툴바가 조금 넘치는 편이 낫다 */
+.prompt-layer .stella-say {
+  width: min(620px, calc(100% - 120px));  /* 입력창과 같은 폭: 가운데 칸(최대 620) = 줄 폭 − 양옆 칸 52 × 2 − 간격 8 × 2 */
+  max-width: none;
+  max-height: min(40vh, max(4.5rem, var(--say-max, 40vh)));  /* 화면이 낮아도 두 줄은 보이게(모자라면 툴바가 띠 위에 붙고 아래로 조금 넘침) */
+}
+
 .stella-say p {
   margin: 0;
   font-size: var(--text-base);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);  /* 말풍선 제목: 굵기는 한 단계 낮추고 제목색으로 위계를 준다 */
   line-height: var(--leading-snug);
   color: var(--text-strong);
   overflow-wrap: anywhere;
@@ -533,14 +614,188 @@
   color: var(--text-caption);
 }
 
-.stella-say ul {
-  margin: 0;
-  padding: 0;
+/* 결과 말풍선(.list): 제목 줄(완료 표시 · 제목 · 기준일 배지) → 연결 목록 → [이유 보기]. 목록이 있어 왼쪽 정렬로 읽는다.
+ * 위계는 굵기보다 색 · 크기로: 제목 세미볼드 제목색, 보조 줄 캡션, 연결은 출발(보조색) → 도착(본문색 미디엄), 이유는 캡션 보통 굵기 */
+.stella-say.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  overflow: hidden;  /* 높이가 모자라면 제목 줄 · [이유 보기]는 남기고 연결 목록만 스크롤한다 */
+  text-align: left;
+}
+
+/* 결과 말풍선은 줄여도 제목 줄 · 연결 한 줄 · [이유 보기]는 보이게(모자라면 툴바가 띠 위에 붙고 아래로 넘침) */
+.prompt-layer .stella-say.list {
+  max-height: min(40vh, max(8rem, var(--say-max, 40vh)));
+}
+
+/* 제목 줄: 평소엔 가운데, 결과(.list)면 [완료 표시 · 제목 ········ 기준일 배지] */
+.stella-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.stella-say.list .stella-head {
+  flex: none;
+  flex-wrap: wrap;  /* 좁으면 기준일 배지가 다음 줄로 내려가 제목을 누르지 않는다 */
+  justify-content: flex-start;
+  row-gap: var(--space-1);
+}
+
+.stella-say.list .stella-head p {
+  flex: 1 1 12em;
+  min-width: 0;
+  word-break: keep-all;  /* 좁아도 "했습/니다"처럼 낱말 가운데서 꺾지 않는다 */
+}
+
+/* 완료 표시: 옅은 브랜드 원 + 체크(브랜드 글자색) */
+.stella-done {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--brand-primary-weak);
+  fill: none;
+  stroke: var(--brand-primary-text);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 기준일 배지: 옅은 브랜드 바탕 알약 + 달력 아이콘 */
+.stella-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 var(--space-2) 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--brand-primary-weak);
+  color: var(--brand-primary-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stella-meta svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.stella-links {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-1) var(--space-2-5);
   list-style: none;
   display: grid;
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+}
+
+.stella-links li {
+  display: grid;
   gap: 2px;
-  font-size: var(--text-xs);
+  padding: var(--space-1-5) 0;
+}
+
+.stella-links li + li {
+  border-top: 1px solid var(--border-default);
+}
+
+.stella-links .lk {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.stella-links .lk-from,
+.stella-links .lk-to {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stella-links .lk-from {
+  flex: 0 1 auto;
   color: var(--text-secondary);
+}
+
+.stella-links .lk-to {
+  flex: 0 1 auto;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.stella-links .lk-arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--brand-primary);  /* 연결 흐름이 눈에 들어오게 화살표만 브랜드색 */
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.stella-links .lk-why {
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text-caption);
+}
+
+.stella-say.list .stella-more {
+  flex: none;
+  align-self: flex-end;
+  margin-top: var(--space-1);
+}
+
+/* [이유 보기 / 이유 접기]: 말풍선 안 글자 버튼(테두리 없이, 올리면 옅은 바탕) */
+.stella-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--btn-h-sm);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.stella-more:hover {
+  background: var(--surface-canvas);
+  color: var(--text-strong);
+}
+
+.stella-more svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--dur-base) var(--ease-standard);
+}
+
+.stella-more[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 .stella-say[data-tone="error"] p {

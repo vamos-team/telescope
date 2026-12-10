@@ -14,7 +14,11 @@ export function recommendPrompt(): StellaRecommend {
   return { text: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" };
 }
 
-export interface StellaSay { tone: "ask" | "busy" | "info" | "warn" | "error"; text: string; sub?: string; note?: string; lines?: { label: string; reason: string }[]; retry?: string }
+/** 결과의 연결 한 줄. from · to가 있으면 말풍선이 "출발 → 도착"으로 나눠 그리고, 없으면 label 그대로 */
+export interface StellaLine { label: string; reason: string; from?: string; to?: string }
+/** 카드 구성 결과: 제목(summary) · 보조 줄(meta, 기준일 등) · 연결 목록 */
+export interface StellaResult { summary: string; meta?: string; reasons: StellaLine[] }
+export interface StellaSay { tone: "ask" | "busy" | "info" | "warn" | "error"; text: string; sub?: string; meta?: string; note?: string; lines?: StellaLine[]; retry?: string }
 
 /**
  * 말풍선에 띄울 말. 진행 중 → 실패 · 빈 결과 → 결과 안내 → 평소(추천) 순으로 고른다.
@@ -22,7 +26,7 @@ export interface StellaSay { tone: "ask" | "busy" | "info" | "warn" | "error"; t
 export function stellaSay(s: {
   busy: boolean; jobStatus: string | null; elapsedSec: number; quarter: string;
   feedback: { kind: "error" | "empty"; text: string } | null; retryLabel?: string;
-  result: { summary: string; reasons: { label: string; reason: string }[] } | null;
+  result: StellaResult | null;
   recommend: StellaRecommend; notice?: string;
   /** 외부 AI 전송 안내: 이 브라우저에서 아직 알리지 않았을 때만 넘긴다. 실행 전(추천을 말할 때)에 함께 말한다 */
   aiNote?: string;
@@ -32,7 +36,7 @@ export function stellaSay(s: {
       sub: `기준: ${s.quarter} · ${formatElapsed(s.elapsedSec)}` };
   }
   if (s.feedback) return { tone: s.feedback.kind === "error" ? "error" : "warn", text: s.feedback.text, retry: s.feedback.kind === "error" ? (s.retryLabel || "다시 시도") : undefined };
-  if (s.result) return { tone: "info", text: s.result.summary, lines: s.result.reasons.length ? s.result.reasons : undefined };
+  if (s.result) return { tone: "info", text: s.result.summary, ...(s.result.meta ? { meta: s.result.meta } : {}), lines: s.result.reasons.length ? s.result.reasons : undefined };
   return { tone: "ask", text: s.recommend.say, sub: s.notice || s.recommend.runAs, ...(s.aiNote ? { note: s.aiNote } : {}) };
 }
 

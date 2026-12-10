@@ -9,7 +9,8 @@ const emit = defineEmits<{ unpick: [id: string] }>();
   <div class="selchips" role="group" :aria-label="`선택한 카드 ${items.length}장`">
     <ul class="slist">
       <li v-for="it in items" :key="it.id" class="lend"><span class="tag" :data-k="it.family" :data-cc="it.cc">{{ it.kind }}</span><b :title="it.title">{{ it.title }}</b>
-        <button type="button" class="unpick" :aria-label="`${it.title} 선택에서 빼기`" title="선택에서 빼기" @click="emit('unpick', it.id)">✕</button></li>
+        <button type="button" class="unpick" :aria-label="`${it.title} 선택에서 빼기`" title="선택에서 빼기" @click="emit('unpick', it.id)">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" /></svg></button></li>
     </ul>
   </div>
 </template>

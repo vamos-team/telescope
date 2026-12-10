@@ -24,7 +24,7 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, type StellaRecommend } from "./components/stellaPrompt";
+import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, type StellaRecommend, type StellaResult } from "./components/stellaPrompt";
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
@@ -641,6 +641,52 @@ function arrange() {
 
 // ---- 하단 중앙바 ↔ AI 프롬프트 입력창 (#528, #527 PR #532 계약) ----
 const promptOpen = ref(false);
+// 툴바 자리(#738): stella 입력창이 열리면 하단 가로 툴바를 숨기지 않고 캔버스 왼쪽에 세로로 옮긴다.
+// 늘 왼쪽이라 오른쪽 자료 검색을 열고 닫아도 자리가 바뀌지 않는다. 보기 전용은 입력창이 열리지 않아 늘 하단
+type DockMode = "bottom" | "side";
+const DOCK_POS = { bottom: "bottom-center", side: "top-left" } as const;
+const dockMode = computed<DockMode>(() => !promptOpen.value || cv.readOnly ? "bottom" : "side");
+// 지금 그려져 있는 툴바의 자리. 자리가 바뀌면 이전 툴바가 제자리에서 사라진 뒤(out-in) 들어오는 툴바가 이 값을 바꿔
+// 패널을 옮긴다(나가는 툴바가 새 자리에서 사라지거나, 하단 말풍선 · 고른 카드가 세로 자리에 잠깐 뜨지 않게)
+const dockShown = ref<DockMode>(dockMode.value);
+const dockSide = computed(() => dockShown.value !== "bottom");
+function onDockBeforeEnter(el: Element) { dockShown.value = (el as HTMLElement).dataset.mode as DockMode; }
+// stella 층(고른 카드 · 말풍선 · 입력창) 자리: 가로는 캔버스 영역에 맞춰 사이드바가 열리고 닫혀도 입력창 · 말풍선이 캔버스 가운데에 오고,
+// 높이는 세로 툴바를 위쪽 도구와 이 층 사이 띠의 가운데에 두는 데 쓴다. 층이 떠 있을 때만 재고, 층 · 캔버스 크기가 바뀔 때 다시 잰다
+const promptLayer = useTemplateRef<HTMLElement>("promptLayer");
+const flowWrap = useTemplateRef<HTMLElement>("flowWrap");
+const stellaBox = reactive({ h: 0, left: 0, right: 0, sayMax: 0 });
+function measureStella() {
+  const layer = promptLayer.value, wrap = flowWrap.value;
+  if (!layer || !wrap) return;
+  const r = wrap.getBoundingClientRect();
+  stellaBox.h = layer.offsetHeight;  // offsetHeight: 들어오는 애니메이션(transform)에 흔들리지 않음
+  stellaBox.left = Math.round(r.left);
+  stellaBox.right = Math.round(document.documentElement.clientWidth - r.right);
+  // 말풍선이 길어도 세로 툴바가 띠에 다 들어가게, 띠에서 툴바 · 말풍선 밖 층 높이를 뺀 만큼만 말풍선을 키운다(넘치면 말풍선 안에서 스크롤). 툴바와 가로로 겹칠 때만.
+  // 띠 위 여백 · 툴바 높이는 세로 툴바가 그려져 있을 때 읽는다. 말풍선 밖 높이는 말풍선 최대 높이와 무관해 다시 재도 값이 흔들리지 않는다
+  const panel = wrap.querySelector<HTMLElement>(".dock-slot.side"), bar = panel?.querySelector<HTMLElement>(".dockbar");
+  if (!panel || !bar) return;
+  const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-3")) || 12;
+  // 툴바(캔버스 왼쪽 끝)와 stella 줄(캔버스 가운데)이 가로로 떨어져 있으면 서로 가릴 일이 없어 줄이지 않는다(말풍선은 40vh까지).
+  // 말풍선 · 고른 카드는 입력창 폭 안이라 [stella · 입력창 · 닫기] 줄의 왼쪽 끝과만 견주면 된다
+  const row = layer.querySelector<HTMLElement>(".prompt-row");
+  if (!row || bar.getBoundingClientRect().right + gap <= row.getBoundingClientRect().left) { stellaBox.sayMax = 0; return; }
+  const say = layer.querySelector<HTMLElement>(".stella-say")?.offsetHeight ?? 0;
+  stellaBox.sayMax = Math.max(0, Math.floor(wrap.clientHeight - parseFloat(getComputedStyle(panel).marginTop) - gap - bar.offsetHeight - (stellaBox.h - say)));
+}
+let stellaRO: ResizeObserver | null = null;
+watch(promptLayer, (el) => {
+  stellaRO?.disconnect(); stellaRO = null;
+  if (!el) return;
+  measureStella();  // 첫 그림부터 캔버스 가운데에(관찰 콜백을 기다리지 않음)
+  if (typeof ResizeObserver === "undefined" || !flowWrap.value) return;
+  stellaRO = new ResizeObserver(measureStella);
+  stellaRO.observe(el);
+  stellaRO.observe(flowWrap.value);  // 사이드바 열기 · 닫기 · 폭 조정 · 창 크기 변경은 캔버스 크기를 바꾼다
+}, { flush: "post" });
+onUnmounted(() => stellaRO?.disconnect());
+watch(dockShown, () => nextTick(measureStella));  // 세로 툴바가 막 그려졌을 때 툴바 높이를 읽어 말풍선 최대 높이를 정한다
 const promptText = ref("");
 const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
@@ -650,7 +696,7 @@ const stellaRec = ref<StellaRecommend>(recommendPrompt());
 let lastRecText = "";
 const promptBar = useTemplateRef<{ focusBox: () => void }>("promptBar");
 const promptFeedback = ref<PromptFeedback | null>(null);
-const promptResult = ref<{ summary: string; reasons: { label: string; reason: string }[] } | null>(null);
+const promptResult = ref<StellaResult | null>(null);
 const pendingPromptSave = ref<(ApplyPromptLayoutResult & {
   plan: PromptLayoutPlan;
   retryableFlush: boolean;
@@ -666,6 +712,15 @@ const stella = computed(() => stellaSay({
 const aiNoteDue = ref(!aiNoteSeen());
 watch(() => promptOpen.value && !!stella.value.note, (shown) => { if (shown) markAiNoteSeen(); });
 watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false; });
+// 결과 말풍선의 연결 이유를 펼쳤는지. 새 말이 오면 다시 접는다
+const sayMore = ref(false);
+watch(() => stella.value.text, () => { sayMore.value = false; });
+// 접혀 있을 때는 연결 앞 3개만, 펼치면 전부(이유와 함께)
+const SAY_LINES = 3;
+const sayLines = computed(() => { const l = stella.value.lines ?? []; return sayMore.value ? l : l.slice(0, SAY_LINES); });
+const sayHidden = computed(() => Math.max(0, (stella.value.lines?.length ?? 0) - SAY_LINES));
+// 결과 말풍선이 떠 있고 입력할 것이 없을 때: 빈 입력창이 결과와 같은 무게로 보이지 않게 쉬게 한다
+const promptResting = computed(() => !!promptResult.value && !promptBusy.value && !promptText.value.trim());
 const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
@@ -677,7 +732,7 @@ function stopPromptTimer() {
   clearInterval(promptTimer);
   promptTimer = 0;
 }
-function showPromptResult(result: { summary: string; reasons: { label: string; reason: string }[] } | null) {
+function showPromptResult(result: StellaResult | null) {
   promptResult.value = result;
   clearTimeout(promptNoticeTimer);
   // 연결 이유가 없을 때만 자동 닫힘, 연결 이유가 있으면 사용자가 확인 후 직접 닫을 수 있게 유지한다(#528)
@@ -693,16 +748,16 @@ function finalizePromptPlacement(
 ) {
   promptText.value = ""; lastRecText = "";
   pendingPromptSave.value = null;
-  const asOfSuffix = plan.asOfDate ? ` (기준: ${plan.asOfDate})` : "";
+  // 말풍선은 제목(무엇을 했는지) → 보조 줄(기준일) → 연결 목록 순으로 그린다. 기준일은 제목 문장에서 떼어 보조 줄로
   const baseMsg = applied.linkIds.length
-    ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다${asOfSuffix}.`
-    : `카드 ${applied.cardIds.length}장을 자동 배치했습니다${asOfSuffix}.`;
+    ? `카드 ${applied.cardIds.length}장, 연결 ${applied.linkIds.length}개를 자동 배치했습니다.`
+    : `카드 ${applied.cardIds.length}장을 자동 배치했습니다.`;
   const summary = applied.skipped ? `${baseMsg} 일부 ${applied.skipped}건은 불러오지 못해 건너뛰었습니다.` : baseMsg;
-  const reasons = applied.linkReasons.map((r) => ({
-    label: `${cv.cardTitle(r.sourceId)} → ${cv.cardTitle(r.targetId)}`,
-    reason: r.reason,
-  }));
-  showPromptResult({ summary, reasons });
+  const reasons = applied.linkReasons.map((r) => {
+    const from = cv.cardTitle(r.sourceId), to = cv.cardTitle(r.targetId);
+    return { label: `${from} → ${to}`, from, to, reason: r.reason };
+  });
+  showPromptResult({ summary, ...(plan.asOfDate ? { meta: `기준 ${plan.asOfDate}` } : {}), reasons });
   // 정렬은 저장 전에 끝났다(settlePromptPlacement). 여기서는 새 묶음을 화면에 맞춰 보여 주고, 저장 뒤 커진 카드만 살핀다
   const placed = promptPlacedIds(applied);
   setTimeout(() => {
@@ -806,9 +861,11 @@ function applyRecommend(force = false) {
 }
 // stella 아이콘 · / : 입력창을 화면 아래에 연다
 function openPrompt() {
-  if (cv.readOnly || !PROMPT_ENABLED || promptBusy.value) return;
+  if (cv.readOnly || !PROMPT_ENABLED) return;
   view.value = "canvas";
   if (promptOpen.value) { promptBar.value?.focusBox(); return; }
+  // 진행 중에 닫았으면(세로 툴바의 [요약] 등) 진행 상태 · 취소 버튼 그대로 다시 연다. 문장 · 결과는 건드리지 않는다
+  if (promptBusy.value) { promptOpen.value = true; return; }
   promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   applyRecommend(true);
   promptOpen.value = true;
@@ -893,6 +950,9 @@ function pressDock(t: DockTool) {
   if (cv.readOnly) return;
   if (t === "memo") { if (cv.canEdit) addMemo(pointer ?? undefined); return; }
   if (t === "stamp") { if (cv.canEdit) { stampAim.value = null; stampMenu.value = !stampMenu.value; } return; }
+  // stella 입력창이 열려 있으면(#738 세로 툴바) Agent 말풍선이 가려진다. 말풍선에 말할 일(이유 · 실행 · 묻기)은 입력창을 닫고 한다
+  // 닫으면 포커스는 하단 바가 다시 그려진 뒤 스텔라 버튼으로 돌아간다(누른 세로 툴바 버튼이 사라지므로)
+  if (promptOpen.value && (t === "summary" || t === "analyst" || (t === "compare" && !canCompare.value))) closePrompt();
   if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }
   if (t === "summary" || t === "analyst") {
     const reason = agentActions.value[t];
@@ -1408,6 +1468,8 @@ const pickedIds = () => cv.selected.length ? cv.selected : active.value ? [activ
 const tool = ref<"select" | "hand">("select");
 // ---- 도장(#245): [도장] 메뉴에서 고르면 찍을 준비(stampAim), 캔버스를 누른 자리에 찍는다. Esc · 오른쪽 클릭이면 취소 ----
 const stampMenu = ref(false);
+// 툴바가 자리를 옮기면(#738) 열어 둔 도장 메뉴는 닫는다(새 자리에서 저절로 다시 열리지 않게)
+watch(dockMode, () => { stampMenu.value = false; });
 const stampAim = ref<StampKind | null>(null);
 const aimAt = ref<{ x: number; y: number } | null>(null);  // 미리 보기 위치(화면 좌표, .flow 기준)
 const aimSrc = computed(() => (stampAim.value ? stampSrc(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
@@ -1664,20 +1726,14 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
     <div v-show="view === 'canvas'" ref="cview" class="cview">
       <LeftPanel v-if="lpOpen" :info-open="infoOpen" @info="infoOpen = !infoOpen"
         @focus="focusCard" @link="focusLink" @close="lpOpen = false" />
-      <div class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor, following: cv.followingUser != null }"
-        :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor }"
+      <div ref="flowWrap" class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor, following: cv.followingUser != null }"
+        :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor, '--stella-h': dockSide ? stellaBox.h + 'px' : undefined }"
         @pointerdown.capture="resizeCard" @pointerdown="boxStart" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="onCanvasLeave">
         <!-- 사이드바 열기 · 접기. 캔버스 가장자리에 붙어 있어 열린 패널 너비를 그대로 따라간다 -->
         <button type="button" class="float fl" :class="{ open: lpOpen }" :data-tip="lpOpen ? '사이드바 접기 (⌘S)' : '근거 카드 · 메모 보기 (⌘S)'" :aria-label="lpOpen ? '왼쪽 사이드바 접기' : '왼쪽 사이드바 보기'" @click="lpOpen = !lpOpen">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
         <button type="button" class="float fr" :class="{ open: spOpen }" :data-tip="spOpen ? '사이드바 접기' : '자료 검색 보기'" :aria-label="spOpen ? '오른쪽 사이드바 접기' : '오른쪽 사이드바 보기'" @click="spOpen ? (spOpen = false) : openSearch()">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
-        <!-- 빈 캔버스 안내(가운데 흰 안내창): 사이드바가 닫혀 있으면 자료 추가 버튼, 열려 있으면 끌어다 올리라는 문구 -->
-        <div v-if="!cv.cards.length && cv.canEdit" class="canvas-empty"><div class="cebox">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3M6 7l4-4 4 4M4 13v3h12v-3" /></svg>
-          <p>{{ spOpen ? "자료를 캔버스로 끌어다 올리세요" : "자료를 추가하세요" }}</p>
-          <button v-if="!spOpen" class="btn fill" @click="openSearch">자료 추가</button>
-        </div></div>
         <VueFlow id="canvas" class="flow" :nodes-draggable="!cv.readOnly" :nodes-connectable="!cv.readOnly" :connection-mode="ConnectionMode.Loose" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="2" :default-edge-options="{ type: 'default' }" :delete-key-code="null"
           :elements-selectable="false" :selection-key-code="null" :multi-selection-key-code="null"
           :connection-radius="40" :edges-updatable="!cv.readOnly" :pan-on-drag="tool === 'hand' || spaceDown ? true : [1, 2]" :pan-activation-key-code="null"
@@ -1692,6 +1748,13 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <template #node-chart="p"><CompareNode v-bind="p" /></template>
           <template #edge-link="p"><LinkEdge v-bind="p" /></template>
           <template #zoom-pane><StampLayer /></template>
+          <!-- 빈 캔버스 안내(가운데 흰 안내창): 사이드바가 닫혀 있으면 자료 추가 버튼, 열려 있으면 끌어다 올리라는 문구.
+               Vue Flow 안에 두어 캔버스 도구 패널(z 5) 아래에 깔린다 — 세로 툴바(#738)의 툴팁 · 도장 메뉴를 가리지 않게 -->
+          <div v-if="!cv.cards.length && cv.canEdit" class="canvas-empty"><div class="cebox">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3M6 7l4-4 4 4M4 13v3h12v-3" /></svg>
+            <p>{{ spOpen ? "자료를 캔버스로 끌어다 올리세요" : "자료를 추가하세요" }}</p>
+            <button v-if="!spOpen" class="btn fill" @click="openSearch">자료 추가</button>
+          </div></div>
           <Panel v-if="cv.error" position="top-center" class="err-panel">
             <NoticeBanner variant="toast" tone="error" dismissible @dismiss="cv.error = ''">
               {{ cv.error }}
@@ -1744,11 +1807,12 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               <button :aria-pressed="cv.unit === 'eok'" @click="cv.unit = 'eok'">억원</button>
             </div>
           </Panel>
-          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). AI 입력창이 열리면 숨고, 입력창은 아래 prompt-layer에 뜬다(#528, #553) -->
-          <Panel position="bottom-center" class="dock-slot">
+          <!-- 하단 도구 (피그마처럼): 선택 · 손 · 자료 추가 · 메모 + 오른쪽 스텔라(AI 입력). 입력창은 아래 prompt-layer에 뜬다(#528, #553).
+               AI 입력창이 열리면 툴바는 숨지 않고 캔버스 왼쪽에 세로로 옮겨 함께 쓴다(#738) -->
+          <Panel :position="DOCK_POS[dockShown]" class="dock-slot" :class="{ side: dockSide }">
             <!-- 위에서 아래로: Agent 안내(반투명 패널) → 고른 카드 목록(두 장 이상, 알약 상자 없이 그라데이션 블러 위에) → 하단 바(#628 · #689). stella 입력창이 열려 있으면 목록은 그 층에서 말풍선 위에 보인다 -->
             <!-- Agent 말풍선(#658): stella 말풍선과 같은 모양. 진행 · 취소, 첫 전송 안내 확인, 회사 고르기, 실패 · 다시 시도, 결과를 말한다 -->
-            <div v-if="agentSay && !promptOpen && !cv.readOnly" class="stella-say agent-say" :data-tone="agentSay.tone" :role="agentSay.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="Agent 안내">
+            <div v-if="agentSay && !promptOpen && !dockSide && !cv.readOnly" class="stella-say agent-say" :data-tone="agentSay.tone" :role="agentSay.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="Agent 안내">
               <p>{{ agentSay.text }}</p>
               <small v-if="agentSay.sub">{{ agentSay.sub }}</small>
               <div v-if="agentBusy || agentAsk || agentFeedback" class="agent-acts">
@@ -1761,9 +1825,10 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                 <button v-else-if="agentAsk?.type !== 'note'" type="button" class="stella-retry" @click="dismissAgent">{{ agentFeedback ? "닫기" : "취소" }}</button>
               </div>
             </div>
-            <SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
-            <Transition name="dock-morph" @after-enter="onDockAfterEnter">
-              <div v-if="!promptOpen || cv.readOnly" key="dock" class="dock-row">
+            <SelectionChips v-if="showPicked && !dockSide && (!promptOpen || cv.readOnly)" :items="pickedItems" @unpick="unpick" />
+            <!-- 자리가 바뀌면 key가 바뀌어 제자리에서 사라진 뒤 새 자리에 나타난다(out-in, 패널은 onDockBeforeEnter가 옮김). 버튼 구성 · 동작은 그대로 -->
+            <Transition name="dock-morph" mode="out-in" @before-enter="onDockBeforeEnter" @after-enter="onDockAfterEnter">
+              <div :key="dockMode" :data-mode="dockMode" class="dock-row" :class="{ side: dockMode !== 'bottom' }">
               <div class="dockbar">
                 <button :data-tip="dockTip('select')" aria-label="선택" :aria-keyshortcuts="DOCK_TOOLS.select.aria" :aria-pressed="tool === 'select'" @click="tool = 'select'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
@@ -1789,7 +1854,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" v-html="KIND_ICON.analyst" aria-hidden="true"></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
-              <button v-if="!cv.readOnly" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">
+              <button v-if="!cv.readOnly && dockMode === 'bottom'" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">
                 <img :src="stellaImg" alt="" draggable="false" /></button>
             </div>
             </Transition>
@@ -1818,18 +1883,34 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
       <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
-      <!-- AI 입력창 층: 사이드창 위까지 화면 아래 전체 폭에 캔버스 바탕색 그라데이션을 깔고, 입력창은 화면 가운데에 띄운다(#553).
-           캔버스 패널(transform)이 아닌 화면 고정 층이라 사이드창이 열려도 화면 정중앙이다 -->
+      <!-- AI 입력창 층: 화면 아래에 캔버스 바탕색 그라데이션을 깔고 입력창을 띄운다(#553). 화면 고정 층이되 가로 범위는 캔버스 영역에 맞춰(stellaBox)
+           사이드바가 열리고 닫혀도 입력창 · 말풍선이 캔버스 가운데에 온다(#738) -->
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
-        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" class="prompt-layer">
+        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" ref="promptLayer" class="prompt-layer" :style="{ left: stellaBox.left + 'px', right: stellaBox.right + 'px', '--say-max': stellaBox.sayMax ? stellaBox.sayMax + 'px' : undefined }">
           <div class="prompt-scrim" aria-hidden="true" />
           <!-- 위에서부터: 고른 카드 목록 → stella 말풍선(화면 가로 가운데) → [stella · 입력창 · 닫기]. 서로 겹치지 않게 한 줄씩 쌓는다 -->
           <SelectionChips v-if="showPicked" :items="pickedItems" @unpick="unpick" />
           <!-- 말풍선: 질문 · 추천 · 진행 · 결과 · 오류를 모두 여기서 말한다. 스크린리더에도 알린다 -->
           <Transition name="ph-swap" mode="out-in">
-            <div id="stella-say" :key="stella.text" class="stella-say" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
-              <p>{{ stella.text }}</p>
-              <ul v-if="stella.lines"><li v-for="(l, i) in stella.lines" :key="i"><b>{{ l.label }}</b>: {{ l.reason }}</li></ul>
+            <div id="stella-say" :key="stella.text" class="stella-say" :class="{ list: !!stella.lines }" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
+              <!-- 제목 줄: 결과면 왼쪽에 완료 표시, 오른쪽 끝에 기준일 배지 -->
+              <div class="stella-head">
+                <svg v-if="stella.tone === 'info'" class="stella-done" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 10.2l2.4 2.4 4.6-4.8" /></svg>
+                <p>{{ stella.text }}</p>
+                <small v-if="stella.meta" class="stella-meta"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="12" rx="2.5" /><path d="M3.5 8.5h13M7 3v3M13 3v3" /></svg>{{ stella.meta }}</small>
+              </div>
+              <!-- 결과: 제목 아래 연결 목록(출발 → 도착, 앞 3개), [이유 보기]로 항목마다 이유와 나머지 항목을 펼친다 -->
+              <template v-if="stella.lines">
+                <ul id="stella-lines" class="stella-links">
+                  <li v-for="(l, i) in sayLines" :key="i">
+                    <span class="lk"><template v-if="l.from"><span class="lk-from">{{ l.from }}</span><svg class="lk-arrow" viewBox="0 0 20 20" role="img" aria-label="에서"><path d="M4 10h11M11 6l4 4-4 4" /></svg><span class="lk-to">{{ l.to }}</span></template><template v-else>{{ l.label }}</template></span>
+                    <span v-if="sayMore" class="lk-why">{{ l.reason }}</span>
+                  </li>
+                </ul>
+                <button type="button" class="stella-more" :aria-expanded="sayMore" aria-controls="stella-lines" @click="sayMore = !sayMore">
+                  {{ sayMore ? "이유 접기" : sayHidden > 0 ? `이유 · 나머지 ${sayHidden}개 보기` : "이유 보기" }}<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
+                </button>
+              </template>
               <small v-if="stella.sub" :aria-hidden="promptBusy ? 'true' : undefined">{{ stella.sub }}</small>
               <!-- 외부 AI 전송 안내: 이 브라우저에서 처음 한 번만 말한다 -->
               <small v-if="stella.note" class="stella-note">{{ stella.note }}</small>
@@ -1837,7 +1918,8 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             </div>
           </Transition>
           <!-- stella는 입력창 왼쪽에 나란히, 닫기 ×는 입력창 밖 오른쪽에 둔다 -->
-          <div class="prompt-row">
+          <!-- 결과를 말하는 동안 입력창이 비어 있으면 흐리게 쉰다(올리면 또렷, 글을 쓰면 결과가 걷히며 깨어남. 입력은 늘 가능) -->
+          <div class="prompt-row" :class="{ rest: promptResting }">
             <img class="prompt-star" :class="{ busy: promptBusy }" :src="stellaImg" alt="" draggable="false" />
             <CanvasPromptBar
               ref="promptBar"
