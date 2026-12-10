@@ -100,7 +100,7 @@ export const OP_LABEL: Record<string, string> = { ratio: "비율", diff: "차이
 
 type Cell = { label?: unknown; period?: unknown; value?: unknown; unit?: unknown };
 const cellLine = (c: Cell) =>
-  [c.period, c.label].filter((x) => typeof x === "string" && x).join(" ") + ` ${cellText(typeof c.value === "number" ? c.value : null)}${typeof c.unit === "string" ? c.unit : ""}`;
+  [c.period, c.label].filter((x) => typeof x === "string" && x).join(" ") + ` ${cellText(typeof c.value === "number" ? c.value : null, typeof c.unit === "string" ? c.unit : undefined)}${typeof c.unit === "string" ? c.unit : ""}`;
 
 /** 부록 카드 내용 줄(에이전트 글 없이 카드 내용만). 표 · 비교 · 대시보드는 셀 값, 문서는 발행일 · 카드 요약, 뉴스는 제목 */
 export function appendixLines(item: ReportDoc["appendix"][number]): string[] {

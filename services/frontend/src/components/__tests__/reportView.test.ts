@@ -98,6 +98,8 @@ describe("display helpers", () => {
   it("appendix lines show card content without agent text", () => {
     expect(appendixLines({ cardId: "t2", kind: "table", label: "표", content: { cells: [{ label: "영업이익", period: "2025Q4", value: 10000, unit: "억원" }] } }))
       .toEqual(["2025Q4 영업이익 10,000억원"]);
+    expect(appendixLines({ cardId: "c1", kind: "compare", label: "비교", content: { cells: [{ label: "매출액", period: "2025Q2", value: 43387.6, unit: "억원" }, { label: "비율", period: "2025Q2", value: 6.34, unit: "%" }] } }))
+      .toEqual(["2025Q2 매출액 43,388억원", "2025Q2 비율 6.3%"]);
     expect(appendixLines({ cardId: "d1", kind: "doc", label: "IR", content: { title: "IR", publishedDate: "2026-02-10", summary: "요약" } }))
       .toEqual(["발행 2026-02-10", "요약"]);
   });
