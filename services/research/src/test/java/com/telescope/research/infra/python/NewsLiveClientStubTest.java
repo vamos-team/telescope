@@ -30,6 +30,17 @@ class NewsLiveClientStubTest {
     }
 
     @Test
+    void 가짜_썸네일은_주소마다_example_이미지를_돌려준다() {
+        var stub = new NewsLiveClientStub(Map.of("00159023", "SKT"));
+
+        var items = stub.thumbnails(List.of("https://news.example/1", "https://news.example/2"));
+
+        assertThat(items).hasSize(2).allSatisfy(t -> assertThat(t.imageUrl()).startsWith("https://img.example/"));
+        assertThat(items).extracting(NewsThumbnail::url)
+                .containsExactly("https://news.example/1", "https://news.example/2");
+    }
+
+    @Test
     void 가짜_고르기는_발행일을_계산하고_고른_기사_읽기로_돌려준다() {
         var stub = new NewsLiveClientStub(Map.of("00159023", "SKT"));
         var card = stub.search("유심 해킹", "00159023", 1, "sim").get(0);  // 1년 전 기사

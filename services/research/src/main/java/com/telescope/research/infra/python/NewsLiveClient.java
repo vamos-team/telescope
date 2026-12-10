@@ -28,6 +28,15 @@ public interface NewsLiveClient {
     NewsPinned pin(String corpCode, String query, Map<String, Object> item);
 
     /**
+     * 실시간 검색 결과 기사 주소에서 썸네일을 찾는다(#820·#821). 저장하지 않는다. 검색 뒤 화면이 따로 부른다.
+     *
+     * @param urls 기사 주소(검색이 돌려준 목록 언론사 주소). 중복은 부르는 쪽이 미리 뺀다
+     * @return 주소마다 {@code imageUrl}(없으면 {@code null}). 요청 순서를 지킨다
+     * @throws NewsLiveException 내부 호출이 실패하면(부르는 쪽이 모두 {@code null}로 되돌릴 수 있다)
+     */
+    List<NewsThumbnail> thumbnails(List<String> urls);
+
+    /**
      * 판에 들어가기 전의 고른 기사를 읽는다(#758).
      *
      * @param articleIds 기사 ID(1~50개)

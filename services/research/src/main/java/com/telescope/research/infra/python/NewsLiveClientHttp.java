@@ -22,6 +22,7 @@ public class NewsLiveClientHttp implements NewsLiveClient {
     static final String SEARCH_FAILED = "네이버 뉴스 검색에 실패했습니다. 잠시 후 다시 시도해 주세요.";
     static final String PIN_FAILED = "고른 기사를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.";
     static final String LOOKUP_FAILED = "고른 기사를 읽지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    static final String THUMBNAILS_FAILED = "썸네일을 불러오지 못했습니다.";
     static final String UNAVAILABLE = "뉴스 실시간 검색을 지금 쓸 수 없습니다.";
 
     private final RestClient ingestClient;
@@ -58,6 +59,19 @@ public class NewsLiveClientHttp implements NewsLiveClient {
             throw new NewsLiveException(NewsLiveException.Kind.FAILED, PIN_FAILED, null);
         }
         return new NewsPinned(response.articleId(), response.publishedDate());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public List<NewsThumbnail> thumbnails(List<String> urls) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("urls", urls);
+        ThumbnailsResponse response = call("/internal/v1/news/live-thumbnails", body, THUMBNAILS_FAILED,
+                new ParameterizedTypeReference<>() { });
+        if (response == null || response.items() == null) {
+            throw new NewsLiveException(NewsLiveException.Kind.FAILED, THUMBNAILS_FAILED, null);
+        }
+        return response.items();
     }
 
     /** {@inheritDoc} */
@@ -99,6 +113,9 @@ public class NewsLiveClientHttp implements NewsLiveClient {
     }
 
     record PinResponse(String articleId, String selectedFile, String page, LocalDate publishedDate) {
+    }
+
+    record ThumbnailsResponse(List<NewsThumbnail> items) {
     }
 
     /** 내부 오류 응답. 입력 검증 실패면 {@code detail}이 목록이라 {@code Object}로 받는다. */
