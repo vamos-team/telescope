@@ -141,7 +141,7 @@ it("캔버스를 닫으면 따라가기 상태 · 영역 · 안내를 초기화�
   expect(cv.followNotice).toBe("");
 });
 
-it("사람 색 위 글자 · 흰 바탕 위 사람 색 글자가 모두 대비 4.5:1 이상이고, 이웃한 사용자 ID는 다른 색이다", () => {
+it("사람 색 위 글자(주황만 3:1) · 흰 바탕 위 사람 색 글자가 대비 4.5:1 이상이고, 이웃한 사용자 ID는 다른 색이다", () => {
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
       .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -151,9 +151,9 @@ it("사람 색 위 글자 · 흰 바탕 위 사람 색 글자가 모두 대비 4
     const [x, y] = [luminance(a), luminance(b)];
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   };
-  // 밝은 원본 주황(#737)은 흰 글자 대신 진한 글자를 얹고, 흰 바탕 글자는 진한 주황을 쓴다
+  // 밝은 원본 주황(#737)은 흰 글자를 그대로 얹기로 해 3:1만 지키고, 흰 바탕 글자는 진한 주황을 쓴다
   for (const t of STAMP_COLORS) {
-    expect(contrast(t.on, t.color)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(t.on, t.color)).toBeGreaterThanOrEqual(t.key === "orange" ? 3 : 4.5);
     expect(contrast(t.text, "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
     expect(toneStyle(t.color)).toEqual({ "--c": t.color, "--c-on": t.on, "--c-text": t.text });
   }

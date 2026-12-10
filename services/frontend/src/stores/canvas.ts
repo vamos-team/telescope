@@ -96,13 +96,13 @@ const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사�
  * 도장 10종을 모두 내 캐릭터 · 내 색으로 쓴다(#245, 내 도장만 고름). 캔버스에 남은 도장만 보고도 누가 남겼는지 알 수 있다.
  * - `character`: 도장 그림의 캐릭터. `STAMP_KINDS`: 도장 종류(원본 파일 이름의 종류). 도장 이미지는 캐릭터 색으로 칠해 둔다.
  * - `on`: 이 색 바탕에 얹는 글자색(커서 이름표 · 따라가기 칩 · 아바타). `text`: 흰 바탕에 이 색으로 쓰는 글자색(따라가기 중지 버튼).
- *   모두 대비 4.5:1 이상. 주황은 밝은 원본 도장 색을 그대로 쓰므로 흰 글자 대신 진한 갈색, 흰 바탕 글자는 진한 주황을 쓴다.
+ *   대비 4.5:1 이상이 기본이다. 주황은 밝은 원본 도장 색 + 흰 글자를 쓰기로 해 색 위 글자만 3.1:1(예외)이고, 흰 바탕 글자는 진한 주황을 쓴다.
  * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록 파랑 · 하늘, 주황 · 분홍을 떼어 둔다.
  */
 export const STAMP_KINDS = ["best", "like", "meh", "important", "review", "attention", "checked", "fix", "idea", "thanks"] as const;
 export const STAMP_COLORS = [
   { key: "blue", name: "파랑", color: "#1D5ED0", character: "penguin", characterName: "펭귄", on: "#FFFFFF", text: "#1D5ED0" },
-  { key: "orange", name: "주황", color: "#F06818", character: "carrot", characterName: "당근", on: "#3A1503", text: "#C3500D" },
+  { key: "orange", name: "주황", color: "#F06818", character: "carrot", characterName: "당근", on: "#FFFFFF", text: "#C3500D" },
   { key: "purple", name: "보라", color: "#6A4ED2", character: "fox", characterName: "여우", on: "#FFFFFF", text: "#6A4ED2" },
   { key: "pink", name: "분홍", color: "#E01D63", character: "rabbit", characterName: "토끼", on: "#FFFFFF", text: "#E01D63" },
   { key: "sky", name: "하늘", color: "#0B7FA3", character: "elephant", characterName: "코끼리", on: "#FFFFFF", text: "#0B7FA3" },
