@@ -39,6 +39,7 @@ sequenceDiagram
 | P7 | 같은 요청 중복 | (a) 끝나지 않은 실행이 있으면 그것을 돌려준다 (b) 매번 새로 | **(b)** — 문장이 매번 달라 같은 요청인지 가리기 어렵다. 다시 누르는 것은 사용자가 정한다 | (a): 질문 생성(A26)처럼 묶을 기준이 없다 |
 | P9 | 뉴스 카드 (#611에서 바뀜, 아래 P9-1) | (a) 이번에 포함 (b) 뉴스 고정(pin) 경로가 정해질 때까지 뺀다 | **(b) [ai·frontend와 확인]** — 뉴스는 research 문서가 아니라 판(DuckDB)의 기사라 지금 캔버스에 올릴 카드 종류·이벤트가 없다(문서 카드 `docId`는 research 문서 번호). 실시간 검색·고정 위치는 팀 회의 안건이다. 뉴스는 결과 카드로도, 연결 이유(`links[].memo`)의 근거로도 쓰지 않는다. 연결 이유는 자유 글이라 research가 그 근거 기사의 발행일(C10 (a))을 확인할 수 없어, 기준 시점 이후 기사 내용이 섞여도 막지 못하기 때문이다. 뉴스 경로가 생기면 기사 ID·`publishedDate`를 결과에 함께 싣고 다시 정한다 | (a): 화면이 올릴 방법이 없어 배치안이 깨진다 |
 | P9-1 | 뉴스 카드 (#611) | (a) 결과 카드로 낸다. research가 기사 ID 모양과 `publishedDate` ≤ 기준 시점을 본다 (b) (a) + research가 retrieval 기사 열기로 발행일을 다시 받아 본다 (c) 계속 뺀다 | **(a)** — 판의 기사를 화면에서 여는 길(`GET /api/v1/documents/news:{articleId}`, #611)이 생겨 화면이 문서 카드(`docId=news:{articleId}`)로 올릴 수 있다. 기사 ID·발행일은 LLM이 아니라 agent 코드가 retrieval 응답에서 옮기고, retrieval은 backend가 준 기준 시점 헤더로 이미 걸렀다. research는 그 값을 다시 확인한다(표 카드가 `tableId` 속 접수일로 보는 것과 같은 수준). `publishedDate`는 확인에만 쓰고 저장하지 않는다. 연결 `memo`에 뉴스를 쓰지 않는 규칙(P9)은 그대로다. agent는 뉴스 카드에 연결을 만들지 않는다 | (b): 결과 저장 중 카드마다 retrieval을 불러, retrieval이 멈추면 결과 저장이 실패한다(D4 한도까지 다시 시도). 기준 시점은 retrieval이 이미 강제했다. (c): 사건 경위를 뉴스로만 알 수 있는 경우가 빠진다 |
+| P9-2 | 네이버에서 찾은 뉴스 카드(#759, #735 D2·D3) | (a) research가 결과 저장 때 고르기로 저장하고 고르기 응답의 발행일로 기준 시점을 다시 본다 (b) Agent·retrieval이 고르기까지 한다 | **(a)** — 판에 없는 기사는 원본을 저장해야 다음 적재에 들어가고 적재 전에도 열린다(#760). 쓰기는 backend 경로에만 두고(사용자 고르기와 같은 `NewsLiveClient.pin`, 언론사·주소·`item` 칸 타입 검사도 같다), 기준 시점은 Agent가 보낸 날짜가 아니라 고르기 응답의 발행일(고를 때 고정한 시각, #761)로 본다. 고르기는 ingestion-worker 호출(원문 페이지 받기 포함, 최대 30초)이라 **작업 행을 잠근 저장 트랜잭션 밖**의 준비 단계(`JobResultHandler.prepareResult`)에서 한다. 고르기는 같은 원본을 덮어쓰고 처음 시각을 유지해 두 번 불려도 같다. 한 결과에서 네이버 카드는 3장까지(L3), 넘거나 저장하지 못한 카드는 그 카드만 빼고, 저장 실패가 있으면 경고 한 줄을 남긴다 | (b): retrieval·agent에 쓰기 권한이 생기고 결과가 검증에서 버려져도 원본이 남는다 · 저장 트랜잭션 안에서 고르기: 원문 페이지를 받는 동안 행 잠금과 DB 연결을 붙잡는다 |
 | P12 | 표 행·열 범위 확인 | (a) research가 retrieval로 표마다 행·열 수를 조회해 확인 (b) research는 표 모양·접수일만 보고, 범위는 화면이 올릴 때 확인 | **(b)** — backend는 DuckDB를 열지 않아(루트 `AGENTS.md` 3장) 확인하려면 표마다 retrieval을 불러야 한다(최대 30번). agent도 retrieval에서 읽은 행·열을 쓰므로 대부분 맞다. 화면은 올릴 때 원본 표를 조회해 범위 밖 행·열을 거르고, 남는 행·열이 없으면 그 카드와 종속 비교 카드·연결을 뺀다(PR #534 `resolveTableSlice`) | (a): 저장이 retrieval 장애·지연에 묶인다 |
 | P11 | 연결 이유 저장 | (a) 선 메모(`set_link_memo`)로 저장 (b) 연결만 저장하고 이유는 결과 화면에만 보인다 | **(b) [결정, #528·PR #534]** — 선 메모는 사용자가 쓴 글이라 작성자(`memoBy`)가 올린 사람으로 남아 그 사람만 고칠 수 있고, 검토 에이전트도 메모를 사용자의 지시·근거·의견으로 읽는다. AI가 쓴 이유를 메모로 저장하면 사람이 쓴 것처럼 분석에 들어간다. 이유는 배치안 기록(`card_plan_run.result`)에 남는다 | (a): 처음 제안. AI 글이 사용자 글로 섞인다 |
 | P10 | 빈 결과 | (a) 작업 실패 (b) 성공 + 빈 배치안 + 이유 | **(b)** — 화면이 "실패"와 "찾은 것 없음"을 나눠 알린다(#528). 이유는 `warnings`에 싣는다 | (a): 다시 시도하면 될 것처럼 보인다 |
@@ -52,7 +53,7 @@ sequenceDiagram
 |---|---|
 | `table` | 활성 판이 있음(요청의 `dataVersion`이 `null`이면 뺀다). `tableId`가 `접수번호:표코드` 모양이고 접수번호 앞 8자리 날짜가 기준 시점 이하. 행·열은 비지 않은 0 이상 정수 |
 | `doc` | `documentId`가 허용 문서이고 그 발행일이 기준 시점 이하. 화면에는 이 값을 `docId`로 올린다 |
-| `news` | 활성 판이 있음. `articleId`가 16자리 16진수(적재가 만드는 기사 ID, `news:` 앞머리가 붙어 오면 뗀다)이고 `publishedDate`(`yyyy-MM-dd`) ≤ 기준 시점(P9-1, #509 C10 (a)와 같음). `publishedDate`는 저장하지 않는다. 화면에는 `docId: "news:{articleId}"`인 문서 카드로 올린다 |
+| `news` | 활성 판이 있음. `articleId`가 16자리 16진수(적재가 만드는 기사 ID, `news:` 앞머리가 붙어 오면 뗀다)이고 `publishedDate`(`yyyy-MM-dd`) ≤ 기준 시점(P9-1, #509 C10 (a)와 같음). `publishedDate`는 저장하지 않는다. 화면에는 `docId: "news:{articleId}"`인 문서 카드로 올린다. **네이버에서 찾은 카드(`source: "live"`)**는 확인 전 준비 단계에서 고르기로 저장하고 `articleId`·`publishedDate`를 고르기 응답 값으로 바꾼 뒤 같은 규칙으로 본다. 저장하지 못했거나 4번째 이후 카드는 뺀다(P9-2) |
 | `dash` | 활성 판이 있음(`dataVersion`이 `null`이면 뺀다). 패널 ID가 MVP 패널 목록(`docs/frontend/canvas-cards.md` D30, 예: `pl_opm`)에 있음. 값은 판에서 오므로 따로 확인하지 않는다(`analysis.md` A8) |
 | `compare` | `sources`가 이 배치안에서 남은 `table` 카드의 임시 키. 남은 원본이 2개 미만이면 뺀다 |
 | 연결 | `source`·`target`이 남은 카드의 임시 키이고 서로 다름. 한쪽이 빠지면 연결도 뺀다 |
@@ -150,6 +151,7 @@ sequenceDiagram
 | `compare`: `sources` | string[] (임시 키) | 같은 배치안의 `table` 카드 2개 이상 |
 | `doc`: `documentId` | string | 요청 `allowedDocuments[].documentId` 중 하나 |
 | `news`: `articleId`, `publishedDate` | string, `yyyy-MM-dd` | 판의 기사 ID(`news:` 없이)와 발행일. research가 확인한 뒤 `publishedDate`는 빼고 저장한다(3장) |
+| `news`(네이버에서 찾은 기사, #759): 위 칸 + `source`, `company`, `item` | `"live"`, string, object | `search_news_live`(#756)로 찾은 기사. `company`는 회사 짧은 이름(`SKT`·`KT`·`LGU+`·`SKB`), `item`은 도구 결과의 네이버 원본 항목을 **고치지 않고** 그대로. research가 고르기로 저장한 뒤 `articleId`·`publishedDate`를 서버 값으로 바꾸고 `source`·`company`·`item`은 저장하지 않는다(P9-2) |
 | `dash`: `panel` | string | MVP 패널 ID |
 | `cards[].reason` | string, 선택 | 화면이 카드 옆에 보여 줄 짧은 이유. 1~200자(research가 확인, 3장) |
 | `links[]` | `{ source, target, memo? }` | 임시 키. `memo`는 연결 이유, 문자열 1~200자(research가 확인, 3장). 선 메모로 저장하지 않고 결과 화면에만 보인다(P11) |

@@ -11,7 +11,7 @@
 | D7 적재 전 기사 열기 | #760 · PR #768 | 리뷰 |
 | D5 retrieval `get_news_articles` 이어 찾기 | #753(남은 부분) | 진행 전 |
 | L1·L3·D2 카드 구성 Agent가 네이버 도구를 쓰고 결과 카드에 `source`·`item` | #765 | 진행 전 |
-| D2·D3 research 카드 구성 결과 고르기·기준 시점 재확인 | #759 | 카드 구성 Agent 결과 모양 대기 |
+| D2·D3 research 카드 구성 결과 고르기·기준 시점 재확인 | #759 | 리뷰(결과 카드에 `source`·`company`·`item`, #765와 맞춤) |
 | 뉴스 카드 "적재 전" 표시 | #771 | 진행 전 |
 
 ## 1. 배경
@@ -87,13 +87,14 @@
 ### 5.1 카드 구성 결과의 네이버 기사 카드 (agent → research)
 
 ```json
-{ "kind": "news", "articleId": "news:2226f8ed482eee86", "source": "live",
+{ "kind": "news", "articleId": "news:2226f8ed482eee86", "source": "live", "company": "SKT",
   "item": { "title": "…", "originallink": "https://…", "link": "https://n.news.naver.com/…", "pubDate": "Tue, 22 Apr 2025 09:00:00 +0900", "description": "…" },
   "reason": "…" }
 ```
 
 - 판의 기사는 지금처럼 `source` 없이 `articleId`·`publishedDate`만 싣는다(#611).
 - research는 `source: "live"`면 `item`으로 고르기를 하고(D2), 응답의 `articleId`·`publishedDate`로 카드를 만든다(D3). Agent가 보낸 `articleId`와 다르면 응답 값을 쓴다.
+- `company`는 고르기에 쓰는 회사(짧은 이름)다. 없거나 모르는 회사면 그 카드는 빠진다. 고르기는 저장 트랜잭션 밖의 준비 단계에서 하고, 한 결과에서 3장까지다(#759, `card-plan.md` P9-2).
 
 ### 5.2 고르기 응답에 발행일 (job-shell `POST /internal/v1/news/pins`)
 
