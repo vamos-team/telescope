@@ -96,7 +96,8 @@ def test_tools_have_no_scope_arguments(server) -> None:
     tools = {t.name: t for t in _run(go())}
     assert set(tools) == {"get_filing_table", "query_financials", "search_documents", "get_document_table",
                           "search_documents_batch",
-                          "read_uploaded_document", "build_chart", "search_news", "get_news_articles", "get_price_history",
+                          "read_uploaded_document", "build_chart", "search_news", "get_news_articles", "search_news_live",
+                          "get_price_history",
                           "search_document_tables", "search_filing_tables", "list_note_tables",
                           "list_document_units", "get_document_unit", "find_in_document"}
     for t in tools.values():
@@ -194,6 +195,15 @@ def test_search_documents_stays_in_scope(server) -> None:
     earlier = {**SCOPE, "X-Scope-As-Of-Date": "2026-01-31"}
     hits = _run(_call(server, "search_documents", {"query_embedding": QUERY}, earlier)).structured_content["hits"]
     assert {h["document_version_id"] for h in hits} == {"42"}
+
+
+def test_search_documents_by_period(server) -> None:
+    def hits(period):
+        return _run(_call(server, "search_documents", {"query_embedding": QUERY, "period": period}))
+
+    assert hits("2025Q4").structured_content["hits"]
+    assert hits("2025Q1").structured_content["hits"] == []
+    assert hits("2025년").is_error
 
 
 def test_search_documents_needs_allowed_list(server) -> None:

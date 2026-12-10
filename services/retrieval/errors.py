@@ -112,6 +112,13 @@ class NewsUnavailable(RetrievalError):
     code = "NEWS_UNAVAILABLE"
 
 
+class NewsLiveUnavailable(RetrievalError):
+    """네이버 뉴스 실시간 검색을 할 수 없다(ingestion-worker 주소 없음·연결 실패·네이버 키 없음·네이버 호출 실패).
+    판의 뉴스(search_news)는 그대로 쓸 수 있다. `status`에 ingestion-worker가 준 HTTP 상태가 붙을 수 있다."""
+    status_code = 503
+    code = "NEWS_LIVE_UNAVAILABLE"
+
+
 class EmbedUnavailable(RetrievalError):
     status_code = 503
     code = "EMBED_UNAVAILABLE"

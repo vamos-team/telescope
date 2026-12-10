@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from collectors import news_pages
@@ -42,10 +42,6 @@ ARTICLE_COLS = ("article_id", "url", "publisher", "publisher_group", "published_
 SOURCE_COLS = ("article_id", "source", "corp_code", "query", "raw_file", "raw_index", "title_raw", "description_raw",
                "link_raw", "pub_raw", "source_name", "source_url", "collected_at")
 RANK = {"selected": 0, "naver": 1, "seed": 2}
-# 고른 기사 원본 폴더(collectors/news_live.py SELECTED_SOURCE)와 그 파일 이름인 기사 ID(주소 키, sha256 앞 16자)
-SELECTED_DIR = "news_selected"
-_ARTICLE_ID = re.compile(r"^[0-9a-f]{16}$")
-MAX_SELECTED = 50
 SOURCE_KEY = ("article_id", "source", "corp_code", "query", "link_raw", "title_raw", "pub_raw")
 
 
@@ -74,10 +70,44 @@ def _day_keys(name: str, tk: str, when) -> list[tuple[str, str, str]]:
     return [(name, tk, x.isoformat()) for x in (d, d - timedelta(days=1), d + timedelta(days=1))]
 
 
+def published_at(fixed: datetime | None, page: dict, item_time: datetime | None) -> datetime | None:
+    return fixed or page.get("published_at") or item_time
+
+
+def item_published_at(raw_dir: Path, item: dict) -> datetime | None:
+    page = _page(Path(raw_dir), item["url"])[1] if item.get("url") else {}
+    return published_at(item.get("fixed_at"), page, item.get("published_at"))
+
+
+def _base(aid: str, i: dict, pub: dict) -> dict:
+    return {"article_id": aid, "url": i["url"] or None, "publisher": pub["name"], "publisher_group": pub["group"],
+            "published_at": i["published_at"], "fixed_at": i.get("fixed_at"), "title": i["title"],
+            "description": i["description"] or None, "naver_link": None, "google_link": None}
+
+
+def _row(a: dict, status: str, page: dict, meta: dict) -> dict | None:
+    when = published_at(a["fixed_at"], page, a["published_at"])
+    if when is None:
+        return None
+    return {**{k: v for k, v in a.items() if k != "fixed_at"},
+            "published_at": parse.utc(when), "published_date": when.astimezone(parse.KST).date(),
+            "modified_at": parse.utc(page.get("modified_at")), "title": a["title"] or page.get("page_title") or "",
+            "description": a["description"] or page.get("page_description") or None,
+            "body_text": page.get("body_text") or None, "image_url": page.get("image_url") or None,
+            "author": page.get("author") or None, "page_file": meta.get("file") if meta.get("status") == 200 else None,
+            "page_status": status, "page_title": page.get("page_title") or None,
+            "page_description": page.get("page_description") or None, "site_name": page.get("site_name") or None,
+            "canonical_url": page.get("canonical") or None, "final_url": meta.get("final_url"),
+            "content_type": meta.get("content_type"), "page_sha256": meta.get("sha256")}
+
+
 def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[dict], list[dict], list[dict], list[dict], dict]:
     raw_dir = Path(raw_dir)
     bad: list[str] = []
-    items = [i for i in news_pages.raw_items(raw_dir, bad=bad) if corp_codes is None or i["corp_code"] in corp_codes]
+    every = news_pages.raw_items(raw_dir, bad=bad)
+    # 고를 때 고정한 시각은 회사와 상관없이 기사(주소 키)마다 하나다. 회사 일부만 적재해도 다른 회사로 고른 원본의 시각을 쓴다
+    fixed = {parse.url_key(i["url"]): i["fixed_at"] for i in every if i.get("fixed_at") and i.get("url")}
+    items = [i for i in every if corp_codes is None or i["corp_code"] in corp_codes]
     stats = {"raw_items": len(items), "unreadable_raw": bad, "outside_publishers": 0, "no_time": 0, "unresolved": 0,
              "unparsed_pages": 0}
     for i in items:
@@ -104,10 +134,9 @@ def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[d
         alias.setdefault(keys[0], aid)
         if parse.text_key(*keys[0]) != aid:
             old_ids.setdefault(parse.text_key(*keys[0]), aid)
-        a = by_id.setdefault(aid, {"article_id": aid, "url": i["url"] or None, "publisher": pub["name"],
-                                   "publisher_group": pub["group"], "published_at": when, "title": i["title"],
-                                   "description": i["description"] or None, "naver_link": None, "google_link": None})
+        a = by_id.setdefault(aid, _base(aid, i, pub))
         a["published_at"] = a["published_at"] or when
+        a["fixed_at"] = a["fixed_at"] or i.get("fixed_at") or fixed.get(aid)
         a["description"] = a["description"] or i["description"] or None
         a["naver_link"] = a["naver_link"] or i["naver_link"] or None
         a["google_link"] = a["google_link"] or i["google_link"] or None
@@ -124,24 +153,55 @@ def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[d
     for a in by_id.values():
         status, page, meta = _page(raw_dir, a["url"]) if a["url"] else ("none", {}, {})
         stats["unparsed_pages"] += status == "unparsed"
-        when = page.get("published_at") or a["published_at"]
-        if when is None:
+        row = _row(a, status, page, meta)
+        if row is None:
             stats["no_time"] += 1
             continue
-        out.append({**a, "published_at": parse.utc(when), "published_date": when.astimezone(parse.KST).date(),
-                    "modified_at": parse.utc(page.get("modified_at")), "title": a["title"] or page.get("page_title") or "",
-                    "description": a["description"] or page.get("page_description") or None,
-                    "body_text": page.get("body_text") or None, "image_url": page.get("image_url") or None,
-                    "author": page.get("author") or None, "page_file": meta.get("file") if meta.get("status") == 200 else None,
-                    "page_status": status, "page_title": page.get("page_title") or None,
-                    "page_description": page.get("page_description") or None, "site_name": page.get("site_name") or None,
-                    "canonical_url": page.get("canonical") or None, "final_url": meta.get("final_url"),
-                    "content_type": meta.get("content_type"), "page_sha256": meta.get("sha256")})
+        out.append(row)
     kept = {a["article_id"] for a in out}
     corp_rows = [{"article_id": k[0], "corp_code": k[1], "queries": json.dumps(sorted(v), ensure_ascii=False)}
                  for k, v in corps.items() if k[0] in kept]
     aliases = [{"alias_id": k, "article_id": v} for k, v in old_ids.items() if v in kept and k not in kept]
     return out, [s for s in sources.values() if s["article_id"] in kept], corp_rows, aliases, stats
+
+
+_ARTICLE_ID = re.compile(r"[0-9a-f]{16}")
+
+
+def selected_article(raw_dir: Path, article_id: str) -> dict | None:
+    if not _ARTICLE_ID.fullmatch(article_id or ""):
+        return None
+    rel = f"news_selected/{article_id}.json"
+    try:
+        record = json.loads((Path(raw_dir) / rel).read_text(encoding="utf-8"))
+        i = parse.selected_item(record, rel)
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        # 원본이 깨졌으면 그 기사만 없는 것으로 친다(같은 요청의 다른 기사는 그대로 읽는다)
+        return None
+    pub = parse.publisher_for_url(i["url"]) if i["url"] else None
+    if pub is None or parse.url_key(i["url"]) != article_id:
+        return None
+    status, page, meta = _page(Path(raw_dir), i["url"])
+    row = _row(_base(article_id, i, pub), status, page, meta)
+    return {**row, "corp_codes": [i["corp_code"]] if i["corp_code"] else []} if row else None
+
+
+def selected_articles(raw_dir: Path, article_ids: list[str], as_of: date | None = None) -> tuple[list[dict], list[str]]:
+    """고른 기사 읽기(job-shell `pins/lookup`). 판에 들어가기 전의 고른 기사를 적재와 같은 규칙으로 만들어 돌려준다.
+    칸은 retrieval `get_news_articles`와 같고, 화면 기사 열기용 썸네일 `image_url`(원문 페이지의 `og:image` → `twitter:image` → JSON-LD `image`, 적재와 같은 값.
+    원문 페이지를 못 받았거나 이미지가 없으면 None, #777)을
+    더한다. 고른 적 없는 ID · 발행일을 알 수 없는 기사 · 기준 시점 뒤 기사는 missing이다."""
+    found, missing = [], []
+    for aid in dict.fromkeys(article_ids):
+        row = selected_article(raw_dir, aid)
+        if row is None or (as_of is not None and row["published_date"] > as_of):
+            missing.append(aid)
+            continue
+        found.append({"article_id": aid, "title": row["title"], "publisher": row["publisher"],
+                      "published_date": row["published_date"].isoformat(), "url": row["url"],
+                      "description": row["description"], "body_text": row["body_text"], "image_url": row["image_url"],
+                      "corp_codes": row["corp_codes"], "cite": f"[news:{aid}]", "requested_ids": [aid]})
+    return found, missing
 
 
 def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
@@ -176,54 +236,3 @@ def load(db_path: str | Path, raw_dir: Path, corp_codes: list[str] | None = None
         raise
     finally:
         con.close()
-
-
-def selected_articles(raw_dir: Path, article_ids: list[str], as_of: date | None = None) -> tuple[list[dict], list[str]]:
-    """고른 기사(`news_selected/{기사 ID}.json`) 원본으로 판의 기사와 같은 칸을 만든다(#758). 적재 전 기사를 바로 읽을 때 쓴다.
-
-    발행일은 `articles()`와 같은 규칙이다: 원문 페이지에서 읽은 발행 시각, 없으면 고른 원본의 네이버 `pubDate`(KST 날짜).
-    적재는 같은 기사가 여러 출처로 와도 고른 원본을 1순위로 쓰므로 적재 전후로 발행일이 같다. 본문은 원문 페이지에서 읽는다.
-    돌려주는 값: (기사들, 못 찾은 ID들). 고른 적 없는 ID·모양이 틀린 ID·발행일을 알 수 없는 기사·`as_of`보다 뒤인 기사는 못 찾은 것이다.
-    칸 이름은 retrieval `get_news_articles`와 같다(snake_case).
-    """
-    raw_dir = Path(raw_dir)
-    ids = list(dict.fromkeys(i.strip() for i in article_ids if isinstance(i, str) and i.strip()))[:MAX_SELECTED]
-    found: list[dict] = []
-    missing: list[str] = []
-    for aid in ids:
-        article = _selected_article(raw_dir, aid) if _ARTICLE_ID.fullmatch(aid) else None
-        if article is None or (as_of is not None and article["published_date"] > as_of.isoformat()):
-            missing.append(aid)
-        else:
-            found.append(article)
-    return found, missing
-
-
-def _selected_article(raw_dir: Path, aid: str) -> dict | None:
-    """고른 기사 하나. 파일이 없거나 읽지 못하거나 목록 밖 언론사이거나 발행일을 알 수 없으면 None."""
-    rel = f"{SELECTED_DIR}/{aid}.json"
-    path = raw_dir / rel
-    if not path.is_file():
-        return None
-    try:
-        rec = json.loads(path.read_text(encoding="utf-8"))
-        item = parse.selected_item(rec, rel)
-    except (OSError, ValueError, KeyError, AttributeError, TypeError):
-        log.warning("고른 기사 원본을 읽지 못함: %s", rel)
-        return None
-    url = item.get("url") or ""
-    pub = parse.publisher_for_url(url) or parse.item_publisher(item)
-    if not url or pub is None:
-        return None
-    _, page, _ = _page(raw_dir, url)
-    when = page.get("published_at") or item.get("published_at")
-    if when is None:
-        return None
-    return {
-        "article_id": aid, "title": item.get("title") or page.get("page_title") or "", "publisher": pub["name"],
-        "published_date": when.astimezone(parse.KST).date().isoformat(), "url": url,
-        "description": item.get("description") or page.get("page_description") or None,
-        "body_text": page.get("body_text") or None,
-        "corp_codes": [item["corp_code"]] if item.get("corp_code") else [],
-        "cite": f"[news:{aid}]", "requested_ids": [aid],
-    }

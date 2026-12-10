@@ -152,12 +152,12 @@ def pin(body: PinRequest, request: Request) -> dict[str, Any]:
     """고른 기사의 네이버 원본을 적재 원본 폴더(`DATASYNC_DATA_DIR/raw`)에 저장하고 원문 페이지를 받는다. 판에는 다음 적재
     배치에서 들어간다. 원본 폴더가 없는 서버는 501, 회사·주소·언론사가 맞지 않으면 422, 저장 실패는 502.
 
-    응답의 `publishedDate`는 저장한 원본으로 적재와 같은 규칙(원문 페이지 시각 → 네이버 `pubDate`, KST 날짜)으로 계산한
-    발행일이다(#758). 알 수 없으면 `null`이다. 부르는 쪽은 이 값으로 기준 시점을 확인한다."""
+    응답의 `publishedDate`는 수집기가 고를 때 원본에 고정한 발행일(KST 날짜)이다(#758, #761: 처음 고를 때의 원문 페이지 시각,
+    없으면 네이버 `pubDate`. 다시 골라도 처음 값 유지). 적재·고른 기사 읽기도 같은 값을 쓴다. 알 수 없으면 `null`이다.
+    부르는 쪽은 이 값으로 기준 시점을 확인한다."""
     _, news_live = _collectors()
     _known_corp(body.corp_code)
     raw_dir = _raw_dir(request)
-    news_loader = _news_loader()
     try:
         result = news_live.pin(body.item, body.corp_code, body.query, raw_dir=raw_dir)
     except ValueError as e:
@@ -165,10 +165,8 @@ def pin(body: PinRequest, request: Request) -> dict[str, Any]:
     except (urllib.error.URLError, OSError) as e:
         logger.warning("고른 기사 저장 실패: corp=%s (%s)", body.corp_code, type(e).__name__)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=PIN_FAILED_MESSAGE) from e
-    found, _ = news_loader.selected_articles(raw_dir, [result["articleId"]])
-    published = found[0]["published_date"] if found else None
     return {"articleId": result["articleId"], "selectedFile": result["selectedFile"], "page": result.get("page"),
-            "publishedDate": published}
+            "publishedDate": result.get("publishedDate")}
 
 
 @router.post("/pins/lookup")

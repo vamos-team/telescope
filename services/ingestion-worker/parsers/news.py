@@ -201,7 +201,7 @@ def selected_item(record: dict, rel: str) -> dict:
         "link_raw": it.get("link") or "", "pub_raw": when,
         "title": clean(it.get("title")), "description": clean(desc), "url": url,
         "naver_link": it.get("link") or "", "google_link": "", "source_name": "", "source_url": "",
-        "published_at": parse_time(when),
+        "published_at": parse_time(when), "fixed_at": parse_time(record.get("published_at")),
     }
 
 
@@ -299,6 +299,20 @@ def decode(raw: bytes, content_type: str = "") -> str:
     return raw.decode("utf-8", "replace")
 
 
+def _ld_image(value, depth: int = 0) -> str:
+    """JSON-LD `image`를 주소 글자 하나로 정리한다. 글자 · 목록(첫 항목) · 객체(`url`, 그 안의 목록도)를 받고, 그 밖의 모양이면
+    빈 글자다. 적재 열(`image_url VARCHAR`)과 고른 기사 읽기(#777)가 같은 글자를 받게 한다."""
+    if depth > 3:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        return _ld_image(value[0], depth + 1) if value else ""
+    if isinstance(value, dict):
+        return _ld_image(value.get("url"), depth + 1)
+    return ""
+
+
 def page_fields(raw: bytes, content_type: str = "") -> dict:
     import lxml.html
     text = re.sub(r"^\s*<\?xml[^>]*\?>", "", decode(raw, content_type))
@@ -311,11 +325,7 @@ def page_fields(raw: bytes, content_type: str = "") -> dict:
         author = ", ".join(str((a.get("name") if isinstance(a, dict) else a) or "") for a in author)
     elif isinstance(author, dict):
         author = author.get("name") or ""
-    image = ld.get("image")
-    if isinstance(image, list):
-        image = image[0] if image else ""
-    if isinstance(image, dict):
-        image = image.get("url") or ""
+    image = _ld_image(ld.get("image"))
     return {
         "page_title": _meta(doc, "og:title", "twitter:title") or clean((doc.xpath("//title/text()") or [""])[0]),
         "page_description": _meta(doc, "og:description", "description"),

@@ -36,6 +36,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -50,6 +51,7 @@ import static com.telescope.canvas.canvas.service.CanvasTestSupport.ids;
 import static com.telescope.canvas.canvas.service.CanvasTestSupport.user;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * 이벤트 묶음 저장 규칙을 실제로 커밋되는 상태에서 확인한다(테스트 전체 트랜잭션 끔).
@@ -800,6 +802,120 @@ class CanvasEventServiceTest {
         eventService.apply(canvasId, editor, batch(
                 event("update_analyst_view", "cardId", view, "analystViewRunId", 8, "text", "늦은 다시 생성")));
         assertThat(events()).hasSize(before);
+    }
+
+    @Test
+    void 도장은_종류와_찍은_사람을_저장하고_실시간으로_전하며_분석_입력과_카드_수에는_넣지_않는다() {
+        UUID table = addTable(owner);
+        UUID stamp = UUID.randomUUID();
+        published.clear();
+
+        CanvasEventsResponse response = eventService.apply(canvasId, editor, batch(
+                event("add_stamp", "cardId", stamp, "stamp", "like", "x", 40, "y", 60)));
+
+        assertThat(response.firstChangedLayer()).isNull();  // 반응 표시라 검토 컨텍스트에 영향이 없다
+        Map<String, Object> view = cardView(owner, stamp);
+        assertThat(view.get("kind")).isEqualTo(CardKind.STAMP);
+        assertThat(view.get("stamp")).isEqualTo("like");
+        assertThat(view.get("x")).isEqualTo(40.0);
+        assertThat(view.get("createdBy")).extracting("id").isEqualTo(editor);
+        List<CanvasEventsCommitted> sent = published.stream(CanvasEventsCommitted.class).toList();
+        assertThat(sent).hasSize(1);
+        assertThat(sent.get(0).author().id()).isEqualTo(editor);
+        assertThat(sent.get(0).events().get(0)).containsEntry("type", "add_stamp").containsEntry("stamp", "like");
+
+        assertThat(canvasService.open(canvasId, owner).meta().cardCount()).isEqualTo(1);
+        assertThat(canvasService.snapshot(canvasId, owner).cards()).extracting(c -> c.get("id")).containsExactly(table);
+    }
+
+    @Test
+    void 정해진_10종_밖의_도장은_거절한다() {
+        for (Object kind : List.of("love", "LIKE", "")) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(
+                    event("add_stamp", "cardId", UUID.randomUUID(), "stamp", kind, "x", 0, "y", 0))))
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        assertThat(canvasService.open(canvasId, owner).cards()).isEmpty();
+    }
+
+    @Test
+    void 도장은_찍은_사람만_옮기고_지우며_소유자도_예외가_아니다() {
+        UUID stamp = UUID.randomUUID();
+        eventService.apply(canvasId, editor, batch(event("add_stamp", "cardId", stamp, "stamp", "idea", "x", 0, "y", 0)));
+        long seqBefore = lastSeq();
+
+        for (Map<String, Object> e : List.of(
+                event("move_card", "cardId", stamp, "x", 500, "y", 500),
+                event("remove_card", "cardId", stamp))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(e)))
+                    .extracting(x -> ((BusinessException) x).getErrorCode()).isEqualTo(ErrorCode.CANVAS_STAMP_NOT_MINE);
+        }
+        assertThat(lastSeq()).isEqualTo(seqBefore);
+
+        eventService.apply(canvasId, editor, batch(event("move_card", "cardId", stamp, "x", 120, "y", 80)));
+        assertThat(cardView(owner, stamp).get("x")).isEqualTo(120.0);
+        CanvasEventsResponse removed = eventService.apply(canvasId, editor, batch(event("remove_card", "cardId", stamp)));
+        assertThat(removed.firstChangedLayer()).isNull();  // 도장 지우기는 원본 층을 바꾸지 않는다
+        assertThat(canvasService.open(canvasId, owner).cards()).isEmpty();
+
+        // 같은 묶음에서 원본 카드를 지우면 그 층은 그대로 남는다
+        UUID table = addTable(editor);
+        UUID other = UUID.randomUUID();
+        eventService.apply(canvasId, editor, batch(event("add_stamp", "cardId", other, "stamp", "best", "x", 0, "y", 0)));
+        CanvasEventsResponse both = eventService.apply(canvasId, editor, batch(
+                event("remove_card", "cardId", other), event("remove_card", "cardId", table)));
+        assertThat(both.firstChangedLayer()).isEqualTo("L1_sources");
+    }
+
+    @Test
+    void 도장_지우기는_활동_로그에_남지_않고_카드_지우기는_그대로_남는다() {
+        UUID table = addTable(owner);
+        UUID stamp = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_stamp", "cardId", stamp, "stamp", "like", "x", 0, "y", 0)));
+        published.clear();
+
+        eventService.apply(canvasId, owner, batch(event("remove_card", "cardId", stamp)));
+        eventService.apply(canvasId, owner, batch(event("remove_card", "cardId", table)));
+
+        assertThat(canvasService.activities(canvasId, owner))
+                .extracting(a -> a.text(), a -> a.cardId())
+                .startsWith(tuple("카드를 지움", table), tuple("공시 표를 올림", table));  // 그 앞은 준비 단계의 공유 변경
+        // 표시는 저장 기록에만 붙고, 실시간 메시지는 보낸 모양 그대로 전한다
+        assertThat(events()).filteredOn(e -> e.getType().equals("remove_card"))
+                .extracting(e -> CanvasJson.readMap(e.getPayload()).get(CanvasEvent.STAMP_MARK))
+                .containsExactly(true, null);
+        assertThat(published.stream(CanvasEventsCommitted.class).toList().get(0).events().get(0))
+                .doesNotContainKey(CanvasEvent.STAMP_MARK);
+    }
+
+    @Test
+    void 보낸_쪽이_도장_표시를_실어도_도장이_아닌_조작은_활동_로그에_남는다() {
+        UUID table = addTable(owner);
+        Map<String, Object> removal = new LinkedHashMap<>(event("remove_card", "cardId", table));
+        removal.put(CanvasEvent.STAMP_MARK, true);
+
+        eventService.apply(canvasId, owner, batch(removal));
+
+        assertThat(canvasService.activities(canvasId, owner)).first()
+                .satisfies(a -> assertThat(a.text()).isEqualTo("카드를 지움"));
+        assertThat(events()).last()
+                .satisfies(e -> assertThat(CanvasJson.readMap(e.getPayload())).doesNotContainKey(CanvasEvent.STAMP_MARK));
+    }
+
+    @Test
+    void 도장에는_카드_메모를_붙이거나_선을_잇지_않는다() {
+        UUID table = addTable(owner);
+        UUID stamp = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_stamp", "cardId", stamp, "stamp", "checked", "x", 0, "y", 0)));
+
+        for (Map<String, Object> e : List.of(
+                event("set_card_memo", "cardId", stamp, "text", "메모", "baseVersion", 0),
+                event("add_link", "linkId", UUID.randomUUID(), "source", stamp, "target", table),
+                event("add_link", "linkId", UUID.randomUUID(), "source", table, "target", stamp))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(e)))
+                    .extracting(x -> ((BusinessException) x).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        assertThat(canvasService.open(canvasId, owner).links()).isEmpty();
     }
 
     private UUID addTable(Long who) {

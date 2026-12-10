@@ -771,7 +771,7 @@ erDiagram
 |---|---|---|
 | `id` | uuid PK | 화면이 만든 UUID |
 | `canvasId` | bigint FK | |
-| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` / `summary`(AI 요약 카드, #630. `props`에 `summaryRunId`·`text`) / `analyst_view`(애널리스트 Agent 카드, #657. `props`에 `analystViewRunId`·`text`) |
+| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` / `summary`(AI 요약 카드, #630. `props`에 `summaryRunId`·`text`) / `analyst_view`(애널리스트 Agent 카드, #657. `props`에 `analystViewRunId`·`text`) / `stamp`(도장, #763. `props`에 `stamp`: 10종 중 하나. 찍은 사람은 `created_by`, 분석 입력 · 카드 수에서 뺀다) |
 | `x` | double | 위치(가로) |
 | `y` | double | 위치(세로) |
 | `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표)와 만든 경로 `createdSource`(`web` · `stela`) · `cardPlanRunId`(카드 구성 실행 번호, #571). 예전 카드에는 만든 경로가 없고 응답에서 `web` · `null`로 채운다 |
@@ -820,7 +820,7 @@ erDiagram
 | `requestId` | uuid | 이 이벤트가 들어온 묶음 요청 |
 | `authorId` | bigint FK | 작성자 |
 | `type` | string | 이벤트 종류 |
-| `payload` | jsonb | 이벤트 내용 |
+| `payload` | jsonb | 이벤트 내용. 도장 지우기(`remove_card`)는 `"stamp": true`를 덧붙여 활동 로그에서 뺀다(#773) |
 | `source` | string | 보낸 곳 `web`(브라우저) · `stela`(telescope-cli). 표시용, 기본값 `web`(`V30__add_canvas_event_source.sql`, #561) |
 
 - `(canvasId, seq)`는 유니크다. 고치지 않고 쌓는다. 활동 로그도 여기서 만든다.

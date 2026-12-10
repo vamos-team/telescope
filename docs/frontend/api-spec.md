@@ -358,6 +358,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `remove_card`     | `cardId`                                    | 카드를 지움. 서버가 그 카드의 연결과 비교 원본에서도 뺌                                                   |
 | `clear_cards`     | —                                           | 카드를 모두 지움(`전체 지우기`). 카드와 연결을 모두 지우고, 남의 메모 카드도 지우는 유일한 이벤트 (#170)                  |
 | `move_card`       | `cardId`, `x`, `y`                          | 좌표만 저장. 컨텍스트·활동 기록에 영향 없음                                                          |
+| `add_stamp`       | `cardId`, `stamp`, `x`, `y`                 | 도장을 찍음(#245, backend #763). `stamp`는 10종(`best` · `like` · `meh` · `important` · `review` · `attention` · `checked` · `fix` · `idea` · `thanks`) 중 하나(밖이면 `400 C001`). 찍은 사람은 서버가 토큰으로 정함. 컨텍스트 · 활동 기록에 영향 없음 |
 
 
 활동 로그 문구는 화면 목업(`stores/canvas.ts` `ACT`) 기준이며, 로컬 문구 뒤에는 `({cardId})`가 붙는다.
@@ -379,6 +380,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 - 애널리스트 Agent 카드(#658, backend #657 `canvas.md` D33): `add_analyst_view` `{ cardId, analystViewRunId, text, x, y }`로 만들고 결과의 `evidenceCardIds` 중 쓰지 못한 카드(`meta.skippedCards`)가 아닌 카드 → 의견 카드 `add_link`를 같은 묶음에 싣는다. 다시 생성하면 `update_analyst_view` `{ cardId, analystViewRunId, text }`로 같은 카드가 새 실행을 가리킨다(위치 · 연결선 그대로). 한쪽 끝이 AI 카드(요약 · 애널리스트 Agent)인 선에는 선 메모를 달지 않는다(서버도 글이 있으면 `400 C001`). 받는 화면은 두 이벤트를 그대로 반영한다(같은 `add_analyst_view`를 두 번 받아도 카드는 한 장).
 - AI 카드 구성 배치안(7.8)으로 놓는 카드의 `add_card` · `add_doc` · `add_dash` · `create_compare`에는 선택 필드 `cardPlanRunId`(배치안 `id`, 1 이상의 정수)를 싣는다. 정수가 아니거나 0 이하면 묶음 전체가 `400 C001`이므로 양의 정수일 때만 싣는다. 받는 화면은 이벤트의 `cardPlanRunId`를 카드에 남기고(표시는 하지 않음), 메시지의 `source`가 `stela`면 stella가 만든 카드로 보고 스텔라 그림을 붙인다(비었거나 다른 값이면 `web`, #569). 이벤트에 `createdSource`를 넣어도 서버는 쓰지 않는다.
 - `baseVersion`은 고치기 시작할 때 알고 있던 그 글의 버전이다. 한 묶음 안에서 같은 글을 여러 번 고쳤으면 마지막 것만 보낸다(같은 카드의 이동도 마지막 위치만).
+- 도장(#245): 서버는 카드 종류 `stamp`(`stamp`, `createdBy`)로 저장하고 열기 응답 · 실시간 메시지에 다른 카드처럼 싣는다. 화면은 카드 목록이 아니라 도장 목록(`cv.stamps`)에 따로 담아 선 · 카드 메모 · 고르기 · 분석 입력에 넣지 않는다. 옮기기 · 지우기는 카드와 같은 `move_card` · `remove_card`를 쓰고 찍은 사람만 한다(남이면 서버 `403 K005`, 화면은 남의 도장을 끌거나 지울 수 없게 둔다). 색 · 캐릭터는 찍은 사람의 사람 색(#737)으로 그린다. 되돌리기 기록에는 넣지 않는다.
 - 되돌리기 · 다시 실행(#614)은 화면에서만 처리하고 반대 이벤트를 같은 규약으로 보낸다(서버 변경 없음). 카드 올리기 → `remove_card`, 옮기기 → 이전 좌표 `move_card`, 글 고치기 → 이전 글(`baseVersion`은 그때 알고 있는 버전), 선 연결 → `remove_link`. 다시 실행의 카드 · 연결은 같은 ID로 다시 만든다(서버가 지운 ID를 다시 받음). 보내기 전에 지금 상태가 내가 바꾼 값과 다르거나, 서버가 거절(4xx · `409 K003`)하면 안내하고 그 항목을 기록에서 뺀다(거절이면 서버 상태로 다시 읽음).
 - 화면 안(목업 계산 엔진)에서는 기존 snake_case 형식(`card_id`)을 쓰고, 서버로 보낼 때만 이 형식으로 바꾼다(`services/frontend/src/sync/protocol.ts`).
 

@@ -1,8 +1,10 @@
 import json
 import tempfile
+import threading
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 import duckdb
 
@@ -133,6 +135,121 @@ class NewsLoadTest(unittest.TestCase):
             self.assertEqual(con.execute("SELECT count(*) FROM news.article").fetchone()[0], 3)
 
 
+PICK = {"title": "SKT 유심 정보 유출", "originallink": "https://www.etnews.com/2025063001", "link": "https://n.news.naver.com/9",
+        "description": "SKT 해킹", "pubDate": "Mon, 30 Jun 2025 23:30:00 +0900"}
+LATE_PAGE = ("<html><head><meta property=\"article:published_time\" content=\"2025-07-01T09:00:00+09:00\"></head>"
+             "<body><article><p>SKT 유심 정보가 유출됐다.</p></article></body></html>").encode()
+
+
+def _down(url):
+    raise OSError("down")
+
+
+def _page_ok(url):
+    return 200, url, "text/html; charset=utf-8", LATE_PAGE
+
+
+class SelectedNewsTest(unittest.TestCase):
+    def test_date_fixed_at_pick_survives_later_page(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            got = news_live.pin(PICK, "00159023", "SK텔레콤", raw_dir=root, page_fetch=_down, allowed=lambda u: True)
+            self.assertEqual((got["page"], got["publishedDate"]), ("failed", "2025-06-30"))
+            news_pages.fetch_page(PICK["originallink"], root, fetch=_page_ok, allowed=lambda u: True)
+            before, _ = news.selected_articles(root, [got["articleId"]], date(2025, 6, 30))
+            con = duckdb.connect()
+            news.load_into(con, root)
+            after = con.execute("SELECT CAST(published_date AS VARCHAR), body_text FROM news.article").fetchall()
+            self.assertEqual(before[0]["published_date"], "2025-06-30")
+            self.assertEqual(after, [("2025-06-30", "SKT 유심 정보가 유출됐다.")])
+            self.assertEqual(before[0]["body_text"], after[0][1])
+
+    def test_pick_with_page_uses_page_time_like_load(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            got = news_live.pin(PICK, "00159023", raw_dir=root, page_fetch=_page_ok, allowed=lambda u: True)
+            self.assertEqual(got["publishedDate"], "2025-07-01")
+            again = news_live.pin(PICK, "00159023", raw_dir=root, fetch_page=False)
+            self.assertEqual(again["publishedDate"], "2025-07-01")
+            con = duckdb.connect()
+            news.load_into(con, root)
+            self.assertEqual(con.execute("SELECT CAST(published_date AS VARCHAR) FROM news.article").fetchone(), ("2025-07-01",))
+
+    def test_lookup_filters_by_as_of_and_rejects_unknown_ids(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            aid = news_live.pin(PICK, "00159023", raw_dir=root, fetch_page=False)["articleId"]
+            found, missing = news.selected_articles(root, [aid, "0123456789abcdef", "../../etc/passwd"], date(2025, 6, 29))
+            self.assertEqual((found, missing), ([], [aid, "0123456789abcdef", "../../etc/passwd"]))
+            found, missing = news.selected_articles(root, [aid, aid], date(2025, 6, 30))
+            self.assertEqual(missing, [])
+            self.assertEqual(found, [{"article_id": aid, "title": "SKT 유심 정보 유출", "publisher": "전자신문",
+                                      "published_date": "2025-06-30", "url": PICK["originallink"],
+                                      "description": "SKT 해킹", "body_text": None, "image_url": None,
+                                      "corp_codes": ["00159023"],
+                                      "cite": f"[news:{aid}]", "requested_ids": [aid]}])
+
+
+class SelectedNewsReviewTest(unittest.TestCase):
+    """#761 리뷰 반영: 동시 고르기, 회사 일부 적재, 깨진 원본."""
+
+    def test_first_pick_time_survives_overlapping_first_picks(self):
+        # A가 고정 시각을 계산하는 동안 B가 들어와도, B는 A가 저장한 시각을 읽어 유지한다(잠금이 없으면 B의 7월 1일로 덮인다)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            entered, release = threading.Event(), threading.Event()
+            real = news.item_published_at
+            calls = []
+
+            def slow_first(raw_dir, item):
+                calls.append(1)
+                if len(calls) == 1:
+                    entered.set()
+                    release.wait(5)
+                    return real(raw_dir, item)                      # A: 페이지 없음 → 6월 30일
+                return news.published_at(None, {}, N.parse_time("Tue, 01 Jul 2025 09:00:00 +0900"))  # B가 계산했다면 7월 1일
+
+            out = {}
+            with mock.patch.object(news, "item_published_at", side_effect=slow_first):
+                a = threading.Thread(target=lambda: out.setdefault("a", news_live.pin(
+                    PICK, "00159023", raw_dir=root, fetch_page=False)))
+                a.start()
+                self.assertTrue(entered.wait(5))
+                b = threading.Thread(target=lambda: out.setdefault("b", news_live.pin(
+                    PICK, "00159023", raw_dir=root, fetch_page=False)))
+                b.start()
+                release.set()
+                a.join(5)
+                b.join(5)
+            self.assertEqual((out["a"]["publishedDate"], out["b"]["publishedDate"]), ("2025-06-30", "2025-06-30"))
+            self.assertEqual(len(calls), 1)  # B는 저장된 고정 시각을 읽어 다시 계산하지 않았다
+            found, _ = news.selected_articles(root, [out["a"]["articleId"]])
+            self.assertEqual(found[0]["published_date"], "2025-06-30")
+
+    def test_fixed_time_applies_when_loading_only_another_company(self):
+        # SKT로 고른 기사를 KT 원본도 수집했을 때 KT만 적재해도 고를 때 고정한 날짜를 쓴다
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            news_live.pin(PICK, "00159023", raw_dir=root, page_fetch=_down, allowed=lambda u: True)  # 6월 30일 고정
+            put(root, "naver_news/00190321/b_q0_p01.json", {"items": [PICK]},
+                {"corp_code": "00190321", "query": "KT", "collected_at": "2025-07-02T00:00:00+00:00"})
+            news_pages.fetch_page(PICK["originallink"], root, fetch=_page_ok, allowed=lambda u: True)  # 7월 1일 페이지
+            con = duckdb.connect()
+            news.load_into(con, root, corp_codes=["00190321"])
+            self.assertEqual(con.execute("SELECT CAST(published_date AS VARCHAR) FROM news.article").fetchall(), [("2025-06-30",)])
+            self.assertEqual(con.execute("SELECT corp_code FROM news.article_corp").fetchall(), [("00190321",)])  # 회사 연결은 필터 그대로
+
+    def test_broken_selected_raw_only_marks_that_id_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            aid = news_live.pin(PICK, "00159023", raw_dir=root, fetch_page=False)["articleId"]
+            broken = "ffffffffffffffff"
+            (root / "news_selected" / f"{broken}.json").write_text("[]", encoding="utf-8")  # JSON은 맞지만 모양이 틀림
+            found, missing = news.selected_articles(root, [broken, aid])
+            self.assertEqual([a["article_id"] for a in found], [aid])
+            self.assertEqual(missing, [broken])
+
+
 class SelectedArticlesTest(unittest.TestCase):
     """고른 기사 읽기(#758): 적재 전 원본으로 판과 같은 칸·같은 발행일을 만든다."""
 
@@ -160,6 +277,8 @@ class SelectedArticlesTest(unittest.TestCase):
             self.assertEqual((a["title"], a["publisher"], a["url"]), (loaded["title"], loaded["publisher"], loaded["url"]))
             self.assertEqual(a["body_text"], loaded["body_text"])
             self.assertEqual(a["description"], loaded["description"])
+            self.assertEqual(a["image_url"], loaded["image_url"])  # 적재 전후 같은 썸네일(원문 페이지 og:image, #777)
+            self.assertEqual(a["image_url"], "https://img/1.jpg")
             self.assertEqual((a["cite"], a["corp_codes"], a["requested_ids"]), (f"[news:{aid}]", ["00159023"], [aid]))
 
     def test_without_a_saved_page_uses_the_naver_pub_date_like_the_loader(self):
@@ -171,12 +290,13 @@ class SelectedArticlesTest(unittest.TestCase):
             self.assertEqual(got[0]["published_date"], "2025-04-22")
             self.assertEqual(got[0]["published_date"], loaded["published_date"].isoformat())
             self.assertIsNone(got[0]["body_text"])
+            self.assertIsNone(got[0]["image_url"])  # 원문 페이지를 못 받으면 썸네일도 없다(적재 때 받으면 생긴다)
 
     def test_as_of_unknown_and_bad_ids_are_missing(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             aid = self.pin(root, self.ITEM, None)
-            got, missing = news.selected_articles(root, [aid, "ffffffffffffffff", "../../etc/passwd", aid, " "],
+            got, missing = news.selected_articles(root, [aid, "ffffffffffffffff", "../../etc/passwd", aid],  # 공백 ID는 job-shell 요청 검증이 막는다
                                                   as_of=date(2025, 4, 21))
             self.assertEqual(got, [])
             self.assertEqual(missing, [aid, "ffffffffffffffff", "../../etc/passwd"])  # 기준 시점 뒤·고른 적 없음·모양 틀림
