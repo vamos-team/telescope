@@ -44,45 +44,57 @@ class NewsLiveServiceTest {
         client = mock(NewsLiveClient.class);
         clock = new MutableClock(Instant.parse("2026-12-09T00:00:00Z"));
         service = new NewsLiveService(client, new DataSyncProperties(List.of(), 5, NAMES), clock);
-        when(client.search(anyString(), anyString(), anyInt())).thenReturn(List.of(CARD));
+        when(client.search(anyString(), anyString(), anyInt(), anyString())).thenReturn(List.of(CARD));
     }
 
     @Test
     void 회사를_고유번호로_바꿔_찾고_같은_검색은_잠깐_캐시에서_돌려준다() {
-        assertThat(service.search(7L, "KT", "  요금 인하 ").items()).containsExactly(CARD);
-        assertThat(service.search(8L, "KT", "요금 인하").items()).containsExactly(CARD);  // 다른 사람이어도 캐시
-        verify(client, times(1)).search("요금 인하", "00190321", NewsLiveService.DISPLAY);
+        assertThat(service.search(7L, "KT", "  요금 인하 ", null).items()).containsExactly(CARD);
+        assertThat(service.search(8L, "KT", "요금 인하", null).items()).containsExactly(CARD);  // 다른 사람이어도 캐시
+        verify(client, times(1)).search("요금 인하", "00190321", NewsLiveService.DISPLAY, "date");
 
         clock.add(NewsLiveService.CACHE_TTL.plusSeconds(1));
-        service.search(7L, "KT", "요금 인하");
-        verify(client, times(2)).search("요금 인하", "00190321", NewsLiveService.DISPLAY);
+        service.search(7L, "KT", "요금 인하", null);
+        verify(client, times(2)).search("요금 인하", "00190321", NewsLiveService.DISPLAY, "date");
+    }
+
+    @Test
+    void 정렬은_최신순이_기본이고_관련도순은_따로_캐시하며_목록_밖_정렬은_C001이다() {
+        service.search(7L, "KT", "유심 해킹", null);
+        service.search(7L, "KT", "유심 해킹", "sim");
+        service.search(7L, "KT", "유심 해킹", " sim ");   // 같은 정렬은 캐시
+        verify(client, times(1)).search("유심 해킹", "00190321", NewsLiveService.DISPLAY, "date");
+        verify(client, times(1)).search("유심 해킹", "00190321", NewsLiveService.DISPLAY, "sim");
+
+        assertThatThrownBy(() -> service.search(7L, "KT", "유심 해킹", "relevance"))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
     }
 
     @Test
     void 회사나_검색어가_틀리면_C001이다() {
-        assertThatThrownBy(() -> service.search(7L, "SK텔레콤", "요금")).hasMessage("회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다.");
-        assertThatThrownBy(() -> service.search(7L, "KT", "  ")).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
-        assertThatThrownBy(() -> service.search(7L, "KT", "가".repeat(101))).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
-        verify(client, times(0)).search(anyString(), anyString(), anyInt());
+        assertThatThrownBy(() -> service.search(7L, "SK텔레콤", "요금", null)).hasMessage("회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다.");
+        assertThatThrownBy(() -> service.search(7L, "KT", "  ", null)).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        assertThatThrownBy(() -> service.search(7L, "KT", "가".repeat(101), null)).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        verify(client, times(0)).search(anyString(), anyString(), anyInt(), anyString());
     }
 
     @Test
     void 사용자마다_1분에_10번까지_찾고_넘으면_D003이다() {
         for (int i = 0; i < NewsLiveService.SEARCH_PER_MINUTE; i++) {
-            service.search(7L, "SKT", "검색 " + i);
+            service.search(7L, "SKT", "검색 " + i, null);
         }
-        assertThatThrownBy(() -> service.search(7L, "SKT", "검색 넘침")).extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_TOO_MANY);
-        service.search(8L, "SKT", "다른 사람");                       // 다른 사람은 따로 센다
-        service.search(7L, "SKT", "검색 0");                          // 캐시는 세지 않는다
+        assertThatThrownBy(() -> service.search(7L, "SKT", "검색 넘침", null)).extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_TOO_MANY);
+        service.search(8L, "SKT", "다른 사람", null);                       // 다른 사람은 따로 센다
+        service.search(7L, "SKT", "검색 0", null);                          // 캐시는 세지 않는다
         clock.add(Duration.ofMinutes(1));
-        service.search(7L, "SKT", "1분 뒤");                          // 창이 지나면 다시 된다
+        service.search(7L, "SKT", "1분 뒤", null);                          // 창이 지나면 다시 된다
     }
 
     @Test
     void 내부_실패는_입력_오류면_C001_나머지는_D002로_바꾼다() {
-        when(client.search(anyString(), anyString(), anyInt()))
+        when(client.search(anyString(), anyString(), anyInt(), anyString()))
                 .thenThrow(new NewsLiveException(NewsLiveException.Kind.UNAVAILABLE, "뉴스 실시간 검색을 지금 쓸 수 없습니다.", null));
-        assertThatThrownBy(() -> service.search(7L, "KT", "요금")).extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_UNAVAILABLE);
+        assertThatThrownBy(() -> service.search(7L, "KT", "요금", null)).extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_UNAVAILABLE);
 
         when(client.pin(anyString(), anyString(), any()))
                 .thenThrow(new NewsLiveException(NewsLiveException.Kind.INVALID, "목록 언론사 기사가 아닙니다", null));

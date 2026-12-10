@@ -27,12 +27,14 @@ public class NewsLiveClientStub implements NewsLiveClient {
 
     /** {@inheritDoc} */
     @Override
-    public List<NewsLiveCard> search(String query, String corpCode, int display) {
-        String today = LocalDate.now().toString();
+    public List<NewsLiveCard> search(String query, String corpCode, int display, String sort) {
+        // 관련도순(#733)은 과거 기사가 섞이는 것을 보이도록 1년 전 · 2년 전 날짜로 만든다
+        boolean sim = "sim".equals(sort);
         String company = companyNames.getOrDefault(corpCode, "");
         return List.of(1, 2).stream().limit(display).map(n -> {
-            String url = "https://news.example/" + corpCode + "/" + n;
-            return new NewsLiveCard("news:" + key(url), "news", company, query + " 관련 가짜 기사 " + n, "가짜 언론사", today,
+            String url = "https://news.example/" + corpCode + "/" + (sim ? "sim/" : "") + n;
+            String date = (sim ? LocalDate.now().minusYears(n) : LocalDate.now()).toString();
+            return new NewsLiveCard("news:" + key(url), "news", company, query + " 관련 가짜 기사 " + n, "가짜 언론사", date,
                     null, FAKE_NOTICE, url, Map.of("title", query + " 관련 가짜 기사 " + n, "originallink", url));
         }).toList();
     }

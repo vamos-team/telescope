@@ -30,11 +30,12 @@ public class NewsLiveClientHttp implements NewsLiveClient {
 
     /** {@inheritDoc} */
     @Override
-    public List<NewsLiveCard> search(String query, String corpCode, int display) {
+    public List<NewsLiveCard> search(String query, String corpCode, int display, String sort) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("query", query);
         body.put("corpCode", corpCode);
         body.put("display", display);
+        body.put("sort", sort);
         SearchResponse response = call("/internal/v1/news/live-search", body, SEARCH_FAILED,
                 new ParameterizedTypeReference<>() { });
         if (response == null || response.items() == null) {

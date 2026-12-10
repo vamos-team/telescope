@@ -13,9 +13,10 @@ public interface NewsLiveClient {
      * 네이버 뉴스를 그 자리에서 찾는다. 저장하지 않는다.
      *
      * @param corpCode DART 고유번호(뉴스 수집 대상 회사)
+     * @param sort     네이버 정렬 {@code date}(최신순) · {@code sim}(관련도순, #733)
      * @throws NewsLiveException 실패하면
      */
-    List<NewsLiveCard> search(String query, String corpCode, int display);
+    List<NewsLiveCard> search(String query, String corpCode, int display, String sort);
 
     /**
      * 고른 기사의 네이버 원본을 적재 원본 폴더에 남긴다. 판에는 다음 적재 배치에서 들어간다.
