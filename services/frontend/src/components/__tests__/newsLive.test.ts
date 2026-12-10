@@ -110,3 +110,25 @@ it("카드 누르기로 고르므로 이미 고른 기사를 다시 눌러도 �
   expect(nl.picked.value.has(x.id)).toBe(true);
   spy.mockRestore();
 });
+
+it("한 기사를 고르는 중에 다른 기사를 골라도 빠지지 않고 둘 다 보낸다(#823 리뷰)", async () => {
+  const nl = useNewsLive(() => ["SKT"]);
+  nl.q.value = "요금";
+  await nl.search();
+  const [a, b] = nl.shown.value!.items;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const real = api.pinNews;
+  const spy = vi.spyOn(api, "pinNews").mockImplementation(async (...args) => { await gate; return real(...args); });
+  const pa = nl.pin(a);             // A는 응답을 기다리는 중
+  expect(nl.pinning.value.has(a.id)).toBe(true);
+  const pb = nl.pin(b);             // 그 사이 B(끌어 놓기 등)
+  expect(nl.pinning.value.has(b.id)).toBe(true);
+  void nl.pin(a);                   // 고르는 중인 같은 기사는 다시 보내지 않음
+  release();
+  await Promise.all([pa, pb]);
+  expect(spy).toHaveBeenCalledTimes(2);
+  expect(nl.picked.value.has(a.id) && nl.picked.value.has(b.id)).toBe(true);
+  expect(nl.pinning.value.size).toBe(0);
+  spy.mockRestore();
+});

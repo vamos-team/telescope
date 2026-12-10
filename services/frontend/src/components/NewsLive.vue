@@ -75,10 +75,10 @@ const tipOf = (x: LiveNews) => (props.place ? "캔버스로 끌어 놓기 (두 �
       <div class="news" :aria-busy="st === 'loading'">
         <!-- 끌기 · 두 번 누르기는 적재 뉴스처럼 캔버스에 올리고(함께 고름), 누르기만 하면 고르기만(따로 버튼 없음). 고른 카드는 테두리 -->
         <NewsCard v-for="x in shown.items" :key="x.id" v-bind="placeOf(x)" :doc="asDoc(x)" live :after="afterCutoff(x)"
-          role="button" tabindex="0" :aria-pressed="picked.has(x.id)" :aria-busy="pinning === x.id"
+          role="button" tabindex="0" :aria-pressed="picked.has(x.id)" :aria-busy="pinning.has(x.id)"
           :aria-label="`${x.title} ${picked.has(x.id) ? '고름' : '고르기'}`"
           :title="tipOf(x)"
-          :class="{ picked: picked.has(x.id), pinning: pinning === x.id }"
+          :class="{ picked: picked.has(x.id), pinning: pinning.has(x.id) }"
           @click="pin(x)" @keydown.enter.prevent="pin(x)" @keydown.space.prevent="pin(x)">
         </NewsCard>
       </div>

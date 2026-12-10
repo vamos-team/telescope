@@ -21,7 +21,8 @@ export function useNewsLive(companies: () => string[]) {
   const shown = ref<{ company: string | null; asked?: string; q: string; sort: LiveNewsSort; items: LiveNews[] } | null>(null);
   const st = ref<"" | "loading">(""), err = ref("");
   // 고른 기사 ID(= 응답 articleId = 카드 id). 같은 기사를 다시 골라도 같은 ID라 한 번만 표시된다
-  const picked = ref(new Set<string>()), pinning = ref(""), note = ref("");
+  // pinning: 고르는 중인 기사 ID. 기사마다 따로 진행한다(끌어 놓기 · 두 번 누르기는 막지 않으므로 겹쳐도 빠지지 않게, #823 리뷰)
+  const picked = ref(new Set<string>()), pinning = ref(new Set<string>()), note = ref("");
   let run = 0;
 
   async function find(s: string, so: LiveNewsSort, asked?: string) {
@@ -61,18 +62,19 @@ export function useNewsLive(companies: () => string[]) {
   }
 
   async function pin(x: LiveNews) {
-    const co = shown.value?.company;
-    if (!co || pinning.value || picked.value.has(x.id)) return;  // 카드 누르기로 고르므로 고른 카드는 다시 보내지 않는다
-    pinning.value = x.id; err.value = "";
+    const co = shown.value?.company, q0 = shown.value?.q;
+    // 카드 누르기로 고르므로 고른 · 고르는 중인 같은 기사는 다시 보내지 않는다. 다른 기사는 진행 중이어도 따로 보낸다
+    if (!co || !q0 || pinning.value.has(x.id) || picked.value.has(x.id)) return;
+    pinning.value = new Set(pinning.value).add(x.id); err.value = "";
     try {
       // item은 받은 그대로 보낸다(고치지 않음)
-      const r = await api.pinNews(co, shown.value!.q, x.item);
+      const r = await api.pinNews(co, q0, x.item);
       picked.value = new Set(picked.value).add(r.articleId);
       note.value = r.note;
     } catch (e) {
       err.value = liveNewsError(e);
     } finally {
-      pinning.value = "";
+      const left = new Set(pinning.value); left.delete(x.id); pinning.value = left;
     }
   }
 
