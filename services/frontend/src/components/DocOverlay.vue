@@ -7,7 +7,7 @@ import type { DocUnit, DocUnitText } from "../sync/http";
 import { useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 import ReportContent from "./ReportContent.vue";
-import { docSummary, splitUnitTitle, summaryVersionLabel, type DocView } from "./docReport";
+import { docSummary, initialDocView, splitUnitTitle, summaryVersionLabel, type DocView } from "./docReport";
 
 const props = defineProps<{
   docId: string | null;
@@ -130,7 +130,7 @@ async function loadAll() {
 
 function onScroll() {
   const el = scrollEl.value;
-  if (!el || loadingMore.value || loadedCount.value >= units.value.length) return;
+  if (!el || view.value !== "original" || loadingMore.value || loadedCount.value >= units.value.length) return;
   if (el.scrollHeight - el.scrollTop - el.clientHeight < 640) {
     void fetchRange(loadedCount.value, loadedCount.value + BATCH, loadRun);
   }
@@ -152,7 +152,9 @@ watch([() => props.docId, () => props.initialUnitId], ([id], [prevId]) => {
     void nextTick(() => closeBtnRef.value?.focus());
   }
   if (id !== prevId) {
-    view.value = props.initialUnitId || !summary.value ? "original" : props.initialView ?? "summary";
+    // 카드와 같은 처음 보기 규칙. 요약을 보일 수 있을 때만 카드에서 보던 보기를 이어받는다(#783)
+    const base = initialDocView(summary.value, props.initialUnitId);
+    view.value = base === "summary" ? props.initialView ?? base : base;
     unitsFor = null;
     ensureUnits();
   } else if (props.initialUnitId) {
