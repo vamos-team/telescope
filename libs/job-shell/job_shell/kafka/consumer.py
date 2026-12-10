@@ -163,17 +163,14 @@ class JobRequestConsumer:
         try:
             job_id = research_job_id(message.key())
         except InvalidRequestError as e:
-            # 상태를 알릴 작업 번호가 없다. DLQ로 옮기고(원래 메시지 보존) 넘어간다(job-queue.md Q7).
+            # 상태를 알릴 작업 번호가 없다. DLQ로 옮긴다(원래 메시지 보존, job-queue.md Q7). 발행 재시도가 소비 스레드를
+            # 막지 않게 별도 스레드에서 하고, 끝나면 완료를 알려 소비 스레드가 커밋·재개한다(읽을 수 없는 요청과 같은 방식).
             logger.warning("작업 번호가 없는 요청을 DLQ로 옮긴다: topic=%s partition=%s offset=%s reason=%s",
                            key[0], key[1], offset, e)
-            try:
-                retry_until(lambda: self._dlq.publish(key[0], message.key(), message.value(), str(e)),
-                            self._abort, "DLQ 발행", -1)
-            except Aborted:
-                # 종료 중이라 옮기지 못했다. 커밋하지 않아 다시 뜬 파드나 다른 파드가 다시 받는다.
-                logger.info("종료 중이라 DLQ에 남기지 못했다(다시 전달 대기): topic=%s offset=%s", key[0], offset)
-                return
-            self._commit_and_resume(consumer, key, offset)
+            flight = _InFlight(offset=offset, job_id=-1)
+            self._inflight[key] = flight
+            threading.Thread(target=self._dlq_only, args=(key, flight, message.key(), message.value(), str(e)),
+                             name=f"kafka-dlq-{key[1]}-{offset}", daemon=True).start()
             return
         flight = _InFlight(offset=offset, job_id=job_id)
         self._inflight[key] = flight
@@ -205,6 +202,19 @@ class JobRequestConsumer:
     def _sink(self, job_id: int, trace_id: str | None, on_done: Callable[[], None]) -> KafkaStatusSink:
         """실행 한 번의 상태 발행기를 만든다(실행 번호가 새로 정해진다)."""
         return KafkaStatusSink(job_id, trace_id, self._publisher, self._results, on_done, self._abort)
+
+    def _dlq_only(self, key: tuple[str, int], flight: "_InFlight", original_key: Any, original_value: Any,
+                  reason: str) -> None:
+        """작업 번호가 없는 요청을 DLQ로만 옮긴다(상태를 알릴 곳이 없다). 성공하면 완료를 알려 소비 스레드가 커밋·재개한다.
+        종료 중이면 커밋하지 않아 다시 뜬 파드나 다른 파드가 다시 받는다."""
+        try:
+            retry_until(lambda: self._dlq.publish(key[0], original_key, original_value, reason),
+                        self._abort, "DLQ 발행", -1)
+        except Aborted:
+            logger.info("종료 중이라 DLQ에 남기지 못했다(다시 전달 대기): topic=%s offset=%s", key[0], flight.offset)
+            return
+        flight.done.set()
+        self._done.put((key, flight))
 
     def _fail_unreadable(self, sink: KafkaStatusSink, original_key: Any, original_value: Any, reason: str) -> None:
         """읽을 수 없는 요청을 DLQ로 옮기고(원래 메시지 보존) 실패를 남긴다(job-queue.md Q7).
