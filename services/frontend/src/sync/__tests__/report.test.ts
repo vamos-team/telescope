@@ -83,6 +83,20 @@ it("opinion labels outside BUY/HOLD/SELL become null", () => {
   expect(failed).toMatchObject({ company: "KT", status: "FAILED", opinion: null, message: "참고 의견을 받지 못했습니다." });
 });
 
+it("old_result_without_new_opinion_fields_gets_empty_values", () => {
+  const [ok1, failed] = toReportSession(response([{ result: result("A") }])).runs[0]!.doc!.opinions;
+  expect(ok1).toMatchObject({ currentPrice: null, evidenceTypes: [], missingInputs: [], model: "m" });
+  expect(failed).toMatchObject({ currentPrice: null, evidenceTypes: [], missingInputs: [], model: null });
+});
+
+it("new_opinion_fields_are_read", () => {
+  const r = result("A") as { report: { opinions: Record<string, unknown>[] } };
+  Object.assign(r.report.opinions[0]!, { currentPrice: { value: 53500, unit: "원", date: "2025-12-30" },
+    evidenceTypes: [{ type: "RETURN", name: "주주환원", prob: 0.4 }, { name: "" }, { type: "X" }], missingInputs: ["직전 리포트", ""] });
+  const [ok1] = toReportSession(response([{ result: r }])).runs[0]!.doc!.opinions;
+  expect(ok1).toMatchObject({ currentPrice: { value: 53500, unit: "원", date: "2025-12-30" }, evidenceTypes: ["주주환원"], missingInputs: ["직전 리포트"] });
+});
+
 it("one_failed_run_keeps_other_tabs", () => {
   const s = toReportSession(response([{ result: result("A") }, { status: "FAILED", errorMessage: "보고서를 만들지 못했습니다. 잠시 뒤 다시 시도하세요." }]));
   expect(s.runs[0]!.doc?.title).toBe("A");

@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionMessage, quoteSource, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteSource, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import viewSource from "../ReportView.vue?raw";
 import blocksSource from "../ReportBlocks.vue?raw";
@@ -184,5 +184,27 @@ describe("calc groups", () => {
   it("blocks_draw_calc_group_table_with_folded_inputs", () => {
     expect(blocksSource).toMatch(/groupBlocks\(/);
     expect(blocksSource).toMatch(/<details/);
+  });
+});
+
+describe("opinion bars", () => {
+  it("every_choice_gets_a_bar_and_missing_label_is_zero", () => {
+    expect(opinionBars({ label: "BUY", probs: { BUY: 0.71, HOLD: 0.29 } }, ["BUY", "HOLD", "SELL"])).toEqual([
+      { key: "BUY", label: "매수", pct: 71, picked: true },
+      { key: "HOLD", label: "중립", pct: 29, picked: false },
+      { key: "SELL", label: "매도", pct: 0, picked: false },
+    ]);
+  });
+  it("bar_width_is_clamped_to_0_100", () => {
+    const [up, keep] = opinionBars({ label: "KEEP", probs: { UP: 1.3, KEEP: -0.2, DOWN: 0 } }, ["UP", "KEEP", "DOWN"]);
+    expect(up).toMatchObject({ label: "상향", pct: 100 });
+    expect(keep).toMatchObject({ label: "유지", pct: 0, picked: true });
+  });
+  it("opinion_box_draws_bars_and_only_present_rows", () => {
+    expect(viewSource).toMatch(/opinionBars\(/);
+    expect(viewSource).toMatch(/class="ropin-bar"/);
+    expect(viewSource).toMatch(/v-if="o\.currentPrice"/);
+    expect(viewSource).toMatch(/v-if="o\.evidenceTypes\.length"/);
+    expect(viewSource).toMatch(/v-if="o\.missingInputs\.length"/);
   });
 });

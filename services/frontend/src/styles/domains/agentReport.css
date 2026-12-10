@@ -214,3 +214,131 @@
 .rview .abody.folded .rtabs {
   padding-left: 56px;
 }
+
+/* 참고 의견 상자(stella 참고 상자 모양): 옅은 베이지 바탕, 점선 테두리, 선택지마다 막대 */
+.rview .ropin {
+  --ropin-surface: color-mix(in srgb, var(--status-highlight) 7%, var(--surface-page));
+  --ropin-ink: color-mix(in srgb, var(--status-warning) 55%, var(--text-strong));
+  display: grid;
+  gap: var(--space-3);
+}
+
+.rview .ropin-box {
+  padding: var(--space-4) var(--space-5);
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: var(--ropin-surface);
+}
+
+.rview .ropin-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-strong);
+  font-size: 16px;
+}
+
+.rview .ropin-tag {
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--status-highlight) 22%, var(--surface-page));
+  color: var(--ropin-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rview .ropin-sub {
+  margin: var(--space-1) 0 var(--space-3);
+  color: var(--text-caption);
+  font-size: 13px;
+}
+
+.rview .ropin-grp {
+  display: grid;
+  grid-template-columns: minmax(120px, 30%) 1fr;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.rview .ropin-pick {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.rview .ropin-pick b {
+  color: var(--text-strong);
+}
+
+.rview .ropin-bars {
+  display: grid;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rview .ropin-bars li {
+  display: grid;
+  grid-template-columns: 40px 1fr 44px;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-caption);
+  font-size: 13px;
+}
+
+.rview .ropin-bars li.picked {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.rview .ropin-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.rview .ropin-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--av-muted);
+}
+
+.rview .ropin-bars li.picked .ropin-bar i {
+  background: var(--ropin-ink);
+}
+
+.rview .ropin-pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rview .ropin-facts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  font-size: 14px;
+}
+
+.rview .ropin-facts div {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.rview .ropin-facts dt {
+  color: var(--text-caption);
+}
+
+.rview .ropin-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.rview .ropin-note {
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-default);
+  color: var(--text-caption);
+  font-size: 12px;
+}

@@ -2,11 +2,11 @@
 // 보고서 화면(#832, docs/ai/agent-report.md 5장 · 9장). 생성 한 번이 왼쪽 목록 한 줄이고, 묶음마다 탭 하나다.
 // 진행 중 탭은 스켈레톤, 실패 탭은 작업의 실패 문구를 보인다. 본문 차례는 설계 5.1이다.
 import { computed, ref, watch } from "vue";
-import { DIRECTION_LABEL, OPINION_LABEL, percent } from "./analystView";
+import { DIRECTION_LABEL, OPINION_LABEL, priceText } from "./analystView";
 import ReportBlocks from "./ReportBlocks.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
-import type { ReportSession, ReportSessionSummary } from "./report";
-import { appendixLines, cardName, docOrder, evidenceMap, kindLabel, listLabel, opinionMessage, tabLabel } from "./reportView";
+import type { ReportOpinion, ReportSession, ReportSessionSummary } from "./report";
+import { appendixLines, cardName, docOrder, evidenceMap, kindLabel, listLabel, opinionBars, opinionMessage, tabLabel, DIRECTION_ORDER, OPINION_ORDER } from "./reportView";
 import { displayQuarter } from "../local/period";
 
 // cardTitle: 캔버스의 카드 이름(스토어 cardTitle). 서버 이름표가 종류 이름뿐일 때 쓴다
@@ -25,6 +25,11 @@ const article = ref<HTMLElement | null>(null);
 const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "");
 const time = (iso: string) => iso.replace("T", " ").slice(0, 16);
 const running = (status: string) => status === "QUEUED" || status === "RUNNING";
+/** 참고 의견 두 묶음(투자의견 · 목표가 방향). 라벨이 없는 쪽은 뺀다 */
+const opinionGroups = (o: ReportOpinion) => [
+  ...(o.opinion ? [{ title: "투자의견", pick: OPINION_LABEL[o.opinion.label], bars: opinionBars(o.opinion, OPINION_ORDER) }] : []),
+  ...(o.targetDirection ? [{ title: "목표가 방향", pick: DIRECTION_LABEL[o.targetDirection.label], bars: opinionBars(o.targetDirection, DIRECTION_ORDER) }] : []),
+];
 
 function goTo(blockId: string) {
   article.value?.querySelector(`[data-block="${CSS.escape(blockId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -91,20 +96,31 @@ function goTo(blockId: string) {
                 </section>
               </template>
 
-              <section v-else-if="p.key === 'opinions'" class="ropin">
-                <h2>{{ p.title }}</h2>
-                <p class="cap">예측모델(Jupeter)의 추정입니다. 근거가 아니며 목표주가 금액은 싣지 않습니다.</p>
+              <section v-else-if="p.key === 'opinions'" class="ropin" aria-label="참고 의견">
                 <p v-if="doc.opinionsSkippedReason" class="none">{{ doc.opinionsSkippedReason }}</p>
-                <div class="rboxes">
-                  <div v-for="o in doc.opinions" :key="o.company" class="rbox" :data-st="o.status">
-                    <b>{{ o.company }}</b>
-                    <p v-if="opinionMessage(o)" class="none">{{ opinionMessage(o) }}</p>
-                    <template v-else>
-                      <p v-if="o.opinion">투자의견 <strong>{{ OPINION_LABEL[o.opinion.label] }}</strong> {{ percent(o.opinion.probs[o.opinion.label]) }}%</p>
-                      <p v-if="o.targetDirection">목표주가 방향 <strong>{{ DIRECTION_LABEL[o.targetDirection.label] }}</strong> {{ percent(o.targetDirection.probs[o.targetDirection.label]) }}%</p>
-                      <p v-if="o.agenda.length" class="ragenda"><span v-for="a in o.agenda" :key="a">{{ a }}</span></p>
-                    </template>
-                  </div>
+                <div v-for="o in doc.opinions" :key="o.company" class="ropin-box" :data-st="o.status">
+                  <div class="ropin-head"><span class="ropin-tag">참고</span><b>모델 기반 애널리스트 의견</b></div>
+                  <p class="ropin-sub">{{ o.company }} · 기준 시점 {{ doc.asOfDate }}<template v-if="o.model"> · 예측모델 {{ o.model }}</template></p>
+                  <p v-if="opinionMessage(o)" class="none">{{ opinionMessage(o) }}</p>
+                  <template v-else>
+                    <div v-for="g in opinionGroups(o)" :key="g.title" class="ropin-grp">
+                      <p class="ropin-pick">{{ g.title }} <b>{{ g.pick }}</b></p>
+                      <ul class="ropin-bars">
+                        <li v-for="r in g.bars" :key="r.key" :class="{ picked: r.picked }">
+                          <span class="ropin-lb">{{ r.label }}</span>
+                          <span class="ropin-bar"><i :style="{ width: `${r.pct}%` }" /></span>
+                          <span class="ropin-pct">{{ r.pct }}%</span>
+                        </li>
+                      </ul>
+                    </div>
+                    <dl class="ropin-facts">
+                      <div v-if="o.currentPrice"><dt>현재 주가</dt><dd>{{ priceText(o.currentPrice) }}</dd></div>
+                      <div v-if="o.agenda.length"><dt>쟁점</dt><dd>{{ o.agenda.join(" · ") }}</dd></div>
+                      <div v-if="o.evidenceTypes.length"><dt>주로 본 근거</dt><dd>{{ o.evidenceTypes.join(" · ") }}</dd></div>
+                      <div v-if="o.missingInputs.length"><dt>입력에 없던 것</dt><dd>{{ o.missingInputs.join(" · ") }}</dd></div>
+                    </dl>
+                  </template>
+                  <p class="ropin-note">모델 추정이며 투자 권유가 아닙니다. 본문의 결론 근거로 쓰지 않고, 목표주가 금액은 싣지 않습니다.</p>
                 </div>
               </section>
 

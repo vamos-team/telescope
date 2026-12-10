@@ -36,6 +36,14 @@ export interface ReportOpinion {
   opinion: LabelProbs<Opinion> | null;
   targetDirection: LabelProbs<Direction> | null;
   agenda: string[];
+  /** 아래 넷은 2부(ai) 뒤에 온다. 옛 결과는 null · [] */
+  currentPrice: { value: number; unit: string; date: string | null } | null;
+  /** 모델이 주로 본 근거 종류 이름(예: 주주환원) */
+  evidenceTypes: string[];
+  /** 모델 입력에 없던 것(예: 직전 리포트) */
+  missingInputs: string[];
+  /** 예측모델 이름(예: skala3-telescope/Jupeter-v1.1) */
+  model: string | null;
   message: string | null;
 }
 

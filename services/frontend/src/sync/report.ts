@@ -19,12 +19,20 @@ const FINISHED = new Set(["SUCCEEDED", "FAILED"]);
 export interface ReportOptions { signal?: AbortSignal; onUpdate?: (s: ReportSession) => void; mode?: SyncMode; delayMs?: number }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+/** 빈 글자 · 글자 아닌 값을 뺀 낱말 목록 */
+const words = (xs: readonly unknown[] | null | undefined): string[] =>
+  (xs ?? []).filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim());
 
 function toOpinion(o: NonNullable<NonNullable<ServerReportResult["report"]>["opinions"]>[number]): ReportOpinion | null {
   const status = STATUSES.find((s) => s === o.status);
   if (!o.company || !status) return null;
+  const p = o.currentPrice;
   return { company: o.company, status, opinion: labelProbs(o.opinion, OPINIONS), targetDirection: labelProbs(o.targetDirection, DIRECTIONS),
-    agenda: (o.agenda ?? []).filter((a): a is string => typeof a === "string" && a.trim().length > 0), message: o.message ?? null };
+    agenda: words(o.agenda), message: o.message ?? null,
+    currentPrice: p && typeof p.value === "number" && Number.isFinite(p.value) ? { value: p.value, unit: p.unit || "원", date: p.date ?? null } : null,
+    evidenceTypes: words((o.evidenceTypes ?? []).map((e) => e?.name)),
+    missingInputs: words(o.missingInputs),
+    model: o.model?.name?.trim() || null };
 }
 
 function toBlock(b: Record<string, unknown>): ReportBlock | null {

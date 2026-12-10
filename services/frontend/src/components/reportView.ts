@@ -2,6 +2,7 @@
  * 보고서 화면 논리(#832, docs/ai/agent-report.md 5장). `ReportView.vue` · `ReportBlocks.vue`는 이 함수를 그리기만 한다.
  * 숫자는 agent가 채운 값(`filled`) 그대로다. 화면은 자릿수 표기만 정한다.
  */
+import { DIRECTION_LABEL, OPINION_LABEL, percent, type LabelProbs } from "./analystView";
 import type { QuoteFilled, ReportBlock, ReportDoc, ReportOpinion, ReportRunView } from "./report";
 
 export type Segment = { t: "text"; text: string } | { t: "ref"; blockId: string; label: string };
@@ -141,3 +142,12 @@ export function groupBlocks(blocks: ReportBlock[]): BlockGroup[] {
 /** 계산 값 표기. 서버 표기가 억원이면 정수 억원(조 단위 포함)으로 다시 쓰고, 그 밖(%, 배 등)은 그대로 둔다 */
 export const calcText = (value: number, display: string): string =>
   /억원$/.test(display.trim()) && Number.isFinite(value) ? moneyText(value, "억원") : display;
+
+/** 참고 의견 막대 한 묶음. order 차례로 선택지마다 한 줄, 없는 라벨은 0%, 폭은 0~100%로 자른다 */
+export function opinionBars<T extends string>(lp: LabelProbs<T>, order: readonly T[]): { key: T; label: string; pct: number; picked: boolean }[] {
+  const names: Record<string, string> = { ...OPINION_LABEL, ...DIRECTION_LABEL };
+  return order.map((k) => ({ key: k, label: names[k] ?? k, pct: percent(lp.probs[k]), picked: k === lp.label }));
+}
+
+export const OPINION_ORDER = ["BUY", "HOLD", "SELL"] as const;
+export const DIRECTION_ORDER = ["UP", "KEEP", "DOWN"] as const;

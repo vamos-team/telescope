@@ -724,6 +724,10 @@ export interface ServerReportBody {
     opinion?: { label: string; probs?: Partial<Record<string, number>> | null } | null;
     targetDirection?: { label: string; probs?: Partial<Record<string, number>> | null } | null;
     agenda?: string[] | null; message?: string | null;
+    model?: { name?: string | null; revision?: string | null } | null;
+    currentPrice?: { value?: number | null; unit?: string | null; date?: string | null } | null;
+    evidenceTypes?: { type?: string | null; name?: string | null; prob?: number | null }[] | null;
+    missingInputs?: string[] | null;
   }[] | null;
   opinionsSkippedReason?: string | null;
   aiCards?: { cardId?: string | null; kind?: string | null; runId?: string | null; text?: string | null }[] | null;
