@@ -1,0 +1,135 @@
+# stella 카드 구성의 네이버 뉴스 찾기와 적재 전 기사 쓰기 (#735)
+
+> 상태: **설계 [제안]**. L1~L3은 owner가 정했고(2026-12-10), D1~D8은 ai 팀과 논의해 확정한다.
+> 계약 문서(`ai-contract.md`, `api-spec.md`)는 D1~D8이 확정되면 고친다. 그 전까지는 이 문서가 기준이다.
+
+## 1. 배경
+
+- stella(카드 구성 Agent)는 판(DuckDB)에 적재된 뉴스만 찾는다(retrieval `search_news`, #611).
+- 배포 판의 뉴스는 수집을 시작한 날 이후분뿐이다(2026-12-10 확인: SKT 2026-11-26~, 과거 시드 미적재 #732).
+  - 예: "SKT 해킹 사태로 영업이익이 감소한 원인과 관련 뉴스를 찾아 연결해줘" → 2025년 기사가 판에 없어 보고서·손익계산서만 연결됨
+- 사용자가 무엇을 물을지 미리 알 수 없어, 적재(매일 03:00)만으로는 "지금 묻는 과거 사건"을 채울 수 없다.
+- 네이버 뉴스 검색은 기간 인자가 없지만, 관련도순(`sort=sim`)으로 사건 낱말을 찾으면 과거 기사도 앞에 나온다(#733에서 내부 검색에 정렬·기준 시점 필터를 더함).
+
+목표: stella가 판에 없는 뉴스를 네이버로 찾아 캔버스에 연결하고, 그 카드를 **고르자마자** 요약·애널리스트 Agent의 근거로 쓴다. 고른 기사는 새벽 적재 때 판에 들어간다.
+
+## 2. 지금 구조 (2026-12-10)
+
+| 부르는 쪽 | 받는 쪽 | 무엇 |
+|---|---|---|
+| research | ingestion-worker(job-shell 내부 경로) | 실시간 검색 `live-search`(정렬·기준 시점 #733), 고르기 `pins` |
+| agent | retrieval(MCP 도구) | 판 조회 전부. 범위(기준 시점·허용 문서·판)는 `X-Scope-*` 헤더로만 받는다 |
+| 새벽 적재 | ingestion-worker 원본 폴더 | `raw/news_selected/`(고른 기사)를 판에 넣는다 |
+
+- **agent는 ingestion-worker에 연결돼 있지 않다**(주소·키 설정 없음). 네이버 키와 원본 폴더는 ingestion-worker에만 있다.
+- 고른 기사의 기사 ID는 기사 주소 키다. 적재 뒤 판의 기사 ID와 같다.
+
+## 3. 흐름
+
+### 3.1 stella 카드 구성
+
+1. 카드 구성 Agent가 판의 뉴스를 찾는다(`search_news`, 지금 그대로).
+2. 판에 없거나 사건과 맞는 기사가 부족하면 `search_news_live`(관련도순)로 네이버를 찾는다(L1: 두 도구를 열어 두고 Agent가 판단).
+   - 기준 시점 이후 기사는 서버가 뺀다(D6).
+3. Agent는 고른 기사를 뉴스 카드로 결과에 싣는다. 네이버에서 찾은 기사는 `source: "live"`와 네이버 원본 항목(`item`)을 함께 싣는다(D2).
+4. research가 결과를 저장할 때 네이버 기사를 **고르기로 저장**하고, 저장 결과의 발행일로 기준 시점을 다시 확인한다(D2·D3).
+5. 캔버스에 뉴스 카드(`docId: news:{기사 ID}`)가 놓인다. 판에 아직 없으면 고른 원본으로 열리고 "적재 전"으로 표시된다(D7).
+
+### 3.2 요약·애널리스트 Agent
+
+1. Agent는 지금처럼 retrieval `get_news_articles`로 기사를 읽는다.
+2. 판에 없는 기사는 retrieval이 **고른 기사 읽기 경로**로 한 번 더 찾는다(D4·D5). 기준 시점은 같은 범위 헤더로 거른다.
+3. 찾으면 판 기사와 같은 모양으로 돌려주고 `pending: true`를 붙인다. Agent는 **바로 근거로 쓴다**(L2).
+4. 거기에도 없거나 기준 시점 뒤면 `missing` → 지금처럼 `NEWS_NOT_FOUND`로 건너뛴다.
+
+### 3.3 새벽 적재
+
+- 지금 그대로다. `raw/news_selected/`의 원본이 판에 들어간다(`docs/ai/news-market-loading.md` 8장).
+- 기사 ID가 같아 캔버스 카드는 그대로이고, 그 뒤로는 판에서 읽힌다(retrieval이 고른 기사 읽기 경로까지 가지 않음).
+
+## 4. 결정
+
+### 4.1 정한 것 (owner, 2026-12-10)
+
+| # | 정할 것 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| L1 | 언제 네이버를 부르나 | **두 도구를 열어 두고 Agent가 판단** — 판 먼저, 없거나 부족하면 네이버(지침). 조건부 폴백이 아닌 정식 근거 출처로 두고, 기준 시점은 어느 쪽이든 서버가 강제한다 | 판 0건일 때만 코드가 자동 호출: 관련성 낮은 판 기사 1건에 막혀 네이버를 못 부름 |
+| L2 | 적재 전 기사를 근거로 쓰나 | **고르자마자 쓰고, 새벽 적재 때 판에 포함** | 적재 뒤부터: stella로 놓은 카드를 바로 요약하면 빠짐 · 고르면 뉴스만 바로 다시 적재: 몇 분 대기 · research가 payload에 본문을 실음: research가 뉴스 본문을 다루고 payload가 커짐 |
+| L3 | 호출량·시간 | 질문당 네이버 검색 1~2회, 고르기 최대 3건(뉴스 카드 상한과 같게). 카드 구성 시간 상한(300초) 안 | 상한 없음: 네이버 일일 호출량·작업 시간 위험 |
+
+### 4.2 정할 것 [제안]
+
+| # | 정할 것 | 추천과 이유 | 다른 안 |
+|---|---|---|---|
+| D1 | Agent가 네이버·고른 기사에 닿는 길 | **(b) retrieval MCP 도구가 ingestion-worker 내부 경로를 대신 부른다.** 기준 시점이 이미 범위 헤더(`X-Scope-As-Of-Date`)로 강제되고, Agent는 지금처럼 retrieval만 본다(agent에 ingestion-worker 주소·키를 새로 두지 않음). retrieval은 검색·읽기만 하고 저장하지 않는다(읽기 전용 유지) | (a) agent가 ingestion-worker를 직접 부름: 기준 시점을 도구 인자로 넘기게 되고(LLM이 범위를 정하는 구조), 연결 설정이 하나 더 생김 |
+| D2 | 누가 고르기(저장)를 하나 | **research가 카드 구성 결과를 저장할 때.** Agent 결과의 뉴스 카드에 `source: "live"`와 `item`(네이버 원본)을 싣고, research가 사용자 고르기와 같은 경로(`NewsLiveClient.pin`)로 저장한다. 쓰기는 backend 경로에만 있고, item 칸 타입·주소·목록 언론사 검사가 사용자 고르기와 같다. 로그에는 실행을 요청한 사용자와 카드 구성 실행 번호를 남긴다 | Agent 도구가 바로 저장: retrieval이나 agent에 쓰기 권한이 생기고, 결과가 버려져도(검증 실패) 원본이 남음 |
+| D3 | 네이버 기사의 기준 시점 재확인 | **고르기 응답에 서버가 계산한 발행일(`publishedDate`)을 더하고, research는 그 값으로 ≤ 기준 시점을 본다.** 넘으면 그 카드만 뺀다(저장된 원본은 다음 적재에 들어가도 해가 없음) | Agent가 보낸 발행일을 믿음: 기준 시점을 서버가 보장하지 못함(루트 `AGENTS.md` 4장) |
+| D4 | 고른 기사 읽기 경로 | **job-shell `POST /internal/v1/news/pins/lookup` `{ articleIds, asOfDate? }` → `{ articles, missing }`.** 모양은 retrieval `get_news_articles`와 같다. 발행일·본문은 **적재와 같은 함수**(`parsers.news.selected_item` + 원문 페이지)로 만든다(적재 전후로 발행일이 달라지지 않게). `asOfDate`를 주면 발행일 > 기준 시점은 `missing` | 기사 하나씩 `GET`: 요약은 여러 기사를 한 번에 읽어 호출이 늘어남 |
+| D5 | 요약·애널리스트가 적재 전 기사를 읽는 길 | **retrieval `get_news_articles`가 판의 `missing`만 D4로 한 번 더 찾는다.** 결과에 `pending: true`. Agent 코드는 거의 그대로다. 범위는 넓어지지 않는다(요청한 기사 ID만, 같은 기준 시점). "필터가 비면 전체로 되돌아가는 폴백"(루트 `AGENTS.md` 4장)과 다르다는 점을 결정 기록에 남긴다 | Agent가 `missing`을 보고 별도 도구를 부름: 요약·애널리스트 둘 다 고쳐야 하고 빠뜨리기 쉬움 |
+| D6 | 카드 구성 네이버 검색 도구 | **retrieval MCP `search_news_live(corp_code, query, sort="sim")`.** 내부적으로 `live-search`를 `asOfDate`(범위 헤더)와 함께 부른다(#733). 결과는 카드 모양 + `item`. 한 작업의 호출 수는 retrieval이 센다(L3) | 카드 구성 Agent 안에서만 네이버를 부름: D1(a)와 같은 문제 |
+| D7 | 적재 전 기사 열기(화면) | **research `GET /api/v1/documents/news:{id}`가 판에 없으면 D4(기준 시점 없이)로 찾아 `pending: true`로 준다.** 화면은 카드에 "적재 전"을 표시한다. 고른 적 없는 기사는 지금처럼 `404 C002` | 적재 전에는 열지 않음: stella가 놓은 카드가 열리지 않아 사용자가 확인할 수 없음 |
+| D8 | 같은 기사를 여러 사람·여러 번 고름 | **지금 그대로.** 같은 원본을 덮어쓰고 같은 기사 ID다(#693 N5) | — |
+
+## 5. 계약 초안
+
+### 5.1 카드 구성 결과의 네이버 기사 카드 (agent → research)
+
+```json
+{ "kind": "news", "articleId": "news:2226f8ed482eee86", "source": "live",
+  "item": { "title": "…", "originallink": "https://…", "link": "https://n.news.naver.com/…", "pubDate": "Tue, 22 Apr 2025 09:00:00 +0900", "description": "…" },
+  "reason": "…" }
+```
+
+- 판의 기사는 지금처럼 `source` 없이 `articleId`·`publishedDate`만 싣는다(#611).
+- research는 `source: "live"`면 `item`으로 고르기를 하고(D2), 응답의 `articleId`·`publishedDate`로 카드를 만든다(D3). Agent가 보낸 `articleId`와 다르면 응답 값을 쓴다.
+
+### 5.2 고르기 응답에 발행일 (job-shell `POST /internal/v1/news/pins`)
+
+- 지금: `200 { articleId, selectedFile, page }`
+- 추가: `publishedDate`(`YYYY-MM-DD`, KST, 적재와 같은 규칙. 알 수 없으면 `null` → research는 그 카드를 뺀다)
+
+### 5.3 고른 기사 읽기 (job-shell `POST /internal/v1/news/pins/lookup`)
+
+```json
+// 요청
+{ "articleIds": ["2226f8ed482eee86"], "asOfDate": "2025-06-30" }
+// 응답 200
+{ "articles": [ { "article_id": "2226f8ed482eee86", "title": "…", "publisher": "…", "published_date": "2025-04-22",
+                  "url": "https://…", "description": "…", "body_text": "…", "corp_codes": ["00159023"],
+                  "cite": "[news:2226f8ed482eee86]", "requested_ids": ["2226f8ed482eee86"] } ],
+  "missing": [] }
+```
+
+- 칸 이름은 retrieval `get_news_articles`(snake_case)와 같다. retrieval이 그대로 섞어 돌려줄 수 있게 한다.
+- `body_text`는 원문 페이지를 받았으면 본문, 못 받았으면 `null`(요약은 제목·요약으로 쓴다).
+- 고른 적 없는 ID·기준 시점 뒤 기사는 `missing`.
+
+### 5.4 retrieval 도구 (ai)
+
+- `search_news_live(corp_code, query, sort="sim", limit=10)` → `{ articles: [ { article_id, title, publisher, published_date, url, description, cite, item } ] }`. 범위 헤더의 기준 시점으로 `live-search`를 부른다.
+- `get_news_articles`: 판의 `missing`을 D4로 한 번 더 찾고, 찾은 기사에 `pending: true`.
+
+### 5.5 화면 (research → frontend)
+
+- `GET /api/v1/documents/news:{id}`: 판에 없고 고른 원본이 있으면 지금 `Doc` 모양 + `pending: true`.
+
+## 6. 담당과 하위 이슈 (안)
+
+| 영역 | 할 일 |
+|---|---|
+| backend (job-shell) | 고르기 응답에 `publishedDate`(5.2), 고른 기사 읽기 경로(5.3) |
+| backend (research) | 카드 구성 결과의 네이버 기사 카드 고르기·기준 시점 재확인(5.1, D2·D3), 적재 전 기사 열기(5.5, D7) |
+| ai (retrieval) | `search_news_live` 도구, `get_news_articles`의 적재 전 기사 찾기(5.4, D5·D6) |
+| ai (카드 구성 Agent) | 두 도구를 쓰는 지침(L1), 결과 카드에 `source`·`item`(5.1) |
+| ai (적재) | 고른 기사 읽기 경로가 쓸 발행일·본문 함수가 적재와 같은지(D4) |
+| frontend | 뉴스 카드 "적재 전" 표시, 열기 화면(5.5) |
+
+순서: backend(5.2·5.3) → ai(retrieval 5.4) → ai(카드 구성)·backend(research 5.1·5.5) → frontend.
+
+## 7. 열린 질문 (ai 팀과)
+
+1. D1·D6: retrieval이 ingestion-worker를 부르는 것(읽기만)에 동의하는지. retrieval의 호출 상한(L3)을 어디서 셀지.
+2. 카드 구성 지침: 사용자가 "뉴스"를 명시하면 공시가 있어도 뉴스를 최소 1장 찾을지. 사건 낱말을 바꿔 가며 찾을지.
+3. 관련도순 결과의 무관한 옛 기사를 거르는 기준(제목·요약에 회사명과 사건 낱말이 함께 있을 때만 등).
+4. D4: 적재의 발행일·본문 규칙(원문 페이지 시각 → 네이버 시각, KST 날짜)을 고른 기사 읽기 경로에서 같은 함수로 쓸 수 있는지.
+5. 시드(#732)와 고른 기사가 같은 기사일 때 ID가 합쳐지는지(주소 없는 시드는 임시 ID → 별칭).
