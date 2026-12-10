@@ -13,6 +13,7 @@ const props = defineProps<{ session: ReportSession | null; sessions: ReportSessi
 const emit = defineEmits<{ open: [reportId: string]; card: [cardId: string] }>();
 
 const tab = ref(0);
+const listOpen = ref(true);  // 목록 접기(좁은 화면에서는 본문 위에 뜨는 서랍, analysis.css .alist)
 watch(() => props.session?.reportId, () => { tab.value = 0; });
 const run = computed(() => props.session?.runs[tab.value] ?? null);
 const doc = computed(() => run.value?.doc ?? null);
@@ -31,8 +32,9 @@ function goTo(blockId: string) {
 
 <template>
   <div class="aview rview">
-    <aside class="alist" aria-label="보고서 목록">
-      <div class="alh"><b>보고서 <small>{{ sessions.length }}</small></b></div>
+    <aside v-if="listOpen" class="alist" aria-label="보고서 목록">
+      <div class="alh"><b>보고서 <small>{{ sessions.length }}</small></b>
+        <button class="pclose" data-tip="목록 접기" aria-label="목록 접기" @click="listOpen = false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button></div>
       <p v-if="!sessions.length" class="none">아직 만든 보고서가 없습니다.</p>
       <button v-for="s in sessions" :key="s.reportId" type="button" class="ai rrow" :aria-current="s.reportId === session?.reportId ? 'true' : undefined"
         @click="emit('open', s.reportId)">
@@ -41,8 +43,10 @@ function goTo(blockId: string) {
       </button>
       <p class="own">이 캔버스를 볼 수 있는 사람 모두가 보고서를 봅니다.</p>
     </aside>
+    <button v-else class="float fl" data-tip="목록 보기" aria-label="목록 보기" @click="listOpen = true">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
 
-    <main class="abody">
+    <main class="abody" :class="{ folded: !listOpen }">
       <p v-if="error" class="rerr" role="alert">{{ error }}</p>
       <div v-if="!session && loading" class="rep"><SkeletonBlock :lines="6" /></div>
       <div v-else-if="!session" class="aempty">

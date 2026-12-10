@@ -66,7 +66,7 @@ export function cellText(v: number | null | undefined): string {
   return typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("ko-KR", { maximumFractionDigits: 1 }) : "–";
 }
 
-const KIND_LABEL: Record<string, string> = { memo: "메모", table: "표", compare: "비교", chart: "시각화", doc: "문서", news: "뉴스",
+const KIND_LABEL: Record<string, string> = { card: "카드", memo: "메모", table: "표", compare: "비교", chart: "시각화", doc: "문서", news: "뉴스",
   dash: "대시보드", summary: "AI 요약", analyst_view: "애널리스트" };
 export const kindLabel = (kind: string): string => KIND_LABEL[kind] ?? kind;
 

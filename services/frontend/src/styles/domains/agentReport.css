@@ -206,3 +206,8 @@
   background: var(--state-chip);
   font-size: 12px;
 }
+
+/* 목록을 접으면 왼쪽 위 목록 보기 버튼(.float.fl)이 탭을 가리지 않게 비켜 둔다 */
+.rview .abody.folded .rtabs {
+  padding-left: 56px;
+}

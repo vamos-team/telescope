@@ -40,8 +40,11 @@ export function localReportDoc(bundle: BundlePreview, asOfDate: string, quarter:
     opinionsSkippedReason: null,
     aiCards: [],
     appendix: [],
-    basis: bundle.cardIds.map((id) => ({ cardId: id, kind: bundle.memoIds.includes(id) ? "memo" : "card", label: id,
-      usedInBody: id === tableCard || id === evidence[1] })),
+    basis: bundle.cardIds.map((id) => {
+      const memo = bundle.memoIds.includes(id);
+      const n = (memo ? bundle.memoIds : evidence).indexOf(id) + 1;
+      return { cardId: id, kind: memo ? "memo" : "card", label: memo ? `메모 ${n}` : `근거 카드 ${n}`, usedInBody: id === tableCard || id === evidence[1] };
+    }),
     warnings: [LOCAL_REPORT_WARNING],
   };
 }
