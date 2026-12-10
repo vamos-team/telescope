@@ -3416,3 +3416,216 @@ svg.dchart.av-chart {
   color: var(--text-tertiary, var(--text-secondary));
   text-align: center;
 }
+
+/* --- 돋보기 (#741) ---
+   카드와 구분되는 도구 창: 툴바와 같은 도구 면(--surface-elevated · --shadow-lg · --radius-xl)에
+   머리(돋보기 선 아이콘 · 카드 종류 점 · 제목)와 캔버스 바탕색으로 깐 안쪽 칸을 두고, 그 위에 카드를 크게 비춘다.
+   색은 무채색만 쓰고, 색은 카드 종류 점(카드 강조색) 하나에만 둔다. 비추는 카드는 캔버스에서 캡션색 점선(.lensed)으로 잇는다 */
+.lens {
+  --iz: 1;
+  transition: width var(--dur-base, 200ms) var(--ease-standard);
+  position: absolute;
+  z-index: 6;
+  bottom: var(--lens-b, var(--space-4));
+  width: clamp(340px, 36%, 520px);
+  max-height: min(var(--lens-max, 70%), 760px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: lens-in var(--dur-fast) var(--ease-standard);
+}
+
+.lens.at-left {
+  left: var(--lens-x, var(--space-4));
+}
+
+.lens.at-right {
+  right: var(--lens-x, var(--space-4));
+}
+
+@keyframes lens-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.lens-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-1-5) 0 var(--space-2-5);
+  border-bottom: 1px solid var(--border-default);
+}
+
+/* 아이콘: 바탕 없는 단색 선 아이콘(24 격자, 선 1.6)으로 통일한다. 창 머리의 돋보기 표시는 캡션색 */
+.lens-mark {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text-caption);
+}
+
+.lens-mark,
+.lens-btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lens-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.lens-kind {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-caption);
+}
+
+.lens-kind::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--k, var(--text-caption));
+}
+
+.lens-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.lens-title.muted {
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.lens-btn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--text-caption);
+}
+
+.lens-btn:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+
+/* 고정(핀) 켜짐: 바탕색 없이 핀을 본문색으로 채워 꽂힌 모양으로 */
+.lens-btn.on {
+  color: var(--text-primary);
+}
+
+.lens-btn.on .pin-body {
+  fill: currentColor;
+}
+
+.lens-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  background: var(--surface-canvas);
+}
+
+.lens-empty {
+  margin: 0;
+  padding: var(--space-6) var(--space-3);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--text-caption);
+}
+
+/* 비춘 카드: 캔버스 자리 · 그림자 · 손잡이 없이 안쪽 칸에 놓인 보기 전용 화면 */
+.lens-stage > .lens-node {
+  position: relative !important;
+  transform: none !important;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.lens-stage .lens-node * {
+  cursor: default !important;
+}
+
+/* 카드 안 스크롤을 풀어 창 하나로 스크롤한다. overflow: clip은 스크롤 칸을 만들지 않아 머리글이 창 위에 붙을 수 있다 */
+.lens-stage > .lens-node .card {
+  box-shadow: none;
+  overflow: clip;
+}
+
+.lens-stage .lens-node .tw {
+  max-height: none;
+  overflow: visible;
+}
+
+/* 카드 머리는 창 머리(종류 · 제목)가 대신하므로 붙이지 않고, 창에서는 눌러도 동작하지 않는 카드 버튼(원본 · 닫기 · 행 제거)은 숨긴다 */
+.lens-stage .lens-node .card > header {
+  position: static;
+}
+
+.lens-stage .lens-node .card > header button,
+.lens-stage .lens-node .rm {
+  visibility: hidden;
+}
+
+/* 표 머리글은 창을 내려도 위에 붙어 있다. 비춘 화면은 배율(--lz)만큼 커져 있으므로 창 안쪽 여백만큼 되돌릴 때 배율로 나눈다 */
+.lens-stage .lens-node thead th {
+  position: sticky;
+  top: calc(-1 * var(--space-3) / var(--lz, 1));
+  z-index: 1;
+  background: var(--card-bg);
+  box-shadow: inset 0 -1px 0 var(--border-default);
+}
+
+/* 마우스를 올린 행: 숫자를 가로로 따라 읽기 쉽게 옅은 회색 바탕(색을 더하지 않는다) */
+.lens-stage .lens-node tbody tr:hover > * {
+  background: var(--hover);
+}
+
+/* 캔버스에서 지금 비추는 카드: 고르기(브랜드색)와 겹치지 않게 캡션색 점선 */
+.vue-flow__node.lensed {
+  outline: 1.5px dashed var(--text-caption);
+  outline-offset: 5px;
+  border-radius: var(--radius-xl);
+}
+
+/* 창이 반대쪽으로 옮겨 가거나 꺼질 때: 제자리에서 옅어진 뒤 새 자리에서 떠오른다(lens-in) */
+.lens-fade-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.lens-fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lens {
+    animation: none;
+    transition: none;
+  }
+}

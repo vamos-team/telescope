@@ -1,0 +1,105 @@
+// #741 캔버스 돋보기: 배율 · 창 폭 · 창 자리 계산과 툴바 · 캔버스 연결
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { LENS_MAX_W, LENS_MAX_ZOOM, LENS_MIN_W, LENS_MIN_ZOOM, lensScale, lensSide, lensWidth } from "../cardLens";
+import { DOCK_TOOLS, dockShortcut, dockTip } from "../dockTools";
+import appSource from "../../App.vue?raw";
+import lensSource from "../CardLens.vue?raw";
+import helperSource from "../cardLens.ts?raw";
+
+const css = readFileSync(new URL("../../styles/domains/canvas.css", import.meta.url), "utf8");
+const ev = (code: string) => ({ code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, keyCode: 0, repeat: false }) as KeyboardEvent;
+const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+
+describe("배율 · 창 폭", () => {
+  it("카드를 창 안쪽 폭에 맞추되 0.6~1.6배, 0.05 단위로 내림한다", () => {
+    expect(lensScale(340, 442)).toBe(1.3);
+    expect(lensScale(340, 1000)).toBe(LENS_MAX_ZOOM);
+    expect(lensScale(1200, 400)).toBe(LENS_MIN_ZOOM);
+    expect(lensScale(0, 400)).toBe(1);
+  });
+
+  it("창 폭은 카드를 1.3배로 비출 만큼, 360px 이상 · 캔버스 절반과 640px 이하", () => {
+    expect(lensWidth(340, 1200, 26)).toBe(468);
+    expect(lensWidth(200, 1200, 26)).toBe(LENS_MIN_W);
+    expect(lensWidth(700, 2000, 26)).toBe(LENS_MAX_W);
+    expect(lensWidth(700, 1000, 26)).toBe(500);
+    expect(lensWidth(700, 500, 26)).toBe(LENS_MIN_W);  // 좁은 캔버스도 최소 폭은 지킨다
+  });
+});
+
+describe("창 자리", () => {
+  const sides = { left: box(16, 400, 416, 800), right: box(800, 400, 1200, 800) };
+  it("비추는 카드를 가리지 않으면 지금 쪽 그대로", () => {
+    expect(lensSide("left", sides, box(500, 100, 700, 300))).toBe("left");
+    expect(lensSide("right", sides, null)).toBe("right");
+  });
+  it("가리면 반대쪽으로, 양쪽 다 가리면 덜 가리는 쪽", () => {
+    expect(lensSide("left", sides, box(100, 500, 300, 700))).toBe("right");
+    expect(lensSide("left", sides, box(300, 500, 1000, 700))).toBe("left");  // 왼쪽 116 · 오른쪽 200 폭 겹침 → 왼쪽이 덜 가림
+    expect(lensSide("left", sides, box(100, 500, 900, 700))).toBe("right");  // 왼쪽 300 · 오른쪽 100
+  });
+});
+
+describe("툴바 · 단축키", () => {
+  it("돋보기는 Z, 선택 · 손 옆에 켜짐 상태(aria-pressed)로 두고 보기 전용에서도 쓴다", () => {
+    expect(dockShortcut(ev("KeyZ"), false)).toBe("lens");
+    expect(dockTip("lens")).toBe(`돋보기 (Z) · ${DOCK_TOOLS.lens.does}`);
+    const dock = appSource.slice(appSource.indexOf('<div class="dockbar">'));
+    expect(dock.indexOf("dockTip('hand')")).toBeLessThan(dock.indexOf("dockTip('lens')"));
+    expect(dock.indexOf("dockTip('lens')")).toBeLessThan(dock.indexOf('<i v-if="!cv.readOnly" class="dsep"'));
+    expect(dock).toContain(':aria-pressed="lensOn" @click="pressDock(\'lens\')"');
+    const fn = appSource.slice(appSource.indexOf("function pressDock("));
+    expect(fn.indexOf('if (t === "lens") { toggleLens(); return; }')).toBeLessThan(fn.indexOf("if (cv.readOnly) return;"));
+  });
+
+  it("기본 도구는 손(H): 처음 열 때와 페이지를 바꿀 때 모두", () => {
+    expect(appSource).toContain('const tool = ref<"select" | "hand">("hand");');
+    expect(appSource).toMatch(/watch\(\(\) => cv\.canvasId, \(id\) => \{[^\n]*tool\.value = "hand";/);
+  });
+});
+
+describe("비추기 · 고정", () => {
+  it("켠 채 누른 카드를 비추고, 고정(핀) 중에는 바꾸지 않는다", () => {
+    expect(appSource).toContain("if (lensOn.value && !lensPinned.value) lensId.value = node.id;");
+    expect(appSource).toContain('lensOn.value && lensId.value === c.id ? "lensed" : ""');
+    expect(lensSource).toContain(':aria-pressed="pinned" @click="emit(\'pin\')"');
+  });
+
+  it("캔버스의 그 카드 화면을 복제해 비추고, 바뀌면(편집 · 글쓰기 · 다시 그림) 다음 프레임에 다시 비춘다", () => {
+    expect(lensSource).toMatch(/mo\.observe\(src, \{ subtree: true, childList: true, characterData: true, attributes: true \}\);/);
+    expect(lensSource).toContain('src.addEventListener("input", schedule, true);');
+    expect(lensSource).toContain("listMo.observe(list, { childList: true });");
+    // 카드를 끌거나 고르기만 한 것(맨 바깥 style · class)은 다시 비추지 않는다
+    expect(lensSource).toMatch(/r\.target === src && r\.type === "attributes" && \(r\.attributeName === "style" \|\| r\.attributeName === "class"\)/);
+  });
+
+  it("비춘 화면은 보기 전용: 낭독기 숨김, 키보드 닿지 않음, 눌러도 아무 일 없음", () => {
+    expect(lensSource).toMatch(/class="lens-stage"[^>]*aria-hidden="true" @click\.capture\.stop\.prevent/);
+    expect(helperSource).toContain('for (const el of copy.querySelectorAll<HTMLElement>("a, button, input, textarea, select, [tabindex]")) el.tabIndex = -1;');
+    expect(helperSource).toContain('const DROP = ".vue-flow__handle, .addmemo";');
+  });
+});
+
+describe("모습", () => {
+  it("카드와 구분되는 도구 창: 툴바와 같은 도구 면 + 캔버스 바탕색 안쪽 칸", () => {
+    expect(css).toMatch(/\.lens \{[^}]*background: var\(--surface-elevated\);[^}]*box-shadow: var\(--shadow-lg\);/);
+    expect(css).toMatch(/\.lens-body \{[^}]*background: var\(--surface-canvas\);/);
+    expect(css).toMatch(/\.vue-flow__node\.lensed \{\s*outline: 1\.5px dashed var\(--text-caption\);/);
+  });
+
+  it("표: 높이 제한을 풀고, 머리글은 위에 붙고, 올린 행을 강조한다", () => {
+    expect(helperSource).toContain('card.style.removeProperty("--card-max-h")');
+    expect(css).toMatch(/\.lens-stage \.lens-node thead th \{\s*position: sticky;\s*top: calc\(-1 \* var\(--space-3\) \/ var\(--lz, 1\)\);/);
+    expect(css).toMatch(/\.lens-stage \.lens-node tbody tr:hover > \* \{\s*background: var\(--hover\);/);
+    // 돋보기 창 자체에는 브랜드(보라) 바탕을 쓰지 않는다
+    expect(css.slice(css.indexOf("/* --- 돋보기 (#741)"))).not.toMatch(/brand-primary/);
+  });
+
+  it("넘어갈 때 자연스럽게: 새 내용이 떠오르고, 반대쪽으로 옮기면 옅어진 뒤 새 자리에서 나타난다", () => {
+    expect(lensSource).toMatch(/el\?\.animate\?\.\(\[\{ opacity: 0, transform: "translateY\(6px\)" \}/);
+    expect(appSource).toMatch(/<Transition name="lens-fade">\s*<CardLens v-if="lensOn" :key="lensAt"/);
+    expect(css).toMatch(/\.lens-fade-leave-to \{\s*opacity: 0;/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.lens \{\s*animation: none;\s*transition: none;/);
+  });
+});
