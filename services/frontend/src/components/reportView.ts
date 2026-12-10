@@ -2,7 +2,7 @@
  * 보고서 화면 논리(#832, docs/ai/agent-report.md 5장). `ReportView.vue` · `ReportBlocks.vue`는 이 함수를 그리기만 한다.
  * 숫자는 agent가 채운 값(`filled`) 그대로다. 화면은 자릿수 표기만 정한다.
  */
-import type { QuoteFilled, ReportDoc, ReportOpinion, ReportRunView } from "./report";
+import type { QuoteFilled, ReportBlock, ReportDoc, ReportOpinion, ReportRunView } from "./report";
 
 export type Segment = { t: "text"; text: string } | { t: "ref"; blockId: string; label: string };
 
@@ -124,3 +124,20 @@ export function cardName(c: { cardId: string; kind: string; label: string }, tit
   if (fromCanvas && fromCanvas !== c.cardId) return fromCanvas;
   return `${kindLabel(c.kind)} 카드`;
 }
+
+export type BlockGroup = { kind: "one"; block: ReportBlock } | { kind: "calc"; blocks: ReportBlock[] };
+
+/** 이웃한 calc 블록을 한 표로 묶는다(stella처럼 계산 하나가 표 한 장). 사이에 다른 블록이 끼면 나눈다 */
+export function groupBlocks(blocks: ReportBlock[]): BlockGroup[] {
+  const out: BlockGroup[] = [];
+  for (const b of blocks) {
+    const last = out[out.length - 1];
+    if (b.type === "calc" && last?.kind === "calc") last.blocks.push(b);
+    else out.push(b.type === "calc" ? { kind: "calc", blocks: [b] } : { kind: "one", block: b });
+  }
+  return out;
+}
+
+/** 계산 값 표기. 서버 표기가 억원이면 정수 억원(조 단위 포함)으로 다시 쓰고, 그 밖(%, 배 등)은 그대로 둔다 */
+export const calcText = (value: number, display: string): string =>
+  /억원$/.test(display.trim()) && Number.isFinite(value) ? moneyText(value, "억원") : display;

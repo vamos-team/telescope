@@ -153,22 +153,25 @@
   color: var(--text-strong);
 }
 
-.rview .rcalc strong {
-  margin-right: var(--space-2);
+.rview .rcalcs .tbl td.n {
   color: var(--text-strong);
-  font-size: 20px;
+  font-weight: 600;
 }
 
-.rview .rcalc .rop {
-  color: var(--text-caption);
-  font-size: 13px;
-}
-
-.rview .rcalc ul {
-  margin: var(--space-1-5) 0 0;
-  padding-left: var(--space-4);
+.rview .rinputs {
+  margin-top: var(--space-2);
   color: var(--text-secondary);
   font-size: 13px;
+}
+
+.rview .rinputs summary {
+  cursor: pointer;
+  color: var(--text-caption);
+}
+
+.rview .rinputs ul {
+  margin: var(--space-1-5) 0 0;
+  padding-left: var(--space-4);
 }
 
 .rview .rboxes {

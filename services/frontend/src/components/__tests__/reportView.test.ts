@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, listLabel, moneyText, opinionMessage, quoteSource, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionMessage, quoteSource, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import viewSource from "../ReportView.vue?raw";
 import blocksSource from "../ReportBlocks.vue?raw";
@@ -129,7 +129,7 @@ describe("components", () => {
   });
 
   it("quote paints only the matched phrase", () => {
-    expect(blocksSource).toMatch(/<mark[^>]*>\{\{ quote\(b\)\.match \}\}<\/mark>/);
+    expect(blocksSource).toMatch(/<mark[^>]*>\{\{ quote\(g\.block\)\.match \}\}<\/mark>/);
   });
 });
 
@@ -160,7 +160,29 @@ describe("money and source text", () => {
   });
 
   it("blocks_pass_unit_and_use_quoteSource", () => {
-    expect(blocksSource).toMatch(/cellText\(v, table\(b\)\.unit\)/);
+    expect(blocksSource).toMatch(/cellText\(v, table\(g\.block\)\.unit\)/);
     expect(blocksSource).toMatch(/quoteSource\(/);
+  });
+});
+
+describe("calc groups", () => {
+  const blk = (id: string, type: string) => ({ id, type }) as never;
+  it("neighbor_calcs_merge_into_one_group", () => {
+    const g = groupBlocks([blk("c1", "calc"), blk("c2", "calc"), blk("c3", "calc"), blk("q1", "quote")]);
+    expect(g.map((x) => x.kind)).toEqual(["calc", "one"]);
+    expect(g[0].kind === "calc" && g[0].blocks.map((b) => b.id)).toEqual(["c1", "c2", "c3"]);
+  });
+  it("text_between_calcs_splits_groups", () => {
+    expect(groupBlocks([blk("c1", "calc"), blk("t", "text"), blk("c2", "calc")]).map((x) => x.kind)).toEqual(["calc", "one", "calc"]);
+    expect(groupBlocks([])).toEqual([]);
+  });
+  it("calc_value_in_eok_uses_money_text", () => {
+    expect(calcText(-7501.9, "-7,501.9억원")).toBe("-7,502억원");
+    expect(calcText(10732.2, "1조 732.2억원")).toBe("1조 732억원");
+    expect(calcText(-4.7, "-4.7%")).toBe("-4.7%");
+  });
+  it("blocks_draw_calc_group_table_with_folded_inputs", () => {
+    expect(blocksSource).toMatch(/groupBlocks\(/);
+    expect(blocksSource).toMatch(/<details/);
   });
 });
