@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     # 로컬 개발·테스트 전용: 설정하면 S3 대신 이 폴더 안의 파일을 duckdbPath(상대 경로)로 연다.
     duckdb_local_root: str | None = None
 
+    # ingestion-worker 내부 경로 주소(예: http://ingestion-worker:8000). 네이버 뉴스 실시간 검색(search_news_live, #756)에 쓴다.
+    # research의 INGEST_SERVICE_BASE_URL과 같은 값이다. 키는 INTERNAL_API_KEY를 그대로 보낸다(같은 비밀값).
+    # 비우면 search_news_live는 NEWS_LIVE_UNAVAILABLE 오류다.
+    ingest_service_base_url: str | None = None
+    ingest_timeout_seconds: float = Field(default=15.0, gt=0)
+
     model_server_url: str = "http://model-server:8000"
     model_server_timeout_seconds: float = Field(default=30.0, gt=0)
 

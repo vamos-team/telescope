@@ -65,10 +65,40 @@ class NewsLiveClientHttpTest {
         server.expect(requestTo(BASE + "/internal/v1/news/pins"))
                 .andExpect(content().json("{\"corpCode\":\"00159023\",\"query\":\"요금\",\"item\":{\"originallink\":\"https://n/1\"}}",
                         JsonCompareMode.STRICT))
-                .andRespond(withSuccess("{\"articleId\":\"0123456789abcdef\",\"selectedFile\":\"news_selected/x.json\",\"page\":\"saved\"}",
-                        MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"articleId\":\"0123456789abcdef\",\"selectedFile\":\"news_selected/x.json\",\"page\":\"saved\","
+                        + "\"publishedDate\":\"2025-04-22\"}", MediaType.APPLICATION_JSON));
 
-        assertThat(client.pin("00159023", "요금", Map.of("originallink", "https://n/1"))).isEqualTo("0123456789abcdef");
+        // 서버가 계산한 발행일을 함께 받는다(#758)
+        assertThat(client.pin("00159023", "요금", Map.of("originallink", "https://n/1")))
+                .isEqualTo(new NewsPinned("0123456789abcdef", java.time.LocalDate.of(2025, 4, 22)));
+    }
+
+    @Test
+    void 고른_기사_읽기는_기사_ID와_기준_시점을_보내고_snake_case_기사를_받는다() {
+        server.expect(requestTo(BASE + "/internal/v1/news/pins/lookup"))
+                .andExpect(content().json("{\"articleIds\":[\"0123456789abcdef\",\"ffffffffffffffff\"],\"asOfDate\":\"2025-06-30\"}",
+                        JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"articles":[{"article_id":"0123456789abcdef","title":"기사","publisher":"전자신문","published_date":"2025-04-22",
+                          "url":"https://n/1","description":"요약","body_text":null,"corp_codes":["00159023"],
+                          "cite":"[news:0123456789abcdef]","requested_ids":["0123456789abcdef"]}],
+                         "missing":["ffffffffffffffff"]}""", MediaType.APPLICATION_JSON));
+
+        NewsPinnedLookup got = client.lookup(List.of("0123456789abcdef", "ffffffffffffffff"), java.time.LocalDate.of(2025, 6, 30));
+
+        assertThat(got.missing()).containsExactly("ffffffffffffffff");
+        assertThat(got.articles()).singleElement().satisfies(a -> {
+            assertThat(a.articleId()).isEqualTo("0123456789abcdef");
+            assertThat(a.publishedDate()).isEqualTo(java.time.LocalDate.of(2025, 4, 22));
+            assertThat(a.bodyText()).isNull();
+            assertThat(a.corpCodes()).containsExactly("00159023");
+        });
+        server.verify();
+        server.reset();
+
+        server.expect(requestTo(BASE + "/internal/v1/news/pins/lookup")).andRespond(withStatus(HttpStatus.NOT_IMPLEMENTED));
+        assertThatThrownBy(() -> client.lookup(List.of("0123456789abcdef"), null))
+                .extracting("kind").isEqualTo(NewsLiveException.Kind.UNAVAILABLE);
     }
 
     @Test

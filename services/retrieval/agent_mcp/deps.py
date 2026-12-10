@@ -28,6 +28,7 @@ from errors import InvalidScope
 from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersion, OpenVersion
 from stores.files.prepared import PreparedStore
+from stores.ingest import IngestClient
 
 logger = logging.getLogger(__name__)
 
@@ -161,3 +162,7 @@ def document_store(request: Request = CurrentRequest()) -> DocumentStore:
 
 def prepared_store(request: Request = CurrentRequest()) -> PreparedStore:
     return request.state.prepared
+
+
+def ingest_client(request: Request = CurrentRequest()) -> IngestClient:
+    return request.state.ingest

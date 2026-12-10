@@ -111,7 +111,7 @@ public class NewsLiveService {
         }
         requireRate("pin:" + userId, PIN_PER_MINUTE);
         try {
-            String articleId = client.pin(corp, query, request.item());
+            String articleId = client.pin(corp, query, request.item()).articleId();
             // 누가 어떤 기사를 골랐는지는 지금 로그로만 남긴다(document.md 12장 N5)
             log.info("기사를 골랐다: userId={}, company={}, articleId={}", userId, request.company(), articleId);
             return new NewsPinResponse("news:" + articleId, PIN_NOTE);

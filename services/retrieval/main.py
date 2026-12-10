@@ -17,6 +17,7 @@ from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersionStore
 from stores.embedder import QueryEmbedder
 from stores.files.prepared import PreparedStore
+from stores.ingest import IngestClient
 from tracing import install_tracing
 
 
@@ -32,6 +33,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "documents": DocumentStore(resolved),
                 "embedder": QueryEmbedder(resolved.model_server_url, resolved.model_server_timeout_seconds),
                 "prepared": PreparedStore(resolved),
+                "ingest": IngestClient(resolved.ingest_service_base_url, resolved.internal_api_key,
+                                       resolved.ingest_timeout_seconds),
             }
         versions.close()
 
