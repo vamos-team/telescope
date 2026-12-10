@@ -39,7 +39,7 @@ public class ReportResultHandler implements JobResultHandler {
 
     /** 참고 의견 한 건에 남기는 칸(ai-contract 2.21 예시). 이 밖의 칸(목표가 금액·예상 상승률 등)은 지운다. */
     static final List<String> OPINION_FIELDS = List.of("company", "status", "opinion", "targetDirection", "agenda",
-            "model", "message");
+            "model", "message", "currentPrice", "evidenceTypes", "missingInputs");
 
     /** {@code cardId}가 묶음 안이어야 하는 목록 칸. */
     private static final List<String> CARD_LISTS = List.of("appendix", "basis", "aiCards");
