@@ -159,9 +159,11 @@ describe("선택 창과 하단 바", () => {
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-row"'));
     expect(layer).toContain('<SelectionChips v-if="showPicked"');
     expect(appSource).toContain("const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);");
-    expect(chipsSource).toContain('@click="emit(\'unpick\', it.id)">✕</button>');
+    expect(chipsSource).toMatch(/@click="emit\('unpick', it\.id\)">\s*<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" \/><\/svg><\/button>/);
     expect(chipsSource).toContain(':aria-label="`선택한 카드 ${items.length}장`"');
     const rules = css("domains/canvas.css");
+    // 칩 정리(#738): 종류는 카드 색 점 + 캡션 글자, 제목은 미디엄, 그림자 없음
+    expect(rules).toMatch(/\.selchips \.lend \.tag::before \{[^}]*background: var\(--k, var\(--text-caption\)\);/);
     expect(rules).toMatch(/\.selchips \.slist \{\s*display: flex;[^}]*overflow-x: auto;/);
     expect(rules).not.toMatch(/\.selbar/);
   });
