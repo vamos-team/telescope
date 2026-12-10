@@ -10,9 +10,9 @@
 | D1·D6 retrieval MCP `search_news_live` | #756 · PR #764 | 머지(배포 설정 `INGEST_SERVICE_BASE_URL` 포함) |
 | D7 적재 전 기사 열기 | #760 · PR #768 | 리뷰 |
 | D5 retrieval `get_news_articles` 이어 찾기 | #753(남은 부분) | 진행 전 |
-| L1·L3·D2 카드 구성 Agent가 네이버 도구를 쓰고 결과 카드에 `source`·`item` | 하위 이슈(ai) | 진행 전 |
+| L1·L3·D2 카드 구성 Agent가 네이버 도구를 쓰고 결과 카드에 `source`·`item` | #765 | 진행 전 |
 | D2·D3 research 카드 구성 결과 고르기·기준 시점 재확인 | #759 | 카드 구성 Agent 결과 모양 대기 |
-| 뉴스 카드 "적재 전" 표시 | 하위 이슈(frontend) | 진행 전 |
+| 뉴스 카드 "적재 전" 표시 | #771 | 진행 전 |
 
 ## 1. 배경
 
