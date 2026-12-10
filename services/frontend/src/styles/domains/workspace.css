@@ -296,10 +296,11 @@
   gap: var(--space-2-5);
 }
 
+/* 하단 바 stella 별(#740: 48 → 44px로 살짝 줄임) */
 .ai-star {
   position: relative;
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -329,8 +330,8 @@
 
 /* 바탕 없이 윤곽선을 입힌 그림만 두고(assets/ai/stella.png), 옅은 그림자로 캔버스에서 띄운다 */
 .ai-star img {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   object-fit: contain;
   pointer-events: none;
   filter: drop-shadow(0 2px 4px rgb(0 27 55 / 0.14));
@@ -360,6 +361,81 @@
 :root[data-input="kbd"] .adder.spanel .cin:focus-within {
   outline: 2px solid var(--focus-ring-soft);
   outline-offset: 1px;
+}
+
+/* --- stella 말 걸기 (#740) ---
+   별 위에 뜨는 작은 말풍선. stella 말풍선(.stella-say)과 같은 면 · 선 · 그림자 · 반경에, 꼬리는 별 가운데를 가리킨다.
+   늘 한 줄, 본문색 13px 미디엄. 누르면 stella 입력창이 열린다 */
+.star-wrap {
+  position: relative;
+  display: grid;
+}
+
+.star-chat {
+  position: absolute;
+  right: -4px;
+  bottom: calc(100% + 12px);
+  width: max-content;
+  white-space: nowrap;  /* 문구는 모두 한 줄 길이로 맞춰 두었다. 꺾이면 "찾아 / 드려요"처럼 어색하다 */
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  background: var(--wts-sidebar-surface);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  color: var(--text-primary);
+  cursor: pointer;
+  pointer-events: auto;
+  transform-origin: calc(100% - 26px) 100%;
+}
+
+/* 꼬리: 말풍선과 같은 면 · 선의 작은 마름모 반쪽이 별 가운데(오른쪽에서 22 + 4px)를 가리킨다 */
+.star-chat::after {
+  content: "";
+  position: absolute;
+  right: 21px;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border-right: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-default);
+  border-bottom-right-radius: 2px;
+  transform: rotate(45deg);
+}
+
+.star-chat:hover {
+  border-color: var(--border-strong);
+}
+
+/* 문구가 바뀔 때: 별 쪽에서 살짝 떠오르며 나타나고, 옅어지며 사라진다 */
+.star-chat-enter-active {
+  transition: opacity var(--dur-base) var(--ease-standard), transform var(--dur-base) var(--ease-standard);
+}
+
+.star-chat-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.star-chat-enter-from {
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
+}
+
+.star-chat-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .star-chat-enter-active {
+    transition: opacity var(--dur-fast) linear;
+  }
+
+  .star-chat-enter-from {
+    transform: none;
+  }
 }
 
 /* 카드 배치 중이면 별이 숨쉬듯 커졌다 작아진다 */
