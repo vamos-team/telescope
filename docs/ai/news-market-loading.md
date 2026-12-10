@@ -164,6 +164,14 @@ JSON-LD를 읽은 뒤, 본문은 `itemprop="articleBody"`가 있으면 그것, �
     적재는 이 값을 원문 페이지보다 먼저 쓴다. 고를 때 원문 페이지를 못 받고 새벽 적재 때 받아도 발행일이 바뀌지 않아, 적재 전후로
     기준 시점 판단이 같다(#735 L2). 같은 기사를 다시 골라도 처음 정한 시각을 그대로 둔다.
   - 돌려주는 값: `articleId`, `selectedFile`, `page`(원문 페이지 결과), `publishedDate`(KST 날짜, 알 수 없으면 `null`).
+- `thumbnails(urls, raw_dir, ...)`: 실시간 검색 결과 카드에 보일 썸네일을 원문 페이지에서 찾아 `{주소: 썸네일 주소|null}`로 돌려준다(#820). `search`는 네이버 응답에 썸네일이 없어 카드에 넣지 못하므로, 화면이 검색 뒤 따로 부른다(검색 응답을 늦추지 않으려고 분리).
+  - 썸네일 값은 `og:image` → `twitter:image` → JSON-LD `image` 순으로 고르며(적재·고른 기사 읽기와 같은 `parse.page_fields`), 없으면 `null`이다.
+  - 목록 언론사(`publisher_for_url`) 기사만 받는다. 목록 밖 주소는 받지 않고 `null`.
+  - robots.txt를 지킨다. 불허거나 확인 불가(`_allowed`가 `False`·`None`)면 받지 않고 `null`.
+  - **이미 받아 둔 원문 페이지(`news_page/`)가 있으면 네트워크 없이 그 파일에서 읽는다.** 없을 때만 새로 받되, 고르기(`pin`)와 달리 raw에 저장하지 않는다(검색 결과는 아직 고른 기사가 아니다).
+  - 메모리 캐시(`{주소: 썸네일|null}`, 프로세스 안에서만)를 둬 같은 주소를 되풀이해 받지 않는다.
+  - 동시 처리·전체 제한 시간을 둔다. 제한 시간을 넘긴 주소는 `null`(카드가 썸네일만 비고 뜬다).
+  - 기본값(결정, 실측 전 임시): 동시 `THUMBNAIL_WORKERS=8`, 제한 시간 `THUMBNAIL_DEADLINE_SECONDS=10s`, 캐시 `THUMBNAIL_CACHE_MAX=500`개·`THUMBNAIL_CACHE_TTL_SECONDS=600s`. 대안으로 (a) 캐시 없이 매번 받기 — 같은 검색 반복 시 원문 서버에 부담, (b) 검색 때 함께 받기 — 검색 응답이 느려짐을 버렸다. 전환·부하 측정 뒤 값을 조정한다.
 - `loaders.news.selected_articles(raw_dir, article_ids, as_of)`: 판에 아직 없는 고른 기사를 원본에서 읽는다. 적재와 같은 함수로
   발행일·본문을 만들고, 모양은 retrieval `get_news_articles`와 같다. 여기에 화면 기사 열기용 썸네일 `image_url`(원문 페이지의
   `og:image` → `twitter:image` → JSON-LD `image` 순, 적재 열과 같은 값. 못 받았거나 이미지가 없으면 `null`)을 더한다(#777). 고른 원본이 없거나 기사 ID 모양이 아니거나 발행일 > `as_of`면
