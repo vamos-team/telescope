@@ -13,6 +13,7 @@ import { replayEvents, toLocalCard } from "../../sync/snapshot";
 import { toSummaryRun } from "../../sync/summary";
 import type { Card, Link, SummaryCard, TableCard } from "../../stores/canvas";
 import nodeSource from "../nodes/SummaryNode.vue?raw";
+import chipsSource from "../nodes/SummaryCiteChips.vue?raw";
 import aiMarkSource from "../nodes/AiMark.vue?raw";
 import configSource from "../../sync/config.ts?raw";
 import appSource from "../../App.vue?raw";
@@ -398,7 +399,7 @@ describe("AI 해석(#713, 결과 v3)", () => {
   });
 
   it("글에서 근거 ID를 지우고, 칩은 근거 카드마다 하나에 모은다", () => {
-    const list: SummaryCite[] = [...cites, { cite: "[a#r2]", cardId: "a" }];
+    const list: SummaryCite[] = [...cites, { cite: "[a#r2]", cardId: "a", label: "SKT 영업이익", source: "공시" }];
     const v = insightView({ key: "in1", text: "감가상각비가 줄었다 [a#r1] [a#r2]. 이익은 [연결] 기준으로 늘었다 [b#f1].", cites: ["[a#r1]", "[a#r2]", "[b#f1]"] }, list);
     expect(v.parts.map((p) => p.text).join("")).toBe("감가상각비가 줄었다. 이익은 [연결] 기준으로 늘었다.");
     expect(v.chips.map((g) => g.map((c) => c.cite))).toEqual([["[a#r1]", "[a#r2]"], ["[b#f1]"]]);
@@ -487,9 +488,24 @@ describe("요약 본문의 문단 머리와 글머리표(#775)", () => {
 });
 
 describe("근거 알약(#713)", () => {
-  it("근거 카드마다 하나로 묶고 같은 근거 ID는 한 번만 센다", () => {
-    const a = { cite: "[a1]", cardId: "a" }, a2 = { cite: "[a2]", cardId: "a" }, x = { cite: "[x]" };
-    expect(citeGroups([a, x, a2, a])).toEqual([[a, a2], [x]]);
+  const kt = (cite: string, cardId: string, source = "공시") => ({ cite, cardId, source, label: `KT ${cite}` });
+
+  it("짧은 이름이 같으면 카드가 달라도 알약 하나로 합치고, 같은 근거 ID는 한 번만 센다", () => {
+    const a = kt("[a1]", "table"), d = kt("[d1]", "dash"), ir = kt("[doc:1]", "doc", "IR"), skt = { ...kt("[s]", "s"), label: "SKT 매출" };
+    expect(citeGroups([a, ir, d, skt, a])).toEqual([[a, d], [ir], [skt]]);
+  });
+
+  it("합친 알약은 카드를 번갈아 놓아, 누를 때마다 다음 카드로 가고 모든 근거에 닿는다", () => {
+    const [a1, a2, d1, d2] = [kt("[a1]", "table"), kt("[a2]", "table"), kt("[d1]", "dash"), kt("[d2]", "dash")];
+    const [g] = citeGroups([a1, a2, d1, d2]);
+    expect(g).toEqual([a1, d1, a2, d2]);
+    let i = -1;
+    expect([0, 1, 2, 3, 4].map(() => g[(i = nextCite(g, () => true, i))].cardId)).toEqual(["table", "dash", "table", "dash", "table"]);
+  });
+
+  it("툴팁 · 접근 이름은 모인 근거를 모두 읽는다", () => {
+    expect(chipsSource).toContain("`근거 ${g.length}개: ${g.map(full).join(\", \")}");
+    expect(chipsSource).toContain(':aria-label="`${name(g)} (${tip(g)})`"');
   });
 
   it("본문 알약 이름은 회사와 출처, 없으면 근거 이름", () => {

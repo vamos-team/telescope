@@ -203,11 +203,18 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
   });
 }
 
-/** 근거를 나온 카드마다 묶는다(알약 하나). 카드가 없는 근거는 하나씩이고, 같은 근거 ID는 한 번만 센다. */
+/**
+ * 근거를 알약 하나씩으로 묶는다: 짧은 이름(shortCiteName, "KT 공시")이 같으면 다른 카드의 근거여도 한 알약이다.
+ * 같은 근거 ID는 한 번만 센다. 누를 때마다 다음 근거로 가므로, 카드를 번갈아 놓아 두 번째 누름에 바로 다른 카드로 간다.
+ */
 export function citeGroups(cites: SummaryCite[]): SummaryCite[][] {
   const groups = new Map<string, SummaryCite[]>();
-  for (const c of new Map(cites.map((c) => [c.cite, c])).values()) groups.set(c.cardId || c.cite, [...(groups.get(c.cardId || c.cite) ?? []), c]);
-  return [...groups.values()];
+  for (const c of new Map(cites.map((c) => [c.cite, c])).values()) groups.set(shortCiteName(c), [...(groups.get(shortCiteName(c)) ?? []), c]);
+  return [...groups.values()].map((g) => {
+    const seen = new Map<string, number>();  // 카드마다 몇 번째 근거인지
+    return g.map((c) => { const n = seen.get(c.cardId || c.cite) ?? 0; seen.set(c.cardId || c.cite, n + 1); return { c, n }; })
+      .sort((a, b) => a.n - b.n).map((x) => x.c);
+  });
 }
 
 /** 본문 글머리표 끝의 짧은 알약 이름: "SKT 공시", "KT IR". 전체 근거 이름은 툴팁에 있다. */
@@ -217,7 +224,7 @@ export function shortCiteName(c: SummaryCite): string {
 
 /**
  * AI 해석 한 항목을 글과 근거 칩으로 나눈다. 글에서는 근거 ID를 지우고, 칩은 근거가 나온 카드마다 하나다
- * (같은 카드의 근거 여러 개는 칩 하나에 모아, 누를 때마다 다음 근거로 간다). 근거 목록에 없는 ID는 칩을 만들지 않는다.
+ * (짧은 이름이 같은 근거는 칩 하나에 모아, 누를 때마다 다음 근거로 간다, citeGroups). 근거 목록에 없는 ID는 칩을 만들지 않는다.
  */
 export function insightView(insight: SummaryInsight, cites: SummaryCite[]): { parts: SummaryPart[]; chips: SummaryCite[][] } {
   const known = new Map(cites.map((c) => [c.cite, c]));
