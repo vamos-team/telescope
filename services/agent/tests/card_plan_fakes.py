@@ -13,6 +13,9 @@ from card_plan.llm import Reply, ToolCall
 
 AS_OF = date(2025, 12, 31)
 ARTICLE, LATE_ARTICLE = "0123456789abcdef", "fedcba9876543210"
+LIVE_ARTICLE = "aaaaaaaaaaaaaaaa"   # 판에 없는 네이버 기사(#765)
+LIVE_ITEM = {"title": "SKT 해킹 사고", "originallink": "https://www.yna.co.kr/view/1", "link": "https://n.news.naver.com/1",
+             "pubDate": "Tue, 22 Apr 2025 09:00:00 +0900", "description": "유심 정보 유출"}
 CTX = JobContext(job_id="j", as_of_date=AS_OF, allowed_document_version_ids=frozenset({"88", "89"}),
                  data_version=DataVersionScope(id=1, duckdb_path="x", embed="m@c"),
                  allowed_document_keys={"88": "ir:00159023:2025Q3@a", "89": "ir:00190321:2025Q3@b"})
@@ -62,6 +65,14 @@ class FakeRetrieval:
                     {"article_id": LATE_ARTICLE, "title": "과징금", "publisher": "신문", "published_date": "2026-01-05",
                      "url": None, "description": None, "image_url": None, "matched": 1, "cite": ""}]
             return {"data_version_id": 1, "articles": arts}
+        if tool == "search_news_live":
+            def live(article_id, day, item=LIVE_ITEM):
+                return {"article_id": article_id, "title": f"기사 {article_id[:4]}", "publisher": "연합뉴스",
+                        "published_date": day, "url": "https://www.yna.co.kr/view/1", "description": "유심 유출",
+                        "cite": f"[news:{article_id}]", "item": item}
+            # 판에도 있는 기사(ARTICLE), 원본이 빈 기사는 장부에 남지 않거나 판 기사로 처리된다
+            return {"articles": [live(LIVE_ARTICLE, "2025-04-22"), live(ARTICLE, "2025-05-02"),
+                                 live("bbbbbbbbbbbbbbbb", "2025-04-23", item={})]}
         return {}
 
 

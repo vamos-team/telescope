@@ -12,7 +12,8 @@ ENV = {"RETRIEVAL_SERVICE_BASE_URL": "http://retrieval:8000", "INTERNAL_API_KEY"
 
 @pytest.fixture
 def env(monkeypatch):
-    for k in ("CARD_PLAN_LLM_MODEL", "ANALYSIS_LLM_MODEL", "PREDICTION_LLM_MODEL", "CARD_PLAN_LLM_TIMEOUT_SECONDS"):
+    for k in ("CARD_PLAN_LLM_MODEL", "ANALYSIS_LLM_MODEL", "PREDICTION_LLM_MODEL", "CARD_PLAN_LLM_TIMEOUT_SECONDS",
+              "CARD_PLAN_NEWS_LIVE"):
         monkeypatch.delenv(k, raising=False)
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
@@ -47,3 +48,19 @@ def test_prediction_register_also_attaches_card_plan(env):
     registry = PipelineRegistry()
     pred.register(registry)
     assert registry.supports(JobType.CARD_PLAN)
+
+
+@pytest.mark.parametrize("value,expected", [(None, False), ("", False), ("0", False), ("false", False),
+                                            ("1", True), ("true", True), ("ON", True)])
+def test_news_live_switch(env, value, expected):
+    if value is None:
+        env.delenv("CARD_PLAN_NEWS_LIVE", raising=False)
+    else:
+        env.setenv("CARD_PLAN_NEWS_LIVE", value)
+    assert reg.news_live_enabled() is expected
+
+
+def test_bad_news_live_switch_fails_at_startup(env):
+    env.setenv("CARD_PLAN_NEWS_LIVE", "maybe")
+    with pytest.raises(ValueError, match="CARD_PLAN_NEWS_LIVE"):
+        reg.register(PipelineRegistry())

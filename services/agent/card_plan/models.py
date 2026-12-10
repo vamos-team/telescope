@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
@@ -92,10 +92,24 @@ class SeenArticle:
     published_date: date
 
 
+@dataclass(frozen=True)
+class SeenLiveArticle:
+    """search_news_live(네이버 실시간 검색) 결과에 나온 기사(#765). 판에 아직 없을 수 있다.
+    발행일은 네이버 시각이라 임시 값이고, research가 고르기 응답의 발행일로 기준 시점을 다시 본다(#735 D3).
+    `item`(네이버 원본 항목)은 LLM이 아니라 코드가 결과 카드에 싣는다."""
+
+    article_id: str
+    company: str
+    published_date: date
+    item: dict[str, Any] = field(compare=False, hash=False)
+
+
 @dataclass
 class Ledger:
     tables: dict[str, SeenTable] = field(default_factory=dict)
     docs: set[str] = field(default_factory=set)      # 본문·표·낱말 찾기로 내용을 본 문서의 document_id
     panels: set[str] = field(default_factory=set)    # list_dashboard_panels로 받은 패널 ID
     news: dict[str, SeenArticle] = field(default_factory=dict)  # search_news로 받은 기사(기사 ID → 기사)
+    live: dict[str, SeenLiveArticle] = field(default_factory=dict)  # search_news_live로 받은 기사(#765)
+    live_calls: int = 0                              # 부른 네이버 검색 수(#735 L3 상한을 센다)
     calls: int = 0                                   # 부른 조회 도구 수(마감 도구 빼고)

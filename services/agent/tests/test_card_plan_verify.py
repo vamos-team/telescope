@@ -121,3 +121,58 @@ def test_news_order_canvas_duplicate_and_no_links():
     canvas = {"cards": [{"kind": "doc", "docId": "news:" + ARTICLE}]}
     again = _verify([_n("n", ARTICLE)], canvas=canvas)
     assert again["cards"] == [] and again["meta"]["skippedExisting"] == 1
+
+
+# ---- 네이버 뉴스 카드(#765) ----
+
+LIVE = "aaaaaaaaaaaaaaaa"
+ITEM = {"title": "SKT 해킹", "originallink": "https://www.yna.co.kr/view/1"}
+
+
+def _live_ledger() -> Ledger:
+    from card_plan.models import SeenLiveArticle
+
+    led = _ledger()
+    led.live[LIVE] = SeenLiveArticle(LIVE, "SKT", date(2025, 4, 22), ITEM)
+    led.live[ARTICLE] = SeenLiveArticle(ARTICLE, "SKT", date(2025, 5, 2), ITEM)          # 판에도 있다
+    led.live["cccccccccccccccc"] = SeenLiveArticle("cccccccccccccccc", "SKT", date(2026, 2, 1), ITEM)  # 기준 시점 뒤
+    led.live["dddddddddddddddd"] = SeenLiveArticle("dddddddddddddddd", "KT", date(2025, 4, 1), ITEM)   # 다른 회사
+    return led
+
+
+def test_live_news_card_carries_source_and_item_from_ledger():
+    out = _verify([_n("a", "news:" + LIVE), _n("b", ARTICLE), _n("c", "cccccccccccccccc"), _n("d", "dddddddddddddddd")],
+                  ledger=_live_ledger())
+    assert out["cards"] == [
+        {"key": "p1", "kind": "news", "articleId": LIVE, "publishedDate": "2025-04-22", "source": "live", "company": "SKT", "item": ITEM,
+         "reason": "사고 경위"},
+        {"key": "p2", "kind": "news", "articleId": ARTICLE, "publishedDate": "2025-05-02", "reason": "사고 경위"},
+    ]
+    assert out["meta"]["droppedPicks"] == 2
+
+
+def test_news_limit_counts_board_and_live_together():
+    led = _live_ledger()
+    from card_plan.models import SeenLiveArticle
+    for x in "efgh":
+        led.live[x * 16] = SeenLiveArticle(x * 16, "SKT", date(2025, 4, 22), ITEM)
+    out = _verify([_n("a", ARTICLE)] + [_n(x, x * 16) for x in "efgh"], ledger=led)
+    assert len(out["cards"]) == LIMITS["news"] and out["meta"]["droppedPicks"] == 2
+
+
+def _verify_prompt(prompt, cards, canvas=None, has_version=True):
+    plan = Plan.model_validate({"cards": cards, "links": []})
+    return verify(plan, _live_ledger(), {"allowed_documents": ALLOWED, "canvas": canvas, "prompt": prompt}, SKT, AS_OF,
+                  has_version, [])
+
+
+def test_asked_for_news_but_none_found_warns():
+    from card_plan.verify import NO_NEWS
+
+    asked = "SKT 해킹 사태 관련 뉴스를 찾아 연결해줘"
+    assert NO_NEWS in _verify_prompt(asked, [_t("a", IS_TABLE)])["meta"]["warnings"]
+    assert NO_NEWS not in _verify_prompt(asked, [_t("a", IS_TABLE), _n("n", LIVE)])["meta"]["warnings"]
+    assert NO_NEWS not in _verify_prompt("SKT 해킹 영향", [_t("a", IS_TABLE)])["meta"]["warnings"]
+    on_canvas = {"cards": [{"kind": "doc", "docId": "news:" + LIVE}]}
+    assert NO_NEWS not in _verify_prompt(asked, [_n("n", LIVE)], canvas=on_canvas)["meta"]["warnings"]
+    assert NO_NEWS not in _verify_prompt(asked, [_t("a", IS_TABLE)], has_version=False)["meta"]["warnings"]

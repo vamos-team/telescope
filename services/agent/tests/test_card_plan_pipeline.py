@@ -99,3 +99,24 @@ def test_pipeline_needs_as_of_date():
     with pytest.raises(PipelineError, match="기준 시점이 없습니다."):
         make_card_plan_pipeline(FakeInterpretLLM(), ScriptedLLM([]), FakeRetrieval(), ACCOUNTS)(ctx, PAYLOAD)
     assert date(2025, 12, 31) == CTX.as_of_date
+
+
+def test_live_news_end_to_end_when_switched_on():
+    from tests.card_plan_fakes import LIVE_ARTICLE, LIVE_ITEM
+
+    llm = ScriptedLLM([
+        Reply(None, [call("search_news", {"company": "SKT", "keywords": ["해킹"]}, 1),
+                     call("search_news_live", {"company": "SKT", "query": "SKT 해킹"}, 2)]),
+        Reply(None, [call("submit_plan", {"cards": [{"key": "n", "kind": "news", "article_id": LIVE_ARTICLE,
+                                                     "reason": "해킹 사고 경위"}], "links": []}, 3)]),
+    ])
+    payload = {**PAYLOAD, "prompt": "SKT 해킹 사태 관련 뉴스를 찾아 연결해줘"}
+    out = make_card_plan_pipeline(FakeInterpretLLM(), llm, FakeRetrieval(), ACCOUNTS, live_news=True)(CTX, payload)
+    assert "search_news_live" in llm.seen[0][1]
+    assert out["cards"] == [{"key": "p1", "kind": "news", "articleId": LIVE_ARTICLE, "publishedDate": "2025-04-22",
+                             "source": "live", "company": "SKT", "item": LIVE_ITEM, "reason": "해킹 사고 경위"}]
+    assert out["meta"]["warnings"] == []
+    # 꺼 두면 도구를 주지 않는다
+    off = ScriptedLLM([])
+    make_card_plan_pipeline(FakeInterpretLLM(), off, FakeRetrieval(), ACCOUNTS)(CTX, payload)
+    assert "search_news_live" not in off.seen[0][1]
