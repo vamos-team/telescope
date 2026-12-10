@@ -1,8 +1,9 @@
 <script setup lang="ts">
-// AI 해석 한 항목(#713): 옅은 보라 바탕 · 작은 'AI 해석' 표시 · 근거 칩으로 사실 문장과 가른다.
+// AI 해석 한 항목(#713): 옅은 노란 바탕 · 작은 스텔라 별(이름 'AI 해석') · 근거 칩으로 사실 문장과 가른다.
 import { computed, reactive } from "vue";
 import { insightView, nextCite, type SummaryCite, type SummaryInsight } from "../summaryCard";
 import SummaryParts from "./SummaryParts.vue";
+import stellaImg from "../../assets/ai/stella.png";
 
 const props = defineProps<{ insight: SummaryInsight; cites: SummaryCite[]; alive: (c: SummaryCite) => boolean }>();
 const emit = defineEmits<{ focus: [cite: SummaryCite] }>();
@@ -23,7 +24,7 @@ function go(g: SummaryCite[]) {
 
 <template>
   <aside class="sm-insight" aria-label="AI 해석">
-    <p><span class="sm-insight-label" title="근거를 이어 본 AI의 해석이에요. 확인된 사실이 아닐 수 있어요.">AI 해석</span>
+    <p><img class="sm-insight-star" :src="stellaImg" alt="AI 해석" title="AI 해석 · 근거를 이어 본 AI의 해석이에요. 확인된 사실이 아닐 수 있어요." draggable="false" />
       <SummaryParts :segs="[{ parts: view.parts, cites: [] }]" :alive="alive" /></p>
     <div v-if="view.chips.length" class="sm-chips">
       <button v-for="g in view.chips" :key="g[0].cite" type="button" class="sm-chip" :aria-disabled="g.some(alive) ? undefined : 'true'"
