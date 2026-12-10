@@ -27,7 +27,7 @@ from job_shell.jobs.worker import JobWorker, QueuedJob, WorkerUnavailableError
 from job_shell.kafka import envelope
 from job_shell.kafka.envelope import InvalidEnvelopeError
 from job_shell.kafka.requests import InvalidRequestError, parse, research_job_id
-from job_shell.kafka.status import Aborted, KafkaStatusSink, ResultStore, StatusPublisher
+from job_shell.kafka.status import Aborted, DlqPublisher, KafkaStatusSink, ResultStore, StatusPublisher, retry_until
 from job_shell.kafka.topics import KAFKA_REQUEST_TOPICS
 
 logger = logging.getLogger(__name__)
@@ -81,8 +81,8 @@ class JobRequestConsumer:
     """작업 종류 하나의 요청 토픽을 소비한다."""
 
     def __init__(self, job_type: JobType, worker: JobWorker, publisher: StatusPublisher, results: ResultStore,
-                 consumer_factory: Callable[[], ConsumerLike], abort: threading.Event, rebalance_wait: float,
-                 partition_factory: PartitionFactory = _confluent_partition,
+                 dlq: DlqPublisher, consumer_factory: Callable[[], ConsumerLike], abort: threading.Event,
+                 rebalance_wait: float, partition_factory: PartitionFactory = _confluent_partition,
                  poll_timeout: float = POLL_TIMEOUT_SECONDS) -> None:
         """소비자 객체는 소비 스레드 안에서 consumer_factory로 만든다(스레드 안전하지 않음)."""
         self.job_type = job_type
@@ -90,6 +90,7 @@ class JobRequestConsumer:
         self._worker = worker
         self._publisher = publisher
         self._results = results
+        self._dlq = dlq
         self._consumer_factory = consumer_factory
         self._abort = abort
         self._rebalance_wait = rebalance_wait
@@ -162,9 +163,16 @@ class JobRequestConsumer:
         try:
             job_id = research_job_id(message.key())
         except InvalidRequestError as e:
-            # 상태를 알릴 작업 번호가 없다. 남길 곳이 없으니 기록하고 넘어간다(DLQ는 4b)
-            logger.warning("작업 번호가 없는 요청을 건너뛴다: topic=%s partition=%s offset=%s reason=%s",
+            # 상태를 알릴 작업 번호가 없다. DLQ로 옮기고(원래 메시지 보존) 넘어간다(job-queue.md Q7).
+            logger.warning("작업 번호가 없는 요청을 DLQ로 옮긴다: topic=%s partition=%s offset=%s reason=%s",
                            key[0], key[1], offset, e)
+            try:
+                retry_until(lambda: self._dlq.publish(key[0], message.key(), message.value(), str(e)),
+                            self._abort, "DLQ 발행", -1)
+            except Aborted:
+                # 종료 중이라 옮기지 못했다. 커밋하지 않아 다시 뜬 파드나 다른 파드가 다시 받는다.
+                logger.info("종료 중이라 DLQ에 남기지 못했다(다시 전달 대기): topic=%s offset=%s", key[0], offset)
+                return
             self._commit_and_resume(consumer, key, offset)
             return
         flight = _InFlight(offset=offset, job_id=job_id)
@@ -182,8 +190,8 @@ class JobRequestConsumer:
         except (InvalidEnvelopeError, InvalidRequestError) as e:
             logger.warning("읽을 수 없는 작업 요청: job_id=%s job_type=%s reason=%s", job_id, self.job_type.value, e)
             sink = self._sink(job_id, trace_id, on_done)
-            threading.Thread(target=self._fail_unreadable, args=(sink,), name=f"kafka-unreadable-{job_id}",
-                             daemon=True).start()
+            threading.Thread(target=self._fail_unreadable, args=(sink, message.key(), message.value(), str(e)),
+                             name=f"kafka-unreadable-{job_id}", daemon=True).start()
             return
         sink = self._sink(job_id, trace_id, on_done)
         try:
@@ -198,14 +206,16 @@ class JobRequestConsumer:
         """실행 한 번의 상태 발행기를 만든다(실행 번호가 새로 정해진다)."""
         return KafkaStatusSink(job_id, trace_id, self._publisher, self._results, on_done, self._abort)
 
-    @staticmethod
-    def _fail_unreadable(sink: KafkaStatusSink) -> None:
-        """research는 현재 실행 번호의 최종 상태만 반영하므로(Q5) RUNNING을 먼저 보내고 같은 번호로 FAILED를 보낸다."""
+    def _fail_unreadable(self, sink: KafkaStatusSink, original_key: Any, original_value: Any, reason: str) -> None:
+        """읽을 수 없는 요청을 DLQ로 옮기고(원래 메시지 보존) 실패를 남긴다(job-queue.md Q7).
+        research는 현재 실행 번호의 최종 상태만 반영하므로(Q5) RUNNING을 먼저 보내고 같은 번호로 FAILED를 보낸다."""
         try:
+            retry_until(lambda: self._dlq.publish(self._topic, original_key, original_value, reason),
+                        self._abort, "DLQ 발행", sink.job_id)
             sink.mark_running(str(sink.job_id))
             sink.mark_failed(str(sink.job_id), UNREADABLE_MESSAGE)
         except Aborted:
-            logger.info("종료 중이라 읽을 수 없는 요청의 실패를 남기지 못했다(다시 전달 대기): job_id=%s", sink.job_id)
+            logger.info("종료 중이라 읽을 수 없는 요청을 DLQ·실패로 남기지 못했다(다시 전달 대기): job_id=%s", sink.job_id)
 
     def _apply_done(self, consumer: ConsumerLike) -> None:
         """끝난 작업의 오프셋을 커밋하고 파티션을 재개한다. 이미 넘겨준 파티션의 늦은 완료는 무시한다."""

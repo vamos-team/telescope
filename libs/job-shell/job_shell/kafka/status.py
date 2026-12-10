@@ -23,7 +23,8 @@ from typing import Any, Protocol, TypeVar
 
 from job_shell.jobs.files import FileSource
 from job_shell.kafka import envelope
-from job_shell.kafka.topics import STATUS_EVENT_TYPE, STATUS_EVENT_VERSION, STATUS_TOPIC
+from job_shell.kafka.topics import (DLQ_HEADER_ORIGINAL_TOPIC, DLQ_HEADER_REASON, DLQ_TOPIC, STATUS_EVENT_TYPE,
+                                     STATUS_EVENT_VERSION, STATUS_TOPIC)
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +98,45 @@ class StatusPublisher:
         left = self._producer.flush(timeout)
         if left:
             logger.warning("종료할 때 보내지 못한 상태 이벤트 %d건", left)
+
+
+class DlqPublisher:
+    """읽을 수 없는 요청을 DLQ 토픽({@code telescope.job.requested-dlq})으로 옮긴다(job-queue.md Q7).
+
+    원래 메시지를 그대로 싣고, 원래 토픽과 사유를 헤더에 남겨 운영자가 한 곳에서 본다. 상태 발행기와 같은 프로듀서를
+    함께 쓴다(닫기는 상태 발행기가 맡는다). 브로커가 거절하면 PublishError를 올려 부르는 쪽이 다시 시도하게 한다.
+    """
+
+    def __init__(self, producer: ProducerLike, delivery_timeout: float = DELIVERY_TIMEOUT_SECONDS) -> None:
+        self._producer = producer
+        self._delivery_timeout = delivery_timeout
+
+    def publish(self, original_topic: str, key: Any, value: Any, reason: str) -> None:
+        """원래 메시지를 DLQ로 보낸다.
+
+        Raises:
+            PublishError: 시간 안에 확인을 받지 못했거나 브로커가 거절했을 때
+        """
+        delivered = threading.Event()
+        failure: list[Any] = []
+
+        def on_delivery(error: Any, _message: Any) -> None:
+            if error is not None:
+                failure.append(error)
+            delivered.set()
+
+        headers = [(DLQ_HEADER_ORIGINAL_TOPIC, original_topic), (DLQ_HEADER_REASON, (reason or "")[:500])]
+        try:
+            self._producer.produce(DLQ_TOPIC, value=value, key=key, headers=headers, on_delivery=on_delivery)
+        except Exception as e:
+            raise PublishError(type(e).__name__) from e
+        deadline = time.monotonic() + self._delivery_timeout
+        while not delivered.is_set():
+            if time.monotonic() > deadline:
+                raise PublishError("브로커 확인 시간 초과")
+            self._producer.poll(0.1)
+        if failure:
+            raise PublishError(str(failure[0]))
 
 
 class ResultStore:

@@ -22,7 +22,7 @@ from job_shell.jobs.worker import JobWorker
 from job_shell.kafka import envelope
 from job_shell.kafka.consumer import UNREADABLE_MESSAGE
 from job_shell.kafka.intake import KafkaIntake, consumer_config, producer_config
-from job_shell.kafka.topics import STATUS_TOPIC
+from job_shell.kafka.topics import DLQ_TOPIC, STATUS_TOPIC
 
 TOPIC = "telescope.job.analysis-requested"
 
@@ -127,17 +127,22 @@ class FakeProducer:
 
     def __init__(self) -> None:
         self.sent: list[dict] = []
+        self.dlq: list[dict] = []
         self.fail_next = 0
         self.flushed = False
         self._pending: list = []
         self._lock = threading.Lock()
 
     def produce(self, topic, value, key, headers, on_delivery) -> None:
-        assert topic == STATUS_TOPIC
+        assert topic in (STATUS_TOPIC, DLQ_TOPIC)
         with self._lock:
             if self.fail_next > 0:
                 self.fail_next -= 1
                 self._pending.append((on_delivery, "broker down", None))
+            elif topic == DLQ_TOPIC:
+                # DLQ는 원래 메시지를 그대로 싣는다. 원래 토픽·사유를 헤더에 남긴다
+                self.dlq.append({"key": key, "value": value, "headers": dict(headers)})
+                self._pending.append((on_delivery, None, None))
             else:
                 event = json.loads(value)
                 assert dict(headers)["traceId"] == event["traceId"] and key == str(event["payload"]["jobId"])
@@ -297,6 +302,11 @@ async def test_unreadable_request_fails_with_same_attempt_and_commits(tmp_path, 
     assert [s["status"] for s in statuses] == ["RUNNING", "FAILED"]
     assert statuses[0]["attemptId"] == statuses[1]["attemptId"]
     assert statuses[1]["errorMessage"] == UNREADABLE_MESSAGE
+    # 원래 메시지를 DLQ에 그대로 남기고 원래 토픽을 헤더에 적는다(Q7)
+    assert len(h.producer.dlq) == 1
+    assert h.producer.dlq[0]["value"] == value
+    assert h.producer.dlq[0]["headers"]["original-topic"] == "telescope.job.analysis-requested"
+    assert h.producer.dlq[0]["headers"]["reason"]
     await h.stop()
 
 
@@ -319,6 +329,9 @@ async def test_request_without_job_number_is_skipped(tmp_path):
     h.start()
     await until(lambda: h.consumer.commits == [(0, 1), (0, 2)])
     assert h.producer.sent == []
+    # 상태를 알릴 작업 번호가 없어도 원래 메시지는 DLQ로 옮긴다(Q7)
+    assert len(h.producer.dlq) == 2
+    assert all(m["headers"]["original-topic"] == "telescope.job.analysis-requested" for m in h.producer.dlq)
     await h.stop()
 
 
