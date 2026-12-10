@@ -186,7 +186,9 @@ class NewsLiveServiceTest {
         // IP·localhost·내부망 이름·다른 스킴·사용자정보·틀린 주소 모두 서버가 대신 받아 오지 않는다(SSRF)
         var unsafe = List.of("http://127.0.0.1/a", "https://localhost/b", "ftp://news.example/c",
                 "https://169.254.169.254/latest", "https://internal/d", "https://[::1]/e",
-                "https://user@news.example/f", "틀린 주소");
+                "https://user@news.example/f", "틀린 주소",
+                // 끝의 점(FQDN 표기)으로 내부 이름 검사를 피하지 못한다
+                "https://localhost./g", "https://service.internal./h", "https://news.local../i", "https://./j");
 
         var res = service.thumbnails(7L, unsafe);
 
@@ -223,6 +225,21 @@ class NewsLiveServiceTest {
         }
         assertThatThrownBy(() -> service.thumbnails(7L, List.of("https://news.example/x")))
                 .extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_TOO_MANY);
+    }
+
+    @Test
+    void 거부된_주소만_보낸_요청도_빈도_제한에_센다() {
+        for (int i = 0; i < NewsLiveService.THUMBNAILS_PER_MINUTE; i++) {
+            service.thumbnails(7L, List.of("http://localhost/" + i));
+        }
+        assertThatThrownBy(() -> service.thumbnails(7L, List.of("http://localhost/x")))
+                .extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_TOO_MANY);
+        verify(client, times(0)).thumbnails(anyList());
+    }
+
+    @Test
+    void 끝에_점이_붙은_공개_도메인은_점을_떼고_그대로_받는다() {
+        assertThat(NewsLiveService.isSafeArticleUrl("https://news.example./1")).isTrue();
     }
 
     /** 시각을 앞으로 돌릴 수 있는 시계. */

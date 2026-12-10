@@ -160,9 +160,9 @@ public class NewsLiveService {
     /**
      * 실시간 검색 결과 기사 주소에서 썸네일을 찾는다(#820·#821). 로그인한 사용자 모두. 저장하지 않는다.
      *
-     * <p>SSRF 방어: 요청 주소 중 http(s)이고 공개 호스트인 것만 ingestion-worker에 넘긴다(아무 주소나 서버가 대신 받아
-     * 오지 않게). 목록 언론사인지는 ingestion-worker가 최종으로 가린다(언론사 목록은 거기에만 있다). 안전하지 않은 주소는
-     * 넘기지 않고 {@code imageUrl}을 {@code null}로 둔다.
+     * <p>SSRF 방어: 요청 주소 중 http(s)이고 호스트 이름이 공개 도메인 모양인 것만 ingestion-worker에 넘긴다(주소 문자열만
+     * 보고 DNS로 실제 IP를 확인하지는 않는다). 실제로 받아 올 곳은 ingestion-worker가 목록 언론사로 최종 가린다(언론사
+     * 목록은 거기에만 있다). 걸러진 주소는 넘기지 않고 {@code imageUrl}을 {@code null}로 둔다.
      *
      * <p>썸네일은 없어도 목록을 쓸 수 있어야 하므로, 내부 호출이 실패하거나 시간을 넘기면 오류를 올리지 않고 모두
      * {@code null}로 돌려준다. 요청 주소 순서를 지키고 같은 주소는 한 번만 담는다.
@@ -178,10 +178,11 @@ public class NewsLiveService {
         if (unique.size() > THUMBNAILS_MAX) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "기사 주소는 " + THUMBNAILS_MAX + "개 이하로 넣어 주세요.");
         }
+        // 빈도 제한은 걸러진 주소와 관계없이 요청마다 센다(거부된 주소만 보내도 제한을 피하지 못하게)
+        requireRate("thumbnails:" + userId, THUMBNAILS_PER_MINUTE);
         List<String> safe = unique.stream().filter(NewsLiveService::isSafeArticleUrl).toList();
         Map<String, String> found = new HashMap<>();
         if (!safe.isEmpty()) {
-            requireRate("thumbnails:" + userId, THUMBNAILS_PER_MINUTE);
             try {
                 for (NewsThumbnail t : client.thumbnails(safe)) {
                     found.put(t.url(), t.imageUrl());
@@ -195,8 +196,9 @@ public class NewsLiveService {
     }
 
     /**
-     * ingestion-worker에 넘겨 받아 와도 되는 주소인지(SSRF 방어). http(s)이고 호스트가 있고 공개 도메인일 때만 참이다.
-     * IP 주소·localhost·내부망 이름(.local·.internal 등)·사용자 정보가 든 주소는 거른다. 어느 언론사인지는 ingestion-worker가 가린다.
+     * ingestion-worker에 넘겨도 되는 주소 모양인지(SSRF 방어 첫 겹). http(s)이고 호스트 이름이 공개 도메인 모양일 때만 참이다.
+     * IP 주소·localhost·내부망 이름(.local·.internal 등, 끝의 점을 뗀 뒤 비교)·사용자 정보가 든 주소는 거른다.
+     * 문자열 검사라 DNS가 사설 IP로 풀리는 이름은 막지 못한다. 그 막음은 ingestion-worker의 언론사 목록 검사가 맡는다.
      */
     static boolean isSafeArticleUrl(String url) {
         URI uri;
@@ -216,7 +218,11 @@ public class NewsLiveService {
         if (host == null || host.isBlank()) {  // 호스트 없음(또는 getHost가 못 읽는 모양)
             return false;
         }
-        String h = host.toLowerCase(Locale.ROOT);
+        // 끝의 점(FQDN 표기, localhost. 등)을 떼고 비교한다. 떼고 나서 비면 거절
+        String h = host.toLowerCase(Locale.ROOT).replaceAll("\\.+$", "");
+        if (h.isEmpty()) {
+            return false;
+        }
         if (h.equals("localhost") || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) {
             return false;
         }
