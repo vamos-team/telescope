@@ -91,7 +91,10 @@ describe("모습", () => {
   it("표: 높이 제한을 풀고, 머리글은 위에 붙고, 올린 행을 강조한다", () => {
     expect(helperSource).toContain('card.style.removeProperty("--card-max-h")');
     expect(css).toMatch(/\.lens-stage \.lens-node thead th \{\s*position: sticky;\s*top: calc\(-1 \* var\(--space-3\) \/ var\(--lz, 1\)\);/);
-    expect(css).toMatch(/\.lens-stage \.lens-node tbody tr:hover > \* \{\s*box-shadow: inset 0 1px 0 var\(--brand-primary\), inset 0 -1px 0 var\(--brand-primary\);/);
+    expect(css).toMatch(/\.lens-stage \.lens-node table \{\s*border-spacing: 0;/);
+    expect(css).toMatch(/--row-line: inset 0 1px 0 var\(--brand-primary\), inset 0 -1px 0 var\(--brand-primary\);/);
+    expect(css).toMatch(/tr:hover > td:first-child \{\s*box-shadow: var\(--row-line\), inset 1px 0 0 var\(--brand-primary\);/);
+    expect(css).toMatch(/tr:hover > td:last-child \{\s*box-shadow: var\(--row-line\), inset -1px 0 0 var\(--brand-primary\);/);
     // 옅은 바탕색(연보라 · 회색)은 쓰지 않는다
     expect(css.slice(css.indexOf("/* --- 돋보기 (#741)"))).not.toMatch(/brand-primary-weak|var\(--hover\)|text-caption/);
   });

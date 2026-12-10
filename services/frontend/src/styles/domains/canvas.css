@@ -3603,9 +3603,27 @@ svg.dchart.av-chart {
   box-shadow: inset 0 -1px 0 var(--border-default);
 }
 
-/* 마우스를 올린 행: 자를 대고 읽듯 위아래 진한 브랜드색 가는 선(바탕은 칠하지 않음) */
-.lens-stage .lens-node tbody tr:hover > * {
-  box-shadow: inset 0 1px 0 var(--brand-primary), inset 0 -1px 0 var(--brand-primary);
+/* 마우스를 올린 행: 행 전체를 이은 하나의 사각 띠(진한 브랜드색 1px 선)로 감싼다. 바탕은 칠하지 않는다.
+   칸 사이 간격을 없애야 위아래 선이 칸마다 끊기지 않고 가로로 쭉 이어진다. 양 끝 칸에는 세로 선을 더한다 */
+.lens-stage .lens-node table {
+  border-spacing: 0;
+}
+
+.lens-stage .lens-node tbody tr:hover > *,
+.lens-stage .lens-node .card table.g tbody tr:hover > td,
+.lens-stage .lens-node .card table.g tbody tr:hover > td:first-child {
+  --row-line: inset 0 1px 0 var(--brand-primary), inset 0 -1px 0 var(--brand-primary);
+  box-shadow: var(--row-line);
+  border-radius: 0;  /* 숫자 칸의 둥근 모서리가 있으면 선이 칸마다 끊겨 보인다 */
+  background: var(--card-bg);  /* 카드 자체의 회색 hover 바탕은 창에서 지운다(맨 왼쪽 고정 열은 바탕이 비치지 않게 카드 면으로) */
+}
+
+.lens-stage .lens-node .card table.g tbody tr:hover > td:first-child {
+  box-shadow: var(--row-line), inset 1px 0 0 var(--brand-primary);
+}
+
+.lens-stage .lens-node .card table.g tbody tr:hover > td:last-child {
+  box-shadow: var(--row-line), inset -1px 0 0 var(--brand-primary);
 }
 
 /* 캔버스에서 지금 비추는 카드: 고르기(실선 링)와 구분되게 진한 브랜드색 점선 */
