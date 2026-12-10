@@ -36,6 +36,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -885,6 +886,20 @@ class CanvasEventServiceTest {
                 .containsExactly(true, null);
         assertThat(published.stream(CanvasEventsCommitted.class).toList().get(0).events().get(0))
                 .doesNotContainKey(CanvasEvent.STAMP_MARK);
+    }
+
+    @Test
+    void 보낸_쪽이_도장_표시를_실어도_도장이_아닌_조작은_활동_로그에_남는다() {
+        UUID table = addTable(owner);
+        Map<String, Object> removal = new LinkedHashMap<>(event("remove_card", "cardId", table));
+        removal.put(CanvasEvent.STAMP_MARK, true);
+
+        eventService.apply(canvasId, owner, batch(removal));
+
+        assertThat(canvasService.activities(canvasId, owner)).first()
+                .satisfies(a -> assertThat(a.text()).isEqualTo("카드를 지움"));
+        assertThat(events()).last()
+                .satisfies(e -> assertThat(CanvasJson.readMap(e.getPayload())).doesNotContainKey(CanvasEvent.STAMP_MARK));
     }
 
     @Test

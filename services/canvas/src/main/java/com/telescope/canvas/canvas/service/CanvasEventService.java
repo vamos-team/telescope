@@ -676,10 +676,15 @@ public class CanvasEventService {
             if (firstSeq == null) {
                 firstSeq = seq;
             }
+            // 도장 표시는 서버가 붙인 것만 믿는다. 보낸 쪽이 실은 표시는 지워 다른 조작을 활동 로그에서 숨기지 못하게 한다(#773).
+            // add_stamp의 stamp는 도장 종류(10종 확인을 거친 값)라 그대로 둔다
             Map<String, Object> saved = raw;
             if (nextStamp) {
                 saved = new LinkedHashMap<>(raw);
                 saved.put(CanvasEvent.STAMP_MARK, true);
+            } else if (!"add_stamp".equals(type) && raw.containsKey(CanvasEvent.STAMP_MARK)) {
+                saved = new LinkedHashMap<>(raw);
+                saved.remove(CanvasEvent.STAMP_MARK);
             }
             eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(saved), source));
             stored.add(raw);
