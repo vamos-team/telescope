@@ -317,6 +317,12 @@ public class JobService {
     /** 한 번 갱신한다. 답했는지 기록은 {@link #refresh}가 맡는다. */
     private Refresh refreshOnce(Long jobId) {
         Job job = inTx(() -> findOrThrow(jobId));
+        if (transports.usesKafka(job.getJobType())) {
+            // Kafka 작업은 상태를 Kafka 이벤트(JobStatusListener)로 받는다. HTTP로 묻지 않고 저장된 상태를 돌려준다(#810).
+            // ai 미응답으로 보지 않아(answered=true) 주기 갱신이 잘못 만료시키지 않는다. 멈춘 Kafka 작업 감지(오래 RUNNING이
+            // 오지 않음)의 시간 기준은 뒤 단계에서 정한다.
+            return new Refresh(JobResponse.from(job), true);
+        }
         if (job.awaitsResend()) {
             // 접수됐는지 모르는 분석·질문 생성: 저장한 요청을 다시 보낸다(#64)
             send(jobId);
@@ -449,6 +455,9 @@ public class JobService {
      */
     void applyStatusEvent(Long jobId, String attemptId, JobStatus status, String errorMessage, Object result,
                           OffsetDateTime startedAt, OffsetDateTime finishedAt) {
+        // Kafka 상태를 받은 것은 ai가 답한 것과 같다. 혹시 쌓인 미응답 기록이 있으면 지워 주기 갱신이 만료시키지 않게 한다
+        // (#810, #802 지적). 평소에는 refreshOnce의 Kafka 가드가 Kafka 작업을 미응답으로 쌓지 않는다.
+        unansweredSince.remove(jobId);
         if (status == JobStatus.RUNNING) {
             inTx(() -> {
                 Job job = lockOrThrow(jobId);
