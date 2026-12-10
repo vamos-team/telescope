@@ -36,6 +36,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -50,6 +51,7 @@ import static com.telescope.canvas.canvas.service.CanvasTestSupport.ids;
 import static com.telescope.canvas.canvas.service.CanvasTestSupport.user;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * 이벤트 묶음 저장 규칙을 실제로 커밋되는 상태에서 확인한다(테스트 전체 트랜잭션 끔).
@@ -863,6 +865,41 @@ class CanvasEventServiceTest {
         CanvasEventsResponse both = eventService.apply(canvasId, editor, batch(
                 event("remove_card", "cardId", other), event("remove_card", "cardId", table)));
         assertThat(both.firstChangedLayer()).isEqualTo("L1_sources");
+    }
+
+    @Test
+    void 도장_지우기는_활동_로그에_남지_않고_카드_지우기는_그대로_남는다() {
+        UUID table = addTable(owner);
+        UUID stamp = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_stamp", "cardId", stamp, "stamp", "like", "x", 0, "y", 0)));
+        published.clear();
+
+        eventService.apply(canvasId, owner, batch(event("remove_card", "cardId", stamp)));
+        eventService.apply(canvasId, owner, batch(event("remove_card", "cardId", table)));
+
+        assertThat(canvasService.activities(canvasId, owner))
+                .extracting(a -> a.text(), a -> a.cardId())
+                .startsWith(tuple("카드를 지움", table), tuple("공시 표를 올림", table));  // 그 앞은 준비 단계의 공유 변경
+        // 표시는 저장 기록에만 붙고, 실시간 메시지는 보낸 모양 그대로 전한다
+        assertThat(events()).filteredOn(e -> e.getType().equals("remove_card"))
+                .extracting(e -> CanvasJson.readMap(e.getPayload()).get(CanvasEvent.STAMP_MARK))
+                .containsExactly(true, null);
+        assertThat(published.stream(CanvasEventsCommitted.class).toList().get(0).events().get(0))
+                .doesNotContainKey(CanvasEvent.STAMP_MARK);
+    }
+
+    @Test
+    void 보낸_쪽이_도장_표시를_실어도_도장이_아닌_조작은_활동_로그에_남는다() {
+        UUID table = addTable(owner);
+        Map<String, Object> removal = new LinkedHashMap<>(event("remove_card", "cardId", table));
+        removal.put(CanvasEvent.STAMP_MARK, true);
+
+        eventService.apply(canvasId, owner, batch(removal));
+
+        assertThat(canvasService.activities(canvasId, owner)).first()
+                .satisfies(a -> assertThat(a.text()).isEqualTo("카드를 지움"));
+        assertThat(events()).last()
+                .satisfies(e -> assertThat(CanvasJson.readMap(e.getPayload())).doesNotContainKey(CanvasEvent.STAMP_MARK));
     }
 
     @Test

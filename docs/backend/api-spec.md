@@ -380,7 +380,7 @@
 - 카드를 만드는 이벤트(`add_card` · `add_doc` · `add_dash` · `create_compare` · `add_memo`)는 선택 필드 `cardPlanRunId`(1 이상의 정수)를 받는다. 화면이 카드 구성 배치안(`GET /api/v1/card-plans/{id}`의 `id`)으로 놓은 카드에 싣는다. 정수가 아니거나 0 이하면 `400 C001`. 서버는 카드에 만든 곳 `createdSource`(이 묶음의 보낸 곳, 아래)와 함께 남기고, 열기 · 분석용 상태의 카드에 `createdSource`(`web` · `stela`) · `cardPlanRunId`(없으면 `null`)로 돌려준다. 이 기능 전에 만든 카드는 `web` · `null`이다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다(표시용, #571)
 - AI 요약 카드(#630, 7.9)는 `add_summary` `{ cardId, summaryRunId, text, x, y }`로 만들고, 다시 생성하면 `update_summary` `{ cardId, summaryRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `summaryRunId`는 1 이상의 정수(요약 실행 번호), `text`는 첫 주장(표시용 한 줄)이다. `text`는 앞뒤 공백을 뺀 뒤 비면 `400 C001`, 500자(코드 포인트)를 넘으면 **잘라서** 저장한다(전체 글은 7.9 결과에 있어 묶음의 근거 선까지 거절하지 않는다). 만든 곳 `createdSource`는 다른 카드와 같이 남고 다시 생성해도 바뀌지 않는다. 사용자가 글을 고치는 이벤트는 없고, 메모 카드 본문 경로(`text` 버전 · 작성자 제한)를 쓰지 않는다. 지운 카드를 가리키는 `update_summary`는 무시한다. 두 이벤트는 컨텍스트 층에 영향이 없다(`firstChangedLayer`에 넣지 않는다). 한쪽 끝이 요약 카드인 선(근거 선)에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 `400 C001`, 빈 값(지우기)은 받는다. 자세한 결정은 `canvas.md` D32
 - 애널리스트 Agent 카드(#657, 7.10)는 `add_analyst_view` `{ cardId, analystViewRunId, text, x, y }`로 만들고, 다시 생성하면 `update_analyst_view` `{ cardId, analystViewRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `analystViewRunId`는 1 이상의 정수(애널리스트 Agent 실행 번호), `text`는 결과의 `summary.title`(표시용 한 줄)이다. 글 길이 · 만든 곳 · 지운 카드 무시 · 컨텍스트 층 · 근거 선 메모 금지 규칙은 요약 카드와 같다. 자세한 결정은 `canvas.md` D33
-- 도장(#763, 화면 #245)은 `add_stamp` `{ cardId, stamp, x, y }`로 찍는다. 카드 종류는 `stamp`이고, `stamp`는 `best` · `like` · `meh` · `important` · `review` · `attention` · `checked` · `fix` · `idea` · `thanks` 중 하나다(그 밖이면 `400 C001`). 찍은 사람은 토큰의 사용자(`createdBy`)이고, 색 · 캐릭터는 화면이 찍은 사람으로 정해 서버는 저장하지 않는다. 캔버스 열기 응답과 실시간 메시지에는 다른 카드처럼 실리지만, 반응 표시라 분석용 상태(4.1)와 목록 · 열기의 `cardCount`에는 넣지 않는다. 컨텍스트 층에 영향이 없다(`add_stamp`, 도장의 `remove_card` 모두 `firstChangedLayer`에 넣지 않는다). 도장에는 카드 메모(`set_card_memo`)를 붙이거나 선(`add_link`)을 이을 수 없다(`400 C001`). 옮기고 지우는 규칙은 5.3 도장 작성자
+- 도장(#763, 화면 #245)은 `add_stamp` `{ cardId, stamp, x, y }`로 찍는다. 카드 종류는 `stamp`이고, `stamp`는 `best` · `like` · `meh` · `important` · `review` · `attention` · `checked` · `fix` · `idea` · `thanks` 중 하나다(그 밖이면 `400 C001`). 찍은 사람은 토큰의 사용자(`createdBy`)이고, 색 · 캐릭터는 화면이 찍은 사람으로 정해 서버는 저장하지 않는다. 캔버스 열기 응답과 실시간 메시지에는 다른 카드처럼 실리지만, 반응 표시라 분석용 상태(4.1)와 목록 · 열기의 `cardCount`에는 넣지 않는다. 컨텍스트 층에 영향이 없다(`add_stamp`, 도장의 `remove_card` 모두 `firstChangedLayer`에 넣지 않는다). 활동 로그에도 남기지 않는다: `add_stamp`는 활동 로그 종류가 아니고, 도장의 `remove_card`는 저장 기록(`canvas_event.payload`)에만 `"stamp": true`를 붙여 활동 로그 조회에서 뺀다(#773, 실시간 메시지에는 붙이지 않는다). 도장에는 카드 메모(`set_card_memo`)를 붙이거나 선(`add_link`)을 이을 수 없다(`400 C001`). 옮기고 지우는 규칙은 5.3 도장 작성자
 
 ### 5.3 같은 카드를 동시에 고칠 때
 
@@ -527,7 +527,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `PUT /api/v1/canvases/{id}/quarter` | 기준 시점(분기) 변경. 소유자만 (#616) | 4.2 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
 | `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
-| `GET /api/v1/canvases/{id}/activities` | 활동 로그. 항목마다 보낸 곳 `source`(`web` · `stela`, #561) | 화면 명세 3.7 |
+| `GET /api/v1/canvases/{id}/activities` | 활동 로그. 항목마다 보낸 곳 `source`(`web` · `stela`, #561). 도장 조작은 남기지 않는다(#773) | 화면 명세 3.7 |
 | `GET /api/v1/canvases/{id}/shares` | 공유 명단 | 4장 |
 | `PUT /api/v1/canvases/{id}/shares` | 공유 명단 변경 | 4장 |
 | `GET /api/v1/ws` | 실시간 연결(WebSocket) | 5.5, 5.6 |

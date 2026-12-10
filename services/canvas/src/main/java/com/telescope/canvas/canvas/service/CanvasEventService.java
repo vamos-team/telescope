@@ -63,15 +63,15 @@ public class CanvasEventService {
      */
     static final int SUMMARY_TEXT_MAX = 500;
 
+    /** 도장 종류(#763). 화면(#245, #737 {@code STAMP_KINDS})과 같은 10종이다. */
+    static final Set<String> STAMP_KINDS = Set.of(
+            "best", "like", "meh", "important", "review", "attention", "checked", "fix", "idea", "thanks");
+
     /**
      * 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동, AI 요약 카드 {@code add_summary}·{@code update_summary}, 애널리스트 Agent
      * 카드 {@code add_analyst_view}·{@code update_analyst_view})는 컨텍스트에 영향이 없다. 두 카드는 AI가 쓴 글이라 검토 입력이
      * 아니다(#630, agent-summary.md 8.3, #657 canvas.md D33).
      */
-    /** 도장 종류(#763). 화면(#245, #737 {@code STAMP_KINDS})과 같은 10종이다. */
-    static final Set<String> STAMP_KINDS = Set.of(
-            "best", "like", "meh", "important", "review", "attention", "checked", "fix", "idea", "thanks");
-
     private static final Map<String, String> LAYER_OF = Map.ofEntries(
             Map.entry("add_card", LAYER_SOURCES), Map.entry("add_doc", LAYER_SOURCES),
             Map.entry("add_dash", LAYER_SOURCES), Map.entry("remove_card", LAYER_SOURCES),
@@ -562,7 +562,7 @@ public class CanvasEventService {
      * 카드를 지우고, 그 카드에 닿는 연결과 비교·시각화 카드의 원본 목록에서도 뺀다.
      * 비교 카드를 지워도 그 비교로 만든 시각화 카드는 남는다(시각화는 원본 표를 직접 가리킨다).
      * 남이 만든 메모 카드, 남이 단 카드 메모나 닿는 선 메모가 있는 카드는 지우지 못한다(같이 사라지므로 403).
-     * 도장은 찍은 사람만 지우고(403 K005), 컨텍스트 층에 영향이 없다(#763).
+     * 도장은 찍은 사람만 지우고(403 K005), 컨텍스트 층에 영향이 없으며 활동 로그에 남지 않는다(#763, #773).
      */
     private boolean removeCard(Batch b, EventFields f) {
         UUID id = f.uuid("cardId");
@@ -573,7 +573,7 @@ public class CanvasEventService {
         CanvasCard card = found.get();
         if (card.getKind() == CardKind.STAMP) {
             requireStampAuthor(b, card);
-            b.withoutContextChange();
+            b.stampEvent();
         }
         if (card.getKind() == CardKind.MEMO) {
             requireMemoAuthor(b, card.getCreatedBy());
@@ -651,8 +651,11 @@ public class CanvasEventService {
         private final String source;
         private Long firstSeq;
         private int firstLayerIndex = Integer.MAX_VALUE;
-        /** 다음에 기록할 이벤트가 종류와 달리 컨텍스트 층을 바꾸지 않는다(도장 지우기 {@code remove_card}, #763). */
-        private boolean nextWithoutContext;
+        /**
+         * 다음에 기록할 이벤트가 도장 조작이다(도장 지우기 {@code remove_card}, #763). 종류와 달리 컨텍스트 층을 바꾸지 않고,
+         * 저장하는 payload에 {@code "stamp": true}를 붙여 활동 로그에서 뺀다(#773). 실시간 메시지에는 붙이지 않는다.
+         */
+        private boolean nextStamp;
         private final List<Map<String, Object>> stored = new ArrayList<>();
         private final Map<String, TextVersions> versions = new LinkedHashMap<>();
 
@@ -673,17 +676,27 @@ public class CanvasEventService {
             if (firstSeq == null) {
                 firstSeq = seq;
             }
-            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(raw), source));
+            // 도장 표시는 서버가 붙인 것만 믿는다. 보낸 쪽이 실은 표시는 지워 다른 조작을 활동 로그에서 숨기지 못하게 한다(#773).
+            // add_stamp의 stamp는 도장 종류(10종 확인을 거친 값)라 그대로 둔다
+            Map<String, Object> saved = raw;
+            if (nextStamp) {
+                saved = new LinkedHashMap<>(raw);
+                saved.put(CanvasEvent.STAMP_MARK, true);
+            } else if (!"add_stamp".equals(type) && raw.containsKey(CanvasEvent.STAMP_MARK)) {
+                saved = new LinkedHashMap<>(raw);
+                saved.remove(CanvasEvent.STAMP_MARK);
+            }
+            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(saved), source));
             stored.add(raw);
-            String layer = nextWithoutContext ? null : LAYER_OF.get(type);
-            nextWithoutContext = false;
+            String layer = nextStamp ? null : LAYER_OF.get(type);
+            nextStamp = false;
             if (layer != null) {
                 firstLayerIndex = Math.min(firstLayerIndex, LAYER_ORDER.indexOf(layer));
             }
         }
 
-        private void withoutContextChange() {
-            nextWithoutContext = true;
+        private void stampEvent() {
+            nextStamp = true;
         }
 
         private void textVersion(UUID id, int version) {
