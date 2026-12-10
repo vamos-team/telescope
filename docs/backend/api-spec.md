@@ -1259,6 +1259,57 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 현재 주가 · 아젠다 · 근거 유형 · 계약 밖 칸은 7.10과 같다.
 - 가짜 모드(research 스텁, job-shell `PIPELINE_MODE=fake`)는 중립 투자의견 · 방향, 현재 주가 없음, 첫 허용 문서를 근거로 단 한 문장, 근거 표 셀 없음이다.
 
+### 7.12 보고서 생성 [제안] (#829)
+
+캔버스 헤더의 [생성하기]로, 메모와 이어진 카드 묶음마다 보고서 한 편을 만든다. 설계와 결정 이유는 `docs/ai/agent-report.md`, job-shell 호출 계약은 `ai-contract.md` 2.21. research는 결과만 저장하고 캔버스에 쓰지 않는다. 생성 한 번이 보고서(`report`) 하나와 묶음마다 실행(`report_run`) · 작업 하나를 만든다.
+
+**시작** `POST /api/v1/reports` `{ "canvasId": 5, "bundles": [{ "cardIds": ["m1", "t1", "c1"] }, { "cardIds": ["m2", "d1"] }] }`
+
+| 요청 | 필수 | 설명 |
+|---|---|---|
+| `canvasId` | ○ | 캔버스. 편집 권한(소유자 · 편집)이 있어야 한다 |
+| `bundles` | ○ | 만들 묶음 1~5개. 묶음마다 `cardIds`(그 묶음의 카드 ID 전부) |
+
+- **묶음 다시 계산**: research가 캔버스 스냅샷으로 묶음을 다시 계산하고(`ai-contract.md` 2.21 묶음 규칙), 요청 묶음마다 `cardIds` 집합이 계산한 묶음 하나와 같은지 본다. 같은 묶음의 비교는 정렬한 카드 ID를 줄바꿈으로 이은 글의 SHA-256(묶음 키)으로 한다. 묶음 이름도 research가 계산한다.
+- 기준 시점은 받지 않고 캔버스 분기로 서버가 정한다. 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다. 필터 결과가 비어도 전체로 되돌리지 않는다.
+- **판이 없어도 시작한다.** 애널리스트 Agent(7.10)의 `409 P005`와 다르다. 그때 허용 문서는 업로드 문서뿐이고, 보고서의 참고 의견 칸이 `NO_DATA_VERSION`이 된다.
+- 같은 캔버스에서 같은 묶음 키 집합(순서 무관)으로 끝나지 않은(`QUEUED` · `RUNNING`) 실행이 있는 보고서가 있으면 새로 만들지 않고 그 보고서의 응답을 `202`로 돌려준다.
+- 보낸 곳(`createdSource`)은 요약(7.9)과 같은 규칙으로 남긴다.
+- 결과는 쌓인다. 끝난 뒤 다시 누르면 새 보고서가 생기고 예전 보고서는 남는다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ reportId, runs: [{ runId, jobId, bundleIndex }] }` | 접수. `runs`는 요청 묶음 차례(`bundleIndex` 0부터). ai가 거절하면 그 작업만 `FAILED` |
+| `400` `C001` | 형식 오류와 아래 메시지 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 캔버스 |
+| `500` `C999` | 캔버스 분기 형식이 `YYYY년 N분기`가 아님(데이터 오류) |
+
+`400 C001` 메시지(화면이 그대로 보인다):
+
+| 상황 | 메시지 |
+|---|---|
+| 묶음 0개 또는 5개 초과 | 보고서를 만들 묶음을 1~5개 골라 주세요. |
+| 같은 묶음 두 번 | 같은 묶음을 두 번 고를 수 없습니다. |
+| 계산한 묶음과 다름(카드 · 선이 바뀜, 근거 카드 없는 덩어리 포함) | 캔버스가 바뀌었습니다. 새로 고친 뒤 다시 골라 주세요. |
+
+**목록** `GET /api/v1/reports?canvasId=` — 최근 순. `{ reportId, createdAt, requestedBy, createdSource, runs: [{ runId, status, bundleName, title }] }`. `title`은 결과의 `report.title`이고 끝나기 전에는 `null`. 결과 본문은 싣지 않는다.
+
+**하나** `GET /api/v1/reports/{reportId}` — `{ reportId, canvasId, asOfDate, canvasLastSeq, createdAt, requestedBy, createdSource, runs: [{ runId, jobId, status, errorMessage, bundleIndex, bundleName, bundleCardIds, result }] }`.
+
+- `runs`는 `bundleIndex` 차례다. `status`는 작업 상태(`QUEUED` · `RUNNING` · `SUCCEEDED` · `FAILED`)이고 `errorMessage`는 `FAILED`일 때 작업의 사용자 문구다.
+- `result`는 계약 2.21 결과의 `{ schemaVersion, report, meta }`를 아래 재확인을 거친 값이다. 끝나기 전에는 `null`.
+- 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 보고서는 `C002`.
+
+진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `ReportJobAccessPolicy`)로 본다.
+
+**저장 때 재확인** (`ReportResultHandler`)
+
+- `schemaVersion`이 1이 아니거나, `report.bundle.cardIds`가 실행의 묶음과 다르거나, 블록(`cardId`, `calc`의 `inputs[].cardId`) · `appendix` · `basis` · `aiCards`의 `cardId`가 묶음 밖이면 저장하지 않는다. 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
+- `opinions[]`에 목표가 금액 · 예상 상승률 칸이 있으면 그 칸만 지우고 저장한다(`analyst-view.md` V6).
+- `schemaVersion` · `report` · `meta` 밖의 최상위 칸은 버린다. 숫자는 다시 계산하지 않는다(agent의 확인 단계가 한다).
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -1276,6 +1327,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.9 요약 | `services/research`의 `summary` |
 | 7.10 애널리스트 Agent | `services/research`의 `analystview` |
 | 7.11 둘러보기 연간 애널리스트 Agent | `services/research`의 `analystinsight` |
+| 7.12 보고서 생성 | `services/research`의 `report` |
 
 ## 9. 프론트 명세와 다른 것
 

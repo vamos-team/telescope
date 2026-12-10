@@ -175,7 +175,7 @@ flowchart LR
 - 읽기 도구는 retrieval MCP 도구를 그대로 부르고, 범위는 연결 헤더 `X-Scope-*`와 ①의 허용 목록으로 이중으로 막는다(`agent-card-plan.md` K4와 같다).
 - 메모 글은 `list_bundle_cards`로 LLM에 준다. 메모는 보고서의 주제와 장 구성을 정하는 데 쓰고, 근거 번호를 달 수 없다.
 - 요약·애널리스트 카드의 글은 LLM에 주지 않는다 [제안]. 그 글이 본문 사실로 새어 들어가는 것을 막는다. 두 카드는 5.1의 5번 구역에 코드가 싣는다.
-- 상한은 카드 구성과 같은 방식(조회 호출 수, 시간)이다. 닿으면 `submit_report`만 부르게 강제한다. 숫자는 시험해서 정한다 [미정].
+- 상한은 카드 구성과 같은 방식(조회 호출 수, 시간)이다. 닿으면 `submit_report`만 부르게 강제한다. 조회 도구 호출 30회, 도구 호출 반복 200초, 다시 제출 2회로 둔다 [결정]. 운영 측정 뒤 다시 본다.
 
 ## 7. 확인 규칙 (④)
 
@@ -199,12 +199,16 @@ flowchart LR
 - research는 스냅샷으로 묶음을 다시 계산하고, 요청한 묶음이 맞는지 본다(4.2).
 - 생성 한 번 = 보고서 세션 하나 + 묶음마다 작업 하나. 화면은 세션 단위로 폴링한다.
 - 같은 캔버스·같은 묶음으로 진행 중인 실행이 있으면 그 실행을 돌려준다(`docs/backend/analyst-view.md` V5와 같다) [제안].
-- LLM 공급자는 OpenAI다 [고정]. 모델 이름은 정하지 않았다 [미정].
+- LLM 공급자는 OpenAI다 [고정]. 모델 이름은 정하지 않았다 [미정]. 변수 `REPORT_LLM_MODEL`, 기본값은 카드 구성과 같은 `gpt-6.2-sol`로 둔다.
+- 상한: 생성 한 번에 묶음 5개, 묶음당 카드 200장, 장 6개, 블록 24개(장 합계), 작업 시간 300초, 전용 실행 자리 2 [결정].
+- 화면용 API는 `docs/backend/api-spec.md` 7.12다.
 
-### 8.2 결과 [미정]
+### 8.2 결과 [결정]
 
-- 5장의 구역을 JSON으로 담는다. `schemaVersion`, `title`, `lead`, `sections[].blocks[]`(코드가 채운 값 포함), `opinions[]`, `aiCards[]`, `appendix[]`, `bundle`, `meta`(경고, 다시 제출 횟수, 빠진 자료).
-- 칸 이름과 저장 방식은 backend와 정한다.
+- 요청과 결과의 칸 이름은 `docs/backend/ai-contract.md` 2.21을 따른다. 5장의 구역을 `{ schemaVersion: 1, report, meta }`로 담는다.
+- `report`: `title`, `lead`, `bundle`, `quarter`, `asOfDate`, `sections[].blocks[]`(LLM이 넣은 칸과 코드가 채운 `filled`), `notes`, `opinions[]`, `opinionsSkippedReason`, `aiCards[]`, `appendix[]`, `basis[]`.
+- `meta`: `warnings`, `resubmits`, `toolCalls`, `forced`.
+- research는 묶음 카드 범위와 모양만 다시 확인해 저장한다(`api-spec.md` 7.12). 숫자 다시 계산은 ④가 한다.
 
 ## 9. 화면 [제안]
 
@@ -224,5 +228,4 @@ flowchart LR
 
 **[미정] 남은 것**
 - 검토·질문 예측·예측 평가의 기존 코드와 화면을 언제 지울지(이 설계 밖).
-- 도구 호출 상한과 작업 시간 상한의 숫자.
-- 결과 JSON 칸 이름(backend와 합의).
+- LLM 모델 이름(8.1).
