@@ -97,7 +97,7 @@ def build_scope(ctx: JobContext, payload: dict[str, Any], sources: SummarySource
     return scope
 
 
-def _label(card: dict[str, Any]) -> str:
+def card_label(card: dict[str, Any]) -> str:
     for key in ("title", "label", "name"):
         if isinstance(card.get(key), str) and card[key].strip():
             return card[key].strip()
@@ -117,7 +117,7 @@ def bundle_cards_view(scope: Scope) -> list[dict[str, Any]]:
         if kind in AI_KINDS:
             view.append({"cardId": cid, "kind": kind})
             continue
-        item: dict[str, Any] = {"cardId": cid, "kind": kind, "label": _label(c)}
+        item: dict[str, Any] = {"cardId": cid, "kind": kind, "label": card_label(c)}
         if kind == "memo":
             item["text"] = str(c.get("text") or "")
         if kind == "table":
