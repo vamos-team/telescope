@@ -197,6 +197,15 @@ def test_search_documents_stays_in_scope(server) -> None:
     assert {h["document_version_id"] for h in hits} == {"42"}
 
 
+def test_search_documents_by_period(server) -> None:
+    def hits(period):
+        return _run(_call(server, "search_documents", {"query_embedding": QUERY, "period": period}))
+
+    assert hits("2025Q4").structured_content["hits"]
+    assert hits("2025Q1").structured_content["hits"] == []
+    assert hits("2025년").is_error
+
+
 def test_search_documents_needs_allowed_list(server) -> None:
     no_list = {k: v for k, v in SCOPE.items() if k != "X-Scope-Allowed-Document-Ids"}
     assert _error(_run(_call(server, "search_documents", {"query_embedding": QUERY}, no_list)))["code"] == "INVALID_SCOPE"

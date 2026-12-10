@@ -333,9 +333,11 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 | `query_embedding` | number[] | ✓ | 질의 벡터 |
 | `top_k` | number | | 1 ~ 50, 기본 8 |
 | `corp_code` | string | | 회사로 좁힐 때 |
+| `period` | string | | 기간으로 좁힐 때. `2025Q3`, 연도 `2025`(그 해의 가장 최근 분기), 분기 `Q3`(가장 최근의 3분기) |
 
 - 찾는 범위: `Allowed-Document-Keys`의 `doc_version` ∩ 발행일 ≤ 기준 시점 ∩ 파싱 오류 없는 조각. 같은 문서의 다른 버전은 나오지 않는다.
 - 키가 0개면 결과 0건이다(폴백 없음).
+- `period`를 주면 위 범위에서 조건에 맞는 가장 최근 분기의 문서만 찾는다. 맞는 문서가 없으면 결과 0건이다(폴백 없음).
 - `search_documents_batch`는 `query_embedding` 대신 `query_embeddings`(1 ~ 32개)를 받는다. 범위와 조각 모양은 같고, 응답은 `hits` 대신 질의 순서의 `results`(조각 목록의 목록)다. 하나씩 부른 것과 결과가 같다.
 
 | 응답 | 타입 | 설명 |
