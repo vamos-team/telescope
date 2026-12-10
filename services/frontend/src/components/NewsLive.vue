@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 공시·뉴스 → 뉴스: 네이버 뉴스 실시간 검색과 기사 고르기(#694, api-spec 7.3).
-// 결과는 저장되지 않고, 고른 기사도 다음 데이터 적재 전에는 문서로 열리지 않는다(404 C002).
-// 그래서 실시간 카드는 끌기 · 두 번 누르기로 캔버스에 올리지 않고 [고르기]만 둔다.
+// 결과는 저장되지 않는다. 고른 기사는 적재 전에도 기사 열기(`GET /documents/news:{id}`)가 고른 원본으로 열어 준다(#760 · #778, pending).
+// 그래서 실시간 카드도 적재 뉴스처럼 끌기 · 두 번 누르기로 캔버스에 올리고, 올리는 순간 고른다(#734). 누르기만 하면 고르기만.
 import { computed, watch } from "vue";
 import { docAfterCutoff, LIVE_NEWS_COMPANIES, LIVE_NEWS_QUERY_MAX, type Doc } from "../api";
 import type { LiveNews, LiveNewsSort } from "../sync/http";
@@ -11,7 +11,8 @@ import PeriodPicker from "./PeriodPicker.vue";
 import { useNewsLive } from "./useNewsLive";
 
 // auto: 적재된 뉴스가 0건일 때 통합 검색이 넘기는 검색어(#734). 주면 검색창 없이 그 검색어를 관련도순으로 자동 검색한다
-const props = defineProps<{ companies: string[]; auto?: string }>();
+// place: 적재 뉴스와 같은 끌기 · 두 번 누르기 묶음(SourcePanel pkDoc). 없으면 끌기 없이 고르기만
+const props = defineProps<{ companies: string[]; auto?: string; place?: (d: Doc) => Record<string, unknown> & { onDragstart: (e: DragEvent) => void; onDblclick: (e: MouseEvent) => void } }>();
 const isAuto = computed(() => props.auto !== undefined);
 const cv = useCanvas();
 const coOptions = LIVE_NEWS_COMPANIES.map((c) => ({ value: c, label: c }));
@@ -30,6 +31,16 @@ watch(() => props.auto, (a) => void autoSearch(a), { immediate: true });
 // 카드 모양은 적재된 뉴스와 같게(NewsCard). 서버는 가짜 모드에서도 회사를 채워 주지만(#693), 비어 오면 서버가 정한 회사로 채운다
 const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.company || shown.value!.company || "", title: x.title, publisher: x.publisher,
   date: x.date, summary: x.summary, figures: [], url: x.url, tags: [], img: x.img ?? undefined });
+// 끌기 시작 · 두 번 누르기(캔버스에 올림)면 아직 안 고른 기사를 함께 고른다(서버가 적재 전에도 그 기사를 열 수 있게)
+function placeOf(x: LiveNews) {
+  const h = props.place?.(asDoc(x));
+  if (!h) return {};
+  return { ...h, title: undefined,
+    onDragstart: (e: DragEvent) => { h.onDragstart(e); if (!e.defaultPrevented) void pin(x); },
+    onDblclick: (e: MouseEvent) => { h.onDblclick(e); if (!(e.target as HTMLElement).closest("a,button")) void pin(x); } };
+}
+const tipOf = (x: LiveNews) => (props.place ? "캔버스로 끌어 놓기 (두 번 누르면 가운데에 올림) · 누르면 고르기" : "누르면 고르기")
+  + (picked.value.has(x.id) ? " · 고른 기사" : "");
 </script>
 
 <template>
@@ -62,11 +73,11 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
     <p v-if="noCompany" class="none">회사명을 포함해서 검색하면 더 적절한 기사를 찾아드릴 수 있어요.</p>
     <template v-else-if="shown">
       <div class="news" :aria-busy="st === 'loading'">
-        <!-- 고르기는 카드를 누르면 된다(따로 버튼 없음). 고른 카드는 테두리 -->
-        <NewsCard v-for="x in shown.items" :key="x.id" :doc="asDoc(x)" live :after="afterCutoff(x)"
-          role="button" :tabindex="picked.has(x.id) ? -1 : 0" :aria-pressed="picked.has(x.id)" :aria-disabled="picked.has(x.id) || !!pinning"
+        <!-- 끌기 · 두 번 누르기는 적재 뉴스처럼 캔버스에 올리고(함께 고름), 누르기만 하면 고르기만(따로 버튼 없음). 고른 카드는 테두리 -->
+        <NewsCard v-for="x in shown.items" :key="x.id" v-bind="placeOf(x)" :doc="asDoc(x)" live :after="afterCutoff(x)"
+          role="button" tabindex="0" :aria-pressed="picked.has(x.id)" :aria-busy="pinning === x.id"
           :aria-label="`${x.title} ${picked.has(x.id) ? '고름' : '고르기'}`"
-          :title="picked.has(x.id) ? '고른 기사예요. 다음 데이터 적재 뒤 캔버스에 놓을 수 있어요' : '눌러서 고르면 다음 데이터 적재 뒤 캔버스에 놓을 수 있어요'"
+          :title="tipOf(x)"
           :class="{ picked: picked.has(x.id), pinning: pinning === x.id }"
           @click="pin(x)" @keydown.enter.prevent="pin(x)" @keydown.space.prevent="pin(x)">
         </NewsCard>
@@ -210,19 +221,18 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
   border-radius: var(--radius-sm);
 }
 
-/* 누를 수 있음은 hover 때 옅은 테두리로(회색 배경 없음), 고른 카드는 진한 테두리 한 줄. 고른 카드는 더 누를 수 없음 */
+/* 누를 수 있음은 hover 때 옅은 테두리로(회색 배경 없음), 고른 카드는 적재 뉴스 선택과 같은 테두리(--border-strong). 고른 카드는 다시 보내지 않음(끌어 올리기는 그대로) */
 .news :deep(.ncard.live:hover) {
   background: transparent;
   border-color: var(--border-default);
 }
 
 .news :deep(.ncard.live.picked) {
-  border-color: var(--text-strong);
-  cursor: default;
+  border-color: var(--border-strong);
 }
 
 .news :deep(.ncard.live.pinning) {
-  border-color: var(--border-strong);
+  border-color: var(--border-default);
   cursor: progress;
 }
 

@@ -39,7 +39,8 @@ const noImg = (e: Event) => {
 </template>
 
 <style scoped>
-.ncard.live {
+/* 끌 수 없을 때(place 없음)만 손가락. 끌 수 있으면 적재 뉴스와 같은 잡기 손(.pickable) */
+.ncard.live:not(.pickable) {
   cursor: pointer;
 }
 

@@ -420,7 +420,7 @@ function mockLiveNews(q: string, sort: LiveNewsSort = "date", company?: string):
 function mockPin(item: Record<string, unknown>): LiveNewsPin {
   const url = item.originallink || item.link;
   if (typeof url !== "string" || !url) throw mockError("기사 주소가 없습니다");
-  return { articleId: `news:${mockKey(url)}`, note: "고른 기사는 다음 데이터 적재 뒤 자료 검색과 카드에서 열 수 있어요." };
+  return { articleId: `news:${mockKey(url)}`, note: "고른 기사는 캔버스에 놓을 수 있고, 다음 데이터 적재 뒤 자료 검색에도 나와요." };
 }
 
 const p = <T>(f: () => T) => new Promise<T>((ok, no) => { try { ok(f()); } catch (e) { no(e); } });
