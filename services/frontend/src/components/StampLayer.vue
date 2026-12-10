@@ -23,7 +23,8 @@ function boxOf(p: { x: number; y: number }) {
 const shown = computed(() => cv.stamps.map((s) => {
   const tone = cv.toneOf(s.authorId ?? -1);
   const mine = cv.ownsStamp(s);
-  return { s, mine, src: stampSrc(tone.character, s.stamp), label: `${mine ? "내" : `${s.author}님의`} 도장 · ${STAMP_NAMES[s.stamp]}` };
+  // 툴팁은 찍은 사람 이름만(도장 종류는 그림에 적혀 있다). 낭독기에는 종류까지 읽어 준다
+  return { s, mine, src: stampSrc(tone.character, s.stamp), tip: s.author, label: `${s.author}님의 도장 · ${STAMP_NAMES[s.stamp]}` };
 }));
 
 // 끌어 옮기기: 누른 자리와 도장 왼쪽 위의 차이를 유지한다. 놓을 때 한 번만 보낸다
@@ -54,7 +55,7 @@ function key(e: KeyboardEvent, s: Stamp) {
   <div class="stamp-layer">
     <div v-for="v in shown" :key="v.s.id" class="stamp" :class="{ mine: v.mine && !cv.readOnly, nopan: v.mine && !cv.readOnly, dragging: drag?.id === v.s.id }"
       :style="boxOf(posOf(v.s))"
-      role="img" :aria-label="v.label" :data-tip="v.label" :tabindex="v.mine && !cv.readOnly ? 0 : undefined"
+      role="img" :aria-label="v.label" :data-tip="v.tip" :tabindex="v.mine && !cv.readOnly ? 0 : undefined"
       @pointerdown="v.mine && !cv.readOnly && down($event, v.s)" @pointermove="move" @pointerup="up" @pointercancel="drag = null"
       @keydown="v.mine && !cv.readOnly && key($event, v.s)">
       <img :src="v.src" alt="" draggable="false" />
