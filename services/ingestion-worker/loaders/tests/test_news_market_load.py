@@ -1,8 +1,10 @@
 import json
 import tempfile
+import threading
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 import duckdb
 
@@ -185,6 +187,66 @@ class SelectedNewsTest(unittest.TestCase):
                                       "published_date": "2025-06-30", "url": PICK["originallink"],
                                       "description": "SKT 해킹", "body_text": None, "corp_codes": ["00159023"],
                                       "cite": f"[news:{aid}]", "requested_ids": [aid]}])
+
+
+class SelectedNewsReviewTest(unittest.TestCase):
+    """#761 리뷰 반영: 동시 고르기, 회사 일부 적재, 깨진 원본."""
+
+    def test_first_pick_time_survives_overlapping_first_picks(self):
+        # A가 고정 시각을 계산하는 동안 B가 들어와도, B는 A가 저장한 시각을 읽어 유지한다(잠금이 없으면 B의 7월 1일로 덮인다)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            entered, release = threading.Event(), threading.Event()
+            real = news.item_published_at
+            calls = []
+
+            def slow_first(raw_dir, item):
+                calls.append(1)
+                if len(calls) == 1:
+                    entered.set()
+                    release.wait(5)
+                    return real(raw_dir, item)                      # A: 페이지 없음 → 6월 30일
+                return news.published_at(None, {}, N.parse_time("Tue, 01 Jul 2025 09:00:00 +0900"))  # B가 계산했다면 7월 1일
+
+            out = {}
+            with mock.patch.object(news, "item_published_at", side_effect=slow_first):
+                a = threading.Thread(target=lambda: out.setdefault("a", news_live.pin(
+                    PICK, "00159023", raw_dir=root, fetch_page=False)))
+                a.start()
+                self.assertTrue(entered.wait(5))
+                b = threading.Thread(target=lambda: out.setdefault("b", news_live.pin(
+                    PICK, "00159023", raw_dir=root, fetch_page=False)))
+                b.start()
+                release.set()
+                a.join(5)
+                b.join(5)
+            self.assertEqual((out["a"]["publishedDate"], out["b"]["publishedDate"]), ("2025-06-30", "2025-06-30"))
+            self.assertEqual(len(calls), 1)  # B는 저장된 고정 시각을 읽어 다시 계산하지 않았다
+            found, _ = news.selected_articles(root, [out["a"]["articleId"]])
+            self.assertEqual(found[0]["published_date"], "2025-06-30")
+
+    def test_fixed_time_applies_when_loading_only_another_company(self):
+        # SKT로 고른 기사를 KT 원본도 수집했을 때 KT만 적재해도 고를 때 고정한 날짜를 쓴다
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            news_live.pin(PICK, "00159023", raw_dir=root, page_fetch=_down, allowed=lambda u: True)  # 6월 30일 고정
+            put(root, "naver_news/00190321/b_q0_p01.json", {"items": [PICK]},
+                {"corp_code": "00190321", "query": "KT", "collected_at": "2025-07-02T00:00:00+00:00"})
+            news_pages.fetch_page(PICK["originallink"], root, fetch=_page_ok, allowed=lambda u: True)  # 7월 1일 페이지
+            con = duckdb.connect()
+            news.load_into(con, root, corp_codes=["00190321"])
+            self.assertEqual(con.execute("SELECT CAST(published_date AS VARCHAR) FROM news.article").fetchall(), [("2025-06-30",)])
+            self.assertEqual(con.execute("SELECT corp_code FROM news.article_corp").fetchall(), [("00190321",)])  # 회사 연결은 필터 그대로
+
+    def test_broken_selected_raw_only_marks_that_id_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            aid = news_live.pin(PICK, "00159023", raw_dir=root, fetch_page=False)["articleId"]
+            broken = "ffffffffffffffff"
+            (root / "news_selected" / f"{broken}.json").write_text("[]", encoding="utf-8")  # JSON은 맞지만 모양이 틀림
+            found, missing = news.selected_articles(root, [broken, aid])
+            self.assertEqual([a["article_id"] for a in found], [aid])
+            self.assertEqual(missing, [broken])
 
 
 class SelectedArticlesTest(unittest.TestCase):

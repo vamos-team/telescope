@@ -104,7 +104,10 @@ def _row(a: dict, status: str, page: dict, meta: dict) -> dict | None:
 def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[dict], list[dict], list[dict], list[dict], dict]:
     raw_dir = Path(raw_dir)
     bad: list[str] = []
-    items = [i for i in news_pages.raw_items(raw_dir, bad=bad) if corp_codes is None or i["corp_code"] in corp_codes]
+    every = news_pages.raw_items(raw_dir, bad=bad)
+    # 고를 때 고정한 시각은 회사와 상관없이 기사(주소 키)마다 하나다. 회사 일부만 적재해도 다른 회사로 고른 원본의 시각을 쓴다
+    fixed = {parse.url_key(i["url"]): i["fixed_at"] for i in every if i.get("fixed_at") and i.get("url")}
+    items = [i for i in every if corp_codes is None or i["corp_code"] in corp_codes]
     stats = {"raw_items": len(items), "unreadable_raw": bad, "outside_publishers": 0, "no_time": 0, "unresolved": 0,
              "unparsed_pages": 0}
     for i in items:
@@ -133,7 +136,7 @@ def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[d
             old_ids.setdefault(parse.text_key(*keys[0]), aid)
         a = by_id.setdefault(aid, _base(aid, i, pub))
         a["published_at"] = a["published_at"] or when
-        a["fixed_at"] = a["fixed_at"] or i.get("fixed_at")
+        a["fixed_at"] = a["fixed_at"] or i.get("fixed_at") or fixed.get(aid)
         a["description"] = a["description"] or i["description"] or None
         a["naver_link"] = a["naver_link"] or i["naver_link"] or None
         a["google_link"] = a["google_link"] or i["google_link"] or None
@@ -171,9 +174,10 @@ def selected_article(raw_dir: Path, article_id: str) -> dict | None:
     rel = f"news_selected/{article_id}.json"
     try:
         record = json.loads((Path(raw_dir) / rel).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        i = parse.selected_item(record, rel)
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        # 원본이 깨졌으면 그 기사만 없는 것으로 친다(같은 요청의 다른 기사는 그대로 읽는다)
         return None
-    i = parse.selected_item(record, rel)
     pub = parse.publisher_for_url(i["url"]) if i["url"] else None
     if pub is None or parse.url_key(i["url"]) != article_id:
         return None
