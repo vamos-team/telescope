@@ -6,7 +6,7 @@
 // 표를 읽기 쉽게: 카드 높이 제한을 풀어 표 전체를 보이고, 머리글은 창 위에 붙고(sticky), 마우스를 올린 행을 강조한다(CSS).
 // 고정(핀)을 켜면 다른 카드를 눌러도 이 카드를 계속 비춘다(App이 lensId를 바꾸지 않음).
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { lensScale, lensStrip, lensWidth } from "./cardLens";
+import { lensNodeSelector, lensScale, lensStrip, lensWidth } from "./cardLens";
 
 const props = defineProps<{
   /** 비출 카드 id. 없으면 안내만 보인다 */
@@ -38,7 +38,7 @@ let ro: ResizeObserver | null = null;
 
 function findSrc(): HTMLElement | null {
   if (!props.id || !props.root) return null;
-  return props.root.querySelector<HTMLElement>(`.vue-flow__node[data-id="${CSS.escape(props.id)}"]`);
+  return props.root.querySelector<HTMLElement>(lensNodeSelector(props.id));
 }
 
 /** 다음 프레임에 한 번만 다시 비춘다(한 번에 여러 변경이 와도 한 번) */

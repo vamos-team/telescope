@@ -46,7 +46,7 @@ import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import SelectionChips from "./components/SelectionChips.vue";
 import CardLens from "./components/CardLens.vue";
-import { lensSide, type LensBox } from "./components/cardLens";
+import { lensNodeSelector, lensSide, type LensBox } from "./components/cardLens";
 import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, toneStyle, undoShortcut, STAMP_NAMES, type Card, type StampKind, type TableCard } from "./stores/canvas";
@@ -991,7 +991,7 @@ function placeLensNow() {
     return { x, b, box: { left: l, right: l + lw, bottom: w.bottom - b, top: w.bottom - b - lh } };
   };
   const p = { left: place("left"), right: place("right") };
-  const card = lensId.value ? wrap.querySelector(`.vue-flow__node[data-id="${CSS.escape(lensId.value)}"]`)?.getBoundingClientRect() ?? null : null;
+  const card = lensId.value ? wrap.querySelector(lensNodeSelector(lensId.value))?.getBoundingClientRect() ?? null : null;
   const side = lensAt.value = lensSide(lensAt.value, { left: p.left.box, right: p.right.box }, card);
   Object.assign(lensPos, { x: p[side].x, b: p[side].b, max: Math.max(160, w.height - top - p[side].b) });
 }
@@ -1924,7 +1924,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
         </VueFlow>
         <!-- 돋보기 창(#741): 캔버스 여백에 띄우는 보기 전용 창. 자리는 placeLens가 정한다 -->
         <Transition name="lens-fade">
-        <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensId ? cardKind(lensId) : ''" :title="lensId ? cv.cardTitle(lensId) : ''" :root="flowWrap" :pinned="lensPinned"
+        <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned"
           :class="`at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
           @close="toggleLens" @go="focusCard" @pin="lensPinned = !lensPinned" />
         </Transition>

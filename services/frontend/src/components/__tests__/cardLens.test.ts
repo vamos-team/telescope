@@ -106,3 +106,19 @@ describe("모습", () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.lens \{\s*animation: none;\s*transition: none;/);
   });
 });
+
+describe("비추던 카드를 지웠을 때 (#812 리뷰)", () => {
+  it("창 안 복제본을 원래 카드로 잡지 않는다: 복제본의 data-id를 지우고, 캔버스 노드 목록 안에서만 찾는다", () => {
+    expect(helperSource).toContain('copy.removeAttribute("data-id");');
+    expect(helperSource).toContain("`.vue-flow__nodes > .vue-flow__node[data-id=\"${CSS.escape(id)}\"]`");
+    expect(lensSource).toContain("props.root.querySelector<HTMLElement>(lensNodeSelector(props.id))");
+    expect(appSource).toContain("wrap.querySelector(lensNodeSelector(lensId.value))");
+    expect(appSource + lensSource).not.toMatch(/querySelector[^\n]*`\.vue-flow__node\[data-id/);
+  });
+
+  it("카드가 없으면 창 머리에 종류 · 제목을 넘기지 않고(없는 카드의 `비교 · id` 방지), 지워졌다고 알린다", () => {
+    expect(appSource).toContain(":kind=\"lensCard ? cardKind(lensCard.id) : ''\" :title=\"lensCard ? cv.cardTitle(lensCard.id) : ''\"");
+    expect(lensSource).toContain('<p v-else-if="gone" class="lens-empty">이 카드는 캔버스에서 지워졌어요</p>');
+    expect(lensSource).toMatch(/if \(!src\) \{ gone\.value = !!props\.id;/);
+  });
+});

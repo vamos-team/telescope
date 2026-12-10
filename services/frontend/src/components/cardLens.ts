@@ -41,6 +41,8 @@ export function lensStrip(src: Element, copy: HTMLElement): void {
   });
   copy.querySelectorAll(DROP).forEach((el) => el.remove());
   copy.removeAttribute("style");
+  // 캔버스 카드를 찾는 표시(data-id)를 지운다. 남기면 원래 카드가 지워진 뒤 창 안의 복제본이 그 카드로 잡힌다(#812 리뷰)
+  copy.removeAttribute("data-id");
   copy.classList.remove(...STATE);
   copy.classList.add("lens-node");
   // id가 겹치면 label · aria 참조가 엉킨다. SVG 안 id는 그 안에서 서로 참조하므로 둔다
@@ -70,6 +72,9 @@ export function lensWidth(cardW: number, canvasW: number, chrome: number): numbe
   if (!(cardW > 0)) return LENS_MIN_W;
   return Math.round(Math.min(max, Math.max(LENS_MIN_W, cardW * LENS_GOAL_ZOOM + chrome)));
 }
+
+/** 캔버스 위 원래 카드만 고르는 선택자(창 안 복제본은 노드 목록 밖이라 걸리지 않는다) */
+export const lensNodeSelector = (id: string) => `.vue-flow__nodes > .vue-flow__node[data-id="${CSS.escape(id)}"]`;
 
 export interface LensBox { left: number; top: number; right: number; bottom: number }
 
