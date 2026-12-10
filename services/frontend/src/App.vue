@@ -2027,7 +2027,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
   </div>
   <DashPreviewDialog v-if="dashPreview" :target="dashPreview" :live-card-id="dashPreviewLiveCardId"
     @close="dashPreview = null" @jump="jumpFromDashPreview" />
-  <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" @close="cv.openDocReport(null)" />
+  <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" :initial-view="cv.docOverlay?.view" @close="cv.openDocReport(null)" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
   <PageInfo v-if="infoOpen" @close="infoOpen = false" />

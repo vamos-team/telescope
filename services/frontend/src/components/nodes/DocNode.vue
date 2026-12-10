@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // IR·AR·뉴스·사내 자료 카드. 내용은 요약본과 핵심 수치(f번호 = 프롬프트의 [doc:ID#f번호])
-// 공시 원문 · IR · 잠정실적은 처음부터 에이전트 보고서(.aview .doc)와 동일한 연속 보고서 형태로 보여 준다(#400, #494, #524)
+// 공시 원문 · IR · 잠정실적은 에이전트 보고서(.aview .doc)와 동일한 연속 보고서 형태로 보여 준다(#400, #494, #524)
+// 적재 요약이 있으면 요약을 먼저 보이고, 원문은 "원문 보기"를 처음 누를 때 불러온다(#783)
 import { computed, nextTick, ref, watch } from "vue";
 import { displayQuarter } from "../../local/period";
 import { api, companyLabel, docQuarter, docRceptNo, docTitle, isTableMissingError, KIND_LABEL, SOURCE_TEXT_KINDS } from "../../api";
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
 import { FILING_SYNC_MODE } from "../../sync/config";
-import { splitUnitTitle } from "../docReport";
+import { docSummary, initialDocView, splitUnitTitle, summaryVersionLabel, type DocView } from "../docReport";
 import ReportContent from "../ReportContent.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
@@ -20,10 +21,7 @@ const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => voi
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as DocCard);
 const d = computed(() => api.docs.get(card.value.docId));
-const summary = computed(() => {
-  const s = d.value?.summary?.trim() ?? "";
-  return s && s !== d.value?.title ? s : "";
-});
+const summary = computed(() => docSummary(d.value));
 const hasSource = computed(() => !!d.value && SOURCE_TEXT_KINDS.includes(d.value.kind));
 const units = ref<DocUnit[]>([]);
 const unitsSt = ref<"" | "loading" | "error">("");
@@ -135,7 +133,6 @@ async function loadUnits() {
     unitsSt.value = "error";
   }
 }
-watch(() => d.value?.id, loadUnits, { immediate: true });
 
 function onCardScroll() {
   const el = bodyEl.value;
@@ -175,11 +172,25 @@ const visibleSections = computed(() => {
 
 function openReportModal(unitId?: string) {
   if (!d.value) return;
-  cv.openDocReport(d.value.id, unitId);
+  cv.openDocReport(d.value.id, unitId, view.value);
 }
 
 // 근거 클릭 연동(#494, #524): 대상 섹션을 최우선 로드하고 성공 시점에만 강조 수명을 시작한다
 const myHighlight = computed(() => (card.value && cv.docHighlight?.cardId === card.value.id ? cv.docHighlight : null));
+
+// 보기(#783): 이 사람 화면에만 두는 상태라 캔버스 이벤트로 보내지 않는다. 원문 단위는 원문 보기에서 처음 한 번만 불러온다
+const view = ref<DocView>("original");
+let unitsFor = "";
+watch(() => d.value?.id, () => {
+  view.value = initialDocView(summary.value, myHighlight.value?.unitId);
+  unitsFor = "";
+}, { immediate: true });
+watch([() => d.value?.id, view], () => {
+  if (view.value !== "original" || !d.value || unitsFor === d.value.id) return;
+  unitsFor = d.value.id;
+  void loadUnits();
+}, { immediate: true });
+const summaryVer = computed(() => summaryVersionLabel(d.value?.summaryVersion));
 async function scrollToHighlight() {
   const hl = myHighlight.value;
   const uid = hl?.unitId;
@@ -197,7 +208,11 @@ async function scrollToHighlight() {
   if (ok && card.value) cv.markDocHighlightReady(card.value.id, uid, hlToken);
   if (idx > 0) void fetchRange(0, Math.min(units.value.length, idx + 2), run);
 }
-watch(() => [myHighlight.value?.unitId, myHighlight.value?.token] as const, () => { void scrollToHighlight(); });
+// 요약 보기에서 근거 이동이 오면 원문으로 바꾼다. 처음 여는 원문은 loadUnits가 대상 섹션부터 불러와 이동한다(#783)
+watch(() => [myHighlight.value?.unitId, myHighlight.value?.token] as const, ([uid]) => {
+  if (uid) view.value = "original";
+  void scrollToHighlight();
+});
 
 const rceptNo = computed(() => d.value && FILING_SYNC_MODE === "server" ? docRceptNo(d.value) : null);
 const stmtLoading = ref(false);
@@ -242,10 +257,16 @@ async function openStatements() {
         <article class="docrep-doc card-view">
           <div class="dtop">
             <h1>{{ displayQuarter(d.title) }}</h1>
-            <div class="meta"><span>{{ displayQuarter(reportMeta) }}</span></div>
+            <div class="meta"><span>{{ displayQuarter(reportMeta) }}</span>
+              <button v-if="summary" type="button" class="nodrag act-btn" @click="view = view === 'summary' ? 'original' : 'summary'">{{ view === "summary" ? "원문 보기" : "요약 보기" }}</button></div>
           </div>
 
-          <p v-if="unitsSt === 'loading' && !units.length" class="docrep-st">보고서를 불러오는 중…</p>
+          <div v-if="view === 'summary'" class="docrep-sum">
+            <p class="ai-lab">AI 요약</p>
+            <ReportContent :text="summary" />
+            <p class="cap foot">AI가 원문 일부로 만든 요약이에요. 숫자는 원문에서 확인해 주세요.<span v-if="summaryVer" :title="d.summaryVersion ?? undefined"> · 요약 {{ summaryVer }}</span></p>
+          </div>
+          <p v-else-if="unitsSt === 'loading' && !units.length" class="docrep-st">보고서를 불러오는 중…</p>
           <p v-else-if="unitsSt === 'error' && !units.length" class="docrep-st">
             보고서를 불러오지 못했습니다.
             <button type="button" class="docrep-link" @click="loadUnits">다시 시도</button>
@@ -282,7 +303,6 @@ async function openStatements() {
               </button>
             </div>
           </template>
-          <ReportContent v-else-if="summary" :text="summary" />
           <p v-else class="cap">표시할 보고서 내용이 없습니다.</p>
         </article>
       </div>

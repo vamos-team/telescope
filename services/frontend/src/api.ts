@@ -25,6 +25,8 @@ export interface DocFigure { label: string; value: number; unit: string; period:
 // dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다. documentKey는 서버 공용 문서 키(#399: dart:<rcept>, ir:<corp>:<YYYY>Q<n>, prelim:<rcept>)
 export interface Doc { id: string; kind: "dart" | "ir" | "prelim" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
   summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string; documentKey?: string | null;
+  /** 적재 요약을 만든 버전(`프롬프트 판:모델`, #782). 요약이 없거나 응답에 없으면 비어 있다 */
+  summaryVersion?: string | null;
   reportUnits?: DocUnitText[] }
 // 자료 종류 표시 이름. 색은 data-src(공시 회색, IR·AR 초록, 뉴스 주황, 사내 검정)
 export const KIND_LABEL: Record<Doc["kind"], string> = { dart: "공시 원문", ir: "IR", prelim: "잠정실적", ar: "AR", news: "뉴스", internal: "사내 자료" };

@@ -84,6 +84,25 @@ export function splitUnitTitle(rawTitle: string): { chapter: string; section: st
   return { chapter, section: section || chapter };
 }
 
+/** 문서 카드 · 원본 창의 보기(#783): 적재 요약 또는 원문 */
+export type DocView = "summary" | "original";
+
+/** 화면에 보일 적재 요약(#783). 비었거나 제목과 같으면 요약이 없는 것으로 본다 */
+export function docSummary(doc: { title: string; summary?: string | null } | null | undefined): string {
+  const s = doc?.summary?.trim() ?? "";
+  return s && s !== doc?.title ? s : "";
+}
+
+/** 처음 보기(#783): 근거 이동(unitId)으로 열리면 강조할 대목이 있는 원문, 아니면 요약이 있을 때 요약 */
+export function initialDocView(summary: string, unitId?: string | null): DocView {
+  return summary && !unitId ? "summary" : "original";
+}
+
+/** 요약 버전의 프롬프트 판(`dart-summary-1:모델` → `dart-summary-1`). 모델 이름은 툴팁으로만 둔다 */
+export function summaryVersionLabel(v?: string | null): string {
+  return v?.split(":")[0].trim() ?? "";
+}
+
 /** 단위 하나의 표시 라벨(드롭다운 · 헤더용). */
 export function unitDisplayLabel(u: Pick<DocUnit, "unitId" | "page" | "title">, index?: number): string {
   const page = u.page != null ? `p.${u.page}` : "";

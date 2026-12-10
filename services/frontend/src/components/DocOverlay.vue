@@ -7,16 +7,23 @@ import type { DocUnit, DocUnitText } from "../sync/http";
 import { useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 import ReportContent from "./ReportContent.vue";
-import { splitUnitTitle } from "./docReport";
+import { docSummary, splitUnitTitle, summaryVersionLabel, type DocView } from "./docReport";
 
 const props = defineProps<{
   docId: string | null;
   initialUnitId?: string;
+  /** 카드에서 보던 보기(#783). 근거 이동(initialUnitId)으로 열면 늘 원문 */
+  initialView?: DocView;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const cv = useCanvas();
 
 const doc = computed(() => (props.docId ? api.docs.get(props.docId) ?? null : null));
+const summary = computed(() => docSummary(doc.value));
+const summaryVer = computed(() => summaryVersionLabel(doc.value?.summaryVersion));
+// 보기(#783): 이 화면에만 두는 상태. 원문 단위는 원문 보기에서 처음 한 번만 불러온다
+const view = ref<DocView>("original");
+let unitsFor: string | null = null;
 const units = ref<DocUnit[]>([]);
 const unitsSt = ref<"" | "loading" | "error">("");
 const unitMap = ref<Record<string, DocUnitText>>({});
@@ -145,8 +152,13 @@ watch([() => props.docId, () => props.initialUnitId], ([id], [prevId]) => {
     void nextTick(() => closeBtnRef.value?.focus());
   }
   if (id !== prevId) {
-    void loadAll();
-  } else if (props.initialUnitId && units.value.length) {
+    view.value = props.initialUnitId || !summary.value ? "original" : props.initialView ?? "summary";
+    unitsFor = null;
+    ensureUnits();
+  } else if (props.initialUnitId) {
+    // 근거 이동은 원문으로 바꾼다. 원문을 처음 불러오면 loadAll이 대상 섹션으로 이동한다(#783)
+    view.value = "original";
+    if (!units.value.length) return;
     const targetUid = props.initialUnitId;
     const idx = units.value.findIndex((u) => u.unitId === targetUid);
     if (idx >= 0) {
@@ -163,6 +175,13 @@ watch([() => props.docId, () => props.initialUnitId], ([id], [prevId]) => {
     }
   }
 }, { immediate: true });
+
+function ensureUnits() {
+  if (view.value !== "original" || !props.docId || unitsFor === props.docId) return;
+  unitsFor = props.docId;
+  void loadAll();
+}
+watch(view, ensureUnits);
 
 // 연속 보고서 섹션 목록: 같은 장(chapter)이 이어지면 장 제목은 처음 한 번만, 같은 절/슬라이드 제목이 연속이면 중복 생략
 const visibleSections = computed(() => {
@@ -267,6 +286,7 @@ onBeforeUnmount(() => {
             <h1>{{ displayQuarter(doc.title) }}</h1>
             <div class="meta">
               <span>{{ displayQuarter(headerMeta) }}</span>
+              <button v-if="summary" type="button" class="act-btn" @click="view = view === 'summary' ? 'original' : 'summary'">{{ view === "summary" ? "원문 보기" : "요약 보기" }}</button>
             </div>
             <div v-if="afterCutoff" class="overlay-notice docrep-cutoff" role="status">
               <b>기준 시점 이후 문서</b>
@@ -274,7 +294,12 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <p v-if="unitsSt === 'loading'" class="docrep-st" role="status">보고서를 불러오는 중…</p>
+          <div v-if="view === 'summary'" class="docrep-sum">
+            <p class="ai-lab">AI 요약</p>
+            <ReportContent :text="summary" />
+            <p class="cap foot">AI가 원문 일부로 만든 요약이에요. 숫자는 원문에서 확인해 주세요.<span v-if="summaryVer" :title="doc.summaryVersion ?? undefined"> · 요약 {{ summaryVer }}</span></p>
+          </div>
+          <p v-else-if="unitsSt === 'loading'" class="docrep-st" role="status">보고서를 불러오는 중…</p>
           <div v-else-if="unitsSt === 'error'" class="docrep-st" role="alert">
             보고서를 불러오지 못했습니다.
             <button type="button" class="docrep-link" @click="loadAll">다시 시도</button>
@@ -313,7 +338,6 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </template>
-          <ReportContent v-else-if="doc.summary" :text="doc.summary" />
           <p v-else class="docrep-st">표시할 보고서 내용이 없습니다.</p>
         </article>
       </div>
