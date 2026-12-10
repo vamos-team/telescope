@@ -7,8 +7,9 @@
 
 import logging
 import urllib.error
+from datetime import date
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -36,11 +37,17 @@ class CamelModel(BaseModel):
 
 
 class LiveSearchRequest(CamelModel):
-    """실시간 검색 요청. 결과는 저장하지 않는다."""
+    """실시간 검색 요청. 결과는 저장하지 않는다.
+
+    `sort`는 네이버 정렬이다(`date` 최신순, `sim` 관련도순, #733). 네이버는 기간 인자가 없어 과거 기사는 관련도순으로 찾는다.
+    `as_of_date`를 주면 발행일(KST 날짜)이 그 이하인 기사만 돌려준다(서버 강제, #733·#735). 발행일을 알 수 없는 기사는 뺀다.
+    """
 
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     corp_code: CorpCode
     display: int = Field(default=30, ge=1, le=50)
+    sort: Literal["date", "sim"] = "date"
+    as_of_date: date | None = None
 
 
 class PinRequest(CamelModel):
@@ -93,16 +100,26 @@ def live_search(body: LiveSearchRequest) -> dict[str, Any]:
     if naver_news.credentials() is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=NO_CREDENTIALS_MESSAGE)
     try:
-        cards = news_live.search(body.query, body.corp_code, display=body.display)
+        cards = news_live.search(body.query, body.corp_code, display=body.display, sort=body.sort)
     except (naver_news.NaverNewsError, urllib.error.URLError, OSError, ValueError) as e:
         logger.warning("네이버 실시간 검색 실패: corp=%s (%s)", body.corp_code, type(e).__name__)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=SEARCH_FAILED_MESSAGE) from e
+    if body.as_of_date is not None:
+        cards = [c for c in cards if _published_on_or_before(c.get("date"), body.as_of_date)]
     items = []
     for c in cards:
         card = {k: v for k, v in c.items() if k != "raw"}
         card["item"] = c.get("raw") or {}
         items.append(card)
     return {"items": items}
+
+
+def _published_on_or_before(day: Any, as_of: date) -> bool:
+    """카드 발행일(`YYYY-MM-DD`, KST)이 기준 시점 이하인지. 비었거나 읽을 수 없으면 거짓(기준 시점을 확인할 수 없는 기사는 뺀다)."""
+    try:
+        return date.fromisoformat(str(day)) <= as_of
+    except ValueError:
+        return False
 
 
 @router.post("/pins")

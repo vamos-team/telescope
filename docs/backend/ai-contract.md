@@ -432,7 +432,7 @@ backend                                   ai
 
 | 경로 | 요청 | 응답 |
 |---|---|---|
-| `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30) }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
+| `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30), sort?: date(기본)·sim, asOfDate?: YYYY-MM-DD }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
 | `POST /internal/v1/news/pins` | `{ corpCode, query?: 100자 이하, item: 네이버 원본 }` | `200 { articleId, selectedFile, page }` |
 
 | 상태 | 뜻 | research |
@@ -442,6 +442,7 @@ backend                                   ai
 | `503` | 네이버 키(`NAVER_API_KEY_ID` · `NAVER_API_KEY`)가 없음 | `503 D002` |
 | `502` | 네이버 호출 · 원본 저장 실패 | `503 D002` |
 
+- `sort`는 네이버 정렬이다(#733). `asOfDate`를 주면 발행일(카드 `date`, KST)이 그 이하인 기사만 돌려준다. 발행일을 알 수 없는 기사는 뺀다(기준 시점을 확인할 수 없으므로). 사용자 실시간 검색(research)은 기준 시점 없이 부르고, 카드 구성 Agent의 네이버 검색(#735)은 캔버스 기준 시점을 넘겨 서버가 거르게 한다.
 - 고르기의 `item` 칸 타입은 원본을 저장하기 **전에** job-shell이 본다. 잘못된 원본이 남으면 다음 뉴스 재생성(파서)이 깨지기 때문이다(#693 리뷰).
 - 고르기는 원본을 `DATASYNC_DATA_DIR/raw/news_selected/`에 남긴다. 다음 적재 배치가 판에 넣는다(`docs/ai/news-market-loading.md` 8장).
 - 인증은 다른 내부 경로와 같은 `X-Internal-Api-Key`다.

@@ -37,6 +37,9 @@ public class NewsLiveService {
     /** 뉴스 수집 대상 회사(`news_sources.json`과 같음). */
     static final Set<String> COMPANIES = Set.of("SKT", "KT", "LGU+", "SKB");
     static final int QUERY_MAX = 100;
+    /** 네이버 정렬(#733): 최신순(기본) · 관련도순. 네이버는 기간 인자가 없어 과거 기사는 관련도순으로 찾는다. */
+    static final String SORT_DATE = "date";
+    static final Set<String> SORTS = Set.of(SORT_DATE, "sim");
     static final int DISPLAY = 30;
     /** 사용자별 1분에 허용하는 검색 · 고르기 수. 네이버 API 호출량을 지킨다. */
     static final int SEARCH_PER_MINUTE = 10;
@@ -64,23 +67,28 @@ public class NewsLiveService {
     /**
      * 네이버 뉴스를 그 자리에서 찾는다. 로그인한 사용자 모두.
      *
-     * @throws BusinessException 회사가 목록 밖이거나 검색어가 비었거나 100자를 넘으면 {@code C001}, 요청이 잦으면 {@code D003},
-     *                           쓸 수 없으면(수집 서버 · 네이버 키 · 호출 실패) {@code D002}
+     * @param sort 정렬. {@code date}(최신순, 비우면 이것) · {@code sim}(관련도순, 과거 기사 찾기, #733)
+     * @throws BusinessException 회사가 목록 밖이거나 검색어가 비었거나 100자를 넘거나 정렬이 목록 밖이면 {@code C001}, 요청이 잦으면
+     *                           {@code D003}, 쓸 수 없으면(수집 서버 · 네이버 키 · 호출 실패) {@code D002}
      */
-    public NewsLiveSearchResponse search(Long userId, String company, String query) {
+    public NewsLiveSearchResponse search(Long userId, String company, String query, String sort) {
         String corp = corpCodeOf(company);
         String q = query == null ? "" : query.strip();
         if (q.isEmpty() || q.codePointCount(0, q.length()) > QUERY_MAX) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "검색어는 1~" + QUERY_MAX + "자로 입력해 주세요.");
         }
-        String key = corp + "|" + q;
+        String order = sort == null || sort.isBlank() ? SORT_DATE : sort.strip();
+        if (!SORTS.contains(order)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "정렬은 date(최신순), sim(관련도순) 중 하나여야 합니다.");
+        }
+        String key = corp + "|" + order + "|" + q;
         List<NewsLiveCard> cached = cached(key);
         if (cached != null) {
             return new NewsLiveSearchResponse(cached);
         }
         requireRate("search:" + userId, SEARCH_PER_MINUTE);
         try {
-            List<NewsLiveCard> items = client.search(q, corp, DISPLAY);
+            List<NewsLiveCard> items = client.search(q, corp, DISPLAY, order);
             remember(key, items);
             return new NewsLiveSearchResponse(items);
         } catch (NewsLiveException e) {

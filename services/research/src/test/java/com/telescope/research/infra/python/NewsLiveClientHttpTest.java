@@ -45,13 +45,13 @@ class NewsLiveClientHttpTest {
         server.expect(requestTo(BASE + "/internal/v1/news/live-search"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("X-Internal-Api-Key", KEY))
-                .andExpect(content().json("{\"query\":\"요금\",\"corpCode\":\"00159023\",\"display\":30}", JsonCompareMode.STRICT))
+                .andExpect(content().json("{\"query\":\"요금\",\"corpCode\":\"00159023\",\"display\":30,\"sort\":\"sim\"}", JsonCompareMode.STRICT))
                 .andRespond(withSuccess("""
                         {"items":[{"id":"news:0123456789abcdef","kind":"news","company":"SKT","title":"기사","publisher":"언론사",
                           "date":"2026-12-09","publishedAt":null,"summary":"요약","figures":[],"url":"https://n/1","tags":[],
                           "item":{"originallink":"https://n/1"}}]}""", MediaType.APPLICATION_JSON));
 
-        List<NewsLiveCard> items = client.search("요금", "00159023", 30);
+        List<NewsLiveCard> items = client.search("요금", "00159023", 30, "sim");
 
         assertThat(items).singleElement().satisfies(c -> {
             assertThat(c.id()).isEqualTo("news:0123456789abcdef");
@@ -82,17 +82,17 @@ class NewsLiveClientHttpTest {
 
         server.expect(requestTo(BASE + "/internal/v1/news/live-search")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
                 .contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"네이버 뉴스 키가 없어 실시간 검색을 할 수 없습니다.\"}"));
-        assertThatThrownBy(() -> client.search("요금", "00159023", 30))
+        assertThatThrownBy(() -> client.search("요금", "00159023", 30, "date"))
                 .extracting("kind").isEqualTo(NewsLiveException.Kind.UNAVAILABLE);
         server.reset();
 
         server.expect(requestTo(BASE + "/internal/v1/news/live-search")).andRespond(withStatus(HttpStatus.NOT_IMPLEMENTED));
-        assertThatThrownBy(() -> client.search("요금", "00159023", 30))
+        assertThatThrownBy(() -> client.search("요금", "00159023", 30, "date"))
                 .extracting("kind").isEqualTo(NewsLiveException.Kind.UNAVAILABLE);
         server.reset();
 
         server.expect(requestTo(BASE + "/internal/v1/news/live-search")).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
-        assertThatThrownBy(() -> client.search("요금", "00159023", 30))
+        assertThatThrownBy(() -> client.search("요금", "00159023", 30, "date"))
                 .hasMessage(NewsLiveClientHttp.SEARCH_FAILED).extracting("kind").isEqualTo(NewsLiveException.Kind.FAILED);
     }
 }
