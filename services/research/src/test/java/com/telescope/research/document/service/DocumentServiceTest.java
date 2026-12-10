@@ -255,6 +255,7 @@ class DocumentServiceTest {
 
         ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of(
                 "summary", "설비투자 요약",
+                "summaryVersion", "upload-summary-1:gpt-6.1-terra",
                 "figures", List.of(Map.of("label", "CAPEX", "value", 1.2, "unit", "조원", "period", "2026")),
                 "tags", List.of("capex")), null);
         assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
@@ -264,11 +265,28 @@ class DocumentServiceTest {
         assertThat(after.uploaded()).isTrue();
         assertThat(after.publisher()).isEqualTo(DocumentVersion.UPLOAD_SOURCE);
         assertThat(after.summary()).isEqualTo("설비투자 요약");
-        assertThat(after.summaryVersion()).isNull();
+        assertThat(after.summaryVersion()).isEqualTo("upload-summary-1:gpt-6.1-terra");
         assertThat(after.figures()).hasSize(1);
         assertThat(after.tags()).containsExactly("capex");
         Long versionId = versionRepository.findUploadByJobId(response.jobId()).orElseThrow().getId();
         assertThat(resultRepository.findByDocumentVersionId(versionId)).isPresent();
+    }
+
+    @Test
+    void 업로드_문서는_요약이_없으면_요약_버전도_비운다() {
+        DocumentUploadResponse response = upload(editor, "a.pdf", null);
+
+        // 요약 없이 버전만 있는 결과(옛 저장분 등)는 짝이 맞지 않아 버전을 쓰지 않는다
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of(
+                "summaryVersion", "upload-summary-1:gpt-6.1-terra",
+                "figures", List.of(Map.of("label", "CAPEX", "value", 1.2, "unit", "조원", "period", "2026"))), null);
+        jobService.getJob(response.jobId());
+
+        DocumentResponse doc = documentService.get(viewer, response.documentIds().getFirst());
+
+        assertThat(doc.summary()).isNull();
+        assertThat(doc.summaryVersion()).isNull();
+        assertThat(doc.figures()).hasSize(1);
     }
 
     @Test
