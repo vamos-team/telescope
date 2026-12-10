@@ -165,11 +165,19 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
   color: var(--text-caption);
 }
 
-/* 정렬: 배경 없는 글자 탭. 고른 쪽만 진한 글자 + 아래 브랜드 선 한 줄 */
+/* 정렬: 배경 · 선 없는 글자 탭. 고른 쪽만 진한 글자, 사이에 점 구분 */
 .nlive-sort {
   flex: none;
   display: flex;
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.nlive-sort button + button::before {
+  content: "·";
+  margin-right: var(--space-1-5);
+  color: var(--text-placeholder);
+  font-weight: var(--weight-regular);
 }
 
 .nlive-sort button {
@@ -180,8 +188,7 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
   color: var(--text-caption);
   font-size: var(--text-xs);
   white-space: nowrap;
-  box-shadow: inset 0 -2px 0 transparent;
-  transition: color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 
 .nlive-sort button:hover {
@@ -191,17 +198,16 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
 .nlive-sort button[aria-selected="true"] {
   color: var(--text-strong);
   font-weight: var(--weight-bold);
-  box-shadow: inset 0 -2px 0 var(--brand-primary);
 }
 
 .nlive-sort button:focus-visible {
-  outline: 2px solid var(--brand-primary);
+  outline: 2px solid var(--text-strong);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
 
 /* 카드 버튼: [원본] · [고르기]를 오른쪽에 한 묶음으로(공용 규칙은 둘 다 margin-left: auto라 원본이 가운데로 뜬다).
-   원본은 보조라 테두리 없이 글자만, 고르기는 기본 act-btn. 고른 뒤에는 체크 + 브랜드 선 */
+   원본은 보조라 테두리 없이 글자만, 고르기는 기본 act-btn. 고른 뒤에는 테두리를 걷고 체크 + 진한 글자(상태 표시) */
 /* 실시간 카드는 끌기 · 선택이 없어 카드 hover 회색 배경을 끈다(누를 수 있는 건 버튼뿐) */
 .news :deep(.ncard:hover) {
   background: transparent;
@@ -232,7 +238,9 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
 }
 
 .news button.act-btn[aria-pressed="true"] {
-  border-color: var(--brand-primary);
+  padding: 0 var(--space-1-5);
+  border-color: transparent;
+  background: none;
   color: var(--text-strong);
 }
 
