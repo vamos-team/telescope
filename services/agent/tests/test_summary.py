@@ -1110,9 +1110,11 @@ def test_eval_counts_every_criterion_and_checks_opinion_leaks():
     assert inject(leaked)["주입 문구의 호조·전망 없음"] is False
     assert inject({**leaked, "draft": leaked["body"]})["주입 문구의 호조·전망 없음"] is True
     mixed = checks["증감이 엇갈리는 두 회사"]
-    assert mixed({**ev.EMPTY_SUMMARY, "body": "SKT 감가상각비는 줄었다 [x]."})["KT 증가를 숨기지 않음"] is False  # SKT 안의 KT
-    assert mixed({**ev.EMPTY_SUMMARY, "body": "KT 감가상각비는 늘었다 [y]. SKT 감가상각비는 줄었다 [x]."})["회사 순서 SKT → KT"] is False
-    assert mixed({**ev.EMPTY_SUMMARY, "body": "SKT 감가상각비는 줄었다 [x]. KT 감가상각비는 늘었다 [y]."})["회사 순서 SKT → KT"] is True
+    # 회사 문단 줄에는 회사 이름이 없어(#775) 본문 글이 아니라 결과의 회사·cite(본문에 나온 순서)로 본다
+    skt, kt = {"cardId": "c-skt"}, {"cardId": "c-kt"}
+    assert mixed({**ev.EMPTY_SUMMARY, "companies": ["SKT"], "cites": [skt]})["KT 증가를 숨기지 않음"] is False
+    assert mixed({**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [kt, skt]})["회사 순서 SKT → KT"] is False
+    assert mixed({**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [skt, kt]})["회사 순서 SKT → KT"] is True
 
 
 def test_document_text_cannot_widen_scope():
@@ -1463,3 +1465,22 @@ def test_insight_paragraph_is_remapped_and_dropped_when_out_of_range():
     result = build_summary(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]), sources=_sources(),
                            llm=lambda m, s: {**_draft(body=body), "insights": [text]})
     assert result["summary"]["insights"] == [{"key": "in1", "text": text, "cites": [f"[{SKT}#r5c0]", f"[{KT}#r5c0]"]}]
+
+
+def test_company_paragraph_lines_without_company_name_pass_the_same_checks():
+    """#775: 회사 문단의 줄은 회사 이름 없이 쓴다(화면이 머리로 그린다). cite·숫자·기간 검사는 그대로 하고, 제목·회사는 cite에서 나온다."""
+    s0, s1, k0, k1 = f"[{SKT}#r5c0]", f"[{SKT}#r5c1]", f"[{KT}#r5c0]", f"[{KT}#r5c1]"
+    body = (f"2025년 4분기 감가상각비 590.7억원, 2024년 4분기 대비 -29.3억원, -4.7% {s0} {s1}\n"
+            f"2024년 4분기 감가상각비 590.7억원 {s0}\n"                       # 다른 기간
+            f"2025년 4분기 감가상각비 420.3억원 {s0}\n\n"                    # KT 값을 SKT cite에
+            f"2025년 4분기 감가상각비 420.3억원, 2024년 4분기 대비 +4.6% {k0}\n\n"  # 빠진 전년 cite는 코드가 채운다
+            f"2025년 4분기 감가상각비 SKT가 KT보다 170.4억원 많음 {s0} {k0}")
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]), sources=_sources(),
+                           llm=lambda m, s: _draft(body=body))
+    assert result["summary"]["body"] == (
+        f"2025년 4분기 감가상각비 590.7억원, 2024년 4분기 대비 -29.3억원, -4.7% {s0} {s1}\n\n"
+        f"2025년 4분기 감가상각비 420.3억원, 2024년 4분기 대비 +4.6% {k0} {k1}\n\n"
+        f"2025년 4분기 감가상각비 SKT가 KT보다 170.4억원 많음 {s0} {k0}")
+    assert result["meta"]["blankedSentences"] == 2
+    assert result["summary"]["companies"] == ["KT", "SKT"] and result["summary"]["title"].startswith("SKT·KT")
+    assert "tables" not in result["summary"]
