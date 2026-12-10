@@ -44,13 +44,23 @@ it("같은 정렬을 다시 고르면 아무 일도 하지 않는다", async () 
   expect(nl.shown.value).toBe(shown);  // 다시 검색하지 않아 같은 객체
 });
 
-// 판 0건 → 자동 실시간(#734)
-it("자동 검색은 관련도순으로 그 검색어를 불러온다", async () => {
+// 판 0건 → 자동 실시간(#734 B안). 로컬 목업은 서버처럼 검색어에 회사 이름이 있으면 그 회사로 정하고, 없으면 company null
+it("자동 검색은 회사 없이 관련도순으로 그 검색어를 부르고, 서버가 정한 회사를 기록한다", async () => {
+  const nl = useNewsLive(() => ["SKT"]);
+  await nl.autoSearch("KT 유심 해킹");
+  expect(nl.sort.value).toBe("sim");
+  expect(nl.shown.value?.q).toBe("KT 유심 해킹");
+  expect(nl.shown.value?.sort).toBe("sim");
+  expect(nl.shown.value?.asked).toBeUndefined();  // 캔버스 회사(SKT)를 보내지 않음
+  expect(nl.shown.value?.company).toBe("KT");
+  expect(nl.shown.value?.items.length).toBeGreaterThan(0);
+});
+
+it("검색어에서 회사를 못 찾으면 company null과 빈 목록", async () => {
   const nl = useNewsLive(() => ["SKT"]);
   await nl.autoSearch("유심 해킹");
-  expect(nl.sort.value).toBe("sim");
-  expect(nl.shown.value?.q).toBe("유심 해킹");
-  expect(nl.shown.value?.sort).toBe("sim");
+  expect(nl.shown.value?.company).toBeNull();
+  expect(nl.shown.value?.items).toEqual([]);
 });
 
 it("자동 검색은 같은 검색어를 다시 부르지 않고, 빈 검색어는 무시한다", async () => {
@@ -64,12 +74,25 @@ it("자동 검색은 같은 검색어를 다시 부르지 않고, 빈 검색어�
   expect(nl.shown.value).toBe(shown);  // 빈 검색어도 무시
 });
 
-it("자동 검색 뒤 사용자가 최신순으로 바꾸면 같은 검색어로 다시 검색한다", async () => {
+it("자동 검색 뒤 정렬을 바꾸면 회사 없이 같은 검색어로 다시 찾는다", async () => {
   const nl = useNewsLive(() => ["SKT"]);
-  await nl.autoSearch("유심 해킹");
+  await nl.autoSearch("KT 유심 해킹");
   nl.chooseSort("date");
   await flush();
   expect(nl.sort.value).toBe("date");
-  expect(nl.shown.value?.q).toBe("유심 해킹");
+  expect(nl.shown.value?.q).toBe("KT 유심 해킹");
   expect(nl.shown.value?.sort).toBe("date");
+  expect(nl.shown.value?.asked).toBeUndefined();
+  expect(nl.shown.value?.company).toBe("KT");
+});
+
+it("수동 검색은 고른 회사를 보내고 고르기도 그 회사로 보낸다", async () => {
+  const nl = useNewsLive(() => ["SKT"]);
+  nl.choose("LGU+");
+  nl.q.value = "요금 인하";
+  await nl.search();
+  expect(nl.shown.value?.asked).toBe("LGU+");
+  expect(nl.shown.value?.company).toBe("LGU+");
+  await nl.pin(nl.shown.value!.items[0]);
+  expect(nl.picked.value.size).toBe(1);
 });

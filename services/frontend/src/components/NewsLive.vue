@@ -21,14 +21,14 @@ const SORTS = Object.keys(SORT_LABEL) as LiveNewsSort[];
 const { company, choose, q, sort, chooseSort, autoSearch, shown, st, err, picked, pinning, note, search, pin } = useNewsLive(() => props.companies);
 // 발행일이 캔버스 기준 시점보다 뒤면 이 캔버스 근거로는 쓰이지 않음을 알린다(고르기는 막지 않음)
 const afterCutoff = (x: LiveNews) => docAfterCutoff({ date: x.date, title: x.title }, cv.pageQuarter);
-// 자동 모드 안내에 쓸, 실제로 검색한(또는 검색할) 회사. 실시간 API는 회사 하나가 필수라 어느 회사 결과인지 밝힌다(#734)
-const autoCompany = computed(() => shown.value?.company ?? company.value);
+// 서버가 검색어에서 회사를 찾지 못함(응답 company = null, #734 B안): 결과 대신 회사명을 넣어 다시 찾으라고 안내한다
+const noCompany = computed(() => !!shown.value && shown.value.company === null);
 
 // 자동 모드: 통합 검색어가 바뀔 때만 관련도순으로 한 번 검색한다(autoSearch가 같은 검색어 반복 호출을 막는다)
 watch(() => props.auto, (a) => void autoSearch(a), { immediate: true });
 
-// 카드 모양은 적재된 뉴스와 같게(NewsCard). 서버는 가짜 모드에서도 검색한 회사를 채워 주지만(#693), 비어 오면 검색한 회사로 채운다
-const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.company || shown.value!.company, title: x.title, publisher: x.publisher,
+// 카드 모양은 적재된 뉴스와 같게(NewsCard). 서버는 가짜 모드에서도 회사를 채워 주지만(#693), 비어 오면 서버가 정한 회사로 채운다
+const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.company || shown.value!.company || "", title: x.title, publisher: x.publisher,
   date: x.date, summary: x.summary, figures: [], url: x.url, tags: [] });
 </script>
 
@@ -41,9 +41,12 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
       <input v-model="q" type="search" :maxlength="LIVE_NEWS_QUERY_MAX" placeholder="최신·과거 기사 실시간 검색" aria-label="실시간 검색어" @keydown.esc.stop="q = ''">
       <button type="submit" class="act-btn" :disabled="!q.trim() || st === 'loading'">{{ st === "loading" ? "찾는 중" : "검색" }}</button>
     </form>
-    <!-- 정렬 토글(공통): 최신순 · 관련도순. 자동 모드에서도 같은 모양 -->
-    <div class="nlive-bar">
-      <p v-if="isAuto" class="ai-notice auto-note" role="note">적재된 기사에 없어 <b>{{ autoCompany }}</b> 뉴스를 네이버에서 찾은 결과예요. 고르면 다음 적재 뒤 캔버스에 놓을 수 있어요.</p>
+    <!-- 정렬 토글(공통): 최신순 · 관련도순. 자동 모드는 안내 문구와 한 줄. 회사를 못 찾은 결과면 토글 대신 아래 안내만 -->
+    <div v-if="!(isAuto && noCompany)" class="nlive-bar">
+      <p v-if="isAuto" class="ai-notice auto-note" role="note">
+        <template v-if="shown?.company">적재된 기사에 없어 <b>{{ shown.company }}</b> 뉴스를 네이버에서 찾은 결과예요. 고르면 다음 적재 뒤 캔버스에 놓을 수 있어요.</template>
+        <template v-else>적재된 기사에 없어 네이버 뉴스에서 찾고 있어요.</template>
+      </p>
       <div class="seg nlive-sort" role="tablist" aria-label="뉴스 정렬">
         <button v-for="s in SORTS" :key="s" type="button" role="tab" :aria-selected="sort === s" @click="chooseSort(s)">{{ SORT_LABEL[s] }}</button>
       </div>
@@ -51,7 +54,8 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
     <p v-if="!isAuto" class="ai-notice" role="note">검색어는 네이버 뉴스 검색으로 보냅니다. 결과는 저장되지 않으며, 고른 기사는 다음 데이터 적재 뒤 자료 검색과 캔버스에 놓을 수 있어요.</p>
     <p v-if="err" class="nlive-msg err" role="alert">{{ err }}</p>
     <p v-if="note" class="nlive-msg" role="status">{{ note }}</p>
-    <template v-if="shown">
+    <p v-if="noCompany" class="none">회사명을 포함해서 검색하면 더 적절한 기사를 찾아드릴 수 있어요.</p>
+    <template v-else-if="shown">
       <p class="nlive-count">실시간 검색 결과 <b>{{ shown.items.length }}</b>건 · {{ shown.company }} '{{ shown.q }}' · {{ SORT_LABEL[shown.sort] }}</p>
       <div class="news" :aria-busy="st === 'loading'">
         <NewsCard v-for="x in shown.items" :key="x.id" :doc="asDoc(x)" live :after="afterCutoff(x)" placeholder title="실시간 결과는 고른 뒤 다음 데이터 적재 때 캔버스에 놓을 수 있어요">

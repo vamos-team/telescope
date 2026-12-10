@@ -331,11 +331,16 @@ export interface LiveNews { id: string; kind: "news"; company: string; title: st
 export interface LiveNewsPin { articleId: string; note: string }
 /** 뉴스 실시간 검색 정렬(#733·#734): date(최신순, 기본) · sim(관련도순, 과거 기사 찾기). */
 export type LiveNewsSort = "date" | "sim";
-/** GET /news/live?company=&q=&sort=: 네이버 뉴스 실시간 검색(최대 30건, 같은 검색은 서버가 60초 캐시). sort=sim은 관련도순으로 과거 기사까지 찾는다(#733). */
-export async function searchLiveNews(company: string, q: string, sort: LiveNewsSort = "date", signal?: AbortSignal): Promise<LiveNews[]> {
-  const params = new URLSearchParams({ company, q });
+/** 실시간 검색 응답: company는 서버가 정한 회사(보낸 회사, 없으면 검색어에서 찾은 회사). 못 찾으면 null이고 items는 빈 목록(#734 B안). */
+export interface LiveNewsResult { company: string | null; items: LiveNews[] }
+/** GET /news/live?q=&company=?&sort=?: 네이버 뉴스 실시간 검색(최대 30건, 같은 검색은 서버가 60초 캐시).
+ *  company를 빼면 서버가 q에서 회사를 찾는다(화면은 회사를 파싱하지 않음). sort=sim은 관련도순으로 과거 기사까지 찾는다(#733). */
+export async function searchLiveNews(q: string, sort: LiveNewsSort = "date", company?: string, signal?: AbortSignal): Promise<LiveNewsResult> {
+  const params = new URLSearchParams({ q });
+  if (company) params.set("company", company);
   if (sort !== "date") params.set("sort", sort);  // 기본값은 보내지 않는다(서버 기본과 같음)
-  return (await call<{ items: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal))?.items ?? [];
+  const r = await call<{ company?: string | null; items?: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal);
+  return { company: r?.company ?? null, items: r?.items ?? [] };
 }
 /** POST /news/live/pins: 기사 고르기(202). 다음 데이터 적재 뒤 `articleId`(= 카드 id) 문서로 열린다. */
 export function pinLiveNews(company: string, query: string, item: Record<string, unknown>): Promise<LiveNewsPin> {

@@ -12,16 +12,16 @@ const card = { id: "news:2226f8ed482eee86", kind: "news", company: "KT", title: 
 
 afterEach(() => { vi.unstubAllGlobals(); mode.filing = "server"; });
 
-it("서버 모드: 실시간 검색은 company · q(앞뒤 공백 뺌)로 부르고 items를 돌려준다", async () => {
-  const fetch = vi.fn(async (_u: string, _i?: RequestInit) => Response.json({ data: { items: [card] }, error: null }));
+it("서버 모드: 실시간 검색은 company · q(앞뒤 공백 뺌)로 부르고 서버가 정한 company와 items를 돌려준다", async () => {
+  const fetch = vi.fn(async (_u: string, _i?: RequestInit) => Response.json({ data: { company: "LGU+", items: [card] }, error: null }));
   vi.stubGlobal("fetch", fetch);
   const { api } = await import("../api");
-  const xs = await api.liveNews("LGU+", "  요금 인하 ");
+  const r = await api.liveNews("  요금 인하 ", "date", "LGU+");
   const url = new URL(fetch.mock.calls[0][0], "http://x");
   expect(url.pathname).toBe("/api/v1/news/live");
   expect(url.searchParams.get("company")).toBe("LGU+");
   expect(url.searchParams.get("q")).toBe("요금 인하");
-  expect(xs).toEqual([card]);
+  expect(r).toEqual({ company: "LGU+", items: [card] });
 });
 
 it("서버 모드: 고르기는 카드의 item을 고치지 않고 회사 · 검색어와 함께 보낸다", async () => {
@@ -47,7 +47,7 @@ it("오류 문구: C001은 서버 문구 그대로, D003 · D002 · 그 밖은 �
 it("서버 오류는 SyncError(code)로 올라온다", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: null, error: { code: "D003", message: "요청이 너무 잦습니다." } }, { status: 429 })));
   const { api } = await import("../api");
-  await expect(api.liveNews("KT", "요금")).rejects.toMatchObject({ status: 429, code: "D003" });
+  await expect(api.liveNews("요금", "date", "KT")).rejects.toMatchObject({ status: 429, code: "D003" });
 });
 
 it("로컬 모드: 서버를 부르지 않고 예시 기사 두 건, 고르기는 같은 주소면 같은 articleId(= 카드 id)", async () => {
@@ -55,7 +55,8 @@ it("로컬 모드: 서버를 부르지 않고 예시 기사 두 건, 고르기�
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const { api } = await import("../api");
-  const xs = await api.liveNews("SKB", "인터넷");
+  const { company, items: xs } = await api.liveNews("인터넷", "date", "SKB");
+  expect(company).toBe("SKB");
   expect(xs).toHaveLength(2);
   expect(xs[0]).toMatchObject({ kind: "news", company: "SKB" });
   expect(xs[0].id).toMatch(/^news:[0-9a-f]{16}$/);
@@ -64,8 +65,8 @@ it("로컬 모드: 서버를 부르지 않고 예시 기사 두 건, 고르기�
   const b = await api.pinNews("SKB", "인터넷", xs[0].item);
   expect(a.articleId).toBe(xs[0].id);
   expect(b.articleId).toBe(a.articleId);
-  await expect(api.liveNews("SKB", "  ")).rejects.toMatchObject({ code: "C001" });
-  await expect(api.liveNews("SKB", "가".repeat(101))).rejects.toMatchObject({ code: "C001" });
+  await expect(api.liveNews("  ", "date", "SKB")).rejects.toMatchObject({ code: "C001" });
+  await expect(api.liveNews("가".repeat(101), "date", "SKB")).rejects.toMatchObject({ code: "C001" });
   await expect(api.pinNews("SKB", "", {})).rejects.toMatchObject({ code: "C001" });
   expect(fetch).not.toHaveBeenCalled();
 });

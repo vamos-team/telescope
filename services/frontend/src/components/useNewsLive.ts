@@ -14,55 +14,59 @@ export function useNewsLive(companies: () => string[]) {
   watch(() => liveDefaultCompany(companies()), (c) => { if (!chosen) company.value = c; });
   const choose = (c: string) => { chosen = true; company.value = c; };
   const q = ref("");
-  // 정렬(#734): 최신순(date, 기본) · 관련도순(sim, 과거 기사). 바꾸면 보이는 결과를 같은 회사·검색어로 다시 검색한다
+  // 정렬(#734): 최신순(date, 기본) · 관련도순(sim, 과거 기사). 바꾸면 보이는 결과를 같은 검색으로 다시 찾는다
   const sort = ref<LiveNewsSort>("date");
-  // 지금 보이는 결과의 회사 · 검색어 · 정렬: 고르기는 입력창이 아니라 이 값으로 보낸다
-  const shown = ref<{ company: string; q: string; sort: LiveNewsSort; items: LiveNews[] } | null>(null);
+  // 지금 보이는 결과: company는 서버가 정한 회사(null = 검색어에서 못 찾음), asked는 보낸 회사(자동 호출은 없음).
+  // 고르기는 입력창이 아니라 이 값으로 보내고, 정렬을 바꿀 때도 같은 방식(asked)으로 다시 찾는다
+  const shown = ref<{ company: string | null; asked?: string; q: string; sort: LiveNewsSort; items: LiveNews[] } | null>(null);
   const st = ref<"" | "loading">(""), err = ref("");
   // 고른 기사 ID(= 응답 articleId = 카드 id). 같은 기사를 다시 골라도 같은 ID라 한 번만 표시된다
   const picked = ref(new Set<string>()), pinning = ref(""), note = ref("");
   let run = 0;
 
-  async function search() {
-    const s = q.value.trim();
+  async function find(s: string, so: LiveNewsSort, asked?: string) {
     if (!s || st.value) return;
-    const id = ++run, co = company.value, so = sort.value;
+    const id = ++run;
     // 지난 고르기 안내는 새 결과 위에 남기지 않는다
     st.value = "loading"; err.value = ""; note.value = "";
     try {
-      const items = await api.liveNews(co, s, so);
-      if (id === run) shown.value = { company: co, q: s, sort: so, items };
+      const r = await api.liveNews(s, so, asked);
+      if (id === run) shown.value = { company: r.company, asked, q: s, sort: so, items: r.items };
     } catch (e) {
       if (id === run) err.value = liveNewsError(e);
     } finally {
       if (id === run) st.value = "";
     }
   }
+  // 수동 검색: 고른 회사로 좁힌다
+  const search = () => find(q.value.trim(), sort.value, company.value);
 
-  // 정렬을 바꾸면 보이는 결과가 있을 때만 같은 회사·검색어로 다시 검색한다(검색 전에는 입력만 바꿔 둔다)
+  // 정렬을 바꾸면 보이는 결과가 있을 때만 같은 검색(검색어 · 보낸 회사)으로 다시 찾는다(검색 전에는 입력만 바꿔 둔다)
   function chooseSort(s: LiveNewsSort) {
     if (sort.value === s) return;
     sort.value = s;
-    if (shown.value) { company.value = shown.value.company; q.value = shown.value.q; void search(); }
+    const x = shown.value;
+    if (x) { q.value = x.q; if (x.asked) company.value = x.asked; void find(x.q, s, x.asked); }
   }
 
-  // 자동 검색(#734): 적재된 뉴스가 0건일 때 통합 검색어로 관련도순 실시간 검색을 한 번 부른다.
-  // 같은 검색어는 다시 부르지 않는다(서버 빈도 제한·60초 캐시와 맞춤). 사용자가 토글로 정렬은 바꿀 수 있다
+  // 자동 검색(#734 B안): 적재된 뉴스가 0건일 때 통합 검색어로 관련도순 실시간 검색을 한 번 부른다.
+  // 회사는 보내지 않는다(서버가 검색어에서 정함, 화면은 파싱 안 함). 같은 검색어는 다시 부르지 않는다(서버 빈도 제한·60초 캐시와 맞춤)
   let lastAuto: string | null = null;
   async function autoSearch(query: string | undefined) {
     const s = query?.trim();
     if (!s || s === lastAuto) return;
     lastAuto = s;
     sort.value = "sim"; q.value = s;  // 과거 기사를 찾는 용도라 관련도순으로 시작
-    await search();
+    await find(s, "sim");
   }
 
   async function pin(x: LiveNews) {
-    if (!shown.value || pinning.value) return;
+    const co = shown.value?.company;
+    if (!co || pinning.value) return;
     pinning.value = x.id; err.value = "";
     try {
       // item은 받은 그대로 보낸다(고치지 않음)
-      const r = await api.pinNews(shown.value.company, shown.value.q, x.item);
+      const r = await api.pinNews(co, shown.value!.q, x.item);
       picked.value = new Set(picked.value).add(r.articleId);
       note.value = r.note;
     } catch (e) {

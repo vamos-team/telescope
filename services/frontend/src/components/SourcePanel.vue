@@ -214,8 +214,7 @@ async function loadBrowseDocs(force = false) {
 watch([tab, () => props.open], ([t, o]) => { if (o && t === "docs") { loadBrowseDocs(); loadStatements(); } });
 
 // 추천 기준: 캔버스 표·문서 카드의 회사, 카드 개념 태그. 캔버스가 비면 분석 대상 회사(focus)
-// 캔버스 카드에서 실제로 걸린 회사(없을 수 있음). 통합 검색 뉴스 0건 → 실시간 자동 호출은 이게 있을 때만(#734)
-const canvasCompanies = computed(() => {
+const companies = computed(() => {
   const cos = new Set<string>();
   for (const c of cv.cards) {
     if (c.kind === "table") {
@@ -223,10 +222,8 @@ const canvasCompanies = computed(() => {
     }
     if (c.kind === "doc") { const co = api.docs.get(c.docId)?.company; if (co && !/3사|업계/.test(co)) cos.add(co); }
   }
-  return [...cos];
+  return cos.size ? [...cos] : [A.focus];
 });
-// 회사 선택기 · 추천의 기본값: 실제 회사가 없으면 분석 포커스로 채운다(실시간 자동 호출에는 쓰지 않는다)
-const companies = computed(() => canvasCompanies.value.length ? canvasCompanies.value : [A.focus]);
 const tags = computed(() => [...new Set(Object.values(cv.tags).flat())]);
 // 통합 검색: 입력하는 즉시(짧게 묶어서) 공시 · IR·AR · 뉴스를 함께 찾음. 입력을 다 지우면 탭 화면으로
 let timer = 0, runId = 0;
@@ -531,10 +528,9 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
                 </div>
               </div>
             </div>
-            <!-- 적재된 뉴스가 0건이면 같은 검색어로 실시간(관련도순)을 자동으로 불러 아래에 보여 준다(#734).
-                 단, 캔버스에 실제 회사 근거가 있을 때만(실시간 API는 회사 하나가 필수). 회사 근거가 없으면 임의 회사로 검색하지 않고 없음으로 둔다 -->
-            <NewsLive v-else-if="!found.length && canvasCompanies.length" :companies="canvasCompanies" :auto="sq" />
-            <p v-else-if="!found.length" class="none">맞는 뉴스가 없습니다.</p>
+            <!-- 적재된 뉴스가 0건이면 같은 검색어를 실시간(관련도순)으로 자동 조회해 그 자리에 보여 준다(#734 B안).
+                 회사는 보내지 않고 서버가 검색어에서 정한다. 안내 문구는 응답 company로 NewsLive가 가른다 -->
+            <NewsLive v-else-if="!found.length" :companies="companies" :auto="sq" />
           </div>
         </template>
 
