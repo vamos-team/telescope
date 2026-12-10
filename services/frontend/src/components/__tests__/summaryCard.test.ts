@@ -1,7 +1,7 @@
 // #628 AI 요약 카드(#660 주장 없음): 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, citedSegments, insightView, citeGroups, shortCiteName, paragraphHeading, placeInsights, splitFacts, summaryParagraphs, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, insightView, factParts, citeGroups, shortCiteName, paragraphHeading, placeInsights, splitFacts, summaryParagraphs, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -496,5 +496,32 @@ describe("근거 알약(#713)", () => {
     expect(shortCiteName({ cite: "[1]", label: "SKT 2025년 영업수익 1억원", source: "공시" })).toBe("SKT 공시");
     expect(shortCiteName({ cite: "[2]", label: "회의록", source: "메모" })).toBe("메모");
     expect(shortCiteName({ cite: "[3]", label: "회의록" })).toBe("회의록");
+  });
+});
+
+describe("글머리표의 숫자 강조와 ▲▼(#713)", () => {
+  const show = (text: string, heading: string | null = null) => factParts([{ text }], heading).map((p) => (p.style === "bold" ? `[${p.text}]` : p.text)).join("");
+
+  it("단위가 있는 숫자만 굵게 하고 연도는 두며, 증감 부호는 세모로 바꾼다", () => {
+    expect(show("연결 영업수익 282,441.6억원, 2024년 대비 +18,129.6억원, +6.9%")).toBe("연결 영업수익 [282,441.6억원], 2024년 대비 [▲ 18,129.6억원], [▲ 6.9%]");
+    expect(show("연결 영업이익 10,732.2억원, 2024년 대비 -7,501.9억원, -41.1%")).toBe("연결 영업이익 [10,732.2억원], 2024년 대비 [▼ 7,501.9억원], [▼ 41.1%]");
+    expect(show("감가상각비 4,592.8십억원, 전년 대비 -18.3%")).toBe("감가상각비 [4,592.8십억원], 전년 대비 [▼ 18.3%]");
+    expect(show("2025년 별도 CAPEX 2조 1,439억원 집행, 5년간 1조원")).toBe("2025년 별도 CAPEX [2조 1,439억원] 집행, 5년간 [1조원]");
+    expect(show("영업이익률 8.7%, ▲5.6%p")).toBe("영업이익률 [8.7%], [▲5.6%p]");
+  });
+
+  it("비교 말이 없는 음수는 값이라 ▼로 바꾸지 않는다", () => {
+    expect(show("당기순이익 -500.0억원")).toBe("당기순이익 [-500.0억원]");
+  });
+
+  it("회사 머리 아래에서는 줄 앞의 회사 이름을 뺀다. 비교 · 문서 문단은 그대로", () => {
+    expect(show("SKT 2025년 연결 영업수익", "SKT")).toBe("2025년 연결 영업수익");
+    expect(show("KT의 영업이익", "KT")).toBe("영업이익");
+    expect(show("KT가 SKT보다 많음", "KT")).toBe("KT가 SKT보다 많음");
+    expect(show("KT 영업수익, SKT 대비 높음", "회사 간 비교")).toBe("KT 영업수익, SKT 대비 높음");
+  });
+
+  it("굵게 표시가 있던 글은 그대로 두고 글자를 잃지 않는다", () => {
+    expect(factParts([{ text: "매출 " }, { text: "1억원", style: "bold" }, { text: " 증가" }], null).map((p) => p.text).join("")).toBe("매출 1억원 증가");
   });
 });

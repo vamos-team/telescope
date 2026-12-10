@@ -9,7 +9,7 @@ import { endFresh, freshCards } from "../freshAi";
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
-import { citedSegments, evidenceChanges, evidenceLinkChanges, placeInsights, shortCiteName, summaryParagraphs, summarySources, titleSize, type SummaryCite } from "../summaryCard";
+import { citedSegments, evidenceChanges, evidenceLinkChanges, factParts, placeInsights, shortCiteName, summaryParagraphs, summarySources, titleSize, type SummaryCite } from "../summaryCard";
 import SummaryChart from "./SummaryChart.vue";
 import SummaryParts from "./SummaryParts.vue";
 import SummaryInsightNote from "./SummaryInsightNote.vue";
@@ -58,7 +58,7 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
           <h4 v-if="b.heading" class="sm-head">{{ b.heading }}</h4>
           <ul v-if="b.lines.length" class="sm-facts">
             <li v-for="(segs, j) in b.lines" :key="j">
-              <SummaryParts :segs="[{ parts: segs.flatMap((s) => s.parts), cites: [] }]" :alive="alive" />{{ " " }}
+              <SummaryParts :segs="[{ parts: factParts(segs.flatMap((s) => s.parts), b.heading), cites: [] }]" :alive="alive" />{{ " " }}
               <SummaryCiteChips :cites="segs.flatMap((s) => s.cites)" :alive="alive" :name="(g) => shortCiteName(g[0])" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" />
             </li>
           </ul>

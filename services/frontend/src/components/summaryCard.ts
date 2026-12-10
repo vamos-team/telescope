@@ -252,6 +252,38 @@ export function paragraphHeading(cites: SummaryCite[]): string | null {
   return names.size > 1 ? "회사 간 비교" : [...names][0] ?? null;
 }
 
+// 단위가 붙은 숫자(연도 · 날짜는 단위가 없어 빠진다)와 그 앞의 부호 · 세모
+const AMOUNT_RE = /(?<![\d.,])([+\-−]|[▲▼]\s?)?((?:\d[\d,]*(?:\.\d+)?조\s?)?\d[\d,]*(?:\.\d+)?(?:십억원|억원|만원|조원|원|%p|%|배)|\d[\d,]*(?:\.\d+)?조)/g;
+
+/**
+ * 글머리표 한 줄의 모양(#713): 숫자와 증감을 굵게 하고, 증감 부호는 ▲(늘었음) · ▼(줄었음)로 바꾼다(색은 쓰지 않는다).
+ * "-"는 "대비" · "증감" 뒤에 있을 때만 ▼다. 그 밖의 음수는 손실 같은 값 자체라 그대로 둔다.
+ * 회사 머리 아래 줄이 그 회사 이름으로 시작하면 이름은 뺀다(예전 본문).
+ */
+export function factParts(parts: SummaryPart[], heading: string | null): SummaryPart[] {
+  const company = heading && COMPANY_RE.exec(heading)?.[0] === heading ? heading : null;
+  let seen = "";
+  return parts.flatMap((p, i): SummaryPart[] => {
+    let text = p.text;
+    if (!i && company && text.startsWith(company)) text = text.slice(company.length).match(/^(?:의|은|는)?\s+([\s\S]*)$/)?.[1] ?? text;
+    const before = seen;
+    seen += text;
+    if (p.style) return [{ ...p, text }];
+    const out: SummaryPart[] = [];
+    let last = 0;
+    for (const m of text.matchAll(AMOUNT_RE)) {
+      const [all, sign = "", amount] = m;
+      const change = /대비|증감/.test(before + text.slice(0, m.index));
+      const mark = sign === "+" ? "▲ " : /^[-−]$/.test(sign) && change ? "▼ " : sign;
+      if (m.index > last) out.push({ text: text.slice(last, m.index) });
+      out.push({ text: mark + amount, style: "bold" });
+      last = m.index + all.length;
+    }
+    if (last < text.length) out.push({ text: text.slice(last) });
+    return out;
+  });
+}
+
 /**
  * 요약 본문을 문단(빈 줄)과 사실 줄(줄바꿈, #775)로 나눈다. 예전 본문의 긴 줄은 문장마다 나눈다.
  * 예전 결과에 있는 글머리표는 지우고, `#` 줄은 그 문단의 머리로 쓴다.
