@@ -131,6 +131,10 @@ public class DocumentService {
         Map<String, Object> result = resultRepository.findByDocumentVersionId(version.getId())
                 .map(r -> DocumentJson.readMap(r.getResult()))
                 .orElse(Map.of());
+        String summary = result.get("summary") instanceof String s ? s : null;
+        // 요약 버전은 요약이 있을 때만 쓴다. 요약 없이 버전만 온 결과는 job-shell이 이미 버전을 지우지만(#785),
+        // 그 전에 저장된 결과를 대비해 여기서도 짝을 맞춘다.
+        String summaryVersion = summary != null && result.get("summaryVersion") instanceof String v ? v : null;
         return new DocumentResponse(
                 document.getId(),
                 UPLOAD_KIND,
@@ -138,8 +142,8 @@ public class DocumentService {
                 document.getTitle(),
                 version.getSource(),
                 version.getPublishedDate(),
-                result.get("summary") instanceof String s ? s : null,
-                null,
+                summary,
+                summaryVersion,
                 listOf(result.get("figures")),
                 listOf(result.get("tags")),
                 "",
