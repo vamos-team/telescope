@@ -45,6 +45,8 @@ import NoticeBanner from "./components/NoticeBanner.vue";
 import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import SelectionChips from "./components/SelectionChips.vue";
+import CardLens from "./components/CardLens.vue";
+import { lensNodeSelector, lensSide, type LensBox } from "./components/cardLens";
 import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, toneStyle, undoShortcut, STAMP_NAMES, type Card, type StampKind, type TableCard } from "./stores/canvas";
@@ -279,6 +281,10 @@ const dstRight = computed(() => new Set(allEdges.value.filter((e) => e.targetHan
 const dstTop = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tt").map((e) => e.target)));
 const dstBottom = computed(() => new Set(allEdges.value.filter((e) => e.targetHandle === "tb").map((e) => e.target)));
 // 캔버스 상태 → Vue Flow 노드. class: src-*(강조색) · act/rel/dim(이어진 카드) · picked(Shift 다중 선택) · flag-*(검토 지적)
+// 돋보기(#741): 켠 채 누른 카드를 캔버스 여백의 창에 크게 비춘다. 비추는 카드는 캔버스에서도 표시(lensed)해 어느 카드인지 잇는다
+const lensOn = ref(false);
+const lensId = ref<string | null>(null);
+const lensPinned = ref(false);
 const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
@@ -289,7 +295,8 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
       srcTop.value.has(c.id) ? "has-st" : "", srcBottom.value.has(c.id) ? "has-sb" : "",
       dstLeft.value.has(c.id) ? "has-tl" : "", dstRight.value.has(c.id) ? "has-tr" : "",
       dstTop.value.has(c.id) ? "has-tt" : "", dstBottom.value.has(c.id) ? "has-tb" : "",
-      multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim"].filter(Boolean).join(" ") };
+      multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim",
+      lensOn.value && lensId.value === c.id ? "lensed" : ""].filter(Boolean).join(" ") };
 }));
 // 여러 장을 선택한 상태에서 그중 한 카드를 끌면 선택한 카드가 모두 같은 거리만큼 함께 이동한다
 let dragGroup: { anchorId: string; startX: number; startY: number; peers: [string, number, number][] } | null = null;
@@ -376,6 +383,7 @@ const linkNoMemo = computed(() => !!link.value && isSummaryEvidenceLink(link.val
 function onNodeClick({ node, event }: NodeMouseEvent) {
   if ((event.target as Element | null)?.closest?.(".vue-flow__handle")) return;  // 연결점 클릭은 선 잇기만, 카드는 고르지 않는다(#620)
   selLink.value = null;
+  if (lensOn.value && !lensPinned.value) lensId.value = node.id;
   if ((event as MouseEvent).shiftKey) {
     const base = cv.selected.length ? cv.selected : active.value ? [active.value] : [];
     cv.selected = base.includes(node.id) ? base.filter((x) => x !== node.id) : [...base, node.id];
@@ -937,6 +945,7 @@ const COMPARE_REASON = "공시 표 카드를 2장 이상 골라 주세요";
 function pressDock(t: DockTool) {
   if (t !== "stamp") cancelAim();  // 다른 도구로 바꾸면 도장 찍을 준비를 거둔다(다음 클릭이 도장이 되지 않게)
   if (t === "select" || t === "hand") { tool.value = t; return; }
+  if (t === "lens") { toggleLens(); return; }  // 보기 전용에서도 쓴다
   if (cv.readOnly) return;
   if (t === "memo") { if (cv.canEdit) addMemo(pointer ?? undefined); return; }
   if (t === "stamp") { if (cv.canEdit) { stampAim.value = null; stampMenu.value = !stampMenu.value; } return; }
@@ -950,6 +959,45 @@ function pressDock(t: DockTool) {
     startFromDock(t === "summary" ? "summary" : "analyst_view");
   }
 }
+// ---- 돋보기(#741) ----
+// 켜면 지금 고른 카드 한 장(있으면)부터 비춘다. 끄면 비추던 카드도 잊는다
+function toggleLens() {
+  lensOn.value = !lensOn.value; lensPinned.value = false;
+  lensId.value = lensOn.value ? (active.value ?? (cv.selected.length === 1 ? cv.selected[0] : null)) : null;
+  if (lensOn.value) lensAt.value = "left";
+}
+// 창 자리: 기본은 캔버스 왼쪽 아래. 세로 툴바(#738)가 있으면 그 오른쪽, 하단 바 · stella 층(입력창 · 말풍선 · 고른 카드)과 가로로 겹치면 그 위,
+// 오른쪽이면 배율 표시 자리 위. 비추는 카드를 가리면 반대쪽으로 옮긴다(lensSide)
+const lensAt = ref<"left" | "right">("left");
+const lensPos = reactive({ x: 16, b: 16, max: 0 });
+let lensRaf = 0;
+function placeLens() { if (!lensRaf) lensRaf = requestAnimationFrame(placeLensNow); }
+function placeLensNow() {
+  lensRaf = 0;
+  const wrap = flowWrap.value, el = wrap?.querySelector<HTMLElement>(".lens:not(.lens-fade-leave-active)");
+  if (!wrap || !el) return;
+  const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-4")) || 16;
+  const w = wrap.getBoundingClientRect(), lw = el.offsetWidth, lh = el.offsetHeight;
+  const bar = dockSide.value ? wrap.querySelector(".dock-slot.side .dockbar")?.getBoundingClientRect() : null;
+  // 아래에서 피할 것: 하단 바 줄 · stella 층의 줄들(화면 고정 층이라 같은 화면 좌표)
+  const below = [...document.querySelectorAll<HTMLElement>(".dock-slot:not(.side) .dock-row, .prompt-layer :is(.prompt-row, .stella-say, .selchips)")]
+    .map((n) => n.getBoundingClientRect()).filter((o) => o.height > 0);
+  const top = Math.max(gap, ...[...wrap.querySelectorAll<HTMLElement>(".vue-flow__panel.top:not(.dock-slot)")].map((n) => n.getBoundingClientRect().bottom - w.top + gap / 2));
+  const place = (side: "left" | "right") => {
+    const x = side === "left" && bar ? bar.right - w.left + gap : gap;
+    const l = side === "left" ? w.left + x : w.right - x - lw;
+    let b = side === "right" ? gap + 44 : gap;  // 오른쪽 아래는 배율 표시(.zoom) 자리를 비운다
+    for (const o of below) if (o.left < l + lw && o.right > l) b = Math.max(b, w.bottom - o.top + gap);
+    return { x, b, box: { left: l, right: l + lw, bottom: w.bottom - b, top: w.bottom - b - lh } };
+  };
+  const p = { left: place("left"), right: place("right") };
+  const card = lensId.value ? wrap.querySelector(lensNodeSelector(lensId.value))?.getBoundingClientRect() ?? null : null;
+  const side = lensAt.value = lensSide(lensAt.value, { left: p.left.box, right: p.right.box }, card);
+  Object.assign(lensPos, { x: p[side].x, b: p[side].b, max: Math.max(160, w.height - top - p[side].b) });
+}
+const lensCard = computed(() => cv.cards.find((c) => c.id === lensId.value));
+watch([lensOn, lensId, dockShown, promptOpen, () => stellaBox.h, () => flow.viewport.value, lpOpen, spOpen, () => cv.selected.length, () => lensCard.value && [lensCard.value.x, lensCard.value.y]],
+  () => { if (lensOn.value) nextTick(placeLens); });
 // 하단 바 위 말풍선의 말: 진행 > 묻기 > 실패 > 결과 순. 말할 것이 없으면 null(말풍선을 숨긴다)
 const agentSay = computed(() => {
   const k = agentKind.value;
@@ -1455,7 +1503,8 @@ const pickedIds = () => cv.selected.length ? cv.selected : active.value ? [activ
 // 선택 도구에서도 Space+끌기 · 가운데/오른쪽 버튼 끌기로 화면 이동. 휠은 두 도구 모두 확대 · 축소
 // Space는 Vue Flow 기본 처리(panActivationKeyCode)를 끄고 spaceDown으로 직접 다룸: Vue Flow는 입력창 안의 keyup을 무시해 Space 상태가 남음
 // 상자는 Vue Flow 선택 기능을 꺼 두었으므로(카드 선택은 cv.selected로 직접 관리) 직접 그림
-const tool = ref<"select" | "hand">("select");
+// 기본 도구는 손(H): 캔버스를 둘러보는 일이 가장 잦다. 손으로도 카드를 누르고 끌 수 있다
+const tool = ref<"select" | "hand">("hand");
 // ---- 도장(#245): [도장] 메뉴에서 고르면 찍을 준비(stampAim), 캔버스를 누른 자리에 찍는다. Esc · 오른쪽 클릭이면 취소 ----
 const stampMenu = ref(false);
 // 툴바가 자리를 옮기면(#738) 열어 둔 도장 메뉴는 닫는다(새 자리에서 저절로 다시 열리지 않게)
@@ -1548,7 +1597,7 @@ const resetSpace = () => { spaceDown.value = false; };
 const key = (e: KeyboardEvent) => {
   if (!cv.canvasId) return;  // 홈에서는 페이지 단축키 없음
   if (dashPreview.value || cv.docOverlay || cv.overlay.tableId) return;  // 미리보기 · 문서 보고서 · 원본 표 창이 열린 동안 캔버스 단축키 중지
-  // 하단 중앙바 글자 단축키(#658): V 선택, H 손, M 메모, C 비교, S 요약, A 애널리스트. 입력 중 · 한글 조합 중 · 조합 키와 함께면 누르지 않는다
+  // 하단 중앙바 글자 단축키(#658): V 선택, H 손, Z 돋보기(#741), M 메모, C 비교, S 요약, A 애널리스트. 입력 중 · 한글 조합 중 · 조합 키와 함께면 누르지 않는다
   const dock = view.value === "canvas" ? dockShortcut(e, typing()) : null;
   if (dock) { e.preventDefault(); pressDock(dock); }
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
@@ -1612,7 +1661,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { stampMenu.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1824,6 +1873,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l10 6.5-4.6 1.1L8.2 15z" /></svg></button>
                 <button :data-tip="dockTip('hand')" aria-label="손" :aria-keyshortcuts="DOCK_TOOLS.hand.aria" :aria-pressed="tool === 'hand'" @click="tool = 'hand'">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.6a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.6a1.2 1.2 0 0 1 2.4 0v6.2c0 3-2 5.2-4.8 5.2-2 0-3.2-1-4.3-2.7L3.6 11a1.2 1.2 0 0 1 2-1.3L7 11.5" /></svg></button>
+                <!-- 돋보기(#741): 켜고 끄는 보기 도구라 선택 · 손 옆에 둔다. 보기 전용에서도 쓴다 -->
+                <button :data-tip="dockTip('lens')" aria-label="돋보기" :aria-keyshortcuts="DOCK_TOOLS.lens.aria" :aria-pressed="lensOn" @click="pressDock('lens')">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5" /><path d="M12.3 12.3L16.5 16.5" /></svg></button>
                 <i v-if="!cv.readOnly" class="dsep" aria-hidden="true" />
                 <button v-if="!cv.readOnly" :data-tip="dockTip('add')" aria-label="자료 추가" :aria-keyshortcuts="DOCK_TOOLS.add.aria" @click="openSearch">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
@@ -1870,6 +1922,12 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <button v-else type="button" :aria-label="`배율 ${zoom}%, 클릭하여 변경`" @click="editZoom">{{ zoom }}%</button>
           </Panel>
         </VueFlow>
+        <!-- 돋보기 창(#741): 캔버스 여백에 띄우는 보기 전용 창. 자리는 placeLens가 정한다 -->
+        <Transition name="lens-fade">
+        <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned"
+          :class="`at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
+          @close="toggleLens" @go="focusCard" @pin="lensPinned = !lensPinned" />
+        </Transition>
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
       <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
@@ -1885,9 +1943,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             <div id="stella-say" :key="stella.text" class="stella-say" :class="{ list: !!stella.lines }" :data-tone="stella.tone" :role="stella.tone === 'error' ? 'alert' : 'status'" aria-live="polite" aria-label="stella의 말">
               <!-- 제목 줄: 결과면 왼쪽에 완료 표시, 오른쪽 끝에 기준일 배지 -->
               <div class="stella-head">
-                <svg v-if="stella.tone === 'info'" class="stella-done" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 10.2l2.4 2.4 4.6-4.8" /></svg>
+                <svg v-if="stella.tone === 'info'" class="stella-done" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8.6 12.2l2.3 2.3 4.5-4.7" /></svg>
                 <p>{{ stella.text }}</p>
-                <small v-if="stella.meta" class="stella-meta"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="12" rx="2.5" /><path d="M3.5 8.5h13M7 3v3M13 3v3" /></svg>{{ stella.meta }}</small>
+                <small v-if="stella.meta" class="stella-meta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5" /><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5" /></svg>{{ stella.meta }}</small>
               </div>
               <!-- 결과: 제목 아래 연결 목록(출발 → 도착, 앞 3개), [이유 보기]로 항목마다 이유와 나머지 항목을 펼친다 -->
               <template v-if="stella.lines">

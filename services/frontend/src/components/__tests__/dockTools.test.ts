@@ -127,7 +127,10 @@ describe("세로 툴바 (#738)", () => {
     expect(w).toMatch(/\.stella-say\.list \{[^}]*text-align: left;/);
     expect(w).toMatch(/\.stella-say p \{[^}]*font-weight: var\(--weight-semibold\);/);
     // 기준일 배지 · 완료 표시는 옅은 브랜드 바탕 + 브랜드 글자색, 연결 화살표는 브랜드색
-    expect(w).toMatch(/\.stella-meta \{[^}]*background: var\(--brand-primary-weak\);[^}]*color: var\(--brand-primary-text\);/);
+    // 결과 말풍선 아이콘 · 기준일은 옅은 바탕 없이 진한 브랜드색 선 아이콘 + 본문색 글자(#741에서 돋보기 창과 맞춤)
+    expect(w).toMatch(/\.stella-meta \{[^}]*color: var\(--text-primary\);/);
+    expect(w).not.toMatch(/\.stella-(meta|done) \{[^}]*background/);
+    expect(w).toMatch(/\.stella-done \{[^}]*stroke: var\(--brand-primary\);/);
     expect(w).toMatch(/\.stella-links \.lk-arrow \{[^}]*stroke: var\(--brand-primary\);/);
   });
 
