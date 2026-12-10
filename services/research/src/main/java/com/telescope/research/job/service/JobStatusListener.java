@@ -47,7 +47,8 @@ public class JobStatusListener {
     private final FileStorage fileStorage;
 
     /** 상태 이벤트 하나를 처리한다. 실패 시 던지는 예외는 오프셋 커밋을 막아 다시 받게 한다. */
-    @KafkaListener(id = GROUP_ID, topics = STATUS_TOPIC, groupId = GROUP_ID)
+    @KafkaListener(id = GROUP_ID, topics = STATUS_TOPIC, groupId = GROUP_ID,
+            containerFactory = "jobStatusListenerContainerFactory")
     public void onStatus(String value) {
         JobStatusEvent event;
         try {
