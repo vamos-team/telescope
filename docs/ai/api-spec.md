@@ -523,12 +523,39 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 
 판 헤더와 `X-Scope-As-Of-Date`가 필요하다. 응답: `data_version_id`, `articles[]`(`article_id`(새 ID), `title`, `publisher`, `published_date`, `url`, `description`, `body_text`, `corp_codes[]`, `cite`(`[news:{article_id}]`)), `missing[]`(없는 기사·기준 시점 뒤 기사의 요청 ID). 없는 기사는 오류가 아니라 `missing`으로 나온다.
 
+#### agent용 `search_news_live` [현재] (#756)
+
+판에 없는 과거 기사를 네이버 뉴스에서 그 자리에서 찾는다(설계 #735 D1·D6, `docs/backend/news-live-agent.md`). retrieval이 ingestion-worker
+내부 검색(`POST /internal/v1/news/live-search`, `docs/backend/ai-contract.md` 2.21)을 대신 부르고, 저장(고르기)은 하지 않는다.
+
+| 인자 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `corp_code` | string | ✓ | DART 고유번호 또는 회사 이름. 뉴스 수집 대상이 아니면 `INVALID_QUERY` |
+| `query` | string | ✓ | 네이버 검색어 1 ~ 100자. 글자 검색이라 같은 사건도 낱말에 따라 결과가 다르다 |
+| `sort` | `sim` \| `date` | | 기본 `sim`(관련도순). 과거 사건은 `sim`으로 찾는다 |
+| `limit` | number | | 1 ~ 20, 기본 10 |
+
+`X-Scope-As-Of-Date`만 필요하다(판 헤더는 없어도 된다). 기준 시점은 `asOfDate`로 넘겨 ingestion-worker가 거르고, retrieval도 돌아온 기사의
+발행일을 한 번 더 본다. 네이버에서 50건을 받아 목록 언론사·기준 시점 이하·같은 기사 한 번만 남긴 뒤 `limit`에서 자른다.
+
+| `articles[]` | 설명 |
+|---|---|
+| `article_id` | 기사 주소 키. 고른 뒤·적재 뒤 기사 ID와 같다 |
+| `title`, `publisher`, `url`, `description` | `description`은 네이버 요약 |
+| `published_date` | 네이버 시각의 KST 날짜. 고르기 응답이 정하는 발행일(원문 페이지 시각 우선, #753)과 다를 수 있어 임시 값이다 |
+| `cite` | `[news:{article_id}]` |
+| `item` | 네이버 원본 항목. 카드 구성 결과에 그대로 실어 research가 고르기에 쓴다(#735 D2) |
+
+- 한 작업의 호출 수 상한(#735 L3)은 부르는 쪽(카드 구성 Agent)이 센다. retrieval은 여러 Pod로 돌고 요청마다 상태를 두지 않는다.
+- 설정: `INGEST_SERVICE_BASE_URL`(research와 같은 값), `INGEST_TIMEOUT_SECONDS`. 키는 `INTERNAL_API_KEY`를 그대로 보낸다.
+
 #### 오류
 
 | `code` | 상황 |
 |---|---|
 | `NEWS_NOT_FOUND` (`404`) | 화면 기사 열기에서 없는 기사, 기준 시점 뒤 기사, 모양이 틀린 기사 ID(agent `get_news_articles`는 `missing`으로 준다) |
 | `NEWS_UNAVAILABLE` (`422`) | 판에 `news` 스키마가 없음(#322 전 판). 다른 판으로 대신 찾지 않는다. backend는 목록이면 빈 결과, 기사 열기면 `C002`로 바꾼다 |
+| `NEWS_LIVE_UNAVAILABLE` (`503`) | `search_news_live`를 할 수 없음: ingestion-worker 주소 없음·연결 실패·네이버 키 없음·네이버 호출 실패. `status`에 ingestion-worker의 HTTP 상태가 붙을 수 있다. 판의 뉴스(`search_news`)는 그대로 쓴다 |
 
 #### 정하지 않은 것 [미정]
 
@@ -552,6 +579,6 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 | `services/agent` | 질의 임베딩을 만들어 `search_documents` 호출, 범위 헤더를 붙인 MCP 클라이언트 | ai |
 | `services/agent` | 등록 함수(`register(registry)`)로 `ANALYSIS`·`PREDICTION` 붙이기 | ai |
 | 적재(#322) | 판 DuckDB `news`·`market` 스키마 | ai |
-| retrieval | 뉴스 조회(3.9): agent `search_news`(#526)·`get_news_articles`(#660·#673)·화면용 2개(#611) 완료 | retrieval 담당 |
+| retrieval | 뉴스 조회(3.9): agent `search_news`(#526)·`get_news_articles`(#660·#673)·화면용 2개(#611) 완료, 네이버 실시간 검색 `search_news_live`(#756) | retrieval 담당 |
 | backend `GET /api/v1/documents?kind=news`, `/documents/news:{articleId}` | 3.9 화면용 뉴스 조회를 불러 `Doc`으로 넘기기. 완료(#611) | backend |
 | research C6·C10 | `[news:{articleId}]` 근거 형식 | backend |
