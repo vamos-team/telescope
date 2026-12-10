@@ -488,3 +488,37 @@ def test_document_money_is_reported_in_eok_and_other_units_are_dropped():
                                          "KT 별도 CAPEX 2조 1,439억원 집행 [doc:51#p1]\n"
                                          "KT 주당 배당금 2,400원 [doc:51#p1]")
     assert result["meta"]["blankedSentences"] == 2
+
+
+def test_money_range_is_converted_as_a_whole_or_left_untouched():
+    """리뷰: 범위는 양 끝을 함께 억원으로 바꾸거나 통째로 둔다. 한쪽만 바뀐 표기가 나오지 않는다."""
+    from summary.expand import text_to_eok
+    for raw, want in (
+        ("투자 1,000~2,000백만원", "투자 10.0억원~20.0억원"),        # 앞쪽이 뒤쪽 단위를 물려받는다
+        ("10~20십억원", "100.0억원~200.0억원"),
+        ("3,000억~4,000억 원", "3,000.0억원~4,000.0억원"),
+        ("100억원-200억원", "100.0억원-200.0억원"),
+        ("매출 100억원 ~ 200억원", "매출 100.0억원 ~ 200.0억원"),
+    ):
+        assert text_to_eok(raw) == want, raw
+    for same in ("1조~2조원", "1조원~5,000억원", "500억원~1조원",   # 한쪽이 조 표기
+                 "1,000-2,000백만원",                              # 붙임표 앞의 단위 없는 숫자는 범위인지 알 수 없다
+                 "2,400원~3,000원", "1,000천원~2,000,000천원"):     # 한쪽이 0.1억원에 못 미친다
+        assert text_to_eok(same) == same, same
+    assert text_to_eok("4Q25-2,400억원") == "4Q25-2,400.0억원"      # 기간 표기 뒤의 붙임표는 범위가 아니다
+    assert text_to_eok("2025~2026년 3,000억원") == "2025~2026년 3,000.0억원"
+
+
+def test_insight_ban_polite_recommendations_and_possibility_forecasts():
+    """리뷰: 존댓말 권고("바랍니다", "요구됩니다", "~것이 좋습니다", "~할 대목입니다")와 가능성 전망("~ㄹ 수 있습니다")을 잡고,
+    계정 이름·때를 나타내는 말·근거를 가리키는 말은 잡지 않는다."""
+    from summary.opinion import insight_ban
+    for text in ("현 수준을 유지하시기 바랍니다", "비용 관리가 요구됩니다", "두 수치를 함께 보는 것이 좋습니다",
+                 "설비투자 추이는 주시할 대목입니다", "현금흐름은 유념할 부분입니다", "감소세가 이어질 수 있습니다",
+                 "이익률이 높아질 수 있습니다", "비용 부담이 될 수 있다", "투자 확대가 필요합니다", "함께 볼 필요가 있습니다"):
+        assert insight_ban(text), text
+    for text in ("필요자본은 2024년보다 늘었습니다", "필요자금 조달 규모는 같습니다", "1월 만 해도 가입자가 늘었습니다",
+                 "두 회사의 차이는 표에서 확인할 수 있습니다", "같은 흐름을 IR 자료에서도 볼 수 있습니다",
+                 "늘어난 것은 감가상각비가 줄어든 부분입니다", "영업이익은 2024년보다 늘었습니다"):
+        assert not insight_ban(text), text
+    assert not insight_ban("회사는 감소세가 이어질 수 있다고 밝혔습니다", doc_cited=True)  # 회사가 밝힌 전망은 풀어 준다

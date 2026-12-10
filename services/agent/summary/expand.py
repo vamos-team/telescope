@@ -74,24 +74,45 @@ def to_eok(value: float | None, unit: str) -> tuple[float | None, str]:
 
 _NUM = r"\d[\d,]*(?:\.\d+)?"
 # 글 속 금액: "4,592.8십억원"·"1,234백만원"·"3천억원"·"2,610억 원"·"1,234,567,890원". 조로 적은 금액("2조 1,439억원"·"1조원")은
-# 통째로 잡아 그대로 둔다(뒤의 "1,439억원"만 따로 바뀌지 않게)
+# 통째로 잡아 그대로 둔다(뒤의 "1,439억원"만 따로 바뀌지 않게). 범위("1,000~2,000백만원", "100억원-200억원")는 통째로 잡아
+# 양 끝을 함께 바꾸거나 함께 둔다(한쪽만 바뀐 "1,000~20.0억원"이 나오지 않게)
 # ponytail: "원"으로 끝난 금액만 본다("5,000만원"은 그대로 둔다). 새는 표기가 보이면 더한다
+_UNITS = r"(?:십억|백만|천억|억|천)"
+_PART = rf"(?:{_NUM}\s*조(?:\s*{_NUM}\s*천?\s*억)?|{_NUM}\s*{_UNITS}?)"
 MONEY_RE = re.compile(
-    rf"(?<![\d.,])(?:(?P<jo>{_NUM})\s*조\s*(?:{_NUM}\s*천?\s*억\s*)?원"
-    rf"|(?P<n>{_NUM})\s*(?P<u>십억|백만|천억|억|천|)\s*원)")
+    rf"(?<![\dA-Za-z.,])(?:(?P<a>{_PART}(?:\s*원)?)(?P<sep>\s*[~\-–]\s*)(?P<b>{_PART}\s*원)|{_PART}\s*원)")
+_PART_RE = re.compile(rf"({_NUM})\s*({_UNITS}?)\s*(원?)$")
 _TEXT_TO_EOK = {"십억": 10.0, "백만": 0.01, "천억": 1000.0, "억": 1.0, "천": 1e-5, "": 1e-8}
+
+
+def _part_eok(part: str, unit: str | None = None) -> str | None:
+    """금액 하나를 억원 표기로. 조로 적었거나 0.1억원에 못 미치면 None(그대로 둔다).
+    unit은 단위를 생략한 범위 앞쪽("1,000~2,000백만원"의 1,000)이 물려받을 단위다."""
+    m = _PART_RE.match(part.strip())
+    if "조" in part or m is None:
+        return None
+    own = m[2] or m[3]  # 자기 단위가 있음(억·백만 … 또는 원)
+    if not own and unit is None:
+        return None
+    eok = float(m[1].replace(",", "")) * _TEXT_TO_EOK[m[2] if own else unit]
+    return f"{eok:,.1f}{UNIT}" if round(eok, 1) >= 0.1 else None
 
 
 def text_to_eok(text: str) -> str:
     """문서·기사 글 속 금액을 억원(소수 첫째 자리, 천 단위 쉼표)으로 바꾼 글(#775: 요약의 금액 단위를 하나로).
     "4,592.8십억원" → "45,928.0억원", "1,234,567백만원" → "12,345.7억원". 바꾼 글이 근거 줄이 되므로 확인(④)의 숫자 검사도
     바꾼 값과 대조한다. 조로 적은 금액("2조 1,439억원", "1조원")은 그대로 둔다(owner 결정). 0.1억원에 못 미치는 금액
-    (주당 배당금 2,400원, 요금 5천원)과 금액이 아닌 단위(%, 명)도 그대로 둔다."""
+    (주당 배당금 2,400원, 요금 5천원)과 금액이 아닌 단위(%, 명)도 그대로 둔다.
+    범위는 양 끝이 모두 바뀔 때만 바꾼다("1,000~2,000백만원" → "10.0억원~20.0억원"). 한쪽이라도 그대로 둘 금액이면
+    (조 표기, 작은 금액, 붙임표 앞의 단위 없는 숫자) 범위 전체를 그대로 둔다."""
     def repl(m: re.Match[str]) -> str:
-        if m["jo"]:
-            return m[0]
-        eok = float(m["n"].replace(",", "")) * _TEXT_TO_EOK[m["u"]]
-        return f"{eok:,.1f}{UNIT}" if round(eok, 1) >= 0.1 else m[0]
+        if m["b"] is None:
+            return _part_eok(m[0]) or m[0]
+        hi = _PART_RE.match(m["b"].strip())
+        # 단위 없는 앞쪽 숫자는 물결표(~) 범위에서만 뒤쪽 단위를 물려받는다. 붙임표는 범위가 아닐 수 있다("4-2,400억원")
+        lo = _part_eok(m["a"], hi[2] if hi and "~" in m["sep"] else None)
+        end = _part_eok(m["b"])
+        return f"{lo}{m['sep']}{end}" if lo and end else m[0]
     return MONEY_RE.sub(repl, text)
 
 
