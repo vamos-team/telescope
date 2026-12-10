@@ -77,9 +77,11 @@ def numbers(text: str) -> set[str]:
     return {n.replace(",", "") for n in _NUMBER.findall(text)}
 
 
-def write(llm, text: str) -> str:
+def write(llm, text: str, instruction: str = _PROMPT) -> str:
+    """원문을 요약한다. 원문에 없는 숫자가 든 문장은 한 번 다시 묻고, 그래도 남으면 뺀다.
+    instruction은 문서 종류별 요약 지시다(업로드 자료 준비 #786이 자기 지시를 넘긴다)."""
     known = numbers(text)
-    prompt = f"{_PROMPT}\n[원문]\n{text}"
+    prompt = f"{instruction}\n[원문]\n{text}"
     sentences = llm.ask(prompt)
     unknown = sorted(set().union(*(numbers(s) for s in sentences)) - known)
     if unknown:
