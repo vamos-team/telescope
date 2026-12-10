@@ -809,6 +809,100 @@ def register(registry: PipelineRegistry) -> None:
 - research가 저장할 때 하는 확인은 `api-spec.md` 7.11. job-shell(실제 모드)은 `schemaVersion`(1)과 `opinion` · `targetDirection` · `summary`(객체)만 본다.
 - **가짜 모드**: 중립 투자의견 · 방향(확률 균등), `currentPrice: null`, 첫 허용 문서를 근거로 단 한 문장, `evidenceTables: []`.
 
+### 2.21 보고서 생성 호출 계약 (#829) — 제안
+
+설계와 결정 이유는 `docs/ai/agent-report.md`, 화면 API는 `api-spec.md` 7.12, backend는 #830, 파이프라인은 ai #831.
+
+- 작업 종류 `REPORT`(값 `report`), 경로 `POST /internal/v1/jobs/report` → `202 { jobId }`(에이전트가 맡는다). 같은 `reportRunId`면 처음 작업을 돌려준다(멱등, C8). Kafka 토픽은 처음에는 두지 않는다.
+- **작업 단위**: 작업 하나가 묶음 하나를 맡는다. 생성 한 번에 묶음이 여럿이면 research가 묶음마다 실행(`reportRunId`)과 작업을 하나씩 만든다. 한 묶음이 실패해도 다른 보고서는 남는다.
+- **등록**: ai 등록 함수가 `JobType.REPORT`가 있으면 붙인다. 없으면 붙이지 않고 서버는 그대로 켜진다(요약과 같다). 붙이지 않으면 `501`.
+- **실행 자리와 시간 상한**: 전용 실행 자리 `REPORT_CONCURRENT_JOBS`(기본 2), `REPORT_TIMEOUT_SECONDS`(기본 300초). 에이전트 안의 상한은 조회 도구 호출 30회, 도구 호출 반복 200초, 다시 제출 2회, 장 6개, 블록 24개(장 합계)다.
+
+**요청** (`ReportRequest` ↔ job-shell `ReportJobRequest`)
+
+```json
+{
+  "reportRunId": "11",
+  "asOfDate": "2026-12-31",
+  "dataVersion": { "id": 3, "duckdbPath": "duckdb/finance-7.duckdb", "embed": "skala3-telescope/kf_deberta_ft-finale@<커밋>" },
+  "allowedDocuments": [{ "documentId": "17", "documentVersionId": "41", "role": "EVIDENCE", "company": "SKT", "publishedDate": "2026-11-10", "docVersion": "ir:…@…" }],
+  "canvas": { "canvasId": 5, "lastSeq": 120, "quarter": "2026년 4분기", "cards": [], "links": [] },
+  "bundleCardIds": ["m1", "t1", "c1"],
+  "bundleName": "SKT 영업이익"
+}
+```
+
+| 칸 | 규칙 |
+|---|---|
+| `reportRunId` | 보고서 실행 번호. 멱등 키 |
+| `asOfDate` | 기준 시점. 캔버스 분기의 마지막 날. `JobContext`로만 넘긴다 |
+| `dataVersion` | 활성 재무 데이터 판. **없으면 `null`이고 받는다**(애널리스트 Agent의 `409 P005`와 다르다). 그때 참고 의견 칸이 `NO_DATA_VERSION`이 된다 |
+| `allowedDocuments` | 2.14 `AllowedDocument[]`. 분석과 같은 규칙(기준 시점 이후 문서 금지, C5) |
+| `canvas` | 캔버스 열기 응답의 `cards` · `links` 그대로 |
+| `bundleCardIds` | 묶음의 카드 ID 1~200개. 중복 없음, 모두 `canvas.cards`에 있음, 메모(`kind: memo`) 1장 이상 |
+| `bundleName` | 1~41자. research가 묶음 이름 규칙(`agent-report.md` 4.2)으로 계산한다 |
+
+- **범위 고정**: `asOfDate` · 허용 문서 ID · `dataVersion`은 `JobContext`로 고정한다(2.14). `canvas` · `bundleCardIds` · `bundleName`은 payload에만 있다. agent payload 키는 `report_run_id`, `bundle_card_ids`, `bundle_name`, `canvas`, `allowed_documents`, `data_version`이다.
+- **research가 먼저 확인한 것**: 스냅샷으로 묶음을 다시 계산했고, `bundleCardIds`가 그중 한 묶음과 같다. 묶음에 근거 카드(`table` · `compare` · `chart` · `doc` · `dash`)가 있다.
+- **묶음 규칙**: 카드를 점, `canvas.links`의 `source` · `target`과 `compare` · `chart` 카드의 `sources`를 선(방향 무시)으로 본 연결 덩어리 중 메모가 있는 것. 묶음 이름은 덩어리 안 첫 메모(스냅샷 `cards` 차례)의 첫 줄을 앞뒤 공백을 빼고 40자에서 자른 것이다. 잘렸으면 `…`를 붙이고, 비면 `제목 없는 묶음`이다.
+
+**결과** (`result`)
+
+```json
+{
+  "schemaVersion": 1,
+  "report": {
+    "title": "SKT 영업이익률은 2분기 연속 올랐습니다",
+    "lead": "결론 요약 2~3문장 [[b2]]",
+    "bundle": { "name": "SKT 영업이익", "cardIds": ["m1", "t1", "c1"], "memoCardIds": ["m1"] },
+    "quarter": "2026년 4분기",
+    "asOfDate": "2026-12-31",
+    "sections": [
+      { "heading": "영업이익 흐름", "blocks": [
+        { "id": "b1", "type": "text", "text": "문단 [[b2]]" },
+        { "id": "b2", "type": "table", "evidenceNo": 1, "cardId": "t1", "rows": [5, 6], "cols": [0, 1], "highlight": [{ "r": 5, "c": 1 }], "caption": "…",
+          "filled": { "tableId": "20261114000100:D310000", "unit": "억원", "header": ["2026Q2", "2026Q3"], "rows": [{ "r": 5, "label": "영업이익", "values": [5523.1, 5840.0] }], "rceptDate": "2026-11-14" } }
+      ] }
+    ],
+    "notes": ["확인하지 못한 것"],
+    "opinions": [{ "company": "SKT", "status": "OK", "opinion": { "label": "BUY", "probs": { "BUY": 0.8, "HOLD": 0.18, "SELL": 0.02 } },
+                   "targetDirection": { "label": "UP", "probs": { "UP": 0.6, "KEEP": 0.35, "DOWN": 0.05 } }, "agenda": ["감가상각비"],
+                   "model": { "name": "skala3-telescope/Jupeter-v1.1", "revision": "…" }, "message": null }],
+    "opinionsSkippedReason": null,
+    "aiCards": [{ "cardId": "s1", "kind": "summary", "runId": "30", "text": "카드 글 그대로" }],
+    "appendix": [{ "cardId": "t2", "kind": "table", "label": "SKT 연결 재무상태표", "content": {} }],
+    "basis": [{ "cardId": "m1", "kind": "memo", "label": "SKT 영업이익", "usedInBody": false }]
+  },
+  "meta": { "warnings": [], "resubmits": 0, "toolCalls": 12, "forced": false }
+}
+```
+
+블록(`sections[].blocks[]`): `id`는 보고서 안에서 유일하다. 근거 블록(`table` · `quote` · `chart` · `calc`)에는 나온 차례대로 `evidenceNo`(1부터)가 붙고, 글은 `[[블록 id]]`로 가리킨다.
+
+| `type` | LLM이 넣는 칸 | 코드가 채우는 칸 `filled` |
+|---|---|---|
+| `text` | `text` | — |
+| `note` | `text` | — |
+| `table` | `cardId`, `rows`, `cols`, `highlight[{r, c}]`, `caption` | `tableId`, `unit`(돈은 `억원`, 그 밖은 원래 단위), `header[]`, `rows[{r, label, values[]}]`, `rceptDate` |
+| `quote` | `cardId`, `unitId`, `phrase`, `caption` | `documentVersionId`, `title`, `publishedDate`, `before`, `match`, `after` |
+| `chart` | `chartId`, `caption` | `panel`, `args`, `spec`, `cites`(요약 차트와 같은 모양, 2.18) |
+| `calc` | `op`(`ratio` · `diff` · `growth` · `sum`), `inputs[{cardId, r, c}]`, `caption` | `value`, `display`, `inputs[{label, period, value, display}]` |
+
+| 칸 | 규칙 |
+|---|---|
+| `title` · `lead` · `text` · `note` | LLM이 쓴다. 숫자는 그 보고서 블록의 `filled` 값과 표기에 있는 것만(코드 검사) |
+| `quote` | 공용 문서(IR · 잠정실적 · 공시 원문) 카드만. 뉴스 카드는 인용하지 않는다 |
+| `opinions[]` | 묶음 카드에 나온 회사(`SKT` · `KT` · `LGU+`)마다 하나. `status`는 `OK`, `FAILED`(`message` "참고 의견을 받지 못했습니다."), `NO_DATA_VERSION`(`message` "재무 데이터 판이 없어 참고 의견을 받지 못했습니다.") |
+| `opinionsSkippedReason` | 회사를 정하지 못하면 "묶음에서 회사를 찾지 못해 참고 의견을 싣지 않았습니다."이고 `opinions`는 `[]` |
+| `aiCards[]` | 묶음의 `summary` · `analyst_view` 카드. `text`는 스냅샷 카드 글 그대로이며 LLM에 주지 않는다 |
+| `appendix[]` | 본문 근거 블록이 한 번도 쓰지 않은 근거 카드. 에이전트의 글 없이 카드 내용만 |
+| `basis[]` | 묶음의 모든 카드. `usedInBody`는 본문 근거 블록이 그 카드를 썼는지 |
+| `meta` | 그대로 저장한다. `warnings`는 화면에 보인다 |
+
+- **넣지 않는 것**: 목표가 금액 · 예상 상승률(`analyst-view.md` V6), Jupeter 결과에 대한 LLM의 글. LLM은 참고 의견 결과를 보지 않는다.
+- **결과 확인**: job-shell(`results.py`, 실제 모드)은 `schemaVersion`(정수 1)과 `report` · `meta`(객체)가 있는지만 본다. research는 저장할 때 `report.bundle.cardIds`가 실행의 묶음과 같은지, 블록 · `appendix` · `basis` · `aiCards`의 `cardId`가 묶음 안인지 본다(`api-spec.md` 7.12). 숫자 다시 계산은 agent의 확인 단계가 한다.
+- **가짜 모드**: 첫 메모를 제목으로 한 `text` 블록 하나, `opinions`는 회사마다 `FAILED`. 가짜임을 `meta.warnings`에 밝힌다. research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |
@@ -827,6 +921,7 @@ def register(registry: PipelineRegistry) -> None:
 | ~~retrieval의 기준 시점 필터~~ | 2.14 C9 | 구현됨(#300) |
 | ~~K8s 매니페스트~~ | 2.11 | 배포됨(`infra/k8s/agent.yaml`, `ingestion-worker.yaml`) |
 | 파이프라인 호출 방식(HTTP 최종 확정) | 2.12 | ai 담당자 합의 필요 |
+| 보고서 에이전트 LLM 모델 이름 | 2.21 | 변수 `REPORT_LLM_MODEL`, 기본 `gpt-6.2-sol`(카드 구성과 같은 중간 등급). 운영 측정 뒤 정한다 |
 | ~~재무 데이터 적재·예측 평가가 이 폴링 패턴을 그대로 쓸지~~ | 2.4 | 둘 다 쓴다(2.13 #135, 2.17 #289) |
 
 ## 4. 후속 이슈 목록 (제안)
