@@ -26,6 +26,7 @@ spec:
             - { name: TZ, value: Asia/Seoul }
             - { name: DB_PATH, value: /data/jobs.db }
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: KAFKA_JOB_TYPES, value: card-plan } # 카드 구성 요청을 Kafka로 받고 상태·DLQ를 Kafka로 발행한다(#819). 기동 시 등록 검증
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
             - { name: PIPELINE_MODE, value: real }
             - { name: PIPELINE_ENTRYPOINT, value: "prediction.register:register" }
