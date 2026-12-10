@@ -111,7 +111,7 @@ class PublicDocumentListRulesTest {
 
     static final NewsDocumentResponse NEWS_DOC = new NewsDocumentResponse("news:1111111111111111", "news", "KT",
             "통신 요금 인하", "방송사", LocalDate.of(2025, 7, 1), "요금 경쟁", List.of(), List.of(),
-            "https://news.example/1", false, null);
+            "https://news.example/1", false, null, false);
 
     private List<Long> ids(List<String> kinds, String company, String q) {
         return service.list(kinds, company, q).stream().map(DocumentListItem::doc)

@@ -19,6 +19,7 @@ import java.util.List;
  * @param url       원문 주소. 없으면 구글 뉴스 주소
  * @param uploaded  늘 {@code false}
  * @param img       썸네일(og:image). 없으면 비어 있다
+ * @param pending   적재 전 기사(#760). 판에는 아직 없고 고른 원본으로 연 기사면 {@code true}. 새벽 적재 뒤에는 판에서 열려 {@code false}
  */
 public record NewsDocumentResponse(
         String id,
@@ -32,7 +33,8 @@ public record NewsDocumentResponse(
         List<Object> tags,
         String url,
         boolean uploaded,
-        String img
+        String img,
+        boolean pending
 ) implements DocumentView {
 
     /** 화면이 쓰는 뉴스 문서 ID 앞머리. */
