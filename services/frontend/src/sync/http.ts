@@ -343,6 +343,14 @@ export async function searchLiveNews(q: string, sort: LiveNewsSort = "date", com
   const r = await call<{ company?: string | null; items?: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal);
   return { company: r?.company ?? null, items: r?.items ?? [] };
 }
+/** 실시간 검색 썸네일 한 번에 받는 상한(#821: 1~50개) */
+export const LIVE_THUMBS_MAX = 50;
+/** POST /news/live/thumbnails: 실시간 검색 결과 기사 주소로 원문 썸네일 찾기(#821). 저장 안 됨.
+ *  주소마다 `imageUrl`(못 찾으면 null)을 돌려준다. 서버는 실패 · 시간 초과도 null로 답한다(오류는 400 · 429만) */
+export async function fetchLiveThumbnails(urls: string[], signal?: AbortSignal): Promise<Record<string, string | null>> {
+  const r = await call<{ items?: { url: string; imageUrl: string | null }[] }>("POST", "/news/live/thumbnails", { urls: urls.slice(0, LIVE_THUMBS_MAX) }, signal);
+  return Object.fromEntries((r?.items ?? []).map((x) => [x.url, x.imageUrl ?? null]));
+}
 /** POST /news/live/pins: 기사 고르기(202). 다음 데이터 적재 뒤 `articleId`(= 카드 id) 문서로 열린다. */
 export function pinLiveNews(company: string, query: string, item: Record<string, unknown>): Promise<LiveNewsPin> {
   return call<LiveNewsPin>("POST", "/news/live/pins", { company, query, item });

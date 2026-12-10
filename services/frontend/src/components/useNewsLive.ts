@@ -23,6 +23,8 @@ export function useNewsLive(companies: () => string[]) {
   // 고른 기사 ID(= 응답 articleId = 카드 id). 같은 기사를 다시 골라도 같은 ID라 한 번만 표시된다
   // pinning: 고르는 중인 기사 ID. 기사마다 따로 진행한다(끌어 놓기 · 두 번 누르기는 막지 않으므로 겹쳐도 빠지지 않게, #823 리뷰)
   const picked = ref(new Set<string>()), pinning = ref(new Set<string>()), note = ref("");
+  // 썸네일(#822): 기사 주소 → 원문 썸네일(null = 없음). 목록을 먼저 보인 뒤 한 번 받아 채운다. 새 결과가 뜨면 비우고 다시 받는다
+  const thumbs = ref<Record<string, string | null>>({});
   let run = 0;
 
   async function find(s: string, so: LiveNewsSort, asked?: string) {
@@ -32,13 +34,23 @@ export function useNewsLive(companies: () => string[]) {
     st.value = "loading"; err.value = ""; note.value = "";
     try {
       const r = await api.liveNews(s, so, asked);
-      if (id === run) shown.value = { company: r.company, asked, q: s, sort: so, items: r.items };
+      if (id === run) { shown.value = { company: r.company, asked, q: s, sort: so, items: r.items }; thumbs.value = {}; void fillThumbs(id, r.items); }
     } catch (e) {
       if (id === run) err.value = liveNewsError(e);
     } finally {
       if (id === run) st.value = "";
     }
   }
+  // 썸네일 채우기: 목록을 막지 않는다. 늦게 온 이전 검색의 응답은 버리고(run), 실패하면 그대로 둔다(언론사 첫 글자)
+  async function fillThumbs(id: number, items: LiveNews[]) {
+    const urls = [...new Set(items.map((x) => x.url).filter(Boolean))];
+    if (!urls.length) return;
+    try {
+      const got = await api.liveThumbs(urls);
+      if (id === run) thumbs.value = got;
+    } catch { /* 썸네일은 없어도 목록을 쓴다(429 등도 조용히 첫 글자) */ }
+  }
+
   // 수동 검색: 고른 회사로 좁힌다
   const search = () => find(q.value.trim(), sort.value, company.value);
 
@@ -78,5 +90,5 @@ export function useNewsLive(companies: () => string[]) {
     }
   }
 
-  return { company, choose, q, sort, chooseSort, autoSearch, shown, st, err, picked, pinning, note, search, pin };
+  return { company, choose, q, sort, chooseSort, autoSearch, shown, st, err, picked, pinning, note, thumbs, search, pin };
 }

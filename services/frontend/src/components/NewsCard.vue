@@ -44,6 +44,19 @@ const noImg = (e: Event) => {
   cursor: pointer;
 }
 
+/* 실시간 썸네일은 목록 뒤에 늦게 온다(#822): 칸 크기는 그대로(aspect-ratio) 두고 그림만 살짝 나타나게 */
+.ncard.live .nimg img {
+  animation: nimg-in var(--dur-base, 200ms) var(--ease-standard);
+}
+
+@keyframes nimg-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ncard.live .nimg img { animation: none; }
+}
+
 .ncard.live:focus-visible {
   outline: 2px solid var(--text-strong);
   outline-offset: 2px;

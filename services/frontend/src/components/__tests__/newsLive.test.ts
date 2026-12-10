@@ -132,3 +132,55 @@ it("한 기사를 고르는 중에 다른 기사를 골라도 빠지지 않고 �
   expect(nl.pinning.value.size).toBe(0);
   spy.mockRestore();
 });
+
+// 썸네일(#822): 목록을 먼저 보인 뒤 기사 주소로 따로 받아 채운다(로컬 목업: 첫 기사만 그림, 나머지 null)
+it("검색 결과가 뜨면 썸네일을 한 번 받아 주소별로 채운다", async () => {
+  const spy = vi.spyOn(api, "liveThumbs");
+  const nl = useNewsLive(() => ["SKT"]);
+  nl.q.value = "요금";
+  await nl.search();
+  await flush();
+  const [a, b] = nl.shown.value!.items;
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(spy.mock.calls[0][0]).toEqual([a.url, b.url]);
+  expect(nl.thumbs.value[a.url]).toMatch(/^data:image\/svg/);
+  expect(nl.thumbs.value[b.url]).toBeNull();
+  spy.mockRestore();
+});
+
+it("새 결과가 뜨면 늦게 온 이전 검색의 썸네일은 버린다", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const spy = vi.spyOn(api, "liveThumbs").mockImplementationOnce(async (urls) => { await gate; return Object.fromEntries(urls.map((u) => [u, "https://img.example/old.jpg"])); });
+  const nl = useNewsLive(() => ["SKT"]);
+  nl.q.value = "요금";
+  await nl.search();                     // 첫 검색: 썸네일 응답이 늦음
+  nl.chooseSort("sim");                  // 새 결과(관련도순)
+  await flush(); await flush();
+  release(); await flush();
+  expect(Object.values(nl.thumbs.value)).not.toContain("https://img.example/old.jpg");
+  expect(nl.shown.value?.sort).toBe("sim");
+  expect(spy).toHaveBeenCalledTimes(2);
+  spy.mockRestore();
+});
+
+it("썸네일 받기에 실패하면 목록은 그대로, 썸네일은 비운 채(언론사 첫 글자)", async () => {
+  const spy = vi.spyOn(api, "liveThumbs").mockRejectedValueOnce(new Error("429"));
+  const nl = useNewsLive(() => ["SKT"]);
+  nl.q.value = "요금";
+  await nl.search();
+  await flush();
+  expect(nl.shown.value?.items.length).toBe(2);
+  expect(nl.thumbs.value).toEqual({});
+  expect(nl.err.value).toBe("");
+  spy.mockRestore();
+});
+
+it("회사를 못 찾아 결과가 없으면 썸네일을 부르지 않는다", async () => {
+  const spy = vi.spyOn(api, "liveThumbs");
+  const nl = useNewsLive(() => ["SKT"]);
+  await nl.autoSearch("위성 6G 시범망");
+  await flush();
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
+});
