@@ -83,3 +83,6 @@ export const EXTERNAL_AI_ANALYST_NOTICE =
 
 /** 소개 페이지 주소(#716). 로그인 화면 왼쪽 위 링크가 여기로 간다. 배포 환경마다 VITE_INTRO_URL 로 바꿀 수 있다. */
 export const INTRO_URL: string = import.meta.env.VITE_INTRO_URL || "https://telescope-introduce.vercel.app";
+
+/** 보고서 생성(#832) 서버 연동. research 보고서 API(#830)와 agent(#831)가 준비된 환경에서 VITE_REPORT_SYNC=server 로 켠다. 아니면 고정 예시. */
+export const REPORT_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import.meta.env.VITE_REPORT_SYNC === "server" ? "server" : "local";
