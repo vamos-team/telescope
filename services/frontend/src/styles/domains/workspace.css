@@ -1146,6 +1146,13 @@
   padding: 0;
 }
 
+/* 툴팁은 버튼 왼쪽 선에 맞춘다. 가운데로 두면 왼쪽 사이드바 쪽이 캔버스 경계에서 잘린다(#854) */
+.canvas-organize > [data-tip]:hover::after,
+.canvas-organize > [data-tip]:focus-visible::after {
+  left: 0;
+  transform: none;
+}
+
 .canvas-organize .tmenu {
   top: calc(100% + var(--space-2));
   bottom: auto;

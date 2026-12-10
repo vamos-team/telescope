@@ -1909,7 +1909,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
           </Panel>
           <!-- 자동 배치와 휴지통 -->
           <Panel v-if="!cv.readOnly" position="top-left" class="tools canvas-organize">
-            <button :disabled="!cv.cards.length" aria-label="자동 배치" title="자동 배치" @click="arrange">
+            <button :disabled="!cv.cards.length" aria-label="자동 배치" data-tip="자동 배치 · 연결 순서대로 정렬" @click="arrange">
               <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="7" width="5" height="6" rx="1" /><rect x="12.5" y="2.5" width="5" height="5" rx="1" /><rect x="12.5" y="12.5" width="5" height="5" rx="1" /><path d="M7.5 10h2.5m0-5v10m0-10h2.5m-2.5 10h2.5" /></svg>
             </button>
             <div class="trash">
