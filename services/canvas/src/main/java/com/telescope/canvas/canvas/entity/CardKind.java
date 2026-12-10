@@ -18,10 +18,12 @@ import java.util.Locale;
  *       AI가 쓴 글이라 메모 카드의 {@code text} 컬럼이 아니라 {@code props}에 둔다</li>
  *   <li>{@code ANALYST_VIEW}: 애널리스트 의견 카드(#657) (analystViewRunId, text: 요약 제목). 투자의견·요약·근거는 research
  *       애널리스트 의견 실행에서 읽는다. 정리 카드와 같은 이유로 글을 {@code props}에 둔다</li>
+ *   <li>{@code STAMP}: 도장(#763) (stamp: 도장 종류 10종 중 하나). 찍은 사람은 {@code createdBy}이고, 색·캐릭터는 화면이
+ *       찍은 사람으로 정한다. 반응 표시라 분석 입력·카드 수에 넣지 않는다</li>
  * </ul>
  */
 public enum CardKind {
-    TABLE, COMPARE, DOC, MEMO, DASH, CHART, SUMMARY, ANALYST_VIEW;
+    TABLE, COMPARE, DOC, MEMO, DASH, CHART, SUMMARY, ANALYST_VIEW, STAMP;
 
     /** API에서 쓰는 소문자 값을 돌려준다. */
     @JsonValue
