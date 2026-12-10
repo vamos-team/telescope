@@ -187,6 +187,57 @@ class SelectedNewsTest(unittest.TestCase):
                                       "cite": f"[news:{aid}]", "requested_ids": [aid]}])
 
 
+class SelectedArticlesTest(unittest.TestCase):
+    """고른 기사 읽기(#758): 적재 전 원본으로 판과 같은 칸·같은 발행일을 만든다."""
+
+    ITEM = {"title": "SKT 유심 <b>해킹</b> 여파", "originallink": "https://www.etnews.com/2025/04/22/1",
+            "link": "https://n.news.naver.com/9", "description": "SK텔레콤 유심 정보가 유출됐다",
+            "pubDate": "Tue, 22 Apr 2025 23:30:00 +0900"}
+
+    def pin(self, root: Path, item: dict, page: bytes | None) -> str:
+        fetch = (lambda u: (200, u, "text/html; charset=utf-8", page)) if page else (lambda u: (404, u, "text/html", b""))
+        return news_live.pin(item, "00159023", "유심 해킹", raw_dir=root, page_fetch=fetch, allowed=lambda u: True)["articleId"]
+
+    def test_same_fields_and_date_as_the_loaded_article(self):
+        page = PAGE.replace(b"2026-12-04T16:00:00+09:00", b"2025-04-21T15:00:00+00:00")  # KST 4월 22일 0시
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            aid = self.pin(root, {**self.ITEM, "pubDate": "Wed, 23 Apr 2025 10:00:00 +0900"}, page)  # 네이버 시각은 다음 날
+
+            got, missing = news.selected_articles(root, [aid])
+            loaded = {a["article_id"]: a for a in news.articles(root)[0]}[aid]
+
+            self.assertEqual(missing, [])
+            a = got[0]
+            self.assertEqual(a["published_date"], loaded["published_date"].isoformat())  # 적재와 같은 발행일(원문 페이지 시각)
+            self.assertEqual(a["published_date"], "2025-04-22")
+            self.assertEqual((a["title"], a["publisher"], a["url"]), (loaded["title"], loaded["publisher"], loaded["url"]))
+            self.assertEqual(a["body_text"], loaded["body_text"])
+            self.assertEqual(a["description"], loaded["description"])
+            self.assertEqual((a["cite"], a["corp_codes"], a["requested_ids"]), (f"[news:{aid}]", ["00159023"], [aid]))
+
+    def test_without_a_saved_page_uses_the_naver_pub_date_like_the_loader(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            aid = self.pin(root, self.ITEM, None)
+            got, _ = news.selected_articles(root, [aid])
+            loaded = {a["article_id"]: a for a in news.articles(root)[0]}[aid]
+            self.assertEqual(got[0]["published_date"], "2025-04-22")
+            self.assertEqual(got[0]["published_date"], loaded["published_date"].isoformat())
+            self.assertIsNone(got[0]["body_text"])
+
+    def test_as_of_unknown_and_bad_ids_are_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            aid = self.pin(root, self.ITEM, None)
+            got, missing = news.selected_articles(root, [aid, "ffffffffffffffff", "../../etc/passwd", aid],  # 공백 ID는 job-shell 요청 검증이 막는다
+                                                  as_of=date(2025, 4, 21))
+            self.assertEqual(got, [])
+            self.assertEqual(missing, [aid, "ffffffffffffffff", "../../etc/passwd"])  # 기준 시점 뒤·고른 적 없음·모양 틀림
+            got, missing = news.selected_articles(root, [aid], as_of=date(2025, 4, 22))  # 기준 시점 당일은 들어간다
+            self.assertEqual([a["article_id"] for a in got], [aid])
+
+
 class MarketLoadTest(unittest.TestCase):
     def test_latest_snapshot_wins_and_columns_kept(self):
         with tempfile.TemporaryDirectory() as d:

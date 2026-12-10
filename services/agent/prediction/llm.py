@@ -13,6 +13,7 @@ from typing import Any
 from job_shell.jobs.pipeline import PipelineError
 from job_shell.metrics import record_llm
 
+from prediction.llm_usage import record_call
 from prediction.questions import LLM
 
 log = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ def make_openai_llm(client: Any, model: str) -> LLM:
             log.warning("LLM 호출 실패: %s status=%s", type(e).__name__, getattr(e, "status_code", None))
             raise PipelineError(LLM_FAILED) from None
         record_llm(model, started, getattr(resp, "usage", None))
+        record_call(messages, getattr(resp, "usage", None))
         content = resp.choices[0].message.content or ""
         try:
             return json.loads(content)

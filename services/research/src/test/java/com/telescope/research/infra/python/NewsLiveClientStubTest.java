@@ -2,6 +2,7 @@ package com.telescope.research.infra.python;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,5 +27,20 @@ class NewsLiveClientStubTest {
 
         assertThat(stub.search("유심 해킹", "00159023", 30, "date")).allSatisfy(c -> assertThat(c.date()).isEqualTo(today));
         assertThat(stub.search("유심 해킹", "00159023", 30, "sim")).allSatisfy(c -> assertThat(c.date()).isLessThan(today));
+    }
+
+    @Test
+    void 가짜_고르기는_발행일을_계산하고_고른_기사_읽기로_돌려준다() {
+        var stub = new NewsLiveClientStub(Map.of("00159023", "SKT"));
+        var card = stub.search("유심 해킹", "00159023", 1, "sim").get(0);  // 1년 전 기사
+
+        NewsPinned pinned = stub.pin("00159023", "유심 해킹", card.item());
+
+        assertThat("news:" + pinned.articleId()).isEqualTo(card.id());
+        assertThat(pinned.publishedDate()).hasToString(card.date());
+        java.time.LocalDate day = pinned.publishedDate();
+        assertThat(stub.lookup(List.of(pinned.articleId(), "ffffffffffffffff"), day).articles())
+                .extracting(NewsPinnedArticle::articleId).containsExactly(pinned.articleId());
+        assertThat(stub.lookup(List.of(pinned.articleId()), day.minusDays(1)).missing()).containsExactly(pinned.articleId());
     }
 }
