@@ -244,7 +244,7 @@ jobs:
           docker run --rm -e SKIP="$SKIP" --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e HF_HOME=/hf -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD:/src:ro" -v "$HOME/.cache/hf-ingest:/hf" -w /src/services/ingestion-worker \
-            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q --durations=10 $SKIP -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests'
+            "$BASE_REF" sh -c 'pip install -q --user pytest==9.2.0 && python -m pytest -q --durations=10 $SKIP -p no:cacheprovider collectors/tests parsers/tests loaders/tests vision/tests preparation/tests'
       - name: agent base 이미지 준비(requirements가 바뀔 때만 빌드·푸시, 아니면 GHCR 재사용)
         if: ${{ needs.changes.outputs.ai_agent == 'true' }}
         run: |
