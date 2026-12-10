@@ -328,7 +328,7 @@
 
 ### 3.10 툴팁 · 포커스 · 스크롤
 
-- 툴팁 `[data-tip]`: 아래 8px에 뜸(도크는 위), 여백 `5 9`, 반경 6, 제목색 바탕 + 페이지색 글자, 12px medium, `--shadow-sm`, `--z-tooltip`.
+- 툴팁 `[data-tip]`: 아래 8px에 뜸(도크는 위), 여백 `5 9`, 반경 6, 제목색 바탕 + 페이지색 글자, 12px regular(어두운 바탕 흰 글자는 굵어 보여 보통 굵기, #738), `--shadow-sm`, `--z-tooltip`.
 - 포커스: 모든 요소 `:focus-visible` 2px 브랜드 글자색 외곽선 + 2px 띄움. 입력(`input` · `textarea` · `select`)은 외곽선 색이 `--input-border-focus`(회색). 캔버스 카드는 2px 브랜드 외곽선(고른 카드 링만 카드 색, #689).
 - **글자 선택**: 캔버스 화면(`.cview`)의 고칠 수 없는 글자(카드 머리 · 표 · 정리 카드 본문 · 차트 · 하단 바 · 고른 카드 목록 · 버튼 · 태그 · 말풍선)는 끌어도 선택되지 않는다(`user-select: none`을 루트 한 곳에). 입력칸 · 메모 편집 · 검색창(`input` · `textarea` · `select` · `contenteditable`)만 선택된다. 복사가 필요한 문서 원문(문서 카드의 원문 펼침 `.srcx`, 문서 보고서 창)은 예외로 선택된다(#628).
 - 옅은 포커스(`--focus-ring-soft` = 브랜드 글자색 45%): 스텔라 `.ai-star` · 입력창 취소 `.cpbar-act`는 `:focus-visible`에, 메모 입력 `.medit textarea` · 자료 검색 `.adder.spanel .cin`은 키보드로 들어왔을 때만(`main.ts`가 마지막 입력 방식을 `<html data-input="kbd|pointer">`로 남김) 2px 외곽선. 마우스로 누를 때는 보이지 않는다.
