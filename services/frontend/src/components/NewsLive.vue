@@ -30,7 +30,7 @@ watch(() => props.auto, (a) => void autoSearch(a), { immediate: true });
 
 // 카드 모양은 적재된 뉴스와 같게(NewsCard). 서버는 가짜 모드에서도 회사를 채워 주지만(#693), 비어 오면 서버가 정한 회사로 채운다
 const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.company || shown.value!.company || "", title: x.title, publisher: x.publisher,
-  date: x.date, summary: x.summary, figures: [], url: x.url, tags: [], img: x.img ?? undefined });
+  date: x.date, summary: x.summary, figures: [], url: x.url, tags: [] });  // 썸네일은 검색 응답에 없어 언론사 첫 글자. 채우기는 #822(#821 썸네일 API)
 // 끌기 시작 · 두 번 누르기(캔버스에 올림)면 아직 안 고른 기사를 함께 고른다(서버가 적재 전에도 그 기사를 열 수 있게)
 function placeOf(x: LiveNews) {
   const h = props.place?.(asDoc(x));

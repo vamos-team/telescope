@@ -399,7 +399,6 @@ const mockError = (message: string) => new SyncError(400, "C001", null, message)
 // 서버 흉내(목업 전용): company를 안 주면 검색어에 회사 이름이 있을 때 그 회사로 정하고, 없으면 null + 빈 목록.
 // 화면 쪽 회사 파싱이 아니라 로컬에서 서버 응답을 대신 만드는 것뿐이다(서버 모드는 서버가 정함)
 const MOCK_DETECT: [RegExp, string][] = [[/SKT|SK텔레콤/i, "SKT"], [/SKB|SK브로드밴드/i, "SKB"], [/LGU\+|LG유플러스|유플러스/i, "LGU+"], [/KT/i, "KT"]];
-const MOCK_THUMB = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a4660"/><stop offset="1" stop-color="#8b98b4"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><circle cx="118" cy="46" r="16" fill="#e9edf5" opacity=".8"/><path d="M0 124l46-40 34 28 26-18 54 42v24H0z" fill="#1f2738" opacity=".7"/></svg>');
 function mockLiveNews(q: string, sort: LiveNewsSort = "date", company?: string): LiveNewsResult {
   const s = q.trim();
   if (!s || [...s].length > LIVE_NEWS_QUERY_MAX) throw mockError(`검색어는 1~${LIVE_NEWS_QUERY_MAX}자로 입력해 주세요.`);
@@ -408,13 +407,12 @@ function mockLiveNews(q: string, sort: LiveNewsSort = "date", company?: string):
   const today = new Date().toISOString().slice(0, 10);
   // 관련도순(sim)은 과거 기사까지 찾는 용도라 예시도 지난 발행일을 섞는다(기준 시점 이후 표시·과거 기사 확인용). 최신순(date)은 오늘로 둔다
   const dateOf = (n: number) => sort === "sim" ? `${2025 + (n - 1)}-0${n}-15` : today;
-  // 썸네일(#734): 첫 기사는 예시 그림(인라인 SVG), 둘째는 없음(언론사 첫 글자)으로 두 경우를 모두 보인다
   return { company: co, items: [1, 2].map((n) => {
     const url = `https://news.example/${encodeURIComponent(co)}/${n}?q=${encodeURIComponent(s)}&sort=${sort}`;
     const title = `${s} 관련 예시 기사 ${n}`;
     const date = dateOf(n);
     return { id: `news:${mockKey(url)}`, kind: "news" as const, company: co, title, publisher: "예시 언론사", date, publishedAt: `${date}T09:00:00`,
-      summary: "로컬 예시 결과입니다. 실제 네이버 검색이 아닙니다.", url, img: n === 1 ? MOCK_THUMB : null, item: { title, originallink: url } };
+      summary: "로컬 예시 결과입니다. 실제 네이버 검색이 아닙니다.", url, item: { title, originallink: url } };
   }) };
 }
 function mockPin(item: Record<string, unknown>): LiveNewsPin {
