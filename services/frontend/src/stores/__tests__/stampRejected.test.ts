@@ -35,3 +35,30 @@ it("거절된 묶음에 도장 조작이 있으면 안내하고 서버 상태로
   await vi.waitFor(() => expect(opens.length).toBe(2));
   await vi.waitFor(() => expect(cv.stamps).toEqual([]));
 });
+
+it("도장을 함께 지운 전체 지우기가 거절되면 서버 상태로 다시 읽어 도장을 되살린다", async () => {
+  setActivePinia(createPinia());
+  vi.stubGlobal("window", { setTimeout: () => 0 });
+  const opens: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/events") && init?.method === "POST") return json(403, { success: false, error: { code: "K002", message: "x" } });
+    if (/\/canvases\/42$/.test(url)) { opens.push(url); return json(200, { success: true, data: {
+      meta: { id: 42, name: "c", quarter: "2026년 1분기", owner: { id: 9 }, myRole: "edit", updatedAt: "", updatedBy: { id: 9 }, cardCount: 0 },
+      cards: [{ id: "s1", kind: "stamp", stamp: "like", x: 5, y: 6, createdBy: { id: 2, name: "박망" } }], links: [], lastSeq: 0, warnings: [] } }); }
+    return json(200, { success: true, data: [] });
+  }));
+  const cv = useCanvas();
+  cv.user = { id: 1, employeeNo: "1001", name: "이재무", dept: "" };
+  cv.author = "이재무";
+  await cv.openServer("42");
+  await vi.waitFor(() => expect(cv.stamps).toHaveLength(1));
+  cv.serverRole = "edit";
+
+  cv.clear();
+  expect(cv.stamps).toEqual([]);
+  await cv.flush();
+
+  expect(cv.error).toBe("보기 권한만 있습니다.");
+  await vi.waitFor(() => expect(opens.length).toBe(2));
+  await vi.waitFor(() => expect(cv.stamps.map((s) => s.id)).toEqual(["s1"]));
+});

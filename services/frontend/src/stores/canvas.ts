@@ -29,7 +29,7 @@ let tracker: SeqTracker | null = null;
 let connection: RealtimeConnection | null = null;
 const sharesAskedFor = new Set<number>();
 /** 도장에 닿는 이벤트(#245). 생성 컨텍스트 번호(rev) · 활동 로그에서 뺀다. 되돌리기 기록에는 원래 들어가지 않는다(add_stamp는 ADD_TYPES 밖, 이동은 출발점 없음) */
-const stampTouched = new WeakSet<CanvasEvent>();  // 명단에 없어 공유 명단을 다시 읽어 본 사람(캔버스마다 한 번)
+const stampTouched = new WeakSet<CanvasEvent>();
 const serverDocIds = new Set<string>();
 let serverReload = 0;
 // 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
@@ -693,8 +693,8 @@ export const useCanvas = defineStore("canvas", {
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
         const sent = [...result.batch.local, ...result.batch.merged];
         if (dropUndo(sent)) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
-        // 도장은 되돌리기 기록 밖이라 따로 본다: 거절된 묶음에 도장 조작이 있으면 화면의 도장을 서버 상태로 맞춘다(#245)
-        else if (sent.some((e) => stampTouched.has(e))) void this.reloadFromServer();
+        // 도장 · 전체 지우기는 되돌리기 기록 밖이라 따로 본다: 거절되면 화면을 서버 상태로 맞춘다(#245, 전체 지우기는 도장도 지운다)
+        else if (sent.some((e) => stampTouched.has(e) || e.type === "clear_cards")) void this.reloadFromServer();
       } else if (result.status === "retry") {
         this.error = "서버에 연결하지 못했습니다. 연결되면 다시 보냅니다.";
       } else if (result.status === "ok") {
