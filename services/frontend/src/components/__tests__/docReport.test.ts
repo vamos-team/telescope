@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDocToc,
+  docSummary,
+  docViewOnUpdate,
+  initialDocView,
   extraUnitTables,
   isNumericCell,
   isXbrlTableId,
@@ -8,6 +11,7 @@ import {
   parseInline,
   parseReportBlocks,
   splitUnitTitle,
+  summaryVersionLabel,
   tocPreview,
   unitDisplayLabel,
   visionBlock,
@@ -282,5 +286,44 @@ describe("docReport 유틸", () => {
     expect(parseDocCite("doc:ir-skt-1q26#p3")).toEqual({ docId: "ir-skt-1q26", unitId: "p3" });
     expect(parseDocCite("20260318000532:D320000#r1c0")).toBeNull();
     expect(parseDocCite("doc:")).toBeNull();
+  });
+});
+
+describe("문서 카드 요약 먼저 보기(#783)", () => {
+  it("비었거나 제목과 같은 요약은 없는 것으로 본다", () => {
+    expect(docSummary({ title: "분기보고서", summary: "  매출이 늘었다.\n이익이 줄었다. " })).toBe("매출이 늘었다.\n이익이 줄었다.");
+    expect(docSummary({ title: "분기보고서", summary: "" })).toBe("");
+    expect(docSummary({ title: "분기보고서", summary: null })).toBe("");
+    expect(docSummary({ title: "분기보고서", summary: " 분기보고서 " })).toBe("");
+    expect(docSummary(undefined)).toBe("");
+  });
+
+  it("요약이 있으면 요약부터, 없거나 근거 이동으로 열면 원문", () => {
+    expect(initialDocView("요약")).toBe("summary");
+    expect(initialDocView("")).toBe("original");
+    expect(initialDocView("요약", "u3")).toBe("original");
+  });
+
+  it("같은 문서가 나중에 요약과 함께 들어오면 사용자가 고르지 않았을 때만 요약으로 바꾼다", () => {
+    expect(docViewOnUpdate("original", "요약", undefined, false)).toBe("summary");
+    expect(docViewOnUpdate("original", "요약", undefined, true)).toBe("original");
+    expect(docViewOnUpdate("original", "요약", "u2", false)).toBe("original");
+    expect(docViewOnUpdate("summary", "", undefined, false)).toBe("original");
+  });
+
+  it("요약 버전은 프롬프트 판만 보인다", () => {
+    expect(summaryVersionLabel("dart-summary-1:gpt-6.1-terra")).toBe("dart-summary-1");
+    expect(summaryVersionLabel("dart-summary-2")).toBe("dart-summary-2");
+    expect(summaryVersionLabel(null)).toBe("");
+    expect(summaryVersionLabel(undefined)).toBe("");
+  });
+
+  it("줄바꿈으로 나눈 요약 문장은 줄마다 문단이 된다", () => {
+    const blocks = parseReportBlocks([
+      "SK텔레콤의 2026년 1분기 연결 매출은 전년 동기보다 소폭 늘어난 4조 4천억원 수준이다.",
+      "판매수수료가 늘면서 영업이익은 전년 동기 대비 12.9% 줄었고 감가상각비는 감소했다.",
+      "AI 데이터센터 사업은 가동률을 높이며 매출이 전년 동기 대비 38% 성장했다.",
+    ].join("\n"));
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
   });
 });

@@ -2,6 +2,7 @@
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
 import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
 import type { StampKind } from "./stamps";
+import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { resetChartSpecs } from "../local/chartSpec";
@@ -446,7 +447,7 @@ export const useCanvas = defineStore("canvas", {
     timer: 0 as number,
     unit: "eok" as "raw" | "bil" | "eok",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
-    docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
+    docOverlay: null as { docId: string; unitId?: string; view?: DocView } | null,  // IR·공시 문서 보고서 원본 창(#494). view: 카드에서 보던 보기(#783)
     docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494, #524)
     links: [] as Link[],
     stamps: [] as Stamp[],  // 도장(#245). 카드와 따로 둔다
@@ -1327,8 +1328,8 @@ export const useCanvas = defineStore("canvas", {
     openSource(tableId: string | null, match: number[] = [], cardId: string | null = null) {
       this.overlay = { tableId, match, cardId };
     },
-    openDocReport(docId: string | null, unitId?: string) {
-      this.docOverlay = docId ? { docId, unitId } : null;
+    openDocReport(docId: string | null, unitId?: string, view?: DocView) {
+      this.docOverlay = docId ? { docId, unitId, view } : null;
     },
     setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null) {
       this.docHighlight = h;
