@@ -276,7 +276,11 @@ export function sessionCiteOf(r: Pick<Review, "claims"> | null | undefined): (ci
     const ref = parseDocCite(id), d = ref && api.docs.get(ref.docId);
     if (ref) return { cite, label: d ? (docTitle(d).startsWith(d.company) ? docTitle(d) : `${d.company} ${docTitle(d)}`) : null, source: d ? KIND_LABEL[d.kind] : "문서" };
     try { const t = api.tableInfo(id.split("#")[0]); return { cite, label: `${t.company} ${t.title}`, source: "공시" }; }
-    catch { return { cite, label: companyOfRcept(rceptOf(id)), source: "공시" }; }
+    catch {
+      // 회사를 끝내 모르면 보이는 이름은 "공시"로 두고, 툴팁 · 접근 이름은 근거 ID로 구별하며 다른 근거와 합치지 않는다
+      const co = companyOfRcept(rceptOf(id));
+      return co ? { cite, label: co, source: "공시" } : { cite, label: id, source: "공시", solo: true };
+    }
   };
 }
 const MISSING_LABEL: Record<string, string> = {

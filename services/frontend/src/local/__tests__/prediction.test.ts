@@ -9,7 +9,7 @@ import {
   stripCiteBrackets,
   type Session,
 } from "../ai";
-import { shortCiteName } from "../../components/summaryCard";
+import { citeFullName, citeGroups, shortCiteName } from "../../components/summaryCard";
 
 it("근거 ID 대괄호를 정식 스키마와 로컬 목업 양쪽에서 정규화한다", () => {
   expect(stripCiteBrackets("[doc:41]")).toBe("doc:41");
@@ -124,4 +124,8 @@ it("sessionCiteOf는 표가 캐시에 없어도 같은 접수번호의 주장 �
   try { expect(shortCiteName(of("[20990102000002:D999999#r0c0]"))).toBe("SKT 공시"); }
   finally { api.docs.delete("t-dart"); }
   expect(shortCiteName(of("[20990103000003:D999999#r0c0]"))).toBe("공시");
+  // 회사를 모르는 근거끼리는 합치지 않고, 툴팁 이름은 근거 ID로 구별한다
+  const unknown = ["[20990103000003:D999999#r0c0]", "[20990104000004:D999999#r0c0]"].map(of);
+  expect(citeGroups(unknown)).toHaveLength(2);
+  expect(unknown.map(citeFullName)).toEqual(["공시 · 20990103000003:D999999#r0c0", "공시 · 20990104000004:D999999#r0c0"]);
 });

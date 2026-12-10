@@ -6,7 +6,8 @@ import type { Card, Link } from "../stores/canvas";
 import { parseInline, parseReportBlocks } from "./docReport";
 
 /** 근거 ID 하나. cardId는 그 근거가 나온 캔버스 카드(근거 카드로 가는 링크의 대상). */
-export interface SummaryCite { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }
+/** solo: 회사를 몰라 이름만으로는 다른 근거와 구별되지 않는 근거(#743). 출처 태그를 다른 근거와 합치지 않는다 */
+export interface SummaryCite { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null; solo?: boolean }
 /** 실행할 때의 근거 카드 스냅샷. 위치 · 화면 상태를 뺀 종류별 내용과 카드 메모만 담는다. */
 export interface EvidenceCard { id: string; kind: string; [k: string]: unknown }
 /** 요약 카드 안의 차트 하나. 본문 뒤에 순서대로 그린다(#660에서 주장 연결 claimIndexes가 없어짐) */
@@ -210,7 +211,10 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
  */
 export function citeGroups(cites: SummaryCite[]): SummaryCite[][] {
   const groups = new Map<string, SummaryCite[]>();
-  for (const c of new Map(cites.map((c) => [c.cite, c])).values()) groups.set(shortCiteName(c), [...(groups.get(shortCiteName(c)) ?? []), c]);
+  for (const c of new Map(cites.map((c) => [c.cite, c])).values()) {
+    const key = c.solo ? `\0${c.cite}` : shortCiteName(c);  // 회사를 모르는 근거는 따로 둔다
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
   return [...groups.values()].map((g) => {
     const seen = new Map<string, number>();  // 카드마다 몇 번째 근거인지
     return g.map((c) => { const n = seen.get(c.cardId || c.cite) ?? 0; seen.set(c.cardId || c.cite, n + 1); return { c, n }; })
