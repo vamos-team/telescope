@@ -5,7 +5,7 @@ import { displayQuarter } from "../local/period";
 // 분석마다 세션이 하나씩 쌓이고(고치지 않음), 왼쪽 목록에서 지난 세션을 다시 봄. local 모드는 요청한 본인만, 서버 분석 모드는 캔버스 권한자 모두가 봄(#220)
 import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { api, docTitle, isTableMissingError } from "../api";
-import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, normalizeEvaluation, evalSummary, issueReports, MISSED_KIND, topicName, claimPrompt, analysisMd, formatMissingInputs, normalizePredictionResult, sortQuestions,
+import { review as makeReview, questions as makeQuestions, assumptions as makeAssumptions, askContext, evaluate, normalizeEvaluation, evalSummary, issueReports, MISSED_KIND, topicName, claimPrompt, analysisMd, sessionCiteOf, formatMissingInputs, normalizePredictionResult, sortQuestions,
   type Session, type Review, type Question } from "../local/ai";
 import { useCanvas } from "../stores/canvas";
 import { quarterIndex } from "../local/period";
@@ -13,6 +13,9 @@ import { ANALYSIS_SYNC_MODE, EVALUATION_SYNC_MODE, EXTERNAL_AI_ANALYZE_NOTICE, E
 import { evaluationErrorMessage, getAnalysis, predictionErrorMessage, startAnalysis, startEvaluation, startPrediction, waitJob } from "../sync/http";
 import { normalizeReview, quarterOfAsOf } from "../sync/analysisSessions";
 import AnalyzeCriteria from "./AnalyzeCriteria.vue";
+import SummaryCiteChips from "./nodes/SummaryCiteChips.vue";
+import { shortCiteName, type SummaryCite } from "./summaryCard";
+import { format as routeHref } from "../router";
 import NoticeBanner from "./NoticeBanner.vue";
 import AnalysisSkeleton from "./AnalysisSkeleton.vue";
 import {
@@ -95,6 +98,10 @@ function openCite(c: string) {
     quarter: cur.value?.quarter ?? cv.pageQuarter ?? null,
   });
 }
+// 근거 ID는 화면에 그대로 내지 않고 AI 요약 카드와 같은 출처 태그("KT 공시")로 보인다(#743). 누르면 openCite로 근거로 간다
+const citeOf = computed(() => sessionCiteOf(rv.value));
+const citeName = (g: SummaryCite[]) => shortCiteName(g[0]);
+const always = () => true;  // 분석 근거는 App.focusCite가 캔버스 카드 · 미리보기로 찾아가므로 늘 누를 수 있다
 // 세션 = 처음 분석과 그 업데이트 버전들(base로 묶음). 결과는 고치지 않고 버전으로 쌓는다. 목록은 최근에 바뀐 세션이 위
 const lineOf = (s: Session) => s.base ?? s.id;
 const lines = computed(() => { const m = new Map<string, Session[]>();
@@ -461,9 +468,11 @@ const cnt = (v: string) => rv.value?.claims.filter((c) => c.verdict === v).lengt
 const bySource = computed(() => { const m = new Map<string, number[]>();
   for (const c of rv.value?.claims ?? []) { const r = m.get(c.source) ?? [0, 0, 0, 0]; r[0]++; r[c.verdict === "충분" ? 1 : c.verdict === "보통" ? 2 : 3]++; m.set(c.source, r); }
   return [...m]; });
+// 카드 이름: 화면 지적 표와 Markdown 내보내기가 함께 쓴다. 카드 ID는 화면 글자로 내지 않는다(#743)
+const cardName = (id: string) => (cv.cards.some((c) => c.id === id) ? cv.cardTitle(id) : "삭제된 카드");
 const findingsByCard = computed(() => {
   const m = new Map<string, { id: string; title: string; items: Review["findings"] }>();
-  for (const f of rv.value?.findings ?? []) { if (!m.has(f.cardId)) m.set(f.cardId, { id: f.cardId, title: cv.cards.some((c) => c.id === f.cardId) ? cv.cardTitle(f.cardId) : "지운 카드", items: [] }); m.get(f.cardId)!.items.push(f); }
+  for (const f of rv.value?.findings ?? []) { if (!m.has(f.cardId)) m.set(f.cardId, { id: f.cardId, title: cardName(f.cardId), items: [] }); m.get(f.cardId)!.items.push(f); }
   return [...m.values()];
 });
 const needs = computed(() => [...new Set((rv.value?.claims ?? []).filter((c) => c.need && c.verdict !== "충분").map((c) => c.need!))]);
@@ -486,7 +495,7 @@ function download(name: string, text: string) {
 const xmode = ref<"prompt" | "md">("prompt"), copied = ref(false);
 const xtext = computed(() => !rv.value ? "" : xmode.value === "prompt"
   ? claimPrompt(A, rv.value, cv.canvasName, cur.value?.quarter ?? cv.pageQuarter)
-  : cur.value ? analysisMd(A, cur.value, cv.canvasName) : "");
+  : cur.value ? analysisMd(A, cur.value, cv.canvasName, location.href.split("#")[0] + routeHref({ canvasId: cv.canvasId, view: "canvas", homePage: "pages" }), cardName) : "");
 async function copyX() { try { await navigator.clipboard.writeText(xtext.value); copied.value = true; setTimeout(() => (copied.value = false), 1500); } catch { /* 권한 없음 */ } }
 </script>
 
@@ -603,7 +612,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <div class="blk"><div class="lab">근거별 평가</div>
                   <div v-if="c.evidence.length" class="evl">
                     <div v-for="e in c.evidence" :key="e.cite"><span class="el"><b>{{ e.label }}</b><small :class="{ okf: e.ok }">{{ e.fit ?? "" }}</small></span>
-                      <span><span class="tag">{{ e.source }}</span><button class="cite" @click="openCite(e.cite)">{{ e.cite }}</button></span></div></div>
+                      <span><SummaryCiteChips :cites="[citeOf(e.cite)]" :alive="always" :name="citeName" @focus="(x) => openCite(x.cite)" /></span></div></div>
                   <p v-else class="none">캔버스에 이 주장을 받칠 근거가 없어요</p></div>
                 <div v-if="c.need" class="aip"><div class="ai-lab">{{ c.verdict === "부족" ? "부족한 근거" : "보완하면 좋을 근거" }} · AI 판단</div><p>{{ c.need }}</p></div>
               </section>
@@ -612,8 +621,8 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
               <p v-if="!rv.insights.length" class="none">캔버스 근거와 맞는 인사이트가 없어요.</p>
               <section v-for="i in rv.insights" :key="i.id" class="ins">
                 <h3>{{ i.title }}</h3>
-                <div class="blk"><div class="lab">사실 <span class="tag">공시</span><span class="tag">계산</span></div>
-                  <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <button v-if="f.cite" class="cite" @click="openCite(f.cite)">{{ f.cite }}</button></li></ul></div>
+                <div class="blk"><div class="lab">사실 · 공시 · 계산</div>
+                  <ul class="facts"><li v-for="(f, k) in i.facts" :key="k">{{ f.text }} <SummaryCiteChips v-if="f.cite" :cites="[citeOf(f.cite)]" :alive="always" :name="citeName" @focus="(x) => openCite(x.cite)" /></li></ul></div>
                 <div v-if="i.ai" class="aip"><div class="ai-lab">AI 해석</div><p>{{ i.ai }}</p>
                   <div v-if="i.news.length" class="srcs"><template v-for="n in i.news" :key="n"><a v-if="newsOf(n)" :href="newsOf(n)!.url || undefined" target="_blank" rel="noopener">{{ newsOf(n)!.publisher }} · {{ docTitle(newsOf(n)!) }}</a></template></div></div>
               </section>
@@ -646,7 +655,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <div class="tbl"><table><thead><tr><th>항목</th><th>기준 분기</th><th class="n">공시 값 (십억원)</th><th>근거</th></tr></thead>
                   <tbody><tr v-for="a in cur.assume" :key="`${a.tag}-${a.cite}`"><td>{{ a.name }}</td><td>{{ displayQuarter(a.period) }}</td>
                     <td class="n">{{ fmtNum(a.value) }}</td>
-                    <td><button class="cite" @click="openCite(a.cite)">{{ a.cite }}</button></td></tr></tbody></table></div>
+                    <td><SummaryCiteChips :cites="[citeOf(a.cite)]" :alive="always" :name="citeName" @focus="(x) => openCite(x.cite)" /></td></tr></tbody></table></div>
               </template>
 
               <!-- 쟁점별 본문과 cite 링크 -->
@@ -656,7 +665,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                   <h3>{{ sec.heading }}</h3>
                   <p>{{ sec.body }}</p>
                   <div v-if="sec.cite.length" class="blk"><div class="lab">근거</div>
-                    <p><button v-for="c in sec.cite" :key="c" class="cite" @click="openCite(c)">{{ c }}</button></p></div>
+                    <p class="sm-chips"><SummaryCiteChips :cites="sec.cite.map(citeOf)" :alive="always" :name="citeName" @focus="(x) => openCite(x.cite)" /></p></div>
                 </section>
               </template>
 
@@ -668,7 +677,7 @@ async function copyX() { try { await navigator.clipboard.writeText(xtext.value);
                 <div class="qt">{{ q.q }}</div>
                 <div v-if="q.why" class="blk"><div class="lab">애널리스트 관점</div><p>{{ q.why }}</p></div>
                 <div class="blk"><div class="lab">미리 준비할 근거</div>
-                  <p v-if="q.cite.length"><button v-for="c in q.cite" :key="c" class="cite" @click="openCite(c)">{{ c }}</button></p><p v-else class="none">캔버스에 없어요</p></div>
+                  <p v-if="q.cite.length" class="sm-chips"><SummaryCiteChips :cites="q.cite.map(citeOf)" :alive="always" :name="citeName" @focus="(x) => openCite(x.cite)" /></p><p v-else class="none">캔버스에 없어요</p></div>
               </div>
 
               <!-- 미반영 입력 안내 각주 (내부 신호·기술 경고는 기본 화면에서 숨김) -->
