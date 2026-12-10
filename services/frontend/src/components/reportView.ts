@@ -45,7 +45,11 @@ export function opinionMessage(o: ReportOpinion): string | null {
   return null;
 }
 
-export const tabLabel = (run: ReportRunView): string => (run.status === "FAILED" ? `${run.bundleName} · 실패` : run.bundleName);
+/** 탭 · 목록 이름. 끝난 보고서는 결론을 요약한 제목, 만드는 중 · 실패 · 제목 없는 옛 결과는 묶음 이름(첫 메모 첫 줄) */
+export const listLabel = (r: { status: string; bundleName: string; title: string | null | undefined }): string =>
+  r.status === "SUCCEEDED" && r.title?.trim() ? r.title.trim() : r.bundleName;
+export const tabLabel = (run: ReportRunView): string =>
+  run.status === "FAILED" ? `${run.bundleName} · 실패` : listLabel({ ...run, title: run.doc?.title });
 
 /** 설계 5.1 구역 차례. 제목 줄(1번)은 늘 그리므로 넣지 않고, 빈 구역은 뺀다 */
 export function docOrder(doc: ReportDoc): { key: string; title: string }[] {

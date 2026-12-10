@@ -6,7 +6,7 @@ import { DIRECTION_LABEL, OPINION_LABEL, percent } from "./analystView";
 import ReportBlocks from "./ReportBlocks.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
 import type { ReportSession, ReportSessionSummary } from "./report";
-import { appendixLines, cardName, docOrder, evidenceMap, kindLabel, opinionMessage, tabLabel } from "./reportView";
+import { appendixLines, cardName, docOrder, evidenceMap, kindLabel, listLabel, opinionMessage, tabLabel } from "./reportView";
 import { displayQuarter } from "../local/period";
 
 // cardTitle: 캔버스의 카드 이름(스토어 cardTitle). 서버 이름표가 종류 이름뿐일 때 쓴다
@@ -39,7 +39,7 @@ function goTo(blockId: string) {
       <p v-if="!sessions.length" class="none">아직 만든 보고서가 없습니다.</p>
       <button v-for="s in sessions" :key="s.reportId" type="button" class="ai rrow" :aria-current="s.reportId === session?.reportId ? 'true' : undefined"
         @click="emit('open', s.reportId)">
-        <b>{{ s.runs.map((r) => r.bundleName).join(" · ") }}</b>
+        <b>{{ s.runs.map(listLabel).join(" · ") }}</b>
         <small>{{ time(s.createdAt) }}<template v-if="s.runs.some((r) => running(r.status))"> · 만드는 중</template></small>
       </button>
       <p class="own">이 캔버스를 볼 수 있는 사람 모두가 보고서를 봅니다.</p>
@@ -74,7 +74,7 @@ function goTo(blockId: string) {
           <article v-else-if="doc" ref="article" class="doc rdoc">
             <div class="dtop">
               <h1>{{ doc.title }}</h1>
-              <div class="meta"><span class="when">작성 일자 {{ day(session.createdAt) }} · 묶음 {{ doc.bundleName }} · 기준 분기 {{ displayQuarter(doc.quarter) }}</span></div>
+              <div class="meta"><span class="when">작성 일자 {{ day(session.createdAt) }} · 기준 분기 {{ displayQuarter(doc.quarter) }}</span></div>
               <ul v-if="doc.warnings.length" class="rwarn" role="note"><li v-for="(w, i) in doc.warnings" :key="i">{{ w }}</li></ul>
             </div>
 

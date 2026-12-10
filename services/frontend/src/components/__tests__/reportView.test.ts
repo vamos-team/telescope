@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, opinionMessage, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, listLabel, opinionMessage, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import viewSource from "../ReportView.vue?raw";
 import blocksSource from "../ReportBlocks.vue?raw";
@@ -20,6 +20,26 @@ describe("tabs", () => {
     expect(tabLabel(run())).toBe("SKT 영업이익");
     expect(tabLabel(run({ status: "RUNNING" }))).toBe("SKT 영업이익");
     expect(tabLabel(run({ status: "FAILED" }))).toBe("SKT 영업이익 · 실패");
+  });
+
+  it("finished_tab_uses_report_title_not_memo", () => {
+    expect(tabLabel(run({ doc: doc({ title: "SKT 영업이익 41.1% 감소" }) }))).toBe("SKT 영업이익 41.1% 감소");
+    expect(tabLabel(run({ status: "RUNNING", doc: doc({ title: "SKT 영업이익 41.1% 감소" }) }))).toBe("SKT 영업이익");
+  });
+
+  it("finished_tab_with_empty_title_falls_back_to_bundle", () => {
+    expect(tabLabel(run({ doc: doc({ title: "  " }) }))).toBe("SKT 영업이익");
+  });
+
+  it("list_label_uses_title_when_finished", () => {
+    expect(listLabel({ status: "SUCCEEDED", bundleName: "메모", title: "결론 제목" })).toBe("결론 제목");
+    expect(listLabel({ status: "SUCCEEDED", bundleName: "메모", title: null })).toBe("메모");
+    expect(listLabel({ status: "RUNNING", bundleName: "메모", title: "결론 제목" })).toBe("메모");
+  });
+
+  it("header_line_drops_bundle_memo_and_list_uses_listLabel", () => {
+    expect(viewSource).not.toMatch(/묶음 \{\{ doc\.bundleName \}\}/);
+    expect(viewSource).toMatch(/runs\.map\(listLabel\)/);
   });
 });
 
