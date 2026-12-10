@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from collectors import naver_news, news_pages
+from loaders import news
 from parsers import news as parse
 
 SELECTED_SOURCE = "news_selected"
@@ -43,8 +44,21 @@ def pin(item: dict, corp_code: str, query: str = "", *, raw_dir: Path, fetch_pag
     if parse.publisher_for_url(url) is None:
         raise ValueError("목록 언론사 기사가 아닙니다")
     rel = f"{SELECTED_SOURCE}/{key}.json"
+    path = Path(raw_dir) / rel
     record = {"source": SELECTED_SOURCE, "corp_code": corp_code, "query": query, "item": item,
               "collected_at": (now or datetime.now(timezone.utc)).isoformat(), "file": rel}
-    news_pages._write(Path(raw_dir) / rel, json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8"))
     page = news_pages.fetch_page(url, raw_dir, fetch=page_fetch, allowed=allowed) if fetch_page else "skipped"
-    return {"articleId": key, "selectedFile": rel, "page": page}
+    when = _fixed_time(path) or news.item_published_at(raw_dir, parse.selected_item(record, rel))
+    if when:
+        record["published_at"] = when.isoformat()
+    news_pages._write(path, json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8"))
+    return {"articleId": key, "selectedFile": rel, "page": page,
+            "publishedDate": when.astimezone(parse.KST).date().isoformat() if when else None}
+
+
+def _fixed_time(path: Path) -> datetime | None:
+    try:
+        old = json.loads(path.read_text(encoding="utf-8")).get("published_at")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return parse.parse_time(old) if isinstance(old, str) else None

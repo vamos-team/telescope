@@ -6,7 +6,7 @@ from pathlib import Path
 
 import duckdb
 
-from collectors import news_pages
+from collectors import news_live, news_pages
 from loaders import market, news
 from parsers import news as N
 
@@ -131,6 +131,60 @@ class NewsLoadTest(unittest.TestCase):
             news.load_into(con, root)
             news.load_into(con, root)
             self.assertEqual(con.execute("SELECT count(*) FROM news.article").fetchone()[0], 3)
+
+
+PICK = {"title": "SKT 유심 정보 유출", "originallink": "https://www.etnews.com/2025063001", "link": "https://n.news.naver.com/9",
+        "description": "SKT 해킹", "pubDate": "Mon, 30 Jun 2025 23:30:00 +0900"}
+LATE_PAGE = ("<html><head><meta property=\"article:published_time\" content=\"2025-07-01T09:00:00+09:00\"></head>"
+             "<body><article><p>SKT 유심 정보가 유출됐다.</p></article></body></html>").encode()
+
+
+def _down(url):
+    raise OSError("down")
+
+
+def _page_ok(url):
+    return 200, url, "text/html; charset=utf-8", LATE_PAGE
+
+
+class SelectedNewsTest(unittest.TestCase):
+    def test_date_fixed_at_pick_survives_later_page(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            got = news_live.pin(PICK, "00159023", "SK텔레콤", raw_dir=root, page_fetch=_down, allowed=lambda u: True)
+            self.assertEqual((got["page"], got["publishedDate"]), ("failed", "2025-06-30"))
+            news_pages.fetch_page(PICK["originallink"], root, fetch=_page_ok, allowed=lambda u: True)
+            before, _ = news.selected_articles(root, [got["articleId"]], date(2025, 6, 30))
+            con = duckdb.connect()
+            news.load_into(con, root)
+            after = con.execute("SELECT CAST(published_date AS VARCHAR), body_text FROM news.article").fetchall()
+            self.assertEqual(before[0]["published_date"], "2025-06-30")
+            self.assertEqual(after, [("2025-06-30", "SKT 유심 정보가 유출됐다.")])
+            self.assertEqual(before[0]["body_text"], after[0][1])
+
+    def test_pick_with_page_uses_page_time_like_load(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            got = news_live.pin(PICK, "00159023", raw_dir=root, page_fetch=_page_ok, allowed=lambda u: True)
+            self.assertEqual(got["publishedDate"], "2025-07-01")
+            again = news_live.pin(PICK, "00159023", raw_dir=root, fetch_page=False)
+            self.assertEqual(again["publishedDate"], "2025-07-01")
+            con = duckdb.connect()
+            news.load_into(con, root)
+            self.assertEqual(con.execute("SELECT CAST(published_date AS VARCHAR) FROM news.article").fetchone(), ("2025-07-01",))
+
+    def test_lookup_filters_by_as_of_and_rejects_unknown_ids(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            aid = news_live.pin(PICK, "00159023", raw_dir=root, fetch_page=False)["articleId"]
+            found, missing = news.selected_articles(root, [aid, "0123456789abcdef", "../../etc/passwd"], date(2025, 6, 29))
+            self.assertEqual((found, missing), ([], [aid, "0123456789abcdef", "../../etc/passwd"]))
+            found, missing = news.selected_articles(root, [aid, aid], date(2025, 6, 30))
+            self.assertEqual(missing, [])
+            self.assertEqual(found, [{"article_id": aid, "title": "SKT 유심 정보 유출", "publisher": "전자신문",
+                                      "published_date": "2025-06-30", "url": PICK["originallink"],
+                                      "description": "SKT 해킹", "body_text": None, "corp_codes": ["00159023"],
+                                      "cite": f"[news:{aid}]", "requested_ids": [aid]}])
 
 
 class MarketLoadTest(unittest.TestCase):
