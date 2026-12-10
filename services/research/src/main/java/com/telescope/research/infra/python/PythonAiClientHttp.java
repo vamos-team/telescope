@@ -46,11 +46,11 @@ public class PythonAiClientHttp implements PythonAiClient {
         this.ingestStatusClient = ingestStatusClient;
     }
 
-    /** 분석·예측·카드 구성·평가·정리·애널리스트 의견은 에이전트, 자료 준비·적재는 ingest가 맡는다. */
+    /** 분석·예측·카드 구성·평가·정리·애널리스트 의견·보고서는 에이전트, 자료 준비·적재는 ingest가 맡는다. */
     private static boolean isAgent(JobType jobType) {
         return jobType == JobType.ANALYSIS || jobType == JobType.PREDICTION || jobType == JobType.CARD_PLAN
                 || jobType == JobType.EVALUATION || jobType == JobType.SUMMARY || jobType == JobType.ANALYST_VIEW
-                || jobType == JobType.ANALYST_INSIGHT;
+                || jobType == JobType.ANALYST_INSIGHT || jobType == JobType.REPORT;
     }
 
     /** 자료 준비 작업을 시작한다. */
@@ -93,6 +93,12 @@ public class PythonAiClientHttp implements PythonAiClient {
     @Override
     public JobStartResponse startAnalystView(AnalystViewRequest request) {
         return start(agentStartClient, "analyst-view", request);
+    }
+
+    /** 보고서 생성 작업을 시작한다(#830). 에이전트가 맡는다. */
+    @Override
+    public JobStartResponse startReport(ReportRequest request) {
+        return start(agentStartClient, "report", request);
     }
 
     /** 둘러보기 연간 애널리스트 Agent 작업을 시작한다(#669). 에이전트가 맡는다. */
