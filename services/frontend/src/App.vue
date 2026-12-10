@@ -655,7 +655,7 @@ function onDockBeforeEnter(el: Element) { dockShown.value = (el as HTMLElement).
 // 높이는 세로 툴바를 위쪽 도구와 이 층 사이 띠의 가운데에 두는 데 쓴다. 층이 떠 있을 때만 재고, 층 · 캔버스 크기가 바뀔 때 다시 잰다
 const promptLayer = useTemplateRef<HTMLElement>("promptLayer");
 const flowWrap = useTemplateRef<HTMLElement>("flowWrap");
-const stellaBox = reactive({ h: 0, left: 0, right: 0 });
+const stellaBox = reactive({ h: 0, left: 0, right: 0, sayMax: 0 });
 function measureStella() {
   const layer = promptLayer.value, wrap = flowWrap.value;
   if (!layer || !wrap) return;
@@ -663,6 +663,13 @@ function measureStella() {
   stellaBox.h = layer.offsetHeight;  // offsetHeight: 들어오는 애니메이션(transform)에 흔들리지 않음
   stellaBox.left = Math.round(r.left);
   stellaBox.right = Math.round(document.documentElement.clientWidth - r.right);
+  // 말풍선이 길어도 세로 툴바가 띠에 다 들어가게, 띠에서 툴바 · 말풍선 밖 층 높이를 뺀 만큼만 말풍선을 키운다(넘치면 말풍선 안에서 스크롤).
+  // 띠 위 여백 · 툴바 높이는 세로 툴바가 그려져 있을 때 읽는다. 말풍선 밖 높이는 말풍선 최대 높이와 무관해 다시 재도 값이 흔들리지 않는다
+  const panel = wrap.querySelector<HTMLElement>(".dock-slot.side"), bar = panel?.querySelector<HTMLElement>(".dockbar");
+  if (!panel || !bar) return;
+  const say = layer.querySelector<HTMLElement>(".stella-say")?.offsetHeight ?? 0;
+  const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-3")) || 12;
+  stellaBox.sayMax = Math.max(0, Math.floor(wrap.clientHeight - parseFloat(getComputedStyle(panel).marginTop) - gap - bar.offsetHeight - (stellaBox.h - say)));
 }
 let stellaRO: ResizeObserver | null = null;
 watch(promptLayer, (el) => {
@@ -675,6 +682,7 @@ watch(promptLayer, (el) => {
   stellaRO.observe(flowWrap.value);  // 사이드바 열기 · 닫기 · 폭 조정 · 창 크기 변경은 캔버스 크기를 바꾼다
 }, { flush: "post" });
 onUnmounted(() => stellaRO?.disconnect());
+watch(dockShown, () => nextTick(measureStella));  // 세로 툴바가 막 그려졌을 때 툴바 높이를 읽어 말풍선 최대 높이를 정한다
 const promptText = ref("");
 const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
@@ -840,9 +848,11 @@ function applyRecommend(force = false) {
 }
 // stella 아이콘 · / : 입력창을 화면 아래에 연다
 function openPrompt() {
-  if (cv.readOnly || !PROMPT_ENABLED || promptBusy.value) return;
+  if (cv.readOnly || !PROMPT_ENABLED) return;
   view.value = "canvas";
   if (promptOpen.value) { promptBar.value?.focusBox(); return; }
+  // 진행 중에 닫았으면(세로 툴바의 [요약] 등) 진행 상태 · 취소 버튼 그대로 다시 연다. 문장 · 결과는 건드리지 않는다
+  if (promptBusy.value) { promptOpen.value = true; return; }
   promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   applyRecommend(true);
   promptOpen.value = true;
@@ -928,7 +938,8 @@ function pressDock(t: DockTool) {
   if (t === "memo") { if (cv.canEdit) addMemo(pointer ?? undefined); return; }
   if (t === "stamp") { if (cv.canEdit) { stampAim.value = null; stampMenu.value = !stampMenu.value; } return; }
   // stella 입력창이 열려 있으면(#738 세로 툴바) Agent 말풍선이 가려진다. 말풍선에 말할 일(이유 · 실행 · 묻기)은 입력창을 닫고 한다
-  if (promptOpen.value && (t === "summary" || t === "analyst" || (t === "compare" && !canCompare.value))) closePrompt(false);
+  // 닫으면 포커스는 하단 바가 다시 그려진 뒤 스텔라 버튼으로 돌아간다(누른 세로 툴바 버튼이 사라지므로)
+  if (promptOpen.value && (t === "summary" || t === "analyst" || (t === "compare" && !canCompare.value))) closePrompt();
   if (t === "compare") { if (canCompare.value) makeTable(); else showAgentResult(dockTip("compare", COMPARE_REASON)); return; }
   if (t === "summary" || t === "analyst") {
     const reason = agentActions.value[t];
@@ -1862,7 +1873,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
       <!-- AI 입력창 층: 화면 아래에 캔버스 바탕색 그라데이션을 깔고 입력창을 띄운다(#553). 화면 고정 층이되 가로 범위는 캔버스 영역에 맞춰(stellaBox)
            사이드바가 열리고 닫혀도 입력창 · 말풍선이 캔버스 가운데에 온다(#738) -->
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">
-        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" ref="promptLayer" class="prompt-layer" :style="{ left: stellaBox.left + 'px', right: stellaBox.right + 'px' }">
+        <div v-if="promptOpen && !cv.readOnly && view === 'canvas'" ref="promptLayer" class="prompt-layer" :style="{ left: stellaBox.left + 'px', right: stellaBox.right + 'px', '--say-max': stellaBox.sayMax ? stellaBox.sayMax + 'px' : undefined }">
           <div class="prompt-scrim" aria-hidden="true" />
           <!-- 위에서부터: 고른 카드 목록 → stella 말풍선(화면 가로 가운데) → [stella · 입력창 · 닫기]. 서로 겹치지 않게 한 줄씩 쌓는다 -->
           <SelectionChips v-if="showPicked" :items="pickedItems" @unpick="unpick" />

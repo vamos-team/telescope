@@ -403,10 +403,10 @@
  * 가로: 위 자동 배치 · 지우기 묶음의 왼쪽 선에 맞춘다. 왼쪽 사이드바를 닫으면 그 묶음처럼 열기 버튼 안쪽으로 따라간다 */
 .flow-wrap .vue-flow__panel.dock-slot.side {
   top: 0;
-  bottom: 0;
+  bottom: calc(var(--stella-h, 0px) + var(--space-3));  /* 띠 아래 끝은 margin이 아니라 bottom으로: 말풍선 높이가 바뀔 때 margin(var)만 바뀌면 Chrome이 다시 배치하지 않는다 */
   max-width: none;
   justify-content: center;
-  margin: calc(var(--space-3) + var(--btn-h-md) + var(--space-3)) 0 calc(var(--stella-h, 0px) + var(--space-3)) calc(var(--space-5) + var(--btn-h-md) + var(--space-2));
+  margin: calc(var(--space-3) + var(--btn-h-md) + var(--space-3)) 0 0 calc(var(--space-5) + var(--btn-h-md) + var(--space-2));
 }
 
 .flow-wrap:has(.float.fl.open) .vue-flow__panel.dock-slot.side {
@@ -415,6 +415,16 @@
 
 .dock-slot.side::before {
   display: none;  /* 바닥 그라데이션은 하단 가로 바 전용 */
+}
+
+/* 세로 패널은 띠 높이만큼 늘어나 툴바 위아래가 비어 있다. 빈 곳은 캔버스(상자 고르기 · 끌기)로 통과시키고 툴바(메뉴 포함)만 입력을 받는다.
+ * Vue Flow Panel이 인라인으로 pointer-events: all을 넣어 !important로 덮는다 */
+.flow-wrap .vue-flow__panel.dock-slot.side {
+  pointer-events: none !important;
+}
+
+.dock-slot.side .dock-row {
+  pointer-events: auto;
 }
 
 .dock-row.side .dockbar {
@@ -569,6 +579,11 @@
   box-shadow: var(--shadow-sm);
   text-align: center;
   pointer-events: auto;
+}
+
+/* 세로 툴바가 떠 있을 때(#738) 말풍선은 툴바가 위아래 띠에 다 들어갈 만큼만 자란다(App이 --say-max를 잼). 짧은 말에는 영향 없음 */
+.prompt-layer .stella-say {
+  max-height: min(40vh, var(--say-max, 40vh));
 }
 
 .stella-say p {

@@ -74,24 +74,34 @@ describe("세로 툴바 (#738)", () => {
   });
 
   it("세로 툴바에서 Agent 말풍선에 말할 도구를 누르면 입력창을 닫아 말풍선이 보이게 하고, 자리를 옮기면 도장 메뉴를 닫는다", () => {
-    expect(appSource).toContain(`if (promptOpen.value && (t === "summary" || t === "analyst" || (t === "compare" && !canCompare.value))) closePrompt(false);`);
+    // 포커스는 하단 바가 다시 그려진 뒤 스텔라 버튼으로(closePrompt 기본값), 진행 중에 닫았으면 다시 열어 취소 버튼을 되찾는다
+    expect(appSource).toContain(`if (promptOpen.value && (t === "summary" || t === "analyst" || (t === "compare" && !canCompare.value))) closePrompt();`);
+    expect(appSource).toContain("if (promptBusy.value) { promptOpen.value = true; return; }");
     expect(appSource).toContain("watch(dockMode, () => { stampMenu.value = false; });");
   });
 
   it("세로 띠: 위쪽 도구 아래 ~ stella 층 위 가운데, 위 자동 배치 묶음 선에 맞추고(사이드바를 닫으면 따라감) 툴팁 · 도장 메뉴는 캔버스 쪽으로", () => {
     const ws = css("workspace.css");
-    expect(ws).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{[^}]*justify-content: center;\s*margin: calc\(var\(--space-3\) \+ var\(--btn-h-md\) \+ var\(--space-3\)\) 0 calc\(var\(--stella-h, 0px\) \+ var\(--space-3\)\) calc\(var\(--space-5\) \+ var\(--btn-h-md\) \+ var\(--space-2\)\);/);
+    expect(ws).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{[^}]*bottom: calc\(var\(--stella-h, 0px\) \+ var\(--space-3\)\);[^}]*justify-content: center;\s*margin: calc\(var\(--space-3\) \+ var\(--btn-h-md\) \+ var\(--space-3\)\) 0 0 calc\(var\(--space-5\) \+ var\(--btn-h-md\) \+ var\(--space-2\)\);/);
     expect(ws).toMatch(/\.flow-wrap:has\(\.float\.fl\.open\) \.vue-flow__panel\.dock-slot\.side \{\s*margin-left: calc\(var\(--btn-h-md\) \+ var\(--space-2\)\);/);
     expect(ws).toMatch(/\.dock-slot\.side \.stamp-menu \{\s*top: 50%;\s*bottom: auto;\s*left: calc\(100% \+ var\(--space-2-5\)\);/);
     expect(appSource).toContain(`'--stella-h': dockSide ? stellaBox.h + 'px' : undefined`);
   });
 
   it("stella 층은 가로 범위를 캔버스 영역에 맞춰 사이드바가 열리고 닫혀도 캔버스 가운데에 온다", () => {
-    expect(appSource).toContain(`ref="promptLayer" class="prompt-layer" :style="{ left: stellaBox.left + 'px', right: stellaBox.right + 'px' }"`);
+    expect(appSource).toContain(`ref="promptLayer" class="prompt-layer" :style="{ left: stellaBox.left + 'px', right: stellaBox.right + 'px', '--say-max': stellaBox.sayMax ? stellaBox.sayMax + 'px' : undefined }"`);
     expect(appSource).toContain("stellaRO.observe(flowWrap.value);");
     expect(appSource).toContain('<div ref="flowWrap" class="flow-wrap"');
     // 컴포넌트 안 화면 기준 폭보다 앞서야 좁은 캔버스에서 입력창이 칸 밖(자료 검색 위)으로 넘치지 않는다
     expect(css("workspace.css")).toMatch(/\.prompt-layer \.prompt-row > \.cpbar-wrap \{\s*width: auto;/);
+  });
+
+  it("세로 패널의 빈 곳은 캔버스로 통과시키고, 긴 말풍선은 세로 툴바가 띠에 다 들어갈 만큼만 자란다", () => {
+    const w = css("workspace.css");
+    expect(w).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{\s*pointer-events: none !important;/);
+    expect(w).toMatch(/\.dock-slot\.side \.dock-row \{\s*pointer-events: auto;/);
+    expect(w).toMatch(/\.prompt-layer \.stella-say \{\s*max-height: min\(40vh, var\(--say-max, 40vh\)\);/);
+    expect(appSource).toContain("watch(dockShown, () => nextTick(measureStella));");
   });
 
   it("빈 캔버스 안내는 Vue Flow 안에서 도구 패널(z 5) 아래에 깔린다", () => {
