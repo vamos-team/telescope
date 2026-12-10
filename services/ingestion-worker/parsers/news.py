@@ -201,7 +201,7 @@ def selected_item(record: dict, rel: str) -> dict:
         "link_raw": it.get("link") or "", "pub_raw": when,
         "title": clean(it.get("title")), "description": clean(desc), "url": url,
         "naver_link": it.get("link") or "", "google_link": "", "source_name": "", "source_url": "",
-        "published_at": parse_time(when),
+        "published_at": parse_time(when), "fixed_at": parse_time(record.get("published_at")),
     }
 
 
