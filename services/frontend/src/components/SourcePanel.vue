@@ -93,15 +93,6 @@ const updateActiveSec = () => {
   if (current) activeSec.value = current.dataset.sec!;
 };
 watch([() => props.open, tab, sq, browseCo, browsePeriod], () => { void nextTick(updateActiveSec); }, { immediate: true });
-// 연간|분기 플로팅: 아래로 내리면 숨고 위로 올리면 다시 뜬다. 목차로 이동한 때는 섹션 머리의 `표 보기`를 가리지 않게 숨긴다
-const periodHidden = ref(false);
-let lastTop = 0;
-function onStageScroll() {
-  const top = stageEl.value?.scrollTop ?? 0;
-  periodHidden.value = top > 24 && (jumped || (top === lastTop ? periodHidden.value : top > lastTop));
-  lastTop = top;
-  updateActiveSec();
-}
 // 공시·뉴스 탭 상태 (docs에는 쓰지 않고 캔버스에 올릴 때 pkDoc으로 등록)
 const browseDocs = ref<Doc[]>([]);
 const browseSt = ref<"" | "loading" | "error">("");
@@ -148,7 +139,7 @@ function jumpSection(value: string) {
   section.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
 // 탭을 바꾸거나 패널을 다시 열면 맨 위에서 시작한다(다시 열면 스크롤 요소가 새로 만들어짐)
-watch([tab, () => props.open], () => { unpin(); periodHidden.value = false; lastTop = 0; if (stageEl.value) stageEl.value.scrollTop = 0; });
+watch([tab, () => props.open], () => { unpin(); if (stageEl.value) stageEl.value.scrollTop = 0; });
 // 재무제표: 공시 표 검색(통합 검색 재무제표와 같은 API)으로 회사마다 재무상태표 · 손익계산서 · 현금흐름표를 찾고,
 // 통합 검색과 같은 방식(회사 + 표 이름 + 기준 한 줄 + 분기별 토글)으로 묶는다
 const STATEMENT_QUERIES = [["재무상태표", "자산총계"], ["손익계산서", "영업이익"], ["현금흐름표", "영업활동현금흐름"]] as const;
@@ -419,10 +410,17 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
       </div>
       <button v-if="!sq" ref="tocBtn" type="button" class="sph-mid toc-btn" :aria-expanded="tocOpen" :aria-label="`자료 목차 (지금: ${headerMid})`" @click="toggleToc">{{ headerMid }}</button>
       <b v-else class="sph-mid" aria-live="polite">검색 결과</b>
-      <div class="sph-right">
-        <PeriodPicker v-if="!sq && tab === 'browse'" class="source-filter" :model-value="browseCo" :label="browseCo"
+      <!-- 열기 버튼(App의 .float.fr)이 있던 자리. 탭 · 검색 결과와 상관없이 늘 같은 자리에 둔다(#855) -->
+      <button type="button" class="sph-close" data-tip="사이드바 닫기" aria-label="오른쪽 사이드바 닫기" @click="emit('close')">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9" /></svg></button>
+      <div v-if="!sq" class="sph-right">
+        <div v-if="tab === 'browse'" class="seg browse-period" role="group" aria-label="기간 선택">
+          <button type="button" :aria-pressed="browsePeriod === 'y'" @click="browsePeriod = 'y'">연간</button>
+          <button type="button" :aria-pressed="browsePeriod === 'q'" @click="browsePeriod = 'q'">분기</button>
+        </div>
+        <PeriodPicker v-if="tab === 'browse'" class="source-filter" :model-value="browseCo" :label="browseCo"
           :options="coOptions" aria-label="회사 선택" @update:model-value="(v) => browseCo = v as Peer" />
-        <PeriodPicker v-if="!sq && tab === 'docs'" class="source-filter" :model-value="selectedQuarter"
+        <PeriodPicker v-else class="source-filter" :model-value="selectedQuarter"
           :label="quarterOptions.find((q) => q.value === selectedQuarter)?.label ?? '전체'"
           :options="quarterOptions" aria-label="공시·뉴스 분기 선택" @update:model-value="(v) => selectedQuarter = v" />
       </div>
@@ -437,13 +435,7 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
       </ul>
     </nav>
 
-    <main ref="stageEl" class="stage" @scroll="onStageScroll" @wheel.passive="unpin" @pointerdown="unpin" @keydown="unpin">
-      <div v-if="!sq && tab === 'browse'" class="sfloat" :class="{ off: periodHidden }">
-        <div class="seg browse-period" role="group" aria-label="기간 선택">
-          <button type="button" :aria-pressed="browsePeriod === 'y'" @click="browsePeriod = 'y'">연간</button>
-          <button type="button" :aria-pressed="browsePeriod === 'q'" @click="browsePeriod = 'q'">분기</button>
-        </div>
-      </div>
+    <main ref="stageEl" class="stage" @scroll="updateActiveSec" @wheel.passive="unpin" @pointerdown="unpin" @keydown="unpin">
       <div class="inner dz">
         <!-- 통합 검색 결과 -->
         <template v-if="sq">
