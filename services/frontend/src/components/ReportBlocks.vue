@@ -8,7 +8,7 @@ import type { CalcFilled, ChartFilled, QuoteFilled, ReportBlock, TableFilled } f
 import { OP_LABEL, calcText, cardName, cellText, groupBlocks, quoteSource, segments } from "./reportView";
 
 // cardTitle: 캔버스 카드 이름(스토어 cardTitle). 인용 출처의 문서 제목이 내부 id일 때 쓴다
-const props = defineProps<{ blocks: ReportBlock[]; evidence: Map<string, number>; cardTitle?: (cardId: string) => string }>();
+const props = defineProps<{ blocks: ReportBlock[]; evidence: Map<string, number>; cardTitle?: (cardId: string) => string; sources?: Map<string, string> }>();
 const emit = defineEmits<{ ref: [blockId: string]; card: [cardId: string] }>();
 
 const table = (b: ReportBlock) => b.filled as unknown as TableFilled;
@@ -25,13 +25,16 @@ const evidenceSpan = (bs: ReportBlock[]) => {
   return ns.length > 1 ? `${ns[0]}–${ns[ns.length - 1]}` : `${ns[0] ?? ""}`;
 };
 const inputCount = (bs: ReportBlock[]) => bs.reduce((n, b) => n + calc(b).inputs.length, 0);
+const sourceOf = (id: string) => props.sources?.get(id) ?? "";
+const groupSource = (bs: ReportBlock[]) => [...new Set(bs.map((b) => sourceOf(b.id)).filter(Boolean))].join(" · ");
 </script>
 
 <template>
   <template v-for="(g, gi) in groups" :key="g.kind === 'one' ? g.block.id : `calc-${gi}`">
     <figure v-if="g.kind === 'calc'" class="rblock rcalcs" data-type="calc" :data-block="g.blocks[0].id">
       <figcaption>
-        <span class="rno">근거 {{ evidenceSpan(g.blocks) }}</span>
+        <span v-if="sources" class="rno">{{ groupSource(g.blocks) }}</span>
+        <span v-else class="rno">근거 {{ evidenceSpan(g.blocks) }}</span>
         <span class="rcap">계산</span>
       </figcaption>
       <div class="tbl">
@@ -45,7 +48,7 @@ const inputCount = (bs: ReportBlock[]) => bs.reduce((n, b) => n + calc(b).inputs
           </tbody>
         </table>
       </div>
-      <details class="rinputs">
+      <details class="rinputs" :open="!!sources">
         <summary>계산에 쓴 값 {{ inputCount(g.blocks) }}개</summary>
         <ul>
           <template v-for="c in g.blocks" :key="c.id">
@@ -58,7 +61,8 @@ const inputCount = (bs: ReportBlock[]) => bs.reduce((n, b) => n + calc(b).inputs
     <template v-else>
       <p v-if="g.block.type === 'text'" class="rtext">
         <template v-for="(sg, i) in segments(g.block.text ?? '', evidence)" :key="i">
-          <button v-if="sg.t === 'ref'" type="button" class="rref" @click="emit('ref', sg.blockId)">{{ sg.label }}</button>
+          <span v-if="sg.t === 'ref' && sources" class="rref">{{ sourceOf(sg.blockId) || sg.label }}</span>
+          <button v-else-if="sg.t === 'ref'" type="button" class="rref" @click="emit('ref', sg.blockId)">{{ sg.label }}</button>
           <template v-else>{{ sg.text }}</template>
         </template>
       </p>
@@ -67,9 +71,9 @@ const inputCount = (bs: ReportBlock[]) => bs.reduce((n, b) => n + calc(b).inputs
 
       <figure v-else class="rblock" :data-block="g.block.id" :data-type="g.block.type">
         <figcaption>
-          <span class="rno">근거 {{ g.block.evidenceNo }}</span>
+          <span class="rno">{{ sources ? sourceOf(g.block.id) : `근거 ${g.block.evidenceNo}` }}</span>
           <span class="rcap">{{ g.block.caption }}</span>
-          <button v-if="g.block.cardId" type="button" class="rcard" @click="emit('card', g.block.cardId)">카드 보기</button>
+          <button v-if="g.block.cardId && !sources" type="button" class="rcard" @click="emit('card', g.block.cardId)">카드 보기</button>
         </figcaption>
 
         <div v-if="g.block.type === 'table'" class="tbl">
