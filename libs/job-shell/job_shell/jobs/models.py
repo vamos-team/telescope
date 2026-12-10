@@ -23,6 +23,8 @@ class JobType(StrEnum):
     ANALYST_VIEW = "analyst-view"
     # 둘러보기 연간 애널리스트 Agent(#669·#670). 고른 카드 없이 서버가 정한 문서로 회사·연도 결과를 만든다
     ANALYST_INSIGHT = "analyst-insight"
+    # 보고서 생성(#830, docs/ai/agent-report.md). 메모와 이어진 카드 묶음 하나로 보고서 한 편을 만든다(ai-contract 2.21)
+    REPORT = "report"
     DATA_SYNC = "data-sync"
 
 
