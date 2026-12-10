@@ -2787,19 +2787,6 @@ svg.dchart.av-chart {
   color: var(--text-strong);
 }
 
-.bar button.presence[data-following="true"] {
-  background: var(--brand-primary-weak);
-  border-color: color-mix(in srgb, var(--brand-primary) 45%, var(--border-default));
-  color: var(--brand-primary-text);
-}
-
-.bar button.presence .pdot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  flex: none;
-}
-
 .bar button.presence .pchev {
   width: 12px;
   height: 12px;

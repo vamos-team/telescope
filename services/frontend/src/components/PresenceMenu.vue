@@ -13,7 +13,6 @@ const pos = ref({ top: 56, right: 20 });
 
 const collaborators = computed(() => cv.onlineCollaborators);
 const othersCount = computed(() => collaborators.value.filter((c) => !c.isMe).length);
-const following = computed(() => cv.followingUser);
 
 function updatePos() {
   const r = btn.value?.getBoundingClientRect();
@@ -80,19 +79,13 @@ onUnmounted(() => {
     ref="btn"
     type="button"
     class="presence"
-    :data-following="!!following"
     :aria-expanded="open"
     aria-haspopup="menu"
     :title="collaborators.map((c) => c.name).join(', ')"
     @click="toggle"
   >
-    <template v-if="following">
-      <i class="pdot" :style="{ background: following.color }" aria-hidden="true" />
-      <span>{{ following.name }} 따라가는 중</span>
-    </template>
-    <template v-else>
-      <span>접속 {{ collaborators.length }}명</span>
-    </template>
+    <!-- 따라가는 중이어도 접속자 수만 보인다. 누구를 따라가는지는 화면 가운데 따라가기 칩이 알린다(#737) -->
+    <span>접속 {{ collaborators.length }}명</span>
     <svg class="pchev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>
   </button>
 
