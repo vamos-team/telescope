@@ -2,8 +2,11 @@
 import { describe, expect, it } from "vitest";
 import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteSource, referenceList, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
-import viewSource from "../ReportView.vue?raw";
+import docSource from "../ReportDoc.vue?raw";
+import screenSource from "../ReportView.vue?raw";
 import blocksSource from "../ReportBlocks.vue?raw";
+
+const viewSource = `${screenSource}\n${docSource}`;
 
 const doc = (over: Partial<ReportDoc> = {}): ReportDoc => ({
   title: "제목", lead: "요약", bundleName: "묶음", quarter: "2026년 1분기", asOfDate: "2026-03-31",

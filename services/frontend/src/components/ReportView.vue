@@ -1,16 +1,15 @@
 <script setup lang="ts">
 // 보고서 화면(#832, docs/ai/agent-report.md 5장 · 9장). 생성 한 번이 왼쪽 목록 한 줄이고, 묶음마다 탭 하나다.
 // 진행 중 탭은 스켈레톤, 실패 탭은 작업의 실패 문구를 보인다. 본문 차례는 설계 5.1이다.
-import { computed, ref, watch } from "vue";
-import { DIRECTION_LABEL, OPINION_LABEL, priceText } from "./analystView";
-import ReportBlocks from "./ReportBlocks.vue";
+import { computed, nextTick, ref, watch } from "vue";
+import ReportDoc from "./ReportDoc.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
-import type { ReportOpinion, ReportSession, ReportSessionSummary } from "./report";
-import { cardName, docOrder, evidenceMap, kindLabel, listLabel, opinionBars, opinionMessage, referenceList, tabLabel, DIRECTION_ORDER, OPINION_ORDER } from "./reportView";
-import { displayQuarter } from "../local/period";
+import type { ReportRunView, ReportSession, ReportSessionSummary } from "./report";
+import { pdfFileName, savePdf } from "./reportPdf";
+import { listLabel, tabLabel } from "./reportView";
 
 // cardTitle: 캔버스의 카드 이름(스토어 cardTitle). 서버 이름표가 종류 이름뿐일 때 쓴다
-const props = defineProps<{ session: ReportSession | null; sessions: ReportSessionSummary[]; loading?: boolean; error?: string; cardTitle?: (cardId: string) => string }>();
+const props = defineProps<{ session: ReportSession | null; sessions: ReportSessionSummary[]; loading?: boolean; error?: string; cardTitle?: (cardId: string) => string; canvasName?: string }>();
 const emit = defineEmits<{ open: [reportId: string]; card: [cardId: string] }>();
 
 const tab = ref(0);
@@ -18,21 +17,44 @@ const listOpen = ref(true);  // 목록 접기(좁은 화면에서는 본문 위�
 watch(() => props.session?.reportId, () => { tab.value = 0; });
 const run = computed(() => props.session?.runs[tab.value] ?? null);
 const doc = computed(() => run.value?.doc ?? null);
-const evidence = computed(() => (doc.value ? evidenceMap(doc.value) : new Map<string, number>()));
-const parts = computed(() => (doc.value ? docOrder(doc.value) : []));
-const article = ref<HTMLElement | null>(null);
+const doneRuns = computed(() => (props.session?.runs ?? []).filter((r) => r.status === "SUCCEEDED" && r.doc));
 
-const day = (iso: string | undefined) => (iso ? iso.slice(0, 10) : "");
 const time = (iso: string) => iso.replace("T", " ").slice(0, 16);
 const running = (status: string) => status === "QUEUED" || status === "RUNNING";
-/** 참고 의견 두 묶음(투자의견 · 목표가 방향). 라벨이 없는 쪽은 뺀다 */
-const opinionGroups = (o: ReportOpinion) => [
-  ...(o.opinion ? [{ title: "투자의견", pick: OPINION_LABEL[o.opinion.label], bars: opinionBars(o.opinion, OPINION_ORDER) }] : []),
-  ...(o.targetDirection ? [{ title: "목표가 방향", pick: DIRECTION_LABEL[o.targetDirection.label], bars: opinionBars(o.targetDirection, DIRECTION_ORDER) }] : []),
-];
 
-function goTo(blockId: string) {
-  article.value?.querySelector(`[data-block="${CSS.escape(blockId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+const pdfRuns = ref<ReportRunView[]>([]);
+const pdfDocs: (InstanceType<typeof ReportDoc> | null)[] = [];
+const exporting = ref(false);
+const pdfError = ref("");
+
+function unitsOf(article: HTMLElement | null | undefined): HTMLElement[] {
+  if (!article) return [];
+  return [...article.children].flatMap((el) => (el.tagName === "SECTION" ? [...el.children] : [el])) as HTMLElement[];
+}
+
+async function exportPdf(all: boolean) {
+  const runs = all ? doneRuns.value : run.value?.doc ? [run.value] : [];
+  if (!runs.length || exporting.value) return;
+  const canvas = props.canvasName?.trim() || "캔버스";
+  const name = pdfFileName(canvas, all && runs.length > 1 ? undefined : runs[0]!.bundleName);
+  const root = document.documentElement, theme = root.dataset.theme;
+  exporting.value = true;
+  pdfError.value = "";
+  pdfDocs.length = 0;
+  pdfRuns.value = runs;
+  try {
+    root.dataset.theme = "light";
+    await nextTick();
+    await document.fonts?.ready;
+    await savePdf(pdfDocs.map((d) => unitsOf(d?.article)), name, canvas);
+  } catch {
+    pdfError.value = "PDF를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+  } finally {
+    if (theme === undefined) delete root.dataset.theme;
+    else root.dataset.theme = theme;
+    pdfRuns.value = [];
+    exporting.value = false;
+  }
 }
 </script>
 
@@ -61,11 +83,18 @@ function goTo(blockId: string) {
       </div>
 
       <template v-else>
-        <div class="rtabs" role="tablist" aria-label="묶음">
-          <button v-for="(r, i) in session.runs" :key="r.runId" type="button" role="tab" :aria-selected="i === tab" :data-st="r.status" @click="tab = i">
-            {{ tabLabel(r) }}<small v-if="running(r.status)">만드는 중</small>
-          </button>
+        <div class="rbar">
+          <div class="rtabs" role="tablist" aria-label="묶음">
+            <button v-for="(r, i) in session.runs" :key="r.runId" type="button" role="tab" :aria-selected="i === tab" :data-st="r.status" @click="tab = i">
+              {{ tabLabel(r) }}<small v-if="running(r.status)">만드는 중</small>
+            </button>
+          </div>
+          <div class="rpdf-acts">
+            <button type="button" class="btn" :disabled="!doc || exporting" @click="exportPdf(false)">{{ exporting ? "PDF 만드는 중" : "PDF 내려받기" }}</button>
+            <button v-if="doneRuns.length > 1" type="button" class="btn" :disabled="exporting" @click="exportPdf(true)">묶음 전체 PDF</button>
+          </div>
         </div>
+        <p v-if="pdfError" class="rerr" role="alert">{{ pdfError }}</p>
 
         <div class="rep">
           <div v-if="run && running(run.status)" class="doc" aria-busy="true">
@@ -76,90 +105,15 @@ function goTo(blockId: string) {
           </div>
           <div v-else-if="run && run.status === 'FAILED'" class="doc"><p class="rerr" role="alert">{{ run.errorMessage }}</p></div>
 
-          <article v-else-if="doc" ref="article" class="doc rdoc">
-            <div class="dtop">
-              <h1>{{ doc.title }}</h1>
-              <div class="meta"><span class="when">작성 일자 {{ day(session.createdAt) }} · 기준 분기 {{ displayQuarter(doc.quarter) }}</span></div>
-            </div>
-
-            <template v-for="p in parts" :key="p.key">
-              <section v-if="p.key === 'lead'" class="rlead">
-                <h2>{{ p.title }}</h2>
-                <ReportBlocks :blocks="[{ id: '_lead', type: 'text', text: doc.lead }]" :evidence="evidence" @ref="goTo" />
-              </section>
-
-              <template v-else-if="p.key === 'sections'">
-                <section v-for="(s, si) in doc.sections" :key="si" class="rsec">
-                  <h2>{{ si + 1 }}. {{ s.heading }}</h2>
-                  <ReportBlocks :blocks="s.blocks" :evidence="evidence" :card-title="cardTitle" @ref="goTo" @card="emit('card', $event)" />
-                </section>
-              </template>
-
-              <section v-else-if="p.key === 'opinions'" class="ropin" aria-label="참고 의견">
-                <p v-if="doc.opinionsSkippedReason" class="none">{{ doc.opinionsSkippedReason }}</p>
-                <div v-for="o in doc.opinions" :key="o.company" class="ropin-box" :data-st="o.status">
-                  <div class="ropin-head"><span class="ropin-tag">참고</span><b>모델 기반 애널리스트 의견</b></div>
-                  <p class="ropin-sub">{{ o.company }} · 기준 시점 {{ doc.asOfDate }}<template v-if="o.model"> · 예측모델 {{ o.model }}</template></p>
-                  <p v-if="opinionMessage(o)" class="none">{{ opinionMessage(o) }}</p>
-                  <template v-else>
-                    <div v-for="g in opinionGroups(o)" :key="g.title" class="ropin-grp">
-                      <p class="ropin-pick">{{ g.title }} <b>{{ g.pick }}</b></p>
-                      <ul class="ropin-bars">
-                        <li v-for="r in g.bars" :key="r.key" :class="{ picked: r.picked }">
-                          <span class="ropin-lb">{{ r.label }}</span>
-                          <span class="ropin-bar"><i :style="{ width: `${r.pct}%` }" /></span>
-                          <span class="ropin-pct">{{ r.pct }}%</span>
-                        </li>
-                      </ul>
-                    </div>
-                    <dl class="ropin-facts">
-                      <div v-if="o.currentPrice"><dt>현재 주가</dt><dd>{{ priceText(o.currentPrice) }}</dd></div>
-                      <div v-if="o.agenda.length"><dt>쟁점</dt><dd>{{ o.agenda.join(" · ") }}</dd></div>
-                      <div v-if="o.evidenceTypes.length"><dt>주로 본 근거</dt><dd>{{ o.evidenceTypes.join(" · ") }}</dd></div>
-                      <div v-if="o.missingInputs.length"><dt>입력에 없던 것</dt><dd>{{ o.missingInputs.join(" · ") }}</dd></div>
-                    </dl>
-                  </template>
-                  <p class="ropin-note">모델 추정이며 투자 권유가 아닙니다. 본문의 결론 근거로 쓰지 않고, 목표주가 금액은 싣지 않습니다.</p>
-                </div>
-              </section>
-
-              <section v-else-if="p.key === 'aiCards'" class="rai">
-                <h2>{{ p.title }}</h2>
-                <div v-for="c in doc.aiCards" :key="c.cardId" class="rbox" :data-kind="c.kind">
-                  <b>{{ c.kind === "summary" ? "AI 요약" : "참고 의견" }}</b>
-                  <p>{{ c.text }}</p>
-                  <button type="button" class="rcard" @click="emit('card', c.cardId)">카드 보기</button>
-                </div>
-              </section>
-
-              <section v-else-if="p.key === 'notes'" class="rnotes">
-                <h2>{{ p.title }}</h2>
-                <ul><li v-for="(n, i) in doc.notes" :key="i">{{ n }}</li></ul>
-              </section>
-
-              <section v-else-if="p.key === 'refs'" class="rrefs">
-                <h2>{{ p.title }}</h2>
-                <p class="cap">이 보고서가 바탕으로 삼은 캔버스 카드입니다. 본문에 쓴 카드에는 표시가 붙습니다.</p>
-                <ul class="rref-list">
-                  <li v-for="c in referenceList(doc)" :key="c.cardId">
-                    <span class="rref-kind">{{ kindLabel(c.kind) }}</span>
-                    <div class="rref-main">
-                      <button type="button" class="rlink" @click="emit('card', c.cardId)">{{ cardName(c, cardTitle) }}</button>
-                      <span v-if="c.inReport" class="rref-in">보고서에 실림</span>
-                      <ul v-if="c.lines.length" class="rref-lines"><li v-for="(ln, i) in c.lines" :key="i">{{ ln }}</li></ul>
-                    </div>
-                  </li>
-                </ul>
-              </section>
-
-              <details v-else-if="p.key === 'warnings'" class="rlog">
-                <summary>{{ p.title }} {{ doc.warnings.length }}개</summary>
-                <ul><li v-for="(w, i) in doc.warnings" :key="i">{{ w }}</li></ul>
-              </details>
-            </template>
-          </article>
+          <ReportDoc v-else-if="doc" :doc="doc" :created-at="session.createdAt" :card-title="cardTitle" @card="emit('card', $event)" />
         </div>
       </template>
     </main>
+
+    <div v-if="pdfRuns.length" class="rpdf" aria-hidden="true">
+      <div v-for="(r, i) in pdfRuns" :key="r.runId" class="rep">
+        <ReportDoc :ref="(el) => { pdfDocs[i] = el as InstanceType<typeof ReportDoc> | null; }" :doc="r.doc!" :created-at="session!.createdAt" :card-title="cardTitle" pdf />
+      </div>
+    </div>
   </div>
 </template>
