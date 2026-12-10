@@ -122,6 +122,33 @@ class FakeConsumer:
         self.closed = True
 
 
+class FakeCancelConsumer:
+    """취소 토픽을 흉내 낸다. 미리 넣은 취소 이벤트를 처음부터 내주고, 끝 오프셋을 돌려준다."""
+
+    def __init__(self) -> None:
+        self.log: list[tuple[bytes | None, bytes | None]] = []
+        self.pos = 0
+        self.closed = False
+
+    def add(self, key: bytes | None, value: bytes | None = b"{}") -> None:
+        self.log.append((key, value))
+
+    def assign_from_beginning(self, topic):
+        return {0: (0, len(self.log))}
+
+    def poll(self, timeout: float):
+        if self.pos < len(self.log):
+            key, value = self.log[self.pos]
+            message = Message(0, self.pos, key, value)
+            self.pos += 1
+            return message
+        threading.Event().wait(min(timeout, 0.01))
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
 class FakeProducer:
     """보낸 상태 이벤트를 모은다. fail_next만큼 배달 실패를 돌려준다."""
 
@@ -175,7 +202,8 @@ def request(body: dict = ANALYSIS_BODY, trace_id: str = "trace-1", **overrides) 
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, pipeline, *, rebalance_wait: float = 5.0, shutdown_timeout: float = 5.0) -> None:
+    def __init__(self, tmp_path: Path, pipeline, *, rebalance_wait: float = 5.0, shutdown_timeout: float = 5.0,
+                 cancelled: list[int] = ()) -> None:
         db = str(tmp_path / "jobs.db")
         init_db(db)
         self.files = tmp_path / "files"
@@ -186,6 +214,9 @@ class Harness:
                                 store_retry_attempts=1, store_retry_delay=0, pending_retry_interval=0.05)
         self.consumer = FakeConsumer()
         self.producer = FakeProducer()
+        self.cancel_consumer = FakeCancelConsumer()
+        for job_id in cancelled:
+            self.cancel_consumer.add(str(job_id).encode())
         self.configs: list[dict] = []
 
         def consumer_factory(config):
@@ -194,6 +225,7 @@ class Harness:
 
         self.intake = KafkaIntake(self.settings, self.worker, LocalFileSource(str(self.files)),
                                   consumer_factory=consumer_factory, producer_factory=lambda c: self.producer,
+                                  cancel_consumer_factory=lambda c: self.cancel_consumer,
                                   partition_factory=TP, poll_timeout=0.01)
 
     def start(self) -> None:
@@ -332,6 +364,18 @@ async def test_request_without_job_number_is_skipped(tmp_path):
     # 상태를 알릴 작업 번호가 없어도 원래 메시지는 DLQ로 옮긴다(Q7)
     assert len(h.producer.dlq) == 2
     assert all(m["headers"]["original-topic"] == "telescope.job.analysis-requested" for m in h.producer.dlq)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_job_is_not_run_and_goes_to_dlq(tmp_path):
+    h = Harness(tmp_path, lambda ctx, payload: pytest.fail("취소된 작업은 실행하면 안 된다"), cancelled=[9])
+    h.consumer.add(0, b"9", request())
+    h.start()
+    await until(lambda: h.consumer.commits == [(0, 1)])
+    assert h.producer.sent == []                       # 상태를 내지 않는다(이미 research가 끝냄)
+    assert len(h.producer.dlq) == 1                    # 원래 메시지는 DLQ로
+    assert h.producer.dlq[0]["headers"]["reason"] == "취소된 작업"
+    await h.stop()
     await h.stop()
 
 

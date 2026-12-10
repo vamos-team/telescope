@@ -25,6 +25,7 @@ from typing import Any, Protocol
 from job_shell.jobs.models import JobType
 from job_shell.jobs.worker import JobWorker, QueuedJob, WorkerUnavailableError
 from job_shell.kafka import envelope
+from job_shell.kafka.cancel import CancelledJobs
 from job_shell.kafka.envelope import InvalidEnvelopeError
 from job_shell.kafka.requests import InvalidRequestError, parse, research_job_id
 from job_shell.kafka.status import Aborted, DlqPublisher, KafkaStatusSink, ResultStore, StatusPublisher, retry_until
@@ -81,8 +82,9 @@ class JobRequestConsumer:
     """작업 종류 하나의 요청 토픽을 소비한다."""
 
     def __init__(self, job_type: JobType, worker: JobWorker, publisher: StatusPublisher, results: ResultStore,
-                 dlq: DlqPublisher, consumer_factory: Callable[[], ConsumerLike], abort: threading.Event,
-                 rebalance_wait: float, partition_factory: PartitionFactory = _confluent_partition,
+                 dlq: DlqPublisher, cancelled: CancelledJobs, consumer_factory: Callable[[], ConsumerLike],
+                 abort: threading.Event, rebalance_wait: float,
+                 partition_factory: PartitionFactory = _confluent_partition,
                  poll_timeout: float = POLL_TIMEOUT_SECONDS) -> None:
         """소비자 객체는 소비 스레드 안에서 consumer_factory로 만든다(스레드 안전하지 않음)."""
         self.job_type = job_type
@@ -91,6 +93,7 @@ class JobRequestConsumer:
         self._publisher = publisher
         self._results = results
         self._dlq = dlq
+        self._cancelled = cancelled
         self._consumer_factory = consumer_factory
         self._abort = abort
         self._rebalance_wait = rebalance_wait
@@ -171,6 +174,15 @@ class JobRequestConsumer:
             self._inflight[key] = flight
             threading.Thread(target=self._dlq_only, args=(key, flight, message.key(), message.value(), str(e)),
                              name=f"kafka-dlq-{key[1]}-{offset}", daemon=True).start()
+            return
+        if self._cancelled.contains(job_id):
+            # research가 독 메시지로 끝내 취소한 작업이다. 실행하지 않고 DLQ로 옮긴다(job-queue.md Q7 4).
+            logger.info("취소된 작업이라 실행하지 않고 DLQ로 옮긴다: job_id=%s", job_id)
+            cancelled_flight = _InFlight(offset=offset, job_id=job_id)
+            self._inflight[key] = cancelled_flight
+            threading.Thread(target=self._dlq_only,
+                             args=(key, cancelled_flight, message.key(), message.value(), "취소된 작업"),
+                             name=f"kafka-cancelled-{job_id}", daemon=True).start()
             return
         flight = _InFlight(offset=offset, job_id=job_id)
         self._inflight[key] = flight
