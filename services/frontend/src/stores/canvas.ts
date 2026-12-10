@@ -26,6 +26,7 @@ import { isAiCardKind, isSummaryEvidenceLink } from "../components/summaryCard";
 let outbox: Outbox | null = null;
 let tracker: SeqTracker | null = null;
 let connection: RealtimeConnection | null = null;
+const sharesAskedFor = new Set<number>();  // 명단에 없어 공유 명단을 다시 읽어 본 사람(캔버스마다 한 번)
 const serverDocIds = new Set<string>();
 let serverReload = 0;
 // 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
@@ -92,21 +93,45 @@ export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" |
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /**
- * 협업자 색(커서 · 접속자 아바타 · 따라가기 테두리와 이름표). 흰 글자를 얹으므로 모두 흰색 대비 4.5:1 이상이고,
- * 서로 잘 구분되도록 차가운 색 · 따뜻한 색을 번갈아 둔다. 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID는 색이 다르다(#637)
+ * 사람 색 = 도장 색 = 캐릭터(#737). 사람마다 stella 캐릭터 하나와 그 캐릭터의 고유 색이 정해지고,
+ * 도장 10종을 모두 내 캐릭터 · 내 색으로 쓴다(#245, 내 도장만 고름). 캔버스에 남은 도장만 보고도 누가 남겼는지 알 수 있다.
+ * - `character`: 도장 그림의 캐릭터. `STAMP_KINDS`: 도장 종류(원본 파일 이름의 종류). 도장 이미지는 캐릭터 색으로 칠해 둔다.
+ * - `on`: 이 색 바탕에 얹는 글자색(커서 이름표 · 따라가기 칩 · 아바타). `text`: 흰 바탕에 이 색으로 쓰는 글자색(따라가기 중지 버튼).
+ *   대비 4.5:1 이상이 기본이다. 주황은 밝은 원본 도장 색 + 흰 글자를 쓰기로 해 색 위 글자만 3.1:1(예외)이고, 흰 바탕 글자는 진한 주황을 쓴다.
+ * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록 파랑 · 하늘, 주황 · 분홍을 떼어 둔다.
  */
-export const COLLABORATOR_COLORS = [
-  "#2F6FEB",  // 파랑
-  "#D6336C",  // 장미
-  "#0B7D72",  // 청록
-  "#C2410C",  // 주황
-  "#6E56CF",  // 보라
-  "#8A6A00",  // 황금
-  "#0B7FA3",  // 하늘
-  "#2A7F3B",  // 초록
+export const STAMP_KINDS = ["best", "like", "meh", "important", "review", "attention", "checked", "fix", "idea", "thanks"] as const;
+export const STAMP_COLORS = [
+  { key: "blue", name: "파랑", color: "#1D5ED0", character: "penguin", characterName: "펭귄", on: "#FFFFFF", text: "#1D5ED0" },
+  { key: "orange", name: "주황", color: "#F06818", character: "carrot", characterName: "당근", on: "#FFFFFF", text: "#C3500D" },
+  { key: "purple", name: "보라", color: "#6A4ED2", character: "fox", characterName: "여우", on: "#FFFFFF", text: "#6A4ED2" },
+  { key: "pink", name: "분홍", color: "#E01D63", character: "rabbit", characterName: "토끼", on: "#FFFFFF", text: "#E01D63" },
+  { key: "sky", name: "하늘", color: "#0B7FA3", character: "elephant", characterName: "코끼리", on: "#FFFFFF", text: "#0B7FA3" },
+  { key: "green", name: "초록", color: "#18854C", character: "tiger", characterName: "호랑이", on: "#FFFFFF", text: "#18854C" },
 ] as const;
-export const collaboratorColor = (id: number) =>
-  COLLABORATOR_COLORS[((Math.trunc(id) % COLLABORATOR_COLORS.length) + COLLABORATOR_COLORS.length) % COLLABORATOR_COLORS.length];
+export type StampColor = (typeof STAMP_COLORS)[number];
+export const COLLABORATOR_COLORS = STAMP_COLORS.map((c) => c.color);
+/** 사용자의 묶음(사람 색 = 도장 색 · 캐릭터). 도장은 `STAMP_KINDS` 10종을 모두 이 캐릭터 · 색으로 쓴다. 음수 · 소수 ID도 안전하게 돌린다 */
+export const collaboratorTone = (id: number): StampColor =>
+  STAMP_COLORS[((Math.trunc(id) % STAMP_COLORS.length) + STAMP_COLORS.length) % STAMP_COLORS.length]!;
+export const collaboratorColor = (id: number) => collaboratorTone(id).color;
+/**
+ * 캔버스 안에서 겹치지 않는 사람 색(#737 리뷰). 캔버스 멤버 순서(소유자 → 초대한 순)대로 6색을 나눠 주므로
+ * 멤버 6명까지는 두 사람이 같은 색 · 캐릭터가 되지 않는다. 7번째부터는 다시 처음 색부터 돈다.
+ * 명단에 없는 사람(명단을 아직 못 읽음 등)은 사용자 ID로 정한다. 멤버가 빠지면 그 뒤 사람들의 색이 한 칸씩 당겨진다.
+ */
+export function toneIn(order: readonly number[], id: number): StampColor {
+  const i = order.indexOf(id);
+  return i < 0 ? collaboratorTone(id) : STAMP_COLORS[i % STAMP_COLORS.length]!;
+}
+/** 캔버스 멤버 순서: 소유자 → 초대한 순(서버 공유 명단은 초대 순으로 온다). 중복은 앞의 것만 둔다 */
+export const memberOrderOf = (ownerId: number | undefined, invited: readonly number[]): number[] =>
+  [...new Set([...(ownerId == null ? [] : [ownerId]), ...invited])];
+/** 사람 색을 쓰는 화면의 CSS 변수: `--c` 사람 색, `--c-on` 그 위 글자색, `--c-text` 흰 바탕 위 글자색. 팔레트 밖 색이면 흰 글자로 둔다 */
+export function toneStyle(color: string): Record<string, string> {
+  const t = STAMP_COLORS.find((c) => c.color === color);
+  return { "--c": color, "--c-on": t?.on ?? "#FFFFFF", "--c-text": t?.text ?? color };
+}
 /** 시각을 활동 로그 표시(시:분)로. */
 const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
@@ -481,29 +506,41 @@ export const useCanvas = defineStore("canvas", {
     /** 사람 이름(커서 · 접속자). 실시간 메시지로 받은 이름이 없으면 ID로 보인다 */
     nameOf: (s) => (id: number) => s.people[id] ?? `사용자 ${id}`,
     /** 지금 캔버스에 접속한 협업자 목록(중복 제거, 다른 협업자 먼저 · 본인은 마지막). */
-    onlineCollaborators(s): { id: number; name: string; color: string; isMe: boolean; isFollowing: boolean }[] {
-      const me = s.user?.id;
-      const unique = [...new Set(s.present)];
+    onlineCollaborators(): { id: number; name: string; color: string; isMe: boolean; isFollowing: boolean }[] {
+      const me = this.user?.id;
+      const unique = [...new Set(this.present)];
       return unique.map((id) => ({
         id,
-        name: s.people[id] ?? (id === me && s.user?.name ? s.user.name : `사용자 ${id}`),
-        color: collaboratorColor(id),
+        name: this.people[id] ?? (id === me && this.user?.name ? this.user.name : `사용자 ${id}`),
+        color: toneIn(this.memberOrder, id).color,
         isMe: id === me,
-        isFollowing: s.followingUserId === id,
+        isFollowing: this.followingUserId === id,
       })).sort((a, b) => Number(a.isMe) - Number(b.isMe));
     },
     /** 현재 따라가고 있는 협업자 정보와 그 사람이 보고 있는 영역 · 커서. 영역을 아직 못 받았으면 null(받는 대로 맞춤) */
-    followingUser(s): { id: number; name: string; color: string; viewport: ViewportRect | null; cursor: { x: number; y: number } | null } | null {
-      if (s.followingUserId == null) return null;
-      const id = s.followingUserId;
+    followingUser(): { id: number; name: string; color: string; viewport: ViewportRect | null; cursor: { x: number; y: number } | null } | null {
+      if (this.followingUserId == null) return null;
+      const id = this.followingUserId;
       return {
         id,
-        name: s.people[id] ?? `사용자 ${id}`,
-        color: collaboratorColor(id),
-        viewport: s.viewports[String(id)] ?? null,
-        cursor: s.cursors[String(id)] ?? null,
+        name: this.people[id] ?? `사용자 ${id}`,
+        color: toneIn(this.memberOrder, id).color,
+        viewport: this.viewports[String(id)] ?? null,
+        cursor: this.cursors[String(id)] ?? null,
       };
     },
+    /** 지금 캔버스의 멤버 순서(사람 색을 나눠 주는 순서). 서버 모드는 공유 명단, 로컬 모드는 저장된 공유 정보 */
+    memberOrder(): number[] {
+      if (SYNC_MODE === "server") {
+        const sh = this.serverShares;
+        return sh ? memberOrderOf(sh.ownerId, sh.members.map((m) => m.userId)) : [];
+      }
+      const m = this.meta; if (!m) return [];
+      const { ownerId, share } = shareOf(m);
+      return memberOrderOf(ownerId, Object.keys(share).map(Number));
+    },
+    /** 사람 색 · 캐릭터(커서 · 접속자 · 따라가기 · 도장). 이 캔버스 안에서 겹치지 않게 멤버 순서로 정한다 */
+    toneOf(): (id: number) => StampColor { return (id) => toneIn(this.memberOrder, id); },
     meta(): CanvasMeta | undefined { return this.canvases.find((m) => m.id === this.canvasId); },
     pageQuarter(): string { return this.serverQuarter || quarterOf(this.meta); },
     // 서버 모드는 서버가 알려 준 권한, 로컬 모드는 저장된 공유 정보로 계산. 메타가 없으면(권한이 풀림 등) 권한 없음
@@ -766,6 +803,7 @@ export const useCanvas = defineStore("canvas", {
       this.rememberPerson(m.user);
       if (m.type === "join") {
         if (!this.present.includes(m.user.id)) this.present = [...this.present, m.user.id];
+        this.ensureMemberOf([m.user.id]);
         // 새로 들어온 사람은 가만히 있는 사람의 화면을 모르므로 내 영역을 한 번 더 알린다(따라가기를 바로 시작할 수 있게)
         if (m.user.id !== this.user?.id) connection?.resendViewport();
         return;
@@ -812,6 +850,7 @@ export const useCanvas = defineStore("canvas", {
       const ids = [...new Set(users.map((u) => u.id))];
       this.present = ids;
       this.keepRemoteOf(new Set(ids));
+      this.ensureMemberOf(ids);
     },
     /** 실시간 연결이 끊겼을 때 커서 · 영역을 비우고, 따라가기 중이었다면 안전 종료한다. */
     onRealtimeDisconnected() {
@@ -824,7 +863,7 @@ export const useCanvas = defineStore("canvas", {
     /** 권한이 사라지거나 캔버스가 삭제되면 홈으로, 권한이 바뀌면 편집 도구를 맞춘다. */
     async onNotice(n: CanvasNotice) {
       if (String(n.canvasId) !== this.canvasId) return;
-      if (n.type === "role_changed") { this.serverRole = n.role ?? null; this.serverShares = null; return; }
+      if (n.type === "role_changed") { this.serverRole = n.role ?? null; this.serverShares = null; void this.loadSharesQuietly(); return; }
       await this.goHome(true);
       this.error = n.type === "deleted" ? "캔버스가 삭제되었습니다." : "이 캔버스를 볼 권한이 없습니다.";
     },
@@ -844,7 +883,24 @@ export const useCanvas = defineStore("canvas", {
         onConnected: () => { this.reloadFromServer(); },  // 재접속하면 놓친 변경이 있을 수 있어 다시 읽음
         onDisconnected: () => { this.onRealtimeDisconnected(); },
       });
+      void this.loadSharesQuietly();
       await this.reloadFromServer();
+    },
+    /** 서버 모드: 공유 명단을 조용히 읽는다(사람 색 순서용). 실패하면 사용자 ID로 정한 색을 그대로 쓴다 */
+    async loadSharesQuietly() {
+      if (SYNC_MODE !== "server" || !this.canvasId) return;
+      const id = this.canvasId;
+      try { const s = await getShares(id); if (id === this.canvasId) this.serverShares = s; }
+      catch { /* 색만 사용자 ID 기준으로 둔다 */ }
+    },
+    /** 명단에 없는 사람이 들어오면(그 사이 새로 초대됨) 명단을 다시 읽는다. 같은 사람은 캔버스마다 한 번만 */
+    ensureMemberOf(ids: number[]) {
+      if (SYNC_MODE !== "server" || !this.serverShares) return;
+      const order = this.memberOrder;
+      const fresh = ids.filter((id) => !order.includes(id) && !sharesAskedFor.has(id));
+      if (!fresh.length) return;
+      fresh.forEach((id) => sharesAskedFor.add(id));
+      void this.loadSharesQuietly();
     },
     /** 서버 모드: 실시간 연결과 대기열을 닫는다(캔버스를 닫거나 바꿀 때). */
     closeServer() {
@@ -855,6 +911,7 @@ export const useCanvas = defineStore("canvas", {
       serverDocIds.clear();
       connection?.close();
       connection = null; outbox = null; tracker = null;
+      sharesAskedFor.clear();
       Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, viewports: {}, present: [], followingUserId: null, followNotice: "" });
       // 분석 목록 상태도 캔버스마다 새로(앞 캔버스의 검토 중 수 · 오류가 남지 않게, #220)
       Object.assign(this, { analysesPending: 0, analysesError: "", analysesLoading: false, openedCanvasId: "", analyzing: false });
