@@ -35,6 +35,7 @@ def _output() -> PredictionOutput:
 class Fakes:
     def __init__(self, fail: str | None = None):
         self.fail = fail
+        self.price: dict[str, Any] | None = {"value": 53500, "unit": "원", "date": "2025-12-30"}
         self.built: list[str] = []
         self.levers: list[list[Lever]] = []
 
@@ -42,7 +43,8 @@ class Fakes:
         self.built.append(payload["company"])
         if payload["company"] == self.fail:
             raise PipelineError("입력을 만들지 못했습니다.")
-        return AnalystInput(inp=payload["company"], evidence={})  # type: ignore[arg-type]
+        return AnalystInput(inp=payload["company"], evidence={}, current_price=self.price,  # type: ignore[arg-type]
+                            missing_inputs=["주가 추이"])
 
     def predict(self, inp: Any, lever_list: list[Lever]) -> list[PredictionOutput]:
         self.levers.append(lever_list)
@@ -63,7 +65,8 @@ def test_ok_box_has_labels_and_agenda_only():
 
     assert reason is None
     [box] = boxes
-    assert set(box) == {"company", "status", "opinion", "targetDirection", "agenda", "model", "message"}
+    assert set(box) == {"company", "status", "opinion", "targetDirection", "agenda", "model", "message",
+                        "currentPrice", "evidenceTypes", "missingInputs"}
     assert box["status"] == "OK"
     assert box["message"] is None
     assert box["opinion"]["label"] == "BUY"
@@ -95,3 +98,29 @@ def test_one_company_failure_keeps_others():
 def test_no_company():
     fakes = Fakes()
     assert opinions(CTX, {}, [], fakes.build, fakes.predict) == ([], NO_COMPANY_REASON)
+
+
+def test_ok_box_has_price_evidence_types_and_missing_inputs():
+    fakes = Fakes()
+    [box], _ = opinions(CTX, {}, ["SKT"], fakes.build, fakes.predict)
+
+    assert box["currentPrice"] == {"value": 53500, "unit": "원", "date": "2025-12-30"}
+    assert box["evidenceTypes"] == [{"type": "segment", "name": "사업부", "prob": 0.69}]
+    assert box["missingInputs"] == ["직전 리포트", "잠정실적", "주가 추이"]
+
+
+def test_no_price_is_listed_as_missing():
+    fakes = Fakes()
+    fakes.price = None
+    [box], _ = opinions(CTX, {}, ["SKT"], fakes.build, fakes.predict)
+
+    assert box["currentPrice"] is None
+    assert box["missingInputs"][0] == "주가"
+
+
+def test_failed_box_has_empty_new_fields():
+    fakes = Fakes(fail="KT")
+    boxes, _ = opinions(CTX, {}, ["KT"], fakes.build, fakes.predict)
+
+    assert boxes[0]["status"] == "FAILED"
+    assert (boxes[0]["currentPrice"], boxes[0]["evidenceTypes"], boxes[0]["missingInputs"]) == (None, [], [])
