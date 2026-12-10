@@ -21,6 +21,8 @@ const SORTS = Object.keys(SORT_LABEL) as LiveNewsSort[];
 const { company, choose, q, sort, chooseSort, autoSearch, shown, st, err, picked, pinning, note, search, pin } = useNewsLive(() => props.companies);
 // 발행일이 캔버스 기준 시점보다 뒤면 이 캔버스 근거로는 쓰이지 않음을 알린다(고르기는 막지 않음)
 const afterCutoff = (x: LiveNews) => docAfterCutoff({ date: x.date, title: x.title }, cv.pageQuarter);
+// 자동 모드 안내에 쓸, 실제로 검색한(또는 검색할) 회사. 실시간 API는 회사 하나가 필수라 어느 회사 결과인지 밝힌다(#734)
+const autoCompany = computed(() => shown.value?.company ?? company.value);
 
 // 자동 모드: 통합 검색어가 바뀔 때만 관련도순으로 한 번 검색한다(autoSearch가 같은 검색어 반복 호출을 막는다)
 watch(() => props.auto, (a) => void autoSearch(a), { immediate: true });
@@ -41,7 +43,7 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
     </form>
     <!-- 정렬 토글(공통): 최신순 · 관련도순. 자동 모드에서도 같은 모양 -->
     <div class="nlive-bar">
-      <p v-if="isAuto" class="ai-notice auto-note" role="note">적재된 기사에 없어 네이버에서 찾은 결과예요. 고르면 다음 적재 뒤 캔버스에 놓을 수 있어요.</p>
+      <p v-if="isAuto" class="ai-notice auto-note" role="note">적재된 기사에 없어 <b>{{ autoCompany }}</b> 뉴스를 네이버에서 찾은 결과예요. 고르면 다음 적재 뒤 캔버스에 놓을 수 있어요.</p>
       <div class="seg nlive-sort" role="tablist" aria-label="뉴스 정렬">
         <button v-for="s in SORTS" :key="s" type="button" role="tab" :aria-selected="sort === s" @click="chooseSort(s)">{{ SORT_LABEL[s] }}</button>
       </div>
