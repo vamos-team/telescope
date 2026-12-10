@@ -141,13 +141,14 @@ it("캔버스를 닫으면 따라가기 상태 · 영역 · 안내를 초기화�
   expect(cv.followNotice).toBe("");
 });
 
-it("협업자 색은 모두 흰 글자 대비 4.5:1 이상이고, 이웃한 사용자 ID는 다른 색이다", () => {
+it("협업자 색은 흰 글자 대비 4.5:1 이상(밝은 원본 주황만 3:1 이상)이고, 이웃한 사용자 ID는 다른 색이다", () => {
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
       .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
   };
-  for (const c of COLLABORATOR_COLORS) expect(1.05 / (luminance(c) + 0.05)).toBeGreaterThanOrEqual(4.5);
+  // 주황은 원본 도장의 밝은 색을 그대로 쓰기로 해(#737) 큰 글자 기준 3:1만 지킨다
+  for (const c of COLLABORATOR_COLORS) expect(1.05 / (luminance(c) + 0.05)).toBeGreaterThanOrEqual(c === "#F06818" ? 3 : 4.5);
   expect(new Set(COLLABORATOR_COLORS).size).toBe(COLLABORATOR_COLORS.length);
   for (let id = 0; id < 20; id++) expect(collaboratorColor(id)).not.toBe(collaboratorColor(id + 1));
   expect(collaboratorColor(-3)).toMatch(/^#[0-9A-F]{6}$/);
