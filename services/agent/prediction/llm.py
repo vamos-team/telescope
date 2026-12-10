@@ -59,4 +59,5 @@ def make_openai_llm(client: Any, model: str) -> LLM:
             # 모양이 틀린 출력은 generate_questions가 오류를 알려 한 번 다시 부른다
             return content
 
+    llm.model = model
     return llm
