@@ -1,6 +1,7 @@
 """보고서 확인 규칙(docs/ai/agent-report.md 7장). 블록 자리 확인(1~5)은 `fill.py`가 하고, 여기서는 나머지를 본다.
 
 - 장 6개, 블록 24개, 차트 2개 상한.
+- 제목은 보고서 결론을 요약한 45자 이내 글이다. 메모(묶음 이름)를 그대로 옮기지 않는다.
 - 제목·결론 요약·`text`·`note`·`notes`의 숫자는 근거 블록의 값과 표기, 묶음 표 셀 값에 있는 것만 허용한다.
   요약 에이전트의 숫자 검사(`summary.verify._passes`)를 다시 쓴다.
 - `[[블록 id]]`는 있는 블록을 가리킨다.
@@ -22,6 +23,9 @@ from summary.verify import _cite_label, _nums, _passes, _split_sentences
 MAX_SECTIONS = 6
 MAX_BLOCKS = 24
 MAX_CHARTS = 2
+MAX_TITLE = 45
+TITLE_TOO_LONG = f"title: 제목은 {MAX_TITLE}자 이내로 보고서 결론을 요약합니다"
+TITLE_IS_MEMO = "title: 메모를 옮기지 말고 보고서 결론을 요약한 제목을 씁니다"
 REF_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
 # 틀린 숫자를 알리는 데만 쓴다. 판정은 _passes가 한다
 _TOKEN_RE = re.compile(r"[+-]?\d[\d,]*(?:\.\d+)?\s*조(?:\s*\d[\d,]*(?:\.\d+)?\s*억원?)?원?"
@@ -95,6 +99,11 @@ def verify(draft: Draft, sections: list[dict[str, Any]], scope: Scope, as_of: da
             if ref.strip() not in ids:
                 problems.append(f"{where}: 없는 블록을 가리킵니다: [[{ref}]]")
 
+    title = draft.title.strip()
+    if len(title) > MAX_TITLE:
+        problems.append(TITLE_TOO_LONG)
+    if title and title == scope.bundle.name.strip():
+        problems.append(TITLE_IS_MEMO)
     check_text("title", draft.title)
     check_text("lead", draft.lead)
     for note in draft.notes:

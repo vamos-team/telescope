@@ -43,7 +43,7 @@ BLOCK = {"type": "object", "description": (
 SUBMIT_SPEC = _fn(SUBMIT, (
     "보고서를 내고 작업을 마칩니다. 확인에서 틀린 곳이 나오면 그 목록을 돌려받고 고쳐서 다시 냅니다(2번까지). "
     "장은 6개, 블록은 모두 24개까지입니다. 숫자는 근거 블록(table·calc·chart)에서만 나옵니다."),
-    {"title": {"type": "string", "description": "결론 한 문장"},
+    {"title": {"type": "string", "description": "보고서 결론을 요약한 제목, 45자 이내, 메모를 옮기지 않는다"},
      "lead": {"type": "string", "description": "결론 요약 두세 문장"},
      "sections": {"type": "array", "items": {"type": "object", "properties": {
          "heading": _STR, "blocks": {"type": "array", "items": BLOCK}}, "required": ["heading", "blocks"]}},
