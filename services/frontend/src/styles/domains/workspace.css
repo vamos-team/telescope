@@ -488,6 +488,15 @@
   width: auto;
 }
 
+/* 쉬는 입력창(결과를 말하는 동안 비어 있을 때): 흐리게, 올리거나 포커스가 가면 바로 또렷하게 */
+.prompt-row > .cpbar-wrap {
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+
+.prompt-row.rest > .cpbar-wrap:not(:hover):not(:focus-within) {
+  opacity: 0.45;
+}
+
 .prompt-star {
   width: 48px;
   height: 48px;
@@ -584,6 +593,8 @@
 /* 세로 툴바가 떠 있을 때(#738) 말풍선은 툴바가 위아래 띠에 다 들어갈 만큼만 자란다(App이 --say-max를 잼). 짧은 말에는 영향 없음.
  * 단 두 줄(4.5rem)보다 작게는 줄이지 않는다: 낮은 화면 + 고른 카드 목록에서 말풍선이 안 보이는 것보다 툴바가 조금 넘치는 편이 낫다 */
 .prompt-layer .stella-say {
+  width: min(620px, calc(100% - 120px));  /* 입력창과 같은 폭: 가운데 칸(최대 620) = 줄 폭 − 양옆 칸 52 × 2 − 간격 8 × 2 */
+  max-width: none;
   max-height: min(40vh, max(4.5rem, var(--say-max, 40vh)));  /* 화면이 낮아도 두 줄은 보이게(모자라면 툴바가 띠 위에 붙고 아래로 조금 넘침) */
 }
 

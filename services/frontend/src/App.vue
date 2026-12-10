@@ -711,6 +711,8 @@ watch(promptOpen, (open) => { if (!open && aiNoteSeen()) aiNoteDue.value = false
 // 결과 말풍선의 연결 이유를 펼쳤는지. 새 말이 오면 다시 접는다
 const sayMore = ref(false);
 watch(() => stella.value.text, () => { sayMore.value = false; });
+// 결과 말풍선이 떠 있고 입력할 것이 없을 때: 빈 입력창이 결과와 같은 무게로 보이지 않게 쉬게 한다
+const promptResting = computed(() => !!promptResult.value && !promptBusy.value && !promptText.value.trim());
 const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
@@ -1898,7 +1900,8 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
             </div>
           </Transition>
           <!-- stella는 입력창 왼쪽에 나란히, 닫기 ×는 입력창 밖 오른쪽에 둔다 -->
-          <div class="prompt-row">
+          <!-- 결과를 말하는 동안 입력창이 비어 있으면 흐리게 쉰다(올리거나 포커스가 가면 바로 또렷하게) -->
+          <div class="prompt-row" :class="{ rest: promptResting }">
             <img class="prompt-star" :class="{ busy: promptBusy }" :src="stellaImg" alt="" draggable="false" />
             <CanvasPromptBar
               ref="promptBar"

@@ -100,7 +100,7 @@ describe("세로 툴바 (#738)", () => {
     const w = css("workspace.css");
     expect(w).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{\s*pointer-events: none !important;/);
     expect(w).toMatch(/\.dock-slot\.side \.dock-row \{\s*pointer-events: auto;/);
-    expect(w).toMatch(/\.prompt-layer \.stella-say \{\s*max-height: min\(40vh, max\(4\.5rem, var\(--say-max, 40vh\)\)\);/);
+    expect(w).toMatch(/\.prompt-layer \.stella-say \{[^}]*max-height: min\(40vh, max\(4\.5rem, var\(--say-max, 40vh\)\)\);/);
     expect(appSource).toContain("watch(dockShown, () => nextTick(measureStella));");
   });
 
@@ -112,6 +112,14 @@ describe("세로 툴바 (#738)", () => {
     expect(appSource.indexOf("const sayMore = ref(false);")).toBeGreaterThan(appSource.indexOf("const aiNoteDue = ref("));
     const w = css("workspace.css");
     expect(w).toMatch(/\.stella-say ul \{[^}]*font-size: var\(--text-sm\);[^}]*text-align: left;/);
+  });
+
+  it("stella 말풍선은 입력창과 같은 폭이고, 결과를 말하는 동안 빈 입력창은 흐리게 쉰다", () => {
+    const w = css("workspace.css");
+    expect(w).toMatch(/\.prompt-layer \.stella-say \{\s*width: min\(620px, calc\(100% - 120px\)\);/);
+    expect(appSource).toContain("const promptResting = computed(() => !!promptResult.value && !promptBusy.value && !promptText.value.trim());");
+    expect(appSource).toContain(`<div class="prompt-row" :class="{ rest: promptResting }">`);
+    expect(w).toMatch(/\.prompt-row\.rest > \.cpbar-wrap:not\(:hover\):not\(:focus-within\) \{\s*opacity: 0\.45;/);
   });
 
   it("빈 캔버스 안내는 Vue Flow 안에서 도구 패널(z 5) 아래에 깔린다", () => {
