@@ -4,7 +4,7 @@
 import { computed, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { STAMP_NAMES, useCanvas, type Stamp } from "../stores/canvas";
-import { STAMP_MIN_SCREEN, STAMP_SIZE, stampSrc } from "./stamps";
+import { STAMP_MIN_SCREEN, STAMP_SIZE, stampSrc, stampSrcset } from "./stamps";
 
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
@@ -20,11 +20,14 @@ function boxOf(p: { x: number; y: number }) {
   return { left: `${p.x - off}px`, top: `${p.y - off}px`, width: `${size}px`, height: `${size}px`, "--inv": String(1 / zoom) };
 }
 
+/** 화면에 보이는 도장 크기(sizes). 브라우저가 이것 × 화면 배율에 맞는 그림을 고른다 */
+const screenPx = computed(() => `${Math.round(Math.max(STAMP_SIZE * flow.viewport.value.zoom, STAMP_MIN_SCREEN))}px`);
+
 const shown = computed(() => cv.stamps.map((s) => {
   const tone = cv.toneOf(s.authorId ?? -1);
   const mine = cv.ownsStamp(s);
   // 툴팁은 찍은 사람 이름만(도장 종류는 그림에 적혀 있다). 낭독기에는 종류까지 읽어 준다
-  return { s, mine, src: stampSrc(tone.character, s.stamp), tip: s.author, label: `${s.author}님의 도장 · ${STAMP_NAMES[s.stamp]}` };
+  return { s, mine, src: stampSrc(tone.character, s.stamp), srcset: stampSrcset(tone.character, s.stamp), tip: s.author, label: `${s.author}님의 도장 · ${STAMP_NAMES[s.stamp]}` };
 }));
 
 // 끌어 옮기기: 누른 자리와 도장 왼쪽 위의 차이를 유지한다. 놓을 때 한 번만 보낸다
@@ -58,7 +61,7 @@ function key(e: KeyboardEvent, s: Stamp) {
       role="img" :aria-label="v.label" :data-tip="v.tip" :tabindex="v.mine && !cv.readOnly ? 0 : undefined"
       @pointerdown="v.mine && !cv.readOnly && down($event, v.s)" @pointermove="move" @pointerup="up" @pointercancel="drag = null"
       @keydown="v.mine && !cv.readOnly && key($event, v.s)">
-      <img :src="v.src" alt="" draggable="false" />
+      <img :src="v.src" :srcset="v.srcset" :sizes="screenPx" alt="" draggable="false" />
       <button v-if="v.mine && !cv.readOnly" type="button" class="stamp-del" :aria-label="`${STAMP_NAMES[v.s.stamp]} 도장 지우기`"
         @pointerdown.stop @click.stop="cv.removeStamp(v.s.id)">
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg>

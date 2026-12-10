@@ -38,7 +38,7 @@ import PresenceMenu from "./components/PresenceMenu.vue";
 import FollowFrame from "./components/FollowFrame.vue";
 import StampLayer from "./components/StampLayer.vue";
 import StampPicker from "./components/StampPicker.vue";
-import { STAMP_MIN_SCREEN, STAMP_SIZE, stampSrc } from "./components/stamps";
+import { STAMP_MIN_SCREEN, STAMP_SIZE, stampSrc, stampSrcset } from "./components/stamps";
 import { useCollaboratorFollow } from "./components/useCollaboratorFollow";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import NoticeBanner from "./components/NoticeBanner.vue";
@@ -1408,6 +1408,7 @@ const stampMenu = ref(false);
 const stampAim = ref<StampKind | null>(null);
 const aimAt = ref<{ x: number; y: number } | null>(null);  // 미리 보기 위치(화면 좌표, .flow 기준)
 const aimSrc = computed(() => (stampAim.value ? stampSrc(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
+const aimSrcset = computed(() => (stampAim.value ? stampSrcset(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
 const aimSize = computed(() => Math.max(STAMP_SIZE * flow.viewport.value.zoom, STAMP_MIN_SCREEN));
 function aimMove(e: PointerEvent) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -1768,7 +1769,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <!-- 도장 찍을 준비(#245): 캔버스 전체를 덮어 누른 자리에 찍는다. 카드 위에도 찍힌다 -->
           <div v-if="stampAim" class="stamp-aim" role="application" :aria-label="`${STAMP_NAMES[stampAim]} 도장을 찍을 자리를 누르세요. Esc로 취소`"
             @pointermove="aimMove" @pointerleave="aimAt = null" @pointerdown="aimDown" @contextmenu.prevent>
-            <img v-if="aimAt" class="stamp-ghost" :src="aimSrc" alt="" draggable="false"
+            <img v-if="aimAt" class="stamp-ghost" :src="aimSrc" :srcset="aimSrcset" :sizes="`${Math.round(aimSize)}px`" alt="" draggable="false"
               :style="{ left: aimAt.x + 'px', top: aimAt.y + 'px', width: aimSize + 'px', height: aimSize + 'px' }" />
           </div>
           <div v-if="realtime" class="cursors" aria-hidden="true">
