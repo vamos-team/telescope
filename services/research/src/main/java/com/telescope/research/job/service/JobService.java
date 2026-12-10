@@ -81,6 +81,9 @@ public class JobService {
     /** ai에 오래 닿지 못해 research가 끝낸 작업의 사유(#590). 화면에 그대로 보인다. */
     public static final String STALE_MESSAGE = "작업 상태를 오래 확인하지 못해 중단했습니다. 다시 시도해 주세요.";
 
+    /** 독 메시지로 여러 번 실행에 실패해 끝낸 작업의 사유(#805, Q7). 화면에 그대로 보인다. */
+    public static final String POISON_MESSAGE = "작업을 여러 번 처리하지 못했습니다. 다시 시도해 주세요.";
+
     private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
             JobType.ANALYSIS, AnalysisRequest.class,
             JobType.PREDICTION, PredictionRequest.class,
@@ -102,6 +105,7 @@ public class JobService {
     private final Clock clock;
     private final Map<JobType, JobResultHandler> resultHandlers;
     private final int resultSaveMaxAttempts;
+    private final int maxAttempts;
 
     /**
      * 의존성과 작업 종류별 결과 처리기를 받는다.
@@ -109,14 +113,20 @@ public class JobService {
      * @param transports            작업 종류별 전송 방식(HTTP·Kafka)과 요청 토픽
      * @param resultHandlers        대상 도메인이 등록한 처리기. 아직 없는 작업 종류도 있다
      * @param resultSaveMaxAttempts 결과 저장 실패를 몇 번까지 다시 시도할지({@code app.job.result-save-max-attempts})
+     * @param maxAttempts           Kafka 작업을 몇 번까지 실행할지. 서로 다른 실행 번호의 RUNNING이 이 수를 넘으면 독 메시지로 보고
+     *                              끝내고 취소한다({@code app.job.max-attempts}, #805 Q7)
      * @throws IllegalStateException 같은 작업 종류의 처리기가 둘 이상이거나 한도가 1보다 작을 때
      */
     public JobService(JobRepository jobRepository, JobOutboxRepository outboxRepository, JobTransports transports,
                       PythonAiClient aiClient, TransactionTemplate tx, Clock clock,
                       List<JobResultHandler> resultHandlers,
-                      @Value("${app.job.result-save-max-attempts:5}") int resultSaveMaxAttempts) {
+                      @Value("${app.job.result-save-max-attempts:5}") int resultSaveMaxAttempts,
+                      @Value("${app.job.max-attempts:3}") int maxAttempts) {
         if (resultSaveMaxAttempts < 1) {
             throw new IllegalStateException("app.job.result-save-max-attempts는 1 이상이어야 합니다.");
+        }
+        if (maxAttempts < 1) {
+            throw new IllegalStateException("app.job.max-attempts는 1 이상이어야 합니다.");
         }
         this.jobRepository = jobRepository;
         this.outboxRepository = outboxRepository;
@@ -126,6 +136,7 @@ public class JobService {
         this.clock = clock;
         this.resultHandlers = indexByJobType(resultHandlers);
         this.resultSaveMaxAttempts = resultSaveMaxAttempts;
+        this.maxAttempts = maxAttempts;
     }
 
     @Transactional
@@ -442,7 +453,14 @@ public class JobService {
             inTx(() -> {
                 Job job = lockOrThrow(jobId);
                 // 새 실행 번호의 RUNNING만 반영한다. 같은 번호를 다시 받으면(리밸런스·재시작) 아무것도 하지 않는다(Q5).
-                if (!job.isTerminal() && job.beginAttempt(attemptId)) {
+                if (job.isTerminal() || !job.beginAttempt(attemptId)) {
+                    return job;
+                }
+                // 독 메시지: 서로 다른 실행 번호가 한도를 넘으면 끝내고 취소 이벤트를 아웃박스에 쓴다(같은 트랜잭션, Q7).
+                if (job.getAttempts() > maxAttempts) {
+                    job.fail(POISON_MESSAGE, now());
+                    outboxRepository.save(JobOutbox.of(jobId, JobTransports.CANCEL_TOPIC, "{}"));
+                } else {
                     job.syncFrom(JobStatus.RUNNING, errorMessage, now(), local(startedAt), local(finishedAt));
                 }
                 return job;

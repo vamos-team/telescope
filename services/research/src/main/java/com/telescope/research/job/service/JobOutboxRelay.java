@@ -53,6 +53,8 @@ public class JobOutboxRelay {
 
     /** 요청 메시지의 이벤트 종류. 토픽이 작업 종류를 가르므로 하나로 둔다. */
     static final String EVENT_TYPE = "job.requested";
+    /** 취소 메시지의 이벤트 종류(#805). 취소 토픽으로 가는 행에 쓴다. */
+    static final String CANCEL_EVENT_TYPE = "job.cancelled";
     /** payload(ai 시작 요청 본문) 모양의 버전. */
     static final int EVENT_VERSION = 1;
     /** 메시지가 브로커 상한(약 1MB)을 넘어 보내지 못한 작업의 사유. 화면에 그대로 보인다. */
@@ -146,7 +148,8 @@ public class JobOutboxRelay {
     private CompletableFuture<?> publish(JobOutbox row) {
         try {
             JsonNode payload = MAPPER.readTree(row.getPayload());
-            return publisher.publish(row.getTopic(), String.valueOf(row.getJobId()), EVENT_TYPE, EVENT_VERSION, payload);
+            String eventType = JobTransports.CANCEL_TOPIC.equals(row.getTopic()) ? CANCEL_EVENT_TYPE : EVENT_TYPE;
+            return publisher.publish(row.getTopic(), String.valueOf(row.getJobId()), eventType, EVENT_VERSION, payload);
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
         }
