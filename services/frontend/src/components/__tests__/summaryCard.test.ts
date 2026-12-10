@@ -1,7 +1,7 @@
 // #628 AI 요약 카드(#660 주장 없음): 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, citedSegments, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, insightView, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -379,5 +379,38 @@ describe("AI 카드 표시와 토큰", () => {
     expect(appSource).toContain('analyst: !ANALYST_VIEW_ENABLED ? "애널리스트 Agent는 준비 중이에요"');
     // 비활성 버튼은 눌러도 실행하지 않는다(실행 함수도 한 번 더 막는다. 다시 생성은 고른 카드와 상관없다)
     expect(appSource).toContain('if (!rg && agentActions.value[kind === "summary" ? "summary" : "analyst"]) return;');
+  });
+});
+
+describe("AI 해석(#713, 결과 v3)", () => {
+  const res = (summaryPart: object, schemaVersion = 3) => toSummaryRun({
+    id: 1, canvasId: 1, jobId: 1, status: "COMPLETED", errorMessage: null, asOfDate: null, selectedCardIds: [],
+    result: { schemaVersion, summary: { body: "본문", ...summaryPart } },
+  });
+
+  it("v3의 insights를 읽고, 글이 빈 항목은 뺀다", () => {
+    const run = res({ insights: [{ key: "in1", text: "해석 [a#r1].", cites: ["[a#r1]"] }, { key: "in2", text: " " }] });
+    expect(run.insights).toEqual([{ key: "in1", text: "해석 [a#r1].", cites: ["[a#r1]"] }]);
+    expect(run.legacy).toBe(false);
+  });
+
+  it("칸이 없는 v2 결과는 undefined(구역 없음), 빈 배열은 빈 배열(해석 없음)", () => {
+    expect(res({}, 2).insights).toBeUndefined();
+    expect(res({ insights: [] }).insights).toEqual([]);
+    expect(nodeSource).toContain('<section v-if="insights" class="sm-insights"');
+  });
+
+  it("글에서 근거 ID를 지우고, 칩은 근거 카드마다 하나에 모은다", () => {
+    const list: SummaryCite[] = [...cites, { cite: "[a#r2]", cardId: "a" }];
+    const v = insightView({ key: "in1", text: "감가상각비가 줄었다 [a#r1] [a#r2]. 이익은 [연결] 기준으로 늘었다 [b#f1].", cites: ["[a#r1]", "[a#r2]", "[b#f1]"] }, list);
+    expect(v.parts.map((p) => p.text).join("")).toBe("감가상각비가 줄었다. 이익은 [연결] 기준으로 늘었다.");
+    expect(v.chips.map((g) => g.map((c) => c.cite))).toEqual([["[a#r1]", "[a#r2]"], ["[b#f1]"]]);
+  });
+
+  it("로컬 예시에는 고른 카드를 근거로 한 해석이 있고, 근거가 없으면 비어 있다", () => {
+    const run = buildLocalSummary([table("a"), doc("b")], null, (id) => id, "l");
+    expect(run.insights).toHaveLength(2);
+    expect(insightView(run.insights![0], run.cites).chips.map((g) => g[0].cardId)).toEqual(["a", "b"]);
+    expect(buildLocalSummary([], null, (id) => id, "l").insights).toEqual([]);
   });
 });

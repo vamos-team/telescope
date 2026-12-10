@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // AI 요약 카드(#628): 요약 에이전트(#627 · #660)가 쓴 요약 본문 · 차트 · 근거 카드 링크(주장 목록은 #660에서 없어짐). 머리는 다른 카드와 같고, 노란 글로우 테두리와 카드 밖 오른쪽 위 스텔라 그림(AiMark)으로 AI가 쓴 카드임을 알린다.
-// 근거는 칩으로 달지 않는다: 근거가 달린 글에 마우스를 올리면 옅은 보라로 칠하고 누르면 근거 카드로 이동한다(SummaryParts).
+// 본문 근거는 칩으로 달지 않는다: 근거가 달린 글에 마우스를 올리면 옅은 보라로 칠하고 누르면 근거 카드로 이동한다(SummaryParts).
+// 본문 · 차트 아래 AI 해석 구역(#713)만 문장마다 근거 칩을 단다.
 // 제목은 말줄임 없이 다 보인다. 본문은 IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc)로 그린다.
 // 글은 사용자가 고치지 않는다. 근거가 바뀌면 카드 맨 아래 다시 생성 아이콘이 켜진다.
-import { computed, watch } from "vue";
+import { computed, reactive, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
-import { bodyBlocks, citedSegments, evidenceChanges, evidenceLinkChanges, summarySources, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, evidenceChanges, evidenceLinkChanges, insightView, nextCite, summarySources, titleSize, type SummaryCite } from "../summaryCard";
 import SummaryChart from "./SummaryChart.vue";
 import SummaryParts from "./SummaryParts.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
@@ -31,6 +32,19 @@ const canRegen = computed(() => !!staleText.value || !!run.value?.legacy);
 const regenTip = computed(() => (staleText.value ? `근거가 바뀌었어요 · 다시 생성 (${staleText.value})` : run.value?.legacy ? "예전 형식의 요약이에요 · 다시 생성" : "근거가 바뀌면 다시 생성할 수 있어요"));
 function regenerate() { if (canRegen.value && card.value) props.data.onRegenerate?.(card.value.id); }
 const body = computed(() => bodyBlocks(run.value?.body ?? "", run.value?.cites ?? []));
+const insights = computed(() => run.value?.insights?.map((x) => ({ key: x.key, ...insightView(x, run.value!.cites) })));
+const lastCite = reactive<Record<string, number>>({});  // 칩마다 바로 전에 간 근거 순번
+const chipName = (g: SummaryCite[]) => (g[0].label || g[0].source || "근거") + (g.length > 1 ? ` 외 ${g.length - 1}` : "");
+function chipTip(g: SummaryCite[]) {
+  if (!g.some(alive)) return g[0].cardId ? "근거 카드가 지워져 이동할 수 없습니다" : "캔버스 카드에 없는 근거라 이동할 수 없습니다";
+  return g.length > 1 ? `근거 ${g.length}개 · 누르면 근거 카드로 이동, 다시 누르면 다음 근거` : `누르면 근거 ${[g[0].source, g[0].label].filter(Boolean).join(" · ") || "카드"}(으)로 이동`;
+}
+function goChip(key: string, g: SummaryCite[]) {
+  const i = nextCite(g, alive, lastCite[key] ?? -1);
+  if (i < 0) return;
+  lastCite[key] = i;
+  props.data.onFocus?.(g[i].cardId!, g[i].cite);
+}
 const title = computed(() => card.value?.text || "AI 요약");
 const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.cardId);
 </script>
@@ -60,6 +74,23 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
         </template>
         <!-- 차트는 본문 뒤에 순서대로(#660에서 주장 연결이 없어짐) -->
         <SummaryChart v-for="c in run.charts ?? []" :key="c.key" :spec="c.spec" />
+        <!-- AI 해석(#713): 사실만 쓰는 본문과 선 · 제목 · 안내 한 줄로 갈라, AI의 해석임을 알린다 -->
+        <section v-if="insights" class="sm-insights" aria-label="AI 해석">
+          <h3>AI 해석</h3>
+          <template v-if="insights.length">
+            <p class="sm-insights-note">근거를 이어 본 AI의 해석이에요. 확인된 사실이 아닐 수 있어요.</p>
+            <ul>
+              <li v-for="x in insights" :key="x.key">
+                <p class="docrep-p"><SummaryParts :segs="[{ parts: x.parts, cites: [] }]" :alive="alive" /></p>
+                <div v-if="x.chips.length" class="sm-chips">
+                  <button v-for="g in x.chips" :key="g[0].cite" type="button" class="sm-chip" :aria-disabled="g.some(alive) ? undefined : 'true'"
+                    :title="chipTip(g)" :aria-label="`${chipName(g)} (${chipTip(g)})`" @click="goChip(x.key + g[0].cite, g)">{{ chipName(g) }}</button>
+                </div>
+              </li>
+            </ul>
+          </template>
+          <p v-else class="sm-insights-note">이번 근거로는 덧붙일 해석이 없어요.</p>
+        </section>
         <template v-if="run.gaps.length">
           <h3>확인되지 않는 부분</h3>
           <ul class="docrep-list sm-gaps">

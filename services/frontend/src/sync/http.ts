@@ -567,7 +567,7 @@ export interface ServerSummaryResponse {
   /** 실행할 때 근거 카드 사이의 연결과 선 메모 */
   evidenceLinks?: { source: string; target: string; memo?: string | null }[] | null;
   result: {
-    /** 2: 주장 없는 결과(#660). 1 또는 없음: 주장(claims)이 있던 예전 결과 */
+    /** 3: AI 해석(insights) 추가(#713). 2: 주장 없는 결과(#660). 1 또는 없음: 주장(claims)이 있던 예전 결과 */
     schemaVersion?: number | null;
     summary?: {
       title?: string | null;
@@ -576,6 +576,8 @@ export interface ServerSummaryResponse {
       /** 예전 결과(schemaVersion 1)에만 있다 */
       claims?: { text: string; cites?: string[] | null }[] | null;
       body?: string | null;
+      /** AI 해석 0~3개(schemaVersion 3). 예전 결과에는 칸이 없다 */
+      insights?: { key?: string | null; text?: string | null; cites?: string[] | null }[] | null;
       gaps?: string[] | null;
       cites?: { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }[] | null;
     } | null;

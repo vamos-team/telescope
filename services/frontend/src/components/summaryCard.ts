@@ -11,6 +11,8 @@ export interface SummaryCite { cite: string; cardId?: string | null; label?: str
 export interface EvidenceCard { id: string; kind: string; [k: string]: unknown }
 /** 요약 카드 안의 차트 하나. 본문 뒤에 순서대로 그린다(#660에서 주장 연결 claimIndexes가 없어짐) */
 export interface SummaryChart { key: string; spec: ChartSpec }
+/** AI 해석 한 항목(#713, 결과 v3 `summary.insights[]`). text에는 문장 끝 근거 ID가 그대로 있다 */
+export interface SummaryInsight { key: string; text: string; cites: string[] }
 export interface EvidenceLink { source: string; target: string; memo?: string | null }
 /** 요약 실행 결과 하나(GET /api/v1/summaries/{id}를 화면 모양으로 맞춘 것). 고치지 않고 실행마다 쌓인다. */
 export interface SummaryRun {
@@ -27,6 +29,8 @@ export interface SummaryRun {
   /** 차트(0~2개, #627 계약 7.3). 값은 build_chart가 계산한 ChartSpec 그대로이고 화면은 고치지 않는다. 없으면 그리지 않는다 */
   charts?: SummaryChart[];
   body: string;
+  /** AI 해석(0~3개). 칸이 없으면(v2 이전 결과) 구역을 그리지 않고, 빈 배열이면 "해석 없음"을 알린다 */
+  insights?: SummaryInsight[];
   gaps: string[];
   cites: SummaryCite[];
   warnings: string[];
@@ -196,6 +200,18 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
     if (b.type === "mdtable") return [b.headers, ...b.rows].map((r) => ({ type: "paragraph" as const, segs: citedSegments(r.join(" · "), cites) }));
     return [];
   });
+}
+
+/**
+ * AI 해석 한 항목을 글과 근거 칩으로 나눈다. 글에서는 근거 ID를 지우고, 칩은 근거가 나온 카드마다 하나다
+ * (같은 카드의 근거 여러 개는 칩 하나에 모아, 누를 때마다 다음 근거로 간다). 근거 목록에 없는 ID는 칩을 만들지 않는다.
+ */
+export function insightView(insight: SummaryInsight, cites: SummaryCite[]): { parts: SummaryPart[]; chips: SummaryCite[][] } {
+  const known = new Map(cites.map((c) => [c.cite, c]));
+  const chips = new Map<string, SummaryCite[]>();
+  for (const id of insight.cites) { const c = known.get(id); if (c) chips.set(c.cardId || c.cite, [...(chips.get(c.cardId || c.cite) ?? []), c]); }
+  const text = insight.text.replace(/\s*\[[^[\]]+\]/g, (m) => (known.has(m.trim()) || insight.cites.includes(m.trim()) ? "" : m));
+  return { parts: styled(text.trim()), chips: [...chips.values()] };
 }
 
 /**
