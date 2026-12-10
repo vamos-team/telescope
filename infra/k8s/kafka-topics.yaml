@@ -36,6 +36,8 @@ spec:
                 --config retention.ms=604800000
               create --topic telescope.job.requested-dlq --partitions 1 --replication-factor 1 \
                 --config retention.ms=2592000000
+              create --topic telescope.job.status-dlq --partitions 1 --replication-factor 1 \
+                --config retention.ms=2592000000
               create --topic telescope.job.cancelled --partitions 3 --replication-factor 1 \
                 --config retention.ms=604800000 --config cleanup.policy=compact,delete --config segment.ms=3600000
           resources:
