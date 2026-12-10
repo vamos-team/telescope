@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildDocToc,
   docSummary,
+  docViewOnUpdate,
   initialDocView,
   extraUnitTables,
   isNumericCell,
@@ -301,6 +302,13 @@ describe("문서 카드 요약 먼저 보기(#783)", () => {
     expect(initialDocView("요약")).toBe("summary");
     expect(initialDocView("")).toBe("original");
     expect(initialDocView("요약", "u3")).toBe("original");
+  });
+
+  it("같은 문서가 나중에 요약과 함께 들어오면 사용자가 고르지 않았을 때만 요약으로 바꾼다", () => {
+    expect(docViewOnUpdate("original", "요약", undefined, false)).toBe("summary");
+    expect(docViewOnUpdate("original", "요약", undefined, true)).toBe("original");
+    expect(docViewOnUpdate("original", "요약", "u2", false)).toBe("original");
+    expect(docViewOnUpdate("summary", "", undefined, false)).toBe("original");
   });
 
   it("요약 버전은 프롬프트 판만 보인다", () => {

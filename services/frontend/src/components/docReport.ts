@@ -98,6 +98,14 @@ export function initialDocView(summary: string, unitId?: string | null): DocView
   return summary && !unitId ? "summary" : "original";
 }
 
+/**
+ * 문서 정보가 다시 들어올 때의 보기(#783). 같은 문서가 나중에 요약과 함께 다시 등록되면(registerDoc · cacheServerDoc)
+ * 사용자가 직접 바꾸거나 근거 이동으로 원문을 연 적이 없을 때만 처음 보기 규칙을 다시 따른다
+ */
+export function docViewOnUpdate(current: DocView, summary: string, unitId: string | null | undefined, userChose: boolean): DocView {
+  return userChose ? current : initialDocView(summary, unitId);
+}
+
 /** 요약 버전의 프롬프트 판(`dart-summary-1:모델` → `dart-summary-1`). 모델 이름은 툴팁으로만 둔다 */
 export function summaryVersionLabel(v?: string | null): string {
   return v?.split(":")[0].trim() ?? "";

@@ -8,7 +8,7 @@ import { api, companyLabel, docQuarter, docRceptNo, docTitle, isTableMissingErro
 import type { DocUnit, DocUnitText } from "../../sync/http";
 import { useCanvas, type DocCard } from "../../stores/canvas";
 import { FILING_SYNC_MODE } from "../../sync/config";
-import { docSummary, initialDocView, splitUnitTitle, summaryVersionLabel, type DocView } from "../docReport";
+import { docSummary, docViewOnUpdate, splitUnitTitle, summaryVersionLabel, type DocView } from "../docReport";
 import ReportContent from "../ReportContent.vue";
 import CardMemo from "./CardMemo.vue";
 import CardChrome from "./CardChrome.vue";
@@ -136,7 +136,7 @@ async function loadUnits() {
 
 function onCardScroll() {
   const el = bodyEl.value;
-  if (!el || loadingMore.value || loadedCount.value >= units.value.length) return;
+  if (!el || view.value !== "original" || loadingMore.value || loadedCount.value >= units.value.length) return;
   if (el.scrollHeight - el.scrollTop - el.clientHeight < 300) {
     void fetchRange(loadedCount.value, loadedCount.value + BATCH, loadRun);
   }
@@ -180,11 +180,16 @@ const myHighlight = computed(() => (card.value && cv.docHighlight?.cardId === ca
 
 // 보기(#783): 이 사람 화면에만 두는 상태라 캔버스 이벤트로 보내지 않는다. 원문 단위는 원문 보기에서 처음 한 번만 불러온다
 const view = ref<DocView>("original");
+let userChose = false;  // 직접 바꿨거나 근거 이동으로 원문을 열었으면, 늦게 온 요약이 보기를 되돌리지 않는다
 let unitsFor = "";
-watch(() => d.value?.id, () => {
-  view.value = initialDocView(summary.value, myHighlight.value?.unitId);
-  unitsFor = "";
+watch(() => d.value?.id, () => { userChose = false; unitsFor = ""; }, { immediate: true });
+watch([() => d.value?.id, summary], () => {
+  view.value = docViewOnUpdate(view.value, summary.value, myHighlight.value?.unitId, userChose);
 }, { immediate: true });
+function toggleView() {
+  userChose = true;
+  view.value = view.value === "summary" ? "original" : "summary";
+}
 watch([() => d.value?.id, view], () => {
   if (view.value !== "original" || !d.value || unitsFor === d.value.id) return;
   unitsFor = d.value.id;
@@ -210,7 +215,7 @@ async function scrollToHighlight() {
 }
 // 요약 보기에서 근거 이동이 오면 원문으로 바꾼다. 처음 여는 원문은 loadUnits가 대상 섹션부터 불러와 이동한다(#783)
 watch(() => [myHighlight.value?.unitId, myHighlight.value?.token] as const, ([uid]) => {
-  if (uid) view.value = "original";
+  if (uid) { userChose = true; view.value = "original"; }
   void scrollToHighlight();
 });
 
@@ -258,7 +263,7 @@ async function openStatements() {
           <div class="dtop">
             <h1>{{ displayQuarter(d.title) }}</h1>
             <div class="meta"><span>{{ displayQuarter(reportMeta) }}</span>
-              <button v-if="summary" type="button" class="nodrag act-btn" @click="view = view === 'summary' ? 'original' : 'summary'">{{ view === "summary" ? "원문 보기" : "요약 보기" }}</button></div>
+              <button v-if="summary" type="button" class="nodrag act-btn" @click="toggleView">{{ view === "summary" ? "원문 보기" : "요약 보기" }}</button></div>
           </div>
 
           <div v-if="view === 'summary'" class="docrep-sum">
