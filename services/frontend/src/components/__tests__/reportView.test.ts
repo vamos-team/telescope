@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cellText, docOrder, evidenceMap, kindLabel, opinionMessage, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, opinionMessage, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import viewSource from "../ReportView.vue?raw";
 import blocksSource from "../ReportBlocks.vue?raw";
@@ -80,6 +80,24 @@ describe("display helpers", () => {
       .toEqual(["2025Q4 영업이익 10,000억원"]);
     expect(appendixLines({ cardId: "d1", kind: "doc", label: "IR", content: { title: "IR", publishedDate: "2026-02-10", summary: "요약" } }))
       .toEqual(["발행 2026-02-10", "요약"]);
+  });
+});
+
+describe("cardName", () => {
+  const title = (id: string) => ({ d1: "SKT 2025 4Q 실적발표" } as Record<string, string>)[id] ?? id;
+
+  it("server label wins when it is a real name", () => {
+    expect(cardName({ cardId: "d1", kind: "doc", label: "IR 자료" }, title)).toBe("IR 자료");
+  });
+
+  it("label_equal_to_kind_falls_back_to_canvas_title", () => {
+    expect(cardName({ cardId: "d1", kind: "doc", label: "doc" }, title)).toBe("SKT 2025 4Q 실적발표");
+    expect(cardName({ cardId: "d1", kind: "doc", label: "" }, title)).toBe("SKT 2025 4Q 실적발표");
+  });
+
+  it("card gone from canvas shows the kind name", () => {
+    expect(cardName({ cardId: "x9", kind: "doc", label: "doc" }, title)).toBe("문서 카드");
+    expect(cardName({ cardId: "x9", kind: "doc", label: "doc" })).toBe("문서 카드");
   });
 });
 

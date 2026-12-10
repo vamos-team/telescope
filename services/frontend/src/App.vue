@@ -2075,7 +2075,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->
     <AnalysisView v-show="view === 'analysis'" :key="cv.canvasId" :run="run" :flag="flagGo" @cite="focusCite" @card="focusCard" />
     <ReportView v-show="view === 'report'" :session="reportSession" :sessions="reportSessions" :loading="reportLoading" :error="reportError"
-      @open="openReport" @card="focusCard" />
+      :card-title="cv.cardTitle" @open="openReport" @card="focusCard" />
   </div>
   <DashPreviewDialog v-if="dashPreview" :target="dashPreview" :live-card-id="dashPreviewLiveCardId"
     @close="dashPreview = null" @jump="jumpFromDashPreview" />

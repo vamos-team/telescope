@@ -6,10 +6,11 @@ import { DIRECTION_LABEL, OPINION_LABEL, percent } from "./analystView";
 import ReportBlocks from "./ReportBlocks.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
 import type { ReportSession, ReportSessionSummary } from "./report";
-import { appendixLines, docOrder, evidenceMap, kindLabel, opinionMessage, tabLabel } from "./reportView";
+import { appendixLines, cardName, docOrder, evidenceMap, kindLabel, opinionMessage, tabLabel } from "./reportView";
 import { displayQuarter } from "../local/period";
 
-const props = defineProps<{ session: ReportSession | null; sessions: ReportSessionSummary[]; loading?: boolean; error?: string }>();
+// cardTitle: 캔버스의 카드 이름(스토어 cardTitle). 서버 이름표가 종류 이름뿐일 때 쓴다
+const props = defineProps<{ session: ReportSession | null; sessions: ReportSessionSummary[]; loading?: boolean; error?: string; cardTitle?: (cardId: string) => string }>();
 const emit = defineEmits<{ open: [reportId: string]; card: [cardId: string] }>();
 
 const tab = ref(0);
@@ -125,7 +126,7 @@ function goTo(blockId: string) {
                 <h2>{{ p.title }}</h2>
                 <p class="cap">본문에서 쓰지 않은 카드입니다. 에이전트의 글 없이 카드 내용만 싣습니다.</p>
                 <div v-for="a in doc.appendix" :key="a.cardId" class="rbox">
-                  <b>{{ a.label }} <small>{{ kindLabel(a.kind) }}</small></b>
+                  <b>{{ cardName(a, cardTitle) }} <small>{{ kindLabel(a.kind) }}</small></b>
                   <ul><li v-for="(ln, i) in appendixLines(a)" :key="i">{{ ln }}</li></ul>
                   <button type="button" class="rcard" @click="emit('card', a.cardId)">카드 보기</button>
                 </div>
@@ -136,7 +137,7 @@ function goTo(blockId: string) {
                 <div class="tbl"><table>
                   <thead><tr><th>카드</th><th>종류</th><th>본문에 씀</th></tr></thead>
                   <tbody><tr v-for="c in doc.basis" :key="c.cardId">
-                    <td><button type="button" class="rlink" @click="emit('card', c.cardId)">{{ c.label }}</button></td>
+                    <td><button type="button" class="rlink" @click="emit('card', c.cardId)">{{ cardName(c, cardTitle) }}</button></td>
                     <td>{{ kindLabel(c.kind) }}</td><td>{{ c.usedInBody ? "✓" : "–" }}</td>
                   </tr></tbody>
                 </table></div>

@@ -88,3 +88,15 @@ export function appendixLines(item: ReportDoc["appendix"][number]): string[] {
   if (!out.length && typeof c.panel === "string") out.push(`패널 ${c.panel}`);
   return out;
 }
+
+/**
+ * 부록 · 바탕 묶음의 카드 이름. 서버 이름표가 비었거나 종류 이름 그대로면(`doc` 등, 캔버스 카드에 제목 칸이 없을 때)
+ * 캔버스의 카드 이름(`title`, 스토어 `cardTitle`)을 쓰고, 카드가 캔버스에 없으면 `문서 카드`처럼 종류 이름을 쓴다.
+ */
+export function cardName(c: { cardId: string; kind: string; label: string }, title?: (cardId: string) => string): string {
+  const label = c.label.trim();
+  if (label && label !== c.kind && label !== c.cardId) return label;
+  const fromCanvas = title?.(c.cardId);
+  if (fromCanvas && fromCanvas !== c.cardId) return fromCanvas;
+  return `${kindLabel(c.kind)} 카드`;
+}
