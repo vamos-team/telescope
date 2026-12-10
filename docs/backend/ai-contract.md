@@ -434,7 +434,7 @@ backend                                   ai
 |---|---|---|
 | `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30), sort?: date(기본)·sim, asOfDate?: YYYY-MM-DD }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
 | `POST /internal/v1/news/pins` | `{ corpCode, query?: 100자 이하, item: 네이버 원본 }` | `200 { articleId, selectedFile, page, publishedDate }` |
-| `POST /internal/v1/news/pins/lookup` | `{ articleIds: 1~50개, asOfDate?: YYYY-MM-DD }` | `200 { articles: [ { article_id, title, publisher, published_date, url, description, body_text, corp_codes, cite, requested_ids } ], missing: [기사 ID] }` |
+| `POST /internal/v1/news/pins/lookup` | `{ articleIds: 1~50개, asOfDate?: YYYY-MM-DD }` | `200 { articles: [ { article_id, title, publisher, published_date, url, description, body_text, image_url, corp_codes, cite, requested_ids } ], missing: [기사 ID] }` |
 
 | 상태 | 뜻 | research |
 |---|---|---|

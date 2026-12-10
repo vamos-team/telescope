@@ -108,13 +108,14 @@
 { "articleIds": ["2226f8ed482eee86"], "asOfDate": "2025-06-30" }
 // 응답 200
 { "articles": [ { "article_id": "2226f8ed482eee86", "title": "…", "publisher": "…", "published_date": "2025-04-22",
-                  "url": "https://…", "description": "…", "body_text": "…", "corp_codes": ["00159023"],
+                  "url": "https://…", "description": "…", "body_text": "…", "image_url": "https://…", "corp_codes": ["00159023"],
                   "cite": "[news:2226f8ed482eee86]", "requested_ids": ["2226f8ed482eee86"] } ],
   "missing": [] }
 ```
 
 - 칸 이름은 retrieval `get_news_articles`(snake_case)와 같다. retrieval이 그대로 섞어 돌려줄 수 있게 한다.
 - `body_text`는 원문 페이지를 받았으면 본문, 못 받았으면 `null`(요약은 제목·요약으로 쓴다).
+- `image_url`은 원문 페이지의 썸네일이다(#777). `og:image` → `twitter:image` → JSON-LD `image` 순으로 찾고(적재와 같은 값), 원문 페이지를 못 받았거나 이미지가 없으면 `null`. retrieval `get_news_articles`에는 없는 칸이라 화면 기사 열기(research, D7)만 쓰고, retrieval은 섞을 때 뺀다.
 - 고른 적 없는 ID·기준 시점 뒤 기사는 `missing`.
 
 ### 5.4 retrieval 도구 (ai)

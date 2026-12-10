@@ -185,7 +185,8 @@ class SelectedNewsTest(unittest.TestCase):
             self.assertEqual(missing, [])
             self.assertEqual(found, [{"article_id": aid, "title": "SKT 유심 정보 유출", "publisher": "전자신문",
                                       "published_date": "2025-06-30", "url": PICK["originallink"],
-                                      "description": "SKT 해킹", "body_text": None, "corp_codes": ["00159023"],
+                                      "description": "SKT 해킹", "body_text": None, "image_url": None,
+                                      "corp_codes": ["00159023"],
                                       "cite": f"[news:{aid}]", "requested_ids": [aid]}])
 
 
@@ -276,6 +277,8 @@ class SelectedArticlesTest(unittest.TestCase):
             self.assertEqual((a["title"], a["publisher"], a["url"]), (loaded["title"], loaded["publisher"], loaded["url"]))
             self.assertEqual(a["body_text"], loaded["body_text"])
             self.assertEqual(a["description"], loaded["description"])
+            self.assertEqual(a["image_url"], loaded["image_url"])  # 적재 전후 같은 썸네일(원문 페이지 og:image, #777)
+            self.assertEqual(a["image_url"], "https://img/1.jpg")
             self.assertEqual((a["cite"], a["corp_codes"], a["requested_ids"]), (f"[news:{aid}]", ["00159023"], [aid]))
 
     def test_without_a_saved_page_uses_the_naver_pub_date_like_the_loader(self):
@@ -287,6 +290,7 @@ class SelectedArticlesTest(unittest.TestCase):
             self.assertEqual(got[0]["published_date"], "2025-04-22")
             self.assertEqual(got[0]["published_date"], loaded["published_date"].isoformat())
             self.assertIsNone(got[0]["body_text"])
+            self.assertIsNone(got[0]["image_url"])  # 원문 페이지를 못 받으면 썸네일도 없다(적재 때 받으면 생긴다)
 
     def test_as_of_unknown_and_bad_ids_are_missing(self):
         with tempfile.TemporaryDirectory() as d:
