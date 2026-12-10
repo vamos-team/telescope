@@ -34,8 +34,13 @@ public record NewsDocumentResponse(
         String url,
         boolean uploaded,
         String img,
-        boolean pending
+        Boolean pending
 ) implements DocumentView {
+
+    /** retrieval의 판 기사에는 {@code pending} 칸이 없다. 비어 있으면 판 기사({@code false})다. */
+    public NewsDocumentResponse {
+        pending = Boolean.TRUE.equals(pending);
+    }
 
     /** 화면이 쓰는 뉴스 문서 ID 앞머리. */
     public static final String ID_PREFIX = "news:";

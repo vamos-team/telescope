@@ -4,6 +4,7 @@ import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.web.RequestIdFilter;
 import com.telescope.research.dashboard.dto.ChartRequest;
+import com.telescope.research.document.dto.NewsDocumentResponse;
 import com.telescope.research.filing.dto.FilingNoteQuery;
 import com.telescope.research.filing.dto.FilingNoteTable;
 import com.telescope.research.filing.dto.TableGoneResponse;
@@ -470,7 +471,9 @@ class HttpRetrievalClientTest {
                 .andRespond(withStatus(HttpStatusCode.valueOf(404)).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"code\":\"NEWS_NOT_FOUND\",\"message\":\"\"}"));
 
-        assertThat(client.newsArticle(VERSION, "2222222222222222").id()).isEqualTo("news:1111111111111111");
+        NewsDocumentResponse opened = client.newsArticle(VERSION, "2222222222222222");
+        assertThat(opened.id()).isEqualTo("news:1111111111111111");
+        assertThat(opened.pending()).isFalse();  // 판 기사에는 pending 칸이 없다(#760)
         assertThatThrownBy(() -> client.newsArticle(VERSION, "ffffffffffffffff"))
                 .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
     }
