@@ -129,3 +129,17 @@ it("sessionCiteOf는 표가 캐시에 없어도 같은 접수번호의 주장 �
   expect(citeGroups(unknown)).toHaveLength(2);
   expect(unknown.map(citeFullName)).toEqual(["공시 · 20990103000003:D999999#r0c0", "공시 · 20990104000004:D999999#r0c0"]);
 });
+
+it("analysisMd의 지적은 카드 ID 대신 카드 이름으로 카드마다 한 줄이다(#743)", () => {
+  const session = {
+    id: "a2", at: "2026-12-01T00:00:00.000Z", sig: "s", cards: 2, quarter: "2026년 1분기",
+    review: { memos: [], claims: [], overall: { verdict: "부족", text: "부족" }, insights: [], note: "",
+      findings: [{ cardId: "uuid-1", level: "bad", text: "근거 부족", ref: "x" }, { cardId: "uuid-1", level: "warn", text: "다른 카드와 연결 없음", ref: "check" },
+        { cardId: "uuid-gone", level: "warn", text: "다른 카드와 연결 없음", ref: "check" }] },
+    questions: null, assume: [], eval: null,
+  } as Session;
+  const md = analysisMd(api.analysis, session, "p", "#", (id) => (id === "uuid-1" ? "SKT 연결손익계산서" : "삭제된 카드"));
+  expect(md).toContain("- SKT 연결손익계산서: 근거 부족 · 다른 카드와 연결 없음");
+  expect(md).toContain("- 삭제된 카드: 다른 카드와 연결 없음");
+  expect(md).not.toContain("uuid-");
+});

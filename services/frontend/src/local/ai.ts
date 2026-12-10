@@ -520,13 +520,14 @@ export function claimPrompt(a: Analysis, r: Review, canvas: string, quarter: str
 }
 // Markdown으로 내보내기: 검토부터 질문(평가가 있으면 평가까지) 한 파일로
 // 근거는 근거 ID 대신 화면과 같은 출처 태그 이름의 참조식 링크(`[KT 공시][근거1]`)로 쓰고, 근거 ID는 파일 끝 정의의 제목에 남긴다(#743)
-export function analysisMd(a: Analysis, s: Session, canvas: string, href = "#") {
+// 지적은 카드 ID 대신 카드 이름(cardName, 화면 지적 표와 같은 이름. 없는 카드는 "삭제된 카드")으로 쓴다
+export function analysisMd(a: Analysis, s: Session, canvas: string, href = "#", cardName: (id: string) => string = () => "카드") {
   const refs: string[] = [], of = sessionCiteOf(s.review);
   const tags = (cites: string[]) => citeMdLinks(cites.map(of), refs, href);
-  const body = analysisMdBody(a, s, canvas, tags);
+  const body = analysisMdBody(a, s, canvas, tags, cardName);
   return refs.length ? `${body}\n\n<!-- 근거 목록: 위 출처 태그의 근거 ID(추적용) -->\n${refs.join("\n")}\n` : body;
 }
-function analysisMdBody(a: Analysis, s: Session, canvas: string, tags: (cites: string[]) => string) {
+function analysisMdBody(a: Analysis, s: Session, canvas: string, tags: (cites: string[]) => string, cardName: (id: string) => string) {
   const r = s.review, L: string[] = [`# ${canvas} 분석`, "", `기준 시점 ${s.quarter} · 근거 카드 ${s.cards}장 · 작성 ${s.at.slice(0, 10)}`, "",
     "## 1. 검토", "", `**총평** ${r.overall.text}`, "", "### 주장별 검토"];
   r.claims.forEach((c, i) => {
@@ -534,7 +535,10 @@ function analysisMdBody(a: Analysis, s: Session, canvas: string, tags: (cites: s
     L.push(...(c.evidence.length ? c.evidence.map((e) => `- ${e.label} ${tags([e.cite])}`) : ["- 캔버스에 근거 없음"]));
     if (c.need) L.push(`- 보완: ${c.need}`);
   });
-  if (r.findings.length) L.push("", "### 캔버스에 표시한 지적", ...r.findings.map((f) => `- ${f.cardId}: ${f.text}`));
+  // 화면 지적 표처럼 카드마다 한 줄로 모은다
+  const byCard = new Map<string, string[]>();
+  for (const f of r.findings) byCard.set(f.cardId, [...(byCard.get(f.cardId) ?? []), f.text]);
+  if (byCard.size) L.push("", "### 캔버스에 표시한 지적", ...[...byCard].map(([id, xs]) => `- ${cardName(id)}: ${xs.join(" · ")}`));
   if (r.memos.length) L.push("", "### 메모 분류", ...r.memos.map((m) => `- [${m.kind}] ${m.text} (${m.where})`));
   if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` ${tags([f.cite])}` : ""}`), ...(i.ai ? [`- AI 해석: ${i.ai}`] : [])]));
   if (!s.questions) return L.join("\n");  // 아직 질문하기 전이면 검토까지만

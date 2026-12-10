@@ -468,9 +468,11 @@ const cnt = (v: string) => rv.value?.claims.filter((c) => c.verdict === v).lengt
 const bySource = computed(() => { const m = new Map<string, number[]>();
   for (const c of rv.value?.claims ?? []) { const r = m.get(c.source) ?? [0, 0, 0, 0]; r[0]++; r[c.verdict === "충분" ? 1 : c.verdict === "보통" ? 2 : 3]++; m.set(c.source, r); }
   return [...m]; });
+// 카드 이름: 화면 지적 표와 Markdown 내보내기가 함께 쓴다. 카드 ID는 화면 글자로 내지 않는다(#743)
+const cardName = (id: string) => (cv.cards.some((c) => c.id === id) ? cv.cardTitle(id) : "삭제된 카드");
 const findingsByCard = computed(() => {
   const m = new Map<string, { id: string; title: string; items: Review["findings"] }>();
-  for (const f of rv.value?.findings ?? []) { if (!m.has(f.cardId)) m.set(f.cardId, { id: f.cardId, title: cv.cards.some((c) => c.id === f.cardId) ? cv.cardTitle(f.cardId) : "지운 카드", items: [] }); m.get(f.cardId)!.items.push(f); }
+  for (const f of rv.value?.findings ?? []) { if (!m.has(f.cardId)) m.set(f.cardId, { id: f.cardId, title: cardName(f.cardId), items: [] }); m.get(f.cardId)!.items.push(f); }
   return [...m.values()];
 });
 const needs = computed(() => [...new Set((rv.value?.claims ?? []).filter((c) => c.need && c.verdict !== "충분").map((c) => c.need!))]);
@@ -493,7 +495,7 @@ function download(name: string, text: string) {
 const xmode = ref<"prompt" | "md">("prompt"), copied = ref(false);
 const xtext = computed(() => !rv.value ? "" : xmode.value === "prompt"
   ? claimPrompt(A, rv.value, cv.canvasName, cur.value?.quarter ?? cv.pageQuarter)
-  : cur.value ? analysisMd(A, cur.value, cv.canvasName, location.href.split("#")[0] + routeHref({ canvasId: cv.canvasId, view: "canvas", homePage: "pages" })) : "");
+  : cur.value ? analysisMd(A, cur.value, cv.canvasName, location.href.split("#")[0] + routeHref({ canvasId: cv.canvasId, view: "canvas", homePage: "pages" }), cardName) : "");
 async function copyX() { try { await navigator.clipboard.writeText(xtext.value); copied.value = true; setTimeout(() => (copied.value = false), 1500); } catch { /* 권한 없음 */ } }
 </script>
 
