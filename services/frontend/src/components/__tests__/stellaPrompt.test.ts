@@ -1,7 +1,7 @@
 // #628 · #658 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ANALYST_NOTE_KEY, CHAT_REST_MS, CHAT_SHOW_MS, PLAN_EXAMPLE, STELLA_CHATTER, STELLA_GREETING, SUMMARY_NOTE_KEY, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { ANALYST_NOTE_KEY, CHAT_REST_MS, CHAT_SHOW_MS, PLAN_EXAMPLE, STELLA_CHATTER, STELLA_DONE_CHAT, STELLA_GREETING, SUMMARY_NOTE_KEY, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
 import { EXTERNAL_AI_ANALYST_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../../sync/config";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
@@ -225,12 +225,26 @@ describe("#740 stella 말 걸기", () => {
   it("작업을 방해하지 않게 조용히 한다: 입력창 · 진행 · 세로 툴바 · Agent 말풍선 · 고른 카드 · 돋보기 · 도장 · 별 hover · 입력 중 · 화면 숨김", () => {
     const q = appSource.slice(appSource.indexOf("const chatQuiet = computed("), appSource.indexOf("let chatTimer"));
     for (const k of ["promptOpen.value", "promptBusy.value", 'dockMode.value !== "bottom"', "!!agentSay.value", "showPicked.value", "lensOn.value", "stampMenu.value", "!!stampAim.value", "chatHover.value", "chatTyping.value", "pageHidden.value", "cv.readOnly", "!PROMPT_ENABLED"]) expect(q).toContain(k);
-    expect(appSource).toMatch(/watch\(chatQuiet, \(quiet\) => \{ clearTimeout\(chatTimer\); chatShow\.value = false; if \(!quiet\) chatStep\(true, CHAT_FIRST_MS\); \}, \{ immediate: true \}\);/);
+    expect(appSource).toMatch(/watch\(chatQuiet, \(quiet\) => \{ clearTimeout\(chatTimer\); chatShow\.value = false; if \(!quiet\) chatStep\(true, promptUnseen\.value \? 0 : CHAT_FIRST_MS\); \}, \{ immediate: true \}\);/);
   });
 
   it("말풍선은 낭독기에 되풀이해 읽히지 않고(aria-hidden), 누르면 stella 입력창을 연다", () => {
-    expect(appSource).toContain('<span v-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>');
+    expect(appSource).toContain('<span v-else-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>');
     expect(appSource).toContain('@pointerenter="chatHover = true" @pointerleave="chatHover = false"');
+  });
+
+  it("입력창이 닫힌 동안 끝난 결과(#808): 열 때 지우지 않고 보여 주고, 그때까지 별 위 말풍선이 알린다", () => {
+    expect(STELLA_DONE_CHAT).toBe("카드 배치를 마쳤어요. 눌러서 확인해 보세요.");
+    const show = appSource.slice(appSource.indexOf("function showPromptResult("), appSource.indexOf("function finalizePromptPlacement("));
+    expect(show).toContain("promptUnseen.value = !!result && !promptOpen.value;");
+    // 닫힌 동안에는 자동으로 지우는 시간을 세지 않는다
+    expect(show).toContain("if (result && !result.reasons.length && !promptUnseen.value) {");
+    const open = appSource.slice(appSource.indexOf("function openPrompt()"), appSource.indexOf("function clearPromptFeedback()"));
+    expect(open).toContain("const unseen = promptUnseen.value ? promptResult.value : null;");
+    expect(open).toMatch(/promptOpen\.value = true;\s*showPromptResult\(unseen\);\s*\}/);
+    // 알림은 입력창을 억지로 다시 열지 않고, 열어 볼 때까지 별 위 말풍선에 남는다(낭독기에도 한 번 알림)
+    expect(appSource).toContain("if (show) { chatShow.value = true; if (!promptUnseen.value) chatStep(false, CHAT_SHOW_MS); return; }");
+    expect(appSource).toContain('<span v-if="chatShow && promptUnseen" key="done" class="star-chat" role="status" @click="openPrompt">{{ STELLA_DONE_CHAT }}</span>');
   });
 
   it("stella 말풍선과 같은 면 · 선 · 그림자 · 반경, 늘 한 줄, 별은 44px로 살짝 줄임", () => {
