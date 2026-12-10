@@ -691,9 +691,8 @@ const promptText = ref("");
 const promptBusy = ref(false);
 const promptJobStatus = ref<Job["status"] | null>(null);
 const promptElapsed = ref(0);
-// stella가 지금 권하는 것과, 추천으로 채운 문장(사용자가 고쳤는지 가리는 데 씀). stella는 카드 구성만 실행한다(#658)
+// stella가 지금 권하는 것(인사 · 빈 입력창의 흐린 예시 힌트). stella는 카드 구성만 실행한다(#658)
 const stellaRec = ref<StellaRecommend>(recommendPrompt());
-let lastRecText = "";
 const promptBar = useTemplateRef<{ focusBox: () => void }>("promptBar");
 const promptFeedback = ref<PromptFeedback | null>(null);
 const promptResult = ref<StellaResult | null>(null);
@@ -746,7 +745,7 @@ function finalizePromptPlacement(
   sid: string,
   cid: string,
 ) {
-  promptText.value = ""; lastRecText = "";
+  promptText.value = "";
   pendingPromptSave.value = null;
   // 말풍선은 제목(무엇을 했는지) → 보조 줄(기준일) → 연결 목록 순으로 그린다. 기준일은 제목 문장에서 떼어 보조 줄로
   const baseMsg = applied.linkIds.length
@@ -849,16 +848,6 @@ async function settlePromptPlacement(applied: ApplyPromptLayoutResult, stillSame
   layoutCards(placed);
   return true;
 }
-/**
- * 카드 구성 추천 문장을 채운다. 입력창이 비었거나 지난 추천 그대로일 때만 바꾼다(사용자가 고친 문장은 지우지 않는다).
- *
- * @param force 입력창 문장을 추천으로 덮어쓸지(새로 열 때)
- */
-function applyRecommend(force = false) {
-  if (promptBusy.value) return;
-  const rec = stellaRec.value = recommendPrompt();
-  if (force || !promptText.value.trim() || promptText.value === lastRecText) { promptText.value = rec.text; lastRecText = rec.text; }
-}
 // stella 아이콘 · / : 입력창을 화면 아래에 연다
 function openPrompt() {
   if (cv.readOnly || !PROMPT_ENABLED) return;
@@ -867,7 +856,8 @@ function openPrompt() {
   // 진행 중에 닫았으면(세로 툴바의 [요약] 등) 진행 상태 · 취소 버튼 그대로 다시 연다. 문장 · 결과는 건드리지 않는다
   if (promptBusy.value) { promptOpen.value = true; return; }
   promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
-  applyRecommend(true);
+  // 새로 열면 빈 입력창으로 시작한다. 예시는 값이 아니라 흐린 힌트로만 보이고 Tab으로 채운다(#739)
+  stellaRec.value = recommendPrompt(); promptText.value = "";
   promptOpen.value = true;
 }
 function clearPromptFeedback() { promptFeedback.value = null; pendingPromptSave.value = null; if (promptResult.value) showPromptResult(null); }
@@ -1925,6 +1915,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
               ref="promptBar"
               v-model:prompt="promptText"
               :busy="promptBusy"
+              :hint="stellaRec.hint"
               described-by="stella-say"
               @submit="submitPrompt"
               @cancel-job="cancelPromptJob"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 화면 아래에 열린 채 고정되는 stella(AI) 입력창(#528). 하단 중앙바 자리를 대신한다.
-// 안내 문구는 입력창 안에 두지 않는다: 질문 · 추천 · 진행 · 결과 · 오류는 입력창 위 stella 말풍선(App)이 말한다.
+// 입력창 안에는 빈 칸일 때 흐린 예시 힌트(`예) …` + `Tab`)만 둔다. 값은 비어 있고 Tab을 누르면 예시가 채워진다(#739).
+// 질문 · 진행 · 결과 · 오류는 입력창 위 stella 말풍선(App)이 말한다.
 // 캔버스 바탕을 눌러도 접히지 않고, Esc나 입력창 밖 오른쪽 × 버튼(App)으로만 닫힌다. 외부 AI 전송 안내도 말풍선이 처음 한 번만 말한다.
 // stella는 카드 배치(구성) Agent만 실행한다. 요약 Agent · 애널리스트 Agent 버튼은 하단 중앙바에 있다(#658).
 import { computed, nextTick, onMounted, ref, watch } from "vue";
@@ -18,6 +19,8 @@ const props = defineProps<{
   busy: boolean;
   /** 말풍선의 말(stella가 지금 하는 말). 입력창이 그 말로 설명되게 잇는다 */
   describedBy?: string;
+  /** 빈 입력창에 흐리게 보일 예시 문장(`예)` 없이). Tab을 누르면 이 문장이 채워진다(#739) */
+  hint?: string;
 }>();
 
 const emit = defineEmits<{
@@ -48,7 +51,24 @@ function onInput(e: Event) {
   nextTick(resizeBox);
 }
 
+/** 완전히 빈 입력창에서만 예시 힌트를 보인다. 공백이라도 있으면 커서가 힌트 글자 위에 겹치므로 숨긴다 */
+const showHint = computed(() => !!props.hint && !props.prompt);
+
+/** 예시 문장을 입력창에 채우고 커서를 끝에 둔다 */
+function fillHint() {
+  if (!props.hint) return;
+  emit("update:prompt", props.hint);
+  emit("clearFeedback");
+  nextTick(() => { resizeBox(); if (box.value) caretToEnd(box.value); });
+}
+
 function onKeydown(e: KeyboardEvent) {
+  // 빈 입력창의 Tab은 예시를 채운다. 글이 있으면 Tab은 원래대로 다음 버튼으로 간다
+  if (e.key === "Tab" && !e.shiftKey && !e.isComposing && showHint.value) {
+    e.preventDefault();
+    fillHint();
+    return;
+  }
   if (e.key === "Escape") {
     e.preventDefault();
     e.stopPropagation();
@@ -103,9 +123,14 @@ onMounted(focusBox);
             aria-label="AI 카드 구성 문장 입력"
             :aria-invalid="overLimit || undefined"
             :aria-describedby="describedBy"
+            :placeholder="hint ? `예) ${hint} (Tab을 누르면 채워져요)` : undefined"
             @input="onInput"
             @keydown="onKeydown"
           />
+          <!-- 흐린 예시 힌트: 한 줄로 줄이고 끝에 Tab 표시. 읽어 주기는 textarea의 placeholder가 맡는다 -->
+          <span v-if="showHint" class="cpbar-hint" aria-hidden="true">
+            <span class="cpbar-hint-t">예) {{ hint }}</span><kbd>Tab</kbd>
+          </span>
         </div>
         <button type="submit" class="cpbar-send" :disabled="!canSubmit" aria-label="카드 구성 실행" title="실행 (Enter)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5" /></svg>
@@ -142,6 +167,19 @@ onMounted(focusBox);
   overflow-y:auto;
 }
 .cpbar-in:focus{outline:none}
+.cpbar-in::placeholder{color:transparent}
+.cpbar-hint{
+  position:absolute;inset:0 0 0 2px;display:flex;align-items:center;gap:8px;
+  pointer-events:none;font-size:14px;line-height:22px;color:var(--t-ph);
+}
+.cpbar-hint-t{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* 고대비(강제 색상)에서는 투명 placeholder가 시스템 색으로 보여 힌트와 겹치므로, 힌트를 숨기고 placeholder만 보인다 */
+@media (forced-colors: active){.cpbar-hint{display:none}}
+.cpbar-hint kbd{
+  flex:none;height:20px;padding:0 6px;display:inline-grid;place-items:center;
+  font:inherit;font-size:11px;font-weight:500;line-height:1;color:var(--t-cap);
+  border:1px solid var(--line);border-radius:5px;background:var(--surface);
+}
 .cpbar-field{flex:1;min-width:0;position:relative;display:flex}
 .cpbar-send{
   width:34px;height:34px;margin-bottom:1px;flex:none;display:inline-grid;place-items:center;

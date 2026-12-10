@@ -12,7 +12,7 @@ const base = { busy: false, jobStatus: null, elapsedSec: 0, quarter: "2026년 1�
 
 describe("고른 카드에 맞춘 추천", () => {
   it("stella는 카드 구성만 권하고 인사말을 한다(요약 · 애널리스트 Agent는 하단 중앙바, #658)", () => {
-    expect(recommendPrompt()).toEqual({ text: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" });
+    expect(recommendPrompt()).toEqual({ hint: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" });
     expect(STELLA_GREETING).toBe("무엇을 도와드릴까요?");
   });
 });
@@ -40,8 +40,8 @@ describe("말풍선의 말", () => {
 });
 
 describe("입력창 동작", () => {
-  it("입력창 안에 안내 문구를 두지 않고, 바탕을 눌러도 접히지 않으며, Esc와 × 버튼으로만 닫힌다", () => {
-    expect(barSource).not.toMatch(/placeholder|cpbar-ghost|pointerdown/);
+  it("입력창 안에는 흐린 예시 힌트만 두고, 바탕을 눌러도 접히지 않으며, Esc와 × 버튼으로만 닫힌다", () => {
+    expect(barSource).not.toMatch(/cpbar-ghost|pointerdown/);
     // ×는 입력창 밖 오른쪽(App), stella 그림은 입력창 왼쪽에 나란히 둔다
     expect(barSource).not.toMatch(/cpbar-x|AI 입력창 닫기/);
     expect(appSource).toContain('<button type="button" class="prompt-x" aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="closePrompt(true)">');
@@ -113,9 +113,10 @@ describe("입력창 동작", () => {
     expect(css("domains/workspace.css")).toMatch(/\.stella-say \{[^}]*text-align: center;/s);
   });
 
-  it("열 때 추천을 다시 정하고, 사용자가 고친 문장은 지우지 않는다", () => {
-    expect(appSource).toContain("if (force || !promptText.value.trim() || promptText.value === lastRecText) { promptText.value = rec.text; lastRecText = rec.text; }");
-    expect(appSource).toMatch(/function openPrompt\(\) \{[\s\S]*?applyRecommend\(true\);\s*promptOpen\.value = true;/);
+  it("열 때 빈 입력창으로 시작하고 예시는 값이 아니라 힌트로 넘긴다(#739)", () => {
+    expect(appSource).not.toMatch(/applyRecommend|lastRecText/);
+    expect(appSource).toMatch(/function openPrompt\(\) \{[\s\S]*?stellaRec\.value = recommendPrompt\(\); promptText\.value = "";\s*promptOpen\.value = true;/);
+    expect(appSource).toContain(':hint="stellaRec.hint"');
     // stella는 카드 구성만 실행한다(#528 흐름 그대로)
     expect(appSource).toMatch(/async function submitPrompt\(\) \{\s*if \(promptBusy\.value \|\| !cv\.canEdit\) return;\s*if \(!PROMPT_ENABLED\)/);
     expect(appSource).toMatch(/const plan = await requestPromptLayout\(cid, text,/);
@@ -187,5 +188,21 @@ describe("고칠 수 없는 글자의 드래그 선택", () => {
     expect(layout).toMatch(/\.cview :is\(input, textarea, select, \[contenteditable\]:not\(\[contenteditable="false"\]\)\) \{\s*user-select: text;/);
     expect(css("domains/report.css")).toMatch(/user-select: text;/);   // 문서 보고서 원문(복사 필요)
     expect(appSource).toMatch(/ref="cview" class="cview"/);
+  });
+});
+
+describe("#739 입력창 예시 힌트", () => {
+  it("완전히 빈 입력창에만 `예)` 힌트와 Tab 표시를 흐리게 보이고, 값은 비워 둔다", () => {
+    expect(barSource).toMatch(/const showHint = computed\(\(\) => !!props\.hint && !props\.prompt\);/);
+    expect(barSource).toMatch(/@media \(forced-colors: active\)\{\.cpbar-hint\{display:none\}\}/);
+    expect(barSource).toMatch(/<span v-if="showHint" class="cpbar-hint" aria-hidden="true">\s*<span class="cpbar-hint-t">예\) \{\{ hint \}\}<\/span><kbd>Tab<\/kbd>/);
+    expect(barSource).toMatch(/\.cpbar-hint\{[^}]*pointer-events:none;[^}]*color:var\(--t-ph\)/);
+    // 읽어 주기용 placeholder는 남기되 화면에는 겹쳐 보이지 않게
+    expect(barSource).toMatch(/\.cpbar-in::placeholder\{color:transparent\}/);
+  });
+
+  it("빈 입력창의 Tab은 `예)` 없이 예시를 채우고, 글이 있거나 Shift+Tab이면 기본 이동을 막지 않는다", () => {
+    expect(barSource).toMatch(/if \(e\.key === "Tab" && !e\.shiftKey && !e\.isComposing && showHint\.value\) \{\s*e\.preventDefault\(\);\s*fillHint\(\);/);
+    expect(barSource).toMatch(/function fillHint\(\) \{[\s\S]*?emit\("update:prompt", props\.hint\);/);
   });
 });
