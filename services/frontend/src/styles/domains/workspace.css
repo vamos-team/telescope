@@ -617,10 +617,17 @@
 /* 결과 말풍선(.list): 제목 줄(완료 표시 · 제목 · 기준일 배지) → 연결 목록 → [이유 보기]. 목록이 있어 왼쪽 정렬로 읽는다.
  * 위계는 굵기보다 색 · 크기로: 제목 세미볼드 제목색, 보조 줄 캡션, 연결은 출발(보조색) → 도착(본문색 미디엄), 이유는 캡션 보통 굵기 */
 .stella-say.list {
-  justify-items: stretch;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
   padding: var(--space-3) var(--space-4) var(--space-2);
+  overflow: hidden;  /* 높이가 모자라면 제목 줄 · [이유 보기]는 남기고 연결 목록만 스크롤한다 */
   text-align: left;
+}
+
+/* 결과 말풍선은 줄여도 제목 줄 · 연결 한 줄 · [이유 보기]는 보이게(모자라면 툴바가 띠 위에 붙고 아래로 넘침) */
+.prompt-layer .stella-say.list {
+  max-height: min(40vh, max(8rem, var(--say-max, 40vh)));
 }
 
 /* 제목 줄: 평소엔 가운데, 결과(.list)면 [완료 표시 · 제목 ········ 기준일 배지] */
@@ -633,12 +640,16 @@
 }
 
 .stella-say.list .stella-head {
+  flex: none;
+  flex-wrap: wrap;  /* 좁으면 기준일 배지가 다음 줄로 내려가 제목을 누르지 않는다 */
   justify-content: flex-start;
+  row-gap: var(--space-1);
 }
 
 .stella-say.list .stella-head p {
-  flex: 1 1 auto;
+  flex: 1 1 12em;
   min-width: 0;
+  word-break: keep-all;  /* 좁아도 "했습/니다"처럼 낱말 가운데서 꺾지 않는다 */
 }
 
 /* 완료 표시: 옅은 브랜드 원 + 체크(브랜드 글자색) */
@@ -682,6 +693,10 @@
 }
 
 .stella-links {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
   margin: var(--space-2) 0 0;
   padding: var(--space-1) var(--space-2-5);
   list-style: none;
@@ -745,7 +760,8 @@
 }
 
 .stella-say.list .stella-more {
-  justify-self: end;
+  flex: none;
+  align-self: flex-end;
   margin-top: var(--space-1);
 }
 

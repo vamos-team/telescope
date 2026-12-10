@@ -663,12 +663,16 @@ function measureStella() {
   stellaBox.h = layer.offsetHeight;  // offsetHeight: 들어오는 애니메이션(transform)에 흔들리지 않음
   stellaBox.left = Math.round(r.left);
   stellaBox.right = Math.round(document.documentElement.clientWidth - r.right);
-  // 말풍선이 길어도 세로 툴바가 띠에 다 들어가게, 띠에서 툴바 · 말풍선 밖 층 높이를 뺀 만큼만 말풍선을 키운다(넘치면 말풍선 안에서 스크롤).
+  // 말풍선이 길어도 세로 툴바가 띠에 다 들어가게, 띠에서 툴바 · 말풍선 밖 층 높이를 뺀 만큼만 말풍선을 키운다(넘치면 말풍선 안에서 스크롤). 툴바와 가로로 겹칠 때만.
   // 띠 위 여백 · 툴바 높이는 세로 툴바가 그려져 있을 때 읽는다. 말풍선 밖 높이는 말풍선 최대 높이와 무관해 다시 재도 값이 흔들리지 않는다
   const panel = wrap.querySelector<HTMLElement>(".dock-slot.side"), bar = panel?.querySelector<HTMLElement>(".dockbar");
   if (!panel || !bar) return;
-  const say = layer.querySelector<HTMLElement>(".stella-say")?.offsetHeight ?? 0;
   const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-3")) || 12;
+  // 툴바(캔버스 왼쪽 끝)와 stella 줄(캔버스 가운데)이 가로로 떨어져 있으면 서로 가릴 일이 없어 줄이지 않는다(말풍선은 40vh까지).
+  // 말풍선 · 고른 카드는 입력창 폭 안이라 [stella · 입력창 · 닫기] 줄의 왼쪽 끝과만 견주면 된다
+  const row = layer.querySelector<HTMLElement>(".prompt-row");
+  if (!row || bar.getBoundingClientRect().right + gap <= row.getBoundingClientRect().left) { stellaBox.sayMax = 0; return; }
+  const say = layer.querySelector<HTMLElement>(".stella-say")?.offsetHeight ?? 0;
   stellaBox.sayMax = Math.max(0, Math.floor(wrap.clientHeight - parseFloat(getComputedStyle(panel).marginTop) - gap - bar.offsetHeight - (stellaBox.h - say)));
 }
 let stellaRO: ResizeObserver | null = null;

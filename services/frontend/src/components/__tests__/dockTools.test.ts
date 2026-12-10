@@ -102,6 +102,13 @@ describe("세로 툴바 (#738)", () => {
     expect(w).toMatch(/\.dock-slot\.side \.dock-row \{\s*pointer-events: auto;/);
     expect(w).toMatch(/\.prompt-layer \.stella-say \{[^}]*max-height: min\(40vh, max\(4\.5rem, var\(--say-max, 40vh\)\)\);/);
     expect(appSource).toContain("watch(dockShown, () => nextTick(measureStella));");
+    // 툴바와 stella 줄이 가로로 떨어져 있으면 줄이지 않는다(리뷰: 겹치지 않는데 1280×720에서 [이유 보기]가 잘림)
+    expect(appSource).toContain("if (!row || bar.getBoundingClientRect().right + gap <= row.getBoundingClientRect().left) { stellaBox.sayMax = 0; return; }");
+    // 줄여야 할 때도 결과 말풍선은 제목 줄 · [이유 보기]를 남기고 연결 목록만 스크롤
+    expect(w).toMatch(/\.stella-say\.list \{[^}]*flex-direction: column;[^}]*overflow: hidden;/);
+    expect(w).toMatch(/\.stella-links \{[^}]*min-height: 0;\s*overflow-y: auto;/);
+    expect(w).toMatch(/\.prompt-layer \.stella-say\.list \{\s*max-height: min\(40vh, max\(8rem, var\(--say-max, 40vh\)\)\);/);
+    expect(w).toMatch(/\.stella-say\.list \.stella-head p \{[^}]*word-break: keep-all;/);
   });
 
   it("결과 말풍선: 제목 → 기준일 → 연결 목록(출발 → 도착, 앞 3개) → [이유 보기]로 이유와 나머지를 펼치고, 새 말이 오면 다시 접는다", () => {
