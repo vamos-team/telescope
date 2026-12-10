@@ -24,7 +24,7 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, type StellaRecommend, type StellaResult } from "./components/stellaPrompt";
+import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, STELLA_CHATTER, CHAT_FIRST_MS, CHAT_SHOW_MS, CHAT_REST_MS, type StellaRecommend, type StellaResult } from "./components/stellaPrompt";
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
@@ -1510,6 +1510,35 @@ const stampMenu = ref(false);
 // 툴바가 자리를 옮기면(#738) 열어 둔 도장 메뉴는 닫는다(새 자리에서 저절로 다시 열리지 않게)
 watch(dockMode, () => { stampMenu.value = false; });
 const stampAim = ref<StampKind | null>(null);
+// ---- stella 말 걸기(#740): 하단 바 stella 별 위 말풍선이 할 수 있는 일을 차례로 알린다 ----
+// 작업을 방해하지 않게 조용히 할 때: 캔버스가 아니거나 · 보기 전용 · AI 준비 중 · stella 입력창이 열렸거나 진행 중 · 툴바가 세로 ·
+// 하단 바 위 Agent 말풍선 · 고른 카드 목록 · 돋보기 · 도장 메뉴/찍을 준비 · 별에 마우스를 올림(툴팁) · 입력 중 · 화면이 숨겨짐
+const chatIdx = ref(0);
+const chatShow = ref(false);
+const chatHover = ref(false);
+const chatTyping = ref(false);
+const pageHidden = ref(typeof document !== "undefined" && document.hidden);
+const chatQuiet = computed(() => view.value !== "canvas" || !cv.canvasId || cv.readOnly || !PROMPT_ENABLED || promptOpen.value || promptBusy.value
+  || dockMode.value !== "bottom" || !!agentSay.value || showPicked.value || lensOn.value || stampMenu.value || !!stampAim.value
+  || chatHover.value || chatTyping.value || pageHidden.value);
+let chatTimer = 0;
+/** 다음 박자: show면 delay 뒤 말하고 CHAT_SHOW_MS 뒤 그치며, 그친 뒤 CHAT_REST_MS 쉬고 다음 문구로 */
+function chatStep(show: boolean, delay: number) {
+  clearTimeout(chatTimer);
+  chatTimer = window.setTimeout(() => {
+    if (chatQuiet.value) return;
+    if (show) { chatShow.value = true; chatStep(false, CHAT_SHOW_MS); return; }
+    chatShow.value = false;
+    chatIdx.value = (chatIdx.value + 1) % STELLA_CHATTER.length;
+    chatStep(true, CHAT_REST_MS);
+  }, delay);
+}
+// 조용해지면 바로 그치고, 다시 한가해지면 잠시(CHAT_FIRST_MS) 뒤 지금 문구부터 다시 말한다
+watch(chatQuiet, (quiet) => { clearTimeout(chatTimer); chatShow.value = false; if (!quiet) chatStep(true, CHAT_FIRST_MS); }, { immediate: true });
+const onChatFocus = () => { chatTyping.value = typing(); };
+const onChatVisible = () => { pageHidden.value = document.hidden; };
+onMounted(() => { document.addEventListener("focusin", onChatFocus); document.addEventListener("focusout", onChatFocus); document.addEventListener("visibilitychange", onChatVisible); });
+onUnmounted(() => { clearTimeout(chatTimer); document.removeEventListener("focusin", onChatFocus); document.removeEventListener("focusout", onChatFocus); document.removeEventListener("visibilitychange", onChatVisible); });
 const aimAt = ref<{ x: number; y: number } | null>(null);  // 미리 보기 위치(화면 좌표, .flow 기준)
 const aimSrc = computed(() => (stampAim.value ? stampSrc(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
 const aimSrcset = computed(() => (stampAim.value ? stampSrcset(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
@@ -1896,8 +1925,14 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" v-html="KIND_ICON.analyst" aria-hidden="true"></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
-              <button v-if="!cv.readOnly && dockMode === 'bottom'" ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">
+              <!-- stella 말 걸기(#740): 별 위 말풍선. 낭독기에는 읽히지 않게 숨기고(되풀이 안내가 되지 않게), 누르면 stella 입력창을 연다 -->
+              <span v-if="!cv.readOnly && dockMode === 'bottom'" class="star-wrap" @pointerenter="chatHover = true" @pointerleave="chatHover = false">
+              <Transition name="star-chat">
+                <span v-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>
+              </Transition>
+              <button ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">
                 <img :src="stellaImg" alt="" draggable="false" /></button>
+              </span>
             </div>
             </Transition>
           </Panel>

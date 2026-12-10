@@ -9,6 +9,24 @@ export interface StellaRecommend { hint: string; say: string; runAs: string }
 export const PLAN_EXAMPLE = "SKT 해킹 사태로 영업이익이 감소한 원인과 관련 재무표를 찾아줘";
 export const STELLA_GREETING = "무엇을 도와드릴까요?";
 
+/**
+ * stella 말 걸기(#740): 하단 바의 stella 별 위 말풍선이 차례로 말하는 문구. stella가 실제로 하는 일(카드 구성)만 알린다:
+ * 문장 · 사건으로 관련 공시 표 · 공시 원문 · IR · 뉴스를 찾아 카드로 놓고 연결한다. 요약 · 애널리스트는 하단 바 버튼이 맡으므로 말하지 않는다.
+ */
+export const STELLA_CHATTER = [
+  "궁금한 것이 있으면 물어보세요!",
+  "말씀만 하시면 제가 대신 카드를 만들어 드릴게요!",
+  "사건을 알려 주시면 관련 재무표를 찾아 드려요.",
+  "공시 · IR · 뉴스에서 근거를 찾아 캔버스에 놓아 드려요.",
+  "찾은 카드는 선으로 이어서 흐름이 보이게 해 드려요.",
+  "/ 키를 누르면 언제든 저를 부를 수 있어요.",
+] as const;
+
+/** 말 걸기 박자(ms): 조용해진 뒤 첫 말까지 · 한 문구를 보이는 시간 · 다음 문구까지 쉬는 시간. 한 바퀴 9초(5~10초 간격) */
+export const CHAT_FIRST_MS = 6000;
+export const CHAT_SHOW_MS = 6000;
+export const CHAT_REST_MS = 3000;
+
 /** 카드 구성 추천: 예시 문장을 힌트로 보이고 인사한다. 입력창 값은 채우지 않는다(#739). */
 export function recommendPrompt(): StellaRecommend {
   return { hint: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" };

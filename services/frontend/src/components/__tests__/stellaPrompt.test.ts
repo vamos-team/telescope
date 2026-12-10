@@ -1,7 +1,7 @@
 // #628 · #658 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ANALYST_NOTE_KEY, PLAN_EXAMPLE, STELLA_GREETING, SUMMARY_NOTE_KEY, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { ANALYST_NOTE_KEY, CHAT_REST_MS, CHAT_SHOW_MS, PLAN_EXAMPLE, STELLA_CHATTER, STELLA_GREETING, SUMMARY_NOTE_KEY, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
 import { EXTERNAL_AI_ANALYST_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../../sync/config";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
@@ -204,5 +204,39 @@ describe("#739 입력창 예시 힌트", () => {
   it("빈 입력창의 Tab은 `예)` 없이 예시를 채우고, 글이 있거나 Shift+Tab이면 기본 이동을 막지 않는다", () => {
     expect(barSource).toMatch(/if \(e\.key === "Tab" && !e\.shiftKey && !e\.isComposing && showHint\.value\) \{\s*e\.preventDefault\(\);\s*fillHint\(\);/);
     expect(barSource).toMatch(/function fillHint\(\) \{[\s\S]*?emit\("update:prompt", props\.hint\);/);
+  });
+});
+
+describe("#740 stella 말 걸기", () => {
+  const ws = css("domains/workspace.css");
+  it("문구는 stella가 실제로 하는 일(카드 구성)만 알리고, 요약 · 애널리스트(하단 바 버튼 몫)는 말하지 않는다", () => {
+    expect(STELLA_CHATTER.length).toBeGreaterThanOrEqual(5);
+    expect(STELLA_CHATTER).toContain("궁금한 것이 있으면 물어보세요!");
+    expect(STELLA_CHATTER).toContain("말씀만 하시면 제가 대신 카드를 만들어 드릴게요!");
+    for (const s of STELLA_CHATTER) expect(s).not.toMatch(/요약|애널리스트|투자의견/);
+    expect(new Set(STELLA_CHATTER).size).toBe(STELLA_CHATTER.length);
+  });
+
+  it("한 바퀴(보이기 + 쉬기)가 5~10초", () => {
+    expect(CHAT_SHOW_MS + CHAT_REST_MS).toBeGreaterThanOrEqual(5000);
+    expect(CHAT_SHOW_MS + CHAT_REST_MS).toBeLessThanOrEqual(10000);
+  });
+
+  it("작업을 방해하지 않게 조용히 한다: 입력창 · 진행 · 세로 툴바 · Agent 말풍선 · 고른 카드 · 돋보기 · 도장 · 별 hover · 입력 중 · 화면 숨김", () => {
+    const q = appSource.slice(appSource.indexOf("const chatQuiet = computed("), appSource.indexOf("let chatTimer"));
+    for (const k of ["promptOpen.value", "promptBusy.value", 'dockMode.value !== "bottom"', "!!agentSay.value", "showPicked.value", "lensOn.value", "stampMenu.value", "!!stampAim.value", "chatHover.value", "chatTyping.value", "pageHidden.value", "cv.readOnly", "!PROMPT_ENABLED"]) expect(q).toContain(k);
+    expect(appSource).toMatch(/watch\(chatQuiet, \(quiet\) => \{ clearTimeout\(chatTimer\); chatShow\.value = false; if \(!quiet\) chatStep\(true, CHAT_FIRST_MS\); \}, \{ immediate: true \}\);/);
+  });
+
+  it("말풍선은 낭독기에 되풀이해 읽히지 않고(aria-hidden), 누르면 stella 입력창을 연다", () => {
+    expect(appSource).toContain('<span v-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>');
+    expect(appSource).toContain('@pointerenter="chatHover = true" @pointerleave="chatHover = false"');
+  });
+
+  it("stella 말풍선과 같은 면 · 선 · 그림자 · 반경, 늘 한 줄, 별은 44px로 살짝 줄임", () => {
+    expect(ws).toMatch(/\.star-chat \{[^}]*border: 1px solid var\(--border-default\);[^}]*border-radius: var\(--radius-xl\);[^}]*background: var\(--wts-sidebar-surface\);[^}]*box-shadow: var\(--shadow-sm\);/);
+    expect(ws).toMatch(/\.star-chat \{[^}]*white-space: nowrap;/);
+    expect(ws).toMatch(/\.ai-star \{\s*position: relative;\s*width: 44px;\s*height: 44px;/);
+    expect(ws).toMatch(/\.ai-star img \{\s*width: 44px;\s*height: 44px;/);
   });
 });

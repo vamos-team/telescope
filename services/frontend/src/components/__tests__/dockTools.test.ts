@@ -64,7 +64,7 @@ describe("세로 툴바 (#738)", () => {
     // 툴바는 늘 그리고(숨기지 않음) 자리만 key로 바꾼다. 스텔라 버튼은 하단에서만
     expect(appSource).toContain(`<div :key="dockMode" :data-mode="dockMode" class="dock-row" :class="{ side: dockMode !== 'bottom' }">`);
     expect(appSource).not.toContain('v-if="!promptOpen || cv.readOnly" key="dock"');
-    expect(appSource).toContain(`<button v-if="!cv.readOnly && dockMode === 'bottom'" ref="promptBtn" class="ai-star"`);
+    expect(appSource).toMatch(/<span v-if="!cv\.readOnly && dockMode === 'bottom'" class="star-wrap"[\s\S]*?<button ref="promptBtn" class="ai-star"/);
   });
 
   it("패널은 이전 툴바가 제자리에서 사라진 뒤 들어오는 툴바가 옮긴다(out-in)", () => {
