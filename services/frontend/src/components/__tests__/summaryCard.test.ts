@@ -1,7 +1,7 @@
 // #628 AI 요약 카드(#660 주장 없음): 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, citedSegments, insightView, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, insightView, placeInsights, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -397,7 +397,8 @@ describe("AI 해석(#713, 결과 v3)", () => {
   it("칸이 없는 v2 결과는 undefined(구역 없음), 빈 배열은 빈 배열(해석 없음)", () => {
     expect(res({}, 2).insights).toBeUndefined();
     expect(res({ insights: [] }).insights).toEqual([]);
-    expect(nodeSource).toContain('<section v-if="insights" class="sm-insights"');
+    expect(placeInsights(bodyBlocks("본문", []), res({}, 2).insights ?? []).rest).toEqual([]);
+    expect(nodeSource).toContain('v-if="run.insights && !run.insights.length"');
   });
 
   it("글에서 근거 ID를 지우고, 칩은 근거 카드마다 하나에 모은다", () => {
@@ -412,5 +413,31 @@ describe("AI 해석(#713, 결과 v3)", () => {
     expect(run.insights).toHaveLength(2);
     expect(insightView(run.insights![0], run.cites).chips.map((g) => g[0].cardId)).toEqual(["a", "b"]);
     expect(buildLocalSummary([], null, (id) => id, "l").insights).toEqual([]);
+  });
+});
+
+describe("AI 해석을 본문 문단 아래에 놓기(#713)", () => {
+  const list: SummaryCite[] = ["a", "b", "c", "d"].map((k) => ({ cite: `[${k}]`, cardId: k }));
+  const blocks = bodyBlocks("첫 문단이다 [a] [b].\n\n둘째 문단이다 [b] [c].\n\n- 목록이다 [c].", list);
+  const ins = (key: string, ...ids: string[]) => ({ key, text: "해석", cites: ids.map((k) => `[${k}]`) });
+  const keys = (r: ReturnType<typeof placeInsights>) => [r.under.map((u) => u.map((x) => x.key)), r.rest.map((x) => x.key)];
+
+  it("근거가 가장 많이 겹치는 문단 아래에 둔다", () => {
+    expect(keys(placeInsights(blocks, [ins("x", "a", "b", "c")]))).toEqual([[[], ["x"], []], []]);
+    expect(keys(placeInsights(blocks, [ins("x", "a")]))).toEqual([[["x"], [], []], []]);
+  });
+
+  it("겹친 수가 같으면 뒤 문단(목록 포함)에 둔다", () => {
+    expect(keys(placeInsights(blocks, [ins("x", "b")]))).toEqual([[[], ["x"], []], []]);
+    expect(keys(placeInsights(blocks, [ins("x", "c")]))).toEqual([[[], [], ["x"]], []]);
+  });
+
+  it("겹치는 문단이 없으면 rest, 본문이 없어도 rest", () => {
+    expect(keys(placeInsights(blocks, [ins("x", "d"), ins("y")]))).toEqual([[[], [], []], ["x", "y"]]);
+    expect(keys(placeInsights([], [ins("x", "a")]))).toEqual([[], ["x"]]);
+  });
+
+  it("한 문단에 여럿이면 결과 순서대로 쌓는다", () => {
+    expect(keys(placeInsights(blocks, [ins("x", "a"), ins("y", "c"), ins("z", "a")]))).toEqual([[["x", "z"], [], ["y"]], []]);
   });
 });

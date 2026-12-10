@@ -998,7 +998,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `result.summary.title` | 카드 머리 제목(24자 이하, 마크다운 · 근거 ID 없음). 카드 `text`로 저장한다. 없으면(가짜 모드) 본문 첫 문장 |
 | `result.summary.charts[] { key, args, panel, spec, cites[] }` | 차트 0~2개(없으면 빈 배열, 가짜 모드에는 칸이 없을 수 있음). `spec`은 ChartSpec v1(4.5와 같은 camelCase)이고 값 · 제목 · 단위(억원)는 `build_chart`가 계산한 그대로다. 화면은 본문 뒤에 순서대로 `SvgChart`로 그리고, 스펙 모양이 아니거나 그릴 값이 없으면 그리지 않는다(예전 결과의 `claimIndexes`는 무시). 차트의 `cites`는 근거 칩으로 만들지 않는다 |
 | `result.summary.body` | 요약 본문. 빈 줄로 문단을 나누고 문장 끝 `[근거 ID]`는 글에서 지우고 바로 앞 문장을 근거 구간으로 삼는다(올리면 칠하고 누르면 근거 카드로 이동). 마크다운 머리 · 목록 · 강조가 오면 기호 없이 구조로 그린다. 금액은 억원 단위까지 글에 적혀 온다 |
-| `result.summary.insights[] { key, text, cites[] }` | 본문 · 차트 아래 "AI 해석" 구역(0~3개, #713). `text`의 근거 ID는 지우고 `cites`를 `summary.cites[]`에서 찾아 카드마다 칩 하나로 단다(누르면 근거 카드로 이동, 근거가 여러 개면 다시 눌러 다음 근거). 빈 배열이면 "해석 없음" 한 줄, 칸이 없으면(v2 이하) 구역 없음 |
+| `result.summary.insights[] { key, text, cites[] }` | 근거가 가장 많이 겹치는 본문 문단 아래의 "AI 해석" 상자(0~3개, #713, `canvas-cards.md` 9장). `text`의 근거 ID는 지우고 `cites`를 `summary.cites[]`에서 찾아 카드마다 칩 하나로 단다(누르면 근거 카드로 이동, 근거가 여러 개면 다시 눌러 다음 근거). 빈 배열이면 "해석 없음" 한 줄, 칸이 없으면(v2 이하) 해석 없음 |
 | `result.summary.gaps[]` | 확인되지 않는 부분(있으면 그림, #660 결정 대기) |
 | `result.summary.cites[] { cite, cardId, label, source, publishedDate }` | 근거 구간의 이동 대상. `cardId`가 캔버스에 있으면 그 카드로 이동하고 없으면 이동하지 않고 툴팁으로 알린다(`label` · `source`는 툴팁) |
 | `result.meta.skippedCards[] { cardId, reason }`, `result.meta.warnings[]` | 끝난 뒤 안내(쓰지 못한 카드 수, 경고 첫 줄). 쓰지 못한 카드에는 근거 선을 긋지 않는다 |

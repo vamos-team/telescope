@@ -215,6 +215,24 @@ export function insightView(insight: SummaryInsight, cites: SummaryCite[]): { pa
 }
 
 /**
+ * AI 해석을 본문 문단 아래에 나눠 놓는다(#713). 해석의 근거 ID가 가장 많이 겹치는 문단에 붙이고,
+ * 겹친 수가 같으면 뒤 문단(회사별 문단 뒤에 오는 비교 · 문서 문단)에 붙인다. 겹치는 문단이 없으면 rest.
+ * 한 문단에 여럿이면 결과 순서대로 쌓는다. under[i]는 blocks[i] 아래 해석이다(목록은 목록 전체가 한 문단).
+ */
+export function placeInsights(blocks: SummaryBlock[], insights: SummaryInsight[]): { under: SummaryInsight[][]; rest: SummaryInsight[] } {
+  const citesOf = blocks.map((b) => new Set((b.type === "list" ? b.items.flatMap((it) => it.segs) : b.segs).flatMap((s) => s.cites.map((c) => c.cite))));
+  const under: SummaryInsight[][] = blocks.map(() => []);
+  const rest: SummaryInsight[] = [];
+  for (const x of insights) {
+    const ids = [...new Set(x.cites)];
+    let best = -1, most = 0;
+    citesOf.forEach((set, i) => { const n = ids.filter((id) => set.has(id)).length; if (n && n >= most) { best = i; most = n; } });
+    (best < 0 ? rest : under[best]).push(x);
+  }
+  return { under, rest };
+}
+
+/**
  * 근거 구간을 누를 때 갈 근거의 순번. 처음에는 첫 근거, 다시 누르면 다음 근거로 돌아가며 간다.
  * 캔버스에 카드가 없는 근거(지워진 카드, 카드 밖 근거)는 건너뛴다. 갈 근거가 없으면 -1.
  *

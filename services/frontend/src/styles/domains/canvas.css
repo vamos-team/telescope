@@ -1350,15 +1350,25 @@ tr:hover .rm {
   height: auto;
 }
 
-/* AI 해석 구역(#713): 위 선과 AI 색 제목으로 사실 본문과 가른다. 근거 칩은 문장 아래에 둔다 */
-.card.summary .sm-insights {
-  margin: var(--space-3) 0;
-  border-top: 1px dashed var(--card-border);
-  padding-top: var(--space-3);
+/* AI 해석(#713): 관련 본문 문단 아래의 옅은 보라 상자. 작은 'AI 해석' 표시와 작은 글자로 사실 문장과 가른다 */
+.card.summary .sm-insight {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--card-accent-ai-weak) 45%, transparent);
 }
 
-.card.summary .sm-insights h3 {
-  margin: 0 0 var(--space-1);
+.card.summary .sm-insight p {
+  margin: 0 0 var(--space-1-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--text-secondary);
+}
+
+.card.summary .sm-insight-label {
+  margin-right: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
   color: var(--card-accent-ai-text);
 }
 
@@ -1366,20 +1376,6 @@ tr:hover .rm {
   margin: 0 0 var(--space-2);
   font-size: var(--text-xs);
   color: var(--text-caption);
-}
-
-.card.summary .sm-insights ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.card.summary .sm-insights li + li {
-  margin-top: var(--space-3);
-}
-
-.card.summary .sm-insights li .docrep-p {
-  margin: 0 0 var(--space-1-5);
 }
 
 .card.summary .sm-chips {
@@ -1395,7 +1391,8 @@ tr:hover .rm {
   white-space: nowrap;
   padding: 2px var(--space-2);
   border-radius: var(--radius-md);
-  background: var(--card-accent-ai-weak);
+  border: 1px solid var(--card-accent-ai-weak);
+  background: var(--surface-elevated);
   color: var(--card-accent-ai-text);
   font-size: var(--text-xs);
   cursor: pointer;
