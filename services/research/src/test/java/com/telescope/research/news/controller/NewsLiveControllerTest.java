@@ -43,8 +43,8 @@ class NewsLiveControllerTest {
 
     @Test
     void 로그인한_사용자는_찾고_고를_수_있고_로그인하지_않으면_401이다() throws Exception {
-        when(service.search(7L, "KT", "요금", null)).thenReturn(new NewsLiveSearchResponse(List.of()));
-        when(service.search(7L, "KT", "유심 해킹", "sim")).thenReturn(new NewsLiveSearchResponse(List.of()));
+        when(service.search(7L, "KT", "요금", null)).thenReturn(new NewsLiveSearchResponse("KT", List.of()));
+        when(service.search(7L, "KT", "유심 해킹", "sim")).thenReturn(new NewsLiveSearchResponse("KT", List.of()));
         when(service.pin(eq(7L), any())).thenReturn(new NewsPinResponse("news:0123456789abcdef", "안내"));
 
         mvc.perform(get("/api/v1/news/live").param("company", "KT").param("q", "요금").header(HttpHeaders.AUTHORIZATION, user()))
@@ -57,6 +57,10 @@ class NewsLiveControllerTest {
                         .content("{\"company\":\"KT\",\"query\":\"요금\",\"item\":{\"originallink\":\"https://n/1\"}}"))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.articleId").value("news:0123456789abcdef"));
         mvc.perform(get("/api/v1/news/live").param("company", "KT").param("q", "요금")).andExpect(status().isUnauthorized());
+        // 회사 미지정 자동 호출(#734 B안): company 없이 q만 보내도 서버가 회사를 판정한다
+        when(service.search(7L, null, "SKT 유심", null)).thenReturn(new NewsLiveSearchResponse("SKT", List.of()));
+        mvc.perform(get("/api/v1/news/live").param("q", "SKT 유심").header(HttpHeaders.AUTHORIZATION, user()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.company").value("SKT"));
     }
 
     @Test
