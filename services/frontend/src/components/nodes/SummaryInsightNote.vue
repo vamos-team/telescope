@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// AI 해석 한 항목(#713): 노란 테두리(채움 없음) · 작은 스텔라 별(이름 'AI 해석') · 근거 알약으로 사실 문장과 가른다.
+// AI 해석 한 항목(#713): 옅은 노란 테두리 · 바탕 · 작은 스텔라 별(이름 'AI 해석') · 근거 알약으로 사실 문장과 가른다.
 import { computed } from "vue";
 import { insightView, type SummaryCite, type SummaryInsight } from "../summaryCard";
 import SummaryCiteChips from "./SummaryCiteChips.vue";

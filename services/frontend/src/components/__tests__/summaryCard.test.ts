@@ -281,21 +281,17 @@ describe("AI 카드 표시와 토큰", () => {
   const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   const [light, dark] = [...semanticCss.matchAll(/--card-accent-ai:\s*var\((--p-[a-z0-9-]+)\)/g)].map((m) => hex(m[1]));
 
-  it("AI 카드임은 노란 글로우 테두리로 알리고, 고르거나 근거 이동으로 강조한 카드에는 글로우를 쓰지 않는다", () => {
+  it("방금 만든 AI 카드의 노란 글로우는 토큰 색이고 투명도만 바꾼다", () => {
     expect([light, dark]).toEqual([hex("--p-purple-550"), hex("--p-purple-600")]);
     const glow = [...semanticCss.matchAll(/--card-accent-ai-glow:\s*var\((--p-[a-z0-9-]+)\)/g)].map((m) => m[1]);
     expect(glow).toEqual(["--p-amber-450", "--p-amber-300"]);  // 밝은 · 어두운 화면
     expect(semanticCss).not.toMatch(/--card-accent-ai-on/);     // 머리 색 · 태그를 없애 쓰이지 않는 토큰
-    const rule = /\.vue-flow__node:not\(\.act\):not\(\.picked\) \.card:is\(\.summary, \.analyst\):not\(\.focus\) \{([^}]*)\}/.exec(canvasCss)![1];
+    const rule = /\.sm-glow ~ \.card:is\(\.summary, \.analyst\) \{([^}]*)\}/.exec(canvasCss)![1];
     expect(rule).toMatch(/border-color: color-mix\(in srgb, var\(--card-accent-ai-glow\) 38%, var\(--card-border\)\);/);
-    // 번짐은 카드 뒤에 깔린 층(.sm-glow)에 두고 그 층의 투명도만 5초 주기로 바꾼다(다시 그리지 않음). 고른 · 강조한 카드와 움직임 줄이기 설정에서는 멈춘다
-    expect(nodeSource).toContain('<span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />');
-    const glowRule = /\.sm-glow \{([^}]*)\}/.exec(canvasCss)![1];
+    const glowRule = /\n\.sm-glow \{([^}]*)\}/.exec(canvasCss)![1];
     expect(glowRule).toMatch(/box-shadow:[^;]*var\(--card-accent-ai-glow\) 14%[^;]*var\(--card-accent-ai-glow\) 24%/s);
-    expect(glowRule).toMatch(/pointer-events: none;\s*animation: sm-glow-breathe 5s ease-in-out infinite;/);
+    expect(glowRule).toMatch(/pointer-events: none;\s*animation: sm-glow-breathe 3s ease-in-out infinite;/);
     expect(/@keyframes sm-glow-breathe \{([\s\S]*?)\n\}/.exec(canvasCss)![1].replace(/opacity: [\d.]+;/g, "")).not.toMatch(/[a-z-]+:\s/);  // opacity만 바꾼다
-    expect(canvasCss).toMatch(/\.vue-flow__node:is\(\.act, \.picked\) \.sm-glow,\s*\.sm-glow\.off \{\s*animation: none;\s*opacity: 0;/);
-    expect(canvasCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.sm-glow \{\s*animation: none;/);
   });
 
   it("다시 생성은 카드 맨 아래 회색 아이콘 하나다: 근거가 바뀌었거나 예전 형식일 때만 켜지고 보라색을 쓰지 않는다", () => {

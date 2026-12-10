@@ -1239,10 +1239,9 @@ tr:hover .rm {
   min-width: 0;
 }
 
-/* 노란 글로우(연하게, 살짝 움직임): 테두리에는 노란색을 조금만 섞고, 번짐은 카드 뒤에 깔린 층(.sm-glow)에 둔다.
- * 그 층의 투명도만 5초 주기로 천천히 바뀐다(opacity만 바꿔 카드가 많아도 다시 그리지 않는다).
- * 고르거나(.act · .picked) 근거 이동으로 강조한(.focus) 카드는 글로우를 서서히 꺼 그 테두리 · 링과 부딪히지 않는다 */
-.vue-flow__node:not(.act):not(.picked) .card:is(.summary, .analyst):not(.focus) {
+/* 노란 글로우(연하게, 살짝 움직임): 방금 만든 AI 카드에만 잠깐 보인다(#713, freshAi.ts). 테두리에는 노란색을 조금만 섞고,
+ * 번짐은 카드 뒤에 깔린 층(.sm-glow)에 둔다. 그 층의 투명도만 천천히 바꾼다(opacity만 바꿔 다시 그리지 않는다) */
+.sm-glow ~ .card:is(.summary, .analyst) {
   border-color: color-mix(in srgb, var(--card-accent-ai-glow) 38%, var(--card-border));
 }
 
@@ -1254,8 +1253,7 @@ tr:hover .rm {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-accent-ai-glow) 14%, transparent),
     0 0 14px color-mix(in srgb, var(--card-accent-ai-glow) 24%, transparent);
   pointer-events: none;
-  animation: sm-glow-breathe 5s ease-in-out infinite;
-  transition: opacity var(--dur-base) var(--ease-standard);
+  animation: sm-glow-breathe 3s ease-in-out infinite;
 }
 
 @keyframes sm-glow-breathe {
@@ -1263,16 +1261,24 @@ tr:hover .rm {
   50% { opacity: 1; }
 }
 
-.vue-flow__node:is(.act, .picked) .sm-glow,
-.sm-glow.off {
-  animation: none;
-  opacity: 0;
+/* 끝날 때 글로우 · 스텔라 별이 서서히 사라진다 */
+.ai-fresh-leave-active {
+  animation: ai-fresh-out 0.8s ease-out forwards;
+}
+
+@keyframes ai-fresh-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sm-glow {
     animation: none;
     opacity: 0.7;
+  }
+
+  .ai-fresh-leave-active {
+    animation: none;
   }
 }
 
@@ -1350,12 +1356,13 @@ tr:hover .rm {
   height: auto;
 }
 
-/* AI 해석(#713): 관련 본문 문단 아래의 노란 테두리 상자(채움 없음, AI 카드 글로우와 같은 토큰). 작은 스텔라 별과 작은 글자로 사실 문장과 가른다 */
+/* AI 해석(#713): 관련 본문 문단 아래의 노란 테두리 · 아주 옅은 노란 바탕 상자(AI 카드 글로우와 같은 토큰). 작은 스텔라 별과 작은 글자로 사실 문장과 가른다 */
 .card.summary .sm-insight {
   margin: 0 0 var(--space-3);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
   border: 1.5px solid color-mix(in srgb, var(--card-accent-ai-glow) 50%, transparent);
+  background: color-mix(in srgb, var(--card-accent-ai-glow) 5%, transparent);
 }
 
 .card.summary .sm-insight p {

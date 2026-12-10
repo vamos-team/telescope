@@ -5,6 +5,7 @@
 // 제목은 말줄임 없이 다 보인다. 본문은 문단마다 작은 머리(회사 · 회사 간 비교 · 문서)와 사실 한 줄씩의 글머리표(#775)이고,
 // IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc)로 그린다.
 // 글은 사용자가 고치지 않는다. 근거가 바뀌면 카드 맨 아래 다시 생성 아이콘이 켜진다.
+import { endFresh, freshCards } from "../freshAi";
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
@@ -42,9 +43,9 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
 
 <template>
   <CardChrome v-if="card" :id="card.id" :card="card" @flag="(id) => data.onFlag?.(id)" />
-  <!-- 노란 글로우: 카드 뒤에 깔린 층의 투명도만 천천히 바꾼다(카드를 고르거나 근거 이동으로 강조한 동안에는 끈다) -->
-  <span v-if="card" class="sm-glow" :class="{ off: cv.focus === card.id }" aria-hidden="true" />
-  <section v-card-size="{ kind: 'summary' }" v-if="card" class="card summary" data-k="summary" aria-label="AI 요약 카드" :class="{ focus: cv.focus === card.id }">
+  <!-- 노란 글로우: 방금 만든 카드에만 잠깐 보인다(freshAi.ts). 카드 뒤에 깔린 층의 투명도만 바꾼다 -->
+  <Transition name="ai-fresh"><span v-if="card && freshCards[card.id]" class="sm-glow" aria-hidden="true" /></Transition>
+  <section v-card-size="{ kind: 'summary' }" v-if="card" class="card summary" data-k="summary" @pointerdown.capture="endFresh(card.id)" aria-label="AI 요약 카드" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="kind" data-kind="summary">AI 요약</span>
       <div class="t"><b :class="titleSize(title)">{{ title }}</b></div>

@@ -5,6 +5,7 @@ import { api, companyLabel, docTitle, KIND_LABEL, parseTableTitle, periodLabel, 
 import { toneStyle, useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 import { summarySources } from "./summaryCard";
+import { endFresh } from "./freshAi";
 import { AI_GROUPS, GROUP_ORDER, openedGroups, openedIn, toggleGroup } from "./leftPanelGroups";
 
 defineProps<{ infoOpen?: boolean }>();
@@ -71,7 +72,7 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
         <!-- 데이터 유형별로 접고 펴기 -->
         <h3><button class="gt" :aria-expanded="opened.has(g)" @click="fold(g)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>{{ g === "비교·시각화" ? "비교" : g }} <small>{{ xs.length }}</small></button></h3>
-        <button v-for="x in opened.has(g) ? xs : []" :key="x.id" class="ly" :class="{ on: cv.focus === x.id }" @click="emit('focus', x.id)">
+        <button v-for="x in opened.has(g) ? xs : []" :key="x.id" class="ly" :class="{ on: cv.focus === x.id }" @click="endFresh(x.id); emit('focus', x.id)">
           <span class="dot" :data-src="x.src" /><span class="tt"><b>{{ x.title }}</b><small>{{ x.sub }}</small></span>
           <CompanyTag v-if="x.co" :company="x.co" size="sm" class="ly-co" />
           <span v-if="x.ai" class="kind ly-co" :data-kind="x.ai.kind">{{ x.ai.badge }}</span>
