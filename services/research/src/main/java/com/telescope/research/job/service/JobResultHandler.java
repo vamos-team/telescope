@@ -15,6 +15,9 @@ import com.telescope.research.job.entity.JobType;
  *   <li>저장하지 못하면 예외를 던진다. 저장과 완료 확정이 함께 되돌려지고, 다음 조회에서 다시 시도한다.</li>
  *   <li>같은 작업의 결과가 두 번 들어오지 않는다고 기대해도 된다(행 잠금 후 이미 끝났으면 부르지 않는다).</li>
  * </ul>
+ *
+ * <p>저장 전에 외부 호출이 꼭 필요하면 {@link #prepareResult}에서 한다(#759). 이 단계는 트랜잭션·행 잠금 <b>밖</b>에서
+ * 먼저 돌고, 돌려준 값이 {@link #saveResult}로 들어간다.
  */
 public interface JobResultHandler {
 
@@ -29,4 +32,18 @@ public interface JobResultHandler {
      * @throws RuntimeException 저장하지 못했을 때. 작업은 끝나지 않고 다시 시도된다
      */
     void saveResult(Long jobId, Object result);
+
+    /**
+     * 저장 전 준비(#759). 트랜잭션·행 잠금 밖에서 {@link #saveResult}보다 먼저 부른다. 외부 호출이 필요한 처리(예: 카드 구성
+     * 결과의 네이버 기사를 ingestion-worker에 고르기로 저장)를 여기서 하고, 그 결과를 반영한 값을 돌려준다.
+     *
+     * <p>잠금 밖이라 같은 결과로 두 번 불릴 수 있다(두 조회가 겹칠 때). 같은 입력에 같은 결과를 내고, 두 번 해도 해가 없어야
+     * 한다. 기본은 아무것도 하지 않는다.
+     *
+     * @return {@link #saveResult}에 넘길 결과
+     * @throws RuntimeException 준비하지 못했을 때. 저장 실패와 같이 다음 조회에서 다시 시도한다
+     */
+    default Object prepareResult(Long jobId, Object result) {
+        return result;
+    }
 }
