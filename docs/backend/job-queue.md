@@ -153,7 +153,8 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 
 - `JobStatusListener`(research, `telescope.job.status` 구독, 공유 컨슈머 그룹 `research-job-status`)가 상태를 받아 `JobService.applyStatusEvent`로 반영한다. `SUCCEEDED`는 `resultLocation` 파일을 읽어 폴링 경로와 **같은 결과 처리기**로 저장하고 완료로 확정한다. 처리 실패(파일 읽기·결과 저장)는 예외로 알려 오프셋을 커밋하지 않고 다시 받게 한다(AckMode RECORD). 봉투·payload가 규약에 안 맞거나 모르는 상태면 기록만 하고 넘어간다.
 - **멱등은 지금 종료 상태 가드로만 한다.** 이미 끝난 작업에 온 상태는 무시한다(D5). `attemptId` 기반 실행 번호 구분(`job.current_attempt_id` 칼럼, "예전 실행의 FAILED가 새 실행의 SUCCEEDED를 덮는" 경계, Q4 "그래도 겹치면")은 **아직 구현하지 않았다.** 리밸런스로 한 작업이 두 번 실행되고 예전 실행의 실패가 먼저 도착하면 새 성공이 묻힐 수 있다. 실제 전환 전에 `attemptId` 칼럼을 더해 막는다.
-- 재시도 한도·DLQ(Q7)는 아직 붙이지 않았다. 지금은 컨테이너 기본 오류 처리(몇 번 재시도 뒤 건너뜀)에 맡기고, 끝나지 않은 작업은 주기 갱신(#590)이 받친다. DLQ는 2단계에서 붙인다.
+- **DLQ(읽을 수 없는 요청)는 붙였다(2단계).** job-shell이 봉투·payload를 읽지 못하거나(모양 틀림·모르는 버전·기준 시점 위반) 작업 번호가 없는 요청을 `telescope.job.requested-dlq`로 옮긴다(`DlqPublisher`, 상태 발행기와 프로듀서 공유). 원래 메시지를 그대로 싣고 원래 토픽·사유를 헤더(`original-topic`·`reason`)에 남긴다. 읽을 수 없는 요청은 DLQ로 옮긴 뒤 `FAILED`("작업 요청을 읽지 못했습니다.")도 발행하고, 작업 번호가 없으면 상태를 알릴 곳이 없어 DLQ만 남기고 커밋한다. DLQ 발행이 안 되면(브로커 장애) 간격을 늘려 다시 시도하고 커밋하지 않는다(종료 때만 멈춤).
+- **독 메시지(poison pill) 처리는 아직이다.** Q7의 시도 횟수 세기(`job.attempts`)·취소 토픽(`telescope.job.cancelled`)은 `attemptId` 칼럼과 함께 뒤 단계에서 붙인다. 그때까지는 같은 요청이 worker를 계속 죽이면 컨테이너 기본 오류 처리와 주기 갱신(#590)에 맡긴다.
 - 모든 작업 종류의 전송 방식은 아직 `http`다(`app.job.transport`). 상태 소비자는 Kafka 주소가 있을 때만 켜지고, `kafka`로 켜는 것은 DLQ와 `attemptId`를 마친 뒤 실제 전환(3단계)에서 한다.
 
 ### Q6. 중복과 다시 실행 [제안, ai 확인]
