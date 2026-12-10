@@ -802,6 +802,85 @@ class CanvasEventServiceTest {
         assertThat(events()).hasSize(before);
     }
 
+    @Test
+    void 도장은_종류와_찍은_사람을_저장하고_실시간으로_전하며_분석_입력과_카드_수에는_넣지_않는다() {
+        UUID table = addTable(owner);
+        UUID stamp = UUID.randomUUID();
+        published.clear();
+
+        CanvasEventsResponse response = eventService.apply(canvasId, editor, batch(
+                event("add_stamp", "cardId", stamp, "stamp", "like", "x", 40, "y", 60)));
+
+        assertThat(response.firstChangedLayer()).isNull();  // 반응 표시라 검토 컨텍스트에 영향이 없다
+        Map<String, Object> view = cardView(owner, stamp);
+        assertThat(view.get("kind")).isEqualTo(CardKind.STAMP);
+        assertThat(view.get("stamp")).isEqualTo("like");
+        assertThat(view.get("x")).isEqualTo(40.0);
+        assertThat(view.get("createdBy")).extracting("id").isEqualTo(editor);
+        List<CanvasEventsCommitted> sent = published.stream(CanvasEventsCommitted.class).toList();
+        assertThat(sent).hasSize(1);
+        assertThat(sent.get(0).author().id()).isEqualTo(editor);
+        assertThat(sent.get(0).events().get(0)).containsEntry("type", "add_stamp").containsEntry("stamp", "like");
+
+        assertThat(canvasService.open(canvasId, owner).meta().cardCount()).isEqualTo(1);
+        assertThat(canvasService.snapshot(canvasId, owner).cards()).extracting(c -> c.get("id")).containsExactly(table);
+    }
+
+    @Test
+    void 정해진_10종_밖의_도장은_거절한다() {
+        for (Object kind : List.of("love", "LIKE", "")) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(
+                    event("add_stamp", "cardId", UUID.randomUUID(), "stamp", kind, "x", 0, "y", 0))))
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        assertThat(canvasService.open(canvasId, owner).cards()).isEmpty();
+    }
+
+    @Test
+    void 도장은_찍은_사람만_옮기고_지우며_소유자도_예외가_아니다() {
+        UUID stamp = UUID.randomUUID();
+        eventService.apply(canvasId, editor, batch(event("add_stamp", "cardId", stamp, "stamp", "idea", "x", 0, "y", 0)));
+        long seqBefore = lastSeq();
+
+        for (Map<String, Object> e : List.of(
+                event("move_card", "cardId", stamp, "x", 500, "y", 500),
+                event("remove_card", "cardId", stamp))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(e)))
+                    .extracting(x -> ((BusinessException) x).getErrorCode()).isEqualTo(ErrorCode.CANVAS_STAMP_NOT_MINE);
+        }
+        assertThat(lastSeq()).isEqualTo(seqBefore);
+
+        eventService.apply(canvasId, editor, batch(event("move_card", "cardId", stamp, "x", 120, "y", 80)));
+        assertThat(cardView(owner, stamp).get("x")).isEqualTo(120.0);
+        CanvasEventsResponse removed = eventService.apply(canvasId, editor, batch(event("remove_card", "cardId", stamp)));
+        assertThat(removed.firstChangedLayer()).isNull();  // 도장 지우기는 원본 층을 바꾸지 않는다
+        assertThat(canvasService.open(canvasId, owner).cards()).isEmpty();
+
+        // 같은 묶음에서 원본 카드를 지우면 그 층은 그대로 남는다
+        UUID table = addTable(editor);
+        UUID other = UUID.randomUUID();
+        eventService.apply(canvasId, editor, batch(event("add_stamp", "cardId", other, "stamp", "best", "x", 0, "y", 0)));
+        CanvasEventsResponse both = eventService.apply(canvasId, editor, batch(
+                event("remove_card", "cardId", other), event("remove_card", "cardId", table)));
+        assertThat(both.firstChangedLayer()).isEqualTo("L1_sources");
+    }
+
+    @Test
+    void 도장에는_카드_메모를_붙이거나_선을_잇지_않는다() {
+        UUID table = addTable(owner);
+        UUID stamp = UUID.randomUUID();
+        eventService.apply(canvasId, owner, batch(event("add_stamp", "cardId", stamp, "stamp", "checked", "x", 0, "y", 0)));
+
+        for (Map<String, Object> e : List.of(
+                event("set_card_memo", "cardId", stamp, "text", "메모", "baseVersion", 0),
+                event("add_link", "linkId", UUID.randomUUID(), "source", stamp, "target", table),
+                event("add_link", "linkId", UUID.randomUUID(), "source", table, "target", stamp))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(e)))
+                    .extracting(x -> ((BusinessException) x).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        assertThat(canvasService.open(canvasId, owner).links()).isEmpty();
+    }
+
     private UUID addTable(Long who) {
         UUID id = UUID.randomUUID();
         eventService.apply(canvasId, who, batch(event("add_card", "cardId", id,
