@@ -1355,7 +1355,7 @@ tr:hover .rm {
   margin: 0 0 var(--space-3);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
-  border: 1.5px solid var(--card-accent-ai-glow);
+  border: 1.5px solid color-mix(in srgb, var(--card-accent-ai-glow) 50%, transparent);
 }
 
 .card.summary .sm-insight p {
