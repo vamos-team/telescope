@@ -1,7 +1,7 @@
 // #628 AI 요약 카드(#660 주장 없음): 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, citedSegments, insightView, paragraphHeading, placeInsights, splitFacts, summaryParagraphs, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, insightView, citeGroups, shortCiteName, paragraphHeading, placeInsights, splitFacts, summaryParagraphs, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -487,5 +487,18 @@ describe("요약 본문의 문단 머리와 글머리표(#775)", () => {
     const run = toSummaryRun({ id: 1, canvasId: 1, jobId: 1, status: "SUCCEEDED", errorMessage: null, asOfDate: null, selectedCardIds: [],
       result: { schemaVersion: 3, summary: { body: "본문", insights: [{ text: "a", paragraph: 0 }, { text: "b", paragraph: 1.5 }, { text: "c", paragraph: null }] } } });
     expect(run.insights!.map((x) => x.paragraph)).toEqual([0, undefined, undefined]);
+  });
+});
+
+describe("근거 알약(#713)", () => {
+  it("근거 카드마다 하나로 묶고 같은 근거 ID는 한 번만 센다", () => {
+    const a = { cite: "[a1]", cardId: "a" }, a2 = { cite: "[a2]", cardId: "a" }, x = { cite: "[x]" };
+    expect(citeGroups([a, x, a2, a])).toEqual([[a, a2], [x]]);
+  });
+
+  it("본문 알약 이름은 회사와 출처, 없으면 근거 이름", () => {
+    expect(shortCiteName({ cite: "[1]", label: "SKT 2025년 영업수익 1억원", source: "공시" })).toBe("SKT 공시");
+    expect(shortCiteName({ cite: "[2]", label: "회의록", source: "메모" })).toBe("메모");
+    expect(shortCiteName({ cite: "[3]", label: "회의록" })).toBe("회의록");
   });
 });

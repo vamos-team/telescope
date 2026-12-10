@@ -1,17 +1,18 @@
 <script setup lang="ts">
 // AI 요약 카드(#628): 요약 에이전트(#627 · #660)가 쓴 요약 본문 · 차트 · 근거 카드 링크(주장 목록은 #660에서 없어짐). 머리는 다른 카드와 같고, 노란 글로우 테두리와 카드 밖 오른쪽 위 스텔라 그림(AiMark)으로 AI가 쓴 카드임을 알린다.
-// 본문 근거는 칩으로 달지 않는다: 근거가 달린 글에 마우스를 올리면 옅은 보라로 칠하고 누르면 근거 카드로 이동한다(SummaryParts).
-// AI 해석(#713)은 근거가 가장 많이 겹치는 본문 문단 아래에 따로 칠한 상자로 두고, 그 상자에만 근거 칩을 단다(SummaryInsightNote).
+// 본문 근거는 글머리표 글 뒤의 짧은 알약("SKT 공시")이고 누르면 근거 카드로 이동한다(SummaryCiteChips).
+// AI 해석(#713)은 근거가 가장 많이 겹치는 본문 문단 아래에 따로 칠한 상자로 두고, 그 상자의 알약은 근거 이름 전체를 쓴다(SummaryInsightNote).
 // 제목은 말줄임 없이 다 보인다. 본문은 문단마다 작은 머리(회사 · 회사 간 비교 · 문서)와 사실 한 줄씩의 글머리표(#775)이고,
 // IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc)로 그린다.
 // 글은 사용자가 고치지 않는다. 근거가 바뀌면 카드 맨 아래 다시 생성 아이콘이 켜진다.
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
-import { citedSegments, evidenceChanges, evidenceLinkChanges, placeInsights, summaryParagraphs, summarySources, titleSize, type SummaryCite } from "../summaryCard";
+import { citedSegments, evidenceChanges, evidenceLinkChanges, placeInsights, shortCiteName, summaryParagraphs, summarySources, titleSize, type SummaryCite } from "../summaryCard";
 import SummaryChart from "./SummaryChart.vue";
 import SummaryParts from "./SummaryParts.vue";
 import SummaryInsightNote from "./SummaryInsightNote.vue";
+import SummaryCiteChips from "./SummaryCiteChips.vue";
 import SkeletonBlock from "../SkeletonBlock.vue";
 import CardChrome from "./CardChrome.vue";
 import SideHandles from "./SideHandles.vue";
@@ -54,9 +55,11 @@ const alive = (c: SummaryCite) => !!c.cardId && cv.cards.some((k) => k.id === c.
         <p v-if="run.legacy" class="sm-legacy">예전 형식의 요약이에요. 다시 생성하면 새 형식으로 만들어요.</p>
         <template v-for="(b, i) in body" :key="i">
           <h4 v-if="b.heading" class="sm-head">{{ b.heading }}</h4>
-          <ul v-if="b.lines.length" class="docrep-list">
-            <li v-for="(segs, j) in b.lines" :key="j"><span class="docrep-list-mk">•</span>
-              <span class="docrep-list-tx"><SummaryParts :segs="segs" :alive="alive" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" /></span></li>
+          <ul v-if="b.lines.length" class="sm-facts">
+            <li v-for="(segs, j) in b.lines" :key="j">
+              <SummaryParts :segs="[{ parts: segs.flatMap((s) => s.parts), cites: [] }]" :alive="alive" />{{ " " }}
+              <SummaryCiteChips :cites="segs.flatMap((s) => s.cites)" :alive="alive" :name="(g) => shortCiteName(g[0])" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" />
+            </li>
           </ul>
           <SummaryInsightNote v-for="x in insights.under[i]" :key="x.key" :insight="x" :cites="run.cites" :alive="alive" @focus="(c) => data.onFocus?.(c.cardId!, c.cite)" />
         </template>

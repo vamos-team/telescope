@@ -1385,23 +1385,19 @@ tr:hover .rm {
   gap: var(--space-1);
 }
 
+/* 근거 알약: 모양(높이 · 모서리 · 글자 · 채움)은 다른 카드의 태그(.tag)를 그대로 쓰고 버튼 동작만 더한다 */
 .card.summary .sm-chip {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
+  display: inline-block;
+  line-height: 20px;
   cursor: pointer;
 }
 
 .card.summary .sm-chip:not([aria-disabled="true"]):is(:hover, :focus-visible) {
-  border-color: var(--card-accent-ai-glow);
-  background: color-mix(in srgb, var(--card-accent-ai-glow) 14%, transparent);
+  background: color-mix(in srgb, var(--card-accent-ai-glow) 22%, transparent);
   color: var(--text-strong);
 }
 
@@ -1412,21 +1408,53 @@ tr:hover .rm {
 }
 
 .card.summary .sm-chip[aria-disabled="true"] {
-  background: var(--state-hover-soft);
   color: var(--text-placeholder);
   cursor: help;
 }
 
-/* 요약 본문의 문단 머리(#775): 회사 · 회사 간 비교 · 문서 */
+/* 요약 본문의 문단 머리(#775): 회사 · 회사 간 비교 · 문서. 옅은 구역 이름표 */
 .card.summary .docrep-doc .sm-head {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: var(--text-sm);
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-xs);
   font-weight: var(--weight-bold);
-  color: var(--text-strong);
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
 }
 
 .card.summary .docrep-doc .sm-head:first-child {
   margin-top: 0;
+}
+
+/* 사실 목록: 첫 줄 가운데에 맞춘 작은 둥근 점, 항목 사이 같은 간격. 근거 알약은 글 뒤에 이어져 넘치면 다음 줄로 간다 */
+.card.summary .sm-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed, 1.65);
+}
+
+.card.summary .sm-facts li {
+  position: relative;
+  padding-left: var(--space-3);
+}
+
+.card.summary .sm-facts li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: calc(0.5lh - 2px);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+
+.card.summary .sm-facts .sm-chip {
+  margin-right: var(--space-1);
+  vertical-align: 1px;
 }
 
 .card:is(.summary, .analyst) .sm-gaps {

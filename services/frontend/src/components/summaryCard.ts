@@ -203,16 +203,27 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
   });
 }
 
+/** 근거를 나온 카드마다 묶는다(알약 하나). 카드가 없는 근거는 하나씩이고, 같은 근거 ID는 한 번만 센다. */
+export function citeGroups(cites: SummaryCite[]): SummaryCite[][] {
+  const groups = new Map<string, SummaryCite[]>();
+  for (const c of new Map(cites.map((c) => [c.cite, c])).values()) groups.set(c.cardId || c.cite, [...(groups.get(c.cardId || c.cite) ?? []), c]);
+  return [...groups.values()];
+}
+
+/** 본문 글머리표 끝의 짧은 알약 이름: "SKT 공시", "KT IR". 전체 근거 이름은 툴팁에 있다. */
+export function shortCiteName(c: SummaryCite): string {
+  return [COMPANY_RE.exec(c.label ?? "")?.[1], c.source].filter(Boolean).join(" ") || c.label || "근거";
+}
+
 /**
  * AI 해석 한 항목을 글과 근거 칩으로 나눈다. 글에서는 근거 ID를 지우고, 칩은 근거가 나온 카드마다 하나다
  * (같은 카드의 근거 여러 개는 칩 하나에 모아, 누를 때마다 다음 근거로 간다). 근거 목록에 없는 ID는 칩을 만들지 않는다.
  */
 export function insightView(insight: SummaryInsight, cites: SummaryCite[]): { parts: SummaryPart[]; chips: SummaryCite[][] } {
   const known = new Map(cites.map((c) => [c.cite, c]));
-  const chips = new Map<string, SummaryCite[]>();
-  for (const id of insight.cites) { const c = known.get(id); if (c) chips.set(c.cardId || c.cite, [...(chips.get(c.cardId || c.cite) ?? []), c]); }
+  const chips = citeGroups(insight.cites.flatMap((id) => known.get(id) ?? []));
   const text = insight.text.replace(/\s*\[[^[\]]+\]/g, (m) => (known.has(m.trim()) || insight.cites.includes(m.trim()) ? "" : m));
-  return { parts: styled(text.trim()), chips: [...chips.values()] };
+  return { parts: styled(text.trim()), chips };
 }
 
 /** 요약 카드 본문의 문단 하나: 작은 머리(회사 이름 · 회사 간 비교 · 문서)와 사실 한 줄씩의 글머리표 */
