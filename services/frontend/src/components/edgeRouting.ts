@@ -281,6 +281,46 @@ function fitStubLength(ax: number, ay: number, side: Side, initialStub: number, 
   return stub;
 }
 
+// getBezierPath(@vue-flow/core)와 같은 제어점 계산. t=0.5 점이 getBezierPath의 label 좌표와 같다
+function bezierControl(x: number, y: number, side: Side, ox: number, oy: number, curvature = 0.25): [number, number] {
+  const offset = (dist: number) => dist >= 0 ? 0.5 * dist : curvature * 25 * Math.sqrt(-dist);
+  switch (side) {
+    case "left": return [x - offset(x - ox), y];
+    case "right": return [x + offset(ox - x), y];
+    case "top": return [x, y - offset(y - oy)];
+    case "bottom": return [x, y + offset(oy - y)];
+  }
+}
+
+/**
+ * 곡선 위 메모 버튼 자리(#839): 가운데(t=0.5)에서 가장 가까우면서 다른 카드(pad만큼 넓힌 영역) 밖인 점.
+ * 그런 점이 없으면 가운데. 곡선은 카드를 피하지 않으므로 버튼이 사이 카드를 가리지 않게 한다.
+ */
+export function bezierLabelPoint(
+  sx: number, sy: number, sourcePos: Side,
+  tx: number, ty: number, targetPos: Side,
+  others: Rect[], pad = 16,
+): [number, number] {
+  const [c1x, c1y] = bezierControl(sx, sy, sourcePos, tx, ty);
+  const [c2x, c2y] = bezierControl(tx, ty, targetPos, sx, sy);
+  const at = (t: number): [number, number] => {
+    const u = 1 - t;
+    return [
+      u * u * u * sx + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * tx,
+      u * u * u * sy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ty,
+    ];
+  };
+  const inside = ([x, y]: [number, number]) =>
+    others.some((r) => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad);
+  for (let k = 0; k <= 9; k++) {
+    for (const t of k ? [0.5 - k * 0.05, 0.5 + k * 0.05] : [0.5]) {
+      const p = at(t);
+      if (!inside(p)) return p;
+    }
+  }
+  return at(0.5);
+}
+
 /** 직각(step) 모드: 카드 장애물을 우회하고 중간 지점에서 45도 라운드로 꺾이는 경로를 계산한다. */
 export function routeStepEdge(input: StepRouteInput): RouteResult | null {
   const { sx, sy, sourcePos, tx, ty, targetPos, obstacles, sourceId, targetId } = input;

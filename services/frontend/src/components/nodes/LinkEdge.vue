@@ -6,7 +6,7 @@
 import { computed } from "vue";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, getSmoothStepPath, useVueFlow, type EdgeProps } from "@vue-flow/core";
 import { memberOf } from "../../stores/canvas";
-import { handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
+import { bezierLabelPoint, handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
 
 const props = defineProps<EdgeProps<{ memo?: string; by?: string; style?: EdgeRouteMode; onOpen?: (id: string) => void }>>();
 const { findNode, getNodes } = useVueFlow("canvas");
@@ -25,18 +25,19 @@ const routed = computed(() => {
     ? handleAnchor({ x: tn.computedPosition.x, y: tn.computedPosition.y, w: tn.dimensions.width, h: tn.dimensions.height }, tPos)
     : [props.targetX, props.targetY];
 
+  const rects = (): Rect[] => getNodes.value.map((n) => ({
+    id: n.id,
+    x: n.computedPosition.x,
+    y: n.computedPosition.y,
+    w: n.dimensions.width || 400,
+    h: n.dimensions.height || 300,
+  }));
+
   if (mode === "step") {
-    const obstacles: Rect[] = getNodes.value.map((n) => ({
-      id: n.id,
-      x: n.computedPosition.x,
-      y: n.computedPosition.y,
-      w: n.dimensions.width || 400,
-      h: n.dimensions.height || 300,
-    }));
     const res = routeStepEdge({
       sx, sy, sourcePos: sPos,
       tx, ty, targetPos: tPos,
-      obstacles,
+      obstacles: rects(),
       sourceId: props.source,
       targetId: props.target,
       margin: 16,
@@ -56,7 +57,11 @@ const routed = computed(() => {
     sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
     targetX: tx, targetY: ty, targetPosition: props.targetPosition,
   });
-  return [bezier[0], bezier[1], bezier[2]] as const;
+  if (!props.data?.memo) return [bezier[0], bezier[1], bezier[2]] as const;
+  // 메모 버튼은 카드 위 층이라, 곡선 가운데가 사이 카드 안이면 카드 밖의 가까운 점으로 옮긴다
+  const others = rects().filter((r) => r.id !== props.source && r.id !== props.target);
+  const [lx, ly] = bezierLabelPoint(sx, sy, sPos, tx, ty, tPos, others);
+  return [bezier[0], lx, ly] as const;
 });
 const who = computed(() => props.data?.by ?? "");
 const m = computed(() => memberOf(who.value));

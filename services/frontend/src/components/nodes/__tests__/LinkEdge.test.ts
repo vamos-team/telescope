@@ -20,6 +20,12 @@ import { getBezierPath, Position } from "@vue-flow/core";
 import LinkEdge from "../LinkEdge.vue";
 
 // 컴포넌트 테스트 도구가 없어 SSR 문자열에서 선 경로(d)를 꺼낸다
+const html = (style: "curve" | "step", memo?: string) => renderToString(createSSRApp(LinkEdge, {
+  id: "e", source: "a", target: "c",
+  sourceX: 0, sourceY: 0, targetX: 0, targetY: 0,
+  sourcePosition: Position.Right, targetPosition: Position.Left,
+  data: { style, memo },
+}));
 const render = async (style: "curve" | "step") => {
   const html = await renderToString(createSSRApp(LinkEdge, {
     id: "e", source: "a", target: "c",
@@ -40,5 +46,11 @@ describe("LinkEdge", () => {
     // 곧은 가로선(y=150)이면 B를 지나므로, 경로에 B 위·아래로 비켜난 y가 있어야 한다
     const ys = [...(await render("step")).matchAll(/[ML]\s*[\d.-]+[ ,]([\d.-]+)/g)].map((m) => Number(m[1]));
     expect(ys.some((y) => y < 0 || y > 300)).toBe(true);
+  });
+
+  it("곡선 메모 버튼은 사이 카드 B 위에 놓이지 않는다", async () => {
+    const m = /translate\(([\d.-]+)px, ([\d.-]+)px\) scale/.exec(await html("curve", "메모"))!;
+    const x = Number(m[1]);
+    expect(x < 600 || x > 1000).toBe(true);
   });
 });
