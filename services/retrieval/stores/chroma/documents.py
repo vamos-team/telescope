@@ -21,7 +21,7 @@ class DocumentStore:
         self._url = settings.chroma_url
         self._path = settings.chroma_local_path
         self._collections: dict[str, Any] = {}
-        self._embeds: dict[str, str] = {}
+        self._versions: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
     def search(
@@ -32,9 +32,10 @@ class DocumentStore:
         as_of: date,
         top_k: int,
         corp_code: str | None = None,
+        period: str | None = None,
     ) -> dict[str, Any]:
         """keys: 문서 버전 번호 → 문서 내용 버전. 결과는 {hits, missing_documents}."""
-        found = self.search_many([query_embedding], keys, embed, as_of, top_k, corp_code)
+        found = self.search_many([query_embedding], keys, embed, as_of, top_k, corp_code, period)
         return {"hits": found["results"][0], "missing_documents": found["missing_documents"]}
 
     def search_many(
@@ -45,16 +46,17 @@ class DocumentStore:
         as_of: date,
         top_k: int,
         corp_code: str | None = None,
+        period: str | None = None,
     ) -> dict[str, Any]:
         """같은 범위의 질의 여러 개를 한 번에 찾는다. 결과는 {results: 질의마다 hits, missing_documents}."""
         empty = [[] for _ in query_embeddings]
         if not keys:
             return {"results": empty, "missing_documents": []}
         collection = self._open()
-        stored = self._stored_embeds(collection, set(keys.values()))
+        stored = self._stored_versions(collection, set(keys.values()))
         mismatched = [
-            {"document_version_id": i, "doc_version": v, "embed": stored[v]}
-            for i, v in keys.items() if v in stored and stored[v] != embed
+            {"document_version_id": i, "doc_version": v, "embed": stored[v].get("embed", "")}
+            for i, v in keys.items() if v in stored and stored[v].get("embed", "") != embed
         ]
         if mismatched:
             raise EmbedMismatch(
@@ -65,12 +67,14 @@ class DocumentStore:
             for i, v in keys.items() if v not in stored
         ]
         present = sorted({v for v in keys.values() if v in stored})
+        if period:
+            present = _of_period(present, stored, period, as_of, corp_code)
         if not present:
             return {"results": empty, "missing_documents": missing}
 
         where = [
             {"doc_version": {"$in": present}},
-            {"published_date": {"$lte": int(as_of.strftime("%Y%m%d"))}},
+            {"published_date": {"$lte": _day(as_of)}},
             {"parse_error": ""},
         ]
         if corp_code:
@@ -93,16 +97,16 @@ class DocumentStore:
         ]
         return {"results": results, "missing_documents": missing}
 
-    def _stored_embeds(self, collection, versions: set[str]) -> dict[str, str]:
-        """문서 내용 버전마다 저장된 조각의 embed. 조각이 없는 버전은 빠진다. 버전은 불변이라 찾은 값은 기억한다."""
-        for v in versions - self._embeds.keys():
+    def _stored_versions(self, collection, versions: set[str]) -> dict[str, dict[str, Any]]:
+        """문서 내용 버전마다 저장된 조각 하나의 메타데이터. 조각이 없는 버전은 빠진다. 버전은 불변이라 찾은 값은 기억한다."""
+        for v in versions - self._versions.keys():
             try:
                 got = collection.get(where={"doc_version": v}, limit=1, include=["metadatas"])
             except Exception as e:
                 raise DocumentsUnavailable("문서 검색 저장소를 읽지 못했습니다.") from e
             if got["metadatas"]:
-                self._embeds[v] = got["metadatas"][0].get("embed", "")
-        return {v: self._embeds[v] for v in versions if v in self._embeds}
+                self._versions[v] = got["metadatas"][0]
+        return {v: self._versions[v] for v in versions if v in self._versions}
 
     def units(self, doc_version: str) -> list[dict[str, Any]]:
         """문서 내용 버전의 원문 단위 목록(본문 없음). 문서에 나오는 순서다. 저장된 것이 없으면 빈 목록."""
@@ -148,6 +152,27 @@ class DocumentStore:
         return chromadb.HttpClient(
             host=u.hostname, port=u.port or 8000, ssl=u.scheme == "https"
         )
+
+
+def _day(d: date) -> int:
+    return int(d.strftime("%Y%m%d"))
+
+
+def _of_period(
+    versions: list[str], stored: dict[str, dict[str, Any]], period: str, as_of: date, corp_code: str | None
+) -> list[str]:
+    """period('2025Q3', '2025', 'Q3')에 맞는 가장 최근 분기의 문서 버전. 검색 범위 안에 없으면 빈 목록."""
+    year, _, quarter = period.partition("Q")
+    corp = corp_code_of(corp_code) or corp_code if corp_code else None
+    found: dict[str, list[str]] = {}
+    for v in versions:
+        m = stored[v]
+        p = m.get("period") or ""
+        if (corp and m.get("corp_code") != corp) or m.get("published_date", 0) > _day(as_of):
+            continue
+        if p[:4].startswith(year) and (not quarter or p.endswith("Q" + quarter)):
+            found.setdefault(p, []).append(v)
+    return found[max(found)] if found else []
 
 
 def _unit(m: dict[str, Any]) -> dict[str, Any]:

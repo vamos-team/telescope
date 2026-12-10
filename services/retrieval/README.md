@@ -43,8 +43,8 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 |---|---|---|
 | `get_filing_table` | `table_id`, `max_rows` | 공시 재무제표 표 하나. 칸 cite는 `[table_id#r{r}c{c}]` |
 | `query_financials` | `corp_code`, `accounts`, `basis`, `max_quarters`, `cumulative`, `compact` | 계정 × 최근 분기 값과 cite·공시일 |
-| `search_documents` | `query_embedding`, `top_k`, `corp_code` | 허용 공용 문서 안 문서 조각. cite는 `[doc:{document_version_id}]`, 쪽은 `page`, 조각 안 표는 `table_ids` |
-| `search_documents_batch` | `query_embeddings`(최대 32), `top_k`, `corp_code` | 같은 범위의 질의 여러 개를 한 번에 찾는다. `results`는 질의 순서 |
+| `search_documents` | `query_embedding`, `top_k`, `corp_code`, `period` | 허용 공용 문서 안 문서 조각. cite는 `[doc:{document_version_id}]`, 쪽은 `page`, 조각 안 표는 `table_ids` |
+| `search_documents_batch` | `query_embeddings`(최대 32), `top_k`, `corp_code`, `period` | 같은 범위의 질의 여러 개를 한 번에 찾는다. `results`는 질의 순서 |
 | `get_document_table` | `table_id`, `max_rows` | 공용 문서 원문 표 하나(`{문서 키}#t{번호}`, `{문서 키}#v{블록}-{번호}`). cite는 `[doc:{document_version_id}]` |
 | `read_uploaded_document` | `document_version_id` | 올린 자료의 준비 결과(요약·숫자·태그). 숫자 cite는 `[doc:{id}#f{번호}]`, 번호는 0부터 |
 | `build_chart` | `kind`, `company`, `period`, `basis`, `unit` | 회사 재무 차트 스펙(ChartSpec v1). 점마다 값·cite·공시일. docs/ai/visualization.md |
@@ -65,6 +65,9 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 - 문서 검색은 Chroma 벡터 검색이다. 허용 문서 내용 버전(`doc_version`) ∩ 발행일 ≤ 기준 시점 안에서만 찾는다.
   같은 문서의 다른 버전은 나오지 않는다. retrieval에는 임베딩 모델이 없다. agent가 질의를 `X-Scope-Embed`의 모델로
   임베딩해 `query_embedding`으로 넘긴다. 차원이 다르면 `INVALID_QUERY`.
+  - `period`(`2025Q3`, `2025`, `Q3`)를 주면 그 범위 안에서 조건에 맞는 가장 최근 분기의 문서만 찾는다. 맞는 문서가
+    없으면 결과 0건이다(폴백 없음). 분기마다 비슷한 문장이 반복돼 벡터만으로는 기간이 갈리지 않는다
+    (`docs/ai/document-search-eval.md`).
   - 허용 버전의 조각이 다른 모델로 적재됐으면 `EMBED_MISMATCH`(본문 `documents`에 번호·버전·모델).
   - 허용됐지만 조각이 없는 버전은 결과의 `missing_documents`에 `{document_version_id, doc_version}`으로 나온다.
   - 허용 문서 헤더가 없으면 `INVALID_SCOPE`, 빈 목록이면 결과 0건이다(폴백 없음).
