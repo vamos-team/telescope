@@ -21,6 +21,7 @@ from job_shell.metrics import record_llm
 from pydantic import BaseModel, ValidationError
 
 from analysis.llm import LLM
+from prediction.llm_usage import record_call
 
 log = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ def make_openai_tool_llm(client: Any, model: str) -> ToolLLM:
             log.warning("카드 구성 LLM 호출 실패: %s status=%s", type(e).__name__, getattr(e, "status_code", None))
             raise PipelineError(TOOL_LLM_FAILED) from None
         record_llm(model, started, getattr(resp, "usage", None))
+        record_call(messages, getattr(resp, "usage", None))
         calls: list[ToolCall] = []
         texts: list[str] = []
         for item in resp.output or []:
