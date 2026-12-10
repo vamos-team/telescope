@@ -375,7 +375,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 
 - `CHROMA_URL`·모델 다운로드·S3 권한·실행 자원은 인프라 확인이 필요하다. 이 이슈의 backend 코드에서 `infra/` 매니페스트는 바꾸지 않는다.
 - 배포는 research에서 V22를 적용하고 경고 저장·조회가 가능한 상태를 먼저 만든 뒤 새 ingestion-worker를 연결한다. 이전 worker 결과의 경고 키가 없어도 research는 처리할 수 있다.
-- `<DATASYNC_DATA_DIR>/raw`(원본·재시도 기록)와 `documents`(파싱·VLM 결과)를 보존해야 다음 실행이 재사용할 수 있다. `/work`가 `emptyDir`인 현재 구성은 파드 재생성 때 사라지므로 PVC 또는 S3 보관·복원 방식을 인프라와 정한다.
+- `<DATASYNC_DATA_DIR>/raw`(원본·재시도 기록)와 `documents`(파싱·VLM 결과)를 보존해야 다음 실행이 재사용할 수 있다. 배포에서는 `/work`가 EFS(`shared-efs` PVC)라 파드 재시작·재생성에도 남는다(`infra/k8s/ingestion-worker.yaml`).
 - 별도 환경에서 만든 DuckDB를 S3에 복사하는 것만으로 research의 `DataVersion`이 등록되지는 않는다. 오늘 전체 적재의 실행 방식과 DuckDB 위치, ChromaDB 대상, `raw`·`documents` 위치를 확인한 뒤 정상 배치로 이어받는 방법을 정한다. 외부 결과 자동 반입 기능은 이번 연결 코드에 포함하지 않는다.
 - 운영 확인은 관리자 수동 실행으로 수집 → DuckDB·문서 적재 → S3 업로드 → 활성 판 전환 → 경고 조회까지 한다. 재처리 비용과 실패 경로는 소량 자료로 먼저 확인한다. 클러스터 확인 전에는 배포 완료로 간주하지 않는다.
 
