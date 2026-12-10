@@ -92,31 +92,33 @@ export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" |
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /**
- * 사람 색 = 도장 색 = 캐릭터(#737). 색마다 stella 캐릭터 하나와 그 캐릭터의 도장 5종을 묶는다.
- * 내 커서 · 아바타 · 따라가기 테두리와 내가 찍는 도장(#245, 내 묶음만 고름)이 같은 색 · 같은 캐릭터라,
- * 캔버스에 남은 도장만 보고도 누가 남겼는지 알 수 있다.
- * - `character`: 도장 원본(`stella-stamps`)의 캐릭터. 원본은 캐릭터 3명씩 두 묶음이 서로 다른 도장 5종을 갖는다
- *   (펭귄 · 코끼리 · 여우 = 최고예요 · 별로예요 · 검토 요청 · 확인 완료 · 아이디어, 당근 · 토끼 · 호랑이 = 좋아요 · 중요 · 주목 · 수정 필요 · 고마워요).
- * - `stamps`: 그 캐릭터의 도장 종류(원본 파일 이름의 종류). 도장 이미지는 이 색으로 다시 칠해 둔다(번짐 · 질감은 그대로).
- * 흰 글자를 얹으므로 흰색 대비 4.5:1 이상이 기본이고, 주황만 밝은 원본 도장 색을 그대로 써 3.1:1이다(예외).
- * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록, 파랑 · 하늘은 떼어 두고 두 캐릭터 묶음을 번갈아 둔다.
+ * 사람 색 = 도장 색 = 캐릭터(#737). 사람마다 stella 캐릭터 하나와 그 캐릭터의 고유 색이 정해지고,
+ * 도장 10종을 모두 내 캐릭터 · 내 색으로 쓴다(#245, 내 도장만 고름). 캔버스에 남은 도장만 보고도 누가 남겼는지 알 수 있다.
+ * - `character`: 도장 그림의 캐릭터. `STAMP_KINDS`: 도장 종류(원본 파일 이름의 종류). 도장 이미지는 캐릭터 색으로 칠해 둔다.
+ * - `on`: 이 색 바탕에 얹는 글자색(커서 이름표 · 따라가기 칩 · 아바타). `text`: 흰 바탕에 이 색으로 쓰는 글자색(따라가기 중지 버튼).
+ *   모두 대비 4.5:1 이상. 주황은 밝은 원본 도장 색을 그대로 쓰므로 흰 글자 대신 진한 갈색, 흰 바탕 글자는 진한 주황을 쓴다.
+ * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록 파랑 · 하늘, 주황 · 분홍을 떼어 둔다.
  */
-const PICKS = ["best", "meh", "review", "checked", "idea"] as const;
-const CHEERS = ["like", "important", "attention", "fix", "thanks"] as const;
+export const STAMP_KINDS = ["best", "like", "meh", "important", "review", "attention", "checked", "fix", "idea", "thanks"] as const;
 export const STAMP_COLORS = [
-  { key: "blue", name: "파랑", color: "#1D5ED0", character: "penguin", characterName: "펭귄", stamps: PICKS },
-  { key: "orange", name: "주황", color: "#F06818", character: "carrot", characterName: "당근", stamps: CHEERS },
-  { key: "purple", name: "보라", color: "#6A4ED2", character: "fox", characterName: "여우", stamps: PICKS },
-  { key: "pink", name: "분홍", color: "#E01D63", character: "rabbit", characterName: "토끼", stamps: CHEERS },
-  { key: "sky", name: "하늘", color: "#0B7FA3", character: "elephant", characterName: "코끼리", stamps: PICKS },
-  { key: "green", name: "초록", color: "#18854C", character: "tiger", characterName: "호랑이", stamps: CHEERS },
+  { key: "blue", name: "파랑", color: "#1D5ED0", character: "penguin", characterName: "펭귄", on: "#FFFFFF", text: "#1D5ED0" },
+  { key: "orange", name: "주황", color: "#F06818", character: "carrot", characterName: "당근", on: "#3A1503", text: "#C3500D" },
+  { key: "purple", name: "보라", color: "#6A4ED2", character: "fox", characterName: "여우", on: "#FFFFFF", text: "#6A4ED2" },
+  { key: "pink", name: "분홍", color: "#E01D63", character: "rabbit", characterName: "토끼", on: "#FFFFFF", text: "#E01D63" },
+  { key: "sky", name: "하늘", color: "#0B7FA3", character: "elephant", characterName: "코끼리", on: "#FFFFFF", text: "#0B7FA3" },
+  { key: "green", name: "초록", color: "#18854C", character: "tiger", characterName: "호랑이", on: "#FFFFFF", text: "#18854C" },
 ] as const;
 export type StampColor = (typeof STAMP_COLORS)[number];
 export const COLLABORATOR_COLORS = STAMP_COLORS.map((c) => c.color);
-/** 사용자의 묶음(사람 색 = 도장 색 · 캐릭터 · 쓸 수 있는 도장). 음수 · 소수 ID도 안전하게 돌린다 */
+/** 사용자의 묶음(사람 색 = 도장 색 · 캐릭터). 도장은 `STAMP_KINDS` 10종을 모두 이 캐릭터 · 색으로 쓴다. 음수 · 소수 ID도 안전하게 돌린다 */
 export const collaboratorTone = (id: number): StampColor =>
   STAMP_COLORS[((Math.trunc(id) % STAMP_COLORS.length) + STAMP_COLORS.length) % STAMP_COLORS.length]!;
 export const collaboratorColor = (id: number) => collaboratorTone(id).color;
+/** 사람 색을 쓰는 화면의 CSS 변수: `--c` 사람 색, `--c-on` 그 위 글자색, `--c-text` 흰 바탕 위 글자색. 팔레트 밖 색이면 흰 글자로 둔다 */
+export function toneStyle(color: string): Record<string, string> {
+  const t = STAMP_COLORS.find((c) => c.color === color);
+  return { "--c": color, "--c-on": t?.on ?? "#FFFFFF", "--c-text": t?.text ?? color };
+}
 /** 시각을 활동 로그 표시(시:분)로. */
 const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 

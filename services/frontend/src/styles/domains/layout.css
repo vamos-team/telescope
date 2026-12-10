@@ -410,10 +410,10 @@ body.resizing iframe {
   }
 }
 
-/* 캔버스 내 프로필: 내 사람 색(= 도장 색, #737) 바탕 + 흰 글자 */
+/* 캔버스 내 프로필: 내 사람 색(= 도장 색, #737) 바탕 + 그 색 위 글자색(주황만 진한 갈색) */
 .who .av.tone {
   background: var(--c);
-  color: #fff;
+  color: var(--c-on, #fff);
 }
 
 .who {

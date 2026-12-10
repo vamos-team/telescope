@@ -2,7 +2,7 @@
 // 캔버스 왼쪽 사이드바: 근거 데이터(캔버스에 올라간 자료) / 메모(카드 메모 · 메모 카드 · 선 메모). 헤더 아래 플로팅 버튼으로 열고 닫음
 import { ref, computed } from "vue";
 import { api, companyLabel, docTitle, KIND_LABEL, parseTableTitle, periodLabel, type Doc } from "../api";
-import { collaboratorTone, useCanvas } from "../stores/canvas";
+import { collaboratorTone, toneStyle, useCanvas } from "../stores/canvas";
 import CompanyTag from "./CompanyTag.vue";
 import { GROUP_ORDER, openedGroups, openedIn, toggleGroup } from "./leftPanelGroups";
 
@@ -76,7 +76,7 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
       </div>
     </section>
 
-    <div class="who"><span class="av tone" data-me="true" :style="{ '--c': myTone.color }" :title="`내 색 · 도장: ${myTone.name} ${myTone.characterName}`">{{ cv.user!.name[0] }}</span>
+    <div class="who"><span class="av tone" data-me="true" :style="toneStyle(myTone.color)" :title="`내 색 · 도장: ${myTone.name} ${myTone.characterName}`">{{ cv.user!.name[0] }}</span>
       <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small></div>
       <button class="ibtn" :aria-pressed="infoOpen" aria-label="캔버스 및 사용자 정보" title="캔버스 및 사용자 정보" @click="emit('info')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg>

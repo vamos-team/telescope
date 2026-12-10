@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 헤더 접속자 영역: 현재 접속한 협업자 목록을 확인하고 화면을 따라갈 사람을 고른다(#244, #637). 따라가는 사람을 다시 누르면 중지
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
-import { useCanvas } from "../stores/canvas";
+import { toneStyle, useCanvas } from "../stores/canvas";
 
 const emit = defineEmits<{ follow: [userId: number]; unfollow: [] }>();
 const cv = useCanvas();
@@ -100,7 +100,7 @@ onUnmounted(() => {
         <ul class="plist">
           <li v-for="c in collaborators" :key="c.id">
             <div v-if="c.isMe" class="prow me">
-              <span class="pav" :style="{ '--c': c.color }">{{ c.name[0] }}</span>
+              <span class="pav" :style="toneStyle(c.color)">{{ c.name[0] }}</span>
               <span class="pname"><b>{{ c.name }}</b><small>나</small></span>
             </div>
             <button
@@ -111,7 +111,7 @@ onUnmounted(() => {
               :class="{ active: c.isFollowing }"
               @click="selectUser(c.id, c.isMe)"
             >
-              <span class="pav" :style="{ '--c': c.color }">{{ c.name[0] }}</span>
+              <span class="pav" :style="toneStyle(c.color)">{{ c.name[0] }}</span>
               <span class="pname">
                 <b>{{ c.name }}</b>
                 <small>{{ c.isFollowing ? "화면 따라가는 중 · 눌러서 중지" : "눌러서 화면 따라가기" }}</small>

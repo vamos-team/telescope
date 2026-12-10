@@ -1,7 +1,7 @@
 // 협업자 화면 따라가기(#244, #637): 접속자 목록, 따라가기 시작 · 전환 · 안전 종료, 다른 사람 영역 기억, 들어온 사람에게 내 영역 다시 알리기
 import { beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { COLLABORATOR_COLORS, STAMP_COLORS, collaboratorColor, collaboratorTone, useCanvas } from "../canvas";
+import { COLLABORATOR_COLORS, STAMP_COLORS, STAMP_KINDS, collaboratorColor, collaboratorTone, toneStyle, useCanvas } from "../canvas";
 
 vi.mock("../../sync/config", () => ({
   SYNC_MODE: "server",
@@ -141,29 +141,34 @@ it("캔버스를 닫으면 따라가기 상태 · 영역 · 안내를 초기화�
   expect(cv.followNotice).toBe("");
 });
 
-it("협업자 색은 흰 글자 대비 4.5:1 이상(밝은 원본 주황만 3:1 이상)이고, 이웃한 사용자 ID는 다른 색이다", () => {
+it("사람 색 위 글자 · 흰 바탕 위 사람 색 글자가 모두 대비 4.5:1 이상이고, 이웃한 사용자 ID는 다른 색이다", () => {
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
       .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
   };
-  // 주황은 원본 도장의 밝은 색을 그대로 쓰기로 해(#737) 큰 글자 기준 3:1만 지킨다
-  for (const c of COLLABORATOR_COLORS) expect(1.05 / (luminance(c) + 0.05)).toBeGreaterThanOrEqual(c === "#F06818" ? 3 : 4.5);
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [luminance(a), luminance(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  // 밝은 원본 주황(#737)은 흰 글자 대신 진한 글자를 얹고, 흰 바탕 글자는 진한 주황을 쓴다
+  for (const t of STAMP_COLORS) {
+    expect(contrast(t.on, t.color)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(t.text, "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
+    expect(toneStyle(t.color)).toEqual({ "--c": t.color, "--c-on": t.on, "--c-text": t.text });
+  }
   expect(new Set(COLLABORATOR_COLORS).size).toBe(COLLABORATOR_COLORS.length);
   for (let id = 0; id < 20; id++) expect(collaboratorColor(id)).not.toBe(collaboratorColor(id + 1));
   expect(collaboratorColor(-3)).toMatch(/^#[0-9A-F]{6}$/);
 });
 
-it("사람 색은 캐릭터 하나와 그 도장 5종 묶음이고, 6묶음이 원본 도장 30장(캐릭터 6 × 종류 5)과 겹치지 않게 맞는다(#737)", () => {
+it("사람마다 캐릭터 하나 · 고유 색이고, 도장 10종을 모두 그 캐릭터로 쓴다(#737)", () => {
   expect(STAMP_COLORS).toHaveLength(6);
   for (let id = 0; id < 12; id++) {
     expect(collaboratorColor(id)).toBe(collaboratorTone(id).color);
     expect(collaboratorTone(id)).toBe(STAMP_COLORS[id % 6]);
   }
   expect(new Set(STAMP_COLORS.map((c) => c.character)).size).toBe(6);
-  const pairs = STAMP_COLORS.flatMap((c) => c.stamps.map((k) => `${c.character}:${k}`));
-  expect(new Set(pairs).size).toBe(30);
-  for (const c of STAMP_COLORS) expect(c.stamps).toHaveLength(5);
-  expect([...new Set(STAMP_COLORS.flatMap((c) => c.stamps))].sort()).toEqual(
+  expect([...STAMP_KINDS].sort()).toEqual(
     ["attention", "best", "checked", "fix", "idea", "important", "like", "meh", "review", "thanks"]);
 });
