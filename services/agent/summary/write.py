@@ -14,7 +14,7 @@ from typing import Any
 
 from analysis.llm import LLM
 from job_shell.jobs.pipeline import PipelineError
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from summary.compute import line_period
 
@@ -24,8 +24,8 @@ PROMPT_DIR = Path(__file__).parent / "prompts"
 LLM_FAILED_MESSAGE = "요약을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
 
 REWRITE_NOTE = (
-    "코드 확인에서 `body`의 문장이 모두 빠졌습니다. 아래 이유를 보고 전체 JSON을 다시 쓰세요. "
-    "문장마다 입력의 cite를 하나 이상 달고, 원인·판정·전망·권고 표현을 쓰지 마세요. "
+    "코드 확인에서 `body`의 줄이 모두 빠졌습니다. 아래 이유를 보고 전체 JSON을 다시 쓰세요. "
+    "줄마다 입력의 cite를 하나 이상 달고, 원인·판정·전망·권고 표현을 쓰지 마세요. "
     "숫자는 `lines`·`facts`에 적힌 값과 단위(억원, 소수 첫째 자리)를 한 글자도 바꾸지 말고 옮기고, "
     "그 숫자가 나온 cite를 빠짐없이 다세요. 증감·증감률·차이는 `facts`의 `cites`를 모두 답니다. "
     "숫자를 그대로 쓰기 어려우면 숫자 없이 방향만 쓰세요."
@@ -36,12 +36,34 @@ _LLM_LINE_KEYS = ("cite", "cardId", "source", "company", "label", "period", "val
 COMPANY_ORDER = {"SKT": 0, "KT": 1, "LGU+": 2}
 
 
+class InsightDraft(BaseModel):
+    """AI 해석 한 항목(#775). paragraph는 이 해석이 붙을 본문 문단 번호(0부터, 빈 줄로 나눈 순서)다."""
+
+    text: str = Field(description="해석 1~2문장(존댓말 ~습니다/~입니다, 문장마다 끝에 cite)")
+    paragraph: int | None = Field(default=None, description="이 해석이 가리키는 body 문단 번호(0부터)")
+
+
 class SummaryDraft(BaseModel):
     """LLM이 반환하는 요약 초안(docs/ai/agent-summary.md 6장 ③). 제목은 코드가 만든다."""
 
-    body: str = Field(default="", description="요약 본문(마크다운 기호 없는 문단, 문단 사이는 빈 줄, 문장마다 끝에 cite)")
+    body: str = Field(default="", description="요약 본문(마크다운 기호 없는 개조식. 문단 사이는 빈 줄, 문단 안은 한 줄에 사실 하나, 줄마다 끝에 cite)")
     charts: list[str] = Field(default_factory=list, description="chartOptions에서 고른 차트 id(없으면 빈 목록, 최대 2개)")
-    insights: list[str] = Field(default_factory=list, description="AI 인사이트(0~3개, 항목마다 1~2문장, 문장마다 끝에 cite)")
+    insights: list[InsightDraft] = Field(default_factory=list, description="AI 인사이트(0~3개, 항목마다 1~2문장 존댓말, 문장마다 끝에 cite)")
+
+    @field_validator("insights", mode="before")
+    @classmethod
+    def _plain_text_items(cls, v: Any) -> Any:
+        # 글만 낸 항목(예전 모양)은 문단 번호 없는 항목으로 받는다. 번호가 정수가 아니면 번호만 버린다(해석은 살린다)
+        if not isinstance(v, list):
+            return v
+        out = []
+        for item in v:
+            if isinstance(item, str):
+                item = {"text": item}
+            elif isinstance(item, dict) and not (isinstance(item.get("paragraph"), int) and not isinstance(item.get("paragraph"), bool)):
+                item = {**item, "paragraph": None}
+            out.append(item)
+        return out
 
 
 @cache

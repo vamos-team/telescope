@@ -1,6 +1,7 @@
 """④ verify: 요약 초안의 cite·숫자·표현을 근거 줄·사실과 대조한다(docs/ai/agent-summary.md 6장 ④).
 
-요약은 고른 근거 카드에 있는 사실만 담는다(#660). 본문(body)의 문장마다 아래를 본다. 하나라도 어긋나면 그 문장을 지운다.
+요약은 고른 근거 카드에 있는 사실만 담는다(#660). 본문(body)은 개조식이다(#775): 한 줄이 사실 하나이고, 그 한 줄을 문장 하나로 본다.
+문장(줄)마다 아래를 본다. 하나라도 어긋나면 그 문장을 지운다.
 - cite: 고른 근거의 cite가 하나 이상 있어야 한다. 범위 밖 cite(지어낸 ID, 고르지 않은 카드)는 지우고, 남은 cite가 없으면
   숫자가 없어도 문장을 지운다. `(메모)` 문장도 예외가 아니다.
 - 의견: 원인 단정·판정·전망·권고 표현(OPINION_RE)이 있으면 지운다. 근거가 말하지 않는 AI의 해석이기 때문이다.
@@ -8,9 +9,10 @@
 - 숫자: 그 문장이 **실제로 인용한 근거**와만 대조한다. 고른 근거 전체와 대조하면 다른 회사·다른 셀의 값을
   엉뚱한 cite에 붙여도 통과하기 때문이다. 계산 사실(증감·회사 간 차이)의 숫자는 계산에 쓴 근거 cite를 모두 인용했을 때만
   허용한다. 음수 근거는 부호·감소 표현·손실 표현이 있을 때만 맞는 것으로 본다(-10을 "10"으로 쓰면 다르다).
-본문은 마크다운 기호(머리 줄, 목록 기호, 굵게, 표)를 지운 문단으로 돌려준다.
-인사이트(insights, v3)도 문장마다 같은 cite·숫자·공시일·기간 검사를 한다. 의견 검사만 다르다: 원인 해석·시사점은 두고
-투자의견·목표가·판정·결정 권고·AI 전망(`summary.opinion.insight_ban`)이 든 문장을 지운다. 인사이트가 모두 지워져도 실패하지 않는다.
+본문은 마크다운 기호(머리 줄, 목록 기호, 굵게, 표)를 지운 문단으로 돌려준다(문단 사이는 빈 줄, 문단 안은 줄마다 사실 하나).
+인사이트(insights, v3)도 문장마다 같은 cite·숫자·공시일·기간 검사를 한다. 의견 검사만 다르다: 원인 해석은 두고
+투자의견·목표가·판정·권고(권고형 시사점 포함)·AI 전망(`summary.opinion.insight_ban`)이 든 문장을 지운다. 인사이트가 모두 지워져도 실패하지 않는다.
+인사이트의 문단 번호(paragraph, #775)는 초안 번호를 결과 본문의 문단 번호로 옮기고, 범위 밖이면 칸을 뺀다.
 숫자는 본문용 근거 줄과 대조한다. 펼칠 때 뺀 의견 문장(opinion_lines, 같은 cite)의 숫자는 문서가 밝혔다고 적은 문장에서만 허용한다
 (증권가 예상치를 실적처럼 적지 못하게).
 제목(title)은 LLM에게 받지 않고 본문에 남은 cite의 회사·계정 이름으로 코드가 만든다.
@@ -29,7 +31,7 @@ from prediction.pipeline import _same_direction, _same_period, numbers
 from summary.charts import DROPPED_WARNING as CHART_DROPPED_WARNING
 from summary.compute import line_period
 from summary.opinion import ATTRIBUTED_RE, insight_ban, opinion
-from summary.write import COMPANY_ORDER, SummaryDraft
+from summary.write import COMPANY_ORDER, InsightDraft, SummaryDraft
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +49,7 @@ LEADING_CITES_RE = re.compile(r"^((?:\[[^\[\]\s]+\]\s*)+)(.*)$", re.S)
 UNIT_PARTICLE_RE = re.compile(r"(\d)\s*(조원|십억원|백만원|천원|억원|원|개|건|명)(?=[가-힣])")
 MD_HEADER_RE = re.compile(r"^\s*#{1,6}\s")
 MD_EMPHASIS_RE = re.compile(r"\*\*|__|`")
-MD_LIST_PREFIX_RE = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+)")
+MD_LIST_PREFIX_RE = re.compile(r"^(\s*(?:[-*+•·]|\d+[.)])\s+)")
 MD_HR_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$")
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。])\s+")
@@ -283,19 +285,21 @@ def _check_sentence(sentence: str, valid_cites: set[str], allowed: _Allowed,
     return cleaned, dropped, None
 
 
-def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed) -> tuple[str, int, int, list[str]]:
-    """본문을 문단·문장 단위로 확인하고 마크다운 기호 없는 글로 돌려준다(문단 사이는 빈 줄).
-    머리 줄(`## …`)·구분선·표 구분 줄은 버린다. 돌려주는 값: (본문, 지운 cite 수, 지운 문장 수, 지운 문장과 이유).
+def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed) -> tuple[str, int, int, list[str], list[int | None]]:
+    """본문을 문단·줄 단위로 확인하고 마크다운 기호 없는 글로 돌려준다(문단 사이는 빈 줄, 문단 안은 한 줄에 사실 하나, #775).
+    개조식 한 줄을 문장 하나로 본다. 한 줄에 마침표로 끊긴 문장이 여럿이면 문장마다 따로 보고 줄을 나눈다.
+    머리 줄(`## …`)·구분선·표 구분 줄은 버린다. 돌려주는 값: (본문, 지운 cite 수, 지운 문장 수, 지운 문장과 이유,
+    초안 문단 번호 → 결과 문단 번호(문단이 모두 지워졌으면 None)). 초안 문단은 글이 있는 문단만 센다.
     목록 기호와 굵게·코드 표시는 지우고 글만 남긴다. 표 행은 칸을 띄어 쓴 한 문장으로 본다."""
     dropped_cites = 0
     blanked = 0
     notes: list[str] = []
-    paragraphs: list[list[str]] = [[]]
+    paragraphs: list[tuple[list[str], list[str]]] = [([], [])]  # (초안의 줄, 남은 줄)
 
     raw_lines = body.splitlines()
     for i, raw_line in enumerate(raw_lines):
         if not raw_line.strip():
-            paragraphs.append([])
+            paragraphs.append(([], []))
             continue
         if MD_HR_RE.match(raw_line) or MD_TABLE_SEP_RE.match(raw_line) or MD_HEADER_RE.match(raw_line):
             continue
@@ -312,26 +316,36 @@ def _verify_body(body: str, valid_cites: set[str], allowed: _Allowed) -> tuple[s
         for sentence in sentences:
             s, d, note = _check_sentence(sentence, valid_cites, allowed)
             dropped_cites += d
+            paragraphs[-1][0].append(sentence)
             if s:
-                paragraphs[-1].append(s)
+                paragraphs[-1][1].append(s)
             else:
                 blanked += 1
                 if note:
                     notes.append(note)
 
-    return "\n\n".join(" ".join(p) for p in paragraphs if p), dropped_cites, blanked, notes
+    kept: list[str] = []
+    index_map: list[int | None] = []
+    for drafted, lines in paragraphs:
+        if not drafted:
+            continue
+        index_map.append(len(kept) if lines else None)
+        if lines:
+            kept.append("\n".join(lines))
+    return "\n\n".join(kept), dropped_cites, blanked, notes, index_map
 
 
-def _verify_insights(items: list[str], valid_cites: set[str], allowed: _Allowed,
-                     attributed: _Allowed) -> tuple[list[dict[str, Any]], int, int]:
-    """인사이트 항목을 문장 단위로 확인한다. 돌려주는 값: (항목 [{key, text, cites}], 지운 cite 수, 지운 문장 수).
+def _verify_insights(items: list[InsightDraft], valid_cites: set[str], allowed: _Allowed, attributed: _Allowed,
+                     paragraphs: list[int | None]) -> tuple[list[dict[str, Any]], int, int]:
+    """인사이트 항목을 문장 단위로 확인한다. 돌려주는 값: (항목 [{key, text, cites, paragraph?}], 지운 cite 수, 지운 문장 수).
     문장이 모두 지워진 항목은 버리고, 남은 항목은 앞에서 INSIGHT_MAX개만 둔다.
-    attributed(의견 문장 숫자까지 허용)는 회사·문서가 밝혔다고 적은 문장에만 쓴다."""
+    attributed(의견 문장 숫자까지 허용)는 회사·문서가 밝혔다고 적은 문장에만 쓴다.
+    paragraph(#775)는 LLM이 고른 초안 문단 번호를 결과 본문의 문단 번호로 옮긴 값이다. 범위 밖이거나 그 문단이 지워졌으면 칸을 뺀다."""
     out: list[dict[str, Any]] = []
     dropped_cites = blanked = 0
     for item in items:
         kept: list[str] = []
-        line = MD_EMPHASIS_RE.sub("", " ".join(str(item).split()))
+        line = MD_EMPHASIS_RE.sub("", " ".join(item.text.split()))
         lst = MD_LIST_PREFIX_RE.match(line)
         for sentence in _split_sentences(line[lst.end():] if lst else line):
             s, d, _ = _check_sentence(sentence, valid_cites, attributed if ATTRIBUTED_RE.search(sentence) else allowed,
@@ -343,7 +357,11 @@ def _verify_insights(items: list[str], valid_cites: set[str], allowed: _Allowed,
                 blanked += 1
         if kept and len(out) < INSIGHT_MAX:
             text = " ".join(kept)
-            out.append({"key": f"in{len(out) + 1}", "text": text, "cites": list(dict.fromkeys(CITE_RE.findall(text)))})
+            entry: dict[str, Any] = {"key": f"in{len(out) + 1}", "text": text, "cites": list(dict.fromkeys(CITE_RE.findall(text)))}
+            p = item.paragraph
+            if p is not None and 0 <= p < len(paragraphs) and paragraphs[p] is not None:
+                entry["paragraph"] = paragraphs[p]
+            out.append(entry)
     return out, dropped_cites, blanked
 
 
@@ -384,7 +402,7 @@ def verify(
     """초안을 확인하고 계약 7.3 모양(schemaVersion 3)의 결과 dict를 돌려준다. 본문이 모두 지워지면 PipelineError."""
     valid_cites = set(lines)
     allowed = _Allowed(lines, facts)
-    body, dropped_cites, blanked, notes = _verify_body(draft.body, valid_cites, allowed)
+    body, dropped_cites, blanked, notes, paragraphs = _verify_body(draft.body, valid_cites, allowed)
     if dropped_sentences is not None:
         dropped_sentences.extend(notes)  # 본문이 모두 지워졌을 때 pipeline이 이유를 알려 다시 쓰게 한다
     if not body:
@@ -393,7 +411,7 @@ def verify(
     insight_lines = {c: {**ln, "text": " ".join([ln.get("text") or "", *(opinion_lines or {}).get(c, [])]).strip() or None}
                      for c, ln in lines.items()}
     insights, insight_cites, blanked_insights = _verify_insights(draft.insights, valid_cites, allowed,
-                                                                 _Allowed(insight_lines, facts))
+                                                                 _Allowed(insight_lines, facts), paragraphs)
     dropped_cites += insight_cites
     if draft.insights and not insights:
         warnings = [*warnings, INSIGHT_EMPTY_WARNING]

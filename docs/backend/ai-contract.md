@@ -434,7 +434,7 @@ backend                                   ai
 |---|---|---|
 | `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30), sort?: date(기본)·sim, asOfDate?: YYYY-MM-DD }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
 | `POST /internal/v1/news/pins` | `{ corpCode, query?: 100자 이하, item: 네이버 원본 }` | `200 { articleId, selectedFile, page, publishedDate }` |
-| `POST /internal/v1/news/pins/lookup` | `{ articleIds: 1~50개, asOfDate?: YYYY-MM-DD }` | `200 { articles: [ { article_id, title, publisher, published_date, url, description, body_text, corp_codes, cite, requested_ids } ], missing: [기사 ID] }` |
+| `POST /internal/v1/news/pins/lookup` | `{ articleIds: 1~50개, asOfDate?: YYYY-MM-DD }` | `200 { articles: [ { article_id, title, publisher, published_date, url, description, body_text, image_url, corp_codes, cite, requested_ids } ], missing: [기사 ID] }` |
 
 | 상태 | 뜻 | research |
 |---|---|---|
@@ -627,7 +627,7 @@ def register(registry: PipelineRegistry) -> None:
 
 | 작업 | 파이프라인 함수(이름·위치는 ai가 정함) | `payload` | 반환 |
 |---|---|---|---|
-| 자료 준비 | 예: `prepare_document` (`ingestion-worker`) | `documentId`, `documentVersionId`, `title`, `publishedDate`, `filePath`(job-shell이 준비한 로컬 경로) | `{ summary, figures: [{ label, value, unit, period }], tags: [] }`(#431). `summary`는 없으면 `null`, `value`는 숫자, `period`는 `2026` 또는 `2026Q1`. 화면의 문서 카드(`docs/frontend/api-spec.md` `Doc`)와 같은 필드 |
+| 자료 준비 | 예: `prepare_document` (`ingestion-worker`) | `documentId`, `documentVersionId`, `title`, `publishedDate`, `filePath`(job-shell이 준비한 로컬 경로) | `{ summary, summaryVersion?, figures: [{ label, value, unit, period }], tags: [] }`(#431). `summary`는 없으면 `null`, `value`는 숫자, `period`는 `2026` 또는 `2026Q1`. 화면의 문서 카드(`docs/frontend/api-spec.md` `Doc`)와 같은 필드. `summaryVersion`(#785)은 요약을 만든 `프롬프트 버전:모델`로 선택 칸이다. 글자가 아니거나 비었거나 100자를 넘거나 `summary`가 `null`이면 job-shell이 작업을 실패시키지 않고 버전만 `null`로 바꿔 `prepared/` 파일과 research로 넘긴다(공시 적재 요약과 같은 규칙) |
 | 검토 | 예: `review` (`agent`) | 2.14 `ANALYSIS` 요청(`analysisRunId`, `userInput`, `dataVersion`, `allowedDocuments`, `canvas`) | 2.14 `ANALYSIS` 결과(`schemaVersion`, `review`) |
 | 질문 생성 | 예: `generate_questions` (`agent`) | 2.14 `PREDICTION` 요청(`predictionRunId`, `analysisRunId`, `dataVersion`, `allowedDocuments`, 고른 `review`) | 2.14 `PREDICTION` 결과(`schemaVersion`, `questions`, `assumptions`) |
 

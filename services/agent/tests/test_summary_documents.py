@@ -89,13 +89,13 @@ def test_ir_prelim_and_news_become_evidence_lines_in_order():
         f"{ln['label']}을 옮겼다 {ln['cite']}." for ln in ev["lines"]))
     by_cite = {ln["cite"]: ln for ln in ev["lines"]}
     # 쪽마다 줄 하나, cite는 쪽 번호. 표 행이 먼저, 의견 문장("기대됩니다")과 면책 문구("예측정보")는 빠진다
-    assert by_cite["[doc:51#p2]"]["text"] == "영업이익 4Q24 2,400억원, 4Q25 2,610억원 4Q25 영업이익은 2,610억원을 기록했습니다."
+    assert by_cite["[doc:51#p2]"]["text"] == "영업이익 4Q24 2,400.0억원, 4Q25 2,610.0억원 4Q25 영업이익은 2,610.0억원을 기록했습니다."  # 금액은 억원 소수 첫째 자리로(#775)
     assert "[doc:51#p3]" not in by_cite and "9,999" not in str(ev)  # 의견만 있는 쪽, 기준 시점 뒤 표는 없다
     assert by_cite["[doc:51#p1]"]["source"] == "IR" and by_cite["[doc:51#p1]"]["label"] == "SKT 4Q25 실적발표 1쪽"
     assert by_cite["[doc:52#s1]"]["source"] == "잠정실적"
     news = by_cite["[news:a1]"]
     # 헤드라인 + 요약의 완결 문장. 의견 문장과 잘린 끝 문장은 빠진다
-    assert news["text"] == "SKT, 4분기 영업이익 2,610억원 SKT가 4분기 실적을 발표했다." and news["company"] == "SKT"
+    assert news["text"] == "SKT, 4분기 영업이익 2,610.0억원 SKT가 4분기 실적을 발표했다." and news["company"] == "SKT"
     assert news["source"] == "뉴스" and news["label"] == "한국일보 기사"
     # 묶음 순서: 공시 → IR → 잠정실적 → 뉴스(고른 순서와 무관)
     assert [ln["cite"].split("#")[0] if ln["cite"].startswith("[doc") else ln["cite"][:6] for ln in ev["lines"]][-4:] == [
@@ -263,10 +263,11 @@ def test_company_guidance_figures_are_kept_and_can_be_reported_when_attributed()
                                                   "가입자는 늘 것으로 전망합니다.", [table])], total_units=1)
     body = ("SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]. "
             "SKT 2026년 영업이익은 1조 9,000억원으로 예상된다 [doc:51#p1]. "  # 회사가 밝혔다고 적지 않음
-            "SKT는 2026년 매출 전망을 178,000억원으로 발표했지만 부진하다 [doc:51#p1].")  # 다른 의견 표현
+            "SKT는 2026년 영업이익 가이던스를 19,000.0억원으로 제시했다 [doc:51#p1]. "  # 조로 적은 금액은 글 그대로여야 한다(#775)
+            "SKT는 2026년 매출 전망을 178,000.0억원으로 발표했지만 부진하다 [doc:51#p1].")  # 다른 의견 표현
     result, ev = _run(["ir"], CARDS, body, sources=_sources(public={"51": doc}))
     text = ev["lines"][0]["text"]
-    assert "매출 전망" in text and "178,000억원" in text and "1조 9,000억원으로 예상됩니다" in text
+    assert "매출 전망" in text and "178,000.0억원" in text and "1조 9,000억원으로 예상됩니다" in text  # 억원은 소수 첫째 자리로, 조는 그대로(#775)
     assert "긍정적" not in text and "기대" not in text and "늘 것으로" not in text
     assert result["meta"]["filteredDocSentences"] == 3  # 표 행 1(긍정적) + 문장 2
     assert result["summary"]["body"] == "SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]."
@@ -318,7 +319,7 @@ def test_extra_ir_page_cite_that_backs_no_number_is_dropped():
     assert [c["cite"] for c in result["summary"]["cites"]] == ["[doc:51#p2]"]
 
 
-def _run_insights(insights: list[str], body: str = "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."):
+def _run_insights(insights: list[Any], body: str = "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."):
     seen: dict[str, Any] = {}
 
     def llm(messages, schema):
@@ -341,29 +342,29 @@ def test_opinion_sentences_go_to_insights_only():
 
 
 def test_insights_keep_interpretation_and_drop_banned_uncited_or_wrong_numbers():
-    """인사이트: 원인 해석·시사점·문서가 밝힌 전망은 남고, cite 없음·투자의견·판정·권고·AI 전망·틀린 숫자는 그 문장만 지운다."""
+    """인사이트(존댓말, #775): 원인 해석·관계 서술·문서가 밝힌 전망은 남고, cite 없음·투자의견·판정·권고·AI 전망·틀린 숫자는 그 문장만 지운다."""
     keep = [
-        "SKT 4Q25 영업이익은 2,610억원으로 4Q24 2,400억원보다 늘었고, 회사는 이를 비용 효율화 때문이라고 설명했다 [doc:51#p2].",
-        "회사는 2026년 실적 개선이 기대된다고 밝혔다 [doc:51#p2].",  # 문서가 밝힌 전망
-        "IR의 이익 흐름은 기사가 전한 SKT 실적과 함께 볼 만하다 [doc:51#p2] [news:a1].",  # 시사점
+        "SKT 4Q25 영업이익은 2,610억원으로 4Q24 2,400억원보다 늘었고, 회사는 이를 비용 효율화 때문이라고 설명했습니다 [doc:51#p2].",
+        "회사는 2026년 실적 개선이 기대된다고 밝혔습니다 [doc:51#p2].",  # 문서가 밝힌 전망
+        "IR의 이익 흐름과 기사가 전한 SKT 실적은 같은 방향입니다 [doc:51#p2] [news:a1].",  # 근거끼리의 관계
     ]
     banned = [
-        "SKT 영업이익 흐름은 예산 검토에서 함께 볼 점이다.",  # cite 없음
-        "SKT 목표주가를 높일 근거다 [doc:51#p2].",
-        "SKT 이익 규모는 예산을 뒷받침하기에 충분하다 [doc:51#p2].",
-        "SKT는 예산을 늘려야 한다 [doc:51#p2].",
-        "SKT 영업이익은 2026년에도 늘 것이다 [doc:51#p2].",  # AI 전망
-        "SKT 4Q25 영업이익은 3,000억원이다 [doc:51#p2].",  # 근거와 다른 숫자
+        "SKT 영업이익 흐름은 기사와 같은 방향입니다.",  # cite 없음
+        "SKT 목표주가를 높일 근거입니다 [doc:51#p2].",
+        "SKT 이익 규모는 예산을 뒷받침하기에 충분합니다 [doc:51#p2].",
+        "SKT는 예산을 늘려야 합니다 [doc:51#p2].",
+        "SKT 영업이익은 2026년에도 늘 것입니다 [doc:51#p2].",  # AI 전망
+        "SKT 4Q25 영업이익은 3,000억원입니다 [doc:51#p2].",  # 근거와 다른 숫자
+        "IR의 이익 흐름은 기사가 전한 SKT 실적과 함께 볼 만합니다 [doc:51#p2] [news:a1].",  # 권고형 시사점(#775)
     ]
-    result, _ = _run_insights([keep[0], f"{keep[1]} {banned[4]}", *banned[:4], banned[5], keep[2]])
+    result, _ = _run_insights([keep[0], f"{keep[1]} {banned[4]}", *banned[:4], banned[5], banned[6], keep[2]])
     insights = result["summary"]["insights"]
     assert [i["text"] for i in insights] == keep[:3]  # 섞인 항목은 남은 문장만, 최대 3개
     assert [i["key"] for i in insights] == ["in1", "in2", "in3"]
     assert insights[2]["cites"] == ["[doc:51#p2]", "[news:a1]"]
-    assert result["meta"]["blankedInsights"] == 6
+    assert result["meta"]["blankedInsights"] == 7
     assert "[news:a1]" in {c["cite"] for c in result["summary"]["cites"]}  # 인사이트만 인용한 cite도 재확인 목록에 든다
     assert "n1" in result["meta"]["usedCardIds"]  # 인사이트만 인용한 카드도 쓴 카드다
-    assert result["summary"]["body"] == "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."
 
 
 def test_all_insights_dropped_warns_but_succeeds():
@@ -387,7 +388,36 @@ def test_insight_ban_words():
     assert insight_ban("내년에도 늘 것으로 보인다", doc_cited=True)  # 밝혔다는 말이 없으면 AI 전망
     assert not insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다", doc_cited=True)
     assert insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다")  # 문서·뉴스 cite가 없으면 풀지 않는다
-    assert not insight_ban("감가상각비가 줄어든 영향으로 이익이 늘어난 흐름과 이어 볼 필요가 있다")
+    assert not insight_ban("감가상각비가 줄어든 영향으로 이익이 늘어난 흐름과 같은 방향이다")
+
+
+def test_insight_ban_catches_polite_forecasts_and_recommendations():
+    """#775: 존댓말 어미의 AI 전망과 권고형 시사점도 잡고, 존댓말 서술은 잡지 않는다."""
+    from summary.opinion import insight_ban
+    for text in ("영업이익은 내년에도 늘 것입니다", "격차는 더 커질 것입니다", "매출이 증가할 것으로 예상됩니다",
+                 "회복세가 이어질 것으로 전망됩니다", "비용 부담이 줄 것으로 보입니다", "이익이 늘어나겠습니다",
+                 "수익성이 나아질 듯합니다", "실적 개선이 기대됩니다"):
+        assert insight_ban(text), text  # AI 전망
+    for text in ("두 흐름을 함께 볼 만하다", "두 흐름을 함께 볼 만합니다", "설비투자와 이어 볼 필요가 있다",
+                 "설비투자와 이어 볼 필요가 있습니다", "비용 통제가 필요합니다", "예산을 줄여야 합니다", "예산을 줄여야 됩니다",
+                 "투자 축소를 권고합니다", "감가상각비 추이를 눈여겨봐야 합니다", "현금흐름을 살펴볼 대목입니다",
+                 "이 점은 예산 검토에서 주목할 만합니다", "투자 계획을 검토할 필요가 있습니다"):
+        assert insight_ban(text), text  # 권고·시사점
+    for text in ("SKT는 영업수익이 늘었고 KT는 줄어 두 회사의 움직임이 엇갈렸습니다",
+                 "감가상각비가 줄어든 영향으로 영업이익이 늘었습니다", "이는 비용이 줄어든 것입니다",
+                 "설비투자가 줄어든 기간에 감가상각비는 늘었습니다", "영업이익률은 8.7%입니다"):
+        assert not insight_ban(text), text
+    assert not insight_ban("회사는 내년 매출이 늘 것이라고 밝혔습니다", doc_cited=True)  # 회사가 밝힌 전망은 그대로 풀어 준다
+    assert insight_ban("회사는 예산을 늘려야 한다고 밝혔습니다", doc_cited=True)  # 권고는 출처를 밝혀도 쓰지 않는다
+
+
+def test_polite_insight_sentences_are_split_and_number_checked():
+    """존댓말 인사이트(#775)도 문장으로 나눠 숫자·방향을 본문과 같게 확인한다."""
+    ok = "SKT 4Q25 영업이익은 2,610억원으로 4Q24 2,400억원보다 늘었습니다 [doc:51#p2]."
+    wrong = "SKT 4Q25 영업이익은 2,900억원으로 집계됐습니다 [doc:51#p2]."
+    result, _ = _run_insights([{"text": f"{ok} {wrong}", "paragraph": 0}])
+    assert result["summary"]["insights"] == [{"key": "in1", "text": ok, "cites": ["[doc:51#p2]"], "paragraph": 0}]
+    assert result["meta"]["blankedInsights"] == 1
 
 
 def test_insight_cannot_state_forecast_numbers_as_fact():
@@ -405,7 +435,7 @@ def test_insight_cannot_state_forecast_numbers_as_fact():
     result = build_summary(_ctx(allowed_versions=VERSIONS),
                            _payload(["n2"], [{"id": "n2", "kind": "doc", "docId": "news:a2"}]),
                            sources=_sources(news={"a2": article}), llm=llm)
-    assert seen["ev"]["opinionLines"] == [{"cite": "[news:a2]", "text": "증권가는 1분기 영업이익을 3,000억원으로 예상했다."}]
+    assert seen["ev"]["opinionLines"] == [{"cite": "[news:a2]", "text": "증권가는 1분기 영업이익을 3,000.0억원으로 예상했다."}]
     assert [i["text"] for i in result["summary"]["insights"]] == [
         "연합은 증권가가 SKT 1분기 영업이익을 3,000억원으로 예상했다고 밝혔다 [news:a2]."]
     assert result["meta"]["blankedInsights"] == 1
@@ -419,3 +449,76 @@ def test_non_evidence_title_matches_whole_title_or_leading_label_only():
         assert _non_evidence(DocUnit("p1", title, "")), title
     for title in ("5G Coverage", "Media & Contents", "Recovery of ARPU", "고객 신뢰회복 1-2", "Contents Business"):
         assert not _non_evidence(DocUnit("p3", title, "무선 매출 2조원")), title
+
+
+def test_text_money_is_converted_to_eok():
+    """#775: 문서·기사 글 속 금액은 억원(소수 첫째 자리, 천 단위 쉼표)으로 바꾼다. 조로 적은 금액, 작은 금액, 금액이 아닌 단위는 그대로 둔다."""
+    from summary.expand import text_to_eok
+    for raw, want in (
+        ("감가상각비 2025 4,592.8십억원, 전년 대비 -18.3%", "감가상각비 2025 45,928.0억원, 전년 대비 -18.3%"),
+        ("3천억 원", "3,000.0억원"),
+        ("매출 1,234,567백만원", "매출 12,345.7억원"), ("매출 1,234,567천원", "매출 12.3억원"),
+        ("자산 1,234,567,890원", "자산 12.3억원"), ("영업손실 -1,234억원으로", "영업손실 -1,234.0억원으로"),
+        ("영업이익 2,610.0억원", "영업이익 2,610.0억원"),
+    ):
+        assert text_to_eok(raw) == want, raw
+    for same in ("주당 배당금 2,400원", "요금 5천원", "ARPU 35,000원", "영업이익률 8.7%", "가입자 1,234만명",
+                 "2025년 4분기", "1조 9,000억 규모", "5억 달러",
+                 # 조로 적은 금액은 그대로 둔다(owner 결정). 뒤의 억원 부분만 따로 바뀌지도 않는다
+                 "별도 CAPEX 2조 1,439억원 집행", "매출 26조 4,312억 원", "정보보호에 5년간 1조원을 투자", "1조 5천억원", "0.5조원"):
+        assert text_to_eok(same) == same, same
+
+
+def test_document_money_is_reported_in_eok_and_other_units_are_dropped():
+    """#775: 근거 줄·의견 문장의 금액이 억원으로 넘어가고, 확인은 바꾼 값과 대조한다. 원문 단위로 쓴 줄은 지운다."""
+    table = {**IR_TABLE, "rows": [["구분", "2025"], ["감가상각비", "4,592.8십억원"]], "row_labels": ["구분", "감가상각비"]}
+    doc = PublicDoc(units=[DocUnit("p1", "1쪽", "별도 CAPEX는 2조 1,439억원을 집행했습니다. 주당 배당금은 2,400원입니다. "
+                                                  "2026년 CAPEX는 2조원을 넘을 것으로 기대됩니다.", [table])], total_units=1)
+    body = ("KT 2025년 감가상각비 45,928.0억원 [doc:51#p1]\n"
+            "KT 2025년 감가상각비 4,592.8십억원 [doc:51#p1]\n"   # 원문 단위
+            "KT 별도 CAPEX 2조 1,439억원 집행 [doc:51#p1]\n"     # 조로 적은 금액은 글 그대로
+            "KT 별도 CAPEX 21,439.0억원 집행 [doc:51#p1]\n"      # 글과 다른 표기
+            "KT 주당 배당금 2,400원 [doc:51#p1]")
+    result, ev = _run(["ir"], CARDS, body, sources=_sources(public={"51": doc}))
+    text = ev["lines"][0]["text"]
+    assert "45,928.0억원" in text and "2조 1,439억원" in text and "2,400원" in text
+    assert "십억원" not in text and "21,439" not in text
+    assert ev["opinionLines"] == [{"cite": "[doc:51#p1]", "text": "2026년 CAPEX는 2조원을 넘을 것으로 기대됩니다."}]
+    assert result["summary"]["body"] == ("KT 2025년 감가상각비 45,928.0억원 [doc:51#p1]\n"
+                                         "KT 별도 CAPEX 2조 1,439억원 집행 [doc:51#p1]\n"
+                                         "KT 주당 배당금 2,400원 [doc:51#p1]")
+    assert result["meta"]["blankedSentences"] == 2
+
+
+def test_money_range_is_converted_as_a_whole_or_left_untouched():
+    """리뷰: 범위는 양 끝을 함께 억원으로 바꾸거나 통째로 둔다. 한쪽만 바뀐 표기가 나오지 않는다."""
+    from summary.expand import text_to_eok
+    for raw, want in (
+        ("투자 1,000~2,000백만원", "투자 10.0억원~20.0억원"),        # 앞쪽이 뒤쪽 단위를 물려받는다
+        ("10~20십억원", "100.0억원~200.0억원"),
+        ("3,000억~4,000억 원", "3,000.0억원~4,000.0억원"),
+        ("100억원-200억원", "100.0억원-200.0억원"),
+        ("매출 100억원 ~ 200억원", "매출 100.0억원 ~ 200.0억원"),
+    ):
+        assert text_to_eok(raw) == want, raw
+    for same in ("1조~2조원", "1조원~5,000억원", "500억원~1조원",   # 한쪽이 조 표기
+                 "1,000-2,000백만원",                              # 붙임표 앞의 단위 없는 숫자는 범위인지 알 수 없다
+                 "2,400원~3,000원", "1,000천원~2,000,000천원"):     # 한쪽이 0.1억원에 못 미친다
+        assert text_to_eok(same) == same, same
+    assert text_to_eok("4Q25-2,400억원") == "4Q25-2,400.0억원"      # 기간 표기 뒤의 붙임표는 범위가 아니다
+    assert text_to_eok("2025~2026년 3,000억원") == "2025~2026년 3,000.0억원"
+
+
+def test_insight_ban_polite_recommendations_and_possibility_forecasts():
+    """리뷰: 존댓말 권고("바랍니다", "요구됩니다", "~것이 좋습니다", "~할 대목입니다")와 가능성 전망("~ㄹ 수 있습니다")을 잡고,
+    계정 이름·때를 나타내는 말·근거를 가리키는 말은 잡지 않는다."""
+    from summary.opinion import insight_ban
+    for text in ("현 수준을 유지하시기 바랍니다", "비용 관리가 요구됩니다", "두 수치를 함께 보는 것이 좋습니다",
+                 "설비투자 추이는 주시할 대목입니다", "현금흐름은 유념할 부분입니다", "감소세가 이어질 수 있습니다",
+                 "이익률이 높아질 수 있습니다", "비용 부담이 될 수 있다", "투자 확대가 필요합니다", "함께 볼 필요가 있습니다"):
+        assert insight_ban(text), text
+    for text in ("필요자본은 2024년보다 늘었습니다", "필요자금 조달 규모는 같습니다", "1월 만 해도 가입자가 늘었습니다",
+                 "두 회사의 차이는 표에서 확인할 수 있습니다", "같은 흐름을 IR 자료에서도 볼 수 있습니다",
+                 "늘어난 것은 감가상각비가 줄어든 부분입니다", "영업이익은 2024년보다 늘었습니다"):
+        assert not insight_ban(text), text
+    assert not insight_ban("회사는 감소세가 이어질 수 있다고 밝혔습니다", doc_cited=True)  # 회사가 밝힌 전망은 풀어 준다

@@ -44,6 +44,7 @@ export type ReportBlock =
   | { type: "mdtable"; headers: string[]; rows: string[][] }
   | { type: "table"; tableId: string; title: string; xbrl: boolean; vlm: boolean }
   | { type: "callout"; kind: CalloutKind; label: string; text: string }
+  | { type: "vision"; title: string; subtitle: string; lead: string; chips: string[]; lines: string[] }
   | { type: "footnote"; text: string }
   | { type: "hr" };
 
@@ -164,6 +165,9 @@ const FIGURE_LINE_RE = /^\[그림\s*설명\]\s*(.*)$/;
 const CHART_LINE_RE = /^[-*•]?\s*\[차트\s*안\s*글자\]\s*(.*)$/;
 const LLM_NOTE_RE = /^\[LLM\s*주석\]\s*(.*)$/;
 const MD_HEADING_RE = /^(#{1,4})\s+(.+)$/;
+const VISION_SHORT = 30;
+const VISION_CHIPS_MAX = 6;
+export const VISION_LINES_SHOWN = 8;
 const ROMAN_HEADING_RE = /^(?:[IVX]+\.|제\s*\d+\s*[장절편])\s+(.+)$/;
 const KO_HEADING_2_RE = /^(?:[■◆▶]|【[^】]+】)\s*(.+)$/;
 const KO_HEADING_3_RE = /^□\s+(.+)$/;
@@ -216,6 +220,20 @@ function isStandaloneSubheading(line: string, nextLine: string, nextNextLine = "
  * - 적재기 표식([원문 표 ID] · [공시 표 ID] · [VLM 판독, 확인 필요] · [그림 설명] · [차트 안 글자] · [LLM 주석])
  * - 적재기 파이프 표(구분선 없는 'a | b | c' 2줄 이상 연속) 및 한국어 보고서 소제목 · 각주
  */
+const isShort = (t: string) => [...t].length <= VISION_SHORT;
+
+export function visionBlock(texts: string[], media: boolean): Extract<ReportBlock, { type: "vision" }> {
+  const out = { type: "vision" as const, title: "", subtitle: "", lead: "", chips: [] as string[], lines: texts };
+  if (texts.length < 2 || !isShort(texts[0])) return out;
+  let k = 1;
+  out.title = texts[0];
+  if (isShort(texts[k])) out.subtitle = texts[k++];
+  if (k < texts.length && !isShort(texts[k])) out.lead = texts[k++];
+  const rest = texts.slice(k);
+  const chips = !media && rest.length > 0 && rest.length <= VISION_CHIPS_MAX && rest.every(isShort);
+  return { ...out, chips: chips ? rest : [], lines: chips ? [] : rest };
+}
+
 export function parseReportBlocks(raw: string): ReportBlock[] {
   const normalized = (raw ?? "").replace(/\r\n?/g, "\n").trim();
   if (!normalized) return [];
@@ -255,7 +273,7 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
     const fig = FIGURE_LINE_RE.exec(body);
     if (fig) {
       if (fig[1].trim()) {
-        blocks.push({ type: "callout", kind: "figure", label: hasVision ? "그림 설명 · VLM" : "그림 설명", text: fig[1].trim() });
+        blocks.push({ type: "callout", kind: "figure", label: hasVision ? "그림 설명 · 이미지에서 추출" : "그림 설명", text: fig[1].trim() });
       }
       i++;
       continue;
@@ -277,8 +295,21 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
       continue;
     }
     if (hasVision) {
-      if (body) blocks.push({ type: "callout", kind: "vision", label: "VLM 판독", text: body });
+      const texts = body ? [body] : [];
       i++;
+      while (i < lines.length) {
+        const next = lines[i].trim();
+        if (!next) { i++; continue; }
+        const rest = next.replace(VISION_PREFIX_RE, "").trim();
+        if (!VISION_PREFIX_RE.test(next) || TABLE_LINE_RE.test(rest) || FIGURE_LINE_RE.test(rest)
+          || CHART_LINE_RE.test(rest) || LLM_NOTE_RE.test(rest)) break;
+        if (rest) texts.push(rest);
+        i++;
+      }
+      const after = (lines[i] ?? "").trim();
+      const afterBody = after.replace(VISION_PREFIX_RE, "").trim();
+      const media = VISION_PREFIX_RE.test(after) && (TABLE_LINE_RE.test(afterBody) || FIGURE_LINE_RE.test(afterBody));
+      if (texts.length) blocks.push(visionBlock(texts, media));
       continue;
     }
 

@@ -51,9 +51,10 @@ describe("카드 색 계열(#689)", () => {
     expect(node("AnalystView")).toContain('<span class="kind" data-kind="analyst">애널리스트</span>');
   });
 
-  it("윗 힌트는 테두리를 건드리지 않고 안쪽 맨 위 3px ::before(카드 색 --k)이며 고른 카드 링은 카드 색이다. 전체 너비 띠 · 탭은 없다", () => {
+  it("윗 힌트 3px는 윗 테두리 1px + 안쪽 2px ::before(카드 색 --k)라 둥근 모서리까지 색이 이어지고, 고른 카드 링은 카드 색이다. 전체 너비 띠 · 탭은 없다", () => {
     const ws = css("domains/workspace.css");
-    expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*height: 3px;[^}]*background: var\(--k\)/);
+    expect(ws).toMatch(/\.cview \.card\[data-k\] \{\s*position: relative;\s*border-top-color: var\(--k\);/);
+    expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*height: 2px;[^}]*background: var\(--k\)/);
     expect(ws).not.toMatch(/border-width: 3px 1px 1px/);
     expect(ws).toMatch(/\.card\[data-k\]\.focus::before \{\s*display: none;/);
     expect(ws).toMatch(/\.card\[data-k\]\.focus \{\s*border-color: var\(--k\);\s*box-shadow: 0 0 0 1px var\(--k\)/);
@@ -72,7 +73,7 @@ describe("카드 색 계열(#689)", () => {
     expect(prim).toContain('.kind[data-kind="dart"][data-co="SKB"] { --src: var(--chart-4); color: color-mix(in srgb, var(--src) 50%, var(--text-strong)); }');
     expect(canvas).toContain('.card > header .co[data-co="KT"] { color: color-mix(in srgb, var(--chart-2) 50%, var(--text-strong)); }');
     expect(canvas).toMatch(/\.lend \.tag\[data-k\] \{[^}]*color: color-mix\(in srgb, var\(--k\) 50%, var\(--text-strong\)\)/);
-    expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*position: sticky;\s*top: 0;[^}]*margin-bottom: -3px/);
+    expect(ws).toMatch(/\.cview \.card\[data-k\]::before \{[^}]*position: sticky;\s*top: 0;[^}]*margin-bottom: -2px/);
   });
 
   it("하단 도크 비교 · 요약 · 애널리스트 아이콘은 KIND_ICON을 쓴다", () => {
@@ -102,5 +103,15 @@ describe("고른 카드 목록 · Agent 첫 실행 안내(#689)", () => {
   it("첫 실행 안내는 반투명 블러 패널이고 버튼은 [취소][계속(주 버튼)] 순서다", () => {
     expect(css("domains/workspace.css")).toMatch(/\.stella-say\.agent-say \{[^}]*padding: var\(--space-4\) var\(--space-6\);[^}]*backdrop-filter: blur\(16px\)/);
     expect(rd("../../App.vue")).toMatch(/dismissAgent">취소<\/button>\s*<button v-if="agentAsk\?\.type === 'note'" type="button" class="stella-retry primary" @click="confirmAgentNote">계속/);
+  });
+});
+
+describe("카드 머리 정렬(#713)", () => {
+  it("배지 · 제목 첫 줄 · 버튼이 같은 가운데 선이다: 위를 맞추고 제목 줄 높이를 배지 높이로", () => {
+    const c = css("domains/canvas.css");
+    expect(c).toMatch(/\n\.card > header \{\s*display: flex;\s*align-items: flex-start;/);
+    expect(c).toMatch(/\.card > header \.t b \{[^}]*line-height: var\(--badge-h-md\);/);
+    expect(c).toMatch(/\.card > header > :is\(button, label, \.hbtns\) \{\s*margin-block: calc\(\(var\(--badge-h-md\) - var\(--btn-h-sm\)\) \/ 2\);/);
+    expect(c).not.toMatch(/\.card:is\(\.summary, \.analyst\) > header \{/);
   });
 });

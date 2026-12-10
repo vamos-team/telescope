@@ -1,5 +1,5 @@
 # 데이터 파이프라인(ingestion-worker). 클러스터 내부 전용: http://ingestion-worker:8000
-# 작업 껍데기(job-shell)를 공유하고, 문서 파싱·재무 적재(무거운 의존성)를 맡는다. 지금은 PIPELINE_MODE=fake.
+# 작업 껍데기(job-shell)를 공유하고, 문서 파싱·재무 적재(무거운 의존성)를 맡는다. 자료 준비는 실제 함수(preparation, #786)로 돈다.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata: { name: ingestion-worker, labels: { app: ingestion-worker } }
@@ -27,6 +27,10 @@ spec:
             # torch는 노드 전체 코어 수만큼 스레드를 띄워 CPU 상한에서 서로 밀린다. 상한에 맞춰 줄인다
             - { name: OMP_NUM_THREADS, value: "2" }
             - { name: DB_PATH, value: /data/jobs.db }
+            # 업로드 자료 준비(#786). real은 등록 함수가 붙인 작업만 받고 나머지는 501이다.
+            # 여기로 오는 작업은 자료 준비와 데이터 적재뿐이고, 적재는 DATASYNC_DATA_DIR로 모드와 상관없이 붙는다
+            - { name: PIPELINE_MODE, value: real }
+            - { name: PIPELINE_ENTRYPOINT, value: "preparation:register" }
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
             - { name: SHUTDOWN_TIMEOUT_SECONDS, value: "540" } # terminationGracePeriodSeconds(600)보다 짧게

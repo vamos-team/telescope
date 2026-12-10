@@ -1,12 +1,21 @@
 // #620 캔버스 UI: 왼쪽 사이드바 묶음 순서 · 기본 접힘, 클릭으로 잇기 방향
 import { describe, expect, it } from "vitest";
 import { linkEnds, linkOrigin, movedBetween } from "../edgeRouting";
-import { GROUP_ORDER, closedGroups, isLeftSidebarShortcut, leftSidebarShortcutAction, openedGroups, openedIn, resetOpenedGroups, toggleGroup } from "../leftPanelGroups";
+import { AI_GROUPS, GROUP_ORDER, closedGroups, isLeftSidebarShortcut, leftSidebarShortcutAction, openedGroups, openedIn, resetOpenedGroups, toggleGroup } from "../leftPanelGroups";
 import appSource from "../../App.vue?raw";
+import panelSource from "../LeftPanel.vue?raw";
 
 describe("왼쪽 사이드바 묶음", () => {
-  it("비교 묶음이 맨 위, 나머지는 기존 순서", () => {
-    expect(GROUP_ORDER).toEqual(["비교·시각화", "공시 표", "IR·AR", "뉴스", "사내 자료"]);
+  it("비교 묶음이 맨 위, 나머지는 기존 순서, AI 카드는 맨 아래", () => {
+    expect(GROUP_ORDER).toEqual(["비교·시각화", "공시 표", "IR·AR", "뉴스", "사내 자료", "AI 요약", "애널리스트 Agent"]);
+  });
+
+  it("AI 카드(요약 · 애널리스트)는 각자 묶음에 카드와 같은 배지로 들어가고, 누르면 그 카드로 이동한다(#713)", () => {
+    expect(AI_GROUPS.summary).toEqual({ group: "AI 요약", kind: "summary", badge: "AI 요약" });
+    expect(AI_GROUPS.analyst_view).toEqual({ group: "애널리스트 Agent", kind: "analyst", badge: "애널리스트" });
+    for (const x of Object.values(AI_GROUPS)) expect(GROUP_ORDER).toContain(x.group);
+    expect(panelSource).toContain('<span v-if="x.ai" class="kind ly-co" :data-kind="x.ai.kind">');
+    expect(panelSource).toContain("emit('focus', x.id)");
   });
 
   it("처음에는 모두 접혀 있고, 연 묶음은 같은 캔버스에서 유지된다", () => {

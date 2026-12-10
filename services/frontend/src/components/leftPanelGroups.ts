@@ -1,8 +1,14 @@
 // 캔버스 왼쪽 사이드바 근거 카드 묶음: 순서와 접힘 상태(#620)
 import { ref } from "vue";
-// 비교(비교·시각화) 묶음을 맨 위에, 나머지는 공시 표 · IR·AR · 뉴스 · 사내 자료 순
-export const GROUP_ORDER = ["비교·시각화", "공시 표", "IR·AR", "뉴스", "사내 자료"] as const;
+// 비교(비교·시각화) 묶음을 맨 위에, 나머지는 공시 표 · IR·AR · 뉴스 · 사내 자료 순. AI 카드(근거로 만든 결과)는 맨 아래(#713)
+export const GROUP_ORDER = ["비교·시각화", "공시 표", "IR·AR", "뉴스", "사내 자료", "AI 요약", "애널리스트 Agent"] as const;
 export type GroupName = typeof GROUP_ORDER[number];
+
+/** AI 카드가 들어갈 묶음과 카드 머리와 같은 배지(`.kind[data-kind]`). AI 카드가 아니면 undefined */
+export const AI_GROUPS: Record<string, { group: GroupName; kind: "summary" | "analyst"; badge: string }> = {
+  summary: { group: "AI 요약", kind: "summary", badge: "AI 요약" },
+  analyst_view: { group: "애널리스트 Agent", kind: "analyst", badge: "애널리스트" },
+};
 
 /** 연 묶음. 어느 캔버스에서 연 것인지 함께 둬서, 다른 캔버스를 열면 모두 접힌 채 시작한다 */
 export interface OpenedGroups { canvasId: string | null; groups: Set<string> }

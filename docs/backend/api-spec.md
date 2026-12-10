@@ -678,7 +678,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 - 허용 형식(임시): `pdf, xlsx, xlsm, csv, pptx, html, htm, xml, txt, md, json`. 업로드 정책이 정해지면 바꾼다(루트 `AGENTS.md` 7장).
 - `GET /jobs/{jobId}`가 `SUCCEEDED`가 되면 `GET /api/v1/documents/{id}`로 카드 데이터(`Doc`)를 받는다. 업로드 문서는 그 캔버스 권한자(소유자·편집·보기)만 조회한다.
-  `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다.
+  `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다. 준비가 끝나면 자료 준비 결과의 `summaryVersion`(요약이 있을 때만, #786)이 담기고, 요약이 없으면 `null`이다.
 
 #### 공시·IR 목록과 검색 [현재] (#366)
 
@@ -692,11 +692,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ```json
 { "data": [ { "doc": { "id": 41, "kind": "ir", "company": "SKT", "title": "SK텔레콤 2026년 1분기 실적발표", "publisher": "회사 IR",
-  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false,
+  "date": "2026-05-08", "summary": null, "summaryVersion": null, "figures": [], "tags": [], "url": "", "uploaded": false,
   "documentKey": "ir:00126380:2026Q1" }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
 ```
 
 - `summary`는 공시 원문(`dart`)에 적재가 만든 전체 요약이 있으면 가장 최근 것이고(줄바꿈으로 문장 구분), 없으면 `null`이다. 단건 조회도 같다.
+- `summaryVersion`은 그 요약을 만든 버전 `프롬프트 버전:모델`(예: `dart-summary-1:gpt-6.1-terra`)이다. 요약이 없으면 `null`이다. 화면은 이 값이 있으면 외부 LLM이 만든 AI 요약으로 표시한다(#782). 단건 조회도 같다.
 - `documentKey`는 문서의 고유 키다(#399): 공시 원문 `dart:접수번호`, 잠정실적 `prelim:접수번호`, IR `ir:고유번호:2026Q1`. 단건 조회(`GET /documents/{id}`)도 같고, 사용자가 올린 문서는 `null`이다.
 - `url`은 공시 원문과 잠정실적만 DART 원문 주소가 있다. IR은 빈 값이다.
 - 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
@@ -707,7 +708,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 뉴스는 PostgreSQL 문서 목록에 없고 활성 판 DuckDB(`news` 스키마)에만 있어, research가 retrieval 화면용 뉴스 조회(`docs/ai/api-spec.md` 3.9)를 부른다. 결정 이유는 `docs/backend/document.md` 11장.
 
 - **목록** `GET /api/v1/documents?kind=news`(종류가 없거나 `news`가 섞인 요청 포함): 활성 판 전체(기준 시점 없음)에서 발행 최신순으로 최대 50건. 검색어의 회사 이름은 회사 조건이 되고, 남은 낱말은 **모두** 제목·요약·본문 중 한 곳에 있어야 한다(글자 그대로). `company`는 `SKT`·`SKB`·`KT`·`LGU+`, 다른 값이면 빈 목록. 종류를 섞으면 공용 문서 다음에 뉴스를 붙인다. 판이 없거나 판에 뉴스가 없으면 뉴스는 빈 목록. 검색어가 200자를 넘거나 낱말이 10개를 넘으면 `400 C001`, retrieval 장애는 `503 F002`.
-- **기사 열기** `GET /api/v1/documents/news:{articleId}`(화면은 `news%3A…`로 인코딩): 그 기사의 `Doc`. 옛 ID(별칭)로 찾으면 새 ID로 준다. 응답에 `pending`(불리언)이 있다. **판에 없지만 고른 기사(사용자·stella가 골라 저장했고 새벽 적재 전인 기사)면 고른 원본으로 열고 `pending: true`**다(#760). 이때 `img`는 `null`이고, 회사는 고를 때의 회사 짧은 이름이다. 새벽 적재 뒤에는 판에서 열려 `pending: false`다(기사 ID 같음). 판에도 고른 기사에도 없는 기사 · 모양이 틀린 ID는 `404 C002`. 수집 서버를 쓸 수 없어 고른 기사를 확인하지 못해도 `404 C002`. retrieval 장애는 지금처럼 `503 F002`이고 고른 기사로 덮지 않는다. 공용 자료라 로그인한 사용자면 누구나 본다. 본문·수집 기록은 넘기지 않는다.
+- **기사 열기** `GET /api/v1/documents/news:{articleId}`(화면은 `news%3A…`로 인코딩): 그 기사의 `Doc`. 옛 ID(별칭)로 찾으면 새 ID로 준다. 응답에 `pending`(불리언)이 있다. **판에 없지만 고른 기사(사용자·stella가 골라 저장했고 새벽 적재 전인 기사)면 고른 원본으로 열고 `pending: true`**다(#760). 이때 `img`는 고를 때 받은 원문 페이지의 썸네일(`og:image` → `twitter:image` → JSON-LD `image` 순, 적재와 같은 값)이고 원문 페이지를 못 받았거나 이미지가 없으면 `null`이다(#778). 회사는 고를 때의 회사 짧은 이름이다. 새벽 적재 뒤에는 판에서 열려 `pending: false`다(기사 ID 같음). 판에도 고른 기사에도 없는 기사 · 모양이 틀린 ID는 `404 C002`. 수집 서버를 쓸 수 없어 고른 기사를 확인하지 못해도 `404 C002`. retrieval 장애는 지금처럼 `503 F002`이고 고른 기사로 덮지 않는다. 공용 자료라 로그인한 사용자면 누구나 본다. 본문·수집 기록은 넘기지 않는다.
 - **원문 단위** `GET /api/v1/documents/news:{articleId}/units`는 빈 목록, `/units/{unitId}`는 `404 C002`(업로드 문서와 같이 원문 단위가 없다).
 - 숫자도 `news:`도 아닌 ID는 이전처럼 `400 C001`.
 

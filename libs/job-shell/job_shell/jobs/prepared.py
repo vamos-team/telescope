@@ -8,7 +8,7 @@ import logging
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from job_shell.jobs.files import FileSource
@@ -18,6 +18,7 @@ from job_shell.jobs.results import INVALID_RESULT_MESSAGE
 logger = logging.getLogger(__name__)
 
 PREPARED_PREFIX = "prepared/"
+SUMMARY_VERSION_MAX = 100  # research document_summary.summary_version과 같은 상한
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
@@ -31,11 +32,35 @@ class Figure(BaseModel):
 
 
 class PreparedResult(BaseModel):
-    """파이프라인 반환. 요약은 없으면 null로 준다."""
+    """파이프라인 반환. 요약은 없으면 null로 준다.
+
+    `summaryVersion`(#785)은 요약을 만든 `프롬프트 버전:모델`이다. 화면의 "AI 요약" 표시용이라 빠지거나 어긋나도
+    작업을 실패시키지 않고 버전만 버린다(공시 적재 요약과 같은 규칙). 요약이 없으면 버전도 버린다.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
 
     summary: str | None
     figures: list[Figure]
     tags: list[str]
+    summary_version: str | None = Field(default=None, alias="summaryVersion")
+
+    @field_validator("summary_version", mode="before")
+    @classmethod
+    def _drop_bad_version(cls, value: Any) -> str | None:
+        """글자가 아니거나 비었거나 상한을 넘는 버전은 버린다."""
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > SUMMARY_VERSION_MAX:
+            if value is not None:
+                logger.warning("자료 준비 결과의 요약 버전을 버림: type=%s", type(value).__name__)
+            return None
+        return value.strip()
+
+    @model_validator(mode="after")
+    def _version_needs_summary(self) -> "PreparedResult":
+        """요약이 없는데 버전만 있으면 버린다."""
+        if self.summary is None:
+            self.summary_version = None
+        return self
 
 
 class PreparedFile(PreparedResult):
@@ -66,6 +91,9 @@ def with_saved_result(fn: PipelineFn, storage: FileSource) -> PipelineFn:
         file = PreparedFile(document_version_id=version_id, published_date=payload["published_date"],
                             **prepared.model_dump())
         storage.save(f"{PREPARED_PREFIX}{version_id}.json", file.model_dump_json(by_alias=True).encode())
+        if "summaryVersion" in result:
+            # research가 저장하는 결과에도 정리한 버전만 넘긴다. 버전 칸이 없는 예전 결과는 그대로 둔다
+            return {**result, "summaryVersion": prepared.summary_version}
         return result
 
     return saved
