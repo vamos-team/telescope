@@ -17,6 +17,7 @@ from opentelemetry.propagate import inject
 from errors import InvalidQuery, NewsLiveUnavailable
 
 LIVE_SEARCH_PATH = "/internal/v1/news/live-search"
+PINS_LOOKUP_PATH = "/internal/v1/news/pins/lookup"
 
 # ingestion-worker가 주는 상태별 안내. 그 밖의 상태는 _FAILED
 _MESSAGES = {
@@ -41,6 +42,13 @@ class IngestClient:
         if not isinstance(items, list):
             raise NewsLiveUnavailable("뉴스 실시간 검색 응답의 모양이 틀렸습니다.")
         return [i for i in items if isinstance(i, dict)]
+
+    def lookup_pins(self, article_ids: list[str], as_of: date) -> tuple[list[dict[str, Any]], list[str]]:
+        body = self._post(PINS_LOOKUP_PATH, {"articleIds": article_ids, "asOfDate": as_of.isoformat()})
+        articles, missing = body.get("articles"), body.get("missing")
+        if not isinstance(articles, list) or not isinstance(missing, list):
+            raise NewsLiveUnavailable("고른 기사 읽기 응답의 모양이 틀렸습니다.")
+        return [a for a in articles if isinstance(a, dict)], [m for m in missing if isinstance(m, str)]
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         if not self._base:

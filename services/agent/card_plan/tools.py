@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -156,6 +157,8 @@ class Toolbox:
         self.client = client
         self.search = search
         self.ledger = Ledger()
+        self.tool_counts: dict[str, int] = {}
+        self.tool_seconds: dict[str, float] = {}
         docs = [d for d in payload.get("allowed_documents") or [] if d.get("document_version_id") is not None]
         self.docs = {str(d["document_version_id"]): d for d in docs}
         self.doc_of_version = {v: str(d["document_id"]) for v, d in self.docs.items() if d.get("document_id") is not None}
@@ -186,6 +189,7 @@ class Toolbox:
         if handler is None or name not in allowed or name == SUBMIT:
             return _clip({"error": "UNKNOWN_TOOL", "message": f"쓸 수 없는 도구입니다: {name}"})
         self.ledger.calls += 1
+        started = time.perf_counter()
         try:
             return _clip(handler(args))
         except RetrievalError as e:
@@ -195,6 +199,9 @@ class Toolbox:
         except Exception as e:  # 시간 초과·연결 오류: 작업을 멈추지 않고 LLM에 알린다
             log.warning("카드 구성 도구 %s 실패(작업 %s): %s", name, self.ctx.job_id, type(e).__name__)
             return _clip({"error": "UNAVAILABLE", "message": "조회하지 못했습니다. 다른 도구나 인자로 이어 가세요."})
+        finally:
+            self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
+            self.tool_seconds[name] = self.tool_seconds.get(name, 0.0) + time.perf_counter() - started
 
     # ---- retrieval 도구 ----
 

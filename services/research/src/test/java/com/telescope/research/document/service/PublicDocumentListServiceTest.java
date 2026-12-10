@@ -75,14 +75,16 @@ class PublicDocumentListServiceTest {
     }
 
     @Test
-    void 요약이_있는_문서는_가장_최근_요약을_함께_돌려준다() {
+    void 요약이_있는_문서는_가장_최근_요약과_그_버전을_함께_돌려준다() {
         for (String version : List.of("s1", "s2")) {
             registrar.register(jobId, List.of(new PublicDocument("dart:skt-q3", "dart:skt-q3@f1", "SKT", "DART",
                     "분기보고서 (2026.09)", LocalDate.parse("2026-11-16"), null, null, "요약 " + version, version)));
         }
 
         assertThat(service.list(List.of("dart"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summary()).containsExactly("요약 s2");
+        assertThat(service.list(List.of("dart"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summaryVersion()).containsExactly("s2");
         assertThat(service.list(List.of("ir"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summary()).containsOnlyNulls();
+        assertThat(service.list(List.of("ir"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summaryVersion()).containsOnlyNulls();
     }
 
     @Test

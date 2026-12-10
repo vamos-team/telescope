@@ -11,8 +11,9 @@
 | D7 적재 전 기사 열기 | #760 · PR #768 | 리뷰 |
 | D5 retrieval `get_news_articles` 이어 찾기 | #753(남은 부분) | 진행 전 |
 | L1·L3·D2 카드 구성 Agent가 네이버 도구를 쓰고 결과 카드에 `source`·`item` | #765 | 진행 전 |
-| D2·D3 research 카드 구성 결과 고르기·기준 시점 재확인 | #759 | 카드 구성 Agent 결과 모양 대기 |
-| 뉴스 카드 "적재 전" 표시 | #771 | 진행 전 |
+| D2·D3 research 카드 구성 결과 고르기·기준 시점 재확인 | #759 | 리뷰(결과 카드에 `source`·`company`·`item`, #765와 맞춤) |
+| D7 적재 전 기사 썸네일 | #777(고른 기사 읽기 `image_url`) · #778(기사 열기 `img`) | 진행 중 |
+| 뉴스 카드 "적재 전" 표시 | #771 | 하지 않음(썸네일을 실어 적재 전후 화면이 같아짐, #778) |
 
 ## 1. 배경
 
@@ -44,7 +45,7 @@
    - 기준 시점 이후 기사는 서버가 뺀다(D6).
 3. Agent는 고른 기사를 뉴스 카드로 결과에 싣는다. 네이버에서 찾은 기사는 `source: "live"`와 네이버 원본 항목(`item`)을 함께 싣는다(D2).
 4. research가 결과를 저장할 때 네이버 기사를 **고르기로 저장**하고, 저장 결과의 발행일로 기준 시점을 다시 확인한다(D2·D3).
-5. 캔버스에 뉴스 카드(`docId: news:{기사 ID}`)가 놓인다. 판에 아직 없으면 고른 원본으로 열리고 "적재 전"으로 표시된다(D7).
+5. 캔버스에 뉴스 카드(`docId: news:{기사 ID}`)가 놓인다. 판에 아직 없으면 고른 원본으로 열린다. 썸네일도 고를 때 받은 원문 페이지로 보여 적재 전후 화면이 같다(D7).
 
 ### 3.2 요약·애널리스트 Agent
 
@@ -79,7 +80,7 @@
 | D4 | 고른 기사 읽기 경로 | **job-shell `POST /internal/v1/news/pins/lookup` `{ articleIds, asOfDate? }` → `{ articles, missing }`.** 모양은 retrieval `get_news_articles`와 같다. 발행일·본문은 **적재(`loaders/news.py` `articles`)와 같은 규칙**으로 만든다: 고를 때 정해 원본에 남긴 발행 시각(원문 페이지 시각, 못 받았으면 네이버 `pubDate`)을 적재와 읽기가 같은 함수(`loaders.news.selected_articles`)로 쓰므로 **적재 전후로 발행일이 같다**(#753). `asOfDate`를 주면 발행일 > 기준 시점은 `missing` | 기사 하나씩 `GET`: 요약은 여러 기사를 한 번에 읽어 호출이 늘어남 |
 | D5 | 요약·애널리스트가 적재 전 기사를 읽는 길 | **retrieval `get_news_articles`가 판의 `missing`만 D4로 한 번 더 찾는다.** 결과에 `pending: true`. Agent 코드는 거의 그대로다. 범위는 넓어지지 않는다(요청한 기사 ID만, 같은 기준 시점). "필터가 비면 전체로 되돌아가는 폴백"(루트 `AGENTS.md` 4장)과 다르다는 점을 결정 기록에 남긴다 | Agent가 `missing`을 보고 별도 도구를 부름: 요약·애널리스트 둘 다 고쳐야 하고 빠뜨리기 쉬움 |
 | D6 | 카드 구성 네이버 검색 도구 | **retrieval MCP `search_news_live(corp_code, query, sort="sim")`.** 내부적으로 `live-search`를 `asOfDate`(범위 헤더)와 함께 부른다(#733). 결과는 카드 모양 + `item`. 한 작업의 호출 수는 retrieval이 센다(L3) | 카드 구성 Agent 안에서만 네이버를 부름: D1(a)와 같은 문제 |
-| D7 | 적재 전 기사 열기(화면) | **research `GET /api/v1/documents/news:{id}`가 판에 없으면 D4(기준 시점 없이)로 찾아 `pending: true`로 준다.** 화면은 카드에 "적재 전"을 표시한다. 고른 적 없는 기사는 지금처럼 `404 C002` | 적재 전에는 열지 않음: stella가 놓은 카드가 열리지 않아 사용자가 확인할 수 없음 |
+| D7 | 적재 전 기사 열기(화면) | **research `GET /api/v1/documents/news:{id}`가 판에 없으면 D4(기준 시점 없이)로 찾아 `pending: true`로 준다.** 썸네일(`img`)은 고를 때 받은 원문 페이지의 썸네일(`og:image` → `twitter:image` → JSON-LD `image` 순, D4 `image_url`)를 실어 적재 전후가 같다(#778). 그래서 화면은 "적재 전"을 따로 표시하지 않는다(#771 하지 않음, `document.md` N10). 고른 적 없는 기사는 지금처럼 `404 C002` | 적재 전에는 열지 않음: stella가 놓은 카드가 열리지 않아 사용자가 확인할 수 없음 |
 | D8 | 같은 기사를 여러 사람·여러 번 고름 | **지금 그대로.** 같은 원본을 덮어쓰고 같은 기사 ID다(#693 N5) | — |
 
 ## 5. 계약 초안
@@ -87,13 +88,14 @@
 ### 5.1 카드 구성 결과의 네이버 기사 카드 (agent → research)
 
 ```json
-{ "kind": "news", "articleId": "news:2226f8ed482eee86", "source": "live",
+{ "kind": "news", "articleId": "news:2226f8ed482eee86", "source": "live", "company": "SKT",
   "item": { "title": "…", "originallink": "https://…", "link": "https://n.news.naver.com/…", "pubDate": "Tue, 22 Apr 2025 09:00:00 +0900", "description": "…" },
   "reason": "…" }
 ```
 
 - 판의 기사는 지금처럼 `source` 없이 `articleId`·`publishedDate`만 싣는다(#611).
 - research는 `source: "live"`면 `item`으로 고르기를 하고(D2), 응답의 `articleId`·`publishedDate`로 카드를 만든다(D3). Agent가 보낸 `articleId`와 다르면 응답 값을 쓴다.
+- `company`는 고르기에 쓰는 회사(짧은 이름)다. 없거나 모르는 회사면 그 카드는 빠진다. 고르기는 저장 트랜잭션 밖의 준비 단계에서 하고, 한 결과에서 3장까지다(#759, `card-plan.md` P9-2).
 
 ### 5.2 고르기 응답에 발행일 (job-shell `POST /internal/v1/news/pins`)
 
@@ -107,13 +109,14 @@
 { "articleIds": ["2226f8ed482eee86"], "asOfDate": "2025-06-30" }
 // 응답 200
 { "articles": [ { "article_id": "2226f8ed482eee86", "title": "…", "publisher": "…", "published_date": "2025-04-22",
-                  "url": "https://…", "description": "…", "body_text": "…", "corp_codes": ["00159023"],
+                  "url": "https://…", "description": "…", "body_text": "…", "image_url": "https://…", "corp_codes": ["00159023"],
                   "cite": "[news:2226f8ed482eee86]", "requested_ids": ["2226f8ed482eee86"] } ],
   "missing": [] }
 ```
 
 - 칸 이름은 retrieval `get_news_articles`(snake_case)와 같다. retrieval이 그대로 섞어 돌려줄 수 있게 한다.
 - `body_text`는 원문 페이지를 받았으면 본문, 못 받았으면 `null`(요약은 제목·요약으로 쓴다).
+- `image_url`은 원문 페이지의 썸네일이다(#777). `og:image` → `twitter:image` → JSON-LD `image` 순으로 찾고(적재와 같은 값), 원문 페이지를 못 받았거나 이미지가 없으면 `null`. retrieval `get_news_articles`에는 없는 칸이라 화면 기사 열기(research, D7)만 쓰고, retrieval은 섞을 때 뺀다.
 - 고른 적 없는 ID·기준 시점 뒤 기사는 `missing`.
 
 ### 5.4 retrieval 도구 (ai)
@@ -123,7 +126,7 @@
 
 ### 5.5 화면 (research → frontend)
 
-- `GET /api/v1/documents/news:{id}`: 판에 없고 고른 원본이 있으면 지금 `Doc` 모양 + `pending: true`.
+- `GET /api/v1/documents/news:{id}`: 판에 없고 고른 원본이 있으면 지금 `Doc` 모양 + `pending: true`. `img`는 고른 기사 읽기의 `image_url`(없으면 `null`, #778).
 
 ## 6. 담당과 하위 이슈 (안)
 
@@ -134,7 +137,7 @@
 | ai (retrieval) | `search_news_live` 도구, `get_news_articles`의 적재 전 기사 찾기(5.4, D5·D6) |
 | ai (카드 구성 Agent) | 두 도구를 쓰는 지침(L1), 결과 카드에 `source`·`item`(5.1) |
 | ai (적재) | 고른 기사 읽기 경로가 쓸 발행일·본문 함수가 적재와 같은지(D4) |
-| frontend | 뉴스 카드 "적재 전" 표시, 열기 화면(5.5) |
+| frontend | 열기 화면(5.5). 뉴스 카드 "적재 전" 표시는 하지 않는다(#771, D7) |
 
 순서: backend(5.2·5.3) → ai(retrieval 5.4) → ai(카드 구성)·backend(research 5.1·5.5) → frontend.
 

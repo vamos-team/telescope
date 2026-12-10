@@ -27,6 +27,9 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class CanvasEvent extends BaseTimeEntity {
 
+    /** 도장 조작 이벤트에만 저장 payload에 붙이는 표시(#773). 활동 로그에서 뺄 때 본다. 실시간 메시지에는 싣지 않는다. */
+    public static final String STAMP_MARK = "stamp";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

@@ -274,6 +274,7 @@ class NewsArticleFull(BaseModel):
     corp_codes: list[str]
     cite: str
     requested_ids: list[str]  # 이 기사로 풀린 요청 ID(옛 ID 포함, 요청 순서). article_id가 요청한 ID와 다를 수 있다
+    pending: bool = False
 
 
 class NewsArticles(BaseModel):

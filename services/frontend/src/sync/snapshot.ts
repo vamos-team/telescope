@@ -1,7 +1,8 @@
 // 서버에서 연 캔버스(카드·연결)를 화면 카드로 바꾸고, 목업 계산 엔진(local/server.ts)에 다시 넣을 이벤트를 만든다.
 // 서버 모드에서도 비교·카드 태그·컨텍스트는 아직 목업이 계산하므로(ai 연동 전), 목업 세션을 같은 상태로 맞춘다.
 import type { CanvasEvent } from "../api";
-import type { Card, Link } from "../stores/canvas";
+import type { Card, Link, Stamp } from "../stores/canvas";
+import { isStampKind } from "../stores/stamps";
 import type { CanvasSnapshot, ServerCard } from "./http";
 import { cardOrigin, type UserRef } from "./protocol";
 
@@ -25,9 +26,11 @@ export function toLocalCard(c: ServerCard, authorName: (u: UserRef | null | unde
   }
 }
 
-/** 서버에서 연 캔버스를 화면 카드·연결로 바꾼다. */
-export function fromSnapshot(s: CanvasSnapshot, authorName: (u: UserRef | null | undefined) => string): { cards: Card[]; links: Link[] } {
+/** 서버에서 연 캔버스를 화면 카드·연결 · 도장으로 바꾼다. 도장(#245, 카드 종류 `stamp`)은 카드와 따로 모은다. */
+export function fromSnapshot(s: CanvasSnapshot, authorName: (u: UserRef | null | undefined) => string): { cards: Card[]; links: Link[]; stamps: Stamp[] } {
   return {
+    stamps: s.cards.flatMap((c): Stamp[] => c.kind === "stamp" && isStampKind(c.stamp)
+      ? [{ id: c.id, stamp: c.stamp, x: c.x, y: c.y, author: authorName(c.createdBy), authorId: c.createdBy?.id }] : []),
     cards: s.cards.map((c) => toLocalCard(c, authorName)).filter((c): c is Card => c !== null),
     links: s.links.map((l) => ({ id: l.id, source: l.source, target: l.target, memo: l.memo ?? undefined, memoBy: l.memo ? authorName(l.memoBy) : undefined, memoById: l.memo ? l.memoBy?.id : undefined })),
   };

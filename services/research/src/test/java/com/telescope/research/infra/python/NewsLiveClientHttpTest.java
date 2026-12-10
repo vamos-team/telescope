@@ -91,6 +91,7 @@ class NewsLiveClientHttpTest {
             assertThat(a.articleId()).isEqualTo("0123456789abcdef");
             assertThat(a.publishedDate()).isEqualTo(java.time.LocalDate.of(2025, 4, 22));
             assertThat(a.bodyText()).isNull();
+            assertThat(a.imageUrl()).isNull();  // image_url 칸이 없는 예전 수집 서버(#778 전)도 읽는다
             assertThat(a.corpCodes()).containsExactly("00159023");
         });
         server.verify();
@@ -124,5 +125,21 @@ class NewsLiveClientHttpTest {
         server.expect(requestTo(BASE + "/internal/v1/news/live-search")).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
         assertThatThrownBy(() -> client.search("요금", "00159023", 30, "date"))
                 .hasMessage(NewsLiveClientHttp.SEARCH_FAILED).extracting("kind").isEqualTo(NewsLiveException.Kind.FAILED);
+    }
+
+    /** 고른 기사 읽기 응답의 썸네일 칸(image_url)을 받는다(#778). */
+    @Test
+    void 고른_기사_읽기는_썸네일을_받는다() {
+        server.expect(requestTo(BASE + "/internal/v1/news/pins/lookup"))
+                .andRespond(withSuccess("""
+                        {"articles":[{"article_id":"0123456789abcdef","title":"기사","publisher":"전자신문","published_date":"2025-04-22",
+                          "url":"https://n/1","description":"요약","body_text":"본문","image_url":"https://img/1.jpg",
+                          "corp_codes":["00159023"],"cite":"[news:0123456789abcdef]","requested_ids":["0123456789abcdef"]}],
+                         "missing":[]}""", MediaType.APPLICATION_JSON));
+
+        NewsPinnedLookup got = client.lookup(List.of("0123456789abcdef"), null);
+
+        assertThat(got.articles()).singleElement().satisfies(a -> assertThat(a.imageUrl()).isEqualTo("https://img/1.jpg"));
+        server.verify();
     }
 }

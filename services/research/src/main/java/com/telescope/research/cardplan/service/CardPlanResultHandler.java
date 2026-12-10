@@ -25,11 +25,25 @@ import java.util.Map;
 public class CardPlanResultHandler implements JobResultHandler {
 
     private final CardPlanRunRepository runRepository;
+    private final CardPlanLiveNews liveNews;
 
     /** 카드 구성 작업을 맡는다. */
     @Override
     public JobType jobType() {
         return JobType.CARD_PLAN;
+    }
+
+    /**
+     * 저장 전 준비(#759, 트랜잭션 밖): 네이버에서 찾은 뉴스 카드({@code source: "live"})를 고르기로 저장하고 서버가 고정한
+     * 기사 ID·발행일로 바꾼다. 기준 시점은 {@link #saveResult}의 {@link CardPlanCheck}가 이 발행일로 다시 본다.
+     * 실행이 없으면 그대로 둔다(저장 단계가 오류로 알린다).
+     */
+    @Override
+    public Object prepareResult(Long jobId, Object result) {
+        return runRepository.findByJobId(jobId)
+                .<Object>map(run -> liveNews.pinLiveNews(CardPlanJson.tree(result == null ? java.util.Map.of() : result),
+                        run.getId(), run.getRequestedBy()))
+                .orElse(result);
     }
 
     /**

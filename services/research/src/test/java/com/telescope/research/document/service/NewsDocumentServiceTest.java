@@ -49,7 +49,8 @@ class NewsDocumentServiceTest {
             Map.of("00159023", "SKT", "00190321", "KT", "00231363", "LGU+"));
     final NewsDocumentService service = new NewsDocumentService(dataSync, retrieval, newsLive, props);
     static final NewsPinnedArticle PINNED = new NewsPinnedArticle("2222222222222222", "SKT 유심 정보 유출", "전자신문",
-            LocalDate.of(2025, 6, 30), "https://www.etnews.com/2025063001", "SKT 해킹", null, List.of("00159023"),
+            LocalDate.of(2025, 6, 30), "https://www.etnews.com/2025063001", "SKT 해킹", null, "https://img.etnews.com/1.jpg",
+            List.of("00159023"),
             "[news:2222222222222222]");
 
     @BeforeEach
@@ -156,6 +157,20 @@ class NewsDocumentServiceTest {
         assertThat(doc.summary()).isEqualTo("SKT 해킹");
         assertThat(doc.figures()).isEmpty();
         assertThat(doc.uploaded()).isFalse();
+        assertThat(doc.img()).isEqualTo("https://img.etnews.com/1.jpg");  // 고를 때 받은 원문 페이지 썸네일(#778)
+    }
+
+    @Test
+    void 고를_때_원문_페이지를_못_받은_기사는_썸네일이_없다() {
+        NewsPinnedArticle noPage = new NewsPinnedArticle(PINNED.articleId(), PINNED.title(), PINNED.publisher(),
+                PINNED.publishedDate(), PINNED.url(), PINNED.description(), null, "", PINNED.corpCodes(), PINNED.cite());
+        when(retrieval.newsArticle(VERSION, "2222222222222222")).thenThrow(new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        when(newsLive.lookup(List.of("2222222222222222"), null)).thenReturn(new NewsPinnedLookup(List.of(noPage), List.of()));
+
+        NewsDocumentResponse doc = service.get("2222222222222222");
+
+        assertThat(doc.pending()).isTrue();
+        assertThat(doc.img()).isNull();  // 빈 글자도 없음으로 본다
     }
 
     @Test

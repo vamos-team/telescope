@@ -28,7 +28,6 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.web.RequestSource;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -261,13 +260,12 @@ public class CanvasService {
         return new CanvasSnapshotResponse(canvas.getId(), canvas.getQuarter(), canvas.getLastSeq(), cardViews, links, warnings);
     }
 
-    /** 활동 로그(권한자 모두). 최근 순 200건. 작성자는 이벤트를 보낸 인증 사용자다. */
+    /** 활동 로그(권한자 모두). 최근 순 200건. 작성자는 이벤트를 보낸 인증 사용자다. 도장 조작은 남기지 않는다(#773). */
     @Transactional(readOnly = true)
     public List<CanvasActivityResponse> activities(Long canvasId, Long userId) {
         Canvas canvas = access.loadActive(canvasId);
         access.requireView(canvas, userId);
-        List<CanvasEvent> events = eventRepository.findByCanvasIdAndTypeInOrderBySeqDesc(
-                canvasId, ACTIVITY_TEXT.keySet(), PageRequest.of(0, ACTIVITY_LIMIT));
+        List<CanvasEvent> events = eventRepository.findActivities(canvasId, ACTIVITY_TEXT.keySet(), ACTIVITY_LIMIT);
         Map<Long, UserRef> refs = people.refs(events.stream().map(CanvasEvent::getAuthorId).toList());
         return events.stream()
                 .map(e -> new CanvasActivityResponse(CanvasPeople.of(refs, e.getAuthorId()), ACTIVITY_TEXT.get(e.getType()),

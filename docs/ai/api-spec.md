@@ -515,7 +515,7 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 | `matched` | 맞은 낱말 수 |
 | `cite` | `[news:{article_id}]` |
 
-#### agent용 `get_news_articles` [현재] (#660·#673)
+#### agent용 `get_news_articles` [현재] (#660·#673·#753)
 
 기사 ID 여러 개를 한 번에 연다. 요약 에이전트가 뉴스 카드를 근거 줄로 펼칠 때 쓴다(`docs/ai/agent-summary.md` 6장 ①). 화면용 기사 열기(`news.screen_article`)와 같은 조회(`_resolve_article`)라 별칭으로 찾고, 기준 시점 뒤 기사는 없는 것으로 본다.
 
@@ -523,7 +523,14 @@ backend `GET /api/v1/documents/news:{articleId}`가 부른다(backend는 `doc`�
 |---|---|---|---|
 | `article_ids` | string[] | ✓ | 1 ~ 50개. 옛 ID(별칭)면 새 ID의 기사를 준다. 같은 기사로 풀리는 ID는 한 번만 준다 |
 
-판 헤더와 `X-Scope-As-Of-Date`가 필요하다. 응답: `data_version_id`, `articles[]`(`article_id`(새 ID), `title`, `publisher`, `published_date`, `url`, `description`, `body_text`, `corp_codes[]`, `cite`(`[news:{article_id}]`)), `missing[]`(없는 기사·기준 시점 뒤 기사의 요청 ID). 없는 기사는 오류가 아니라 `missing`으로 나온다.
+판 헤더와 `X-Scope-As-Of-Date`가 필요하다. 응답: `data_version_id`, `articles[]`(`article_id`(새 ID), `title`, `publisher`, `published_date`, `url`, `description`, `body_text`, `corp_codes[]`, `cite`(`[news:{article_id}]`), `requested_ids[]`, `pending`), `missing[]`(없는 기사·기준 시점 뒤 기사의 요청 ID). 없는 기사는 오류가 아니라 `missing`으로 나온다.
+
+판에 없는 ID는 사용자가 고른 기사(적재 전)에서 한 번 더 찾는다(#735 D5, #753). retrieval이 ingestion-worker 고른 기사 읽기
+(`POST /internal/v1/news/pins/lookup`, `docs/backend/ai-contract.md`)를 판의 `missing` 중 고른 기사 ID 모양(16자리 16진수)인 ID만,
+같은 기준 시점(`asOfDate`)으로 부른다. 다른 모양의 ID는 부르지 않고 `missing`에 남는다.
+찾은 기사는 `pending: true`로 판 기사 뒤에 붙고 `missing`에서 빠진다. 발행일은 고를 때 고정한 시각이라 다음 적재 뒤 판에서도 같다.
+요청한 ID만 같은 기준 시점으로 찾으므로 "필터가 비면 넓혀 찾는" 폴백이 아니다(#735 L4). ingestion-worker 주소가 없거나 부르기에
+실패하면 이어 찾기만 건너뛰고 판 결과와 `missing`을 그대로 준다(판 기사 읽기를 실패시키지 않는다). 판 기사는 `pending: false`.
 
 #### agent용 `search_news_live` [현재] (#756)
 
