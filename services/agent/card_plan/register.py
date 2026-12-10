@@ -22,6 +22,7 @@ from analysis.register import _number, with_message
 from analysis.retrieval import RetrievalClient, document_search
 from card_plan.llm import make_openai_tool_llm
 from card_plan.pipeline import ACCOUNTS, make_card_plan_pipeline
+from card_plan.telemetry import record_llm_call
 from prediction.embed import QueryEmbedder
 from prediction.model_client import ModelServerClient
 
@@ -50,8 +51,10 @@ def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) 
     client = RetrievalClient.from_env()
     model = card_plan_model()
     openai = OpenAI(timeout=timeout, max_retries=1)
-    llm = with_message(make_openai_llm(openai, model), LLM_FAILED)
+    llm = with_message(make_openai_llm(openai, model, on_call=record_llm_call), LLM_FAILED)
     search = document_search(client, embedder or QueryEmbedder(ModelServerClient.from_env()))
-    pipeline = make_card_plan_pipeline(llm, make_openai_tool_llm(openai, model), client, ACCOUNTS, search)
+    pipeline = make_card_plan_pipeline(
+        llm, make_openai_tool_llm(openai, model, on_call=record_llm_call), client, ACCOUNTS, search
+    )
     registry.register(JobType.CARD_PLAN, pipeline)
     log.info("카드 구성(CARD_PLAN)을 등록했습니다: 모델 %s, LLM 시간 제한 %g초", model, timeout)

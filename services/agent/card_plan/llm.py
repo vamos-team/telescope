@@ -107,7 +107,11 @@ def _responses_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
              "parameters": t["function"]["parameters"], "strict": False} for t in tools]
 
 
-def make_openai_tool_llm(client: Any, model: str) -> ToolLLM:
+def make_openai_tool_llm(
+    client: Any,
+    model: str,
+    on_call: Callable[[str, float, object | None], None] | None = None,
+) -> ToolLLM:
     """OpenAI Responses API로 부른다(#615).
 
     추론 모델(예: gpt-6.2-sol)은 chat completions에서 도구 호출을 받지 않는다(400, reasoning_effort와 도구를 함께 못 씀).
@@ -123,9 +127,14 @@ def make_openai_tool_llm(client: Any, model: str) -> ToolLLM:
         except Exception as e:
             # 오류 원문에는 키 일부가 들어갈 수 있어(401) 종류와 상태 코드만 남긴다
             record_llm(model, started, failed=True)
+            if on_call is not None:
+                on_call(model, time.monotonic() - started, None)
             log.warning("카드 구성 LLM 호출 실패: %s status=%s", type(e).__name__, getattr(e, "status_code", None))
             raise PipelineError(TOOL_LLM_FAILED) from None
-        record_llm(model, started, getattr(resp, "usage", None))
+        usage = getattr(resp, "usage", None)
+        record_llm(model, started, usage)
+        if on_call is not None:
+            on_call(model, time.monotonic() - started, usage)
         calls: list[ToolCall] = []
         texts: list[str] = []
         for item in resp.output or []:

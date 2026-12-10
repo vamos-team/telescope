@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 from typing import Any
 
 from job_shell.jobs.pipeline import PipelineError
@@ -36,7 +37,11 @@ def openai_llm_from_env() -> LLM:
     return make_openai_llm(client, model)
 
 
-def make_openai_llm(client: Any, model: str) -> LLM:
+def make_openai_llm(
+    client: Any,
+    model: str,
+    on_call: Callable[[str, float, object | None], None] | None = None,
+) -> LLM:
     def llm(messages: list[dict[str, str]], schema: dict[str, Any]) -> Any:
         started = time.monotonic()
         try:
@@ -49,9 +54,14 @@ def make_openai_llm(client: Any, model: str) -> LLM:
         except Exception as e:
             # 오류 원문에는 키 일부가 들어갈 수 있어(401) 종류와 상태 코드만 남긴다
             record_llm(model, started, failed=True)
+            if on_call is not None:
+                on_call(model, time.monotonic() - started, None)
             log.warning("LLM 호출 실패: %s status=%s", type(e).__name__, getattr(e, "status_code", None))
             raise PipelineError(LLM_FAILED) from None
-        record_llm(model, started, getattr(resp, "usage", None))
+        usage = getattr(resp, "usage", None)
+        record_llm(model, started, usage)
+        if on_call is not None:
+            on_call(model, time.monotonic() - started, usage)
         content = resp.choices[0].message.content or ""
         try:
             return json.loads(content)
