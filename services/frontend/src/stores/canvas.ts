@@ -689,8 +689,12 @@ export const useCanvas = defineStore("canvas", {
         this.rejectedSeq++;
         this.error = result.error.code === "K002" ? "보기 권한만 있습니다."
           : result.error.code === "K004" ? "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."
+          : result.error.code === "K005" ? "다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다."
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
-        if (dropUndo([...result.batch.local, ...result.batch.merged])) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
+        const sent = [...result.batch.local, ...result.batch.merged];
+        if (dropUndo(sent)) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
+        // 도장은 되돌리기 기록 밖이라 따로 본다: 거절된 묶음에 도장 조작이 있으면 화면의 도장을 서버 상태로 맞춘다(#245)
+        else if (sent.some((e) => stampTouched.has(e))) void this.reloadFromServer();
       } else if (result.status === "retry") {
         this.error = "서버에 연결하지 못했습니다. 연결되면 다시 보냅니다.";
       } else if (result.status === "ok") {
