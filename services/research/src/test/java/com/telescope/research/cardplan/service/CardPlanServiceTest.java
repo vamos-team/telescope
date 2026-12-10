@@ -334,7 +334,7 @@ class CardPlanServiceTest {
 
         @Bean
         DataSyncProperties dataSyncProperties() {
-            return new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00190321", "KT"));
+            return new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00190321", "KT"), Map.of());
         }
     }
 

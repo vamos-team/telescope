@@ -28,9 +28,14 @@ public class NewsLiveController {
     private final NewsLiveService service;
     private final CurrentUserProvider currentUser;
 
-    /** 네이버 뉴스를 그 자리에서 찾는다(저장 안 함). 정렬은 {@code date}(기본) · {@code sim}(#733). 로그인한 사용자 모두. */
+    /**
+     * 네이버 뉴스를 그 자리에서 찾는다(저장 안 함). 정렬은 {@code date}(기본) · {@code sim}(#733). 로그인한 사용자 모두.
+     * {@code company}는 선택이다(#799, #734 B안): 없으면 서버가 검색어(q)에서 회사를 찾는다. 찾지 못하면 응답 {@code company}가
+     * {@code null}이고 {@code items}는 빈 목록이다.
+     */
     @GetMapping
-    public ApiResponse<NewsLiveSearchResponse> search(@RequestParam String company, @RequestParam("q") String query,
+    public ApiResponse<NewsLiveSearchResponse> search(@RequestParam(required = false) String company,
+                                                      @RequestParam("q") String query,
                                                       @RequestParam(required = false) String sort) {
         return ApiResponse.success(service.search(currentUser.currentUserId(), company, query, sort));
     }

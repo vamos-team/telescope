@@ -7,6 +7,7 @@ import com.telescope.research.infra.python.NewsLiveCard;
 import com.telescope.research.infra.python.NewsPinned;
 import com.telescope.research.infra.python.NewsLiveClient;
 import com.telescope.research.infra.python.NewsLiveException;
+import com.telescope.research.news.dto.NewsLiveSearchResponse;
 import com.telescope.research.news.dto.NewsPinRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,7 +45,7 @@ class NewsLiveServiceTest {
     void setUp() {
         client = mock(NewsLiveClient.class);
         clock = new MutableClock(Instant.parse("2026-12-09T00:00:00Z"));
-        service = new NewsLiveService(client, new DataSyncProperties(List.of(), 5, NAMES), clock);
+        service = new NewsLiveService(client, new DataSyncProperties(List.of(), 5, NAMES, Map.of()), clock);
         when(client.search(anyString(), anyString(), anyInt(), anyString())).thenReturn(List.of(CARD));
     }
 
@@ -125,6 +126,41 @@ class NewsLiveServiceTest {
                 .articleId()).isEqualTo("news:0123456789abcdef");
         assertThatThrownBy(() -> service.pin(7L, new NewsPinRequest("KT", hundred + "가", Map.of("originallink", "https://n/1"))))
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+    }
+
+    @Test
+    void 회사를_안_보내면_검색어에서_찾아_그_회사로_검색한다() {
+        NewsLiveSearchResponse res = service.search(7L, null, "SKT 유심 해킹", null);
+
+        assertThat(res.company()).isEqualTo("SKT");
+        assertThat(res.items()).containsExactly(CARD);
+        verify(client, times(1)).search("SKT 유심 해킹", "00159023", NewsLiveService.DISPLAY, "date");
+    }
+
+    @Test
+    void 검색어에서_회사를_못_찾으면_네이버를_안_부르고_company_null로_비워_돌려준다() {
+        NewsLiveSearchResponse res = service.search(7L, null, "요금 인하", null);
+
+        assertThat(res.company()).isNull();
+        assertThat(res.items()).isEmpty();
+        verify(client, times(0)).search(anyString(), anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    void 회사를_보내면_검색어에_회사가_없어도_그_회사로_검색한다() {
+        NewsLiveSearchResponse res = service.search(7L, "KT", "요금 인하", null);
+
+        assertThat(res.company()).isEqualTo("KT");
+        verify(client, times(1)).search("요금 인하", "00190321", NewsLiveService.DISPLAY, "date");
+    }
+
+    @Test
+    void 검색어의_별칭도_설정으로_회사를_찾는다() {
+        NewsLiveService withAlias = new NewsLiveService(client,
+                new DataSyncProperties(List.of(), 5, NAMES, Map.of("SKT", List.of("sk텔레콤"))), clock);
+
+        assertThat(withAlias.search(7L, null, "sk텔레콤 실적", null).company()).isEqualTo("SKT");
+        verify(client, times(1)).search("sk텔레콤 실적", "00159023", NewsLiveService.DISPLAY, "date");
     }
 
     /** 시각을 앞으로 돌릴 수 있는 시계. */

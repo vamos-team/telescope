@@ -779,7 +779,8 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 서버 규약은 backend `docs/backend/api-spec.md` 7.3(#686, PR #693). 로그인한 사용자 모두 쓴다. 검색 결과는 저장되지 않고, 고른 기사는 **다음 재무 데이터 적재 배치** 뒤에 적재된 뉴스(5.1 `kind=news`)와 기사 열기(5.2)에 나온다.
 
-- **검색** `GET /news/live?company={SKT|KT|LGU+|SKB}&q={1~100자}` → `{ items: [{ id, kind: "news", company, title, publisher, date, publishedAt, summary, url, item }] }`. 최신순 최대 30건, 없으면 `items: []`. 같은 회사 · 검색어는 서버가 60초 동안 같은 결과를 준다(빈도 제한에 세지 않음).
+- **검색** `GET /news/live?q={1~100자}&company={SKT|KT|LGU+|SKB}?&sort={date|sim}?` → `{ company: "SKT"|null, items: [{ id, kind: "news", company, title, publisher, date, publishedAt, summary, url, item }] }`. 최신순 최대 30건, 없으면 `items: []`. 같은 회사 · 검색어는 서버가 60초 동안 같은 결과를 준다(빈도 제한에 세지 않음).
+  - `company`(쿼리)는 **선택이다(#799, #734 B안)**. 주면 그 회사로 좁히고, 없으면 서버가 `q`에서 회사를 찾는다. 응답 최상위 `company`가 서버가 정한 회사(못 찾으면 `null`, 그때 `items: []`)다. 화면은 이 값으로 안내를 가른다(감지 O·0건 = "맞는 뉴스가 없습니다", `null` = "회사명을 포함해서 검색하면…"). 화면은 회사 파싱을 하지 않는다. 자동 호출(판 0건)은 `company` 없이 `q`만 보내고, 수동 회사 선택기·좁히기에서만 `company`를 보낸다.
   - `id`는 `news:` + 16자리 키로 적재 뒤 문서 ID와 같다. 적재 뒤에는 캔버스 뉴스 카드 · 요약 · 분석 Agent가 이 ID를 그대로 쓴다.
   - `item`은 네이버 원본 항목이다. 화면은 그리지도 읽지도 않고 고르기에 그대로 싣는다.
 - **고르기** `POST /news/live/pins { company, query, item }` → `202 { articleId, note }`. `company` · `query`는 그 결과를 찾은 검색의 값(입력창의 지금 값이 아님), `item`은 받은 그대로. `articleId`는 카드 `id`와 같고 다시 골라도 같다.

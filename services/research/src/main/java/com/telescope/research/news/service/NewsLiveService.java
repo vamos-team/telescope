@@ -52,6 +52,8 @@ public class NewsLiveService {
 
     private final NewsLiveClient client;
     private final Map<String, String> corpCodes;
+    /** 검색어에서 회사를 찾는 대응(소문자 낱말 → 짧은 이름). 공용 문서 검색과 같은 설정을 쓴다(#799). */
+    private final Map<String, String> aliasToName;
     private final Clock clock;
     private final Map<String, Deque<Instant>> calls = new ConcurrentHashMap<>();
     private final Map<String, Cached> cache = new LinkedHashMap<>(16, 0.75f, true);
@@ -61,6 +63,7 @@ public class NewsLiveService {
         Map<String, String> codes = new LinkedHashMap<>();
         dataSync.companyNames().forEach((code, name) -> codes.put(name, code));
         this.corpCodes = Map.copyOf(codes);
+        this.aliasToName = dataSync.aliasToName();
         this.clock = clock;
     }
 
@@ -72,7 +75,6 @@ public class NewsLiveService {
      *                           {@code D003}, 쓸 수 없으면(수집 서버 · 네이버 키 · 호출 실패) {@code D002}
      */
     public NewsLiveSearchResponse search(Long userId, String company, String query, String sort) {
-        String corp = corpCodeOf(company);
         String q = query == null ? "" : query.strip();
         if (q.isEmpty() || q.codePointCount(0, q.length()) > QUERY_MAX) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "검색어는 1~" + QUERY_MAX + "자로 입력해 주세요.");
@@ -81,19 +83,46 @@ public class NewsLiveService {
         if (!SORTS.contains(order)) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "정렬은 date(최신순), sim(관련도순) 중 하나여야 합니다.");
         }
+        // 회사: 요청에 있으면 그 값(목록 밖이면 C001), 없으면 검색어에서 찾는다. 못 찾으면 네이버를 부르지 않고 비워 돌려준다(#799).
+        String resolved = resolveCompany(company, q);
+        if (resolved == null) {
+            return new NewsLiveSearchResponse(null, List.of());
+        }
+        String corp = corpCodes.get(resolved);
         String key = corp + "|" + order + "|" + q;
         List<NewsLiveCard> cached = cached(key);
         if (cached != null) {
-            return new NewsLiveSearchResponse(cached);
+            return new NewsLiveSearchResponse(resolved, cached);
         }
         requireRate("search:" + userId, SEARCH_PER_MINUTE);
         try {
             List<NewsLiveCard> items = client.search(q, corp, DISPLAY, order);
             remember(key, items);
-            return new NewsLiveSearchResponse(items);
+            return new NewsLiveSearchResponse(resolved, items);
         } catch (NewsLiveException e) {
             throw translate(e);
         }
+    }
+
+    /**
+     * 검색 대상 회사(짧은 이름)를 정한다. 요청 {@code company}가 있으면 그 값을 쓰고 목록 밖이면 {@code C001}로 거절한다.
+     * 없으면 검색어(q)에서 회사 별칭을 찾아 돌려주고, 못 찾으면 {@code null}이다(#799, #734 B안).
+     */
+    private String resolveCompany(String company, String query) {
+        if (company != null && !company.isBlank()) {
+            String c = company.strip();
+            if (!COMPANIES.contains(c) || corpCodes.get(c) == null) {
+                throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다.");
+            }
+            return c;
+        }
+        for (String word : query.toLowerCase(java.util.Locale.ROOT).replace("lg u+", "lgu+").split("\\s+")) {
+            String name = aliasToName.get(word);
+            if (name != null) {
+                return name;
+            }
+        }
+        return null;
     }
 
     /**

@@ -25,7 +25,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import com.telescope.research.datasync.service.DataSyncProperties;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -54,7 +56,8 @@ class PublicDocumentListServiceTest {
     void setUp() {
         DataSyncService dataSync = Mockito.mock(DataSyncService.class);
         Mockito.when(dataSync.activeVersion()).thenAnswer(call -> dataVersionRepository.findByActiveTrue());
-        service = new PublicDocumentListService(dataSync, versionRepository, summaryRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
+        DataSyncProperties props = new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00243988", "SKB", "00190321", "KT", "00231363", "LGU+"), Map.of("SKT", List.of("sk텔레콤"), "KT", List.of("케이티"), "LGU+", List.of("lgu", "lg유플러스", "유플러스"), "SKB", List.of("sk브로드밴드")));
+        service = new PublicDocumentListService(dataSync, props, versionRepository, summaryRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
         jdbc.update("update app.data_version set is_active = false");
         jobId = job();
         active = dataVersion();

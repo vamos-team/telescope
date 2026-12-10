@@ -13,21 +13,31 @@ class DataSyncPropertiesTest {
 
     @Test
     void 대상_회사가_모두_이름이_있으면_기동한다() {
-        DataSyncProperties properties = new DataSyncProperties(List.of("00159023"), 5, Map.of("00159023", "SKT"));
+        DataSyncProperties properties = new DataSyncProperties(List.of("00159023"), 5, Map.of("00159023", "SKT"), Map.of());
 
         assertThat(properties.companyNames()).containsEntry("00159023", "SKT");
     }
 
     @Test
     void 대상_회사가_없으면_이름이_없어도_기동한다() {
-        assertThat(new DataSyncProperties(List.of(), 5, null).companyNames()).isEmpty();
+        assertThat(new DataSyncProperties(List.of(), 5, null, null).companyNames()).isEmpty();
     }
 
     @Test
     void 이름이_없거나_공백뿐인_대상_회사가_있으면_기동하지_않는다() {
-        assertThatThrownBy(() -> new DataSyncProperties(List.of("00159023", "00190321"), 5, Map.of("00159023", "SKT")))
+        assertThatThrownBy(() -> new DataSyncProperties(List.of("00159023", "00190321"), 5, Map.of("00159023", "SKT"), Map.of()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("00190321");
-        assertThatThrownBy(() -> new DataSyncProperties(List.of("00159023"), 5, Map.of("00159023", " ")))
+        assertThatThrownBy(() -> new DataSyncProperties(List.of("00159023"), 5, Map.of("00159023", " "), Map.of()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("00159023");
+    }
+
+    @Test
+    void 별칭은_짧은_이름_자신과_설정_별칭을_소문자로_대응한다() {
+        DataSyncProperties properties = new DataSyncProperties(List.of("00159023"), 5,
+                Map.of("00159023", "SKT"), Map.of("SKT", List.of("SK텔레콤")));
+
+        assertThat(properties.aliasToName())
+                .containsEntry("skt", "SKT")
+                .containsEntry("sk텔레콤", "SKT");
     }
 }

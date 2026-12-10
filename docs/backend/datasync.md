@@ -379,8 +379,25 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - 별도 환경에서 만든 DuckDB를 S3에 복사하는 것만으로 research의 `DataVersion`이 등록되지는 않는다. 오늘 전체 적재의 실행 방식과 DuckDB 위치, ChromaDB 대상, `raw`·`documents` 위치를 확인한 뒤 정상 배치로 이어받는 방법을 정한다. 외부 결과 자동 반입 기능은 이번 연결 코드에 포함하지 않는다.
 - 운영 확인은 관리자 수동 실행으로 수집 → DuckDB·문서 적재 → S3 업로드 → 활성 판 전환 → 경고 조회까지 한다. 재처리 비용과 실패 경로는 소량 자료로 먼저 확인한다. 클러스터 확인 전에는 배포 완료로 간주하지 않는다.
 
+## 9. 회사 정의 일원화 (#799)
+
+### S23. 검색어 회사 별칭을 설정으로 모은다
+
+- **문제**: 회사 정의가 설정(`app.datasync.company-names`, 고유번호→이름)과 코드(`PublicDocumentListService`의 하드코딩 `COMPANIES` 별칭 맵)로 흩어져, 회사가 바뀌면 두 곳(+프론트)을 고쳐야 했다. 별칭이 코드라 재배포도 필요했다.
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 설정에 `company-aliases`를 더하고 `DataSyncProperties.aliasToName()`으로 뽑는다** (선택) | 별칭이 설정 한 곳(`application.yml`)에 모인다. 재배포 없이 바꿀 수 있다. 짧은 이름 자신(SKT 등)은 자동 매칭해 설정엔 추가 별칭만 적는다. 판 검색과 실시간 검색(#734 B안)이 같은 소스를 쓴다 |
+| (b) 코드 상수 한 곳으로 모은다 | 흩어짐은 줄지만 회사가 바뀌면 여전히 코드 수정·재배포가 필요하다 |
+| (c) 회사 정의 전체를 회사 객체 목록으로 재구조화 | 가장 깔끔하지만 `DataSyncProperties` 생성자 모양이 바뀌어 호출·테스트 변경 폭이 크다. 지금 범위(별칭 일원화)에는 과하다 |
+
+- `company-names`(고유번호→이름)는 그대로 둔다(#288 공용 문서 등록이 쓴다). `company-aliases`(이름→별칭 목록)를 더해 `aliasToName()`(소문자 낱말→짧은 이름)을 만든다. 짧은 이름 자신은 자동으로 들어간다.
+- `PublicDocumentListService`의 하드코딩 `COMPANIES`를 없애고 `aliasToName()`을 쓴다. 판 공시·IR·뉴스 목록 검색 동작은 그대로다.
+- 프론트(회사 목록·라벨)는 민기님 영역이라 이번 범위에 넣지 않는다(#734에서 협의). 실시간 검색이 검색어의 회사를 서버에서 파싱하는 변경(#734 B안)은 이 일원화 위에서 이어 한다.
+
 ### 확인 방법
 
+- `DataSyncPropertiesTest`: `aliasToName()`이 짧은 이름 자신과 설정 별칭을 소문자로 대응하는지.
 - `libs/job-shell/tests/test_datasync.py`: 기본 연결이 실제로 통합 함수 경로를 사용하는지, 회사 목록 전달, 부분 문서 실패 후 S3 업로드·경고 반환, 잘못된 경고 형식의 업로드 차단, 작업 상태 API에서 결과 유지.
 - `DataSyncServiceTest`: 문서 경고와 함께 재무 판 활성화, 이력에서 경고 조회, 이전 worker 결과 호환, 잘못된 결과가 기존 활성 판을 유지하는지 확인.
 - `DataSyncControllerTest`: 관리자 이력 API가 `warnings`를 응답하는지 확인.

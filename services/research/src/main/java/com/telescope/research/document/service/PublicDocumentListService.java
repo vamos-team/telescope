@@ -3,6 +3,7 @@ package com.telescope.research.document.service;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.datasync.entity.DataVersion;
+import com.telescope.research.datasync.service.DataSyncProperties;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.DocumentResponse;
@@ -43,14 +44,9 @@ public class PublicDocumentListService {
     /** 요청할 수 있는 종류. 애널리스트 리포트는 아직 적재하지 않아 결과가 없다. */
     private static final Set<String> KINDS = Set.of("dart", "ir", "prelim", "ar", "news");
     private static final String NEWS = "news";
-    /** 검색어에 쓰는 회사 이름(소문자) → 저장한 회사 이름. */
-    private static final Map<String, String> COMPANIES = Map.ofEntries(
-            Map.entry("skt", "SKT"), Map.entry("sk텔레콤", "SKT"),
-            Map.entry("skb", "SKB"), Map.entry("sk브로드밴드", "SKB"),
-            Map.entry("kt", "KT"), Map.entry("케이티", "KT"),
-            Map.entry("lgu+", "LGU+"), Map.entry("lgu", "LGU+"), Map.entry("lg유플러스", "LGU+"), Map.entry("유플러스", "LGU+"));
 
     private final DataSyncService dataSyncService;
+    private final DataSyncProperties dataSyncProperties;
     private final DocumentVersionRepository versionRepository;
     private final DocumentSummaryRepository summaryRepository;
     private final NewsDocumentService newsService;
@@ -87,7 +83,7 @@ public class PublicDocumentListService {
 
     /** 공용 문서(공시·IR) 목록. 종류·회사·검색어로 거르고 맞은 낱말 수, 발행일 순으로 둔다. */
     private List<DocumentListItem> publicDocuments(Set<String> wanted, String company, String q) {
-        Query query = Query.parse(q);
+        Query query = Query.parse(q, dataSyncProperties.aliasToName());
         Collection<DocumentVersion> current = currentDocuments();
         Map<Long, DocumentSummary> summaries = new HashMap<>();
         if (!current.isEmpty()) {
@@ -143,12 +139,12 @@ public class PublicDocumentListService {
     /** 검색어를 회사와 낱말(소문자)로 나눈 것. */
     private record Query(Set<String> companies, List<String> words) {
 
-        static Query parse(String q) {
+        static Query parse(String q, Map<String, String> aliasToName) {
             Set<String> companies = new LinkedHashSet<>();
             List<String> words = new ArrayList<>();
             if (StringUtils.hasText(q)) {
                 for (String word : q.strip().toLowerCase(Locale.ROOT).replace("lg u+", "lgu+").split("\\s+")) {
-                    String company = COMPANIES.get(word);
+                    String company = aliasToName.get(word);
                     if (company != null) {
                         companies.add(company);
                     } else {
