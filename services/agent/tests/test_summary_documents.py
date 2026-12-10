@@ -261,16 +261,16 @@ def test_company_guidance_figures_are_kept_and_can_be_reported_when_attributed()
              "row_labels": ["구분", "매출 전망", "성장 전망"]}
     doc = PublicDoc(units=[DocUnit("p1", "1쪽", "2026년 영업이익은 1조 9,000억원으로 예상됩니다. 2026년 실적 개선이 기대됩니다. "
                                                   "가입자는 늘 것으로 전망합니다.", [table])], total_units=1)
-    body = ("SKT는 2026년 영업이익 가이던스를 19,000.0억원으로 예상한다고 제시했다 [doc:51#p1]. "
-            "SKT 2026년 영업이익은 19,000.0억원으로 예상된다 [doc:51#p1]. "  # 회사가 밝혔다고 적지 않음
-            "SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 제시했다 [doc:51#p1]. "  # 억원으로 바꾼 값과 다른 표기(#775)
+    body = ("SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]. "
+            "SKT 2026년 영업이익은 1조 9,000억원으로 예상된다 [doc:51#p1]. "  # 회사가 밝혔다고 적지 않음
+            "SKT는 2026년 영업이익 가이던스를 19,000.0억원으로 제시했다 [doc:51#p1]. "  # 조로 적은 금액은 글 그대로여야 한다(#775)
             "SKT는 2026년 매출 전망을 178,000.0억원으로 발표했지만 부진하다 [doc:51#p1].")  # 다른 의견 표현
     result, ev = _run(["ir"], CARDS, body, sources=_sources(public={"51": doc}))
     text = ev["lines"][0]["text"]
-    assert "매출 전망" in text and "178,000.0억원" in text and "19,000.0억원으로 예상됩니다" in text  # 억원으로 바꾼 글(#775)
+    assert "매출 전망" in text and "178,000.0억원" in text and "1조 9,000억원으로 예상됩니다" in text  # 억원은 소수 첫째 자리로, 조는 그대로(#775)
     assert "긍정적" not in text and "기대" not in text and "늘 것으로" not in text
     assert result["meta"]["filteredDocSentences"] == 3  # 표 행 1(긍정적) + 문장 2
-    assert result["summary"]["body"] == "SKT는 2026년 영업이익 가이던스를 19,000.0억원으로 예상한다고 제시했다 [doc:51#p1]."
+    assert result["summary"]["body"] == "SKT는 2026년 영업이익 가이던스를 1조 9,000억원으로 예상한다고 제시했다 [doc:51#p1]."
 
 
 def test_news_forecasts_are_not_exempt_as_guidance():
@@ -289,7 +289,7 @@ def test_disclaimer_contents_and_cover_pages_are_not_evidence():
                            DocUnit("p3", "Contents", "1. 실적 2. 배당"),
                            DocUnit("p4", "고객 신뢰회복", "정보보호에 5년간 1조원을 투자합니다."),
                            DocUnit("p5", "참고", "This presentation contains forward-looking statements.")], total_units=5)
-    result, ev = _run(["ir"], CARDS, "SKT는 정보보호에 5년간 10,000.0억원을 투자한다고 밝혔다 [doc:51#p4].",
+    result, ev = _run(["ir"], CARDS, "SKT는 정보보호에 5년간 1조원을 투자한다고 밝혔다 [doc:51#p4].",
                       sources=_sources(public={"51": doc}))
     assert [ln["cite"] for ln in ev["lines"] if ln["cite"].startswith("[doc:")] == ["[doc:51#p4]"]
     assert result["meta"]["truncatedDocs"] == []
@@ -452,21 +452,20 @@ def test_non_evidence_title_matches_whole_title_or_leading_label_only():
 
 
 def test_text_money_is_converted_to_eok():
-    """#775: 문서·기사 글 속 금액은 억원(소수 첫째 자리, 천 단위 쉼표)으로 바꾼다. 작은 금액과 금액이 아닌 단위는 그대로 둔다."""
+    """#775: 문서·기사 글 속 금액은 억원(소수 첫째 자리, 천 단위 쉼표)으로 바꾼다. 조로 적은 금액, 작은 금액, 금액이 아닌 단위는 그대로 둔다."""
     from summary.expand import text_to_eok
     for raw, want in (
         ("감가상각비 2025 4,592.8십억원, 전년 대비 -18.3%", "감가상각비 2025 45,928.0억원, 전년 대비 -18.3%"),
-        ("별도 CAPEX 2조 1,439억원 집행", "별도 CAPEX 21,439.0억원 집행"),
-        ("매출 26조 4,312억 원", "매출 264,312.0억원"),
-        ("정보보호에 5년간 1조원을 투자", "정보보호에 5년간 10,000.0억원을 투자"),
-        ("1조 5천억원", "15,000.0억원"), ("3천억 원", "3,000.0억원"), ("0.5조원", "5,000.0억원"),
+        ("3천억 원", "3,000.0억원"),
         ("매출 1,234,567백만원", "매출 12,345.7억원"), ("매출 1,234,567천원", "매출 12.3억원"),
         ("자산 1,234,567,890원", "자산 12.3억원"), ("영업손실 -1,234억원으로", "영업손실 -1,234.0억원으로"),
         ("영업이익 2,610.0억원", "영업이익 2,610.0억원"),
     ):
         assert text_to_eok(raw) == want, raw
     for same in ("주당 배당금 2,400원", "요금 5천원", "ARPU 35,000원", "영업이익률 8.7%", "가입자 1,234만명",
-                 "2025년 4분기", "1조 9,000억 규모", "5억 달러"):
+                 "2025년 4분기", "1조 9,000억 규모", "5억 달러",
+                 # 조로 적은 금액은 그대로 둔다(owner 결정). 뒤의 억원 부분만 따로 바뀌지도 않는다
+                 "별도 CAPEX 2조 1,439억원 집행", "매출 26조 4,312억 원", "정보보호에 5년간 1조원을 투자", "1조 5천억원", "0.5조원"):
         assert text_to_eok(same) == same, same
 
 
@@ -477,15 +476,15 @@ def test_document_money_is_reported_in_eok_and_other_units_are_dropped():
                                                   "2026년 CAPEX는 2조원을 넘을 것으로 기대됩니다.", [table])], total_units=1)
     body = ("KT 2025년 감가상각비 45,928.0억원 [doc:51#p1]\n"
             "KT 2025년 감가상각비 4,592.8십억원 [doc:51#p1]\n"   # 원문 단위
-            "KT 별도 CAPEX 21,439.0억원 집행 [doc:51#p1]\n"
-            "KT 별도 CAPEX 2조 1,439억원 집행 [doc:51#p1]\n"     # 원문 표기
+            "KT 별도 CAPEX 2조 1,439억원 집행 [doc:51#p1]\n"     # 조로 적은 금액은 글 그대로
+            "KT 별도 CAPEX 21,439.0억원 집행 [doc:51#p1]\n"      # 글과 다른 표기
             "KT 주당 배당금 2,400원 [doc:51#p1]")
     result, ev = _run(["ir"], CARDS, body, sources=_sources(public={"51": doc}))
     text = ev["lines"][0]["text"]
-    assert "45,928.0억원" in text and "21,439.0억원" in text and "2,400원" in text
-    assert "십억원" not in text and "2조" not in text
-    assert ev["opinionLines"] == [{"cite": "[doc:51#p1]", "text": "2026년 CAPEX는 20,000.0억원을 넘을 것으로 기대됩니다."}]
+    assert "45,928.0억원" in text and "2조 1,439억원" in text and "2,400원" in text
+    assert "십억원" not in text and "21,439" not in text
+    assert ev["opinionLines"] == [{"cite": "[doc:51#p1]", "text": "2026년 CAPEX는 2조원을 넘을 것으로 기대됩니다."}]
     assert result["summary"]["body"] == ("KT 2025년 감가상각비 45,928.0억원 [doc:51#p1]\n"
-                                         "KT 별도 CAPEX 21,439.0억원 집행 [doc:51#p1]\n"
+                                         "KT 별도 CAPEX 2조 1,439억원 집행 [doc:51#p1]\n"
                                          "KT 주당 배당금 2,400원 [doc:51#p1]")
     assert result["meta"]["blankedSentences"] == 2
