@@ -444,7 +444,7 @@ backend                                   ai
 | `502` | 네이버 호출 · 원본 저장 실패 | `503 D002` |
 
 - `sort`는 네이버 정렬이다(#733). `asOfDate`를 주면 발행일(카드 `date`, KST)이 그 이하인 기사만 돌려준다. 발행일을 알 수 없는 기사는 뺀다(기준 시점을 확인할 수 없으므로). 사용자 실시간 검색(research)은 기준 시점 없이 부르고, 카드 구성 Agent의 네이버 검색(#735)은 캔버스 기준 시점을 넘겨 서버가 거르게 한다.
-- 고르기 응답의 `publishedDate`와 고른 기사 읽기(`pins/lookup`)의 `published_date`는 저장한 원본으로 **적재와 같은 규칙**(원문 페이지 시각 → 고른 원본의 네이버 `pubDate`, KST 날짜, `loaders/news.py`)으로 계산한다(#758). 적재는 고른 원본을 1순위로 쓰므로 적재 전후로 발행일이 같다. 알 수 없으면 `publishedDate: null`, 고른 기사 읽기에서는 `missing`이다.
+- 고르기 응답의 `publishedDate`와 고른 기사 읽기(`pins/lookup`)의 `published_date`는 **고를 때 원본에 고정한 발행 시각**(KST 날짜)이다(#758, #761). 처음 고를 때 원문 페이지를 받았으면 그 시각, 못 받았으면 네이버 `pubDate`이고, 다시 골라도 처음 값을 유지한다. 적재(`loaders/news.py`의 `published_at(fixed, page, item_time)`)도 고정 시각을 1순위로 쓰고, 회사 일부만 적재해도 다른 회사로 고른 원본의 고정 시각을 쓴다. 그래서 적재 전후로 발행일이 같다. 알 수 없으면 `publishedDate: null`, 고른 기사 읽기에서는 `missing`이다.
 - 고른 기사 읽기는 판에 들어가기 전의 고른 기사를 판과 같은 칸(snake_case, retrieval `get_news_articles`와 같음)으로 준다. 고른 적 없는 ID·모양이 틀린 ID(16자리 16진수가 아님)·발행일을 알 수 없는 기사·`asOfDate`보다 뒤인 기사는 `missing`이다. `body_text`는 원문 페이지를 받았으면 본문, 아니면 `null`. 쓰는 곳: research 적재 전 기사 열기(#760)·카드 구성 확인(#759), retrieval `get_news_articles`(#735 D5). 설계는 `news-live-agent.md`(#735) D3·D4.
 - 고르기의 `item` 칸 타입은 원본을 저장하기 **전에** job-shell이 본다. 잘못된 원본이 남으면 다음 뉴스 재생성(파서)이 깨지기 때문이다(#693 리뷰).
 - 고르기는 원본을 `DATASYNC_DATA_DIR/raw/news_selected/`에 남긴다. 다음 적재 배치가 판에 넣는다(`docs/ai/news-market-loading.md` 8장).
