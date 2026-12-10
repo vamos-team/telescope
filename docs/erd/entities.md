@@ -820,7 +820,7 @@ erDiagram
 | `requestId` | uuid | 이 이벤트가 들어온 묶음 요청 |
 | `authorId` | bigint FK | 작성자 |
 | `type` | string | 이벤트 종류 |
-| `payload` | jsonb | 이벤트 내용 |
+| `payload` | jsonb | 이벤트 내용. 도장 지우기(`remove_card`)는 `"stamp": true`를 덧붙여 활동 로그에서 뺀다(#773) |
 | `source` | string | 보낸 곳 `web`(브라우저) · `stela`(telescope-cli). 표시용, 기본값 `web`(`V30__add_canvas_event_source.sql`, #561) |
 
 - `(canvasId, seq)`는 유니크다. 고치지 않고 쌓는다. 활동 로그도 여기서 만든다.
