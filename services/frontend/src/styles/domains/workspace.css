@@ -472,7 +472,9 @@
   pointer-events: auto;
 }
 
-.prompt-row > .cpbar-wrap {
+/* 입력창 폭은 가운데 칸(최대 620)을 따른다. 컴포넌트 안 폭(화면 기준 min(620px, 100vw − 48px))보다 앞서야
+ * 양옆 사이드바 · 자료 검색이 다 열려 좁아진 캔버스(#738)에서도 칸 밖으로 넘치지 않는다 */
+.prompt-layer .prompt-row > .cpbar-wrap {
   width: auto;
 }
 

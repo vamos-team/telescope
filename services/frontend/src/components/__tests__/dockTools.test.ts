@@ -90,6 +90,8 @@ describe("세로 툴바 (#738)", () => {
     expect(appSource).toContain(`ref="promptLayer" class="prompt-layer" :style="{ left: stellaBox.left + 'px', right: stellaBox.right + 'px' }"`);
     expect(appSource).toContain("stellaRO.observe(flowWrap.value);");
     expect(appSource).toContain('<div ref="flowWrap" class="flow-wrap"');
+    // 컴포넌트 안 화면 기준 폭보다 앞서야 좁은 캔버스에서 입력창이 칸 밖(자료 검색 위)으로 넘치지 않는다
+    expect(css("workspace.css")).toMatch(/\.prompt-layer \.prompt-row > \.cpbar-wrap \{\s*width: auto;/);
   });
 
   it("빈 캔버스 안내는 Vue Flow 안에서 도구 패널(z 5) 아래에 깔린다", () => {
