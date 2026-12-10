@@ -38,6 +38,8 @@ def test_filing_table_is_recorded_with_shape_and_trimmed():
     seen = box.ledger.tables[IS_TABLE]
     assert (seen.company, seen.n_rows, seen.n_cols, str(seen.rcept_date)) == ("SKT", 6, 2, "2025-11-14")
     assert "concept" not in got["rows"][0] and got["rows"][0]["values"] == [1.0, 1.0]
+    assert box.tool_counts == {"get_filing_table": 1}
+    assert box.tool_seconds["get_filing_table"] >= 0
 
 
 def test_company_panels_only_for_skt():
