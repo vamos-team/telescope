@@ -33,7 +33,9 @@ def _canvas_cards(canvas: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def make_card_plan_pipeline(llm: LLM, tool_llm: ToolLLM, client: RetrievalClient, accounts: list[str],
-                            search: Search | None = None) -> Callable[[JobContext, dict[str, Any]], dict[str, Any]]:
+                            search: Search | None = None,
+                            live_news: bool = False) -> Callable[[JobContext, dict[str, Any]], dict[str, Any]]:
+    """live_news: 네이버 뉴스 검색 도구(search_news_live)를 줄지(#765). research가 네이버 기사 카드를 고르기로 저장할 때 켠다."""
     def card_plan(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         usage, usage_token = begin_llm_usage(ctx.job_id)
         try:
@@ -62,7 +64,7 @@ def make_card_plan_pipeline(llm: LLM, tool_llm: ToolLLM, client: RetrievalClient
                                                        "skippedExisting": 0, "toolCalls": 0}}
         interpret_seconds = time.perf_counter() - interpret_started
         warnings = [] if ctx.data_version is not None else [NO_DATA_VERSION]
-        toolbox = Toolbox(ctx, payload, client, interp, search)
+        toolbox = Toolbox(ctx, payload, client, interp, search, live_news)
         user = json.dumps({"prompt": prompt, "as_of_date": as_of.isoformat(), "companies": interp.companies,
                            "periods": interp.periods, "accounts": interp.accounts, "keywords": interp.keywords,
                            "canvas_cards": _canvas_cards(payload.get("canvas"))}, ensure_ascii=False)
