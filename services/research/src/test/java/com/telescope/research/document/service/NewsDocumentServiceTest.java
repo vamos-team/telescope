@@ -46,7 +46,7 @@ class NewsDocumentServiceTest {
     final RetrievalClient retrieval = mock(RetrievalClient.class);
     final NewsLiveClient newsLive = mock(NewsLiveClient.class);
     final DataSyncProperties props = new DataSyncProperties(List.of(), 5,
-            Map.of("00159023", "SKT", "00190321", "KT", "00231363", "LGU+"));
+            Map.of("00159023", "SKT", "00190321", "KT", "00231363", "LGU+"), Map.of());
     final NewsDocumentService service = new NewsDocumentService(dataSync, retrieval, newsLive, props);
     static final NewsPinnedArticle PINNED = new NewsPinnedArticle("2222222222222222", "SKT 유심 정보 유출", "전자신문",
             LocalDate.of(2025, 6, 30), "https://www.etnews.com/2025063001", "SKT 해킹", null, "https://img.etnews.com/1.jpg",

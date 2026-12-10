@@ -44,7 +44,7 @@ class NewsLiveServiceTest {
     void setUp() {
         client = mock(NewsLiveClient.class);
         clock = new MutableClock(Instant.parse("2026-12-09T00:00:00Z"));
-        service = new NewsLiveService(client, new DataSyncProperties(List.of(), 5, NAMES), clock);
+        service = new NewsLiveService(client, new DataSyncProperties(List.of(), 5, NAMES, Map.of()), clock);
         when(client.search(anyString(), anyString(), anyInt(), anyString())).thenReturn(List.of(CARD));
     }
 
