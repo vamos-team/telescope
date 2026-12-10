@@ -21,6 +21,8 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -28,6 +30,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>데이터 판의 숫자는 바뀌지 않으므로, 화면이 쓰는 기본 조회(회사·지표를 고르지 않음)는 판마다 한 번만 retrieval에서 받아
  * 저장한다(#396). 전체 기간을 저장하고 기간은 여기서 거른다. 회사나 지표를 고른 조회는 저장하지 않는다.
+ *
+ * <p>둘러보기 차트(분석 번호 없음)도 판과 요청 값으로 저장한다(#754). 분석 차트는 판·기준 시점이 분석마다 달라 저장하지 않는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -37,6 +41,8 @@ public class DashboardService {
     private final AnalysisService analyses;
     /** 가장 최근 판의 결과. 아직 받는 중일 수도 있다. */
     private final AtomicReference<Stored> stored = new AtomicReference<>();
+    /** 가장 최근 판의 둘러보기 차트(요청 값 → 결과, #754). 판이 바뀌면 통째로 바꿔 예전 판 것은 버린다. */
+    private final AtomicReference<StoredCharts> charts = new AtomicReference<>();
 
     /** 활성 판의 지표를 돌려준다. 활성 판이 없거나 조회하지 못하면 {@code F002}. */
     public DashboardResponse get(DashboardQuery query) {
@@ -79,7 +85,7 @@ public class DashboardService {
      */
     public ChartSpecResponse chart(Long userId, ChartRequest request) {
         if (request.analysisId() == null) {
-            return retrieval.chart(activeVersion(), null, request);
+            return browseChart(activeVersion(), request);
         }
         AnalysisChartScope scope = analyses.chartScope(userId, request.analysisId());
         RetrievalVersion version = dataSync.version(scope.dataVersionId()).map(DashboardService::toRetrieval)
@@ -123,6 +129,31 @@ public class DashboardService {
         }
     }
 
+    /**
+     * 둘러보기 차트(#754). 판과 요청 값으로 저장하고, 같은 때 온 같은 요청은 한 번의 조회를 함께 기다린다.
+     * 실패는 저장하지 않아 다음 요청이 다시 시도한다. 판이 바뀌면 새 저장소로 바꾼다.
+     */
+    private ChartSpecResponse browseChart(RetrievalVersion version, ChartRequest request) {
+        StoredCharts store = charts.updateAndGet(
+                s -> s != null && s.versionId().equals(version.id()) ? s : new StoredCharts(version.id(), new ConcurrentHashMap<>()));
+        CompletableFuture<ChartSpecResponse> mine = new CompletableFuture<>();
+        CompletableFuture<ChartSpecResponse> current = store.byRequest().putIfAbsent(request, mine);
+        if (current == null) {
+            current = mine;
+            try {
+                mine.complete(retrieval.chart(version, null, request));
+            } catch (Throwable e) {
+                store.byRequest().remove(request, mine);
+                mine.completeExceptionally(e);
+            }
+        }
+        try {
+            return current.join();
+        } catch (CompletionException e) {
+            throw e.getCause() instanceof RuntimeException cause ? cause : e;
+        }
+    }
+
     /** 요청한 기간의 값만 남긴다. */
     private static DashboardResponse inRange(DashboardResponse all, DashboardQuery query) {
         return new DashboardResponse(
@@ -132,5 +163,9 @@ public class DashboardService {
     }
 
     private record Stored(Long versionId, CompletableFuture<DashboardResponse> response) {
+    }
+
+    /** 한 판의 둘러보기 차트. 요청 값({@link ChartRequest}는 레코드라 값으로 같음을 본다) → 결과. */
+    private record StoredCharts(Long versionId, ConcurrentMap<ChartRequest, CompletableFuture<ChartSpecResponse>> byRequest) {
     }
 }

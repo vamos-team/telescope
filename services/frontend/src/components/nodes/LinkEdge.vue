@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // 캔버스 연결선(사용자 실선 · 근거 점선 공용):
 // - 실시간 노드 위치·크기에서 각 변의 정중앙 좌표를 직접 계산해 출발·도착 점과 항상 100% 일치시킨다.
-// - curve(곡선): 부드러운 베지어 곡선(getBezierPath)
+// - curve(곡선): 출발·도착 점을 잇는 베지어 곡선(getBezierPath). 카드를 피해 돌아가지 않는다(#839).
 // - step(직각): 장애물을 피해 돌아가며 45도 라운드로 꺾이는 경로(routeStepEdge)
 import { computed } from "vue";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, getSmoothStepPath, useVueFlow, type EdgeProps } from "@vue-flow/core";
 import { memberOf } from "../../stores/canvas";
-import { bezierHitsObstacle, handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
+import { bezierLabelPoint, handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
 
 const props = defineProps<EdgeProps<{ memo?: string; by?: string; style?: EdgeRouteMode; onOpen?: (id: string) => void }>>();
 const { findNode, getNodes } = useVueFlow("canvas");
@@ -25,7 +25,7 @@ const routed = computed(() => {
     ? handleAnchor({ x: tn.computedPosition.x, y: tn.computedPosition.y, w: tn.dimensions.width, h: tn.dimensions.height }, tPos)
     : [props.targetX, props.targetY];
 
-  const obstacles: Rect[] = getNodes.value.map((n) => ({
+  const rects = (): Rect[] => getNodes.value.map((n) => ({
     id: n.id,
     x: n.computedPosition.x,
     y: n.computedPosition.y,
@@ -33,11 +33,11 @@ const routed = computed(() => {
     h: n.dimensions.height || 300,
   }));
 
-  if (mode === "step" || bezierHitsObstacle(sx, sy, sPos, tx, ty, tPos, obstacles, props.source, props.target)) {
+  if (mode === "step") {
     const res = routeStepEdge({
       sx, sy, sourcePos: sPos,
       tx, ty, targetPos: tPos,
-      obstacles,
+      obstacles: rects(),
       sourceId: props.source,
       targetId: props.target,
       margin: 16,
@@ -45,21 +45,23 @@ const routed = computed(() => {
       borderRadius: 24,
     });
     if (res) return [res.path, res.labelX, res.labelY] as const;
-    if (mode === "step") {
-      const fallback = getSmoothStepPath({
-        sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
-        targetX: tx, targetY: ty, targetPosition: props.targetPosition,
-        borderRadius: 24,
-      });
-      return [fallback[0], fallback[1], fallback[2]] as const;
-    }
+    const fallback = getSmoothStepPath({
+      sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
+      targetX: tx, targetY: ty, targetPosition: props.targetPosition,
+      borderRadius: 24,
+    });
+    return [fallback[0], fallback[1], fallback[2]] as const;
   }
 
   const bezier = getBezierPath({
     sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
     targetX: tx, targetY: ty, targetPosition: props.targetPosition,
   });
-  return [bezier[0], bezier[1], bezier[2]] as const;
+  if (!props.data?.memo) return [bezier[0], bezier[1], bezier[2]] as const;
+  // 메모 버튼은 카드 위 층이라, 곡선 가운데가 사이 카드 안이면 카드 밖의 가까운 점으로 옮긴다
+  const others = rects().filter((r) => r.id !== props.source && r.id !== props.target);
+  const [lx, ly] = bezierLabelPoint(sx, sy, sPos, tx, ty, tPos, others);
+  return [bezier[0], lx, ly] as const;
 });
 const who = computed(() => props.data?.by ?? "");
 const m = computed(() => memberOf(who.value));

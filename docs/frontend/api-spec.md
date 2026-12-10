@@ -52,7 +52,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 | 자료 검색 · 인사이트           | 3사 비교 인사이트(분기)                                            | `GET /insights`                                                             | `api.analysis.insights`, `api.peerFacts`                             |
 | 자료 검색 · 인사이트           | 연간 인사이트                                                   | `GET /dashboard` (인사이트 패널)                                                  | `local/dart.ts` `ANNUAL_INSIGHTS`                                    |
 | 자료 검색 · 인사이트           | 관련 뉴스 추천 (썸네일)                                            | `GET /documents?kind=news&company=`                                         | `api.newsByCompany`(서버), `api.recommend`(로컬)                       |
-| 자료 검색 · 공시·뉴스 → 뉴스      | 네이버 뉴스 실시간 검색 · 기사 고르기(#694, 5.4)                        | `GET /news/live?company=&q=`, `POST /news/live/pins`                        | `NewsLive.vue`, `api.liveNews` · `api.pinNews`(로컬은 목업)              |
+| 자료 검색 · 공시·뉴스 → 뉴스      | 네이버 뉴스 실시간 검색 · 기사 고르기(#694, 5.4)                        | `GET /news/live?q=&company=?&sort=?`, `POST /news/live/thumbnails`, `POST /news/live/pins` | `NewsLive.vue`, `api.liveNews` · `api.pinNews`(로컬은 목업)              |
 | 데이터 입력 (C16)           | 사내 자료를 파일별로 업로드하고 처리 결과로 카드 추가                            | `POST /documents/uploads`, `GET /jobs/{id}`, `GET /documents/{id}`          | `DataInputDialog.vue`, `sync/http.ts`, 로컬은 `validate.checkUpload`    |
 | 비교 카드 (시각화 포함)        | 표 비교 결과 (✓ 확인 반영). 화면이 계산하고 서버 API는 없음(6.1)          | — (화면 계산)                                      | `api.compare`                                                        |
 | 분석 (C20)               | 분석 세션 목록. 서버 분석 모드는 캔버스 권한자 모두의 분석 + 만든 사람(#220)         | `GET /analyses?canvasId=` + 검토가 끝난 분석마다 `GET /analyses/{id}`             | `canvas.loadServerAnalyses`, `sync/analysisSessions.ts` (로컬은 `canvas.analyses` 브라우저 저장) |
@@ -358,6 +358,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `remove_card`     | `cardId`                                    | 카드를 지움. 서버가 그 카드의 연결과 비교 원본에서도 뺌                                                   |
 | `clear_cards`     | —                                           | 카드를 모두 지움(`전체 지우기`). 카드와 연결을 모두 지우고, 남의 메모 카드도 지우는 유일한 이벤트 (#170)                  |
 | `move_card`       | `cardId`, `x`, `y`                          | 좌표만 저장. 컨텍스트·활동 기록에 영향 없음                                                          |
+| `add_stamp`       | `cardId`, `stamp`, `x`, `y`                 | 도장을 찍음(#245, backend #763). `stamp`는 10종(`best` · `like` · `meh` · `important` · `review` · `attention` · `checked` · `fix` · `idea` · `thanks`) 중 하나(밖이면 `400 C001`). 찍은 사람은 서버가 토큰으로 정함. 컨텍스트 · 활동 기록에 영향 없음 |
 
 
 활동 로그 문구는 화면 목업(`stores/canvas.ts` `ACT`) 기준이며, 로컬 문구 뒤에는 `({cardId})`가 붙는다.
@@ -379,6 +380,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 - 애널리스트 Agent 카드(#658, backend #657 `canvas.md` D33): `add_analyst_view` `{ cardId, analystViewRunId, text, x, y }`로 만들고 결과의 `evidenceCardIds` 중 쓰지 못한 카드(`meta.skippedCards`)가 아닌 카드 → 의견 카드 `add_link`를 같은 묶음에 싣는다. 다시 생성하면 `update_analyst_view` `{ cardId, analystViewRunId, text }`로 같은 카드가 새 실행을 가리킨다(위치 · 연결선 그대로). 한쪽 끝이 AI 카드(요약 · 애널리스트 Agent)인 선에는 선 메모를 달지 않는다(서버도 글이 있으면 `400 C001`). 받는 화면은 두 이벤트를 그대로 반영한다(같은 `add_analyst_view`를 두 번 받아도 카드는 한 장).
 - AI 카드 구성 배치안(7.8)으로 놓는 카드의 `add_card` · `add_doc` · `add_dash` · `create_compare`에는 선택 필드 `cardPlanRunId`(배치안 `id`, 1 이상의 정수)를 싣는다. 정수가 아니거나 0 이하면 묶음 전체가 `400 C001`이므로 양의 정수일 때만 싣는다. 받는 화면은 이벤트의 `cardPlanRunId`를 카드에 남기고(표시는 하지 않음), 메시지의 `source`가 `stela`면 stella가 만든 카드로 보고 스텔라 그림을 붙인다(비었거나 다른 값이면 `web`, #569). 이벤트에 `createdSource`를 넣어도 서버는 쓰지 않는다.
 - `baseVersion`은 고치기 시작할 때 알고 있던 그 글의 버전이다. 한 묶음 안에서 같은 글을 여러 번 고쳤으면 마지막 것만 보낸다(같은 카드의 이동도 마지막 위치만).
+- 도장(#245): 서버는 카드 종류 `stamp`(`stamp`, `createdBy`)로 저장하고 열기 응답 · 실시간 메시지에 다른 카드처럼 싣는다. 화면은 카드 목록이 아니라 도장 목록(`cv.stamps`)에 따로 담아 선 · 카드 메모 · 고르기 · 분석 입력에 넣지 않는다. 옮기기 · 지우기는 카드와 같은 `move_card` · `remove_card`를 쓰고 찍은 사람만 한다(남이면 서버 `403 K005`, 화면은 남의 도장을 끌거나 지울 수 없게 둔다). 색 · 캐릭터는 찍은 사람의 사람 색(#737)으로 그린다. 되돌리기 기록에는 넣지 않는다.
 - 되돌리기 · 다시 실행(#614)은 화면에서만 처리하고 반대 이벤트를 같은 규약으로 보낸다(서버 변경 없음). 카드 올리기 → `remove_card`, 옮기기 → 이전 좌표 `move_card`, 글 고치기 → 이전 글(`baseVersion`은 그때 알고 있는 버전), 선 연결 → `remove_link`. 다시 실행의 카드 · 연결은 같은 ID로 다시 만든다(서버가 지운 ID를 다시 받음). 보내기 전에 지금 상태가 내가 바꾼 값과 다르거나, 서버가 거절(4xx · `409 K003`)하면 안내하고 그 항목을 기록에서 뺀다(거절이면 서버 상태로 다시 읽음).
 - 화면 안(목업 계산 엔진)에서는 기존 snake_case 형식(`card_id`)을 쓰고, 서버로 보낼 때만 이 형식으로 바꾼다(`services/frontend/src/sync/protocol.ts`).
 
@@ -711,11 +713,11 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `doc`       | 문서 (아래)                        | Doc    |
 | `why`       | 찾은 이유 (`회사 SKT · 제목: 1분기`)     | string |
 
-`Doc`: `{ id, kind, company, title, publisher, date, summary, figures: [{ label, value, unit, period }], url, tags, uploaded, img?, documentKey? }`. `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `documentKey`(#399)는 공용 문서 키(`dart:<rceptNo>`, `ir:<corpCode>:<YYYY>Q<n>`, `prelim:<rceptNo>`, 업로드는 `null`)로, 화면이 분기 판정과 공시 원문 카드의 `재무제표 보기`(접수번호로 4.2 표 조회)에 우선 사용한다. `documentKey`가 없으면 제목(`1Q26`, `2026년 1분기`, `(2026.09)` 등)에서 분기를 읽는다. `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR · 잠정실적은 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`).
+`Doc`: `{ id, kind, company, title, publisher, date, summary, summaryVersion?, figures: [{ label, value, unit, period }], url, tags, uploaded, img?, documentKey? }`. `summaryVersion`(#782)은 적재 요약을 만든 버전(`프롬프트 판:모델`, 요약이 없으면 `null`)으로, 문서 카드 요약 캡션에 프롬프트 판만 보인다(#783). `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `documentKey`(#399)는 공용 문서 키(`dart:<rceptNo>`, `ir:<corpCode>:<YYYY>Q<n>`, `prelim:<rceptNo>`, 업로드는 `null`)로, 화면이 분기 판정과 공시 원문 카드의 `재무제표 보기`(접수번호로 4.2 표 조회)에 우선 사용한다. `documentKey`가 없으면 제목(`1Q26`, `2026년 1분기`, `(2026.09)` 등)에서 분기를 읽는다. `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR · 잠정실적은 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`).
 
-서버는 `id`를 숫자로, 공용 문서의 `summary`를 `null`로 줄 수 있다. 화면은 받은 곳(`sync/http.ts` `toDoc`) 한 군데에서 `id`를 문자열로, 빈 `summary` · `figures` · `tags`를 `""` · `[]`로 맞춘다. 요약이 없으면 목록은 제목 · 회사 · 발행일을 보여 준다. 공시 원문 · IR · 잠정실적 문서 카드는 요약 대신 원문을 쓴다(아래 원문 단위).
+서버는 `id`를 숫자로, 공용 문서의 `summary`를 `null`로 줄 수 있다. 화면은 받은 곳(`sync/http.ts` `toDoc`) 한 군데에서 `id`를 문자열로, 빈 `summary` · `figures` · `tags`를 `""` · `[]`로 맞춘다. 요약이 없으면 목록은 제목 · 회사 · 발행일을 보여 준다. 공시 원문 · IR · 잠정실적 문서 카드는 요약이 있으면 요약을 먼저, 없으면 원문을 보인다(아래 원문 단위, #783).
 
-**원문 단위 (backend 추가 예정).** `GET /documents/{id}/units` → `[{ unitId, page, title, preview }]`(단위 순서, `preview`는 앞 120자), `GET /documents/{id}/units/{unitId}` → `{ unitId, page, title, text, tableIds }`. 단위는 IR 페이지 · DART 섹션이며, backend가 파일 저장소의 문서 JSON(`units`)을 읽어 준다. 화면은 목록 응답이 404 · 405 · 501이면 원문이 없는 것으로 보고, 카드에 요약이 있으면 요약을, 없으면 `…`를 표시한다(`api.docUnits`, `DocNode`).
+**원문 단위.** `GET /documents/{id}/units` → `[{ unitId, page, title, preview }]`(단위 순서, `preview`는 앞 120자), `GET /documents/{id}/units/{unitId}` → `{ unitId, page, title, text, tableIds }`. 단위는 IR 페이지 · DART 섹션이며, backend가 파일 저장소의 문서 JSON(`units`)을 읽어 준다. 화면은 목록 응답이 404 · 405 · 501이면 원문이 없는 것으로 보고 "표시할 보고서 내용이 없습니다"를 보인다. 요약이 있는 카드는 원문 보기를 처음 열 때만 목록을 부른다(`api.docUnits`, `DocNode`, #783).
 
 **연결 상태 (#382 · #400).** 서버 공시 모드(`VITE_FILING_SYNC=server`)에서:
 
@@ -723,8 +725,8 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | --- | --- | --- |
 | `공시·뉴스` 탭(분기 선택 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 단일 스크롤 · 헤더에서 분기 선택(`전체`는 회사 + 종류당 한 줄: 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 분기를 고르면 그 분기 문서 전부. 화면에서 거르며 요청은 같음) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
 | 통합 검색 · 추천 검색어의 보고서 · IR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 공시 탭과 같게 보고서(공시 원문 · 잠정실적) · IR(IR · AR) 두 묶음으로 나누고, 각각 `회사 + 종류` 한 줄로 묶어 (묶음의 기본 분기는 공시·뉴스 탭과 같게 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 사용자가 고르면 그 분기) 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
-| 문서 카드 `원문 펼치기` | `GET /documents/{id}/units`, `/units/{unitId}` | 미연결(backend API 추가 예정). 그 전에는 펼치기 버튼이 없고, 카드는 요약이 있으면 요약, 없으면 `…`로 접혀 있다 |
-| 통합 검색의 뉴스 묶음 | `kind=news&q=` | 서버 연결(#612). 낱말이 **모두** 맞는 기사만 온다(위 `kind=news` 규칙). 썸네일(`img`가 없으면 언론사 첫 글자) · 언론사 · 날짜 · `원본` 링크, 페이지 기준 시점 뒤 기사는 `기준 시점 이후` 표시. 캔버스에 올리는 순간 고른 기사만 `api.docs`에 등록 |
+| 문서 카드 원문 · `원문 보기` | `GET /documents/{id}/units`, `/units/{unitId}` | 서버 연결. 요약이 있으면 요약을 먼저 보이고 `원문 보기`를 처음 누를 때(또는 근거 이동이 올 때) 원문 단위를 불러온다. 요약이 없으면 열자마자 원문(#783) |
+| 통합 검색의 뉴스 묶음 | `kind=news&q=` | 서버 연결(#612). 낱말이 **모두** 맞는 기사만 온다(위 `kind=news` 규칙). 썸네일(`img`가 없으면 언론사 첫 글자) · 언론사 · 날짜 · `원본` 링크, 페이지 기준 시점 뒤 기사는 `기준 시점 이후` 표시. 캔버스에 올리는 순간 고른 기사만 `api.docs`에 등록. 결과가 0건이면 같은 검색어로 실시간 검색을 자동 호출(관련도순)해 실시간 카드로 보여 준다(#734, 5.4 `자동` 행) |
 | `공시·뉴스` → `뉴스`(`api.newsByCompany`) | 캔버스 회사마다 `kind=news&company=` | 서버 연결(#612). `company`는 하나만 받으므로 회사마다 불러 합치고 같은 기사는 한 번(처음 검색한 회사의 `company`), 최신순. 태그는 쓰지 않는다(뉴스 API가 받지 않음). 분기는 받은 목록에서 화면이 거른다(회사당 최신 50건. 한 회사라도 50건이 차면 `회사별 최근 50건 기준입니다.`, 빈 결과는 `회사별 최근 50건 중 맞는 뉴스가 없습니다.`). 로딩 · 실패(`뉴스를 불러오지 못했습니다.` + 다시 시도) · 빈 결과(`맞는 뉴스가 없습니다.`, 판에 뉴스가 없을 때 포함) |
 
 로컬 모드는 모두 예시 데이터다. 예시 데이터 점수: 낱말이 제목 · 요약에 있으면 2점(`본문: {낱말}`), 개념 태그로 닿으면 1점(`개념: {이름}`). 추천은 캔버스 회사와 같으면 2점, 3사 공통이면 1점에 겹치는 개념 수를 더한다. 캔버스에 표 · 문서 카드가 없으면 분석 대상 회사(`SKT`)를 기준 회사로 본다.
@@ -777,19 +779,24 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 서버 규약은 backend `docs/backend/api-spec.md` 7.3(#686, PR #693). 로그인한 사용자 모두 쓴다. 검색 결과는 저장되지 않고, 고른 기사는 **다음 재무 데이터 적재 배치** 뒤에 적재된 뉴스(5.1 `kind=news`)와 기사 열기(5.2)에 나온다.
 
-- **검색** `GET /news/live?company={SKT|KT|LGU+|SKB}&q={1~100자}` → `{ items: [{ id, kind: "news", company, title, publisher, date, publishedAt, summary, url, item }] }`. 최신순 최대 30건, 없으면 `items: []`. 같은 회사 · 검색어는 서버가 60초 동안 같은 결과를 준다(빈도 제한에 세지 않음).
+- **검색** `GET /news/live?q={1~100자}&company={SKT|KT|LGU+|SKB}?&sort={date|sim}?` → `{ company: "SKT"|null, items: [{ id, kind: "news", company, title, publisher, date, publishedAt, summary, url, item }] }`. 최신순 최대 30건, 없으면 `items: []`. 같은 회사 · 검색어는 서버가 60초 동안 같은 결과를 준다(빈도 제한에 세지 않음).
+  - `company`(쿼리)는 **선택이다(#799, #734 B안)**. 주면 그 회사로 좁히고, 없으면 서버가 `q`에서 회사를 찾는다. 응답 최상위 `company`가 서버가 정한 회사(못 찾으면 `null`, 그때 `items: []`)다. 화면은 이 값으로 안내를 가른다(감지 O·0건 = "맞는 뉴스가 없습니다", `null` = "회사명을 포함해서 검색하면…"). 화면은 회사 파싱을 하지 않는다. 자동 호출(판 0건)은 `company` 없이 `q`만 보내고, 수동 회사 선택기·좁히기에서만 `company`를 보낸다.
+  - `sort`(#733·#734): `date`(최신순, 기본 · 보내지 않으면 이것) · `sim`(관련도순). 네이버는 기간 인자가 없어 과거 기사는 관련도순으로 사건 낱말을 검색해 찾는다(예: `유심 해킹`). `sim`은 날짜가 섞여 오므로 화면은 발행일을 함께 보여 준다. 화면은 기본값 `date`일 때 `sort`를 붙이지 않는다.
   - `id`는 `news:` + 16자리 키로 적재 뒤 문서 ID와 같다. 적재 뒤에는 캔버스 뉴스 카드 · 요약 · 분석 Agent가 이 ID를 그대로 쓴다.
   - `item`은 네이버 원본 항목이다. 화면은 그리지도 읽지도 않고 고르기에 그대로 싣는다.
 - **고르기** `POST /news/live/pins { company, query, item }` → `202 { articleId, note }`. `company` · `query`는 그 결과를 찾은 검색의 값(입력창의 지금 값이 아님), `item`은 받은 그대로. `articleId`는 카드 `id`와 같고 다시 골라도 같다.
 
 | 화면 | 동작 |
 |---|---|
-| 위치 | `공시·뉴스` → `뉴스` 섹션 맨 위(`NewsLive.vue`). 회사 선택(기본: 캔버스 회사 중 첫 번째, 없으면 `SKT`. 직접 고르기 전까지는 캔버스 회사가 바뀌면 따라감) · 검색어(최대 100자) · `검색`. 아래에 "검색어는 네이버 뉴스 검색으로 보냅니다…" 안내(외부 LLM 전송은 아님) |
-| 결과 | `실시간 검색 결과 n건 · {회사} '{검색어}'` 다음에 뉴스 줄 모양 카드(`NewsCard` `live`): 제목 · 요약 · `[회사]` · `실시간` · 언론사 · 발행일 · `원본` · `고르기`. 썸네일 자리는 없다. 서버는 가짜 모드(stub)에서도 `company`를 검색한 회사로 채운다(#693). 그래도 비어 오면 검색한 회사로 채운다. 빈 결과는 `'{검색어}'에 맞는 {회사} 최신 기사가 없습니다.` |
-| 캔버스 | 실시간 카드는 끌기 · 두 번 누르기가 없다(적재 전 `GET /documents/news:{키}`는 `404 C002`). 카드에 "고른 뒤 다음 데이터 적재 때 캔버스에 놓을 수 있어요" 툴팁 |
-| 고른 뒤 | 응답 `note`를 결과 위에 보이고(새 검색을 하면 지움), `articleId`가 같은 카드는 `고름`(비활성). 고른 표시 · 결과는 `공시·뉴스` 탭을 떠나거나 통합 검색을 하거나 패널을 닫으면 지워진다(서버 기록은 그대로) |
+| 위치 | `공시·뉴스` → `뉴스` 섹션 맨 위(`NewsLive.vue`). 회사 선택(기본: 캔버스 회사 중 첫 번째, 없으면 `SKT`. 직접 고르기 전까지는 캔버스 회사가 바뀌면 따라감) · 정렬 선택(`최신순`(기본) · `관련도순`, #734) · 검색어(최대 100자) · `검색`. 정렬을 바꾸면 보이는 결과를 같은 회사 · 검색어로 다시 검색한다(검색 전에는 바꿔만 둠). 아래에 한 줄 안내 `검색어는 네이버로 보내고, 결과는 저장하지 않아요.`(외부 LLM 전송은 아님) |
+| 자동(판 0건) | 통합 검색의 뉴스 결과가 0건이면 같은 컴포넌트를 `auto` 모드로 띄워 그 검색어를 **`company` 없이 관련도순(`sim`)으로 한 번 자동 검색**한다(#734 B안, `prop auto`). 회사는 서버가 `q`에서 정하고 화면은 파싱하지 않는다(캔버스 회사도 보내지 않음). 자동 모드는 회사 · 검색어 입력창을 숨기고 응답 `company`로 안내를 가른다: 회사가 있으면 결과 머리 + 카드(0건이면 아래 빈 결과 문구), `null`이면 토글 없이 `회사명을 포함해서 검색하면 더 적절한 기사를 찾아드릴 수 있어요.`만 둔다. 찾는 동안 머리는 `네이버 실시간 찾는 중`. 정렬을 바꾸면 같은 검색어로(역시 `company` 없이) 다시 찾는다. 같은 검색어는 다시 부르지 않고(60초 캐시 · 빈도 제한과 맞춤), 검색어가 바뀌면 다시 관련도순으로 검색한다. 고르기는 응답 `company`와 검색어로 보낸다 |
+| 결과 | 결과 머리 한 줄 `네이버 실시간  {회사} · ‘{검색어}’ · n건`(길면 말줄임) + 오른쪽 정렬 글자 탭(`최신순` · `관련도순`, 고른 쪽만 진한 글자, 사이 `·`). 자동 모드는 머리 아래 `적재된 기사에 없어 네이버에서 찾았어요` 한 줄을 더한다. 머리 아래 구분선 다음에 **적재 뉴스와 같은 카드**(`NewsCard` `live`, 2열 격자): 위 썸네일(16:9) · 제목 · `[회사]` · 언론사 · 발행일 · `원본`. 썸네일 칸은 크기를 미리 잡아 두고(16:9, 늦게 채워져도 목록이 들썩이지 않음) 받기 전 · 없음 · 불러오기 실패면 언론사 첫 글자. 원문 썸네일은 목록을 먼저 보인 뒤 썸네일 API로 따로 채운다(아래 **썸네일**, #822). 채워진 그림은 살짝 나타난다(동작 줄이기면 바로). 카드마다 `실시간` 표시는 없다(머리가 밝힘). 발행일이 캔버스 기준 시점보다 뒤면 `기준 시점 이후`를 함께 보인다(고르기는 막지 않음, #734). 서버는 가짜 모드(stub)에서도 `company`를 검색한 회사로 채운다(#693). 그래도 비어 오면 서버가 정한 회사로 채운다. 빈 결과는 `'{검색어}'에 맞는 {회사} 최신 기사가 없습니다.`({회사}는 응답 `company`) |
+| 캔버스 | 실시간 카드도 적재 뉴스처럼 **끌어 놓기 · 두 번 누르기로 캔버스에 올린다**(`SourcePanel` `pkDoc`을 `place`로 넘김, 잡기 손 커서). 올리는 순간 아직 안 고른 기사면 함께 고른다(`POST /news/live/pins`). 받아 둔 썸네일이 있으면 캔버스 카드에도 그 `img`를 넘긴다. 고른 기사는 적재 전에도 기사 열기 `GET /documents/news:{id}`가 고른 원본으로 열어 준다(`pending: true`, 썸네일 포함, #760 · #778). 화면은 올릴 때 카드 문서를 바로 등록하고(`cacheServerDoc`), 다시 열 때는 서버에서 받는다. 고르기가 실패하면(`429` 등) 오류 문구를 보이며, 이미 올린 카드는 다음에 열 때 `404 C002`일 수 있다. 툴팁 "캔버스로 끌어 놓기 (두 번 누르면 가운데에 올림) · 누르면 고르기" |
+| 고르기 · 고른 뒤 | **따로 버튼 없이 카드를 누르면 고른다**(`Enter` · `Space`도 같음, `role=button`). hover는 옅은 테두리(`--border-default`), 고른 카드(`articleId`가 같은 카드)는 적재 뉴스 선택과 같은 테두리(`--border-strong`, 배경 없음)이고 다시 눌러도 보내지 않는다(`aria-pressed`). `원본`은 누르기와 따로 새 창으로 연다. 응답 `note`를 결과 위에 보이고(새 검색을 하면 지움). 고른 표시 · 결과는 `공시·뉴스` 탭을 떠나거나 통합 검색을 하거나 패널을 닫으면 지워진다(서버 기록은 그대로) |
 | 오류 | `400 C001`은 서버 `error.message` 그대로. `429 D003`은 "요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.", `503 D002`는 "뉴스 실시간 검색을 지금 쓸 수 없습니다. 잠시 후 다시 시도해 주세요.", 그 밖(네트워크 등)은 "뉴스 실시간 검색에 실패했습니다." (`liveNewsError`) |
-| 로컬 모드 | 서버를 부르지 않는 목업: 검색어로 예시 기사 두 건(`예시 언론사`, 요약 "로컬 예시 결과입니다…"), 고르기는 저장 없이 주소로 만든 `articleId`(= 카드 `id`)와 같은 `note`. 빈 검색어 · 100자 초과 · 주소 없는 `item`은 `C001` |
+| 로컬 모드 | 서버를 부르지 않는 목업: 검색어로 예시 기사 두 건. `company`를 빼면 서버를 흉내 내 검색어에 회사 이름(`SKT` · `SKB` · `LGU+` · `KT` 등)이 있을 때 그 회사로 정하고, 없으면 `company: null` + 빈 목록(화면 쪽 파싱이 아니라 목업 응답을 만드는 것뿐)(`예시 언론사`, 요약 "로컬 예시 결과입니다…"). 정렬 `관련도순`(sim)이면 발행일을 과거(2025·2026)로 섞어 기준 시점 이후 표시를 확인할 수 있고, `최신순`(date)이면 오늘이다. 고르기는 저장 없이 주소로 만든 `articleId`(= 카드 `id`)와 같은 `note`. 빈 검색어 · 100자 초과 · 주소 없는 `item`은 `C001` |
+
+- **썸네일**(#821 · #822) `POST /news/live/thumbnails { urls }` → `{ items: [{ url, imageUrl | null }] }`. 검색 응답에는 썸네일이 없어(원문 30건을 기다리느라 목록이 늦어짐), 화면은 결과가 뜬 뒤(수동 · 자동 모두) 그 기사 주소(최대 50개, 중복 제거)로 **한 번** 불러 주소별로 카드 `img`를 채운다(`api.liveThumbs`, `useNewsLive` `thumbs`). 정렬 · 검색어가 바뀌어 새 결과가 뜨면 비우고 다시 받으며, 늦게 온 이전 결과의 응답은 버린다. 서버는 실패 · 시간 초과도 `null`로 답하고, `429 D003` 등 오류가 나도 화면은 문구 없이 첫 글자로 둔다(썸네일은 없어도 목록을 씀). 결과가 없으면(회사 못 찾음 · 0건) 부르지 않는다. 로컬 목업은 첫 기사만 예시 그림(인라인 SVG), 나머지는 `null`.
 
 ## 6. 비교
 
@@ -818,7 +825,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ## 7. 분석 (검토 · 질문 · 평가)
 
-헤더 `분석하기`(또는 C20 `분석하기` · `새로 분석하기`)를 누르면 검토 세션을 하나 만든다. 서버 분석 모드는 먼저 검토 기준 입력창(선택, 최대 2,000자)을 띄우고, 적은 값을 `userInput`으로 보낸다(비우면 보내지 않음, #220). 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 헤더 `분석하기` · C20 `새로 분석하기`(세션이 없을 때는 C20 `분석하기`)로 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 새 분석 결과를 만들고, 화면 로컬 상태(`Session.base`)에서 보고 있는 세션의 새 버전으로 묶는다(서버 `POST /api/v1/analyses` 요청에는 `{ canvasId, userInput? }`만 전송한다). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
+C20 `분석하기` · `새로 분석하기`(#832 전에는 헤더 `분석하기`도)를 누르면 검토 세션을 하나 만든다. 서버 분석 모드는 먼저 검토 기준 입력창(선택, 최대 2,000자)을 띄우고, 적은 값을 `userInput`으로 보낸다(비우면 보내지 않음, #220). 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 헤더 `분석하기` · C20 `새로 분석하기`(세션이 없을 때는 C20 `분석하기`)로 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 새 분석 결과를 만들고, 화면 로컬 상태(`Session.base`)에서 보고 있는 세션의 새 버전으로 묶는다(서버 `POST /api/v1/analyses` 요청에는 `{ canvasId, userInput? }`만 전송한다). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
 
 서버 분석 연동(`VITE_CANVAS_SYNC=server` + `VITE_ANALYSIS_SYNC=server`)에서는 `research` 경로(`/api/v1/analyses`, A5)와 작업 폴링(`GET /api/v1/jobs/{id}`)을 사용한다. 화면은 분석 · 질문 생성 작업을 최대 11분까지 폴링한다. 서버가 10분이 넘은 작업을 실패로 끝내고 `errorMessage`("작업 시간이 초과되었습니다. 다시 시도해 주세요.")를 주므로 그보다 조금 길게 기다린다(#332, 10분은 임시 값). 서버 분석이 꺼져 있고 `VITE_PREDICTION_URL`이 설정된 경우 질문 단계만 로컬 예측 브리지로 정식 `PREDICTION` 결과 스키마를 받아 렌더링하고, 둘 다 없으면 브라우저 목업(`local/ai.ts`)과 `localStorage`(`telescope-analyses:v1`, 숨김 목록 `telescope-analyses-hidden:v1`)로 동작한다.
 
@@ -926,7 +933,17 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `missingInputs` | 미반영 입력 목록(예: `["주가", "직전 리포트", "잠정실적"]`). 화면 최하단에 각주 1줄로만 표시. 서버 응답은 최상위 `missingInputs`만 내리고, 로컬 예측 브리지(ai 결과 직접 수신)는 `meta.signals.missingInputs`를 읽는다 | string[] \| null |
 
 
-근거 ID(`cite`)는 정식 대괄호 표기(`[20260318000532:D320000#r5c1]`, `[doc:41]`)와 대괄호 없는 표기 모두 수용하며, 클릭 시 대괄호를 벗겨 캔버스 카드로 이동하고 Markdown 내보내기에서는 단일 대괄호로 정규화한다.
+근거 ID(`cite`)는 정식 대괄호 표기(`[20260318000532:D320000#r5c1]`, `[doc:41]`)와 대괄호 없는 표기 모두 수용하며, 클릭 시 대괄호를 벗겨 캔버스 카드로 이동한다. 화면은 근거 ID를 그대로 내지 않고 요약 카드와 같은 출처 태그(`KT 공시`)로 보인다(#743).
+
+Markdown 내보내기(`analysisMd`)의 근거는 출처 태그 이름의 참조식 링크로 쓰고, 근거 ID는 파일 끝 정의의 제목에만 단일 대괄호로 남긴다(렌더링하면 정의는 보이지 않는다). 같은 줄에서 이름이 같은 근거는 링크 하나로 합치고 제목에 모두 적는다. 링크 대상은 캔버스 주소다(파일 밖에서 카드 하나를 가리키는 주소는 아직 없다). PDF 내보내기(#742)도 같은 이름을 쓴다.
+
+```markdown
+- 근거: [KT 공시][근거1] [KT IR][근거2]
+
+<!-- 근거 목록: 위 출처 태그의 근거 ID(추적용) -->
+[근거1]: <https://…/#/canvas/12> "공시 · KT 영업수익 1.2조원 [20260318000532:D320000#r0c0]; 공시 · KT 영업비용 [20260318000532:D320000#r1c0]"
+[근거2]: <https://…/#/canvas/12> "IR · KT 1Q26 [doc:41]"
+```
 
 ### 7.5 `POST /api/v1/analyses/{id}/evaluations`
 
@@ -972,7 +989,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
 
-캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 안내 문구를 두지 않는다. 카드를 고르지 않고 열면 카드 구성 추천(예시 문장을 채우고 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), stella는 카드 구성만 실행한다. 요약(7.9) · 애널리스트 Agent(7.10)는 하단 중앙바의 [요약] · [애널리스트] 아이콘 버튼으로 실행한다(`canvas-cards.md` 10장). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_STELLA_NOTICE` "입력한 문장은 외부 AI 서비스(OpenAI)로 전송돼요.": stella는 카드 구성만 실행하므로 입력한 문장의 전송만 알림, `docs/planning/external-llm.md` X2. 요약 · 애널리스트 Agent는 하단 중앙바 버튼을 처음 누를 때 Agent마다 따로 확인받는다: `EXTERNAL_AI_SUMMARY_NOTICE` · `EXTERNAL_AI_ANALYST_NOTICE`, `localStorage` `telescope-agent-note-summary` · `telescope-stella-ai-note-analyst`, `canvas-cards.md` 10장)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. 추천 문장은 선택 반전 없이 채우고 커서를 문장 끝에 둔다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
+캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 비어 있을 때만 흐린 예시 힌트(`예) …` + `Tab` 표시)를 둔다(#739). 열면 입력창은 비어 있고 카드 구성 추천(빈 칸에서 `Tab`을 누르면 `예)` 없이 예시 문장이 채워짐, 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), stella는 카드 구성만 실행한다. 요약(7.9) · 애널리스트 Agent(7.10)는 하단 중앙바의 [요약] · [애널리스트] 아이콘 버튼으로 실행한다(`canvas-cards.md` 10장). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_STELLA_NOTICE` "입력한 문장은 외부 AI 서비스(OpenAI)로 전송돼요.": stella는 카드 구성만 실행하므로 입력한 문장의 전송만 알림, `docs/planning/external-llm.md` X2. 요약 · 애널리스트 Agent는 하단 중앙바 버튼을 처음 누를 때 Agent마다 따로 확인받는다: `EXTERNAL_AI_SUMMARY_NOTICE` · `EXTERNAL_AI_ANALYST_NOTICE`, `localStorage` `telescope-agent-note-summary` · `telescope-stella-ai-note-analyst`, `canvas-cards.md` 10장)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. Tab으로 채운 예시 문장은 선택 반전 없이 커서를 문장 끝에 둔다. 글이 있거나 `Shift+Tab`이면 Tab은 원래대로 포커스를 옮긴다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
 
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
@@ -994,10 +1011,11 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 | `id`, `asOfDate`, `selectedCardIds` | 실행 식별, 꼬리 `기준 …`. `instruction`은 예전 실행에만 값이 있고 화면은 쓰지 않는다 |
 | `evidenceCards[]` | 실행할 때의 근거 카드 스냅샷(캔버스 카드 모양, 위치 제외). 지금 카드와 견주어 근거가 바뀌었는지 가려 다시 생성 아이콘을 켠다. 화면이 견주는 칸은 `id`, `kind`와 종류별 `table`: `tableId` · `rows` · `cols` · `edits`, `doc`: `docId`, `dash`: `panel`, `compare` · `chart`: `sources`, 메모 카드: `text`, 그리고 카드 메모 `memo`다. 이 칸이 스냅샷에 빠지면 바뀐 것으로 보인다 |
 | `evidenceLinks[] { source, target, memo }` | 실행할 때 근거 카드 사이의 연결과 선 메모. 지금 같은 카드 사이의 연결과 견주어 `근거 바뀜` 표시(없으면 견주지 않음). 연결은 양 끝 카드로 식별하고 생김 · 없어짐 · 메모 바뀜을 연결마다 한 번씩 센다 |
-| `result.schemaVersion` | `2`: 주장 없는 결과(#660). 주장(`claims`)이 있으면 예전 형식(1)으로 보고 주장 구역 없이 그린 뒤 "예전 형식의 요약이에요" 한 줄과 다시 생성 아이콘을 켠다. 본문이 빈 예전 결과만 주장 문장을 본문 문단으로 옮긴다 |
+| `result.schemaVersion` | `3`: `summary.insights`가 있는 결과(#713). `2`: 주장 없는 결과(#660). 주장(`claims`)이 있으면 예전 형식(1)으로 보고 주장 구역 없이 그린 뒤 "예전 형식의 요약이에요" 한 줄과 다시 생성 아이콘을 켠다. 본문이 빈 예전 결과만 주장 문장을 본문 문단으로 옮긴다 |
 | `result.summary.title` | 카드 머리 제목(24자 이하, 마크다운 · 근거 ID 없음). 카드 `text`로 저장한다. 없으면(가짜 모드) 본문 첫 문장 |
 | `result.summary.charts[] { key, args, panel, spec, cites[] }` | 차트 0~2개(없으면 빈 배열, 가짜 모드에는 칸이 없을 수 있음). `spec`은 ChartSpec v1(4.5와 같은 camelCase)이고 값 · 제목 · 단위(억원)는 `build_chart`가 계산한 그대로다. 화면은 본문 뒤에 순서대로 `SvgChart`로 그리고, 스펙 모양이 아니거나 그릴 값이 없으면 그리지 않는다(예전 결과의 `claimIndexes`는 무시). 차트의 `cites`는 근거 칩으로 만들지 않는다 |
-| `result.summary.body` | 요약 본문. 빈 줄로 문단을 나누고 문장 끝 `[근거 ID]`는 글에서 지우고 바로 앞 문장을 근거 구간으로 삼는다(올리면 칠하고 누르면 근거 카드로 이동). 마크다운 머리 · 목록 · 강조가 오면 기호 없이 구조로 그린다. 금액은 억원 단위까지 글에 적혀 온다 |
+| `result.summary.body` | 요약 본문. 빈 줄로 문단(SKT → KT → LGU+ → 회사 간 비교 → 문서 사실), 줄바꿈으로 사실 하나를 나눈다(#775). 화면은 문단마다 머리(회사 · 회사 간 비교 · 문서, 근거로 판단)를 붙이고 사실을 글머리표로 그린다(예전 본문은 근거 뒤 문장 부호에서 나눔). 문장 끝 `[근거 ID]`는 글에서 지우고 바로 앞 문장을 근거 구간으로 삼는다(올리면 칠하고 누르면 근거 카드로 이동). 예전 결과의 마크다운 머리 · 목록 · 강조는 기호 없이 그린다. 금액은 억원 단위까지 글에 적혀 온다 |
+| `result.summary.insights[] { key, text, cites[], paragraph? }` | `paragraph`(0부터 센 문단 번호, #775)가 범위 안이면 그 문단, 아니면 근거가 가장 많이 겹치는 본문 문단 아래의 "AI 해석" 상자(0~3개, #713, `canvas-cards.md` 9장). `text`의 근거 ID는 지우고 `cites`를 `summary.cites[]`에서 찾아 카드마다 칩 하나로 단다(누르면 근거 카드로 이동, 근거가 여러 개면 다시 눌러 다음 근거). 빈 배열이면 "해석 없음" 한 줄, 칸이 없으면(v2 이하) 해석 없음 |
 | `result.summary.gaps[]` | 확인되지 않는 부분(있으면 그림, #660 결정 대기) |
 | `result.summary.cites[] { cite, cardId, label, source, publishedDate }` | 근거 구간의 이동 대상. `cardId`가 캔버스에 있으면 그 카드로 이동하고 없으면 이동하지 않고 툴팁으로 알린다(`label` · `source`는 툴팁) |
 | `result.meta.skippedCards[] { cardId, reason }`, `result.meta.warnings[]` | 끝난 뒤 안내(쓰지 못한 카드 수, 경고 첫 줄). 쓰지 못한 카드에는 근거 선을 긋지 않는다 |
@@ -1051,6 +1069,28 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 - **캔버스로 옮기기**(#679): 화면이 근거 표 셀마다 표 카드 UUID를 먼저 만들어 `POST /api/v1/analyst-insights/{analystInsightId}/to-canvas` `{ canvasId, cards: [{ id, tableId, rows, cols }] }`를 보낸다. 서버는 AI를 다시 부르지 않고 연간 결과를 그 캔버스의 애널리스트 Agent 실행(7.10)으로 복사해 `201 { jobId, analystViewId }`를 돌려준다. 화면은 그 실행(`GET /api/v1/analyst-views/{analystViewId}`)을 읽어 두고, 같은 UUID의 표 카드(`add_card`) · 애널리스트 Agent 카드(`add_analyst_view`, `analystViewRunId` = `analystViewId`) · 근거 표 → 의견 카드 선(`add_link`)을 **한 묶음**으로 보낸다(되돌리기 한 번, `App.vue` `placeInsightOnServer`). 이후 카드 조회 · 다시 생성 · 근거 바뀜은 캔버스에서 실행한 카드와 같다(다시 생성은 IR · 뉴스 카드를 함께 골라야 함, 7.10). `409 P006`(결과 없음) · `P007`(캔버스 기준 시점보다 뒤) · `400 C001` · `403 K002`는 카드를 놓지 않고 서버 문구를 하단 바 위 말풍선으로 알린다. 로컬(데모)은 서버 없이 예시 결과로 같은 배치를 한다.
 - **연동 스위치**: 서버 캔버스는 `VITE_ANALYST_VIEW_SYNC=server`일 때만 부르고, 꺼져 있으면 `NONE`(준비 중)으로 둔다. 로컬(데모)은 같은 모양의 예시(`local/analystViewMock.ts` `annualAnalystView`, 근거 표는 로컬 예시 손익계산서 표)를 쓴다.
 - **아직 없는 것(backend 요청)**: (1) 목표주가 방향 차트용 `result.priceHistory[] { date, close }`(7.10과 같음, 없으면 선 없이 방향만 그림), (2) 근거 표의 표시 이름(지금은 "근거 표 N개"로만 보임).
+
+### 7.12 `POST /api/v1/reports` · `GET /api/v1/reports?canvasId=` · `GET /api/v1/reports/{reportId}` (보고서 생성, #832 · backend #830 · ai #831)
+
+헤더 `생성하기` → C27 미리보기 → C26 보고서 화면(`ia.md` 4.12). 계약은 backend `api-spec.md` 7.12와 `ai-contract.md` 2.21을 따른다. 서버 결과를 화면 모양으로 맞추는 곳은 `sync/report.ts` `toReportSession` 하나다.
+
+- **묶음 계산(화면)**: `components/reportBundle.ts` `bundlesOf`가 연결선과 비교 · 시각화 카드의 `sources`로 카드를 묶고, 메모가 있는 묶음만 보인다(`docs/ai/agent-report.md` 4장). 서버도 같은 규칙으로 다시 계산해 확인한다.
+- **생성** `POST /api/v1/reports` `{ canvasId: number, bundles: [{ cardIds }] }`(1~5개, 편집 권한) → 202 `{ reportId, runs: [{ runId, jobId, bundleIndex }] }`. 접수되면 화면은 곧바로 탭(모두 `QUEUED`)을 보이고, 실행마다 `GET /api/v1/jobs/{jobId}`를 기다린 뒤 하나가 끝날 때마다 `GET /api/v1/reports/{reportId}`를 다시 읽는다.
+- **다시 열기** 헤더 `보고서`는 `GET /api/v1/reports?canvasId=`(최근 순)를 읽고 맨 위 보고서를 연다. 끝나지 않은 실행이 있으면 그 작업만 이어서 기다린다.
+- **결과 칸**(`runs[].result`, 끝나기 전에는 `null`):
+
+| 칸 | 화면 |
+|---|---|
+| `report.title` · `report.lead` | 제목 · 결론 요약. 글 속 `[[블록 id]]`는 `근거 n` 고리 |
+| `report.bundle.name` · `report.quarter` · `report.asOfDate` | 머리 줄 `작성 일자 · 묶음 · 기준 분기` |
+| `report.sections[] { heading, blocks[] }` | 장. 블록 `type`이 `text` · `note` · `table` · `quote` · `calc` · `chart`가 아니면 뺀다. 근거 블록은 agent가 채운 `filled` 값 그대로 그린다(숫자를 화면이 다시 계산하지 않는다) |
+| `report.opinions[] { company, status, opinion, targetDirection, agenda, message }` | 참고 의견 상자. 모르는 라벨은 비운다. `FAILED` · `NO_DATA_VERSION`은 정해진 문구. 목표주가 금액은 결과에 없다 |
+| `report.opinionsSkippedReason` | 참고 의견 구역에 이유 한 줄 |
+| `report.aiCards[]` · `report.appendix[]` · `report.basis[]` | AI 카드 · 부록 · 바탕 묶음 표 |
+| `meta.warnings[]` | 머리 아래 노란 상자 |
+
+- **오류 문구** `reportErrorMessage`: 400 `C001`은 서버 문구 그대로("보고서를 만들 묶음을 1~5개 골라 주세요." · "같은 묶음을 두 번 고를 수 없습니다." · "캔버스가 바뀌었습니다. 새로 고친 뒤 다시 골라 주세요."), 403 `K002`는 "보고서는 편집 권한이 있어야 만들 수 있습니다.", 그 밖은 "보고서를 만들지 못했습니다." 시작 요청이 거절되면 C27을 닫지 않고 문구를 보인다. 실행이 실패하면 그 탭만 실패 문구를 보이고 다른 탭은 그대로다.
+- **연동 스위치** `VITE_CANVAS_SYNC=server` + `VITE_REPORT_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `REPORT_SYNC_MODE`). 꺼져 있으면 로컬 예시(`local/reportMock.ts`): 묶음마다 같은 모양의 고정 보고서(글 · 표 · 원문 · 계산 블록, 참고 의견 하나)와 경고 "로컬 예시 보고서입니다. 실제 자료로 쓴 결과가 아닙니다."를 보이고, 목록은 메모리에만 있어 새로 고치면 사라진다. 배포 이미지(`services/frontend/Dockerfile`)는 `VITE_REPORT_SYNC=server`로 빌드한다(#850).
 
 ## 8. 오류 처리 (화면)
 

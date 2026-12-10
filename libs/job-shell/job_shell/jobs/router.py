@@ -188,6 +188,40 @@ class SummaryJobRequest(CamelModel):
         return self
 
 
+# 보고서 생성 입력 상한(ai-contract 2.21). research가 묶음을 다시 계산해 먼저 거르고, 여기서 한 번 더 막는다
+REPORT_CARDS_MAX = 200
+REPORT_NAME_MAX = 41
+
+
+class ReportJobRequest(CamelModel):
+    """보고서 생성(REPORT) 요청(#830). 계약은 docs/backend/ai-contract.md 2.21, 설계는 docs/ai/agent-report.md.
+
+    기준 시점·허용 문서·판은 JobContext로 고정한다. 판이 없어도(`dataVersion: null`) 받는다(참고 의견만 못 받는다).
+    묶음 카드는 모두 캔버스 스냅샷에 있고 메모가 한 장 이상 있어야 한다."""
+
+    report_run_id: NonEmptyStr
+    as_of_date: date
+    data_version: DataVersionRef | None = None
+    allowed_documents: list[AllowedDocument] = Field(default_factory=list)
+    canvas: CanvasSnapshot
+    bundle_card_ids: list[NonEmptyStr] = Field(min_length=1, max_length=REPORT_CARDS_MAX)
+    bundle_name: str = Field(min_length=1, max_length=REPORT_NAME_MAX)
+
+    @model_validator(mode="after")
+    def _check(self) -> "ReportJobRequest":
+        """허용 문서 규칙과, 묶음 카드가 중복 없이 모두 캔버스에 있고 메모가 있는지 확인한다."""
+        _check_allowed_documents(self.as_of_date, self.allowed_documents)
+        _check_public_scope(self.data_version, self.allowed_documents)
+        if len(set(self.bundle_card_ids)) != len(self.bundle_card_ids):
+            raise ValueError("같은 카드를 두 번 넣을 수 없습니다.")
+        cards = {c.get("id"): c for c in self.canvas.cards}
+        if any(card_id not in cards for card_id in self.bundle_card_ids):
+            raise ValueError("묶음 카드가 캔버스에 없습니다.")
+        if not any(cards[card_id].get("kind") == "memo" for card_id in self.bundle_card_ids):
+            raise ValueError("묶음에 메모 카드가 없습니다.")
+        return self
+
+
 # 애널리스트 의견 대상 회사(통신 3사, ai-contract 2.19). 예측모델이 한 회사만 받는다
 ANALYST_VIEW_COMPANIES = ("SKT", "KT", "LGU+")
 ANALYST_VIEW_CARDS_MAX = 50
@@ -385,6 +419,20 @@ def start_summary(body: SummaryJobRequest, service: ServiceDep) -> JobStartRespo
         as_of_date=body.as_of_date,
         allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
         idempotency_key=body.summary_run_id,
+        **_scope(body.data_version, body.allowed_documents),
+    )
+    return JobStartResponse(job_id=job_id)
+
+
+@router.post("/report", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
+def start_report(body: ReportJobRequest, service: ServiceDep) -> JobStartResponse:
+    """보고서 생성을 시작한다(#830). 같은 reportRunId로 다시 오면 처음 작업의 jobId를 돌려준다(멱등, C8)."""
+    job_id = service.create_job(
+        JobType.REPORT,
+        _payload(body),
+        as_of_date=body.as_of_date,
+        allowed_document_version_ids=[d.document_version_id for d in body.allowed_documents],
+        idempotency_key=body.report_run_id,
         **_scope(body.data_version, body.allowed_documents),
     )
     return JobStartResponse(job_id=job_id)

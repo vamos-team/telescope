@@ -1,19 +1,19 @@
-// 화면 상태 ↔ 주소 hash(#/canvas/12/analysis). 브라우저 뒤로가기·앞으로가기·새로고침이 앱 안에서 동작하게 한다(#360).
+// 화면 상태 ↔ 주소 hash(#/canvas/12/report). 브라우저 뒤로가기·앞으로가기·새로고침이 앱 안에서 동작하게 한다(#360).
 // hash를 쓰는 이유: demo.html(파일 하나)·nginx 모두 서버 fallback 없이 새로고침된다.
-export interface Route { canvasId: string; view: "canvas" | "analysis"; homePage: "pages" | "members" }
+export interface Route { canvasId: string; view: "canvas" | "report" | "analysis"; homePage: "pages" | "members" }
 
 export function parse(hash: string): Route {
   const [a, id, v] = hash.replace(/^#\/?/, "").split("/");
   if (a === "canvas" && id) {
     let canvasId: string;
     try { canvasId = decodeURIComponent(id); } catch { canvasId = ""; }  // 깨진 인코딩(%E0%A4%A 등)은 홈으로
-    if (canvasId) return { canvasId, view: v === "analysis" ? "analysis" : "canvas", homePage: "pages" };
+    if (canvasId) return { canvasId, view: v === "report" ? "report" : v === "analysis" ? "analysis" : "canvas", homePage: "pages" };
   }
   return { canvasId: "", view: "canvas", homePage: a === "members" ? "members" : "pages" };
 }
 
 export function format(r: Route): string {
-  if (r.canvasId) return `#/canvas/${encodeURIComponent(r.canvasId)}${r.view === "analysis" ? "/analysis" : ""}`;
+  if (r.canvasId) return `#/canvas/${encodeURIComponent(r.canvasId)}${r.view === "canvas" ? "" : `/${r.view}`}`;
   return r.homePage === "members" ? "#/members" : "#/";
 }
 

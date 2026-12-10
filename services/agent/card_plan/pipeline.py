@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -12,6 +14,7 @@ from analysis.retrieval import RetrievalClient
 from card_plan.interpret import NoCompany, interpret
 from card_plan.llm import LLM, ToolLLM, system_prompt
 from card_plan.loop import run_loop
+from card_plan.telemetry import begin_llm_usage, end_llm_usage
 from card_plan.tools import Search, Toolbox
 from card_plan.verify import verify
 
@@ -21,6 +24,7 @@ ACCOUNTS = ["revenue", "op_income", "pretax_income", "net_income", "cogs", "sga"
             "total_equity", "current_assets", "current_liabilities", "cash", "ppe", "borrowings"]
 NO_COMPANY = "문장에서 회사(SKT, KT, LG유플러스, SK브로드밴드)를 찾지 못했습니다."
 NO_DATA_VERSION = "활성 데이터 판이 없어 공시 표·시각화를 찾지 않았습니다."
+log = logging.getLogger(__name__)
 
 
 def _canvas_cards(canvas: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -29,23 +33,55 @@ def _canvas_cards(canvas: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def make_card_plan_pipeline(llm: LLM, tool_llm: ToolLLM, client: RetrievalClient, accounts: list[str],
-                            search: Search | None = None) -> Callable[[JobContext, dict[str, Any]], dict[str, Any]]:
+                            search: Search | None = None,
+                            live_news: bool = False) -> Callable[[JobContext, dict[str, Any]], dict[str, Any]]:
+    """live_news: 네이버 뉴스 검색 도구(search_news_live)를 줄지(#765). research가 네이버 기사 카드를 고르기로 저장할 때 켠다."""
     def card_plan(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+        usage, usage_token = begin_llm_usage(ctx.job_id)
+        try:
+            return _run_card_plan(ctx, payload)
+        finally:
+            end_llm_usage(usage_token)
+            log.info(
+                "CARD_PLAN LLM_USAGE job_id=%s calls=%d seconds=%.3f input_tokens=%d output_tokens=%d",
+                ctx.job_id, usage.calls, usage.seconds, usage.input_tokens, usage.output_tokens,
+            )
+
+    def _run_card_plan(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+        started = time.perf_counter()
         as_of = ctx.as_of_date
         if as_of is None:
             raise PipelineError("기준 시점이 없습니다.")
         prompt = (payload.get("prompt") or "").strip()
+        interpret_started = time.perf_counter()
         try:
             interp = interpret(llm, prompt, as_of, accounts)
         except NoCompany:
+            interpret_seconds = time.perf_counter() - interpret_started
+            log.info("CARD_PLAN job_id=%s status=no_company interpret_seconds=%.3f total_seconds=%.3f",
+                     ctx.job_id, interpret_seconds, time.perf_counter() - started)
             return {"cards": [], "links": [], "meta": {"warnings": [NO_COMPANY], "droppedPicks": 0,
                                                        "skippedExisting": 0, "toolCalls": 0}}
+        interpret_seconds = time.perf_counter() - interpret_started
         warnings = [] if ctx.data_version is not None else [NO_DATA_VERSION]
-        toolbox = Toolbox(ctx, payload, client, interp, search)
+        toolbox = Toolbox(ctx, payload, client, interp, search, live_news)
         user = json.dumps({"prompt": prompt, "as_of_date": as_of.isoformat(), "companies": interp.companies,
-                           "periods": interp.periods, "keywords": interp.keywords,
+                           "periods": interp.periods, "accounts": interp.accounts, "keywords": interp.keywords,
                            "canvas_cards": _canvas_cards(payload.get("canvas"))}, ensure_ascii=False)
+        loop_started = time.perf_counter()
         result = run_loop(tool_llm, system_prompt("agent"), user, toolbox)
-        return verify(result.plan, toolbox.ledger, payload, interp, as_of, ctx.data_version is not None, warnings)
+        loop_seconds = time.perf_counter() - loop_started
+        verify_started = time.perf_counter()
+        verified = verify(result.plan, toolbox.ledger, payload, interp, as_of, ctx.data_version is not None, warnings)
+        verify_seconds = time.perf_counter() - verify_started
+        tool_stats = {name: {"calls": toolbox.tool_counts[name], "seconds": round(toolbox.tool_seconds[name], 3)}
+                      for name in sorted(toolbox.tool_counts)}
+        log.info(
+            "CARD_PLAN job_id=%s status=completed interpret_seconds=%.3f loop_seconds=%.3f "
+            "tool_calls=%d tool_stats=%s verify_seconds=%.3f "
+            "total_seconds=%.3f forced=%s",
+            ctx.job_id, interpret_seconds, loop_seconds, result.calls, tool_stats, verify_seconds, time.perf_counter() - started, result.forced,
+        )
+        return verified
 
     return card_plan

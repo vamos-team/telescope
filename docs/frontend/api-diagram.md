@@ -228,7 +228,7 @@ sequenceDiagram
   participant B as backend (research)
   participant A as ai
 
-  U->>F: 헤더 분석하기 · 새로 분석하기 / 업데이트(화면 로컬 Session.base로 같은 세션 묶음)
+  U->>F: C20 분석하기 · 새로 분석하기 / 업데이트(화면 로컬 Session.base로 같은 세션 묶음, #832 전에는 헤더 분석하기)
   Note over F: 서버 분석 모드는 검토 기준 입력창(선택, 최대 2,000자)을 먼저 띄움(#220)
   Note over F: 분석 화면(C20)으로 바꾸고 남은 이벤트(메모 포함)를 먼저 보냄. 다 보내지 못하면 시작하지 않음
   F->>B: POST /api/v1/analyses (canvasId, userInput?)

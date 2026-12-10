@@ -92,6 +92,7 @@
 | `K002` | 403 | 이 캔버스를 수정할 권한이 없습니다. | 보기 권한으로 쓰기, 소유자 전용 기능을 다른 사람이 호출 | [현재] |
 | `K003` | 409 | 다른 사람이 먼저 글을 고쳤습니다. | 프롬프트 글의 기준 버전이 현재 버전과 다름 (5.3) | [현재] |
 | `K004` | 403 | 다른 사람이 단 메모는 고치거나 지울 수 없습니다. | 남이 단 메모 카드·카드 메모·선 메모를 고치거나 지움 (5.3, #170) | [현재] |
+| `K005` | 403 | 다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다. | 남이 찍은 도장을 `move_card`·`remove_card`로 옮기거나 지움 (5.3, #763) | [현재] |
 | `P001` | 409 | 근거가 충분한 주장이 없습니다. | 질문 생성 시작. 판정이 충분이고 남은 근거가 1개 이상인 주장이 없음. 전체 결과로 되돌리지 않음 (7.6) | [현재] |
 | `P002` | 409 | 검토가 아직 끝나지 않았습니다. | 질문 생성 시작. 바탕 분석이 `SUCCEEDED`가 아니거나 결과가 없음 (7.6) | [현재] |
 | `P003` | 409 | 평가할 예상 질문이 없습니다. 질문을 먼저 생성해 주세요. | 평가 시작. 그 분석에 성공한 질문 생성이 없거나, 그 결과에 남은 질문이 없음 (7.8, #289) | [현재] |
@@ -101,7 +102,7 @@
 | `P007` | 409 | 캔버스 기준 시점보다 뒤의 연간 결과는 옮길 수 없습니다. | 둘러보기 연간 결과를 캔버스로 옮기기. 연간 결과의 기준 시점(그해 12월 31일)이 캔버스 기준 시점보다 뒤 (7.11, #679) | [제안] |
 | `D001` | 400 | 올릴 수 없는 파일입니다. | 문서 업로드 거절. `data.reason`이 `FORMAT_MISMATCH`(형식·빈 파일) 또는 `COMPANY_MISMATCH`(대상 회사 아님) (7.3) | [현재] |
 | `D002` | 503 | 뉴스 실시간 검색을 지금 쓸 수 없습니다. | 뉴스 실시간 검색 · 기사 고르기. 수집 서버가 아님 · 네이버 키 없음 · 네이버 또는 내부 호출 실패. 실패 문구는 서버 문구 그대로 (7.3, #686) | [현재] |
-| `D003` | 429 | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. | 뉴스 실시간 검색 · 기사 고르기. 사용자별 1분 요청 수를 넘음(검색 10번, 고르기 20번) (7.3, #686) | [현재] |
+| `D003` | 429 | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. | 뉴스 실시간 검색 · 기사 고르기 · 썸네일 조회. 사용자별 1분 요청 수를 넘음(검색 10번, 고르기 20번, 썸네일 20번) (7.3, #686·#821) | [현재] |
 | `F001` | 410 | 정정공시로 대체된 표입니다. | `TABLE_GONE`. `data`에 `tableId`·`supersededBy`(없으면 `null`)를 담음 (6.1) | [현재] |
 | `F002` | 503 | 재무 자료를 조회할 수 없습니다. 잠시 후 다시 시도해 주세요. | 활성 판 없음, 조회 미설정·시간 초과·파일 없음·응답 계약 오류 (6.1) | [현재] |
 | `F003` | 410 | 분석 당시 재무 자료를 볼 수 없습니다. | 분석 당시 차트(`analysisId`)에서 분석에 판이 없거나 그 판 파일이 없음. 다시 시도해도 같다 (`filing.md` 분석 당시 차트, #482) | [현재] |
@@ -319,7 +320,7 @@
 }
 ```
 
-- 카드·연결은 캔버스 열기 응답(`GET /api/v1/canvases/{id}`, 화면 명세 `docs/frontend/api-spec.md` 3.5)과 필드가 같다. 다른 점은 사람(`createdBy`, `memoBy`)이 이름·부서 없이 **사용자 ID(숫자)**라는 것과, 캔버스 정보가 `meta` 대신 `canvasId`·`quarter`만 있다는 것이다.
+- 카드·연결은 캔버스 열기 응답(`GET /api/v1/canvases/{id}`, 화면 명세 `docs/frontend/api-spec.md` 3.5)과 필드가 같다. 다른 점은 사람(`createdBy`, `memoBy`)이 이름·부서 없이 **사용자 ID(숫자)**라는 것과, 캔버스 정보가 `meta` 대신 `canvasId`·`quarter`만 있다는 것이다. 도장 카드(`stamp`, #763)는 분석 입력이 아니라 담지 않는다.
 - `lastSeq`와 카드·연결은 **같은 시점**에 읽는다. 읽는 도중 커밋된 편집은 들어가지 않는다.
 - `quarter`는 `"YYYY년 N분기"` 형식이다(캔버스 생성 때 검사). 기준 시점(분기 말일)은 research가 계산한다.
 - `warnings`는 열기 응답과 같다(원본 카드가 사라진 비교·시각화 카드). 분석을 진행할지는 research가 정한다.
@@ -379,6 +380,7 @@
 - 카드를 만드는 이벤트(`add_card` · `add_doc` · `add_dash` · `create_compare` · `add_memo`)는 선택 필드 `cardPlanRunId`(1 이상의 정수)를 받는다. 화면이 카드 구성 배치안(`GET /api/v1/card-plans/{id}`의 `id`)으로 놓은 카드에 싣는다. 정수가 아니거나 0 이하면 `400 C001`. 서버는 카드에 만든 곳 `createdSource`(이 묶음의 보낸 곳, 아래)와 함께 남기고, 열기 · 분석용 상태의 카드에 `createdSource`(`web` · `stela`) · `cardPlanRunId`(없으면 `null`)로 돌려준다. 이 기능 전에 만든 카드는 `web` · `null`이다. 실행 번호가 이 캔버스의 실행인지는 확인하지 않는다(표시용, #571)
 - AI 요약 카드(#630, 7.9)는 `add_summary` `{ cardId, summaryRunId, text, x, y }`로 만들고, 다시 생성하면 `update_summary` `{ cardId, summaryRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `summaryRunId`는 1 이상의 정수(요약 실행 번호), `text`는 첫 주장(표시용 한 줄)이다. `text`는 앞뒤 공백을 뺀 뒤 비면 `400 C001`, 500자(코드 포인트)를 넘으면 **잘라서** 저장한다(전체 글은 7.9 결과에 있어 묶음의 근거 선까지 거절하지 않는다). 만든 곳 `createdSource`는 다른 카드와 같이 남고 다시 생성해도 바뀌지 않는다. 사용자가 글을 고치는 이벤트는 없고, 메모 카드 본문 경로(`text` 버전 · 작성자 제한)를 쓰지 않는다. 지운 카드를 가리키는 `update_summary`는 무시한다. 두 이벤트는 컨텍스트 층에 영향이 없다(`firstChangedLayer`에 넣지 않는다). 한쪽 끝이 요약 카드인 선(근거 선)에는 `set_link_memo`로 메모를 달 수 없다. 글이 있으면 `400 C001`, 빈 값(지우기)은 받는다. 자세한 결정은 `canvas.md` D32
 - 애널리스트 Agent 카드(#657, 7.10)는 `add_analyst_view` `{ cardId, analystViewRunId, text, x, y }`로 만들고, 다시 생성하면 `update_analyst_view` `{ cardId, analystViewRunId, text }`로 같은 카드가 새 실행을 가리키게 한다. `analystViewRunId`는 1 이상의 정수(애널리스트 Agent 실행 번호), `text`는 결과의 `summary.title`(표시용 한 줄)이다. 글 길이 · 만든 곳 · 지운 카드 무시 · 컨텍스트 층 · 근거 선 메모 금지 규칙은 요약 카드와 같다. 자세한 결정은 `canvas.md` D33
+- 도장(#763, 화면 #245)은 `add_stamp` `{ cardId, stamp, x, y }`로 찍는다. 카드 종류는 `stamp`이고, `stamp`는 `best` · `like` · `meh` · `important` · `review` · `attention` · `checked` · `fix` · `idea` · `thanks` 중 하나다(그 밖이면 `400 C001`). 찍은 사람은 토큰의 사용자(`createdBy`)이고, 색 · 캐릭터는 화면이 찍은 사람으로 정해 서버는 저장하지 않는다. 캔버스 열기 응답과 실시간 메시지에는 다른 카드처럼 실리지만, 반응 표시라 분석용 상태(4.1)와 목록 · 열기의 `cardCount`에는 넣지 않는다. 컨텍스트 층에 영향이 없다(`add_stamp`, 도장의 `remove_card` 모두 `firstChangedLayer`에 넣지 않는다). 활동 로그에도 남기지 않는다: `add_stamp`는 활동 로그 종류가 아니고, 도장의 `remove_card`는 저장 기록(`canvas_event.payload`)에만 `"stamp": true`를 붙여 활동 로그 조회에서 뺀다(#773, 실시간 메시지에는 붙이지 않는다). 도장에는 카드 메모(`set_card_memo`)를 붙이거나 선(`add_link`)을 이을 수 없다(`400 C001`). 옮기고 지우는 규칙은 5.3 도장 작성자
 
 ### 5.3 같은 카드를 동시에 고칠 때
 
@@ -408,6 +410,7 @@
   - 남이 단 카드 메모나 닿는 선 메모가 있는 카드는 `remove_card`로 지우지 못한다(카드와 같이 사라지므로).
   - 작성자를 모르는 예전 카드 메모(`memoBy` 없음)는 아무도 고치지 못한다. 캔버스 열기 응답의 카드(메모 카드 외)에 `memoBy`를 담는다.
   - 예외는 전체 지우기 `clear_cards`(필드 없음) 하나다. 캔버스의 카드와 연결을 모두 지우고, 지울 카드가 없으면 기록하지 않는다.
+- **도장 작성자 [현재] (#763)**: 도장은 찍은 사람(`createdBy`)만 `move_card`로 옮기고 `remove_card`로 지운다. 소유자도 예외가 없고, 어기면 묶음 전체를 `403 K005`로 거절한다. 전체 지우기 `clear_cards`는 도장도 지운다.
 - 결정 이유(버전 비교를 고른 이유, 다른 선택지)는 `docs/backend/canvas.md` D3.
 
 ### 5.4 다른 사람의 변경 받기와 복원
@@ -524,7 +527,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `PUT /api/v1/canvases/{id}/quarter` | 기준 시점(분기) 변경. 소유자만 (#616) | 4.2 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
 | `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
-| `GET /api/v1/canvases/{id}/activities` | 활동 로그. 항목마다 보낸 곳 `source`(`web` · `stela`, #561) | 화면 명세 3.7 |
+| `GET /api/v1/canvases/{id}/activities` | 활동 로그. 항목마다 보낸 곳 `source`(`web` · `stela`, #561). 도장 조작은 남기지 않는다(#773) | 화면 명세 3.7 |
 | `GET /api/v1/canvases/{id}/shares` | 공유 명단 | 4장 |
 | `PUT /api/v1/canvases/{id}/shares` | 공유 명단 변경 | 4장 |
 | `GET /api/v1/ws` | 실시간 연결(WebSocket) | 5.5, 5.6 |
@@ -546,6 +549,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/documents/{id}` | 문서 하나 | 7.3 |
 | `GET /api/v1/news/live` | 네이버 뉴스 실시간 검색(저장 안 함) | 7.3 |
 | `POST /api/v1/news/live/pins` | 고른 기사를 다음 적재에 넣기 | 7.3 |
+| `POST /api/v1/news/live/thumbnails` | 실시간 검색 결과 썸네일을 원문 페이지에서 찾기 | 7.3 |
 | `GET /api/v1/documents/{id}/units` | 원문 목록 | [filing.md](filing.md) |
 | `GET /api/v1/documents/{id}/units/{unitId}` | 원문 본문 | [filing.md](filing.md) |
 | `POST /api/v1/documents/uploads` | 파일 올리기 | 7.3 |
@@ -675,7 +679,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 - 허용 형식(임시): `pdf, xlsx, xlsm, csv, pptx, html, htm, xml, txt, md, json`. 업로드 정책이 정해지면 바꾼다(루트 `AGENTS.md` 7장).
 - `GET /jobs/{jobId}`가 `SUCCEEDED`가 되면 `GET /api/v1/documents/{id}`로 카드 데이터(`Doc`)를 받는다. 업로드 문서는 그 캔버스 권한자(소유자·편집·보기)만 조회한다.
-  `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다.
+  `kind`는 `internal`, `publisher`는 `사내 업로드`, `url`은 빈 값, `uploaded`는 `true`. 준비 전에는 `summary`가 비어 있고 `figures`·`tags`는 빈 목록이다. 준비가 끝나면 자료 준비 결과의 `summaryVersion`(요약이 있을 때만, #786)이 담기고, 요약이 없으면 `null`이다.
 
 #### 공시·IR 목록과 검색 [현재] (#366)
 
@@ -689,11 +693,12 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ```json
 { "data": [ { "doc": { "id": 41, "kind": "ir", "company": "SKT", "title": "SK텔레콤 2026년 1분기 실적발표", "publisher": "회사 IR",
-  "date": "2026-05-08", "summary": null, "figures": [], "tags": [], "url": "", "uploaded": false,
+  "date": "2026-05-08", "summary": null, "summaryVersion": null, "figures": [], "tags": [], "url": "", "uploaded": false,
   "documentKey": "ir:00126380:2026Q1" }, "why": "회사 SKT · 제목: 1분기" } ], "error": null }
 ```
 
 - `summary`는 공시 원문(`dart`)에 적재가 만든 전체 요약이 있으면 가장 최근 것이고(줄바꿈으로 문장 구분), 없으면 `null`이다. 단건 조회도 같다.
+- `summaryVersion`은 그 요약을 만든 버전 `프롬프트 버전:모델`(예: `dart-summary-1:gpt-6.1-terra`)이다. 요약이 없으면 `null`이다. 화면은 이 값이 있으면 외부 LLM이 만든 AI 요약으로 표시한다(#782). 단건 조회도 같다.
 - `documentKey`는 문서의 고유 키다(#399): 공시 원문 `dart:접수번호`, 잠정실적 `prelim:접수번호`, IR `ir:고유번호:2026Q1`. 단건 조회(`GET /documents/{id}`)도 같고, 사용자가 올린 문서는 `null`이다.
 - `url`은 공시 원문과 잠정실적만 DART 원문 주소가 있다. IR은 빈 값이다.
 - 사용자가 올린 문서는 나오지 않는다. `kind=internal`이나 모르는 종류는 `400 C001`이다.
@@ -704,7 +709,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 뉴스는 PostgreSQL 문서 목록에 없고 활성 판 DuckDB(`news` 스키마)에만 있어, research가 retrieval 화면용 뉴스 조회(`docs/ai/api-spec.md` 3.9)를 부른다. 결정 이유는 `docs/backend/document.md` 11장.
 
 - **목록** `GET /api/v1/documents?kind=news`(종류가 없거나 `news`가 섞인 요청 포함): 활성 판 전체(기준 시점 없음)에서 발행 최신순으로 최대 50건. 검색어의 회사 이름은 회사 조건이 되고, 남은 낱말은 **모두** 제목·요약·본문 중 한 곳에 있어야 한다(글자 그대로). `company`는 `SKT`·`SKB`·`KT`·`LGU+`, 다른 값이면 빈 목록. 종류를 섞으면 공용 문서 다음에 뉴스를 붙인다. 판이 없거나 판에 뉴스가 없으면 뉴스는 빈 목록. 검색어가 200자를 넘거나 낱말이 10개를 넘으면 `400 C001`, retrieval 장애는 `503 F002`.
-- **기사 열기** `GET /api/v1/documents/news:{articleId}`(화면은 `news%3A…`로 인코딩): 그 기사의 `Doc`. 옛 ID(별칭)로 찾으면 새 ID로 준다. 없는 기사 · 모양이 틀린 ID · 판이 없거나 판에 뉴스가 없으면 `404 C002`. 공용 자료라 로그인한 사용자면 누구나 본다. 본문·수집 기록은 넘기지 않는다.
+- **기사 열기** `GET /api/v1/documents/news:{articleId}`(화면은 `news%3A…`로 인코딩): 그 기사의 `Doc`. 옛 ID(별칭)로 찾으면 새 ID로 준다. 응답에 `pending`(불리언)이 있다. **판에 없지만 고른 기사(사용자·stella가 골라 저장했고 새벽 적재 전인 기사)면 고른 원본으로 열고 `pending: true`**다(#760). 이때 `img`는 고를 때 받은 원문 페이지의 썸네일(`og:image` → `twitter:image` → JSON-LD `image` 순, 적재와 같은 값)이고 원문 페이지를 못 받았거나 이미지가 없으면 `null`이다(#778). 회사는 고를 때의 회사 짧은 이름이다. 새벽 적재 뒤에는 판에서 열려 `pending: false`다(기사 ID 같음). 판에도 고른 기사에도 없는 기사 · 모양이 틀린 ID는 `404 C002`. 수집 서버를 쓸 수 없어 고른 기사를 확인하지 못해도 `404 C002`. retrieval 장애는 지금처럼 `503 F002`이고 고른 기사로 덮지 않는다. 공용 자료라 로그인한 사용자면 누구나 본다. 본문·수집 기록은 넘기지 않는다.
 - **원문 단위** `GET /api/v1/documents/news:{articleId}/units`는 빈 목록, `/units/{unitId}`는 `404 C002`(업로드 문서와 같이 원문 단위가 없다).
 - 숫자도 `news:`도 아닌 ID는 이전처럼 `400 C001`.
 
@@ -724,18 +729,22 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 1. 화면이 회사 · 검색어로 실시간 검색을 부른다 → 기사 카드 목록(저장 안 됨).
 2. 사용자가 카드 하나를 고르면, 화면이 그 카드의 `item`을 **고치지 않고** 고르기로 보낸다 → `202`와 안내 문구.
-3. 다음 재무 데이터 적재 배치가 고른 기사를 판에 넣는다. 그 뒤에는 적재된 뉴스 목록(`GET /api/v1/documents?kind=news`)과 기사 열기(`GET /api/v1/documents/news:{키}`)에 나오고 캔버스 문서 카드로 놓을 수 있다. **적재 전에는 열리지 않는다(`404 C002`)**.
+3. 다음 재무 데이터 적재 배치가 고른 기사를 판에 넣는다. 그 뒤에는 적재된 뉴스 목록(`GET /api/v1/documents?kind=news`)과 기사 열기(`GET /api/v1/documents/news:{키}`)에 나오고 캔버스 문서 카드로 놓을 수 있다. 적재 전에도 기사 열기는 고른 원본으로 열린다(`pending: true`, #760). 화면은 "적재 전"으로 표시한다.
 
-**실시간 검색** `GET /api/v1/news/live?company=KT&q=요금 인하` — 로그인한 사용자 모두. 저장하지 않는다.
+**실시간 검색** `GET /api/v1/news/live?q=SKT 유심 해킹&sort=date` — 로그인한 사용자 모두. 저장하지 않는다.
 
 | 쿼리 | 필수 | 규칙 |
 |---|---|---|
-| `company` | ○ | `SKT` · `KT` · `LGU+` · `SKB` |
-| `q` | ○ | 앞뒤 공백을 뺀 1~100자(코드 포인트). 네이버 검색어로 그대로 쓴다 |
+| `company` | | `SKT` · `KT` · `LGU+` · `SKB`. **선택이다(#799, #734 B안)**: 주면 그 회사로 좁혀 검색하고(목록 밖이면 `400 C001`), 없으면 서버가 `q`에서 회사를 찾는다. 수동 검색의 회사 선택기·좁히기에만 쓰고, 자동 호출(판 0건)은 보내지 않는다 |
+| `q` | ○ | 앞뒤 공백을 뺀 1~100자(코드 포인트). 네이버 검색어로 그대로 쓴다. `company`가 없으면 여기서 회사를 찾는다(별칭 포함, 공시·IR 목록 검색과 같은 설정 `app.datasync.company-aliases`, #799) |
+| `sort` | | `date`(최신순, 비우면 이것) · `sim`(관련도순, #733). 네이버는 기간 인자가 없어 **과거 기사는 관련도순**으로 사건 낱말을 검색해 찾는다(예: `유심 해킹`). 결과는 날짜가 섞여 오므로 화면은 발행일을 함께 보여 준다 |
+
+- **회사 판정**: 요청 `company`가 있으면 그 값, 없으면 `q`에서 찾은 회사다. 응답 `company`에 판정 결과를 싣는다. `q`에서도 회사를 찾지 못하면 네이버를 부르지 않고 `company: null`, `items: []`로 돌려준다(오류 아님). 화면은 `company`로 안내를 가른다(감지 O·결과 0건 = "맞는 뉴스가 없습니다", `company: null` = "회사명을 포함해서 검색하면…"). 프론트는 회사 파싱을 하지 않는다(서버 단일 소스).
 
 ```json
 {
   "data": {
+    "company": "KT",
     "items": [
       {
         "id": "news:2226f8ed482eee86",
@@ -763,9 +772,10 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 | 칸 | 뜻 |
 |---|---|
-| `id` | 기사 ID(`news:` + 주소 키 16자리). 적재 뒤 문서 ID와 같은 값이다. 고르기 전에는 문서 조회가 되지 않는다 |
-| `kind` | 늘 `news` |
-| `company` | 검색한 회사의 짧은 이름 |
+| `company`(최상위) | 서버가 정한 검색 대상 회사의 짧은 이름. 요청 `company` 또는 `q`에서 찾은 값이다. `q`에서도 못 찾으면 `null`이고 `items`는 빈 목록이다(#799) |
+| `items[].id` | 기사 ID(`news:` + 주소 키 16자리). 적재 뒤 문서 ID와 같은 값이다. 고르기 전에는 문서 조회가 되지 않는다 |
+| `items[].kind` | 늘 `news` |
+| `items[].company` | 그 기사에 걸린 회사의 짧은 이름(검색한 회사) |
 | `title` · `summary` | 네이버 제목 · 설명에서 HTML 태그를 지운 글 |
 | `publisher` | 목록 언론사 이름. 목록 밖 언론사 기사는 결과에서 이미 빠져 있다 |
 | `date` · `publishedAt` | 발행일(`YYYY-MM-DD`, 한국 시각) · 발행 시각(ISO 8601). 시각을 모르면 `publishedAt`은 `null`, `date`는 빈 문자열 |
@@ -801,13 +811,45 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 |---|---|---|---|
 | `400` | `C001` | 회사가 목록 밖 | 회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다. |
 | `400` | `C001` | 검색어가 비었거나 100자 초과 | 검색어는 1~100자로 입력해 주세요. |
+| `400` | `C001` | 정렬이 `date` · `sim`이 아님 | 정렬은 date(최신순), sim(관련도순) 중 하나여야 합니다. |
 | `400` | `C001` | 고르기: 검색어가 앞뒤 공백을 뺀 뒤 100자 초과 | 검색어는 100자 이하로 입력해 주세요. |
 | `400` | `C001` | 고르기: `item`이 없음 · 주소 없음 · 목록 밖 언론사 · 글자여야 하는 칸(제목 · 설명 · 발행일 · 주소)이 글자가 아님 | 기사 주소가 없습니다 / 목록 언론사 기사가 아닙니다 |
 | `401` | `A002` | 로그인 안 됨 | |
 | `429` | `D003` | 사용자마다 1분에 검색 10번 · 고르기 20번을 넘음(서버 메모리, 파드마다 따로) | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. |
 | `503` | `D002` | 수집 서버가 아님 · 네이버 키 없음 · 네이버나 내부 호출 실패(읽기 시간 제한 30초, `infra.python-ai-client.news-read-timeout`) | 뉴스 실시간 검색을 지금 쓸 수 없습니다. / 네이버 뉴스 검색에 실패했습니다. 잠시 후 다시 시도해 주세요. |
 
-- 가짜 모드(research `AI_SERVICE_MODE=stub`)는 네이버를 부르지 않고 검색어로 가짜 기사 두 건을 만든다(`summary`에 "가짜 결과", `company`는 검색한 회사). 고르기는 아무것도 저장하지 않고 주소로 만든 `articleId`를 준다.
+- 가짜 모드(research `AI_SERVICE_MODE=stub`)는 네이버를 부르지 않고 검색어로 가짜 기사 두 건을 만든다(`summary`에 "가짜 결과", `company`는 검색한 회사). 고르기는 아무것도 저장하지 않고 주소로 만든 `articleId`를 준다. 관련도순(`sim`)이면 발행일을 1년 전 · 2년 전으로 만들어 과거 기사가 섞이는 것을 화면에서 볼 수 있게 한다(#733).
+
+**실시간 검색 결과 썸네일** `POST /api/v1/news/live/thumbnails` — 로그인한 사용자 모두. 저장하지 않는다. (#820·#821)
+
+네이버 검색 응답에는 썸네일이 없다. 화면은 실시간 검색 결과를 **먼저 보여 준 뒤** 이 API로 썸네일을 따로 받아 카드를 채운다(검색이 30건의 원문 페이지를 기다리느라 목록이 늦어지지 않게 분리).
+
+```json
+{ "urls": ["https://www.etnews.com/20261209000001", "https://zdnet.co.kr/view/?no=20261209000002"] }
+```
+
+| 필드 | 필수 | 규칙 |
+|---|---|---|
+| `urls` | ○ | 실시간 검색이 돌려준 기사 주소. 1~50개, 각 2048자 이하(비면 `400 C001`) |
+
+```json
+{ "data": { "items": [ { "url": "https://www.etnews.com/20261209000001", "imageUrl": "https://img.etnews.com/photo/2026/1209/1.jpg" }, { "url": "https://zdnet.co.kr/view/?no=20261209000002", "imageUrl": null } ] }, "error": null }
+```
+
+- `200 OK`. 요청 주소 순서를 지키고 같은 주소는 한 번만 답한다. 썸네일을 못 찾은 주소는 `imageUrl: null`이다.
+- 썸네일은 원문 페이지의 `og:image` → `twitter:image` → JSON-LD `image` 순으로 찾는다(적재·기사 열기와 같은 값). 이미 받아 둔 원문 페이지가 있으면 그것을 쓰고, 없으면 그 자리에서 받되 저장하지 않는다.
+- **SSRF 방어**: 서버는 목록 언론사의 안전한 기사 주소만 받아 온다. 아무 주소나 서버가 대신 받아 오지 않는다. research가 http(s)이고 호스트 이름이 공개 도메인 모양인 주소만 ingestion-worker로 넘기고(IP·localhost·내부망 이름·사용자정보 주소는 거른다. 끝의 점을 뗀 뒤 비교하며, 주소 문자열만 보고 DNS는 확인하지 않는다), 실제로 받아 올 언론사는 ingestion-worker가 목록으로 최종 가린다. 거른 주소는 `imageUrl: null`이다.
+- **썸네일은 없어도 목록을 쓸 수 있어야 하므로**, ingestion-worker 호출이 실패하거나 시간을 넘겨도 오류를 내지 않고 모두 `null`로 답한다. 그래서 `D002`(쓸 수 없음)는 내지 않는다.
+- 사용자마다 1분에 20번까지(서버 메모리, 파드마다 따로). 넘으면 `429 D003`.
+- 가짜 모드는 주소마다 `https://img.example/…` 가짜 썸네일을 준다.
+
+**오류**
+
+| 응답 | 코드 | 상황 | 예시 `error.message` |
+|---|---|---|---|
+| `400` | `C001` | `urls`가 비었거나 50개 초과 | 기사 주소를 1개 이상 넣어 주세요. / 기사 주소는 50개 이하로 넣어 주세요. |
+| `401` | `A002` | 로그인 안 됨 | |
+| `429` | `D003` | 1분 요청 수 초과 | 요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요. |
 
 ### 7.4 재무 데이터 적재 (관리자) [결정] (#135)
 
@@ -1217,6 +1259,57 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - 현재 주가 · 아젠다 · 근거 유형 · 계약 밖 칸은 7.10과 같다.
 - 가짜 모드(research 스텁, job-shell `PIPELINE_MODE=fake`)는 중립 투자의견 · 방향, 현재 주가 없음, 첫 허용 문서를 근거로 단 한 문장, 근거 표 셀 없음이다.
 
+### 7.12 보고서 생성 [제안] (#829)
+
+캔버스 헤더의 [생성하기]로, 메모와 이어진 카드 묶음마다 보고서 한 편을 만든다. 설계와 결정 이유는 `docs/ai/agent-report.md`, job-shell 호출 계약은 `ai-contract.md` 2.21. research는 결과만 저장하고 캔버스에 쓰지 않는다. 생성 한 번이 보고서(`report`) 하나와 묶음마다 실행(`report_run`) · 작업 하나를 만든다.
+
+**시작** `POST /api/v1/reports` `{ "canvasId": 5, "bundles": [{ "cardIds": ["m1", "t1", "c1"] }, { "cardIds": ["m2", "d1"] }] }`
+
+| 요청 | 필수 | 설명 |
+|---|---|---|
+| `canvasId` | ○ | 캔버스. 편집 권한(소유자 · 편집)이 있어야 한다 |
+| `bundles` | ○ | 만들 묶음 1~5개. 묶음마다 `cardIds`(그 묶음의 카드 ID 전부) |
+
+- **묶음 다시 계산**: research가 캔버스 스냅샷으로 묶음을 다시 계산하고(`ai-contract.md` 2.21 묶음 규칙), 요청 묶음마다 `cardIds` 집합이 계산한 묶음 하나와 같은지 본다. 같은 묶음의 비교는 정렬한 카드 ID를 줄바꿈으로 이은 글의 SHA-256(묶음 키)으로 한다. 묶음 이름도 research가 계산한다.
+- 기준 시점은 받지 않고 캔버스 분기로 서버가 정한다. 허용 문서는 분석(7.5)과 같은 규칙으로 시작할 때 고정한다. 필터 결과가 비어도 전체로 되돌리지 않는다.
+- **판이 없어도 시작한다.** 애널리스트 Agent(7.10)의 `409 P005`와 다르다. 그때 허용 문서는 업로드 문서뿐이고, 보고서의 참고 의견 칸이 `NO_DATA_VERSION`이 된다.
+- 같은 캔버스에서 같은 묶음 키 집합(순서 무관)으로 끝나지 않은(`QUEUED` · `RUNNING`) 실행이 있는 보고서가 있으면 새로 만들지 않고 그 보고서의 응답을 `202`로 돌려준다.
+- 보낸 곳(`createdSource`)은 요약(7.9)과 같은 규칙으로 남긴다.
+- 결과는 쌓인다. 끝난 뒤 다시 누르면 새 보고서가 생기고 예전 보고서는 남는다.
+
+| 응답 | 상황 |
+|---|---|
+| `202` + `{ reportId, runs: [{ runId, jobId, bundleIndex }] }` | 접수. `runs`는 요청 묶음 차례(`bundleIndex` 0부터). ai가 거절하면 그 작업만 `FAILED` |
+| `400` `C001` | 형식 오류와 아래 메시지 |
+| `401` `A002` | 로그인 안 됨 |
+| `403` `K001` / `K002` | 캔버스 권한 없음 / 보기 권한 |
+| `404` `C002` | 없는 캔버스 |
+| `500` `C999` | 캔버스 분기 형식이 `YYYY년 N분기`가 아님(데이터 오류) |
+
+`400 C001` 메시지(화면이 그대로 보인다):
+
+| 상황 | 메시지 |
+|---|---|
+| 묶음 0개 또는 5개 초과 | 보고서를 만들 묶음을 1~5개 골라 주세요. |
+| 같은 묶음 두 번 | 같은 묶음을 두 번 고를 수 없습니다. |
+| 계산한 묶음과 다름(카드 · 선이 바뀜, 근거 카드 없는 덩어리 포함) | 캔버스가 바뀌었습니다. 새로 고친 뒤 다시 골라 주세요. |
+
+**목록** `GET /api/v1/reports?canvasId=` — 최근 순. `{ reportId, createdAt, requestedBy, createdSource, runs: [{ runId, status, bundleName, title }] }`. `title`은 결과의 `report.title`이고 끝나기 전에는 `null`. 결과 본문은 싣지 않는다.
+
+**하나** `GET /api/v1/reports/{reportId}` — `{ reportId, canvasId, asOfDate, canvasLastSeq, createdAt, requestedBy, createdSource, runs: [{ runId, jobId, status, errorMessage, bundleIndex, bundleName, bundleCardIds, result }] }`.
+
+- `runs`는 `bundleIndex` 차례다. `status`는 작업 상태(`QUEUED` · `RUNNING` · `SUCCEEDED` · `FAILED`)이고 `errorMessage`는 `FAILED`일 때 작업의 사용자 문구다.
+- `result`는 계약 2.21 결과의 `{ schemaVersion, report, meta }`를 아래 재확인을 거친 값이다. 끝나기 전에는 `null`.
+- 목록 · 하나 모두 캔버스 보기 권한 이상(`K001`), 없는 보고서는 `C002`.
+
+진행은 `GET /api/v1/jobs/{jobId}`(캔버스 보기 권한 이상, `ReportJobAccessPolicy`)로 본다.
+
+**저장 때 재확인** (`ReportResultHandler`)
+
+- `schemaVersion`이 1이 아니거나, `report.bundle.cardIds`가 실행의 묶음과 다르거나, 블록(`cardId`, `calc`의 `inputs[].cardId`) · `appendix` · `basis` · `aiCards`의 `cardId`가 묶음 밖이면 저장하지 않는다. 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
+- `opinions[]`는 계약 칸만 남긴다: `company` · `status` · `opinion` · `targetDirection` · `agenda` · `model` · `message` · `currentPrice` · `evidenceTypes` · `missingInputs`(뒤의 셋은 #846). 목표가 금액 · 예상 상승률 같은 그 밖의 칸은 지우고 저장한다(`analyst-view.md` V6). `currentPrice`는 기준 시점의 실제 주가이며 목표가가 아니다.
+- `schemaVersion` · `report` · `meta` 밖의 최상위 칸은 버린다. 숫자는 다시 계산하지 않는다(agent의 확인 단계가 한다).
+
 ## 8. 코드와의 대응
 
 | 규약 | 코드 |
@@ -1234,6 +1327,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 7.9 요약 | `services/research`의 `summary` |
 | 7.10 애널리스트 Agent | `services/research`의 `analystview` |
 | 7.11 둘러보기 연간 애널리스트 Agent | `services/research`의 `analystinsight` |
+| 7.12 보고서 생성 | `services/research`의 `report` |
 
 ## 9. 프론트 명세와 다른 것
 

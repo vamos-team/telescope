@@ -18,12 +18,13 @@
 | 출처 | 쓰는 곳 | 닿는 범위 | 원본 위치(`data/raw/` 아래) |
 |---|---|---|---|
 | 네이버 뉴스 검색(NAVER API HUB) | 최근 기사, 실시간 검색, 시드 기사의 원문 주소 찾기 | 검색어당 최신 1,000건(KT는 약 이틀치) | `naver_news/<회사>/<수집시각>_q<n>_p<쪽>.json`, `news_link/<회사>/<키>.json` |
-| 과거 시드(JSONL) | 과거 기사. 예전에 모아 둔 구글 뉴스 결과 | 2021-01 ~ 2026-08 (KT 1,274건, LG유플러스 566건, SKT 550건. SK브로드밴드 없음) | `news_seed/*.jsonl` (직접 넣는다) |
+| 과거 시드(JSONL) | 과거 기사. 예전에 모아 둔 구글 뉴스 결과 | 2021-01 ~ 2026-08 (KT 1,274건, LG유플러스 566건, SKT 550건). SK브로드밴드는 비상장이라 종목 시드에 없어, 구글 뉴스 RSS에서 "SK브로드밴드"로 1주씩(2020-12-01 ~ 2026-10-28) 모은 기사 중 제목에 회사 이름이 든 965건을 `news_seed/skb_news_seed.jsonl`로 더한다(#843) | `news_seed/*.jsonl` (직접 넣는다) |
 | 언론사 원문 페이지 | 본문·썸네일·기자·정확한 발행 시각 | 목록 언론사만 | `news_page/<주소 키>.html.gz` |
 | 사용자가 고른 기사 | 실시간 검색에서 고른 것 | | `news_selected/<주소 키>.json` |
 | 네이버 금융 일별 시세 | 종목 3개 + KOSPI | 2019-01-01부터 | `stock_price/<종목>/<수집시각>.txt` |
 | OpenDART 기업개황 | 회사 4곳 | | `dart_company/<회사>/<수집시각>.json` |
 
+- 시드 줄의 회사는 `corp_code`가 있으면 그 값을, 없으면 종목코드(`stock_code`·`item_code`)를 `news_sources.json`으로 바꾼 값을 쓴다. 둘 다 없으면 버린다.
 - 모든 원본 옆에 `.meta.json`(요청 주소·검색어·수집 시각·sha256·`file`)을 둔다.
 - 공식 RSS는 쓰지 않는다. 일반 경제·IT 피드라 회사를 붙이려면 낱말 판별이 필요해서다.
 - 네이버 키 이름: 환경변수 `NAVER_API_KEY_ID`, `NAVER_API_KEY`. 로컬은 저장소 루트 `.env`의 `X-NCP-APIGW-API-KEY-ID`,
@@ -87,7 +88,8 @@
   새 ID로 남는다. 조회 쪽은 ID가 `news.article`에 없으면 `news.article_alias`로 한 번 더 찾는다.
 - 원본 항목은 `news.article_source`에 남는다(어느 파일의 몇 번째 항목인지, 원래 제목·요약·링크·발행 시각 문자열). 같은 항목이
   여러 수집본에 있으면 가장 늦게 받은 것 한 줄만 둔다. 원본 파일은 모두 남아 있다.
-- 발행 시각은 원문 페이지 → 네이버·시드 순으로 고른다. 원문 페이지 시각은 시·분과 시간대가 모두 있을 때만 쓴다.
+- 발행 시각은 고른 원본에 고정한 시각 → 원문 페이지 → 네이버·시드 순으로 고른다. 원문 페이지 시각은 시·분과 시간대가 모두 있을 때만 쓴다.
+  규칙은 `loaders/news.py` `published_at` 한 곳에 있고, 적재·고르기·고른 기사 읽기(8장)가 같이 쓴다(#753).
   발행 시각이 전혀 없는 기사는 적재하지 않는다(`no_time`).
 
 ## 6. 적재 테이블
@@ -159,6 +161,22 @@ JSON-LD를 읽은 뒤, 본문은 `itemprop="articleBody"`가 있으면 그것, �
   - `corp_code`는 `news_sources.json`에 있는 회사여야 한다. 회사 없는 고르기는 받지 않는다.
   - 기사 주소는 http(s)이고 목록 언론사 도메인이어야 한다. 아니면 저장하지 않고 `ValueError`.
   - `raw_dir`는 기본값이 없다. 부르는 쪽이 배치와 같은 원본 폴더(`DATASYNC_DATA_DIR/raw`, 배포에서는 `/work/raw`)를 넘겨야 한다.
+  - 고를 때 발행 시각을 정해 원본의 `published_at`에 남긴다(원문 페이지를 받았으면 그 시각, 못 받았으면 네이버 `pubDate`).
+    적재는 이 값을 원문 페이지보다 먼저 쓴다. 고를 때 원문 페이지를 못 받고 새벽 적재 때 받아도 발행일이 바뀌지 않아, 적재 전후로
+    기준 시점 판단이 같다(#735 L2). 같은 기사를 다시 골라도 처음 정한 시각을 그대로 둔다.
+  - 돌려주는 값: `articleId`, `selectedFile`, `page`(원문 페이지 결과), `publishedDate`(KST 날짜, 알 수 없으면 `null`).
+- `thumbnails(urls, raw_dir, ...)`: 실시간 검색 결과 카드에 보일 썸네일을 원문 페이지에서 찾아 `{주소: 썸네일 주소|null}`로 돌려준다(#820). `search`는 네이버 응답에 썸네일이 없어 카드에 넣지 못하므로, 화면이 검색 뒤 따로 부른다(검색 응답을 늦추지 않으려고 분리).
+  - 썸네일 값은 `og:image` → `twitter:image` → JSON-LD `image` 순으로 고르며(적재·고른 기사 읽기와 같은 `parse.page_fields`), 없으면 `null`이다.
+  - 목록 언론사(`publisher_for_url`) 기사만 받는다. 목록 밖 주소는 받지 않고 `null`.
+  - robots.txt를 지킨다. 불허거나 확인 불가(`_allowed`가 `False`·`None`)면 받지 않고 `null`.
+  - **이미 받아 둔 원문 페이지(`news_page/`)가 있으면 네트워크 없이 그 파일에서 읽는다.** 없을 때만 새로 받되, 고르기(`pin`)와 달리 raw에 저장하지 않는다(검색 결과는 아직 고른 기사가 아니다).
+  - 메모리 캐시(`{주소: 썸네일|null}`, 프로세스 안에서만)를 둬 같은 주소를 되풀이해 받지 않는다.
+  - 동시 처리·전체 제한 시간을 둔다. 제한 시간을 넘긴 주소는 `null`(카드가 썸네일만 비고 뜬다).
+  - 기본값(결정, 실측 전 임시): 동시 `THUMBNAIL_WORKERS=8`, 제한 시간 `THUMBNAIL_DEADLINE_SECONDS=10s`, 캐시 `THUMBNAIL_CACHE_MAX=500`개·`THUMBNAIL_CACHE_TTL_SECONDS=600s`. 대안으로 (a) 캐시 없이 매번 받기 — 같은 검색 반복 시 원문 서버에 부담, (b) 검색 때 함께 받기 — 검색 응답이 느려짐을 버렸다. 전환·부하 측정 뒤 값을 조정한다.
+- `loaders.news.selected_articles(raw_dir, article_ids, as_of)`: 판에 아직 없는 고른 기사를 원본에서 읽는다. 적재와 같은 함수로
+  발행일·본문을 만들고, 모양은 retrieval `get_news_articles`와 같다. 여기에 화면 기사 열기용 썸네일 `image_url`(원문 페이지의
+  `og:image` → `twitter:image` → JSON-LD `image` 순, 적재 열과 같은 값. 못 받았거나 이미지가 없으면 `null`)을 더한다(#777). 고른 원본이 없거나 기사 ID 모양이 아니거나 발행일 > `as_of`면
+  `missing`이다. job-shell 고른 기사 읽기 경로(`POST /internal/v1/news/pins/lookup`, `docs/backend/news-live-agent.md` D4)가 부른다.
 
 ## 9. 배치 결과
 

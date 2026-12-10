@@ -1,0 +1,452 @@
+/* ================= #832 보고서 에이전트 화면 (.aview 목록 · .doc 본문 · .tbl 표를 그대로 쓰고, 탭 · 블록만 더한다) ================= */
+.rview .abody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.rview .rtabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-3) 40px 0;
+  border-bottom: 1px solid var(--border-default);
+  overflow-x: auto;
+}
+
+.rview .rtabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 600;
+  max-width: 320px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.rview .rtabs button[aria-selected="true"] {
+  color: var(--text-strong);
+  border-bottom-color: var(--brand-primary);
+}
+
+.rview .rtabs button[data-st="FAILED"] {
+  color: var(--status-danger);
+}
+
+.rview .rtabs small {
+  color: var(--text-caption);
+  font-weight: 400;
+}
+
+.rview .rerr {
+  margin: var(--space-3) 0;
+  color: var(--status-danger);
+}
+
+.rview .rlink {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--brand-primary-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rview .rlink:hover {
+  text-decoration: underline;
+}
+
+.rview .rnote {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--status-warning);
+  background: var(--surface-subtle);
+}
+
+.rview .rnote b {
+  margin-right: var(--space-2);
+}
+
+.rview .rblock {
+  margin: var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  scroll-margin: 80px;
+}
+
+.rview .rblock figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.rview .rno {
+  color: var(--brand-primary-text);
+  font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.rview .rcap {
+  flex: 1;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.rview .rcard {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rview .rblock .tbl td.lit {
+  background: var(--status-highlight-weak);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.rview .rsrc {
+  display: block;
+  margin-top: var(--space-1-5);
+  color: var(--text-caption);
+  font-size: 12px;
+}
+
+.rview .rquote {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--border-strong);
+}
+
+.rview .rquote p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.rview .rmatch {
+  background: var(--status-highlight-weak);
+  color: var(--text-strong);
+}
+
+.rview .rcalcs .tbl td.n {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.rview .rinputs {
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.rview .rinputs summary {
+  cursor: pointer;
+  color: var(--text-caption);
+}
+
+.rview .rinputs ul {
+  margin: var(--space-1-5) 0 0;
+  padding-left: var(--space-4);
+}
+
+.rview .rboxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.rview .rbox {
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+}
+
+.rview .rbox p {
+  margin: var(--space-1) 0;
+}
+
+.rview .rbox small {
+  color: var(--text-caption);
+  font-weight: 400;
+}
+
+.rview .ragenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.rview .ragenda span {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--state-chip);
+  font-size: 12px;
+}
+
+/* 목록을 접으면 왼쪽 위 목록 보기 버튼(.float.fl)이 탭을 가리지 않게 비켜 둔다 */
+.rview .abody.folded .rtabs {
+  padding-left: 56px;
+}
+
+/* 참고 의견 상자(stella 참고 상자 모양): 옅은 베이지 바탕, 점선 테두리, 선택지마다 막대 */
+.rview .ropin {
+  --ropin-surface: color-mix(in srgb, var(--status-highlight) 7%, var(--surface-page));
+  --ropin-ink: color-mix(in srgb, var(--status-warning) 55%, var(--text-strong));
+  display: grid;
+  gap: var(--space-3);
+}
+
+.rview .ropin-box {
+  padding: var(--space-4) var(--space-5);
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: var(--ropin-surface);
+}
+
+.rview .ropin-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-strong);
+  font-size: 16px;
+}
+
+.rview .ropin-tag {
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--status-highlight) 22%, var(--surface-page));
+  color: var(--ropin-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rview .ropin-sub {
+  margin: var(--space-1) 0 var(--space-3);
+  color: var(--text-caption);
+  font-size: 13px;
+}
+
+.rview .ropin-grp {
+  display: grid;
+  grid-template-columns: minmax(120px, 30%) 1fr;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.rview .ropin-pick {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.rview .ropin-pick b {
+  color: var(--text-strong);
+}
+
+.rview .ropin-bars {
+  display: grid;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rview .ropin-bars li {
+  display: grid;
+  grid-template-columns: 40px 1fr 44px;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-caption);
+  font-size: 13px;
+}
+
+.rview .ropin-bars li.picked {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.rview .ropin-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.rview .ropin-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--av-muted);
+}
+
+.rview .ropin-bars li.picked .ropin-bar i {
+  background: var(--ropin-ink);
+}
+
+.rview .ropin-pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rview .ropin-facts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  font-size: 14px;
+}
+
+.rview .ropin-facts div {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.rview .ropin-facts dt {
+  color: var(--text-caption);
+}
+
+.rview .ropin-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.rview .ropin-note {
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-default);
+  color: var(--text-caption);
+  font-size: 12px;
+}
+
+/* 제목 아래 줄(stella 머리말처럼) */
+.rview .rdoc .dtop {
+  padding-bottom: var(--space-4);
+  border-bottom: 2px solid var(--text-strong);
+}
+
+/* 본문 속 근거 표시: 작은 테두리 칩 */
+.rview .rref {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-page);
+  color: var(--text-caption);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  vertical-align: 1px;
+  cursor: pointer;
+}
+
+.rview .rref:hover {
+  border-color: var(--brand-primary-text);
+  color: var(--brand-primary-text);
+}
+
+/* 참고한 카드: 종류 · 이름 · "보고서에 실림" 한 줄씩 */
+.rview .rref-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rview .rref-list > li {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border-default);
+  font-size: 14px;
+}
+
+.rview .rref-kind {
+  color: var(--text-caption);
+}
+
+.rview .rref-in {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--status-success);
+  border-radius: 4px;
+  color: var(--status-success);
+  font-size: 12px;
+}
+
+.rview .rref-lines {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* 처리 기록: 맨 끝에 접어 둔다 */
+.rview .rlog {
+  margin-top: var(--space-6);
+  color: var(--text-caption);
+  font-size: 13px;
+}
+
+.rview .rlog summary {
+  cursor: pointer;
+}
+
+.rview .rlog ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+}
+
+/* PDF 내려받기(#742): 탭 줄 오른쪽 버튼, 화면 밖에서 그리는 PDF용 보고서 */
+.rview .rbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rview .rbar .rtabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rview .rpdf-acts {
+  display: flex;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.rview .rpdf {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  width: 760px;
+  background: #fff;
+  pointer-events: none;
+}
+
+.rview .rpdf .rep {
+  padding: 0;
+  max-width: none;
+}
+
+.rview .rdoc.pdf .rref {
+  cursor: default;
+}

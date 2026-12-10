@@ -38,16 +38,24 @@ def _script() -> ScriptedLLM:
     ])
 
 
-def test_pipeline_end_to_end_with_fakes():
+def test_pipeline_end_to_end_with_fakes(caplog):
     retrieval = FakeRetrieval()
     llm = _script()
-    out = make_card_plan_pipeline(FakeInterpretLLM(), llm, retrieval, ACCOUNTS)(CTX, PAYLOAD)
+    with caplog.at_level("INFO", logger="card_plan.pipeline"):
+        out = make_card_plan_pipeline(FakeInterpretLLM(), llm, retrieval, ACCOUNTS)(CTX, PAYLOAD)
     assert [c["kind"] for c in out["cards"]] == ["doc", "table", "table"]
     assert out["cards"][0] == {"key": "p1", "kind": "doc", "documentId": "30", "reason": "사고 대응 비용을 설명한 IR"}
     assert out["cards"][1]["tableId"] == IS_TABLE and out["cards"][1]["rows"] == [0, 5]
     # 연결은 바뀐 임시 키로 옮겨지고 memo가 없다
     assert out["links"] == [{"source": "p1", "target": "p3"}, {"source": "p3", "target": "p2"}]
     assert out["meta"] == {"warnings": [], "droppedPicks": 0, "skippedExisting": 0, "toolCalls": 4}
+    diagnostic = next(r.message for r in caplog.records if "CARD_PLAN job_id=j status=completed" in r.message)
+    assert "interpret_seconds=" in diagnostic and "loop_seconds=" in diagnostic
+    assert "tool_stats=" in diagnostic and "get_filing_table" in diagnostic
+    assert "해킹 사태로" not in diagnostic
+    usage = next(r.message for r in caplog.records if "CARD_PLAN LLM_USAGE job_id=j" in r.message)
+    assert "calls=0" in usage and "input_tokens=0" in usage and "output_tokens=0" in usage
+    assert "해킹 사태로" not in usage
     # 범위는 도구 인자가 아니라 ctx로 간다
     assert all("as_of_date" not in args for _, args in retrieval.calls)
 
@@ -57,7 +65,8 @@ def test_user_message_has_interpretation_and_canvas():
     canvas = {"cards": [{"kind": "table", "tableId": "x:y", "rows": [1], "cols": [0], "memo": "사용자 글"}]}
     make_card_plan_pipeline(FakeInterpretLLM(), llm, FakeRetrieval(), ACCOUNTS)(CTX, {**PAYLOAD, "canvas": canvas})
     user = llm.seen[0][0][1]["content"]
-    assert '"companies": ["SKT"]' in user and '"canvas_cards": [{"kind": "table", "tableId": "x:y"}]' in user
+    assert '"companies": ["SKT"]' in user and '"accounts": ["op_income"]' in user
+    assert '"canvas_cards": [{"kind": "table", "tableId": "x:y"}]' in user
     assert "사용자 글" not in user
 
 
@@ -90,3 +99,24 @@ def test_pipeline_needs_as_of_date():
     with pytest.raises(PipelineError, match="기준 시점이 없습니다."):
         make_card_plan_pipeline(FakeInterpretLLM(), ScriptedLLM([]), FakeRetrieval(), ACCOUNTS)(ctx, PAYLOAD)
     assert date(2025, 12, 31) == CTX.as_of_date
+
+
+def test_live_news_end_to_end_when_switched_on():
+    from tests.card_plan_fakes import LIVE_ARTICLE, LIVE_ITEM
+
+    llm = ScriptedLLM([
+        Reply(None, [call("search_news", {"company": "SKT", "keywords": ["해킹"]}, 1),
+                     call("search_news_live", {"company": "SKT", "query": "SKT 해킹"}, 2)]),
+        Reply(None, [call("submit_plan", {"cards": [{"key": "n", "kind": "news", "article_id": LIVE_ARTICLE,
+                                                     "reason": "해킹 사고 경위"}], "links": []}, 3)]),
+    ])
+    payload = {**PAYLOAD, "prompt": "SKT 해킹 사태 관련 뉴스를 찾아 연결해줘"}
+    out = make_card_plan_pipeline(FakeInterpretLLM(), llm, FakeRetrieval(), ACCOUNTS, live_news=True)(CTX, payload)
+    assert "search_news_live" in llm.seen[0][1]
+    assert out["cards"] == [{"key": "p1", "kind": "news", "articleId": LIVE_ARTICLE, "publishedDate": "2025-04-22",
+                             "source": "live", "company": "SKT", "item": LIVE_ITEM, "reason": "해킹 사고 경위"}]
+    assert out["meta"]["warnings"] == []
+    # 꺼 두면 도구를 주지 않는다
+    off = ScriptedLLM([])
+    make_card_plan_pipeline(FakeInterpretLLM(), off, FakeRetrieval(), ACCOUNTS)(CTX, payload)
+    assert "search_news_live" not in off.seen[0][1]

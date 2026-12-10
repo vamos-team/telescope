@@ -32,6 +32,8 @@ spec:
               valueFrom: { configMapKeyRef: { name: s3-config, key: S3_BUCKET } }
             - name: INTERNAL_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
+            # 네이버 뉴스 실시간 검색 도구(search_news_live, #756)가 부르는 ingestion-worker 내부 경로. research와 같은 값이고 키는 위 INTERNAL_API_KEY
+            - { name: INGEST_SERVICE_BASE_URL, value: "http://ingestion-worker:8000" }
           envFrom:
             - configMapRef: { name: s3-config }
           resources:

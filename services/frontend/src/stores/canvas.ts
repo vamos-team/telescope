@@ -1,6 +1,8 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
 import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
+import type { StampKind } from "./stamps";
+import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { resetChartSpecs } from "../local/chartSpec";
@@ -12,6 +14,7 @@ import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
+import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
 import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
 import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
@@ -26,6 +29,9 @@ import { isAiCardKind, isSummaryEvidenceLink } from "../components/summaryCard";
 let outbox: Outbox | null = null;
 let tracker: SeqTracker | null = null;
 let connection: RealtimeConnection | null = null;
+const sharesAskedFor = new Set<number>();
+/** 도장에 닿는 이벤트(#245). 생성 컨텍스트 번호(rev) · 활동 로그에서 뺀다. 되돌리기 기록에는 원래 들어가지 않는다(add_stamp는 ADD_TYPES 밖, 이동은 출발점 없음) */
+const stampTouched = new WeakSet<CanvasEvent>();
 const serverDocIds = new Set<string>();
 let serverReload = 0;
 // 진행 중인 서버 분석 목록 읽기. 새로 읽거나 캔버스를 닫으면 취소해 결과를 버릴 요청이 쌓이지 않게 한다(#220)
@@ -92,21 +98,45 @@ export function undoShortcut(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" |
 /** 서버 응답·메시지의 사람을 화면 이름으로. backend가 이름을 채운다(#149). 사용자가 없으면(삭제 등) ID로 보인다. */
 const nameOfUser = (u: UserRef | null | undefined) => (u == null ? "다른 사용자" : u.name ?? `사용자 ${u.id}`);
 /**
- * 협업자 색(커서 · 접속자 아바타 · 따라가기 테두리와 이름표). 흰 글자를 얹으므로 모두 흰색 대비 4.5:1 이상이고,
- * 서로 잘 구분되도록 차가운 색 · 따뜻한 색을 번갈아 둔다. 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID는 색이 다르다(#637)
+ * 사람 색 = 도장 색 = 캐릭터(#737). 사람마다 stella 캐릭터 하나와 그 캐릭터의 고유 색이 정해지고,
+ * 도장 10종을 모두 내 캐릭터 · 내 색으로 쓴다(#245, 내 도장만 고름). 캔버스에 남은 도장만 보고도 누가 남겼는지 알 수 있다.
+ * - `character`: 도장 그림의 캐릭터. `STAMP_KINDS`: 도장 종류(원본 파일 이름의 종류). 도장 이미지는 캐릭터 색으로 칠해 둔다.
+ * - `on`: 이 색 바탕에 얹는 글자색(커서 이름표 · 따라가기 칩 · 아바타). `text`: 흰 바탕에 이 색으로 쓰는 글자색(따라가기 중지 버튼).
+ *   대비 4.5:1 이상이 기본이다. 주황은 밝은 원본 도장 색 + 흰 글자를 쓰기로 해 색 위 글자만 3.1:1(예외)이고, 흰 바탕 글자는 진한 주황을 쓴다.
+ * 사용자 ID 순서대로 돌려 쓰므로 이웃한 ID가 다른 색이 되도록 파랑 · 하늘, 주황 · 분홍을 떼어 둔다.
  */
-export const COLLABORATOR_COLORS = [
-  "#2F6FEB",  // 파랑
-  "#D6336C",  // 장미
-  "#0B7D72",  // 청록
-  "#C2410C",  // 주황
-  "#6E56CF",  // 보라
-  "#8A6A00",  // 황금
-  "#0B7FA3",  // 하늘
-  "#2A7F3B",  // 초록
+export const STAMP_COLORS = [
+  { key: "blue", name: "파랑", color: "#1D5ED0", character: "penguin", characterName: "펭귄", on: "#FFFFFF", text: "#1D5ED0" },
+  { key: "orange", name: "주황", color: "#F06818", character: "carrot", characterName: "당근", on: "#FFFFFF", text: "#C3500D" },
+  { key: "purple", name: "보라", color: "#6A4ED2", character: "fox", characterName: "여우", on: "#FFFFFF", text: "#6A4ED2" },
+  { key: "pink", name: "분홍", color: "#E01D63", character: "rabbit", characterName: "토끼", on: "#FFFFFF", text: "#E01D63" },
+  { key: "sky", name: "하늘", color: "#0B7FA3", character: "elephant", characterName: "코끼리", on: "#FFFFFF", text: "#0B7FA3" },
+  { key: "green", name: "초록", color: "#18854C", character: "tiger", characterName: "호랑이", on: "#FFFFFF", text: "#18854C" },
 ] as const;
-export const collaboratorColor = (id: number) =>
-  COLLABORATOR_COLORS[((Math.trunc(id) % COLLABORATOR_COLORS.length) + COLLABORATOR_COLORS.length) % COLLABORATOR_COLORS.length];
+export type StampColor = (typeof STAMP_COLORS)[number];
+export { STAMP_KINDS, STAMP_NAMES, isStampKind, type StampKind } from "./stamps";
+export const COLLABORATOR_COLORS = STAMP_COLORS.map((c) => c.color);
+/** 사용자의 묶음(사람 색 = 도장 색 · 캐릭터). 도장은 `STAMP_KINDS` 10종을 모두 이 캐릭터 · 색으로 쓴다. 음수 · 소수 ID도 안전하게 돌린다 */
+export const collaboratorTone = (id: number): StampColor =>
+  STAMP_COLORS[((Math.trunc(id) % STAMP_COLORS.length) + STAMP_COLORS.length) % STAMP_COLORS.length]!;
+export const collaboratorColor = (id: number) => collaboratorTone(id).color;
+/**
+ * 캔버스 안에서 겹치지 않는 사람 색(#737 리뷰). 캔버스 멤버 순서(소유자 → 초대한 순)대로 6색을 나눠 주므로
+ * 멤버 6명까지는 두 사람이 같은 색 · 캐릭터가 되지 않는다. 7번째부터는 다시 처음 색부터 돈다.
+ * 명단에 없는 사람(명단을 아직 못 읽음 등)은 사용자 ID로 정한다. 멤버가 빠지면 그 뒤 사람들의 색이 한 칸씩 당겨진다.
+ */
+export function toneIn(order: readonly number[], id: number): StampColor {
+  const i = order.indexOf(id);
+  return i < 0 ? collaboratorTone(id) : STAMP_COLORS[i % STAMP_COLORS.length]!;
+}
+/** 캔버스 멤버 순서: 소유자 → 초대한 순(서버 공유 명단은 초대 순으로 온다). 중복은 앞의 것만 둔다 */
+export const memberOrderOf = (ownerId: number | undefined, invited: readonly number[]): number[] =>
+  [...new Set([...(ownerId == null ? [] : [ownerId]), ...invited])];
+/** 사람 색을 쓰는 화면의 CSS 변수: `--c` 사람 색, `--c-on` 그 위 글자색, `--c-text` 흰 바탕 위 글자색. 팔레트 밖 색이면 흰 글자로 둔다 */
+export function toneStyle(color: string): Record<string, string> {
+  const t = STAMP_COLORS.find((c) => c.color === color);
+  return { "--c": color, "--c-on": t?.on ?? "#FFFFFF", "--c-text": t?.text ?? color };
+}
 /** 시각을 활동 로그 표시(시:분)로. */
 const hhmm = (d: Date) => d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
@@ -130,6 +160,11 @@ export interface SummaryCard { id: string; kind: "summary"; summaryRunId: number
 export interface AnalystViewCard { id: string; kind: "analyst_view"; analystViewRunId: number | string; text: string; x: number; y: number; memo?: string }
 // 카드 메모를 단 사람(이름 · id). 서버는 카드 메모 작성자를 주지 않아 서버에서 연 카드에는 없다
 // createdSource · cardPlanRunId: 카드를 만든 경로(#569). stella가 만든 카드는 카드 밖 오른쪽 위에 스텔라 그림으로 표시(AiMark). 실행 번호는 남기기만 함
+/**
+ * 도장(#245). 카드가 아니라 반응 표시라 카드 목록(`cards`)과 따로 둔다: 선 · 카드 메모 · 고르기 · 분석 입력에 들어가지 않는다.
+ * 서버에는 카드 종류 `stamp`로 저장된다(#763). 색 · 캐릭터는 찍은 사람(`authorId`)의 사람 색으로 그린다(#737 `toneOf`).
+ */
+export interface Stamp { id: string; stamp: StampKind; x: number; y: number; author: string; authorId?: number }
 export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard | SummaryCard | AnalystViewCard) & { memoBy?: string; memoById?: number } & CardOrigin;
 // 선: 관계 태그 없음(에이전트가 판단). memo = 선 메모. rel은 예전 저장본 호환용
 export interface Link { id: string; source: string; target: string; rel?: string; memo?: string; memoBy?: string; memoById?: number }  // memoBy · memoById: 선 메모를 단 사람
@@ -359,7 +394,7 @@ export function roleOf(m: CanvasMeta, u: { id: number } | null): Role | null {
   return s.share[String(u.id)] ?? null;
 }
 // uploads: 이 캔버스 카드가 쓰는 업로드 문서(파서 요약본). 새로고침 뒤 같은 ID로 다시 등록해 카드가 사라지지 않게 함
-interface Saved { meta: CanvasMeta; cards: Card[]; links: Link[]; seq: number; activity: { author: string; text: string; time: string }[]; log: CanvasEvent[]; uploads?: Doc[] }
+interface Saved { meta: CanvasMeta; cards: Card[]; links: Link[]; stamps?: Stamp[]; seq: number; activity: { author: string; text: string; time: string }[]; log: CanvasEvent[]; uploads?: Doc[] }
 const KEY = "telescope-canvas:v1";
 // 분석 세션: 페이지 · 사용자별로 따로 저장하고, 결과는 고치지 않고 새로 쌓는다. 공유 결과의 조회 범위는 캔버스 권한을 따른다(docs/backend/api-spec.md 4장)
 const AKEY = "telescope-analyses:v1";
@@ -412,9 +447,10 @@ export const useCanvas = defineStore("canvas", {
     timer: 0 as number,
     unit: "eok" as "raw" | "bil" | "eok",  // 표시 단위만 바꿈 (이벤트 아님)
     overlay: { tableId: null as string | null, match: [] as number[], cardId: null as string | null },
-    docOverlay: null as { docId: string; unitId?: string } | null,  // IR·공시 문서 보고서 원본 창(#494)
+    docOverlay: null as { docId: string; unitId?: string; view?: DocView } | null,  // IR·공시 문서 보고서 원본 창(#494). view: 카드에서 보던 보기(#783)
     docHighlight: null as { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null,  // 근거 클릭 시 문서 카드 내부 강조(#494, #524)
     links: [] as Link[],
+    stamps: [] as Stamp[],  // 도장(#245). 카드와 따로 둔다
     tags: {} as Record<string, string[]>,  // 카드별 개념 태그 (자동 연결용, 서버 계산)
     author: ALL_MEMBERS[0].name,
     activity: [] as { author: string; text: string; time: string }[],
@@ -481,29 +517,41 @@ export const useCanvas = defineStore("canvas", {
     /** 사람 이름(커서 · 접속자). 실시간 메시지로 받은 이름이 없으면 ID로 보인다 */
     nameOf: (s) => (id: number) => s.people[id] ?? `사용자 ${id}`,
     /** 지금 캔버스에 접속한 협업자 목록(중복 제거, 다른 협업자 먼저 · 본인은 마지막). */
-    onlineCollaborators(s): { id: number; name: string; color: string; isMe: boolean; isFollowing: boolean }[] {
-      const me = s.user?.id;
-      const unique = [...new Set(s.present)];
+    onlineCollaborators(): { id: number; name: string; color: string; isMe: boolean; isFollowing: boolean }[] {
+      const me = this.user?.id;
+      const unique = [...new Set(this.present)];
       return unique.map((id) => ({
         id,
-        name: s.people[id] ?? (id === me && s.user?.name ? s.user.name : `사용자 ${id}`),
-        color: collaboratorColor(id),
+        name: this.people[id] ?? (id === me && this.user?.name ? this.user.name : `사용자 ${id}`),
+        color: toneIn(this.memberOrder, id).color,
         isMe: id === me,
-        isFollowing: s.followingUserId === id,
+        isFollowing: this.followingUserId === id,
       })).sort((a, b) => Number(a.isMe) - Number(b.isMe));
     },
     /** 현재 따라가고 있는 협업자 정보와 그 사람이 보고 있는 영역 · 커서. 영역을 아직 못 받았으면 null(받는 대로 맞춤) */
-    followingUser(s): { id: number; name: string; color: string; viewport: ViewportRect | null; cursor: { x: number; y: number } | null } | null {
-      if (s.followingUserId == null) return null;
-      const id = s.followingUserId;
+    followingUser(): { id: number; name: string; color: string; viewport: ViewportRect | null; cursor: { x: number; y: number } | null } | null {
+      if (this.followingUserId == null) return null;
+      const id = this.followingUserId;
       return {
         id,
-        name: s.people[id] ?? `사용자 ${id}`,
-        color: collaboratorColor(id),
-        viewport: s.viewports[String(id)] ?? null,
-        cursor: s.cursors[String(id)] ?? null,
+        name: this.people[id] ?? `사용자 ${id}`,
+        color: toneIn(this.memberOrder, id).color,
+        viewport: this.viewports[String(id)] ?? null,
+        cursor: this.cursors[String(id)] ?? null,
       };
     },
+    /** 지금 캔버스의 멤버 순서(사람 색을 나눠 주는 순서). 서버 모드는 공유 명단, 로컬 모드는 저장된 공유 정보 */
+    memberOrder(): number[] {
+      if (SYNC_MODE === "server") {
+        const sh = this.serverShares;
+        return sh ? memberOrderOf(sh.ownerId, sh.members.map((m) => m.userId)) : [];
+      }
+      const m = this.meta; if (!m) return [];
+      const { ownerId, share } = shareOf(m);
+      return memberOrderOf(ownerId, Object.keys(share).map(Number));
+    },
+    /** 사람 색 · 캐릭터(커서 · 접속자 · 따라가기 · 도장). 이 캔버스 안에서 겹치지 않게 멤버 순서로 정한다 */
+    toneOf(): (id: number) => StampColor { return (id) => toneIn(this.memberOrder, id); },
     meta(): CanvasMeta | undefined { return this.canvases.find((m) => m.id === this.canvasId); },
     pageQuarter(): string { return this.serverQuarter || quarterOf(this.meta); },
     // 서버 모드는 서버가 알려 준 권한, 로컬 모드는 저장된 공유 정보로 계산. 메타가 없으면(권한이 풀림 등) 권한 없음
@@ -572,8 +620,9 @@ export const useCanvas = defineStore("canvas", {
       else if (!recordPaused) recordUndo(e, from);
       this.queue.push({ author: this.author, ...e });  // 예시 메모처럼 작성자를 지정한 이벤트는 그대로
       outbox?.push(e);  // 서버 모드: 서버로 보낼 대기열에도 쌓음(작성자는 서버가 토큰으로 정함)
-      if (e.type !== "move_card") this.rev++;  // 이동은 생성 컨텍스트에 영향 없음
-      if (ACT[e.type]) this.activity.unshift({ author: this.author, text: ACT[e.type] + (e.card_id ? ` (${e.card_id})` : ""),
+      const stamp = stampTouched.has(e);  // 도장은 생성 컨텍스트 · 활동 로그와 무관하다(#245)
+      if (e.type !== "move_card" && !stamp) this.rev++;  // 이동은 생성 컨텍스트에 영향 없음
+      if (ACT[e.type] && !stamp) this.activity.unshift({ author: this.author, text: ACT[e.type] + (e.card_id ? ` (${e.card_id})` : ""),
         time: new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) });
       clearTimeout(this.timer);
       if (!autoFlushHold) this.timer = window.setTimeout(() => { this.flush().catch((err) => console.error(err)); }, 150); // 드래그 등 연속 조작은 묶어서 전송
@@ -642,8 +691,12 @@ export const useCanvas = defineStore("canvas", {
         this.rejectedSeq++;
         this.error = result.error.code === "K002" ? "보기 권한만 있습니다."
           : result.error.code === "K004" ? "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."
+          : result.error.code === "K005" ? "다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다."
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
-        if (dropUndo([...result.batch.local, ...result.batch.merged])) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
+        const sent = [...result.batch.local, ...result.batch.merged];
+        if (dropUndo(sent)) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
+        // 도장 · 전체 지우기는 되돌리기 기록 밖이라 따로 본다: 거절되면 화면을 서버 상태로 맞춘다(#245, 전체 지우기는 도장도 지운다)
+        else if (sent.some((e) => stampTouched.has(e) || e.type === "clear_cards")) void this.reloadFromServer();
       } else if (result.status === "retry") {
         this.error = "서버에 연결하지 못했습니다. 연결되면 다시 보냅니다.";
       } else if (result.status === "ok") {
@@ -676,7 +729,7 @@ export const useCanvas = defineStore("canvas", {
         return;
       }
       if (reload !== serverReload) return;
-      const { cards, links } = fromSnapshot(snapshot, nameOfUser);
+      const { cards, links, stamps } = fromSnapshot(snapshot, nameOfUser);
       const autoEv = readAutoEv(canvasId);
       for (const c of cards) if (c.kind === "table" && autoEv.has(c.id)) c.autoEvidence = true;
       const docIds = cards.flatMap((c) => c.kind === "doc" ? [c.docId] : []);
@@ -685,7 +738,7 @@ export const useCanvas = defineStore("canvas", {
       // 처음 열 때(reset으로 비어 있음)는 브라우저 저장분으로 채우고, 같은 캔버스를 다시 읽을 때(재접속 · 번호 누락)는 보던 세션을 둔다.
       // 서버 분석 모드는 다른 사람 분석이 브라우저 저장분에 없어, 덮어쓰면 다시 읽기 전에 사라지고 단건 조회가 실패하면 되살릴 수 없다(#220)
       const analyses = ANALYSIS_SYNC_MODE === "server" && this.analyses.length ? this.analyses : this.readAnalyses();
-      Object.assign(this, { cards, links, canvasName: snapshot.meta.name, serverRole: snapshot.meta.myRole, serverQuarter: snapshot.meta.quarter, analyses });
+      Object.assign(this, { cards, links, stamps, canvasName: snapshot.meta.name, serverRole: snapshot.meta.myRole, serverQuarter: snapshot.meta.quarter, analyses });
       this.upsertServerCanvas(snapshot.meta);  // 페이지 정보(cv.meta)가 홈을 거치지 않고 열어도 보이게
       this.syncCurrentPreview(snapshot.meta.updatedAt);
       this.loadActivities(canvasId, reload);
@@ -736,11 +789,13 @@ export const useCanvas = defineStore("canvas", {
           if (!QUARTER_FORMAT.test(String(e.to))) continue;
           this.setServerQuarter(this.canvasId, String(e.to));
         }
-        if (applyRemote(this, e, author, authorId, d.message.source)) changed = true;
+        const wasStamp = e.type === "add_stamp" || this.stamps.some((s) => s.id === e.card_id);
+        if (applyRemote(this, e, author, authorId, d.message.source)) { changed = true; noteAiEvent(e); }
+        if (wasStamp) { stampTouched.add(e); continue; }  // 도장은 활동 로그에 남기지 않는다(서버 활동 로그와 같음)
         if (ACT[e.type]) this.activity.unshift({ author, text: ACT[e.type], time: hhmm(new Date()) });
       }
       if (!changed) return;
-      if (local.some((e) => e.type !== "move_card")) this.rev++;
+      if (local.some((e) => e.type !== "move_card" && !stampTouched.has(e))) this.rev++;  // 이동 · 도장은 생성 컨텍스트에 영향 없음
       this.syncCurrentPreview();
       // 비교·태그 계산용 목업에도 같은 변경을 넣는다
       const sessionId = this.sessionId;
@@ -766,6 +821,7 @@ export const useCanvas = defineStore("canvas", {
       this.rememberPerson(m.user);
       if (m.type === "join") {
         if (!this.present.includes(m.user.id)) this.present = [...this.present, m.user.id];
+        this.ensureMemberOf([m.user.id]);
         // 새로 들어온 사람은 가만히 있는 사람의 화면을 모르므로 내 영역을 한 번 더 알린다(따라가기를 바로 시작할 수 있게)
         if (m.user.id !== this.user?.id) connection?.resendViewport();
         return;
@@ -812,6 +868,7 @@ export const useCanvas = defineStore("canvas", {
       const ids = [...new Set(users.map((u) => u.id))];
       this.present = ids;
       this.keepRemoteOf(new Set(ids));
+      this.ensureMemberOf(ids);
     },
     /** 실시간 연결이 끊겼을 때 커서 · 영역을 비우고, 따라가기 중이었다면 안전 종료한다. */
     onRealtimeDisconnected() {
@@ -824,13 +881,14 @@ export const useCanvas = defineStore("canvas", {
     /** 권한이 사라지거나 캔버스가 삭제되면 홈으로, 권한이 바뀌면 편집 도구를 맞춘다. */
     async onNotice(n: CanvasNotice) {
       if (String(n.canvasId) !== this.canvasId) return;
-      if (n.type === "role_changed") { this.serverRole = n.role ?? null; this.serverShares = null; return; }
+      if (n.type === "role_changed") { this.serverRole = n.role ?? null; this.serverShares = null; void this.loadSharesQuietly(); return; }
       await this.goHome(true);
       this.error = n.type === "deleted" ? "캔버스가 삭제되었습니다." : "이 캔버스를 볼 권한이 없습니다.";
     },
     /** 서버 모드: 캔버스의 실시간 연결을 열고 서버에서 읽는다. */
     async openServer(id: string) {
       this.closeServer();
+      clearFresh();
       this.canvasId = id;
       outbox = new Outbox(undefined, (cardId) => { const c = this.cards.find((x) => x.id === cardId); return c && { x: c.x, y: c.y }; });
       tracker = new SeqTracker();
@@ -844,7 +902,24 @@ export const useCanvas = defineStore("canvas", {
         onConnected: () => { this.reloadFromServer(); },  // 재접속하면 놓친 변경이 있을 수 있어 다시 읽음
         onDisconnected: () => { this.onRealtimeDisconnected(); },
       });
+      void this.loadSharesQuietly();
       await this.reloadFromServer();
+    },
+    /** 서버 모드: 공유 명단을 조용히 읽는다(사람 색 순서용). 실패하면 사용자 ID로 정한 색을 그대로 쓴다 */
+    async loadSharesQuietly() {
+      if (SYNC_MODE !== "server" || !this.canvasId) return;
+      const id = this.canvasId;
+      try { const s = await getShares(id); if (id === this.canvasId) this.serverShares = s; }
+      catch { /* 색만 사용자 ID 기준으로 둔다 */ }
+    },
+    /** 명단에 없는 사람이 들어오면(그 사이 새로 초대됨) 명단을 다시 읽는다. 같은 사람은 캔버스마다 한 번만 */
+    ensureMemberOf(ids: number[]) {
+      if (SYNC_MODE !== "server" || !this.serverShares) return;
+      const order = this.memberOrder;
+      const fresh = ids.filter((id) => !order.includes(id) && !sharesAskedFor.has(id));
+      if (!fresh.length) return;
+      fresh.forEach((id) => sharesAskedFor.add(id));
+      void this.loadSharesQuietly();
     },
     /** 서버 모드: 실시간 연결과 대기열을 닫는다(캔버스를 닫거나 바꿀 때). */
     closeServer() {
@@ -855,6 +930,7 @@ export const useCanvas = defineStore("canvas", {
       serverDocIds.clear();
       connection?.close();
       connection = null; outbox = null; tracker = null;
+      sharesAskedFor.clear();
       Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, viewports: {}, present: [], followingUserId: null, followNotice: "" });
       // 분석 목록 상태도 캔버스마다 새로(앞 캔버스의 검토 중 수 · 오류가 남지 않게, #220)
       Object.assign(this, { analysesPending: 0, analysesError: "", analysesLoading: false, openedCanvasId: "", analyzing: false });
@@ -997,14 +1073,14 @@ export const useCanvas = defineStore("canvas", {
       if (prev && !["owner", "edit"].includes(roleOf(prev, this.user) ?? "")) return;  // 저장된 캔버스는 편집 권한이 있을 때만. 처음 저장(새 캔버스)은 통과
       all[this.canvasId] = { meta: { id: this.canvasId, name: this.canvasName, dept: prev?.dept ?? this.user.dept, owner: prev?.owner ?? this.author,
         updated: now(), updatedBy: this.author, count: this.cards.length, quarter: prev?.quarter, ...(prev ? shareOf(prev) : { ownerId: this.user.id, share: {} }) },
-        cards: JSON.parse(JSON.stringify(this.cards)), links: this.links, seq: this.seq, activity: this.activity.slice(0, 200), log: this.log,
+        cards: JSON.parse(JSON.stringify(this.cards)), links: this.links, stamps: this.stamps, seq: this.seq, activity: this.activity.slice(0, 200), log: this.log,
         uploads: SYNC_MODE === "local" ? this.cards.flatMap((c) => { const d = c.kind === "doc" ? api.docs.get(c.docId) : undefined; return d?.uploaded ? [d] : []; }) : undefined };
       writeAll(all); this.saved++;
     },
     reset() {
       clearTimeout(this.timer); this.queue = []; this.error = "";
       this.closeServer();
-      Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null, followingUserId: null, followNotice: "" });
+      Object.assign(this, { sessionId: crypto.randomUUID(), cards: [], links: [], stamps: [], tags: {}, activity: [], log: [], seq: 0, lastChangedLayer: null, focus: null, active: null, selected: [], analyses: [], myNewMemo: null, followingUserId: null, followNotice: "" });
       this.overlay = { tableId: null, match: [], cardId: null };
       this.docOverlay = null;
       this.docHighlight = null;
@@ -1047,7 +1123,7 @@ export const useCanvas = defineStore("canvas", {
       this.canvasId = id; this.canvasName = x.meta.name;
       for (const d of x.uploads ?? []) if (!api.docs.has(d.id)) api.registerDoc(d);  // 업로드 문서를 같은 ID로 다시 등록 (카드보다 먼저)
       migrate(x);
-      Object.assign(this, { cards: x.cards, links: x.links, seq: x.seq, activity: x.activity, log: x.log, analyses: this.readAnalyses() });
+      Object.assign(this, { cards: x.cards, links: x.links, stamps: x.stamps ?? [], seq: x.seq, activity: x.activity, log: x.log, analyses: this.readAnalyses() });
       try {
         if (x.log.length) await api.postEvents(this.sessionId, x.log);  // 새 세션에 이벤트 재생 → 서버 상태 복원
         // 예전 시각화 카드(화면 전용, 서버 이벤트 없음)는 원본 비교 카드의 표로 서버에 등록
@@ -1252,8 +1328,8 @@ export const useCanvas = defineStore("canvas", {
     openSource(tableId: string | null, match: number[] = [], cardId: string | null = null) {
       this.overlay = { tableId, match, cardId };
     },
-    openDocReport(docId: string | null, unitId?: string) {
-      this.docOverlay = docId ? { docId, unitId } : null;
+    openDocReport(docId: string | null, unitId?: string, view?: DocView) {
+      this.docOverlay = docId ? { docId, unitId, view } : null;
     },
     setDocHighlight(h: { cardId: string; figureIdx?: number; unitId?: string; ready?: boolean; token?: number } | null) {
       this.docHighlight = h;
@@ -1272,8 +1348,8 @@ export const useCanvas = defineStore("canvas", {
     },
     // 전체 지우기: 카드와 연결을 모두 지운다. 남의 메모도 지우는 유일한 길이라 서버에도 한 이벤트(clear_cards)로 보낸다
     clear() {
-      if (this.blocked() || !this.cards.length) return;
-      this.cards = []; this.links = []; this.selected = [];
+      if (this.blocked() || (!this.cards.length && !this.stamps.length)) return;
+      this.cards = []; this.links = []; this.stamps = []; this.selected = [];
       writeAutoEv(this.canvasId, []);
       this.emit({ type: "clear_cards" });
     },
@@ -1343,6 +1419,7 @@ export const useCanvas = defineStore("canvas", {
       const id = this.newId();
       this.cards.push({ id, kind: "summary", summaryRunId, text, ...pos });
       this.emit({ type: "add_summary", card_id: id, summaryRunId, text });
+      markFresh(id);
       for (const s of sources) if (this.cards.some((c) => c.id === s)) this.addLink(s, id);
       return id;
     },
@@ -1352,6 +1429,7 @@ export const useCanvas = defineStore("canvas", {
       if (c?.kind !== "summary" || this.blocked()) return;
       c.summaryRunId = summaryRunId; c.text = text;
       this.emit({ type: "update_summary", card_id: id, summaryRunId, text });
+      markFresh(id);
     },
     /**
      * 애널리스트 의견 카드를 놓고 근거 카드와 선으로 잇는다(#658). add_analyst_view와 add_link가 같은 묶음으로 간다(되돌리기도 한 번).
@@ -1363,6 +1441,7 @@ export const useCanvas = defineStore("canvas", {
       const id = this.newId();
       this.cards.push({ id, kind: "analyst_view", analystViewRunId, text, ...pos });
       this.emit({ type: "add_analyst_view", card_id: id, analystViewRunId, text });
+      markFresh(id);
       for (const s of sources) if (this.cards.some((c) => c.id === s)) this.addLink(s, id);
       return id;
     },
@@ -1372,6 +1451,7 @@ export const useCanvas = defineStore("canvas", {
       if (c?.kind !== "analyst_view" || this.blocked()) return;
       c.analystViewRunId = analystViewRunId; c.text = text;
       this.emit({ type: "update_analyst_view", card_id: id, analystViewRunId, text });
+      markFresh(id);
     },
     // 카드 오른쪽 위 + : 그 카드 오른쪽에 빈 메모 카드를 만들고 선으로 잇는다
     addMemoFor(cardId: string, width = 420) {
@@ -1440,6 +1520,31 @@ export const useCanvas = defineStore("canvas", {
         return nid;
       } finally { recordPaused = false; }
     },
+    /** 내가 찍은 도장인지(옮기기 · 지우기는 찍은 사람만, 소유자도 예외 없음 — 서버 K005). 작성자를 모르면 남의 것으로 본다 */
+    ownsStamp(s: Stamp): boolean { return s.authorId != null ? s.authorId === this.user?.id : s.author === this.author; },
+    /** 도장을 찍는다(#245). 되돌리기 기록에는 넣지 않는다. 찍은 도장 id, 못 찍으면 "" */
+    addStamp(stamp: StampKind, pos: { x: number; y: number }): string {
+      if (this.blocked()) return "";
+      const id = this.newId();
+      this.stamps.push({ id, stamp, x: pos.x, y: pos.y, author: this.author, authorId: this.user?.id });
+      this.emitStamp({ type: "add_stamp", card_id: id, stamp, x: pos.x, y: pos.y });
+      return id;
+    },
+    /** 내 도장을 옮긴다. 남의 도장이면 아무것도 하지 않는다 */
+    moveStamp(id: string, x: number, y: number) {
+      const s = this.stamps.find((v) => v.id === id);
+      if (this.blocked() || !s || !this.ownsStamp(s) || (s.x === x && s.y === y)) return;
+      s.x = x; s.y = y;
+      this.emitStamp({ type: "move_card", card_id: id, x, y });
+    },
+    /** 내 도장을 지운다. 남의 도장이면 아무것도 하지 않는다 */
+    removeStamp(id: string) {
+      const s = this.stamps.find((v) => v.id === id);
+      if (this.blocked() || !s || !this.ownsStamp(s)) return;
+      this.stamps = this.stamps.filter((v) => v.id !== id);
+      this.emitStamp({ type: "remove_card", card_id: id });
+    },
+    emitStamp(e: CanvasEvent) { stampTouched.add(e); this.emit(e); },
     removeLink(id: string) {
       if (this.blocked()) return;
       const l = this.links.find((x) => x.id === id);

@@ -25,6 +25,7 @@ from prediction.model_client import ModelServerClient
 from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, resolve_target, run_prediction
 from prediction.retrieval import RetrievalClient
 from prediction.sources import make_doc_source, make_fin_source
+from report.register import register as register_report
 from summary.register import register as register_summary
 
 log = logging.getLogger(__name__)
@@ -79,3 +80,4 @@ def register(registry: PipelineRegistry) -> None:
     register_summary(registry)  # 요약 에이전트(#627·#660). job-shell에 SUMMARY가 있을 때만 붙는다
     register_analyst(registry, model_client, builders={"ANALYST_VIEW": partial(build_analyst_input, client=client),
                                                        "ANALYST_INSIGHT": partial(build_company_input, client=client)})
+    register_report(registry, client, model_client)  # 보고서 에이전트(#831). job-shell에 REPORT가 있을 때만 붙는다

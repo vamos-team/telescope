@@ -21,4 +21,5 @@
 @import "./styles/domains/dashboard.css";
 @import "./styles/domains/analysis.css";
 @import "./styles/domains/report.css";
+@import "./styles/domains/agentReport.css";
 @import "./styles/domains/workspace.css";

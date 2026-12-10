@@ -1,4 +1,4 @@
-// AI 요약 로컬(데모) 고정 예시(#628). 결과 계약(#627 · #660 v2: 지시 · 주장 없음)과 같은 모양으로 돌려준다.
+// AI 요약 로컬(데모) 고정 예시(#628). 결과 계약(#627 · #660, v3: AI 해석 포함 #713)과 같은 모양으로 돌려준다.
 // 고른 카드의 내용을 읽지 않는다. 문장은 고정이고 근거 링크만 고른 카드로 채운다.
 import { evidenceOf, evidenceScope, isAiCardKind, type SummaryChart, type SummaryCite, type SummaryRun } from "../components/summaryCard";
 import { isSpecKind, type ChartSpec, type ChartSpecSeries } from "./chartSpec";
@@ -79,11 +79,15 @@ export function buildLocalSummary(cards: Card[], asOfDate: string | null, titleO
     evidenceLinks: links.filter((l) => scope.includes(l.source) && scope.includes(l.target)).map((l) => ({ source: l.source, target: l.target, memo: l.memo })),
     title: `근거 카드 ${evidence.length}장 요약 예시`,
     charts,
+    // 서버와 같은 모양(#775): 문단은 빈 줄, 사실은 한 줄씩이고 근거 ID로 끝난다. 글머리표 · 머리는 화면이 붙인다
     body: [
       `고른 근거 카드 **${evidence.length}장**의 내용을 요약한 예시다.`,
-      "### 근거별 내용",
-      ...cites.map((c) => `- ${c.label ?? "고른 카드"}의 내용을 옮기는 자리다 ${c.cite}.`),
-    ].join("\n\n").replace(/\n\n- /g, "\n- ").replace("\n- ", "\n\n- "),
+      cites.map((c) => `${c.label ?? "고른 카드"}의 내용을 옮기는 자리다 ${c.cite}.`).join("\n"),
+    ].join("\n\n"),
+    insights: cites.length ? [
+      { key: "in1", text: `고른 카드를 이어 본 해석이 놓이는 예시 문장이다 ${cites.slice(0, 2).map((c) => c.cite).join(" ")}.`, cites: cites.slice(0, 2).map((c) => c.cite) },
+      { key: "in2", text: `예산 검토에서 함께 볼 점을 적는 예시 문장이다 ${cites[cites.length - 1].cite}.`, cites: [cites[cites.length - 1].cite] },
+    ] : [],
     gaps: ["로컬 데모의 고정 예시 결과다. 고른 카드의 실제 내용을 읽어 쓴 글이 아니다."],
     cites, warnings: [], skippedCardIds: cards.filter((c) => isAiCardKind(c.kind)).map((c) => c.id),
   };

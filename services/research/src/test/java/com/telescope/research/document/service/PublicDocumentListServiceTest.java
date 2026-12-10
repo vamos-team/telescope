@@ -25,7 +25,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import com.telescope.research.datasync.service.DataSyncProperties;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -54,7 +56,8 @@ class PublicDocumentListServiceTest {
     void setUp() {
         DataSyncService dataSync = Mockito.mock(DataSyncService.class);
         Mockito.when(dataSync.activeVersion()).thenAnswer(call -> dataVersionRepository.findByActiveTrue());
-        service = new PublicDocumentListService(dataSync, versionRepository, summaryRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
+        DataSyncProperties props = new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00243988", "SKB", "00190321", "KT", "00231363", "LGU+"), Map.of("SKT", List.of("sk텔레콤"), "KT", List.of("케이티"), "LGU+", List.of("lgu", "lg유플러스", "유플러스"), "SKB", List.of("sk브로드밴드")));
+        service = new PublicDocumentListService(dataSync, props, versionRepository, summaryRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
         jdbc.update("update app.data_version set is_active = false");
         jobId = job();
         active = dataVersion();
@@ -75,14 +78,16 @@ class PublicDocumentListServiceTest {
     }
 
     @Test
-    void 요약이_있는_문서는_가장_최근_요약을_함께_돌려준다() {
+    void 요약이_있는_문서는_가장_최근_요약과_그_버전을_함께_돌려준다() {
         for (String version : List.of("s1", "s2")) {
             registrar.register(jobId, List.of(new PublicDocument("dart:skt-q3", "dart:skt-q3@f1", "SKT", "DART",
                     "분기보고서 (2026.09)", LocalDate.parse("2026-11-16"), null, null, "요약 " + version, version)));
         }
 
         assertThat(service.list(List.of("dart"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summary()).containsExactly("요약 s2");
+        assertThat(service.list(List.of("dart"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summaryVersion()).containsExactly("s2");
         assertThat(service.list(List.of("ir"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summary()).containsOnlyNulls();
+        assertThat(service.list(List.of("ir"), null, null)).extracting(i -> ((DocumentResponse) i.doc()).summaryVersion()).containsOnlyNulls();
     }
 
     @Test

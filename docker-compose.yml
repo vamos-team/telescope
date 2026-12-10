@@ -104,6 +104,10 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
       # 문서 검색 Chroma 주소(로컬은 비워도 /health는 뜬다)
       CHROMA_URL: ${CHROMA_URL:-}
+      # 네이버 뉴스 실시간 검색 도구(search_news_live, #756)가 부르는 ingestion-worker 주소. research와 같은 기본값이다.
+      # compose에는 상시 뜨는 ingestion-worker 서버가 없어 기본값(agent)으로는 501 → NEWS_LIVE_UNAVAILABLE이다.
+      # 확인하려면 네이버 키가 있는 ingestion-worker 서버를 띄우고 이 값을 그 주소로 바꾼다
+      INGEST_SERVICE_BASE_URL: ${INGEST_SERVICE_BASE_URL:-http://agent:8000}
     profiles: ["msa"]
 
   # ai 에이전트(job-shell + services/agent). 배포(infra/k8s/agent.yaml)와 같은 실제 모드·같은 등록 함수로 뜬다:

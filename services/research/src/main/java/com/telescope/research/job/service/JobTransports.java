@@ -30,6 +30,9 @@ public class JobTransports {
             JobType.ANALYSIS, Topics.of("job", "analysis-requested"),
             JobType.PREDICTION, Topics.of("job", "prediction-requested")));
 
+    /** 독 메시지로 끝낸 작업을 job-shell이 실행하지 않도록 알리는 취소 토픽(#805, job-queue.md Q7). 작업 종류와 무관하게 하나다. */
+    public static final String CANCEL_TOPIC = Topics.of("job", "cancelled");
+
     private final JobTransportProperties properties;
 
     /**

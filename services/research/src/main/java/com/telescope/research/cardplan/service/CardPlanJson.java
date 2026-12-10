@@ -29,6 +29,12 @@ final class CardPlanJson {
         return MAPPER.valueToTree(value);
     }
 
+    /** JSON 객체를 고치지 않고 일반 맵으로 바꾼다(네이버 원본 {@code item}을 고르기에 그대로 넘길 때, #759). */
+    @SuppressWarnings("unchecked")
+    static java.util.Map<String, Object> plainMap(JsonNode node) {
+        return MAPPER.convertValue(node, java.util.Map.class);
+    }
+
     /** JSON 노드를 Map·List 같은 평범한 값으로 바꾼다(응답에 그대로 싣기 위해). */
     static Object plain(JsonNode node) {
         return node == null || node.isNull() || node.isMissingNode() ? null : MAPPER.convertValue(node, Object.class);

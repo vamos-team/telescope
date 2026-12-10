@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -61,6 +62,10 @@ public class CanvasEventService {
      * (전체 글은 research 실행에 있다).
      */
     static final int SUMMARY_TEXT_MAX = 500;
+
+    /** 도장 종류(#763). 화면(#245, #737 {@code STAMP_KINDS})과 같은 10종이다. */
+    static final Set<String> STAMP_KINDS = Set.of(
+            "best", "like", "meh", "important", "review", "attention", "checked", "fix", "idea", "thanks");
 
     /**
      * 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동, AI 요약 카드 {@code add_summary}·{@code update_summary}, 애널리스트 Agent
@@ -164,6 +169,7 @@ public class CanvasEventService {
             case "add_dash" -> addCard(b, f, CardKind.DASH, props("panel", f.string("panel")));
             case "create_compare" -> addCompare(b, f);
             case "add_memo" -> addMemo(b, f);
+            case "add_stamp" -> addStamp(b, f);
             case "add_summary" -> addCard(b, f, CardKind.SUMMARY, summaryProps(f, raw));
             case "update_summary" -> updateAiCard(b, f, CardKind.SUMMARY, () -> summaryProps(f, raw), "AI 요약 카드가 아닙니다");
             case "add_analyst_view" -> addCard(b, f, CardKind.ANALYST_VIEW, analystViewProps(f, raw));
@@ -242,6 +248,18 @@ public class CanvasEventService {
         CanvasCard card = card(b, id).orElseThrow();
         b.textVersion(id, card.changeText(text));
         return true;
+    }
+
+    /**
+     * 도장을 찍는다(#763). 도장 종류가 10종 밖이면 거절한다. 찍은 사람은 요청한 사용자다. 컨텍스트 층에 영향이 없다
+     * (반응 표시라 분석 입력이 아니다).
+     */
+    private boolean addStamp(Batch b, EventFields f) {
+        String stamp = f.string("stamp");
+        if (!STAMP_KINDS.contains(stamp)) {
+            throw f.invalid("stamp", "알 수 없는 도장입니다: " + stamp);
+        }
+        return addCard(b, f, CardKind.STAMP, props("stamp", stamp));
     }
 
     /**
@@ -404,6 +422,9 @@ public class CanvasEventService {
         if (card.getKind() == CardKind.MEMO) {
             throw f.invalid("cardId", "메모 카드에는 카드 메모를 붙이지 않습니다");
         }
+        if (card.getKind() == CardKind.STAMP) {
+            throw f.invalid("cardId", "도장에는 카드 메모를 붙이지 않습니다");
+        }
         if (card.getMemo() != null) {
             requireMemoAuthor(b, card.getMemoBy());
         }
@@ -450,6 +471,13 @@ public class CanvasEventService {
     private static void requireMemoAuthor(Batch b, Long author) {
         if (!b.userId.equals(author)) {
             throw new BusinessException(ErrorCode.CANVAS_MEMO_NOT_MINE);
+        }
+    }
+
+    /** 도장은 찍은 사람만 옮기고 지운다(소유자도 예외 없음, #763). 다르면 묶음 전체를 403 K005로 거절한다. */
+    private static void requireStampAuthor(Batch b, CanvasCard stamp) {
+        if (!b.userId.equals(stamp.getCreatedBy())) {
+            throw new BusinessException(ErrorCode.CANVAS_STAMP_NOT_MINE);
         }
     }
 
@@ -502,8 +530,13 @@ public class CanvasEventService {
         if (cardRepository.existsById(id) || linkRepository.existsById(id)) {
             throw f.invalid("linkId", "이미 있는 ID입니다");
         }
-        if (card(b, source).isEmpty() || card(b, target).isEmpty()) {
+        Optional<CanvasCard> from = card(b, source);
+        Optional<CanvasCard> to = card(b, target);
+        if (from.isEmpty() || to.isEmpty()) {
             return false;  // 양 끝 중 하나가 이미 지워졌다
+        }
+        if (from.get().getKind() == CardKind.STAMP || to.get().getKind() == CardKind.STAMP) {
+            throw f.invalid(from.get().getKind() == CardKind.STAMP ? "source" : "target", "도장은 선으로 잇지 않습니다");
         }
         // 관계 종류(rel)는 저장하지 않는다. 예전 화면이 보내도 무시한다(#123)
         linkRepository.save(CanvasLink.create(id, b.canvasId(), source, target, b.userId));
@@ -529,6 +562,7 @@ public class CanvasEventService {
      * 카드를 지우고, 그 카드에 닿는 연결과 비교·시각화 카드의 원본 목록에서도 뺀다.
      * 비교 카드를 지워도 그 비교로 만든 시각화 카드는 남는다(시각화는 원본 표를 직접 가리킨다).
      * 남이 만든 메모 카드, 남이 단 카드 메모나 닿는 선 메모가 있는 카드는 지우지 못한다(같이 사라지므로 403).
+     * 도장은 찍은 사람만 지우고(403 K005), 컨텍스트 층에 영향이 없으며 활동 로그에 남지 않는다(#763, #773).
      */
     private boolean removeCard(Batch b, EventFields f) {
         UUID id = f.uuid("cardId");
@@ -537,6 +571,10 @@ public class CanvasEventService {
             return false;
         }
         CanvasCard card = found.get();
+        if (card.getKind() == CardKind.STAMP) {
+            requireStampAuthor(b, card);
+            b.stampEvent();
+        }
         if (card.getKind() == CardKind.MEMO) {
             requireMemoAuthor(b, card.getCreatedBy());
         }
@@ -575,10 +613,18 @@ public class CanvasEventService {
         return true;
     }
 
+    /** 카드를 옮긴다. 도장은 찍은 사람만 옮긴다(403 K005, #763). */
     private boolean moveCard(Batch b, EventFields f) {
         Optional<CanvasCard> found = card(b, f.uuid("cardId"));
-        found.ifPresent(c -> c.moveTo(f.number("x"), f.number("y")));
-        return found.isPresent();
+        if (found.isEmpty()) {
+            return false;
+        }
+        CanvasCard card = found.get();
+        if (card.getKind() == CardKind.STAMP) {
+            requireStampAuthor(b, card);
+        }
+        card.moveTo(f.number("x"), f.number("y"));
+        return true;
     }
 
     // ---- 공통 ----
@@ -605,6 +651,11 @@ public class CanvasEventService {
         private final String source;
         private Long firstSeq;
         private int firstLayerIndex = Integer.MAX_VALUE;
+        /**
+         * 다음에 기록할 이벤트가 도장 조작이다(도장 지우기 {@code remove_card}, #763). 종류와 달리 컨텍스트 층을 바꾸지 않고,
+         * 저장하는 payload에 {@code "stamp": true}를 붙여 활동 로그에서 뺀다(#773). 실시간 메시지에는 붙이지 않는다.
+         */
+        private boolean nextStamp;
         private final List<Map<String, Object>> stored = new ArrayList<>();
         private final Map<String, TextVersions> versions = new LinkedHashMap<>();
 
@@ -625,12 +676,27 @@ public class CanvasEventService {
             if (firstSeq == null) {
                 firstSeq = seq;
             }
-            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(raw), source));
+            // 도장 표시는 서버가 붙인 것만 믿는다. 보낸 쪽이 실은 표시는 지워 다른 조작을 활동 로그에서 숨기지 못하게 한다(#773).
+            // add_stamp의 stamp는 도장 종류(10종 확인을 거친 값)라 그대로 둔다
+            Map<String, Object> saved = raw;
+            if (nextStamp) {
+                saved = new LinkedHashMap<>(raw);
+                saved.put(CanvasEvent.STAMP_MARK, true);
+            } else if (!"add_stamp".equals(type) && raw.containsKey(CanvasEvent.STAMP_MARK)) {
+                saved = new LinkedHashMap<>(raw);
+                saved.remove(CanvasEvent.STAMP_MARK);
+            }
+            eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(saved), source));
             stored.add(raw);
-            String layer = LAYER_OF.get(type);
+            String layer = nextStamp ? null : LAYER_OF.get(type);
+            nextStamp = false;
             if (layer != null) {
                 firstLayerIndex = Math.min(firstLayerIndex, LAYER_ORDER.indexOf(layer));
             }
+        }
+
+        private void stampEvent() {
+            nextStamp = true;
         }
 
         private void textVersion(UUID id, int version) {

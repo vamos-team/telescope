@@ -1,7 +1,7 @@
 // #628 · #658 stella(AI) 입력창: 고른 카드에 맞춘 추천, 말풍선의 말, 선택 창 · 하단 바 · 입력창 동작
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ANALYST_NOTE_KEY, PLAN_EXAMPLE, STELLA_GREETING, SUMMARY_NOTE_KEY, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
+import { ANALYST_NOTE_KEY, CHAT_REST_MS, CHAT_SHOW_MS, PLAN_EXAMPLE, STELLA_CHATTER, STELLA_DONE_CHAT, STELLA_GREETING, SUMMARY_NOTE_KEY, aiNoteSeen, caretToEnd, markAiNoteSeen, recommendPrompt, stellaSay } from "../stellaPrompt";
 import { EXTERNAL_AI_ANALYST_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE } from "../../sync/config";
 import appSource from "../../App.vue?raw";
 import barSource from "../CanvasPromptBar.vue?raw";
@@ -12,7 +12,7 @@ const base = { busy: false, jobStatus: null, elapsedSec: 0, quarter: "2026년 1�
 
 describe("고른 카드에 맞춘 추천", () => {
   it("stella는 카드 구성만 권하고 인사말을 한다(요약 · 애널리스트 Agent는 하단 중앙바, #658)", () => {
-    expect(recommendPrompt()).toEqual({ text: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" });
+    expect(recommendPrompt()).toEqual({ hint: PLAN_EXAMPLE, say: STELLA_GREETING, runAs: "Enter를 누르면 카드 구성으로 실행해요" });
     expect(STELLA_GREETING).toBe("무엇을 도와드릴까요?");
   });
 });
@@ -33,13 +33,15 @@ describe("말풍선의 말", () => {
     expect(stellaSay({ ...base, feedback: { kind: "error", text: "저장 실패" }, retryLabel: "다시 저장" }).retry).toBe("다시 저장");
     expect(stellaSay({ ...base, feedback: { kind: "empty", text: "자료를 찾지 못했습니다." } })).toEqual({ tone: "warn", text: "자료를 찾지 못했습니다.", retry: undefined });
     expect(stellaSay({ ...base, result })).toEqual({ tone: "info", text: "카드 3장을 자동 배치했습니다.", lines: result.reasons });
+    // 기준일 등 보조 줄은 제목과 따로 넘긴다
+    expect(stellaSay({ ...base, result: { ...result, meta: "기준 2026-05-15" } }).meta).toBe("기준 2026-05-15");
     expect(stellaSay({ ...base, busy: true, jobStatus: "QUEUED", feedback: { kind: "error", text: "x" }, result }).tone).toBe("busy");
   });
 });
 
 describe("입력창 동작", () => {
-  it("입력창 안에 안내 문구를 두지 않고, 바탕을 눌러도 접히지 않으며, Esc와 × 버튼으로만 닫힌다", () => {
-    expect(barSource).not.toMatch(/placeholder|cpbar-ghost|pointerdown/);
+  it("입력창 안에는 흐린 예시 힌트만 두고, 바탕을 눌러도 접히지 않으며, Esc와 × 버튼으로만 닫힌다", () => {
+    expect(barSource).not.toMatch(/cpbar-ghost|pointerdown/);
     // ×는 입력창 밖 오른쪽(App), stella 그림은 입력창 왼쪽에 나란히 둔다
     expect(barSource).not.toMatch(/cpbar-x|AI 입력창 닫기/);
     expect(appSource).toContain('<button type="button" class="prompt-x" aria-label="AI 입력창 닫기" title="닫기 (Esc)" @click="closePrompt(true)">');
@@ -101,7 +103,7 @@ describe("입력창 동작", () => {
   });
 
   it("stella는 말풍선으로 말하고 진행 · 결과 토스트를 따로 띄우지 않는다", () => {
-    expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
+    expect(appSource).toMatch(/<div id="stella-say" :key="stella\.text" class="stella-say" :class="\{ list: !!stella\.lines \}" :data-tone="stella\.tone" :role="stella\.tone === 'error' \? 'alert' : 'status'" aria-live="polite"/);
     expect(appSource).not.toMatch(/v-else-if="promptResult"|ph-ask|promptAsk/);
     // 위에서부터 고른 카드 목록 → 말풍선(가운데) → [stella · 입력창 · 닫기]
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'));
@@ -111,9 +113,10 @@ describe("입력창 동작", () => {
     expect(css("domains/workspace.css")).toMatch(/\.stella-say \{[^}]*text-align: center;/s);
   });
 
-  it("열 때 추천을 다시 정하고, 사용자가 고친 문장은 지우지 않는다", () => {
-    expect(appSource).toContain("if (force || !promptText.value.trim() || promptText.value === lastRecText) { promptText.value = rec.text; lastRecText = rec.text; }");
-    expect(appSource).toMatch(/function openPrompt\(\) \{[\s\S]*?applyRecommend\(true\);\s*promptOpen\.value = true;/);
+  it("열 때 빈 입력창으로 시작하고 예시는 값이 아니라 힌트로 넘긴다(#739)", () => {
+    expect(appSource).not.toMatch(/applyRecommend|lastRecText/);
+    expect(appSource).toMatch(/function openPrompt\(\) \{[\s\S]*?stellaRec\.value = recommendPrompt\(\); promptText\.value = "";\s*promptOpen\.value = true;/);
+    expect(appSource).toContain(':hint="stellaRec.hint"');
     // stella는 카드 구성만 실행한다(#528 흐름 그대로)
     expect(appSource).toMatch(/async function submitPrompt\(\) \{\s*if \(promptBusy\.value \|\| !cv\.canEdit\) return;\s*if \(!PROMPT_ENABLED\)/);
     expect(appSource).toMatch(/const plan = await requestPromptLayout\(cid, text,/);
@@ -149,15 +152,19 @@ describe("입력창 동작", () => {
 describe("선택 창과 하단 바", () => {
   it("고른 카드 목록은 하단 바(열린 stella 입력창) 바로 위에 가로 한 줄이고, n장 선택 · 전체 해제 · AI 요약 · 비교하기를 두지 않는다", () => {
     expect(appSource + chipsSource).not.toMatch(/class="selbar"|전체 해제|장 선택<|>AI 정리<\/button>|>비교하기<\/button>|메모 연결|memoToAll|pickedMemo/);
-    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다
+    // 하단 바 위(입력창이 닫혀 있을 때)와 입력창 층의 말풍선 위(열려 있을 때) 두 자리 중 한 곳에만 보인다.
+    // 툴바가 세로 자리에서 하단으로 돌아오는 중(#738)에는 세로 자리에 잠깐 뜨지 않게 하단에 그려진 뒤에 보인다
     const dock = appSource.slice(appSource.indexOf('class="dock-slot"'), appSource.indexOf('class="dock-row"'));
-    expect(dock).toContain('<SelectionChips v-if="showPicked && (!promptOpen || cv.readOnly)"');
+    expect(dock).toContain('<SelectionChips v-if="showPicked && !dockSide && (!promptOpen || cv.readOnly)"');
+    expect(dock).toContain('v-if="agentSay && !promptOpen && !dockSide && !cv.readOnly"');
     const layer = appSource.slice(appSource.indexOf('class="prompt-layer"'), appSource.indexOf('class="prompt-row"'));
     expect(layer).toContain('<SelectionChips v-if="showPicked"');
     expect(appSource).toContain("const showPicked = computed(() => cv.selected.length > 1 && cv.canEdit);");
-    expect(chipsSource).toContain('@click="emit(\'unpick\', it.id)">✕</button>');
+    expect(chipsSource).toMatch(/@click="emit\('unpick', it\.id\)">\s*<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" \/><\/svg><\/button>/);
     expect(chipsSource).toContain(':aria-label="`선택한 카드 ${items.length}장`"');
     const rules = css("domains/canvas.css");
+    // 칩 정리(#738): 종류는 카드 색 점 + 캡션 글자, 제목은 미디엄, 그림자 없음
+    expect(rules).toMatch(/\.selchips \.lend \.tag::before \{[^}]*background: var\(--k, var\(--text-caption\)\);/);
     expect(rules).toMatch(/\.selchips \.slist \{\s*display: flex;[^}]*overflow-x: auto;/);
     expect(rules).not.toMatch(/\.selbar/);
   });
@@ -181,5 +188,71 @@ describe("고칠 수 없는 글자의 드래그 선택", () => {
     expect(layout).toMatch(/\.cview :is\(input, textarea, select, \[contenteditable\]:not\(\[contenteditable="false"\]\)\) \{\s*user-select: text;/);
     expect(css("domains/report.css")).toMatch(/user-select: text;/);   // 문서 보고서 원문(복사 필요)
     expect(appSource).toMatch(/ref="cview" class="cview"/);
+  });
+});
+
+describe("#739 입력창 예시 힌트", () => {
+  it("완전히 빈 입력창에만 `예)` 힌트와 Tab 표시를 흐리게 보이고, 값은 비워 둔다", () => {
+    expect(barSource).toMatch(/const showHint = computed\(\(\) => !!props\.hint && !props\.prompt\);/);
+    expect(barSource).toMatch(/@media \(forced-colors: active\)\{\.cpbar-hint\{display:none\}\}/);
+    expect(barSource).toMatch(/<span v-if="showHint" class="cpbar-hint" aria-hidden="true">\s*<span class="cpbar-hint-t">예\) \{\{ hint \}\}<\/span><kbd>Tab<\/kbd>/);
+    expect(barSource).toMatch(/\.cpbar-hint\{[^}]*pointer-events:none;[^}]*color:var\(--t-ph\)/);
+    // 읽어 주기용 placeholder는 남기되 화면에는 겹쳐 보이지 않게
+    expect(barSource).toMatch(/\.cpbar-in::placeholder\{color:transparent\}/);
+  });
+
+  it("빈 입력창의 Tab은 `예)` 없이 예시를 채우고, 글이 있거나 Shift+Tab이면 기본 이동을 막지 않는다", () => {
+    expect(barSource).toMatch(/if \(e\.key === "Tab" && !e\.shiftKey && !e\.isComposing && showHint\.value\) \{\s*e\.preventDefault\(\);\s*fillHint\(\);/);
+    expect(barSource).toMatch(/function fillHint\(\) \{[\s\S]*?emit\("update:prompt", props\.hint\);/);
+  });
+});
+
+describe("#740 stella 말 걸기", () => {
+  const ws = css("domains/workspace.css");
+  it("문구는 stella가 실제로 하는 일(카드 구성)만 알리고, 요약 · 애널리스트(하단 바 버튼 몫)는 말하지 않는다", () => {
+    expect(STELLA_CHATTER.length).toBeGreaterThanOrEqual(5);
+    expect(STELLA_CHATTER).toContain("궁금한 것이 있으면 물어보세요!");
+    expect(STELLA_CHATTER).toContain("말씀만 하시면 제가 대신 카드를 만들어 드릴게요!");
+    for (const s of STELLA_CHATTER) expect(s).not.toMatch(/요약|애널리스트|투자의견/);
+    expect(new Set(STELLA_CHATTER).size).toBe(STELLA_CHATTER.length);
+  });
+
+  it("한 바퀴(보이기 + 쉬기)가 5~10초", () => {
+    expect(CHAT_SHOW_MS + CHAT_REST_MS).toBeGreaterThanOrEqual(5000);
+    expect(CHAT_SHOW_MS + CHAT_REST_MS).toBeLessThanOrEqual(10000);
+  });
+
+  it("작업을 방해하지 않게 조용히 한다: 입력창 · 진행 · 세로 툴바 · Agent 말풍선 · 고른 카드 · 돋보기 · 도장 · 별 hover · 입력 중 · 화면 숨김", () => {
+    const q = appSource.slice(appSource.indexOf("const chatQuiet = computed("), appSource.indexOf("let chatTimer"));
+    for (const k of ["promptOpen.value", "promptBusy.value", 'dockMode.value !== "bottom"', "!!agentSay.value", "showPicked.value", "lensOn.value", "stampMenu.value", "!!stampAim.value", "chatHover.value", "chatTyping.value", "pageHidden.value", "cv.readOnly", "!PROMPT_ENABLED"]) expect(q).toContain(k);
+    expect(appSource).toMatch(/watch\(chatQuiet, \(quiet\) => \{ clearTimeout\(chatTimer\); chatShow\.value = false; if \(!quiet\) chatStep\(true, promptUnseen\.value \? 0 : CHAT_FIRST_MS\); \}, \{ immediate: true \}\);/);
+  });
+
+  it("말풍선은 낭독기에 되풀이해 읽히지 않고(aria-hidden), 누르면 stella 입력창을 연다", () => {
+    expect(appSource).toContain('<span v-else-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>');
+    expect(appSource).toContain('@pointerenter="chatHover = true" @pointerleave="chatHover = false"');
+  });
+
+  it("입력창이 닫힌 동안 끝난 결과(#808): 열 때 지우지 않고 보여 주고, 그때까지 별 위 말풍선이 알린다", () => {
+    expect(STELLA_DONE_CHAT).toBe("카드 배치를 마쳤어요. 눌러서 확인해 보세요.");
+    const show = appSource.slice(appSource.indexOf("function showPromptResult("), appSource.indexOf("function finalizePromptPlacement("));
+    expect(show).toContain("promptUnseen.value = !!result && !promptOpen.value;");
+    // 닫힌 동안에는 자동으로 지우는 시간을 세지 않는다
+    expect(show).toContain("if (result && !result.reasons.length && !promptUnseen.value) {");
+    const open = appSource.slice(appSource.indexOf("function openPrompt()"), appSource.indexOf("function clearPromptFeedback()"));
+    expect(open).toContain("const unseen = promptUnseen.value ? promptResult.value : null;");
+    expect(open).toMatch(/promptOpen\.value = true;\s*showPromptResult\(unseen\);\s*\}/);
+    // 알림은 입력창을 억지로 다시 열지 않고, 열어 볼 때까지 별 위 말풍선에 남는다(낭독기에도 한 번 알림)
+    expect(appSource).toContain("if (show) { chatShow.value = true; if (!promptUnseen.value) chatStep(false, CHAT_SHOW_MS); return; }");
+    expect(appSource).toContain('<span v-if="chatShow && promptUnseen" key="done" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_DONE_CHAT }}</span>');
+    // 낭독기 알림은 늘 있는 빈 영역에 글만 채워 한 번 읽힌다(내용이 찬 채 끼우면 일부 리더가 건너뜀)
+    expect(appSource).toContain('<span class="sr" role="status">{{ promptUnseen ? STELLA_DONE_CHAT : "" }}</span>');
+  });
+
+  it("stella 말풍선과 같은 면 · 선 · 그림자 · 반경, 늘 한 줄, 별은 44px로 살짝 줄임", () => {
+    expect(ws).toMatch(/\.star-chat \{[^}]*border: 1px solid var\(--border-default\);[^}]*border-radius: var\(--radius-xl\);[^}]*background: var\(--wts-sidebar-surface\);[^}]*box-shadow: var\(--shadow-sm\);/);
+    expect(ws).toMatch(/\.star-chat \{[^}]*white-space: nowrap;/);
+    expect(ws).toMatch(/\.ai-star \{\s*position: relative;\s*width: 44px;\s*height: 44px;/);
+    expect(ws).toMatch(/\.ai-star img \{\s*width: 44px;\s*height: 44px;/);
   });
 });

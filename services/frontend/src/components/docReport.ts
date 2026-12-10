@@ -44,6 +44,7 @@ export type ReportBlock =
   | { type: "mdtable"; headers: string[]; rows: string[][] }
   | { type: "table"; tableId: string; title: string; xbrl: boolean; vlm: boolean }
   | { type: "callout"; kind: CalloutKind; label: string; text: string }
+  | { type: "vision"; title: string; subtitle: string; lead: string; chips: string[]; lines: string[] }
   | { type: "footnote"; text: string }
   | { type: "hr" };
 
@@ -81,6 +82,33 @@ export function splitUnitTitle(rawTitle: string): { chapter: string; section: st
   const chapter = t.slice(0, idx).trim();
   const section = t.slice(idx + 1).trim();
   return { chapter, section: section || chapter };
+}
+
+/** 문서 카드 · 원본 창의 보기(#783): 적재 요약 또는 원문 */
+export type DocView = "summary" | "original";
+
+/** 화면에 보일 적재 요약(#783). 비었거나 제목과 같으면 요약이 없는 것으로 본다 */
+export function docSummary(doc: { title: string; summary?: string | null } | null | undefined): string {
+  const s = doc?.summary?.trim() ?? "";
+  return s && s !== doc?.title ? s : "";
+}
+
+/** 처음 보기(#783): 근거 이동(unitId)으로 열리면 강조할 대목이 있는 원문, 아니면 요약이 있을 때 요약 */
+export function initialDocView(summary: string, unitId?: string | null): DocView {
+  return summary && !unitId ? "summary" : "original";
+}
+
+/**
+ * 문서 정보가 다시 들어올 때의 보기(#783). 같은 문서가 나중에 요약과 함께 다시 등록되면(registerDoc · cacheServerDoc)
+ * 사용자가 직접 바꾸거나 근거 이동으로 원문을 연 적이 없을 때만 처음 보기 규칙을 다시 따른다
+ */
+export function docViewOnUpdate(current: DocView, summary: string, unitId: string | null | undefined, userChose: boolean): DocView {
+  return userChose ? current : initialDocView(summary, unitId);
+}
+
+/** 요약 버전의 프롬프트 판(`dart-summary-1:모델` → `dart-summary-1`). 모델 이름은 툴팁으로만 둔다 */
+export function summaryVersionLabel(v?: string | null): string {
+  return v?.split(":")[0].trim() ?? "";
 }
 
 /** 단위 하나의 표시 라벨(드롭다운 · 헤더용). */
@@ -164,6 +192,9 @@ const FIGURE_LINE_RE = /^\[그림\s*설명\]\s*(.*)$/;
 const CHART_LINE_RE = /^[-*•]?\s*\[차트\s*안\s*글자\]\s*(.*)$/;
 const LLM_NOTE_RE = /^\[LLM\s*주석\]\s*(.*)$/;
 const MD_HEADING_RE = /^(#{1,4})\s+(.+)$/;
+const VISION_SHORT = 30;
+const VISION_CHIPS_MAX = 6;
+export const VISION_LINES_SHOWN = 8;
 const ROMAN_HEADING_RE = /^(?:[IVX]+\.|제\s*\d+\s*[장절편])\s+(.+)$/;
 const KO_HEADING_2_RE = /^(?:[■◆▶]|【[^】]+】)\s*(.+)$/;
 const KO_HEADING_3_RE = /^□\s+(.+)$/;
@@ -216,6 +247,20 @@ function isStandaloneSubheading(line: string, nextLine: string, nextNextLine = "
  * - 적재기 표식([원문 표 ID] · [공시 표 ID] · [VLM 판독, 확인 필요] · [그림 설명] · [차트 안 글자] · [LLM 주석])
  * - 적재기 파이프 표(구분선 없는 'a | b | c' 2줄 이상 연속) 및 한국어 보고서 소제목 · 각주
  */
+const isShort = (t: string) => [...t].length <= VISION_SHORT;
+
+export function visionBlock(texts: string[], media: boolean): Extract<ReportBlock, { type: "vision" }> {
+  const out = { type: "vision" as const, title: "", subtitle: "", lead: "", chips: [] as string[], lines: texts };
+  if (texts.length < 2 || !isShort(texts[0])) return out;
+  let k = 1;
+  out.title = texts[0];
+  if (isShort(texts[k])) out.subtitle = texts[k++];
+  if (k < texts.length && !isShort(texts[k])) out.lead = texts[k++];
+  const rest = texts.slice(k);
+  const chips = !media && rest.length > 0 && rest.length <= VISION_CHIPS_MAX && rest.every(isShort);
+  return { ...out, chips: chips ? rest : [], lines: chips ? [] : rest };
+}
+
 export function parseReportBlocks(raw: string): ReportBlock[] {
   const normalized = (raw ?? "").replace(/\r\n?/g, "\n").trim();
   if (!normalized) return [];
@@ -255,7 +300,7 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
     const fig = FIGURE_LINE_RE.exec(body);
     if (fig) {
       if (fig[1].trim()) {
-        blocks.push({ type: "callout", kind: "figure", label: hasVision ? "그림 설명 · VLM" : "그림 설명", text: fig[1].trim() });
+        blocks.push({ type: "callout", kind: "figure", label: hasVision ? "그림 설명 · 이미지에서 추출" : "그림 설명", text: fig[1].trim() });
       }
       i++;
       continue;
@@ -277,8 +322,21 @@ export function parseReportBlocks(raw: string): ReportBlock[] {
       continue;
     }
     if (hasVision) {
-      if (body) blocks.push({ type: "callout", kind: "vision", label: "VLM 판독", text: body });
+      const texts = body ? [body] : [];
       i++;
+      while (i < lines.length) {
+        const next = lines[i].trim();
+        if (!next) { i++; continue; }
+        const rest = next.replace(VISION_PREFIX_RE, "").trim();
+        if (!VISION_PREFIX_RE.test(next) || TABLE_LINE_RE.test(rest) || FIGURE_LINE_RE.test(rest)
+          || CHART_LINE_RE.test(rest) || LLM_NOTE_RE.test(rest)) break;
+        if (rest) texts.push(rest);
+        i++;
+      }
+      const after = (lines[i] ?? "").trim();
+      const afterBody = after.replace(VISION_PREFIX_RE, "").trim();
+      const media = VISION_PREFIX_RE.test(after) && (TABLE_LINE_RE.test(afterBody) || FIGURE_LINE_RE.test(afterBody));
+      if (texts.length) blocks.push(visionBlock(texts, media));
       continue;
     }
 

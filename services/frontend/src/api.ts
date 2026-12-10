@@ -25,6 +25,8 @@ export interface DocFigure { label: string; value: number; unit: string; period:
 // dart(공시 원문)·prelim(잠정실적)은 서버 공용 문서(#366)에만 있다. documentKey는 서버 공용 문서 키(#399: dart:<rcept>, ir:<corp>:<YYYY>Q<n>, prelim:<rcept>)
 export interface Doc { id: string; kind: "dart" | "ir" | "prelim" | "ar" | "news" | "internal"; company: string; title: string; publisher: string; date: string;
   summary: string; figures: DocFigure[]; url: string; tags: string[]; uploaded?: boolean; img?: string; documentKey?: string | null;
+  /** 적재 요약을 만든 버전(`프롬프트 판:모델`, #782). 요약이 없거나 응답에 없으면 비어 있다 */
+  summaryVersion?: string | null;
   reportUnits?: DocUnitText[] }
 // 자료 종류 표시 이름. 색은 data-src(공시 회색, IR·AR 초록, 뉴스 주황, 사내 검정)
 export const KIND_LABEL: Record<Doc["kind"], string> = { dart: "공시 원문", ir: "IR", prelim: "잠정실적", ar: "AR", news: "뉴스", internal: "사내 자료" };
@@ -71,7 +73,7 @@ import { displayQuarter, quarterIndex, withinQuarter } from "./local/period";
 import * as local from "./local/server";
 import { loadPanelSpecs } from "./local/dashboard";
 import { FILING_SYNC_MODE } from "./sync/config";
-import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, pinLiveNews, searchFilings, searchLiveNews, type DocUnit, type DocUnitText, type LiveNews, type LiveNewsPin, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
+import { fetchDocumentTable, fetchFilingTable, getDocUnit, listDocUnits, listDocuments, pinLiveNews, searchFilings, searchLiveNews, fetchLiveThumbnails, type DocUnit, type LiveNewsResult, type DocUnitText, type LiveNews, type LiveNewsPin, type LiveNewsSort, type ServerDocumentTable, type ServerFilingSearchItem, type ServerFilingTable } from "./sync/http";
 import { SyncError } from "./sync/outbox";
 
 // 공시 표 제목 정규화: XBRL role 코드(D2~D5, 별도 끝 5는 연결 끝 0과 동일)와 원문 제목에서
@@ -396,21 +398,35 @@ const mockKey = (url: string) => [0x811c9dc5, 0x01000193].map((seed) => {
   return (h >>> 0).toString(16).padStart(8, "0");
 }).join("");
 const mockError = (message: string) => new SyncError(400, "C001", null, message);
-function mockLiveNews(company: string, q: string): LiveNews[] {
+// 서버 흉내(목업 전용): company를 안 주면 검색어에 회사 이름이 있을 때 그 회사로 정하고, 없으면 null + 빈 목록.
+// 화면 쪽 회사 파싱이 아니라 로컬에서 서버 응답을 대신 만드는 것뿐이다(서버 모드는 서버가 정함)
+const MOCK_DETECT: [RegExp, string][] = [[/SKT|SK텔레콤/i, "SKT"], [/SKB|SK브로드밴드/i, "SKB"], [/LGU\+|LG유플러스|유플러스/i, "LGU+"], [/KT/i, "KT"]];
+// 썸네일 목업(#822): 첫 기사는 예시 그림(인라인 SVG), 그 밖은 null(언론사 첫 글자). 서버처럼 목록이 뜬 뒤 따로 받는다
+const MOCK_THUMB = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a4660"/><stop offset="1" stop-color="#8b98b4"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><circle cx="236" cy="52" r="20" fill="#e9edf5" opacity=".8"/><path d="M0 150l90-70 70 50 50-34 110 74v10H0z" fill="#1f2738" opacity=".7"/></svg>');
+function mockLiveThumbs(urls: string[]): Record<string, string | null> {
+  if (!urls.length || urls.length > 50) throw mockError(urls.length ? "기사 주소는 50개 이하로 넣어 주세요." : "기사 주소를 1개 이상 넣어 주세요.");
+  return Object.fromEntries(urls.map((u) => [u, /\/1\?/.test(u) ? MOCK_THUMB : null]));
+}
+function mockLiveNews(q: string, sort: LiveNewsSort = "date", company?: string): LiveNewsResult {
   const s = q.trim();
   if (!s || [...s].length > LIVE_NEWS_QUERY_MAX) throw mockError(`검색어는 1~${LIVE_NEWS_QUERY_MAX}자로 입력해 주세요.`);
+  const co = company ?? MOCK_DETECT.find(([re]) => re.test(s))?.[1] ?? null;
+  if (!co) return { company: null, items: [] };
   const today = new Date().toISOString().slice(0, 10);
-  return [1, 2].map((n) => {
-    const url = `https://news.example/${encodeURIComponent(company)}/${n}?q=${encodeURIComponent(s)}`;
+  // 관련도순(sim)은 과거 기사까지 찾는 용도라 예시도 지난 발행일을 섞는다(기준 시점 이후 표시·과거 기사 확인용). 최신순(date)은 오늘로 둔다
+  const dateOf = (n: number) => sort === "sim" ? `${2025 + (n - 1)}-0${n}-15` : today;
+  return { company: co, items: [1, 2].map((n) => {
+    const url = `https://news.example/${encodeURIComponent(co)}/${n}?q=${encodeURIComponent(s)}&sort=${sort}`;
     const title = `${s} 관련 예시 기사 ${n}`;
-    return { id: `news:${mockKey(url)}`, kind: "news", company, title, publisher: "예시 언론사", date: today, publishedAt: null,
+    const date = dateOf(n);
+    return { id: `news:${mockKey(url)}`, kind: "news" as const, company: co, title, publisher: "예시 언론사", date, publishedAt: `${date}T09:00:00`,
       summary: "로컬 예시 결과입니다. 실제 네이버 검색이 아닙니다.", url, item: { title, originallink: url } };
-  });
+  }) };
 }
 function mockPin(item: Record<string, unknown>): LiveNewsPin {
   const url = item.originallink || item.link;
   if (typeof url !== "string" || !url) throw mockError("기사 주소가 없습니다");
-  return { articleId: `news:${mockKey(url)}`, note: "고른 기사는 다음 데이터 적재 뒤 자료 검색과 카드에서 열 수 있어요." };
+  return { articleId: `news:${mockKey(url)}`, note: "고른 기사는 캔버스에 놓을 수 있고, 다음 데이터 적재 뒤 자료 검색에도 나와요." };
 }
 
 const p = <T>(f: () => T) => new Promise<T>((ok, no) => { try { ok(f()); } catch (e) { no(e); } });
@@ -446,7 +462,10 @@ export const api = {
       capped: xs.some((x) => x.length >= NEWS_LIST_LIMIT),
     })),
   // 뉴스 실시간 검색 · 기사 고르기(#694). 결과는 저장되지 않고 적재 전에는 문서로 열리지 않는다(404 C002)
-  liveNews: (company: string, q: string) => FILING_SYNC_MODE === "server" ? searchLiveNews(company, q.trim()) : p(() => mockLiveNews(company, q)),
+  // company를 빼면 서버가 검색어에서 회사를 정한다(#734 B안, 판 0건 자동 호출). 응답 company로 화면 안내를 가른다
+  liveNews: (q: string, sort: LiveNewsSort = "date", company?: string) => FILING_SYNC_MODE === "server" ? searchLiveNews(q.trim(), sort, company) : p(() => mockLiveNews(q, sort, company)),
+  // 실시간 검색 썸네일(#821 · #822): 목록을 먼저 보인 뒤 기사 주소로 따로 받는다. { 주소: 썸네일 | null }
+  liveThumbs: (urls: string[]) => FILING_SYNC_MODE === "server" ? fetchLiveThumbnails(urls) : p(() => mockLiveThumbs(urls)),
   pinNews: (company: string, query: string, item: Record<string, unknown>) =>
     FILING_SYNC_MODE === "server" ? pinLiveNews(company, query, item) : p(() => mockPin(item)),
   tagName: local.tagName,

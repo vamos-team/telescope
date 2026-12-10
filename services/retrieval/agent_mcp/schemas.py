@@ -274,12 +274,29 @@ class NewsArticleFull(BaseModel):
     corp_codes: list[str]
     cite: str
     requested_ids: list[str]  # 이 기사로 풀린 요청 ID(옛 ID 포함, 요청 순서). article_id가 요청한 ID와 다를 수 있다
+    pending: bool = False
 
 
 class NewsArticles(BaseModel):
     data_version_id: int
     articles: list[NewsArticleFull]
     missing: list[str]  # 없는 기사·기준 시점 뒤 기사의 요청 ID
+
+
+class NewsLiveArticle(BaseModel):
+    """네이버 뉴스 실시간 검색 기사(판 밖, #756). published_date는 네이버 시각의 KST 날짜이고, 고른 뒤 정해지는 발행일과 다를 수 있다."""
+    article_id: str
+    title: str
+    publisher: str
+    published_date: str
+    url: str | None
+    description: str | None
+    cite: str
+    item: dict[str, Any]  # 네이버 원본 항목. 고르기(research)에 그대로 넘긴다(#735 D2)
+
+
+class NewsLiveSearch(BaseModel):
+    articles: list[NewsLiveArticle]
 
 
 class ClosePoint(BaseModel):

@@ -325,14 +325,31 @@ export async function listDocuments(query: { kind?: Doc["kind"][]; company?: str
   return (xs ?? []).map((x) => ({ doc: toDoc(x.doc), why: x.why ?? "" }));
 }
 
-/** 뉴스 실시간 검색 카드(#694, backend api-spec 7.3). 저장 안 됨. `item`은 네이버 원본 항목으로 고르기에 그대로 보낸다 */
+/** 뉴스 실시간 검색 카드(#694, backend api-spec 7.3). 저장 안 됨. `item`은 네이버 원본 항목으로 고르기에 그대로 보낸다.
+ *  썸네일은 검색 응답에 없다. 목록을 먼저 보인 뒤 썸네일 API(#821)로 따로 채운다(#822) */
 export interface LiveNews { id: string; kind: "news"; company: string; title: string; publisher: string; date: string;
   publishedAt: string | null; summary: string; url: string; item: Record<string, unknown> }
 export interface LiveNewsPin { articleId: string; note: string }
-/** GET /news/live?company=&q=: 네이버 뉴스 실시간 검색(최신순 최대 30건, 같은 검색은 서버가 60초 캐시). */
-export async function searchLiveNews(company: string, q: string, signal?: AbortSignal): Promise<LiveNews[]> {
-  const params = new URLSearchParams({ company, q });
-  return (await call<{ items: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal))?.items ?? [];
+/** 뉴스 실시간 검색 정렬(#733·#734): date(최신순, 기본) · sim(관련도순, 과거 기사 찾기). */
+export type LiveNewsSort = "date" | "sim";
+/** 실시간 검색 응답: company는 서버가 정한 회사(보낸 회사, 없으면 검색어에서 찾은 회사). 못 찾으면 null이고 items는 빈 목록(#734 B안). */
+export interface LiveNewsResult { company: string | null; items: LiveNews[] }
+/** GET /news/live?q=&company=?&sort=?: 네이버 뉴스 실시간 검색(최대 30건, 같은 검색은 서버가 60초 캐시).
+ *  company를 빼면 서버가 q에서 회사를 찾는다(화면은 회사를 파싱하지 않음). sort=sim은 관련도순으로 과거 기사까지 찾는다(#733). */
+export async function searchLiveNews(q: string, sort: LiveNewsSort = "date", company?: string, signal?: AbortSignal): Promise<LiveNewsResult> {
+  const params = new URLSearchParams({ q });
+  if (company) params.set("company", company);
+  if (sort !== "date") params.set("sort", sort);  // 기본값은 보내지 않는다(서버 기본과 같음)
+  const r = await call<{ company?: string | null; items?: LiveNews[] }>("GET", `/news/live?${params}`, undefined, signal);
+  return { company: r?.company ?? null, items: r?.items ?? [] };
+}
+/** 실시간 검색 썸네일 한 번에 받는 상한(#821: 1~50개) */
+export const LIVE_THUMBS_MAX = 50;
+/** POST /news/live/thumbnails: 실시간 검색 결과 기사 주소로 원문 썸네일 찾기(#821). 저장 안 됨.
+ *  주소마다 `imageUrl`(못 찾으면 null)을 돌려준다. 서버는 실패 · 시간 초과도 null로 답한다(오류는 400 · 429만) */
+export async function fetchLiveThumbnails(urls: string[], signal?: AbortSignal): Promise<Record<string, string | null>> {
+  const r = await call<{ items?: { url: string; imageUrl: string | null }[] }>("POST", "/news/live/thumbnails", { urls: urls.slice(0, LIVE_THUMBS_MAX) }, signal);
+  return Object.fromEntries((r?.items ?? []).map((x) => [x.url, x.imageUrl ?? null]));
 }
 /** POST /news/live/pins: 기사 고르기(202). 다음 데이터 적재 뒤 `articleId`(= 카드 id) 문서로 열린다. */
 export function pinLiveNews(company: string, query: string, item: Record<string, unknown>): Promise<LiveNewsPin> {
@@ -567,7 +584,7 @@ export interface ServerSummaryResponse {
   /** 실행할 때 근거 카드 사이의 연결과 선 메모 */
   evidenceLinks?: { source: string; target: string; memo?: string | null }[] | null;
   result: {
-    /** 2: 주장 없는 결과(#660). 1 또는 없음: 주장(claims)이 있던 예전 결과 */
+    /** 3: AI 해석(insights) 추가(#713). 2: 주장 없는 결과(#660). 1 또는 없음: 주장(claims)이 있던 예전 결과 */
     schemaVersion?: number | null;
     summary?: {
       title?: string | null;
@@ -576,6 +593,8 @@ export interface ServerSummaryResponse {
       /** 예전 결과(schemaVersion 1)에만 있다 */
       claims?: { text: string; cites?: string[] | null }[] | null;
       body?: string | null;
+      /** AI 해석 0~3개(schemaVersion 3). 예전 결과에는 칸이 없다 */
+      insights?: { key?: string | null; text?: string | null; cites?: string[] | null; paragraph?: number | null }[] | null;
       gaps?: string[] | null;
       cites?: { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }[] | null;
     } | null;
@@ -689,3 +708,72 @@ export function insightToCanvas(insightId: number, canvasId: string, cards: { id
 export function getAnalystView(id: string | number, signal?: AbortSignal): Promise<ServerAnalystViewResponse> {
   return call("GET", `/analyst-views/${encodeURIComponent(String(id))}`, undefined, signal);
 }
+
+// ---------- 보고서 생성 (#832 화면 · #830 backend api-spec 7.12 · 결과 계약 ai-contract 2.21) ----------
+/** 계약 2.21 결과의 `report`. 저장 때 research가 범위를 다시 확인한 값이다. 칸이 빠질 수 있어 모두 선택으로 둔다 */
+export interface ServerReportBody {
+  title?: string | null;
+  lead?: string | null;
+  bundle?: { name?: string | null; cardIds?: string[] | null; memoCardIds?: string[] | null } | null;
+  quarter?: string | null;
+  asOfDate?: string | null;
+  sections?: { heading?: string | null; blocks?: Record<string, unknown>[] | null }[] | null;
+  notes?: string[] | null;
+  opinions?: {
+    company?: string | null; status?: string | null;
+    opinion?: { label: string; probs?: Partial<Record<string, number>> | null } | null;
+    targetDirection?: { label: string; probs?: Partial<Record<string, number>> | null } | null;
+    agenda?: string[] | null; message?: string | null;
+    model?: { name?: string | null; revision?: string | null } | null;
+    currentPrice?: { value?: number | null; unit?: string | null; date?: string | null } | null;
+    evidenceTypes?: { type?: string | null; name?: string | null; prob?: number | null }[] | null;
+    missingInputs?: string[] | null;
+  }[] | null;
+  opinionsSkippedReason?: string | null;
+  aiCards?: { cardId?: string | null; kind?: string | null; runId?: string | null; text?: string | null }[] | null;
+  appendix?: { cardId?: string | null; kind?: string | null; label?: string | null; content?: Record<string, unknown> | null }[] | null;
+  basis?: { cardId?: string | null; kind?: string | null; label?: string | null; usedInBody?: boolean | null }[] | null;
+}
+export interface ServerReportResult { schemaVersion?: number; report?: ServerReportBody | null; meta?: { warnings?: string[] | null } | null }
+
+/** GET /reports/{id} 응답. runs는 bundleIndex 차례이고 result는 끝나기 전에는 null이다. */
+export interface ServerReportResponse {
+  reportId: number;
+  canvasId: number;
+  asOfDate: string | null;
+  canvasLastSeq: number | null;
+  createdAt: string;
+  requestedBy: number | null;
+  createdSource: string | null;
+  runs: { runId: number; jobId: number; status: Job["status"]; errorMessage: string | null; bundleIndex: number;
+    bundleName: string; bundleCardIds: string[]; result: ServerReportResult | null }[];
+}
+
+/** GET /reports?canvasId= 목록 한 줄(최근 순). 결과 본문은 없다. */
+export interface ServerReportListItem {
+  reportId: number;
+  createdAt: string;
+  requestedBy: number | null;
+  createdSource: string | null;
+  runs: { runId: number; status: Job["status"]; bundleName: string; title: string | null }[];
+}
+
+/** POST /reports: 묶음 1~5개로 보고서 생성 시작(202). 같은 묶음 집합으로 끝나지 않은 보고서가 있으면 그 보고서를 돌려준다. */
+export function startReport(canvasId: string, bundles: { cardIds: string[] }[], signal?: AbortSignal): Promise<{ reportId: number; runs: { runId: number; jobId: number; bundleIndex: number }[] }> {
+  if (!/^[1-9]\d*$/.test(canvasId)) return Promise.reject(new Error("서버에서 열린 캔버스를 확인해 주세요."));
+  return call("POST", "/reports", { canvasId: Number(canvasId), bundles }, signal);
+}
+
+/** GET /reports/{id}: 보고서 하나와 묶음마다의 실행(그 캔버스 보기 권한 이상). */
+export function getReport(reportId: string | number, signal?: AbortSignal): Promise<ServerReportResponse> {
+  return call("GET", `/reports/${encodeURIComponent(String(reportId))}`, undefined, signal);
+}
+
+/** GET /reports?canvasId=: 캔버스의 보고서 목록(최근 순). */
+export function listReports(canvasId: string, signal?: AbortSignal): Promise<ServerReportListItem[]> {
+  return call("GET", `/reports?canvasId=${encodeURIComponent(canvasId)}`, undefined, signal);
+}
+
+/** 보고서 요청 실패를 화면 문구로 바꾼다. 서버 문구(400 C001 "캔버스가 바뀌었습니다…" 등)는 그대로 보인다. */
+export const reportErrorMessage = (err: unknown) =>
+  err instanceof SyncError && err.code === "K002" ? "보고서는 편집 권한이 있어야 만들 수 있습니다." : aiCardErrorMessage(err, "보고서", "보고서를 만들지 못했습니다.");

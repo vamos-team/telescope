@@ -8,6 +8,7 @@ import com.telescope.research.infra.python.AiJobStatus;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.AnalystInsightRequest;
 import com.telescope.research.infra.python.AnalystViewRequest;
+import com.telescope.research.infra.python.ReportRequest;
 import com.telescope.research.infra.python.CardPlanRequest;
 import com.telescope.research.infra.python.EvaluationRequest;
 import com.telescope.research.infra.python.JobStatusResponse;
@@ -81,6 +82,9 @@ public class JobService {
     /** ai에 오래 닿지 못해 research가 끝낸 작업의 사유(#590). 화면에 그대로 보인다. */
     public static final String STALE_MESSAGE = "작업 상태를 오래 확인하지 못해 중단했습니다. 다시 시도해 주세요.";
 
+    /** 독 메시지로 여러 번 실행에 실패해 끝낸 작업의 사유(#805, Q7). 화면에 그대로 보인다. */
+    public static final String POISON_MESSAGE = "작업을 여러 번 처리하지 못했습니다. 다시 시도해 주세요.";
+
     private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
             JobType.ANALYSIS, AnalysisRequest.class,
             JobType.PREDICTION, PredictionRequest.class,
@@ -88,7 +92,8 @@ public class JobService {
             JobType.EVALUATION, EvaluationRequest.class,
             JobType.SUMMARY, SummaryRequest.class,
             JobType.ANALYST_VIEW, AnalystViewRequest.class,
-            JobType.ANALYST_INSIGHT, AnalystInsightRequest.class);
+            JobType.ANALYST_INSIGHT, AnalystInsightRequest.class,
+            JobType.REPORT, ReportRequest.class);
 
     private final JobRepository jobRepository;
     private final JobOutboxRepository outboxRepository;
@@ -102,6 +107,7 @@ public class JobService {
     private final Clock clock;
     private final Map<JobType, JobResultHandler> resultHandlers;
     private final int resultSaveMaxAttempts;
+    private final int maxAttempts;
 
     /**
      * 의존성과 작업 종류별 결과 처리기를 받는다.
@@ -109,14 +115,20 @@ public class JobService {
      * @param transports            작업 종류별 전송 방식(HTTP·Kafka)과 요청 토픽
      * @param resultHandlers        대상 도메인이 등록한 처리기. 아직 없는 작업 종류도 있다
      * @param resultSaveMaxAttempts 결과 저장 실패를 몇 번까지 다시 시도할지({@code app.job.result-save-max-attempts})
+     * @param maxAttempts           Kafka 작업을 몇 번까지 실행할지. 서로 다른 실행 번호의 RUNNING이 이 수를 넘으면 독 메시지로 보고
+     *                              끝내고 취소한다({@code app.job.max-attempts}, #805 Q7)
      * @throws IllegalStateException 같은 작업 종류의 처리기가 둘 이상이거나 한도가 1보다 작을 때
      */
     public JobService(JobRepository jobRepository, JobOutboxRepository outboxRepository, JobTransports transports,
                       PythonAiClient aiClient, TransactionTemplate tx, Clock clock,
                       List<JobResultHandler> resultHandlers,
-                      @Value("${app.job.result-save-max-attempts:5}") int resultSaveMaxAttempts) {
+                      @Value("${app.job.result-save-max-attempts:5}") int resultSaveMaxAttempts,
+                      @Value("${app.job.max-attempts:3}") int maxAttempts) {
         if (resultSaveMaxAttempts < 1) {
             throw new IllegalStateException("app.job.result-save-max-attempts는 1 이상이어야 합니다.");
+        }
+        if (maxAttempts < 1) {
+            throw new IllegalStateException("app.job.max-attempts는 1 이상이어야 합니다.");
         }
         this.jobRepository = jobRepository;
         this.outboxRepository = outboxRepository;
@@ -126,6 +138,7 @@ public class JobService {
         this.clock = clock;
         this.resultHandlers = indexByJobType(resultHandlers);
         this.resultSaveMaxAttempts = resultSaveMaxAttempts;
+        this.maxAttempts = maxAttempts;
     }
 
     @Transactional
@@ -306,6 +319,14 @@ public class JobService {
     /** 한 번 갱신한다. 답했는지 기록은 {@link #refresh}가 맡는다. */
     private Refresh refreshOnce(Long jobId) {
         Job job = inTx(() -> findOrThrow(jobId));
+        if (transports.usesKafka(job.getJobType())) {
+            // Kafka 작업은 상태를 Kafka 이벤트(JobStatusListener)로 받는다. HTTP로 묻지 않고 저장된 상태를 돌려준다(#810).
+            // 단, QUEUED인 채 RUNNING이 오지 않는 작업은 소비자 중단 등으로 멈춘 것일 수 있어 "미응답"으로 보아(answered=false)
+            // 주기 갱신이 staleAfter 뒤 끝내게 한다(#816, Q7). RUNNING이면 진행 중이라 답한 것으로 본다(job-shell 시간 상한이
+            // 끝내고 그 FAILED 상태를 보낸다).
+            boolean answered = job.getStatus() != JobStatus.QUEUED;
+            return new Refresh(JobResponse.from(job), answered);
+        }
         if (job.awaitsResend()) {
             // 접수됐는지 모르는 분석·질문 생성: 저장한 요청을 다시 보낸다(#64)
             send(jobId);
@@ -410,6 +431,11 @@ public class JobService {
                 return false;
             }
             job.fail(STALE_MESSAGE, now);
+            // Kafka 작업이면 취소 이벤트도 같은 트랜잭션에서 남긴다(#816). 요청이 아웃박스에 남아 있다 뒤늦게 발행·실행되거나
+            // 이미 발행된 요청이 뒤늦게 실행돼도, job-shell이 취소 목록을 보고 건너뛴다(결과는 어차피 종료 가드로 버려짐).
+            if (transports.usesKafka(job.getJobType())) {
+                outboxRepository.save(JobOutbox.of(jobId, JobTransports.CANCEL_TOPIC, "{}"));
+            }
             unansweredSince.remove(jobId);
             log.warn("ai에 오래 닿지 못한 작업을 실패로 끝냈다: jobId={}, jobType={}, unansweredSince={}", jobId, job.getJobType(), since);
             return true;
@@ -424,8 +450,80 @@ public class JobService {
      * 실패 횟수만 따로 기록해 다음 조회에서 다시 시도한다. 한도에 닿으면 FAILED로 끝낸다.
      * 처리기가 없는 작업 종류는 경고만 남기고 완료한다(대상 도메인이 처리기를 붙이기 전까지의 동작).
      */
+    /**
+     * Kafka 상태 이벤트(#795·#803)를 반영한다. 폴링 경로({@link #completeWithResult}·{@link #applyAiStatus})와 같은 저장·전이를
+     * 쓰되, 실패하면 {@link #recordResultSaveFailure}로 삼키지 않고 예외를 던진다. 받는 쪽(상태 소비자)이 오프셋을 커밋하지 않고
+     * 다시 받게 하려는 것이다(최소 한 번 처리). 이미 끝난 작업은 그대로 둔다(멱등).
+     *
+     * <p>실행 번호({@code attemptId})로 겹친 실행을 가린다(Q5). {@code RUNNING}은 새 실행 번호만 반영하고(현재 번호·시도 횟수
+     * 갱신), 최종 상태({@code SUCCEEDED}·{@code FAILED})는 현재 실행 번호와 같을 때만 반영한다. 그래서 새 실행이 시작된 뒤
+     * 끝난 예전 실행의 상태가 새 실행을 덮지 않는다. {@code attemptId}가 {@code null}이면(HTTP 등) 실행 번호를 가리지 않는다.
+     *
+     * @param attemptId job-shell 실행 번호. Kafka 작업에만 있고, 없으면 종료 상태 가드로만 멱등을 지킨다
+     * @param result    {@code SUCCEEDED}일 때 파일에서 읽은 결과 본문. 그 밖에는 {@code null}
+     */
+    void applyStatusEvent(Long jobId, String attemptId, JobStatus status, String errorMessage, Object result,
+                          OffsetDateTime startedAt, OffsetDateTime finishedAt) {
+        // Kafka 상태를 받은 것은 ai가 답한 것과 같다. 혹시 쌓인 미응답 기록이 있으면 지워 주기 갱신이 만료시키지 않게 한다
+        // (#810, #802 지적). 평소에는 refreshOnce의 Kafka 가드가 Kafka 작업을 미응답으로 쌓지 않는다.
+        unansweredSince.remove(jobId);
+        if (status == JobStatus.RUNNING) {
+            inTx(() -> {
+                Job job = lockOrThrow(jobId);
+                // 새 실행 번호의 RUNNING만 반영한다. 같은 번호를 다시 받으면(리밸런스·재시작) 아무것도 하지 않는다(Q5).
+                if (job.isTerminal() || !job.beginAttempt(attemptId)) {
+                    return job;
+                }
+                // 독 메시지: 서로 다른 실행 번호가 한도를 넘으면 끝내고 취소 이벤트를 아웃박스에 쓴다(같은 트랜잭션, Q7).
+                if (job.getAttempts() > maxAttempts) {
+                    job.fail(POISON_MESSAGE, now());
+                    outboxRepository.save(JobOutbox.of(jobId, JobTransports.CANCEL_TOPIC, "{}"));
+                } else {
+                    job.syncFrom(JobStatus.RUNNING, errorMessage, now(), local(startedAt), local(finishedAt));
+                }
+                return job;
+            });
+            return;
+        }
+        if (status != JobStatus.SUCCEEDED) {
+            inTx(() -> {
+                Job job = lockOrThrow(jobId);
+                // 현재 실행 번호의 FAILED만 반영한다. 새 실행이 시작된 뒤 끝난 예전 실행의 실패는 버린다(Q4·Q5).
+                if (!job.isTerminal() && job.isCurrentAttempt(attemptId)) {
+                    job.syncFrom(status, errorMessage, now(), local(startedAt), local(finishedAt));
+                }
+                return job;
+            });
+            return;
+        }
+        Object prepared = prepareResult(jobId, result);
+        inTx(() -> {
+            Job job = lockOrThrow(jobId);
+            // 끝났거나 예전 실행의 SUCCEEDED면 버린다(Q5).
+            if (job.isTerminal() || !job.isCurrentAttempt(attemptId)) {
+                return job;
+            }
+            JobResultHandler handler = resultHandlers.get(job.getJobType());
+            if (handler == null) {
+                log.warn("결과 처리기가 없어 결과를 저장하지 않고 완료한다: jobId={}, jobType={}", jobId, job.getJobType());
+            } else {
+                handler.saveResult(jobId, prepared);
+            }
+            job.syncFrom(JobStatus.SUCCEEDED, null, now(), local(startedAt), local(finishedAt));
+            return job;
+        });
+    }
+
     private JobResponse completeWithResult(Long jobId, JobStatusResponse ai) {
-        Object result = ai.result();
+        Object result;
+        try {
+            result = prepareResult(jobId, ai.result());
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("작업 결과 준비 실패, 다음 조회에서 다시 시도한다: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
+            return recordResultSaveFailure(jobId);
+        }
         try {
             return inTx(() -> {
                 Job job = lockOrThrow(jobId);
@@ -449,6 +547,19 @@ public class JobService {
             log.warn("작업 결과 저장 실패, 다음 조회에서 다시 시도한다: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
             return recordResultSaveFailure(jobId);
         }
+    }
+
+    /**
+     * 저장 전 준비(#759). 트랜잭션·행 잠금 밖에서 처리기의 {@link JobResultHandler#prepareResult}를 부른다.
+     * 이미 끝난 작업이거나 처리기가 없으면 결과를 그대로 둔다(끝났는지는 저장 때 잠근 뒤 다시 본다).
+     */
+    private Object prepareResult(Long jobId, Object result) {
+        Job job = inTx(() -> findOrThrow(jobId));
+        JobResultHandler handler = resultHandlers.get(job.getJobType());
+        if (handler == null || job.isTerminal()) {
+            return result;
+        }
+        return handler.prepareResult(jobId, result);
     }
 
     /** 결과 저장 실패를 새 트랜잭션에서 기록한다(저장 트랜잭션은 이미 되돌려졌다). 한도에 닿으면 FAILED가 된다. */
@@ -481,6 +592,7 @@ public class JobService {
             case SummaryRequest summary -> aiClient.startSummary(summary).jobId();
             case AnalystViewRequest analystView -> aiClient.startAnalystView(analystView).jobId();
             case AnalystInsightRequest insight -> aiClient.startAnalystInsight(insight).jobId();
+            case ReportRequest report -> aiClient.startReport(report).jobId();
             default -> throw new IllegalStateException("보낼 수 없는 시작 요청 형식: " + request.getClass().getSimpleName());
         };
     }

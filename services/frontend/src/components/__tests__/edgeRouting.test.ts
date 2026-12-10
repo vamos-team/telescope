@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bezierHitsObstacle, handleAnchor, pointsToRoundedSvgPath, routeStepEdge, type Rect } from "../edgeRouting";
+import { bezierLabelPoint, handleAnchor, pointsToRoundedSvgPath, routeStepEdge, type Rect } from "../edgeRouting";
 
 function segmentIntersectsRect(a: [number, number], b: [number, number], r: Rect): boolean {
   const [x1, y1] = a, [x2, y2] = b;
@@ -80,11 +80,16 @@ describe("edgeRouting (변 중앙 앵커 · 직각 장애물 우회 45도 라운
     }
   });
 
-  it("A→C 곡선이 중간 열 카드 B 내부를 통과하는 경우를 감지한다", () => {
-    const a: Rect = { id: "a", x: 40, y: 40, w: 400, h: 300 };
-    const b: Rect = { id: "b", x: 600, y: 220, w: 400, h: 300 };
-    const c: Rect = { id: "c", x: 1160, y: 580, w: 400, h: 300 };
-    expect(bezierHitsObstacle(440, 190, "right", 1160, 730, "left", [a, b, c], "a", "c")).toBe(true);
-    expect(bezierHitsObstacle(440, 190, "right", 600, 370, "left", [a, b, c], "a", "b")).toBe(false);
+  it("곡선 메모 자리는 가운데가 사이 카드 안이면 카드 밖의 가장 가까운 점으로 옮긴다", () => {
+    // A(0~400) → C(1200~) 가로선, 가운데(800,150)는 B(600~1000) 안
+    const b: Rect = { id: "b", x: 600, y: 0, w: 400, h: 300 };
+    expect(bezierLabelPoint(400, 150, "right", 1200, 150, "left", [])).toEqual([800, 150]);
+    const [x, y] = bezierLabelPoint(400, 150, "right", 1200, 150, "left", [b]);
+    expect(y).toBe(150);
+    expect(x < b.x - 16 || x > b.x + b.w + 16).toBe(true);
+    expect(x).toBeGreaterThan(400);
+    // 모든 점이 카드 안이면 가운데
+    const all: Rect = { id: "all", x: 0, y: 0, w: 2000, h: 300 };
+    expect(bezierLabelPoint(400, 150, "right", 1200, 150, "left", [all])).toEqual([800, 150]);
   });
 });

@@ -16,6 +16,15 @@ KAFKA_REQUEST_TOPICS: dict[JobType, str] = {
 # job-shell → research 상태 이벤트(job-queue.md Q5)
 STATUS_TOPIC = "telescope.job.status"
 
+# 읽을 수 없는 요청을 옮기는 DLQ(job-queue.md Q2·Q7). 요청 토픽마다 두지 않고 하나로 모으고 원래 토픽을 헤더에 남긴다
+DLQ_TOPIC = "telescope.job.requested-dlq"
+DLQ_HEADER_ORIGINAL_TOPIC = "original-topic"
+DLQ_HEADER_REASON = "reason"
+
+# research가 독 메시지로 끝낸 작업을 알리는 취소 토픽(압축, job-queue.md Q7). research JobTransports.CANCEL_TOPIC과 같다.
+# 모든 파드가 처음부터 읽어 취소된 작업 번호를 들고, 그 작업 요청은 실행하지 않고 DLQ로 남긴다.
+CANCEL_TOPIC = "telescope.job.cancelled"
+
 # 요청 봉투의 eventType·eventVersion(research JobOutboxRelay.EVENT_TYPE·EVENT_VERSION)
 REQUEST_EVENT_TYPE = "job.requested"
 REQUEST_EVENT_VERSION = 1

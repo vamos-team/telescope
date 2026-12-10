@@ -1,14 +1,16 @@
 // 규칙 기반 목업 AI. 실제 서비스에서는 context()의 층을 LLM에 보내 검토 · 질문을 만들고, 응답의 근거 ID를 서버가 검증한다.
 // 여기서는 같은 입력(캔버스 카드 · 연결 · 메모 + data/demo/analysis.json 양식)으로 항상 같은 결과를 만든다.
 // 분석하기 = ① 검토(메모 분류 · 주장 추출 · 근거 충분/부족 · 점검 지적 · AI 인사이트) → ② 예상 질문(애널리스트 리포트) → ③ 평가(다음 분기 자료가 들어온 뒤)
-import { api, docTitle, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
-import { annualInsightTitle, panelOf, tableOf, dashCite, dashPanelColumns, dashColumns, dashPeriod } from "./dashboard";
+import { api, docRceptNo, docTitle, KIND_LABEL, UNIT_TO_BIL, type Analysis, type AnalystReport, type AnalystReportSection, type Evidence, type Doc } from "../api";
+import { annualInsightTitle, panelOf, parseDashCite, tableOf, dashCite, dashPanelColumns, dashColumns, dashPeriod } from "./dashboard";
 import { quarterIndex, withinQuarter } from "./period";
 import { ANNUAL_INSIGHTS } from "./dart";
 import { FILING_SYNC_MODE } from "../sync/config";
 import { tableColumnWithinQuarter, tagsFor } from "./server";
 import { checkUpload, COMPANIES4 } from "./validate";
 import type { Card, Link, MemoCard, Note } from "../stores/canvas";
+import { parseDocCite } from "../components/docReport";
+import { citeMdLinks, type SummaryCite } from "../components/summaryCard";
 
 export type { AnalystReport, AnalystReportSection };
 export interface Question { topic: string; q: string; why: string; level: string; cite: string[]; tags?: string[] }
@@ -256,8 +258,31 @@ export function askContext(r: Review, ev: Evidence[]): Evidence[] {
 export const topicName = (a: Analysis, q: Question) => a.tag_names[q.tags?.[0] ?? ""] ?? q.topic;
 /** 정식 스키마("[doc:41]")와 로컬 목업("doc:41") 근거 ID에서 바깥 대괄호를 벗긴다. */
 export const stripCiteBrackets = (cite: string) => cite.trim().replace(/^\[+/, "").replace(/\]+$/, "");
-/** Markdown 내보내기용 근거 ID: 이미 대괄호가 있으면 중복 감싸지 않는다. */
-export const formatCiteBracket = (cite: string) => `[${stripCiteBrackets(cite)}]`;
+/**
+ * 근거 ID 하나를 출처 태그용 근거로(#743, 이름 규칙은 요약 카드의 shortCiteName). 주장 근거의 이름 · 출처가 먼저이고,
+ * 없으면 표 · 문서 · 대시보드 정보로 짓는다. 표가 캐시에 없으면 같은 접수번호로 회사를 찾고, 그래도 모르면 출처만("공시") 남는다.
+ */
+export function sessionCiteOf(r: Pick<Review, "claims"> | null | undefined): (cite: string) => SummaryCite {
+  const known = new Map((r?.claims ?? []).flatMap((c) => c.evidence).map((e) => [stripCiteBrackets(e.cite), e]));
+  // 표가 캐시에 없으면(서버 공시 모드) 같은 접수번호의 주장 근거 · 공시 원문 문서에서 회사를 찾는다. 같은 공시는 같은 회사다
+  const rceptOf = (id: string) => id.split("#")[0].split(":")[0];
+  const companyOfRcept = (rcept: string): string | null =>
+    [...known].find(([id]) => rceptOf(id) === rcept && !/^(dash|doc|news)$/.test(rcept))?.[1].label.split(" ")[0]
+    ?? [...api.docs.values()].find((d) => docRceptNo(d) === rcept)?.company ?? null;
+  return (cite) => {
+    const id = stripCiteBrackets(cite), k = known.get(id);
+    if (k) return { cite, label: k.label, source: k.source };
+    if (id.startsWith("dash:")) return { cite, label: panelOf(parseDashCite(id)?.panel ?? "")?.title ?? null, source: "대시보드" };
+    const ref = parseDocCite(id), d = ref && api.docs.get(ref.docId);
+    if (ref) return { cite, label: d ? (docTitle(d).startsWith(d.company) ? docTitle(d) : `${d.company} ${docTitle(d)}`) : null, source: d ? KIND_LABEL[d.kind] : "문서" };
+    try { const t = api.tableInfo(id.split("#")[0]); return { cite, label: `${t.company} ${t.title}`, source: "공시" }; }
+    catch {
+      // 회사를 끝내 모르면 보이는 이름은 "공시"로 두고, 툴팁 · 접근 이름은 근거 ID로 구별하며 다른 근거와 합치지 않는다
+      const co = companyOfRcept(rceptOf(id));
+      return co ? { cite, label: co, source: "공시" } : { cite, label: id, source: "공시", solo: true };
+    }
+  };
+}
 const MISSING_LABEL: Record<string, string> = {
   price: "주가", market_price: "주가", prev_report: "직전 리포트", prior_report: "직전 리포트",
   preliminary: "잠정실적", consensus: "컨센서스",
@@ -355,13 +380,13 @@ export function normalizePredictionResult(raw: unknown): NormalizedPrediction {
   };
 }
 
-function assumeTableMd(assume: Assumption[]): string[] {
+function assumeTableMd(assume: Assumption[], tags: (cites: string[]) => string): string[] {
   if (!assume.length) return [];
   return [
     "### 기준 재무 요약", "",
     "| 항목 | 기준 분기 | 공시 값 (십억원) | 근거 |",
     "|---|---:|---:|---|",
-    ...assume.map((x) => `| ${x.name} | ${x.period} | ${Number.isFinite(x.value) ? num(x.value) : "—"} | ${formatCiteBracket(x.cite)} |`),
+    ...assume.map((x) => `| ${x.name} | ${x.period} | ${Number.isFinite(x.value) ? num(x.value) : "—"} | ${tags([x.cite])} |`),
     "",
   ];
 }
@@ -494,33 +519,44 @@ export function claimPrompt(a: Analysis, r: Review, canvas: string, quarter: str
   return L.join("\n") + "\n";
 }
 // Markdown으로 내보내기: 검토부터 질문(평가가 있으면 평가까지) 한 파일로
-export function analysisMd(a: Analysis, s: Session, canvas: string) {
+// 근거는 근거 ID 대신 화면과 같은 출처 태그 이름의 참조식 링크(`[KT 공시][근거1]`)로 쓰고, 근거 ID는 파일 끝 정의의 제목에 남긴다(#743)
+// 지적은 카드 ID 대신 카드 이름(cardName, 화면 지적 표와 같은 이름. 없는 카드는 "삭제된 카드")으로 쓴다
+export function analysisMd(a: Analysis, s: Session, canvas: string, href = "#", cardName: (id: string) => string = () => "카드") {
+  const refs: string[] = [], of = sessionCiteOf(s.review);
+  const tags = (cites: string[]) => citeMdLinks(cites.map(of), refs, href);
+  const body = analysisMdBody(a, s, canvas, tags, cardName);
+  return refs.length ? `${body}\n\n<!-- 근거 목록: 위 출처 태그의 근거 ID(추적용) -->\n${refs.join("\n")}\n` : body;
+}
+function analysisMdBody(a: Analysis, s: Session, canvas: string, tags: (cites: string[]) => string, cardName: (id: string) => string) {
   const r = s.review, L: string[] = [`# ${canvas} 분석`, "", `기준 시점 ${s.quarter} · 근거 카드 ${s.cards}장 · 작성 ${s.at.slice(0, 10)}`, "",
     "## 1. 검토", "", `**총평** ${r.overall.text}`, "", "### 주장별 검토"];
   r.claims.forEach((c, i) => {
     L.push("", `#### ${i + 1}. ${c.from} — 근거 ${c.verdict}`, "", `> ${c.text}`, "");
-    L.push(...(c.evidence.length ? c.evidence.map((e) => `- ${e.label} (${e.source}) [${e.cite}]`) : ["- 캔버스에 근거 없음"]));
+    L.push(...(c.evidence.length ? c.evidence.map((e) => `- ${e.label} ${tags([e.cite])}`) : ["- 캔버스에 근거 없음"]));
     if (c.need) L.push(`- 보완: ${c.need}`);
   });
-  if (r.findings.length) L.push("", "### 캔버스에 표시한 지적", ...r.findings.map((f) => `- ${f.cardId}: ${f.text}`));
+  // 화면 지적 표처럼 카드마다 한 줄로 모은다
+  const byCard = new Map<string, string[]>();
+  for (const f of r.findings) byCard.set(f.cardId, [...(byCard.get(f.cardId) ?? []), f.text]);
+  if (byCard.size) L.push("", "### 캔버스에 표시한 지적", ...[...byCard].map(([id, xs]) => `- ${cardName(id)}: ${xs.join(" · ")}`));
   if (r.memos.length) L.push("", "### 메모 분류", ...r.memos.map((m) => `- [${m.kind}] ${m.text} (${m.where})`));
-  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` [${f.cite}]` : ""}`), ...(i.ai ? [`- AI 해석: ${i.ai}`] : [])]));
+  if (r.insights.length) L.push("", "### AI 인사이트", ...r.insights.flatMap((i) => ["", `#### ${i.title}`, ...i.facts.map((f) => `- ${f.text}${f.cite ? ` ${tags([f.cite])}` : ""}`), ...(i.ai ? [`- AI 해석: ${i.ai}`] : [])]));
   if (!s.questions) return L.join("\n");  // 아직 질문하기 전이면 검토까지만
   L.push("", "## 2. 애널리스트 리포트 · 예상 질문", "");
   if (s.report?.title?.trim()) L.push(`### ${s.report.title.trim()}`, "");
   if (s.report && (s.report.summary?.trim() || s.report.title?.trim() || s.report.sections?.length)) {
     L.push(`**투자 요지** ${s.report.summary?.trim() || "(근거가 확인된 투자 요지가 없어 핵심 쟁점과 예상 질문 중심으로 정리했습니다.)"}`, "");
   }
-  L.push(...assumeTableMd(s.assume));
+  L.push(...assumeTableMd(s.assume, tags));
   if (s.report?.sections?.length) {
     for (const sec of s.report.sections) {
       L.push(`### ${sec.heading}`, "", sec.body, "");
-      if (sec.cite.length) L.push(`- 근거: ${sec.cite.map(formatCiteBracket).join(" ")}`, "");
+      if (sec.cite.length) L.push(`- 근거: ${tags(sec.cite)}`, "");
     }
   }
   L.push("### 예상 질문", "");
   L.push(...(s.questions.length ? sortQuestions(s.questions).flatMap((q, i) => [`#### Q${i + 1}. ${topicName(a, q)} (중요도 ${q.level})`, "", `> ${q.q}`, "", `- 애널리스트 관점: ${q.why}`,
-    `- 미리 준비할 근거: ${q.cite.map(formatCiteBracket).join(" ") || "캔버스에 없음"}`, ""]) : ["질문을 만들 근거가 없습니다.", ""]));
+    `- 미리 준비할 근거: ${tags(q.cite) || "캔버스에 없음"}`, ""]) : ["질문을 만들 근거가 없습니다.", ""]));
   const missing = formatMissingInputs(s.missingInputs);
   if (missing) L.push(`> 참고: ${missing} 자료는 이번 분석에 반영되지 않았습니다.`, "");
   const e = normalizeEvaluation(s.eval);

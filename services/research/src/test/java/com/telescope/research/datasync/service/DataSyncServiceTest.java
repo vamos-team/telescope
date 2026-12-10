@@ -241,7 +241,7 @@ class DataSyncServiceTest {
     @Test
     void 대상_회사가_없으면_C001로_시작하지_않는다() {
         DataSyncService noCompanies = new DataSyncService(runRepository, versionRepository, jobService, ai, tx, jdbc,
-                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of()), slack);
+                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of(), Map.of()), slack);
 
         assertThatThrownBy(() -> noCompanies.start(null)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
@@ -912,6 +912,11 @@ class DataSyncServiceTest {
 
         @Override
         public JobStartResponse startAnalystInsight(com.telescope.research.infra.python.AnalystInsightRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public JobStartResponse startReport(com.telescope.research.infra.python.ReportRequest request) {
             throw new UnsupportedOperationException();
         }
 

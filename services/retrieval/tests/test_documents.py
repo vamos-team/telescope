@@ -4,7 +4,7 @@ import pytest
 
 from config import Settings
 from errors import DocumentNotAllowed, DocumentsUnavailable, EmbedMismatch, InvalidQuery, TableNotFound
-from stores.chroma.documents import DocumentStore
+from stores.chroma.documents import DocumentStore, _of_period
 from stores.duckdb.doc_tables import get_document_table
 from tests.conftest import EMBED, KEYS, OLD_41, OTHER_EMBED, QUERY
 
@@ -57,6 +57,34 @@ def test_top_k_and_company(store) -> None:
     assert len(store.search(QUERY, keys("41", "42", "43"), EMBED, AS_OF, 1)["hits"]) == 1
     hits = store.search(QUERY, keys("41", "42", "43"), EMBED, AS_OF, 10, corp_code="KT")["hits"]
     assert {h["document_version_id"] for h in hits} == {"42"}
+
+
+@pytest.mark.parametrize("period", ["2025Q4", "2025", "Q4"])
+def test_period_keeps_matching_documents(store, period) -> None:
+    hits = store.search(QUERY, keys("41", "42"), EMBED, AS_OF, 10, period=period)["hits"]
+    assert {h["document_version_id"] for h in hits} == {"41", "42"}
+
+
+def test_period_without_documents_is_empty_without_fallback(store) -> None:
+    assert store.search(QUERY, keys("41", "42"), EMBED, AS_OF, 10, period="2025Q3")["hits"] == []
+
+
+@pytest.mark.parametrize("period,as_of,corp,expected", [
+    ("2025Q3", AS_OF, None, ["a25q3", "b25q3"]),
+    ("2025", AS_OF, None, ["a25q4"]),
+    ("Q3", AS_OF, None, ["a26q3"]),
+    ("Q3", date(2026, 6, 30), None, ["a25q3", "b25q3"]),
+    ("Q3", AS_OF, "00190321", ["b25q3"]),
+    ("2027", AS_OF, None, []),
+])
+def test_of_period_picks_latest_matching_quarter(period, as_of, corp, expected) -> None:
+    stored = {
+        "a25q3": {"period": "2025Q3", "published_date": 20251105, "corp_code": "00159023"},
+        "b25q3": {"period": "2025Q3", "published_date": 20251107, "corp_code": "00190321"},
+        "a25q4": {"period": "2025Q4", "published_date": 20260205, "corp_code": "00159023"},
+        "a26q3": {"period": "2026Q3", "published_date": 20261105, "corp_code": "00159023"},
+    }
+    assert _of_period(sorted(stored), stored, period, as_of, corp) == expected
 
 
 def test_missing_documents_are_listed(store) -> None:

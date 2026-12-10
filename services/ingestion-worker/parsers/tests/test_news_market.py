@@ -107,6 +107,16 @@ class PageTest(unittest.TestCase):
                ' "author": [{"name": null}], "image": {"url": null}}</script></head><body><p>x</p></body></html>').encode()
         self.assertEqual(N.page_fields(raw)["author"], "")
 
+    def test_ld_image_becomes_one_url_string(self):
+        # 메타 태그가 없으면 JSON-LD image를 쓰고, 어떤 모양이든 주소 글자 하나(없으면 빈 글자)로 정리한다(#777)
+        cases = [('"https://img/a.jpg"', "https://img/a.jpg"), ('["https://img/a.jpg", "https://img/b.jpg"]', "https://img/a.jpg"),
+                 ('{"url": "https://img/a.jpg"}', "https://img/a.jpg"), ('{"url": ["https://img/a.jpg"]}', "https://img/a.jpg"),
+                 ('[{"url": "https://img/a.jpg"}]', "https://img/a.jpg"), ('{"url": 3}', ""), ("[]", ""), ("7", "")]
+        for image, want in cases:
+            raw = ('<html><head><script type="application/ld+json">{"datePublished": "2021-03-02T16:40:00+09:00",'
+                   f' "image": {image}}}</script></head><body><p>x</p></body></html>').encode()
+            self.assertEqual(N.page_fields(raw)["image_url"], want, image)
+
     def test_body_inside_form_or_marked_aside_is_kept(self):
         form = "<html><body><form><div><p>본문 첫 문단입니다.</p><p>둘째 문단.</p></div></form></body></html>".encode()
         aside = '<html><body><aside><div itemprop="articleBody">표시된 본문</div></aside><div>짧음</div></body></html>'.encode()
@@ -143,6 +153,17 @@ class PageTest(unittest.TestCase):
             p.write_text('{"item_code": "030200", "title": "a", "pub_date": "Tue, 02 Mar 2021 08:00:00 GMT"}\n{broken\n',
                          encoding="utf-8")
             self.assertEqual(len(N.seed_items(p, "news_seed/s.jsonl")), 1)
+
+
+    def test_seed_row_with_corp_code_is_kept_without_stock_code(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "s.jsonl")
+            row = {**SEED, "item_code": "", "item_name": "SK브로드밴드", "corp_code": "00243988"}
+            p.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+            [item] = N.seed_items(p, "news_seed/s.jsonl")
+        self.assertEqual((item["corp_code"], item["query"]), ("00243988", "SK브로드밴드"))
 
 
 class MarketTest(unittest.TestCase):

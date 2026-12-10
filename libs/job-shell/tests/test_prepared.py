@@ -26,8 +26,30 @@ def test_saves_the_contract_file_and_returns_the_result_as_is(tmp_path):
     assert run(LocalFileSource(str(tmp_path)), RESULT) == RESULT
 
     assert json.loads((tmp_path / "prepared" / "51.json").read_text()) == {
-        "schemaVersion": 1, "documentVersionId": "51", "publishedDate": "2026-03-02", **RESULT}
+        "schemaVersion": 1, "documentVersionId": "51", "publishedDate": "2026-03-02", **RESULT, "summaryVersion": None}
     assert [p.name for p in (tmp_path / "prepared").iterdir()] == ["51.json"]   # 임시 파일이 남지 않는다
+
+
+def test_saves_and_returns_the_summary_version(tmp_path):
+    result = {**RESULT, "summaryVersion": " upload-summary-1:model "}
+
+    returned = run(LocalFileSource(str(tmp_path)), result)
+
+    assert returned == {**RESULT, "summaryVersion": "upload-summary-1:model"}
+    assert json.loads((tmp_path / "prepared" / "51.json").read_text())["summaryVersion"] == "upload-summary-1:model"
+
+
+@pytest.mark.parametrize("result", [
+    {**RESULT, "summaryVersion": 3},
+    {**RESULT, "summaryVersion": "  "},
+    {**RESULT, "summaryVersion": "v" * 101},
+    {**RESULT, "summary": None, "summaryVersion": "upload-summary-1:model"},
+])
+def test_bad_or_orphan_summary_version_is_dropped_without_failing(tmp_path, result):
+    returned = run(LocalFileSource(str(tmp_path)), result)
+
+    assert returned == {**result, "summaryVersion": None}
+    assert json.loads((tmp_path / "prepared" / "51.json").read_text())["summaryVersion"] is None
 
 
 @pytest.mark.parametrize("result", [

@@ -28,7 +28,6 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.web.RequestSource;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -231,7 +230,8 @@ public class CanvasService {
                 .map(l -> new CanvasLinkResponse(l.getId(), l.getSourceCardId(), l.getTargetCardId(),
                         l.getMemo(), l.getMemoVersion(), CanvasPeople.of(refs, l.getMemoBy())))
                 .toList();
-        return new CanvasDetailResponse(summary(canvas, role, cards.size(), refs), cardViews, links,
+        long cardCount = cards.stream().filter(c -> c.getKind() != CardKind.STAMP).count();  // 도장은 세지 않는다(#763)
+        return new CanvasDetailResponse(summary(canvas, role, cardCount, refs), cardViews, links,
                 canvas.getLastSeq(), warnings);
     }
 
@@ -240,7 +240,7 @@ public class CanvasService {
      *
      * <p>REPEATABLE READ: 이벤트 저장은 캔버스 행을 잠그고 {@code lastSeq}와 카드를 한 트랜잭션에서 바꾸지만(D4),
      * 기본 격리 수준에서는 캔버스 행과 카드를 읽는 사이에 커밋된 편집이 카드에만 보일 수 있다.
-     * 사람은 ID만 담아 user 서비스를 부르지 않는다.
+     * 사람은 ID만 담아 user 서비스를 부르지 않는다. 도장(#763)은 반응 표시라 분석 입력이 아니므로 빼고 준다.
      *
      * @throws BusinessException 없거나 삭제된 캔버스면 {@code 404 C002}, 권한이 없으면 {@code 403 K001}
      */
@@ -248,7 +248,8 @@ public class CanvasService {
     public CanvasSnapshotResponse snapshot(Long canvasId, Long userId) {
         Canvas canvas = access.loadActive(canvasId);
         access.requireView(canvas, userId);
-        List<CanvasCard> cards = cardRepository.findByCanvasIdOrderByCreatedAtAsc(canvasId);
+        List<CanvasCard> cards = cardRepository.findByCanvasIdOrderByCreatedAtAsc(canvasId).stream()
+                .filter(c -> c.getKind() != CardKind.STAMP).toList();
         List<CanvasLink> linkRows = linkRepository.findByCanvasIdOrderByCreatedAtAsc(canvasId);
         List<String> warnings = new ArrayList<>();
         List<Map<String, Object>> cardViews = cardViews(cards, id -> id, warnings);
@@ -259,13 +260,12 @@ public class CanvasService {
         return new CanvasSnapshotResponse(canvas.getId(), canvas.getQuarter(), canvas.getLastSeq(), cardViews, links, warnings);
     }
 
-    /** 활동 로그(권한자 모두). 최근 순 200건. 작성자는 이벤트를 보낸 인증 사용자다. */
+    /** 활동 로그(권한자 모두). 최근 순 200건. 작성자는 이벤트를 보낸 인증 사용자다. 도장 조작은 남기지 않는다(#773). */
     @Transactional(readOnly = true)
     public List<CanvasActivityResponse> activities(Long canvasId, Long userId) {
         Canvas canvas = access.loadActive(canvasId);
         access.requireView(canvas, userId);
-        List<CanvasEvent> events = eventRepository.findByCanvasIdAndTypeInOrderBySeqDesc(
-                canvasId, ACTIVITY_TEXT.keySet(), PageRequest.of(0, ACTIVITY_LIMIT));
+        List<CanvasEvent> events = eventRepository.findActivities(canvasId, ACTIVITY_TEXT.keySet(), ACTIVITY_LIMIT);
         Map<Long, UserRef> refs = people.refs(events.stream().map(CanvasEvent::getAuthorId).toList());
         return events.stream()
                 .map(e -> new CanvasActivityResponse(CanvasPeople.of(refs, e.getAuthorId()), ACTIVITY_TEXT.get(e.getType()),

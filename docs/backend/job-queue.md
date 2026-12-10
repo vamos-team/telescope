@@ -149,6 +149,21 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
 | 결과를 이벤트에 그대로 싣고, 1MB를 넘을 때만 파일 저장소로 | 크기에 따라 길이 두 개가 생긴다. 근거·판정 목록이 늘면 어느 날 갑자기 발행이 실패한다 |
 | 브로커 메시지 상한을 늘림 | 브로커·토픽·클라이언트 설정을 함께 바꿔야 하고, 큰 메시지가 브로커 1대의 메모리·디스크를 잡는다 |
 
+**구현 상태 (#795, 1단계)**
+
+- `JobStatusListener`(research, `telescope.job.status` 구독, 공유 컨슈머 그룹 `research-job-status`)가 상태를 받아 `JobService.applyStatusEvent`로 반영한다. `SUCCEEDED`는 `resultLocation` 파일을 읽어 폴링 경로와 **같은 결과 처리기**로 저장하고 완료로 확정한다. 봉투·payload가 규약에 안 맞거나 모르는 상태면 기록만 하고 넘어간다.
+- **처리 실패 시 동작(#814)**: 파일 읽기·결과 저장이 실패하면 예외를 던진다. 상태 리스너 전용 컨테이너 팩토리(`JobStatusKafkaConfig`)가 간격을 둔 재시도(`app.job.status-retry-interval-ms`·`status-retry-max`, 기본 5초·3회) 뒤에도 실패하면 그 상태 이벤트를 **상태 DLQ 토픽(`telescope.job.status-dlq`)으로 옮기고 커밋**한다(`DeadLetterPublishingRecoverer`). **작업을 FAILED로 바꾸지 않는다** — job-shell이 성공한 결과를 research 저장 실패로 거짓 실패시키지 않게. 작업은 RUNNING으로 남아 운영자가 DLQ로 조사하거나 멈춘 작업 감지가 다룬다. 이 오류 처리기는 상태 리스너에만 붙어 다른 리스너(canvas 중계 등)에는 영향이 없다.
+  - **infra 필요**: 상태 DLQ 토픽 `telescope.job.status-dlq`를 `kafka-topics.yaml`에 만들어야 한다(실제 전환 전). 없으면 DLQ 발행이 실패한다.
+- **멱등은 종료 상태 가드 + 실행 번호(`attemptId`)로 한다(#803, V41).** 이미 끝난 작업에 온 상태는 무시한다(D5). 그리고 `job.current_attempt_id`로 겹친 실행을 가린다(Q5): `RUNNING`은 새 실행 번호만 반영하고(현재 번호·`job.attempts` 갱신), 최종 상태는 현재 실행 번호와 같을 때만 반영한다. 그래서 리밸런스로 한 작업이 두 번 실행되고 예전 실행의 FAILED가 먼저 도착해도 새 실행의 SUCCEEDED를 덮지 않는다(Q4 "그래도 겹치면"). `attemptId`가 없으면(HTTP 등) 실행 번호를 가리지 않는다.
+- **독 메시지 한도·취소 발행(research)은 붙였다(#805).** 서로 다른 실행 번호의 `RUNNING`이 `app.job.max-attempts`(기본 3)를 넘으면 작업을 `FAILED`("작업을 여러 번 처리하지 못했습니다.")로 끝내고, **같은 트랜잭션에서** 취소 이벤트를 아웃박스(`telescope.job.cancelled`, 키 `jobId`)에 쓴다(Q7). 아웃박스 릴레이는 취소 토픽으로 가는 행을 `eventType: "job.cancelled"`로 발행한다.
+- **job-shell의 취소 토픽 소비도 붙였다(#807).** `CancelledJobs`가 취소 토픽(`telescope.job.cancelled`, 압축)을 모든 파드에서 처음부터 읽어 취소된 작업 번호를 들고 있는다. 파드가 뜰 때 `KafkaIntake.start`가 요청을 구독하기 전에 `catch_up()`으로 그 시점 끝까지 읽는다(Q7 5). 요청 소비자는 작업 번호가 취소 목록에 있으면 실행하지 않고 원래 메시지를 DLQ로 옮긴 뒤 커밋한다(Q7 4). 압축 tombstone(값 비움)은 취소를 거둔 것으로 본다. `catch_up`은 파티션의 `(low, high)` 오프셋을 보고 끝까지 읽었는지 판단해, 보관 기간이 지나 레코드가 모두 지워진 파티션(`low == high`)에서도 멈추지 않는다. 취소 토픽 메타데이터를 읽지 못하거나 파티션이 없으면 취소를 모른 채 뜨지 않도록 시작을 실패시킨다(취소 토픽은 infra가 먼저 만든다).
+- **DLQ(읽을 수 없는 요청)는 붙였다(2단계).** job-shell이 봉투·payload를 읽지 못하거나(모양 틀림·모르는 버전·기준 시점 위반) 작업 번호가 없는 요청을 `telescope.job.requested-dlq`로 옮긴다(`DlqPublisher`, 상태 발행기와 프로듀서 공유). 원래 메시지를 그대로 싣고 원래 토픽·사유를 헤더(`original-topic`·`reason`)에 남긴다. 읽을 수 없는 요청은 DLQ로 옮긴 뒤 `FAILED`("작업 요청을 읽지 못했습니다.")도 발행하고, 작업 번호가 없으면 상태를 알릴 곳이 없어 DLQ만 남기고 커밋한다. DLQ 발행이 안 되면(브로커 장애) 간격을 늘려 다시 시도하고 커밋하지 않는다(종료 때만 멈춤).
+- **독 메시지(poison pill) 처리는 아직이다.** Q7의 시도 횟수 세기(`job.attempts`)·취소 토픽(`telescope.job.cancelled`)은 `attemptId` 칼럼과 함께 뒤 단계에서 붙인다. 그때까지는 같은 요청이 worker를 계속 죽이면 컨테이너 기본 오류 처리와 주기 갱신(#590)에 맡긴다.
+- **주기 갱신(#590)은 Kafka 작업을 HTTP로 묻지 않는다(#810).** `refreshOnce`는 전송이 `kafka`인 작업이면 저장된 상태를 그대로 돌려주고 HTTP 조회를 하지 않는다. `RUNNING` 작업은 "답함"으로 보아 `unansweredSince`를 쌓지 않는다. 상태 소비자가 상태를 반영할 때도 `unansweredSince`를 지운다(이중 안전).
+- **멈춘 Kafka 작업 감지(#816).** **QUEUED인 채 `RUNNING`이 오지 않는 작업**(소비자 중단·요청 유실 등)은 "미응답"으로 보아 주기 갱신이 `unansweredSince`를 기록하고, 기존 stale 처리(`staleAfter`, 스케줄러 기본 1시간)로 사유(`STALE_MESSAGE`)와 함께 `FAILED`로 끝낸다. 이때 취소 이벤트도 남겨 뒤늦게 발행·실행되는 요청을 job-shell이 건너뛰게 한다.
+- **아직 자동으로 복구하지 못하는 경우(알려진 한계).** `RUNNING`이 온 뒤 최종 상태(`SUCCEEDED`·`FAILED`)가 유실되거나(전달 실패) 상태 DLQ로 간 작업은 `RUNNING`으로 남는다. job-shell은 실행을 이미 끝냈으므로 시간 상한이 최종 상태를 다시 보내지 않고, 주기 갱신도 `RUNNING` 작업은 끝내지 않는다. **자동 복구가 보장되지 않으므로 운영자가 상태 DLQ(`telescope.job.status-dlq`)를 조사·재처리해야 한다.** `RUNNING` 작업의 멈춤 감지는 실제 전환(#819)에서 실제 지연을 보고 더 정한다.
+- 전송 방식 기본값은 `http`다(`app.job.transport`). **카드 구성(`card-plan`)만 배포 env로 `kafka`로 켠다(#819, 4장 "카드 구성 전환").** 상태 소비자는 Kafka 주소가 있을 때만 켜진다. 분석·질문 생성은 아직 `http`이고, 넓히는 것은 전환이 안정된 뒤 한다(4장).
+
 ### Q6. 중복과 다시 실행 [제안, ai 확인]
 
 - 전달은 **최소 한 번**이다. worker가 실행을 끝내고 커밋하기 전에 죽으면 다른 worker가 같은 요청을 다시 받는다.
@@ -293,6 +308,18 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 2. **카드 구성부터** 옮긴다. 짧고(수십 초), 다시 실행해도 안전하며, 사용자가 기다리는 작업이라 효과가 바로 보인다.
 3. 분석·질문 생성 → 자료 준비 → 데이터 적재 순서로 옮긴다. 분석 전에 Q10(큰 요청)을 정한다. 데이터 적재는 실행 기록(`DataSyncRun`)과 다시 보내기 규칙이 따로 있어 마지막에 하고, 그 전에 Q11(겹침·배포 감지)을 정한다.
 4. 모든 종류를 옮기면 job-shell의 HTTP 시작·상태 조회와 SQLite 작업 표, research의 ai 상태 폴링을 없앤다.
+
+**카드 구성 전환 (#819, 2026-12-10)**
+
+코드 토대는 모두 머지됐다(#795·#803·#805·#807·#810·#814·#816). 전환은 **설정(배포 env)만 바꾼다.** 코드 기본값은 `http`로 남겨, 로컬·테스트와 다른 종류는 영향받지 않는다.
+
+- 바꾼 것(매니페스트 env):
+  - `agent.yaml` `KAFKA_JOB_TYPES=card-plan` — 에이전트 job-shell이 `telescope.job.card-plan-requested`를 소비하고, 상태(`telescope.job.status`)와 DLQ를 Kafka로 발행한다. 기동 시 `prediction.register:register`가 `CARD_PLAN` 파이프라인을 등록하는지 검증한다(등록 안 돼 있으면 파드가 뜨지 않아 **빠르게 실패**한다. 조용히 요청을 버리지 않는다).
+  - `research.yaml` `JOB_TRANSPORT_CARD_PLAN=kafka` — research가 카드 구성 시작 요청을 아웃박스→릴레이로 Kafka에 보낸다. research는 `KAFKA_BOOTSTRAP_SERVERS`가 이미 있어 아웃박스 릴레이·상태 소비자·DLQ가 함께 켜진다.
+- **적용 순서**: 두 env를 같은 배포에 올린다. 에이전트 소비자가 먼저(또는 동시에) 떠 있어야 요청이 쌓이지 않는다. 한 배포라 짧은 공백이 생겨도, 멈춘 작업 감지(#816)와 아웃박스 재발행이 메운다.
+- **되돌리기**: 문제가 생기면 `research.yaml`의 `JOB_TRANSPORT_CARD_PLAN`을 `http`로 되돌려 먼저 배포한다(research가 다시 HTTP로 시작 요청을 보낸다). 에이전트의 `KAFKA_JOB_TYPES`는 남겨도 무해하다(소비할 요청이 없을 뿐).
+- **전환 검증(배포 환경, 운영자 몫)**: (1) 카드 구성 작업이 요청→RUNNING→SUCCEEDED로 끝나는가, (2) 처리 도중 에이전트 파드를 죽였다 살려도 끝나는가(리밸런스·재실행), (3) 독 메시지가 취소·건너뛰기 되는가, (4) 재배포에도 작업이 남는가(아웃박스), (5) 상태/요청 DLQ가 동작하는가. 브로커 1대·복제본 1개라 끝 상태 유실 위험이 있다(9장·11장). `RUNNING`에서 최종 상태가 유실되면 자동 복구가 보장되지 않으니 상태 DLQ를 조사한다(Q5).
+- **확대**: 카드 구성이 안정되면 분석·질문 생성으로 넓힌다(분석 전 Q10). 그때 각 종류를 받는 job-shell 서버의 `KAFKA_JOB_TYPES`에 그 종류를 더하고 research 전송 방식을 바꾼다.
 
 ## 5. 작업 나누기 (PR 단위)
 

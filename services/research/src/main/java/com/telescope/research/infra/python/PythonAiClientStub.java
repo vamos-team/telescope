@@ -62,6 +62,7 @@ public class PythonAiClientStub implements PythonAiClient {
     private final Map<String, SummaryRequest> summaryByJobId = boundedMap();
     /** 애널리스트 Agent 작업의 요청(#657). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, AnalystViewRequest> analystViewByJobId = boundedMap();
+    private final Map<String, ReportRequest> reportByJobId = boundedMap();
     /** 둘러보기 연간 애널리스트 Agent 작업의 요청(#669). 규칙은 {@link #analysisByJobId}와 같다. */
     private final Map<String, AnalystInsightRequest> analystInsightByJobId = boundedMap();
 
@@ -98,6 +99,14 @@ public class PythonAiClientStub implements PythonAiClient {
     public JobStartResponse startSummary(SummaryRequest request) {
         JobStartResponse response = startJob("summary", request.summaryRunId());
         summaryByJobId.put(response.jobId(), request);
+        return response;
+    }
+
+    /** 보고서 생성 작업을 시작한다(#830). 결과는 {@link #fakeReportResult}로 만든다. */
+    @Override
+    public JobStartResponse startReport(ReportRequest request) {
+        JobStartResponse response = startJob("report", request.reportRunId());
+        reportByJobId.put(response.jobId(), request);
         return response;
     }
 
@@ -150,13 +159,15 @@ public class PythonAiClientStub implements PythonAiClient {
         SummaryRequest summary = summaryByJobId.get(jobId);
         AnalystViewRequest analystView = analystViewByJobId.get(jobId);
         AnalystInsightRequest analystInsight = analystInsightByJobId.get(jobId);
+        ReportRequest report = reportByJobId.get(jobId);
         Object result = analysis != null ? fakeAnalysisResult(analysis)
                 : prediction != null ? fakePredictionResult(prediction)
                 : cardPlan != null ? fakeCardPlanResult(cardPlan)
                 : evaluation != null ? fakeEvaluationResult(evaluation)
                 : summary != null ? fakeSummaryResult(summary)
                 : analystView != null ? fakeAnalystViewResult(analystView)
-                : analystInsight != null ? fakeAnalystInsightResult(analystInsight) : fakeResult();
+                : analystInsight != null ? fakeAnalystInsightResult(analystInsight)
+                : report != null ? fakeReportResult(report) : fakeResult();
         return new JobStatusResponse(jobId, AiJobStatus.SUCCEEDED, result, null);
     }
 
@@ -415,6 +426,46 @@ public class PythonAiClientStub implements PythonAiClient {
         card.put("cols", table.get("cols"));
         card.put("reason", "캔버스에 있는 표와 같은 표(가짜 제안)");
         return Map.of("cards", List.of(card), "links", List.of(), "meta", Map.of("warnings", List.of(FAKE_NOTICE)));
+    }
+
+    /**
+     * 계약(ai-contract 2.21 가짜 모드) 모양의 가짜 보고서(#830). job-shell 가짜 모드({@code fake_report_result})와 같은 규칙으로,
+     * 첫 메모 첫 줄을 제목으로 한 글 블록 하나만 담고 참고 의견은 싣지 않는다. 묶음 카드는 모두 바탕 묶음에만 둔다.
+     */
+    static Map<String, Object> fakeReportResult(ReportRequest request) {
+        Map<Object, Map<String, Object>> cards = new LinkedHashMap<>();
+        request.canvas().cards().forEach(c -> cards.put(c.get("id"), c));
+        List<String> memoIds = request.bundleCardIds().stream()
+                .filter(id -> "memo".equals(cards.getOrDefault(id, Map.of()).get("kind"))).toList();
+        String firstLine = memoIds.isEmpty() ? "" : String.valueOf(cards.get(memoIds.get(0)).getOrDefault("text", ""))
+                .lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("");
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("title", firstLine.isEmpty() ? request.bundleName() : firstLine);
+        report.put("lead", FAKE_NOTICE);
+        report.put("bundle", Map.of("name", request.bundleName(), "cardIds", request.bundleCardIds(),
+                "memoCardIds", memoIds));
+        report.put("quarter", request.canvas().quarter());
+        report.put("asOfDate", request.asOfDate().toString());
+        report.put("sections", List.of(Map.of("heading", "가짜 보고서",
+                "blocks", List.of(Map.of("id", "b1", "type", "text", "text", FAKE_NOTICE)))));
+        report.put("notes", List.of());
+        report.put("opinions", List.of());
+        report.put("opinionsSkippedReason", FAKE_NOTICE);
+        report.put("aiCards", List.of());
+        report.put("appendix", List.of());
+        report.put("basis", request.bundleCardIds().stream().map(id -> {
+            Map<String, Object> b = new LinkedHashMap<>();
+            b.put("cardId", id);
+            b.put("kind", cards.getOrDefault(id, Map.of()).get("kind"));
+            b.put("label", id);
+            b.put("usedInBody", false);
+            return b;
+        }).toList());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("schemaVersion", 1);
+        result.put("report", report);
+        result.put("meta", Map.of("warnings", List.of(FAKE_NOTICE), "resubmits", 0, "toolCalls", 0, "forced", false));
+        return result;
     }
 
     /**

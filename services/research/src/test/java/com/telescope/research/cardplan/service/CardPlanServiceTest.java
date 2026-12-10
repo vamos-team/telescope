@@ -10,6 +10,11 @@ import com.telescope.research.cardplan.dto.CardPlanStartResponse;
 import com.telescope.research.cardplan.dto.CardPlanSummaryResponse;
 import com.telescope.research.cardplan.entity.CardPlanRun;
 import com.telescope.research.cardplan.repository.CardPlanRunRepository;
+import com.telescope.research.datasync.entity.DataSyncRun;
+import com.telescope.research.datasync.entity.DataVersion;
+import com.telescope.research.datasync.repository.DataSyncRunRepository;
+import com.telescope.research.datasync.repository.DataVersionRepository;
+import com.telescope.research.datasync.service.DataSyncProperties;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
@@ -23,8 +28,12 @@ import com.telescope.research.infra.python.DataSyncRequest;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.JobStartResponse;
 import com.telescope.research.infra.python.JobStatusResponse;
+import com.telescope.research.infra.python.NewsLiveClient;
+import com.telescope.research.infra.python.NewsLiveException;
+import com.telescope.research.infra.python.NewsPinned;
 import com.telescope.research.infra.python.PredictionRequest;
 import com.telescope.research.infra.python.PythonAiClient;
+import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobRepository;
@@ -63,7 +72,7 @@ import static org.mockito.Mockito.when;
 @DataJpaTest(properties = "app.job.result-save-max-attempts=2")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, CardPlanService.class, CardPlanResultHandler.class,
-        JobService.class, JobTransports.class, CardPlanServiceTest.TestBeans.class})
+        CardPlanLiveNews.class, JobService.class, JobTransports.class, CardPlanServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class CardPlanServiceTest {
 
@@ -79,6 +88,9 @@ class CardPlanServiceTest {
     @Autowired FakeAi ai;
     @Autowired DocumentService documentService;
     @Autowired DataSyncService dataSyncService;
+    @Autowired NewsLiveClient newsLive;
+    @Autowired DataVersionRepository dataVersionRepository;
+    @Autowired DataSyncRunRepository syncRunRepository;
 
     Long canvasId;
     Long owner;
@@ -96,7 +108,7 @@ class CardPlanServiceTest {
         canvas.roles.put(editor, "edit");
         canvas.roles.put(viewer, "view");
         ai.reset();
-        Mockito.reset(documentService, dataSyncService);
+        Mockito.reset(documentService, dataSyncService, newsLive);
         when(documentService.analysisDocuments(any(), any(), any())).thenReturn(
                 List.of(new AnalysisDocument(17L, 41L, "SKT", LocalDate.of(2026, 2, 10), null)));
         when(dataSyncService.activeVersion()).thenReturn(Optional.empty());
@@ -193,6 +205,41 @@ class CardPlanServiceTest {
     }
 
     @Test
+    void 네이버에서_찾은_뉴스_카드는_고르기로_저장하고_서버_발행일로_기준_시점을_다시_본다() {
+        when(dataSyncService.activeVersion()).thenReturn(Optional.of(savedDataVersion()));
+        Map<String, Object> pinned = Map.of("title", "SKT 유심 해킹", "originallink", "https://www.etnews.com/1");
+        Map<String, Object> broken = Map.of("title", "저장 실패", "originallink", "https://www.etnews.com/2");
+        Map<String, Object> late = Map.of("title", "기준 시점 뒤", "originallink", "https://www.etnews.com/3");
+        when(newsLive.pin("00159023", "", pinned)).thenReturn(new NewsPinned("bbbbbbbbbbbbbbbb", LocalDate.of(2026, 3, 30)));
+        when(newsLive.pin("00159023", "", broken))
+                .thenThrow(new NewsLiveException(NewsLiveException.Kind.FAILED, "저장 실패", null));
+        when(newsLive.pin("00159023", "", late)).thenReturn(new NewsPinned("cccccccccccccccc", LocalDate.of(2026, 4, 1)));
+
+        CardPlanStartResponse response = cardPlanService.start(editor, request("SKT 해킹 관련 뉴스"));
+        ai.status = new JobStatusResponse("ext-p", AiJobStatus.SUCCEEDED, Map.of(
+                "cards", List.of(
+                        // Agent가 보낸 기사 ID·발행일(네이버 시각)은 믿지 않고 고르기 응답 값으로 바꾼다
+                        Map.of("key", "n1", "kind", "news", "articleId", "news:aaaaaaaaaaaaaaaa", "publishedDate", "2026-03-29",
+                                "source", "live", "company", "SKT", "item", pinned, "reason", "해킹 경위"),
+                        Map.of("key", "n2", "kind", "news", "articleId", "news:dddddddddddddddd", "publishedDate", "2026-03-01",
+                                "source", "live", "company", "SKT", "item", broken),                         // 저장 실패
+                        Map.of("key", "n3", "kind", "news", "articleId", "news:eeeeeeeeeeeeeeee", "publishedDate", "2026-03-31",
+                                "source", "live", "company", "SKT", "item", late),                           // 고정 발행일이 기준 시점 뒤
+                        Map.of("key", "n4", "kind", "news", "articleId", "1111111111111111", "publishedDate", "2026-02-01")),  // 판 기사
+                "links", List.of(), "meta", Map.of("warnings", List.of())), null);
+
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        CardPlanResponse shown = cardPlanService.get(viewer, response.planId());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> cards = (List<Map<String, Object>>) ((Map<String, Object>) shown.plan()).get("cards");
+        assertThat(cards).extracting(c -> c.get("key") + "=" + c.get("articleId"))
+                .containsExactly("n1=bbbbbbbbbbbbbbbb", "n4=1111111111111111");
+        assertThat(cards.get(0)).doesNotContainKeys("source", "item", "company", "publishedDate");
+        assertThat(shown.droppedCount()).isEqualTo(2);
+        assertThat(shown.warnings()).containsExactly(CardPlanLiveNews.SAVE_FAILED_WARNING.formatted(1));
+    }
+
+    @Test
     void 모두_빠지면_성공한_빈_배치안에_이유를_더한다() {
         CardPlanStartResponse response = cardPlanService.start(editor, request("문장"));
         ai.status = new JobStatusResponse("ext-p", AiJobStatus.SUCCEEDED, Map.of(
@@ -238,6 +285,15 @@ class CardPlanServiceTest {
                 .satisfies(s -> assertThat(s.cardCount()).isNull());
     }
 
+    /** 재무 데이터 판 행(FK 때문에 있어야 한다). 활성 여부는 목이 정하므로 비활성으로 둔다. */
+    private DataVersion savedDataVersion() {
+        Long jobId = jobRepository.save(Job.create(JobType.DATA_SYNC)).getId();
+        Long runId = syncRunRepository.save(DataSyncRun.dartXbrl(jobId, null)).getId();
+        DataVersion version = DataVersion.activeOf(runId, "duckdb/finance-" + jobId + ".duckdb", null);
+        version.deactivate();
+        return dataVersionRepository.save(version);
+    }
+
     @TestConfiguration
     static class TestBeans {
 
@@ -269,6 +325,16 @@ class CardPlanServiceTest {
         @Bean
         DataSyncService dataSyncService() {
             return Mockito.mock(DataSyncService.class);
+        }
+
+        @Bean
+        NewsLiveClient newsLiveClient() {
+            return Mockito.mock(NewsLiveClient.class);
+        }
+
+        @Bean
+        DataSyncProperties dataSyncProperties() {
+            return new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00190321", "KT"), Map.of());
         }
     }
 
@@ -330,6 +396,11 @@ class CardPlanServiceTest {
 
         @Override
         public JobStartResponse startAnalystInsight(com.telescope.research.infra.python.AnalystInsightRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public JobStartResponse startReport(com.telescope.research.infra.python.ReportRequest request) {
             throw new UnsupportedOperationException();
         }
 

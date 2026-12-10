@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDocToc,
+  docSummary,
+  docViewOnUpdate,
+  initialDocView,
   extraUnitTables,
   isNumericCell,
   isXbrlTableId,
@@ -8,8 +11,10 @@ import {
   parseInline,
   parseReportBlocks,
   splitUnitTitle,
+  summaryVersionLabel,
   tocPreview,
   unitDisplayLabel,
+  visionBlock,
 } from "../docReport";
 
 describe("docReport 유틸", () => {
@@ -126,12 +131,58 @@ describe("docReport 유틸", () => {
       { type: "paragraph", text: "항목 | 당기 | 전기" },
       { type: "paragraph", text: "매출액 | 200" },
       { type: "table", tableId: "ir:0159023:2026Q1#vb1-1", title: "1Q26 실적 요약", xbrl: false, vlm: true },
-      { type: "callout", kind: "figure", label: "그림 설명 · VLM", text: "분기별 AI 매출 추이 막대 그래프" },
+      { type: "callout", kind: "figure", label: "그림 설명 · 이미지에서 추출", text: "분기별 AI 매출 추이 막대 그래프" },
       { type: "callout", kind: "chart", label: "차트 텍스트", text: "2025 4.2조 / 2026E 4.5조" },
     ]);
     expect(isNumericCell("1,234.5")).toBe(true);
     expect(isNumericCell("-3.2%")).toBe(true);
     expect(isNumericCell("홍길동")).toBe(false);
+  });
+
+  it("이어지는 VLM 판독 문단은 한 묶음으로 합치고 표 · 본문에서 끊는다", () => {
+    const v = (t: string) => `[VLM 판독, 확인 필요] ${t}`;
+    const raw = [
+      v("SK telecom"),
+      v("Investor Briefing"),
+      "",
+      v("2026년 1분기 실적"),
+      v("AI 데이터센터 · 유무선 통신 · AI 서비스"),
+      "본문 문단입니다.",
+      v("다음 판독"),
+    ].join("\n");
+
+    expect(parseReportBlocks(raw)).toEqual([
+      { type: "vision", title: "SK telecom", subtitle: "Investor Briefing", lead: "", chips: ["2026년 1분기 실적", "AI 데이터센터 · 유무선 통신 · AI 서비스"], lines: [] },
+      { type: "paragraph", text: "본문 문단입니다." },
+      { type: "vision", title: "", subtitle: "", lead: "", chips: [], lines: ["다음 판독"] },
+    ]);
+  });
+
+  it("VLM 판독 묶음은 앞 짧은 줄을 제목 · 부제로, 첫 긴 문장을 핵심 문장으로 둔다", () => {
+    const v = (t: string) => `[VLM 판독, 확인 필요] ${t}`;
+    const lead = "서비스 수익 지속 성장과 구조적 경쟁력 강화를 통한 수익성 제고";
+    const raw = [
+      v("Key Performance"),
+      v("Q3 2026 Highlights"),
+      v(lead),
+      v("연결 서비스수익"),
+      v("연결 영업이익"),
+      v("[원문 표 ir:x#vb1-1] 연결 서비스수익"),
+      v("[그림 설명] 누적 막대 차트"),
+    ].join("\n");
+
+    expect(parseReportBlocks(raw).slice(0, 2)).toEqual([
+      { type: "vision", title: "Key Performance", subtitle: "Q3 2026 Highlights", lead, chips: [], lines: ["연결 서비스수익", "연결 영업이익"] },
+      { type: "table", tableId: "ir:x#vb1-1", title: "연결 서비스수익", xbrl: false, vlm: true },
+    ]);
+
+    const many = Array.from({ length: 10 }, (_, n) => `항목 ${n + 1}`);
+    expect(visionBlock(["Key Updates", "Q3 2026 Highlights", lead, ...many], false)).toEqual(
+      { type: "vision", title: "Key Updates", subtitle: "Q3 2026 Highlights", lead, chips: [], lines: many },
+    );
+    expect(visionBlock([lead, "짧은 줄"], false)).toEqual(
+      { type: "vision", title: "", subtitle: "", lead: "", chips: [], lines: [lead, "짧은 줄"] },
+    );
   });
 
   it("원문 목록의 비연속 번호(①·③, 3.·4.) marker를 그대로 보존한다", () => {
@@ -235,5 +286,44 @@ describe("docReport 유틸", () => {
     expect(parseDocCite("doc:ir-skt-1q26#p3")).toEqual({ docId: "ir-skt-1q26", unitId: "p3" });
     expect(parseDocCite("20260318000532:D320000#r1c0")).toBeNull();
     expect(parseDocCite("doc:")).toBeNull();
+  });
+});
+
+describe("문서 카드 요약 먼저 보기(#783)", () => {
+  it("비었거나 제목과 같은 요약은 없는 것으로 본다", () => {
+    expect(docSummary({ title: "분기보고서", summary: "  매출이 늘었다.\n이익이 줄었다. " })).toBe("매출이 늘었다.\n이익이 줄었다.");
+    expect(docSummary({ title: "분기보고서", summary: "" })).toBe("");
+    expect(docSummary({ title: "분기보고서", summary: null })).toBe("");
+    expect(docSummary({ title: "분기보고서", summary: " 분기보고서 " })).toBe("");
+    expect(docSummary(undefined)).toBe("");
+  });
+
+  it("요약이 있으면 요약부터, 없거나 근거 이동으로 열면 원문", () => {
+    expect(initialDocView("요약")).toBe("summary");
+    expect(initialDocView("")).toBe("original");
+    expect(initialDocView("요약", "u3")).toBe("original");
+  });
+
+  it("같은 문서가 나중에 요약과 함께 들어오면 사용자가 고르지 않았을 때만 요약으로 바꾼다", () => {
+    expect(docViewOnUpdate("original", "요약", undefined, false)).toBe("summary");
+    expect(docViewOnUpdate("original", "요약", undefined, true)).toBe("original");
+    expect(docViewOnUpdate("original", "요약", "u2", false)).toBe("original");
+    expect(docViewOnUpdate("summary", "", undefined, false)).toBe("original");
+  });
+
+  it("요약 버전은 프롬프트 판만 보인다", () => {
+    expect(summaryVersionLabel("dart-summary-1:gpt-6.1-terra")).toBe("dart-summary-1");
+    expect(summaryVersionLabel("dart-summary-2")).toBe("dart-summary-2");
+    expect(summaryVersionLabel(null)).toBe("");
+    expect(summaryVersionLabel(undefined)).toBe("");
+  });
+
+  it("줄바꿈으로 나눈 요약 문장은 줄마다 문단이 된다", () => {
+    const blocks = parseReportBlocks([
+      "SK텔레콤의 2026년 1분기 연결 매출은 전년 동기보다 소폭 늘어난 4조 4천억원 수준이다.",
+      "판매수수료가 늘면서 영업이익은 전년 동기 대비 12.9% 줄었고 감가상각비는 감소했다.",
+      "AI 데이터센터 사업은 가동률을 높이며 매출이 전년 동기 대비 38% 성장했다.",
+    ].join("\n"));
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
   });
 });

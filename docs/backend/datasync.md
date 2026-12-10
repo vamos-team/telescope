@@ -375,12 +375,45 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 
 - `CHROMA_URL`·모델 다운로드·S3 권한·실행 자원은 인프라 확인이 필요하다. 이 이슈의 backend 코드에서 `infra/` 매니페스트는 바꾸지 않는다.
 - 배포는 research에서 V22를 적용하고 경고 저장·조회가 가능한 상태를 먼저 만든 뒤 새 ingestion-worker를 연결한다. 이전 worker 결과의 경고 키가 없어도 research는 처리할 수 있다.
-- `<DATASYNC_DATA_DIR>/raw`(원본·재시도 기록)와 `documents`(파싱·VLM 결과)를 보존해야 다음 실행이 재사용할 수 있다. `/work`가 `emptyDir`인 현재 구성은 파드 재생성 때 사라지므로 PVC 또는 S3 보관·복원 방식을 인프라와 정한다.
+- `<DATASYNC_DATA_DIR>/raw`(원본·재시도 기록)와 `documents`(파싱·VLM 결과)를 보존해야 다음 실행이 재사용할 수 있다. 배포에서는 `/work`가 EFS(`shared-efs` PVC)라 파드 재시작·재생성에도 남는다(`infra/k8s/ingestion-worker.yaml`).
 - 별도 환경에서 만든 DuckDB를 S3에 복사하는 것만으로 research의 `DataVersion`이 등록되지는 않는다. 오늘 전체 적재의 실행 방식과 DuckDB 위치, ChromaDB 대상, `raw`·`documents` 위치를 확인한 뒤 정상 배치로 이어받는 방법을 정한다. 외부 결과 자동 반입 기능은 이번 연결 코드에 포함하지 않는다.
 - 운영 확인은 관리자 수동 실행으로 수집 → DuckDB·문서 적재 → S3 업로드 → 활성 판 전환 → 경고 조회까지 한다. 재처리 비용과 실패 경로는 소량 자료로 먼저 확인한다. 클러스터 확인 전에는 배포 완료로 간주하지 않는다.
 
+### 과거 뉴스 시드 넣기 (#732)
+
+네이버 뉴스 검색은 검색어당 최신 1,000건까지만 주고 기간 인자가 없어, 수집만으로는 최근 2주 정도만 쌓인다. 캔버스 기준 시점(분기 말일) 이전 기사를 쓰려면 과거 시드(JSONL)를 원본 폴더에 **직접 넣어야** 한다. 시드 형식·회사별 건수·기간은 `docs/ai/news-market-loading.md` 2장을 따른다(통신 3사, 2021-01 ~ 2026-08, SK브로드밴드 없음).
+
+- **넣는 위치**: `<DATASYNC_DATA_DIR>/raw/news_seed/*.jsonl`. 적재가 `news_seed/`의 `*.jsonl`을 모두 읽는다(`services/ingestion-worker/collectors/news_pages.py`). 파일 이름은 자유다. 배포에서 `DATASYNC_DATA_DIR=/work`이므로 경로는 `ingestion-worker-0:/work/raw/news_seed/`다.
+- **넣는 방법(배포)**: 시드 파일은 git에 올리지 않으므로(`data/`는 `.gitkeep`만) 운영자가 파드 저장소에 직접 복사한다.
+  ```
+  kubectl exec ingestion-worker-0 -- mkdir -p /work/raw/news_seed
+  kubectl cp <시드>.jsonl ingestion-worker-0:/work/raw/news_seed/<이름>.jsonl
+  # 확인: 줄 수·체크섬이 원본과 같은지
+  kubectl exec ingestion-worker-0 -- sh -c 'wc -l /work/raw/news_seed/*.jsonl; md5sum /work/raw/news_seed/*.jsonl'
+  ```
+- **반영 시점**: 다음 데이터 적재(예약 `DATASYNC_CRON` 또는 관리자 `POST /api/v1/data-sync-runs`)가 시드를 읽어 새 판에 넣는다. 시드 기사는 원문 주소를 찾으려고 제목으로 네이버를 검색하므로, 회사당 배치마다 500건까지만 처리된다. 주소·본문이 다 붙으려면 적재가 2~3번 지나야 한다(`news-market-loading.md` 10장).
+- **확인**: 새 판의 `news.article_source`에서 `seed` 건수와 회사별 발행일 범위를 본다(읽기 전용 조회). 넣기 전에는 `seed` 0건이다.
+- **다시 넣어야 하는 경우**: `/work`는 EFS(`shared-efs` PVC)라 파드 재시작·재생성에도 시드가 남는다. 다시 넣어야 하는 경우는 EFS PVC/볼륨 자체를 지우거나 새로 만들 때(새 클러스터·네임스페이스 등), 또는 `news_seed/` 내용을 지운 때다. 안 넣으면 과거 뉴스가 없는 상태로 돌아간다.
+
+## 9. 회사 정의 일원화 (#799)
+
+### S23. 검색어 회사 별칭을 설정으로 모은다
+
+- **문제**: 회사 정의가 설정(`app.datasync.company-names`, 고유번호→이름)과 코드(`PublicDocumentListService`의 하드코딩 `COMPANIES` 별칭 맵)로 흩어져, 회사가 바뀌면 두 곳(+프론트)을 고쳐야 했다. 별칭이 코드라 재배포도 필요했다.
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 설정에 `company-aliases`를 더하고 `DataSyncProperties.aliasToName()`으로 뽑는다** (선택) | 별칭이 설정 한 곳(`application.yml`)에 모인다. 재배포 없이 바꿀 수 있다. 짧은 이름 자신(SKT 등)은 자동 매칭해 설정엔 추가 별칭만 적는다. 판 검색과 실시간 검색(#734 B안)이 같은 소스를 쓴다 |
+| (b) 코드 상수 한 곳으로 모은다 | 흩어짐은 줄지만 회사가 바뀌면 여전히 코드 수정·재배포가 필요하다 |
+| (c) 회사 정의 전체를 회사 객체 목록으로 재구조화 | 가장 깔끔하지만 `DataSyncProperties` 생성자 모양이 바뀌어 호출·테스트 변경 폭이 크다. 지금 범위(별칭 일원화)에는 과하다 |
+
+- `company-names`(고유번호→이름)는 그대로 둔다(#288 공용 문서 등록이 쓴다). `company-aliases`(이름→별칭 목록)를 더해 `aliasToName()`(소문자 낱말→짧은 이름)을 만든다. 짧은 이름 자신은 자동으로 들어간다.
+- `PublicDocumentListService`의 하드코딩 `COMPANIES`를 없애고 `aliasToName()`을 쓴다. 판 공시·IR·뉴스 목록 검색 동작은 그대로다.
+- 프론트(회사 목록·라벨)는 민기님 영역이라 이번 범위에 넣지 않는다(#734에서 협의). 실시간 검색이 검색어의 회사를 서버에서 파싱하는 변경(#734 B안)은 이 일원화 위에서 이어 한다.
+
 ### 확인 방법
 
+- `DataSyncPropertiesTest`: `aliasToName()`이 짧은 이름 자신과 설정 별칭을 소문자로 대응하는지.
 - `libs/job-shell/tests/test_datasync.py`: 기본 연결이 실제로 통합 함수 경로를 사용하는지, 회사 목록 전달, 부분 문서 실패 후 S3 업로드·경고 반환, 잘못된 경고 형식의 업로드 차단, 작업 상태 API에서 결과 유지.
 - `DataSyncServiceTest`: 문서 경고와 함께 재무 판 활성화, 이력에서 경고 조회, 이전 worker 결과 호환, 잘못된 결과가 기존 활성 판을 유지하는지 확인.
 - `DataSyncControllerTest`: 관리자 이력 API가 `warnings`를 응답하는지 확인.

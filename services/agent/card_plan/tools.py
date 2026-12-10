@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -21,13 +22,16 @@ from job_shell.jobs.pipeline import JobContext
 
 from analysis.retrieval import RetrievalClient, RetrievalError
 from analysis.sources import Chunk
-from card_plan.models import RETRIEVAL_COMPANY, Interpretation, Ledger, SeenArticle, SeenTable
+from card_plan.models import RETRIEVAL_COMPANY, Interpretation, Ledger, SeenArticle, SeenLiveArticle, SeenTable
 
 log = logging.getLogger(__name__)
 
 MAX_RESULT_CHARS = 12000
 DEFAULT_TABLE_ROWS = 120
 SEARCH_TOP_K = 8
+# 작업 하나에서 부를 수 있는 네이버 검색 수(#735 L3). retrieval은 여러 Pod로 돌아 작업별로 셀 수 없어 여기서 센다
+MAX_LIVE_CALLS = 2
+LIVE_LIMIT = 10
 CORP_CODES = {"SKT": "00159023", "KT": "00190321", "LGU+": "00231363", "SKB": "00243988"}
 
 # MVP 대시보드 패널(docs/frontend/canvas-cards.md D30, research CardPlanCheck.DASH_PANELS). 회사 패널은 SKT 연결 기준이다
@@ -62,7 +66,7 @@ SUBMIT = "submit_plan"
 SUBMIT_SPEC = _fn(SUBMIT, (
     "캔버스에 올릴 배치안을 내고 작업을 마칩니다. 한 번만 부릅니다. 카드의 ID는 이번에 도구 결과에서 받은 값만 씁니다: "
     "표 카드는 get_filing_table로 읽은 표의 table_id와 그 표의 행 번호 r·열 번호 c, 문서 카드는 내용을 읽은 문서의 "
-    "document_id, 시각화 카드는 list_dashboard_panels의 panel, 뉴스 카드는 search_news의 article_id. 비교 카드(compare)는 "
+    "document_id, 시각화 카드는 list_dashboard_panels의 panel, 뉴스 카드는 search_news(있으면 search_news_live)의 article_id. 비교 카드(compare)는 "
     "같은 배치안의 표 카드 key 2개 이상을 sources에 넣습니다. 연결(links)은 근거 관계를 잇습니다: 문서 → 그 문서가 설명하는 표나 "
     "비교 카드, 원인 표 → 결과 표. 뉴스 카드에는 연결을 만들지 않습니다."),
     {"cards": {"type": "array", "items": {"type": "object", "properties": {
@@ -117,6 +121,15 @@ DOC_SPECS = [
         "기사는 뉴스 카드(article_id)로 올릴 수 있습니다. 공시 표·문서가 같은 내용을 보여 주면 그것을 먼저 고릅니다.",
         {"company": _COMPANY, "keywords": {"type": "array", "items": _STR}, "date_from": _STR}, ["company", "keywords"]),
 ]
+LIVE_SPEC = _fn("search_news_live", "네이버 뉴스에서 회사 기사를 찾습니다(판 밖). search_news에 사건을 직접 다룬 기사가 없거나 부족할 "
+                "때만 씁니다. 작업당 2번까지입니다. 검색어는 회사명과 사건 낱말 1~2개로 짧게 씁니다(예: 'SKT 해킹'). 낱말을 많이 넣거나 "
+                "기간·숫자를 넣으면 결과가 줄거나 엇나갑니다. 글자 검색이라 첫 결과가 부족하면 두 번째는 다른 낱말로 찾습니다"
+                "(예: 'SK텔레콤 유심 유출'). 관련도순이라 사건과 무관한 옛 기사도 "
+                "섞이므로 제목·요약에 회사와 사건이 함께 나오는 기사만 고릅니다. 사건을 직접 다룬 기사는 뉴스 카드(article_id)로 "
+                "올릴 수 있습니다.",
+                {"company": _COMPANY, "query": {"type": "string", "description": "검색어 1~100자"},
+                 "sort": {"type": "string", "enum": ["sim", "date"], "description": "sim 관련도순(기본, 과거 사건), date 최신순"}},
+                ["company", "query"])
 SEARCH_SPEC = _fn("search_documents", "공용 문서에서 질의 문장과 뜻이 가까운 조각을 찾습니다. 어느 문서에 사건이 적혔는지 모를 때 먼저 씁니다.",
                   {"query": _STR, "company": _COMPANY}, ["query"])
 
@@ -150,17 +163,21 @@ class Toolbox:
     """도구 하나를 실행하고 결과 글을 돌려준다. 조회 기록을 함께 남긴다."""
 
     def __init__(self, ctx: JobContext, payload: dict[str, Any], client: RetrievalClient, interp: Interpretation,
-                 search: Search | None = None) -> None:
+                 search: Search | None = None, live_news: bool = False) -> None:
         self.ctx = ctx
         self.interp = interp
         self.client = client
         self.search = search
         self.ledger = Ledger()
+        self.tool_counts: dict[str, int] = {}
+        self.tool_seconds: dict[str, float] = {}
         docs = [d for d in payload.get("allowed_documents") or [] if d.get("document_version_id") is not None]
         self.docs = {str(d["document_version_id"]): d for d in docs}
         self.doc_of_version = {v: str(d["document_id"]) for v, d in self.docs.items() if d.get("document_id") is not None}
         self.has_version = ctx.data_version is not None
         self.can_search = search is not None and self.has_version and bool(ctx.data_version.embed) and bool(self.docs)
+        # 네이버 검색(#765)은 설정으로 켠다. 뉴스 카드는 판이 있을 때만 남으므로(research도 같음) 판이 있을 때만 준다
+        self.live_news = live_news and self.has_version
 
     def specs(self) -> list[dict[str, Any]]:
         specs = list(DOC_SPECS)
@@ -172,6 +189,8 @@ class Toolbox:
             # 판이 없으면 공시 표·시각화·원문 표·뉴스 도구를 주지 않는다(retrieval도 거절한다)
             specs = [s for s in specs if s["function"]["name"] not in {"get_document_table", "search_document_tables",
                                                                         "search_news"}]
+        if self.live_news:
+            specs.append(LIVE_SPEC)
         return specs + [SUBMIT_SPEC]
 
     def run(self, name: str, raw_args: str) -> str:
@@ -186,6 +205,7 @@ class Toolbox:
         if handler is None or name not in allowed or name == SUBMIT:
             return _clip({"error": "UNKNOWN_TOOL", "message": f"쓸 수 없는 도구입니다: {name}"})
         self.ledger.calls += 1
+        started = time.perf_counter()
         try:
             return _clip(handler(args))
         except RetrievalError as e:
@@ -195,6 +215,9 @@ class Toolbox:
         except Exception as e:  # 시간 초과·연결 오류: 작업을 멈추지 않고 LLM에 알린다
             log.warning("카드 구성 도구 %s 실패(작업 %s): %s", name, self.ctx.job_id, type(e).__name__)
             return _clip({"error": "UNAVAILABLE", "message": "조회하지 못했습니다. 다른 도구나 인자로 이어 가세요."})
+        finally:
+            self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
+            self.tool_seconds[name] = self.tool_seconds.get(name, 0.0) + time.perf_counter() - started
 
     # ---- retrieval 도구 ----
 
@@ -304,6 +327,30 @@ class Toolbox:
                 continue
             self.ledger.news[str(art["article_id"])] = SeenArticle(str(art["article_id"]), a["company"], published)
         return got
+
+    def _t_search_news_live(self, a: dict[str, Any]) -> Any:
+        if self.ledger.live_calls >= MAX_LIVE_CALLS:
+            return {"error": "LIVE_SEARCH_LIMIT",
+                    "message": f"네이버 검색은 작업당 {MAX_LIVE_CALLS}번까지입니다. 받은 결과로 이어 가세요."}
+        args = {"corp_code": CORP_CODES[a["company"]], "query": str(a["query"]), "sort": a.get("sort") or "sim",
+                "limit": LIVE_LIMIT}
+        # 인자가 맞는 호출만 센다. 네이버를 부르지 못해 실패한 호출(NEWS_LIVE_UNAVAILABLE 등)도 센다
+        self.ledger.live_calls += 1
+        got = self._call("search_news_live", args)
+        shown = []
+        for art in (got.get("articles") or []) if isinstance(got, dict) else []:
+            item = art.get("item")
+            try:
+                published = date.fromisoformat(str(art["published_date"])[:10])
+                article_id = str(art["article_id"])
+            except (KeyError, ValueError):
+                continue
+            if not isinstance(item, dict) or not item:
+                continue
+            self.ledger.live[article_id] = SeenLiveArticle(article_id, a["company"], published, item)
+            # item(네이버 원본)은 코드가 결과 카드에 싣는다. LLM에는 고르는 데 필요한 칸만 보여 글을 줄인다
+            shown.append({k: art.get(k) for k in ("article_id", "title", "publisher", "published_date", "description")})
+        return {"articles": shown, "live_calls_left": MAX_LIVE_CALLS - self.ledger.live_calls}
 
     def _t_search_documents(self, a: dict[str, Any]) -> Any:
         assert self.search is not None

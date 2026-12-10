@@ -21,7 +21,7 @@ const TRACK_MS = 120;
 /** 자동 종료 안내를 닫는 시간(ms) */
 const NOTICE_MS = 5000;
 
-export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "analysis">, enabled: boolean) {
+export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "report" | "analysis">, enabled: boolean) {
   const cv = useCanvas();
   /** 따라가기 전 내 화면. 중지 버튼 · Esc로 끝낼 때 돌아간다. 다른 사람으로 바꿔 따라가도 처음 값을 유지한다 */
   let home: FlowViewport | null = null;

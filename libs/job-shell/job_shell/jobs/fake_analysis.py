@@ -263,3 +263,38 @@ def fake_analyst_insight_result(ctx: JobContext, payload: dict[str, Any]) -> dic
         "evidenceTables": [],
         "meta": {"model": {"name": "fake", "revision": None}, "missingInputs": ["주가"], "warnings": [FAKE_NOTICE]},
     }
+
+
+REPORT_UNNAMED = "제목 없는 묶음"
+
+
+def fake_report_result(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """보고서 생성(#830) 가짜 결과(ai-contract 2.21 가짜 모드). 첫 메모의 첫 줄을 제목으로 한 글 블록 하나만 담는다.
+
+    참고 의견은 싣지 않고(회사를 정하지 않음), 묶음 카드는 모두 바탕 묶음(`basis`)에만 둔다. 가짜임을 `meta.warnings`에 밝힌다."""
+    bundle_ids = [str(c) for c in payload.get("bundle_card_ids") or []]
+    cards = {c.get("id"): c for c in (payload.get("canvas") or {}).get("cards") or [] if isinstance(c, dict)}
+    memo_ids = [cid for cid in bundle_ids if (cards.get(cid) or {}).get("kind") == "memo"]
+    first_line = next((ln.strip() for ln in str((cards.get(memo_ids[0]) or {}).get("text") or "").splitlines() if ln.strip()),
+                      "") if memo_ids else ""
+    name = payload.get("bundle_name") or REPORT_UNNAMED
+    canvas = payload.get("canvas") or {}
+    return {
+        "schemaVersion": 1,
+        "report": {
+            "title": first_line or name,
+            "lead": FAKE_NOTICE,
+            "bundle": {"name": name, "cardIds": bundle_ids, "memoCardIds": memo_ids},
+            "quarter": canvas.get("quarter"),
+            "asOfDate": ctx.as_of_date.isoformat() if ctx.as_of_date else None,
+            "sections": [{"heading": "가짜 보고서", "blocks": [{"id": "b1", "type": "text", "text": FAKE_NOTICE}]}],
+            "notes": [],
+            "opinions": [],
+            "opinionsSkippedReason": FAKE_NOTICE,
+            "aiCards": [],
+            "appendix": [],
+            "basis": [{"cardId": cid, "kind": (cards.get(cid) or {}).get("kind"), "label": cid, "usedInBody": False}
+                      for cid in bundle_ids],
+        },
+        "meta": {"warnings": [FAKE_NOTICE], "resubmits": 0, "toolCalls": 0, "forced": False},
+    }

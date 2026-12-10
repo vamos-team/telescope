@@ -77,9 +77,11 @@ def fake_retrieval(searches: list[dict] | None = None) -> FastMCP:
     server = FastMCP("fake-retrieval")
 
     @server.tool
-    def search_documents(query_embedding: list[float], top_k: int = 8, corp_code: str | None = None) -> dict:
+    def search_documents(query_embedding: list[float], top_k: int = 8, corp_code: str | None = None,
+                         period: str | None = None) -> dict:
         if searches is not None:
-            searches.append({"query_embedding": query_embedding, "top_k": top_k, "corp_code": corp_code})
+            searches.append({"query_embedding": query_embedding, "top_k": top_k, "corp_code": corp_code,
+                             **({"period": period} if period else {})})
         if corp_code == "00190321":  # KT: 임베딩 모델 불일치를 흉내 낸다
             raise ToolError(json.dumps({"code": "EMBED_MISMATCH", "message": "가짜 오류"}, ensure_ascii=False))
         return {"as_of_date": "2026-08-31", "hits": HITS, "missing_documents": []}
@@ -395,6 +397,14 @@ def test_search_sends_embedding_and_corp_code():
         assert recorder.searches[0]["corp_code"] is None
 
 
+@pytest.mark.parametrize("versions,expected", [(None, "2026Q1"), (["42"], None)])
+def test_search_sends_period_written_in_query(versions, expected):
+    recorder = Recorder()
+    client = RetrievalClient("http://unused/mcp/", "k", connect=recorder)
+    document_search(client, FakeEmbedder())(search_ctx(), "2026년 1분기 감가상각비가 늘었다", "SKT", versions)
+    assert recorder.searches[0].get("period") == expected  # 사용자가 이은 문서는 기간으로 거르지 않는다
+
+
 def test_narrowed_search_sends_subset_keys():
     _, recorder, _ = do_search("SKT", versions=["42", "99"])
     h = recorder.headers[0]
@@ -523,13 +533,16 @@ def table_server(log: list[tuple[str, object]], table_error: str | None = None) 
         return [{**_hit("41", "DART", text=f"조각 {n} {corp_code}"), "table_ids": tables}, _hit("42", "IR", text=f"글 {n}")]
 
     @server.tool
-    def search_documents(query_embedding: list[float], top_k: int = 8, corp_code: str | None = None) -> dict:
+    def search_documents(query_embedding: list[float], top_k: int = 8, corp_code: str | None = None,
+                         period: str | None = None) -> dict:
         log.append(("single", corp_code))
         return {"hits": hits(query_embedding, corp_code), "missing_documents": []}
 
     @server.tool
-    def search_documents_batch(query_embeddings: list[list[float]], top_k: int = 8, corp_code: str | None = None) -> dict:
+    def search_documents_batch(query_embeddings: list[list[float]], top_k: int = 8, corp_code: str | None = None,
+                               period: str | None = None) -> dict:
         log.append(("batch", (len(query_embeddings), corp_code)))
+        log.append(("period", period))
         return {"results": [hits(v, corp_code) for v in query_embeddings], "missing_documents": []}
 
     @server.tool
@@ -556,6 +569,16 @@ def batch_client(log, table_error=None):
         return server
 
     return RetrievalClient("http://unused/mcp/", "k", connect=connect), opened
+
+
+def test_search_many_groups_by_company_and_period():
+    log: list[tuple[str, object]] = []
+    client, _ = batch_client(log)
+    requests = [("2026년 1분기 가", "SKT", None), ("2025년 4분기 나", "SKT", None), ("2026년 1분기 다다", "SKT", None),
+                ("라", "SKT", None)]
+    document_search_many(client, VectorEmbedder())(search_ctx(), requests)
+    assert [x for kind, x in log if kind == "batch"] == [(2, "00159023"), (1, "00159023"), (1, "00159023")]
+    assert [x for kind, x in log if kind == "period"] == ["2026Q1", "2025Q4", None]
 
 
 @pytest.mark.parametrize("table_error", [None, "TABLE_NOT_FOUND"])
