@@ -122,8 +122,9 @@ public class NewsDocumentService {
     }
 
     /**
-     * 고른 기사를 화면 {@code Doc}으로 옮긴다({@code pending: true}). 썸네일은 고를 때 받은 원문 페이지의 {@code og:image}라
-     * 적재 뒤 판의 썸네일과 같다(#778). 원문 페이지를 못 받았으면 {@code null}이다.
+     * 고른 기사를 화면 {@code Doc}으로 옮긴다({@code pending: true}). 썸네일은 고를 때 받은 원문 페이지의 썸네일
+     * ({@code og:image} → {@code twitter:image} → JSON-LD {@code image} 순)이라 적재 뒤 판의 썸네일과 같다(#778).
+     * 원문 페이지를 못 받았거나 이미지가 없으면 {@code null}이다.
      */
     private NewsDocumentResponse toDoc(NewsPinnedArticle a) {
         Map<String, String> names = dataSyncProperties.companyNames();
