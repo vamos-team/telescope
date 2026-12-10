@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bezierHitsObstacle, handleAnchor, pointsToRoundedSvgPath, routeStepEdge, type Rect } from "../edgeRouting";
+import { handleAnchor, pointsToRoundedSvgPath, routeStepEdge, type Rect } from "../edgeRouting";
 
 function segmentIntersectsRect(a: [number, number], b: [number, number], r: Rect): boolean {
   const [x1, y1] = a, [x2, y2] = b;
@@ -78,13 +78,5 @@ describe("edgeRouting (변 중앙 앵커 · 직각 장애물 우회 45도 라운
     for (let i = 0; i < res!.points.length - 1; i++) {
       expect(segmentIntersectsRect(res!.points[i], res!.points[i + 1], mid)).toBe(false);
     }
-  });
-
-  it("A→C 곡선이 중간 열 카드 B 내부를 통과하는 경우를 감지한다", () => {
-    const a: Rect = { id: "a", x: 40, y: 40, w: 400, h: 300 };
-    const b: Rect = { id: "b", x: 600, y: 220, w: 400, h: 300 };
-    const c: Rect = { id: "c", x: 1160, y: 580, w: 400, h: 300 };
-    expect(bezierHitsObstacle(440, 190, "right", 1160, 730, "left", [a, b, c], "a", "c")).toBe(true);
-    expect(bezierHitsObstacle(440, 190, "right", 600, 370, "left", [a, b, c], "a", "b")).toBe(false);
   });
 });

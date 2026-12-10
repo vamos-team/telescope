@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // 캔버스 연결선(사용자 실선 · 근거 점선 공용):
 // - 실시간 노드 위치·크기에서 각 변의 정중앙 좌표를 직접 계산해 출발·도착 점과 항상 100% 일치시킨다.
-// - curve(곡선): 부드러운 베지어 곡선(getBezierPath)
+// - curve(곡선): 출발·도착 점을 잇는 베지어 곡선(getBezierPath). 카드를 피해 돌아가지 않는다(#839).
 // - step(직각): 장애물을 피해 돌아가며 45도 라운드로 꺾이는 경로(routeStepEdge)
 import { computed } from "vue";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, getSmoothStepPath, useVueFlow, type EdgeProps } from "@vue-flow/core";
 import { memberOf } from "../../stores/canvas";
-import { bezierHitsObstacle, handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
+import { handleAnchor, routeStepEdge, type EdgeRouteMode, type Rect, type Side } from "../edgeRouting";
 
 const props = defineProps<EdgeProps<{ memo?: string; by?: string; style?: EdgeRouteMode; onOpen?: (id: string) => void }>>();
 const { findNode, getNodes } = useVueFlow("canvas");
@@ -25,15 +25,14 @@ const routed = computed(() => {
     ? handleAnchor({ x: tn.computedPosition.x, y: tn.computedPosition.y, w: tn.dimensions.width, h: tn.dimensions.height }, tPos)
     : [props.targetX, props.targetY];
 
-  const obstacles: Rect[] = getNodes.value.map((n) => ({
-    id: n.id,
-    x: n.computedPosition.x,
-    y: n.computedPosition.y,
-    w: n.dimensions.width || 400,
-    h: n.dimensions.height || 300,
-  }));
-
-  if (mode === "step" || bezierHitsObstacle(sx, sy, sPos, tx, ty, tPos, obstacles, props.source, props.target)) {
+  if (mode === "step") {
+    const obstacles: Rect[] = getNodes.value.map((n) => ({
+      id: n.id,
+      x: n.computedPosition.x,
+      y: n.computedPosition.y,
+      w: n.dimensions.width || 400,
+      h: n.dimensions.height || 300,
+    }));
     const res = routeStepEdge({
       sx, sy, sourcePos: sPos,
       tx, ty, targetPos: tPos,
@@ -45,14 +44,12 @@ const routed = computed(() => {
       borderRadius: 24,
     });
     if (res) return [res.path, res.labelX, res.labelY] as const;
-    if (mode === "step") {
-      const fallback = getSmoothStepPath({
-        sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
-        targetX: tx, targetY: ty, targetPosition: props.targetPosition,
-        borderRadius: 24,
-      });
-      return [fallback[0], fallback[1], fallback[2]] as const;
-    }
+    const fallback = getSmoothStepPath({
+      sourceX: sx, sourceY: sy, sourcePosition: props.sourcePosition,
+      targetX: tx, targetY: ty, targetPosition: props.targetPosition,
+      borderRadius: 24,
+    });
+    return [fallback[0], fallback[1], fallback[2]] as const;
   }
 
   const bezier = getBezierPath({

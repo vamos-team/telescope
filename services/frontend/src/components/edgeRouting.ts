@@ -281,38 +281,6 @@ function fitStubLength(ax: number, ay: number, side: Side, initialStub: number, 
   return stub;
 }
 
-function bezierControl(x: number, y: number, side: Side, ox: number, oy: number, curvature = 0.25): [number, number] {
-  const offset = (dist: number) => dist >= 0 ? 0.5 * dist : curvature * 25 * Math.sqrt(-dist);
-  switch (side) {
-    case "left": return [x - offset(x - ox), y];
-    case "right": return [x + offset(ox - x), y];
-    case "top": return [x, y - offset(y - oy)];
-    case "bottom": return [x, y + offset(oy - y)];
-  }
-}
-
-/** 곡선(getBezierPath) 경로가 출발·도착 외의 중간 카드 영역을 통과하는지 판정한다. */
-export function bezierHitsObstacle(
-  sx: number, sy: number, sourcePos: Side,
-  tx: number, ty: number, targetPos: Side,
-  obstacles: Rect[], sourceId?: string, targetId?: string, pad = 4,
-): boolean {
-  const others = obstacles.filter((r) => r.id !== sourceId && r.id !== targetId);
-  if (!others.length) return false;
-  const [c1x, c1y] = bezierControl(sx, sy, sourcePos, tx, ty);
-  const [c2x, c2y] = bezierControl(tx, ty, targetPos, sx, sy);
-  const steps = 24;
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps, u = 1 - t;
-    const bx = u * u * u * sx + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * tx;
-    const by = u * u * u * sy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ty;
-    for (const r of others) {
-      if (bx > r.x - pad && bx < r.x + r.w + pad && by > r.y - pad && by < r.y + r.h + pad) return true;
-    }
-  }
-  return false;
-}
-
 /** 직각(step) 모드: 카드 장애물을 우회하고 중간 지점에서 45도 라운드로 꺾이는 경로를 계산한다. */
 export function routeStepEdge(input: StepRouteInput): RouteResult | null {
   const { sx, sy, sourcePos, tx, ty, targetPos, obstacles, sourceId, targetId } = input;
