@@ -61,3 +61,18 @@ def test_appendix_and_basis_use_names_and_news_title():
     news = next(a for a in appendix if a["cardId"] == "n1")
     assert news["label"] == "SK텔레콤 2분기 영업이익 37% 감소"
     assert news["content"]["title"] == "SK텔레콤 2분기 영업이익 37% 감소"
+
+
+def test_non_ir_document_without_title_keeps_kind_for_screen_name():
+    s = scope()
+    s.cards["d1"] = {k: v for k, v in s.cards["d1"].items() if k != "title"}
+    s.documents["41"] = {**DOC, "doc_version": "dart:20260318000532@89c6b70b5bc04b24"}
+    names = card_names(CTX, s, Client(), Sources(_article))
+    assert names["d1"] == "doc"
+
+
+def test_ir_document_without_title_gets_quarter_name():
+    s = scope()
+    s.cards["d1"] = {k: v for k, v in s.cards["d1"].items() if k != "title"}
+    s.documents["41"] = {**DOC, "doc_version": "ir:00159023:2025Q2@a"}
+    assert "2분기 실적발표" in card_names(CTX, s, Client(), Sources(_article))["d1"]

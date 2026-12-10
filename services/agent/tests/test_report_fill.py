@@ -143,3 +143,14 @@ def test_quote_title_is_document_name_not_version_key():
     title = sections[0]["blocks"][0]["filled"]["title"]
     assert title == public_title(s.cards["d1"], DOC)
     assert title != DOC["doc_version"]
+
+
+def test_quote_title_of_non_ir_document_is_empty_not_generic():
+    s = scope()
+    s.cards["d1"] = {k: v for k, v in s.cards["d1"].items() if k != "title"}
+    s.documents["41"] = {**DOC, "doc_version": "dart:20260318000532@89c6b70b5bc04b24"}
+    draft = Draft(title="t", lead="l", sections=[{"heading": "장", "blocks": [
+        {"id": "b3", "type": "quote", "cardId": "d1", "unitId": "p4", "phrase": "영업이익은 전년보다 증가했다"}]}])
+    sections, problems = fill_blocks(CTX, draft, s, FakeClient(), charts=None)
+    assert problems == []
+    assert sections[0]["blocks"][0]["filled"]["title"] is None
