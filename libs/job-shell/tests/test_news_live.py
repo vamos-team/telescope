@@ -43,7 +43,8 @@ def fake_collectors(monkeypatch):
         state["calls"].append(("pin", item, corp_code, query, str(raw_dir)))
         if state["pin_error"]:
             raise state["pin_error"]
-        return {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json", "page": "saved"}
+        return {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json", "page": "saved",
+                "publishedDate": state["selected"].get("0123456789abcdef")}  # 수집기가 고를 때 고정한 발행일(#761)
 
     news_live.search, news_live.pin = search, pin
 
@@ -143,9 +144,8 @@ def test_pin_saves_into_the_datasync_raw_folder(make_client, fake_collectors, tm
 
     assert res.status_code == 200
     assert res.json() == {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json",
-                          "page": "saved", "publishedDate": "2025-04-22"}  # 적재와 같은 규칙으로 계산한 발행일(#758)
-    assert fake_collectors["calls"] == [("pin", item, "00159023", "요금", str(tmp_path / "raw")),
-                                        ("lookup", str(tmp_path / "raw"), ["0123456789abcdef"], None)]
+                          "page": "saved", "publishedDate": "2025-04-22"}  # 수집기가 고정한 발행일을 그대로 전한다(#758·#761)
+    assert fake_collectors["calls"] == [("pin", item, "00159023", "요금", str(tmp_path / "raw"))]  # 발행일을 다시 계산하지 않는다
 
 
 def test_pin_rejects_bad_items_and_reports_save_failures(make_client, fake_collectors, tmp_path):
