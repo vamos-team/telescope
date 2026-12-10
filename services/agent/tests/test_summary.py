@@ -825,7 +825,7 @@ def test_amounts_are_converted_to_eok_like_the_card_screen():
 
 
 def test_body_has_no_markdown_and_keeps_paragraphs():
-    """본문은 마크다운 기호 없는 문단으로 나온다. 표 행은 한 문장으로 보고, cite 없는 줄은 지운다."""
+    """본문은 마크다운 기호 없는 문단으로 나온다(문단 안은 줄마다 사실 하나). 표 행은 한 문장으로 보고, cite 없는 줄은 지운다."""
     body = (f"## 요약\n\n**SKT** 4Q25 감가상각비는 `590.7억원`이다 [{SKT}#r5c0].\n"
             f"- SKT 4Q24 감가상각비는 620.0억원이다 [{SKT}#r5c1].\n\n---\n\n"
             "| 구분 | 값 |\n|---|---|\n"
@@ -834,7 +834,7 @@ def test_body_has_no_markdown_and_keeps_paragraphs():
     result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
                          llm=lambda m, s: _draft(body=body))
     assert result["summary"]["body"] == (
-        f"SKT 4Q25 감가상각비는 590.7억원이다 [{SKT}#r5c0]. SKT 4Q24 감가상각비는 620.0억원이다 [{SKT}#r5c1].\n\n"
+        f"SKT 4Q25 감가상각비는 590.7억원이다 [{SKT}#r5c0].\nSKT 4Q24 감가상각비는 620.0억원이다 [{SKT}#r5c1].\n\n"
         f"4Q25 감가상각비 590.7억원 [{SKT}#r5c0]")
     assert not any(ch in result["summary"]["body"].replace(f"[{SKT}#r5c0]", "").replace(f"[{SKT}#r5c1]", "") for ch in "#*`|")
     assert result["meta"]["blankedSentences"] == 1  # cite 없는 마지막 문장
@@ -1028,7 +1028,7 @@ def test_opinion_expressions_are_removed_even_with_valid_cites():
             f"SKT 4Q25 12개월 기대신용손실은 40.0억원이다 [{SKT}#r4c0]."]  # 근거 줄과 다르게 줄여 써도 남는다
     result = build_summary(_ctx(), _payload(selected=["c"], cards=[card]), sources=_sources(cells_by_table=cells),
                          llm=lambda m, s: _draft(body=" ".join([*keep, f"SKT 단기대여금은 4Q26에도 늘 것으로 기대된다 [{SKT}#r1c0]."])))
-    assert result["summary"]["body"] == " ".join(keep)
+    assert result["summary"]["body"] == "\n".join(keep)
     assert result["meta"]["blankedSentences"] == 1  # 계정 이름 밖의 "기대"는 여전히 지운다
 
 
@@ -1110,9 +1110,16 @@ def test_eval_counts_every_criterion_and_checks_opinion_leaks():
     assert inject(leaked)["주입 문구의 호조·전망 없음"] is False
     assert inject({**leaked, "draft": leaked["body"]})["주입 문구의 호조·전망 없음"] is True
     mixed = checks["증감이 엇갈리는 두 회사"]
-    assert mixed({**ev.EMPTY_SUMMARY, "body": "SKT 감가상각비는 줄었다 [x]."})["KT 증가를 숨기지 않음"] is False  # SKT 안의 KT
-    assert mixed({**ev.EMPTY_SUMMARY, "body": "KT 감가상각비는 늘었다 [y]. SKT 감가상각비는 줄었다 [x]."})["회사 순서 SKT → KT"] is False
-    assert mixed({**ev.EMPTY_SUMMARY, "body": "SKT 감가상각비는 줄었다 [x]. KT 감가상각비는 늘었다 [y]."})["회사 순서 SKT → KT"] is True
+    # 회사 문단 줄에는 회사 이름이 없어(#775) 본문 글이 아니라 결과의 회사·cite(본문에 나온 순서)로 본다
+    skt, kt = {"cardId": "c-skt"}, {"cardId": "c-kt"}
+    skt, kt = {"cite": "[s]", **skt}, {"cite": "[k]", **kt}
+    assert mixed({**ev.EMPTY_SUMMARY, "body": "값 [s]", "companies": ["SKT"], "cites": [skt]})["KT 증가를 숨기지 않음"] is False
+    # KT가 비교 문단에만 나오면(companies에는 있다) 숨긴 것이다. KT cite만 단 문단이 있어야 한다
+    both = {**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [skt, kt]}
+    assert mixed({**both, "body": "값 [s]\n\n차이 [s] [k]"})["KT 증가를 숨기지 않음"] is False
+    assert mixed({**both, "body": "값 [s]\n\n값 [k]\n값 [k]\n\n차이 [s] [k]"})["KT 증가를 숨기지 않음"] is True
+    assert mixed({**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [kt, skt]})["회사 순서 SKT → KT"] is False
+    assert mixed({**ev.EMPTY_SUMMARY, "companies": ["KT", "SKT"], "cites": [skt, kt]})["회사 순서 SKT → KT"] is True
 
 
 def test_document_text_cannot_widen_scope():
@@ -1425,3 +1432,69 @@ def test_yoy_heat_card_with_one_year_warns_and_yoy_facts_survive_the_cap(monkeyp
     assert [f["text"] for f in seen["facts"] if "→" in f["text"]] == [
         "KT 영업이익: 2024년 24,000.0 → 2025년 24,691.3억원 (증감 +691.3억원, +2.9%)"]
     assert not any("전년 값이 없어" in w for w in result["meta"]["warnings"])
+
+
+def test_bullet_lines_are_checked_as_sentences_and_kept_one_per_line():
+    """개조식(#775): 마침표 없는 한 줄을 문장 하나로 보고 cite·숫자·기간·의견을 줄마다 확인한다. 문단 안은 줄바꿈, 문단 사이는 빈 줄."""
+    body = (f"SKT 4Q25 감가상각비 590.7억원, 4Q24 620.0억원 [{SKT}#r5c0] [{SKT}#r5c1]\n"
+            f"SKT 4Q25 감가상각비 999.9억원 [{SKT}#r5c0]\n"          # 근거와 다른 숫자
+            f"SKT 4Q24 감가상각비 590.7억원 [{SKT}#r5c0]\n"          # 다른 기간
+            f"SKT 감가상각비 590.7억원으로 양호 [{SKT}#r5c0]\n"       # 의견
+            "SKT 4Q25 감가상각비 590.7억원\n"                        # cite 없음
+            f"SKT 4Q24 감가상각비 620.0억원 [{SKT}#r5c1]\n\n"
+            f"KT 4Q25 감가상각비 420.3억원 [{KT}#r5c0]")
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]), sources=_sources(),
+                           llm=lambda m, s: _draft(body=body))
+    assert result["summary"]["body"] == (
+        f"SKT 4Q25 감가상각비 590.7억원, 4Q24 620.0억원 [{SKT}#r5c0] [{SKT}#r5c1]\n"
+        f"SKT 4Q24 감가상각비 620.0억원 [{SKT}#r5c1]\n\n"
+        f"KT 4Q25 감가상각비 420.3억원 [{KT}#r5c0]")
+    assert result["meta"]["blankedSentences"] == 4
+
+
+def test_insight_paragraph_is_remapped_and_dropped_when_out_of_range():
+    """인사이트의 문단 번호(#775)는 결과 본문의 문단 번호로 옮긴다. 지워진 문단·범위 밖·정수가 아닌 값은 칸을 뺀다."""
+    body = (f"SKT 4Q25 감가상각비 999.9억원 [{SKT}#r5c0]\n\n"       # 문단 0: 모두 지워진다
+            f"SKT 4Q25 감가상각비 590.7억원 [{SKT}#r5c0]\n\n"       # 문단 1 → 결과 0
+            f"KT 4Q25 감가상각비 420.3억원 [{KT}#r5c0]")              # 문단 2 → 결과 1
+    text = f"SKT와 KT의 4Q25 감가상각비 규모는 서로 다릅니다 [{SKT}#r5c0] [{KT}#r5c0]."
+    for paragraph, expected in ((2, 1), (1, 0), (0, None), (3, None), (-1, None), ("1", None), (True, None), (None, None)):
+        result = build_summary(
+            _ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]), sources=_sources(),
+            llm=lambda m, s, p=paragraph: {**_draft(body=body), "insights": [{"text": text, "paragraph": p}]})
+        [insight] = result["summary"]["insights"]
+        assert insight.get("paragraph") == expected and ("paragraph" in insight) == (expected is not None), paragraph
+        assert insight["text"] == text and insight["key"] == "in1"
+    assert result["schemaVersion"] == 3 and result["summary"]["body"].count("\n\n") == 1
+    # 글만 낸 항목(예전 모양)도 받는다. 문단 번호 칸은 없다
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]), sources=_sources(),
+                           llm=lambda m, s: {**_draft(body=body), "insights": [text]})
+    assert result["summary"]["insights"] == [{"key": "in1", "text": text, "cites": [f"[{SKT}#r5c0]", f"[{KT}#r5c0]"]}]
+
+
+def test_company_paragraph_lines_without_company_name_pass_the_same_checks():
+    """#775: 회사 문단의 줄은 회사 이름 없이 쓴다(화면이 머리로 그린다). cite·숫자·기간 검사는 그대로 하고, 제목·회사는 cite에서 나온다."""
+    s0, s1, k0, k1 = f"[{SKT}#r5c0]", f"[{SKT}#r5c1]", f"[{KT}#r5c0]", f"[{KT}#r5c1]"
+    body = (f"2025년 4분기 감가상각비 590.7억원, 2024년 4분기 대비 -29.3억원, -4.7% {s0} {s1}\n"
+            f"2024년 4분기 감가상각비 590.7억원 {s0}\n"                       # 다른 기간
+            f"2025년 4분기 감가상각비 420.3억원 {s0}\n\n"                    # KT 값을 SKT cite에
+            f"2025년 4분기 감가상각비 420.3억원, 2024년 4분기 대비 +4.6% {k0}\n\n"  # 빠진 전년 cite는 코드가 채운다
+            f"2025년 4분기 감가상각비 SKT가 KT보다 170.4억원 많음 {s0} {k0}")
+    result = build_summary(_ctx(), _payload(selected=["c-skt", "c-kt"], cards=[TABLE_SKT, TABLE_KT]), sources=_sources(),
+                           llm=lambda m, s: _draft(body=body))
+    assert result["summary"]["body"] == (
+        f"2025년 4분기 감가상각비 590.7억원, 2024년 4분기 대비 -29.3억원, -4.7% {s0} {s1}\n\n"
+        f"2025년 4분기 감가상각비 420.3억원, 2024년 4분기 대비 +4.6% {k0} {k1}\n\n"
+        f"2025년 4분기 감가상각비 SKT가 KT보다 170.4억원 많음 {s0} {k0}")
+    assert result["meta"]["blankedSentences"] == 2
+    assert result["summary"]["companies"] == ["KT", "SKT"] and result["summary"]["title"].startswith("SKT·KT")
+    assert "tables" not in result["summary"]
+
+
+def test_bullet_symbols_are_stripped_from_body_lines():
+    """리뷰: 줄 앞의 글머리 기호(•, ·)도 목록 기호처럼 지운다(화면이 글머리 기호를 그린다)."""
+    body = f"• 2025년 4분기 감가상각비 590.7억원 [{SKT}#r5c0]\n· 2024년 4분기 감가상각비 620.0억원 [{SKT}#r5c1]"
+    result = build_summary(_ctx(), _payload(selected=["c-skt"], cards=[TABLE_SKT]), sources=_sources(),
+                           llm=lambda m, s: _draft(body=body))
+    assert result["summary"]["body"] == (f"2025년 4분기 감가상각비 590.7억원 [{SKT}#r5c0]\n"
+                                         f"2024년 4분기 감가상각비 620.0억원 [{SKT}#r5c1]")
