@@ -169,7 +169,7 @@ class JobServiceTest {
         LocalDateTime started = NOW.plusSeconds(10);
         LocalDateTime finished = NOW.plusSeconds(40);
 
-        jobService.applyStatusEvent(id, JobStatus.SUCCEEDED, null, Map.of("summary", "요약"), utc(started), utc(finished));
+        jobService.applyStatusEvent(id, null, JobStatus.SUCCEEDED, null, Map.of("summary", "요약"), utc(started), utc(finished));
 
         JobResponse done = jobService.getJob(id);
         assertThat(done.status()).isEqualTo(JobStatus.SUCCEEDED);
@@ -182,7 +182,7 @@ class JobServiceTest {
     void 상태_이벤트_FAILED는_사유와_함께_실패로_바꾸고_결과를_저장하지_않는다() {
         Long id = startedJob();
 
-        jobService.applyStatusEvent(id, JobStatus.FAILED, "검토 결과를 만들지 못했습니다.", null,
+        jobService.applyStatusEvent(id, null, JobStatus.FAILED, "검토 결과를 만들지 못했습니다.", null,
                 utc(NOW.plusSeconds(5)), utc(NOW.plusSeconds(20)));
 
         JobResponse done = jobService.getJob(id);
@@ -194,12 +194,39 @@ class JobServiceTest {
     @Test
     void 끝난_작업에_상태_이벤트가_다시_와도_결과를_덮지_않는다() {
         Long id = startedJob();
-        jobService.applyStatusEvent(id, JobStatus.SUCCEEDED, null, Map.of("n", 1), utc(NOW), utc(NOW.plusSeconds(1)));
+        jobService.applyStatusEvent(id, null, JobStatus.SUCCEEDED, null, Map.of("n", 1), utc(NOW), utc(NOW.plusSeconds(1)));
 
-        jobService.applyStatusEvent(id, JobStatus.SUCCEEDED, null, Map.of("n", 2), utc(NOW), utc(NOW.plusSeconds(1)));
+        jobService.applyStatusEvent(id, null, JobStatus.SUCCEEDED, null, Map.of("n", 2), utc(NOW), utc(NOW.plusSeconds(1)));
 
         assertThat(jobService.getJob(id).status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(resultHandler.saved).containsExactly(Map.of("n", 1));   // 두 번째는 저장되지 않는다(멱등)
+    }
+
+    @Test
+    void 같은_실행_번호의_RUNNING을_다시_받으면_시도_횟수를_올리지_않는다() {
+        Long id = startedJob();
+
+        jobService.applyStatusEvent(id, "a1", JobStatus.RUNNING, null, null, utc(NOW), null);
+        jobService.applyStatusEvent(id, "a1", JobStatus.RUNNING, null, null, utc(NOW), null);   // 다시 받음
+        jobService.applyStatusEvent(id, "a2", JobStatus.RUNNING, null, null, utc(NOW), null);   // 새 실행
+
+        assertThat(jobRepository.findById(id).orElseThrow().getAttempts()).isEqualTo(2);
+    }
+
+    @Test
+    void 예전_실행의_FAILED는_새_실행의_결과를_덮지_않는다() {
+        Long id = startedJob();
+        jobService.applyStatusEvent(id, "a1", JobStatus.RUNNING, null, null, utc(NOW), null);
+        jobService.applyStatusEvent(id, "a2", JobStatus.RUNNING, null, null, utc(NOW), null);   // 새 실행 시작
+
+        // 예전 실행(a1)의 FAILED는 현재 실행(a2)이 아니므로 버린다(끝나지 않아 폴링을 타지 않게 repo로 직접 확인)
+        jobService.applyStatusEvent(id, "a1", JobStatus.FAILED, "시간 초과", null, utc(NOW), utc(NOW.plusSeconds(1)));
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+
+        // 현재 실행(a2)의 SUCCEEDED는 반영한다
+        jobService.applyStatusEvent(id, "a2", JobStatus.SUCCEEDED, null, Map.of("ok", true), utc(NOW), utc(NOW.plusSeconds(2)));
+        assertThat(jobService.getJob(id).status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(resultHandler.saved).containsExactly(Map.of("ok", true));
     }
 
     @Test

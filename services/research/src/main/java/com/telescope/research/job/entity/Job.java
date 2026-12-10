@@ -58,6 +58,17 @@ public class Job extends BaseTimeEntity {
     private int resultSaveFailures;
 
     /**
+     * Kafka로 받은 작업의 지금 반영 중인 실행 번호(job-shell attemptId, #803, job-queue.md Q5).
+     * 상태 소비자는 이 번호의 최종 상태만 반영해 겹친 실행이 서로를 덮지 않게 한다. HTTP 경로 작업은 {@code null}이다.
+     */
+    @Column(length = 64)
+    private String currentAttemptId;
+
+    /** 서로 다른 실행 번호의 {@code RUNNING}을 센 시도 횟수(독 메시지 한도 판단, #803 Q7). HTTP 경로 작업은 0이다. */
+    @Column(nullable = false)
+    private int attempts;
+
+    /**
      * ai에 보낼 시작 요청 JSON(#64). 접수됐는지 모를 때 같은 요청을 다시 보내려고 둔다.
      * 시작(접수)되거나 실패로 끝나면 비운다. 변환은 서비스가 한다.
      */
@@ -205,6 +216,29 @@ public class Job extends BaseTimeEntity {
         }
         fail(errorMessage, now);
         return true;
+    }
+
+    /**
+     * Kafka {@code RUNNING}을 받았을 때 실행 번호를 반영한다(#803, job-queue.md Q5·Q7). 새 실행 번호면 현재 번호를 바꾸고
+     * 시도 횟수를 올린다. 같은 번호면 다시 받은 것이라 아무것도 하지 않는다. {@code attemptId}가 없으면(HTTP 등) 새 실행으로 본다.
+     *
+     * @return 새 실행이면 true
+     */
+    public boolean beginAttempt(String attemptId) {
+        if (attemptId != null && attemptId.equals(currentAttemptId)) {
+            return false;
+        }
+        currentAttemptId = attemptId;
+        attempts++;
+        return true;
+    }
+
+    /**
+     * 최종 상태(SUCCEEDED·FAILED)를 이 실행 번호로 반영해도 되는지(#803 Q5). 현재 실행 번호와 같을 때만 반영한다.
+     * 이미 새 실행이 시작된 뒤 끝난 예전 실행의 상태는 버린다. {@code attemptId}가 없으면(HTTP 등) 늘 허용한다.
+     */
+    public boolean isCurrentAttempt(String attemptId) {
+        return attemptId == null || attemptId.equals(currentAttemptId);
     }
 
     private void transitionTo(JobStatus next) {

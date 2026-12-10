@@ -64,7 +64,7 @@ public class JobStatusListener {
         }
 
         Object result = status == JobStatus.SUCCEEDED ? loadResult(event.jobId(), event.resultLocation()) : null;
-        jobService.applyStatusEvent(event.jobId(), status, event.errorMessage(), result,
+        jobService.applyStatusEvent(event.jobId(), event.attemptId(), status, event.errorMessage(), result,
                 event.startedAt(), event.finishedAt());
     }
 

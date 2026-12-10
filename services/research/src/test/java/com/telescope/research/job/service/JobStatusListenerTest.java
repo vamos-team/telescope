@@ -42,7 +42,7 @@ class JobStatusListenerTest {
                 + "\"resultLocation\":\"job-results/42/a1.json\"}"));
 
         ArgumentCaptor<Object> result = ArgumentCaptor.forClass(Object.class);
-        verify(jobService).applyStatusEvent(eq(42L), eq(JobStatus.SUCCEEDED), eq(null), result.capture(),
+        verify(jobService).applyStatusEvent(eq(42L), eq("a1"), eq(JobStatus.SUCCEEDED), eq(null), result.capture(),
                 eq(OffsetDateTime.parse("2026-12-10T00:00:10Z")), eq(OffsetDateTime.parse("2026-12-10T00:00:40Z")));
         assertThat(result.getValue()).isEqualTo(Map.of("summary", "요약"));
     }
@@ -52,7 +52,7 @@ class JobStatusListenerTest {
         listener.onStatus(envelope("{\"jobId\":42,\"attemptId\":\"a1\",\"status\":\"FAILED\","
                 + "\"errorMessage\":\"검토 결과를 만들지 못했습니다.\"}"));
 
-        verify(jobService).applyStatusEvent(eq(42L), eq(JobStatus.FAILED), eq("검토 결과를 만들지 못했습니다."),
+        verify(jobService).applyStatusEvent(eq(42L), eq("a1"), eq(JobStatus.FAILED), eq("검토 결과를 만들지 못했습니다."),
                 eq(null), any(), any());
         verifyNoInteractions(fileStorage);
     }
@@ -61,7 +61,7 @@ class JobStatusListenerTest {
     void SUCCEEDED인데_결과_위치가_없으면_결과_없이_완료한다() {
         listener.onStatus(envelope("{\"jobId\":42,\"attemptId\":\"a1\",\"status\":\"SUCCEEDED\"}"));
 
-        verify(jobService).applyStatusEvent(eq(42L), eq(JobStatus.SUCCEEDED), eq(null), eq(null), any(), any());
+        verify(jobService).applyStatusEvent(eq(42L), eq("a1"), eq(JobStatus.SUCCEEDED), eq(null), eq(null), any(), any());
         verifyNoInteractions(fileStorage);
     }
 
@@ -76,14 +76,14 @@ class JobStatusListenerTest {
     void 모르는_상태는_건너뛴다() {
         listener.onStatus(envelope("{\"jobId\":42,\"attemptId\":\"a1\",\"status\":\"CANCELLED\"}"));
 
-        verify(jobService, never()).applyStatusEvent(any(), any(), any(), any(), any(), any());
+        verify(jobService, never()).applyStatusEvent(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
     void jobId가_없으면_건너뛴다() {
         listener.onStatus(envelope("{\"attemptId\":\"a1\",\"status\":\"RUNNING\"}"));
 
-        verify(jobService, never()).applyStatusEvent(any(), any(), any(), any(), any(), any());
+        verify(jobService, never()).applyStatusEvent(any(), any(), any(), any(), any(), any(), any());
     }
 
     private static Resource resource(String json) {
