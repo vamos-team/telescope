@@ -11,7 +11,7 @@ import { toLocalCard } from "./snapshot";
 const OPINIONS: readonly Opinion[] = ["BUY", "HOLD", "SELL"];
 const DIRECTIONS: readonly Direction[] = ["UP", "KEEP", "DOWN"];
 /** 정해진 라벨이 아니면 그 칸은 없는 것으로 본다(research가 저장 때 이미 거르지만 화면도 지킨다). */
-const labelProbs = <L extends string>(v: { label: string; probs?: Partial<Record<string, number>> | null } | null | undefined, keys: readonly L[]): LabelProbs<L> | null =>
+export const labelProbs = <L extends string>(v: { label: string; probs?: Partial<Record<string, number>> | null } | null | undefined, keys: readonly L[]): LabelProbs<L> | null =>
   v && (keys as readonly string[]).includes(v.label) ? { label: v.label as L, probs: Object.fromEntries(keys.map((k) => [k, v.probs?.[k]])) as Partial<Record<L, number>> } : null;
 
 /** 서버 응답을 화면 모양으로 맞춘다. 계약(#657 api-spec 7.10)이 바뀌면 여기만 고친다. */

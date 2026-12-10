@@ -6,7 +6,11 @@ import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
 import SourcePanel, { type Pick } from "./components/SourcePanel.vue";
 import AnalysisView, { type CiteContext } from "./components/AnalysisView.vue";
-import AnalyzeCriteria from "./components/AnalyzeCriteria.vue";
+import ReportView from "./components/ReportView.vue";
+import ReportPreviewDialog from "./components/ReportPreviewDialog.vue";
+import { bundlesOf, type BundlePreview } from "./components/reportBundle";
+import { headerState } from "./components/reportPreview";
+import type { ReportSession, ReportSessionSummary } from "./components/report";
 import DashPreviewDialog, { type DashPreviewTarget } from "./components/DashPreviewDialog.vue";
 import SourceOverlay from "./components/SourceOverlay.vue";
 import DocOverlay from "./components/DocOverlay.vue";
@@ -50,8 +54,9 @@ import { lensNodeSelector, lensSide, type LensBox } from "./components/cardLens"
 import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, toneStyle, undoShortcut, STAMP_NAMES, type Card, type StampKind, type TableCard } from "./stores/canvas";
-import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
-import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
+import { SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
+import { analystViewErrorMessage, promptLayoutErrorMessage, reportErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
+import { listReportSessions, requestReports, resumeReport } from "./sync/report";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
 import { markFresh } from "./components/freshAi";
 import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
@@ -68,7 +73,7 @@ import { parse, sync, type Route } from "./router";
 
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
-const view = ref<"canvas" | "analysis">("canvas");
+const view = ref<"canvas" | "report" | "analysis">("canvas");  // analysis: 지난 분석(카드 지적 라벨 · 옛 주소로만 연다, #832)
 const lpOpen = ref(true), spOpen = ref(false);  // 캔버스 왼쪽(근거 데이터 · 메모) / 오른쪽(자료 검색) 사이드바. 오른쪽은 캔버스를 열 때마다 닫힌 채 시작
 // 오른쪽 사이드바 폭: 처음 열면 캔버스 영역의 절반, 왼쪽 경계선을 끌어 조정 (360px ~ 화면의 75%)
 const cview = ref<HTMLElement>(), spW = ref(0);
@@ -182,8 +187,6 @@ const renaming = ref(false);
 const vFocus = { mounted: (el: HTMLInputElement) => el.select() };
 // 헤더 분석하기: 누를 때마다 새 분석 하나. n은 누른 횟수, userInput은 이번 실행의 검토 기준(서버 분석 모드만, #220)
 const run = ref<{ n: number; userInput: string }>({ n: 0, userInput: "" });
-const anBtn = ref<HTMLButtonElement | null>(null);
-const critAt = ref<{ top: number; right: number } | null>(null);  // 검토 기준 입력창 위치(열려 있을 때만)
 const flagGo = ref<{ id: string; n: number } | null>(null);  // 캔버스 지적 라벨 → 분석 화면의 그 항목
 const selLink = ref<string | null>(null);
 
@@ -500,21 +503,67 @@ function addMemo(at?: { x: number; y: number }) {
 }
 // 자료 추가 · ⌘K: 사이드바만 열고 탭 화면부터 보여 줌 (검색창은 자동으로 고르지 않음)
 function openSearch() { spOpen.value = true; nextTick(fitSp); }
-function analyze(userInput = "") { if (!cv.cards.length) return; view.value = "analysis"; run.value = { n: run.value.n + 1, userInput }; }
-// 서버 분석 모드는 버튼 아래에 검토 기준 입력창을 띄우고, 로컬 목업은 검토 기준을 쓰지 않아 바로 시작
-const anReady = computed(() => !cv.readOnly && cv.cards.length > 0 && !cv.analyzing);
-function openAnalysis() {
-  view.value = "analysis";
+// 생성하기(#832, docs/ai/agent-report.md 9장): 메모와 이어진 카드 묶음마다 보고서를 만든다. 지난 분석 화면은 카드 지적 라벨로만 연다
+const reportBundles = computed(() => bundlesOf(cv.cards, cv.links));
+const gen = computed(() => headerState(cv.readOnly, reportBundles.value.bundles));
+const preview = ref<{ busy: boolean; error: string } | null>(null);
+const reportSession = ref<ReportSession | null>(null);
+const reportSessions = ref<ReportSessionSummary[]>([]);
+const reportLoading = ref(false);
+const reportError = ref("");
+let reportAbort: AbortController | null = null;
+let reportSeq = 0;  // 화면 차례. 캔버스를 바꾸거나 다른 보고서를 열면 늦게 온 앞 응답은 버린다
+
+function stopReport() { reportAbort?.abort(); reportAbort = null; reportSeq++; }
+function follow(seq: number) {
+  return (s: ReportSession) => { if (seq === reportSeq) reportSession.value = s; };
 }
-const anTip = computed(() => cv.readOnly ? "보기 전용 계정입니다." : !cv.cards.length ? "카드를 올린 뒤 분석할 수 있어요"
-  : cv.analyzing ? "분석이 진행 중이에요. 끝난 뒤 다시 시작할 수 있어요." : `지금 캔버스로 새 분석을 시작해요. ${EXTERNAL_AI_ANALYZE_NOTICE}`);
-function onAnalyzeClick() {
-  if (!anReady.value) return;
-  if (ANALYSIS_SYNC_MODE !== "server") { analyze(); return; }
-  const r = anBtn.value?.getBoundingClientRect();
-  critAt.value = r ? { top: Math.round(r.bottom + 8), right: Math.max(12, Math.round(window.innerWidth - r.right)) } : { top: 64, right: 20 };
+async function refreshReports(canvasId = cv.canvasId) {
+  try { const list = await listReportSessions(canvasId); if (canvasId === cv.canvasId) reportSessions.value = list; }
+  catch (e) { if (canvasId === cv.canvasId) reportError.value = reportErrorMessage(e); }
 }
-function onCriteria(text: string) { critAt.value = null; if (anReady.value) analyze(text); }
+/** 보고서 하나를 열고, 끝나지 않은 실행이 있으면 끝날 때까지 이어서 본다 */
+async function openReport(reportId: string) {
+  stopReport();
+  const seq = reportSeq, ctrl = new AbortController(); reportAbort = ctrl;
+  reportError.value = "";
+  try { await resumeReport(reportId, { signal: ctrl.signal, onUpdate: follow(seq) }); if (seq === reportSeq) await refreshReports(); }
+  catch (e) { if (seq === reportSeq && !ctrl.signal.aborted) reportError.value = reportErrorMessage(e); }
+}
+/** 보고서 탭: 목록을 읽고, 연 보고서가 없으면 맨 위 보고서를 연다 */
+async function openReports() {
+  view.value = "report";
+  const canvasId = cv.canvasId;
+  reportLoading.value = !reportSession.value;
+  await refreshReports(canvasId);
+  if (canvasId !== cv.canvasId) return;
+  reportLoading.value = false;
+  const top = reportSessions.value[0];
+  if (!reportSession.value && top) void openReport(top.reportId);
+}
+function onGenerateClick() {
+  if (gen.value.ready) preview.value = { busy: false, error: "" };
+}
+async function onGenerate(bundles: BundlePreview[]) {
+  if (!preview.value || preview.value.busy) return;
+  stopReport();
+  const seq = reportSeq, ctrl = new AbortController(); reportAbort = ctrl;
+  const canvasId = cv.canvasId;
+  preview.value = { busy: true, error: "" };
+  let started = false;
+  try {
+    await requestReports(canvasId, bundles, { signal: ctrl.signal, onUpdate: (s) => {
+      if (!started) { started = true; preview.value = null; view.value = "report"; reportError.value = ""; void refreshReports(canvasId); }
+      follow(seq)(s);
+    } });
+    if (seq === reportSeq) await refreshReports(canvasId);
+  } catch (e) {
+    if (ctrl.signal.aborted || seq !== reportSeq) return;
+    // 시작 요청이 거절되면(400 C001 캔버스가 바뀜 등) 창을 열어 둔 채 문구를 보이고, 묶음은 지금 캔버스로 다시 계산된다
+    if (!started && preview.value) preview.value = { busy: false, error: reportErrorMessage(e) };
+    else reportError.value = reportErrorMessage(e);
+  }
+}
 
 const dashPreview = ref<DashPreviewTarget | null>(null);
 const dashPreviewLiveCardId = computed(() =>
@@ -1675,7 +1724,7 @@ const key = (e: KeyboardEvent) => {
     for (const id of pickedIds()) { const c = cv.cards.find((k) => k.id === id); if (c) cv.move(id, c.x + dir[0] * step, c.y + dir[1] * step); }
   }
   // Delete · Backspace: 고른 선 끊기 또는 고른 카드(단일·다중) 삭제 (순수 대시보드 근거 표는 단독 삭제 불가)
-  if ((e.key === "Delete" || e.key === "Backspace") && cv.canEdit && view.value === "canvas" && !typing() && !cv.overlay.tableId && !infoOpen.value && !critAt.value) {
+  if ((e.key === "Delete" || e.key === "Backspace") && cv.canEdit && view.value === "canvas" && !typing() && !cv.overlay.tableId && !infoOpen.value && !preview.value) {
     if (link.value && linkOwn.value) {
       e.preventDefault(); cv.removeLink(link.value.id); selLink.value = null;
     } else if (pickedIds().length) {
@@ -1700,7 +1749,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; preview.value = null; stopReport(); reportSession.value = null; reportSessions.value = []; reportError.value = ""; reportLoading.value = false; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1724,7 +1773,8 @@ async function applyRoute(r: Route) {
     if (stale()) return;
     await nextTick();  // 캔버스가 바뀌면 위 watch가 탭을 캔버스로 되돌리므로 그 뒤에 맞춘다
     if (stale()) return;
-    if (cv.canvasId && r.view === "analysis") openAnalysis();
+    if (cv.canvasId && r.view === "report") void openReports();
+    else if (cv.canvasId && r.view === "analysis") view.value = "analysis";
     else if (cv.canvasId) view.value = "canvas";
     else cv.homePage = r.homePage === "members" && SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? "members" : "pages";
     await nextTick();
@@ -1756,7 +1806,6 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
   window.removeEventListener("keydown", trackSpace); window.removeEventListener("pointerdown", rememberPressed, true); window.removeEventListener("keyup", trackSpace); window.removeEventListener("blur", resetSpace); window.removeEventListener("wheel", pinch, { capture: true });
   document.removeEventListener("gesturestart", noGesture); document.removeEventListener("gesturechange", noGesture); });
 // 분기는 지문(sig)에 넣지 않는다(넣으면 저장된 분석 지문이 모두 어긋남). 분기 변경은 따로 비교한다
-const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!cv.latest.quarter && cv.latest.quarter !== cv.pageQuarter)));
 </script>
 
 <template>
@@ -1780,17 +1829,18 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
     <span v-else class="asof" title="기준 시점: 이 시점 이전에 발행된 자료만 예측에 씀">{{ displayQuarter(cv.pageQuarter) }}</span>
     <div class="acts">
       <PresenceMenu v-if="realtime && cv.present.length" @follow="onFollowStart" @unfollow="unfollow" />
-      <!-- 화면 전환: 캔버스(사용자) / 분석(AI) -->
+      <!-- 화면 전환: 캔버스(사용자) / 보고서(AI, #832) -->
       <div class="vsw" role="tablist" aria-label="페이지 화면">
         <button role="tab" :aria-selected="view === 'canvas'" @click="view = 'canvas'">캔버스</button>
-        <button role="tab" :aria-selected="view === 'analysis'" @click="openAnalysis">분석<i v-if="staleDot" class="sdot" title="캔버스가 바뀜" /></button>
+        <button role="tab" :aria-selected="view === 'report'" @click="openReports">보고서</button>
       </div>
-      <!-- 분석하기: 누를 때마다 새 분석(검토). 보기 권한(서버 403 K002) · 진행 중이면 비활성 + 이유.
+      <!-- 생성하기: 메모와 이어진 카드 묶음마다 보고서. 보기 권한 · 근거 묶음이 없으면 비활성 + 이유.
            설명은 감싼 span의 title: 헤더 오른쪽이 가로 스크롤이라 data-tip 말풍선이 잘리고, 비활성 버튼은 브라우저에 따라 title이 뜨지 않음 -->
-      <span class="anwrap" :title="anTip">
-        <button ref="anBtn" class="primary anbtn" :disabled="!anReady" :aria-expanded="!!critAt" :aria-label="anReady ? undefined : `분석하기 (${anTip})`" @click="onAnalyzeClick">분석하기</button>
+      <span class="anwrap" :title="gen.tip">
+        <button class="primary anbtn" :disabled="!gen.ready" :aria-expanded="!!preview" :aria-label="gen.ready ? undefined : `생성하기 (${gen.tip})`" @click="onGenerateClick">생성하기</button>
       </span>
-      <AnalyzeCriteria v-if="critAt" :at="critAt" @submit="onCriteria" @cancel="critAt = null" />
+      <ReportPreviewDialog v-if="preview" :bundles="reportBundles.bundles" :left-out="reportBundles.leftOut" :busy="preview.busy" :error="preview.error"
+        @submit="onGenerate" @cancel="preview = null" />
     </div>
   </div>
   <div class="main">
@@ -2037,6 +2087,8 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
 
     <!-- 분석 화면: 캔버스가 바뀌면 key로 새로 만들어 다른 페이지 결과가 섞이지 않게 -->
     <AnalysisView v-show="view === 'analysis'" :key="cv.canvasId" :run="run" :flag="flagGo" @cite="focusCite" @card="focusCard" />
+    <ReportView v-show="view === 'report'" :session="reportSession" :sessions="reportSessions" :loading="reportLoading" :error="reportError"
+      :card-title="cv.cardTitle" @open="openReport" @card="focusCard" />
   </div>
   <DashPreviewDialog v-if="dashPreview" :target="dashPreview" :live-card-id="dashPreviewLiveCardId"
     @close="dashPreview = null" @jump="jumpFromDashPreview" />
