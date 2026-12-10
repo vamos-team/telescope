@@ -4,6 +4,7 @@ import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.datasync.service.DataSyncProperties;
 import com.telescope.research.infra.python.NewsLiveCard;
+import com.telescope.research.infra.python.NewsPinned;
 import com.telescope.research.infra.python.NewsLiveClient;
 import com.telescope.research.infra.python.NewsLiveException;
 import com.telescope.research.news.dto.NewsPinRequest;
@@ -105,7 +106,7 @@ class NewsLiveServiceTest {
 
     @Test
     void 고르기는_기사_문서_ID와_다음_적재_안내를_돌려준다() {
-        when(client.pin("00243988", "망 투자", Map.of("originallink", "https://n/1"))).thenReturn("0123456789abcdef");
+        when(client.pin("00243988", "망 투자", Map.of("originallink", "https://n/1"))).thenReturn(new NewsPinned("0123456789abcdef", null));
 
         var response = service.pin(7L, new NewsPinRequest("SKB", " 망 투자 ", Map.of("originallink", "https://n/1")));
 
@@ -118,7 +119,7 @@ class NewsLiveServiceTest {
     @Test
     void 고르기의_검색어는_검색과_같이_앞뒤_공백을_뺀_뒤_100자까지다() {
         String hundred = "가".repeat(100);
-        when(client.pin("00190321", hundred, Map.of("originallink", "https://n/1"))).thenReturn("0123456789abcdef");
+        when(client.pin("00190321", hundred, Map.of("originallink", "https://n/1"))).thenReturn(new NewsPinned("0123456789abcdef", null));
 
         assertThat(service.pin(7L, new NewsPinRequest("KT", " " + hundred + " ", Map.of("originallink", "https://n/1")))
                 .articleId()).isEqualTo("news:0123456789abcdef");
