@@ -155,6 +155,17 @@ class PageTest(unittest.TestCase):
             self.assertEqual(len(N.seed_items(p, "news_seed/s.jsonl")), 1)
 
 
+    def test_seed_row_with_corp_code_is_kept_without_stock_code(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "s.jsonl")
+            row = {**SEED, "item_code": "", "item_name": "SK브로드밴드", "corp_code": "00243988"}
+            p.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+            [item] = N.seed_items(p, "news_seed/s.jsonl")
+        self.assertEqual((item["corp_code"], item["query"]), ("00243988", "SK브로드밴드"))
+
+
 class MarketTest(unittest.TestCase):
     def test_sise_keeps_all_columns_and_rows(self):
         header, rows = M.sise_rows(SISE)
