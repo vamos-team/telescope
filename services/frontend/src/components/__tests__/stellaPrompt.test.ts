@@ -192,8 +192,9 @@ describe("고칠 수 없는 글자의 드래그 선택", () => {
 });
 
 describe("#739 입력창 예시 힌트", () => {
-  it("빈 입력창에만 `예)` 힌트와 Tab 표시를 흐리게 보이고, 값은 비워 둔다", () => {
-    expect(barSource).toMatch(/const showHint = computed\(\(\) => !!props\.hint && !trimmedLen\.value\);/);
+  it("완전히 빈 입력창에만 `예)` 힌트와 Tab 표시를 흐리게 보이고, 값은 비워 둔다", () => {
+    expect(barSource).toMatch(/const showHint = computed\(\(\) => !!props\.hint && !props\.prompt\);/);
+    expect(barSource).toMatch(/@media \(forced-colors: active\)\{\.cpbar-hint\{display:none\}\}/);
     expect(barSource).toMatch(/<span v-if="showHint" class="cpbar-hint" aria-hidden="true">\s*<span class="cpbar-hint-t">예\) \{\{ hint \}\}<\/span><kbd>Tab<\/kbd>/);
     expect(barSource).toMatch(/\.cpbar-hint\{[^}]*pointer-events:none;[^}]*color:var\(--t-ph\)/);
     // 읽어 주기용 placeholder는 남기되 화면에는 겹쳐 보이지 않게

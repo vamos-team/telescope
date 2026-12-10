@@ -51,8 +51,8 @@ function onInput(e: Event) {
   nextTick(resizeBox);
 }
 
-/** 빈 입력창에서 예시 힌트를 보인다(공백만 있어도 비어 있는 것으로 본다) */
-const showHint = computed(() => !!props.hint && !trimmedLen.value);
+/** 완전히 빈 입력창에서만 예시 힌트를 보인다. 공백이라도 있으면 커서가 힌트 글자 위에 겹치므로 숨긴다 */
+const showHint = computed(() => !!props.hint && !props.prompt);
 
 /** 예시 문장을 입력창에 채우고 커서를 끝에 둔다 */
 function fillHint() {
@@ -173,6 +173,8 @@ onMounted(focusBox);
   pointer-events:none;font-size:14px;line-height:22px;color:var(--t-ph);
 }
 .cpbar-hint-t{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* 고대비(강제 색상)에서는 투명 placeholder가 시스템 색으로 보여 힌트와 겹치므로, 힌트를 숨기고 placeholder만 보인다 */
+@media (forced-colors: active){.cpbar-hint{display:none}}
 .cpbar-hint kbd{
   flex:none;height:20px;padding:0 6px;display:inline-grid;place-items:center;
   font:inherit;font-size:11px;font-weight:500;line-height:1;color:var(--t-cap);
