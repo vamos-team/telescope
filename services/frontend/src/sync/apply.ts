@@ -1,10 +1,11 @@
 // 다른 사람이 보낸 이벤트(화면 형식)를 화면 상태(카드·연결)에 반영한다.
 // 내가 조작할 때 스토어가 하는 변경과 같은 결과가 나와야 한다(stores/canvas.ts의 각 동작과 짝).
 import type { CanvasEvent } from "../api";
-import type { Card, Link, MemoCard, TableCard } from "../stores/canvas";
+import type { Card, Link, MemoCard, Stamp, TableCard } from "../stores/canvas";
+import { isStampKind } from "../stores/stamps";
 import { cardOrigin } from "./protocol";
 
-export interface CanvasState { cards: Card[]; links: Link[] }
+export interface CanvasState { cards: Card[]; links: Link[]; stamps?: Stamp[] }
 
 const nums = (v: unknown) => (Array.isArray(v) ? v.map(Number) : []);
 const sortedUnique = (v: number[]) => [...new Set(v)].sort((a, b) => a - b);
@@ -24,7 +25,13 @@ export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, 
   const id = String(e.card_id ?? "");
   const card = s.cards.find((c) => c.id === id);
   const table = card?.kind === "table" ? (card as TableCard) : undefined;
+  const stamp = card ? undefined : s.stamps?.find((v) => v.id === id);
   switch (e.type) {
+    // 도장(#245): 카드와 따로 두고, 옮기기 · 지우기는 카드와 같은 이벤트(move_card · remove_card)를 쓴다
+    case "add_stamp":
+      if (!s.stamps || card || stamp || !isStampKind(e.stamp)) return false;
+      s.stamps.push({ id, stamp: e.stamp, author: authorName, authorId, ...pos(e) });
+      return true;
     case "add_card": {
       if (card) return false;
       const cols = sortedUnique(nums(e.cols));
@@ -64,9 +71,16 @@ export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, 
     case "set_card_memo":
       if (!card) return false;
       card.memo = String(e.text ?? "") || undefined; card.memoBy = card.memo ? authorName : undefined; card.memoById = card.memo ? authorId : undefined; return true;
-    case "move_card": if (!card) return false; card.x = Number(e.x); card.y = Number(e.y); return true;
-    case "remove_card": return removeCard(s, id);
-    case "clear_cards": if (!s.cards.length) return false; s.cards = []; s.links = []; return true;
+    case "move_card": {
+      const target = card ?? stamp; if (!target) return false;
+      target.x = Number(e.x); target.y = Number(e.y); return true;
+    }
+    case "remove_card":
+      if (stamp) { s.stamps = s.stamps!.filter((v) => v.id !== id); return true; }
+      return removeCard(s, id);
+    case "clear_cards":
+      if (!s.cards.length && !s.stamps?.length) return false;
+      s.cards = []; s.links = []; if (s.stamps) s.stamps = []; return true;
     case "add_link": {
       const linkId = String(e.link_id);
       if (s.links.some((l) => l.id === linkId)) return false;
