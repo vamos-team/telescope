@@ -35,6 +35,7 @@ const drag = ref<{ id: string; dx: number; dy: number; x: number; y: number; mov
 function toFlow(e: PointerEvent) { return flow.screenToFlowCoordinate({ x: e.clientX, y: e.clientY }); }
 function down(e: PointerEvent, s: Stamp) {
   if (e.button !== 0 || cv.readOnly) return;
+  if (cv.followingUserId != null) cv.stopFollowing();  // 직접 편집하면 따라가기를 지금 자리에서 멈춘다(useCollaboratorFollow와 같음)
   const p = toFlow(e);
   drag.value = { id: s.id, dx: p.x - s.x, dy: p.y - s.y, x: s.x, y: s.y, moved: false };
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

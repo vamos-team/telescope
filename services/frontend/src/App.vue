@@ -887,6 +887,7 @@ const COMPARE_REASON = "공시 표 카드를 2장 이상 골라 주세요";
  * 선택 · 손 · 메모 · 자료 추가 · stella는 버튼이 직접 부른다(메모 단축키는 마우스 위치에 놓음).
  */
 function pressDock(t: DockTool) {
+  if (t !== "stamp") cancelAim();  // 다른 도구로 바꾸면 도장 찍을 준비를 거둔다(다음 클릭이 도장이 되지 않게)
   if (t === "select" || t === "hand") { tool.value = t; return; }
   if (cv.readOnly) return;
   if (t === "memo") { if (cv.canEdit) addMemo(pointer ?? undefined); return; }
@@ -1414,13 +1415,40 @@ function aimMove(e: PointerEvent) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   aimAt.value = { x: e.clientX - r.left, y: e.clientY - r.top };
 }
-function aimDown(e: PointerEvent) {
+const aimEl = useTemplateRef<HTMLElement>("aimEl");
+function cancelAim() { stampAim.value = null; aimAt.value = null; }
+/** 고른 도장을 화면 좌표(clientX/Y) 자리에 가운데 맞춰 찍는다. 직접 편집이라 따라가기는 멈춘다 */
+function placeStamp(clientX: number, clientY: number) {
   const kind = stampAim.value; if (!kind) return;
-  e.preventDefault(); e.stopPropagation();
-  stampAim.value = null; aimAt.value = null;
-  if (e.button !== 0) return;  // 오른쪽 · 가운데 클릭은 취소만
-  const p = flow.screenToFlowCoordinate({ x: e.clientX, y: e.clientY });
+  cancelAim();
+  stopFollowingByUser();
+  const p = flow.screenToFlowCoordinate({ x: clientX, y: clientY });
   cv.addStamp(kind, { x: Math.round(p.x - STAMP_SIZE / 2), y: Math.round(p.y - STAMP_SIZE / 2) });
+}
+function pickStamp(k: StampKind) {
+  stampAim.value = k; aimAt.value = null;
+  nextTick(() => aimEl.value?.focus());  // 키보드로도 이어서 자리를 고르게
+}
+function aimDown(e: PointerEvent) {
+  if (!stampAim.value) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.button !== 0) { cancelAim(); return; }  // 오른쪽 · 가운데 클릭은 취소만
+  placeStamp(e.clientX, e.clientY);
+}
+// 키보드: 방향키로 미리 보기를 10px(Shift 50px)씩 옮기고 Enter · Space로 찍는다. 처음 누르면 화면 가운데에서 시작. Esc 취소는 전역 단축키가 한다
+function aimKey(e: KeyboardEvent) {
+  const el = aimEl.value; if (!el || !stampAim.value) return;
+  const r = el.getBoundingClientRect();
+  const at = aimAt.value ?? { x: r.width / 2, y: r.height / 2 };
+  const dir = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+  if (dir && !e.altKey && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault(); e.stopPropagation();
+    const step = e.shiftKey ? 50 : 10;
+    aimAt.value = { x: Math.min(r.width, Math.max(0, at.x + dir[0] * step)), y: Math.min(r.height, Math.max(0, at.y + dir[1] * step)) };
+  } else if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault(); e.stopPropagation();
+    placeStamp(r.left + at.x, r.top + at.y);
+  } else if (e.key === "Delete" || e.key === "Backspace") e.stopPropagation();  // 고른 카드가 지워지지 않게
 }
 const spaceDown = ref(false);
 let boxed = false;
@@ -1521,7 +1549,7 @@ const key = (e: KeyboardEvent) => {
     }
   }
   if (e.key === "Escape" && !typing()) {
-    if (stampAim.value) { stampAim.value = null; aimAt.value = null; return; }
+    if (stampAim.value) { cancelAim(); return; }
     if (cancelClickConnect()) return;
     if (promptOpen.value) closePrompt();
     else if (infoOpen.value) infoOpen.value = false;
@@ -1530,7 +1558,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { stampMenu.value = false; stampAim.value = null; cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { stampMenu.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "select"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; critAt.value = null; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1744,7 +1772,7 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
                 <button v-if="!cv.readOnly" :data-tip="dockTip('memo')" aria-label="메모" :aria-keyshortcuts="DOCK_TOOLS.memo.aria" @click="addMemo()">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v9l-4 4H4z" /><path d="M12 16.5v-4h4" /></svg></button>
-                <StampPicker v-if="!cv.readOnly" v-model:open="stampMenu" :aiming="stampAim" @pick="(k) => (stampAim = k)" />
+                <StampPicker v-if="!cv.readOnly" v-model:open="stampMenu" :aiming="stampAim" @pick="pickStamp" />
                 <!-- 비교(나란히 놓인 카드 두 장): 공시 표 카드를 2장 이상 골랐을 때만 켜진다. 꺼져 있어도 Tab으로 닿아 이유(툴팁 · aria-description)를 알 수 있고, 누르면 말풍선으로 이유를 알린다 -->
                 <button v-if="!cv.readOnly" class="dock-compare" :data-tip="dockTip('compare', canCompare ? '' : COMPARE_REASON)"
                   aria-label="비교" :aria-keyshortcuts="DOCK_TOOLS.compare.aria" :aria-description="canCompare ? undefined : COMPARE_REASON" :aria-disabled="canCompare ? undefined : 'true'" @click="pressDock('compare')">
@@ -1767,8 +1795,9 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
           <!-- 다른 사람 커서: 눌리지 않는 층으로 띄움 -->
           <div v-if="box" class="selbox" :style="boxStyle" aria-hidden="true" />
           <!-- 도장 찍을 준비(#245): 캔버스 전체를 덮어 누른 자리에 찍는다. 카드 위에도 찍힌다 -->
-          <div v-if="stampAim" class="stamp-aim" role="application" :aria-label="`${STAMP_NAMES[stampAim]} 도장을 찍을 자리를 누르세요. Esc로 취소`"
-            @pointermove="aimMove" @pointerleave="aimAt = null" @pointerdown="aimDown" @contextmenu.prevent>
+          <div v-if="stampAim" ref="aimEl" class="stamp-aim" role="application" tabindex="0"
+            :aria-label="`${STAMP_NAMES[stampAim]} 도장을 찍을 자리를 누르세요. 키보드는 방향키로 옮기고 Enter로 찍어요. Esc로 취소`"
+            @pointermove="aimMove" @pointerleave="aimAt = null" @pointerdown="aimDown" @keydown="aimKey" @contextmenu.prevent>
             <img v-if="aimAt" class="stamp-ghost" :src="aimSrc" :srcset="aimSrcset" :sizes="`${Math.round(aimSize)}px`" alt="" draggable="false"
               :style="{ left: aimAt.x + 'px', top: aimAt.y + 'px', width: aimSize + 'px', height: aimSize + 'px' }" />
           </div>

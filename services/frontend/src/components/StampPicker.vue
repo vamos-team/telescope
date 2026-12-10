@@ -40,7 +40,8 @@ onBeforeUnmount(() => { document.removeEventListener("pointerdown", outside, tru
       <!-- 동그란 도장 + 웃는 얼굴(stella 도장 캐릭터 얼굴과 닮은 반응 도장) -->
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M7.2 11.6c.7 1 1.6 1.5 2.8 1.5s2.1-.5 2.8-1.5" /><path d="M7.6 8.3v.4M12.4 8.3v.4" stroke-width="2" /></svg>
     </button>
-    <div v-if="open" ref="menu" class="stamp-menu" role="menu" :aria-label="`내 도장 · ${tone.name} ${tone.characterName}`" :style="{ '--c': tone.color }">
+    <!-- 메뉴 안의 Delete · Backspace가 캔버스 단축키(고른 카드 지우기)로 번지지 않게 막는다 -->
+    <div v-if="open" ref="menu" class="stamp-menu" role="menu" @keydown.delete.stop :aria-label="`내 도장 · ${tone.name} ${tone.characterName}`" :style="{ '--c': tone.color }">
       <p class="stamp-menu-head"><span class="sw" aria-hidden="true" />내 도장 · {{ tone.name }} {{ tone.characterName }}</p>
       <div class="stamp-grid">
         <button v-for="it in items" :key="it.k" type="button" role="menuitem" :aria-label="`${it.name} 도장 찍기`" @click="choose(it.k)">
