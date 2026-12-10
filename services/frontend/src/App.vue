@@ -1935,10 +1935,12 @@ const staleDot = computed(() => !!cv.latest && (cv.latest.sig !== cv.sig || (!!c
                   <svg viewBox="0 0 20 20" v-html="KIND_ICON.analyst" aria-hidden="true"></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
+              <!-- 닫힌 동안 끝난 결과 알림(#808)을 낭독기에 한 번 읽힌다: 빈 영역을 늘 두고 글만 채워야 리더가 놓치지 않는다 -->
+              <span class="sr" role="status">{{ promptUnseen ? STELLA_DONE_CHAT : "" }}</span>
               <!-- stella 말 걸기(#740): 별 위 말풍선. 낭독기에는 읽히지 않게 숨기고(되풀이 안내가 되지 않게), 누르면 stella 입력창을 연다 -->
               <span v-if="!cv.readOnly && dockMode === 'bottom'" class="star-wrap" @pointerenter="chatHover = true" @pointerleave="chatHover = false">
               <Transition name="star-chat">
-                <span v-if="chatShow && promptUnseen" key="done" class="star-chat" role="status" @click="openPrompt">{{ STELLA_DONE_CHAT }}</span>
+                <span v-if="chatShow && promptUnseen" key="done" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_DONE_CHAT }}</span>
                 <span v-else-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>
               </Transition>
               <button ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">

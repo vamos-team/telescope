@@ -244,7 +244,9 @@ describe("#740 stella 말 걸기", () => {
     expect(open).toMatch(/promptOpen\.value = true;\s*showPromptResult\(unseen\);\s*\}/);
     // 알림은 입력창을 억지로 다시 열지 않고, 열어 볼 때까지 별 위 말풍선에 남는다(낭독기에도 한 번 알림)
     expect(appSource).toContain("if (show) { chatShow.value = true; if (!promptUnseen.value) chatStep(false, CHAT_SHOW_MS); return; }");
-    expect(appSource).toContain('<span v-if="chatShow && promptUnseen" key="done" class="star-chat" role="status" @click="openPrompt">{{ STELLA_DONE_CHAT }}</span>');
+    expect(appSource).toContain('<span v-if="chatShow && promptUnseen" key="done" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_DONE_CHAT }}</span>');
+    // 낭독기 알림은 늘 있는 빈 영역에 글만 채워 한 번 읽힌다(내용이 찬 채 끼우면 일부 리더가 건너뜀)
+    expect(appSource).toContain('<span class="sr" role="status">{{ promptUnseen ? STELLA_DONE_CHAT : "" }}</span>');
   });
 
   it("stella 말풍선과 같은 면 · 선 · 그림자 · 반경, 늘 한 줄, 별은 44px로 살짝 줄임", () => {
