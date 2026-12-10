@@ -193,7 +193,7 @@ class DocumentControllerTest {
     void 뉴스_ID는_인코딩해도_기사_Doc을_돌려준다() throws Exception {
         when(newsService.get("1111111111111111")).thenReturn(new NewsDocumentResponse("news:1111111111111111", "news",
                 "KT", "통신 요금 인하", "방송사", LocalDate.of(2025, 7, 1), "요금 경쟁", List.of(), List.of(),
-                "https://news.example/1", false, "https://img.example/1.jpg"));
+                "https://news.example/1", false, "https://img.example/1.jpg", false));
 
         // URI로 넘겨 MockMvc가 %3A를 다시 인코딩하지 않게 한다(화면이 실제로 보내는 경로 그대로)
         for (String path : List.of("/api/v1/documents/news:1111111111111111", "/api/v1/documents/news%3A1111111111111111")) {
