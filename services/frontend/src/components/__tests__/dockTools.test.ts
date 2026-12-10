@@ -58,9 +58,9 @@ describe("툴팁", () => {
 describe("세로 툴바 (#738)", () => {
   const css = (p: string) => readFileSync(new URL(`../../styles/domains/${p}`, import.meta.url), "utf8");
 
-  it("입력창이 열리면 오른쪽, 자료 검색이 열려 있으면 왼쪽, 보기 전용 · 닫힘은 하단", () => {
-    expect(appSource).toContain(`const dockMode = computed<DockMode>(() => !promptOpen.value || cv.readOnly ? "bottom" : spOpen.value ? "left" : "right");`);
-    expect(appSource).toContain(`const DOCK_POS = { bottom: "bottom-center", right: "top-right", left: "top-left" } as const;`);
+  it("입력창이 열리면 캔버스 왼쪽 세로(자료 검색과 상관없이), 보기 전용 · 닫힘은 하단", () => {
+    expect(appSource).toContain(`const dockMode = computed<DockMode>(() => !promptOpen.value || cv.readOnly ? "bottom" : "side");`);
+    expect(appSource).toContain(`const DOCK_POS = { bottom: "bottom-center", side: "top-left" } as const;`);
     // 툴바는 늘 그리고(숨기지 않음) 자리만 key로 바꾼다. 스텔라 버튼은 하단에서만
     expect(appSource).toContain(`<div :key="dockMode" :data-mode="dockMode" class="dock-row" :class="{ side: dockMode !== 'bottom' }">`);
     expect(appSource).not.toContain('v-if="!promptOpen || cv.readOnly" key="dock"');
@@ -78,12 +78,18 @@ describe("세로 툴바 (#738)", () => {
     expect(appSource).toContain("watch(dockMode, () => { stampMenu.value = false; });");
   });
 
-  it("세로 띠: 위쪽 도구 아래 ~ stella 층 위 가운데, 같은 쪽 위 도구 묶음 선에 맞추고 툴팁 · 도장 메뉴는 캔버스 쪽으로", () => {
+  it("세로 띠: 위쪽 도구 아래 ~ stella 층 위 가운데, 위 자동 배치 묶음 선에 맞추고(사이드바를 닫으면 따라감) 툴팁 · 도장 메뉴는 캔버스 쪽으로", () => {
     const ws = css("workspace.css");
-    expect(ws).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{[^}]*justify-content: center;[^}]*margin-top: calc\(var\(--space-3\) \+ var\(--btn-h-md\) \+ var\(--space-3\)\);[^}]*margin-bottom: calc\(var\(--stella-h, 0px\) \+ var\(--space-3\)\);/);
-    expect(ws).toMatch(/\.dock-slot\.side\.right \.stamp-menu \{\s*left: auto;\s*right: calc\(100% \+ var\(--space-2-5\)\);/);
-    expect(ws).toMatch(/\.dock-slot\.side\.left \.stamp-menu \{\s*left: calc\(100% \+ var\(--space-2-5\)\);/);
-    expect(appSource).toContain(`'--stella-h': dockSide ? stellaH + 'px' : undefined`);
+    expect(ws).toMatch(/\.flow-wrap \.vue-flow__panel\.dock-slot\.side \{[^}]*justify-content: center;\s*margin: calc\(var\(--space-3\) \+ var\(--btn-h-md\) \+ var\(--space-3\)\) 0 calc\(var\(--stella-h, 0px\) \+ var\(--space-3\)\) calc\(var\(--space-5\) \+ var\(--btn-h-md\) \+ var\(--space-2\)\);/);
+    expect(ws).toMatch(/\.flow-wrap:has\(\.float\.fl\.open\) \.vue-flow__panel\.dock-slot\.side \{\s*margin-left: calc\(var\(--btn-h-md\) \+ var\(--space-2\)\);/);
+    expect(ws).toMatch(/\.dock-slot\.side \.stamp-menu \{\s*top: 50%;\s*bottom: auto;\s*left: calc\(100% \+ var\(--space-2-5\)\);/);
+    expect(appSource).toContain(`'--stella-h': dockSide ? stellaBox.h + 'px' : undefined`);
+  });
+
+  it("stella 층은 가로 범위를 캔버스 영역에 맞춰 사이드바가 열리고 닫혀도 캔버스 가운데에 온다", () => {
+    expect(appSource).toContain(`ref="promptLayer" class="prompt-layer" :style="{ left: stellaBox.left + 'px', right: stellaBox.right + 'px' }"`);
+    expect(appSource).toContain("stellaRO.observe(flowWrap.value);");
+    expect(appSource).toContain('<div ref="flowWrap" class="flow-wrap"');
   });
 
   it("빈 캔버스 안내는 Vue Flow 안에서 도구 패널(z 5) 아래에 깔린다", () => {
