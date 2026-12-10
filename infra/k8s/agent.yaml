@@ -37,6 +37,8 @@ spec:
             - { name: CARD_PLAN_CONCURRENT_JOBS, value: "2" }
             - { name: SUMMARY_CONCURRENT_JOBS, value: "2" }
             - { name: SUMMARY_TIMEOUT_SECONDS, value: "300" } # 정리 실행 시간 상한(#630, ai-contract 2.18)
+            # 카드 구성이 판에 없는 뉴스를 네이버에서 찾는 도구(search_news_live, #765). 기본 끔. 끄려면 "0"
+            - { name: CARD_PLAN_NEWS_LIVE, value: "1" }
             - name: INTERNAL_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
             - name: OPENAI_API_KEY
