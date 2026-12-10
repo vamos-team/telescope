@@ -54,9 +54,10 @@ npm run dev          # 브라우저 개발 서버 (http://localhost:5173, HMR)
 | `VITE_EVALUATION_SYNC` | `server` / 기본 `local` | `VITE_ANALYSIS_SYNC=server`와 함께 켤 때 예측 평가 실행을 research 평가 API로 연결 |
 | `VITE_PROMPT_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 AI 카드 구성을 research 카드 구성 API(`/api/v1/card-plans`)로 연결. 꺼져 있으면 서버 캔버스에서 AI 입력창이 꺼짐 |
 | `VITE_SUMMARY_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 AI 정리를 research 정리 API(`/api/v1/summaries`)로 연결. 꺼져 있으면 서버 캔버스에서 `AI 정리`를 눌러도 "준비 중" 안내만 뜸. `VITE_CANVAS_SYNC`가 `local`이면 이 값과 상관없이 고정 예시로 동작 |
+| `VITE_REPORT_SYNC` | `server` / 기본 `local` | `VITE_CANVAS_SYNC=server`와 함께 켤 때 헤더 `생성하기`를 research 보고서 API(`/api/v1/reports`)로 연결(#832). 꺼져 있으면 묶음마다 고정 예시 보고서를 보임. 배포 이미지(`Dockerfile`)에는 아직 이 값이 없음 |
 | `VITE_API_BASE` | 기본 빈 문자열(동일 출처) | 백엔드 API 기본 URL. 화면과 출처가 다를 때 지정 |
 
-배포 이미지(`Dockerfile`)는 위 `*_SYNC` 값을 모두 `server`로 빌드합니다. CD(`.github/workflows/cd.yml`)와 `docker-compose.yml`은 build-arg를 따로 주지 않아 이 기본값이 그대로 쓰입니다. 값은 빌드할 때 코드에 박히므로 실행 중에는 바꿀 수 없습니다.
+배포 이미지(`Dockerfile`)는 위 `*_SYNC` 값을 `VITE_REPORT_SYNC`만 빼고 모두 `server`로 빌드합니다. CD(`.github/workflows/cd.yml`)와 `docker-compose.yml`은 build-arg를 따로 주지 않아 이 기본값이 그대로 쓰입니다. 값은 빌드할 때 코드에 박히므로 실행 중에는 바꿀 수 없습니다.
 
 로컬 dev 서버에서 서버 연동을 켜려면 환경변수를 붙여 실행합니다(backend가 `localhost:8080`에 떠 있어야 하고, 주소는 `DEV_API_TARGET`으로 바꿉니다). AI 정리를 실제로 돌리려면 agent가 실제 모드(`PIPELINE_MODE=real`)로 떠서 정리 작업(`summary`)을 받아야 합니다.
 

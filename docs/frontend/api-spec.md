@@ -825,7 +825,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 ## 7. 분석 (검토 · 질문 · 평가)
 
-헤더 `분석하기`(또는 C20 `분석하기` · `새로 분석하기`)를 누르면 검토 세션을 하나 만든다. 서버 분석 모드는 먼저 검토 기준 입력창(선택, 최대 2,000자)을 띄우고, 적은 값을 `userInput`으로 보낸다(비우면 보내지 않음, #220). 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 헤더 `분석하기` · C20 `새로 분석하기`(세션이 없을 때는 C20 `분석하기`)로 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 새 분석 결과를 만들고, 화면 로컬 상태(`Session.base`)에서 보고 있는 세션의 새 버전으로 묶는다(서버 `POST /api/v1/analyses` 요청에는 `{ canvasId, userInput? }`만 전송한다). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
+C20 `분석하기` · `새로 분석하기`(#832 전에는 헤더 `분석하기`도)를 누르면 검토 세션을 하나 만든다. 서버 분석 모드는 먼저 검토 기준 입력창(선택, 최대 2,000자)을 띄우고, 적은 값을 `userInput`으로 보낸다(비우면 보내지 않음, #220). 검토(7.2)가 끝난 뒤 사용자가 `질문하기`를 누르면 근거가 충분한 주장의 근거만 모아 질문(7.4, 애널리스트 리포트 · 예상 질문 보고서)을 별도 작업으로 생성해 세션에 붙이고(`docs/backend/analysis.md` A9·A10), 평가(7.5)는 다음 분기 자료가 들어온 뒤 세션에 붙인다. 새 세션은 헤더 `분석하기` · C20 `새로 분석하기`(세션이 없을 때는 C20 `분석하기`)로 만든다. 캔버스가 바뀐 뒤 `업데이트`를 누르면 새 분석 결과를 만들고, 화면 로컬 상태(`Session.base`)에서 보고 있는 세션의 새 버전으로 묶는다(서버 `POST /api/v1/analyses` 요청에는 `{ canvasId, userInput? }`만 전송한다). 결과는 고치지 않고 쌓으므로 이전 버전과 그 평가는 그대로 남는다.
 
 서버 분석 연동(`VITE_CANVAS_SYNC=server` + `VITE_ANALYSIS_SYNC=server`)에서는 `research` 경로(`/api/v1/analyses`, A5)와 작업 폴링(`GET /api/v1/jobs/{id}`)을 사용한다. 화면은 분석 · 질문 생성 작업을 최대 11분까지 폴링한다. 서버가 10분이 넘은 작업을 실패로 끝내고 `errorMessage`("작업 시간이 초과되었습니다. 다시 시도해 주세요.")를 주므로 그보다 조금 길게 기다린다(#332, 10분은 임시 값). 서버 분석이 꺼져 있고 `VITE_PREDICTION_URL`이 설정된 경우 질문 단계만 로컬 예측 브리지로 정식 `PREDICTION` 결과 스키마를 받아 렌더링하고, 둘 다 없으면 브라우저 목업(`local/ai.ts`)과 `localStorage`(`telescope-analyses:v1`, 숨김 목록 `telescope-analyses-hidden:v1`)로 동작한다.
 
@@ -1069,6 +1069,28 @@ Markdown 내보내기(`analysisMd`)의 근거는 출처 태그 이름의 참조�
 - **캔버스로 옮기기**(#679): 화면이 근거 표 셀마다 표 카드 UUID를 먼저 만들어 `POST /api/v1/analyst-insights/{analystInsightId}/to-canvas` `{ canvasId, cards: [{ id, tableId, rows, cols }] }`를 보낸다. 서버는 AI를 다시 부르지 않고 연간 결과를 그 캔버스의 애널리스트 Agent 실행(7.10)으로 복사해 `201 { jobId, analystViewId }`를 돌려준다. 화면은 그 실행(`GET /api/v1/analyst-views/{analystViewId}`)을 읽어 두고, 같은 UUID의 표 카드(`add_card`) · 애널리스트 Agent 카드(`add_analyst_view`, `analystViewRunId` = `analystViewId`) · 근거 표 → 의견 카드 선(`add_link`)을 **한 묶음**으로 보낸다(되돌리기 한 번, `App.vue` `placeInsightOnServer`). 이후 카드 조회 · 다시 생성 · 근거 바뀜은 캔버스에서 실행한 카드와 같다(다시 생성은 IR · 뉴스 카드를 함께 골라야 함, 7.10). `409 P006`(결과 없음) · `P007`(캔버스 기준 시점보다 뒤) · `400 C001` · `403 K002`는 카드를 놓지 않고 서버 문구를 하단 바 위 말풍선으로 알린다. 로컬(데모)은 서버 없이 예시 결과로 같은 배치를 한다.
 - **연동 스위치**: 서버 캔버스는 `VITE_ANALYST_VIEW_SYNC=server`일 때만 부르고, 꺼져 있으면 `NONE`(준비 중)으로 둔다. 로컬(데모)은 같은 모양의 예시(`local/analystViewMock.ts` `annualAnalystView`, 근거 표는 로컬 예시 손익계산서 표)를 쓴다.
 - **아직 없는 것(backend 요청)**: (1) 목표주가 방향 차트용 `result.priceHistory[] { date, close }`(7.10과 같음, 없으면 선 없이 방향만 그림), (2) 근거 표의 표시 이름(지금은 "근거 표 N개"로만 보임).
+
+### 7.12 `POST /api/v1/reports` · `GET /api/v1/reports?canvasId=` · `GET /api/v1/reports/{reportId}` (보고서 생성, #832 · backend #830 · ai #831)
+
+헤더 `생성하기` → C27 미리보기 → C26 보고서 화면(`ia.md` 4.12). 계약은 backend `api-spec.md` 7.12와 `ai-contract.md` 2.21을 따른다. 서버 결과를 화면 모양으로 맞추는 곳은 `sync/report.ts` `toReportSession` 하나다.
+
+- **묶음 계산(화면)**: `components/reportBundle.ts` `bundlesOf`가 연결선과 비교 · 시각화 카드의 `sources`로 카드를 묶고, 메모가 있는 묶음만 보인다(`docs/ai/agent-report.md` 4장). 서버도 같은 규칙으로 다시 계산해 확인한다.
+- **생성** `POST /api/v1/reports` `{ canvasId: number, bundles: [{ cardIds }] }`(1~5개, 편집 권한) → 202 `{ reportId, runs: [{ runId, jobId, bundleIndex }] }`. 접수되면 화면은 곧바로 탭(모두 `QUEUED`)을 보이고, 실행마다 `GET /api/v1/jobs/{jobId}`를 기다린 뒤 하나가 끝날 때마다 `GET /api/v1/reports/{reportId}`를 다시 읽는다.
+- **다시 열기** 헤더 `보고서`는 `GET /api/v1/reports?canvasId=`(최근 순)를 읽고 맨 위 보고서를 연다. 끝나지 않은 실행이 있으면 그 작업만 이어서 기다린다.
+- **결과 칸**(`runs[].result`, 끝나기 전에는 `null`):
+
+| 칸 | 화면 |
+|---|---|
+| `report.title` · `report.lead` | 제목 · 결론 요약. 글 속 `[[블록 id]]`는 `근거 n` 고리 |
+| `report.bundle.name` · `report.quarter` · `report.asOfDate` | 머리 줄 `작성 일자 · 묶음 · 기준 분기` |
+| `report.sections[] { heading, blocks[] }` | 장. 블록 `type`이 `text` · `note` · `table` · `quote` · `calc` · `chart`가 아니면 뺀다. 근거 블록은 agent가 채운 `filled` 값 그대로 그린다(숫자를 화면이 다시 계산하지 않는다) |
+| `report.opinions[] { company, status, opinion, targetDirection, agenda, message }` | 참고 의견 상자. 모르는 라벨은 비운다. `FAILED` · `NO_DATA_VERSION`은 정해진 문구. 목표주가 금액은 결과에 없다 |
+| `report.opinionsSkippedReason` | 참고 의견 구역에 이유 한 줄 |
+| `report.aiCards[]` · `report.appendix[]` · `report.basis[]` | AI 카드 · 부록 · 바탕 묶음 표 |
+| `meta.warnings[]` | 머리 아래 노란 상자 |
+
+- **오류 문구** `reportErrorMessage`: 400 `C001`은 서버 문구 그대로("보고서를 만들 묶음을 1~5개 골라 주세요." · "같은 묶음을 두 번 고를 수 없습니다." · "캔버스가 바뀌었습니다. 새로 고친 뒤 다시 골라 주세요."), 403 `K002`는 "보고서는 편집 권한이 있어야 만들 수 있습니다.", 그 밖은 "보고서를 만들지 못했습니다." 시작 요청이 거절되면 C27을 닫지 않고 문구를 보인다. 실행이 실패하면 그 탭만 실패 문구를 보이고 다른 탭은 그대로다.
+- **연동 스위치** `VITE_CANVAS_SYNC=server` + `VITE_REPORT_SYNC=server`일 때만 위 API를 부른다(`sync/config.ts` `REPORT_SYNC_MODE`). 꺼져 있으면 로컬 예시(`local/reportMock.ts`): 묶음마다 같은 모양의 고정 보고서(글 · 표 · 원문 · 계산 블록, 참고 의견 하나)와 경고 "로컬 예시 보고서입니다. 실제 자료로 쓴 결과가 아닙니다."를 보이고, 목록은 메모리에만 있어 새로 고치면 사라진다. 배포 이미지(`services/frontend/Dockerfile`)에는 아직 `VITE_REPORT_SYNC`가 없다(infra 담당, #832 범위 밖).
 
 ## 8. 오류 처리 (화면)
 
