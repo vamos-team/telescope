@@ -13,6 +13,7 @@ import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
+import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
 import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
 import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
@@ -788,7 +789,7 @@ export const useCanvas = defineStore("canvas", {
           this.setServerQuarter(this.canvasId, String(e.to));
         }
         const wasStamp = e.type === "add_stamp" || this.stamps.some((s) => s.id === e.card_id);
-        if (applyRemote(this, e, author, authorId, d.message.source)) changed = true;
+        if (applyRemote(this, e, author, authorId, d.message.source)) { changed = true; noteAiEvent(e); }
         if (wasStamp) { stampTouched.add(e); continue; }  // 도장은 활동 로그에 남기지 않는다(서버 활동 로그와 같음)
         if (ACT[e.type]) this.activity.unshift({ author, text: ACT[e.type], time: hhmm(new Date()) });
       }
@@ -886,6 +887,7 @@ export const useCanvas = defineStore("canvas", {
     /** 서버 모드: 캔버스의 실시간 연결을 열고 서버에서 읽는다. */
     async openServer(id: string) {
       this.closeServer();
+      clearFresh();
       this.canvasId = id;
       outbox = new Outbox(undefined, (cardId) => { const c = this.cards.find((x) => x.id === cardId); return c && { x: c.x, y: c.y }; });
       tracker = new SeqTracker();
@@ -1416,6 +1418,7 @@ export const useCanvas = defineStore("canvas", {
       const id = this.newId();
       this.cards.push({ id, kind: "summary", summaryRunId, text, ...pos });
       this.emit({ type: "add_summary", card_id: id, summaryRunId, text });
+      markFresh(id);
       for (const s of sources) if (this.cards.some((c) => c.id === s)) this.addLink(s, id);
       return id;
     },
@@ -1425,6 +1428,7 @@ export const useCanvas = defineStore("canvas", {
       if (c?.kind !== "summary" || this.blocked()) return;
       c.summaryRunId = summaryRunId; c.text = text;
       this.emit({ type: "update_summary", card_id: id, summaryRunId, text });
+      markFresh(id);
     },
     /**
      * 애널리스트 의견 카드를 놓고 근거 카드와 선으로 잇는다(#658). add_analyst_view와 add_link가 같은 묶음으로 간다(되돌리기도 한 번).
@@ -1436,6 +1440,7 @@ export const useCanvas = defineStore("canvas", {
       const id = this.newId();
       this.cards.push({ id, kind: "analyst_view", analystViewRunId, text, ...pos });
       this.emit({ type: "add_analyst_view", card_id: id, analystViewRunId, text });
+      markFresh(id);
       for (const s of sources) if (this.cards.some((c) => c.id === s)) this.addLink(s, id);
       return id;
     },
@@ -1445,6 +1450,7 @@ export const useCanvas = defineStore("canvas", {
       if (c?.kind !== "analyst_view" || this.blocked()) return;
       c.analystViewRunId = analystViewRunId; c.text = text;
       this.emit({ type: "update_analyst_view", card_id: id, analystViewRunId, text });
+      markFresh(id);
     },
     // 카드 오른쪽 위 + : 그 카드 오른쪽에 빈 메모 카드를 만들고 선으로 잇는다
     addMemoFor(cardId: string, width = 420) {

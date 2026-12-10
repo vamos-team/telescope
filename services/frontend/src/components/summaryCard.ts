@@ -11,6 +11,9 @@ export interface SummaryCite { cite: string; cardId?: string | null; label?: str
 export interface EvidenceCard { id: string; kind: string; [k: string]: unknown }
 /** 요약 카드 안의 차트 하나. 본문 뒤에 순서대로 그린다(#660에서 주장 연결 claimIndexes가 없어짐) */
 export interface SummaryChart { key: string; spec: ChartSpec }
+/** AI 해석 한 항목(#713, 결과 v3 `summary.insights[]`). text에는 문장 끝 근거 ID가 그대로 있다 */
+/** paragraph: 해석이 붙을 본문 문단 번호(0부터, #775). 없으면 근거 겹침으로 자리를 정한다 */
+export interface SummaryInsight { key: string; text: string; cites: string[]; paragraph?: number }
 export interface EvidenceLink { source: string; target: string; memo?: string | null }
 /** 요약 실행 결과 하나(GET /api/v1/summaries/{id}를 화면 모양으로 맞춘 것). 고치지 않고 실행마다 쌓인다. */
 export interface SummaryRun {
@@ -27,6 +30,8 @@ export interface SummaryRun {
   /** 차트(0~2개, #627 계약 7.3). 값은 build_chart가 계산한 ChartSpec 그대로이고 화면은 고치지 않는다. 없으면 그리지 않는다 */
   charts?: SummaryChart[];
   body: string;
+  /** AI 해석(0~3개). 칸이 없으면(v2 이전 결과) 구역을 그리지 않고, 빈 배열이면 "해석 없음"을 알린다 */
+  insights?: SummaryInsight[];
   gaps: string[];
   cites: SummaryCite[];
   warnings: string[];
@@ -196,6 +201,134 @@ export function bodyBlocks(body: string, cites: SummaryCite[]): SummaryBlock[] {
     if (b.type === "mdtable") return [b.headers, ...b.rows].map((r) => ({ type: "paragraph" as const, segs: citedSegments(r.join(" · "), cites) }));
     return [];
   });
+}
+
+/**
+ * 근거를 알약 하나씩으로 묶는다: 짧은 이름(shortCiteName, "KT 공시")이 같으면 다른 카드의 근거여도 한 알약이다.
+ * 같은 근거 ID는 한 번만 센다. 누를 때마다 다음 근거로 가므로, 카드를 번갈아 놓아 두 번째 누름에 바로 다른 카드로 간다.
+ */
+export function citeGroups(cites: SummaryCite[]): SummaryCite[][] {
+  const groups = new Map<string, SummaryCite[]>();
+  for (const c of new Map(cites.map((c) => [c.cite, c])).values()) groups.set(shortCiteName(c), [...(groups.get(shortCiteName(c)) ?? []), c]);
+  return [...groups.values()].map((g) => {
+    const seen = new Map<string, number>();  // 카드마다 몇 번째 근거인지
+    return g.map((c) => { const n = seen.get(c.cardId || c.cite) ?? 0; seen.set(c.cardId || c.cite, n + 1); return { c, n }; })
+      .sort((a, b) => a.n - b.n).map((x) => x.c);
+  });
+}
+
+/** 본문 글머리표 끝의 짧은 알약 이름: "SKT 공시", "KT IR". 전체 근거 이름은 툴팁에 있다. */
+export function shortCiteName(c: SummaryCite): string {
+  return [COMPANY_RE.exec(c.label ?? "")?.[1], c.source].filter(Boolean).join(" ") || c.label || "근거";
+}
+
+/**
+ * AI 해석 한 항목을 글과 근거 칩으로 나눈다. 글에서는 근거 ID를 지우고, 칩은 근거가 나온 카드마다 하나다
+ * (짧은 이름이 같은 근거는 칩 하나에 모아, 누를 때마다 다음 근거로 간다, citeGroups). 근거 목록에 없는 ID는 칩을 만들지 않는다.
+ */
+export function insightView(insight: SummaryInsight, cites: SummaryCite[]): { parts: SummaryPart[]; chips: SummaryCite[][] } {
+  const known = new Map(cites.map((c) => [c.cite, c]));
+  const chips = citeGroups(insight.cites.flatMap((id) => known.get(id) ?? []));
+  const text = insight.text.replace(/\s*\[[^[\]]+\]/g, (m) => (known.has(m.trim()) || insight.cites.includes(m.trim()) ? "" : m));
+  return { parts: styled(text.trim()), chips };
+}
+
+/** 요약 카드 본문의 문단 하나: 작은 머리(회사 이름 · 회사 간 비교 · 문서)와 사실 한 줄씩의 글머리표 */
+export interface SummaryParagraph { heading: string | null; lines: SummarySegment[][] }
+
+/**
+ * 한 줄에 문장이 여럿인 예전 본문을 문장마다 나눈다. 근거 ID 바로 뒤의 문장 부호("… [a].")나 문장 부호 뒤에 이어진
+ * 근거들("…다. [a] [b]") 다음에서만 끊어, 근거 없는 마침표("1. ", "Corp. ")에서는 나누지 않는다.
+ */
+export const splitFacts = (line: string): string[] => line.split(/(?<=\][.!?。]|[.!?。](?:\s*\[[^[\]]+\])+)\s+(?!\[)/).map((s) => s.trim()).filter(Boolean);
+
+const COMPANY_RE = /^(SKT|SKB|KT|LGU\+|LG U\+|LG유플러스)(?![A-Za-z])/;
+
+/**
+ * 문단 머리를 그 문단의 근거로 정한다. 근거가 모두 문서 · 뉴스면 "문서", 아니면 근거 이름 앞의 회사가
+ * 두 곳 이상이면 "회사 간 비교", 한 곳이면 그 회사. 알 수 없으면 머리 없음.
+ */
+export function paragraphHeading(cites: SummaryCite[]): string | null {
+  if (!cites.length) return null;
+  const isDoc = (c: SummaryCite) => /^\[(doc|news):/.test(c.cite);
+  if (cites.every(isDoc)) return "문서";
+  const names = new Set(cites.filter((c) => !isDoc(c)).flatMap((c) => {
+    const name = COMPANY_RE.exec(c.label ?? "")?.[1];
+    return name ? [name === "LG U+" || name === "LG유플러스" ? "LGU+" : name] : [];
+  }));
+  return names.size > 1 ? "회사 간 비교" : [...names][0] ?? null;
+}
+
+// 단위가 붙은 숫자(연도 · 날짜는 단위가 없어 빠진다)와 그 앞의 부호 · 세모
+const AMOUNT_RE = /(?<![\d.,])([+\-−]|[▲▼]\s?)?((?:\d[\d,]*(?:\.\d+)?조\s?)?\d[\d,]*(?:\.\d+)?(?:십억원|억원|만원|조원|원|%p|%|배)|\d[\d,]*(?:\.\d+)?조)/g;
+
+/**
+ * 글머리표 한 줄의 모양(#713): 숫자와 증감을 굵게 하고, 증감 부호는 ▲(늘었음) · ▼(줄었음)로 바꾼다(색은 쓰지 않는다).
+ * "-"는 같은 구절(마지막 쉼표 뒤)에 "대비" · "증감"이 있을 때나, 증감 숫자에 쉼표로 바로 이어질 때만 ▼다.
+ * 그 밖의 음수는 손실 같은 값 자체라 그대로 둔다.
+ * 회사 머리 아래 줄이 그 회사 이름으로 시작하면 이름은 뺀다(예전 본문).
+ */
+export function factParts(parts: SummaryPart[], heading: string | null): SummaryPart[] {
+  const company = heading && COMPANY_RE.exec(heading)?.[0] === heading ? heading : null;
+  let seen = "", wasChange = false;  // 바로 앞 숫자가 증감이었는지
+  return parts.flatMap((p, i): SummaryPart[] => {
+    let text = p.text;
+    if (!i && company && text.startsWith(company)) text = text.slice(company.length).match(/^(?:의|은|는)?\s+([\s\S]*)$/)?.[1] ?? text;
+    const before = seen;
+    seen += text;
+    if (p.style) return [{ ...p, text }];
+    const out: SummaryPart[] = [];
+    let last = 0;
+    for (const m of text.matchAll(AMOUNT_RE)) {
+      const [all, sign = "", amount] = m;
+      const clause = (before + text.slice(0, m.index)).split(/[,;]\s|\.\s/).pop()!;
+      const change = /대비|증감/.test(clause) || (!clause.trim() && wasChange);  // "대비 -8억원, -4.7%"의 뒤 숫자
+      wasChange = change || sign === "+";
+      // 세모와 숫자가 줄바꿈으로 떨어지지 않게 안 끊기는 공백(\u00a0)으로 잇는다
+      const mark = sign === "+" ? "▲\u00a0" : /^[-−]$/.test(sign) && change ? "▼\u00a0" : sign.replace(" ", "\u00a0");
+      if (m.index > last) out.push({ text: text.slice(last, m.index) });
+      out.push({ text: mark + amount, style: "bold" });
+      last = m.index + all.length;
+    }
+    if (last < text.length) out.push({ text: text.slice(last) });
+    return out;
+  });
+}
+
+/**
+ * 요약 본문을 문단(빈 줄)과 사실 줄(줄바꿈, #775)로 나눈다. 예전 본문의 긴 줄은 문장마다 나눈다.
+ * 예전 결과에 있는 글머리표는 지우고, `#` 줄은 그 문단의 머리로 쓴다.
+ */
+export function summaryParagraphs(body: string, cites: SummaryCite[]): SummaryParagraph[] {
+  return body.replace(/\r\n?/g, "\n").split(/\n\s*\n/).flatMap((chunk): SummaryParagraph[] => {
+    let title: string | null = null;
+    const lines = chunk.split("\n").map((l) => l.trim()).filter(Boolean).flatMap((l) => {
+      const h = /^#+\s+(.*)$/.exec(l);
+      if (h) { title = plain(h[1]); return []; }
+      return splitFacts(l.replace(/^([-*•]|\d+\.)\s+/, "")).map((s) => citedSegments(s, cites));
+    });
+    if (!lines.length && !title) return [];
+    return [{ heading: title ?? paragraphHeading(lines.flat().flatMap((s) => s.cites)), lines }];
+  });
+}
+
+/**
+ * AI 해석을 본문 문단 아래에 나눠 놓는다(#713). 해석에 범위 안의 `paragraph`가 있으면 그 문단이다.
+ * 없으면 해석의 근거 ID가 가장 많이 겹치는 문단에 붙이고, 겹친 수가 같으면 뒤 문단(회사별 문단 뒤에 오는
+ * 비교 · 문서 문단)에 붙인다. 겹치는 문단이 없으면 rest. 한 문단에 여럿이면 결과 순서대로 쌓는다.
+ */
+export function placeInsights(paragraphs: SummaryParagraph[], insights: SummaryInsight[]): { under: SummaryInsight[][]; rest: SummaryInsight[] } {
+  const citesOf = paragraphs.map((p) => new Set(p.lines.flat().flatMap((s) => s.cites.map((c) => c.cite))));
+  const under: SummaryInsight[][] = paragraphs.map(() => []);
+  const rest: SummaryInsight[] = [];
+  for (const x of insights) {
+    if (x.paragraph != null && under[x.paragraph]) { under[x.paragraph].push(x); continue; }
+    const ids = [...new Set(x.cites)];
+    let best = -1, most = 0;
+    citesOf.forEach((set, i) => { const n = ids.filter((id) => set.has(id)).length; if (n && n >= most) { best = i; most = n; } });
+    (best < 0 ? rest : under[best]).push(x);
+  }
+  return { under, rest };
 }
 
 /**

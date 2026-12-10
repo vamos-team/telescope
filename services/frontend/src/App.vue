@@ -51,6 +51,7 @@ import { useCanvas, toneStyle, undoShortcut, STAMP_NAMES, type Card, type StampK
 import { SYNC_MODE, ANALYSIS_SYNC_MODE, PROMPT_ENABLED, SUMMARY_ENABLED, ANALYST_VIEW_ENABLED, EXTERNAL_AI_ANALYZE_NOTICE, EXTERNAL_AI_STELLA_NOTICE, EXTERNAL_AI_SUMMARY_NOTICE, EXTERNAL_AI_ANALYST_NOTICE } from "./sync/config";
 import { analystViewErrorMessage, promptLayoutErrorMessage, summaryErrorMessage, type Job } from "./sync/http";
 import { cacheSummary, requestSummary, summaryRuns } from "./sync/summary";
+import { markFresh } from "./components/freshAi";
 import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
 import { applyPromptLayout, requestPromptLayout, type ApplyPromptLayoutResult, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api, companyLabel, KIND_LABEL } from "./api";
@@ -471,7 +472,7 @@ async function placeInsightOnServer(run: AnalystViewRun, at: { x: number; y: num
     if (saved === "rejected") { agentFeedback.value = { kind: "error", text: aiRejected("analyst_view") }; return; }
     if (saved === "retry") { aiSaveFailed.value = { kind: "analyst_view", cardId }; agentFeedback.value = { kind: "error", text: aiSaveError("analyst_view") }; return; }
     showAgentResult(`연간 결과를 캔버스로 옮겼어요${ids.length ? `(근거 표 ${ids.length}개)` : ""}.${notice ? ` ${notice}` : ""}`);
-    setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
+    setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); markFresh(cardId); } }, 200);
   } catch (err) {
     if (cv.sessionId !== sid || cv.canvasId !== cid) return;
     showAgentResult("");
@@ -990,7 +991,8 @@ function finalizeAi(kind: AiKind, cardId: string, sid: string, cid: string) {
   aiSaveFailed.value = null;
   showAgentResult(`${AI_NAME[kind]} 카드를 만들었어요.`);
   clearSel();
-  setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); } }, 200);
+  // 새 카드로 옮겨 가며 고르는 것은 앱이 하는 일이라, 그 뒤에 "방금 만든 카드" 표시를 다시 켠다(#713)
+  setTimeout(() => { if (cv.sessionId === sid && cv.canvasId === cid) { flow.updateNodeInternals(); focusCard(cardId); markFresh(cardId); } }, 200);
 }
 /**
  * AI 카드 이벤트를 서버에 저장한다. 서버가 묶음을 거절해(4xx) 버렸으면 다시 보내도 저장되지 않으므로,
