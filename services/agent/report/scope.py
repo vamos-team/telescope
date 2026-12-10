@@ -35,6 +35,7 @@ class Scope:
     doc_versions: dict[str, str] = field(default_factory=dict)   # documentVersionId → 공용 문서 카드
     news_ids: dict[str, str] = field(default_factory=dict)       # 기사 ID → 뉴스 카드
     panels: dict[str, str] = field(default_factory=dict)         # 대시보드 카드 ID → 패널 ID
+    documents: dict[str, dict[str, Any]] = field(default_factory=dict)  # documentVersionId → 허용 문서(공용 문서만)
     lines: dict[str, dict[str, Any]] = field(default_factory=dict)
     chart_options: list[dict[str, Any]] = field(default_factory=list)
     companies: list[str] = field(default_factory=list)          # 묶음에 나온 회사(SKT·KT·LGU+ 차례)
@@ -73,6 +74,7 @@ def build_scope(ctx: JobContext, payload: dict[str, Any], sources: SummarySource
                         scope.warnings.append(UPLOAD_DOC_WARNING)
                     continue  # 업로드 문서는 펼치지도 인용하지도 않는다
                 scope.doc_versions[str(doc["document_version_id"])] = cid
+                scope.documents[str(doc["document_version_id"])] = doc
                 if doc.get("company") in COMPANIES:
                     companies.add(doc["company"])
         elif kind == "dash" and isinstance(c.get("panel"), str):

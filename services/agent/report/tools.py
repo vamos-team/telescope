@@ -36,7 +36,7 @@ BLOCK = {"type": "object", "description": (
     "text: text(문단, 숫자는 근거 블록에 있는 값만, 근거는 [[블록 id]]로 가리킨다). "
     "table: cardId(표 카드), rows, cols(보일 행·열 번호), highlight[{r,c}], caption. "
     "quote: cardId(공용 문서 카드), unitId, phrase(원문 그대로의 구절), caption. "
-    "chart: preset(차트 목록의 id), caption. "
+    "chart: chartId(차트 목록의 id), caption. "
     "calc: op(ratio·diff·growth·sum), inputs[{cardId,r,c}], caption. "
     "note: text(확인하지 못한 것).")}
 
