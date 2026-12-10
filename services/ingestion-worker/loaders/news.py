@@ -188,7 +188,8 @@ def selected_article(raw_dir: Path, article_id: str) -> dict | None:
 
 def selected_articles(raw_dir: Path, article_ids: list[str], as_of: date | None = None) -> tuple[list[dict], list[str]]:
     """고른 기사 읽기(job-shell `pins/lookup`). 판에 들어가기 전의 고른 기사를 적재와 같은 규칙으로 만들어 돌려준다.
-    칸은 retrieval `get_news_articles`와 같고, 화면 기사 열기용 썸네일 `image_url`(원문 페이지 `og:image`, 없으면 None, #777)을
+    칸은 retrieval `get_news_articles`와 같고, 화면 기사 열기용 썸네일 `image_url`(원문 페이지의 `og:image` → `twitter:image` → JSON-LD `image`, 적재와 같은 값.
+    원문 페이지를 못 받았거나 이미지가 없으면 None, #777)을
     더한다. 고른 적 없는 ID · 발행일을 알 수 없는 기사 · 기준 시점 뒤 기사는 missing이다."""
     found, missing = [], []
     for aid in dict.fromkeys(article_ids):
