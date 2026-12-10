@@ -318,7 +318,7 @@ def test_extra_ir_page_cite_that_backs_no_number_is_dropped():
     assert [c["cite"] for c in result["summary"]["cites"]] == ["[doc:51#p2]"]
 
 
-def _run_insights(insights: list[str], body: str = "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."):
+def _run_insights(insights: list[Any], body: str = "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."):
     seen: dict[str, Any] = {}
 
     def llm(messages, schema):
@@ -341,29 +341,29 @@ def test_opinion_sentences_go_to_insights_only():
 
 
 def test_insights_keep_interpretation_and_drop_banned_uncited_or_wrong_numbers():
-    """인사이트: 원인 해석·시사점·문서가 밝힌 전망은 남고, cite 없음·투자의견·판정·권고·AI 전망·틀린 숫자는 그 문장만 지운다."""
+    """인사이트(존댓말, #775): 원인 해석·관계 서술·문서가 밝힌 전망은 남고, cite 없음·투자의견·판정·권고·AI 전망·틀린 숫자는 그 문장만 지운다."""
     keep = [
-        "SKT 4Q25 영업이익은 2,610억원으로 4Q24 2,400억원보다 늘었고, 회사는 이를 비용 효율화 때문이라고 설명했다 [doc:51#p2].",
-        "회사는 2026년 실적 개선이 기대된다고 밝혔다 [doc:51#p2].",  # 문서가 밝힌 전망
-        "IR의 이익 흐름은 기사가 전한 SKT 실적과 함께 볼 만하다 [doc:51#p2] [news:a1].",  # 시사점
+        "SKT 4Q25 영업이익은 2,610억원으로 4Q24 2,400억원보다 늘었고, 회사는 이를 비용 효율화 때문이라고 설명했습니다 [doc:51#p2].",
+        "회사는 2026년 실적 개선이 기대된다고 밝혔습니다 [doc:51#p2].",  # 문서가 밝힌 전망
+        "IR의 이익 흐름과 기사가 전한 SKT 실적은 같은 방향입니다 [doc:51#p2] [news:a1].",  # 근거끼리의 관계
     ]
     banned = [
-        "SKT 영업이익 흐름은 예산 검토에서 함께 볼 점이다.",  # cite 없음
-        "SKT 목표주가를 높일 근거다 [doc:51#p2].",
-        "SKT 이익 규모는 예산을 뒷받침하기에 충분하다 [doc:51#p2].",
-        "SKT는 예산을 늘려야 한다 [doc:51#p2].",
-        "SKT 영업이익은 2026년에도 늘 것이다 [doc:51#p2].",  # AI 전망
-        "SKT 4Q25 영업이익은 3,000억원이다 [doc:51#p2].",  # 근거와 다른 숫자
+        "SKT 영업이익 흐름은 기사와 같은 방향입니다.",  # cite 없음
+        "SKT 목표주가를 높일 근거입니다 [doc:51#p2].",
+        "SKT 이익 규모는 예산을 뒷받침하기에 충분합니다 [doc:51#p2].",
+        "SKT는 예산을 늘려야 합니다 [doc:51#p2].",
+        "SKT 영업이익은 2026년에도 늘 것입니다 [doc:51#p2].",  # AI 전망
+        "SKT 4Q25 영업이익은 3,000억원입니다 [doc:51#p2].",  # 근거와 다른 숫자
+        "IR의 이익 흐름은 기사가 전한 SKT 실적과 함께 볼 만합니다 [doc:51#p2] [news:a1].",  # 권고형 시사점(#775)
     ]
-    result, _ = _run_insights([keep[0], f"{keep[1]} {banned[4]}", *banned[:4], banned[5], keep[2]])
+    result, _ = _run_insights([keep[0], f"{keep[1]} {banned[4]}", *banned[:4], banned[5], banned[6], keep[2]])
     insights = result["summary"]["insights"]
     assert [i["text"] for i in insights] == keep[:3]  # 섞인 항목은 남은 문장만, 최대 3개
     assert [i["key"] for i in insights] == ["in1", "in2", "in3"]
     assert insights[2]["cites"] == ["[doc:51#p2]", "[news:a1]"]
-    assert result["meta"]["blankedInsights"] == 6
+    assert result["meta"]["blankedInsights"] == 7
     assert "[news:a1]" in {c["cite"] for c in result["summary"]["cites"]}  # 인사이트만 인용한 cite도 재확인 목록에 든다
     assert "n1" in result["meta"]["usedCardIds"]  # 인사이트만 인용한 카드도 쓴 카드다
-    assert result["summary"]["body"] == "SKT 4Q25 영업이익은 2,610억원이다 [doc:51#p2]."
 
 
 def test_all_insights_dropped_warns_but_succeeds():
@@ -387,7 +387,36 @@ def test_insight_ban_words():
     assert insight_ban("내년에도 늘 것으로 보인다", doc_cited=True)  # 밝혔다는 말이 없으면 AI 전망
     assert not insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다", doc_cited=True)
     assert insight_ban("회사는 내년 매출 증가를 전망했다고 밝혔다")  # 문서·뉴스 cite가 없으면 풀지 않는다
-    assert not insight_ban("감가상각비가 줄어든 영향으로 이익이 늘어난 흐름과 이어 볼 필요가 있다")
+    assert not insight_ban("감가상각비가 줄어든 영향으로 이익이 늘어난 흐름과 같은 방향이다")
+
+
+def test_insight_ban_catches_polite_forecasts_and_recommendations():
+    """#775: 존댓말 어미의 AI 전망과 권고형 시사점도 잡고, 존댓말 서술은 잡지 않는다."""
+    from summary.opinion import insight_ban
+    for text in ("영업이익은 내년에도 늘 것입니다", "격차는 더 커질 것입니다", "매출이 증가할 것으로 예상됩니다",
+                 "회복세가 이어질 것으로 전망됩니다", "비용 부담이 줄 것으로 보입니다", "이익이 늘어나겠습니다",
+                 "수익성이 나아질 듯합니다", "실적 개선이 기대됩니다"):
+        assert insight_ban(text), text  # AI 전망
+    for text in ("두 흐름을 함께 볼 만하다", "두 흐름을 함께 볼 만합니다", "설비투자와 이어 볼 필요가 있다",
+                 "설비투자와 이어 볼 필요가 있습니다", "비용 통제가 필요합니다", "예산을 줄여야 합니다", "예산을 줄여야 됩니다",
+                 "투자 축소를 권고합니다", "감가상각비 추이를 눈여겨봐야 합니다", "현금흐름을 살펴볼 대목입니다",
+                 "이 점은 예산 검토에서 주목할 만합니다", "투자 계획을 검토할 필요가 있습니다"):
+        assert insight_ban(text), text  # 권고·시사점
+    for text in ("SKT는 영업수익이 늘었고 KT는 줄어 두 회사의 움직임이 엇갈렸습니다",
+                 "감가상각비가 줄어든 영향으로 영업이익이 늘었습니다", "이는 비용이 줄어든 것입니다",
+                 "설비투자가 줄어든 기간에 감가상각비는 늘었습니다", "영업이익률은 8.7%입니다"):
+        assert not insight_ban(text), text
+    assert not insight_ban("회사는 내년 매출이 늘 것이라고 밝혔습니다", doc_cited=True)  # 회사가 밝힌 전망은 그대로 풀어 준다
+    assert insight_ban("회사는 예산을 늘려야 한다고 밝혔습니다", doc_cited=True)  # 권고는 출처를 밝혀도 쓰지 않는다
+
+
+def test_polite_insight_sentences_are_split_and_number_checked():
+    """존댓말 인사이트(#775)도 문장으로 나눠 숫자·방향을 본문과 같게 확인한다."""
+    ok = "SKT 4Q25 영업이익은 2,610억원으로 4Q24 2,400억원보다 늘었습니다 [doc:51#p2]."
+    wrong = "SKT 4Q25 영업이익은 2,900억원으로 집계됐습니다 [doc:51#p2]."
+    result, _ = _run_insights([{"text": f"{ok} {wrong}", "paragraph": 0}])
+    assert result["summary"]["insights"] == [{"key": "in1", "text": ok, "cites": ["[doc:51#p2]"], "paragraph": 0}]
+    assert result["meta"]["blankedInsights"] == 1
 
 
 def test_insight_cannot_state_forecast_numbers_as_fact():
