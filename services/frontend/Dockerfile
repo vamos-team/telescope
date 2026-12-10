@@ -29,6 +29,10 @@ ENV VITE_SUMMARY_SYNC=$VITE_SUMMARY_SYNC
 # 끄려면 --build-arg VITE_ANALYST_VIEW_SYNC=local([애널리스트] 버튼은 보이지만 비활성이고 툴팁으로 "준비 중"이라고 알린다)
 ARG VITE_ANALYST_VIEW_SYNC=server
 ENV VITE_ANALYST_VIEW_SYNC=$VITE_ANALYST_VIEW_SYNC
+# 캔버스 헤더 [생성하기] 보고서(#832)도 서버(research 보고서 API #836, 보고서 Agent #842)로 보낸다.
+# 끄려면 --build-arg VITE_REPORT_SYNC=local(묶음마다 고정 예시 보고서를 보인다)
+ARG VITE_REPORT_SYNC=server
+ENV VITE_REPORT_SYNC=$VITE_REPORT_SYNC
 RUN npm run build
 
 FROM nginx:1.27-alpine
