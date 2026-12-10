@@ -21,6 +21,7 @@ import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobStatus;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobOutboxRepository;
+import org.mockito.Mockito;
 import com.telescope.research.job.repository.JobRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,7 +63,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 서비스가 트랜잭션 경계를 직접 다루므로(ai 호출은 트랜잭션 밖) 테스트 전체를 감싸는
  * 트랜잭션을 끄고, 실제로 커밋되는 상태에서 검증한다. ai 서비스는 고정 응답을 주는 가짜로 대신한다.
  */
-@DataJpaTest(properties = {"app.job.result-save-max-attempts=3", "app.job.max-attempts=2"})
+@DataJpaTest(properties = {"app.job.result-save-max-attempts=3", "app.job.max-attempts=2",
+        "app.job.transport.card-plan=kafka"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, JobService.class, JobTransports.class, JobServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -247,6 +249,28 @@ class JobServiceTest {
         assertThat(done.errorMessage()).isEqualTo(JobService.POISON_MESSAGE);
         assertThat(outboxRepository.findAll())
                 .anySatisfy(row -> assertThat(row.getTopic()).isEqualTo("telescope.job.cancelled"));
+    }
+
+    @Test
+    void Kafka_작업은_조회할_때_ai에_묻지_않고_저장된_상태를_돌려준다() {
+        Job job = jobService.create(JobType.CARD_PLAN);   // card-plan은 kafka 전송
+
+        JobResponse response = jobService.getJob(job.getId());
+
+        assertThat(response.status()).isEqualTo(JobStatus.QUEUED);
+        assertThat(aiClient.calls.get()).isZero();   // HTTP로 묻지 않는다
+    }
+
+    @Test
+    void Kafka_작업은_주기_갱신이_오래됐다고_실패시키지_않는다() {
+        Job job = jobService.create(JobType.CARD_PLAN);
+
+        // staleAfter를 0으로 줘도(바로 만료 대상) Kafka 작업은 미응답으로 쌓이지 않아 끝나지 않는다
+        jobService.reconcileUnfinished(10, Duration.ZERO);
+        jobService.reconcileUnfinished(10, Duration.ZERO);
+
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getStatus()).isEqualTo(JobStatus.QUEUED);
+        assertThat(aiClient.calls.get()).isZero();
     }
 
     @Test
@@ -817,6 +841,12 @@ class JobServiceTest {
         @Bean
         TransactionTemplate transactionTemplate(PlatformTransactionManager transactionManager) {
             return new TransactionTemplate(transactionManager);
+        }
+
+        /** card-plan을 kafka 전송으로 두기 위한 발행기 대역(JobTransports가 kafka 종류에 발행기를 요구). */
+        @Bean
+        com.telescope.common.event.EventPublisher eventPublisher() {
+            return Mockito.mock(com.telescope.common.event.EventPublisher.class);
         }
     }
 
