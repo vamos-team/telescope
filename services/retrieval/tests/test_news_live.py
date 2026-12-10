@@ -15,7 +15,7 @@ from config import Settings
 from errors import InvalidQuery, NewsLiveUnavailable
 from main import create_app
 from stores.ingest import IngestClient
-from tests.conftest import API_KEY
+from tests.conftest import API_KEY, FIXTURE
 
 # 판 없이도 부를 수 있다(판 헤더를 뺀다)
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-live", "X-Scope-As-Of-Date": "2025-06-30"}
@@ -217,3 +217,59 @@ def test_wrong_key_says_it_is_a_setting_problem(server, ingest) -> None:
     ingest.reply(401, {"code": "UNAUTHORIZED"})
     body = _error(_call(server, {"corp_code": "SKT", "query": "SKT"}))
     assert body["status"] == 401 and "연결 설정" in body["message"] and "다시 시도" not in body["message"]
+
+
+# 판을 쓰는 get_news_articles: 판 헤더를 붙인다. 판 fixture의 a1은 2025-05-02, a2는 2025-11-20 발행
+BOARD = SCOPE | {"X-Scope-As-Of-Date": "2025-09-30", "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE}
+
+
+def _articles(url: str, ids: list[str]):
+    import asyncio
+
+    async def go():
+        async with Client(StreamableHttpTransport(f"{url}/mcp/", headers=BOARD)) as c:
+            return await c.call_tool("get_news_articles", {"article_ids": ids}, raise_on_error=False)
+    return asyncio.run(go())
+
+
+def _picked(aid: str, day: str) -> dict:
+    return {"article_id": aid, "title": f"고른 기사 {aid}", "publisher": "연합뉴스", "published_date": day,
+            "url": f"https://www.yna.co.kr/view/{aid}", "description": None, "body_text": "본문",
+            "corp_codes": ["00159023"], "cite": f"[news:{aid}]", "requested_ids": [aid]}
+
+
+def test_get_news_articles_reads_missing_ids_from_picked(server, ingest) -> None:
+    ingest.reply(200, {"articles": [_picked("3333333333333333", "2025-06-01"),
+                                    _picked("4444444444444444", "2025-10-01"),  # 기준 시점 뒤: 서버가 놓쳐도 뺀다
+                                    _picked("a1", "2025-05-02")],                # 요청하지 않은 ID
+                       "missing": ["a2"]})
+    long_id = "https://www.yna.co.kr/view/" + "A" * 60
+    out = _articles(server, ["a1", "a2", "3333333333333333", "4444444444444444", long_id]).structured_content
+    [req] = ingest.requests
+    assert req["path"] == "/internal/v1/news/pins/lookup" and req["key"] == API_KEY
+    assert req["body"] == {"articleIds": ["3333333333333333", "4444444444444444"], "asOfDate": "2025-09-30"}
+    assert [(a["article_id"], a["pending"]) for a in out["articles"]] == [("a1", False), ("3333333333333333", True)]
+    assert out["articles"][1]["cite"] == "[news:3333333333333333]" and out["articles"][1]["body_text"] == "본문"
+    assert out["missing"] == ["a2", "4444444444444444", long_id]
+
+
+def test_get_news_articles_found_on_board_does_not_call_ingest(server, ingest) -> None:
+    ingest.reply(200, {"articles": [], "missing": []})
+    out = _articles(server, ["a1", "a2"]).structured_content
+    assert ingest.requests == [] and out["missing"] == ["a2"] and out["articles"][0]["pending"] is False
+
+
+@pytest.mark.parametrize(("status", "body"), [(503, {"detail": "down"}), (401, {}), (422, {"detail": "bad"}),
+                                              (200, {"items": []})])
+def test_get_news_articles_keeps_board_result_when_picked_lookup_fails(server, ingest, status, body) -> None:
+    ingest.reply(status, body)
+    result = _articles(server, ["a1", "3333333333333333"])
+    assert not result.is_error
+    out = result.structured_content
+    assert [a["article_id"] for a in out["articles"]] == ["a1"] and out["missing"] == ["3333333333333333"]
+    assert len(ingest.requests) == 1
+
+
+def test_client_lookup_pins_needs_url() -> None:
+    with pytest.raises(NewsLiveUnavailable):
+        IngestClient(None, API_KEY, 1).lookup_pins(["3333333333333333"], date(2025, 6, 30))
