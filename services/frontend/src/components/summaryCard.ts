@@ -12,7 +12,8 @@ export interface EvidenceCard { id: string; kind: string; [k: string]: unknown }
 /** 요약 카드 안의 차트 하나. 본문 뒤에 순서대로 그린다(#660에서 주장 연결 claimIndexes가 없어짐) */
 export interface SummaryChart { key: string; spec: ChartSpec }
 /** AI 해석 한 항목(#713, 결과 v3 `summary.insights[]`). text에는 문장 끝 근거 ID가 그대로 있다 */
-export interface SummaryInsight { key: string; text: string; cites: string[] }
+/** paragraph: 해석이 붙을 본문 문단 번호(0부터, #775). 없으면 근거 겹침으로 자리를 정한다 */
+export interface SummaryInsight { key: string; text: string; cites: string[]; paragraph?: number }
 export interface EvidenceLink { source: string; target: string; memo?: string | null }
 /** 요약 실행 결과 하나(GET /api/v1/summaries/{id}를 화면 모양으로 맞춘 것). 고치지 않고 실행마다 쌓인다. */
 export interface SummaryRun {
@@ -214,16 +215,60 @@ export function insightView(insight: SummaryInsight, cites: SummaryCite[]): { pa
   return { parts: styled(text.trim()), chips: [...chips.values()] };
 }
 
+/** 요약 카드 본문의 문단 하나: 작은 머리(회사 이름 · 회사 간 비교 · 문서)와 사실 한 줄씩의 글머리표 */
+export interface SummaryParagraph { heading: string | null; lines: SummarySegment[][] }
+
 /**
- * AI 해석을 본문 문단 아래에 나눠 놓는다(#713). 해석의 근거 ID가 가장 많이 겹치는 문단에 붙이고,
- * 겹친 수가 같으면 뒤 문단(회사별 문단 뒤에 오는 비교 · 문서 문단)에 붙인다. 겹치는 문단이 없으면 rest.
- * 한 문단에 여럿이면 결과 순서대로 쌓는다. under[i]는 blocks[i] 아래 해석이다(목록은 목록 전체가 한 문단).
+ * 한 줄에 문장이 여럿인 예전 본문을 문장마다 나눈다. 근거 ID 바로 뒤의 문장 부호에서만 끊어
+ * 근거 없는 마침표("1. ", "Corp. ")에서는 나누지 않는다.
  */
-export function placeInsights(blocks: SummaryBlock[], insights: SummaryInsight[]): { under: SummaryInsight[][]; rest: SummaryInsight[] } {
-  const citesOf = blocks.map((b) => new Set((b.type === "list" ? b.items.flatMap((it) => it.segs) : b.segs).flatMap((s) => s.cites.map((c) => c.cite))));
-  const under: SummaryInsight[][] = blocks.map(() => []);
+export const splitFacts = (line: string): string[] => line.split(/(?<=\][.!?。])\s+/).map((s) => s.trim()).filter(Boolean);
+
+const COMPANY_RE = /^(SKT|SKB|KT|LGU\+|LG U\+|LG유플러스)(?![A-Za-z])/;
+
+/**
+ * 문단 머리를 그 문단의 근거로 정한다. 근거가 모두 문서 · 뉴스면 "문서", 아니면 근거 이름 앞의 회사가
+ * 두 곳 이상이면 "회사 간 비교", 한 곳이면 그 회사. 알 수 없으면 머리 없음.
+ */
+export function paragraphHeading(cites: SummaryCite[]): string | null {
+  if (!cites.length) return null;
+  const isDoc = (c: SummaryCite) => /^\[(doc|news):/.test(c.cite);
+  if (cites.every(isDoc)) return "문서";
+  const names = new Set(cites.filter((c) => !isDoc(c)).flatMap((c) => {
+    const name = COMPANY_RE.exec(c.label ?? "")?.[1];
+    return name ? [name === "LG U+" || name === "LG유플러스" ? "LGU+" : name] : [];
+  }));
+  return names.size > 1 ? "회사 간 비교" : [...names][0] ?? null;
+}
+
+/**
+ * 요약 본문을 문단(빈 줄)과 사실 줄(줄바꿈, #775)로 나눈다. 예전 본문의 긴 줄은 문장마다 나눈다.
+ * 예전 결과에 있는 글머리표는 지우고, `#` 줄은 그 문단의 머리로 쓴다.
+ */
+export function summaryParagraphs(body: string, cites: SummaryCite[]): SummaryParagraph[] {
+  return body.replace(/\r\n?/g, "\n").split(/\n\s*\n/).flatMap((chunk): SummaryParagraph[] => {
+    let title: string | null = null;
+    const lines = chunk.split("\n").map((l) => l.trim()).filter(Boolean).flatMap((l) => {
+      const h = /^#+\s+(.*)$/.exec(l);
+      if (h) { title = plain(h[1]); return []; }
+      return splitFacts(l.replace(/^([-*•]|\d+\.)\s+/, "")).map((s) => citedSegments(s, cites));
+    });
+    if (!lines.length && !title) return [];
+    return [{ heading: title ?? paragraphHeading(lines.flat().flatMap((s) => s.cites)), lines }];
+  });
+}
+
+/**
+ * AI 해석을 본문 문단 아래에 나눠 놓는다(#713). 해석에 범위 안의 `paragraph`가 있으면 그 문단이다.
+ * 없으면 해석의 근거 ID가 가장 많이 겹치는 문단에 붙이고, 겹친 수가 같으면 뒤 문단(회사별 문단 뒤에 오는
+ * 비교 · 문서 문단)에 붙인다. 겹치는 문단이 없으면 rest. 한 문단에 여럿이면 결과 순서대로 쌓는다.
+ */
+export function placeInsights(paragraphs: SummaryParagraph[], insights: SummaryInsight[]): { under: SummaryInsight[][]; rest: SummaryInsight[] } {
+  const citesOf = paragraphs.map((p) => new Set(p.lines.flat().flatMap((s) => s.cites.map((c) => c.cite))));
+  const under: SummaryInsight[][] = paragraphs.map(() => []);
   const rest: SummaryInsight[] = [];
   for (const x of insights) {
+    if (x.paragraph != null && under[x.paragraph]) { under[x.paragraph].push(x); continue; }
     const ids = [...new Set(x.cites)];
     let best = -1, most = 0;
     citesOf.forEach((set, i) => { const n = ids.filter((id) => set.has(id)).length; if (n && n >= most) { best = i; most = n; } });

@@ -577,7 +577,7 @@ export interface ServerSummaryResponse {
       claims?: { text: string; cites?: string[] | null }[] | null;
       body?: string | null;
       /** AI 해석 0~3개(schemaVersion 3). 예전 결과에는 칸이 없다 */
-      insights?: { key?: string | null; text?: string | null; cites?: string[] | null }[] | null;
+      insights?: { key?: string | null; text?: string | null; cites?: string[] | null; paragraph?: number | null }[] | null;
       gaps?: string[] | null;
       cites?: { cite: string; cardId?: string | null; label?: string | null; source?: string | null; publishedDate?: string | null }[] | null;
     } | null;

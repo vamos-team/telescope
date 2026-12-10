@@ -34,7 +34,7 @@ export function toSummaryRun(r: ServerSummaryResponse): SummaryRun {
     title: s?.title?.trim() || undefined,
     charts: (s?.charts ?? []).flatMap((c, i) => (isChartSpec(c?.spec) ? [{ key: c.key || `ch${i + 1}`, spec: c.spec }] : [])),
     body,
-    insights: s?.insights?.flatMap((x, i) => (x?.text?.trim() ? [{ key: x.key || `in${i + 1}`, text: x.text, cites: x.cites ?? [] }] : [])),
+    insights: s?.insights?.flatMap((x, i) => (x?.text?.trim() ? [{ key: x.key || `in${i + 1}`, text: x.text, cites: x.cites ?? [], ...(Number.isInteger(x.paragraph) ? { paragraph: x.paragraph! } : {}) }] : [])),
     gaps: s?.gaps ?? [],
     cites: s?.cites ?? [],
     warnings: meta?.warnings ?? [],

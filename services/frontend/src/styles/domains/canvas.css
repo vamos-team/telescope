@@ -1417,6 +1417,18 @@ tr:hover .rm {
   cursor: help;
 }
 
+/* 요약 본문의 문단 머리(#775): 회사 · 회사 간 비교 · 문서 */
+.card.summary .docrep-doc .sm-head {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-strong);
+}
+
+.card.summary .docrep-doc .sm-head:first-child {
+  margin-top: 0;
+}
+
 .card:is(.summary, .analyst) .sm-gaps {
   color: var(--text-secondary);
 }

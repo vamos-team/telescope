@@ -1,7 +1,7 @@
 // #628 AI 요약 카드(#660 주장 없음): 근거 바뀜 판정, cite 나누기, 놓을 자리, 고정 예시, 이벤트 반영, AI 카드 표시(노란 글로우 · 스텔라 그림)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bodyBlocks, citedSegments, insightView, placeInsights, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
+import { bodyBlocks, citedSegments, insightView, paragraphHeading, placeInsights, splitFacts, summaryParagraphs, evidenceChanges, evidenceLinkChanges, evidenceOf, evidenceScope, isSummaryEvidenceLink, placeBeside, regenerateSources, nextCite, summarySources, summaryText, titleSize, type SummaryCite } from "../summaryCard";
 import { buildLocalSummary, localChartSpec } from "../../local/summaryMock";
 import { summaryChartView } from "../summaryChart";
 import type { ChartSpec } from "../../local/chartSpec";
@@ -397,7 +397,7 @@ describe("AI 해석(#713, 결과 v3)", () => {
   it("칸이 없는 v2 결과는 undefined(구역 없음), 빈 배열은 빈 배열(해석 없음)", () => {
     expect(res({}, 2).insights).toBeUndefined();
     expect(res({ insights: [] }).insights).toEqual([]);
-    expect(placeInsights(bodyBlocks("본문", []), res({}, 2).insights ?? []).rest).toEqual([]);
+    expect(placeInsights(summaryParagraphs("본문", []), res({}, 2).insights ?? []).rest).toEqual([]);
     expect(nodeSource).toContain('v-if="run.insights && !run.insights.length"');
   });
 
@@ -418,7 +418,7 @@ describe("AI 해석(#713, 결과 v3)", () => {
 
 describe("AI 해석을 본문 문단 아래에 놓기(#713)", () => {
   const list: SummaryCite[] = ["a", "b", "c", "d"].map((k) => ({ cite: `[${k}]`, cardId: k }));
-  const blocks = bodyBlocks("첫 문단이다 [a] [b].\n\n둘째 문단이다 [b] [c].\n\n- 목록이다 [c].", list);
+  const blocks = summaryParagraphs("첫 문단이다 [a] [b].\n\n둘째 문단이다 [b] [c].\n\n- 목록이다 [c].", list);
   const ins = (key: string, ...ids: string[]) => ({ key, text: "해석", cites: ids.map((k) => `[${k}]`) });
   const keys = (r: ReturnType<typeof placeInsights>) => [r.under.map((u) => u.map((x) => x.key)), r.rest.map((x) => x.key)];
 
@@ -439,5 +439,53 @@ describe("AI 해석을 본문 문단 아래에 놓기(#713)", () => {
 
   it("한 문단에 여럿이면 결과 순서대로 쌓는다", () => {
     expect(keys(placeInsights(blocks, [ins("x", "a"), ins("y", "c"), ins("z", "a")]))).toEqual([[["x", "z"], [], ["y"]], []]);
+  });
+});
+
+describe("요약 본문의 문단 머리와 글머리표(#775)", () => {
+  const list: SummaryCite[] = [
+    { cite: "[s1]", label: "SKT 2025년 영업수익 1억원" }, { cite: "[k1]", label: "KT 2025년 영업수익 2억원" },
+    { cite: "[l1]", label: "LG유플러스 2025년 영업수익 3억원" }, { cite: "[doc:5#p1]", label: "KT 4분기 실적발표" }, { cite: "[news:9]", label: "SKT 뉴스" },
+  ];
+  const [s, k, l, d, n] = list;
+  const text = (lines: ReturnType<typeof summaryParagraphs>[number]["lines"]) => lines.map((x) => x.flatMap((g) => g.parts.map((p) => p.text)).join(""));
+
+  it("문단 머리는 근거의 회사, 두 곳 이상이면 회사 간 비교, 문서 · 뉴스 근거뿐이면 문서", () => {
+    expect(paragraphHeading([s, s])).toBe("SKT");
+    expect(paragraphHeading([k, d])).toBe("KT");
+    expect(paragraphHeading([l])).toBe("LGU+");
+    expect(paragraphHeading([k, s])).toBe("회사 간 비교");
+    expect(paragraphHeading([d, n])).toBe("문서");
+    expect(paragraphHeading([{ cite: "[x]", label: "메모" }])).toBeNull();
+    expect(paragraphHeading([])).toBeNull();
+  });
+
+  it("새 형식은 줄마다, 예전 형식은 근거 뒤 문장 부호마다 나눈다", () => {
+    expect(splitFacts("매출 1.5억원이다 [s1] [k1]. 이익은 늘었다 [k1].")).toEqual(["매출 1.5억원이다 [s1] [k1].", "이익은 늘었다 [k1]."]);
+    expect(splitFacts("Corp. 매출은 [s1] 기준 2.0억원이다 [s1]")).toHaveLength(1);
+    const ps = summaryParagraphs("매출이 늘었다 [s1]\n이익이 줄었다 [s1]\n\n매출이 늘었다 [k1]. 이익도 늘었다 [k1].\n\n\n계획을 냈다 [doc:5#p1].", list);
+    expect(ps.map((p) => p.heading)).toEqual(["SKT", "KT", "문서"]);
+    expect(ps.map((p) => p.lines.length)).toEqual([2, 2, 1]);
+    expect(text(ps[1].lines)).toEqual(["매출이 늘었다.", "이익도 늘었다."]);
+  });
+
+  it("예전 결과의 글머리표는 지우고 # 줄은 머리로 쓴다", () => {
+    const [p] = summaryParagraphs("### 손익\n- 늘었다 [s1]\n- 줄었다", list);
+    expect(p.heading).toBe("손익");
+    expect(text(p.lines)).toEqual(["늘었다", "줄었다"]);
+    expect(summaryParagraphs("", list)).toEqual([]);
+  });
+
+  it("해석의 paragraph가 범위 안이면 그 문단, 아니면 근거 겹침으로 놓는다", () => {
+    const ps = summaryParagraphs("가 [s1].\n\n나 [k1].", list);
+    const ins = (key: string, paragraph?: number) => ({ key, text: "해석", cites: ["[k1]"], paragraph });
+    const r = placeInsights(ps, [ins("a", 0), ins("b", 2), ins("c", -1), ins("d")]);
+    expect(r.under.map((u) => u.map((x) => x.key))).toEqual([["a"], ["b", "c", "d"]]);
+  });
+
+  it("서버 결과의 정수 paragraph만 읽는다", () => {
+    const run = toSummaryRun({ id: 1, canvasId: 1, jobId: 1, status: "SUCCEEDED", errorMessage: null, asOfDate: null, selectedCardIds: [],
+      result: { schemaVersion: 3, summary: { body: "본문", insights: [{ text: "a", paragraph: 0 }, { text: "b", paragraph: 1.5 }, { text: "c", paragraph: null }] } } });
+    expect(run.insights!.map((x) => x.paragraph)).toEqual([0, undefined, undefined]);
   });
 });
