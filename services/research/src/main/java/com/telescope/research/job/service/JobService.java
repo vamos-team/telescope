@@ -429,6 +429,11 @@ public class JobService {
                 return false;
             }
             job.fail(STALE_MESSAGE, now);
+            // Kafka 작업이면 취소 이벤트도 같은 트랜잭션에서 남긴다(#816). 요청이 아웃박스에 남아 있다 뒤늦게 발행·실행되거나
+            // 이미 발행된 요청이 뒤늦게 실행돼도, job-shell이 취소 목록을 보고 건너뛴다(결과는 어차피 종료 가드로 버려짐).
+            if (transports.usesKafka(job.getJobType())) {
+                outboxRepository.save(JobOutbox.of(jobId, JobTransports.CANCEL_TOPIC, "{}"));
+            }
             unansweredSince.remove(jobId);
             log.warn("ai에 오래 닿지 못한 작업을 실패로 끝냈다: jobId={}, jobType={}, unansweredSince={}", jobId, job.getJobType(), since);
             return true;

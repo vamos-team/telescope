@@ -286,6 +286,9 @@ class JobServiceTest {
         assertThat(done.status()).isEqualTo(JobStatus.FAILED);
         assertThat(done.errorMessage()).isEqualTo(JobService.STALE_MESSAGE);
         assertThat(aiClient.calls.get()).isZero();
+        // 멈춘 작업으로 끝낼 때 취소 이벤트도 남겨 뒤늦게 발행·실행되는 요청을 job-shell이 건너뛰게 한다(#816)
+        assertThat(outboxRepository.findAll())
+                .anySatisfy(row -> assertThat(row.getTopic()).isEqualTo("telescope.job.cancelled"));
     }
 
     @Test
