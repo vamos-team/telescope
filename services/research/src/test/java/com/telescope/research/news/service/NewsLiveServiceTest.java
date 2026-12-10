@@ -7,6 +7,7 @@ import com.telescope.research.infra.python.NewsLiveCard;
 import com.telescope.research.infra.python.NewsPinned;
 import com.telescope.research.infra.python.NewsLiveClient;
 import com.telescope.research.infra.python.NewsLiveException;
+import com.telescope.research.infra.python.NewsThumbnail;
 import com.telescope.research.news.dto.NewsLiveSearchResponse;
 import com.telescope.research.news.dto.NewsPinRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,11 +20,13 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -161,6 +164,82 @@ class NewsLiveServiceTest {
 
         assertThat(withAlias.search(7L, null, "sk텔레콤 실적", null).company()).isEqualTo("SKT");
         verify(client, times(1)).search("sk텔레콤 실적", "00159023", NewsLiveService.DISPLAY, "date");
+    }
+
+    @Test
+    void 썸네일은_안전한_주소만_수집기에_넘기고_주소마다_imageUrl을_순서대로_돌려준다() {
+        when(client.thumbnails(List.of("https://news.example/1", "https://news.example/2")))
+                .thenReturn(List.of(new NewsThumbnail("https://news.example/1", "https://img/1.jpg"),
+                        new NewsThumbnail("https://news.example/2", null)));
+
+        var res = service.thumbnails(7L,
+                List.of("https://news.example/1", " https://news.example/2 ", "https://news.example/1"));
+
+        // 중복·앞뒤 공백을 뺀 뒤 순서를 지켜 돌려준다. 못 받은 주소는 null
+        assertThat(res.items()).containsExactly(new NewsThumbnail("https://news.example/1", "https://img/1.jpg"),
+                new NewsThumbnail("https://news.example/2", null));
+        verify(client, times(1)).thumbnails(List.of("https://news.example/1", "https://news.example/2"));
+    }
+
+    @Test
+    void 안전하지_않은_주소는_수집기에_넘기지_않고_null로_돌려준다() {
+        // IP·localhost·내부망 이름·다른 스킴·사용자정보·틀린 주소 모두 서버가 대신 받아 오지 않는다(SSRF)
+        var unsafe = List.of("http://127.0.0.1/a", "https://localhost/b", "ftp://news.example/c",
+                "https://169.254.169.254/latest", "https://internal/d", "https://[::1]/e",
+                "https://user@news.example/f", "틀린 주소",
+                // 끝의 점(FQDN 표기)으로 내부 이름 검사를 피하지 못한다
+                "https://localhost./g", "https://service.internal./h", "https://news.local../i", "https://./j");
+
+        var res = service.thumbnails(7L, unsafe);
+
+        assertThat(res.items()).hasSize(unsafe.size()).allMatch(t -> t.imageUrl() == null);
+        verify(client, times(0)).thumbnails(anyList());
+    }
+
+    @Test
+    void 수집기_호출이_실패하거나_시간을_넘기면_오류_대신_모두_null로_돌려준다() {
+        when(client.thumbnails(anyList()))
+                .thenThrow(new NewsLiveException(NewsLiveException.Kind.FAILED, "썸네일을 불러오지 못했습니다.", null));
+
+        var res = service.thumbnails(7L, List.of("https://news.example/1"));
+
+        assertThat(res.items()).containsExactly(new NewsThumbnail("https://news.example/1", null));
+    }
+
+    @Test
+    void 썸네일_주소가_비었거나_상한을_넘으면_C001이다() {
+        assertThatThrownBy(() -> service.thumbnails(7L, List.of()))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        var many = IntStream.rangeClosed(0, NewsLiveService.THUMBNAILS_MAX)
+                .mapToObj(i -> "https://news.example/" + i).toList();
+        assertThatThrownBy(() -> service.thumbnails(7L, many))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        verify(client, times(0)).thumbnails(anyList());
+    }
+
+    @Test
+    void 썸네일도_사용자마다_1분_빈도_제한이_있다() {
+        when(client.thumbnails(anyList())).thenReturn(List.of());
+        for (int i = 0; i < NewsLiveService.THUMBNAILS_PER_MINUTE; i++) {
+            service.thumbnails(7L, List.of("https://news.example/" + i));
+        }
+        assertThatThrownBy(() -> service.thumbnails(7L, List.of("https://news.example/x")))
+                .extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_TOO_MANY);
+    }
+
+    @Test
+    void 거부된_주소만_보낸_요청도_빈도_제한에_센다() {
+        for (int i = 0; i < NewsLiveService.THUMBNAILS_PER_MINUTE; i++) {
+            service.thumbnails(7L, List.of("http://localhost/" + i));
+        }
+        assertThatThrownBy(() -> service.thumbnails(7L, List.of("http://localhost/x")))
+                .extracting("errorCode").isEqualTo(ErrorCode.NEWS_LIVE_TOO_MANY);
+        verify(client, times(0)).thumbnails(anyList());
+    }
+
+    @Test
+    void 끝에_점이_붙은_공개_도메인은_점을_떼고_그대로_받는다() {
+        assertThat(NewsLiveService.isSafeArticleUrl("https://news.example./1")).isTrue();
     }
 
     /** 시각을 앞으로 돌릴 수 있는 시계. */

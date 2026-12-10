@@ -103,6 +103,30 @@ class NewsLiveClientHttpTest {
     }
 
     @Test
+    void 썸네일_조회는_규약대로_보내고_주소마다_imageUrl을_받는다() {
+        server.expect(requestTo(BASE + "/internal/v1/news/live-thumbnails"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Api-Key", KEY))
+                .andExpect(content().json("{\"urls\":[\"https://n/1\",\"https://n/2\"]}", JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"items\":[{\"url\":\"https://n/1\",\"imageUrl\":\"https://img/1.jpg\"},"
+                        + "{\"url\":\"https://n/2\",\"imageUrl\":null}]}", MediaType.APPLICATION_JSON));
+
+        List<NewsThumbnail> items = client.thumbnails(List.of("https://n/1", "https://n/2"));
+
+        assertThat(items).containsExactly(new NewsThumbnail("https://n/1", "https://img/1.jpg"),
+                new NewsThumbnail("https://n/2", null));
+        server.verify();
+    }
+
+    @Test
+    void 썸네일_조회_실패는_FAILED다() {
+        server.expect(requestTo(BASE + "/internal/v1/news/live-thumbnails"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+        assertThatThrownBy(() -> client.thumbnails(List.of("https://n/1")))
+                .hasMessage(NewsLiveClientHttp.THUMBNAILS_FAILED).extracting("kind").isEqualTo(NewsLiveException.Kind.FAILED);
+    }
+
+    @Test
     void 내부_응답에_따라_실패_종류를_가른다() {
         server.expect(requestTo(BASE + "/internal/v1/news/pins")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY)
                 .contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"목록 언론사 기사가 아닙니다\"}"));

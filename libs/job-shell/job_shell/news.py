@@ -50,6 +50,13 @@ class LiveSearchRequest(CamelModel):
     as_of_date: date | None = None
 
 
+class ThumbnailsRequest(CamelModel):
+    """실시간 검색 결과 썸네일 조회 요청(#820·#821). 검색이 돌려준 기사 주소만 넘긴다. 저장하지 않는다."""
+
+    urls: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]] = Field(
+        min_length=1, max_length=50)
+
+
 class LookupRequest(CamelModel):
     """고른 기사 읽기 요청(#758). `as_of_date`를 주면 발행일이 그보다 뒤인 기사는 `missing`이다(서버 강제)."""
 
@@ -145,6 +152,19 @@ def _published_on_or_before(day: Any, as_of: date) -> bool:
         return date.fromisoformat(str(day)) <= as_of
     except ValueError:
         return False
+
+
+@router.post("/live-thumbnails")
+def live_thumbnails(body: ThumbnailsRequest, request: Request) -> dict[str, Any]:
+    """실시간 검색 결과 기사 주소에서 썸네일을 찾아 `{url, imageUrl|null}`로 돌려준다(#820·#821). 저장하지 않는다.
+    검색이 돌려준 뒤 화면이 따로 부른다(검색 응답을 늦추지 않으려고 분리). 수집기는 목록 언론사 기사 주소만 받아 오고
+    (SSRF 방어) 아무 주소나 대신 받아 오지 않는다. 목록 밖·못 받은 주소는 `imageUrl`이 `null`이다. 원본 폴더가 없는
+    서버는 501. 요청 주소 순서를 지키고 같은 주소는 한 번만 답한다."""
+    _, news_live = _collectors()
+    raw_dir = _raw_dir(request)
+    urls = list(dict.fromkeys(body.urls))  # 중복 제거, 순서 유지
+    found = news_live.thumbnails(urls, raw_dir)
+    return {"items": [{"url": u, "imageUrl": found.get(u)} for u in urls]}
 
 
 @router.post("/pins")

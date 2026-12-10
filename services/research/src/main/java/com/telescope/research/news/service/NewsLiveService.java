@@ -6,19 +6,24 @@ import com.telescope.research.datasync.service.DataSyncProperties;
 import com.telescope.research.infra.python.NewsLiveCard;
 import com.telescope.research.infra.python.NewsLiveClient;
 import com.telescope.research.infra.python.NewsLiveException;
+import com.telescope.research.infra.python.NewsThumbnail;
 import com.telescope.research.news.dto.NewsLiveSearchResponse;
 import com.telescope.research.news.dto.NewsPinRequest;
 import com.telescope.research.news.dto.NewsPinResponse;
+import com.telescope.research.news.dto.NewsThumbnailsResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,6 +49,9 @@ public class NewsLiveService {
     /** 사용자별 1분에 허용하는 검색 · 고르기 수. 네이버 API 호출량을 지킨다. */
     static final int SEARCH_PER_MINUTE = 10;
     static final int PIN_PER_MINUTE = 20;
+    /** 한 번에 조회할 썸네일 주소 수 상한과 사용자별 1분 허용 수(#821). 한 번 호출이 원문 페이지 여럿을 받으므로 막는다. */
+    static final int THUMBNAILS_MAX = 50;
+    static final int THUMBNAILS_PER_MINUTE = 20;
     static final Duration WINDOW = Duration.ofMinutes(1);
     /** 같은 회사 · 검색어를 다시 부르지 않고 돌려주는 시간과 최대 개수. */
     static final Duration CACHE_TTL = Duration.ofSeconds(60);
@@ -147,6 +155,81 @@ public class NewsLiveService {
         } catch (NewsLiveException e) {
             throw translate(e);
         }
+    }
+
+    /**
+     * 실시간 검색 결과 기사 주소에서 썸네일을 찾는다(#820·#821). 로그인한 사용자 모두. 저장하지 않는다.
+     *
+     * <p>SSRF 방어: 요청 주소 중 http(s)이고 호스트 이름이 공개 도메인 모양인 것만 ingestion-worker에 넘긴다(주소 문자열만
+     * 보고 DNS로 실제 IP를 확인하지는 않는다). 실제로 받아 올 곳은 ingestion-worker가 목록 언론사로 최종 가린다(언론사
+     * 목록은 거기에만 있다). 걸러진 주소는 넘기지 않고 {@code imageUrl}을 {@code null}로 둔다.
+     *
+     * <p>썸네일은 없어도 목록을 쓸 수 있어야 하므로, 내부 호출이 실패하거나 시간을 넘기면 오류를 올리지 않고 모두
+     * {@code null}로 돌려준다. 요청 주소 순서를 지키고 같은 주소는 한 번만 담는다.
+     *
+     * @throws BusinessException 주소가 비었거나 {@code THUMBNAILS_MAX}개를 넘으면 {@code C001}, 요청이 잦으면 {@code D003}
+     */
+    public NewsThumbnailsResponse thumbnails(Long userId, List<String> urls) {
+        if (urls == null || urls.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "기사 주소를 1개 이상 넣어 주세요.");
+        }
+        List<String> unique = urls.stream().map(u -> u == null ? "" : u.strip()).filter(u -> !u.isEmpty())
+                .distinct().toList();
+        if (unique.size() > THUMBNAILS_MAX) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "기사 주소는 " + THUMBNAILS_MAX + "개 이하로 넣어 주세요.");
+        }
+        // 빈도 제한은 걸러진 주소와 관계없이 요청마다 센다(거부된 주소만 보내도 제한을 피하지 못하게)
+        requireRate("thumbnails:" + userId, THUMBNAILS_PER_MINUTE);
+        List<String> safe = unique.stream().filter(NewsLiveService::isSafeArticleUrl).toList();
+        Map<String, String> found = new HashMap<>();
+        if (!safe.isEmpty()) {
+            try {
+                for (NewsThumbnail t : client.thumbnails(safe)) {
+                    found.put(t.url(), t.imageUrl());
+                }
+            } catch (NewsLiveException e) {
+                // 썸네일은 없어도 목록은 쓸 수 있다. 실패·시간 초과면 모두 null로 돌려준다(오류를 올리지 않는다)
+                log.warn("실시간 검색 썸네일 조회 실패: kind={}", e.kind());
+            }
+        }
+        return new NewsThumbnailsResponse(unique.stream().map(u -> new NewsThumbnail(u, found.get(u))).toList());
+    }
+
+    /**
+     * ingestion-worker에 넘겨도 되는 주소 모양인지(SSRF 방어 첫 겹). http(s)이고 호스트 이름이 공개 도메인 모양일 때만 참이다.
+     * IP 주소·localhost·내부망 이름(.local·.internal 등, 끝의 점을 뗀 뒤 비교)·사용자 정보가 든 주소는 거른다.
+     * 문자열 검사라 DNS가 사설 IP로 풀리는 이름은 막지 못한다. 그 막음은 ingestion-worker의 언론사 목록 검사가 맡는다.
+     */
+    static boolean isSafeArticleUrl(String url) {
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+            return false;
+        }
+        if (uri.getUserInfo() != null) {  // user@host 형태 거절(다른 호스트로 보이게 하는 수법)
+            return false;
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {  // 호스트 없음(또는 getHost가 못 읽는 모양)
+            return false;
+        }
+        // 끝의 점(FQDN 표기, localhost. 등)을 떼고 비교한다. 떼고 나서 비면 거절
+        String h = host.toLowerCase(Locale.ROOT).replaceAll("\\.+$", "");
+        if (h.isEmpty()) {
+            return false;
+        }
+        if (h.equals("localhost") || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) {
+            return false;
+        }
+        if (h.startsWith("[") || h.indexOf(':') >= 0 || h.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {  // IP 리터럴
+            return false;
+        }
+        return h.contains(".");  // 점 없는 단일 이름(내부 호스트)도 거른다
     }
 
     private String corpCodeOf(String company) {

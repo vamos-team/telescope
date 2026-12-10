@@ -21,8 +21,9 @@ class NaverNewsError(Exception):
 @pytest.fixture
 def fake_collectors(monkeypatch):
     """`collectors.naver_news`·`collectors.news_live`·`parsers.news`를 가짜로 끼운다. 호출 기록과 동작을 바꿀 수 있다."""
-    state = {"creds": ("id", "key"), "search_error": None, "pin_error": None, "calls": [], "dates": ["2026-12-09"],
-             "selected": {"0123456789abcdef": "2025-04-22"}}
+    state = {"creds": ("id", "key"), "search_error": None, "pin_error": None, "thumbnails_error": None, "calls": [],
+             "dates": ["2026-12-09"], "selected": {"0123456789abcdef": "2025-04-22"},
+             "images": {"https://news.example/1": "https://img.example/1.jpg"}}
 
     naver_news = types.ModuleType("collectors.naver_news")
     naver_news.NaverNewsError = NaverNewsError
@@ -46,7 +47,13 @@ def fake_collectors(monkeypatch):
         return {"articleId": "0123456789abcdef", "selectedFile": "news_selected/0123456789abcdef.json", "page": "saved",
                 "publishedDate": state["selected"].get("0123456789abcdef")}  # 수집기가 고를 때 고정한 발행일(#761)
 
-    news_live.search, news_live.pin = search, pin
+    def thumbnails(urls, raw_dir):
+        state["calls"].append(("thumbnails", list(urls), str(raw_dir)))
+        if state["thumbnails_error"]:
+            raise state["thumbnails_error"]
+        return {u: state["images"].get(u) for u in urls}
+
+    news_live.search, news_live.pin, news_live.thumbnails = search, pin, thumbnails
 
     loaders = types.ModuleType("loaders")
     news_loader = types.ModuleType("loaders.news")
@@ -192,6 +199,34 @@ def test_pin_reports_null_when_the_published_date_is_unknown(make_client, fake_c
     res = client.post(f"{NEWS}/pins", json={"corpCode": "00159023", "item": {"originallink": "https://news.example/1"}},
                       headers=HEADERS)
     assert res.status_code == 200 and res.json()["publishedDate"] is None
+
+
+def test_live_thumbnails_returns_image_per_url_and_dedupes(make_client, fake_collectors, tmp_path):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    urls = ["https://news.example/1", "https://news.example/2", "https://news.example/1"]
+
+    res = client.post(f"{NEWS}/live-thumbnails", json={"urls": urls}, headers=HEADERS)
+
+    assert res.status_code == 200
+    # 요청 순서를 지키고 같은 주소는 한 번만. 못 찾은 주소는 null
+    assert res.json() == {"items": [{"url": "https://news.example/1", "imageUrl": "https://img.example/1.jpg"},
+                                    {"url": "https://news.example/2", "imageUrl": None}]}
+    assert fake_collectors["calls"] == [("thumbnails", ["https://news.example/1", "https://news.example/2"],
+                                         str(tmp_path / "raw"))]  # 중복을 뺀 뒤 수집기에 넘긴다
+
+
+@pytest.mark.parametrize("body", [{"urls": []}, {"urls": ["https://news.example/1"] * 51}, {"urls": [""]},
+                                  {"urls": ["x" * 2049]}])
+def test_invalid_live_thumbnails_requests_are_rejected(make_client, fake_collectors, tmp_path, body):
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    assert client.post(f"{NEWS}/live-thumbnails", json=body, headers=HEADERS).status_code == 422
+
+
+def test_live_thumbnails_needs_a_raw_folder_and_the_internal_key(make_client, fake_collectors):
+    client = make_client(lambda ctx, payload: {})  # datasync_data_dir 없음(agent 서버와 같은 설정)
+    assert client.post(f"{NEWS}/live-thumbnails", json={"urls": ["https://news.example/1"]},
+                       headers=HEADERS).status_code == 501
+    assert client.post(f"{NEWS}/live-thumbnails", json={"urls": ["https://news.example/1"]}).status_code == 401
 
 
 def test_lookup_returns_selected_articles_and_respects_the_as_of_date(make_client, fake_collectors, tmp_path):

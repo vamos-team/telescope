@@ -78,6 +78,16 @@ public class NewsLiveClientStub implements NewsLiveClient {
         return new NewsPinned(id, published);
     }
 
+    /**
+     * {@inheritDoc} 네이버를 부르지 않고 주소마다 가짜 썸네일을 만든다. 글로 가짜임을 밝히려 {@code example} 주소를 쓴다.
+     */
+    @Override
+    public List<NewsThumbnail> thumbnails(List<String> urls) {
+        return urls.stream()
+                .map(url -> new NewsThumbnail(url, "https://img.example/" + key(url) + ".jpg"))
+                .toList();
+    }
+
     /** {@inheritDoc} 이 서버에서 가짜로 고른 기사만 돌려준다. */
     @Override
     public NewsPinnedLookup lookup(List<String> articleIds, LocalDate asOfDate) {
