@@ -371,6 +371,11 @@
   display: grid;
 }
 
+/* 말풍선이 떠 있는 동안에는 별 툴팁(닫은 뒤 포커스가 돌아와 뜨는 것)을 숨겨 겹치지 않게 한다(#808). 마우스를 올리면 말풍선이 그쳐 툴팁이 보인다 */
+.star-wrap:has(.star-chat) .ai-star::after {
+  display: none;
+}
+
 .star-chat {
   position: absolute;
   right: -4px;

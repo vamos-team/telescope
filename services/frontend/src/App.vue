@@ -28,7 +28,7 @@ import LoginView from "./components/LoginView.vue";
 import LeftPanel from "./components/LeftPanel.vue";
 import Logo from "./components/Logo.vue";
 import stellaImg from "./assets/ai/stella.png";
-import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, STELLA_CHATTER, CHAT_FIRST_MS, CHAT_SHOW_MS, CHAT_REST_MS, type StellaRecommend, type StellaResult } from "./components/stellaPrompt";
+import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSay, SUMMARY_NOTE_KEY, STELLA_CHATTER, STELLA_DONE_CHAT, CHAT_FIRST_MS, CHAT_SHOW_MS, CHAT_REST_MS, type StellaRecommend, type StellaResult } from "./components/stellaPrompt";
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
@@ -781,6 +781,8 @@ const promptBtn = ref<HTMLButtonElement | null>(null);
 let promptCtl: AbortController | null = null;
 let promptTimer = 0;
 let promptNoticeTimer = 0;
+// 입력창이 닫힌 동안 끝난 카드 구성 결과(#808): 다시 열 때 지우지 않고 보여 주며, 그때까지 별 위 말풍선이 알린다
+const promptUnseen = ref(false);
 let promptCanceledByUser = false;
 let restorePromptFocus = false;
 
@@ -791,8 +793,10 @@ function stopPromptTimer() {
 function showPromptResult(result: StellaResult | null) {
   promptResult.value = result;
   clearTimeout(promptNoticeTimer);
-  // 연결 이유가 없을 때만 자동 닫힘, 연결 이유가 있으면 사용자가 확인 후 직접 닫을 수 있게 유지한다(#528)
-  if (result && !result.reasons.length) {
+  promptUnseen.value = !!result && !promptOpen.value;
+  // 연결 이유가 없을 때만 자동 닫힘, 연결 이유가 있으면 사용자가 확인 후 직접 닫을 수 있게 유지한다(#528).
+  // 닫힌 동안에는 세지 않고, 다시 열어 보여 줄 때부터 센다(#808)
+  if (result && !result.reasons.length && !promptUnseen.value) {
     promptNoticeTimer = window.setTimeout(() => { promptResult.value = null; }, 4500);
   }
 }
@@ -912,10 +916,13 @@ function openPrompt() {
   if (promptOpen.value) { promptBar.value?.focusBox(); return; }
   // 진행 중에 닫았으면(세로 툴바의 [요약] 등) 진행 상태 · 취소 버튼 그대로 다시 연다. 문장 · 결과는 건드리지 않는다
   if (promptBusy.value) { promptOpen.value = true; return; }
-  promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
+  // 닫힌 동안 끝난 결과는 지우지 않고 그대로 보여 준다(#808). 이미 본 결과면 새로 연다
+  const unseen = promptUnseen.value ? promptResult.value : null;
+  promptFeedback.value = null; pendingPromptSave.value = null;
   // 새로 열면 빈 입력창으로 시작한다. 예시는 값이 아니라 흐린 힌트로만 보이고 Tab으로 채운다(#739)
   stellaRec.value = recommendPrompt(); promptText.value = "";
   promptOpen.value = true;
+  showPromptResult(unseen);
 }
 function clearPromptFeedback() { promptFeedback.value = null; pendingPromptSave.value = null; if (promptResult.value) showPromptResult(null); }
 function closePrompt(restoreFocus = true) {
@@ -1576,14 +1583,17 @@ function chatStep(show: boolean, delay: number) {
   clearTimeout(chatTimer);
   chatTimer = window.setTimeout(() => {
     if (chatQuiet.value) return;
-    if (show) { chatShow.value = true; chatStep(false, CHAT_SHOW_MS); return; }
+    // 닫힌 동안 끝난 결과가 있으면(#808) 그 알림을 열어 볼 때까지 띄워 둔다
+    if (show) { chatShow.value = true; if (!promptUnseen.value) chatStep(false, CHAT_SHOW_MS); return; }
     chatShow.value = false;
     chatIdx.value = (chatIdx.value + 1) % STELLA_CHATTER.length;
     chatStep(true, CHAT_REST_MS);
   }, delay);
 }
 // 조용해지면 바로 그치고, 다시 한가해지면 잠시(CHAT_FIRST_MS) 뒤 지금 문구부터 다시 말한다
-watch(chatQuiet, (quiet) => { clearTimeout(chatTimer); chatShow.value = false; if (!quiet) chatStep(true, CHAT_FIRST_MS); }, { immediate: true });
+watch(chatQuiet, (quiet) => { clearTimeout(chatTimer); chatShow.value = false; if (!quiet) chatStep(true, promptUnseen.value ? 0 : CHAT_FIRST_MS); }, { immediate: true });
+// 결과 알림이 새로 생기거나 사라지면 말풍선을 지금 문구로 다시 시작한다
+watch(promptUnseen, (u) => { clearTimeout(chatTimer); chatShow.value = false; if (!chatQuiet.value) chatStep(true, u ? 0 : CHAT_FIRST_MS); });
 const onChatFocus = () => { chatTyping.value = typing(); };
 const onChatVisible = () => { pageHidden.value = document.hidden; };
 onMounted(() => { document.addEventListener("focusin", onChatFocus); document.addEventListener("focusout", onChatFocus); document.addEventListener("visibilitychange", onChatVisible); });
@@ -1975,10 +1985,13 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
                   <svg viewBox="0 0 20 20" v-html="KIND_ICON.analyst" aria-hidden="true"></svg></button>
               </div>
               <!-- AI 입력 버튼은 하단바 오른쪽에 따로 띄운 털실 별 캐릭터(#553). 원 없이 윤곽선을 입힌 그림만 -->
+              <!-- 닫힌 동안 끝난 결과 알림(#808)을 낭독기에 한 번 읽힌다: 빈 영역을 늘 두고 글만 채워야 리더가 놓치지 않는다 -->
+              <span class="sr" role="status">{{ promptUnseen ? STELLA_DONE_CHAT : "" }}</span>
               <!-- stella 말 걸기(#740): 별 위 말풍선. 낭독기에는 읽히지 않게 숨기고(되풀이 안내가 되지 않게), 누르면 stella 입력창을 연다 -->
               <span v-if="!cv.readOnly && dockMode === 'bottom'" class="star-wrap" @pointerenter="chatHover = true" @pointerleave="chatHover = false">
               <Transition name="star-chat">
-                <span v-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>
+                <span v-if="chatShow && promptUnseen" key="done" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_DONE_CHAT }}</span>
+                <span v-else-if="chatShow" :key="chatIdx" class="star-chat" aria-hidden="true" @click="openPrompt">{{ STELLA_CHATTER[chatIdx] }}</span>
               </Transition>
               <button ref="promptBtn" class="ai-star" :class="{ busy: promptBusy }" :disabled="!PROMPT_ENABLED" :data-tip="dockTip('stella', PROMPT_ENABLED ? '' : 'AI 서버 연동을 준비 중이에요')" aria-label="stella" :aria-keyshortcuts="DOCK_TOOLS.stella.aria" @click="openPrompt">
                 <img :src="stellaImg" alt="" draggable="false" /></button>

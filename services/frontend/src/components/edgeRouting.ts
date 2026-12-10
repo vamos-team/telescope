@@ -281,6 +281,7 @@ function fitStubLength(ax: number, ay: number, side: Side, initialStub: number, 
   return stub;
 }
 
+// getBezierPath(@vue-flow/core)와 같은 제어점 계산. t=0.5 점이 getBezierPath의 label 좌표와 같다
 function bezierControl(x: number, y: number, side: Side, ox: number, oy: number, curvature = 0.25): [number, number] {
   const offset = (dist: number) => dist >= 0 ? 0.5 * dist : curvature * 25 * Math.sqrt(-dist);
   switch (side) {
@@ -291,26 +292,33 @@ function bezierControl(x: number, y: number, side: Side, ox: number, oy: number,
   }
 }
 
-/** 곡선(getBezierPath) 경로가 출발·도착 외의 중간 카드 영역을 통과하는지 판정한다. */
-export function bezierHitsObstacle(
+/**
+ * 곡선 위 메모 버튼 자리(#839): 가운데(t=0.5)에서 가장 가까우면서 다른 카드(pad만큼 넓힌 영역) 밖인 점.
+ * 그런 점이 없으면 가운데. 곡선은 카드를 피하지 않으므로 버튼이 사이 카드를 가리지 않게 한다.
+ */
+export function bezierLabelPoint(
   sx: number, sy: number, sourcePos: Side,
   tx: number, ty: number, targetPos: Side,
-  obstacles: Rect[], sourceId?: string, targetId?: string, pad = 4,
-): boolean {
-  const others = obstacles.filter((r) => r.id !== sourceId && r.id !== targetId);
-  if (!others.length) return false;
+  others: Rect[], pad = 16,
+): [number, number] {
   const [c1x, c1y] = bezierControl(sx, sy, sourcePos, tx, ty);
   const [c2x, c2y] = bezierControl(tx, ty, targetPos, sx, sy);
-  const steps = 24;
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps, u = 1 - t;
-    const bx = u * u * u * sx + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * tx;
-    const by = u * u * u * sy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ty;
-    for (const r of others) {
-      if (bx > r.x - pad && bx < r.x + r.w + pad && by > r.y - pad && by < r.y + r.h + pad) return true;
+  const at = (t: number): [number, number] => {
+    const u = 1 - t;
+    return [
+      u * u * u * sx + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * tx,
+      u * u * u * sy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ty,
+    ];
+  };
+  const inside = ([x, y]: [number, number]) =>
+    others.some((r) => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad);
+  for (let k = 0; k <= 9; k++) {
+    for (const t of k ? [0.5 - k * 0.05, 0.5 + k * 0.05] : [0.5]) {
+      const p = at(t);
+      if (!inside(p)) return p;
     }
   }
-  return false;
+  return at(0.5);
 }
 
 /** 직각(step) 모드: 카드 장애물을 우회하고 중간 지점에서 45도 라운드로 꺾이는 경로를 계산한다. */
