@@ -41,25 +41,30 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
       <input v-model="q" type="search" :maxlength="LIVE_NEWS_QUERY_MAX" placeholder="최신·과거 기사 실시간 검색" aria-label="실시간 검색어" @keydown.esc.stop="q = ''">
       <button type="submit" class="act-btn" :disabled="!q.trim() || st === 'loading'">{{ st === "loading" ? "찾는 중" : "검색" }}</button>
     </form>
-    <!-- 정렬 토글(공통): 최신순 · 관련도순. 자동 모드는 안내 문구와 한 줄. 회사를 못 찾은 결과면 토글 대신 아래 안내만 -->
-    <div v-if="!(isAuto && noCompany)" class="nlive-bar">
-      <p v-if="isAuto" class="ai-notice auto-note" role="note">
-        <template v-if="shown?.company">적재된 기사에 없어 <b>{{ shown.company }}</b> 뉴스를 네이버에서 찾은 결과예요. 고르면 다음 적재 뒤 캔버스에 놓을 수 있어요.</template>
-        <template v-else>적재된 기사에 없어 네이버 뉴스에서 찾고 있어요.</template>
-      </p>
-      <div class="seg nlive-sort" role="tablist" aria-label="뉴스 정렬">
+    <p v-if="!isAuto" class="ai-notice" role="note">검색어는 네이버로 보내고, 결과는 저장하지 않아요.</p>
+    <!-- 결과 머리(공통): 왼쪽은 무엇을 찾은 결과인지 한 줄(+ 자동 모드는 짧은 이유 한 줄), 오른쪽은 정렬 토글. 아래 선으로 결과와 나눈다.
+         회사를 못 찾은 자동 결과면 머리 없이 아래 안내만 -->
+    <div v-if="!(isAuto && noCompany)" class="nlive-bar" :class="{ split: isAuto || shown }">
+      <div v-if="isAuto || shown" class="nlive-head">
+        <p class="nlive-title">
+          <b>네이버 실시간</b>
+          <span v-if="shown" class="nlive-meta">{{ shown.company }} · <q>{{ shown.q }}</q> · {{ shown.items.length }}건</span>
+          <span v-else class="nlive-meta">찾는 중</span>
+        </p>
+        <p v-if="isAuto" class="nlive-sub">적재된 기사에 없어 네이버에서 찾았어요</p>
+      </div>
+      <div class="nlive-sort" role="tablist" aria-label="뉴스 정렬">
         <button v-for="s in SORTS" :key="s" type="button" role="tab" :aria-selected="sort === s" @click="chooseSort(s)">{{ SORT_LABEL[s] }}</button>
       </div>
     </div>
-    <p v-if="!isAuto" class="ai-notice" role="note">검색어는 네이버 뉴스 검색으로 보냅니다. 결과는 저장되지 않으며, 고른 기사는 다음 데이터 적재 뒤 자료 검색과 캔버스에 놓을 수 있어요.</p>
     <p v-if="err" class="nlive-msg err" role="alert">{{ err }}</p>
     <p v-if="note" class="nlive-msg" role="status">{{ note }}</p>
     <p v-if="noCompany" class="none">회사명을 포함해서 검색하면 더 적절한 기사를 찾아드릴 수 있어요.</p>
     <template v-else-if="shown">
-      <p class="nlive-count">실시간 검색 결과 <b>{{ shown.items.length }}</b>건 · {{ shown.company }} '{{ shown.q }}' · {{ SORT_LABEL[shown.sort] }}</p>
       <div class="news" :aria-busy="st === 'loading'">
         <NewsCard v-for="x in shown.items" :key="x.id" :doc="asDoc(x)" live :after="afterCutoff(x)" placeholder title="실시간 결과는 고른 뒤 다음 데이터 적재 때 캔버스에 놓을 수 있어요">
           <button type="button" class="act-btn" :disabled="picked.has(x.id) || !!pinning" :aria-pressed="picked.has(x.id)" @click.stop="pin(x)">
+            <svg v-if="picked.has(x.id)" class="pick-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
             {{ picked.has(x.id) ? "고름" : pinning === x.id ? "고르는 중" : "고르기" }}
           </button>
         </NewsCard>
@@ -102,48 +107,143 @@ const asDoc = (x: LiveNews): Doc => ({ id: x.id, kind: "news", company: x.compan
   margin: 0;
 }
 
-/* 정렬 토글 줄: 자동 모드는 안내 문구 + 토글을 한 줄에, 수동 모드는 토글만 오른쪽에 */
+/* 결과 머리: 무엇을 찾은 결과인지(왼쪽) + 정렬 토글(오른쪽). 결과가 있으면 아래 선으로 카드와 나눈다 */
 .nlive-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-}
-
-.nlive:not(.auto) .nlive-bar {
   justify-content: flex-end;
+  gap: var(--space-3);
 }
 
-.nlive-bar .auto-note {
+.nlive-bar.split {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.nlive-head {
   flex: 1;
   min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 
-/* .seg primitive 재사용(회원 · 도구 토글과 같은 모양) */
+.nlive-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-strong);
+}
+
+.nlive-title b {
+  flex: none;
+  font-weight: var(--weight-bold);
+}
+
+/* 회사 · 검색어 · 건수: 길면 말줄임(한 줄 유지) */
+.nlive-meta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.nlive-meta q {
+  quotes: "\2018" "\2019";
+}
+
+.nlive-sub {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-2xs);
+  color: var(--text-caption);
+}
+
+/* 정렬: 배경 없는 글자 탭. 고른 쪽만 진한 글자 + 아래 브랜드 선 한 줄 */
 .nlive-sort {
   flex: none;
+  display: flex;
+  gap: var(--space-3);
 }
 
 .nlive-sort button {
-  height: 26px;
-  padding: 0 var(--space-2-5);
-  border-radius: var(--radius-md);
+  height: 24px;
+  padding: 0;
+  border: 0;
   background: none;
-  color: var(--text-secondary);
+  color: var(--text-caption);
   font-size: var(--text-xs);
   white-space: nowrap;
+  box-shadow: inset 0 -2px 0 transparent;
+  transition: color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.nlive-sort button:hover {
+  color: var(--text-primary);
 }
 
 .nlive-sort button[aria-selected="true"] {
-  background: var(--surface-elevated);
   color: var(--text-strong);
   font-weight: var(--weight-bold);
-  box-shadow: var(--shadow-xs);
+  box-shadow: inset 0 -2px 0 var(--brand-primary);
 }
 
-.nlive-count {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
-  color: var(--text-caption);
+.nlive-sort button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* 카드 버튼: [원본] · [고르기]를 오른쪽에 한 묶음으로(공용 규칙은 둘 다 margin-left: auto라 원본이 가운데로 뜬다).
+   원본은 보조라 테두리 없이 글자만, 고르기는 기본 act-btn. 고른 뒤에는 체크 + 브랜드 선 */
+/* 실시간 카드는 끌기 · 선택이 없어 카드 hover 회색 배경을 끈다(누를 수 있는 건 버튼뿐) */
+.news :deep(.ncard:hover) {
+  background: transparent;
+}
+
+.news :deep(.nft .act-btn + .act-btn) {
+  margin-left: 0;
+}
+
+.news :deep(.nft a.act-btn) {
+  padding: 0 var(--space-1-5);
+  border-color: transparent;
+  background: none;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.news :deep(.nft a.act-btn:hover) {
+  background: none;
+  border-color: transparent;
+  color: var(--text-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.news button.act-btn {
+  gap: var(--space-1);
+}
+
+.news button.act-btn[aria-pressed="true"] {
+  border-color: var(--brand-primary);
+  color: var(--text-strong);
+}
+
+.pick-ic {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .nlive-msg {
