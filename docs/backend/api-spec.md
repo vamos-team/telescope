@@ -1307,7 +1307,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 **저장 때 재확인** (`ReportResultHandler`)
 
 - `schemaVersion`이 1이 아니거나, `report.bundle.cardIds`가 실행의 묶음과 다르거나, 블록(`cardId`, `calc`의 `inputs[].cardId`) · `appendix` · `basis` · `aiCards`의 `cardId`가 묶음 밖이면 저장하지 않는다. 결과 저장 실패로 보고 다음 조회에서 다시 시도하다 한도(`app.job.result-save-max-attempts`)에서 작업을 `FAILED`로 둔다.
-- `opinions[]`에 목표가 금액 · 예상 상승률 칸이 있으면 그 칸만 지우고 저장한다(`analyst-view.md` V6).
+- `opinions[]`는 계약 칸만 남긴다: `company` · `status` · `opinion` · `targetDirection` · `agenda` · `model` · `message` · `currentPrice` · `evidenceTypes` · `missingInputs`(뒤의 셋은 #846). 목표가 금액 · 예상 상승률 같은 그 밖의 칸은 지우고 저장한다(`analyst-view.md` V6). `currentPrice`는 기준 시점의 실제 주가이며 목표가가 아니다.
 - `schemaVersion` · `report` · `meta` 밖의 최상위 칸은 버린다. 숫자는 다시 계산하지 않는다(agent의 확인 단계가 한다).
 
 ## 8. 코드와의 대응

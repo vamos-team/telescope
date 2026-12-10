@@ -116,6 +116,25 @@ class ReportResultHandlerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void 참고_의견의_현재_주가와_근거_종류와_빠진_입력은_남긴다() {
+        handler.saveResult(jobId, result(r -> {
+            Map<String, Object> opinion = ((List<Map<String, Object>>) r.get("opinions")).get(0);
+            opinion.put("currentPrice", Map.of("value", 52300, "unit", "원", "date", "2026-03-31"));
+            opinion.put("evidenceTypes", List.of(Map.of("type", "segment", "name", "사업부", "prob", 0.41)));
+            opinion.put("missingInputs", List.of("직전 리포트", "잠정실적"));
+            opinion.put("targetPrice", 61000);
+        }));
+
+        JsonNode opinion = SummaryJson.read(runRepository.findById(runId).orElseThrow().getResult())
+                .path("report").path("opinions").get(0);
+        assertThat(opinion.path("currentPrice").path("value").asInt()).isEqualTo(52300);
+        assertThat(opinion.path("evidenceTypes").get(0).path("name").asString()).isEqualTo("사업부");
+        assertThat(opinion.path("missingInputs").size()).isEqualTo(2);
+        assertThat(opinion.has("targetPrice")).isFalse();
+    }
+
+    @Test
     void 계약_밖_최상위_칸은_버린다() {
         Map<String, Object> result = result(r -> { });
         result.put("debug", Map.of("prompt", "…"));
