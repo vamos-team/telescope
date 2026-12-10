@@ -37,7 +37,7 @@ def _cells(scope: Scope, card_ids: set[str]) -> list[dict[str, Any]]:
             for ln in scope.lines.values() if ln.get("cardId") in card_ids]
 
 
-def _content(scope: Scope, card: dict[str, Any]) -> dict[str, Any]:
+def _content(scope: Scope, card: dict[str, Any], name: str) -> dict[str, Any]:
     cid, kind = str(card["id"]), card.get("kind")
     sources = [s for s in card.get("sources") or [] if isinstance(s, str)]
     if kind == "table":
@@ -48,7 +48,7 @@ def _content(scope: Scope, card: dict[str, Any]) -> dict[str, Any]:
         return {"panel": scope.panels.get(cid), "cells": _cells(scope, {cid})}
     article = next((a for a, c in scope.news_ids.items() if c == cid), None)
     if article is not None:
-        return {"articleId": article, "title": card.get("title")}
+        return {"articleId": article, "title": card.get("title") or (name if name != card_label(card) else None)}
     version = next((v for v, c in scope.doc_versions.items() if c == cid), None)
     doc = scope.documents.get(version or "", {})
     out = {"title": card.get("title"), "publishedDate": doc.get("published_date") or card.get("date"),
@@ -56,8 +56,9 @@ def _content(scope: Scope, card: dict[str, Any]) -> dict[str, Any]:
     return {"documentVersionId": version, **out} if version is not None else out
 
 
-def appendix_of(scope: Scope, sections: list[dict[str, Any]]) -> tuple[list[dict], list[dict], list[dict]]:
-    """(appendix, basis, aiCards). 차례는 묶음 카드 차례다."""
+def appendix_of(scope: Scope, sections: list[dict[str, Any]],
+                names: dict[str, str] | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+    """(appendix, basis, aiCards). 차례는 묶음 카드 차례다. names: 카드 이름표(`names.card_names`), 없으면 `card_label`."""
     used = used_card_ids(scope, sections)
     appendix: list[dict[str, Any]] = []
     basis: list[dict[str, Any]] = []
@@ -65,10 +66,11 @@ def appendix_of(scope: Scope, sections: list[dict[str, Any]]) -> tuple[list[dict
     for cid in scope.bundle.card_ids:
         card = scope.cards[cid]
         kind = card.get("kind")
-        basis.append({"cardId": cid, "kind": kind, "label": card_label(card), "usedInBody": cid in used})
+        label = (names or {}).get(cid) or card_label(card)
+        basis.append({"cardId": cid, "kind": kind, "label": label, "usedInBody": cid in used})
         if kind in AI_KINDS:
             ai_cards.append({"cardId": cid, "kind": kind, "runId": card.get(RUN_ID_KEYS[kind]),
                              "text": card.get("text")})
         elif kind in EVIDENCE_KINDS and cid not in used:
-            appendix.append({"cardId": cid, "kind": kind, "label": card_label(card), "content": _content(scope, card)})
+            appendix.append({"cardId": cid, "kind": kind, "label": label, "content": _content(scope, card, label)})
     return appendix, basis, ai_cards

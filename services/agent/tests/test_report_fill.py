@@ -129,3 +129,17 @@ def test_evidence_numbers_follow_block_order_and_ids_are_unique():
     assert problems == ["b2: 블록 id가 겹칩니다"]
     numbers = [b.get("evidenceNo") for b in sections[0]["blocks"]]
     assert numbers == [None, 1, None, 2]
+
+
+def test_quote_title_is_document_name_not_version_key():
+    from summary.documents import public_title
+
+    s = scope()
+    s.cards["d1"] = {k: v for k, v in s.cards["d1"].items() if k != "title"}
+    draft = Draft(title="t", lead="l", sections=[{"heading": "장", "blocks": [
+        {"id": "b3", "type": "quote", "cardId": "d1", "unitId": "p4", "phrase": "영업이익은 전년보다 증가했다"}]}])
+    sections, problems = fill_blocks(CTX, draft, s, FakeClient(), charts=None)
+    assert problems == []
+    title = sections[0]["blocks"][0]["filled"]["title"]
+    assert title == public_title(s.cards["d1"], DOC)
+    assert title != DOC["doc_version"]

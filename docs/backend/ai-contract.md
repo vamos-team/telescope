@@ -899,6 +899,7 @@ def register(registry: PipelineRegistry) -> None:
 | `aiCards[]` | 묶음의 `summary` · `analyst_view` 카드. `text`는 스냅샷 카드 글 그대로이며 LLM에 주지 않는다 |
 | `appendix[]` | 본문 근거 블록이 한 번도 쓰지 않은 근거 카드. 에이전트의 글 없이 카드 내용만 |
 | `basis[]` | 묶음의 모든 카드. `usedInBody`는 본문 근거 블록이 그 카드를 썼는지 |
+| `appendix[].label` · `basis[].label` | 사람이 읽는 카드 이름(#845): 표는 `회사 표 이름`, 공용 문서는 카드 제목이나 문서 키로 만든 이름, 뉴스는 기사 제목, 메모는 첫 줄. 대시보드 · 비교 · 시각화와 읽지 못한 카드는 종류 이름(화면이 캔버스 카드 이름으로 바꾼다). `quote`의 `filled.title`도 같은 문서 이름이며 문서 키를 쓰지 않는다 |
 | `meta` | 그대로 저장한다. `warnings`는 화면에 보인다 |
 
 - **넣지 않는 것**: 목표가 금액 · 예상 상승률(`analyst-view.md` V6), Jupeter 결과에 대한 LLM의 글. LLM은 참고 의견 결과를 보지 않는다.

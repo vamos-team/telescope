@@ -17,6 +17,7 @@ from analysis.retrieval import RetrievalClient
 from analysis.sources import ChartSource
 from report.calc import MONEY, compute_calc, eok_text
 from report.loop import Draft
+from summary.documents import public_title
 from report.scope import Scope
 from report.tools import cell_line
 from summary.charts import build_charts
@@ -118,7 +119,7 @@ class _Filler:
         if at < 0:
             raise _Problem(f"원문에 그 구절이 없습니다: {b.get('phrase')}")
         doc = self.scope.documents.get(version, {})
-        return {"documentVersionId": version, "title": card.get("title") or doc.get("title") or doc.get("doc_version"),
+        return {"documentVersionId": version, "title": doc.get("title") or public_title(card, doc),
                 "publishedDate": doc.get("published_date"), "before": text[max(0, at - CONTEXT_CHARS):at],
                 "match": phrase, "after": text[at + len(phrase):at + len(phrase) + CONTEXT_CHARS]}
 

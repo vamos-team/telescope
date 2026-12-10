@@ -20,6 +20,7 @@ from card_plan.llm import ToolLLM
 from card_plan.telemetry import begin_llm_usage, end_llm_usage
 from report.appendix import appendix_of
 from report.fill import fill_blocks
+from report.names import card_names
 from report.loop import Draft, run_report_loop
 from report.opinion import BuildInput, opinions
 from report.scope import Scope, build_scope, bundle_cards_view
@@ -91,7 +92,7 @@ def make_report_pipeline(tool_llm: ToolLLM, client: RetrievalClient, sources: Su
         if result.draft is None:
             raise PipelineError(FAILED_MESSAGE)
         sections = accepted["sections"]
-        appendix, basis, ai_cards = appendix_of(scope, sections)
+        appendix, basis, ai_cards = appendix_of(scope, sections, card_names(ctx, scope, client, sources))
         warnings = list(scope.warnings) + ([FORCED_WARNING] if result.forced else [])
         log.info("보고서를 만들었습니다(작업 %s): 장 %d, 조회 %d회, 다시 제출 %d회", ctx.job_id, len(sections),
                  result.calls, result.resubmits)
