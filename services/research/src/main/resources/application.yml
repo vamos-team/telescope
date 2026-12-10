@@ -128,7 +128,8 @@ app:
       stale-after: ${JOB_RECONCILE_STALE_AFTER:PT1H}
     # 작업 종류별 시작 요청 전송 방식(#214, docs/backend/job-queue.md 4장). http(기본) | kafka.
     # kafka로 둘 수 있는 종류는 card-plan·analysis·prediction이고, Kafka 주소가 없으면 기동하지 않는다.
-    # 아직 상태를 Kafka로 받지 않으므로(#214 다음 단계) kafka로 두면 작업이 끝나지 않는다. 그 전까지 켜지 않는다
+    # 상태 소비자·DLQ·멈춘 작업 감지까지 모두 구현됐다(#795~#816). kafka로 두려면 그 종류를 받는 job-shell 서버에
+    # KAFKA_JOB_TYPES가 켜져 있어야 한다(없으면 요청이 소비되지 않아 멈춘 작업 감지로 FAILED 처리된다). card-plan 전환은 #819.
     transport:
       card-plan: ${JOB_TRANSPORT_CARD_PLAN:http}
       analysis: ${JOB_TRANSPORT_ANALYSIS:http}
