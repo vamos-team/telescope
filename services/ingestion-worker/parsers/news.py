@@ -170,7 +170,7 @@ def seed_items(path: Path, rel: str) -> list[dict]:
                 row = None
             if not isinstance(row, dict):
                 continue
-            corp = corp_of.get(str(row.get("stock_code") or row.get("item_code") or ""))
+            corp = row.get("corp_code") or corp_of.get(str(row.get("stock_code") or row.get("item_code") or ""))
             if not corp:
                 continue
             name = (row.get("source") or "").strip()
