@@ -713,11 +713,11 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | `doc`       | 문서 (아래)                        | Doc    |
 | `why`       | 찾은 이유 (`회사 SKT · 제목: 1분기`)     | string |
 
-`Doc`: `{ id, kind, company, title, publisher, date, summary, figures: [{ label, value, unit, period }], url, tags, uploaded, img?, documentKey? }`. `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `documentKey`(#399)는 공용 문서 키(`dart:<rceptNo>`, `ir:<corpCode>:<YYYY>Q<n>`, `prelim:<rceptNo>`, 업로드는 `null`)로, 화면이 분기 판정과 공시 원문 카드의 `재무제표 보기`(접수번호로 4.2 표 조회)에 우선 사용한다. `documentKey`가 없으면 제목(`1Q26`, `2026년 1분기`, `(2026.09)` 등)에서 분기를 읽는다. `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR · 잠정실적은 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`).
+`Doc`: `{ id, kind, company, title, publisher, date, summary, summaryVersion?, figures: [{ label, value, unit, period }], url, tags, uploaded, img?, documentKey? }`. `summaryVersion`(#782)은 적재 요약을 만든 버전(`프롬프트 판:모델`, 요약이 없으면 `null`)으로, 문서 카드 요약 캡션에 프롬프트 판만 보인다(#783). `img`는 뉴스 썸네일(기사 og:image, 없으면 화면이 언론사 첫 글자로 대신). `documentKey`(#399)는 공용 문서 키(`dart:<rceptNo>`, `ir:<corpCode>:<YYYY>Q<n>`, `prelim:<rceptNo>`, 업로드는 `null`)로, 화면이 분기 판정과 공시 원문 카드의 `재무제표 보기`(접수번호로 4.2 표 조회)에 우선 사용한다. `documentKey`가 없으면 제목(`1Q26`, `2026년 1분기`, `(2026.09)` 등)에서 분기를 읽는다. `date`는 발행일, `url`은 출처(사내 자료는 빈 값). IR · 잠정실적은 화면이 `회사 + 분기`로 줄여 보여 준다(`docTitle`).
 
-서버는 `id`를 숫자로, 공용 문서의 `summary`를 `null`로 줄 수 있다. 화면은 받은 곳(`sync/http.ts` `toDoc`) 한 군데에서 `id`를 문자열로, 빈 `summary` · `figures` · `tags`를 `""` · `[]`로 맞춘다. 요약이 없으면 목록은 제목 · 회사 · 발행일을 보여 준다. 공시 원문 · IR · 잠정실적 문서 카드는 요약 대신 원문을 쓴다(아래 원문 단위).
+서버는 `id`를 숫자로, 공용 문서의 `summary`를 `null`로 줄 수 있다. 화면은 받은 곳(`sync/http.ts` `toDoc`) 한 군데에서 `id`를 문자열로, 빈 `summary` · `figures` · `tags`를 `""` · `[]`로 맞춘다. 요약이 없으면 목록은 제목 · 회사 · 발행일을 보여 준다. 공시 원문 · IR · 잠정실적 문서 카드는 요약이 있으면 요약을 먼저, 없으면 원문을 보인다(아래 원문 단위, #783).
 
-**원문 단위 (backend 추가 예정).** `GET /documents/{id}/units` → `[{ unitId, page, title, preview }]`(단위 순서, `preview`는 앞 120자), `GET /documents/{id}/units/{unitId}` → `{ unitId, page, title, text, tableIds }`. 단위는 IR 페이지 · DART 섹션이며, backend가 파일 저장소의 문서 JSON(`units`)을 읽어 준다. 화면은 목록 응답이 404 · 405 · 501이면 원문이 없는 것으로 보고, 카드에 요약이 있으면 요약을, 없으면 `…`를 표시한다(`api.docUnits`, `DocNode`).
+**원문 단위.** `GET /documents/{id}/units` → `[{ unitId, page, title, preview }]`(단위 순서, `preview`는 앞 120자), `GET /documents/{id}/units/{unitId}` → `{ unitId, page, title, text, tableIds }`. 단위는 IR 페이지 · DART 섹션이며, backend가 파일 저장소의 문서 JSON(`units`)을 읽어 준다. 화면은 목록 응답이 404 · 405 · 501이면 원문이 없는 것으로 보고 "표시할 보고서 내용이 없습니다"를 보인다. 요약이 있는 카드는 원문 보기를 처음 열 때만 목록을 부른다(`api.docUnits`, `DocNode`, #783).
 
 **연결 상태 (#382 · #400).** 서버 공시 모드(`VITE_FILING_SYNC=server`)에서:
 
@@ -725,7 +725,7 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | --- | --- | --- |
 | `공시·뉴스` 탭(분기 선택 + 문서 줄) | `kind=ir,prelim,ar,dart` (`q` 없음) | 서버 연결. 재무제표 · 보고서 · IR · 뉴스 단일 스크롤 · 헤더에서 분기 선택(`전체`는 회사 + 종류당 한 줄: 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 분기를 고르면 그 분기 문서 전부. 화면에서 거르며 요청은 같음) · 재무제표는 `GET /filings/search`(회사 × 대표 계정)로 찾고 원문은 `GET /filings/tables/{tableId}`(일부 조회 실패 시 안내 + 다시 시도) · 기준 시점 이후 문서 표시 · 로딩/오류/빈 상태. 결과는 `api.docs`에 쓰지 않고 캔버스에 올릴 때 등록 |
 | 통합 검색 · 추천 검색어의 보고서 · IR 묶음 | `kind=ir,prelim,ar,dart&q=` | 서버 연결. 통합 검색 결과는 공시 탭과 같게 보고서(공시 원문 · 잠정실적) · IR(IR · AR) 두 묶음으로 나누고, 각각 `회사 + 종류` 한 줄로 묶어 (묶음의 기본 분기는 공시·뉴스 탭과 같게 페이지 기준 시점 분기 → 그 이하 최신 분기 → 최신, 사용자가 고르면 그 분기) 분기 선택 목록 · `기준 시점 이후` 표시를 붙인다. 캔버스에 올리는 순간 고른 문서만 `api.docs`에 등록(늦게 온 이전 응답이 카드 문서를 덮지 않게). 추천 검색어의 후보별 결과 개수는 패널이 떠 있는 동안 재사용 |
-| 문서 카드 `원문 펼치기` | `GET /documents/{id}/units`, `/units/{unitId}` | 미연결(backend API 추가 예정). 그 전에는 펼치기 버튼이 없고, 카드는 요약이 있으면 요약, 없으면 `…`로 접혀 있다 |
+| 문서 카드 원문 · `원문 보기` | `GET /documents/{id}/units`, `/units/{unitId}` | 서버 연결. 요약이 있으면 요약을 먼저 보이고 `원문 보기`를 처음 누를 때(또는 근거 이동이 올 때) 원문 단위를 불러온다. 요약이 없으면 열자마자 원문(#783) |
 | 통합 검색의 뉴스 묶음 | `kind=news&q=` | 서버 연결(#612). 낱말이 **모두** 맞는 기사만 온다(위 `kind=news` 규칙). 썸네일(`img`가 없으면 언론사 첫 글자) · 언론사 · 날짜 · `원본` 링크, 페이지 기준 시점 뒤 기사는 `기준 시점 이후` 표시. 캔버스에 올리는 순간 고른 기사만 `api.docs`에 등록. 결과가 0건이면 같은 검색어로 실시간 검색을 자동 호출(관련도순)해 실시간 카드로 보여 준다(#734, 5.4 `자동` 행) |
 | `공시·뉴스` → `뉴스`(`api.newsByCompany`) | 캔버스 회사마다 `kind=news&company=` | 서버 연결(#612). `company`는 하나만 받으므로 회사마다 불러 합치고 같은 기사는 한 번(처음 검색한 회사의 `company`), 최신순. 태그는 쓰지 않는다(뉴스 API가 받지 않음). 분기는 받은 목록에서 화면이 거른다(회사당 최신 50건. 한 회사라도 50건이 차면 `회사별 최근 50건 기준입니다.`, 빈 결과는 `회사별 최근 50건 중 맞는 뉴스가 없습니다.`). 로딩 · 실패(`뉴스를 불러오지 못했습니다.` + 다시 시도) · 빈 결과(`맞는 뉴스가 없습니다.`, 판에 뉴스가 없을 때 포함) |
 
