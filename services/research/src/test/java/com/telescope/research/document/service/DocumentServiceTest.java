@@ -264,6 +264,7 @@ class DocumentServiceTest {
         assertThat(after.uploaded()).isTrue();
         assertThat(after.publisher()).isEqualTo(DocumentVersion.UPLOAD_SOURCE);
         assertThat(after.summary()).isEqualTo("설비투자 요약");
+        assertThat(after.summaryVersion()).isNull();
         assertThat(after.figures()).hasSize(1);
         assertThat(after.tags()).containsExactly("capex");
         Long versionId = versionRepository.findUploadByJobId(response.jobId()).orElseThrow().getId();
@@ -290,6 +291,26 @@ class DocumentServiceTest {
         assertThatThrownBy(() -> documentService.get(stranger, response.documentIds().getFirst()))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED));
+    }
+
+    @Test
+    void 공용_문서_조회는_가장_최근_요약과_그_버전을_돌려준다() {
+        Long jobId = jobService.create(com.telescope.research.job.entity.JobType.DATA_SYNC).getId();
+        Long documentId = tx.execute(status -> {
+            for (String version : List.of("s1", "s2")) {
+                registrar.register(jobId, List.of(new com.telescope.research.document.dto.PublicDocument("dart:summary",
+                        "dart:summary@f1", "SKT", "DART", "분기보고서 (2026.09)", LocalDate.of(2026, 11, 16), null, null,
+                        "요약 " + version, version)));
+            }
+            return versionRepository.findAll().stream()
+                    .filter(v -> "dart:summary@f1".equals(v.getDocVersion())).findFirst().orElseThrow()
+                    .getDocument().getId();
+        });
+
+        DocumentResponse doc = documentService.get(viewer, documentId);
+
+        assertThat(doc.summary()).isEqualTo("요약 s2");
+        assertThat(doc.summaryVersion()).isEqualTo("s2");
     }
 
     @Test

@@ -6,7 +6,6 @@ import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
 import com.telescope.research.document.dto.UploadRejection;
 import com.telescope.research.document.entity.Document;
-import com.telescope.research.document.entity.DocumentSummary;
 import com.telescope.research.document.entity.DocumentVersion;
 import com.telescope.research.document.repository.DocumentPreparationResultRepository;
 import com.telescope.research.document.repository.DocumentRepository;
@@ -127,7 +126,6 @@ public class DocumentService {
         if (!version.isUploaded()) {
             return DocumentResponse.publicOf(version, summaryRepository
                     .findFirstByDocumentVersionIdOrderByIdDesc(version.getId())
-                    .map(DocumentSummary::getSummary)
                     .orElse(null));
         }
         Map<String, Object> result = resultRepository.findByDocumentVersionId(version.getId())
@@ -141,6 +139,7 @@ public class DocumentService {
                 version.getSource(),
                 version.getPublishedDate(),
                 result.get("summary") instanceof String s ? s : null,
+                null,
                 listOf(result.get("figures")),
                 listOf(result.get("tags")),
                 "",
