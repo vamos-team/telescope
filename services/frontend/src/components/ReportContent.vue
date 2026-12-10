@@ -2,7 +2,7 @@
 // IR·공시 보고서 마크다운·구조화 본문 렌더러(#524) — 에이전트 보고서(.aview .doc) 디자인 통일
 import { computed } from "vue";
 import { displayQuarter } from "../local/period";
-import { extraUnitTables, isNumericCell, parseInline, parseReportBlocks } from "./docReport";
+import { extraUnitTables, isNumericCell, parseInline, parseReportBlocks, VISION_LINES_SHOWN } from "./docReport";
 import ReportTableBlock from "./ReportTableBlock.vue";
 
 const props = defineProps<{
@@ -102,6 +102,28 @@ const inlineTokens = (text: string) => parseInline(displayQuarter(text));
         :vlm="b.vlm"
         :compact="compact"
       />
+
+      <div v-else-if="b.type === 'vision'" class="docrep-vision">
+        <div class="docrep-vision-head">
+          <div v-if="b.title" class="docrep-vision-titles">
+            <span class="docrep-vision-title">{{ displayQuarter(b.title) }}</span>
+            <span v-if="b.subtitle" class="docrep-vision-sub">{{ displayQuarter(b.subtitle) }}</span>
+          </div>
+          <span class="docrep-vision-badge">확인 필요</span>
+        </div>
+        <p v-if="b.lead" class="docrep-vision-lead">{{ displayQuarter(b.lead) }}</p>
+        <div v-if="b.chips.length" class="docrep-vision-chips">
+          <span v-for="(c, ci) in b.chips" :key="ci">{{ displayQuarter(c) }}</span>
+        </div>
+        <template v-if="b.lines.length">
+          <p class="docrep-vision-lines">{{ b.lines.slice(0, VISION_LINES_SHOWN).map(displayQuarter).join("\n") }}</p>
+          <details v-if="b.lines.length > VISION_LINES_SHOWN" class="docrep-vision-more">
+            <summary>나머지 {{ b.lines.length - VISION_LINES_SHOWN }}줄 펼치기</summary>
+            <p class="docrep-vision-lines">{{ b.lines.slice(VISION_LINES_SHOWN).map(displayQuarter).join("\n") }}</p>
+          </details>
+        </template>
+        <div class="docrep-vision-foot">이미지에서 추출한 내용입니다.</div>
+      </div>
 
       <div v-else-if="b.type === 'callout'" class="docrep-note" :data-kind="b.kind">
         <div class="docrep-note-lab">{{ b.label }}</div>

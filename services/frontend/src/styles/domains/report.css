@@ -363,6 +363,99 @@
   white-space: pre-line;
 }
 
+.docrep-vision {
+  margin: 10px 0 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.docrep-vision-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.docrep-vision-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.docrep-vision-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-strong);
+}
+
+.docrep-vision-sub {
+  font-size: 13px;
+  color: var(--text-caption);
+}
+
+.docrep-vision-badge {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--status-highlight);
+  background: color-mix(in srgb,var(--status-highlight-weak) 45%,transparent);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.docrep-vision-lead {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--text-strong);
+}
+
+.docrep-vision-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.docrep-vision-chips span {
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+
+.docrep-vision-lines {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+  white-space: pre-line;
+}
+
+.docrep-vision-more summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--brand-primary);
+  padding: 4px 0;
+}
+
+.docrep-vision-foot {
+  font-size: 12px;
+  color: var(--text-caption);
+  border-top: 1px solid var(--border-default);
+  padding-top: 8px;
+}
+
 
 /* 근거 섹션 강조 */
 .docrep-section.hl {
