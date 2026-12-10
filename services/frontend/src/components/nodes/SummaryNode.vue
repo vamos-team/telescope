@@ -5,7 +5,7 @@
 // 제목은 말줄임 없이 다 보인다. 본문은 문단마다 작은 머리(회사 · 회사 간 비교 · 문서)와 사실 한 줄씩의 글머리표(#775)이고,
 // IR · 공시 문서 보고서와 같은 타이포그래피(.docrep-doc)로 그린다.
 // 글은 사용자가 고치지 않는다. 근거가 바뀌면 카드 맨 아래 다시 생성 아이콘이 켜진다.
-import { endFresh, freshCards } from "../freshAi";
+import { endFresh, endFreshOnSelect, freshCards } from "../freshAi";
 import { computed, watch } from "vue";
 import { useCanvas, type SummaryCard } from "../../stores/canvas";
 import { ensureSummary, summaryRuns } from "../../sync/summary";
@@ -23,6 +23,7 @@ defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌�
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void; onFocus?: (id: string, cite?: string) => void; onRegenerate?: (id: string) => void } }>();
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as SummaryCard | undefined);
+endFreshOnSelect(cv, () => card.value?.id);
 const state = computed(() => (card.value ? summaryRuns[String(card.value.summaryRunId)] : undefined));
 const run = computed(() => (typeof state.value === "object" ? state.value : null));
 watch(() => card.value?.summaryRunId, (id) => { if (id != null) ensureSummary(id); }, { immediate: true });

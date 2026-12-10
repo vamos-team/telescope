@@ -541,3 +541,17 @@ describe("글머리표의 숫자 강조와 ▲▼(#713)", () => {
     expect(factParts([{ text: "매출 " }, { text: "1억원", style: "bold" }, { text: " 증가" }], null).map((p) => p.text).join("")).toBe("매출 1억원 증가");
   });
 });
+
+describe("PR 전 리뷰 반영(#713)", () => {
+  it("문장 부호 뒤에 근거가 오는 문장도 나눈다(근거 사이는 끊지 않음)", () => {
+    expect(splitFacts("SKT 매출은 1조원이다. [a] KT 매출은 2조원이다. [b]")).toEqual(["SKT 매출은 1조원이다. [a]", "KT 매출은 2조원이다. [b]"]);
+    expect(splitFacts("늘었다. [a] [b] 줄었다 [c].")).toEqual(["늘었다. [a] [b]", "줄었다 [c]."]);
+  });
+
+  it("▼는 같은 구절의 증감만: 다른 구절의 음수 값은 그대로 둔다", () => {
+    const show = (text: string) => factParts([{ text }], null).map((p) => p.text).join("").replace(/\u00a0/g, " ");
+    expect(show("전년 대비 매출 +3%, 영업손실 -120억원")).toBe("전년 대비 매출 ▲ 3%, 영업손실 -120억원");
+    expect(show("2024년 대비 -8,414.0억원, -4.7%")).toBe("2024년 대비 ▼ 8,414.0억원, ▼ 4.7%");
+    expect(show("매출 전년 대비 -3%, 당기순이익 -5억원, -1%")).toBe("매출 전년 대비 ▼ 3%, 당기순이익 -5억원, -1%");
+  });
+});

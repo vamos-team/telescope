@@ -237,10 +237,10 @@ export function insightView(insight: SummaryInsight, cites: SummaryCite[]): { pa
 export interface SummaryParagraph { heading: string | null; lines: SummarySegment[][] }
 
 /**
- * 한 줄에 문장이 여럿인 예전 본문을 문장마다 나눈다. 근거 ID 바로 뒤의 문장 부호에서만 끊어
- * 근거 없는 마침표("1. ", "Corp. ")에서는 나누지 않는다.
+ * 한 줄에 문장이 여럿인 예전 본문을 문장마다 나눈다. 근거 ID 바로 뒤의 문장 부호("… [a].")나 문장 부호 뒤에 이어진
+ * 근거들("…다. [a] [b]") 다음에서만 끊어, 근거 없는 마침표("1. ", "Corp. ")에서는 나누지 않는다.
  */
-export const splitFacts = (line: string): string[] => line.split(/(?<=\][.!?。])\s+/).map((s) => s.trim()).filter(Boolean);
+export const splitFacts = (line: string): string[] => line.split(/(?<=\][.!?。]|[.!?。](?:\s*\[[^[\]]+\])+)\s+(?!\[)/).map((s) => s.trim()).filter(Boolean);
 
 const COMPANY_RE = /^(SKT|SKB|KT|LGU\+|LG U\+|LG유플러스)(?![A-Za-z])/;
 
@@ -264,12 +264,13 @@ const AMOUNT_RE = /(?<![\d.,])([+\-−]|[▲▼]\s?)?((?:\d[\d,]*(?:\.\d+)?조\s
 
 /**
  * 글머리표 한 줄의 모양(#713): 숫자와 증감을 굵게 하고, 증감 부호는 ▲(늘었음) · ▼(줄었음)로 바꾼다(색은 쓰지 않는다).
- * "-"는 "대비" · "증감" 뒤에 있을 때만 ▼다. 그 밖의 음수는 손실 같은 값 자체라 그대로 둔다.
+ * "-"는 같은 구절(마지막 쉼표 뒤)에 "대비" · "증감"이 있을 때나, 증감 숫자에 쉼표로 바로 이어질 때만 ▼다.
+ * 그 밖의 음수는 손실 같은 값 자체라 그대로 둔다.
  * 회사 머리 아래 줄이 그 회사 이름으로 시작하면 이름은 뺀다(예전 본문).
  */
 export function factParts(parts: SummaryPart[], heading: string | null): SummaryPart[] {
   const company = heading && COMPANY_RE.exec(heading)?.[0] === heading ? heading : null;
-  let seen = "";
+  let seen = "", wasChange = false;  // 바로 앞 숫자가 증감이었는지
   return parts.flatMap((p, i): SummaryPart[] => {
     let text = p.text;
     if (!i && company && text.startsWith(company)) text = text.slice(company.length).match(/^(?:의|은|는)?\s+([\s\S]*)$/)?.[1] ?? text;
@@ -280,7 +281,9 @@ export function factParts(parts: SummaryPart[], heading: string | null): Summary
     let last = 0;
     for (const m of text.matchAll(AMOUNT_RE)) {
       const [all, sign = "", amount] = m;
-      const change = /대비|증감/.test(before + text.slice(0, m.index));
+      const clause = (before + text.slice(0, m.index)).split(/[,;]\s|\.\s/).pop()!;
+      const change = /대비|증감/.test(clause) || (!clause.trim() && wasChange);  // "대비 -8억원, -4.7%"의 뒤 숫자
+      wasChange = change || sign === "+";
       // 세모와 숫자가 줄바꿈으로 떨어지지 않게 안 끊기는 공백(\u00a0)으로 잇는다
       const mark = sign === "+" ? "▲\u00a0" : /^[-−]$/.test(sign) && change ? "▼\u00a0" : sign.replace(" ", "\u00a0");
       if (m.index > last) out.push({ text: text.slice(last, m.index) });

@@ -1,7 +1,9 @@
 // #713 방금 만든 AI 카드의 글로우 · 스텔라 별: 언제 켜지고 언제 꺼지는지
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FRESH_MS, clearFresh, endFresh, freshCards, markFresh, noteAiEvent } from "../freshAi";
+import { effectScope, reactive } from "vue";
+import { FRESH_MS, clearFresh, endFresh, endFreshOnSelect, freshCards, markFresh, noteAiEvent } from "../freshAi";
+import appSource from "../../App.vue?raw";
 import markSource from "../nodes/AiMark.vue?raw";
 import summaryNode from "../nodes/SummaryNode.vue?raw";
 import analystNode from "../nodes/AnalystViewNode.vue?raw";
@@ -43,10 +45,41 @@ describe("방금 만든 AI 카드", () => {
     expect(Object.keys(freshCards)).toEqual(["b"]);
   });
 
+  const selection = () => {
+    const cv = reactive({ focus: null as string | null, active: null as string | null, selected: [] as string[] });
+    const scope = effectScope();
+    scope.run(() => endFreshOnSelect(cv, () => "a"));
+    return { cv, scope };
+  };
+
+  it("드래그 선택 · 키보드 · 근거 이동 어느 쪽이든 그 카드가 골라지거나 강조되면 꺼진다", () => {
+    const { cv, scope } = selection();
+    for (const pick of [() => { cv.selected = ["b", "a"]; }, () => { cv.active = "a"; }, () => { cv.focus = "a"; }]) {
+      cv.focus = null; cv.active = null; cv.selected = [];
+      markFresh("a");
+      cv.selected = ["b"];  // 다른 카드를 고른 것은 상관없다
+      expect(freshCards.a).toBe(true);
+      pick();
+      expect(freshCards.a).toBeUndefined();
+    }
+    scope.stop();
+  });
+
+  it("만든 직후 앱이 새 카드를 고른 뒤에는 표시가 다시 켜진다", () => {
+    const { cv, scope } = selection();
+    markFresh("a");
+    cv.focus = "a"; cv.selected = ["a"];
+    markFresh("a");
+    expect(freshCards.a).toBe(true);
+    expect(appSource.match(/focusCard\(cardId\); markFresh\(cardId\);/g)).toHaveLength(2);
+    scope.stop();
+  });
+
   it("화면: 표시 중일 때만 글로우 · 별을 그리고, 누르면 끝내며, 움직임 줄이기를 따른다", () => {
     for (const node of [summaryNode, analystNode]) {
       expect(node).toContain('<span v-if="card && freshCards[card.id]" class="sm-glow" aria-hidden="true" />');
       expect(node).toContain('@pointerdown.capture="endFresh(card.id)"');
+      expect(node).toContain("endFreshOnSelect(cv, () => card.value?.id);");
     }
     expect(markSource).toContain("freshCards[props.card.id]");
     // 실시간으로 받은 조작과 이 화면의 실행이 켜고, 서버에서 읽은 스냅샷은 켜지 않는다

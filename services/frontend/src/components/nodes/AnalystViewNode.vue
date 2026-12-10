@@ -2,7 +2,7 @@
 // 애널리스트 Agent 카드(#658): 애널리스트 Agent(#659, 요약 Agent와 별개)가 고른 카드로 추정한 결과. 본문 칸은 AnalystViewBody(둘러보기 연간 인사이트와 같음).
 // 틀 · 노란 글로우 · 스텔라 그림 · 근거 구간 · 다시 생성 아이콘은 AI 요약 카드와 같다. 글은 사용자가 고치지 않는다.
 // 둘러보기에서 옮긴 연간 결과(annual)는 캔버스 실행이 아니라 근거 바뀜 · 다시 생성을 쓰지 않고, 근거는 같은 패널의 대시보드 카드로 이동한다.
-import { endFresh, freshCards } from "../freshAi";
+import { endFresh, endFreshOnSelect, freshCards } from "../freshAi";
 import { computed, watch } from "vue";
 import { useCanvas, type AnalystViewCard } from "../../stores/canvas";
 import { analystViewRuns, ensureAnalystView } from "../../sync/analystView";
@@ -18,6 +18,7 @@ defineOptions({ inheritAttrs: false });  // 장식(CardChrome) + 카드 두 뿌�
 const props = defineProps<{ data: { cardId: string; onFlag?: (id: string) => void; onFocus?: (id: string, cite?: string) => void; onRegenerate?: (id: string) => void } }>();
 const cv = useCanvas();
 const card = computed(() => cv.cards.find((c) => c.id === props.data.cardId) as AnalystViewCard | undefined);
+endFreshOnSelect(cv, () => card.value?.id);
 const state = computed(() => (card.value ? analystViewRuns[String(card.value.analystViewRunId)] : undefined));
 // 연간 결과의 근거(패널)는 캔버스의 같은 패널 대시보드 카드로 이어 준다
 const run = computed(() => (typeof state.value === "object" ? { ...state.value, cites: state.value.cites.map((c) => resolveCite(c, cv.cards)) } : null));
