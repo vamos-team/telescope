@@ -3068,14 +3068,21 @@ svg.dchart.av-chart {
 }
 
 /* --- 도장 (#245) ---
-   찍힌 도장: Vue Flow 확대 층(카드 위, 상자 고르기 아래)에 화면 좌표로 그린다. 72px(캔버스 좌표) × 확대, 줄인 화면에서도 56px 아래로는 작아지지 않는다. 그림은 256px라 확대 2배 · 레티나에서도 또렷하다.
+   찍힌 도장: Vue Flow 확대 층(카드와 같이 확대, 카드 위)에 캔버스 좌표로 그린다. 72px(캔버스 좌표) × 확대, 줄인 화면에서도 56px 아래로는 작아지지 않는다. 그림은 256px라 확대 2배 · 레티나에서도 또렷하다.
    흰 원 바탕 그림 + 옅은 그림자로 카드 위에서도 구분된다. 내 도장만 끌어 옮기고(손 커서) 지운다(× 버튼 · Delete). */
 .stamp-layer {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
   z-index: 5;
-  overflow: hidden;
   pointer-events: none;
+}
+
+/* 층이 캔버스와 같이 확대되므로 툴팁은 확대의 역수(--inv)로 되돌려 늘 같은 글자 크기로 보인다 */
+.stamp[data-tip]:hover::after,
+.stamp[data-tip]:focus-visible::after {
+  transform: translateX(-50%) scale(var(--inv, 1));
+  transform-origin: top center;
 }
 
 .stamp {
@@ -3122,6 +3129,8 @@ svg.dchart.av-chart {
   color: var(--text-secondary);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
+  transform: scale(var(--inv, 1));
+  transform-origin: top right;
 }
 
 .stamp-del svg {

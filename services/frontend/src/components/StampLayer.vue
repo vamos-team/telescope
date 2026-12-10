@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 캔버스 도장 층(#245). Vue Flow 확대 층(zoom-pane 슬롯) 안에 캔버스 좌표로 그린다. 카드 노드가 아니라서 카드 고르기 · 선 · 상자 고르기와 섞이지 않는다.
+// 캔버스 도장 층(#245). Vue Flow 확대 층(zoom-pane 슬롯, 카드와 같이 이동 · 확대되는 transformationpane 안)에 캔버스 좌표로 그린다. 카드 노드가 아니라서 카드 고르기 · 선 · 상자 고르기와 섞이지 않는다.
 // 도장 색 · 캐릭터는 찍은 사람의 사람 색(#737 toneOf)으로 정한다. 내 도장만 끌어 옮기고 지운다(서버 K005와 같은 규칙).
 import { computed, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
@@ -10,14 +10,14 @@ const cv = useCanvas();
 const flow = useVueFlow("canvas");
 
 /**
- * 도장 하나의 화면 자리(화면 좌표 = 캔버스 좌표 × 확대 + 이동). 층을 통째로 줄이지 않고 도장마다 계산해, 많이 줄인 화면에서도
- * 도장이 {@link STAMP_MIN_SCREEN}px 아래로 작아지지 않고(가운데 기준) 툴팁 글자도 원래 크기로 보인다.
+ * 도장 하나의 자리(캔버스 좌표. 층이 카드와 같이 확대되므로 이동 · 확대를 따로 곱하지 않는다). 많이 줄인 화면에서도 화면에서
+ * {@link STAMP_MIN_SCREEN}px 아래로 작아지지 않게(가운데 기준) 키우고, 툴팁 · × 버튼은 --inv(확대의 역수)로 원래 크기를 지킨다.
  */
 function boxOf(p: { x: number; y: number }) {
-  const { x: vx, y: vy, zoom } = flow.viewport.value;
-  const size = Math.max(STAMP_SIZE * zoom, STAMP_MIN_SCREEN);
-  const cx = (p.x + STAMP_SIZE / 2) * zoom + vx, cy = (p.y + STAMP_SIZE / 2) * zoom + vy;
-  return { left: `${cx - size / 2}px`, top: `${cy - size / 2}px`, width: `${size}px`, height: `${size}px` };
+  const zoom = flow.viewport.value.zoom;
+  const size = Math.max(STAMP_SIZE, STAMP_MIN_SCREEN / zoom);
+  const off = (size - STAMP_SIZE) / 2;
+  return { left: `${p.x - off}px`, top: `${p.y - off}px`, width: `${size}px`, height: `${size}px`, "--inv": String(1 / zoom) };
 }
 
 const shown = computed(() => cv.stamps.map((s) => {
