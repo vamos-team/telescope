@@ -14,6 +14,7 @@
 - 문서 검색은 `search_documents`로 허용된 공용 문서 조각을 찾는다. 질의 임베딩은 예측과 같은 `QueryEmbedder`다.
   조각에 걸린 원문 표는 `get_document_table`로 열어 열 이름·단위를 붙인 글로 잇는다(#497).
   한 회차의 검색은 `search_documents_batch`로 묶어 보낸다. 질의 임베딩은 하나씩 만든다.
+  검색어에 기간이 적혀 있으면 `period`로 넘겨 그 기간 문서만 찾는다(`analysis/period.py`).
 - 계정 태그는 retrieval `METRICS` ID다(`docs/frontend/canvas-cards.md` D29).
 """
 
@@ -37,6 +38,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from analysis.period import query_period
 from analysis.sources import (
     CardSkipped,
     ChartSource,
@@ -390,7 +392,8 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
 
     - 허용 공용 문서가 없거나 판에 임베딩 모델이 없으면 부르지 않는다(경고는 expand가 남긴다). 다른 범위로 되돌리지 않는다.
     - versions가 있으면 허용 keys를 그 부분집합으로 줄인 ctx로 범위 헤더를 만든다. 줄이기만 하므로 범위 강제는 그대로다.
-      사용자가 이은 문서라 회사로 다시 거르지 않는다.
+      사용자가 이은 문서라 회사로도 기간으로도 다시 거르지 않는다.
+    - 검색어에 기간이 적혀 있으면 그 기간 문서만 찾는다. 결과가 없어도 기간을 빼고 다시 찾지 않는다.
     - timeout(재검색 남은 시간 예산)이 있으면 임베딩·MCP 호출 전에 확인하고 각 호출 제한 시간에도 반영한다.
       예산 소진으로 멈추면 SearchDeadlineExceeded를 던져 기존 판정으로 마무리하게 한다.
     - 그 밖의 임베딩·retrieval 오류는 모두 작업 실패다.
@@ -420,6 +423,8 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
             scoped = replace(ctx, allowed_document_keys=MappingProxyType(keys))
         elif company in CORP_CODES:
             args["corp_code"] = CORP_CODES[company]
+        if versions is None and (period := query_period(query, ctx.as_of_date)):
+            args["period"] = period
         call_rem: float | None = None
         if deadline_at is not None:
             call_rem = deadline_at - time.monotonic()
@@ -452,7 +457,7 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
 def document_search_many(client: RetrievalClient, embedder: QueryEmbedder) -> SearchManySource:
     """`document_search`를 요청 여러 개에 대해 한다. 결과는 하나씩 부른 것과 같다.
 
-    범위(허용 문서)가 같은 요청은 연결 하나를 쓰고, 회사까지 같으면 `search_documents_batch` 한 번으로 찾는다.
+    범위(허용 문서)가 같은 요청은 연결 하나를 쓰고, 회사와 기간까지 같으면 `search_documents_batch` 한 번으로 찾는다.
     원문 표는 범위마다 한 번씩만 연다.
     """
     embed_with_timeout = _accepts_timeout(embedder.encode)
@@ -469,7 +474,7 @@ def document_search_many(client: RetrievalClient, embedder: QueryEmbedder) -> Se
         out: list[list[Chunk] | None] = [[] for _ in requests]
         deadline_at = None if timeout is None else time.monotonic() + timeout
         vectors: dict[str, list[float]] = {}
-        scopes: dict[tuple[str, ...] | None, dict[str | None, list[int]]] = {}
+        scopes: dict[tuple[str, ...] | None, dict[tuple[str | None, str | None], list[int]]] = {}
         for i, (query, company, versions) in enumerate(requests):
             keys = ctx.allowed_document_keys
             if versions is not None:
@@ -480,20 +485,23 @@ def document_search_many(client: RetrievalClient, embedder: QueryEmbedder) -> Se
                 vectors[query] = _embed(embedder, ctx, query, deadline_at, embed_with_timeout)
             scope = None if versions is None else tuple(keys)
             corp = CORP_CODES.get(company) if versions is None else None
-            scopes.setdefault(scope, {}).setdefault(corp, []).append(i)
+            period = query_period(query, ctx.as_of_date) if versions is None else None
+            scopes.setdefault(scope, {}).setdefault((corp, period), []).append(i)
             out[i] = None
         try:
-            for scope, by_corp in scopes.items():
+            for scope, by_filter in scopes.items():
                 scoped = ctx if scope is None else replace(
                     ctx, allowed_document_keys=MappingProxyType({v: ctx.allowed_document_keys[v] for v in scope}))
-                batches = [(corp, idx[n:n + MAX_BATCH_QUERIES])
-                           for corp, idx in by_corp.items() for n in range(0, len(idx), MAX_BATCH_QUERIES)]
+                batches = [(key, idx[n:n + MAX_BATCH_QUERIES])
+                           for key, idx in by_filter.items() for n in range(0, len(idx), MAX_BATCH_QUERIES)]
                 calls = []
-                for corp, idx in batches:
+                for (corp, period), idx in batches:
                     args: dict[str, Any] = {"query_embeddings": [vectors[requests[i][0]] for i in idx],
                                             "top_k": SEARCH_TOP_K}
                     if corp:
                         args["corp_code"] = corp
+                    if period:
+                        args["period"] = period
                     calls.append(("search_documents_batch", args))
                 responses = client.call_many(scoped, calls, deadline_at=deadline_at)
                 if len(responses) < len(calls):
