@@ -306,6 +306,10 @@
 | 회원 표 | `.members table` | 14px, `10 12` | 바탕 떠 있는 면 + 1px 선, 반경 14, 머리 12px bold |
 | 대시보드 표 | `.dpanel .tbl` | 13px(사이드바 12px), 셀 `7 8` | 머리 아래 진한 선, 인용 셀 `cited-cell` 브랜드 옅음 bold. 히트맵 `table.heat` 셀 반경 6 |
 | 보고서 표 | `.docrep-tbl` | 14px, 머리 12.5px `8 10`, 셀 10 | 머리 아래 진한 선, 숫자 `.n` 오른쪽 정렬 |
+| 보고서 근거 칩 (#832) | `.rview .rref` | 12px, 좌우 6, 반경 4 | 1px `--border-strong` 테두리, 캡션 글자. 호버는 브랜드 글자 · 테두리 |
+| 보고서 계산 표 (#832) | `.rview .rcalcs` | 보고서 표와 같음 | 값 칸 굵게. 아래 `details.rinputs` `계산에 쓴 값 n개`(13px 캡션) |
+| 보고서 참고 상자 (#832) | `.rview .ropin-box` | 안쪽 16 · 20, 반경 6 | 바탕 `--status-highlight` 7% + 바탕색, 1px 점선 `--border-strong`. `참고` 알약(강조 22%), 막대 8px(트랙 `--surface-subtle`, 고른 것 `--status-warning` 55% + 진한 글자, 나머지 `--av-muted`), 맨 아래 12px 캡션 주의 문구 |
+| 보고서 참고한 카드 (#832) | `.rview .rref-list` | 14px, 줄마다 8 위아래 | 종류 칸 64px 캡션, 아래 1px 선. `보고서에 실림` 12px `--status-success` 테두리 표 |
 
 ### 3.8 빈 · 오류 · 로딩 상태
 
