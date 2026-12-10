@@ -1739,7 +1739,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; preview.value = null; stopReport(); reportSession.value = null; reportSessions.value = []; reportError.value = ""; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; preview.value = null; stopReport(); reportSession.value = null; reportSessions.value = []; reportError.value = ""; reportLoading.value = false; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)

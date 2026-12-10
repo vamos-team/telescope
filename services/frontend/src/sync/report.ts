@@ -63,13 +63,19 @@ export function toReportSession(r: ServerReportResponse): ReportSession {
   return { reportId: String(r.reportId), createdAt: r.createdAt, runs };
 }
 
-/** 끝나지 않은 실행의 작업을 함께 기다린다. 하나가 끝날 때마다 보고서를 다시 읽어 알린다. */
+/**
+ * 끝나지 않은 실행의 작업을 함께 기다린다. 하나가 끝날 때마다 보고서를 다시 읽어 알린다.
+ * 두 작업이 거의 함께 끝나면 다시 읽기가 겹친다. 나중에 보낸 읽기가 더 새 상태이므로, 그보다 먼저 보낸 읽기가 늦게 도착하면 버린다.
+ */
 async function follow(reportId: string, session: ReportSession, opts: ReportOptions): Promise<ReportSession> {
-  let latest = session;
+  let latest = session, sent = 0, applied = 0;
   const pending = session.runs.filter((r) => !FINISHED.has(r.status) && r.jobId != null);
   await Promise.all(pending.map(async (run) => {
     await waitJob(run.jobId!, opts.signal);
-    latest = toReportSession(await getReport(reportId, opts.signal));
+    const no = ++sent;
+    const next = toReportSession(await getReport(reportId, opts.signal));
+    if (no < applied) return;
+    applied = no; latest = next;
     opts.onUpdate?.(latest);
   }));
   return latest;

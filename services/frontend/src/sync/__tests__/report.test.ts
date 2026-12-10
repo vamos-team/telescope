@@ -136,6 +136,28 @@ it("resumes_polling_for_unfinished_report", async () => {
   expect(s.runs[1]!.doc?.title).toBe("B");
 });
 
+it("late_older_read_does_not_hide_a_finished_tab", async () => {
+  // 두 작업이 거의 함께 끝난다. 먼저 보낸 다시 읽기(아직 둘째가 RUNNING인 상태)가 나중에 도착해도 마지막 화면은 둘 다 끝난 상태다
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const job = url.match(/\/jobs\/(\d+)$/)?.[1];
+    if (job) return ok({ id: Number(job), jobType: "REPORT", status: "SUCCEEDED", startedAt: null, finishedAt: null, errorMessage: null });
+    reads += 1;
+    if (reads === 1) return ok(response([{ status: "RUNNING" }, { status: "RUNNING" }]));
+    if (reads === 2) {  // 작업 200이 끝난 뒤 읽기: 늦게 도착한다
+      await new Promise((r) => setTimeout(r, 50));
+      return ok(response([{ result: result("A") }, { status: "RUNNING" }]));
+    }
+    return ok(response([{ result: result("A") }, { result: result("B") }]));
+  }));
+  const seen: string[][] = [];
+
+  const s = await resumeReport("9", { onUpdate: (x) => seen.push(x.runs.map((r) => r.status)) });
+
+  expect(s.runs.map((r) => r.status)).toEqual(["SUCCEEDED", "SUCCEEDED"]);
+  expect(seen[seen.length - 1]).toEqual(["SUCCEEDED", "SUCCEEDED"]);
+});
+
 it("list maps summaries", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => ok([{ reportId: 9, createdAt: "t", requestedBy: 1, createdSource: "WEB",
     runs: [{ runId: 100, status: "RUNNING", bundleName: "a", title: null }] }])));
