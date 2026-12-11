@@ -247,6 +247,9 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> di
         dest = out_dir / f"{period}.pdf"
         if dest.exists():
             old = json.loads(dest.with_suffix(".json").read_text(encoding="utf-8"))
+            if old.get("date_source") == "admin_link":
+                stats["exists"] += 1
+                continue
             if old.get("url") != item["url"]:
                 stats["changed"].append(period)
             stats["exists"] += 1

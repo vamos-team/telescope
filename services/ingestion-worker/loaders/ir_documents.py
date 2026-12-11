@@ -28,6 +28,10 @@ _SKB = re.compile(r"SKB|SK브로드밴드|SK 브로드밴드")
 _PERIOD = re.compile(r"(\d{4})Q([1-4])")
 
 
+def ir_corps(raw_dir, corps) -> list[str]:
+    return [c for c in corps if c in IR_CORPS or any((Path(raw_dir) / "ir" / c).glob("*.pdf"))]
+
+
 def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=IR_CORPS,
          model: str | None = None, log=print, use_vision: bool = True) -> dict:
     model = model or _env(MODEL_ENV)

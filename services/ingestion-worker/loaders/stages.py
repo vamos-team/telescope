@@ -10,7 +10,7 @@ from pathlib import Path
 from collectors import dart_disclosure, naver_news, news_pages
 from loaders import disclosures, ir_documents, market, news, repair, summaries
 from loaders.dart_documents import RULE_VERSION
-from loaders.ir_documents import CHUNK_RULE, IR_CORPS
+from loaders.ir_documents import CHUNK_RULE
 from loaders.statements.store import LOADER_VERSION
 from parsers import PARSER_VERSION
 from parsers.encoder import ENCODER_VERSION
@@ -86,7 +86,7 @@ def fingerprints(raw_dir, corps: list[str], model: str, targets: list[dict] | No
     documents = _digest(RULES["documents"], PARSER_VERSION, ENCODER_VERSION, CHUNK_RULE, RULE_VERSION, embed, corps,
                         summaries.fingerprint(ir_documents._env("OPENAI_API_KEY")),
                         financials,
-                        _files(raw_dir, [f"ir/{c}/*" for c in corps if c in IR_CORPS]
+                        _files(raw_dir, [f"ir/{c}/*" for c in ir_documents.ir_corps(raw_dir, corps)]
                                + [f"dart_document/{c}/*" for c in corps] + ["dart_prelim/*/*"], cache),
                         _repair_state(raw_dir, repair.KINDS))
     return {"financials": financials, "prelim": prelim, "market": market_fp, "news": news_fp,
