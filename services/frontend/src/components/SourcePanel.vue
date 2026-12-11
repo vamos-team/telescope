@@ -153,11 +153,14 @@ const stmtSt = ref<"" | "loading" | "error">("");
 const stmtLoaded = ref(false);
 // 일부 요청만 실패하면 받은 표는 보여 주고, 목록 위에 다시 시도를 띄운다(다시 시도한 결과는 table_id로 합침)
 const stmtPartial = ref(false);
+let stmtRun = 0;  // 요청 번호. 늦게 끝난 앞 요청(옛 회사 목록)이 새 결과를 덮지 않게
 async function loadStatements(force = false) {
   if (!force && (stmtLoaded.value || stmtSt.value === "loading")) return;
+  const id = ++stmtRun;
   stmtSt.value = "loading";
   try {
     const got = await Promise.allSettled(stmtCompanies().flatMap((co) => STATEMENT_QUERIES.map(([, q]) => api.searchQuestion(`${co} ${q}`))));
+    if (id !== stmtRun) return;
     if (got.every((x) => x.status === "rejected")) throw new Error("statements");
     const groups = new Map<string, Map<string, SearchResult>>();
     for (const r of stmts.value) for (const v of r.versions ?? [r]) {
@@ -188,10 +191,14 @@ async function loadStatements(force = false) {
     stmtPartial.value = got.some((x) => x.status === "rejected");
     stmtLoaded.value = !stmtPartial.value;
     stmtSt.value = "";
-  } catch { stmtSt.value = "error"; }
+  } catch { if (id === stmtRun) stmtSt.value = "error"; }
 }
-// 목록을 받기 전에 이 탭을 열었으면 새 목록으로 다시 찾는다
-watch(() => stmtCompanies().join(), () => { stmtLoaded.value = false; if (props.open && tab.value === "docs") void loadStatements(true); });
+// 회사 목록이 바뀌면 앞 결과와 진행 중인 요청을 버리고 새 목록으로 처음부터 찾는다(합치면 빠진 회사의 표가 남는다)
+watch(() => stmtCompanies().join(), () => {
+  stmtRun++;
+  stmts.value = []; stmtSt.value = ""; stmtLoaded.value = stmtPartial.value = false;
+  if (props.open && tab.value === "docs") void loadStatements();
+});
 let browseRun = 0;
 async function loadBrowseDocs(force = false) {
   if (!force && (browseLoaded.value || browseSt.value === "loading")) return;
