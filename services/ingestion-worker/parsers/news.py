@@ -32,8 +32,9 @@ def corp_queries(corp_code: str) -> list[str]:
     return list((sources()["corps"].get(corp_code) or {}).get("queries") or [])
 
 
-def stock_to_corp() -> dict[str, str]:
-    return {c["stock_code"]: k for k, c in sources()["corps"].items() if c.get("stock_code")}
+def stock_to_corp(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """종목코드 → 고유번호. 수집 설정의 회사에 `extra`(적재 요청의 회사, #913)를 더한다. 같은 종목코드면 `extra`가 이긴다."""
+    return {**{c["stock_code"]: k for k, c in sources()["corps"].items() if c.get("stock_code")}, **(extra or {})}
 
 
 def _domain_table() -> list[tuple[str, dict]]:
@@ -159,8 +160,9 @@ def naver_items(raw: bytes, meta: dict) -> list[dict]:
     return out
 
 
-def seed_items(path: Path, rel: str) -> list[dict]:
-    corp_of = stock_to_corp()
+def seed_items(path: Path, rel: str, stock_codes: dict[str, str] | None = None) -> list[dict]:
+    """시드 원본(jsonl)의 기사. 고유번호가 없는 줄은 종목코드로 회사를 찾는다(`stock_codes`는 적재 요청의 회사, #913)."""
+    corp_of = stock_to_corp(stock_codes)
     out = []
     with Path(path).open(encoding="utf-8") as f:
         for i, line in enumerate(f):

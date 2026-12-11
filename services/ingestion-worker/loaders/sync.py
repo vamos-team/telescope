@@ -68,7 +68,9 @@ def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None,
         with _timed(timings, "prelim"):
             stats["prelim"] = _prelim(out, raw_dir, corps)
     load_market = partial(market.load, target_companies=targets)
-    for name, step in (("market", load_market), ("news", news.load), ("disclosures", disclosures.load)):
+    # 시드 기사의 회사 찾기에 대상 회사의 종목코드를 더한다(#913). 수집 설정의 회사와 같으면 결과가 지금과 같다
+    load_news = partial(news.load, stock_codes={t["stock_code"]: t["corp_code"] for t in targets if t.get("stock_code")})
+    for name, step in (("market", load_market), ("news", load_news), ("disclosures", disclosures.load)):
         if not rebuild[name] and rebuild["financials"]:
             try:
                 with _timed(timings, f"reuse_{name}"):
