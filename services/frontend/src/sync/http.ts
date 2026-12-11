@@ -412,12 +412,18 @@ export async function startDataSync(force: boolean): Promise<{ started: boolean;
 export function fetchCompanies(signal?: AbortSignal): Promise<Company[]> {
   return call("GET", "/companies", undefined, signal);
 }
+/** 고를 수 있는 업종(#932). 목록은 서버가 정한다 */
+export interface Industry { code: string; name: string }
+export function fetchIndustries(signal?: AbortSignal): Promise<Industry[]> {
+  return call("GET", "/companies/industries", undefined, signal);
+}
 /** 관리자가 보는 회사 하나. `updatedAt`은 시간대 표기 없는 한국 시간 */
 export interface AdminCompany extends Company { corpCode: string; aliases: string[]; newsQueries: string[]; enabled: boolean;
-  displayOrder: number; updatedAt: string; updatedBy: number | null }
+  industry: string; industryName: string; displayOrder: number; updatedAt: string; updatedBy: number | null }
 /** 수정할 칸만 담는다(빠진 칸은 서버가 바꾸지 않음). `stockCode: ""`는 비상장 */
-export interface CompanyPatch { name?: string; stockCode?: string; aliases?: string[]; newsQueries?: string[]; enabled?: boolean }
-export interface NewCompany { corpCode: string; shortName: string; name: string; stockCode: string; aliases: string[]; newsQueries: string[] }
+export interface CompanyPatch { name?: string; stockCode?: string; aliases?: string[]; newsQueries?: string[]; enabled?: boolean; industry?: string }
+/** `industry`를 빼면 서버가 기본 업종으로 저장한다 */
+export interface NewCompany { corpCode: string; shortName: string; name: string; stockCode: string; aliases: string[]; newsQueries: string[]; industry?: string }
 
 /** 꺼진 회사까지 전부. 관리자가 아니면 403 A004. */
 export function fetchAllCompanies(signal?: AbortSignal): Promise<AdminCompany[]> {

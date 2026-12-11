@@ -895,7 +895,7 @@
   resize: vertical;
 }
 
-.companies .co-form :is(input, textarea) {
+.companies .co-form :is(input, select, textarea) {
   font-weight: var(--weight-regular);
 }
 
