@@ -411,9 +411,10 @@ backend                                   ai
     - 받은 내용이 `%PDF-`로 시작하지 않으면 거절하고 적재 결과에 실패로 남긴다.
     - 링크가 없는 분기는 지금 사이트 수집기(3사)를 쓴다.
   - 결과 `collected[<고유번호>].ir.links`(#915·#945): `saved`·`exists`(개수), `redated`(발행일만 고친 분기), `failed: [{ fiscal_period, url, reason }]`. research는 적재가 끝나면 이 값으로 링크마다 마지막 결과(`OK`·`FAILED`·이유)를 남긴다. 판을 바꾸지 않는 결과(변경 없음 등)도 같다.
-    - `failed`에 같은 분기·같은 주소가 있으면 실패다.
-    - 결과에 `links`가 있고 실패 목록에 없으며, 요청 뒤에 주소를 바꾸지 않은 링크는 성공이다.
-    - `links`가 없으면(예전 수집기·수집 실패) 그대로 둔다.
+    - 요청 뒤에 넣거나 주소를 바꾼 링크(같은 주소로 되돌린 경우 포함)는 성공·실패 모두 반영하지 않는다.
+    - `failed`에 같은 분기·같은 주소가 있으면 실패, 없으면 성공이다.
+    - `links`·`failed`가 없거나 `failed`가 객체만 든 목록이 아니면(예전 수집기·수집 실패·모양이 틀림) 그 회사는 그대로 둔다. 수집기는 정상 결과에 늘 `failed` 목록(빈 목록 포함)을 넣는다.
+    - 결과는 읽은 뒤 주소가 바뀌지 않았을 때만 조건부로 쓴다. 관리자 수정과 겹쳐도 그 수정을 되돌리지 않는다.
   - job-shell → 수집기: 회사 정보가 있고 수집기가 `company` 키워드 인자를 받으면 회사마다 `collectors.sync.collect(corp_code, start, end, raw_dir, company={ corp_code, short_name, name, stock_code, news_queries })`로 부른다. 받지 않으면 지금처럼 고유번호만 넘긴다.
   - job-shell → 적재기: 적재기가 `companies` 키워드 인자를 받으면 `loaders.sync.load(..., companies=[…])`로 넘긴다(새 판에 회사 표를 남길 때 쓴다, #904). `previous`와 함께 넘길 수 있다.
   - ai가 인자를 받기 전까지 동작은 같다. 받는 쪽 구현은 #904.

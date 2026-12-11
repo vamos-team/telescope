@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -21,6 +22,7 @@ import java.time.LocalDateTime;
 @Getter
 @Entity
 @Table(name = "company_ir_link")
+@DynamicUpdate   // 관리자 수정은 바꾼 칸만 쓴다. 같은 때 들어온 수집 결과 칸을 예전 값으로 되돌리지 않게(PR #950 리뷰)
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class CompanyIrLink extends BaseTimeEntity {
 
@@ -93,14 +95,6 @@ public class CompanyIrLink extends BaseTimeEntity {
         }
         this.url = url;
         this.updatedBy = by;
-    }
-
-    /** 적재 결과를 마지막 결과로 남긴다(#945). 실패 이유는 200자까지. */
-    public void recordResult(boolean ok, String reason, Long dataSyncRunId, LocalDateTime now) {
-        this.lastStatus = ok ? "OK" : "FAILED";
-        this.lastReason = ok || reason == null ? null : reason.substring(0, Math.min(reason.length(), 200));
-        this.lastTriedAt = now;
-        this.lastDataSyncRunId = dataSyncRunId;
     }
 
     /** 발표일을 바꾼다. */
