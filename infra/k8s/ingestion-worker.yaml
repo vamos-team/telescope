@@ -32,6 +32,9 @@ spec:
             - { name: PIPELINE_MODE, value: real }
             - { name: PIPELINE_ENTRYPOINT, value: "preparation:register" }
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            # 자료 준비 요청을 Kafka로도 받는다(#870 1단계). HTTP 시작 경로는 그대로라 research가 http로 보내는 동안은 영향이 없다.
+            # 소비자 기동을 확인한 뒤 research JOB_TRANSPORT_DOCUMENT_PREPARATION=kafka로 바꾼다(2단계, job-queue.md 4장). 기동 시 등록 검증
+            - { name: KAFKA_JOB_TYPES, value: document-preparation }
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
             - { name: SHUTDOWN_TIMEOUT_SECONDS, value: "540" } # terminationGracePeriodSeconds(600)보다 짧게
             # 재무 데이터 적재 작업 폴더. 값이 있으면 PIPELINE_MODE와 상관없이 적재가 실제로 돈다.
