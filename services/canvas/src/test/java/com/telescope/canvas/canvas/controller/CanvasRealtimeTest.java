@@ -266,6 +266,16 @@ class CanvasRealtimeTest {
         assertThat(badLens).isNotNull();                     // 영역은 그대로 가고
         assertThat(badLens).containsEntry("x", 1.0);
         assertThat(badLens.get("lens")).isNull();             // 틀린 돋보기만 버린다
+
+        for (Object notObject : new Object[]{"bad", Map.of("cardId", Map.of())}) {  // 객체가 아니거나 cardId가 글자가 아님
+            Thread.sleep(120);
+            editorSession.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 2.0, "y", 0.0, "width", 800.0,
+                    "height", 450.0, "lens", notObject));
+            Map<String, Object> odd = toViewer.poll(WAIT_SECONDS, TimeUnit.SECONDS);
+            assertThat(odd).isNotNull();
+            assertThat(odd).containsEntry("x", 2.0);
+            assertThat(odd.get("lens")).isNull();
+        }
     }
 
     @Test
