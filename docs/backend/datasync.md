@@ -420,7 +420,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - `DataSyncServiceTest`: 문서 경고와 함께 재무 판 활성화, 이력에서 경고 조회, 이전 worker 결과 호환, 잘못된 결과가 기존 활성 판을 유지하는지 확인.
 - `DataSyncControllerTest`: 관리자 이력 API가 `warnings`를 응답하는지 확인.
 
-## 9. 진행 중인 적재 조회 (#871)
+## 10. 진행 중인 적재 조회 (#871)
 
 ### S24. CD가 볼 "진행 중인 적재"는 research가 저장된 작업 상태로 알려준다
 
