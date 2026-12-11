@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -22,6 +23,9 @@ import java.util.List;
 @Getter
 @Entity
 @Table(name = "company")
+// 바뀐 칸만 UPDATE한다. 두 관리자가 같은 회사를 동시에 고칠 때, 한쪽이 바꾸지 않은 칸(예: 다른 쪽이 끈 enabled)을
+// 읽을 때의 값으로 되돌려 쓰지 않게 한다(PR #907 리뷰). 같은 칸을 동시에 바꾸면 마지막 저장이 남는다
+@DynamicUpdate
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Company extends BaseTimeEntity {
 

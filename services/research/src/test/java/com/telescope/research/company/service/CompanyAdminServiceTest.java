@@ -38,9 +38,18 @@ class CompanyAdminServiceTest {
 
     @AfterEach
     void cleanUp() {
-        // 시드 4곳만 남기고 되돌린다(다른 테스트가 시드를 쓴다)
+        // 시드 4곳만 남기고 모든 칸을 마이그레이션 값(V43·V44)으로 되돌린다. 단언이 실패해도 늘 돈다(PR #907 리뷰)
         jdbc.update("delete from app.company where corp_code not in ('00159023','00190321','00231363','00243988')");
-        jdbc.update("update app.company set enabled = true, updated_by = null");
+        restore("00159023", "SK텔레콤", "017670", "[\"sk텔레콤\"]", "[\"SK텔레콤\"]", 1);
+        restore("00190321", "KT", "030200", "[\"케이티\"]", "[\"KT\"]", 2);
+        restore("00231363", "LG유플러스", "032640", "[\"lgu\", \"lg유플러스\", \"유플러스\"]", "[\"LG유플러스\"]", 3);
+        restore("00243988", "SK브로드밴드", null, "[\"sk브로드밴드\"]", "[\"SK브로드밴드\"]", 4);
+    }
+
+    void restore(String corpCode, String name, String stockCode, String aliases, String newsQueries, int order) {
+        jdbc.update("update app.company set name = ?, stock_code = ?, aliases = ?::jsonb, news_queries = ?::jsonb,"
+                + " display_order = ?, enabled = true, updated_by = null where corp_code = ?",
+                name, stockCode, aliases, newsQueries, order, corpCode);
     }
 
     static CompanyCreateRequest samsung() {
@@ -121,8 +130,43 @@ class CompanyAdminServiceTest {
         assertThat(c.newsQueries()).containsExactly("KT", "케이티");
         assertThat(c.displayOrder()).isEqualTo(7);
         assertThat(catalog.listedShortNames()).doesNotContain("KT");
-        // 되돌리기(다른 테스트가 시드 값을 쓴다)
-        service.update(ADMIN, "00190321", new CompanyUpdateRequest("KT", "030200", null, List.of("KT"), null, 2));
+    }
+
+    @Test
+    void 줄바꿈_없는_공백도_공백으로_보고_지운다() {
+        // Java strip()은 NBSP를 남기지만 job-shell(Python)은 지워 빈 값으로 거절한다. 두 쪽 판정을 맞춘다(PR #907 리뷰)
+        CompanyAdminResponse c = service.update(ADMIN, "00190321",
+                new CompanyUpdateRequest("\u00a0KT\u00a0", null, null, List.of("\u00a0", " KT\u2007"), null, null));
+
+        assertThat(c.name()).isEqualTo("KT");
+        assertThat(c.newsQueries()).containsExactly("KT");
+        assertThatThrownBy(() -> service.update(ADMIN, "00190321", new CompanyUpdateRequest("\u00a0", null, null, null, null, null)))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("name");
+    }
+
+    @Test
+    void 목록_순서는_상한을_넘길_수_없고_상한에_닿으면_추가를_막는다() {
+        // 상한이 없으면 가장 큰 순서 + 1이 정수 넘침으로 음수가 되어 새 회사가 맨 앞에 온다(PR #907 리뷰)
+        assertThatThrownBy(() -> service.update(ADMIN, "00190321",
+                new CompanyUpdateRequest(null, null, null, null, null, Integer.MAX_VALUE)))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("displayOrder");
+
+        service.update(ADMIN, "00243988", new CompanyUpdateRequest(null, null, null, null, null, CompanyAdminService.DISPLAY_ORDER_MAX));
+        assertThatThrownBy(() -> service.create(ADMIN, samsung()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
+    }
+
+    @Test
+    void 바꾸지_않은_칸은_다른_요청이_저장한_값을_되돌리지_않는다() {
+        // 한 관리자가 끈 뒤 다른 관리자가 이름만 바꿔도 꺼진 상태가 남는다(@DynamicUpdate, PR #907 리뷰)
+        service.update(ADMIN, "00243988", new CompanyUpdateRequest(null, null, null, null, false, null));
+        service.update(2L, "00243988", new CompanyUpdateRequest("SK브로드밴드(주)", null, null, null, null, null));
+
+        assertThat(service.listAll()).filteredOn(c -> c.corpCode().equals("00243988"))
+                .singleElement().satisfies(c -> {
+                    assertThat(c.enabled()).isFalse();
+                    assertThat(c.name()).isEqualTo("SK브로드밴드(주)");
+                });
     }
 
     @Test

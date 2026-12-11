@@ -2,6 +2,7 @@ package com.telescope.research.datasync.service;
 
 import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.company.service.CompanyInfo;
+import com.telescope.research.company.service.CompanyText;
 import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.entity.DataSyncRun;
@@ -217,9 +218,13 @@ public class DataSyncService {
      * 날짜는 보낼 때 다시 계산하지만, ai는 같은 실행 번호의 두 번째 요청 내용을 쓰지 않으므로 처음 기간이 유지된다.
      * 비교 기준 판과 {@code force}는 실행에 고정한 값이라 다시 보내도 같다(#487).
      */
-    /** 회사 값을 적재 요청의 회사로 바꾼다(#902). */
+    /**
+     * 회사 값을 적재 요청의 회사로 바꾼다(#902). 공백만 있는 뉴스 검색어는 뺀다. job-shell은 그런 값을 빈 값으로 보고
+     * 요청 전체를 거절하므로, 정리 전에 저장된 값이 있어도 적재가 막히지 않게 한다(PR #907 리뷰).
+     */
     private static DataSyncRequest.Company toRequest(CompanyInfo c) {
-        return new DataSyncRequest.Company(c.corpCode(), c.shortName(), c.name(), c.stockCode(), c.newsQueries());
+        List<String> queries = c.newsQueries().stream().filter(q -> !CompanyText.isBlank(q)).map(CompanyText::clean).toList();
+        return new DataSyncRequest.Company(c.corpCode(), c.shortName(), c.name(), c.stockCode(), queries);
     }
 
     private void send(DataSyncRun run) {

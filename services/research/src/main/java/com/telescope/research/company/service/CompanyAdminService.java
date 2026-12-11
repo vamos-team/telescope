@@ -44,6 +44,8 @@ public class CompanyAdminService {
     static final int ITEM_MAX = 50;
     static final int SHORT_NAME_MAX = 20;
     static final int NAME_MAX = 100;
+    /** 목록 순서 상한. 넘으면 새 회사를 맨 뒤에 둘 때(가장 큰 순서 + 1) 정수가 넘칠 수 있어 막는다(PR #907 리뷰). */
+    static final int DISPLAY_ORDER_MAX = 9_999;
     private static final Pattern CORP_CODE = Pattern.compile("\\d{8}");
     private static final Pattern STOCK_CODE = Pattern.compile("\\d{6}");
     /** 짧은 이름은 공백·쉼표 없이(쉼표로 이어 쓰는 문구·설정과 섞이지 않게). */
@@ -82,8 +84,11 @@ public class CompanyAdminService {
         }
         requireNoCollision(shortName, aliases, others);
 
-        Company company = Company.create(corpCode, shortName, name, stockCode, aliases, newsQueries,
-                repository.maxDisplayOrder() + 1, adminId);
+        int last = repository.maxDisplayOrder();
+        if (last >= DISPLAY_ORDER_MAX) {
+            throw invalid("displayOrder: 목록 순서가 상한(" + DISPLAY_ORDER_MAX + ")에 닿았습니다. 순서를 먼저 정리해 주세요.");
+        }
+        Company company = Company.create(corpCode, shortName, name, stockCode, aliases, newsQueries, last + 1, adminId);
         try {
             repository.saveAndFlush(company);
         } catch (DataIntegrityViolationException e) {
@@ -100,7 +105,7 @@ public class CompanyAdminService {
      */
     @Transactional
     public CompanyAdminResponse update(Long adminId, String corpCode, CompanyUpdateRequest request) {
-        Company company = repository.findByCorpCode(corpCode == null ? "" : corpCode.strip())
+        Company company = repository.findByCorpCode(CompanyText.clean(corpCode))
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "회사를 찾을 수 없습니다: " + corpCode));
         if (request.name() != null) {
             company.rename(requireName(request.name()), adminId);
@@ -122,8 +127,8 @@ public class CompanyAdminService {
             company.changeEnabled(request.enabled(), adminId);
         }
         if (request.displayOrder() != null) {
-            if (request.displayOrder() < 1) {
-                throw invalid("displayOrder: 1 이상이어야 합니다.");
+            if (request.displayOrder() < 1 || request.displayOrder() > DISPLAY_ORDER_MAX) {
+                throw invalid("displayOrder: 1~" + DISPLAY_ORDER_MAX + "이어야 합니다.");
             }
             company.changeDisplayOrder(request.displayOrder(), adminId);
         }
@@ -152,7 +157,7 @@ public class CompanyAdminService {
     }
 
     private static String requireCorpCode(String value) {
-        String v = value == null ? "" : value.strip();
+        String v = CompanyText.clean(value);
         if (!CORP_CODE.matcher(v).matches()) {
             throw invalid("corpCode: DART 고유번호는 숫자 8자리입니다.");
         }
@@ -160,7 +165,7 @@ public class CompanyAdminService {
     }
 
     private static String requireShortName(String value) {
-        String v = value == null ? "" : value.strip();
+        String v = CompanyText.clean(value);
         if (!SHORT_NAME.matcher(v).matches()) {
             throw invalid("shortName: 공백·쉼표 없이 1~" + SHORT_NAME_MAX + "자입니다.");
         }
@@ -168,7 +173,7 @@ public class CompanyAdminService {
     }
 
     private static String requireName(String value) {
-        String v = value == null ? "" : value.strip();
+        String v = CompanyText.clean(value);
         if (v.isEmpty() || v.length() > NAME_MAX) {
             throw invalid("name: 1~" + NAME_MAX + "자입니다.");
         }
@@ -177,7 +182,7 @@ public class CompanyAdminService {
 
     /** 비어 있으면 비상장({@code null}), 있으면 숫자 6자리. */
     private static String optionalStockCode(String value) {
-        String v = value == null ? "" : value.strip();
+        String v = CompanyText.clean(value);
         if (v.isEmpty()) {
             return null;
         }
@@ -206,7 +211,7 @@ public class CompanyAdminService {
         }
         Set<String> out = new LinkedHashSet<>();
         for (String v : values) {
-            String s = v == null ? "" : v.strip();
+            String s = CompanyText.clean(v);
             if (s.isEmpty()) {
                 continue;
             }

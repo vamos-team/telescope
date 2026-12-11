@@ -123,6 +123,21 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 공백만_있는_뉴스_검색어는_적재_요청에서_뺀다() {
+        // 정리 전에 저장된 값이 있어도 job-shell이 요청 전체를 거절하지 않게 한다(PR #907 리뷰)
+        jdbc.update("update app.company set news_queries = '[\"\u00a0\", \" SK텔레콤 \"]'::jsonb where corp_code = '00159023'");
+        try {
+            service.start(null);
+
+            DataSyncRequest.Company skt = ai.started.get(0).companies().get(0);
+            assertThat(skt.corpCode()).isEqualTo("00159023");
+            assertThat(skt.newsQueries()).containsExactly("SK텔레콤");
+        } finally {
+            jdbc.update("update app.company set news_queries = '[\"SK텔레콤\"]'::jsonb where corp_code = '00159023'");
+        }
+    }
+
+    @Test
     void 시작하면_실행과_작업을_만들고_대상_회사와_기간을_ai에_보낸다() {
         DataSyncService.StartResult result = service.start(null);
 
