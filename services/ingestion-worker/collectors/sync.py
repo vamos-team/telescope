@@ -15,7 +15,9 @@ log = logging.getLogger(__name__)
 _NO_FILE = {"013", "014"}
 
 
-def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_DIR) -> dict:
+def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_DIR, company: dict | None = None) -> dict:
+    """한 회사를 수집한다. `company`(#902·#904, 적재 요청의 회사 정보: `name`·`stock_code`·`news_queries`)가 있으면 뉴스
+    검색어와 시세 종목코드를 그 값으로 정하고, 없으면(예전 backend) 수집 설정 `news_sources.json`을 쓴다."""
     stats = dart_xbrl.collect(corp_code, start, end, raw_dir)
     key = dart_xbrl._api_key()
     pending_path = raw_dir / "_pending" / f"{corp_code}.json"
@@ -35,15 +37,30 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_
         dart_document._write(pending_path, json.dumps(left, ensure_ascii=False).encode("utf-8"))
     elif pending_path.exists():
         pending_path.unlink()
-    stats["market"] = _collect_market(corp_code, end, raw_dir, key)
-    stats["news"] = _collect_news(corp_code, raw_dir)
+    stats["market"] = _collect_market(corp_code, end, raw_dir, key, company)
+    stats["news"] = _collect_news(corp_code, raw_dir, company)
     return stats
 
 
-def _collect_market(corp_code: str, end: str, raw_dir: Path, key: str) -> dict:
+def _symbols(corp_code: str, company: dict | None) -> list[str]:
+    """시세를 받을 종목코드. 요청의 회사 정보가 있으면 그 종목코드(비상장이면 없음), 없으면 수집 설정."""
+    if company is None:
+        return stock_price.symbols_for([corp_code])
+    return [company["stock_code"]] if company.get("stock_code") else []
+
+
+def _news_queries(corp_code: str, company: dict | None) -> list[str] | None:
+    """네이버 뉴스 검색어. 요청의 회사 정보가 있으면 그 검색어(비면 정식 이름), 없으면 None(수집 설정을 쓴다)."""
+    if company is None:
+        return None
+    queries = [q for q in (company.get("news_queries") or []) if q]
+    return queries or ([company["name"]] if company.get("name") else None)
+
+
+def _collect_market(corp_code: str, end: str, raw_dir: Path, key: str, company: dict | None = None) -> dict:
     out = {}
     for name, run in (("company", lambda: dart_company.fetch(corp_code, raw_dir, key)),
-                      ("price", lambda: stock_price.collect([*stock_price.symbols_for([corp_code]), *stock_price.INDICES],
+                      ("price", lambda: stock_price.collect([*_symbols(corp_code, company), *stock_price.INDICES],
                                                             end=end, raw_dir=raw_dir))):
         try:
             out[name] = run()
@@ -53,9 +70,10 @@ def _collect_market(corp_code: str, end: str, raw_dir: Path, key: str) -> dict:
     return out
 
 
-def _collect_news(corp_code: str, raw_dir: Path) -> dict:
+def _collect_news(corp_code: str, raw_dir: Path, company: dict | None = None) -> dict:
     out = {}
-    for name, run in (("naver", lambda: naver_news.collect_corp(corp_code, raw_dir)),
+    queries = _news_queries(corp_code, company)
+    for name, run in (("naver", lambda: naver_news.collect_corp(corp_code, raw_dir, queries=queries)),
                       ("links", lambda: news_pages.resolve_links(corp_code, raw_dir)),
                       ("pages", lambda: news_pages.fetch_pages(corp_code, raw_dir))):
         try:

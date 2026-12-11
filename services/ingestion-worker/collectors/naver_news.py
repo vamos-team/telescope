@@ -114,14 +114,15 @@ def _history(raw_dir: Path, corp_code: str, query: str) -> tuple[set[str], bool]
 
 
 def collect_corp(corp_code: str, raw_dir: Path = RAW_DIR, creds: tuple[str, str] | None = None, fetch=_fetch,
-                 now: datetime | None = None, sleep: float = SLEEP_SECONDS) -> dict:
+                 now: datetime | None = None, sleep: float = SLEEP_SECONDS, queries: list[str] | None = None) -> dict:
+    """한 회사의 네이버 뉴스를 검색어마다 받는다. `queries`(#904, 적재 요청의 회사 검색어)가 없으면 수집 설정의 검색어."""
     creds = creds or credentials()
     if not creds:
         log.warning("네이버 키가 없어 네이버 뉴스 수집을 건너뜀: corp=%s", corp_code)
         return {"skipped": "no_credentials"}
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     stats = {"pages": 0, "items": 0}
-    for qi, query in enumerate(parse.corp_queries(corp_code)):
+    for qi, query in enumerate(parse.corp_queries(corp_code) if queries is None else queries):
         known, caught_up = _history(raw_dir, corp_code, query)
         for start in range(1, LAST_START + 1, DISPLAY):
             url, raw, data = request(query, start, creds=creds, fetch=fetch)
