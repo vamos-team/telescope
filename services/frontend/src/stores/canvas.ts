@@ -7,7 +7,7 @@ import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { resetChartSpecs } from "../local/chartSpec";
-import { setCompanies } from "../companies";
+import { resetCompanies, setCompanies } from "../companies";
 import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
 import { tableColumnWithinQuarter } from "../local/server";
@@ -1051,10 +1051,12 @@ export const useCanvas = defineStore("canvas", {
     async logout(revoke = false) {
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
+      companiesAttempt++;  // 진행 중인 회사 목록 응답도 같다
       navAttempt++;  // 저장 중인 open · goHome이 로그아웃 뒤에 화면을 바꾸지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
+      resetCompanies();
       if (SYNC_MODE === "server") {
         const refresh = revoke ? refreshToken() : null;  // 위 flush 중에 재발급되면 토큰이 바뀌므로 지우기 직전에 읽는다(#858)
         if (refresh) void revokeRefreshToken(refresh);

@@ -16,7 +16,10 @@ export const companies = shallowRef<readonly Company[]>(BASE);
 export const companyNames = computed(() => companies.value.map((c) => c.shortName));
 /** 켜진 상장사. 애널리스트 Agent · 대시보드는 이 회사만 쓴다 */
 export const listedNames = computed(() => companies.value.filter((c) => c.listed).map((c) => c.shortName));
-export function setCompanies(list: readonly Company[]) { companies.value = list; }
+/** 빈 목록(회사가 모두 꺼짐)은 받지 않고 앞 목록을 지킨다. 비우면 실시간 뉴스의 기본 회사가 빈 글자, 동종사 비교가 0사가 된다 */
+export function setCompanies(list: readonly Company[]) { if (list.length) companies.value = list; }
+/** 처음 4곳으로 되돌린다. 로그아웃한 사람이 받은 목록을 다음 사람에게 넘기지 않게 */
+export function resetCompanies() { companies.value = BASE; }
 
 /** 표기 → 회사 키. 긴 표기부터 견준다(받은 목록이 처음 4곳보다 먼저) */
 const spellings = computed(() => {

@@ -39,6 +39,7 @@ describe("대상 회사 입력", () => {
   it("마지막 켜진 회사를 끌 때는 적재를 못 한다고 알리고, 다시 켤 때는 적재 시간 · CPU를 알린다", () => {
     const off = { ...skt, corpCode: "00190321", shortName: "KT", enabled: false };
     expect(toggleConfirm(skt, [skt, off])).toContain("적재를 시작할 수 없습니다");
+    expect(toggleConfirm(skt, [skt, off])).not.toContain("목록에서도 사라집니다");
     expect(toggleConfirm(skt, [skt, { ...off, enabled: true }])).not.toContain("적재를 시작할 수 없습니다");
     expect(toggleConfirm(off, [skt, off])).toContain("CPU");
   });

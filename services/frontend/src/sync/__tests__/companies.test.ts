@@ -53,3 +53,22 @@ it("늦게 온 앞 응답은 새 목록을 덮지 않는다", async () => {
   await first;
   expect(companyNames.value).toEqual(["LGU+"]);
 });
+
+it("빈 목록(모두 꺼짐)을 받으면 앞 목록을 지킨다", async () => {
+  setCompanies([base[1]]);
+  stub(200, { data: [] });
+  await useCanvas().loadCompanies();
+  expect(companyNames.value).toEqual(["KT"]);
+});
+
+it("로그아웃하면 처음 4곳으로 되돌리고, 진행 중이던 응답은 버린다", async () => {
+  setCompanies([base[1]]);
+  let resolve!: (r: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((ok) => { resolve = ok; })));
+  const cv = useCanvas(), pending = cv.loadCompanies();
+  await cv.logout();
+  expect(companyNames.value).toEqual(["SKT", "KT", "LGU+", "SKB"]);
+  resolve(Response.json({ data: [base[0]] }));
+  await pending;
+  expect(companyNames.value).toEqual(["SKT", "KT", "LGU+", "SKB"]);
+});

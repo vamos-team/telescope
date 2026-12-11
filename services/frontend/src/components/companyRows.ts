@@ -48,8 +48,10 @@ export function toPatch(c: AdminCompany, f: CompanyForm): CompanyPatch | null {
 export function toggleConfirm(c: AdminCompany, all: AdminCompany[]): string {
   if (!c.enabled) return `${c.shortName} 회사를 다시 켤까요?\n\n회사가 늘면 데이터 적재 시간이 늘고 CPU를 더 씁니다. 적재 시간이 실행 상한(4시간) 안에 끝나는지, CPU 여유가 있는지 먼저 확인하세요.`;
   const last = all.filter((x) => x.enabled).length === 1;
-  return `${c.shortName} 회사를 끌까요?\n\n다음 적재부터 빠지고 화면의 회사 목록에서도 사라집니다. 지난 자료와 결과는 남습니다.`
-    + (last ? "\n\n켜진 회사가 이곳뿐입니다. 끄면 데이터 적재를 시작할 수 없습니다." : "");
+  // 마지막 회사를 끄면 화면은 앞 목록을 지키므로(companies.ts setCompanies) 목록에서 사라진다고 하지 않는다
+  return `${c.shortName} 회사를 끌까요?\n\n` + (last
+    ? "다음 적재부터 빠집니다. 지난 자료와 결과는 남습니다.\n\n켜진 회사가 이곳뿐입니다. 끄면 데이터 적재를 시작할 수 없습니다."
+    : "다음 적재부터 빠지고 화면의 회사 목록에서도 사라집니다. 지난 자료와 결과는 남습니다.");
 }
 
 /** 실패 문구. 서버 형식 오류(`corpCode: …`)는 앞의 칸 이름을 뗀다 */
