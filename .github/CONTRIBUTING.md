@@ -23,7 +23,7 @@
 
 | 브랜치 | 용도 | 규칙 |
 | --- | --- | --- |
-| `main` | 배포용. 머지되면 GitHub Actions가 이미지를 올리고 Argo CD가 배포 | 직접 push 금지, PR로만 머지 |
+| `main` | 배포용. 머지되면 GitHub Actions가 이미지를 올리고 `kubectl apply -k`로 배포 | 직접 push 금지, PR로만 머지 |
 | `develop` | 통합용. 모든 작업 브랜치의 기준 | 직접 push 금지, PR로만 머지 |
 | `영역/#이슈번호-작업내용` | 개별 작업 | `develop`에서 분기, 끝나면 삭제 |
 | `hotfix/#이슈번호-작업내용` | 운영 긴급 수정 | `main`에서 분기 → `main`과 `develop` 양쪽에 머지 |
