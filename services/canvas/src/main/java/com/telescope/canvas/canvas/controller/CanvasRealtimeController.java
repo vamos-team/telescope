@@ -44,7 +44,7 @@ public class CanvasRealtimeController {
 
     /**
      * 내가 보고 있는 영역을 같은 캔버스 사람들에게 보낸다({@code /app/canvases/{id}/viewport}, #636). 따라가기(Follow)가
-     * 이 값으로 상대 화면을 맞춘다. 형식이 틀리면 버린다.
+     * 이 값으로 상대 화면을 맞춘다. 형식이 틀리면 버린다. 함께 실린 돋보기 상태(#966)는 모양이 맞을 때만 싣고, 틀리면 그 칸만 버린다.
      */
     @MessageMapping("/canvases/{canvasId}/viewport")
     public void viewport(@DestinationVariable Long canvasId, @Payload ViewportRect rect, Principal principal,
@@ -53,7 +53,8 @@ public class CanvasRealtimeController {
             return;
         }
         UserRef person = registry.personOf(sessionId, canvasId).orElseGet(() -> UserRef.unknown(user.id()));
-        notifier.viewport(canvasId, new ViewportMessage(person, rect.x(), rect.y(), rect.width(), rect.height()));
+        notifier.viewport(canvasId, new ViewportMessage(person, rect.x(), rect.y(), rect.width(), rect.height(),
+                rect.validLens()));
     }
 
     /** 처음 구독할 때 지금 접속자 목록을 한 번 돌려준다({@code /app/canvases/{id}/presence}). 다른 파드의 접속자도 합친다(#294). */

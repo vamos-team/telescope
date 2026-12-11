@@ -5,6 +5,7 @@ import com.telescope.canvas.canvas.dto.CanvasUserNotice;
 import com.telescope.canvas.canvas.dto.CursorMessage;
 import com.telescope.canvas.canvas.dto.PresenceMessage;
 import com.telescope.canvas.canvas.dto.UserRef;
+import com.telescope.canvas.canvas.dto.ViewportLens;
 import com.telescope.canvas.canvas.dto.ViewportMessage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -272,5 +273,30 @@ class CanvasRealtimeNotifierRelayTest {
         CanvasRelayMessage read = com.telescope.common.event.EventJson.read(old).payloadAs(CanvasRelayMessage.class);
         assertThat(read.cursor().x()).isEqualTo(1);
         assertThat(read.viewport()).isNull();
+    }
+
+    @Test
+    void 영역에_실린_돋보기_상태는_중계되고_돋보기_칸이_없는_예전_파드_메시지도_읽는다() {
+        // #966: 새 파드는 lens를 싣고, 예전 파드가 보낸 영역(lens 없음)은 돋보기 없음으로 읽는다
+        ViewportMessage withLens = new ViewportMessage(kim, 0, 0, 800, 600, new ViewportLens("6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c"));
+        notifier.viewport(CANVAS, withLens);
+        assertThat(relayed().viewport().lens().cardId()).isEqualTo("6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c");
+
+        String oldPod = """
+                {"eventId":"e3","eventType":"viewport","eventVersion":1,"occurredAt":"2026-12-09T00:00:00Z","traceId":null,
+                 "payload":{"origin":"old-pod","kind":"viewport","canvasId":%d,
+                            "viewport":{"user":{"id":3},"x":1,"y":2,"width":800,"height":600}}}
+                """.formatted(CANVAS);
+        CanvasRelayMessage read = com.telescope.common.event.EventJson.read(oldPod).payloadAs(CanvasRelayMessage.class);
+        assertThat(read.viewport().width()).isEqualTo(800);
+        assertThat(read.viewport().lens()).isNull();
+
+        String newPod = """
+                {"eventId":"e4","eventType":"viewport","eventVersion":1,"occurredAt":"2026-12-09T00:00:00Z","traceId":null,
+                 "payload":{"origin":"new-pod","kind":"viewport","canvasId":%d,
+                            "viewport":{"user":{"id":3},"x":1,"y":2,"width":800,"height":600,"lens":{"cardId":"6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c"}}}}
+                """.formatted(CANVAS);
+        assertThat(com.telescope.common.event.EventJson.read(newPod).payloadAs(CanvasRelayMessage.class).viewport().lens())
+                .isEqualTo(new ViewportLens("6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c"));
     }
 }
