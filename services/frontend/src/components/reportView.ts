@@ -92,6 +92,42 @@ export function quoteSource(f: QuoteFilled, name: string): string {
   return f.publishedDate ? `${title} · 발행 ${f.publishedDate}` : title;
 }
 
+// 문서 적재기 표식(docs/ai/document-loading.md, docReport.ts의 문서 보기 정리와 같은 종류).
+// 표 ID는 원문 표(ir:…#t2 · ir:…#vp4-5-1 · dart:…#t3)와 공시 표(20260318000532:D210000)다
+const MARKER_RE = /\[(?:(?:원문|공시)\s*)?표\s+[^\]\n]+\]|\[VLM\s*판독,\s*확인\s*필요\]|\[그림\s*설명\]|\[차트\s*안\s*글자\]|\[LLM\s*주석\]/g;
+// 인용 앞뒤 글은 원문을 글자 수로 자른 것이라 표식이 반만 남을 수 있다.
+// 앞쪽 조각: 닫는 괄호로 끝나는 표식 꼬리. 뒤쪽 조각: 닫히지 않은 표식 머리
+const MARKER_TAIL_RE = /^[^[\]\n]*(?:#[a-z]*\d[\d-]*|:D\d{6}|확인\s*필요|설명|글자|주석)\]/;
+const MARKER_HEADS = ["원문 표", "공시 표", "표 ", "VLM 판독, 확인 필요", "그림 설명", "차트 안 글자", "LLM 주석"];
+const OPEN_TAIL_RE = /\[([^[\]\n]*)$/;
+
+/** 닫히지 않은 `[…`가 표식의 머리(또는 그 앞부분)인지. 일반 글의 대괄호는 남긴다 */
+function isMarkerHead(inner: string): boolean {
+  const t = inner.replace(/\s+/g, " ");
+  return MARKER_HEADS.some((h) => t.startsWith(h) || h.startsWith(t));
+}
+
+/** 인용 근거 앞뒤 글에서 문서 적재기 표식을 지운다 */
+export function quoteContext(text: string): string {
+  let t = (text ?? "").replace(MARKER_RE, " ").replace(MARKER_TAIL_RE, " ");
+  const open = OPEN_TAIL_RE.exec(t);
+  if (open && isMarkerHead(open[1])) t = t.slice(0, open.index);
+  // 표식을 지운 자리에 공백이 겹치지 않게 한다. 앞뒤 끝의 공백 한 칸은 인용 구절과의 띄어쓰기라 남긴다
+  return t.replace(/[ \t]{2,}/g, " ");
+}
+
+/**
+ * 인용 근거를 화면에 그릴 세 조각(앞 글 · 강조 구절 · 뒤 글). 셋 다 표식을 지운다.
+ * LLM이 표식 자체를 인용 구절로 고른 보고서가 있어(#893), 구절도 지운다. 지우고 남는 글이 없으면 강조 없이 앞뒤 글만 잇는다
+ */
+export function quoteParts(f: Pick<QuoteFilled, "before" | "match" | "after">): { before: string; match: string; after: string } {
+  const match = quoteContext(f.match).trim();
+  const before = quoteContext(f.before);
+  const after = quoteContext(f.after);
+  if (match) return { before, match, after };
+  return { before: `${before.replace(/\s+$/, "")} ${after.replace(/^\s+/, "")}`.replace(/^ /, ""), match: "", after: "" };
+}
+
 const KIND_LABEL: Record<string, string> = { card: "카드", memo: "메모", table: "표", compare: "비교", chart: "시각화", doc: "문서", news: "뉴스",
   dash: "대시보드", summary: "AI 요약", analyst_view: "애널리스트" };
 export const kindLabel = (kind: string): string => KIND_LABEL[kind] ?? kind;
