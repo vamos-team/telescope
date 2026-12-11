@@ -410,6 +410,10 @@ backend                                   ai
     - 관리자 발표일을 그대로 문서 `published_date`로 쓴다(메타 `date_source: "admin_link"`).
     - 받은 내용이 `%PDF-`로 시작하지 않으면 거절하고 적재 결과에 실패로 남긴다.
     - 링크가 없는 분기는 지금 사이트 수집기(3사)를 쓴다.
+  - 결과 `collected[<고유번호>].ir.links`(#915·#945): `saved`·`exists`(개수), `redated`(발행일만 고친 분기), `failed: [{ fiscal_period, url, reason }]`. research는 적재가 끝나면 이 값으로 링크마다 마지막 결과(`OK`·`FAILED`·이유)를 남긴다. 판을 바꾸지 않는 결과(변경 없음 등)도 같다.
+    - `failed`에 같은 분기·같은 주소가 있으면 실패다.
+    - 결과에 `links`가 있고 실패 목록에 없으며, 요청 뒤에 주소를 바꾸지 않은 링크는 성공이다.
+    - `links`가 없으면(예전 수집기·수집 실패) 그대로 둔다.
   - job-shell → 수집기: 회사 정보가 있고 수집기가 `company` 키워드 인자를 받으면 회사마다 `collectors.sync.collect(corp_code, start, end, raw_dir, company={ corp_code, short_name, name, stock_code, news_queries })`로 부른다. 받지 않으면 지금처럼 고유번호만 넘긴다.
   - job-shell → 적재기: 적재기가 `companies` 키워드 인자를 받으면 `loaders.sync.load(..., companies=[…])`로 넘긴다(새 판에 회사 표를 남길 때 쓴다, #904). `previous`와 함께 넘길 수 있다.
   - ai가 인자를 받기 전까지 동작은 같다. 받는 쪽 구현은 #904.
