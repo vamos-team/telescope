@@ -127,10 +127,12 @@ app:
       # ai에 연속으로 이만큼 닿지 못한 작업(접수 번호 없음·조회 실패)을 실패로 끝낸다. ai가 진행 중이라고 답하는 작업은 끝내지 않는다
       stale-after: ${JOB_RECONCILE_STALE_AFTER:PT1H}
     # 작업 종류별 시작 요청 전송 방식(#214, docs/backend/job-queue.md 4장). http(기본) | kafka.
-    # kafka로 둘 수 있는 종류는 card-plan·analysis·prediction이고, Kafka 주소가 없으면 기동하지 않는다.
+    # kafka로 둘 수 있는 종류는 document-preparation·card-plan·analysis·prediction이고, Kafka 주소가 없으면 기동하지 않는다.
     # 상태 소비자·DLQ·멈춘 작업 감지까지 모두 구현됐다(#795~#816). kafka로 두려면 그 종류를 받는 job-shell 서버에
     # KAFKA_JOB_TYPES가 켜져 있어야 한다(없으면 요청이 소비되지 않아 멈춘 작업 감지로 FAILED 처리된다). card-plan 전환은 #819.
     transport:
+      # 자료 준비(#861). kafka로 두려면 ingestion-worker의 KAFKA_JOB_TYPES에 document-preparation이 있어야 한다
+      document-preparation: ${JOB_TRANSPORT_DOCUMENT_PREPARATION:http}
       card-plan: ${JOB_TRANSPORT_CARD_PLAN:http}
       analysis: ${JOB_TRANSPORT_ANALYSIS:http}
       prediction: ${JOB_TRANSPORT_PREDICTION:http}

@@ -171,6 +171,7 @@ AGENTS.md는 MVP에서 "콜백(작업 상태는 폴링으로 조회)"을 뺀다�
   - **job-shell**: 요청을 받으면 먼저 `RUNNING`을 발행한다. 다시 받은 요청은 취소된 작업(Q7)이 아니면 그대로 다시 실행한다(job-shell은 작업 상태를 들고 있지 않다).
   - **research**: 이미 끝난 작업에 온 상태는 무시한다(D5). 같은 결과가 두 번 와도 결과는 한 번만 저장된다. 다시 받은 `RUNNING`은 실행 번호가 같아 시도 횟수에 넣지 않는다(Q5).
 - **다시 실행해도 안전해야 한다.** 파이프라인이 바깥에 남기는 것은 결과뿐이어야 한다. 분석·질문 생성·카드 구성은 LLM 비용만 한 번 더 드는 것으로 보이지만, ai 담당과 확인한다(이슈 Remarks). 데이터 적재는 판 파일을 실행 번호로 새로 만들어 교체하므로 다시 실행해도 안전한지 확인한다.
+- 자료 준비(#861, 코드로 확인한 판단, ai 확인 전): ChromaDB·PostgreSQL에 쓰지 않고, 파일 저장소에 `prepared/{documentVersionId}.json`을 같은 키로 덮어쓴 뒤 결과를 돌려준다(`job_shell/jobs/prepared.py`). 다시 실행해도 쌓이는 것이 없고 LLM 요약 비용만 한 번 더 든다. 두 실행이 거의 동시에 끝나면 `prepared/` 파일과 research가 저장한 요약이 다른 실행의 것일 수 있지만, 수치는 같은 원문에서 뽑고 요약 문장만 달라 영향이 작다.
 
 ### Q7. 재시도와 DLQ [결정]
 
@@ -307,6 +308,7 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 1. research `app.job.transport.<종류>`(`http`·`kafka`, 기본 `http`). job-shell은 Kafka 주소가 있으면 소비자를 켜되 HTTP 시작 경로도 그대로 둔다.
 2. **카드 구성부터** 옮긴다. 짧고(수십 초), 다시 실행해도 안전하며, 사용자가 기다리는 작업이라 효과가 바로 보인다.
 3. 분석·질문 생성 → 자료 준비 → 데이터 적재 순서로 옮긴다. 분석 전에 Q10(큰 요청)을 정한다. 데이터 적재는 실행 기록(`DataSyncRun`)과 다시 보내기 규칙이 따로 있어 마지막에 하고, 그 전에 Q11(겹침·배포 감지)을 정한다.
+   - **#861에서 바뀜**: 자료 준비를 분석보다 먼저 옮긴다. 요청이 파일 위치와 메타데이터뿐(수백 바이트)이라 Q10을 기다릴 이유가 없고, 분석·질문 생성은 Q10 결정과 질문 생성 기능의 앞날 확인이 남아 있다.
 4. 모든 종류를 옮기면 job-shell의 HTTP 시작·상태 조회와 SQLite 작업 표, research의 ai 상태 폴링을 없앤다.
 
 **카드 구성 전환 (#819, 2026-12-10)**
@@ -320,6 +322,19 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 - **되돌리기**: 문제가 생기면 `research.yaml`의 `JOB_TRANSPORT_CARD_PLAN`을 `http`로 되돌려 먼저 배포한다(research가 다시 HTTP로 시작 요청을 보낸다). 에이전트의 `KAFKA_JOB_TYPES`는 남겨도 무해하다(소비할 요청이 없을 뿐).
 - **전환 검증(배포 환경, 운영자 몫)**: (1) 카드 구성 작업이 요청→RUNNING→SUCCEEDED로 끝나는가, (2) 처리 도중 에이전트 파드를 죽였다 살려도 끝나는가(리밸런스·재실행), (3) 독 메시지가 취소·건너뛰기 되는가, (4) 재배포에도 작업이 남는가(아웃박스), (5) 상태/요청 DLQ가 동작하는가. 브로커 1대·복제본 1개라 끝 상태 유실 위험이 있다(9장·11장). `RUNNING`에서 최종 상태가 유실되면 자동 복구가 보장되지 않으니 상태 DLQ를 조사한다(Q5).
 - **확대**: 카드 구성이 안정되면 분석·질문 생성으로 넓힌다(분석 전 Q10). 그때 각 종류를 받는 job-shell 서버의 `KAFKA_JOB_TYPES`에 그 종류를 더하고 research 전송 방식을 바꾼다.
+
+**자료 준비 전환 코드 (#861, 2026-12-11)**
+
+- research: 업로드 시작을 다른 작업과 같은 길(`queueStartRequest` → `send`)로 합쳤다. 전송 방식이 `kafka`면 업로드 트랜잭션에서 `telescope.job.document-preparation-requested` 아웃박스에 쓴다. 설정 `app.job.transport.document-preparation`(env `JOB_TRANSPORT_DOCUMENT_PREPARATION`, 기본 `http`). 결정 이유와 HTTP 동작 변화는 `job.md` D14.
+- job-shell: `KAFKA_REQUEST_TOPICS`·요청 모델에 자료 준비를 더했다. 기준 시점·허용 문서가 없는 요청은 HTTP 시작과 같이 `JobContext`를 비워 둔다. 원본 받기·결과 저장 감싸기(`with_staged_file`·`with_saved_result`)는 등록부에서 붙으므로 Kafka로 받아도 같다.
+- **아직 켜지 않았다.** 배포 전환은 카드 구성과 같이 매니페스트 env만 바꾼다(infra와 함께).
+  - **두 단계로 나눠 배포한다**(PR #863 CodeRabbit 리뷰 반영). 같은 배포에 올리면 안 되는 이유: CD는 최근 `/internal/v1/jobs` 호출이 있으면 ingestion-worker를 이번 배포에서 빼고 research만 바꾼다(아래). 그러면 research는 Kafka로 보내는데 소비자가 없어, 요청이 쌓였다가 다음 워커 배포가 늦으면 미응답 만료(기본 1시간)로 `FAILED`가 된다.
+    1. HTTP 전송은 그대로 두고 `ingestion-worker.yaml`에 `KAFKA_JOB_TYPES=document-preparation`만 올린다. 소비자를 켜도 HTTP 시작 경로는 그대로라 영향이 없다. 배포 뒤 ingestion-worker 파드가 새 설정으로 다시 떴는지(이미지·env)와 기동 로그에서 자료 준비 소비자가 켜졌는지 확인한다. CD가 "작업이 실행 중이라 ingestion-worker는 이번 배포에서 바꾸지 않는다" 경고로 워커를 뺐으면, 적재가 끝난 뒤 다음 배포(또는 재실행)에서 워커가 바뀐 것을 확인할 때까지 2단계로 가지 않는다.
+    2. 소비자 기동을 확인한 뒤 `research.yaml`에 `JOB_TRANSPORT_DOCUMENT_PREPARATION=kafka`를 올린다.
+  - 전환 시점에 HTTP로 시작해 아직 끝나지 않은 자료 준비는 끝날 때까지 HTTP로 상태를 묻고 다시 보낸다(`job.md` D14 "전환 중인 작업"). 그래서 업로드를 멈추거나 기존 작업이 끝나기를 기다리지 않아도 된다.
+  - 되돌릴 때는 research를 `http`로 먼저 되돌린다. 소비자(`KAFKA_JOB_TYPES`)는 남겨도 무해하다.
+  - CD는 ingestion-worker 최근 로그의 `/internal/v1/jobs/*` 호출로 워커 배포를 건너뛴다(`.github/workflows/cd.yml`). 전환 뒤에는 자료 준비가 이 감지에 잡히지 않아 준비 중에도 워커가 배포될 수 있다. 요청이 브로커에 남아 다시 실행되므로 Kafka로 옮기는 목적과 맞다(요약 LLM 비용만 다시 든다).
+- 남은 일(데이터 적재 Q11, Q6 ai 확인, 배포 전환)과 해결 방향은 #861 댓글에 정리했다.
 
 ## 5. 작업 나누기 (PR 단위)
 

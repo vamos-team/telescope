@@ -16,8 +16,9 @@ import java.util.Map;
  *
  * <p>기동할 때 설정을 확인한다. 잘못 두면 요청이 아무 데도 가지 않은 채 쌓이므로 기동을 멈춘다.
  * <ul>
- *   <li>Kafka로 옮길 수 있는 종류는 아직 카드 구성·분석·질문 생성뿐이다. 이 셋은 시작 요청을 저장해 두는 길({@link JobService#queueStartRequest})로
- *       시작하므로, 같은 자리에서 아웃박스에 쓰면 된다. 자료 준비·데이터 적재는 시작 방식이 달라 뒤 단계에서 옮긴다.</li>
+ *   <li>Kafka로 옮길 수 있는 종류는 자료 준비·카드 구성·분석·질문 생성이다. 모두 시작 요청을 저장해 두는 길({@link JobService#queueStartRequest})로
+ *       시작하므로, 같은 자리에서 아웃박스에 쓰면 된다. 자료 준비도 이 길로 합쳤다(#861). 데이터 적재는 시작 방식이 다르고
+ *       실행 잠금·배포 감지(job-queue.md Q11)를 먼저 정해야 해 뒤 단계에서 옮긴다.</li>
  *   <li>Kafka로 보내는 종류가 있는데 Kafka 주소({@code KAFKA_BOOTSTRAP_SERVERS})가 없으면 릴레이가 없어 요청이 나가지 않는다.</li>
  * </ul>
  */
@@ -26,6 +27,7 @@ import java.util.Map;
 public class JobTransports {
 
     private static final Map<JobType, String> REQUEST_TOPICS = new EnumMap<>(Map.of(
+            JobType.DOCUMENT_PREPARATION, Topics.of("job", "document-preparation-requested"),
             JobType.CARD_PLAN, Topics.of("job", "card-plan-requested"),
             JobType.ANALYSIS, Topics.of("job", "analysis-requested"),
             JobType.PREDICTION, Topics.of("job", "prediction-requested")));
