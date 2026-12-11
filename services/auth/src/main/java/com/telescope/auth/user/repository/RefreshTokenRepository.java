@@ -18,9 +18,6 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Query("select r.userId from RefreshToken r where r.tokenHash = :tokenHash")
     Optional<Long> findUserIdByTokenHash(@Param("tokenHash") String tokenHash);
 
-    /** 묶음이 폐기되지 않았는지. 쓴 토큰의 행도 남아 있으므로, 하나도 없으면 폐기된 것이다 */
-    boolean existsByFamilyId(UUID familyId);
-
     /** 한 로그인에서 이어진 토큰을 모두 지운다(로그아웃 · 재사용 감지) */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from RefreshToken r where r.familyId = :familyId")

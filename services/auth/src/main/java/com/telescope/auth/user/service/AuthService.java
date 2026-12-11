@@ -90,7 +90,7 @@ public class AuthService {
      *                           승인됨이 아니면 로그인과 같이 {@code A007} · {@code A008} · {@code A009}(이때도 토큰은 쓴 것으로 남는다)
      */
     public LoginResponse refresh(RefreshRequest request) {
-        return tokenIssuer.reissue(refreshTokenService.consume(request.refreshToken()));
+        return tokenIssuer.reissue(request.refreshToken());
     }
 
     /** 리프레시 토큰과 그 로그인에서 이어진 토큰을 폐기한다(#541, #920). 없거나 이미 폐기됐어도 성공으로 본다. 액세스 토큰은 만료까지 남으므로 화면이 버린다. */

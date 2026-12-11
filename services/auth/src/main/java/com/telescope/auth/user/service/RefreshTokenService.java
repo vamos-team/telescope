@@ -63,16 +63,9 @@ public class RefreshTokenService {
         return issue(userId, UUID.randomUUID());
     }
 
-    /**
-     * 쓴 토큰의 묶음을 이어 새 토큰을 준다(재발급). 회원 행을 잠근 트랜잭션에서 부른다({@link TokenIssuer}).
-     *
-     * @throws BusinessException 토큰을 쓴 뒤 그 묶음이 폐기됐으면(로그아웃 · 재사용 감지 · 강퇴) {@code A011}
-     */
+    /** 쓴 토큰의 묶음을 이어 새 토큰을 준다(재발급). {@link #consume}과 같은 트랜잭션에서 부른다({@link TokenIssuer#reissue}). */
     @Transactional
     public Issued issueNext(Consumed used) {
-        if (!repository.existsByFamilyId(used.familyId())) {
-            throw new BusinessException(ErrorCode.REFRESH_TOKEN_INVALID);
-        }
         return issue(used.userId(), used.familyId());
     }
 
@@ -91,7 +84,7 @@ public class RefreshTokenService {
      * 토큰을 쓴다. 이미 쓴 토큰도 유예 시간 안이면 받아 준다. 서버는 재발급했는데 화면이 응답을 못 받은 경우(연결 끊김 · 새로고침)다.
      * 유예 시간이 지난 뒤 다시 오면 탈취로 보고 그 로그인에서 이어진 토큰을 모두 폐기한다(다른 기기의 로그인은 그대로).
      *
-     * <p>{@code A011}을 던져도 폐기는 남아야 하므로 되돌리지 않는다.
+     * <p>{@code A011}을 던져도 폐기는 남아야 하므로 되돌리지 않는다. 잠근 회원 행은 트랜잭션이 끝날 때까지 쥐므로, 이어서 발급하는 동안 폐기가 끼어들지 않는다.
      *
      * @throws BusinessException 없거나 만료 · 폐기 · 재사용된 토큰이면 {@code A011}. 어느 경우인지 구분하지 않는다
      */

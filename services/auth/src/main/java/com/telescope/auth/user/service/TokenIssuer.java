@@ -38,12 +38,16 @@ public class TokenIssuer {
     }
 
     /**
-     * 쓴 리프레시 토큰을 이어 새 토큰을 발급한다(재발급).
+     * 리프레시 토큰을 쓰고 새 토큰을 발급한다(재발급).
      *
-     * @throws BusinessException {@link #issue}와 같고, 토큰을 쓴 뒤 그 로그인이 폐기됐어도 {@code A011}
+     * <p>쓴 기록과 새 토큰을 한 트랜잭션에 둔다. 발급이 실패하면(DB 오류 · 종료) 쓴 기록도 되돌려, 새 토큰 없이 쓴 토큰만 남지 않게 한다(#920).
+     * 거절({@link BusinessException})은 되돌리지 않는다. 재사용 감지의 폐기와 승인 안 된 회원이 쓴 기록은 남아야 한다.
+     *
+     * @throws BusinessException {@link #issue}와 같고, 토큰을 쓸 수 없으면({@link RefreshTokenService#consume}) {@code A011}
      */
-    @Transactional
-    public LoginResponse reissue(RefreshTokenService.Consumed used) {
+    @Transactional(noRollbackFor = BusinessException.class)
+    public LoginResponse reissue(String refreshToken) {
+        RefreshTokenService.Consumed used = refreshTokenService.consume(refreshToken);
         User user = lockApproved(used.userId());
         return response(user, refreshTokenService.issueNext(used));
     }
