@@ -1,7 +1,7 @@
 // #658 하단 중앙바 도구: 단축키 · 툴팁 한 줄 · 입력 중 · 한글 조합 중 · 누를 수 없을 때
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "../dockTools";
+import { arrangeShortcut, DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "../dockTools";
 import appSource from "../../App.vue?raw";
 
 const ev = (code: string, over: Partial<KeyboardEvent> = {}) =>
@@ -19,6 +19,15 @@ describe("단축키", () => {
     expect(dockShortcut(ev("KeyS", { keyCode: 229 }), false)).toBeNull();
     expect(dockShortcut(ev("KeyS", { repeat: true }), false)).toBeNull();
     for (const mod of ["metaKey", "ctrlKey", "altKey", "shiftKey"] as const) expect(dockShortcut(ev("KeyS", { [mod]: true }), false)).toBeNull();
+  });
+
+  it("L은 자동 배치(#854): 입력 중 · 한글 조합 중 · 꾹 누름 · 조합 키와 함께면 누르지 않고, 하단 바 도구와 겹치지 않는다", () => {
+    expect(arrangeShortcut(ev("KeyL"), false)).toBe(true);
+    expect(arrangeShortcut(ev("KeyL"), true)).toBe(false);
+    expect(arrangeShortcut(ev("KeyK"), false)).toBe(false);
+    for (const over of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }]) expect(arrangeShortcut(ev("KeyL", over), false)).toBe(false);
+    expect(dockShortcut(ev("KeyL"), false)).toBeNull();
+    expect(appSource).toContain('aria-keyshortcuts="L" data-tip="카드 자동 배치 (L)"');
   });
 
   it("단축키는 서로 겹치지 않고, 앱의 다른 글자 단축키와도 겹치지 않는다", () => {
