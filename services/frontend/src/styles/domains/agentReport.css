@@ -467,6 +467,12 @@
   background: var(--state-hover);
 }
 
+.rview .rpdf-menu button:disabled {
+  color: var(--text-caption);
+  cursor: default;
+  background: none;
+}
+
 .rview .rpdf-menu small {
   overflow: hidden;
   color: var(--text-caption);
