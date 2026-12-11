@@ -903,6 +903,9 @@ class CanvasEventServiceTest {
                 event("resize_stamp", "cardId", stamp, "size", 35),
                 event("resize_stamp", "cardId", stamp, "size", 217),
                 event("resize_stamp", "cardId", stamp, "size", 72.5),
+                event("resize_stamp", "cardId", stamp, "size", 4294967368L),  // 2^32 + 72: int로 줄이면 72
+                event("select_period", "cardId", table, "c", 4294967297L),
+                event("remove_row", "cardId", table, "r", 4294967296L),
                 event("resize_stamp", "cardId", stamp, "size", "100"),
                 event("resize_stamp", "cardId", stamp),
                 event("resize_stamp", "cardId", table, "size", 100))) {
