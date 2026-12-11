@@ -14,15 +14,14 @@ from datetime import date
 from typing import Any
 
 from errors import InvalidQuery
-from stores.companies import COMPANIES, company_name, corp_code_of
+from stores.companies import Companies, company_name
 from stores.duckdb import xbrl
 from stores.duckdb.tables import dataset as filing_dataset
 
 SKT, KT = "00159023", "00190321"
 _PPE, _INTG = "ifrs-full_PropertyPlantAndEquipment", "ifrs-full_IntangibleAssetsOtherThanGoodwill"
 _KT_CAPEX = "entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities"
-# 회사를 지정하지 않으면 적재 대상 4사 전부(companies.COMPANIES 순서)
-DEFAULT_COMPANIES = tuple(COMPANIES.values())
+# 회사를 지정하지 않으면 이 판의 대상 회사 전부(Companies.default_names, #904). 표가 없는 예전 판은 고정 목록 4사
 
 
 @dataclass(frozen=True)
@@ -133,10 +132,12 @@ class _Fact:
 def query_metrics(cur, companies: list[str] | None = None, metrics: list[str] | None = None,
                   period_from: str | None = None, period_to: str | None = None, as_of: date | None = None,
                   same: dict[str, str] | None = None) -> dict[str, Any]:
-    names = companies or list(DEFAULT_COMPANIES)
+    # 회사 목록은 이 판의 대상 회사 표(#904)로 읽는다. 표가 없는 예전 판은 고정 목록 4사와 같다
+    co = Companies.of(cur)
+    names = companies or co.default_names()
     corps = []
     for n in names:
-        code = corp_code_of(n)
+        code = co.code_of(n)
         if code is None:
             raise InvalidQuery(f"알 수 없는 회사입니다: {n}")
         if code not in corps:              # 같은 회사를 이름·고유번호로 두 번 줘도 한 번만
@@ -164,7 +165,8 @@ def query_metrics(cur, companies: list[str] | None = None, metrics: list[str] | 
     for m in wanted:
         for corp in corps:
             for basis in _bases(m, corp):
-                got = _values(m, corp, basis, candidates.get((m.id, corp, basis), ()), facts, members, roles)
+                got = _values(m, corp, basis, candidates.get((m.id, corp, basis), ()), facts, members, roles,
+                              co.display_name(corp))
                 got = [v for v in got if in_range(v["period"])]
                 values += got
                 have = {(v["period"], v.get("member")) for v in got}
@@ -174,7 +176,7 @@ def query_metrics(cur, companies: list[str] | None = None, metrics: list[str] | 
                         continue
                     reason = ("not_in_xbrl" if m.kind == "none"
                               else "not_loaded" if not _loaded(p, own.get(corp, set())) else "no_concept")
-                    missing.append({"metric": m.id, "company": company_name(corp), "basis": basis,
+                    missing.append({"metric": m.id, "company": co.display_name(corp), "basis": basis,
                                     "period": p, "reason": reason})
     latest = max(filings, key=lambda f: f["loaded_at"], default=None)
     return {"values": values, "missing": missing,
@@ -319,9 +321,9 @@ def pick_q4_pair(annual_found: list[tuple[_Fact, str]], ytd_found: list[tuple[_F
     return None
 
 
-def _values(m, corp, basis, concepts, facts, members, roles) -> list[dict[str, Any]]:
+def _values(m, corp, basis, concepts, facts, members, roles, name: str | None = None) -> list[dict[str, Any]]:
     scope = xbrl.SCOPE_MEMBER[basis]
-    name = company_name(corp)
+    name = name or company_name(corp)
     base = {"metric": m.id, "company": name, "basis": basis, "unit": "원"}
     if m.kind == "member":
         out = {}
