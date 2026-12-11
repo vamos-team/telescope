@@ -103,7 +103,7 @@ describe("비추기 · 고정", () => {
   it("비춘 화면은 보기 전용: 낭독기 숨김, 키보드 닿지 않음, 눌러도 아무 일 없음", () => {
     expect(lensSource).toMatch(/class="lens-stage"[^>]*aria-hidden="true" @click\.capture\.stop\.prevent/);
     expect(helperSource).toContain('for (const el of copy.querySelectorAll<HTMLElement>("a, button, input, textarea, select, [tabindex]")) el.tabIndex = -1;');
-    expect(helperSource).toContain('const DROP = ".vue-flow__handle, .addmemo";');
+    expect(helperSource).toContain('const DROP = ".vue-flow__handle, .addmemo, .expandev";');
   });
 });
 

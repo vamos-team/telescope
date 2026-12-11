@@ -3584,7 +3584,10 @@ svg.dchart.av-chart {
 }
 
 /* 비춘 카드: 캔버스 자리 · 그림자 · 손잡이 없이 안쪽 칸에 놓인 보기 전용 화면 */
+/* 배율을 0.05 단위로 내려 남는 폭은 좌우로 나눈다(#866) */
 .lens-stage > .lens-node {
+  width: fit-content;
+  margin-inline: auto;
   position: relative !important;
   transform: none !important;
   pointer-events: auto;

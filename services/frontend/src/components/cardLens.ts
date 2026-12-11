@@ -17,8 +17,8 @@ export function lensScale(cardW: number, innerW: number): number {
   return Math.min(LENS_MAX_ZOOM, Math.max(LENS_MIN_ZOOM, z));
 }
 
-// 비춘 화면에서 뺄 것: 선 잇는 점 · 메모 달기 버튼(캔버스에서만 쓰는 손잡이)
-const DROP = ".vue-flow__handle, .addmemo";
+// 비춘 화면에서 뺄 것: 선 잇는 점 · 메모 달기 · 근거 펼치기 버튼(캔버스에서만 쓰는 손잡이)
+const DROP = ".vue-flow__handle, .addmemo, .expandev";
 // 캔버스의 고르기 · 끌기 · 흐림 표시. 비춘 화면은 늘 또렷한 기본 모습으로 보인다
 const STATE = ["selected", "dragging", "dim", "act", "rel", "picked", "lensed"];
 
