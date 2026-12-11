@@ -512,6 +512,166 @@
   }
 }
 
+/* --- C03 Data Sync Admin (#860): .members 표 · 배지를 함께 쓴다 --- */
+.datasync .ds-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+.datasync table + .ds-head,
+.datasync .none + .ds-head,
+.datasync .nbanner + .ds-head,
+.datasync .ds-more + .ds-head {
+  margin-top: var(--space-8);
+}
+
+.datasync .ds-head h2 {
+  margin: 0 auto 0 0;
+  font-size: var(--text-md);
+  color: var(--text-strong);
+}
+
+.datasync .ds-head .per-btn {
+  height: var(--btn-h-md);
+  font-size: var(--text-sm);
+}
+
+.datasync .ds-head .primary {
+  min-width: 92px;
+  height: var(--btn-h-md);
+  padding: 0 var(--space-3);
+  border-radius: var(--btn-radius-md);
+  background: var(--btn-bg-primary);
+  color: var(--btn-fg-primary);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+}
+
+.datasync .ds-head .primary:hover:not(:disabled) {
+  background: var(--btn-bg-primary-hover);
+}
+
+.datasync .ds-head .primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.datasync .ds-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.datasync .ds-check:has(:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.datasync td {
+  vertical-align: top;
+}
+
+.datasync td small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.datasync .ds-result {
+  width: 100%;
+  min-width: 260px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.datasync .ds-active {
+  display: inline-block;
+  margin-left: var(--space-1-5);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--brand-primary-weak);
+  color: var(--brand-primary-text);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-bold);
+}
+
+.datasync details {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.datasync summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.datasync details ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.datasync .ds-more {
+  height: 30px;
+  margin-top: var(--space-1-5);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.datasync .ds-more:hover {
+  background: var(--state-hover);
+}
+
+.datasync .ds-insights {
+  table-layout: fixed;
+}
+
+.datasync .ds-fails {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2-5) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.datasync .ds-fails b {
+  margin-right: var(--space-1);
+  color: var(--status-danger);
+}
+
+.datasync .badge[data-tone="wait"] {
+  background: var(--brand-primary-weak);
+  color: var(--brand-primary-text);
+}
+
+.datasync .badge[data-tone="wait"]::before {
+  background: var(--brand-primary);
+}
+
+.datasync .badge[data-tone="ok"]::before {
+  background: var(--status-success);
+}
+
+.datasync .badge[data-tone="warn"]::before {
+  background: var(--status-warning);
+}
+
+.datasync .badge[data-tone="bad"]::before {
+  background: var(--status-danger);
+}
+
 /* --- C02 Tutorial Dialog --- */
 .share.tut {
   width: min(760px, calc(100vw - var(--space-8)));

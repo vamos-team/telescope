@@ -1,6 +1,7 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
 import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
+import type { HomePage } from "../router";
 import type { StampKind } from "./stamps";
 import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
@@ -469,7 +470,7 @@ export const useCanvas = defineStore("canvas", {
     restoring: SYNC_MODE === "server" && !!accessToken(),
     canvasId: "", canvasName: "",
     creating: false,  // 새 캔버스 창
-    homePage: "pages" as "pages" | "members",  // 홈 오른쪽에 보일 것: 페이지 목록 또는 회원 관리(관리자, #230)
+    homePage: "pages" as HomePage,  // 홈 오른쪽에 보일 것
     kickedOut: false,  // 삭제·권한 없음으로 홈에 밀려남: 주소 기록을 쌓지 않고 바꿔 뒤로가기가 그 캔버스로 되돌아가지 않게(#360)
     pendingMembers: null as number | null,  // 승인 대기 인원(관리자). 모르면 null
     authNotice: "",  // 로그인 화면에 띄울 안내(사용 중 강퇴 #517 · 로그인 만료 #546로 로그아웃됨). 다시 로그인을 시도하면 지움
