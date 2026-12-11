@@ -133,6 +133,13 @@ describe("components", () => {
     expect(viewSource).toMatch(/docOrder\(/);
   });
 
+  it("pdf_menu_items_keep_focus_on_press_so_safari_click_reaches_them", () => {
+    // Safari는 누른 버튼에 포커스를 주지 않고 지금 포커스를 지운다. 항목이 mousedown 기본 동작을 막아야 onMenuBlur가 메뉴를 먼저 닫지 않는다(#956)
+    const items = screenSource.match(/<button[^>]*role="menuitem"[^>]*>/g) ?? [];
+    expect(items).toHaveLength(2);
+    for (const item of items) expect(item).toMatch(/@mousedown\.prevent[^>]*@click="pick\((true|false)\)"/);
+  });
+
   it("quote paints only the matched phrase", () => {
     expect(blocksSource).toMatch(/<mark[^>]*>\{\{ quoteParts\(quote\(g\.block\)\)\.match \}\}<\/mark>/);
   });

@@ -124,9 +124,11 @@ async function exportPdf(all: boolean) {
           <div ref="pdfActs" class="rpdf-acts" @focusout="onMenuBlur">
             <button type="button" class="btn sm line" :disabled="!doneRuns.length || exporting" :aria-expanded="hasMenu ? menuOpen : undefined"
               :aria-haspopup="hasMenu ? 'menu' : undefined" @click="onPdfClick" @keydown.esc="menuOpen = false">{{ exporting ? "PDF 만드는 중" : "PDF 내려받기" }}</button>
+            <!-- 항목을 누를 때 포커스를 옮기지 않는다. Safari는 버튼에 포커스를 주지 않고 지금 포커스를 지우므로,
+                 focusout(relatedTarget null)으로 onMenuBlur가 메뉴를 먼저 닫아 클릭이 항목에 닿지 않는다(#956) -->
             <div v-if="menuOpen" class="rpdf-menu" role="menu" @keydown.esc="menuOpen = false">
-              <button type="button" role="menuitem" :disabled="!doc" @click="pick(false)">지금 묶음<small>{{ run ? tabLabel(run) : "" }}</small></button>
-              <button type="button" role="menuitem" @click="pick(true)">묶음 전체<small>{{ doneRuns.length }}개 묶음</small></button>
+              <button type="button" role="menuitem" :disabled="!doc" @mousedown.prevent @click="pick(false)">지금 묶음<small>{{ run ? tabLabel(run) : "" }}</small></button>
+              <button type="button" role="menuitem" @mousedown.prevent @click="pick(true)">묶음 전체<small>{{ doneRuns.length }}개 묶음</small></button>
             </div>
           </div>
         </div>
