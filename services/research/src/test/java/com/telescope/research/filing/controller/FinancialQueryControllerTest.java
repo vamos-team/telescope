@@ -7,6 +7,7 @@ import com.telescope.common.config.ClockConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.exception.GlobalExceptionHandler;
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.analysis.dto.AnalysisChartScope;
 import com.telescope.research.analysis.service.AnalysisService;
 import com.telescope.research.dashboard.controller.DashboardController;
@@ -50,7 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** 실제 서비스와 JWT 필터를 거쳐, 화면용 응답과 조회 판 선택을 확인한다. */
 @WebMvcTest(controllers = {FilingController.class, DashboardController.class})
-@Import({FilingService.class, DashboardService.class, SecurityConfig.class, JwtTokenProvider.class,
+@Import({FilingService.class, DashboardService.class, TestCompanies.Config.class, SecurityConfig.class, JwtTokenProvider.class,
         SecurityContextCurrentUserProvider.class, ClockConfig.class, GlobalExceptionHandler.class})
 class FinancialQueryControllerTest {
     @Autowired MockMvc mvc;

@@ -1,5 +1,6 @@
 package com.telescope.research.summary.service;
 
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.analysis.service.EvidenceScope;
 import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.service.JobResultHandler;
@@ -79,6 +80,8 @@ public class SummaryResultHandler implements JobResultHandler {
     private static final String NEWS_PREFIX = "news:";
 
     private final SummaryRunRepository runRepository;
+    /** 요약 차트에 쓸 수 있는 회사(켜진 상장사, 회사 표 #899). */
+    private final CompanyCatalog companies;
 
     /** 정리 작업을 맡는다. */
     @Override
@@ -150,7 +153,8 @@ public class SummaryResultHandler implements JobResultHandler {
         List<Integer> survivors = new ArrayList<>();
         dropped += filterClaims(summary, kept, survivors, jobId);
         boolean v2 = root.path("schemaVersion").asInt(1) >= 2;
-        int droppedCharts = SummaryCharts.check(summary, v2 ? null : survivors, run.getAsOfDate());
+        int droppedCharts = SummaryCharts.check(summary, v2 ? null : survivors, run.getAsOfDate(),
+                Set.copyOf(companies.listedShortNames()));
 
         int droppedInsights = 0;
         if (root.path("schemaVersion").asInt(1) >= INSIGHTS_SCHEMA_VERSION) {

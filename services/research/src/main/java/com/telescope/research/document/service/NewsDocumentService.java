@@ -2,7 +2,7 @@ package com.telescope.research.document.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
-import com.telescope.research.datasync.service.DataSyncProperties;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.NewsDocumentResponse;
@@ -17,7 +17,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -43,13 +42,12 @@ public class NewsDocumentService {
     static final int QUERY_MAX = 200;
     /** 적재가 만드는 기사 ID(sha256 앞 16자). 모양이 다르면 retrieval을 부르지 않고 없음으로 둔다. */
     private static final Pattern ARTICLE_ID = Pattern.compile("[0-9a-f]{16}");
-    /** 회사 필터 값(소문자) → retrieval 화면 회사 이름. 공용 문서 목록의 {@code company}와 같은 값이다. */
-    private static final Map<String, String> COMPANIES = Map.of("skt", "SKT", "skb", "SKB", "kt", "KT", "lgu+", "LGU+");
 
     private final DataSyncService dataSync;
     private final RetrievalClient retrieval;
     private final NewsLiveClient newsLive;
-    private final DataSyncProperties dataSyncProperties;
+    /** 회사 필터·고유번호 → 이름 대응(회사 표, #899). */
+    private final CompanyCatalog companyCatalog;
 
     /**
      * 뉴스 목록. 발행 최신순이고, 검색어의 낱말은 모두 제목·요약·본문 중 한 곳에 있어야 한다(retrieval 규칙).
@@ -65,11 +63,12 @@ public class NewsDocumentService {
         }
         List<String> companies = List.of();
         if (StringUtils.hasText(company)) {
-            String name = COMPANIES.get(company.strip().toLowerCase(Locale.ROOT));
-            if (name == null) {
+            // 회사 필터는 켜진 회사의 짧은 이름(대소문자 무시). 공용 문서 목록의 company와 같은 값이다
+            Optional<String> name = companyCatalog.enabledShortName(company);
+            if (name.isEmpty()) {
                 return List.of();
             }
-            companies = List.of(name);
+            companies = List.of(name.get());
         }
         Optional<RetrievalVersion> version = version();
         if (version.isEmpty()) {
@@ -127,7 +126,7 @@ public class NewsDocumentService {
      * 원문 페이지를 못 받았거나 이미지가 없으면 {@code null}이다.
      */
     private NewsDocumentResponse toDoc(NewsPinnedArticle a) {
-        Map<String, String> names = dataSyncProperties.companyNames();
+        Map<String, String> names = companyCatalog.namesByCorpCode();
         List<String> companies = a.corpCodes() == null ? List.of()
                 : a.corpCodes().stream().map(names::get).filter(StringUtils::hasText).distinct().toList();
         String company = companies.size() == 1 ? companies.get(0) : companies.isEmpty() ? "" : "3사";

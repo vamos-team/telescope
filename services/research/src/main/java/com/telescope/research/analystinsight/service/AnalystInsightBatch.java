@@ -36,7 +36,7 @@ public class AnalystInsightBatch {
         this.executor = executor;
     }
 
-    /** 새 판이 활성화되면 3사 × 연도를 만든다. 설정으로 끌 수 있다({@code app.analyst-insight.auto-generate}). */
+    /** 새 판이 활성화되면 켜진 상장사 × 연도를 만든다. 설정으로 끌 수 있다({@code app.analyst-insight.auto-generate}). */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onActivated(DataVersionActivated event) {
         if (!properties.autoGenerateEnabled()) {

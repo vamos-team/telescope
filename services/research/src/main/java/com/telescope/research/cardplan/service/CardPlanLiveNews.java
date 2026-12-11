@@ -1,6 +1,6 @@
 package com.telescope.research.cardplan.service;
 
-import com.telescope.research.datasync.service.DataSyncProperties;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.infra.python.NewsLiveClient;
 import com.telescope.research.infra.python.NewsLiveException;
 import com.telescope.research.infra.python.NewsPinned;
@@ -10,7 +10,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -35,14 +34,12 @@ public class CardPlanLiveNews {
     static final String SAVE_FAILED_WARNING = "네이버에서 찾은 기사 %d건을 저장하지 못해 뺐습니다.";
 
     private final NewsLiveClient newsLive;
-    /** 회사 짧은 이름(SKT·KT·LGU+·SKB) → DART 고유번호. */
-    private final Map<String, String> corpCodes;
+    /** 회사 짧은 이름 → DART 고유번호(회사 표, #899). 고를 때마다 읽는다. */
+    private final CompanyCatalog companies;
 
-    public CardPlanLiveNews(NewsLiveClient newsLive, DataSyncProperties dataSync) {
+    public CardPlanLiveNews(NewsLiveClient newsLive, CompanyCatalog companies) {
         this.newsLive = newsLive;
-        Map<String, String> codes = new HashMap<>();
-        dataSync.companyNames().forEach((code, name) -> codes.put(name, code));
-        this.corpCodes = Map.copyOf(codes);
+        this.companies = companies;
     }
 
     /**
@@ -93,7 +90,7 @@ public class CardPlanLiveNews {
 
     /** 카드 하나를 고르기로 저장한다. 회사·{@code item}이 없거나 저장하지 못하면 {@code null}. 같은 원본은 한 번만 보낸다. */
     private NewsPinned pin(ObjectNode card, Map<String, NewsPinned> pinnedByItem) {
-        String corp = corpCodes.get(text(card.get("company")));
+        String corp = companies.corpCodesByName().get(text(card.get("company")));
         if (corp == null || !(card.get("item") instanceof ObjectNode item) || item.isEmpty()) {
             return null;
         }

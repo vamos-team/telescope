@@ -2,6 +2,7 @@ package com.telescope.research.analystview.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.analysis.service.AsOfDate;
 import com.telescope.research.analystview.dto.AnalystViewListItem;
 import com.telescope.research.analystview.dto.AnalystViewResponse;
@@ -62,13 +63,14 @@ public class AnalystViewService {
     private final DataSyncService dataSyncService;
     private final JobService jobService;
     private final TransactionTemplate tx;
+    private final CompanyCatalog companies;
 
     /**
      * 고른 카드와 대상 회사로 애널리스트 Agent를 시작한다. 같은 캔버스·같은 카드 집합·같은 회사로 끝나지 않은 실행이 있으면
      * 새로 만들지 않고 그 실행을 돌려준다(analyst-view.md V5). ai가 거절해도 실행과 작업은 남고 작업이 {@code FAILED}가 된다.
      *
      * @param source 시작 요청을 보낸 곳({@code web}·{@code stela}). 표시용으로 남긴다
-     * @throws BusinessException 고른 카드가 없거나 50개를 넘거나 중복되거나 캔버스에 없거나, 회사가 3사 밖이거나, 기준 시점 이전
+     * @throws BusinessException 고른 카드가 없거나 50개를 넘거나 중복되거나 캔버스에 없거나, 회사가 켜진 상장사 밖이거나, 기준 시점 이전
      *                           IR·뉴스 카드가 없으면 {@code C001}(문구는 api-spec.md 7.10), 캔버스가 없으면 {@code C002},
      *                           볼 권한이 없으면 {@code K001}, 보기 권한이면 {@code K002}, 판이 없으면 {@code P005},
      *                           캔버스 분기 형식이 다르면 {@code C999}
@@ -87,8 +89,10 @@ public class AnalystViewService {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "같은 카드를 두 번 고를 수 없습니다.");
         }
         String company = request.company().strip();
-        if (!AnalystViewStartRequest.COMPANIES.contains(company)) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 SKT, KT, LGU+ 중 하나여야 합니다.");
+        // 예측모델은 종목코드가 있어야 해 켜진 상장사만 고를 수 있다(회사 표, #899)
+        List<String> listed = companies.listedShortNames();
+        if (!listed.contains(company)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 " + String.join(", ", listed) + " 중 하나여야 합니다.");
         }
         canvasClient.requireEdit(canvasId, userId);
         CanvasSnapshotResponse snapshot = canvasClient.snapshot(canvasId, userId);

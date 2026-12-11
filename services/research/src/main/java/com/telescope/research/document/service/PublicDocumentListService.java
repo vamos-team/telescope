@@ -3,7 +3,7 @@ package com.telescope.research.document.service;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.datasync.entity.DataVersion;
-import com.telescope.research.datasync.service.DataSyncProperties;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.DocumentListItem;
 import com.telescope.research.document.dto.DocumentResponse;
@@ -46,7 +46,8 @@ public class PublicDocumentListService {
     private static final String NEWS = "news";
 
     private final DataSyncService dataSyncService;
-    private final DataSyncProperties dataSyncProperties;
+    /** 검색어의 회사 별칭 대응(회사 표, #899). */
+    private final CompanyCatalog companyCatalog;
     private final DocumentVersionRepository versionRepository;
     private final DocumentSummaryRepository summaryRepository;
     private final NewsDocumentService newsService;
@@ -83,7 +84,7 @@ public class PublicDocumentListService {
 
     /** 공용 문서(공시·IR) 목록. 종류·회사·검색어로 거르고 맞은 낱말 수, 발행일 순으로 둔다. */
     private List<DocumentListItem> publicDocuments(Set<String> wanted, String company, String q) {
-        Query query = Query.parse(q, dataSyncProperties.aliasToName());
+        Query query = Query.parse(q, companyCatalog.aliasToName());
         Collection<DocumentVersion> current = currentDocuments();
         Map<Long, DocumentSummary> summaries = new HashMap<>();
         if (!current.isEmpty()) {

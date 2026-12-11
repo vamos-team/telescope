@@ -1,5 +1,6 @@
 package com.telescope.research.dashboard.service;
 
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.dashboard.dto.ChartRequest;
 import com.telescope.research.dashboard.dto.DashboardQuery;
 import com.telescope.research.datasync.entity.DataVersion;
@@ -26,19 +27,17 @@ import java.util.Set;
 @ConditionalOnProperty(prefix = "infra.retrieval-client", name = "mode", havingValue = "http")
 public class DashboardWarmer {
 
-    /** 화면 둘러보기가 처음 여는 회사. 동종사 순위(peer_opm)도 화면이 고른 회사를 실어 보내므로 회사마다 받는다. */
-    static final List<String> BROWSE_COMPANIES = List.of("SKT", "KT", "LGU+");
     /** 둘러보기 차트 프리셋(ChartRequest·화면 SPEC_KINDS와 같음). */
     static final List<String> BROWSE_KINDS = List.of("kpis", "perf_combo", "margin_lines", "growth_rev_op", "stab_ratios",
             "bs_le", "cf_act", "capex_combo", "peer_opm", "yoy_heat");
     /** 분기를 골라도 연간으로 받는 프리셋(화면 chartSpec.ts ANNUAL_ONLY와 같음). */
     static final Set<String> ANNUAL_ONLY = Set.of("kpis", "stab_ratios", "bs_le", "cf_act", "capex_combo", "peer_opm");
-    /** 둘러보기가 처음 열 때 보내는 차트 요청: 회사 × 연간·분기, 연결·억원(화면 기본값). 연간 전용은 연간 하나. */
-    static final List<ChartRequest> BROWSE_CHARTS = browseCharts();
 
     private final DataSyncService dataSync;
     private final DashboardService dashboard;
     private final FilingService filings;
+    /** 화면 둘러보기가 처음 여는 회사(켜진 상장사, 회사 표 #899). 동종사 순위(peer_opm)도 화면이 고른 회사를 실어 보내므로 회사마다 받는다. */
+    private final CompanyCatalog companies;
     /** 마지막으로 준비를 마친 판. 스케줄러가 한 번에 하나씩만 부른다. */
     private Long warmedVersionId;
 
@@ -70,20 +69,22 @@ public class DashboardWarmer {
     private void warmCharts(Long versionId) {
         long start = System.nanoTime();
         int failed = 0;
-        for (ChartRequest request : BROWSE_CHARTS) {
+        List<ChartRequest> charts = browseCharts(companies.listedShortNames());
+        for (ChartRequest request : charts) {
             try {
                 dashboard.chart(null, request);
             } catch (RuntimeException e) {
                 failed++;
             }
         }
-        log.info("둘러보기 차트 준비 완료: dataVersionId={}, {}건 중 실패 {}건, {}ms", versionId, BROWSE_CHARTS.size(), failed,
+        log.info("둘러보기 차트 준비 완료: dataVersionId={}, {}건 중 실패 {}건, {}ms", versionId, charts.size(), failed,
                 (System.nanoTime() - start) / 1_000_000);
     }
 
-    private static List<ChartRequest> browseCharts() {
+    /** 둘러보기가 처음 열 때 보내는 차트 요청: 회사 × 연간·분기, 연결·억원(화면 기본값). 연간 전용은 연간 하나. */
+    static List<ChartRequest> browseCharts(List<String> companies) {
         List<ChartRequest> out = new ArrayList<>();
-        for (String company : BROWSE_COMPANIES) {
+        for (String company : companies) {
             for (String kind : BROWSE_KINDS) {
                 out.add(new ChartRequest(kind, company, "y", "consolidated", "eok"));
                 if (!ANNUAL_ONLY.contains(kind)) {

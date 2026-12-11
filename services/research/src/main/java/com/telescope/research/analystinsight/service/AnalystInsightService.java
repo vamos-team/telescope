@@ -2,6 +2,7 @@ package com.telescope.research.analystinsight.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.analystinsight.dto.AnalystInsightResponse;
 import com.telescope.research.analystinsight.dto.AnalystInsightStarted;
 import com.telescope.research.analystinsight.dto.AnalystInsightStatus;
@@ -39,15 +40,13 @@ import java.util.stream.IntStream;
  *
  * <p>캔버스 애널리스트 Agent와 달리 고른 카드가 없다. 회사·연도마다 기준 시점(그해 12월 31일)과 그 판의 그 회사 공용 문서 중
  * 기준 시점 이전 발행 문서를 서버가 정해 실행한다. 새 판이 활성화되면 배치({@link AnalystInsightBatch})가, 필요하면 관리자가
- * 3사 × 연도를 만든다. 둘러보기는 저장된 결과만 읽는다. 결과는 {@link AnalystInsightResultHandler}가 다시 확인해 저장한다.
+ * 켜진 상장사 × 연도를 만든다. 둘러보기는 저장된 결과만 읽는다. 결과는 {@link AnalystInsightResultHandler}가 다시 확인해 저장한다.
  */
 @Slf4j
 @Service
 @EnableConfigurationProperties(AnalystInsightProperties.class)
 public class AnalystInsightService {
 
-    /** 대상 회사(통신 3사, 애널리스트 Agent와 같음). */
-    static final List<String> COMPANIES = List.of("SKT", "KT", "LGU+");
     /** 설정이 없을 때 만들 연도 수(올해 직전 연도부터 거꾸로). */
     static final int DEFAULT_YEARS = 5;
 
@@ -58,10 +57,12 @@ public class AnalystInsightService {
     private final TransactionTemplate tx;
     private final AnalystInsightProperties properties;
     private final Clock clock;
+    /** 대상 회사(켜진 상장사, 애널리스트 Agent와 같음, #899). */
+    private final CompanyCatalog companies;
 
     public AnalystInsightService(AnalystInsightRunRepository runRepository, DataSyncService dataSyncService,
                                  DocumentService documentService, JobService jobService, TransactionTemplate tx,
-                                 AnalystInsightProperties properties, Clock clock) {
+                                 AnalystInsightProperties properties, Clock clock, CompanyCatalog companies) {
         this.runRepository = runRepository;
         this.dataSyncService = dataSyncService;
         this.documentService = documentService;
@@ -69,6 +70,7 @@ public class AnalystInsightService {
         this.tx = tx;
         this.properties = properties;
         this.clock = clock;
+        this.companies = companies;
     }
 
     /** 만들 연도. 설정이 있으면 그 값, 없으면 올해 직전 {@value #DEFAULT_YEARS}개 연도(오래된 순). */
@@ -85,18 +87,19 @@ public class AnalystInsightService {
      * 있으면 건너뛴다.
      *
      * @return 새로 시작한 실행(건너뛴 것은 없다)
-     * @throws BusinessException 회사가 3사 밖이거나 연도가 설정 밖이면 {@code C001}, 활성 판이 없으면 {@code P005}
+     * @throws BusinessException 회사가 켜진 상장사 밖이거나 연도가 설정 밖이면 {@code C001}, 활성 판이 없으면 {@code P005}
      */
     public List<AnalystInsightStarted> generateByAdmin(Long adminId, String company, Integer year) {
-        List<String> companies = company == null || company.isBlank() ? COMPANIES : List.of(requireCompany(company));
+        List<String> targets = company == null || company.isBlank() ? companies.listedShortNames()
+                : List.of(requireCompany(company));
         List<Integer> years = year == null ? years() : List.of(requireYear(year));
         DataVersion version = dataSyncService.activeVersion()
                 .orElseThrow(() -> new BusinessException(ErrorCode.ANALYST_VIEW_NO_DATA_VERSION));
-        return generate(version, companies, years, AnalystInsightRun.SOURCE_ADMIN, adminId);
+        return generate(version, targets, years, AnalystInsightRun.SOURCE_ADMIN, adminId);
     }
 
     /**
-     * 새로 활성화된 판으로 3사 × 연도의 결과를 만든다(적재 뒤 배치). 그 판이 이미 활성 판이 아니면(그 사이 다른 판으로 바뀜)
+     * 새로 활성화된 판으로 켜진 상장사 × 연도의 결과를 만든다(적재 뒤 배치). 그 판이 이미 활성 판이 아니면(그 사이 다른 판으로 바뀜)
      * 만들지 않는다.
      */
     public List<AnalystInsightStarted> generateForActivated(Long dataVersionId) {
@@ -106,13 +109,13 @@ public class AnalystInsightService {
                     dataVersionId, active.map(DataVersion::getId).orElse(null));
             return List.of();
         }
-        return generate(active.get(), COMPANIES, years(), AnalystInsightRun.SOURCE_BATCH, null);
+        return generate(active.get(), companies.listedShortNames(), years(), AnalystInsightRun.SOURCE_BATCH, null);
     }
 
     /**
      * 회사·연도의 결과를 돌려준다. 로그인한 사용자 모두가 본다(공용 자료만 쓴 결과다). 지금 활성 판으로 만든 실행만 본다.
      *
-     * @throws BusinessException 회사가 3사 밖이거나 연도가 설정 밖이면 {@code C001}
+     * @throws BusinessException 회사가 켜진 상장사 밖이거나 연도가 설정 밖이면 {@code C001}
      */
     public AnalystInsightResponse get(String company, Integer year) {
         String c = requireCompany(company);
@@ -194,8 +197,9 @@ public class AnalystInsightService {
 
     private String requireCompany(String company) {
         String c = company == null ? "" : company.strip();
-        if (!COMPANIES.contains(c)) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 SKT, KT, LGU+ 중 하나여야 합니다.");
+        List<String> listed = companies.listedShortNames();
+        if (!listed.contains(c)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 " + String.join(", ", listed) + " 중 하나여야 합니다.");
         }
         return c;
     }

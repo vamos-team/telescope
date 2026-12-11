@@ -4,6 +4,7 @@ import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.service.JpaCompanyCatalog;
 import com.telescope.research.analystview.dto.AnalystViewResponse;
 import com.telescope.research.analystview.dto.AnalystViewStartRequest;
 import com.telescope.research.analystview.dto.AnalystViewStartResponse;
@@ -72,7 +73,7 @@ import static org.mockito.Mockito.when;
  */
 @DataJpaTest(properties = "app.job.result-save-max-attempts=2")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, AnalystViewService.class, AnalystViewResultHandler.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, AnalystViewService.class, AnalystViewResultHandler.class,
         JobService.class, JobTransports.class, AnalystViewServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AnalystViewServiceTest {
