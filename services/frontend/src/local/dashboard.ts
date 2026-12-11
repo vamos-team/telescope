@@ -273,9 +273,10 @@ export function parseV2PanelId(id: string): { kind: V2Kind; params: BrowseParams
 }
 
 const PEER_COLORS: Record<string, string> = { SKT: "--s1", KT: "--s2", "LGU+": LGU_CHART_COLOR };
-/** 동종사 비교의 회사 색. 정해 둔 3사 말고는 대상 회사 순서대로 남은 차트 색을 돌려 쓴다 */
-const peerColor = (co: string): string => PEER_COLORS[co]
-  ?? ["--s3", "--s4"][Math.max(0, listedNames.value.filter((c) => !(c in PEER_COLORS)).indexOf(co)) % 2];
+/** 동종사 비교의 회사 색. 정해 둔 3사 말고는 차트에 나오는 회사(among) 순서대로 남은 차트 색을 돌려 쓴다.
+ * 서버 스펙에는 대상 회사 목록에 없는 회사(꺼진 회사)도 있으므로 스펙의 회사 순서를 넘긴다 */
+const peerColor = (co: string, among: readonly string[] = listedNames.value): string => PEER_COLORS[co]
+  ?? ["--s3", "--s4"][Math.max(0, among.filter((c) => !(c in PEER_COLORS)).indexOf(co)) % 2];
 /** 동종사 비교 제목의 회사 묶음: 상장 대상 회사 수 */
 const peersText = () => `${listedNames.value.length}사`;
 
@@ -291,7 +292,7 @@ export function specToChart(spec: ChartSpec): Chart {
   const vals = (s: ChartSpec["series"][number]) => s.points.map((x) => x.value ?? NaN);
   const isPct = (s: ChartSpec["series"][number]) => s.format === "percent";
   const color = (s: ChartSpec["series"][number], i: number) =>
-    spec.companies.length > 1 && s.company ? peerColor(s.company) : COLORS[i % COLORS.length];
+    spec.companies.length > 1 && s.company ? peerColor(s.company, spec.companies) : COLORS[i % COLORS.length];
   // 활동별 현금흐름의 영업·투자·재무는 근거 개념에서 뺀다(FCF만 fcf). 로컬 패널과 같은 규칙
   const tag = (s: ChartSpec["series"][number]) => spec.kind === "cf_act" && s.name !== "FCF" ? null : undefined;
   const series = spec.series.map((s, i): Series => ({ name: s.name, v: vals(s), c: color(s, i), bold: s.highlight || undefined, tag: tag(s) }));

@@ -5,6 +5,7 @@ const http = vi.hoisted(() => ({ fetchChartSpec: vi.fn() }));
 vi.mock("../sync/config", async (orig) => ({ ...(await orig<typeof import("../sync/config")>()), FILING_SYNC_MODE: "server" }));
 vi.mock("../sync/http", async (orig) => ({ ...(await orig<typeof import("../sync/http")>()), ...http }));
 
+import { companies, resetCompanies, setCompanies } from "../companies";
 import { resetChartSpecs, specRequest } from "../local/chartSpec";
 import { dashCite, dashCiteCell, dashEvidence, dashPanelColumns, ensurePanelSpec, loadPanelSpecs, panelEvidenceSources, panelOf, retryPanelSpec, specToChart, tableOf, v2PanelId } from "../local/dashboard";
 import { quarterIndex } from "../local/period";
@@ -43,6 +44,17 @@ it("combo: FCF 선은 왼쪽(금액) 축, null은 빈 칸(NaN), 기준선 축을
   expect(t.cols).toEqual(["2024", "2025"]);
   expect(t.rows.map((r) => [r.n, r.unit])).toEqual([["영업활동", "십억원"], ["투자활동", "십억원"], ["재무활동", "십억원"], ["FCF", "십억원"]]);
   expect(t.rows[2].v).toEqual([-1500, null]);
+});
+
+it("동종사 비교: 대상 회사 목록에 없는 회사(꺼진 회사)도 추가한 회사와 색이 다르다", () => {
+  setCompanies([...companies.value, { shortName: "삼성전자", name: "삼성전자", stockCode: "005930", listed: true }]);
+  const names = ["SKT", "삼성전자", "하이닉스"];
+  const c = specToChart(spec({
+    kind: "peer_opm", chartType: "hbars", companies: names, labels: ["2025"],
+    series: names.map((n) => ({ name: n, company: n, format: "percent" as const, mark: "bar" as const, axis: "left" as const, highlight: false, points: [pt(1)] })),
+  }));
+  resetCompanies();
+  expect(c.type === "hbars" && new Set(c.items.map((x) => x.c)).size).toBe(3);
 });
 
 it("hbars: 계열 순서가 순위, highlight 회사는 굵게, 열은 스펙 기간 하나", () => {
