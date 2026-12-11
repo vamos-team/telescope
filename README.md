@@ -104,8 +104,7 @@ stella
 | `/report` | 현재 페이지의 문장·표·차트와 근거를 HTML 보고서로 저장합니다. |
 
 <p align="center">
-  <a href="https://github.com/vamos-team/telescope-cli#2-서비스-사용-과정-화면별"><img src="docs/brand/assets/readme/cli-board.webp" alt="stella CLI에서 연 로컬 캔버스의 공시 표, 비교 계산 카드와 메모" width="720"></a>
-</p>
+  <img width="1280" height="720" alt="1-질문하면-카드가-웹에" src="https://github.com/user-attachments/assets/53e717a7-f17d-4375-a209-5f74421e3b75" /></p>
 
 공유 페이지에는 사용자 JWT와 같은 페이지 권한을 적용하고, CLI가 만든 변경은 `X-Client-Source: stela` 또는 `User-Agent: stela/<버전>`으로 기록합니다. 로컬 자료 원문은 Telescope 서버에 업로드하지 않습니다. CLI는 Claude Code를 호출하므로 실제 사내 자료는 조직의 외부 AI 이용 기준에 맞춰 사용합니다. [CLI 설치·전체 명령](https://github.com/vamos-team/telescope-cli#3-설치와-시작) · [CLI 연동 규약](docs/backend/canvas.md)
 
