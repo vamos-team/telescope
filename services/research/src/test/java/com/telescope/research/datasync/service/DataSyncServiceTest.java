@@ -927,8 +927,7 @@ class DataSyncServiceTest {
         }
     }
 
-    /** 적재 시작 응답과 상태 응답을 정할 수 있는 ai 서비스 대역. 동시 호출에 안전하다. */
-    /** 시간을 앞으로 돌릴 수 있는 시계. 각 테스트 앞에서 {@link #TODAY} 0시로 되돌린다. */
+    /** 시간을 앞으로 돌릴 수 있는 시계. 각 테스트 앞뒤({@code clean})에서 {@link #TODAY} 0시로 되돌린다. */
     static class MutableClock extends Clock {
 
         private volatile Instant now;
@@ -961,6 +960,7 @@ class DataSyncServiceTest {
         }
     }
 
+    /** 적재 시작 응답과 상태 응답을 정할 수 있는 ai 서비스 대역. 동시 호출에 안전하다. */
     static class FakeAi implements PythonAiClient {
 
         final List<DataSyncRequest> started = new CopyOnWriteArrayList<>();
