@@ -404,7 +404,12 @@ backend                                   ai
 | 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force, companies }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, loaded, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
 
 - **대상 회사 목록(#902)**. 대상 회사는 research 회사 표의 켜진 회사다(`company-master.md`).
-  - 요청 `companies`: `[{ corpCode, shortName, name, stockCode, newsQueries }]`. `corpCodes`와 같은 회사를 같은 순서로 담는다. `stockCode`는 비상장이면 `null`(시세·애널리스트 리포트 수집 없음), `newsQueries`는 비면 수집기가 `name`을 쓴다. 없어도 된다(이전 backend). `corpCodes`는 예전 job-shell·수집기와 맞도록 그대로 둔다.
+  - 요청 `companies`: `[{ corpCode, shortName, name, stockCode, newsQueries, irLinks }]`. `corpCodes`와 같은 회사를 같은 순서로 담는다. `stockCode`는 비상장이면 `null`(시세·애널리스트 리포트 수집 없음), `newsQueries`는 비면 수집기가 `name`을 쓴다. 없어도 된다(이전 backend). `corpCodes`는 예전 job-shell·수집기와 맞도록 그대로 둔다.
+  - `irLinks`(#914): 관리자가 넣은 분기 IR 링크 `[{ fiscalPeriod: YYYYQn, url: http(s) 2,048자 이하, publishedDate: yyyy-MM-dd }]`. 분기 순서이고, 회사·분기마다 하나다(어긋나면 job-shell `422`). 링크가 없으면 `[]`. 수집기에는 `company["ir_links"]`(snake_case, 날짜는 `YYYY-MM-DD` 글자)로 간다. 링크 수집기(#915)의 규칙(중범님과 합의, #915 댓글)은 아래와 같다.
+    - 주소가 바뀌면 다시 받아 덮어쓴다.
+    - 관리자 발표일을 그대로 문서 `published_date`로 쓴다(메타 `date_source: "admin_link"`).
+    - 받은 내용이 `%PDF-`로 시작하지 않으면 거절하고 적재 결과에 실패로 남긴다.
+    - 링크가 없는 분기는 지금 사이트 수집기(3사)를 쓴다.
   - job-shell → 수집기: 회사 정보가 있고 수집기가 `company` 키워드 인자를 받으면 회사마다 `collectors.sync.collect(corp_code, start, end, raw_dir, company={ corp_code, short_name, name, stock_code, news_queries })`로 부른다. 받지 않으면 지금처럼 고유번호만 넘긴다.
   - job-shell → 적재기: 적재기가 `companies` 키워드 인자를 받으면 `loaders.sync.load(..., companies=[…])`로 넘긴다(새 판에 회사 표를 남길 때 쓴다, #904). `previous`와 함께 넘길 수 있다.
   - ai가 인자를 받기 전까지 동작은 같다. 받는 쪽 구현은 #904.

@@ -563,6 +563,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/companies` | 켜진 대상 회사 목록(#899) | 6.0 |
 | `GET /api/v1/companies?all=true`, `POST /api/v1/companies`, `PATCH /api/v1/companies/{corpCode}` | 대상 회사 관리(관리자, #902) | 6.0 |
 | `GET /api/v1/companies/industries` | 고를 수 있는 업종 목록(#917) | 6.0 |
+| `GET`·`POST /api/v1/companies/{corpCode}/ir-links`, `PATCH`·`DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | 회사 분기 IR 링크 관리(관리자, #914) | 6.0 |
 | `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
 | `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
 | `GET /api/v1/documents/search` | 공용 문서(IR·공시 원문) 내용 검색(#539) | 6.1 |
@@ -644,6 +645,18 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 - 고유번호·짧은 이름(대소문자 무시)이 이미 있거나, 별칭·짧은 이름이 다른 회사(꺼진 회사 포함)의 짧은 이름·별칭과 겹치면 `409 C004`. 겹치면 검색어가 두 회사로 갈리기 때문이다.
 - 고유번호·짧은 이름은 바꿀 수 없고, 지우기는 없다(끄기만). 없는 회사를 고치면 `404 C002`.
 - `notice`: "회사를 추가하면 데이터 적재 시간이 늘고 CPU를 더 씁니다. 적재 시간이 실행 상한(4시간) 안에 끝나는지, CPU 여유가 있는지 확인한 뒤 추가하세요. 다음 예약 적재(03:00)부터 들어갑니다."(`company-master.md` 2장)
+
+**회사 분기 IR 링크** (#914). 모두 `ADMIN`만(아니면 `403 A004`). 관리자가 회사·분기마다 IR PDF 링크와 발표일을 넣으면 다음 적재 요청의 `companies[].irLinks`로 가서 링크 수집기(#915)가 받는다(`ai-contract.md` 2.13). 입력 화면은 #916.
+
+| API | 요청 | 응답 |
+|---|---|---|
+| `GET /api/v1/companies/{corpCode}/ir-links` | — | 분기 순서 목록. 한 개: `{ fiscalPeriod, url, publishedDate, updatedAt, updatedBy }` |
+| `POST /api/v1/companies/{corpCode}/ir-links` | `{ fiscalPeriod, url, publishedDate }` 모두 필수 | `201` 한 개 |
+| `PATCH /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | `{ url?, publishedDate? }`. 비운 칸은 바꾸지 않는다. 분기는 못 바꾼다 | `200` 한 개 |
+| `DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | — | `200`. 이미 받은 자료와 판의 문서는 남는다 |
+
+- 규칙: `fiscalPeriod`는 `YYYYQn`(소문자 `q`도 받아 대문자로 저장), `url`은 호스트가 있는 `http`·`https` 주소 2,048자 이하, `publishedDate`는 `yyyy-MM-dd`(기준 시점 필터에 쓰여 필수). 틀리면 `400 C001`. PDF인지는 수집기가 받은 내용으로 확인한다.
+- 같은 회사·분기의 링크가 이미 있으면 `409 C004`. 없는 회사·링크는 `404 C002`.
 
 ### 6.1 공시·재무 조회 [현재] (#266)
 

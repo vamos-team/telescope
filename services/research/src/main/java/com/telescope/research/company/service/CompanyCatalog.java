@@ -29,6 +29,14 @@ public interface CompanyCatalog {
         return () -> copy;
     }
 
+    /**
+     * 회사별 IR 링크(#914): DART 고유번호 → 분기 순서의 링크. 적재 요청의 {@code irLinks}가 된다. 기본은 없음(링크 표를 읽지
+     * 않는 테스트용 목록).
+     */
+    default Map<String, List<IrLinkInfo>> irLinksByCorpCode() {
+        return Map.of();
+    }
+
     /** 켜진 회사를 목록 순서대로. */
     default List<CompanyInfo> enabled() {
         return all().stream().filter(CompanyInfo::enabled).toList();
