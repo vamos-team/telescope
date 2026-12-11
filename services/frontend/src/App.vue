@@ -50,7 +50,7 @@ import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import SelectionChips from "./components/SelectionChips.vue";
 import CardLens from "./components/CardLens.vue";
-import { lensNodeSelector, lensSide, type LensBox } from "./components/cardLens";
+import { lensFree, lensNodeSelector, lensSide, type LensBox } from "./components/cardLens";
 import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, toneStyle, undoShortcut, STAMP_NAMES, type Card, type StampKind, type TableCard } from "./stores/canvas";
@@ -1023,12 +1023,20 @@ function pressDock(t: DockTool) {
 function toggleLens() {
   lensOn.value = !lensOn.value; lensPinned.value = false;
   lensId.value = lensOn.value ? (active.value ?? (cv.selected.length === 1 ? cv.selected[0] : null)) : null;
+  lensFreeAt.value = null;  // 다시 켜면 기본 자리부터
   if (lensOn.value) lensAt.value = "left";
 }
 // 창 자리: 기본은 캔버스 왼쪽 아래. 세로 툴바(#738)가 있으면 그 오른쪽, 하단 바 · stella 층(입력창 · 말풍선 · 고른 카드)과 가로로 겹치면 그 위,
 // 오른쪽이면 배율 표시 자리 위. 비추는 카드를 가리면 반대쪽으로 옮긴다(lensSide)
 const lensAt = ref<"left" | "right">("left");
-const lensPos = reactive({ x: 16, b: 16, max: 0 });
+const lensPos = reactive({ x: 16, y: 16, b: 16, max: 0 });
+// 창 머리를 끌어 옮긴 자리(캔버스 영역 기준, #866). 있으면 위 자동 자리 대신 여기에 두고, 카드를 바꾸거나 화면을 움직여도 지킨다
+const lensFreeAt = ref<{ x: number; y: number } | null>(null);
+function moveLens(x: number, y: number) {
+  const w = flowWrap.value?.getBoundingClientRect(); if (!w) return;
+  lensFreeAt.value = { x: x - w.left, y: y - w.top };
+  placeLensNow();  // 자리를 바로 맞춰 첫 움직임에서 옛 좌표로 깜빡이지 않게
+}
 let lensRaf = 0;
 function placeLens() { if (!lensRaf) lensRaf = requestAnimationFrame(placeLensNow); }
 function placeLensNow() {
@@ -1037,6 +1045,13 @@ function placeLensNow() {
   if (!wrap || !el) return;
   const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-4")) || 16;
   const w = wrap.getBoundingClientRect(), lw = el.offsetWidth, lh = el.offsetHeight;
+  if (lensFreeAt.value) {
+    const body = el.querySelector<HTMLElement>(".lens-body");
+    const full = lh + (body ? body.scrollHeight - body.clientHeight : 0);  // 줄어든 창도 본래 높이로 잰다
+    const at = lensFree(lensFreeAt.value, { w: lw, h: full }, { w: w.width, h: w.height }, gap);
+    Object.assign(lensPos, at);  // 바란 자리(lensFreeAt)는 그대로 두어, 사이드바를 닫으면 두었던 곳으로 돌아온다
+    return;
+  }
   const bar = dockSide.value ? wrap.querySelector(".dock-slot.side .dockbar")?.getBoundingClientRect() : null;
   // 아래에서 피할 것: 하단 바 줄 · stella 층의 줄들(화면 고정 층이라 같은 화면 좌표)
   const below = [...document.querySelectorAll<HTMLElement>(".dock-slot:not(.side) .dock-row, .prompt-layer :is(.prompt-row, .stella-say, .selchips)")]
@@ -1762,7 +1777,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; preview.value = null; stopReport(); reportSession.value = null; reportSessions.value = []; reportError.value = ""; reportLoading.value = false; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; lensFreeAt.value = null; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; preview.value = null; stopReport(); reportSession.value = null; reportSessions.value = []; reportError.value = ""; reportLoading.value = false; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -2036,8 +2051,8 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
         <!-- 돋보기 창(#741): 캔버스 여백에 띄우는 보기 전용 창. 자리는 placeLens가 정한다 -->
         <Transition name="lens-fade">
         <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned"
-          :class="`at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
-          @close="toggleLens" @go="focusCard" @pin="lensPinned = !lensPinned" />
+          :class="lensFreeAt ? 'at-free' : `at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-y': lensPos.y + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
+          @close="toggleLens" @go="focusCard" @pin="lensPinned = !lensPinned" @move="moveLens" @resize="lensFreeAt && placeLens()" />
         </Transition>
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
