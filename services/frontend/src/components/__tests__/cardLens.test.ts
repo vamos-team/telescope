@@ -61,7 +61,7 @@ describe("창 옮기기 (#866)", () => {
   });
   it("툴팁은 짧게, 창 안쪽으로 펴서 잘리지 않는다", () => {
     expect(lensSource).toContain(`:data-tip="pinned ? '고정 풀기' : '고정'"`);
-    expect(lensSource).toContain('data-tip="카드로 이동"');
+    expect(lensSource).toContain(`:data-tip="away ? '돌아가기' : '카드로 이동'"`);
     expect(lensSource).toContain('data-tip="끄기 (Z)"');
     expect(css).toMatch(/\.lens-head \[data-tip\]:focus-visible::after \{\s*right: 0;\s*left: auto;\s*transform: none;/);
   });
@@ -82,6 +82,21 @@ describe("툴바 · 단축키", () => {
   it("기본 도구는 손(H): 처음 열 때와 페이지를 바꿀 때 모두", () => {
     expect(appSource).toContain('const tool = ref<"select" | "hand">("hand");');
     expect(appSource).toMatch(/watch\(\(\) => cv\.canvasId, \(id\) => \{[^\n]*tool\.value = "hand";/);
+  });
+});
+
+describe("카드로 이동 · 돌아가기 (#894)", () => {
+  it("이동하기 전 화면을 기억한 뒤 카드로 이동하고, 같은 버튼을 다시 누르면 그 화면으로 돌아간다", () => {
+    expect(lensSource).toContain("@click=\"away ? emit('back') : emit('go', id)\"");
+    expect(appSource).toContain(':away="!!lensHome"');
+    expect(appSource).toContain('@go="lensGo" @back="lensBack"');
+    const go = appSource.slice(appSource.indexOf("function lensGo("), appSource.indexOf("function lensBack("));
+    expect(go.indexOf("lensHome.value = lensReturning ?? { x, y, zoom };")).toBeGreaterThan(0);
+    expect(go.indexOf("lensHome.value = lensReturning ?? { x, y, zoom };")).toBeLessThan(go.indexOf("focusCard(id);"));
+    expect(appSource).toContain("flow.setViewport(home, { duration: LENS_BACK_MS });");
+  });
+  it("비추는 카드가 바뀌거나 돋보기를 끄거나 캔버스를 바꾸면 기억한 화면을 지운다", () => {
+    expect(appSource).toContain("watch([lensOn, lensId, () => cv.canvasId], () => { lensHome.value = lensReturning = null; });");
   });
 });
 
