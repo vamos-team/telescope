@@ -1080,30 +1080,6 @@
   display: none;
 }
 
-.who .ibtn {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  border-radius: var(--radius-md);
-  color: var(--icon-default);
-}
-
-.who .ibtn:hover {
-  background: var(--state-hover);
-}
-
-.who .ibtn svg {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .lp .gt svg {
   order: 1;
   margin-left: auto;
