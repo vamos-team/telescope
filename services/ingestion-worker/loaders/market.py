@@ -54,11 +54,16 @@ def _price_row(meta: dict, r: dict) -> tuple:
 
 
 def targets(companies: list[dict] | None, corp_codes: list[str] | None = None) -> list[dict]:
-    """판에 남길 대상 회사 목록(#904). 적재 요청의 회사 목록이 있으면 그 순서대로, 없으면 수집 설정의 회사 중
-    `corp_codes`에 든 회사를 설정 순서대로 쓴다. 한 회사: `corp_code`·`short_name`·`name`·`stock_code`·`news_queries`."""
+    """판에 남길 대상 회사 목록(#904). 적재 요청의 회사 목록이 있으면 그 순서대로(같은 고유번호는 첫 항목만), 없으면
+    수집 설정의 회사 중 `corp_codes`에 든 회사를 설정 순서대로 쓴다. 한 회사: `corp_code`·`short_name`·`name`·`stock_code`·`news_queries`."""
     if companies:
         out = []
+        seen: set[str] = set()
         for c in companies:
+            # 같은 고유번호가 두 번 오면 첫 항목만 남긴다. 표의 PK 위반으로 시세 단계 전체(시세·기업개황)를 잃지 않게 한다
+            if c["corp_code"] in seen:
+                continue
+            seen.add(c["corp_code"])
             name = c.get("name") or c.get("short_name") or c["corp_code"]
             out.append({"corp_code": c["corp_code"], "short_name": c.get("short_name") or name, "name": name,
                         "stock_code": c.get("stock_code") or None,

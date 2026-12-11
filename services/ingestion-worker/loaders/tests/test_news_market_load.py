@@ -329,6 +329,17 @@ class MarketLoadTest(unittest.TestCase):
                                " ORDER BY position").fetchall()
         self.assertEqual(rows, [("00159023", "SKT", "SK텔레콤", "017670"), ("00190321", "KT", "KT", "030200")])
 
+    def test_duplicate_company_in_the_request_keeps_the_first_and_does_not_fail(self):
+        """같은 고유번호가 두 번 와도 첫 항목만 남기고 시세 단계를 끝낸다(PK 위반으로 시세·기업개황까지 잃지 않게)."""
+        first = {"corp_code": "00159023", "short_name": "SKT", "name": "SK텔레콤", "stock_code": "017670",
+                 "news_queries": ["SK텔레콤"]}
+        with tempfile.TemporaryDirectory() as d:
+            con = duckdb.connect()
+            stats = market.load_into(con, Path(d), ["00159023"], [first, {**first, "name": "중복"}])
+            rows = con.execute("SELECT corp_code, name FROM market.target_company").fetchall()
+        self.assertEqual(stats["targets"], 1)
+        self.assertEqual(rows, [("00159023", "SK텔레콤")])
+
     def test_reload_replaces_the_target_table(self):
         with tempfile.TemporaryDirectory() as d:
             con = duckdb.connect()
