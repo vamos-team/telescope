@@ -23,7 +23,7 @@ NEWS_ID_PREFIX = "news:"
 
 
 def search_news_live(
-    corp_code: Annotated[str, Field(description="회사. DART 고유번호(예: 00159023) 또는 이름(SKT, KT, LGU+)")],
+    corp_code: Annotated[str, Field(description="회사. DART 고유번호(예: 00159023) 또는 이름(SKT, KT, LGU+). 지금은 수집 설정의 회사만 된다")],
     query: Annotated[
         str,
         # ingestion-worker(LiveSearchRequest)와 같은 규칙: 앞뒤 공백을 지운 뒤 1~100자. 공백만 있으면 여기서 INVALID_QUERY
