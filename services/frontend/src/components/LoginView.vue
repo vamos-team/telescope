@@ -21,6 +21,7 @@ const sky = ref<InstanceType<typeof LoginSky> | null>(null);
 /** 비밀번호를 칠 때는 별빛을 낮춘다. 로그인 버튼 위에서는 환하게 */
 const calm = () => sky.value?.setLit(document.activeElement?.getAttribute("type") === "password" ? 0.12 : 0.35);
 const local = SYNC_MODE !== "server";
+const INTRO_LABEL = "서비스 소개";
 // 회원가입 링크. hotfix로 숨겼다가 관리자 승인(#228)이 생겨 다시 엶(#229). 가입하면 승인 대기 안내를 보여 주고 로그인은 승인 뒤에 됨
 const SIGNUP_OPEN = true;
 const view = ref<"login" | "signup">("login");
@@ -60,11 +61,6 @@ async function submit() {
 <template>
   <main class="auth">
     <LoginSky ref="sky" :anchor="mark" @landed="landed = true" />
-    <!-- 소개 페이지로 돌아가기(#716) -->
-    <a class="auth-back" :href="INTRO_URL">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
-      소개 페이지
-    </a>
     <div class="auth-col">
       <header class="auth-head">
         <div class="auth-brand">
@@ -84,23 +80,35 @@ async function submit() {
           <span class="auth-word">TELESCOPE</span>
         </div>
         <h1 class="auth-title">See the value together</h1>
+        <a class="auth-intro auth-intro--desktop" :href="INTRO_URL">
+          <span class="auth-intro-star" aria-hidden="true"></span>
+          <span class="auth-intro-label">{{ INTRO_LABEL }}</span>
+          <span aria-hidden="true">→</span>
+        </a>
       </header>
 
-      <section ref="card" class="auth-card">
-        <form v-if="view === 'login'" class="auth-form" @submit.prevent="submit">
-          <h2>로그인</h2>
-          <p class="auth-sub">사번과 비밀번호를 입력하세요</p>
-          <p v-if="notice" class="auth-ok" role="status">{{ notice }}</p>
-          <!-- 사용 중 강퇴되어 로그아웃된 경우의 안내(#517) -->
-          <p v-if="cv.authNotice && !err" class="auth-err" role="alert">{{ cv.authNotice }}</p>
-          <label>사번<input v-model="id" autocomplete="username" placeholder="예: 1001" @input="err = ''; sky?.bump(0.12)" /></label>
-          <label>비밀번호<input v-model="pw" type="password" autocomplete="current-password" placeholder="비밀번호" @input="err = ''" @focus="sky?.setLit(0.12)" @blur="calm" /></label>
-          <p v-if="err" class="auth-err" role="alert">{{ err }}</p>
-          <button class="auth-submit" :disabled="busy" @pointerenter="sky?.setLit(0.85)" @pointerleave="calm">{{ busy ? "로그인 중…" : "로그인" }}</button>
-          <p v-if="SIGNUP_OPEN" class="auth-switch">계정이 없으신가요? <button type="button" @click="view = 'signup'; err = ''; notice = ''; cv.authNotice = ''">회원가입</button></p>
-        </form>
-        <SignupForm v-else @back="view = 'login'" @done="signedUp" />
-      </section>
+      <div class="auth-panel">
+        <section ref="card" class="auth-card">
+          <form v-if="view === 'login'" class="auth-form" @submit.prevent="submit">
+            <h2>로그인</h2>
+            <p class="auth-sub">사번과 비밀번호를 입력하세요</p>
+            <p v-if="notice" class="auth-ok" role="status">{{ notice }}</p>
+            <!-- 사용 중 강퇴되어 로그아웃된 경우의 안내(#517) -->
+            <p v-if="cv.authNotice && !err" class="auth-err" role="alert">{{ cv.authNotice }}</p>
+            <label>사번<input v-model="id" autocomplete="username" placeholder="예: 1001" @input="err = ''; sky?.bump(0.12)" /></label>
+            <label>비밀번호<input v-model="pw" type="password" autocomplete="current-password" placeholder="비밀번호" @input="err = ''" @focus="sky?.setLit(0.12)" @blur="calm" /></label>
+            <p v-if="err" class="auth-err" role="alert">{{ err }}</p>
+            <button class="auth-submit" :disabled="busy" @pointerenter="sky?.setLit(0.85)" @pointerleave="calm">{{ busy ? "로그인 중…" : "로그인" }}</button>
+            <p v-if="SIGNUP_OPEN" class="auth-switch">계정이 없으신가요? <button type="button" @click="view = 'signup'; err = ''; notice = ''; cv.authNotice = ''">회원가입</button></p>
+          </form>
+          <SignupForm v-else @back="view = 'login'" @done="signedUp" />
+        </section>
+        <a class="auth-intro auth-intro--mobile" :href="INTRO_URL">
+          <span class="auth-intro-star" aria-hidden="true"></span>
+          <span class="auth-intro-label">{{ INTRO_LABEL }}</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </div>
     </div>
     <!-- 소개 페이지와 같은 VAMOS × SK telecom 로고 -->
     <p class="auth-foot"><img :src="partnerLogo" alt="VAMOS × SK telecom" width="1200" height="182" /></p>

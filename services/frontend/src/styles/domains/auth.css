@@ -80,47 +80,59 @@
     0 -70px 180px -30px rgba(130, 110, 255, 0.34);
 }
 
-/* ─── 소개 페이지로 돌아가기 (#716) ─── */
-.auth-back {
-  position: fixed;
-  top: 22px;
-  left: 24px;
-  z-index: 1;
+/* ─── 서비스 소개 (#958) ─── */
+.auth-intro {
+  justify-self: center;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px 6px 8px;
-  border-radius: 999px;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--sky-ink-2);
+  gap: 10px;
+  min-height: 48px;
+  padding-inline: 8px;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: #fff;
   text-decoration: none;
-  transition: color 0.2s, background 0.2s;
-  animation: auth-rise 0.9s var(--sky-ease) 1.2s both;
 }
 
-.auth-back svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: translate 0.2s;
+.auth-intro--mobile {
+  display: none;
 }
 
-.auth-back:hover {
-  color: var(--sky-ink);
-  background: rgba(255, 255, 255, 0.06);
+.auth-intro-star {
+  inline-size: 16px;
+  aspect-ratio: 1;
+  opacity: 0.8;
+  animation: auth-intro-twinkle 1.35s var(--sky-ease) 0.6s 2;
 }
 
-.auth-back:hover svg {
-  translate: -2px 0;
+.auth-intro-star::before {
+  content: "";
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  background: currentColor;
+  clip-path: polygon(50% 0%, 57% 32%, 68% 43%, 100% 50%, 68% 57%, 57% 68%,
+    50% 100%, 43% 68%, 32% 57%, 0% 50%, 32% 43%, 43% 32%);
 }
 
-.auth-back:focus-visible {
-  outline: 2px solid rgba(214, 200, 255, 0.8);
+@keyframes auth-intro-twinkle {
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.7));
+  }
+}
+
+.auth-intro-label {
+  text-decoration: underline rgba(255, 255, 255, 0.3);
+  text-underline-offset: 3px;
+}
+
+.auth-intro:is(:hover, :focus-visible) .auth-intro-label {
+  text-decoration-color: currentColor;
+}
+
+.auth-intro:focus-visible {
+  outline: 2px solid currentColor;
   outline-offset: 2px;
 }
 
@@ -213,6 +225,11 @@
 }
 
 /* ─── 폼 패널 ─── */
+.auth-panel {
+  display: grid;
+  gap: 8px;
+}
+
 .auth-card {
   position: relative;
   padding: 28px 28px 22px;
@@ -598,7 +615,7 @@
 @media (max-width: 520px) {
   .auth {
     place-items: start center;
-    padding: 72px 16px 18svh;
+    padding: 48px 16px 18svh;
   }
 
   .auth-col {
@@ -622,13 +639,25 @@
     padding-top: 48px;
   }
 
-  .auth-foot img {
-    height: 19px;
+  .auth-intro {
+    gap: 8px;
+    font-size: var(--text-md);
   }
 
-  .auth-back {
-    top: 14px;
-    left: 12px;
+  .auth-intro--desktop {
+    display: none;
+  }
+
+  .auth-intro--mobile {
+    display: inline-flex;
+  }
+
+  .auth-intro-star {
+    inline-size: 12px;
+  }
+
+  .auth-foot img {
+    height: 19px;
   }
 
   .auth-card {
@@ -637,9 +666,24 @@
   }
 }
 
+@media (max-width: 520px) and (max-height: 650px) {
+  .auth {
+    align-content: start;
+    row-gap: 12px;
+  }
+
+  .auth-foot {
+    position: static;
+  }
+
+  .auth:has(.signup) .auth-foot {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .auth-nebula,
-  .auth-back,
+  .auth-intro-star,
   .auth-word,
   .auth-title,
   .auth-card {
