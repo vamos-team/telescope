@@ -342,6 +342,21 @@
 - `set_quarter`는 서버만 만든다. 이벤트 묶음(`POST /events`, 5.2)으로 보내면 알 수 없는 이벤트로 `400 C001`.
 - 이미 시작한 분석·카드 구성과 지난 분석·질문·평가 결과는 저장된 기준 시점을 그대로 쓴다. 바꾼 뒤 시작한 작업부터 새 분기로 기준 시점을 계산한다.
 
+### 4.3 이름 변경 `PATCH /api/v1/canvases/{id}` [현재] (#930)
+
+소유자와 편집 권한자가 바꾼다. 결정 이유는 `docs/backend/canvas.md` 18장.
+
+| 항목 | 내용 |
+|---|---|
+| 요청 본문 | `{ "name": "2026 망 예산 검토" }`. 필수, 200자 이하. 앞뒤 공백을 지우고, 비면 `제목 없는 캔버스` |
+| 요청 헤더 | `X-Client-Source`(선택). 규칙은 5.2와 같고 `set_name` 이벤트에 남는다 |
+| 응답 `200` | 4.2와 같은 모양. 화면은 응답의 `name`을 쓴다 |
+| 에러 | `name` 없음 · 200자 초과 `400 C001`, 보기 권한 `403 K002`, 권한 없음 `403 K001`, 없거나 삭제된 캔버스 `404 C002` |
+
+- 바뀌면 이벤트 번호를 하나 쓰고 `set_name` 이벤트(`{ "type": "set_name", "from": "예전 이름", "to": "새 이름" }`)로 기록한다. `to`는 서버가 정리한 이름이다. 활동 로그에 "이름을 바꿈"으로 보이고, 권한자는 실시간 이벤트 메시지(5.5)로 받는다.
+- 정리한 이름이 지금과 같으면 `200`으로 현재 상태를 돌려주고 이벤트와 마지막 수정자 · 시각을 남기지 않는다.
+- `set_name`은 서버만 만든다. 이벤트 묶음(`POST /events`, 5.2)으로 보내면 알 수 없는 이벤트로 `400 C001`.
+
 ## 5. 캔버스 실시간 동시 편집 [현재] (#82, #83, #84)
 
 여러 사람이 같은 캔버스를 동시에 고쳐도 변경이 사라지지 않고, 다른 사람의 변경과 커서가 바로 보이게 하는 규칙이다.
@@ -367,7 +382,7 @@
 
 | 요청 헤더 | 설명 |
 |---|---|
-| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다. 공유 변경(`PUT /api/v1/canvases/{id}/shares`)도 같은 헤더를 받아 `set_share` 이벤트에, 분기 변경(`PUT /api/v1/canvases/{id}/quarter`, 4.2)은 `set_quarter` 이벤트에 남긴다 |
+| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다. 공유 변경(`PUT /api/v1/canvases/{id}/shares`)도 같은 헤더를 받아 `set_share` 이벤트에, 분기 변경(`PUT /api/v1/canvases/{id}/quarter`, 4.2)은 `set_quarter` 이벤트에, 이름 변경(`PATCH /api/v1/canvases/{id}`, 4.3)은 `set_name` 이벤트에 남긴다 |
 
 | 응답 필드 | 설명 |
 |---|---|
@@ -525,7 +540,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/canvases` | 내 캔버스 목록. 항목마다 만든 곳 `createdSource`(`web` · `stela`, #570) | 화면 명세 3.1 |
 | `POST /api/v1/canvases` | 만들기. 만든 곳은 편집 저장과 같은 규칙(`X-Client-Source` → `User-Agent`, 5.2)으로 정한다(#570) | 화면 명세 3.2 |
 | `GET /api/v1/canvases/{id}` | 열기 | 5.4 |
-| `PATCH /api/v1/canvases/{id}` | 이름 변경 | 화면 명세 3.3 |
+| `PATCH /api/v1/canvases/{id}` | 이름 변경. 소유자 · 편집 (#930) | 4.3 |
 | `PUT /api/v1/canvases/{id}/quarter` | 기준 시점(분기) 변경. 소유자만 (#616) | 4.2 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
 | `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
