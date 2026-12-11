@@ -41,6 +41,11 @@ export interface CanvasSnapshot {
  * 네트워크 오류는 status 0이다.
  */
 async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return (await callWithStatus<T>(method, path, body, signal)).data;
+}
+
+/** `call`과 같고 HTTP 상태도 돌려준다. 새로 만듦(202)과 이미 있음(200)을 상태로만 가르는 API에 쓴다. */
+async function callWithStatus<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: T }> {
   const token = accessToken();
   let res: Response;
   try {
@@ -62,7 +67,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
     else if (res.status === 401 && code !== "A001") notifyAuthLost(token, "expired");
     throw new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
   }
-  return json?.data as T;
+  return { status: res.status, data: json?.data as T };
 }
 
 /** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) */
@@ -217,6 +222,32 @@ export function rejectMember(id: number): Promise<Member> {
 /** 강퇴한다(승인된 일반 회원만, 관리자 · 본인 제외). 이미 강퇴됐으면 그대로. 그 밖은 409 A010, 없는 회원은 404 C002. */
 export function removeMember(id: number): Promise<Member> {
   return call("POST", `/users/${id}/remove`);
+}
+
+// ---------- 재무 데이터 적재 (관리자, backend api-spec 7.4, #860) ----------
+/** 판에 넣지 못한 공용 문서 하나. `reason`은 적재기의 사유 코드 */
+export interface NotReadyDocument { documentKey: string | null; docVersion: string | null; docType: string | null; reason: string }
+/** 적재 경고. 작업이 성공해도 일부 단계가 실패했거나 지금 데이터를 그대로 유지했을 수 있다 */
+export interface DataSyncWarnings { failedSteps: string[]; rawOnly: number; parsePending: number; notReadyDocuments: NotReadyDocument[];
+  versionKept: boolean; keptReason: "documents_failed" | "unchanged" | null }
+/** 적재 실행 하나. 시각은 시간대 표기 없는 한국 시간. `requestedBy`가 null이면 예약 실행이다 */
+export interface DataSyncRun { id: number; source: string; requestedBy: number | null; createdAt: string; jobId: number; status: Job["status"];
+  startedAt: string | null; finishedAt: string | null; errorMessage: string | null; dataVersionId: number | null; active: boolean;
+  /** 끝나기 전이거나 경고를 모으기 전의 예전 실행이면 null */
+  warnings: DataSyncWarnings | null; forceRebuild: boolean }
+
+/** 최근 적재 실행 20건(최근 순). 관리자가 아니면 403 A004. */
+export function fetchDataSyncRuns(signal?: AbortSignal): Promise<DataSyncRun[]> {
+  return call("GET", "/data-sync-runs", undefined, signal);
+}
+
+/**
+ * 적재를 시작한다. `force`면 바뀌지 않은 단계도 건너뛰지 않고 전체를 다시 만든다.
+ * 새로 시작하면 202(`started: true`), 이미 진행 중이면 200으로 그 실행을 돌려준다(`started: false`, 그 실행의 force는 바뀌지 않음).
+ */
+export async function startDataSync(force: boolean): Promise<{ started: boolean; run: DataSyncRun }> {
+  const { status, data } = await callWithStatus<DataSyncRun>("POST", "/data-sync-runs", { force });
+  return { started: status === 202, run: data };
 }
 
 /** 사번·이름·부서 일부로 사람을 찾는다(최대 6명). 빈 검색어면 서버가 빈 목록을 준다. */
@@ -709,6 +740,17 @@ export interface ServerAnalystInsightResponse {
 /** GET /analyst-insights: 회사 · 연도의 연간 애널리스트 Agent 결과와 상태(로그인한 사용자 모두). 조회는 새로 만들지 않는다. */
 export function getAnalystInsight(company: string, year: number, signal?: AbortSignal): Promise<ServerAnalystInsightResponse> {
   return call("GET", `/analyst-insights?company=${encodeURIComponent(company)}&year=${year}`, undefined, signal);
+}
+
+/** 관리자 실행으로 새로 시작한 연간 애널리스트 Agent 하나(backend 7.11) */
+export interface AnalystInsightStarted { analystInsightId: number; jobId: number; company: string; year: number }
+
+/**
+ * POST /analyst-insights/runs(관리자, backend 7.11, #860): 비운 회사 · 연도는 전체를 뜻한다.
+ * 이미 결과가 있거나 만드는 중인 것은 서버가 건너뛰고 응답에 싣지 않는다. 쓸 데이터가 없으면 409 P005.
+ */
+export function startAnalystInsights(target: { company?: string; year?: number }): Promise<AnalystInsightStarted[]> {
+  return call("POST", "/analyst-insights/runs", target);
 }
 
 /**
