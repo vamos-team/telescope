@@ -15,11 +15,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 회사·분기별 IR 링크 관리(#914, {@code docs/backend/company-master.md} 6장). 관리자만 부른다(컨트롤러가 막는다).
@@ -34,6 +39,7 @@ public class CompanyIrLinkService {
 
     private final CompanyRepository companies;
     private final CompanyIrLinkRepository links;
+    private final Clock clock;
 
     /**
      * 회사의 링크를 분기 순서대로 돌려준다.
@@ -60,7 +66,8 @@ public class CompanyIrLinkService {
         if (links.findByCompanyIdAndFiscalPeriod(company.getId(), period).isPresent()) {
             throw duplicate(period);
         }
-        CompanyIrLink link = CompanyIrLink.create(company.getId(), period, url, published, adminId);
+        CompanyIrLink link = CompanyIrLink.create(company.getId(), period, url, published, adminId,
+                LocalDateTime.now(clock));
         try {
             links.saveAndFlush(link);
         } catch (DataIntegrityViolationException e) {
@@ -78,7 +85,7 @@ public class CompanyIrLinkService {
     public CompanyIrLinkResponse update(Long adminId, String corpCode, String fiscalPeriod, CompanyIrLinkRequest request) {
         CompanyIrLink link = link(corpCode, fiscalPeriod);
         if (request.url() != null) {
-            link.changeUrl(url(request.url()), adminId);
+            link.changeUrl(url(request.url()), adminId, LocalDateTime.now(clock));
         }
         if (request.publishedDate() != null) {
             link.changePublishedDate(publishedDate(request.publishedDate()), adminId);
@@ -95,6 +102,78 @@ public class CompanyIrLinkService {
     @Transactional
     public void delete(String corpCode, String fiscalPeriod) {
         links.delete(link(corpCode, fiscalPeriod));
+    }
+
+    /**
+     * 적재 결과의 링크 수집 결과(#945, 수집기 #915의 {@code collected[<고유번호>].ir.links})를 링크마다 마지막 결과로 남긴다.
+     *
+     * <ul>
+     *   <li>적재 요청을 만든 뒤 넣거나 주소를 바꾼 링크는 그 적재가 받지 않았으므로 성공·실패 모두 반영하지 않는다
+     *       (A→B→A처럼 같은 주소로 돌아온 경우와 지웠다 다시 넣은 경우도, PR #950 리뷰).</li>
+     *   <li>{@code failed}에 그 분기·같은 주소가 있으면 실패(이유 원문), 없으면 성공.</li>
+     *   <li>{@code links}가 없거나 {@code failed}가 객체만 든 목록이 아니면(예전 수집기, 수집 실패, 모양이 틀린 결과)
+     *       그 회사는 그대로 둔다. 수집기는 정상 결과에 늘 {@code failed} 목록(빈 목록 포함)을 넣는다.</li>
+     *   <li>결과는 읽은 뒤 주소가 바뀌지 않았을 때만 쓴다(조건부 갱신). 관리자 수정과 겹쳐도 그 수정을 되돌리지 않는다.</li>
+     * </ul>
+     * 적재 결과 저장과 같은 트랜잭션에서 부른다. 결과를 읽다 모양이 틀려도 예외를 내지 않는다(판 전환을 막지 않게).
+     *
+     * @param dataSyncRunId 적재 실행 번호
+     * @param requestedAt   적재 요청을 만든 시각(실행을 만든 시각). 이 뒤에 바꾼 주소는 반영하지 않는다
+     * @param collected     적재 결과의 {@code collected}(고유번호 → 수집 통계)
+     */
+    @Transactional
+    public void recordResults(Long dataSyncRunId, LocalDateTime requestedAt, Object collected) {
+        if (!(collected instanceof Map<?, ?> byCorp) || byCorp.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        Map<Long, String> codes = companies.findAll().stream()
+                .collect(Collectors.toMap(Company::getId, Company::getCorpCode, (a, b) -> a));
+        if (requestedAt == null) {
+            return;
+        }
+        for (CompanyIrLink link : links.findAllByOrderByCompanyIdAscFiscalPeriodAsc()) {
+            if (link.getUrlSetAt() == null || link.getUrlSetAt().isAfter(requestedAt)) {
+                continue;   // 이 적재가 받은 주소가 아니다
+            }
+            List<Map<?, ?>> failed = failedList(byCorp.get(codes.get(link.getCompanyId())));
+            if (failed == null) {
+                continue;   // 결과가 없거나 모양이 틀렸다
+            }
+            String reason = failedReason(failed, link);
+            links.recordResult(link.getId(), link.getUrl(), link.getUrlSetAt(), reason == null ? "OK" : "FAILED",
+                    reason, now, dataSyncRunId);
+        }
+    }
+
+    /**
+     * 회사 결과의 {@code ir.links.failed}. 객체만 든 목록(빈 목록 포함)일 때만 돌려주고, 칸이 없거나 목록이 아니거나 객체가
+     * 아닌 항목이 섞였으면 null이다. null을 "실패 없음"으로 읽어 성공으로 남기지 않게 "모양이 틀림"과 나눈다(PR #950 리뷰).
+     */
+    private static List<Map<?, ?>> failedList(Object corpResult) {
+        if (!(corpResult instanceof Map<?, ?> corp) || !(corp.get("ir") instanceof Map<?, ?> ir)
+                || !(ir.get("links") instanceof Map<?, ?> result) || !(result.get("failed") instanceof List<?> list)) {
+            return null;
+        }
+        List<Map<?, ?>> out = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> f)) {
+                return null;
+            }
+            out.add(f);
+        }
+        return out;
+    }
+
+    /** 실패 목록에서 이 링크(같은 분기·같은 주소)의 이유(200자까지). 없으면 null. 이유가 비었으면 "unknown". */
+    private static String failedReason(List<Map<?, ?>> failed, CompanyIrLink link) {
+        for (Map<?, ?> f : failed) {
+            if (link.getFiscalPeriod().equals(f.get("fiscal_period")) && link.getUrl().equals(f.get("url"))) {
+                String reason = f.get("reason") instanceof String r && !r.isBlank() ? r : "unknown";
+                return reason.substring(0, Math.min(reason.length(), 200));
+            }
+        }
+        return null;
     }
 
     private Company company(String corpCode) {
