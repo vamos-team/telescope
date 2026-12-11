@@ -10,6 +10,7 @@ import com.telescope.research.infra.python.AnalystInsightRequest;
 import com.telescope.research.infra.python.AnalystViewRequest;
 import com.telescope.research.infra.python.ReportRequest;
 import com.telescope.research.infra.python.CardPlanRequest;
+import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.EvaluationRequest;
 import com.telescope.research.infra.python.JobStatusResponse;
 import com.telescope.research.infra.python.PredictionRequest;
@@ -53,7 +54,8 @@ import java.util.function.Supplier;
  *   <li>성공하면 {@link #markStarted}, 실패하면 {@link #markFailed}</li>
  * </ol>
  *
- * <p>분석·질문 생성(analysis, prediction)은 시작 요청을 이 서비스가 보낸다(#64).
+ * <p>분석·질문 생성(analysis, prediction)과 자료 준비(document-preparation, #861) 등 {@code RESENDABLE} 종류는
+ * 시작 요청을 이 서비스가 보낸다(#64).
  * <ol>
  *   <li>대상 저장과 같은 트랜잭션에서 {@link #create}와 {@link #queueStartRequest} (요청을 작업에 저장)</li>
  *   <li>커밋한 뒤 {@link #send}</li>
@@ -86,6 +88,7 @@ public class JobService {
     public static final String POISON_MESSAGE = "작업을 여러 번 처리하지 못했습니다. 다시 시도해 주세요.";
 
     private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
+            JobType.DOCUMENT_PREPARATION, DocumentPreparationRequest.class,
             JobType.ANALYSIS, AnalysisRequest.class,
             JobType.PREDICTION, PredictionRequest.class,
             JobType.CARD_PLAN, CardPlanRequest.class,
@@ -181,7 +184,7 @@ public class JobService {
      * HTTP로 보내는 종류는 작업에 저장하고({@link #send}가 보냄), Kafka로 보내는 종류는 아웃박스에 쓴다(릴레이가 보냄).
      * 어느 쪽이든 트랜잭션이 되돌려지면 요청도 남지 않는다.
      *
-     * @throws IllegalArgumentException 다시 보낼 수 있는 작업 종류(분석·질문 생성·카드 구성)가 아니거나 요청 형식이 다를 때
+     * @throws IllegalArgumentException 다시 보낼 수 있는 작업 종류({@code RESENDABLE})가 아니거나 요청 형식이 다를 때
      * @throws BusinessException        이미 접수됐거나 끝난 작업이면 {@code JOB_INVALID_TRANSITION}
      */
     @Transactional
@@ -585,6 +588,7 @@ public class JobService {
     /** 읽은 요청을 형식에 맞는 시작 호출로 보내고 ai 접수 번호를 돌려준다. */
     private String startOnAi(Object request) {
         return switch (request) {
+            case DocumentPreparationRequest preparation -> aiClient.startDocumentPreparation(preparation).jobId();
             case AnalysisRequest analysis -> aiClient.startAnalysis(analysis).jobId();
             case PredictionRequest prediction -> aiClient.startPrediction(prediction).jobId();
             case CardPlanRequest cardPlan -> aiClient.startCardPlan(cardPlan).jobId();

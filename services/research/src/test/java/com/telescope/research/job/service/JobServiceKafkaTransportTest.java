@@ -7,6 +7,7 @@ import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.CardPlanRequest;
+import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.PythonAiClient;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.Job;
@@ -41,10 +42,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
- * Kafka로 보내는 종류(#214)는 시작 요청을 아웃박스에 쓰고 ai를 부르지 않는지 확인한다. 카드 구성만 Kafka로, 분석은 HTTP로 둔다.
+ * Kafka로 보내는 종류(#214)는 시작 요청을 아웃박스에 쓰고 ai를 부르지 않는지 확인한다. 카드 구성·자료 준비(#861)는 Kafka로,
+ * 분석은 HTTP로 둔다.
  * 실제 발행은 {@link JobOutboxRelayTest}가 본다.
  */
-@DataJpaTest(properties = "app.job.transport.card-plan=kafka")
+@DataJpaTest(properties = {"app.job.transport.card-plan=kafka", "app.job.transport.document-preparation=kafka"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({TestcontainersConfig.class, JpaAuditingConfig.class, JobService.class, JobTransports.class,
         JobServiceKafkaTransportTest.TestBeans.class})
@@ -89,6 +91,20 @@ class JobServiceKafkaTransportTest {
         Job job = jobRepository.findById(jobId).orElseThrow();
         assertThat(job.getStartRequest()).isNull();
         assertThat(job.awaitsResend()).isFalse();
+        assertThat(sent.status()).isEqualTo(JobStatus.QUEUED);
+        verifyNoInteractions(aiClient);
+    }
+
+    @Test
+    void 자료_준비를_Kafka로_두면_자료_준비_토픽의_아웃박스에_요청을_쓴다() {
+        Long jobId = queued(JobType.DOCUMENT_PREPARATION, preparationRequest());
+
+        JobResponse sent = jobService.send(jobId);
+
+        JobOutbox row = outboxRepository.findByJobIdAndTopic(jobId, "telescope.job.document-preparation-requested")
+                .orElseThrow();
+        assertThat(StartRequestJson.read(row.getPayload(), DocumentPreparationRequest.class)).isEqualTo(preparationRequest());
+        assertThat(jobRepository.findById(jobId).orElseThrow().getStartRequest()).isNull();
         assertThat(sent.status()).isEqualTo(JobStatus.QUEUED);
         verifyNoInteractions(aiClient);
     }
@@ -150,6 +166,10 @@ class JobServiceKafkaTransportTest {
 
     private static CardPlanRequest cardPlanRequest() {
         return new CardPlanRequest("run-1", LocalDate.of(2026, 9, 30), "매출 카드", null, List.of(), canvas());
+    }
+
+    private static DocumentPreparationRequest preparationRequest() {
+        return new DocumentPreparationRequest("11", "21", "uploads/a.pdf", "2026 예산서", LocalDate.of(2026, 6, 30));
     }
 
     private static AnalysisRequest analysisRequest() {
