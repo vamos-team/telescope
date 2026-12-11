@@ -10,7 +10,7 @@ let mode: "server" | "local" = "server";
 vi.mock("../config", () => ({
   get SYNC_MODE() { return mode; }, FILING_SYNC_MODE: "local", API_BASE: "",
   accessToken: () => token,
-  setAccessToken: (t: string | null) => { token = t; },
+  setAccessToken: (t: string | null, r: string | null = null) => { token = t; refresh = r; },
   refreshToken: () => refresh,
 }));
 vi.mock("../realtime", () => ({ connectCanvas: () => ({ close() {} }) }));
@@ -70,7 +70,7 @@ it.each([
   expect(cv.authNotice).toBe("");
 });
 
-it("리프레시 토큰이 없으면(#858 전) 서버를 부르지 않고 로그아웃한다", async () => {
+it("리프레시 토큰이 없으면 서버를 부르지 않고 로그아웃한다", async () => {
   const fetch = serve();
   const cv = useCanvas();
   await cv.signIn("U1", "password-1");

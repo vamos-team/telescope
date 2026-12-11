@@ -305,6 +305,48 @@ class SelectedArticlesTest(unittest.TestCase):
 
 
 class MarketLoadTest(unittest.TestCase):
+    def test_target_companies_from_the_request_are_kept_in_order(self):
+        """적재 요청의 회사 목록(#902)을 판의 대상 회사 표로 남긴다(#904). 목록 순서·비상장(종목코드 없음)·검색어 그대로."""
+        companies = [{"corp_code": "00243988", "short_name": "SKB", "name": "SK브로드밴드", "stock_code": None,
+                      "news_queries": ["SK브로드밴드"]},
+                     {"corp_code": "00159023", "short_name": "SKT", "name": "SK텔레콤", "stock_code": "017670",
+                      "news_queries": []}]
+        with tempfile.TemporaryDirectory() as d:
+            con = duckdb.connect()
+            stats = market.load_into(con, Path(d), ["00159023", "00243988"], companies)
+            rows = con.execute("SELECT corp_code, short_name, name, stock_code, news_queries, position"
+                               " FROM market.target_company ORDER BY position").fetchall()
+        self.assertEqual(stats["targets"], 2)
+        self.assertEqual(rows, [("00243988", "SKB", "SK브로드밴드", None, ["SK브로드밴드"], 0),
+                                ("00159023", "SKT", "SK텔레콤", "017670", [], 1)])
+
+    def test_without_request_companies_the_collect_settings_fill_the_table(self):
+        """요청에 회사 목록이 없으면(예전 backend) 수집 설정의 회사 중 이번 대상만 남긴다."""
+        with tempfile.TemporaryDirectory() as d:
+            con = duckdb.connect()
+            market.load_into(con, Path(d), ["00190321", "00159023"])
+            rows = con.execute("SELECT corp_code, short_name, name, stock_code FROM market.target_company"
+                               " ORDER BY position").fetchall()
+        self.assertEqual(rows, [("00159023", "SKT", "SK텔레콤", "017670"), ("00190321", "KT", "KT", "030200")])
+
+    def test_duplicate_company_in_the_request_keeps_the_first_and_does_not_fail(self):
+        """같은 고유번호가 두 번 와도 첫 항목만 남기고 시세 단계를 끝낸다(PK 위반으로 시세·기업개황까지 잃지 않게)."""
+        first = {"corp_code": "00159023", "short_name": "SKT", "name": "SK텔레콤", "stock_code": "017670",
+                 "news_queries": ["SK텔레콤"]}
+        with tempfile.TemporaryDirectory() as d:
+            con = duckdb.connect()
+            stats = market.load_into(con, Path(d), ["00159023"], [first, {**first, "name": "중복"}])
+            rows = con.execute("SELECT corp_code, name FROM market.target_company").fetchall()
+        self.assertEqual(stats["targets"], 1)
+        self.assertEqual(rows, [("00159023", "SK텔레콤")])
+
+    def test_reload_replaces_the_target_table(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = duckdb.connect()
+            market.load_into(con, Path(d), ["00159023"])
+            market.load_into(con, Path(d), ["00190321"])
+            self.assertEqual(con.execute("SELECT corp_code FROM market.target_company").fetchall(), [("00190321",)])
+
     def test_latest_snapshot_wins_and_columns_kept(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -326,7 +368,9 @@ class MarketLoadTest(unittest.TestCase):
             stats = market.load_into(con, root)
             rows = con.execute("SELECT symbol, trade_date, close, foreign_exhaustion_rate, source_file FROM market.price_daily"
                                " ORDER BY 1, 2").fetchall()
-            self.assertEqual(stats, {"companies": 1, "symbols": 3, "price_rows": 4, "bad_files": ["stock_price/KT/a.txt"]})
+            # 대상 회사 표(#904): 회사 목록을 주지 않으면 수집 설정(news_sources.json)의 4곳
+            self.assertEqual(stats, {"companies": 1, "symbols": 3, "price_rows": 4, "targets": 4,
+                                     "bad_files": ["stock_price/KT/a.txt"]})
             self.assertEqual(rows[0], ("017670", date(2026, 11, 20), 69200.0, 35.15, "stock_price/017670/b.txt"))
             self.assertEqual(con.execute("SELECT close, extra_json FROM market.price_daily WHERE symbol='KT'").fetchone(),
                              (None, '{"close": ""}'))

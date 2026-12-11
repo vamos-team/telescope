@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import java.util.function.Supplier;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -26,7 +27,7 @@ public class NewsLiveClientStub implements NewsLiveClient {
     static final int MAX_PINNED = 500;
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
-    private final Map<String, String> companyNames;
+    private final Supplier<Map<String, String>> companyNames;
     /** 가짜로 고른 기사(기사 ID → 기사). 고른 기사 읽기(#758)가 돌려준다. */
     private final Map<String, NewsPinnedArticle> pinned = Collections.synchronizedMap(new LinkedHashMap<>() {
         @Override
@@ -36,11 +37,22 @@ public class NewsLiveClientStub implements NewsLiveClient {
     });
 
     /**
-     * @param companyNames DART 고유번호 → 회사 짧은 이름({@code app.datasync.company-names}). 가짜 카드의 {@code company}를
-     *                     실제 구현처럼 검색한 회사로 채운다. 없는 고유번호는 빈 글자다
+     * @param companyNames DART 고유번호 → 회사 짧은 이름(회사 표, #899). 가짜 카드의 {@code company}를
+     *                     실제 구현처럼 검색한 회사로 채운다. 없는 고유번호는 빈 글자다. 부를 때마다 읽는다
      */
+    public NewsLiveClientStub(Supplier<Map<String, String>> companyNames) {
+        this.companyNames = companyNames;
+    }
+
+    /** 정해진 대응으로 만든다(테스트). */
     public NewsLiveClientStub(Map<String, String> companyNames) {
-        this.companyNames = Map.copyOf(companyNames);
+        this(supplierOf(companyNames));
+    }
+
+    /** 고정된 대응을 돌려주는 공급자. 생성자 위임에서 람다 대상 형식을 정하려고 둔다. */
+    private static Supplier<Map<String, String>> supplierOf(Map<String, String> companyNames) {
+        Map<String, String> copy = Map.copyOf(companyNames);
+        return () -> copy;
     }
 
     /** {@inheritDoc} */
@@ -48,7 +60,7 @@ public class NewsLiveClientStub implements NewsLiveClient {
     public List<NewsLiveCard> search(String query, String corpCode, int display, String sort) {
         // 관련도순(#733)은 과거 기사가 섞이는 것을 보이도록 1년 전 · 2년 전 날짜로 만든다
         boolean sim = "sim".equals(sort);
-        String company = companyNames.getOrDefault(corpCode, "");
+        String company = companyNames.get().getOrDefault(corpCode, "");
         return List.of(1, 2).stream().limit(display).map(n -> {
             String url = "https://news.example/" + corpCode + "/" + (sim ? "sim/" : "") + n;
             LocalDate day = sim ? LocalDate.now(KST).minusYears(n) : LocalDate.now(KST);

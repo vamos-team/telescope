@@ -2,7 +2,7 @@
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
 import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
 import type { HomePage } from "../router";
-import type { StampKind } from "./stamps";
+import { clampStampSize, STAMP_SIZE, type StampKind } from "./stamps";
 import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
@@ -17,7 +17,7 @@ import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
 import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
-import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
+import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, type AuthLostReason, authLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, isCurrentSession, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, revokeRefreshToken, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -165,7 +165,7 @@ export interface AnalystViewCard { id: string; kind: "analyst_view"; analystView
  * 도장(#245). 카드가 아니라 반응 표시라 카드 목록(`cards`)과 따로 둔다: 선 · 카드 메모 · 고르기 · 분석 입력에 들어가지 않는다.
  * 서버에는 카드 종류 `stamp`로 저장된다(#763). 색 · 캐릭터는 찍은 사람(`authorId`)의 사람 색으로 그린다(#737 `toneOf`).
  */
-export interface Stamp { id: string; stamp: StampKind; x: number; y: number; author: string; authorId?: number }
+export interface Stamp { id: string; stamp: StampKind; x: number; y: number; /** 크기를 바꿨을 때만(#888). 없으면 STAMP_SIZE */ size?: number; author: string; authorId?: number }
 export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard | SummaryCard | AnalystViewCard) & { memoBy?: string; memoById?: number } & CardOrigin;
 // 선: 관계 태그 없음(에이전트가 판단). memo = 선 메모. rel은 예전 저장본 호환용
 export interface Link { id: string; source: string; target: string; rel?: string; memo?: string; memoBy?: string; memoById?: number }  // memoBy · memoById: 선 메모를 단 사람
@@ -692,7 +692,7 @@ export const useCanvas = defineStore("canvas", {
         this.rejectedSeq++;
         this.error = result.error.code === "K002" ? "보기 권한만 있습니다."
           : result.error.code === "K004" ? "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."
-          : result.error.code === "K005" ? "다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다."
+          : result.error.code === "K005" ? "다른 사람이 찍은 도장은 옮기거나 크기를 바꾸거나 지울 수 없습니다."
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
         const sent = [...result.batch.local, ...result.batch.merged];
         if (dropUndo(sent)) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
@@ -969,9 +969,9 @@ export const useCanvas = defineStore("canvas", {
       if (n !== authAttempt) return;
       return this.enter(result);
     },
-    /** 서버 로그인·회원가입 응답으로 들어감. 토큰은 탭을 닫으면 사라지는 sessionStorage에 둠 */
+    /** 서버 로그인 응답으로 들어감. 액세스 · 리프레시 토큰(#858)은 탭을 닫으면 사라지는 sessionStorage에 둠 */
     enter(result: AuthResult) {
-      setAccessToken(result.accessToken);
+      setAccessToken(result.accessToken, result.refreshToken);
       this.setServerUser(result.user);
     },
     setServerUser(u: AuthUser) {
@@ -1029,7 +1029,7 @@ export const useCanvas = defineStore("canvas", {
       if (!this.user) return;
       onAuthLost(null);
       await this.logout();
-      this.authNotice = reason === "removed" ? ACCOUNT_REMOVED_MESSAGE : SESSION_EXPIRED_MESSAGE;
+      this.authNotice = AUTH_LOST_MESSAGE[reason];
     },
     /**
      * 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게).
@@ -1037,15 +1037,17 @@ export const useCanvas = defineStore("canvas", {
      * 응답을 기다리지 않으므로 실패 · 지연돼도 화면 로그아웃은 그대로 진행한다. 강퇴 · 만료로 끊길 때(authLost)는 부르지 않는다
      */
     async logout(revoke = false) {
-      const refresh = SYNC_MODE === "server" && revoke ? refreshToken() : null;
-      if (refresh) void revokeRefreshToken(refresh);
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
       navAttempt++;  // 저장 중인 open · goHome이 로그아웃 뒤에 화면을 바꾸지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
-      if (SYNC_MODE === "server") { setAccessToken(null); onAuthLost(null); }
+      if (SYNC_MODE === "server") {
+        const refresh = revoke ? refreshToken() : null;  // 위 flush 중에 재발급되면 토큰이 바뀌므로 지우기 직전에 읽는다(#858)
+        if (refresh) void revokeRefreshToken(refresh);
+        setAccessToken(null); onAuthLost(null);
+      }
       try { sessionStorage.removeItem(KEY + ":user"); } catch { /* 무시 */ }
     },
     async restoreUser() {  // 새로고침: server 모드는 저장된 토큰으로 본인 조회, local 모드는 저장된 사번
@@ -1053,20 +1055,19 @@ export const useCanvas = defineStore("canvas", {
         const token = accessToken();
         if (!token) { this.restoring = false; return; }
         this.restoring = true;
-        // 응답을 기다리는 동안 로그인 화면에서 새로 로그인할 수 있다. 그때는 토큰이 바뀌므로 늦게 온 응답을 버린다
+        // 응답을 기다리는 동안 로그인 화면에서 새로 로그인할 수 있다. 그때는 늦게 온 응답을 버린다(재발급으로 바뀐 토큰은 같은 로그인, #858)
         let me: AuthUser;
         try {
           me = await fetchMe();
         } catch (err) {
-          // 만료·위조: 토큰을 지우고 다시 로그인하라고 알린다(#546). 네트워크 오류면 토큰을 남김. 그 사이 새로 받은 토큰은 지우지 않는다
-          if (err instanceof SyncError && err.status === 401 && accessToken() === token) { setAccessToken(null); this.authNotice = SESSION_EXPIRED_MESSAGE; }
-          // 강퇴된 계정(A009, #517): 토큰을 지우고 로그인 화면에 알린다
-          if (err instanceof SyncError && err.code === "A009" && accessToken() === token) { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; }
+          // 만료(재발급도 안 됨) · 위조(#546) · 강퇴(A009, #517) 등: 토큰을 지우고 로그인 화면에 알린다. 네트워크 오류면 토큰을 남김. 그 사이 새로 로그인한 토큰은 지우지 않는다
+          const reason = authLostReason(err);
+          if (reason && isCurrentSession(token)) { setAccessToken(null); this.authNotice = AUTH_LOST_MESSAGE[reason]; }
           this.restoring = false;
           return;
         }
         this.restoring = false;
-        if (accessToken() !== token) return;
+        if (!isCurrentSession(token)) return;
         // 본인 조회는 상태를 보지 않고 200을 준다(#515). 승인됨이 아니면(강퇴) A009와 같이 토큰을 지우고 알린다(#517 리뷰)
         if (me.status && me.status !== "APPROVED") { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; return; }
         this.setServerUser(me);
@@ -1528,7 +1529,7 @@ export const useCanvas = defineStore("canvas", {
         return nid;
       } finally { recordPaused = false; }
     },
-    /** 내가 찍은 도장인지(옮기기 · 지우기는 찍은 사람만, 소유자도 예외 없음 — 서버 K005). 작성자를 모르면 남의 것으로 본다 */
+    /** 내가 찍은 도장인지(옮기기 · 크기 · 지우기는 찍은 사람만, 소유자도 예외 없음 — 서버 K005). 작성자를 모르면 남의 것으로 본다 */
     ownsStamp(s: Stamp): boolean { return s.authorId != null ? s.authorId === this.user?.id : s.author === this.author; },
     /** 도장을 찍는다(#245). 되돌리기 기록에는 넣지 않는다. 찍은 도장 id, 못 찍으면 "" */
     addStamp(stamp: StampKind, pos: { x: number; y: number }): string {
@@ -1544,6 +1545,13 @@ export const useCanvas = defineStore("canvas", {
       if (this.blocked() || !s || !this.ownsStamp(s) || (s.x === x && s.y === y)) return;
       s.x = x; s.y = y;
       this.emitStamp({ type: "move_card", card_id: id, x, y });
+    },
+    /** 내 도장의 크기를 바꾼다(#888). 왼쪽 위 자리는 그대로 두고 범위 안의 정수로 맞춘다. 남의 도장이면 아무것도 하지 않는다 */
+    resizeStamp(id: string, size: number) {
+      const s = this.stamps.find((v) => v.id === id), next = clampStampSize(size);
+      if (this.blocked() || !s || !this.ownsStamp(s) || (s.size ?? STAMP_SIZE) === next) return;
+      s.size = next;
+      this.emitStamp({ type: "resize_stamp", card_id: id, size: next });
     },
     /** 내 도장을 지운다. 남의 도장이면 아무것도 하지 않는다 */
     removeStamp(id: string) {

@@ -6,10 +6,10 @@
 //   (다시) 연결되면 마지막 영역을 다시 보낸다. 다른 사람이 들어오면 화면이 resendViewport로 다시 보낸다.
 //   영역 채널이 없는 서버(#636 전)는 그 주소를 C001로 거절하고 연결을 끊는다. 그러면 이 연결에서는 영역을 쓰지 않고
 //   다시 붙는다(한 번만 끊기고, 따라가기는 커서 기준으로 동작).
-// - 서버가 인증 오류(ERROR 프레임 메시지 앞의 A002 · A003 · A009)로 거절하면 HTTP와 같이 로그아웃하고 다시 붙지 않는다(#546).
+// - 서버가 만료(ERROR 프레임 메시지 앞의 A003)로 거절하면 토큰을 재발급받아 다시 붙고(#858), 무효 · 강퇴(A002 · A009)나 재발급 실패면 HTTP와 같이 로그아웃하고 다시 붙지 않는다(#546).
 import { Client, type IMessage } from "@stomp/stompjs";
 import { accessToken, wsUrl } from "./config";
-import { notifyAuthLost, type AuthLostReason } from "./http";
+import { authLostReason, notifyAuthLost, renewalSettled, renewToken, type AuthLostReason } from "./http";
 import type { CanvasNotice, CursorMessage, EventsMessage, PresenceMessage, UserRef, ViewportMessage, ViewportRect } from "./protocol";
 import { sameRect } from "./viewportSync";
 
@@ -84,6 +84,7 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
     heartbeatIncoming: 10_000,
     heartbeatOutgoing: 10_000,
     beforeConnect: async () => {
+      await renewalSettled();
       sentToken = accessToken();
       client.connectHeaders = sentToken ? { Authorization: `Bearer ${sentToken}` } : {};
     },
@@ -100,11 +101,19 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
       flushViewport();  // 끊긴 동안 다른 사람이 들어왔을 수 있어 지금 영역을 다시 알린다
     },
     onWebSocketClose: () => handlers.onDisconnected(),
-    // 만료된 토큰으로는 다시 붙어도 계속 거절되므로(3초마다) 로그아웃하고 멈춘다. 그 사이 새로 로그인했으면 새 토큰으로 다시 붙는다
+    // 만료(A003)면 토큰을 재발급받고, 라이브러리가 다시 붙을 때 새 토큰을 쓴다(#858). 서버에 닿지 않으면 다음 연결 때 다시 시도한다.
+    // 재발급이 안 되거나 무효 · 강퇴면 다시 붙어도 계속 거절되므로(3초마다) 로그아웃하고 멈춘다. 그 사이 새로 로그인했으면 새 토큰으로 다시 붙는다
     onStompError: (frame) => {
       if (viewportUnsupported(frame.headers.message)) { viewportChannel = false; return; }  // 라이브러리가 다시 붙을 때 영역 없이 구독
       const reason = stompAuthLostReason(frame.headers.message);
-      if (reason && notifyAuthLost(sentToken, reason)) void client.deactivate();
+      if (!reason) return;
+      const sent = sentToken;
+      const lost = (why: AuthLostReason) => { if (notifyAuthLost(sent, why)) void client.deactivate(); };
+      if (!sent || !frame.headers.message?.startsWith("A003")) return lost(reason);
+      renewToken(sent).then(
+        (renewed) => { if (!renewed) lost(reason); },
+        (err) => { const why = authLostReason(err); if (why) lost(why); },
+      );
     },
   });
   client.activate();

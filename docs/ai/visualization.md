@@ -79,7 +79,7 @@ JSON Schema는 `services/retrieval/viz/chart_spec.schema.json`(snake_case)이고
 | `bs_le` | bars | 부채총계·자본총계 | |
 | `cf_act` | combo | 영업·투자·재무활동 현금흐름(막대) + FCF(선) | **FCF = 영업활동 현금흐름 − CapEx(유형자산 취득)** |
 | `capex_combo` | combo | CapEx·유형자산 감가상각비(막대) + CapEx/유형자산 감가상각비(선, 오른쪽) | 둘러보기 패널과 같은 유형자산 감가상각비(무형자산 상각 제외). 주석에만 있어 `cites_complete: false`. 주석이 음수로 적은 해가 있어 절댓값을 쓴다 |
-| `peer_opm` | hbars | 3사 영업이익률 순위(마지막 기간) | 각 사 연결. 값 내림차순, 값 없는 회사는 뒤. 둘러보기 '영업이익률 3사 순위'와 같은 모양 |
+| `peer_opm` | hbars | 3사 영업이익률 순위(마지막 기간) | 동종사는 판의 상장 대상 회사(지금 3사, 수가 바뀌면 제목·부제의 `3사`도 그 수로, #912). 각 사 연결. 값 내림차순, 값 없는 회사는 뒤. 둘러보기 '영업이익률 3사 순위'와 같은 모양 |
 | `yoy_heat` | kpis | 매출·영업이익·영업이익률·당기순이익·영업활동 현금흐름·부채비율·자산총계·현금및현금성자산 | 둘러보기 '주요 지표 전년 대비 증감' 패널(#660). 계열 이름이 패널 행 이름과 같아 dash cite가 화면 행을 가리킨다. 점은 그해 값이고 전년 대비 증감은 그리는 쪽·요약 compute가 이웃한 해끼리 계산한다. 화면 HTTP는 쓰지 않고 agent(요약·검토의 대시보드 카드 펼치기)만 부른다 |
 
 - 비율의 분모가 0 이하이거나 입력이 하나라도 없으면 null이다.
@@ -94,7 +94,7 @@ JSON Schema는 `services/retrieval/viz/chart_spec.schema.json`(snake_case)이고
 | 인자 | 기본 | |
 |---|---|---|
 | `kind` | (필수) | 4장 |
-| `company` | 없음 | `SKT`·`KT`·`LGU+`. `peer_opm` 말고는 필수(빠뜨리면 `INVALID_QUERY`, 다른 회사로 대신 그리지 않음) |
+| `company` | 없음 | 판의 상장 대상 회사(대상 회사 표에서 종목코드가 있는 회사, 표 없는 예전 판은 `SKT`·`KT`·`LGU+`, #912). 지금은 `SKT`·`KT`·`LGU+`. 목록 밖 회사는 MCP는 `INVALID_QUERY`, HTTP는 예전과 같은 요청 검증 `422`. `peer_opm` 말고는 필수(빠뜨리면 `INVALID_QUERY`, 다른 회사로 대신 그리지 않음) |
 | `period` | `y` | |
 | `basis` | `consolidated` | |
 | `unit` | `bil` | agent 결과 기본 단위(십억원, api-spec 1장) |

@@ -12,6 +12,8 @@ public enum ErrorCode {
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "C001", "입력값이 올바르지 않습니다."),
     RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "C002", "요청한 리소스를 찾을 수 없습니다."),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "C003", "지원하지 않는 HTTP 메서드입니다."),
+    // 고유해야 하는 값이 이미 있음(대상 회사 고유번호·짧은 이름·별칭 등, #902)
+    DUPLICATE_VALUE(HttpStatus.CONFLICT, "C004", "이미 있는 값입니다."),
     JOB_INVALID_TRANSITION(HttpStatus.CONFLICT, "J001", "허용되지 않는 작업 상태 전이입니다."),
     // 인증·인가 (docs/backend/api-spec.md 2장, #34)
     LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "A001", "사번 또는 비밀번호가 올바르지 않습니다."),
@@ -37,7 +39,7 @@ public enum ErrorCode {
     // 메모(메모 카드·카드 메모·선 메모)는 단 사람만 고치고 지운다. 소유자도 예외 없음(#170)
     CANVAS_MEMO_NOT_MINE(HttpStatus.FORBIDDEN, "K004", "다른 사람이 단 메모는 고치거나 지울 수 없습니다."),
     // 도장은 찍은 사람만 옮기고 지운다. 소유자도 예외 없음(#763)
-    CANVAS_STAMP_NOT_MINE(HttpStatus.FORBIDDEN, "K005", "다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다."),
+    CANVAS_STAMP_NOT_MINE(HttpStatus.FORBIDDEN, "K005", "다른 사람이 찍은 도장은 옮기거나 크기를 바꾸거나 지울 수 없습니다."),
     DOCUMENT_UPLOAD_REJECTED(HttpStatus.BAD_REQUEST, "D001", "올릴 수 없는 파일입니다."),
     /** 네이버 뉴스 실시간 검색·기사 고르기(#686). 수집 서버가 아니거나 네이버 키가 없거나 네이버 · 내부 호출이 실패했다. */
     NEWS_LIVE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "D002", "뉴스 실시간 검색을 지금 쓸 수 없습니다."),

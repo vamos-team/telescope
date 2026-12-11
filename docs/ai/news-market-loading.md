@@ -25,6 +25,7 @@
 | OpenDART 기업개황 | 회사 4곳 | | `dart_company/<회사>/<수집시각>.json` |
 
 - 시드 줄의 회사는 `corp_code`가 있으면 그 값을, 없으면 종목코드(`stock_code`·`item_code`)를 `news_sources.json`으로 바꾼 값을 쓴다. 둘 다 없으면 버린다.
+- **대상 회사 정보(#904)**: 적재 요청에 회사 목록(#902, `ai-contract.md` 2.13 `companies`)이 오면, 네이버 뉴스 검색어는 그 회사의 `news_queries`(비면 정식 이름 `name`), 시세 종목은 그 회사의 `stock_code`(비상장이면 지수만)를 쓴다. 회사 목록이 없으면(예전 backend) 지금처럼 `collectors/news_sources.json`을 쓴다. 지금 4곳은 두 값이 같아 수집 결과가 같다. 실시간 검색(`news_live`)과 시드 회사 찾기는 아직 `news_sources.json`을 읽는다.
 - 모든 원본 옆에 `.meta.json`(요청 주소·검색어·수집 시각·sha256·`file`)을 둔다.
 - 공식 RSS는 쓰지 않는다. 일반 경제·IT 피드라 회사를 붙이려면 낱말 판별이 필요해서다.
 - 네이버 키 이름: 환경변수 `NAVER_API_KEY_ID`, `NAVER_API_KEY`. 로컬은 저장소 루트 `.env`의 `X-NCP-APIGW-API-KEY-ID`,
@@ -128,6 +129,9 @@
 같은 날짜가 여러 수집본에 있으면 가장 늦게 받은 값을 쓰고 `source_file`, `collected_at`을 남긴다. KOSPI도 같은 표다(`symbol='KOSPI'`).
 숫자 열에 숫자가 아닌 값이 오면 null로 두고 원래 값을 `extra_json`에 넣는다. 읽을 수 없는 수집본은 건너뛰고 `stats["market"]["bad_files"]`에 남긴다.
 
+`market.target_company` (`corp_code`, #904): 판을 만들 때의 **대상 회사 목록**. `short_name`(화면·데이터 키, 예: `SKB`), `name`(정식 이름, 예: `SK브로드밴드`), `stock_code`(비상장이면 null), `news_queries`(`VARCHAR[]`), `position`(목록 순서). 적재 요청의 회사 목록 순서대로 넣고(같은 고유번호가 두 번 오면 첫 항목만), 요청에 목록이 없으면 `news_sources.json`의 회사 중 이번 대상을 설정 순서대로 넣는다. 표가 있는 판은 그때의 목록이 남아, retrieval이 그 판을 읽을 때 그 판의 회사 목록으로 읽는다(#904 (B), PR #910).
+
+- 이 표는 **시세 단계(market)의 일부**다. 시세 단계 입력 지문에 이 목록을 넣어(`stages.fingerprints(..., targets)`), 회사 이름·종목코드·검색어만 바뀌어도 시세 단계를 다시 만들어 표를 갱신한다. 시세를 건너뛰는 날은 지난 판의 표를 그대로 옮긴다(`stages.CARRY`). 규칙 판을 `market-1` → `market-2`로 올려, 배포 뒤 첫 적재에서 시세 단계가 한 번 다시 만들어진다(만드는 시세 데이터는 같다). **표는 배포 뒤 시세 단계를 만든 판부터 생긴다.** 배포 전에 만든 판과 시세 단계가 실패한 판(`market.load`가 스키마 생성까지 되돌리고 판은 `{"error": ...}`만 남긴 채 쓰임)에는 표가 없다. retrieval은 표가 없는 판을 만나면 지금 고정 목록(`services/retrieval/stores/companies.py`)으로 읽는다(PR #910).
 - `foreign_exhaustion_rate`는 외국인 **소진율**(한도 대비)이다. 보유 비중이 아니다. 모델이 어느 값을 쓰는지는 변환 단계에서 맞춘다.
 - 업종 코드는 DART 값 그대로(KT `612`)다. 모델 입력의 자릿수는 변환 단계에서 맞춘다.
 

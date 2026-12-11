@@ -89,22 +89,8 @@ app:
     poll-interval: ${DATASYNC_POLL_INTERVAL:PT1M}
     # ai(ingestion-worker)에 연속으로 이만큼 닿지 못한 적재를 실패로 끝낸다(#874). 진행 중이라고 답하는 적재는 끝내지 않는다
     stale-after: ${DATASYNC_STALE_AFTER:PT1H}
-    # 대상 회사 DART 고유번호(쉼표로 구분). 비어 있으면 적재를 시작하지 않는다
-    corp-codes: ${DATASYNC_CORP_CODES:}
+    # 대상 회사(DART 고유번호·이름·별칭)는 설정이 아니라 회사 표(company)에서 읽는다(#899)
     years: ${DATASYNC_YEARS:5}
-    # DART 고유번호 → 회사 이름. 적재 결과의 공용 문서에 회사를 채운다(#288). 대상 회사(corp-codes)는 모두 여기 있어야 기동한다
-    company-names:
-      "[00159023]": SKT
-      "[00243988]": SKB
-      "[00190321]": KT
-      "[00231363]": LGU+
-    # 회사 이름 → 검색어에서 그 회사를 가리키는 추가 별칭(#799). 짧은 이름 자신(SKT·KT·LGU+·SKB)은 자동 매칭되므로 여기엔 넣지 않는다.
-    # 공용 문서·뉴스 목록 검색과 실시간 뉴스 검색이 이 설정 한 곳을 공유한다(하드코딩 제거)
-    company-aliases:
-      SKT: [sk텔레콤]
-      SKB: [sk브로드밴드]
-      KT: [케이티]
-      "[LGU+]": [lgu, lg유플러스, 유플러스]
   # 액세스 토큰(#34). 서명 키는 환경변수로만 넣는다(32바이트 이상, 없으면 기동 실패). 기본 1시간, refresh 토큰 없음(api-spec 10장)
   jwt:
     secret: ${JWT_SECRET:}
@@ -114,8 +100,7 @@ app:
     upload:
       # 업로드 정책이 정해지기 전까지 ai 파서가 읽는 형식으로 임시 제한한다(루트 AGENTS.md 7장 미정, #111)
       allowed-extensions: pdf,xlsx,xlsm,csv,pptx,html,htm,xml,txt,md,json
-      # 업로드 대상 회사. 사용자가 이 중에서 고른다. 늘어날 수 있어 설정으로 둔다(#111)
-      companies: SKT,SKB,KT,LGU+
+      # 업로드 대상 회사는 회사 표의 켜진 회사다(#899)
   job:
     # ai가 끝났다고 알려 준 작업의 결과 저장이 이 횟수만큼 실패하면 FAILED로 끝낸다(#63)
     result-save-max-attempts: 5

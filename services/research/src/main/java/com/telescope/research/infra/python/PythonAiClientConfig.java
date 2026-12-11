@@ -1,6 +1,6 @@
 package com.telescope.research.infra.python;
 
-import com.telescope.research.datasync.service.DataSyncProperties;
+import com.telescope.research.company.service.CompanyCatalog;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,12 +66,14 @@ public class PythonAiClientConfig {
                 .observationRegistry(observations).build());
     }
 
-    /** 가짜 구현(기본 {@code stub}). 네이버를 부르지 않는다. 카드의 회사 이름은 적재 설정의 회사 이름으로 채운다. */
+    /** 가짜 구현(기본 {@code stub}). 네이버를 부르지 않는다. 카드의 회사 이름은 회사 표(#899)의 짧은 이름으로 채운다. */
     @Bean
     @ConditionalOnProperty(prefix = "infra.python-ai-client", name = "mode", havingValue = "stub", matchIfMissing = true)
-    NewsLiveClient newsLiveClientStub(ObjectProvider<DataSyncProperties> dataSync) {
-        DataSyncProperties properties = dataSync.getIfAvailable();
-        return new NewsLiveClientStub(properties == null ? Map.of() : properties.companyNames());
+    NewsLiveClient newsLiveClientStub(ObjectProvider<CompanyCatalog> companies) {
+        return new NewsLiveClientStub(() -> {
+            CompanyCatalog catalog = companies.getIfAvailable();
+            return catalog == null ? Map.of() : catalog.namesByCorpCode();
+        });
     }
 
     /** 주소·비밀키 헤더·타임아웃을 갖춘 클라이언트 빌더. 테스트도 같은 설정으로 만든다. */

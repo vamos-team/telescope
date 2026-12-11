@@ -4,6 +4,8 @@ import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.service.CompanyCatalog;
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.repository.DataVersionRepository;
 import com.telescope.research.datasync.service.DataSyncService;
@@ -56,7 +58,7 @@ class PublicDocumentListServiceTest {
     void setUp() {
         DataSyncService dataSync = Mockito.mock(DataSyncService.class);
         Mockito.when(dataSync.activeVersion()).thenAnswer(call -> dataVersionRepository.findByActiveTrue());
-        DataSyncProperties props = new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00243988", "SKB", "00190321", "KT", "00231363", "LGU+"), Map.of("SKT", List.of("sk텔레콤"), "KT", List.of("케이티"), "LGU+", List.of("lgu", "lg유플러스", "유플러스"), "SKB", List.of("sk브로드밴드")));
+        CompanyCatalog props = TestCompanies.seed();
         service = new PublicDocumentListService(dataSync, props, versionRepository, summaryRepository, Mockito.mock(NewsDocumentService.class), CLOCK);
         jdbc.update("update app.data_version set is_active = false");
         jobId = job();

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from stores.companies import Companies
 from stores.duckdb.metrics import METRICS, Metric
 from stores.duckdb.tables import build_tables, filings, load_statements
 
@@ -52,12 +53,14 @@ class _BM25:
         return out
 
 
-def parse_question(q: str) -> tuple[list[str], list[str]]:
+def parse_question(q: str, extra: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """질문을 회사 이름과 낱말로 나눈다. 지금 4곳은 고정 패턴으로, 판의 대상 회사 표에만 있는 회사(#904)는
+    `extra`(소문자 짧은 이름·정식 이름 → 회사 이름)로 찾는다."""
     companies: list[str] = []
     words: list[str] = []
     q = re.sub(r"\bLG\s+U\+", "LGU+", q, flags=re.I)
     for w in re.sub(r"[?？!.,·]", " ", q).split():
-        co = next((name for pat, name in _COMPANIES if pat.match(w)), None)
+        co = next((name for pat, name in _COMPANIES if pat.match(w)), None) or (extra or {}).get(w.lower())
         if co:
             if co not in companies:
                 companies.append(co)
@@ -85,8 +88,11 @@ class TableIndex:
     def __init__(self, cur, same: dict[str, str]) -> None:
         self.rows: list[_Row] = []
         loaded = load_statements(cur)
+        companies = Companies.of(cur)  # 이 판의 대상 회사 표(#904). 공시마다 다시 읽지 않게 한 번만
+        # 질문에서 판에만 있는 회사를 찾는 낱말(지금 4곳은 고정 패턴)
+        self.company_words = companies.extra_words()
         for f in filings(cur):
-            for t in build_tables(cur, f, same=same, loaded=loaded):
+            for t in build_tables(cur, f, same=same, loaded=loaded, companies=companies):
                 meta = {k: t[k] for k in ("tableId", "company", "title", "basis", "period", "unit", "rceptDate")}
                 for row in t["rows"]:
                     self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],
@@ -143,7 +149,7 @@ def _matching_metrics(word: str) -> list[Metric]:
 
 
 def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: int = 20) -> list[dict[str, Any]]:
-    companies, words = parse_question(q)
+    companies, words = parse_question(q, getattr(index, "company_words", None))
     allowed = None
     if companies or as_of is not None:
         allowed = {i for i, x in enumerate(index.rows)

@@ -2,7 +2,7 @@ package com.telescope.research.news.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
-import com.telescope.research.datasync.service.DataSyncProperties;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.infra.python.NewsLiveCard;
 import com.telescope.research.infra.python.NewsLiveClient;
 import com.telescope.research.infra.python.NewsLiveException;
@@ -39,8 +39,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class NewsLiveService {
 
-    /** 뉴스 수집 대상 회사(`news_sources.json`과 같음). */
-    static final Set<String> COMPANIES = Set.of("SKT", "KT", "LGU+", "SKB");
     static final int QUERY_MAX = 100;
     /** 네이버 정렬(#733): 최신순(기본) · 관련도순. 네이버는 기간 인자가 없어 과거 기사는 관련도순으로 찾는다. */
     static final String SORT_DATE = "date";
@@ -59,19 +57,15 @@ public class NewsLiveService {
     static final String PIN_NOTE = "고른 기사는 다음 데이터 적재 뒤 자료 검색과 카드에서 열 수 있어요.";
 
     private final NewsLiveClient client;
-    private final Map<String, String> corpCodes;
-    /** 검색어에서 회사를 찾는 대응(소문자 낱말 → 짧은 이름). 공용 문서 검색과 같은 설정을 쓴다(#799). */
-    private final Map<String, String> aliasToName;
+    /** 검색 대상 회사(켜진 회사)·별칭·고유번호(회사 표, #899). 부를 때마다 읽는다. */
+    private final CompanyCatalog companies;
     private final Clock clock;
     private final Map<String, Deque<Instant>> calls = new ConcurrentHashMap<>();
     private final Map<String, Cached> cache = new LinkedHashMap<>(16, 0.75f, true);
 
-    public NewsLiveService(NewsLiveClient client, DataSyncProperties dataSync, Clock clock) {
+    public NewsLiveService(NewsLiveClient client, CompanyCatalog companies, Clock clock) {
         this.client = client;
-        Map<String, String> codes = new LinkedHashMap<>();
-        dataSync.companyNames().forEach((code, name) -> codes.put(name, code));
-        this.corpCodes = Map.copyOf(codes);
-        this.aliasToName = dataSync.aliasToName();
+        this.companies = companies;
         this.clock = clock;
     }
 
@@ -96,7 +90,7 @@ public class NewsLiveService {
         if (resolved == null) {
             return new NewsLiveSearchResponse(null, List.of());
         }
-        String corp = corpCodes.get(resolved);
+        String corp = companies.corpCodesByName().get(resolved);
         String key = corp + "|" + order + "|" + q;
         List<NewsLiveCard> cached = cached(key);
         if (cached != null) {
@@ -119,11 +113,12 @@ public class NewsLiveService {
     private String resolveCompany(String company, String query) {
         if (company != null && !company.isBlank()) {
             String c = company.strip();
-            if (!COMPANIES.contains(c) || corpCodes.get(c) == null) {
-                throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다.");
+            if (!companies.enabledShortNames().contains(c)) {
+                throw companyRejected();
             }
             return c;
         }
+        Map<String, String> aliasToName = companies.aliasToName();
         for (String word : query.toLowerCase(java.util.Locale.ROOT).replace("lg u+", "lgu+").split("\\s+")) {
             String name = aliasToName.get(word);
             if (name != null) {
@@ -234,11 +229,16 @@ public class NewsLiveService {
 
     private String corpCodeOf(String company) {
         String c = company == null ? "" : company.strip();
-        String code = corpCodes.get(c);
-        if (!COMPANIES.contains(c) || code == null) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "회사는 SKT, KT, LGU+, SKB 중 하나여야 합니다.");
+        if (!companies.enabledShortNames().contains(c)) {
+            throw companyRejected();
         }
-        return code;
+        return companies.corpCodesByName().get(c);
+    }
+
+    /** 목록 밖 회사 거절. 고를 수 있는 회사는 회사 표의 켜진 회사다(#899). */
+    private BusinessException companyRejected() {
+        return new BusinessException(ErrorCode.INVALID_INPUT,
+                "회사는 " + String.join(", ", companies.enabledShortNames()) + " 중 하나여야 합니다.");
     }
 
     /** 1분 창 안의 요청 수를 세어 넘으면 거절한다. */

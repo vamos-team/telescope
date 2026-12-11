@@ -125,6 +125,21 @@ class DecideTest(unittest.TestCase):
         self.assertTrue(stages.clean("documents", {"failedSteps": [], "documents": {"vision": {"failed": 3, "pending": 0}}}))
 
 
+class TargetFingerprintTest(unittest.TestCase):
+    def test_target_company_change_rebuilds_only_the_market_stage(self):
+        """회사 이름·종목코드·검색어만 바뀌어도 시세 단계를 다시 만들어 판의 대상 회사 표가 갱신된다(#904)."""
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(stages.ir_documents, "revision_of", return_value="r"):
+            base = [{"corp_code": "00159023", "short_name": "SKT", "name": "SK텔레콤", "stock_code": "017670",
+                     "news_queries": ["SK텔레콤"]}]
+            renamed = [{**base[0], "name": "SK텔레콤(주)"}]
+            a = stages.fingerprints(Path(d), ["00159023"], "m", base)
+            b = stages.fingerprints(Path(d), ["00159023"], "m", renamed)
+            same = stages.fingerprints(Path(d), ["00159023"], "m", base)
+        self.assertEqual(a, same)
+        self.assertEqual([s for s in stages.STAGES if a[s] != b[s]], ["market"])
+
+
 class SkipFlowTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -158,7 +173,8 @@ class SkipFlowTest(unittest.TestCase):
 
     def previous(self, **override):
         with mock.patch.object(stages.ir_documents, "revision_of", return_value="r"):
-            fps = stages.fingerprints(self.dir / "raw", [CORP], "m")
+            # 적재기와 같은 대상 회사 목록(요청 목록 없음 → 수집 설정)으로 지문을 만든다(#904)
+            fps = stages.fingerprints(self.dir / "raw", [CORP], "m", market.targets(None, [CORP]))
 
         def fetch():
             self.fetches += 1
@@ -179,6 +195,12 @@ class SkipFlowTest(unittest.TestCase):
             self.calls[name].assert_not_called()
         self.assertEqual(stats["stageFingerprints"], prev["stageFingerprints"])
         self.assertEqual(set(stats["stages"].values()), {"skipped"})
+
+    def test_request_companies_reach_the_market_stage(self):
+        """적재 요청의 회사 목록(#902)이 시세 단계의 대상 회사 표로 간다(#904)."""
+        companies = [{"corp_code": CORP, "short_name": "KT", "name": "KT", "stock_code": "030200", "news_queries": ["KT"]}]
+        sync.load(self.out, self.zips, [CORP], companies=companies)
+        self.assertEqual(self.calls["market"].call_args.kwargs["target_companies"], companies)
 
     def test_no_previous_builds_everything_and_returns_fingerprints(self):
         stats = self.run_load(None)

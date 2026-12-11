@@ -64,32 +64,54 @@ Downloader = Callable[[str, Path], None]
 STAGE_RESULTS = frozenset({"skipped", "rebuilt"})
 
 
-def _default_collect(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
-    """ai 담당 통합 수집기를 부른다(XBRL·공시 원문·잠정실적·IR)."""
+def _default_collect(corp_code: str, start: str, end: str, raw_dir: Path,
+                     company: dict[str, Any] | None = None) -> dict:
+    """ai 담당 통합 수집기를 부른다(XBRL·공시 원문·잠정실적·IR).
+
+    `company`(#902, 이름·종목코드·뉴스 검색어)는 수집기가 그 인자를 받을 때만 넘긴다. 받기 전의 수집기는 지금처럼
+    고유번호와 자기 설정으로 수집한다."""
     from collectors.sync import collect
 
+    if company is not None and _accepts_keyword(collect, "company"):
+        return collect(corp_code, start, end, raw_dir, company=company)
     return collect(corp_code, start, end, raw_dir)
 
 
 def _default_load(out: Path, zips: list[Path], corp_codes: list[str],
-                  previous: dict[str, Any] | None = None) -> dict:
+                  previous: dict[str, Any] | None = None,
+                  companies: list[dict[str, Any]] | None = None) -> dict:
     """ai 담당 통합 적재기를 부른다(DuckDB 판·ChromaDB 문서).
 
-    `previous`(#487)는 적재기가 그 인자를 받을 때만 넘긴다. 건너뛰기를 붙이기 전의 적재기는 지금처럼 전체를 다시 만든다."""
+    `previous`(#487)와 `companies`(#902, 판에 남길 회사 목록)는 적재기가 그 인자를 받을 때만 넘긴다. 받기 전의 적재기는
+    지금처럼 동작한다."""
     from loaders.sync import load
 
-    if previous is not None and _accepts_previous(load):
-        return load(out, zips, corp_codes, previous=previous)
-    return load(out, zips, corp_codes)
+    return load(out, zips, corp_codes, **_load_kwargs(load, previous, companies))
 
 
-def _accepts_previous(fn: Callable[..., Any]) -> bool:
-    """적재기가 `previous` 키워드 인자를 받는지. 받지 않으면 지난 판 정보를 넘기지 않는다(전체를 다시 만듦)."""
+def _accepts_keyword(fn: Callable[..., Any], name: str) -> bool:
+    """함수가 `name` 키워드 인자를 받는지. ai 함수에 새 인자를 붙이기 전후를 함께 지원하려고 쓴다(#487·#902)."""
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
         return False
-    return "previous" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _accepts_previous(fn: Callable[..., Any]) -> bool:
+    """적재기가 `previous` 키워드 인자를 받는지. 받지 않으면 지난 판 정보를 넘기지 않는다(전체를 다시 만듦)."""
+    return _accepts_keyword(fn, "previous")
+
+
+def _load_kwargs(load: Callable[..., Any], previous: dict[str, Any] | None,
+                 companies: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """적재기에 넘길 선택 인자. 값이 있고 적재기가 받는 것만 담는다."""
+    kwargs: dict[str, Any] = {}
+    if previous is not None and _accepts_keyword(load, "previous"):
+        kwargs["previous"] = previous
+    if companies and _accepts_keyword(load, "companies"):
+        kwargs["companies"] = companies
+    return kwargs
 
 
 def _stage_fingerprints(stats: dict, job_id: str) -> dict[str, str] | None:
@@ -341,7 +363,10 @@ def make_data_sync_pipeline(
     앞 적재가 잠금을 쥐고 있으면 `lock_wait_seconds`까지만 기다리고 실패한다(#874).
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`), 선택 `active_version`
-    (`data_version_id`·`duckdb_path`·`stage_fingerprints`, 비교 기준 판)·`force`(#487).
+    (`data_version_id`·`duckdb_path`·`stage_fingerprints`, 비교 기준 판)·`force`(#487)·`companies`(#902, 대상 회사의
+    `corp_code`·`short_name`·`name`·`stock_code`·`news_queries`).
+
+    `companies`가 있으면 수집기에는 회사마다 `company=`로, 적재기에는 `companies=`로 넘긴다. 둘 다 그 인자를 받을 때만이다.
 
     비교 기준 판과 지문이 있고 `force`가 아니면 적재기에 `previous`(`dataVersionId`·`stageFingerprints`·`fetchDuckdb`)를
     넘긴다. `fetchDuckdb()`는 지난 판 파일을 로컬로 받아 그 경로를 돌려주며, 부를 때만 받는다(다 건너뛰는 날은 받지 않음).
@@ -382,11 +407,18 @@ def make_data_sync_pipeline(
             _remove_leftovers(out.parent)
         timings = _Timings(ctx.job_id)
 
+        # 대상 회사 정보(#902). 이전 backend는 보내지 않는다(그때는 고유번호만으로 수집)
+        companies: list[dict[str, Any]] = list(payload.get("companies") or [])
+        companies_by_code = {c["corp_code"]: c for c in companies}
         collected: dict[str, dict] = {}
         try:
             with timings.step("collect"):
                 for corp_code in payload["corp_codes"]:
-                    collected[corp_code] = collect(corp_code, start, end, raw_dir)
+                    company = companies_by_code.get(corp_code)
+                    if company is not None and _accepts_keyword(collect, "company"):
+                        collected[corp_code] = collect(corp_code, start, end, raw_dir, company=company)
+                    else:
+                        collected[corp_code] = collect(corp_code, start, end, raw_dir)
         # 수집기는 네트워크·API 오류를 여러 종류로 던지고, API 키가 없으면 SystemExit를 던진다(명령줄 도구로 만들어져서).
         # SystemExit는 Exception이 아니라 그냥 두면 작업 실행기 스레드까지 올라가므로 여기서 함께 잡는다.
         except (Exception, SystemExit) as e:
@@ -402,12 +434,10 @@ def make_data_sync_pipeline(
         previous, base_file = _previous(payload, out, download)
         try:
             with timings.step("load"):
-                if previous is not None and _accepts_previous(load):
-                    stats = load(out, zips, list(payload["corp_codes"]), previous=previous)
-                else:
-                    if previous is not None:
-                        logger.info("적재기가 건너뛰기를 지원하지 않아 전체를 다시 만든다: job_id=%s", ctx.job_id)
-                    stats = load(out, zips, list(payload["corp_codes"]))
+                kwargs = _load_kwargs(load, previous, companies)
+                if previous is not None and "previous" not in kwargs:
+                    logger.info("적재기가 건너뛰기를 지원하지 않아 전체를 다시 만든다: job_id=%s", ctx.job_id)
+                stats = load(out, zips, list(payload["corp_codes"]), **kwargs)
             timings.add_loader(stats)
             warnings = _document_warnings(stats)
             unchanged = stats.get("unchanged") is True

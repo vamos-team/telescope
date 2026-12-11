@@ -19,8 +19,10 @@ const props = defineProps<{
   root: HTMLElement | null;
   /** 고정(핀): 켜져 있으면 다른 카드를 눌러도 바뀌지 않는다 */
   pinned: boolean;
+  /** 이 창에서 카드로 이동해 왔는지(#894): 켜져 있으면 [카드로 이동] 버튼이 [돌아가기]가 된다 */
+  away: boolean;
 }>();
-const emit = defineEmits<{ close: []; go: [id: string]; pin: []; move: [x: number, y: number]; resize: [] }>();
+const emit = defineEmits<{ close: []; go: [id: string]; back: []; pin: []; move: [x: number, y: number]; resize: [] }>();
 
 const box = ref<HTMLElement | null>(null);
 // 창 머리 끌기(#866): 잡은 자리와 창 왼쪽 위의 차이를 지키며 화면 좌표로 알린다. 살짝 눌린 것은 옮기지 않는다
@@ -142,8 +144,10 @@ onBeforeUnmount(() => {
         <button type="button" class="lens-btn" :class="{ on: pinned }" :data-tip="pinned ? '고정 풀기' : '고정'"
           aria-label="이 카드 고정" :aria-pressed="pinned" @click="emit('pin')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-body" d="M9 4h6M10 4v5.2l-2.6 2.9a1 1 0 0 0-.4.8V14h10v-1.1a1 1 0 0 0-.4-.8L14 9.2V4" /><path d="M12 14v6" /></svg></button>
-        <button type="button" class="lens-btn" data-tip="카드로 이동" aria-label="캔버스에서 이 카드로 이동" @click="emit('go', id)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" /></svg></button>
+        <button type="button" class="lens-btn" :data-tip="away ? '돌아가기' : '카드로 이동'" :aria-label="away ? '이동하기 전 화면으로 돌아가기' : '캔버스에서 이 카드로 이동'"
+          @click="away ? emit('back') : emit('go', id)">
+          <svg v-if="away" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" /></svg></button>
       </template>
       <b v-else class="lens-title muted">돋보기</b>
       <button type="button" class="lens-btn" data-tip="끄기 (Z)" aria-label="돋보기 끄기" @click="emit('close')">

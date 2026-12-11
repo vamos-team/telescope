@@ -1,5 +1,6 @@
 package com.telescope.research.datasync.service;
 
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.entity.DataVersion;
@@ -43,7 +44,8 @@ public class DataSyncResultHandler implements JobResultHandler {
     private final DataVersionRepository versionRepository;
     private final DataVersionDocumentRepository versionDocumentRepository;
     private final PublicDocumentRegistrar publicDocumentRegistrar;
-    private final DataSyncProperties properties;
+    /** 적재 결과의 DART 고유번호를 회사 이름으로 바꾼다(꺼진 회사 포함, #899). */
+    private final CompanyCatalog companies;
     private final ApplicationEventPublisher events;
 
     /** 데이터 적재 작업을 맡는다. */
@@ -70,7 +72,7 @@ public class DataSyncResultHandler implements JobResultHandler {
             throw new IllegalStateException("적재 결과에 DuckDB 파일 위치가 없습니다: jobId=" + jobId);
         }
         String fingerprints = DataSyncJson.fingerprintsJson(map.get("stageFingerprints"));
-        DataSyncDocuments documents = DataSyncDocuments.from(map, properties.companyNames());
+        DataSyncDocuments documents = DataSyncDocuments.from(map, companies.namesByCorpCode());
         if (documentsSkipped(map)) {
             activateCarryingDocuments(run, path, fingerprints, documents, map);
             return;

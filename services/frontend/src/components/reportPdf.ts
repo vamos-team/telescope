@@ -63,7 +63,7 @@ export async function savePdf(units: HTMLElement[][], fileName: string, title: s
   const starts = new Set<number>();
   units.reduce((n, u) => { starts.add(n); return n + u.length; }, 0);
   const canvases: HTMLCanvasElement[] = [];
-  for (const el of flat) canvases.push(await domToCanvas(el, { scale: 2, backgroundColor: "#ffffff" }));
+  for (const el of flat) canvases.push(await domToCanvas(el, { scale: 2, backgroundColor: "#ffffff", style: { margin: "0" } }));
   const heights = canvases.map((c) => (c.height / c.width) * contentW);
   const keep = new Set(flat.flatMap((el, i) => (/^H[1-4]$/.test(el.tagName) ? [i] : [])));
   const plan = planPages(heights, pageH, 3, starts, keep);

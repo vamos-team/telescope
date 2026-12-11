@@ -1,6 +1,7 @@
 package com.telescope.research.document.service;
 
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.service.JpaCompanyCatalog;
 import com.telescope.research.document.dto.DocumentResponse;
 import com.telescope.research.document.dto.DocumentUploadCommand;
 import com.telescope.research.document.dto.DocumentUploadResponse;
@@ -66,7 +67,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, DocumentService.class, PublicDocumentRegistrar.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, DocumentService.class, PublicDocumentRegistrar.class,
         DocumentPreparationResultHandler.class, JobService.class, JobTransports.class,
         DocumentServiceTest.TestBeans.class, DocumentServiceTest.FakeCanvasAccess.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)

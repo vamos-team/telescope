@@ -67,6 +67,10 @@ public class CanvasEventService {
     static final Set<String> STAMP_KINDS = Set.of(
             "best", "like", "meh", "important", "review", "attention", "checked", "fix", "idea", "thanks");
 
+    /** 도장 크기(캔버스 좌표 px) 하한·상한(#886). 화면의 크기 조절 범위와 같다. 기본 크기(72)의 절반에서 3배까지다. */
+    static final int STAMP_SIZE_MIN = 36;
+    static final int STAMP_SIZE_MAX = 216;
+
     /**
      * 이벤트 종류별로 바뀌는 컨텍스트 층. 없는 종류(이동, AI 요약 카드 {@code add_summary}·{@code update_summary}, 애널리스트 Agent
      * 카드 {@code add_analyst_view}·{@code update_analyst_view})는 컨텍스트에 영향이 없다. 두 카드는 AI가 쓴 글이라 검토 입력이
@@ -170,6 +174,7 @@ public class CanvasEventService {
             case "create_compare" -> addCompare(b, f);
             case "add_memo" -> addMemo(b, f);
             case "add_stamp" -> addStamp(b, f);
+            case "resize_stamp" -> resizeStamp(b, f);
             case "add_summary" -> addCard(b, f, CardKind.SUMMARY, summaryProps(f, raw));
             case "update_summary" -> updateAiCard(b, f, CardKind.SUMMARY, () -> summaryProps(f, raw), "AI 요약 카드가 아닙니다");
             case "add_analyst_view" -> addCard(b, f, CardKind.ANALYST_VIEW, analystViewProps(f, raw));
@@ -260,6 +265,30 @@ public class CanvasEventService {
             throw f.invalid("stamp", "알 수 없는 도장입니다: " + stamp);
         }
         return addCard(b, f, CardKind.STAMP, props("stamp", stamp));
+    }
+
+    /**
+     * 도장 크기를 바꾼다(#886). 찍은 사람만 바꾼다(403 K005). 위치는 왼쪽 위 기준이라 건드리지 않는다. 크기를 바꾼 적 없는 도장은
+     * {@code size}가 없고 화면이 기본 크기로 그린다. 컨텍스트 층에 영향이 없고 활동 로그에 남지 않는다.
+     */
+    private boolean resizeStamp(Batch b, EventFields f) {
+        Optional<CanvasCard> found = card(b, f.uuid("cardId"));
+        if (found.isEmpty()) {
+            return false;
+        }
+        CanvasCard card = found.get();
+        if (card.getKind() != CardKind.STAMP) {
+            throw f.invalid("cardId", "도장이 아닙니다");
+        }
+        requireStampAuthor(b, card);
+        int size = f.integer("size");
+        if (size < STAMP_SIZE_MIN || size > STAMP_SIZE_MAX) {
+            throw f.invalid("size", STAMP_SIZE_MIN + "~" + STAMP_SIZE_MAX + " 사이여야 합니다");
+        }
+        Map<String, Object> props = CanvasJson.readMap(card.getProps());
+        props.put("size", size);
+        card.replaceProps(CanvasJson.write(props));
+        return true;
     }
 
     /**
@@ -474,7 +503,7 @@ public class CanvasEventService {
         }
     }
 
-    /** 도장은 찍은 사람만 옮기고 지운다(소유자도 예외 없음, #763). 다르면 묶음 전체를 403 K005로 거절한다. */
+    /** 도장은 찍은 사람만 옮기고 크기를 바꾸고 지운다(소유자도 예외 없음, #763, #886). 다르면 묶음 전체를 403 K005로 거절한다. */
     private static void requireStampAuthor(Batch b, CanvasCard stamp) {
         if (!b.userId.equals(stamp.getCreatedBy())) {
             throw new BusinessException(ErrorCode.CANVAS_STAMP_NOT_MINE);

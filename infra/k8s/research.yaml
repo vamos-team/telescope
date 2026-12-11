@@ -24,12 +24,13 @@ spec:
             - { name: AI_SERVICE_MODE, value: http }
             - { name: DATASYNC_CRON, value: "0 0 3 * * *" } # 매일 03:00(서울)
             - { name: DATASYNC_CHECK_CRON, value: "0 30 4 * * *" } # 매일 04:30(서울) 오늘 적재 기록이 없으면 슬랙 알림
-            - { name: DATASYNC_CORP_CODES, value: "00159023,00243988,00190321,00231363" } # DART 고유번호: SKT, SKB, KT, LGU+
             - { name: DATASYNC_YEARS, value: "5" } # 수집할 사업연도 수
             - { name: AI_SERVICE_BASE_URL, value: "http://agent:8000" }
             - { name: INGEST_SERVICE_BASE_URL, value: "http://ingestion-worker:8000" }
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
             - { name: JOB_TRANSPORT_CARD_PLAN, value: kafka } # 카드 구성 작업을 Kafka로 보낸다(#819). 문제 시 http로 되돌린다
+            # 자료 준비 작업을 Kafka로 보낸다(#870 2단계). ingestion-worker 소비자 기동을 확인한 뒤 켰다. 문제 시 http로 되돌린다
+            - { name: JOB_TRANSPORT_DOCUMENT_PREPARATION, value: kafka }
             - { name: RETRIEVAL_SERVICE_MODE, value: http }
             - { name: RETRIEVAL_SERVICE_BASE_URL, value: "http://retrieval:8000" }
             - { name: CANVAS_SERVICE_BASE_URL, value: "http://canvas:8080" }
