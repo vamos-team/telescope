@@ -11,14 +11,19 @@ const form = (x: object) => ({ ...toForm(skt), ...x });
 
 describe("대상 회사 입력", () => {
   it("서버 형식 규칙을 보내기 전에 확인한다", () => {
-    expect(formError(toForm(skt))).toBe("");
-    expect(formError(form({ stockCode: "" }))).toBe("");
-    expect(formError(toForm())).toContain("고유번호");
-    for (const shortName of ["", "S K", "a,b", "a:b", "가".repeat(21)]) expect(formError(form({ shortName }))).toContain("짧은 이름");
-    expect(formError(form({ name: "  " }))).toContain("정식 이름");
-    expect(formError(form({ stockCode: "1767" }))).toContain("종목코드");
-    expect(formError(form({ aliases: Array.from({ length: 21 }, (_, i) => `a${i}`).join("\n") }))).toContain("20개");
-    expect(formError(form({ newsQueries: "가".repeat(51) }))).toContain("50자");
+    expect(formError(toForm(skt), true)).toBe("");
+    expect(formError(form({ stockCode: "" }), true)).toBe("");
+    expect(formError(toForm(), true)).toContain("고유번호");
+    for (const shortName of ["", "S K", "a,b", "a:b", "A#1", "[A", "A]", "가".repeat(21)]) expect(formError(form({ shortName }), true)).toContain("짧은 이름");
+    expect(formError(form({ name: "  " }), true)).toContain("정식 이름");
+    expect(formError(form({ stockCode: "1767" }), true)).toContain("종목코드");
+    expect(formError(form({ aliases: Array.from({ length: 21 }, (_, i) => `a${i}`).join("\n") }), true)).toContain("20개");
+    expect(formError(form({ newsQueries: "가".repeat(51) }), true)).toContain("50자");
+  });
+
+  it("수정할 때는 바꿀 수 없는 고유번호 · 짧은 이름을 보지 않는다", () => {
+    expect(formError(form({ shortName: "A#1" }), false)).toBe("");
+    expect(formError(form({ shortName: "A#1", name: "" }), false)).toContain("정식 이름");
   });
 
   it("별칭 · 검색어는 한 줄에 하나씩 나누고 빈 줄과 중복을 뺀다", () => {

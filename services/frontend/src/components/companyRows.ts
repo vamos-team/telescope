@@ -13,11 +13,11 @@ export const toForm = (c?: AdminCompany): CompanyForm => ({ corpCode: c?.corpCod
 
 const lines = (s: string) => [...new Set(s.split("\n").map((x) => x.trim()).filter(Boolean))];
 
-/** 보내기 전에 막을 문제 한 줄. 없으면 빈 글자. 서버와 같은 규칙이고 겹침(C004)은 서버만 안다 */
-export function formError(f: CompanyForm): string {
-  if (!/^\d{8}$/.test(f.corpCode.trim())) return "DART 고유번호는 숫자 8자리입니다.";
-  // ":"는 서버가 받지만 대시보드 카드 번호(v2:{종류}:{회사}:…)의 구분자라 화면에서 막는다
-  if (!/^[^\s,:]{1,20}$/.test(f.shortName.trim())) return "짧은 이름은 공백 · 쉼표 · 콜론 없이 1~20자입니다.";
+/** 보내기 전에 막을 문제 한 줄. 없으면 빈 글자. 서버와 같은 규칙이고 겹침(C004)은 서버만 안다. 고유번호 · 짧은 이름은 추가할 때만 본다(수정 창에서는 바꿀 수 없다) */
+export function formError(f: CompanyForm, adding: boolean): string {
+  if (adding && !/^\d{8}$/.test(f.corpCode.trim())) return "DART 고유번호는 숫자 8자리입니다.";
+  // : # [ ]는 서버가 받지만 대시보드 카드 번호(v2:{종류}:{회사}:…)와 인용([dash:{카드 번호}#{행}@{열}])의 구분자라 화면에서 막는다
+  if (adding && !/^[^\s,:#[\]]{1,20}$/.test(f.shortName.trim())) return "짧은 이름은 공백과 , : # [ ] 없이 1~20자입니다.";
   const name = f.name.trim();
   if (!name || name.length > 100) return "정식 이름은 1~100자입니다.";
   if (f.stockCode.trim() && !/^\d{6}$/.test(f.stockCode.trim())) return "종목코드는 숫자 6자리입니다. 비상장이면 비워 두세요.";

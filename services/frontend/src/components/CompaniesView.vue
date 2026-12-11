@@ -46,7 +46,7 @@ function applied(c: AdminCompany, message: string) {
 async function save() {
   const x = editing.value;
   if (!x || saving.value) return;
-  formErr.value = formError(x.form);
+  formErr.value = formError(x.form, !x.target);
   if (formErr.value) return;
   const patch = x.target ? toPatch(x.target, x.form) : null;
   if (x.target && !patch) { close(); return; }
