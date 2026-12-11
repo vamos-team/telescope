@@ -9,7 +9,7 @@ from job_shell.jobs.pipeline import PipelineError
 from analysis import companies
 from analysis.nodes.expand import _chart_args, chart_companies
 from analysis.retrieval import CORP_CODES
-from analyst.input import _same_company, _target
+from analyst.input import _induty_code, _same_company, _target
 from card_plan.interpret import NoCompany, confirm
 from card_plan.models import Interpretation
 from card_plan.tools import LIVE_SPEC, _corp, _with_companies
@@ -85,6 +85,15 @@ def test_analyst_target_for_new_listed_company_and_old_rules_unchanged():
     assert run(lambda: _same_company("삼성전자", "삼성전자")) is True
     assert run(lambda: _same_company(None, "삼성전자")) is False       # 회사 모르는 자료는 새 회사와 같지 않다
     assert _same_company("SKT", "SKT") is True and _same_company("SKB", "SKT") is False  # 예전 비교 그대로
+
+
+def test_new_company_industry_code_comes_from_the_version_and_old_companies_keep_the_table():
+    new = run(lambda: _target("삼성전자"))
+    assert _induty_code(new, {"induty_code": "264"}) == "264"
+    assert _induty_code(new, {"induty_code": None}) is None and _induty_code(new, {}) is None
+    assert _induty_code(new, {"induty_code": "  "}) is None
+    assert _induty_code(COMPANY_TARGETS["KT"], {"induty_code": "61220"}) == "612"      # 지금 4곳은 고정 표 값
+    assert _induty_code(_target("SKB"), {"induty_code": "61299"}) == "61220"
 
 
 def test_card_plan_accepts_new_companies_by_short_or_full_name():

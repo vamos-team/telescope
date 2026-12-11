@@ -87,7 +87,7 @@ class Read:
 
 def _target(company: str) -> Target:
     """대상 회사의 예측모델 입력. 지금 4곳은 고정 표, 요청의 새 상장사(#917)는 요청의 종목코드·이름으로 만든다.
-    새 회사는 업종코드(induty_code)를 몰라 비워 둔다(예측모델 입력에서 선택 칸)."""
+    새 회사의 업종코드(induty_code)는 비워 두고, 입력을 만들 때 판의 기업개황 값(get_price_history)으로 채운다(#943)."""
     key = COMPANY_ALIASES.get(company, company)
     if key in COMPANY_TARGETS:
         return COMPANY_TARGETS[key]
@@ -95,6 +95,13 @@ def _target(company: str) -> Target:
     if found is None or not found.listed or not found.enabled:
         raise PipelineError(f"애널리스트 의견을 지원하지 않는 회사입니다: {company}")
     return Target(found.stock_code or "", found.name, "", found.corp_code)
+
+
+def _induty_code(target: Target, price: dict[str, Any]) -> str | None:
+    if target.induty_code:
+        return target.induty_code
+    code = price.get("induty_code")
+    return code.strip() or None if isinstance(code, str) else None
 
 
 def _same_company(name: Any, key: str) -> bool:
@@ -274,7 +281,7 @@ def _assemble(as_of: date, key: str, target: Target, fetched: Read, pieces: list
         "stock_code": target.stock_code,
         "stock_name": target.stock_name,
         "as_of_date": as_of,
-        "induty_code": target.induty_code or None,
+        "induty_code": _induty_code(target, fetched.price),
         "input_1_dashboard": {"quarters": grid.periods, "is_ytd": [True] * len(grid.periods), "fin_grid": grid.fin_grid},
         "input_2_chunks": candidates,
         "price_history": history,

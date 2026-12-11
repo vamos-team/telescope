@@ -23,7 +23,7 @@ def test_price_history_keeps_last_n_trading_days_oldest_first(cur):
 
 def test_price_history_no_stock_rows_before_as_of(cur):
     out = price_history(cur, SKT, date(2025, 9, 1), 121)
-    assert out == {"current_price": None, "stock": [], "kospi": []}
+    assert out == {"current_price": None, "stock": [], "kospi": [], "induty_code": "61220"}
 
 
 def test_price_history_company_without_stock_code_keeps_kospi(cur):
@@ -31,7 +31,14 @@ def test_price_history_company_without_stock_code_keeps_kospi(cur):
     assert out["current_price"] is None and out["stock"] == [] and len(out["kospi"]) == 2
 
 
+def test_price_history_carries_the_company_industry_code(cur):
+    assert price_history(cur, SKT, date(2025, 9, 30), 121)["induty_code"] == "61220"
+    assert price_history(cur, "00190321", date(2025, 9, 30), 121)["induty_code"] is None
+    assert price_history(cur, "99999999", date(2025, 9, 30), 121)["induty_code"] is None
+
+
 def test_price_history_without_market_schema_is_empty(tmp_path):
     con = duckdb.connect(str(tmp_path / "empty.duckdb"))
-    assert price_history(con.cursor(), SKT, date(2025, 9, 30), 121) == {"current_price": None, "stock": [], "kospi": []}
+    assert price_history(con.cursor(), SKT, date(2025, 9, 30), 121) == {"current_price": None, "stock": [], "kospi": [],
+                                                                          "induty_code": None}
     con.close()

@@ -79,6 +79,7 @@ def test_get_price_history_follows_scope_as_of(server) -> None:
     assert out["current_price"] == {"value": 51000.0, "unit": "원", "date": "2025-09-30"}
     assert [p["close"] for p in out["stock"]] == [50000.0, 51000.0] and len(out["kospi"]) == 2
     assert out["corp_code"] == "00159023"
+    assert out["induty_code"] == "61220"
 
 
 def test_get_price_history_unknown_company_is_invalid_query(server) -> None:

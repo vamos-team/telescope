@@ -31,15 +31,16 @@ def _closes(cur, symbol: str, as_of: date, days: int) -> list[dict[str, Any]]:
 def price_history(cur, corp_code: str, as_of: date, days: int) -> dict[str, Any]:
     """기준 시점 이하 최근 `days`거래일의 종목·KOSPI 종가(오래된 순)와 마지막 종가.
     마지막 종가가 없으면 current_price는 None이다."""
-    empty: dict[str, Any] = {"current_price": None, "stock": [], "kospi": []}
+    empty: dict[str, Any] = {"current_price": None, "stock": [], "kospi": [], "induty_code": None}
     if not has_market(cur):
         return empty
     days = max(1, min(int(days), MAX_DAYS))
-    row = cur.execute("SELECT stock_code FROM market.company WHERE corp_code = ?", [corp_code]).fetchone()
+    row = cur.execute("SELECT stock_code, induty_code FROM market.company WHERE corp_code = ?", [corp_code]).fetchone()
     stock = _closes(cur, row[0], as_of, days) if row and row[0] else []
     last = stock[-1] if stock else None
     return {
         "current_price": {"value": last["close"], "unit": PRICE_UNIT, "date": last["date"]} if last else None,
         "stock": stock,
         "kospi": _closes(cur, KOSPI_SYMBOL, as_of, days),
+        "induty_code": (row[1] or None) if row else None,
     }

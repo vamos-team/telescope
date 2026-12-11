@@ -18,7 +18,8 @@ def get_price_history(
     opened: OpenVersion = Depends(leased_version),
 ) -> PriceHistory:
     """회사 종목과 KOSPI의 일별 종가(오래된 순)와 현재 주가를 준다. 기준 시점 이하 거래일만 쓰고,
-    종가가 비었거나 0 이하인 날은 뺀다. current_price는 기준 시점 이하 마지막 종가(단위 원)이고, 시세가 없으면 null이다."""
+    종가가 비었거나 0 이하인 날은 뺀다. current_price는 기준 시점 이하 마지막 종가(단위 원)이고, 시세가 없으면 null이다.
+    induty_code는 DART 기업개황의 업종코드(KSIC)이고, 없으면 null이다."""
     corp = Companies.of(opened.cursor()).code_of(corp_code)  # 판의 대상 회사 표(#917). 표 없는 판은 고정 목록
     if corp is None:
         raise InvalidQuery(f"알 수 없는 회사입니다: {corp_code}")
@@ -28,4 +29,5 @@ def get_price_history(
         current_price=CurrentPrice.model_validate(out["current_price"]) if out["current_price"] else None,
         stock=[ClosePoint.model_validate(p) for p in out["stock"]],
         kospi=[ClosePoint.model_validate(p) for p in out["kospi"]],
+        induty_code=out["induty_code"],
     )
