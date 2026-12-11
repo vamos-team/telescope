@@ -12,6 +12,7 @@ from datetime import date
 from typing import Any
 
 from errors import InvalidQuery, NewsNotFound, NewsUnavailable
+from stores.companies import SCREEN_COMPANIES, Companies
 
 MAX_KEYWORDS = 10
 MAX_LIMIT = 30
@@ -49,8 +50,8 @@ def search_news(cur, corp_code: str, keywords: list[str], as_of: date,
 
 # ---- 화면용 조회(#611, docs/ai/api-spec.md 3.9) ----------------------------------------------------------------
 
-# 화면 회사 이름(frontend api-spec 5.1 company). stores.companies는 SK브로드밴드라 화면 이름으로 따로 둔다.
-SCREEN_COMPANIES: dict[str, str] = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+", "00243988": "SKB"}
+# 화면 회사 이름(frontend api-spec 5.1 company)은 stores.companies.SCREEN_COMPANIES(재무 응답과 달리 SKB).
+# 판의 대상 회사 표(#904)에만 있는 회사는 Companies.screen_name으로 정한다
 SCREEN_CORP_CODES: dict[str, str] = {name: code for code, name in SCREEN_COMPANIES.items()}
 # 검색어 속 회사 이름(소문자) → 화면 회사 이름. backend PublicDocumentListService의 회사 낱말과 같다.
 QUERY_COMPANIES: dict[str, str] = {
@@ -75,13 +76,15 @@ def _require_news(cur) -> None:
         raise NewsUnavailable("이 데이터 판에는 뉴스가 없습니다.")
 
 
-def parse_query(q: str | None) -> tuple[list[str], list[str]]:
-    """검색어를 회사(화면 이름)와 낱말(소문자)로 나눈다. 회사 이름은 낱말에서 뺀다."""
+def parse_query(q: str | None, extra: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """검색어를 회사(화면 이름)와 낱말(소문자)로 나눈다. 회사 이름은 낱말에서 뺀다.
+    `extra`(소문자 낱말 → 화면 이름)는 판의 대상 회사 표에만 있는 회사(#904)를 찾을 때 고정 낱말에 더한다."""
     companies: list[str] = []
     words: list[str] = []
+    table = {**(extra or {}), **QUERY_COMPANIES}
     for w in (q or "").strip().lower().replace("lg u+", "lgu+").split():
-        if w in QUERY_COMPANIES:
-            companies.append(QUERY_COMPANIES[w])
+        if w in table:
+            companies.append(table[w])
         else:
             words.append(w)
     return list(dict.fromkeys(companies)), list(dict.fromkeys(words))
@@ -92,9 +95,9 @@ def _utc(value) -> str | None:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ") if value is not None else None
 
 
-def _company_label(corp_codes: list[str], matched: list[str]) -> str:
+def _company_label(corp_codes: list[str], matched: list[str], companies: Companies | None = None) -> str:
     """걸린 회사가 하나면 그 회사, 여럿이면 검색에 쓴 회사 중 첫 회사, 검색 회사가 없으면 '3사'."""
-    names = [SCREEN_COMPANIES.get(c, c) for c in corp_codes]
+    names = [(companies or Companies()).screen_name(c) for c in corp_codes]
     if len(names) == 1:
         return names[0]
     hit = next((m for m in matched if m in names), None)
@@ -103,10 +106,10 @@ def _company_label(corp_codes: list[str], matched: list[str]) -> str:
 
 def screen_doc(article_id: str, corp_codes: list[str], publisher: str, published_date: date, title: str,
                description: str | None, url: str | None, google_link: str | None, image_url: str | None,
-               matched: list[str] | None = None) -> dict[str, Any]:
-    """화면 Doc 모양(frontend api-spec 5.1). id는 news:{articleId}."""
+               matched: list[str] | None = None, companies: Companies | None = None) -> dict[str, Any]:
+    """화면 Doc 모양(frontend api-spec 5.1). id는 news:{articleId}. `companies`는 이 판의 회사 목록(#904)."""
     return {
-        "id": f"news:{article_id}", "kind": "news", "company": _company_label(corp_codes, matched or []),
+        "id": f"news:{article_id}", "kind": "news", "company": _company_label(corp_codes, matched or [], companies),
         "title": title, "publisher": publisher, "date": published_date.isoformat(), "summary": description,
         "figures": [], "url": url or google_link or "", "tags": [], "uploaded": False, "img": image_url,
     }
@@ -120,7 +123,8 @@ def screen_search(cur, *, q: str | None, companies: list[str] | None, date_from:
     회사는 company 목록과 검색어 속 회사를 모두 만족해야 한다(둘 다 있으면 겹치는 회사만).
     """
     _require_news(cur)
-    q_companies, words = parse_query(q)
+    co = Companies.of(cur)  # 이 판의 대상 회사 표(#904). 없으면 고정 목록
+    q_companies, words = parse_query(q, co.extra_words(screen=True))
     if len(words) > SCREEN_MAX_WORDS:
         raise InvalidQuery(f"낱말은 {SCREEN_MAX_WORDS}개까지입니다.")
     where = ["(? IS NULL OR a.published_date <= ?)", "(? IS NULL OR a.published_date >= ?)",
@@ -128,7 +132,12 @@ def screen_search(cur, *, q: str | None, companies: list[str] | None, date_from:
     params: list[Any] = [as_of, as_of, date_from, date_from, date_to, date_to]
     for names in (companies or [], q_companies):
         if names:
-            codes = [SCREEN_CORP_CODES[n] for n in names]
+            codes = []
+            for n in names:
+                code = co.screen_code_of(n)
+                if code is None:
+                    raise InvalidQuery(f"알 수 없는 회사입니다: {n}")
+                codes.append(code)
             where.append("EXISTS (SELECT 1 FROM news.article_corp c WHERE c.article_id = a.article_id "
                          f"AND c.corp_code IN ({', '.join('?' * len(codes))}))")
             params += codes
@@ -159,7 +168,8 @@ def screen_search(cur, *, q: str | None, companies: list[str] | None, date_from:
                               if text and w in text.lower()), "본문")
             why.append(f"{where_hit}: {w}")
         out.append({
-            "doc": screen_doc(aid, corps, publisher, day, title, desc, url, google, image, [*q_companies, *filtered]),
+            "doc": screen_doc(aid, corps, publisher, day, title, desc, url, google, image, [*q_companies, *filtered],
+                              co),
             "why": " · ".join(why), "publishedAt": _utc(at), "hasBody": bool(body),
         })
     return out, int(total)
@@ -180,7 +190,8 @@ def screen_article(cur, article_id: str, as_of: date | None) -> dict[str, Any]:
     """, [aid]).fetchall()
     return {
         "doc": screen_doc(aid, [c for c, _ in corps], row["publisher"], row["published_date"], row["title"],
-                          row["description"], row["url"], row["google_link"], row["image_url"]),
+                          row["description"], row["url"], row["google_link"], row["image_url"],
+                          companies=Companies.of(cur)),
         "bodyText": row["body_text"], "author": row["author"], "publishedAt": _utc(row["published_at"]),
         "modifiedAt": _utc(row["modified_at"]), "naverLink": row["naver_link"], "googleLink": row["google_link"],
         "pageStatus": row["page_status"], "pageTitle": row["page_title"], "pageDescription": row["page_description"],

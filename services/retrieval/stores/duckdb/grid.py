@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any
 
 from errors import InvalidQuery
-from stores.companies import company_name, corp_code_of
+from stores.companies import Companies
 from stores.duckdb import xbrl
 from stores.duckdb.metrics import _KT_CAPEX, KT, _Fact, _facts, _filings, _pick, _statement_roles, pick_q4_pair
 from stores.duckdb.tables import build_tables
@@ -59,7 +59,8 @@ _REPORT_QUARTER = {"11013": 1, "11012": 2, "11014": 3, "11011": 4}
 def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: str = "consolidated",
                max_quarters: int = 12, as_of: date | None = None, cumulative: bool = True,
                same: dict[str, str] | None = None) -> dict[str, Any]:
-    corp = corp_code_of(corp_code)
+    co = Companies.of(cur)  # 이 판의 대상 회사 표(#904). 없으면 고정 목록
+    corp = co.code_of(corp_code)
     if corp is None:
         raise InvalidQuery(f"알 수 없는 회사입니다: {corp_code}")
     keys = list(dict.fromkeys(accounts or ACCOUNTS))
@@ -106,7 +107,7 @@ def query_grid(cur, corp_code: str, accounts: list[str] | None = None, basis: st
                     rows.append({**row, **_quarter_diff(q, cur_ytd, prev_ytd, cs, cites, rcept_dates)})
                     continue
             rows.append({**row, **_value(picked[0] if picked else None, cites, rcept_dates)})
-    return {"corp_code": corp, "company": company_name(corp), "basis": basis, "unit": "원",
+    return {"corp_code": corp, "company": co.display_name(corp), "basis": basis, "unit": "원",
             "as_of_date": as_of.isoformat() if as_of else None,
             "quarters": [f"{y}Q{q}" for y, q in quarters], "rows": rows}
 

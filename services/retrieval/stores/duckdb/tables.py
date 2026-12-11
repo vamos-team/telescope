@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from errors import TableGone, TableNotFound
-from stores.companies import company_name
+from stores.companies import Companies, company_name
 from stores.duckdb import xbrl
 from stores.duckdb.doc_tables import find_note_doc_tables
 
@@ -114,9 +114,10 @@ def load_statements(cur) -> Statements:
 
 def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
                  same: dict[str, str] | None = None, notes: bool = False,
-                 loaded: Statements | None = None) -> list[dict[str, Any]]:
+                 loaded: Statements | None = None, companies: Companies | None = None) -> list[dict[str, Any]]:
     """공시 하나의 표들. codes가 있으면 그 role만(재무제표·주석). codes가 없으면 재무제표만, notes면 주석도.
-    여러 공시의 재무제표를 만들 때는 load_statements로 한 번에 읽은 값을 loaded로 넘긴다."""
+    여러 공시의 재무제표를 만들 때는 load_statements로 한 번에 읽은 값을 loaded로 넘긴다.
+    표의 회사 이름은 이 판의 대상 회사 표(#904)로 정한다. 여러 공시를 돌 때는 `companies`를 한 번 만들어 넘긴다."""
     rcept_no = filing["rcept_no"]
     roles = [(uri, xbrl.role_code(uri), d) for uri, d in cur.execute(
         "SELECT role_uri, definition FROM role WHERE rcept_no = ? ORDER BY role_uri", [rcept_no]).fetchall()]
@@ -125,6 +126,7 @@ def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
              and (codes is None or c in codes)]
     if not roles:
         return []
+    filing = {**filing, "company_name": (companies or Companies.of(cur)).display_name(filing["corp_code"])}
     same = same if same is not None else xbrl.same_matches(cur)
     edges: dict[str, list[tuple[str, str, float, bool]]] = defaultdict(list)
     note_edges: dict[str, list[tuple[str, str, float, str]]] = defaultdict(list)
@@ -294,7 +296,7 @@ def _table_dict(filing, code, title, note_no, periods, rows, units) -> dict[str,
     return {
         "tableId": xbrl.table_id(filing["rcept_no"], code),
         "rceptNo": filing["rcept_no"],
-        "company": company_name(filing["corp_code"]),
+        "company": filing.get("company_name") or company_name(filing["corp_code"]),
         "corpCode": filing["corp_code"],
         "title": title,
         "noteNo": note_no,
