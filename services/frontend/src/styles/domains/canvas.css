@@ -3559,6 +3559,18 @@ svg.dchart.av-chart {
   font-weight: var(--weight-medium);
 }
 
+/* 따라가는 사람의 돋보기(#965): 그 사람 색(--c, toneStyle)으로 누구 화면인지 표시. 따라가기 알약(.follow-chip)과 같은 색 */
+.lens-by {
+  flex: none;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full, 999px);
+  background: var(--c);
+  color: var(--c-on);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
 .lens-btn {
   width: 30px;
   height: 30px;

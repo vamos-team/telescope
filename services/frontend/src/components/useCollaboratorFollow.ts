@@ -7,10 +7,12 @@
 // - 프로그램이 옮긴 화면은 onMoveStart의 event가 없어 "직접 조작"으로 보지 않는다(Vue Flow 동작).
 // - 따라가는 중에는 내 창 영역 대신 대상 영역을 그대로 알린다(sharedRect). 창 비율이 다른 두 사람이 서로 따라가도
 //   영역이 점점 커지지 않고, A→B→C처럼 이어 따라가도 C가 A의 화면을 본다.
+// - 돋보기 상태(#965)도 영역에 함께 알린다. 따라가는 중에는 대상의 돋보기를 그대로 넘긴다(sharedLens, 영역과 같은 규칙).
+//   대상이 돋보기로 비추는 카드를 띄우는 것은 App이 followingUser.lens로 한다.
 import { onUnmounted, watch, type Ref } from "vue";
 import type { VueFlowStore } from "@vue-flow/core";
 import { useCanvas } from "../stores/canvas";
-import { fitRect, sharedRect, visibleRect, type FlowViewport } from "../sync/viewportSync";
+import { fitRect, sharedLens, sharedRect, visibleRect, type FlowViewport } from "../sync/viewportSync";
 
 /** 캔버스 확대 허용 범위(App.vue의 VueFlow min-zoom · max-zoom과 같게) */
 export const FOLLOW_MIN_ZOOM = 0.2;
@@ -21,7 +23,11 @@ const TRACK_MS = 120;
 /** 자동 종료 안내를 닫는 시간(ms) */
 const NOTICE_MS = 5000;
 
-export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "report" | "analysis">, enabled: boolean) {
+/**
+ * @param ownLens 내 돋보기로 비추는 카드 ID(돋보기를 껐거나 비추는 카드가 없으면 null, #965)
+ */
+export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "report" | "analysis">, enabled: boolean,
+                                      ownLens: () => string | null = () => null) {
   const cv = useCanvas();
   /** 따라가기 전 내 화면. 중지 버튼 · Esc로 끝낼 때 돌아간다. 다른 사람으로 바꿔 따라가도 처음 값을 유지한다 */
   let home: FlowViewport | null = null;
@@ -37,10 +43,11 @@ export function useCollaboratorFollow(flow: VueFlowStore, view: Ref<"canvas" | "
   // ---- 내 화면 알리기 ----
   if (enabled) {
     watch([() => flow.viewport.value, () => flow.dimensions.value.width, () => flow.dimensions.value.height,
-      () => cv.followingUser?.viewport], () => {
+      () => cv.followingUser?.viewport, () => cv.followingUser?.lens, ownLens], () => {
       // 캔버스가 숨겨져 크기가 0이고 따라가는 영역도 없으면 보내지 않는다
       const rect = sharedRect(cv.followingUser?.viewport ?? null, visibleRect(flow.viewport.value, size()));
-      if (rect) cv.sendViewport(rect);
+      const lens = sharedLens(cv.followingUserId != null, cv.followingUser?.lens ?? null, ownLens());
+      if (rect) cv.sendViewport({ ...rect, lens });
     }, { deep: true });
   }
 
