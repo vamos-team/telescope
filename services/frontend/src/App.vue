@@ -1689,7 +1689,8 @@ const key = (e: KeyboardEvent) => {
   const dock = view.value === "canvas" ? dockShortcut(e, typing()) : null;
   if (dock) { e.preventDefault(); pressDock(dock); }
   // L: 자동 배치(#854). 카드 전체가 움직이므로 모달이 떠 있을 때도 막는다. ⌘Z 한 번으로 되돌아간다
-  if (view.value === "canvas" && cv.canEdit && cv.cards.length && arrangeShortcut(e, typing()) && !document.querySelector('[aria-modal="true"]')) { e.preventDefault(); arrange(); }
+  const arrangeKey = view.value === "canvas" && arrangeShortcut(e, typing()) && !document.querySelector('[aria-modal="true"]');
+  if (arrangeKey && cv.canEdit && cv.cards.length) { e.preventDefault(); arrange(); }
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
