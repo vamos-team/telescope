@@ -650,13 +650,18 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 | API | 요청 | 응답 |
 |---|---|---|
-| `GET /api/v1/companies/{corpCode}/ir-links` | — | 분기 순서 목록. 한 개: `{ fiscalPeriod, url, publishedDate, updatedAt, updatedBy }` |
+| `GET /api/v1/companies/{corpCode}/ir-links` | — | 분기 순서 목록. 한 개: `{ fiscalPeriod, url, publishedDate, updatedAt, updatedBy, lastStatus, lastReason, lastTriedAt }` |
 | `POST /api/v1/companies/{corpCode}/ir-links` | `{ fiscalPeriod, url, publishedDate }` 모두 필수 | `201` 한 개 |
 | `PATCH /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | `{ url?, publishedDate? }`. 비운 칸은 바꾸지 않는다. 분기는 못 바꾼다 | `200` 한 개 |
 | `DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | — | `200`. 이미 받은 자료와 판의 문서는 남는다 |
 
 - 규칙: `fiscalPeriod`는 `YYYYQn`(소문자 `q`도 받아 대문자로 저장), `url`은 호스트가 있는 `http`·`https` 주소 2,048자 이하, `publishedDate`는 `yyyy-MM-dd`(기준 시점 필터에 쓰여 필수). 틀리면 `400 C001`. PDF인지는 수집기가 받은 내용으로 확인한다.
 - 같은 회사·분기의 링크가 이미 있으면 `409 C004`. 없는 회사·링크는 `404 C002`.
+- 마지막 수집 결과(#945): 적재가 끝나면 수집기 결과로 링크마다 고친다. 화면(#916)은 실패면 "다시 넣어 주세요"를 보인다.
+  - `lastStatus`: `OK`·`FAILED`. 지금 주소로 아직 받아 보지 않았으면 `null`이다. 주소를 고치면 `null`로 돌아간다.
+  - `lastReason`: 수집기 이유 원문. `not_pdf`(받은 내용이 PDF가 아님: 첫 화면·로그인·오류 페이지), `download:<예외>`(받기 실패: 404·시간 초과 등), `bad_*`(형식 오류, research 검사를 통과했다면 보통 없음)
+  - `lastTriedAt`: 결과를 반영한 시각
+  - 실패한 링크는 다음 예약 적재(03:00)가 다시 받는다.
 
 ### 6.1 공시·재무 조회 [현재] (#266)
 

@@ -67,8 +67,7 @@ LLM이 표를 골라 다음 배치의 적재를 기다리는 보고서 포함)�
     받으러 가지 않는다. 실패한 링크는 모두 `collected[corp].ir.links.failed`(분기·주소·이유)에 남는다.
     대기 건수 `pending.ir`에는 다시 받으면 될 수 있는 실패(`download:*`, `not_pdf`)만 더한다. 형식 오류(`bad_link`·`bad_period`·`bad_url`·`bad_date`)는
     관리자가 고쳐야 하므로 더하지 않는다.
-  - 적재 대상(5장, 8.1 `documents` 지문)은 3사와 `ir/<corp>/`에 PDF가 있는 회사다. 카드·조각의 회사 이름은 `COMPANIES`(통신 4사)에 없으면
-    링크 수집기가 `.json`에 남긴 `short_name`(적재 요청의 짧은 이름)을 쓴다.
+  - 적재 대상(5장, 8.1 `documents` 지문)은 3사와 `ir/<corp>/`에 PDF가 있는 회사다. 카드·조각의 회사 이름은 5장 "회사 이름"을 따른다.
 - `corp_codes`: 실행 요청의 회사 목록. zip 폴더 이름에 없는 회사(원문 XML만 있는 회사)도 빠지지 않게 받는다.
 
 수집 실패 처리(대체 루프):
@@ -238,6 +237,14 @@ LLM 주석은 기획서 값 유형의 "AI 해석"이다. 숫자로 쓰지 않는
 - 범위: 이 루프와 VLM은 공용 문서 배치(`loaders.sync`)에만 쓴다. 사용자 업로드(자료 준비)는 이 경로를 지나지 않는다.
 
 ## 5. 캔버스 JSON과 ChromaDB (`loaders/ir_documents.py`)
+
+**회사 이름** (#946): IR 카드와 IR·정기공시 원문·읽지 못한 잠정실적 글의 조각 메타 `company`는 아래 순서로 정한다(`ir_documents.company_name`).
+
+1. `COMPANIES`(통신 4곳 고정: SKT·KT·LGU+·SKB). 지금 4곳은 늘 이 값이라 요청 이름과 달라도 조각·`doc_version`이 바뀌지 않는다.
+2. 적재 요청의 회사 목록(`loaders/sync.py`의 `targets`, #904)의 `short_name`. 요청에 회사 목록이 없으면(예전 backend) 수집 설정의 회사로 채운 목록이다. 요청 항목에 이름이 없어 짧은 이름이 고유번호로 채워진 회사는 이름을 모르는 것으로 보고 빼서(`sync._names`), 고유번호를 회사 이름으로 적재하지 않는다.
+3. IR은 링크 수집기가 메타에 남긴 `short_name`·`corp_name`(#915).
+
+셋 다 없으면 그 문서는 `load_failed:ValueError`로 남는다. PDF가 그대로라 앞 결과를 다시 쓸 때도 카드의 회사 이름이 바뀌면 캔버스 JSON을 다시 쓴다(`changed`). `dart_documents.py`·`ir_documents.py`를 직접 실행할 때의 기본 대상(`COMPANIES`·`IR_CORPS`)은 손으로 돌릴 때만 쓰는 값이고, 배치는 요청의 회사를 넘긴다.
 
 캔버스 JSON: `data/documents/ir/<corp>/<YYYY>Q<n>.json`
 

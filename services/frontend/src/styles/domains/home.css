@@ -850,6 +850,11 @@
   cursor: default;
 }
 
+/* 줄 버튼이 셋이라(#916) 1280px 폭에서도 표가 본문 안에 들도록 칸 간격을 줄인다 */
+.companies > table :is(th, td) {
+  padding-inline: var(--space-2);
+}
+
 .companies td small {
   display: block;
   margin-top: 2px;
@@ -903,4 +908,48 @@
   margin: 0;
   font-size: var(--text-xs);
   color: var(--text-caption);
+}
+
+/* IR 링크 창(#916): 위는 분기별 목록, 아래는 추가 · 수정 칸 */
+.companies .co-ir {
+  width: min(760px, 100%);
+}
+
+.companies .co-ir:focus {
+  outline: none;
+}
+
+.companies .co-ir .co-url {
+  max-width: 300px;
+}
+
+.companies .co-ir .co-url a {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brand-primary-text);
+}
+
+.companies .co-ir tr[aria-current] td {
+  background: var(--state-hover);
+}
+
+.companies .co-ir form {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-default);
+}
+
+.companies .co-ir h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--text-strong);
+}
+
+.companies .co-ir .co-ir-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
 }

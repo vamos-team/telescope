@@ -1,6 +1,7 @@
 package com.telescope.research.datasync.service;
 
 import com.telescope.research.company.service.CompanyCatalog;
+import com.telescope.research.company.service.CompanyIrLinkService;
 import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.entity.DataVersion;
@@ -46,6 +47,8 @@ public class DataSyncResultHandler implements JobResultHandler {
     private final PublicDocumentRegistrar publicDocumentRegistrar;
     /** 적재 결과의 DART 고유번호를 회사 이름으로 바꾼다(꺼진 회사 포함, #899). */
     private final CompanyCatalog companies;
+    /** 링크별 IR 수집 결과를 링크 표에 남긴다(#945). */
+    private final CompanyIrLinkService irLinks;
     private final ApplicationEventPublisher events;
 
     /** 데이터 적재 작업을 맡는다. */
@@ -64,6 +67,10 @@ public class DataSyncResultHandler implements JobResultHandler {
     public void saveResult(Long jobId, Object result) {
         DataSyncRun run = runRepository.findByJobId(jobId)
                 .orElseThrow(() -> new IllegalStateException("작업에 연결된 적재 실행이 없습니다: jobId=" + jobId));
+        if (result instanceof Map<?, ?> collectedResult) {
+            // 판을 바꾸든 안 바꾸든 수집은 끝났으므로 링크별 결과를 먼저 남긴다(#945)
+            irLinks.recordResults(run.getId(), run.getCreatedAt(), collectedResult.get("collected"));
+        }
         if (result instanceof Map<?, ?> unchanged && Boolean.TRUE.equals(unchanged.get("unchanged"))) {
             keepUnchanged(run, unchanged);
             return;

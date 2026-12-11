@@ -210,7 +210,7 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 
 ### 2.7 대상 회사 (#903)
 
-규약은 `docs/backend/api-spec.md` 6.0(서버 모드만, `sync/http.ts` `fetchCompanies` · `fetchAllCompanies` · `fetchIndustries` · `createCompany` · `updateCompany`). `GET /companies`와 업종 목록은 로그인한 사용자 모두, 나머지는 관리자(`ADMIN`)가 아니면 `403` `A004`.
+규약은 `docs/backend/api-spec.md` 6.0(서버 모드만, `sync/http.ts` `fetchCompanies` · `fetchAllCompanies` · `fetchIndustries` · `createCompany` · `updateCompany` · `fetchIrLinks` · `createIrLink` · `updateIrLink` · `deleteIrLink`). `GET /companies`와 업종 목록은 로그인한 사용자 모두, 나머지는 관리자(`ADMIN`)가 아니면 `403` `A004`.
 
 | 메서드 · 경로 | 화면 | 응답 |
 |---|---|---|
@@ -219,6 +219,10 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 | `GET /api/v1/companies/industries` (#932) | C04를 열 때. 못 받았으면 추가 · 수정 창을 열 때 다시 | `200`, 고를 수 있는 업종 `{ code, name }[]`. 지금은 `TELECOM`(통신) 하나 |
 | `POST /api/v1/companies` | C04 `회사 추가` | `201` `{ company, notice }`. 확인 안내는 보내기 전에 보여야 해서 화면이 같은 문구를 갖고, `notice`는 쓰지 않음 |
 | `PATCH /api/v1/companies/{corpCode}` | C04 `수정`(바뀐 칸만) · `끄기` · `켜기`(`enabled`) | `200`, 바뀐 회사 |
+| `GET /api/v1/companies/{corpCode}/ir-links` (#916) | C04 `IR 링크` 창을 열 때. 저장 · 지우기가 `C002` · `C004`로 실패하면 다시 | `200`, 분기 순서 `{ fiscalPeriod, url, publishedDate, updatedAt, updatedBy }[]` |
+| `POST /api/v1/companies/{corpCode}/ir-links` (#916) | IR 링크 창 `추가`. `{ fiscalPeriod, url, publishedDate }` 모두 필수 | `201`, 추가한 링크 |
+| `PATCH /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` (#916) | IR 링크 창 `저장`(`url` · `publishedDate` 중 바뀐 칸만) | `200`, 바뀐 링크 |
+| `DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` (#916) | IR 링크 창 `지우기` | `200` |
 
 - 상장사(`listed: true`)만 쓰는 곳: 둘러보기의 회사 선택과 동종사 비교, 애널리스트 Agent의 대상 회사, C03 연간 Agent. 전체를 쓰는 곳: 실시간 뉴스, 사내 자료 입력, 공시·뉴스의 재무제표.
 - 목록을 받기 전이거나 실패하면 처음 4곳(SKT · KT · LGU+ · SKB)이나 앞서 받은 목록을 쓴다. 회사가 모두 꺼져 빈 목록이 와도 같다. 로그아웃하면 처음 4곳으로 되돌린다.
@@ -230,8 +234,8 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 |---|---|---|---|
 | 400 | `C001` | 형식 오류(보내기 전에 화면도 같은 규칙으로 확인) | 서버 메시지에서 앞의 칸 이름을 뗀 것 |
 | 403 | `A004` | 관리자가 아님 | "관리자만 대상 회사를 볼 수 있습니다. 다시 로그인해 보세요." |
-| 404 | `C002` | 고치려는 회사가 없음 | 서버 메시지 |
-| 409 | `C004` | 고유번호 · 짧은 이름 · 별칭이 다른 회사와 겹침 | 서버 메시지 |
+| 404 | `C002` | 고치려는 회사나 IR 링크가 없음 | 서버 메시지. IR 링크면 목록을 다시 받음 |
+| 409 | `C004` | 고유번호 · 짧은 이름 · 별칭이 다른 회사와 겹침, 그 분기의 IR 링크가 이미 있음 | 서버 메시지. IR 링크면 목록을 다시 받고 입력은 지킴 |
 
 
 ## 3. 캔버스
